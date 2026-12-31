@@ -1,0 +1,490 @@
+/// The song in another length: which bars stay or come again, and the tempo and ending that make it exact.
+namespace session
+
+/// The shortest and longest length that a song can be fitted to, in seconds.
+pub const FIT_LEAST_S: f64 = 5.0
+pub const FIT_MOST_S: f64 = 900.0
+/// The most that the tempo changes for it, as a share.
+pub const FIT_TEMPO: f64 = 0.03
+
+// What still sounds after the last clip gets this long to die away, if the bars leave room for it, and at least that long.
+priv const FIT_RING_S: f64 = 2.0
+priv const FIT_FADE_S: f64 = 0.3
+priv const FIT_WAYS: u64 = 3
+priv const FIT_UNITS: u64 = 600
+priv const FIT_STATES: u64 = 3000000
+// How many places to go on are weighed after each bar, besides the beginnings of the parts.
+priv const FIT_TARGETS: u64 = 24
+priv const FIT_BARS: f64 = 4.0
+priv const FIT_HOOKS: [str; 5] = ["chorus", "hook", "refrain", "refrein", "drop"]
+
+/// One way to give the song its length.
+@derive(Eq)
+pub struct SongFit {
+    /// The beats of the song that play one after the other. The last piece reaches the end of the song.
+    pub pieces: Vec<(f64, f64)>
+    /// How much faster it plays, 1 for the tempo that it has.
+    pub speed: f64
+}
+
+// A bar, or a share of one, where the song can be cut.
+priv struct FitUnit {
+    from: f64
+    to: f64
+    seconds: f64
+    // Beats since the start of its bar, how much of a bar it is, and which of four bars since its part began.
+    beat: f64
+    share: f64
+    bar: u32
+    starts: bool
+    // What sounds in it, sorted by key, each with a weight.
+    sound: Vec<(u64, f64)>
+    busy: f64
+}
+
+priv struct FitSong {
+    units: Vec<FitUnit>
+    // How unlike two units are, from 0 to 1, row by row.
+    unlike: Vec<f64>
+    // First and last unit of each passage of which one has to stay whole.
+    hooks: Vec<(u64, u64)>
+}
+
+// Where the clips that are heard begin and end.
+priv fn fit_span(p: Project) -> Option<(f64, f64)> {
+    let heard = [t.id for t in p.tracks if t.kind == TRACK && p.audible(t)]
+    let (from, to) = (std.f64.INFINITY, 0.0f64)
+    for c in p.clips {
+        if !has(heard, c.track) { continue }
+        from = std.f64.min(from, c.start)
+        to = std.f64.max(to, c.end(p.bpm))
+    }
+    if to > from { .Some((from, to)) } else { .None }
+}
+
+/// Up to three ways to make the song this many seconds long, the best one first. Whole bars stay in or go out if that is enough,
+/// otherwise halves of bars or beats. None for a length out of range, an empty song and one that cannot be made to fit.
+pub fn Session.fit_ways(s: Session, seconds: f64) -> Vec<SongFit> {
+    if !within(seconds, FIT_LEAST_S, FIT_MOST_S) { return [] }
+    let .Some((from, end)) = fit_span(s.p) else { return [] }
+    // The hook goes only if there is no room for it.
+    for hooked in [true, false] {
+        for split in [1u32, 2, 4] {
+            let .Some(song) = fit_song(s, from, end, split, seconds, hooked) else { continue }
+            let ways: Vec<SongFit> = []
+            let joins: Vec<(f64, f64)> = []
+            for _ in 0..FIT_WAYS {
+                let .Some(way) = fit_way(song, seconds, joins) else { break }
+                for i in 1..way.pieces.len() { joins.push((way.pieces[i - 1].1, way.pieces[i].0)) }
+                if !ways.view_of().any({ x => x.pieces == way.pieces }) { ways.push(way) }
+            }
+            if !ways.is_empty() { return ways }
+        }
+    }
+    []
+}
+
+// How much faster bars of this length play to end in time, with room to ring. `.None` beyond `FIT_TEMPO`.
+priv fn fit_speed(bars: f64, seconds: f64) -> Option<f64> {
+    let ring = std.f64.min(FIT_RING_S, seconds * 0.1)
+    if bars > seconds * (1.0 + FIT_TEMPO) { return .None }
+    if bars > seconds - FIT_FADE_S { return .Some(std.f64.min(1.0 + FIT_TEMPO, bars / (seconds - FIT_FADE_S))) }
+    if bars >= seconds - ring { return .Some(1.0) }
+    let speed = bars / (seconds - ring)
+    if speed < 1.0 - FIT_TEMPO { .None } else { .Some(speed) }
+}
+
+// The song in units. `.None` if there are too many.
+priv fn fit_song(s: Session, from: f64, end: f64, split: u32, seconds: f64, hooked: bool) -> Option<FitSong> {
+    let p: view Project = s.p
+    let units: Vec<FitUnit> = []
+    let bar = std.f64.floor(p.beats_per_bar.bars(from) + TOUCH)
+    let since: u32 = 0
+    while p.beats_per_bar.beat_of(bar) < end - TOUCH {
+        let start = p.beats_per_bar.beat_of(bar)
+        let sign = p.beats_per_bar.change(start)
+        // As few equal pieces of whole notes as `split` allows.
+        let n = split
+        while n < sign.beats && sign.beats % n != 0 { n += 1 }
+        n = std.num.min(n, sign.beats)
+        let long = sign.long() / n.to_f64()
+        for k in 0..n {
+            let at = start + long * k.to_f64()
+            if at >= end - TOUCH { break }
+            let named = p.markers.view_of().any({ x => x.beat >= at - TOUCH && x.beat < at + long - TOUCH })
+            if named { since = 0 }
+            let to = std.f64.min(at + long, end)
+            if to - at < long / 2.0 && !units.is_empty() {
+                // A last sound that hardly reaches over the line belongs to what is before it.
+                let i = units.len() - 1
+                units[i].to = to
+                units[i].seconds = p.bpm.between(units[i].from, to)
+                break
+            }
+            if units.len() == FIT_UNITS { return .None }
+            units.push(FitUnit { from: at, to, seconds: p.bpm.between(at, to), beat: at - start, share: 1.0 / n.to_f64(), bar: since, starts: named, sound: [], busy: 0.0 })
+        }
+        since = (since + 1) % 4
+        bar += 1.0
+    }
+    if units.is_empty() { return .None }
+    fit_listen(s, mut units)
+    let n = units.len()
+    let unlike = Vec.filled<f64>(n * n, 0.0)
+    for i in 0..n {
+        for j in i + 1..n {
+            let d = fit_unlike(units[i].sound, units[j].sound)
+            unlike[i * n + j] = d
+            unlike[j * n + i] = d
+        }
+    }
+    let song = FitSong { units, unlike, hooks: [] }
+    if hooked { song.hooks = fit_hooks(p, song, seconds) }
+    .Some(song)
+}
+
+priv fn fit_unit_at(units: [FitUnit], beat: f64) -> u64 { std.num.max(reached(units.len(), beat + TOUCH, { i => units[i].from }), 1) - 1 }
+
+// Notes that something plays, and stretches of recordings, as keys that are the same where the sound is.
+priv fn fit_listen(s: Session, mut units: Vec<FitUnit>) {
+    let bpm: view Tempo = s.p.bpm
+    for row in 0..s.p.tracks.len() {
+        let t: view Track = s.p.tracks[row]
+        if t.kind != TRACK || !s.p.audible(t) { continue }
+        let track = row
+        for c in s.p.clips {
+            if c.track != t.id { continue }
+            let last = c.end(bpm)
+            let (first, final) = (fit_unit_at(units, c.start), fit_unit_at(units, last - 2.0 * TOUCH))
+            let played = s.placed_notes(c)
+            let places = [fit_unit_at(units, x.start) for x in played]
+            let counts = Vec.filled<f64>(final - first + 1, 0.0)
+            for i in places { if i >= first && i <= final { counts[i - first] += 1.0 } }
+            for k in 0..played.len() {
+                let i = places[k]
+                if i < first || i > final { continue }
+                let pitch = std.num.clamp(played[k].pitch, 0, 127).to_u64()
+                let at = std.f64.clamp(std.f64.round((played[k].start - units[i].from) * 8.0), 0.0, 255.0).to_u64()
+                units[i].sound.push((((track * 128 + pitch) * 256 + at) * 8 + 1, 0.5 / counts[i - first]))
+                units[i].sound.push(((track * 128 + pitch) * 8 + 2, 0.5 / counts[i - first]))
+            }
+            for i in first..=final {
+                let (from, to) = (std.f64.max(c.start, units[i].from), std.f64.min(last, units[i].to))
+                if to <= from { continue }
+                let share = (to - from) / (units[i].to - units[i].from)
+                units[i].busy += share
+                units[i].sound.push((track * 8, 0.3 * share))
+                if s.holds_notes(c) { continue }
+                let (a, b) = (c.offset + c.inside(from, bpm), c.offset + c.inside(to, bpm))
+                let at = std.f64.clamp(std.f64.round((from - units[i].from) * 8.0), 0.0, 63.0).to_u64()
+                let place = std.f64.clamp(std.f64.round(a * 50.0), 0.0, 1000000.0).to_u64()
+                units[i].sound.push(((((track * 1048576 + c.sample.to_u64() % 1048576) * 1048576 + place) * 64 + at) * 8 + 3, 0.5 * share))
+                if share < 0.5 { continue }
+                // How loud each quarter of it is, in steps of 6 dB.
+                let peaks: [Peak; 4] = [Peak { min: 0.0, max: 0.0 }; 4]
+                let _ = s.peaks(c.sample, a, b, mut peaks)
+                for k in 0..4u64 {
+                    let level = std.f64.max(peaks[k].max.to_f64(), -peaks[k].min.to_f64()) * c.gain
+                    let step = std.f64.clamp(std.f64.floor(std.f64.log2(std.f64.max(level, 0.001))) + 11.0, 0.0, 15.0).to_u64()
+                    units[i].sound.push((((track * 4 + k) * 16 + step) * 8 + 4, 0.15 * share))
+                }
+            }
+        }
+    }
+    for x in mut units {
+        x.sound.sort_by { a, b => a.0.cmp(b.0) }
+        let kept: Vec<(u64, f64)> = []
+        for (key, weight) in x.sound {
+            let n = kept.len()
+            if n > 0 && kept[n - 1].0 == key { kept[n - 1].1 += weight } else { kept.push((key, weight)) }
+        }
+        x.sound = kept
+    }
+}
+
+// 0 for the same sound, 1 for nothing in common.
+priv fn fit_unlike(a: [(u64, f64)], b: [(u64, f64)]) -> f64 {
+    let (both, all) = (0.0f64, 0.0f64)
+    let (i, j) = (0u64, 0u64)
+    while i < a.len() || j < b.len() {
+        if j == b.len() || (i < a.len() && a[i].0 < b[j].0) { all += a[i].1; i += 1; continue }
+        if i == a.len() || b[j].0 < a[i].0 { all += b[j].1; j += 1; continue }
+        both += std.f64.min(a[i].1, b[j].1)
+        all += std.f64.max(a[i].1, b[j].1)
+        i += 1
+        j += 1
+    }
+    if all > 0.0 { 1.0 - both / all } else { 0.0 }
+}
+
+// The last unit of so many bars. A hook takes no more than leaves room for a beginning and an end.
+priv fn fit_hook_end(units: [FitUnit], first: u64, bars: f64, seconds: f64) -> u64 {
+    let last = first
+    let (long, time) = (units[first].share, units[first].seconds)
+    while last + 1 < units.len() && long + units[last + 1].share <= bars + TOUCH && time + units[last + 1].seconds <= seconds * 0.4 {
+        last += 1
+        long += units[last].share
+        time += units[last].seconds
+    }
+    last
+}
+
+// The parts called chorus, hook or drop. Without one the four bars in which most plays and that come again most often.
+priv fn fit_hooks(p: Project, song: FitSong, seconds: f64) -> Vec<(u64, u64)> {
+    let units: view Vec<FitUnit> = song.units
+    let n = units.len()
+    let out: Vec<(u64, u64)> = []
+    for i in 0..p.markers.len() {
+        let x: view Marker = p.markers[i]
+        let name = x.name.lower()
+        if name.contains("pre") || !(for w in FIT_HOOKS { if name.contains(w) { break true } } else { false }) { continue }
+        let first = fit_unit_at(song.units, x.beat)
+        if !units[first].starts || x.beat < units[first].from - TOUCH { continue }
+        let last = fit_hook_end(song.units, first, 8.0, seconds)
+        if i + 1 < p.markers.len() { while last > first && units[last].from >= p.markers[i + 1].beat - TOUCH { last -= 1 } }
+        if out.is_empty() || out[out.len() - 1].1 < first { out.push((first, last)) }
+    }
+    if !out.is_empty() { return out }
+    let best = (-1.0f64, 0u64, 0u64)
+    for i in 0..n {
+        if units[i].bar != 0 || units[i].beat > TOUCH { continue }
+        let last = fit_hook_end(song.units, i, FIT_BARS, seconds)
+        let score = 0.0
+        for k in i..=last {
+            score += units[k].busy
+            for j in 0..n { if j < i || j > last { score += (1.0 - song.unlike[k * n + j]) / n.to_f64() } }
+        }
+        score /= (last - i + 1).to_f64()
+        if score > best.0 + 0.000001 { best = (score, i, last) }
+    }
+    if best.0 < 0.0 { [] } else { [(best.1, best.2)] }
+}
+
+// How much one hears that unit `j` comes after `i`.
+priv fn fit_join(song: FitSong, i: u64, j: u64) -> f64 {
+    let units: view Vec<FitUnit> = song.units
+    let n = units.len()
+    let next = i + 1
+    // The new bar should sound as the one that was expected, or come after one that sounds as this one.
+    let expected = if next < n { song.unlike[next * n + j] } else { 1.0 }
+    let led = if j > 0 { song.unlike[i * n + j - 1] } else { 1.0 }
+    let cost = 0.25 + std.f64.min(expected, led) + 0.4 * std.f64.max(expected, led)
+    if next < n && units[next].starts && units[j].starts { cost *= 0.6 }
+    let whole = units[i].beat + (units[i].to - units[i].from)
+    let turns = units[i].share == 1.0 || next == n || units[next].beat < TOUCH
+    let (beat, bar): (f64, u32) = if turns { (0.0, if next < n { units[next].bar } else { (units[i].bar + 1) % 4 }) } else { (whole, units[i].bar) }
+    if (beat - units[j].beat).abs() > TOUCH { cost += 1.0 }
+    if bar != units[j].bar { cost += 0.3 }
+    if units[n - 1].to - units[j].from < 2.0 * (units[j].to - units[j].from) / units[j].share - TOUCH { cost += 0.4 }
+    cost
+}
+
+// 1 once a whole hook has played, or if there is none to play.
+priv fn fit_hooked(song: FitSong, i: u64, before: bool) -> u64 { if before || song.hooks.is_empty() || song.hooks.view_of().any({ h => h.1 == i }) { 1 } else { 0 } }
+
+// The way with the least audible joins. `joins` are the beats that others leave and go to, which it avoids.
+priv fn fit_way(song: FitSong, seconds: f64, joins: [(f64, f64)]) -> Option<SongFit> {
+    let units: view Vec<FitUnit> = song.units
+    let n = units.len()
+    let least = std.f64.INFINITY
+    for x in units { least = std.f64.min(least, x.seconds) }
+    // Songs of nearly the same length so far are weighed against each other. Every unit reaches a later slot.
+    let slot = std.f64.min(least * 0.9, seconds * 0.005)
+    let most = seconds * (1.0 + FIT_TEMPO)
+    let slots = std.f64.floor(most / slot) + 2.0
+    if !(slots * n.to_f64() * 2.0 <= FIT_STATES.to_f64()) { return .None }
+    // Nothing leaves or enters a hook in the middle, so it is whole once its last unit has played.
+    let next: Vec<Vec<(u64, f64)>> = []
+    for i in 0..n {
+        let to: Vec<(u64, f64)> = []
+        if song.hooks.view_of().any({ h => i >= h.0 && i < h.1 }) { next.push([(i + 1, 0.0)]); continue }
+        for j in 0..n {
+            if j == i + 1 || song.hooks.view_of().any({ h => j > h.0 && j <= h.1 }) { continue }
+            let cost = fit_join(song, i, j)
+            let bar = (units[i].to - units[i].from) / units[i].share
+            if joins.any({ x => (x.0 - units[i].to).abs() < bar + TOUCH && (x.1 - units[j].from).abs() < bar + TOUCH }) { cost += 1.5 }
+            to.push((j, cost))
+        }
+        to.sort_by { a, b => a.1.cmp(b.1) }
+        let kept = [to[k] for k in 0..to.len() if k < FIT_TARGETS || units[to[k].0].starts]
+        if i + 1 < n { kept.push((i + 1, 0.0)) }
+        next.push(kept)
+    }
+
+    let size = slots.to_u64() * n * 2
+    let cost = Vec.filled<f64>(size, std.f64.INFINITY)
+    let time = Vec.filled<f64>(size, 0.0)
+    let run = Vec.filled<f64>(size, 0.0)
+    let back = Vec.filled<u64>(size, size)
+    let first = std.f64.round(units[0].seconds / slot).to_u64()
+    if first >= slots.to_u64() { return .None }
+    let start = first * n * 2 + fit_hooked(song, 0, false)
+    cost[start] = 0.0
+    time[start] = units[0].seconds
+    run[start] = units[0].share
+    for at in 0..size {
+        if cost[at] == std.f64.INFINITY { continue }
+        let i = at / 2 % n
+        for (j, join) in next[i] {
+            let total = time[at] + units[j].seconds
+            if total > most { continue }
+            let to = (std.f64.round(total / slot).to_u64() * n + j) * 2 + fit_hooked(song, j, at % 2 == 1)
+            if to >= size { continue }
+            // A few bars between two joins sound restless.
+            let c = cost[at] + join + if j == i + 1 { 0.0 } else if run[at] < 2.0 - TOUCH { 0.6 } else if run[at] < 4.0 - TOUCH { 0.2 } else { 0.0 }
+            if c >= cost[to] { continue }
+            cost[to] = c
+            time[to] = total
+            run[to] = if j == i + 1 { run[at] + units[j].share } else { units[j].share }
+            back[to] = at
+        }
+    }
+
+    let best = (std.f64.INFINITY, size, 1.0f64)
+    for k in 0..slots.to_u64() {
+        let at = (k * n + n - 1) * 2 + 1
+        if cost[at] == std.f64.INFINITY { continue }
+        let .Some(speed) = fit_speed(time[at], seconds) else { continue }
+        let c = cost[at] + (speed - 1.0).abs() / FIT_TEMPO * 0.3
+        if c < best.0 { best = (c, at, speed) }
+    }
+    if best.1 == size { return .None }
+    let path: Vec<u64> = []
+    let at = best.1
+    while at < size { path.push(at / 2 % n); at = back[at] }
+    let pieces: Vec<(f64, f64)> = []
+    for k in 0..path.len() {
+        let i = path[path.len() - 1 - k]
+        if k > 0 && i == path[path.len() - k] + 1 { pieces[pieces.len() - 1].1 = units[i].to } else { pieces.push((units[i].from, units[i].to)) }
+    }
+    .Some(SongFit { pieces, speed: best.2 })
+}
+
+/// Makes the song exactly this many seconds long, in one undo step. Clips, automation, chords, names, tempos and time signatures
+/// move together as in `order_parts`. Recordings follow a change of the tempo. The volume of the main track ends at 0 where the song
+/// does, see `silent_from`. False, without a change, during a take, for pieces that are not of this song and over its limits.
+pub fn Session.fit_length(mut s: Session, fit: SongFit, seconds: f64) -> bool {
+    if s.take.is_some() || fit.pieces.is_empty() || !within(seconds, FIT_LEAST_S, FIT_MOST_S) || !within(fit.speed, 1.0 - FIT_TEMPO, 1.0 + FIT_TEMPO) { return false }
+    let .Some((_, end)) = fit_span(s.p) else { return false }
+    let moves: Vec<Move> = []
+    let at: f64 = 0.0
+    for (from, to) in fit.pieces {
+        if !within(from, 0.0, end) || !within(to, 0.0, end + TOUCH) || to <= from { return false }
+        moves.push(Move { from, to, at })
+        at += to - from
+    }
+    let last = moves.len() - 1
+    if at > MAX_BEATS || moves[last].to < end - TOUCH { return false }
+    moves[last].to = std.f64.INFINITY
+    let before = s.p.clone()
+    if (last > 0 || moves[0].from > 0.0) && !fit_order(mut s.p, before, moves) || !fit_end(mut s, fit.speed, seconds) {
+        s.p = move before
+        return false
+    }
+    thaw_changed(mut s.p, before)
+    finish(mut s, move before)
+}
+
+priv fn fit_order(mut p: Project, before: Project, moves: [Move]) -> bool {
+    if !order_song(mut p, before, moves) { return false }
+    if fit_meter(before.beats_per_bar, moves) is .Some(meter) { p.beats_per_bar = meter }
+    // A piece from the middle of a part keeps its name.
+    let named = ""
+    for m in moves {
+        let own = ""
+        let colour: u32 = 0
+        for x in before.markers { if x.beat <= m.from + TOUCH { own = x.name.clone(); colour = x.colour } }
+        if own != named && !own.is_empty() && !p.markers.view_of().any({ x => (x.beat - m.at).abs() <= TOUCH }) {
+            let id = new_id(mut p)
+            p.markers.push(Marker { id, beat: m.at, name: own.clone(), colour })
+        }
+        for x in before.markers { if x.beat < m.to - TOUCH { named = x.name.clone() } }
+    }
+    sort_markers(mut p)
+    true
+}
+
+// The time signatures if a piece begins or ends inside a bar: what is left of the bar becomes a shorter one. `.None` if none does.
+priv fn fit_meter(old: Meter, moves: [Move]) -> Option<Meter> {
+    let list: Vec<Signature> = []
+    let bars: u32 = 0
+    // The bar that a piece has left before its end, and how far that was played.
+    let open: Option<(Signature, f64)> = .None
+    let cuts = false
+    for k in 0..=moves.len() {
+        let at = if k < moves.len() { moves[k].from } else { 0.0 }
+        let to = if k < moves.len() { moves[k].to } else { 0.0 }
+        loop {
+            let bar = std.f64.floor(old.bars(at) + TOUCH)
+            let start = old.beat_of(bar)
+            let sign = old.change(start)
+            let into = std.f64.max(0.0, at - start)
+            if open is .Some((was, played)) {
+                open = .None
+                // The rest of the same kind of bar completes it.
+                if k < moves.len() && was.same(sign) && (played - into).abs() <= TOUCH { into = 0.0 } else {
+                    let short = Signature.of_length(played) ?? return .None
+                    fit_bar(mut list, mut bars, short)
+                }
+            }
+            if at >= to - TOUCH { break }
+            let end = start + sign.long()
+            if end > to + TOUCH {
+                cuts = true
+                open = .Some((sign, to - start))
+                // A piece inside one bar counts from where it began.
+                if into > TOUCH { open = .Some((sign, to - at)) }
+                break
+            }
+            if into > TOUCH { cuts = true; fit_bar(mut list, mut bars, Signature.of_length(end - at) ?? return .None) } else { fit_bar(mut list, mut bars, sign) }
+            // After the last piece there is no end; what follows goes on as the bars do there.
+            if to == std.f64.INFINITY && bar + 1.0 > old.signatures()[old.signatures().len() - 1].bar.to_f64() { break }
+            at = end
+        }
+        if k < moves.len() && to == std.f64.INFINITY { break }
+    }
+    if !cuts || list.is_empty() { return .None }
+    let made = Meter.of(move list)
+    if made.is_valid() { .Some(made) } else { .None }
+}
+
+priv fn fit_bar(mut list: Vec<Signature>, mut bars: u32, sign: Signature) {
+    if list.is_empty() || !list[list.len() - 1].same(sign) { list.push(Signature { bar: bars, ..sign }) }
+    bars += 1
+}
+
+// The tempo, and the end where the length wants it.
+priv fn fit_end(mut s: Session, speed: f64, seconds: f64) -> bool {
+    if speed != 1.0 {
+        let bpm = s.p.bpm.clone()
+        for i in 0..s.p.clips.len() {
+            let c: view Clip = s.p.clips[i]
+            // Where the tempo changes under a recording that keeps its speed, it goes on doing so.
+            if c.tempo == 0.0 && bpm.holds(c.start, c.end(bpm)) { let tempo = bpm.at(c.start); s.p.clips[i].tempo = tempo }
+        }
+        let .Some(tempo) = Tempo.new([TempoPoint { bpm: x.bpm * speed, ..x } for x in bpm.points()]) else { return false }
+        s.p.bpm = tempo
+    }
+    let .Some((_, music)) = fit_span(s.p) else { return false }
+    let end = seconds_to_beats(seconds, s.p.bpm)
+    let fade = std.f64.min(music, seconds_to_beats(seconds - FIT_FADE_S, s.p.bpm))
+    let volume = Control { track: 0, target: 0, param: VOLUME }
+    let points: Vec<Point> = if lane_index(s.p.main_lanes, volume) is .Some(i) { head(s.p.main_lanes[i].points, fade) } else {
+        [Point { beat: fade, value: stored_value(s.p, volume) ?? 1.0 }]
+    }
+    let n = points.len()
+    if n == 0 || end > MAX_BEATS { return false }
+    points[n - 1].bend = 0.0
+    points.push(Point { beat: end, value: 0.0 })
+    put_lane(mut s.p.main_lanes, volume, move points)
+    true
+}
+
+/// The beat from which the main track is silent for good, because the automation of its volume ends at 0. The song ends there, to
+/// the frame, also if clips or their echoes would go on.
+pub fn Project.silent_from(p: Project) -> Option<f64> {
+    if p.main_motions.view_of().any({ x => x.param == VOLUME }) { return .None }
+    let .Some(i) = lane_index(p.main_lanes, Control { track: 0, target: 0, param: VOLUME }) else { return .None }
+    let last = p.main_lanes[i].points[p.main_lanes[i].points.len() - 1]
+    if last.value == 0.0 && last.beat > 0.0 { .Some(last.beat) } else { .None }
+}

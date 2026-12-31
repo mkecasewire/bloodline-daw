@@ -51,7 +51,7 @@ import { createLivePlay } from './live-play.js'
 import { toAudioTime } from './note-input.js'
 import { convertPluginSettings, decodeSetFile, findOnComputer, unpackSet } from './live-set.js'
 import { BACKUP_FILE, chooseFile, downloads, isDue, readBackup, readSong, writeBackup } from './backup.js'
-import { backupSongs, openVariants, readBackupSong } from './song-variants.js'
+import { backupSongs, fitVariant, openVariants, readBackupSong } from './song-variants.js'
 import { lastBackup, openBackup } from './backup-panel.js'
 import { createLiveSets, indexOf, listed, walk } from './live-sets.js'
 import { createLoading } from './loading.js'
@@ -258,6 +258,7 @@ const EFFECT = {
   chooseMidi: 138,
   saveMidi: 139,
   loopPack: 283,
+  fitLength: 308,
   saveSheet: 168,
   chooseLyrics: 288,
   saveLyrics: 289,
@@ -1625,6 +1626,7 @@ function perform(effect, argument) {
   if (Object.values(SONGS).includes(effect)) return enqueue(() => songs(effect, argument))
   if (effect >= 60 && effect <= 64) return listening(effect, argument)
   if (effect === 266) return enqueue(() => openVariants({ store, save: saveCurrent, change: changeVariant, tracks: variantTracks, inform }), 0)
+  if (effect === EFFECT.fitLength) return enqueue(() => fitVariant({ store, save: saveCurrent, app: fitting, inform }), 0)
   if (Object.values(VERSIONS).includes(effect)) return enqueue(() => versions(effect, argument))
   if (effect >= 67 && effect <= 69) return clipJobs.perform(effect, argument, audio.preview)
   switch (effect) {
@@ -4862,6 +4864,16 @@ async function changeVariant(id) {
     else audio.seek(position)
     ui.exports.app_transport(ui.handle, position, playing)
   }
+}
+
+// What the app wants for a song of another length.
+const fitting = {
+  name: () => new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_fit_name(ui.handle, ptr, length))),
+  finish(go) {
+    const done = !!ui.exports.app_fit_length(ui.handle, go)
+    ui.wake()
+    return done
+  },
 }
 
 /** Reuse the track chooser and its recording matching. Unused recordings need not be read. */

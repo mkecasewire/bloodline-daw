@@ -44,7 +44,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     if msg is .Explain { msg: asked } {
         if !(asked is .Toggle) { m.on_explain(asked); return cmds }
     }
-    if m.end_clash(msg) || m.end_trial(msg) || m.end_voices(msg) || m.end_order(msg) || m.end_groove(msg) || m.end_chord_trial(msg) || m.end_mix(msg) || m.end_sounds(msg) || m.end_practice(msg) || m.end_levels(msg) { return cmds }
+    if m.end_clash(msg) || m.end_trial(msg) || m.end_voices(msg) || m.end_order(msg) || m.end_fit(msg) || m.end_groove(msg) || m.end_chord_trial(msg) || m.end_mix(msg) || m.end_sounds(msg) || m.end_practice(msg) || m.end_levels(msg) { return cmds }
     let exporting = m.menu is .Export
     let detail = m.detail_h()
     let outdated = m.song.outdated()
@@ -279,6 +279,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     m.check_zones()
     m.check_harmony()
     m.check_order()
+    m.check_fit()
     m.check_groove()
     m.check_tour()
     m.check_copy()
@@ -495,6 +496,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .LoopSong { msg: asked } => m.on_loop_song(asked)
         .Harmony { msg: asked } => m.on_harmony(asked)
         .PartOrder { msg: asked } => m.on_order(asked)
+        .FitLength { msg: asked } => m.on_fit_length(asked)
         .Instrument { msg: choice } => instrument_command(mut m, choice)
         .Bass { msg: act } => on_bass(mut m, act)
         .ShowEffects { track } => m.show_effects(track)

@@ -1,0 +1,116 @@
+/// The song in another length.
+namespace session
+
+// Bars of 2 seconds: an intro of 4, a verse of 8, a chorus of 8, the verse and chorus again and an ending of 4 bars. Each part plays a
+// bar of its own again and again.
+priv fn fit_fixture() -> Session {
+    let s = Session.new()
+    let t = s.add_track("Keys") ?? 0
+    let bar: f64 = 0.0
+    for (name, bars, pitch) in [("Intro", 4.0f64, 48i32), ("Verse", 8.0, 50), ("Chorus", 8.0, 60), ("Verse", 8.0, 50), ("Chorus", 8.0, 60), ("End", 4.0, 72)] {
+        assert s.add_marker(bar * 4.0, name).is_some()
+        for k in 0..bars.to_u64() {
+            let xs = [notes.Note { start: i.to_f64(), length: 1.0, pitch: pitch + i } for i in 0..4i32]
+            assert s.add_note_clip(t, name, (bar + k.to_f64()) * 4.0, 4.0, xs).is_some()
+        }
+        bar += bars
+    }
+    s
+}
+
+priv fn fit_seconds(way: SongFit, bpm: Tempo) -> f64 {
+    let sum: f64 = 0.0
+    for (from, to) in way.pieces { sum += bpm.between(from, to) }
+    sum
+}
+
+priv fn fit_end_s(s: Session) -> f64 { beats_to_seconds(s.project().silent_from() ?? 0.0, s.project().bpm) }
+
+test "a fit keeps the beginning, a chorus and the end, and joins parts that sound alike" {
+    let s = fit_fixture()
+    for seconds in [30.0f64, 60.0] {
+        let ways = s.fit_ways(seconds)
+        assert ways.len() == 3
+        for way in ways {
+            let last = way.pieces[way.pieces.len() - 1]
+            assert way.pieces[0].0 == 0.0 && last.1 == 160.0
+            assert way.pieces.view_of().any({ x => (x.0 <= 48.0 && x.1 >= 56.0) || (x.0 <= 112.0 && x.1 >= 120.0) })
+            assert (way.speed - 1.0).abs() <= FIT_TEMPO && fit_seconds(way, s.project().bpm) / way.speed <= seconds
+        }
+    }
+    // From the first chorus into the last one nobody hears a join: 40 bars less 16.
+    let best = s.fit_ways(49.0)[0]
+    assert best.pieces.len() == 2 && best.pieces[1].0 - best.pieces[0].1 == 64.0 && best.speed == 1.0
+}
+
+test "a fitted song ends exactly in time, and undo brings the long one back" {
+    for seconds in [15.0f64, 29.97, 30.0, 60.0, 120.0] {
+        let s = fit_fixture()
+        let before = s.project().to_owned()
+        for way in s.fit_ways(seconds) {
+            assert s.fit_length(way, seconds)
+            assert (fit_end_s(s) - seconds).abs() < 0.000001
+            assert beats_to_seconds(s.project().length(), s.project().bpm) <= seconds + 0.000001
+            let copy = Session.new()
+            copy.load(std.bytes.of_str(s.save())) catch { LoadError { .. } => return assert false }
+            assert s.undo() && s.project() == before
+        }
+    }
+}
+
+test "a longer song repeats bars" {
+    let s = fit_fixture()
+    let way = s.fit_ways(120.0)[0]
+    assert fit_seconds(way, s.project().bpm) > 110.0 && way.pieces.view_of().any({ x => x.0 < way.pieces[0].1 })
+}
+
+test "clips, automation and tempo of a fit move together" {
+    let s = fit_fixture()
+    let control = Control { track: 1, target: 0, param: VOLUME }
+    // The second verse is slower, and there the volume has a jump of its own.
+    assert s.set_tempo(80.0, 100.0, false) && s.set_tempo(112.0, 120.0, false)
+    assert s.set_lane_points(control, [Point { beat: 80.0, value: 1.0 }, Point { beat: 80.0, value: 0.5 }, Point { beat: 112.0, value: 0.5 }, Point { beat: 112.0, value: 2.0 }])
+    let way = SongFit { pieces: [(0.0, 16.0), (80.0, 96.0), (112.0, 160.0)], speed: 1.02 }
+    assert s.fit_length(way, 42.0)
+    let p = s.project()
+    assert (p.bpm.at(0.0) - 122.4).abs() < 0.000001 && (p.bpm.at(16.0) - 102.0).abs() < 0.000001 && (p.bpm.at(32.0) - 122.4).abs() < 0.000001
+    let .Some(lane) = s.lane(control) else { return assert false }
+    assert lane.value_at(8.0) == 1.0 && lane.value_at(20.0) == 0.5 && lane.value_at(33.0) == 2.0
+    let starts = [c.start for c in p.clips]
+    starts.sort()
+    assert starts == [i.to_f64() * 4.0 for i in 0..20]
+    assert std.text.join(["${x.name}@${x.beat}" for x in p.markers], " ") == "Intro@0.0 Verse@16.0 Chorus@32.0 End@64.0"
+    assert (fit_end_s(s) - 42.0).abs() < 0.000001
+}
+
+test "a fit makes recordings follow its tempo, and says how long the song is" {
+    let s = fixture()
+    let _ = add_sample(mut s, 160000)
+    let id = s.add_clip(1, 2, 0.0) ?? 0
+    let ways = s.fit_ways(20.0)
+    assert ways.len() == 1 && ways[0].pieces == [(0.0, 20.0)]
+    assert s.fit_length(ways[0], 20.0)
+    let .Some(c) = s.clip(id) else { return assert false }
+    assert c.tempo == 60.0 && c.end(s.project().bpm) == 20.0 && s.project().bpm.at(0.0) > 60.0
+    assert (fit_end_s(s) - 20.0).abs() < 0.000001
+}
+
+test "a fit that needs less than a bar leaves a short bar behind" {
+    let s = Session.new()
+    let t = s.add_track("Keys") ?? 0
+    s.set_bpm(60.0)
+    for k in 0..10 { assert s.add_note_clip(t, "Bar", k.to_f64() * 4.0, 4.0, [notes.Note { start: 0.0, length: 4.0, pitch: 60 }]).is_some() }
+    // 12 or 16 seconds of whole bars are both too far from 15.
+    let ways = s.fit_ways(15.0)
+    assert !ways.is_empty() && s.fit_length(ways[0], 15.0)
+    assert !s.project().beats_per_bar.is_steady() && (fit_end_s(s) - 15.0).abs() < 0.000001
+}
+
+test "what cannot be fitted changes nothing" {
+    let s = fit_fixture()
+    let rev = s.revision()
+    assert s.fit_ways(4.0).is_empty() && s.fit_ways(std.f64.NAN).is_empty() && s.fit_ways(1000.0).is_empty() && Session.new().fit_ways(30.0).is_empty()
+    assert !s.fit_length(SongFit { pieces: [], speed: 1.0 }, 30.0) && !s.fit_length(SongFit { pieces: [(0.0, 20.0)], speed: 1.0 }, 30.0)
+    assert !s.fit_length(SongFit { pieces: [(20.0, 0.0), (100.0, 160.0)], speed: 1.0 }, 30.0)
+    assert !s.fit_length(SongFit { pieces: [(0.0, 160.0)], speed: 1.5 }, 30.0) && s.revision() == rev
+}

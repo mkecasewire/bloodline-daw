@@ -190,6 +190,8 @@ priv struct ExportRequest {
     range: str
     start_s: f64
     end_s: f64
+    // The song stops at `end_s` and nothing rings on.
+    ends: bool
     fold_tail: bool
     stems: bool
     effects: bool
@@ -639,11 +641,17 @@ priv fn Model.export_rate_of(m: Model, format: ExportFormat) -> u32 {
     }
 }
 
+// The beat where the main track has faded out for good, which ends the mix of the whole song to the frame.
+priv fn Model.export_end(m: Model) -> Option<f64> {
+    if m.export_ui.stems || m.export_is_film() || !(m.export_effective_range() is .Song) { .None } else { m.song.project().silent_from() }
+}
+
 /// Start and end of the chosen export range, in seconds.
 pub fn Model.export_bounds_s(m: Model) -> (f64, f64) {
     let p = m.song.project()
     match m.export_effective_range() {
-        .Song | .Parts => (0.0, session.beats_to_seconds(p.length(), p.bpm))
+        .Song => (0.0, session.beats_to_seconds(m.export_end() ?? p.length(), p.bpm))
+        .Parts => (0.0, session.beats_to_seconds(p.length(), p.bpm))
         .Loop => (session.beats_to_seconds(p.loop_start, p.bpm), session.beats_to_seconds(p.loop_end, p.bpm))
         .Selection => {
             if m.export_selection() is .Some((a, b)) {
@@ -733,6 +741,7 @@ pub fn Model.export_settings_json(m: Model) -> str {
         range
         start_s
         end_s
+        ends: m.export_end().is_some()
         fold_tail: m.export_ui.fold_tail
         stems: m.export_ui.stems
         effects: !m.export_ui.plain

@@ -1,0 +1,298 @@
+/// "Fit to a length…": ways to make the song last exactly so long, to listen to and to open as a variant of the song.
+namespace app;
+
+/// Asks the host for a variant of the song. It answers with `app_fit_name` and `app_fit_length`.
+pub const EFF_FIT_LENGTH: u32 = 308
+
+/// What the panel asks for.
+pub enum FitLengthMsg {
+    Open
+    /// A click inside the panel.
+    Ignore
+    Type { change: ui.FieldChange }
+    /// Finds ways for the length that is typed, or for so many seconds.
+    Find
+    Seconds { seconds: u32 }
+    Pick { way: u64 }
+    /// Plays the chosen way from its beginning, or stops it.
+    Hear
+    /// Plays what is around the next join, and after the last one the end.
+    HearJoin
+    Apply
+}
+
+pub struct FitLength {
+    field: ui.TextField = ui.TextField {}
+    /// The length that `ways` are for.
+    seconds: f64 = 0.0
+    ways: Vec<session.SongFit> = []
+    picked: u64 = 0
+    /// The join that is heard next; the end counts as one more.
+    join: u64 = 0
+    /// Why there are no ways.
+    note: str = ""
+    /// The song holds one of the ways in a gesture that is always taken back.
+    trial: bool = false
+    /// What becomes of the song once the host has kept the long one.
+    wanted: Option<(session.SongFit, f64)> = .None
+}
+
+priv const FIT_W: f64 = 480.0
+priv const FIT_H: f64 = 388.0
+priv const FIT_LINES: u64 = 7
+// How long before a join the song begins, in seconds.
+priv const FIT_LEAD_S: f64 = 3.0
+priv const FIT_LATE: str = "The song cannot be fitted now. Try again."
+
+/// Whether the song holds a way that is only being tried.
+pub fn Model.trying_fit(m: Model) -> bool { m.fit_length.trial && m.menu is .FitLength && m.song.in_gesture() }
+
+/// Takes a way that is being tried out of the song before anything else happens. True if the message only had to stop it.
+pub fn Model.end_fit(mut m: Model, msg: Msg) -> bool {
+    if !m.fit_length.trial || msg is .FitLength { .. } | .Hover { .. } { return false }
+    quiet_fit(mut m)
+    msg is .PlayStop | .Continue | .Stop
+}
+
+priv fn quiet_fit(mut m: Model) {
+    if !m.fit_length.trial { return }
+    m.fit_length.trial = false
+    if m.song.in_gesture() { m.song.cancel() }
+    if m.clock.playing { stop(mut m, session.beats_to_seconds(m.marker, m.bpm())) }
+    m.stale = true
+}
+
+/// Ends listening when the panel has closed, after Escape or a click outside.
+pub fn Model.check_fit(mut m: Model) {
+    if m.fit_length.trial && !m.trying_fit() { quiet_fit(mut m) }
+    if !(m.menu is .FitLength) && !m.fit_length.ways.is_empty() { m.fit_length.ways = [] }
+}
+
+/// Handles a message of the panel.
+pub fn Model.on_fit_length(mut m: Model, msg: FitLengthMsg) {
+    if msg is .Open {
+        if m.taking() { m.notice = stop_first("fit the song to a length"); return }
+        if m.song.project().clips.is_empty() { m.notice = "There are no clips to fit to a length yet."; return }
+        if m.fit_length.field.value.is_empty() { m.fit_length.field.set("30") }
+        m.menu = .FitLength
+        find_fits(mut m)
+        return
+    }
+    // Every message closes the menu, so it opens again here.
+    m.menu = .FitLength
+    m.stale = true
+    match msg {
+        .Open | .Ignore => ()
+        .Type { change } => {
+            quiet_fit(mut m)
+            let _ = m.fit_length.field.apply_change(change)
+            m.fit_length.ways = []
+            m.fit_length.note = "Press Enter to find ways."
+        }
+        .Find => find_fits(mut m)
+        .Seconds { seconds } => { m.fit_length.field.set("$seconds"); find_fits(mut m) }
+        .Pick { way } => if way < m.fit_length.ways.len() && way != m.fit_length.picked {
+            quiet_fit(mut m)
+            m.fit_length.picked = way
+            m.fit_length.join = 0
+        }
+        .Hear => if m.fit_length.trial { quiet_fit(mut m) } else { m.fit_length.join = 0; hear_fit(mut m, 0.0) }
+        .HearJoin => hear_join(mut m)
+        .Apply => ask_fit(mut m)
+    }
+}
+
+/// Seconds from "30", "29.5" or "1:30".
+priv fn parse_fit(text: str) -> Option<f64> {
+    let parts = text.trim().replace(",", ".").split(":")
+    if parts.len() > 2 { return .None }
+    let sum: f64 = 0.0
+    for part in parts {
+        let x = std.num.parse_f64(part.trim()) catch { std.Malformed => return .None }
+        if !(x >= 0.0 && x < 100000.0) { return .None }
+        sum = sum * 60.0 + x
+    }
+    .Some(sum)
+}
+
+priv fn find_fits(mut m: Model) {
+    quiet_fit(mut m)
+    m.fit_length.picked = 0
+    m.fit_length.join = 0
+    m.fit_length.ways = []
+    m.fit_length.note = ""
+    let seconds = parse_fit(m.fit_length.field.value) ?? 0.0
+    if !(seconds >= session.FIT_LEAST_S && seconds <= session.FIT_MOST_S) {
+        m.fit_length.note = "Type a length from 5 seconds to 15 minutes, such as 30 or 1:30."
+        return
+    }
+    m.fit_length.seconds = seconds
+    m.fit_length.ways = m.song.fit_ways(seconds)
+    if m.fit_length.ways.is_empty() { m.fit_length.note = "No bars of this song add up to that length. Try another one." }
+}
+
+priv fn FitLength.way(x: FitLength) -> Option<session.SongFit> { if x.picked < x.ways.len() { .Some(x.ways[x.picked].clone()) } else { .None } }
+
+// Puts the chosen way into the song and plays it from a second of it. False if that was not possible.
+priv fn hear_fit(mut m: Model, from: f64) {
+    let .Some(way) = m.fit_length.way() else { return }
+    if m.taking() { m.notice = stop_first("listen to the new length"); return }
+    if !m.fit_length.trial {
+        m.song.begin()
+        m.fit_length.trial = true
+        let _ = m.song.set_loop_on(false)
+        if !m.song.fit_length(way, m.fit_length.seconds) { quiet_fit(mut m); m.fit_length.note = FIT_LATE; return }
+    }
+    play(mut m, from)
+}
+
+priv fn hear_join(mut m: Model) {
+    let .Some(way) = m.fit_length.way() else { return }
+    let last = way.pieces.len() - 1
+    let k = m.fit_length.join
+    // The way must be in the song before its tempo can tell the time.
+    if !m.fit_length.trial { hear_fit(mut m, 0.0) }
+    if !m.fit_length.trial { return }
+    let beat: f64 = 0.0
+    for i in 0..=std.num.min(k, last) { beat += way.pieces[i].1 - way.pieces[i].0 }
+    hear_fit(mut m, std.f64.max(0.0, session.beats_to_seconds(beat, m.bpm()) - FIT_LEAD_S))
+    m.fit_length.join = if k >= last { 0 } else { k + 1 }
+}
+
+// The host keeps the long song first. Whether the way fits is known before that.
+priv fn ask_fit(mut m: Model) {
+    quiet_fit(mut m)
+    let .Some(way) = m.fit_length.way() else { return }
+    if m.taking() { m.notice = stop_first("fit the song to a length"); return }
+    m.song.begin()
+    let fits = m.song.fit_length(way, m.fit_length.seconds)
+    m.song.cancel()
+    if !fits { m.fit_length.note = "The song would be over the limits of a project in this length."; return }
+    m.fit_length.wanted = .Some((way, m.fit_length.seconds))
+    m.menu = .None
+    m.ask(EFF_FIT_LENGTH, 0.0)
+}
+
+/// What the variant is called; empty if nobody asked for one.
+pub fn Model.fit_name(m: Model) -> str { if m.fit_length.wanted is .Some((_, seconds)) { "${short_number(seconds, 2)} seconds" } else { "" } }
+
+/// Gives the song its new length now that the long one is kept, or forgets about it. False if nothing changed.
+pub fn Model.finish_fit(mut m: Model, go: bool) -> bool {
+    let wanted = std.mem.replace(mut m.fit_length.wanted, .None)
+    let .Some((way, seconds)) = move wanted else { return false }
+    if !go || m.taking() { return false }
+    if m.song.in_gesture() { m.song.commit() }
+    if m.clock.playing { stop(mut m, 0.0) }
+    if !m.song.fit_length(way, seconds) { return false }
+    m.marker = 0.0
+    m.range = .None
+    m.prune()
+    m.clamp_view()
+    m.stale = true
+    true
+}
+
+/// Writes the name of the variant that effect 308 asks for, if `out` is long enough. Returns the bytes it needs, 0 for none.
+@export("app_fit_name")
+pub fn app_fit_name(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    copy_text(s.model.fit_name(), mut out[0..len])
+}
+
+/// The long song is kept and the open one can take its new length; with `go` false there is no variant. False if nothing changed.
+@export("app_fit_length")
+pub fn app_fit_length(handle: u64, go: bool) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.finish_fit(go)
+}
+
+// Drawing
+
+// "Verse to Chorus, bars 5–20".
+priv fn fit_piece_text(m: Model, parts: [session.SongPart], from: f64, to: f64) -> str {
+    let (first, last) = ("", "")
+    for x in parts {
+        if x.from <= from + 0.001 { first = x.name.clone() }
+        if x.from < to - 0.001 { last = x.name.clone() }
+    }
+    let a = std.f64.floor(m.bars().bars(from) + 0.001).to_u64() + 1
+    let b = std.f64.ceil(m.bars().bars(to) - 0.001).to_u64()
+    let bars = if a >= b { "bar $a" } else { "bars $a\u{2013}$b" }
+    if first.is_empty() && last.is_empty() { "${bars[0..1].upper()}${bars[1..]}" } else if first == last || first.is_empty() { "$last, $bars" } else { "$first to $last, $bars" }
+}
+
+priv fn fit_way_text(way: session.SongFit) -> str {
+    let joins = way.pieces.len() - 1
+    let cut = if joins == 0 { "No joins" } else if joins == 1 { "1 join" } else { "$joins joins" }
+    let share = (way.speed - 1.0) * 100.0
+    let tempo = if share.abs() < 0.05 { "same tempo" } else { "${short_number(share.abs(), 1)}% ${if share > 0.0 { "faster" } else { "slower" }}" }
+    "$cut  \u{00b7}  $tempo"
+}
+
+priv fn fit_msg(move msg: FitLengthMsg) -> Msg { Msg.FitLength { msg } }
+
+priv fn fit_panel(mut v: ui.View<Msg>, m: Model) {
+    let x = m.fit_length
+    panel(mut v, m, std.f64.floor((m.w - FIT_W) / 2.0), std.f64.floor((m.h - FIT_H) / 2.0), FIT_W, FIT_H) { mut v =>
+        v.stack("dialog", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.rect("inside", ui.Box { w: .Fill, h: .Fill })
+            v.on_click(fit_msg(.Ignore))
+            v.decorative()
+            v.col("fit", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), gap: 6.0 }) { mut v =>
+                line(mut v, "title", "Fit to a length", 14.0, ui.FACE_SEMIBOLD, TEXT)
+                whole_line(mut v, "help", "Bars go out or come again until the song lasts exactly this long.", 11.0, 0, DIM_TEXT)
+                v.row("length", ui.Box { h: px(26.0), gap: 6.0, align: .Center }) { mut v =>
+                    let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(BUTTON_EDGE)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
+                    let spec = ui.FieldSpec { w: px(80.0), h: px(24.0), style, font: .Some(ui.Font.sized(12.0, 0)) }
+                    v.text_field("seconds", "Length in seconds, or minutes:seconds", x.field, spec, |move change| fit_msg(.Type { change }))
+                    v.on_key(.Enter, ui.Mods {}, fit_msg(.Find))
+                    v.on_key(.Escape, ui.Mods {}, Msg.Escape)
+                    line(mut v, "unit", "seconds", 11.0, 0, DIM_TEXT)
+                    v.space()
+                    for seconds in [15u32, 30, 60] {
+                        v.col_ix(seconds.to_u64(), ui.Box { w: .Hug }) { mut v =>
+                            button(mut v, "preset", "$seconds s", if !x.ways.is_empty() && x.seconds == seconds.to_f64() { .On } else { .Plain }, 48.0, 24.0, false, fit_msg(.Seconds { seconds }))
+                        }
+                    }
+                }
+                if !x.note.is_empty() { whole_line(mut v, "note", x.note, 11.0, 0, TEXT) }
+                for i in 0..x.ways.len() {
+                    v.row_at("way", i, ui.Box { w: .Fill, h: px(28.0) }) { mut v =>
+                        let text = "${i + 1}.  ${fit_way_text(x.ways[i])}"
+                        value_button(mut v, "pick", "Way ${i + 1}", text, if i == x.picked { .On } else { .Plain }, FIT_W - 34.0, 26.0, ui.Font.sized(12.0, 0), fit_msg(.Pick { way: i }))
+                        v.describe(ui.SELECTABLE | if i == x.picked { ui.SELECTED } else { 0 }, fit_way_text(x.ways[i]))
+                    }
+                }
+                if x.way() is .Some(way) {
+                    let parts = m.song.song_parts()
+                    let count = way.pieces.len()
+                    let shown = if count > FIT_LINES { FIT_LINES - 1 } else { count }
+                    v.col("pieces", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                        for i in 0..shown { v.row_at("piece", i, ui.Box { w: .Fill, h: px(16.0) }) { mut v => whole_line(mut v, "text", fit_piece_text(m, parts, way.pieces[i].0, way.pieces[i].1), 11.0, 0, TEXT) } }
+                        if shown < count { whole_line(mut v, "more", "and ${count - shown} more pieces", 11.0, 0, DIM_TEXT) }
+                    }
+                }
+                v.space()
+                whole_line(mut v, "stays", "The result opens as a variant. This song stays as it is.", 11.0, 0, DIM_TEXT)
+                let none = x.ways.is_empty()
+                v.row("bottom", ui.Box { h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
+                    fit_button(mut v, "hear", if x.trial { "Stop listening" } else { "Listen" }, 96.0, none, .Hear)
+                    v.describe(if none { ui.DISABLED } else { 0 }, "Plays the chosen way from the beginning. The song stays as it is.")
+                    fit_button(mut v, "join", if x.way() is .Some(way) && x.join + 1 < way.pieces.len() { "Hear join ${x.join + 1}" } else { "Hear the end" }, 96.0, none, .HearJoin)
+                    v.describe(if none { ui.DISABLED } else { 0 }, "Plays from three seconds before it. Press again for the next one.")
+                    v.space()
+                    button(mut v, "cancel", "Cancel", .Plain, 72.0, 26.0, false, Msg.Escape)
+                    button(mut v, "apply", "Open as a variant", if none { .Off } else { .On }, 124.0, 26.0, false, fit_msg(.Apply))
+                    if none { v.describe(ui.DISABLED, "") }
+                }
+            }
+        }
+    }
+}
+
+priv fn fit_button(mut v: ui.View<Msg>, key: str, label: str, w: f64, none: bool, move msg: FitLengthMsg) {
+    button(mut v, key, label, if none { .Off } else { .Plain }, w, 26.0, false, fit_msg(move msg))
+}

@@ -8,6 +8,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Make the song exactly 30 seconds long.** Bloodline proposes which bars stay, for 15, 30, 60 or any number of seconds, and you hear
+  the joins first. [Fit to a length…](app) Read more in [The arrangement](arrangement.md).
 - **Find your own sounds by star, group or search words.** Open [My sounds…](app), pick a sound and
   choose **Rename** to add details. Drag a sound from the Sounds list to a track or launcher column.
   [Save your own sounds](sound.md)

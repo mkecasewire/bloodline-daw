@@ -1,0 +1,57 @@
+/// Drives "Fit to a length…" with real events.
+namespace app
+
+// 16 bars of 2 seconds on one track.
+priv fn length_rig() -> Rig {
+    let r = Rig.new()
+    let id = r.m.song.samples()[0].id
+    let track = r.m.song.project().tracks[0].id
+    for i in 0..16 { assert r.m.song.add_clip(track, id, i.to_f64() * 4.0).is_some() }
+    for (beat, name) in [(0.0f64, "Verse"), (32.0, "Chorus")] { assert r.m.song.add_marker(beat, name).is_some() }
+    r.m.on_fit_length(.Open)
+    r.redraw()
+    r
+}
+
+test "the panel proposes ways, plays their joins and leaves the song as it is" {
+    let r = length_rig()
+    let before = r.m.song.save()
+    r.press_button("15 s")
+    assert r.m.fit_length.seconds == 15.0 && !r.m.fit_length.ways.is_empty() && r.m.fit_length.ways[0].pieces.len() == 2
+    r.press_button("Hear join 1")
+    // The new song plays three seconds before the join.
+    let join = r.m.fit_length.ways[0].pieces[0].1
+    assert r.m.clock.playing && (r.m.clock.at - (session.beats_to_seconds(join, r.m.bpm()) - 3.0)).abs() < 0.001
+    assert r.m.song.project().length() < 32.0 && r.m.saved() == before
+    r.press_button("Hear the end")
+    assert r.m.clock.playing && r.m.clock.at > 10.0
+    r.press_button("Stop listening")
+    assert !r.m.clock.playing && r.m.menu is .FitLength && r.m.song.save() == before
+    r.press_button("Listen")
+    r.key(0, 27.0)
+    assert !r.m.clock.playing && r.m.menu is .None && r.m.song.save() == before
+}
+
+test "the song takes its new length only once the host has kept the long one" {
+    let r = length_rig()
+    let before = r.m.song.save()
+    r.m.on_fit_length(.Seconds { seconds: 15 })
+    r.redraw()
+    r.press_button("Open as a variant")
+    assert r.m.effects.view_of().any({ e => e.0 == EFF_FIT_LENGTH }) && r.m.fit_name() == "15 seconds" && r.m.song.save() == before
+    assert r.m.finish_fit(true) && !r.m.finish_fit(true)
+    let (from, to) = r.m.export_bounds_s()
+    assert from == 0.0 && (to - 15.0).abs() < 0.000001 && r.m.export_settings_json().contains("\"ends\":true")
+    assert r.m.song.undo() && r.m.song.save() == before
+}
+
+test "a length is typed in seconds or minutes, and what is no length is refused" {
+    assert parse_fit("30") == .Some(30.0) && parse_fit(" 1:30 ") == .Some(90.0) && parse_fit("29,97") == .Some(29.97)
+    for text in ["", "a", "1:2:3", "-5", ":"] { assert parse_fit(text).is_none() }
+    let r = length_rig()
+    for text in ["", "2"] {
+        r.m.fit_length.field.set(text)
+        r.m.on_fit_length(.Find)
+        assert r.m.fit_length.ways.is_empty() && r.m.fit_length.note.contains("5 seconds")
+    }
+}

@@ -832,7 +832,9 @@ export async function exportFiles({
   const normalize = !goal && !!settings.normalize
   const targetDb = Number.isFinite(settings.target_db) ? settings.target_db : -1
   const foldTail = range === 'loop' && !!settings.fold_tail
-  const songEnd = planSeconds(plan)
+  // A song whose main track fades out for good ends there, and nothing rings on.
+  const ends = range === 'song' && !!settings.ends && settings.end_s > 0
+  const songEnd = ends ? settings.end_s : planSeconds(plan)
   const pieces = range === 'parts' ? (settings.parts ?? []).filter((piece) => piece.start_s < Math.min(piece.end_s, songEnd)) : [null]
   if (!pieces.length) throw Error('The song has no named part to export')
   const whole = range === 'song' || range === 'parts'
@@ -887,7 +889,7 @@ export async function exportFiles({
       rendered.push(await renderMix(engine, plan, projectRate, {
         startSec: from,
         endSec: to,
-        ringOut: whole,
+        ringOut: whole && !ends,
         foldTail,
         maxFrames: Math.ceil(maxSeconds * projectRate) + 1,
         onProgress: (p) => onProgress(0.05 + ((played + p * (to - from)) / seconds) * 0.45, 'Rendering…'),
@@ -902,7 +904,7 @@ export async function exportFiles({
     for (const [r, rate] of rates.entries()) {
       const made = []
       for (const [i, mix] of rendered.entries()) {
-        const targetFrames = Math.max(1, Math.round(whole ? (mix.frames * rate) / projectRate : (endSec - startSec) * rate))
+        const targetFrames = Math.max(1, Math.round(whole && !ends ? (mix.frames * rate) / projectRate : (endSec - startSec) * rate))
         if (projectRate === rate && !(foldTail && mix.frames !== targetFrames)) {
           made.push(mix)
           continue

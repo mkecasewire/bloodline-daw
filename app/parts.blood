@@ -193,13 +193,14 @@ pub fn Model.part_context(mut m: Model, x: f64, y: f64) {
 pub fn ruler_menu(mut v: ui.View<Msg>, m: Model, x: f64) {
     let w = 200.0
     let part = part_around(m, m.marker)
-    let h = (if part.is_some() { 7.0 } else { 5.0 }) * ITEM_H
+    let h = (if part.is_some() { 8.0 } else { 6.0 }) * ITEM_H
     panel(mut v, m, x, m.lanes_y(), w, h) { mut v =>
         shortcut_item(mut v, "Name this part", m.key_or("Shift+M", ""), w, Msg.Part { msg: .Add })
         if part.is_some() {
             item(mut v, "loop", "Loop this part", w, false, Msg.Part { msg: .Loop { beat: .None } })
             item(mut v, "order", "Order of the parts…", w, false, Msg.PartOrder { msg: .Open })
         }
+        item(mut v, "fit", "Fit to a length…", w, false, Msg.FitLength { msg: .Open })
         item(mut v, "time", "Tempo and time signature…", w, false, Msg.Time { msg: .Open })
         item(mut v, "ruler-bars", "Ruler: Bars", w, m.ruler is .Bars, Msg.SetRuler { mode: .Bars })
         item(mut v, "ruler-time", "Ruler: Time", w, m.ruler is .Time, Msg.SetRuler { mode: .Time })
