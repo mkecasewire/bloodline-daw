@@ -100,6 +100,7 @@ export function openBackup({ songs, last, remind, onRemind, manyFiles, save, rea
     status.textContent = said
     const total = songs.reduce((sum, song) => sum + song.bytes, 0)
     add(body, 'p', `Saves ${count(songs.length, 'song')} with their recordings (${size(total)}), your own sounds and your settings. Keep the backup on another disk or online.`)
+    add(body, 'p', 'Closing the last private window clears songs and recordings saved in private browsing. Back them up first.')
     if (manyFiles) add(body, 'p', 'This browser saves it as a download. More than 1 GB comes as several files, and all of them belong to the backup.')
     add(add(body, 'p'), 'small', 'Earlier versions of songs stay out. So does sound that VST3 plugins have processed: the Bloodline Companion makes it again. On a computer without it, those tracks play without their plugins.')
     add(body, 'p', lastBackup(last))

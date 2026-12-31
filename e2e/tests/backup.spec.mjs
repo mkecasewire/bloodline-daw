@@ -93,7 +93,7 @@ async function visitor(browser, profile) {
 }
 
 /** Imports a file of `seconds` into a song and makes `count` songs of it, each with audio of its own. */
-async function fill(user, count, seconds) {
+async function fill(user, count, seconds, packSecond = false) {
   await user.app()
   const file = tone(test.info().outputPath('tone.wav'), seconds)
   const chooser = user.page.waitForEvent('filechooser')
@@ -102,7 +102,7 @@ async function fill(user, count, seconds) {
   await expect(user.page.locator('[aria-label*="tone"]').first()).toBeAttached({ timeout: 60_000 })
   await user.page.waitForTimeout(3000)
   await user.page.goto(`${address}/blank`)
-  await user.page.evaluate(async (count) => {
+  await user.page.evaluate(async ({ count, packSecond }) => {
     const { openStore } = await import('/store.js')
     const { createFlacStorage } = await import('/flac-storage.js')
     const { loadEngine } = await import('/audio.js')
@@ -112,19 +112,40 @@ async function fill(user, count, seconds) {
     if (!samples.size) throw Error('the import was not stored')
     const project = JSON.parse(new TextDecoder().decode(json))
     for (let i = 2; i <= count; i++) {
-      for (const { channels } of samples.values()) for (const channel of channels) for (let at = i; at < channel.length; at += 100) channel[at] = i / 1000
+      for (const { channels } of samples.values()) for (const channel of channels) {
+        for (let at = i; at < channel.length; at += 100) channel[at] = i / 1000
+        // Only exact integer PCM can be packed. Later songs keep their fractional edits.
+        if (packSecond && i === 2) for (let at = 0; at < channel.length; at++) channel[at] = Math.round(channel[at] * 32768) / 32768
+      }
       if (!(await store.openProject(new TextEncoder().encode(JSON.stringify({ ...project, project: { ...project.project, name: `Song ${i}` } })), samples))) throw Error('not stored')
+      if (packSecond && i === 2) await store.settled()
     }
-  }, count)
+  }, { count, packSecond })
 }
 
 test('20 songs come back in an empty browser, equal by checksum', async ({ browser }) => {
   const from = await visitor(browser)
-  await fill(from, 20, 1)
+  await fill(from, 20, 1, true)
+  // Check the stored formats before comparing the decoded audio by checksum.
+  const formats = await from.page.evaluate(async () => {
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open('bloodline')
+      request.onsuccess = () => resolve(request.result)
+      request.onerror = () => reject(request.error)
+    })
+    const samples = db.transaction('samples').objectStore('samples').getAll()
+    db.close()
+    return new Promise((resolve, reject) => {
+      samples.onsuccess = () => resolve(samples.result.map((sample) => sample.format ?? 'raw'))
+      samples.onerror = () => reject(samples.error)
+    })
+  })
+  expect(formats).toEqual(expect.arrayContaining(['flac', 'raw']))
   const before = await from.songs()
   expect(before.length).toBe(20)
   await from.app()
   await from.panel()
+  await expect(from.page.locator('#backup')).toContainText('Closing the last private window clears songs and recordings')
   const waiting = from.page.waitForEvent('download')
   await from.page.getByRole('button', { name: 'Back up', exact: true }).click()
   const path = test.info().outputPath('all.bloodbackup')
