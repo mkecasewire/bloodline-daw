@@ -1,0 +1,23 @@
+namespace app
+
+test "sing along places notes in song seconds and practises a missed place without editing the song" {
+    let r = Rig.empty()
+    let track = r.m.song.add_track("Melody") ?? 0
+    let _ = r.m.song.set_tempo(0.0, 120.0, false)
+    assert r.m.song.add_note_clip(track, "Verse", 4.0, 4.0, [
+        notes.Note { start: 1.0, length: 1.0, pitch: 69 },
+        notes.Note { start: 2.0, length: 1.0, pitch: 72, mute: true }
+    ]).is_some()
+    let before = r.m.song.save()
+    let guides = sing_guides(r.m)
+    assert guides.len() == 1 && guides[0].track == track && guides[0].notes.len() == 1
+    let n = guides[0].notes[0]
+    assert n.start == 2.5 && n.end == 3.0 && n.pitch == 69
+    r.m.clock.playing = true
+    assert !sing_again(mut r.m, n.start)
+    r.m.clock.playing = false
+    assert sing_again(mut r.m, n.start) && r.m.range.is_none() && r.m.song.loops()
+    assert r.m.song.project().loop_start == 3.0 && r.m.song.project().loop_end == 7.0
+    close_practice(mut r.m)
+    assert r.m.song.save() == before
+}
