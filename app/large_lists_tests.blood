@@ -1,0 +1,48 @@
+/// Tests for lists that are kept from one letter to the next: they show the same as lists made anew.
+namespace app;
+
+// One letter at a time into the search, as a person types it.
+priv fn type_to_find(mut r: Rig, text: str) {
+    for i in 0..text.len() {
+        let end = r.m.find.field.value.len()
+        let change = ui.FieldChange { operation: .Type, selection: ui.doc.Selection { anchor: end, caret: end }, text: text[i..i + 1].clone(), time_ns: r.t, basis: .Some(r.m.find.field.rev) }
+        let _ = on(mut r.m, .Find { msg: .Typed { change } }, ui.Cmds.new())
+    }
+    assert r.m.find.field.value.ends_with(text)
+}
+
+priv fn lines_found(r: Rig) -> Vec<str> { ["${f.name} | ${f.side} | ${f.why} | ${f.place}" for f in r.m.find.found] }
+
+test "the search finds the same letter by letter as at once" {
+    for text in ["bass", "add reverb", "export", "e", "my voice is quiet", "warm pad", "2:14"] {
+        let r = synth_rig()
+        r.key(CTRL, 107.0)
+        type_to_find(mut r, text)
+        let typed = lines_found(r)
+        r.m.look_up()
+        assert typed == lines_found(r) && !typed.is_empty()
+    }
+}
+
+test "the search finds a track that came while it was open" {
+    let r = synth_rig()
+    r.key(CTRL, 107.0)
+    type_to_find(mut r, "zi")
+    assert !r.m.find.found.view_of().any({ f => f.target is .Track { .. } })
+    let id = r.m.song.add_track("Zither") ?? 0
+    type_to_find(mut r, "t")
+    assert r.m.find.found[0].target == (Target.Track { id })
+}
+
+test "the list of sounds starts with the open instrument, and has silent ones only for themselves" {
+    let r = synth_rig()
+    for own in [catalog.SYNTH, catalog.SAMPLER, catalog.KICK, catalog.SYNTH] {
+        r.m.browse.kind = own
+        r.m.list_sounds()
+        let kinds: Vec<u32> = [own]
+        for k in catalog.INSTRUMENTS { if k != own && k != catalog.SAMPLER && k != catalog.GRANULAR { kinds.push(k) } }
+        let names: Vec<str> = []
+        for k in kinds { for i in catalog.shown_order(k, sound_count(k)) { if sound(k, i) is .Some(p) { names.push("$k ${p.name}") } } }
+        assert ["${row.kind} ${row.name}" for row in r.m.browse.rows] == names
+    }
+}

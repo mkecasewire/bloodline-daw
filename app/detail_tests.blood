@@ -1,0 +1,25 @@
+/// The place of a clip typed below the tracks.
+namespace app;
+
+test "the start of a clip is typed as bars, as time or with frames" {
+    let r = Rig.new()
+    let id = r.m.song.project().clips[0].id
+    r.m.picked = [id]
+    r.m.strip.fps = 25.0
+    r.redraw()
+    for (text, beat) in [("5.1.1", 16.0f64), ("0:10.5", 21.0), ("12.25 s", 24.5), ("00:00:15:05", 30.4)] {
+        let (x, y, w, h) = r.control("Start")
+        r.click(0, x + w / 2.0, y + h / 2.0)
+        let field = ui.TextField {}
+        field.set(text)
+        assert r.m.edit is .Some(e) && e.what == (Editing.Clip { id, field: .Start })
+        r.m.edit = .Some(Edit { what: .Clip { id, field: .Start }, field, focused: true })
+        r.key(0, 13.0)
+        assert r.m.song.clip(id) is .Some(c) && std.f64.abs(c.start - beat) < 0.000001
+    }
+    // Frame 25 of 25, a time without a colon too many, and with timecode a moment before the song.
+    for text in ["00:00:15:25", "1:2:3:4:5", "soon"] { assert r.m.parse_place(text).is_none() }
+    r.m.sync.on = true
+    r.m.sync.code.on = true
+    assert r.m.parse_place("01:00:02:00") is .Some(x) && std.f64.abs(x - 4.0) < 0.000001 && r.m.parse_place("00:59:59:00").is_none()
+}

@@ -188,6 +188,32 @@ pub fn parse_jump(text: str, tempo: session.Tempo, meter: session.Meter) -> Opti
     if beat.is_finite() && beat >= 0.0 && beat <= session.MAX_BEATS { .Some(beat) } else { .None }
 }
 
+/// Parses a place in the song as `parse_jump` does, or as `00:02:14:12` with frames: timecode where the ruler shows that, otherwise the clock of the video.
+pub fn Model.parse_place(m: Model, text: str) -> Option<f64> {
+    let parts = [p.clone() for p in text.trim().replace(";", ":").split(":")]
+    if parts.len() != 4 { return parse_jump(text, m.bpm(), m.bars()) }
+    let seconds: f64 = 0.0
+    if m.sync.shows_timecode() {
+        let code = m.sync.code
+        let at = timecode_frames(timecode_parsed(text, code.rate) ?? return .None, code.rate)
+        let first = timecode_frames(code.start, code.rate)
+        if at < first { return .None }
+        seconds = (at - first).to_f64() / timecode_fps(code.rate)
+    } else {
+        let rate = std.f64.round(m.strip.fps).to_u64()
+        let most: [u64; 4] = [28, 60, 60, rate]
+        let frames: u64 = 0
+        for i in 0..4 {
+            let n = std.num.parse_u64(parts[i].trim()) catch { std.Malformed { .. } | std.Overflow { .. } => return .None }
+            if n >= most[i] { return .None }
+            frames = frames * most[i] + n
+        }
+        seconds = frames.to_f64() / m.strip.fps
+    }
+    let beat = session.seconds_to_beats(seconds, m.bpm())
+    if beat <= session.MAX_BEATS { .Some(beat) } else { .None }
+}
+
 /// Parses a command search query as a jump destination.
 pub fn parse_jump_query(text: str, tempo: session.Tempo, meter: session.Meter) -> Option<f64> {
     parse_jump(text, tempo, meter)

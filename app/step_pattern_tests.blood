@@ -123,5 +123,5 @@ test "a pattern to start from changes the grid, and lanes leave the steps alone"
     let track = r.m.song.project().tracks[0].id
     let mine = [c.param for c in controls_of(r.m, track) if c.target == edited(r) && r.m.song.control_range(c).is_some()]
     assert mine == [i for i in 0..catalog.PATTERN_STEP]
-    assert choice_text(catalog.NOTE_PATTERN, catalog.PATTERN_DIRECTION, 2.0) == "There and back"
+    assert choice_text(NoteNames {}, catalog.NOTE_PATTERN, catalog.PATTERN_DIRECTION, 2.0) == "There and back"
 }

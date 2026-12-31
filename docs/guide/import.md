@@ -40,7 +40,8 @@ click **Import**, or **Cancel** to leave the song as it is.
 - Ties and triplets keep their time, and instruments such as a clarinet sound at the pitch you hear. Marks such as
   **p** and **ff** set how loud the notes are, and crescendos and diminuendos lead from one to the next. Pedal marks hold the notes.
 - Grace notes, trills, mordents, turns, tremolos and slides become notes, as fast as a player would play them at this tempo. They
-  take their time from their own note, so the beat stays. **Play the ornaments** in the preview turns them off.
+  take their time from their own note, so the beat stays. A tremolo between two chords plays them in turn, and a slide to nowhere
+  falls off at the end of its note. **Play the ornaments** in the preview turns them off.
 - Arpeggios are rolled. At a fermata the tempo halves, so that the note lasts longer
   and the bars stay in place.
 - A pickup bar takes the end of the first bar, so that the bars after it are where the song has its bar lines.
@@ -67,9 +68,9 @@ can also drop an `.abc` file, or choose one with **Import sheet music…**.
 - **Play the chords too** adds a guitar and a bass that follow the chord names.
 
 - Grace notes `{ga}`, rolls `~`, trills `T`, mordents, turns, slides and tremolos are played as notes of the key. Click **Play the
-  ornaments** to have the plain tune.
-- Jumps such as `!D.C.alfine!` and `!D.S.alcoda!` are played out, with the last ending of each repeat. Only the first jump counts, and
-  none in a tune whose sections have an order of their own.
+  ornaments** to have the plain tune. Grace notes before a rest are left out.
+- Jumps such as `!D.C.alfine!` and `!D.S.alcoda!` are played out, with the last ending of each repeat. A second jump on the way is followed too,
+  but none in a tune whose sections have an order of their own.
 
 Other signs, such as those for bows and staccato, and instructions for printing do not come in. A tune without a tempo plays at 120 BPM.
 A tempo that is only a number, such as `Q:60`, counts quarter notes, or the beat of 6/8 and its like. A voice with `%%MIDI channel 10`
@@ -112,14 +113,17 @@ What comes along:
 
 - Audio items with their name, volume, pan, fades, loops, playback rate and pitch, also when they play backwards or
   only a part of a file. Where two items overlap at their ends, they cross over.
-- MIDI items with their notes, bend, modulation, pressure and pedal. They play on the plugin of the track. Without
+- MIDI items with their notes, bend, modulation, pressure and pedal. Bends keep their range of up to 24 semitones, if the item says
+  how far they go; without a word it is two. Notes with a channel each (MPE) keep their own bends, slide and pressure. If
+  such notes come without a word about MPE and how far they bend, 48 semitones is a guess. The list says so, and **Bend by 2 semitones** below
+  it changes that before you import. They play on the plugin of the track. Without
   one, a track with drums gets the drum machine and any other the Synth.
 - The tempo and its changes, time signatures such as 3/4 or 7/8, markers and regions.
 - Folders as groups, colours, volume, pan and mute with their automation, sends, and tracks that receive them.
 - VST3 plugins with their settings and automation, if you have the plugins. ReaEQ, ReaComp and the JS effect
   **delay/delay** become our closest effects.
 
-What stays behind is in the list before you import, and later under **What the import changed…** in the project menu.
+What stays behind is in the list before you import, and later under **Project › What the import changed…** in the project menu.
 The main things are effects and envelopes of single items, stretch markers, automation items, the settings of VST2
 plugins, and REAPER’s other effects such as ReaDelay. Only the chosen take and the lanes that
 play come in. Render those parts to audio in REAPER first if you need their exact sound.
@@ -146,6 +150,7 @@ Recordings come in where they are heard, also from clips inside clips, as Bitwig
   four times as fast or as slow as it was made keeps its own speed.
 - Clips lie right also in songs that change tempo, and where the file gives their places in seconds.
 - Crossfades stay crossfades: the two clips touch in the middle of them. Linked clips stay linked and change together.
+- Clips that are switched off come in muted. Select one and press **Alt+M** to hear it. One that lies over a clip you hear is left out.
 - If a song has more than 10,000 clips or 200,000 notes, the tracks that fit bring theirs. The preview names the tracks that stay empty.
 
 Tracks with notes play our Synth; choose other instruments afterwards. Other effects and plugins are left out, and the preview says how many. **Save as DAWproject** writes the same things;
@@ -166,17 +171,18 @@ session…** in the project menu, or drop the file on the window. Import makes a
 Clips keep their names, places, hidden ends, fades, crossfades and gain. Volume that moves becomes a [level line](arrangement.md) on
 each clip. A line of more than 32 points is spread over several clips that touch. Pan comes along, and as [automation](automation.md)
 if it moves. Mute and solo of tracks come along from Media Composer. Two mono recordings that are the sides of a stereo track
-become one stereo recording, and markers become named parts of the song.
+become one stereo recording, and markers become named parts of the song. Muted clips come in muted: select one and press **Alt+M** to hear it.
 
 Recordings with three to eight channels are mixed to stereo. Click **Use single tracks** in the preview to get a track for each channel
 instead.
 
 An AAF file has no tempo, so the song gets 120 beats a minute, and clips lie where they were in time. The song begins at 0:
-the time of day stays in **What the import changed…** in the project menu.
+the time of day stays in **Project › What the import changed…** in the project menu.
 
 Not read: pictures, plugin effects, sends, clips that play at another speed, and audio in MXF files.
 The curves of fades are not kept, and recordings with more than eight channels are mixed to stereo. Single channels
-of such a recording come only from WAV files and audio in the session. Old OMF files cannot be opened.
+of such a recording come from WAV and AIFF files and audio in the session, not from packed audio. Two mono tracks that are the same
+but for their channel, with names that end in L and R (`Choir.L` and `Choir.R`), become one stereo track. Old OMF files cannot be opened.
 
 ## Import an Ardour session
 
@@ -188,8 +194,10 @@ The preview lists the recordings, which of them are missing, and what stays behi
 
 - Tracks and buses with their names, colours, volume, pan, mute and solo. A bus becomes a group of the tracks that only play through it,
   or a return if sends reach it.
-- Automation of volume and pan that is switched on.
-- Regions with their place, their start inside the file, level, level line and fades. Muted ones come in silent. Where regions lie in
+- Automation of volume and pan that is switched on. Lines that Ardour bends stay bent, with points between where one bend cannot follow.
+  The preview names lines that are still more than 1 dB off.
+- Two mono tracks with the same regions and settings, no plugins, and names that end in L and R or .L and .R become one stereo track.
+- Regions with their place, their start inside the file, level, level line and fades. Muted ones come in muted. Where regions lie in
   layers, you hear the top one, and the lower ones are cut where it covers them. A fade at its ends becomes a crossfade.
 - A region that lets lower ones through (not opaque) goes on a second track beside the first, so you hear both. So does a muted region
   with others over or under it.
@@ -216,7 +224,7 @@ their places, their hidden ends, their stretch and pitch, and their volume envel
 named parts of the song. A stereo track whose two channels were cut in different places becomes two tracks, left and right.
 
 Live effects, the time track, MIDI tracks and the ends of labels that mark a range do not come along. Render the effects in Audacity
-first if you need them. Audio that is missing stays silent, and **What the import changed…** in the project menu says how much.
+first if you need them. Audio that is missing stays silent, and **Project › What the import changed…** in the project menu says how much.
 
 The project file itself can be very large, because only the audio in use is read, piece by piece. That audio must fit in the
 memory of the browser.

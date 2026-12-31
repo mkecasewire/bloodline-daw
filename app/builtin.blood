@@ -250,12 +250,12 @@ priv fn Model.builtin_details(m: Model, index: u64, tonic: Option<u32>) -> str {
     if phrase_of(index) is .Some(p) { return m.phrase_details(p) }
     if played_index(index) is .Some(i) {
         if sounds.PLAYED_LOOPS[i].part is .Drums { return "2 bars, drums" }
-        return "2 bars, ${key_words(m.played_key())}"
+        return "2 bars, ${m.key_words(m.played_key())}"
     }
     if m.sample_file(index).is_some() { return m.file_details(index) }
     if sounds.SOUNDS[index].seconds > 0.0 { return "${short_number(sounds.SOUNDS[index].seconds, 0)} seconds, repeats" }
     if sounds.SOUNDS[index].timing.is_none() { return "" }
-    let key = if written_key(index) is .Some((root, mode)) { ", ${KEYS[(tonic ?? root).to_u64()]}$mode" } else { "" }
+    let key = if written_key(index) is .Some((root, mode)) { ", ${m.tone((tonic ?? root).to_i32())}$mode" } else { "" }
     "${tempo_text(m.tempo_here().bpm)}$key"
 }
 
@@ -468,11 +468,11 @@ priv fn draw_sound(mut v: ui.View<Msg>, m: Model, index: u64, part: Option<u64>)
     if !m.is_sound(index) { return }
     let chosen = m.preview.sound == .Some(index)
     let ink = if chosen { WHITE } else { TEXT }
-    let bg = fill(mut v, if chosen { CHOSEN } else { PANEL })
+    let bg = row_fill(mut v, if chosen { CHOSEN } else { PANEL }, chosen)
     let name = m.sound_title(index)
     let indent = if part.is_some() { 0.0 } else { m.sound_indent(index) }
     // The key in short, such as Am, or the mood of a phrase.
-    let key = if written_key(index) is .Some((root, mode)) { "${KEYS[(m.builtin.tonic ?? root).to_u64()]}${if mode == " minor" { "m" } else { "" }}" } else if m.sample_file(index) is .Some(f) && f.key is .Some(k) { k.short() } else if phrase_of(index) is .Some(p) { mood_word(p.mood) } else { "" }
+    let key = if written_key(index) is .Some((root, mode)) { "${m.tone((m.builtin.tonic ?? root).to_i32())}${if mode == " minor" { "m" } else { "" }}" } else if m.sample_file(index) is .Some(f) && f.key is .Some(k) { k.short(m.prefs.notes) } else if phrase_of(index) is .Some(p) { mood_word(p.mood) } else { "" }
     let wide: f64 = if phrase_of(index).is_some() { 50.0 } else { 35.0 }
     let row = if part is .Some(p) { if p == STARS { "starred" } else { "recent" } } else { "sound" }
     v.stack_at(row, index, ui.Box { h: px(FILE_H), style: bg }) { mut v =>
@@ -504,7 +504,7 @@ pub fn draw_builtin_key(mut v: ui.View<Msg>, m: Model) {
     if phrase_of(m.preview.sound ?? 0) is .Some(p) { draw_phrase_key(mut v, m, p); return }
     let style = v.style(ui.Style { color: .Some(rgb(TEXT)), font: ui.Font.sized(10.5, 0) })
     v.text_box("key-label", "Loops at ${tempo_text(m.tempo_here().bpm)} in", px(118.0), px(14.0), style)
-    let text = if m.builtin.tonic is .Some(t) { KEYS[t.to_u64()] } else { "Own key" }
+    let text = if m.builtin.tonic is .Some(t) { m.tone(t.to_i32()) } else { "Own key" }
     group(mut v, "key") { mut v =>
         value_button(mut v, "tonic", "Key of the loops", text, .Plain, 62.0, 20.0, ui.Font.aligned(11.0, 0, .Left), Msg.Open { menu: .BuiltinKey })
     }
@@ -519,7 +519,7 @@ pub fn draw_builtin_keys(mut v: ui.View<Msg>, m: Model) {
         item(mut v, "own", "Own key", w, m.builtin.tonic.is_none(), Msg.Builtin { msg: .Key { tonic: .None } })
         for i in 0..12u64 { v.col_ix(i, ui.Box {}) { mut v =>
             let tonic: Option<u32> = .Some(i.to_u32())
-            item(mut v, "key", KEYS[i], w, m.builtin.tonic == tonic, Msg.Builtin { msg: .Key { tonic } })
+            item(mut v, "key", m.tone(i.to_i32()), w, m.builtin.tonic == tonic, Msg.Builtin { msg: .Key { tonic } })
         } }
         item(mut v, "fit", "Fit my files to the song", w, !m.builtin.fit.off, Msg.Builtin { msg: .Fit { msg: .Toggle } })
         item(mut v, "sort", "Best fitting files first", w, m.builtin.fit.sorted, Msg.Builtin { msg: .Fit { msg: .Sort } })
@@ -540,8 +540,8 @@ pub fn draw_builtin_drop(mut v: ui.View<Msg>, m: Model) {
     let from = std.f64.max(0.0, m.x_of(beat))
     let to = std.f64.min(m.timeline_w(), m.x_of(beat) + std.f64.max(beats * m.zoom, 7.0 * name.len().to_f64() + 12.0))
     if tall <= 0.0 { return }
-    block(mut v, m.timeline_x() + from, top, to - from, tall, rgb(ON).with_alpha(0.35))
     block(mut v, m.timeline_x() + from, top, to - from, std.f64.min(tall, CLIP_HEAD_H), rgb(ON))
+    picked_span(mut v, from, to, m.timeline_x(), m.timeline_w(), top, tall, rgb(ON).with_alpha(0.35))
     write(mut v, name, m.timeline_x() + from + 5.0, top, to - from - 6.0, 14.0, WHITE, ui.Font.sized(11.0, 0))
 }
 

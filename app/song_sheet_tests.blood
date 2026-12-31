@@ -117,3 +117,16 @@ test "the panel, the menu and the search ask for the sheet" {
     r.press_button("Sheet…")
     assert r.m.effects.contains((SHOW_SONG_SHEET, 0.0))
 }
+
+test "a part and a line in brackets with one name at one place are one heading" {
+    let r = Rig.new()
+    assert r.m.song.add_marker(4.0, "Chorus").is_some()
+    let words = session.LyricLine { text: "Paper boats", beat: .Some(4.0) }
+    for beat in [Option<f64>.Some(4.0), .None] {
+        assert r.m.song.set_lyrics([session.LyricLine { text: "[Chorus]", beat }, words.clone()])
+        assert sheet_body(r.m, 0, 0) == "{comment: Chorus}\nPaper boats\n"
+    }
+    // Sung twice, it stays there twice.
+    assert r.m.song.set_lyrics([session.LyricLine { text: "[Chorus]" }, session.LyricLine { text: "[Chorus]" }, words])
+    assert sheet_body(r.m, 0, 0) == "{comment: Chorus}\n{comment: Chorus}\nPaper boats\n"
+}

@@ -228,10 +228,13 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         m.choose_more(id, t.shift)
         return
     }
+    if grab is .File { sample } && (t.shift || t.cmd) { m.pick_file_too(sample, t.shift); return }
     // Ctrl copies a folded clip from anywhere.
     if grab is .Body { clip } && t.cmd && m.in_folded_row(clip) { grab = .Header { clip } }
     if grab is .Room { id, .. } && m.hold_room(id, t) { return }
     if grab is .Body { clip } | .Level { clip, .. } | .AddLevel { clip } | .FadeCurve { clip, .. } | .BendLevel { clip, .. } && t.cmd && t.alt { grab = .Slip { clip } }
+    // The second press on a note clip may begin a drag, so the notes open when it is let go.
+    let opens = area is .Lanes && t.clicks == 2 && !(grab is .Slip { .. }) && m.clip_under(grab).is_some()
     if t.clicks == 2 && !(grab is .Slip { .. }) {
         if grab is .NotesEdge { m.toggle_tall_notes(); return }
         if grab is .InstrumentEdge { m.toggle_tall_instrument(); return }
@@ -258,7 +261,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         if area is .Steps && m.draws_points() { m.drop_point(t); return }
         if grab is .Detail { clip } && m.edit_mark(clip, t.x) { return }
         if area is .Lanes && grab.clip() is .Some(id) && m.open_box(id) { return }
-        if area is .Lanes | .Detail && m.clip_under(grab) is .Some(id) { m.open_notes(id); return }
+        if area is .Detail && m.clip_under(grab) is .Some(id) { m.open_notes(id); return }
         if area is .Lanes && grab is .Lane && m.notes_at(t.x, t.y) { return }
         if grab is .TakeLane { track, take } { fill_take(mut m, track, take, m.beat_at(t.x)); return }
         if grab is .Level { clip, point } { let _ = m.song.remove_level_point(clip, point); return }
@@ -276,7 +279,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
     let was_picked = if grab.clip() is .Some(id) { m.is_picked(id) } else { false }
     m.drag = .Some(Drag {
         grab, x: t.x, y: t.y, beat: if area is .Detail { m.detail_beat(t.x) } else { m.beat_at(t.x) }, row: m.row_at(t.y), left: m.left, zoom: m.zoom, bpm: m.bpm().to_owned()
-        copy: t.cmd && grab is .Header { .. } | .Device { .. }, shift: t.shift, was_picked, stood: if grab is .Knob { knob } | .Fader { knob } { m.hand_at(knob) } else { 0.0 }
+        copy: t.cmd && grab is .Header { .. } | .Device { .. }, shift: t.shift, was_picked, stood: if grab is .Knob { knob } | .Fader { knob } { m.hand_at(knob) } else { 0.0 }, opens
         repeat: t.alt && t.shift && grab is .Edge { right: true, .. }
         // Alt has another meaning with these two.
         alone: t.alt && !(grab is .Slip { .. }) && !(t.shift && grab is .Edge { right: true, .. })
@@ -456,7 +459,7 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
             }
         }
         .Part { id } => if m.song.marker(id) is .Some(x) {
-            let to = magnet(m, d, [], x.beat + by, 0.0, x.beat, t.alt)
+            let to = m.part_place(std.f64.max(0.0, x.beat + by), t.alt) ?? magnet(m, d, [], x.beat + by, 0.0, x.beat, t.alt)
             let _ = m.song.move_marker(id, std.f64.min(to, session.MAX_BEATS))
         }
         .Head { id } => {
@@ -749,12 +752,13 @@ priv fn release(mut m: Model, t: Touch) {
         return
     }
     m.song.cancel()
+    if d.opens && m.clip_under(d.grab) is .Some(id) { m.open_notes(id); return }
     click(mut m, d, t)
 }
 
 priv fn click(mut m: Model, d: Drag, t: Touch) {
     match d.grab {
-        .File { sample } => m.select_file(sample, true)
+        .File { sample } => { m.files_picked.clear(); m.select_file(sample, true) }
         .Builtin { index } => m.select_builtin(index)
         .OwnSound { id } => m.use_sound(id, false)
         .Header { clip } => click_clip(mut m, d, clip)
@@ -791,6 +795,8 @@ priv fn click(mut m: Model, d: Drag, t: Touch) {
         .Source { from } => m.menu = .Instrument { menu: .Wave { menu: .Connect { from } } }
         _ => ()
     }
+    // A clip that was clicked has the keyboard, so that Tab goes on from there.
+    if d.grab.clip() is .Some(id) && !m.launch.open && m.is_picked(id) { m.access.focus = .Some(clip_element(id)) }
 }
 
 priv fn click_clip(mut m: Model, d: Drag, clip: u32) {
@@ -867,7 +873,7 @@ pub fn Model.set_knob(mut m: Model, knob: Knob, value: f64) {
             if !sent { m.notice = m.no_send(track, to) }
             sent
         }
-        .Cell { row, track } => m.song.set_cell_gain(row, track, value)
+        .Cell { row, track } => if m.launch.open && m.chosen_places().contains(Place { row, track }) { m.cells_gain(value) } else { m.song.set_cell_gain(row, track, value) }
         .Crossfader => m.song.set_crossfader(value)
         .Link { id } => m.song.set_link_gain(id, value)
         .Macro { track, slot } => m.song.set_macro(macro_control(track, slot), value)

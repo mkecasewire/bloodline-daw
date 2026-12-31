@@ -133,17 +133,16 @@ test('the arrow keys go through the groups of a menu', async ({ page }) => {
   await expect(focused(page)).toHaveAttribute('aria-label', 'Edit')
   await keys(page, 'ArrowRight')
   await expect(focused(page)).toHaveAttribute('aria-label', 'Rename')
-  await keys(page, 'ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowDown')
-  await expect(focused(page)).toHaveAttribute('aria-label', 'Join')
-  await keys(page, 'Enter')
-  await heard(page, 'Select two clips first.')
-  await keys(page, 'ArrowLeft')
-  await expect(focused(page)).toHaveAttribute('aria-label', 'Edit')
   // By their names, as entries come and go.
   const downTo = async (name) => {
     for (let i = 0; i < 12 && (await focused(page).getAttribute('aria-label')) !== name; i++) await keys(page, 'ArrowDown')
     await expect(focused(page)).toHaveAttribute('aria-label', name)
   }
+  await downTo('Join')
+  await keys(page, 'Enter')
+  await heard(page, 'Select two clips first.')
+  await keys(page, 'ArrowLeft')
+  await expect(focused(page)).toHaveAttribute('aria-label', 'Edit')
   await downTo('Time')
   await keys(page, 'ArrowRight')
   await expect(focused(page)).not.toHaveAttribute('aria-label', 'Time')
@@ -183,6 +182,8 @@ test('Tab goes round the page and back, and every control has a name', async ({ 
 test('a fade is drawn with the keyboard only', async ({ page }) => {
   await run(page, 'Load the demo song')
   await expect(page.getByRole('slider', { name: 'Bass volume' })).toBeAttached({ timeout: 30_000 })
+  // The page takes no edits until the demo is whole.
+  await expect(page.locator('#hold[open]')).toHaveCount(0)
   await keys(page, 'ArrowDown', 'ArrowDown', 'Home', 'a')
   await expect(focused(page)).toHaveAttribute('aria-label', /automation$/)
   await keys(page, 'n')

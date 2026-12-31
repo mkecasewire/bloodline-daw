@@ -39,6 +39,9 @@ priv struct DawprojectExportAudio {
     offset: f64
     dur: f64
     dur_s: f64 = 0.0
+    /// Seconds of the song it is heard before its start and after its end in crossfades. Only a stretched one needs them.
+    early: f64 = 0.0
+    late: f64 = 0.0
     tempo: f64
     pitch: f64
     gain: f64 = 1.0
@@ -176,6 +179,7 @@ pub fn Model.export_dawproject_plan(m: Model) -> str {
     let audio: Vec<DawprojectExportAudio> = []
     let seen: Vec<u32> = []
     let renders: Vec<DawprojectExportRender> = []
+    let blends = m.song.crossfades()
     let frozen_ids: Vec<u32> = []
     for t in p.tracks {
         if t.plays_frozen(p.bpm) { frozen_ids.push(t.id) }
@@ -188,9 +192,10 @@ pub fn Model.export_dawproject_plan(m: Model) -> str {
         if !stretched { seen.push(c.sample) }
         let dur_s = if c.tempo > 0.0 { p.bpm.between(c.start, c.start + c.dur * c.tempo / 60.0) } else { c.dur }
         let path = if stretched { "audio/clip-${c.id}.wav" } else { "audio/sample-${c.sample}.wav" }
+        let (early, late) = if stretched { outside(blends, c.id) } else { (0.0f64, 0.0f64) }
         audio.push(DawprojectExportAudio {
             sample: c.sample, path, clip: c.id, track: c.track, stretched
-            start: c.start, start_s: p.bpm.between(0.0, c.start), offset: c.offset, dur: c.dur, dur_s, tempo: c.tempo, pitch: c.pitch
+            start: c.start, start_s: p.bpm.between(0.0, c.start), offset: c.offset, dur: c.dur, dur_s, early, late, tempo: c.tempo, pitch: c.pitch
             gain: clamp_gain(c.loudness()), fade_in: std.f64.max(0.0, c.fade_in), fade_out: std.f64.max(0.0, c.fade_out)
         })
     }
@@ -486,7 +491,7 @@ priv fn place_dawproject(mut m: Model, x: DawprojectImport, ids: [u32]) -> bool 
             clips.push(session.Clip {
                 id: 0, track: i.to_u32() + 1, sample: ids[fi], name: if c.name.trim().is_empty() { "Clip" } else { c.name.clone() }
                 start: c.start, offset: c.offset, dur, gain: clamp_gain(c.gain), fade_in: c.fade_in, fade_out: c.fade_out, tempo
-                cross_in: c.cross_in, cross_out: c.cross_out
+                cross_in: c.cross_in, cross_out: c.cross_out, mute: switched(c.mute)
             })
         }
     }
@@ -501,7 +506,15 @@ priv fn place_dawproject(mut m: Model, x: DawprojectImport, ids: [u32]) -> bool 
     let (sigs, _) = import_meter(first, changes)
     // A list that a song cannot have leaves the first signature.
     if !session.Meter.of(sigs.clone()).is_valid() { sigs = [] }
-    let (lists, note_clips) = linked_dawproject_notes(p)
+    // All at once: added one by one, each would check the whole song again.
+    let (lists, note_clips) = dawproject_note_clips(p)
+    let tracks = mix.tracks.clone()
+    if x.parts.is_empty() {
+        for t in mut tracks {
+            // Without an instrument the notes would be silent. The ids lie above those that `dawproject_mix` gives.
+            if t.kind == session.TRACK && !p.tracks[t.id.to_u64() - 1].note_clips.is_empty() { t.instrument = .Some(session.new_device(0x40000000 + t.id, catalog.SYNTH)) }
+        }
+    }
     let arr = session.Arrangement {
         name: x.name.clone()
         bpm: base_bpm
@@ -512,7 +525,7 @@ priv fn place_dawproject(mut m: Model, x: DawprojectImport, ids: [u32]) -> bool 
         loop_start: 0.0
         loop_end: base.long() * 4.0
         master_gain: mix.main_gain
-        tracks: mix.tracks.clone()
+        tracks
         main_effects: mix.main_effects.clone()
         main_lanes: mix.main_lanes.clone()
         clips
@@ -534,21 +547,11 @@ priv fn place_dawproject(mut m: Model, x: DawprojectImport, ids: [u32]) -> bool 
 
     if !link_dawproject(mut m, p, mapped) { m.song.cancel(); return false }
 
-    // Place note clips.
-    for i in 0..p.tracks.len() {
-        let t = p.tracks[i]
-        let tid = mapped[i]
-        if tid == 0 || t.kind != dawproject.TRACK { continue }
-        for nc in t.note_clips {
-            if nc.link != 0 || !dawproject_plays(nc) { continue }
-            let xs = dawproject_notes(nc)
-            let hidden = if nc.offset.is_finite() { std.f64.clamp(nc.offset, 0.0, session.MAX_BEATS) } else { 0.0 }
-            let .Some(cid) = m.song.add_note_clip(tid, if nc.name.trim().is_empty() { "Notes" } else { nc.name.clone() }, nc.start, hidden + nc.dur, xs) else { continue }
-            if hidden > 0.0 { hide_dawproject_start(mut m, cid, nc.start, nc.start + hidden) }
-        }
-        // Without an instrument the notes would be silent.
-        if !t.note_clips.is_empty() && m.song.track(tid) is .Some(made) && made.instrument.is_none() {
-            let _ = m.song.set_instrument(tid, catalog.SYNTH)
+    // A Renoise instrument without a recording is no instrument.
+    if !x.parts.is_empty() {
+        for i in 0..p.tracks.len() {
+            if mapped[i] == 0 || p.tracks[i].kind != dawproject.TRACK || p.tracks[i].note_clips.is_empty() { continue }
+            if m.song.track(mapped[i]) is .Some(made) && made.instrument.is_none() { let _ = m.song.set_instrument(mapped[i], catalog.SYNTH) }
         }
     }
 
@@ -579,23 +582,24 @@ priv fn dawproject_notes(c: dawproject.NoteClip) -> Vec<notes.Note> {
     xs
 }
 
-// The clips of notes that showed one content in the file show one list here, unless its notes lie otherwise in another tempo.
-priv fn linked_dawproject_notes(p: dawproject.Project) -> (Vec<Vec<notes.Note>>, Vec<session.Clip>) {
+// All clips of notes with their lists. Those that showed one content in the file show one list here, unless its notes lie otherwise
+// in another tempo.
+priv fn dawproject_note_clips(p: dawproject.Project) -> (Vec<Vec<notes.Note>>, Vec<session.Clip>) {
     let lists: Vec<Vec<notes.Note>> = []
     let first: Map<u32, u64> = Map.new()
     let clips: Vec<session.Clip> = []
     for i in 0..p.tracks.len() {
         if p.tracks[i].kind != dawproject.TRACK { continue }
         for c in p.tracks[i].note_clips {
-            if c.link == 0 || !dawproject_plays(c) { continue }
+            if !dawproject_plays(c) { continue }
             let xs = dawproject_notes(c)
-            let at = first.get_cloned(c.link) ?? lists.len()
-            if at == lists.len() { let _ = first.insert(c.link, at) } else if lists[at] != xs { at = lists.len() }
+            let at = if c.link == 0 { lists.len() } else { first.get_cloned(c.link) ?? lists.len() }
+            if at == lists.len() { if c.link != 0 { let _ = first.insert(c.link, at) } } else if lists[at] != xs { at = lists.len() }
             if at == lists.len() { lists.push(move xs) }
             let offset = if c.offset.is_finite() { std.f64.clamp(c.offset, 0.0, session.MAX_BEATS) } else { 0.0 }
             clips.push(session.Clip {
                 id: 0, track: i.to_u32() + 1, sample: at.to_u32(), name: if c.name.trim().is_empty() { "Notes" } else { c.name.clone() }
-                start: c.start, offset, dur: c.dur, gain: 1.0, fade_in: 0.0, fade_out: 0.0
+                start: c.start, offset, dur: c.dur, gain: 1.0, fade_in: 0.0, fade_out: 0.0, mute: switched(c.mute)
             })
         }
     }
@@ -610,11 +614,13 @@ priv fn link_dawproject(mut m: Model, p: dawproject.Project, mapped: [u32]) -> b
         for c in p.tracks[i].note_clips { if c.link != 0 { let _ = places.insert("${mapped[i]} ${c.start}", c.link) } }
     }
     if places.is_empty() { return true }
-    let first: Map<u32, u32> = Map.new()
+    // A muted copy goes only with others that are muted.
+    let first: Map<str, u32> = Map.new()
     let pairs: Vec<(u32, u32)> = []
     for c in m.song.project().clips {
         let .Some(link) = places.get_cloned("${c.track} ${c.start}") else { continue }
-        if first.get_cloned(link) is .Some(of) { pairs.push((of, c.id)) } else { let _ = first.insert(link, c.id) }
+        let group = "$link ${c.mute.is_some()}"
+        if first.get_cloned(group) is .Some(of) { pairs.push((of, c.id)) } else { let _ = first.insert(group, c.id) }
     }
     pairs.is_empty() || m.song.link_copies(pairs)
 }
@@ -624,12 +630,6 @@ priv fn keeps_time(p: dawproject.Project, tempo: f64) -> bool {
     if tempo == 0.0 { return true }
     if tempo < session.MIN_BPM || tempo > session.MAX_BPM { return false }
     session.within_speeds(clamp_bpm(p.bpm) / tempo) && p.tempos.view_of().all({ t => session.within_speeds(clamp_bpm(t.bpm) / tempo) })
-}
-
-// The clip plays from what lies at `beat`, and stays at `start`.
-priv fn hide_dawproject_start(mut m: Model, id: u32, start: f64, beat: f64) {
-    if beat <= start || !m.song.trim_start(id, beat) { return }
-    if m.song.clip(id) is .Some(c) { let _ = m.song.move_clips([id], start - c.start, 0) }
 }
 
 priv fn dawproject_end_beat(p: session.Project) -> f64 {
@@ -644,6 +644,31 @@ priv fn dawproject_end_beat(p: session.Project) -> f64 {
         end = std.f64.max(end, c.end(p.bpm))
     }
     end
+}
+
+// How many seconds of the song a clip is heard before its start and after its end.
+priv fn outside(blends: Vec<session.Crossfade>, id: u32) -> (f64, f64) {
+    let (early, late) = (0.0f64, 0.0f64)
+    for x in blends {
+        if x.right == id { early = x.before }
+        if x.left == id { late = x.after }
+    }
+    (early, late)
+}
+
+// What a chosen curve belongs to, by name. The format has none, so the usual one is heard.
+priv fn lost_curves(p: session.Project, blends: Vec<session.Crossfade>, written: [u32]) -> Vec<str> {
+    let names: Vec<str> = []
+    for c in p.clips {
+        if !written.any({ id => id == c.id }) { continue }
+        for x in blends {
+            let usual = if x.straight { session.Curve.Straight } else { session.Curve.Round }
+            if x.left != c.id || x.curve.is_none() || x.heard() == usual { continue }
+            for d in p.clips { if d.id == x.right { names.push("“${c.name}” to “${d.name}”") } }
+        }
+        if c.fade_in > 0.0 && c.curve_in.is_some() || c.fade_out > 0.0 && c.curve_out.is_some() { names.push("“${c.name}”") }
+    }
+    names
 }
 
 priv fn session_to_dawproject(song: session.Session, mut lost: DawprojectLost) -> dawproject.Project {
@@ -738,6 +763,9 @@ priv fn session_to_dawproject(song: session.Session, mut lost: DawprojectLost) -
         })
     }
 
+    let blends = song.crossfades()
+    let linked = p.links()
+    let sounds: Vec<u32> = []
     for c in p.clips {
         if frozen_ids.any({ id => id == c.track }) || layered.contains(c.track) && song.clip_notes(c.id).is_some() { continue }
         let idx = track_ids.len()
@@ -746,37 +774,37 @@ priv fn session_to_dawproject(song: session.Session, mut lost: DawprojectLost) -
         }
         if idx >= tracks.len() { continue }
         if song.clip_notes(c.id) is .Some(xs) {
-            let notes: Vec<dawproject.Note> = []
-            // This format's writer has no muted clips yet, so one comes without its notes.
-            for n in xs {
-                if c.mute.is_some() { break }
-                notes.push(dawproject.Note { time: n.start, duration: n.length, channel: 0, key: n.pitch.to_u32(), vel: n.velocity })
-            }
+            let notes = [dawproject.Note { time: n.start, duration: n.length, channel: 0, key: n.pitch.to_u32(), vel: n.velocity } for n in xs]
             tracks[idx].note_clips.push(dawproject.NoteClip {
-                name: c.name.clone(), start: c.start, offset: c.offset, dur: c.dur, notes
+                name: c.name.clone(), start: c.start, offset: c.offset, dur: c.dur, notes, link: c.link ?? 0, mute: c.mute.is_some()
             })
         } else {
             let stretched = c.tempo > 0.0 || c.pitch != 0.0
+            let (early, late) = outside(blends, c.id)
+            sounds.push(c.id)
             let path = if stretched { "audio/clip-${c.id}.wav" } else { "audio/sample-${c.sample}.wav" }
             let rate = if song.sample(c.sample) is .Some(s) { s.rate.to_u32() } else { 48000u32 }
             let chans = if song.sample(c.sample) is .Some(s) { s.channels } else { 2u32 }
             if stretched {
                 let dur_s = if c.tempo > 0.0 { p.bpm.between(c.start, c.start + c.dur * c.tempo / 60.0) } else { c.dur }
+                if c.link is .Some(x) && linked.contains(x) { lost.links += 1 }
                 tracks[idx].audio_clips.push(dawproject.AudioClip {
-                    name: c.name.clone(), file: path, start: c.start, offset: 0.0, dur: dur_s
-                    gain: clamp_gain(c.loudness()), fade_in: std.f64.max(0.0, c.fade_in), fade_out: std.f64.max(0.0, c.fade_out)
-                    sample_rate: rate, channels: 2u32, file_dur: dur_s
+                    name: c.name.clone(), file: path, start: c.start, offset: early, dur: dur_s, early, late
+                    gain: clamp_gain(c.gain), fade_in: std.f64.max(0.0, c.fade_in), fade_out: std.f64.max(0.0, c.fade_out)
+                    sample_rate: rate, channels: 2u32, file_dur: early + dur_s + late, mute: c.mute.is_some()
                 })
             } else {
                 let file_dur = if song.sample(c.sample) is .Some(s) && s.rate > 0.0 { s.frames.to_f64() / s.rate } else { c.dur }
                 tracks[idx].audio_clips.push(dawproject.AudioClip {
-                    name: c.name.clone(), file: path, start: c.start, offset: c.offset, dur: c.dur
-                    gain: clamp_gain(c.loudness()), fade_in: std.f64.max(0.0, c.fade_in), fade_out: std.f64.max(0.0, c.fade_out)
-                    sample_rate: rate, channels: std.num.max(1, chans), file_dur
+                    name: c.name.clone(), file: path, start: c.start, offset: c.offset, dur: c.dur, early, late, link: c.link ?? 0
+                    gain: clamp_gain(c.gain), fade_in: std.f64.max(0.0, c.fade_in), fade_out: std.f64.max(0.0, c.fade_out)
+                    sample_rate: rate, channels: std.num.max(1, chans), file_dur, mute: c.mute.is_some()
                 })
             }
         }
     }
+
+    lost.curves = lost_curves(p, blends, sounds)
 
     let main = dawproject.Track { id: "master", name: "Master", kind: dawproject.MASTER, gain: clamp_gain(p.master_gain) }
     lost.motions += p.main_motions.len()

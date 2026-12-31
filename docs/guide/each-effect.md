@@ -13,7 +13,7 @@ In **Equaliser**, choose **Bell** to change a narrow area. Higher **Q** narrows 
 
 ## Equaliser 8: eight bands and separate channels
 
-Add **Equaliser 8** under **Loudness**, or open a four-band Equaliser and choose **Turn into Equaliser 8**.
+Add **Equaliser 8** under **Loudness and tone**, or open a four-band Equaliser and choose **Turn into Equaliser 8**.
 The same four bands keep their settings and automation. Four more start switched off. Undo reverses the change.
 
 Choose a numbered band and click **Band off** to turn it on. Drag its point left or right to move the frequency.
@@ -36,7 +36,7 @@ it takes to recover.
 
 ## Channel strip: all a track usually needs
 
-**Channel strip** stands under **More** in the menu of effects. It does nothing until you turn something, so go from left to right:
+**Channel strip** stands under **Split, buses and more** in the menu of effects. It does nothing until you turn something, so go from left to right:
 
 1. Raise **Low cut** until the rumble is gone, and **Gate below** until the pauses are quiet.
 2. Raise **Compress** until loud and quiet moments lie closer together. The meter shows how far it turns the sound down.
@@ -71,7 +71,7 @@ another track, like the **Compressor**.
 
 **Harshness** finds narrow tones that stick out of what is around them and turns them down for as long as they do. You need not know their frequency.
 
-1. Add **Harshness** from **Loudness** and choose a starting point such as **Voice that hurts** or **Ringing cymbals**.
+1. Add **Harshness** from **Loudness and tone** and choose a starting point such as **Voice that hurts** or **Ringing cymbals**.
 2. Switch **Hear what goes** on. Lower **Sticks out by** until you hear the whistling, and raise it again if words or notes come through.
    Then switch it off.
 3. **Strength** is the most that is taken away. Less than 10 dB is often enough.
@@ -101,7 +101,7 @@ they are. **Mid only** turns down only what is the same on both sides, so wide g
 A bass that you record from its cable and from a microphone at the amp often sounds thin when both play. The sound reaches the
 microphone later, and the amp turns low notes differently from high ones, so some waves cancel. **Phase fit** puts that right.
 
-1. Open the **Effects** panel of the earlier track, usually the one from the cable, and add **Phase fit** under **More**.
+1. Open the **Effects** panel of the earlier track, usually the one from the cable, and add **Phase fit** under **Split, buses and more**.
 2. Press **Fit to…** and choose the other track. The song plays, and Bloodline listens to eight seconds in which both can be heard.
 3. It sets the effect so that both together have the most bass. **Undo** takes that back.
 
@@ -174,7 +174,7 @@ A recording stays as it came in, so you can change all of this later.
 Breath and S sounds pass unchanged. It is made for one voice at a time, from about 70 to 1,000 Hz.
 It adds no delay, so it also works with [Hear yourself](recording.md); a sung note comes at most about one wave later,
 9 ms for a low A and 2 ms for a high one. With **Formants** above 0 low notes come a little later still.
-To correct single notes of a finished recording, use **Correct pitch…** in the menu of a clip.
+To correct single notes of a finished recording, use **Stretch › Correct pitch…** in the menu of a clip.
 
 ## Pitch and harmony: add an octave, a harmony or doubles
 
@@ -241,13 +241,17 @@ still ring out.
 A capture is a small file in which somebody taught a computer how one amp or pedal sounds at one position of its knobs. Such files
 end in `.nam`. Many people make them and share them. Bloodline brings none, so check what its maker allows before you use one.
 
-1. Open **Effects**, click **+ Add**, and choose **Amp capture** under **More**.
+1. Open **Effects**, click **+ Add**, and choose **Amp capture** under **Colour**.
 2. Drop a `.nam` file on its panel, or click **Choose capture**. Until then the sound passes through.
 3. Turn **Input** until the amp responds to your playing: up for more drive, down for a cleaner sound.
 4. Set **Output** for the level in the mix. Raise **Gate below** if the amp hums between chords.
 
 Many captures hold an amp without its speaker and sound sharp and thin. Then add a **Room** after it, set **Response** to **Recording**
 and choose a recording of a guitar speaker, with **Dry** at 0% and **Wet** at 100%. **Low**, **Middle** and **High** shape the sound after the amp.
+
+Older and newer files both work. If a file holds its amp in several sizes, the largest and most exact one plays. If a file says how loud
+it is, or how strong the signal was on the way in and out, Bloodline evens that out, so that you can compare two amps at about the same
+volume. A few files use parts that Bloodline does not know. It then says which part and leaves the song as it was.
 
 The song keeps the capture like a recording, so it comes along when you send the song. An amp has one input: a stereo track becomes
 mono. The effect is under a millisecond late, so you can play through it. If the panel says that a capture is too heavy
@@ -347,7 +351,7 @@ Put **Step effect** on a pad, a chord or a drum loop and choose a pattern under 
 
 ## Drawn echoes: draw a rhythm of echoes
 
-**Delay** and **Echo** repeat evenly. **Drawn echoes**, under **More**, plays a pattern: every bar in the panel is one echo, and the
+**Delay** and **Echo** repeat evenly. **Drawn echoes**, under **Space and voice**, plays a pattern: every bar in the panel is one echo, and the
 sound itself lies at the left edge.
 
 1. Choose **Dotted**, **Growing**, **Falling** or **Scattered** to start from.
@@ -358,6 +362,25 @@ sound itself lies at the left edge.
 **Pattern** sets how many beats the lanes show. The echoes snap to the **Grid**; choose **Free** to put them anywhere. **Round again**
 brings the whole pattern back after its end, quieter each time. A pattern longer than ten seconds, as 8 beats are in a very slow
 song, plays twice as fast, or four times as fast, so that it fits.
+
+## Stop and start: let the music run down like a tape
+
+Add **Stop and start**, under **Split, buses and more**, to a track, a group or **Main**. Turn on **Stop** and the sound slows down to
+nothing; turn it off and it runs up again. There are three ways to do this in time with the song:
+
+- Draw **Stop** in an automation lane, for a stop in one place.
+- Choose a track under **Notes from**. The sound stops while a note of that track sounds, so the length of the note is the length of
+  the stop.
+- Set **By itself**, for a stop at the end of every so many beats. It begins early enough to end on the next beat.
+
+**Stop length** and **Start length** follow the tempo. Choose **In seconds** to set the times freely. **Stop like** and **Start like**
+choose how the speed changes: evenly like a **Tape**, late and suddenly like a **Record** held by hand, or at once and then slowly like
+a **Motor**.
+
+**Afterwards** says what follows the stop. **Silence** lasts until you let go. **Go on** returns to the song at once, and **Catch up**
+plays what you missed, faster, until the sound is back in time. It keeps the last ten seconds.
+**Backwards** runs the sound back at the end of the stop, by up to 8 beats. A short stop goes back less, as it runs at most four times
+as fast.
 
 ## Room: put a track in a real room
 
@@ -441,7 +464,7 @@ After you stop, the last of a long tail fades out within 30 seconds.
 shadow of the head and the first echoes by which you hear where something is. Everything is calculated for an average head, so
 some people hear front and back more clearly than others.
 
-1. Open **Effects**, click **+ Add**, and choose **Around the head** under **More**. Put on headphones.
+1. Open **Effects**, click **+ Add**, and choose **Around the head** under **Space and voice**. Put on headphones.
 2. Set **Direction**: 0 is in front, 90 at the right ear, -90 at the left and 180 behind. **Height** moves the sound above or below the ears.
 3. **Distance** goes from 20 cm to 10 m. Turn up **Room** if you cannot tell how far away it is: the echoes of the walls help.
 4. To make the sound go round, set **Turn** to **To the right** or **To the left**. **Every** is the time of one round in beats. Switch
@@ -452,6 +475,22 @@ If the song is mostly heard through speakers, leave it on or use pan.
 
 The effect turns a stereo track into one point, so put it on single sounds, not on a whole mix. In mono the sound gets thinner but
 no part of it vanishes.
+
+## Looper: layers, pedals and keeping a loop
+
+Each time you press to add, a new layer begins. **Undo** takes the last one away, and pressing it again the one before, up to eight.
+**Redo** beside the name of the loop brings them back, with exactly the same sound. Once you add something new, what you had undone is gone.
+In a very long loop, a step can take a moment.
+
+**Keep as a clip** puts the loop on a new track. **Keep the layers** puts the recording and every layer on tracks of their own, below each
+other, so that you can mix, mute or change them one by one. Both take the **Loop level** along. A loop with more than eight layers has
+the oldest ones in **Layer 1**, with the recording.
+
+To use a foot switch, right-click **Record, play, add**, choose **Move with a macro…**, then right-click the macro, choose **Assign to a controller** and move your pedal. If only
+every other press counts, your switch stays down until the next press: turn on **Foot switch stays down** in the panel of the Looper.
+Bloodline remembers that on this computer.
+
+A loop is gone when the song is closed. If you close the page while there is one that you did not keep, the browser asks first.
 
 ## Freeze and blur: hold and blur a sound
 

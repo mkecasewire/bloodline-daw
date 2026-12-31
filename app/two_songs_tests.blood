@@ -10,13 +10,13 @@ priv fn loud_bars(bars: [f64]) -> Vec<f64> {
 
 // An invented voice in A minor at 100. Its first bar is silent, and it sings the eight after that.
 priv fn invented_voice() -> HeardSong {
-    HeardSong { bpm: 100.0, beats: 4, first: 0.5, loose: false, tonic: 9, minor: true, levels: [loud_bars([0.0, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.0])] }
+    HeardSong { bpm: 100.0, beats: 4, first: 0.5, loose: false, tonic: 9, minor: true, before: [], levels: [loud_bars([0.0, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.0])] }
 }
 
 // Chords in C minor at 120: eight bars of chords alone, then 24 with drums and bass.
 priv fn invented_chords() -> HeardSong {
     let late = loud_bars([if i < 8 { 0.0 } else { 0.3 } for i in 0..32u64])
-    HeardSong { bpm: 120.0, beats: 4, first: 0.25, loose: false, tonic: 0, minor: true, levels: [late.clone(), late, loud_bars([0.1 for _ in 0..32u64])] }
+    HeardSong { bpm: 120.0, beats: 4, first: 0.25, loose: false, tonic: 0, minor: true, before: [], levels: [late.clone(), late, loud_bars([0.1 for _ in 0..32u64])] }
 }
 
 // The panel with two files chosen and taken apart, and its recordings.
@@ -28,7 +28,7 @@ priv fn two_songs_rig() -> (Rig, Vec<u32>) {
     assert choose_song_file(mut r.m, 0, 1, "Song in A minor") && choose_song_file(mut r.m, 1, 2, "Chords")
     r.redraw()
     r.press_button("Put together")
-    assert asked(mut r) == "395:3" && two_songs_request(r.m) == "{\"clips\":[0,0],\"files\":[1,2]}"
+    assert asked(mut r) == "395:3" && two_songs_request(r.m) == "{\"clips\":[0,0],\"files\":[1,2],\"tempos\":[0.0,0.0]}"
     let made: Vec<u32> = [sample(mut r.m, "Voice", 25.0), sample(mut r.m, "Drums", 64.5), sample(mut r.m, "Bass", 64.5), sample(mut r.m, "Rest", 64.5)]
     let json = std.json.encode(HeardSongs { voice: invented_voice(), music: invented_chords() })
     assert take_two_songs(mut r.m, 0.5, [], []) && take_two_songs(mut r.m, 1.0, made, std.bytes.of_str(json))
@@ -53,6 +53,28 @@ test "a voice at half the tempo is counted twice as fast, and one that begins be
     let silent = invented_voice()
     silent.levels[0] = loud_bars([0.0, 0.0])
     assert plan_voice(silent, invented_chords(), 25.0).is_none()
+}
+
+test "what is sung before the first bar is kept, and still sung before a bar" {
+    let voice = invented_voice()
+    // Two beats of 0.6 seconds lie before the first bar, of which the earlier one is cut off by 0.2.
+    voice.first = 1.0
+    voice.before = [0.2, 0.2]
+    voice.levels[0] = loud_bars([0.2, 0.2])
+    let .Some(p) = plan_voice(voice, invented_chords(), 25.0) else { return assert false }
+    assert p.offset == 0.0 && (p.dur - 5.8).abs() < 0.000001 && (p.lead + 1.0 / 0.6).abs() < 0.000001
+    assert p.starts.view_of().all({ bar => bar > 0 })
+}
+
+test "two songs come with the tempo of a clip, or else with that of its file" {
+    let r = Rig.new()
+    let clip = r.m.song.project().clips[0].clone()
+    r.m.two_songs = TwoSongs { sides: [SongSide { clip: clip.id }, SongSide { file: 1 }], stage: .Working }
+    r.m.menu = .TwoSongs
+    assert r.m.song.set_sample_bpm(clip.sample, 90.0) && two_songs_request(r.m).contains("\"tempos\":[90.0,0.0]")
+    r.m.song.begin()
+    assert r.m.song.set_clip_tempo(clip.id, 112.0)
+    assert two_songs_request(r.m).contains("\"tempos\":[112.0,0.0]")
 }
 
 test "the two songs become two groups in one undo step, with tempo, pitch and start still free" {

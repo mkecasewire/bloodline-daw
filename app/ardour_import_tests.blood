@@ -63,3 +63,15 @@ test "level lines and missing notes of an Ardour session" {
     let c: view session.Clip = r.m.song.project().clips[0]
     assert c.line.len() == 2 && near_to(c.gain * c.line[0].level, 0.5) && near_to(c.gain * c.line[1].level, 1.5)
 }
+
+test "a muted region of an Ardour session is a muted clip" {
+    let r = Rig.empty()
+    let text = std.text.replace(ARDOUR_SESSION, "<Region name=\"High\"", "<Region muted=\"1\" name=\"High\"")
+    assert r.m.open_ardour("Talk", std.bytes.of_str(text), ardour.MidiFiles { paths: [], sizes: [], bytes: [] }) && r.m.reaper_found([1, 1, 1])
+    r.redraw()
+    r.press_button("Import")
+    let ids = [sample(mut r.m, "A", 9.0) for _ in 0..3]
+    assert r.m.build_reaper(ids)
+    let all = [(c.name.clone(), c.mute.is_some()) for c in r.m.song.project().clips]
+    assert all.len() == 3 && all.contains(("High", true)) && all.contains(("Low", false)) && !r.m.import_text().contains("uted")
+}

@@ -39,8 +39,11 @@ export const ACCEPTED = {
   'Struck: Thunder plate': { least: -25.5, why: ONE_HIT },
   'Wavetable: Ribbon lead': { least: -22.7, why: CHORDS },
   'Wavetable: Wide anthem lead': { least: -23.4, why: CHORDS },
+  'Four sounds: Choir in the square': { least: -23.2, why: CHORDS },
+  'Four sounds: Broken radio dance': { least: -26.8, why: 'one long note is its whole phrase, and a chord of four such notes is 7 dB louder' },
   'Drum machine: Tight kit': { least: -26.8, why: 'as loud as Studio kit but with shorter hits, and songs know it by its settings' },
   'Strings: Dry wood tick': { least: -26.6, why: 'a tick of a twentieth of a second, already at the top of its level control' },
+  'Chain: Echoes in the gaps of a voice': { least: -21.6, why: 'its quiet echoes after the phrase count as well; the phrase itself is 0.7 dB softer' },
 }
 
 // The phrases of the sound browser (`trial_phrase` in app/sound_browser.blood): start and length in seconds, and pitch.
@@ -287,8 +290,13 @@ async function measureAll(only = '') {
 const LEVELS = join(root, 'catalog/sound_levels.blood')
 const [FROM, TO] = ['// The lists, written by the tool.\n', '// The end of the lists.\n']
 
+/** An instrument whose test also limits a chord of four notes. Its sounds keep a trim with which nothing is wrong, below the common level. */
+const CHORD_LIMIT = 'Four sounds'
+
 /** The trim that brings a sound to its level without passing full level on a chord or the end of its control. */
-export function trimOf({ group, sound, found }) {
+export function trimOf(job) {
+  const { group, sound, found } = job
+  if (sound.instrument === CHORD_LIMIT && sound.trim !== 0 && !faults(job).length) return sound.trim
   const room = sound.level < 0 ? Infinity : 20 * Math.log10(sound.top / sound.values[sound.level])
   const by = Math.min(goalOf(group) - found.lufs, LIMITS.peak - 0.1 - found.peak, room)
   // Songs that saved a sound know it by its level, so a sound that has one keeps it while it is near enough.

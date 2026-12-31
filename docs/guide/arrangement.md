@@ -25,7 +25,8 @@ on separate tracks to hear both at once.
 Select a clip to see its details at the bottom. Close other panels or make the
 window taller if needed. Click a value, type and press **Enter**. **Start** moves
 the clip. **End** and **Length** trim the right edge. In 4/4, `3.1.1` means the
-start of bar 3. A length of `2.0.0` means two whole bars. For audio, enter
+start of bar 3. A length of `2.0.0` means two whole bars. **Start** and **End** also take a time, such as `2:14.5` or `134 s`, and one with
+frames: `00:02:14:12`. That counts like the clock of the video, or as timecode if **Preferences › Sync** uses it. For audio, enter
 **Gain** in decibels and **Fade in** or **Fade out** in seconds.
 
 ## Find your place
@@ -107,6 +108,22 @@ A chorus of ten clips on six tracks is easier to move as one thing. Select the c
 
 A box only groups. It changes nothing in the sound, the automation or an export.
 
+## Lock what is finished
+
+One wrong drag on a full page can move a part you were happy with. Right-click a clip and choose **Edit › Lock**, or do it with several
+selected. A track has **Freeze and flatten › Lock** in its own menu. A small padlock shows what is locked.
+
+- A locked clip plays, and you can select, listen to and copy it. You can't move, cut, delete or edit it, or put another clip over
+  it. A copy is not locked.
+- You can still mute it and change its gain.
+- The lock of a track holds for its clips, its cells in the [clip launcher](launcher.md), its instrument, effects and their
+  automation. Volume, pan, mute, solo and sends stay free. The lock of a group holds for every track in it.
+- If you try to change something locked, the line at the bottom says what is locked. Click **Unlock** there, or choose **Unlock** in
+  the menu.
+- **Insert silence here**, **Remove this time**, **Repeat this time** and a new order of the parts change the whole song, so locked clips move
+  along and nothing gets out of step. If such a change would cut a locked clip or remove it, nothing changes, and the line at the bottom says so.
+- A recording never overwrites a locked clip. It goes to a new track below, with the same sound.
+
 ## Work with tracks
 
 Right-click empty space for **Add audio track** or **Add instrument track**.
@@ -114,7 +131,7 @@ The second gives you a synth. **New note clip** starts a [part to edit](notes.md
 
 Drag a track name on the right to reorder the rows. Drag the bottom edge of
 a track header to change its height. The triangle before the name folds the
-row. Alt-click it to fold or open all the rows. While all are folded, new tracks come folded too. Double-click the name for effects.
+row. Alt-click it to fold or open all the rows. This browser remembers for each song which are folded. While all are folded, new tracks come folded too. Double-click the name for effects.
 
 A clip on a folded row has two parts too. Drag its name to move it. Drag from the notes or the wave
 below the name to select time, also across several rows. A click selects the clip from either part.

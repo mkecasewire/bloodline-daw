@@ -15,12 +15,16 @@ priv const MAX_LOOKS: u64 = 5000000
 priv const MAX_SECONDS: f64 = 1000000.0
 // Points of one automation, and tracks beside one for regions that sound together.
 priv const MAX_MOVES: u64 = 20000
+// Points of all lines together. Those of a region count again for each piece of it.
+priv const MAX_MOVED: u64 = 1000000
 priv const MAX_LANES: u64 = 8
 priv const MAX_COMBINED: u64 = 16
 priv const MAX_LEFT_OUT: u64 = 200
 // Shorter fades between layers are only there against clicks.
 priv const MIN_LAYER_FADE_S: f64 = 0.01
 priv const MIN_PIECE_S: f64 = 0.005
+// How long a jump in a level line of a region takes.
+priv const STEP_S: f64 = 0.001
 
 /// Why the session could not be read, without a full stop.
 @derive(Eq, Show)
@@ -73,6 +77,9 @@ struct Reader {
     depth: u64 = 0
     rough: bool = false
     flipped: bool = false
+    moved: u64 = 0
+    // The tracks and regions whose lines are more than a decibel off in places.
+    far: Vec<str> = []
 }
 
 priv fn omit(mut set: reaper.Set, text: str) { if set.left_out.len() < MAX_LEFT_OUT && !set.left_out.contains(text) { set.left_out.push(text.clone()) } }
@@ -190,6 +197,7 @@ fn Reader.tell(mut r: Reader) {
     if r.clear > 0 { told.push("What lies under ${counted(r.clear, "region")} that let lower layers through. More than $MAX_LANES sound at once.") }
     if r.wide > 0 { told.push("The channels after the first two of ${counted(r.wide, "region")}.") }
     if r.nested > 0 { told.push("${counted(r.nested, "combined region")}. Uncombine them in Ardour first.") }
+    if !r.far.is_empty() { told.push("The exact bends of the lines of ${std.text.join(r.far, ", ")}. They are more than 1 dB off in places.") }
     if r.rough { told.push("Fades and level lines of combined regions, where they go over several of their parts.") }
     if r.flipped { told.push("Inverted polarity.") }
     for name in r.out.unread { told.push("The notes in $name: missing or damaged.") }

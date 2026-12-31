@@ -95,3 +95,16 @@ test "a clip whose found recording is shorter ends with it, and one that would b
     // Nothing plays it any more.
     assert s.delete_track(track) && s.still_lost(s.imports()[0]).is_empty()
 }
+
+test "no new recording gets the number of a silent one that is gone but still in a list" {
+    let s = Session.new()
+    let x = list("Room", [])
+    x.lost = [LostFile { sample: 7, path: "D:/a.wav" }]
+    s.keep_import(move x)
+    let good = s.save()
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(good))?
+    assert sound(mut copy, 8000) == 8
+    let bad = good.replace("\"sample\":7", "\"sample\":4294967295")
+    assert bad != good && (try copy.load(std.bytes.of_str(bad))).is_err()
+}

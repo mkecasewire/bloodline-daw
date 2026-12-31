@@ -1,7 +1,7 @@
 /// Folds the rows of the note editor and checks that writing works as it does with every key in view.
 namespace app;
 
-priv fn keys_of(r: Roll) -> str { std.text.join([pitch_text(p) for p in r.rows_shown], " ") }
+priv fn keys_of(r: Roll) -> str { std.text.join([NoteNames {}.pitch(p) for p in r.rows_shown], " ") }
 
 priv const UP: f64 = 63232.0
 priv const DOWN: f64 = 63233.0

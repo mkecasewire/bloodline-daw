@@ -2,6 +2,7 @@
 // window of stereo PCM.
 import { id3, join, movieChapters, movieTags, opusTags } from './file-tags.js'
 import { breathe, instantiate, lend, pull } from './wasm.js'
+import { fetchPart } from './late.js'
 
 const utf8 = (s) => new TextEncoder().encode(s)
 const bytes = (...values) => Uint8Array.of(...values)
@@ -291,7 +292,7 @@ let mp3Module
 
 /** An MP3 file with an ID3 tag. Its first frame says how much silence a player must leave out, so that nothing gets a gap. */
 async function mp3(read, frames, rate, channels, bitrate, tags, onProgress, signal) {
-  mp3Module ??= fetch(new URL('./mp3.wasm', import.meta.url)).then(async (response) => {
+  mp3Module ??= fetchPart(new URL('./mp3.wasm', import.meta.url)).then(async (response) => {
     if (!response.ok) throw Error('Could not load the MP3 encoder')
     return WebAssembly.compile(await response.arrayBuffer())
   }).catch((error) => {

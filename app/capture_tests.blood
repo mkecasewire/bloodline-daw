@@ -105,19 +105,91 @@ test "a performance ends when the playhead jumps, the tempo changes or its cell 
     }
 }
 
-test "capturing needs a song without a loop or launched tracks, and refuses bad answers" {
+test "a capture refuses bad answers" {
     let r = performer()
     assert !r.m.launch_accepted(1, row_id(r, 0), 0.0, 0.0, 0.0)
-    let _ = r.m.song.set_loop_on(true)
-    r.click_on(0, "Capture")
-    assert !r.m.capture.on && r.m.notice.contains("loop")
-    let _ = r.m.song.set_loop_on(false)
-    assert r.m.set_playing([track_id(r, 0).to_f64(), -1.0, 0.0, 0.0, 0.0, 0.0])
-    r.click_on(0, "Capture")
-    assert !r.m.capture.on && r.m.notice.contains("All back")
-    assert r.m.set_playing([])
     r.click_on(0, "Capture")
     assert !r.m.launch_accepted(1, 1, std.f64.NAN, 0.0, 0.0) && !r.m.launch_accepted(1, 1, 0.0, 0.0, -1.0) && !r.m.launch_accepted(7, 1, 0.0, 0.0, 0.0)
     r.click_on(0, "Capture")
     assert !r.m.capture.on && r.m.notice.contains("Nothing was launched")
+}
+
+test "a capture begins in the middle of cells that play, turns off the loop and goes on from there" {
+    let r = performer()
+    let _ = r.m.song.set_loop(0.0, 8.0) && r.m.song.set_loop_on(true)
+    let (a, b) = (track_id(r, 0).to_f64(), track_id(r, 1).to_f64())
+    let one = cell_id(r, 0, 0).to_f64()
+    r.m.transport(1.0, true)
+    // Known also while nothing is captured.
+    assert !r.m.launch_accepted(0, cell_id(r, 0, 0), 777.0 + 12000.0, 777.0 + 10000.0, 3.0)
+    // At beat 6 the loop of 4 beats is 3 beats in, as reported a little late. The other track is silent, and waits for its cell.
+    assert !r.m.launch_accepted(0, cell_id(r, 0, 1), 777.0 + 32000.0, 777.0 + 22000.0, 8.0)
+    r.m.place(3.0, true)
+    assert r.m.set_playing([a, one, 0.74, 0.0, 0.0, 0.0, b, -1.0, 0.0, 2.0, cell_id(r, 0, 1).to_f64(), 8.0])
+    r.click_on(0, "Capture")
+    assert r.m.capture.on && !r.m.song.project().loop_on && r.m.notice.contains("loop is off")
+    accept(mut r, 3, track_id(r, 0), 13.0, 14.0)
+    stop_at(mut r, 15.0)
+    if r.m.menu is .Capture { r.click_on(0, "Add to song") }
+    assert track_beats(r, 0) == "0-4 6-7 7-11 11-14 16-20" && track_beats(r, 1) == "0-4 8-12 12-15 16-20"
+    let clips = [c.clone() for c in r.m.song.project().clips if c.start == 6.0]
+    assert clips.len() == 1 && (clips[0].offset - 1.5).abs() < 0.000001
+}
+
+test "a capture that began just before the loop went round starts there" {
+    let r = performer()
+    let _ = r.m.song.set_loop(4.0, 12.0) && r.m.song.set_loop_on(true)
+    let one = cell_id(r, 1, 0).to_f64()
+    r.m.transport(5.9, true)
+    assert r.m.set_playing([track_id(r, 0).to_f64(), one, 0.95, 0.0, 0.0, 0.0])
+    r.click_on(0, "Capture")
+    // The engine did not know yet that the loop is off.
+    r.m.place(2.0, true)
+    assert r.m.set_playing([track_id(r, 0).to_f64(), one, 0.0, 0.0, 0.0, 0.0])
+    stop_at(mut r, 10.0)
+    assert track_beats(r, 0) == "0-4 4-8 8-10 16-20"
+}
+
+test "the captured song has the notes played on the armed track and the tempo of the row" {
+    let r = performer()
+    let (a, b) = (track_id(r, 0), track_id(r, 1))
+    assert r.m.song.set_row_tempo(row_id(r, 1), 150.0)
+    let keys = r.m.song.add_track("Keys") ?? 0
+    assert r.m.song.set_instrument(keys, catalog.SYNTH).is_some()
+    r.m.rec.keys = .Some(keys)
+    r.click_on(0, "Capture")
+    assert !r.m.capture_key(keys, 1.0, 0.0, 60, 0.8, true)
+    r.m.transport(2.0, true)
+    // Beat 5 at 120 bpm, from a report at beat 4 half a second before. Only the armed track counts.
+    assert r.m.capture_key(keys, 2.0, 0.5, 60, 0.8, true) && r.m.capture_key(keys, 2.0, 1.0, 60, 0.0, false)
+    assert !r.m.capture_key(a, 2.0, 0.5, 60, 0.8, true) && !r.m.capture_key(keys, std.f64.NAN, 0.0, 60, 0.8, true)
+    accept(mut r, 1, row_id(r, 1), 7.0, 8.0)
+    r.m.transport(4.5, true)
+    assert r.m.set_switches([150.0])
+    // 0.4 seconds at 150 bpm are a beat.
+    assert r.m.capture_key(keys, 4.5, 0.4, 64, 0.8, true)
+    accept(mut r, 5, 0, 11.5, 12.0)
+    assert r.m.set_switches([0.0])
+    stop_at(mut r, 14.0)
+    if r.m.menu is .Capture { r.click_on(0, "Add to song") }
+    let p = r.m.song.project()
+    assert [(x.beat, x.bpm) for x in p.bpm.points()] == [(0.0, 120.0), (8.0, 150.0), (12.0, 120.0)]
+    let clips = [c.clone() for c in p.clips if c.track == keys]
+    assert clips.len() == 1 && clips[0].start == 4.0
+    let .Some(xs) = r.m.song.clip_notes(clips[0].id) else { fail NotFound {} }
+    assert [(x.start, x.pitch) for x in xs] == [(1.0, 60), (6.0, 64)] && xs[0].length == 1.0 && xs[1].length == 4.0
+    assert r.m.notice.contains("tempo of its rows") && p.clips.view_of().any({ c => c.track == a && c.start == 8.0 }) && b != a
+}
+
+test "the tempo of a row that came by itself is written from its beat" {
+    let r = performer()
+    assert r.m.song.set_row_tempo(row_id(r, 1), 150.0)
+    r.click_on(0, "Capture")
+    accept(mut r, 1, row_id(r, 0), 0.0, 0.0)
+    r.m.transport(4.0, true)
+    let a = track_id(r, 0).to_f64()
+    assert r.m.set_switches([150.0, a, cell_id(r, 1, 0).to_f64(), 777.0 + 8.0 * 4000.0, 8.0])
+    stop_at(mut r, 12.0)
+    if r.m.menu is .Capture { r.click_on(0, "Add to song") }
+    assert [(x.beat, x.bpm) for x in r.m.song.project().bpm.points()] == [(0.0, 120.0), (8.0, 150.0), (12.0, 120.0)]
 }

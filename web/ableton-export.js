@@ -46,17 +46,105 @@ function after(start, seconds, bpm) {
   return hi
 }
 
-function midi(list, id) {
+// Points [beat, value] of a curve that is saved as one list of numbers.
+const pairs = (xs) => Array.from({ length: xs.length / 2 }, (_, i) => [xs[2 * i], xs[2 * i + 1]])
+
+// The wheels under a list of notes, by the number that their bent lines name.
+const WHEELS = ['bend', 'modulation', 'pressure']
+
+// One of them, with straight pieces for a line that is bent itself.
+function wheel(list, which) {
+  const points = pairs(list[WHEELS[which]] ?? []), bows = new Map()
+  for (let i = 0; i < list.bows?.length; i += 3) if (list.bows[i] === which) bows.set(list.bows[i + 1], list.bows[i + 2])
+  return points.flatMap(([beat, value], i) => {
+    const next = points[i + 1], bow = bows.get(i)
+    if (!bow || !next) return [[beat, value]]
+    const way = (part) => (Math.exp(12 * bow * part) - 1) / (Math.exp(12 * bow) - 1)
+    return Array.from({ length: 8 }, (_, k) => [beat + (next[0] - beat) * k / 8, value + (next[1] - value) * way(k / 8)])
+  })
+}
+
+// How many points of a curve lie before a beat, or also on it.
+function count(points, beat, on) {
+  let lo = 0, hi = points.length
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (points[mid][0] < beat || (on && points[mid][0] === beat)) lo = mid + 1
+    else hi = mid
+  }
+  return lo
+}
+
+// Where a curve is as it comes to a beat, or as it leaves it.
+function place(points, beat, leaves) {
+  if (!points.length) return 0
+  const k = count(points, beat, leaves), a = points[k - 1], b = points[k]
+  if (!a || !b) return (a ?? b)[1]
+  return a[1] + (b[1] - a[1]) * (beat - a[0]) / (b[0] - a[0])
+}
+
+// The beats of the points of a curve inside a note, counted from its beginning.
+const inside = (points, from, length) => points.slice(count(points, from, true), count(points, from + length, false)).map(([beat]) => beat - from)
+
+// What a note does, as events for Live. `value` says where it is as it comes to a beat or leaves it. Nothing if it stays at `rest`.
+function noteEvents(turns, length, rest, value) {
+  const events = []
+  for (const beat of [...new Set([0, ...turns, length])].sort((a, b) => a - b)) {
+    if (beat > 0) events.push([beat, value(beat, false)])
+    if (beat < length && value(beat, true) !== events.at(-1)?.[1]) events.push([beat, value(beat, true)])
+  }
+  return events.some(([, x]) => x !== rest) ? events : []
+}
+
+// The bend of one note in the units of Live, 8192 for 48 semitones: its own, and that of the wheel under it. A set has no place for how far
+// the wheel bends, which is a setting of the instrument, so the notes hold it all.
+const noteBend = (own, wheel, range, at, length) => noteEvents([...inside(own, 0, length), ...inside(wheel, at, length)], length, 0, (beat, leaves) => {
+  const semitones = place(own, beat, leaves) + range * place(wheel, at + beat, leaves)
+  return Math.min(8191, Math.max(-8192, Math.round(semitones / 48 * 8192)))
+})
+
+// Its slide or its pressure, from 0 to 127. A slide of ours goes from -1 to 1.
+const noteMove = (own, length, rest, reach) => noteEvents(inside(own, 0, length), length, rest, (beat, leaves) =>
+  Math.min(127, Math.max(0, Math.round(rest + reach * place(own, beat, leaves)))))
+
+function midi(list, id, range) {
+  const turns = wheel(list, 0), curves = new Map(), lists = []
+  for (let i = 0; i < list.curves?.length;) {
+    const [note, ...sizes] = list.curves.slice(i, i + 4)
+    i += 4
+    curves.set(note, sizes.map((n) => pairs(list.curves.slice(i, i += 2 * n))))
+  }
   const keys = new Map()
   const odds = new Map()
   for (let i = 0; i < list.odds?.length; i += 4) odds.set(list.odds[i], list.odds[i + 1])
   for (let i = 0; i < list.notes.length; i += 5) {
     const [at, length, key, velocity, muted] = list.notes.slice(i, i + 5)
     if (!keys.has(key)) keys.set(key, [])
-    keys.get(key).push(`<MidiNoteEvent Time="${at}" Duration="${length}" Velocity="${velocity * 127}" OffVelocity="64" IsEnabled="${!muted}" Probability="${odds.get(i / 5) ?? 1}" NoteId="${id()}" />`)
+    const number = id()
+    const [bend, slide, pressure] = curves.get(i / 5) ?? [[], [], []]
+    // Live numbers the pitch -2 and the pressure -1. The slide is controller 74.
+    for (const [what, moves] of [[-2, noteBend(bend, turns, range, at, length)], [74, noteMove(slide, length, 64, 63)], [-1, noteMove(pressure, length, 0, 127)]]) {
+      if (!moves.length) continue
+      const events = all(moves, ([beat, value]) => `<PerNoteEvent TimeOffset="${beat}" Value="${value}" />`)
+      lists.push(`<PerNoteEventList Id="${id()}" NoteId="${number}" CC="${what}"><Events>${events}</Events></PerNoteEventList>`)
+    }
+    keys.get(key).push(`<MidiNoteEvent Time="${at}" Duration="${length}" Velocity="${velocity * 127}" OffVelocity="64" IsEnabled="${!muted}" Probability="${odds.get(i / 5) ?? 1}" NoteId="${number}" />`)
   }
   const tracks = all([...keys], ([key, notes]) => `<KeyTrack Id="${id()}"><Notes>${notes.join('')}</Notes>${v('MidiKey', key)}</KeyTrack>`)
-  return `<Notes><KeyTracks>${tracks}</KeyTracks><PerNoteEventStore><EventLists /></PerNoteEventStore><NoteIdGenerator>${v('NextId', id())}</NoteIdGenerator></Notes>`
+  return `<Notes><KeyTracks>${tracks}</KeyTracks><PerNoteEventStore><EventLists>${lists.join('')}</EventLists></PerNoteEventStore><NoteIdGenerator>${v('NextId', id())}</NoteIdGenerator></Notes>`
+}
+
+// The modulation and the pressure of the wheels, as envelopes of the clip for these controllers of its track. Live numbers them two higher
+// than MIDI does, after the bend and the pressure. `targets` keeps the ids of those that a track uses.
+function wheelEnvelopes(list, id, targets) {
+  return all([[1, 3], [2, 1]], ([which, controller]) => {
+    const points = wheel(list, which).map(([beat, x]) => [beat, Math.round(x * 127)])
+    if (!points.some(([, x]) => x)) return ''
+    if (!targets.has(controller)) targets.set(controller, id())
+    const events = all([[-63072000, points[0][1]], ...points], ([beat, x]) => `<FloatEvent Id="${id()}" Time="${beat}" Value="${x}" />`)
+    return `<ClipEnvelope Id="${id()}"><EnvelopeTarget>${v('PointeeId', targets.get(controller))}</EnvelopeTarget>`
+      + `<Automation><Events>${events}</Events></Automation><LoopSlot><Value /></LoopSlot></ClipEnvelope>`
+  })
 }
 
 function audio(c, file, id, beat, warpTempo) {
@@ -84,7 +172,7 @@ export function liveXml(saved, files, sounds = new Map()) {
   const clips = new Map(p.tracks.map((t) => [t.id, []]))
   for (const c of p.clips) clips.get(c.track).push(c)
 
-  function clip(c, file) {
+  function clip(c, file, targets) {
     const list = file ? null : notes.get(c.sample)
     const kind = list ? 'MidiClip' : 'AudioClip'
     const beat = (x) => c.tempo ? x * c.tempo / 60 : after(c.start, x, p.bpm) - c.start
@@ -97,12 +185,15 @@ export function liveXml(saved, files, sounds = new Map()) {
     const to = from + (warpTempo ? length : c.dur)
     const loop = v('LoopStart', from) + v('LoopEnd', to) + v('StartRelative', 0) + v('LoopOn', false)
       + v('OutMarker', to) + v('HiddenLoopStart', from) + v('HiddenLoopEnd', to)
-    const data = list ? midi(list, id) : audio(c, file ?? files.get(c.sample), id, beat, warpTempo)
+    const range = p.tracks.find((t) => t.id === c.track)?.bend_range ?? 2
+    const data = list ? midi(list, id, range) : audio(c, file ?? files.get(c.sample), id, beat, warpTempo)
+    const moves = list ? wheelEnvelopes(list, id, targets) : ''
     return `<${kind} Id="${id()}" Time="${c.start}">${v('CurrentStart', c.start)}${v('CurrentEnd', end)}<Loop>${loop}</Loop>`
-      + v('Name', c.name) + v('Color', colour(c.colour ?? colours.get(c.track))) + v('Disabled', !!c.mute) + data + `</${kind}>`
+      + v('Name', c.name) + v('Color', colour(c.colour ?? colours.get(c.track))) + v('Disabled', !!c.mute)
+      + (moves && `<Envelopes><Envelopes>${moves}</Envelopes></Envelopes>`) + data + `</${kind}>`
   }
 
-  function strip(t, kind, number, content = '') {
+  function strip(t, kind, number, content = '', targets = new Map()) {
     const curves = []
     function setting(tag, value, points, type = 'FloatEvent') {
       const target = id()
@@ -127,7 +218,9 @@ export function liveXml(saved, files, sounds = new Map()) {
         + setting('TimeSignature', meter[0].value, meter.length > 1 && meter, 'EnumEvent')
     }
     const container = kind === 'MidiTrack' ? 'ClipTimeable' : kind === 'AudioTrack' ? 'Sample' : ''
-    const seq = container ? `<MainSequencer><ClipSlotList /><${container}><ArrangerAutomation><Events>${content}</Events></ArrangerAutomation></${container}></MainSequencer>` : ''
+    const controllers = all([...targets], ([n, target]) => `<ControllerTargets.${n} Id="${target}">${v('LockEnvelope', 0)}</ControllerTargets.${n}>`)
+    const wheels = controllers && `<MidiControllers>${controllers}</MidiControllers>`
+    const seq = container ? `<MainSequencer><ClipSlotList /><${container}><ArrangerAutomation><Events>${content}</Events></ArrangerAutomation></${container}>${wheels}</MainSequencer>` : ''
     const group = tracks.get(t.group) ?? -1
     const name = v('EffectiveName', t.name) + v('UserName', t.name)
     const route = v('Target', main ? 'AudioOut/External/S0' : group < 0 ? 'AudioOut/Main' : 'AudioOut/GroupTrack')
@@ -144,7 +237,8 @@ export function liveXml(saved, files, sounds = new Map()) {
     const keys = own.filter((c) => notes.has(c.sample))
     const recordings = own.filter((c) => !notes.has(c.sample))
     const useMidi = keys.length || (!recordings.length && t.instrument)
-    let row = useMidi ? strip(t, 'MidiTrack', number, all(keys, (c) => clip(c))) : ''
+    const targets = new Map()
+    let row = useMidi ? strip(t, 'MidiTrack', number, all(keys, (c) => clip(c, null, targets)), targets) : ''
     if (!useMidi || recordings.length) row += strip(t, 'AudioTrack', useMidi ? id() : number, all(recordings, (c) => clip(c)))
     const sound = sounds.get(t.id)
     if (sound) {

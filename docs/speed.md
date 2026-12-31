@@ -80,6 +80,21 @@ time runs until after the frame with the first picture. Medians of five, then al
   first visit, which this does not measure.
 - Tried without a gain: starting to compile from a script written in the page itself.
 
+## The first visit over a slow line
+
+Measured for [#948](https://github.com/mkecasewire/bloodline/pull/948) on 31 December 2026 with `node tools/first_visit.mjs`: headless Chromium with an empty
+profile, 1.5 Mbit/s for everything together, 150 ms until each answer, files packed with gzip. Space is pressed as soon as the editor is there.
+
+| | Main | With #948 |
+|---|---:|---:|
+| First thing seen | 1.0 s | 1.0 s |
+| Editor there | 40.3 s, 7.47 MB | 40.2 s, 7.48 MB |
+| Play sounds | 49.0 s, 9.09 MB | 47.1 s, 8.72 MB |
+| Everything stored for use without a network | 73.6 s, 12.90 MB | 78.9 s, 12.90 MB |
+
+- The line is busy the whole time, so only fewer bytes would bring the editor sooner. `app.wasm` is 6.8 of the 7.5 MB.
+- Play came later because the files for use without a network shared the line with the engine. Now they wait for it.
+
 ## What has helped
 
 
@@ -150,3 +165,23 @@ Medians of five runs by turns:
 - `@inline(always)` on `Tempo.after`, `Clip.beat_at` and `Clip.end`, the small functions of this repository that scrolling calls most,
   changed nothing in either build.
 - Worth another try when Blood can set `--opt` for a package, or marks functions "for size" without `@cold`.
+
+## Large files of other programs
+
+`node tools/large_files.mjs` makes files with 200 tracks, 5,000 clips and 100,000 notes (the score has 20 parts), drops them on the page in Chrome
+and says how long reading and adding take, and the longest time in which the page could not answer. `--build` takes another build. Medians
+of three rounds in turn for [#910](https://github.com/mkecasewire/bloodline/pull/910) on 31 December 2026, main before and after:
+
+| File | All of it | Longest pause | Memory of the app |
+|---|---:|---:|---:|
+| Ableton | 0.57 → 0.56 s | 0.27 → 0.27 s | 48 → 48 MB |
+| Ableton, with devices and recordings | 0.44 → 0.54 s | 0.14 → 0.15 s | 42 → 42 MB |
+| REAPER | 0.50 → 0.61 s | 0.27 → 0.29 s | 50 → 50 MB |
+| DAWproject | 3.94 → 0.50 s | 3.71 → 0.25 s | 36 → 36 MB |
+| MuseScore | 0.88 → 0.59 s | 0.71 → 0.39 s | 69 → 69 MB |
+| MIDI | 0.29 → 0.31 s | 0.27 → 0.28 s | 28 → 28 MB |
+
+- **DAWproject** added its clips of notes one by one, and each time the whole song was copied and checked. `Session.arrange` takes them all at once.
+- **Scores** split the name of every element that the reader looks for and put every text together word by word.
+- The line at the bottom says which score, DAWproject or REAPER project is being read before the page stands still (`sayFirst` in `web/main.js`).
+- Trackers still add their clips one by one. A module with some thousand clips would gain in the same way.

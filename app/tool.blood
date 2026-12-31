@@ -26,15 +26,17 @@ pub struct ToolPanel {
 
 // Open or restart a tool on the selected clip. Pass its own menu and JSON settings.
 priv fn start_tool(mut m: Model, menu: Menu, tool: str, settings: str) {
-    if m.picked.len() != 1 { return }
-    let clip = m.picked[0]
-    start_tool_on(mut m, clip, menu, tool, settings)
+    let .Some(c) = m.tool_clip() else { return }
+    start_tool_on(mut m, c.id, menu, tool, settings)
 }
 
 priv fn start_tool_on(mut m: Model, clip: u32, menu: Menu, tool: str, settings: str) {
     cancel_tool(mut m)
-    let .Some(c) = m.song.clip(clip) else { return }
-    let request = "{\"tool\":${std.json.encode(tool)},\"clip\":$clip,\"settings\":$settings}"
+    let .Some(c) = m.song.lined(clip) else { return }
+    // The new recording gets the name of the track in front. One that only lost takes keeps its own.
+    let on = if m.song.cell_of(clip) is .Some(place) { place.track } else { c.track }
+    let track = if tool != DELETE_TAKES && m.song.track(on) is .Some(t) { t.name.clone() } else { "" }
+    let request = "{\"tool\":${std.json.encode(tool)},\"clip\":$clip,\"settings\":$settings,\"track\":${std.json.encode(track)}}"
     m.menu = menu
     m.tool = ToolPanel { menu, clip, sample: c.sample, offset: c.offset, dur: c.dur, request: move request, progress: 0.0 }
     m.ask(67, 0.0)
@@ -42,7 +44,7 @@ priv fn start_tool_on(mut m: Model, clip: u32, menu: Menu, tool: str, settings: 
 
 priv fn tool_valid(m: Model) -> bool {
     if (m.menu != m.tool.menu && !m.tool.at_once) || m.tool.clip == 0 { return false }
-    let .Some(c) = m.song.clip(m.tool.clip) else { return false }
+    let .Some(c) = m.song.lined(m.tool.clip) else { return false }
     c.sample == m.tool.sample && c.offset == m.tool.offset && c.dur == m.tool.dur && parts_same(m)
 }
 
@@ -78,6 +80,7 @@ priv fn cancel_tool(mut m: Model) {
 
 priv fn check_tool(mut m: Model) {
     if m.tool.clip != 0 && !tool_valid(m) { cancel_tool(mut m) }
+    m.leave_tool_cell()
     if !m.deletes_takes() { m.drop_cuts() }
 }
 
@@ -155,7 +158,7 @@ priv fn tool_panel(mut v: ui.View<Msg>, m: Model, title: str, body_h: f64, body:
                 line(mut v, "status", status, 11.0, 0, DIM_TEXT)
                 v.stack("progress", ui.Box { w: .Fill, h: px(4.0) }) { mut v =>
                     block(mut v, 0.0, 0.0, w - 32.0, 4.0, rgb(BASE))
-                    if p > 0.0 { block(mut v, 0.0, 0.0, (w - 32.0) * p, 4.0, rgb(ON)) }
+                    if p > 0.0 { block(mut v, 0.0, 0.0, (w - 32.0) * p, 4.0, rgb(LINK)) }
                 }
                 v.space()
                 v.row("controls", ui.Box { w: .Fill, h: px(26.0), gap: 6.0 }) { mut v =>

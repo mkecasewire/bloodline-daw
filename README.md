@@ -226,6 +226,7 @@ Click the small keys beside **FX** on a track to open its instrument. Click the 
 | **Synth**, **FM synth**, **Wavetable** | Basses, leads and pads. All three have unison, glide and LFOs. |
 | **Phase synth**, **Harmonics** | Glassy keys, hollow basses and sounds that change slowly |
 | **Bass line** | Sliding, squelching basses |
+| **Piano** | Grands and uprights with pedals, a lid and felt, made by calculation |
 | **Organ**, **Electric piano**, **Strings** | Keys, and plucked or struck sounds |
 | **Struck** | Bells, bars, bowls, glass and plates |
 | **Accordion** | Accordion, harmonica and melodica |
@@ -330,7 +331,7 @@ Click **FX** on a track, a group, a return or **Main**, then **+ Add**. Sound ru
 | **Colour** | Saturator, Bitcrusher, Glitch, Amp, Filter, Shifter, Resonators, Worn tape and vinyl, Bass and air, Distortion, Vowels, Wooden body |
 | **Movement** | Chorus, Flanger, Phaser, Tremolo and pan, Step effect, Rotating speaker, Doubler, Volume shape, Duck to the beat |
 | **Space and voice** | De-esser, Stereo tool, Room, Vocoder, Echo, Space, Pitch and harmony, Grain cloud, Live tuning, Freeze and blur, Noise remover, Width |
-| **More** | Channel strip, Around the head, Drawn echoes, Amp capture |
+| **More** | Channel strip, Around the head, Drawn echoes, Amp capture, Stop and start |
 | **Notes** | Arpeggiator, Chord, Scale, Note echo, Step pattern, Human touch, Which notes, Rhythm, Follow the chords, Canon, Hold. **Single notes** has Velocity, Note length, Pitch, Random. These change notes before the instrument plays them. |
 
 - **On** switches an effect off for a moment, so you can compare. **A** and **B** hold two versions of its settings.

@@ -185,7 +185,7 @@ priv fn kit_piece_box(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device)
             if key == 0 { continue }
             let on = key == catalog.DRUM_FIRST + d.pad
             value_button_with(mut v, word, "$word of ${p.name}", word, if on { .On } else { .Plain }, 43.0, 21.0, ui.Font.aligned(11.0, 0, .Center), Msg.Instrument { msg: .Kit { msg: .Tap { key } } }) { mut v =>
-                v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "$word, MIDI key $key")
+                teach(mut v, m, .KitPlace, if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "$word, MIDI key $key")
             }
         }
     }
@@ -203,7 +203,7 @@ priv fn draw_kit(mut v: ui.View<Msg>, m: Model, d: Dock, w: f64, h: f64) {
     for i in 0..KIT_PIECES.len() { for (key, _, _) in KIT_PIECES[i].strikes { if key != 0 && lit[key.to_u64()] { struck[i] = true } } }
     if lit[catalog.AK_LOWEST.to_u64()] { struck[0] = true }
     // The colour of each piece, and of its name.
-    let looks: Vec<(u32, u32)> = [if struck[i] { (MUTE, TEXT) } else if i == chosen { (ON, WHITE) } else if KIT_PIECES[i].metal { (BUTTON, TEXT) } else { (FIELD, TEXT) } for i in 0..KIT_PIECES.len()]
+    let looks: Vec<(u32, u32)> = [if struck[i] { (MUTE, TEXT) } else if i == chosen { (LINK, ON_LINK) } else if KIT_PIECES[i].metal { (BUTTON, TEXT) } else { (FIELD, TEXT) } for i in 0..KIT_PIECES.len()]
     v.stack("kit", ui.Box { w: px(w), h: px(h) }) { mut v =>
         let (kx, ky, kw, kh) = (left + KICK_BOX.0 * size, top + KICK_BOX.1 * size, KICK_BOX.2 * size, KICK_BOX.3 * size)
         block(mut v, kx, ky, kw, kh, rgb(TEXT))
@@ -224,7 +224,7 @@ priv fn draw_kit(mut v: ui.View<Msg>, m: Model, d: Dock, w: f64, h: f64) {
                     for at in [0.88f64, 0.76, 0.64] { kit_ring(mut c, x, y, r * at, 1.0, line) }
                 } else { kit_ring(mut c, x, y, r - 3.5, 1.0, TEXT) }
                 // A chosen piece can be lit too.
-                if i == chosen && struck[i] { kit_ring(mut c, x, y, r - 1.5, 3.0, ON) }
+                if i == chosen && struck[i] { kit_ring(mut c, x, y, r - 1.5, 3.0, LINK) }
             }
         })
         v.stack("names", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -246,8 +246,8 @@ priv fn draw_kit(mut v: ui.View<Msg>, m: Model, d: Dock, w: f64, h: f64) {
                 let clear = invisible(mut v)
                 let key = if i == chosen { catalog.DRUM_FIRST + d.pad } else { p.strikes[0].0 }
                 v.button_box("press", p.name, px(wide), px(high), clear, Msg.Instrument { msg: .Kit { msg: .Tap { key } } })
-                v.describe(if i == chosen { ui.SELECTED | ui.SELECTABLE } else { ui.SELECTABLE }, "MIDI key $key")
-                v.on_input(|move e| { kit_pointer(m, e, x - left, y - top, size) })
+                v.describe(if i == chosen { ui.SELECTED | ui.SELECTABLE } else { ui.SELECTABLE }, m.taught(.KitPiece, "MIDI key $key"))
+                v.on_input(|move e| { if e.kind is .Down { .. } | .Up { .. } | .Cancel { kit_pointer(m, e, x - left, y - top, size) } else { heed(m, e, .KitPiece) } })
             }
         }
     }
