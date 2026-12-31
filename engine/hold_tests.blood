@@ -1,0 +1,25 @@
+/// Tests for Hold under a hand.
+namespace engine
+
+test "what a hand holds goes on when the song starts, and ends with Stop, without the effect and on another track" {
+    let e = open()
+    let out = Vec.filled<f64>(HAND_WORDS, 0.0)
+    assert e.set_plan(organ([])) == PLAN_OK
+    for way in [0.0f64, 1.0] {
+        let words: [f64; 6] = [catalog.NOTE_HOLD.to_f64(), 3.0, way, 127.0, 36.0, 0.0]
+        assert e.set_note_effects(words, mut out) == .Some(0)
+        assert e.give_key(60, 0.5, true) && e.give_key(60, 0.0, false) && taken(mut e) == [60.0, 0.5]
+        e.play(0.0)
+        for _ in 0..20u64 { let _ = render(mut e, 128, 128); assert taken(mut e).is_empty() }
+        e.stop()
+        assert taken(mut e) == [60.0, 0.0]
+        for _ in 0..20u64 { let _ = render(mut e, 128, 128); assert taken(mut e).is_empty() }
+        // While the song stands, Stop ends it too.
+        assert e.give_key(60, 0.5, true) && e.give_key(60, 0.0, false) && taken(mut e) == [60.0, 0.5]
+        e.stop()
+        assert taken(mut e) == [60.0, 0.0]
+        // The page sends no effects when it is turned off and before the hand moves to another track.
+        assert e.give_key(62, 0.5, true) && e.give_key(62, 0.0, false) && taken(mut e) == [62.0, 0.5]
+        assert e.set_note_effects([], mut out) == .Some(1) && out[0] == 62.0 && taken(mut e).is_empty()
+    }
+}

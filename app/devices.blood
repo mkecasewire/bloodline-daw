@@ -104,6 +104,17 @@ pub fn Model.target_effects(mut m: Model, track: u32) {
     m.check_dock()
 }
 
+/// Points an open panel at another track. It goes on showing the instrument where the track has one.
+pub fn Model.follow_dock(mut m: Model, track: u32) {
+    let .Some(d) = m.dock else { return }
+    if d.track == track { return }
+    m.target_effects(track)
+    if d.instrument && m.song.track(track) is .Some(t) && t.instrument.is_some() {
+        m.dock = .Some(Dock { track, instrument: true })
+        m.check_dock()
+    }
+}
+
 /// Keeps the panel on a track and an effect that exist, and the list scrolled to somewhere sensible.
 pub fn Model.check_dock(mut m: Model) {
     let .Some(d) = m.dock else { return }
@@ -187,6 +198,10 @@ pub fn Model.on_device(mut m: Model, msg: DeviceMsg, mut cmds: ui.Cmds<Msg>) {
             }
             if made is .Some(id) { m.tune_to_key(id) }
             if made is .Some(id) { in_song_key(mut m, id) }
+            // A return that nobody has named goes by its first effect.
+            if made.is_some() && m.chain(d.track).len() == 1 && m.song.track(d.track) is .Some(t) && t.kind == session.RETURN && t.name != "Return" && without_number(t.name) == "Return" {
+                name_after(mut m, d.track, catalog.kind_name(kind) ?? "Return")
+            }
             m.song.commit()
             if made is .Some(id) {
                 m.pick_device(id)
