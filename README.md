@@ -39,8 +39,8 @@ You need this only to change the code, or to work without the website.
 1. Install [Git](https://git-scm.com), [Node.js](https://nodejs.org) 20 or newer, and Clang 16 or newer with `wasm-ld`, which is part
    of LLVM's `lld`. On Ubuntu 24.04, run `sudo apt install clang-18 lld-18` and then `export PATH=/usr/lib/llvm-18/bin:$PATH`.
    On Windows, [LLVM's installer](https://github.com/llvm/llvm-project/releases) has both.
-2. Download Blood **0.0.24**, exactly this version, for your system from its
-   [release page](https://github.com/anomalyco/blood/releases/tag/v0.0.24). Unpack it, keep `blood` and its `std-store` folder
+2. Download Blood **0.0.28**, exactly this version, for your system from its
+   [release page](https://github.com/anomalyco/blood/releases/tag/v0.0.28). Unpack it, keep `blood` and its `std-store` folder
    together, and add that folder to your `PATH`.
 3. Get Bloodline and build it. This takes a few minutes.
 
@@ -228,6 +228,7 @@ Click the small keys beside **FX** on a track to open its instrument. Click the 
 | **Drum synth** | Electronic kicks, snares, hats and more made from scratch, on 16 pads |
 | **Acoustic drums** | A drummer in a room, with sticks, brushes or mallets, made from scratch |
 | **Granular** | Clouds of sound made from a recording |
+| **Bloodsynth** | 90 calculated pianos, mallets, drums, strings, winds, basses, leads and pads in one instrument |
 | **Voices** | A choir or a singing robot, from one to eight singers for each note |
 | **SF2 / SFZ** | Recorded pianos, strings and kits from a file. Drop the `.sf2` or `.sf3` file, or the whole folder of an `.sfz`. |
 | **Hardware synth** | A device on your desk, played over MIDI |
@@ -492,3 +493,5 @@ checks to run for a change.
 ## License
 
 [MIT](LICENSE)
+
+Sounds from [Bloodsynth](https://github.com/LordEmonad/bloodsynth) by The Emonad Foundation, under the [MIT licence](bloodsynth/LICENSE).
