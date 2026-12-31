@@ -82,6 +82,7 @@ pub fn commands_on(m: Model, id: u32) -> Vec<Command> {
     all.append_move(layout_commands())
     for (clip, take, name) in other_takes(m) { all.push(Command { name: name.clone(), msg: .ChooseTake { clip, take }, lanes: true }) }
     all.append_move(track_commands(id))
+    if m.song.track(id) is .Some(t) && t.plays_outside() { all.push(Command { name: "Record the synth", msg: .Render { msg: .Freeze { id } }, track: true }) }
     all.append_move(line_commands())
     all.append_move(range_commands())
     for mode in [RulerMode.Bars, .Time, .Both] {
@@ -132,8 +133,12 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Import from Ableton…", msg: .OpenLiveSet },
         Command { name: "Look through Ableton sets…", msg: .LiveSets { msg: .Open } },
         Command { name: "Import REAPER project…", msg: .Reaper { msg: .Choose } },
+        Command { name: "Import Renoise song…", msg: .Dawproject { msg: .Renoise } },
         Command { name: "Import DAWproject…", msg: .Dawproject { msg: .Choose } },
         Command { name: "Import Audacity project…", msg: .Audacity { msg: .Choose } },
+        Command { name: "Open a Decent Sampler instrument…", msg: .Sampled { msg: .Open } },
+        Command { name: "Import LMMS project…", msg: .Lmms { msg: .Choose } },
+        Command { name: "Import tracker module…", msg: .Tracker { msg: .Choose } },
         Command { name: "New instrument from recordings…", msg: .Sampled { msg: .Open } },
         Command { name: "Zones of the instrument…", msg: .Zones { msg: .Open } },
         Command { name: "Add tracks from a file…", msg: .Tracks { msg: .Choose } },
@@ -232,6 +237,12 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "MIDI keyboard: find fingers that bend their own note (MPE)", msg: .Live { msg: .Fingers { mode: 0 } } },
         Command { name: "MIDI keyboard: always bend each note on its own (MPE)", msg: .Live { msg: .Fingers { mode: 1 } } },
         Command { name: "MIDI keyboard: bend all notes together", msg: .Live { msg: .Fingers { mode: 2 } } },
+        Command { name: "Check microphone", msg: .Mic { action: .Check } },
+        Command { name: "Choose microphone", msg: .Mic { action: .Choose } },
+        Command { name: "Try opening the microphone again", msg: .Mic { action: .Retry } },
+        Command { name: "Record the left input in mono", msg: .Mic { action: .Left } },
+        Command { name: "Record the right input in mono", msg: .Mic { action: .Right } },
+        Command { name: "Cut below 80 Hz on the armed track", msg: .Mic { action: .Cut } },
         Command { name: "Chord pads", msg: .ChordPads { msg: .Toggle } },
         Command { name: "Tuner", msg: .Tuner },
         Command { name: "Video", msg: .Video },

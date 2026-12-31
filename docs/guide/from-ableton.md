@@ -82,7 +82,7 @@ what changed and what was left out.
 
 ## Tidy up an imported song
 
-**Import › Tidy up…** in the project menu looks through the whole song and lists what it does not need:
+**Project › Tidy up…** in the project menu looks through the whole song and lists what it does not need:
 
 - empty tracks and groups, and returns that nothing is sent to;
 - clips that are behind others and never heard;

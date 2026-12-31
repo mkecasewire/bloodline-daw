@@ -192,3 +192,11 @@ test "a setting with automation follows its lane in A and in B" {
     // Without the lane each has its own value again.
     assert s.set_lane_points(of, []) && s.switch_settings(8) && feedback(s) == 70.0
 }
+
+test "an undone edit is still there to repeat after switching between A and B" {
+    let s = rack()
+    assert s.set_track_gain(1, 0.25) && s.undo()
+    assert s.switch_settings(8)
+    assert s.redo() && s.track(1) is .Some(t) && t.gain == 0.25
+    assert s.undo() && s.track(1) is .Some(u) && u.gain != 0.25
+}

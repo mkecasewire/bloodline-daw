@@ -140,6 +140,22 @@ pub fn Session.set_clip_notes(mut s: Session, id: u32, xs: [notes.Note]) -> bool
     finish(mut s, move before)
 }
 
+/// The same for several clips, as one undo step. False, changing nothing, if one of them fails.
+pub fn Session.set_notes_of(mut s: Session, all: [(u32, Vec<notes.Note>)]) -> bool {
+    let before = s.p.clone()
+    let ok = for (id, xs) in all {
+        let .Some(k) = list_of(s, id) else { break false }
+        let .Some(clean) = tidy(xs) else { break false }
+        if s.lists[k].notes == clean { continue }
+        let list = add_list(mut s, move clean, s.lists[k].wheels.clone())
+        use_list(mut s.p, id, list)
+    } else { true }
+    if ok { return finish(mut s, move before) }
+    s.p = before
+    sweep(mut s)
+    false
+}
+
 /// Lets a clip play other notes in the plan, until the next call; `.None` ends it. It changes neither the project nor its
 /// history. False for a clip without notes, an invalid note, and beyond `MAX_NOTES`.
 pub fn Session.try_notes(mut s: Session, id: u32, xs: Option<[notes.Note]>) -> bool {
@@ -230,8 +246,8 @@ priv fn sweep(mut s: Session) {
     if s.lists.is_empty() { return }
     let used = Vec.filled(s.lists.len(), false)
     mark_lists(s.lists, s.p, mut used)
-    for p in s.undos { mark_lists(s.lists, p, mut used) }
-    for p in s.redos { mark_lists(s.lists, p, mut used) }
+    for u in s.undos { mark_step_lists(s.lists, u, mut used) }
+    for u in s.redos { mark_step_lists(s.lists, u, mut used) }
     if s.base is .Some(b) { mark_lists(s.lists, b, mut used) }
     let k: u64 = 0
     s.lists.retain { _ =>
@@ -247,7 +263,7 @@ priv fn trim_notes(mut s: Session) {
         let held: u64 = 0
         for x in s.lists { held += x.notes.len() + x.wheels.size() }
         if held <= MAX_HISTORY_NOTES && !curves_overflow(mut s) { return }
-        s.undos.drop_front(1)
+        drop_oldest_undo(mut s)
         sweep(mut s)
     }
 }

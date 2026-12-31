@@ -263,6 +263,33 @@ pub fn read_audacity(data: [u8]) -> u32 {
     0
 }
 
+/// Checks that everything the LMMS reader returns is finite, in range and names what exists.
+@export("read_lmms")
+pub fn read_lmms(data: [u8]) -> u32 {
+    let s = lmms.read(data) catch { lmms.Refused { .. } => return 2 }
+    if !time(s.bpm) || s.bpm == 0.0 || !time(s.gain) || s.numerator == 0 || s.denominator == 0 || s.channels.is_empty() { return BAD_OUTPUT }
+    if !lmms_moves(s.tempo) || !lmms_moves(s.gain_moves) { return BAD_OUTPUT }
+    for c in s.channels { if c.to >= s.channels.len() || !time(c.gain) || !time(c.send) || !lmms_moves(c.gain_moves) { return BAD_OUTPUT } }
+    for t in s.tracks {
+        if t.channel >= s.channels.len() || !time(t.gain) || !t.pan.is_finite() || !lmms_moves(t.gain_moves) || !lmms_moves(t.pan_moves) { return BAD_OUTPUT }
+        if t.instrument is .Some(i) {
+            if i.file is .Some(k) && k >= s.files.len() { return BAD_OUTPUT }
+            for (_, v) in i.values { if !v.is_finite() { return BAD_OUTPUT } }
+        }
+        for p in t.parts {
+            if !time(p.start) || !time(p.length) { return BAD_OUTPUT }
+            for n in p.notes { if !time(n.start) || !time(n.length) || n.pitch < 0 || n.pitch > 127 || !time(n.level) { return BAD_OUTPUT } }
+        }
+        for x in t.sounds { if x.file >= s.files.len() || !time(x.start) || !time(x.length) || !x.shift.is_finite() { return BAD_OUTPUT } }
+    }
+    0
+}
+
+priv fn lmms_moves(xs: [lmms.Move]) -> bool {
+    for i in 0..xs.len() { if !time(xs[i].beat) || !xs[i].value.is_finite() || i > 0 && xs[i].beat < xs[i - 1].beat { return false } }
+    true
+}
+
 /// Reads sheet music and checks the notes and marks as they are played. 0 read, 2 refused, or `BAD_OUTPUT`.
 @export("read_score")
 pub fn read_score(data: [u8]) -> u32 {
@@ -298,5 +325,38 @@ pub fn read_guitarpro(data: [u8]) -> u32 {
     }
     if notes > guitarpro.MAX_NOTES || song.tempos.any({ t => !time(t.beat) || !time(t.bpm) || t.bpm == 0.0 }) { return BAD_OUTPUT }
     if song.markers.any({ t => !time(t.beat) }) || song.signatures.any({ s => !time(s.beat) || s.numerator == 0 || s.denominator == 0 }) { return BAD_OUTPUT }
+    0
+}
+
+/// Reads a tracker module, plays it through and unpacks its samples. 0 read, 2 refused, or `BAD_OUTPUT`.
+@export("read_tracker")
+pub fn read_tracker(data: [u8]) -> u32 {
+    let m = tracker.read(data) catch { tracker.Refused { .. } => return 2 }
+    if m.tempos.is_empty() || m.tempos.any({ t => !time(t.beat) || !time(t.bpm) || t.bpm == 0.0 }) || !time(m.beats) { return BAD_OUTPUT }
+    for l in m.lines {
+        if l.player >= m.players.len() || l.notes.is_empty() || !(l.pan >= -1.0 && l.pan <= 1.0) { return BAD_OUTPUT }
+        let last: f64 = 0.0
+        for n in l.notes {
+            if !time(n.start) || !time(n.length) || n.start < last || n.length == 0.0 || n.key > 119 || !(n.velocity > 0.0 && n.velocity <= 1.0) { return BAD_OUTPUT }
+            last = n.start
+        }
+        for curve in [l.bends.view_of(), l.levels.view_of()] {
+            let last: f64 = 0.0
+            for x in curve { if !time(x.beat) || x.beat < last || !x.value.is_finite() { return BAD_OUTPUT }; last = x.beat }
+        }
+        if l.levels.any({ x => x.value < 0.0 || x.value > 1.0 }) { return BAD_OUTPUT }
+        for z in m.players[l.player].zones { if z.recording >= m.sounds.len() || !m.has_sound(z.recording) || !z.tune.is_finite() { return BAD_OUTPUT } }
+    }
+    let left: u64 = 4_000_000
+    for i in 0..m.sounds.len() {
+        let s = m.sounds[i]
+        if !(s.rate > 0.0 && s.rate.is_finite()) || s.loop_end > s.frames || (s.loop_end > 0 && s.loop_start >= s.loop_end) { return BAD_OUTPUT }
+        let size = s.frames * s.channels.to_u64()
+        // Only as much sound as fits in the time for a file.
+        if !m.has_sound(i) || size > left { continue }
+        left -= size
+        let sound = m.sound(data, i)
+        if sound.len() != size || sound.any({ x => !(x >= -1.0 && x <= 1.0) }) { return BAD_OUTPUT }
+    }
     0
 }

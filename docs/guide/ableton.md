@@ -48,7 +48,9 @@ project first, so that one folder is enough.
 | Note clips | Note clips |
 | Drum Rack, Simpler, Sampler | Drum machine or sampler with your recordings |
 | Filter, loop, one voice, glide, one-shot and reverse of Simpler | The same in the sampler |
-| A Sampler with several recordings, or several Simplers in a rack | One instrument with all of them, each on its keys and strengths of the notes, with tuning, level, pan, loop, filter and envelopes |
+| Filter and pitch envelopes in Simpler and Sampler | Attack, decay, sustain and release. A note can open or close the filter and bend in either direction |
+| Drive, a filter that follows note strength or a sine LFO in Hz | The sampled instrument, even with one recording. Drive softens the peaks before filtering. The LFO can move pitch, cutoff and volume |
+| A Sampler with several recordings, or several Simplers in a rack | One instrument with all of them, each on its keys and strengths of the notes, with tuning, level, pan, loop and its crossfade, reverse, one-voice glide, filter and envelopes |
 | A pad of a Drum Rack with effects of its own | A track in a group, with these effects |
 | More than 16 pads that are played | A second kit in the same group |
 | A Simpler that plays slices | Drum machine with a pad for each slice that is played |
@@ -134,10 +136,16 @@ all of them.
 If one chain only passes the sound on, as for a parallel compressor, the track stays one track where that sounds the same.
 Each other chain becomes a return, and the send of the track is its level.
 
+On a top-level group or a return, a parallel effect rack can use one return per chain and another for their sum.
+The filters and plugins stay in their chains. The effects after the rack and the original mixer sit on the sum.
+The input and chain faders are down because their sends take the sound before the fader. Change the send to the
+sum to turn a chain up or down. A rack on Main first gathers the tracks in a group and includes existing returns
+when their routing allows it.
+
 - Chains that are switched off, passed over by the chain selector, or that no note reaches stay out. The list after the
   import names them.
-- Racks with several chains on groups, returns and Main stay as they are if sends cannot replace them. Our effects for
-  their chains stay out, and their plugins are kept, switched off.
+- A rack on a group inside another group, a rack that switches on and off, or a Main rack with returns that also feed
+  other returns can stay unsplit. The list names these racks. Their parallel effects stay out and their plugins stay off.
 - Racks inside racks are taken apart four deep, and up to 256 tracks, groups and returns in all.
 
 ## Plugins
@@ -157,13 +165,15 @@ your VST3 plugins back on their tracks, groups, returns and Main, with the setti
 ## What stays behind
 
 - Other MIDI effects, and a Velocity or Note Length that reacts to keys you let go.
-- The groove of audio clips, and the random part of a groove. Clips of notes get the timing and strength of their groove,
-  worked into the notes. It can differ a little from Live.
+- A part of some grooves. Clips of notes get the timing and strength of their groove, worked into the notes. Warped recordings get
+  its timing, but not its **Quantize** and **Velocity**. What **Random** does stays the same each time you open the song. It can all
+  differ a little from Live.
 - The time signature of scenes, and follow actions that jump to a chosen clip. Launch modes and quantisation of single clips become
   what you choose at the top of the launcher.
 - Devices that have no counterpart here, and plugins that your computer does not have. The list after the import names them.
-- The LFO and the drive of Simpler and Sampler, and with a single recording the envelopes of filter and pitch. With several
-  recordings also reverse, glide and the crossfade of loops.
+- In Simpler and Sampler, repeating envelopes, other LFO shapes, rates in beats and LFO movement of pan. Drum pads keep
+  fewer settings. Drive and movement are approximate. Full filter movement spans six octaves and volume swings by up to
+  12 dB. Loop blends need audio before the loop and can cover up to half of it.
 - Other envelopes inside clips: a pitch that moves, other MIDI controllers, and those of devices and plugins.
 - Bends of more than two semitones stop there.
 - Automation of a VST2 plugin whose VST3 version has no setting with the same name and value.

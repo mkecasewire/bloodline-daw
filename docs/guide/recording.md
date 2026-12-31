@@ -23,6 +23,20 @@ each from its own input.
 Click **R** again to leave a track out. Groups and returns have no **R** button. If the device won't open, check the
 browser's microphone permission, close other apps using it and click **Try again**.
 
+## Check the microphone
+
+Arm the audio track you want to use and click **Check microphone** under the device name.
+With several tracks armed, select the one to check. Put on headphones and click **Start 10 seconds**.
+Stay quiet for four seconds while three soft sounds check for leaks. When the message changes,
+sing or play as loudly as you will during the take.
+
+Read the advice and try again after changing the input or its gain. If only one side of a pair has sound,
+record that side in mono. For a voice with a low hum, try **Cut below 80 Hz on the armed track**.
+It adds an equaliser that you can undo. It leaves the recording itself alone.
+
+**Listen once** plays the check back. The check stays on this computer and is discarded after playback,
+when you start another check or when you close the window. The input stays open while the track is armed.
+
 ## If inputs are missing
 
 Your interface has eight inputs and Bloodline shows two? A web page only gets the inputs that the browser passes on.
