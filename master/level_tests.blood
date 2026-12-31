@@ -21,3 +21,15 @@ test "an isolated impulse prioritises the ceiling without moving or stretching t
     assert out.left.len() == l.len() && out.left[23099] > 0.5
     for x in out.left { assert x.abs() <= out.left[23099] }
 }
+
+test "holding only the peaks reaches the loudness and leaves the sound between them as it was" {
+    let (l, _) = test_mix(96000, 48000.0, 0.05)
+    // Four short knocks.
+    for k in 0..4u64 { for i in 0..40u64 { l[12000 + 24000 * k + i] = 0.9 } }
+    let .Some(out) = render(l, l, 48000.0, Target { lufs: -16.0, ceiling_dbtp: -1.0, peaks_only: true }, 1.0, 4096) else { assert false; return }
+    let (loud, peak) = verify_levels(out.left, out.right, 48000.0)
+    assert out.report.limited && (loud + 16.0).abs() <= 0.5 && peak <= -1.0
+    // Half a second after a knock every sample is only louder, by the same amount.
+    let g = gain(out.report.drive_db + out.report.trim_db)
+    for i in 34000..35000u64 { assert (out.left[i].to_f64() - l[i].to_f64() * g).abs() < 0.001 }
+}

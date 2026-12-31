@@ -275,6 +275,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         }
         .Roll { msg: asked } => cmds = m.on_notes(asked, move cmds)
         .CellRoll { msg: asked } => if m.drag.is_none() && m.open_cursor_notes() { cmds = m.on_notes(asked, move cmds) }
+        .CellSound { tool } => if m.drag.is_none() { m.cell_sound(tool) }
         .StepNotes { msg: asked } => {
             m.step_grid.on = false
             m.on_step_notes(asked, mut cmds)
@@ -725,6 +726,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .TellFault => m.ask(TELL_FAULT, 0.0)
         .OpenAlbum => m.ask(OPEN_ALBUM, 0.0)
         .OpenCredits => m.ask(OPEN_CREDITS, 0.0)
+        .GiveAway => m.ask(GIVE_AWAY, 0.0)
         .OpenSongMix => m.ask(OPEN_SONG_MIX, 0.0)
         .Video => m.ask(SHOW_VIDEO, 0.0)
         .Picture { action } => m.on_picture(action)

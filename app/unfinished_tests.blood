@@ -1,0 +1,56 @@
+/// Work that ends later while the song is being changed, and what a closed page left behind.
+namespace app;
+
+test "a track added while a loop is made stays, and undo takes back one after the other" {
+    let r = Rig.new()
+    r.m.wish_builtin(289, .Lane { track: .None, beat: 16.0, empty: false })
+    let more = r.m.song.add_track("Meanwhile") ?? 0
+    let wish = r.m.builtin.last
+    let _ = hand_over(mut r, wish, 8.0)
+    let both = r.m.song.save()
+    assert r.m.song.project().tracks.len() == 4 && r.m.song.track(more).is_some() && r.m.song.project().clips.len() == 4
+    assert r.m.song.undo() && r.m.song.project().clips.len() == 3 && r.m.song.track(more).is_some()
+    assert r.m.song.undo() && r.m.song.track(more).is_none()
+    assert r.m.song.redo() && r.m.song.redo() && r.m.song.save() == both
+}
+
+test "a track added while a kit is made stays, and undo and redo keep the kit whole" {
+    let r = kit_rig()
+    use_sound(mut r, PLAIN_KITS)
+    let _ = make_sounds(mut r, 3)
+    let more = r.m.song.add_track("Meanwhile") ?? 0
+    let _ = make_sounds(mut r, 99)
+    assert r.m.song.track(more).is_some() && silent_pads(machine(r)) == 0
+    assert r.m.song.undo() && r.m.song.track(more).is_none() && silent_pads(machine(r)) == 0
+    assert r.m.song.redo() && r.m.song.track(more).is_some() && silent_pads(machine(r)) == 0
+}
+
+test "sounds on their way when the page closes are placed by the next page" {
+    let r = Rig.new()
+    let song = r.m.song.save()
+    assert r.m.sounds_coming() == ""
+    let track = r.m.song.project().tracks[1].id
+    r.m.builtin.tonic = .Some(7)
+    r.m.wish_builtin(289, .Lane { track: .Some(track), beat: 16.0, empty: false })
+    r.m.wish_builtin(0, .Cell { row: .None, track: .Some(track) })
+    r.m.builtin.tonic = .None
+    let asked = r.m.builtin_request(1)
+    let left = r.m.sounds_coming()
+
+    let next = Rig.empty()
+    assert next.m.load(song) && next.m.finish_sounds(std.bytes.of_str(left)) == 2
+    assert next.m.builtin_request(1) == asked && next.m.builtin.tonic.is_none() && next.m.sounds_coming() == left
+    let id = hand_over(mut next, 1, 8.0)
+    assert next.m.song.project().clips.any({ c => c.sample == id && c.track == track && c.start == 16.0 })
+    let _ = hand_over(mut next, 2, 0.2)
+    assert next.m.song.project().cells.len() == 1 && next.m.sounds_coming() == ""
+}
+
+test "a damaged note places nothing, and a file of one's own is named" {
+    let r = Rig.new()
+    for bad in ["", "{", "[{}]", "[{\"sound\":\"built-in:kick-round\",\"to\":\"Lane\",\"beat\":-1}]", "[{\"sound\":\"built-in:kick-round\",\"to\":\"Slot\",\"pad\":4000000000}]"] {
+        assert r.m.finish_sounds(std.bytes.of_str(bad)) == 0 && r.m.builtin.wishes.is_empty() && r.m.notice == ""
+    }
+    assert r.m.finish_sounds(std.bytes.of_str("[{\"sound\":\"Loops/mine.wav\",\"to\":\"Lane\"}]")) == 0
+    assert r.m.notice == "The page closed before mine.wav came into the song. Please add it again."
+}

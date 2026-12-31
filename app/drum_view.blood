@@ -381,7 +381,7 @@ priv fn drum_strip(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Devic
                     for (to, name, wide) in [(0u32, "Pad", 36.0f64), (PAGE_LAYERS, "Layers", 46.0), (PAGE_MIXER, "All pads", 52.0)] {
                         if to == PAGE_LAYERS && drum_whole(m) { continue }
                         button(mut v, name, name, if page == to { .On } else { .Plain }, wide, 19.0, true, Msg.Instrument { msg: .Page { page: to.to_u64() } })
-                        v.describe(if page == to { ui.SELECTED | ui.SELECTABLE } else { ui.SELECTABLE }, match to { 0 => "The chosen pad", PAGE_LAYERS => "Layers and choke group of the chosen pad", _ => "Level and pan of all pads" })
+                        teach(mut v, m, .PadView, if page == to { ui.SELECTED | ui.SELECTABLE } else { ui.SELECTABLE }, match to { 0 => "The chosen pad", PAGE_LAYERS => "Layers and choke group of the chosen pad", _ => "Level and pan of all pads" })
                     }
                 }
                 if draw_kit_line(mut v, m, x, column_room(m) - DRUM_VIEWS_W) || draw_folder_kit(mut v, m, x.id, column_room(m) - DRUM_VIEWS_W - 50.0) { return }
@@ -416,13 +416,13 @@ priv fn draw_pad(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device, pad:
     v.stack("pad$pad", ui.Box { w: px(w), h: px(h) }) { mut v =>
         let style = button_style(mut v, if chosen { .On } else { .Plain }, false, ui.Font.sized(0.0, 0))
         v.button_box("press", "Pad ${pad + 1}", .Fill, .Fill, style, Msg.Drum { msg: .Tap { pad } })
-        v.describe(if chosen { ui.SELECTED | ui.SELECTABLE } else { ui.SELECTABLE }, "$name, MIDI key $key${if group == 0 { "" } else { ", choke group $group" }}")
+        v.describe(if chosen { ui.SELECTED | ui.SELECTABLE } else { ui.SELECTABLE }, m.taught(.Pad, "$name, MIDI key $key${if group == 0 { "" } else { ", choke group $group" }}"))
         v.on_input(|move e| {
             match e.kind {
                 .Down { button: .Left, .. } => .Send(Msg.Drum { msg: .Hit { pad, velocity: 0.15 + 0.85 * std.f64.clamp(1.0 - e.y.to_f64() / std.f64.max(1.0, e.rect.h.to_f64()), 0.0, 1.0) } })
                 .Down { button: .Right, .. } => .Send(Msg.Open { menu: .Drum { menu: .Pad { pad, x: (e.rect.x + e.x).to_f64(), y: (e.rect.y + e.y).to_f64() } } })
                 .Up { .. } | .Cancel => if m.drums.down.is_some() { .Send(Msg.Drum { msg: .Lift }) } else { .Pass }
-                _ => .Pass
+                _ => heed(m, e, .Pad)
             }
         })
         kit_keys(mut v, m, x.id, pad)
@@ -543,7 +543,7 @@ priv fn drum_sound_box(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device
         let left = m.column_w() + 12.0 + SECTION_PAD
         drum_choice(mut v, m, x, first, "", 84.0, 84.0, left, 23.0)
         button(mut v, "choose", if id == 0 { "Choose file" } else { "Replace" }, .Plain, 84.0, 23.0, false, Msg.Open { menu: .Instrument { menu: .Samples { page: 0 } } })
-        v.describe(0, "Recording of layer ${d.layer + 1}")
+        teach(mut v, m, .ChooseFile, 0, "Recording of layer ${d.layer + 1}")
         if id != 0 { button(mut v, "reveal", "Reveal file", .Plain, 84.0, 23.0, false, Msg.Instrument { msg: .Reveal }) }
     }
     drum_picture(mut v, m, x, d, w, h)
@@ -659,7 +659,7 @@ priv fn drum_layers(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
                     let style = button_style(mut v, if chosen { .On } else if layer < used { .Plain } else { .Off }, false, ui.Font.sized(0.0, 0))
                     v.button_box("press", "${layer + 1}", .Fill, .Fill, style, Msg.Instrument { msg: .Layer { layer } })
                     let plays = if layer >= used { "not in use" } else if turns { "in turn" } else { "velocity $low to $high" }
-                    v.describe(if chosen { ui.SELECTED | ui.SELECTABLE } else { ui.SELECTABLE }, "Layer ${layer + 1}, $plays${if filled { "" } else { ", no recording" }}")
+                    teach(mut v, m, .Layer, if chosen { ui.SELECTED | ui.SELECTABLE } else { ui.SELECTABLE }, "Layer ${layer + 1}, $plays${if filled { "" } else { ", no recording" }}")
                     v.stack("face", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                         v.decorative()
                         let ink = if chosen { WHITE } else if layer < used { TEXT } else { OFF_TEXT }
@@ -678,10 +678,12 @@ priv fn drum_layers(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
         v.row("blend", ui.Box { w: px(each - 8.0), h: px(23.0), justify: .End }) { mut v =>
             write(mut v, "Soft blend", 0.0, 5.0, each - 52.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
             button(mut v, "press", if blend { "On" } else { "Off" }, if blend { .On } else { .Plain }, 40.0, 23.0, false, Msg.Drum { msg: .Blend { on: !blend } })
-            v.describe(if blend { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Soft blend: layers sound together where they meet")
+            teach(mut v, m, .SoftBlend, if blend { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Soft blend: layers sound together where they meet")
         }
         button(mut v, "loudness", "From loudness", .Plain, 88.0, 23.0, false, Msg.Drum { msg: .ByLoudness })
+        teach(mut v, m, .ByLoudness, 0, "")
         button(mut v, "evenly", "Evenly", .Plain, 46.0, 23.0, false, Msg.Drum { msg: .Evenly })
+        teach(mut v, m, .Evenly, 0, "")
     }
     v.row("used", ui.Box { h: px(23.0), gap: next.to_f32() }) { mut v =>
         drum_choice(mut v, m, x, first + DRUM_PAD_LAYERS_USED, "Layers", each, 52.0, left, LAYERS_H + BORDERS_H + 58.0)
@@ -739,7 +741,7 @@ priv fn layer_borders(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device,
                 block(mut v, 3.0, 5.0, 5.0, h - 10.0, rgb(TEXT))
                 let clear = invisible(mut v)
                 v.button_box("press", "Border between layers $k and ${k + 1}", .Fill, .Fill, clear, Msg.Drum { msg: .Border { layer: k, by: 0 } })
-                describe_slider(mut v, (border - 1).to_f64() / 126.0, "layer ${k + 1} from velocity $border")
+                describe_slider_about(mut v, (border - 1).to_f64() / 126.0, "layer ${k + 1} from velocity $border", m.about(.Some(.LayerBorder)))
                 for (key, by) in [(ui.KeyIn.Right, 1i32), (.Up, 1), (.Left, -1), (.Down, -1)] {
                     v.on_key(key, ui.Mods {}, Msg.Drum { msg: .Border { layer: k, by } })
                     v.on_key(key, ui.Mods { shift: true }, Msg.Drum { msg: .Border { layer: k, by: 10 * by } })
