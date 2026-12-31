@@ -293,3 +293,24 @@ test('the downloaded WAV carries the chosen picture as a JPEG cover', async ({ p
   // ID3 frame header, encoding byte, MIME type, front cover, empty description and JPEG signature.
   expect(bytes.subarray(frame + 10, frame + 26)).toEqual(Buffer.from('\x00image/jpeg\x00\x03\x00\xff\xd8', 'latin1'))
 })
+
+test('dropping two recordings makes one instrument instead of arrangement clips', async ({ page }) => {
+  await command(page, 'New instrument from recordings…')
+  await expect(control(page, 'Choose file…')).toBeAttached()
+  await page.evaluate((sounds) => {
+    const dataTransfer = new DataTransfer()
+    for (const [name, data] of Object.entries(sounds)) {
+      const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
+      dataTransfer.items.add(new File([bytes], name, { type: 'audio/wav' }))
+    }
+    const event = new DragEvent('drop', { bubbles: true, cancelable: true, clientX: 700, clientY: 300, dataTransfer })
+    document.elementFromPoint(700, 300).dispatchEvent(event)
+  }, {
+    'Bell A4.wav': wav(0.25).toString('base64'),
+    'Bell A3.wav': wav(0.25, 1, (i) => 0.25 * Math.sin((2 * Math.PI * 220 * i) / RATE)).toString('base64'),
+  })
+  const project = await stored(page, (p) => p.tracks[0]?.instrument?.samples?.length && p)
+  expect(project.clips).toHaveLength(0)
+  expect(project.tracks).toHaveLength(1)
+  expect(new Set(project.tracks[0].instrument.samples).size).toBe(2)
+})
