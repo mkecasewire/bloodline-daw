@@ -228,3 +228,95 @@ test "a clip far outside the possible speeds, or across a change to such a tempo
         again.load(std.bytes.of_str(b.save()))?
     }
 }
+
+// The tracks of `sender` with three parts, two lines of lyrics, a chord, a key and a singer.
+priv fn worded() -> Session {
+    let s = sender()
+    assert s.set_bpm(75.0) && s.add_marker(0.0, "Verse").is_some() && s.add_marker(8.0, "Chorus").is_some() && s.add_marker(16.0, "End").is_some()
+    assert s.set_lyrics([LyricLine { text: "One", beat: .Some(2.0) }, LyricLine { text: "Two", beat: .Some(9.5) }])
+    assert s.put_chord(SongChord { beat: 4.0, length: 4.0, root: 9, kind: 1, bass: 9 })
+    assert s.set_song_key(.Some(SongKey { tonic: 9, scale: 1 })) && s.set_sheet(Sheet { singer: 2, letter: true })
+    s
+}
+
+test "parts, lyrics, chords, key and tempo come into an empty song with the tracks, in one step" {
+    let a = worded()
+    let file = std.bytes.of_str(a.export_tracks_along([1, 2], Along { parts: true, lyrics: true, chords: true }) ?? "")
+    let b = Session.new()
+    let _ = b.add_track("Mine")
+    let before = b.project().to_owned()
+    let steps = b.step_counts().0
+    let ids = b.add_tracks_in_time(file, [])?
+    let p = b.project()
+    assert [(x.beat, x.name.clone()) for x in p.markers] == [(0.0, "Verse"), (8.0, "Chorus"), (16.0, "End")]
+    assert p.lyrics == a.project().lyrics && p.chords == a.project().chords && p.key == a.project().key && p.bpm == a.project().bpm
+    // The words belong to the same track, which has another number here.
+    let singer = p.sheet_choices().singer
+    assert has(ids, singer) && b.track(singer) is .Some(t) && t.name == "B"
+    // Loading checks that no id is used twice.
+    let again = Session.new()
+    again.load(std.bytes.of_str(b.save()))?
+    assert b.step_counts().0 == steps + 1 && b.undo() && b.project() == before && b.redo() && b.project() == again.project()
+}
+
+test "a song with clips keeps its tempo and key, and only what the file has takes the place of its own" {
+    let a = worded()
+    let b = fixture()
+    let _ = put_clip(mut b, 1, 0.0, 2.0)
+    assert b.set_bpm(90.0) && b.add_marker(4.0, "Mine").is_some() && b.set_lyrics([LyricLine { text: "Own" }])
+    let before = b.project().to_owned()
+    b.add_tracks(std.bytes.of_str(a.export_tracks_along([1], Along { lyrics: true }) ?? ""), [])?
+    let p = b.project()
+    assert p.markers == before.markers && p.chords.is_empty() && p.key.is_none() && p.sheet.is_none() && p.bpm == before.bpm
+    // At the beats they had, whatever the tempo.
+    assert p.lyrics == a.project().lyrics
+    assert b.undo() && b.project() == before
+    // A file from before has tracks alone.
+    b.add_tracks(std.bytes.of_str(a.export_tracks([1]) ?? ""), [])?
+    assert b.project().markers == before.markers && b.project().lyrics == before.lyrics && b.undo()
+    // Three parts more are still tracks that were added.
+    b.add_tracks(std.bytes.of_str(a.export_tracks_along([1, 2], Along { parts: true }) ?? ""), [])?
+    assert b.project().markers.len() == 3
+    let _ = b.add_marker(20.0, "Four")
+    let c = fixture()
+    let _ = put_clip(mut c, 1, 0.0, 2.0)
+    c.add_tracks(std.bytes.of_str(b.export_tracks_along([1], Along { parts: true }) ?? ""), [])?
+    assert c.project().markers.len() == 4 && !is_new_song(before, c.project())
+    let damaged = (a.export_tracks_along([1], Along { lyrics: true }) ?? "").replace("9.5", "1.5")
+    assert refusal(mut b, std.bytes.of_str(damaged), []) == "invalid lyrics"
+}
+
+test "a track that comes back joins the group it was in, unless that is gone or has another name" {
+    let old = nested()
+    let file = std.bytes.of_str(old.export_tracks([2]) ?? "")
+    let s = nested()
+    assert s.delete_track(2)
+    let before = s.project().to_owned()
+    let made = s.bring_back(file, [], old.ties(2), false)?
+    assert made.len() == 1 && made[0].0 == 2
+    let id = made[0].1
+    assert tree(s) == "3 4 1<4 5<4 $id<5 6"
+    assert s.undo() && s.project() == before
+    // Without the inner group it brings that one, into the outer one that is still there.
+    assert s.delete_track(5)
+    assert (s.bring_back(file, [], old.ties(2), false)?).len() == 2
+    let p = s.project()
+    let at = track_index(p, 4) ?? 0
+    assert p.tracks[at + 2].name == "Inner" && p.tracks[at + 2].group == 4 && p.tracks[at + 3].name == "B" && p.tracks[at + 3].group == p.tracks[at + 2].id
+    assert s.rename_track(4, "Other") && (s.bring_back(file, [], old.ties(2), false)?).len() == 3
+    // A group that is asked for itself comes as it was.
+    let whole = nested()
+    assert (whole.bring_back(std.bytes.of_str(whole.export_tracks([5]) ?? ""), [], whole.ties(5), false)?).len() == 2
+}
+
+test "a track that comes back into its group also has its send and its place in a kept mix again" {
+    let s = nested()
+    let hall = s.add_return("Hall") ?? 0
+    assert s.set_send(2, hall, 0.25) && s.keep_mix("Night").is_some()
+    let old = Session.new()
+    old.load(std.bytes.of_str(s.save()))?
+    assert s.delete_track(2)
+    let made = s.bring_back(std.bytes.of_str(old.export_tracks([2]) ?? ""), [], old.ties(2), false)?
+    assert made.len() == 1 && s.track(made[0].1) is .Some(t) && t.group == 5 && [(x.to, x.gain) for x in t.sends] == [(hall, 0.25)]
+    assert s.project().mixes[0].tracks.view_of().any({ x => x.id == made[0].1 }) && !s.project().mixes[0].tracks.view_of().any({ x => x.id == 2 })
+}

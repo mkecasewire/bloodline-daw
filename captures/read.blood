@@ -1,7 +1,9 @@
 /// Reads a `.nam` file: JSON with the shape of a network and its weights.
 ///
 /// The names in the files and the order of the weights are those of the MIT-licensed Python package `neural-amp-modeler`, which writes them.
-/// Two generations are read: the one with `head_size` and `gated`, and that of version 0.7 with `head`, `kernel_sizes` and `gating_mode`.
+/// Two generations are read: the one with `head_size` and `gated`, and that of version 0.7 with `head`, `kernel_sizes` and `gating_mode`,
+/// also with groups, with FiLM, with a `bottleneck` and `head1x1`, and in several sizes, of which the largest plays. The order of those weights
+/// is that of the MIT-licensed NeuralAmpModelerCore.
 /// What a network can have besides is refused by its name.
 namespace captures;
 
@@ -40,13 +42,9 @@ priv fn read_model(c: std.json.Cursor, outer: bool) -> Capture fails { std.json.
     let rate = 48_000.0f64
     if c.get_field("sample_rate")? is .Some(x) && !(x.kind()? is .Null) { rate = x.as_f64()? }
     if !valid_rate(rate) { fail Refused { reason: "was made at a sample rate that is not supported" } }
-    let head: Vec<f32> = [MAGIC, VERSION, 0.0, rate.to_f32(), NO_LOUDNESS, 0.0, 0.0, 0.0]
+    let head: Vec<f32> = [MAGIC, VERSION_2, 0.0, rate.to_f32(), loudness_of(c)?, 0.0, 0.0, 0.0]
     let name = ""
     if c.get_field("metadata")? is .Some(m) && m.kind()? is .Object {
-        if m.get_field("loudness")? is .Some(x) && x.kind()? is .Number {
-            let db = x.as_f64()?
-            if db.abs() < 200.0 { head[AT_LOUDNESS] = db.to_f32() }
-        }
         if m.get_field("name")? is .Some(x) && x.kind()? is .Str { name = x.as_str()? }
     }
     if name.len() > MAX_NAME { name = "" }
@@ -68,6 +66,21 @@ priv fn read_model(c: std.json.Cursor, outer: bool) -> Capture fails { std.json.
     Capture { words: head, name }
 }
 
+// The loudness that a file names. Without it the levels of its input and output, if both are named, take its place: they say in dBu how strong the
+// signal was at 0 dBFS, so their difference is what recording added, and without that a unit that changes nothing plays as loud as it is.
+priv fn loudness_of(c: std.json.Cursor) -> f32 fails { std.json.Bad } {
+    let .Some(m) = c.get_field("metadata")? else { return NO_LOUDNESS }
+    if !(m.kind()? is .Object) { return NO_LOUDNESS }
+    if decibels(m, "loudness")? is .Some(db) { return db.to_f32() }
+    if decibels(m, "input_level_dbu")? is .Some(into) && decibels(m, "output_level_dbu")? is .Some(out) { return (LEVEL + into - out).to_f32() }
+    NO_LOUDNESS
+}
+
+priv fn decibels(m: std.json.Cursor, key: str) -> Option<f64> fails { std.json.Bad } {
+    if m.get_field(key)? is .Some(x) && x.kind()? is .Number { let db = x.as_f64()?; if db.abs() < 200.0 { return .Some(db) } }
+    .None
+}
+
 // A file can hold one capture in several sizes, each good up to a `max_value`. The largest is the best.
 priv fn read_largest(c: std.json.Cursor, config: std.json.Cursor) -> Capture fails { std.json.Bad, Refused } {
     let list = config.field("submodels")?
@@ -82,7 +95,8 @@ priv fn read_largest(c: std.json.Cursor, config: std.json.Cursor) -> Capture fai
     }
     let .Some(model) = best else { fail Refused { reason: "holds no network" } }
     let out = read_model(model, false)?
-    // The name stands outside.
+    // The name stands outside, and sometimes the loudness.
+    if out.words[AT_LOUDNESS] == NO_LOUDNESS { out.words[AT_LOUDNESS] = loudness_of(c)? }
     if out.name.is_empty() && c.get_field("metadata")? is .Some(m) && m.kind()? is .Object && m.get_field("name")? is .Some(x) && x.kind()? is .Str {
         out.name = x.as_str()?
         if out.name.len() > MAX_NAME { out.name = "" }
@@ -94,10 +108,12 @@ priv fn short(text: str) -> str { if text.len() > 40 || text.is_empty() { "unkno
 
 priv fn no(feature: str) -> Refused { Refused { reason: "uses “$feature”, which is not supported" } }
 
+priv fn out_of_range(key: str) -> Refused { Refused { reason: "has a “$key” that is out of range" } }
+
 // A whole number in a range, or another one if it is not there.
 priv fn count(c: std.json.Cursor, key: str, other: u64, most: u64) -> u64 fails { std.json.Bad, Refused } {
     let x = c.u64_or(key, other)?
-    if x < 1 || x > most { fail Refused { reason: "has a “$key” that is out of range" } }
+    if x < 1 || x > most { fail out_of_range(key) }
     x
 }
 
@@ -124,15 +140,23 @@ priv fn read_wavenet(config: std.json.Cursor, mut to: Vec<f32>) fails { std.json
 }
 
 priv fn read_array(a: std.json.Cursor, mut to: Vec<f32>) fails { std.json.Bad, Refused } {
-    for key in ["conv_pre_film", "conv_post_film", "input_mixin_pre_film", "input_mixin_post_film", "activation_pre_film", "activation_post_film", "layer1x1_post_film", "head1x1_post_film", "head1x1"] {
-        if is_active(a, key, false)? { fail no(key) }
+    for key in ["groups_input_mixin", "condition_size"] { if a.u64_or(key, 1)? != 1 { fail no(key) } }
+    // Its smaller sizes use only a part of the weights. All of them are the largest.
+    if a.get_field("slimmable")? is .Some(x) && x.kind()? is .Object {
+        let method = x.field("method")?.as_str()?
+        if method != "slice_channels_uniform" { fail no(short(method)) }
     }
-    if !is_active(a, "layer1x1", true)? { fail no("layer1x1") }
-    for key in ["groups_input", "groups_input_mixin", "condition_size"] { if a.u64_or(key, 1)? != 1 { fail no(key) } }
-    if a.get_field("layer1x1")? is .Some(x) && x.kind()? is .Object && x.u64_or("groups", 1)? != 1 { fail no("groups") }
     let channels = count(a, "channels", 0, MOST_CHANNELS)?
-    if a.u64_or("bottleneck", channels)? != channels { fail no("bottleneck") }
+    let middle = count(a, "bottleneck", channels, MOST_CHANNELS)?
+    let groups = count(a, "groups_input", 1, MOST_CHANNELS)?
+    let next = if !is_active(a, "layer1x1", true)? { 0u64 } else { groups_of(a, "layer1x1", middle, channels)? }
+    let summed = if !is_active(a, "head1x1", false)? { 0u64 } else { count(a.field("head1x1")?, "out_channels", 0, MOST_CHANNELS)? }
+    let head_groups = if summed == 0 { 1u64 } else { groups_of(a, "head1x1", middle, summed)? }
+    let films: [f32; 8] = [0.0f32; 8]
+    for k in 0..8u64 { films[k] = read_film(a, FILMS[k])? }
+    if next == 0 && (middle != channels || films[6] != 0.0) || summed == 0 && films[7] != 0.0 { fail Refused { reason: "has layers that do not fit together" } }
     let (out, kernel, bias) = if a.get_field("head")? is .Some(h) && h.kind()? is .Object {
+        if h.u64_or("head_dilation", 1)? != 1 { fail no("head_dilation") }
         (count(h, "out_channels", 0, MOST_CHANNELS)?, count(h, "kernel_size", 1, MOST_KERNEL)?, h.bool_or("bias", true)?)
     } else { (count(a, "head_size", 0, MOST_CHANNELS)?, 1u64, a.bool_or("head_bias", true)?) }
     let dilations = numbers(a.field("dilations")?, MOST_DILATION)?
@@ -145,16 +169,35 @@ priv fn read_array(a: std.json.Cursor, mut to: Vec<f32>) fails { std.json.Bad, R
     let seconds = if is_there(a, "secondary_activation")? { each(a.field("secondary_activation")?, n)? } else { [] }
     if kernels.len() != 1 && kernels.len() != n { fail Refused { reason: "has layers that do not fit together" } }
     to.append_copy([count(a, "input_size", 1, MOST_CHANNELS)?.to_f32(), channels.to_f32(), out.to_f32(), kernel.to_f32(), if bias { 1.0 } else { 0.0 }, n.to_f32()])
+    to.append_copy([middle.to_f32(), groups.to_f32(), next.to_f32(), summed.to_f32(), head_groups.to_f32()])
+    for v in films { to.push(v) }
     for i in 0..n {
         let gated = always
         if !gates.is_empty() {
             let mode = gates[i].name
             if mode != "none" && mode != "gated" { fail no(short(mode)) }
             gated = mode == "gated"
-            if gated && (seconds.is_empty() || seconds[i].name != "Sigmoid") { fail no("secondary_activation") }
+            if gated && !seconds.is_empty() && seconds[i].name != "Sigmoid" { fail no("secondary_activation") }
         }
+        let wide = if gated { 2 * middle } else { middle }
+        if channels % groups != 0 || wide % groups != 0 { fail out_of_range("groups_input") }
         to.append_copy([kernels[if kernels.len() == 1 { 0 } else { i }].to_f32(), dilations[i].to_f32(), shape_named(curves[i].name)?, curves[i].slope, if gated { 1.0 } else { 0.0 }])
     }
+}
+
+// The groups of a filter that stands under its own name.
+priv fn groups_of(a: std.json.Cursor, key: str, inputs: u64, outputs: u64) -> u64 fails { std.json.Bad, Refused } {
+    let groups = if a.get_field(key)? is .Some(x) && x.kind()? is .Object { count(x, "groups", 1, MOST_CHANNELS)? } else { 1u64 }
+    if inputs % groups != 0 || outputs % groups != 0 { fail out_of_range("groups") }
+    groups
+}
+
+// Whether the input scales the sound at this place, and moves it.
+priv fn read_film(a: std.json.Cursor, key: str) -> f32 fails { std.json.Bad, Refused } {
+    let .Some(x) = a.get_field(key)? else { return 0.0 }
+    if !(x.kind()? is .Object) || !x.bool_or("active", true)? { return 0.0 }
+    if x.u64_or("groups", 1)? != 1 { fail no("groups") }
+    if x.bool_or("shift", true)? { SHIFT.to_f32() } else { SCALE.to_f32() }
 }
 
 // One number, or a list of them.

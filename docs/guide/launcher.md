@@ -94,8 +94,21 @@ the change is heard at the latest when the cell comes round again, and nothing s
   its place in the round, so for one in the last bar you wait until then.
 - The length of the cell stays. After **Twice as fast** the second half is silent: choose a shorter length in **Details…**.
 
-One **Undo** takes a change back. To change only some notes, open the cell, select them and use **Change notes…** there. For audio, copy the cell to
-the song, use the tools of the clip, and choose **Edit › Copy to launcher**.
+One **Undo** takes a change back. To change only some notes, open the cell, select them and use **Change notes…** there.
+
+## Change the sound of a cell
+
+Right-click a cell of audio and point at **Sound**. The tools are those of a [clip in the song](arrangement.md): **Reverse**, **Effect…**,
+**Clean up…**, **Normalise…**, **Correct pitch…**, **Remove silence at the ends**, **Make mono**, **Swap left and right**, **Remove offset** and
+**Turn upside down…**.
+
+- A cell that plays goes on at the same place in the new sound, with a very short fade, and nothing stops. One **Undo** takes it back
+  in the same way.
+- After **Remove silence at the ends** the cell is shorter. It finishes its round first.
+- **Effect…** keeps the length of the cell. What rings on after its end, such as a long reverb, is cut off.
+
+The recording itself stays as it was, and so do other cells and clips that use it. For the other tools of a clip, copy the cell to the song,
+use them there, and choose **Edit › Copy to launcher**.
 
 ## Swing a cell
 

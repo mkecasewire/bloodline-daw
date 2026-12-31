@@ -12,15 +12,27 @@ const made = (n) => range(n).map(() => ((seed = (seed * 16807) % 2147483647) % 1
 /** Weights one after the other, as in a file: by output, by input, by place in the filter, then the constants. */
 function taker(weights) {
 	let at = 0;
-	const one = () => weights[at++];
-	const filter = (outputs, inputs, length, constant) => {
-		const w = range(outputs).map(() => range(inputs).map(() => range(length).map(one)));
+	const grows = !weights.length;
+	const one = () => {
+		if (grows) weights.push(...made(1));
+		return weights[at++];
+	};
+	const filter = (outputs, inputs, length, constant, groups = 1) => {
+		// With groups an output has weights only for the inputs of its own group.
+		const group = (i, all) => Math.floor((i * groups) / all);
+		const w = range(outputs).map((o) => range(inputs).map((i) => range(length).map(() => (group(o, outputs) === group(i, inputs) ? one() : 0))));
 		const add = range(outputs).map(() => (constant ? one() : 0));
 		// Before the first frame there was silence for so long that every filter has settled; `x[0]` stands for all of it.
 		return (x, apart = 1) => x.map((_, t) => w.map((row, o) => add[o]
 			+ sum(row.flatMap((places, i) => places.map((v, k) => v * x[Math.max(0, t - (length - 1 - k) * apart)][i])))));
 	};
-	return { one, filter, done: () => at === weights.length };
+	// The input scales every channel in its own way; kind 2 also moves it.
+	const film = (size, kind, cond) => {
+		const [w, m] = range(2).map((k) => range(k < kind ? size : 0).map(one));
+		const [b, d] = range(2).map((k) => range(k < kind ? size : 0).map(one));
+		return (x) => (kind ? x.map((row, t) => row.map((v, c) => v * (w[c] * cond[t][0] + b[c]) + (kind === 2 ? m[c] * cond[t][0] + d[c] : 0))) : x);
+	};
+	return { one, filter, film, done: () => at === weights.length };
 }
 
 function wavenet(parts, weights, input) {
@@ -28,21 +40,25 @@ function wavenet(parts, weights, input) {
 	const cond = [0, ...input].map((v) => [v]);
 	let feed = cond;
 	let head = null;
-	for (const { inputs, channels, outputs, length, constant, layers } of parts) {
+	for (const { inputs, channels, outputs, length, constant, layers, middle = channels, groups = 1, next = 1, summed = 0, headGroups = 1, films = [] } of parts) {
 		let x = take.filter(channels, inputs, 1, false)(feed);
-		head ??= x.map(() => range(channels).map(() => 0));
+		head ??= x.map(() => range(summed || middle).map(() => 0));
 		for (const [size, apart, curve, gated] of layers) {
-			const wide = gated ? 2 * channels : channels;
-			const filter = take.filter(wide, channels, size, true);
-			const mixer = take.filter(wide, 1, 1, false)(cond);
-			const one = take.filter(channels, channels, 1, true);
-			const z = filter(x, apart).map((row, t) => row.map((v, o) => v + mixer[t][o]));
-			const post = z.map((row) => range(channels).map((c) => curve(row[c]) * (gated ? sigmoid(row[channels + c]) : 1)));
-			head = head.map((row, t) => row.map((v, c) => v + post[t][c]));
-			const add = one(post);
+			const wide = gated ? 2 * middle : middle;
+			const filter = take.filter(wide, channels, size, true, groups);
+			const mixer = take.filter(wide, 1, 1, false);
+			const one = next && take.filter(channels, middle, 1, true, next);
+			const out = summed && take.filter(summed, middle, 1, true, headGroups);
+			const film = [channels, wide, 1, wide, wide, middle, channels, summed].map((n, k) => take.film(n, films[k] ?? 0, cond));
+			const mixed = film[3](mixer(film[2](cond)));
+			const z = film[4](film[1](filter(film[0](x), apart)).map((row, t) => row.map((v, o) => v + mixed[t][o])));
+			const post = film[5](z.map((row) => range(middle).map((c) => curve(row[c]) * (gated ? sigmoid(row[middle + c]) : 1))));
+			const up = summed ? film[7](out(post)) : post;
+			head = head.map((row, t) => row.map((v, c) => v + up[t][c]));
+			const add = next ? film[6](one(post)) : x.map((row) => row.map(() => 0));
 			x = x.map((row, t) => row.map((v, c) => v + add[t][c]));
 		}
-		head = take.filter(outputs, channels, length, constant)(head);
+		head = take.filter(outputs, summed || middle, length, constant)(head);
 		feed = x;
 	}
 	const scale = take.one();
@@ -85,3 +101,21 @@ print("NEW", w, wavenet([
 ], w, input));
 w = made(160);
 print("LSTM", w, lstm(2, 3, w, input));
+
+/** The weights are made as they are needed. */
+function printParts(name, parts) {
+	const weights = [];
+	const answer = wavenet(parts, weights, input);
+	print(name, weights, answer);
+}
+printParts("GROUPS", [
+	{ inputs: 1, channels: 6, outputs: 6, length: 1, constant: false, groups: 3, next: 2, layers: [[2, 1, tanh, false], [3, 2, leaky, true]] },
+	{ inputs: 6, channels: 6, outputs: 1, length: 2, constant: true, groups: 6, next: 6, layers: [[2, 3, tanh, true]] },
+]);
+printParts("FILM", [
+	{ inputs: 1, channels: 5, middle: 3, summed: 2, outputs: 1, length: 1, constant: true, films: [2, 1, 2, 2, 1, 2, 1, 2], layers: [[2, 1, tanh, false], [2, 2, tanh, true]] },
+]);
+printParts("SLIM", [
+	{ inputs: 1, channels: 4, middle: 2, summed: 4, headGroups: 2, outputs: 3, length: 1, constant: false, layers: [[2, 1, tanh, false], [2, 2, tanh, true]] },
+	{ inputs: 4, channels: 3, next: 0, outputs: 1, length: 1, constant: true, layers: [[3, 1, tanh, false]] },
+]);
