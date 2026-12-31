@@ -1856,7 +1856,7 @@ try {
   if (desktop) installedUpdates = desktopUpdates({
     settings, inform,
     offer(text, label, act) { offers.set(text, [label, act]); show(text) },
-    withdraw(text) { offers.delete(text); takeBack(text) },
+    withdraw: (text) => { offers.delete(text); takeBack(text) },
     preferences(version, automatic) {
       lend(ui.exports, [new TextEncoder().encode(version)], (ptr, n) => ui.exports.app_desktop_updates(ui.handle, ptr, n, automatic ? 1 : 0))
       ui.wake()
