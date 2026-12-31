@@ -23,6 +23,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   Read more in [The arrangement](arrangement.md).
 - **Keep a copy of every song in a folder.** Chrome and Edge write the song you work on to a folder of your computer and keep the last
   three copies. Click **Keep copies in a folder…** in [Preferences: Files](app). Read more in [Saving and backups](storage.md).
+- **Put a place behind your song.** Open **Places** in the list of built-in sounds for rain, waves, birds, a train or a
+  murmuring crowd, forty in all. See [Files](files.md).
 - **Write a second voice to a melody.** Bloodline adds one to three voices above or below it, a slow line or a bass that fits the
   chords of the song. [Write a second voice…](app) Read more in [Notes](notes.md).
 - **Take your instruments to other samplers.** Save a sampled instrument or a drum kit as an SFZ file with its recordings.
