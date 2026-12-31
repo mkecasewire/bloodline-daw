@@ -231,7 +231,7 @@ priv fn Reader.chosen_parts(r: Reader, device: u32) -> Vec<u32> {
 }
 
 // The fades at the ends of a range of keys or velocities, which lie inside it.
-priv fn Reader.fade(r: Reader, node: u32, shift: f64) -> Fade {
+fn Reader.fade(r: Reader, node: u32, shift: f64) -> Fade {
     let (low, high) = (r.whole(node, "Min", 0.0), r.whole(node, "Max", 127.0))
     let full_low = std.f64.max(low, r.whole(node, "CrossfadeMin", low))
     let full_high = std.f64.min(high, r.whole(node, "CrossfadeMax", high))
