@@ -10,6 +10,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 - **Listen on headphones while the room hears the mix.** Choose a [Second output…](app) for the click, and mark tracks and cells
   with **Listen first** to hear them before the audience does. Read more in [Launching loops](launcher.md).
+- **Change a loop in the launcher while it plays.** Right-click a cell of notes and open **Notes**: add a fill, quantise, vary, strum, make
+  chords, change the octave, reverse, or play it twice as fast or slow. It does not stop for that. Read more in [Launching loops](launcher.md).
 - **Hear past the faults of your room.** A microphone finds the bass notes that boom at your desk, and Bloodline turns them down for your
   ears only. [Check your room…](app) Read more in [Mixing](mixing.md).
 - **Hum a note and play it on every key.** Right-click a clip of one note and choose **Edit audio › Instrument of its tones…**. High keys are as slow

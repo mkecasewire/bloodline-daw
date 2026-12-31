@@ -558,6 +558,8 @@ pub enum Msg {
     Parts { msg: PartsMsg }
     /// For the note editor; see `on_roll`.
     Roll { msg: RollMsg }
+    /// The same for the notes of the cell under the launcher's cursor, which it opens first.
+    CellRoll { msg: RollMsg }
     /// For step-by-step note entry; see `on_step_notes`.
     StepNotes { msg: StepNoteMsg }
     /// For a drum clip shown as steps; see `on_step_grid`.
