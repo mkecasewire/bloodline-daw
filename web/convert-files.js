@@ -10,7 +10,7 @@ import { gather } from './gather.js'
 import { readTags } from './tags.js'
 import { alloc, instantiate, lend, pull } from './wasm.js'
 import { aiffPlace, broadcast, toAiff, wavPlace } from './wav-place.js'
-import { encodeFlac, encodeWav, exportFilename, measureAudio, rateOf, resampleMix, scaleMix } from './wav.js'
+import { bringDown, encodeFlac, encodeWav, exportFilename, measureAudio, rateOf, resampleMix, scaleMix } from './wav.js'
 import { fetchPart, workerFault } from './late.js'
 
 // Below this the meter has heard nothing: silence, or less than the 400 ms that it needs.
@@ -144,7 +144,9 @@ export async function convertFile({ wasm, master, file, sound, tags = {}, settin
   const [from, to] = cut ? soundingPart(channels, rate, cut, span) : [0, whole]
   if (to - from < whole) channels = channels.map((side) => side.subarray(from, to))
   const newRate = rateOf(format, Math.min(FASTEST, Math.max(SLOWEST, settings.rate || rate)))
-  let mix = await resampleMix({ blocks: twoSides(channels), frames: to - from }, rate, newRate)
+  const cutOut = { blocks: twoSides(channels), frames: to - from }
+  const better = rate !== newRate && await bringDown(instantiate(module), cutOut, rate, newRate, Math.max(1, Math.round((cutOut.frames * newRate) / rate)))
+  let mix = better || await resampleMix(cutOut, rate, newRate)
   sound.channels = channels = null
   const { frames } = mix
   const moved = (frame) => Math.min(frames, Math.round(((frame - from) * newRate) / rate))
@@ -187,7 +189,7 @@ export async function convertFile({ wasm, master, file, sound, tags = {}, settin
   made.lost = [
     some(markers.length - kept.length, 'marker'), kept.length && tags.regions && `the ends of ${some(tags.regions, 'region')}`,
     some((tags.loop ? 1 : 0) + (tags.loops?.length ?? 0) - (placed && loop ? 1 : 0) - loops.length, 'loop'),
-    tags.chapters && 'the chapters', some((tags.pictures ?? 0) - (details.picture ? 1 : 0), 'picture'),
+    tags.chapters && 'the chapters', tags.cueSheet && 'the cue sheet', some((tags.pictures ?? 0) - (details.picture ? 1 : 0), 'picture'),
     sides > 2 && `${sides - made.sides} of ${sides} channels`,
   ].filter(Boolean)
 
