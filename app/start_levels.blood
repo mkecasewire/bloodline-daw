@@ -56,7 +56,7 @@ priv const LEVELS_ROW: f64 = 26.0
 priv const LEVELS_H: f64 = 416.0
 
 /// Whether the song holds a balance that is only being tried.
-pub fn Model.trying_levels(m: Model) -> bool { m.levels_start.trial && m.menu is .StartLevels && m.song.in_gesture() }
+pub fn Model.trying_levels(m: Model) -> bool { m.levels_start.trial && m.menu is .StartLevels && m.song.in_trial() }
 
 /// Comes before every message. Playing and the panel's own controls keep the balance, anything else finds the song as it was.
 /// True if that was all the message had to do.
@@ -71,7 +71,7 @@ priv fn Model.close_levels(mut m: Model) {
     if !m.levels_start.trial { return }
     m.levels_start.trial = false
     m.levels_start.sliding = false
-    let same = m.song.in_gesture()
+    let same = m.song.in_trial()
     if same { m.song.cancel() }
     m.levels_start.revision = if same { m.song.revision() } else { 0 }
     if m.menu is .StartLevels { m.menu = .None }
@@ -162,7 +162,7 @@ priv fn Model.start_trial(mut m: Model) {
     m.levels_start.trial = true
     m.levels_start.after = true
     m.levels_start.first = 0
-    m.song.begin()
+    m.song.begin_trial()
     m.try_levels()
 }
 
@@ -314,7 +314,7 @@ priv fn Model.keep_levels(mut m: Model) {
     let before = m.song.revision()
     m.put_levels(0.0)
     let changed = m.song.revision() != before
-    m.song.commit()
+    m.song.keep_trial()
     m.levels_start.trial = false
     m.levels_start.sliding = false
     m.levels_start.heard = []

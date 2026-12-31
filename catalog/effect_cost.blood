@@ -46,6 +46,7 @@ pub fn effect_cost(kind: u32) -> u32 {
         DYNAMIC_EQ => 6
         TREMOLO => 5
         LEVELLER => 5
+        PHASEFIT => 5
         LARGE_EQ => 4
         GATE => 4
         STEP_FX => 4
@@ -57,6 +58,7 @@ pub fn effect_cost(kind: u32) -> u32 {
         DELAY => 3
         VOLUME_SHAPE => 2
         LIMITER => 2
+        LOOPER => 1
         _ => 1
     }
 }

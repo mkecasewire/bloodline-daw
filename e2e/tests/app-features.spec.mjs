@@ -64,6 +64,8 @@ async function command(page, name) {
   await search.fill(name)
   await expect(control(page, name)).toBeAttached()
   await page.keyboard.press('Enter')
+  // Until it has closed, it hides the rest of the page and takes the keys.
+  await expect(search).toHaveCount(0)
 }
 
 /** Does something that asks for a file, and answers with `files`. */

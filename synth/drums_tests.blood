@@ -168,3 +168,63 @@ test "each drum of the starting kit has its own sound, the toms rise, and a full
     }
     assert peak(strike([36u32, 38, 42, 49])) < 1.0
 }
+
+// What two layers of the first pad give for a velocity from 1 to 127: a recording of 1 and one of 100.
+priv fn border_hit(mut i: Instrument, velocity: f64) -> f64 {
+    let low = Vec.filled(4096, 0.001f32)
+    let high = Vec.filled(4096, 0.1f32)
+    let l = [0.0f32; 512]
+    let r = [0.0f32; 512]
+    assert i.note_on(36, velocity / 127.0)
+    assert i.render_bank(mut l, mut r, [DrumSample { left: low, right: [] }, DrumSample { left: high, right: [] }])
+    let heard = l[400].to_f64() * 1000.0
+    assert i.render_bank(mut l, mut r, []) && !i.active()
+    heard
+}
+
+test "the layers of a pad play from their borders, and a soft blend joins them there" {
+    let i = pure(DRUMS)
+    assert i.set(11, 2.0) && i.set(8, 0.0) && i.set(6, 1.0)
+    let words = Vec.filled(128, 0.0f64)
+    words[1] = 100.0
+    i.set_pad_borders(words)
+    for (velocity, loud) in [(1.0f64, false), (64.0, false), (99.0, false), (100.0, true), (127.0, true)] { assert (border_hit(mut i, velocity) > 50.0) == loud }
+    words[0] = 1.0
+    i.set_pad_borders(words)
+    let (soft, half, loud) = (border_hit(mut i, 80.0), border_hit(mut i, 99.5), border_hit(mut i, 120.0))
+    assert soft < 1.1 && loud > 70.0 && (half / loud - 0.7142).abs() < 0.01
+    assert border_hit(mut i, 1.0) < 1.1 && border_hit(mut i, 127.0) > 70.0
+    // Another number of layers shares evenly, and so does a pad without borders.
+    assert i.set(11, 1.0) && border_hit(mut i, 127.0) < 1.1 && i.set(11, 2.0)
+    i.set_pad_borders([])
+    assert border_hit(mut i, 63.0) < 1.1 && border_hit(mut i, 64.0) > 70.0
+}
+
+test "a soft blend sounds the same however a block is cut, and ends" {
+    let long = [(0.2 * std.f64.sin(k.to_f64() * 0.05)).to_f32() for k in 0..3000u32]
+    let short = [(0.3 * std.f64.sin(k.to_f64() * 0.09)).to_f32() for k in 0..1500u32]
+    let short_right = Vec.filled(1500, 0.1f32)
+    let bank = [DrumSample { left: long, right: [] }, DrumSample { left: short, right: short_right }]
+    let words = Vec.filled(128, 0.0f64)
+    words[0] = 1.0
+    let outs: Vec<Vec<f32>> = []
+    for size in [4096u64, 96] {
+        let i = pure(DRUMS)
+        assert i.set(11, 2.0) && i.set(1, 0.5)
+        i.set_pad_borders(words)
+        assert i.note_on(36, 0.5)
+        let l = Vec.filled(4096, 0.0f32)
+        let r = Vec.filled(4096, 0.0f32)
+        let at = 0u64
+        while at < 4096 {
+            let to = std.num.min(4096, at + size)
+            assert i.render_bank(mut l[at..to], mut r[at..to], bank)
+            at = to
+        }
+        assert l[2500] != 0.0
+        assert l != r
+        assert !i.active()
+        outs.push(l)
+    }
+    for k in 0..4096u64 { assert (outs[0][k] - outs[1][k]).abs() < 0.000001 }
+}

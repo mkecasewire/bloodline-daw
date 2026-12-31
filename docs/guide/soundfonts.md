@@ -46,7 +46,7 @@ A preview first says what comes in, what is left out and which recordings are mi
   groups. Turn on **Other banks** to get the other pads as well, with a track for each 16.
 - **Key groups** become an instrument in the Sampler, with their keys, layers, envelopes, filter and loops.
 
-A pad holds one tuning and level for all its layers and plays one layer at a time. Envelope times and filter frequencies are estimates, because
+A pad plays its layers at the strengths that the file gives them, up to eight. It holds one tuning and level for all of them. Envelope times and filter frequencies are estimates, because
 the file gives no units for them, so listen and adjust. Only programs saved as XML can be read.
 
 ## Make one from your own recordings

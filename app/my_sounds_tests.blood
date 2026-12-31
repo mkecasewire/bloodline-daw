@@ -345,3 +345,18 @@ test "sound library stays readable after saving a plugin whose settings move and
     let other = synth_rig()
     assert r.m.own.book.sounds.len() == 1 && other.m.load_sounds(std.bytes.of_str(std.json.encode(r.m.own.book)))
 }
+
+test "a sound saved while the search is open is found at once, and the chosen line stays" {
+    let r = synth_rig()
+    save_as(mut r, "Night bass", false)
+    let kept = std.json.encode(r.m.own.book)
+    let other = synth_rig()
+    other.key(CTRL, 107.0)
+    other.m.find.field.set("bass")
+    other.m.look_up()
+    on(mut other.m, .Find { msg: .Step { by: 2 } }, ui.Cmds.new())
+    let chosen = other.m.find.found[2].target.clone()
+    assert other.m.load_sounds(std.bytes.of_str(kept))
+    assert other.m.find.found.view_of().any({ f => f.name == "Night bass" })
+    assert other.m.find.found[other.m.find.at].target == chosen
+}

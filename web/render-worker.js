@@ -31,7 +31,9 @@ export async function renderPart({ wasm, rate, plan, samples, first, end, maxFra
   let at = -first
   for (const block of blocks) {
     const skip = Math.min(block[0].length, Math.max(0, -at))
-    if (skip < block[0].length) block.forEach((data, side) => result[side].set(data.subarray(skip), at + skip))
+    // The blocks go on where a track that is only followed is longer.
+    const till = Math.min(block[0].length, result[0].length - at)
+    if (skip < till) block.forEach((data, side) => result[side].set(data.subarray(skip, till), at + skip))
     at += block[0].length
   }
   return result

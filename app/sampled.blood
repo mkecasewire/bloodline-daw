@@ -45,7 +45,11 @@ pub struct SampledSet {
 /// `own` is an instrument from loose recordings, whose zones then show.
 priv struct Loading { name: str, sounds: Vec<LoadingSound>, goals: Vec<(u32, u64)> = [], own: bool = false, mpc: Option<multisample.MpcProgram> = .None }
 
-priv struct LoadingSound { name: str, loaded: multisample.Loaded }
+// `drums` is a kit of a SoundFont, whose keys are those of General MIDI.
+priv struct LoadingSound { name: str, loaded: multisample.Loaded, drums: bool = false }
+
+// The bank of a SoundFont that has the drums.
+priv const DRUM_BANK: u16 = 128
 
 /// Settings of the file that are not played, for the instrument made from it. Kept until the page closes.
 priv struct LeftOutOf { device: u32, text: str }
@@ -139,7 +143,8 @@ priv fn load_sound(mut m: Model, index: u64) -> bool {
                 return false
             }
             let name = if m.sampled.set is .Some(set) { set.sounds[index].0.clone() } else { "" }
-            m.sampled.loading = .Some(Loading { name: name.clone(), sounds: [LoadingSound { name, loaded }] })
+            let drums = m.sampled.set is .Some(set) && set.file is .Sf2 { tables, .. } && tables.presets[set.sounds[index].1].bank == DRUM_BANK
+            m.sampled.loading = .Some(Loading { name: name.clone(), sounds: [LoadingSound { name, loaded, drums }] })
             m.notice = ""
             m.ask(LOAD_SAMPLED, 0.0)
             true
@@ -170,7 +175,7 @@ priv fn load_players(mut m: Model) -> bool {
             goals.push((x.track, sounds.len()))
             places.push(at)
             let name = if tables.presets[at].name.is_empty() { "Sound ${at + 1}" } else { tables.presets[at].name.clone() }
-            sounds.push(LoadingSound { name, loaded })
+            sounds.push(LoadingSound { name, loaded, drums: tables.presets[at].bank == DRUM_BANK })
         }
     }
     if goals.is_empty() { m.notice = "This file has no sound for these parts."; return false }
@@ -259,9 +264,12 @@ pub fn Model.add_sampled(mut m: Model, ids: [u32], about: [f64]) -> bool {
     }
     if x.goals.is_empty() { decent_settings(mut m, done[0].0, done[0].1, x.sounds[0].loaded.decent) }
     // The same sound with more of its file keeps what was set by hand.
+    let typed: Vec<session.KeyName> = []
     if before is .Some(d) && d.kind == catalog.SAMPLED && sampled_name(m, d) == x.name {
+        typed = d.key_names.clone()
         for i in [catalog.SAMPLED_TUNE, catalog.SAMPLED_RELEASE, catalog.SAMPLED_VELOCITY, catalog.SAMPLED_LEVEL] { let _ = m.song.set_device_param(done[0].1, i, d.params[i.to_u64()]) }
     }
+    for (_, id, k) in done { if x.sounds[k].drums { name_general(mut m, id, x.sounds[k].loaded.instrument.zones, typed) } }
     if old is .Some(t) && plain { name_after(mut m, t, x.name) }
     m.song.commit()
     m.menu = .None

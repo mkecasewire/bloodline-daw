@@ -431,6 +431,7 @@ pub fn pointer(m: Model, e: ui.InputEvent, area: Area) -> ui.Reply<Msg> {
                 .Handle { id, across, up } => .Handle { id, across, up }
                 .Room => m.grab_room(t.x, t.y)
                 .Drawbar { id, index } => .Drawbar { id, index }
+                .PadBorder { id, pad, layer } => .PadBorder { id, pad, layer }
                 .Key => .Key
                 .Source { from } => .Source { from }
                 .Chords => m.grab_chords(t.x)
