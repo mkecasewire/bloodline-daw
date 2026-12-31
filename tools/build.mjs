@@ -176,6 +176,12 @@ export function collectSite(folder) {
     }
   }
 
+  // The licence goes wherever the sounds go. `.txt` has browsers show it.
+  if (existsSync(join(folder, 'bloodsynth'))) {
+    cpSync(join(folder, 'bloodsynth', 'LICENSE'), join(dist, 'bloodsynth', 'LICENSE.txt'))
+    paths.push('bloodsynth/LICENSE.txt')
+  }
+
   // A clean, single-package build cannot be installed as a complete app.
   if (!paths.every((file) => existsSync(join(dist, file)))) return
   const files = {}
