@@ -163,7 +163,7 @@ priv fn place_heard(mut m: Model, data: [f64]) -> bool {
     }
     m.song.commit()
     end_hearing(mut m, "")
-    if m.song.clip(clip) is .Some(placed) { m.heights.remove(placed.track) }
+    if m.song.clip(clip) is .Some(placed) { m.row_added(placed.track) }
     m.open_notes(clip)
     m.reveal_picked()
     true

@@ -484,7 +484,8 @@ priv fn live_tune_process(mut u: LiveTune, mut left: [f32], mut right: [f32]) {
         u.skip += 1
         if u.skip == u.every {
             u.skip = 0
-            u.slow[u.slow_at & slow_mask] = low.to_f32()
+            // The squares of anything smaller would make the processor slow while a sound fades out.
+            u.slow[u.slow_at & slow_mask] = if std.f64.abs(low) < 1.0e-12 { 0.0 } else { low.to_f32() }
             u.slow_at += 1
             if u.slow_at % u.hop == 0 { listen(mut u) }
         }

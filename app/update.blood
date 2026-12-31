@@ -46,6 +46,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     }
     if m.end_clash(msg) || m.end_fill(msg) || m.end_trial(msg) || m.end_voices(msg) || m.end_swells(msg) || m.end_two_songs(msg) || m.end_words(msg) || m.end_order(msg) || m.end_fit(msg) || m.end_groove(msg) || m.end_chord_trial(msg) || m.end_mix(msg) || m.end_versions(msg) || m.end_sounds(msg) || m.end_practice(msg) || m.end_ears(msg) || m.end_other_key(msg) || m.end_levels(msg) || m.end_alike(msg) || m.end_drums(msg) || m.end_blend(msg) { return cmds }
     let exporting = m.menu is .Export
+    let explained = m.explained_now()
     let detail = m.detail_h()
     let outdated = m.song.outdated()
     let _ = m.song.take_refusal()
@@ -111,6 +112,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Hear { action } => if m.drag.is_none() { hear_action(mut m, action) }
         .Groove { msg: asked } => if m.drag.is_none() { m.on_groove(asked) }
         .CopySound { msg: asked } => if m.drag.is_none() { m.on_copy_sound(asked) }
+        .NoteTones { msg: asked } => if m.drag.is_none() { m.on_note_tones(asked) }
         .Alike { msg: asked } => if m.drag.is_none() { m.on_alike(asked) }
         .StartLevels { msg: asked } => if m.drag.is_none() { m.finish_edit(); m.on_levels(asked) }
         .Room { msg: asked } => if m.drag.is_none() { m.finish_edit(); m.on_room(asked) }
@@ -304,6 +306,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         m.ask(CHECK_FILM, if exporting { -1.0 } else { 0.0 })
     }
     m.check_grouped()
+    m.forget_explained(explained)
     m.explain_frozen(outdated)
     check_tool(mut m)
     check_hearing(mut m)
@@ -313,6 +316,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     check_midi_in(mut m)
     check_own_table(mut m)
     place_clip_sound(mut m)
+    check_note_tones(mut m)
     check_beat(mut m)
     m.check_zones()
     m.check_harmony()
@@ -330,6 +334,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     m.check_blend()
     m.check_chords()
     m.check_lyrics()
+    m.wake_frozen()
     m.check_mix()
     m.check_versions()
     m.check_sounds()
@@ -426,6 +431,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .FitSong => m.fit()
         .ToggleSnap => m.snapping = !m.snapping
         .BeatMarks { amount } => m.mark_hits(amount)
+        .HitGrid => m.next_hit_grid()
         .ToggleLevelLines => m.level_lines = !m.level_lines
         .SetGrid { grid } => { m.grid = grid; m.snap_seconds = false }
         .SetRuler { mode } => m.ruler = mode
@@ -664,17 +670,20 @@ priv fn command(mut m: Model, move msg: Msg) {
         .ScrollReport { by } => m.scroll_report(by)
         .Imported { msg: asked } => m.on_imported(asked)
         .Mic { action } => m.mic_action(action)
+        .EarRoom { msg: asked } => m.on_ear_room(asked)
         .Tuner => m.ask(OPEN_TUNER, 0.0)
         .OpenAlbum => m.ask(OPEN_ALBUM, 0.0)
         .OpenSongMix => m.ask(OPEN_SONG_MIX, 0.0)
         .Video => m.ask(SHOW_VIDEO, 0.0)
         .Picture { action } => m.on_picture(action)
         .DrumSteps => m.ask(OPEN_STEPS, m.marker)
-        .Arm { id } => m.arm_along(id)
+        .Arm { id } => m.press_arm(id)
+        .ArmMore { id } => m.press_arm(id, true)
         .Record => if m.practice.open { m.notice = "Recording is off while practising so takes stay at the song's speed." } else { m.record() }
         .Practice { action } => on_practice(mut m, action)
         .Ears { action } => m.on_ears(action)
         .CloseRecorder => m.rec.open = false
+        .ShowRecorder => m.show_recorder()
         .OpenInput => m.open_input()
         .ChooseInput { device } => m.choose_input(device)
         .PickInput { track, pick } => {
@@ -713,7 +722,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .AddReturn => {
             let n = [t.id for t in m.song.project().tracks if t.kind == session.RETURN].len() + 1
             if m.song.add_return("Return $n") is .Some(id) {
-                m.heights.remove(id)
+                m.row_added(id)
                 choose_track(mut m, id)
             } else { m.notice = "The project is full." }
         }
