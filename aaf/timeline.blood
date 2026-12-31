@@ -21,6 +21,8 @@ priv const MIXDOWN: (u64, u64) = (0x8D896AD0_2261_11D3, 0x8A4C0050_040EF7D2)
 priv const AMPLITUDE: (u64, u64) = (0xE4962321_2267_11D3, 0x8A4C0050_040EF7D2)
 priv const PAN: (u64, u64) = (0xE4962322_2267_11D3, 0x8A4C0050_040EF7D2)
 priv const HOLD: (u64, u64) = (0x5B6C85A5_0EDE_11D3, 0x80A90060_08143E6F)
+// Every kind of audio that is made smaller has a number that begins so.
+priv const PACKED: u64 = 0x04020202
 
 // A timeline, a master clip or a recording.
 struct Mob { class: u8, key: str, name: str, usage: Option<(u64, u64)>, slots: Vec<Slot>, form: Option<u64> }
@@ -540,7 +542,8 @@ priv fn Work.part(mut w: Work, s: Source) -> Part fails { Refused } {
         }
         part.rate = std.f64.clamp(w.o.fraction(form, 0x3D03) ?? w.o.fraction(form, 0x3001) ?? 0.0, 0.0, 1.0e6)
         part.channels = std.f64.clamp(w.o.count(form, 0x3D07) ?? 1.0, 1.0, 256.0).to_u32()
-        part.bits = std.f64.clamp(w.o.count(form, 0x3D01) ?? 16.0, 1.0, 64.0).to_u32()
+        let packed = w.o.id(form, 0x3D06) is .Some(x) && x.0 >> 32 == PACKED
+        if form.class == 0x2C || form.class == 0x26 || packed { part.bits = 0 } else { part.bits = std.f64.clamp(w.o.count(form, 0x3D01) ?? 16.0, 1.0, 64.0).to_u32() }
         let base = w.look(k)?
         for l in w.o.many(base, 0x2F01) {
             let x = w.look(l)?

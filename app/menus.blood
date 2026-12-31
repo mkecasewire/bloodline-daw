@@ -101,6 +101,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .LoopPack => draw_loop_pack(mut v, m)
         .Reaper => if m.reaper is .Some(x) { draw_reaper(mut v, m, x) }
         .Audacity => if m.audacity is .Some(x) { draw_audacity(mut v, m, x) }
+        .Aaf => if m.aaf is .Some(x) { draw_aaf(mut v, m, x) }
         .Tracker => if m.tracker is .Some(x) { draw_tracker(mut v, m, x) }
         .Dawproject => if m.dawproject is .Some(x) { draw_dawproject(mut v, m, x) }
         .Lmms => if m.lmms is .Some(x) { draw_lmms(mut v, m, x) }

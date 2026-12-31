@@ -73,6 +73,7 @@ pub struct Part {
     pub spans: Vec<Span> = []
     pub rate: f64 = 0.0
     pub channels: u32 = 1
+    /// 0 if it has a head of its own or is packed.
     pub bits: u32 = 16
     /// The one channel that is wanted, from 0. All of them below 0.
     pub pick: i32 = -1

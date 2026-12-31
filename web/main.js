@@ -41,6 +41,7 @@ import { createSupport } from './support.js'
 import { createOwnTables } from './own-table.js'
 import { createCutPauses } from './cut-pauses.js'
 import { isAudacity, openAudacity } from './audacity.js'
+import { isAaf, openAaf } from './aaf.js'
 import { matchReaper, reaperDrop, reaperProject, turned } from './reaper.js'
 import { isLmms, lmmsProject } from './lmms.js'
 import { createIdeas } from './ideas.js'
@@ -134,6 +135,7 @@ const EFFECT = {
   buildReaper: 153,
   saveReaper: 287,
   audacity: 290,
+  aaf: 331,
   bloodsynthPage: 300,
   chooseDawproject: 222,
   buildDawproject: 223,
@@ -1778,6 +1780,16 @@ function perform(effect, argument) {
       {
         const pending = audacityProject
         return enqueue(() => importAudacity(pending))
+      }
+    case EFFECT.aaf:
+      if (argument < 0) {
+        aafSession = null
+        return
+      }
+      if (argument < 2) return chooseAafFiles(!!argument)
+      {
+        const pending = aafSession
+        return enqueue(() => importAaf(pending))
       }
     case EFFECT.chooseLmms:
       if (argument < 0) {
@@ -3474,6 +3486,88 @@ async function importAudacity(project) {
   }
 }
 
+// An AAF session whose preview is open. Its audio is read only after Import.
+let aafSession = null
+
+function chooseAafFiles(more) {
+  const input = Object.assign(document.createElement('input'), { type: 'file', multiple: true, accept: more ? '' : '.aaf,audio/*' })
+  input.onchange = () => {
+    const files = [...input.files]
+    if (files.length) enqueue(() => more ? findAafAudio(files) : openAafSession(files))
+  }
+  input.click()
+}
+
+async function openAafSession(files) {
+  const { exports, handle } = ui
+  status('Reading AAF session…')
+  try {
+    const session = openAaf(files)
+    if (!lend(exports, [new TextEncoder().encode(session.name)], (...slice) => exports.app_aaf_begin(handle, session.size, ...slice))) return
+    // The app reads the lists of the file and says each time which parts it needs next.
+    for (let state = 1; state !== 2;) {
+      const data = await session.parts(pull(exports, Float64Array, (ptr, length) => exports.app_aaf_wants(handle, ptr, length)))
+      if (handle !== ui.handle) return
+      state = lend(exports, [data], (...slice) => exports.app_aaf_feed(handle, ...slice))
+      if (!state) return
+    }
+    session.sounds = JSON.parse(new TextDecoder().decode(pull(exports, Uint8Array, (ptr, size) => exports.app_aaf_needs(handle, ptr, size))))
+    aafSession = session
+    findAafAudio([])
+  } finally {
+    status('')
+    ui.wake()
+  }
+}
+
+function findAafAudio(files) {
+  if (!aafSession) return
+  aafSession.add(files)
+  const { count, missing } = aafSession.count(aafSession.sounds)
+  ui.exports.app_aaf_found(ui.handle, count, missing)
+  ui.wake()
+}
+
+async function importAaf(session) {
+  if (!session || session !== aafSession) return
+  problems.step('import')
+  const { exports, handle } = ui
+  const { sounds } = session
+  const ids = new Uint32Array(sounds.length)
+  const lost = new Uint32Array(sounds.length)
+  const samples = new Map()
+  const cancelled = () => session !== aafSession || handle !== ui.handle
+  const done = store.importing(session.name)
+  try {
+    for (const [i, sound] of sounds.entries()) {
+      status(`Reading ${sound.name}: ${Math.floor((100 * i) / sounds.length)}% of the audio…`)
+      const read = await session.read(sound, audio.decode)
+      if (cancelled()) return
+      if (!read) continue
+      lost[i] = read.lost
+      ids[i] = await strays.add(samples, sound.name, read.sample).catch((error) => {
+        if (error instanceof WebAssembly.RuntimeError || error instanceof RangeError) throw error
+        return 0
+      })
+    }
+    if (cancelled()) return
+    trackCard.tell('Opening the song…')
+    const build = () => lend(exports, [ids, lost], (...slices) => exports.app_aaf_build(handle, ...slices))
+    if (!(await buildSong(samples, build))) throw Error('The AAF session did not fit.')
+    aafSession = null
+  } catch (error) {
+    if (error instanceof WebAssembly.RuntimeError) return onAppError(error)
+    // The app goes back to the preview.
+    if (!cancelled()) lend(exports, [], () => exports.app_aaf_build(handle, 0, 0, 0, 0))
+    throw error instanceof RangeError ? Error('There is not enough memory for the audio of this session.') : error
+  } finally {
+    done()
+    strays.drop(samples)
+    status('')
+    if (!appFailed) ui.wake()
+  }
+}
+
 // An LMMS project asks for its recordings as a REAPER project does.
 let lmmsSet = null
 
@@ -4712,6 +4806,7 @@ async function openWhole(entries, files) {
   if (recordings.length) await openRecordings(recordings)
   else if (holdsInstrument(selection)) await openInstrument(selection)
   else if (selection.some((file) => isAudacity(file.name))) await openAudacityProject(selection)
+  else if (selection.some((file) => isAaf(file.name))) await openAafSession(selection)
   else if (selection.some(isRenoise)) await openDawproject(selection.find(isRenoise))
   else if (project) await openDawproject(project)
   else if (selection.some(isLmms)) await openLmms(selection)

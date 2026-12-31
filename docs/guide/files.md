@@ -285,6 +285,26 @@ first if you need them. Audio that is missing stays silent, and **What the impor
 The project file itself can be very large, because only the audio in use is read, piece by piece. That audio must fit in the
 memory of the browser.
 
+## Import an AAF session
+
+Pro Tools, Logic, Cubase, Premiere, Media Composer and others can export a session as an AAF file. Choose **Import › Import AAF
+session…** in the project menu, or drop the file on the window. Import makes a new song. The one you have open stays in **Songs…**.
+
+1. Export the AAF with its audio inside if the other program offers that ("embedded" or "encapsulated"), as WAV or AIFF.
+   If the audio lies beside the session, drop the session and the audio files together, or use **Choose files…** in the preview.
+2. The preview shows the tracks, clips, markers and length, the time of day at which the timeline begins, and what stays behind.
+3. Click **Import**.
+
+Clips keep their names, places, hidden ends, fades, crossfades and gain. Volume that moves becomes a [level line](arrangement.md) on
+each clip, with up to 32 points. Constant pan of a whole track comes along. Two mono recordings that are the sides of a stereo track
+become one stereo recording, and markers become named parts of the song.
+
+An AAF file has no tempo, so the song gets 120 beats a minute, and clips lie where they were in time. The song begins at 0:
+the time of day stays in **What the import changed…** in the project menu.
+
+Not read: pictures, plugin effects, sends, mute and solo, pan that moves, clips that play at another speed, and audio in MXF files.
+The curves of fades are not kept, and recordings with more than two channels are mixed to stereo. Old OMF files cannot be opened.
+
 ## Import an LMMS project
 
 Choose **Import › Import LMMS project…** in the project menu and select one `.mmp` or `.mmpz` file, or drop it on the window.
