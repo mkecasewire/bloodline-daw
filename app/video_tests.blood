@@ -133,6 +133,31 @@ test "keys go from cut to cut, and the whole film comes into view" {
     assert r.m.left == 0.0 && r.m.x_of(240.0) < r.m.timeline_w() && r.m.x_of(240.0) > 0.9 * r.m.timeline_w()
 }
 
+test "the tempo of a file asks before it takes the place of one that was fitted to the video" {
+    let r = Rig.new()
+    let c = r.m.song.project().clips[0].clone()
+    assert r.m.song.set_sample_bpm(c.sample, 98.5) && r.m.song.set_video("Film", 123.0, 0.0)
+    r.m.range = .Some(Range { from: 0.0, to: 8.6, tracks: [] })
+    r.run("Fit the tempo to two moments")
+    let fitted = r.m.song.save()
+    assert r.m.bpm() != session.Tempo.steady(session.DEFAULT_BPM)
+    r.m.range = .None
+    r.m.picked = [c.id]
+    r.redraw()
+    r.press_button("Use 98.5 BPM")
+    assert r.m.menu is .UseTempo { .. } && r.m.song.save() == fitted
+    r.press_button("Keep the tempo")
+    assert r.m.menu is .None && r.m.song.save() == fitted
+    r.press_button("Use 98.5 BPM")
+    r.press_button("Change it")
+    assert r.m.menu is .None && r.m.bpm().start() == 98.5
+    // Without a video there is nothing to ask.
+    assert r.m.song.undo() && r.m.song.remove_video()
+    r.redraw()
+    r.press_button("Use 98.5 BPM")
+    assert r.m.bpm().start() == 98.5
+}
+
 test "the window of the video waits while the preferences are open" {
     let h = open_surface(1440.0, 900.0, false)
     assert !app_video_covers(h)

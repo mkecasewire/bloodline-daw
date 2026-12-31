@@ -23,7 +23,7 @@ pub fn Model.position(m: Model) -> f64 {
     let (a, b) = m.song.goes_round()
     let from = session.beats_to_seconds(a, p.bpm)
     let to = session.beats_to_seconds(b, p.bpm)
-    if p.loop_on && m.clock.at < to && here >= to {
+    if m.song.loops() && m.clock.at < to && here >= to {
         from + std.f64.rem_euclid(here - to, to - from)
     } else {
         here
@@ -38,8 +38,9 @@ pub fn Model.place(mut m: Model, at: f64, playing: bool) {
     if playing { m.strip.paused_from = .None }
     if m.clock.playing && !playing {
         m.end_capture()
+        m.keep_cells()
         m.strip.paused_from = .Some(m.marker)
-    }
+    } else if !m.clock.playing && playing { m.forget_cells() }
     m.clock = Clock { playing, at, since: m.clock.now, now: m.clock.now }
 }
 
@@ -88,6 +89,7 @@ pub fn Model.tick(mut m: Model, now: u64) {
     m.keep_late()
     m.check_lyrics()
     m.check_heavy()
+    m.check_led()
     m.check_tour()
     m.check_fill()
     if m.clashes.listening.is_some() && (!(m.menu is .Clashes) || !m.clock.playing || m.clock.now >= m.clashes.until) { m.quiet_clash() }

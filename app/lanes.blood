@@ -181,7 +181,7 @@ priv fn paint_groups(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
 
 priv fn paint_grid(mut v: ui.View<Msg>, m: Model, w: f64, h: f64) {
     let p = m.song.project()
-    if p.loop_on {
+    if m.song.loops() {
         let from = std.f64.max(0.0, std.f64.floor(m.x_of(p.loop_start)))
         block(mut v, from, 0.0, std.f64.min(w, m.x_of(p.loop_end)) - from, h, rgb(LANE_LOOP))
     }
