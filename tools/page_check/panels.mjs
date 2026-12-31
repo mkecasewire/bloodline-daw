@@ -60,6 +60,7 @@ export const PANELS = [
   toggled('mixes', 'Mixes of the song'),
   toggled('meters', 'Meters'),
   toggled('ideas', 'Ideas'),
+  toggled('drummer', 'Drummer…'),
   toggled('notepad', 'Notes'),
   toggled('play an instrument', 'Play an instrument'),
   { name: 'chord pads', open: ['Chord pads', { click: 'Change the chosen pad' }], after: ['Chord pads'] },

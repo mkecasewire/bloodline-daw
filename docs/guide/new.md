@@ -15,6 +15,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 ## 30 December 2026
 
 - **Keep and share plugin sounds.** Click **Keep…** above a VST3 plugin, search by name and step through sounds while the song plays. [My sounds…](app) includes them in files and backups. Read more in [VST3 plugins](plugins.md).
+- **Let a drummer play through your song.** It plays along the named parts, quieter in the verse and open in the chorus, with fills in
+  between. Choose from 14 styles, let the kick follow the bass, and ask for another try of one part or all of it. Everything is
+  ordinary notes. [Drummer…](app) Read more in [Ideas, drummer and drum steps](ideas.md).
 - **See and shape how clips blend.** The waves of a crossfade are as loud as they sound. Below the tracks you see how long it is, can
   type another length and choose its curve: equal loudness, straight or quick. Drag the line of any fade up or down to bend it.
   Blended clips now stay blended when the tempo changes. Read more in [The arrangement](arrangement.md).
@@ -516,7 +519,7 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 ## 29 December 2026
 
 - **Get drums, chords, a bass and a melody with a button.** Listen, try another and add what you like as notes or audio.
-  [Ideas](app) Read more in [Ideas and drum steps](ideas.md).
+  [Ideas](app) Read more in [Ideas, drummer and drum steps](ideas.md).
 - **Try loops against the song.** Start and stop loops and notes in a grid, and record the result into the song.
   [Clip launcher or arrangement](app) Read more in [Launching loops](launcher.md).
 - **Open a song from Ableton Live.** Bloodline rebuilds its clips, notes, effects and automation.
@@ -531,7 +534,7 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   Read more in [Keyboard and mouse shortcuts](shortcuts.md).
 - **Use the built-in sounds.** Drums, loops and single sounds are ready to drag into the song.
   [Built-in sounds](app) Read more in [Files and formats](files.md).
-- **Build a beat in steps.** Click squares to place hits. [Drum steps](app) Read more in [Ideas and drum steps](ideas.md).
+- **Build a beat in steps.** Click squares to place hits. [Drum steps](app) Read more in [Ideas, drummer and drum steps](ideas.md).
 - **Play a clip as an instrument.** Any recording can be played from the keys.
   [Play as instrument](app) Read more in [Sound problems](sound.md).
 - **Cut a loop at its hits.** Then mute, move or repeat each piece.
