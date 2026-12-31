@@ -26,7 +26,7 @@ const load = ({ exports: x, handle }, json) => lend(x, [new TextEncoder().encode
 const TEMPLATES = [
   ['Beat', 2, true], ['Song', 7, true], ['Voice', 1, false], ['Loops', 6, false], ['House', 12, true], ['Techno', 12, true],
   ['Trap', 11, true], ['Drum and bass', 11, true], ['Lo-fi', 7, true], ['Ambient', 9, true], ['Band', 8, true], ['Podcast', 8, true],
-  ['Film', 15, true], ['Synth pop', 11, true], ['Band session', 12, true], ['Rainy lo-fi', 9, true], ['Live techno', 10, true], ['Interview', 10, true],
+  ['Film', 15, true], ['Synth pop', 12, true], ['Band session', 12, true], ['Rainy lo-fi', 9, true], ['Live techno', 10, true], ['Interview', 10, true],
 ]
 // The loudness of those that play, in LUFS. They are heard one after the other in the list.
 const loudness = new Map()

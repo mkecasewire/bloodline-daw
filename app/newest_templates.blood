@@ -1,7 +1,7 @@
 /// Six templates that begin with the newest sounds. They work as those in `more_templates.blood` and share its helpers.
 namespace app;
 
-// Sounds by their place in the lists in catalog/bloodsynth.blood, phase_bend.blood, drum_synth.blood and the other instruments.
+// Sounds by their place in the lists in catalog/bloodsynth.blood, six.blood, phase_bend.blood, drum_synth.blood and the other instruments.
 priv const BLOOD_FELT: u32 = 1
 priv const BLOOD_MARIMBA: u32 = 10
 priv const BLOOD_VIBES: u32 = 12
@@ -21,7 +21,8 @@ priv const BLOOD_LEAD: u32 = 70
 priv const BLOOD_STRINGS: u32 = 81
 priv const BLOOD_WARM_PAD: u32 = 84
 priv const PHASE_GLASS: u32 = 1
-priv const PHASE_BRASS: u32 = 2
+priv const SIX_PIANO: u32 = 0
+priv const SIX_BRASS: u32 = 3
 priv const PHASE_STAB: u32 = 23
 priv const BEATS_HARD: u32 = 3
 priv const BEATS_CRISP: u32 = 10
@@ -117,14 +118,15 @@ priv fn synth_pop_song(mut m: Model) {
     let bass = add_part(mut m, "Pulse bass", 5, 0.45, catalog.BLOODSYNTH, BLOOD_PULSE)
     let synths = add_bus(mut m, "Synths", 7)
     let pad = add_member(mut m, synths, "Warm pad", 7, 0.34, catalog.BLOODSYNTH, BLOOD_WARM_PAD)
-    let stabs = add_member(mut m, synths, "Synth brass", 1, 0.6, catalog.PHASEBEND, PHASE_BRASS)
+    let stabs = add_member(mut m, synths, "Synth brass", 1, 0.4, catalog.SIX, SIX_BRASS)
+    let keys = add_member(mut m, synths, "Soft keys", 4, 0.4, catalog.SIX, SIX_PIANO)
     let glass = add_member(mut m, synths, "Glass", 8, 0.6, catalog.PHASEBEND, PHASE_GLASS)
     let lead = add_member(mut m, synths, "Lead", 3, 0.5, catalog.BLOODSYNTH, BLOOD_LEAD)
     let room = add_reverb(mut m)
     let echo = add_echo(mut m, 0.75, 35.0)
-    for (track, gain) in [(beat, 0.08f64), (pad, 0.25), (stabs, 0.2), (glass, 0.2), (lead, 0.2)] { m.song.set_send(track, room, gain) }
+    for (track, gain) in [(beat, 0.08f64), (pad, 0.25), (stabs, 0.2), (keys, 0.2), (glass, 0.2), (lead, 0.2)] { m.song.set_send(track, room, gain) }
     for (track, gain) in [(glass, 0.25f64), (lead, 0.25)] { m.song.set_send(track, echo, gain) }
-    for (track, pan) in [(extra, 0.3f64), (glass, 0.3), (stabs, -0.2)] { m.song.set_track_pan(track, pan) }
+    for (track, pan) in [(extra, 0.3f64), (glass, 0.3), (stabs, -0.2), (keys, -0.1)] { m.song.set_track_pan(track, pan) }
     add_ready(mut m, synths, catalog.BUS_GLUE, "Guitars and keys")
     for bus in [rhythm, synths] { m.song.set_track_gain(bus, 0.9) }
 
@@ -141,6 +143,7 @@ priv fn synth_pop_song(mut m: Model) {
     let line = [(0u32, 2u32, 0i32), (2, 1, 12), (4, 2, 0), (6, 1, 12), (8, 2, 0), (10, 1, 12), (12, 2, 0), (14, 1, 12)]
     put_clips(mut m, bass, "Bass line", 4, 4, 3, root_steps([35, 31, 38, 33], 1, line, 0.85))
     put_clips(mut m, pad, "Pad", 0, 4, 4, chord_steps(four_chords, 1, [(0, 16)], 0.55))
+    put_clips(mut m, keys, "Keys", 4, 4, 3, chord_steps(four_chords, 1, [(0, 5), (6, 4), (11, 5)], 0.6))
     put_clips(mut m, glass, "Pattern", 0, 4, 2, broken(four_chords, 1, [(0, 2, 0), (3, 2, 2), (6, 2, 3), (8, 2, 1), (11, 2, 2), (14, 2, 3)], 0.7))
     put_clips(mut m, glass, "Fast pattern", 8, 4, 2, broken(four_chords, 1, [(0, 1, 0), (2, 1, 1), (4, 1, 2), (6, 1, 3), (8, 1, 2), (10, 1, 1), (12, 1, 2), (14, 1, 3)], 0.6))
     put_clips(mut m, stabs, "Brass", 8, 4, 2, chord_steps([[66, 71, 74, 78], [67, 71, 74, 79], [66, 69, 74, 78], [64, 69, 73, 76]], 1, [(0, 3), (6, 2), (10, 4)], 0.7))

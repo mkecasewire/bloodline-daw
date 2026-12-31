@@ -26,7 +26,7 @@ Click **Listen** beside a template to hear its main part before you choose. Your
 | **Band** | Drums, bass and organ to play along to, and two armed tracks: a guitar with an amp and a voice, at 112 BPM |
 | **Podcast** | Two voices, opening music that goes down when somebody speaks, and a limiter, at 88 BPM |
 | **Film** | A soft piano, then a choir and at last a whole orchestra with strings, horns, harp and big drums, at 84 BPM |
-| **Synth pop** | A pulsing bass, a drum computer, synth brass, a glassy pattern and a lead melody, at 118 BPM |
+| **Synth pop** | A pulsing bass, a drum computer, keys and brass from Six operators, a glassy pattern and a lead, at 118 BPM |
 | **Band session** | A guide of drums, bass and piano, and six armed tracks with channel strips to record a band, at 100 BPM |
 | **Rainy lo-fi** | An upright piano, a vibraphone and a muted trumpet on a crackling record over dusty drums, at 82 BPM |
 | **Live techno** | Five rows of the clip launcher that go together, and 16 bars made from them, at 130 BPM |

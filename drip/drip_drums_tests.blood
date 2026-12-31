@@ -1,0 +1,148 @@
+namespace drip
+
+// An instrument with a sound of Drums. The first hit begins with the values of the sound before, so one has been played.
+fn drums_with(sound: u32) -> Instrument {
+    let .Some(i) = move Instrument.new(48000.0) else { assert false; return drums_with(sound) }
+    let _ = i.set(catalog.DRIP_SOUND, sound.to_f64())
+    let _ = i.press(home_key(sound), home_key(sound).to_f64(), 0.1, false)
+    let _ = drums_play(mut i, 0.4)
+    i.silence()
+    let _ = drums_play(mut i, 0.02)
+    i
+}
+
+// The left side of the next seconds.
+fn drums_play(mut i: Instrument, seconds: f64) -> Vec<f32> {
+    let l = Vec.filled((seconds * 48000.0).to_u64(), 0.0f32)
+    let r = [0.0f32; 480]
+    let at = 0u64
+    while at + 480 <= l.len() {
+        assert i.render(mut l[at..at + 480], mut r)
+        at += 480
+    }
+    l
+}
+
+fn drums_loudest(x: [f32]) -> f32 {
+    let peak = 0.0f32
+    for v in x { peak = std.f32.max(peak, v.abs()) }
+    peak
+}
+
+test "the names of the drum keys agree with what they play" {
+    // Kick, snare, rim, clap, closed hat, open hat, tom, crash, ride, cowbell, shaker.
+    let words: [[str; 6]; 11] = [
+        ["kick", "-", "-", "-", "-", "-"], ["snare", "-", "-", "-", "-", "-"], ["stick", "claves", "block", "-", "-", "-"],
+        ["clap", "-", "-", "-", "-", "-"], ["closed", "foot", "-", "-", "-", "-"], ["open", "-", "-", "-", "-", "-"],
+        ["tom", "bongo", "conga", "timbale", "-", "-"], ["crash", "splash", "-", "-", "-", "-"], ["ride", "-", "-", "-", "-", "-"],
+        ["cowbell", "agogo", "triangle", "-", "-", "-"], ["tambourine", "vibraslap", "cabasa", "maracas", "guiro", "shaker"],
+    ]
+    for k in 0..catalog.DRIP_DRUMS.len() {
+        let name = catalog.DRIP_DRUMS[k].lower()
+        let drum = drum_of((catalog.DRIP_DRUM_FIRST.to_u64() + k).to_i32())
+        assert words[drum.to_u64()].any({ w => name.contains(w) })
+        // Of two that are called high and low, the high one is higher.
+        if !name.starts_with("high ") { continue }
+        let low = "low ${name[5..]}"
+        for j in 0..catalog.DRIP_DRUMS.len() {
+            if catalog.DRIP_DRUMS[j].lower() == low { assert drum_tune((35 + k).to_i32()) > drum_tune((35 + j).to_i32()) }
+        }
+    }
+    assert catalog.DRIP_DRUMS[1] == "Kick" && catalog.DRIP_DRUMS[7] == "Closed hat" && catalog.DRIP_DRUMS[47] == "Shaker"
+}
+
+test "a closed or foot hat chokes an open one, and a kick does not" {
+    let left = [0.0f32; 3]
+    let keys = [36u32, 42, 44]
+    for n in 0..3u64 {
+        let key = keys[n]
+        let i = drums_with(433)
+        let _ = i.press(46, 46.0, 1.0, false)
+        let _ = drums_play(mut i, 0.05)
+        // struck so softly that only the first hat is left to hear
+        let _ = i.press(key, key.to_f64(), 0.0001, false)
+        let _ = drums_play(mut i, 0.1)
+        left[n] = drums_loudest(drums_play(mut i, 0.02))
+    }
+    assert left[1] < left[0] * 0.1 && left[2] < left[0] * 0.1
+}
+
+test "a drum struck for a millisecond rings as long as a held one, and then ends" {
+    // An open hat, a crash, a deep kick, a crash of its own and a guiro.
+    for (sound, key) in [(433u32, 46u32), (443, 49), (444, 36), (460, 48), (471, 48)] {
+        let short = drums_with(sound)
+        let long = drums_with(sound)
+        let _ = short.press(key, key.to_f64(), 0.8, false)
+        let _ = long.press(key, key.to_f64(), 0.8, false)
+        let a = [0.0f32; 48]
+        let b = [0.0f32; 48]
+        let _ = short.render(mut a, mut b)
+        let _ = long.render(mut a, mut b)
+        short.note_off(key)
+        let x = drums_play(mut short, 2.0)
+        let y = drums_play(mut long, 2.0)
+        assert drums_loudest(x) > 0.05
+        for k in 0..x.len() { x[k] -= y[k] }
+        // A voice stops at about -90 dBFS.
+        assert drums_loudest(x) < 0.0001
+        let _ = drums_play(mut short, 20.0)
+        assert !short.active()
+    }
+}
+
+test "Attack, Release, Octave and a bend reach the drums of a kit" {
+    // How loud the start and the end of a snare are, with one setting changed.
+    let heard = [(0.0f32, 0.0f32); 3]
+    for n in 0..3u64 {
+        let i = drums_with(438)
+        if n == 1 { let _ = i.set(catalog.DRIP_ATTACK, 1.0) }
+        if n == 2 { let _ = i.set(catalog.DRIP_RELEASE, 1.0) }
+        let _ = i.press(38, 38.0, 0.8, false)
+        let start = drums_loudest(drums_play(mut i, 0.02))
+        let _ = drums_play(mut i, 0.23)
+        heard[n] = (start, drums_loudest(drums_play(mut i, 0.05)))
+    }
+    assert heard[1].0 < heard[0].0 * 0.3 && heard[2].0 > heard[0].0 * 0.9 && heard[2].1 > heard[0].1 * 3.0
+    // How often the tone of a kick crosses zero.
+    let turns = [0u64; 4]
+    for n in 0..4u64 {
+        let i = drums_with(433)
+        if n == 1 { let _ = i.set(catalog.DRIP_OCTAVE, 1.0) }
+        if n == 2 { i.tune_live(12.0) }
+        if n == 3 { i.tune_written(12.0) }
+        let _ = i.press(36, 36.0, 0.8, true)
+        let _ = drums_play(mut i, 0.1)
+        let x = drums_play(mut i, 0.5)
+        for k in 1..x.len() { if (x[k] > 0.0) != (x[k - 1] > 0.0) { turns[n] += 1 } }
+    }
+    assert turns[1] > turns[0] * 3 / 2 && turns[2] == turns[1] && turns[3] == turns[0]
+}
+
+test "every sound of Drums peaks near -12 dBFS at its home key" {
+    let odd = ""
+    for n in 432..480u32 {
+        let i = drums_with(n)
+        // The noise in many of them makes every hit a little different, so four count. Crackles are rare, and two sounds rise slowly.
+        let slow = n == 476 || n == 477 || n == 479
+        let sum = 0.0f32
+        for _ in 0..4 {
+            let _ = i.press(home_key(n), home_key(n).to_f64(), 0.8, false)
+            sum += drums_loudest(drums_play(mut i, if slow { 3.0 } else { 0.3 }))
+        }
+        if !(sum > 4.0 * 0.178 && sum < 4.0 * 0.355) { odd = "${odd};$n ${sum / 4.0}" }
+    }
+    assert odd == ""
+}
+
+test "a single drum ends after its key, also with Sustain turned up" {
+    for sound in 444..480u32 {
+        let i = drums_with(sound)
+        assert i.set(catalog.DRIP_SUSTAIN, 1.0)
+        let key = home_key(sound)
+        let _ = i.press(key, key.to_f64(), 0.8, false)
+        let _ = drums_play(mut i, 0.1)
+        i.note_off(key)
+        let _ = drums_play(mut i, 20.0)
+        assert !i.active()
+    }
+}
