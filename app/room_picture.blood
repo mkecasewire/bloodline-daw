@@ -183,7 +183,7 @@ priv fn Model.marks_under(m: Model, marks: [RoomMark], x: f64, y: f64) -> Vec<u3
         out.push(k.id)
     }
     if m.track is .Some(id) && out.contains(id) {
-        let rest = [x for x in out if x != id]
+        let rest = [k for k in out if k != id]
         out = [id]
         out.append_move(rest)
     }

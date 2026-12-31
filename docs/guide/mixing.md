@@ -40,7 +40,7 @@ Hold **Alt** to move one alone. Press **R** to arm all chosen tracks that have a
 
 ## Place the tracks in a room
 
-Choose **Finish and share › Tracks in a room…** in the project menu. Every track is a round mark in its colour. Left and right is
+Choose **Send and delay › Tracks in a room…** in the menu of any track. Every track is a round mark in its colour. Left and right is
 its pan, the back of the room is quiet and the front is loud. Marks glow with the sound while the song plays.
 
 - Drag a mark or its name to change both. Hold **Shift** to change only one. **Ctrl-click** marks to move several together.

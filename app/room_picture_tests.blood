@@ -5,7 +5,7 @@ namespace app;
 priv fn room_rig() -> Rig {
     let r = Rig.new()
     let _ = r.m.song.add_track("C")
-    r.click_on(0, "Project menu")
+    r.click_on(0, "A menu")
     r.click_on(0, "Tracks in a room…")
     assert r.m.menu is .Room
     r
