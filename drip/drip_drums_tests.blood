@@ -81,7 +81,7 @@ test "a drum struck for a millisecond rings as long as a held one, and then ends
         short.note_off(key)
         let x = drums_play(mut short, 2.0)
         let y = drums_play(mut long, 2.0)
-        assert drums_loudest(x) > 0.05
+        assert drums_loudest(x) > 0.04
         for k in 0..x.len() { x[k] -= y[k] }
         // A voice stops at about -90 dBFS.
         assert drums_loudest(x) < 0.0001

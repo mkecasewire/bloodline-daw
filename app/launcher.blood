@@ -133,7 +133,8 @@ pub fn Model.list_grid(mut m: Model) {
         // Rows were deleted, or this is another song.
         if m.launch.pad_row >= m.launch.grid.rows.len() { m.launch.pad_row = 0 }
         // What only the second output has says so.
-        for i in 0..m.launch.grid.tracks.len() { m.launch.grid.tracks[i].second = m.listens_first(m.launch.grid.tracks[i].id) }
+        let apart = if m.second.chosen == 0 { [] } else { m.set_apart() }
+        for i in 0..m.launch.grid.tracks.len() { m.launch.grid.tracks[i].second = apart.contains(m.launch.grid.tracks[i].id) }
         for i in 0..m.launch.grid.cells.len() { if m.listens_first(m.launch.grid.cells[i].id) { m.launch.grid.cells[i].sign = "2nd out" } }
         m.launch.grid.w = w
         m.launch.grid.h = h

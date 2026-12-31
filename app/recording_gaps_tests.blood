@@ -1,0 +1,14 @@
+/// The way through the gaps of a recording.
+namespace app;
+
+test "the next gap is found in every clip that shows it" {
+    let r = Rig.new()
+    let c = r.m.song.project().clips[0].clone()
+    // At 120 beats a minute: beats 1 and 3 of each clip.
+    r.m.gaps = [RecordingGap { sample: c.sample, at: 0.5, long: 0.05 }, RecordingGap { sample: c.sample, at: 1.5, long: 0.2 }]
+    let seen: Vec<f64> = []
+    for _ in 0..3 { let _ = on(mut r.m, .Gap { later: true }, ui.Cmds.new<Msg>()); seen.push(r.m.marker) }
+    assert seen == [1.0, 3.0, 5.0] && r.m.picked.len() == 1 && r.m.notice == "Gap 3 of 6: 50 ms of sound is missing."
+    let _ = on(mut r.m, .Gap { later: false }, ui.Cmds.new<Msg>())
+    assert r.m.marker == 3.0
+}

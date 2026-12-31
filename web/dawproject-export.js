@@ -156,17 +156,19 @@ export function buildSingleClipPlan(clipRow, bpm = 120) {
   return Float64Array.from([...header, ...track, ...clip, ...noteCount])
 }
 
-/** The clip of the plan that plays `item`: the one on its track that starts at the same second. */
+/** The clip of the plan that plays `item`: the one on its track that starts at the same second, or earlier by its crossfade. */
 function findClipRowInPlan(plan, item) {
   const parsed = readPlan(plan)
   const bpm = parsed.head[1] || 120
   const clips = parsed.tracks.find((t) => t.row[0] === item.track)?.clips ?? []
-  const away = (row) => Math.abs(row[2] - item.start_s)
+  const early = item.early ?? 0
+  const away = (row) => Math.abs(row[2] - (item.start_s - early))
   const best = clips.reduce((a, b) => (a && away(a) <= away(b) ? a : b), null)
   if (best && away(best) < 0.05) return { row: best, bpm }
   // The plan leaves out a silent track, so play the clip as the project describes it.
   const durS = item.dur_s > 0 ? item.dur_s : item.dur
-  return { row: [0, item.sample, 0, item.offset ?? 0, durS, 1, 0, 0, item.dur / durS], bpm }
+  const speed = item.dur / durS
+  return { row: [0, item.sample, 0, Math.max(0, (item.offset ?? 0) - early * speed), early + durS + (item.late ?? 0), 1, 0, 0, speed], bpm }
 }
 
 /** The sends, volume, pan and their automation of a track for a second one. An id can stand only once in a file, so all get new ones. */
@@ -398,8 +400,9 @@ export async function exportDawprojectArchive(
         for (const t of tracks) {
           for (const c of t.audioClips) {
             if (c.file === item.path) {
-              c.offset = 0
-              c.dur = frames / rate
+              // A crossfade is in the sound, before the clip and after it.
+              c.offset = item.early ?? 0
+              c.dur = frames / rate - c.offset - (item.late ?? 0)
               c.fileDur = frames / rate
               c.sampleRate = rate
               c.channels = 2
