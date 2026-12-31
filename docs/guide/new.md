@@ -8,6 +8,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Record only where you want to.** **R** on a track now lets go of the tracks you armed before, so a second voice no longer records
+  over the first. Ctrl+click **R** to record on several at once. [Show the recording panel](app) Read more in [Recording](recording.md).
 - **Make a wavetable from your own recording.** Drop a sung note or a WAV file of waves on an oscillator of the Wavetable, choose the part
   you like and play it. Read more in [Instruments](instruments.md).
 - **Hold a chord with no hands.** The new effect **Hold** keeps notes after you let go, until the next chord or until you press their

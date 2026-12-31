@@ -389,12 +389,7 @@ priv fn draw_strip(mut v: ui.View<Msg>, m: Model, ix: u64, w: f64) {
                 let arms = t.kind == session.TRACK && !narrow
                 let count = if narrow { 2.0 } else if arms { 4.0 } else if sends { 3.0 } else { 2.0 }
                 let half = std.f64.floor((w - (if narrow { 3.0 } else { 13.0 }) - 2.0 * count) / count)
-                if arms {
-                    let armed = m.is_armed(id)
-                    letter_button_with(mut v, "arm", "Arm ${t.name} for recording", "R", if armed { .Record } else { .Plain }, half, 23.0, Msg.Arm { id }) { mut v =>
-                        teach(mut v, m, .Arm, if armed { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
-                    }
-                }
+                if arms { arm_button(mut v, m, id, t.name, half, 23.0) }
                 letter_button_with(mut v, "mute", "Mute ${t.name}", if sends || narrow { "M" } else { "Mute" }, if t.mute { .Muted } else { .Plain }, if sends || !narrow { half } else { w - 7.0 }, 23.0, Msg.ToggleMute { id }) { mut v =>
                     teach(mut v, m, .Mute, if t.mute { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
                 }

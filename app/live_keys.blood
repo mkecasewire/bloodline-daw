@@ -29,7 +29,7 @@ pub struct Turned { pub at: f64, pub bend: f64, pub modulation: f64, pub pressur
 /// Arms an instrument track for notes, or disarms it. It needs no input.
 pub fn Model.arm_keys(mut m: Model, id: u32) {
     if m.rec.keys == .Some(id) {
-        if m.rec.open { m.drop_keys() } else { m.show_recorder() }
+        m.drop_keys()
         return
     }
     m.rec.keys = .Some(id)

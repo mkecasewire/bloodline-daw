@@ -417,10 +417,14 @@ pub enum Msg {
     Video
     Picture { action: Picture }
     DrumSteps
+    /// Arms a track or lets go of it, and of the others.
     Arm { id: u32 }
+    /// The same, but the others stay armed.
+    ArmMore { id: u32 }
     /// Starts or ends a take.
     Record
     CloseRecorder
+    ShowRecorder
     OpenInput
     ChooseInput { device: u64 }
     PickInput { track: u32, pick: Pick }
