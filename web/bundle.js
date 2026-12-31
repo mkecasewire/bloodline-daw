@@ -75,12 +75,14 @@ for (let k = 1; k < 8; k++) {
 
 export function crcUpdate(crc, bytes) {
   const [t0, t1, t2, t3, t4, t5, t6, t7] = CRC_TABLES
-  let c = crc
+  // As a signed number, which the browser calculates with much faster.
+  let c = crc | 0
   let i = 0
   // Whole words can only be read from an address that is a multiple of four.
   while (i < bytes.length && (bytes.byteOffset + i) % 4) c = t0[(c ^ bytes[i++]) & 0xff] ^ (c >>> 8)
-  const words = bytes.length - i < 8 ? [] : new Uint32Array(bytes.buffer, bytes.byteOffset + i, (bytes.length - i) >>> 3 << 1)
-  for (let w = 0; w < words.length; w += 2, i += 8) {
+  const count = (bytes.length - i) >>> 3 << 1
+  const words = new Uint32Array(bytes.buffer, count ? bytes.byteOffset + i : 0, count)
+  for (let w = 0; w < count; w += 2, i += 8) {
     const a = c ^ words[w]
     const b = words[w + 1]
     c = t7[a & 0xff] ^ t6[(a >>> 8) & 0xff] ^ t5[(a >>> 16) & 0xff] ^ t4[a >>> 24]

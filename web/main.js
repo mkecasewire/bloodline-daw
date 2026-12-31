@@ -903,7 +903,13 @@ let friend = null
 const trying = new Map()
 // Keeps the engine from waiting for audio that was not in the file.
 const SILENCE = { rate: 48000, channels: [new Float32Array(1)] }
-const audioStore = { sample: (id) => listening.sample(id) ?? beatbox.sample(id) ?? trying.get(id) ?? ideas.sample(id) ?? builtin.sample(id) ?? beats.sample(id) ?? mySounds.sample(id) ?? clipJobs.audioStore.sample(id) }
+// What panels let the person hear, which is not in the song.
+const tried = (id) => listening.sample(id) ?? beatbox.sample(id) ?? trying.get(id) ?? ideas.sample(id) ?? builtin.sample(id) ?? beats.sample(id) ?? mySounds.sample(id)
+const audioStore = {
+  sample: (id) => tried(id) ?? clipJobs.audioStore.sample(id),
+  // Without a part, the engine asks for the whole sample.
+  samplePart: async (id, ...part) => id > 0 && !tried(id) ? store.samplePart(id, ...part) : undefined,
+}
 const audio = createAudio({
   onMidiKey(track, pitch, velocity, on) {
     midiOut.play(track, pitch, velocity, on)

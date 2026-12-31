@@ -37,6 +37,8 @@ const SETTING = /"((?:replacement_)?state)":"(#(\d+)-[^"]*)"/g
 // In localStorage, for each song: the name of a set or project that is being imported while the song is open.
 const IMPORT_KEY = 'bloodline.import'
 const INTERVAL = 10 * 60 * 1000
+// How long the audio of a file that was just opened may stay in memory for the player.
+const FRESH_MS = 5000
 // Longer samples are stored in pieces of this many frames. Chromium refuses values over 127 MB.
 const PIECE = 1 << 19
 // Compressed samples larger than this are stored in pieces too, under `[key, 'flac', byteOffset]`.
@@ -386,29 +388,35 @@ function getSampleRange(samples, key, from, count) {
 }
 
 /**
+ * Which part of a recording has the seconds `from` to `to`, in whole blocks, as `{ at, count }`. Undefined if it is short or most of it
+ * would have to be read for that.
+ */
+function partOf({ rate, frames, format }, from, to, block) {
+  // A short one is stored in one piece.
+  if (frames <= PIECE) return
+  const at = Math.min(Math.floor((from * rate) / block) * block, frames)
+  const end = Math.min(Math.ceil((to * rate) / block) * block, frames)
+  // FLAC is decoded from the start on.
+  if (end > at && (format === 'flac' ? end : end - at) <= frames / 2) return { at, count: end - at }
+}
+
+/**
  * As `getSample`, but of a long recording only what has the seconds `from` to `to`, in whole blocks of `block` frames. Adds how many
  * `frames` the recording has and the first one of the part as `at`. A FLAC record comes with the `part` to decode.
  */
 function getSamplePart(samples, key, from, to, block) {
   let found = {}
   samples.get(key).onsuccess = ({ target: { result: head } }) => {
-    // A short one is stored in one piece.
-    if (!head?.frames || head.frames <= PIECE) return void (found = getSample(samples, key))
-    const { frames, rate } = head
-    const at = Math.min(Math.floor((from * rate) / block) * block, frames)
-    const end = Math.min(Math.ceil((to * rate) / block) * block, frames)
-    // FLAC is decoded from the start on.
-    const work = head.format === 'flac' ? end : end - at
-    if (end <= at || work > frames / 2) return void (found = getSample(samples, key))
-    found = head.format === 'flac' ? getSample(samples, key) : getSampleRange(samples, key, at, end - at)
-    part = { frames, at, count: end - at }
+    part = head?.frames && partOf(head, from, to, block)
+    found = !part || head.format === 'flac' ? getSample(samples, key) : getSampleRange(samples, key, part.at, part.count)
+    frames = head?.frames
   }
-  let part
+  let part, frames
   return {
     get result() {
       const { result } = found
       if (!result || !part) return result
-      return result.format === 'flac' ? { ...result, part } : { ...result, frames: part.frames, at: part.at }
+      return result.format === 'flac' ? { ...result, part } : { ...result, frames, at: part.at }
     },
   }
 }
@@ -595,6 +603,9 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
   const unsaved = new Map()
   // Audio of an import that has no song yet: `{ sample, kept }`, where `kept` says that a saved project has stored it.
   const held = new Map()
+  // Audio of a file that was just opened and stored, until the player has asked for it. Reading it from the disk takes much longer.
+  const fresh = new Map()
+  let forgetting
   // The keys of audio that exports still read, each with how many do. It stays, also when no song uses it any more.
   const borrowed = new Map()
   const usedNow = (index) => new Set([...usedKeys(index), ...borrowed.keys()])
@@ -666,6 +677,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
     unreadable = false
     release = free
     unsaved.clear()
+    fresh.clear()
     checked.clear()
     for (const key of Array.isArray(done) ? done : []) checked.add(key)
     if (!mine) report('This song is already open in another tab. Changes made in this one are not saved.')
@@ -1617,9 +1629,20 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
       return decoded(record)
     },
 
-    /** A sample for a player that needs the seconds `from` to `to` first: all of it, or a part of a long one; see `getSamplePart`. */
+    /**
+     * A sample for the player, which needs the seconds `from` to `to` first: all of it, or a part of a long one as `getSamplePart` gives
+     * it. The player asks for each only once, so what a file has just brought is let go of.
+     */
     samplePart: async (id, from, to, block) => {
-      if (held.has(id)) return held.get(id).sample
+      const mine = held.get(id)?.sample ?? unsaved.get(id)
+      const opened = mine ?? fresh.get(id)
+      if (opened) {
+        fresh.delete(id)
+        const [{ length: frames }] = opened.channels
+        const part = mine ? undefined : partOf({ rate: opened.rate, frames }, from, to, block)
+        if (!part) return { at: 0, frames, ...opened }
+        return { rate: opened.rate, frames, at: part.at, channels: opened.channels.map((data) => data.slice(part.at, part.at + part.count)) }
+      }
       const record = await enqueue(() => {
         if (unsaved.has(id)) return unsaved.get(id)
         const key = history?.staged.get(id) ?? history?.links.get(id)
@@ -1741,6 +1764,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
     putSample(id, sample, like) {
       const mine = turn
       if (swaps) arriving.set(id, sample)
+      else fresh.delete(id)
       return enqueue(async () => {
         if (arriving.get(id) === sample) arriving.delete(id)
         // Another project has taken the place of its own, where the same id may be other audio.
@@ -2054,6 +2078,10 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
           }, undefined, json)
           current = json
           unsaved.clear()
+          for (const [id, sample] of audio) fresh.set(id, sample)
+          clearTimeout(forgetting)
+          forgetting = setTimeout(() => fresh.clear(), FRESH_MS)
+          forgetting.unref?.()
           last = now()
           // Without the right to write, another tab has that song.
           if (mine) await keepLate(from, before, latest())
