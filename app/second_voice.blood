@@ -1,0 +1,99 @@
+/// "Second voice" in "Change notes…": one to three voices written to the chosen melody with `notes.second_voice`, over the chords of
+/// the song. They show and sound beside the melody, and stay in the same clip or go to a new track.
+namespace app;
+
+/// The place of the settings, in the order of `second_params`.
+priv const VOICE_LINE: u64 = 0
+priv const VOICE_WIDE: u64 = 1
+priv const VOICE_COUNT: u64 = 2
+priv const VOICE_TRACK: u64 = 3
+priv const VOICE_TRY: u64 = 4
+priv const LAST_TRY: f64 = 999.0
+
+fn second_params() -> Vec<catalog.Param> {
+    [
+        catalog.Param { name: "Place", unit: "", min: 0.0, max: 3.0, default: 1.0, whole: true }
+        catalog.Param { name: "Wide", unit: "", min: 0.0, max: 1.0, default: 0.0, whole: true }
+        catalog.Param { name: "New voices", unit: "", min: 1.0, max: 3.0, default: 1.0, whole: true }
+        catalog.Param { name: "On a new track", unit: "", min: 0.0, max: 1.0, default: 0.0, whole: true }
+        catalog.Param { name: "Try", unit: "", min: 1.0, max: LAST_TRY, default: 1.0, whole: true },
+    ]
+}
+
+/// The new notes alone, for a melody whose beats count from beat `origin` of the song.
+fn second_notes(xs: [notes.Note], values: [f64], origin: f64, chords: [session.SongChord], key: Option<session.SongKey>, meter: Option<session.Meter>) -> Vec<notes.Note> {
+    if xs.is_empty() { return [] }
+    let line: notes.VoiceLine = if values[VOICE_LINE] == 0.0 { .Above } else if values[VOICE_LINE] == 1.0 { .Below } else if values[VOICE_LINE] == 2.0 { .Slow } else { .Bass }
+    let around: Vec<notes.Harmony> = []
+    for c in chords {
+        let tones = 0u32
+        for p in 0..12i32 { if c.has(p) { tones = tones | 1u32 << p.to_u32() } }
+        if tones != 0 { around.push(notes.Harmony { from: c.beat - origin, to: c.end() - origin, tones, bass: c.bass.to_i32() }) }
+    }
+    // Without a key of the song, the one that the melody is likely in.
+    let (tonic, scale) = (0i32, notes.Scale.Major)
+    if key is .Some(k) && k.scale.to_u64() < ROLL_SCALES.len {
+        tonic = k.tonic.to_i32()
+        scale = ROLL_SCALES[k.scale.to_u64()].1
+    } else {
+        let likely = notes.suggest_keys(xs) catch { notes.Invalid.BadNote | notes.Invalid.BadSetting | notes.Invalid.TooLarge => [] }
+        if !likely.is_empty() {
+            tonic = likely[0].tonic
+            scale = likely[0].scale
+        }
+    }
+    let first = first_start(xs) + origin
+    let (bar, at) = if meter is .Some(m) { (std.f64.max(1.0, m.at(first)), m.beat_of(std.f64.floor(m.bars(first) + 0.00001))) } else { (4.0f64, 0.0f64) }
+    notes.second_voice(xs, around, notes.SecondVoice {
+        line, open: values[VOICE_WIDE] == 1.0, voices: values[VOICE_COUNT].to_u64(), tonic, scale, bar, first_bar: at - origin, seed: values[VOICE_TRY].to_u64()
+    }) catch { notes.Invalid.BadNote | notes.Invalid.BadSetting | notes.Invalid.TooLarge => [] }
+}
+
+/// Goes on to the next try that differs from what shows.
+fn another_voice(mut r: Roll) {
+    let before = r.list.clone()
+    for _ in 0..12 {
+        with_setting(mut r, VOICE_TRY) { mut c, _ => c.values[VOICE_TRY] = if c.values[VOICE_TRY] >= LAST_TRY { 1.0 } else { c.values[VOICE_TRY] + 1.0 } }
+        if r.list != before { return }
+    }
+}
+
+/// The button for another voice, below the settings.
+fn draw_another(mut v: ui.View<Msg>) {
+    v.row("another", ui.Box { h: px(30.0), align: .Center }) { mut v =>
+        button(mut v, "press", "Another", .Plain, 90.0, 23.0, false, Msg.Roll { msg: .Change { msg: .Another } })
+    }
+}
+
+/// Applies voices that go to a new track, below that of the melody and with its instrument and effects. False if that is not what
+/// shows; then they are applied like any change.
+fn Model.voice_to_track(mut m: Model, mut n: NotesPanel) -> bool {
+    let wanted = n.roll.changing is .Some(c) && c.tool == .Second && c.values[VOICE_TRACK] == 1.0
+    if !wanted { return false }
+    if n.cell {
+        m.notice = "Voices for a cell of the launcher stay in the cell. Switch off On a new track."
+        return true
+    }
+    let made: Vec<notes.Note> = []
+    for i in 0..n.roll.list.len() { if n.roll.picked[i] { made.push(n.roll.list[i]) } }
+    let .Some(clip) = m.song.clip(n.clip) else { return true }
+    let from_track = clip.track
+    let name = if m.song.track(from_track) is .Some(t) { "${t.name}, second voice" } else { return true }
+    let (from, to, by) = (n.roll.from, n.roll.to, n.roll.from - n.roll.origin)
+    for x in mut made { x.start = std.f64.max(0.0, x.start - by) }
+    let all = m.song.copy_sound(from_track)
+    if made.is_empty() { return true }
+    m.song.begin()
+    if m.song.add_track_like(from_track, all) is .Some(id) && m.song.rename_track(id, name) && m.song.add_note_clip(id, "Second voice", from, to - from, made).is_some() {
+        m.song.commit()
+        drop_quantise(mut n.roll)
+        m.heights.remove(id)
+        m.notice = "The new voice is on the track below."
+        // Shows the stored notes again.
+        n.seen = 0
+    } else {
+        m.song.cancel()
+        m.notice = "The new track could not be made. Switch off On a new track to keep the voice in this clip."
+    }
+    true
+}

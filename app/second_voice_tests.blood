@@ -1,0 +1,57 @@
+/// Writes a second voice in the note editor, with its buttons.
+namespace app;
+
+priv fn with_melody() -> (Rig, u32) {
+    let (r, first, _) = two_clips()
+    assert r.m.song.set_clip_notes(first, [roll_note(i.to_f64() * 0.5, 0.5, [64i32, 65, 67, 72][i]) for i in 0..4u64])
+    let start = if r.m.song.clip(first) is .Some(c) { c.start } else { 0.0 }
+    // F minor, which is not in C major.
+    assert r.m.song.set_song_key(.Some(session.SongKey { tonic: 0, scale: 0 }))
+    assert r.m.song.put_chord(session.SongChord { beat: start, length: 4.0, root: 5, kind: 1, bass: 5 })
+    r.redraw()
+    (r, first)
+}
+
+test "a second voice follows the chords of the song, comes selected and is one undo step" {
+    let (r, first) = with_melody()
+    let before = notes_of(r, first)
+    r.pick("Change notes…")
+    r.pick("Second voice")
+    let shown: Vec<notes.Note> = []
+    if r.m.notes is .Some(n) {
+        assert n.roll.list.len() == 8 && n.roll.changing is .Some(c) && c.before == 4 && c.after == 4
+        for i in 0..8u64 { if n.roll.picked[i] { shown.push(n.roll.list[i]) } }
+    }
+    // Below the melody; its last note belongs to the chord.
+    assert shown.len() == 4 && shown.all({ n => n.pitch < 72 }) && shown[3].pitch % 12 is 5 | 8 | 0
+    assert notes_of(r, first) == before
+    let one = if r.m.notes is .Some(n) { n.roll.list.clone() } else { [] }
+    r.pick("Another")
+    assert r.m.notes is .Some(n) && n.roll.list != one
+    r.pick("Apply")
+    assert r.m.song.clip_notes(first) is .Some(xs) && xs.len == 8
+    assert r.m.notes is .Some(n) && (n.roll.picked.count { x => x }) == 4
+    r.key(CTRL, 122.0)
+    assert notes_of(r, first) == before
+}
+
+test "a second voice goes to a new track with the same instrument, in one undo step" {
+    let (r, first) = with_melody()
+    let before = notes_of(r, first)
+    let saved = r.m.song.save()
+    let tracks = r.m.song.project().tracks.len()
+    on(mut r.m, .Roll { msg: .Change { msg: .Pick { ix: SECOND_VOICE } } }, ui.Cmds.new())
+    r.redraw()
+    r.pick("On a new track")
+    r.pick("Apply")
+    assert notes_of(r, first) == before && r.m.song.project().tracks.len() == tracks + 1
+    let old = r.m.song.project().tracks.find_index({ t => r.m.song.clip(first) is .Some(c) && t.id == c.track }) ?? 99
+    let (a, b) = (r.m.song.project().tracks[old].clone(), r.m.song.project().tracks[old + 1].clone())
+    assert a.instrument is .Some(x) && b.instrument is .Some(y) && x.kind == y.kind && b.name == "${a.name}, second voice"
+    let (c, start) = (r.m.song.project().clips.find_index({ c => c.track == b.id }) ?? 99, if r.m.song.clip(first) is .Some(c) { c.start } else { -1.0 })
+    let made = r.m.song.project().clips[c].clone()
+    assert made.start == start && r.m.song.clip_notes(made.id) is .Some(xs) && xs.len == 4
+    assert r.m.notes is .Some(n) && n.roll.changing.is_none() && n.roll.list.len() == 4
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == saved
+}

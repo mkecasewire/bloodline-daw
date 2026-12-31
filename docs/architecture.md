@@ -1823,6 +1823,8 @@ the right recordings again, including any whose sample ids were reused.
 - `Roll.changing` is a change of notes that shows but is not applied, from `app/note_tools.blood`: `NoteTool.run` turns one
   list into another with `notes/` or, block by block, with an effect of `notefx/`. `sync_notes` hands the shown list to
   `Session.try_notes`, which puts it in the engine's plan and leaves the project, its file and its undo history alone.
+- `.Second` (`app/second_voice.blood`) adds notes instead of changing them. `notes.second_voice` takes the cheapest way through the pitches
+  that the chords and the key allow; the same `seed` gives the same notes. `voice_to_track` applies them on a new track.
 - `app/note_check.blood` is "Check the notes…". `notes.find_flaws` finds, `notes.repair_flaws` repairs, and `Roll.go_to` shows a
   note. It looks only at notes inside the window of a clip. The session cuts overlaps on a key as it stores a list, so
   a double there is a very short note right before a whole one.

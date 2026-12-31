@@ -232,6 +232,10 @@ pub fn Model.on_notes(mut m: Model, move msg: RollMsg, move cmds: ui.Cmds<Msg>) 
     // The copied notes outlive the panel.
     n.roll.copied = std.mem.replace(mut m.copied_notes, [])
     n.roll.copied_from = std.mem.replace(mut m.copied_from, [])
+    if msg is .Apply && m.voice_to_track(mut n) {
+        m.notes = .Some(move n)
+        return cmds
+    }
     let folding = msg is .Fold { .. } | .ToggleLock | .Tonic { .. } | .Scale { .. }
     let out = on_roll(mut n.roll, move msg, move cmds)
     m.copied_notes = std.mem.replace(mut n.roll.copied, [])

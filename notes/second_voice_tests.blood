@@ -1,0 +1,93 @@
+namespace notes
+
+// "Ode to Joy" in C, with its chords.
+priv fn known_tune() -> (Vec<Note>, Vec<Harmony>) {
+    let out: Vec<Note> = []
+    let at = 0.0f64
+    for (pitch, length) in [
+        (64i32, 1.0f64), (64, 1.0), (65, 1.0), (67, 1.0), (67, 1.0), (65, 1.0), (64, 1.0), (62, 1.0)
+        (60, 1.0), (60, 1.0), (62, 1.0), (64, 1.0), (64, 1.5), (62, 0.5), (62, 2.0)
+        (64, 1.0), (64, 1.0), (65, 1.0), (67, 1.0), (67, 1.0), (65, 1.0), (64, 1.0), (62, 1.0)
+        (60, 1.0), (60, 1.0), (62, 1.0), (64, 1.0), (62, 1.5), (60, 0.5), (60, 2.0)
+        (62, 0.5), (64, 0.5), (65, 0.5), (67, 0.5), (69, 0.5), (71, 0.5), (72, 3.0)
+    ] {
+        out.push(Note { start: at, length, pitch, velocity: 0.8 })
+        at += length
+    }
+    let (c, g, f, a) = (0b10010001u32, 0b100010000100u32, 0b1000100001u32, 0b1000010001u32)
+    let chords: Vec<Harmony> = []
+    for (from, to, tones, bass) in [
+        (0.0f64, 4.0f64, c, 0i32), (4.0, 8.0, g, 7), (8.0, 12.0, a, 9), (12.0, 16.0, g, 7), (16.0, 20.0, c, 0), (20.0, 24.0, g, 7)
+        (24.0, 28.0, f, 5), (28.0, 29.5, g, 7), (29.5, 32.0, c, 0), (32.0, 34.0, g, 7), (34.0, 38.0, c, 0)
+    ] { chords.push(Harmony { from, to, tones, bass }) }
+    (out, chords)
+}
+
+// The notes of each voice in order. They come one voice after the other.
+priv fn each_voice(xs: Vec<Note>) -> Vec<Vec<Note>> {
+    let out: Vec<Vec<Note>> = []
+    for n in xs {
+        if out.is_empty() || n.start < out[out.len() - 1][out[out.len() - 1].len() - 1].start { out.push([]) }
+        out[out.len() - 1].push(n)
+    }
+    out
+}
+
+test "second voices to a known tune keep to the scale, the chords, their range and what can be sung" {
+    let (tune, chords) = known_tune()
+    let scale = scale_bits(0, .Major)
+    for line in [VoiceLine.Above, .Below, .Slow, .Bass] { for open in [false, true] { for voices in 1..4u64 { for seed in 1..9u64 {
+        let made = second_voice(tune, chords, SecondVoice { line, open, voices, seed })?
+        let all = each_voice(made)
+        assert all.len() == voices
+        let lines: Vec<Vec<Note>> = [tune.clone()]
+        for k in 0..all.len() {
+            let v = all[k].view_of()
+            for i in 0..v.len {
+                let n = v[i]
+                assert in_tones(scale, n.pitch) && n.pitch >= 21 && n.pitch <= 108
+                if line == .Above { assert n.pitch > 60 } else { assert n.pitch < 72 }
+                if n.length >= 1.0 || i + 1 == v.len { assert chords.any({ c => n.start >= c.from - 0.001 && n.start < c.to - 0.001 && in_tones(c.tones, n.pitch) }) }
+                if i == 0 { continue }
+                assert (n.pitch - v[i - 1].pitch).abs() <= if line == .Bass && k == 0 { BASS_LEAP } else { VOICE_LEAP }
+                for other in lines {
+                    let .Some((a, b)) = around_beat(other, n.start) else { continue }
+                    if a == b || n.pitch == v[i - 1].pitch { continue }
+                    let (was, now) = ((v[i - 1].pitch - a).abs() % 12, (n.pitch - b).abs() % 12)
+                    assert was != now || (now != 0 && now != 7)
+                }
+            }
+            lines.push(all[k].clone())
+        }
+        assert second_voice(tune, chords, SecondVoice { line, open, voices, seed })? == made
+    } } } }
+}
+
+test "another try gives another voice, and a voice near the tune is mostly thirds and sixths" {
+    let (tune, chords) = known_tune()
+    let plain = second_voice(tune, chords, SecondVoice { line: .Below })?
+    assert second_voice(tune, chords, SecondVoice { line: .Below, seed: 2 })? != plain && plain.len() == tune.len()
+    let sweet = 0u64
+    for i in 0..plain.len() { if (tune[i].pitch - plain[i].pitch) % 12 is 3 | 4 | 8 | 9 { sweet += 1 } }
+    assert sweet * 10 >= plain.len() * 6
+}
+
+test "without chords a second voice keeps to the key, and odd input is refused or gives nothing" {
+    let (tune, _) = known_tune()
+    let up = [Note { pitch: n.pitch + 2, ..n } for n in tune]
+    for line in [VoiceLine.Above, .Below, .Slow, .Bass] {
+        for n in second_voice(up, [], SecondVoice { line, tonic: 2, voices: 2 })? { assert in_tones(scale_bits(2, .Major), n.pitch) }
+        for pitch in [0i32, 127] { assert !second_voice([Note { start: 0.0, length: 1.0, pitch }], [], SecondVoice { line, voices: 3 })?.is_empty() }
+    }
+    assert second_voice([], [], SecondVoice { line: .Above })?.is_empty()
+    assert (second_voice(tune, [], SecondVoice { line: .Above, voices: 4 }) catch { Invalid.BadSetting | Invalid.BadNote | Invalid.TooLarge => [] }).is_empty()
+}
+
+test "a chord from outside the key takes the place of its neighbour" {
+    // E major in C: G sharp stands in for G.
+    let tones = 1u32 << 4 | 1u32 << 8 | 1u32 << 11
+    let xs = [Note { start: i.to_f64() * 0.5, length: 0.5, pitch: [71i32, 72, 74, 76][i % 4] } for i in 0..8u64]
+    for seed in 1..9u64 {
+        for n in second_voice(xs, [Harmony { from: 0.0, to: 4.0, tones, bass: 4 }], SecondVoice { line: .Below, seed })? { assert n.pitch % 12 != 7 && n.pitch % 12 != 9 }
+    }
+}

@@ -348,6 +348,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Select notes", msg: .Roll { msg: .Tool { drawing: false } }, needs: .Notes, lanes: true },
         Command { name: "Other parts behind the notes, on or off", msg: .Parts { msg: .Toggle }, needs: .Notes, lanes: true },
         Command { name: "Change notes…", msg: .Roll { msg: .Open { menu: .Change } }, needs: .Notes, lanes: true },
+        Command { name: "Write a second voice…", msg: .Roll { msg: .Change { msg: .Pick { ix: SECOND_VOICE } } }, needs: .Notes, lanes: true },
         Command { name: "Stretch notes…", msg: .Roll { msg: .Change { msg: .Pick { ix: FIRST_SHAPE } } }, needs: .Notes, lanes: true },
         Command { name: "Put velocities on a line…", msg: .Roll { msg: .Change { msg: .Pick { ix: FIRST_SHAPE + 1 } } }, needs: .Notes, lanes: true },
         Command { name: "Put velocities on a curve…", msg: .Roll { msg: .Change { msg: .Pick { ix: FIRST_SHAPE + 2 } } }, needs: .Notes, lanes: true },

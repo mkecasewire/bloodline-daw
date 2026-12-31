@@ -8,6 +8,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Write a second voice to a melody.** Bloodline adds one to three voices above or below it, a slow line or a bass that fits the
+  chords of the song. [Write a second voice…](app) Read more in [Notes](notes.md).
 - **Find your own sounds by star, group or search words.** Open [My sounds…](app), pick a sound and
   choose **Rename** to add details. Drag a sound from the Sounds list to a track or launcher column.
   [Save your own sounds](sound.md)
