@@ -409,3 +409,21 @@ test "the choices of pitch and harmony are words, and its scales are those of th
         assert catalog.PITCHER_SCALES[i].1 == bits && std.text.lower(catalog.PITCHER_SCALES[i].0) == std.text.lower(ROLL_SCALES[i].0)
     }
 }
+
+test "Equaliser 8 opens from the four bands and edits its eighth point" {
+    let r = effects_rig()
+    add_named(mut r, "Equaliser")
+    let id = edited(r)
+    r.press_button("Turn into Equaliser 8")
+    assert edited(r) == id && kinds(r) == [catalog.LARGE_EQ]
+    r.press_button("8")
+    r.press_button("Band off")
+    r.press_button("Channel")
+    r.press_button("Sides")
+    let (x, y) = r.m.handle(r.m.song.project().tracks[0].effects[0].clone(), 7)
+    let c = r.m.curve_box()
+    r.drag(0, (x, y), (x - c.w / 3.0, y))
+    assert r.m.song.device(id) is .Some(d) && d.params[37] == 1600.0 && d.params[55] == 4.0
+    r.key(CTRL, 122.0)
+    assert r.m.song.device(id) is .Some(d) && d.params[37] == 16000.0
+}

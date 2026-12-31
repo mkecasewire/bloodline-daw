@@ -265,6 +265,16 @@ priv fn change_device(mut p: Project, id: u32, f: (mut Device) -> ()) {
     for d in mut p.main_effects { if d.id == id { f(mut d) } }
 }
 
+/// Expands an Equaliser in place so its automation, position and on switch are kept.
+pub fn Session.expand_equaliser(mut s: Session, id: u32) -> bool {
+    if !(s.device(id) is .Some(d) && d.kind == catalog.EQUALISER) { return false }
+    edit_device(mut s, id) { mut d =>
+        d.kind = catalog.LARGE_EQ
+        let defaults = catalog.params(d.kind)
+        for i in d.params.len()..defaults.len() { d.params.push(defaults[i].default) }
+    }
+}
+
 /// Switches a device on or off. It keeps its settings.
 pub fn Session.set_device_on(mut s: Session, id: u32, on: bool) -> bool {
     if on && s.device(id) is .Some(d) && d.kind == PLUGIN && !can_process(s, id) { return false }

@@ -51,6 +51,7 @@ priv fn effect_cost(kind: u32) -> u32 {
         catalog.MULTIBAND => 9
         catalog.DELAY => 8
         catalog.TRANSIENT_SHAPER => 6
+        catalog.LARGE_EQ => 18  // Estimate until the 128-frame timing has run.
         catalog.EQUALISER => 6
         catalog.LIMITER => 6
         catalog.STEP_FX => 5

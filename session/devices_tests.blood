@@ -389,3 +389,17 @@ test "pitch and harmony is saved, and all but its way can move, because that dec
     assert copy.project() == s.project() && copy.lane(level).is_some()
     assert copy.device(id) is .Some(d) && d.kind == 25 && d.params.len() == 19 && d.params[0] == -5.0 && d.params[11] == 1.0 && d.params[17] == 12.5
 }
+
+test "Equaliser 8 keeps the old settings, lane and position through save, open and undo" {
+    let s = rack()
+    let target = Control { track: 1, target: 7, param: 8 }
+    assert s.set_device_param(7, 8, 3.0) && s.set_device_on(7, false)
+    assert s.set_lane_points(target, [Point { beat: 0.0, value: -4.0 }, Point { beat: 4.0, value: 6.0 }])
+    let old = s.save()
+    assert s.expand_equaliser(7) && !s.expand_equaliser(8) && chain_ids(s, 1) == [7, 8]
+    assert s.device(7) is .Some(d) && d.kind == 38 && d.params.len() == 59 && d.params[8] == 3.0 && !d.on
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project() && copy.lane(target).is_some()
+    assert s.undo() && s.save() == old
+}

@@ -95,6 +95,7 @@ priv fn spectrum_at(xs: [f32], hz: f64, rate: f64) -> f64 {
 /// Settings that make a kind do a lot, and let a low tone through.
 priv fn lively(kind: u32) -> Vec<(u64, f64)> {
     match kind {
+        catalog.LARGE_EQ => [(8, 6.0), (49, 3.0), (20, 1.0), (44, 3.0)]
         catalog.EQUALISER => [(BAND_GAIN, 12.0), (5 + BAND_GAIN, -9.0), (5 + BAND_Q, 6.0), (10 + BAND_SHAPE, 4.0), (15 + BAND_GAIN, 7.0)]
         catalog.COMPRESSOR => [(COMP_THRESHOLD, -30.0), (COMP_ATTACK, 1.0), (COMP_MAKEUP, 6.0), (COMP_MIX, 80.0)]
         catalog.DELAY => [(DELAY_TIME, 0.013), (DELAY_FEEDBACK, 80.0), (DELAY_PING_PONG, 1.0), (DELAY_MIX, 50.0)]
@@ -148,6 +149,9 @@ test "the kinds and their parameters keep their numbers" {
             dynamics.push("$b $name")
         }
     }
+    let eight: Vec<str> = []
+    for b in 1..=8 { for field in ["on", "shape", "frequency Hz", "gain dB", "Q"] { eight.push("Band $b $field") } }
+    for field in ["slope", "channel"] { for b in 1..=8 { eight.push("Band $b $field") } }
     let steps: Vec<str> = []
     for what in ["level %", "move %", "tied"] { for i in 1..=32 { steps.push("Step $i $what") } }
     let want = [
@@ -186,6 +190,7 @@ test "the kinds and their parameters keep their numbers" {
         "34 Distortion: Bands, 1 Kind, 1 Drive dB, Tone before dB, Tone after dB, High cut Hz, Gate dB, Match level, Output dB, Mix %, 1 Level dB, 1 On, Low cut Hz, Feedback %, Feedback pitch Hz, Low border Hz, 2 Kind, 2 Drive dB, 2 Level dB, 2 On, High border Hz, 3 Kind, 3 Drive dB, 3 Level dB, 3 On",
         "36 Rotating speaker: Speed, Mix %, Drive %, Balance %, Mic angle °, Mic distance %, Horn slow Hz, Horn fast Hz, Drum slow Hz, Drum fast Hz, Horn time s, Drum time s",
         "37 Freeze and blur: Freeze, Fade s, Blur s, Smear %, Tones to keep, Strongest tones, Gate dB, Shift Hz, Stretch %, Window, Mix %",
+        "38 Equaliser 8: ${std.text.join(eight, ", ")}, Mix %, Listen, Match level",
         "43 Vowels: Vowel vowel, Voice, Movement, From, To, Time, Sharpness %, Head size %, Drive %, Mix %, Path, Loud at dB, Attack ms, Release ms, Output dB",
         "44 Clipper: Ceiling dB, Knee %, Drive dB, Oversampling, True peak, Stereo link, Hear cut, Mix %",
     ]
@@ -204,7 +209,7 @@ test "the kinds and their parameters keep their numbers" {
         assert param(kind, parts.len().to_u32()) is .None
         assert device(kind, RATE, []).kind() == kind
     }
-    for unknown in [0u32, 38, std.u32.MAX] {
+    for unknown in [0u32, 9999, std.u32.MAX] {
         assert kind_name(unknown) is .None
         assert param(unknown, 0) is .None
         assert params(unknown).is_empty()
