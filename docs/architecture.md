@@ -95,7 +95,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
   half, a quarter, an eighth or a sixteenth, and says which are accented (`strong`). A **beat stays a quarter note everywhere**, so
   a bar can last 3.5 beats: never take whole beats in a bar for granted, and never count bars from the start of the song by dividing.
   In a file, `value` and `accents` stand only where they are not usual (version 60). The first can have `one`, the bar that is called bar 1
-  (version 141): only `position_text`, `parse_position`, `number` and `numbered` go by it. For places outside the song, use `from_start`.
+  (version 142): only `position_text`, `parse_position`, `number` and `numbered` go by it. For places outside the song, use `from_start`.
 - **The audio thread does not allocate while rendering.** `bl_render` allocates nothing. `bl_plan` and
   `bl_sample_begin` may.
 - **Every export checks its input.** Bad handles, lengths, NaN and out-of-range indices return a failure value. They never
