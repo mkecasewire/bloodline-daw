@@ -81,11 +81,11 @@ priv fn split_note(m: Model, d: Dock, x: session.Device) -> str {
 }
 
 // Only whole copies add up to more than the sound itself.
-priv fn keep_level_button(mut v: ui.View<Msg>, x: session.Device) {
+priv fn keep_level_button(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     if x.params[catalog.SPLIT_BY] != catalog.BY_COPY { return }
     let on = session.split_keeps_level(x.params)
     button(mut v, "keep", "Keep the level", if on { .On } else { .Plain }, 102.0, 23.0, false, Msg.Device { msg: .KeepLevel { keep: !on } })
-    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Turns the branches down together, so that they are no louder than the sound itself, also when you add one")
+    teach_title(mut v, m, .KeepLevel, if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Turns the branches down together, so that they are no louder than the sound itself, also when you add one")
 }
 
 // In the row of the chain: the branch, so that what belongs together is seen together.

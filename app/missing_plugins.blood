@@ -439,10 +439,10 @@ pub fn draw_stand_memory(mut v: ui.View<Msg>, m: Model) {
 }
 
 /// Says what a device stands in for, with the way back. Nothing for other devices.
-pub fn original_button(mut v: ui.View<Msg>, x: session.Device) {
+pub fn original_button(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let .Some(o) = x.original else { return }
     button(mut v, "original", "Use the original again", .Plain, 140.0, 23.0, false, Msg.Plugin { msg: .Stand { msg: .Original { device: x.id, all: false } } })
-    v.describe(0, "This stands in for ${o.plugin.name}")
+    teach_title(mut v, m, .Original, 0, "This stands in for ${o.plugin.name}")
 }
 
 /// Writes the remembered choices as JSON if `out` is long enough; returns the bytes it needs.
