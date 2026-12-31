@@ -63,7 +63,7 @@ The chords stand on the sheet at once. They don't go to the chord track.
 ## Open and save files
 
 **Import…** opens an `.lrc`, `.srt`, `.vtt` or ChordPro file, and you can drop one on the window too. It takes the place of the lyrics in
-the song, and **Undo** brings the old ones back. Karaoke files come in with their notes, as told below. The buttons beside **Save as** make a file. They are also in the **Export…** window.
+the song, and **Undo** brings the old ones back. Karaoke files come in with their notes, as told below. The buttons beside **Save** make a file. They are also in the **Export…** window.
 
 | File | What it is for |
 | --- | --- |

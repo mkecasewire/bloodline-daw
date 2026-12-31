@@ -573,7 +573,7 @@ priv fn draw_lyrics_body(mut v: ui.View<Msg>, m: Model) {
             v.describe(0, "The words with the chords above them, to print")
             button(mut v, "import", "Import…", .Plain, 56.0, 24.0, false, ask_lyrics(.Import))
             v.space()
-            line(mut v, "save", "Save", 11.0, 0, DIM_TEXT)
+            v.text_box("save", "Save", px(32.0), px(16.0), v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(DIM_TEXT)) }))
             lyric_files(mut v, false)
         }
     }
