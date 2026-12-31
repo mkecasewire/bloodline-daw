@@ -226,3 +226,17 @@ test "Decent Sampler limits a tag to one voice and a closed hat stops the open h
         assert (play_bank(mut hats, bank, 512, 128)[511] - want).abs() < 0.001
     }
 }
+
+test "Decent Sampler retires both layers of the oldest key at a two-voice tag limit" {
+    let xml = "<DecentSampler><tags><tag name='strings' polyphony='2'/></tags><groups tags='strings'>
+        <group loNote='60' hiNote='60'><sample path='a.wav'/><sample path='b.wav'/></group>
+        <group loNote='61' hiNote='61'><sample path='c.wav'/><sample path='d.wav'/></group>
+    </groups></DecentSampler>"
+    let .Ok(d) = multisample.read_decent("", xml) else { assert false; return }
+    let strings = with_zones(d.instrument.zones)
+    let bank = steady()
+    assert strings.note_on(60, 1.0)
+    assert (play_bank(mut strings, bank, 512, 128)[511] - 0.3).abs() < 0.001
+    assert strings.note_on(61, 1.0)
+    assert (play_bank(mut strings, bank, 512, 128)[511] - 0.7).abs() < 0.001
+}

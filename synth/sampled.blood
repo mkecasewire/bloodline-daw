@@ -322,6 +322,7 @@ priv fn Sampled.begin(mut s: Sampled, key: u32, place: f64, loud: u8, turn: u64,
 
 /// Starts a voice. False if there is no room.
 priv fn Sampled.sound(mut s: Sampled, hit: multisample.Hit, key: u32, place: f64, loud: u8, live: bool, moment: multisample.Moment, held: f64, mut values: Values) -> bool {
+    s.limit_tags(hit.zone, values)
     let follow = values.now(SAMPLED_VELOCITY)
     let .Some(slot) = s.room() else { return false }
     let curves: view Vec<Vec<f64>> = s.instrument.choices.curves
@@ -367,20 +368,31 @@ priv fn Sampled.choke(mut s: Sampled, new: u64, values: Values) {
             s.stop_zone(i, values)
         }
     }
-    // A one-voice tag is already handled by stops. For larger limits retire the oldest voice first.
+}
+
+/// Count each layer as it starts, including layers already started for this press.
+/// When the tag is full, retire all its layers from the oldest press together.
+priv fn Sampled.limit_tags(mut s: Sampled, new: u64, values: Values) {
     for j in 0..s.zones[new].zone.tags.len() {
         let tag = s.zones[new].zone.tags[j]
+        // Single-voice tags are handled by stops.
         if tag.limit <= 1 || tag.limit.to_u64() > SAMPLED_VOICES { continue }
         let count = 0u32
-        let oldest = 0u64
+        let oldest = s.presses
         for i in 0..s.voices.len() {
             let v = s.voices[i]
-            if !v.used || v.fading || v.press == s.presses || (v.amp.phase == .Release && s.zones[v.zone].zone.release_on_stop) { continue }
+            if !v.used || v.fading || (v.amp.phase == .Release && s.zones[v.zone].zone.release_on_stop) { continue }
             if !s.zones[v.zone].zone.tags.view_of().any({ t => t.id == tag.id }) { continue }
-            if count == 0 || v.press < s.voices[oldest].press { oldest = i }
+            oldest = std.num.min(oldest, v.press)
             count += 1
         }
-        if count >= tag.limit { s.stop_zone(oldest, values) }
+        if count < tag.limit || oldest == s.presses { continue }
+        for i in 0..s.voices.len() {
+            let v = s.voices[i]
+            if v.used && v.press == oldest && s.zones[v.zone].zone.tags.view_of().any({ t => t.id == tag.id }) {
+                s.stop_zone(i, values)
+            }
+        }
     }
 }
 
