@@ -502,6 +502,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .EditNotes { clip } => m.open_notes(clip)
         .DropWheels => m.drop_wheels()
         .KeepChords => m.keep_chords()
+        .NameKeys { key } => m.open_key_names(key)
         .Linked { msg: asked } => m.on_linked(asked)
         .CloseNotes => {
             m.stop_step_notes()

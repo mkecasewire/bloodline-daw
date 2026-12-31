@@ -92,6 +92,20 @@ or for a single note. [Stretch notes…](app) [Split notes…](app)
 - A row whose last note is gone stays until you click on another row.
 - Bloodline remembers the choice for each track until you close the page or open another song.
 
+## Name the keys
+
+A drum plugin or an orchestra library has a different sound on every key. **Double-click a key** of the piano on the left
+to give it a name, or use [Name the keys…](app). A list opens with that key ready to type. Press Enter when you are done.
+
+- **Use list** starts from the General MIDI drums, an empty list, or one that you kept. **Keep list** saves it in this browser for your next song.
+- **Open file…** reads a plain text file with one key to a line, such as `36 Kick`. Lines that make no sense are left out, and Bloodline says how many. **Save file** writes such a file.
+- **Fold** also shows the named keys. A long enough note shows the name of its key.
+- The names belong to the instrument of the track and are saved with the song. Another instrument starts without names.
+
+Tick **Key switch** for a key that chooses how the instrument plays, such as legato or short notes. Notes on it lie in a row
+of their own at the bottom. They stay on their key when you transpose, change or move notes to another key, and stay
+in time when you quantise, so they still come before the notes they are for. Drag one to put it on another key switch.
+
 ## Step by step
 
 With playback stopped, turn on **Step by step** in the note editor header to write notes one

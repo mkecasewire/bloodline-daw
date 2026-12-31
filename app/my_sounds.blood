@@ -288,7 +288,7 @@ priv fn Model.take_devices(mut m: Model, from: [session.Device], chain: bool) ->
             samples.push(audio.id)
             m.own.book.samples.push(audio)
         }
-        out.push(session.Device { id: 0, kind: d.kind, on: d.on || !chain, params: d.params.clone(), samples, plugin: m.song.whole_plugin(d), motions: own_motions(d), pad_names: d.pad_names.clone() })
+        out.push(session.Device { id: 0, kind: d.kind, on: d.on || !chain, params: d.params.clone(), samples, plugin: m.song.whole_plugin(d), motions: own_motions(d), pad_names: d.pad_names.clone(), key_names: d.key_names.clone() })
     }
     out
 }

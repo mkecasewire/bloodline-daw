@@ -416,6 +416,7 @@ priv fn device_change(a: Device, b: Device, of: str) -> str {
         if changed.len() > 1 { return "Change ${changed.len()} settings of $what on $of" }
     }
     if a.pad_names != b.pad_names && a.samples == b.samples && a.params == b.params { return "Rename a pad of $what on $of" }
+    if a.key_names != b.key_names { return "Name the keys of $what on $of" }
     if a.samples != b.samples { return "Change the sounds of $what on $of" }
     if a.key != b.key || a.key_before != b.key_before { return "Change the sidechain of $what on $of" }
     if a.motions != b.motions { return "Change how $what on $of moves by itself" }

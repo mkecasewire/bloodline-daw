@@ -459,6 +459,7 @@ priv fn clip_commands() -> Vec<Command> {
         Command { name: "Open the right-click menu", keys: "Shift+F10", also: "Menu", msg: .MenuKey, lanes: true },
         Command { name: "New note clip", msg: .NewNotes { track: 0 }, lanes: true },
         Command { name: "Edit notes", keys: "Enter", msg: .EditNotes { clip: 0 }, needs: .NoteClip, lanes: true },
+        Command { name: "Name the keys…", msg: .NameKeys { key: .None }, needs: .Notes, lanes: true },
         Command { name: "Keep these chords as a line of text", msg: .KeepChords, needs: .Chords, lanes: true },
         Command { name: "Remove bends, modulation and pressure", msg: .DropWheels, needs: .Wheels, lanes: true },
         Command { name: "Bounce in place", msg: .Render { msg: .Bounce }, needs: .Selected },

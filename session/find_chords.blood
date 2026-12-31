@@ -95,7 +95,7 @@ pub fn Session.find_chords(s: Session, ids: [u32]) -> (f64, f64, Vec<SongChord>)
     let xs: Vec<notes.Note> = []
     for c in s.p.clips {
         if has(drums, c.track) || (!ids.is_empty() && !has(ids, c.id)) { continue }
-        for n in s.placed_notes(c) { if n.velocity > 0.0 && n.length > 0.0 { xs.push(n) } }
+        for n in s.sounding(c.track, s.placed_notes(c)) { if n.velocity > 0.0 && n.length > 0.0 { xs.push(n) } }
     }
     if xs.is_empty() { return (0.0, 0.0, []) }
     let (first, last) = (MAX_BEATS, 0.0f64)
@@ -297,7 +297,9 @@ pub fn Session.notes_to_chords(s: Session, id: u32, keep_key: bool) -> Option<Ve
     let key = if keep_key { scale_bits(s.chord_key()) } else { 0 }
     // The notes that suit the chord each note sounds with, as bits; none for notes that stay.
     let suits = Vec.filled(xs.len(), 0u32)
+    let switches = switches_of(s.p, c.track)
     for i in from..to {
+        if switches.contains(xs[i].pitch) { continue }
         let (start, end) = heard_from_to(c, xs[i], s.p.bpm)
         // One that is played a little early belongs to the chord that follows.
         let .Some(chord) = chord_in(s.p.chords, start + std.f64.min(0.125, (end - start) / 2.0)) else { continue }
@@ -311,7 +313,7 @@ pub fn Session.notes_to_chords(s: Session, id: u32, keep_key: bool) -> Option<Ve
         for step in 1..24i32 {
             let by = if step % 2 == 1 { -(step + 1) / 2 } else { step / 2 }
             let pitch = xs[i].pitch + by
-            if pitch < 0 || pitch > 127 || (suits[i] >> (pitch % 12).to_u32()) & 1 == 0 { continue }
+            if pitch < 0 || pitch > 127 || (suits[i] >> (pitch % 12).to_u32()) & 1 == 0 || switches.contains(pitch) { continue }
             // Two notes of one chord do not end on the same key.
             let taken = false
             let at = group

@@ -1,0 +1,78 @@
+/// Names of keys in the note editor: what each key of a drum plugin plays, and the key switches of an orchestra library, whose
+/// notes lie in rows of their own at the bottom. `web/key-names.js` shows the list in which they are written.
+namespace app
+
+priv const KEY_NAMES_HOST: u32 = 306
+
+/// The instrument whose keys are being named, and the key that was double-clicked.
+@derive(Copy)
+pub struct NamingKeys { device: u32 = 0, key: i32 = 60 }
+
+/// Whether a key chooses how the instrument plays.
+pub fn Roll.is_switch(r: Roll, pitch: i32) -> bool { !r.names.is_empty() && r.names.view_of().any({ x => x.is_switch && x.key.to_i32() == pitch }) }
+
+/// Whether any key does.
+pub fn Roll.has_switches(r: Roll) -> bool { r.names.view_of().any({ x => x.is_switch }) }
+
+/// How many key switches have a row.
+pub fn Roll.switches_shown(r: Roll) -> i32 { r.rows_shown.count({ p => r.is_switch(p) }).to_i32() }
+
+/// The name that somebody gave a key, or nothing.
+pub fn Roll.own_name(r: Roll, pitch: i32) -> str {
+    for x in r.names { if x.key.to_i32() == pitch { return x.name.clone() } }
+    ""
+}
+
+/// How many rows lie below a key; of one without a row, below its neighbour.
+pub fn Roll.row_of(r: Roll, pitch: i32) -> i32 { r.slots[pitch.to_u64()].0 }
+
+/// Takes over the names of an instrument.
+fn Roll.take_names(mut r: Roll, names: Vec<session.KeyName>) {
+    if r.names == names { return }
+    r.names = names.clone()
+    r.renamed = true
+}
+
+/// Asks the page to show the names of the keys of the open notes, at one of them or at the chosen note.
+pub fn Model.open_key_names(mut m: Model, key: Option<i32>) {
+    let .Some(n) = m.notes else { m.notice = "Open some notes first."; return }
+    let track = if m.song.clip(n.clip) is .Some(c) { c.track } else if m.song.cell_of(n.clip) is .Some(c) { c.track } else { 0 }
+    let device = if m.song.track(track) is .Some(t) && t.instrument is .Some(d) { d.id } else { 0 }
+    if device == 0 { m.notice = "Give the track an instrument first. The names belong to it."; return }
+    m.naming_keys = NamingKeys { device, key: key ?? if n.roll.lead() is .Some(x) { x.pitch } else { 60 } }
+    m.ask(KEY_NAMES_HOST, 0.0)
+}
+
+@derive(std.Json)
+priv struct KeyNamesView { key: i32, names: Vec<session.KeyName>, keys: Vec<str>, left_out: u64 = 0 }
+
+fn Model.key_names_text(m: Model) -> str {
+    let .Some(d) = m.song.device(m.naming_keys.device) else { return "" }
+    std.json.encode(KeyNamesView { key: m.naming_keys.key, names: d.key_names.clone(), keys: [pitch_text(p) for p in 0..PITCHES] })
+}
+
+/// Writes the names being changed as JSON. Returns the bytes needed, or 0 if their instrument is gone.
+@export("app_key_names")
+pub fn app_key_names(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    give(s.model.key_names_text(), mut out)
+}
+
+/// Reads a list of names, such as "36 Kick", and writes them as JSON with the number of lines left out.
+@export("app_key_list")
+pub fn app_key_list(text: [u8], mut out: [u8]) -> u32 {
+    let (names, left_out) = session.read_key_list(std.text.from_utf8_lossy(text))
+    give(std.json.encode(KeyNamesView { key: 0, names, keys: [], left_out }), mut out)
+}
+
+/// Gives the instrument the names of a list, as one undo step. False if it is gone or its track is frozen.
+@export("app_key_names_set")
+pub fn app_key_names_set(handle: u64, text: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let (names, _) = session.read_key_list(std.text.from_utf8_lossy(text))
+    let ok = s.model.song.name_keys(s.model.naming_keys.device, names)
+    s.model.sync_notes()
+    ok
+}
