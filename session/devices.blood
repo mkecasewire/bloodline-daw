@@ -272,10 +272,29 @@ pub fn Session.expand_equaliser(mut s: Session, id: u32) -> bool {
     change_device(mut s.p, id) { mut d =>
         d.kind = catalog.LARGE_EQ
         d.params = with_large_defaults(d.params)
+        for x in mut d.motions { x.depth = x.depth * kept_part(x.param) }
     }
     // The settings that wait for A or B belong to the same device.
     for x in mut s.p.others { if x.device == id { x.kept.params = with_large_defaults(x.kept.params) } }
+    for m in mut s.p.main_macros { keep_shapes(mut m, id) }
+    for t in mut s.p.tracks { for m in mut t.macros { keep_shapes(mut m, id) } }
     finish(mut s, move before)
+}
+
+// Macros and motions move a part of the slider, and the slider of a shape has more shapes now.
+priv fn keep_shapes(mut m: Macro, id: u32) {
+    for x in mut m.moves {
+        if x.target != id { continue }
+        let part = kept_part(x.param)
+        x.low = x.low * part
+        x.high = x.high * part
+    }
+}
+
+// The part of the new slider that the old one covers.
+priv fn kept_part(param: u32) -> f64 {
+    if catalog.param(catalog.EQUALISER, param) is .Some(old) && catalog.param(catalog.LARGE_EQ, param) is .Some(new) { return (old.max - old.min) / (new.max - new.min) }
+    1.0
 }
 
 priv fn with_large_defaults(params: Vec<f64>) -> Vec<f64> {
