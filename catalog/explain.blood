@@ -38,6 +38,8 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         RESONATORS => if i < RESON_FIRST { pick(RESONATORS_TEXTS, i) } else { pick(RESONATOR_TEXTS, (i - RESON_FIRST) % RESON_EACH) }
         WORN => pick(WORN_TEXTS, i)
         STEP_FX => pick(STEP_FX_TEXTS, if index < STEP_LEVELS { i } else if index < STEP_WAYS { 14 } else if index < STEP_TIES { 15 } else { 16 })
+        ECHO => pick(ECHO_TEXTS, i)
+        SURROUND_WIDTH => pick(WIDTH_TEXTS, i)
         WARMTH => pick(WARMTH_TEXTS, i)
         DRUM_BUS => pick(DRUM_BUS_TEXTS, i)
         GRAINS => pick(GRAINS_TEXTS, i)
@@ -68,6 +70,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         ORGAN => pick(ORGAN_TEXTS, i)
         PIANO => pick(PIANO_TEXTS, i)
         STRINGS => pick(STRINGS_TEXTS, i)
+        CHIP => explain_chip(index)
         GRANULAR => pick(GRANULAR_TEXTS, i)
         SAMPLED => pick(SAMPLED_TEXTS, if i < 5 { i } else { 5 })
         HARDWARE => pick(HARDWARE_TEXTS, if i < 5 { i } else if index < HARDWARE_NUMBERS { 5 } else { 6 })
@@ -1043,3 +1046,76 @@ priv const SYNTH_PAD_TEXTS: [str; 12] = [
     "Where the drum sits between the left and right speaker. Keep kick and snare in the middle.",
     "Pads with the same number stop each other, as a closed hat stops an open one. 0 lets the drum ring.",
 ]
+
+priv const ECHO_TEXTS: [str; 21] = [
+    "How long the left echo waits. Up leaves more room between the repeats; around 100 ms is a quick slap, 375 ms a clear echo.",
+    "How long the right echo waits. Make it differ from the left one, and the echoes spread over both sides.",
+    "Turned on, the echoes follow the tempo and you choose notes instead of milliseconds. A good place to start for music with a beat.",
+    "The length of the left echo in notes, when it follows the tempo. A longer note leaves more room; start with 1/8.",
+    "The length of the right echo in notes, when it follows the tempo. Try 1/8 with a dot against a plain 1/8 on the left.",
+    "How often the echo comes back. Up gives more repeats, and above 100 % they grow instead of fading; start at 40 %.",
+    "Turned on, the echoes jump from one side to the other. Best heard on headphones.",
+    "How worn the echo sounds. Up makes each repeat duller, rougher and less steady, like an old tape; start at 25 %.",
+    "How much the echoes step back while you play. Up keeps voices clear, and the echoes fill the gaps; try 50 %.",
+    MIX_TEXT,
+    "Takes the bass out of the repeats. Up makes them thinner and leaves room for the bass of the song; start at 80 Hz.",
+    "Takes the treble out of the repeats. Down makes them darker and further away; start at 8 kHz.",
+    "Smears the repeats. Up turns single echoes into a soft cloud, close to a room; start at 0 % and listen.",
+    "Turned on, every echo plays backwards and swells up instead of dying away.",
+    "Turned on, what is in the echo now goes on and on, and nothing new gets in. Turn it off to let it fade.",
+    "What you hear while you turn the time: the pitch slides as on a tape, or the old echo fades into the new one.",
+    "Slow drifting of the pitch, like a tape that runs unevenly. Up is seasick; a little, around 15 %, is warm.",
+    "Quick trembling of the pitch, like a worn tape machine. Up is nervous; start around 10 %.",
+    "How much treble each repeat loses. Up makes every echo rounder than the last; start around 30 %.",
+    "Hiss as from an old tape. Up is louder; keep it low, so that you miss it only when it is gone.",
+    "How hard the repeats are pushed. Up is thicker and rougher; start around 20 %.",
+]
+
+priv const WIDTH_TEXTS: [str; 12] = [
+    "Tunes the two sides slightly apart. Up is wider and shimmers a little; good for synths and backing voices, start at 30 %.",
+    "Plays one side a moment later. Up pulls the sound apart; try 30 % on voices that sing in the background.",
+    "Gives each side other parts of the sound, high here and low there. Up spreads a piano or cymbals; start at 40 %.",
+    "Spreads the sound over both sides without another pitch or an echo. Up is wider; start at 50 %.",
+    "What lies below this stays in the middle, where a bass belongs. Up keeps more there; start at 120 Hz.",
+    "Only what lies above this gets wider. Up touches just the bright parts, such as breath and cymbals; start at 150 Hz.",
+    "Moves the whole sound to the left, below 0, or to the right. Leave it at 0 unless one side is too heavy.",
+    "Pulls the sides in when they get louder than the middle. Up is firmer and safer on a phone with one speaker; try 50 %.",
+    MIX_TEXT,
+    "How far the two sides are out of tune with each other. Up sounds like many players, too far sounds wrong; start at 8 cents.",
+    "How much later one side comes. Up is wider, and above 25 ms you hear an echo; start at 12 ms.",
+    "Only what lies below this gets wider. Down leaves the very bright parts in the middle; all the way up leaves out nothing.",
+]
+
+priv const CHIP_TEXTS: [str; 24] = [
+    "What the sound is made of: a hollow pulse, a soft triangle, noise for drums, or the wave that you draw.",
+    "The colour of the pulse. A narrow one is thin and nasal, half is round and hollow; start with 50 %.",
+    "Quick steps that run through every note, as old games did for chords and drums. Start with None, then try Major chord.",
+    "Turned on, high notes sound cleaner. Turned off, they keep the rough edge of an old console.",
+    "How long a note takes to get loud. Up fades in, down starts at once; most old game sounds start at once.",
+    "How long a note takes to fall to the level that it holds. Short is a pluck, long is a swell that dies slowly; start at 0.5 s.",
+    "How loud a note stays while you hold the key. At 0 it dies away by itself; start at 0.8.",
+    "How long a note goes on after you let go. Up overlaps with the next note; start very short.",
+    "How loud the instrument is. These waves are loud, so go up in small steps.",
+    "How long every step of the list lasts. Up makes the quick chords slower, so that you hear each note; start at 1.",
+    "How fast the steps run: 60 times a second, or 50 when it is off, as consoles in Europe did.",
+    "Turned on, the noise becomes a buzz that follows the key. Turned off, it hisses, which suits drums.",
+    "Turned on, a new note ends the one before, as in a melody. Turned off, you can play chords.",
+    "How long the pitch slides from one note to the next, when it plays one at a time. Start at 0, try 0.05 s.",
+    "How much louder a hard strike is. Up follows your fingers, at 0 every note is equally loud; start at 0.4.",
+    "How far the pitch wobbles. Up is more singing, too much is out of tune; try 20 cents.",
+    "How fast the pitch wobbles. Up is more nervous; start at 6 Hz.",
+    "How long a note stays still before it starts to wobble. Up keeps short notes plain; start at 0.25 s.",
+    "How many steps your own list has. More steps make a longer pattern. It counts only when List is Own.",
+    "Where your own list goes on after its last step. At 0 it stops there and holds the last step.",
+    "How many keys above or below the played one this step sounds. Try 0, 4 and 7 for a major chord.",
+    "How loud this step is. Let the steps get quieter for a pluck, or put a 0 between them to make it stutter.",
+    "The colour of the pulse in this step. Change it from step to step, and the sound moves.",
+    "One place of the wave that you draw. Smooth curves sound soft, sudden jumps sound bright and buzzing.",
+]
+
+/// Steps and drawn places share their texts.
+priv fn explain_chip(index: u32) -> Option<str> {
+    let row = if index < CHIP_OWN_PITCH { index } else if index < CHIP_OWN_LEVEL { 20 } else if index < CHIP_OWN_PULSE { 21 }
+        else if index < CHIP_DRAWN { 22 } else if index.to_u64() < CHIP_PARAMS.len() { 23 } else { 24 }
+    pick(CHIP_TEXTS, row.to_u64())
+}

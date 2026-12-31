@@ -10,6 +10,12 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 - **Ask what a knob does.** Point at a control of an effect, an instrument, the mixer or a clip, and the line at the bottom says what
   you hear when it goes up, and where to start. Screen readers read it too. One click on **Explain** at the bottom right turns it off.
   [Explain controls on or off](app) Read more in [Your first song](README.md).
+- **Watch what every effect does.** A moving meter at the right of each built-in effect shows the sound before and after it, the last
+  three seconds, and how much a limiter, compressor or gate turns down. Open an effect and press Play. Read more in [Mixing](mixing.md).
+- **Start from a ready chain of effects.** Twenty-two chains for voices, drums, bass, guitar, keys and Main put the right effects in the
+  right order. [Ready chains of effects…](app) Read more in [Mixing](mixing.md).
+- **Try 150 new sounds.** Open **Sounds** for kicks, snares, claps, cymbals, hand drums,
+  impacts, swells and small noises. See [Files and formats](files.md).
 - **See that your Ableton track is loading.** A turning wheel appears as soon as you open a Live set and stays until the song is there. It also
   names the recording it is working on. [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
 - **Turn several tracks together.** Drag volume, pan, send or headers of chosen tracks together (hold **Alt** for one), arm them with **R**, select with **Shift+Left/Right** in the mixer, and spread pans with **Even spread**. Read more in [Mixing](mixing.md).
@@ -36,12 +42,22 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   smoothly. This needs the newest companion. On Windows, **Space** plays and pauses the song from a plugin's window too. While its window
   is open, a plugin stays with the playhead, also right after you turned a knob.
   Read more in [VST3 plugins](plugins.md).
+- **Add warm, moving echoes to any track.** The effect **Echo** gives you stereo and ping-pong echoes synced to the tempo, with tape
+  age, ducking, blur, reverse and freeze. [Effects of the track](app) Read more in [Mixing](mixing.md).
 - **Strum chords and play like a person.** The new effect on notes **Human touch** spreads the notes of a chord up, down or in turn, and
   makes small differences in time, strength and length, the same each time the song plays.
   Read more in [Writing notes](notes.md).
 - **Play rhythms and melodies in steps.** Hold a chord and **Step pattern** plays it in up to 32 steps with rests, ties, accents and
   rolls, before any instrument. Start from one of twelve patterns or draw your own: choose **+ Add**, then **Step pattern** under
   **Notes**. [Effects of the track](app) Read more in [Play and record](playing.md).
+- **Start every effect from ready settings.** Open a compressor, an equaliser, a reverb or any other effect, click **Default** above its
+  controls and choose what you need, such as **Even out a voice** or **Drums: hit harder**. Effects on notes have them too. Read
+  more in [Mixing](mixing.md).
+- **Find loops for more styles.** Six new sets for techno, garage, afro and dancehall, synthwave, ambient and cinematic, and funk and
+  disco. Each has drums, bass, chords and a texture that fit together, with a calmer version of the drums and bass. Fifteen single sounds
+  such as a log drum, a choir and a siren go with them. Click **Sounds** beside **Project audio**. Read more in [Files](files.md).
+- **Start in a style.** Eight more templates: house, techno, trap, drum and bass, lo-fi, ambient, a band to play along to and a
+  podcast. Click **Listen** to hear one first. [New from template…](app) Read more in [Start from a template](templates.md).
 - **Cut out pauses.** Select one or more audio clips and choose **Edit audio › Cut out pauses…** to remove or split silent gaps with short fades, or close the gaps for speech. Read more in [The arrangement](arrangement.md).
 - **Learn Bloodline with short tours.** A small box says one thing to do in the real app and goes on once you've done it: make a beat,
   record or drop a sound, write a melody, mix and export. [First steps…](app) Read more in [Your first song](README.md).
@@ -75,6 +91,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 - **See what every strip of the mixer does.** Strips show the curve of their equalisers and how much compressors turn down now. Switch effects
   there, or drag them to another strip. Peaks stay until you click their number. Make strips narrow to see about 40 at once.
   [Narrow or wide strips in the mixer](app) Read more in [Mixing](mixing.md).
+- **Make a sound wide without losing it in mono.** The new effect **Width** spreads even a mono track, keeps the bass in the middle, and shows how
+  much would be lost on one speaker. Find it under **Space and voice** in **Effects**. Read more in [Mixing](mixing.md).
 - **Cut off the peaks of drums cleanly with Clipper.** Shave peaks at the ceiling with a hard or soft knee, 4x or 8x oversampling,
   stereo linking, a true-peak option, and **Hear cut** to listen to what is removed. Find it under **Loudness** in **Effects**.
   Read more in [Mixing](mixing.md).
@@ -94,6 +112,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 - **Choose which notes reach an instrument.** **Which notes** lets through a part of the keyboard, the highest or lowest note or every
   second one, and can hold a chord while your hands are elsewhere. Find it under **Notes** in **Effects**. Read more in
   [Writing notes](notes.md).
+- **Play the beeps of early computers.** The new instrument **Chip** has pulses, a stepped triangle, noise and a wave that you draw, and
+  lists that make fast chords, drums and trills from single notes. It comes with 20 sounds. [Instrument of the track](app) Read more in
+  [Instruments](instruments.md).
 - **Pulse and pan with Tremolo and pan.** Move level, stereo position, or both at a free rate or in time with the song, with six wave
   shapes, L/R phase offset, harmonic split, and level-driven speed. Find it under **Movement** in **Effects**. Read more in
   [Mixing](mixing.md).
