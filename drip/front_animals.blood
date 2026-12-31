@@ -1,0 +1,596 @@
+/// Adapted from Drip Synth, https://github.com/jondot/dripsynth at commit 2d87cf1a.
+/// MIT License, Copyright (c) 2026 Dotan J. Nahum. See LICENSE in this folder.
+///
+/// Who lives in the screen: the drop, the bunny, the octopus and the whale. They dance to the song.
+namespace drip
+
+/// The middle of the animal.
+const MASCOT_X: f32 = 162.0
+const MASCOT_Y: f32 = 208.0
+
+/// How the drop feels right now.
+@derive(Copy)
+pub struct Mood {
+    /// Glass (0) to velvet (1).
+    morph: f32,
+    /// How far the tip lags behind, in units.
+    lean: f32,
+    /// Above 0 it is squashed flat, below 0 it is stretched.
+    squash: f32,
+    hop: f32,
+    look_x: f32,
+    look_y: f32,
+    /// 1 is open, 0 is shut.
+    eyes: f32,
+    mouth: f32,
+    poked: f32,
+    happy: f32,
+    sleepy: f32,
+    time: f32,
+    tap: f32,
+}
+
+fn draw_mascot(mut fb: [u32], c: Canvas, m: Mood) {
+    let z = skin(c.skin).screen
+    let coat = skin(c.skin).coat
+    let x = MASCOT_X
+    let r = 50.0f32
+    let floor = MASCOT_Y + 52.0
+    let y = MASCOT_Y - m.hop
+    let sx = 1.0 + m.squash * 0.22
+    let sy = 1.0 - m.squash * 0.2
+    // its feet stay on the floor when it is squashed
+    let cy = y + r * (1.0 - sy)
+
+    ellipse(mut fb, c, x, floor + 3.0, 44.0 * sx - m.hop * 0.5, 6.5, Rgb { r: 0.0, g: 0.0, b: 0.0 }, 0.55)
+    glow(mut fb, c, x, cy, 104.0, mix(coat.halo[0], coat.halo[1], m.morph), 0.2 + m.mouth * 0.25)
+    // feet
+    let shoe = mix(coat.shoes[0], coat.shoes[1], m.morph)
+    ellipse(mut fb, c, x - 18.0 * sx, floor - m.hop * 0.7, 11.0, 6.0, shoe, 1.0)
+    ellipse(mut fb, c, x + 18.0 * sx, floor - m.hop * 0.7 - m.tap * 4.0, 11.0, 6.0, shoe, 1.0)
+
+    draw_body(mut fb, c, x, cy, r, sx, sy, m)
+    draw_headphones(mut fb, c, x, cy, sx, sy, m)
+    draw_face(mut fb, c, x, cy, sx, m)
+
+    if m.sleepy > 0.5 {
+        for i in 0..3 {
+            let t = m.time * 0.35 + i.to_f32() * 0.33
+            let k = t - std.f32.floor(t)
+            text(mut fb, c, "z", x + 40.0 + k * 26.0 + sin_turn(k) * 4.0, cy - 50.0 - k * 46.0, 5.0 + k * 6.0, 1.6, z.cool, (1.0 - k) * unit(k * 5.0))
+        }
+    }
+}
+
+fn draw_body(mut fb: [u32], c: Canvas, x: f32, cy: f32, r: f32, sx: f32, sy: f32, m: Mood) {
+    let z = skin(c.skin).screen
+    let coat = skin(c.skin).coat
+    let s = c.s
+    let velvet = ramp(0.25, 0.75, m.morph)
+    let lean = m.lean
+    let tall = 86.0f32
+    paint(mut fb, c, x - 74.0, cy - 112.0, x + 74.0, cy + 60.0) { px, py =>
+        let ly = (py - cy) / sy
+        let up = std.f32.max(-ly, 0.0) / tall
+        let lx = (px - x) / sx - lean * up * up
+        if lx * lx + ly * ly > 9000.0 {
+            (z.ink, 0.0)
+        } else {
+            // only velvet has a pile
+            let grain = noise_at(px * 2.6, py * 2.6)
+            let d = drop_distance(lx, ly, r, 5.0, tall) + grain * 1.8 * velvet
+            if d > 2.0 {
+                (z.ink, 0.0)
+            } else {
+                let deep = unit(-d / r)
+                let rim = (1.0 - deep) * (1.0 - deep)
+                let light = unit(0.55 - lx / r * 0.32 - ly / r * 0.42)
+                // glass: clear in the middle, bright where it curves away, with light pooled below
+                let pool = unit(1.0 - length((lx - 14.0) / 34.0, (ly - 25.0) / 20.0))
+                let g = mix(coat.glass[0], coat.glass[1], unit(rim * rim * 1.25 + light * 0.32))
+                g = mix(g, coat.pool, pool * pool * 0.95)
+                // velvet: dark in the middle, a pale sheen at the edge
+                let sheen = rim * rim * rim * 0.75 + unit(light - 0.45) * 0.3
+                let v = mix(coat.velvet[0], coat.velvet[1], unit(sheen + grain * 0.1))
+                (mix(g, v, velvet), cover(d, s))
+            }
+        }
+    }
+    // the shine on the glass
+    let shine = 1.0 - velvet * 0.86
+    ellipse(mut fb, c, x - 25.0 * sx, cy - 20.0 * sy, 5.4, 11.5, z.light, 0.92 * shine)
+    fill_circle(mut fb, c, x - 31.5 * sx, cy - 1.0, 3.0, z.light, 0.85 * shine)
+}
+
+/// Cheap smooth noise between -0.5 and 0.5.
+@inline(always)
+fn noise_at(x: f32, y: f32) -> f32 {
+    let ix = std.f32.floor(x)
+    let iy = std.f32.floor(y)
+    let h = (ix.to_i32() * 374761 + iy.to_i32() * 668265) & 0xffff
+    let k = (h * ((h & 255) * 7 + 19)) & 1023
+    k.to_f32() / 1023.0 - 0.5
+}
+
+fn draw_headphones(mut fb: [u32], c: Canvas, x: f32, cy: f32, sx: f32, sy: f32, m: Mood) {
+    let z = skin(c.skin).screen
+    let coat = skin(c.skin).coat
+    let s = c.s
+    let band = coat.band
+    let night = skin(c.skin).dark
+    let rx = 53.0 * sx
+    let ry = 54.0 * sy
+    paint(mut fb, c, x - rx - 6.0, cy - ry - 6.0, x + rx + 6.0, cy) { px, py =>
+        let q = length((px - x) / rx, (py - cy) / ry)
+        let d = (q - 1.0).abs() * 53.0 - 3.0
+        (shade(band, (1.0 - q) * 2.4 - 0.06, night), cover(d, s))
+    }
+    for side in 0..2 {
+        let way = side.to_f32() * 2.0 - 1.0
+        let ex = x + way * 54.0 * sx
+        lit_box(mut fb, c, ex - 9.0, cy - 17.0, 18.0, 34.0, 9.0, coat.cups[0], coat.cups[1], 0.7)
+        // sound leaks out when it is loud
+        if m.mouth > 0.12 {
+            let k = unit(m.mouth * 1.4)
+            line(mut fb, c, ex + way * 15.0, cy - 8.0 * k, ex + way * 15.0, cy + 8.0 * k, 2.0, z.warm, 0.8 * k)
+            line(mut fb, c, ex + way * 20.0, cy - 4.0 * k, ex + way * 20.0, cy + 4.0 * k, 2.0, z.warm, 0.45 * k)
+        }
+    }
+}
+
+fn draw_eyes(mut fb: [u32], c: Canvas, x: f32, cy: f32, sx: f32, m: Mood) {
+    let z = skin(c.skin).screen
+    let coat = skin(c.skin).coat
+    let gx = x + m.look_x * 6.0
+    let gy = cy + 3.0 + m.look_y * 4.5
+    let ex = 17.5 * sx
+    let blush = coat.blush
+    glow(mut fb, c, gx - ex - 11.0, gy + 12.0, 13.0, blush, 0.95)
+    glow(mut fb, c, gx + ex + 11.0, gy + 12.0, 13.0, blush, 0.95)
+    let dark = coat.face
+    if m.poked > 0.25 {
+        for side in 0..2 {
+            let w = side.to_f32() * 2.0 - 1.0
+            let cx = gx + w * ex
+            line(mut fb, c, cx + w * 6.0, gy - 6.0, cx - w * 4.0, gy, 3.4, dark, 1.0)
+            line(mut fb, c, cx - w * 4.0, gy, cx + w * 6.0, gy + 6.0, 3.4, dark, 1.0)
+        }
+    } else if m.sleepy > 0.5 {
+        smile(mut fb, c, gx - ex, gy, 6.0, 3.2, false, dark, 1.0)
+        smile(mut fb, c, gx + ex, gy, 6.0, 3.2, false, dark, 1.0)
+    } else if m.happy > 0.5 {
+        smile(mut fb, c, gx - ex, gy + 3.0, 6.4, 3.6, true, dark, 1.0)
+        smile(mut fb, c, gx + ex, gy + 3.0, 6.4, 3.6, true, dark, 1.0)
+    } else {
+        for side in 0..2 {
+            let cx = gx + (side.to_f32() * 2.0 - 1.0) * ex
+            let open = std.f32.max(m.eyes, 0.13)
+            ellipse(mut fb, c, cx, gy, 6.8, 9.2 * open, dark, 1.0)
+            if m.eyes > 0.5 {
+                fill_circle(mut fb, c, cx - 2.0 + m.look_x, gy - 3.6 + m.look_y, 2.6, z.light, 1.0)
+                fill_circle(mut fb, c, cx + 2.2 + m.look_x, gy + 2.8, 1.3, z.light, 0.8)
+            }
+        }
+    }
+}
+
+fn draw_face(mut fb: [u32], c: Canvas, x: f32, cy: f32, sx: f32, m: Mood) {
+    draw_eyes(mut fb, c, x, cy, sx, m)
+    let coat = skin(c.skin).coat
+    let dark = coat.face
+    let gx = x + m.look_x * 6.0
+    let my = cy + 16.0 + m.look_y * 4.5
+    if m.poked > 0.25 {
+        smile(mut fb, c, gx, my + 3.0, 4.2, 2.8, true, dark, 1.0)
+    } else if m.mouth > 0.1 {
+        let k = unit(m.mouth)
+        ellipse(mut fb, c, gx, my + 2.0, 5.0 + k * 3.0, 2.4 + k * 7.4, dark, 1.0)
+        ellipse(mut fb, c, gx, my + 3.0 + k * 5.0, 3.2 + k * 1.6, 1.0 + k * 2.6, coat.mouth, 1.0)
+    } else if m.sleepy > 0.5 {
+        fill_circle(mut fb, c, gx, my + 2.0, 2.4 + sin_turn(m.time * 0.3) * 0.8, dark, 1.0)
+    } else {
+        // a cat's mouth
+        smile(mut fb, c, gx - 3.8, my - 0.6, 3.8, 2.6, false, dark, 1.0)
+        smile(mut fb, c, gx + 3.8, my - 0.6, 3.8, 2.6, false, dark, 1.0)
+    }
+}
+
+@derive(Copy)
+struct Fur { light: Rgb, dark: Rgb, inside: Rgb, drum: Rgb, stick: Rgb }
+
+const FURS: [Fur; 3] = [
+    Fur { light: Rgb { r: 255.0, g: 255.0, b: 255.0 }, dark: Rgb { r: 176.0, g: 196.0, b: 216.0 }, inside: Rgb { r: 255.0, g: 164.0, b: 172.0 }, drum: Rgb { r: 255.0, g: 84.0, b: 24.0 }, stick: Rgb { r: 255.0, g: 206.0, b: 120.0 } },
+    Fur { light: Rgb { r: 255.0, g: 244.0, b: 238.0 }, dark: Rgb { r: 236.0, g: 150.0, b: 150.0 }, inside: Rgb { r: 255.0, g: 128.0, b: 132.0 }, drum: Rgb { r: 150.0, g: 212.0, b: 236.0 }, stick: Rgb { r: 255.0, g: 206.0, b: 92.0 } },
+    Fur { light: Rgb { r: 250.0, g: 226.0, b: 190.0 }, dark: Rgb { r: 168.0, g: 110.0, b: 66.0 }, inside: Rgb { r: 240.0, g: 150.0, b: 130.0 }, drum: Rgb { r: 70.0, g: 170.0, b: 160.0 }, stick: Rgb { r: 244.0, g: 196.0, b: 110.0 } },
+]
+
+/// Where an ear is, `t` of the way from its root to its tip. `bend` pushes the tip sideways.
+fn ear_at(x: f32, y: f32, way: f32, bend: f32, t: f32) -> (f32, f32) {
+    let lean = way * 7.0 * t + bend * t * t
+    // it gets no longer when it bends
+    let drop = std.f32.min(bend * bend * 0.012, 34.0) * t * t
+    (x + lean, y - 60.0 * t + drop)
+}
+
+fn draw_ear(mut fb: [u32], c: Canvas, x: f32, y: f32, way: f32, bend: f32, fur: Fur) {
+    for pass in 0..3 {
+        for i in 0..15 {
+            let t = i.to_f32() / 14.0
+            let (px, py) = ear_at(x, y, way, bend, t)
+            let r = 6.4 + 5.0 * sin_turn(0.08 + t * 0.4)
+            if pass == 0 { fill_circle(mut fb, c, px, py, r + 1.3, fur.dark, 1.0) }
+            if pass == 1 { fill_circle(mut fb, c, px - 0.6, py - 0.6, r, fur.light, 1.0) }
+            if pass == 2 && i > 1 && i < 13 { fill_circle(mut fb, c, px + way * 0.8, py + 1.0, r * 0.5, fur.inside, 1.0) }
+        }
+    }
+}
+
+/// `ears` is how far each tip hangs over, and `sticks` how far down each stick is, 1 on the drum.
+fn draw_bunny(mut fb: [u32], c: Canvas, m: Mood, ears: [f32; 2], sticks: [f32; 2]) {
+    let z = skin(c.skin).screen
+    let coat = skin(c.skin).coat
+    let fur = FURS[std.num.clamp(c.skin, 0, 2).to_u64()]
+    let x = MASCOT_X
+    let floor = MASCOT_Y + 52.0
+    let sx = 1.0 + m.squash * 0.2
+    let sy = 1.0 - m.squash * 0.18
+    let cy = MASCOT_Y - m.hop + 46.0 * (1.0 - sy) + 2.0
+    let s = c.s
+
+    ellipse(mut fb, c, x, floor + 3.0, 50.0 * sx - m.hop * 0.5, 6.5, rgb(0.0, 0.0, 0.0), 0.55)
+    glow(mut fb, c, x, cy, 108.0, mix(coat.halo[0], coat.halo[1], 0.3), 0.18 + m.mouth * 0.26)
+
+    let root = cy - 38.0 * sy
+    draw_ear(mut fb, c, x - 17.0 * sx + m.lean * 0.1, root, -1.0, ears[0] + m.lean * 0.5, fur)
+    draw_ear(mut fb, c, x + 17.0 * sx + m.lean * 0.1, root, 1.0, ears[1] + m.lean * 0.5, fur)
+
+    // a tail peeks out
+    fill_circle(mut fb, c, x + 46.0 * sx, cy + 30.0, 9.0, fur.dark, 1.0)
+    fill_circle(mut fb, c, x + 45.5 * sx, cy + 29.0, 8.0, fur.light, 1.0)
+
+    // a head and a belly, melted together
+    paint(mut fb, c, x - 66.0, cy - 56.0, x + 66.0, cy + 58.0) { px, py =>
+        let lx = (px - x) / sx
+        let ly = (py - cy) / sy
+        let head = (length(lx / 47.0, (ly + 6.0) / 42.0) - 1.0) * 42.0
+        let belly = (length(lx / 41.0, (ly - 26.0) / 25.0) - 1.0) * 25.0
+        let d = melt(head, belly, 14.0) + noise_at(px * 1.7, py * 1.7) * 1.1
+        if d > 2.0 { (fur.light, 0.0) } else {
+            let deep = unit(-d / 26.0)
+            let light = unit(0.62 - lx * 0.006 - ly * 0.0085)
+            (mix(fur.dark, fur.light, unit(deep * 0.75 + light * 0.62 + noise_at(px, py) * 0.05)), cover(d, s))
+        }
+    }
+
+    // feet: one of them keeps the time
+    for side in 0..2 {
+        let way = side.to_f32() * 2.0 - 1.0
+        let fx = x + way * 39.0 * sx
+        let fy = floor - m.hop * 0.4 - (if side == 1 { m.tap * 7.0 } else { 0.0 })
+        ellipse(mut fb, c, fx, fy, 15.0, 8.6, fur.dark, 1.0)
+        ellipse(mut fb, c, fx, fy - 0.9, 14.0, 7.6, fur.light, 1.0)
+        ellipse(mut fb, c, fx + way * 2.0, fy + 1.0, 5.0, 2.8, fur.inside, 0.9)
+        for t in 0..3 { fill_circle(mut fb, c, fx + way * 2.0 + (t.to_f32() - 1.0) * 5.0, fy - 4.0, 1.4, fur.inside, 0.9) }
+    }
+
+    draw_headphones(mut fb, c, x, cy - 5.0, sx * 0.93, sy * 0.86, m)
+    let calm = m
+    calm.mouth = 0.0
+    // the drop's face without its mouth
+    draw_eyes(mut fb, c, x, cy - 7.0, sx, calm)
+    draw_muzzle(mut fb, c, x + m.look_x * 6.5, cy + 6.0 + m.look_y * 4.0, m, fur)
+
+    // the drum
+    let dy = floor - 11.0
+    let shake = std.f32.max(sticks[0], sticks[1]) * 1.4
+    lit_box(mut fb, c, x - 25.0, dy - 9.0 + shake, 50.0, 23.0, 6.0, shade(fur.drum, 0.12, coat.face), shade(fur.drum, -0.18, coat.face), 0.4)
+    for i in 0..5 {
+        let zx = x - 20.0 + i.to_f32() * 10.0
+        line(mut fb, c, zx, dy - 3.0 + shake, zx + (if i % 2 == 0 { 5.0 } else { -5.0 }), dy + 8.0 + shake, 1.4, fur.light, 0.8)
+    }
+    ellipse(mut fb, c, x, dy - 8.0 + shake, 26.0, 6.4, fur.dark, 1.0)
+    ellipse(mut fb, c, x, dy - 9.0 + shake, 24.6, 5.4, fur.light, 1.0)
+    for side in 0..2 {
+        let way = side.to_f32() * 2.0 - 1.0
+        let k = unit(sticks[side])
+        let hx = x + way * 38.0 * sx
+        let hy = cy + 25.0 - (1.0 - k) * 4.0
+        // the tip swings down onto the skin
+        let tx = x + way * (9.0 + (1.0 - k) * 41.0)
+        let ty = dy - 10.0 - (1.0 - k) * 33.0
+        if k > 0.5 { ring(mut fb, c, x + way * 9.0, dy - 9.0, 9.0 - k * 4.0, 1.4, z.warm, k) }
+        line(mut fb, c, hx + (hx - tx) * 0.2, hy + (hy - ty) * 0.2, tx, ty, 3.2, fur.stick, 1.0)
+        fill_circle(mut fb, c, tx, ty, 3.4, fur.stick, 1.0)
+        fill_circle(mut fb, c, hx, hy, 8.4, fur.dark, 1.0)
+        fill_circle(mut fb, c, hx - 0.4, hy - 0.8, 7.4, fur.light, 1.0)
+    }
+
+    if m.sleepy > 0.5 {
+        for i in 0..3 {
+            let t = m.time * 0.35 + i.to_f32() * 0.33
+            let k = t - std.f32.floor(t)
+            text(mut fb, c, "z", x + 46.0 + k * 22.0 + sin_turn(k) * 4.0, cy - 40.0 - k * 46.0, 5.0 + k * 6.0, 1.6, z.cool, (1.0 - k) * unit(k * 5.0))
+        }
+    }
+}
+
+/// A pink nose, two buck teeth, and whiskers.
+fn draw_muzzle(mut fb: [u32], c: Canvas, x: f32, y: f32, m: Mood, fur: Fur) {
+    let dark = skin(c.skin).coat.face
+    // the nose twitches now and then
+    let sniff = unit(sin_turn(m.time * 0.19) * 8.0 - 7.0) * sin_turn(m.time * 5.0) * 1.2
+    for side in 0..2 {
+        let way = side.to_f32() * 2.0 - 1.0
+        for k in 0..2 {
+            let up = k.to_f32() * 5.0 - 2.0
+            line(mut fb, c, x + way * 15.0, y + 4.0 + up * 0.6, x + way * 28.0, y + 2.0 + up * 1.4 + sniff, 1.1, dark, 0.4)
+        }
+    }
+    let open = if m.poked > 0.25 { 0.5 } else { unit(m.mouth) }
+    if open > 0.1 {
+        ellipse(mut fb, c, x, y + 8.0 + open * 3.0, 4.6 + open * 2.4, 2.6 + open * 5.4, dark, 1.0)
+        ellipse(mut fb, c, x, y + 11.0 + open * 4.5, 3.0 + open * 1.4, 1.0 + open * 2.0, fur.inside, 1.0)
+    } else {
+        smile(mut fb, c, x - 3.7, y + 4.4, 3.7, 2.2, false, dark, 1.0)
+        smile(mut fb, c, x + 3.7, y + 4.4, 3.7, 2.2, false, dark, 1.0)
+    }
+    let tooth = rgb(255.0, 255.0, 255.0)
+    fill_box(mut fb, c, x - 3.8, y + 5.8, 7.6, 6.6, 1.8, dark, 0.8)
+    fill_box(mut fb, c, x - 3.2, y + 5.6, 3.0, 6.0, 1.2, tooth, 1.0)
+    fill_box(mut fb, c, x + 0.2, y + 5.6, 3.0, 6.0, 1.2, tooth, 1.0)
+    ellipse(mut fb, c, x, y + 1.6 + sniff * 0.5, 4.4, 3.2, fur.inside, 1.0)
+    ellipse(mut fb, c, x - 1.2, y + 0.6 + sniff * 0.5, 1.4, 0.9, rgb(255.0, 255.0, 255.0), 0.8)
+}
+
+@derive(Copy)
+struct Skinny { light: Rgb, dark: Rgb, pale: Rgb }
+
+const TENTACLES: [Skinny; 3] = [
+    Skinny { light: Rgb { r: 255.0, g: 150.0, b: 176.0 }, dark: Rgb { r: 176.0, g: 48.0, b: 104.0 }, pale: Rgb { r: 255.0, g: 222.0, b: 226.0 } },
+    Skinny { light: Rgb { r: 214.0, g: 172.0, b: 250.0 }, dark: Rgb { r: 104.0, g: 58.0, b: 156.0 }, pale: Rgb { r: 246.0, g: 230.0, b: 255.0 } },
+    Skinny { light: Rgb { r: 224.0, g: 146.0, b: 122.0 }, dark: Rgb { r: 122.0, g: 50.0, b: 52.0 }, pale: Rgb { r: 250.0, g: 226.0, b: 204.0 } },
+]
+
+/// One arm: from the skirt out to a knee, and up to a tip that curls. It gets thinner on its way.
+fn arm_distance(px: f32, py: f32, a: [f32; 8], thick: f32) -> f32 {
+    let one = tapered(px, py, a[0], a[1], a[2], a[3], thick, thick * 0.8)
+    let two = tapered(px, py, a[2], a[3], a[4], a[5], thick * 0.8, thick * 0.6)
+    let tip = tapered(px, py, a[4], a[5], a[6], a[7], thick * 0.6, thick * 0.4)
+    melt(melt(one, two, 6.0), tip, 4.0)
+}
+
+fn tapered(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32, ra: f32, rb: f32) -> f32 {
+    let dx = bx - ax
+    let dy = by - ay
+    let t = unit(((px - ax) * dx + (py - ay) * dy) / std.f32.max(dx * dx + dy * dy, 0.01))
+    length(px - ax - dx * t, py - ay - dy * t) - (ra + (rb - ra) * t)
+}
+
+/// `arms` is how far each of the four upper arms is up: left outer, left inner, right inner, right
+/// outer.
+fn draw_octopus(mut fb: [u32], c: Canvas, m: Mood, arms: [f32; 4]) {
+    let z = skin(c.skin).screen
+    let coat = skin(c.skin).coat
+    let hide = TENTACLES[std.num.clamp(c.skin, 0, 2).to_u64()]
+    let s = c.s
+    let x = MASCOT_X
+    let floor = MASCOT_Y + 52.0
+    let sx = 1.0 + m.squash * 0.2
+    let sy = 1.0 - m.squash * 0.18
+    let cy = MASCOT_Y - m.hop + 40.0 * (1.0 - sy) - 8.0
+    let sway = m.lean * 0.25
+
+    ellipse(mut fb, c, x, floor + 3.0, 60.0 * sx - m.hop * 0.5, 6.5, rgb(0.0, 0.0, 0.0), 0.55)
+    glow(mut fb, c, x, cy, 108.0, mix(coat.halo[0], coat.halo[1], 0.5), 0.18 + m.mouth * 0.24)
+
+    // the arms behind: these play. Each lifts a light for the note it holds
+    for i in 0..4 {
+        let way = if i < 2 { -1.0 } else { 1.0 }
+        let outer = i == 0 || i == 3
+        let up = arms[i]
+        let wave = sin_turn(m.time * 0.33 + i.to_f32() * 0.27) * 2.6
+        let reach = if outer { 64.0 } else { 54.0 }
+        let kx = x + way * (reach - up * 4.0) * sx
+        let ky = cy + (if outer { 40.0 } else { 22.0 }) - up * 14.0 + wave
+        let ex = x + way * (reach + 12.0 + up * 3.0) * sx + sway
+        let ey = ky - (if outer { 4.0 } else { 10.0 }) - up * (if outer { 24.0 } else { 34.0 }) + wave
+        let a = [x + way * 28.0 * sx, cy + 26.0, kx, ky, ex, ey, ex - way * (8.0 - up * 3.0), ey - 8.0 - up * 3.0]
+        paint(mut fb, c, x + (if way < 0.0 { -96.0 } else { 6.0 }), cy - 62.0, x + (if way < 0.0 { -6.0 } else { 96.0 }), floor + 4.0) { px, py =>
+            let d = arm_distance(px, py, a, 9.4)
+            if d > 2.0 { (hide.light, 0.0) } else { (mix(hide.dark, hide.light, unit(-d / 11.0 + 0.16 - (py - cy) * 0.004)), cover(d, s)) }
+        }
+        if up > 0.04 {
+            let col = if i % 2 == 0 { z.warm } else { z.cool }
+            glow(mut fb, c, a[6], a[7] - 8.0, 22.0, col, 0.7 * up)
+            fill_circle(mut fb, c, a[6], a[7] - 8.0, 2.0 + up * 3.6, mix(col, z.light, 0.45), unit(up * 2.0))
+        }
+    }
+
+    // one big soft head that runs out into a skirt
+    paint(mut fb, c, x - 74.0, cy - 66.0, x + 74.0, cy + 64.0) { px, py =>
+        let lx = (px - x) / sx
+        let ly = (py - cy) / sy
+        let lean = m.lean * unit(-ly / 60.0) * 0.3
+        let head = (length((lx - lean) / 50.0, (ly + 9.0) / 48.0) - 1.0) * 48.0
+        let skirt = (length(lx / 44.0, (ly - 30.0) / 22.0) - 1.0) * 22.0
+        let d = melt(head, skirt, 14.0)
+        if d > 2.0 { (hide.light, 0.0) } else {
+            let deep = unit(-d / 26.0)
+            let light = unit(0.58 - lx * 0.0055 - ly * 0.0085)
+            let o = mix(hide.dark, hide.light, unit(deep * 0.66 + light * 0.62))
+            let shine = unit(1.0 - length((lx - lean + 20.0) / 17.0, (ly + 40.0) / 8.0))
+            o = mix(o, rgb(255.0, 255.0, 255.0), shine * 0.36)
+            // three freckles on the brow
+            let f = std.f32.min(length(lx - lean - 24.0, ly + 38.0) - 4.4, std.f32.min(length(lx - lean - 33.0, ly + 28.0) - 2.8, length(lx - lean - 15.0, ly + 45.0) - 2.4))
+            o = mix(o, hide.dark, cover(f, s) * 0.34)
+            (o, cover(d, s))
+        }
+    }
+
+    // the arms in front lie on the floor, with a row of pale cups
+    for i in 0..4 {
+        let k = i.to_f32() - 1.5
+        let way = if k < 0.0 { -1.0 } else { 1.0 }
+        let far = k.abs() > 1.0
+        let curl = sin_turn(m.time * 0.21 + i.to_f32() * 0.19) * 1.6 + m.tap * 3.0
+        let bx = x + k * 19.0 * sx
+        let by = cy + 36.0
+        let kx = x + way * (if far { 45.0 } else { 15.0 }) * sx
+        let ky = floor - 6.0
+        let ex = x + way * (if far { 63.0 } else { 28.0 }) * sx
+        let ey = floor - 7.0 - curl
+        let a = [bx, by, kx, ky, ex, ey, ex + way * 1.0, ey - 9.0]
+        paint(mut fb, c, x - 90.0, by - 14.0, x + 90.0, floor + 5.0) { px, py =>
+            let d = arm_distance(px, py, a, 11.0)
+            if d > 2.0 { (hide.light, 0.0) } else {
+                let o = mix(hide.dark, hide.light, unit(-d / 11.0 + 0.3 - (py - by) * 0.006))
+                (o, cover(d, s) * unit((py - by + 14.0) / 12.0))
+            }
+        }
+        if far { for j in 0..3 {
+            let t = j.to_f32() / 2.6
+            fill_circle(mut fb, c, kx + (ex - kx) * t - way * 3.0, ky + (ey - ky) * t + 2.4, 2.5 - t * 0.8, hide.pale, 0.85)
+        } }
+    }
+
+    draw_headphones(mut fb, c, x, cy - 10.0, sx * 0.96, sy * 0.95, m)
+    draw_face(mut fb, c, x, cy - 6.0, sx * 1.18, m)
+
+    if m.sleepy > 0.5 {
+        for i in 0..3 {
+            let t = m.time * 0.35 + i.to_f32() * 0.33
+            let k = t - std.f32.floor(t)
+            text(mut fb, c, "z", x + 32.0 + k * 22.0 + sin_turn(k) * 4.0, cy - 54.0 - k * 42.0, 5.0 + k * 6.0, 1.6, z.cool, (1.0 - k) * unit(k * 5.0))
+        }
+    }
+}
+
+@derive(Copy)
+struct Hide { light: Rgb, dark: Rgb, belly: Rgb, groove: Rgb }
+
+const HIDES: [Hide; 3] = [
+    Hide { light: Rgb { r: 118.0, g: 178.0, b: 238.0 }, dark: Rgb { r: 40.0, g: 84.0, b: 158.0 }, belly: Rgb { r: 240.0, g: 246.0, b: 250.0 }, groove: Rgb { r: 158.0, g: 190.0, b: 218.0 } },
+    Hide { light: Rgb { r: 156.0, g: 206.0, b: 230.0 }, dark: Rgb { r: 62.0, g: 104.0, b: 146.0 }, belly: Rgb { r: 252.0, g: 244.0, b: 232.0 }, groove: Rgb { r: 214.0, g: 184.0, b: 180.0 } },
+    Hide { light: Rgb { r: 92.0, g: 176.0, b: 184.0 }, dark: Rgb { r: 22.0, g: 74.0, b: 96.0 }, belly: Rgb { r: 250.0, g: 238.0, b: 214.0 }, groove: Rgb { r: 196.0, g: 180.0, b: 148.0 } },
+]
+
+/// `blow` is how high the spout goes, `warm` its colour, and `tail` where the tail swings.
+fn draw_whale(mut fb: [u32], c: Canvas, m: Mood, blow: f32, warm: f32, tail: f32) {
+    let z = skin(c.skin).screen
+    let coat = skin(c.skin).coat
+    let hide = HIDES[std.num.clamp(c.skin, 0, 2).to_u64()]
+    let s = c.s
+    let x = MASCOT_X - 6.0
+    let floor = MASCOT_Y + 52.0
+    let sx = 1.0 + m.squash * 0.2
+    let sy = 1.0 - m.squash * 0.18
+    let cy = MASCOT_Y - m.hop + 44.0 * (1.0 - sy) + 7.0
+
+    ellipse(mut fb, c, x + 4.0, floor + 3.0, 56.0 * sx - m.hop * 0.5, 6.5, rgb(0.0, 0.0, 0.0), 0.55)
+    glow(mut fb, c, x, cy, 108.0, mix(coat.halo[0], coat.halo[1], 0.2), 0.2 + m.mouth * 0.24)
+
+    // the tail comes round from behind, with its two flukes
+    let bx = x + 40.0 * sx
+    let by = cy + 24.0
+    let mx = x + 72.0 * sx
+    let my = cy + 12.0
+    let tx = x + 78.0 + tail * 9.0
+    let ty = cy - 20.0 + tail.abs() * 3.0
+    let lift = sin_turn(m.time * 0.31) * 3.0 + tail * 6.0
+    paint(mut fb, c, x + 24.0, cy - 58.0, x + 116.0, cy + 48.0) { px, py =>
+        let stem = melt(line_distance(px, py, bx, by, mx, my) - 13.0, line_distance(px, py, mx, my, tx, ty) - 7.4, 12.0)
+        // each fluke is a leaf
+        let u1 = px - tx
+        let v1 = py - ty
+        let one = leaf(u1, v1, -23.0, -13.0 - lift, 7.6)
+        let two = leaf(u1, v1, 20.0, -17.0 + lift, 7.6)
+        let d = melt(melt(one, two, 5.0), stem, 6.0)
+        if d > 2.0 { (hide.light, 0.0) } else { (mix(hide.dark, hide.light, unit(-d / 15.0 + 0.24 - (py - cy) * 0.006)), cover(d, s)) }
+    }
+
+    // the spout, behind the head
+    let top = cy - 47.0 * sy
+    if blow > 0.02 {
+        let up = 10.0 + blow * 44.0
+        let water = mix(mix(z.cool, z.light, 0.35), z.warm, unit(warm * 0.75))
+        glow(mut fb, c, x, top - up * 0.7, 20.0 + blow * 22.0, water, 0.3 * unit(blow * 2.0))
+        for side in 0..2 {
+            let way = side.to_f32() * 2.0 - 1.0
+            let ax = x
+            let ay = top + 6.0
+            for i in 1..13 {
+                let t = i.to_f32() / 12.0
+                let wave = sin_turn(m.time * 2.1 - t * 1.2) * 1.4 * t
+                let nx = x + way * (t * t * (15.0 + blow * 15.0) + 1.6) + wave
+                let ny = top + 6.0 - up * (1.0 - (1.0 - t * 1.42) * (1.0 - t * 1.42)) * 1.06
+                line(mut fb, c, ax, ay, nx, ny, 6.6 - t * 3.6, mix(water, z.light, t * 0.4), 0.95)
+                ax = nx
+                ay = ny
+            }
+            // drops that let go
+            for i in 0..3 {
+                let t = m.time * 1.3 + i.to_f32() * 0.37 + side.to_f32() * 0.19
+                let k = t - std.f32.floor(t)
+                let dx = x + way * (17.0 + blow * 15.0 + k * 7.0)
+                let dy = top + 6.0 - up * (0.82 - k * k * 0.9)
+                fill_circle(mut fb, c, dx, dy, 2.6 * (1.0 - k * 0.5), water, unit((1.0 - k) * 2.0) * unit(blow * 3.0))
+            }
+        }
+    }
+
+    // fins, that clap to the beat
+    let clap = m.tap * 11.0 + m.happy * (8.0 + sin_turn(m.time * 3.0) * 6.0) + sin_turn(m.time * 0.27) * 2.0
+    for side in 0..2 {
+        let way = side.to_f32() * 2.0 - 1.0
+        let fx = x + way * 44.0 * sx
+        let fy = cy + 18.0
+        paint(mut fb, c, fx - 34.0, fy - 34.0, fx + 34.0, fy + 36.0) { px, py =>
+            let d = leaf(px - fx, py - fy, way * 25.0, 17.0 - clap, 8.4)
+            (mix(hide.dark, hide.light, unit(-d / 13.0 + 0.1)), cover(d, s))
+        }
+    }
+
+    // a body like a loaf, with a pale and grooved belly
+    paint(mut fb, c, x - 72.0, cy - 60.0, x + 72.0, cy + 60.0) { px, py =>
+        let lx = (px - x) / sx
+        let ly = (py - cy) / sy
+        let high = (length(lx / 55.0, (ly + 1.0) / 46.0) - 1.0) * 46.0
+        let low = (length(lx / 52.0, (ly - 22.0) / 25.0) - 1.0) * 25.0
+        let d = melt(high, low, 12.0)
+        if d > 2.0 { (hide.light, 0.0) } else {
+            let deep = unit(-d / 24.0)
+            let light = unit(0.6 - lx * 0.005 - ly * 0.0085)
+            let back = mix(hide.dark, hide.light, unit(deep * 0.66 + light * 0.62))
+            // a soft shine on the forehead
+            let shine = unit(1.0 - length((lx + 20.0) / 17.0, (ly + 31.0) / 7.0))
+            back = mix(back, rgb(255.0, 255.0, 255.0), shine * 0.34)
+            let b = (length(lx / 43.0, (ly - 36.0) / 21.0) - 1.0) * 21.0
+            let cut = std.f32.max(sin_turn(lx * 0.115 + 0.25), 0.0)
+            let fold = cut * cut * cut * cut * unit((ly - 22.0) / 9.0)
+            let pale = mix(mix(hide.belly, hide.groove, fold * 0.9), hide.dark, unit(-0.05 - deep * 0.4 + 0.3) * 0.5)
+            (mix(back, pale, cover(b, s * 0.55)), cover(d, s))
+        }
+    }
+    draw_headphones(mut fb, c, x, cy - 1.0, sx * 1.03, sy * 0.86, m)
+    draw_face(mut fb, c, x, cy - 7.0, sx * 1.42, m)
+
+    if m.sleepy > 0.5 {
+        for i in 0..3 {
+            let t = m.time * 0.35 + i.to_f32() * 0.33
+            let k = t - std.f32.floor(t)
+            text(mut fb, c, "z", x + 30.0 + k * 22.0 + sin_turn(k) * 4.0, cy - 52.0 - k * 42.0, 5.0 + k * 6.0, 1.6, z.cool, (1.0 - k) * unit(k * 5.0))
+        }
+    }
+}
+
+/// How far a point is from a leaf that grows from 0, 0 to a tip and is `wide` at its middle.
+fn leaf(x: f32, y: f32, tx: f32, ty: f32, wide: f32) -> f32 {
+    let far = length(tx, ty)
+    let ux = tx / far
+    let uy = ty / far
+    let along = x * ux + y * uy
+    let off = (y * ux - x * uy).abs()
+    let t = unit(along / far)
+    let out = std.f32.max(std.f32.max(-along, along - far), 0.0)
+    length(out, off) - wide * std.f32.sqrt(std.f32.max(sin_turn(0.06 + t * 0.4), 0.04)) * (1.0 - t * 0.35)
+}
