@@ -1480,6 +1480,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
     const mine = rescueKey()
     const pieces = []
     const played = []
+    const marks = []
     await transaction(db, 'readonly', (_, samples) => {
       samples.get(mine).onsuccess = ({ target }) => (info = target.result)
       const keys = samples.getAllKeys()
@@ -1487,6 +1488,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
         for (const key of keys.result) {
           if (!Array.isArray(key) || key[0] !== mine) continue
           if (key[1] === 'notes') samples.get(key).onsuccess = ({ target }) => played.push([key[2], target.result])
+          else if (key[1] === 'gaps') samples.get(key).onsuccess = ({ target }) => marks.push(...target.result)
           else pieces.push(key)
         }
       }
@@ -1504,7 +1506,12 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
     const end = last.key[1] + framesOf(last)
     found = { pieces, from, end }
     const channels = last.key.length === 2 ? last.value.length : 1 + Math.max(...pieces.map((key) => key[2]))
-    return { ...info, from, end, channels, notes }
+    const gaps = marks.flatMap(({ at, frames }) => {
+      const start = Math.max(at, from)
+      const count = Math.min(at + frames, end) - start
+      return count > 0 ? [{ at: start - from, frames: count }] : []
+    })
+    return { ...info, from, end, channels, notes, ...(gaps.length && { gaps }) }
   }
 
   async function readSound(channel) {
@@ -1533,7 +1540,11 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
         keeping = true
         await keepPieces([[info, rescueKey()]])
       }),
-      piece: (frame, channels) => enqueue(() => keepPieces(channels.map((data, i) => [data, [rescueKey(), frame, i]]))),
+      piece: (frame, channels, ...gaps) => enqueue(() => {
+        const parts = channels.map((data, i) => [data, [rescueKey(), frame, i]])
+        if (gaps.length) parts.push([gaps, [rescueKey(), 'gaps', frame]])
+        return keepPieces(parts)
+      }),
       notes: (number, part) => enqueue(() => keepPieces([[part, [rescueKey(), 'notes', number]]])),
       end: (before) => enqueue(() => dropRescue(before)),
       read: () => enqueue(readRescue),

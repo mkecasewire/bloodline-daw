@@ -601,11 +601,12 @@ test('a recording under way survives saving, a reload and the clean-up, until it
   const piece = (from) => [Float32Array.of(from, from + 1, from + 2)]
   await s.rescue.begin({ rate: 48000, played: 7 })
   // The end of a gap in the middle stays silent, and frames sort as numbers.
-  for (const at of [9, 12, 1000]) await s.rescue.piece(at, piece(at))
+  for (const at of [9, 12, 1000]) await s.rescue.piece(at, piece(at), ...(at === 1000 ? [{ at: 15, frames: 985 }] : []))
   await s.putSample(5, audio(5))
   await s.saveProject(song('two'))
   s = await env.open()
-  const { from, end, channels, rate, played } = await s.rescue.read()
+  const { from, end, channels, rate, played, gaps } = await s.rescue.read()
+  assert.deepEqual(gaps, [{ at: 6, frames: 985 }])
   const sound = await s.rescue.sound(0)
   assert.deepEqual([from, end, rate, played, channels, sound.length], [9, 1003, 48000, 7, 1, 994])
   assert.deepEqual([...sound.subarray(0, 7), sound[993]], [9, 10, 11, 12, 13, 14, 0, 1002])

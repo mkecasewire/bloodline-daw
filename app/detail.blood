@@ -240,7 +240,9 @@ priv fn draw_info(mut v: ui.View<Msg>, m: Model, c: session.Clip, track: str, hu
         let about = if m.song.clip_notes(c.id) is .Some(xs) { "${counted(xs.len(), "note")}${if m.song.has_wheels(c.id) { ", with wheels" } else { "" }}" } else if m.song.clip_waits(c) { "Stretching its sound…" } else { "Starts ${clock_text(c.offset, 1)} into the file" }
         let moved = m.moved_text(c.sample, c.pitch)
         if moved.is_empty() { write(mut v, about, 10.0, 73.0, w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) } else { draw_moved(mut v, moved, c.pitch == 0.0) }
-        if m.song.sample(c.sample) is .Some(s) && s.bpm > 0.0 && c.takes.is_none() {
+        if m.gaps.view_of().any({ g => g.sample == c.sample && g.at < c.offset + c.dur && g.at + g.long > c.offset }) && c.takes.is_none() {
+            button(mut v, "repair", "Repair gaps", .Plain, 119.0, 22.0, false, Msg.EditSound { edit: .Repair })
+        } else if m.song.sample(c.sample) is .Some(s) && s.bpm > 0.0 && c.takes.is_none() {
             let bpm = s.bpm
             let sample = s.id
             v.row("tempo", ui.Box { h: px(22.0), gap: 6.0 }) { mut v =>
@@ -331,6 +333,7 @@ priv fn paint_detail(mut v: ui.View<Msg>, m: Model, c: session.Clip, hue: ui.Col
     let peaks: Vec<session.Peak> = []
     paint_faded(mut v, m, c, fades_of(m, c, blends_of(m, c)), 0.0, w.to_u64(), c.start, zoom, mid, body / 2.0 - 2.0, ink, mut peaks)
     paint_notes(mut v, m, c, (0.0, w), c.start, zoom, top + 2.0, body - 4.0, ink)
+    paint_detail_gaps(mut v, m, c, c.start, zoom, w, top, body)
     paint_dashes(mut v, (m.marker - c.start) * zoom, w, DETAIL_RULER_H, h)
     let lines = detail_fades(m, c, w, top + 1.0, h)
     v.canvas_static("fades", ui.Size { w: w.to_f32(), h: h.to_f32() }) { mut ctx =>
