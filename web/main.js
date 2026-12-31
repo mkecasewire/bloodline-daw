@@ -72,7 +72,7 @@ import { createAdvice } from './no-sound.js'
 import { openVideos } from './video-store.js'
 import { createOutput } from './output.js'
 import { createSecondOutput } from './second-output.js'
-import { createListenFirst } from './listen-first.js'
+import { createListenFirst, exportMix } from './listen-first.js'
 import { outputDelay } from './output-time.js'
 import { COMPANION_PAGE, createPlugins, detectSystem, startCompanion } from './plugins.js'
 import { createPluginTracks } from './plugin-tracks.js'
@@ -102,7 +102,7 @@ import { listenForTunes } from './abc.js'
 import { GUITAR_PRO, readGuitarPro } from './guitar-pro.js'
 import { createMidiIn } from './midi-in.js'
 import { createMidiOut } from './midi-out.js'
-import { breathe, chunks, drainEffects, lend, mixPlan, planBpm, planSamples, pull, samplesSoon, withoutTracks, instantiate } from './wasm.js'
+import { breathe, chunks, drainEffects, lend, mixPlan, planBpm, planSamples, pull, samplesSoon, instantiate } from './wasm.js'
 import { pieceName, zipFiles } from './export-zip.js'
 import { melody } from './listen.js'
 import { createZones } from './zones.js'
@@ -1152,7 +1152,7 @@ let songSeen = 0
 const finish = tool(show, async () => (await import('./master.js')).createFinish({
   context: audio.context,
   sample: async (id) => pluginTracks.sample(id) ?? store.sample(id),
-  readPlan: (options) => exportPlan(options),
+  readPlan: (options) => exportPlan(options, exportChoices().finish_marked),
   readSpan: exportSpan,
   send: sendFinish,
   position: () => songPosition,
@@ -2093,7 +2093,7 @@ function perform(effect, argument) {
         const ok = lend(exports, [new TextEncoder().encode(JSON.stringify(notes))], (...slices) => exports.app_listening_notes(handle, ...slices))
         ui.wake()
         return ok
-      })))
+      }, exportChoices().omissions)))
     }
     case EFFECT.pencilWave:
       return settle(givePencil(ui, store))
@@ -2101,7 +2101,7 @@ function perform(effect, argument) {
       const { exports, handle } = ui
       const info = JSON.parse(new TextDecoder().decode(pull(exports, Uint8Array, (...out) => exports.app_song_video(handle, ...out))))
       return settle(arrive(() => import('./song-video.js')).then(({ openSongVideo }) => openSongVideo({
-        info, start: startExport, stop: cancelExport, playhead: audio.playhead, settings, download,
+        info, omissions: exportChoices().omissions, start: startExport, stop: cancelExport, playhead: audio.playhead, settings, download,
         fileName: (name) => exportFilename(name, 'wav').slice(0, -4),
       })))
     }
@@ -2336,7 +2336,7 @@ function perform(effect, argument) {
       openRoomCheck({ context: audio.context(), rooms, findOutput: output.refresh, inputId: inputSettings().id })))
     case EFFECT.tellFault: return settle(tellFault())
     case EFFECT.tuner: return settle(arrive(() => import('./tuner-panel.js')).then(({ openTuner }) => openTuner(audio.context(), settings)))
-    case EFFECT.album: return openAlbum({ store, context: audio.context(), withHiddenApp, loadInto, x: ui.exports, loadEngine, download })
+    case EFFECT.album: return openAlbum({ store, marks: listenFirst.forExport, context: audio.context(), withHiddenApp, loadInto, x: ui.exports, loadEngine, download })
     case EFFECT.credits: return settle(openCredits(ui, download))
     case EFFECT.giveAway: return giveAway()
     case EFFECT.songMix: return settle(openSongMix({
@@ -2974,9 +2974,9 @@ function songAudio(json = projectJson(ui.handle)) {
 }
 
 /** All that an export of sound needs of the song. It never waits, so it is the song at one moment. End it with `audio.done()`. */
-function takeSong(silent = false) {
+function takeSong(silent = false, include = false) {
   const saved = projectJson(ui.handle)
-  return { saved, plan: withoutTracks(planNow(silent), secondOutput.only()), clicks: clicks(), picture: exportPicture, audio: songAudio(saved) }
+  return { saved, plan: exportMix(planNow(silent), secondOutput.only(), include), clicks: clicks(), picture: exportPicture, audio: songAudio(saved) }
 }
 
 /** The clicks for the band in the song. */
@@ -2985,10 +2985,11 @@ function clicks() {
 }
 
 /** Where the song ends in a file of all of it, for `renderMix`. */
-const exportSpan = () => songSpan(JSON.parse(new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_export_settings(ui.handle, ptr, length)))))
+const exportChoices = () => JSON.parse(new TextDecoder().decode(readExportSettings()))
+const exportSpan = () => songSpan(exportChoices())
 
 /** The same for a file that others get: without the tracks that only the second output has. */
-const exportPlan = async (options) => withoutTracks(await finishedPlan(options), secondOutput.only())
+const exportPlan = async (options, include = false) => exportMix(await finishedPlan(options), secondOutput.only(), include)
 
 // Analysis never borrows the playback engine. A replacement or Stop invalidates pending sample reads.
 // `answer` is the function of the app that takes progress and the result, `calls` what the analyser is asked.
@@ -5818,7 +5819,7 @@ async function startVersions(settings) {
       async plan() {
         await songReady(false)
         song?.audio.done()
-        return (song = takeSong())
+        return (song = takeSong(false, settings.include_marked))
       },
       progress: tell,
       async render(song, each, report) {
@@ -5893,7 +5894,7 @@ async function startExport(settings, progress = null) {
     // The place of the video and its file, as they are now.
     const shot = settings.film ? { file: film.file(), start: settings.start_s - film.at() } : null
     if (shot) Object.assign(settings, { format: settings.film, also: [], place: false })
-    song = takeSong(!!settings.stems)
+    song = takeSong(!!settings.stems, settings.include_marked)
     const answer = await renderExport(job, song, settings, progress ?? ((value, stage) => sendExportState(1, value * 0.95, -200, -200, 0, stage || 'Exporting…')))
 
     if (settings.listening) {
