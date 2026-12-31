@@ -1945,6 +1945,10 @@ Request `272` opens the set list. The browser stores the order, transitions and 
 arrangement, then the render worker makes a stereo mix. The stage keeps the current mix and prepares one more.
 It schedules switches on the audio clock and leaves the song in the editor alone.
 
+`app_stage_sheet(h, out) -> u32` writes for the song of the hidden app what the large view says, from which second on, as JSON:
+`{ parts, chords, words, moments, counts }`. `Model.stage_at` gives the words, as in the large view of the editor's song, but without
+its loop, because a set plays each song once. `web/set-view.js` shows them by the audio clock. Its boxes have the same size in every song.
+
 `app/stage_view.blood` draws the large view of the editor's song in place of the whole page, so nothing else gets the pointer or
 a key. Request `330` tells `web/stage.js` that it opened (1) or closed (0). While it is open the screen stays awake, and the pad
 or pedal of the set list runs the command that goes on.
