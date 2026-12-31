@@ -111,7 +111,12 @@ that as **Time › Groove…**. Up and Down go through a menu and **Left** goes 
 and the line at the bottom left says what it needs.
 
 If the window is too bright or too small, click the gear at the top right and open **Appearance**.
-It has **Light**, **Dark**, **High contrast** and **The same as this computer**, and sizes from 80% to 150%.
+It has **Light**, **Dark**, **High contrast** and **The same as this computer**, four ready palettes
+(**Warm dark**, **Cool light**, **Soft evening** and **Stage black**), and sizes from 80% to 150%.
+Choose a theme, then **Edit and share** to change the background, brightness, accent, grid and strength of
+track colours. Copy the theme text to share it or paste a complete theme there. **Apply** keeps your colours
+in this browser. Bloodline adjusts colours when needed to keep text readable. The computer’s high contrast
+setting takes precedence while it is on.
 
 | I want to… | Read |
 | --- | --- |

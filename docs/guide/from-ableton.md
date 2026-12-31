@@ -80,6 +80,26 @@ every detail.
 After importing, **Import › What the import changed…** keeps the full report of what came in,
 what changed and what was left out.
 
+## Tidy up an imported song
+
+**Import › Tidy up…** in the project menu looks through the whole song and lists what it does not need:
+
+- empty tracks and groups, and returns that nothing is sent to;
+- clips that are behind others and never heard;
+- effects that are switched off or change nothing, such as an equaliser with every band flat;
+- gaps and overlaps under 5 ms between audio clips;
+- stereo files that have the same sound on both sides. The track then uses a mono file, which takes half the space.
+
+Each line says whether the song sounds the same without it. Only closing a gap changes the sound, by as much as was missing. Tracks with
+automation, and tracks that another one listens to, are never on the list. An empty track with an instrument or effects is listed, but not
+ticked, because you may have prepared it.
+
+Below that, each track gets a kind: drums, bass, chords, melody, voice or effects. Bloodline guesses it from names, files, instruments and
+notes; it does not listen to the audio, so check the list. Click a kind, a name or a colour to change it. Tracks with names of their own
+keep them unless you tick them. You can also put the tracks in that order and into a group for each kind.
+
+**Tidy up** does everything that is ticked at once, and one **Ctrl+Z** brings it all back.
+
 ## What works differently
 
 - **Your songs live in the browser.** They are saved as you edit, and **Project › Songs…** in the project menu lists them. Choose **Save a
