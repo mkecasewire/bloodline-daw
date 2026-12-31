@@ -389,3 +389,24 @@ test('loop metadata reads the Apple CAF UUID and ignores damaged sizes and tempo
     assert.deepEqual(await readTags(blob, { seconds: 4 }), {})
   }
 })
+
+test('Sounds sends an embedded A major loop key despite an Am filename', async () => {
+  const { createSampleFolders } = await import('./sample-folders.js')
+  const basic = [...u32(1), ...u32(4), 0, 69, 0, 2, 0, 4, 0, 4, 0, 0, ...zero(66)]
+  const loop = file([...bytes('FORM'), ...u32(12 + basic.length), ...bytes('AIFFbasc'), ...u32(basic.length), ...basic])
+  Object.assign(loop, { name: 'Am 90 BPM.aif', webkitRelativePath: 'Packs/Am 90 BPM.aif' })
+  const keys = []
+  const sounds = createSampleFolders({
+    app: {
+      news: () => true, key: (...args) => keys.push(args), unkeyed: () => false,
+      heard: () => 120, shift: () => 0,
+    },
+    storage: { all: async () => new Map(), put: async () => {} },
+    decode: async () => ({ rate: 8000, channels: [new Float32Array(16000)] }),
+    pickFiles: async () => [loop], report: message => assert.fail(message),
+  })
+  await sounds.open(0)
+  await sounds.make({ file: 0, place: false })
+  assert.equal((await sounds.make({ file: 0, place: true })).bpm, 120)
+  assert.deepEqual(keys, [[0, 9, false, 1, -2], [0, 9, false, 1, -2]])
+})

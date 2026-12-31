@@ -147,3 +147,22 @@ test('a single dropped loop keeps the tempo notice after import progress ends', 
   await work
   assert.deepEqual(statuses.filter(x => !String(x).startsWith('\x1f')), [120])
 })
+
+test('identical audio keeps separate loop settings in either drop order', async () => {
+  const { wavPlace } = await import('./wav-place.js')
+  const wave = (loop, bpm = 120, key = 'Am') => {
+    const chunks = wavPlace({ rate: 8000, frames: 16000, start: 0, bpm, loop, key })
+    const header = Buffer.from(WAV)
+    header.writeUInt32LE(4 + chunks.length, 4)
+    return Buffer.concat([header, chunks])
+  }
+  const loop = wave(true)
+  const shot = wave(false)
+  // The folder reader sorts by path before decoding.
+  for (const [first, second] of [[loop, shot], [shot, loop]]) {
+    const { offered } = await dropped([['1.wav', first], ['2.wav', second], ['3.wav', first], ['4.wav', wave(true, 90)]])
+    assert.deepEqual(offered.map(track => track.id), [1, 2, 1, 4])
+  }
+  const { offered } = await dropped([['1.wav', loop], ['2.wav', wave(true, 120, 'Dm')]])
+  assert.deepEqual(offered.map(track => track.id), [1, 2])
+})

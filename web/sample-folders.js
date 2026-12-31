@@ -389,8 +389,15 @@ export function createSampleFolders({ app, pickFolder, pickFiles, companion = ()
 
   /** Tells the app the key in the tags of a file, or finds it in the sound. `wanted()` is false once it is of no use. */
   function tellKey(number, sample, tags, seconds, wanted) {
-    // The app reads the name by itself, and knows drums.
-    if (tags.key && !factsFromName(files[number][2]).key) app.key(number, tags.key.tonic, tags.key.minor, 1, tags.key.minor == null ? -1 : 0)
+    // The app already read the name. A conflicting loop tag takes priority even over a confident filename.
+    if (tags.key) {
+      const { tonic, minor } = tags.key
+      const name = factsFromName(files[number][2]).key
+      if (!name || (tags.loopBpm && (tonic !== name.tonic || minor !== name.minor))) {
+        // Negative runner-up scores mark a root alone (-1) or a loop with a mode (-2). See Model.take_key.
+        app.key(number, tonic, minor, 1, minor == null ? -1 : tags.loopBpm ? -2 : 0)
+      }
+    }
     search = search.then(async () => {
       if (!wanted() || !app.unkeyed(number, seconds)) return
       const { key, runnerUp } = await findKey(sample)

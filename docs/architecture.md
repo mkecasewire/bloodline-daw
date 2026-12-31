@@ -3296,8 +3296,10 @@ until a sound is placed.
   built-in sounds. Its request holds `{ file, name, bpm, place }`: with `place` the host hands over the audio as it is, with
   its tempo. For listening it reads the tags, tells `app_samples_heard`, and stretches the audio to the tempo that this
   returns (`web/stretch-job.js`, up to 60 seconds). One of whole beats repeats, and starts where the playing song is.
-- `app/fit_key.blood` reads the keys in names. Where none is sure and `app_samples_unkeyed` agrees, the host tells `app_samples_key` what
-  the tags say or what `harmony` in `web/listen.js` finds, then asks `app_samples_shift` how far to move the sound. A placed file
+- `app/fit_key.blood` reads the keys in names. The host sends conflicting loop tags through `app_samples_key` before
+  preview or placement. At full clarity, a runner-up score of −1 gives the root alone and −2 gives the root and mode.
+  If `app_samples_unkeyed` still agrees, the host reports what `harmony` in `web/listen.js` finds, then asks
+  `app_samples_shift` how far to move the sound. A placed file
   comes as it is, and its clip or cell gets the pitch. The song does not keep a key that was found by ear: after it is
   opened again only names tell the keys of its samples.
 - The browser keeps the folders with their names, and the stars, in the database `bloodline-samples`; none of it is in songs or
@@ -3824,9 +3826,10 @@ batch. `app_notice` with a leading U+001F updates the progress line and Stop but
 them. Ordinary notices still use the status bar. A batch with skipped files or errors gets one scrollable report.
 
 The page calls `gather` during the drop or picker event. It queues `decodeAll` with the other host jobs. The browser
-decodes audio or a video's soundtrack. Each different sound goes into Project audio once per batch. The host uses
+decodes audio or a video's soundtrack. Identical sound with the same loop settings gets one sample ID per batch.
+One-shots and loops with different tempos or keys get distinct IDs and can share the same stored audio. The host uses
 the title and tempo when present and stores the audio before accepting the next file. Dropping up to four loose
-files also calls `app_import_end` at the drop point for each, reusing ids for identical sound. Choosing up to four
+files also calls `app_import_end` at the drop point for each. Choosing up to four
 loose files places them at the marker or playhead. A folder or larger selection adds no clips. Stopping keeps
 completed files and lets work already in progress finish. In a folder, projects, Live sets and MIDI files are named and skipped.
 A loose project dropped on the app follows the Open file path, including the check for unsaved edits. A loose
