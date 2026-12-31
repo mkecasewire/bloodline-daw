@@ -136,6 +136,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Add tracks from a file…", msg: .Tracks { msg: .Choose } },
         Command { name: "Send tracks as a file…", msg: .Tracks { msg: .Send } },
         Command { name: "Open file", keys: "Ctrl+O", msg: .OpenFile, reach: .Page },
+        Command { name: "Try a variant…", msg: .Version { action: .Variants } },
         Command { name: "Earlier versions…", msg: .Version { action: .Open } },
         Command { name: "Songs…", msg: .Song { action: .Show } },
         Command { name: "Back up all songs…", msg: .Song { action: .BackUp } },

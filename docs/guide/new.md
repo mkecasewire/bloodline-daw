@@ -16,6 +16,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 - **See what your pads play.** A frame shows the cells under your pads. Click a cell to move it.
   [Launcher: Teach a box](app) learns an eight by eight grid from its corners.
   Read more in [The clip launcher](launcher.md).
+- **Try a different chorus.** Keep up to four arrangements of a song and take tracks from one into another.
+  [Try a variant…](app) Read more in [Saving and backups](storage.md).
 - **See that your Ableton track is loading.** A turning wheel appears as soon as you open a Live set and stays until the song is there. It also
   names the recording it is working on. [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
 - **Turn several tracks together.** Drag volume, pan, send or headers of chosen tracks together (hold **Alt** for one), arm them with **R**, select with **Shift+Left/Right** in the mixer, and spread pans with **Even spread**. Read more in [Mixing](mixing.md).

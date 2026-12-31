@@ -40,6 +40,7 @@ import { createLivePlay } from './live-play.js'
 import { toAudioTime } from './note-input.js'
 import { convertPluginSettings, findOnComputer, unpackSet } from './live-set.js'
 import { BACKUP_FILE, chooseFile, downloads, isDue, readBackup, readSong, writeBackup } from './backup.js'
+import { backupSongs, openVariants, readBackupSong } from './song-variants.js'
 import { lastBackup, openBackup } from './backup-panel.js'
 import { createLiveSets, indexOf, listed, walk } from './live-sets.js'
 import { createLoading } from './loading.js'
@@ -1258,6 +1259,7 @@ function changeNotes(track) {
 function perform(effect, argument) {
   if (Object.values(SONGS).includes(effect)) return enqueue(() => songs(effect, argument))
   if (effect >= 60 && effect <= 64) return listening(effect, argument)
+  if (effect === 266) return enqueue(() => openVariants({ store, save: saveCurrent, change: changeVariant, tracks: variantTracks, inform }), 0)
   if (Object.values(VERSIONS).includes(effect)) return enqueue(() => versions(effect, argument))
   if (effect >= 67 && effect <= 69) return clipJobs.perform(effect, argument, audio.preview)
   switch (effect) {
@@ -3358,7 +3360,6 @@ function sendTracks() {
 
 /** Reads a friend's tracks and has the app show them. */
 async function openTracks(file) {
-  const { exports, handle } = ui
   let tracks
   status(`Reading ${file.name}…`)
   try {
@@ -3368,7 +3369,12 @@ async function openTracks(file) {
   } finally {
     status('')
   }
-  const slices = [new TextEncoder().encode(file.name), tracks.json, Uint32Array.from(tracks.samples.keys())]
+  offerTracks(file.name, tracks)
+}
+
+function offerTracks(name, tracks) {
+  const { exports, handle } = ui
+  const slices = [new TextEncoder().encode(name), tracks.json, Uint32Array.from(tracks.samples.keys())]
   // The app says what is wrong with tracks it refuses.
   if (lend(exports, slices, (...args) => exports.app_tracks_open(handle, ...args))) friend = tracks
   ui.wake()
@@ -3849,6 +3855,39 @@ function sendTrackViews() {
   if (views.length) lend(ui.exports, [new TextEncoder().encode(JSON.stringify(views))], (ptr, length) => ui.exports.app_use_track_views(ui.handle, ptr, length))
 }
 
+/** Only the open text and its recording links change. Keep the transport where it was. */
+async function changeVariant(id) {
+  const preview = await store.readVersion(id)
+  if (!preview || !withHiddenApp((app) => loadInto(app, preview))) throw Error('This variant could not be opened.')
+  const { position, playing } = audio.playhead()
+  try {
+    await switchSong(async () => {
+      if (!(await store.switchVariant(id))) throw Error('Could not switch variants. The original is still open.')
+      replaceSong(preview)
+    })
+  } finally {
+    if (playing) playSong(position)
+    else audio.seek(position)
+    ui.exports.app_transport(ui.handle, position, playing)
+  }
+}
+
+/** Reuse the track chooser and its recording matching. Unused recordings need not be read. */
+async function variantTracks(id, name) {
+  const source = await store.readVersion(id)
+  const json = withHiddenApp((app) => {
+    if (!source || !loadInto(app, source)) throw Error('This variant could not be opened.')
+    for (const sample of savedSampleIds(source)) ui.exports.app_import_cancel(app, sample)
+    return projectJson(app)
+  })
+  const samples = new Map()
+  for (const sample of savedSampleIds(json)) {
+    const audio = await store.sample(sample, id)
+    if (audio) samples.set(sample, audio)
+  }
+  offerTracks(name, { json, samples })
+}
+
 async function restore(id) {
   const preview = await store.readVersion(id)
   if (!preview || !withHiddenApp((app) => loadInto(app, preview))) {
@@ -3978,12 +4017,12 @@ async function saveBackup(progress, signal) {
     throw error
   }
   await saveNow()
-  const songs = await store.songs()
+  const songs = await backupSongs(store)
   let result
   try {
     result = await writeBackup({
       songs, open, signal,
-      read: (id) => store.wholeSong(id),
+      read: (id) => readBackupSong(store, id),
       sounds: await mySounds.file(),
       settings: { theme: settings.get('theme'), size: settings.get('size'), carryLanes: settings.get('carryLanes'), notesHeight: settings.get('notesHeight') },
       progress: (done) => progress(done, songs.length, songs[done].name),
