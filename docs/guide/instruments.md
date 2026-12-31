@@ -107,13 +107,16 @@ last until you copy something else or close the page.
   left for a hollow reed or right for a stronger octave. **Comb** cuts repeating gaps,
   **Spread** pulls octaves apart for a bell sound and **Noise** adds air.
   Raise **Damping** to make the highest tones fade first.
-- **Organ** mixes nine drawbars. Raise the shorter stops for brightness.
-  **Rotor depth** adds a rotating speaker. Under **Rotor speed**, **Off**
-  means slow and **On** means fast. **Spin time** sets how long the change
-  takes. Try **Soft reed** and **Spinning brass**, then **Gospel shout**, **Reggae bubble** and **Great church organ**.
+- **Organ** mixes nine drawbars. Pull one down for more of it: the ones on the left are low, the ones on
+  the right are high and bright. Hold Shift for steps between the numbers. Under **Registration**, click
+  the numbers to type all nine at once, such as 88 8000 000. **Rotor depth** adds a rotating speaker, and
+  **Fast** and **Slow** switch it. **Spin time** sets how long the change takes, and the picture turns
+  at the speed it has reached. Try **Soft reed** and **Spinning brass**, then **Gospel shout**,
+  **Reggae bubble** and **Great church organ**.
 - **Electric piano** responds to how hard you play. Raise **Hammer hardness** for
-  a brighter strike or **Pickup colour** for more bite. **Tremolo depth** adds
-  a pulse. Compare **Felt hammers** and **Bell attack**, or **Round mellow keys** and **Chopped keys**.
+  a brighter strike or **Pickup colour** for more bite. The pictures show the hammer, the pickup and the wave
+  they make. **Tremolo depth** adds a pulse. Compare **Felt hammers** and **Bell attack**, or
+  **Round mellow keys** and **Chopped keys**.
 - **Strings** plays plucked strings, struck bars or an electric piano. Choose under **Model**.
   Its presets range from guitars, basses and a harp to a kalimba, a marimba, a music box and a singing bowl.
   Drag a knob up or down, or turn the wheel over it. Hold Shift for fine changes, double-click to
@@ -481,6 +484,15 @@ drum that is played, open the menu of the track and choose **Sound and layers**,
 the effects, volume and automation of the track are now on a group around the new tracks. Pads with the
 same **Choke group** stay together on one track. Remove effects on notes, such as Scale, first.
 
+## Try the sound with the keys below
+
+Two octaves of keys are below every instrument. Press one to hear the instrument, or drag along them. They
+show the notes that sound, also those of the song. **Lower** and **Higher** move them by an octave. On drums and
+on SF2 or SFZ instruments the keys without a sound are grey.
+
+**Hide** beside them takes them away, and **Keyboard** at the top of the panel brings them back. In a narrow window without that button, press
+**Ctrl+K** and search for **Keys below the instrument on or off**. They hide by themselves where the window is too low.
+
 ## Layer instruments on the same notes
 
 Press **Add a layer** in the instrument panel, choose a second instrument, and both play the same notes. The new track
@@ -510,7 +522,7 @@ If you delete the source, the line at the bottom names the tracks that lose its 
 ## Load an SF2 or SFZ instrument
 
 Drop an `.sf2` or `.sf3` file or the folder of an `.sfz` instrument on Bloodline to play a recorded
-piano, strings or a drum kit. See [SF2 and SFZ instruments](soundfonts.md).
+piano, strings or a drum kit. The panel shows which keys play which recordings. See [SF2 and SFZ instruments](soundfonts.md).
 
 ## Use a VST3 instrument
 
@@ -527,6 +539,16 @@ whether Bloodline may use MIDI; choose **Allow MIDI** in the panel if you said n
    pressure and the notes you play live all go to the device.
 3. To pick a sound, set **Program** from 1 to 128. Some devices also need **Bank** (controller 0) and
    **Fine bank** (controller 32). At **None**, Bloodline sends nothing and the device keeps the sound you chose on it.
+
+Bloodline sends the program when you open the song and each time you press Play. If you switched the device on later or
+turned its knobs, press **Send now** to send the program and all values of the track again.
+
+To choose sounds by name, click **Programs…** beside the output. Type a name for the program that is set, or press
+**Open a list…** and choose a text file with one program to a line, such as `5 Electric piano`. A line `Bank 2` or
+`Bank 2 32` says in which bank the lines after it are. Then click a name to hear it on the device.
+
+For another sound later in the song, right-click **Program**, choose **Show automation lane** and add a point where it
+begins. The device keeps each program until the next point, and gets the new one just before the note.
 
 Up to eight knobs of the device can follow the song. Look up their numbers in its manual, for example 74 for
 the cutoff, and set them under **MIDI number**. The slider above then moves the knob, and you can automate it: right-click it and
