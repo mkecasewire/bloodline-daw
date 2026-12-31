@@ -39,9 +39,17 @@ struct Band {
 }
 
 fn Band.new(hz: f64, q: f64, rate: f64) -> Band {
-    let w = std.f64.TAU * std.num.min(hz, 0.45 * rate) / rate
+    let at = std.num.min(hz, 0.45 * if fine(rate) { 48000.0 } else { rate })
+    let w = std.f64.TAU * at / rate
     let alpha = std.f64.sin(w) / (2.0 * q)
-    Band { a: alpha / (1.0 + alpha), b: 2.0 * std.f64.cos(w) / (1.0 + alpha), c: (alpha - 1.0) / (1.0 + alpha), fine: fine(rate) }
+    let gain = 1.0
+    if fine(rate) {
+        // At 48,000 Hz a bell so near half the rate is narrower. The gain makes up for what the mean takes from its centre.
+        let warped = std.f64.tan(0.5 * w)
+        gain = 1.0 + warped * warped
+        alpha *= rate / 48000.0 * warped / std.f64.tan(std.f64.PI * at / 48000.0) / gain
+    }
+    Band { a: gain * alpha / (1.0 + alpha), b: 2.0 * std.f64.cos(w) / (1.0 + alpha), c: (alpha - 1.0) / (1.0 + alpha), fine: fine(rate) }
 }
 
 @inline

@@ -7,13 +7,5 @@ fn rate_above(rate: f64) -> f64 { std.f64.max(1.0, rate / 48_000.0) }
 /// The level of white noise with as much below 20 kHz as at 48,000 Hz.
 fn noise_lift(rate: f64) -> f32 { std.f64.sqrt(rate_above(rate)).to_f32() }
 
-/// How much of the high pass a low pass takes along above 72,000 Hz, for a cutoff and rate in Hz. It then falls to nothing at
-/// 24,000 Hz, as at a rate of 48,000 Hz, and its top is as soft. The higher the cutoff, the less there is to soften.
-fn low_pass_top(hz: f64, rate: f64) -> f32 {
-    if rate < 72_000.0 { return 0.0 }
-    let g = std.f64.tan(std.f64.PI * hz / rate) / std.f64.tan(std.f64.PI * 24_000.0 / rate)
-    (g * g * std.f64.max(0.0, 1.0 - 2.5 * g * g)).to_f32()
-}
-
 /// The frames in about the time of one at 48,000 Hz, from 1 to 4.
 fn rate_gap(rate: f64) -> u64 { std.f64.clamp(std.f64.round(rate / 48_000.0), 1.0, 4.0).to_u64() }

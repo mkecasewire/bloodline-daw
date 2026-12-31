@@ -98,8 +98,8 @@ priv fn new_saturator(rate: f64) -> Saturator {
     let dc_g = g / (1.0 + g)
     let tone_l = svf64_new()
     let tone_r = svf64_new()
-    svf64_tune_low(mut tone_l, rate, SAT_TONE_OFF, SAT_TONE_Q)
-    svf64_tune_low(mut tone_r, rate, SAT_TONE_OFF, SAT_TONE_Q)
+    svf64_tune_butterworth(mut tone_l, rate, SAT_TONE_OFF)
+    svf64_tune_butterworth(mut tone_r, rate, SAT_TONE_OFF)
     let unit = Glide { now: 1.0, target: 1.0, step: 1.0, left: 0 }
     Saturator {
         rate
@@ -138,8 +138,8 @@ priv fn saturator_set(mut u: Saturator, index: u64, value: f64, snap: bool) {
             exp_glide_to(mut u.tone_freq, value, n)
             glide_to(mut u.tone_bypass, if value >= SAT_TONE_OFF { 1.0 } else { 0.0 }, n)
             if snap {
-                svf64_tune_low(mut u.tone_l, u.rate, u.tone_freq.now, SAT_TONE_Q)
-                svf64_tune_low(mut u.tone_r, u.rate, u.tone_freq.now, SAT_TONE_Q)
+                svf64_tune_butterworth(mut u.tone_l, u.rate, u.tone_freq.now)
+                svf64_tune_butterworth(mut u.tone_r, u.rate, u.tone_freq.now)
             }
         }
         catalog.SAT_OUTPUT => exp_glide_to(mut u.output, db_to_gain(value), n)
@@ -172,8 +172,8 @@ priv fn saturator_reset(mut u: Saturator) {
     u.dc_s_r = 0.0
     svf64_reset(mut u.tone_l)
     svf64_reset(mut u.tone_r)
-    svf64_tune_low(mut u.tone_l, u.rate, u.tone_freq.now, SAT_TONE_Q)
-    svf64_tune_low(mut u.tone_r, u.rate, u.tone_freq.now, SAT_TONE_Q)
+    svf64_tune_butterworth(mut u.tone_l, u.rate, u.tone_freq.now)
+    svf64_tune_butterworth(mut u.tone_r, u.rate, u.tone_freq.now)
     for i in 0..SAT_DRY_LEN {
         u.dry_l[i] = 0.0
         u.dry_r[i] = 0.0
@@ -297,8 +297,8 @@ priv fn saturator_process(mut u: Saturator, mut left: [f32], mut right: [f32]) {
         let drive = exp_glide_next(mut u.drive)
         if u.tone_freq.left > 0 {
             let freq = exp_glide_next(mut u.tone_freq)
-            svf64_tune_low(mut u.tone_l, u.rate, freq, SAT_TONE_Q)
-            svf64_tune_low(mut u.tone_r, u.rate, freq, SAT_TONE_Q)
+            svf64_tune_butterworth(mut u.tone_l, u.rate, freq)
+            svf64_tune_butterworth(mut u.tone_r, u.rate, freq)
         }
         let tone_bypass = glide_next(mut u.tone_bypass)
         let out_gain = exp_glide_next(mut u.output)

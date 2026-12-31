@@ -42,11 +42,9 @@ priv fn low_cut(hz: f64, q: f64, rate: f64) -> [f64; 6] {
     [a1, a2, a3, 1.0, -k, -1.0]
 }
 priv fn high_cut(hz: f64, q: f64, rate: f64) -> [f64; 6] {
-    let (a1, a2, a3, k) = section(hz, q, rate)
-    // Above 72,000 Hz a share of the high pass takes the top away as at 48,000 Hz, where nothing is left at half the rate.
-    let zero = std.f64.tan(PI * hz / rate) / std.f64.tan(PI * 24_000.0 / rate)
-    let top = if rate < 72_000.0 { 0.0 } else { zero * zero }
-    [a1, a2, a3, top, -k * top, 1.0 - top]
+    let low = rates.low_pass(hz, q, rate)
+    let (a1, a2, a3, k) = section(low.hz, low.q, rate)
+    [a1, a2, a3, low.high, k * (low.band - low.high), 1.0 - low.high]
 }
 priv fn bell(hz: f64, q: f64, db: f64, rate: f64) -> [f64; 6] {
     let a = std.f64.pow(10.0, db / 40.0)

@@ -45,7 +45,7 @@ struct Quad {
     /// The time over which a jump is rounded, a frame or that of one at 48,000 Hz, as a part of the cycle; and one over that.
     round: simd<f32, 4>
     per_step: simd<f32, 4>
-    /// At a fine rate the lowest two formants take this much of the high pass along, see `low_pass_top`; and their widths over frequencies.
+    /// At a fine rate the lowest two formants take this much of the high pass along, see `rates.low_pass`; and their widths over frequencies.
     fine: bool = false
     top: [simd<f32, 4>; 2]
     ring: [simd<f32, 4>; 2]
@@ -352,7 +352,7 @@ priv fn loudness_in(formants: [f64; 5], widths: [f64; 5], hz: f64, tone: f64, sh
 @inline(always)
 priv fn Quad.shape(mut x: Quad, hz: [f64; 5], throats: simd<f32, 4>, widths: [f64; 5], rate: f32) {
     let pi = std.f32.PI
-    // These lie far below 24,000 Hz, where a filter at 48,000 Hz has two zeros. A little over twice the share of `low_pass_top` stands for both and for the formants above.
+    // These lie far below 24,000 Hz, where a filter at 48,000 Hz has two zeros. A little over twice the share of one zero stands for both and for the formants above.
     let fine_top = if rate < 72_000.0 { 0.0f32 } else { 2.3 / std.f32.pow(std.f32.tan(pi * 24_000.0 / rate), 2.0) }
     for f in 0..FORMANTS {
         let place = each(hz[f].to_f32() / rate) * throats

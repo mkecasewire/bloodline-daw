@@ -52,8 +52,9 @@ priv fn band_coefs(v: [f64], rate: f64) -> Coefs {
         catalog.HIGH_SHELF => Coefs { g: w * std.f64.sqrt(a), k, m0: a * a, m1: k * (1.0 - a) * a, m2: 1.0 - a * a }
         catalog.LOW_CUT => Coefs { g: w, k, m0: 1.0, m1: -k, m2: -1.0 }
         _ => {
-            let top = low_pass_top(freq, rate)
-            Coefs { g: w, k, m0: top, m1: -k * top, m2: 1.0 - top }
+            let low = rates.low_pass(freq, v[BAND_Q], rate)
+            if rate < rates.FINE_RATE { Coefs { g: w, k, m0: 0.0, m1: 0.0, m2: 1.0 } }
+            else { Coefs { g: std.f64.tan(3.141592653589793 * low.hz / rate), k: 1.0 / low.q, m0: low.high, m1: (low.band - low.high) / low.q, m2: 1.0 - low.high } }
         }
     }
     if v[BAND_ON] == 0.0 { Coefs { g: c.g, k: c.k } } else { c }

@@ -243,6 +243,6 @@ test "the low pass of the synth is a plain one at every rate, since its voices r
         let i = plain(0.0, rate)
         assert i.note_on(57, 1.0)
         let _ = play(mut i, [], 1000)
-        for a in i.analogs { for t in a.tones { assert t.filter.top == 0.0 } }
+        for a in i.analogs { for t in a.tones { assert t.filter.low[0].high == 0.0 && t.filter.low[0].band == 0.0 } }
     }
 }

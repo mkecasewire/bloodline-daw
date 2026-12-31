@@ -151,8 +151,9 @@ priv struct Svf64 {
     a3: f64 = 0.0
     s1: f64 = 0.0
     s2: f64 = 0.0
-    /// What a low pass takes along of the high pass, see `svf64_tune_low`.
-    top: f64 = 0.0
+    /// The shares of the band pass and the high pass in a low pass, see `svf64_tune_low`.
+    band: f64 = 0.0
+    high: f64 = 0.0
 }
 
 /// A silent filter; call `svf64_tune` before filtering.
@@ -173,25 +174,23 @@ priv fn svf64_tune(mut f: Svf64, rate: f64, freq: f64, q: f64) {
     f.a3 = g * a2
 }
 
-/// Tunes a low pass at the rate of the song. Above 72,000 Hz it takes some of the high pass along, so that it falls to nothing at
-/// 24,000 Hz as at a rate of 48,000 Hz, and its top is as soft.
-priv fn svf64_tune_low(mut f: Svf64, rate: f64, freq: f64, q: f64) {
-    svf64_tune(mut f, rate, freq, q)
-    f.top = low_pass_top(freq, rate)
+/// Tunes a low pass at the rate of the song, which sounds the same at 96,000 Hz as at 48,000 Hz, see `rates.low_pass`.
+priv fn svf64_tune_low(mut f: Svf64, rate: f64, freq: f64, q: f64) { svf64_tune_as(mut f, rate, rates.low_pass(freq, q, rate)) }
+
+/// The same for a Q of 0.7071, in phase, for a filter that is mixed with the sound that goes past it.
+priv fn svf64_tune_butterworth(mut f: Svf64, rate: f64, freq: f64) { svf64_tune_as(mut f, rate, rates.butterworth(freq, rate)) }
+
+priv fn svf64_tune_as(mut f: Svf64, rate: f64, low: rates.LowPass) {
+    svf64_tune(mut f, rate, low.hz, low.q)
+    f.band = low.band
+    f.high = low.high
 }
 
-/// The share of the high pass for that. The higher the cutoff, the less there is to soften.
-fn low_pass_top(freq: f64, rate: f64) -> f64 {
-    if rate < 72_000.0 { return 0.0 }
-    let g = std.f64.tan(PI_F64 * freq / rate) / std.f64.tan(PI_F64 * 24_000.0 / rate)
-    g * g * std.f64.max(0.0, 1.0 - 2.5 * g * g)
-}
-
-/// Advances one sample of a filter that `svf64_tune_low` tuned.
+/// Advances one sample of a filter that one of these tuned.
 @inline
 priv fn svf64_step_low(mut f: Svf64, x: f64) -> f64 {
-    let (low, _, high) = svf64_step(mut f, x)
-    if f.top == 0.0 { low } else { low + f.top * high }
+    let (low, band, high) = svf64_step(mut f, x)
+    if f.band == 0.0 && f.high == 0.0 { low } else { low + f.band * band + f.high * high }
 }
 
 /// Advances one sample and returns `(lp, bp, hp)` with unity (0 dB) peak gain on `bp`,

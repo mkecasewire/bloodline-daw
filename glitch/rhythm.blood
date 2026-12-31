@@ -19,15 +19,11 @@ priv struct Sweep {
     high_mix: f64 = 0.0
 }
 
-priv fn filter_sample(mut filter: audio.CytomicSvf, input: f32, hz: f32, rate: f32, mix: f32) -> f32 {
-    filter.set_params_at_sr(hz, 0.70710678, rate)
+priv fn filter_sample(mut filter: audio.CytomicSvf, input: f32, tuned: rates.LowPass, rate: f32, mix: f32) -> f32 {
+    filter.set_params_at_sr(tuned.hz.to_f32(), tuned.q.to_f32(), rate)
     let (low, high) = filter.step_lp_hp(input)
     filter.flush_denorm()
-    // Above 72,000 Hz a share of the high pass takes the top away as at 48,000 Hz, where nothing is left at half the rate.
-    if rate >= 72_000.0 {
-        let g = std.f32.tan(std.f32.PI * hz / rate) / std.f32.tan(std.f32.PI * 24_000.0 / rate)
-        low += g * g * std.f32.max(0.0, 1.0 - 2.5 * g * g) * high
-    }
+    if tuned.band != 0.0 || tuned.high != 0.0 { low += tuned.band.to_f32() * (input - low - high) + tuned.high.to_f32() * high }
     low * (1.0 - mix) + high * mix
 }
 
@@ -52,7 +48,7 @@ priv fn sweep_step(mut s: Sweep, left: f32, right: f32, beat: f64, rate: f64, hi
         let fade = 200.0 / rate
         s.high_mix += std.f64.clamp(mode - s.high_mix, -fade, fade)
     }
-    let hz = std.f64.exp2(s.log_hz).to_f32()
+    let tuned = rates.butterworth(std.f64.exp2(s.log_hz), rate)
     let mix = s.high_mix.to_f32()
-    (filter_sample(mut s.left, left, hz, rate.to_f32(), mix), filter_sample(mut s.right, right, hz, rate.to_f32(), mix))
+    (filter_sample(mut s.left, left, tuned, rate.to_f32(), mix), filter_sample(mut s.right, right, tuned, rate.to_f32(), mix))
 }

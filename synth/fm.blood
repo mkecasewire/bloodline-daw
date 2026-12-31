@@ -166,7 +166,7 @@ fn FmTone.aim(mut t: FmTone, n: Note, values: Values, course: Course, rate: f64,
     if t.filtered {
         let octaves = values.now(catalog.FM_CUTOFF) + sway.octaves
         let q = audio.fast_exp2((4.5 * values.now(catalog.FM_RESONANCE) - 0.5).to_f32())
-        t.filter.aim(audio.fast_exp2(octaves.to_f32()), q, rate.to_f32(), true)
+        t.filter.aim(audio.fast_exp2(octaves.to_f32()), q, rate.to_f32(), true, true)
     }
     (moved, std.f64.max(0.0, 1.0 + sway.shape))
 }

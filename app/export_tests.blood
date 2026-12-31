@@ -240,6 +240,18 @@ test "a finer export says how long it takes and which tracks stay as they are" {
     assert r.m.song.freeze([(track, made)])
     r.redraw()
     assert r.m.as_they_are() == "Taken as they are: Voice"
+    // A plugin counts while it is on, also on Main.
+    let plugin = r.m.song.add_plugin(0, "AB12", "Echo", "", 0) ?? 0
+    assert r.m.as_they_are() == "Taken as they are: Voice, Main"
+    assert r.m.song.set_device_on(plugin, false) && r.m.song.unfreeze([track])
+    assert r.m.as_they_are() == ""
+    // Opened for tracks on their own there is nothing to try. "Whole mix" then asks for the time.
+    r.m.on_export(.Tracks { on: true })
+    r.m.export_ui.finer_note = ""
+    r.m.open_export()
+    assert r.m.export_ui.finer_note == ""
+    r.m.on_export(.Tracks { on: false })
+    assert r.m.export_finer() && r.m.export_ui.finer_note == FINER_TRIAL
     // It is remembered.
     let other = dialog()
     assert other.m.load_export_prefs(std.bytes.of_str(r.m.export_settings_json())) && other.m.export_ui.finer

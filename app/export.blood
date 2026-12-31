@@ -352,10 +352,12 @@ pub fn Model.export_finer(m: Model) -> bool { m.export_ui.finer && m.can_be_fine
 
 priv fn Model.can_be_finer(m: Model) -> bool { !m.export_ui.stems && !m.export_ui.dawproject && m.export_project_rate() <= 96000 }
 
-// The tracks whose sound was made before at the usual rate, in one line, or nothing.
+// The tracks whose sound was made before at the usual rate, in one line, or nothing. A plugin that is off or missing makes none.
 fn Model.as_they_are(m: Model) -> str {
     let p = m.song.project()
-    let names = [t.name.clone() for t in p.tracks if t.plays_frozen(p.bpm) || t.instrument is .Some(d) && d.plugin is .Some(_) || t.effects.view_of().any({ d => d.plugin is .Some(_) })]
+    let plugged = m.song.plugin_tracks()
+    let names = [t.name.clone() for t in p.tracks if t.plays_frozen(p.bpm) || plugged.view_of().any({ id => id == t.id })]
+    if m.song.plugin_on_main() { names.push("Main") }
     if names.is_empty() { "" } else { short_names("Taken as they are: ", names) }
 }
 
@@ -405,7 +407,7 @@ pub fn Model.on_export(mut m: Model, act: ExportAct) {
             let parts = !m.export_parts().is_empty()
             m.open_export()
             if m.menu is .Export {
-                if parts { m.export_ui.range = .Parts; m.export_ui.stems = false; m.export_ui.with_film = false }
+                if parts { m.export_ui.range = .Parts; m.export_ui.stems = false; m.export_ui.with_film = false; try_finer(mut m) }
                 else { m.menu = .None; m.notice = "Name the parts of the song first, with Shift+M at the start marker." }
             }
         }
@@ -422,6 +424,7 @@ pub fn Model.on_export(mut m: Model, act: ExportAct) {
             m.open_export()
             m.export_ui.with_film = true
             m.export_ui.stems = false
+            try_finer(mut m)
         }
         .Details { on } => { m.menu = .Export; m.export_ui.details = on }
         .CopyChapters => { m.menu = .Export; m.ask(EXPORT_WAV, 1.0) }
@@ -512,8 +515,8 @@ pub fn Model.on_export(mut m: Model, act: ExportAct) {
                     m.export_ui.normalize = on
                     if on { m.export_ui.target_tenths = target_tenths }
                 }
-                .Tracks { on } => { m.export_ui.stems = on; m.export_ui.dawproject = false }
-                .Dawproject { on } => { m.export_ui.dawproject = on; if on { m.export_ui.stems = false } }
+                .Tracks { on } => { m.export_ui.stems = on; m.export_ui.dawproject = false; try_finer(mut m) }
+                .Dawproject { on } => { m.export_ui.dawproject = on; if on { m.export_ui.stems = false } else { try_finer(mut m) } }
                 .ToggleAbletonSound => { m.export_ui.ableton_sound = !m.export_ui.ableton_sound }
                 .ToggleDawprojectInstruments => { m.export_ui.dawproject_instruments = !m.export_ui.dawproject_instruments }
                 .ToggleDawprojectReplace => { m.export_ui.dawproject_replace = !m.export_ui.dawproject_replace }

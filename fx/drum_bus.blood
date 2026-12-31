@@ -144,7 +144,7 @@ priv fn new_drum_bus(rate: f64) -> DrumBus {
     let low = svf64_new()
     svf64_tune(mut low, rate, DB_KICK_HZ, SAT_TONE_Q)
     let damp = svf64_new()
-    svf64_tune_low(mut damp, rate, catalog.DB_DAMP_OFF, SAT_TONE_Q)
+    svf64_tune_butterworth(mut damp, rate, catalog.DB_DAMP_OFF)
     let root = std.f64.sqrt(1.0 + DB_WARM_BIAS * DB_WARM_BIAS)
     DrumBus {
         rate
@@ -232,8 +232,8 @@ priv fn DrumBus.find_squeeze(mut u: DrumBus) {
 }
 
 priv fn DrumBus.tune_damp(mut u: DrumBus) {
-    svf64_tune_low(mut u.damp[0], u.rate, u.damp_hz.now, SAT_TONE_Q)
-    svf64_tune_low(mut u.damp[1], u.rate, u.damp_hz.now, SAT_TONE_Q)
+    svf64_tune_butterworth(mut u.damp[0], u.rate, u.damp_hz.now)
+    svf64_tune_butterworth(mut u.damp[1], u.rate, u.damp_hz.now)
 }
 
 @budget(max_heap_allocs: 0)
