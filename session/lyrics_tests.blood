@@ -124,7 +124,7 @@ test "text has the chords above the words" {
 test "text has the chords once when two lines begin together" {
     let s = timed_lines([2.0, 2.0])
     assert s.fill_chords(0.0, 0.0, [chord_from("Am", 0.0, 4.0)])
-    assert s.write_lyrics(.Text, 0.0) == "Am\nLine 1\nAm\nLine 2\n"
+    assert s.write_lyrics(.Text, 0.0) == "Am\nAm\nLine 1\nLine 2\n"
 }
 
 test "a song keeps its lyrics, one without them does not grow, and damaged ones are refused" {
@@ -143,6 +143,20 @@ test "a song keeps its lyrics, one without them does not grow, and damaged ones 
         let bad = saved.replace(from, to)
         assert bad != saved && load_reason(mut copy, bad) == "invalid lyrics" && copy.save() == empty
     }
+    // Chords above a line go along with it, and those that cannot be are refused.
+    let two = [LineChord { at: 0, name: "Am" }, LineChord { at: 6, name: "C7(b9)/G" }]
+    assert s.place_line_chords(0, two) && !s.place_line_chords(0, [LineChord { at: 3, name: "" }]) && !s.place_line_chords(9, two)
+    let placed = s.save()
+    copy.load(std.bytes.of_str(placed))?
+    assert copy.save() == placed && copy.lyrics()[0].chords == two.to_vec()
+    for (from, to) in [("\"at\":6", "\"at\":600"), ("\"at\":0", "\"at\":7"), ("C7(b9)/G", ""), ("C7(b9)/G", "C".repeat(25))] {
+        let bad = placed.replace(from, to)
+        assert bad != placed && load_reason(mut copy, bad) == "invalid lyrics" && copy.save() == placed
+    }
+    // In a shorter line they stay inside.
+    assert s.set_lyric_text(0, "Boat") && s.lyrics()[0].chords[1].at == 4 && s.undo()
+    assert s.time_lyric(0, .Some(1.0)) && s.clear_line_chords() && s.lyrics()[0].chords.is_empty()
+    for _ in 0..3 { assert s.undo() }
     // Words are not sound: a frozen track stays as it is.
     assert s.undo() && s.undo() && s.save() == empty
 }

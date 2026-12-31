@@ -123,3 +123,22 @@ test('a dropped sample stops, and can be had again', async () => {
   await s.answer()
   assert.equal(s.log.length - from, 30)
 })
+
+test('a sound that undo took away before it was read is no fault, and comes once it is back', async () => {
+  const seconds = {}
+  const { uploads, log, reads, answer } = setup({ seconds })
+  await uploads.provide(7)
+  seconds[7] = 1
+  const soon = uploads.want(new Map([[7, undefined]]), (error) => assert.fail(error))
+  await answer()
+  await soon
+  assert.deepEqual(reads, [7, 7])
+  assert.deepEqual(log, ['7:0'])
+})
+
+test('a provided sound that a plan plays meanwhile is still reported when it is missing', async () => {
+  const { uploads } = setup()
+  const done = uploads.provide(7)
+  uploads.want(new Map([[7, undefined]]), assert.fail)
+  await assert.rejects(done, /missing from storage/)
+})

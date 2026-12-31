@@ -278,7 +278,7 @@ struct Moment {
 fn Engine.moment(e: Engine, ahead: u64) -> Moment {
     Moment {
         pos: if e.playing { e.pos + ahead } else { e.pos }, playing: e.playing, since: e.since + ahead
-        last_wrap: e.last_wrap, wrapped_at: e.wrapped_at, clock: e.pos + ahead + if e.tailing { e.tail } else { 0 }, rate: e.rate
+        last_wrap: e.last_wrap, wrapped_at: e.wrapped_at, clock: e.place() + ahead, rate: e.rate
     }
 }
 
@@ -294,4 +294,4 @@ fn Moment.frame(m: Moment, behind: u64) -> u64 {
 }
 
 /// The same on the clock of motions, which runs on after a stop.
-fn Moment.motions_at(m: Moment, late: u64) -> u64 { if m.playing { m.frame(late) } else { m.clock } }
+fn Moment.motions_at(m: Moment, late: u64) -> u64 { if m.playing { m.frame(late) } else { std.u64.saturating_sub(m.clock, late) } }

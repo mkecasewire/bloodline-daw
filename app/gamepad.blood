@@ -1,0 +1,332 @@
+/// Playing with a game controller: the panel with its picture, and what each button plays. See "Game controllers" in
+/// docs/architecture.md. The host reads the controller (`web/gamepad.js`); nothing of the panel is in the project.
+namespace app;
+
+// The numbers of the buttons are those of the browser's standard layout.
+priv const GAMEPAD_BUTTONS: u64 = 17
+priv const GAMEPAD_NAMES: [str; 17] = [
+    "Bottom button", "Right button", "Left button", "Top button", "Left shoulder", "Right shoulder", "Left trigger", "Right trigger"
+    "Select", "Start", "Left stick", "Right stick", "Cross up", "Cross down", "Cross left", "Cross right", "Middle button",
+]
+// The buttons that play, from low to high: both groups from the bottom clockwise.
+priv const GAMEPAD_NOTES: [u64; 8] = [13, 14, 12, 15, 0, 2, 3, 1]
+priv const LEFT_SHOULDER: u64 = 4
+priv const RIGHT_SHOULDER: u64 = 5
+priv const LEFT_TRIGGER: u64 = 6
+priv const RIGHT_TRIGGER: u64 = 7
+/// How many settings the right stick moves.
+pub const STICK_KNOBS: u64 = 2
+priv const LOWEST_OCTAVE: i32 = 1
+priv const HIGHEST_OCTAVE: i32 = 7
+
+priv const GAMEPAD_W: f64 = 560.0
+priv const GAMEPAD_H: f64 = 338.0
+
+/// What the panel is set to, and what the controller does now.
+pub struct Gamepad {
+    pub on: bool = false
+    /// Goes on reading with the panel closed while a track can play.
+    pub kept: bool = false
+    pub drums: bool = false
+    /// The shoulder buttons play chords and do not change the octave.
+    pub chords: bool = false
+    pub octave: i32 = 4
+    /// Drums: the second eight pads.
+    pub more_pads: bool = false
+    /// 0 without a controller, 1 with one, 2 with one whose buttons may lie elsewhere.
+    pub connected: u32 = 0
+    pub held: [bool; 17] = [false; 17]
+    /// Those that went down for something learned, so they do not change what the others play.
+    pub elsewhere: [bool; 17] = [false; 17]
+    /// Both sticks, from −1 to 1, across and then down, and the two triggers.
+    pub moved: [f64; 6] = [0.0; 6]
+    /// The button that the line below the picture is about.
+    pub at: u64 = 13
+    // The key of a song without one, as it was when the panel opened, so that playing does not move the notes.
+    priv guess: session.SongKey = session.SongKey { tonic: 0, scale: 0 }
+}
+
+@derive(Copy, Eq)
+pub enum GamepadMsg {
+    Toggle
+    Keep
+    Drums
+    Chords
+    /// Shows what a button does.
+    Pick { button: u64 }
+    /// Takes away what the chosen button has learned.
+    Forget
+}
+
+/// Opens or closes the panel. Only one panel for playing has room at a time.
+pub fn Model.use_gamepad(mut m: Model, on: bool) {
+    if on && m.live_play.on { m.use_keys(false) }
+    if on && m.chord_pads.on { m.use_pads(false) }
+    if on {
+        m.gamepad.guess = m.song.chord_key()
+        m.gamepad.drums = m.gamepad_kit().is_some()
+    }
+    m.gamepad.on = on
+}
+
+/// Handles a message of the panel.
+pub fn Model.on_gamepad(mut m: Model, msg: GamepadMsg) {
+    match msg {
+        .Toggle => m.use_gamepad(!m.gamepad.on)
+        .Keep => m.gamepad.kept = !m.gamepad.kept
+        .Drums => m.gamepad.drums = !m.gamepad.drums
+        .Chords => m.gamepad.chords = !m.gamepad.chords
+        .Pick { button } => if button < GAMEPAD_BUTTONS { m.gamepad.at = button }
+        .Forget => if m.gamepad_learned(m.gamepad.at) is .Some((index, _)) { m.ask(CONTROLLERS, CTRL_REMOVE_BASE + index.to_f64()) }
+    }
+}
+
+/// Whether the host should read a controller now.
+pub fn Model.wants_gamepad(m: Model) -> bool { m.gamepad.on || (m.gamepad.kept && m.live_track() != 0) }
+
+/// How many settings can be turned by hand: with the knobs of a MIDI controller or a stick.
+pub fn Model.knobs_reached(m: Model) -> u64 { if m.wants_gamepad() { std.num.max(m.knobs.count, STICK_KNOBS) } else { m.knobs.count } }
+
+// The instrument with pads on the track that is played, if it is one.
+priv fn Model.gamepad_kit(m: Model) -> Option<session.Device> {
+    let t = m.song.track(m.live_track()) ?? return .None
+    let x = t.instrument ?? return .None
+    if x.kind == catalog.DRUMS || x.kind == catalog.DRUM_SYNTH || x.kind == catalog.ACOUSTIC_KIT { .Some(x.clone()) } else { .None }
+}
+
+// What a button was given by hand, with its place in the list of assignments. The host names a button there in `formatBinding`.
+fn Model.gamepad_learned(m: Model, button: u64) -> Option<(u64, str)> {
+    if !(m.controllers.state is .Connected | .Learning) { return .None }
+    let end = " (game controller button ${button + 1})"
+    for i in 0..m.controllers.assigned.len() {
+        let text = m.controllers.assigned[i]
+        if text.ends_with(end) { return .Some((i, text[0..text.len() - end.len()].clone())) }
+    }
+    .None
+}
+
+/// The keys that a button plays now, from low to high.
+pub fn Model.gamepad_keys(m: Model, button: u64) -> Vec<i32> {
+    let g = m.gamepad
+    let place = GAMEPAD_NOTES.find_index({ b => b == button }) ?? return []
+    if g.drums { return [catalog.DRUM_FIRST.to_i32() + place.to_i32() + if g.more_pads { 8 } else { 0 }] }
+    let key = m.song.song_key() ?? g.guess
+    let steps = session.SONG_SCALES[key.scale.to_u64()].intervals()
+    // A shoulder button adds every second note of the scale: three make a chord, and the right one adds the seventh.
+    let count: u64 = if !g.chords { 1 } else if g.held[RIGHT_SHOULDER] && !g.elsewhere[RIGHT_SHOULDER] { 4 } else if g.held[LEFT_SHOULDER] && !g.elsewhere[LEFT_SHOULDER] { 3 } else { 1 }
+    let out: Vec<i32> = []
+    for i in 0..count {
+        let step = place + 2 * i
+        let pitch = (g.octave + 1 + (step / steps.len()).to_i32()) * 12 + key.tonic.to_i32() + steps[step % steps.len()]
+        if pitch < 128 { out.push(pitch) }
+    }
+    out
+}
+
+// What a shoulder button does by itself.
+fn Model.press_shoulder(mut m: Model, up: bool) {
+    if m.gamepad.drums { m.gamepad.more_pads = up }
+    else if !m.gamepad.chords { m.gamepad.octave = std.num.min(HIGHEST_OCTAVE, std.num.max(LOWEST_OCTAVE, m.gamepad.octave + if up { 1 } else { -1 })) }
+}
+
+// See `app_gamepad_button`.
+fn Model.press_gamepad(mut m: Model, index: u64, down: u32) -> f64 {
+    m.gamepad.held[index] = down != 0
+    m.gamepad.elsewhere[index] = down == 2
+    m.stale = true
+    if down == 0 { return 0.0 }
+    m.gamepad.at = index
+    if down == 2 { return 0.0 }
+    if index == LEFT_SHOULDER || index == RIGHT_SHOULDER { m.press_shoulder(index == RIGHT_SHOULDER) }
+    let (sum, place) = (0.0f64, 1.0f64)
+    for p in m.gamepad_keys(index) { sum += p.to_f64() * place; place *= 128.0 }
+    sum
+}
+
+// The panel
+
+// The settings that the right stick moves, by name.
+priv fn Model.stick_names(m: Model) -> Vec<str> {
+    let all = m.followed()
+    [control_name(m, of).1.clone() for of in all[0..std.num.min(all.len(), STICK_KNOBS)]]
+}
+
+// What a button does, in the few letters that fit on it.
+priv fn Model.gamepad_short(m: Model, button: u64, kit: Vec<str>) -> str {
+    if m.gamepad_learned(button).is_some() { return "Learned" }
+    let g = m.gamepad
+    if button == LEFT_SHOULDER { return if g.drums { "Pads 1–8" } else if g.chords { "Chord" } else { "Octave down" } }
+    if button == RIGHT_SHOULDER { return if g.drums { "Pads 9–16" } else if g.chords { "Seventh chord" } else { "Octave up" } }
+    if button == LEFT_TRIGGER { return "Louder" }
+    if button == RIGHT_TRIGGER { return "Pressure" }
+    let keys = m.gamepad_keys(button)
+    if keys.is_empty() { return "" }
+    let pad = (keys[0] - catalog.DRUM_FIRST.to_i32()).to_u64()
+    // The full name of a long one is in the line below.
+    if g.drums { return if pad < kit.len() && kit[pad].len() <= 7 { kit[pad].clone() } else { "Pad ${pad + 1}" } }
+    pitch_text(keys[0])
+}
+
+// What the chosen button does, in a sentence.
+fn Model.gamepad_words(m: Model, kit: Vec<str>) -> str {
+    let g = m.gamepad
+    let name = GAMEPAD_NAMES[g.at]
+    if m.gamepad_learned(g.at) is .Some((_, what)) { return "$name: $what" }
+    if g.at == LEFT_SHOULDER || g.at == RIGHT_SHOULDER {
+        return if g.drums { "$name: ${if g.at == LEFT_SHOULDER { "the first eight pads" } else { "the last eight pads" }}" }
+            else if g.chords { "$name: hold it for a chord with ${if g.at == LEFT_SHOULDER { "three" } else { "four" }} notes" }
+            else { "$name: an octave ${if g.at == LEFT_SHOULDER { "down" } else { "up" }}, now C${g.octave}" }
+    }
+    if g.at == LEFT_TRIGGER { return "$name: notes start louder the further you pull it" }
+    if g.at == RIGHT_TRIGGER { return "$name: pressure on the notes that you hold" }
+    let keys = m.gamepad_keys(g.at)
+    if keys.is_empty() { return "$name: nothing yet" }
+    let pad = (keys[0] - catalog.DRUM_FIRST.to_i32()).to_u64()
+    if g.drums { return "$name: pad ${pad + 1}${if pad < kit.len() { ", ${kit[pad]}" } else { "" }}" }
+    "$name: ${std.text.join([pitch_text(p) for p in keys], ", ")}"
+}
+
+/// Draws the panel at the bottom of the lanes. Everything around it stays in use.
+pub fn draw_gamepad(mut v: ui.View<Msg>, m: Model) {
+    if !m.gamepad.on { return }
+    let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    let x = std.f64.max(0.0, (m.w - GAMEPAD_W) / 2.0)
+    let y = std.f64.max(BAR_H, m.h - m.status_h() - m.detail_h() - GAMEPAD_H - 8.0)
+    let pad = ui.Insets { left: x.to_f32(), top: y.to_f32(), right: 0.0, bottom: 0.0 }
+    v.stack("gamepad", ui.Box { w: .Fill, h: .Fill, style: over, pad }) { mut v =>
+        let frame = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(DETAIL_RULE)), corners: .Sharp, overlay: true, blocks_input: true })
+        v.stack("box", ui.Box { w: px(GAMEPAD_W), h: px(GAMEPAD_H), style: frame }) { mut v => draw_gamepad_panel(mut v, m) }
+    }
+}
+
+priv fn draw_gamepad_panel(mut v: ui.View<Msg>, m: Model) {
+    let g = m.gamepad
+    let small = ui.Font.sized(11.0, 0)
+    let centred = ui.Font.aligned(11.0, 0, .Center)
+    let kit: Vec<str> = if m.gamepad_kit() is .Some(x) { m.pad_names(x) } else { [] }
+    let silent = m.live_track() == 0
+    write(mut v, if g.drums { "Drums" } else { "Melody in ${key_words(m.song.song_key() ?? g.guess)}" }, 12.0, 13.0, 200.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+    write(mut v, m.live_words(), 216.0, 14.0, GAMEPAD_W - 228.0 - if silent { 90.0 } else { 0.0 }, 14.0, DIM_TEXT, small)
+    let found = match g.connected {
+        0 => "Connect a game controller, then press one of its buttons. The browser shows it only after that."
+        1 => "Your controller is connected."
+        _ => "The browser does not know this controller, so its buttons may lie elsewhere than in the picture."
+    }
+    write(mut v, found, 12.0, 34.0, GAMEPAD_W - 24.0, 14.0, if g.connected == 0 { TEXT } else { DIM_TEXT }, small)
+
+    // The body of the controller, with a grip at each side.
+    block(mut v, 12.0, 82.0, GAMEPAD_W - 24.0, 122.0, rgb(BUTTON_EDGE))
+    block(mut v, 13.0, 83.0, GAMEPAD_W - 26.0, 120.0, rgb(BUTTON_HOVER))
+    draw_stick(mut v, 208.0, 122.0, g.held[10], g.moved[0], g.moved[1])
+    draw_stick(mut v, 300.0, 122.0, g.held[11], g.moved[2], g.moved[3])
+    let sets = m.stick_names()
+    write(mut v, "Bend", 184.0, 178.0, 100.0, 14.0, TEXT, centred)
+    write(mut v, if sets.is_empty() { "Nothing to move" } else { "2 settings" }, 276.0, 178.0, 100.0, 14.0, TEXT, centred)
+
+    write(mut v, m.gamepad_words(kit), 12.0, 214.0, GAMEPAD_W - 130.0, 15.0, TEXT, small)
+    let knobs = if sets.is_empty() { "The right stick moves the first settings of an instrument." }
+        else if sets.len() == 1 { "Right stick: ${sets[0]} sideways." } else { "Right stick: ${sets[0]} sideways, ${sets[1]} up and down." }
+    write(mut v, knobs, 12.0, 231.0, GAMEPAD_W - 24.0, 15.0, DIM_TEXT, small)
+    write(mut v, "A note starts up to 16 ms late, as a browser reads a controller only once for each picture.", 12.0, 248.0, GAMEPAD_W - 24.0, 15.0, DIM_TEXT, small)
+    // Text painted after a control does not show.
+    write(mut v, "Drums layout", 12.0, 274.0, 74.0, 14.0, TEXT, small)
+    if !g.drums { write(mut v, "Shoulders play chords", 150.0, 274.0, 120.0, 14.0, TEXT, small) }
+    write(mut v, "Play with this panel closed", 334.0, 274.0, 146.0, 14.0, TEXT, small)
+
+    for (button, x, y, w, h) in GAMEPAD_PLACES { draw_gamepad_button(mut v, m, button, x, y, w, h, m.gamepad_short(button, kit)) }
+    draw_sound_button(mut v, m, GAMEPAD_W)
+    if m.gamepad_learned(g.at).is_some() {
+        placed(mut v, "forget", GAMEPAD_W - 116.0, 209.0) { mut v => button(mut v, "press", "Forget this", .Plain, 104.0, 21.0, false, Msg.Gamepad { msg: .Forget }) }
+    }
+    gamepad_switch(mut v, "drums", "Drums layout", g.drums, 90.0, .Drums)
+    if !g.drums { gamepad_switch(mut v, "chords", "Shoulders play chords", g.chords, 274.0, .Chords) }
+    gamepad_switch(mut v, "keep", "Play with this panel closed", g.kept, 484.0, .Keep)
+    let pad = ui.Insets { left: 12.0, top: (GAMEPAD_H - 34.0).to_f32(), right: 12.0, bottom: 0.0 }
+    v.row("foot", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad }) { mut v =>
+        button(mut v, "learn", "Teach a button…", .Plain, 110.0, 24.0, false, Msg.Controllers { msg: .Pads })
+        v.space()
+        if m.last.some && !m.taking() { button(mut v, "last", "Keep what I just played", .Plain, 140.0, 24.0, false, Msg.KeepPlayed { act: .Ask }) }
+        button(mut v, "close", "Close", .Plain, 60.0, 24.0, false, Msg.Gamepad { msg: .Toggle })
+    }
+}
+
+// Each button of the picture with its place and size.
+priv const GAMEPAD_PLACES: [(u64, f64, f64, f64, f64); 16] = [
+    (6, 20.0, 54.0, 76.0, 24.0), (4, 100.0, 54.0, 84.0, 24.0), (5, 376.0, 54.0, 84.0, 24.0), (7, 464.0, 54.0, 76.0, 24.0)
+    (12, 74.0, 90.0, 52.0, 32.0), (14, 20.0, 126.0, 52.0, 32.0), (15, 128.0, 126.0, 52.0, 32.0), (13, 74.0, 162.0, 52.0, 32.0)
+    (3, 434.0, 90.0, 52.0, 32.0), (2, 380.0, 126.0, 52.0, 32.0), (1, 488.0, 126.0, 52.0, 32.0), (0, 434.0, 162.0, 52.0, 32.0)
+    (8, 208.0, 90.0, 52.0, 24.0), (9, 300.0, 90.0, 52.0, 24.0), (10, 208.0, 122.0, 52.0, 52.0), (11, 300.0, 122.0, 52.0, 52.0),
+]
+
+priv fn draw_stick(mut v: ui.View<Msg>, x: f64, y: f64, down: bool, across: f64, along: f64) {
+    block(mut v, x, y, 52.0, 52.0, rgb(BUTTON_EDGE))
+    block(mut v, x + 1.0, y + 1.0, 50.0, 50.0, rgb(if down { ON } else { WHITE }))
+    let moved = across != 0.0 || along != 0.0
+    block(mut v, x + 18.0 + across * 16.0, y + 18.0 + along * 16.0, 16.0, 16.0, rgb(if moved && !down { ON } else { DARK }))
+}
+
+priv fn draw_gamepad_button(mut v: ui.View<Msg>, m: Model, button: u64, left: f64, top: f64, w: f64, h: f64, text: str) {
+    let g = m.gamepad
+    let stick = button == 10 || button == 11
+    let trigger = button == LEFT_TRIGGER || button == RIGHT_TRIGGER
+    let pad = ui.Insets { left: left.to_f32(), top: top.to_f32(), right: 0.0, bottom: 0.0 }
+    v.stack_at("button", button, ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
+        v.stack("face", ui.Box { w: px(w), h: px(h) }) { mut v =>
+            let edge = if g.at == button { 2.0 } else { 1.0 }
+            let ink = if g.held[button] && !trigger { WHITE } else { TEXT }
+            if !stick {
+                block(mut v, 0.0, 0.0, w, h, rgb(if g.at == button { ON } else { BUTTON_EDGE }))
+                block(mut v, edge, edge, w - 2.0 * edge, h - 2.0 * edge, rgb(if g.held[button] && !trigger { ON } else { WHITE }))
+                if trigger { block(mut v, edge, h - 5.0, (w - 2.0 * edge) * g.moved[button - 2], 4.0, rgb(ON)) }
+                write(mut v, if text.is_empty() { if button == 8 { "Select" } else { "Start" } } else { text }, 1.0, h / 2.0 - if trigger { 9.0 } else { 7.0 }, w - 2.0, 14.0,
+                    if text.is_empty() && !g.held[button] { DIM_TEXT } else { ink }, ui.Font.aligned(11.0, 0, .Center))
+            } else if g.at == button {
+                block(mut v, 0.0, 50.0, w, 2.0, rgb(ON))
+            }
+            let clear = invisible(mut v)
+            v.button_box("press", GAMEPAD_NAMES[button], .Fill, .Fill, clear, Msg.Gamepad { msg: .Pick { button } })
+            v.describe(if g.at == button { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, text)
+        }
+    }
+}
+
+priv fn gamepad_switch(mut v: ui.View<Msg>, key: str, label: str, on: bool, x: f64, move msg: GamepadMsg) {
+    placed(mut v, key, x, 270.0) { mut v =>
+        value_button(mut v, "press", label, if on { "On" } else { "Off" }, if on { .On } else { .Plain }, 44.0, 22.0, ui.Font.aligned(11.0, 0, .Center), Msg.Gamepad { msg })
+        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+    }
+}
+
+/// Whether the host should read a controller: the panel is open, or it goes on with the panel closed and a track can play.
+@export("app_gamepad_wanted")
+pub fn app_gamepad_wanted(handle: u64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.wants_gamepad()
+}
+
+/// A button went down (1), up (0), or down for something that it has learned (2). Going down returns the keys to play as one
+/// number, each 128 times the one before it, 0 for none.
+@export("app_gamepad_button")
+pub fn app_gamepad_button(handle: u64, button: u32, down: u32) -> f64 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0.0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let index = button.to_u64()
+    if index >= GAMEPAD_BUTTONS || down > 2 { return 0.0 }
+    s.model.press_gamepad(index, down)
+}
+
+/// Where the sticks (−1 to 1, across and down) and triggers (0 to 1) are. `connected` is 0 without a controller, 1 with one and 2
+/// with one that the browser does not know. False changes nothing.
+@export("app_gamepad_moved")
+pub fn app_gamepad_moved(handle: u64, connected: u32, x: f64, y: f64, across: f64, along: f64, left: f64, right: f64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let moved = [x, y, across, along, left, right]
+    if connected > 2 || !moved[0..6].all({ at => at >= -1.0 && at <= 1.0 }) || left < 0.0 || right < 0.0 { return false }
+    s.model.gamepad.connected = connected
+    s.model.gamepad.moved = moved
+    if connected == 0 { s.model.gamepad.held = [false; 17] }
+    if s.model.gamepad.on { s.model.stale = true }
+    true
+}

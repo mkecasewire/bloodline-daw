@@ -472,3 +472,15 @@ pub const DRIP_SOUNDS: [DripSound; 377] = [
     DripSound { number: 752, bank: 6, family: 11, name: "Long pole" }
     DripSound { number: 753, bank: 6, family: 10, name: "Hold the line" }
 ]
+
+/// The first key with a name in `DRIP_DRUMS`. The keys below it play the kick as a bass, from 24 on as high as it is by itself.
+pub const DRIP_DRUM_FIRST: u32 = 35
+/// What the keys of every kit in Drums play, from `DRIP_DRUM_FIRST` on, where MIDI files have them. Higher keys are ever smaller toms.
+pub const DRIP_DRUMS: [str; 48] = [
+    "Low kick", "Kick", "Side stick", "Snare", "Clap", "High snare", "Low floor tom", "Closed hat",
+    "High floor tom", "Foot hat", "Low tom", "Open hat", "Low-mid tom", "High-mid tom", "Crash", "High tom",
+    "Ride", "Low crash", "Ride bell", "Tambourine", "Splash", "Cowbell", "High crash", "Vibraslap",
+    "Low ride", "High bongo", "Low bongo", "Muted conga", "High conga", "Low conga", "High timbale", "Low timbale",
+    "High agogo", "Low agogo", "Cabasa", "Maracas", "Tiny tom 1", "Tiny tom 2", "High guiro", "Low guiro",
+    "Claves", "High wood block", "Low wood block", "Tiny tom 3", "Tiny tom 4", "Triangle 1", "Triangle 2", "Shaker",
+]

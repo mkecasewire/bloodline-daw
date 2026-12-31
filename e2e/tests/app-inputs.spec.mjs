@@ -63,7 +63,7 @@ async function open(page, inputs, count) {
   await press(page, 'Record')
   for (let i = 0; i < count; i++) {
     await press(page, i ? 'Audio track' : 'Add audio track')
-    await press(page, `Arm Track ${i + 1}`)
+    await control(page, `Arm Track ${i + 1}`).click({ force: true, modifiers: ['Control'] })
   }
   await expect.poll(() => page.evaluate(() => seen.opened)).toBe(1)
   await page.waitForTimeout(500)

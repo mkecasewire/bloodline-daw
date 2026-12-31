@@ -11,7 +11,7 @@ export function createClipPitch({ ui, store }) {
 
   async function listen(clip, signal) {
     const { exports: x, handle } = ui()
-    const [sample, offset, dur] = pull(x, Float64Array, (p, n) => x.app_clip_source(handle, clip, p, n))
+    const [sample, offset, dur] = pull(x, Float64Array, (p, n) => x.app_pitch_source(handle, clip, p, n))
     const audio = sample && await store.sample(sample)
     if (!audio) return []
     const { channels, rate } = audio
