@@ -101,6 +101,7 @@ pub fn draw_ruler(mut v: ui.View<Msg>, m: Model) {
         let bars = p.beats_per_bar.bars(p.loop_end) - p.beats_per_bar.bars(p.loop_start)
         let text = "Loop ${short_number(bars, 2)} ${if bars == 1.0 { "bar" } else { "bars" }}"
         if to - from > 70.0 { write(mut v, text, from + 5.0, 0.0, to - from - 10.0, 13.0, WHITE, ui.Font.aligned(10.5, 0, .Center)) }
+        draw_marks(mut v, m)
         draw_parts(mut v, m, names)
     }
 }

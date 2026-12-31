@@ -1,0 +1,71 @@
+/// Which place of a sound belongs at which place of its stretched copy, where its speed changes on the way.
+namespace stretch
+
+/// A place in the sound at its new pitch, and in the result, both in frames.
+@derive(Copy)
+priv struct Knot { from: f64, to: f64 }
+
+// Frames between two knots.
+priv const CLOSEST: f64 = 0.001
+
+/// The way through a sound of `frames` frames to a result of `out_frames`: evenly, or through the knots if there are any.
+/// Before the first and after the last knot the nearest speed goes on.
+priv struct Path {
+    frames: i64
+    out_frames: i64
+    knots: Vec<Knot>
+}
+
+/// `map` holds pairs of seconds as `warped_frames` takes them, and `pitched` is how many frames a second of the recording has at its new
+/// pitch. An empty map gives an even path.
+pub fn Path.new(frames: i64, out_frames: i64, map: [f64], pitched: f64, rate: f64) -> Path {
+    let knots: Vec<Knot> = []
+    for i in 0..map.len() / 2 {
+        let k = Knot { from: map[2 * i] * pitched, to: map[2 * i + 1] * rate }
+        // Rounding could put two that lie this close on one place.
+        if i > 0 && (k.from - knots[knots.len() - 1].from < CLOSEST || k.to - knots[knots.len() - 1].to < CLOSEST) { continue }
+        knots.push(k)
+    }
+    if knots.len() < 2 { knots.clear() }
+    Path { frames, out_frames, knots }
+}
+
+pub fn Path.bends(p: Path) -> bool { !p.knots.is_empty() }
+
+// The knot before a place, so that there is always one after it.
+priv fn Path.leg(p: Path, x: f64, at: |Knot| -> f64) -> u64 {
+    let low: u64 = 1
+    let high = p.knots.len() - 1
+    while low < high {
+        let mid = (low + high) / 2
+        if at(p.knots[mid]) <= x { low = mid + 1 } else { high = mid }
+    }
+    low - 1
+}
+
+/// The frame of the sound that belongs at a frame of the result.
+pub fn Path.source(p: Path, frame: i64) -> i64 {
+    if !p.bends() { return std.f64.floor(frame.to_f64() * p.frames.to_f64() / p.out_frames.to_f64() + 0.5).to_i64() }
+    let i = p.leg(frame.to_f64()) { k => k.to }
+    let (a, b) = (p.knots[i], p.knots[i + 1])
+    std.f64.floor(a.from + (frame.to_f64() - a.to) * (b.from - a.from) / (b.to - a.to) + 0.5).to_i64()
+}
+
+/// The frame of the result where a frame of the sound belongs. The reverse of `source`.
+pub fn Path.result(p: Path, frame: i64) -> i64 {
+    if !p.bends() { return std.f64.floor(frame.to_f64() * p.out_frames.to_f64() / p.frames.to_f64() + 0.5).to_i64() }
+    let i = p.leg(frame.to_f64()) { k => k.from }
+    let (a, b) = (p.knots[i], p.knots[i + 1])
+    std.f64.floor(a.to + (frame.to_f64() - a.from) * (b.to - a.to) / (b.from - a.from) + 0.5).to_i64()
+}
+
+/// Most frames of the sound that any `length` frames of the result go through.
+pub fn Path.furthest(p: Path, length: i64) -> i64 {
+    if !p.bends() { return p.source(length) }
+    let steepest: f64 = 0.0
+    for i in 1..p.knots.len() {
+        let (a, b) = (p.knots[i - 1], p.knots[i])
+        steepest = std.f64.max(steepest, (b.from - a.from) / (b.to - a.to))
+    }
+    std.f64.ceil(length.to_f64() * steepest).to_i64() + 1
+}

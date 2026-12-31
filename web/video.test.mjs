@@ -20,6 +20,18 @@ test('holds either end outside the picture and catches up when the song enters i
   assert.deepEqual(videoStep(report(20), 1000, 0, video), { play: false, seek: 10, rate: 1 })
 })
 
+test('every step by one frame aims inside the frame, whose beginning a file rounds to milliseconds', () => {
+  for (const fps of [24000 / 1001, 24, 25, 30000 / 1001, 30, 60]) {
+    for (let frame = 0; frame < 9 * fps; frame++) {
+      const { seek } = videoStep({ position: 2 + frame / fps, playing: false, at: 0, fps }, 0, 2, video)
+      const begin = (n) => Math.round(1000 * n / fps) / 1000
+      assert.ok(seek >= begin(frame) && seek < begin(frame + 1), `frame ${frame} at ${fps}: ${seek}`)
+    }
+  }
+  assert.equal(videoStep({ ...report(12, false), fps: 24 }, 1000, 0, video).seek, 10)
+  assert.equal(videoStep({ ...report(1, false), fps: 24 }, 1000, 2, video).seek, 0)
+})
+
 test('corrects small drift in both directions without a seek', () => {
   for (const delta of [-0.04, -0.01, 0.01, 0.04]) {
     const { rate, seek } = videoStep(report(1 + delta), 1000, 0, video)

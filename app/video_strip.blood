@@ -24,7 +24,7 @@ pub fn Model.strip_h(m: Model) -> f64 {
     if !m.reduced() && !m.mixer && !m.launch.open && m.song.project().video.is_some() { VIDEO_STRIP_H } else { 0.0 }
 }
 
-priv fn Model.picture_time(m: Model) -> f64 {
+fn Model.picture_time(m: Model) -> f64 {
     if m.clock.playing || m.strip.paused_from == .Some(m.marker) { m.position() } else { session.beats_to_seconds(m.marker, m.bpm()) }
 }
 
@@ -138,7 +138,9 @@ pub fn draw_video_head(mut v: ui.View<Msg>, m: Model) {
     let bg = fill(mut v, PANEL)
     v.col("film", ui.Box { h: px(VIDEO_STRIP_H), align: .Center, style: bg }) { mut v =>
         v.row("time", ui.Box { w: .Hug, h: px(20.0), gap: 8.0, align: .Center }) { mut v =>
-            whole_line(mut v, "clock", frame_clock(m.picture_time(), m.strip.fps), 11.0, ui.FACE_MONO, TEXT)
+            // The guessed width of a text would cut the last digit.
+            let style = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_MONO), color: .Some(rgb(TEXT)) })
+            v.text_box("clock", frame_clock(m.picture_time(), m.strip.fps), .Fixed { pt: 80.0 }, .Fixed { pt: 15.0 }, style)
             button(mut v, "fps", "${short_number(m.strip.fps, 3)} fps", .Plain, 82.0, 18.0, false, Msg.Picture { action: .Rate })
             v.describe(0, "Change the number of video frames per second")
         }

@@ -7,12 +7,14 @@ const SEEK_ERROR = 0.12
 const REPORT_SECONDS = 1 / 30
 
 /** Decide what to do on this report. A seek in flight finishes before we act on the newest target. */
-export function videoStep({ position, playing, at }, now, offset, video, lastSeek = {}) {
+export function videoStep({ position, playing, at, fps }, now, offset, video, lastSeek = {}) {
   const { held, seekLead = 0, ended = -Infinity } = lastSeek
   const { currentTime, duration, paused, seeking } = video
   const time = position - offset + (playing ? (now - at) / 1000 : 0)
   const play = playing && time >= 0 && time < duration
-  const target = Math.max(0, Math.min(duration, time))
+  // A stopped picture is the one the frame clock names. Aim at its middle: files round the beginnings of frames.
+  const aim = !playing && fps && time >= 0 ? (Math.round(time * fps) + 0.5) / fps : time
+  const target = Math.max(0, Math.min(duration, aim))
   const error = target - currentTime
   if (!play) {
     // Remember the requested position, since currentTime can be rounded even after an accurate seek.
@@ -137,9 +139,9 @@ export function createVideo({ element, onProblem }) {
       sync()
     },
 
-    /** Stamp the engine report with at = performance.now() when it reaches the page. */
-    follow({ position, playing, at }) {
-      report = { position, playing, at }
+    /** Stamp the engine report with at = performance.now() when it reaches the page. The last fps given stays. */
+    follow({ position, playing, at, fps = report.fps }) {
+      report = { position, playing, at, fps }
       sync()
     },
   }

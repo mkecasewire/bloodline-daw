@@ -168,6 +168,8 @@ priv fn bring(mut s: Session, file: [u8], samples: [(u32, u32)], in_time: bool) 
         made.id = renamed(rows, t.id)
         made.group = renamed(rows, t.group)
         made.solo = false
+        // The crossfader of the other song stays there.
+        made.side = .None
         for x in mut made.sends { x.to = renamed(rows, x.to) }
         renew_parts(mut s.p, mut made)
         if made.instrument is .Some(d) {

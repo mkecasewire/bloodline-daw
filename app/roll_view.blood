@@ -281,6 +281,7 @@ priv fn draw_roll_grid(mut v: ui.View<Msg>, r: Roll) {
         v.stack("over", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.decorative()
             paint_playhead(mut v, r, r.grid_h())
+            paint_shapes(mut v, r)
             if r.drag is .Some(d) && d.grab is .Empty && d.moved && !d.drawing {
                 let x = std.f64.min(r.x_of(d.beat), d.at.x)
                 // The press may have scrolled since.
