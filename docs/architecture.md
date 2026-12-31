@@ -1290,7 +1290,7 @@ app_builtin_place(h, wish: u32, sample: u32) -> bool      hands over the sample 
 app_samples(h, json: [u8]) -> bool               news of the person's sample folders; false and no change if it is damaged
 app_samples_marks(h, mut out: [u8]) -> u32       JSON of the stars and the sounds used last; bytes needed, writes only if `out` is large enough
 app_samples_marks_load(h, json: [u8]) -> bool    takes it back; false and no change if it is damaged
-app_sound_phrase(h, mut out: [f64]) -> u32        the notes for request `236`: track, seconds to wait, then rows of start and length in seconds, pitch, velocity; 0 while no sound is tried
+app_sound_phrase(h, mut out: [f64]) -> u32        the notes for request `236`: track, seconds to wait, then rows of start and length in seconds, pitch, velocity; without a tried sound, the home key of the open Bloodsynth, and 0 for any other
 app_sound_marks(h, mut out: [u8]) -> u32         JSON of the favourite sounds of instruments and those used last; bytes needed, writes only if `out` is large enough
 app_sound_marks_load(h, json: [u8]) -> bool      takes it back; false and no change if it is damaged
 app_samples_heard(h, file: u32, bpm: f64, seconds: f64) -> f64    tempo (or 0) and length of a file to be heard; the tempo to play it at, 0 for its own

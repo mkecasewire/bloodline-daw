@@ -450,7 +450,8 @@ priv fn Model.skip_sound(mut m: Model, down: bool) {
 // Hearing
 
 // While the song plays, the track sounds with it.
-priv fn Model.hear_phrase(mut m: Model) { if !m.clock.playing { m.ask(HEAR_PHRASE, 1.0) } }
+/// Asks the host for the notes of `sound_phrase`.
+pub fn Model.hear_phrase(mut m: Model) { if !m.clock.playing { m.ask(HEAR_PHRASE, 1.0) } }
 
 priv fn Model.hush_phrase(mut m: Model) { m.ask(HEAR_PHRASE, 0.0) }
 
@@ -479,7 +480,7 @@ priv fn Model.phrase_clip(m: Model, track: u32) -> Option<session.Clip> {
 /// What to play for the sound that is tried: the track, the seconds to wait, and rows of start and length in seconds, pitch
 /// and velocity by their start. Empty if nothing is tried.
 pub fn Model.sound_phrase(m: Model) -> Vec<f64> {
-    if !m.trying_sound() { return [] }
+    if !m.trying_sound() { return m.bloodsynth_note() }
     let track = m.browse.dock.track
     let out: Vec<f64> = [track.to_f64(), m.browse.delay]
     if m.phrase_clip(track) is .Some(c) {

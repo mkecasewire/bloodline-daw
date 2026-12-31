@@ -3,6 +3,13 @@ namespace app;
 
 priv fn sound_now(m: Model, id: u32) -> u64 { if m.song.device(id) is .Some(x) { x.params[catalog.BLOODSYNTH_SOUND.to_u64()].to_u64() } else { 99 } }
 
+// Presses a sound in the list. The title has a button with the name of the chosen one too, which stands before it.
+fn Rig.pick_bloodsynth(mut r: Rig, sound: u64) {
+    let all = r.controls(catalog.BLOODSYNTH_SOUNDS[sound].name)
+    let (x, y, w, h) = all[all.len() - 1]
+    r.click(0, x + w / 2.0, y + h / 2.0)
+}
+
 test "Bloodsynth offers the built sounds only, by family, and names its makers" {
     let r = instrument_rig(catalog.BLOODSYNTH)
     let id = edited(r)
@@ -12,16 +19,18 @@ test "Bloodsynth offers the built sounds only, by family, and names its makers" 
     r.press_button("Next")
     assert sound_now(r.m, id) == built[1]
     assert [i for i in 0..90u32 if sound(catalog.BLOODSYNTH, i).is_some()] == [i.to_u32() for i in built]
-    for h in [420.0f64, 720.0] {
-        r.m.h = h
-        let listed: Vec<u32> = []
-        for c in bloodsynth_columns(r.m) { for x in c { if x.1 is .Some(i) { listed.push(i) } } }
-        assert listed == [i.to_u32() for i in built] && bloodsynth_size(r.m).1 <= h - 20.0
+    let shown = 0u64
+    for f in 0..catalog.BLOODSYNTH_FAMILIES.len() {
+        let mine = bloodsynth_family(f)
+        assert (r.controls(catalog.BLOODSYNTH_FAMILIES[f]).len() == 1) == !mine.is_empty()
+        if mine.is_empty() { continue }
+        r.press_button(catalog.BLOODSYNTH_FAMILIES[f])
+        assert sound_now(r.m, id) == mine[0].to_u64()
+        for i in mine { assert r.controls(catalog.BLOODSYNTH_SOUNDS[i.to_u64()].name).len() == if i == mine[0] { 2 } else { 1 }; shown += 1 }
     }
-    r.m.menu = .Choice { index: catalog.BLOODSYNTH_SOUND, x: 300.0, y: 100.0 }
-    r.redraw()
+    assert shown == built.len()
     let last = built[built.len() - 1]
-    r.press_button(catalog.BLOODSYNTH_SOUNDS[last].name)
+    r.pick_bloodsynth(last)
     assert sound_now(r.m, id) == last
     // A song may hold a sound that is not built here. It keeps its number and its name.
     assert r.m.song.set_device_param(id, catalog.BLOODSYNTH_SOUND, 89.0)
@@ -30,4 +39,60 @@ test "Bloodsynth offers the built sounds only, by family, and names its makers" 
     r.press_button("Open Bloodsynth")
     r.press_button("Licence")
     assert r.m.effects.contains((BLOODSYNTH_PAGE, 0.0)) && r.m.effects.contains((BLOODSYNTH_PAGE, 1.0))
+}
+
+test "the arrow keys go through the sounds of Bloodsynth and stop at the ends" {
+    let r = instrument_rig(catalog.BLOODSYNTH)
+    let id = edited(r)
+    let built = [i for i in 0..catalog.BLOODSYNTH_SOUNDS.len() if bloodsynth.built(i)]
+    r.pick_bloodsynth(built[0])
+    r.key(0, LEFT)
+    assert sound_now(r.m, id) == built[0]
+    for i in 1..built.len() {
+        r.key(0, if i % 2 == 0 { DOWN } else { RIGHT_KEY })
+        assert sound_now(r.m, id) == built[i]
+    }
+    r.key(0, RIGHT_KEY)
+    assert sound_now(r.m, id) == built[built.len() - 1]
+    r.key(0, HOME)
+    assert sound_now(r.m, id) == built[0]
+    r.key(0, END_KEY)
+    r.key(0, LEFT)
+    assert sound_now(r.m, id) == built[built.len() - 2]
+}
+
+test "one Undo takes back a tour through the sounds of Bloodsynth, and only that" {
+    let r = instrument_rig(catalog.BLOODSYNTH)
+    let id = edited(r)
+    assert r.m.song.set_device_param(id, catalog.BLOODSYNTH_GRIT, 0.7)
+    r.redraw()
+    let before = r.m.song.save()
+    r.press_button(catalog.BLOODSYNTH_FAMILIES[0])
+    for _ in 0..5 { r.key(0, RIGHT_KEY) }
+    assert r.m.song.save() != before
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+    // Another change ends the tour, and the next choice begins a new one.
+    r.pick_bloodsynth(3)
+    assert r.m.song.set_device_param(id, catalog.BLOODSYNTH_GRIT, 0.9)
+    r.redraw()
+    r.pick_bloodsynth(4)
+    r.key(CTRL, 122.0)
+    assert sound_now(r.m, id) == 3 && r.m.setting(id, catalog.BLOODSYNTH_GRIT) is .Some((_, grit)) && grit == 0.9
+}
+
+test "Listen plays the home key of a Bloodsynth sound while the song stands still" {
+    let r = instrument_rig(catalog.BLOODSYNTH)
+    let sound = [i for i in 0..catalog.BLOODSYNTH_SOUNDS.len() if bloodsynth.built(i) && catalog.BLOODSYNTH_SOUNDS[i].key != 60][0]
+    r.press_button(catalog.BLOODSYNTH_FAMILIES[sound / 10])
+    r.pick_bloodsynth(sound)
+    r.m.effects.clear()
+    r.press_button("Listen")
+    assert r.m.effects.contains((HEAR_PHRASE, 1.0))
+    assert r.m.sound_phrase() == [r.m.song.project().tracks[0].id.to_f64(), 0.0, 0.0, LISTEN_S, catalog.BLOODSYNTH_SOUNDS[sound].key.to_f64(), LISTEN_VELOCITY]
+    r.m.effects.clear()
+    r.m.clock.playing = true
+    r.redraw()
+    r.press_button("Listen")
+    assert !r.m.effects.contains((HEAR_PHRASE, 1.0))
 }
