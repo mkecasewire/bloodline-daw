@@ -11,7 +11,7 @@ priv fn from_reaper(body: str, vst: Vst) -> (session.Session, LiveReport) fails 
         s.feed_sample(id, Vec.filled<f32>(16000, 0.5), [])
         ids.push(id)
     }
-    let (song, report) = reaper_song("Song", set, ids, [2.0 for _ in ids], vst)
+    let (song, report) = reaper_song("Song", set, ids, [2.0 for _ in ids], vst, false)
     if !s.arrange(move song) { fail reaper.Refused { reason: "the song was refused" } }
     (move s, move report)
 }
@@ -242,5 +242,17 @@ test "notes on channels of their own in REAPER bend on their own" {
         let list = s.clip_notes(c.id) ?? []
         assert list.len() == 2 && s.curves_of(list[0]).is_none() && !s.has_wheels(c.id) && report.left_out.is_empty()
         assert s.curves_of(list[1]) is .Some(x) && near_to(x.bend[x.bend.len() - 1].beat, 0.25) && (x.bend[x.bend.len() - 1].value - semitones).abs() < 0.01
+        assert report.bends_guessed == head.is_empty() && tells_of(report.changed, "48 semitones is a guess") == head.is_empty()
     }
+    let r = Rig.empty()
+    assert r.m.open_reaper("Song", std.bytes.of_str("<REAPER_PROJECT 0.1 \"7.0\" 0\nTEMPO 60 4 4\n<TRACK\n${midi_item("LENGTH 0.5\nPLAYRATE 2", notes)}>\n>"))
+    r.redraw()
+    r.press_button("Bend by 2 semitones")
+    r.redraw()
+    assert r.m.reaper is .Some(x) && tells_of(x.set.left_out, ", so 2 semitones is a guess") && !tells_of(x.set.left_out, "48 semitones")
+    r.press_button("Import")
+    assert r.m.build_reaper([])
+    let c = r.m.song.project().clips[0].clone()
+    let list = r.m.song.clip_notes(c.id) ?? []
+    assert r.m.song.curves_of(list[1]) is .Some(x) && (x.bend[x.bend.len() - 1].value - 0.5).abs() < 0.01
 }

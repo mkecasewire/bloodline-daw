@@ -23,6 +23,8 @@ pub struct Engine {
     /// Whether a note rings out when its key goes up, as a drum does.
     rings: bool = false,
     motion: Motion = Motion {},
+    /// How much of glass and velvet was heard at the end of the last block, and of glass through the filter.
+    parts: [f32; 3] = [0.0; 3],
     bend: f32 = 0.0,
     hand_bend: f32 = 0.0,
     song_bend: f32 = 0.0,
@@ -30,6 +32,7 @@ pub struct Engine {
     gesture: f32 = 0.0,
     /// The Tone and Attack settings, for operators that have no filter and no attack to shorten.
     tone: f32 = 0.0,
+    lean: f32 = 0.0,
     attack: f32 = 0.0,
     /// The modulation wheel, pressure and expression: where they are, and where they go.
     play: [f32; 3] = [0.0; 3],
@@ -71,8 +74,8 @@ pub struct Engine {
     leaving: Leaving = Leaving {},
     /// How loud each voice and then each drum has been lately.
     loud: [f32; 28] = [0.0; 28],
-    /// What the voices and drums give to the effects.
-    dry: Bridge = Bridge {},
+    /// What still sounds of the sound before.
+    tail: Tail = Tail {},
     fx: Effects = Effects {},
 }
 
@@ -428,6 +431,7 @@ fn Engine.block(mut e: Engine, n: u64) -> Block {
         e.now[i] = if e.target[i] == 0.0 && e.now[i] < 0.000001 { 0.0 } else { e.now[i] + (e.target[i] - e.now[i]) * 0.06 }
     }
     for i in 0..3 { e.play[i] += (e.play_to[i] - e.play[i]) * 0.06 }
+    e.lean = if e.fx.filled == 0 { e.tone } else { e.lean + (e.tone - e.lean) * 0.06 }
     let dt = n.to_f32() / e.sr
     e.live = e.now
     e.move_knobs(dt)
@@ -452,14 +456,19 @@ fn Engine.block(mut e: Engine, n: u64) -> Block {
     let glide = p[P_GLIDE]
     let push = p[P_BEND] * 2.0 - 1.0
     let amp_mode = choice(e.target[P_VCA], 4)
+    let parts = [std.f32.sqrt(std.f32.max(1.0 - morph, 0.0)), std.f32.sqrt(std.f32.max(morph, 0.0)), std.f32.min(morph * 1.6, 1.0) * (if morph > 0.004 { 1.0 } else { 0.0 })]
+    let by = [0.0f32; 3]
+    if e.fx.filled > 0 { for i in 0..3 { by[i] = (parts[i] - e.parts[i]) / n.to_f32() } }
+    e.parts = parts
     let hand = wave * (e.play[0] * e.play[0] * 0.8 + e.play[1] * e.play[1] * 0.2)
     Block {
         sr: e.sr,
         dt: dt,
         n: n,
-        glass: std.f32.sqrt(std.f32.max(1.0 - morph, 0.0)),
-        velvet: std.f32.sqrt(std.f32.max(morph, 0.0)),
-        blend: std.f32.min(morph * 1.6, 1.0) * (if morph > 0.004 { 1.0 } else { 0.0 }),
+        glass: parts[0],
+        velvet: parts[1],
+        blend: parts[2],
+        by,
         patch: e.patch,
         algo: ALGORITHMS[choice(e.target[P_ALGO], 32).to_u64()],
         bright: std.f32.exp2((p[P_BRIGHT] - 0.5) * 5.0),
@@ -502,12 +511,24 @@ fn Engine.block(mut e: Engine, n: u64) -> Block {
         gated: amp_mode == 1 || amp_mode == 3,
         flip: if amp_mode >= 2 { -1.0 } else { 1.0 },
         sixteenth: 15.0 / e.bpm(),
-        lean: if e.tone < 0.0 { e.tone * 2.0 } else { e.tone * 0.7 },
+        lean: if e.lean < 0.0 { e.lean * 2.0 } else { e.lean * 0.7 },
         quick: std.f32.exp2(std.f32.min(e.attack, 0.0) * 5.0),
         whole: if e.rings { DRUM_SECONDS } else { e.gesture * gesture_time(p) },
         fourth: p[P_NOISE],
         fine_from: small_fine(choice(e.target[P_PRESET], SOUND_SLOTS), e.sr, choice(e.target[P_MONO], 3) > 0),
     }
+}
+
+/// Plays the voices and drums for one block, before the effects.
+fn Engine.play_notes(mut e: Engine, b: Block, k: Rack, mut left: [f32; 16], mut right: [f32; 16]) {
+    e.slow.step(e.classic, b.dt)
+    let slow = e.slow
+    let now = e.live
+    let q = poly_block(mut e.sway, e.poly, now, e.target[P_PWMODE] >= 0.5, b.flip, b.dt)
+    q.vib += b.hand
+    q.code += e.play[1] * 1600.0
+    let m = mono_block(e.mono, now, e.play[0], e.play[1], mut e.mono_lfo, e.sr, b.dt)
+    e.play_block(b, slow, q, m, k, mut left, mut right)
 }
 
 /// Fills `left` and `right`, which must be equally long. Pieces of `BLOCK` frames sound the same each time.
@@ -522,23 +543,18 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) {
         }
         e.advance(n)
         let b = e.block(n)
-        e.slow.step(e.classic, b.dt)
-        let slow = e.slow
-        let poly = e.poly
-        let now = e.live
-        let q = poly_block(mut e.sway, poly, now, e.target[P_PWMODE] >= 0.5, b.flip, b.dt)
-        q.vib += b.hand
-        q.code += e.play[1] * 1600.0
-        let m = mono_block(e.mono, now, e.play[0], e.play[1], mut e.mono_lfo, e.sr, b.dt)
         let l: [f32; 16] = [0.0; 16]
         let r: [f32; 16] = [0.0; 16]
         let volume = e.live[P_MASTER]
         let gain = e.play[2] * e.play[2] * volume * volume * 1.9 * std.f32.exp2((e.live[P_TRIM] - 0.5) * 8.0)
-        // a fast wave on the volume would buzz if it moved in steps
-        let start = if e.motion.on == 1 { e.motion.gain } else { gain }
+        // in steps the volume would click, and buzz with a fast wave on it
+        let first = e.fx.filled == 0
+        let start = if first { gain } else { e.motion.gain }
         e.motion.gain = gain
+        let knobs = Knobs { drive: e.live[P_DRIVE], echo: e.live[P_ECHO], space: e.live[P_SPACE] }
         let rack = Rack {
             sr: e.sr,
+            past: if first { knobs } else { e.fx.past },
             crush: e.live[P_CRUSH],
             drive: e.live[P_DRIVE],
             wobble: e.live[P_WOBBLE],
@@ -547,17 +563,17 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) {
             echo: e.live[P_ECHO],
             space: e.live[P_SPACE],
             size: e.live[P_SIZE],
-            poly: poly.on == 1,
+            poly: e.poly.on == 1,
             gain: start,
             rise: (gain - start) / n.to_f32(),
             loud: std.f32.exp2((e.live[P_TRIM] - 0.5) * 8.0),
             duck: [1.0; 16],
             scope: -1,
         }
+        e.fx.past = knobs
         e.set_studio(mut rack, n)
-        e.play_block(b, slow, q, m, rack, mut l, mut r)
-        let step = 1.0 / (FADE_S * e.sr)
-        for i in 0..n { e.dry.pass(mut l[i], mut r[i], step) }
+        e.play_notes(b, rack, mut l, mut r)
+        e.tail.add(mut l, mut r, n)
         run_effects(mut e.fx, rack, mut l, mut r, n)
         for i in 0..n {
             left[done + i] = l[i]

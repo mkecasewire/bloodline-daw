@@ -2,6 +2,7 @@ import { EV, A11Y_ACT, ROLE, A11Y_FLAG, CTRL_OVERLAY, EDIT_OP, STRIDE } from './
 import { bindEditor } from './editor.js'
 import { openWindow } from './window.js'
 import { load, renderer } from './render.js'
+import { fromHere, pressPlace } from './from-here.js' // Bloodline
 import { isClip, settling } from './settle.js' // Bloodline
 import { aim, gestures, grip, HOLD_MS, ON_HANDLE, ZONE } from './touch.js' // Bloodline
 
@@ -1515,6 +1516,20 @@ export async function start(opts = {}) {
     listen(surface, 'contextmenu', e => {
       if (!isTextTarget(e.target)) e.preventDefault()
     })
+    // Bloodline: Tab after a press on a place without a control; see from-here.js.
+    const pressed = pressPlace()
+    for (const el of [access, accessOverlay]) listen(el, 'focusin', pressed.forget)
+    const tabFromHere = e => {
+      const at = pressed.take()
+      if (!at || document.activeElement !== surface) return
+      const all = [...(access.inert ? [] : access.children), ...accessOverlay.children]
+        .filter(el => !el.disabled && !el.dataset.offscreen && el.tabIndex >= 0)
+      const next = fromHere(all.map(el => { const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height] }), ...at, e.shiftKey)
+      if (!next) return
+      sync?.focusEl(all[next.at], false)
+      if (next.lands) e.preventDefault()
+      else sync?.noteTab(e)
+    }
     // Clear post-blur and pending-Tab state on any pointerdown (including outside #surface)
     // without forwarding external clicks to Blood.
     listen(window, 'pointerdown', () => {
@@ -1524,6 +1539,7 @@ export async function start(opts = {}) {
     }, { capture: true })
     listen(surface, 'pointerdown', e => {
       if (tornDown) return
+      pressed.press(e) // Bloodline
       lastInputWasPointer = true
       blurredSinceInput = false
       sync?.noteTab(false)
@@ -1675,6 +1691,7 @@ export async function start(opts = {}) {
         else syncKeyMode()
       } else {
         syncKeyMode()
+        if (isTab) tabFromHere(e) // Bloodline
       }
     })
     listen(window, 'blur', () => {

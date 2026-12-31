@@ -2,6 +2,7 @@
 import { keyedStem, renderPlan, schedule } from './advice-worker.js'
 import { Engine } from './engine.js'
 import { instantiate, lend, mixPlan, planSeconds, pull, wholePlan } from './wasm.js'
+import { fetchPart } from './late.js'
 
 const PIECE = 1 << 16
 
@@ -71,7 +72,7 @@ if (typeof WorkerGlobalScope !== 'undefined' && location.href === import.meta.ur
       self.postMessage(request)
     })
     try {
-      const response = await fetch(new URL('./ride.wasm', import.meta.url))
+      const response = await fetchPart(new URL('./ride.wasm', import.meta.url))
       if (!response.ok) throw Error(`ride.wasm could not be loaded (${response.status})`)
       const x = instantiate(await WebAssembly.compile(await response.arrayBuffer()))
       if (data.song) {
