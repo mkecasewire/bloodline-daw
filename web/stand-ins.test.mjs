@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
+import { A11Y, STRIDE } from './blood-ui/abi.js'
 import { Engine } from './engine.js'
 import { instantiate, lend, pull } from './wasm.js'
 import { measureAudio, renderMix } from './wav.js'
@@ -17,11 +18,29 @@ const TUNE = [...[60, 63, 67].map((key) => [0, 0.7, key]), [0.8, 0.4, 72], ...[5
 const pattern = `<pattern type="1" pos="0" len="384">${TUNE.map(([at, length, key]) => `<note pos="${Math.round(at * 96)}" len="${Math.round(length * 96)}" key="${key}" vol="79"/>`).join('')}</pattern>`
 const project = (instrument) => `<!DOCTYPE lmms-project><lmms-project type="song"><head timesig_numerator="4"><bpm value="120"/></head><song><trackcontainer><track type="0" name="Keys"><instrumenttrack vol="50">${instrument}</instrumenttrack>${pattern}</track></trackcontainer></song></lmms-project>`
 
+/** Clicks the control with this name. */
+function click(x, h, name) {
+  let now = 0n
+  const step = (kind = 0, a = 0, b = 0) => lend(x, [new Uint32Array(32)], (ptr, length) => x.step_surface(h, now += 1_000_000_000n, kind, 0, a, b, ptr, length))
+  step()
+  const [names, cells] = [x.blood_alloc(65536, 16) >>> 0, x.blood_alloc(500 * STRIDE.control, 16) >>> 0]
+  x.read_surface_names(h, names, 65536)
+  const count = x.read_surface_controls(h, cells, 500)
+  const view = new DataView(x.memory.buffer)
+  const label = (at) => new TextDecoder().decode(new Uint8Array(x.memory.buffer, names + view.getUint32(at + A11Y.labelAt, true), view.getUint32(at + A11Y.labelLen, true)))
+  const at = Array.from({ length: count }, (_, i) => cells + i * STRIDE.control).findLast((one) => label(one) === name)
+  assert(at, `no control ${name}`)
+  const [left, top, w, tall] = [0, 4, 8, 12].map((k) => view.getFloat32(at + A11Y.x + k, true))
+  for (const kind of [3, 4, 5]) step(kind, (left + w / 2) * 16, (top + tall / 2) * 16)
+  step()
+}
+
 async function standIn(instrument) {
   const x = instantiate(app)
   const h = x.open_surface(1440, 900, 0)
   const json = (name) => JSON.parse(new TextDecoder().decode(pull(x, Uint8Array, (ptr, length) => x[name](h, ptr, length))))
   assert(lend(x, [text('Song'), text(project(instrument))], (...s) => x.app_lmms_open(h, ...s)))
+  click(x, h, 'Import')
   assert(lend(x, [new Uint32Array(0)], (...s) => x.app_lmms_build(h, ...s)))
   const song = json('app_save')
   const [track] = song.project.tracks

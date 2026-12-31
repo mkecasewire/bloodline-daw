@@ -260,8 +260,11 @@ priv fn lmms_device(x: lmms.Instrument, steps: bool, ids: [u32]) -> (session.Dev
             set_value(mut d, catalog.SYNTH_WAVE_1.to_u64(), 1.0)
             set_value(mut d, catalog.SYNTH_MIX.to_u64(), 0.0)
         }
-        // How far the open sound of each wave is from the level of a factory sound: saw, pulse, triangle and sine.
-        let trim: f64 = [-1.5, -6.1, -0.9, -2.6][d.params[catalog.SYNTH_WAVE_1.to_u64()].to_u64()]
+        // How far the open sound of each wave is from the level of a factory sound: saw, pulse, triangle and sine. One wave alone, or
+        // two that swing as one, are louder than two that are out of tune.
+        let (one, two, mix) = (d.params[catalog.SYNTH_WAVE_1.to_u64()], d.params[catalog.SYNTH_WAVE_2.to_u64()], d.params[catalog.SYNTH_MIX.to_u64()])
+        let alone = mix == 0.0 || one == two && d.params[catalog.SYNTH_DETUNE.to_u64()] == 0.0
+        let trim = [-1.5f64, -6.1, -0.9, -2.6][one.to_u64()] - (if alone { 3.5 } else { 0.0 })
         let level = catalog.level_moved(kind, catalog.SYNTH_LEVEL, d.params[catalog.SYNTH_LEVEL.to_u64()], trim)
         set_value(mut d, catalog.SYNTH_LEVEL.to_u64(), level)
         if x.plugin == "kicker" {

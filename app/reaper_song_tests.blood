@@ -167,7 +167,7 @@ test "a synth that stands in for a plug-in of REAPER leaves the fader at −6 dB
     assert t.gain == 0.5 && synth.original is .Some(_) && own_sound
     assert tells_of(report.changed, "It stands in, level guessed.")
     assert s.use_original([synth.id]) && s.project().tracks[0].gain == 0.5
-    assert s.project().tracks[0].instrument is .Some(d) && d.kind == catalog.PLUGIN && d.original is .None && d.plugin is .Some(p) && p.state == "AQID"
+    assert s.project().tracks[0].instrument is .Some(d) && d.kind == session.PLUGIN && d.original is .None && d.plugin is .Some(p) && p.state == "AQID"
 }
 
 priv fn reaper_effects(e: reaper.EffectKind) -> LiveDevices {
