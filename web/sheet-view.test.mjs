@@ -79,3 +79,17 @@ test('Print… keeps its colour under the mouse', () => {
   const last = [...page.matchAll(/([^{}]*):hover \{ background: ([^;}]*\))/g)].filter(([, who]) => /button$|\[data-print\]$/.test(who)).at(-1)
   assert.equal(last[2], 'var(--on)')
 })
+
+test('names, words and dynamics of a file stay text in the sheet', () => {
+  const song = example(1)
+  const bad = '<img src=x onerror=x()>'
+  song.title = bad
+  for (const part of song.parts) {
+    part.name = bad
+    part.dynamics[0].text = bad
+    part.staves[0].bars[0][0].lyric = bad
+  }
+  const pages = sheetPages(song).join('') + sheetPages(song, 'A4', 0).join('')
+  assert.doesNotMatch(pages, /<img/)
+  assert.match(pages, /&lt;img src=x onerror=x\(\)&gt;/)
+})

@@ -68,6 +68,8 @@ test "what the format cannot say is told or said in another way" {
     let z = Placed { zone: Zone { root: 60.5, tune: 10.0, gain: 200.0, velocity_curve: 1.0 }, start: 0.0 }
     let file = write_sfz([z], Choices {}, [Written { path: "a.wav", rate: 48000.0 }])
     assert file.lost == ["the curve of the velocity"]
+    let odd = Placed { zone: Zone { reversed: true, glide: 0.1, drive: 6.0, loop_kind: .Always, loop_fade: 0.5 }, start: 0.0, loop_end: 1.0 }
+    assert write_sfz([odd.clone(), odd], Choices {}, [Written { path: "a.wav", rate: 48000.0 }]).lost == ["playing backwards", "the blend across a loop", "the glide", "the drive of the filter"]
     let back = read_again(file.text).instrument.zones[0].clone()
     assert std.f64.abs((64.0 - back.root) * back.key_track + back.tune - 360.0) < 1.0e-9 && std.f64.abs(back.gain - 200.0) < 1.0e-9
     assert safe_name("a/b: \"c\"=$$1") == "a_b_ _c___1" && safe_name("  ") != "" && safe_name("../x") == "Sound .._x"

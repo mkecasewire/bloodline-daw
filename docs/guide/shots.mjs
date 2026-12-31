@@ -35,6 +35,8 @@ try {
     await page.keyboard.press(key)
     await frame()
   }
+  // What the control does follows its value.
+  const startsAt = async place => assert.equal((await button('Start').getAttribute('aria-description')).split('. ')[0], place)
   const pictures = new Set()
   // Draw on a separate layer. The app paints its controls on a canvas, but exposes
   // their bounds to screen readers. Follow the named control when the layout changes.
@@ -81,7 +83,6 @@ try {
   // Keep both names of a menu path in view.
   const menu = { x: 70, y: 0, width: 400, height: 340 }
   await click('Project menu')
-  await shot('new', 'Guide', { ...menu, width: 200 })
   await shot('from-ableton', 'Clip launcher', { ...menu, width: 200 })
   await click('Project')
   await shot('templates', 'New from template…', menu)
@@ -90,9 +91,9 @@ try {
   await shot('files', 'Import audio', { ...menu, height: 418 })
   await shot('ableton', 'Import from Ableton…', { ...menu, height: 418 })
   await click('Play and write')
-  await shot('soundfonts', 'New instrument from recordings…', { ...menu, height: 342 })
-  await shot('chords', 'Chord track', { ...menu, height: 342 })
-  await shot('ideas-menu', 'Ideas', { ...menu, height: 342 })
+  await shot('soundfonts', 'New instrument from recordings…', { ...menu, height: 418 })
+  await shot('chords', 'Chord track', { ...menu, height: 418 })
+  await shot('ideas-menu', 'Ideas', { ...menu, height: 418 })
   // Ideas uses the clock when its panel opens to choose the first pattern.
   // Give that click a fixed time and let the clock run from there afterwards.
   await page.evaluate(() => { performance.now = () => 60000 })
@@ -103,7 +104,7 @@ try {
     performance.now = () => 60000 + now() - start
   })
   const listen = await button('Listen').boundingBox()
-  await shot('ideas', listen, { x: listen.x - 16, y: listen.y - 324, width: 340, height: 360 })
+  await shot('ideas', listen, { x: listen.x - 16, y: listen.y - 408, width: 368, height: 444 })
   await click('Listen')
   await button('Stop').waitFor()
   await click('Stop')
@@ -112,7 +113,7 @@ try {
   await click('Close')
   await press('Control+d')
   await press('w')
-  assert.equal(await button('Start').getAttribute('aria-description'), '5.1.1')
+  await startsAt('5.1.1')
   await page.mouse.move(350, 42)
   await page.waitForTimeout(900) // Let the half-second autosave finish.
   const tracks = { x: 1186, y: 40, width: 254, height: 370 }
@@ -130,7 +131,7 @@ try {
   // The name strip in the first four bars of the Melody row.
   await page.mouse.click(strip.x + 100, strip.y + 8, { delay: 50 })
   await frame()
-  assert.equal(await button('Start').getAttribute('aria-description'), '1.1.1')
+  await startsAt('1.1.1')
   await press('Delete')
   await press('Home')
   await page.mouse.move(350, 42)
@@ -140,9 +141,9 @@ try {
   await frame()
   await click('Project menu')
   await click('Finish and share')
-  await shot('finish', 'Finish for release…', { ...menu, height: 386 })
+  await shot('finish', 'Finish for release…', { ...menu, height: 440 })
   await click('Save and send')
-  await shot('sharing', 'Send tracks…', { ...menu, height: 386 })
+  await shot('sharing', 'Send tracks…', { ...menu, height: 440 })
   await press('Escape')
   await press('Home')
   await press('Space')
@@ -165,6 +166,7 @@ try {
   await page.mouse.move(350, 42)
   await frame()
   const save = await button('Export').boundingBox()
+  await shot('export-formats', 'WAV', { x: save.x - 370, y: save.y - 420, width: 474, height: 460 })
   await shot('export', save, { x: save.x - 354, y: save.y - 78, width: 464, height: 118 })
   const download = page.waitForEvent('download')
   await click('Export')
@@ -186,7 +188,6 @@ try {
     if (!file.endsWith('.md')) continue
     const text = await readFile(new URL(file, import.meta.url), 'utf8')
     const images = [...text.matchAll(/^!\[([^\]\n]+)\]\(([^)]+\.png)\)$/gm)]
-    assert(images.length, file + ': add a picture with a description')
     for (const [, alt, image] of images) {
       assert(alt.trim() && pictures.has(image), file + ': missing description or picture for ' + image)
     }

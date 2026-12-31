@@ -14,20 +14,22 @@ import { damageBytes, damageJson, damageLines, damageXml, HOSTILE_FLOATS, HOSTIL
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
 export const OUT = join(root, 'out/fuzz')
-export const TARGETS = ['project', 'plan', 'app', 'engine', 'flac', 'midi', 'wave', 'ableton', 'reaper', 'reaper_song', 'sampled', 'dawproject', 'lmms', 'score', 'guitarpro', 'audacity', 'tracker']
-const MODULES = { project: ['app', 'engine'], plan: ['engine', 'app'], app: ['app', 'engine'], engine: ['engine', 'app'], flac: ['readers'], midi: ['readers'], wave: ['readers'], ableton: ['app', 'engine'], reaper: ['readers'], reaper_song: ['app', 'engine'], sampled: ['readers'], dawproject: ['readers'], lmms: ['readers'], score: ['readers'], tracker: ['readers'], guitarpro: ['readers'], audacity: ['readers'] }
+export const TARGETS = ['project', 'plan', 'app', 'engine', 'flac', 'midi', 'wave', 'ableton', 'reaper', 'reaper_song', 'sampled', 'dawproject', 'lmms', 'score', 'musescore', 'guitarpro', 'audacity', 'tracker', 'renoise']
+const MODULES = { project: ['app', 'engine'], plan: ['engine', 'app'], app: ['app', 'engine'], engine: ['engine', 'app'], flac: ['readers'], midi: ['readers'], wave: ['readers'], ableton: ['app', 'engine'], reaper: ['readers'], reaper_song: ['app', 'engine'], sampled: ['readers'], dawproject: ['readers'], lmms: ['readers'], score: ['readers'], musescore: ['readers'], tracker: ['readers'], guitarpro: ['readers'], audacity: ['readers'], renoise: ['readers'] }
 
 // The packages behind tools/fuzz/readers.blood, by folder.
-const READERS = { flac: 'flac_stream', midi: 'midi', wave: 'wave', reaper: 'reaper', dawproject: 'dawproject', lmms: 'lmms', scoreread: 'scoreread', tracker: 'tracker', guitarpro: 'guitarpro', audacity: 'audacity', multisample: 'multisample', synth: 'synth', catalog: 'catalog' }
+const READERS = { flac: 'flac_stream', midi: 'midi', wave: 'wave', reaper: 'reaper', dawproject: 'dawproject', renoise: 'renoise', lmms: 'lmms', scoreread: 'scoreread', tracker: 'tracker', guitarpro: 'guitarpro', audacity: 'audacity', multisample: 'multisample', synth: 'synth', catalog: 'catalog' }
 const MB = 2 ** 20
 const RATE = 48000
 
 const LIVE = readFileSync(join(root, 'tools/fuzz/sample.xml'), 'utf8')
 const SAMPLE_LMMS = readFileSync(join(root, 'tools/fuzz/sample.mmp'), 'utf8')
+const RENOISE = readFileSync(join(root, 'tools/fuzz/sample.renoise.xml'), 'utf8')
 const REAPER = readFileSync(join(root, 'tools/fuzz/sample.rpp'), 'utf8')
 const AUDACITY = new Uint8Array(readFileSync(join(root, 'tools/fuzz/sample.aupdoc')))
 const AUDACITY_TEXT = readFileSync(join(root, 'tools/fuzz/sample.aup'), 'utf8')
 const SCORE = readFileSync(join(root, 'tools/fuzz/sample.musicxml'), 'utf8')
+const MUSESCORE = readFileSync(join(root, 'tools/fuzz/sample.mscx'), 'utf8')
 
 export class Failure extends Error {}
 
@@ -221,7 +223,14 @@ function ableton(modules, seeds) {
       app.call('app_live_summary', bytes.slice(), new Uint8Array(0), summary)
       const news = { rows: [{ at: 0, row: { name: 'Set', folder: 'D:/Sets', read: true, ...JSON.parse(new TextDecoder().decode(summary)) } }], waiting: 0, looking: false, stopped: false }
       check(app.call('app_live_sets', app.handle, text.encode(JSON.stringify(news))), 'app_live_sets: refuses what app_live_summary said')
-      if (!app.call('app_live_open', app.handle, text.encode('Set'), bytes.slice())) {
+      // Half of them go into the open song, onto its lanes or below them.
+      const at = [[], [600, 200], [], [-1, -1]][bytes.length % 4]
+      if (at.length) {
+        if (!app.call('app_live_clip', app.handle, text.encode('Clip'), bytes.slice(), ...at)) {
+          check(same(), 'app_live_clip: a refused clip changed the project')
+          return false
+        }
+      } else if (!app.call('app_live_open', app.handle, text.encode('Set'), bytes.slice())) {
         check(same(), 'app_live_open: a refused set changed the project')
         app.call('app_live_sound', text.encode('Sound'), bytes.slice(), new Uint8Array(4096))
         if (!app.call('app_live_preset', app.handle, text.encode('Sound'), bytes.slice(), -1, -1)) {
@@ -240,7 +249,10 @@ function ableton(modules, seeds) {
         const seconds = map.at(-1) ?? files[file].seconds
         return i < 20 && seconds * 8000 >= 1 && seconds <= 10 ? app.sample(`File ${file}`, seconds) : 0
       })
-      check(app.call('app_live_build', app.handle, Uint32Array.from(ids)), 'app_live_build: refuses the samples it asked for')
+      const built = app.call('app_live_build', app.handle, Uint32Array.from(ids))
+      // The open song may have no room for more.
+      check(built || at.length, 'app_live_build: refuses the samples it asked for')
+      if (!built) return false
       useProject(modules, app, beat)
       return true
     },
@@ -451,6 +463,7 @@ const CALLS = {
     app_preview_state: ['h', 'id', 'time', 'channel'],
     app_outputs: ['h', 'channel', 'channel', 'lines'],
     app_storage: ['h', 'size64', 'size64', 'channel'],
+    app_folder_copies: ['h', 'channel', 'text'],
     app_revision: ['h'],
     app_plan: ['h', 'time', 'out64'],
     app_effect: ['h'],
@@ -464,7 +477,7 @@ const CALLS = {
     app_import_begin: ['h', 'text', 'rate', 'channels', 'frames'],
     app_import_feed: ['h', 'id', 'f32', 'same'],
     app_import_tempo: ['h', 'id', 'bpm'],
-    app_import_recorded: ['h', 'id', 'time'],
+    app_import_recorded: ['h', 'id', 'time', 'channel'],
     app_stretch_next: ['h', 'out64'],
     app_stretch_map: ['h', 'id', 'out64'],
     app_stretch_started: ['h', 'id', 'frames'],
@@ -487,6 +500,11 @@ const CALLS = {
     app_support_hits: ['h', 'id', 'map'],
     app_support_fit: ['h', 'id', 'map'],
     app_support_failed: ['h'],
+    app_table_sound: ['h', 'text', 'rate', 'frames', 'f32'],
+    app_table_over: ['h', 'px', 'px'],
+    app_table_made: ['h', 'id', 'out'],
+    app_table_picture: ['h', 'id', 'f32'],
+    app_table_name: ['h', 'id', 'out8'],
     app_clip_replace: ['h', 'id', 'id', 'time', 'time'],
     app_listen: ['h', 'id', 'time', 'plan'],
     app_clip_trim: ['h', 'id', 'time', 'time'],
@@ -514,6 +532,8 @@ const CALLS = {
     app_pauses: ['h', 'id', 'map'],
     app_harmony_request: ['h', 'out8'],
     app_harmony: ['h', 'id', 'time', 'ids'],
+    app_swell_request: ['h', 'out8'],
+    app_swell: ['h', 'time', 'ids'],
     app_builtin_request: ['h', 'id', 'out8'],
     app_builtin_state: ['h', 'time', 'channel'],
     app_builtin_place: ['h', 'id', 'id'],
@@ -521,6 +541,7 @@ const CALLS = {
     app_samples_marks: ['h', 'out8'],
     app_samples_marks_load: ['h', 'json'],
     app_sound_phrase: ['h', 'out64'],
+    app_ear_best: ['h', 'time'],
     app_sound_marks: ['h', 'out8'],
     app_sound_marks_load: ['h', 'json'],
     app_samples_heard: ['h', 'id', 'time', 'time'],
@@ -547,6 +568,7 @@ const CALLS = {
     app_audacity_needs: ['h', 'out8'],
     app_audacity_found: ['h', 'frames', 'frames'],
     app_audacity_build: ['h', 'ids', 'ids'],
+    app_song_mix: ['h', 'json'],
     app_lmms_open: ['h', 'text', 'lmms'],
     app_lmms_needs: ['h', 'out8'],
     app_lmms_found: ['h', 'out8'],
@@ -563,6 +585,7 @@ const CALLS = {
     app_dawproject_open: ['h', 'text', 'xml'],
     app_dawproject_needs: ['h', 'out8'],
     app_dawproject_found: ['h', 'out8'],
+    app_renoise_rates: ['h', 'map'],
     app_dawproject_build: ['h', 'ids'],
     app_dawproject_export: ['h', 'out8'],
     app_dawproject_export_plan: ['h', 'out8'],
@@ -578,7 +601,8 @@ const CALLS = {
     app_recordings_place: ['h'],
     app_zones_job: ['h', 'out8'],
     app_zones_done: ['h', 'id', 'words'],
-    app_zones_sfz: ['h', 'out8'],
+    app_zones_sfz: ['h', 'id', 'id', 'out8'],
+    app_live_clip: ['h', 'text', 'xml', 'time', 'time'],
     app_live_preset: ['h', 'text', 'xml', 'time', 'time'],
     app_live_sound: ['text', 'xml', 'out8'],
     app_live_open: ['h', 'text', 'xml'],
@@ -628,6 +652,7 @@ const CALLS = {
     app_space_unused: ['h'],
     app_backup: ['h', 'text'],
     app_song_name: ['h', 'out8'],
+    app_caught: ['h', 'text'],
     app_appearance: ['h', 'channel', 'channel', 'percent', 'channel', 'channel'],
     app_own_theme: ['h', 'json'],
     app_theme_text: ['h', 'channel', 'out8'],
@@ -651,6 +676,7 @@ const CALLS = {
     app_use_plugin_tags: ['h', 'json'],
     app_plugin_names: ['h', 'json'],
     app_midi_outputs: ['h', 'channel', 'json'],
+    app_programs_open: ['h', 'text'],
     app_hardware: ['h', 'out8'],
     app_live_sets: ['h', 'json'],
     app_live_summary: ['xml', 'json', 'out8'],
@@ -714,14 +740,20 @@ const CALLS = {
     app_key_changes: ['h', 'out8'],
     app_set_key_changes: ['h', 'text'],
     app_press_keys: ['h', 'text'],
+    app_key_file: ['h', 'out8'],
+    app_open_key_file: ['h', 'text'],
     app_live_keys: ['h', 'channel', 'time'],
     app_live_note: ['h', 'id', 'channel'],
+    app_panel_keys: ['h', 'channel'],
+    app_grip_plan: ['h', 'out64'],
     app_chord_pad: ['h', 'id', 'channel'],
     app_step_note: ['h', 'id', 'time', 'channel'],
     app_ruler_mode: ['h', 'id'],
     app_tours: ['h', 'id'],
     app_live_midi: ['h', 'text'],
     app_live_fingers: ['h'],
+    app_surface_keys: ['h'],
+    app_surface_at: ['h', 'time', 'time', 'time', 'out64'],
     app_finger_mode: ['h', 'channel'],
     app_input: ['h', 'channel', 'channels'],
     app_input_routes: ['h', 'ids'],
@@ -865,7 +897,7 @@ function argument(r, kind) {
   if (kind === 'map') return r.pick(['[0,0,1,1]', '[0,0,0.5,1,1,1.5]', '[0,0,1,0]', '[1,1,0,0]', '[0,0,1]', '[0,0,1e-9,1e6]', '[]', '4*NaN'])
   if (kind === 'plan') return r.pick(['plan', 'plan', 'plan', '[1]', '[]', '12*0', '4096*NaN'])
   // The first is a scale that moves each key up by one.
-  if (kind === 'words') return r.pick(['[203,18,0,13,0,0,0,127,2,3,4,5,6,7,8,9,10,11,12,13,0]', '[206,1,0.5,1,0,3,0,0.25,4,9,4,1]', '[201,21,0,1,4,0,0.5,0,1,0,12,0,0,2,0,3,0,0,0,1,4,0,1,2,2,2,0,5,8,0,6,1,-4,1]', '[206,1,0.5,1,0,1e15,0,0]', '[212,42,2,5,16,0,4,0,0.8,25,0,1,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,9,2,0,1,2,3]', '[211,9,20,100,0.1,1,0,1,4,2,50,1,7,3,0,2,3,1,5,0]', '[210,9,30,2,50,20,8,10,20,50,0,1,0,2,0,0,4,200]', '[209,39,5,5,1,0.3,2,1,7,102399596,115199437,15999438,95999999,7999436,110399437,123199598,12799839,92799436,4799597,107199438,119999839,20799596,100799437,1599438,103999999,116799436,17599437,97599598,9599839,111999436,113599597,14399438,94399839,6399596,108799437,121599438,22399999,91199436,3199437,105599598,118399839,1,0,2,0,1,4,32]', '[]', '[203,18]', '[1,0]', '[203,18,99,99,9,99,-1,200,14,3,4,5,6,7,8,9,10,11,12,13]', '[213,5,1,40,48,1,1,2,1000,3,0,0,1,68719476735,2,30212620945,0,2,0,0,2,1]', '20*NaN', '20*1e300'])
+  if (kind === 'words') return r.pick(['[203,18,0,13,0,0,0,127,2,3,4,5,6,7,8,9,10,11,12,13,0]', '[206,1,0.5,1,0,3,0,0.25,4,9,4,1]', '[201,21,0,1,4,0,0.5,0,1,0,12,0,0,2,0,3,0,0,0,1,4,0,1,2,2,2,0,5,8,0,6,1,-4,1]', '[206,1,0.5,1,0,1e15,0,0]', '[212,42,2,5,16,0,4,0,0.8,25,0,1,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,9,2,0,1,2,3]', '[211,9,20,100,0.1,1,0,1,4,2,50,1,7,3,0,2,3,1,5,0]', '[210,9,30,2,50,20,8,10,20,50,0,1,0,2,0,0,4,200]', '[209,39,5,5,1,0.3,2,1,7,102399596,115199437,15999438,95999999,7999436,110399437,123199598,12799839,92799436,4799597,107199438,119999839,20799596,100799437,1599438,103999999,116799436,17599437,97599598,9599839,111999436,113599597,14399438,94399839,6399596,108799437,121599438,22399999,91199436,3199437,105599598,118399839,1,0,2,0,1,4,32]', '[]', '[203,18]', '[1,0]', '[203,18,99,99,9,99,-1,200,14,3,4,5,6,7,8,9,10,11,12,13]', '[213,5,1,40,48,1,1,2,1000,3,0,0,1,68719476735,2,30212620945,0,2,0,0,2,1]', '[214,13,1,2,80,2,4,-9,70,1,32,14,60,0,1,1,1000,2,0,68719476735,2,30212620945]', '[215,3,1,60,36,2,0,3,0,0,1000,2,1000,0,1,1,0,127]', '20*NaN', '20*1e300'])
   if (kind === 'ids') return r.pick(['[1,2,3,4]', '[1,1,1,1]', '[4,3,2,1]', '[1]', '[]', '[0,0,0,0]', '9*1'])
   if (kind === 'revision') return String(r.pick([0, 1, 2, 5, 10, 4096, 48000, 2 ** 53]))
   if (kind.startsWith('out')) return `${r.pick([...LENGTHS, 100000])}*0`
@@ -1096,10 +1128,12 @@ export function open(target, files = {}) {
   if (target === 'sampled') return { ...reader('sampled', modules, 'sfz', randomSampled), modules }
   if (target === 'reaper') return { ...reader('reaper', modules, 'rpp', (r) => damageLines(r, REAPER)), modules }
   if (target === 'dawproject') return { ...reader('dawproject', modules, 'dawproject.xml'), modules }
+  if (target === 'renoise') return { ...reader('renoise', modules, 'renoise.xml', (r) => damageXml(r, RENOISE), tags), modules }
   if (target === 'audacity') return { ...reader('audacity', modules, 'aupdoc', (r) => (r.chance(0.5) ? AUDACITY : new Uint8Array(Buffer.from(damageXml(r, AUDACITY_TEXT))))), modules }
   if (target === 'lmms') return { ...reader('lmms', modules, 'mmp', (r) => damageXml(r, SAMPLE_LMMS)), modules }
   if (target === 'score') return { ...reader('score', modules, 'musicxml', (r) => damageXml(r, SCORE), tags), modules }
-  if (target === 'guitarpro') return { ...reader('guitarpro', modules, 'gp5', (r) => new Uint8Array(readFileSync(join(root, `tools/fuzz/sample.${r.pick(['gp3', 'gp4', 'gp5', 'gpif'])}`)))), modules }
+  if (target === 'musescore') return { ...reader('score', modules, 'mscx', (r) => damageXml(r, MUSESCORE), tags), modules }
+  if (target === 'guitarpro') return { ...reader('guitarpro', modules, 'gp5', (r) => new Uint8Array(readFileSync(join(root, `tools/fuzz/sample.${r.pick(['gp3', 'gp4', 'gp5', 'gpif', 'gpx'])}`)))), modules }
   if (target === 'tracker') return { ...reader('tracker', modules, 'it', (r) => new Uint8Array(readFileSync(join(root, `tools/fuzz/sample.${r.pick(['mod', 's3m', 'xm', 'it'])}`)))), modules }
   if (target === 'wave') return { ...reader('wave', modules, 'wav', randomWave, chunksOf), modules }
   return { ...{ project, plan, ableton, reaper_song: reaperSong, app: calls.bind(null, 'app'), engine: calls.bind(null, 'engine') }[target](modules, startingPoints(modules)), modules }

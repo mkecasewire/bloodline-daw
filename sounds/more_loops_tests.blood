@@ -45,6 +45,13 @@ test "ids stay as they are, in the same order" {
         "sung-ah-small sung-yeah-small sung-ooh-hall sung-ah-stutter lantern-hook lantern-chops lantern-answer",
         "lantern-behind paperback-hook paperback-chops paperback-answer paperback-behind neon-hook neon-chops neon-answer",
         "neon-behind coral-hook coral-chops coral-answer coral-behind halo-hook halo-chops halo-answer halo-behind",
+        "place-rain-light place-rain-heavy place-rain-roof place-rain-window place-rain-woods place-wind-soft",
+        "place-wind-storm place-wind-whistle place-wind-leaves place-waves-shore place-waves-far place-jetty",
+        "place-stream place-river place-waterfall place-underwater place-cave place-campfire place-fireplace",
+        "place-thunder-far place-thunder-rain place-crickets place-meadow place-frogs place-birds-far",
+        "place-birds-dawn place-room-quiet place-hall-empty place-fan place-fridge place-vent place-train",
+        "place-plane place-street-far place-street-wet place-crowd place-cafe place-applause place-machine-hall",
+        "place-space",
     ]
     let at: u64 = 0
     for line in ids {

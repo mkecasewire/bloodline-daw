@@ -1,0 +1,72 @@
+namespace app;
+
+// What our own reader makes of the file that is written now, in the order of its regions.
+priv fn sfz_again(r: Rig) -> (Vec<multisample.Zone>, str, Vec<str>) {
+    let .SaveSfz { device, flac } = r.m.menu else { assert false; return ([], "", []) }
+    let .Some((pack, lost)) = sfz_of(r.m, device, flac) else { assert false; return ([], "", []) }
+    let .Ok(loaded) = multisample.read_sfz(std.bytes.of_str(pack.text), { _ => Option<Vec<u8>>.None }) else { assert false; return ([], "", []) }
+    assert loaded.left_out.is_empty()
+    (loaded.instrument.zones.clone(), pack.text.clone(), lost)
+}
+
+priv fn sfz_near(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 1.0e-6 }
+
+test "the settings of the panel go into the zones of an SFZ file" {
+    let r = zone_rig(2)
+    let device = r.m.zones.device
+    for (index, value) in [(catalog.SAMPLED_TUNE, 25.0f64), (catalog.SAMPLED_VELOCITY, 0.5), (catalog.SAMPLED_LEVEL, 0.25)] { let _ = r.m.song.set_device_param(device, index, value) }
+    r.press_button("Save as SFZ…")
+    assert r.m.menu is .SaveSfz { flac: false, .. }
+    let (zones, _, lost) = sfz_again(r)
+    assert lost.is_empty() && zones.len() == 2 && zones[1].key_low == 42 && zones[1].velocity_high == 99
+    assert sfz_near(zones[0].tune, 25.0) && sfz_near(zones[0].velocity_depth, 0.5) && sfz_near(zones[0].gain, 0.5)
+    r.press_button("FLAC")
+    let (_, text, _) = sfz_again(r)
+    assert text.contains("sample=samples/tone (2).flac\n")
+    r.m.effects.clear()
+    r.press_button("Save")
+    assert r.m.menu == .None && r.m.effects == [(SAVE_SFZ, 2.0 * device.to_f64() + 1.0)]
+}
+
+test "a drum kit is written with a key for each pad, its layers and choke groups" {
+    let r = Rig.empty()
+    let a = add_tone(mut r.m, 8000)
+    let b = r.m.song.begin_sample("Été / $$1 = \"x\"", 8000.0, 1, 16000) ?? 0
+    assert r.m.song.feed_sample(b, Vec.filled<f32>(16000, 0.5), [])
+    let track = r.m.song.add_track("Kit") ?? 0
+    let id = r.m.song.set_instrument(track, catalog.DRUMS) ?? 0
+    let _ = r.m.song.set_device_sample(id, 0, a)
+    let _ = r.m.song.set_device_sample(id, 1, b)
+    let _ = r.m.song.set_device_sample(id, 8, b)
+    for (pad, index, value) in [
+        (0u32, 0u32, 6.0f64), (0, DRUM_PAD_LAYERS_USED, 2.0), (0, DRUM_PAD_PITCH, -3.0), (0, DRUM_PAD_LEVEL, 0.5), (0, DRUM_PAD_PAN, 0.0), (0, DRUM_PAD_DECAY, 2.0), (0, DRUM_PAD_LOW_PASS, 900.0)
+        (1, 0, 6.0), (1, DRUM_PAD_CHOKE, 3.0), (1, DRUM_PAD_START, 0.25), (1, DRUM_PAD_LENGTH, 0.5)
+    ] { assert r.m.song.set_device_param(id, pad * catalog.PAD_PARAMS + index, value) }
+    choose_track(mut r.m, track)
+    on(mut r.m, .SaveSfz { msg: .Open }, ui.Cmds.new())
+    r.redraw()
+    let (zones, text, lost) = sfz_again(r)
+    assert zones.len() == 3 && zones.view_of().all({ z => z.loop_kind == .OneShot && sfz_near(z.amp.sustain, 0.0) })
+    assert zones[0].key_low == 36 && zones[0].key_high == 36 && zones[0].velocity_high == 63 && zones[1].velocity_low == 64 && zones[1].velocity_high == 127
+    assert sfz_near(zones[0].tune + 100.0 * (36.0 - zones[0].root), -300.0) && sfz_near(zones[0].amp.decay, 2.0) && zones[0].filter is .Some(f) && sfz_near(f.cutoff, 900.0)
+    // One channel in the middle: as loud on both sides as the pad plays it.
+    assert sfz_near(zones[0].pan, 0.0) && sfz_near(zones[0].gain * std.f64.sqrt(0.5), 0.5)
+    assert zones[2].key_low == 37 && zones[2].group == 3 && zones[2].stopped_by == 3 && zones[2].start > 0 && zones[2].end.is_some()
+    assert text.contains("sample=samples/Été _ _1 _ _x_.wav\n")
+    assert lost[0].starts_with("the pads without a recording (") && lost[1].starts_with("pads of a choke group") && lost[2] == "the curve of the velocity"
+}
+
+test "a kit without recordings has nothing to save, and other instruments are refused" {
+    let r = Rig.empty()
+    let track = r.m.song.add_track("Kit") ?? 0
+    let _ = r.m.song.set_instrument(track, catalog.DRUMS)
+    choose_track(mut r.m, track)
+    on(mut r.m, .SaveSfz { msg: .Open }, ui.Cmds.new())
+    r.m.effects.clear()
+    on(mut r.m, .SaveSfz { msg: .Save }, ui.Cmds.new())
+    assert r.m.menu is .SaveSfz { .. } && r.m.effects.is_empty()
+    on(mut r.m, .Open { menu: .None }, ui.Cmds.new())
+    let _ = r.m.song.set_instrument(track, catalog.SYNTH)
+    on(mut r.m, .SaveSfz { msg: .Open }, ui.Cmds.new())
+    assert r.m.menu == .None && !r.m.notice.is_empty()
+}

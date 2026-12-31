@@ -63,6 +63,20 @@ mute and effects to change them together.
 - **Duplicate** copies a group with its tracks. **Ungroup** keeps the tracks.
   If you choose **Delete**, use **Delete all** only to remove the contents too.
 
+## One fader for tracks that lie apart
+
+Tracks can move together without being in a group. Select them with **Ctrl-click** and choose
+**Send and delay › Link to a fader…** in a track menu. Type a name. A narrow strip at the right of the mixer turns all of them up or down by the same number of dB.
+
+- The tracks' own faders stay where they are. A thin line on each shows where it is with the link, and the number beside it
+  how much the link adds. A track may belong to several links, which add up.
+- **M** and **S** on the strip mute or solo all its tracks. Their own buttons stay as they are.
+- Click the name to rename or colour the fader, add or take out the selected tracks, open its [automation](automation.md)
+  or assign it to a controller. The number below the name selects its tracks.
+- **Delete, keep the levels** moves what the fader did to the tracks. **Delete** brings the tracks back to their own levels.
+
+No sound runs through this fader, so it has no effects and no meter. Use a group for those.
+
 ## Share one reverb
 
 1. In the mixer, choose **+ Return**. In the arrangement, use **Return**
@@ -115,6 +129,19 @@ ordinary level line: drag its points to change it. A line holds 32 points, so a 
 hear no difference there.
 
 Put compressors and other effects after it as usual: they get an even voice and have less to do.
+
+**Even out…** needs a finished recording. For a microphone that you hear live, a stream or a whole group of voices, add the effect
+**Steady level** from **Loudness**. It listens to the last half second and moves the volume slowly, up and down.
+
+- **Goal** is the loudness it aims for: about -20 LUFS for a voice in a song, -16 for a stream. **Raise at most** and **Lower at most**
+  set how far it may go.
+- What is quieter than **Pauses below** leaves the volume where it is, so breath and the room do not come up. If they do, raise it.
+- **Speed** is how fast it follows. A word that is suddenly loud is always caught faster than a quiet one is raised.
+- To keep the voice over the music, choose the track or group with the music under **Sidechain**. The voice then goes above its goal
+  where it must, and stays **Keep above** louder than the music. A group that the voice itself is in cannot be chosen.
+
+The meter at the right shows the sound before and after, and **Cut** how far it is turned down. The first word after a start plays at
+its own level, because the effect does not look ahead. Peaks come up too, so put a **Limiter** last.
 
 ## Put a track in a room
 
@@ -301,8 +328,7 @@ Beside the settings, a picture shows what they do. It changes while you drag:
 - **Chorus** and **Flanger** show how late each side is over time, **Phaser** the frequencies it takes away.
 - **Stereo tool** shows sound from all sides as a circle, and what becomes of it: a line up is mono, a wide shape is wide.
 
-In a narrow window the pictures go first and all settings stay.
-In a narrow window some of the numbers are left out.
+In a narrow window the pictures go first, then some of the numbers. All settings stay.
 
 ## Choose a built-in effect
 
@@ -324,6 +350,7 @@ In a narrow window some of the numbers are left out.
 | **Gate** | Turn down quiet gaps. Raise **Hold** if it closes too soon. |
 | **De-esser** | Tame sharp S sounds. Turn **Listen** on to find the frequency, then turn it off and lower **Threshold**. |
 | **Stereo tool** | Adjust **Width** or **Balance**. Use **Mono below** to centre the bass. |
+| **Wooden body** | Choose the hollow instrument that rings with your pickup. Turn up **Size** to make it ring lower. **Tame the pickup** softens the hard edge and **Air** adds nearby walls. For a whistle, set **Notch** to **Manual** and sweep **Cut at**, or choose **Auto** to follow the strongest steady tone. Auto can also catch a held note. |
 | **Transient shaper** | Raise **Attack** to bring out the hit. Lower **Sustain** to shorten the sound behind it. |
 | **Glitch** | Repeat, reverse, stop, chop or filter sound in time with the song. |
 | **Dynamic EQ** | Change the tone only when a band crosses its threshold. |
@@ -351,9 +378,11 @@ In a narrow window some of the numbers are left out.
 | **Clipper** | Cut off drum peaks cleanly at the **Ceiling** with a hard or soft **Knee**, 4x or 8x **Oversampling**, a **True peak** option and **Hear cut** to audition what is removed. |
 | **Volume shape** | Pump, chop or swell in time with the song along a curve, without a second track. |
 | **Harshness** | Turn down whistling and ringing in voices, cymbals and guitars, only while it is there. |
+| **Steady level** | Keep a voice, a stream or a group at one loudness while it plays, like a hand on the fader. |
 | **Bass and air** | Add overtones that the sound does not have yet, so that a deep bass is heard on a phone and a dull recording opens up. |
 | **Width** | Make a mono sound wide so that nothing is lost on a phone, or tame one that is too wide. |
 | **Freeze and blur** | Hold a moment of the sound, smear it, or keep only its strongest tones. |
+| **Channel strip** | Do what most tracks need in one place: low cut, gate, compressor, tone, warmth and level. |
 | **Glue** | Hold drums, voices or the whole mix together. It turns loud moments down slowly and gently. |
 
 **Glue** belongs on a group or on **Main**. Lower **Threshold** until it turns down by 2 to 4 dB at the loudest moments. With
@@ -364,6 +393,19 @@ another track, like the **Compressor**.
 
 **Mix** blends the original and processed sounds. On Chorus, Flanger and Phaser,
 turn on **Sync** to set the sweep in **Beats** instead of using **Rate**.
+
+## Give a track all it usually needs
+
+**Channel strip** stands under **More** in the menu of effects. It does nothing until you turn something, so go from left to right:
+
+1. Raise **Low cut** until the rumble is gone, and **Gate below** until the pauses are quiet.
+2. Raise **Compress** until loud and quiet moments lie closer together. The meter shows how far it turns the sound down.
+3. Shape the tone with **Low**, **Low mid**, **High mid** and **High**, and thicken it with **Warmth**.
+4. Set **Level** so that the track is as loud as before, or press **Match level**.
+
+The other settings have a switch for each part, to hear what it does, and the frequencies of the four bands. With **Tone first** the
+compressor hears the changed tone. The sounds to start from fit a voice, guitar, bass, kick, snare, overheads, piano and
+strings; set **Gate below** again for your recording. A part that is off costs no computing power. For finer work, use the single effects.
 
 ## Make a sound speak
 

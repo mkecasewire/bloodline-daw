@@ -51,10 +51,10 @@ pub fn Model.chain(m: Model, track: u32) -> Vec<session.Device> {
     if m.song.track(track) is .Some(t) { t.effects.clone() } else { [] }
 }
 
-/// The height of the open effects panel, with the macros below.
-pub fn Model.dock_h(m: Model) -> f64 { m.editor_h() + m.macros_h() }
+/// The height of the open effects panel, with the keys of an instrument and the macros below.
+pub fn Model.dock_h(m: Model) -> f64 { m.editor_h() + m.panel_keys_h() + m.macros_h() }
 
-/// Its height without the macros.
+/// Its height without what is below.
 pub fn Model.editor_h(m: Model) -> f64 {
     // Keep the controls for each frequency band in one column.
     if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.kind == catalog.MULTIBAND {
@@ -102,6 +102,17 @@ pub fn Model.target_effects(mut m: Model, track: u32) {
     m.rec.open = false
     m.dock = .Some(Dock { track })
     m.check_dock()
+}
+
+/// Points an open panel at another track. It goes on showing the instrument where the track has one.
+pub fn Model.follow_dock(mut m: Model, track: u32) {
+    let .Some(d) = m.dock else { return }
+    if d.track == track { return }
+    m.target_effects(track)
+    if d.instrument && m.song.track(track) is .Some(t) && t.instrument.is_some() {
+        m.dock = .Some(Dock { track, instrument: true })
+        m.check_dock()
+    }
 }
 
 /// Keeps the panel on a track and an effect that exist, and the list scrolled to somewhere sensible.
@@ -153,6 +164,8 @@ pub enum DeviceMsg {
     ExpandEqualiser
     Set { index: u32, value: f64 }
     Nudge { index: u32, up: bool, fine: bool }
+    /// For the patterns to start from; see `on_starts`.
+    Starts { msg: StartMsg }
     /// For the grid of the step pattern; see `on_pattern`.
     Pattern { msg: PatternMsg }
     Follow { track: u32 }
@@ -187,6 +200,10 @@ pub fn Model.on_device(mut m: Model, msg: DeviceMsg, mut cmds: ui.Cmds<Msg>) {
             }
             if made is .Some(id) { m.tune_to_key(id) }
             if made is .Some(id) { in_song_key(mut m, id) }
+            // A return that nobody has named goes by its first effect.
+            if made.is_some() && m.chain(d.track).len() == 1 && m.song.track(d.track) is .Some(t) && t.kind == session.RETURN && t.name != "Return" && without_number(t.name) == "Return" {
+                name_after(mut m, d.track, catalog.kind_name(kind) ?? "Return")
+            }
             m.song.commit()
             if made is .Some(id) {
                 m.pick_device(id)
@@ -241,6 +258,7 @@ pub fn Model.on_device(mut m: Model, msg: DeviceMsg, mut cmds: ui.Cmds<Msg>) {
             m.song.commit()
         }
         .Pattern { msg: asked } => m.on_pattern(asked)
+        .Starts { msg: asked } => m.on_starts(asked)
         .InKey => m.tune_to_key(d.device)
         .Set { index, value } => if !start_own_scale(mut m, d.device, index, value) && !start_own_notes(mut m, d.device, index, value) && !start_own_curve(mut m, d.device, index, value) { let _ = write_setting(mut m, d.device, index, value) }
         .Follow { track } => {
@@ -336,7 +354,10 @@ priv fn focus_row(m: Model, mut cmds: ui.Cmds<Msg>) {
 pub fn Model.setting(m: Model, id: u32, index: u32) -> Option<(catalog.Param, f64)> {
     let .Some(d) = m.song.device(id) else { return .None }
     if index.to_u64() >= d.params.len() { return .None }
-    if catalog.param(d.kind, index) is .Some(p) { .Some((p, d.params[index.to_u64()])) } else { .None }
+    let .Some(p) = catalog.param(d.kind, index) else { return .None }
+    // A slider of a file has the name that the file gives it.
+    if d.kind == catalog.SAMPLED && index >= catalog.SAMPLED_SLIDER && slider_name(d, index) is .Some(name) { p.name = name }
+    .Some((p, d.params[index.to_u64()]))
 }
 
 // Sliders. `catalog` has their scale.
@@ -499,7 +520,11 @@ priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
         else if kind == catalog.SPECTRAL && index.to_u64() == catalog.SPEC_KEEP { ["All", "Strongest", "The rest"] }
         else if kind == catalog.SPECTRAL && index.to_u64() == catalog.SPEC_WINDOW { ["Short", "Medium", "Long", "Longest"] }
         else if kind == catalog.VOWEL { catalog.vowel_choices(index) }
+        else if kind == catalog.BODY && index == catalog.BODY_MODEL { [name.clone() for name in catalog.BODY_NAMES] }
+        else if kind == catalog.BODY && index == catalog.BODY_NOTCH { ["Off", "Manual", "Auto"] }
+        else if kind == catalog.STRIP && index.to_u64() == catalog.STRIP_SPEED { [x.clone() for x in catalog.STRIP_SPEEDS] }
         else if kind == catalog.VOLUME_SHAPE { catalog.volume_shape_choices(index) }
+        else if kind == catalog.LEVELLER && index.to_u64() == catalog.LVL_SPEED { [x.clone() for x in catalog.LVL_SPEEDS] }
         else if kind == catalog.STRINGS && index == 0 { ["String", "Struck bar", "Electric piano"] }
         else if kind == catalog.STRUCK && (index == catalog.STRK_SHAPE || index == catalog.STRK_SHAPE_B) { [x.clone() for x in catalog.STRUCK_SHAPES] }
         else if kind == catalog.STRUCK && index == catalog.STRK_DAMP { [x.clone() for x in catalog.STRUCK_DAMPS] }
@@ -690,6 +715,7 @@ pub fn draw_effects(mut v: ui.View<Msg>, m: Model) {
                     }
                     draw_effect_meters(mut v, m, d)
                     v.row("end", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 14.0 }) { mut v =>
+                        if d.instrument { panel_keys_button(mut v, m, d) }
                         // A narrow window has no room for it. The command search still has it.
                         if d.instrument && m.w - m.column_w() >= 802.0 { copy_sound_button(mut v, m, d) }
                         draw_compare(mut v, m, d)
@@ -705,6 +731,7 @@ pub fn draw_effects(mut v: ui.View<Msg>, m: Model) {
                 }
             }
         }
+        draw_panel_keys(mut v, m)
         draw_macros(mut v, m, d.track)
     }
 }
@@ -827,7 +854,7 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
         if wide {
             let name = if current_sound(x) is .Some(i) && catalog.preset(x.kind, i) is .Some(p) { p.name } else { "Choose sound" }
             value_button(mut v, "sound", "Effect sound", name, .Field, if x.kind == catalog.LARGE_EQ { 150.0 } else { 210.0 }, 23.0, ui.Font.aligned(11.0, 0, .Center),
-                Msg.Open { menu: .Instrument { menu: .Sounds { first: 0 } } })
+                if x.kind == catalog.NOTE_PATTERN { ask_starts(.Open) } else { Msg.Open { menu: .Instrument { menu: .Sounds { first: 0 } } } })
         }
         if x.kind == catalog.VOCODER && x.key == 0 && x.on {
             line(mut v, "ask", "Put this on a synth. Choose the track with the voice.", 11.0, 0, TEXT)
@@ -895,12 +922,10 @@ priv fn draw_fields(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Devi
             } }
             if x.kind == catalog.STEP_FX { draw_pattern(mut v, m, x) }
             if x.kind == catalog.NOTE_RHYTHM { draw_rhythm_steps(mut v, m, x) }
-            if x.kind == catalog.BLOODSYNTH { bloodsynth_credit(mut v) }
         }
         if x.kind == catalog.NOTE_PATTERN { draw_note_pattern(mut v, m, d, x) }
         if x.kind == catalog.DUCKER { draw_ducking(mut v, m, x) } else { draw_effect_picture(mut v, m, x) }
         if has_drawing(x.kind) { v.space() }
-        draw_side_envelope(mut v, m, x)
         draw_moving_meter(mut v, m, x)
     }
 }
@@ -1038,7 +1063,7 @@ fn Model.columns(m: Model, x: session.Device) -> (u64, f64) {
     if x.kind == catalog.NOTE_PATTERN { return (1, PATTERN_FIELDS_W) }
     let columns = m.column_count(x)
     // A picture beside the settings and the meter keep their places before the settings get wide.
-    let w = (m.w - FILES_W - 24.0 - m.moving_meter_w() - side_envelope_w(x.kind) + CELL_GAP) / columns.to_f64() - CELL_GAP
+    let w = (m.w - FILES_W - 24.0 - m.moving_meter_w() + CELL_GAP) / columns.to_f64() - CELL_GAP
     (columns, m.beside_picture(x.kind, columns) ?? std.f64.clamp(std.f64.floor(w), 60.0, CELL_W))
 }
 
@@ -1212,7 +1237,6 @@ pub fn draw_choices(mut v: ui.View<Msg>, m: Model, index: u32, item: |mut ui.Vie
     let .Some((p, value)) = m.setting(d.device, index) else { return }
     let .Some(found) = m.song.device(d.device) else { return }
     let device = found.to_owned()
-    if lists_bloodsynth(device.kind, index) { bloodsynth_choices(mut v, m, value, item); return }
     let rows = m.choice_rows(index)
     let count = (p.max - p.min).to_u64() + 1
     v.row("columns", ui.Box { h: .Fill }) { mut v =>
@@ -1241,7 +1265,6 @@ pub fn Model.choice_rows(m: Model, index: u32) -> u64 {
 
 /// The width and height of that menu.
 pub fn Model.choice_size(m: Model, index: u32) -> (f64, f64) {
-    if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && lists_bloodsynth(x.kind, index) { return bloodsynth_size(m) }
     let rows = m.choice_rows(index)
     (rows_of(m.choices(index).to_u64(), rows).to_f64() * SETTING_MENU_W, rows.to_f64() * ITEM_H)
 }
