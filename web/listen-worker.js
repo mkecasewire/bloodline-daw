@@ -43,7 +43,7 @@ function analyse(x, { kind, rate, channels, frames }) {
 function separate(x, { method, rate, channels, frames }) {
   const handle = x.parts_open(method, rate, channels, frames)
   if (!handle) throw Error('Unsupported separation settings')
-  const result = Array.from({ length: method === 0 ? 3 : 2 }, () => ({
+  const result = Array.from({ length: method === 3 ? 4 : method === 0 ? 3 : 2 }, () => ({
     rate, channels: Array.from({ length: channels }, () => new Float32Array(frames)),
   }))
   let at = 0

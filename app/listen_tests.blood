@@ -96,3 +96,25 @@ test "listening reports both keys, pages through timed chords and handles no cle
     assert listen_reply(mut r.m, id, 1.0, [-1.0, 0.0, 0.0, -1.0, 0.0, 0.0])
     assert r.m.listening.answer == "No clear key"
 }
+
+test "four estimates are auditioned before placing one undoable group" {
+    let r = Rig.new()
+    let before = r.m.song.project().to_owned()
+    let id = open_listen(mut r, "Split into parts…")
+    r.press_button("Drums, bass, voice, rest")
+    assert r.m.effects.contains((64, id.to_f64()))
+    assert listen_reply(mut r.m, id, 0.9, [4.0])
+    r.redraw()
+    r.press_button("Bass")
+    assert r.m.effects.contains((64, -2.0)) && r.m.song.project() == before
+    r.press_button("Use four tracks")
+    assert r.m.effects.contains((64, -6.0))
+    let ids = [sample(mut r.m, name, 2.0).to_f64() for name in ["Drums", "Bass", "Voice", "Rest"]]
+    assert listen_reply(mut r.m, id, 1.0, ids)
+    let p = r.m.song.project()
+    assert [t.name.clone() for t in p.tracks] == ["A", "Parts", "Drums", "Bass", "Voice", "Rest", "B"]
+    for i in 2..6u64 { assert p.tracks[i].group == p.tracks[1].id }
+    r.redraw()
+    r.key(CTRL, 122.0)
+    assert r.m.song.project() == before
+}

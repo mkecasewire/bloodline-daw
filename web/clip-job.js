@@ -18,6 +18,12 @@ function validAudio({ channels, offset, dur, rate }) {
     Number.isFinite(dur) && dur >= 0.001 && offset + dur <= channels[0].length / rate
 }
 
+/** The same audio with an end that rounding has put a hair behind that of its recording back inside. */
+function inside(audio) {
+  const over = audio?.offset + audio?.dur - audio?.channels?.[0]?.length / audio?.rate
+  return over > 0 && over < 1e-6 ? { ...audio, dur: audio.dur - over - 1e-9 } : audio
+}
+
 /** Run one clip tool at a time. Only Apply creates a sample in the project. */
 export function createClipJobs({ read, importSample, replace, progress, report, notes }) {
   const tools = new Map([['invert', new URL(import.meta.url)]])
@@ -35,7 +41,7 @@ export function createClipJobs({ read, importSample, replace, progress, report, 
   async function run(job, settings) {
     const url = tools.get(job.tool)
     if (!url) throw Error('Unknown clip tool')
-    const source = await read(job.clip)
+    const source = inside(await read(job.clip))
     if (job !== current) return
     if (!source || !validAudio(source)) throw Error('The clip audio is missing')
     job.before = { ...source, settings }
@@ -56,8 +62,9 @@ export function createClipJobs({ read, importSample, replace, progress, report, 
         if (data.progress >= 0 && data.progress < 1) progress(data.progress)
         return
       }
-      if (!data || !validAudio({ ...data, rate })) return fail('The clip tool returned invalid audio')
-      job.after = { ...job.before, channels: data.channels, offset: data.offset, dur: data.dur }
+      const made = data && inside({ channels: data.channels, offset: data.offset, dur: data.dur, rate })
+      if (!made || !validAudio(made)) return fail('The clip tool returned invalid audio')
+      job.after = { ...job.before, ...made }
       worker.terminate()
       job.worker = null
       if (data.notes) notes(job.clip, data.notes)

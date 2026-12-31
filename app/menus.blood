@@ -16,6 +16,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Versions => draw_versions(mut v, m)
         .FirstSteps => draw_tours(mut v, m)
         .Songs => draw_songs(mut v, m)
+        .Space => draw_space(mut v, m)
         .Part { id, x } => part_menu(mut v, m, id, x)
         .Ruler { x } => ruler_menu(mut v, m, x)
         .Lyrics { x } => draw_lyrics_menu(mut v, m, x)

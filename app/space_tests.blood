@@ -1,0 +1,86 @@
+/// The panel "Space", with the test in the place of the host.
+namespace app;
+
+const SUMS: str = "{\"open\":1,\"writable\":true,\"note\":\"\",\"plugins\":3000000,\"shared\":7000000,\"other\":0,\"songs\":[{\"id\":1,\"name\":\"Night\",\"project\":1000000,\"recordings\":20000000,\"frozen\":2000000,\"unused\":4000000,\"stretched\":5000000,\"versions\":6000000,\"shared\":7000000,\"unnamed\":2},{\"id\":3,\"name\":\"Day\",\"project\":0,\"recordings\":1000000,\"frozen\":0,\"unused\":500000,\"stretched\":600000,\"versions\":0,\"shared\":0,\"unnamed\":0}]}"
+
+priv fn Rig.space(mut r: Rig) {
+    r.m.on_space(.Open)
+    assert asked(mut r) == "254:0"
+    assert r.m.show_space(std.bytes.of_str(SUMS))
+    r.redraw()
+}
+
+test "the preferences lead to the space of each song, and only what can be lost asks first" {
+    let r = Rig.new()
+    r.m.menu = .Preferences { page: .Files }
+    r.redraw()
+    r.press_button("Space…")
+    r.m.effects.clear()
+    r.space()
+    assert r.controls("Details…").len() == 2
+    r.click(0, r.controls("Details…")[0].0 + 5.0, r.controls("Details…")[0].1 + 5.0)
+    // Made again by itself.
+    r.press_button("Clear")
+    assert asked(mut r) == "254:12"
+    // One at a time.
+    r.redraw()
+    assert r.controls("Delete…").is_empty() && r.controls("Remove…").is_empty()
+    assert r.m.show_space(std.bytes.of_str(SUMS))
+    r.redraw()
+    r.press_button("Delete…")
+    assert asked(mut r) == ""
+    r.press_button("Cancel")
+    assert r.controls("Delete versions").is_empty()
+    r.press_button("Delete…")
+    r.press_button("Delete versions")
+    assert asked(mut r) == "254:11"
+    assert r.m.show_space(std.bytes.of_str(SUMS))
+    r.redraw()
+    r.press_button("Remove…")
+    r.press_button("Remove files")
+    assert asked(mut r) == "254:10"
+    assert r.m.show_space(std.bytes.of_str(SUMS))
+    r.redraw()
+    r.press_button("All songs")
+    r.press_button("Clear…")
+    assert asked(mut r) == ""
+    r.press_button("Clear")
+    assert asked(mut r) == "254:1"
+}
+
+test "a song that is not open keeps its unused files, and a tab that cannot save deletes nothing of its own" {
+    let r = Rig.new()
+    r.space()
+    r.m.on_space(.Song { id: 3 })
+    r.redraw()
+    assert r.controls("Remove…").is_empty() && r.controls("Delete…").is_empty() && r.controls("Clear").len() == 1
+    assert r.m.show_space(std.bytes.of_str(std.text.replace(SUMS, "true", "false")))
+    r.m.on_space(.Song { id: 1 })
+    r.redraw()
+    assert r.controls("Remove…").is_empty() && r.controls("Delete…").is_empty() && r.controls("Clear").is_empty()
+}
+
+test "damaged sums are refused" {
+    let r = Rig.new()
+    assert !r.m.show_space(std.bytes.of_str(SUMS))
+    r.space()
+    assert !r.m.show_space([255])
+    assert !r.m.show_space(std.bytes.of_str(std.text.replace(SUMS, "3000000", "-1")))
+    assert !r.m.show_space(std.bytes.of_str(std.text.replace(SUMS, "\"id\":3", "\"id\":0")))
+    r.redraw()
+    assert r.controls("Details…").len() == 2
+}
+
+test "no file is removed while something is recorded" {
+    let r = ready()
+    let loose = r.m.song.begin_sample("Loose", 48000.0, 1, 480) ?? 0
+    let silence: [f32; 480] = [0.0; 480]
+    assert r.m.song.feed_sample(loose, silence[..], silence[..])
+    r.press_button("Record")
+    r.m.transport(1.5, true)
+    assert r.m.taking() && !r.m.clear_unused() && r.m.song.sample(loose).is_some()
+    r.m.finish_take()
+    assert !r.m.clear_unused()
+    let _ = r.m.take([], 0.0, 0.0, 1, 0)
+    assert !r.m.taking() && r.m.clear_unused() && r.m.song.sample(loose).is_none()
+}

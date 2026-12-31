@@ -37,11 +37,11 @@
   /** The buttons and fields that can be used, and those alone of a dialog that blocks the rest. */
   robot.controls = () => {
     const modal = document.querySelector('dialog:modal')
-    return [...(modal ?? document).querySelectorAll('button, input:not([type=file]), summary, textarea')].flatMap((e) => {
+    return [...(modal ?? document).querySelectorAll('button, input:not([type=file]), summary, textarea, select')].flatMap((e) => {
       const { x, y, width: w, height: h } = e.getBoundingClientRect()
       const hidden = w < 2 || h < 2 || x < 0 || y < 0 || x + w > innerWidth + 1 || y + h > innerHeight + 1
       if (hidden || e.disabled || e.ariaDisabled === 'true' || e.closest('[inert]') || !e.checkVisibility()) return []
-      return [{ name: (e.ariaLabel || e.textContent).trim().slice(0, 80), field: e.matches('input:not([type=checkbox]), textarea'), x, y, w, h }]
+      return [{ name: (e.ariaLabel || e.labels?.[0]?.firstChild?.textContent || e.textContent).trim().slice(0, 80), select: e.matches('select'), field: e.matches('input:not([type=checkbox]), textarea'), x, y, w, h }]
     })
   }
 
