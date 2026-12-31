@@ -1,0 +1,129 @@
+/// synth-80: two layers for each key, a slow wave that moves both, and a ring modulator behind them. Eight voices.
+/// The settings and the 16 sounds are those of Synthin, https://github.com/binpas/synthin at commit 4644f23. See synthin/NOTICE.
+///
+/// Keep the order of the settings and of the sounds: they are saved in songs.
+namespace catalog
+
+/// Output level.
+pub const SYNTH80_LEVEL: u32 = 90
+
+/// The settings in saved order.
+pub const SYNTH80_CONTROLS: [SynthinControl; 91] = [
+    SynthinControl { key: "1.feet", name: "Range I", unit: "", min: 0.0, max: 5.0, default: 1.0, choices: "16'|8'|5 1/3'|4'|2 2/3'|2'", text: "Which octave or fifth the wave plays in, in feet as on an organ." }
+    SynthinControl { key: "1.saw", name: "Saw I", unit: "", min: 0.0, max: 1.0, default: 1.0, choices: "", text: "How loud the bright wave with all overtones is." }
+    SynthinControl { key: "1.square", name: "Pulse I", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "How loud the hollow wave is whose width can change." }
+    SynthinControl { key: "1.width", name: "Pulse width I", unit: "", min: 0.5, max: 0.95, default: 0.5, choices: "", text: "How narrow the pulse is: a thinner, more nasal sound." }
+    SynthinControl { key: "1.pwm", name: "Width sway I", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "How far the width of the pulse moves by itself, which sounds like several synths at once." }
+    SynthinControl { key: "1.pwm_speed", name: "Sway speed I", unit: "Hz", min: 0.05, max: 20.0, default: 0.6, choices: "", text: "How fast the width of the pulse moves." }
+    SynthinControl { key: "1.noise", name: "Noise I", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "Hiss, for breath, wind and rain." }
+    SynthinControl { key: "1.hpf", name: "High-pass I", unit: "Hz", min: 16.0, max: 8000.0, default: 16.0, choices: "", text: "Takes away what is lower, for a thinner sound." }
+    SynthinControl { key: "1.hpf_res", name: "High-pass ring I", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "Ringing where the low part ends." }
+    SynthinControl { key: "1.lpf", name: "Cutoff I", unit: "Hz", min: 40.0, max: 18000.0, default: 7000.0, choices: "", text: "Where the filter begins to take away the high part." }
+    SynthinControl { key: "1.lpf_res", name: "Resonance I", unit: "", min: 0.0, max: 1.0, default: 0.1, choices: "", text: "Ringing at the cutoff." }
+    SynthinControl { key: "1.f_initial", name: "Filter start I", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "How far the filter is closed when a note begins." }
+    SynthinControl { key: "1.f_level", name: "Filter peak I", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "How far each note opens the filter." }
+    SynthinControl { key: "1.f_attack", name: "Filter attack I", unit: "s", min: 0.002, max: 6.0, default: 0.01, choices: "", text: "How long the filter takes to open with each note." }
+    SynthinControl { key: "1.f_decay", name: "Filter decay I", unit: "s", min: 0.005, max: 20.0, default: 0.6, choices: "", text: "How long the filter takes to go back to the cutoff." }
+    SynthinControl { key: "1.f_release", name: "Filter release I", unit: "s", min: 0.005, max: 20.0, default: 0.6, choices: "", text: "How long the filter takes to close after the key." }
+    SynthinControl { key: "1.filtered", name: "Filtered level I", unit: "", min: 0.0, max: 1.0, default: 1.0, choices: "", text: "How loud the waves are that go through the filter." }
+    SynthinControl { key: "1.sine", name: "Sine I", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "A pure tone that does not go through the filter." }
+    SynthinControl { key: "1.attack", name: "Attack I", unit: "s", min: 0.002, max: 6.0, default: 0.005, choices: "", text: "How long the note takes to rise." }
+    SynthinControl { key: "1.decay", name: "Decay I", unit: "s", min: 0.005, max: 20.0, default: 0.8, choices: "", text: "How long it falls to the held level." }
+    SynthinControl { key: "1.sustain", name: "Sustain I", unit: "", min: 0.0, max: 1.0, default: 0.8, choices: "", text: "The level while the key is held." }
+    SynthinControl { key: "1.release", name: "Release I", unit: "s", min: 0.005, max: 20.0, default: 0.4, choices: "", text: "How long it rings after the key." }
+    SynthinControl { key: "1.level", name: "Layer level I", unit: "", min: 0.0, max: 1.0, default: 0.8, choices: "", text: "How loud this layer is." }
+    SynthinControl { key: "1.vel_bright", name: "Velocity filter I", unit: "", min: 0.0, max: 1.0, default: 0.3, choices: "", text: "How much a stronger note opens the filter." }
+    SynthinControl { key: "1.vel_level", name: "Velocity level I", unit: "", min: 0.0, max: 1.0, default: 0.5, choices: "", text: "How much louder a stronger note is." }
+    SynthinControl { key: "1.touch_bright", name: "Pressure filter I", unit: "", min: 0.0, max: 1.0, default: 0.3, choices: "", text: "How far a pressed key opens the filter." }
+    SynthinControl { key: "1.touch_level", name: "Pressure level I", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "How much louder a pressed key gets." }
+    SynthinControl { key: "2.feet", name: "Range II", unit: "", min: 0.0, max: 5.0, default: 1.0, choices: "16'|8'|5 1/3'|4'|2 2/3'|2'", text: "Which octave or fifth the wave plays in, in feet as on an organ." }
+    SynthinControl { key: "2.saw", name: "Saw II", unit: "", min: 0.0, max: 1.0, default: 1.0, choices: "", text: "How loud the bright wave with all overtones is." }
+    SynthinControl { key: "2.square", name: "Pulse II", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "How loud the hollow wave is whose width can change." }
+    SynthinControl { key: "2.width", name: "Pulse width II", unit: "", min: 0.5, max: 0.95, default: 0.5, choices: "", text: "How narrow the pulse is: a thinner, more nasal sound." }
+    SynthinControl { key: "2.pwm", name: "Width sway II", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "How far the width of the pulse moves by itself, which sounds like several synths at once." }
+    SynthinControl { key: "2.pwm_speed", name: "Sway speed II", unit: "Hz", min: 0.05, max: 20.0, default: 0.6, choices: "", text: "How fast the width of the pulse moves." }
+    SynthinControl { key: "2.noise", name: "Noise II", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "Hiss, for breath, wind and rain." }
+    SynthinControl { key: "2.hpf", name: "High-pass II", unit: "Hz", min: 16.0, max: 8000.0, default: 16.0, choices: "", text: "Takes away what is lower, for a thinner sound." }
+    SynthinControl { key: "2.hpf_res", name: "High-pass ring II", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "Ringing where the low part ends." }
+    SynthinControl { key: "2.lpf", name: "Cutoff II", unit: "Hz", min: 40.0, max: 18000.0, default: 7000.0, choices: "", text: "Where the filter begins to take away the high part." }
+    SynthinControl { key: "2.lpf_res", name: "Resonance II", unit: "", min: 0.0, max: 1.0, default: 0.1, choices: "", text: "Ringing at the cutoff." }
+    SynthinControl { key: "2.f_initial", name: "Filter start II", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "How far the filter is closed when a note begins." }
+    SynthinControl { key: "2.f_level", name: "Filter peak II", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "How far each note opens the filter." }
+    SynthinControl { key: "2.f_attack", name: "Filter attack II", unit: "s", min: 0.002, max: 6.0, default: 0.01, choices: "", text: "How long the filter takes to open with each note." }
+    SynthinControl { key: "2.f_decay", name: "Filter decay II", unit: "s", min: 0.005, max: 20.0, default: 0.6, choices: "", text: "How long the filter takes to go back to the cutoff." }
+    SynthinControl { key: "2.f_release", name: "Filter release II", unit: "s", min: 0.005, max: 20.0, default: 0.6, choices: "", text: "How long the filter takes to close after the key." }
+    SynthinControl { key: "2.filtered", name: "Filtered level II", unit: "", min: 0.0, max: 1.0, default: 1.0, choices: "", text: "How loud the waves are that go through the filter." }
+    SynthinControl { key: "2.sine", name: "Sine II", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "A pure tone that does not go through the filter." }
+    SynthinControl { key: "2.attack", name: "Attack II", unit: "s", min: 0.002, max: 6.0, default: 0.005, choices: "", text: "How long the note takes to rise." }
+    SynthinControl { key: "2.decay", name: "Decay II", unit: "s", min: 0.005, max: 20.0, default: 0.8, choices: "", text: "How long it falls to the held level." }
+    SynthinControl { key: "2.sustain", name: "Sustain II", unit: "", min: 0.0, max: 1.0, default: 0.8, choices: "", text: "The level while the key is held." }
+    SynthinControl { key: "2.release", name: "Release II", unit: "s", min: 0.005, max: 20.0, default: 0.4, choices: "", text: "How long it rings after the key." }
+    SynthinControl { key: "2.level", name: "Layer level II", unit: "", min: 0.0, max: 1.0, default: 0.8, choices: "", text: "How loud this layer is." }
+    SynthinControl { key: "2.vel_bright", name: "Velocity filter II", unit: "", min: 0.0, max: 1.0, default: 0.3, choices: "", text: "How much a stronger note opens the filter." }
+    SynthinControl { key: "2.vel_level", name: "Velocity level II", unit: "", min: 0.0, max: 1.0, default: 0.5, choices: "", text: "How much louder a stronger note is." }
+    SynthinControl { key: "2.touch_bright", name: "Pressure filter II", unit: "", min: 0.0, max: 1.0, default: 0.3, choices: "", text: "How far a pressed key opens the filter." }
+    SynthinControl { key: "2.touch_level", name: "Pressure level II", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "How much louder a pressed key gets." }
+    SynthinControl { key: "mix", name: "Mix of I and II", unit: "", min: 0.0, max: 1.0, default: 0.5, choices: "", text: "To the left only layer I is heard, to the right only layer II." }
+    SynthinControl { key: "detune", name: "Detune of II", unit: "cents", min: -50.0, max: 50.0, default: 6.0, choices: "", text: "Moves layer II a little away from layer I, so that the two beat and sound wide." }
+    SynthinControl { key: "brilliance", name: "Brightness", unit: "", min: -1.0, max: 1.0, default: 0.0, choices: "", text: "Opens or closes the filters of both layers." }
+    SynthinControl { key: "resonance", name: "Resonance of both", unit: "", min: -1.0, max: 1.0, default: 0.0, choices: "", text: "Adds ringing at the filters of both layers, or takes it away." }
+    SynthinControl { key: "tune", name: "Tune", unit: "cents", min: -100.0, max: 100.0, default: 0.0, choices: "", text: "Raises or lowers all notes a little, in hundredths of a semitone." }
+    SynthinControl { key: "sub_wave", name: "LFO wave", unit: "", min: 0.0, max: 4.0, default: 0.0, choices: "Sine|Falling|Rising|Square|Random", text: "The shape of the slow wave: smooth, falling, rising, jumping between two places, or anywhere." }
+    SynthinControl { key: "sub_speed", name: "LFO speed", unit: "Hz", min: 0.05, max: 40.0, default: 5.0, choices: "", text: "How fast the slow wave moves that sways pitch, filter and loudness." }
+    SynthinControl { key: "sub_pitch", name: "Vibrato", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "How far the slow wave moves the pitch." }
+    SynthinControl { key: "sub_filter", name: "Filter LFO", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "How far the slow wave moves the filters." }
+    SynthinControl { key: "sub_amp", name: "Tremolo", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "How far the slow wave moves the loudness." }
+    SynthinControl { key: "sub_touch", name: "Pressure vibrato", unit: "", min: 0.0, max: 1.0, default: 0.2, choices: "", text: "How much vibrato a pressed key lets in." }
+    SynthinControl { key: "ring_speed", name: "Ring speed", unit: "Hz", min: 0.3, max: 3000.0, default: 6.0, choices: "", text: "How fast the whole sound is turned over: slow trembles, fast sounds like bells or a robot." }
+    SynthinControl { key: "ring_depth", name: "Ring modulation", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "How much of the sound is turned over again and again, for metal and robots." }
+    SynthinControl { key: "ring_attack", name: "Ring attack", unit: "s", min: 0.005, max: 5.0, default: 0.05, choices: "", text: "How long the speed of the ring takes to rise after a key." }
+    SynthinControl { key: "ring_decay", name: "Ring decay", unit: "s", min: 0.01, max: 10.0, default: 1.0, choices: "", text: "How long the speed of the ring takes to fall back." }
+    SynthinControl { key: "ring_mod", name: "Ring sweep", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "How far each key speeds the ring up for a while." }
+    SynthinControl { key: "key_bright_low", name: "Low keys brighter", unit: "", min: -1.0, max: 1.0, default: 0.0, choices: "", text: "Opens or closes the filters towards the left end of the keyboard." }
+    SynthinControl { key: "key_bright_high", name: "High keys brighter", unit: "", min: -1.0, max: 1.0, default: 0.3, choices: "", text: "Opens or closes the filters towards the right end of the keyboard." }
+    SynthinControl { key: "key_level_low", name: "Low keys louder", unit: "", min: -1.0, max: 1.0, default: 0.0, choices: "", text: "Makes notes louder or quieter towards the left end of the keyboard." }
+    SynthinControl { key: "key_level_high", name: "High keys louder", unit: "", min: -1.0, max: 1.0, default: 0.0, choices: "", text: "Makes notes louder or quieter towards the right end of the keyboard." }
+    SynthinControl { key: "portamento", name: "Glide time", unit: "s", min: 0.001, max: 4.0, default: 0.001, choices: "", text: "How long the pitch slides from one note to the next. At the bottom it jumps." }
+    SynthinControl { key: "glissando", name: "Glide in steps", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "Off|On", text: "The pitch climbs from note to note by semitones instead of sliding." }
+    SynthinControl { key: "onset_bend", name: "Slide in", unit: "", min: -1.0, max: 1.0, default: 0.0, choices: "", text: "Each note begins below or above its pitch and slides there." }
+    SynthinControl { key: "drift", name: "Drift", unit: "", min: 0.0, max: 1.0, default: 0.25, choices: "", text: "How much the pitch of each voice wanders, as in old synths." }
+    SynthinControl { key: "voicing", name: "Voices", unit: "", min: 0.0, max: 2.0, default: 0.0, choices: "Chords|Unison|One", text: "Chords, or all eight voices on one note, or one note at a time." }
+    SynthinControl { key: "spread", name: "Width", unit: "", min: 0.0, max: 1.0, default: 0.4, choices: "", text: "How far the voices stand to the left and right." }
+    SynthinControl { key: "chorus", name: "Chorus", unit: "", min: 0.0, max: 3.0, default: 1.0, choices: "Off|Chorus|Ensemble|Tremolo", text: "Makes the sound wide and moving. Ensemble is thicker, and tremolo sways it from side to side." }
+    SynthinControl { key: "chorus_speed", name: "Chorus speed", unit: "Hz", min: 0.05, max: 10.0, default: 0.6, choices: "", text: "How fast the chorus sways." }
+    SynthinControl { key: "chorus_depth", name: "Chorus depth", unit: "", min: 0.0, max: 1.0, default: 0.4, choices: "", text: "How far the chorus sways." }
+    SynthinControl { key: "drive", name: "Drive", unit: "", min: 0.0, max: 1.0, default: 0.1, choices: "", text: "Bends the whole sound: warm, then rough." }
+    SynthinControl { key: "delay_time", name: "Echo time", unit: "s", min: 0.02, max: 1.6, default: 0.42, choices: "", text: "The time from one echo to the next." }
+    SynthinControl { key: "delay_feed", name: "Echo repeats", unit: "", min: 0.0, max: 1.0, default: 0.35, choices: "", text: "How much of each echo comes back once more." }
+    SynthinControl { key: "delay_mix", name: "Echo", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "How loud the echoes are beside the notes." }
+    SynthinControl { key: "reverb_time", name: "Reverb time", unit: "s", min: 0.3, max: 30.0, default: 3.5, choices: "", text: "How long the room rings after a note." }
+    SynthinControl { key: "reverb_damp", name: "Reverb damping", unit: "", min: 0.0, max: 1.0, default: 0.4, choices: "", text: "How quickly the room loses the high part." }
+    SynthinControl { key: "reverb_mix", name: "Reverb", unit: "", min: 0.0, max: 1.0, default: 0.25, choices: "", text: "How much of the room is heard." }
+    SynthinControl { key: "volume", name: "Level", unit: "", min: 0.0, max: 1.0, default: 0.49, choices: "", text: "How loud the whole instrument is." }
+]
+
+/// The sounds in saved order.
+pub const SYNTH80_SOUNDS: [SynthinSound; 16] = [
+    SynthinSound { name: "Tears in rain", text: "1.lpf 520;1.lpf_res .16;1.f_initial .12;1.f_level .52;1.f_attack .55;1.f_decay 2.6;1.f_release 1.8;1.attack .16;1.decay 2;1.sustain .82;1.release 1.9;1.vel_bright .55;1.touch_bright .6;1.touch_level .3;2.lpf 640;2.lpf_res .2;2.f_initial .1;2.f_level .46;2.f_attack .75;2.f_decay 3.2;2.f_release 2;2.attack .22;2.decay 2;2.sustain .85;2.release 2.2;2.vel_bright .5;2.touch_bright .6;2.touch_level .3;detune 9;sub_touch .45;onset_bend -.04;drift .4;chorus 1;chorus_speed .45;chorus_depth .45;reverb_time 9;reverb_damp .45;reverb_mix .55;spread .6" }
+    SynthinSound { name: "Offworld brass", text: "1.lpf 700;1.lpf_res .22;1.f_level .6;1.f_attack .09;1.f_decay .9;1.f_release .5;1.attack .03;1.sustain .8;1.release .35;1.vel_bright .7;1.vel_level .6;1.touch_bright .5;2.feet 1;2.square .5;2.saw .8;2.width .62;2.lpf 850;2.lpf_res .18;2.f_level .5;2.f_attack .12;2.f_decay 1.2;2.attack .04;2.sustain .8;2.release .4;2.vel_bright .7;2.touch_bright .5;detune -8;drift .35;sub_touch .3;drive .3;chorus 1;reverb_time 4.5;reverb_mix .38" }
+    SynthinSound { name: "Spinner descent", text: "1.feet 0;1.square .6;1.pwm .5;1.pwm_speed .23;1.lpf 260;1.lpf_res .45;1.f_initial .3;1.f_level .7;1.f_attack 3.2;1.f_decay 9;1.f_release 5;1.attack 1.4;1.sustain .9;1.release 5;2.saw .9;2.noise .12;2.hpf 180;2.lpf 420;2.lpf_res .5;2.f_level .75;2.f_attack 4.6;2.f_decay 12;2.f_release 6;2.attack 2;2.sustain .9;2.release 6;detune 14;ring_depth .22;ring_speed 1.4;ring_mod .3;ring_attack 2;ring_decay 8;chorus 2;chorus_speed .3;chorus_depth .6;delay_mix .25;delay_time .61;reverb_time 16;reverb_mix .6;spread .8;drift .5;volume 1" }
+    SynthinSound { name: "Voight-Kampff", text: "1.saw 0;1.square .8;1.width .7;1.lpf 1200;1.lpf_res .55;1.f_level .3;1.f_decay .3;1.sine .5;1.decay .6;1.sustain .25;1.release .8;2.saw 0;2.sine .9;2.filtered 0;2.feet 3;2.decay .4;2.sustain .1;2.release .9;mix .45;ring_speed 210;ring_depth .7;ring_mod .35;ring_attack .01;ring_decay 1.6;sub_wave 3;sub_speed 1.1;sub_amp .35;chorus 0;delay_time .37;delay_feed .55;delay_mix .4;reverb_time 5;reverb_damp .3;reverb_mix .42;volume .95" }
+    SynthinSound { name: "Neon strings", text: "1.saw .9;1.hpf 160;1.lpf 3800;1.lpf_res .05;1.attack .38;1.sustain 1;1.release 1.3;1.touch_bright .4;2.saw .6;2.square .4;2.pwm .7;2.pwm_speed .8;2.feet 3;2.hpf 320;2.lpf 5200;2.attack .5;2.sustain 1;2.release 1.5;2.level .62;detune 7;chorus 2;chorus_speed .62;chorus_depth .75;reverb_time 5;reverb_mix .42;spread .7;drift .3;volume .92" }
+    SynthinSound { name: "Pyramid at dusk", text: "1.feet 0;1.saw .8;1.square .5;1.lpf 340;1.lpf_res .2;1.f_level .4;1.f_attack 2;1.f_decay 6;1.f_release 5;1.sine .55;1.attack .9;1.sustain .95;1.release 5;2.feet 2;2.lpf 520;2.lpf_res .28;2.f_level .45;2.f_attack 3;2.f_decay 7;2.attack 1.6;2.sustain .9;2.release 6;2.level .55;detune 5;sub_speed .13;sub_filter .18;chorus 2;chorus_speed .25;chorus_depth .5;reverb_time 20;reverb_damp .5;reverb_mix .62;spread .8;drift .45;drive .2;volume .85" }
+    SynthinSound { name: "Paper unicorn", text: "1.saw 0;1.sine .9;1.filtered 0;1.feet 3;1.decay 1.6;1.sustain 0;1.release 1.8;1.vel_level .8;2.saw 0;2.square .5;2.width .8;2.lpf 2400;2.f_level .35;2.f_attack .002;2.f_decay .25;2.sine .3;2.feet 5;2.decay .7;2.sustain 0;2.release 1.2;2.vel_level .9;2.level .5;detune 3;ring_speed 620;ring_depth .28;ring_mod .1;ring_attack .005;ring_decay .4;chorus 1;delay_time .33;delay_feed .45;delay_mix .32;reverb_time 7;reverb_damp .25;reverb_mix .5;key_bright_high 0;volume .95" }
+    SynthinSound { name: "Sector four bass", text: "voicing 2;1.feet 0;1.square .7;1.lpf 180;1.lpf_res .4;1.f_level .62;1.f_attack .003;1.f_decay .32;1.f_release .2;1.decay .8;1.sustain .7;1.release .16;1.vel_bright .6;2.feet 0;2.saw .9;2.sine .6;2.lpf 240;2.lpf_res .3;2.f_level .5;2.f_attack .003;2.f_decay .45;2.sustain .8;2.release .18;detune 11;portamento .06;drive .55;chorus 0;spread 0;reverb_mix .1;volume .9" }
+    SynthinSound { name: "Memory implant", text: "1.saw .5;1.square .6;1.width .66;1.hpf 90;1.lpf 900;1.lpf_res .15;1.f_level .4;1.f_attack .003;1.f_decay .5;1.decay 1.9;1.sustain .15;1.release .9;1.vel_bright .7;1.vel_level .7;2.saw 0;2.sine .8;2.filtered 0;2.decay 2.4;2.sustain .1;2.release 1;2.vel_level .7;detune 4;chorus 3;chorus_speed 4.4;chorus_depth .45;delay_time .46;delay_feed .4;delay_mix .28;reverb_time 5.5;reverb_mix .4;volume 1" }
+    SynthinSound { name: "Acid rainfall", text: "1.saw 0;1.noise .9;1.hpf 900;1.hpf_res .3;1.lpf 2600;1.lpf_res .72;1.attack 1.2;1.sustain .9;1.release 4;1.level .95;2.level .95;2.saw .8;2.square .6;2.pwm .8;2.lpf 700;2.lpf_res .4;2.f_level .4;2.f_attack 2;2.attack 1.8;2.sustain .8;2.release 4.5;sub_wave 4;sub_speed 9;sub_filter .5;chorus 2;chorus_depth .6;delay_time .27;delay_feed .62;delay_mix .5;reverb_time 13;reverb_damp .2;reverb_mix .58;spread 1;volume 1" }
+    SynthinSound { name: "Black market lead", text: "voicing 2;1.lpf 1500;1.lpf_res .3;1.f_level .4;1.f_attack .02;1.f_decay .8;1.sustain .9;1.release .25;1.touch_bright .7;2.square .8;2.saw .3;2.pwm .5;2.pwm_speed 3.1;2.lpf 1900;2.lpf_res .3;2.f_level .35;2.sustain .9;2.release .3;2.touch_bright .7;detune 8;portamento .14;sub_touch .7;drive .5;chorus 1;delay_time .38;delay_feed .42;delay_mix .35;reverb_time 5;reverb_mix .34;volume .74" }
+    SynthinSound { name: "Baseline test", text: "voicing 1;1.feet 0;1.lpf 420;1.lpf_res .5;1.f_level .55;1.f_attack .2;1.f_decay 1.4;1.sustain .9;1.release .5;2.feet 1;2.square .7;2.saw .8;2.lpf 560;2.lpf_res .45;2.f_level .5;2.f_attack .3;2.f_decay 1.8;2.sustain .9;2.release .6;detune 17;drift .7;sub_speed .4;sub_filter .15;drive .7;spread 1;chorus 1;reverb_time 6;reverb_mix .35;volume .72" }
+    SynthinSound { name: "Silicon choir", text: "1.saw .3;1.square .7;1.width .6;1.pwm .35;1.pwm_speed 5.2;1.hpf 420;1.hpf_res .55;1.lpf 1300;1.lpf_res .5;1.attack .45;1.sustain 1;1.release 1.6;2.saw .7;2.hpf 700;2.hpf_res .5;2.lpf 2300;2.lpf_res .45;2.attack .6;2.sustain 1;2.release 1.8;detune 9;sub_speed 5.3;sub_pitch .09;chorus 2;chorus_speed .7;chorus_depth .8;reverb_time 11;reverb_mix .55;spread .8;volume .95" }
+    SynthinSound { name: "Bradbury organ", text: "1.saw 0;1.sine 1;1.filtered .5;1.square .35;1.width .5;1.lpf 1400;1.feet 1;1.sustain 1;1.release .12;1.vel_level 0;1.vel_bright 0;2.saw 0;2.sine .8;2.square .25;2.filtered .4;2.feet 3;2.lpf 2600;2.sustain 1;2.release .12;2.vel_level 0;2.vel_bright 0;2.level .6;detune 2;chorus 3;chorus_speed 6.2;chorus_depth .35;drive .4;reverb_time 7;reverb_mix .45;volume .55" }
+    SynthinSound { name: "Esper scan", text: "1.saw .7;1.lpf 500;1.lpf_res .78;1.f_level .2;1.sustain .9;1.release 1.2;2.saw 0;2.square .8;2.feet 4;2.width .8;2.lpf 900;2.lpf_res .7;2.sustain .8;2.release 1.4;2.level .5;sub_wave 4;sub_speed 7.5;sub_filter .85;chorus 1;delay_time .4;delay_feed .6;delay_mix .5;reverb_time 6;reverb_mix .4;spread .9;volume .8" }
+    SynthinSound { name: "Incept date", text: "1.feet 1;1.saw .8;1.lpf 2200;1.hpf 60;1.f_initial .5;1.f_level .1;1.f_attack 1.2;1.attack .7;1.sustain .9;1.release 2.8;2.feet 2;2.saw .5;2.sine .4;2.lpf 1500;2.f_initial .6;2.f_attack 2.4;2.attack 1.5;2.sustain .9;2.release 3.5;2.level .5;onset_bend -.5;detune -5;sub_speed 4.8;sub_pitch .06;chorus 1;delay_mix .2;delay_time .55;reverb_time 10;reverb_mix .5;spread .7;volume .85" }
+]
+
+// The group of each sound for the browser.
+priv const IN_SYNTH80: [str; 16] = [
+    "Pad", "Brass", "Effect", "Effect", "Strings", "Pad", "Bells", "Bass",
+    "Keys", "Effect", "Lead", "Bass", "Voice", "Keys", "Moving", "Pad",
+]

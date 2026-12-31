@@ -1,0 +1,122 @@
+/// How synth-80 makes its sound: two voices for each key, a sub oscillator that moves both, and a ring
+/// modulator behind them.
+/// Adapted from Synthin, https://github.com/binpas/synthin at commit 4644f23. See ../synthin/NOTICE.
+namespace synth80
+
+pub struct Voices {
+    priv rate: f32, priv upper: Layer, priv lower: Layer, priv ring: Ring, priv hiss: Vec<f32>
+    priv sub_phase: f32 = 0.0, priv sub_random: f32 = 0.0, priv sub: f32 = 0.0
+}
+pub fn Voices.new(rate: f32) -> Voices { Voices { rate, upper: Layer.new(), lower: Layer.new(), ring: Ring {}, hiss: synthkit.white(65536, 77) } }
+pub fn engine(rate: f32) -> synthkit.Engine<Voices> { synthkit.engine(rate, Voices.new(rate), catalog.params(catalog.SYNTH80), 8) }
+
+impl synthkit.Voices for Voices {
+    fn at_rate(v: Voices, rate: f32) -> Voices { Voices.new(rate) }
+    fn habits(v: Voices, value: [f32]) -> synthkit.Habits {
+        synthkit.Habits {
+            assign: match value[VOICING].to_u64() { 0 => .Poly, 1 => .Unison, _ => .Solo }
+            portamento: value[PORTAMENTO], onset: value[ONSET_BEND] * 12.0
+        }
+    }
+    fn settings(v: Voices, value: [f32]) -> synthkit.Settings {
+        synthkit.Settings {
+            drive: value[DRIVE], chorus: value[CHORUS].to_u64(), chorus_speed: value[CHORUS_SPEED], chorus_depth: value[CHORUS_DEPTH]
+            delay_time: value[DELAY_TIME], delay_feed: value[DELAY_FEED], delay_mix: value[DELAY_MIX]
+            reverb_time: value[REVERB_TIME], reverb_damp: value[REVERB_DAMP], reverb_mix: value[REVERB_MIX], volume: value[VOLUME]
+        }
+    }
+    fn level(v: Voices, lane: u64) -> f32 { std.f32.max(v.upper.env[lane], v.lower.env[lane]) }
+    fn alive(v: Voices, lane: u64) -> bool { v.upper.alive(lane) || v.lower.alive(lane) }
+    fn quench(mut v: Voices, lane: u64) { v.upper.quench(lane); v.lower.quench(lane) }
+    fn pressed(mut v: Voices) { v.ring.rising = true }
+    fn strike(mut v: Voices, lane: u64, value: [f32]) {
+        v.upper.strike(lane, value[0..LAYER_COUNT])
+        v.lower.strike(lane, value[LAYER_COUNT..MIX])
+    }
+    /// The sub oscillator, from -1 to 1.
+    fn begin(mut v: Voices, value: [f32], mut keys: synthkit.Keys, dt: f32) {
+        v.sub_phase += value[SUB_SPEED] * dt
+        if v.sub_phase >= 1.0 {
+            v.sub_phase = v.sub_phase.fract()
+            keys.seed = synthkit.random(keys.seed)
+            v.sub_random = (keys.seed >> 8).to_f32() / 8388608.0 - 1.0
+        }
+        let p = v.sub_phase
+        v.sub = match value[SUB_WAVE].to_u64() {
+            0 => (p * std.f32.TAU).sin()
+            1 => 1.0 - 2.0 * p
+            2 => 2.0 * p - 1.0
+            3 => if p < 0.5 { 1.0 } else { -1.0 }
+            _ => v.sub_random
+        }
+    }
+    fn play(mut e: Voices, v: [f32], h: synthkit.Habits, mut keys: synthkit.Keys, mut left: [f32; 32], mut right: [f32; 32]) {
+        let sub = e.sub
+        let up: Aim = Aim {}
+        let down: Aim = Aim {}
+        let side: [f32; 8] = [0.5; 8]
+        let unison = h.assign == .Unison
+        // Constant loudness: either voice is full until the mix passes the middle.
+        let mix_up = std.f32.min(2.0 - 2.0 * v[MIX], 1.0)
+        let mix_down = std.f32.min(2.0 * v[MIX], 1.0)
+        for i in 0..8u64 {
+            let k = keys.key[i]
+            let lane = i.to_f32()
+            let fan = (lane - 3.5) / 3.5 * (if i % 2 == 0 { 1.0 } else { -1.0 })
+            side[i] = 0.5 + 0.5 * fan * v[SPREAD] * 0.8
+            let more = k.touch * v[SUB_TOUCH]
+            let vibrato = v[SUB_PITCH] * v[SUB_PITCH] * 12.0 + (more * more + keys.wheel(i) * keys.wheel(i)) * 1.2
+            let tone = if v[GLISSANDO] > 0.5 { std.f32.round(k.pitch) } else { k.pitch }
+            let pitch = tone + keys.bent(i) + k.onset + sub * vibrato + v[TUNE] / 100.0 + k.wander * v[DRIFT] * 0.22 + (if unison { fan * (0.03 + 0.22 * v[DRIFT]) } else { 0.0 })
+            up.pitch[i] = pitch
+            down.pitch[i] = pitch + v[DETUNE] / 100.0
+
+            // Below and above middle C the keyboard has its own say.
+            let place = (k.note.to_f32() - 60.0) / 36.0
+            let low = std.f32.max(0.0 - place, 0.0)
+            let high = std.f32.max(place, 0.0)
+            let by_key = low * v[KEY_BRIGHT_LOW] + high * v[KEY_BRIGHT_HIGH]
+            let bright = v[BRILLIANCE] * 3.0 + by_key * 3.0 + sub * (v[SUB_FILTER] + more * 0.35) * 2.5 + k.wander * v[DRIFT] * 0.15 + keys.timbre(i) * 2.0
+            up.bright[i] = bright + (k.velocity - 0.6) * v[VEL_BRIGHT] * 4.0 + k.touch * v[TOUCH_BRIGHT] * 4.0
+            down.bright[i] = bright + (k.velocity - 0.6) * v[LAYER_COUNT + VEL_BRIGHT] * 4.0 + k.touch * v[LAYER_COUNT + TOUCH_BRIGHT] * 4.0
+
+            let by_place = std.f32.clamp(1.0 + low * v[KEY_LEVEL_LOW] + high * v[KEY_LEVEL_HIGH], 0.0, 2.0)
+            let shake = 1.0 - v[SUB_AMP] * (0.5 + 0.5 * sub)
+            let loud = 0.32 * by_place * shake * k.fade * (if unison { 0.45 } else { 1.0 })
+            up.gain[i] = loud * mix_up * weight(k.velocity, v[VEL_LEVEL]) * (1.0 + k.touch * v[TOUCH_LEVEL] * 1.5)
+            down.gain[i] = loud * mix_down * weight(k.velocity, v[LAYER_COUNT + VEL_LEVEL]) * (1.0 + k.touch * v[LAYER_COUNT + TOUCH_LEVEL] * 1.5)
+            up.gate[i] = k.gate()
+            down.gate[i] = k.gate()
+        }
+        let sides = std.simd.f32x8.from_array(side)
+        e.upper.aim(v[0..LAYER_COUNT], up, e.rate)
+        e.lower.aim(v[LAYER_COUNT..MIX], down, e.rate)
+        keys.seed = synthkit.random(keys.seed)
+        let from = (keys.seed >> 12).to_u64() % 60000
+        e.upper.play(v[0..LAYER_COUNT], v[RESONANCE], e.hiss, from, sides, mut left, mut right)
+        e.lower.play(v[LAYER_COUNT..MIX], v[RESONANCE], e.hiss, (from + 2777) % 60000, sides, mut left, mut right)
+    }
+    fn after(mut v: Voices, value: [f32], mut left: [f32; 16], mut right: [f32; 16]) { v.ring.run(v.rate, value, mut left, mut right) }
+}
+/// Loudness by velocity: all of it when `by` is 1, none when 0.
+fn weight(velocity: f32, by: f32) -> f32 { 1.0 - by + by * velocity * velocity * 1.35 }
+
+/// The ring modulator. A finger starts its envelope, which moves its speed.
+struct Ring { phase: f32 = 0.0, env: f32 = 0.0, rising: bool = false }
+fn Ring.run(mut e: Ring, rate: f32, p: [f32], mut l: [f32; 16], mut r: [f32; 16]) {
+    let dt = synthkit.TICK.to_f32() / rate
+    if e.rising {
+        e.env += dt / p[RING_ATTACK]
+        if e.env >= 1.0 { e.env = 1.0; e.rising = false }
+    } else { e.env -= e.env * std.f32.min(dt / (p[RING_DECAY] * 0.33), 1.0) }
+    let depth = p[RING_DEPTH]
+    let step = std.f32.min(p[RING_SPEED] * synthkit.pow2(5.0 * p[RING_MOD] * e.env) / rate, 0.45)
+    if depth < 0.001 { e.phase = (e.phase + step * synthkit.TICK.to_f32()).fract(); return }
+    for i in 0..synthkit.TICK {
+        e.phase += step
+        if e.phase >= 1.0 { e.phase -= 1.0 }
+        let m = 1.0 - depth + synthkit.wave(e.phase) * depth * 1.3
+        l[i] *= m
+        r[i] *= m
+    }
+}

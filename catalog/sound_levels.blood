@@ -27,6 +27,7 @@ pub fn level_setting(kind: u32) -> Option<u32> {
         KICK => KICK_LEVEL
         PIANOFORTE => PF_LEVEL
         JUNEBUG => JUNEBUG_LEVEL
+        SYNTH80 => SYNTH80_LEVEL
         STRINGS | GRANULAR => named_level(kind)?
         _ => return .None
     })

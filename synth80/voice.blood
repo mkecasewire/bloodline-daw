@@ -1,0 +1,144 @@
+/// One of the two voices of all eight keys. Lane `i` of every vector belongs to key `i`, so the
+/// processor computes the eight notes at once.
+/// Adapted from Synthin, https://github.com/binpas/synthin at commit 4644f23. See ../synthin/NOTICE.
+namespace synth80
+
+/// What a voice should do during the next tick, lane by lane.
+@derive(Copy) pub struct Aim {
+    pitch: [f32; 8] = [0.0; 8]
+    /// Octaves that the filter of each lane opens beyond its slider.
+    bright: [f32; 8] = [0.0; 8]
+    gain: [f32; 8] = [0.0; 8]
+    gate: [bool; 8] = [false; 8]
+}
+
+@derive(Copy) pub struct Layer {
+    priv phase: simd<f32, 8>, priv pwm: f32
+    priv step: synthkit.Ramp, priv high: synthkit.Ramp, priv low: synthkit.Ramp, priv gain: synthkit.Ramp
+    priv width: synthkit.Ramp, priv saw: synthkit.Ramp, priv square: synthkit.Ramp, priv noise: synthkit.Ramp, priv filtered: synthkit.Ramp, priv sine: synthkit.Ramp
+    priv high1: simd<f32, 8>, priv high2: simd<f32, 8>, priv low1: simd<f32, 8>, priv low2: simd<f32, 8>
+    env: [f32; 8], priv rising: [bool; 8]
+    sweep: [f32; 8], priv sweeping: [bool; 8]
+}
+pub fn Layer.new() -> Layer {
+    let z = synthkit.all8(0.0)
+    let r = synthkit.Ramp.new(0.0)
+    // Free oscillators never start together.
+    let phase = std.simd.f32x8.from_array([0.03, 0.41, 0.77, 0.19, 0.58, 0.93, 0.31, 0.66])
+    Layer {
+        phase, pwm: 0.0, step: synthkit.Ramp.new(0.001), high: synthkit.Ramp.new(0.001), low: synthkit.Ramp.new(0.1), gain: r, width: synthkit.Ramp.new(0.5)
+        saw: r, square: r, noise: r, filtered: r, sine: r, high1: z, high2: z, low1: z, low2: z
+        env: [0.0; 8], rising: [false; 8], sweep: [0.0; 8], sweeping: [false; 8]
+    }
+}
+/// Starts the envelopes of a lane. The loudness goes on from where it is, so a stolen key does not click.
+pub fn Layer.strike(mut y: Layer, lane: u64, p: [f32]) {
+    y.rising[lane] = true
+    y.sweeping[lane] = true
+    if y.env[lane] < 0.02 { y.sweep[lane] = 0.0 - p[F_INITIAL] }
+}
+/// Moves the envelopes and aims every ramp. `p` holds the controls of this voice in their units.
+pub fn Layer.aim(mut y: Layer, p: [f32], a: Aim, rate: f32) {
+    let fine = rate * 2.0
+    let dt = synthkit.TICK.to_f32() / rate
+    // An envelope aims above its peak and stops there: the curve of a charging capacitor.
+    let attack = synthkit.pace(p[ATTACK] * 0.62, dt)
+    let decay = synthkit.pace(p[DECAY] * 0.33, dt)
+    let release = synthkit.pace(p[RELEASE] * 0.25, dt)
+    let f_attack = synthkit.pace(p[F_ATTACK] * 0.62, dt)
+    let f_decay = synthkit.pace(p[F_DECAY] * 0.33, dt)
+    let f_release = synthkit.pace(p[F_RELEASE] * 0.25, dt)
+    let step: [f32; 8] = [0.0; 8]
+    let high: [f32; 8] = [0.0; 8]
+    let low: [f32; 8] = [0.0; 8]
+    let gain: [f32; 8] = [0.0; 8]
+    let feet: [f32; 6] = [-12.0, 0.0, 7.02, 12.0, 19.02, 24.0]
+    let octave = feet[std.num.min(p[FEET].to_u64(), 5)]
+    for i in 0..8u64 {
+        if !a.gate[i] {
+            y.rising[i] = false
+            y.sweeping[i] = false
+            y.env[i] -= y.env[i] * release
+            y.sweep[i] += (0.0 - p[F_INITIAL] - y.sweep[i]) * f_release
+        } else {
+            if y.rising[i] {
+                y.env[i] += (1.25 - y.env[i]) * attack
+                if y.env[i] >= 1.0 { y.env[i] = 1.0; y.rising[i] = false }
+            } else { y.env[i] += (p[SUSTAIN] - y.env[i]) * decay }
+            if y.sweeping[i] {
+                y.sweep[i] += (p[F_LEVEL] + 0.25 * (p[F_LEVEL] + p[F_INITIAL]) + 0.001 - y.sweep[i]) * f_attack
+                if y.sweep[i] >= p[F_LEVEL] { y.sweep[i] = p[F_LEVEL]; y.sweeping[i] = false }
+            } else { y.sweep[i] -= y.sweep[i] * f_decay }
+        }
+        let hz = 440.0 * synthkit.pow2((a.pitch[i] + octave - 69.0) / 12.0)
+        step[i] = std.f32.min(hz / fine, 0.24)
+        let open = synthkit.pow2(a.bright[i] + y.sweep[i] * 5.5)
+        low[i] = synthkit.warp(p[LPF] * open, fine)
+        // The high-pass follows at half the pace, so the band stays open.
+        high[i] = synthkit.warp(p[HPF] * std.f32.sqrt(open), fine)
+        gain[i] = y.env[i] * a.gain[i] * p[LEVEL] * p[LEVEL]
+    }
+    y.pwm = (y.pwm + p[PWM_SPEED] * dt).fract()
+    let sway = if y.pwm < 0.5 { y.pwm * 4.0 - 1.0 } else { 3.0 - y.pwm * 4.0 }
+    y.step.aim(std.simd.f32x8.from_array(step))
+    y.high.aim(std.simd.f32x8.from_array(high))
+    y.low.aim(std.simd.f32x8.from_array(low))
+    y.gain.aim(std.simd.f32x8.from_array(gain))
+    y.width.aim(synthkit.all8(std.f32.clamp(p[WIDTH] + sway * p[PWM] * 0.42, 0.04, 0.96)))
+    y.saw.aim(synthkit.all8(p[SAW]))
+    y.square.aim(synthkit.all8(p[SQUARE] * 0.8))
+    y.noise.aim(synthkit.all8(p[NOISE] * 0.9))
+    y.filtered.aim(synthkit.all8(p[FILTERED]))
+    y.sine.aim(synthkit.all8(p[SINE]))
+}
+
+/// Adds one tick of this voice to the two channels. `hiss` is white noise with room for every lane.
+pub fn Layer.play(mut state: Layer, p: [f32], resonance: f32, hiss: [f32], from: u64, side: simd<f32, 8>, mut left: [f32; 32], mut right: [f32; 32]) {
+    // Work on a copy: it stays in registers during the loop.
+    let y = state
+    let one = synthkit.all8(1.0)
+    let two = synthkit.all8(2.0)
+    let res = std.f32.clamp(p[LPF_RES] + resonance, 0.0, 1.0)
+    let damp_low = synthkit.all8(2.0 - 1.93 * res)
+    let damp_high = synthkit.all8(2.0 - 1.85 * std.f32.clamp(p[HPF_RES] + resonance * 0.5, 0.0, 1.0))
+    let near = one - side
+    for n in 0..synthkit.FINE {
+        let step = y.step.next()
+        let per_step = one / step
+        y.phase = synthkit.wrap(y.phase + step)
+        let width = y.width.next()
+        let ph = y.phase
+        let start = synthkit.edge(ph, step, per_step)
+        let saw = ph * two - one - start
+        let late = synthkit.wrap(ph + one - width)
+        let square = synthkit.pick(ph < width, one, synthkit.all8(-1.0)) + start - synthkit.edge(late, step, per_step) - (width * two - one)
+        let white = std.simd.f32x8.load_slice(hiss, from + n * 8)
+        // The tiny constant keeps the filters away from denormal numbers, which are slow.
+        let x = saw * y.saw.next() + square * y.square.next() + white * y.noise.next() + synthkit.all8(1.0e-15)
+
+        let g = y.high.next()
+        let v3 = x - y.high2
+        let v1 = (y.high1 + g * v3) / (one + g * (g + damp_high))
+        let v2 = y.high2 + g * v1
+        y.high1 = two * v1 - y.high1
+        y.high2 = two * v2 - y.high2
+        let band = x - damp_high * v1 - v2
+
+        let k = y.low.next()
+        let w3 = band - y.low2
+        let w1 = (y.low1 + k * w3) / (one + k * (k + damp_low))
+        let w2 = y.low2 + k * w1
+        // The resonance saturates instead of running away.
+        y.low1 = synthkit.soften((two * w1 - y.low1) * synthkit.all8(0.4)) * synthkit.all8(2.5)
+        y.low2 = two * w2 - y.low2
+
+        let out = (w2 * y.filtered.next() + synthkit.round_wave(ph) * y.sine.next()) * y.gain.next()
+        left[n] += std.simd.f32x8.reduce_add(out * near)
+        right[n] += std.simd.f32x8.reduce_add(out * side)
+    }
+    state = y
+}
+/// Ends a lane at once.
+pub fn Layer.quench(mut y: Layer, lane: u64) { y.env[lane] = 0.0 }
+/// Whether anything of this lane can still be heard.
+pub fn Layer.alive(y: Layer, lane: u64) -> bool { y.env[lane] > 0.00008 }

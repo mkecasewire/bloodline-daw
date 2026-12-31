@@ -206,6 +206,20 @@ Choose **Junebug** and hold a chord. Step through its 64 sounds with **Next**: s
 Junebug comes from [Synthin](https://github.com/binpas/synthin) by binpas, with permission. **Notice** in the panel says so too, also without
 the internet.
 
+## synth-80
+
+Choose **synth-80** and hold a chord. Step through its 16 sounds with **Next**: brass, pads, strings, basses, leads and effects.
+
+- Each key plays two layers with the same settings, marked **I** and **II**. **Mix of I and II** sets how loud they are beside each other, and
+  **Detune of II** moves them apart in pitch.
+- **Brightness** opens or closes the filters of both layers at once.
+- Press the keys harder while you hold them: **Pressure filter** makes the sound open up.
+- **Ring modulation** with a high **Ring speed** makes bells and robots, with a low one it trembles.
+
+**More** goes on to the other settings, with echo and reverb at the end.
+
+synth-80 comes from [Synthin](https://github.com/binpas/synthin) by binpas, with permission. **Notice** in the panel says so too.
+
 ## Four sounds: glide between them
 
 Choose **Four sounds** and hold a chord. Drag the point in the square on the left: in a corner you hear only the sound of that corner,

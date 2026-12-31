@@ -1,0 +1,5 @@
+/// synth-80 of Synthin: its voices, and how they join the engine of `synthkit`. See ../synthin/NOTICE.
+Package {
+    name: "synth80"
+    deps: [Dep { name: "catalog", caps: [] }, Dep { name: "synthkit", caps: [] }]
+}
