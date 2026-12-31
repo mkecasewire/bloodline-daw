@@ -44,13 +44,34 @@ priv fn score_command(mut m: Model, msg: ScoreMsg) {
     if m.taking() { m.notice = stop_first("import sheet music"); return }
     let key: Option<session.SongKey> = .None
     if !s.music.song.keys.is_empty() { key = .Some(score_key(s.music.song.keys[0])) }
-    let _ = m.place_song(s.name, s.music.song, [], s.music.words, key, move s.music.left_out, s.x, s.y)
+    let _ = m.place_song(s.name, s.music.song, [], s.music.words, key, score_chords(s.music.chords), move s.music.left_out, s.x, s.y)
 }
 
 // Seven semitones up for each sharp, and minor keys three below the major one with the same signs.
 priv fn score_key(k: midi.Key) -> session.SongKey {
     let home = if k.minor { 9i64 } else { 0 }
     session.SongKey { tonic: ((home + k.sharps.to_i64() * 7 + 120) % 12).to_u32(), scale: if k.minor { 1 } else { 0 } }
+}
+
+priv fn score_chords(xs: [scoreread.Chord]) -> Vec<session.SongChord> {
+    let out: Vec<session.SongChord> = []
+    for c in xs {
+        let .Some(kind) = session.CHORD_KINDS.find_index({ k => k == c.kind }) else { continue }
+        out.push(session.SongChord { beat: c.beat, length: c.length, root: c.root, kind: kind.to_u32(), bass: c.bass })
+    }
+    out
+}
+
+// Puts the chords of a song that begins on beat `at` on the chord line. Chords that are there already stay.
+fn place_chords(mut m: Model, chords: [session.SongChord], at: f64, mut left_out: Vec<str>) {
+    if chords.is_empty() { return }
+    let placed = [session.SongChord { beat: at + c.beat, ..c } for c in chords if c.length >= session.MIN_CHORD && at + c.end() <= session.MAX_BEATS]
+    let (from, to) = (at + chords[0].beat, at + chords[chords.len() - 1].end())
+    if m.song.chords().any({ c => c.beat < to && c.end() > from }) { left_out.push("${counted(chords.len(), "chord symbol")}, as the song has chords there"); return }
+    let room = std.u64.saturating_sub(session.MAX_CHORDS, m.song.chords().len())
+    if placed.len() > room { placed.truncate(room) }
+    let _ = m.song.fill_chords(from, from, placed)
+    if placed.len() < chords.len() { left_out.push("${counted(chords.len() - placed.len(), "chord symbol")} too short or without room") }
 }
 
 priv fn score_summary(s: scoreread.Music) -> str {
@@ -65,6 +86,7 @@ priv fn score_rows(s: scoreread.Music) -> Vec<(str, str)> {
         let sound = if p.drums { "Drums" } else if p.program is .Some(x) { general_name(x) } else { "Synth" }
         out.push((p.name.clone(), if p.notes == 0 { "no notes, left out" } else { "$sound, ${counted(p.notes, "note")}" }))
     }
+    if !s.chords.is_empty() { out.push(("Chords", "${counted(s.chords.len(), "chord symbol")} on the chord line")) }
     for x in s.left_out { out.push(("Left out", x.clone())) }
     out
 }

@@ -33,6 +33,8 @@ pub struct Music {
     pub numerator: u8 = 4
     pub denominator: u32 = 4
     pub song: midi.Song = midi.Song {}
+    /// Chord symbols where they are played, in order and never over each other.
+    pub chords: Vec<Chord> = []
     /// The lyrics as text, by part and verse.
     pub words: str = ""
     /// What does not come in, each with how often.
@@ -41,7 +43,7 @@ pub struct Music {
 
 // What was found and is not kept.
 priv struct Lost {
-    chords: u64 = 0, hairpins: u64 = 0, ornaments: u64 = 0, arpeggios: u64 = 0, slides: u64 = 0, holds: u64 = 0, cues: u64 = 0
+    chords: u64 = 0, simpler: u64 = 0, figures: u64 = 0, hairpins: u64 = 0, ornaments: u64 = 0, slides: u64 = 0, holds: u64 = 0, cues: u64 = 0
     words: u64 = 0, microtones: u64 = 0, range: u64 = 0, drums: u64 = 0, jumps: u64 = 0
 }
 
@@ -49,17 +51,18 @@ priv fn Lost.lines(x: Lost) -> Vec<str> {
     let out: Vec<str> = []
     for (n, one, many) in [
         (x.chords, "chord symbol", "chord symbols")
-        (x.hairpins, "crescendo or diminuendo", "crescendos and diminuendos")
-        (x.ornaments, "trill or other ornament", "trills and other ornaments")
-        (x.arpeggios, "arpeggio", "arpeggios")
+        (x.simpler, "chord symbol's added notes", "chord symbols' added notes")
+        (x.figures, "figured bass sign", "figured bass signs")
+        (x.hairpins, "crescendo or diminuendo without an end", "crescendos and diminuendos without an end")
+        (x.ornaments, "tremolo or other ornament", "tremolos and other ornaments")
         (x.slides, "slide", "slides")
-        (x.holds, "fermata", "fermatas")
+        (x.holds, "fermata over a bar line", "fermatas over bar lines")
         (x.cues, "cue note", "cue notes")
         (x.words, "written instruction", "written instructions")
         (x.microtones, "note between two semitones, which was rounded", "notes between two semitones, which were rounded")
         (x.range, "note out of range", "notes out of range")
         (x.drums, "drum note without a sound", "drum notes without a sound")
-        (x.jumps, "jump to a sign that is missing", "jumps to a sign that is missing")
+        (x.jumps, "jump to a sign that is missing", "jumps to signs that are missing")
     ] {
         if n > 0 { out.push("$n ${if n == 1 { one } else { many }}") }
     }
@@ -93,6 +96,16 @@ pub fn read(data: [u8]) -> Music fails { Refused } {
         sung.push(r.verses())
     }
     settle(mut bars)
+    pair_codas(mut bars, mut lost)
+    let starts: Vec<f64> = []
+    let at: f64 = 0.0
+    for b in bars { starts.push(at); at += b.length }
+    let count: u64 = 0
+    for staff in mut staves {
+        set_velocities(mut staff, starts, mut lost)
+        for i in 0..staff.len() { decorate(mut staff[i], bars[i], mut count)? }
+    }
+    hold(mut bars)
     let order = play_order(bars, mut lost)?
     let out = play(players, bars, staves, order)?
     out.written = written

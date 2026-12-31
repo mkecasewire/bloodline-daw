@@ -189,14 +189,19 @@ MuseScore, Sibelius, Finale and Dorico save MusicXML. Choose **Import › Import
 click **Import**, or **Cancel** to leave the song as it is.
 
 - Each part gets its own track, with its name and the instrument of ours that suits it. Drum parts play the drum machine.
-- Repeats, endings and jumps such as D.C. al Fine are played out. After a jump, repeats are played once.
+- Chord symbols go to the chord line of the song, with their bass notes. If the song has chords in that place, those stay.
+  A chord with more notes than ours have, such as a thirteenth, comes in as the nearest simpler one.
+- Repeats, endings and jumps such as D.C. al Fine or Dal Segno al Coda are played out, also when they stand only as words in
+  English or Italian. After a jump, repeats are played once. A jump to a sign that is missing ends the piece.
 - Ties, triplets and grace notes keep their time, and instruments such as a clarinet sound at the pitch you hear. Marks such as
-  **p** and **ff** set how loud the notes are. Pedal marks hold the notes.
+  **p** and **ff** set how loud the notes are, and crescendos and diminuendos lead from one to the next. Pedal marks hold the notes.
+- Arpeggios are rolled, and trills, mordents and turns become notes. At a fermata the tempo halves, so that the note lasts longer
+  and the bars stay in place.
 - A pickup bar takes the end of the first bar, so that the bars after it are where the song has its bar lines.
 - A song without clips takes over the tempo, the time signature and the key. Rehearsal marks become named parts of the song, and
   lyrics go to the notes beside the song.
 
-Chord symbols, crescendos, trills, arpeggios, fermatas and written words such as "rit." are not played. The preview and the
+Tremolos, slides, cue notes, a fermata over a bar line and written words such as "rit." are not played. The preview and the
 status line count them. A file can be up to 32 MB, and 20,000 bars with its repeats.
 
 ## Import from Guitar Pro
