@@ -79,6 +79,10 @@ Click the ruler where the chords begin and open **Play and write › Ideas**. Wi
 bass and melody follow your line. Choose **New ones** for ideas with chords of their own. Read more in
 [Ideas, drummer and drum steps](ideas.md).
 
+## Print them above the words
+
+With [lyrics](lyrics.md) in the song, **Lyrics: Sheet with words and chords…** in the search shows both on paper, for any key or capo.
+
 ## Good to know
 
 - Clips in the launcher have no chords, because they have no fixed place in the song.
