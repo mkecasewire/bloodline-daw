@@ -18,6 +18,7 @@ pub struct MidiOut {
     pub access: MidiAccess = .Unknown
     pub ports: Vec<str> = []
     pub names: Vec<ui.TextField> = []
+    pub programs: ProgramView = ProgramView {}
 }
 
 /// What the panel of a hardware synth asks for.
@@ -29,6 +30,7 @@ pub enum HardwareMsg {
     Names
     Typed { index: u64, change: ui.FieldChange }
     KeepNames
+    Programs { msg: ProgramMsg }
 }
 
 priv fn port_of(x: session.Device) -> str { if x.outlet is .Some(o) { o.port.clone() } else { "" } }
@@ -115,6 +117,7 @@ pub fn Model.on_hardware(mut m: Model, move msg: HardwareMsg) {
             outlet.names = [f.value.clone() for f in m.midi_out.names]
             let _ = m.song.set_outlet(d.device, outlet)
         }
+        .Programs { msg: asked } => m.on_programs(d, move outlet, move asked)
     }
 }
 
@@ -124,7 +127,8 @@ pub fn draw_hardware(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) 
     v.row("title", ui.Box { h: px(TITLE_H), align: .Center, gap: 6.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
         button(mut v, "kind", device_name(x), .Field, 116.0, 23.0, false, Msg.Open { menu: .Instrument { menu: .Kinds } })
         button(mut v, "on", if x.on { "On" } else { "Off" }, if x.on { .On } else { .Plain }, 44.0, 23.0, false, Msg.Device { msg: .Switch { id: x.id } })
-        value_button(mut v, "output", "MIDI output", if port.is_empty() { "Choose an output" } else { port }, .Field, 200.0, 23.0, ui.Font.sized(11.0, 0), Msg.Hardware { msg: .Outputs })
+        value_button(mut v, "output", "MIDI output", if port.is_empty() { "Choose an output" } else { port }, .Field, 150.0, 23.0, ui.Font.sized(11.0, 0), Msg.Hardware { msg: .Outputs })
+        value_button(mut v, "program", "Program and its name", m.program_text(x), .Field, 150.0, 23.0, ui.Font.sized(11.0, 0), program_msg(.Open))
         button(mut v, "names", "Name controllers…", .Plain, 126.0, 23.0, false, Msg.Hardware { msg: .Names })
         button(mut v, "end", "End all notes", .Plain, 92.0, 23.0, false, Msg.Hardware { msg: .EndNotes })
         button(mut v, "remove", "Remove instrument", .Plain, 132.0, 23.0, false, Msg.Device { msg: .Remove })
@@ -139,8 +143,9 @@ pub fn hardware_strip(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     v.stack("state", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         write(mut v, if problem.is_empty() { "The MIDI output is connected." } else { problem }, 10.0, 10.0, FILES_W - 20.0, 14.0, if problem.is_empty() { TEXT } else { RED }, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
         if problem.is_empty() && m.dock is .Some(d) {
-            v.row("return", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 10.0, top: 32.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-                button(mut v, "record", "Record the synth", .Plain, 118.0, 23.0, false, Msg.Render { msg: .Freeze { id: d.track } })
+            v.row("return", ui.Box { w: .Fill, h: .Fill, gap: 6.0, pad: ui.Insets { left: 10.0, top: 32.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                button(mut v, "record", "Record the synth", .Plain, 108.0, 23.0, false, Msg.Render { msg: .Freeze { id: d.track } })
+                button(mut v, "again", "Send now", .Plain, 72.0, 23.0, false, program_msg(.SendNow))
             }
         }
         let lines = ["For export, open the audio input", "in the recording panel and choose", "Record the synth."]

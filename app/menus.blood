@@ -69,6 +69,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .StandMemory => draw_stand_memory(mut v, m)
         .HardwareOutputs => draw_outputs(mut v, m)
         .HardwareNames => draw_controller_names(mut v, m)
+        .HardwarePrograms => draw_programs(mut v, m)
         .Keys => keys_help(mut v, m)
         .Route { id } => route_menu(mut v, m, id)
         .Sends { id } => sends_menu(mut v, m, id)

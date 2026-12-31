@@ -1,0 +1,118 @@
+/// The sounds of a synth outside the computer: their names, the choice of one, and lanes that go from one to another.
+namespace session
+
+/// Most names for the programs of one hardware synth: four banks of 128 and some more.
+pub const MAX_PROGRAMS: u64 = 1024
+
+/// The name of one program.
+@derive(Eq, std.Json)
+pub struct ProgramName {
+    /// The two numbers of its bank as in the settings; −1 and −1 for every bank.
+    pub bank: i32 = -1
+    pub fine: i32 = -1
+    /// From 1 to 128.
+    pub program: u32
+    pub name: str
+}
+
+priv fn bank_number(x: i32) -> bool { x >= -1 && x <= 127 }
+
+priv fn valid_program(x: ProgramName) -> bool {
+    bank_number(x.bank) && bank_number(x.fine) && x.program >= 1 && x.program <= 128 && !x.name.is_empty() && x.name.len() <= MAX_NAME
+}
+
+priv fn valid_programs(all: Vec<ProgramName>) -> bool { all.len() <= MAX_PROGRAMS && all.view_of().all({ x => valid_program(x) }) }
+
+priv fn same_program(a: ProgramName, b: ProgramName) -> bool { a.bank == b.bank && a.fine == b.fine && a.program == b.program }
+
+priv fn before_program(a: ProgramName, b: ProgramName) -> bool {
+    if a.bank != b.bank { return a.bank < b.bank }
+    if a.fine != b.fine { a.fine < b.fine } else { a.program <= b.program }
+}
+
+// In order and one name for each program, the last one given. An empty name takes the name away.
+priv fn clean_programs(all: Vec<ProgramName>) -> Vec<ProgramName> {
+    let sorted = [ProgramName { bank: x.bank, fine: x.fine, program: x.program, name: clean_name(x.name) ?? "" } for x in all]
+    sorted.sort_by { a, b => if same_program(a, b) { .Equal } else if before_program(a, b) { .Less } else { .Greater } }
+    let out: Vec<ProgramName> = []
+    for i in 0..sorted.len() {
+        if i + 1 < sorted.len() && same_program(sorted[i], sorted[i + 1]) { continue }
+        if out.len() < MAX_PROGRAMS && valid_program(sorted[i]) { out.push(sorted[i].clone()) }
+    }
+    out
+}
+
+/// What a program of a bank is called: by its own name, or by one that counts for every bank. Empty without a name.
+pub fn Outlet.program_name(x: Outlet, bank: f64, fine: f64, program: f64) -> str {
+    let any: str = ""
+    for p in x.programs {
+        if p.program.to_f64() != program { continue }
+        if p.bank.to_f64() == bank && p.fine.to_f64() == fine { return p.name.clone() }
+        if p.bank == -1 && p.fine == -1 { any = p.name.clone() }
+    }
+    any
+}
+
+/// Chooses a program of a hardware synth, as one undo step. A bank of −1 stays as it is. False for another device.
+pub fn Session.choose_program(mut s: Session, id: u32, x: ProgramName) -> bool {
+    if !(s.device(id) is .Some(d) && d.kind == catalog.HARDWARE) || !bank_number(x.bank) || !bank_number(x.fine) || x.program < 1 || x.program > 128 { return false }
+    edit_device(mut s, id) { mut d =>
+        if x.bank >= 0 || x.fine >= 0 {
+            d.params[catalog.HARDWARE_BANK.to_u64()] = x.bank.to_f64()
+            d.params[catalog.HARDWARE_FINE_BANK.to_u64()] = x.fine.to_f64()
+        }
+        d.params[catalog.HARDWARE_PROGRAM.to_u64()] = x.program.to_f64()
+    }
+}
+
+/// Names read from a text file.
+pub struct ProgramList {
+    pub programs: Vec<ProgramName>
+    /// How many lines were not understood.
+    pub skipped: u64
+}
+
+/// Reads a list of names with one program to a line, such as "5 Electric piano". A line "Bank 1" or "Bank 1 32" says in which
+/// bank the lines after it are. Empty lines and those that begin with # do not count.
+pub fn read_programs(text: str) -> ProgramList {
+    let out = ProgramList { programs: [], skipped: 0 }
+    let (bank, fine): (i32, i32) = (-1, -1)
+    for raw in text.replace("\u{feff}", "").replace("\r", "\n").replace("\t", " ").split("\n") {
+        let line = raw.trim()
+        if line.is_empty() || line.starts_with("#") { continue }
+        if std.text.lower(line).starts_with("bank ") {
+            let rest = line[5..line.len()].clone()
+            let numbers = [small_number(w) ?? 999 for w in rest.split(" ") if !w.is_empty()]
+            if numbers.len() > 2 || numbers.view_of().any({ n => n > 127 }) { out.skipped += 1; continue }
+            bank = numbers[0].to_i32()
+            fine = if numbers.len() == 2 { numbers[1].to_i32() } else { -1 }
+            continue
+        }
+        let end = std.text.skip_bytes(line, 0, { c => c >= 48 && c <= 57 })
+        // Between number and name there may be a full stop or a colon.
+        let from = std.text.skip_bytes(line, end, { c => c == 32 || c == 46 || c == 58 })
+        if small_number(line[0..end]) is .Some(n) && n >= 1 && n <= 128 && clean_name(line[from..line.len()]) is .Some(name) && out.programs.len() < MAX_PROGRAMS {
+            out.programs.push(ProgramName { bank, fine, program: n, name: name.clone() })
+        } else { out.skipped += 1 }
+    }
+    out
+}
+
+// A number of one to three digits.
+priv fn small_number(word: str) -> Option<u32> {
+    if word.len() > 3 { return .None }
+    let n = std.text.parse_u64(word) catch { _ => return .None }
+    .Some(n.to_u32())
+}
+
+priv fn picks_sound(p: Project, id: Control) -> bool { on_hardware(p, id) && catalog.picks_program(catalog.HARDWARE, id.param) }
+
+// The same points, with a jump at each one in place of the line that leads to it.
+priv fn held_until_next(xs: [Point]) -> Vec<Point> {
+    let out = Vec.with_capacity<Point>(xs.len() * 2)
+    for i in 0..xs.len() {
+        if i > 0 && xs[i].beat > xs[i - 1].beat && xs[i].value != xs[i - 1].value { out.push(Point { beat: xs[i].beat, value: xs[i - 1].value }) }
+        out.push(xs[i])
+    }
+    out
+}

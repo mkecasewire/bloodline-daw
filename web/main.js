@@ -192,6 +192,8 @@ const EFFECT = {
   ownTemplate: 255,
   findOutputs: 213,
   endNotes: 214,
+  sendAgain: 298,
+  choosePrograms: 299,
   syncOff: 95,
   syncOn: 96,
   syncApply: 97,
@@ -360,6 +362,7 @@ const folderPicker = document.getElementById('audio-folder')
 const projectPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.bloodline,.bloodtracks,.bloodbackup,.bloodtemplate' })
 const picturePicker = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*' })
 const midiPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.mid,.midi', multiple: true })
+const programPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.txt,.csv,.nam,text/plain' })
 const lyricsPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.lrc,.srt' })
 const scorePicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.musicxml,.mxl,.xml' })
 
@@ -2082,6 +2085,10 @@ function perform(effect, argument) {
     case EFFECT.endNotes:
       releaseHardware()
       return midiOut.endNotes()
+    case EFFECT.sendAgain:
+      return midiOut.sendAgain(argument)
+    case EFFECT.choosePrograms:
+      return programPicker.click()
     case EFFECT.syncOn:
       return settle(syncPanel.enable())
     case EFFECT.syncApply:
@@ -4619,6 +4626,20 @@ for (const input of [picker, midiPicker, scorePicker, lyricsPicker]) {
     media.start(files, [-1, -1])
   })
 }
+
+programPicker.addEventListener('change', async () => {
+  const [file] = programPicker.files
+  programPicker.value = ''
+  if (!file) return
+  try {
+    if (file.size > 1 << 20) throw Error('The list is larger than 1 MB.')
+    const bytes = new Uint8Array(await file.arrayBuffer())
+    lend(ui.exports, [bytes], (...slice) => ui.exports.app_programs_open(ui.handle, ...slice))
+    ui.wake()
+  } catch (error) {
+    show(error.message)
+  }
+})
 
 picturePicker.addEventListener('change', async () => {
   const [file] = picturePicker.files

@@ -11,6 +11,9 @@ pub struct Outlet {
     pub port: str = ""
     /// What its controllers are called, in order. Those without a name may be missing at the end.
     pub names: Vec<str> = []
+    /// What its programs are called.
+    @std.Json(omit_empty)
+    pub programs: Vec<ProgramName> = []
 }
 
 @derive(std.Json)
@@ -39,7 +42,7 @@ priv struct HardwareRow {
 
 @derive(std.Json)
 priv struct HardwareMove {
-    // 0 bend, 1 modulation, 2 to 9 the controllers, 10 the pressure of the keys.
+    // 0 bend, 1 modulation, 2 to 9 the controllers, 10 the pressure of the keys, 11 bank, 12 fine bank, 13 program.
     what: u32
     // Time and value by turns.
     points: Vec<f64>
@@ -61,14 +64,14 @@ pub fn Track.plays_outside(t: Track) -> bool { t.instrument is .Some(d) && d.on 
 priv fn valid_outlet(d: Device) -> bool {
     let .Some(x) = d.outlet else { return d.kind != catalog.HARDWARE }
     d.kind == catalog.HARDWARE && x.port.len() <= MAX_PORT_NAME && x.names.len() <= catalog.HARDWARE_CONTROLLERS.to_u64()
-        && x.names.view_of().all({ n => n.len() <= MAX_NAME })
+        && x.names.view_of().all({ n => n.len() <= MAX_NAME }) && valid_programs(x.programs)
 }
 
 priv fn on_hardware(p: Project, id: Control) -> bool {
     track_index(p, id.track) is .Some(i) && p.tracks[i].instrument is .Some(d) && d.id == id.target && d.kind == catalog.HARDWARE
 }
 
-/// Chooses the MIDI output and the names of the controllers of a hardware synth, as one undo step. Longer names are cut.
+/// Chooses the MIDI output and the names of the controllers and programs of a hardware synth, as one undo step. Longer names are cut.
 /// False for another device.
 pub fn Session.set_outlet(mut s: Session, id: u32, outlet: Outlet) -> bool {
     if !(s.device(id) is .Some(d) && d.kind == catalog.HARDWARE) { return false }
@@ -76,11 +79,15 @@ pub fn Session.set_outlet(mut s: Session, id: u32, outlet: Outlet) -> bool {
     let names = [clean_name(n) ?? "" for n in outlet.names]
     names.truncate(catalog.HARDWARE_CONTROLLERS.to_u64())
     while names.len() > 0 && names[names.len() - 1].is_empty() { names.truncate(names.len() - 1) }
-    edit_device(mut s, id) { mut d => d.outlet = .Some(Outlet { port: port.clone(), names: names.clone() }) }
+    let programs = clean_programs(outlet.programs)
+    edit_device(mut s, id) { mut d => d.outlet = .Some(Outlet { port: port.clone(), names: names.clone(), programs: programs.clone() }) }
 }
 
 // The place of a curve of `Wheels` among the moves: the pressure stands behind the controllers.
 priv fn wheel_move(param: u32) -> u32 { if param == 2 { 2 + catalog.HARDWARE_CONTROLLERS } else { param } }
+
+// The same for a setting with a lane.
+priv fn setting_move(param: u32) -> u32 { if param < catalog.HARDWARE_VALUES { 2 + catalog.HARDWARE_CONTROLLERS + param } else { 2 + param - catalog.HARDWARE_VALUES } }
 
 priv fn flat(rows: [[f64; 6]]) -> Vec<f64> {
     let all = Vec.with_capacity<f64>(rows.len * 4)
@@ -121,7 +128,7 @@ pub fn Session.hardware(s: Session) -> str {
         if !has(played, t.id) { continue }
         let moves: Vec<HardwareMove> = []
         for w in wheels { if w.track == i { moves.push(HardwareMove { what: wheel_move(w.param.to_u32()), points: seconds_of(w.points, p.bpm) }) } }
-        for l in t.lanes { if l.target == d.id { moves.push(HardwareMove { what: 2 + l.param - catalog.HARDWARE_VALUES, points: seconds_of(l.points, p.bpm) }) } }
+        for l in t.lanes { if l.target == d.id { moves.push(HardwareMove { what: setting_move(l.param), points: seconds_of(l.points, p.bpm) }) } }
         let cells: Vec<HardwareCell> = []
         let place: u64 = 0
         for c in p.cells {

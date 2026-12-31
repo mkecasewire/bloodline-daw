@@ -495,6 +495,16 @@ whether Bloodline may use MIDI; choose **Allow MIDI** in the panel if you said n
 3. To pick a sound, set **Program** from 1 to 128. Some devices also need **Bank** (controller 0) and
    **Fine bank** (controller 32). At **None**, Bloodline sends nothing and the device keeps the sound you chose on it.
 
+Bloodline sends the program when you open the song and each time you press Play. If you switched the device on later or
+turned its knobs, press **Send now** to send the program and all values of the track again.
+
+To choose sounds by name, click **Choose a program** beside the output. Type a name for the program that is set, or press
+**Open a list…** and choose a text file with one program to a line, such as `5 Electric piano`. A line `Bank 2` or
+`Bank 2 32` says in which bank the lines after it are. Then click a name to hear it on the device.
+
+For another sound later in the song, right-click **Program**, choose **Show automation lane** and add a point where it
+begins. The device keeps each program until the next point, and gets the new one just before the note.
+
 Up to eight knobs of the device can follow the song. Look up their numbers in its manual, for example 74 for
 the cutoff, and set them under **MIDI number**. The slider above then moves the knob, and you can automate it: right-click it and
 choose **Show automation lane**. **Name controllers…** gives them names.

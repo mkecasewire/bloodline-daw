@@ -1,0 +1,186 @@
+/// The sounds of a hardware synth by name: a list to choose from, typed or read from a text file, and sending all of it again.
+namespace app;
+
+/// Asks the host to send the program and the values of a track's hardware synth again.
+pub const SEND_AGAIN: u32 = 298
+/// Asks the host for a text file with the names of programs, which comes through `app_programs_open`.
+pub const CHOOSE_PROGRAMS: u32 = 299
+priv const PROGRAMS_W: f64 = 504.0
+priv const PROGRAM_COLUMNS: u64 = 3
+priv const PROGRAM_LIST_Y: f64 = 74.0
+priv const MAX_LIST_BYTES: u64 = 1 << 20
+
+/// The page of the list that shows, and the name being typed.
+pub struct ProgramView {
+    pub page: u64 = 0
+    pub name: ui.TextField = ui.TextField {}
+}
+
+/// What the list of programs asks for.
+pub enum ProgramMsg {
+    Open
+    SendNow
+    Choose { at: u64 }
+    Type { change: ui.FieldChange }
+    Keep
+    File
+    Page { later: bool }
+}
+
+/// A message for the open hardware synth.
+pub fn program_msg(move msg: ProgramMsg) -> Msg { Msg.Hardware { msg: .Programs { msg } } }
+
+// The program that counts at the playhead: bank, fine bank and program.
+priv fn Model.program_now(m: Model, x: session.Device) -> (f64, f64, f64) {
+    let p = m.heard(x).params
+    (p[catalog.HARDWARE_BANK.to_u64()], p[catalog.HARDWARE_FINE_BANK.to_u64()], p[catalog.HARDWARE_PROGRAM.to_u64()])
+}
+
+/// The chosen program of a hardware synth in words.
+pub fn Model.program_text(m: Model, x: session.Device) -> str {
+    let (bank, fine, program) = m.program_now(x)
+    if program < 1.0 { return "Choose a program" }
+    let name = if x.outlet is .Some(o) { o.program_name(bank, fine, program) } else { "" }
+    if name.is_empty() { "Program ${program.to_u32()}" } else { "${program.to_u32()} $name" }
+}
+
+priv fn Model.program_rows(m: Model) -> u64 { std.f64.clamp(std.f64.floor((m.h - 150.0) / ITEM_H), 3.0, 16.0).to_u64() }
+
+/// Does the same as the panel for the hardware synth of a track, which it opens.
+pub fn Model.on_hardware_track(mut m: Model, track: u32, move msg: ProgramMsg) {
+    if !(m.song.track(track) is .Some(t) && t.instrument is .Some(x) && x.kind == catalog.HARDWARE) {
+        m.menu = .None
+        m.notice = "Choose Hardware synth as the instrument of the track first."
+        return
+    }
+    open_instrument(mut m, track)
+    m.on_hardware(.Programs { msg })
+}
+
+/// Handles a message of the list, for the synth in the panel and where it is.
+pub fn Model.on_programs(mut m: Model, d: Dock, move outlet: session.Outlet, move msg: ProgramMsg) {
+    let .Some(found) = m.song.device(d.device) else { return }
+    let x = found.to_owned()
+    match move msg {
+        .Open => {
+            m.menu = .HardwarePrograms
+            m.midi_out.programs = ProgramView {}
+            m.show_program_name(x)
+        }
+        .SendNow => {
+            m.notice = m.outlet_problem(x)
+            if m.notice.is_empty() { m.ask(SEND_AGAIN, d.track.to_f64()) }
+        }
+        .Choose { at } => {
+            if at >= outlet.programs.len() { return }
+            for index in [catalog.HARDWARE_BANK, catalog.HARDWARE_FINE_BANK, catalog.HARDWARE_PROGRAM] { if m.refuse_led(m.setting_control(x.id, index)) { return } }
+            let _ = m.song.choose_program(x.id, outlet.programs[at])
+            if m.song.device(x.id) is .Some(now) { m.show_program_name(now.to_owned()) }
+        }
+        .Type { change } => { let _ = m.midi_out.programs.name.apply_change(change) }
+        .Keep => {
+            let (bank, fine, program) = m.program_now(x)
+            if program < 1.0 { return }
+            outlet.programs.push(session.ProgramName { bank: bank.to_i32(), fine: fine.to_i32(), program: program.to_u32(), name: m.midi_out.programs.name.value.clone() })
+            let _ = m.song.set_outlet(x.id, outlet)
+        }
+        .File => m.ask(CHOOSE_PROGRAMS, 0.0)
+        .Page { later } => {
+            let pages = rows_of(outlet.programs.len(), m.program_rows() * PROGRAM_COLUMNS)
+            let page = m.midi_out.programs.page
+            m.midi_out.programs.page = if !later { std.u64.saturating_sub(page, 1) } else if page + 1 < pages { page + 1 } else { page }
+        }
+    }
+}
+
+priv fn Model.show_program_name(mut m: Model, x: session.Device) {
+    let (bank, fine, program) = m.program_now(x)
+    m.midi_out.programs.name.set(if x.outlet is .Some(o) { o.program_name(bank, fine, program) } else { "" })
+}
+
+/// Adds the names in a text file to the open hardware synth. False, changing nothing, if there is none in it.
+pub fn Model.open_programs(mut m: Model, bytes: [u8]) -> bool {
+    m.stale = true
+    let .Some(d) = m.dock else { return false }
+    let outlet = if m.song.device(d.device) is .Some(x) && x.outlet is .Some(o) { o.clone() } else { return false }
+    if bytes.len() > MAX_LIST_BYTES { m.notice = "The list is larger than 1 MB."; return false }
+    let list = session.read_programs(std.text.from_utf8_lossy(bytes))
+    let count = list.programs.len()
+    if count == 0 { m.notice = "No programs were found. Write one to a line, such as 5 Electric piano."; return false }
+    for p in list.programs { outlet.programs.push(p.clone()) }
+    let _ = m.song.set_outlet(d.device, outlet)
+    if m.song.device(d.device) is .Some(x) { m.show_program_name(x.to_owned()) }
+    m.notice = "Read the names of ${counted(count, "program")}."
+    if list.skipped > 0 { m.notice.push(" Left out ${counted(list.skipped, "line")} without a number from 1 to 128 and a name.") }
+    true
+}
+
+// How a line of the list is called, with its bank if it is only for one.
+priv fn program_line(p: session.ProgramName) -> str {
+    let bank = if p.bank < 0 && p.fine < 0 { "" } else if p.fine < 0 { "${p.bank}/" } else { "${std.num.max(p.bank, 0)}/${p.fine}/" }
+    "${bank}${p.program} ${p.name}"
+}
+
+/// Draws the list of programs.
+pub fn draw_programs(mut v: ui.View<Msg>, m: Model) {
+    let .Some(d) = m.dock else { return }
+    let .Some(found) = m.song.device(d.device) else { return }
+    let x = found.to_owned()
+    let .Some(outlet) = x.outlet.clone() else { return }
+    let rows = m.program_rows()
+    let shown = rows * PROGRAM_COLUMNS
+    let count = outlet.programs.len()
+    let first = m.midi_out.programs.page * shown
+    let h = PROGRAM_LIST_Y + rows.to_f64() * ITEM_H + 42.0
+    let (bank, fine, program) = m.program_now(x)
+    let small = ui.Font.sized(11.0, 0)
+    panel(mut v, m, std.f64.max(0.0, (m.w - PROGRAMS_W) / 2.0), std.f64.max(8.0, (m.h - h) / 2.0), PROGRAMS_W, h) { mut v =>
+        v.stack("all", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            write(mut v, "Programs", 12.0, 10.0, PROGRAMS_W - 24.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+            if program >= 1.0 {
+                placed(mut v, "typing", 12.0, 36.0) { mut v =>
+                    v.row("row", ui.Box { h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
+                        v.text_box("number", "Name of program ${program.to_u32()}", px(126.0), px(16.0), v.style(ui.Style { font: small, color: .Some(rgb(TEXT)) }))
+                        let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
+                        let spec = ui.FieldSpec { w: px(256.0), h: px(24.0), style, font: .Some(small) }
+                        v.text_field("name", "Name of the program", m.midi_out.programs.name, spec, |move change| program_msg(.Type { change }))
+                        v.on_key(.Escape, ui.Mods {}, Msg.Escape)
+                        v.on_key(.Enter, ui.Mods {}, program_msg(.Keep))
+                        button(mut v, "keep", "Keep name", .On, 82.0, 24.0, false, program_msg(.Keep))
+                    }
+                }
+            } else { write(mut v, "Set Program from 1 to 128 to give it a name.", 12.0, 42.0, PROGRAMS_W - 24.0, 14.0, DIM_TEXT, small) }
+            if count == 0 {
+                write(mut v, "No names yet. A list is a text file with lines such as “5 Electric piano”.", 12.0, PROGRAM_LIST_Y + 6.0, PROGRAMS_W - 24.0, 14.0, DIM_TEXT, small)
+            }
+            for i in first..std.num.min(count, first + shown) {
+                let p: view session.ProgramName = outlet.programs[i]
+                let at = i - first
+                let w = PROGRAMS_W / PROGRAM_COLUMNS.to_f64()
+                let on = p.program.to_f64() == program && (p.bank < 0 && p.fine < 0 || p.bank.to_f64() == bank && p.fine.to_f64() == fine)
+                v.stack_at("program", at, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: ((at / rows).to_f64() * w).to_f32(), top: (PROGRAM_LIST_Y + (at % rows).to_f64() * ITEM_H).to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
+                    item(mut v, "choose", program_line(p), w, on, program_msg(.Choose { at: i }))
+                }
+            }
+            placed(mut v, "foot", 12.0, h - 34.0) { mut v =>
+                v.row("row", ui.Box { h: px(24.0), gap: 8.0 }) { mut v =>
+                    button(mut v, "file", "Open a list…", .Plain, 96.0, 24.0, false, program_msg(.File))
+                    button(mut v, "send", "Send now", .Plain, 72.0, 24.0, false, program_msg(.SendNow))
+                    if count > shown {
+                        button(mut v, "up", "Earlier", if first > 0 { .Plain } else { .Off }, 64.0, 24.0, false, program_msg(.Page { later: false }))
+                        button(mut v, "down", "More", if first + shown < count { .Plain } else { .Off }, 64.0, 24.0, false, program_msg(.Page { later: true }))
+                    }
+                    button(mut v, "close", "Close", .Plain, 64.0, 24.0, false, Msg.Escape)
+                }
+            }
+        }
+    }
+}
+
+/// Reads a text file with the names of programs; see `Model.open_programs`.
+@export("app_programs_open")
+pub fn app_programs_open(handle: u64, file: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.open_programs(file)
+}

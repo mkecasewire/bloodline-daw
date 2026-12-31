@@ -2960,10 +2960,14 @@ local ids remapped so adding tracks can still match. Only missing plugins use th
 An instrument of kind `catalog.HARDWARE` (111) stands for a device outside the computer. It is not in `catalog.INSTRUMENTS` and never
 in a plan, so its track is silent in the engine and in every export. `Device.outlet` (saved-file version 45) holds the name of the MIDI output
 and the names of the controllers; channel, bank, program, delay and the controllers are ordinary settings. Only the values of the
-controllers take lanes, and nothing on it takes a motion, because motions are worked out in the engine.
+controllers, bank, fine bank and program take lanes, and nothing on it takes a motion, because motions are worked out in the engine.
+Since version 105 the outlet also has names for programs, each for one bank or, with −1 and −1, for every bank.
+A lane of a bank or program holds each value until the next point: `edit_lane` writes a jump at each point, so all code that reads
+lanes sees steps (`held_until_next` in `session/hardware_programs.blood`).
 
 `app_hardware` writes all that goes out as JSON: for each such track its settings, whether it is heard, its notes, wheels and lanes in seconds of the
-song, and its launcher cells in beats. In `moves`, `what` is 0 for the bend, 1 for the modulation, 2 to 9 for the controllers and 10 for the pressure.
+song, and its launcher cells in beats. In `moves`, `what` is 0 for the bend, 1 for the modulation, 2 to 9 for the controllers, 10 for the pressure
+and 11 to 13 for bank, fine bank and program.
 The notes have been through the effects on notes, and those that play by chance are thrown once, as
 for plugins. `web/midi-out.js` reads it after each edit, at most every 100 ms while the song plays.
 
@@ -2972,11 +2976,15 @@ position is heard, and every message gets such a time, less the delay of the dev
 itself, loops and launches included, and compares each report with where it is: up to 30 ms are taken as drift between the clocks and made good
 bit by bit, and more is a jump.
 
+Bank, fine bank and program go out in this order when a song opens, at Play and at each change in the song, 20 ms before the notes
+at that place. If a jump leaves another program waiting in the queue of the output, the right one is sent once more behind it.
+
 A jump, a stop, a mute, another output and the end of the page end every note that was sent. Messages that wait in the queue of an output cannot be taken back in every browser,
 so each such key is ended now, once more after the last message, and again 150 ms later in case the MIDI clock cleared the queue. So after a stop,
 notes already on their way still sound for up to 90 ms.
 
-Host requests: 213 finds the outputs, which may ask the user, and 214 ends all notes. `app_midi_outputs` tells the app the names.
+Host requests: 213 finds the outputs, which may ask the user, 214 ends all notes, 298 sends the program and all
+values of a track again, and 299 asks for a text file with names of programs, which comes through `app_programs_open`. `app_midi_outputs` tells the app the names.
 
 ## Parts of an instrument's panel
 

@@ -576,6 +576,8 @@ priv fn track_commands(id: u32) -> Vec<Command> {
         Command { name: "Copy effects", msg: .Chain { msg: .Copy { cut: false } }, needs: .Effect },
         Command { name: "Paste effects", msg: .Chain { msg: .Paste { bare: false } } },
         Command { name: "Duplicate effects", msg: .Chain { msg: .Duplicate }, needs: .Effect },
+        Command { name: "Programs of the hardware synth…", msg: .HardwareTrack { track: id, msg: .Open }, needs: .Plain, track: true },
+        Command { name: "Send program and controllers to the hardware synth now", msg: .HardwareTrack { track: id, msg: .SendNow }, needs: .Plain, track: true },
         Command { name: "Cut the instrument", msg: .Chain { msg: .Take { track: id, what: .Instrument, cut: true } }, needs: .Plain, track: true },
         Command { name: "Copy the instrument", msg: .Chain { msg: .Take { track: id, what: .Instrument, cut: false } }, needs: .Plain, track: true },
         Command { name: "Duplicate the instrument on a new track", msg: .Chain { msg: .Twice { track: id, what: .Instrument } }, needs: .Plain, track: true },

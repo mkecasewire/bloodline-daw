@@ -1,0 +1,46 @@
+/// Programs of hardware synths: names, lists, and lanes that go from one to another.
+namespace session
+
+test "a lane of programs holds each one until the next, also where it is cut, and undo takes it back" {
+    let (s, id) = outside_song()
+    let of = Control { track: 1, target: id, param: catalog.HARDWARE_PROGRAM }
+    assert s.set_lane_points(of, [Point { beat: 0.0, value: 5.0 }, Point { beat: 8.0, value: 9.0 }, Point { beat: 12.0, value: 1.0 }])
+    assert s.lane(of) is .Some(l) && l.points.len() == 5 && l.value_at(7.9) == 5.0 && l.value_at(8.0) == 9.0 && l.value_at(11.9) == 9.0 && l.value_at(12.0) == 1.0
+    // A point that moves up, and one that comes between.
+    assert s.move_points(of, [0], 0.0, 2.0) && s.add_point(of, 4.0, 3.0)
+    assert s.lane(of) is .Some(l) && [l.value_at(x) for x in [3.9f64, 4.0, 7.9, 8.0]] == [7.0, 3.0, 3.0, 9.0]
+    let x = told(s)
+    assert x.moves.len() == 1 && x.moves[0].what == 13 && x.moves[0].points[1] == 7.0
+    assert s.set_lane_points(Control { param: catalog.HARDWARE_BANK, ..of }, [Point { beat: 0.0, value: -1.0 }]) && told(s).moves.len() == 2
+    s.undo()
+    s.undo()
+    s.undo()
+    assert s.lane(of) is .Some(l) && l.value_at(4.0) == 5.0
+}
+
+test "a list of programs is read with its banks, and lines that make no sense are counted" {
+    let list = read_programs("\u{feff}# My synth\r\n1 Piano\r\n05.\tElectric piano\n\nBank 2\n1: Strings\nbank 2 32\n128 Choir\n0 Nothing\n129 Too far\nSolo\n7\nBank x\n3 Pad")
+    assert [(p.bank, p.fine, p.program) for p in list.programs] == [(-1, -1, 1), (-1, -1, 5), (2, -1, 1), (2, 32, 128), (2, 32, 3)]
+    assert [p.name.clone() for p in list.programs] == ["Piano", "Electric piano", "Strings", "Choir", "Pad"]
+    assert list.skipped == 5
+    assert read_programs("").programs.is_empty() && read_programs("Bank ").skipped == 1
+}
+
+test "names of programs are kept in order, saved and opened, and damaged ones are refused" {
+    let (s, id) = outside_song()
+    let made = [ProgramName { bank: 2, program: 5, name: "Strings" }, ProgramName { program: 5, name: " Keys " }, ProgramName { program: 1, name: "Old" }, ProgramName { program: 1, name: "" }, ProgramName { program: 0, name: "None" }]
+    assert s.set_outlet(id, Outlet { port: "Box", programs: made.to_vec() })
+    let kept = if s.device(id) is .Some(d) && d.outlet is .Some(o) { o.clone() } else { Outlet {} }
+    assert kept.programs.len() == 2 && kept.programs[0].name == "Keys"
+    assert kept.program_name(2.0, -1.0, 5.0) == "Strings" && kept.program_name(3.0, -1.0, 5.0) == "Keys" && kept.program_name(2.0, -1.0, 6.0).is_empty()
+    assert s.choose_program(id, kept.programs[1]) && told(s).settings[1..4].to_vec() == [2.0, -1.0, 5.0]
+    // A name for every bank leaves the bank alone.
+    assert s.choose_program(id, kept.programs[0]) && told(s).settings[1] == 2.0
+    assert !s.choose_program(id, ProgramName { program: 200, name: "" }) && !s.choose_program(999, kept.programs[0])
+    let t = Session.new()
+    assert load_reason(mut t, s.save()).is_empty() && t.project() == s.project()
+    for (old, bad) in [("\"program\":5", "\"program\":0"), ("\"bank\":2", "\"bank\":500"), ("\"name\":\"Keys\"", "\"name\":\"\"")] {
+        let text = s.save().replace(old, bad)
+        assert text != s.save() && load_reason(mut t, text) == "a hardware synth has invalid names"
+    }
+}
