@@ -715,6 +715,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 - **Stop a set and go on with it.** In the launcher, **Space** now keeps the cells that ran: press it again and they start together. **Capture**
   can begin while cells play, and also writes the notes you play and the tempos of rows. Read more in [Launching loops](launcher.md).
+- **Drag several cells of the launcher together.** They keep their places to each other, and **Ctrl** copies them. In **Details…**, a start, a
+  length or a tempo that you type holds for all of them, and the volume keeps their balance. With a finger, hold a cell and tap others.
+  Read more in [Launching loops](launcher.md).
 - **Change several cells of the launcher at once.** Choose them with **Shift** or **Ctrl** and a click, then transpose, copy, colour, shorten or
   delete all of them in one step. The number keys reach all rows, a track is armed with **R** below its column, and a jump to a row
   still finds it after you move rows. Read more in [Launching loops](launcher.md).

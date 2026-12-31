@@ -230,6 +230,7 @@ These work in the [clip launcher](launcher.md).
 | Arrows, Home, End | Choose a cell. |
 | Ctrl+Shift+arrows, or Shift+Left and Shift+Right | Choose [several cells](launcher.md). |
 | Shift+click or Ctrl+click a cell's name | Choose all cells up to that one, or add only that one. Again removes it. |
+| Drag a cell's name, with Ctrl | Move the cell or all chosen cells, or copy them. |
 | L, Shift+L | Launch the cell, or its whole row. |
 | Shift+Up or Shift+Down | Launch the row above or below. |
 | 1 to 9, and 0 | Launch the rows with these numbers. |
