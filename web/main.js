@@ -77,10 +77,10 @@ import { createAdvice } from './no-sound.js'
 import { openVideos } from './video-store.js'
 import { createOutput } from './output.js'
 import { createSecondOutput } from './second-output.js'
-import { talkControls } from './talkback.js'
 import { createListenFirst, exportMix } from './listen-first.js'
 import { heardPosition, outputDelay } from './output-time.js'
 import { openPluginList } from './plugin-list.js'
+import { talkControls } from './talkback.js'
 import { COMPANION_PAGE, createPlugins, detectSystem, startCompanion } from './plugins.js'
 import { createSoundDriver } from './sound-driver.js'
 import { acceptedState, presetPlugin, readPreset, writePreset } from './plugin-presets.js'
@@ -119,6 +119,7 @@ import { createZones } from './zones.js'
 import { makeFolder, placeOf, putInFolder, removeFolder, renameFolder, setState, STATES } from './song-folders.js'
 import { arrive, fetchPart, late, tool, workerFault } from './late.js'
 import { createKeptExports, LONGEST_S, shrink, tempoOf } from './kept-exports.js'
+import { isLong, readInPieces } from './render-pieces.js'
 import { exportFilename, loadExportPrefs, saveExportPrefs, songSpan, tagsOf } from './wav.js'
 
 // These scripts are loaded when they are first used, so their functions answer with a promise.
@@ -3360,6 +3361,8 @@ function songAudio(json = projectJson(ui.handle)) {
   const made = pluginTracks.borrow()
   return {
     sample: async (id) => made.sample(id) ?? stored.sample(id),
+    info: async (id) => made.sample(id) ? undefined : stored.info(id),
+    range: stored.range,
     done() {
       made.done()
       stored.done()
@@ -3654,7 +3657,7 @@ const gaps = createGapLog()
 const compareEffects = createComparison(readPlan, () => audio.opened()?.sampleRate, values => showMeasured(3, values))
 
 function onState(state) {
-  const { position, time, playing, ringing = false, mixing = false, peaks, measured, effect, views = [], cuts = new Float64Array(0), loops = new Float64Array(0), latency, launches = new Float64Array(0), switches } = state
+  const { position, time, playing, ringing = false, mixing, peaks, measured, effect, views = [], cuts = new Float64Array(0), loops = new Float64Array(0), latency, launches = new Float64Array(0), switches } = state
   if (!ui || appFailed) return
   if (playing !== songPlaying) activeExport?.worker?.postMessage({ type: 'playing', playing: playing && fewCores })
   songPlaying = playing
@@ -5226,10 +5229,10 @@ async function exportAbleton(withSound) {
       module: await WebAssembly.compile(await loadEngine()), rate: audio.sampleRate(), plan, saved, sample, signal,
     })
     const progress = (p) => sendExportState(1, p, -200, -200, 0, 'Packing Live set…')
-    const { name, blob } = await abletonArchive({ saved: apart, sample, render, signal, progress })
+    const { name, note, blob } = await abletonArchive({ saved: apart, sample, render, signal, progress })
     signal.throwIfAborted()
     download(blob, name)
-    sendExportState(2, 1, -200, -200, blob.size, 'Saved the Live set and its recordings.')
+    sendExportState(2, 1, -200, -200, blob.size, `Saved the Live set and its recordings.${note}`)
   } catch (error) {
     if (signal.aborted) sendExportState(0, 0, -200, -200, 0, 'Export stopped.')
     else sendExportState(3, 0, -200, -200, 0, error.message || 'Could not export the Live set.')
@@ -6169,12 +6172,15 @@ async function renderExport(job, { plan, saved, picture, audio: heard }, setting
     const sample = await heard.sample(id)
     return sample && { id, rate: sample.rate, channels: sample.channels.map((data) => data.slice()) }
   }
-  const buffers = (sample) => sample?.channels.map((data) => data.buffer) ?? []
+  const buffers = (sample) => sample?.channels?.map((data) => data.buffer) ?? []
   const samples = []
   // Every track on its own asks for its audio when its turn comes.
+  // A page to listen has a copy of the recordings, or of a part of the song, so it takes them whole.
+  const inPieces = stems || settings.listening ? new Set() : readInPieces(plan)
   for (const id of stems ? [] : planSamples(mixPlan(plan))) {
     job.controller.signal.throwIfAborted()
-    const sample = await copy(id)
+    const info = inPieces.has(id) ? await heard.info(id) : undefined
+    const sample = isLong(info, projectRate) ? { id, rate: info.rate, sides: info.channels, frames: info.frames } : await copy(id)
     if (sample) samples.push(sample)
   }
   job.controller.signal.throwIfAborted()
@@ -6201,6 +6207,12 @@ async function renderExport(job, { plan, saved, picture, audio: heard }, setting
         if (stems && room !== workersFor(songPlaying)) worker.postMessage({ type: 'room', room: (room = workersFor(songPlaying)) })
       } else if (data.type === 'need') {
         copy(data.id).then((sample) => worker.postMessage({ type: 'sample', id: data.id, sample }, buffers(sample)), reject)
+      } else if (data.type === 'part') {
+        const { question } = data
+        heard.range(data.id, data.from, data.count).then(
+          (sample) => worker.postMessage({ type: 'part', question, sample }, buffers(sample)),
+          (error) => worker.postMessage({ type: 'part', question, error: error.message || 'A recording could not be read' }),
+        )
       } else if (data.type === 'done' || data.type === 'stems') {
         resolve(data)
       } else if (data.type === 'cancelled') {

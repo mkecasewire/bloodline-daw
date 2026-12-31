@@ -1,19 +1,40 @@
 /// A plucked string with a dispersive delay loop.
 namespace strings
 
-priv struct Pluck {
-    line: Vec<f64>
-    at: u64 = 0
-    length: u64 = 0
-    step: u64 = 0
-    centre: f64 = 0.0
-    side: f64 = 0.0
-    edge: f64 = 0.0
-    stiffness: f64 = 0.0
-    tuning: f64 = 0.0
-    bend: f64 = 0.0
-    fraction: f64 = 0.0
+/// One string: a delay line whose filters let it fade as a string does.
+pub struct Pluck {
+    priv line: Vec<f64>
+    priv at: u64 = 0
+    priv length: u64 = 0
+    priv step: u64 = 0
+    priv centre: f64 = 0.0
+    priv side: f64 = 0.0
+    priv edge: f64 = 0.0
+    priv stiffness: f64 = 0.0
+    priv tuning: f64 = 0.0
+    priv bend: f64 = 0.0
+    priv fraction: f64 = 0.0
 }
+
+/// How a string is played for `Pluck.pluck`, each from 0 to 1, and how many of its tones are worked out.
+@derive(Copy)
+pub struct PluckTouch { pub hardness: f64, pub sharpness: f64, pub position: f64, pub brightness: f64, pub pickup: f64, pub tones: u64 }
+
+/// A string with room for notes down to `lowest` Hz, which is all it ever allocates.
+pub fn Pluck.new(rate: f64, lowest: f64) -> Pluck { Pluck { line: Vec.filled(pluck_room(rate / lowest), 0.0) } }
+
+// A period with room for the outer filter taps.
+priv fn pluck_room(period: f64) -> u64 { (period * 1.07).to_u64() + 10 }
+
+/// Plucks it at `hz`, whatever it did before. False, and no change, for a note it has no room for or above 42% of the rate.
+pub fn Pluck.pluck(mut p: Pluck, rate: f64, hz: f64, velocity: f64, t: PluckTouch) -> bool {
+    if !(hz > 1.0 && hz < 0.42 * rate) || pluck_room(rate / hz) > p.line.len() { return false }
+    start_tones(mut p, rate, hz, velocity, [0.0, t.hardness, t.sharpness, t.position, t.brightness, 0.0, 0.0, t.pickup], t.tones)
+    true
+}
+
+/// Its next frames.
+pub fn Pluck.run(mut p: Pluck, mut out: [f64]) { for x in mut out { x = next_pluck(mut p) } }
 
 priv fn new_pluck(rate: f64) -> Pluck {
     // MIDI key 0 is just over 8 Hz. Leave room for both outer filter taps.
@@ -27,7 +48,9 @@ priv fn allpass(w: f64, delay: f64) -> f64 {
     (a - b) / (a + b)
 }
 
-priv fn start_pluck(mut p: Pluck, rate: f64, hz: f64, velocity: f64, v: [f64]) {
+priv fn start_pluck(mut p: Pluck, rate: f64, hz: f64, velocity: f64, v: [f64]) { start_tones(mut p, rate, hz, velocity, v, 16) }
+
+priv fn start_tones(mut p: Pluck, rate: f64, hz: f64, velocity: f64, v: [f64], tones: u64) {
     let period = rate / hz
     let w = std.f64.TAU / period
     // A negative allpass coefficient makes higher modes travel faster. At the
@@ -60,10 +83,10 @@ priv fn start_pluck(mut p: Pluck, rate: f64, hz: f64, velocity: f64, v: [f64]) {
     let force = (0.15 + 0.85 * velocity) * (0.35 + 0.65 * v[1]) * (0.4 + 0.6 * v[4])
     let roll = 0.68 + 0.31 * v[2]
     let energy = force
-    for k in 1u64..=16 {
+    for k in 1u64..=tones {
         let n = k.to_f64()
         let angle = n * w
-        if finer * angle >= 0.96 * std.f64.PI { break }
+        if finer * angle >= 0.96 * std.f64.PI || energy < 0.0001 * force { break }
         let shape = std.f64.sin(n * std.f64.PI * v[3]) * std.f64.sin(n * std.f64.PI * v[7])
         let level = if k == 1 { 0.55 } else { 0.53 * energy * shape / n }
         energy *= roll

@@ -140,6 +140,9 @@ priv fn mpc_drums(mut m: Model, track: u32, p: multisample.MpcProgram, pads: [mu
         let steps = p.steps(pad, there)
         let .Some(first) = steps.find_index({ y => y.0 != multisample.NO_ZONE }) else { continue }
         let z: view multisample.Zone = p.instrument.zones[steps[first].0]
+        let heard: Vec<Option<(f64, f64, f64)>> = []
+        for y in steps { if y.0 == multisample.NO_ZONE { heard.push(.None) } else { let one: view multisample.Zone = p.instrument.zones[y.0]; heard.push(.Some((one.gain, one.pan, one.tune / 100.0))) } }
+        let (shared, mixes) = shared_mix(heard)
         for i in 0..steps.len() {
             if steps[i].0 == multisample.NO_ZONE { continue }
             let id = ids[p.instrument.zones[steps[i].0].recording]
@@ -156,10 +159,10 @@ priv fn mpc_drums(mut m: Model, track: u32, p: multisample.MpcProgram, pads: [mu
         } else { (0.0, 1.0) }
         let group = groups.find_index({ g => g == z.group })
         let values = [
-            catalog.PAD_SAMPLE.to_f64(), z.tune / 100.0, start, length
+            catalog.PAD_SAMPLE.to_f64(), shared.2, start, length
             // Our pads have no sustain: the longest decay is the closest to none.
             if z.amp.sustain < 0.01 { z.amp.decay } else { 8.0 }
-            z.pan, MPC_LEVEL * z.gain, if z.filter is .Some(f) && mpc_low(f.kind) { f.cutoff } else { 20000.0 }
+            shared.1, MPC_LEVEL * shared.0, if z.filter is .Some(f) && mpc_low(f.kind) { f.cutoff } else { 20000.0 }
             z.velocity_depth, if group is .Some(g) { (g + 1).to_f64() } else { 0.0 }, if pad.cut { 1.0 } else { 0.0 }
             steps.len().to_f64(), if pad.turns { 1.0 } else { 0.0 }
         ]
@@ -168,6 +171,7 @@ priv fn mpc_drums(mut m: Model, track: u32, p: multisample.MpcProgram, pads: [mu
             if !m.song.set_device_param(device, k * catalog.PAD_PARAMS + i.to_u32(), std.f64.clamp(values[i], range.min, range.max)) { return false }
         }
         if !pad.turns && steps.len() > 1 && !m.song.set_pad_borders(device, k, [y.1 for y in steps[1..]], false) { return false }
+        if !m.song.set_layer_mixes(device, k, mixes) { return false }
     }
     true
 }
@@ -229,7 +233,7 @@ priv fn mpc_losses(p: multisample.MpcProgram, mut out: Vec<(str, str)>) {
         let z: view multisample.Zone = p.instrument.zones[pad.first]
         for i in all {
             let y: view multisample.Zone = p.instrument.zones[i]
-            if y.tune != z.tune || y.gain != z.gain || y.pan != z.pan || y.start != z.start || y.end != z.end { uneven += 1; break }
+            if y.start != z.start || y.end != z.end { uneven += 1; break }
         }
         if z.amp.sustain >= 0.01 && z.amp.sustain < 1.0 { shapes += 1 }
         if all.any({ i => p.instrument.zones[i].reversed }) { backwards += 1 }
@@ -238,7 +242,7 @@ priv fn mpc_losses(p: multisample.MpcProgram, mut out: Vec<(str, str)>) {
         if z.gain * MPC_LEVEL > 1.0 { loud += 1 }
     }
     for (count, what) in [
-        (together, "layers that sound together or are too many"), (uneven, "a tuning, level, pan, start and end of each layer: all have those of the first")
+        (together, "layers that sound together or are too many"), (uneven, "a start and end of each layer: all have those of the first")
         (shapes, "the sustain level of the envelope"), (backwards, "playing backwards"), (filters, "filters other than a plain low pass")
         (bent, "tuning beyond two octaves"), (loud, "level beyond the loudest here")
     ] { if count > 0 { out.push((MPC_LEFT, "Of ${counted(count, "pad")}: $what")) } }

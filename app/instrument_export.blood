@@ -81,7 +81,9 @@ priv fn drum_parts(m: Model, x: session.Device) -> SfzParts {
         let group = pad_setting(x, pad, DRUM_PAD_CHOKE).to_i64()
         let cuts = pad_setting(x, pad, DRUM_PAD_CUT) == 1.0
         let turns = pad_setting(x, pad, DRUM_PAD_TURNS) == 1.0
+        let mixes = session.layer_mixes(x, pad)
         if pad_setting(x, pad, 0) == catalog.PAD_SAMPLE.to_f64() { for layer in 0..used {
+            let mix = mixes[layer.to_u64()]
             let id = x.samples[(pad * catalog.PAD_LAYERS + layer).to_u64()]
             let .Some(s) = m.song.sample(id) else { continue }
             let recording = out.samples.find_index({ k => k == id }) ?? out.samples.len()
@@ -89,14 +91,15 @@ priv fn drum_parts(m: Model, x: session.Device) -> SfzParts {
             let end = pad_setting(x, pad, DRUM_PAD_START) + pad_setting(x, pad, DRUM_PAD_LENGTH)
             let (soft, loud) = if turns || used == 1 { (0u32, 127u32) } else { velocity_range(x, pad, layer) }
             // A pad turns one side down for its pan. An instrument moves a recording with one channel between the sides instead.
-            let pan = pad_setting(x, pad, DRUM_PAD_PAN)
+            let pan = std.f64.clamp(pad_setting(x, pad, DRUM_PAD_PAN) + mix.pan, -1.0, 1.0)
             let (left, right) = (std.f64.min(1.0, 1.0 - pan), std.f64.min(1.0, 1.0 + pan))
+            let level = level * db_gain(mix.level)
             let (place, gain) = if s.channels > 1 { (pan, level) } else { (std.f64.atan2(right, left) * 4.0 / std.f64.PI - 1.0, level * std.f64.sqrt(left * left + right * right)) }
             let key = catalog.DRUM_FIRST + pad
             out.zones.push(multisample.Placed {
                 zone: multisample.Zone {
                     recording, key_low: key.to_u8(), key_high: key.to_u8(), velocity_low: soft.to_u8(), velocity_high: loud.to_u8()
-                    root: key.to_f64(), tune: 100.0 * pad_setting(x, pad, DRUM_PAD_PITCH), loop_kind: .OneShot, gain, pan: place
+                    root: key.to_f64(), tune: 100.0 * (pad_setting(x, pad, DRUM_PAD_PITCH) + mix.tune), loop_kind: .OneShot, gain, pan: place
                     velocity_depth: pad_setting(x, pad, DRUM_PAD_VELOCITY), velocity_curve: 1.0
                     amp: multisample.Envelope { attack: 0.001, decay: pad_setting(x, pad, DRUM_PAD_DECAY), sustain: 0.0, release: 0.04 }
                     filter: .Some(multisample.Filter { kind: .Low1, cutoff: pad_setting(x, pad, DRUM_PAD_LOW_PASS) })

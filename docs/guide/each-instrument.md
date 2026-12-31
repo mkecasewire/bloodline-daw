@@ -237,6 +237,22 @@ down as the song plays. **Closed**, **Half** and **Open** move the lid.
 - **Dampers** sets how fast a note ends after the key, and **Ring** how long it lasts while you hold it. The highest keys have no dampers, as in a
   real piano, and ring on by themselves.
 
+## Strummed guitar: chords as on a guitar
+
+Choose **Strummed guitar** and hold a chord. It takes the grip that a guitarist would take, the same one that
+[Chords to play](chords.md) shows, and strums its strings one after the other. Begin with **Steel strings**, **Nylon strings by hand**, **Twelve strings** or
+**Ukulele**.
+
+- **Let it follow the song.** Write chords on the [chord track](chords.md) and choose a **Pattern**, such as **Campfire**, **Waltz** or **Picking**.
+  It strums them without a clip. If you hold a chord, it plays that one instead. **Swing** and **Looseness** make it less even.
+- **Strum it yourself.** The keys from C2 to B2 are the strokes: down, up, both muted, only the low or the high strings, and each string alone. Hold a
+  chord above them and play the strokes with the other hand. The note editor names these keys. Turn **At once** off if a chord should
+  wait for a stroke.
+- **How hard you play** sets the strength, and hard strokes are faster. **Time** is how long the hand takes across the strings.
+- **Pick** goes from soft fingers to a hard pick, and **Struck at** from the bridge to the neck. **Palm mute** rests the hand on the strings.
+- **Capo** holds the chords higher up the neck, so that more open strings ring.
+- **Finger noise** is the squeak when the chord changes. At 0 there is none.
+
 ## Winds and brass
 
 Click the name of the sound for flutes, a clarinet, saxophones, a trumpet, a trombone and more. **Woodwind section**, **Brass section** and **Flute choir** are whole groups.
