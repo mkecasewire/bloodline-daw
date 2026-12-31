@@ -49,6 +49,19 @@ test "a muted note clip does not move the wheels" {
     assert s.set_clip_mute([next], true) && heard_wheel(s, 0.0) == ""
 }
 
+test "a track with nothing but muted clips is not frozen, and a bounce leaves muted clips where they are" {
+    let s = fixture()
+    let ids: Vec<u32> = [put_clip(mut s, 1, 0.0, 1.0), put_clip(mut s, 1, 2.0, 3.0)]
+    let _ = effect_on(mut s, 1)
+    assert s.can_freeze(1) == [1] && s.set_clip_mute([ids[0]], true) && s.can_freeze(1) == [1]
+    let part = Part.Clips { track: 1, ids: ids.clone() }
+    assert s.part_start(part) == .Some(beats_to_seconds(2.0, s.project().bpm))
+    let id = tone(mut s, 1.0)
+    let made = s.bounce([(part.clone(), id)])
+    assert made.len() == 1 && s.clip(made[0]) is .Some(c) && c.start == 2.0 && s.clip(ids[0]) is .Some(x) && x.start == 0.0 && s.clip(ids[1]).is_none()
+    assert s.undo() && s.set_clip_mute(ids, true) && s.can_freeze(1).is_empty() && s.part_start(part).is_none()
+}
+
 test "a clip stays muted when it is cut, copied, moved and put on another track" {
     let s = fixture()
     let id = put_clip(mut s, 1, 2.0, 6.0)

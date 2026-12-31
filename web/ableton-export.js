@@ -170,7 +170,7 @@ export async function abletonArchive({ saved, sample, render, signal, progress =
   const known = new Map(saved.samples.map((s) => [s.id, s]))
   const sources = new Set(), instruments = new Set()
   for (const c of saved.project.clips) {
-    if (notes.has(c.sample)) instruments.add(c.track)
+    if (notes.has(c.sample)) c.mute || instruments.add(c.track)
     else sources.add(c.sample)
   }
   const count = sources.size + (render ? instruments.size : 0)
