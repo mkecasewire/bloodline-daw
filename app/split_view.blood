@@ -36,7 +36,7 @@ fn branch_name(x: session.Device, branch: u32) -> str {
     if by == catalog.BY_MIDDLE { return if b == 1 { "Middle" } else { "Sides" } }
     if by == catalog.BY_SIDE { return if b == 1 { "Left" } else { "Right" } }
     let hz = [x.params[catalog.SPLIT_BORDERS + i] for i in 0..n - 1]
-    hz.sort_by { p, q => p.total_cmp(q) }
+    hz.sort_by { p, q => p.cmp(q) }
     let .Some(p) = catalog.param(catalog.SPLIT, catalog.SPLIT_BORDERS.to_u32()) else { return "Branch $branch" }
     let names = [setting_text(p, f) for f in hz]
     if b == 1 { "Below ${names[0]}" } else if b == n { "Above ${names[n - 2]}" } else { "${names[b - 2]} to ${names[b - 1]}" }

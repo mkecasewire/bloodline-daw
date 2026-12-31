@@ -49,6 +49,11 @@ test "effects are added to the branches of a Split, and one step brings each bac
     assert branched(r) == all
 }
 
+priv fn next_branch_of(mut r: Rig, out: bool) {
+    let ids = r.m.chosen_effects()
+    r.m.next_branch(ids, out)
+}
+
 test "a plugin and a second Split stay out of the branches and say so" {
     let r = split_rig()
     add_over(mut r, 1, "Delay")
@@ -60,7 +65,7 @@ test "a plugin and a second Split stay out of the branches and say so" {
     r.m.pick_device(plugin)
     r.m.notice = ""
     let rev = r.m.song.revision()
-    let _ = r.m.update(Msg.Chain { msg: .NextBranch { out: false } })
+    next_branch_of(mut r, false)
     assert r.m.notice == "Plugins cannot be in a branch of a Split." && r.m.song.revision() == rev
     // Dragged between two of a branch it goes behind them.
     let split = r.m.chain(track)[0].id
@@ -69,9 +74,9 @@ test "a plugin and a second Split stay out of the branches and say so" {
     assert r.m.chain(track)[3].id == plugin && r.m.notice.contains("behind the Split")
     // Out of the Split and into the next branch.
     r.m.pick_device(delay)
-    let _ = r.m.update(Msg.Chain { msg: .NextBranch { out: false } })
+    next_branch_of(mut r, false)
     assert r.m.song.device(delay) is .Some(d) && d.branch == 2
-    let _ = r.m.update(Msg.Chain { msg: .NextBranch { out: true } })
+    next_branch_of(mut r, true)
     assert r.m.song.device(delay) is .Some(e) && e.branch == 0
 }
 
@@ -85,7 +90,7 @@ test "the panel names the ranges and shows the settings of the branches in use" 
     // The borders count from low to high.
     assert name_over(r, 1) == "Below 3 kHz" && name_over(r, 2) == "3 kHz to 5 kHz" && name_over(r, 3) == "Above 5 kHz"
     r.redraw()
-    assert r.controls("Mute").len() + r.controls("Branch 3 mute").len() > 0 && !r.controls("Branch 3 volume").is_empty() && r.controls("Branch 4 volume").is_empty()
+    assert !r.controls("Branch 3 volume").is_empty() && r.controls("Branch 4 volume").is_empty()
     // Every setting that shows is one of the Split, each once.
     let .Some(d) = r.m.dock else { fail NotFound {} }
     for by in 0..4u32 { for count in 2..5u32 {

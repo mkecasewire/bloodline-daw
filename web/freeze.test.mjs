@@ -210,6 +210,33 @@ test('a choir sounds the same each time, after opening the song again and frozen
   assert(apart < -85, `frozen and live differ by ${apart} dB`)
 })
 
+test('a track with a Split sounds the same frozen, with a limiter in one branch that the others wait for', async () => {
+  const app = song(false)
+  const json = app.json()
+  const audio = json.project.tracks[1]
+  const [limiter, delay] = audio.effects
+  // Three ranges of frequencies, the highest one turned down.
+  const split = { ...delay, id: 150, kind: 48, params: [1, 3, 200, 1500, 8000, ...Array(16).fill(0)] }
+  split.params[13] = -6
+  audio.effects = [split, { ...limiter, branch: 1, params: [-12, 50] }, { ...delay, branch: 3 }]
+  assert(app.load(json), 'the app refused the Split')
+  const live = await listen(app)
+  assert.equal(devices(app), 7)
+  // Without the Split between them, the two sound different.
+  const again = openApp()
+  assert(again.load({ ...json, project: { ...json.project, tracks: json.project.tracks.map((track) => (track === audio ? { ...audio, effects: [limiter, delay] } : track)) } }))
+  again.samples = app.samples
+  assert(difference(live, await listen(again)) > -40)
+  await turnIntoAudio(app, () => {
+    app.press('Audio menu')
+    app.press('Freeze and flatten')
+    app.press('Freeze')
+  })
+  assert.equal(devices(app), 4)
+  const apart = difference(live, await listen(app))
+  assert(apart < -85, `frozen and live differ by ${apart} dB`)
+})
+
 // Live, a track's volume, pan and sends move ahead of its sound by the delay of its effects, here 5 ms. A render has none.
 const AUTOMATED_DB = -55
 

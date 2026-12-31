@@ -354,7 +354,20 @@ In a narrow window some of the numbers are left out.
 | **Bass and air** | Add overtones that the sound does not have yet, so that a deep bass is heard on a phone and a dull recording opens up. |
 | **Width** | Make a mono sound wide so that nothing is lost on a phone, or tame one that is too wide. |
 | **Freeze and blur** | Hold a moment of the sound, smear it, or keep only its strongest tones. |
+| **Split** | Send the sound through two to four branches side by side, each with effects of its own. More below. |
 | **Glue** | Hold drums, voices or the whole mix together. It turns loud moments down slowly and gently. |
+
+**Split** divides the sound and adds it up again behind its last branch. Choose under **Split by** what each branch gets: the whole
+sound, a range of frequencies, the middle or the sides, or the left or the right. Press **+ Add** over a branch to put an effect into it. In the
+chain on the left, a line and the number of the branch mark what is inside. Every branch has its own **Volume**, **Pan**, **Mute** and **Solo**.
+
+- For a bass that stays clean at the bottom, split by **Frequency**, set **Border 1** to 150 Hz and add **Distortion** to the upper branch.
+- For heavy compression beside the clean sound, choose **All to each** and put a **Compressor** in one branch. Two whole copies
+  are 6 dB louder than one, so turn them down.
+- For a wide echo behind a clear voice, split by **Middle and sides** and add **Delay** to the sides.
+
+Move an effect with **Up** and **Down**, which lead through the branches, or right-click it for **Move to…** and **Take out of the Split**.
+Switching a Split off or removing it does the same to all that is in it. A plugin or a second Split cannot be in a branch.
 
 **Glue** belongs on a group or on **Main**. Lower **Threshold** until it turns down by 2 to 4 dB at the loudest moments. With
 **Release** on **Adaptive** it lets go quickly after a single hit and slowly after a long loud part. **At most** limits how far it
