@@ -48,7 +48,7 @@ priv fn play_order(bars: [Bar], mut lost: Lost) -> Vec<u64> fails { Refused } {
     let (jumped, back, at_coda) = (false, false, false)
     // Each jump back is taken once. What the last one says to look for.
     let taken: Vec<bool> = Vec.filled(bars.len(), false)
-    let (seeks_fine, seeks_coda) = (true, true)
+    let (seeks_fine, seeks_coda, then_coda) = (true, true, false)
     let steps: u64 = 0
     while i < bars.len() {
         steps += 1
@@ -59,8 +59,9 @@ priv fn play_order(bars: [Bar], mut lost: Lost) -> Vec<u64> fails { Refused } {
         let start = home[i]
         if after[i] > i && !b.rounds.contains(if jumped { rounds[root[i]] } else { round[root[i]] }) { i = after[i]; continue }
         out.push(i)
-        if jumped && b.fine && seeks_fine { break }
-        if jumped && b.to_coda && seeks_coda && !at_coda {
+        let ends = jumped && b.fine && seeks_fine
+        if ends && !(then_coda && !at_coda) { break }
+        if ends || jumped && b.to_coda && seeks_coda && !at_coda {
             let to = i + 1
             while to < bars.len() && !bars[to].coda { to += 1 }
             at_coda = true
@@ -81,6 +82,7 @@ priv fn play_order(bars: [Bar], mut lost: Lost) -> Vec<u64> fails { Refused } {
             at_coda = false
             seeks_fine = !b.al_coda
             seeks_coda = !b.al_fine
+            then_coda = b.then_coda
             let to = i + 1
             while to > 0 && !bars[to - 1].segno { to -= 1 }
             if b.from_start || to > 0 { i = if b.from_start { 0 } else { to - 1 }; continue }

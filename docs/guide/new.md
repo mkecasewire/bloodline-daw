@@ -10,10 +10,15 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 - **Listen on headphones while the room hears the mix.** Choose a [Second output…](app) for the click, and mark tracks and cells
   with **Listen first** to hear them before the audience does. Read more in [Launching loops](launcher.md).
+- **Find the sound between two sounds.** Choose two sounds of an instrument and move a slider from one to the other, or let
+  **Surprise me** make six relatives of the sound you have. Open **Between two sounds…** in the panel of the instrument.
+  Read more in [Choose an instrument](instruments.md).
 - **Hear past the faults of your room.** A microphone finds the bass notes that boom at your desk, and Bloodline turns them down for your
   ears only. [Check your room…](app) Read more in [Mixing](mixing.md).
 - **Hum a note and play it on every key.** Right-click a clip of one note and choose **Edit audio › Instrument of its tones…**. High keys are as slow
   as low ones, unlike a tape that is speeded up. Read more in [Instruments](instruments.md).
+- **Make a click for the band.** Get the metronome as a file for the stage, with a count-in and a calculated voice that names each part
+  one bar before it begins, or with the song on the other side. [Click for the band…](app) Read more in [Export](export.md).
 - **See chords and parts of every song in a set.** The stage view of the set list shows the part, the bars left, the chords, the words
   and the beat, and which songs come next. [Set list…](app) Read more in [Launching loops](launcher.md).
 - **Find sounds that are like this one.** Right-click a sound under **Sounds** and choose **Find similar…** for the nearest thirty
@@ -29,6 +34,15 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   [Saving and backups](storage.md).
 - **Glide between four sounds with one finger.** Choose **Four sounds** on an instrument track and drag the point in the square, or let it
   travel along a path in time with the song. Eighteen sounds to start from. Read more in [Choose an instrument](instruments.md).
+- **Convert a pile of files at once.** Give many sound files another format, rate or loudness and cut the silence at their ends, without
+  touching the song. [Convert files…](app) Read more in [Export](export.md).
+- **Say what went wrong, without giving anything away.** Click **?** and choose **Something went wrong…** for a text with the version,
+  your browser and the last steps, but no names, words or notes. You read it, change it, and copy or save it yourself.
+  [Something went wrong…](app) Read more in [Your first song](README.md).
+- **Delete a take from all microphones at once.** On tracks that are edited together, **Delete** and **Delete hidden** in the panel for
+  takes work on all of them, as one step to undo. Read more in [Recording](recording.md).
+- **Play a long set with fewer keys.** In the launcher, **Ctrl+D** duplicates a row, **Shift+Down** launches the next one, and what
+  plays has the full colour of its track. A wrong key no longer clears a cell that plays. Read more in [Launching loops](launcher.md).
 - **Build a beat in rounds.** Record the kick, then the snare, then the hats into the same clip while the loop goes round.
   Take back a round or erase a key without stopping. Press **R** on an instrument track and choose **Add to the clip**.
   Read more in [Recording](recording.md).
@@ -87,6 +101,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   staves fit on a page. Read more in [Notes](notes.md).
 - **Catch an idea on the phone.** Tap **Record an idea**, add layers with headphones and take the song to the computer.
   Read more in [Tablets, pens and phones](touch.md).
+- **Hear songs from other programs closer to how they were written.** Scores slow down at "rit." and "rall." and play the coda after the
+  Fine, a Live clip in a cell still plays once and keeps its follow action, and Renoise loops go back and forth. Read more in
+  [Files](files.md).
 - **Do what most tracks need in one effect.** **Channel strip** has a low cut, a gate, a compressor with one setting, four bands of tone,
   warmth and level, with sounds to start from for eight kinds of tracks. Read more in [Mixing](mixing.md).
 - **Draw every single echo.** The new effect **Drawn echoes** plays up to sixteen echoes in time with the song, each with its own level,

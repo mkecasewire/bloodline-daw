@@ -917,7 +917,7 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
     let words_row = !m.song.lyrics().is_empty()
     let film_h = if !film_row { 0.0 } else if e.film_note.is_empty() { 34.0 } else { 58.0 }
     let as_is = if m.export_finer() { m.as_they_are() } else { "" }
-    let h = film_h + if words_row { 34.0 } else { 0.0 } + if is_film { -34.0 } else { 0.0 } + 330.0 + 34.0 + if silent.is_empty() { 0.0 } else { 24.0 } + if is_loop { 32.0 } else { 0.0 } + if is_parts { 34.0 } else { 0.0 } + if e.stems { -34.0 } else { 68.0 } + if lossless && lossy { 34.0 } else { 0.0 } + if placed { 34.0 } else { 0.0 } + if m.can_be_finer() { 34.0 } else { 0.0 } + if as_is.is_empty() { 0.0 } else { 24.0 }
+    let h = film_h + if words_row { 34.0 } else { 0.0 } + if is_film { -34.0 } else { 0.0 } + 330.0 + 34.0 + 26.0 + if silent.is_empty() { 0.0 } else { 24.0 } + if is_loop { 32.0 } else { 0.0 } + if is_parts { 34.0 } else { 0.0 } + if e.stems { -34.0 } else { 68.0 } + if lossless && lossy { 34.0 } else { 0.0 } + if placed { 34.0 } else { 0.0 } + if m.can_be_finer() { 34.0 } else { 0.0 } + if as_is.is_empty() { 0.0 } else { 24.0 }
 
     panel(mut v, m, (m.w - EXPORT_W) / 2.0, std.f64.max(40.0, (m.h - h) / 2.0), EXPORT_W, h) { mut v =>
         let pad = ui.Insets { left: 16.0, top: 14.0, right: 16.0, bottom: 14.0 }
@@ -1193,6 +1193,9 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
             }
 
             v.space()
+
+            // The row below is full.
+            v.row("band", ui.Box { h: px(26.0) }) { mut v => if !running { button(mut v, "click", "Click for the band…", .Plain, 128.0, 26.0, false, Msg.Band { msg: .Open }) } }
 
             // Action buttons
             v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
