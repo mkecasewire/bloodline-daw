@@ -49,7 +49,7 @@ pub fn app_settings_keys(handle: u64, text: [u8], mut out: [u8]) -> u32 {
     for x in taken { known.insert(x.0.clone(), true) }
     let lost: Vec<str> = []
     for line in all.split("\n") {
-        if line.is_empty() || line == "!playing" { continue }
+        if line.is_empty() || line == "!playing" || line.starts_with("!chain") { continue }
         if line.starts_with("!set") {
             if key_set_of(line).is_none() { lost.push("the keys of another program") }
             continue

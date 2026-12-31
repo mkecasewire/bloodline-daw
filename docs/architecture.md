@@ -2362,6 +2362,11 @@ is made once when the search opens; Enter on one tries and keeps it as that pane
   shortcut also works while typing. Tests press each one and compare it with the search, and look up every entry of the project, clip and track menus.
 - `words` of a command are others that find it, such as VST for plugins. A command that gets another name keeps a person's own keys through a line in
   `read_key_changes`.
+- A chain (`app/command_chains.blood`) is several commands under the name "Chain: …", which `commands` lists like the others. `run_chain` hands
+  one after another to `run_command`; `chain_waits` says what it waits for, and `tick_chain` goes on. `Session.join_steps` makes one undo step
+  of all since `history_mark`. A command that needs a person without "…" in its name goes in `LAST_ONLY`. Chains are kept in the same text as the
+  changed keys, after a line `!chains`: one line `!chain` for each, with its name and its commands between tabs. Without that line the
+  chains stay as they are; `!chains first` brings back the five that come with the app, for going back after a file of settings.
 - A name typed in full comes first, then what was used last. That order belongs to the window and is not saved.
 - The search also finds the answers of `docs/guide/questions.md`. `QUESTIONS` in `app/questions.blood` has the headings of that page in
   its order, with the words that people type for each fault. Request 136 with a number opens the guide at that heading, counted from
@@ -4066,8 +4071,9 @@ part of the song do not wait.
 - `pluginTracks.loading(from)`: the plugins of tracks that have no sound with them yet, or of long tracks not enough of it
   (`mayStart`). A change of a finished track does not count, nor do plugins that are missing, refused or crashed. Without a
   companion there are none.
-- `audio.loading()`: the engine while it starts, and recordings that are heard in the first ten seconds after the start marker. These are
-  sent first.
+- `audio.loading()`: the engine while it starts, and recordings of which something is missing that is heard in the first ten seconds after the
+  start marker. That is sent first, and the rest of a long recording follows while the song plays. Should the song get to a place whose
+  recording is not there for a quarter of a second or more, the page says so.
 - The search for the companion of a page that was paired before, for two seconds at most.
 - The plan that has what became ready last. It goes to the engine before Play does.
 
@@ -4557,7 +4563,9 @@ reads only the FLAC blocks that hold a piece. A piece of a recording at another 
 where both rates share a frame, so it is, to the bit, that part of the whole recording converted.
 An export reads such recordings in the same pieces (`web/render-pieces.js`). The page keeps them and answers the `part` questions of
 `web/export-worker.js`. Every block waits for its pieces, and the export fails if `bl_sample_missed` says that one was not there. Stems, a page to
-listen, the trial of Finer and other renders outside playback still take whole recordings. Whole samples are written from their start on, and about 128 MB of decoded samples wait on the page. A recording that no plan has used for 30
+listen, the trial of Finer and other renders outside playback still take whole recordings. Of samples sent whole, the chunk that a clip plays first goes first. Of one that is needed soon, the first 30 seconds are read alone if
+ that is less than half of it (`store.samplePart`), so that every long recording has a start before one is read whole. A file that was just
+ opened gives them from memory. Nothing is compressed to FLAC meanwhile. About 128 MB of decoded samples wait on the page. A recording that no plan has used for 30
 seconds is dropped from the audio thread at the next plan, so what was deleted does not pile up; undo has it read again.
 The worklet lets go of a dropped sample only when nothing sounds with it any more, asking `bl_sample_release` ten times a second:
 a cell whose recording was replaced finishes its round, and a deleted clip its fade. If the engine has no room for
@@ -4612,6 +4620,7 @@ buttons for ideas of `app/idea.blood`. Use `Model.timeline_x`,
 the same for one `--seed`. It opens the song in headless Chrome or Chromium and prints how much work the page has for each frame
 while it scrolls, zooms, drags and plays. `--dist folder` measures another build, `--only dragging,playing` some of the actions.
 Compare two builds on the same quiet machine, in turns.
+`node tools/opening.mjs` measures from the click until a song with long recordings can be seen and until Play sounds.
 With `--notes` it measures the note editor with a clip of 20,000 notes instead, in a few seconds and without a browser.
 With `--many` the song has instead as many effects as a project holds, on 123 tracks with three sends each, and 60 rows
 in the launcher. It then measures the launcher, the mixer and a chain of 16 effects.
@@ -4621,7 +4630,11 @@ should leave the rest of its rectangles, texts and lines as they were when one t
 it are compared apart: opening a menu or moving through it paints nothing below it. `web/painting.test.mjs` counts the rows.
 Kept pictures of texts were measured and left out: they were no faster than drawing the texts again.
 
-While the timeline scrolls or zooms almost everything changes, so the page is painted whole. Two costs matter then. The browser
+While the timeline scrolls or zooms, too much changes for that. Then the page is compared in squares of 32 pixels, and what stands
+beside the view is not painted. When it is still again, all of it is painted once more, because canvas rounds smooth edges a
+little differently in a part. The hidden elements for the keyboard and screen readers follow when the view rests
+(`web/blood-ui/settle.js`), except what has the focus, text fields and menus. Copying the part that slid along was tried: without a
+graphics card, the copy costs as much as painting it. Two costs matter then. The browser
 copies every canvas on the page for each frame, also an empty one, so `web/blood-ui/render.js` hides those with nothing to show. And
 a clip costs more than a short text or line, so only what reaches out of its box gets one.
 

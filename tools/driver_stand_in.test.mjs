@@ -1,9 +1,17 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { IN_DELAY, OUT_DELAY, serveDriver } from './driver_stand_in.mjs'
 
 test('what the page plays comes back after the margin and both delays', { timeout: 10_000 }, async () => {
+  // Node 20 has WebSocket only behind a flag.
+  if (!globalThis.WebSocket) {
+    const { NODE_TEST_CONTEXT, ...env } = process.env
+    const run = spawnSync(process.execPath, ['--experimental-websocket', fileURLToPath(import.meta.url)], { env, encoding: 'utf8', timeout: 9_000 })
+    return assert.equal(run.status, 0, run.stdout + run.stderr)
+  }
   const server = serveDriver(0, { pace: 0 })
   await once(server, 'listening')
   const socket = new WebSocket(`ws://127.0.0.1:${server.address().port}`)

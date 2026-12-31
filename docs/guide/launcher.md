@@ -181,7 +181,7 @@ Moving the playhead returns every track to the song. An export contains the song
 ## Listen before the audience does
 
 Choose a **Second output** for your headphones in **Preferences: Audio**. It can be other channels of the same audio device,
-such as 3 and 4, or in Chrome and Edge another device. The [metronome](words.md#metronome) then plays only there.
+such as 3 and 4, or in Chrome and Edge another device. With an [ASIO driver](sound.md), it is another pair of the driver. The [metronome](words.md#metronome) then plays only there.
 
 Right-click a cell and choose **Edit › Listen first**, or right-click a track and choose **Send and delay › Listen first**.
 You hear it in your headphones and Main does not have it. Choose it again to let everybody hear it. Marked tracks show
@@ -190,6 +190,7 @@ You hear it in your headphones and Main does not have it. Choose it again to let
 - Mark a group to hear all its tracks together with the effects and volume of the group. Sends from those tracks and the
   group go to your headphones through any returns they have to themselves.
 - If the audience also uses a return, only their sends go through it. You hear your group without that return's effects.
+- A copy of a marked track is marked too, and so is a loop that you keep from its **Looper**.
 - A track marked on its own plays without its sends. You can also mark a return. When a cell that is not marked takes over
   on the same track, the notes and echoes of the marked one end at once, so that nobody else hears them.
 
