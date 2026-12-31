@@ -1,0 +1,66 @@
+/// Adapted from Bloodsynth, https://github.com/LordEmonad/bloodsynth at commit 6c83175 (pkg/cinema/rack_acoustic_player.blood).
+/// MIT License, Copyright (c) 2026 The Emonad Foundation. See LICENSE in this folder.
+namespace bloodsynth
+
+/// A soft step from 0 to 1.
+@inline
+fn ease(x: f64) -> f64 {
+    let u = std.f64.clamp(x, 0.0, 1.0)
+    u * u * (3.0 - 2.0 * u)
+}
+
+/// A resonance: 1 at the centre, a half at `width` away from it.
+@inline
+fn bump(hz: f64, centre: f64, width: f64) -> f64 {
+    let d = (hz - centre) / width
+    1.0 / (1.0 + d * d)
+}
+
+/// What a level is multiplied by in each frame, to fall by a factor of e in `seconds`.
+@inline
+fn fall(seconds: f64, rate: f64) -> f64 { std.f64.exp(-1.0 / (seconds * rate)) }
+
+/// A band-pass filter with a peak of 1.
+@derive(Copy)
+struct Band {
+    a: f64 = 0.0
+    b: f64 = 0.0
+    c: f64 = 0.0
+    z1: f64 = 0.0
+    z2: f64 = 0.0
+}
+
+fn Band.new(hz: f64, q: f64, rate: f64) -> Band {
+    let w = std.f64.TAU * std.num.min(hz, 0.45 * rate) / rate
+    let alpha = std.f64.sin(w) / (2.0 * q)
+    Band { a: alpha / (1.0 + alpha), b: 2.0 * std.f64.cos(w) / (1.0 + alpha), c: (alpha - 1.0) / (1.0 + alpha) }
+}
+
+@inline
+fn Band.next(mut f: Band, x: f64) -> f64 {
+    let drive = x * f.a
+    let y = drive + f.z1
+    f.z1 = f.b * y + f.z2
+    f.z2 = f.c * y - drive
+    y
+}
+
+/// A sine and a cosine that turn by a fixed angle in each frame.
+@derive(Copy)
+struct Turn {
+    cos: f64 = 1.0
+    sin: f64 = 0.0
+    step_cos: f64 = 1.0
+    step_sin: f64 = 0.0
+}
+
+fn Turn.new(phase: f64, step: f64) -> Turn {
+    Turn { cos: std.f64.cos(phase), sin: std.f64.sin(phase), step_cos: std.f64.cos(step), step_sin: std.f64.sin(step) }
+}
+
+@inline
+fn Turn.advance(mut t: Turn) {
+    let c = t.cos * t.step_cos - t.sin * t.step_sin
+    t.sin = t.sin * t.step_cos + t.cos * t.step_sin
+    t.cos = c
+}
