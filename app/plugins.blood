@@ -229,7 +229,7 @@ pub fn draw_plugins(mut v: ui.View<Msg>, m: Model) {
                 button(mut v, "back", "Back", if page > 0 { .Plain } else { .Off }, 54.0, 24.0, false, Msg.Plugin { msg: .Turn { forward: false } })
                 button(mut v, "more", "More", if page + 1 < pages { .Plain } else { .Off }, 54.0, 24.0, false, Msg.Plugin { msg: .Turn { forward: true } })
                 v.space()
-                if !(m.prefs.companion is .Ready | .Scanning) { button(mut v, "connect", "Connect", .On, 74.0, 24.0, false, Msg.Preferences { page: .Plugins }) }
+                if !m.prefs.installed_plugins && !(m.prefs.companion is .Ready | .Scanning) { button(mut v, "connect", "Connect", .On, 74.0, 24.0, false, Msg.Preferences { page: .Plugins }) }
                 button(mut v, "close", "Cancel", .Plain, 64.0, 24.0, false, Msg.Escape)
             }
         }
@@ -240,6 +240,7 @@ priv fn picker_note(m: Model) -> str {
     if !m.vst.known.is_empty() { return "No matching plugins. Try All, or check Hidden." }
     match m.prefs.companion {
         .Looking => "Looking for the Bloodline Companion..."
+        .Missing if m.prefs.installed_plugins => "Plugins are unavailable because Bloodline could not start the companion."
         .Missing => "Start the Bloodline Companion on this computer. This list then fills by itself."
         .Unpaired | .Asking => "Pair Bloodline with the companion first: press Connect."
         .Scanning => if m.vst.filter.value.is_empty() { "The companion is still looking for plugins." } else { "No plugin has this in its name." }

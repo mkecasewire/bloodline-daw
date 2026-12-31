@@ -1,5 +1,6 @@
 // The connection to the companion app for the preferences: finding it, pairing, and the plugins it found.
-import { connectCompanion } from './companion.js'
+import { desktop } from './desktop.js'
+import { connectCompanion, companionAddress } from './companion.js'
 
 // The numbers of `app_companion`.
 export const COMPANION = { looking: 0, missing: 1, unpaired: 2, asking: 3, ready: 4, scanning: 5 }
@@ -51,10 +52,13 @@ export function startCompanion(document = globalThis.document) {
  * companion with its plugins after every list, and null when it is gone. `onEvent` gets the events of the protocol.
  * Once it has looked for a companion, it keeps looking until there is one. `later` is `setTimeout`.
  */
-export function createPlugins({ settings, onChange, onReady = () => {}, onEvent = () => {}, connect = connectCompanion, later = setTimeout }) {
+export function createPlugins({ settings, host = desktop, onChange: reportState, onReady = () => {}, onEvent = () => {}, connect = connectCompanion, later = setTimeout }) {
   let companion
   let connecting
   let waiting = false
+  // The installed program owns its companion, even when it could not start.
+  const onChange = change => reportState(host ? { ...change, state: change.state + 8 } : change)
+  host?.on('companion-changed', () => lookLater())
 
   async function list() {
     const { plugins, failed, scanning } = await companion.list()
@@ -76,7 +80,7 @@ export function createPlugins({ settings, onChange, onReady = () => {}, onEvent 
       if (globalThis.document?.hidden) return lookLater()
       await connected().catch(() => {})
       if (companion) await report().catch(() => {})
-      else lookLater()
+      else if (!host) lookLater()
     }, LOOK_MS)
   }
 
@@ -88,8 +92,10 @@ export function createPlugins({ settings, onChange, onReady = () => {}, onEvent 
   }
 
   async function open() {
+    const address = await companionAddress(host ? undefined : settings.get('companionKey'), host)
+    if (!address) return
     companion = await connect({
-      key: settings.get('companionKey'),
+      ...address,
       onEvent: (message) => {
         if (message.event === 'scanned' && companion?.paired) list().catch(() => {})
         else onEvent(message)
@@ -105,7 +111,7 @@ export function createPlugins({ settings, onChange, onReady = () => {}, onEvent 
 
   return {
     /** Whether this page was paired before, so that connecting asks the user for nothing. */
-    known: () => !!settings.get('companionKey'),
+    known: () => !!host || !!settings.get('companionKey'),
 
     /** Connects if there is no connection yet, and shows what there is. */
     async find() {
@@ -120,7 +126,7 @@ export function createPlugins({ settings, onChange, onReady = () => {}, onEvent 
       }
       if (companion) return report()
       onChange({ state: COMPANION.missing })
-      lookLater()
+      if (!host) lookLater()
     },
 
     // Request 256 carries a device and a one-based place in My sounds. Read the
