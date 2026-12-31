@@ -2350,7 +2350,7 @@ is made once when the search opens; Enter on one tries and keeps it as that pane
   one after another to `run_command`; `chain_waits` says what it waits for, and `tick_chain` goes on. `Session.join_steps` makes one undo step
   of all since `history_mark`. A command that needs a person without "…" in its name goes in `LAST_ONLY`. Chains are kept in the same text as the
   changed keys, after a line `!chains`: one line `!chain` for each, with its name and its commands between tabs. Without that line the
-  chains are the five that come with the app.
+  chains stay as they are; `!chains first` brings back the five that come with the app, for going back after a file of settings.
 - A name typed in full comes first, then what was used last. That order belongs to the window and is not saved.
 - The search also finds the answers of `docs/guide/questions.md`. `QUESTIONS` in `app/questions.blood` has the headings of that page in
   its order, with the words that people type for each fault. Request 136 with a number opens the guide at that heading, counted from

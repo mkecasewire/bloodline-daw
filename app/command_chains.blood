@@ -661,6 +661,7 @@ priv fn draft_step(mut v: ui.View<Msg>, d: ChainDraft, at: u64, known: bool) {
 // Keeping them
 
 priv const CHAIN_LINES: str = "!chains"
+priv const FIRST_CHAINS: str = "!chains first"
 
 // The line "!chains", then one for each chain with its name and its commands between tabs.
 priv fn chain_text(list: [Chain]) -> str {
@@ -690,8 +691,15 @@ fn read_chains(all: str) -> Option<Vec<Chain>> {
 /// The commands of the chains in such text, whose keys may stand there too.
 fn chain_names(all: str) -> Vec<str> { ["$CHAIN_MARK${c.name}" for c in read_chains(all) ?? []] }
 
-/// Takes the chains that the host kept in place of those that are here. Text without any changes nothing.
+/// Takes the chains that the host kept in place of those that are here. Text without any changes nothing, as it may be older than chains.
+/// With `FIRST_CHAINS` they are again those that were there at first.
 fn Model.take_chains(mut m: Model, all: str) {
+    if all.split("\n").any({ x => x == FIRST_CHAINS }) {
+        m.chains.list = ready_command_chains()
+        m.chains.own = false
+        m.chains.draft = .None
+        return
+    }
     let .Some(list) = read_chains(all) else { return }
     m.chains.list = move list
     m.chains.own = true

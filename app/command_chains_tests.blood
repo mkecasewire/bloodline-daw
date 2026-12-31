@@ -175,3 +175,14 @@ test "the chains that are there at first have only commands that exist and wait 
     assert r.m.chain_lines().is_empty()
     for name in LAST_ONLY { assert names.contains(name) }
 }
+
+test "going back to settings without chains of one's own brings the first ones back" {
+    let r = Rig.new()
+    r.m.take_chains("!chains\n!chain\tKeep a silent copy of the track\tAdd return")
+    assert r.m.chains.list.len() == 1 && !r.m.chain_lines().is_empty()
+    // A file from before there were chains says nothing about them.
+    r.m.take_chains("Split clips\tCtrl+Shift+U")
+    assert r.m.chains.list.len() == 1
+    r.m.take_chains("Split clips\tCtrl+Shift+U\n!chains first")
+    assert [c.steps.clone() for c in r.m.chains.list] == [c.steps.clone() for c in ready_command_chains()] && r.m.chain_lines().is_empty()
+}
