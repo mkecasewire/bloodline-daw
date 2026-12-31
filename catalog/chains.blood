@@ -106,7 +106,7 @@ pub fn chain(index: u32) -> Option<Chain> {
     .Some(match index {
         0 => chain_of(0, "Clear voice", "Takes the rumble and the mud out of a singer and adds a little air.", [
             bands([(LOW_CUT, 90.0, 0.0, 0.71), (BELL, 300.0, -2.5, 1.0), (BELL, 3500.0, 1.5, 0.8), (HIGH_SHELF, 10_000.0, 2.0, 0.71)]),
-            squeeze(-22.0, 3.0, 8.0, 120.0, 5.7), soften_s(6800.0, -28.0, 8.0), space(70.0, 1.1, 25.0, 50.0, 250.0, 8.0),
+            squeeze(-22.0, 2.4, 8.0, 120.0, 5.1), soften_s(6800.0, -28.0, 8.0), space(70.0, 1.1, 25.0, 50.0, 250.0, 8.0),
         ])
         1 => chain_of(0, "Warm voice", "Makes a thin or sharp voice rounder and softer.", [
             bands([(LOW_CUT, 70.0, 0.0, 0.71), (LOW_SHELF, 200.0, 2.0, 0.71), (BELL, 3000.0, -1.5, 0.9), (HIGH_SHELF, 9000.0, -2.0, 0.71)]),
@@ -114,23 +114,23 @@ pub fn chain(index: u32) -> Option<Chain> {
         ])
         2 => chain_of(0, "Radio voice", "Brings a speaker close and holds every word at one level.", [
             bands([(LOW_CUT, 80.0, 0.0, 0.71), (LOW_SHELF, 180.0, 2.5, 0.71), (BELL, 400.0, -3.0, 1.0), (HIGH_SHELF, 6000.0, 2.0, 0.71)]),
-            squeeze(-22.0, 3.5, 3.0, 90.0, 5.0), soften_s(6500.0, -30.0, 10.0), with(LIMITER, [(LIMIT_CEILING, -3.0), (LIMIT_RELEASE, 80.0)]),
+            squeeze(-22.0, 2.2, 3.0, 90.0, 4.5), soften_s(6500.0, -30.0, 10.0), with(LIMITER, [(LIMIT_CEILING, -3.0), (LIMIT_RELEASE, 80.0)]),
         ])
         3 => chain_of(0, "Rap voice", "Keeps fast words up front, with some grit and a short echo.", [
             bands([(LOW_CUT, 100.0, 0.0, 0.71), (BELL, 250.0, -3.0, 1.0), (BELL, 2800.0, 2.0, 0.8), (HIGH_SHELF, 9000.0, 2.0, 0.71)]),
-            squeeze(-20.0, 5.0, 1.5, 50.0, 4.5), heat(SAT_SOFT, 8.0, SAT_TONE_OFF, -6.5, 35.0), soften_s(7000.0, -28.0, 9.0),
+            squeeze(-20.0, 3.0, 1.5, 50.0, 4.2), heat(SAT_SOFT, 8.0, SAT_TONE_OFF, -6.5, 35.0), soften_s(7000.0, -28.0, 9.0),
             echo(0.09, 10.0, 300.0, 6000.0, 0.0, 9.0),
         ])
         4 => chain_of(0, "Whisper", "Holds a quiet, breathy voice right at the ear and softens its s.", [
             bands([(LOW_CUT, 130.0, 0.0, 0.71), (BELL, 500.0, -2.0, 0.9), (HIGH_SHELF, 8000.0, 2.5, 0.71)]),
-            squeeze(-28.0, 3.0, 3.0, 150.0, 8.9), soften_s(7000.0, -36.0, 12.0), space(45.0, 0.7, 5.0, 40.0, 300.0, 6.0),
+            squeeze(-28.0, 1.85, 3.0, 150.0, 7.2), soften_s(7000.0, -36.0, 12.0), space(45.0, 0.7, 5.0, 40.0, 300.0, 6.0),
         ])
         5 => chain_of(0, "Wide chorus voices", "Spreads backing voices to the sides, behind the lead.", [
             bands([(LOW_CUT, 160.0, 0.0, 0.71), (BELL, 500.0, -2.0, 0.9), (HIGH_SHELF, 9000.0, 1.0, 0.71)]),
-            squeeze(-24.0, 4.0, 5.0, 120.0, 10.0), sway(0.6, 35.0, 0.0, 100.0, 45.0), stereo(140.0, 200.0), space(120.0, 2.2, 20.0, 50.0, 250.0, 18.0),
+            squeeze(-24.0, 2.0, 5.0, 120.0, 9.0), sway(0.6, 35.0, 0.0, 100.0, 45.0), stereo(140.0, 200.0), space(120.0, 2.2, 20.0, 50.0, 250.0, 18.0),
         ])
         6 => chain_of(0, "Voice and two shadows", "Puts a late, darker copy of a voice on each side of the dry one.", split_up(BY_COPY, [], [(-1.0, 0.0), (-10.0, -80.0), (-10.0, 80.0)], [[], [echo(0.017, 0.0, 250.0, 6000.0, 0.0, 100.0)], [echo(0.029, 0.0, 250.0, 5000.0, 0.0, 100.0)]], [squeeze(-20.0, 2.5, 10.0, 140.0, 3.5)]))
-        7 => chain_of(0, "Air above the voice", "Keeps a voice dry and close, and lets only its breath float in a room.", split_up(BY_FREQUENCY, [4500.0], [(0.0, 0.0), (1.0, 0.0)], [[squeeze(-22.0, 3.0, 8.0, 130.0, 4.3)], [soften_s(7500.0, -32.0, 8.0), sway(0.4, 30.0, 0.0, 100.0, 30.0), space(150.0, 2.6, 20.0, 30.0, 300.0, 30.0)]], []))
+        7 => chain_of(0, "Air above the voice", "Keeps a voice dry and close, and lets only its breath float in a room.", split_up(BY_FREQUENCY, [4500.0], [(0.0, 0.0), (1.0, 0.0)], [[squeeze(-22.0, 2.1, 8.0, 130.0, 3.6)], [soften_s(7500.0, -32.0, 8.0), sway(0.4, 30.0, 0.0, 100.0, 30.0), space(150.0, 2.6, 20.0, 30.0, 300.0, 30.0)]], []))
         8 => chain_of(1, "Tight drums", "Shortens the ring of a kit so that each hit stands alone.", [
             punch(20.0, -40.0), bands([(LOW_SHELF, 80.0, 1.5, 0.71), (BELL, 350.0, -3.0, 0.9), (HIGH_SHELF, 9000.0, 1.0, 0.71)]),
             squeeze(-16.0, 3.0, 25.0, 90.0, 1.0),
@@ -140,21 +140,21 @@ pub fn chain(index: u32) -> Option<Chain> {
             bands([(LOW_CUT, 45.0, 0.0, 0.71), (HIGH_SHELF, 8000.0, -4.0, 0.71)]), squeeze(-18.0, 3.0, 15.0, 140.0, 3.5),
         ])
         10 => chain_of(1, "Crushed drums", "Presses a kit flat until its room pumps, with the dry hits beside it.", [
-            with(COMPRESSOR, [(COMP_THRESHOLD, -34.0), (COMP_RATIO, 12.0), (COMP_ATTACK, 1.0), (COMP_RELEASE, 60.0), (COMP_MAKEUP, 6.0), (COMP_MIX, 60.0)]),
+            with(COMPRESSOR, [(COMP_THRESHOLD, -34.0), (COMP_RATIO, 12.0), (COMP_ATTACK, 1.0), (COMP_RELEASE, 60.0), (COMP_MAKEUP, 6.0), (COMP_MIX, 36.0)]),
             heat(SAT_HARD, 9.0, 12_000.0, -3.0, 70.0), with(LIMITER, [(LIMIT_CEILING, -3.0), (LIMIT_RELEASE, 50.0)]),
         ])
         11 => chain_of(1, "Big room drums", "Puts a dry kit into a large hall and keeps the kick in the middle.", [
-            punch(15.0, 10.0), space(160.0, 2.4, 15.0, 40.0, 150.0, 22.0), squeeze(-18.0, 3.0, 20.0, 180.0, 3.8), stereo(120.0, 120.0),
+            punch(15.0, 10.0), space(160.0, 2.4, 15.0, 40.0, 150.0, 13.0), squeeze(-18.0, 3.0, 20.0, 110.0, 3.8), stereo(120.0, 120.0),
         ])
-        12 => chain_of(1, "Dry kick, wet rest", "Leaves the lows of a kit dry and sends all above into a wide room.", split_up(BY_FREQUENCY, [160.0], [(0.0, 0.0), (0.0, 0.0)], [[squeeze(-18.0, 3.0, 20.0, 110.0, 1.5)], [space(110.0, 1.3, 8.0, 40.0, 250.0, 26.0), stereo(130.0, 0.0)]], []))
-        13 => chain_of(1, "Drums with a loud twin", "Mixes a flattened, dirty copy under a clean kit, which keeps its hits.", split_up(BY_COPY, [], [(-2.0, 0.0), (-11.0, 0.0)], [[], [squeeze(-36.0, 12.0, 1.0, 70.0, 12.0), heat(SAT_HARD, 8.0, 9000.0, -4.0, 80.0)]], []))
+        12 => chain_of(1, "Dry kick, wet rest", "Leaves the lows of a kit dry and sends all above into a wide room.", split_up(BY_FREQUENCY, [160.0], [(0.0, 0.0), (2.3, 0.0)], [[squeeze(-18.0, 3.0, 20.0, 110.0, 1.5)], [space(110.0, 1.3, 8.0, 40.0, 250.0, 26.0), stereo(130.0, 0.0)]], []))
+        13 => chain_of(1, "Drums with a loud twin", "Mixes a flattened, dirty copy under a clean kit, which keeps its hits.", split_up(BY_COPY, [], [(-1.0, 0.0), (-11.0, 0.0)], [[], [squeeze(-36.0, 12.0, 1.0, 70.0, 12.0), heat(SAT_HARD, 8.0, 9000.0, -4.0, 80.0)]], []))
         14 => chain_of(1, "Short lows, crisp highs", "Shortens the boom of a kit, warms its middle and sharpens its cymbals.", split_up(BY_FREQUENCY, [140.0, 4000.0], [(1.0, 0.0), (-0.5, 0.0), (0.0, 0.0)], [[punch(10.0, -45.0)], [heat(SAT_TUBE, 6.0, 12_000.0, -5.0, 50.0)], [punch(25.0, -20.0), stereo(125.0, 0.0)]], []))
         15 => chain_of(2, "Even bass", "Holds all notes of a bass at the same level, low and in the middle.", [
             bands([(LOW_CUT, 30.0, 0.0, 0.71), (BELL, 250.0, -2.0, 0.9)]), squeeze(-24.0, 4.0, 5.0, 160.0, 10.4), stereo(100.0, 120.0), ceiling(120.0),
         ])
         16 => chain_of(2, "Driven bass", "Plays a bass through a loud amp, so that small speakers bring it too.", [
-            squeeze(-20.0, 3.0, 10.0, 120.0, 0.0), guitar_amp([4.0, 0.0, 0.0, -60.0, 65.0, 55.0, 60.0, 50.0, 35.0, 3.0, 35.0, 5.1]),
-            bands([(LOW_CUT, 35.0, 0.0, 0.71), (BELL, 900.0, 1.5, 0.8)]),
+            squeeze(-20.0, 3.0, 10.0, 120.0, 0.0), guitar_amp([4.0, 0.0, 0.0, -60.0, 65.0, 55.0, 60.0, 50.0, 35.0, 3.0, 35.0, 7.0]),
+            bands([(LOW_CUT, 35.0, 0.0, 0.71), (BELL, 900.0, 1.5, 0.8), (BELL, 85.0, -5.0, 2.2)]),
         ])
         17 => chain_of(2, "Only the sub", "Leaves only the deepest part of a bass, steady and in the middle.", [
             bands([(LOW_CUT, 28.0, 0.0, 0.71), (HIGH_CUT, 160.0, 0.0, 0.71)]), squeeze(-22.0, 4.0, 20.0, 200.0, 8.4), stereo(0.0, 0.0),
@@ -191,7 +191,7 @@ pub fn chain(index: u32) -> Option<Chain> {
         ])
         27 => chain_of(5, "Telephone", "Squeezes a voice or a whole track through the small speaker of a telephone.", [
             bands([(LOW_CUT, 400.0, 0.0, 0.71), (LOW_CUT, 400.0, 0.0, 0.71), (BELL, 1800.0, 3.0, 0.8), (HIGH_CUT, 3400.0, 0.0, 0.71)]),
-            squeeze(-26.0, 6.0, 2.0, 80.0, 6.0), with(BITCRUSHER, [(CRUSH_BITS, 9.0), (CRUSH_RATE, 11_000.0), (CRUSH_MIX, 60.0)]),
+            squeeze(-26.0, 5.0, 2.0, 80.0, 6.0), with(BITCRUSHER, [(CRUSH_BITS, 9.0), (CRUSH_RATE, 11_000.0), (CRUSH_MIX, 60.0)]),
             heat(SAT_HARD, 8.0, 3400.0, -3.2, 80.0), stereo(0.0, 0.0),
         ])
         28 => chain_of(6, "Careful Main", "Evens out a finished mix a little and stops its peaks.", [

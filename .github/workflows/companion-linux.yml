@@ -15,7 +15,7 @@ jobs:
   # The file for the download page, built on the oldest system that it is for. Nothing is published: the owner does that.
   # In the private repository only for a joined round, as the program for Windows.
   package:
-    if: github.event.repository.private == false || contains(github.event.pull_request.labels.*.name, 'round')
+    if: github.event.repository.private == false || contains(github.event.pull_request.labels.*.name, 'companion')
     runs-on: ubuntu-24.04
     container: ubuntu:22.04
     timeout-minutes: 15

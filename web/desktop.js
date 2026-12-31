@@ -159,7 +159,12 @@ export function windowProgress(state, value) {
   progress = state === 1 ? value : undefined
 }
 
+/** Runs what was chosen in the menu bar of a Mac: the name of a command. */
+export function followMenu(run) { desktop?.on('menu', run) }
+
 export function inputProblem(error) {
+  // The program itself shows where to change it.
+  if (desktop?.system === 'darwin' && (error.cause ?? error).name === 'NotAllowedError') return 'macOS does not let Bloodline use the microphone.'
   if (desktop && desktop.system === 'win32' && (error.cause ?? error).name === 'NotAllowedError') {
     return 'Windows denied microphone access. In Settings, open Privacy & security, then Microphone. Allow desktop apps to use your microphone.'
   }

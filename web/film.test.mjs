@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { fitWindow } from './film.js'
+import { fitWindow, rememberRate } from './film.js'
 import { hasRoom } from './video-store.js'
 import { createVideo } from './video.js'
 
@@ -56,4 +56,21 @@ test('the picture stays with the song through a jump, a loop and a new tempo', (
   } finally {
     player.close()
   }
+})
+
+test('a video has its frame rate again after a reload, and another video its own', () => {
+  const kept = new Map()
+  const settings = { get: (name) => kept.get(name), set: (name, value) => kept.set(name, structuredClone(value)) }
+  let fps = 24
+  let show = rememberRate(settings, (value) => { fps = value })
+  show('a/1', fps)
+  fps = 25
+  show('a/1', fps)
+  show('b/2', fps)
+  assert.equal(fps, 24)
+  fps = 24
+  show = rememberRate(settings, (value) => { fps = value })
+  show('', fps)
+  show('a/1', fps)
+  assert.equal(fps, 25)
 })

@@ -1,0 +1,85 @@
+/// Minimal safe XML tag scanner for `.expressionmap` and XML `.plist` files.
+namespace stylefiles
+
+priv const MAX_XML_DEPTH: u64 = 64
+priv const MAX_XML_ATTRS: u64 = 64
+
+priv struct XmlTag {
+    name: str
+    attrs: Map<str, str> = Map.new<str, str>()
+    close: bool = false
+    empty: bool = false
+}
+
+priv fn xml_is_space(b: u8) -> bool { b == 32 || b == 9 || b == 10 || b == 13 }
+
+priv fn xml_is_name(b: u8) -> bool {
+    (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95 || b == 45 || b == 58 || b == 46
+}
+
+priv fn xml_skip_space(s: str, mut at: u64) {
+    while at < s.len() && xml_is_space(s.byte(at)) { at += 1 }
+}
+
+priv fn xml_read_name(s: str, mut at: u64) -> str fails { Error } {
+    let from = at
+    while at < s.len() && xml_is_name(s.byte(at)) { at += 1 }
+    if at == from || at - from > 128 { fail .Damaged }
+    s[from..at].clone()
+}
+
+priv fn xml_parse_tag(s: str, mut at: u64) -> XmlTag fails { Error } {
+    let close = at < s.len() && s.byte(at) == 47
+    if close { at += 1 }
+    let name = xml_read_name(s, mut at)?
+    let tag = XmlTag { name, close }
+    while at < s.len() {
+        xml_skip_space(s, mut at)
+        if at >= s.len() { fail .Truncated }
+        if s.byte(at) == 62 { at += 1; return tag }
+        if close { fail .Damaged }
+        if s.matches_at(at, "/>") { tag.empty = true; at += 2; return tag }
+        if tag.attrs.len() >= MAX_XML_ATTRS { fail .Limit }
+        let key = xml_read_name(s, mut at)?
+        xml_skip_space(s, mut at)
+        if at >= s.len() || s.byte(at) != 61 { fail .Damaged }
+        at += 1
+        xml_skip_space(s, mut at)
+        if at >= s.len() || !(s.byte(at) == 34 || s.byte(at) == 39) { fail .Damaged }
+        let quote = s.byte(at)
+        at += 1
+        let from = at
+        while at < s.len() && s.byte(at) != quote && s.byte(at) != 60 { at += 1 }
+        if at >= s.len() || s.byte(at) != quote { fail .Damaged }
+        if at - from > 16_384 { fail .Limit }
+        let value = xml_unescape(s[from..at].clone())
+        tag.attrs.insert(move key, move value)
+        at += 1
+    }
+    fail .Truncated
+}
+
+priv fn xml_skip_comment_or_pi(s: str, mut at: u64) -> bool fails { Error } {
+    if s.matches_at(at, "<!--") {
+        at += 4
+        while at < s.len() && !s.matches_at(at, "-->") { at += 1 }
+        if at >= s.len() { fail .Truncated }
+        at += 3
+        return true
+    }
+    if s.matches_at(at, "<?") {
+        at += 2
+        while at < s.len() && !s.matches_at(at, "?>") { at += 1 }
+        if at >= s.len() { fail .Truncated }
+        at += 2
+        return true
+    }
+    if s.matches_at(at, "<!") {
+        at += 2
+        while at < s.len() && s.byte(at) != 62 { at += 1 }
+        if at >= s.len() { fail .Truncated }
+        at += 1
+        return true
+    }
+    false
+}

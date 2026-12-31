@@ -1,5 +1,5 @@
 // Connects app.wasm to the browser. See "Host glue" in docs/architecture.md.
-import { acceptFiles, besideProject, desktop, desktopCopies, desktopUpdates, download as appDownload, followWindow, inputProblem, pathOf, safeForUpdate, windowProgress, windowSong, wording, desktopGuide, desktopNews } from './desktop.js'
+import { acceptFiles, besideProject, desktop, desktopCopies, desktopUpdates, download as appDownload, followMenu, followWindow, inputProblem, pathOf, safeForUpdate, windowProgress, windowSong, wording, desktopGuide, desktopNews } from './desktop.js'
 import { appModule } from './app-module.js'
 import { copyChapters, copyDetails } from './chapters.js'
 import { openAlbum } from './album.js'
@@ -100,6 +100,7 @@ import { createWayBack, timeOf } from './settings-before.js'
 import { collectSettings, compare, lostKeys, readSettings, SETTINGS_FILE, writeSettings } from './settings-file.js'
 import { openSettingsFile } from './settings-panel.js'
 import { askToKeep, warnAboutSpace, total, weighLibrary } from './song-space.js'
+import { createThrowKey } from './throw-key.js'
 import { openTrackViews } from './track-views.js'
 import { openLanguage } from './i18n.js'
 import { readNoteNames, setNoteNames } from './note-names.js'
@@ -136,7 +137,7 @@ const { savePack } = late(() => import('./loop-pack.js'))
 const { backupSongs, fitVariant, openVariants, readBackupSong } = late(() => import('./song-variants.js'))
 const { runSongFilesJob } = late(() => import('./song-files.js'))
 const { runTidyJob } = late(() => import('./tidy.js'))
-const { personalBackup, readBackups } = late(() => import('./move-songs.js'))
+const { broughtSummary, personalBackup, readBackups } = late(() => import('./move-songs.js'))
 const { chooseFile, downloads, isDue, readSong, writeBackup } = late(() => import('./backup.js'))
 const { checkBackup, createOpener } = late(() => import('./backup-check.js'))
 const { lastBackup, openBackup } = late(() => import('./backup-panel.js'))
@@ -222,6 +223,7 @@ const EFFECT = {
   useMotion: 91,
   useLanguage: 231,
   useNotes: 981,
+  keepHues: 1031,
   hearTemplate: 238,
   hearSong: 986,
   allowOutputs: 41,
@@ -1124,6 +1126,10 @@ const film = createFilm({
     put: (name, size) => changeVideo('app_video_put', name, size),
     start: (place) => changeVideo('app_video_start', place),
     sound: (id) => ui.exports.app_video_sound(ui.handle, id),
+    rate(fps) {
+      ui.exports.app_video_rate(ui.handle, fps)
+      ui.wake()
+    },
   },
   files: videos,
   onFile: () => ui.wake(),
@@ -1154,6 +1160,7 @@ function updatePictures() {
   const file = film.file()
   const words = file ? pull(ui.exports, Float64Array, (ptr, n) => ui.exports.app_video_strip(ui.handle, ptr, n)) : []
   pictures(file, words)
+  if (words.length) film.rate(words[4])
   if (words.length && !songPlaying) film.follow({ position: words[5], fps: words[4], playing: false, at: performance.now() }, () => 0)
 }
 
@@ -2022,6 +2029,15 @@ try {
   if (appFailed) throw Error('The editor stopped during startup.')
   document.getElementById('opening')?.remove()
   ui = opened
+  // After the interface has its listeners, so that it sees what a key did.
+  createThrowKey({
+    held: () => !appFailed && ui.exports.app_control_gesture(ui.handle, 4, 17, 0, 0),
+    lift() {
+      ui.exports.app_control_gesture(ui.handle, 4, 16, 1, 0)
+      for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
+      ui.wake()
+    },
+  })
   settle(unmix.start())
   if (saved && !lend(opened.exports, [saved], (ptr, length) => opened.exports.app_load(opened.handle, ptr, length))) {
     store.protect()
@@ -2623,10 +2639,7 @@ function perform(effect, argument) {
     case EFFECT.micCheck: return settle(arrive(() => import('./mic-check.js')).then(({ openMicCheck }) =>
       openMicCheck(audio.context(), recorder, argument, inputRoutes().find(route => route.track === argument), inputName, runCommand)))
     case EFFECT.loudGuard:
-      settings.set('loudGuard', argument === 1)
-      audio.guard(argument === 1)
-      if (argument !== 1) heldSound.clear()
-      return
+      return void useGuard(argument === 1)
     case EFFECT.room: return argument ? rooms.here() && rooms.change(rooms.here(), { on: argument === 2 }) : settle(arrive(() => import('./room-check.js')).then(({ openRoomCheck }) =>
       openRoomCheck({ context: audio.context(), rooms, findOutput: output.refresh, inputId: inputSettings().id })))
     case EFFECT.tellFault: return settle(tellFault())
@@ -2867,6 +2880,8 @@ function perform(effect, argument) {
     case EFFECT.useLanguage:
       useLanguage(argument)
       return
+    case EFFECT.keepHues:
+      return settings.set('trackHues', argument)
     case EFFECT.useNotes:
       useNotes(argument)
       return
@@ -6589,6 +6604,7 @@ function sendAppearance() {
   }
   ui.exports.app_language(ui.handle, language.code())
   ui.exports.app_note_names(ui.handle, readNoteNames(settings))
+  ui.exports.app_track_hues(ui.handle, settings.get('trackHues') ?? -1)
   ui.wake()
 }
 
@@ -6646,6 +6662,7 @@ addEventListener('drop', (event) => {
 
 acceptFiles(dropFiles, () => !ui || appFailed || working || hold.active() || take || cellTake.active() ||
   document.querySelector('dialog[open]') || ui.exports.app_file_pending(ui.handle), show)
+followMenu(runCommand)
 
 function dropFiles(data, point) {
   // Taken now, because dropped data is gone after the event.
@@ -7173,6 +7190,13 @@ async function openSettingsOf(file) {
 /** Runs a job after those that wait, and resolves to what it gives. */
 const inTurn = (job) => new Promise((resolve, reject) => enqueue(() => job().then(resolve, reject)))
 
+function useGuard(on) {
+  settings.set('loudGuard', on)
+  audio.guard(on)
+  if (!on) heldSound.clear()
+  ui.exports.app_loud_guard(ui.handle, on ? 1 : 0)
+}
+
 function settingsHost() {
   return {
     settings, storage: localStorage, controls, appearance, useLanguage, useNotes, listenForKeys,
@@ -7183,6 +7207,7 @@ function settingsHost() {
       settings.set(FINGERS_KEY, mode)
       setFingers(FINGER_MODES[mode])
     },
+    useGuard,
   }
 }
 
@@ -7377,9 +7402,16 @@ async function bringVersions({ name, versions }, signal, say) {
 }
 
 /** Adds the chosen songs of a backup, each in one step, and leaves the open song open unless it was replaced. */
-async function bringBack({ songs, templates, sounds, settings: values }, progress, signal) {
-  let added = 0
+async function bringBack({ songs, all, templates, sounds, settings: values }, progress, signal) {
+  const added = new Set()
   const problems = []
+  // Opening a project without storage would replace the current song's in-memory recordings.
+  const unsaved = async () => ({
+    text: [await broughtSummary(all, added), 'Could not confirm the save. Keep the backup and try again.', ...problems].join(' '),
+    now: await store.songs().catch(() => undefined),
+  })
+  if (songs.length && !store.writable()) return unsaved()
+  let stopped = false
   if (songs.length) await switchSong(async () => {
     let back = store.song()
     for (const [i, { song, replace }] of songs.entries()) {
@@ -7391,17 +7423,22 @@ async function bringBack({ songs, templates, sounds, settings: values }, progres
           const { json, samples, plugins } = checkProject(song.name, unpacked)
           return store.openProject(json, samples, undefined, undefined, plugins)
         })
-        // The store has said why.
-        if (!stored) {
-          problems.push(`“${song.name}” could not be stored.`)
-          break
-        }
-        added++
-        await store.arrange((list) => {
+        // openProject can succeed in memory alone. The list row is committed with the song and its audio.
+        let saved = false
+        if (stored && store.writable()) await store.arrange((list) => {
+          const entry = list.songs.find((x) => x.id === store.song())
+          if (!entry) return false
+          saved = true
+          if (Number.isFinite(song.changed) && song.changed > 0) entry.changed = song.changed
           // A backup from before folders leaves the song where it was.
           const { folder = '', state = 0 } = 'folder' in song || 'state' in song ? song : list.songs.find((x) => x.id === replace) ?? {}
           return setState(list, store.song(), state) && putInFolder(list, store.song(), folder)
         }).catch((error) => problems.push(error.message))
+        if (!saved) {
+          stopped = true
+          break
+        }
+        added.add(song)
         const short = await bringVersions(song, signal, (what) => progress(i, songs.length, what))
         if (short) problems.push(short)
         // The old one may be the only place that has them.
@@ -7422,6 +7459,7 @@ async function bringBack({ songs, templates, sounds, settings: values }, progres
     const json = await store.project()
     if (json) replaceSong(json)
   }, '')
+  if (stopped) return unsaved()
   if (templates.length && !signal.aborted) problems.push(...await ownTemplates.bringAll(templates))
   if (sounds) mySounds.open(new File([sounds], 'Your own sounds'))
   if (values) {
@@ -7438,6 +7476,6 @@ async function bringBack({ songs, templates, sounds, settings: values }, progres
     if ('explain' in values) ui.exports.app_explain(ui.handle, values.explain ? 1 : 0)
     if ('notesHeight' in values) ui.exports.app_notes_height(ui.handle, values.notesHeight)
   }
-  const text = [songs.length ? `Brought back ${added} of ${songs.length} songs. Find them under Songs… in the project menu.` : 'Done.', ...problems].join(' ')
+  const text = [await broughtSummary(all, added), ...problems].join(' ')
   return { text, now: await store.songs() }
 }

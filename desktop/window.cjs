@@ -1,12 +1,19 @@
 // The window belongs to the program. Only the page knows what could be lost on closing it.
 const { readFileSync, writeFileSync } = require('node:fs')
 const { join } = require('node:path')
+const { front } = require('./mac.cjs')
 
-function place(saved, displays, primary) {
+// How much of a title bar lies on a screen.
+const share = (d, { x, y, width }) => (y >= d.y && y < d.y + d.height ? Math.min(x + width, d.x + d.width) - Math.max(x, d.x) : 0)
+
+function place(saved, displays, primary, mac = false) {
   const { x, y, width, height } = saved
   const known = [x, y, width, height].every(Number.isSafeInteger) && width > 0 && height > 0
   // Keep a reachable title bar even if the screen became smaller or changed scale.
-  const screen = known && displays.find(d => x >= d.x && x < d.x + d.width && y >= d.y && y < d.y + d.height)
+  // On a Mac a window may hang over the left edge. It belongs to the screen with the most of its title bar.
+  const screen = known && (mac
+    ? displays.filter(d => share(d, saved) >= 100).sort((a, b) => share(b, saved) - share(a, saved))[0]
+    : displays.find(d => x >= d.x && x < d.x + d.width && y >= d.y && y < d.y + d.height))
   const area = screen || primary
   const w = Math.min(area.width, Math.max(800, known ? width : 1440))
   const h = Math.min(area.height, Math.max(500, known ? height : 900))
@@ -27,15 +34,16 @@ function closing({ recording, exporting, saving, failed, busy }) {
   return 'close'
 }
 
-function install({ app, screen, Menu, dialog, powerSaveBlocker, powerMonitor }, answer, create) {
+function install({ app, screen, Menu, dialog, powerSaveBlocker, powerMonitor }, answer, create, system = process.platform) {
+  const mac = system === 'darwin'
   const file = join(app.getPath('userData'), 'window.json')
   let saved = {}
   try { saved = JSON.parse(readFileSync(file, 'utf8')) || {} } catch { /* First start. */ }
-  const bounds = place(saved, screen.getAllDisplays().map(d => d.workArea), screen.getPrimaryDisplay().workArea)
+  const bounds = place(saved, screen.getAllDisplays().map(d => d.workArea), screen.getPrimaryDisplay().workArea, mac)
   const window = create(bounds)
   const page = window.webContents
-  const mac = process.platform === 'darwin'
-  Menu.setApplicationMenu(mac ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }]) : null)
+  // mac.cjs makes the one of a Mac, with its keys.
+  if (!mac) Menu.setApplicationMenu(null)
   let timer
   function remember() {
     clearTimeout(timer)
@@ -50,7 +58,7 @@ function install({ app, screen, Menu, dialog, powerSaveBlocker, powerMonitor }, 
   if (saved.maximized) window.maximize()
   if (saved.full) window.setFullScreen(true)
 
-  page.on('before-input-event', (event, input) => {
+  if (!mac) page.on('before-input-event', (event, input) => {
     if (input.key === 'F11') {
       event.preventDefault()
       if (input.type === 'keyDown' && !input.isAutoRepeat) {
@@ -74,6 +82,7 @@ function install({ app, screen, Menu, dialog, powerSaveBlocker, powerMonitor }, 
     }
   }
   function confirm(why) {
+    if (mac) front(app, window)
     return dialog.showMessageBoxSync(window, { type: 'question', message: why + ' Close anyway?',
       detail: 'Anything unfinished could be lost.', buttons: ['Close anyway', 'Go back'], defaultId: 1, cancelId: 1, noLink: true }) === 0
   }
