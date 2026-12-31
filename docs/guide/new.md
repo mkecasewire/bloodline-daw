@@ -8,6 +8,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Hold a chord with no hands.** The new effect **Hold** keeps notes after you let go, until the next chord or until you press their
+  keys again, or adds a bass note to all you play. Read more in [Notes](notes.md).
 - **Give a pickup the sound of wood.** Add **Wooden body** under **Colour** to hear a guitar, a violin or another
   hollow instrument. See [Mixing](mixing.md).
 
