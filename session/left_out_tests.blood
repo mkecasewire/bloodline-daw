@@ -1,0 +1,20 @@
+namespace session
+
+test "the song names the effects that its plan makes too late, over groups, sends and frozen tracks" {
+    let s = Session.new()
+    let .Some(a) = s.add_track("A") else { assert false; return }
+    assert s.left_out(48_000.0).is_empty()
+    let .Some(distortion) = s.add_effect(a, catalog.DISTORTION, 0) else { assert false; return }
+    let .Some(first) = s.add_effect(a, catalog.LIMITER, 0) else { assert false; return }
+    let .Some(second) = s.add_effect(a, catalog.LIMITER, 0) else { assert false; return }
+    assert s.left_out(48_000.0).is_empty()
+    // A return adds its own delay to the way.
+    let .Some(back) = s.add_return("Back") else { assert false; return }
+    let .Some(third) = s.add_effect(back, catalog.LIMITER, 0) else { assert false; return }
+    assert s.left_out(48_000.0).is_empty()
+    assert s.set_send(a, back, 0.5) && s.left_out(48_000.0)[..] == [third]
+    let .Some(far) = s.add_effect(0, catalog.PITCHER, 0) else { assert false; return }
+    assert s.left_out(48_000.0)[..] == [third, far]
+    assert s.set_device_on(far, false) && s.set_device_on(third, false) && s.left_out(48_000.0).is_empty()
+    assert distortion != first && first != second
+}

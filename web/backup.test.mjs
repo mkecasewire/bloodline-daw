@@ -45,7 +45,7 @@ function makeSongs(count, frames = 300) {
   return { rows, read: async (id) => whole.get(id), whole }
 }
 
-const settings = { theme: 'dark', size: 110, carryLanes: false, explain: false, notesHeight: 200, companionKey: 'secret', output: 'speaker', arrangement: {} }
+const settings = { theme: 'dark', size: 110, motion: 'less', carryLanes: false, explain: false, notesHeight: 200, companionKey: 'secret', output: 'speaker', arrangement: {} }
 
 test('all songs come back equal, with own sounds and only the settings that belong to the person', async () => {
   const { rows, read, whole } = makeSongs(3)
@@ -55,7 +55,7 @@ test('all songs come back equal, with own sounds and only the settings that belo
   assert.ok(!(await files[0].text()).includes('secret'))
   const found = await readBackup(files[0])
   assert.deepEqual([found.made, found.complete, await found.sounds.text()], [1800000000000, true, 'sounds'])
-  assert.deepEqual(found.settings, { theme: 'dark', size: 110, carryLanes: false, explain: false, notesHeight: 200 })
+  assert.deepEqual(found.settings, { theme: 'dark', size: 110, motion: 'less', carryLanes: false, explain: false, notesHeight: 200 })
   for (const [i, song] of found.songs.entries()) {
     assert.deepEqual([song.name, song.changed, song.seconds], [rows[i].name, rows[i].changed, rows[i].seconds])
     const { json, samples } = await readSong(song)
