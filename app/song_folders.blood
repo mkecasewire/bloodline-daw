@@ -259,7 +259,7 @@ fn song_order(mut v: ui.View<Msg>, state: Songs, small: bool) {
         line(mut v, "sort-by", "Sort by", 11.0, 0, DIM_TEXT)
         for (by, name) in sorts { order_choice(mut v, name, 82.0, x.sort == by, folders_msg(.Sort { by })) }
         v.space()
-        line(mut v, "show", "Show", 11.0, 0, DIM_TEXT)
+        v.text_box("show", "Show", px(34.0), px(16.0), v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(DIM_TEXT)) }))
         for mark in 0..SONG_MARKS.len { order_choice(mut v, if mark == 0 { "All marks" } else { SONG_MARKS[mark] }, 74.0, x.mark == mark, folders_msg(.OnlyMark { mark })) }
     }
 }
@@ -310,12 +310,14 @@ priv fn folder_pair(mut v: ui.View<Msg>, move a: (str, Look, FolderAction), move
 priv fn folder_line(mut v: ui.View<Msg>, at: u64, name: str, count: u64, on: bool, target: Option<u64>) {
     let look: Look = if on || target == .Some(at) { .On } else { .Bare }
     v.stack_ix(at, ui.Box { w: .Fill, h: px(FOLDER_H) }) { mut v =>
-        let style = button_style(mut v, look, true, ui.Font.sized(0.0, 0))
-        v.button_box("press", "$name, ${counted(count, "song")}", .Fill, px(FOLDER_H - 2.0), style, folders_msg(.Pick { line: at }))
-        describe_drawn(mut v, if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
-        let ink = colours(look).2
+        // What is painted lies below the controls of its box, so the button on top is clear.
+        let (paper, _, ink) = colours(look)
+        if look == .On { block(mut v, 0.0, 0.0, FOLDERS_W, FOLDER_H - 2.0, rgb(paper)) }
         write(mut v, name, 8.0, 5.0, FOLDERS_W - 46.0, 16.0, ink, ui.Font.sized(12.0, 0))
         write(mut v, "$count", FOLDERS_W - 38.0, 5.0, 30.0, 16.0, ink, ui.Font.aligned(11.0, 0, .Right))
+        let clear = invisible(mut v)
+        v.button_box("press", "$name, ${counted(count, "song")}", .Fill, px(FOLDER_H - 2.0), clear, folders_msg(.Pick { line: at }))
+        describe_drawn(mut v, if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
     }
 }
 
