@@ -278,14 +278,14 @@ priv fn lane_now(all: [Point], l: Lane, time: f64) -> f64 {
 // Each control moves with the sound that reaches it then, which left the timeline a while ago. Replace only the controls
 // owned by lanes. Every new plan supplies all
 // stored settings, so deleting a lane automatically restores its knob.
-priv fn read_lanes(mut p: Plan, late: [u64], done: [u64], now: Moment) {
+priv fn read_lanes(mut p: Plan, late: [u64], joins: [u64], done: [u64], now: Moment) {
     let k = 0u64
     while k < p.lanes.len() {
         let row = p.lanes[k]
         let i = row.index
         k += 1
         if row.what >= WHEELS { break }
-        let time = now.frame(lateness(p, late, done, row.what, i)).to_f64() / now.rate
+        let time = now.frame(lateness(p, late, joins, done, row.what, i, row.param)).to_f64() / now.rate
         // Lanes are stored in song seconds. A row advances through them by beat.
         if p.paced && row.what == 0 && i < p.tracks.len() { time = song_second(p.spare, beat_at(p.paces, time, 1.0).0) }
         let x = lane_now(p.points, row, time)
@@ -427,7 +427,7 @@ priv fn automate(mut e: Engine, frames: u32) {
         turn_wheels(mut e, now.pos, frames)
         read_hands(mut e.current, e.players)
     }
-    read_controls(mut e.current.plan, e.current.late, e.current.done, now)
+    read_controls(mut e.current.plan, e.current.late, e.current.joins, e.current.done, now)
     cell_automation(mut e, frames)
     let last_track = NO_UNIT
     for k in 0..e.current.plan.lanes.len() {

@@ -26,6 +26,7 @@ pub fn Session.left_out(s: Session, rate: f64) -> Vec<u32> {
         effects.push(catalog.LateEffect {
             owner: plan[row + 1].to_u64(), delay: catalog.delay_frames(plan[row + 3].to_u32(), plan[at..at + settings], rate),
             key: if role < 2 { -1 } else { (role / 2 - 1).to_i64() }, key_after: role % 2 == 1,
+            branch: plan[row + 2].to_u64() / 65_536,
         })
         at += settings
     }

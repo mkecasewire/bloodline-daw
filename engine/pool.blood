@@ -91,7 +91,7 @@ priv fn as_late(d: DeviceSpec, a: [f64], b: [f64]) -> bool {
 priv fn late_devices(p: Plan, rate: f64) -> Vec<bool> {
     let effects = [catalog.LateEffect {
         owner: d.owner, delay: catalog.delay_frames(d.kind, p.params[d.first..d.first + d.count], rate),
-        key: if d.key == NO_UNIT { -1 } else { d.key.to_i64() }, key_after: d.key_after,
+        key: if d.key == NO_UNIT { -1 } else { d.key.to_i64() }, key_after: d.key_after, branch: d.branch,
     } for d in p.devices]
     let ways = [(i, p.tracks[i].out) for i in 0..p.tracks.len()]
     for x in p.sends { ways.push((x.from, x.to)) }
