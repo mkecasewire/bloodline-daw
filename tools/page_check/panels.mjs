@@ -779,6 +779,8 @@ export async function panelFaults(open, { theme, size, folder, readPng, only = P
     await step(page, 'Load the demo song')
     // Six pages make the demo song at once, which takes 11 seconds on a quick computer.
     await find(page, 'Drums menu', '', 'body', 60000)
+    // Until the demo is whole, the page takes no edits; see `web/hold.js`.
+    for (const end = Date.now() + 60000; Date.now() < end && await page.run("document.getElementById('hold')?.open === true"); ) await delay(30)
     for (const what of ['Add return', 'Add instrument track', 'Rename track', { type: 'Melody' }, { press: 'Enter' }, { click: 'Synth' }, { press: 'Escape' }, 'New note clip on the track']) await step(page, what)
     for (const { name, open: steps, after = [] } of only) {
       const from = page.errors.length

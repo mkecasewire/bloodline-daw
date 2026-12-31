@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { gzipSync } from 'node:zlib'
 import { gather } from './gather.js'
-import { findHydrogen, findRecordings, openHydrogenFile, unpackKit, withKits } from './hydrogen.js'
+import { connectHydrogen, findHydrogen, findRecordings, openHydrogenFile, unpackKit, withKits } from './hydrogen.js'
 
 // One entry of a TAR, made up here.
 function entry(name, body = '', { kind = '0', magic = 'ustar\x0000', prefix = '', size } = {}) {
@@ -95,4 +95,32 @@ test('only one song or kit opens at a time, and other files are left alone', () 
 test('songs and kits among dropped files are known by their name', async () => {
   const { files } = await gather([SONG, kit(gzipSync(tar(entry('drumkit.xml', XML)))), kit(tar(entry('drumkit.xml', XML)))])
   assert.deepEqual(files.map((file) => file.kind), ['hydrogen', 'hydrogen', 'hydrogen'])
+})
+
+test('a song holds the open one until it is there and Cancel lets go of it, but a kit is added to the open song', async () => {
+  const exports = { app_hydrogen_open: () => 1, app_hydrogen_needs: () => 0, app_hydrogen_found: () => 1, app_hydrogen_build: () => 1 }
+  const log = []
+  const jobs = []
+  let forget
+  const hydrogen = connectHydrogen({
+    app: () => ({ exports, handle: 1, wake() {} }),
+    lend: (_, texts, use) => use(...texts.flatMap((text) => [0, text.length])),
+    pull: () => new TextEncoder().encode('[]'),
+    status() {},
+    enqueue: (job) => { log.push('added'); jobs.push(job) },
+    importSong: (job, stop) => { log.push('held'); jobs.push(job); forget = stop },
+    buildSet: async (_, build, problem, { cancelled }) => log.push(cancelled() ? 'cancelled' : 'built'),
+  })
+  await hydrogen.open([SONG])
+  hydrogen.ask(1)
+  forget()
+  await jobs.pop()()
+  await hydrogen.open([SONG])
+  hydrogen.ask(1)
+  await jobs.pop()()
+  await hydrogen.open([new File([entry('Kit/drumkit.xml', '<drumkit_info/>')], 'Kit.h2drumkit')])
+  hydrogen.ask(1)
+  await jobs.pop()()
+  // The one that was cancelled does not even begin.
+  assert.deepEqual(log, ['held', 'held', 'built', 'added', 'built'])
 })
