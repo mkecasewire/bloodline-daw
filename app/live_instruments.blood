@@ -236,14 +236,14 @@ priv fn drift_from(d: ableton.Device) -> Option<Voice> {
         let cycles = source == 1.0 && guessed_on(d, "Global_Envelope2Mode|Envelope2_Mode|CyclingEnvelope_On", false)
         if (source == 0.0 || source == 1.0) && !cycles && !bent {
             bent = true
-            v.near(d, catalog.SYNTH_FILTER_AMOUNT, "Filter_ModAmount$k", "") { p, x => x * FILTER_SWEEP }
+            v.near(d, catalog.SYNTH_FILTER_AMOUNT, "Filter_ModAmount$k", "") { _, x => x * FILTER_SWEEP }
             let n = if source == 0.0 { 1u64 } else { 2 }
             v.guessed_envelope(d, catalog.SYNTH_FILTER_ATTACK, "Envelope${n}_*|Envelope${n}_*Time", "envelope $n")
         } else if source == 2.0 && !swayed {
             swayed = true
             v.put(catalog.SYNTH_LFO_FILTER, amount.abs() * guessed_share(d, "Lfo_Amount", 1.0) * FILTER_SWEEP)
             if guessed_on(d, "Lfo_Mode|Lfo_RateMode|Lfo_Synced", false) { v.lose(true, "the length of the LFO in beats") }
-            else { v.near(d, catalog.SYNTH_LFO_RATE, "Lfo_Rate|Lfo_Frequency", "the speed of the LFO") { p, x => x } }
+            else { v.near(d, catalog.SYNTH_LFO_RATE, "Lfo_Rate|Lfo_Frequency", "the speed of the LFO") { _, x => x } }
             v.missed(d, "Lfo_Shape", 0.0, "the shape of the LFO")
         } else { v.lose(true, "what else moves the filter") }
     }
