@@ -25,6 +25,7 @@ const NAMES = [
   ['dawproject', /\.dawproject$/i],
   ['audacity', /\.aup[34]?$/i],
   ['lmms', /\.mmpz?$/i],
+  ['hydrogen', /\.h2(song|drumkit)$/i],
   ['project', /\.bloodline$/i],
 ]
 

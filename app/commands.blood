@@ -147,6 +147,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Import Audacity project…", msg: .Audacity { msg: .Choose } },
         Command { name: "Open a Decent Sampler instrument…", msg: .Sampled { msg: .Open } },
         Command { name: "Import LMMS project…", msg: .Lmms { msg: .Choose } },
+        Command { name: "Import from Hydrogen…", msg: .Hydrogen { msg: .Choose } },
         Command { name: "Import tracker module…", msg: .Tracker { msg: .Choose } },
         Command { name: "New instrument from recordings…", msg: .Sampled { msg: .Open } },
         Command { name: "Zones of the instrument…", msg: .Zones { msg: .Open } },

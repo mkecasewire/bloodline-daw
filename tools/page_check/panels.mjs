@@ -223,6 +223,7 @@ export const LEFT_OUT = {
   'Import Renoise song…': 'the file dialog of the browser',
   'Open a Decent Sampler instrument…': 'the file dialog of the browser',
   'Import LMMS project…': 'the file dialog of the browser',
+  'Import from Hydrogen…': 'the file dialog of the browser',
   'Import sheet music…': 'the file dialog of the browser',
   'Lyrics: Import a file…': 'the file dialog of the browser',
   'Import Guitar Pro…': 'the file dialog of the browser',

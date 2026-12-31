@@ -41,6 +41,7 @@ import { createSupport } from './support.js'
 import { createCutPauses } from './cut-pauses.js'
 import { isAudacity, openAudacity } from './audacity.js'
 import { matchReaper, reaperDrop, reaperProject, turned } from './reaper.js'
+import { connectHydrogen, findHydrogen } from './hydrogen.js'
 import { isLmms, lmmsProject } from './lmms.js'
 import { createIdeas } from './ideas.js'
 import { createGrooves } from './grooves.js'
@@ -140,6 +141,7 @@ const EFFECT = {
   addLmmsAudio: 285,
   buildLmms: 286,
   tracker: 278,
+  hydrogen: 298,
   chooseSampled: 177,
   chooseScala: 188,
   loadSampled: 178,
@@ -1770,6 +1772,7 @@ function perform(effect, argument) {
       const pending = lmmsSet
       return enqueue(() => buildLmms(pending))
     }
+    case EFFECT.hydrogen: return hydrogen.ask(argument)
     case EFFECT.saveReaper:
       return argument < 0 ? reaperSave?.abort() : saveReaperProject()
     case EFFECT.chooseDawproject:
@@ -3502,6 +3505,8 @@ async function buildLmms(pending) {
   }
 }
 
+const hydrogen = connectHydrogen({ app: () => ui, lend, pull, status, enqueue, buildSet })
+
 // The controller of the REAPER project that is being saved.
 let reaperSave = null
 
@@ -4688,6 +4693,7 @@ async function openWhole(entries, files) {
   else if (selection.some((file) => isAudacity(file.name))) await openAudacityProject(selection)
   else if (selection.some(isRenoise)) await openDawproject(selection.find(isRenoise))
   else if (project) await openDawproject(project)
+  else if (findHydrogen(selection)) await hydrogen.open(selection)
   else if (selection.some(isLmms)) await openLmms(selection)
   else if (selection.some((file) => /\.rpp$/i.test(file.name)) || (!folders && files.some((file) => /\.zip$/i.test(file.name)))) await openReaper(selection)
   else return false

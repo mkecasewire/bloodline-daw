@@ -114,6 +114,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Export a podcast or audiobook.** Record two voices with music that turns down as they speak. Name parts to
   make chapters and choose a speech goal under **Details**. [New from template…](app)
   Read more in [Export](export.md).
+- **Open drum songs and kits of Hydrogen.** Drop a `.h2song` or `.h2drumkit` file on the window. A kit goes on the pads of a new
+  track, and a song keeps its patterns as linked clips. [Import from Hydrogen…](app) Read more in [Files](files.md).
 - **Open Renoise songs.** Drop an **.xrns** file or choose [Import Renoise song…](app).
   Read more in [Files and formats](files.md).
 - **Repair clipped peaks.** Clean up can now rebuild recordings that were too loud, under **Peaks**, and lowers the level if the

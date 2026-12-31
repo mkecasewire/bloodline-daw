@@ -1,0 +1,85 @@
+/// Songs and kits of Hydrogen made up for these tests.
+namespace app;
+
+priv fn h2_layer(file: str, low: str, high: str) -> str { "<layer><filename>$file</filename><min>$low</min><max>$high</max><gain>0.5</gain><pitch>-2</pitch></layer>" }
+
+priv fn h2_instrument(id: u64, more: str, layers: str) -> str { "<instrument><id>$id</id><name>Drum $id</name><drumkit>Mine</drumkit>$more$layers</instrument>" }
+
+priv fn h2_note(at: u32, id: u32, more: str) -> str { "<note><position>$at</position><velocity>0.5</velocity><instrument>$id</instrument>$more</note>" }
+
+priv const H2_AAB: str = "<patternSequence><group><patternID>A</patternID></group><group><patternID>A</patternID></group><group><patternID>B</patternID></group></patternSequence>"
+
+priv fn h2_song(head: str, instruments: str, a: str, b: str) -> str {
+    "<song><name>Tune</name><bpm>98</bpm><volume>0.5</volume>$head<instrumentList>$instruments</instrumentList><patternList><pattern><name>A</name><size>144</size><noteList>$a</noteList></pattern><pattern><name>B</name><size>144</size><noteList>$b</noteList></pattern></patternList>$H2_AAB</song>"
+}
+
+priv fn from_hydrogen(mut r: Rig, text: str, ids: [u32]) -> bool {
+    if !r.m.open_hydrogen("file", std.bytes.of_str(text)) { return false }
+    r.redraw()
+    r.press_button("Import")
+    r.m.build_hydrogen(ids)
+}
+
+priv fn pad_value(d: session.Device, pad: u64, setting: u64) -> f64 { d.params[pad * catalog.PAD_PARAMS.to_u64() + setting] }
+
+test "a song in the order A A B becomes linked clips of a drum machine" {
+    let r = Rig.empty()
+    let kick = sample(mut r.m, "kick", 1.0)
+    let two = "${h2_instrument(0, "<volume>0.8</volume><muteGroup>3</muteGroup>", "${h2_layer("soft.wav", "0", "0.5")}${h2_layer("kick.wav", "0.5", "1")}")}${h2_instrument(4, "<isMuted>true</isMuted>", h2_layer("hat.wav", "0", "1"))}"
+    let text = h2_song("<humanize_time>1</humanize_time><license>CC0</license>", two, "${h2_note(0, 0, "")}${h2_note(48, 4, "<key>D0</key>")}", h2_note(96, 0, ""))
+    assert r.m.open_hydrogen("file", std.bytes.of_str(text)) && r.m.song.project().tracks.is_empty()
+    assert r.m.hydrogen_needs() == "[\"Mine/kick.wav\",\"Mine/hat.wav\"]" && !r.m.hydrogen_found([1]) && r.m.hydrogen_found([1, 0])
+    // Only after a press on Import.
+    assert !r.m.build_hydrogen([kick, 0]) && from_hydrogen(mut r, text, [kick, 0]) && r.m.menu is .None
+    let p = r.m.song.project()
+    assert p.name == "Tune" && p.bpm.start() == 98.0 && p.master_gain == 0.5 && p.beats_per_bar.at(0.0) == 3.0 && p.tracks.len() == 1
+    assert [(c.name.clone(), c.start, c.dur) for c in p.clips] == [("A", 0.0, 3.0), ("A", 3.0, 3.0), ("B", 6.0, 3.0)]
+    assert p.clips[0].link.is_some() && p.clips[0].link == p.clips[1].link && p.clips[2].link.is_none()
+    let xs = r.m.song.clip_notes(p.clips[1].id) ?? []
+    assert [(n.start, n.pitch, n.velocity, n.mute) for n in xs] == [(0.0, 36, 0.5, false), (1.0, 37, 0.5, true)]
+    let .Some(d) = p.tracks[0].instrument else { assert false; return }
+    assert d.kind == catalog.DRUMS && d.samples[0] == kick && session.pad_name(d, 1) == "Drum 4"
+    assert pad_value(d, 0, 1) == -2.0 && pad_value(d, 0, 6) == 0.4 && pad_value(d, 0, 9) == 1.0 && pad_value(d, 6, 9) == 0.0
+    assert p.tracks[0].effects[0].kind == catalog.NOTE_HUMAN
+    let said = r.m.import_text()
+    for x in ["Licence: CC0", "Drum 0: only the loudest of its 2 layers, kick.wav.", "Mine/hat.wav, which was missing", "pitch of their pad: 1"] { assert said.contains(x) }
+}
+
+test "one instrument plays its layers by strength in the Sampler, at the pitch of the notes" {
+    let r = Rig.empty()
+    let (soft, loud) = (sample(mut r.m, "soft", 1.0), sample(mut r.m, "loud", 1.0))
+    let layers = "${h2_layer("soft.wav", "0", "0.5")}${h2_layer("loud.wav", "0.5", "1")}"
+    assert from_hydrogen(mut r, h2_song("", h2_instrument(0, "", layers), h2_note(0, 0, "<key>E1</key>"), ""), [soft, loud])
+    let p = r.m.song.project()
+    let .Some(d) = p.tracks[0].instrument else { assert false; return }
+    let .Some((zones, _)) = multisample.read_zones(d.zones()) else { assert false; return }
+    assert p.tracks[0].name == "Drum 0" && d.kind == catalog.SAMPLED && d.samples == [soft, loud]
+    assert [(z.zone.velocity_low, z.zone.velocity_high, z.zone.tune) for z in zones] == [(0, 63, -200.0), (64, 127, -200.0)]
+    assert r.m.song.clip_notes(p.clips[0].id) is .Some(xs) && xs[0].pitch == 76
+}
+
+test "a kit comes on tracks of its own in the open song, in one undo step" {
+    let r = Rig.new()
+    let kick = sample(mut r.m, "kick", 1.0)
+    let before = r.m.song.project().to_owned()
+    let all = ""
+    for i in 0..18u64 { all.push(h2_instrument(i, "<gain>4</gain>", h2_layer("kick.wav", "0", "1"))) }
+    let text = "<drumkit_info><name>Mine</name><license>CC BY 4.0</license><instrumentList>$all</instrumentList></drumkit_info>"
+    assert from_hydrogen(mut r, text, [kick]) && r.m.notice.contains("Licence: CC BY 4.0")
+    let p = r.m.song.project()
+    let n = before.tracks.len()
+    assert p.tracks.len() == n + 2 && p.tracks[n].name == "Mine" && p.tracks[n + 1].name == "Mine 2" && p.clips == before.clips
+    // Pads go up to a level of one. The track does the rest.
+    assert p.tracks[n].gain == 2.0 && p.tracks[n].instrument is .Some(d) && pad_value(d, 15, 6) == 1.0 && d.samples[15 * catalog.PAD_LAYERS.to_u64()] == kick
+    assert p.tracks[n + 1].instrument is .Some(e) && session.pad_name(e, 1) == "Drum 17" && e.samples[2 * catalog.PAD_LAYERS.to_u64()] == 0
+    assert r.m.song.undo() && r.m.song.project().tracks == before.tracks
+}
+
+test "a file that Hydrogen did not write leaves the song as it is" {
+    let r = Rig.new()
+    let before = r.m.song.project().to_owned()
+    for text in ["<song/>", "no", "<song><instrumentList><instrument><id>0</id></instrument></instrumentList></song>"] {
+        assert !r.m.open_hydrogen("x.h2song", std.bytes.of_str(text)) && r.m.notice.starts_with("Cannot import x.h2song. ") && r.m.menu is .None
+    }
+    assert !r.m.build_hydrogen([]) && r.m.hydrogen_needs() == "" && r.m.song.project() == before
+}

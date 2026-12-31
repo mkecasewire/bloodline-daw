@@ -290,6 +290,24 @@ priv fn lmms_moves(xs: [lmms.Move]) -> bool {
     true
 }
 
+/// Checks that everything the reader of Hydrogen returns is finite, in range and names what exists.
+@export("read_hydrogen")
+pub fn read_hydrogen(data: [u8]) -> u32 {
+    let s = hydrogen.read(data) catch { hydrogen.Refused { .. } => return 2 }
+    if !time(s.bpm) || s.bpm == 0.0 || !time(s.gain) || !(s.late <= 1.0) || !(s.uneven <= 1.0) { return BAD_OUTPUT }
+    for i in s.instruments {
+        if !time(i.gain) || !(i.pan.abs() <= 1.0) || !time(i.decay) { return BAD_OUTPUT }
+        for l in i.layers { if !time(l.low) || !(l.high >= l.low && l.high <= 1.0) || !time(l.gain) || !l.pitch.is_finite() { return BAD_OUTPUT } }
+    }
+    for x in s.sections {
+        if !(x.length > 0.0) || !time(x.length) { return BAD_OUTPUT }
+        for n in x.notes { if n.instrument >= s.instruments.len() || !time(n.start) || n.start >= x.length || !time(n.length) || !(n.velocity > 0.0 && n.velocity <= 1.0) || !(n.chance >= 0.0 && n.chance <= 1.0) { return BAD_OUTPUT } }
+    }
+    for k in s.order { if k >= s.sections.len() { return BAD_OUTPUT } }
+    for i in 0..s.tempos.len() { if !time(s.tempos[i].0) || !time(s.tempos[i].1) || i > 0 && !(s.tempos[i].0 > s.tempos[i - 1].0) { return BAD_OUTPUT } }
+    0
+}
+
 /// Reads sheet music and checks the notes and marks as they are played. 0 read, 2 refused, or `BAD_OUTPUT`.
 @export("read_score")
 pub fn read_score(data: [u8]) -> u32 {

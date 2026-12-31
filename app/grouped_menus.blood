@@ -89,6 +89,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Project, "Import", "Import DAWproject…", "Import DAWproject…")
     (.Project, "Import", "Import Audacity project…", "Import Audacity project…")
     (.Project, "Import", "Import LMMS project…", "Import LMMS project…")
+    (.Project, "Import", "Import from Hydrogen…", "Import from Hydrogen…")
     (.Project, "Import", "Import tracker module…", "Import tracker module…")
     (.Project, "Finish and share", "Meters", "Meters")
     (.Project, "Finish and share", "First balance…", "First balance…")
