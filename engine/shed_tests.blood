@@ -40,7 +40,8 @@ test "an effect gives way without a click, a gap or a shift in time, and comes b
         all.append_copy(on)
         let usual = std.num.max(largest_step(before[500..]), std.num.max(largest_step(off[1000..]), largest_step(on[2000..])))
         assert largest_step(all) <= 1.1 * usual
-        if kind == catalog.SATURATOR { assert loudest(on[2000..]) > 1.2 * loudest(off[1000..]) }
+        // It is back: with its first settings this tone comes out quieter.
+        if kind == catalog.SATURATOR { assert loudest(on[2000..]) < 0.8 * loudest(off[1000..]) }
     }
 }
 
