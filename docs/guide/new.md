@@ -330,6 +330,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   by binpas. [Instrument of the track](app) Read more in [Each instrument in detail](each-instrument.md).
 - **Play Juniper, a synth for wide pads, brass and arpeggios.** It can play two sounds at once or split the keyboard, and has
   16 sounds. It comes from Synthin by binpas. [Instrument of the track](app) Read more in [Each instrument in detail](each-instrument.md).
+- **Play Minnow, a fat synth for basses and leads.** It has three oscillators and 24 sounds. It comes from Synthin by
+  binpas. [Instrument of the track](app) Read more in [Each instrument in detail](each-instrument.md).
 - **Go through the sounds of Drip Synth by ear.** Choose a group or a kind in its panel, or type a word, and press the arrow keys while the
   song plays. One **Undo** takes back the whole tour. Read more in [Each instrument in detail](each-instrument.md).
 - **Play the 377 sounds of Drip Synth.** Choose **Drip Synth** on an instrument track and pick one in the list, from basses to

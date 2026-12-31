@@ -1,0 +1,57 @@
+/// How minnow makes its sound: one key at a time as in 1970, or eight.
+/// Adapted from Synthin, https://github.com/binpas/synthin at commit 4644f23. See ../synthin/NOTICE.
+namespace minnow
+
+pub struct Voices { priv rate: f32, priv bank: Bank, priv hiss: Vec<f32> }
+pub fn Voices.new(rate: f32) -> Voices { Voices { rate, bank: Bank.new(), hiss: synthkit.white(65536, 77) } }
+pub fn engine(rate: f32) -> synthkit.Engine<Voices> { synthkit.engine(rate, Voices.new(rate), catalog.params(catalog.MINNOW), 8) }
+
+impl synthkit.Voices for Voices {
+    fn at_rate(v: Voices, rate: f32) -> Voices { Voices.new(rate) }
+    fn habits(v: Voices, value: [f32]) -> synthkit.Habits {
+        let climb = value[ARP_MODE].to_u64()
+        synthkit.Habits {
+            assign: match value[ASSIGN].to_u64() { 0 => .Solo, 1 => .Unison, _ => .Poly }, lowest: value[PRIORITY] > 0.5, again: value[TRIGGER] > 0.5
+            portamento: if value[GLIDE_ON] > 0.5 { value[GLIDE] } else { 0.0 }
+            arpeggio: if climb == 0 { 0.0 } else { value[ARP_RATE] }, octaves: value[ARP_RANGE].to_u64() + 1
+            climb: match climb { 2 => .Down, 3 => .Both, 4 => .Random, _ => .Up }
+        }
+    }
+    fn settings(v: Voices, value: [f32]) -> synthkit.Settings {
+        synthkit.Settings {
+            drive: value[DRIVE], chorus: value[CHORUS].to_u64(), chorus_speed: value[CHORUS_SPEED], chorus_depth: value[CHORUS_DEPTH]
+            delay_time: value[DELAY_TIME], delay_feed: value[DELAY_FEED], delay_mix: value[DELAY_MIX]
+            reverb_time: value[REVERB_TIME], reverb_damp: value[REVERB_DAMP], reverb_mix: value[REVERB_MIX], volume: value[VOLUME]
+        }
+    }
+    fn level(v: Voices, lane: u64) -> f32 { v.bank.loud.level[lane] }
+    fn alive(v: Voices, lane: u64) -> bool { v.bank.alive(lane) }
+    fn quench(mut v: Voices, lane: u64) { v.bank.quench(lane) }
+    fn pressed(mut v: Voices) {}
+    fn strike(mut v: Voices, lane: u64, value: [f32]) { v.bank.strike(lane) }
+    fn begin(mut v: Voices, value: [f32], mut keys: synthkit.Keys, dt: f32) {}
+    fn play(mut e: Voices, v: [f32], h: synthkit.Habits, mut keys: synthkit.Keys, mut left: [f32; 32], mut right: [f32; 32]) {
+        let a: Aim = Aim {}
+        let side: [f32; 8] = [0.5; 8]
+        let unison = h.assign == .Unison
+        // A single voice stands in the middle.
+        let wide = if h.assign == .Solo { 0.0 } else { v[SPREAD] }
+        let moved = false
+        for i in 0..8u64 {
+            let k = keys.key[i]
+            let fan = (i.to_f32() - 3.5) / 3.5 * (if i % 2 == 0 { 1.0 } else { -1.0 })
+            side[i] = 0.5 + 0.5 * fan * wide * 0.8
+            a.pitch[i] = k.pitch + keys.bent(i) + v[TUNE] / 100.0 + (if unison { fan * (0.04 + 0.2 * v[DRIFT]) } else { 0.0 })
+            a.wander[i] = (k.wander + 0.25) * v[DRIFT] * 0.16
+            a.bright[i] = (k.velocity - 0.7) * v[VEL_FILTER] * 4.0 + k.touch * v[TOUCH_FILTER] * 3.0 + keys.timbre(i) * 2.0
+            a.depth[i] = std.f32.min(keys.wheel(i) * keys.wheel(i) + k.touch * v[TOUCH_MOD], 1.0)
+            if a.depth[i] > 0.0 { moved = true }
+            a.gain[i] = k.fade * (match h.assign { .Solo => 2.2, .Unison => 0.7, _ => 0.9 }) * (1.0 - v[VEL_LEVEL] + v[VEL_LEVEL] * k.velocity * k.velocity * 1.35)
+            a.gate[i] = k.gate()
+        }
+        e.bank.aim(v, a, e.rate)
+        keys.seed = synthkit.random(keys.seed)
+        e.bank.play(v, moved, e.rate, e.hiss, (keys.seed >> 12).to_u64() % 60000, std.simd.f32x8.from_array(side), mut left, mut right)
+    }
+    fn after(mut v: Voices, value: [f32], mut left: [f32; 16], mut right: [f32; 16]) {}
+}

@@ -70,7 +70,7 @@ pub const BASSGUITAR: u32 = catalog.BASSGUITAR
 /// Boxes and cables, 8 voices.
 pub const PATCHWORK: u32 = catalog.PATCHWORK
 /// Every kind of instrument.
-pub const KINDS: [u32; 37] = catalog.INSTRUMENTS
+pub const KINDS: [u32; 38] = catalog.INSTRUMENTS
 
 /// Those that work out tables when they are made, which takes longer than a block of sound.
 pub const SLOW_KINDS: [u32; 5] = [SAMPLER, GRANULAR, SAMPLED, ADDITIVE, PHASEBEND]
@@ -305,7 +305,7 @@ pub fn Instrument.new(kind: u32, rate: f32) -> Option<Instrument> {
     } else {
         return .None
     }
-    let own = kind == ORGAN || kind == PIANO || kind == STRINGS || kind == GRANULAR || kind == STRUCK || kind == BASSGUITAR || kind == BLOODSYNTH || kind == DRIP || kind == SIX || kind == STRUMMED || catalog.is_synthin(kind)
+    let own = kind == ORGAN || kind == PIANO || kind == STRINGS || kind == GRANULAR || kind == STRUCK || kind == BASSGUITAR || kind == BLOODSYNTH || kind == DRIP || kind == SIX || kind == STRUMMED || catalog.is_synthin(kind) || catalog.is_synthin(kind)
     .Some(Instrument {
         kind
         rate
