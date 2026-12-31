@@ -13,6 +13,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   left out before anything changes. [Import sounds made for Vital…](app) Read more in [Instruments](instruments.md).
 - **Send a sound through several chains side by side.** Add **Split** to divide it by frequency, into middle and sides, left
   and right, or whole copies, in up to four branches with their own effects. Read more in [Mixing](mixing.md).
+- **Check that a backup can really be opened.** Bloodline reads all of the file, opens every song in it and says what is missing,
+  without changing your songs. One song alone can be brought in from the list. [Back up all songs…](app)
+  Read more in [Saving and backups](storage.md).
 - **Change the notes of several clips in one go.** Open a chord part and its bass line together: **Change all…** and **Quantise all**
   take every open clip, and the strip under the notes shows them all. Read more in [Notes](notes.md).
 - **Add a fill that fits your beat.** On a drum clip, choose from six fills made from its drums and its swing, once or every few

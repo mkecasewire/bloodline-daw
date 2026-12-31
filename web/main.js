@@ -64,6 +64,7 @@ import { toAudioTime } from './note-input.js'
 import { convertPluginSettings, decodeSetFile, findOnComputer, unpackSet } from './live-set.js'
 import { BACKUP_FILE, chooseFile, downloads, isDue, readBackup, readSong, writeBackup } from './backup.js'
 import { backupSongs, openVariants, readBackupSong } from './song-variants.js'
+import { checkBackup, createOpener } from './backup-check.js'
 import { lastBackup, openBackup } from './backup-panel.js'
 import { canCopy, COPIES, createCopyReminder, createFolderCopies } from './folder-copies.js'
 import { createLiveSets, indexOf, listed, walk } from './live-sets.js'
@@ -5602,8 +5603,23 @@ async function tellBackup(starting = false) {
   inform(`${what} Project menu, Back up all songs… saves them to a file.`)
 }
 
+// A module that checks songs of a backup, kept while the page is open.
+let checkModule
+
+async function checkBackups(files, progress, signal) {
+  checkModule ??= await WebAssembly.compile(await (await load('./app.wasm')).arrayBuffer())
+  // Chrome starts a module of this size on the page only in this way.
+  const make = async () => {
+    const { exports } = await WebAssembly.instantiate(checkModule, {})
+    exports.__wasm_call_ctors()
+    return exports
+  }
+  return checkBackup(files, { open: createOpener(make), progress, signal })
+}
+
 async function backUp(files) {
   await saveNow()
+  const folder = await folderCopies?.folder()
   const { last, remind } = backupState()
   const panel = openBackup({
     songs: await store.songs(),
@@ -5614,6 +5630,16 @@ async function backUp(files) {
     measure: measureVersions,
     save: saveBackup,
     read: readBackups,
+    check: checkBackups,
+    copies: folder && globalThis.showOpenFilePicker ? async () => {
+      try {
+        const chosen = await showOpenFilePicker({ startIn: folder, multiple: true, types: [{ description: 'Bloodline song', accept: { 'application/zip': ['.bloodline'] } }] })
+        return await Promise.all(chosen.map((handle) => handle.getFile()))
+      } catch (error) {
+        if (error.name === 'AbortError') return []
+        throw error
+      }
+    } : null,
     bring: (choice, progress, signal) => new Promise((resolve, reject) => enqueue(() => bringBack(choice, progress, signal).then(resolve, reject))),
   })
   if (files) await panel?.open(files)
@@ -5681,7 +5707,7 @@ async function saveBackup(versions, progress, signal) {
     without.length ? `With the sound of plugins, these songs were too large for the backup, so they are in it without: ${without.join(', ')}.` : '',
     failed.length ? `Not in it: ${failed.join(', ')}.` : '',
   ].filter(Boolean).join(' ')
-  if (failed.length) return text
+  if (failed.length) return { text }
   keepBackupState({ last: now.getTime() })
   settle(tellBackup())
   return { text, time: now.getTime() }
