@@ -112,7 +112,8 @@ const add = (name, ms, steps) => {
 const sound = listen()
 async function round(path) {
   const name = path.slice(1)
-  const page = await open(url, ['--sound'])
+  // Firefox as people have it: sound only after a key or a click.
+  const page = await open(url, ['--sound'], { 'media.autoplay.default': 1 })
   try {
     await until('app', () => page.run('!!document.querySelector("#access button")').catch(() => false))
     await delay(1000)
