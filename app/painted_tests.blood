@@ -1,0 +1,61 @@
+/// Texts of panels that stand below or beside buttons. Nothing is painted on a container that already has a child.
+namespace app;
+
+test "match a song says how it is heard and that the song has changed since" {
+    let r = opened_match()
+    r.click_on(0, "Warm")
+    r.click_on(0, "Start")
+    assert r.m.match_report(3, sample_match_report(1.0, 1.5, -1.5, 1.8, 3.0, 0.0), "")
+    r.redraw()
+    assert painted_text(r).contains("Both play at the same loudness") && !painted_text(r).contains("The song has changed since")
+    assert r.m.song.add_effect(0, catalog.REVERB, 0).is_some()
+    r.redraw()
+    assert painted_text(r).contains("The song has changed since this was measured.")
+}
+
+test "sync names its two lists and shows each offset" {
+    let r = Rig.new()
+    r.m.menu = .Preferences { page: .Sync }
+    r.m.sync.on = true
+    r.m.sync.state = .On
+    r.redraw()
+    for wanted in ["Follow input", "Send clock to outputs (offset in ms)", "No MIDI outputs found."] { assert painted_text(r).contains(wanted) }
+    r.m.sync.outputs = [SyncPort { id: "a", name: "Box", on: true, offset: 35.0 }]
+    r.redraw()
+    assert painted_text(r).contains("+35") && !painted_text(r).contains("No MIDI outputs found.")
+}
+
+test "ideas say what they do also when the song has chords" {
+    let r = idea_rig()
+    assert painted_text(r).contains("Nothing changes in the song.")
+    assert r.m.song.put_chord(session.SongChord { beat: 0.0, length: 4.0, root: 0, kind: 0, bass: 0 })
+    r.m.ideas.follow = false
+    r.redraw()
+    assert painted_text(r).contains("Nothing changes in the song.")
+}
+
+test "a synth outside says how it is exported also when its output is there" {
+    let r = outside_rig()
+    assert r.m.set_midi_outputs(2, std.bytes.of_str("[\"Box\"]"))
+    r.redraw()
+    r.press_button("MIDI output")
+    r.press_button("Box")
+    r.redraw()
+    assert painted_text(r).contains("The MIDI output is connected.") && painted_text(r).contains("Record the synth.")
+}
+
+test "the piano panel names the effects that add delay also with a MIDI keyboard" {
+    let (r, track) = keyed(120.0)
+    assert r.m.song.add_effect(track, catalog.LIMITER, 0).is_some()
+    r.m.live_play.midi = true
+    r.redraw()
+    assert painted_text(r).contains("Delay from ") && painted_text(r).contains("Bend each note on its own")
+}
+
+test "the chosen note keeps its name while its pitch is drawn" {
+    let r = two_notes()
+    let named = painted_text(r).split("C4").len()
+    r.ask_roll(.Line)
+    assert r.m.notes is .Some(n) && n.roll.bending
+    assert named > 1 && painted_text(r).split("C4").len() == named
+}

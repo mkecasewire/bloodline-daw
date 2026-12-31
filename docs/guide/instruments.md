@@ -36,7 +36,7 @@ Click the name of the sound, or press **Ctrl+K** and type **Find a sound**. The 
 - Click a sound to hear it. It plays a short phrase that suits its group, or the first seconds of the note clip
   you selected on the track. While the song plays, the track changes to the sound at once.
 - **Up** and **Down** go to the next sound and play it.
-- **Enter** or **Use sound** keeps the sound. All tries together are one step for **Undo**. **Escape**, or a click beside
+- **Enter**, a double-click or **Use sound** keeps the sound. A track that you have not named takes its name. All tries together are one step for **Undo**. **Escape**, or a click beside
   the panel, brings back the sound from before.
 - **All instruments** shows the sounds of the others too. Such a sound changes the instrument of the track. You are asked
   first if settings you changed or files you put in would be lost.
@@ -99,6 +99,7 @@ last until you copy something else or close the page.
   voice** talk, **Growl** and **Snarl** growl, **Church bell** rings, and **Broken code** and **Pitched noise** are rough.
   Listen to the presets **Slow vowels**, **Growling bass** and **Church bell**, or **Vowels on the beat**, which follows the
   tempo of the song.
+  With **Own table…** you can bring your own waves; see **Make a table from your own recording** below.
 - **Harmonics** builds each note from up to 128 tones. Hold a low note and move **A to B**
   to blend the two colours. Raise **Movement** to travel towards B and back, and set the pace
   with **Speed**. Try **Glass tide** for a slow change.
@@ -120,6 +121,7 @@ last until you copy something else or close the page.
   reset, and click the number to type one. Under **Ring**, drag the squares in the picture.
   **Voices** and **Winds and brass** have the same knobs.
 - **Accordion** plays free reeds, including harmonica and melodica. See below.
+- **Bloodsynth** holds 90 calculated instruments in one, from a grand piano to pads. See below.
 - **Winds and brass** blows a tube with a **Flute**, a **Reed** or **Brass** lips. **Play winds and brass** below has more.
 - **Chip** has the plain beeps, hisses and quick chords of early computers. **Play chip sounds** below has more.
 - **Granular** turns a recording into a cloud of short grains. It is silent until you choose
@@ -178,6 +180,23 @@ Under **Shape of a note** are three pictures: **Volume shape**, **Bend shape** a
 sideways for the time to reach it, and up or down for its value, or click a number below to type it. The fifth value holds until you let go, then the sixth step starts immediately. Volume
 always ends at silence. The bend values multiply the two bend controls. Pitch values are in semitones.
 For a soft start and a bright finish, try a bend of 0.1 on step one and 1 on step five.
+
+## Play the instruments of Bloodsynth
+
+Choose **Bloodsynth** and pick an instrument under **Sound**, where they stand by family, or click the name of the
+sound to search. There are 90.
+
+- **Tight** makes notes shorter. **Bright** adds high tones and **Warm** takes them away.
+- **Grit** roughens the sound, or adds breath and the noise of the bow. **Punch** sets how hard a note begins.
+- **Articulation** plays the notes as they are, short, with an accent or softly.
+- **Dynamics** sets how much brighter a note gets when you play it harder.
+- **Round robin** gives repeated notes four small variations in turn. Turn it off to have every note the same.
+
+Drums ring on after a short note and fade when you press Stop.
+
+Sounds from Bloodsynth by The Emonad Foundation: [Bloodsynth](https://github.com/LordEmonad/bloodsynth), under the
+[MIT licence](https://github.com/LordEmonad/bloodsynth/blob/6c83175283f56761b7f226380984cc405a7f770e/LICENSE).
+**Licence** in the panel shows it too, also without the internet.
 
 ## Play accordion, harmonica and melodica
 
@@ -281,6 +300,20 @@ Three envelopes and three LFOs can move almost every control of the Wavetable. T
 - In the picture of a table, the dark lines are those that the connections can reach. The bold line shows the position that
   is set, with its automation. It does not follow single notes.
 - Envelope 1 is also the level of each note. An LFO says below its knob how often it goes round.
+
+## Make a table from your own recording
+
+1. Open the panel of the Wavetable and drop an audio file on an oscillator, or press **Own table…** beside its picture. A sung or
+   played note that changes slowly works best.
+2. The picture shows the waves that were cut, the first in front. Drag **First place** and **Last place** to use only a part.
+3. Press **Use**. The table takes the place of the old one, and **Position** moves through it. Undo brings the old one back.
+
+A recording is cut at its pitch into up to 64 waves, spread over its length, so notes are in tune whatever was sung. Without a clear
+pitch it is cut into equal pieces, which sound rough. Of a long file only the first minute is used.
+WAV files of tables made for other synths, with 2,048 samples for each wave, come in as they are, up to 256 waves.
+
+The table is kept in the song, in **My sounds** and in backups. **Save as WAV** writes it as a file that other synths can read too.
+The list of tables shows it as **Own table**, so you can go back to it after trying others. A new sound for the Wavetable removes it.
 
 ## Let voices sing
 
