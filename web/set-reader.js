@@ -9,12 +9,12 @@ const SLICE = 8
 const UNPACKED = 0.4
 
 /**
- * Gives a `.als` file to the app `handle` and lets it read the set. True once the window that asks for the audio is open, false
+ * Gives a `.als` or `.alc` file to the app `handle` and lets it read the set. True once the window that asks for the audio is open, false
  * if the app refused the set, which it explains itself, or if `signal` stopped the reading. `ready` runs between unpacking and
  * reading, and stops the reading with false. `progress` hears the share that is done. Throws an Error for a file that is no set.
  */
 export async function readSet(file, { exports, handle, signal, ready = () => true, progress = () => {} }) {
-  const name = new TextEncoder().encode(file.name.replace(/\.als$/i, ''))
+  const name = new TextEncoder().encode(file.name.replace(/\.al[cs]$/i, ''))
   // The last four bytes of a packed file say how long it is unpacked. That is only a hint, for the memory.
   const tail = await file.slice(-4).arrayBuffer()
   const size = tail.byteLength === 4 ? new DataView(tail).getUint32(0, true) : 0

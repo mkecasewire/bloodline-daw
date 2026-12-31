@@ -111,6 +111,16 @@ If sounds, MIDI files or sheet music lie beside a preset, Bloodline imports thos
 For presets with recordings or a mix of instruments and effects, drop one at a time on the arrangement. Third-party plugins
 in presets are left out.
 
+## Drop a Live clip
+
+Drop an `.alc` file on a track, or on a cell of the launcher, and its clip lands there. Drop it below the tracks and it comes on a
+new track, with its instrument, effects and mixer settings. Choose a folder for missing recordings as you would for a set, then
+click **Import**. A clip without its recording is silent, and **Project audio** lists
+the recording as **Missing**. **Undo** takes back the whole edit. Drop one clip at a time.
+
+Tracks that you dragged out of Live as a set of their own can go into the open song: drop the `.als` file and click
+**Add to this song**. Several tracks come in as a group. Clips of the Session View then lie one scene after the other on the tracks.
+
 ## Look through all your sets
 
 If you have many sets, choose **Import › Import from Ableton…** in the project menu. Click **Choose folder…** and pick the
