@@ -100,7 +100,7 @@ function level(sides) {
 
 test('twenty surprises are heard, finite and as loud as the sound they come from', async () => {
   let checked = 0
-  for (const kind of ['Synth', 'FM synth', 'Wavetable', 'Struck']) {
+  for (const kind of ['Synth', 'FM synth', 'Wavetable', 'Struck', 'Six operators']) {
     const search = async () => {
       const app = open()
       app.run('Add instrument track')

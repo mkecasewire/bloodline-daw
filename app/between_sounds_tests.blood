@@ -21,18 +21,21 @@ test "the middle of 100 Hz and 10,000 Hz is 1,000 Hz, and a choice switches in t
 }
 
 test "every setting between two sounds is one that its instrument accepts" {
+    let seen = 0u64
     for kind in catalog.INSTRUMENTS {
         if !has_blends(kind) || sound_count(kind) < 2 { continue }
         let all = catalog.params(kind)
         let last = sound_count(kind) - 1
         if sound(kind, 0) is .Some(a) && sound(kind, last) is .Some(b) {
+            seen += 1
             for share in [0.0f64, 0.3, 0.7, 1.0] { for i in 0..all.len() { assert all[i].accepts(blend_value(all[i], a.values[i], b.values[i], share)) } }
-            for seed in 0..4u32 { 
+            for seed in 0..4u32 {
                 let made = blend_relative(kind, a.values, seed > 1, seed)
                 for i in 0..all.len() { assert all[i].accepts(made[i]) }
             }
         }
     }
+    assert seen >= 15
 }
 
 test "both ends are the sounds themselves, own ones too, and the whole tour is one undo step" {
