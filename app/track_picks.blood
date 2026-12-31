@@ -104,3 +104,178 @@ pub fn Model.delete_tracks(mut m: Model, ids: Vec<u32>) {
     m.notice = "Deleted ${before - m.song.project().tracks.len()} tracks. Undo brings them back."
     m.say_lost_notes(layered)
 }
+
+priv const DB_FLOOR_GAIN: f64 = 0.0001
+priv const DB_FLOOR: f64 = -80.0
+
+priv fn track_gain_to_db(g: f64) -> f64 {
+    if !g.is_finite() || g <= DB_FLOOR_GAIN { DB_FLOOR }
+    else { 20.0 * std.f64.log10(g) }
+}
+
+priv fn track_db_to_gain(db: f64) -> f64 {
+    if !db.is_finite() || db <= DB_FLOOR { 0.0 }
+    else { std.f64.clamp(std.f64.pow(10.0, db / 20.0), 0.0, session.MAX_GAIN) }
+}
+
+// Where a slider goes that is moved along with one that goes from `anchor` to `target`. Silence has no distance to keep: a
+// slider that starts there takes only those along that are silent too, and those stay silent when another one moves.
+priv fn gain_beside(base: f64, anchor: f64, target: f64) -> f64 {
+    if target == anchor { return base }
+    let silent = base <= DB_FLOOR_GAIN
+    if anchor <= DB_FLOOR_GAIN { return if silent { target } else { base } }
+    if silent { base } else { track_db_to_gain(track_gain_to_db(base) + track_gain_to_db(target) - track_gain_to_db(anchor)) }
+}
+
+/// The tracks that move when `id` is dragged: those chosen along with it, without the members of a chosen group, which
+/// move with the group. The dragged track itself always moves, so a chosen group that it is in is left out.
+pub fn Model.top_along(m: Model, id: u32) -> Vec<u32> {
+    let all = [x for x in m.along(id) if !m.inside(id, [x])]
+    [x for x in all if !m.inside(x, all)]
+}
+
+/// Announces how many tracks changed to screen readers when more than one track is affected.
+pub fn Model.say_tracks_changed(mut m: Model, what: str, count: u32) {
+    if count > 1 { m.say("${what} changed on ${count} tracks.") }
+}
+
+/// Sets volume on track `id`, or moves all top-level chosen tracks by the same dB delta when `solo` is false.
+/// Returns the number of tracks changed.
+pub fn Model.gain_along(mut m: Model, id: u32, value: f64, solo: bool) -> u32 {
+    if !value.is_finite() { return 0 }
+    let target = std.f64.clamp(value, 0.0, session.MAX_GAIN)
+    let all = m.along(id)
+    if solo || all.len() <= 1 {
+        let knob = Knob.Volume { id }
+        if m.control_of(knob) is .Some(of) && (m.write_value(of, target) || m.refuse_led(of)) { return 0 }
+        return if m.song.set_track_gain(id, target) { 1 } else { 0 }
+    }
+    let anchor = if m.song.track(id) is .Some(t) { t.gain } else { return 0 }
+    let targets = m.top_along(id)
+    let bases: Vec<(u32, f64)> = []
+    for tid in targets {
+        if m.song.track(tid) is .Some(t) { bases.push((tid, t.gain)) }
+    }
+    let own = !m.song.in_gesture()
+    if own { m.song.begin() }
+    let changed: u32 = 0
+    for (tid, base) in bases {
+        let next = if tid == id { target } else { gain_beside(base, anchor, target) }
+        let knob = Knob.Volume { id: tid }
+        if m.control_of(knob) is .Some(of) && (m.write_value(of, next) || m.refuse_led(of)) { continue }
+        if m.song.set_track_gain(tid, next) { changed += 1 }
+    }
+    if own { m.song.commit() }
+    changed
+}
+
+/// Sets pan on track `id`, or moves all top-level chosen tracks by the same pan step when `solo` is false.
+/// Returns the number of tracks changed.
+pub fn Model.pan_along(mut m: Model, id: u32, value: f64, solo: bool) -> u32 {
+    if !value.is_finite() { return 0 }
+    let target = std.f64.clamp(value, -1.0, 1.0)
+    let all = m.along(id)
+    if solo || all.len() <= 1 {
+        let knob = Knob.Pan { id }
+        if m.control_of(knob) is .Some(of) && (m.write_value(of, target) || m.refuse_led(of)) { return 0 }
+        return if m.song.set_track_pan(id, target) { 1 } else { 0 }
+    }
+    let anchor = if m.song.track(id) is .Some(t) { t.pan } else { return 0 }
+    let delta = target - anchor
+    let targets = m.top_along(id)
+    let bases: Vec<(u32, f64)> = []
+    for tid in targets {
+        if m.song.track(tid) is .Some(t) { bases.push((tid, t.pan)) }
+    }
+    let own = !m.song.in_gesture()
+    if own { m.song.begin() }
+    let changed: u32 = 0
+    for (tid, base) in bases {
+        let next = if tid == id { target } else if target == anchor { base } else { std.f64.clamp(base + delta, -1.0, 1.0) }
+        let knob = Knob.Pan { id: tid }
+        if m.control_of(knob) is .Some(of) && (m.write_value(of, next) || m.refuse_led(of)) { continue }
+        if m.song.set_track_pan(tid, next) { changed += 1 }
+    }
+    if own { m.song.commit() }
+    changed
+}
+
+/// Sets send `to` on track `id`, or moves it on all top-level chosen tracks by the same dB delta when `solo` is false.
+/// Returns the number of tracks changed.
+pub fn Model.send_along(mut m: Model, id: u32, to: u32, value: f64, solo: bool) -> u32 {
+    if !value.is_finite() { return 0 }
+    let target = std.f64.clamp(value, 0.0, session.MAX_GAIN)
+    let all = m.along(id)
+    if solo || all.len() <= 1 {
+        let knob = Knob.Send { track: id, to }
+        if m.control_of(knob) is .Some(of) && (m.write_value(of, target) || m.refuse_led(of)) { return 0 }
+        return if m.song.set_send(id, to, target) { 1 } else { 0 }
+    }
+    let anchor = m.send(id, to) ?? 0.0
+    let targets = m.top_along(id)
+    let bases: Vec<(u32, f64)> = []
+    for tid in targets {
+        if tid == to { continue }
+        bases.push((tid, m.send(tid, to) ?? 0.0))
+    }
+    let own = !m.song.in_gesture()
+    if own { m.song.begin() }
+    let changed: u32 = 0
+    for (tid, base) in bases {
+        let next = if tid == id { target } else { gain_beside(base, anchor, target) }
+        let knob = Knob.Send { track: tid, to }
+        if m.control_of(knob) is .Some(of) && (m.write_value(of, next) || m.refuse_led(of)) { continue }
+        if m.song.set_send(tid, to, next) { changed += 1 }
+    }
+    if own { m.song.commit() }
+    changed
+}
+
+/// Moves track `id` to row `to`, and the tracks chosen with it next to it in the order they had, as one undo step.
+/// Returns the number of tracks moved.
+pub fn Model.move_tracks_along(mut m: Model, id: u32, to: u64) -> u32 {
+    let all = m.top_along(id)
+    let own = !m.song.in_gesture()
+    if own { m.song.begin() }
+    let _ = m.song.reorder_track(id, to)
+    let before = true
+    let last = id
+    for x in all {
+        if x == id { before = false; continue }
+        // Rows count without the track that moves and its members.
+        let rows = [t.id for t in m.song.project().tracks if t.id != x && !m.inside(t.id, [x])]
+        let row = 0u64
+        for i in 0..rows.len() {
+            if before { if rows[i] == id { row = i } } else if rows[i] == last || m.inside(rows[i], [last]) { row = i + 1 }
+        }
+        let _ = m.song.reorder_track(x, row)
+        if !before { last = x }
+    }
+    if own { m.song.commit() }
+    all.len().to_u32()
+}
+
+/// Pans all top-level chosen tracks evenly from left (-1.0) to right (+1.0) in one undo step.
+/// Returns the number of tracks spread.
+pub fn Model.spread_tracks(mut m: Model) -> u32 {
+    let all = m.chosen_tracks()
+    let targets = [tid for tid in all if !m.inside(tid, all)]
+    if targets.len() < 2 {
+        m.say("Choose at least two tracks to spread.")
+        return 0
+    }
+    let n = targets.len()
+    let own = !m.song.in_gesture()
+    if own { m.song.begin() }
+    let changed: u32 = 0
+    for i in 0..n {
+        let tid = targets[i]
+        let pan = -1.0 + 2.0 * i.to_f64() / (n - 1).to_f64()
+        let knob = Knob.Pan { id: tid }
+        if m.control_of(knob) is .Some(of) && (m.write_value(of, pan) || m.refuse_led(of)) { continue }
+        if m.song.set_track_pan(tid, pan) { changed += 1 }
+    }
+    if own { m.song.commit() }
+    if changed > 0 { m.say("Spread pan across ${changed} tracks.") }
+    changed
+}
