@@ -107,7 +107,7 @@ import { pieceName, zipFiles } from './export-zip.js'
 import { melody } from './listen.js'
 import { createZones } from './zones.js'
 import { arrive, fetchPart, late, tool, workerFault } from './late.js'
-import { createKeptExports, LONGEST_S, shrink } from './kept-exports.js'
+import { createKeptExports, LONGEST_S, shrink, tempoOf } from './kept-exports.js'
 import { exportFilename, loadExportPrefs, saveExportPrefs, songSpan, tagsOf } from './wav.js'
 
 // These scripts are loaded when they are first used, so their functions answer with a promise.
@@ -1179,7 +1179,7 @@ const matcher = tool(show, async () => (await import('./match.js')).createMatch(
     lend(ui.exports, [data], (...slice) => ui.exports.app_references(ui.handle, ...slice))
     ui.wake()
   },
-  exports: { list: () => keptExports.list(store.song()), remove: keptExports.remove },
+  exports: { list: () => keptExports.list(store.song()), remove: keptExports.remove, tempo: () => tempoOf(readPlan()) },
   position: () => songPosition,
   pickFile: (multiple = false) => new Promise((resolve) => {
     const input = Object.assign(document.createElement('input'), { type: 'file', accept: 'audio/*', multiple })
@@ -1246,6 +1246,7 @@ const mySounds = createMySounds({
   download,
   make: renderPart,
   rate: () => audio.sampleRate(),
+  engine: async () => instantiate(await WebAssembly.compile(await loadEngine())),
   preview: () => audio.preview,
   select: selectPreview,
   storage: squeezed(openSoundStore(), 'write'),
@@ -5865,10 +5866,10 @@ function settingsNow(chosen) {
 const forgetExports = (id) => keptExports.forget(id).catch((error) => console.warn('The exports of a deleted song were not removed', error))
 
 /** Keeps a finished export of the whole song to compare with later. It is a help only, so nobody is told when it fails. */
-async function keepExport(id, name, file) {
+async function keepExport(id, name, file, tempo) {
   try {
     if (file.frames / file.rate > LONGEST_S) return
-    await keptExports.keep(id, name, await shrink(file, { decode: audio.decode, encode }))
+    await keptExports.keep(id, name, await shrink(file, { decode: audio.decode, encode }), tempo)
   } catch (error) {
     console.warn('The export was not kept to compare with', error)
   }
@@ -5950,7 +5951,7 @@ async function startExport(settings, progress = null) {
     const note = [answer.speech, files.length > 1 ? `${files.length} files in one ZIP.` : '', exportNote(clippedDb, missing), clicksNote(song.clicks)].filter(Boolean).join(' ')
     sendExportState(2, 1, peakDb, lufs, blob.size, note || (name.length <= 48 ? `Check your downloads for ${name}.` : 'Check your downloads for the mix.'))
     if (missing) show(`${missing} audio files are missing from storage and are silent in the export.`)
-    if (settings.range === 'song' && !settings.film) keepExport(owner, title, files[0])
+    if (settings.range === 'song' && !settings.film) keepExport(owner, title, files[0], tempoOf(song.plan))
   } catch (error) {
     if (apart) throw error
     if (error?.name === 'AbortError' || controller.signal.aborted) {
