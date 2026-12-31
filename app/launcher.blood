@@ -119,6 +119,9 @@ pub fn Model.list_grid(mut m: Model) {
     if m.launch.shown != .Some(stamp) || m.launch.grid.w != w || m.launch.grid.h != h {
         m.launch.shown = .Some(stamp)
         fill_grid(mut m.launch.grid, m.song)
+        // What only the second output has says so.
+        for i in 0..m.launch.grid.tracks.len() { m.launch.grid.tracks[i].second = m.listens_first(m.launch.grid.tracks[i].id) }
+        for i in 0..m.launch.grid.cells.len() { if m.listens_first(m.launch.grid.cells[i].id) { m.launch.grid.cells[i].sign = "2nd out" } }
         m.launch.grid.w = w
         m.launch.grid.h = h
         m.launch.grid.layout()

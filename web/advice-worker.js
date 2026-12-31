@@ -131,7 +131,7 @@ export function schedule(plan, rate, frames, source) {
   const keys = new Set()
   const devices = 20 + plan[8] * 6
   for (let i = 0; i < plan[9]; i++) {
-    const role = plan[devices + i * 6 + 2]
+    const role = Math.abs(plan[devices + i * 6 + 2])
     if (role > 1) keys.add(Math.floor((role - 2) / 2))
   }
   const slots = devices + plan[9] * 6 + plan[10]

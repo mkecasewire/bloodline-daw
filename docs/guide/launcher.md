@@ -134,6 +134,23 @@ cell and choose **Insert stop**.
 Moving the playhead or stopping returns every track to the song. An export contains the song
 without the launcher.
 
+## Listen before the audience does
+
+Choose a **Second output** for your headphones in **Preferences: Audio**. It can be other channels of the same audio device,
+such as 3 and 4, or in Chrome and Edge another device. The metronome then plays only there.
+
+Right-click a cell and choose **Edit › Listen first**, or right-click a track and choose **Send and delay › Listen first**.
+You hear it in your headphones and Main does not have it. Choose it again to let everybody hear it. Marked tracks show
+**2nd out** and play there without their sends. When a cell that is not marked takes over on the same track, the notes and echoes
+of the marked one end at once, so that nobody else hears them.
+
+With **The whole mix with them** you also hear Main in your headphones. Other channels of the same device are exactly in time.
+Another device is a little late, so use it for listening and not for exact timing. If it goes away, Main plays on without
+the click and the marked sounds.
+
+The marks last until you open another song or reload the page: mark a guide track again before a show. They are not in the
+song. While a second output is chosen, an export leaves the marked tracks out. It never has the metronome.
+
 ## Give a cell its own start
 
 In **Details…**, open **Start / follow…**. Choose **Grid** for the setting at the top, **Now** for an immediate start,

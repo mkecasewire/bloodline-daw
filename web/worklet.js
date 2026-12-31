@@ -62,6 +62,8 @@ class Player extends AudioWorkletProcessor {
     this.layers = createLayerKeys()
     // How many outlets of the engine are on.
     this.outlets = 0
+    // Whether the engine has a second output.
+    this.second = false
     this.port.onmessage = ({ data }) => {
       if (this.failed) return
       try {
@@ -152,6 +154,9 @@ class Player extends AudioWorkletProcessor {
         message.sources.forEach(({ track, after }, i) => x.bl_outlet(handle, i, track, after ? 2 : 1, message.later))
         for (let i = message.sources.length; i < this.outlets; i++) x.bl_outlet(handle, i, 0, 0, 0)
         this.outlets = message.sources.length
+        return
+      case 'second':
+        if (lend(x, [Uint32Array.from(message.marks)], (ptr, length) => x.bl_second(handle, message.what, ptr, length))) this.second = message.what > 0
         return
       case 'skipLate':
         x.bl_skip_late(handle, message.on)
@@ -473,6 +478,7 @@ class Player extends AudioWorkletProcessor {
       this.next = currentFrame + left.length
       const song = outputs[1]
       for (let i = 0; i < this.outlets; i++) this.engine.outlet(i, song[2 * i], song[2 * i + 1])
+      if (this.second) this.engine.second(outputs[2][0], outputs[2][1])
       this.played?.stream.after()
       for (const bus of this.buses.values()) bus.after(this.engine, left.length)
       this.reference?.apply(left, right, position, this.engine.x.bl_playing(this.engine.handle))
