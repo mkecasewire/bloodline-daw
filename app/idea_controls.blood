@@ -40,7 +40,7 @@ priv fn idea_controls(mut v: ui.View<Msg>, x: Ideas) {
                 block(mut v, 115.0 * at, 6.0, 3.0, 12.0, rgb(TEXT))
                 let clear = invisible(mut v)
                 v.button_box("press", "Calm to busy", .Fill, .Fill, clear, Msg.Idea { action: .Release })
-                describe_slider(mut v, at, "${x.density}%")
+                describe_placed(mut v, at, "${x.density}%", "")
                 for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] {
                     v.on_key(key, ui.Mods {}, Msg.Idea { action: .Nudge { up } })
                 }

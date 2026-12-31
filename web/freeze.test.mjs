@@ -1,14 +1,18 @@
 // Freezing and bouncing with the real app and engine: node --test web/freeze.test.mjs, after node tools/build.mjs
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { A11Y, STRIDE } from './blood-ui/abi.js'
 import { Engine } from './engine.js'
+import { measure as measureSong, readTrack } from './album.js'
 import { createFreezer } from './freeze.js'
+import { createFinish } from './master.js'
+import './thread-worker.mjs'
 import { renderPart } from './render-worker.js'
 import { exportStems } from './stems.js'
 import { drainEffects, instantiate, lend, planSamples, pull } from './wasm.js'
-import { exportFiles, renderMix } from './wav.js'
+import { exportFiles, renderMix, songSpan } from './wav.js'
 
 const RATE = 48000
 const bytes = await readFile(new URL('../dist/engine.wasm', import.meta.url))
@@ -192,6 +196,103 @@ test('without automation a frozen group sounds the same down to -85 dB', async (
   })
   const apart = difference(live, await listen(app))
   assert(apart < -85, `frozen and live differ by ${apart} dB`)
+})
+
+const settingsOf = (app) => ({ ...JSON.parse(new TextDecoder().decode(pull(app.x, Uint8Array, (ptr, n) => app.x.app_export_settings(app.handle, ptr, n)))), format: 'wav', bits: 24 })
+const exported = (app) => exportFiles({ module: engineModule, plan: app.plan(), samples: app.samples, projectRate: RATE, settings: settingsOf(app) })
+
+/** The saved song of `app` as the album reads it. */
+function albumSong(app) {
+  const json = new TextEncoder().encode(JSON.stringify(app.json()))
+  const x = app.x
+  return readTrack({ id: 1, title: 'Song' }, {
+    x,
+    withHiddenApp: (work) => work(x.open_surface(1, 1, 0)),
+    loadInto: (handle, bytes) => lend(x, [bytes], (ptr, n) => x.app_load(handle, ptr, n)),
+    store: { wholeSong: async () => ({ json, samples: app.samples }) },
+  }, new Engine(engineModule, RATE), new AbortController().signal)
+}
+
+/** What Finish for release says of the song and the length of its file. */
+async function finished(app) {
+  const said = {}
+  const finish = createFinish({
+    context: () => ({ sampleRate: RATE }), sample: async (id) => app.samples.get(id), readPlan: async () => app.plan(), readSpan: () => songSpan(settingsOf(app)),
+    send: (step, values) => { if (step === 3) said.loudness = values[0] }, position: () => 0, name: () => 'Song', status() {}, report: assert.fail,
+    settings: () => ({ format: 'wav' }), picture: () => null, loadEngine: async () => readFileSync(new URL('../dist/engine.wasm', import.meta.url)),
+    download: (blob) => (said.frames = blob.arrayBuffer().then((bytes) => new DataView(bytes).getUint32(40, true) / 6)),
+  })
+  await finish.perform(148, 3000)
+  await finish.perform(150, 1)
+  return { ...said, frames: await said.frames }
+}
+
+/** The loudness that the metres show at the end of the song. */
+function played(app) {
+  const engine = engineFor(app)
+  const { x, handle } = engine
+  assert.equal(engine.plan(app.plan()), 0)
+  x.bl_measure(handle, 1)
+  x.bl_play(handle, 0)
+  for (let i = 0; i < 6 * RATE; i += 4096) engine.render(4096)
+  return pull(x, Float32Array, (ptr, n) => x.bl_measured(handle, ptr, n))[4]
+}
+
+test('the metres, the export, the album and Finish for release name one loudness, also of a song over full level', async () => {
+  const app = song(false)
+  for (const gain of [1, 4]) {
+    const json = app.json()
+    json.project.master_gain = gain
+    assert(app.load(json))
+    const { lufs, clippedDb } = await exported(app)
+    assert.equal(clippedDb > 0, gain === 4)
+    const mix = await albumSong(app)
+    const album = (await measureSong(new Engine(engineModule, RATE), mix.blocks, new AbortController().signal)).loudness - 20 * Math.log10(Math.max(1, mix.peak))
+    // What plays is not turned down, and the export says by how much its file is.
+    const all = { metres: played(app) - clippedDb, album, finish: (await finished(app)).loudness }
+    for (const [name, value] of Object.entries(all)) assert(Math.abs(value - lufs) < 0.1, `${name}: ${value}, the export: ${lufs}`)
+  }
+})
+
+test('the album and Finish for release end a song with frozen tracks where its export ends', async () => {
+  const app = song(false)
+  const json = app.json()
+  const [group, audio, notes, { effects: [reverb] }] = json.project.tracks
+  group.effects = []
+  group.gain = 0.1
+  audio.sends = []
+  notes.effects.push({ ...reverb, id: 160, params: reverb.params.with(1, 6) })
+  assert(app.load(json))
+  await turnIntoAudio(app, () => {
+    for (const name of ['Group menu', 'Freeze and flatten', 'Freeze its tracks']) app.press(name)
+  })
+  const { frames } = (await exported(app)).files[0]
+  assert((await listen(app)).frames > frames + RATE)
+  assert.deepEqual([(await albumSong(app)).frames, (await finished(app)).frames], [frames, frames])
+  // The main track fades out for good.
+  const fades = app.json()
+  fades.project.main_lanes = [{ target: 0, param: 0, points: [{ beat: 0, value: 1 }, { beat: 6, value: 0 }] }]
+  assert(app.load(fades))
+  const short = (await exported(app)).files[0].frames
+  assert.equal(short, 3 * RATE)
+  assert.deepEqual([(await albumSong(app)).frames, (await finished(app)).frames], [short, short])
+})
+
+test('a frozen track that its group turns up rings on for as long as it did', async () => {
+  const app = song(false)
+  const json = app.json()
+  const [group, audio, notes, { effects: [reverb] }] = json.project.tracks
+  group.effects = []
+  group.gain = 4
+  audio.sends = []
+  notes.effects.push({ ...reverb, id: 160, params: reverb.params.with(1, 6) })
+  assert(app.load(json))
+  const live = (await exported(app)).files[0].frames
+  await turnIntoAudio(app, () => {
+    for (const name of ['Group menu', 'Freeze and flatten', 'Freeze its tracks']) app.press(name)
+  })
+  const frozen = (await exported(app)).files[0].frames
+  assert(Math.abs(frozen - live) < 0.1 * RATE, `${frozen / RATE} s frozen and ${live / RATE} s live`)
 })
 
 test('an export of frozen tracks is as long as before, also from a song saved with them, and lacks nothing above -100 dB', async () => {

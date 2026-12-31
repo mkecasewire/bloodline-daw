@@ -34,7 +34,7 @@ test "Bloodsynth offers the built sounds only, by family, and names its makers" 
     assert sound_now(r.m, id) == last
     // A song may hold a sound that is not built here. It keeps its number and its name.
     assert r.m.song.set_device_param(id, catalog.BLOODSYNTH_SOUND, 89.0)
-    assert choice_text(catalog.BLOODSYNTH, catalog.BLOODSYNTH_SOUND, 89.0) == "Tape Haze" && sound_now(r.m, id) == 89
+    assert choice_text(NoteNames {}, catalog.BLOODSYNTH, catalog.BLOODSYNTH_SOUND, 89.0) == "Tape Haze" && sound_now(r.m, id) == 89
     r.redraw()
     r.press_button("Open Bloodsynth")
     r.press_button("Licence")

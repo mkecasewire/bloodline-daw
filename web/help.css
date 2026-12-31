@@ -39,6 +39,17 @@ body:has(#guide:not([hidden])) #surface { width: calc((100vw - var(--guide-width
 #guide p { margin: 10px 0 }
 #guide :is(ol, ul) { padding-left: 22px }
 #guide li + li { margin-top: 8px }
+#guide .unseen::before {
+  content: 'New'; margin-right: 6px; padding: 0 5px; border: 1px solid var(--on-ink); color: var(--link-ink); font-size: 12px; font-weight: 600;
+}
+#guide .unseen-bar:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; background: var(--field) }
+#guide .unseen-bar span { flex: 1 0 100% }
+#guide .unseen-bar button {
+  color: inherit; font: inherit; font-size: 13px; padding: 3px 8px; background: var(--button); border: 1px solid var(--button-edge); border-radius: 0; cursor: pointer;
+}
+#guide .unseen-bar button[aria-pressed=true] { border-color: var(--on-ink); background: var(--row-picked) }
+#guide .only-unseen :is(p, li:not(.unseen), :is(ul, ol, h2):not(:has(.unseen, + :is(ul, ol) .unseen))) { display: none }
+#guide .only-unseen li + li { margin-top: 8px }
 #guide table { width: 100%; border-collapse: collapse; font-size: 13px; text-align: left }
 #guide :is(th, td) { padding: 6px 8px; border: 1px solid var(--soft-rule); vertical-align: top }
 #guide th { background: var(--field) }
