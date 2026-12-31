@@ -363,7 +363,7 @@ fn Voice.follow_key(mut v: Voice, b: Block) {
 }
 
 /// Adds one block of this voice to `left` and `right`.
-fn render_voice(mut v: Voice, c: Classic, slow: Slow, shared: Block, poly: Poly, poly_knobs: PolyBlock, mono_knobs: MonoBlock, w: Waves, t: Tables, single: bool, hiss: f32, mut two: [f32; 32], mut four: [f32; 64], mut left: [f32; 16], mut right: [f32; 16]) {
+fn render_voice(mut v: Voice, c: Classic, slow: Slow, shared: Block, poly: Poly, poly_knobs: PolyBlock, mono_knobs: MonoBlock, w: Waves, mut t: Tables, single: bool, hiss: f32, mut two: [f32; 32], mut four: [f32; 64], mut left: [f32; 16], mut right: [f32; 16]) {
     let b = shared
     let q = poly_knobs
     let m = mono_knobs
@@ -494,7 +494,7 @@ fn render_voice(mut v: Voice, c: Classic, slow: Slow, shared: Block, poly: Poly,
         v.env = v.env * std.f32.exp2(FALL * b.dt / b.er)
     }
     if w.on == 1 && uses_filter {
-        let heard = render_waves(mut v, w, t, b, semis, b.sixteenth, glass, mut left, mut right)
+        let heard = render_waves(mut v, w, mut t, b, semis, b.sixteenth, glass, mut left, mut right)
         for i in 0..b.n {
             left[i] += glass[i] * (1.0 - b.blend)
             right[i] += glass[i] * (1.0 - b.blend)
