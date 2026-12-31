@@ -125,7 +125,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         GRANULAR => pick(GRANULAR_TEXTS, i)
         SAMPLED => pick(SAMPLED_TEXTS, if i < 5 { i } else { 5 })
         HARDWARE => pick(HARDWARE_TEXTS, if i < 5 { i } else if index < HARDWARE_NUMBERS { 5 } else { 6 })
-        _ => .None
+        _ => .Some(synthin_control(kind, index)?.text)
     }
 }
 
@@ -283,6 +283,11 @@ pub fn search_words(kind: u32) -> str {
         PHASEBEND => "cz casio 80s digital retro bass"
         STRINGS_SECTION => "orchestra violin viola cello double bass ensemble pizzicato tremolo legato staccato"
         REEDBOX => "harmonica melodica bandoneon squeezebox folk musette"
+        JUNEBUG => "synthin juno 106 chorus analog warm pad strings polysynth 80s"
+        SYNTH80 => "synthin cs-80 analog polysynth brass pad seventies film"
+        JUNIPER => "synthin jupiter 8 analog polysynth pad brass strings arpeggio 80s"
+        MINNOW => "synthin minimoog moog model d analog fat bass lead mono"
+        SIBYL => "synthin prophet 5 analog polysynth sync brass lead bells 80s"
         SIX => "dx7 fm syx sysex 80s electric piano bells yamaha"
         BLOODSYNTH => "piano harpsichord strings real orchestra guitar brass keys"
         DRIP => "chiptune 8-bit retro presets arpeggio bass lead pad pluck bells drums"

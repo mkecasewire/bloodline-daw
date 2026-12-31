@@ -73,7 +73,10 @@ export function alreadyHere(rows, song, matched = new Set()) {
   return here
 }
 
-/** Compare with the whole backup, including unchecked rows and those never reached after a failure. */
+/** The songs that count when bringing back: the chosen ones, and those that are not here though nobody chose them. */
+export const wantedSongs = (rows) => rows.filter(({ chosen, same }) => chosen || !same).map(({ song }) => song)
+
+/** Compare with all `wantedSongs`, including unchecked rows and those never reached after a failure. */
 export function broughtSummary(all, stored) {
   const total = all.length
   if (!total) return 'Done.'
