@@ -142,6 +142,9 @@ and [Drums](drums.md) about the drum machine, the drum synth and the acoustic dr
   them fade naturally.
 - **Voices** sings, from a quiet choir to a talking robot.
 - **Bass line** plays one note at a time through a steep filter, for acid house and other sliding basses.
+- **Bass guitar** models four or five strings played with **Fingers**, **Pick**, **Slap**, **Pop**, **Auto slap** or
+  **Key switches**. Move **Pickup** and **Tone**, pick **Flatwound** or **Roundwound** strings, adjust **Age** and **Palm mute**,
+  and choose **Hammer-on** or **Slide** when notes overlap on the same string.
 - **Transitions** fills a note with a sweep or drum roll.
 
 ## Try the sound with the keys below

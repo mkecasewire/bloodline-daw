@@ -343,7 +343,7 @@ export const PANELS = [
     ({ name: 'notes ' + lane, open: [notes, 'Edit notes', `Show ${lane} under the notes`], after: ['Show velocity under the notes'] })),
   { name: 'instrument Acoustic drums, hat', open: [...instrument('Acoustic drums').open, { click: 'Hat' }] },
   panel('programs of a hardware synth', notes, 'Use instrument: Hardware synth', 'Programs of the hardware synth…'),
-  ...['Synth', 'Sampler', 'Drum machine', 'FM synth', 'Wavetable', 'Organ', 'Electric piano', 'Strings', 'Granular', 'Voices', 'Winds and brass', 'Bass line', 'Drum synth', 'Phase synth', 'Chip', 'Accordion', 'Harmonics', 'Transitions', 'Struck', 'Drone', 'Kick maker', 'Acoustic drums', 'Bloodsynth', 'Drip Synth', 'Six operators', 'Four sounds', 'Piano', 'Hardware synth'].map(instrument),
+  ...['Synth', 'Sampler', 'Drum machine', 'FM synth', 'Wavetable', 'Organ', 'Electric piano', 'Strings', 'Granular', 'Voices', 'Winds and brass', 'Bass line', 'Drum synth', 'Phase synth', 'Chip', 'Accordion', 'Harmonics', 'Transitions', 'Struck', 'Drone', 'Kick maker', 'Acoustic drums', 'Bloodsynth', 'Drip Synth', 'Six operators', 'Four sounds', 'Piano', 'Bass guitar', 'Hardware synth'].map(instrument),
   { name: 'instrument Bloodsynth, brass and voices', open: [...instrument('Bloodsynth').open, { click: 'Brass and voices' }] },
   { name: 'instrument Drip Synth, a kit', open: [...instrument('Drip Synth').open, { click: 'Drums', about: 'Group' }, { click: 'Kit dusty crate' }], after: [undo] },
   ...['2', '3'].map((page) => ({ name: `instrument Drip Synth, page ${page}`, open: [...instrument('Drip Synth').open, ...Array(page - 1).fill({ maybe: 'More' })] })),

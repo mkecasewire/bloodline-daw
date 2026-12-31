@@ -186,14 +186,16 @@ pub const KICK: u32 = 127
 pub const VECTOR: u32 = 128
 /// A piano with its pedals, its lid and its mechanics; see `pianoforte.blood`. `PIANO` is the electric one.
 pub const PIANOFORTE: u32 = 129
+/// A four- or five-string bass guitar with fingers, pick, slap and pop.
+pub const BASSGUITAR: u32 = 132
 /// Sweeps that fit between two notes or parts.
 pub const TRANSITIONS: u32 = 119
 /// Every kind of instrument that the engine runs.
-pub const INSTRUMENTS: [u32; 28] = [
+pub const INSTRUMENTS: [u32; 29] = [
     SYNTH, SAMPLER, DRUMS, FM, WAVETABLE, ORGAN, PIANO,
     STRINGS, GRANULAR, SAMPLED, ACID, CHOIR, DRUM_SYNTH, WINDS,
     ADDITIVE, CHIP, ACOUSTIC_KIT, TRANSITIONS, STRUCK, DRONE, PHASEBEND, REEDBOX, BLOODSYNTH, DRIP, SIX,
-    KICK, VECTOR, PIANOFORTE,
+    KICK, VECTOR, PIANOFORTE, BASSGUITAR,
 ]
 
 /// One parameter of a kind. Its index is its position in `params`, and never changes.
@@ -300,6 +302,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         ORGAN => .Some("Organ")
         PIANO => .Some("Electric piano")
         PIANOFORTE => .Some("Piano")
+        BASSGUITAR => .Some("Bass guitar")
         SYNTH => .Some("Synth")
         SAMPLER => .Some("Sampler")
         DRUMS => .Some("Drum machine")
@@ -414,6 +417,7 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         BLOODSYNTH => if index.to_u64() < BLOODSYNTH_PARAMS.len() { .Some(BLOODSYNTH_PARAMS[index.to_u64()].clone()) } else { .None }
         SIX => six_param(index)
         PIANOFORTE => if index.to_u64() < PIANOFORTE_PARAMS.len() { .Some(PIANOFORTE_PARAMS[index.to_u64()].clone()) } else { .None }
+        BASSGUITAR => bass_guitar_param(index)
         VECTOR => if index.to_u64() < VECTOR_PARAMS.len() { .Some(VECTOR_PARAMS[index.to_u64()].clone()) } else { .None }
         REEDBOX => if index.to_u64() < REEDBOX_PARAMS.len() { .Some(REEDBOX_PARAMS[index.to_u64()].clone()) } else { .None }
         WINDS => if index.to_u64() < WINDS_PARAMS.len() { .Some(WINDS_PARAMS[index.to_u64()].clone()) } else { .None }

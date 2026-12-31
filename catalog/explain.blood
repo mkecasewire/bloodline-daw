@@ -107,6 +107,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         SIX => explain_six(index)
         VECTOR => explain_vector(index)
         PIANOFORTE => pick(PIANOFORTE_TEXTS, i)
+        BASSGUITAR => pick(BASSGUITAR_TEXTS, i)
         GRANULAR => pick(GRANULAR_TEXTS, i)
         SAMPLED => pick(SAMPLED_TEXTS, if i < 5 { i } else { 5 })
         HARDWARE => pick(HARDWARE_TEXTS, if i < 5 { i } else if index < HARDWARE_NUMBERS { 5 } else { 6 })
@@ -263,6 +264,7 @@ pub fn search_words(kind: u32) -> str {
         BLOODSYNTH => "piano harpsichord strings real orchestra guitar brass keys"
         DRIP => "chiptune 8-bit retro presets arpeggio bass lead pad pluck bells drums"
         PIANOFORTE => "grand upright felt acoustic real keys keyboard classical ballad"
+        BASSGUITAR => "electric bass guitar fingers pick slap pop flatwound roundwound funk rock"
         VECTOR => "vector morph joystick square corners blend pad"
         STOPPER => "tape stop record vinyl turntable brake spin back rewind slow down"
         LOOPER => "loop pedal record overdub layers live repeat"
@@ -966,6 +968,21 @@ priv const STRUCK_TEXTS: [str; 16] = [
     "The second body, which you hear when you turn up Morph.",
     "Blends from the first body to the second. In the middle lies one that does not exist; start at 0%.",
     "How large the body is. Up moves the overtones closer together and down spreads them; the note stays the same. Start at 100%.",
+    LEVEL_TEXT,
+]
+
+priv const BASSGUITAR_TEXTS: [str; 12] = [
+    "Four strings reach down to E, five add a low B below it. Start with 4 strings.",
+    "How the bass is played: Fingers are round, Pick is crisp, Slap and Pop bite, Auto slap slaps hard notes, and Key switches lets C0 to D#0 choose.",
+    "Where the pickup sits along the string. Low values are closer to the bridge and growl; high values are warmer and rounder. Start at 18%.",
+    "The passive knob on the bass. Down rolls off the top for a warm sound, up opens it up; start at 65%.",
+    "Smooth flatwound strings are dark and warm; ribbed roundwound strings are brighter and bite more.",
+    "How worn the strings are. New ones ring bright and crisp; old ones lose their edge and sound mellow. Start at 20%.",
+    "Rests the hand lightly near the bridge to shorten the notes and give them a thud. Leave it at 0% for open playing.",
+    "What happens when a new note overlaps one already ringing on the same string: Hammer-on pulls cleanly to the next note, Slide glides there.",
+    "How long the note takes to move to the next pitch when Overlap is set to Slide. Short is quick, long is slow; start at 65 ms.",
+    "The small scrape and click of fingers and frets. Down to 0% removes it completely; start at 25%.",
+    "How long an open note rings before it fades away. Short suits tight parts, long holds slow lines; start at 3.8 s.",
     LEVEL_TEXT,
 ]
 

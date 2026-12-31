@@ -13,6 +13,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Ten good ones to start with
 
+- **Play a four- or five-string Bass guitar.** Switch between fingers, pick, slap, pop, auto slap and key switches; move the
+  pickup and tone, choose flatwound or roundwound strings, add palm mute, hammer-ons, slides and fret noise. See
+  [Instruments](instruments.md).
 - **Learn Bloodline with short tours.** A small box says one thing to do in the real app and goes on once you've done
   it. [First steps…](app) See [Your first song](README.md).
 - **Start in a style.** Begin with a beat, a whole song, a voice track, empty loops or one of eight styles, from house
