@@ -179,14 +179,16 @@ pub const SIX: u32 = 126
 pub const KICK: u32 = 127
 /// Four waves in the corners of a square, and a point that wanders between them.
 pub const VECTOR: u32 = 128
+/// Violins, violas, cellos and basses that play together.
+pub const STRINGS_SECTION: u32 = 131
 /// Sweeps that fit between two notes or parts.
 pub const TRANSITIONS: u32 = 119
 /// Every kind of instrument that the engine runs.
-pub const INSTRUMENTS: [u32; 27] = [
+pub const INSTRUMENTS: [u32; 28] = [
     SYNTH, SAMPLER, DRUMS, FM, WAVETABLE, ORGAN, PIANO,
     STRINGS, GRANULAR, SAMPLED, ACID, CHOIR, DRUM_SYNTH, WINDS,
     ADDITIVE, CHIP, ACOUSTIC_KIT, TRANSITIONS, STRUCK, DRONE, PHASEBEND, REEDBOX, BLOODSYNTH, DRIP, SIX,
-    KICK, VECTOR,
+    KICK, VECTOR, STRINGS_SECTION,
 ]
 
 /// One parameter of a kind. Its index is its position in `params`, and never changes.
@@ -312,6 +314,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         DRIP => .Some("Drip Synth")
         SIX => .Some("Six operators")
         VECTOR => .Some("Four sounds")
+        STRINGS_SECTION => .Some("String section")
         ACOUSTIC_KIT => .Some("Acoustic drums")
         ACID => .Some("Bass line")
         DRUM_SYNTH => .Some("Drum synth")
@@ -402,6 +405,7 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         BLOODSYNTH => if index.to_u64() < BLOODSYNTH_PARAMS.len() { .Some(BLOODSYNTH_PARAMS[index.to_u64()].clone()) } else { .None }
         SIX => six_param(index)
         VECTOR => if index.to_u64() < VECTOR_PARAMS.len() { .Some(VECTOR_PARAMS[index.to_u64()].clone()) } else { .None }
+        STRINGS_SECTION => if index.to_u64() < SECTION_PARAMS.len() { .Some(SECTION_PARAMS[index.to_u64()].clone()) } else { .None }
         REEDBOX => if index.to_u64() < REEDBOX_PARAMS.len() { .Some(REEDBOX_PARAMS[index.to_u64()].clone()) } else { .None }
         WINDS => if index.to_u64() < WINDS_PARAMS.len() { .Some(WINDS_PARAMS[index.to_u64()].clone()) } else { .None }
         DRUM_SYNTH => drum_synth_param(index)

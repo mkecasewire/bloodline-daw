@@ -242,6 +242,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Find and make sounds
 
+- **Play a whole string orchestra.** Choose **String section** on an instrument track for violins, violas, cellos and basses with up to
+  sixteen players a note: long, short, plucked or trembling. The modulation wheel bows harder, and with **Divide** a chord is shared out
+  among the groups. Eighteen sounds to start from. Read more in [Choose an instrument](instruments.md).
 - **Say what is wrong and get a chain for it.** Forty ready chains are named after what they repair or do, such as **Voice sounds
   thin**, **Room is too large** and **Drums further back**. Press Ctrl+K and type `thin` or `muddy`, then turn the two or three macros that
   come along. [Ready chains of effects…](app) Read more in [Effects](effects.md).

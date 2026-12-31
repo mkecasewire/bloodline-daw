@@ -145,6 +145,11 @@ priv fn tune_simply(mut words: Vec<f64>, kind: u32) {
         for index in [catalog.REEDBOX_REGISTER, catalog.REEDBOX_BRIGHT, catalog.REEDBOX_AIR, catalog.REEDBOX_CLICK, catalog.REEDBOX_WHEEL] {
             words[at + index.to_u64()] = 0.0
         }
+    } else if kind == catalog.STRINGS_SECTION {
+        // One player with a straight, soft tone.
+        for index in [catalog.SECTION_BRIGHT, catalog.SECTION_VIBRATO, catalog.SECTION_ROSIN, catalog.SECTION_BODY, catalog.SECTION_TIMING] { words[at + index.to_u64()] = 0.0 }
+        words[at + catalog.SECTION_PLAYERS.to_u64()] = 1.0
+        words[at + catalog.SECTION_ATTACK.to_u64()] = 0.005
     } else if kind == catalog.TRANSITIONS {
         words[at + catalog.TRANSITION_WIDTH.to_u64()] = 0.0
         words[at + catalog.TRANSITION_ROUGH.to_u64()] = 0.0

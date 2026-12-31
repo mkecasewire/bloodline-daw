@@ -227,6 +227,7 @@ Click the small keys beside **FX** on a track to open its instrument. Click the 
 | **Phase synth**, **Harmonics** | Glassy keys, hollow basses and sounds that change slowly |
 | **Bass line** | Sliding, squelching basses |
 | **Organ**, **Electric piano**, **Strings** | Keys, and plucked or struck sounds |
+| **String section** | Violins, violas, cellos and basses with up to sixteen players a note: long, short, plucked or trembling |
 | **Struck** | Bells, bars, bowls, glass and plates |
 | **Accordion** | Accordion, harmonica and melodica |
 | **Winds and brass** | Flutes, reeds and brass, alone with slurs or as a section |

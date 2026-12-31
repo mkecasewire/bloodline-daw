@@ -60,6 +60,7 @@ pub fn sound_group(kind: u32, index: u32) -> str {
         SIX => if index.to_u64() < IN_SIX.len() { placed(IN_SIX, index) } else { placed(IN_SIX_MORE, index - IN_SIX.len().to_u32()) }
         VECTOR => if index.to_u64() < IN_VECTOR.len() { placed(IN_VECTOR, index) } else { placed(IN_VECTOR_MORE, index - IN_VECTOR.len().to_u32()) }
         REEDBOX => if index < preset_count(REEDBOX) { "Winds" } else { "" }
+        STRINGS_SECTION => if index == 3 { "Pluck" } else if index < preset_count(STRINGS_SECTION) { "Strings" } else { "" }
         KICK => kick_group(index)
         DRUMS | DRUM_SYNTH | ACOUSTIC_KIT => "Drums"
         _ => ""

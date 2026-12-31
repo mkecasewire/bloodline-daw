@@ -105,6 +105,7 @@ priv fn pure(kind: u32) -> Instrument {
     if kind == CHOIR { return one_singer(48_000.0) }
     if kind == SIX { return make(SIX, 48_000.0) }
     if kind == VECTOR { return vector_still(48_000.0, []) }
+    if kind == STRINGS_SECTION { return still_section(48_000.0, []) }
     if kind == CHIP { return chip(48_000.0, [(catalog.CHIP_WAVE, 1.0), (catalog.CHIP_SMOOTH, 1.0), (catalog.CHIP_LEVEL, 0.1), (catalog.CHIP_SUSTAIN, 1.0)]) }
     if kind == REEDBOX {
         let i = make(REEDBOX, 48_000.0)
@@ -145,6 +146,7 @@ priv fn level_of(kind: u32) -> u32 {
     if kind == TRANSITIONS { return catalog.TRANSITION_LEVEL }
     if kind == WINDS { return catalog.WINDS_LEVEL }
     if kind == REEDBOX { return catalog.REEDBOX_LEVEL }
+    if kind == STRINGS_SECTION { return catalog.SECTION_LEVEL }
     if kind == ACID { return catalog.ACID_LEVEL }
     if kind == DRUM_SYNTH { return catalog.PAD_LEVEL }
     if kind == ACOUSTIC_KIT { return catalog.AK_LEVEL }

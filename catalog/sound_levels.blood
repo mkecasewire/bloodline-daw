@@ -21,6 +21,7 @@ pub fn level_setting(kind: u32) -> Option<u32> {
         DRONE => DRONE_LEVEL
         PHASEBEND => PHASE_LEVEL
         REEDBOX => REEDBOX_LEVEL
+        STRINGS_SECTION => SECTION_LEVEL
         BLOODSYNTH => BLOODSYNTH_LEVEL
         SIX => SIX_LEVEL
         VECTOR => VECTOR_LEVEL
