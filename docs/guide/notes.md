@@ -108,7 +108,7 @@ to give it a name, or use [Name the keys…](app). A list opens with that key re
 
 Tick **Key switch** for a key that chooses how the instrument plays, such as legato or short notes. Notes on it lie in a row
 of their own at the bottom. They stay on their key when you transpose, change or move notes to another key, and stay
-in time when you quantise, so they still come before the notes they are for. Drag one to put it on another key switch.
+in time when you quantise or choose a groove, so they still come before the notes they are for. Drag one to put it on another key switch.
 
 ## Step by step
 
@@ -299,7 +299,7 @@ Each of the three voices has four settings, and is silent while its **Level** is
 - **Line** plays the line **As it is**, **Upside down** around its first note, or **Half as fast** with notes twice as long.
 
 A new line begins after a pause of two beats. A voice that is half as fast takes the first 32 beats of each line, so that it does not
-fall further and further behind. **Fit the chords** moves notes of the voices that rub against a chord of the song to the nearest
+fall further and further behind. The panel says so while a line goes on for longer. **Fit the chords** moves notes of the voices that rub against a chord of the song to the nearest
 note of that chord. Clips in the launcher have no place in the song, so there only the key counts.
 
 The voices end with **Stop**, and in the launcher with the end of their clip. In the arrangement they go on after the last clip until

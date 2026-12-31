@@ -155,14 +155,14 @@ export function movieTags(tags, box) {
   const text = (name, value) => (value ? [item(name, 1, utf8(String(value)))] : [])
   const pair = (a, b) => Uint8Array.of(0, 0, a >> 8, a, b >> 8, b, 0, 0)
   const bpm = Math.round(tags.bpm || 0)
-  const free = (name, value) => (value ? [box('----', box('mean', big(0), utf8('com.apple.iTunes')), box('name', big(0), utf8(name)), box('data', big(1), big(0), utf8(value)))] : [])
+  const named = (name, value) => (value ? [box('----', box('mean', big(0), utf8('com.apple.iTunes')), box('name', big(0), utf8(name)), box('data', big(1), big(0), utf8(value)))] : [])
   return [
-    ...text('©nam', tags.title), ...text('©ART', tags.artist), ...text('©alb', tags.album), ...text('©day', tags.year),
+    ...text('©nam', tags.title), ...text('©ART', tags.artist), ...text('©alb', tags.album), ...text('©day', tags.year), ...text('©wrt', tags.composer),
     ...(tags.track || tags.episode ? [item('trkn', 0, pair(tags.track || tags.episode, tags.tracks))] : []),
     ...(bpm ? [item('tmpo', 21, Uint8Array.of(bpm >> 8, bpm))] : []),
-    ...free('initialkey', tags.key), ...text('©wrt', tags.composer), ...text('©gen', tags.genre), ...text('cprt', tags.copyright),
+    ...named('initialkey', tags.key), ...text('©gen', tags.genre), ...text('cprt', tags.copyright),
     ...(advisory(tags) ? [item('rtng', 21, Uint8Array.of(advisory(tags)))] : []),
-    ...free('LYRICIST', tags.lyricist), ...free('LANGUAGE', tags.language), ...free('ISRC', tags.isrc),
+    ...named('LYRICIST', tags.lyricist), ...named('LANGUAGE', tags.language), ...named('ISRC', tags.isrc),
     ...(tags.picture ? [item('covr', 13, tags.picture.data)] : []),
   ]
 }

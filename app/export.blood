@@ -170,6 +170,7 @@ pub struct ExportState {
     priv typed: bool = false
     // The state of the song that the fields show.
     priv details_seen: u64 = 0
+    // What is remembered on this computer for songs without details, never what only the open song says.
     priv last_artist: str = ""
     priv last_album: str = ""
     /// Bit mask of optional compressed formats the browser can write (`FORMAT_OPUS`, `FORMAT_AAC`).
@@ -211,6 +212,9 @@ priv struct SavedExportPrefs {
     place: bool = true
     artist: str = ""
     album: str = ""
+    // Those above belong to the song that was open. Older choices have only them.
+    own_artist: Option<str> = .None
+    own_album: Option<str> = .None
 }
 
 /// A part of the song that becomes a file of its own. The tempo is 0 if it changes on the way.
@@ -254,11 +258,14 @@ priv struct ExportRequest {
     markers: Vec<ExportMarker>
     title: str
     artist: str
+    own_artist: str
+    own_album: str
     album: str
     year: str
     key: str
     bpm: f64
     number: u32
+    // The credits fill in an empty artist, composer and code. The code belongs to the whole recording, so a part or a video goes without it.
     composer: str
     lyricist: str
     genre: str
@@ -376,8 +383,8 @@ pub fn Model.load_export_prefs(mut m: Model, json: [u8]) -> bool {
     m.export_ui.with_film = saved.with_film
     m.export_ui.film_plain = saved.film_plain
     m.export_ui.no_place = !saved.place
-    m.export_ui.last_artist = session.detail_words(saved.artist)
-    m.export_ui.last_album = session.detail_words(saved.album)
+    m.export_ui.last_artist = session.detail_words(saved.own_artist.clone() ?? saved.artist)
+    m.export_ui.last_album = session.detail_words(saved.own_album.clone() ?? saved.album)
     if !m.export_ui.typed { m.fill_details() }
     m.stale = true
     true
@@ -592,6 +599,9 @@ priv fn clear_export_result(mut e: ExportState) {
         e.note = ""
     }
 }
+
+/// The artist that is remembered on this computer, not that of the open song.
+pub fn Model.known_artist(m: Model) -> str { m.export_ui.last_artist.clone() }
 
 /// Types into one of the details.
 pub fn Model.type_export(mut m: Model, field: ExportDetail, change: ui.FieldChange) {
@@ -886,23 +896,28 @@ pub fn Model.export_settings_json(m: Model) -> str {
         place: !m.export_ui.no_place
         markers: [ExportMarker { name: x.name.clone(), s: session.beats_to_seconds(x.beat, m.bpm()) } for x in m.song.project().markers]
         title: m.export_ui.title.value.clone()
-        artist: m.export_ui.artist.value.clone()
+        artist: m.detail_artist()
+        own_artist: m.export_ui.last_artist.clone()
         album: m.export_ui.album.value.clone()
+        own_album: m.export_ui.last_album.clone()
         year: export_year(m.export_ui)
         key: export_key(m.export_ui)
         bpm: steady_bpm(m, first, session.seconds_to_beats(end_s, m.bpm()))
         number: song_number(m.export_ui)
-        composer: session.detail_words(m.export_ui.composer.value)
+        composer: m.detail_composer()
         lyricist: session.detail_words(m.export_ui.lyricist.value)
         genre: session.detail_words(m.export_ui.genre.value)
         language: language_code(m.export_ui.language.value)
         copyright: session.detail_words(m.export_ui.copyright.value)
-        isrc: session.isrc_of(m.export_ui.isrc.value) ?? ""
+        isrc: m.export_isrc()
         explicit: explicit_word(m.export_ui.explicit).lower()
         lyrics: m.export_words()
         sheet: m.details_text()
     })
 }
+
+// The code that the files get, or nothing.
+fn Model.export_isrc(m: Model) -> str { if m.export_effective_range() is .Song && !m.export_is_film() && !m.export_ui.stems { m.detail_isrc() } else { "" } }
 
 /// Formats a byte count cleanly for display.
 pub fn format_bytes(bytes: u64) -> str {
@@ -951,7 +966,7 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
     let words_row = !m.song.lyrics().is_empty()
     let film_h = if !film_row { 0.0 } else if e.film_note.is_empty() { 34.0 } else { 58.0 }
     let as_is = if m.export_finer() { m.as_they_are() } else { "" }
-    let h = film_h + if words_row { 34.0 } else { 0.0 } + if is_film { -34.0 } else { 0.0 } + 330.0 + 34.0 + if silent.is_empty() { 0.0 } else { 24.0 } + if is_loop { 32.0 } else { 0.0 } + if is_parts { 34.0 } else { 0.0 } + if e.stems { -34.0 } else { 68.0 } + if lossless && lossy { 34.0 } else { 0.0 } + if placed { 34.0 } else { 0.0 } + if m.can_be_finer() { 34.0 } else { 0.0 } + if as_is.is_empty() { 0.0 } else { 24.0 }
+    let h = film_h + if words_row { 34.0 } else { 0.0 } + if is_film { -34.0 } else { 0.0 } + 330.0 + 34.0 + 26.0 + if silent.is_empty() { 0.0 } else { 24.0 } + if is_loop { 32.0 } else { 0.0 } + if is_parts { 34.0 } else { 0.0 } + if e.stems { -34.0 } else { 68.0 } + if lossless && lossy { 34.0 } else { 0.0 } + if placed { 34.0 } else { 0.0 } + if m.can_be_finer() { 34.0 } else { 0.0 } + if as_is.is_empty() { 0.0 } else { 24.0 }
 
     panel(mut v, m, (m.w - EXPORT_W) / 2.0, std.f64.max(40.0, (m.h - h) / 2.0), EXPORT_W, h) { mut v =>
         let pad = ui.Insets { left: 16.0, top: 14.0, right: 16.0, bottom: 14.0 }
@@ -1174,6 +1189,7 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
                         export_choice(mut v, "n10", "\u{2212}1 dB", e.normalize && e.target_tenths == -10, running, 56.0, Msg.ExportAct { act: .Normalize { on: true, target_tenths: -10 } })
                         export_choice(mut v, "n30", "\u{2212}3 dB", e.normalize && e.target_tenths == -30, running, 56.0, Msg.ExportAct { act: .Normalize { on: true, target_tenths: -30 } })
                     }
+                    if !m.export_is_film() && m.export_effective_range() is .Song { button(mut v, "speech", "For speech\u{2026}", if running { .Off } else { .Plain }, 92.0, 24.0, false, Msg.ExportAct { act: .Details { on: true } }) }
                 }
             }
 
@@ -1227,6 +1243,9 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
             }
 
             v.space()
+
+            // The row below is full.
+            v.row("band", ui.Box { h: px(26.0) }) { mut v => if !running { button(mut v, "click", "Click for the band…", .Plain, 128.0, 26.0, false, Msg.Band { msg: .Open }) } }
 
             // Action buttons
             v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>

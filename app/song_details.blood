@@ -58,11 +58,38 @@ priv fn detail_hint(detail: ExportDetail) -> str {
 
 priv fn put_detail(mut field: ui.TextField, text: str) { if field.value != text { field.set(text) } }
 
+// What the fields begin with. The credits stay out of them, so that their names are never kept a second time.
+priv fn Model.shown_details(m: Model) -> session.SongDetails {
+    m.song.project().details.clone() ?? session.SongDetails {
+        artist: if m.song.credits().artist.is_empty() { m.export_ui.last_artist.clone() } else { "" }, album: m.export_ui.last_album.clone()
+    }
+}
+
+// What a field has, and otherwise something else. The files take that from the credits.
+fn typed_or(typed: str, other: str) -> str {
+    let own = session.detail_words(typed)
+    if own.is_empty() { other.clone() } else { own }
+}
+fn Model.detail_artist(m: Model) -> str { typed_or(m.export_ui.artist.value, m.song.credits().artist) }
+fn Model.detail_composer(m: Model) -> str { typed_or(m.export_ui.composer.value, m.song.credits().composer()) }
+fn Model.detail_isrc(m: Model) -> str { session.isrc_of(m.export_ui.isrc.value) ?? m.song.credits().isrc_code() }
+
+// What the files take from the credits, because the fields do not have it.
+priv fn Model.from_credits(m: Model) -> str {
+    let e = m.export_ui
+    let c = m.song.credits()
+    let out: Vec<str> = []
+    if e.artist.value.trim().is_empty() && !c.artist.is_empty() { out.push("Artist: ${c.artist}") }
+    if e.composer.value.trim().is_empty() && !c.composer().is_empty() { out.push("Composer: ${c.composer()}") }
+    if session.isrc_of(e.isrc.value).is_none() && !m.export_isrc().is_empty() { out.push("ISRC: ${m.export_isrc()}") }
+    std.text.join(out, "  \u{00b7}  ")
+}
+
 /// Fills the fields from the song. One without details begins with its name and the artist and album that are remembered.
 pub fn Model.fill_details(mut m: Model) {
     let p = m.song.project()
     let name = if p.name == "Untitled" { "" } else { p.name.clone() }
-    let d = p.details.clone() ?? session.SongDetails { artist: m.export_ui.last_artist.clone(), album: m.export_ui.last_album.clone() }
+    let d = m.shown_details()
     let rev = m.song.revision()
     put_detail(mut m.export_ui.title, if d.title.is_empty() { name } else { d.title })
     put_detail(mut m.export_ui.artist, d.artist)
@@ -85,7 +112,7 @@ pub fn Model.fill_details(mut m: Model) {
 pub fn Model.keep_details(mut m: Model) {
     if !m.export_ui.typed || m.taking() || m.cell_taking() || m.release.running { return }
     let p = m.song.project()
-    let old = p.details.clone() ?? session.SongDetails {}
+    let old = m.shown_details()
     let e = m.export_ui
     let title = session.detail_words(e.title.value)
     let next = session.SongDetails {
@@ -107,8 +134,9 @@ pub fn Model.keep_details(mut m: Model) {
         if detail_wrong(e, detail) { wrong.push(name.clone()) }
     }
     if !wrong.is_empty() { m.notice = "Not kept, because the form is wrong: ${std.text.join(wrong, ", ")}." }
-    m.export_ui.last_artist = next.artist.clone()
-    m.export_ui.last_album = next.album.clone()
+    // Only what the person typed is remembered for other songs, not what an opened song came with.
+    if next.artist != old.artist { m.export_ui.last_artist = next.artist.clone() }
+    if next.album != old.album { m.export_ui.last_album = next.album.clone() }
     let _ = m.song.set_song_details(next)
     m.fill_details()
 }
@@ -138,12 +166,12 @@ pub fn Model.details_text(m: Model) -> str {
     let code = language_code(e.language.value)
     let typed = export_key(e)
     let rows = [
-        ("Title", if title.is_empty() { p.name.clone() } else { title }), ("Artist", session.detail_words(e.artist.value))
+        ("Title", if title.is_empty() { p.name.clone() } else { title }), ("Artist", m.detail_artist())
         ("Album", session.detail_words(e.album.value)), ("Track number", if number == 0 { "" } else { "$number" })
-        ("Composer", session.detail_words(e.composer.value)), ("Lyricist", session.detail_words(e.lyricist.value))
+        ("Composer", m.detail_composer()), ("Lyricist", session.detail_words(e.lyricist.value))
         ("Year", export_year(e)), ("Genre", session.detail_words(e.genre.value))
         ("Language", if code.is_empty() { "" } else { session.detail_words(e.language.value) }), ("Copyright", session.detail_words(e.copyright.value))
-        ("ISRC", session.isrc_of(e.isrc.value) ?? ""), ("Explicit", explicit_word(e.explicit)), ("Length", length)
+        ("ISRC", m.detail_isrc()), ("Explicit", explicit_word(e.explicit)), ("Length", length)
         ("Tempo", if low == high { "${short_number(low, 2)} BPM" } else { "${short_number(low, 2)} to ${short_number(high, 2)} BPM" })
         ("Key", if typed.is_empty() { m.song_key_text() } else { typed }),
     ]
@@ -156,7 +184,7 @@ priv fn explicit_word(explicit: Option<bool>) -> str { match explicit { .None =>
 pub fn Model.details_left_out(m: Model) -> Vec<str> {
     let e = m.export_ui
     let out: Vec<str> = []
-    let isrc = session.isrc_of(e.isrc.value).is_some()
+    let isrc = !m.detail_isrc().is_empty()
     if m.export_is_film() {
         if e.webm { out.push("A WebM video keeps only the title.") }
         else if e.words || isrc { out.push("A video keeps no ISRC and no words.") }
@@ -193,7 +221,8 @@ pub fn draw_details(mut v: ui.View<Msg>, m: Model) {
     let speech = m.export_effective_range() is .Song && !m.export_is_film() && !e.dawproject
     let lost = m.details_left_out()
     let has_words = !m.song.lyrics().is_empty()
-    let h = 430.0 + if speech { 68.0 } else { 0.0 } + if has_words { 34.0 } else { 0.0 } + 22.0 * lost.len().to_f64()
+    let credited = m.from_credits()
+    let h = 430.0 + if credited.is_empty() { 0.0 } else { 24.0 } + if speech { 68.0 } else { 0.0 } + if has_words { 34.0 } else { 0.0 } + 22.0 * lost.len().to_f64()
     panel(mut v, m, (m.w - EXPORT_W) / 2.0, std.f64.max(40.0, (m.h - h) / 2.0), EXPORT_W, h) { mut v =>
         let pad = ui.Insets { left: 16.0, top: 14.0, right: 16.0, bottom: 14.0 }
         v.stack("dialog", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -250,6 +279,7 @@ pub fn draw_details(mut v: ui.View<Msg>, m: Model) {
                     export_toggle(mut v, "on", "Words in the file", e.words, false, 126.0, Msg.ExportAct { act: .Words { on: !e.words } })
                 }
             }
+            if !credited.is_empty() { v.text_box("credits", "From Credits  \u{00b7}  $credited", .Fill, px(16.0), label_style) }
             for i in 0..lost.len() { v.col_ix(i, ui.Box { h: px(14.0) }) { mut v => line(mut v, "lost", lost[i], 11.0, 0, TEXT) } }
             v.space()
             let wrong = [detail_hint(x) for x in [ExportDetail.Number, .Year, .Language, .Key, .Isrc, .Episode] if detail_wrong(e, x)]

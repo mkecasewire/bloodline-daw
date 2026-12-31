@@ -26,6 +26,23 @@ even if the download succeeded. **Stop** ends an export without a file.
 
 For more control over loudness, choose [Finish for release…](finish.md).
 
+## Credits
+
+Open the project menu and choose **Finish and share › Credits…**. Everything there is optional.
+
+- **Add the tracks** makes a row for each track that plays, so you only fill in who played it. Tick what else each person did.
+  **Share %** is a part of the writing. Bloodline says when the shares do not add up to 100.
+- **Add the recordings in use** lists the samples, with room for their licence.
+- **Copy as text**, **Print…** and **Save as CSV** make a credit sheet. Rows without a name stay off it.
+
+**Close** keeps what you typed, and Undo takes it back. Names you typed are offered again in this browser until you choose
+**Forget the names typed on this computer**.
+
+Files you export carry the artist, those who wrote as composer, and the ISRC. The ISRC belongs to the whole recording, so a loop, a part or a
+video goes without it. [A page to listen…](app) leaves the credits out unless you tick them. **Save a copy** and a song
+shared as a file keep them, as the copy may be your only one: untick **Keep the credits** before you hand it on. Sent tracks and templates
+never hold them. A backup of all songs and the copies in a folder you chose do.
+
 ## Finer sound
 
 Distortion, limiters and synths make overtones that are too high for the song's sample rate. Some of them come back as harsh tones that
@@ -44,7 +61,8 @@ Choose [New from template…](app), then **Podcast**. Record the host and guest 
 an equaliser, compressor and de-esser. Drop a recording on **Music**. The voices turn the music down as they speak.
 
 Press **Shift+M** at the start of each chapter and name it. Export the **Whole mix** of the whole song.
-Open **Details…** to enter the author as **Artist**, set the episode number and add a picture.
+Click **For speech…** to choose the level that podcasts want. There you also enter the author as **Artist**, set the episode number
+and add a picture, which goes only into files of this song.
 **Copy chapter times** puts the list on the clipboard or downloads **Chapters.txt** if copying is blocked.
 
 The chapters travel with MP3, WAV, FLAC, Ogg Opus and M4A files. M4A holds the first 255. Some players ignore chapters.
@@ -175,7 +193,8 @@ To bring such files back, see [Files and formats](files.md).
 Click **Details…** to say what the files are. You can fill in the title, artist, album, track number, composer, lyricist, year, genre,
 language, copyright line and ISRC, and whether the song is explicit. Music players and most DAWs show some of this, and shops ask for it.
 
-- They are kept with the song, and undo takes them back. The next song starts with the last artist and album.
+- They are kept with the song, and undo takes them back. The next song starts with the last artist and album that you typed.
+- An empty artist, composer or ISRC is filled in from **Credits…**.
 - The **Key**, the **Episode** and the cover picture are not kept in the song. A large picture is made smaller for the files, and it stays until
   you close or reload the page.
 - An **ISRC** has 12 characters: two letters, three letters or digits, and seven digits. Your distributor or the ISRC agency of your country
@@ -219,11 +238,40 @@ holds up to 4 GB.
 To keep editable tracks together, [send a tracks file](sharing.md). To keep the entire
 project, [save a copy](storage.md).
 
+## A click for the band
+
+Give the drummer or a singer the click of the song. It follows every change of tempo and time signature.
+
+1. [Name the parts of the song](arrangement.md), such as **Verse** and **Chorus**.
+2. Click **Export…** and then **Click for the band…**, or open the project menu and choose **Save and send › Click for the band…**.
+3. Choose what to make, then click **Make the click**.
+
+| Choice | What you get |
+| --- | --- |
+| **A file** | Only the click, in mono |
+| **Click left, song right** | One stereo file with the click on the left and the whole song, in mono, on the right |
+| **A track in the song** | A new, muted track. No exported mix has it, even with the sound turned on |
+
+To hear the track, turn off its **M** (mute). If you change the tempo or the parts, make it again: the new click takes the place
+of the old one. Your own clips on that track stay, and mixes have them; the new click then gets a new track.
+
+If your clips share a track with the click and that track is frozen or has a plugin, the click is in the mix too, and the export says so.
+Move the click to a track of its own.
+
+The voice says the name of a part one bar before it begins, then goes on counting: “verse, two, three, four”. It knows intro, verse,
+chorus, bridge, break, solo and end, also in names such as **Verse 2**. Before any other part you hear two tones. If you prefer
+tones for everything, choose **Tones**.
+
+A file begins with the **Count-in**, so the song starts one or two bars into it. The panel tells you after how many seconds.
+The click has the sound of the metronome. Right-click the metronome to change it.
+
+The voice is calculated and sounds like a machine. Listen to the file before the concert.
+
 ## Give loops away as a pack
 
 Make a pack for other people, or for a sampler with pads: one ZIP with a WAV file for each loop.
 
-1. Right-click a clip and choose **Notes › Pack of loops…**, or open the project menu and choose **Finish and share › Pack of loops…**.
+1. Right-click a clip and choose **Notes › Pack of loops…**, or open the project menu and choose **Save and send › Pack of loops…**.
 2. Choose **Clips**, **Launcher** or **Named parts**, and click **In** beside what should stay out. If you selected clips first,
    only those are in. A clip that repeats an earlier one on its track is listed once.
 3. Choose how the loops sound and what the files are called. The example shows the first name while you type.
@@ -242,6 +290,27 @@ Make a pack for other people, or for a sampler with pads: one ZIP with a WAV fil
 
 A loop that is too loud for its file is turned down. A loop with a VST3 plugin stays out, and Bloodline
 names it: bounce the clip first to take it along.
+
+## Convert files at once
+
+Turn a pile of sound files into another format without opening them in a song.
+
+1. Open the project menu and choose **Save and send › Convert files…**.
+2. Click **Choose files…** or drop files or a folder on the window. The list shows length, rate, bits, channels and loudness.
+3. Choose the format and what else should change. **Keep** and **As it is** leave the rate and the channels alone.
+   MP3 and AAC files have 44.1 or 48 kHz: with **Keep** every other rate becomes 48 kHz. Opus files always have 48 kHz. The other formats
+   keep rates from 8 to 192 kHz.
+4. Choose where the new files go, then click **Convert**. **Stop** ends the work.
+
+- **Loudness** makes all files equally loud, measured in LUFS as streaming services do. **Peaks to** is a limit that no file passes. A file is
+  only turned up or down, so one with high peaks can stay quieter. The list then says **held by its peaks**.
+- **Cut silence** removes what is quieter than you choose at both ends. **Fades** softens both ends.
+- `{number}` and `{name}` in the file names are filled in for each file. Equal names get a number.
+- **Into a folder…** is there if the browser can write into folders, as Chrome and Edge can. A file that is already in the folder is never replaced.
+- Title, artist, album, year, track number, tempo, key and most cover pictures stay. A loop and its root note stay in WAV and AIFF.
+- Sound with more than two channels becomes stereo.
+
+Your own files are only read, and the open song stays as it is. A file that cannot be read is marked, and the others go on.
 
 ## Take notes to another program
 

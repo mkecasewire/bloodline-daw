@@ -4,13 +4,14 @@ namespace session
 /// Makes the song a template with this name and forgets the undo history. Without `clips`, only what is set up stays: tracks,
 /// devices, routes, groups, mixes, tempo, time signatures, key, tuning, named parts and empty rows of the launcher. Clips,
 /// cells, chords, automation, frozen audio, the notepad, the video and the list of an import go. So does audio that nothing uses, and in any
-/// case the title, number and ISRC of the song. False during a take and for a blank name.
+/// case the credits and the title, number and ISRC of the song. False during a take and for a blank name.
 pub fn Session.make_template(mut s: Session, name: str, clips: bool) -> bool {
     let whole = Session.new()
     whole.load(std.bytes.of_str(s.save())) catch { LoadError { .. } => return false }
     if s.take.is_some() || !whole.set_name(name) { return false }
     // These belong to one recording.
     if whole.p.details.clone() is .Some(d) { whole.p.details = .Some(SongDetails { title: "", number: 0, isrc: "", ..d }) }
+    whole.p.credits = .None
     if !clips {
         whole.p.clips.clear()
         whole.p.cells.clear()

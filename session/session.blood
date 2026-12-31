@@ -207,6 +207,9 @@ pub struct Project {
     /// See `song_details.blood`.
     @std.Json(omit_empty)
     pub details: Option<SongDetails> = .None
+    /// See `credits.blood`; none while they are empty.
+    @std.Json(omit_empty)
+    pub credits: Option<Credits> = .None
     // See `mixes.blood`.
     @std.Json(omit_empty)
     priv mixes: Vec<Mix> = []
@@ -1002,6 +1005,7 @@ priv struct ProjectDelta {
     lyrics: Option<Vec<LyricLine>> = .None
     @std.Json(omit_empty)
     details: std.FieldPatch<SongDetails> = .Unchanged
+    credits: std.FieldPatch<Credits> = .Unchanged
     @std.Json(omit_empty)
     mixes: Option<Vec<Mix>> = .None
     @std.Json(omit_empty)
@@ -1045,6 +1049,7 @@ priv fn diff_projects(a: Project, b: Project) -> ProjectDelta {
         take_books: diff_opt(a.take_books, b.take_books)
         lyrics: diff_opt(a.lyrics, b.lyrics)
         details: diff_patch(a.details, b.details)
+        credits: diff_patch(a.credits, b.credits)
         mixes: diff_opt(a.mixes, b.mixes)
         mix_devices: diff_opt(a.mix_devices, b.mix_devices)
         last_mix: diff_patch(a.last_mix, b.last_mix)
@@ -1082,6 +1087,7 @@ priv fn apply_delta(mut p: Project, mut d: ProjectDelta) {
     swap_opt(mut p.take_books, mut d.take_books)
     swap_opt(mut p.lyrics, mut d.lyrics)
     swap_patch(mut p.details, mut d.details)
+    swap_patch(mut p.credits, mut d.credits)
     swap_opt(mut p.mixes, mut d.mixes)
     swap_opt(mut p.mix_devices, mut d.mix_devices)
     swap_patch(mut p.last_mix, mut d.last_mix)
@@ -1152,7 +1158,8 @@ priv fn delta_weight(d: ProjectDelta) -> u64 {
     let markers: u64 = if d.markers is .Some(xs) { xs.len() } else { 0 }
     let chords: u64 = if d.chords is .Some(xs) { xs.len() / 4 } else { 0 }
     let lyrics: u64 = if d.lyrics is .Some(xs) { xs.len() / 4 } else { 0 }
-    clips + cells + markers + chords + lyrics + (settings + points) / 8
+    let credits: u64 = if d.credits is .Set(c) { (c.people.len() + c.samples.len()) / 4 } else { 0 }
+    clips + cells + markers + chords + lyrics + credits + (settings + points) / 8
 }
 
 priv fn delta_uses(d: ProjectDelta, sample: u32) -> bool {

@@ -88,3 +88,26 @@ test "the text for a form has the length, tempo and key of the song" {
     r.detail(.Language, "Swiss")
     assert language_code(r.m.export_ui.language.value).is_empty() && language_code("gsw") == "gsw" && language_code("日") == ""
 }
+
+test "the artist and album of an opened song are never remembered for other songs" {
+    let r = dialog()
+    assert r.m.load_export_prefs(std.bytes.of_str("{\"artist\":\"Me\",\"album\":\"Mine\"}"))
+    let theirs = dialog()
+    assert theirs.m.song.set_song_details(session.SongDetails { artist: "Bob", album: "Bobs album" })
+    let bobs = theirs.m.song.save()
+    assert r.m.load(bobs)
+    r.redraw()
+    // The song keeps them, and a change to something else does not make them the person's own.
+    r.click_on(0, "Export\u{2026}")
+    r.click_on(0, "Details\u{2026}")
+    r.detail(.Composer, "Bo")
+    r.click_on(0, "Done")
+    let left = r.m.export_settings_json()
+    assert left.contains("\"artist\":\"Bob\"") && left.contains("\"album\":\"Bobs album\"") && left.contains("\"composer\":\"Bo\"")
+    // After a reload the page hands them back, and the next song has no details.
+    let later = dialog()
+    assert later.m.load_export_prefs(std.bytes.of_str(left))
+    later.redraw()
+    let mine = later.m.export_settings_json()
+    assert mine.contains("\"artist\":\"Me\"") && mine.contains("\"album\":\"Mine\"") && !mine.contains("Bob")
+}

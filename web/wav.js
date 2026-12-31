@@ -814,10 +814,14 @@ export function loadExportPrefs(storage = globalThis.localStorage) {
   }
 }
 
-/** Saves export dialog settings JSON to browser storage, ignoring quota or privacy-mode errors. */
+/**
+ * Saves export dialog settings JSON to browser storage, ignoring quota or privacy-mode errors. The words of the song may be
+ * long, and like the sheet of its details they are not a choice to remember.
+ */
 export function saveExportPrefs(json, storage = globalThis.localStorage) {
   try {
-    storage?.setItem?.(PREFS_KEY, typeof json === 'string' ? json : new TextDecoder().decode(json))
+    const settings = JSON.parse(typeof json === 'string' ? json : new TextDecoder().decode(json))
+    storage?.setItem?.(PREFS_KEY, JSON.stringify({ ...settings, lyrics: undefined, sheet: undefined }))
     return true
   } catch {
     return false
@@ -828,7 +832,7 @@ export function saveExportPrefs(json, storage = globalThis.localStorage) {
 export const canBeFiner = (rate) => 2 * rate <= 192000
 
 /** The rate a format is written at if `wanted` is asked for. */
-function rateOf(format, wanted) {
+export function rateOf(format, wanted) {
   if (format === 'opus') return 48000
   if (format === 'aac' || format === 'mp3') return wanted === 44100 ? 44100 : 48000
   return wanted
