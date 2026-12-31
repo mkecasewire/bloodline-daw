@@ -338,3 +338,13 @@ test "a double click keeps a sound, and a track that nobody has named takes its 
     let _ = on(mut r.m, .Browse { msg: .Enter }, ui.Cmds.new())
     assert r.m.sound_label(synth(r)) == "Wide saw lead" && r.m.song.track(track) is .Some(t) && t.name == "Solo"
 }
+
+test "Next goes on in the whole list after a search that found one sound" {
+    let r = browser_rig()
+    search_for(mut r, "wide saw")
+    assert r.m.browse.found.len() == 1
+    for _ in 0..2 { let _ = on(mut r.m, .Browse { msg: .Enter }, ui.Cmds.new()) }
+    r.redraw()
+    r.press_button("Next")
+    assert r.m.sound_label(synth(r)) == "Sliding bass"
+}

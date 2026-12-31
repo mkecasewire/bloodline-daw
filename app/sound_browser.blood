@@ -437,7 +437,8 @@ priv fn Model.skip_sound(mut m: Model, down: bool) {
     m.browse.picked = m.sound_of(x)
     m.list_sounds()
     m.find_sounds()
-    let list = if m.browse.at.is_some() { m.browse.found.clone() } else { [i for i in 0..m.browse.rows.len() if m.browse.rows[i].kind == x.kind] }
+    // A search that found one sound has no next one.
+    let list = if m.browse.at.is_some() && m.browse.found.len() > 1 { m.browse.found.clone() } else { [i for i in 0..m.browse.rows.len() if m.browse.rows[i].kind == x.kind] }
     if list.is_empty() { return }
     let here = if m.browse.picked is .Some(of) { list.view_of().find_index({ i => m.browse.rows[i].of == of }) ?? 0 } else { 0 }
     let next = m.browse.rows[list[(here + if down { 1 } else { list.len() - 1 }) % list.len()]].of
