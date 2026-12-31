@@ -183,14 +183,17 @@ For a soft start and a bright finish, try a bend of 0.1 on step one and 1 on ste
 
 ## Play the instruments of Bloodsynth
 
-Choose **Bloodsynth** and pick an instrument under **Sound**, where they stand by family, or click the name of the
-sound to search. There are 90.
+Choose **Bloodsynth**, then a family and one of its ten sounds, or click the name of the sound to search. There are 90.
+With the keyboard on a family or a sound, the arrow keys go from sound to sound, and **Home** and **End** to the first and
+the last. The next note has the new sound. One **Undo** takes back the whole way through the list. **Listen** plays one
+note while the song is stopped, at the pitch that suits the sound.
 
 - **Tight** makes notes shorter. **Bright** adds high tones and **Warm** takes them away.
 - **Grit** roughens the sound, or adds breath and the noise of the bow. **Punch** sets how hard a note begins.
-- **Articulation** plays the notes as they are, short, with an accent or softly.
+- **Natural**, **Short**, **Accent** and **Soft** set how every note is played.
 - **Dynamics** sets how much brighter a note gets when you play it harder.
 - **Round robin** gives repeated notes four small variations in turn. Turn it off to have every note the same.
+- **Level** sets how loud the instrument is.
 
 Drums ring on after a short note and fade when you press Stop.
 

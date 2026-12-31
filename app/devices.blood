@@ -918,7 +918,6 @@ priv fn draw_fields(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Devi
             } }
             if x.kind == catalog.STEP_FX { draw_pattern(mut v, m, x) }
             if x.kind == catalog.NOTE_RHYTHM { draw_rhythm_steps(mut v, m, x) }
-            if x.kind == catalog.BLOODSYNTH { bloodsynth_credit(mut v) }
         }
         if x.kind == catalog.NOTE_PATTERN { draw_note_pattern(mut v, m, d, x) }
         if x.kind == catalog.DUCKER { draw_ducking(mut v, m, x) } else { draw_effect_picture(mut v, m, x) }
@@ -1235,7 +1234,6 @@ pub fn draw_choices(mut v: ui.View<Msg>, m: Model, index: u32, item: |mut ui.Vie
     let .Some((p, value)) = m.setting(d.device, index) else { return }
     let .Some(found) = m.song.device(d.device) else { return }
     let device = found.to_owned()
-    if lists_bloodsynth(device.kind, index) { bloodsynth_choices(mut v, m, value, item); return }
     let rows = m.choice_rows(index)
     let count = (p.max - p.min).to_u64() + 1
     v.row("columns", ui.Box { h: .Fill }) { mut v =>
@@ -1264,7 +1262,6 @@ pub fn Model.choice_rows(m: Model, index: u32) -> u64 {
 
 /// The width and height of that menu.
 pub fn Model.choice_size(m: Model, index: u32) -> (f64, f64) {
-    if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && lists_bloodsynth(x.kind, index) { return bloodsynth_size(m) }
     let rows = m.choice_rows(index)
     (rows_of(m.choices(index).to_u64(), rows).to_f64() * SETTING_MENU_W, rows.to_f64() * ITEM_H)
 }
