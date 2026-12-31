@@ -44,3 +44,9 @@ test "names of programs are kept in order, saved and opened, and damaged ones ar
         assert text != s.save() && load_reason(mut t, text) == "a hardware synth has invalid names"
     }
 }
+
+test "a bank line with a letter that shrinks in lowercase is read and does not trap" {
+    let list = read_programs("Ban\u{212A} 3\n5 Organ")
+    assert list.skipped == 0 && list.programs.len() == 1
+    assert list.programs[0].bank == 3 && list.programs[0].name == "Organ"
+}

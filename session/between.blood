@@ -3,7 +3,7 @@
 namespace session
 
 // Whether the plan leaves out the clips of a track. Between marks they stay, and `open_between` has made room.
-fn Take.silences(t: Take, track: u32) -> bool { t.marks.is_none() && t.covers(track) }
+fn Take.silences(t: Take, track: u32) -> bool { t.marks.is_none() && t.replaces(track) }
 
 /// Limits a take that has just begun to the beats between two marks. The song goes round `round` instead of the project's
 /// loop, if the loop is on. False without a take, if the marks are out of order, before its first beat, too close or
@@ -36,7 +36,7 @@ priv fn open_between(s: Session, move p: Project) -> Project {
     p.loop_start = a
     p.loop_end = b
     for track in [x.id for x in p.tracks] {
-        if !t.covers(track) { continue }
+        if !t.replaces(track) { continue }
         clear_beats(mut p, p.bpm.clone(), track, from, to)
         // Without a click at the marks.
         for c in mut p.clips {
