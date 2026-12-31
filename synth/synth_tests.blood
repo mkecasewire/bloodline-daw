@@ -649,7 +649,7 @@ test "project keyboard presets play the original registrations in stereo" {
     for kind in [ORGAN, PIANO] {
         let keyboard: organ.Kind = if kind == ORGAN { .Organ } else { .Piano }
         for index in 0..catalog.preset_count(kind) {
-            let .Some(patch) = catalog.preset(kind, index) else { assert false; return }
+            let .Some(patch) = catalog.first_preset(kind, index) else { assert false; return }
             let i = make(kind, 48_000.0)
             for k in 0..patch.values.len() { assert i.set(k.to_u32(), patch.values[k]) }
             let .Some(original) = organ.Instrument.new(keyboard, 48_000.0) else { assert false; return }

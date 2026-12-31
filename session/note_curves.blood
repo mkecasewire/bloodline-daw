@@ -118,7 +118,7 @@ pub fn Session.own_curves(mut s: Session, xs: [notes.Note], curves: [NoteCurves]
 
 /// Whether the instrument of a track bends each of its notes on its own. Effects on notes, plugins and hardware synths do not.
 pub fn bends_each(t: Track) -> bool {
-    t.instrument is .Some(d) && !throws_once(t) && (d.kind == catalog.SYNTH || d.kind == catalog.FM || d.kind == catalog.WAVETABLE || d.kind == catalog.PHASEBEND || d.kind == catalog.VECTOR || d.kind == catalog.SAMPLER)
+    t.instrument is .Some(d) && !throws_once(t) && catalog.bends_each(d.kind)
 }
 
 priv fn count_points(table: Vec<KeptCurves>, xs: [notes.Note]) -> u64 {
@@ -155,7 +155,7 @@ priv fn curves_overflow(mut s: Session) -> bool {
     if held_points(s.curves) <= MAX_HISTORY_POINTS { return false }
     let used = Set.new<u32>()
     for l in s.lists { for n in l.notes { if n.curve != 0 { used.insert(n.curve) } } }
-    if s.tried is .Some(t) { for n in t.1 { if n.curve != 0 { used.insert(n.curve) } } }
+    for t in s.tried { for n in t.1 { if n.curve != 0 { used.insert(n.curve) } } }
     s.curves.retain { x => used.contains(x.id) }
     held_points(s.curves) > MAX_HISTORY_POINTS
 }

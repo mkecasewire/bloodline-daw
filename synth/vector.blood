@@ -26,6 +26,7 @@ struct VectorVoice {
     filter: audio.CytomicSvf = audio.CytomicSvf {}
     hz: f32 = 0.0
     q: f32 = 0.0
+    low: LowShares = LowShares {}
 }
 
 struct Vector {
@@ -205,7 +206,7 @@ fn Vector.tick(mut q: Vector, mut notes: Notes, mut v: Values) {
         q.voices[k].path = std.f64.fract(q.voices[k].path + pace)
         if !n.held { q.voices[k].sweep.release() }
         let _ = q.voices[k].sweep.step(q.sweep, v.target(catalog.VECTOR_FILTER_ATTACK + 2))
-        v.enter(VECTOR, n.pitch, notes.ages[k])
+        v.enter(VECTOR, n.pitch, n.hit, notes.ages[k])
         q.aim(k, n, v, false)
         v.leave()
     }
@@ -261,7 +262,7 @@ priv fn Vector.aim(mut q: Vector, slot: u64, n: Note, v: Values, jump: bool) {
     let hz = std.f64.clamp(std.f64.exp2(octaves), 20.0, std.f64.min(20_000.0, 0.45 * q.rate)).to_f32()
     let lift = (0.707 + 4.0 * v.now(catalog.VECTOR_RESONANCE)).to_f32()
     if hz != t.hz || lift != t.q {
-        t.filter.set_params_at_sr(hz, lift, q.rate.to_f32())
+        t.low = tune_low(mut t.filter, hz, lift, q.rate.to_f32())
         t.hz = hz
         t.q = lift
     }
@@ -276,13 +277,14 @@ fn Vector.render(mut q: Vector, mut notes: Notes, at: u64, mut left: [f32], mut 
         vector_voice(mut q.voices[slot], mut notes.slots[slot], q.amp, q.sustain, notes.fade_step, at, mut bus[0..frames])
     }
     let mask = q.ring.len() - 1
+    let gap = rate_gap(q.rate)
     for k in 0..frames {
         q.ring[q.head] = bus[k]
         let dry = bus[k] * q.dry.at(at + k)
         let wet = q.wet.at(at + k)
         if wet > 0.0 {
-            left[k] += dry + wet * vector_echo(q.ring, q.head, mask, q.delays[0].at(at + k))
-            right[k] += dry + wet * vector_echo(q.ring, q.head, mask, q.delays[1].at(at + k))
+            left[k] += dry + wet * vector_echo(q.ring, q.head, mask, gap, q.delays[0].at(at + k))
+            right[k] += dry + wet * vector_echo(q.ring, q.head, mask, gap, q.delays[1].at(at + k))
         } else {
             left[k] += dry
             right[k] += dry
@@ -291,11 +293,13 @@ fn Vector.render(mut q: Vector, mut notes: Notes, at: u64, mut left: [f32], mut 
     }
 }
 
+// Above 48,000 Hz the four frames lie further apart, so that the highs are damped as much as there.
 @inline
-priv fn vector_echo(ring: [f32], head: u64, mask: u64, delay: f32) -> f32 {
-    let whole = delay.to_u64()
-    let at = head + mask + 1 - whole
-    audio.hermite4(ring[(at + 1) & mask], ring[at & mask], ring[(at - 1) & mask], ring[(at - 2) & mask], delay - whole.to_f32())
+priv fn vector_echo(ring: [f32], head: u64, mask: u64, gap: u64, delay: f32) -> f32 {
+    let steps = delay / gap.to_f32()
+    let whole = steps.to_u64()
+    let at = head + mask + 1 - whole * gap
+    audio.hermite4(ring[(at + gap) & mask], ring[at & mask], ring[(at - gap) & mask], ring[(at - 2 * gap) & mask], steps - whole.to_f32())
 }
 
 priv fn vector_voice(mut t: VectorVoice, mut n: Note, rates: Rates, sustain: f64, fade: f64, at: u64, mut out: [f32]) {
@@ -319,7 +323,7 @@ priv fn vector_voice(mut t: VectorVoice, mut n: Note, rates: Rates, sustain: f64
             p = x
             if t.moving { t.amp[h] = t.amp[h] + t.step[h] }
         }
-        let x = t.filter.step(.LowPass, std.simd.f32x4.reduce_add(p * audio.fast_sin01_x4(phase)))
+        let x = step_low(mut t.filter, std.simd.f32x4.reduce_add(p * audio.fast_sin01_x4(phase)), t.low)
         let gain = n.step(rates, sustain, fade) * (n.gain + n.gain_step * (at + k).to_f64())
         out[k] += x * gain.to_f32()
         if !n.used { break }

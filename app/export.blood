@@ -9,12 +9,13 @@ pub const FORMAT_AAC: u32 = 2
 /// Asks the page whether the song's video can be exported; it answers with `app_export_film`.
 pub const CHECK_FILM: u32 = 225
 
-priv const EXPORT_W: f64 = 472.0
+priv const EXPORT_W: f64 = 548.0
 priv const LABEL_W: f64 = 96.0
 // A ZIP and an AIFF file are limited to 4 GiB by their 32-bit sizes. A larger WAV file becomes RF64, up to as much as the page can mix.
 priv const MAX_BYTES: u64 = 4_294_967_295
 priv const MAX_FRAMES: f64 = 1_073_741_824.0
 priv const SILENT_DB: f64 = -120.0
+priv const FINER_TRIAL: str = "Trying how long it takes\u{2026}"
 
 /// Part of the project to export.
 @derive(Copy, Eq)
@@ -39,6 +40,10 @@ pub enum ExportAct {
     Rings { on: bool }
     /// Shares the mix on a page or brings back timed notes.
     Listening
+    /// Makes a video of the song to post.
+    SongVideo
+    /// Opens the dialog with the finer export turned on.
+    Finer
     /// Opens the dialog for the parts of the song.
     EachPart
     /// Shows what the files say about the song, or the choices again.
@@ -60,6 +65,8 @@ pub enum ExportAct {
     /// Writes the time, tempo, named parts and loop into WAV and AIFF files, or leaves them plain.
     TogglePlace
     ToggleFold
+    /// Calculates the song at twice the rate, or no longer.
+    ToggleFiner
     /// One file with the mix, or one for each track.
     Tracks { on: bool }
     /// Save the song as a DAWproject archive.
@@ -67,6 +74,8 @@ pub enum ExportAct {
     ToggleDawprojectInstruments
     Ableton
     ToggleAbletonSound
+    /// The versions of the song; see song_versions.blood.
+    Versions { msg: VersionsMsg }
     ToggleDawprojectReplace
     ToggleEffects
     ToggleGroups
@@ -91,6 +100,10 @@ pub struct ExportState {
     /// Target peak in tenths of a decibel when `normalize` is on (for example, -10 is -1.0 dBFS).
     pub target_tenths: i32 = -10
     pub fold_tail: bool = false
+    /// The song is calculated at twice the rate and brought down.
+    pub finer: bool = false
+    /// How much longer that takes, as the host found out in a short trial.
+    pub finer_note: str = ""
     /// Every track on its own instead of the mix.
     pub stems: bool = false
     /// Save as a DAWproject archive instead of audio files.
@@ -165,6 +178,7 @@ priv struct SavedExportPrefs {
     normalize: bool = false
     target_db: f64 = -1.0
     fold_tail: bool = false
+    finer: bool = false
     stems: bool = false
     effects: bool = true
     groups: bool = false
@@ -190,7 +204,10 @@ priv struct ExportRequest {
     range: str
     start_s: f64
     end_s: f64
+    // The song stops at `end_s` and nothing rings on.
+    ends: bool
     fold_tail: bool
+    finer: bool
     stems: bool
     effects: bool
     groups: bool
@@ -245,12 +262,14 @@ pub fn Model.open_export(mut m: Model) {
         m.export_ui.titled = name.clone()
     }
     m.export_ui.ableton = false
+    m.release.open = m.release.running
     m.export_ui.details = false
     m.export_ui.film_s = 0.0
     m.export_ui.film_note = ""
     m.export_ui.webm = false
     m.menu = .Export
     m.stale = true
+    try_finer(mut m)
 }
 
 /// The host has a picture of this name for the files, or none for an empty name.
@@ -312,6 +331,7 @@ pub fn Model.load_export_prefs(mut m: Model, json: [u8]) -> bool {
     m.export_ui.normalize = saved.normalize
     m.export_ui.target_tenths = target_tenths
     m.export_ui.fold_tail = saved.fold_tail
+    m.export_ui.finer = saved.finer
     m.export_ui.stems = saved.stems
     m.export_ui.plain = !saved.effects
     m.export_ui.groups = saved.groups
@@ -327,8 +347,37 @@ pub fn Model.load_export_prefs(mut m: Model, json: [u8]) -> bool {
     true
 }
 
-/// Updates export progress and results reported by the host.
+// Asks the host how much longer the finer export takes.
+priv fn try_finer(mut m: Model) {
+    if !m.export_finer() { return }
+    let (start_s, end_s) = m.export_bounds_s()
+    if end_s <= start_s { return }
+    m.export_ui.finer_note = FINER_TRIAL
+    m.ask(EXPORT_WAV, 2.0)
+}
+
+/// Whether the export is calculated at twice the rate. Tracks on their own and rates above 96,000 Hz have no such choice.
+pub fn Model.export_finer(m: Model) -> bool { m.export_ui.finer && m.can_be_finer() }
+
+priv fn Model.can_be_finer(m: Model) -> bool { !m.export_ui.stems && !m.export_ui.dawproject && m.export_project_rate() <= 96000 }
+
+// The tracks whose sound was made before at the usual rate, in one line, or nothing. A plugin that is off or missing makes none.
+fn Model.as_they_are(m: Model) -> str {
+    let p = m.song.project()
+    let plugged = m.song.plugin_tracks()
+    let names = [t.name.clone() for t in p.tracks if t.plays_frozen(p.bpm) || plugged.view_of().any({ id => id == t.id })]
+    if m.song.plugin_on_main() { names.push("Main") }
+    if names.is_empty() { "" } else { short_names("Taken as they are: ", names) }
+}
+
+/// Updates export progress and results reported by the host. State 4 brings how long a finer export takes, and changes nothing else.
 pub fn Model.set_export_state(mut m: Model, state: u32, progress: f64, peak_db: f64, lufs: f64, bytes: u64, note: str) {
+    if state == 4 {
+        m.export_ui.finer_note = note.clone()
+        m.stale = true
+        return
+    }
+    if state == 1 && m.export_ui.finer_note == FINER_TRIAL { m.export_ui.finer_note = "" }
     m.export_ui.run = match state {
         1 => .Running
         2 => .Done
@@ -348,7 +397,7 @@ pub fn Model.set_export_state(mut m: Model, state: u32, progress: f64, peak_db: 
 pub fn Model.on_export(mut m: Model, act: ExportAct) {
     if m.export_ui.is_running() {
         m.menu = .Export
-        if act is .Stop { m.ask(CANCEL_EXPORT, 0.0) }
+        if act is .Stop { m.stop_versions(); m.ask(CANCEL_EXPORT, 0.0) }
         return
     }
     match act {
@@ -357,14 +406,27 @@ pub fn Model.on_export(mut m: Model, act: ExportAct) {
             if m.taking() || m.cell_taking() { m.notice = stop_first("share the song") }
             else { m.ask(258, 0.0) }
         }
+        .SongVideo => {
+            m.menu = .None
+            if m.song.project().clips.is_empty() { m.notice = "There is nothing to export yet." }
+            else if m.taking() || m.cell_taking() { m.notice = stop_first("make a video") }
+            else { m.ask(SONG_VIDEO, 0.0) }
+        }
+        .Finer => {
+            m.export_ui.finer = true
+            m.export_ui.stems = false
+            m.export_ui.dawproject = false
+            m.open_export()
+        }
         .EachPart => {
             let parts = !m.export_parts().is_empty()
             m.open_export()
             if m.menu is .Export {
-                if parts { m.export_ui.range = .Parts; m.export_ui.stems = false; m.export_ui.with_film = false }
+                if parts { m.export_ui.range = .Parts; m.export_ui.stems = false; m.export_ui.with_film = false; try_finer(mut m) }
                 else { m.menu = .None; m.notice = "Name the parts of the song first, with Shift+M at the start marker." }
             }
         }
+        .Versions { msg } => m.on_versions(msg)
         .Ableton => {
             m.open_export()
             clear_export_result(mut m.export_ui)
@@ -378,6 +440,7 @@ pub fn Model.on_export(mut m: Model, act: ExportAct) {
             m.open_export()
             m.export_ui.with_film = true
             m.export_ui.stems = false
+            try_finer(mut m)
         }
         .Details { on } => { m.menu = .Export; m.export_ui.details = on }
         .CopyChapters => { m.menu = .Export; m.ask(EXPORT_WAV, 1.0) }
@@ -425,9 +488,13 @@ pub fn Model.on_export(mut m: Model, act: ExportAct) {
             m.menu = .Export
             clear_export_result(mut m.export_ui)
             match other {
+                .ToggleFiner => {
+                    m.export_ui.finer = !m.export_ui.finer
+                    try_finer(mut m)
+                }
                 .Range { range } => {
                     let there = match range { .Selection => m.export_selection().is_some(), .Parts => !m.export_parts().is_empty(), _ => true }
-                    if there { m.export_ui.range = range }
+                    if there { m.export_ui.range = range; try_finer(mut m) }
                 }
                 .Format { format } => if format_supported(format, m.export_ui.formats_mask) {
                     m.export_ui.format = format
@@ -464,8 +531,8 @@ pub fn Model.on_export(mut m: Model, act: ExportAct) {
                     m.export_ui.normalize = on
                     if on { m.export_ui.target_tenths = target_tenths }
                 }
-                .Tracks { on } => { m.export_ui.stems = on; m.export_ui.dawproject = false }
-                .Dawproject { on } => { m.export_ui.dawproject = on; if on { m.export_ui.stems = false } }
+                .Tracks { on } => { m.export_ui.stems = on; m.export_ui.dawproject = false; try_finer(mut m) }
+                .Dawproject { on } => { m.export_ui.dawproject = on; if on { m.export_ui.stems = false } else { try_finer(mut m) } }
                 .ToggleAbletonSound => { m.export_ui.ableton_sound = !m.export_ui.ableton_sound }
                 .ToggleDawprojectInstruments => { m.export_ui.dawproject_instruments = !m.export_ui.dawproject_instruments }
                 .ToggleDawprojectReplace => { m.export_ui.dawproject_replace = !m.export_ui.dawproject_replace }
@@ -646,11 +713,17 @@ priv fn Model.export_rate_of(m: Model, format: ExportFormat) -> u32 {
     }
 }
 
+// The beat where the main track has faded out for good, which ends the mix of the whole song to the frame.
+priv fn Model.export_end(m: Model) -> Option<f64> {
+    if m.export_ui.stems || m.export_is_film() || !(m.export_effective_range() is .Song) { .None } else { m.song.project().silent_from() }
+}
+
 /// Start and end of the chosen export range, in seconds.
 pub fn Model.export_bounds_s(m: Model) -> (f64, f64) {
     let p = m.song.project()
     match m.export_effective_range() {
-        .Song | .Parts => (0.0, session.beats_to_seconds(p.length(), p.bpm))
+        .Song => (0.0, session.beats_to_seconds(m.export_end() ?? p.length(), p.bpm))
+        .Parts => (0.0, session.beats_to_seconds(p.length(), p.bpm))
         .Loop => (session.beats_to_seconds(p.loop_start, p.bpm), session.beats_to_seconds(p.loop_end, p.bpm))
         .Selection => {
             if m.export_selection() is .Some((a, b)) {
@@ -741,7 +814,9 @@ pub fn Model.export_settings_json(m: Model) -> str {
         range
         start_s
         end_s
+        ends: m.export_end().is_some()
         fold_tail: m.export_ui.fold_tail
+        finer: m.export_ui.finer
         stems: m.export_ui.stems
         effects: !m.export_ui.plain
         groups: m.export_ui.groups
@@ -791,6 +866,7 @@ priv fn format_db(db: f64, unit: str) -> str {
 /// Draws the export dialog.
 pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
     let e = m.export_ui
+    if m.release.open { draw_versions_export(mut v, m); return }
     if e.ableton { draw_ableton_export(mut v, m); return }
     if e.details { draw_details(mut v, m); return }
     let running = e.is_running()
@@ -817,7 +893,8 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
     // The words are files of their own.
     let words_row = !m.song.lyrics().is_empty()
     let film_h = if !film_row { 0.0 } else if e.film_note.is_empty() { 34.0 } else { 58.0 }
-    let h = film_h + if words_row { 34.0 } else { 0.0 } + if is_film { -34.0 } else { 0.0 } + 330.0 + 34.0 + if silent.is_empty() { 0.0 } else { 24.0 } + if is_loop { 32.0 } else { 0.0 } + if is_parts { 34.0 } else { 0.0 } + if e.stems { -34.0 } else { 68.0 } + if lossless && lossy { 34.0 } else { 0.0 } + if placed { 34.0 } else { 0.0 }
+    let as_is = if m.export_finer() { m.as_they_are() } else { "" }
+    let h = film_h + if words_row { 34.0 } else { 0.0 } + if is_film { -34.0 } else { 0.0 } + 330.0 + 34.0 + if silent.is_empty() { 0.0 } else { 24.0 } + if is_loop { 32.0 } else { 0.0 } + if is_parts { 34.0 } else { 0.0 } + if e.stems { -34.0 } else { 68.0 } + if lossless && lossy { 34.0 } else { 0.0 } + if placed { 34.0 } else { 0.0 } + if m.can_be_finer() { 34.0 } else { 0.0 } + if as_is.is_empty() { 0.0 } else { 24.0 }
 
     panel(mut v, m, (m.w - EXPORT_W) / 2.0, std.f64.max(40.0, (m.h - h) / 2.0), EXPORT_W, h) { mut v =>
         let pad = ui.Insets { left: 16.0, top: 14.0, right: 16.0, bottom: 14.0 }
@@ -1007,6 +1084,15 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
                 }
             }
 
+            if m.can_be_finer() {
+                v.row("finer", ui.Box { h: px(26.0), align: .Center, gap: 8.0 }) { mut v =>
+                    v.text_box("label", "Calculation", px(LABEL_W), px(16.0), label_style)
+                    export_toggle(mut v, "on", "Finer: takes longer", e.finer, running, 126.0, Msg.ExportAct { act: .ToggleFiner })
+                    v.text_box("hint", if e.finer { e.finer_note } else { "Fewer harsh tones from distortion" }, .Fill, px(16.0), note_style)
+                }
+                if !as_is.is_empty() { v.text_box("as-is", as_is, .Fill, px(16.0), note_style) }
+            }
+
             if placed {
                 v.row("place", ui.Box { h: px(26.0), align: .Center, gap: 8.0 }) { mut v =>
                     v.text_box("label", "In the file", px(LABEL_W), px(16.0), label_style)
@@ -1087,14 +1173,16 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
 
             // Action buttons
             v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
-                if !running { button(mut v, "live", "Ableton Live…", .Plain, 116.0, 26.0, false, Msg.ExportAct { act: .Ableton }) }
+                if !running { button(mut v, "live", "Ableton Live…", .Plain, 104.0, 26.0, false, Msg.ExportAct { act: .Ableton }) }
+                if !running { button(mut v, "post", "Video for posting…", .Plain, 128.0, 26.0, false, Msg.ExportAct { act: .SongVideo }) }
+                if !running { button(mut v, "versions", "Versions…", .Plain, 88.0, 26.0, false, Msg.ExportAct { act: .Versions { msg: .Open } }) }
                 v.space()
                 if running {
                     button(mut v, "stop", "Stop", .Record, 88.0, 26.0, false, Msg.ExportAct { act: .Stop })
                 } else {
-                    button(mut v, "close", "Close", .Plain, 80.0, 26.0, false, Msg.ExportAct { act: .Close })
+                    button(mut v, "close", "Close", .Plain, 64.0, 26.0, false, Msg.ExportAct { act: .Close })
                     let can_start = dur > 0.0 && !m.export_too_big()
-                    button(mut v, "go", "Export", if can_start { .On } else { .Off }, 96.0, 26.0, false, Msg.ExportAct { act: .Start })
+                    button(mut v, "go", "Export", if can_start { .On } else { .Off }, 88.0, 26.0, false, Msg.ExportAct { act: .Start })
                     if !can_start { v.describe(ui.DISABLED, "") }
                 }
             }

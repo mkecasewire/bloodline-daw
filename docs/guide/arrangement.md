@@ -157,6 +157,21 @@ The part lasts until the next name. The song map at the top shows where each one
 Clips and time selections snap to the beginning of a part. The names stay on their bars when
 you move clips. **Insert silence here**, **Remove this time** and **Repeat this time** take them along.
 
+## Find the parts of a finished song
+
+A song that you imported as one long recording has no names yet. Select its clip, right-click it and choose
+**Edit audio › Find its parts…**. Bloodline compares the recording with itself, bar by bar: how loud it is, how bright, and which chords it
+has. Where that changes for good, a new part begins, and parts that sound alike get the same letter.
+
+- Borders that are clear become named parts at once. One **Undo** takes them all away.
+- Paler names with a question mark are guesses. Click one, in the panel or over the ruler, to agree with it. With the keyboard,
+  **Delete** takes it away. The percentage under a border says how sure it is.
+- **Verse, chorus** turns the letters into words. It guesses them: the loudest part that comes back becomes the chorus.
+- **Cut there** cuts the clip at the names. A guess that you did not agree with is left out.
+
+A part needs at least four bars. Two parts with the same sound and other words count as alike. If the recording has no clear
+beat, the bars of your song are used and every border is a guess. The guesses are not saved with the song.
+
 ## Try another order of the parts
 
 Once your parts have names, right-click the numbered ruler and choose **Order of the parts…**. It is also under
@@ -173,6 +188,21 @@ called **Start**.
 A clip that goes on into the next part stays whole while the two parts stay together. Otherwise it is cut at the border, with a very
 short fade. A video stays where it is, and frozen tracks that this changes play live again. With the keyboard, **Up** and **Down** move
 the chosen block and **Delete** leaves it out.
+
+## Fit the song to 15, 30 or 60 seconds
+
+For a video, a spot or a contest that needs an exact length, right-click the numbered ruler and choose
+[Fit to a length…](app).
+
+1. Press **15 s**, **30 s** or **60 s**, or type a length such as `45` or `1:30` and press **Enter**. A length beyond that of the song
+   repeats bars.
+2. Compare up to three ways. Each lists the bars that stay. They keep the beginning, the end and, if there is room, a chorus. A part called
+   Chorus, Hook, Refrain or Drop counts as one; without such a name Bloodline looks for the bars that come again most.
+3. Press **Listen** for all of it, or **Hear join 1** for the place where two pieces meet. Press it again for the next join and the end.
+4. Press **Open as a variant**. The new song opens as **30 seconds**. The long one stays as it was under [Variants](storage.md).
+
+The tempo changes by 3% at most, and recordings follow it. The last sounds fade out in time, so **Export** with **Whole song** gives a file of
+exactly that length. Lyrics and a video keep their place, and frozen tracks may play live again.
 
 ## Shape the level inside a clip
 
@@ -287,6 +317,7 @@ backwards, open **Edit audio** and choose **Reverse**.
 | Edit audio command | What changes |
 | --- | --- |
 | **Reverse** | Plays the selected clip from end to beginning. |
+| **Swell before…** | Lets a reversed reverb grow into the clip. See below. |
 | **Normalise…** | Changes the whole clip's level. Use **Highest peak** for the loudest instant in dBFS or **Loudness** for the overall level in LUFS. Adjust the target with **−** and **+**. Loudness can fall short to keep peaks under −1 dB. |
 | **Remove silence at the ends** | Trims quiet ends. The part you keep stays in time. Pauses in the middle stay too. |
 | **Make mono** | Combines left and right into one channel. |
@@ -298,14 +329,14 @@ Listen with **Before** and **After**. **Stop** ends the preview or stops a job
 in progress. **Retry** starts a stopped job again. **Apply** keeps the result.
 **Cancel** leaves the clip alone.
 
-The other edits take effect straight away. **Remove silence at the ends** trims
+**Swell before…** has a panel of its own. The other edits take effect straight away. **Remove silence at the ends** trims
 the existing clip. The other commands under **Edit audio** make a new recording
 of just the part the clip plays. Other clips using the original recording stay
 as they were. Use **Undo** to go back.
 
 ## More for one audio clip
 
-Right-click the clip and look under **Sound**, **Time** or **Notes** for these. Each leaves the original recording in the project.
+Right-click the clip and look under **Sound**, **Edit audio**, **Takes**, **Time** or **Notes** for these. Each leaves the original recording in the project.
 
 | Command | What it does |
 | --- | --- |
@@ -314,13 +345,16 @@ Right-click the clip and look under **Sound**, **Time** or **Notes** for these. 
 | **Tidy a voice…** | Turns down pops, breaths and mouth clicks. See **Tidy a voice** below. |
 | **Correct pitch…** | Brings a sung line in tune. See [Mixing](mixing.md). |
 | **Add backing voices…** | Sings along with a voice. See below. |
+| **Match the timing…** | Moves the words of doubled voices to where the lead sings them. Needs two or more clips. See below. |
 | **Beats…** | Makes a live recording keep time. See [Time and tempo](time.md). |
 | **Effect…** | Puts one effect, such as a reverb or an amp, on just this clip. Choose **Effect** and set it, listen, then **Apply**. What rings on is kept for up to 10 seconds, as far as there is room before the next clip. |
 | **Web effect…** | Works the same way with five extra effects from the DaisySP collection. |
 | **Tempo and pitch…** | Makes a new recording that is longer, shorter, higher or lower. See [Time and tempo](time.md). |
 | **Find key and chords** | Lists the most likely keys and the chords with their times. |
+| **Find its parts…** | Names the intro, verse and chorus of a finished song. See **Find the parts of a finished song** above. |
 | **Split into parts…** | Choose **Drums, bass, voice, rest**, hits and tones, a repeating backing and what changes, or the centre and sides of a stereo mix. |
 | **Turn into notes…** | Writes a [note clip](notes.md) from a melody or a beat. |
+| **Turn into drums…** | Makes a drum clip from beatboxing or taps on a table. See [Beatbox a rhythm](ideas.md). |
 | **Play as instrument** | Plays the clip from the keys. **Put on a drum pad…** puts it on a pad. See [Play a clip as an instrument](sound.md). |
 
 ## Listen to the four parts
@@ -353,6 +387,41 @@ delete the group and add the voices again.
 This works for one voice at a time. Speech, two voices at once and a lot of echo go wrong: the voices then
 wobble, sing odd notes or are not found at all. Put reverb on the track instead of recording it.
 
+## Match the timing of doubled voices
+
+Doubles and backing voices sound loose when words start and end a little apart. Click the clip of the lead, then Shift-click the
+clips that sing along, up to eight. Right-click one of them and choose **Takes › Match the timing…**. [Match the timing…](app)
+
+1. Check **Lead**. **−** and **+** beside it let another of the chosen clips lead. With several doubles, choose the one in the picture below it.
+2. The picture shows the lead, and the double as it was and as it becomes. A red place holds something else than the lead sings:
+   it stays as it is.
+3. **How close** goes from loose to **Exact**. At 80% a little of the looseness stays, which often sounds more natural.
+4. **Move at most** is how far a word may move. Make it smaller if a word goes to the wrong place, larger if a word is left behind.
+5. **Before** and **After** play the lead and the doubles together. Switch **Only these tracks** off to hear the rest of the song too.
+6. Press **Apply**. Each double gets a new recording in its clip, and one **Undo** brings the old ones back. Your recordings stay in the
+   project.
+
+The pitch stays, and pauses are not stretched: a longer one gets silence in the middle, a shorter one loses some of it. A clip may begin
+or end a little earlier or later if there is room on its track.
+
+It compares how the sound of the two develops, so it works best when both sing the same words. A part an octave away, much
+echo or other instruments in the recording can be left alone. If a double lies more than half a second off, use
+**Time › Line up** first or drag it.
+
+## Let a swell lead into a word
+
+Before the first word of a chorus, a reverb that runs backwards pulls the listener in. Select the clip that begins with the word,
+right-click it and choose **Edit audio › Swell before…**. It works for several clips at once.
+
+1. Set **Length**, from 1 to 16 beats. The swell always ends where the clip begins. Near the beginning of the song it is shorter.
+2. **Made from** is how much of the beginning of the clip goes into the reverb. One beat is mostly the first word.
+3. Choose the **Room** and its **Brightness**. A small room rings briefly, so its swell can be shorter than you set.
+4. Press **Listen in the song**. You hear the bar before the clip and the clip, over and over, and can change **Level** meanwhile.
+5. Press **Add**. The swell is a clip with a fade on the next empty track, or on a new track called **Swells**.
+
+The swell stays where it is when you move the other clip, so select both to move them together. **Undo** takes it away.
+If the clip begins with silence, trim that first: otherwise there is a gap between the swell and the word.
+
 ## Remove a sound from a take
 
 **Edit audio › Remove a sound…** shows the spectrum of an audio clip: time from left to right, low sounds at the bottom, louder ones
@@ -373,7 +442,7 @@ that begins or ends under the noise cannot be brought back, so keep shapes as sh
 
 ## Tidy a voice
 
-**Edit audio › Tidy a voice…** looks through an audio clip for three things and marks them below its picture: **Pops**, the thumps of
+**Takes › Tidy a voice…** looks through an audio clip for three things and marks them below its picture: **Pops**, the thumps of
 air on a p or b, **Breaths**, and **Clicks** of the lips and tongue. [Tidy a voice…](app)
 
 1. Set how far each kind is turned down. Breaths only become quieter, because a voice without any sounds odd. Move a slider all the way
@@ -395,6 +464,10 @@ The second gives you a synth. **New note clip** starts a [part to edit](notes.md
 Drag a track name on the right to reorder the rows. Drag the bottom edge of
 a track header to change its height. The triangle before the name folds the
 row. Alt-click it to fold or open all the rows. Double-click the name for effects.
+
+A clip on a folded row has two parts too. Drag its name to move it. Drag from the notes or the wave
+below the name to select time, also across several rows. A click selects the clip from either part.
+With a finger, a drag moves the clip from anywhere.
 
 Right-click a track name or open its small menu.
 
