@@ -96,17 +96,19 @@ pub const LARGE_EQ: u32 = 38
 pub const SURROUND_WIDTH: u32 = 46
 /// Draws the volume over every beat.
 pub const VOLUME_SHAPE: u32 = 47
+/// Resonances of a hollow instrument.
+pub const BODY: u32 = 48
 /// Rides the level towards one loudness.
 pub const LEVELLER: u32 = 49
 /// Every effect, in menu order.
-pub const EFFECTS: [u32; 48] = [
+pub const EFFECTS: [u32; 49] = [
     EQUALISER, COMPRESSOR, DELAY, REVERB, LIMITER,
     SATURATOR, CHORUS, FLANGER, PHASER, BITCRUSHER,
     GATE, DE_ESSER, STEREO_TOOL, TRANSIENT_SHAPER, GLITCH, DYNAMIC_EQ,
     AMP, MULTIBAND, ROOM, DUCKER, VOCODER, FILTER, ECHO,
     SPACE, PITCHER, SHIFTER, RESONATORS, TREMOLO, WORN, STEP_FX,
     WARMTH, DRUM_BUS, GRAINS, DISTORTION, LIVE_TUNE, ROTARY, SPECTRAL,
-    LARGE_EQ, BUS_GLUE, MAKE_ROOM, LIVE_CLEAN, DOUBLER, VOWEL, CLIPPER, SOFTEN, SURROUND_WIDTH, VOLUME_SHAPE,
+    LARGE_EQ, BUS_GLUE, MAKE_ROOM, LIVE_CLEAN, DOUBLER, VOWEL, CLIPPER, SOFTEN, SURROUND_WIDTH, VOLUME_SHAPE, BODY,
     LEVELLER,
 ]
 
@@ -228,6 +230,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         LIVE_CLEAN => .Some("Noise remover")
         VOWEL => .Some("Vowels")
         VOLUME_SHAPE => .Some("Volume shape")
+        BODY => .Some("Wooden body")
         LEVELLER => .Some("Steady level")
         DOUBLER => .Some("Doubler")
         MAKE_ROOM => .Some("Make room")
@@ -320,6 +323,7 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         LIVE_CLEAN => live_clean_param(index)
         VOWEL => vowel_param(index)
         VOLUME_SHAPE => volume_shape_param(index)
+        BODY => body_param(index)
         LEVELLER => steady_level_param(index)
         DOUBLER => doubler_param(index)
         MAKE_ROOM => make_room_param(index)
@@ -384,7 +388,7 @@ pub fn turns_down(kind: u32) -> bool {
 }
 
 /// Whether an effect hears a moment ahead, which makes everything that much later. The noise remover does unless it is quick.
-pub fn looks_ahead(kind: u32) -> bool { kind == LIMITER || kind == SATURATOR || kind == DISTORTION || kind == CLIPPER || kind == SPECTRAL || kind == PITCHER || kind == SOFTEN || kind == LIVE_CLEAN }
+pub fn looks_ahead(kind: u32) -> bool { delay_frames(kind, [], 48000.0) > 0 }
 
 /// Whether another track can control this effect.
 pub fn takes_key(kind: u32) -> bool { kind == COMPRESSOR || kind == VOCODER || kind == BUS_GLUE || kind == MAKE_ROOM || kind == LEVELLER }
