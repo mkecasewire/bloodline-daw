@@ -52,7 +52,7 @@ test "every Drip Synth sound is heard and stays finite" {
     for s in catalog.DRIP_SOUNDS {
         let .Some(i) = move Instrument.new(48000.0) else { assert false; return }
         let _ = i.set(catalog.DRIP_SOUND, s.number.to_f64())
-        let peak = drip_peak(mut i, if s.bank == 4 || s.family == 0 { 36 } else { 60 })
+        let peak = drip_peak(mut i, home_key(s.number))
         if !(peak > 0.01 && peak < 1.0) { odd = "${odd};${s.number} ${s.name} ${peak}" }
     }
     assert odd == ""
