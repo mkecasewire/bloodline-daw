@@ -52,6 +52,38 @@ pub fn bl_sample_release(handle: u64, id: u32) -> bool {
     e.release_sample(id)
 }
 
+/// Adds or replaces a long recording stored in fixed-size sparse pieces.
+@export("bl_sample_begin_paged")
+pub fn bl_sample_begin_paged(handle: u64, id: u32, channels: u32, frames: u32, piece_frames: u32) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.begin_sample_paged(id, channels, frames.to_u64(), piece_frames.to_u64())
+}
+
+/// Writes part of one channel of one piece of a paged sample.
+@export("bl_sample_write_piece")
+pub fn bl_sample_write_piece(handle: u64, id: u32, channel: u32, piece: u32, at: u32, data: [f32]) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.write_sample_piece(id, channel, piece.to_u64(), at.to_u64(), data)
+}
+
+/// Marks a piece of a paged sample as complete and ready to play.
+@export("bl_sample_piece_ready")
+pub fn bl_sample_piece_ready(handle: u64, id: u32, piece: u32) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.ready_sample_piece(id, piece.to_u64())
+}
+
+/// Drops one piece of a paged sample to free memory.
+@export("bl_sample_drop_piece")
+pub fn bl_sample_drop_piece(handle: u64, id: u32, piece: u32) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.drop_sample_piece(id, piece.to_u64())
+}
+
 /// Plays from a time in seconds.
 @export("bl_play")
 pub fn bl_play(handle: u64, at_s: f64) -> bool {

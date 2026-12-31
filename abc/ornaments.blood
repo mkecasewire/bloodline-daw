@@ -226,7 +226,7 @@ priv fn play_once(frames: [Frame], from: u64, mut out: Vec<u64>) {
 
 // The way of a jump: where it goes back to, and whether it ends at the Fine or leaves for the coda. `.None` if a sign that it needs
 // is missing. "D.C." alone goes to the coda too, if there is one and no Fine.
-priv fn way_of(frames: [Frame], at: u64, codas: u64, fines: bool) -> Option<(u64, bool, bool)> {
+priv fn way_of(frames: [Frame], at: u64, codas: u64, fines: bool, single: bool) -> Option<(u64, bool, bool)> {
     let .Some(jump) = frames[at].signs.jump else { return .None }
     let from: u64 = 0
     if jump.segno {
@@ -235,7 +235,8 @@ priv fn way_of(frames: [Frame], at: u64, codas: u64, fines: bool) -> Option<(u64
         if k == 0 { return .None }
         from = frames[k - 1].signs.segno ?? 0
     }
-    let fine = !jump.coda && fines
+    // A lone plain jump with a Fine is common shorthand. With several jumps, only "al Fine" asks to stop there.
+    let fine = fines && (jump.fine || single && !jump.coda)
     if jump.coda && codas < 2 || jump.fine && !fine { return .None }
     .Some((from, fine, codas >= 2 && !fine))
 }
@@ -244,8 +245,9 @@ priv fn way_of(frames: [Frame], at: u64, codas: u64, fines: bool) -> Option<(u64
 fn Reader.jump_back(mut r: Reader, frames: [Frame], mut out: Vec<u64>) -> bool {
     let codas = [i for i in 0..frames.len if frames[i].signs.leave.is_some()]
     let fines = frames.any({ f => f.signs.fine })
+    let single = [i for i in 0..frames.len if frames[i].signs.jump.is_some()].len() == 1
     let first: u64 = 0
-    while first < frames.len && way_of(frames, first, codas.len(), fines).is_none() { first += 1 }
+    while first < frames.len && way_of(frames, first, codas.len(), fines, single).is_none() { first += 1 }
     if first == frames.len { return false }
     if !play_section(frames, 0, first + 1, mut out) { r.lost.long = true; return true }
     if out.is_empty() { return false }
@@ -254,7 +256,7 @@ fn Reader.jump_back(mut r: Reader, frames: [Frame], mut out: Vec<u64>) -> bool {
     while next is .Some(at) && out.len() <= MAX_BARS {
         next = .None
         taken[at] = true
-        let (from, fine, coda) = way_of(frames, at, codas.len(), fines) ?? (0, false, false)
+        let (from, fine, coda) = way_of(frames, at, codas.len(), fines, single) ?? (0, false, false)
         let path: Vec<u64> = []
         play_once(frames, from, mut path)
         if coda {
@@ -268,7 +270,7 @@ fn Reader.jump_back(mut r: Reader, frames: [Frame], mut out: Vec<u64>) -> bool {
             out.push(i)
             if fine && frames[i].signs.fine { break }
             // Another jump on the way is followed too.
-            if !taken[i] && way_of(frames, i, codas.len(), fines).is_some() { next = .Some(i); break }
+            if !taken[i] && way_of(frames, i, codas.len(), fines, single).is_some() { next = .Some(i); break }
         }
     }
     if out.len() > MAX_BARS { out.truncate(MAX_BARS); r.lost.long = true }

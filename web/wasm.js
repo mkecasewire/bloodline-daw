@@ -214,12 +214,17 @@ export function firstMovedClip(old, plan) {
 
 /**
  * The samples of a whole plan, each with the places where clips play it, in seconds: `{ start, offset, dur, speed }`. Those
- * of devices have null, because a note may need them at any time, and those that only cells play have no places.
+ * of devices and launcher cells have null, even when the timeline uses the same audio: they can start at any time
+ * and need contiguous channels.
  */
 export function planPlaces(plan) {
   const places = new Map(planSamples(plan).map((id) => [id, []]))
   const at = deviceSamplesAt(plan)
   for (const id of plan.subarray(at, at + plan[11])) if (id) places.set(id, null)
+  for (let i = cellsAt(plan); i < changesAt(plan); i += CELL_WORDS) {
+    if (plan[i + 2] && plan[i + 3]) places.set(plan[i + 3], null)
+  }
+  for (const id of pacedSamples(plan)) places.set(id, null)
   for (let i = clipsAt(plan), end = i + plan[15] * CLIP_WORDS; i < end; i += CLIP_WORDS) {
     places.get(plan[i + 1])?.push({ start: plan[i + 2], offset: plan[i + 3], dur: plan[i + 4], speed: plan[i + 8] })
   }

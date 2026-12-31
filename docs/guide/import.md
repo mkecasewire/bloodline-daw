@@ -2,6 +2,16 @@
 
 [First song and guide index](README.md) · [Files and formats](files.md) · [From Ableton Live](ableton.md) · [Export](export.md)
 
+## Drop a loop
+
+Drop a WAV loop with an ACID tag or an Apple Loop in AIFF or a CAF file the browser can play.
+It follows the song tempo straight away. A one-shot plays at its own speed. The line at the bottom
+shows the tempo from the file and its key when known. Some loops give only the root note.
+
+If the tempo measured from the sound differs by more than 3%, select the clip and choose **Use measured**
+to try that tempo, or close the offer to keep the file tempo. WAV loops and loop packs exported from
+Bloodline carry the ACID tempo too.
+
 ## Import MIDI
 
 Choose **Import › Import MIDI** or drop a `.mid`, `.midi` or `.kar` file on the arrangement. Each part
@@ -152,6 +162,7 @@ Recordings come in where they are heard, also from clips inside clips, as Bitwig
 - Crossfades stay crossfades: the two clips touch in the middle of them. Linked clips stay linked and change together.
 - Clips that are switched off come in muted. Select one and press **Alt+M** to hear it. One that lies over a clip you hear is left out.
 - If a song has more than 10,000 clips or 200,000 notes, the tracks that fit bring theirs. The preview names the tracks that stay empty.
+  If a track alone fills the song, its first 10,000 clips stay and the preview tells you how many more there were.
 
 Tracks with notes play our Synth; choose other instruments afterwards. Other effects and plugins are left out, and the preview says how many. **Save as DAWproject** writes the same things;
 curves become short straight lines, and the message at the end counts what was left out.
