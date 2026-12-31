@@ -248,24 +248,25 @@ test "a progress bar, a selected range and the chosen track are painted in colou
     let lines = Rig.new()
     let track = lines.m.song.project().tracks[0].id
     lines.m.track = .Some(track)
-    lines.m.range = .Some(Range { from: 1.0, to: 6.0, tracks: [track] })
+    lines.m.range = .Some(Range { from: 5.0, to: 7.0, tracks: [track] })
     lines.redraw()
-    let line = lines.m.timeline_x() + lines.m.x_of(1.0)
+    let line = lines.m.timeline_x() + lines.m.x_of(5.0)
     let row = lines.m.lanes_y() + 40.0
-    let edge = lines.m.heads_w() - 1.0
+    let edge = lines.m.w - 1.0
     // Where the bar lies: four pixels high, in the blue of bars.
-    let at: Option<(f32, f32)> = .None
+    let at: Option<(f32, f32, f32)> = .None
     let blue = rgb(LINK)
     for q in bar.s.shell.core.fb.quads {
         let (rect, c) = (std.simd.f32x4.to_array(q.rect), std.simd.f16x4.to_array(q.fill))
-        if rect[3] == 4.0 && c[0] == blue.r.to_f16() && c[2] == blue.b.to_f16() { at = .Some((rect[0] + 2.0, rect[1] + 2.0)) }
+        if rect[3] == 4.0 && c[0] == blue.r.to_f16() && c[2] == blue.b.to_f16() { at = .Some((rect[0] + 2.0, rect[1] + 2.0, rect[0] + rect[2] + 2.0)) }
     }
-    let .Some((x, y)) = at else { assert false
+    let .Some((x, y, rest)) = at else { assert false
  return }
     for theme in [Theme.Light, .Dark, .Contrast] {
         let (a, b) = (bar.s.shell.core.fb.quads.clone(), lines.s.shell.core.fb.quads.clone())
         if Repaint.of(theme) is .Some(p) { p.quads(mut a); p.quads(mut b) }
         assert contrast(under(a, x, y, true), under(a, x, y + 5.0, true)) >= 3.0
+        assert contrast(under(a, x, y, true), under(a, rest, y, true)) >= 3.0
         assert contrast(under(b, line.to_f32() + 0.5, row.to_f32(), false), under(b, line.to_f32() - 2.0, row.to_f32(), false)) >= 3.0
         assert contrast(under(b, edge.to_f32(), row.to_f32(), false), under(b, edge.to_f32() - 3.0, row.to_f32(), false)) >= 3.0
     }

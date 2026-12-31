@@ -197,7 +197,7 @@ pub fn Repaint.of_own(o: OwnTheme) -> Repaint {
     areas.insert(DIM_TEXT, p.dim_text)
     areas.insert(DARK, p.dark)
     areas.insert(LINK, p.link)
-    areas.insert(ON_LINK, p.white)
+    areas.insert(ON_LINK, if p.white == WHITE { WHITE } else { 0x000000 })
     if p.white != WHITE { areas.insert(KEY_DOWN, p.link) }
     areas.insert(RULE, p.rule)
     areas.insert(DETAIL_RULE, p.detail_rule)

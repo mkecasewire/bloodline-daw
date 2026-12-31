@@ -350,7 +350,7 @@ priv fn levels_waiting(mut v: ui.View<Msg>, s: StartLevels, w: f64) {
     let text = if s.running { "Listening to each track… ${short_number(s.progress * 100.0, 0)}%" } else { s.problem.clone() }
     whole_line(mut v, "state", text, 11.0, 0, if s.running { TEXT } else { RED })
     v.stack("bar", ui.Box { w: px(w), h: px(6.0) }) { mut v => if s.running {
-        block(mut v, 0.0, 1.0, w, 4.0, rgb(SOFT_RULE))
+        block(mut v, 0.0, 1.0, w, 4.0, rgb(BUTTON))
         block(mut v, 0.0, 1.0, w * s.progress, 4.0, rgb(LINK))
     } }
     v.space()

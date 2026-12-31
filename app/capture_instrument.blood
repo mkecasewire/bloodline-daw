@@ -502,7 +502,7 @@ priv fn draw_copy_run(mut v: ui.View<Msg>, m: Model, r: CopyRun) {
     line(mut v, "title", "Making a sampled copy of ${r.name}", 14.0, ui.FACE_SEMIBOLD, TEXT)
     line(mut v, "done", "${r.done} of ${counted(all, "note")}${if r.left >= 0.0 { ", about ${about_time(r.left)} left" } else { "" }}", 11.0, 0, TEXT)
     v.stack("bar", ui.Box { w: .Fill, h: px(6.0) }) { mut v =>
-        block(mut v, 0.0, 0.0, COPY_W - 28.0, 6.0, rgb(BUTTON_EDGE))
+        block(mut v, 0.0, 0.0, COPY_W - 28.0, 6.0, rgb(BUTTON))
         block(mut v, 0.0, 0.0, (COPY_W - 28.0) * r.done.to_f64() / std.num.max(1, all).to_f64(), 6.0, rgb(LINK))
     }
     line(mut v, "about", if r.way == .Outside { "Leave the synth and the song alone until it is done." } else { "You can close this and go on working." }, 11.0, 0, DIM_TEXT)
