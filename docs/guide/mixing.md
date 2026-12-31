@@ -112,6 +112,29 @@ While you play, the old room continues until the next one is ready. Longer recor
 more time. If you see a warning about several rooms, try putting one on a return and sending
 the tracks to it.
 
+## Pick a response
+
+- **Wood Cabin** gives a close guitar a little warmth.
+- **Tile Bath** lets a handclap bounce off hard walls.
+- **Curtain Booth** gives a spoken voice a space without a long ring.
+- **Stairway** sends footsteps up a tall shaft.
+- **Church** lets a choir hang in the air between phrases.
+- **Small Hall** brings a string quartet together.
+- **Middle Hall** places a band a few rows away.
+- **Grand Hall** gives an orchestra space for a big ending.
+- **Pine Forest** scatters a shout among faraway trees.
+- **Rail Tunnel** sends a drum hit far down the tracks.
+- **Bright Plate** adds shine to a lead vocal.
+- **Dark Plate** gives a sharp snare more body.
+- **Short Spring** adds a quick splash to picked notes.
+- **Long Spring** makes slow guitar chords ripple into each other.
+- **Gated Kit** gives drums a big tail that stops short.
+- **Reverse** swells up after a hit, so place the hit ahead of the beat.
+- **Table Radio** puts a voice through a small boxy speaker.
+- **Telephone** narrows a reply to the sound of a call.
+- **Brick Cellar** makes a bass drum rumble under a band.
+- **Glass Atrium** makes bells sparkle high overhead.
+
 ## Let the kick duck the bass (sidechain)
 
 There are two ways to turn a part down whenever the kick hits, so that both stay clear.
