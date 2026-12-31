@@ -48,6 +48,7 @@ const CHUNK = 1024
 const SPARE_SECONDS = 2
 
 const NOT_SECURE = 'Recording needs a secure address: use https or localhost.'
+const NO_INPUT = 'This browser cannot record from a microphone here. Record in another app, then choose Import audio.'
 const NOT_LOADED = 'The recorder could not be loaded. Check your internet connection, then try again.'
 const MUTED = 'The system muted the input. Until it comes back, you are recording silence.'
 const NOT_HEARD =
@@ -64,6 +65,8 @@ export function explain(error) {
         : "Bloodline may not use the microphone. Allow it in the browser's settings for this site, then try again."
     case 'NotFoundError':
       return 'No microphone or line input was found. Connect one, then try again.'
+    case 'NotSupportedError':
+      return NO_INPUT
     case 'OverconstrainedError':
       return 'That input is no longer there. Connect it again or choose another one.'
     case 'NotReadableError':
@@ -367,7 +370,9 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
     if (take) throw Error('Stop recording before you change the input.')
     close()
     const mine = (request = {})
-    if (!navigator.mediaDevices || !context.audioWorklet) throw Error(NOT_SECURE)
+    if (typeof navigator.mediaDevices?.getUserMedia !== 'function' || !context.audioWorklet) {
+      throw Error(globalThis.isSecureContext ? NO_INPUT : NOT_SECURE)
+    }
     await loadWorklet()
     let stream
     try {
@@ -678,7 +683,8 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
   return {
     /** The inputs as `{ id, label }`. Browsers hide the names until an input has been opened once. */
     async inputs() {
-      if (!navigator.mediaDevices) throw Error(NOT_SECURE)
+      if (!navigator.mediaDevices) throw Error(globalThis.isSecureContext ? NO_INPUT : NOT_SECURE)
+      if (typeof navigator.mediaDevices.enumerateDevices !== 'function') return []
       const devices = await navigator.mediaDevices.enumerateDevices()
       return devices
         .filter(({ kind }) => kind === 'audioinput')
