@@ -403,6 +403,29 @@ pub fn read_vital(data: [u8]) -> u32 {
     0
 }
 
+/// Reads the tunes of a text in ABC notation, at most ten of them, and checks what is played. 0 read, 2 refused, or `BAD_OUTPUT`.
+@export("read_abc")
+pub fn read_abc(data: [u8]) -> u32 {
+    let book = abc.open(data) catch { abc.Refused { .. } => return 2 }
+    if book.tunes.len() > abc.MAX_TUNES { return BAD_OUTPUT }
+    let found: u32 = 2
+    for i in 0..std.num.min(book.tunes.len(), 10) {
+        let t = book.read(i) catch { abc.Refused { .. } => continue }
+        found = 0
+        if t.played > abc.MAX_BARS || !time(t.bpm) || t.bpm == 0.0 || !time(t.end) || t.numerator == 0 || t.denominator == 0 { return BAD_OUTPUT + 1 }
+        let notes: u64 = 0
+        for x in t.song.tracks {
+            notes += x.notes.len()
+            if x.notes.any({ n => !time(n.start) || !time(n.length) || n.length == 0.0 || n.pitch > 127 || n.velocity == 0 || n.velocity > 127 }) { return BAD_OUTPUT + 2 }
+        }
+        if notes == 0 || notes > abc.MAX_NOTES || t.words.len() > abc.MAX_WORDS || t.chords.len() > abc.MAX_CHORDS { return BAD_OUTPUT + 3 }
+        if t.words.any({ w => w.beat is .Some(b) && !time(b) }) || t.song.tempos.any({ x => !time(x.beat) || !time(x.bpm) || x.bpm == 0.0 }) { return BAD_OUTPUT + 4 }
+        if t.key is .Some(k) && k.tonic > 11 { return BAD_OUTPUT + 5 }
+        for k in 1..t.chords.len() { if t.chords[k].beat <= t.chords[k - 1].beat { return BAD_OUTPUT + 6 } }
+    }
+    found
+}
+
 /// Checks what the Renoise reader returns: numbers that can be used, and parts that name what exists. 0 read, 2 refused, or `BAD_OUTPUT`.
 @export("read_renoise")
 pub fn read_renoise(data: [u8]) -> u32 {

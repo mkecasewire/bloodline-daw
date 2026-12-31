@@ -217,6 +217,20 @@ repeats several bars at once, stay out, and so do notes that are set not to play
 Tremolos, slides, cue notes, a fermata over a bar line and written words such as "rit." are not played. The preview and the
 status line count them. A file can be up to 32 MB, and 20,000 bars with its repeats.
 
+## Paste a tune in ABC notation
+
+Many websites have folk tunes as a few lines of text that begin with `X:` and `T:`. Copy the whole text and press **Ctrl+V** in an
+empty song. In a song with clips, press **Ctrl+K**, choose [Paste a tune in ABC notation…](app) and paste into the field. You
+can also drop an `.abc` file, or choose one with **Import sheet music…**.
+
+- If the text holds several tunes, click the one you want. **All tunes** goes back to the list.
+- The preview shows what comes in and what is left out. **Import** adds it in one step, and one **Undo** takes it back.
+- Each voice becomes a track, with repeats and endings played out. The chord names go on the [chord track](notes.md), and the words
+  into the lyrics. An empty song also takes the tempo, time signature and key.
+- **Play the chords too** adds a guitar and a bass that follow the chord names.
+
+Grace notes, ornaments, jumps such as D.C. and instructions for printing do not come in. A tune without a tempo plays at 120 BPM.
+
 ## Import from Guitar Pro
 
 Choose **Import › Import Guitar Pro…** or drop a `.gp3`, `.gp4`, `.gp5`, `.gpx` or `.gp` file on the arrangement. Each track with

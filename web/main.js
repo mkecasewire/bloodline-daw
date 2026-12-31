@@ -112,6 +112,7 @@ import { createStageView } from './stage.js'
 import { openListening } from './listening-page.js'
 import { createTemplateSound } from './template-sound.js'
 import { openAlbum } from './album.js'
+import { listenForTunes } from './abc.js'
 import { openSongMix } from './song-mix.js'
 import { GUITAR_PRO, readGuitarPro } from './guitar-pro.js'
 import { createMidiOut } from './midi-out.js'
@@ -403,7 +404,7 @@ const midiPicker = Object.assign(document.createElement('input'), { type: 'file'
 const programPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.txt,.csv,.nam,text/plain' })
 const lyricsPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.lrc,.srt' })
 const vitalPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.vital', multiple: true })
-const scorePicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.musicxml,.mxl,.xml,.mscz,.mscx' })
+const scorePicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.musicxml,.mxl,.xml,.mscz,.mscx,.abc' })
 
 let ui = null
 let revision = 0n
@@ -1541,6 +1542,8 @@ addEventListener('keydown', (event) => {
   lend(ui.exports, [new TextEncoder().encode(text)], (ptr, length) => ui.exports.app_press_keys(ui.handle, ptr, length))
   ui.wake()
 }, { capture: true })
+
+listenForTunes(() => (ui && !appFailed ? ui : null))
 
 problems.step('open')
 const saved = await store.project().catch((error) => {
@@ -3295,7 +3298,7 @@ async function importScore(file, x, y) {
   const bytes = await readScore(file)
   const name = new TextEncoder().encode(file.name.replace(/\.[^.]+$/, '') || file.name)
   status('')
-  lend(exports, [name, bytes], (...slices) => exports.app_score_open(handle, ...slices, x, y))
+  lend(exports, [name, bytes], (...slices) => exports[/\.abc$/i.test(file.name) ? 'app_abc_open' : 'app_score_open'](handle, ...slices, x, y))
   ui.wake()
 }
 

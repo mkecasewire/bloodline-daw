@@ -18,6 +18,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Move any setting with your hands.** Right-click a setting on a track with an instrument, choose **Move by itself** and
   pick the modulation wheel, the pressure, the pedal, the pitch wheel, or the strength, key or a random value of each note.
   Read more in [Automation](automation.md).
+- **Paste a folk tune and hear it.** Copy a tune in ABC notation from the web and press Ctrl+V in an empty song, or drop an `.abc` file.
+  Its chords can play along. [Paste a tune in ABC notation…](app) Read more in [Files and formats](files.md).
 - **Catch an idea on the phone.** Tap **Record an idea**, add layers with headphones and take the song to the computer.
   Read more in [Tablets, pens and phones](touch.md).
 - **Do what most tracks need in one effect.** **Channel strip** has a low cut, a gate, a compressor with one setting, four bands of tone,
