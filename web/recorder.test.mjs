@@ -431,7 +431,7 @@ test('eight inputs are recorded at the same frames, or only those that are wante
   assertSame(some.channels[1], signal(8000 + 1000, some.channels[1].length))
   assert.equal(some.channels.length, 2)
   assertSame(pieces[0][1][1], signal(pieces[0][0] + 1000, pieces[0][1][1].length))
-  assert.throws(() => recorder.start(0, null, [0, 8]), /offers no input 9 of this device, only 8/)
+  assert.throws(() => recorder.start(0, null, [0, 8]), /There is no input 9 of this device, only 8/)
   assert.deepEqual(problems, [])
 })
 
@@ -756,7 +756,7 @@ test('refuses to record when it cannot', async () => {
   await assert.rejects(recorder.open(), /Stop recording/)
   await recorder.stop()
   setState('suspended')
-  assert.throws(() => recorder.start(), /paused the sound/)
+  assert.throws(() => recorder.start(), /Sound is paused/)
   navigator.mediaDevices = undefined
   await assert.rejects(recorder.open(), /secure address/)
   await assert.rejects(recorder.inputs(), /secure address/)
