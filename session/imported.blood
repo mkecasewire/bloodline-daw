@@ -1,4 +1,4 @@
-/// What an import from another program brought, changed and left out. It stays with the song, and undo does not change it.
+/// What an import from another program brought, changed and left out. It stays with the song. Undo of an import takes its list along.
 namespace session
 
 /// Most bytes that the sentences of an import may take in the song.
@@ -7,6 +7,13 @@ pub const MAX_IMPORT_TEXT: u64 = 65536
 pub const MAX_IMPORT_LINES: u64 = 2000
 /// Most tracks kept for a sentence.
 pub const MAX_LINE_TRACKS: u64 = 3
+
+/// Most lists in a song. One more pushes out an old one.
+pub const MAX_IMPORTS: u64 = 50
+/// Most missing recordings kept for a list, and most numbers in all of their maps.
+pub const MAX_LOST: u64 = 1000
+/// See `MAX_LOST`.
+pub const MAX_LOST_MAP: u64 = 20000
 
 /// What a sentence tells of.
 @derive(Copy, Eq, std.Json)
@@ -21,54 +28,174 @@ pub struct ImportLine {
     pub tracks: Vec<u32> = []
 }
 
+/// A recording that was not there. `sample` is silent and stands in for it. The rest says where the file was and how it is played, as in
+/// `ableton.File` and `ableton.Source`.
+@derive(Eq, std.Json)
+pub struct LostFile {
+    pub sample: u32
+    pub path: str
+    pub size: u64 = 0
+    pub seconds: f64 = 0.0
+    @std.Json(omit_empty)
+    pub map: Vec<f64> = []
+    pub semitones: f64 = 0.0
+}
+
 /// The list of one import. `cut` sentences found no room.
 @derive(Eq, std.Json)
 pub struct ImportList {
     pub name: str
     pub lines: Vec<ImportLine>
     pub cut: u32 = 0
+    /// The day, such as `2026-12-31`. Empty in songs from before version 134.
+    @std.Json(omit_empty)
+    pub date: str = ""
+    @std.Json(omit_empty)
+    pub lost: Vec<LostFile> = []
 }
 
-/// The list of the import that made this song.
-pub fn Session.imported(s: Session) -> Option<ImportList> { s.imported.clone() }
+/// The lists of the imports in this song, the first one first.
+pub fn Session.imports(s: Session) -> [ImportList] { s.p.imports.view_of() }
 
-/// Whether the song was imported with a list.
-pub fn Session.is_imported(s: Session) -> bool { s.imported.is_some() }
+/// Whether the song has the list of an import.
+pub fn Session.is_imported(s: Session) -> bool { !s.p.imports.is_empty() }
 
-/// Keeps the list of an import with the song, as much of it as fits.
-pub fn Session.keep_import(mut s: Session, name: str, move lines: Vec<ImportLine>) {
-    let list = ImportList { name: clean_name(name) ?? "Untitled", lines: [] }
-    let size: u64 = 0
-    for x in lines {
-        if x.text.is_empty() { continue }
-        if list.lines.len() == MAX_IMPORT_LINES || size + x.text.len() > MAX_IMPORT_TEXT { list.cut += 1; continue }
-        size += x.text.len()
-        let line = x.clone()
-        line.tracks.truncate(MAX_LINE_TRACKS)
-        list.lines.push(move line)
-    }
-    s.imported = .Some(move list)
+/// Keeps the list of the import that made this song, as much of it as fits, in place of all others. Not an undo step.
+pub fn Session.keep_import(mut s: Session, move list: ImportList) {
+    s.p.imports = [fitted_list(list)]
     s.rev += 1
 }
 
-/// Adds what came into an imported song later to the end of its list. Without a list, this one is kept under `name`.
-pub fn Session.extend_import(mut s: Session, name: str, move lines: Vec<ImportLine>) {
-    let .Some(old) = s.imported.clone() else { s.keep_import(name, move lines); return }
-    let all = old.lines.clone()
-    all.append_move(lines)
-    s.keep_import(old.name, move all)
-    if s.imported.clone() is .Some(list) {
-        list.cut += old.cut
-        s.imported = .Some(list)
+/// Adds the list of an import into this song. With `joins`, the last undo step is that import, and takes the list along.
+pub fn Session.add_import(mut s: Session, move list: ImportList, joins: bool) {
+    s.commit()
+    let before = s.p.clone()
+    if s.p.imports.len() >= MAX_IMPORTS {
+        // One that still misses something is of more use.
+        let _ = s.p.imports.remove(s.p.imports.find_index({ x => x.lost.is_empty() }) ?? 0) catch { NotFound { .. } => return }
     }
+    s.p.imports.push(fitted_list(list))
+    s.rev += 1
+    record(mut s, move before)
+    if joins { merge_last_undo(mut s) }
 }
 
-priv fn check_imported(list: Option<ImportList>) fails { LoadError } {
-    let .Some(x) = list else { return }
-    let size: u64 = 0
-    for line in x.lines {
-        size += line.text.len()
-        check(!line.text.is_empty() && line.tracks.len() <= MAX_LINE_TRACKS, "invalid list of an import")?
+/// Removes a list, as one undo step. The import itself stays. False if there is none at this place.
+pub fn Session.remove_import(mut s: Session, at: u64) -> bool {
+    if at >= s.p.imports.len() { return false }
+    let before = s.p.clone()
+    let _ = s.p.imports.remove(at) catch { NotFound { .. } => return false }
+    finish(mut s, move before)
+}
+
+/// The recordings of a list that something in the song still plays silence for.
+pub fn Session.still_lost(s: Session, x: ImportList) -> Vec<LostFile> {
+    if x.lost.is_empty() { return [] }
+    let used = Vec.filled(s.next_sample.to_u64(), false)
+    for c in s.p.clips { mark_used(mut used, c.sample) }
+    for c in s.p.cells { if c.clip is .Some(held) { mark_used(mut used, held.sample) } }
+    for d in all_devices(s.p) { for id in d.samples { mark_used(mut used, id) } }
+    [f.clone() for f in x.lost if f.sample.to_u64() < used.len() && used[f.sample.to_u64()]]
+}
+
+priv fn mark_used(mut used: Vec<bool>, id: u32) { if id.to_u64() < used.len() { used[id.to_u64()] = true } }
+
+/// Puts complete samples in the place of silent ones, as one undo step: pairs of the silent one of a `LostFile` and the new one.
+/// As after an import, a clip ends where its recording does, and one that would begin later goes. False, changing nothing, for
+/// other pairs or if a track is frozen. `fit` prepares each instrument that gets a new sample.
+pub fn Session.fill_lost(mut s: Session, pairs: [(u32, u32)], fit: (Device) -> Device) -> bool {
+    if pairs.is_empty() || !pairs.all({ x => s.sample(x.1) is .Some(y) && y.complete() && s.p.imports.view_of().any({ l => l.lost.view_of().any({ f => f.sample == x.0 }) }) }) { return false }
+    let before = s.p.clone()
+    let clips: Vec<Clip> = []
+    for old in s.p.clips {
+        let c = old.clone()
+        if new_of(pairs, c.sample) is .Some(id) {
+            let left = s.length_of(id) - c.offset
+            if left < MIN_CLIP_S { continue }
+            c.sample = id
+            if c.dur > left { c.dur = left; fit_fades(mut c) }
+        }
+        clips.push(move c)
     }
-    check(valid_name(x.name) && x.lines.len() <= MAX_IMPORT_LINES && size <= MAX_IMPORT_TEXT, "the list of the import is too long")?
+    s.p.clips = clips
+    let cells: Vec<Cell> = []
+    for old in s.p.cells {
+        let c = old.clone()
+        if c.clip is .Some(held) && new_of(pairs, held.sample) is .Some(id) {
+            let left = s.length_of(id) - held.offset
+            if left < MIN_CLIP_S { continue }
+            let x = CellClip { sample: id, dur: std.f64.min(held.dur, left), ..held.clone() }
+            x.fade_in = std.f64.min(x.fade_in, x.dur)
+            x.fade_out = std.f64.min(x.fade_out, x.dur - x.fade_in)
+            c.clip = .Some(x)
+        }
+        cells.push(move c)
+    }
+    s.p.cells = cells
+    for i in 0..s.p.tracks.len() {
+        let .Some(old) = s.p.tracks[i].instrument.clone() else { continue }
+        if !old.samples.view_of().any({ id => new_of(pairs, id).is_some() }) { continue }
+        let new = old.clone()
+        new.samples = [new_of(pairs, id) ?? id for id in old.samples]
+        s.p.tracks[i].instrument = .Some(fit(new))
+    }
+    for t in mut s.p.tracks {
+        for d in mut t.effects { d.samples = [new_of(pairs, id) ?? id for id in d.samples] }
+    }
+    for d in mut s.p.main_effects { d.samples = [new_of(pairs, id) ?? id for id in d.samples] }
+    for x in mut s.p.imports { x.lost.retain { f => new_of(pairs, f.sample).is_none() } }
+    finish(mut s, move before)
+}
+
+priv fn new_of(pairs: [(u32, u32)], id: u32) -> Option<u32> { if pairs.find_index({ x => x.0 == id }) is .Some(k) { .Some(pairs[k].1) } else { .None } }
+
+priv fn Session.length_of(s: Session, id: u32) -> f64 { if s.sample(id) is .Some(x) { x.seconds() } else { 0.0 } }
+
+priv fn fitted_list(x: ImportList) -> ImportList {
+    let list = ImportList { name: clean_name(x.name) ?? "Untitled", lines: [], cut: x.cut, date: if valid_day(x.date) { x.date.clone() } else { "" } }
+    let size: u64 = 0
+    for old in x.lines {
+        if old.text.is_empty() { continue }
+        if list.lines.len() == MAX_IMPORT_LINES || size + old.text.len() > MAX_IMPORT_TEXT { list.cut += 1; continue }
+        size += old.text.len()
+        let line = old.clone()
+        line.tracks.truncate(MAX_LINE_TRACKS)
+        list.lines.push(move line)
+    }
+    for f in x.lost {
+        list.lost.push(f.clone())
+        if !lost_fit(list.lost) { let _ = list.lost.pop() catch { NotFound { .. } => break } }
+    }
+    list
+}
+
+priv fn valid_day(day: str) -> bool {
+    if day.len() != 10 { return false }
+    for i in 0..10u64 { if (if i == 4 || i == 7 { day.byte(i) != '-' } else { day.byte(i) < '0' || day.byte(i) > '9' }) { return false } }
+    true
+}
+
+/// Whether this many missing recordings can be kept for one list.
+pub fn lost_fit(all: Vec<LostFile>) -> bool {
+    let numbers: u64 = 0
+    let text: u64 = 0
+    for x in all {
+        numbers += x.map.len()
+        text += x.path.len()
+        if x.sample == 0 || x.path.is_empty() || !within(x.seconds, 0.0, 1.0e9) || !within(x.semitones, -1000.0, 1000.0) || !x.map.view_of().all({ v => within(v, -1.0e9, 1.0e9) }) { return false }
+    }
+    all.len() <= MAX_LOST && numbers <= MAX_LOST_MAP && text <= 4 * MAX_IMPORT_TEXT
+}
+
+priv fn check_imports(p: Project) fails { LoadError } {
+    check(p.imports.len() <= MAX_IMPORTS, "too many lists of imports")?
+    for x in p.imports {
+        let size: u64 = 0
+        for line in x.lines {
+            size += line.text.len()
+            check(!line.text.is_empty() && line.tracks.len() <= MAX_LINE_TRACKS, "invalid list of an import")?
+        }
+        check(valid_name(x.name) && x.lines.len() <= MAX_IMPORT_LINES && size <= MAX_IMPORT_TEXT, "the list of the import is too long")?
+        check((x.date.is_empty() || valid_day(x.date)) && lost_fit(x.lost), "invalid list of an import")?
+    }
 }

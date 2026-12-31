@@ -157,6 +157,9 @@ const withSampled = (song) => ({
   }) },
 })
 
+// The list of an import stood beside the project up to version 133, and is the first of the project's lists since then.
+const withImports = ({ imported, ...song }) => (imported ? { ...song, project: { ...song.project, imports: [imported] } } : song)
+
 /** Repeatable numbers from 0 to 1. */
 function random(seed) {
   let x = seed + 1
@@ -217,7 +220,7 @@ async function check(build, file, about, own) {
   if (!app.load(json)) throw Error('it does not open')
 
   const saved = app.save()
-  const gone = lost({ ...withSampled(parse(json)), version: own }, parse(saved))
+  const gone = lost({ ...withImports(withSampled(parse(json))), version: own }, parse(saved))
   if (gone.length) throw Error(`it opens with ${gone.length} differences: ${gone.slice(0, 5).join('; ')}`)
   const again = build.openApp()
   if (!again.load(saved) || !same(again.save(), saved)) throw Error('saved and opened again, it is not the same song')

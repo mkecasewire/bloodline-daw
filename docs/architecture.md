@@ -309,7 +309,7 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
 - Deleting takes: `take_cut` says which parts of the recording stay, `web/takes-worker.js` writes them one after the other through the clip tools, and
   `drop_takes` moves the clips there. The old recording stays while the history uses it. On tracks edited together `takes_together` names a clip of
   each recording. The worker makes one after the other, and `drop_takes_together` moves all clips after the last, as one undo step.
-- Saved files have version 133, and versions 1 to 132 still open. The number must rise with every new stored field, because
+- Saved files have version 134, and versions 1 to 133 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - Since version 131 a sample may have `covers`: the recording it was made from, where it begins in that one, and the places that are covered; see
   `session/covers.blood`. They belong to the audio, so undo leaves them alone and brings back the recording that has none. An original stays while a
@@ -331,8 +331,11 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
   songs, those of kept mixes too, are fitted to the longer list. A motion or a connection of a table never leaves its part of the list (`Param.split`).
 - Since version 35 `Project.tuning` holds the name, the root and the 128 places of the plan, not the Scala text. `set_tuning` is
   one undo step and checks the table. A song without it is saved as before.
-- `Session` keeps the list of an import (`imported`, since version 56, at most 65,536 bytes of text) outside `Project` too. Each
-  sentence has the ids of the tracks it names; `app/imported.blood` shows it.
+- `Project.imports` (since version 134) has a list for each import, with its name, its day and at most 65,536 bytes of text. Each
+  sentence has the ids of the tracks it names; `app/imported.blood` shows them. An import that makes a new song starts the lists
+  anew; one into the open song adds its list to its own undo step (`add_import`). From version 56 to 133 there was one list, `imported`, beside
+  the project, which `load` moves. `lost` has the recordings of an Ableton import that were not there: the silent sample in
+  their place, and what `ableton.File` and `ableton.Source` say. `fill_lost` puts found ones in, also for pads and samplers.
 - `Session` keeps the plain-text song `notepad` (up to 16,384 bytes) outside `Project` so text undo and song undo stay separate.
 
 ## Effects and instruments in `session`
@@ -1836,7 +1839,10 @@ app_live_found(h, found: [u8]) -> bool           one number per file: 0 missing,
 app_live_looking(h, files: u32) -> bool          files looked through so far; false if the search shall stop
 app_live_unsure(h, json: [u8]) -> bool           for each file the folder of another with only the same name, or ""
 app_live_build(h, ids: [u32]) -> bool            replaces the project; one sample per source, 0 where there is none; a clip or tracks go into the open song instead
-app_import_text(h, mut out: [u8]) -> u32         the list of the song's import as text, for request `228`; 0 without an import
+app_import_text(h, mut out: [u8]) -> u32         the lists of the song's imports as text, for request `228`; 0 without an import
+app_day(h, year: u32, month: u32, day: u32) -> bool  the day by the person's clock, for the lists of imports; the page tells it before each import
+app_lost_needs(h, mut out: [u8]) -> u32          the files and sources that the imports of the song still miss, as JSON like `app_live_needs`
+app_lost_build(h, ids: [u32]) -> bool            puts found audio in: one sample per source of the last `app_lost_needs`, 0 where there is none; false if a track is frozen
 app_live_report(h, mut out: [u8]) -> u32         what became of the last set as JSON: `notice`, `came`, `changed`, `left_out`; for tools/live_sets.mjs
 app_finish(h, state: u32, values: [f64], text: [u8]) -> bool    finishing the mix: 0 no result, text says why; 1 mixing and 2 working, with the part done; 3 done, with the numbers of `master_report`; false if the app did not ask
 app_tracks_json(h, mut out: [u8]) -> u32         tracks to put into a file (effect 144) or to add (146); bytes needed
@@ -1886,7 +1892,7 @@ of a project that still has the default tempo sets the tempo, if one was recogni
 
 Effects: `1` play from arg seconds, `2` stop, `3` seek to arg seconds, `4` choose audio files, `5` start export with `app_export_settings` (2 the versions of `app_versions_job`),
 `6` load the demo project, `7` start a new project (the host clears stored samples), `11` choose an Ableton Live set, `12`
-choose the folder with its audio (arg 0) or take the files that have only the right name (1), `13` convert that audio and build the project,
+choose the folder with its audio (arg 0), take the files that have only the right name (1) or choose the folder for all that `app_lost_needs` names (2), `13` convert that audio and build the project,
 `14` measure the main track (arg 1 start or start again, 0 stop), `15` measure the file an export would write, `16` stop the running export, `225` hide and check the song’s video on opening Export (0, answered with `app_export_film`) or restore its window on closing (−1), `226` choose the picture for exports (0) or remove it (1), `24` save a copy to a project file, `25`
 choose a project file, `26` open the chosen project file, `40` the preferences were opened, `41` ask to see the output
 devices, `42` play through device arg (0 is the default), `301` use the output at place arg of `app_seconds` as the second one (0 none), `302` read `app_second` again, `43` ask the browser to keep

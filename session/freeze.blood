@@ -528,6 +528,7 @@ priv fn key_mark(p: Project, track: u32) -> u64 {
     song.video = .None
     song.lyrics.clear()
     song.credits = .None
+    song.imports.clear()
     song.to_dos.clear()
     // Without that, they change no sound.
     if chords { song.key = p.key; song.chords = p.chords.clone() }

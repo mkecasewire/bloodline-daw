@@ -20,6 +20,13 @@ and the one you had open stays under **Project › Songs…** in the project men
    Click a line that names a track to go to it. The song keeps the list: open it again at any time with
    **What the import changed…** under **Project** in the project menu. **Copy as text** puts it on the clipboard, to send it to somebody.
 
+Each set, clip or preset that you add later gets a list of its own below, with its name and the day. **Remove list** at the
+right takes one away; what was imported stays. **Undo** of an import takes its list along.
+
+If you imported without some files, their clips, pads and samplers wait silently in the song. When you have the files, open the
+list, click **Find missing audio…** and choose one folder: it is searched for the files of all imports in the song. A clip
+that is longer than its recording then ends with it. Files of a removed list are not looked for. A track that is frozen must be unfrozen first.
+
 Locators become the parts of the song above the ruler.
 
 Every Live project has folders such as `Samples/Imported`, so two songs can both have a `kick.wav` there. Bloodline takes

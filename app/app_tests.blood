@@ -1877,9 +1877,10 @@ test "a Live set replaces the project once its audio is there" {
     if r.m.live is .Some(x) { assert x.report.came.len() == 2 && x.report.left_out.is_empty() }
     r.redraw()
 
-    // Without the file, the track comes across empty and the file is named.
+    // Without the file, a silent clip keeps its place until it is found, and the file is named.
     assert r.m.open_live("Song", set) && r.m.build_live([0]) && r.m.menu is .LeftOut
-    assert r.m.song.project().clips.is_empty()
+    let silent = r.m.song.project().clips.clone()
+    assert silent.len() == 1 && silent[0].start == 4.0 && r.m.song.sample(silent[0].sample) is .Some(s) && s.name == "Missing: clap.wav"
     if r.m.live is .Some(x) { assert x.report.left_out[0].contains("clap.wav") }
     r.redraw()
 

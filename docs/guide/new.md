@@ -96,6 +96,24 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Write and change notes
 
+- **Find the missing audio of all imports at once.** Every Ableton set or clip that you add to a song now has a list of its own. Click
+  **Find missing audio…** below the lists, and one folder is searched for the files of all of them.
+  Read more in [Bring in a song from Ableton Live](ableton.md).
+- **Use your VST3 plugins on a Mac or on Linux.** The Bloodline Companion can now be downloaded for macOS 11 or newer and for Ubuntu, Fedora and Arch
+  too, and finds the plugins made for that system. Read how to open it the first time in [Plugins](plugins.md).
+- **Make a clean version for the radio.** Drag over a word and put silence, a tone, the word backwards, a dull version or the music alone
+  over it. The places stay in a list, to change or take back later. [Cover a word…](app) Read more in
+  [The arrangement](arrangement.md).
+- **Send single tracks as MP3 or FLAC.** Every track on its own now comes in all formats of the whole mix.
+  [Export song or tracks as WAV…](app) Read more in [Export](export.md).
+- **Run with film recorders, light desks and multitrack machines.** Send MIDI timecode or follow it, at 24, 25, 29.97 or 30 frames, with your own
+  start time. [Preferences: Sync](app) Read more in [Play an instrument](playing.md).
+- **Bring in more of an Ardour session.** Automation of volume and pan, level lines and muted regions come along, and layers that sound
+  together get tracks side by side. [Import Ardour session…](app) Read more in [Files and formats](files.md).
+- **Bring in more of an AAF session.** Mute, solo and moving pan come along, and you can give every channel of a surround recording a
+  track of its own. [Import AAF session…](app) Read more in [Files and formats](files.md).
+- **Start from the newest sounds.** Six more templates: **Film**, **Synth pop**, **Band session**, **Rainy lo-fi**, **Live techno** and
+  **Interview**. Listen to each before you choose. [New from template…](app) Read more in [Templates](templates.md).
 - **Read the names of the drums in every kit.** Drum kits of SoundFonts, kits of your own recordings and named drum plugins show their drums
   in the note editor, in the steps and in exported sheet music. **Fold** leaves only the drums of the kit. Read more in [Notes](notes.md).
 - **Change the notes of several clips in one go.** Select a chord part and its bass line and open them together.

@@ -110,7 +110,7 @@ priv fn place_lmms(mut m: Model, x: LmmsImport, ids: [u32]) -> bool {
         if ids[i] == 0 { all.push(session.ImportLine { part: .LeftOut, text: "The recording ${x.song.files[i]}, which was missing." }) }
     }
     for l in lines { all.push(l.clone()) }
-    if !all.is_empty() { m.song.keep_import(x.name, all) }
+    if !all.is_empty() { m.keep_import(x.name, all) }
     m.fit()
     true
 }
