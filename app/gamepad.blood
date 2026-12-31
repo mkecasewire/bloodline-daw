@@ -93,7 +93,7 @@ priv fn Model.gamepad_kit(m: Model) -> Option<session.Device> {
 }
 
 // What a button was given by hand, with its place in the list of assignments. The host names a button there in `formatBinding`.
-priv fn Model.gamepad_learned(m: Model, button: u64) -> Option<(u64, str)> {
+fn Model.gamepad_learned(m: Model, button: u64) -> Option<(u64, str)> {
     if !(m.controllers.state is .Connected | .Learning) { return .None }
     let end = " (game controller button ${button + 1})"
     for i in 0..m.controllers.assigned.len() {
@@ -122,7 +122,7 @@ pub fn Model.gamepad_keys(m: Model, button: u64) -> Vec<i32> {
 }
 
 // What a shoulder button does by itself.
-priv fn Model.press_shoulder(mut m: Model, up: bool) {
+fn Model.press_shoulder(mut m: Model, up: bool) {
     if m.gamepad.drums { m.gamepad.more_pads = up }
     else if !m.gamepad.chords { m.gamepad.octave = std.num.min(HIGHEST_OCTAVE, std.num.max(LOWEST_OCTAVE, m.gamepad.octave + if up { 1 } else { -1 })) }
 }
@@ -152,7 +152,7 @@ priv fn Model.gamepad_short(m: Model, button: u64, kit: Vec<str>) -> str {
 }
 
 // What the chosen button does, in a sentence.
-priv fn Model.gamepad_words(m: Model, kit: Vec<str>) -> str {
+fn Model.gamepad_words(m: Model, kit: Vec<str>) -> str {
     let g = m.gamepad
     let name = GAMEPAD_NAMES[g.at]
     if m.gamepad_learned(g.at) is .Some((_, what)) { return "$name: $what" }
@@ -211,7 +211,7 @@ priv fn draw_gamepad_panel(mut v: ui.View<Msg>, m: Model) {
     let knobs = if sets.is_empty() { "The right stick moves the first settings of an instrument." }
         else if sets.len() == 1 { "Right stick: ${sets[0]} sideways." } else { "Right stick: ${sets[0]} sideways, ${sets[1]} up and down." }
     write(mut v, knobs, 12.0, 231.0, GAMEPAD_W - 24.0, 15.0, DIM_TEXT, small)
-    write(mut v, "A browser reads a controller once for each picture, so a note starts up to 16 ms late. The delay of the sound comes on top.", 12.0, 248.0, GAMEPAD_W - 24.0, 15.0, DIM_TEXT, ui.Font.sized(10.5, 0))
+    write(mut v, "A note starts up to 16 ms late, as a browser reads a controller only once for each picture.", 12.0, 248.0, GAMEPAD_W - 24.0, 15.0, DIM_TEXT, small)
     // Text painted after a control does not show.
     write(mut v, "Drums layout", 12.0, 274.0, 74.0, 14.0, TEXT, small)
     if !g.drums { write(mut v, "Shoulders play chords", 150.0, 274.0, 120.0, 14.0, TEXT, small) }

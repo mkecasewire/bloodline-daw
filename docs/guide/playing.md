@@ -136,6 +136,38 @@ While the panel is open, a MIDI keyboard plays only pads. Close it with **Close*
 
 Chords record like other notes, and **Keep what I just played** knows them too. The settings of the pads are not saved with the song.
 
+## Play with a game controller
+
+Without a MIDI keyboard, a controller with two sticks plays the selected track too.
+
+1. Open the project menu and choose **Play and write › Game controller**.
+2. Connect the controller and press one of its buttons. The browser shows it to Bloodline only after that.
+
+The picture in the panel shows what each button does and lights up as you play. Click a button there to read more about it.
+
+| Part | What it does |
+| --- | --- |
+| The cross, then the four buttons on the right | Eight notes of the song's key from low to high, each group from its bottom button clockwise. |
+| Shoulder buttons | An octave down or up. With **Shoulders play chords** on, hold the left one for chords with three notes, or the right one for four. |
+| Left trigger | The further you pull it, the louder the next notes start. |
+| Right trigger | Pressure on the notes that you hold. |
+| Left stick, sideways | Bends the notes. |
+| Right stick | Moves the first two settings of the open instrument or effect for as long as you push it. The panel names them. |
+
+With **Drums layout** on, the eight buttons are pads of a kit, and the shoulder buttons choose pads 1 to 8 or 9 to 16. It is on
+from the start if the selected track has a kit.
+
+- **Teach a button something else.** Click **Teach a button…** and choose what, such as **Play** or **Record**, or right-click a volume and
+  choose **Assign to a controller**. Then press the button. Click it in the picture and choose **Forget this** to have its note back.
+- **Play with this panel closed** goes on while the selected track has an instrument. Otherwise Bloodline reads the controller only while
+  the panel is open.
+- **A note starts a little late.** A browser reads a controller only once for each picture: up to 16 ms late on most screens, plus the
+  delay of your sound output. Where the browser says when you pressed, a recording gets that time.
+- Unplugging the controller ends all its notes. If the panel says that the browser does not know your controller, its buttons may lie
+  elsewhere than in the picture.
+
+Playing records like a MIDI keyboard. What the buttons have learned is remembered in this browser, not in the song.
+
 ## Turn the sound with your knobs
 
 If your keyboard or controller has knobs, they can move whatever is open, without assigning each one.

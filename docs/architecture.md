@@ -989,6 +989,17 @@ white keys are the chords of the key and black ones the borrowed chords. Request
 recorder, "Keep what I just played", step entry and the effects on notes know nothing of pads. What holds a pad remembers the keys it began, and ends
 those. A rhythm starts chords on the beats that are heard, so a recording has them on the grid.
 
+### Game controllers
+
+`app/gamepad.blood` has the panel with the picture and decides which keys a button plays. `web/gamepad.js` reads the controller once for each
+picture, but only while `app_gamepad_wanted` says so and one is connected. It makes MIDI messages of it:
+
+- Notes, bend and pressure go to `hear` in `web/note-input.js`, so from there on they are those of a MIDI keyboard. Letting go plays the
+  keys that the button began, whatever the panel is set to by then.
+- Each button is also a note on channel 16 of an input that `web/controllers.js` sees beside the MIDI devices. So buttons are learned, kept and
+  forgotten like pads. This needs no permission for MIDI.
+- The right stick sends steps of two endless knobs to a `createFollowKnobs` of its own. `Model.followed` gives it at least two settings.
+
 ### Hearing the input
 
 `bl_input` gives the sound of an input to the next `bl_render`, which adds it to the track that `bl_hear` chose for that
