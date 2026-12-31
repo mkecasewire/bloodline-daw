@@ -91,6 +91,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .NoteCheck => draw_note_check(mut v, m)
         .Sampled => draw_sampled_menu(mut v, m)
         .Reaper => if m.reaper is .Some(x) { draw_reaper(mut v, m, x) }
+        .Audacity => if m.audacity is .Some(x) { draw_audacity(mut v, m, x) }
         .Tracker => if m.tracker is .Some(x) { draw_tracker(mut v, m, x) }
         .Dawproject => if m.dawproject is .Some(x) { draw_dawproject(mut v, m, x) }
         .Lmms => if m.lmms is .Some(x) { draw_lmms(mut v, m, x) }
@@ -275,8 +276,7 @@ priv fn other_takes(m: Model) -> Vec<(u32, u32, str)> {
     let .Some(c) = m.song.clip(clip) else { return [] }
     let .Some(x) = c.takes else { return [] }
     let out: Vec<(u32, u32, str)> = []
-    if x.take + 1 < x.count { out.push((clip, x.take + 1, "Play take ${x.take + 2} of ${x.count}")) }
-    if x.take > 0 { out.push((clip, x.take - 1, "Play take ${x.take} of ${x.count}")) }
+    for later in [true, false] { if m.near_take(c, later) is .Some(take) { out.push((clip, take, "Play take ${take + 1} of ${x.count}")) } }
     out
 }
 

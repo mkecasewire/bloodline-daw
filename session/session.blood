@@ -126,6 +126,9 @@ pub struct Clip {
     /// Set if its source holds several takes.
     @std.Json(omit_empty)
     pub takes: Option<Takes> = .None
+    /// The part of its source that it can show, if that is not all; see `keep_takes`.
+    @std.Json(omit_empty)
+    pub only: Option<SourcePart> = .None
     /// One of the track colours, if it has its own.
     @std.Json(omit_empty)
     pub colour: Option<u32> = .None
@@ -195,6 +198,9 @@ pub struct Project {
     priv mix_devices: Vec<Device> = []
     @std.Json(omit_empty)
     priv last_mix: Option<LastMix> = .None
+    // See `take_marks.blood`.
+    @std.Json(omit_empty)
+    priv take_books: Vec<TakeBook> = []
     // Tracks, clips, sends, devices, rows, markers and the clips of cells share one id sequence.
     priv next_id: u32
 }
@@ -557,6 +563,7 @@ priv fn same_routes(a: Track, b: Track) -> bool {
 priv fn finish(mut s: Session, move before: Project) -> bool {
     store_texts(mut s)
     share_edits(mut s, before)
+    carry_books(mut s.p, before)
     prune_macros(mut s.p)
     prune_lanes(mut s.p)
     prune_others(mut s.p)
@@ -887,6 +894,7 @@ priv struct ProjectDelta {
     video: Option<Option<Video>> = .None
     key: Option<Option<SongKey>> = .None
     chords: Option<Vec<SongChord>> = .None
+    take_books: Option<Vec<TakeBook>> = .None
     mixes: Option<Vec<Mix>> = .None
     mix_devices: Option<Vec<Device>> = .None
     last_mix: Option<Option<LastMix>> = .None
@@ -919,6 +927,7 @@ priv fn diff_projects(a: Project, b: Project) -> ProjectDelta {
         video: diff_opt(a.video, b.video)
         key: diff_opt(a.key, b.key)
         chords: diff_opt(a.chords, b.chords)
+        take_books: diff_opt(a.take_books, b.take_books)
         mixes: diff_opt(a.mixes, b.mixes)
         mix_devices: diff_opt(a.mix_devices, b.mix_devices)
         last_mix: diff_opt(a.last_mix, b.last_mix)
@@ -951,6 +960,7 @@ priv fn apply_delta(mut p: Project, mut d: ProjectDelta) {
     swap_opt(mut p.video, mut d.video)
     swap_opt(mut p.key, mut d.key)
     swap_opt(mut p.chords, mut d.chords)
+    swap_opt(mut p.take_books, mut d.take_books)
     swap_opt(mut p.mixes, mut d.mixes)
     swap_opt(mut p.mix_devices, mut d.mix_devices)
     swap_opt(mut p.last_mix, mut d.last_mix)
@@ -1015,6 +1025,7 @@ priv fn delta_weight(d: ProjectDelta) -> u64 {
     if d.main_effects is .Some(ds) { for dev in ds { settings += dev.params.len() } }
     if d.others is .Some(xs) { for x in xs { settings += x.kept.params.len() + x.kept.samples.len() } }
     if d.mix_devices is .Some(ds) { for dev in ds { settings += dev.params.len() } }
+    if d.take_books is .Some(xs) { for b in xs { settings += b.marks.len() } }
     let markers: u64 = if d.markers is .Some(xs) { xs.len() } else { 0 }
     let chords: u64 = if d.chords is .Some(xs) { xs.len() / 4 } else { 0 }
     clips + cells + markers + chords + (settings + points) / 8

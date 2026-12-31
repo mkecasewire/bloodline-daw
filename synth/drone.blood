@@ -1,0 +1,154 @@
+/// A slowly moving sound under a held key. A key keeps its own phases and
+/// noise seed, so a change of rendering block size cannot change the song.
+namespace synth
+
+priv const DRONE_VOICES: u64 = 16
+
+struct DroneVoice {
+    amp: Rates = Rates { attack: 1.0, decay: 0.0, release: 0.0 }
+    // Phase in cycles of the low octave, the second tone and the glint.
+    phase: [f64; 3] = [0.0; 3]
+    step: [f64; 3] = [0.0; 3]
+    // Each layer wanders at its own speed and starts at a place chosen by the key.
+    drift: [f64; 4] = [0.0; 4]
+    pace: [f64; 4] = [0.0; 4]
+    random: u64 = 0
+    air: f32 = 0.0
+    pull: f32 = 0.0
+    tones: f32 = 0.0
+    third: f32 = 0.0
+    beat: f32 = 0.0
+    breath: f32 = 0.0
+    rumble: f32 = 0.0
+    spark: f32 = 0.0
+    width: f32 = 0.0
+    gain: Line = Line {}
+    // A short crossfade as a new lowest or highest note arrives.
+    bass: f32 = 1.0
+    high: f32 = 1.0
+}
+
+struct Drone {
+    rate: f64
+    voices: Vec<DroneVoice>
+    share: f32
+}
+
+fn Drone.new(rate: f64) -> Drone {
+    let share = (1.0 - std.f64.exp(-TICK.to_f64() / (0.025 * rate))).to_f32()
+    Drone { rate, voices: Vec.filled(2 * DRONE_VOICES, DroneVoice {}), share }
+}
+
+fn Drone.start(mut d: Drone, slot: u64, n: Note, values: Values) {
+    let t = DroneVoice {
+        amp: Rates.new(values.target(catalog.DRONE_RISE), 1.0, values.target(catalog.DRONE_FADE), d.rate)
+        random: audio.hash_event_seed(NOISE_SEED, 121, n.pitch)
+    }
+    let durations = [13.71f64, 31.83, 54.73, 7.47]
+    for k in 0..4u64 {
+        t.drift[k] = 0.5 + 0.5 * audio.rng_bipolar(mut t.random).to_f64()
+        t.pace[k] = TICK.to_f64() / (d.rate * durations[k]) * (1.0 + 0.22 * audio.rng_bipolar(mut t.random).to_f64())
+    }
+    t.phase[1] = 0.18
+    drone_aim(mut t, n, values, d.rate, 1.0, true)
+    d.voices[slot] = move t
+}
+
+fn Drone.tick(mut d: Drone, mut notes: Notes, mut values: Values) {
+    // A released note gives back its share as it dies away. The lowest
+    // sounding key carries the bass and the highest carries most sparks.
+    let mass = 0.0f64
+    let low = 128u32
+    let high = 0u32
+    for n in notes.slots {
+        if !n.used { continue }
+        let weight = n.envelope.level * n.fade
+        mass += weight * weight
+        if weight > 0.1 {
+            low = std.num.min(low, n.pitch)
+            high = std.num.max(high, n.pitch)
+        }
+    }
+    let scale = 1.0 / std.f64.sqrt(std.f64.max(1.0, mass))
+    for i in 0..d.voices.len() {
+        let n = notes.slots[i]
+        if !n.used { continue }
+        values.enter(DRONE, n.pitch, notes.ages[i])
+        let bass = if n.pitch <= low { 1.0f32 } else { 0.08 }
+        let high_part = if n.pitch >= high { 1.0f32 } else { 0.21 }
+        d.voices[i].bass += d.share * (bass - d.voices[i].bass)
+        d.voices[i].high += d.share * (high_part - d.voices[i].high)
+        drone_aim(mut d.voices[i], n, values, d.rate, scale, false)
+        notes.slots[i].gain = n.target_gain(values.now(catalog.DRONE_VELOCITY), values.now(catalog.DRONE_LEVEL))
+        values.leave()
+    }
+}
+
+priv fn drone_aim(mut t: DroneVoice, n: Note, v: Values, rate: f64, scale: f64, jump: bool) {
+    let wander = v.now(catalog.DRONE_WANDER)
+    let motion: [f64; 4] = [0.0; 4]
+    if wander > 0.0 {
+        for k in 0..4u64 {
+            t.drift[k] = std.f64.fract(t.drift[k] + t.pace[k])
+            motion[k] = wander * audio.fast_sin01(t.drift[k].to_f32()).to_f64()
+        }
+    }
+    let w = if n.live { v.wheels } else { v.written }
+    let wheel = v.target(catalog.DRONE_WHEEL)
+    let bright = v.now(catalog.DRONE_BRIGHT)
+    let threat = v.now(catalog.DRONE_THREAT)
+    if wheel == 1.0 { bright += (1.0 - bright) * w.depth }
+    if wheel == 2.0 { threat += (1.0 - threat) * w.depth }
+    // Divert the modulation wheel while keeping the pressure part of vibrato.
+    let pitch = w.offset
+    if wheel != 0.0 && w.depth > 0.0 {
+        let pressure = 0.5 * w.pressed[0]
+        let fraction = pressure / std.f64.min(1.0, pressure + w.depth)
+        pitch = 2.0 * w.bend + (w.offset - 2.0 * w.bend) * fraction
+    }
+    let step = 440.0 * std.f64.exp2((n.place + pitch - 69.0) / 12.0) / rate
+    let beating = 0.0022 * wander + 0.0015 * motion[0] + 0.038 * threat * threat
+    t.step = [0.5 * step, step * (1.0 + beating), step * (5.0 + 0.73 * threat + 0.018 * motion[2])]
+    // Each partial fades out between 40% and 50% of the sample rate.
+    t.tones = (v.now(catalog.DRONE_TONES) * std.f64.clamp(5.0 - 10.0 * step, 0.0, 1.0)).to_f32()
+    t.third = (bright * (0.31 + 0.16 * motion[1]) * std.f64.clamp(5.0 - 30.0 * step, 0.0, 1.0)).to_f32()
+    t.beat = ((0.24 * wander + 0.16 * threat) * std.f64.clamp(5.0 - 10.0 * t.step[1], 0.0, 1.0)).to_f32()
+    t.rumble = (v.now(catalog.DRONE_RUMBLE) * (0.72 + 0.19 * motion[2]) * std.f64.clamp(5.0 - 5.0 * step, 0.0, 1.0)).to_f32() * t.bass
+    let flare = 0.5 + 0.5 * motion[3]
+    let pulse = flare * flare * flare
+    t.spark = (v.now(catalog.DRONE_SPARKS) * (0.15 + 0.6 * pulse * pulse) * (0.36 + bright)
+        * std.f64.clamp(5.0 - 10.0 * t.step[2], 0.0, 1.0)).to_f32() * t.high
+    // Compensate for the level lost in a one-pole filter. Extra voices share the air.
+    let cut = (480.0 + 4800.0 * bright) * (1.0 + 0.43 * motion[1])
+    t.pull = (1.0 - std.f64.exp(-std.f64.TAU * cut / rate)).to_f32()
+    t.breath = (v.now(catalog.DRONE_BREATH) * (0.21 + 0.09 * motion[0]) * scale).to_f32() * std.f32.sqrt((2.0 - t.pull) / t.pull)
+    t.width = (v.now(catalog.DRONE_WIDTH) * (0.72 + 0.25 * motion[2])).to_f32()
+    let gain = n.target_gain(v.now(catalog.DRONE_VELOCITY), v.now(catalog.DRONE_LEVEL))
+    t.gain.aim((gain * scale).to_f32(), TICK.to_f32(), jump)
+}
+
+fn Drone.render(mut d: Drone, mut notes: Notes, at: u64, mut left: [f32], mut right: [f32]) {
+    for slot in 0..d.voices.len() {
+        if !notes.slots[slot].used { continue }
+        drone_voice(mut d.voices[slot], mut notes.slots[slot], notes.fade_step, at, mut left, mut right)
+    }
+}
+
+priv fn drone_voice(mut t: DroneVoice, mut n: Note, fade: f64, at: u64, mut left: [f32], mut right: [f32]) {
+    for k in 0..left.len() {
+        let low = audio.fast_sin01(t.phase[0].to_f32())
+        let root = audio.fast_sin01(std.f64.fract(2.0 * t.phase[0]).to_f32())
+        let twin = audio.fast_sin01(t.phase[1].to_f32()) * t.beat * t.tones
+        let spark = audio.fast_sin01(t.phase[2].to_f32()) * t.spark
+        for j in 0..3u64 { t.phase[j] = std.f64.fract(t.phase[j] + t.step[j]) }
+        t.air += t.pull * (audio.rng_bipolar(mut t.random) - t.air)
+        // sin(3x) from the fundamental. Keep the centre in both channels.
+        let tone = root * (1.0 + t.third * (3.0 - 4.0 * root * root)) * t.tones
+        let mid = tone + twin + low * t.rumble + t.air * t.breath + spark
+        let side = (spark - twin) * t.width
+        let level = t.gain.at(at + k) * n.step(t.amp, 1.0, fade).to_f32()
+        left[k] += (mid + side) * level
+        right[k] += (mid - side) * level
+        if !n.used { break }
+    }
+}

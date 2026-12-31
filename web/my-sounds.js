@@ -237,6 +237,12 @@ export function createMySounds({ app, recording, song, enqueue, status, report, 
       readable = true
     }),
 
+    /** The plugin of a single saved sound. The app checks stored and imported lists. */
+    preset(index) {
+      const sound = parse(app.json()).sounds[index]
+      return sound && !sound.chain && sound.devices[0].plugin
+    },
+
     /** Stores a change made in the app, with recordings of the song. */
     keep: () => keep(recording),
 

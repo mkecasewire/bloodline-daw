@@ -1,0 +1,115 @@
+/// The packed document of an `.aup3` file: a list of fields, each a byte that says what it is, and its contents.
+namespace audacity
+
+struct Fields { at: u64 = 0, wide: u64 = 1, names: Vec<str> = [], kept: Vec<Vec<str>> = [] }
+
+// Little-endian.
+priv fn Fields.take(mut f: Fields, data: [u8], size: u64) -> u64 fails { Refused } {
+    if size > data.len() - f.at { fail damaged() }
+    let value: u64 = 0
+    for k in 0..size { value |= data[f.at + k].to_u64() << (8 * k).to_u32() }
+    f.at += size
+    value
+}
+
+priv fn Fields.skip(mut f: Fields, data: [u8], size: u64) fails { Refused } {
+    if size > data.len() - f.at { fail damaged() }
+    f.at += size
+}
+
+// Letters of one, two or four bytes, as the system that saved the project has them.
+priv fn Fields.text(mut f: Fields, data: [u8], size: u64) -> str fails { Refused } {
+    let from = f.at
+    f.skip(data, size)?
+    let raw = data[from..from + size]
+    if f.wide == 1 { return text_of(raw) }
+    let out = ""
+    let k: u64 = 0
+    while k + f.wide <= raw.len() {
+        let x: u32 = 0
+        for i in 0..f.wide { x |= raw[k + i].to_u32() << (8 * i).to_u32() }
+        k += f.wide
+        if f.wide == 2 && x >= 0xD800 && x < 0xDC00 && k + 2 <= raw.len() {
+            let low = raw[k].to_u32() | (raw[k + 1].to_u32() << 8)
+            if low >= 0xDC00 && low < 0xE000 { x = 0x10000 + ((x - 0xD800) << 10) + (low - 0xDC00); k += 2 }
+        }
+        out.push(letter_of(x))
+    }
+    out
+}
+
+priv fn Fields.name(mut f: Fields, data: [u8]) -> str fails { Refused } {
+    let id = f.take(data, 2)?
+    if id >= f.names.len() || f.names[id].is_empty() { fail damaged() }
+    f.names[id].clone()
+}
+
+priv fn signed32(x: u64) -> f64 { if x >= 0x8000_0000 { x.to_f64() - 4294967296.0 } else { x.to_f64() } }
+
+priv fn signed64(x: u64) -> f64 { if x >= 0x8000_0000_0000_0000 { -((~x + 1).to_f64()) } else { x.to_f64() } }
+
+priv fn unpack(data: [u8], mut w: Work) fails { Refused } {
+    let f = Fields {}
+    let open: Vec<str> = []
+    // An element whose attributes still come.
+    let (waits, fresh) = (false, Element { name: "" })
+    while f.at < data.len() {
+        let kind = f.take(data, 1)?
+        if kind == 1 || kind == 2 {
+            if waits { w.start(fresh)? }
+            waits = false
+        }
+        match kind {
+            0 => {
+                f.wide = f.take(data, 1)?
+                if f.wide != 1 && f.wide != 2 && f.wide != 4 { fail damaged() }
+            }
+            1 => {
+                let name = f.name(data)?
+                if open.len() >= MAX_DEPTH { fail damaged() }
+                open.push(name.clone())
+                fresh = Element { name }
+                waits = true
+            }
+            2 => {
+                let name = f.name(data)?
+                if open.is_empty() || open[open.len() - 1] != name { fail damaged() }
+                open.truncate(open.len() - 1)
+                w.close()
+            }
+            k if k >= 3 && k <= 10 => {
+                let name = f.name(data)?
+                let (text, number) = ("", Option<f64>.None)
+                match kind {
+                    3 => { let size = f.take(data, 4)?; text = f.text(data, size)? }
+                    4 | 6 => number = .Some(signed32(f.take(data, 4)?))
+                    5 => number = .Some(f.take(data, 1)?.to_f64())
+                    7 => number = .Some(signed64(f.take(data, 8)?))
+                    8 => number = .Some(f.take(data, 4)?.to_f64())
+                    9 => { number = .Some(std.f32.from_bits(f.take(data, 4)?.to_u32()).to_f64()); f.skip(data, 4)? }
+                    _ => { number = .Some(std.f64.from_bits(f.take(data, 8)?)); f.skip(data, 4)? }
+                }
+                if waits {
+                    if fresh.attrs.len() >= MAX_ATTRS { fail damaged() }
+                    fresh.attrs.push(Attr { name, text, number })
+                }
+            }
+            11 | 12 => { let size = f.take(data, 4)?; f.skip(data, size)? }
+            13 => {
+                if f.kept.len() >= MAX_DEPTH { fail damaged() }
+                f.kept.push(std.mem.replace(mut f.names, []))
+            }
+            14 => f.names = f.kept.pop() ?? fail damaged()
+            15 => {
+                let id = f.take(data, 2)?
+                let size = f.take(data, 2)?
+                let name = f.text(data, size)?
+                while f.names.len() <= id { f.names.push("") }
+                f.names[id] = name
+            }
+            16 => { let _ = f.name(data)?; let size = f.take(data, 4)?; f.skip(data, size)? }
+            _ => fail damaged()
+        }
+    }
+    if !open.is_empty() || !w.seen { fail damaged() }
+}

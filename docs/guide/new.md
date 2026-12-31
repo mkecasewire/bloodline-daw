@@ -23,6 +23,7 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Ask what a knob does.** Point at a control of an effect, an instrument, the mixer or a clip, and the line at the bottom says what
   you hear when it goes up, and where to start. Screen readers read it too. One click on **Explain** at the bottom right turns it off.
   [Explain controls on or off](app) Read more in [Your first song](README.md).
+- **Keep and share plugin sounds.** Click **Keep…** above a VST3 plugin, search by name and step through sounds while the song plays. [My sounds…](app) includes them in files and backups. Read more in [VST3 plugins](plugins.md).
 - **See and shape how clips blend.** The waves of a crossfade are as loud as they sound. Below the tracks you see how long it is, can
   type another length and choose its curve: equal loudness, straight or quick. Drag the line of any fade up or down to bend it.
   Blended clips now stay blended when the tempo changes. Read more in [The arrangement](arrangement.md).
@@ -82,6 +83,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   Read more in [Coming from Ableton Live](from-ableton.md).
 - **Take an arrangement to Ableton Live 12.** Save a set with its recordings and optional sound beside the notes.
   [Export for Ableton Live…](app) Read about the limits in [Export](export.md).
+- **Mark the good takes.** Press **Y** or **N** while you listen or record, and the bar gets a mark for good or bad in its take. **Use the best**
+  builds one take from the marks, with cuts at pauses. Takes can be named, sorted, hidden and deleted.
+  [Names, order and cuts of takes](app) Read more in [Recording](recording.md).
 - **Watch what every effect does.** A moving meter at the right of each built-in effect shows the sound before and after it, the last
   three seconds, and how much a limiter, compressor or gate turns down. Open an effect and press Play. Read more in [Mixing](mixing.md).
 - **Start from a ready chain of effects.** Twenty-two chains for voices, drums, bass, guitar, keys and Main put the right effects in the
@@ -120,6 +124,15 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   [Put all files where they were recorded](app) Read more in [Files](files.md).
 - **Change the notes of a loop.** Choose [Playable loops](app) in **Sounds**. Drag one below the tracks to keep its
   instrument and effects, or onto an instrument track to use just its notes. Read more in [Sound](sound.md).
+- **Start from a Guitar Pro song.** Open `.gp3`, `.gp4`, `.gp5` and `.gp` files for a cover or for practice: every track gets an instrument,
+  drums play the drum machine, and repeats are written out. [Import Guitar Pro…](app) Read more in [Files and formats](files.md).
+- **Open Audacity projects.** Tracks, clips with their hidden ends, volume envelopes and labels come in, from `.aup3` files and from
+  older `.aup` projects with their folder. [Import Audacity project…](app) Read more in [Files and formats](files.md).
+- **Bend level lines, pitch bends and pressure too.** Drag the round handle in the middle of a line, as in an automation lane.
+  Copy a pitch bend into another clip, and let **Quantise** take the curves along with the notes.
+  [Show pitch bend under the notes](app) Read more in [Automation](automation.md).
+- **Hold a landscape under one key.** Choose **Drone** on an instrument track. Mix four slow layers and play
+  the brightness or the tension with the wheel. Read more in [Choose an instrument](instruments.md).
 - **See that your Ableton track is loading.** A turning wheel appears as soon as you open a Live set and stays until the song is there. It also
   names the recording it is working on. [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
 - **Turn several tracks together.** Drag volume, pan, send or headers of chosen tracks together (hold **Alt** for one), arm them with **R**, select with **Shift+Left/Right** in the mixer, and spread pans with **Even spread**. Read more in [Mixing](mixing.md).
@@ -193,6 +206,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   [Phrases: chords, bass lines, melodies and drums](app) Read more in [Ideas and drum steps](ideas.md).
 - **Sing with yourself.** The new effect **Pitch and harmony** adds an octave, a harmony in the key of the song, or doubles that make
   one voice sound like several. Find it under **Space and voice** in **Effects**. Read more in [Mixing](mixing.md).
+- **Pump without a second track.** The new effect **Volume shape** draws the volume over every beat: choose one of twelve curves or set
+  your own points, for all of the sound or only its lows or highs. Find it under **Movement** in **Effects**. Read more in [Mixing](mixing.md).
 - **Take the whistle out of a voice.** The new effect **Harshness** finds ringing tones in voices, cymbals and guitars by itself and turns
   them down only while they are there. Find it under **Loudness** in **Effects**. Read more in [Mixing](mixing.md).
 - **Make a synth or a drum speak.** The new effect **Vowels** says "ah" or "yoy", moved by hand, in time with the song or by the

@@ -103,7 +103,7 @@ priv fn place_take(mut s: Session, track: u32, beat: f64, sample: u32, offset: f
     if marks is .Some(x) {
         c = between_clip(s.p.bpm, whole.clone(), x, beat, offset, length, takes) ?? { s.p = before; return .None }
     } else if takes is .Some(x) && offset >= 0.0 {
-        c.takes = takes
+        c.takes = .Some(Takes { first: .Some(offset), ..x })
         c.offset += before_take(c)
         c.dur = x.pass
     }

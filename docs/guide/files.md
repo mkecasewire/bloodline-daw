@@ -189,6 +189,18 @@ click **Import**, or **Cancel** to leave the song as it is.
 Chord symbols, crescendos, trills, arpeggios, fermatas and written words such as "rit." are not played. The preview and the
 status line count them. A file can be up to 32 MB, and 20,000 bars with its repeats.
 
+## Import from Guitar Pro
+
+Choose **Import › Import Guitar Pro…** or drop a `.gp3`, `.gp4`, `.gp5` or `.gp` file on the arrangement. Each track with
+notes gets its own track, with the nearest of our instruments. Drums play the drum machine. Repeats with their endings are
+written out, tempo and time signature come along as from a MIDI file, and section names become named parts of the song.
+
+Bends, slides and vibrato become [pitch bend](notes.md) of up to two semitones. It moves all strings of a track at once, also when only
+one string of a chord bends. Palm mutes and dead notes are short, ghost notes are soft, and hammer-ons overlap a little.
+
+Trills, fast picking, swing and jumps such as Da Capo do not carry over; the status line names them. Files of Guitar Pro 6
+(`.gpx`) cannot be read: save them as `.gp` or `.gp5` in Guitar Pro first.
+
 ## Import from Ableton Live
 
 Choose **Import › Import from Ableton…**, then **Open one set…** for a Live set (`.als`). It brings in the arrangement, the
@@ -228,6 +240,25 @@ play come in. Render those parts to audio in REAPER first if you need their exac
 Projects can be up to 32 MiB. Use a regular, unencrypted ZIP with stored or
 deflated files and up to 512 MiB of expanded contents. For a larger collection,
 choose the project and then its audio folder.
+
+## Import an Audacity project
+
+Choose **Import › Import Audacity project…** in the project menu, or drop the project on the window. Import makes a new song. The one
+you have open stays in **Songs…**.
+
+- **Audacity 3 and 4:** choose the `.aup3` or `.aup4` file. It holds everything. Close it in Audacity first.
+- **Audacity 1.3 to 2.4:** drop the `.aup` file together with the folder of the same name that ends in `_data`, or drop the folder that
+  has both. If you choose only the `.aup` file, use **Choose folder…** in the preview.
+
+The preview shows the tracks, clips and length, and names what stays behind. Tracks keep their names, volume, pan and mute. Clips keep
+their places, their hidden ends, their stretch and pitch, and their volume envelopes as [level lines](arrangement.md). Labels become
+named parts of the song. A stereo track whose two channels were cut in different places becomes two tracks, left and right.
+
+Live effects, the time track, MIDI tracks and the ends of labels that mark a range do not come along. Render the effects in Audacity
+first if you need them. Audio that is missing stays silent, and **What the import changed…** in the project menu says how much.
+
+The project file itself can be very large, because only the audio in use is read, piece by piece. That audio must fit in the
+memory of the browser.
 
 ## Import an LMMS project
 

@@ -1,0 +1,231 @@
+/// Opens Audacity projects as a new song: first a preview, then a track for each of theirs with its clips.
+namespace app
+
+/// Asks the host for a project, at 0; for the folder with its audio, at 1; for that audio and then `app_audacity_build`, at 2; and
+/// to forget the project, below 0.
+pub const AUDACITY_FILE: u32 = 290
+
+/// A project that was read, until the user chooses Import.
+pub struct AudacityImport {
+    pub name: str
+    pub project: audacity.Project
+    // The files with its audio, none if the project holds it, and how many of them the host cannot find.
+    pieces: u32 = 0
+    missing: u32 = 0
+    page: u64 = 0
+    importing: bool = false
+}
+
+/// The command, and what its preview does.
+@derive(Copy, Eq)
+pub enum AudacityMsg { Choose, Folder, Page { page: u64 }, Build }
+
+/// What the host has to fetch.
+@derive(std.Json)
+priv struct AudacityNeeds { folder: str, sounds: Vec<audacity.Sound> }
+
+priv fn audacity_command(mut m: Model, msg: AudacityMsg) {
+    if msg is .Choose { m.ask(AUDACITY_FILE, 0.0); return }
+    let .Some(x) = std.mem.replace(mut m.audacity, .None) else { return }
+    if !x.importing {
+        if msg is .Page { page } { x.page = page }
+        if msg is .Folder { m.ask(AUDACITY_FILE, 1.0) }
+        if msg is .Build {
+            if m.taking() { m.notice = stop_first("import a project") } else {
+                stop(mut m, 0.0)
+                x.importing = true
+                m.ask(AUDACITY_FILE, 2.0)
+            }
+        }
+    }
+    m.audacity = .Some(x)
+    m.menu = .Audacity
+}
+
+/// Reads the text of an `.aup` file, or the packed document of an `.aup3` file, and opens its preview. False after a notice that
+/// says why not; the song stays as it is.
+pub fn Model.open_audacity(mut m: Model, name: str, packed: bool, data: [u8]) -> bool {
+    m.stale = true
+    if m.taking() { m.notice = stop_first("import a project"); return false }
+    let project = try { if packed { audacity.read_packed(data)? } else { audacity.read_text(data)? } } catch { audacity.Refused { reason } => {
+        m.notice = "Cannot import $name. $reason"
+        return false
+    } }
+    let clips: u64 = 0
+    for t in project.tracks { clips += t.clips.len() }
+    if clips > session.MAX_CLIPS { m.notice = "Cannot import $name. It has more clips than a song can hold."; return false }
+    m.finish_edit()
+    m.cancel_drag()
+    m.notice = ""
+    m.audacity = .Some(AudacityImport { name: name.clone(), project })
+    m.menu = .Audacity
+    true
+}
+
+/// The folder and the recordings of the open preview as JSON, for the host.
+pub fn Model.audacity_needs(m: Model) -> str {
+    let .Some(x) = m.audacity else { return "" }
+    std.json.encode(AudacityNeeds { folder: x.project.folder.clone(), sounds: x.project.sounds.clone() })
+}
+
+/// Tells the preview how many pieces of audio the project has, and how many are missing.
+pub fn Model.audacity_found(mut m: Model, pieces: u32, missing: u32) -> bool {
+    let .Some(x) = std.mem.replace(mut m.audacity, .None) else { return false }
+    x.pieces = pieces
+    x.missing = std.num.min(missing, pieces)
+    m.audacity = .Some(x)
+    m.stale = true
+    true
+}
+
+/// Makes a new song of the project, with a sample id for each recording, 0 to leave it out, and how many of its pieces were
+/// missing. False leaves the preview open.
+pub fn Model.build_audacity(mut m: Model, ids: [u32], lost: [u32]) -> bool {
+    let .Some(x) = std.mem.replace(mut m.audacity, .None) else { return false }
+    m.stale = true
+    if !(m.menu is .Audacity) || !x.importing || !place_audacity(mut m, x, ids, lost) {
+        x.importing = false
+        m.audacity = .Some(x)
+        return false
+    }
+    m.menu = .None
+    true
+}
+
+priv fn place_audacity(mut m: Model, x: AudacityImport, ids: [u32], lost: [u32]) -> bool {
+    if m.taking() || ids.len() != x.project.sounds.len() || lost.len() != ids.len() { return false }
+    for id in ids { if id != 0 && !(m.song.sample(id) is .Some(s) && s.complete()) { return false } }
+    let p: view audacity.Project = x.project
+    let bpm = std.f64.clamp(p.bpm, session.MIN_BPM, session.MAX_BPM)
+    let beats = bpm / 60.0
+    let lines: Vec<session.ImportLine> = [session.ImportLine { part: .LeftOut, text: text.clone() } for text in p.left_out]
+    for i in 0..ids.len() {
+        let name = p.sounds[i].name
+        if ids[i] == 0 { lines.push(session.ImportLine { part: .LeftOut, text: "The audio of $name, which could not be read." }) }
+        else if lost[i] > 0 { lines.push(session.ImportLine { part: .LeftOut, text: "${counted(lost[i].to_u64(), "piece")} of the audio of $name. The project does not have it, so it is silent there." }) }
+    }
+    let tracks: Vec<session.Track> = []
+    let clips: Vec<session.Clip> = []
+    // The song has room for so many points in all.
+    let (points, flat, stiff, late) = (0u64, false, false, false)
+    for t in p.tracks {
+        let track = tracks.len().to_u32()
+        let name = audacity.track_name(t.name, tracks.len())
+        tracks.push(session.Track { id: track, name, colour: track % session.PALETTE_SIZE, gain: std.f64.min(t.gain, session.MAX_GAIN), pan: t.pan, mute: t.mute, solo: t.solo })
+        for c in t.clips {
+            if ids[c.sound] == 0 { continue }
+            let start = c.start * beats
+            if start >= session.MAX_BEATS || c.dur < session.MIN_CLIP_S { late = true; continue }
+            points += c.line.len()
+            let line: Vec<session.LevelPoint> = []
+            if points <= session.MAX_POINTS / 2 { for q in c.line { line.push(session.LevelPoint { at: q.at, level: q.level }) } } else { flat = true }
+            // A clip plays longer if it follows the song from a faster tempo.
+            let own = bpm * c.stretch
+            let bends = (c.stretch - 1.0).abs() > 0.00001
+            let fits = own >= session.MIN_BPM && own <= session.MAX_BPM && c.stretch <= 1.0 / session.MIN_SPEED && c.stretch >= 1.0 / session.MAX_SPEED
+            let pitch = std.f64.clamp(c.cents / 100.0, -session.MAX_PITCH, session.MAX_PITCH)
+            if bends && !fits || pitch != c.cents / 100.0 { stiff = true }
+            clips.push(session.Clip {
+                id: 0, track, sample: ids[c.sound], name: if c.name.trim().is_empty() { audacity.track_name(t.name, tracks.len() - 1) } else { c.name.clone() }
+                start, offset: c.offset, dur: c.dur, gain: 1.0, fade_in: 0.0, fade_out: 0.0, tempo: if bends && fits { own } else { 0.0 }, pitch, line
+            })
+        }
+    }
+    if flat { lines.push(session.ImportLine { part: .LeftOut, text: "The level lines of the last clips. There are more points than a song can hold." }) }
+    if stiff { lines.push(session.ImportLine { part: .LeftOut, text: "Very strong changes of the length or pitch of clips." }) }
+    if late { lines.push(session.ImportLine { part: .LeftOut, text: "Clips after the end of the longest song, or shorter than a millisecond." }) }
+    if !m.song.reset(ids) { return false }
+    m.reset_view()
+    m.song.begin()
+    let song = session.Arrangement {
+        name: x.name.clone(), bpm, signature: session.Signature.new(p.numerator, p.denominator) ?? session.Signature { bar: 0, beats: 4 }
+        parts: [(l.at * beats, l.name.clone()) for l in p.labels if l.at * beats < session.MAX_BEATS], tracks, clips
+    }
+    if !m.song.arrange(move song) { m.song.cancel(); return false }
+    m.song.commit()
+    m.notice = "Imported ${counted(p.tracks.len(), "track")} from ${x.name}.${if lines.is_empty() { "" } else { " Project menu › What the import changed… lists what is different." }}"
+    if !lines.is_empty() { m.song.keep_import(x.name, lines) }
+    m.fit()
+    true
+}
+
+priv fn draw_audacity(mut v: ui.View<Msg>, m: Model, x: AudacityImport) {
+    let p: view audacity.Project = x.project
+    let total = p.left_out.len()
+    let size = std.f64.clamp(std.f64.floor((m.h - 230.0) / 20.0), 1.0, 16.0).to_u64()
+    let pages = std.num.max(1, (total + size - 1) / size)
+    let page = std.num.min(x.page, pages - 1)
+    let start = page * size
+    let end = std.num.min(total, start + size)
+    let w = std.f64.clamp(m.w - 40.0, 510.0, 680.0)
+    let h = 176.0 + std.num.min(size, total).to_f64() * 20.0
+    let (clips, long) = (0u64, 0.0f64)
+    for t in p.tracks {
+        clips += t.clips.len()
+        for c in t.clips { long = std.f64.max(long, c.start + c.dur * c.stretch) }
+    }
+    panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
+        v.stack("audacity", ui.Box { h: .Fill }) { mut v =>
+            let small = ui.Font.sized(11.0, 0)
+            write(mut v, "Import “${x.name}”", 16.0, 12.0, w - 32.0, 18.0, TEXT, ui.Font.sized(13.0, ui.FACE_SEMIBOLD))
+            write(mut v, "${counted(p.tracks.len(), "track")}, ${counted(clips, "clip")}, ${counted(p.labels.len(), "label")}, ${clock_text(long, 0)} long, ${short_number(p.bpm, 2)} bpm", 16.0, 33.0, w - 32.0, 16.0, DIM_TEXT, small)
+            let audio = if x.pieces == 0 { "The audio is in the project." } else if x.missing == 0 { "All audio is there." } else if x.missing < x.pieces { "${x.missing} of ${x.pieces} pieces of audio are missing." }
+                else { "The audio is missing. It lies in the folder ${if p.folder.is_empty() { "beside the project" } else { p.folder }}." }
+            write(mut v, audio, 16.0, 54.0, w - 32.0, 16.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+            write(mut v, if total == 0 { "Nothing stays behind." } else { "What stays behind:" }, 16.0, 75.0, w - 32.0, 16.0, DIM_TEXT, small)
+            for i in start..end { write(mut v, p.left_out[i], 16.0, 95.0 + (i - start).to_f64() * 20.0, w - 32.0, 16.0, TEXT, small) }
+            if pages > 1 { write(mut v, "Page ${page + 1} of $pages", 16.0, h - 80.0, 160.0, 16.0, DIM_TEXT, small) }
+            write(mut v, if x.importing { "Reading the audio. Press Escape to cancel." } else { "Import makes a new song. The open one stays in Songs." }, 16.0, h - 62.0, w - 32.0, 18.0, TEXT, small)
+            if pages > 1 {
+                let pad = ui.Insets { left: 170.0, top: (h - 85.0).to_f32(), right: 0.0, bottom: 0.0 }
+                v.row("pages", ui.Box { pad, gap: 6.0 }) { mut v =>
+                    if page > 0 { button(mut v, "prev", "Previous", .Plain, 80.0, 23.0, false, Msg.Audacity { msg: .Page { page: page - 1 } }) }
+                    if page + 1 < pages { button(mut v, "next", "Next", .Plain, 80.0, 23.0, false, Msg.Audacity { msg: .Page { page: page + 1 } }) }
+                }
+            }
+            let pad = ui.Insets { left: 16.0, top: (h - 39.0).to_f32(), right: 16.0, bottom: 0.0 }
+            v.row("actions", ui.Box { pad, gap: 8.0, w: .Fill, h: .Fill }) { mut v =>
+                if !x.importing && x.missing > 0 { button(mut v, "folder", "Choose folder…", .Plain, 120.0, 26.0, false, Msg.Audacity { msg: .Folder }) }
+                v.space()
+                button(mut v, "cancel", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
+                if !x.importing { button(mut v, "import", "Import", .On, 90.0, 26.0, false, Msg.Audacity { msg: .Build }) }
+            }
+        }
+    }
+}
+
+/// Opens a preview from the document of an Audacity project, `packed` as in an `.aup3` file or as text. False after a notice.
+@export("app_audacity_open")
+pub fn app_audacity_open(handle: u64, packed: bool, name: [u8], data: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = try { std.text.from_utf8_slice(name)? } catch { std.Malformed => return false }
+    s.model.open_audacity(text, packed, data)
+}
+
+/// Writes what the open preview needs as JSON if `out` is long enough; returns the bytes it needs.
+@export("app_audacity_needs")
+pub fn app_audacity_needs(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let json = s.model.audacity_needs()
+    let need = json.len()
+    if out.len() >= need { for i in 0..need { out[i] = json.byte(i) } }
+    need.to_u32()
+}
+
+/// Tells the preview how many pieces of audio there are and how many are missing.
+@export("app_audacity_found")
+pub fn app_audacity_found(handle: u64, pieces: u32, missing: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.audacity_found(pieces, missing)
+}
+
+/// Replaces the song with the project. `ids` holds a sample for each recording, 0 for none, and `lost` its missing pieces.
+@export("app_audacity_build")
+pub fn app_audacity_build(handle: u64, ids: [u32], lost: [u32]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.build_audacity(ids, lost)
+}

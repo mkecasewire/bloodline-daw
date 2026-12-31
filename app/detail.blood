@@ -245,7 +245,7 @@ priv fn draw_info(mut v: ui.View<Msg>, m: Model, c: session.Clip, track: str, hu
                 teach(mut v, m, .DoubleTempo, 0, "")
             }
         }
-        if c.takes is .Some(x) { draw_takes(mut v, m, c.id, x, m.has_notes(c), m.shows_takes(c.track)) }
+        if c.takes is .Some(x) { draw_takes(mut v, m, c, x, m.has_notes(c), m.shows_takes(c.track)) }
         else if m.has_notes(c) { button(mut v, "notes", "Edit notes", .Plain, 119.0, 22.0, false, Msg.EditNotes { clip: 0 }) }
         v.row("buttons", ui.Box { h: px(26.0), gap: 6.0 }) { mut v =>
             button(mut v, "split", "Split", .Plain, 58.0, 26.0, false, Msg.Split)
@@ -259,13 +259,14 @@ priv fn draw_info(mut v: ui.View<Msg>, m: Model, c: session.Clip, track: str, hu
 }
 
 // Goes through the takes of a clip, and opens their lanes. After a split each part has its own.
-priv fn draw_takes(mut v: ui.View<Msg>, m: Model, clip: u32, x: session.Takes, notes: bool, open: bool) {
+priv fn draw_takes(mut v: ui.View<Msg>, m: Model, c: session.Clip, x: session.Takes, notes: bool, open: bool) {
+    let clip = c.id
     let w = if notes { 60.0 } else { 119.0 }
     v.row("takes", ui.Box { h: px(22.0), gap: 6.0 }) { mut v =>
-        value_button(mut v, "earlier", "Earlier take", "\u{2212}", .Plain, 28.0, 22.0, ui.Font.aligned(12.0, 0, .Center), Msg.ChooseTake { clip, take: if x.take == 0 { 0 } else { x.take - 1 } })
+        value_button(mut v, "earlier", "Earlier take", "\u{2212}", .Plain, 28.0, 22.0, ui.Font.aligned(12.0, 0, .Center), Msg.ChooseTake { clip, take: m.near_take(c, false) ?? x.take })
         let which = if notes { "${x.take + 1} of ${x.count}" } else { "Take ${x.take + 1} of ${x.count}" }
         value_button_with(mut v, "which", if open { "Hide takes" } else { "Show takes" }, which, if open { .On } else { .Plain }, w, 22.0, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center), Msg.Takes { msg: .Show { track: 0 } }) { mut v => teach(mut v, m, .Takes, 0, which) }
-        value_button(mut v, "later", "Later take", "+", .Plain, 28.0, 22.0, ui.Font.aligned(12.0, 0, .Center), Msg.ChooseTake { clip, take: std.num.min(x.take + 1, x.count - 1) })
+        value_button(mut v, "later", "Later take", "+", .Plain, 28.0, 22.0, ui.Font.aligned(12.0, 0, .Center), Msg.ChooseTake { clip, take: m.near_take(c, true) ?? x.take })
         if notes { button(mut v, "notes", "Edit", .Plain, 53.0, 22.0, false, Msg.EditNotes { clip: 0 }) }
     }
 }
