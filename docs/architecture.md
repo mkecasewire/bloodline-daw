@@ -296,7 +296,7 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
   clip can show after `keep_takes`; kept notes get a list of their own instead.
 - Deleting takes: `take_cut` says which parts of the recording stay, `web/takes-worker.js` writes them one after the other through the clip tools, and
   `drop_takes` moves the clips there. The old recording stays while the history uses it.
-- Saved files have version 123, and versions 1 to 122 still open. The number must rise with every new stored field, because
+- Saved files have version 125, and versions 1 to 124 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - Version 50 has more settings for Synth, FM and Wavetable, at the end and at rest. `fill_instrument` adds them to older songs and saved sounds.
 - Since version 83 a cell can have `launch` settings for mode, timing and legato. Follow action 8 plays again and 9 through 72 jump to rows 1 through 64.
@@ -359,7 +359,7 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
   all before that, they repeat there too, from each change to the next (`macro_cycles`).
   Plugins and hardware synths repeat in the same way (`round_lanes`); a freeze, and what a lane does to notes and layers, gets lanes
   with an end (`macro_end`, `live_end`).
-- The choices for printed notes (`session/sheet.blood`, since version 112) are the staff and strings of each track, the track with the
+- The choices for printed notes (`session/sheet.blood`, since version 125) are the staff and strings of each track, the track with the
   lyrics, chord names and the paper. `finish` forgets those of a deleted track, and the usual ones are not in the file.
 - The crossfader (`session/crossfader.blood`, since version 68) is a control of the main track, `crossfader()`, from 0 for A to 1 for B, so
   lanes, writing, macros and undo treat it like a volume. It has no motions. `Track.side` says where a track belongs, `Project.crossfader`
