@@ -25,6 +25,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         TRANSIENT_SHAPER => pick(TRANSIENT_TEXTS, i)
         BODY => pick(BODY_TEXTS, i)
         LOOPER => pick(LOOPER_TEXTS, i)
+        STOPPER => pick(STOPPER_TEXTS, i)
         GLITCH => pick(GLITCH_TEXTS, i)
         DYNAMIC_EQ => pick(DYNAMIC_TEXTS, i % DYNEQ_BAND_PARAMS)
         AMP => pick(AMP_TEXTS, i)
@@ -105,6 +106,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         BLOODSYNTH => pick(BLOODSYNTH_TEXTS, i)
         SIX => explain_six(index)
         VECTOR => explain_vector(index)
+        PIANOFORTE => pick(PIANOFORTE_TEXTS, i)
         GRANULAR => pick(GRANULAR_TEXTS, i)
         SAMPLED => pick(SAMPLED_TEXTS, if i < 5 { i } else { 5 })
         HARDWARE => pick(HARDWARE_TEXTS, if i < 5 { i } else if index < HARDWARE_NUMBERS { 5 } else { 6 })
@@ -259,7 +261,9 @@ pub fn search_words(kind: u32) -> str {
         SIX => "dx7 fm syx sysex 80s electric piano bells yamaha"
         BLOODSYNTH => "piano harpsichord strings real orchestra guitar brass keys"
         DRIP => "chiptune 8-bit retro presets arpeggio bass lead pad pluck bells drums"
+        PIANOFORTE => "grand upright felt acoustic real keys keyboard classical ballad"
         VECTOR => "vector morph joystick square corners blend pad"
+        STOPPER => "tape stop record vinyl turntable brake spin back rewind slow down"
         SINGBACK => "feedback sustain sustainer infinite guitar hold howl squeal overtone"
         LOOPER => "loop pedal record overdub layers live repeat"
         KICK => "bass drum 808 909 sub hardstyle techno"
@@ -447,10 +451,25 @@ priv const STEREO_TEXTS: [str; 5] = [
     "Turns the right side upside down. Try it if a sound gets thin when both sides play together.",
 ]
 
+priv const STOPPER_TEXTS: [str; 12] = [
+    "While this is on, the sound runs down to nothing. Turn it off and the sound runs up again. Draw it in a lane, or let a key do it with Notes from.",
+    "Stops the sound at the end of every so many beats of the song, just in time for the next beat. Every 32 beats is the end of eight bars of four.",
+    "How long the sound takes to run down, in time with the song. Choose seconds to set it freely.",
+    "How many seconds the sound takes to run down. A second or two sounds like a heavy machine, a quarter like a finger on a record.",
+    "Tape gets slower evenly. A record held by hand resists first and then stops suddenly. A motor without current loses most of its speed at once and rolls on for long.",
+    "What comes when the sound has stopped. Silence lasts until you let go. Go on returns to the song at once. Catch up plays what you missed, faster, until it is back in time.",
+    "How long the sound takes to run up again, in time with the song. Choose seconds to set it freely.",
+    "How many seconds the sound takes to run up again. At zero the song is back at once, which suits a hard drop.",
+    "How the speed rises. Tape rises evenly, a record is slow first and then quick, and a motor pulls hard at once and takes long for the rest.",
+    "How far the sound runs back after slowing down, like a record pulled back by hand. It has to fit in the time of the stop, so a short one goes back less.",
+    "How fast you hear what you missed. Near one it takes long and hardly sounds higher; at two it is an octave higher and soon back in time. Ten seconds are kept.",
+    "Blends the stopped sound with the one that goes on. At full only the effect is heard.",
+]
+
 priv const LOOPER_TEXTS: [str; 9] = [
     "Press to record, press again to hear it go round, and again to add more. The next press stops it. A loop lasts up to 60 seconds.",
     "Ends the loop and keeps it. Press the first switch to hear it again from its beginning.",
-    "Takes away what you added since you last pressed to add. Press once more to bring it back.",
+    "Takes away the layer you added last. Press again for the one before, up to eight. Redo brings them back.",
     "Forgets the loop, so that you can record a new one. Keep it as a clip first if you like it.",
     "How loud the loop is beside what you play. At zero only your playing passes, unchanged.",
     "While the song plays, recording starts and ends on a bar line. Without it, or in a stopped song, it follows your foot.",
@@ -950,6 +969,26 @@ priv const STRUCK_TEXTS: [str; 16] = [
     LEVEL_TEXT,
 ]
 
+priv const PIANOFORTE_TEXTS: [str; 18] = [
+    "How large the instrument is, from a small upright to a concert grand. A large one has a deeper and purer bass; start at 0.75.",
+    "How hard the hammers are. Soft ones sound round and warm, hard ones clear and biting; start at 0.5.",
+    "Puts a strip of cloth between hammers and strings, for a close and muffled sound. Leave it at 0 for an ordinary piano, try 0.75 for a quiet one.",
+    "How far the top is open. Closed takes away the highs, open lets them out; start at 0.8.",
+    "How far away you listen from. At 0 you sit at the strings, further back you hear more of the room; start at 0.25.",
+    "How far low keys lie to the left and high keys to the right. At 0 both sides are the same; start at 0.6.",
+    "How long nobody has tuned it. A little sounds alive, a lot like a saloon; start at 0 to 0.1.",
+    "Lifts the dampers, so that notes ring on after the key and all strings join in. In the middle they only ring a little longer. Move it in the song like a foot.",
+    "The left foot: softer, rounder and a little quieter. Leave it at 0 and use it for quiet parts.",
+    "How much the strings that nobody plays join in while the dampers are off. Start at 0.5.",
+    "How loud the wood, the dampers and the feet are. A little makes it real, a lot suits a close and quiet piano; start at 0.25.",
+    "How much of the wooden board behind the strings you hear. More is fuller and boxier, less is drier; start at 0.5.",
+    "Where on the string the hammer hits. Near its end sounds thin and bright, further in round and a bit hollow; start at 0.12.",
+    "How long a held note lasts, compared with a real piano. Lower it for short notes that leave room; start at 1.",
+    "How long a string goes on after you let go of its key. Short is tidy, long is soft; start at 0.25 s.",
+    "Tunes low keys a little lower and high keys a little higher, as piano tuners do. At 0 all octaves are exact; start at 1.",
+    "How much softly played notes are quieter. At 0 all are equally loud, but soft ones still sound rounder; start at 0.8.",
+    "How loud the piano is. Set it so that the track does not go into the red.",
+]
 priv const KICK_TEXTS: [str; 25] = [
     "The note that the kick ends on. Choose the first note of the key of your song so that kick and bass agree; start between E1 and A1.",
     "Moves that note a little, in hundredths of a semitone. Leave it at 0 unless something beside the kick is out of tune.",
@@ -1190,7 +1229,7 @@ priv const DISTORTION_TEXTS: [str; 13] = [
     MIX_TEXT,
     "Takes away the deepest bass before the sound gets rough. Up is tighter and less muddy; start at 20 Hz.",
     "Lets the result go in again, until it howls. Raise it slowly with your speakers turned down; start at 0 %.",
-    "How high the howling is. Set it to a note of the song; 220 Hz is an A.",
+    "How high the howling is. Set it to a note of the song; 220 Hz is A3.",
     "Where the low part ends and the next begins. Put it above the bass to keep that clean; start at 150 Hz.",
     "Where the high part begins. Down puts more of a voice or guitar into it; start at 2.5 kHz.",
 ]
@@ -1639,7 +1678,7 @@ priv const FOLLOW_CHORDS_TEXTS: [str; 5] = [
     "What happens to notes outside the song's chord: snap to the chord, snap to its scale, or stay and play softer.",
     "How hard notes outside the chord play when Notes go to is set to stay and play softer. At 0 % they are left out.",
     "Keys below this pitch jump to the bass note of the current chord. Set to 0 to turn it off.",
-    "On, treats what you play as if it were over C and shifts it to follow each chord's root automatically.",
+    "On, treats what you play as if it were over the note C and shifts it to follow each chord's root automatically.",
     "On, a held note whose pitch changes stops and begins fresh on the new note, with a new start instead of a bend. Off lets it keep ringing; ignored when Notes go to is stay and play softer.",
 ]
 

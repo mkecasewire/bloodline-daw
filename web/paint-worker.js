@@ -1,5 +1,6 @@
 // The "Remove a sound…" tool of a clip: `paintClip` takes painted places out of the part of a recording that a clip plays.
 import { instantiate, lend, alloc } from './wasm.js'
+import { fetchPart } from './late.js'
 
 // What `Sample.paint_out` wants to know of the sound around a place, and how far a tone is followed each way, in seconds.
 const AROUND = 0.75
@@ -59,11 +60,12 @@ function findTone(x, [left, right = NONE], rate, at, hz) {
   }
 }
 
-// Writes the result over the channels: 0, or -1 if the place is too large and -2 if nothing changed.
+// Writes the result over the channels: 0, or -1 if the place is too large, -2 if nothing changed and -3 if the audio is far too loud.
 function paint(x, channels, rate, points, partials, gain) {
   return lend(x, [channels[0], channels[1] ?? NONE, points], (left, frames, right, other, at, count) => {
     const problem = x.repair_paint(left, frames, right, other, rate, at, count, partials, gain)
     if (problem === 2) return -1
+    if (problem === 3) return -3
     if (problem) throw Error('This place could not be worked on')
     let changed = false
     for (const [c, data] of channels.entries()) {
@@ -78,7 +80,7 @@ function paint(x, channels, rate, points, partials, gain) {
 if (typeof WorkerGlobalScope !== 'undefined' && location.href === import.meta.url) {
   onmessage = async ({ data }) => {
     try {
-      const response = await fetch(new URL('./repair.wasm', import.meta.url))
+      const response = await fetchPart(new URL('./repair.wasm', import.meta.url))
       if (!response.ok) throw Error(`repair.wasm could not be loaded (${response.status})`)
       const x = instantiate(new WebAssembly.Module(await response.arrayBuffer()))
       const result = paintClip(x, data, (progress) => postMessage({ progress }))

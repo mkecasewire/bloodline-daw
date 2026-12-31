@@ -28,7 +28,10 @@ priv fn pick_loop(mut r: Rig) {
     r.redraw()
 }
 
+// Opens the panel with the plan for a club and without the small changes, which have tests of their own.
 priv fn open_song(mut r: Rig) {
+    r.m.loop_song.plan = 0
+    r.m.loop_song.changes = false
     command(mut r.m, Msg.LoopSong { msg: .Open })
     r.redraw()
     assert r.m.menu is .LoopSong

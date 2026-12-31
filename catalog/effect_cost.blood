@@ -57,6 +57,7 @@ pub fn effect_cost(kind: u32) -> u32 {
         DUCKER => 3
         BITCRUSHER => 3
         DELAY => 3
+        STOPPER => 3
         VOLUME_SHAPE => 2
         LIMITER => 2
         LOOPER => 1

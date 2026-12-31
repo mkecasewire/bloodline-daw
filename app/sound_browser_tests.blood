@@ -470,3 +470,12 @@ test "legacy stars survive a failed delete and do not limit built-in favourites"
     assert again.m.load_sound_marks(std.bytes.of_str(after)) && again.m.load_sounds(std.bytes.of_str(old))
     assert again.m.own.book.sounds[0].favourite && again.m.browse.stars == [code_of(bass)]
 }
+
+test "the chosen sounds of Drip Synth stand first among its sounds, under their own places" {
+    let rows = [r.clone() for r in factory_sounds() if r.kind == catalog.DRIP]
+    assert rows.len() == catalog.DRIP_SOUNDS.len()
+    for k in 0..24u64 {
+        let place = catalog.drip_place(catalog.DRIP_FIRST[k].to_f64())
+        assert rows[k].of == .Factory { kind: catalog.DRIP, index: place.to_u32() } && rows[k].name == catalog.DRIP_SOUNDS[place].name
+    }
+}

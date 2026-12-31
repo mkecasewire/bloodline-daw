@@ -110,7 +110,7 @@ priv fn ear_pick(seed: u32, at: u64, count: u64) -> u64 {
 }
 
 /// Makes a question of a level from 1 to 5. `loudness` is that of the song, which decides where a compressor begins.
-pub fn ear_question(game: EarGame, level: u32, seed: u32, number: u32, loudness: f64) -> EarQuestion {
+pub fn ear_question(notes: NoteNames, game: EarGame, level: u32, seed: u32, number: u32, loudness: f64) -> EarQuestion {
     let step = std.num.clamp(level, 1, EAR_LEVELS).to_u64() - 1
     let at = number.to_u64() * 2
     let q = EarQuestion {}
@@ -187,7 +187,7 @@ pub fn ear_question(game: EarGame, level: u32, seed: u32, number: u32, loudness:
             let root = 52 + ear_pick(seed, at + 1, 12).to_i32()
             q.keys = [root + x for x in shapes[q.right].1]
             q.choices = [x.0.clone() for x in shapes]
-            let names = [pitch_text(p) for p in q.keys]
+            let names = [notes.pitch(p) for p in q.keys]
             q.fact = "${shapes[q.right].0}: ${std.text.join(names, ", ")}."
         }
     }
@@ -332,7 +332,7 @@ priv fn start_ears(mut m: Model, game: EarGame) {
 
 priv fn ask_ears(mut m: Model) {
     let .Some(game) = m.ears.game else { return }
-    let q = ear_question(game, m.ears.level, m.ears.seed, m.ears.done, m.ears.loudness)
+    let q = ear_question(m.prefs.notes, game, m.ears.level, m.ears.seed, m.ears.done, m.ears.loudness)
     if !(game is .Level | .Notes) && m.song.device(m.ears.device) is .Some(x) {
         for i in 0..2u64 {
             let params = x.params.clone()

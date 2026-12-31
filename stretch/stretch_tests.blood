@@ -459,6 +459,15 @@ test "tiny files, broken samples and extreme settings give finite sound" {
     }
 }
 
+test "what is next to nothing counts as silence, for it would take ten times as long" {
+    for v in [1.0e-45f32, 1.0e-38, 1.0e-30, -1.0e-16] {
+        let y = mono(Vec.filled(2000, v), Settings { semitones: -5.0, ..plain(2000, 1.5, .Full) })
+        assert y.len() == 3000 && y.all({ x => x == 0.0 })
+    }
+    // Without any change even that is kept.
+    assert mono(Vec.filled(100, 1.0e-30f32), plain(100, 1.0, .Full)) == Vec.filled(100, 1.0e-30f32)
+}
+
 /// A map from 0.5 to 2 times the speed and back over eight seconds, a second at a time, each speed held for a second.
 priv fn hill() -> Vec<f64> {
     let map = [0.0f64, 0.0]

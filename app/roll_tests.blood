@@ -127,7 +127,7 @@ priv fn listed(xs: Vec<notes.Note>) -> str {
     let out: str = ""
     for n in xs {
         if !out.is_empty() { out.push(" ") }
-        out.push("${pitch_text(n.pitch)}:${short_number(n.start, 2)}+${short_number(n.length, 2)}")
+        out.push("${NoteNames {}.pitch(n.pitch)}:${short_number(n.start, 2)}+${short_number(n.length, 2)}")
     }
     out
 }
@@ -319,7 +319,7 @@ test "typed values" {
     r.twice(r.at(3.0, 64))
     assert r.d.roll.busy()
     for (text, want) in [("c4", Option.Some(60i32)), ("Cb4", .Some(59)), ("G9", .Some(127)), ("G#9", .None), ("C-1", .Some(0)), ("H2", .None), ("", .None), ("c\u{e9}", .None), ("4", .None)] {
-        assert parse_pitch(text) == want
+        assert NoteNames {}.parse_pitch(text) == want
     }
 }
 

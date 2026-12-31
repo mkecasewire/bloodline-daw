@@ -1,0 +1,119 @@
+/// Several files of Project audio together: listen to them in turn, put them on tracks, save them and remove them.
+namespace app;
+
+// Asks the host to save the files of `app_files_to_save`.
+const SAVE_FILES: u32 = 430
+
+@derive(Copy)
+pub enum ManyFiles {
+    /// Adds the next row to the selection, for the keyboard.
+    Step { down: bool }
+    Put, Save, AskRemove, Remove
+}
+
+@derive(std.Json)
+priv struct FileToSave { id: u32, name: str }
+
+/// Whether several files are selected.
+pub fn Model.many_files(m: Model) -> bool { m.files_picked.len() > 1 }
+
+/// Whether a file is selected, alone or with others.
+pub fn Model.is_file_picked(m: Model, id: u32) -> bool { if m.files_picked.is_empty() { id == m.preview.sample } else { m.files_picked.contains(id) } }
+
+/// Adds a file to the selection or takes it out. With `through` it selects all from the last one up to this.
+pub fn Model.pick_file_too(mut m: Model, id: u32, through: bool) {
+    let last = m.preview.sample
+    let picked: Vec<u32> = if !m.files_picked.is_empty() { m.files_picked.clone() } else if m.files.contains(last) { [last] } else { [] }
+    if m.preview.playing { m.preview_play(false) }
+    if through && m.files.find_index({ x => x == last }) is .Some(a) && m.files.find_index({ x => x == id }) is .Some(b) {
+        // The first one stays where the next Shift+click counts from.
+        m.files_picked = m.files[std.num.min(a, b)..std.num.max(a, b) + 1].to_vec()
+        return
+    }
+    if picked.contains(id) { picked.retain { x => x != id } } else { picked.push(id) }
+    m.select_file(if picked.is_empty() { 0 } else { picked[picked.len() - 1] }, false)
+    // In the order of the list.
+    m.files_picked = [x for x in m.files if picked.contains(x)]
+}
+
+/// Handles what the buttons and keys ask of the selected files.
+pub fn Model.on_many_files(mut m: Model, msg: ManyFiles, mut cmds: ui.Cmds<Msg>) {
+    match msg {
+        .Step { down } => {
+            let had: Vec<u32> = if m.files_picked.is_empty() { [m.preview.sample] } else { m.files_picked.clone() }
+            m.step_file(down, mut cmds)
+            m.files_picked = [x for x in m.files if had.contains(x) || x == m.preview.sample]
+        }
+        .Put => m.put_files()
+        .Save => { m.notice = ""; m.ask(SAVE_FILES, 0.0) }
+        .AskRemove => m.menu = .RemoveFiles
+        .Remove => {
+            m.menu = .None
+            let all = m.files_picked.clone()
+            let removed: u64 = 0
+            for id in all { if m.drop_file(id) { m.ask(23, id.to_f64()); removed += 1 } }
+            let left = all.len() - removed
+            m.notice = "Removed ${counted(removed, "file")}.${if left > 0 { " The song or undo still needs $left." } else { "" }}"
+        }
+    }
+}
+
+// Each on a new track of its own, all from the start marker.
+priv fn Model.put_files(mut m: Model) {
+    let first = m.song.project().clips.is_empty()
+    let made: Vec<u32> = []
+    m.song.begin()
+    for id in m.files_picked.clone() {
+        if !m.place_clip(id, .None, m.marker) {
+            m.song.cancel()
+            m.prune()
+            m.notice = "The song has no room for these files."
+            return
+        }
+        made.append_copy(m.picked)
+    }
+    m.song.commit()
+    m.picked = move made
+    m.range = .None
+    m.on_track = false
+    if first { m.fit() }
+    m.clamp_view()
+    m.reveal_picked()
+    m.notice = "Put ${counted(m.files_picked.len(), "file")} on new tracks at the start marker."
+}
+
+/// Plays the next of the selected files when one has ended. False if there is none.
+pub fn Model.next_file(mut m: Model) -> bool {
+    if !m.preview.playing || !m.files_in_turn { return false }
+    let .Some(i) = m.files_picked.find_index({ x => x == m.preview.sample }) else { return false }
+    if i + 1 >= m.files_picked.len() { return false }
+    m.preview.sample = m.files_picked[i + 1]
+    m.preview.position = 0.0
+    m.ask(20, m.preview.sample.to_f64())
+    true
+}
+
+/// Draws the buttons for the selected files, in the place of the line below the player.
+pub fn draw_many_files(mut v: ui.View<Msg>, m: Model) {
+    let style = v.style(ui.Style { color: .Some(rgb(TEXT)), font: ui.Font.sized(10.5, 0) })
+    v.text("many", counted(m.files_picked.len(), "file"), style)
+    v.row("do", ui.Box { w: .Hug, h: px(22.0), gap: 4.0, align: .Center }) { mut v =>
+        for (key, label, w, about, msg) in [
+            ("put", "To tracks", 54.0f64, "Puts each selected file on a new track", ManyFiles.Put)
+            ("save", "Save", 34.0, "Saves the selected files on your computer", .Save)
+            ("remove", "Remove", 48.0, "Removes the selected files from the song", .AskRemove)
+        ] {
+            button(mut v, key, label, .Plain, w, 20.0, false, Msg.ManyFiles { msg })
+            v.describe(0, about)
+        }
+    }
+}
+
+/// Writes the selected files as JSON, `[{ id, name }]`, if `out` is long enough; returns the bytes it needs.
+@export("app_files_to_save")
+pub fn app_files_to_save(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let files = [FileToSave { id: x.id, name: x.name.clone() } for x in s.model.song.samples() if s.model.files_picked.contains(x.id)]
+    give(std.json.encode(files), mut out)
+}

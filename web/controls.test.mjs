@@ -458,6 +458,26 @@ test('pads switch the repeating of held keys on and off and change its rate', as
   assert.deepEqual(asked, [[4, 11, 0, 0], [4, 12, 0, 0], [4, 13, 0, 0]])
 })
 
+test('what was kept for a box is used once it is connected, but not over what was assigned to it since', async () => {
+  const { midi, settings, asked, reports, controls } = launcher()
+  const kept = (number, parameter) => ({ input: 'Pads', channel: 0, type: 'note', number, parameter, mode: 'button' })
+  const knobs = { list: [], here: false, macros: false }
+  controls.bring({ assignments: [kept(36, 'pad.halt'), kept(37, 'pad.play'), { ...kept(3, 'pad.loop'), input: 'Game controller' }], surfaces: [], knobs })
+  assert.match(reports.at(-1)[1], /AStop \(Note 36, ch 1 of Pads, once it is connected\)/)
+  // A game controller needs no port to be found.
+  assert.equal(settings.get('controllers').assignments[2].input, 'gamepad')
+  await controls.connect()
+  await controls.learn('pad.record')
+  const pads = midi.addInput('p', 'Pads')
+  pads.send([0x90, 36, 100])
+  await new Promise((resolve) => setTimeout(resolve))
+  assert.deepEqual(settings.get('controllers').assignments.filter(({ input }) => input === 'p').map(({ number, parameter }) => [number, parameter]), [[37, 'pad.play'], [36, 'pad.record']])
+  asked.length = 0
+  for (const number of [36, 37]) pads.send([0x90, number, 100])
+  assert.deepEqual(asked, [[3, 7, 0, 0], [3, 4, 0, 0]])
+  controls.close()
+})
+
 test('two boxes keep their own pads, also after one was unplugged', async () => {
   const pad = (input, number, parameter) => ({ input, channel: 0, type: 'note', number, parameter, mode: 'button' })
   const { midi, asked, clock, controls } = launcher({ assignments: [pad('a', 36, 'pad.cell.0.0'), pad('b', 36, 'pad.row.1'), pad('b', 37, 'pad.halt')], surfaces: [] })
