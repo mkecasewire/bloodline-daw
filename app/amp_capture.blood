@@ -1,0 +1,111 @@
+/// The capture of an amp or a pedal that the effect Amp capture plays: a `.nam` file that a person brings along.
+///
+/// `web/amp-capture.js` gives the file, `captures.read` reads it. The song keeps the numbers of the capture as a recording of its own in
+/// the slot of the device, with the rate `catalog.OWN_TABLE_RATE` that no recording has. So it is saved, copied and sent like all others.
+namespace app;
+
+// Request to the host; see docs/architecture.md: 0 to choose a file, or a sample id to keep the capture that was just made for it.
+priv const AMP_CAPTURE: u32 = 333
+
+/// A capture is about as many numbers long as it needs multiplications for each frame. From here on it takes more than about half of the
+/// time that there is on the computer it was measured on; the largest of the usual ones take an eighth.
+priv const CAPTURE_HEAVY: u64 = 45_000
+/// The shortest recording that a song takes at that rate, and some more.
+priv const CAPTURE_LEAST: u64 = 256
+
+/// What the panel of Amp capture needs besides the song. Nothing here is saved or undone.
+pub struct AmpCaptures {
+    /// The device that a file was asked for. 0 for none.
+    device: u32 = 0
+    /// A capture that the host has yet to keep, by its id.
+    made: Option<(u32, Vec<f32>)> = .None
+}
+
+priv fn choose_capture(mut m: Model) { if m.dock is .Some(d) && aim_capture(mut m, d.device) { m.ask(AMP_CAPTURE, 0.0) } }
+
+priv fn aim_capture(mut m: Model, device: u32) -> bool {
+    if m.taking() || !(m.song.device(device) is .Some(x) && x.kind == catalog.AMPCAP) { return false }
+    m.amp_capture.device = device
+    true
+}
+
+/// Reads a file and gives it to the effect that asked for one, as one undo step. False if nothing changed; the notice says why.
+pub fn Model.open_capture(mut m: Model, file_name: str, data: [u8]) -> bool {
+    let device = m.amp_capture.device
+    if device == 0 || !aim_capture(mut m, device) || m.song.in_gesture() { return false }
+    m.stale = true
+    let c = try { captures.read(data)? } catch {
+        captures.Refused { reason } => { m.notice = "“$file_name” ${reason}."; return false }
+    }
+    m.finish_edit()
+    let name = clean_name(if c.name.is_empty() { file_name } else { c.name })
+    while c.words.len() < CAPTURE_LEAST { c.words.push(0.0) }
+    let .Some(id) = m.song.begin_sample(name, catalog.OWN_TABLE_RATE.to_f64(), 1, c.words.len()) else {
+        m.notice = "The project has no room for another recording."
+        return false
+    }
+    m.song.begin()
+    if !m.song.feed_sample(id, c.words, c.words) || !m.song.set_device_sample(device, 0, id) {
+        m.song.cancel()
+        let _ = m.drop_file(id)
+        m.notice = "The capture does not fit into this project. Nothing was changed."
+        return false
+    }
+    m.song.commit()
+    m.notice = "Amp capture plays “$name”."
+    m.amp_capture.made = .Some((id, std.mem.take(mut c.words)))
+    m.ask(AMP_CAPTURE, id.to_f64())
+    true
+}
+
+/// Whether a file dropped here becomes the capture of the open effect.
+pub fn Model.capture_over(mut m: Model, x: f64, y: f64) -> bool {
+    let .Some(d) = m.dock else { return false }
+    if d.instrument || y < m.dock_top() || y > m.h - m.status_h() || x < 0.0 || x > m.w || !(m.menu is .None) { return false }
+    aim_capture(mut m, d.device)
+}
+
+// Under the settings: what plays, or what to do.
+priv fn capture_line(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    v.row("capture", ui.Box { h: px(26.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+        if m.song.sample(x.samples[0]) is .Some(s) {
+            let name = s.name
+            if s.frames > CAPTURE_HEAVY {
+                line(mut v, "heavy", "“$name” is too heavy to play through live. Freeze the track once it sounds right.", 11.0, ui.FACE_SEMIBOLD, RED)
+                if m.dock is .Some(d) && m.song.track(d.track).is_some() { button(mut v, "freeze", "Freeze track", .Plain, 92.0, 22.0, false, Msg.Render { msg: .Freeze { id: d.track } }) }
+            } else { line(mut v, "plays", "Plays “$name”, both sides as one.", 11.0, 0, DIM_TEXT) }
+        } else if x.samples[0] != 0 {
+            line(mut v, "missing", "The capture is missing. Sound passes through.", 11.0, 0, RED)
+        } else { line(mut v, "none", "Choose a .nam file or drop it here. Until then sound passes through.", 11.0, 0, TEXT) }
+    }
+}
+
+// Exports
+
+/// Reads a `.nam` file for the effect that asked for one or that it was dropped on. False if nothing changed.
+@export("app_capture_open")
+pub fn app_capture_open(handle: u64, name: [u8], data: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = try { std.text.from_utf8_slice(name)? } catch { std.Malformed => return false }
+    s.model.open_capture(clean_name(text), data)
+}
+
+/// Whether a file dropped at this point of the surface becomes a capture. If so, `app_capture_open` puts it there.
+@export("app_capture_over")
+pub fn app_capture_over(handle: u64, x: f64, y: f64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    x.is_finite() && y.is_finite() && s.model.capture_over(x, y)
+}
+
+/// Writes the capture that was just made as this sample if `out` is long enough, and then forgets it. Returns the numbers needed.
+@export("app_capture_made")
+pub fn app_capture_made(handle: u64, id: u32, mut out: [f32]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let need = if s.model.amp_capture.made is .Some(made) && made.0 == id { made.1.len() } else { return 0 }
+    if out.len() < need { return need.to_u32() }
+    if std.mem.replace(mut s.model.amp_capture.made, .None) is .Some(made) { for i in 0..need { out[i] = made.1[i] } }
+    need.to_u32()
+}
