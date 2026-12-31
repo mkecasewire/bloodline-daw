@@ -110,3 +110,26 @@ computer above without other work:
 | `app.wasm`, compressed | 5.52 MB | 4.93 MB | 6.03 MB |
 
 `--opt 1` is larger still (6.20 MB), and `--opt s --lto full` saves nothing (4.90 MB).
+
+### Only the drawing code for speed
+
+Tried for [#908](https://github.com/mkecasewire/bloodline/pull/908) on 31 December 2026 with Blood 0.0.28 and Clang 18, and not kept. Blood has one `--opt` for
+the whole app and no mark for a function or a package that leaves it out. The parts it hands to Clang mix all packages, so a program
+in `BLOOD_CC` has to mark the functions in LLVM's code: here all but those of `ui` and `color` as "for size". That works, but with
+any program in place of Clang itself Blood no longer compiles with the LLVM library that it loads, and starts Clang for each part
+instead. Even with `--opt 2` for everything the app then draws about a fifth slower, which eats the gain.
+
+Medians of five runs by turns:
+
+| | Main, `--opt 2` | Drawing for speed, rest for size | `--opt s` |
+|---|---:|---:|---:|
+| Scrolling, 80 tracks and 4,000 clips | 4.13 ms | 4.95 ms | 5.25 ms |
+| Scrolling, 122 tracks with effects | 3.23 ms | 3.49 ms | 3.65 ms |
+| Dragging a fader | 5.35 ms | 6.66 ms | 6.58 ms |
+| First picture, second visit | 301 ms | 280 ms | 288 ms |
+| `app.wasm`, compressed (`gzip -9`) | 6.51 MB | 5.34 MB | 5.32 MB |
+
+- The first pictures of one build lay up to 85 ms apart, so those differences say nothing.
+- `@inline(always)` on `Tempo.after`, `Clip.beat_at` and `Clip.end`, the small functions of this repository that scrolling calls most,
+  changed nothing in either build.
+- Worth another try when Blood can set `--opt` for a package, or marks functions "for size" without `@cold`.
