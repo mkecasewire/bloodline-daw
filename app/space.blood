@@ -5,6 +5,7 @@ namespace app;
 priv const SPACE: u32 = 254
 priv const SPACE_ROWS: u64 = 4
 priv const SPACE_H: f64 = 467.0
+priv const JOIN_HINT: str = "Join stores identical audio once. Clips and names stay."
 
 /// What can be deleted. Its number is part of the request.
 @derive(Copy, Eq)
@@ -231,7 +232,7 @@ priv fn kind_row(mut v: ui.View<Msg>, key: str, name: str, more: str, bytes: Opt
 priv fn space_details(mut v: ui.View<Msg>, x: SpaceSong, open: bool, writable: bool, busy: bool) {
     let may = !busy && (!open || writable)
     kind_row(mut v, "recordings", "Recordings and the song itself", if x.shared > 0.0 { "The song needs them. ${size_text(x.shared)} more is shared with other songs." } else { "The song needs them." }, .Some(x.recordings + x.project), .None)
-    if x.alike > 1 { kind_row(mut v, "alike", "${x.alike} recordings could be the same", "They are equally long. Those with the same sound are then stored once. Clips and names stay.", .None, if may { .Some(("Join", .Doubles)) } else { .None }) }
+    if x.alike > 1 { kind_row(mut v, "alike", "${x.alike} recordings could be the same", JOIN_HINT, .None, if may { .Some(("Join", .Doubles)) } else { .None }) }
     kind_row(mut v, "unused", "Unused files", if open { "In no clip, instrument or frozen track." } else { "Open this song to remove them." }, .Some(x.unused), if may && open && x.unused > 0.0 { .Some(("Remove…", .Unused)) } else { .None })
     kind_row(mut v, "steps", "Undo steps", "They go by themselves when space runs out.", .Some(x.steps), .None)
     kind_row(mut v, "versions", "Earlier versions", "Those you named stay, and so do the variants of the song.", .Some(x.versions), if may && x.unnamed > 0 { .Some(("Delete…", .Versions)) } else { .None })
