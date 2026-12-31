@@ -485,3 +485,54 @@ test('tracks with launcher clips are frozen, and a launched one sounds as it did
   app.press('Unfreeze its tracks')
   assert.deepEqual({ ...app.json().project, next_id: 0 }, { ...saved, next_id: 0 })
 })
+
+test('an export fades the sides of the crossfader, by hand and along its lane', async () => {
+  const app = song(false)
+  const json = app.json()
+  // Two tracks straight into the main track, so that the mix is their sum.
+  json.project.tracks = json.project.tracks.filter(({ kind }) => kind === 0).map((track) => ({ ...track, group: 0, sends: [] }))
+  const sounding = (sides, more, silent = []) => {
+    const tracks = json.project.tracks.map((track, i) => ({ ...track, gain: silent.includes(i) ? 0 : track.gain, ...(sides[i] && { side: sides[i] }) }))
+    assert(app.load({ ...json, project: { ...json.project, tracks, ...more } }), 'the app refused the song')
+    return listen(app)
+  }
+  const [a, b] = [await sounding([], {}, [1]), await sounding([], {}, [0])]
+  // The end is cut where it is quieter than -100 dB, sooner for one alone.
+  const frames = Math.max(a.frames, b.frames)
+  const mixed = (gains) => ({ frames, sides: [0, 1].map((side) => Float64Array.from({ length: frames }, (_, i) => {
+    const [p, q] = gains(i)
+    return (a.sides[side][i] ?? 0) * p + (b.sides[side][i] ?? 0) * q
+  })) })
+  for (const [curve, place, p, q] of [['Even', 0.5, Math.SQRT1_2, Math.SQRT1_2], ['Cut', 0.95, 0.5, 1], ['Slow', 0.25, 0.75, 0.25], ['Slow', 1, 0, 1]]) {
+    const apart = difference(await sounding(['A', 'B'], { crossfader: { place, curve } }), mixed(() => [p, q]))
+    assert(apart < -95, `${curve} at ${place} is ${apart} dB apart`)
+  }
+  const lane = { target: 0, param: 2, points: [{ beat: 0, value: 0 }, { beat: 4, value: 1 }] }
+  const { bpm } = json.project
+  const beats = ((Array.isArray(bpm) ? bpm[0].bpm : bpm) / 60) / RATE
+  const way = (i) => Math.min(1, ((i + 1) * beats) / 4)
+  const led = await sounding(['A', 'B'], { crossfader: { place: 0.5, curve: 'Slow' }, main_lanes: [lane] })
+  assert(difference(led, mixed((i) => [1 - way(i), way(i)])) < -90, `the lane is ${difference(led, mixed((i) => [1 - way(i), way(i)]))} dB apart`)
+})
+
+test('a frozen group with sides in it sounds as it did, and still fades', async () => {
+  const app = song(false)
+  const json = app.json()
+  const { project } = json
+  const main_lanes = [{ target: 0, param: 2, points: [{ beat: 0, value: 0 }, { beat: 3, value: 1 }] }]
+  for (const [inside, outside] of [[['A', 'B'], null], [[null, null], 'A']]) {
+    const tracks = project.tracks.map((track) => {
+      const side = track.id === 101 ? outside : { 102: inside[0], 103: inside[1] }[track.id]
+      return side ? { ...track, side } : track
+    })
+    assert(app.load({ ...json, project: { ...project, tracks, main_lanes } }), 'the app refused the song')
+    const live = await listen(app)
+    await turnIntoAudio(app, () => {
+      app.press('Group menu')
+      app.press('Freeze and flatten')
+      app.press('Freeze its tracks')
+    })
+    const apart = difference(live, await listen(app))
+    assert(apart < AUTOMATED_DB, `frozen and live differ by ${apart} dB`)
+  }
+})
