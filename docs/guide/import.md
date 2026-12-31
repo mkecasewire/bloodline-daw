@@ -243,7 +243,7 @@ behind. Nothing happens until you choose **Import**.
 - A song only names its recordings. Drop its kit or the folder with the recordings together with the song, or add them in the
   preview with **Add kit or recordings**. Missing recordings stay silent.
 - If there is only one instrument, the **Sampler** plays all its layers by strength, and notes keep their pitch. A pad plays
-  the loudest layer, and the preview says which one.
+  up to eight layers at the strengths of the file, all with the level and tuning of the loudest.
 
 Filters, effects, further microphones, volume curves and the pitch of single notes on pads do not come along. A kit can
 be up to 512 MiB when unpacked. A damaged kit, or one with a file outside its own folder, is refused.

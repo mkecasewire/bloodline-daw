@@ -119,6 +119,7 @@ and [Drums](drums.md) about the drum machine, the drum synth and the acoustic dr
   Drag a knob up or down, or turn the wheel over it. Hold Shift for fine changes, double-click to
   reset, and click the number to type one. Under **Ring**, drag the squares in the picture.
   **Voices** and **Winds and brass** have the same knobs.
+- **Kick maker** draws a kick from two curves and a click. See [Drums](drums.md).
 - **Accordion** plays free reeds, including harmonica and melodica.
 - **Bloodsynth** holds 90 calculated instruments in one, from a grand piano to pads.
 - **Six operators** makes sounds from six sine waves that change each other, and opens `.syx` files.
