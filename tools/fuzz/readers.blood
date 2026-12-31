@@ -373,6 +373,10 @@ priv fn lmms_moves(xs: [lmms.Move]) -> bool {
 @export("read_hydrogen")
 pub fn read_hydrogen(data: [u8]) -> u32 {
     let s = hydrogen.read(data) catch { hydrogen.Refused { .. } => return 2 }
+    for x in s.instruments {
+        let layers = x.pad_layers(Vec.filled(x.layers.len(), true))
+        if layers.len() > 8 || layers.view_of().any({ y => y.0 >= x.layers.len() || y.1 < 1 || y.1 > 127 }) { return BAD_OUTPUT }
+    }
     if !time(s.bpm) || s.bpm == 0.0 || !time(s.gain) || !(s.late <= 1.0) || !(s.uneven <= 1.0) { return BAD_OUTPUT }
     for i in s.instruments {
         if !time(i.gain) || !(i.pan.abs() <= 1.0) || !time(i.decay) { return BAD_OUTPUT }
@@ -533,7 +537,7 @@ pub fn read_mpc(data: [u8]) -> u32 {
     for pad in p.pads {
         if pad.number >= multisample.MPC_PADS || pad.count == 0 || pad.first + pad.count > zones { return BAD_OUTPUT + 2 }
         let steps = p.steps(pad, [true for _ in p.found])
-        if steps.is_empty() || steps.len() > 8 || steps.any({ i => i != multisample.NO_ZONE && (i < pad.first || i >= pad.first + pad.count) }) { return BAD_OUTPUT + 3 }
+        if steps.is_empty() || steps.len() > 8 || steps.any({ y => y.1 < 1 || y.1 > 127 || y.0 != multisample.NO_ZONE && (y.0 < pad.first || y.0 >= pad.first + pad.count) }) { return BAD_OUTPUT + 3 }
     }
     let first = p.first_bank()
     if first.instrument.zones.any({ z => z.recording >= first.found.len() }) { return BAD_OUTPUT + 4 }

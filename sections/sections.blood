@@ -29,6 +29,8 @@ priv const SILENT_DB: f64 = -70.0
 priv const BANDS: u64 = 8
 priv const LOW_HZ: f64 = 60.0
 priv const HIGH_HZ: f64 = 10_000.0
+/// Samples count as no louder than this.
+priv const LOUDEST: f32 = 1.0e5
 /// Bars that a caller gives are at least this long.
 priv const SHORTEST_BAR_S: f64 = 0.25
 
@@ -91,8 +93,9 @@ pub fn Listener.feed(mut l: Listener, left: [f32], right: [f32]) -> bool {
     let _ = if right.is_empty() { l.chords.feed_mono(left) } else { l.chords.feed_stereo(left, right) }
     l.heard += left.len()
     for i in 0..left.len() {
-        l.re[l.at] = left[i]
-        l.im[l.at] = if right.is_empty() { 0.0f32 } else { right[i] }
+        // Far above any music, the power of a block would be more than a number can hold.
+        l.re[l.at] = std.f32.clamp(left[i], -LOUDEST, LOUDEST)
+        l.im[l.at] = if right.is_empty() { 0.0f32 } else { std.f32.clamp(right[i], -LOUDEST, LOUDEST) }
         l.at += 1
         if l.at == l.size { frame(mut l) }
     }

@@ -61,3 +61,15 @@ test "a file that is no module leaves the song as it is" {
     assert r.m.notice.starts_with("Cannot import song.mod. This is not a module")
     assert !r.m.build_tracker([]) && r.m.tracker_needs() == ""
 }
+
+test "the tracks of a module come folded if all tracks were" {
+    let r = Rig.new()
+    r.m.fold(r.m.song.project().tracks[0].id, true)
+    assert r.m.open_tracker("song.mod", made_module())
+    let audio = r.m.tracker_sound(0)
+    let sound = r.m.song.begin_sample("tone", 8363.0, 1, 514) ?? 0
+    assert r.m.song.feed_sample(sound, audio, audio)
+    r.redraw()
+    r.press_button("Import")
+    assert r.m.build_tracker([sound]) && r.m.all_folded([])
+}
