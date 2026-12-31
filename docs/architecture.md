@@ -1827,6 +1827,8 @@ app_plugin_key_input(h, device: u32, mut out: [f64]) -> u32   the engine plan of
 app_plugin_listens(h, device: u32, has: bool) -> bool       whether a plugin has a second input, for its panel
 app_plugin_state(h, device: u32, mut out: [u8]) -> u32      its settings in base64, empty while untouched
 app_plugin_keep(h, device: u32, state: [u8]) -> bool        new settings, one undo step, closes practice and ear games; false during a drag
+app_preset_track(h, x: f64, y: f64) -> u32                  track under a dropped preset, Main 0, outside u32.MAX
+app_add_plugin_preset(h, track: u32, id: [u8], state: [u8]) -> bool   add the installed plugin with base64 settings in one undo step
 app_plugin_sound(h, device: u32, sample: u32, seconds: f64) -> bool     the engine sample with its result; 0 seconds takes it back
 app_loading(h, left: u32, total: u32, slow: u32, name: [u8]) -> f64   how much the song still loads, whether to show it, and a plugin among it; 0 left starts a song that waits; returns the second where Play starts
 app_plugin_status(h, device: u32, status: u32) -> bool      0 no companion, 1 processing, 2 ready, 3 not on this computer, 4 stopped by itself, 5 cannot be used, 6 no companion but a stored result
@@ -2079,8 +2081,12 @@ are put together one after another, so the file is never whole in memory.
 The package `aaf/` reads the lists of the file step by step: `app_aaf_wants` names parts of the file and `web/aaf.js` hands them
 over. Recordings inside the file are only named, and the page decodes them straight from it.
 
-`92` manages MIDI controllers (`0` connect, `1` disconnect, `2` refresh, `3` cancel learn, `100 + index` remove assignment), `93` starts learn mode for the key returned by `app_controller_learn`, `94` pairs a Mackie Control desk (`0` clears, otherwise `input + 1024 * output` counted from 1).
-`app_controllers(handle, state, text) -> bool` receives state (`0` disconnected, `1` connected, `2` refused, `3` learning) and tagged lines (`E` error, `L` learning label, `I` input, `O` output, `P` paired indices, `A` assignment label). `app_control_snapshot(handle, out) -> u32` writes tab-separated mix and transport state. `app_control_gesture(handle, op, kind, track_id, value) -> bool` applies `0` begin, `1` set, `2` commit, `3` press, or `4` press a pad, without trapping. With `4`, `kind` is 0 cell, 1 row, 2 stop a track, 3 stop all, 4 all back, 5 Capture, 6 to 9 move the pads up, down, left and right, 10 lets go of a cell and 14 of the L key, 11 to 13 are for repeating held keys; `track_id` is the row (for 2 the track) and `value` the column of a cell, both counted from where the pads begin (`Model.launch.pad_row` and `pad_col`, `app/pads.blood`). In settings these are `pad.cell.ROW.COL`, `pad.row.ROW`, `pad.stop.COL` and `pad.NAME`; `pad.fill` learns a whole box from two corners. The snapshot's line `G`, then 1 while capturing, then a digit for each cell (0 empty, 1 filled, 2 waiting, 3 playing; rows separated by commas) lights the lamps. `web/pads.js` knows how boxes number and light their pads. A pad that has a place gives no note to `web/note-input.js`, and its launch goes to the engine before anything is drawn. For `1` the kind is 0 Main volume, 1 volume, 2 pan, 3 to 10 the macros of a track, or of Main for track 0, and 32 the crossfader. The line `X` has its place, only while a track is on a side. A line `K` of the snapshot has the track, place, value and name of a macro. Assignments and desk pairing live in `web/settings.js`, never in the project; MIDI is requested only when connecting.
+`92` manages MIDI controllers (`0` connect, `1` disconnect, `2` refresh, `3` cancel learn, `100 + index` remove assignment), `93` starts learn mode for the key returned by `app_controller_learn`, `94` adds a Mackie Control desk (up to two, `0` clears both, otherwise `input + 1024 * output` counted from 1).
+`app_controllers(handle, state, text) -> bool` receives state (`0` disconnected, `1` connected, `2` refused, `3` learning) and tagged lines (`E` error, `L` learning label, `I` input, `O` output, `P` first paired indices, `B` number of desks, `N` suggested indices, `A` assignment label). `app_control_snapshot(handle, out) -> u32` writes tab-separated mix and transport state. `app_control_gesture(handle, op, kind, track_id, value) -> bool` applies `0` begin, `1` set, `2` commit, `3` press, or `4` press a pad, without trapping. With `4`, `kind` is 0 cell, 1 row, 2 stop a track, 3 stop all, 4 all back, 5 Capture, 6 to 9 move the pads up, down, left and right, 10 lets go of a cell and 14 of the L key, 11 to 13 are for repeating held keys; `track_id` is the row (for 2 the track) and `value` the column of a cell, both counted from where the pads begin (`Model.launch.pad_row` and `pad_col`, `app/pads.blood`). In settings these are `pad.cell.ROW.COL`, `pad.row.ROW`, `pad.stop.COL` and `pad.NAME`; `pad.fill` learns a whole box from two corners. The snapshot's line `G`, then 1 while capturing, then a digit for each cell (0 empty, 1 filled, 2 waiting, 3 playing; rows separated by commas) lights the lamps. `web/pads.js` knows how boxes number and light their pads. A pad that has a place gives no note to `web/note-input.js`, and its launch goes to the engine before anything is drawn. For `1` the kind is 0 Main volume, 1 volume, 2 pan, 3 to 10 the macros of a track, or of Main for track 0, and 32 the crossfader. The line `X` has its place, only while a track is on a side. A line `K` of the snapshot has the track, place, value and name of a macro. Assignments and desk pairing live in `web/settings.js`, never in the project; MIDI is requested only when connecting.
+
+For motor faders the snapshot includes `H` and a hidden track id, `R` and a return id in mixer order, and `S` with source id,
+return id and normalized send gain. Kinds from 34 up set the send of `track_id` to the first return, second and so on.
+Both desks read the same snapshot and bank together in steps of sixteen once all faders are released.
 
 Knobs that follow the open panel are in `web/follow-knobs.js` (which knobs, how each counts, taking over) and
 `app/follow_knobs.blood` (what they move). `92` with `4` learns them, `5` ends that early, `6` forgets them, `7` or `8` has a knob
@@ -4333,6 +4339,11 @@ connection to the speakers, recorder, sample store or offline mix. Closing the d
 including any granted after closure. The instrument and A4 reference use the same browser settings
 store as the output device. Pitch readings never enter the project.
 
+For Sing along, the tuner request carries a track id plus one. `web/sing-pitch.js` reads `app_sing_guides`
+and asks the melody worker for the selected audio clip only. It timestamps each 40 ms window at its centre,
+subtracts the recording delay and compares it with the guide on the song clock. After playback,
+`app_sing_practise` opens a temporary four-beat practice loop without changing the selection.
+
 ## Host glue
 
 `web/blood-ui/` is a copy of `pkg/ui/web/js` from Blood 0.0.28 with a small, marked patch, because the original keeps its
@@ -4418,7 +4429,9 @@ With `--many` the song has instead as many effects as a project holds, on 123 tr
 in the launcher. It then measures the launcher, the mixer and a chain of 16 effects.
 
 The page paints only what changed. `web/blood-ui/changes.js` compares each frame with the one before, item by item, so a panel
-should leave the rest of its rectangles, texts and lines as they were when one thing in it moves.
+should leave the rest of its rectangles, texts and lines as they were when one thing in it moves. The page and what floats above
+it are compared apart: opening a menu or moving through it paints nothing below it. `web/painting.test.mjs` counts the rows.
+Kept pictures of texts were measured and left out: they were no faster than drawing the texts again.
 
 While the timeline scrolls or zooms almost everything changes, so the page is painted whole. Two costs matter then. The browser
 copies every canvas on the page for each frame, also an empty one, so `web/blood-ui/render.js` hides those with nothing to show. And

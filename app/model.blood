@@ -507,6 +507,7 @@ pub enum Msg {
     /// Moves the report of an import by lines.
     ScrollReport { by: i64 }
     Tuner
+    Sing { id: u32 }
     /// Shows a text about a fault to copy or save.
     TellFault
     OpenAlbum
