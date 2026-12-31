@@ -37,7 +37,8 @@ async function check(name, asks, act) {
   }
 }
 
-const shown = (page) => page.run('document.body.textContent.includes("Sound on")')
+// The page paints "Sound on", so its text cannot be read there. The sound server knows whether Firefox plays.
+const streams = async () => run('pactl list short sink-inputs').trim()
 
 let pulse = false
 try { run('pulseaudio --version'); pulse = firefox } catch {}
@@ -63,8 +64,7 @@ try {
       const start = Date.now()
       try {
         await says('')
-        await until('the sound', () => shown(page))
-        await until('a stream to the output', async () => run('pactl list short sink-inputs').trim())
+        await until('a stream to the output', streams)
         console.log(`  the sound came ${((Date.now() - start) / 1000).toFixed(1)} s after the output`)
       } finally {
         run(`pactl unload-module ${sink}`)
@@ -78,7 +78,7 @@ try {
       await says(CLICK)
       await page.click(700, 300)
       await says('')
-      await until('the sound', () => shown(page))
+      await until('a stream to the output', streams)
     })
   }
 } finally {
