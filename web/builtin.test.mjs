@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
-import { createBuiltin, createMaker, makeUnfinished, noteUnfinished, renderBuiltin } from './builtin.js'
+import { createBuiltin, createMaker, makeUnfinished, noteUnfinished, renderBuiltin, unfinishedSounds } from './builtin.js'
 import { chunks, instantiate, lend, pull } from './wasm.js'
 
 const RATE = 48000
@@ -144,5 +144,34 @@ test('sounds that were made but not stored when the page closed are made again, 
   assert.deepEqual(await next(3), [2])
   noteUnfinished(3, { sounds: {}, kits: [] })
   assert.equal(notes.size, 0)
+  delete globalThis.localStorage
+})
+
+test('a loop that was still being made when the page closed is placed by the next page, once', async () => {
+  const notes = new Map()
+  globalThis.localStorage = { getItem: (key) => notes.get(key) ?? null, setItem: (key, text) => notes.set(key, text), removeItem: (key) => notes.delete(key) }
+  const text = (name, handle, ...args) => new TextDecoder().decode(pull(app, Uint8Array, (...out) => app[name](handle, ...args, ...out)))
+  const finish = (handle, bytes) => lend(app, [bytes], (...slice) => app.app_sounds_finish(handle, ...slice))
+  const page = (handle) => createBuiltin({ ui: () => ({ exports: app, handle, wake() {} }) })
+  const first = app.open_surface(1440, 900, 0)
+  const wish = [{ sound: 'built-in:attic-bass', to: 'Lane', beat: 16 }]
+  assert.equal(finish(first, new TextEncoder().encode(JSON.stringify(wish))), 1)
+  noteUnfinished(5, page(first).unfinished())
+
+  const next = app.open_surface(1440, 900, 0)
+  assert.equal(unfinishedSounds(4), null)
+  assert.equal(finish(next, unfinishedSounds(5)), 1)
+  // The page makes it as if it had been dropped just now.
+  const asked = text('app_builtin_request', next, 1)
+  assert.match(asked, /"id":"attic-bass"/)
+  const { rate, channels } = renderBuiltin(engine, JSON.parse(asked), 8000)
+  const id = lend(app, [new TextEncoder().encode('Attic Bass')], (...name) => app.app_import_begin(next, ...name, rate, channels.length, channels[0].length))
+  for (const { parts } of chunks(channels)) lend(app, [parts[0], parts[1] ?? parts[0]], (...slices) => app.app_import_feed(next, id, ...slices))
+  assert.ok(app.app_builtin_place(next, 1, id))
+  assert.deepEqual(JSON.parse(text('app_save', next)).project.clips.map((clip) => [clip.sample, clip.start]), [[id, 16]])
+  noteUnfinished(5, page(next).unfinished())
+  assert.equal(notes.size, 0)
+  notes.set('bloodline.unfinished:5', '{"coming":"x"}')
+  assert.equal(unfinishedSounds(5), null)
   delete globalThis.localStorage
 })
