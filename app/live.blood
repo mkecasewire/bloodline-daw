@@ -198,8 +198,15 @@ pub fn Model.build_live(mut m: Model, ids: [u32]) -> bool {
             x.report.changed.push("${ableton.count(placed.len(), "audio file")}, taken by the place in the folder you chose, since the set gives no sizes: ${some_names(placed)}.")
         }
         let tracks = [t.id for t in m.song.project().tracks]
-        m.song.keep_import(x.name, x.report.lines(tracks))
-        m.open_imported()
+        if x.preset.is_some() {
+            // The list may be long already: show its end, where the preset is.
+            m.song.extend_import(x.name, x.report.lines(tracks))
+            m.open_imported()
+            m.scroll_report(std.i32.MAX.to_i64())
+        } else {
+            m.song.keep_import(x.name, x.report.lines(tracks))
+            m.open_imported()
+        }
         // Only the report is needed from here on. The settings of the plugins alone can be many megabytes.
         x.set = ableton.Set {}
         x.conversions.clear()

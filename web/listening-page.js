@@ -251,7 +251,11 @@ function player() {
   for (const part of parts) {
     const button = document.createElement('button')
     button.textContent = part.name
-    button.onclick = () => jump(part.at)
+    button.onclick = () => {
+      const resume = wanted
+      jump(part.at)
+      if (resume) return listen()
+    }
     get('#parts').append(button)
   }
   for (const track of tracks) {

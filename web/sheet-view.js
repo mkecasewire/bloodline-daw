@@ -12,18 +12,23 @@ const clefs = {
   bass: path('M2 26Q19 19 18 7C17 -4 0 -2 1 9C2 14 10 11 7 6Q5 4 3 6C6 -2 15 0 14 9Q14 18 2 26') + '<circle cx="22" cy="4" r="1.6"/><circle cx="22" cy="12" r="1.6"/>',
   alto: path('M0 0h4v32H0zM6 0h1.5v32H6zM8 16Q13 10 11 0C30 -4 26 15 15 14C26 17 30 36 11 32Q13 22 8 16M13 3Q14 9 12 12C21 14 23 -2 13 3M12 20Q14 23 13 29C23 34 21 18 12 20'),
   drums: path('M5 7h4v18H5zM13 7h4v18h-4z'),
+  tab: [...'TAB'].map((letter, i) => text(12, 9 + i * 11, letter, 12, 'text-anchor="middle" font-family="sans-serif" font-weight="bold"')).join(''),
 }
 
+// The bottom line of a staff. Tablature has a line for each string.
+const depth = (staff) => ((staff.lines ?? 5) - 1) * 8
+
 function signature(staff, bar, key, start, meter) {
-  let body = start ? group(4, 0, clefs[staff.clef]) : ''
+  const middle = (depth(staff) - 32) / 2
+  let body = start ? group(4, staff.clef === 'tab' ? middle : 0, clefs[staff.clef]) : ''
   let x = start ? 34 : 4
   const signs = key > 0 ? [0, 3, -1, 2, 5, 1, 4] : [4, 1, 5, 2, 6, 3, 7]
   for (let i = 0; i < Math.abs(key); i++) {
     const shift = staff.clef === 'bass' ? 2 : staff.clef === 'alto' ? 1 : 0
-    if (staff.clef !== 'drums') body += text(x, 6 + (signs[i] + shift) * 4, key > 0 ? '♯' : '♭', 19)
+    if (staff.clef !== 'drums' && staff.clef !== 'tab') body += text(x, 6 + (signs[i] + shift) * 4, key > 0 ? '♯' : '♭', 19)
     x += 10
   }
-  if (meter) body += text(x + 10, 14, bar.top, 17, center) + text(x + 10, 30, bar.bottom, 17, center)
+  if (meter) body += text(x + 10, 14 + middle, bar.top, 17, center) + text(x + 10, 30 + middle, bar.bottom, 17, center)
   return body
 }
 
@@ -64,6 +69,45 @@ function columns(staves, index) {
     width += space
   }
   return { places, width: Math.max(102, width + 10) }
+}
+
+// Frets stand on the lines of their strings. The rhythm stands below them, or above for the first of two voices, unless a
+// staff of notes above has it already.
+function drawFrets(staff, index, positions, width, rhythm) {
+  const marks = staff.bars[index], bottom = depth(staff)
+  const poly = marks.some((m) => m.voice)
+  let body = '', before, named = -1
+  for (const m of marks) {
+    const x = m.full ? width / 2 : positions.get(m.at)
+    const up = poly && !m.voice, dir = up ? -1 : 1
+    if (rhythm && !m.heads.length) body += group(x, (bottom - 32) / 2 + (poly ? (up ? -11 : 11) : 0), rest(m.full ? 1 : m.value))
+    for (const h of m.heads) {
+      const fret = h.before ? `(${h.fret})` : String(h.fret), room = 7 * fret.length + 2
+      body += `<rect x="${x - room / 2}" y="${h.y * 4 - 5}" width="${room}" height="10" fill="white"/>`
+        + text(x, h.y * 4 + 4, fret, 12, center + ' font-family="sans-serif"')
+    }
+    if (!rhythm) continue
+    const name = chord(m.heads)
+    if (name && named !== m.at) {
+      body += text(x, -36, name, 13, center + ' font-family="sans-serif" font-weight="600"')
+      named = m.at
+    }
+    if (m.lyric) body += text(x, bottom + 46, m.lyric, 12, center)
+    if (m.three) body += text(x + 14, up ? -26 : bottom + 32, '3', 12, 'font-style="italic"')
+    if (!m.heads.length) continue
+    const from = up ? -8 : bottom + 8, end = from + dir * (m.value === 2 ? 8 : 16)
+    for (let dot = 0; dot < m.dots; dot++) body += `<circle cx="${x + 5 + dot * 5}" cy="${from}" r="1.6"/>`
+    if (m.value < 2) continue
+    body += line(x, from, x, end, 1.3)
+    for (const [n, beam] of m.beams.entries()) {
+      const y = end - dir * n * 5
+      if (beam === 'left' || beam === 'right') body += line(x, y, x + (beam === 'left' ? -8 : 8), y, 3)
+      else if (beam !== 'begin' && before?.voice === m.voice) body += line(positions.get(before.at), y, x, y, 3)
+    }
+    if (!m.beams.length) for (let n = 0; n < Math.log2(m.value / 4); n++) body += line(x, end - dir * n * 5, x + 7, end - dir * (n * 5 + 4), 2)
+    before = m
+  }
+  return body
 }
 
 function drawMeasure(staff, index, positions, width) {
@@ -176,22 +220,23 @@ export function sheetPages(song, paper = 'A4', part = -1) {
       for (const { p, staff, first } of batch) {
         const base = y + 52
         if (first) body += text(LEFT - 10, base + 20, p.name.slice(0, 11), 11, 'text-anchor="end" font-family="sans-serif"')
-        for (let k = 0; k < 5; k++) body += line(LEFT, base + k * 8, RIGHT, base + k * 8, 0.75)
+        const bottom = depth(staff)
+        for (let k = 0; k <= bottom; k += 8) body += line(LEFT, base + k, RIGHT, base + k, 0.75)
         let x = 0
         for (const c of row) {
           const width = c.col.width + extra
           const positions = new Map([...c.col.places].map(([at, off]) => [at, off * width / c.col.width]))
           let marks = signature(staff, song.bars[c.i], c.key ? p.keys[c.i] : 0, c.first, c.meter)
           if (staff === batch[0].staff) marks += text(2, -37, c.i + 1, 10, 'font-family="sans-serif"')
-          marks += group(c.margin, 0, drawMeasure(staff, c.i, positions, width))
+          marks += group(c.margin, 0, staff.clef === 'tab' ? drawFrets(staff, c.i, positions, width, first) : drawMeasure(staff, c.i, positions, width))
           if (first) for (const d of p.dynamics) if (d.bar === c.i) {
-            marks += text(c.margin + (positions.get(d.at) ?? 8), 58, d.text, 15, center + ' font-style="italic" font-weight="bold"')
+            marks += text(c.margin + (positions.get(d.at) ?? 8), bottom + (staff.clef === 'tab' ? 34 : 26), d.text, 15, center + ' font-style="italic" font-weight="bold"')
           }
-          marks += line(0, 0, 0, 32)
-          body += `<g transform="translate(${LEFT + x * scale} ${base}) scale(${scale} 1)"><rect data-bar="${c.i}" y="-44" width="${width + c.margin}" height="126" fill="transparent"/>${marks}</g>`
+          marks += line(0, 0, 0, bottom)
+          body += `<g transform="translate(${LEFT + x * scale} ${base}) scale(${scale} 1)"><rect data-bar="${c.i}" y="-44" width="${width + c.margin}" height="${bottom + 94}" fill="transparent"/>${marks}</g>`
           x += c.margin + width
         }
-        body += line(RIGHT, base, RIGHT, base + 32, 1.5)
+        body += line(RIGHT, base, RIGHT, base + bottom, 1.5)
         y += gap
       }
     }

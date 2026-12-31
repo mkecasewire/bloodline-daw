@@ -2886,7 +2886,7 @@ function addSteps({ steps, bars, meter, swing, grid }) {
 const media = connectFolders({
   picker: document.getElementById('import-folder'),
   enqueue: (job) => enqueue(() => { problems.step('import'); return job() }),
-  show, status, decode: audio.decode, loading: trackCard, openOurFile, openLiveSet, openPresets, openVital, openTracker, openVideo: (file) => film.open(file), importMidi, importScore, importGuitarPro, importLyrics, importFile,
+  show, status, decode: audio.decode, loading: trackCard, openOurFile, openLiveSet, openPresets, openVital, openTracker, openVideo: (file) => film.open(file), openTuning, importMidi, importScore, importGuitarPro, importLyrics, importFile,
   offerSong(files) {
     lend(ui.exports, [new TextEncoder().encode(JSON.stringify(files))], (ptr, length) => ui.exports.app_song_files(ui.handle, ptr, length))
     ui.wake()
@@ -3505,20 +3505,19 @@ function chooseKeys() {
 // A tuning is a Scala scale, and may have a keyboard map in a file of its own.
 function chooseScala() {
   const input = Object.assign(document.createElement('input'), { type: 'file', multiple: true, accept: '.scl,.kbm' })
-  input.onchange = () => {
-    const file = (ending) => [...input.files].find(({ name }) => name.toLowerCase().endsWith(ending))
-    const [scale, map] = [file('.scl'), file('.kbm')]
-    if (!input.files.length) return
-    if (!scale) return status('Choose the .scl file of the tuning. Its .kbm file can be chosen together with it.')
-    enqueue(async () => {
-      // The app refuses more than a megabyte, so there is no need to read more.
-      const [scl, kbm] = await Promise.all([scale, map].map(async (blob) => new Uint8Array(blob ? await blob.slice(0, 2 ** 20 + 1).arrayBuffer() : 0)))
-      const name = new TextEncoder().encode(scale.name.slice(0, -4))
-      lend(ui.exports, [name, scl, kbm], (...slices) => ui.exports.app_tuning_file(ui.handle, ...slices))
-      ui.wake()
-    })
-  }
+  input.onchange = () => input.files.length && enqueue(() => openTuning([...input.files]))
   input.click()
+}
+
+async function openTuning(files) {
+  const file = (ending) => files.find(({ name }) => name.toLowerCase().endsWith(ending))
+  const [scale, map] = [file('.scl'), file('.kbm')]
+  if (!scale) return status('Choose the .scl file of the tuning. Its .kbm file can be chosen together with it.')
+  // The app refuses more than a megabyte, so there is no need to read more.
+  const [scl, kbm] = await Promise.all([scale, map].map(async (blob) => new Uint8Array(blob ? await blob.slice(0, 2 ** 20 + 1).arrayBuffer() : 0)))
+  const name = new TextEncoder().encode(scale.name.slice(0, -4))
+  lend(ui.exports, [name, scl, kbm], (...slices) => ui.exports.app_tuning_file(ui.handle, ...slices))
+  ui.wake()
 }
 
 async function openInstrument(files) {

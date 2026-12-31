@@ -56,14 +56,14 @@ test('a greeting, sign-off and quoted brackets leave the complete note intact', 
   assert.deepEqual(readNotes(text, 3), [{ ms: 1700, name: 'Jo', note, done: false }])
 })
 
-async function playerWith(decode = () => ({ duration: 300 })) {
-  const song = { tracks: [{ sound: 'one' }, { sound: 'two' }], mix: { sound: 'mix' }, parts: [], peaks: [], seconds: 300 }
+async function playerWith(decode = () => ({ duration: 300 }), parts = []) {
+  const song = { tracks: [{ sound: 'one' }, { sound: 'two' }], mix: { sound: 'mix' }, parts, peaks: [], seconds: 300 }
   const html = await listeningFile(song).text()
   const nodes = { '#song': { textContent: JSON.stringify(song), remove() {} }, canvas: { getContext: () => ({ clearRect() {}, fillRect() {} }) } }
-  const inputs = [], decoded = [], connected = []
+  const inputs = [], buttons = [], starts = [], decoded = [], connected = []
   const document = {
     querySelector: key => nodes[key] ??= { append() {} },
-    createElement: tag => { const el = { append() {} }; if (tag === 'input') inputs.push(el); return el },
+    createElement: tag => { const el = { append() {} }; if (tag === 'input') inputs.push(el); if (tag === 'button') buttons.push(el); return el },
   }
   class AudioContext {
     currentTime = 0
@@ -74,12 +74,12 @@ async function playerWith(decode = () => ({ duration: 300 })) {
       return decode(sound)
     }
     createGain() { return { gain: {}, connect() { connected.push(this) }, disconnect() {} } }
-    createBufferSource() { return { connect() {}, start() {}, stop() {} } }
+    createBufferSource() { return { connect() {}, start(at, from) { starts.push(from) }, stop() {} } }
   }
   runInNewContext(html.split('<script>')[1].split('</script>')[0], {
     document, AudioContext, atob: x => x, requestAnimationFrame() {}, cancelAnimationFrame() {},
   })
-  return { play: nodes['#play'], inputs, decoded, connected }
+  return { play: nodes['#play'], inputs, buttons, starts, decoded, connected }
 }
 
 test('Play opens only the mix, then only the group left audible after a mute', async () => {
@@ -111,4 +111,14 @@ test('a late group decode cannot keep muted audio or interrupt the newly selecte
     assert.deepEqual(decoded, pause ? ['two'] : ['two', 'mix'])
     assert.equal(play.textContent, pause ? 'Play' : 'Pause')
   }
+})
+
+test('choosing a part goes on playing from there, and stays silent when nothing plays', async () => {
+  const { play, buttons, starts } = await playerWith(undefined, [{ name: 'Chorus', at: 40 }])
+  await buttons[0].onclick()
+  assert.deepEqual(starts, [])
+  await play.onclick()
+  await buttons[0].onclick()
+  assert.deepEqual(starts, [40, 40])
+  assert.equal(play.textContent, 'Pause')
 })

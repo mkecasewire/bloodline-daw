@@ -31,3 +31,12 @@ test "the sheet music dialog stays open while its buttons change the track" {
     assert r.m.sheet_file.contains("<sign>TAB</sign>") && r.m.sheet_file.contains("<fret>4</fret>")
     assert r.m.menu is .None
 }
+
+test "the view of the sheet music has the tablature that was chosen" {
+    let r = Rig.empty()
+    let (track, _) = sheet_track(mut r, "Guitar", catalog.SYNTH, 0.0, 4.0, [sheet_note(0.0, 4.0, 45, 0.8)])
+    on_sheet(mut r.m, .Open { id: track })
+    on_sheet(mut r.m, .Style { which: 1 })
+    r.m.show_sheet()
+    assert r.m.sheet_file.contains("\"clef\":\"tab\",\"lines\":6") && r.m.sheet_file.contains("\"y\":8,\"pitch\":45")
+}
