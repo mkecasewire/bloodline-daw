@@ -17,12 +17,16 @@ test "the panel proposes ways, plays their joins and leaves the song as it is" {
     let r = length_rig()
     let before = r.m.song.save()
     r.press_button("15 s")
-    assert r.m.fit_length.seconds == 15.0 && !r.m.fit_length.ways.is_empty() && r.m.fit_length.ways[0].pieces.len() == 2
+    // Seven bars of two seconds: the beginning, three bars of the chorus, which may fill 40% of the time, and the end.
+    assert r.m.fit_length.seconds == 15.0 && !r.m.fit_length.ways.is_empty()
+    assert r.m.fit_length.ways[0].pieces == [(0.0, 12.0), (32.0, 44.0), (60.0, 64.0)]
     r.press_button("Hear join 1")
     // The new song plays three seconds before the join.
     let join = r.m.fit_length.ways[0].pieces[0].1
     assert r.m.clock.playing && (r.m.clock.at - (session.beats_to_seconds(join, r.m.bpm()) - 3.0)).abs() < 0.001
     assert r.m.song.project().length() < 32.0 && r.m.saved() == before
+    r.press_button("Hear join 2")
+    assert r.m.clock.playing
     r.press_button("Hear the end")
     assert r.m.clock.playing && r.m.clock.at > 10.0
     r.press_button("Stop listening")
@@ -30,6 +34,30 @@ test "the panel proposes ways, plays their joins and leaves the song as it is" {
     r.press_button("Listen")
     r.key(0, 27.0)
     assert !r.m.clock.playing && r.m.menu is .None && r.m.song.save() == before
+}
+
+test "a fader of a MIDI controller ends listening and keeps only its own change" {
+    let r = length_rig()
+    r.press_button("15 s")
+    let clean = r.m.song.project().to_owned()
+    let track = clean.tracks[0].id
+    let steps = r.m.song.step_counts().0
+    r.press_button("Listen")
+    assert r.m.clock.playing && r.m.song.project() != clean
+    assert r.m.control_gesture(0, 1, track, 0.0) && r.m.control_gesture(1, 1, track, 0.25)
+    // The panel has not heard of it yet.
+    assert !r.m.trying_fit() && r.m.saved() == r.m.song.save()
+    assert r.m.control_gesture(2, 1, track, 0.0)
+    let moved = r.m.song.save()
+    // The next join is heard in a trial of its own.
+    r.press_button("Hear join 1")
+    assert r.m.clock.playing && r.m.trying_fit() && r.m.song.project().length() < 32.0 && r.m.saved() == moved
+    assert r.m.control_gesture(0, 1, track, 0.0) && r.m.control_gesture(2, 1, track, 0.0)
+    r.key(0, 27.0)
+    let p = r.m.song.project()
+    assert r.m.menu is .None && !r.m.clock.playing && r.m.song.save() == moved && r.m.song.step_counts().0 == steps + 1
+    assert p.clips == clean.clips && p.bpm == clean.bpm && p.markers == clean.markers && p.tracks[0].gain != clean.tracks[0].gain
+    assert r.m.song.undo() && r.m.song.project() == clean
 }
 
 test "the song takes its new length only once the host has kept the long one" {
