@@ -33,3 +33,19 @@ test('About includes every packed notice and packing fails if any licence is mis
     put(file)
   }
 })
+
+test('on a Mac the notices lie within the program, with those of the companion', async t => {
+  const appOutDir = mkdtempSync(join(tmpdir(), 'bloodline-pack-mac-'))
+  t.after(() => rmSync(appOutDir, { recursive: true, force: true }))
+  const resources = join(appOutDir, 'Bloodline.app/Contents/Resources')
+  function put(path) {
+    mkdirSync(dirname(join(resources, path)), { recursive: true })
+    writeFileSync(join(resources, path), path)
+  }
+  mkdirSync(join(resources, 'app'), { recursive: true })
+  for (const file of ['LICENSE.electron.txt', 'LICENSES.chromium.html', 'site/bloodsynth/LICENSE.txt', 'site/drip/LICENSE.txt',
+    'site/drip/NOTICE.txt', 'site/drip/LICENSE-Apache-2.0.txt', 'companion/Bloodline Companion.app/Contents/Info.plist']) put(file)
+  await afterPack({ appOutDir })
+  const names = JSON.parse(readFileSync(join(resources, 'site/licences/index.json'), 'utf8')).map(entry => entry.name)
+  for (const name of ['Electron', 'Chromium', 'Companion · LICENSE-clap.txt', 'Companion · LICENSE-vst3sdk.txt']) assert.ok(names.includes(name), name)
+})
