@@ -1143,7 +1143,7 @@ pub fn draw_lane(mut v: ui.View<Msg>, l: AutoLane) {
 }
 
 // Read the lifted curve where it was grabbed. The playhead may be outside the selection.
-priv fn AutoLane.drag_readout(l: AutoLane) -> Option<str> {
+fn AutoLane.drag_readout(l: AutoLane) -> Option<str> {
     let .Some(d) = l.drag else { return .None }
     if !d.tall { return .None }
     match d.grab {
@@ -1154,7 +1154,7 @@ priv fn AutoLane.drag_readout(l: AutoLane) -> Option<str> {
 }
 
 // The selection in words, for screen readers.
-priv fn AutoLane.spoken(l: AutoLane) -> str {
+fn AutoLane.spoken(l: AutoLane) -> str {
     if l.shown() is .Some(ix) { return "${l.field_text(l.list[ix], .Beat)}, ${l.field_text(l.list[ix], .Value)}" }
     let count = l.chosen_count
     if l.drag_readout() is .Some(text) { return "$text, $count points selected" }
