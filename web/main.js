@@ -98,7 +98,7 @@ import { pieceName, zipFiles } from './export-zip.js'
 import { melody } from './listen.js'
 import { createZones } from './zones.js'
 import { late, tool } from './late.js'
-import { exportFilename, loadExportPrefs, saveExportPrefs, tagsOf } from './wav.js'
+import { exportFilename, loadExportPrefs, saveExportPrefs, songSpan, tagsOf } from './wav.js'
 
 // These scripts are loaded when they are first used, so their functions answer with a promise.
 const { abletonArchive } = late(() => import('./ableton-export.js'))
@@ -1109,6 +1109,7 @@ const finish = tool(show, async () => (await import('./master.js')).createFinish
   context: audio.context,
   sample: async (id) => pluginTracks.sample(id) ?? store.sample(id),
   readPlan: (options) => exportPlan(options),
+  readSpan: exportSpan,
   send: sendFinish,
   position: () => songPosition,
   name: () => fileName(projectJson(ui.handle)),
@@ -2758,6 +2759,9 @@ async function finishedPlan({ silent = false } = {}) {
 function clicks() {
   return findClicks((what) => pull(ui.exports, Uint32Array, (ptr, length) => ui.exports.app_click_tracks(ui.handle, what, ptr, length)))
 }
+
+/** Where the song ends in a file of all of it, for `renderMix`. */
+const exportSpan = () => songSpan(JSON.parse(new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_export_settings(ui.handle, ptr, length)))))
 
 /** The same for a file that others get: without the tracks that only the second output has. */
 const exportPlan = async (options) => withoutTracks(await finishedPlan(options), secondOutput.only())
@@ -5503,7 +5507,7 @@ async function measureFile(plan) {
   let measured = new Float32Array(0)
   status('Measuring the song…')
   try {
-    const { wav, missing } = await audio.bounce(plan)
+    const { wav, missing } = await audio.bounce(plan, exportSpan())
     measured = await measureWav(wav)
     if (missing) show(`${missing} audio files are missing from storage and are silent in the measurement.`)
   } finally {

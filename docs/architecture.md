@@ -3921,6 +3921,11 @@ track keeps its clips, instrument, devices and lanes, so unfreezing brings back 
   still once the song stops.
 - A frozen track has one clip in the plan, as long as its render rings on. So `clips_end_s` of the export's settings says where
   the song's own last clip ends, and an export or its stems end there or with the last sound above -100 dBFS, as without freezing.
+  `songSpan` in `web/wav.js` gives the same end to the album, **Finish for release** and **Measure the song**.
+- If the faders after a track turn it up (`most_gain` in `app/render.blood`), its render ends that much further below -100 dB. The volume of its
+  groups, returns and the main track counts, also in their automation, but not the effects there.
+- The loudness that these name is that of the file an export writes. A mix over full level is turned down for that by its peak. Only the metres
+  show it as it plays.
 
 ## Sampled copies
 

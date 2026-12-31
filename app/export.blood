@@ -209,6 +209,8 @@ priv struct ExportRequest {
     end_s: f64
     // Where the last clip ends, also when frozen tracks ring on in the plan.
     clips_end_s: f64
+    // Where the main track has faded out for good, whatever range is chosen; 0 if it never does.
+    silent_s: f64
     // The song stops at `end_s` and nothing rings on.
     ends: bool
     fold_tail: bool
@@ -836,6 +838,7 @@ pub fn Model.export_settings_json(m: Model) -> str {
         start_s
         end_s
         clips_end_s: session.beats_to_seconds(m.song.project().length(), m.bpm())
+        silent_s: if m.song.project().silent_from() is .Some(beat) { session.beats_to_seconds(beat, m.bpm()) } else { 0.0 }
         ends: m.export_end().is_some()
         fold_tail: m.export_ui.fold_tail
         finer: m.export_ui.finer

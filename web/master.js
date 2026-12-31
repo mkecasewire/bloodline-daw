@@ -2,7 +2,7 @@
 import { convert } from './audio.js'
 import { toEars } from './to-ears.js'
 import { chunks, planSamples, planSeconds } from './wasm.js'
-import { encodeWav } from './wav.js'
+import { encodeWav, turnedDown } from './wav.js'
 
 // Memory for each frame of a song at the busiest moment: 24 bytes in master.wasm, the mix twice, and room to spare.
 const FRAME_BYTES = 48
@@ -30,11 +30,11 @@ export function fairGains(report) {
 }
 
 /**
- * Renders a plan and finishes it in a worker. `sample(id)` gives stored audio. `target` counts streaming, loud, quiet and
- * keep; `amount` runs to 1. `onProgress(step, part)` hears about both steps. Aborting `signal` ends the worker at once.
- * Returns `before` and `after` as two channels each, the `report` of `master_report` and the count of `missing` samples.
+ * Renders a plan and finishes it in a worker. `span` are options of `renderMix` that say where the song ends. `sample(id)`
+ * gives stored audio. `target` counts streaming, loud, quiet and keep; `amount` runs to 1. `onProgress(step, part)` hears about both steps. Aborting `signal` ends the worker at once.
+ * Returns `before` and `after` as two channels each, the `peak` of the mix, the `report` of `master_report` and the count of `missing` samples.
  */
-export async function finishMix({ plan, rate, target, amount, sample }, { signal, onProgress = () => {} } = {}) {
+export async function finishMix({ plan, span, rate, target, amount, sample }, { signal, onProgress = () => {} } = {}) {
   signal?.throwIfAborted()
   const worker = new Worker(new URL('./master-worker.js', import.meta.url), { type: 'module' })
   let settle
@@ -75,7 +75,7 @@ export async function finishMix({ plan, rate, target, amount, sample }, { signal
         await ask({ type: 'write', id, at, parts: copies }, copies.map((data) => data.buffer))
       }
     }
-    return { ...(await ask({ type: 'finish', plan, seconds: planSeconds(plan), target, amount })), missing }
+    return { ...(await ask({ type: 'finish', plan, span, seconds: planSeconds(plan), target, amount })), missing }
   } finally {
     signal?.removeEventListener('abort', abort)
     worker.terminate()
@@ -131,7 +131,7 @@ function createComparison(context, { before, after, report, rate }) {
  * `position()` is where the song stands in seconds, `name()` gives the file's name without its ending, and `status` and
  * `report` show words to the user.
  */
-export function createFinish({ context, sample, readPlan, send, position, name, status, report, download }) {
+export function createFinish({ context, sample, readPlan, readSpan = () => ({}), send, position, name, status, report, download }) {
   let job = null
   let result = null
   let comparison = null
@@ -159,14 +159,15 @@ export function createFinish({ context, sample, readPlan, send, position, name, 
         throw Error(`This song needs more memory than there is: it lasts ${minutes(seconds)},\nand this computer can finish about ${minutes(most)}. Nothing was started.`)
       }
       const made = await finishMix(
-        { plan, rate, target, amount, sample },
+        { plan, span: readSpan(), rate, target, amount, sample },
         { signal: mine.signal, onProgress: (step, part) => job === mine && send(step, [part]) },
       )
       if (job !== mine) return
       job = null
       result = { ...made, rate }
       if (made.missing) report(`${made.missing} audio files are missing from storage and are silent in the finished mix.`)
-      send(3, made.report)
+      // An export turns a mix down that is over full level, and what is said of the mix is what its file has.
+      send(3, made.report.map((x, i) => (i < 2 ? x + turnedDown(made.peak) : x)))
     } catch (error) {
       if (job !== mine) return
       job = null
