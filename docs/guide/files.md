@@ -67,7 +67,8 @@ to open it, or type a name or a style, such as "house", above the list.
 - Loops are made at the tempo of the song. Choose a key with **Key of the loops** below the
   list. Loops in minor stay minor, and drums have no key.
 
-A sound you place becomes a file in **Project audio**. If you change the tempo later, drag the
+[Playable loops](sound.md) are notes. Drag one below the tracks for a new instrument track or onto an instrument
+track to play the notes with that instrument. Other sounds become files in **Project audio**. If you change the tempo later, drag the
 loop in again to get it at the new tempo.
 
 ## Use your own sample folders

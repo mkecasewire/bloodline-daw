@@ -230,6 +230,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Follow the playhead: turn off", msg: .View { action: .Off } },
         Command { name: "Snap to the grid on or off", msg: .ToggleSnap },
         Command { name: "Level line over selected clips on or off", msg: .ToggleLevelLines, lanes: true },
+        Command { name: "Playable loops", msg: .Builtin { msg: .Played } },
         Command { name: "Built-in sounds", msg: .Builtin { msg: .Show { on: true } } },
         Command { name: "Add a folder of sounds…", msg: .Builtin { msg: .Folders { msg: .Add } } },
         Command { name: "Project audio", msg: .Builtin { msg: .Show { on: false } } },

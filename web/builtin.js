@@ -1,5 +1,6 @@
 // The built-in sounds: makes them, plays them and hands them to the project. See "Built-in sounds" in docs/architecture.md.
 import { findSame } from './exchange.js'
+import { renderPlayedLoop } from './played-loops.js'
 import { alloc, lend, pull } from './wasm.js'
 
 // The ids of sounds in the preview player go down from here. Below those of the ideas, and never in the project.
@@ -7,8 +8,10 @@ const FIRST_ID = -(2 ** 30)
 // A loop of 16 beats at 120 BPM takes 3 MB.
 const KEPT = 12
 
-/** Makes the sound of `{ id, bpm, semitones, stereo }` as `{ rate, channels }`. */
-export function renderBuiltin(x, { id, bpm, semitones, stereo }, rate) {
+/** Makes a built-in sound or a playable loop as `{ rate, channels }`. */
+export function renderBuiltin(x, request, rate) {
+  if (request.plan) return renderPlayedLoop(x, request, rate)
+  const { id, bpm, semitones, stereo } = request
   const name = new TextEncoder().encode(id)
   const frames = lend(x, [name], (...text) => x.bl_sound(...text, bpm, semitones, rate, 0, 0, 0, 0)) >>> 0
   if (!frames) throw Error('the engine refused it')

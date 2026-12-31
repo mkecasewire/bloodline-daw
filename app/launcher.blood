@@ -450,7 +450,7 @@ priv fn Model.put_file(mut m: Model, to: Place, sample: u32, bpm: f64) -> bool {
 }
 
 // Brings the cursor to a cell just filled, so that L launches it.
-priv fn Model.select_cell(mut m: Model, to: Place) {
+fn Model.select_cell(mut m: Model, to: Place) {
     m.launch.shown = .None
     m.list_grid()
     let row = m.launch.grid.rows.find_index({ r => r.id == to.row })
@@ -593,7 +593,7 @@ pub fn hold_pointer(mut v: ui.View<Msg>, m: Model) {
     }
 }
 
-priv fn Model.new_row(mut m: Model) -> Option<u32> {
+fn Model.new_row(mut m: Model) -> Option<u32> {
     let id = m.song.add_row("Row ${m.song.project().rows.len() + 1}")
     if id.is_none() { m.notice = "A project holds up to ${session.MAX_ROWS} rows." }
     id
