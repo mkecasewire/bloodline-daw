@@ -612,7 +612,7 @@ priv fn chain_input(s: Session, p: Project, track: u32, effects: Vec<Device>, af
         }
         t.lanes = move lanes
         t.delay = delay
-        if track_index(p, track) is .Some(i) { t.layer = p.tracks[i].layer }
+        if track_index(p, track) is .Some(i) { t.layer = p.tracks[i].layer; t.bend_range = chosen_range(p, track) }
         alone.tracks = [t]
         if after.is_none() { alone.clips = [c.clone() for c in p.clips if c.track == track] }
         return finish_input(s, p, track, known, end, move alone, Take {}, mut out)

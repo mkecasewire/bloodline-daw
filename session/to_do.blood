@@ -1,0 +1,127 @@
+/// Notes to oneself at a place in the song: what still has to be done there. They are only words, and change no sound.
+namespace session
+
+pub const MAX_TO_DOS: u64 = 1000
+/// The longest note in UTF-8 bytes. A reply from the page that plays a song fits, with the name of who wrote it.
+pub const MAX_TO_DO: u64 = 2048
+
+/// A note at a beat. Several may stand at the same one.
+@derive(Eq, std.Json)
+pub struct ToDo {
+    pub id: u32
+    pub beat: f64
+    pub text: str
+    pub done: bool = false
+}
+
+/// All notes, in the order of the song.
+pub fn Session.to_dos(s: Session) -> [ToDo] { s.p.to_dos.view_of() }
+
+/// Adds notes in one undo step and returns how many are new: one with the same words at the same place stays as it is.
+/// `.None`, changing nothing, for an invalid beat or blank words, and beyond `MAX_TO_DOS`.
+pub fn Session.add_to_dos(mut s: Session, notes: [(f64, str)]) -> Option<u64> {
+    let before = s.p.clone()
+    let added = 0u64
+    for (beat, text) in notes {
+        let clean = to_do_words(text)
+        if clean.is_empty() || !within(beat, 0.0, MAX_BEATS) { s.p = move before; return .None }
+        if s.p.to_dos.view_of().any({ x => x.text == clean && std.f64.abs(x.beat - beat) <= TOUCH }) { continue }
+        if s.p.to_dos.len() >= MAX_TO_DOS { s.p = move before; return .None }
+        let id = new_id(mut s.p)
+        s.p.to_dos.push(ToDo { id, beat, text: clean })
+        added += 1
+    }
+    sort_to_dos(mut s.p)
+    if finish(mut s, move before) { .Some(added) } else { .None }
+}
+
+/// Changes the words of a note. False for blank ones.
+pub fn Session.set_to_do_text(mut s: Session, id: u32, text: str) -> bool {
+    let .Some(i) = to_do_index(s.p, id) else { return false }
+    let clean = to_do_words(text)
+    if clean.is_empty() { return false }
+    let before = s.p.clone()
+    s.p.to_dos[i].text = clean
+    finish(mut s, move before)
+}
+
+/// Ticks a note off, or opens it again.
+pub fn Session.set_to_do_done(mut s: Session, id: u32, done: bool) -> bool {
+    let .Some(i) = to_do_index(s.p, id) else { return false }
+    let before = s.p.clone()
+    s.p.to_dos[i].done = done
+    finish(mut s, move before)
+}
+
+/// Deletes a note.
+pub fn Session.delete_to_do(mut s: Session, id: u32) -> bool {
+    if to_do_index(s.p, id).is_none() { return false }
+    let before = s.p.clone()
+    s.p.to_dos.retain { x => x.id != id }
+    finish(mut s, move before)
+}
+
+/// The note with this id.
+pub fn Session.to_do(s: Session, id: u32) -> Option<view ToDo> { s.p.to_dos.get_view(to_do_index(s.p, id) ?? std.u64.MAX) }
+
+priv fn to_do_index(p: Project, id: u32) -> Option<u64> { p.to_dos.find_index { x => x.id == id } }
+
+// On one line, without control characters, and cut to `MAX_TO_DO`.
+priv fn to_do_words(text: str) -> str {
+    let out = std.text.Builder.new()
+    for c in text[0..text.floor_char_boundary(std.num.min(text.len(), MAX_TO_DO))].chars() {
+        if c < ' ' || c == '\u{7f}' { out.push_str(" ") } else { out.push_char(c) }
+    }
+    out.to_str().trim()
+}
+
+priv fn sort_to_dos(mut p: Project) {
+    p.to_dos.sort_by { a, b => if a.beat < b.beat { Ordering.Less } else if a.beat > b.beat { Ordering.Greater } else { a.id.cmp(b.id) } }
+}
+
+// Moves the notes along with `ripple`. Removed time takes its notes with it. Repeated time has them once: it is one thing to do.
+priv fn ripple_to_dos(mut p: Project, old: Project, edit: Ripple, from: f64, to: f64) -> bool {
+    p.to_dos.clear()
+    for x in old.to_dos {
+        if edit == .Remove && x.beat >= from && x.beat < to { continue }
+        p.to_dos.push(ToDo { beat: edit.map_beat(x.beat, from, to), ..x.clone() })
+    }
+    sort_to_dos(mut p)
+    p.to_dos.is_empty() || p.to_dos[p.to_dos.len() - 1].beat <= MAX_BEATS
+}
+
+// Takes the notes along with their part of the song. In a part that comes twice, they stand in the first.
+priv fn order_to_dos(mut p: Project, old: Project, moves: [Move]) {
+    p.to_dos.clear()
+    for x in old.to_dos {
+        for m in moves {
+            if x.beat < m.from || x.beat >= m.to { continue }
+            p.to_dos.push(ToDo { beat: std.f64.min(m.at + (x.beat - m.from), MAX_BEATS), ..x.clone() })
+            break
+        }
+    }
+    sort_to_dos(mut p)
+}
+
+priv fn check_to_dos(p: Project) fails { LoadError } {
+    check(p.to_dos.len() <= MAX_TO_DOS, "too many notes to yourself")?
+    let last = 0.0
+    for x in p.to_dos {
+        check(!x.text.is_empty() && x.text.len() <= MAX_TO_DO && to_do_words(x.text) == x.text && within(x.beat, 0.0, MAX_BEATS) && x.beat >= last, "invalid note to yourself")?
+        last = x.beat
+    }
+}
+
+priv fn compare_to_dos(a: [ToDo], b: [ToDo]) -> Step {
+    if b.len() != a.len() {
+        let (more, less, word) = if b.len() > a.len() { (b, a, "Add") } else { (a, b, "Delete") }
+        for x in more { if !less.any({ y => y.id == x.id }) { return Step { name: "$word ${some(more.len() - less.len(), "note to yourself", "notes to yourself")}", place: .Some((x.beat, x.beat)) } } }
+    }
+    for y in b {
+        if a.find_index({ x => x.id == y.id }) is .Some(i) && a[i] != y {
+            let name = if a[i].done != y.done { if y.done { "Tick off a note to yourself" } else { "Open a note to yourself again" } } else { "Change a note to yourself" }
+            return Step { name, place: .Some((y.beat, y.beat)) }
+        }
+    }
+    step("Change the notes to yourself")
+}
