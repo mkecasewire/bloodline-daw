@@ -113,7 +113,7 @@ priv fn start_parts(mut m: Model, menu: Menu, tool: str, settings: str, rest: st
 priv fn part_request(m: Model, i: u64, tool: str, settings: str) -> str {
     let p = m.tool_parts.parts[i]
     let name = if m.song.clip(p.clip) is .Some(c) { called(m, c) } else { "" }
-    "{\"tool\":${std.json.encode(tool)},\"clip\":${p.clip},\"settings\":$settings,\"part\":{\"others\":${m.tool_parts.parts.len() > 1},\"from\":${p.from},\"dur\":${p.long},\"name\":${std.json.encode(name)}}}"
+    "{\"tool\":${std.json.encode(tool)},\"clip\":${p.clip},\"settings\":$settings,\"part\":{\"from\":${p.from},\"dur\":${p.long},\"name\":${std.json.encode(name)},\"others\":${m.tool_parts.parts.len() > 1}}}"
 }
 
 // Whether all clips still play what they did when the work began.
@@ -144,7 +144,7 @@ priv fn take_part(mut m: Model, clip: u32, sample: u32) -> Option<bool> {
     if !ids.is_empty() && !m.song.use_recordings(ids, made) { m.tool_parts.parts[i].made = 0; return .Some(false) }
     let out = [called(m, c) for c in m.tool_parts.clips if !ids.contains(c.id)]
     if ids.is_empty() { m.notice = "There was nothing to repair in any of these clips. Nothing was changed." }
-    else if !out.is_empty() { m.notice = "Nothing to repair, so left as before: ${out.join(", ")}. The other clips are done." }
+    else if !out.is_empty() { m.notice = "Nothing to repair, so left as before: ${std.text.join(out, ", ")}. The other clips are done." }
     m.tool_parts = ToolParts {}
     .Some(true)
 }
