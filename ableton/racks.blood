@@ -561,6 +561,7 @@ priv fn selector_route(mut t: Track, node: u32, p: Param, z: Fade, moves: [Point
         if slot.held is .Nothing { continue }
         let chosen = selector_slot(slot.held, node, p)
         if !moves.is_empty() && chosen.is_none() { continue }
+        slot.chosen = chosen.is_some()
         slot.share *= selector_level(z, std.f64.clamp(chosen ?? p.value, 0.0, 127.0), false)
         if slot.share == 0.0 {
             slot.held = .Nothing
