@@ -1,6 +1,6 @@
 # Chords of the song
 
-[First song and guide index](README.md) · [Writing notes](notes.md) · [Ideas and drum steps](ideas.md)
+[First song and guide index](README.md) · [Writing notes](notes.md) · [Ideas, drummer and drum steps](ideas.md)
 
 A chord is a few notes that sound together. When bass, chords and melody agree on them, a song sounds whole. The
 **chord track** is a thin line under the ruler that says which chord belongs where. You don't need to know their names:
@@ -46,7 +46,7 @@ writes the chord at the start marker into the clip and moves the marker on. Pres
 
 Click the ruler where the chords begin and open **Play and write › Ideas**. With **Of the song** beside **Chords**, the chords,
 bass and melody follow your line. Choose **New ones** for ideas with chords of their own. Read more in
-[Ideas and drum steps](ideas.md).
+[Ideas, drummer and drum steps](ideas.md).
 
 ## Good to know
 

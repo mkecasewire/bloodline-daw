@@ -37,6 +37,7 @@ export const PANELS = [
   toggled('mixes', 'Mixes of the song'),
   toggled('meters', 'Meters'),
   toggled('ideas', 'Ideas'),
+  toggled('drummer', 'Drummer…'),
   toggled('notepad', 'Notes'),
   toggled('play an instrument', 'Play an instrument'),
   panel('drum steps', 'Drum steps', { click: 'Stop loop' }),

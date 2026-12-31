@@ -1,0 +1,181 @@
+/// The Drummer panel, driven with pointer and key events.
+namespace app
+
+// 24 bars of 4/4 with a verse from bar 5 and a chorus from bar 13.
+priv fn drummer_rig() -> Rig {
+    let r = Rig.empty()
+    let track = r.m.song.add_track("Bass") ?? 0
+    assert r.m.song.set_instrument(track, catalog.SYNTH).is_some()
+    let list = [notes.Note { start: 0.25 + i.to_f64() * 1.5, length: 0.5, pitch: 36, velocity: 0.8 } for i in 0..60u32]
+    assert r.m.song.add_note_clip(track, "Line", 0.0, 96.0, list).is_some()
+    for (beat, name) in [(16.0f64, "Verse"), (48.0, "Chorus")] { assert r.m.song.add_marker(beat, name).is_some() }
+    command(mut r.m, Msg.Drummer { msg: .Toggle })
+    r.redraw()
+    assert r.m.drummer.open
+    r
+}
+
+// The clips that the drummer wrote, in order, with their notes in beats of the song.
+priv fn drum_clips(m: Model) -> Vec<(str, f64, f64, Vec<notes.Note>)> {
+    let out = [(c.name.clone(), c.start, c.dur, m.song.placed_notes(c)) for c in m.song.project().clips if c.track == m.drummer.track]
+    out.sort_by { a, b => a.1.cmp(b.1) }
+    out
+}
+
+test "drums for a whole song are a clip for each part on one new drum track, in one undo step" {
+    let r = drummer_rig()
+    let before = r.m.song.project().to_owned()
+    r.press_button("Write drums")
+    let p = r.m.song.project()
+    assert p.tracks.len() == 2 && p.tracks[1].instrument is .Some(d) && d.kind == catalog.DRUMS
+    let clips = drum_clips(r.m)
+    assert [(c.0.clone(), c.1, c.2) for c in clips] == [("Drums", 0.0f64, 16.0f64), ("Verse", 16.0, 32.0), ("Chorus", 48.0, 48.0)]
+    // The chorus is louder, begins with a crash, and a long fill leads into it.
+    let (verse, chorus) = (mean_level(clips[1].3), mean_level(clips[2].3))
+    assert chorus > verse * 1.2
+    assert clips[2].3.view_of().any({ n => n.start < 48.05 && n.pitch == 49 })
+    assert !clips[1].3.view_of().any({ n => n.start > 46.05 && n.pitch is 42 | 51 })
+    r.key(CTRL, 122.0)
+    assert r.m.song.project() == before
+    // The same choices give the same notes.
+    r.press_button("Write drums")
+    assert drum_clips(r.m) == clips
+}
+
+priv fn mean_level(xs: [notes.Note]) -> f64 {
+    let sum = 0.0f64
+    for n in xs { sum += n.velocity }
+    sum / xs.len().to_f64()
+}
+
+test "another try changes all of it or one part, on the same track, and undo goes back to the try before" {
+    let r = drummer_rig()
+    r.press_button("Write drums")
+    let first = drum_clips(r.m)
+    r.press_button("Part 2, Verse: another try")
+    let second = drum_clips(r.m)
+    assert second.len() == 3 && second[0] == first[0] && second[1] != first[1] && second[2] == first[2]
+    r.press_button("Another try")
+    let third = drum_clips(r.m)
+    assert third.len() == 3 && third[1] != second[1] && third[2] != second[2] && r.m.song.project().tracks.len() == 2
+    r.key(CTRL, 122.0)
+    assert drum_clips(r.m) == second
+    r.key(CTRL, 122.0)
+    assert drum_clips(r.m) == first
+}
+
+test "the choices of a part are kept and heard" {
+    let r = drummer_rig()
+    r.press_button("Style of the drummer")
+    r.press_button("Dance floor")
+    r.press_button("Playing: Exact")
+    r.press_button("Part 2, Verse: snare")
+    r.press_button("Part 2, Verse: cymbals")
+    r.press_button("Part 2, Verse: loud 1 of 5")
+    r.press_button("Part 3, Chorus: toms")
+    r.press_button("Write drums")
+    let clips = drum_clips(r.m)
+    assert !clips[1].3.view_of().any({ n => n.pitch is 37 | 38 | 49 | 51 }) && !clips[2].3.view_of().any({ n => n.pitch is 41 | 43 | 45 | 47 | 50 })
+    assert mean_level(clips[1].3) < 0.45
+    // A kick on every beat of the verse, without the bass.
+    let kicks = [n.start for n in clips[1].3 if n.pitch == 36]
+    for i in 16..48u32 { assert kicks.contains(i.to_f64()) }
+}
+
+test "the kick follows a bass, and only a track with notes can be chosen" {
+    let r = drummer_rig()
+    r.press_button("Track that the kick follows")
+    r.press_button("Bass")
+    r.press_button("Write drums")
+    let bass = bass_starts(r.m)
+    assert bass.len() == 60
+    let (on, off): (u64, u64) = (0, 0)
+    for c in drum_clips(r.m) { for n in c.3 { if n.pitch == 36 { if bass.view_of().any({ b => std.f64.abs(b - n.start) < 0.0001 }) { on += 1 } else { off += 1 } } } }
+    assert on > 30 && off < 30
+    let id = r.m.song.project().tracks[0].id
+    assert r.m.song.delete_track(id)
+    r.redraw()
+    assert r.controls("Track that the kick follows").len() == 1 && bass_name(r.m) == "No track"
+    r.press_button("Write drums")
+}
+
+test "only the selected bars are written, and the drums around them stay" {
+    let r = drummer_rig()
+    r.press_button("Drums for the selected bars")
+    assert !r.m.drummer.chosen && r.m.notice.starts_with("Select the bars")
+    r.press_button("Write drums")
+    let track = r.m.drummer.track
+    let whole = drum_clips(r.m)
+    r.m.range = .Some(Range { from: 25.0, to: 31.0, tracks: [track] })
+    r.redraw()
+    r.press_button("Drums for the selected bars")
+    r.press_button("Another try")
+    let now = drum_clips(r.m)
+    // Bars 7 and 8 lie in the middle of the verse.
+    assert [(c.1, c.2) for c in now] == [(0.0f64, 16.0f64), (16.0, 8.0), (24.0, 8.0), (32.0, 16.0), (48.0, 48.0)]
+    assert now[0] == whole[0] && now[4] == whole[2] && !now[2].3.view_of().any({ n => n.pitch == 49 })
+    r.press_button("Part 3, Chorus: another try")
+    assert r.m.notice == "This part is not in the selected bars." && drum_clips(r.m) == now
+}
+
+test "every bar lies right where the time signature changes, and tempo changes do not matter" {
+    let r = Rig.empty()
+    assert r.m.song.put_signature(session.Signature { bar: 0, beats: 7, value: 8 })
+    assert r.m.song.put_signature(session.Signature { bar: 4, beats: 3 })
+    assert r.m.song.put_signature(session.Signature { bar: 6, beats: 7, value: 8, accents: 1 + 8 + 32 })
+    assert r.m.song.set_tempo(20.0, 180.0, true)
+    // 14 beats of 7/8, 6 of 3/4 and the rest in 3+2+2.
+    for (beat, name) in [(0.0f64, "Verse"), (20.2, "Drop"), (30.5, "End")] { assert r.m.song.add_marker(beat, name).is_some() }
+    command(mut r.m, Msg.Drummer { msg: .Toggle })
+    r.redraw()
+    r.press_button("Style of the drummer")
+    r.press_button("Straight rock")
+    r.press_button("Playing: Exact")
+    r.press_button("Write drums")
+    let clips = drum_clips(r.m)
+    // Markers beside a bar line count from the nearest one, and the last part gets eight bars.
+    assert [(c.0.clone(), c.1, c.2) for c in clips] == [("Verse", 0.0f64, 20.0f64), ("Drop", 20.0, 10.5), ("End", 30.5, 28.0)]
+    let beats = [(n.start, n.pitch) for n in clips[0].3 if n.velocity > 0.6]
+    // The backbeat of 2+2+3 on the last group, of 3/4 on the third beat.
+    let strong: [(f64, i32); 6] = [(0.0, 36), (2.0, 38), (3.5, 36), (5.5, 38), (14.0, 36), (16.0, 38)]
+    for (at, drum) in strong { assert beats.contains((at, drum)) }
+    // That of 3+2+2, in the second bar of the drop.
+    assert clips[1].3.view_of().any({ n => n.start == 23.5 && n.pitch == 36 }) && clips[1].3.view_of().any({ n => n.start == 26.0 && n.pitch == 38 })
+}
+
+test "an empty song gets sixteen bars, and nothing is written during a recording or beyond the end" {
+    let r = Rig.empty()
+    command(mut r.m, Msg.Drummer { msg: .Toggle })
+    r.redraw()
+    r.press_button("Write drums")
+    let clips = drum_clips(r.m)
+    assert clips.len() == 1 && clips[0].2 == 64.0 && clips[0].0 == "Drums"
+    let before = r.m.song.save()
+    assert r.m.song.add_marker(99990.0, "End").is_some()
+    r.m.on_drummer(.Write)
+    assert r.m.notice.starts_with("Select up to")
+    assert r.m.song.undo() && r.m.song.save() == before
+    // Another song has other parts.
+    r.m.drummer.track = 7
+    r.m.reset_view()
+    assert !r.m.drummer.open && r.m.drummer.track == 0
+}
+
+test "the panel opens from the project menu, shows a page of the parts, and Escape closes it" {
+    let r = Rig.empty()
+    for i in 0..20u32 { assert r.m.song.add_marker(i.to_f64() * 16.0, "Part of the song ${i + 1}").is_some() }
+    r.press_button("Project menu")
+    r.press_button("Drummer…")
+    assert r.controls("Part 1, Part of the song 1: another try").len() == 1 && r.controls("Part 9, Part of the song 9: another try").is_empty()
+    r.press_button("Parts below")
+    r.press_button("Parts below")
+    assert r.controls("Part 20, Part of the song 20: another try").len() == 1
+    // It takes the place of Ideas.
+    command(mut r.m, Msg.Idea { action: .Toggle })
+    assert !r.m.drummer.open && r.m.ideas.open
+    command(mut r.m, Msg.Drummer { msg: .Toggle })
+    assert r.m.drummer.open && !r.m.ideas.open
+    r.redraw()
+    r.key(0, 27.0)
+    assert !r.m.drummer.open
+}

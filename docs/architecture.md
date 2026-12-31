@@ -1894,6 +1894,18 @@ and a `variation` for each part. `web/lab.js` makes every part in a worker of it
 - Where the song has chords at the start marker, `app/ideas_over_chords.blood` moves the notes of `patterns` to them. The app
   then sends each part but the drums as `notes` with the values of its `sound`, and the host has `lab_notes` play them.
 
+## Drummer
+
+`patterns/drummer.blood` writes the drums of one part: `drum_part` takes the bars with their time signatures and tempos, how busy and
+loud it is, which drums play, and the starts of the bass notes that the kick follows. A bar becomes pulses of up to six sixteenths, from
+the accents of its signature, and each style says what kick, snare and lead hand do on the first pulse, on one with the backbeat
+and in between. At the end, `playable` leaves out what two hands and two feet cannot do at that tempo, the least important first. It
+keeps one hand and the kick free for whatever comes next, so parts can be written on their own.
+
+`app/drummer.blood` is the panel. It takes the parts from the markers, each from the bar line nearest to it, and writes a clip for each
+in one gesture. There is no request to the host and no export. The choices belong to the window and are not saved. Parts of
+the same name have the same seed (`drum_seed`), so they are played alike until another try is asked for one of them.
+
 ## Built-in sounds
 
 `app/builtin.blood` lists `sounds.SOUNDS` in the column of the project's files, and `web/builtin.js` has them made by `bl_sound`

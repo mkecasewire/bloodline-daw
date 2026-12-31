@@ -1,4 +1,4 @@
-# Ideas and drum steps
+# Ideas, drummer and drum steps
 
 [Your first song](README.md) · [Time and tempo](time.md) · [The arrangement](arrangement.md)
 
@@ -26,6 +26,27 @@ One **Undo** takes back the whole addition.
 With **Notes** under **Add as**, each part is a note clip on a track with an instrument.
 You can change its [notes](notes.md) and its [sound](instruments.md). With **Audio**, each
 part is a recording that you can cut, repeat and mix.
+
+## Let a drummer play the whole song
+
+Choose **Play and write › Drummer…** in the project menu. The drummer plays along the [named parts](arrangement.md) of your song:
+quieter in a verse, open and loud in a chorus, with a fill before each new part and a crash where it begins. The fill before a
+chorus is longer. A song without named parts is played as one.
+
+1. Choose a **Style**, and next to **Playing** how exact or loose the drummer is.
+2. To play together with a bass, choose its track beside **Kick follows**. The kick then sits on its notes. **Dance floor** and **Disco**
+   keep their kick on every beat.
+3. Each part has a row. Click the squares for **How busy** and **How loud**, and switch the **Drums** that play in it. The names
+   Intro, Verse, Build, Chorus, Drop, Break and End give a part a fitting start.
+4. Click **Write drums**. Every part becomes a note clip on one drum track, and the panel stays open while you play the song.
+5. **Another try** plays everything differently, and **Another** at the end of a row only that part. Each try is one **Undo** step, so
+   you can go back to the one before.
+
+For some bars only, drag over them on an empty place of the lanes and choose **Selected bars**. Writing again replaces the clips
+of the drum track in the bars it writes. The next time you open the panel it uses the same track; choose another one beside **Write on**.
+
+The drummer has two hands and two feet, so everything it writes can be played by a person at the tempo of the song. It counts the
+bars of every [time signature](time.md), such as 6/8 or 3+2+2/8.
 
 ## Build a beat in steps
 
