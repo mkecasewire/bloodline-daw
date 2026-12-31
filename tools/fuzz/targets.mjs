@@ -582,6 +582,7 @@ const CALLS = {
     bl_sample_piece_ready: ['h', 'id', 'frames'],
     bl_sample_drop_piece: ['h', 'id', 'frames'],
     bl_room_step: ['h'],
+    bl_warm_step: ['h'],
     bl_play: ['h', 'time'],
     bl_stop: ['h'],
     bl_seek: ['h', 'time'],

@@ -513,6 +513,12 @@ The old response continues until the new one is ready. Switching takes 20 ms. If
 arrives during the fade, the most recent one waits for the exact frame when that fade ends.
 Dry and wet levels change without rebuilding the response. Only these two can be automated or move by themselves. No preparation runs inside `bl_render`.
 
+A browser prepares a function when it first runs, so the first block after Play would be the slowest. While nothing sounds, the
+worklet calls `bl_warm_step` once before each render. It lets a copy of one device of each kind in the plan run on the side for
+4,096 frames, 256 at a time, and then throws it away, so nothing in the song changes. An instrument waits until its recordings
+are there. Last, it takes and gives back as much memory as a new plan needs. During playback it only does this for what a waiting
+plan brings. An export never calls it (`engine/warm.blood`).
+
 Width (46) only ever changes half the difference of left and right, so their sum is the one that came in at every setting. What it reports
 as turned down in `bl_watched` is how much quieter the sound is in mono, in dB; `catalog.turns_down` does not name it, so the mixer
 shows no such needle.
@@ -993,6 +999,7 @@ Slices cross as pointer and length; the host allocates with the built-in `blood_
 bl_open(sample_rate: f32) -> u64                 0 if the rate is not in 8000..=192000
 bl_close(h) -> bool
 bl_room_step(h) -> bool                         prepare part of a room, true while more work remains
+bl_warm_step(h) -> bool                         let a copy of an effect or instrument of the song run a little, true while more work remains
 bl_plan(h, words: [f64]) -> u32                  0 accepted, otherwise an error code; the old plan stays
 bl_sample_begin(h, id: u32, channels: u32, frames: u32) -> bool     channels 1 or 2, silent until written
 bl_sample_write(h, id: u32, channel: u32, at: u32, data: [f32]) -> bool

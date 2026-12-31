@@ -444,6 +444,11 @@ test('a key played by hand sounds in the next block of a stopped song and moves 
   assert.equal(p.render(1)[0][0], 0)
 })
 
+test('at rest the audio thread lets the instrument of a song run on the side until nothing is left to do', () => {
+  const { engine } = withSynth().made
+  assert.equal(engine.x.bl_warm_step(engine.handle), 0)
+})
+
 /** Runs `action` while each block of the engine takes `cost()` milliseconds of a made-up clock. */
 function withClock(cost, action) {
   const { now } = Date
