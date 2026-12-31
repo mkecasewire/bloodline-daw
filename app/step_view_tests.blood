@@ -264,3 +264,16 @@ test "a drag along a row fills its empty steps as one undo step, also in a row w
     r.drag(0, step_spot(r, HAT, 1), from)
     assert pad_row(r, clip, HAT) == "0:0.8 0.25:0.8 0.5:0.4 2:0.8 2.25:0.8 2.5:0.4"
 }
+
+test "steps show the groups of the time signature, and another version comes from a style in it" {
+    let seven = session.Signature { bar: 0, beats: 7, value: 8, accents: 1 + 8 + 32 }
+    assert step_groups(seven, 0.25) == [0, 6, 10] && step_groups(session.Signature { bar: 0, beats: 4 }, 0.125) == [0, 8, 16, 24]
+    for seed in 0..40u64 {
+        assert patterns.idea_style(style_for(seven, seed) ?? 0) is .Some(a) && a.numerator == 7 && a.denominator == 8
+        assert style_for(session.Signature { bar: 0, beats: 4 }, seed) == .Some((seed % 10).to_u32())
+    }
+    let g = StepRule { from: 0.0, to: 7.0, w: 0.25 }
+    let kicks = vary_row([], g, KICK, seven, 3, 0.0)
+    // Both bars begin with a kick, the second at 3.5.
+    assert kicks.view_of().any({ n => n.start == 0.0 }) && kicks.view_of().any({ n => n.start == 3.5 })
+}

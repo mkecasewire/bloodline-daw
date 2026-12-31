@@ -25,7 +25,8 @@ test "silver tongue has no foreign tones below the edge of the sample rate" {
 }
 
 test "of the mono sounds only silver tongue has the steeper filter" {
-    for (sound, rate, part) in [(618.0f64, 48000.0f32, 1.0f32), (618.0, 96000.0, 0.0), (617.0, 48000.0, 0.0), (619.0, 48000.0, 0.0)] {
+    // At 96 kHz Drip Synth works at half the rate, so it needs the filter there too.
+    for (sound, rate, part) in [(618.0f64, 48000.0f32, 1.0f32), (618.0, 96000.0, 1.0), (617.0, 48000.0, 0.0), (619.0, 48000.0, 0.0)] {
         let i = small_with(sound, rate, [])?
         let _ = i.press(60, 60.0, 0.8, false)
         let _ = small_play(mut i, 0.1, rate)
