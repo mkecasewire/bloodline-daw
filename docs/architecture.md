@@ -3463,6 +3463,18 @@ Host requests are `165` (start: `goal * 1000 + percent`), `166` (listen: `1` bef
 `0` failed (`text` gives the reason), `1` mixing progress, `2` fitting progress, `3` ready with 30 numbers (the 21 from
 `reference_suggest_report` plus the 9 goal profile numbers), `4` reference file chosen (`text` is its name).
 
+## Comparing with references and earlier exports
+
+`app/reference.blood` asks with request `259`, and `web/references.js` answers with the whole state through `app_references(h, json)`.
+The list has up to eight own files, then the `exports` last names, which are earlier exports of the open song. `web/kept-exports.js`
+keeps those: three for each song and 200 MB in all, as Opus. `web/reference-monitor.js` plays the chosen one behind the engine, for the
+speakers only. It compares an own file by the loudness of the whole of it, and an export by the passage that both have just played.
+
+The arguments of the request are `0` open, `1` add, `2` switch (or 1000 and the milliseconds to wait), `3` on the bar, `4` and `5` marks,
+`6` loop, `7` match, `8` remove, `9` end, `10` to `13` bands, `20` and more a song. For the blind test: `40` start, `41` and `42` hear A or B, `43` and
+`44` choose A or B, `45` end. Until it is over, its reports are the same whichever side the export is, and never say that the reference
+is heard; `app_references` refuses one that does. Only the last one has `rounds`, with what each side was.
+
 ## Importing an Ableton Live set
 
 `web/loading.js` shows a card with a turning wheel while the host reads a set and while it builds the song. The wheel moves only by

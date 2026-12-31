@@ -46,6 +46,7 @@ pub fn Model.show_references(mut m: Model, json: [u8]) -> bool {
     // The texts of the panel are not announced, a notice is.
     if x.blind == "end" { if m.references.blind != "end" { m.notice = x.note.clone() } }
     else if x.blind != "" && (m.references.blind == "" || m.references.blind == "end" || m.references.round != x.round) { m.notice = "Blind test, round ${x.round} of 5." }
+    else if x.blind != "" && !(m.menu is .References) && m.references.blind != x.blind { m.notice = "Blind test: hearing ${x.blind}." }
     m.references = move x
     m.stale = true
     true
@@ -117,7 +118,7 @@ priv fn draw_blind(mut v: ui.View<Msg>, m: Model) {
         whole_line(mut v, "status", x.note, 11.0, ui.FACE_SEMIBOLD, TEXT)
     } else {
         whole_line(mut v, "round", "Round ${x.round} of 5. A and B are mixed up again in each. Hear both, then choose the better one.", 11.0, 0, TEXT)
-        v.row("hear", ui.Box { w: .Fill, h: px(24.0), gap: 6.0 }) { mut v =>
+        v.row("hear", ui.Box { w: .Fill, h: px(24.0), gap: 6.0, align: .Center }) { mut v =>
             button(mut v, "play", if m.clock.playing { "Stop" } else { "Play" }, .Plain, 84.0, 24.0, false, Msg.PlayStop)
             for (i, name) in [(0u32, "A"), (1, "B")] { reference_button(mut v, name, "Hear ${name}", 113.0, x.blind == name, .Hear { side: i }) }
             whole_line(mut v, "key", m.with_key("Switch", "Q"), 11.0, 0, DIM_TEXT)
