@@ -88,7 +88,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         PIANO => pick(PIANO_TEXTS, i)
         STRINGS => pick(STRINGS_TEXTS, i)
         STRUCK => pick(STRUCK_TEXTS, i)
-        ADDITIVE => pick(ADDITIVE_TEXTS, if index < ADDITIVE_BRIGHT_B { i } else if index < ADDITIVE_DAMP { i - 5 } else { i - 5 })
+        ADDITIVE => pick(ADDITIVE_TEXTS, if index < ADDITIVE_BRIGHT_B { i } else { i - 5 })
         CHIP => explain_chip(index)
         ACOUSTIC_KIT => pick(ACOUSTIC_KIT_TEXTS, if index < AK_PIECES { i } else { AK_PIECES.to_u64() + (index - AK_PIECES).to_u64() % 3 })
         TRANSITIONS => pick(TRANSITIONS_TEXTS, i)
@@ -100,6 +100,104 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         SAMPLED => pick(SAMPLED_TEXTS, if i < 5 { i } else { 5 })
         HARDWARE => pick(HARDWARE_TEXTS, if i < 5 { i } else if index < HARDWARE_NUMBERS { 5 } else { 6 })
         _ => .None
+    }
+}
+
+/// Words that people may type for a kind when they do not know its name, for the command search. All in small letters.
+pub fn search_words(kind: u32) -> str {
+    match kind {
+        EQUALISER => "eq bass treble tone brighter darker frequencies"
+        COMPRESSOR => "even loudness punch tighter quieter louder squash dynamics"
+        DELAY => "echo repeat repeats"
+        REVERB => "hall room space echo big church distance"
+        LIMITER => "louder loud maximum ceiling peaks master"
+        SATURATOR => "warm warmth drive dirt grit analog tube"
+        CHORUS => "thicker wider shimmer many dreamy"
+        FLANGER => "jet whoosh swirl swoosh"
+        PHASER => "swirl sweep swoosh psychedelic"
+        BITCRUSHER => "lo-fi lofi retro 8-bit crunchy digital dirt"
+        GATE => "silence noise mute hum between background"
+        DE_ESSER => "sharp s hiss sibilance voice vocals"
+        STEREO_TOOL => "wider narrow mono width sides"
+        TRANSIENT_SHAPER => "punch attack snap hits drums click"
+        GLITCH => "stutter chop repeat broken"
+        DYNAMIC_EQ => "equaliser boomy harsh resonance tame"
+        AMP => "guitar amplifier distortion cabinet speaker rock"
+        MULTIBAND => "bands mastering ott dynamics louder"
+        ROOM => "reverb hall church space real convolution"
+        DUCKER => "sidechain pump pumping kick"
+        VOCODER => "robot voice talking"
+        FILTER => "wah sweep muffled darker low-pass high-pass cutoff"
+        ECHO => "delay repeat repeats dub tape"
+        SPACE => "reverb hall ambient huge shimmer plate"
+        PITCHER => "harmonies chipmunk deeper higher voice octave"
+        SHIFTER => "robot metal frequency weird alien ring"
+        RESONATORS => "ring strings chord metallic tuned"
+        TREMOLO => "wobble pulse left right autopan panning"
+        WORN => "old lo-fi lofi cassette crackle hiss wow flutter record"
+        STEP_FX => "rhythm chop trance gate pattern stutter"
+        WARMTH => "deeper low highs brighter exciter warm sub"
+        DRUM_BUS => "punch drums boom glue louder"
+        GRAINS => "granular ambient texture dreamy pieces"
+        DISTORTION => "fuzz overdrive dirt grit loud rock heavy"
+        LIVE_TUNE => "autotune auto-tune voice vocals pitch correction singing key"
+        ROTARY => "leslie organ spin wobble"
+        SPECTRAL => "hold ambient smear drone endless"
+        LARGE_EQ => "eq bass treble tone brighter darker frequencies"
+        BUS_GLUE => "compressor together punch master group"
+        MAKE_ROOM => "masking clash voice space duck unmask"
+        LIVE_CLEAN => "denoise hiss hum clean background fan"
+        DOUBLER => "thicker wider voice vocals double copies"
+        VOWEL => "talking mouth formant wah robot voice"
+        CLIPPER => "louder peaks loud drums hard"
+        SOFTEN => "harsh sharp hiss shrill soften smooth resonance"
+        SURROUND_WIDTH => "wider wide stereo narrow mono spread"
+        VOLUME_SHAPE => "sidechain pump pumping duck rhythm lfo chop"
+        BODY => "acoustic guitar violin wood resonance piezo"
+        LEVELLER => "even loudness automatic voice vocals rider quieter louder"
+        STRIP => "eq compressor gate console mixer desk voice"
+        AROUND => "3d headphones binaural behind surround space"
+        TAPS => "delay repeats pattern rhythm echo tap"
+        NOTE_ARPEGGIATOR => "arp broken chords pattern up down"
+        NOTE_CHORD => "harmony triad one finger"
+        NOTE_SCALE => "key wrong notes in tune"
+        NOTE_ECHO => "repeat delay repeats"
+        NOTE_VELOCITY => "louder softer even loudness dynamics"
+        NOTE_LENGTH => "shorter longer staccato legato gate"
+        NOTE_PITCH => "transpose octave higher lower semitones"
+        NOTE_RANDOM => "chance surprise vary probability"
+        NOTE_PATTERN => "euclid euclidean rhythm sequencer gate"
+        NOTE_HUMAN => "humanize humanise natural loose timing feel groove"
+        NOTE_PASS => "filter split range keys only"
+        NOTE_RHYTHM => "strum chords comping pattern stabs"
+        NOTE_FOLLOW_CHORDS => "harmony key fit wrong notes"
+        NOTE_CANON => "round imitate copy echo harmony later"
+        NOTE_HOLD => "latch sustain pedal drone keep"
+        SYNTH => "synthesizer synthesiser pad lead bass analog electronic"
+        SAMPLER => "sample recording own sound audio file"
+        DRUMS => "beat kit kick snare hi-hat 808 percussion"
+        FM => "bell dx7 electric metallic digital 80s"
+        WAVETABLE => "dubstep growl pad lead modern bass"
+        ORGAN => "hammond church drawbars gospel"
+        PIANO => "rhodes wurlitzer keys epiano keyboard"
+        STRINGS => "guitar plucked harp bass physical"
+        GRANULAR => "ambient texture cloud grains pad"
+        SAMPLED => "soundfont orchestra piano real sampled library"
+        HARDWARE => "external midi keyboard outside real"
+        ACID => "303 tb-303 techno squelch"
+        CHOIR => "choir singing vocals people aah ooh"
+        DRUM_SYNTH => "kick snare 808 909 beat electronic percussion"
+        WINDS => "flute saxophone trumpet clarinet trombone horn"
+        ADDITIVE => "additive overtones pad glassy evolving"
+        CHIP => "8-bit game nintendo retro arcade chiptune"
+        ACOUSTIC_KIT => "real drums kit kick snare cymbals tom rock"
+        TRANSITIONS => "riser impact whoosh build-up drop sweep noise fx"
+        STRUCK => "bells marimba vibraphone xylophone kalimba bowl glass metal mallets"
+        DRONE => "ambient film dark horror cinematic atmosphere pad"
+        PHASEBEND => "cz casio 80s digital retro bass"
+        REEDBOX => "harmonica melodica bandoneon squeezebox folk musette"
+        BLOODSYNTH => "piano harpsichord strings real orchestra guitar brass keys"
+        _ => ""
     }
 }
 
@@ -1387,12 +1485,12 @@ priv const ADDITIVE_TEXTS: [str; 13] = [
     "Where each note starts between tone A and tone B. At 0 it starts on A, at 1 on B; start at 0.",
     "How far the sound travels from A toward B and back while a note plays. At 0 it stays still; start at 0.85.",
     "How fast the sound moves between A and B, in rounds per second. Slow breathes, fast ripples; start near 0.2 Hz.",
-    "How strong the upper overtones are in this tone. Down is soft and round, up is bright and glassy.",
-    "Shifts the overtones between odd (hollow, like a clarinet) and even (brighter and more open).",
-    "Stretches the spacing of higher overtones upward. Near 0 is pure and musical, high sounds like bells or metal.",
-    "Carves repeating gaps through the overtones. Up makes the tone sound hollow, swept or watery.",
+    "How strong the upper overtones are in this tone. Down is soft and round, up is glassy; start near 0.5.",
+    "Down is hollow like a clarinet, the middle is full, and up stresses the octaves above the note; start near 0.2.",
+    "Moves the higher overtones further apart. Near 0 is pure, up sounds like bells or metal; start below 0.1.",
+    "Carves repeating gaps through the overtones. Up makes the tone hollow and watery; start near 0.2.",
     "Mixes breathy air noise into this tone. Up sounds more like a flute or wind; start near 0.05.",
-    "How fast the bright upper overtones fade out while a note is held. Up turns a held sound into a soft pluck.",
+    "How fast the bright upper overtones fade out while a note is held. Up turns it into a soft pluck; start at 0.",
     ATTACK_TEXT,
     RELEASE_TEXT,
     VELOCITY_TEXT,
@@ -1437,23 +1535,23 @@ priv const DRONE_TEXTS: [str; 13] = [
     "Raises the bright upper tones and opens the air layer. Down is dark and quiet, up glows; start near 0.5.",
     "Adds roughness and clashing pitches, moving from calm and open to tense and uneasy. Start near 0.12.",
     "How much the four layers drift and pulse on their own while you hold a note. Up feels more alive; start at 0.75.",
-    "Level of the pair of steady beating tones at the core of the sound. Start near 0.85.",
-    "Level of the soft, filtered air moving underneath the tones. Start near 0.38.",
+    "How loud the pair of slowly beating tones at the core of the sound is. Up is fuller; start near 0.85.",
+    "How loud the soft air under the tones is. Up sounds more like wind; start near 0.4.",
     "Level of the deep tone one octave below the note. Up adds weight and floor; start near 0.42.",
-    "Level of the distant, drifting high sparkles. Start near 0.37.",
+    "How loud the high, drifting sparkles are. Up glitters more; start near 0.4.",
     "How long each note takes to swell in. Short starts quickly, long fades in over seconds; start near 0.1 s.",
     "How long each note takes to fade out after you let go. Up leaves a long tail; start near 0.25 s.",
-    "How wide the beating tones and high sparkles sit across both speakers. At 0 all stay centered; start at 0.58.",
+    "How wide the beating tones and high sparkles sit across both speakers. At 0 all stay in the middle; start at 0.58.",
     "What the wheel controls: vibrato, brightness or threat. Start with Brightness.",
     VELOCITY_TEXT,
     LEVEL_TEXT,
 ]
 
 priv const PHASEBEND_TEXTS: [str; 19] = [
-    "Shape that the first tone bends toward as Bend A rises. At zero bend every shape is a plain sine.",
-    "Shape that the second tone bends toward as Bend B rises. Mixing two shapes adds richer colour.",
-    "How strongly the first tone bends into its chosen shape. At 0 it is smooth; up adds brighter bite.",
-    "How strongly the second tone bends into its chosen shape. Up makes it sharper and brighter.",
+    "The shape that the first tone takes on as Bend A goes up. With Bend A at 0 all shapes sound the same; start with the first.",
+    "The shape that the second tone takes on as Bend B goes up. Choose another one than for Wave A for a richer mix.",
+    "How strongly the first tone bends into its chosen shape. At 0 it is smooth, up is brighter and has more bite; start near 0.7.",
+    "How strongly the second tone bends into its chosen shape. At 0 it is smooth, up is sharper and brighter; start near 0.5.",
     "Balance between the first tone (0) and the second tone (1). Start near 0.35 to blend both.",
     "How far the second tone is tuned away from the first. A few cents shimmer; 1200 is an octave up.",
     "Blends in the two tones multiplied together. Up adds metallic, bell-like rings; start at 0.",
@@ -1464,11 +1562,11 @@ priv const PHASEBEND_TEXTS: [str; 19] = [
     LEVEL_TEXT,
     PRESSURE_TEXT,
     "How long this step of the loudness shape takes. The fifth level holds until you let go of the key.",
-    "Target loudness reached at the end of this step. Level 5 stays while the key is held.",
+    "How loud the note is at the end of this step. The fifth one stays while you hold the key; start there near 0.8.",
     "How long this step of the bend shape takes. It shapes both tones from bright to smooth over time.",
-    "How strongly both tones bend at the end of this step, scaled by Bend A and Bend B.",
+    "How bright both tones are at the end of this step. Up is brighter, as far as Bend A and Bend B let it; start at 1 and fall.",
     "How long this step of the pitch shape takes. Short steps make sharp clicks or zaps at the start.",
-    "Pitch offset in semitones reached at the end of this step. Leave at 0 to stay in tune.",
+    "How far the note is above or below its pitch at the end of this step, in semitones. Leave it at 0 to stay in tune.",
 ]
 
 /// Global controls, then three alternating time-and-level envelopes.
@@ -1489,17 +1587,17 @@ priv fn explain_phase_bend(index: u32) -> Option<str> {
 priv const REEDBOX_TEXTS: [str; 15] = [
     "Chooses which set of reeds speaks together, from a single clarinet reed to accordion, harmonica and melodica.",
     "How far apart the two middle reeds are tuned. Higher gives a livelier shimmer; start at 12 cents.",
-    "Base air pressure feeding the reeds before velocity and wheel. Up plays louder and slightly brighter.",
+    "How hard the air presses through the reeds. Up plays louder and a little brighter; start near 0.75.",
     "How strong the bright upper tones of the reeds are. Up cuts through a mix; start near 0.62.",
     "How deeply the bellows pulse on and off in time with the beat. At 0 the air stays steady.",
     "How many bellows pulses happen in each beat when Shake is above 0. Start at 4.",
-    "How open the player's hands are around the sound. Lower muffles the treble like cupped hands.",
+    "How open the player's hands are around the reeds. Down sounds muffled, as through cupped hands; start at 1.",
     "How far the note bends down in pitch, like drawing a harmonica reed hard. Leave at 0 for normal pitch.",
-    "What the wheel controls: vibrato, bellows pressure, cupped hands or bend down.",
+    "What the wheel controls: vibrato, bellows pressure, cupped hands or bend down. Start with the bellows.",
     "Level of the soft mechanical click when a key is pressed. A little sounds real; start at 0.15.",
     "Level of the rushing air noise moving past the reeds. Up sounds breathier; start at 0.12.",
     "How long a note takes to reach full air pressure. Low is crisp and instant; start near 0.012 s.",
-    "How long a note takes to die away after you let go of the key. Start near 0.12 s.",
+    "How long a note takes to die away after you let go of the key. Up rings on longer; start near 0.12 s.",
     "How much harder key strikes push the bellows for louder, brighter notes. Start near 0.62.",
     LEVEL_TEXT,
 ]

@@ -14,6 +14,7 @@ and Main mix other tracks and can’t play instruments.
 2. Choose a kind of instrument. If one is already there, click its name to switch.
    **Replace instrument** discards the old settings and file assignments.
    **Cancel** keeps them.
+   Or press **Ctrl+K** and type what you look for, such as "choir", "riser" or "accordion".
 3. Click the name of the sound to find another one. **Previous** and **Next** step through the sounds.
 4. [Write notes](notes.md) or [play the instrument](playing.md) to hear it.
    Click **On** to silence it and **Off** to bring it back.
@@ -23,6 +24,7 @@ and Main mix other tracks and can’t play instruments.
 Drag a slider, or double-click its value, type and press **Enter**. You can also
 use **Tab** to reach a control and the arrows to adjust a slider. Hold **Shift**
 for smaller steps. **Earlier** and **More** show other settings.
+Point at a knob, a button or a slider, and the line at the bottom says what it does.
 
 **Modified** means the settings no longer match a preset. Choose **Replace sound**
 to discard those edits when switching presets. **Undo** takes back a whole

@@ -144,6 +144,19 @@ test "parts of words find commands, and what was used last comes first" {
     assert r.m.menu is .Find
 }
 
+test "effects and instruments are found by the words of a beginner, after those with the word in their name" {
+    let r = Rig.new()
+    for (typed, name) in [("autotune", "Add effect: Live tuning"), ("riser", "Use instrument: Transitions"), ("8-bit game", "Use instrument: Chip"), ("strum", "Add effect on notes: Rhythm"), ("headphones", "Add effect: Around the head"), ("add hiss", "Add effect: Harshness"), ("external", "Use instrument: Hardware synth")] {
+        r.find(typed)
+        assert found(r).contains(name)
+    }
+    r.find("reverb")
+    let all = found(r)
+    let .Some(by_name) = all.find_index({ n => n == "Add effect: Reverb" }) else { assert false; return }
+    let .Some(by_word) = all.find_index({ n => n == "Add effect: Room" }) else { assert false; return }
+    assert by_name < by_word
+}
+
 test "a name typed in full comes before one used last that has its words too" {
     let r = Rig.new()
     r.run("Clip launcher or arrangement")
