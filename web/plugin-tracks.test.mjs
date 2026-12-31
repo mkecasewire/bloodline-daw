@@ -121,11 +121,19 @@ function rig({ rows, cells = [], most, openMs, kept = memory(), playhead = { pos
     sound: (device, id, seconds) => (seconds ? log.sounds.set(device, [id, seconds]) : log.sounds.delete(device), true),
     status: (device, status) => log.status.set(device, status),
     cells: () => cells.map((cell) => ({ track: 1, seconds: 1, once: false, ...cell, sound: log.cells.get(cell.cell)?.id ?? 0 })),
-    cellInput: (id, device) => {
-      const { seconds = 1, once, notes } = cells.find((cell) => cell.cell === id)
-      return rows.findIndex((row) => row.device === device) ? input(FIRST, 12) : cellPlan(seconds, once ? 1 : 2, notes)
+    cellInput: (id, device, bpm) => {
+      const { seconds = 1, once, notes } = cells.find((cell) => cell.cell === id && cell.bpm === bpm)
+      const plan = rows.findIndex((row) => row.device === device) ? input(FIRST, 12) : cellPlan(seconds, once ? 1 : 2, notes)
+      if (bpm) plan[1] = bpm
+      return plan
     },
-    cellSound: (cell, device, id, seconds, ready) => (log.order.push([cell, ready]), seconds ? log.cells.set(cell, { device, id, seconds, ready }) : log.cells.delete(cell), true),
+    cellSound: (cell, device, id, seconds, ready, bpm) => {
+      const key = bpm ? `${cell}@${bpm}` : cell
+      log.order.push([key, ready])
+      if (seconds) log.cells.set(key, { device, id, seconds, ready })
+      else log.cells.delete(key)
+      return true
+    },
     settings: (device, all) => log.told.push([device, all]),
     texts: (device, setting, texts) => log.told.push([device, setting, texts.length, texts[250]]),
     moved: (device, setting) => log.told.push([device, 'moved', setting]),
@@ -1260,4 +1268,37 @@ test('tempo changes go to a companion that knows them, and are said to be missin
     assert.equal(seen.some((move) => move.setting === CLOCK && move.value === 90), sides)
     assert.equal(log.reports.length, sides ? 0 : 1)
   }
+})
+
+test('plugin cycles keep pitch at 90, 120 and 140 and prepare the next row first', async () => {
+  const row = (cell, bpm, preferred) => ({ cell, bpm, preferred, seconds: 120 / bpm, playing: bpm === 120 })
+  const cells = [row(20, 120, true), row(21, 120, false), row(21, 90, true)]
+  const { tracks, log, cell } = rig({ rows: [{ device: 5, end: 0 }], cells })
+  const companion = fakeCompanion()
+  const seen = new Set()
+  const process = companion.process.bind(companion)
+  companion.process = (id, block) => {
+    seen.add(block.bpm)
+    if (block.bpm === 140) assert.ok(log.cells.get('20@120')?.ready)
+    return process(id, block)
+  }
+  tracks.use(companion, list)
+  tracks.playCells([20], [21])
+  tracks.sync()
+  await tracks.settled()
+  assert.deepEqual(log.order.filter(([, ready]) => ready).map(([key]) => key), ['21@90', '20@120', '21@120'])
+  for (const bpm of [90, 120, 140]) {
+    if (bpm === 140) {
+      tracks.playCells([20])
+      cells[0] = row(20, 140, true)
+      tracks.sync()
+      await tracks.settled()
+      assert.ok(!log.cells.has('20@120'))
+    }
+    const data = cell(bpm === 140 ? '20@140' : `21@${bpm}`)
+    assert.equal(data.length, Math.round(RATE * 120 / bpm))
+    for (const i of [500, 501, 3000]) close(data[i], noise[i])
+  }
+  assert.deepEqual([...seen].sort(), [120, 140, 90])
+  assert.deepEqual(log.reports, [])
 })
