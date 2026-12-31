@@ -103,7 +103,7 @@ export const PARTS = [
     carryLanes: ['automation that goes along', flag], explain: ['explanations', flag], panelKeys: ['keys below an instrument', flag],
     ruler: ['the ruler', oneOf([0, 1, 2])],
   } },
-  { id: 'favourites', name: 'Favourite sounds and plugins', values: { sounds: ['favourite sounds', favourites], pluginTags: ['favourite plugins', pluginTags] } },
+  { id: 'favourites', name: 'Favourite sounds and plugins', values: { sounds: ['favourite sounds', (value) => favourites(value)], pluginTags: ['favourite plugins', pluginTags] } },
   { id: 'record', name: 'Metronome and count-in', values: { clicks: ['the metronome', clicks] } },
   { id: 'controllers', name: 'Controllers', values: { controllers: ['assignments', controllers], midiFingers: ['fingers of a keyboard', oneOf([0, 1, 2])] } },
   { id: 'grooves', name: 'Grooves', adds: true, values: { grooves: ['a groove', grooves] } },
@@ -234,6 +234,8 @@ const CLICKS = ['Click', 'Wood', 'Beep']
 const BETWEEN = ['', 'eighths', 'triplets', 'sixteenths']
 const CLICK_TIMES = ['', 'while recording', 'count-in only']
 const some = (words) => words.filter(Boolean).join(', ')
+// The app takes 0 for the height it chooses itself.
+const high = (name, value) => value !== undefined && `${name} ${value ? `${Math.round(value)} high` : 'at the usual height'}`
 const onOff = (name, value) => value !== undefined && `${name} ${value ? 'on' : 'off'}`
 
 /** What a part holds, in a few words. Empty if there is nothing in it. */
@@ -249,12 +251,12 @@ export function tells(id, values) {
   }
   if (id === 'work') {
     const { notesHeight, instrumentHeight, ruler, explain, carryLanes, panelKeys } = values
-    return some([notesHeight !== undefined && `notes ${Math.round(notesHeight)} high`, instrumentHeight !== undefined && `instruments ${Math.round(instrumentHeight)} high`,
-      RULERS[ruler] && `ruler with ${RULERS[ruler]}`, onOff('explanations', explain), onOff('automation goes along', carryLanes), onOff('keys below an instrument', panelKeys)])
+    return some([high('notes', notesHeight), high('instruments', instrumentHeight),
+      RULERS[ruler] && `ruler with ${RULERS[ruler]}`, onOff('explanations', explain), onOff('automation with clips', carryLanes), onOff('keys below an instrument', panelKeys)])
   }
   if (id === 'record' && values.clicks) {
     const { level, sound, parts, time } = values.clicks
-    return some([`${CLICKS[sound]} at ${Math.round(level)} dB`, BETWEEN[parts - 1], CLICK_TIMES[time]])
+    return some([`${CLICKS[sound]} at ${`${Math.round(level)}`.replace('-', '−')} dB`, BETWEEN[parts - 1], CLICK_TIMES[time]])
   }
   if (id === 'favourites') return [values.sounds?.stars.length && count(values.sounds.stars.length, 'sound'), values.pluginTags?.entries.length && count(values.pluginTags.entries.length, 'plugin')].filter(Boolean).join(', ')
   if (id === 'controllers') {

@@ -1218,6 +1218,13 @@ const mySounds = createMySounds({
   preview: () => audio.preview,
   select: selectPreview,
 })
+const wayBack = createWayBack({
+  host: settingsHost, templates: ownTemplates, sounds: mySounds,
+  changed(kept) {
+    ui.exports.app_settings_kept(ui.handle, kept ? 1 : 0)
+    ui.wake()
+  },
+})
 const copied = createCopied({
   app: {
     json: () => pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_copied(ui.handle, ptr, length)),
@@ -6097,14 +6104,6 @@ function settingsHost() {
     },
   }
 }
-
-const wayBack = createWayBack({
-  host: settingsHost, templates: ownTemplates, sounds: mySounds,
-  changed(kept) {
-    ui.exports.app_settings_kept(ui.handle, kept ? 1 : 0)
-    ui.wake()
-  },
-})
 
 async function takeSettings(parts, templates, own) {
   keepChoices()
