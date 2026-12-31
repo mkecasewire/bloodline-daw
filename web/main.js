@@ -36,7 +36,7 @@ import { clipSpectrum } from './clip-spectrum.js'
 import { paintView } from './paint-view.js'
 import { addTracks, packTracks, uncovered, unpackTracks } from './exchange.js'
 import { connectFolders } from './folders.js'
-import { createFlacStorage } from './flac-storage.js'
+import { createFlacStorage, idleUnless } from './flac-storage.js'
 import { createFreezer } from './freeze.js'
 import { chooseReturn } from './hardware-record.js'
 import { createGuide, listNews, newsLine } from './help.js'
@@ -772,7 +772,9 @@ const tab = {
     }
   },
 }
-const flac = createFlacStorage(loadEngine)
+// Nothing is compressed while a song opens: both read the recordings from storage. `arriving` asks the engine once there is one.
+let arriving = () => true
+const flac = createFlacStorage(loadEngine, { idle: idleUnless(() => restoring || arriving()) })
 const renders = openRenders({
   // While the page starts, the lock of its song may not be there yet.
   open: async () => [...await openSongs(), Number(tab.song)],
@@ -970,10 +972,14 @@ let friend = null
 const trying = new Map()
 // Keeps the engine from waiting for audio that was not in the file.
 const SILENCE = { rate: 48000, channels: [new Float32Array(1)] }
+// What panels let the person hear, which is not in the song.
+const tried = (id) => listening.sample(id) ?? beatbox.sample(id) ?? trying.get(id) ?? ideas.sample(id) ?? builtin.sample(id) ?? beats.sample(id) ?? mySounds.sample(id)
 const audioStore = {
   sampleInfo: store.sampleInfo,
   sampleRange: store.sampleRange,
-  sample: (id) => listening.sample(id) ?? beatbox.sample(id) ?? trying.get(id) ?? ideas.sample(id) ?? builtin.sample(id) ?? beats.sample(id) ?? mySounds.sample(id) ?? clipJobs.audioStore.sample(id),
+  sample: (id) => tried(id) ?? clipJobs.audioStore.sample(id),
+  // Without a part, the engine asks for the whole sample.
+  samplePart: async (id, ...part) => id > 0 && !tried(id) ? store.samplePart(id, ...part) : undefined,
 }
 const audio = createAudio({
   onMidiKey(track, pitch, velocity, on) {
@@ -1000,6 +1006,7 @@ const audio = createAudio({
   onLoading: () => songLoading.check(),
   onTooLoud,
 })
+arriving = audio.arriving
 audio.guard(settings.get('loudGuard') !== false)
 const harmonies = tool(show, async () => (await import('./harmonies.js')).createHarmonies({
   ui: () => ui, store, importSample, engine: loadEngine, readPlan: finishedPlan, report: show,
