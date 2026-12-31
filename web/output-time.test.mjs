@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import { readFile, readdir } from 'node:fs/promises'
 import test from 'node:test'
-import { outputDelay, outputTimestamp } from './output-time.js'
+import { createMidiSender } from './midi-sync.js'
+import { toAudioTime } from './note-input.js'
+import { heardPosition, outputDelay, outputTimestamp } from './output-time.js'
 
 const LINUX = 'Mozilla/5.0 (X11; Linux x86_64; rv:150.0) Gecko/20100101 Firefox/150.0'
 const WINDOWS = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:150.0) Gecko/20100101 Firefox/150.0'
@@ -32,6 +34,35 @@ test('other browsers say it themselves', (t) => {
   assert.equal(outputDelay({ outputLatency: 0.04 }), 0.04)
   assert.equal(outputDelay({}), 0)
   assert.equal(outputTimestamp({ getOutputTimestamp: () => stamp }), stamp)
+})
+
+test('notes, MIDI ticks and the playhead follow a driver running 0.1% fast for ten minutes', (t) => {
+  browser(t, LINUX)
+  let ms = 0, ticks = 0, worst = 0
+  const clock = {
+    state: 'running', sampleRate: 48000, baseLatency: 0, outputLatency: 0.008 + 0.004,
+    get currentTime() { return 2 + ms * 1.001 / 1000 },
+    getOutputTimestamp() { return { contextTime: this.currentTime - this.outputLatency, performanceTime: 1000 + ms } },
+  }
+  const context = () => clock
+  const player = { playing: () => true, tempo: () => 120, position: () => (clock.currentTime - 2) * 2 }
+  const port = {
+    send([status], at) {
+      if (status !== 0xf8) return
+      // 48 ticks per second of sound, heard after the margin and output delay.
+      const expected = 1000 + (12 + ticks++ * 1000 / 48) / 1.001
+      worst = Math.max(worst, Math.abs(at - expected))
+    },
+  }
+  const sender = createMidiSender({ context, player, outputs: [{ port }] })
+  for (; ms <= 600000; ms += 20) {
+    sender.update()
+    if (ms % 1000) continue
+    const heard = (ms * 1.001 - 12) / 1000
+    assert.ok(Math.abs(toAudioTime(context, 1000 + ms) - (2 + heard)) < 1e-9)
+    assert.ok(Math.abs(heardPosition(clock, 5, 2) - (5 + heard)) < 1e-9)
+  }
+  assert.ok(ticks >= 28829 && worst < 2, `${ticks} ticks, worst error ${worst} ms`)
 })
 
 test('the rest of the app asks output-time.js, not the browser', async () => {
