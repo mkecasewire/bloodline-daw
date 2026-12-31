@@ -25,7 +25,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `hydrogen/` | pure Blood package | reading a song or the `drumkit.xml` of a kit of Hydrogen into plain data, each combination of patterns once |
 | `bloodsynth/` | pure Blood package | the 90 calculated instruments of [Bloodsynth](https://github.com/LordEmonad/bloodsynth), one file for each group; `built` says which are there, and the app offers only those. Its `LICENSE` is copied into the site |
 | `drip/` | pure Blood package | the engine and the 377 sounds of [Drip Synth](https://github.com/jondot/dripsynth), named in `catalog/drip.blood`, and, in `classic.blood` and `six.blood`, the engine of Six operators; `NOTICE` has the credits. Its licences are copied into the site |
-| `synthin/`, `synthkit/`, `junebug/` | pure Blood packages | the synths of [Synthin](https://github.com/binpas/synthin): `synthkit/` has the parts they share, each synth has a package, and `synthin/` is what `synth` calls; see [Synthin](#synthin). Its `NOTICE` has the credit and the permission, and is copied into the site |
+| `synthin/`, `synthkit/`, `junebug/`, `minnow/` | pure Blood packages | the synths of [Synthin](https://github.com/binpas/synthin): `synthkit/` has the parts they share, each synth has a package, and `synthin/` is what `synth` calls; see [Synthin](#synthin). Its `NOTICE` has the credit and the permission, and is copied into the site |
 | `sysex/` | pure Blood package | reads the voices of six-operator keyboards from `.syx` files |
 | `tracker/` | pure Blood package | reading MOD, S3M, XM and IT modules: plays them through once and gives notes, curves and samples |
 | `vital/` | pure Blood package | reading sounds made for Vital: settings, connections, and the waves of their tables |
@@ -472,6 +472,7 @@ without new project fields or a new plan version.
 | 128 | Four sounds | The point across and up, waves A to D (numbers of the Wavetable's tables; 20 is a sine), cutoff, resonance, filter envelope, chorus and its speed, path, its length, seconds and points, attack, decay, sustain, release, the same for the filter, colours, tunes and levels of A to D, velocity, pressure, level, then the place across and up of each of the eight points |
 | 129 | Piano | Size, hammer, felt, lid, distance, width, out of tune, pedal, soft pedal, ring along, key noise, soundboard, strike at, ring, dampers, stretch, velocity, level |
 | 136 | Junebug | The 48 settings of `JUNEBUG_CONTROLS` in `catalog/junebug.blood`, in that order |
+| 140 | Minnow | The 61 settings of `MINNOW_CONTROLS` in `catalog/minnow.blood`, in that order. |
 | 112 | Bass line | Square wave, tune, cutoff, resonance, filter envelope, decay, accent, accent over, slide, drive, level, pressure |
 | 114 | Drum synth | Sixteen pads of twelve settings each: model, pitch, fall, decay, tone, noise, snap, drive, character, level, pan, choke group |
 | 118 | Acoustic drums | Played with, close, above, room, level, size, tuning, damping, distance, room length, variation, velocity, width, snare wires, snare buzz, hat opening, then tuning, length and level of kick, snare, toms, hat, ride and crashes |

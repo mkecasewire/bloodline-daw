@@ -260,6 +260,7 @@ pub fn search_words(kind: u32) -> str {
         PHASEBEND => "cz casio 80s digital retro bass"
         REEDBOX => "harmonica melodica bandoneon squeezebox folk musette"
         JUNEBUG => "synthin juno 106 chorus analog warm pad strings polysynth 80s"
+        MINNOW => "synthin minimoog moog model d analog fat bass lead mono"
         SIX => "dx7 fm syx sysex 80s electric piano bells yamaha"
         BLOODSYNTH => "piano harpsichord strings real orchestra guitar brass keys"
         DRIP => "chiptune 8-bit retro presets arpeggio bass lead pad pluck bells drums"

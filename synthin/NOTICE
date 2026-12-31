@@ -1,4 +1,4 @@
-`junebug/`, `synthkit/` and this folder come from Synthin by binpas, https://github.com/binpas/synthin, at commit 4644f23
+`junebug/`, `minnow/`, `synthkit/` and this folder come from Synthin by binpas, https://github.com/binpas/synthin, at commit 4644f23
 (30 December 2026). They were changed for Bloodline: they are played by calls instead of MIDI, follow the wheels of
 Bloodline, and leave out the windows, the plugins, the Push 2 and the limiter. The lists of their settings and sounds
 are in `catalog/synthin.blood` and the files that it names, such as `catalog/junebug.blood`.

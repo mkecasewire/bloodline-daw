@@ -206,6 +206,20 @@ Choose **Junebug** and hold a chord. Step through its 64 sounds with **Next**: s
 Junebug comes from [Synthin](https://github.com/binpas/synthin) by binpas, with permission. **Notice** in the panel says so too, also without
 the internet.
 
+## Minnow
+
+Choose **Minnow** and play one note after the other. Step through its 24 sounds with **Next**: basses, leads, brass, pads and effects.
+
+- **Voices** on **One** plays a single note, as a bass or a lead needs it. **Chords** plays up to eight.
+- **Oscillator 1** to **Oscillator 3** switch the three waves on. **Tune 2** and **Tune 3** move two of them a little away from the first, for a fuller sound.
+- **Glide** slides from note to note. Notes that overlap flow into each other, unless **Strike again** is on.
+- **Resonance** at the top makes the filter whistle. With both **Key follow** switches you can play it.
+- **Pitch modulation** and **Filter modulation** let the second wheel of a keyboard move the sound with the third wave.
+
+**More** goes on to the other settings, with echo and reverb at the end.
+
+Minnow comes from [Synthin](https://github.com/binpas/synthin) by binpas, with permission. **Notice** in the panel says so too.
+
 ## Four sounds: glide between them
 
 Choose **Four sounds** and hold a chord. Drag the point in the square on the left: in a corner you hear only the sound of that corner,
