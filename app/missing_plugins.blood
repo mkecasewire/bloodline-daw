@@ -240,7 +240,7 @@ priv fn likeness(x: Lost, k: Known) -> u64 {
     if maker { 1 } else { 0 }
 }
 
-priv const OWN_SIGNS: [(str, u32); 102] = [
+priv const OWN_SIGNS: [(str, u32); 106] = [
     ("tapestop", catalog.STOPPER), ("vinylstop", catalog.STOPPER)
     ("looper", catalog.LOOPER)
     ("guitarbody", catalog.BODY), ("acousticbody", catalog.BODY)
@@ -251,7 +251,7 @@ priv const OWN_SIGNS: [(str, u32); 102] = [
     ("multitap", catalog.TAPS), ("equaliser8", catalog.LARGE_EQ), ("eq8", catalog.LARGE_EQ)
     ("resonator", catalog.RESONATORS), ("corpus", catalog.RESONATORS)
     ("vinyl", catalog.WORN), ("cassette", catalog.WORN), ("lofi", catalog.WORN), ("wowflutter", catalog.WORN)
-    ("excit", catalog.WARMTH), ("enhanc", catalog.WARMTH), ("rbass", catalog.WARMTH), ("maxxbass", catalog.WARMTH), ("subharm", catalog.WARMTH)
+    ("excit", catalog.WARMTH), ("enhanc", catalog.WARMTH), ("rbass", catalog.WARMTH), ("maxxbass", catalog.WARMTH), ("subharm", catalog.DEEP), ("lowender", catalog.DEEP), ("loair", catalog.DEEP), ("subsynth", catalog.DEEP), ("subgen", catalog.DEEP)
     ("spectral", catalog.SPECTRAL), ("freez", catalog.SPECTRAL)
     ("resonancesup", catalog.SOFTEN), ("soothe", catalog.SOFTEN), ("harsh", catalog.SOFTEN), ("deess", catalog.DE_ESSER), ("multiband", catalog.MULTIBAND), ("transient", catalog.TRANSIENT_SHAPER), ("vocoder", catalog.VOCODER)
     ("vocalrid", catalog.LEVELLER), ("autolevel", catalog.LEVELLER)
