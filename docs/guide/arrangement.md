@@ -505,7 +505,7 @@ Select the tracks with Shift or Ctrl, right-click one of them and choose **Track
 joins the tracks inside. A thin line beside the colour of the headers shows which tracks belong together.
 
 Click a clip and those at the same place on the other tracks are selected too. Moving, trimming, splitting, fading, copying,
-deleting, sliding the sound inside and choosing takes then change all of them alike, so the microphones stay in time with
+deleting, sliding the sound inside, and choosing or deleting takes then change all of them alike, so the microphones stay in time with
 each other. A track without a clip there stays as it is. Volume, pan and effects remain separate.
 
 To change one clip alone, hold **Alt** while you press it. The same entry takes the tracks apart again.
