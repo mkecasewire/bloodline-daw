@@ -185,6 +185,7 @@ pub fn Instrument.fade_voice(mut i: Instrument, voice: u64) {
     if voice >= SLOTS || !i.slots[voice].used { return }
     i.slots[voice].held = false
     i.slots[voice].fading = true
+    if i.slots[voice].group == .Electric { i.electric.fade(voice) }
 }
 
 /// How many voices sound and are not on their way out.

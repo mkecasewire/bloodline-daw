@@ -1,0 +1,106 @@
+namespace bloodsynth
+
+fn plucked_note(rate: f64, s: Stroke, frames: u64, bend_at: u64) -> (Vec<f64>, bool) {
+    let g = Plucked.new(rate)
+    g.start(3, s)
+    let out: Vec<f64> = Vec.new()
+    let on = true
+    while on && out.len() < frames {
+        let l = [0.0f32; 32]
+        let r = [0.0f32; 32]
+        on = g.render(3, if out.len() >= bend_at { std.f64.exp2(2.0 / 12.0) } else { 1.0 }, mut l, mut r)
+        for k in 0..32u64 { out.push((l[k] + r[k]).to_f64()) }
+    }
+    (move out, on)
+}
+
+fn plucked_stroke(sound: u64, velocity: f64) -> Stroke {
+    let place = catalog.BLOODSYNTH_SOUNDS[sound].key.to_f64()
+    Stroke {
+        sound, place, velocity, tight: 0.6, bright: 0.6, warm: 0.5, grit: 0.2, punch: 0.5
+        articulation: 0, dynamics: 0.65, take: .None, seed: 7
+    }
+}
+
+// How strongly `hz` sounds in a tenth of a second after `at`, and its phase in turns.
+fn plucked_part(x: [f64], rate: f64, hz: f64, at: f64) -> (f64, f64) {
+    let (from, long) = ((at * rate).to_u64(), (0.1 * rate).to_u64())
+    let (re, im) = (0.0f64, 0.0f64)
+    for k in 0..long {
+        let w = x[from + k] * (0.5 - 0.5 * std.f64.cos(std.f64.TAU * k.to_f64() / long.to_f64()))
+        let a = std.f64.TAU * hz * (from + k).to_f64() / rate
+        re += w * std.f64.cos(a)
+        im -= w * std.f64.sin(a)
+    }
+    (std.f64.sqrt(re * re + im * im), std.f64.atan2(im, re) / std.f64.TAU)
+}
+
+// How far the lowest tone lies from `hz`, in cents.
+fn plucked_cents(x: [f64], rate: f64, hz: f64, at: f64) -> f64 {
+    let turns = plucked_part(x, rate, hz, at + 0.05).1 - plucked_part(x, rate, hz, at).1
+    turns -= std.f64.round(turns)
+    1200.0 * std.f64.log2(1.0 + turns / 0.05 / hz)
+}
+
+test "plucked strings are in tune at 44100 and 96000 Hz" {
+    for rate in [44100.0f64, 96000.0] {
+        for sound in 34..40u64 {
+            let s = plucked_stroke(sound, 0.8)
+            let hz = s.hz()
+            let (x, _) = plucked_note(rate, s, (0.3 * rate).to_u64(), std.u64.MAX)
+            assert plucked_cents(x, rate, hz, 0.05).abs() < 5.0
+        }
+    }
+}
+
+test "the pitch wheel moves a ringing plucked string without a click" {
+    let s = plucked_stroke(35, 0.8)
+    let hz = s.hz() * std.f64.exp2(2.0 / 12.0)
+    let bend = 9600u64
+    let (x, _) = plucked_note(48000.0, s, 24000, bend)
+    assert plucked_cents(x, 48000.0, hz, 0.25).abs() < 5.0
+    // No step at the bend is larger than those of the string around it.
+    let around = 0.0f64
+    for k in bend - 960..bend - 1 { around = std.num.max(around, (x[k + 1] - x[k]).abs()) }
+    assert (x[bend] - x[bend - 1]).abs() < 1.3 * around && (x[bend + 1] - x[bend]).abs() < 1.3 * around
+}
+
+test "a harder pluck is brighter" {
+    for sound in 34..40u64 {
+        let shares = [0.0f64; 2]
+        for k in 0..2u64 {
+            let s = plucked_stroke(sound, [0.3f64, 1.0][k])
+            let hz = s.hz()
+            let (x, _) = plucked_note(48000.0, s, 9600, std.u64.MAX)
+            let high = 0.0f64
+            for h in 4..13u64 {
+                let part = plucked_part(x, 48000.0, plucked_hz(PLUCKED_STRINGS[sound - 34], hz, h.to_f64()), 0.02).0
+                high += part * part
+            }
+            let low = plucked_part(x, 48000.0, hz, 0.02).0
+            shares[k] = high / (low * low)
+        }
+        assert shares[1] > 1.5 * shares[0]
+    }
+}
+
+test "plucked strings survive the ends of rate, key and wheel, and a short note ends by itself" {
+    for rate in [8000.0f64, 192000.0] {
+        for sound in 34..40u64 {
+            for place in [-100.0f64, 30.0, 110.0, 200.0] {
+                let g = Plucked.new(rate)
+                g.start(31, Stroke { place, articulation: 1, ..plucked_stroke(sound, 1.0) })
+                let on = true
+                let frames = 0u64
+                while on && frames < rate.to_u64() {
+                    let l = [0.0f32; 32]
+                    let r = [0.0f32; 32]
+                    on = g.render(31, if frames % 64 == 0 { 16.0 } else { 0.0625 }, mut l, mut r)
+                    for k in 0..32u64 { assert l[k].abs() < 4.0 && r[k].abs() < 4.0 }
+                    frames += 32
+                }
+                assert !on
+            }
+        }
+    }
+}
