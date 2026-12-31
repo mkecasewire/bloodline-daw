@@ -564,6 +564,14 @@ pub fn app_system(handle: u64, system: u32) -> bool {
     s.model.set_system(system)
 }
 
+/// Tells the app that the browser is Firefox, before it gets the keys that a person chose.
+@export("app_firefox")
+pub fn app_firefox(handle: u64) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.prefs.firefox = true
+}
+
 /// Shows a message in the status bar until the next action; an empty one clears it.
 @export("app_notice")
 pub fn app_notice(handle: u64, text: [u8]) {

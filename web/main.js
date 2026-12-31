@@ -1713,6 +1713,7 @@ try {
   if (Number.isInteger(tours) && tours >= 0) opened.exports.app_tours(opened.handle, tours)
   // The keys of another program are not the same on a Mac.
   opened.exports.app_system(opened.handle, detectSystem())
+  if (/\bFirefox\//.test(navigator.userAgent)) opened.exports.app_firefox(opened.handle)
   const ears = settings.get('ears')
   if (Number.isSafeInteger(ears)) opened.exports.app_ear_best(opened.handle, ears)
   const keys = settings.get('shortcuts')
@@ -1813,6 +1814,7 @@ function update() {
   spectrum(ui)
   painting(ui)
   for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
+  film.covers(!!ui.exports.app_video_covers(ui.handle))
   const now = aimKeys()
   if (now === revision) return
   problems.step('edit')

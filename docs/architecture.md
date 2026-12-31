@@ -1575,6 +1575,7 @@ app_version_name(h, mut out: [u8]) -> u32        UTF-8 name to keep; bytes neede
 app_version_compare(h, id: f64, json: [u8]) -> bool   shows what differs between the song and this saved version
 app_compare_file(h, name: [u8], json: [u8]) -> bool   shows what differs between the song and a song file; false after a notice that says why not
 app_notice(h, text: [u8])                        a message from the host for the status bar
+app_firefox(h)                                   the browser is Firefox, which keeps Ctrl+Shift+P; before `app_set_key_changes`
 app_news(h, text: [u8])                          what an update added, shown in the status bar while nothing plays; empty for nothing
 app_run(h, name: [u8]) -> bool                   runs the command with this name in the search, for buttons in the guide; false if there is none
 app_seconds(h, chosen: u32, whole: bool, names: [u8]) -> bool   what can be the second output, one name a line; chosen from 1, 0 none
@@ -3425,6 +3426,7 @@ moves with the bars when the tempo changes; undo covers it, and inserted or remo
 `app_video_put(name, size)` adds or replaces the video at the same place, and removes it with an empty name.
 `app_video_start(place)` moves it, to the start marker with an empty text, and `app_video_sound(sample)` puts its sound on a
 new track. Effect `80` (the command Video) shows or hides the window, or asks for a file if the song has none.
+While `app_video_covers` is true, the preferences are open and the window waits. The guide lies over it.
 
 A single loose video, dropped or chosen, becomes the video of the song if the browser can show it; otherwise only its sound
 is imported. `web/video.js` follows each report of the engine, plus the output latency. `web/video-store.js` keeps the last
