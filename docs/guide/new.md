@@ -836,6 +836,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Export and share
 
+- **Go on working while a file is made.** Every export, copy and sent track is the song at one moment, whatever you change meanwhile.
+  [Export song or tracks as WAV…](app) See [Export](export.md).
 - **Take layered instruments to REAPER, Ableton Live and AAF.** Each layer arrives as a track of its own beside the first, with the notes that
   it plays. [Save as REAPER project…](app) Read more in [Export](export.md).
 - **Send single tracks as MP3 or FLAC.** Every track on its own now comes in all formats of the whole mix. [Export

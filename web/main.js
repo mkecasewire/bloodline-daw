@@ -2744,7 +2744,12 @@ async function finishedPlan({ silent = false } = {}) {
   return planNow(silent)
 }
 
-const planNow = (silent) => silent ? readPlan() : withoutClicks(readPlan(), clicks())
+/** The same plan as the song is now, for one who has waited with `songReady`. */
+function planNow(silent) {
+  const unheard = pluginTracks.unheard()
+  if (unheard.length) show(`These plugins are not in the result, because they are not running: ${unheard.join(', ')}.`)
+  return silent ? readPlan() : withoutClicks(readPlan(), clicks())
+}
 
 /** Resolves once all that `finishedPlan` waits for is there. What is read of the song before anything else is awaited belongs together. */
 async function songReady(silent) {
@@ -2760,8 +2765,6 @@ async function songReady(silent) {
     await pluginTracks.settled()
     // The song may have changed while the plugins were at work.
   } while (stretches.busy(what))
-  const unheard = pluginTracks.unheard()
-  if (unheard.length) show(`These plugins are not in the result, because they are not running: ${unheard.join(', ')}.`)
 }
 
 /** The audio of the open song as it is now: `sample(id)` reads it later, whatever happens to the song, until `done()`. */
@@ -4443,7 +4446,7 @@ async function exportAbleton(withSound) {
     signal.throwIfAborted()
     // All at once, so that the recordings and the notes are of the same song.
     const { exports, handle } = ui
-    const plan = withSound && readPlan()
+    const plan = withSound && planNow(true)
     const saved = JSON.parse(new TextDecoder().decode(withoutStrays()))
     const apart = JSON.parse(new TextDecoder().decode(pull(exports, Uint8Array, (ptr, length) => exports.app_save_layers(handle, ptr, length))))
     heard = songAudio()
@@ -4492,7 +4495,7 @@ async function exportDawproject(soundMode) {
       song = readSong()
     }
     const { xmlBytes, exportPlan } = song
-    const plan = needsRender ? readPlan() : null
+    const plan = needsRender ? planNow(true) : null
     heard = songAudio()
     const [{ parseProjectXml }, { exportDawprojectArchive }] = await Promise.all([
       import('./dawproject.js'), import('./dawproject-export.js'),

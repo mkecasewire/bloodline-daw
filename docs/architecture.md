@@ -867,6 +867,9 @@ transposition. The follower gets what leaves the source's effects on notes, then
 - The host sends audio to the engine, says `app_stretch_done` and only then stores it, because a save forgets audio that the
   project does not name. An export waits until no clip that is heard is missing, one of single tracks for all clips. Project files leave
   stretched audio out.
+- An export is the song at one moment. `web/main.js` first waits (`songReady`), then reads the plan, the saved song, the settings and the
+  picture without waiting in between, and borrows the audio (`songAudio`). Until `done()`, `store.borrow` keeps recordings that a save would
+  forget, and `borrow` of `web/plugin-tracks.js` makes a track that changes get a new sound. A new export must do the same.
 - When the engine has no room for a sample, `web/audio.js` drops those that the newest whole plan does not use and tries once more.
 - A cell of the launcher has `tempo` and `pitch` too. One that repeats needs its window as a loop: `Stretch.from` and `dur` name
   it, and `web/stretch-loop.js` stretches it with itself before and after and blends the last 20 ms into what comes before its

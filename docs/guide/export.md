@@ -24,6 +24,10 @@ If the mix is too loud, Bloodline turns down the whole export to prevent distort
 tells you by how much. If a file is missing, its clips will be silent. Check for warnings
 even if the download succeeded. **Stop** ends an export without a file.
 
+You can go on changing the song while a file is made. The file is the song as it was at one moment: when you clicked
+**Export** or **Save**, or, if clips were still being stretched or plugins still at work, when they were done. This also
+holds for files for other programs and for songs and tracks that you send.
+
 For more control over loudness, choose [Finish for release…](finish.md).
 
 ## Credits
