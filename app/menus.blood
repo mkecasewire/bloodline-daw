@@ -158,6 +158,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .SongKey => draw_song_key(mut v, m)
         .OtherKey => other_key_panel(mut v, m)
         .Layers => draw_layers(mut v, m)
+        .BendRange { track } => draw_bend_range(mut v, m, track)
         .Find => draw_find(mut v, m)
         .LiveSet => if m.live is .Some(x) { draw_live_set(mut v, m, x) }
         .Tracks => draw_tracks(mut v, m)

@@ -738,6 +738,7 @@ pub fn draw_effects(mut v: ui.View<Msg>, m: Model) {
                         if d.instrument { panel_keys_button(mut v, m, d) }
                         if d.instrument && m.copy_button_fits(d) { copy_sound_button(mut v, m, d) }
                         draw_compare(mut v, m, d)
+                        draw_bend_button(mut v, m, d)
                         draw_add_layer(mut v, m, d)
                         button(mut v, "close", "Close", .Plain, 64.0, 23.0, false, Msg.CloseEffects)
                     }

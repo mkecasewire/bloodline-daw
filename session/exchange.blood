@@ -187,10 +187,9 @@ priv fn bring(mut s: Session, file: [u8], samples: [(u32, u32)], in_time: bool) 
         rename_joined(mut made, rows)
         s.p.tracks.push(move made)
     }
-    for c in other.p.clips {
-        let id = new_id(mut s.p)
-        s.p.clips.push(Clip { id, track: renamed(rows, c.track), sample: renamed(sources, c.sample), link: .None, ..c.clone() })
-    }
+    let clips = [Clip { id: new_id(mut s.p), track: renamed(rows, c.track), sample: renamed(sources, c.sample), link: .None, ..c.clone() } for c in other.p.clips]
+    own_boxes(mut s.p, mut clips)
+    s.p.clips.append_move(move clips)
     // Several recordings in the file may share one sample here. Keep the song's marks, or the first set brought in.
     for b in other.p.take_books {
         let sample = renamed(sources, b.sample)

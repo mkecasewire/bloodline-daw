@@ -219,7 +219,8 @@ matching pad can be silent. A part without an instrument in the file starts with
 instrument changes within a track, the notes from there get a track of their own.
 
 Volume and pan set the mixer, and become [automation](automation.md) where they move. The sustain
-pedal, modulation, pressure (aftertouch) and pitch bends of up to two semitones carry over. Markers become named parts of
+pedal, modulation, pressure (aftertouch) and pitch bends carry over. A file can say how far the pitch wheel bends, up to 24 semitones;
+the track then [bends as far](playing.md), and an exported file says it too. Markers become named parts of
 the song, and words become its [lyrics](lyrics.md) with their times. Other controllers do not
 carry over. Files in the MPE form, where each note bends on its own, come in as one part with the bends on their notes, and
 tracks with such notes are exported that way. A song holds up to 200,000 notes.
@@ -276,7 +277,7 @@ notes gets its own track, with the nearest of our instruments. Drums play the dr
 written out, and jumps such as Da Capo, Dal Segno, Coda and Fine are followed. Tempo and time signature come
 along as from a MIDI file, and section names become named parts of the song.
 
-Bends, slides and vibrato become [pitch bend](notes.md) of up to two semitones. It moves all strings of a track at once, also when only
+Bends, slides and vibrato become [pitch bend](notes.md), on a track whose wheel bends as far as they need. It moves all strings of a track at once, also when only
 one string of a chord bends. Palm mutes and dead notes are short, ghost notes are soft, and hammer-ons overlap a little.
 
 Trills and fast picking become single notes, and swing moves the notes to where it puts them. After a jump, what is played again

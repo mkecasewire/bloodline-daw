@@ -3,7 +3,7 @@ import { AUDIO_NAME, gather, decodeAll } from './gather.js'
 import { indexOf } from './live-sets.js'
 
 /** Connects the folder picker and drop target to the page's import queue. */
-export function connectFolders({ picker, enqueue, show, status, decode, loading, openOurFile, openLiveSet, openPresets, openFmBanks, openVital, openTracker, openVideo, importMidi, importScore, importGuitarPro, importLyrics, importFile, offerSong = () => {} }) {
+export function connectFolders({ picker, enqueue, show, status, decode, loading, openOurFile, openLiveSet, openPresets, openFmBanks, openVital, openTracker, openVideo, openTuning, importMidi, importScore, importGuitarPro, importLyrics, importFile, offerSong = () => {} }) {
   const progress = (text) => status('\x1f' + text)
   const pending = new Set()
   picker.addEventListener('change', () => {
@@ -40,13 +40,19 @@ export function connectFolders({ picker, enqueue, show, status, decode, loading,
         if (signal.aborted) return status('Stopped. Imported 0 files.')
         const folder = !point || files.some((f) => f.path.includes('/'))
         if (!folder) {
-          const ours = files.find((f) => f.kind === 'project' || /\.(bloodline|bloodtracks|bloodsounds|bloodbackup)$/i.test(f.file.name))
+          const ours = files.find((f) => f.kind === 'project' || /\.(bloodline|bloodtracks|bloodsounds|bloodbackup|bloodsettings)$/i.test(f.file.name))
           const live = files.find((f) => f.kind === 'live')
           const tracker = files.find((f) => f.kind === 'tracker')
           if (ours || live || tracker) progress('')
           if (ours) return openOurFile(ours.file)
           if (live) return await loading.around(() => openLiveSet(live.file))()
           if (tracker) return await openTracker(tracker.file)
+        }
+        // A Scala file, alone or with its keyboard map.
+        const tuning = files.map((f) => f.file)
+        if (!folder && tuning.every((f) => /\.(scl|kbm)$/i.test(f.name)) && tuning.some((f) => /\.scl$/i.test(f.name))) {
+          progress('')
+          return await openTuning(tuning)
         }
         if (await openWhole?.()) return
         // A single Live clip goes where it was dropped, and brings the names of its recordings.

@@ -368,6 +368,15 @@ pub fn Instrument.song_wheels(mut i: Instrument, bend: f64, modulation: f64, pre
     true
 }
 
+/// Sets how many semitones the pitch wheel bends either way, from 1 to `MAX_BEND`, for live and written voices.
+pub fn Instrument.bend_range(mut i: Instrument, semitones: f64) -> bool {
+    if !(semitones >= 1.0 && semitones <= MAX_BEND) { return false }
+    let playing = i.active()
+    i.values.wheels.reach(semitones, playing)
+    i.values.written.reach(semitones, playing)
+    true
+}
+
 priv fn turnable(bend: f64, modulation: f64, pressure: f64) -> bool {
     bend >= -1.0 && bend <= 1.0 && modulation >= 0.0 && modulation <= 1.0 && pressure >= 0.0 && pressure <= 1.0
 }
