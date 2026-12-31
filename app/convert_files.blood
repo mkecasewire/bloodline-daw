@@ -297,7 +297,7 @@ pub fn draw_convert_files(mut v: ui.View<Msg>, m: Model) {
                     export_choice(mut v, "0", "No", s.cut == 0, running, 36.0, convert_msg(.Cut { db: 0 }))
                     for db in CONVERT_CUTS { export_choice(mut v, "$db", "Below \u{2212}${-db} dB", s.cut == db, running, 82.0, convert_msg(.Cut { db })) }
                 }
-                line(mut v, "fades", "Fades", 11.0, 0, DIM_TEXT)
+                v.text_box("fades", "Fades", px(36.0), px(16.0), v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(DIM_TEXT)) }))
                 group(mut v, "fade") { mut v => for ms in CONVERT_FADES {
                     export_choice(mut v, "$ms", if ms == 0 { "No" } else { "$ms ms" }, s.fade == ms, running, 48.0, convert_msg(.Fade { ms }))
                 } }
