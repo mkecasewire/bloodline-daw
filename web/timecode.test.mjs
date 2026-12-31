@@ -196,3 +196,19 @@ test('a jump, a loop and a stop of the song tell the machines where it is', () =
   createTimecodeSender({ player, outputs: [{ port: plain }], rate: 1, start: '', full: false, now }).update()
   assert.deepEqual(plain.messages, [])
 })
+
+test('where the browser cannot take back what is on its way, a new place is told after it', () => {
+  const { player, now, time } = song()
+  const port = { ...output(now), clear: undefined }
+  const sender = createTimecodeSender({ player, outputs: [{ port }], rate: 3, start: '01:00:00:00', now })
+  player.play(0)
+  for (let t = 0; t < 500; t += 20) { time(t); sender.update() }
+  player.seek(20)
+  for (let t = 500; t < 1000; t += 20) { time(t); sender.update() }
+  player.stop()
+  sender.update()
+  const times = port.messages.map((m) => m.at)
+  assert.deepEqual(times, times.toSorted((a, b) => a - b))
+  assert.deepEqual(port.messages.at(-1).data.slice(0, 2), [0xf0, 0x7f])
+  assert.ok(read(port.messages, 3).some(([frame]) => frame >= 108600))
+})
