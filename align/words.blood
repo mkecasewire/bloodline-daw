@@ -93,21 +93,38 @@ pub fn words(
     let .Some(b) = mono(second_left, second_right, second_rate, LONGEST_FOLLOW_S) else { return .None }
     let (first, last) = (second_times[0], second_times[second_times.len() - 2])
     let from = first - limit
-    let .Some(x) = heard_words(a, rate, word_places(times, from, count)) else { return .None }
-    let .Some(y) = heard_words(b, second_rate, word_places(second_times, from, count)) else { return .None }
+    let (lead_at, double_at) = (word_places(times, from, count), word_places(second_times, from, count))
+    let .Some(x) = heard_words(a, rate, lead_at) else { return .None }
+    let .Some(y) = heard_words(b, second_rate, double_at) else { return .None }
     let reach = std.f64.round(limit * WORD_MOMENTS).to_u64()
     let path = word_path(x, y, reach)
+    let said = words_apart(x, y, path, reach)
+    if said.contains(Said.Other) {
+        // An octave apart the vowels look different, but the melody does not.
+        let (high, low) = (notes_at(a, rate, lead_at, x.active), notes_at(b, second_rate, double_at, y.active))
+        let (tune, other) = (melody_of(x, high), melody_of(y, low))
+        let sung = word_path(tune, other, reach)
+        if octaves_apart(sung, high, low) {
+            let now = words_apart(tune, other, sung, reach)
+            if now.count({ s => s == .Other }) < said.count({ s => s == .Other }) { said = move now; path = move sung }
+        }
+    }
+    let shifts = word_shifts(path, said, ((first - from) * WORD_MOMENTS).to_u64(), std.num.min(count - 1, ((last - from) * WORD_MOMENTS).to_u64()))
+    keep_room(mut shifts, said, from, first, last, before, after)
+    .Some(Words { from, shifts: move shifts, said: move said })
+}
+
+// What each moment of the double is, by how alike the two are along the path.
+priv fn words_apart(x: Moments, y: Moments, path: [(u64, u64)], reach: u64) -> Vec<Said> {
     let said = parts_of(y)
     let alike = word_likeness(x, y, path)
     // Played backwards, the double is as alike by chance.
     let back = Moments.reversed(y)
     let chance = mean_sung(back, word_likeness(x, back, word_path(x, back, reach)))
     if mean_sung(y, alike) < chance + ABOVE_CHANCE {
-        for j in 0..count { if said[j] == .Sung { said[j] = .Other } }
+        for j in 0..y.count { if said[j] == .Sung { said[j] = .Other } }
     } else { tell_apart(y, mut said, alike) }
-    let shifts = word_shifts(path, said, ((first - from) * WORD_MOMENTS).to_u64(), std.num.min(count - 1, ((last - from) * WORD_MOMENTS).to_u64()))
-    keep_room(mut shifts, said, from, first, last, before, after)
-    .Some(Words { from, shifts: move shifts, said: move said })
+    said
 }
 
 // A noisy room is no silence, but its pauses are pauses: whatever is not far above the quietest tenth. They are looked for with a

@@ -87,7 +87,8 @@ test "the path of four sounds is where it should be after two bars" {
 test "four sounds have starting sounds of an even level that end" {
     let ok = true
     for index in 0..catalog.preset_count(VECTOR) {
-        let .Some(sound) = catalog.preset(VECTOR, index) else { assert false; return }
+        // As written: `tools/sound_levels.mjs` brings each to its level in a phrase that suits it.
+        let .Some(sound) = catalog.first_preset(VECTOR, index) else { assert false; return }
         let i = make(VECTOR, 48_000.0)
         for k in 0..sound.values.len() { assert i.set(k.to_u32(), sound.values[k]) }
         let low = catalog.sound_group(VECTOR, index) == "Bass"
@@ -102,6 +103,20 @@ test "four sounds have starting sounds of an even level that end" {
         assert !i.active()
     }
     assert ok
+}
+
+test "a hard chord of four notes stays below full level in every one of the four sounds, as it is offered" {
+    let over: Vec<str> = []
+    for index in 0..catalog.preset_count(VECTOR) {
+        let .Some(sound) = catalog.preset(VECTOR, index) else { assert false; return }
+        let i = make(VECTOR, 48_000.0)
+        for k in 0..sound.values.len() { assert i.set(k.to_u32(), sound.values[k]) }
+        for key in if catalog.sound_group(VECTOR, index) == "Bass" { [33u32, 36, 40, 45] } else { [57u32, 60, 64, 69] } { assert i.note_on(key, 1.0) }
+        let (l, r) = play_stereo(mut i, [], 144_000)
+        let most = std.f32.max(peak(l), peak(r))
+        if most >= 1.0 { over.push("${sound.name}: $most") }
+    }
+    assert over == []
 }
 
 test "a full chord of four sounds allocates nothing, beside the Synth" {
