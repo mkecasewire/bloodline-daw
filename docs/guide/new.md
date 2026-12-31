@@ -10,6 +10,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 - **See and shape how clips blend.** The waves of a crossfade are as loud as they sound. Below the tracks you see how long it is, can
   type another length and choose its curve: equal loudness, straight or quick. Drag the line of any fade up or down to bend it.
   Blended clips now stay blended when the tempo changes. Read more in [The arrangement](arrangement.md).
+- **Play waits until your plugins are ready.** A song no longer starts while its plugins and recordings are still loading. The Play button
+  and the time display show how far it is. Press Play meanwhile, and the song starts by itself, or press **Play now**.
+  Read more in [VST3 plugins](plugins.md).
 - **See that your Ableton track is loading.** A turning wheel appears as soon as you open a Live set and stays until the song is there. It also
   names the recording it is working on. [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
 - **Turn several tracks together.** Drag volume, pan, send or headers of chosen tracks together (hold **Alt** for one), arm them with **R**, select with **Shift+Left/Right** in the mixer, and spread pans with **Even spread**. Read more in [Mixing](mixing.md).
