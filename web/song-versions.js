@@ -7,8 +7,10 @@ const stopped = () => new DOMException('Export stopped.', 'AbortError')
 export function versionSettings(settings, title, { name, start_s, end_s, film }, { peak, frames }) {
   const part = end_s > start_s
   const full = `${title} (${name})`
+  // Another version is another recording, with an ISRC of its own and maybe without the words that offend.
+  const other = name !== 'Complete' && { isrc: '', lyrics: '', explicit: '' }
   return {
-    ...settings, name: full, title: full, range: part ? 'selection' : 'song', start_s, end_s, parts: [], stems: false, fold_tail: false, goal: '',
+    ...settings, ...other, name: full, title: full, range: part ? 'selection' : 'song', start_s, end_s, parts: [], stems: false, fold_tail: false, goal: '',
     film: '', ...(film && { format: film, also: [], place: false }), least_peak: peak, least_frames: part ? 0 : frames,
   }
 }

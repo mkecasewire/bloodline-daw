@@ -50,6 +50,12 @@ pub enum ExportAct {
     Details { on: bool }
     Speech { goal: SpokenGoal }
     CopyChapters
+    /// Copies the details as text for a form.
+    CopyDetails
+    /// Whether the words of the song offend, if anybody has said.
+    Explicit { say: Option<bool> }
+    /// Writes the words of the song into the files, or no longer.
+    Words { on: bool }
     ChoosePicture
     RemovePicture
     /// Opens the dialog for the song's video.
@@ -86,7 +92,7 @@ pub enum ExportAct {
 
 /// A detail that is written into the files.
 @derive(Copy, Eq)
-pub enum ExportDetail { Title, Artist, Album, Year, Key, Episode }
+pub enum ExportDetail { Title, Artist, Album, Year, Key, Episode, Number, Composer, Lyricist, Genre, Language, Copyright, Isrc }
 
 /// Dialog choices, browser codec support and the latest progress or result.
 pub struct ExportState {
@@ -133,12 +139,20 @@ pub struct ExportState {
     pub goal: SpokenGoal = .Off
     pub episode: ui.TextField = ui.TextField {}
     pub title: ui.TextField = ui.TextField {}
-    /// The artist and the album are remembered, unlike the others.
+    /// A song without details of its own begins with the last artist and album.
     pub artist: ui.TextField = ui.TextField {}
     pub album: ui.TextField = ui.TextField {}
-    // The remembered artist while that of the credits stands in its place, so that it is not carried into other songs.
-    priv own_artist: Option<str> = .None
     pub year: ui.TextField = ui.TextField {}
+    pub number: ui.TextField = ui.TextField {}
+    pub composer: ui.TextField = ui.TextField {}
+    pub lyricist: ui.TextField = ui.TextField {}
+    pub genre: ui.TextField = ui.TextField {}
+    pub language: ui.TextField = ui.TextField {}
+    pub copyright: ui.TextField = ui.TextField {}
+    pub isrc: ui.TextField = ui.TextField {}
+    pub explicit: Option<bool> = .None
+    /// The words of the song go into the files. Never on unless the person has asked for this song.
+    pub words: bool = false
     pub key: ui.TextField = ui.TextField {}
     /// The name of the picture, which the host keeps.
     pub picture: str = ""
@@ -152,8 +166,15 @@ pub struct ExportState {
     pub webm: bool = false
     /// Why it cannot.
     pub film_note: str = ""
-    // The song that the title, year and key belong to.
+    // The song that the key and the episode belong to.
     priv titled: str = ""
+    // Something was typed that the song does not have yet.
+    priv typed: bool = false
+    // The state of the song that the fields show.
+    priv details_seen: u64 = 0
+    // What is remembered on this computer for songs without details, never what only the open song says.
+    priv last_artist: str = ""
+    priv last_album: str = ""
     /// Bit mask of optional compressed formats the browser can write (`FORMAT_OPUS`, `FORMAT_AAC`).
     pub formats_mask: u32 = 0
     pub formats_known: bool = false
@@ -192,8 +213,10 @@ priv struct SavedExportPrefs {
     film_plain: bool = false
     place: bool = true
     artist: str = ""
-    own_artist: Option<str> = .None
     album: str = ""
+    // Those above belong to the song that was open. Older choices have only them.
+    own_artist: Option<str> = .None
+    own_album: Option<str> = .None
 }
 
 /// A part of the song that becomes a file of its own. The tempo is 0 if it changes on the way.
@@ -211,6 +234,8 @@ priv struct ExportRequest {
     end_s: f64
     // Where the last clip ends, also when frozen tracks ring on in the plan.
     clips_end_s: f64
+    // Where the main track has faded out for good, whatever range is chosen; 0 if it never does.
+    silent_s: f64
     // The song stops at `end_s` and nothing rings on.
     ends: bool
     fold_tail: bool
@@ -239,14 +264,26 @@ priv struct ExportRequest {
     markers: Vec<ExportMarker>
     title: str
     artist: str
-    own_artist: Option<str>
+    own_artist: str
+    own_album: str
     album: str
     year: str
     key: str
-    /// From the credits. The code belongs to the whole recording, so a part or a video goes without it.
-    composer: str
-    isrc: str
     bpm: f64
+    number: u32
+    // The credits fill in an empty artist, composer and code. The code belongs to the whole recording, so a part or a video goes without it.
+    composer: str
+    lyricist: str
+    genre: str
+    // Three letters, or empty.
+    language: str
+    copyright: str
+    isrc: str
+    // "yes", "no" or empty.
+    explicit: str
+    // The words of the song if they are wanted, and the details as text. Neither is remembered.
+    lyrics: str
+    sheet: str
 }
 
 /// Opens the export dialog, or reports in the status bar when the project has no clips.
@@ -263,7 +300,7 @@ pub fn Model.open_export(mut m: Model) {
         m.export_ui.progress = 0.0
         m.export_ui.note = ""
     }
-    m.fill_details()
+    m.begin_details()
     m.export_ui.ableton = false
     m.release.open = m.release.running
     m.export_ui.details = false
@@ -273,23 +310,17 @@ pub fn Model.open_export(mut m: Model) {
     try_finer(mut m)
 }
 
-/// Fills in what the song and its credits say about the files.
-pub fn Model.fill_details(mut m: Model) {
+/// Fills in what the song says about the files, once what was typed is kept.
+pub fn Model.begin_details(mut m: Model) {
     let name = if m.song.project().name == "Untitled" { "" } else { m.song.project().name.clone() }
-    if m.export_ui.title.value.is_empty() || m.export_ui.titled != name {
-        m.export_ui.title.set(name)
-        m.export_ui.year.set("")
+    if m.export_ui.titled != name {
         m.export_ui.key.set("")
         m.export_ui.episode.set("")
         m.export_ui.goal = .Off
         m.export_ui.titled = name.clone()
     }
-    let credits = m.song.credits()
-    if m.export_ui.own_artist.clone() is .Some(own) { m.export_ui.artist.set(own); m.export_ui.own_artist = .None }
-    if !credits.artist.is_empty() {
-        m.export_ui.own_artist = .Some(m.export_ui.artist.value.clone())
-        m.export_ui.artist.set(credits.artist)
-    }
+    m.keep_details()
+    if !m.export_ui.typed { m.fill_details() }
 }
 
 /// The host has a picture of this name for the files, or none for an empty name.
@@ -363,9 +394,9 @@ pub fn Model.load_export_prefs(mut m: Model, json: [u8]) -> bool {
     m.export_ui.with_film = saved.with_film
     m.export_ui.film_plain = saved.film_plain
     m.export_ui.no_place = !saved.place
-    m.export_ui.artist.set(saved.own_artist.clone() ?? saved.artist)
-    m.export_ui.own_artist = .None
-    m.export_ui.album.set(saved.album)
+    m.export_ui.last_artist = session.detail_words(saved.own_artist.clone() ?? saved.artist)
+    m.export_ui.last_album = session.detail_words(saved.own_album.clone() ?? saved.album)
+    if !m.export_ui.typed { m.fill_details() }
     m.stale = true
     true
 }
@@ -472,8 +503,10 @@ pub fn Model.on_export(mut m: Model, act: ExportAct) {
             m.menu = if !on && m.export_ui.for_finish { .Finish } else { .Export }
             m.export_ui.details = on
             m.export_ui.for_finish = false
+            if !on { m.keep_details() }
         }
         .CopyChapters => { m.menu = .Export; m.ask(EXPORT_WAV, 1.0) }
+        .CopyDetails => { m.menu = .Export; m.ask(EXPORT_WAV, 4.0) }
         .ChoosePicture => { m.menu = .Export; m.ask(EXPORT_PICTURE, 0.0) }
         .RemovePicture => { m.menu = .Export; m.ask(EXPORT_PICTURE, 1.0) }
         .Close => { m.menu = .None }
@@ -542,6 +575,8 @@ pub fn Model.on_export(mut m: Model, act: ExportAct) {
                 }
                 .Film { on } => if m.export_ui.film_s > 0.0 { m.export_ui.with_film = on }
                 .FilmSound { plain } => { m.export_ui.film_plain = plain }
+                .Explicit { say } => { m.export_ui.explicit = say; m.export_ui.typed = true }
+                .Words { on } => { m.export_ui.words = on }
                 .Rings { on } => { m.export_ui.rings = on }
                 .Bits { bits } => {
                     let ok = bits == 16 || bits == 24 || (bits == 32 && m.writes_floats())
@@ -590,8 +625,8 @@ priv fn clear_export_result(mut e: ExportState) {
     }
 }
 
-/// The artist that is remembered on this computer. That of the credits belongs to one song and goes only into its exported files.
-pub fn Model.known_artist(m: Model) -> str { m.export_ui.own_artist.clone() ?? m.export_ui.artist.value.clone() }
+/// The artist that is remembered on this computer, not that of the open song.
+pub fn Model.known_artist(m: Model) -> str { m.export_ui.last_artist.clone() }
 
 /// Types into one of the details.
 pub fn Model.type_export(mut m: Model, field: ExportDetail, change: ui.FieldChange) {
@@ -604,7 +639,15 @@ pub fn Model.type_export(mut m: Model, field: ExportDetail, change: ui.FieldChan
         .Year => m.export_ui.year.apply_change(change)
         .Key => m.export_ui.key.apply_change(change)
         .Episode => m.export_ui.episode.apply_change(change)
+        .Number => m.export_ui.number.apply_change(change)
+        .Composer => m.export_ui.composer.apply_change(change)
+        .Lyricist => m.export_ui.lyricist.apply_change(change)
+        .Genre => m.export_ui.genre.apply_change(change)
+        .Language => m.export_ui.language.apply_change(change)
+        .Copyright => m.export_ui.copyright.apply_change(change)
+        .Isrc => m.export_ui.isrc.apply_change(change)
     }
+    if !(field is .Key | .Episode) { m.export_ui.typed = true }
     m.stale = true
 }
 
@@ -672,7 +715,7 @@ priv fn steady_bpm(m: Model, from: f64, to: f64) -> f64 { if m.bpm().holds(from,
 /// Four digits, or nothing.
 priv fn export_year(e: ExportState) -> str {
     let text = e.year.value.trim()
-    if text.len() == 4 && [text.byte(i) for i in 0..4].view_of().all({ b => b >= 48 && b <= 57 }) { text.clone() } else { "" }
+    if session.is_year(text) { text.clone() } else { "" }
 }
 
 /// The key in the way that other programs read it, such as F#m, or nothing.
@@ -859,6 +902,7 @@ pub fn Model.export_settings_json(m: Model) -> str {
         start_s
         end_s
         clips_end_s: session.beats_to_seconds(m.song.project().length(), m.bpm())
+        silent_s: if m.song.project().silent_from() is .Some(beat) { session.beats_to_seconds(beat, m.bpm()) } else { 0.0 }
         ends: m.export_end().is_some()
         fold_tail: m.export_ui.fold_tail
         finer: m.export_ui.finer
@@ -884,19 +928,31 @@ pub fn Model.export_settings_json(m: Model) -> str {
         place: !m.export_ui.no_place
         markers: [ExportMarker { name: x.name.clone(), s: session.beats_to_seconds(x.beat, m.bpm()) } for x in m.song.project().markers]
         title: m.export_ui.title.value.clone()
-        artist: m.export_ui.artist.value.clone()
-        own_artist: m.export_ui.own_artist.clone()
+        artist: m.detail_artist()
+        own_artist: m.export_ui.last_artist.clone()
         album: m.export_ui.album.value.clone()
+        own_album: m.export_ui.last_album.clone()
         year: export_year(m.export_ui)
         key: export_key(m.export_ui)
-        composer: m.song.credits().composer()
-        isrc: m.export_isrc()
         bpm: steady_bpm(m, first, session.seconds_to_beats(end_s, m.bpm()))
+        number: song_number(m.export_ui)
+        composer: m.detail_composer()
+        lyricist: session.detail_words(m.export_ui.lyricist.value)
+        genre: session.detail_words(m.export_ui.genre.value)
+        language: language_code(m.export_ui.language.value)
+        copyright: session.detail_words(m.export_ui.copyright.value)
+        isrc: m.export_isrc()
+        explicit: explicit_word(m.export_ui.explicit).lower()
+        lyrics: m.export_words()
+        sheet: m.details_text()
     })
 }
 
 // The code that the files get, or nothing.
-priv fn Model.export_isrc(m: Model) -> str { if m.export_ui.for_finish || m.export_effective_range() is .Song && !m.export_is_film() && !m.export_ui.stems { m.song.credits().isrc_code() } else { "" } }
+fn Model.export_isrc(m: Model) -> str { if m.whole_song() && !m.export_ui.stems { m.detail_isrc() } else { "" } }
+
+// Whether a file of the whole song is made, of the mix or of the finished one, and not a video.
+fn Model.whole_song(m: Model) -> bool { m.export_ui.for_finish || m.export_effective_range() is .Song && !m.export_is_film() }
 
 // The details in one line.
 fn ExportState.said(e: ExportState) -> str {
@@ -1194,8 +1250,8 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
 
             if mix && !e.stems {
                 v.row("details", ui.Box { h: px(26.0), align: .Center, gap: 8.0 }) { mut v =>
-                    v.text_box("label", "Details", px(LABEL_W), px(16.0), label_style)
-                    button(mut v, "open", "Title, artist, picture\u{2026}", if running { .Off } else { .Plain }, 142.0, 24.0, false, Msg.ExportAct { act: .Details { on: true } })
+                    v.text_box("label", "About the song", px(LABEL_W), px(16.0), label_style)
+                    button(mut v, "open", "Details\u{2026}", if running { .Off } else { .Plain }, 78.0, 24.0, false, Msg.ExportAct { act: .Details { on: true } })
                     if running { v.describe(ui.DISABLED, "") }
                     v.text_box("said", e.said(), .Fill, px(16.0), note_style)
                 }
@@ -1263,68 +1319,6 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
                     if !can_start { v.describe(ui.DISABLED, "") }
                 }
             }
-        }
-    }
-}
-
-// What the files say about the song.
-priv fn draw_details(mut v: ui.View<Msg>, m: Model) {
-    let e = m.export_ui
-    let speech = !e.for_finish && m.export_effective_range() is .Song && !m.export_is_film() && !e.dawproject
-    let h = if speech { 398.0 } else { 330.0 } + if m.song.credits().is_empty() { 0.0 } else { 24.0 }
-    panel(mut v, m, (m.w - EXPORT_W) / 2.0, std.f64.max(40.0, (m.h - h) / 2.0), EXPORT_W, h) { mut v =>
-        let pad = ui.Insets { left: 16.0, top: 14.0, right: 16.0, bottom: 14.0 }
-        v.stack("dialog", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        // Clicks beside a field must not close the dialog.
-        v.rect("inside", ui.Box { w: .Fill, h: .Fill })
-        v.on_click(Msg.ExportAct { act: .Details { on: true } })
-        v.decorative()
-        v.col("details", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad }) { mut v =>
-            line(mut v, "title", "Details of the files", 13.0, ui.FACE_SEMIBOLD, TEXT)
-            let label_style = v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(DIM_TEXT)) })
-            let field_style = v.style(ui.Style {
-                bg: .Some(rgb(WHITE)), color: .Some(rgb(TEXT)), corners: .Sharp
-                border: .Some(rgb(BUTTON_EDGE)), border_w: 1.0, pad: ui.Insets.xy(6.0, 0.0)
-            })
-            let rows: [(str, ExportDetail, view ui.TextField, str)] = [
-                ("Title", .Title, e.title, ""), ("Artist", .Artist, e.artist, "")
-                ("Album", .Album, e.album, ""), ("Year", .Year, e.year, "Four digits, such as 2026")
-                ("Key", .Key, e.key, "Such as C, F#m or Bb minor")
-                ("Episode", .Episode, e.episode, "Number from 1 to 65535")
-            ]
-            for i in 0..rows.len() { v.row_at("row", i, ui.Box { h: px(26.0), align: .Center, gap: 8.0 }) { mut v =>
-                let (name, detail, field, hint) = rows[i]
-                let short = !hint.is_empty()
-                v.text_box("label", name, px(LABEL_W), px(16.0), label_style)
-                let spec = ui.FieldSpec { w: px(if short { 90.0 } else { EXPORT_W - 40.0 - LABEL_W }), h: px(24.0), style: field_style, font: .Some(ui.Font.sized(12.0, 0)) }
-                v.text_field("value", name, field, spec, |move change| Msg.ExportText { detail, change })
-                v.on_key(.Escape, ui.Mods {}, Msg.ExportAct { act: .Details { on: false } })
-                if short {
-                    let wrong = !field.value.trim().is_empty() && match detail { .Year => export_year(e).is_empty(), .Episode => episode_number(e) == 0, _ => export_key(e).is_empty() }
-                    line(mut v, "hint", hint, 11.0, if wrong { ui.FACE_SEMIBOLD } else { 0 }, if wrong { RED } else { DIM_TEXT })
-                }
-            } }
-            if speech { draw_spoken(mut v, m) }
-            v.row("picture", ui.Box { h: px(26.0), align: .Center, gap: 8.0 }) { mut v =>
-                v.text_box("label", "Picture", px(LABEL_W), px(16.0), label_style)
-                button(mut v, "choose", "Choose picture\u{2026}", .Plain, 112.0, 24.0, false, Msg.ExportAct { act: .ChoosePicture })
-                if !e.picture.is_empty() {
-                    button(mut v, "remove", "Remove picture", .Plain, 100.0, 24.0, false, Msg.ExportAct { act: .RemovePicture })
-                    v.text_box("name", e.picture, .Fill, px(16.0), label_style)
-                }
-            }
-            let known: Vec<str> = []
-            let composer = m.song.credits().composer()
-            if !composer.is_empty() { known.push("Composer: $composer") }
-            if !m.export_isrc().is_empty() { known.push("ISRC: ${m.export_isrc()}") }
-            if !known.is_empty() { v.text_box("credits", "From Credits  \u{00b7}  ${std.text.join(known, "  \u{00b7}  ")}", .Fill, px(16.0), label_style) }
-            v.space()
-            v.row("buttons", ui.Box { h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
-                line(mut v, "tempo", "A steady tempo is written too. Artist and album are remembered.", 11.0, 0, DIM_TEXT)
-                v.space()
-                button(mut v, "done", "Done", .On, 80.0, 26.0, false, Msg.ExportAct { act: .Details { on: false } })
-            }
-        }
         }
     }
 }

@@ -28,6 +28,7 @@ priv const USE_THEME: u32 = 88
 priv const USE_SIZE: u32 = 89
 priv const USE_MOTION: u32 = 91
 priv const USE_LANGUAGE: u32 = 231
+priv const USE_NOTES: u32 = 981
 priv const FIND_COMPANION: u32 = 44
 priv const SHOW_CODE: u32 = 45
 priv const ENTER_CODE: u32 = 46
@@ -45,12 +46,13 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     if msg is .Explain { msg: asked } {
         if !(asked is .Toggle) { m.on_explain(asked); return cmds }
     }
-    if m.end_clash(msg) || m.end_fill(msg) || m.end_trial(msg) || m.end_voices(msg) || m.end_swells(msg) || m.end_two_songs(msg) || m.end_words(msg) || m.end_order(msg) || m.end_fit(msg) || m.end_pauses(msg) || m.end_groove(msg) || m.end_chord_trial(msg) || m.end_mix(msg) || m.end_versions(msg) || m.end_sounds(msg) || m.end_similar(msg) || m.end_practice(msg) || m.end_ears(msg) || m.end_other_key(msg) || m.end_levels(msg) || m.end_alike(msg) || m.end_drums(msg) || m.end_blend(msg) { return cmds }
+    if m.end_clash(msg) || m.end_fill(msg) || m.end_trial(msg) || m.end_voices(msg) || m.end_swells(msg) || m.end_two_songs(msg) || m.end_words(msg) || m.end_order(msg) || m.end_song_trial(msg) || m.end_fit(msg) || m.end_pauses(msg) || m.end_groove(msg) || m.end_chord_trial(msg) || m.end_mix(msg) || m.end_versions(msg) || m.end_sounds(msg) || m.end_similar(msg) || m.end_practice(msg) || m.end_ears(msg) || m.end_other_key(msg) || m.end_levels(msg) || m.end_alike(msg) || m.end_drums(msg) || m.end_blend(msg) { return cmds }
     let exporting = m.menu is .Export
     let explained = m.explained_now()
     let detail = m.detail_h()
     let outdated = m.song.outdated()
     let _ = m.song.take_refusal()
+    let _ = m.song.take_held()
     // The keys of the page paste whatever was copied last.
     if msg is .Paste && !m.desk.held.is_empty() { msg = .Chain { msg: .Paste { bare: false } } }
     let refused = m.refuses(msg)
@@ -215,6 +217,13 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             m.on_bloodsynth(asked, mut cmds)
             m.prune()
         }
+        .Drip { msg: asked } => if m.drag.is_none() {
+            m.finish_edit()
+            m.notice = ""
+            m.menu = .None
+            m.on_drip(move asked, mut cmds)
+            m.prune()
+        }
         .Strips { msg: asked } => if m.drag.is_none() { m.on_strips(asked, mut cmds) }
         .Chain { msg: asked } => if m.drag.is_none() {
             m.finish_edit()
@@ -355,6 +364,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     m.check_swells()
     m.check_two_songs()
     m.check_order()
+    m.check_song_trial()
     m.check_fit()
     m.check_groove()
     m.check_tour()
@@ -590,6 +600,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Fade { msg: asked } => m.on_fade(asked)
         .ClipColour { colour } => m.colour_clips(colour)
         .MuteClips => m.mute_clips()
+        .Lock { msg: asked } => m.on_lock(asked)
         .ClipSound { msg: asked } => m.on_clip_sound(asked)
         .Kick { msg: asked } => m.on_kick(asked)
         .FindLoop => m.find_loop()
@@ -817,6 +828,10 @@ priv fn command(mut m: Model, move msg: Msg) {
             m.menu = .Preferences { page: .Appearance }
             if m.set_language(lang) { m.ask(USE_LANGUAGE, lang.to_f64()) }
         }
+        .UseNotes { code } => {
+            m.menu = .Preferences { page: .Appearance }
+            if m.set_note_names(code) { m.ask(USE_NOTES, code.to_f64()) }
+        }
         .UseOutput { place } => {
             m.menu = .Preferences { page: .Audio }
             m.ask(USE_OUTPUT, place.to_f64())
@@ -831,6 +846,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         }
         .FolderCopies { action } => m.use_folder_copies(action)
         .SettingsFile { bring } => m.settings_file(bring)
+        .SettingsBack => m.settings_back()
         .StartCompanion => {
             m.menu = .Preferences { page: .Plugins }
             m.ask(PREFERENCES, 0.0)
@@ -1026,7 +1042,7 @@ pub fn Model.start_edit(mut m: Model, what: Editing) {
         .Mix { id } => m.mix_name(id)
         .Tidy { id } => m.tidy_name(id) ?? return
         .TakeName { clip, take } => if m.song.clip(clip) is .Some(c) { m.song.take_name(c.sample, take) } else { return }
-        .Setting { id, index } | .Turned { id, index, .. } => if m.setting(id, index) is .Some((p, value)) { setting_text(p, value) } else { return }
+        .Setting { id, index } | .Turned { id, index, .. } => if m.setting(id, index) is .Some((p, value)) { setting_text(m.prefs.notes, p, value) } else { return }
         .Drawbars { id, .. } => m.registration(id)
     }
     let field = ui.TextField {}

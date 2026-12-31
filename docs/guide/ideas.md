@@ -29,6 +29,13 @@ With **Notes** under **Add as**, each part is a note clip on a track with an ins
 You can change its [notes](notes.md) and its [sound](instruments.md). With **Audio**, each
 part is a recording that you can cut, repeat and mix.
 
+## Make a rough song from a loop
+
+Once you have a loop with drums, bass, chords and a melody, drag across its bars on all tracks, right-click and choose **Stretch › Make a
+song from this…**. **Make the song** turns it into about two and a half minutes that you can listen to: tracks enter one after
+another, a break has no drums, and everything plays at the end. Press **Listen** first to compare three proposals. It uses only copies
+of your clips, fills and automation, and one **Undo** takes it back. Read more in [Build the whole song](song-parts.md).
+
 ## Drag in a phrase
 
 The **Sounds** list on the left also has over 120 short phrases as notes: chords, bass lines, arpeggios, melodies and drums of
