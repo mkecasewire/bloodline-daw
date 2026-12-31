@@ -644,8 +644,8 @@ its own with one strummed clip on Strings, and `web/grip-sound.js` plays it.
 - `Project.credits` (since version 111, absent when empty) holds up to 200 people with what they did and their share of the writing, up to 200
   samples with their licence, the artist, ISRC, ISWC and the copyright line. Texts lie on one line of at most 300 bytes. `check_credits`
   refuses a file that breaks this. Shares that do not add up are allowed and only said. `session/credits.blood` changes all at once, as one undo step.
-- Names are private. `export_tracks` and `make_template` leave the credits out, and so does "Save a copy" (`app_credits_leave`), unless
-  `in_copies` is ticked. A page to listen shows people, artist and copyright only with its own tick. Backups, the copies in a folder and the copy that
+- Names are private. `export_tracks` and `make_template` leave the credits out. "Save a copy" keeps them, as it may be the only copy, unless
+  `in_copies` is unticked (`app_credits_leave`). A page to listen shows people, artist and copyright only with its own tick. Backups, the copies in a folder and the copy that
   the page offers after a failure hold the whole song. A new way out of the computer must do the same. Exported sound gets the artist, those who wrote and the ISRC as tags,
   the ISRC only for the whole song and not for a video.
 - `web/credits.js` (request `383`) has the panel and makes the sheet. Typed names are kept in the browser's local storage and nowhere else.

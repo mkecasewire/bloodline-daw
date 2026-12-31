@@ -53,7 +53,7 @@ test "typed credits are tidied and damaged ones refused" {
     }
 }
 
-test "names stay out of templates, sent tracks and copies, unless copies may have them" {
+test "names stay out of templates and sent tracks, and a copy keeps them unless they shall stay out" {
     let s = Session.new()
     let track = s.add_track("Bass") ?? 0
     assert s.set_credits(credited())
@@ -63,8 +63,9 @@ test "names stay out of templates, sent tracks and copies, unless copies may hav
     assert made.make_template("Start", true) && !made.save().contains("Zoë")
     let copy = Session.new()
     copy.load(std.bytes.of_str(s.save()))?
-    assert copy.leave_credits() && !copy.save().contains("Zoë") && !copy.leave_credits()
-    assert s.set_credits(Credits { in_copies: true, ..credited() }) && !s.leave_credits() && s.credits().people.len() == 4
+    assert !copy.leave_credits() && copy.credits().people.len() == 4
+    assert copy.set_credits(Credits { in_copies: false, ..credited() }) && copy.leave_credits()
+    assert !copy.save().contains("Zoë") && !copy.leave_credits()
 }
 
 test "the tags get each composer once, and only a whole ISRC" {

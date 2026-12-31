@@ -208,7 +208,7 @@ export function openCredits(ui, download, storage = localStorage) {
     </section>
     <section><div class="row"><h3>Credit sheet</h3><button id="copy">Copy as text</button><button id="print">Print…</button><button id="csv">Save as CSV</button></div>
       <p>A row without a name stays off the sheet. Files you export hold the artist, those who wrote and the ISRC.</p>
-      <p><label><input type="checkbox" id="in-copies"> Keep the credits in “Save a copy”</label></p>
+      <p><label><input type="checkbox" id="in-copies"> Keep the credits in “Save a copy” and in a song you share as a file</label></p>
       <p><button id="forget">Forget the names typed on this computer</button></p>
     </section>
     <div role="status"></div>

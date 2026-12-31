@@ -39,8 +39,9 @@ Open the project menu and choose **Finish and share › Credits…**. Everything
 **Forget the names typed on this computer**.
 
 Files you export carry the artist, those who wrote as composer, and the ISRC. The ISRC belongs to the whole recording, so a loop, a part or a
-video goes without it. [A page to listen…](app) and **Save a copy** leave the credits out unless you tick them. Sent tracks and
-templates never hold them. A backup of all songs and the copies in a folder you chose do.
+video goes without it. [A page to listen…](app) leaves the credits out unless you tick them. **Save a copy** and a song
+shared as a file keep them, as the copy may be your only one: untick **Keep the credits** before you hand it on. Sent tracks and templates
+never hold them. A backup of all songs and the copies in a folder you chose do.
 
 ## Finer sound
 

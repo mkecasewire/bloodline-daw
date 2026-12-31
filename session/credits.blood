@@ -38,7 +38,7 @@ pub struct Credits {
     pub copyright: str = ""
     pub samples: Vec<SampleCredit> = []
     /// Whether they stay in a copy of the song that is saved as a file.
-    pub in_copies: bool = false
+    pub in_copies: bool = true
 }
 
 /// Nothing written yet.
