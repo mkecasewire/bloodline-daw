@@ -30,8 +30,15 @@ choose **Open a Decent Sampler instrument…** to pick the file or folder. You c
 instrument in a sample folder. If a recording is missing, choose the whole folder again, including the named file.
 
 Choose a sound to load only its recordings. **Edit zones…** shows which keys play each one.
-Groups can change sound with the strength of the note, take turns on repeated keys or play when you let go.
-A loop blend is made in a copy of the recording. The instrument panel names settings that could not be used.
+Groups can change sound with the strength of the note, take turns, or pick a recording at random.
+Both random modes can pick the same recording twice. A sound can play on the first key, only when keys overlap
+(legato), or when you let go. Tags can limit voices or stop other sounds. For example, a closed hi-hat
+can cut off the open one. The normal setting lets the old sound fade with its release.
+
+A loop blend is made in a copy of the recording. Equal-power blends use a straight fade here. Instrument **effects** (filters, EQ, reverb, delay including note
+values, chorus, phaser, pitch shift, wave folder and shaper, bit crusher, compressor and gain) are placed on the track
+in file order before any effects already there, keeping bypassed or silent ones. Filters inside a group stay on that
+group's zones. Convolution and unknown effects are named in the list of settings that could not be used.
 
 - **Knobs** of the file become sliders in the instrument panel, up to 32, with their names and where they stand. They move
   level, pan, tuning, the envelope and the filter of the whole instrument or a part of it, and the speed and depth of slow movements.
@@ -40,7 +47,8 @@ A loop blend is made in a copy of the recording. The instrument panel names sett
 - **Slow movements** (LFOs) and envelopes of the file move the pitch, filter or level of each note.
 - **The modulation wheel** moves what the file gives it.
 
-The first filter of the file is used. Without a knob for it there is a slider **Tone**. A reverb knob sets the reverb on the track.
+A whole-instrument filter that a knob, wheel or LFO moves is placed on the zones and left off the track; one that nothing
+moves stays on the track as an effect. A reverb knob sets the reverb on the track.
 
 ## MPC programs
 

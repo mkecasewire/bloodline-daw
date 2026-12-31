@@ -290,7 +290,7 @@ fn Sampled.listen(mut s: Sampled, mut values: Values, sound: bool) {
         let moment = multisample.Moment { style: s.style, down: s.down, controls }
         let chance = chance_of(NO_KEY + s.instrument.zones[zone].turned.source.to_u32(), times)
         let .Some(hit) = multisample.answer(s.instrument, zone, times, chance, moment) else { continue }
-        s.choke(zone)
+        s.choke(zone, values)
         if !s.sound(hit, NO_KEY, NO_KEY.to_f64(), 127, false, moment, 0.0, mut values) { return }
     }
 }
@@ -318,12 +318,13 @@ fn Sampled.press(mut s: Sampled, key: u32, place: f64, velocity: f64, struck: No
 priv fn Sampled.begin(mut s: Sampled, key: u32, place: f64, loud: u8, turn: u64, live: bool, moment: multisample.Moment, held: f64, mut values: Values) {
     s.presses += 1
     let chosen = multisample.choose_now(s.instrument, key.to_u8(), loud, turn, chance_of(key, turn), moment)
-    for i in 0..chosen.count { s.choke(chosen.hits[i].zone) }
+    for i in 0..chosen.count { s.choke(chosen.hits[i].zone, values) }
     for i in 0..chosen.count { if !s.sound(chosen.hits[i], key, place, loud, live, moment, held, mut values) { return } }
 }
 
 /// Starts a voice. False if there is no room.
 priv fn Sampled.sound(mut s: Sampled, hit: multisample.Hit, key: u32, place: f64, loud: u8, live: bool, moment: multisample.Moment, held: f64, mut values: Values) -> bool {
+    s.limit_tags(hit.zone, values)
     let follow = values.now(SAMPLED_VELOCITY)
     let .Some(slot) = s.room() else { return false }
     let curves: view Vec<Vec<f64>> = s.instrument.choices.curves
@@ -362,12 +363,45 @@ priv fn Sampled.sound(mut s: Sampled, hit: multisample.Hit, key: u32, place: f64
 }
 
 /// Fades the voices of earlier presses that a new zone stops, such as an open hi-hat.
-priv fn Sampled.choke(mut s: Sampled, new: u64) {
-    if s.zones[new].zone.group == 0 { return }
+priv fn Sampled.choke(mut s: Sampled, new: u64, values: Values) {
+    if s.zones[new].zone.group == 0 && s.zones[new].zone.tags.is_empty() { return }
     for i in 0..s.voices.len() {
         let v = s.voices[i]
-        if v.used && v.press != s.presses && multisample.stops(s.zones[new].zone, s.zones[v.zone].zone) { s.voices[i].fading = true }
+        if v.used && v.press != s.presses && multisample.stops(s.zones[new].zone, s.zones[v.zone].zone) {
+            s.stop_zone(i, values)
+        }
     }
+}
+
+/// Count each layer as it starts, including layers already started for this press.
+/// When the tag is full, retire all its layers from the oldest press together.
+priv fn Sampled.limit_tags(mut s: Sampled, new: u64, values: Values) {
+    for j in 0..s.zones[new].zone.tags.len() {
+        let tag = s.zones[new].zone.tags[j]
+        // Single-voice tags are handled by stops.
+        if tag.limit <= 1 || tag.limit.to_u64() > SAMPLED_VOICES { continue }
+        let count = 0u32
+        let oldest = s.presses
+        for i in 0..s.voices.len() {
+            let v = s.voices[i]
+            if !v.used || v.fading || (v.amp.phase == .Release && s.zones[v.zone].zone.release_on_stop) { continue }
+            if !s.zones[v.zone].zone.tags.view_of().any({ t => t.id == tag.id }) { continue }
+            oldest = std.num.min(oldest, v.press)
+            count += 1
+        }
+        if count < tag.limit || oldest == s.presses { continue }
+        for i in 0..s.voices.len() {
+            let v = s.voices[i]
+            if v.used && v.press == oldest && s.zones[v.zone].zone.tags.view_of().any({ t => t.id == tag.id }) {
+                s.stop_zone(i, values)
+            }
+        }
+    }
+}
+
+priv fn Sampled.stop_zone(mut s: Sampled, i: u64, values: Values) {
+    if s.zones[s.voices[i].zone].zone.release_on_stop { s.let_go(i, values) }
+    else { s.voices[i].fading = true }
 }
 
 /// A free slot. When all voices are busy the quietest released one fades out, or the oldest if every key is down.

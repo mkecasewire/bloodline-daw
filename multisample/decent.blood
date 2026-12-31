@@ -7,6 +7,7 @@ pub struct DecentSettings {
     pub blends: Map<u64, Vec<u64>> = Map.new<u64, Vec<u64>>()
     pub reverb: Option<f64> = .None
     pub level: Option<f64> = .None
+    pub effects: Vec<DecentEffect> = []
 }
 
 struct DsTag {
@@ -73,18 +74,17 @@ priv fn ds_volume(text: str) -> f64 fails { Error } {
     ds_value(value, 0.0, 1000.0)?
 }
 
-@derive(Copy)
 priv struct DsGroup {
     low: u8 = 0, high: u8 = 127, soft: u8 = 0, loud: u8 = 127, root: u8 = 60
     gain: f64 = 1.0, pan: f64 = 0.0, tune: f64 = 0.0
     start: u64 = 0, end: Option<u64> = .None
     looping: bool = false, first: Option<u64> = .None, stop: Option<u64> = .None, fade: u64 = 0
     amp: Envelope = Envelope {}
-    turn: u64 = 0, rounds: u64 = 0, release: bool = false
+    play: DsPlay = DsPlay {}
 }
 
-priv fn ds_group(parent: DsGroup, tag: DsTag, mut lost: Tally) -> DsGroup fails { Error } {
-    let g = parent
+priv fn ds_group(parent: DsGroup, tag: DsTag, mut rules: DsRules, mut lost: Tally) -> DsGroup fails { Error } {
+    let g = parent.clone()
     let keys: Vec<str> = []
     tag.attrs.for_each { key, _ => keys.push(key.clone()) }
     for key in keys {
@@ -97,26 +97,19 @@ priv fn ds_group(parent: DsGroup, tag: DsTag, mut lost: Tally) -> DsGroup fails 
             "rootNote" => g.root = ds_key(text)?
             "volume" => g.gain *= ds_volume(text)?
             "pan" => g.pan = ds_value(text, -100.0, 100.0)? / 100.0
-            "tuning" => g.tune += 100.0 * ds_value(text, -96.0, 96.0)?
-            "start" => g.start = ds_value(text, 0.0, 4294967295.0)?.to_u64()
-            "end" => if text != "-1" { g.end = .Some(ds_value(text, 0.0, 4294967295.0)?.to_u64()) }
+            "tuning" | "groupTuning" => if key == "groupTuning" || !tag.attrs.contains("groupTuning") { g.tune += 100.0 * ds_value(text, -96.0, 96.0)? }
+            "start" => g.start = ds_frame(text)?
+            "end" => g.end = if text == "-1" { .None } else { .Some(ds_frame(text)?) }
             "loopEnabled" => g.looping = text == "true" || text == "1"
-            "loopStart" => g.first = .Some(ds_value(text, 0.0, 4294967295.0)?.to_u64())
-            "loopEnd" => g.stop = .Some(ds_value(text, 0.0, 4294967295.0)?.to_u64())
-            "loopCrossfade" => g.fade = ds_value(text, 0.0, 4294967295.0)?.to_u64()
+            "loopStart" => g.first = .Some(ds_frame(text)?)
+            "loopEnd" => g.stop = .Some(ds_frame(text)?)
+            "loopCrossfade" => g.fade = ds_frame(text)?
             "attack" | "ampEnvAttack" => g.amp.attack = ds_value(text, 0.0, 1000.0)?
             "decay" | "ampEnvDecay" => g.amp.decay = ds_value(text, 0.0, 1000.0)?
             "sustain" | "ampEnvSustain" => g.amp.sustain = ds_value(text, 0.0, 1.0)?
             "release" | "ampEnvRelease" => g.amp.release = ds_value(text, 0.0, 1000.0)?
-            "seqPosition" => g.turn = ds_value(text, 1.0, 1000.0)?.to_u64()
-            "seqLength" => g.rounds = ds_value(text, 1.0, 1000.0)?.to_u64()
-            "seqMode" => if text != "round_robin" && text != "always" { lost.add(text) }
-            "trigger" => {
-                g.release = text == "release"
-                if !g.release && text != "attack" { lost.add("trigger=$text") }
-            }
-            "path" | "name" | "groupName" | "tags" | "id" | "enabled" => ()
-            _ => lost.add(key)
+            "path" | "name" | "groupName" | "id" | "enabled" => ()
+            _ => ds_rule(mut g.play, key, text, tag.name == "sample", mut rules, mut lost)?
         }
     }
     g
@@ -127,7 +120,7 @@ struct DsReader {
     settings: DecentSettings = DecentSettings {}
     files: Map<str, u64> = Map.new<str, u64>()
     lost: Tally = Tally {}
-    rounds: u64 = 1
+    rules: DsRules = DsRules {}
     tone: Option<f64> = .None
     moves: DsMoves = DsMoves {}
 }
@@ -135,15 +128,17 @@ struct DsReader {
 priv fn ds_sample(mut r: DsReader, home: str, g: DsGroup, tag: DsTag) fails { Error } {
     let .Some(path) = safe_path(home, tag.attrs.lookup("path") ?? "") else { fail .Damaged }
     if g.low > g.high || g.soft > g.loud || (g.end is .Some(end) && end <= g.start) { fail .Damaged }
-    let looped = g.looping && !g.release
+    let looped = g.looping && g.play.trigger != .Release
     // Unspecified endpoints come from the WAV markers or the whole recording in zone_words.
     let first = g.first ?? g.start
     let stop = g.stop ?? g.end ?? std.u64.MAX
     if looped && (stop <= first || first < g.start || (g.end is .Some(end) && stop > end)) { fail .Damaged }
-    if g.rounds != 0 && g.turn > g.rounds { fail .Damaged }
+    if g.play.mode != .Always && g.play.length != 0 && g.play.turn > g.play.length { fail .Damaged }
     if r.instrument.zones.len() >= MAX_ZONES { fail .Limit }
-    let blend = looped && g.fade > 0 && g.first.is_some() && g.stop.is_some()
-    if looped && g.fade > 0 && !blend { r.lost.add("loopCrossfade") }
+    let requested = looped && g.fade > 0 && g.play.blend != .Off
+    let blend = requested && g.first.is_some() && g.stop.is_some()
+    if blend && g.play.blend == .Power { r.lost.add("loopCrossfadeMode") }
+    if requested && !blend { r.lost.add("loopCrossfade") }
     let key = if blend { "$path\n${first}:${stop}:${g.fade}" } else { path.clone() }
     let index = r.files.lookup(key) ?? r.instrument.recordings.len()
     if index == r.instrument.recordings.len() {
@@ -151,15 +146,14 @@ priv fn ds_sample(mut r: DsReader, home: str, g: DsGroup, tag: DsTag) fails { Er
         r.files.insert(move key, index)
         r.instrument.recordings.push(Recording { name: file_name(path), source: .File { path } })
     }
-    r.rounds = std.num.max(r.rounds, g.turn)
-    r.instrument.zones.push(Zone {
+    let z = Zone {
         recording: index, key_low: g.low, key_high: g.high, velocity_low: g.soft, velocity_high: g.loud
         root: g.root.to_f64(), gain: limit(g.gain, 0.0, 1000.0), pan: g.pan, tune: g.tune, amp: g.amp
         start: g.start, end: g.end, loop_start: if looped { g.first } else { .None }, loop_end: if looped { g.stop } else { .None }
-        loop_kind: if g.release { .OneShot } else if looped { .Always } else { .Off }
-        trigger: if g.release { .Release } else { .Attack }
-        round_length: if g.turn == 0 { 1 } else { g.rounds }, round_place: if g.turn == 0 { 0 } else { g.turn - 1 }
-    })
+        loop_kind: if g.play.trigger == .Release { .OneShot } else if looped { .Always } else { .Off }
+    }
+    ds_apply(mut r.rules, g.play, mut z, r.instrument.zones.len())
+    r.instrument.zones.push(move z)
 }
 
 // Recognise direct controls only. A scripted or labelled control with no matching setting is listed once.
@@ -213,15 +207,18 @@ priv fn ds_read(home: str, s: str) -> Loaded fails { Error } {
         if stack.is_empty() {
             if seen || tag.name != "DecentSampler" { fail .Damaged }
             seen = true
+        } else if tag.name == "tag" && parent == "tags" {
+            ds_declare(mut r.rules, tag)?
         } else if tag.name == "groups" && parent == "DecentSampler" {
-            groups = ds_group(DsGroup {}, tag, mut r.lost)?
+            groups = ds_group(DsGroup {}, tag, mut r.rules, mut r.lost)?
         } else if tag.name == "group" && parent == "groups" {
-            group = ds_group(groups, tag, mut r.lost)?
+            r.rules.scope = r.instrument.zones.len() + 1
+            group = ds_group(groups, tag, mut r.rules, mut r.lost)?
         } else if tag.name == "sample" && parent == "group" {
             // A bad setting in one sample need not cost the rest of an instrument.
             let path = tag.attrs.lookup("path") ?? ""
             if safe_path(home, path).is_none() { fail .Damaged }
-            match try ds_group(group, tag, mut r.lost) {
+            match try ds_group(group, tag, mut r.rules, mut r.lost) {
                 .Ok(zone) => match try ds_sample(mut r, home, zone, tag) {
                     .Ok(_) => r.moves.settle(tag)
                     .Err(.Damaged) => r.lost.add(path)
@@ -231,24 +228,46 @@ priv fn ds_read(home: str, s: str) -> Loaded fails { Error } {
                 .Err(e) => fail e
             }
         } else if taken {
-        } else if tag.name == "effect" {
+        } else if tag.name == "effect" && parent == "effects" {
+            let grand = if stack.len() >= 2 { stack[stack.len() - 2].clone() } else { "" }
+            if grand == "group" {
+                let raw_type = (tag.attrs.lookup("type") ?? "").trim()
+                let label = if raw_type.is_empty() { "group effect" } else { "group $raw_type" }
+                r.lost.add(label)
+            } else if grand == "DecentSampler" {
+                if ds_effect(tag, mut r.lost) is .Some(fx) {
+                    if fx.kind is .Reverb { wet, .. } { r.settings.reverb = .Some(wet) }
+                    r.settings.effects.push(fx)
+                    r.moves.track_effects.push(std.u64.saturating_sub(r.moves.effect, 1))
+                }
+            } else {
+                r.lost.add("group effect")
+            }
+        } else if tag.name == "labeled-knob" || tag.name == "knob" || tag.name == "effect" || tag.name == "control" {
             ds_control(mut r, tag)
         } else if tag.name == "modulator" || tag.name == "script" { r.lost.add(tag.name) }
         if !tag.empty { stack.push(tag.name.clone()) }
     }
     if !stack.is_empty() || !seen { fail .Damaged }
-    ds_apply(mut r)
+    ds_finish(r.rules, mut r.instrument.zones)
+    ds_apply_moves(mut r)
     if r.instrument.zones.is_empty() { fail .Empty }
     if r.tone is .Some(hz) && r.instrument.zones.any({ z => z.filter.is_none() }) {
         let amount = 1200.0 * std.f64.ln(1100.0) / std.f64.ln(2.0)
         let start = std.f64.ln(hz / 20.0) / std.f64.ln(1100.0)
-        r.instrument.choices.sliders.push(Slider { name: "Tone", start })
+        let routed = false
+        let kept_group = false
         for z in mut r.instrument.zones {
-            if z.filter.is_some() { continue }
-            z.filter = .Some(Filter { cutoff: 20.0 })
-            z.routes.push(Route { source: 1, target: .Cutoff, amount })
+            if z.filter.is_some() {
+                kept_group = true
+            } else {
+                z.filter = .Some(Filter { cutoff: 20.0 })
+                z.routes.push(Route { source: 1, target: .Cutoff, amount })
+                routed = true
+            }
         }
+        if routed { r.instrument.choices.sliders.push(Slider { name: "Tone", start }) }
+        if kept_group { r.lost.add("tone with group filter") }
     }
-    for z in mut r.instrument.zones { if z.round_length == 0 { z.round_length = r.rounds } }
     Loaded { instrument: move r.instrument, left_out: r.lost.list(), decent: move r.settings }
 }

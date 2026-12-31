@@ -73,6 +73,7 @@ struct DsMoves {
     movers: Vec<DsMover> = []
     controllers: Vec<DsController> = []
     filters: Vec<DsFilter> = []
+    track_effects: Vec<u64> = []
     effect: u64 = 0
     binds: u64 = 0
     homes: Vec<DsHome> = []
@@ -259,20 +260,32 @@ fn DsMoves.see(mut m: DsMoves, above: [str], tag: DsTag, mut lost: Tally) -> boo
         }
         "effects" => { m.effect = 0; return false }
         "effect" => {
+            if parent != "effects" { return false }
+            let grand: view str = if above.len >= 2 { above[above.len - 2] } else { "" }
+            let is_group = grand == "group"
+            let is_whole = grand == "DecentSampler"
+            if !is_group && !is_whole { return false }
             let place = m.effect
             m.effect += 1
             let name = tag.word("type")
             let .Some(kind) = ds_filter_kind(name) else { return false }
-            let group = if above.any({ x => x == "group" }) { Option.Some(m.groups - 1) } else { Option<u64>.None }
-            let .Some(hz) = tag.number(["frequency"]) else { lost.add(name); return true }
-            if hz < DS_LOWEST || hz > DS_HIGHEST { lost.add(name); return true }
-            if !tag.is_on() { return true }
+            if is_group && m.groups == 0 { return false }
+            let group = if is_group { Option.Some(m.groups - 1) } else { Option<u64>.None }
+            let .Some(hz) = tag.number(["frequency"]) else {
+                if is_group { lost.add(name) }
+                return is_group
+            }
+            if hz < DS_LOWEST || hz > DS_HIGHEST {
+                if is_group { lost.add(name) }
+                return is_group
+            }
+            if !tag.is_on() { return is_group }
             if m.filters.len() == DS_FILTERS { fail .Limit }
             // The peak of a filter with this Q, against one that is flat.
             let q = limit(tag.number(["resonance", "Q", "q"]) ?? 0.7071, 0.05, 100.0)
             let resonance = std.f64.max(0.0, 20.0 * std.f64.log10(q * 1.4142135623730951))
             m.filters.push(DsFilter { group, place, name, filter: Filter { kind, cutoff: hz, resonance: if resonance < 0.01 { 0.0 } else { resonance } } })
-            return true
+            return is_group
         }
         "modulators" | "midi" => return true
         "lfo" | "envelope" => {
@@ -381,7 +394,7 @@ fn DsMoves.settle(mut m: DsMoves, sample: DsTag) {
 // Applying
 
 /// Makes sliders, routes, LFOs and playing styles of everything that was read, once all zones are there.
-priv fn ds_apply(mut r: DsReader) {
+priv fn ds_apply_moves(mut r: DsReader) {
     let m = std.mem.replace(mut r.moves, DsMoves {})
     // Filters inside groups. A zone has one.
     for f in m.filters {
@@ -415,16 +428,17 @@ priv fn ds_apply(mut r: DsReader) {
         }
         if others && styled == .Some(i) { r.lost.add(c.tag.title()) }
     }
-    // What is left of the filters of the whole instrument.
+    // Drop whole-instrument filters that were moved onto zones; leave unbound ones on the track.
     let used = false
     for h in m.homes { if h.taken.contains(ds_mark(.Cutoff, 0)) { used = true } }
-    for f in m.filters {
-        if f.group.is_some() { continue }
-        let bound = m.homes.any({ h => h.taken.contains(DS_FILTER + f.place) })
-        if bound { continue }
-        if used && r.instrument.zones.any({ z => z.filter.is_none() }) {
-            for z in mut r.instrument.zones { if z.filter.is_none() { z.filter = .Some(f.filter.clone()) } }
-        } else if !used && f.filter.kind is .Low1 | .Low2 | .Low4 { r.tone = .Some(f.filter.cutoff) } else { r.lost.add(f.name) }
+    let old_effects = std.mem.replace(mut r.settings.effects, [])
+    let ei: u64 = 0
+    for fx in old_effects {
+        let place = if ei < m.track_effects.len() { m.track_effects[ei] } else { std.u64.MAX }
+        if !m.homes.any({ h => h.taken.contains(DS_FILTER + place) }) {
+            r.settings.effects.push(fx.clone())
+        }
+        ei += 1
     }
     if used { r.tone = .None }
     for i in 0..m.homes.len() {

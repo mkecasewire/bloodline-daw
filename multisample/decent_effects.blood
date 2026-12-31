@@ -1,0 +1,215 @@
+/// Decent Sampler `<effects>` reader.
+/// Ported by hand from DerpcatMusic/KONTRA `crates/format/decentsampler/src/effects.rs` (Apache License 2.0,
+/// commit `e87515297ac3c98a1aae20c9fced728fa9c9b7be`) and changed to produce Bloodline effect descriptions.
+/// See `multisample/NOTICE` and `multisample/LICENSE-Apache-2.0.txt`.
+namespace multisample
+
+/// Tempo-synced delay times in quarter-note beats for Decent Sampler `musical_time` values `0..=20` (`1/64T` .. `1D`).
+pub const DS_MUSICAL_BEATS: [f64; 21] = [
+    1.0 / 24.0, 1.0 / 16.0, 1.0 / 12.0, 3.0 / 32.0, 1.0 / 8.0, 1.0 / 6.0, 3.0 / 16.0,
+    1.0 / 4.0, 1.0 / 3.0, 3.0 / 8.0, 1.0 / 2.0, 2.0 / 3.0, 3.0 / 4.0, 1.0,
+    4.0 / 3.0, 3.0 / 2.0, 2.0, 8.0 / 3.0, 3.0, 4.0, 6.0,
+]
+
+/// Parsed parameters for one Decent Sampler `<effect>` element.
+@derive(Eq)
+pub enum DecentEffectKind {
+    LowPass { hz: f64, resonance: f64, poles: u32 }
+    HighPass { hz: f64, resonance: f64 }
+    BandPass { hz: f64, resonance: f64 }
+    Notch { hz: f64, q: f64 }
+    Peak { hz: f64, q: f64, gain_db: f64 }
+    LowShelf { hz: f64, q: f64, gain_db: f64 }
+    HighShelf { hz: f64, q: f64, gain_db: f64 }
+    Reverb { room_size: f64, damping: f64, wet: f64, dry: f64 }
+    Delay { seconds: f64, beats: Option<f64>, feedback: f64, cutoff_hz: f64, stereo_offset: f64, wet: f64, dry: f64 }
+    Chorus { rate_hz: f64, depth: f64, mix: f64 }
+    Phaser { center_hz: f64, depth: f64, feedback: f64, rate_hz: f64, mix: f64 }
+    PitchShift { semitones: f64, mix: f64 }
+    WaveFolder { drive: f64, threshold: f64 }
+    WaveShaper { drive: f64, output: f64 }
+    BitCrusher { bits: f64, factor: f64, mix: f64 }
+    Compressor { threshold_db: f64, ratio: f64, attack_ms: f64, release_ms: f64, makeup_db: f64 }
+    Gain { db: f64 }
+}
+
+/// One instrument-level effect in file order, with its `enabled` switch.
+@derive(Eq)
+pub struct DecentEffect {
+    pub enabled: bool = true
+    pub kind: DecentEffectKind
+}
+
+priv fn ds_clamp(tag: DsTag, name: str, def: f64, low: f64, high: f64) -> f64 {
+    let raw = number(tag.attrs.lookup(name) ?? "") ?? def
+    std.f64.clamp(raw, low, high)
+}
+
+priv fn ds_enabled(tag: DsTag) -> bool {
+    let text = std.text.lower((tag.attrs.lookup("enabled") ?? "").trim())
+    !(text == "false" || text == "0" || text == "no")
+}
+
+priv fn ds_attr_q(tag: DsTag) -> f64 {
+    let text = tag.attrs.lookup("q") ?? tag.attrs.lookup("Q") ?? ""
+    std.f64.clamp(number(text.trim()) ?? 0.7, 0.01, 18.0)
+}
+
+priv fn ds_eq_gain_db(tag: DsTag) -> f64 {
+    let text = tag.attrs.lookup("gain") ?? ""
+    let .Some(g) = number(text.trim()) else { return 0.0 }
+    let unit = std.text.lower((tag.attrs.lookup("gainUnit") ?? "").trim())
+    if unit == "linear" {
+        if g <= 0.0001 { return -80.0 }
+        std.f64.clamp(20.0 * std.f64.log10(g), -80.0, 20.0)
+    } else {
+        std.f64.clamp(g, -80.0, 20.0)
+    }
+}
+
+priv fn ds_effect_gain_db(tag: DsTag) -> f64 {
+    let unit = std.text.lower((tag.attrs.lookup("levelUnit") ?? "").trim())
+    let linear = unit == "linear"
+    let raw = (tag.attrs.lookup("level") ?? "").trim()
+    if raw.is_empty() { return if linear { -6.0206 } else { -6.0 } }
+    let lower = std.text.lower(raw)
+    if lower.ends_with("db") {
+        return std.f64.clamp(number(lower[0..lower.len() - 2].trim()) ?? 0.0, -96.0, 24.0)
+    }
+    let .Some(v) = number(lower) else { return 0.0 }
+    if linear {
+        if v <= 0.00001 { -96.0 } else { std.f64.clamp(20.0 * std.f64.log10(v), -96.0, 24.0) }
+    } else {
+        std.f64.clamp(v, -96.0, 24.0)
+    }
+}
+
+/// Reads an `<effect>` element inside `<DecentSampler><effects>`.
+/// Leaves `convolution` and unknown types in `lost` once each by file name.
+pub fn ds_effect(tag: DsTag, mut lost: Tally) -> Option<DecentEffect> {
+    let raw_type = (tag.attrs.lookup("type") ?? "").trim()
+    let kind = std.text.lower(raw_type)
+    let enabled = ds_enabled(tag)
+    let out: DecentEffectKind = match kind {
+        "lowpass" | "lowpass_4pl" | "lowpass_2pl" => {
+            let hz = ds_clamp(tag, "frequency", 22000.0, 20.0, 22000.0)
+            let resonance = ds_clamp(tag, "resonance", 0.7, 0.01, 5.0)
+            let poles: u32 = if kind == "lowpass_4pl" { 4 } else { 2 }
+            .LowPass { hz, resonance, poles }
+        }
+        "lowpass_1pl" => {
+            let hz = ds_clamp(tag, "frequency", 22000.0, 20.0, 22000.0)
+            let resonance = ds_clamp(tag, "resonance", 0.7, 0.01, 5.0)
+            .LowPass { hz, resonance, poles: 1 }
+        }
+        "highpass" => .HighPass {
+            hz: ds_clamp(tag, "frequency", 22000.0, 20.0, 22000.0)
+            resonance: ds_clamp(tag, "resonance", 0.7, 0.01, 5.0)
+        }
+        "bandpass" => .BandPass {
+            hz: ds_clamp(tag, "frequency", 22000.0, 20.0, 22000.0)
+            resonance: ds_clamp(tag, "resonance", 0.7, 0.01, 5.0)
+        }
+        "notch" => .Notch {
+            hz: ds_clamp(tag, "frequency", 10000.0, 20.0, 22000.0)
+            q: ds_attr_q(tag)
+        }
+        "peak" => .Peak {
+            hz: ds_clamp(tag, "frequency", 10000.0, 20.0, 22000.0)
+            q: ds_attr_q(tag)
+            gain_db: ds_eq_gain_db(tag)
+        }
+        "low_shelf" => .LowShelf {
+            hz: ds_clamp(tag, "frequency", 200.0, 20.0, 22000.0)
+            q: ds_attr_q(tag)
+            gain_db: ds_eq_gain_db(tag)
+        }
+        "high_shelf" => .HighShelf {
+            hz: ds_clamp(tag, "frequency", 5000.0, 20.0, 22000.0)
+            q: ds_attr_q(tag)
+            gain_db: ds_eq_gain_db(tag)
+        }
+        "reverb" => {
+            let wet = if tag.attrs.contains("wetLevel") { ds_clamp(tag, "wetLevel", 0.0, 0.0, 1.0) } else { ds_clamp(tag, "mix", 0.0, 0.0, 1.0) }
+            let dry = if tag.attrs.contains("dryLevel") { ds_clamp(tag, "dryLevel", 1.0 - wet, 0.0, 1.0) } else { 1.0 - wet }
+            .Reverb {
+                room_size: ds_clamp(tag, "roomSize", 0.7, 0.0, 1.0)
+                damping: ds_clamp(tag, "damping", 0.3, 0.0, 1.0)
+                wet
+                dry
+            }
+        }
+        "delay" => {
+            let raw_time = number((tag.attrs.lookup("delayTime") ?? "").trim()) ?? 0.7
+            let fmt = std.text.lower((tag.attrs.lookup("delayTimeFormat") ?? "").trim())
+            let (seconds, beats): (f64, Option<f64>) = if fmt == "musical_time" {
+                let idx = std.f64.clamp(std.f64.round(raw_time), 0.0, 20.0).to_u64()
+                (0.5, .Some(DS_MUSICAL_BEATS[idx]))
+            } else {
+                if !fmt.is_empty() && fmt != "seconds" { lost.add("delayTimeFormat=$fmt") }
+                (std.f64.clamp(raw_time, 0.001, 20.0), .None)
+            }
+            let wet = ds_clamp(tag, "wetLevel", 0.5, 0.0, 1.0)
+            let dry = if tag.attrs.contains("dryLevel") { ds_clamp(tag, "dryLevel", 1.0 - wet, 0.0, 1.0) } else { 1.0 - wet }
+            .Delay {
+                seconds
+                beats
+                feedback: ds_clamp(tag, "feedback", 0.2, 0.0, 0.99)
+                cutoff_hz: ds_clamp(tag, "feedbackCutoff", 22000.0, 20.0, 22000.0)
+                stereo_offset: ds_clamp(tag, "stereoOffset", 0.0, -1.0, 1.0)
+                wet
+                dry
+            }
+        }
+        "chorus" => .Chorus {
+            rate_hz: std.f64.max(0.01, ds_clamp(tag, "modRate", 0.2, 0.0, 20.0))
+            depth: ds_clamp(tag, "modDepth", 0.2, 0.0, 1.0)
+            mix: ds_clamp(tag, "mix", 0.5, 0.0, 1.0)
+        }
+        "phaser" => .Phaser {
+            center_hz: ds_clamp(tag, "centerFrequency", 400.0, 20.0, 20000.0)
+            depth: ds_clamp(tag, "modDepth", 0.2, 0.0, 1.0)
+            feedback: ds_clamp(tag, "feedback", 0.7, -0.99, 0.99)
+            rate_hz: ds_clamp(tag, "modRate", 0.2, 0.0, 10.0)
+            mix: ds_clamp(tag, "mix", 0.5, 0.0, 1.0)
+        }
+        "pitch_shift" => .PitchShift {
+            semitones: ds_clamp(tag, "pitchShift", 0.0, -24.0, 24.0)
+            mix: ds_clamp(tag, "mix", 0.5, 0.0, 1.0)
+        }
+        "wave_folder" => .WaveFolder {
+            drive: ds_clamp(tag, "drive", 1.0, 1.0, 100.0)
+            threshold: ds_clamp(tag, "threshold", 0.25, 0.001, 10.0)
+        }
+        "wave_shaper" => .WaveShaper {
+            drive: ds_clamp(tag, "drive", 1.0, 0.0, 1000.0)
+            output: ds_clamp(tag, "outputLevel", 0.1, 0.0, 8.0)
+        }
+        "bit_crusher" => .BitCrusher {
+            bits: ds_clamp(tag, "bitDepth", 24.0, 1.0, 24.0)
+            factor: ds_clamp(tag, "sampleRateReduction", 1.0, 1.0, 32.0)
+            mix: ds_clamp(tag, "mix", 1.0, 0.0, 1.0)
+        }
+        "compressor" => {
+            let input_db = ds_clamp(tag, "inputGain", 0.0, -24.0, 24.0)
+            .Compressor {
+                threshold_db: std.f64.clamp(ds_clamp(tag, "threshold", -12.0, -60.0, 0.0) - input_db, -60.0, 0.0)
+                ratio: ds_clamp(tag, "ratio", 4.0, 1.0, 20.0)
+                attack_ms: ds_clamp(tag, "attack", 5.0, 0.1, 200.0)
+                release_ms: ds_clamp(tag, "release", 100.0, 5.0, 2000.0)
+                makeup_db: std.f64.clamp(ds_clamp(tag, "outputGain", 0.0, -24.0, 24.0) + input_db, -24.0, 24.0)
+            }
+        }
+        "gain" => .Gain { db: ds_effect_gain_db(tag) }
+        "convolution" => {
+            lost.add("convolution")
+            return .None
+        }
+        _ => {
+            let label = if raw_type.is_empty() { tag.attrs.lookup("label") ?? "effect" } else { raw_type }
+            lost.add(label)
+            return .None
+        }
+    }
+    .Some(DecentEffect { enabled, kind: out })
+}

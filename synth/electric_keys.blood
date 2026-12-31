@@ -1,0 +1,154 @@
+/// Electric keys. A cantilever's second mode is (4.694 / 1.875)^2 times its first.
+/// A triangular pluck excites string modes in proportion to sin(n*pi*x)/n^2.
+/// The pickup hears velocity. Expanding its response about the resting gap gives
+/// position times velocity (octave) and squared position times velocity (third).
+namespace synth
+
+priv const EK_VOICES: u64 = 24
+
+struct ElectricVoice {
+    model: u32 = 0
+    phase: f64 = 0.0
+    mode: f64 = 0.0
+    step: f64 = 0.0
+    offset: f64 = 0.0
+    blow: f64 = 0.0
+    bright: f64 = 1.0
+    fall: f64 = 1.0
+    second: f64 = 0.0
+    third: f64 = 0.0
+    tip: f64 = 0.0
+    lifted: bool = false
+    noise: f32 = 0.0
+    random: u64 = 0
+}
+
+struct ElectricKeys {
+    voices: Vec<ElectricVoice>
+    rate: f64
+    amp: Rates
+    foot: f64 = 0.0
+    lift: f32 = 0.0
+    quiet: f32
+    turn: f64 = 0.0
+    speed: f64 = 0.0
+    width: f64 = 0.0
+    drive: f64 = 0.0
+    speaker: f64 = 0.0
+    low: f64 = 0.0
+    high: f64 = 0.0
+    bass: f64
+    treble: f64
+}
+
+fn ElectricKeys.new(rate: f64) -> ElectricKeys {
+    ElectricKeys {
+        rate, voices: Vec.from_fn(EK_VOICES * 2) { _ => ElectricVoice {} }
+        amp: Rates.new(0.002, 6.0, 0.19, rate), quiet: fall(0.055 * rate).to_f32()
+        bass: 1.0 - std.f64.exp(-std.f64.TAU * 95.0 / rate)
+        treble: 1.0 - std.f64.exp(-std.f64.TAU * 3600.0 / rate)
+    }
+}
+
+priv fn ElectricKeys.read(mut e: ElectricKeys, v: Values) {
+    let model = v.target(catalog.EK_MODEL)
+    let release = v.now(catalog.EK_DAMP) * (if model == 2.0 { 0.45 } else { 1.0 })
+    e.amp = Rates.new(0.003 - 0.0025 * v.now(catalog.EK_HAMMER), v.now(catalog.EK_RING), release, e.rate)
+    e.amp.release += (e.amp.decay - e.amp.release) * e.foot
+    e.lift = (0.11 * v.now(catalog.EK_NOISE)).to_f32()
+    e.speed = v.now(catalog.EK_RATE) / e.rate
+    e.width = v.now(catalog.EK_TREMOLO) * v.now(catalog.EK_DEPTH)
+    e.drive = v.now(catalog.EK_DRIVE) * v.now(catalog.EK_GRIT)
+    e.speaker = v.now(catalog.EK_SPEAKER)
+}
+
+fn ElectricKeys.start(mut e: ElectricKeys, slot: u64, n: Note, v: Values) {
+    e.read(v)
+    let model = v.target(catalog.EK_MODEL).to_u32()
+    let hardness = v.now(catalog.EK_HAMMER)
+    let offset = catalog.chance(EKEYS, n.pitch.to_u64()) * v.now(catalog.EK_WEAR) / 100.0
+    let life = if model == 0 { 0.55 } else if model == 1 { 1.1 } else { 2.0 }
+    let t = ElectricVoice {
+        model, offset, blow: (0.18 + 0.82 * hardness) * (0.12 + 0.88 * n.velocity)
+        fall: fall(e.rate * life), random: audio.hash_event_seed(NOISE_SEED, EKEYS, n.pitch)
+    }
+    t.tune(n, v, e.rate)
+    e.voices[slot] = move t
+}
+
+// Remove modes as they approach Nyquist, including during bends.
+priv fn ek_band(x: f64) -> f64 { std.f64.clamp((0.49 - x) / 0.08, 0.0, 1.0) }
+
+priv fn ElectricVoice.tune(mut t: ElectricVoice, n: Note, v: Values, rate: f64) {
+    t.step = std.f64.min(0.47, 440.0 / rate * std.f64.exp2((n.place + n.bend(v) + t.offset - 69.0) / 12.0))
+    let gap = 1.0 - v.now(catalog.EK_GAP)
+    let height = 2.0 * v.now(catalog.EK_HEIGHT) - 1.0
+    let reach = n.velocity * (0.3 + 1.1 * gap) * std.f64.exp2(n.finger.now.push())
+    t.second = ek_band(2.0 * t.step) * height * reach * 0.54
+    t.third = ek_band(3.0 * t.step) * reach * reach * 0.15
+    t.tip = ek_band(6.267 * t.step) * t.blow * 0.45
+}
+
+fn ElectricKeys.tick(mut e: ElectricKeys, mut notes: Notes, mut v: Values) {
+    e.read(v)
+    aim_gains(mut notes, mut v, EKEYS, TICK.to_f64())
+    for i in 0..notes.slots.len() {
+        let n = notes.slots[i]
+        if n.used { e.voices[i].tune(n, v, e.rate) }
+    }
+}
+
+priv fn ElectricVoice.tone(mut t: ElectricVoice, envelope: f64) -> f64 {
+    let x = audio.fast_sin01(t.phase.to_f32()).to_f64()
+    let octave = audio.fast_sin01(std.f64.fract(2.0 * t.phase).to_f32()).to_f64()
+    let third = x * (3.0 - 4.0 * x * x)
+    let y = x + envelope * (t.second * octave + t.third * envelope * third)
+    let hit = t.bright * t.blow
+    if t.model == 0 {
+        y += t.bright * t.tip * audio.fast_sin01(t.mode.to_f32()).to_f64()
+        t.mode = std.f64.fract(t.mode + 6.267 * t.step)
+    } else if t.model == 1 {
+        // The reed passes the edge of a plate, making a distinctly asymmetric pulse.
+        y += hit * (0.56 * octave * ek_band(2.0 * t.step) + 0.37 * third * ek_band(3.0 * t.step))
+    } else {
+        // Plucked at one fifth of the length, so the fifth harmonic is absent.
+        let fourth = audio.fast_sin01(std.f64.fract(4.0 * t.phase).to_f32()).to_f64()
+        y += hit * (0.81 * octave * ek_band(2.0 * t.step) + 0.54 * third * ek_band(3.0 * t.step) + 0.25 * fourth * ek_band(4.0 * t.step))
+    }
+    t.phase = std.f64.fract(t.phase + t.step)
+    t.bright *= t.fall
+    y
+}
+
+fn ElectricKeys.render(mut e: ElectricKeys, mut notes: Notes, at: u64, mut left: [f32], mut right: [f32]) {
+    let bus = [0.0f64; 8]
+    for slot in 0..notes.slots.len() {
+        let n = notes.slots[slot]
+        if !n.used { continue }
+        let t = e.voices[slot]
+        if !n.held && !n.fading && !t.lifted { t.lifted = true; t.noise = e.lift }
+        for k in 0..left.len() {
+            let a = n.step(e.amp, 0.0, notes.fade_step)
+            let y = t.tone(n.envelope.level)
+            if t.noise > 0.000001 {
+                y += (audio.rng_bipolar(mut t.random) * t.noise).to_f64()
+                t.noise *= e.quiet
+            }
+            bus[k] += a * (n.gain + n.gain_step * (at + k).to_f64()) * y
+            if !n.used { break }
+        }
+        notes.slots[slot] = n
+        e.voices[slot] = move t
+    }
+    for k in 0..left.len() {
+        let x = 0.34 * bus[k]
+        let driven = x * (1.0 + 0.6 * e.drive) / (1.0 + 1.8 * e.drive * x.abs())
+        e.low += e.bass * (driven - e.low)
+        e.high += e.treble * (driven - e.low - e.high)
+        let y = driven + e.speaker * (e.high - driven)
+        let side = 0.85 * e.width * audio.fast_sin01(e.turn.to_f32()).to_f64()
+        e.turn = std.f64.fract(e.turn + e.speed)
+        left[k] += (y * (1.0 - side)).to_f32()
+        right[k] += (y * (1.0 + side)).to_f32()
+    }
+}

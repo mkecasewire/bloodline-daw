@@ -26,13 +26,14 @@ test "a Decent Sampler knob on the cutoff of one group moves only that group" {
     assert ds_near(f.cutoff, 100.0, 0.001) && ds_near(ds_moved(d, 1, .Cutoff, 1.0), 4800.0, 0.001)
     // In the middle the file means 850 Hz.
     assert ds_near(f.cutoff * std.f64.exp2(ds_moved(d, 1, .Cutoff, 0.5) / 1200.0), 850.0, 1.0)
-    assert uses(d, "gain") == 1 && d.left_out.len() == 1
+    assert uses(d, "group gain") == 1 && d.left_out.len() == 1
 }
 
 test "a Decent Sampler knob on the filter of the whole instrument stands in for the slider Tone" {
     let knob = "<ui><labeled-knob label='Colour' value='1'><binding type='effect' level='instrument' position='0' parameter='FX_FILTER_FREQUENCY' translation='table' translationTable='0,33;0.5,1000;1,22000'/></labeled-knob></ui>"
     let d = ds_preset("$knob<effects><effect type='lowpass' frequency='22000'/></effects>", ">", ">")
     assert std.text.join([s.name.clone() for s in d.instrument.choices.sliders], ",") == "Colour" && d.left_out.is_empty()
+    assert d.decent.effects.is_empty()
     for z in 0..2u64 {
         let .Some(f) = d.instrument.zones[z].filter else { assert false; return }
         // Within one of the 128 places of a curve: the table bends sharply at 0.5, and its corner lies between two of them.
@@ -42,7 +43,8 @@ test "a Decent Sampler knob on the filter of the whole instrument stands in for 
         }
     }
     let plain = ds_preset("<effects><effect type='lowpass' frequency='2000'/></effects>", ">", ">")
-    assert std.text.join([s.name.clone() for s in plain.instrument.choices.sliders], ",") == "Tone"
+    assert plain.instrument.choices.sliders.is_empty()
+    assert plain.decent.effects.len() == 1 && plain.decent.effects[0].kind is .LowPass { hz, .. } && (hz - 2000.0).abs() < 0.01
 }
 
 test "Decent Sampler knobs move level, pan, tuning and the envelope of all zones, a group or a tag" {

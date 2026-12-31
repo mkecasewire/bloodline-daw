@@ -27,13 +27,14 @@ from top to bottom, and always before the effects on the sound.
 - **Human touch** strums chords and adds small differences, so that nothing sounds like a machine. See below.
 - **Step pattern** plays the keys you hold in a rhythm or a melody of your own. See below.
 - **Hold** keeps notes after you let go. See below.
+- **Smooth chords** lays each chord close to the one before, so that your hand need not. See below.
 - **Follow the chords** has every note fit the chords of the song. See [Chords of the song](chords.md).
 - **Canon** lets up to three voices follow what you play, as in a round. See below.
 
 ## Scale: stay in a scale
 
 Open **FX** on the track, press **+ Add** and choose **Notes › Scale**. Choose the **Tonic** and the **Scale**, and every wrong
-key plays the nearest right one: from your keyboard, from clips and from the launcher, also into a VST3 instrument.
+key plays the nearest right one: from your keyboard, from clips and from the launcher, also into a plugin instrument.
 Clips keep the notes you wrote, so you can change or remove the scale at any time.
 
 - **Drop other keys** makes wrong keys silent instead.
@@ -44,7 +45,7 @@ Clips keep the notes you wrote, so you can change or remove the scale at any tim
 ## Step pattern: rhythms and melodies in steps
 
 Add **Notes › Step pattern** and hold a chord. It plays up to 32 steps in time with the song, over and over. Clips, the launcher
-and VST3 instruments play the same pattern.
+and plugin instruments play the same pattern.
 
 - **Start from a pattern.** The button at the top right has 52: bass lines, arpeggios, chord rhythms and melodies. **Listen** plays one
   with the instrument of the track, over two chords in the key of the song, before you choose it. They fit any chord you
@@ -119,6 +120,23 @@ leave the chord alone. At the top, every key holds.
 
 **Stop**, turning the effect off and choosing another track end all that is held. Changing **Kind of hold** does too. In the
 arrangement, held notes go on at most to the end of the track's last clip, and in the launcher to the end of their clip.
+
+## Smooth chords: move as little as possible
+
+A pianist keeps the notes that two chords share and moves the others by a step. **Smooth chords** does that for you: play every chord
+with the same grip, up and down the keyboard, and each comes out near the one before. The names of the notes stay the same, and only
+their octaves change. Open **FX** on an instrument track, press **+ Add** and choose **Notes › Smooth chords**. It works for
+clips, the launcher and what you play.
+
+- **Lowest key** and **Highest key** set the range of all that comes out. It is never narrower than 11 keys.
+- **Lowest note stays the root** keeps the lowest key you play below the others. It moves to the nearest place too.
+- **Most voices** leaves notes out of large chords: first those that are doubled, then the fifth, then the highest. It never adds any.
+- **Open** spreads the chords wide.
+
+After four beats without a key, the next chord comes out as you play it, moved only if it lies outside the range. The chords after it follow
+from there. A song therefore sounds the same wherever you start it. When you play by hand, starting the song or a jump in it begins afresh as well.
+Keys that you roll one by one are placed as they come, so a rolled chord can lie a little differently from one struck at once. The effect
+is meant for chords: a melody through it stays close to one place.
 
 ## Which notes: choose what plays
 
