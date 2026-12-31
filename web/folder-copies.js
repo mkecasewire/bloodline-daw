@@ -389,6 +389,9 @@ export function createFolderCopies({ host, pick, tell, warn, ask, storage = open
       await enqueue(() => copy())
     },
 
+    /** The handle of the folder, if there is one. */
+    folder: async () => (await storage.get('folder').catch(() => undefined))?.handle,
+
     /** Asks the browser for the folder again, or tries once more. Call it right after a click. */
     async again() {
       const folder = await storage.get('folder')
