@@ -285,8 +285,7 @@ fn wait_panel(mut v: ui.View<Msg>, m: Model) {
                 v.row("bottom", ui.Box { h: px(28.0), gap: 8.0, align: .Center }) { mut v =>
                     let tracks = [track_name(m, a.track) for a in m.rec.armed if a.pick.song.is_none()]
                     let to = if tracks.is_empty() { "Press R on an audio track first." } else if tracks.len() > 2 { "To ${tracks.len()} tracks" } else { "To ${std.text.join(tracks, " and ")}" }
-                    line(mut v, "to", to, 11.0, 0, DIM_TEXT)
-                    v.space()
+                    whole_line(mut v, "to", to, 11.0, 0, DIM_TEXT)
                     button(mut v, "close", "Close", .Plain, 80.0, 28.0, false, Msg.Escape)
                     button(mut v, "go", if busy { "Stop" } else { "Start waiting" }, if busy { .Record } else { .On }, 120.0, 28.0, false, wait_ask(.Toggle))
                 }
