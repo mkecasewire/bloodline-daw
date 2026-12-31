@@ -1,5 +1,5 @@
 /// What the open effect does to the sound: how much it turns down, the level before and after, the spectrum behind the
-/// equaliser's curve, and the curve of the compressor and the gate. The engine measures only the effect that is open.
+/// equaliser's curve. The engine measures only the effect that is open.
 namespace app;
 
 /// Request to the host: measure this effect, or none for 0.
@@ -25,7 +25,6 @@ priv const KEPT_CUTS: u64 = 90
 priv const CUT_RANGE: f64 = 24.0
 /// The quietest level behind the equaliser's curve, in dB.
 priv const SPECTRUM_LOW: f64 = -84.0
-priv const TRANSFER_W: f64 = 300.0
 
 /// The newest values of the open effect.
 pub struct EffectMeters {
@@ -90,7 +89,7 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
     true
 }
 
-priv fn EffectMeters.at(e: EffectMeters, place: u64) -> f64 {
+fn EffectMeters.at(e: EffectMeters, place: u64) -> f64 {
     if e.values.len() == WATCHED { e.values[place].to_f64() } else { if place == CUT { 0.0 } else { SILENT } }
 }
 
@@ -134,9 +133,6 @@ pub fn Model.match_level(mut m: Model) {
 }
 
 // Drawing
-
-/// Whether a drawing stands right of the settings.
-priv fn has_drawing(kind: u32) -> bool { kind == catalog.DUCKER || kind == catalog.COMPRESSOR || kind == catalog.GATE }
 
 priv fn short_level(db: f64) -> str { if db <= SILENT { "\u{2013}" } else { signed(db) } }
 
@@ -191,86 +187,6 @@ pub fn draw_effect_meters(mut v: ui.View<Msg>, m: Model, d: Dock) {
         }
     }
 }
-
-/// How much a compressor or gate with these settings turns down a steady level, in dB. The same curves as in `fx/`, which
-/// this package cannot use.
-pub fn steady_cut(kind: u32, v: [f64], db: f64) -> f64 {
-    if kind == catalog.GATE {
-        return std.f64.min(-v[catalog.GATE_FLOOR], std.f64.max(0.0, v[catalog.GATE_THRESHOLD] - db) * (v[catalog.GATE_RATIO] - 1.0))
-    }
-    let slope = 1.0 - 1.0 / v[catalog.COMP_RATIO]
-    let over = db - v[catalog.COMP_THRESHOLD]
-    let half = v[catalog.COMP_KNEE] / 2.0
-    if over >= half { slope * over } else if over <= -half { 0.0 } else { slope * (over + half) * (over + half) / (4.0 * half) }
-}
-
-/// Level in against level out, with a dot for the level now. Dragging moves the threshold.
-priv fn draw_transfer(mut v: ui.View<Msg>, m: Model, x: session.Device) {
-    let (columns, each) = m.columns(x)
-    let w = std.f64.min(TRANSFER_W, m.w - FILES_W - 24.0 - m.moving_meter_w() - columns.to_f64() * (each + CELL_GAP))
-    if w < 120.0 { return }
-    let index: u32 = if x.kind == catalog.GATE { catalog.GATE_THRESHOLD.to_u32() } else { catalog.COMP_THRESHOLD.to_u32() }
-    let .Some(p) = catalog.param(x.kind, index) else { return }
-    let h = m.dock_h() - TABS_H - TITLE_H - 11.0
-    let (left, top, wide, high) = (30.0f64, 6.0f64, w - 38.0, h - 26.0)
-    let e = m.effect_meters
-    let id = x.id
-    v.col("transfer", ui.Box { w: px(w + 12.0), h: .Fill }) { mut v =>
-        let bg = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(RULE)), corners: .Sharp, clip_children: true })
-        v.stack("box", ui.Box { w: px(w), h: px(h), style: bg }) { mut v =>
-            for i in 0..5 {
-                let part = i.to_f64() / 4.0
-                block(mut v, left, std.f64.round(top + high * part), wide, 1.0, rgb(MAP_VIEW))
-                block(mut v, std.f64.round(left + wide * part), top, 1.0, high, rgb(MAP_VIEW))
-            }
-            for i in 0..5 {
-                let part = i.to_f64() / 4.0
-                let text = level_name(p.max + (p.min - p.max) * part)
-                write(mut v, text, 0.0, std.f64.max(0.0, top + high * part - 7.0), left - 4.0, 13.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Right))
-                if i < 4 && wide * (1.0 - part) >= 66.0 { write(mut v, text, left + wide * (1.0 - part) - 28.0, h - 17.0, 36.0, 13.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Center)) }
-            }
-            write(mut v, "Out", left + 4.0, top + 2.0, 40.0, 13.0, DIM_TEXT, ui.Font.sized(10.0, 0))
-            write(mut v, "In, dB", left, h - 17.0, 40.0, 13.0, DIM_TEXT, ui.Font.sized(10.0, 0))
-            let range = p.max - p.min
-            let steps: u64 = 100
-            let line = [{
-                let db = p.min + range * i.to_f64() / steps.to_f64()
-                db - steady_cut(x.kind, x.params, db)
-            } for i in 0..steps + 1]
-            let threshold = std.f64.round(left + wide * travel_of(p, x.params[index.to_u64()]))
-            block(mut v, threshold, top, 1.0, high, rgb(TEXT))
-            block(mut v, threshold - 4.0, top + high - 8.0, 9.0, 8.0, rgb(TEXT))
-            v.canvas_static("line", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut ctx| {
-                let pen = ui.canvas.StrokeStyle { width: 2.0, ink: rgb(if x.on { ON } else { BUTTON_EDGE }) }
-                for i in 0..steps {
-                    let (a, b) = (line[i], line[i + 1])
-                    if a < p.min || b < p.min { continue }
-                    let from = left + wide * i.to_f64() / steps.to_f64()
-                    let to = left + wide * (i + 1).to_f64() / steps.to_f64()
-                    ctx.line(ui.canvas.Pt.new(from.to_f32(), (top + high * (p.max - a) / range).to_f32()), ui.canvas.Pt.new(to.to_f32(), (top + high * (p.max - b) / range).to_f32()), pen)
-                }
-            })
-            // The level of the sound it goes by, which is that of another track if it follows one.
-            let now = if e.device == id { std.f64.min(p.max, e.at(FOLLOWED)) } else { SILENT }
-            let out = std.f64.max(p.min, now - e.at(CUT))
-            v.stack("now", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                v.decorative()
-                if now > p.min {
-                    let (a, b) = (std.f64.round(left + wide * (now - p.min) / range), std.f64.round(top + high * (p.max - out) / range))
-                    block(mut v, a - 5.0, b - 5.0, 11.0, 11.0, rgb(WHITE))
-                    block(mut v, a - 4.0, b - 4.0, 9.0, 9.0, rgb(TEXT))
-                }
-            }
-            let pad = ui.Insets { left: left.to_f32(), top: top.to_f32(), right: 0.0, bottom: 0.0 }
-            v.col("hold", ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
-                v.rect("threshold", ui.Box { w: px(wide), h: px(high) })
-                v.on_input(|move t| { pointer(m, t, .Setting { id, index, strip: true }) })
-            }
-        }
-    }
-}
-
-priv fn level_name(db: f64) -> str { if db < 0.0 { "\u{2212}${short_number(-db, 0)}" } else { "0" } }
 
 /// The spectrum behind the equaliser's curve: areas for the sound before it, lines for the sound after it. Its bands lie on
 /// the same scale of frequencies.

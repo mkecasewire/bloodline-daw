@@ -49,7 +49,7 @@ priv fn lanes_stamp(m: Model, rows: [Row]) -> u64 {
     h
 }
 
-priv fn is_dragging(m: Model) -> bool { if m.drag is .Some(d) { d.moved && !(d.grab is .Level { .. } | .AddLevel { .. }) } else { false } }
+priv fn is_dragging(m: Model) -> bool { if m.drag is .Some(d) { d.moved && !(d.grab is .Level { .. } | .AddLevel { .. } | .BendLevel { .. }) } else { false } }
 
 priv fn paint_lanes(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
     let w = m.timeline_w()

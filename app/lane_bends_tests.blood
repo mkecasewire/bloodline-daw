@@ -82,13 +82,80 @@ test "each action on a range keeps bends or mirrors them" {
 }
 
 test "lines of choices do not bend, and the curve is drawn through its bend" {
+    // The filter of the synth, a choice.
+    let choice = 0u32
+    while !(catalog.param(catalog.SYNTH, choice) is .Some(p) && p.whole && p.max > 1.0) { choice += 1 }
+    let r = LaneRig.with(.Setting { kind: catalog.SYNTH, index: choice }, [lane_point(4.0, 0.0), lane_point(12.0, 1.0)])
+    for down in 0..20u64 { r.send(3, 0, 8.0 * LANE_BEAT, down.to_f64() * 5.0); assert r.d.lane.near.is_none() }
+    // The wheels under notes do.
     let r = LaneRig.with(.Modulation, [lane_point(4.0, 0.0), lane_point(12.0, 1.0)])
     r.send(3, 0, 8.0 * LANE_BEAT, 51.0)
-    assert r.d.lane.near.is_none()
+    assert r.d.lane.near == .Some(0)
     let l = bent_lane(20.0, 21.0).d.lane
     let line = line_between(l, .None, l.list, 5.0, 14.0)
     for q in line {
         let beat = q.0 / LANE_BEAT
         if std.f64.abs(beat - 8.0) > 0.001 { assert std.f64.abs(q.1 - l.y_of(.None, curve_at(l.list, beat, true))) < 0.001 }
     }
+}
+
+test "the part of a bent wheel that a clip shows goes back into the whole without a change" {
+    let all = [session.Point { bend: 0.6, ..turn(0.0, 0.0) }, session.Point { bend: -0.4, ..turn(4.0, 1.0) }, turn(8.0, -1.0)]
+    for (from, to) in [(2.0f64, 6.0f64), (1.0, 3.0), (4.0, 7.0), (0.0, 4.0), (0.0, 8.0)] {
+        let seen = window(all, from, to, 10.0)
+        assert same_course(seen, all, from + 10.0, to + 10.0, 10.0)
+        assert same_course(put_back(all, seen, from, to, 10.0), all, 0.0, 8.0, 0.0)
+    }
+}
+
+test "a pitch bend under the notes bends with its handle, goes to another clip, and into a MIDI file as close points" {
+    let r = writing()
+    r.key(0, 118.0)
+    let id = open_clip(r)
+    assert r.m.song.set_clip_notes(id, [notes.Note { start: 0.0, length: 4.0, pitch: 60 }])
+    assert r.m.song.set_clip_wheels(id, session.Wheels { bend: [turn(0.0, 0.0), turn(4.0, 1.0)] })
+    r.open_lane("Pitch bend")
+    let (a, b) = (r.under(6.0, 0.25), r.under(6.0, 0.45))
+    r.drag(0, a, b)
+    let w = (r.m.song.clip_wheels(id) ?? return).to_owned()
+    assert w.bend.len() == 2 && w.bend[0].bend > 0.3
+    r.m.with_notes { mut n => n.roll.curve.span = .Some((4.0, 8.0)); n.roll.curve.act(.Copy) }
+    let kept: Option<LaneCopy> = .None
+    r.m.with_notes { mut n => kept = std.mem.replace(mut n.roll.curve.kept, .None) }
+    let song = r.m.midi_song(.Song, false)
+    let sent = song.tracks[song.tracks.len() - 1].bends.clone()
+    assert sent.len() > 20
+    for x in sent { let part = x.beat / 4.0 % 1.0; if part > 0.0 { assert std.f64.abs((x.value.to_f64() - 8192.0) / 8191.0 - session.bend_course(w.bend[0].bend, part)) < 0.02 } }
+    // Another clip gets the same curve.
+    let track = (r.m.song.clip(id) ?? return).track
+    let other = r.m.song.add_note_clip(track, "other", 12.0, 4.0, []) ?? 0
+    r.m.autos.kept = std.mem.replace(mut kept, .None)
+    r.m.picked = [other]
+    r.m.marker = 1.0
+    r.redraw()
+    on(mut r.m, .LaneRange { msg: .Range { act: .Paste } }, ui.Cmds.new())
+    r.redraw()
+    let pasted = (r.m.song.clip_wheels(other) ?? return).to_owned()
+    assert open_clip(r) == other && curve_text(pasted.bend.clone()) == "0=0 4=1 4=0"
+    assert same_course(pasted.bend, w.bend, 0.0, 4.0, 0.0) && r.m.song.undo() && !r.m.song.has_wheels(other)
+}
+
+test "quantising takes the curves along if asked, in one undo step" {
+    let r = writing()
+    r.key(0, 118.0)
+    let id = open_clip(r)
+    let notes = [notes.Note { start: 0.1, length: 0.5, pitch: 60 }, notes.Note { start: 1.9, length: 0.5, pitch: 62 }]
+    let bend: Vec<session.Point> = [turn(0.1, 0.0), session.Point { bend: 0.5, ..turn(1.9, 0.0) }, turn(2.4, 1.0)]
+    assert r.m.song.set_clip_notes(id, notes) && r.m.song.set_clip_wheels(id, session.Wheels { bend })
+    r.redraw()
+    r.press_button("Quantise")
+    r.press_button("Apply")
+    assert bend_of(r, id) == "0.1=0 1.9=0 2.4=1" && r.m.song.undo()
+    r.redraw()
+    r.press_button("Quantise")
+    r.press_button("Take bends, modulation and pressure along")
+    assert bend_of(r, id) == "0.1=0 1.9=0 2.4=1"
+    r.press_button("Apply")
+    assert bend_of(r, id) == "0=0 2=0 2.5=1" && (r.m.song.clip_wheels(id) ?? return).bend[1].bend == 0.5
+    assert open_list(r)[1].start == 2.0 && r.m.song.undo() && bend_of(r, id) == "0.1=0 1.9=0 2.4=1" && open_list(r)[1].start == 1.9
 }

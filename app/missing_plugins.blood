@@ -79,7 +79,7 @@ priv fn key_of(p: session.Plugin, plays: bool) -> str {
     if p.id.is_empty() { "$kind name ${plain(p.name)}" } else { "$kind ${std.text.lower(p.id)}" }
 }
 
-priv fn Vst.has(v: Vst, id: str) -> bool {
+fn Vst.has(v: Vst, id: str) -> bool {
     let wanted = std.text.lower(id)
     v.known.view_of().any { k => std.text.lower(k.id) == wanted }
 }
@@ -239,13 +239,14 @@ priv fn likeness(x: Lost, k: Known) -> u64 {
     if maker { 1 } else { 0 }
 }
 
-priv const OWN_SIGNS: [(str, u32); 77] = [
+priv const OWN_SIGNS: [(str, u32); 79] = [
     ("autotune", catalog.LIVE_TUNE), ("pitchcorrect", catalog.LIVE_TUNE)
     ("resonator", catalog.RESONATORS), ("corpus", catalog.RESONATORS)
     ("vinyl", catalog.WORN), ("cassette", catalog.WORN), ("lofi", catalog.WORN), ("wowflutter", catalog.WORN)
     ("excit", catalog.WARMTH), ("enhanc", catalog.WARMTH), ("rbass", catalog.WARMTH), ("maxxbass", catalog.WARMTH), ("subharm", catalog.WARMTH)
     ("spectral", catalog.SPECTRAL), ("freez", catalog.SPECTRAL)
     ("resonancesup", catalog.SOFTEN), ("soothe", catalog.SOFTEN), ("harsh", catalog.SOFTEN), ("deess", catalog.DE_ESSER), ("multiband", catalog.MULTIBAND), ("transient", catalog.TRANSIENT_SHAPER), ("vocoder", catalog.VOCODER)
+    ("lfotool", catalog.VOLUME_SHAPE), ("volumeshaper", catalog.VOLUME_SHAPE)
     ("kickstart", catalog.DUCKER), ("duck", catalog.DUCKER), ("sidechain", catalog.DUCKER), ("limit", catalog.LIMITER), ("maxim", catalog.LIMITER)
     ("prol", catalog.LIMITER), ("comp", catalog.COMPRESSOR), ("glue", catalog.BUS_GLUE), ("1176", catalog.COMPRESSOR), ("la2a", catalog.COMPRESSOR)
     ("proc", catalog.COMPRESSOR), ("shimmer", catalog.SPACE), ("verb", catalog.REVERB), ("room", catalog.REVERB), ("plate", catalog.REVERB), ("delay", catalog.DELAY)

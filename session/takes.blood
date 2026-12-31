@@ -14,23 +14,43 @@ pub struct Takes {
     pub take: u32
     /// From one to the next, in the unit of the source.
     pub pass: f64
+    /// Where the first one begins in the source. Not known in songs from before version 77.
+    @std.Json(omit_empty)
+    pub first: Option<f64> = .None
 }
 
-// How far a clip's window is from the first take, and how far the last take is from it.
-priv fn before_take(c: Clip) -> f64 { if c.takes is .Some(x) { x.take.to_f64() * x.pass } else { 0.0 } }
+/// A part of a source, in its unit.
+@derive(Copy, Eq, Show, std.Json)
+pub struct SourcePart { pub from: f64, pub to: f64 }
+
+// How far a clip's window is from the first take, and how far the last take is from it. A clip that shows only a part of its source
+// begins there at the earliest.
+priv fn before_take(c: Clip) -> f64 { if c.takes is .Some(x) { x.take.to_f64() * x.pass } else if c.only is .Some(x) { x.from } else { 0.0 } }
 
 priv fn after_take(c: Clip) -> f64 { if c.takes is .Some(x) { (x.count - 1 - x.take).to_f64() * x.pass } else { 0.0 } }
 
 // Where the source ends for a clip. Notes have no end of their own, so their last take ends with its round.
 priv fn reach(c: Clip, length: f64) -> f64 {
-    if c.takes is .Some(x) && c.tempo == NOTE_TEMPO { std.f64.min(length, x.count.to_f64() * x.pass) } else { length }
+    if c.takes is .Some(x) && c.tempo == NOTE_TEMPO { std.f64.min(length, x.count.to_f64() * x.pass) } else if c.only is .Some(x) { std.f64.min(length, x.to) } else { length }
 }
 
 // Whether the clip's window fits into its source in every take.
 priv fn takes_fit(c: Clip, length: f64) -> bool {
     let .Some(x) = c.takes else { return true }
     x.count >= 2 && x.count <= MAX_TAKES && x.take < x.count && within(x.pass, MIN_CLIP_S, length)
+        && (x.first is .None || x.first is .Some(first) && within(first, 0.0, length))
         && c.offset - before_take(c) >= -SLACK_S && c.offset + c.dur + after_take(c) <= reach(c, length) + SLACK_S
+}
+
+// Whether the clip's window lies in the part it can show. One with takes has no such part.
+priv fn only_fits(c: Clip, length: f64) -> bool {
+    let .Some(x) = c.only else { return true }
+    c.takes.is_none() && x.from >= 0.0 && x.to <= length + SLACK_S && c.offset >= x.from - SLACK_S && c.offset + c.dur <= x.to + SLACK_S
+}
+
+// What two joined clips can show.
+priv fn both_only(a: Clip, b: Clip) -> Option<SourcePart> {
+    if a.only is .Some(x) && b.only is .Some(y) { .Some(SourcePart { from: std.f64.min(x.from, y.from), to: std.f64.max(x.to, y.to) }) } else { .None }
 }
 
 // The clip with another of its takes. Rounding must not carry it over an end of the source.
@@ -130,9 +150,16 @@ priv fn on_edge(p: Project, track: u32, beat: f64) -> f64 {
     beat
 }
 
-/// Plays a take, counted from 0, between two beats on a track: cuts the pieces there, blends them into their neighbours, and
-/// joins those that play the same take again. Clips without this take stay as they are. False if there is none with it.
-pub fn Session.play_take(mut s: Session, track: u32, take: u32, from: f64, to: f64) -> bool {
+/// Plays the take in a lane, counted from 0, between two beats on a track: cuts the pieces there, blends them into their neighbours,
+/// and joins those that play the same take again. Clips without this lane stay as they are. False if there is none with it.
+pub fn Session.play_take(mut s: Session, track: u32, lane: u32, from: f64, to: f64) -> bool {
+    // `play_by` changes the clips, not which takes show.
+    let at = [(c.id, t) for c in s.p.clips if c.track == track && s.lane_take(c, lane) is .Some(t)]
+    play_by(mut s, track, from, to, { c => if at.find_index({ x => x.0 == c.id }) is .Some(i) { .Some(at[i].1) } else { .None } })
+}
+
+// The same with the take that `pick` names for each clip.
+priv fn play_by(mut s: Session, track: u32, from: f64, to: f64, pick: view Clip -> Option<u32>) -> bool {
     if !is_range(from, to) { return false }
     let a = on_edge(s.p, track, from)
     let b = on_edge(s.p, track, to)
@@ -141,6 +168,7 @@ pub fn Session.play_take(mut s: Session, track: u32, take: u32, from: f64, to: f
     let placed: Vec<Clip> = []
     for c in pieces(s.p, [track], a, b) {
         let .Some(x) = c.takes else { continue }
+        let .Some(take) = pick(c) else { continue }
         if take >= x.count { continue }
         found = true
         let .Some(length) = source_length(s.samples, s.lists, c.sample) else { continue }
@@ -215,18 +243,50 @@ pub fn Session.take_pieces(s: Session, id: u32) -> Vec<u32> {
     if found { row } else { [id] }
 }
 
-/// Makes ordinary clips of these and the pieces beside them: each plays on as it does and has no other takes. The recording
-/// stays. False if none of them has takes.
+// The part of the source that belongs to the take a clip plays. Songs from before version 77 do not say where takes begin, so there it
+// is what the pieces of the clip cover.
+priv fn own_span(s: Session, c: Clip) -> SourcePart {
+    let length = source_length(s.samples, s.lists, c.sample) ?? 0.0
+    let .Some(x) = c.takes else { return SourcePart { from: 0.0, to: length } }
+    let (from, to) = if x.first is .Some(first) { (first + before_take(c), first + before_take(c) + x.pass) } else {
+        let row = s.take_pieces(c.id)
+        let a = if s.clip(row[0]) is .Some(y) { y.start } else { c.start }
+        let b = if s.clip(row[row.len() - 1]) is .Some(y) { y.end(s.p.bpm) } else { c.end(s.p.bpm) }
+        (c.offset + c.inside(a, s.p.bpm), c.offset + c.inside(b, s.p.bpm))
+    }
+    // What was recorded before the first round and after the last one belongs to them.
+    SourcePart {
+        from: if x.take == 0 { 0.0 } else { std.f64.max(0.0, std.f64.min(from, c.offset)) }
+        to: if x.take + 1 == x.count { std.f64.max(length, c.offset + c.dur) } else { std.f64.max(to, c.offset + c.dur) }
+    }
+}
+
+/// Makes ordinary clips of these and the pieces beside them: each plays on as it does and has no other takes. Its edges reach no
+/// further than the take that it played. The recording stays. False if none of them has takes.
 pub fn Session.keep_takes(mut s: Session, ids: [u32]) -> bool {
     let all: Vec<u32> = []
     for id in ids { all.append_move(s.take_pieces(id)) }
     if all.is_empty() { return false }
     let before = s.p.clone()
-    for c in mut s.p.clips { if has(all, c.id) { c.takes = .None } }
+    // Pieces of one take go on sharing their notes.
+    let lists: Vec<(u32, SourcePart, u32)> = []
+    let kept = [(i, own_span(s, s.p.clips[i])) for i in 0..s.p.clips.len() if has(all, s.p.clips[i].id)]
+    for (i, own) in kept {
+        s.p.clips[i].takes = .None
+        let sample = s.p.clips[i].sample
+        let .Some(k) = list_index(s.lists, sample) else { s.p.clips[i].only = .Some(own); continue }
+        // A note clip can grow without end, so the notes of other takes have to go. Linked copies may play another one.
+        if s.p.clips[i].link.is_some() { continue }
+        if lists.find_index({ x => x.0 == sample && x.1 == own }) is .Some(j) { s.p.clips[i].sample = lists[j].2; continue }
+        let mine = [n for n in s.lists[k].notes if n.start >= own.from - TOUCH && n.start < own.to - TOUCH]
+        let made = add_list(mut s, move mine, s.lists[k].wheels.clone())
+        lists.push((sample, own, made))
+        s.p.clips[i].sample = made
+    }
     finish(mut s, move before)
 }
 
-/// Lets all clips of a track that have this take play it in the plan, until the next call; `.None` ends it. It changes
+/// Lets all clips of a track that have this lane play its take in the plan, until the next call; `.None` ends it. It changes
 /// neither the project nor its history.
 pub fn Session.hear_take(mut s: Session, of: Option<(u32, u32)>) {
     if s.heard_take == of { return }
@@ -235,16 +295,15 @@ pub fn Session.hear_take(mut s: Session, of: Option<(u32, u32)>) {
     s.rev += 1
 }
 
-/// The track and the take that `hear_take` lets it play.
+/// The track and the lane that `hear_take` lets it play.
 pub fn Session.hears_take(s: Session) -> Option<(u32, u32)> { s.heard_take }
 
 priv fn with_heard(s: Session, move p: Project) -> Project {
-    let .Some((track, take)) = s.heard_take else { return p }
+    let .Some((track, lane)) = s.heard_take else { return p }
     for i in 0..p.clips.len() {
         if p.clips[i].track != track { continue }
-        let .Some(x) = p.clips[i].takes else { continue }
         let .Some(length) = source_length(s.samples, s.lists, p.clips[i].sample) else { continue }
-        if take < x.count { p.clips[i] = with_take(p.clips[i], take, length) }
+        if s.lane_take(p.clips[i], lane) is .Some(take) { p.clips[i] = with_take(p.clips[i], take, length) }
     }
     p
 }

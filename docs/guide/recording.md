@@ -148,8 +148,34 @@ go back to your choice. It changes nothing in your song and is never part of an 
 Neighbouring parts with the same take become one again when you next drag over the lanes. **Undo** takes back one drag at a time.
 A note that crosses an edge ends there, and a note that began before the part is not played.
 
+## Mark the good places
+
+After eight rounds nobody remembers which take had the good second verse. Mark it while you hear it.
+
+- Press **Y** for good or **N** for bad while a take plays. The bar at the playhead gets a strip in the lane: green at the top edge for good, red at
+  the bottom edge for bad. The same key again takes it away.
+- This works while you **Listen** to a take, while the song plays, and while you record round a loop. With the song stopped, the keys mark
+  the selected part.
+- Marks belong to the sound. They stay in their place when you split or move the clip, and are saved with the song.
+
+Then choose **Takes › Use the best** in the clip's right-click menu. The good places play, the bad ones give way to another take, and
+the rest stays as it is. Each new cut goes to the quietest place within a beat. One **Undo** takes it all back, and you can still change
+every part by hand.
+
+## Name, sort, hide and delete takes
+
+Choose **Takes › Names, order and cuts** in the right-click menu.
+
+- Click a name to change it. The arrows move a take up or down, and **Best first** sorts by what you marked.
+- **Hide** takes the lane of a take away. **Show** brings it back.
+- **Delete** removes a take for good, and **Delete hidden** all hidden ones at once. A take that plays in the song stays until you choose
+  another one there. What stays becomes a new, shorter recording. **Undo** still needs the old one, so save the song, open it again and choose
+  **Remove unused audio files…** in the command search to free its space.
+- **Blend at its start** and **Blend at its end** set how long the cut between the selected part and the next one blends: from no blend to
+  300 milliseconds. A new cut has 10.
+
 When you are happy, right-click the clip and choose **Takes › Keep only what plays**. The lanes go and the parts stay as ordinary
-clips. The recording stays in the project, so you can still pull out their edges.
+clips. The recording stays in the project, so you can still pull out their edges, as far as their own take goes.
 
 ## Hear yourself while you play
 

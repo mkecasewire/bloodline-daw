@@ -1,0 +1,75 @@
+/// Tests of beats that become those of a song, and of beats beyond what the search follows.
+namespace beats
+
+// Bars of these lengths in turn, whose tempo drifts between 100 and 130.
+priv fn wandering(bars: [u32]) -> Draft {
+    let b = Beats { times: [], place: [], beats_per_bar: 4, stretches: [] }
+    let t = 0.4
+    for bar in bars {
+        for p in 0..bar {
+            b.times.push(t)
+            b.place.push(p)
+            t += 60.0 / (115.0 + 15.0 * std.f64.sin(b.times.len().to_f64() / 9.0))
+        }
+    }
+    b.stretches.push(Stretch { from: 0, count: b.times.len(), confidence: 1.0 })
+    let d = Draft.of(Beats { place: [0 for _ in b.times], beats_per_bar: 4, times: b.times.clone(), stretches: b.stretches.clone() })
+    for m in mut d.marks { m.bar = 0 }
+    let i: u64 = 0
+    for bar in bars { d.marks[i].bar = bar; i += bar.to_u64() }
+    d
+}
+
+test "bars of four and three in turn are counted, and few tempos keep every beat of a drifting recording" {
+    let d = wandering([4, 3, 4, 3, 4, 4])
+    let c = d.counted() ?? Counted { at: [], bars: [], end: 0 }
+    assert c.bars == [(0, 4), (4, 3), (7, 4), (11, 3), (14, 4)] && c.end == 22 && c.at[21] == 21
+    let times = d.every_count(c)
+    let curve = tempo_curve(times, 0.01)
+    assert curve.len() < 12
+    for i in 0..times.len() {
+        let k: u64 = 0
+        while k + 1 < curve.len() && curve[k + 1].beat <= i { k += 1 }
+        assert (curve[k].time + (i - curve[k].beat).to_f64() * 60.0 / curve[k].bpm - times[i]).abs() < 0.0101
+    }
+}
+
+test "a pause lasts whole beats, and leaves a shorter bar if it has to" {
+    let d = draft(even(6, 0.5))
+    // Three beats of rest, and then a new first beat.
+    d.marks.push(Mark { time: 5.0, begins: true, bar: 4 })
+    d.marks.push(Mark { time: 5.5 })
+    let c = d.counted() ?? Counted { at: [], bars: [], end: 0 }
+    assert c.at == [0, 1, 2, 3, 4, 5, 9, 10] && c.bars == [(0, 4), (8, 1), (9, 4)] && c.end == 13
+    assert d.every_count(c).len() == 11
+}
+
+test "a part of the beats keeps its bars, and goes back to its place" {
+    let d = wandering([4, 3, 4, 3])
+    let whole = bar_text(d)
+    let (from, to) = (d.marks[2].time - 0.1, d.marks[9].time + 0.1)
+    let part = d.part(from, to)
+    // Beats before the first bar line count back from it, in bars like that one.
+    assert bar_text(part) == "23123123" && (part.marks[0].time - 0.1).abs() < 1e-9
+    let same = d.clone()
+    same.put(from, to, part)
+    assert bar_text(same) == whole && worst(times_of(d), times_of(same)) < 1e-9 && ![m.begins for m in same.marks[1..]].contains(true)
+    // Without those beats the others still count as before.
+    let gone = d.clone()
+    gone.put(from, to, Draft { marks: [] })
+    assert bar_text(gone) == "123123" && gone.marks[2].begins
+}
+
+test "beats closer than 0.29 seconds and slower than 55 a minute are found around one that is set" {
+    for (step, count) in [(0.2f64, 80u64), (1.6, 14)] {
+        let times = even(count, step)
+        let f = drums(times, times[count - 1] + 1.0)
+        let d = draft(times)
+        let wrong = count / 2
+        for i in wrong - 1..wrong + 2 { d.marks[i].time += 0.4 * step }
+        assert d.move_to(wrong, times[wrong] + 0.004, 90.0)
+        let .Some(b) = f.finish(d.hints(wrong)) else { fail_here(); return }
+        assert d.adapt(wrong, b.times)
+        assert worst(times, times_of(d)) < 0.025
+    }
+}

@@ -52,6 +52,7 @@ class Player extends AudioWorkletProcessor {
     this.wheels = null
     // The track whose keys go through effects on notes, or 0.
     this.turned = 0
+    this.midi = 0
     // The track whose keys other tracks play too, or 0, and what they play.
     this.layered = 0
     this.layers = createLayerKeys()
@@ -178,14 +179,17 @@ class Player extends AudioWorkletProcessor {
         return
       case 'live':
         // Heard in the block that comes next.
-        if (this.turned === message.track) x.bl_note_key(handle, message.pitch, message.velocity, message.on)
-        else this.key(message.track, message.pitch, message.velocity, message.on)
+        if (this.turned === message.track) {
+          this.midi = message.midi ?? 0
+          x.bl_note_key(handle, message.pitch, message.velocity, message.on)
+        } else if (!message.midi) this.key(message.track, message.pitch, message.velocity, message.on)
         return
       case 'noteEffects':
         // Keys that came before this message still go the old way.
         this.turn(1)
         if (this.turned !== message.track) this.changeEffects(new Float64Array(0))
         this.changeEffects(message.words)
+        if (this.turned !== message.track || !message.words.length) this.midi = 0
         this.turned = message.words.length ? message.track : 0
         return
       case 'layers':
@@ -248,7 +252,9 @@ class Player extends AudioWorkletProcessor {
 
   /** Starts or ends a note of a track, and of those that play its notes. */
   key(track, pitch, velocity, on) {
-    this.sound(track, pitch, velocity, on)
+    // A hardware instrument has no voice in the engine. Return the keys after the effects.
+    if (this.midi && this.turned === track) this.port.postMessage({ type: 'midiKey', midi: this.midi, track, pitch, velocity, on })
+    else this.sound(track, pitch, velocity, on)
     // A held key also ends after its track has lost its layers.
     if (this.layered === track || !on) for (const note of this.layers.key(pitch, velocity, on)) this.sound(...note)
   }
