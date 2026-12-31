@@ -72,7 +72,7 @@ Click **Export…** at the top right, or choose it from the project menu. Keep *
 and **WAV**, then click **Export**. Open the WAV from your downloads. It has the name of
 your song. You can send this mix to anyone with a WAV player.
 
-![Export audio in Chromium with WAV, AIFF, FLAC and Opus. WAV is chosen.](export-formats.png)
+![Export audio in Chromium with WAV, AIFF, FLAC, MP3 and Opus. WAV is chosen.](export-formats.png)
 
 ## Words you will meet
 
