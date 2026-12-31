@@ -1,0 +1,103 @@
+/// Tiny networks with made-up weights. `tools/capture_answers.mjs` calculates the same samples in its own plain way.
+namespace captures;
+
+priv const TINY_IN: [f32; 10] = [0.5, -0.25, 0.8, 0.0, -0.9, 0.3, 0.1, -0.4, 0.7, 0.2]
+priv const OLD_WEIGHTS: str = "0.59, 0.32, -0.13, 0.13, -0.22, -0.04, -0.06, -0.49, 0.02, -0.32, -0.46, 0.4, -0.23, -0.34, 0.44, -0.11, 0.58, -0.12, 0.37, 0.58, -0.3, -0.08, -0.06, -0.02, -0.03, -0.37, 0.2, -0.4, 0.35, -0.34, -0.37, 0.02, -0.35, 0.11, 0.59, -0.6, 0.38, 0.57, -0.07, 0.49, 0.03, -0.36, 0.54, -0.54, 0.05, -0.07, -0.57, -0.4, -0.07, -0.19, -0.1, -0.4, 0.57, 0.1, 0.17, 0.14, -0.1, -0.5, 0.22, -0.23, 0.19, -0.1, -0.03, 0.56, 0.58, -0.36, -0.35, 0.24, 0.53, 0.6, 0.14, -0.29, -0.52, 0.42, -0.17, -0.53, -0.53, 0.11, -0.41, 0.1, -0.36, -0.42, -0.52, -0.6, 0.54, -0.6, 0.26, -0.07, 0.4, 0.51, -0.11, 0.34, -0.37, 0.44, -0.35, 0.13, -0.18, 0.06, 0.41, -0.54, -0.53, -0.04, -0.11, 0.5, -0.25, -0.3, -0.12, 0.05, -0.2, -0.08, -0.39, -0.4, 0.26, 0.29, -0.35, 0.2, -0.34, 0.56, -0.51, -0.08, -0.36, -0.12, -0.3, -0.17, 0.39, 0.35, 0.46, 0.38, 0.33, 0.11, 0.38"
+priv const OLD_ANSWER: [f32; 10] = [-0.0669074, 0.0283149, -0.0881035, -0.0197205, 0.1549332, -0.0316023, -0.0264615, 0.0723554, -0.0804682, -0.0588517]
+priv const NEW_WEIGHTS: str = "-0.48, -0.37, -0.03, -0.42, 0.21, 0.53, -0.27, -0.48, -0.04, -0.36, 0.23, 0.22, -0.46, 0.41, -0.33, 0.29, 0.23, 0.16, 0.4, 0.24, 0.01, 0.49, -0.32, 0.18, 0.3, 0.19, 0.21, -0.16, 0.11, -0.53, -0.41, -0.22, 0.33, 0.51, -0.21, -0.44, -0.53, 0.03, -0.38, 0.01, 0.32, -0.07, -0.22, -0.22, 0.36, -0.44, 0.41, 0.3, 0.14, 0.56, -0.03, -0.26, 0.32, 0.15, -0.51, -0.13, 0.48, -0.08, 0.47, 0.25, 0.27, 0.06, 0.27, 0.13, 0.41, -0.35, -0.2, 0.43, 0.09, 0.5, 0.53, 0.3, 0.12, -0.23"
+priv const NEW_ANSWER: [f32; 10] = [-0.1158376, -0.1178975, -0.1726269, -0.1478904, -0.1636995, -0.1124249, -0.0683171, -0.0960934, -0.1071979, -0.1122936]
+priv const LSTM_WEIGHTS: str = "-0.2, 0.09, -0.54, 0.29, 0.18, 0.44, -0.24, 0.32, -0.24, 0.04, 0.39, 0.54, 0.02, 0.24, -0.41, 0.3, 0.1, 0.08, -0.23, 0.4, -0.43, 0.12, -0.51, 0.47, 0.14, 0.1, 0.26, -0.29, 0.47, -0.41, 0.51, -0.26, -0.41, 0.3, 0.58, -0.51, -0.24, 0.5, 0.36, -0.12, -0.2, 0.2, 0.39, -0.07, 0.39, -0.46, 0.27, -0.22, 0.14, 0.19, -0.02, 0.25, -0.22, 0.55, -0.57, 0.04, -0.22, 0.59, 0.4, -0.07, 0.28, -0.06, -0.42, -0.19, -0.01, 0.6, -0.5, 0.19, 0.07, 0.08, 0, 0.4, -0.18, 0.53, -0.28, 0.52, -0.52, 0.12, -0.58, -0.48, 0, -0.5, -0.37, 0.42, 0.58, -0.45, 0.31, -0.51, -0.41, 0.35, 0.21, -0.16, -0.43, 0.4, -0.36, -0.46, -0.22, -0.38, -0.12, 0.31, -0.13, -0.18, -0.2, 0.6, 0.41, 0.28, 0.06, -0.03, 0.22, 0.27, 0.31, -0.05, 0.4, -0.23, 0.35, 0.51, 0.27, 0.53, -0.24, 0.42, 0.55, 0.22, -0.2, 0.08, -0.44, -0.25, -0.2, -0.19, -0.13, -0.6, -0.16, 0.16, 0.05, 0.55, -0.16, -0.08, -0.24, -0.06, -0.23, -0.01, -0.15, 0.33, 0.36, 0.46, 0.41, 0.12, -0.07, -0.33, 0.4, -0.18, -0.35, 0.13, -0.1, -0.33, 0.32, 0.13, -0.05, 0.36, -0.31, 0.43"
+priv const LSTM_ANSWER: [f32; 10] = [0.5018234, 0.4933346, 0.4865699, 0.4807348, 0.4776190, 0.4745734, 0.4716023, 0.4698631, 0.4673331, 0.4650674]
+
+priv const OLD_SHAPE: str = """
+{"layers":[{"input_size":1,"condition_size":1,"head_size":2,"channels":3,"kernel_size":3,"dilations":[1,2],"activation":"Tanh","gated":false,"head_bias":false},
+{"input_size":3,"condition_size":1,"head_size":1,"channels":2,"kernel_size":3,"dilations":[4],"activation":"Tanh","gated":false,"head_bias":true}],"head":null,"head_scale":0.02}
+"""
+priv const NEW_SHAPE: str = """
+{"layers":[{"input_size":1,"condition_size":1,"channels":2,"bottleneck":2,"kernel_sizes":[2,4],"dilations":[1,3],
+"head":{"out_channels":1,"kernel_size":3,"bias":true},"activation":[{"type":"LeakyReLU","negative_slope":0.01},"Tanh"],
+"gating_mode":["none","gated"],"secondary_activation":[null,"Sigmoid"],"layer1x1":{"active":true,"groups":1},"head1x1":{"active":false,"out_channels":1,"groups":1},
+"conv_pre_film":{"active":false,"shift":true,"groups":1}}],"head":null,"head_scale":0.01}
+"""
+priv const LSTM_SHAPE: str = "{\"input_size\":1,\"hidden_size\":3,\"num_layers\":2}"
+
+fn tiny(kind: str, shape: str, weights: str) -> str {
+    """
+        {"version":"0.5.4","architecture":"$kind","config":$shape,"weights":[$weights],"sample_rate":48000,"metadata":{"name":"Tiny","loudness":-21.5}}
+        """
+}
+
+fn tiny_read(file: str) -> Capture {
+    try { read(std.bytes.of_str(file))? } catch { e => Capture { words: [], name: e.reason } }
+}
+
+fn tiny_net(kind: str, shape: str, weights: str) -> Net needs { std.test.Asserts } {
+    let file = tiny(kind, shape, weights)
+    let c = tiny_read(file)
+    assert c.name == "Tiny"
+    let made = move Net.new(c.words)
+    assert made.is_some()
+    if move made is .Some(net) { assert net.loudness == .Some(-21.5); return move net }
+    tiny_net("LSTM", LSTM_SHAPE, LSTM_WEIGHTS)
+}
+
+fn check_tiny(kind: str, shape: str, weights: str, answer: [f32]) needs { std.test.Asserts } {
+    // The same samples whether they come together or not.
+    for step in [10u64, 1, 3] {
+        let net = move tiny_net(kind, shape, weights)
+        let x = TINY_IN.to_vec()
+        let at = 0u64
+        while at < x.len() {
+            let end = std.num.min(at + step, x.len())
+            net.process(mut x[at..end])
+            at = end
+        }
+        for i in 0..x.len() { if (x[i] - answer[i]).abs() > 5.0e-6 { std.test.fail_msg("$kind in steps of $step, sample $i: ${x[i]}, not ${answer[i]}") } }
+    }
+}
+
+test "a tiny WaveNet with the older names gives the calculated samples" { check_tiny("WaveNet", OLD_SHAPE, OLD_WEIGHTS, OLD_ANSWER) }
+test "a tiny WaveNet with the newer names, gates and a filter at the end gives the calculated samples" { check_tiny("WaveNet", NEW_SHAPE, NEW_WEIGHTS, NEW_ANSWER) }
+test "a tiny LSTM gives the calculated samples" { check_tiny("LSTM", LSTM_SHAPE, LSTM_WEIGHTS, LSTM_ANSWER) }
+
+test "from a file with several sizes the largest is taken" {
+    let (small, large) = (tiny("LSTM", LSTM_SHAPE, LSTM_WEIGHTS), tiny("WaveNet", NEW_SHAPE, NEW_WEIGHTS))
+    let file = """
+        {"version":"0.7.0","architecture":"SlimmableContainer","config":{"submodels":[{"max_value":0.5,"model":$small},{"max_value":1.0,"model":$large}]},"weights":[]}
+        """
+    let c = tiny_read(file)
+    assert c.words[2] == WAVENET
+}
+
+fn refusal(file: str) -> str { try { let _ = read(std.bytes.of_str(file))?; "taken" } catch { e => e.reason } }
+
+test "a capture that is damaged or unknown is refused and says why" {
+    let good = tiny("WaveNet", NEW_SHAPE, NEW_WEIGHTS)
+    assert refusal(good) == "taken"
+    for (from, to, why) in [
+        ("WaveNet", "ConvNet", "“ConvNet”"),
+        ("LeakyReLU", "PReLU", "“PReLU”"),
+        ("\"gated\"", "\"blended\"", "“blended”"),
+        ("\"conv_pre_film\":{\"active\":false", "\"conv_pre_film\":{\"active\":true", "“conv_pre_film”"),
+        ("\"channels\":2", "\"channels\":4000000000", "“channels”"),
+        ("\"dilations\":[1,3]", "\"dilations\":[1,3000000]", "out of range"),
+        ("\"weights\":[-0.48,", "\"weights\":[", "wrong number of weights"),
+        ("\"weights\":[-0.48,", "\"weights\":[1e30,", "not numbers"),
+        ("48000", "12", "sample rate"),
+        ("}", "", "damaged"),
+    ] {
+        let said = refusal(good.replace(from, to))
+        if !said.contains(why) { std.test.fail_msg("$to: $said") }
+    }
+    assert refusal("").contains("damaged")
+    assert refusal(good[0..300]).contains("damaged")
+}
+
+test "a capture that has run away starts again" {
+    let net = move tiny_net("WaveNet", OLD_SHAPE, "3e5, ${OLD_WEIGHTS[6..OLD_WEIGHTS.len() - 5]}9e5")
+    for _ in 0..50 {
+        let x: [f32; 64] = [9.0f32; 64]
+        net.process(mut x)
+        for v in x { assert v.abs() <= RUNAWAY }
+    }
+}

@@ -125,7 +125,7 @@ priv fn lane_inks(r: Rig, id: u32) -> (u32, u32) {
 test "a lane whose steps do nothing is paler, unless the song moves what it waits for" {
     let (r, id) = steps_rig()
     assert r.m.song.set_device_param(id, catalog.STEP_WAYS, 100.0)
-    assert step_bar(mut r, "Step 1 level") == ON && step_bar(mut r, "Step 1 move") == BUTTON_EDGE && lane_inks(r, id) == (TEXT, OFF_TEXT)
+    assert step_bar(mut r, "Step 1 level") == LINK && step_bar(mut r, "Step 1 move") == BUTTON_EDGE && lane_inks(r, id) == (TEXT, OFF_TEXT)
     assert r.m.song.set_device_param(id, catalog.STEP_DEPTH, 0.0)
     assert step_bar(mut r, "Step 1 level") == BUTTON_EDGE && lane_inks(r, id) == (OFF_TEXT, OFF_TEXT)
     // It still moves, and a step that is held while its moves are written is red.
@@ -138,7 +138,7 @@ test "a lane whose steps do nothing is paler, unless the song moves what it wait
     r.halt()
     for (index, name) in [(catalog.STEP_DEPTH, "Step 1 level"), (catalog.STEP_MOVES, "Step 1 move")] {
         assert r.m.song.set_lane_points(r.m.setting_control(id, index), [session.Point { beat: 0.0, value: 0.0 }])
-        assert step_bar(mut r, name) == ON
+        assert step_bar(mut r, name) == LINK
     }
     assert lane_inks(r, id) == (TEXT, TEXT)
 }
