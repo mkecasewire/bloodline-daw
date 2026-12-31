@@ -339,6 +339,7 @@ priv fn note_rows(lists: Vec<NoteList>, p: Project, take: Take, ends: [f64]) -> 
         if !sorted { r.sort_by { a, b => a[0].cmp(b[0]) } }
     }
     let order = if links is .Some(x) { x.order.clone() } else { [i for i in 0..rows.len()] }
+    let harmony = harmonies(p, true)
     // What comes out of the effects of each track, in beats, for its layers.
     let played: Vec<Vec<[f64; 6]>> = if links.is_some() { [[] for _ in p.tracks] } else { [] }
     let total: u64 = 0
@@ -357,7 +358,7 @@ priv fn note_rows(lists: Vec<NoteList>, p: Project, take: Take, ends: [f64]) -> 
         for r in rows[t] { end = std.f64.max(end, r[1]) }
         if changes_notes(p.tracks[t].effects) {
             let plain = [[r[0], r[1], r[2], r[3]] for r in rows[t]]
-            rows[t] = [[r[0], r[1], r[2], r[3], 0.0, 0.0] for r in through_effects(p.tracks[t].effects, p.tracks[t].lanes, plain, end, true, bpm)]
+            rows[t] = [[r[0], r[1], r[2], r[3], 0.0, 0.0] for r in through_effects(p.tracks[t].effects, p.tracks[t].lanes, harmony, plain, end, true, bpm)]
         }
         if links is .Some(x) && x.source.contains(t) { played[t] = rows[t].clone() }
         rows[t] = [[beats_to_seconds(r[0], bpm), beats_to_seconds(r[1], bpm), r[2], r[3], r[4], r[5]] for r in rows[t]]
@@ -383,6 +384,7 @@ priv fn cell_pace(p: Project, row: u32) -> Tempo {
 priv fn cell_rows(lists: Vec<NoteList>, p: Project, take: Take) -> Vec<Vec<[f64; 6]>> {
     let rows: Vec<Vec<[f64; 6]>> = []
     let room = MAX_NOTES
+    let harmony = harmonies(p, false)
     let links = links_of(p)
     // The place in `rows` of each cell by its row and track.
     let places: Vec<u64> = if links.is_some() { Vec.filled(p.rows.len() * p.tracks.len(), NO_ROW) } else { [] }
@@ -417,7 +419,7 @@ priv fn cell_rows(lists: Vec<NoteList>, p: Project, take: Take) -> Vec<Vec<[f64;
             }
         }
         if c.clip is .Some(x) && track_index(p, c.track) is .Some(i) && changes_notes(p.tracks[i].effects) {
-            row = [[r[0], r[1], r[2], r[3], 0.0, 0.0] for r in through_effects(p.tracks[i].effects, [], [[r[0], r[1], r[2], r[3]] for r in row], x.dur, false, cell_pace(p, c.row))]
+            row = [[r[0], r[1], r[2], r[3], 0.0, 0.0] for r in through_effects(p.tracks[i].effects, [], harmony, [[r[0], r[1], r[2], r[3]] for r in row], x.dur, false, cell_pace(p, c.row))]
         }
         row.truncate(std.num.min(row.len(), room))
         room -= row.len()

@@ -427,6 +427,11 @@ Rhythm (212, `notefx/rhythm_gate.blood`) plays the held keys on the steps of a r
 `catalog.RHYTHMS`, and songs save the place in that list. Each note ends with its hit or its key, whichever comes first. Played by hand it gets the
 transport, as the arpeggiator does; see `Engine.take_keys`.
 
+Follow the chords (213, `notefx/follow_chords.blood`) gets the key and the chords of the song from `session` as one more lane, with the
+number `notefx.SONG_HARMONY`. Its points hold a `Harmony` each, which lasts until the next. They reach a hand with the other words of
+`app_note_effects`, and a plan through `through_effects`. A cell has no place in the song, so it gets the key only. A change of the chords or
+the key makes a new plan where a track has this effect, and has such a track that is frozen play live again (`key_mark`).
+
 ## Crossfades in `session`
 
 - `crossfade(a, b, seconds)` blends two audio clips that touch, and `crossfades` lists the blends. The clips keep their places

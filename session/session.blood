@@ -489,7 +489,8 @@ priv fn changed(mut s: Session, other: Project) {
         && same_macro_lanes(p.main_lanes, p.main_macros, other.main_macros, p.main_effects)
     // One signature is in the head of every plan, several only in a whole one.
     let same_bars = p.beats_per_bar == other.beats_per_bar || (p.beats_per_bar.is_steady() && other.beats_per_bar.is_steady())
-    if !same_tracks || !same_bars || p.bpm != other.bpm || p.tuning != other.tuning || p.throws != other.throws || p.clips != other.clips || p.cells != other.cells || !same_rows(p.rows, other.rows) { new_material(mut s) }
+    if !same_tracks || !same_bars || p.bpm != other.bpm || p.tuning != other.tuning || p.throws != other.throws || p.clips != other.clips || p.cells != other.cells || !same_rows(p.rows, other.rows)
+        || ((p.key != other.key || p.chords != other.chords) && p.tracks.view_of().any({ t => follows_chords(t) })) { new_material(mut s) }
 }
 
 priv fn new_material(mut s: Session) {

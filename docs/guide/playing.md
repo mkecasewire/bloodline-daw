@@ -150,6 +150,7 @@ top to bottom, and always before the effects on the sound.
 - **Human touch** strums chords and adds small differences, so that nothing sounds like a machine. See
   [Writing notes](notes.md).
 - **Step pattern** plays the keys you hold in a rhythm or a melody of your own. The next part explains it.
+- **Follow the chords** has every note fit the chords of the song. See [Chords of the song](chords.md).
 
 ## Rhythms and melodies in steps
 
