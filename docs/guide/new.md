@@ -14,6 +14,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   start time. [Preferences: Sync](app) Read more in [Play an instrument](playing.md).
 - **Start from the newest sounds.** Six more templates: **Film**, **Synth pop**, **Band session**, **Rainy lo-fi**, **Live techno** and
   **Interview**. Listen to each before you choose. [New from template…](app) Read more in [Templates](templates.md).
+- **Read the names of the drums in every kit.** Drum kits of SoundFonts, kits of your own recordings and named drum plugins show their drums
+  in the note editor, in the steps and in exported sheet music. **Fold** leaves only the drums of the kit. Read more in [Notes](notes.md).
 - **Listen on headphones while the room hears the mix.** Choose a [Second output…](app) for the click, and mark tracks and cells
   with **Listen first** to hear them before the audience does. Read more in [Launching loops](launcher.md).
 - **Repair a click by drawing the wave.** See single samples as dots, draw them anew with the **Pencil**, or select up to 20 ms and let

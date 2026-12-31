@@ -90,7 +90,9 @@ or for a single note. [Stretch notes…](app) [Split notes…](app)
 **Fold** leaves out the keys that no open note clip uses, so a melody over four octaves fits in view. With
 **Scale** on, a second click on it shows all keys of the scale. The next click shows every key again.
 
-- A drum machine opens folded, with a row for each pad that has a sound. A sampled kit shows the names of its sounds.
+- On a kit, **Fold** shows only the drums of this kit and the keys that have notes. A drum machine opens folded.
+- Rows carry the names of the drums: on the drum instruments, a percussion sound of Bloodsynth, a kit of your own recordings and a
+  drum kit of a SoundFont, which has the General MIDI names. A name that you typed always wins.
 - Notes move up and down from row to row. To write on a key without a row, switch **Fold** off,
   or type its name in **Pitch**.
 - A row whose last note is gone stays until you click on another row.
@@ -104,6 +106,8 @@ to give it a name, or use [Name the keys…](app). A list opens with that key re
 - **Use list** starts from the General MIDI drums, an empty list, or one that you kept. **Keep list** saves it in this browser for your next song.
 - **Open file…** reads a plain text file with one key to a line, such as `36 Kick`. Lines that make no sense are left out, and Bloodline says how many. **Save file** writes such a file.
 - **Fold** also shows the named keys. A long enough note shows the name of its key.
+- With a kick and a snare among the names, the track counts as a drum kit: **Steps** opens for it, and exported sheet music writes
+  its notes as drums, with your names.
 - The names belong to the instrument of the track and are saved with the song. Another instrument starts without names.
 
 Tick **Key switch** for a key that chooses how the instrument plays, such as legato or short notes. Notes on it lie in a row
