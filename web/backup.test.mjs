@@ -6,6 +6,9 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { addsLittle, isDue, readBackup, readSong, writeBackup } from './backup.js'
 import { pluginCopies } from './plugin-sounds.js'
+import downloads from '../desktop/downloads.cjs'
+import { alreadyHere, downloaded, groups, readBackups } from './move-songs.js'
+import { writeSettings } from './settings-file.js'
 
 const encode = (value) => new TextEncoder().encode(JSON.stringify(value))
 
@@ -315,4 +318,50 @@ test('a copy asks with an estimate before it packs any plugin sound', async () =
   // A knob in a plugin window was turned while the question was open.
   assert.deepEqual((await copy(true, [{ ...sounds[0], key: 'f'.repeat(64) }, sounds[1]])).map(({ key }) => key[0]), ['1'])
   assert.match(steps.at(-1), /2 of 3 plugin tracks changed meanwhile/)
+})
+
+test('move a multipart browser backup from Downloads twice and name missing files', async (t) => {
+  const { rows, read, whole } = makeSongs(3)
+  const { files, open } = shelf(1)
+  const personalFile = await writeSettings({ templates: [], values: {
+    shortcuts: 'play',
+    keyNames: [{ name: 'Keys', text: 'Kick' }],
+    grooves: [{ name: 'Swing', beats: 4, steps: 4, hits: [{ beat: 0, strength: 1 }] }],
+  } })
+  await writeBackup({ songs: rows, read, settings, personalFile, open })
+  const folder = mkdtempSync(join(tmpdir(), 'downloads-'))
+  t.after(() => rmSync(folder, { recursive: true }))
+  writeFileSync(join(folder, 'private.txt'), 'unrelated')
+  mkdtempSync(join(folder, 'subfolder'))
+  for (const [i, file] of files.entries()) {
+    const name = 'Test' + (i ? ' part ' + (i + 1) : '') + '.bloodbackup'
+    writeFileSync(join(folder, name), new Uint8Array(await file.arrayBuffer()))
+  }
+  const handlers = {}
+  downloads((key, work) => { handlers[key] = work }, folder)
+  const sets = groups(await handlers.backups())
+  assert.equal(sets.length, 1)
+  assert.equal(sets[0].length, 3)
+  await assert.rejects(handlers.backupPiece('private.txt', 0), /Unknown backup/)
+  const chosen = await downloaded({ ask: (key, ...args) => handlers[key](...args) }, sets[0])
+  const found = await readBackups([...chosen, ...chosen])
+  assert.equal(found.note, '')
+  assert.equal(found.songs.length, 3)
+  assert.deepEqual(found.settings.parts.map(p => p.id), ['keys', 'grooves', 'keyNames'])
+  const here = []
+  for (let pass = 0; pass < 2; pass++) {
+    const selected = found.songs.filter(song => !alreadyHere(here, song))
+    for (const song of selected) {
+      const expected = whole.get(rows.find(row => row.name === song.name).id)
+      const { json, samples } = await readSong(song)
+      assert.deepEqual(json, expected.json)
+      assert.deepEqual(samples, expected.samples)
+      here.push(song)
+    }
+  }
+  assert.equal(here.length, 3)
+  for (const n of [2, 3]) {
+    const missing = 'Test part ' + n + '.bloodbackup'
+    assert.ok((await readBackups(chosen.filter(file => file.name !== missing))).note.includes(missing))
+  }
 })

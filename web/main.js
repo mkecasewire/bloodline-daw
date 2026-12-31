@@ -87,6 +87,7 @@ import { createRooms } from './rooms.js'
 import { zipSamples } from './save-files.js'
 import { openSettings } from './settings.js'
 import { createWayBack, timeOf } from './settings-before.js'
+import { desktop, download as appDownload } from './desktop.js'
 import { collectSettings, compare, lostKeys, readSettings, SETTINGS_FILE, writeSettings } from './settings-file.js'
 import { openSettingsFile } from './settings-panel.js'
 import { askToKeep, nearlyFull, total, weighLibrary } from './song-space.js'
@@ -122,7 +123,8 @@ const { savePack } = late(() => import('./loop-pack.js'))
 const { backupSongs, fitVariant, openVariants, readBackupSong } = late(() => import('./song-variants.js'))
 const { runSongFilesJob } = late(() => import('./song-files.js'))
 const { runTidyJob } = late(() => import('./tidy.js'))
-const { chooseFile, downloads, isDue, readBackup, readSong, writeBackup } = late(() => import('./backup.js'))
+const { personalBackup, readBackups } = late(() => import('./move-songs.js'))
+const { chooseFile, downloads, isDue, readSong, writeBackup } = late(() => import('./backup.js'))
 const { checkBackup, createOpener } = late(() => import('./backup-check.js'))
 const { lastBackup, openBackup } = late(() => import('./backup-panel.js'))
 const { openAudacity } = late(() => import('./audacity.js'))
@@ -235,6 +237,8 @@ const EFFECT = {
   pluginSettings: 195,
   pluginTexts: 196,
   backup: 197,
+  moveSongs: 464,
+  bringSongs: 465,
   ownTemplate: 255,
   findOutputs: 213,
   endNotes: 214,
@@ -1821,6 +1825,7 @@ try {
   if (Number.isInteger(tours) && tours >= 0) opened.exports.app_tours(opened.handle, tours)
   // The keys of another program are not the same on a Mac.
   opened.exports.app_system(opened.handle, detectSystem())
+  opened.exports.app_move_songs(opened.handle, desktop ? 2 : appDownload ? 1 : 0)
   if (/\bFirefox\//.test(navigator.userAgent)) opened.exports.app_firefox(opened.handle)
   const ears = settings.get('ears')
   if (Number.isSafeInteger(ears)) opened.exports.app_ear_best(opened.handle, ears)
@@ -2391,6 +2396,8 @@ function perform(effect, argument) {
       return livePlay.setFingers(FINGER_MODES[argument])
     case EFFECT.guide: return argument ? openGuide('questions', argument) : openGuide()
     case EFFECT.backup: return settle(backUp())
+    case EFFECT.moveSongs: return appDownload && settle(backUp(null, { moveTo: appDownload }))
+    case EFFECT.bringSongs: return desktop && settle(backUp(null, { fromBrowser: desktop }))
     case EFFECT.settingsFile: return argument === 1 ? settingsPicker.click() : enqueue(argument ? openWayBack : saveSettings, 0)
     case EFFECT.ownTemplate: return ownTemplates.perform()
     case EFFECT.news:
@@ -6747,18 +6754,19 @@ async function checkBackups(files, progress, signal) {
   return checkBackup(files, { open: await createOpener(make), progress, signal })
 }
 
-async function backUp(files) {
+async function backUp(files, move = {}) {
   await saveNow()
   const folder = await folderCopies?.folder()
   const { last, remind } = backupState()
   const panel = await openBackup({
+    ...move,
     songs: await store.songs(),
     last,
     remind,
     onRemind: (on) => keepBackupState({ remind: on }),
     manyFiles: !globalThis.showSaveFilePicker,
     measure: measureVersions,
-    save: saveBackup,
+    save: (versions, progress, signal) => saveBackup(versions, progress, signal, !!move.moveTo),
     read: readBackups,
     check: checkBackups,
     copies: folder && globalThis.showOpenFilePicker ? async () => {
@@ -6787,10 +6795,10 @@ async function measureVersions() {
   return all
 }
 
-async function saveBackup(versions, progress, signal) {
+async function saveBackup(versions, progress, signal, moving) {
   const now = new Date()
   const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((x) => String(x).padStart(2, '0')).join('-')
-  const name = `Bloodline backup ${day}`
+  const name = `Bloodline backup ${day}` + (moving ? ` ${now.toTimeString().slice(0, 8).replaceAll(':', '-')}` : '')
   let open
   try {
     open = (await chooseFile(name)) ?? await downloads(name, download)
@@ -6807,9 +6815,10 @@ async function saveBackup(versions, progress, signal) {
   })
   let plugins, result
   try {
-    plugins = await portable.backup(pluginTracks, songs, signal)
+    plugins = await portable.backup(pluginTracks, songs, signal, moving)
     if (!plugins) return ''
     result = await writeBackup({
+      personalFile: await personalBackup(settings),
       songs, open, signal,
       read: async (id) => {
         const song = await readBackupSong(store, id)
@@ -6841,26 +6850,6 @@ async function saveBackup(versions, progress, signal) {
   keepBackupState({ last: now.getTime() })
   settle(tellBackup())
   return { text, time: now.getTime() }
-}
-
-async function readBackups(chosen) {
-  const all = { songs: [], templates: [], sounds: null, settings: {}, note: '' }
-  const notes = []
-  for (const file of chosen) {
-    try {
-      const { songs, templates, sounds, settings: values, complete } = await readBackup(file)
-      all.songs.push(...songs)
-      all.templates.push(...templates)
-      all.sounds ??= sounds
-      Object.assign(all.settings, values)
-      if (!complete) notes.push(`${file.name} is damaged or was cut off. What is listed can still be brought back.`)
-    } catch (error) {
-      notes.push(`${file.name}: ${error.message}`)
-    }
-  }
-  all.note = notes.join(' ')
-  if (!all.songs.length && !all.templates.length && !all.sounds) throw Error(all.note || 'There is nothing in this backup.')
-  return all
 }
 
 /** Adds the versions of a song from a backup to the open song, which it has just become. Returns what went wrong, or ''. */
@@ -6934,6 +6923,10 @@ async function bringBack({ songs, templates, sounds, settings: values }, progres
   if (templates.length && !signal.aborted) problems.push(...await ownTemplates.bringAll(templates))
   if (sounds) mySounds.open(new File([sounds], 'Your own sounds'))
   if (values) {
+    if (values.parts?.length) {
+      try { problems.push(...await wayBack.bring(values.parts, [], null)) }
+      catch (error) { problems.push(`Shortcuts, grooves and key names were left out. ${error.message}`) }
+    }
     if (usePluginTags(ui, values.pluginTags)) settings.set('pluginTags', values.pluginTags)
     if (THEMES.includes(values.theme)) appearance.useTheme(THEMES.indexOf(values.theme))
     if (SIZES.includes(values.size)) appearance.useSize(values.size)

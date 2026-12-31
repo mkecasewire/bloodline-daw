@@ -770,6 +770,7 @@ pub struct Model {
     pub songs: Songs = Songs {}
     pub idea: Catch = Catch {}
     pub space: SpaceView = SpaceView {}
+    pub move_songs: MoveSongs = .Off
     /// When all songs were last backed up, as the host says it.
     pub backup: str = "No backup yet"
     pub files_of: Option<u64>

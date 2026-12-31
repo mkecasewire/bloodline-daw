@@ -1,0 +1,32 @@
+/// Move songs by backup, without direct access to another browser's storage.
+namespace app;
+
+/// Which command is available here, or neither before an installer is offered.
+@derive(Copy, Eq)
+pub enum MoveSongs { Off, Send, Bring }
+
+priv fn MoveSongs.label(mode: MoveSongs) -> str {
+    match mode {
+        .Off => ""
+        .Send => "Move to the Bloodline app…"
+        .Bring => "Bring songs from your browser…"
+    }
+}
+
+/// The host knows whether it is the installed program (2) or a website with a download (1).
+@export("app_move_songs")
+pub fn app_move_songs(handle: u64, mode: u32) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.move_songs = match mode { 1 => .Send, 2 => .Bring, _ => .Off }
+    s.model.stale = true
+}
+
+priv fn Model.move_songs_request(mut m: Model) {
+    m.menu = .None
+    match m.move_songs {
+        .Send => m.ask(464, 0.0)
+        .Bring => m.ask(465, 0.0)
+        .Off => ()
+    }
+}
