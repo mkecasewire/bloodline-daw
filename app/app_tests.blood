@@ -2098,11 +2098,21 @@ test "the plugins page pairs with the companion and shows what it found" {
     assert !r.m.set_companion(6, 0, "") && r.m.prefs.plugins == 863
 }
 
+test "Linux has the companion download and launch buttons" {
+    let r = Rig { m: Model.new(1440.0, 900.0), s: ui.web.Surface.open<Msg>(1440.0, 900.0, false), t: 0 }
+    assert r.m.set_system(3) && r.m.set_companion(1, 0, "")
+    r.redraw()
+    assert r.controls("Launch Bloodline Companion App").len() == 1
+    r.click_on(0, "Launch Bloodline Companion App")
+    r.redraw()
+    assert r.controls("Download…").len() == 1 && r.controls("Launch companion").len() == 1
+}
+
 test "unsupported systems hide the companion download and launch buttons" {
-    for (code, name) in [(3u32, "Linux"), (2, "macOS"), (0, "this device")] {
+    for (code, name) in [(2u32, "macOS"), (0, "this device")] {
         let r = Rig { m: Model.new(1440.0, 900.0), s: ui.web.Surface.open<Msg>(1440.0, 900.0, false), t: 0 }
         assert r.m.set_system(code)
-        assert !r.m.set_system(4) && r.m.prefs.system == match code { 0 => System.Unknown, 1 => .Windows, 2 => .Mac, _ => .Linux }
+        assert !r.m.set_system(4) && r.m.prefs.system == match code { 0 => System.Unknown, _ => .Mac }
         assert r.m.set_companion(1, 0, "")
         r.redraw()
         assert r.controls("Launch Bloodline Companion App").is_empty()

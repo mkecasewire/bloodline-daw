@@ -10,13 +10,13 @@ Linux. On a Mac you have to build it yourself. Below is a part for each.
 
 ![Open Preferences and choose Plugins between Files and Controllers.](plugins.png)
 
-1. On Windows, click **Launch Bloodline Companion App** at the top of the window (**Companion** if the window
+1. Click **Launch Bloodline Companion App** at the top of the window (**Companion** if the window
    is narrow). The page **Plugins** of the **Preferences** opens too. The first time, click
    **Download…** there, save the file from the page that opens and open it.
    After that, the button opens it, and says **Companion on** once it is connected. If you move the file, open it
    once yourself again. Your computer may warn that it doesn’t know the program, because it isn’t signed.
-   On a Mac or on Linux these buttons may be missing. Start the companion yourself then, and click **Look again** in
-   **Preferences**, **Plugins**.
+   On Linux the file is an archive: **On Linux** below says what to do with it. On a Mac these buttons are missing.
+   Start the companion yourself there, and click **Look again** in **Preferences**, **Plugins**.
 2. If the browser asks, allow Bloodline to open the companion and to reach apps on
    this computer. If it stays missing, check that it’s running and click **Look again**.
 3. Click **Show a code**. Copy the six digits from the companion’s window into
