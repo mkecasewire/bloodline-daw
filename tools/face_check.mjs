@@ -17,16 +17,19 @@ import { serve } from './serve.mjs'
 
 // What a window may take, in ms.
 const OPEN = 300, TURN = 8
+const SAMPLED = 'SF2 / SFZ'
 
 /** Runs in the page of the song and in that of the window before their own scripts: times their frames and notes what they paint. */
 export function probe() {
   const raf = requestAnimationFrame.bind(window)
-  const seen = (window.faceProbe = { raf, frames: 0, ms: 0, painted: 0, last: 0, pictures: 0 })
+  // Each page counts its time from its own start, so both read the clock of the song's page.
+  const clock = (parent === window ? window : parent).performance
+  const seen = (window.faceProbe = { raf, clock, frames: 0, ms: 0, painted: 0, first: null, last: null, pictures: 0 })
   window.requestAnimationFrame = (call) => raf((now) => {
-    const from = performance.now()
+    const from = clock.now()
     try { call(now) } finally {
       seen.frames++
-      seen.ms += performance.now() - from
+      seen.ms += clock.now() - from
     }
   })
   const decode = window.createImageBitmap
@@ -46,7 +49,8 @@ export function probe() {
     const { id, width, height } = this.canvas
     if (id === 'labels') {
       seen.painted += Math.min(1, (part ?? width * height) / (width * height))
-      seen.last = performance.now()
+      seen.last = clock.now()
+      seen.first ??= seen.last
       part = null
     }
     return clearRect.apply(this, args)
@@ -123,22 +127,42 @@ export function checks() {
     return { work, face, painted, gaps }
   }
 
+  // This one has no sound of its own, so it gets a small file with half a second of a tone.
+  async function dropSampled() {
+    const rate = 8000, tone = new DataView(new ArrayBuffer(44 + rate))
+    const word = (at, text) => [...text].forEach((c, i) => tone.setUint8(at + i, c.charCodeAt(0)))
+    for (const [at, text] of [[0, 'RIFF'], [8, 'WAVE'], [12, 'fmt '], [36, 'data']]) word(at, text)
+    for (const [at, value] of [[4, 36 + rate], [16, 16], [24, rate], [28, 2 * rate], [40, rate]]) tone.setUint32(at, value, true)
+    for (const [at, value] of [[20, 1], [22, 1], [32, 2], [34, 16]]) tone.setUint16(at, value, true)
+    for (let i = 0; i < rate / 2; i++) tone.setInt16(44 + 2 * i, 9000 * Math.sin(2 * Math.PI * 220 * i / rate), true)
+    const dataTransfer = new DataTransfer()
+    dataTransfer.items.add(new File(['<region> sample=tone.wav key=57 lokey=0 hikey=127'], 'Tone.sfz'))
+    dataTransfer.items.add(new File([tone], 'tone.wav'))
+    const place = { clientX: 700, clientY: 500, bubbles: true, cancelable: true, dataTransfer }
+    for (const type of ['dragenter', 'dragover', 'drop']) document.elementFromPoint(700, 500).dispatchEvent(new DragEvent(type, place))
+    await wait(1500)
+  }
+
   window.faceCheck = {
     command,
     ready: () => !!window.faceApp && !!document.querySelector('#access button'),
     async open(name) {
-      await command(`Use instrument: ${name}`)
-      await between()
-      // It asks this when a knob of the one before was turned.
-      const sure = document.querySelector('button[aria-label="Replace instrument"]')
-      if (sure) for (const type of ['pointermove', 'pointerdown', 'pointerup']) fire(window, sure, type, ...middle(sure))
+      if (name === SAMPLED) await dropSampled()
+      else {
+        await command(`Use instrument: ${name}`)
+        await between()
+        // It asks this when a knob of the one before was turned.
+        const sure = document.querySelector('button[aria-label="Replace instrument"]')
+        if (sure) for (const type of ['pointermove', 'pointerdown', 'pointerup']) fire(window, sure, type, ...middle(sure))
+      }
       await quiet(100)
       const { x } = window.faceApp
       const memory = x.memory.buffer.byteLength
-      const from = performance.now()
+      const from = own.clock.now()
       await command('Open the window of the instrument')
-      await until('picture', () => inside()?.faceProbe?.painted > 0)
-      const first = inside().faceProbe.last - from
+      await until('picture', () => inside()?.faceProbe?.first != null)
+      const first = inside().faceProbe.first - from
+      if (first < 0) throw Error(`The first picture came ${-first} ms before the window was opened`)
       const still = await quiet(120)
       if (!inside().document.title.startsWith(name)) throw Error(`The window shows ${inside().document.title}`)
       const seen = inside().faceProbe
@@ -189,7 +213,8 @@ export function checks() {
       await between()
       await frame()
       const { x, y, width, height } = document.querySelector('iframe#face, #face iframe').getBoundingClientRect()
-      const at = ([a, b, c, d]) => [a + x, b + y, c + x, d + y]
+      // At 1 a picture of the page is compared, at 2 what the window itself has drawn. The texts are given in pixels of that.
+      const at = (r) => r.map((v, i) => (scale === 1 ? v + [x, y][i % 2] : v * scale))
       const runs = view.watchedText.all().filter((run) => !run.page).map((run) => ({ ...run, full: at(run.full), wanted: at(run.wanted), shown: at(run.shown) }))
       return { runs, place: [x, y, width, height].map(Math.round) }
     },
@@ -209,6 +234,11 @@ export function checks() {
     },
     close: () => { window.faceLink?.close() },
   }
+}
+
+/** The faults of a window at 1 and at 2 pixels per point, each with where it was seen. */
+export function bothScales(one, two) {
+  return [...new Set([...one, ...two])].sort().map((fault) => `${fault} (${[...one.includes(fault) ? ['1x'] : [], ...two.includes(fault) ? ['2x'] : []].join(' and ')})`)
 }
 
 const sorted = (list) => [...list].sort((a, b) => a - b)
@@ -243,7 +273,7 @@ function cut({ width, rgba }, [x, y, w, h]) {
 /** The build in `dist`, with the probe in both pages. */
 export function serveProbed(dist) {
   const app = serve(dist)
-  const script = `(${probe})()\nif (location.pathname === '/') (${checks})()\nelse window.watchTextLater = ${watchText}`
+  const script = `(${probe})()\nif (location.pathname === '/') { const SAMPLED = ${JSON.stringify(SAMPLED)}; (${checks})() }\nelse window.watchTextLater = ${watchText}`
   return createServer((request, response) => {
     const path = request.url.split('?')[0]
     if (path === '/face-probe.js') return response.writeHead(200, { 'content-type': 'text/javascript' }).end(script)
@@ -282,14 +312,16 @@ async function check(browser, url, names, folder) {
           const rest = await page.run('faceCheck.rest()')
           const played = await page.run('faceCheck.play(30)')
           const file = join(folder, name.replace(/\W+/g, '-'))
-          await page.run('faceCheck.paint(2, false)')
+          const sharp = (await page.run('faceCheck.paint(2, false)')).runs
           await writeFile(`${file}-2x.png`, Buffer.from(await page.run('faceCheck.drawn(2)'), 'base64'))
+          await page.run('faceCheck.paint(2, true)')
+          const atTwo = textFaults(sharp, readPng(Buffer.from(await page.run('faceCheck.drawn(2)'), 'base64')), 4.5, FAINT.light)
           // Pictures of the page itself, so that what lies over the window is seen too.
           const { runs, place } = await page.run('faceCheck.paint(1, false)')
           await writeFile(`${file}-1x.png`, cut(readPng(await page.picture()), place))
           await page.run('faceCheck.paint(1, true)')
-          const text = textFaults(runs, readPng(await page.picture()), 4.5, FAINT.light)
-          const made = row(name, { opened, turned, rest, played, faults: text })
+          const atOne = textFaults(runs, readPng(await page.picture()), 4.5, FAINT.light)
+          const made = row(name, { opened, turned, rest, played, faults: bothScales(atOne, atTwo) })
           console.log(made.line)
           for (const fault of made.faults) faults.push(`${name}: ${fault}`)
         }
@@ -305,7 +337,8 @@ async function check(browser, url, names, folder) {
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: { only: { type: 'string' }, browser: { type: 'string', default: 'chrome,firefox' } } })
   const wanted = values.only?.toLowerCase().split(',')
-  const names = INSTRUMENTS.filter((name) => name !== 'Hardware synth' && (!wanted || wanted.some((part) => name.toLowerCase().includes(part))))
+  // The last one takes the place of the others only as a file.
+  const names = [...INSTRUMENTS, SAMPLED].filter((name) => name !== 'Hardware synth' && (!wanted || wanted.some((part) => name.toLowerCase().includes(part))))
   if (!names.length) throw Error(`No instrument has "${values.only}" in its name`)
   const server = serveProbed(resolve(positionals[0] ?? 'dist'))
   server.listen(0, '127.0.0.1')
