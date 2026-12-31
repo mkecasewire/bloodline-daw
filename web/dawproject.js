@@ -446,7 +446,7 @@ function panToSigned(value, unit, minS, maxS) {
   return clamp(value, -1, 1)
 }
 
-function parseProjectXml(bytes) {
+export function parseProjectXml(bytes) {
   const root = parseXml(bytes)
   const proj = child(root, 'Project')
   check(proj, 'This XML file is not a DAWproject file (missing <Project>).')
@@ -826,7 +826,7 @@ function parseMetadataXml(bytes) {
 
 // ---------- 32-bit float WAV read / write ----------
 
-function wavHeader(frames, channels, rate) {
+export function wavHeader(frames, channels, rate) {
   const view = new DataView(new ArrayBuffer(WAV_HEADER_BYTES))
   const blockAlign = channels * 4
   const dataSize = frames * blockAlign

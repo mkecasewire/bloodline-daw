@@ -1,0 +1,246 @@
+/// Cutting pauses out of audio clips, or splitting at pause edges, as one undo step.
+namespace session
+
+/// A kept interval of sound in source seconds, relative to the recording start, half-open [start, end).
+@derive(Copy)
+pub struct SoundSpan {
+    pub start: f64
+    pub end: f64
+}
+
+/// Kept sound spans for one clip.
+pub struct PauseCut {
+    pub clip: u32
+    pub spans: Vec<SoundSpan>
+}
+
+priv const PAUSE_EPS: f64 = 0.000000001
+priv const EDGE_EPS: f64 = 0.000001
+
+// Sorts, clips to [lo, hi], drops empty/non-finite intervals, and merges overlapping or touching spans.
+priv fn merge_spans(raw: [SoundSpan], lo: f64, hi: f64) -> Vec<SoundSpan> {
+    let kept: Vec<SoundSpan> = []
+    for sp in raw {
+        if !sp.start.is_finite() || !sp.end.is_finite() { continue }
+        let a = std.f64.max(sp.start, lo)
+        let b = std.f64.min(sp.end, hi)
+        if b > a + PAUSE_EPS { kept.push(SoundSpan { start: a, end: b }) }
+    }
+    kept.sort_by { a, b => a.start.cmp(b.start) }
+    let out: Vec<SoundSpan> = []
+    for sp in kept {
+        if !out.is_empty() && sp.start <= out[out.len() - 1].end + PAUSE_EPS {
+            let last = out.len() - 1
+            out[last] = SoundSpan { start: out[last].start, end: std.f64.max(out[last].end, sp.end) }
+        } else {
+            out.push(sp)
+        }
+    }
+    out
+}
+
+priv fn collect_valid(s: Session, cuts: [PauseCut]) -> Vec<(Clip, Vec<SoundSpan>)> {
+    let seen: Vec<u32> = []
+    let valid: Vec<(Clip, Vec<SoundSpan>)> = []
+    for cut in cuts {
+        if has(seen, cut.clip) { continue }
+        let .Some(i) = clip_index(s.p, cut.clip) else { continue }
+        let c = s.p.clips[i].clone()
+        if is_notes(s, c) || kind_of(s.p, c.track) != .Some(TRACK) { continue }
+        seen.push(cut.clip)
+        let spans = merge_spans(cut.spans, c.offset, c.offset + c.dur)
+        valid.push((move c, move spans))
+    }
+    valid
+}
+
+priv fn split_clip_parts(mut p: Project, c: Clip, spans: [SoundSpan], bpm: Tempo) -> Vec<Clip> {
+    let clip_end = c.offset + c.dur
+    let raw_bounds: Vec<f64> = []
+    for sp in spans {
+        if sp.start > c.offset + EDGE_EPS && sp.start < clip_end - EDGE_EPS { raw_bounds.push(sp.start) }
+        if sp.end > c.offset + EDGE_EPS && sp.end < clip_end - EDGE_EPS { raw_bounds.push(sp.end) }
+    }
+    raw_bounds.sort_by { a, b => a.cmp(b) }
+    let points: Vec<f64> = [c.offset]
+    for b in raw_bounds {
+        let prev = points[points.len() - 1]
+        if b - prev >= MIN_CLIP_S && clip_end - b >= MIN_CLIP_S { points.push(b) }
+    }
+    if points.len() == 1 { return [c.clone()] }
+    points.push(clip_end)
+    let speed = c.speed(bpm)
+    let segs = points.len() - 1
+    let parts: Vec<Clip> = []
+    for k in 0..segs {
+        let a = points[k]
+        let b = points[k + 1]
+        let first = k == 0
+        let last = k + 1 == segs
+        let part = Clip {
+            id: if first { c.id } else { new_id(mut p) }
+            start: if first { c.start } else { c.beat_at(a - c.offset, bpm) }
+            offset: a
+            dur: b - a
+            fade_in: if first { c.fade_in } else { SLICE_FADE_IN_S * speed }
+            fade_out: if last { c.fade_out } else { SLICE_FADE_OUT_S * speed }
+            cross_in: if first { c.cross_in } else { 0.0 }
+            cross_out: if last { c.cross_out } else { 0.0 }
+            ..c.clone()
+        }
+        fit_fades(mut part)
+        parts.push(move part)
+    }
+    parts
+}
+
+priv fn remove_clip_parts(mut p: Project, c: Clip, spans: [SoundSpan], close_gaps: bool, bpm: Tempo) -> Vec<Clip> {
+    let kept = [sp for sp in spans if sp.end - sp.start >= MIN_CLIP_S]
+    if kept.is_empty() { return [] }
+    let clip_end = c.offset + c.dur
+    let speed = c.speed(bpm)
+    let cursor = c.start
+    let parts: Vec<Clip> = []
+    for k in 0..kept.len() {
+        let sp = kept[k]
+        let first_edge = std.f64.abs(sp.start - c.offset) <= EDGE_EPS
+        let last_edge = std.f64.abs(sp.end - clip_end) <= EDGE_EPS
+        let start = if close_gaps { cursor } else { c.beat_at(sp.start - c.offset, bpm) }
+        let part = Clip {
+            id: if k == 0 { c.id } else { new_id(mut p) }
+            start
+            offset: sp.start
+            dur: sp.end - sp.start
+            fade_in: if first_edge { c.fade_in } else { SLICE_FADE_IN_S * speed }
+            fade_out: if last_edge { c.fade_out } else { SLICE_FADE_OUT_S * speed }
+            cross_in: if first_edge { c.cross_in } else { 0.0 }
+            cross_out: if last_edge { c.cross_out } else { 0.0 }
+            ..c.clone()
+        }
+        fit_fades(mut part)
+        cursor = part.end(bpm)
+        parts.push(move part)
+    }
+    parts
+}
+
+priv fn remove_clip_parts_aligned(mut p: Project, c: Clip, spans: [SoundSpan], union_beats: [SoundSpan], packed_starts: [f64], bpm: Tempo) -> Vec<Clip> {
+    let kept = [sp for sp in spans if sp.end - sp.start >= MIN_CLIP_S]
+    if kept.is_empty() { return [] }
+    let clip_end = c.offset + c.dur
+    let speed = c.speed(bpm)
+    let parts: Vec<Clip> = []
+    for k in 0..kept.len() {
+        let sp = kept[k]
+        let beat_start = c.beat_at(sp.start - c.offset, bpm)
+        let mapped_start = beat_start
+        for u in 0..union_beats.len() {
+            let ub = union_beats[u]
+            if beat_start >= ub.start - EDGE_EPS && beat_start <= ub.end + EDGE_EPS {
+                mapped_start = packed_starts[u] + std.f64.max(0.0, beat_start - ub.start)
+                break
+            }
+        }
+        let first_edge = std.f64.abs(sp.start - c.offset) <= EDGE_EPS
+        let last_edge = std.f64.abs(sp.end - clip_end) <= EDGE_EPS
+        let part = Clip {
+            id: if k == 0 { c.id } else { new_id(mut p) }
+            start: mapped_start
+            offset: sp.start
+            dur: sp.end - sp.start
+            fade_in: if first_edge { c.fade_in } else { SLICE_FADE_IN_S * speed }
+            fade_out: if last_edge { c.fade_out } else { SLICE_FADE_OUT_S * speed }
+            cross_in: if first_edge { c.cross_in } else { 0.0 }
+            cross_out: if last_edge { c.cross_out } else { 0.0 }
+            ..c.clone()
+        }
+        fit_fades(mut part)
+        parts.push(move part)
+    }
+    parts
+}
+
+priv fn finalize_parts(mut s: Session, move before: Project, target_ids: [u32], move all_parts: Vec<Clip>) -> Vec<u32> {
+    let remaining = s.p.clips.len() - target_ids.len()
+    if remaining + all_parts.len() > MAX_CLIPS {
+        s.p = move before
+        return []
+    }
+    all_parts.sort_by { a, b =>
+        if a.track != b.track { a.track.cmp(b.track) }
+        else if a.start != b.start { a.start.cmp(b.start) }
+        else { a.id.cmp(b.id) }
+    }
+    let made = [part.id for part in all_parts]
+    s.p.clips.retain { c => !has(target_ids, c.id) }
+    place(mut s.p, move all_parts)
+    if finish(mut s, move before) { made } else { [] }
+}
+
+/// Splits audio clips at pause boundaries and optionally removes the pauses (and closes gaps), as one undo step.
+/// Returns the ids of the resulting clips in timeline order.
+pub fn Session.cut_pauses(mut s: Session, cuts: [PauseCut], remove: bool, close_gaps: bool) -> Vec<u32> {
+    let valid = collect_valid(s, cuts)
+    if valid.is_empty() { return [] }
+    let bpm = s.p.bpm.clone()
+    let before = s.p.clone()
+    let target_ids = [pair.0.id for pair in valid]
+    let all_parts: Vec<Clip> = []
+    for (c, spans) in move valid {
+        let parts = if remove {
+            remove_clip_parts(mut s.p, c, spans, close_gaps, bpm)
+        } else {
+            split_clip_parts(mut s.p, c, spans, bpm)
+        }
+        all_parts.append_move(move parts)
+    }
+    finalize_parts(mut s, move before, target_ids, move all_parts)
+}
+
+/// Computes the union of kept timeline beat intervals across all valid clips in `cuts`, maps them back to each
+/// clip's source seconds, and cuts every clip at the same timeline places in one undo step.
+pub fn Session.cut_pauses_together(mut s: Session, cuts: [PauseCut], remove: bool, close_gaps: bool) -> Vec<u32> {
+    let valid = collect_valid(s, cuts)
+    if valid.is_empty() { return [] }
+    let bpm = s.p.bpm.clone()
+    let all_beats: Vec<SoundSpan> = []
+    for (c, spans) in valid {
+        for sp in spans {
+            all_beats.push(SoundSpan {
+                start: c.beat_at(sp.start - c.offset, bpm)
+                end: c.beat_at(sp.end - c.offset, bpm)
+            })
+        }
+    }
+    let union_beats = merge_spans(all_beats, 0.0, MAX_BEATS)
+    let packed_starts: Vec<f64> = []
+    if !union_beats.is_empty() {
+        let cursor = union_beats[0].start
+        for ub in union_beats {
+            packed_starts.push(cursor)
+            cursor += ub.end - ub.start
+        }
+    }
+    let before = s.p.clone()
+    let target_ids = [pair.0.id for pair in valid]
+    let all_parts: Vec<Clip> = []
+    for (c, _) in move valid {
+        let mapped: Vec<SoundSpan> = []
+        for ub in union_beats {
+            mapped.push(SoundSpan {
+                start: c.offset + c.inside(ub.start, bpm)
+                end: c.offset + c.inside(ub.end, bpm)
+            })
+        }
+        let spans = merge_spans(mapped, c.offset, c.offset + c.dur)
+        let parts = if remove && close_gaps {
+            remove_clip_parts_aligned(mut s.p, c, spans, union_beats, packed_starts, bpm)
+        } else if remove {
+            remove_clip_parts(mut s.p, c, spans, false, bpm)
+        } else {
+            split_clip_parts(mut s.p, c, spans, bpm)
+        }
+        all_parts.append_move(move parts)
+    }
+    finalize_parts(mut s, move before, target_ids, move all_parts)
+}
