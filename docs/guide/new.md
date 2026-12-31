@@ -256,7 +256,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Start from 32 new sounds and chains.** Fourteen sounds for **Six operators**, ten for **Four sounds**, and eight chains for voice,
   drums and bass that work on a part of the sound with **Split**. [Ready chains of effects…](app) Read more in
   [Each instrument in detail](each-instrument.md) and [Effects](effects.md).
-- **Play the 377 sounds of Drip Synth.** Choose **Drip Synth** on an instrument track and pick one under **Sound**, from basses to
+- **Go through the sounds of Drip Synth by ear.** Choose a group or a kind in its panel, or type a word, and press the arrow keys while the
+  song plays. One **Undo** takes back the whole tour. Read more in [Each instrument in detail](each-instrument.md).
+- **Play the 377 sounds of Drip Synth.** Choose **Drip Synth** on an instrument track and pick one in the list, from basses to
   FM and drums. Hold a chord with **Arpeggio** on to hear it in the tempo of the song. Drip Synth is by Dotan J. Nahum. Read more in
   [Choose an instrument](instruments.md).
 - **Hear every song of a set as it was made.** In **Mix songs into a set** a song is stretched only until its own tempo is reached. Songs that
@@ -740,6 +742,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Launch loops and play on stage
 
+- **Take back up to eight layers of a loop.** In the **Looper**, **Undo** goes back layer by layer and **Redo** brings them back. **Keep the
+  layers** puts each on a track of its own, a foot switch that stays down counts on every press, and the page asks before it closes with
+  a loop that you did not keep. See [Each effect in detail](each-effect.md).
 - **Stop a set and go on with it.** In the launcher, **Space** now keeps the cells that ran: press it again and they start together. **Capture**
   can begin while cells play, and also writes the notes you play and the tempos of rows. Read more in [Launching loops](launcher.md).
 - **Change several cells of the launcher at once.** Choose them with **Shift** or **Ctrl** and a click, then transpose, copy, colour, shorten or
@@ -752,6 +757,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   for that. See [Launching loops](launcher.md).
 - **Reverse a loop while it plays.** Right-click a cell of audio and open **Sound**: reverse, clean up, normalise, correct
   the pitch or add an effect. The cell goes on at the same place. See [Launching loops](launcher.md).
+- **What you marked Listen first stays private after a reload.** The browser remembers the marks for each song. You can also mark
+  groups and returns, and the top line says how many are marked. [Second output…](app) See [Launching loops](launcher.md).
 - **Listen on headphones while the room hears the mix.** Choose a [Second output…](app) for the click, and mark tracks
   and cells with **Listen first** to hear them before the audience does. See [Launching loops](launcher.md).
 - **Make a click for the band.** Get the metronome as a file for the stage, with a count-in and a calculated voice
@@ -804,6 +811,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Hear the ornaments of folk tunes and scores.** Grace notes, rolls, trills, mordents, turns, slides and tremolos are played when you
   import sheet music or a tune in ABC notation, and one click leaves them out. [Paste a tune in ABC notation…](app) Read more in
   [Open songs from other programs](import.md).
+- **Save crossfades and linked clips in a DAWproject.** They now go along to other programs, and are there again when you open the file.
+  Read more in [Export](export.md).
 - **Open a DAWproject as it was.** Clips lie right where the tempo changes, crossfades stay crossfades, and linked clips still change together.
   A file with too many clips brings the tracks that fit. Read more in
   [Open songs from other programs](import.md).

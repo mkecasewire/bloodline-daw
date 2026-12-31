@@ -1,9 +1,12 @@
-/// The second output: which one it is and what is only there. The host keeps the choice of device; marks last until another song opens.
+/// The second output: which one it is and what is only there. The host keeps the choice of device, and the marks for each song.
 namespace app
 
-/// Asks the host for the output at a place of its list, and to read `app_second` again.
+/// Asks the host for the output at a place of its list, and to read `app_second` again. A person changed the marks
+/// then, so the host also keeps them.
 priv const USE_SECOND: u32 = 301
 priv const SECOND_HAS: u32 = 302
+/// As many as the engine takes.
+priv const MOST_MARKS: u64 = 65_536
 
 /// What the host said last, and what the person marked "Listen first".
 pub struct SecondOutput {
@@ -12,7 +15,7 @@ pub struct SecondOutput {
     pub chosen: u32 = 0
     /// The whole mix is there too.
     pub whole: bool = false
-    /// Ids of tracks and of the clips in cells.
+    /// Ids of tracks, groups, returns and the clips in cells, as a person marked them.
     pub marks: Vec<u32> = []
 }
 
@@ -26,8 +29,39 @@ pub enum SecondMsg {
     Cell
 }
 
-/// Whether only the second output has a track or cell, by its id.
+/// Whether a person marked a track or cell, by its id.
 pub fn Model.listens_first(m: Model, id: u32) -> bool { m.second.chosen != 0 && m.second.marks.contains(id) }
+
+/// The ids of all that only the second output has: what is marked, and the tracks in marked groups.
+pub fn Model.set_apart(m: Model) -> Vec<u32> {
+    let out = m.second.marks.clone()
+    if out.is_empty() { return out }
+    // A group stands before its members.
+    for t in m.song.project().tracks { if t.group != 0 && out.contains(t.group) && !out.contains(t.id) { out.push(t.id) } }
+    out
+}
+
+/// Whether only the second output has a track: it is marked, or a group that it is in.
+pub fn Model.is_apart(m: Model, t: session.Track) -> bool {
+    if m.second.chosen == 0 || m.second.marks.is_empty() { return false }
+    let (id, group) = (t.id, t.group)
+    loop {
+        if m.second.marks.contains(id) { return true }
+        let .Some(g) = m.song.track(group) else { return false }
+        id = g.id
+        group = g.group
+    }
+}
+
+/// How many tracks and cells of the song are marked, for the top line. "" for none, or without a second output.
+pub fn Model.marked_text(m: Model) -> str {
+    if m.second.chosen == 0 || m.second.marks.is_empty() { return "" }
+    let p = m.song.project()
+    let count: u64 = 0
+    for t in p.tracks { if m.second.marks.contains(t.id) { count += 1 } }
+    for c in p.cells { if c.clip is .Some(x) && m.second.marks.contains(x.id) { count += 1 } }
+    if count == 0 { "" } else { "$count listen first" }
+}
 
 pub fn Model.on_second(mut m: Model, msg: SecondMsg) {
     m.stale = true
@@ -43,7 +77,7 @@ pub fn Model.on_second(mut m: Model, msg: SecondMsg) {
             m.ask(SECOND_HAS, 0.0)
             return
         }
-        .Track { id } => if m.song.track(id) is .Some(t) && t.kind == session.TRACK { id } else { m.notice = "Select an audio or instrument track first."; return }
+        .Track { id } => if m.song.track(id).is_some() { id } else { m.notice = "Select a track first."; return }
         .Cell => if m.clip_at(m.cursor_place()) is .Some(id) { id } else { m.notice = "There is no clip in this cell."; return }
     }
     if m.second.chosen == 0 {
@@ -58,11 +92,9 @@ pub fn Model.on_second(mut m: Model, msg: SecondMsg) {
     m.ask(SECOND_HAS, 0.0)
 }
 
-/// Another song has other tracks, perhaps with the same ids.
+/// Another song has other tracks, perhaps with the same ids. The host gives back what was marked there and tells the engine with its plan.
 pub fn Model.forget_marks(mut m: Model) {
-    if m.second.marks.is_empty() { return }
     m.second.marks.clear()
-    m.ask(SECOND_HAS, 0.0)
 }
 
 /// How high the page is.
@@ -116,15 +148,38 @@ pub fn app_seconds(handle: u64, chosen: u32, whole: bool, names: [u8]) -> bool {
     true
 }
 
-/// Writes 1 if the second output has the whole mix and else 0, then the ids of what only it has. Returns how many numbers that are.
+/// Writes 1 if the second output has the whole mix and else 0, then the ids of what only it has, with the tracks in marked groups. Returns how many numbers that are.
 @export("app_second")
 pub fn app_second(handle: u64, mut out: [u32]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move s) }
-    let marks: view Vec<u32> = s.model.second.marks
+    let marks = s.model.set_apart()
     if out.len() > marks.len() {
         out[0] = if s.model.second.whole { 1 } else { 0 }
         for i in 0..marks.len() { out[i + 1] = marks[i] }
     }
     marks.len().to_u32() + 1
+}
+
+/// Writes the ids that a person marked, for the host to keep. Returns how many they are.
+@export("app_marks")
+pub fn app_marks(handle: u64, mut out: [u32]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let marks: view Vec<u32> = s.model.second.marks
+    if out.len() >= marks.len() { for i in 0..marks.len() { out[i] = marks[i] } }
+    marks.len().to_u32()
+}
+
+/// Takes back the ids that `app_marks` wrote, after the song was opened. An id that is not in the song stays, because undo can bring its
+/// track back. False, and no change, for too many.
+@export("app_use_marks")
+pub fn app_use_marks(handle: u64, marks: [u32]) -> bool {
+    if marks.len() > MOST_MARKS { return false }
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.second.marks = marks.to_vec()
+    s.model.launch.shown = .None
+    s.model.stale = true
+    true
 }

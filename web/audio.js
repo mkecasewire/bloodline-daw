@@ -19,6 +19,8 @@ const MIXED_BY_BROWSER = [4, 6]
 export const LAUNCHES = { go: 0, row: 1, stop: 2, back: 3, stopAll: 4, backAll: 5, cancel: 6 }
 // Frames of a loop that the audio thread hands over at once.
 const LOOP_PART = 8192
+// Parts of a loop with all its layers that the audio thread copies at once.
+const LAYER_PARTS = 4
 export const LAUNCH_GRIDS = { now: 0, beat: 1, bar: 2 }
 // What the person reads when the computer is too slow, by what gave way.
 export const SHED = {
@@ -793,6 +795,33 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
         answer.parts.forEach((part, i) => (channels[i] ??= new Float32Array(total)).set(part, at))
       }
       return { rate: context.sampleRate, channels }
+    },
+
+    /** What a looper has as `read` of web/loop-layers.js, all its parts together, with `rate`. Null if there is nothing or it changed meanwhile. */
+    async readLayers(device) {
+      await open()
+      resume()
+      if (failed) return null
+      const from = port
+      let all = null
+      for (let at = 0; !all || at * 1024 < all.frames; at += LAYER_PARTS) {
+        const id = ++loopParts
+        const { read } = await new Promise((resolve) => {
+          loops.set(id, resolve)
+          port.postMessage({ type: 'readLayers', id, device, from: at, count: LAYER_PARTS })
+        })
+        if (!read || port !== from || (all && (all.edits !== read.edits || all.half !== read.half || all.backwards !== read.backwards))) return null
+        if (all) all.parts.push(...read.parts)
+        else all = read
+      }
+      return { ...all, rate: context.sampleRate }
+    },
+
+    /** Presses a looper past its settings; see `bl_loop_press`. */
+    pressLoop(device, which) {
+      open()
+        .then(() => (resume(), port?.postMessage({ type: 'pressLoop', device, which })))
+        .catch((error) => report(error.message))
     },
 
     /** Include the engine's current load in the usual meter reports. */
