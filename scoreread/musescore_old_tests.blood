@@ -1,0 +1,57 @@
+/// Made-up scores in the form of MuseScore 1 and 2.
+namespace scoreread
+
+priv fn old_score(version: str, staves: [str]) -> str {
+    let out = "<museScore version=\"$version\"><programVersion>x</programVersion><Score><Division>480</Division><metaTag name=\"workTitle\">Old</metaTag><Part>"
+    for i in 0..staves.len() { out.push("<Staff id=\"${i + 1}\"/>") }
+    out.push("<trackName>Piano</trackName><Instrument><Channel><program value=\"0\"/></Channel></Instrument></Part>")
+    for i in 0..staves.len() { out.push("<Staff id=\"${i + 1}\">${staves[i]}</Staff>") }
+    out.push("</Score></museScore>")
+    out
+}
+
+// A chord of one note. `more` stands in the chord and `inside` in the note.
+priv fn old_note(pitch: u64, value: str, more: str, inside: str) -> str { "<Chord>$more<durationType>$value</durationType><Note>$inside<pitch>$pitch</pitch><tpc>14</tpc></Note></Chord>" }
+
+test "MuseScore 1 and 2: ties, a tuplet, two voices, a pickup and endings" {
+    // In version 1 only the beginning of a tie is written, and version 2 numbers it.
+    for (version, tie, tied) in [("1.14", "<Tie/>", ""), ("2.06", "<Tie id=\"4\"></Tie>", "<endSpanner id=\"4\"/>")] {
+        let meter = if version == "1.14" { "<TimeSig><den>4</den><nom1>3</nom1></TimeSig>" } else { "<TimeSig><sigN>3</sigN><sigD>4</sigD></TimeSig>" }
+        let tuplet = "<Tuplet id=\"1\"><normalNotes>2</normalNotes><actualNotes>3</actualNotes><baseNote>eighth</baseNote></Tuplet>"
+        let three = "$tuplet${old_note(60, "eighth", "<Tuplet>1</Tuplet>", "")}${old_note(62, "eighth", "<Tuplet>1</Tuplet>", "")}${old_note(64, "eighth", "<Tuplet>1</Tuplet>", "")}"
+        let staff = "<Measure number=\"0\" len=\"1/4\">$meter<Tempo><tempo>1.5</tempo></Tempo>${old_note(72, "quarter", "", "")}</Measure>
+<Measure number=\"1\"><startRepeat/>$three${old_note(67, "half", "", tie)}<tick>480</tick><Rest><track>1</track><durationType>quarter</durationType></Rest>${old_note(48, "half", "<track>1</track>", "")}</Measure>
+<Measure number=\"2\"><endRepeat>2</endRepeat><Volta id=\"2\"><endings>1</endings></Volta>${old_note(67, "half", "<dots>1</dots>", tied)}</Measure>
+<Measure number=\"3\"><endSpanner id=\"2\"/><Volta id=\"3\"><endings>2</endings></Volta><Rest><durationType>measure</durationType><duration z=\"3\" n=\"4\"/></Rest><endSpanner id=\"3\"/></Measure>"
+        let m = music(old_score(version, [staff]))?
+        // The pickup takes the end of the first bar.
+        assert shown(m, 0) == "2+1:72 3+0.33:60 3.33+0.33:62 3.67+0.33:64 4+2:48 4+5:67 9+0.33:60 9.33+0.33:62 9.67+0.33:64 10+2:48 10+2:67"
+        assert m.title == "Old" && m.bpm == 90.0 && m.numerator == 3 && m.written == 4 && m.played == 5 && m.left_out.is_empty()
+    }
+}
+
+test "MuseScore 1 and 2: signs of a chord, lines and a second staff" {
+    let art = "<Articulation><subtype>staccato</subtype></Articulation>"
+    let first = "<Measure><Dynamic><subtype>p</subtype></Dynamic><HairPin id=\"1\"><subtype>0</subtype></HairPin><Ottava id=\"2\"><subtype>8va</subtype></Ottava>${old_note(60, "half", art, "")}<endSpanner id=\"2\"/>${old_note(62, "half", "<Articulation><subtype>prall</subtype></Articulation>", "")}</Measure>
+<Measure><endSpanner id=\"1\"/><Dynamic><subtype>f</subtype></Dynamic><Chord><acciaccatura/><durationType>eighth</durationType><Note><pitch>63</pitch></Note></Chord>${old_note(64, "whole", "<Articulation><subtype>fermata</subtype></Articulation>", "")}</Measure>"
+    let second = "<Measure><tick>960</tick>${old_note(48, "half", "<track>4</track>", "")}</Measure><Measure><RepeatMeasure><durationType>measure</durationType></RepeatMeasure></Measure>"
+    let m = music(old_score("2.06", [first, second]))?
+    assert shown(m, 0) == "0+1:72 2+2:48 2+0.16:62 2.16+0.16:64 2.32+1.68:62 3.88+0.13:63 4+4:64 6+2:48"
+    let loud = loudness(m)
+    assert loud[0] == 42 && loud[loud.len() - 1] == 92 && [(t.beat, t.bpm) for t in m.song.tempos] == [(0.0, 120.0), (4.0, 60.0)] && m.left_out.is_empty()
+}
+
+test "MuseScore 1: lines beside the bars, with their ticks" {
+    let staff = "<Measure>${old_note(60, "whole", "", "")}</Measure><Measure>${old_note(62, "whole", "", "")}</Measure>"
+    let line = "<Ottava><tick>1920</tick><tick2>3840</tick2><subtype>0</subtype></Ottava><Ottava><tick>0</tick><tick2>1920</tick2><subtype>3</subtype></Ottava>"
+    let m = music(old_score("1.14", ["$staff$line"]))?
+    assert shown(m, 0) == "0+4:60 4+4:74" && m.left_out == ["1 octave line of an unknown kind"]
+}
+
+test "damaged and very old files of MuseScore are refused or stay in their limits" {
+    assert why(old_score("0.95", ["<Measure><Chord><tickLen>480</tickLen><Note><pitch>60</pitch></Note></Chord></Measure>"])).starts_with("it was saved by a MuseScore older than version 1")
+    // Places outside of the bar, and numbers that no file has.
+    let odd = "<Measure len=\"-1/0\"><tick>-9e99</tick>${old_note(60, "quarter", "<track>-7</track>", "")}<tick>1e300</tick>${old_note(62, "quarter", "<Tuplet>9</Tuplet>", "<Tie/>")}<HairPin id=\"1\"><tick2>-5</tick2></HairPin><endSpanner id=\"7\"/></Measure>"
+    let m = music(old_score("2.06", [odd]))?
+    assert m.parts[0].notes == 2
+}

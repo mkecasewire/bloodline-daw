@@ -71,14 +71,15 @@ priv fn Lost.lines(x: Lost) -> Vec<str> {
     out
 }
 
-/// Reads a MusicXML file, or a score of MuseScore 3 or 4, that is not packed, in UTF-8.
+/// Reads a MusicXML file, or a score of MuseScore, that is not packed, in UTF-8.
 pub fn read(data: [u8]) -> Music fails { Refused } {
     let doc = parse(data)?
     let root = doc.first(0)
     while doc.next(root) != 0 && !doc.is(root, "museScore") && !doc.is(root, "score-partwise") && !doc.is(root, "score-timewise") { root = doc.next(root) }
     if doc.is(root, "museScore") {
         let more: Vec<str> = []
-        let text = musescore_text(doc, root, mut more)?
+        let old = (number(doc.attr(root, "version")) ?? 0.0) < 3.0
+        let text = if old { muse_renewed(doc, root, mut more)? } else { musescore_text(doc, root, mut more)? }
         let m = read(std.bytes.of_str(text))?
         m.left_out.append_move(move more)
         return m

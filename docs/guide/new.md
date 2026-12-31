@@ -8,6 +8,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Open the old scores of the web.** Scores that were saved by MuseScore 1 and 2 now open as they are, and strummed chords of Guitar Pro
+  sound string by string. [Import sheet music…](app) Read more in [Files](files.md).
 - **Listen on headphones while the room hears the mix.** Choose a [Second output…](app) for the click, and mark tracks and cells
   with **Listen first** to hear them before the audience does. Read more in [Launching loops](launcher.md).
 - **Repair a click by drawing the wave.** See single samples as dots, draw them anew with the **Pencil**, or select up to 20 ms and let
@@ -191,7 +193,7 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   keys again, or adds a bass note to all you play. Read more in [Notes](notes.md).
 - **Open a session from Pro Tools, Logic, Cubase or Premiere.** Drop an AAF file on the window. Tracks, clips, fades, clip gain and the
   recordings inside come along, and a preview shows what stays out. [Import AAF session…](app) Read more in [Files](files.md).
-- **Open scores of MuseScore as they are.** Drop a `.mscz` file of MuseScore 3 or 4 on the arrangement. Chord names, repeats, words
+- **Open scores of MuseScore as they are.** Drop a `.mscz` file of MuseScore 1 to 4 on the arrangement. Chord names, repeats, words
   and loudness come along, and a preview shows what stays out. [Import sheet music…](app) Read more in [Files](files.md).
 - **Make a beat in fewer clicks.** In **Steps**, drag along a row to fill it. Every row in view now takes clicks.
   Read more in [Notes](notes.md).

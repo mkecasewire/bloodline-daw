@@ -1,4 +1,4 @@
-/// Reads the files of MuseScore 3 and 4 by writing the same music as MusicXML, which then goes the usual way. What each element
+/// Reads the files of MuseScore 3 and 4, and older ones that `musescore_old.blood` has renewed, by writing the same music as MusicXML, which then goes the usual way. What each element
 /// means was learned from the shape of such files and MuseScore's handbook; no code of MuseScore was used.
 namespace scoreread
 
@@ -102,7 +102,6 @@ priv fn MuseClock.step(mut k: MuseClock, d: Doc, c: u32) -> f64 {
 
 /// Writes the first score of a MuseScore file as MusicXML. `more` names what that cannot hold.
 fn musescore_text(d: Doc, root: u32, mut more: Vec<str>) -> str fails { Refused } {
-    if (number(d.attr(root, "version")) ?? 0.0) < 3.0 { fail refuse("it was saved by MuseScore 1 or 2. Open it in a newer MuseScore and save it again") }
     let score = d.find(root, "Score")
     let written = d.text(score, "Style/concertPitch") != "1"
     let parts = muse_parts(d, score, written)?
