@@ -25,6 +25,24 @@ Watch **Importing** at the bottom left. Bloodline may set the tempo from the fir
 if the project is still at 120 BPM. If the estimate is wrong, **Undo** the tempo change
 to keep the clip. See [Time and tempo](time.md).
 
+## Open a folder of single tracks as a song
+
+Bands and remix contests often send one recording for each track. Drop the folder: its files go to **Project audio**, and the line at the
+bottom offers **Open as the tracks of one song**. Nothing in the song changes before you choose **Open as a song** in the window.
+
+- The offer comes for three or more recordings of 40 seconds or longer that are about the same length. For others, use
+  [Open files as the tracks of one song…](app), which takes every file in Project audio that the song does not use.
+- Names lose their numbers and what all of them share, such as the title. The names tell which tracks are drums, bass, chords, melody,
+  voice or effects. That gives them a colour, an order and a group. Click the kind at the right to change it.
+- Tempo, bars and key are found by listening. The grid moves to the music and nothing is stretched. Take the tick away if they are
+  wrong. A key without a tick is only a guess. A song that has other clips already keeps its own.
+- Silent files, files with the same sound as another and what may be a mix of the whole song have no tick at first. Whatever has no
+  tick stays in Project audio.
+- Two mono files called L and R become one stereo track. Files that say when they were recorded keep their distance from each other;
+  all others start together.
+
+One **Undo** takes the song apart again and keeps the files.
+
 ## Put recordings where they were recorded
 
 Many recorders and studio programs write a time into their WAV files. If new files have one, the line at the bottom offers
