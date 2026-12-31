@@ -1302,7 +1302,7 @@ const capture = tool(show, async () => (await import('./capture-instrument.js'))
       return midiOut.ready(track) ? '' : 'the synth is not connected, or its track is muted'
     },
     play: (...note) => midiOut.play(...note),
-    start: (channels) => { talkback.record(); return recorder.start(undefined, null, channels) },
+    start: (channels) => recorder.start(undefined, null, channels),
     stop: (at) => recorder.stop(at),
     time: () => audio.context().currentTime,
     wait: (seconds) => new Promise((resolve) => setTimeout(resolve, seconds * 1000)),
@@ -3524,6 +3524,7 @@ function onRecordingProblem(text, ended, passing) {
 function makeRecorder() {
   recorder ??= createRecorder({
     context: audio.context(), onLevel, onProblem: onRecordingProblem, listen: audio.connectInput, listenToSong: audio.connectSong,
+    beforeRecord: talkback.record,
     onSolved: takeBack,
     onLost: () => (inputLost = lastProblem),
   })
