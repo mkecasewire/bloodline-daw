@@ -28,6 +28,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   warmth and level, with sounds to start from for eight kinds of tracks. Read more in [Mixing](mixing.md).
 - **Draw every single echo.** The new effect **Drawn echoes** plays up to sixteen echoes in time with the song, each with its own level,
   place and brightness. Find it under **More** in **Effects**. Read more in [Mixing](mixing.md).
+- **Keep playing while a large Ableton set is read.** The page no longer stands still, shows how far it is, and has a
+  **Cancel** button. Read more in [Ableton](ableton.md).
 - **Write beats and see all of a clip.** With **Draw** on, drag along a row of a drum track for a hit on every step. **Shift+W** shows
   the whole clip, and the editor stays on it when you repeat it. [Show the whole clip](app) Read more in [Notes](notes.md).
 - **Make a drum kit from a folder.** Drop a folder of drum sounds on the drum machine or choose [Kit from a folder…](app). Lock the pads you
@@ -150,6 +152,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   8](app). Try a steep cut, a notch or a tilt. Read more in [Mixing](mixing.md).
 - **Mix a drum plugin on separate tracks.** Choose **Outputs…** on the instrument to give the snare or overheads their own
   fader and effects. Read more in [Plugins](plugins.md).
+- **Open Ardour sessions.** Tracks, buses, layered regions, fades, notes, markers and tempo come in when you drop the folder of a
+  session. [Import Ardour session…](app) Read more in [Files and formats](files.md).
 
 ## 30 December 2026: record and play
 
