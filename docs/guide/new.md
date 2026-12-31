@@ -8,6 +8,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Change the notes of several clips in one go.** Open a chord part and its bass line together: **Change all…** and **Quantise all**
+  take every open clip, and the strip under the notes shows them all. Read more in [Notes](notes.md).
 - **Hold a chord with no hands.** The new effect **Hold** keeps notes after you let go, until the next chord or until you press their
   keys again, or adds a bass note to all you play. Read more in [Notes](notes.md).
 - **Open scores of MuseScore as they are.** Drop a `.mscz` file of MuseScore 3 or 4 on the arrangement. Chord names, repeats, words

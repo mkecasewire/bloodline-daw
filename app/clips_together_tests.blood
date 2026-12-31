@@ -1,0 +1,141 @@
+/// Changes, quantises and draws in several open clips at once, and checks the project and what the engine gets.
+namespace app;
+
+priv const BOTH_CLIPS: str = "C4:1.1+1 E4:2.1+1; D4:0.1+1; A#3:1.1+1 B3:2.6+1"
+
+// Three clips on two tracks, a little off the grid.
+priv fn loose_clips() -> (Rig, [u32; 3]) {
+    let (r, ids) = three_clips()
+    for id in ids {
+        let xs = [notes.Note { start: n.start + 0.1, ..n } for n in r.m.song.clip_notes(id) ?? []]
+        assert r.m.song.set_clip_notes(id, xs)
+    }
+    r.redraw()
+    (r, ids)
+}
+
+priv fn arpeggio(r: Rig) -> u64 { if r.m.notes is .Some(n) && n.roll.changing is .Some(c) { c.before } else { 0 } }
+
+test "an arpeggio over clips of two tracks shows and sounds, and is one undo step" {
+    let (r, ids) = three_clips()
+    for id in [ids[0], ids[2]] { assert r.m.song.set_clip_notes(id, [roll_note(0.0, 1.0, 60), roll_note(0.0, 1.0, 64)]) }
+    r.redraw()
+    let (before, saved, count) = (listing(r, ids), r.m.song.save(), plan_notes(r))
+    r.key(CTRL, 97.0)
+    r.pick("Change notes…")
+    r.pick("Arpeggiator")
+    assert arpeggio(r) == 5 && r.m.song.save() == saved && plan_notes(r) > count
+    // Escape brings back all clips.
+    r.key(0, 27.0)
+    assert listing(r, ids) == before && plan_notes(r) == count && r.m.notes is .Some(n) && n.roll.clips.view_of().all({ c => c.id == n.clip || c.list.view_of() == (r.m.song.clip_notes(c.id) ?? []) })
+    r.pick("Change notes…")
+    r.pick("Arpeggiator")
+    r.pick("Apply")
+    let each = [(r.m.song.clip_notes(id) ?? []).len() for id in ids]
+    assert each[0] > 2 && each[0] == each[2] && (r.m.song.clip_notes(ids[0]) ?? []) == (r.m.song.clip_notes(ids[2]) ?? [])
+    r.key(CTRL, 122.0)
+    assert listing(r, ids) == before && r.m.song.save() == saved
+}
+
+test "without a selection the buttons say so and take all open clips" {
+    let (r, ids) = loose_clips()
+    assert listing(r, ids) == BOTH_CLIPS
+    r.press_button("Quantise all")
+    r.press_button("Apply")
+    assert listing(r, ids) == THREE_CLIPS
+    r.key(CTRL, 122.0)
+    assert listing(r, ids) == BOTH_CLIPS
+    r.pick("Change all…")
+    r.pick("Octave up")
+    r.key(0, ENTER)
+    assert listing(r, ids) == "C5:1.1+1 E5:2.1+1; D5:0.1+1; A#4:1.1+1 B4:2.6+1"
+    r.key(CTRL, 122.0)
+    // With a note selected they are about that one.
+    r.click_at(0, 5.5, 60)
+    assert r.controls("Quantise all").is_empty()
+    r.press_button("Quantise")
+    r.press_button("Apply")
+    assert listing(r, ids) == "C4:1+1 E4:2.1+1; D4:0.1+1; A#3:1.1+1 B3:2.6+1"
+}
+
+test "a clip on a frozen track is left alone and named" {
+    let (r, ids) = loose_clips()
+    let low = (r.m.song.clip(ids[2]) ?? return).track
+    let sound = sample(mut r.m, "tone", 1.0)
+    assert r.m.song.set_instrument(low, catalog.SYNTH).is_some() && r.m.song.freeze([(low, sound)])
+    r.redraw()
+    r.press_button("Quantise all")
+    assert r.m.status_note() == "Bass is frozen, so its notes stay as they are."
+    r.press_button("Apply")
+    assert listing(r, ids) == "C4:1+1 E4:2+1; D4:0+1; A#3:1.1+1 B3:2.6+1" && r.m.status_note().starts_with("Bass is frozen")
+    r.pick("Change all…")
+    r.pick("Octave up")
+    r.pick("Apply")
+    assert listing(r, ids) == "C5:1+1 E5:2+1; D5:0+1; A#3:1.1+1 B3:2.6+1"
+    // Also if it is the active one, and alone in the selection.
+    r.click_at(0, 5.6, 58)
+    r.press_button("Quantise")
+    assert active(r) == ids[2] && r.m.notes is .Some(n) && n.roll.quantising.is_none() && r.m.status_note().starts_with("Bass is frozen")
+}
+
+test "linked copies are changed once, and each clip keeps the key switches of its own track" {
+    let (r, ids) = three_clips()
+    let copy = r.m.song.duplicate_linked([ids[0]])[0]
+    let low = (r.m.song.clip(ids[2]) ?? return).track
+    let synth = r.m.song.set_instrument(low, catalog.SYNTH) ?? 0
+    assert r.m.song.name_keys(synth, [session.KeyName { key: 58, name: "Slap", is_switch: true }])
+    r.open([ids[0], copy, ids[2]])
+    r.pick("Change all…")
+    r.pick("Octave up")
+    r.pick("Apply")
+    assert listing(r, [ids[0], copy, ids[2]]) == "C5:1+1 E5:2+1; C5:1+1 E5:2+1; A#3:1+1 B4:2.5+1"
+}
+
+test "stretching and quantising take the wheels of each clip along, as one undo step" {
+    let (r, ids) = loose_clips()
+    let turn = session.Wheels { modulation: [session.Point { beat: 0.0, value: 0.0 }, session.Point { beat: 1.1, value: 0.0 }, session.Point { beat: 2.1, value: 1.0 }] }
+    for id in [ids[0], ids[2]] { assert r.m.song.set_clip_wheels(id, turn) }
+    r.redraw()
+    let saved = r.m.song.save()
+    r.press_button("Quantise all")
+    r.press_button("Take bends, modulation and pressure along")
+    r.press_button("Apply")
+    for id in [ids[0], ids[2]] { assert r.m.song.clip_wheels(id) is .Some(w) && std.f64.abs(w.modulation[1].beat - 1.0) < 0.000001 }
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == saved
+    r.pick("Change all…")
+    r.pick("Stretch")
+    r.pick("Apply")
+    for id in [ids[0], ids[2]] { assert r.m.song.clip_wheels(id) is .Some(w) && w != turn }
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == saved
+}
+
+test "one of the selected notes plays in each clip" {
+    let (r, ids) = three_clips()
+    r.key(CTRL, 97.0)
+    on(mut r.m, .Roll { msg: .Group }, ui.Cmds.new())
+    r.redraw()
+    for id in [ids[0], ids[2]] { let xs = r.m.song.clip_notes(id) ?? []; assert xs[0].group != 0 && xs[0].group == xs[1].group }
+    assert (r.m.song.clip_notes(ids[1]) ?? [])[0].group == 0
+    on(mut r.m, .Roll { msg: .Group }, ui.Cmds.new())
+    for id in ids { assert (r.m.song.clip_notes(id) ?? []).all({ n => n.group == 0 }) }
+}
+
+test "drawing under the notes works on the clip at that place" {
+    let (r, ids) = three_clips()
+    r.m.with_notes { mut n => n.roll.drawing = true }
+    r.redraw()
+    // The first clip is active and the second one lies at beat 12.
+    let y = under_notes(mut r)
+    r.click(0, r.spot(12.0, 62).0 + 3.0, y + VELOCITY_H - COLUMN_H + 1.0)
+    assert active(r) == ids[1] && (r.m.song.clip_notes(ids[1]) ?? [])[0].velocity > 0.9 && (r.m.song.clip_notes(ids[0]) ?? [])[0].velocity == 0.5
+    // A stroke from there back over both clips of the track.
+    r.drag(0, (r.spot(13.0, 62).0, y + VELOCITY_H - 6.0), (r.spot(4.5, 62).0, y + VELOCITY_H - 6.0))
+    for id in [ids[0], ids[1]] { assert (r.m.song.clip_notes(id) ?? []).all({ n => n.velocity < 0.2 }) }
+    assert (r.m.song.clip_notes(ids[2]) ?? []).all({ n => n.velocity == 0.5 })
+    r.key(CTRL, 122.0)
+    assert (r.m.song.clip_notes(ids[0]) ?? [])[0].velocity == 0.5 && (r.m.song.clip_notes(ids[1]) ?? [])[0].velocity > 0.9
+}
+
+priv fn under_notes(mut r: Rig) -> f64 { r.control("Velocities").1 }

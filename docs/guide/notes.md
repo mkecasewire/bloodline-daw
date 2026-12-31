@@ -489,7 +489,15 @@ their place in the song.
 - **Ctrl+Left** and **Ctrl+Right** go from note to note through all clips. A screen reader says which clip a note is in.
 - [Linked copies](arrangement.md) change together. Only one of them shows what is selected.
 
-**Change notes…**, the wheels and **Play only one** work on the active clip.
+- **Change notes…** takes the selected notes of all clips, and you hear all of them before you choose **Apply**. Each clip is
+  changed for itself: an arpeggio starts anew in each, and **Reverse** turns each around on its own.
+- With nothing selected, the buttons say **Quantise all** and **Change all…** and take every note of all open clips.
+- **Play only one** makes one group in each clip that has two or more selected notes.
+- The strip under the notes shows the velocities, chances, bends and pressure of the other clips fainter. Draw where another clip
+  lies, and that one becomes active. A stroke with nothing selected goes on through the clips of the track.
+- Clips on a [frozen track](arrangement.md) stay as they are, and the line at the bottom names the track.
+
+**Draw pitch**, **Slide to next note** and **Straighten pitch** work on the active clip.
 
 ## Switch panels
 

@@ -41,6 +41,8 @@ pub struct Changing {
     pub left_out: u64 = 0
     pub list: Vec<notes.Note>
     pub picked: Vec<bool>
+    /// The clips that it takes notes from.
+    pub over: Over
     /// The setting being dragged.
     pub sliding: Option<u64> = .None
 }
@@ -170,12 +172,18 @@ pub fn change_notes(mut r: Roll, msg: ChangeMsg) {
             if ix >= NOTE_TOOLS.len() { return }
             r.menu = .None
             drop_quantise(mut r)
-            if !(r.list.any({ n => n.start + r.origin >= r.from && n.start + r.origin < r.to })) {
+            let over = r.over_clips()
+            if !(r.list.any({ n => n.start + r.origin >= r.from && n.start + r.origin < r.to })) && !(r.clips.view_of().any({ c => c.list.any({ n => n.start + c.origin >= c.from && n.start + c.origin < c.to }) })) {
                 r.notice = "There are no notes to change."
                 return
             }
+            if !over.here && over.beside.is_empty() {
+                r.notice = left_alone(over.frozen)
+                return
+            }
             let tool = NOTE_TOOLS[ix]
-            r.changing = .Some(Changing { tool, values: [p.default for p in tool.params()], list: r.list.clone(), picked: r.picked.clone() })
+            r.changing = .Some(Changing { tool, values: [p.default for p in tool.params()], list: r.list.clone(), picked: r.picked.clone(), over })
+            r.keep_rest()
             show_change(mut r)
         }
         .Slide { index, at, phase } => with_setting(mut r, index) { mut c, p =>
@@ -203,39 +211,73 @@ priv fn with_setting(mut r: Roll, index: u64, change: |mut Changing, catalog.Par
     if !same { show_change(mut r) }
 }
 
-// Shows what the tool makes of the notes as they were: the selected ones that are heard, or else all of those.
+// Shows what the tool makes of the notes as they were: the selected ones that are heard, or else all of those. Each clip is
+// changed for itself.
 priv fn show_change(mut r: Roll) {
     let held = std.mem.replace(mut r.changing, .None)
     let .Some(c) = move held else { return }
-    let all = !(c.picked.any { x => x })
+    r.show_rest()
+    c.before = 0
+    c.after = 0
+    c.left_out = 0
+    r.stretched = .None
+    r.list = c.list.clone()
+    r.picked = c.picked.clone()
+    if c.over.here { show_change_here(mut r, mut c) }
+    let factors: Vec<(u64, f64)> = []
+    for k in c.over.beside.clone() { r.in_clip(k) { mut x =>
+        let mine = x.stretched
+        x.stretched = .None
+        show_change_here(mut x, mut c)
+        if x.stretched is .Some(s) {
+            x.wheels = x.wheels_along(s)
+            if !s.keep && s.factor > 0.0 { factors.push((k, s.factor)) }
+        }
+        x.stretched = mine
+    } }
+    for (k, by) in factors { r.clips[k].factor = .Some(by) }
+    r.notice = left_alone(c.over.frozen)
+    r.changing = .Some(move c)
+}
+
+// The same for the clip in the place of the active one, which has its old notes.
+priv fn show_change_here(mut r: Roll, mut c: Changing) {
+    let all = c.over.whole
     let effect = c.tool is .Effect { .. }
     let mine: Vec<notes.Note> = []
     let xs: Vec<(notes.Note, bool)> = []
-    for i in 0..c.list.len() {
-        let n = c.list[i]
+    for i in 0..r.list.len() {
+        let n = r.list[i]
         let at = n.start + r.origin
         // Key switches stay in front of the notes they are for.
-        if r.is_switch(n.pitch) { xs.push((n, c.picked[i])); continue }
+        if r.is_switch(n.pitch) { xs.push((n, r.picked[i])); continue }
         // An effect would forget that a note is muted.
-        if (all || c.picked[i]) && at >= r.from - 0.000001 && at < r.to && !(effect && n.mute) { mine.push(n) } else { xs.push((n, false)) }
+        if (all || r.picked[i]) && at >= r.from - 0.000001 && at < r.to && !(effect && n.mute) { mine.push(n) } else { xs.push((n, false)) }
     }
     let (made, lost) = c.tool.run(mine, c.values, r.origin, r.from, r.to)
-    c.before = mine.len()
+    c.before += mine.len()
     r.stretched = if c.tool is .Shape { tool: .Stretch } && !mine.is_empty() { .Some(Stretched { from: first_start(mine), to: last_end(mine), factor: c.values[0] / 100.0, keep: c.values[1] == 1.0 }) } else { .None }
     let rest = xs.len()
     for n in made { xs.push((n, !all)) }
     if settled(move xs) is .Some((list, picked, dropped)) {
-        c.after = list.len() - std.num.min(rest, list.len())
-        c.left_out = lost + dropped
+        c.after += list.len() - std.num.min(rest, list.len())
+        c.left_out += lost + dropped
         r.list = list
         r.picked = picked
     }
-    r.changing = .Some(move c)
+}
+
+/// The lists that show, clip by clip, to be heard before they are applied.
+fn Roll.tried_lists(r: Roll) -> Vec<(u32, Vec<notes.Note>)> {
+    let .Some(c) = r.changing else { return [] }
+    let out: Vec<(u32, Vec<notes.Note>)> = if c.over.here { [(r.clip, r.list.clone())] } else { [] }
+    for k in c.over.beside { out.push((r.clips[k].id, r.clips[k].list.clone())) }
+    out
 }
 
 /// The button that opens the menu of changes.
 pub fn draw_change_button(mut v: ui.View<Msg>, r: Roll) {
-    button(mut v, "change", "Change notes…", if r.changing.is_some() { .On } else { .Plain }, 84.0, 23.0, false, Msg.Roll { msg: .Open { menu: .Change } })
+    button(mut v, "change", if r.takes_all() { "Change all…" } else { "Change notes…" }, if r.changing.is_some() { .On } else { .Plain }, 84.0, 23.0, false, Msg.Roll { msg: .Open { menu: .Change } })
 }
 
 /// The menu of changes: the plain ones, the effects, those that the frame has too, and the pitch of single notes.
