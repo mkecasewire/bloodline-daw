@@ -28,6 +28,7 @@ pub fn effect_cost(kind: u32) -> u32 {
         CLIPPER => 19
         COMPRESSOR => 17
         SHIFTER => 17
+        DOUBLER => 16
         WORN => 16
         DE_ESSER => 16
         DISTORTION => 15
