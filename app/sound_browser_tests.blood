@@ -121,7 +121,7 @@ test "the keyboard alone finds, hears and keeps a sound, as one undo step" {
     r.tab_to("Bass")
     r.key(0, 13.0)
     assert r.s.win.focused() == browser_id().child("head").child("search").child("text")
-    search_for(mut r, "warm lead")
+    search_for(mut r, "warmest lead")
     assert r.m.browse.found.is_empty()
     r.key(0, DOWN)
     r.key(0, 13.0)
@@ -143,11 +143,15 @@ test "the keyboard alone finds, hears and keeps a sound, as one undo step" {
     // Previous and Next go on through what was found.
     r.press_button("Next")
     assert r.m.sound_label(synth(r)) == "Whistling lead"
+    r.press_button("Previous")
+    r.press_button("Previous")
+    assert r.m.sound_label(synth(r)) == "Lead"
+    // Before the first comes the last, and after that the first again.
+    r.press_button("Previous")
+    assert r.m.sound_label(synth(r)) != "Lead"
     r.press_button("Next")
     assert r.m.sound_label(synth(r)) == "Lead"
-    r.key(CTRL, 122.0)
-    r.key(CTRL, 122.0)
-    r.key(CTRL, 122.0)
+    for _ in 0..6 { r.key(CTRL, 122.0) }
     assert r.m.song.save() == before
     // The first sound is not among them, so the whole list goes on.
     r.press_button("Next")
