@@ -1324,7 +1324,7 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
             v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
                 if !running { button(mut v, "live", "Ableton Live…", .Plain, 104.0, 26.0, false, Msg.ExportAct { act: .Ableton }) }
                 if !running { button(mut v, "post", "Video for posting…", .Plain, 128.0, 26.0, false, Msg.ExportAct { act: .SongVideo }) }
-                if !running { button(mut v, "versions", "Versions…", .Plain, 88.0, 26.0, false, Msg.ExportAct { act: .Versions { msg: .Open } }) }
+                if !running { button(mut v, "versions", "Versions…", .Plain, 88.0, 26.0, false, Msg.ExportAct { act: .Versions { msg: .FromExport } }) }
                 v.space()
                 if running {
                     button(mut v, "stop", "Stop", .Record, 88.0, 26.0, false, Msg.ExportAct { act: .Stop })
