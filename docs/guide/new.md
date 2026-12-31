@@ -762,7 +762,6 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   [Open songs from other programs](import.md).
 - **Open the old scores of the web.** Scores that were saved by MuseScore 1 and 2 now open as they are, and strummed
   chords of Guitar Pro sound string by string. [Import sheet music…](app) See [Open songs from other programs](import.md).
-- **Bring in more of an Ardour session.** Automation of volume and pan, level lines and muted regions come along, and layers that sound
 - **Bring in more of an Ardour session.** Automation of volume and pan, level lines, muted and combined regions come along, and layers that sound
   together get tracks side by side. [Import Ardour session…](app) Read more in [Open songs from other programs](import.md).
 - **Bring in more of an AAF session.** Mute, solo and moving pan come along, and you can give every channel of a surround recording a
