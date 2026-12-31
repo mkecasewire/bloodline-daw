@@ -51,6 +51,7 @@ pub struct Prefs {
     pub used: f64 = -1.0
     pub room: f64 = -1.0
     pub kept: Kept = .Unknown
+    pub copies: FolderCopies = FolderCopies {}
     pub companion: Companion = .Looking
     pub system: System = .Unknown
     /// How many plugins the companion found, and the files it could not open, each with the reason.
@@ -71,6 +72,20 @@ pub struct Prefs {
     pub own_key: str = ""
     pub own_note: str = ""
 }
+
+/// What the host says of the copies in a folder: 0 the browser cannot write to one, 1 off, 2 on, 3 the browser has to be asked
+/// again, 4 the last copy failed. `text` has up to two lines.
+pub struct FolderCopies {
+    pub state: u32 = 0
+    pub text: str = ""
+}
+
+/// The kinds of request 299, in its argument.
+@derive(Copy, Eq)
+pub enum CopiesAction { Choose, Again, Stop, SaveCopy }
+
+priv const FOLDER_COPIES: u32 = 299
+priv const MOST_COPIES_TEXT: u64 = 600
 
 priv const W: f64 = 540.0
 priv const H: f64 = 330.0
@@ -263,6 +278,50 @@ priv fn files_page(mut v: ui.View<Msg>, p: Prefs) {
             button(mut v, "space", "Space…", .Plain, 80.0, 26.0, false, Msg.Space { msg: .Open })
         }
     }
+    folder_copies(mut v, p.copies)
+}
+
+priv fn folder_copies(mut v: ui.View<Msg>, c: FolderCopies) {
+    write(mut v, "Copies in a folder", TEXT_X, 194.0, W - TEXT_X - 16.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+    let text = match c.state {
+        0 => "This browser cannot write to a folder; Chrome and Edge can.\nAfter an hour of work it reminds you to save a copy."
+        1 => "Bloodline can also write the song you work on to a folder,\nas a normal song file, and keep the last three copies of it."
+        _ => c.text.clone()
+    }
+    let y = 214.0
+    for part in text.split("\n") {
+        note(mut v, part, y)
+        y += 16.0
+    }
+    placed(mut v, "copies", TEXT_X, 254.0) { mut v =>
+        v.row("row", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+            if c.state == 0 { button(mut v, "save", "Save a copy", .Plain, 100.0, 26.0, false, Msg.FolderCopies { action: .SaveCopy }) }
+            else if c.state == 1 { button(mut v, "choose", "Keep copies in a folder…", .Plain, 170.0, 26.0, false, Msg.FolderCopies { action: .Choose }) }
+            else {
+                if c.state > 2 { button(mut v, "again", if c.state == 3 { "Allow…" } else { "Try again" }, .On, 80.0, 26.0, false, Msg.FolderCopies { action: .Again }) }
+                button(mut v, "choose", "Another folder…", .Plain, 120.0, 26.0, false, Msg.FolderCopies { action: .Choose })
+                button(mut v, "stop", "Stop copying", .Plain, 100.0, 26.0, false, Msg.FolderCopies { action: .Stop })
+            }
+        }
+    }
+}
+
+/// Asks the host for a folder, to allow it again, to stop, or to save a copy.
+pub fn Model.use_folder_copies(mut m: Model, action: CopiesAction) {
+    m.menu = .Preferences { page: .Files }
+    m.ask(FOLDER_COPIES, match action { .Choose => 0.0, .Again => 1.0, .Stop => 2.0, .SaveCopy => 3.0 })
+}
+
+/// Shows how the copies in a folder are. False, and no change, for an unknown state or too much text.
+@export("app_folder_copies")
+pub fn app_folder_copies(handle: u64, state: u32, text: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let words = try { std.text.from_utf8_slice(text)? } catch { std.Malformed => return false }
+    if state > 4 || words.len() > MOST_COPIES_TEXT || [x for x in words.split("\n")].len() > 2 { return false }
+    s.model.prefs.copies = FolderCopies { state, text: words.clone() }
+    s.model.stale = true
+    true
 }
 
 // The text of a page comes before its controls: what is written after a control is not painted.

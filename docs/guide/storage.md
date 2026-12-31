@@ -75,6 +75,28 @@ brought back, for example because the disk is full, the old song stays. Older ba
 An empty song and the **Songs…** list say when you last made a backup. After two weeks with
 changes, Bloodline reminds you when it starts. You can switch that off in the backup window.
 
+## Keep copies in a folder
+
+Let Chrome or Edge write each song you work on to a folder of your computer as well. If the data of the browser is
+ever cleared, those files are still there. A folder that also goes to another disk or online is even safer.
+
+1. Open **Preferences** and click **Files**, then **Keep copies in a folder…**. Choose or make a folder and allow the browser
+   to change files in it.
+2. Go on working. A minute after your last change, the open song is written there with all its recordings. The page
+   names the last copy.
+3. To get a song back, choose **Open file** and pick the copy with the date you want. It opens as a new song.
+
+The last three copies of each song stay. Older ones are deleted, but never a file that you changed or put there yourself.
+Copies are not made while you record. Songs over 200 MB are written every ten minutes at most, and after you rename a song,
+the copies with the old name stay. Songs that you do not open are not copied: **Back up all songs…** has them all. The copies leave
+out the videos and the finished sound of plugins.
+
+After you start the browser again, it may want to be asked once more. Click **Allow…** in the line at the top. If the disk is full or
+the folder is gone, Bloodline says so. Your song is still in the browser, and the earlier copies stay.
+
+Firefox and Safari cannot write to a folder. There, Bloodline reminds you after an hour of work on a song without a saved copy.
+Click **Save a copy** in that line.
+
 ## See what takes space, and make some
 
 1. Open **Preferences** and click **Files**, then **Space…**. Or press **Ctrl+K** and type **space**.

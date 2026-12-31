@@ -451,6 +451,7 @@ const CALLS = {
     app_preview_state: ['h', 'id', 'time', 'channel'],
     app_outputs: ['h', 'channel', 'channel', 'lines'],
     app_storage: ['h', 'size64', 'size64', 'channel'],
+    app_folder_copies: ['h', 'channel', 'text'],
     app_revision: ['h'],
     app_plan: ['h', 'time', 'out64'],
     app_effect: ['h'],

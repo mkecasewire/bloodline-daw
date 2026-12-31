@@ -688,6 +688,7 @@ priv fn command(mut m: Model, move msg: Msg) {
             m.menu = .Preferences { page: .Files }
             m.ask(KEEP_STORAGE, 0.0)
         }
+        .FolderCopies { action } => m.use_folder_copies(action)
         .StartCompanion => {
             m.menu = .Preferences { page: .Plugins }
             m.ask(PREFERENCES, 0.0)

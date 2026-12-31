@@ -463,6 +463,7 @@ pub enum Msg {
     UseOutput { place: u32 }
     AllowOutputs
     KeepStorage
+    FolderCopies { action: CopiesAction }
     /// Starts the companion app, which has told Windows where it is.
     StartCompanion
     /// Opens the page to download the companion app from.

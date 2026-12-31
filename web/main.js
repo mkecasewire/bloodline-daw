@@ -53,6 +53,7 @@ import { convertPluginSettings, decodeSetFile, findOnComputer, unpackSet } from 
 import { BACKUP_FILE, chooseFile, downloads, isDue, readBackup, readSong, writeBackup } from './backup.js'
 import { backupSongs, openVariants, readBackupSong } from './song-variants.js'
 import { lastBackup, openBackup } from './backup-panel.js'
+import { canCopy, COPIES, createCopyReminder, createFolderCopies } from './folder-copies.js'
 import { createLiveSets, indexOf, listed, walk } from './live-sets.js'
 import { createLoading } from './loading.js'
 import { createSongLoading } from './song-loading.js'
@@ -169,6 +170,7 @@ const EFFECT = {
   allowOutputs: 41,
   useOutput: 42,
   keepStorage: 43,
+  folderCopies: 299,
   controllers: 92,
   controllerLearn: 93,
   controllerPair: 94,
@@ -444,6 +446,9 @@ function pluginFault(device, name, repeated) {
 }
 
 const LITTLE_SPACE = 'Bloodline soon has no more space in this browser. Make some now, so that your next recording can be saved.'
+const SAVE_COPY = 'You have worked on this song for an hour without saving a copy to a file.'
+// Sentences with a button behind them: its name, and what it does.
+const offers = new Map([[SAVE_COPY, ['Save a copy', () => saveCopy()]]])
 let warned = false
 const lines = new Set()
 // The timers of those that go away by themselves.
@@ -482,7 +487,11 @@ function drawNotice() {
   notice.replaceChildren()
   for (const text of [...lines, updateText].filter(Boolean)) {
     if (notice.childNodes.length) notice.append('\n')
-    if (!Object.values(SHED).includes(text)) notice.append(text)
+    if (offers.has(text)) {
+      const [label, act] = offers.get(text)
+      const button = Object.assign(document.createElement('button'), { type: 'button', textContent: label, onclick: () => { takeBack(text); act() } })
+      notice.append(text + ' ', button)
+    } else if (!Object.values(SHED).includes(text)) notice.append(text)
     else {
       const button = document.createElement('button')
       button.textContent = text + ' What is heavy?'
@@ -1504,6 +1513,7 @@ try {
   settle(mySounds.start())
   settle(ownTemplates.start())
   settle(tellBackup(true))
+  settle(startCopies())
   settle(watchSpace())
   setInterval(() => settle(watchSpace()), 60_000)
   available()
@@ -2055,6 +2065,8 @@ function perform(effect, argument) {
       return argument ? enqueue(() => makeRoom(argument), 0) : settle(saveNow().then(() => tellSpace()))
     case EFFECT.keepStorage:
       return settle(keepStorage())
+    case EFFECT.folderCopies:
+      return settle([() => folderCopies?.choose(), () => folderCopies?.again(), () => folderCopies?.stop(), async () => saveCopy()][argument]())
     case EFFECT.findCompanion:
       if (argument === 1) return startCompanion()
       if (argument === 2) return window.open(COMPANION_PAGE, '_blank', 'noopener')
@@ -2562,6 +2574,10 @@ async function saveNow(force = false) {
   const ok = await stored
   // A newer save can be queued in the store even after its timer fired.
   pendingSaves--
+  if (saving !== storedRevision && store.writable()) {
+    folderCopies?.changed()
+    copyReminder?.changed(store.song())
+  }
   if (ok) {
     storedRevision = saving
     if (!pageClosed) session.open()
@@ -4217,6 +4233,8 @@ async function saveProjectFile(whole, saved) {
     if (missing) show(`${files(missing)} missing from storage could not be put into ${name}.`)
     // Opening another project may skip its question only if this file holds everything.
     if (!missing && !unused) ui.exports.app_file_saved(ui.handle, saved)
+    copyReminder?.saved(store.song())
+    takeBack(SAVE_COPY)
     done = unused ? `Saved ${name} without ${files(unused)} that no clip uses.` : `Check your downloads for ${name}. Use Open file to edit this copy.`
   } finally {
     status(done)
@@ -4789,6 +4807,7 @@ async function switchSong(enter) {
   restoring = true
   try {
     if (store.writable()) await saveCurrent()
+    folderCopies?.leave()
     copied.leave()
     if (store.writable()) session.close()
     releaseHardware()
@@ -4829,6 +4848,7 @@ async function switchSong(enter) {
     syncPlugins()
     audio.planChanged()
     midiOut.changed()
+    folderCopies?.opened()
     ui.wake()
   }
 }
@@ -4978,6 +4998,48 @@ async function songs(effect, id) {
   // A very large or damaged index must never block the song list.
   if (!list(rows) && list(rows.map(({ search, ...song }) => song))) show('Search is limited to song names.')
   ui.wake()
+}
+
+// Copies in a folder of the computer, or a reminder where the browser cannot write to one.
+let folderCopies
+let copyReminder
+async function startCopies() {
+  const tell = (state, text) => {
+    if (appFailed) return
+    lend(ui.exports, [new TextEncoder().encode(text)], (ptr, n) => ui.exports.app_folder_copies(ui.handle, state, ptr, n))
+    ui.wake()
+  }
+  if (!canCopy()) {
+    tell(COPIES.cannot, '')
+    copyReminder = createCopyReminder({ remind: () => show(SAVE_COPY), storage: sessionStorage })
+    return
+  }
+  let question
+  folderCopies = createFolderCopies({
+    host: {
+      song: store.song,
+      ready: () => !appFailed && !restoring && store.writable(),
+      recording: () => !!take || cellTake.active() || liveTake.active(),
+      take() {
+        const json = withoutStrays()
+        return { json, readers: store.later(savedSampleIds(json)) }
+      },
+      rows: () => store.songs(),
+    },
+    pick: () => showDirectoryPicker({ id: 'song-copies', mode: 'readwrite', startIn: 'documents' }).catch((error) => {
+      if (error.name !== 'AbortError') throw error
+    }),
+    tell,
+    warn: (text) => trouble('copies', text),
+    ask(name) {
+      takeBack(question)
+      question = name && `Your songs are not copied to “${name}” until you allow that folder again.`
+      if (!question) return
+      offers.set(question, ['Allow…', () => settle(folderCopies.again())])
+      show(question)
+    },
+  })
+  await folderCopies.start()
 }
 
 // Backups of all songs.
