@@ -232,6 +232,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Find and make sounds
 
+- **Play a piano that you can change.** Choose **Piano** on an instrument track. Eighteen sounds go from a concert grand to an old upright with felt,
+  and the pedal lets the other strings ring along. Open the lid, sit further away or let it go out of tune. Read more in
+  [Each instrument in detail](each-instrument.md).
 - **Start from 32 new sounds and chains.** Fourteen sounds for **Six operators**, ten for **Four sounds**, and eight chains for voice,
   drums and bass that work on a part of the sound with **Split**. [Ready chains of effects…](app) Read more in
   [Each instrument in detail](each-instrument.md) and [Effects](effects.md).

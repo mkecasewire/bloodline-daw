@@ -158,7 +158,7 @@ priv fn pf_stiffness(place: f64, size: f64) -> f64 {
 }
 
 /// Seconds that a string rings, down by 60 dB, for an ordinary note.
-priv fn pf_seconds(place: f64) -> f64 { std.f64.clamp(13.0 * std.f64.exp2((33.0 - place) / 25.0), 0.4, 20.0) }
+priv fn pf_seconds(place: f64) -> f64 { std.f64.clamp(16.0 * std.f64.exp2((33.0 - place) / 28.0), 0.4, 24.0) }
 
 /// How well the board and the case give off a tone.
 priv fn pf_colour(hz: f64, size: f64) -> f64 {
@@ -333,7 +333,7 @@ priv fn PfVoice.strike(mut t: PfVoice, n: Note, v: Values, rate: f64) {
     let away = [std.f64.exp2(apart[0] / 1200.0), std.f64.exp2(apart[1] / 1200.0), std.f64.exp2(apart[2] / 1200.0)]
     // Strings that are not quite in tune hold on to their energy each by itself.
     let shares = [1.0 - 0.45 * wear, 0.26 + 0.3 * wear + 0.12 * soft, 0.17 + 0.3 * wear + 0.08 * soft]
-    let speeds = [1.9 - 0.7 * wear, 0.55, 0.62]
+    let speeds = [1.45 - 0.35 * wear, 0.55, 0.62]
     let each_has: u64 = if n.place < 33.0 { 2 } else { 3 }
 
     // A harder and faster hammer stays on the string for a shorter time, and so wakes higher overtones.
@@ -374,8 +374,8 @@ priv fn PfVoice.strike(mut t: PfVoice, n: Note, v: Values, rate: f64) {
         node = next
         count += 1
     }
-    // The low strings are felt more than heard, and the high ones have little of their own to ring with.
-    let even = std.f64.exp2((60.0 - n.place) / 90.0) * (1.0 - 0.25 * soft)
+    // The high strings die so fast that they have to begin louder.
+    let even = std.f64.exp2((n.place - 60.0) / 60.0) * (1.0 - 0.25 * soft)
     let scale = if sum > 0.0 { 0.42 * even / std.f64.sqrt(sum) } else { 0.0 }
     let more = std.num.min(count, (PF_TONES - count) / (each_has - 1))
     let slow = PF_FALL / (pf_seconds(n.place) * ring * (1.0 - 0.55 * felt) * (0.75 + 0.35 * size))
