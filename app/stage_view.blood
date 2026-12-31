@@ -1,0 +1,182 @@
+/// The large view of the song for a stage or a rehearsal room: the part, the bars left in it, the chords, the words and the beat.
+/// It covers everything, and only going on, leaving and the flash can be used while it is open.
+namespace app;
+
+/// Tells the host that the view opened (1) or closed (0), to keep the screen awake and to hear the pad of the set list.
+pub const STAGE_VIEW: u32 = 330
+
+priv const STAGE_TOP: f64 = 44.0
+// More flashes in a second than this are not safe to look at.
+priv const STAGE_FLASHES: f64 = 3.0
+
+/// Commands of the view.
+@derive(Copy)
+pub enum StageMsg {
+    Toggle
+    /// Starts the song, or goes to the next part while it plays.
+    GoOn
+    Flash
+}
+
+/// Whether the view is open, and whether the beat flashes.
+@derive(Copy)
+pub struct StageView {
+    pub on: bool = false
+    pub flash: bool = true
+}
+
+/// What a player has to know at a moment.
+pub struct StageNow {
+    pub part: str
+    /// The part that comes, or "" if the song ends after this one.
+    pub next: str
+    /// Bars until then, with the one that plays.
+    pub bars: u64
+    pub chord: str
+    pub chord_next: str
+}
+
+/// Handles a message of the view.
+pub fn Model.on_stage(mut m: Model, msg: StageMsg) {
+    m.notice = ""
+    match msg {
+        .Toggle => {
+            m.finish_edit()
+            m.menu = .None
+            m.stage.on = !m.stage.on
+            m.ask(STAGE_VIEW, if m.stage.on { 1.0 } else { 0.0 })
+        }
+        .Flash => m.stage.flash = !m.stage.flash
+        .GoOn => {
+            if !m.stage.on { m.notice = "Open the large view for the stage first."; return }
+            if m.clock.playing { m.on_part(.Step { next: true }) } else { m.start(.Marker) }
+        }
+    }
+}
+
+// While nothing plays, it is the place where Space begins.
+priv fn Model.stage_beat(m: Model) -> f64 { std.f64.clamp(if m.clock.playing { m.playhead() } else { m.marker }, 0.0, session.MAX_BEATS) }
+
+/// What the view says at the present place of the song.
+pub fn Model.stage_now(m: Model) -> StageNow {
+    let p = m.song.project()
+    let at = m.stage_beat()
+    let part = if p.markers.is_empty() { "" } else { "Start" }
+    let (next, to) = ("", p.length())
+    for x in p.markers {
+        if x.beat > at + 0.001 { next = x.name.clone(); to = x.beat; break }
+        part = x.name.clone()
+    }
+    // A loop goes back to its beginning before the next part comes.
+    let (from, end) = m.song.goes_round()
+    let round = p.loop_on && at < end && end > from
+    if round && end <= to {
+        to = end
+        next = "Start"
+        for x in p.markers { if x.beat <= from + 0.001 { next = x.name.clone() } }
+        if p.markers.is_empty() { next = "" }
+    }
+    let left = std.f64.max(0.0, std.f64.ceil(m.bars().bars(to) - m.bars().bars(at) - 0.001))
+    let chord = if m.song.chord_at(at) is .Some(c) { c.text() } else { "" }
+    let chord_next = ""
+    for c in m.song.chords() { if c.beat > at + 0.001 && !(round && c.beat >= end - 0.001) { chord_next = c.text(); break } }
+    if round && chord_next.is_empty() {
+        for c in m.song.chords() { if c.end() > from + 0.001 && c.beat < end { chord_next = c.text(); break } }
+    }
+    StageNow { part, next, bars: left.to_u64(), chord, chord_next }
+}
+
+/// The count of the bar that plays, from 0, how many it has, and whether the flash is lit. Nothing is lit while nothing plays.
+pub fn Model.stage_count(m: Model) -> (u64, u64, bool) {
+    let at = m.stage_beat()
+    let sign = m.bars().change(at)
+    let into = std.f64.max(0.0, at - m.bars().beat_of(std.f64.floor(m.bars().bars(at) + 0.000001)))
+    let counts = into / sign.note() + 0.000001
+    let many = sign.beats.to_u64()
+    let count = std.num.min(counts.to_u64(), many - 1)
+    // A fast song flashes only where a bar begins, or not at all.
+    let rate = m.bpm().at(at) / 60.0 / sign.note()
+    let safe = rate <= STAGE_FLASHES || count == 0 && rate / many.to_f64() <= STAGE_FLASHES
+    (count, many, m.clock.playing && m.stage.flash && !m.prefs.calm && safe && counts - std.f64.floor(counts) < 0.35)
+}
+
+// The largest letters with which a text fits on one line.
+priv fn stage_size(text: str, w: f64, h: f64) -> f64 {
+    let wide: f64 = 0.0
+    for (_, c) in std.text.char_indices(text) {
+        let cells = std.text.char_width(c)
+        wide += if cells == 0 { 0.0 } else if cells > 1 { 1.02 } else if c == 'm' || c == 'w' || c == 'M' || c == 'W' || c == '@' || c == '%' { 0.95 } else if c >= 'A' && c <= 'Z' { 0.75 } else { 0.62 }
+    }
+    std.f64.max(18.0, std.f64.min(h / 1.25, w / std.f64.max(1.0, wide)))
+}
+
+// One line in the largest letters that fit, in the middle of its box from top to bottom.
+priv fn stage_line(mut v: ui.View<Msg>, text: str, x: f64, y: f64, w: f64, h: f64, colour: u32, weight: u8, align: ui.TextAlign) {
+    if text.is_empty() || w <= 0.0 { return }
+    let size = stage_size(text, w, h)
+    write(mut v, text, x, y + (h - size * 1.25) / 2.0, w, size * 1.25, colour, ui.Font.aligned(size.to_f32(), weight, align))
+}
+
+/// Draws the view in place of the whole page.
+pub fn draw_stage(mut v: ui.View<Msg>, m: Model) {
+    v.key(.Escape, ui.Mods {}, Msg.Escape)
+    v.key(.Space, ui.Mods {}, Msg.Stage { msg: .GoOn })
+    let base = fill(mut v, FIELD)
+    v.stack("stage", ui.Box { w: .Fill, h: .Fill, style: base }) { mut v =>
+        let now = m.stage_now()
+        let words = !m.song.lyrics().is_empty()
+        let (x, w, h) = (24.0f64, std.f64.max(0.0, m.w - 48.0), std.f64.max(0.0, m.h - STAGE_TOP))
+        let band = h * 0.15
+        let part_h = h * if words { 0.32 } else { 0.42 }
+        let chord_h = h * if words { 0.22 } else { 0.36 }
+        let (count, many, lit) = m.stage_count()
+
+        // The beat.
+        let top = m.h - band
+        let each = m.w / many.to_f64()
+        if lit { block(mut v, 0.0, top, m.w, band, rgb(ON)) } else {
+            block(mut v, 0.0, top, m.w, band, rgb(MAIN))
+            if m.clock.playing { block(mut v, each * count.to_f64(), top, each, band, rgb(ON)) }
+        }
+        block(mut v, 0.0, top, m.w, 1.0, rgb(RULE))
+        for i in 1..many { block(mut v, std.f64.floor(each * i.to_f64()), top, 1.0, band, rgb(RULE)) }
+        for i in 0..many {
+            let on = lit || m.clock.playing && i == count
+            stage_line(mut v, "${i + 1}", each * i.to_f64(), top, each, band, if on { WHITE } else { DIM_TEXT }, ui.FACE_SEMIBOLD, .Center)
+        }
+
+        // The part and its bars.
+        let side = w * 0.34
+        let name = if now.part.is_empty() { if m.song.project().name.is_empty() { "Song" } else { m.song.project().name.clone() } } else { now.part.clone() }
+        stage_line(mut v, name, x, STAGE_TOP, w - side - 24.0, part_h * 0.64, TEXT, ui.FACE_SEMIBOLD, .Left)
+        let coming = if now.next.is_empty() { "Then the end" } else { "Next: ${now.next}" }
+        stage_line(mut v, coming, x, STAGE_TOP + part_h * 0.64, w - side - 24.0, part_h * 0.32, DIM_TEXT, 0, .Left)
+        stage_line(mut v, "${now.bars}", x + w - side, STAGE_TOP, side, part_h * 0.64, TEXT, ui.FACE_SEMIBOLD, .Right)
+        stage_line(mut v, if now.bars == 1 { "bar left" } else { "bars left" }, x + w - side, STAGE_TOP + part_h * 0.64, side, part_h * 0.32, DIM_TEXT, 0, .Right)
+
+        // The chords.
+        let y = STAGE_TOP + part_h + h * 0.02
+        stage_line(mut v, now.chord, x, y, w * 0.55, chord_h, TEXT, ui.FACE_SEMIBOLD, .Left)
+        if !now.chord_next.is_empty() { stage_line(mut v, "Next: ${now.chord_next}", x + w * 0.58, y, w * 0.42, chord_h * 0.6, DIM_TEXT, 0, .Right) }
+
+        if words {
+            let all = m.song.lyrics()
+            let line = m.lyric_now()
+            let text = if line is .Some(i) { all[i].text.clone() } else { "" }
+            let after = if m.song.lyric_after(line) is .Some(k) { all[k].text.clone() } else { "" }
+            let below = y + chord_h + h * 0.01
+            stage_line(mut v, text, x, below, w, h * 0.16, TEXT, ui.FACE_SEMIBOLD, .Center)
+            stage_line(mut v, after, x, below + h * 0.16, w, h * 0.09, DIM_TEXT, 0, .Center)
+        }
+
+        // What it says about a key that did nothing takes the place of the tempo.
+        let tempo = "${short_number(m.bpm().at(m.stage_beat()), 1)} BPM · ${m.bars().change(m.stage_beat()).text()}"
+        stage_line(mut v, if m.notice.is_empty() { tempo } else { m.notice.clone() }, x, 4.0, w - 250.0, 36.0, TEXT, ui.FACE_SEMIBOLD, .Left)
+        v.row("buttons", ui.Box { w: .Fill, h: px(STAGE_TOP), align: .Center, gap: 8.0, pad: ui.Insets.all(8.0) }) { mut v =>
+            v.space()
+            button(mut v, "flash", "Flash on the beat", if m.stage.flash { .On } else { .Plain }, 122.0, 24.0, false, Msg.Stage { msg: .Flash })
+            button(mut v, "close", "Close (Esc)", .Plain, 92.0, 24.0, false, Msg.Stage { msg: .Toggle })
+        }
+        draw_waiting(mut v, m)
+    }
+}

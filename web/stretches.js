@@ -24,7 +24,7 @@ const FILL = 1 << 17
 // What was left out before the playhead comes after everything that is still to be heard.
 const PASSED_S = 1e6
 
-function startWorker(question) {
+export function startWorker(question) {
   const worker = new Worker(new URL('./stretch-worker.js', import.meta.url), { type: 'module' })
   worker.postMessage(question)
   return {
