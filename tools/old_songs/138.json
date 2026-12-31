@@ -1,6 +1,6 @@
 {
-  "version": 137,
-  "commit": "0722021cc8e0c9ddb0eb0a3a9ec06d4e880e32a2",
+  "version": 138,
+  "commit": "7df5dd1f89c886184d1b8dd1b8300edf40042406",
   "date": "2026-12-31",
   "uses": "details of the song for shops: composer, year, ISRC and the like",
   "sha256": "249f2fc10a6b6483edf3660f78d742a5a0319d8a7616d9a4202aae5ba2424f32",
