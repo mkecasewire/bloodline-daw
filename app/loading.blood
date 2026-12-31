@@ -28,7 +28,7 @@ priv fn Model.start_s(m: Model, from: StartAt) -> f64 {
 pub fn Model.start(mut m: Model, from: StartAt) {
     if m.loading.left == 0 || m.loading.waits.is_some() {
         let at = m.start_s(m.loading.waits ?? from)
-        play(mut m, at)
+        m.play_again(at)
         return
     }
     m.loading.waits = .Some(from)
@@ -52,7 +52,7 @@ pub fn Model.set_loading(mut m: Model, left: u32, total: u32, slow: bool, name: 
     if m.loading.left > 0 { return }
     if std.mem.replace(mut m.loading.waits, .None) is .Some(from) && !m.clock.playing && !m.taking() {
         let at = m.start_s(from)
-        play(mut m, at)
+        m.play_again(at)
     }
 }
 
