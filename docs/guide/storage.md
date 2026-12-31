@@ -154,7 +154,12 @@ Rest the pointer on **Undo** or **Redo**, and the line at the bottom says what t
 3. Click the step you want to go back to. The later ones stay in the list, marked as undone, and a click
    on one goes forward again. They are gone when you next change something.
 
-You cannot go back while you record. The steps are forgotten when you close the page or open another song.
+You cannot go back while you record.
+
+You can also undo the next day. The newest fifty steps stay in this browser with each song, and are there again when you reload the
+page or come back to the song from another one. Very large steps can make it fewer. Recordings that a step needs stay too, also
+when you remove unused files. The steps are not in a saved copy, a backup or a copy of the song. Restoring an earlier version and
+switching to another variant start without steps.
 
 ## Go back to an earlier version
 
