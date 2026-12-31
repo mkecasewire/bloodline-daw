@@ -1335,7 +1335,7 @@ app_space(h, json: [u8]) -> bool                 fills the open panel Space; fal
 app_space_unused(h) -> bool                      removes the unused files of the open song that undo does not need; false while something is recorded or dragged
 app_backup(h, text: [u8])                        when all songs were last backed up, for the empty page
 app_song_name(h, out: [u8]) -> u32               the new name of a song, for effect 161
-app_caught(h, name: [u8]) -> bool                answers effect 297: the song for an idea is open and gets this name; empty if there is none. True if a recording follows
+app_caught(h, name: [u8]) -> bool                answers effect 309: the song for an idea is open and gets this name; empty if there is none. True if a recording follows
 app_version_name(h, mut out: [u8]) -> u32        UTF-8 name to keep; bytes needed, writes only if `out` is large enough
 app_version_compare(h, id: f64, json: [u8]) -> bool   shows what differs between the song and this saved version
 app_notice(h, text: [u8])                        a message from the host for the status bar
@@ -1761,7 +1761,7 @@ its audio. Nothing in the app opens it: it is there for a repair.
 - Effect `158` asks for the list, `159` opens a song, `160` copies, `161` renames to `app_song_name` and `162` deletes one,
   each with the number of the song. The host answers with `app_songs` and `{ open, rows: [{ id, name, changed, seconds,
   bytes }] }`, the last changed first; opening a song closes the panel instead.
-- Effect `297` serves the ideas of a phone (`app/idea.blood`, `web/idea.js`): 0 asks for a new song to record in, 1 for the open one,
+- Effect `309` serves the ideas of a phone (`app/idea.blood`, `web/idea.js`): 0 asks for a new song to record in, 1 for the open one,
   which is empty, 2 deletes the open song and 3 gives its file to the share menu. The host answers 0 to 2 with `app_caught`. The
   app then arms a track and records as soon as `app_input` says that the microphone is open.
 - The app asks before it leaves a project only when the host says it is not saved.

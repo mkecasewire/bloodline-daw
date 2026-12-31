@@ -4,7 +4,7 @@ namespace app;
 
 /// Asks the host for a song to record in (0 a new one, 1 this one, which has nothing in it), to delete this song (2), or to
 /// hand its file to the share menu (3). It answers the first two with `app_caught`.
-priv const CATCH: u32 = 297
+priv const CATCH: u32 = 309
 priv const GAP: f64 = 8.0
 priv const BIG_H: f64 = 56.0
 priv const ROW_H_IDEA: f64 = 40.0

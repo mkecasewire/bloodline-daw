@@ -248,7 +248,7 @@ const EFFECT = {
   tuner: 90,
   album: 261,
   micCheck: 271,
-  catchIdea: 297,
+  catchIdea: 309,
   video: 80,
   drumSteps: 121,
   trimClip: 100,

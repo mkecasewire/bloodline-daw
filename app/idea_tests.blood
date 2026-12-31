@@ -15,7 +15,7 @@ priv fn caught(tap: bool) -> Rig {
         r.m.idea.bpm = 96.0
     }
     r.press_button("Record an idea")
-    assert asked(mut r).contains("297:1")
+    assert asked(mut r).contains("309:1")
     assert r.m.caught_song("Idea, today")
     assert r.m.song.project().name == "Idea, today" && asked(mut r).contains("8:1")
     assert !r.m.taking()
@@ -58,7 +58,7 @@ test "an idea is a new song with one recording, and a layer a second track" {
     r.press_button("Cancel")
     let _ = asked(mut r)
     r.press_button("Record an idea")
-    assert asked(mut r) == "297:0"
+    assert asked(mut r) == "309:0"
 }
 
 test "with the click on, the idea has the tapped tempo and a bar to count in" {
@@ -88,7 +88,7 @@ test "without a microphone nothing is recorded, and the empty song is used again
     r.redraw()
     let _ = asked(mut r)
     r.press_button("Record an idea")
-    assert asked(mut r) == "297:1"
+    assert asked(mut r) == "309:1"
     // The song could not be made.
     assert !r.m.caught_song("") && !r.m.taking()
 }
@@ -100,10 +100,10 @@ test "a song is deleted only after a yes" {
     assert asked(mut r) == ""
     r.press_button("Delete…")
     r.press_button("Keep it")
-    assert !asked(mut r).contains("297")
+    assert !asked(mut r).contains("309")
     r.press_button("Delete…")
     r.press_button("Delete it")
-    assert asked(mut r) == "297:2"
+    assert asked(mut r) == "309:2"
 }
 
 test "a phone can name a song, also on its side" {
