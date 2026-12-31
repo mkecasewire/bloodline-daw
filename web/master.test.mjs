@@ -86,6 +86,14 @@ test('a quiet song reaches the streaming goal, and the file has the loudness tha
   assert.ok(dbtp <= -0.95 && Math.abs(dbtp - report[4]) < 0.05)
 })
 
+test('the finished song can have 16 bits, with dither', async () => {
+  const quiet = [0, 1].map(() => new Float32Array(4800).fill(0.3 / 32767))
+  const file = bare(Buffer.concat((await finishedFile(engine, quiet, RATE, { format: 'wav', bits: 16 })).parts))
+  assert.deepEqual([file.readUInt16LE(34), file.length], [16, 44 + 4800 * 4])
+  // Without dither all of it would be silence.
+  assert.ok(new Set(new Int16Array(file.buffer.slice(file.byteOffset + 44, file.byteOffset + file.length))).size > 1)
+})
+
 test('silence and missing audio come through as silence and say so', async () => {
   const quiet = await finishMix(job(0))
   assert.ok(quiet.after.every((side) => side.every((x) => x === 0)))
