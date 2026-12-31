@@ -121,6 +121,7 @@ const { openSongMix } = late(() => import('./song-mix.js'))
 const { openCredits, pageCredits, readCredits } = late(() => import('./credits.js'))
 const { openGiveAway, onlyParts } = late(() => import('./give-away.js'))
 const { openListening } = late(() => import('./listening-page.js'))
+const { openMixSheet } = late(() => import('./mix-sheet.js'))
 const { openSongSheet } = late(() => import('./song-sheet.js'))
 const { openKeyNames } = late(() => import('./key-names.js'))
 const { savePack } = late(() => import('./loop-pack.js'))
@@ -150,6 +151,7 @@ const EFFECT = {
   chooseFiles: 4,
   exportAudio: 5,
   listeningPage: 258,
+  mixSheet: 1046,
   songVideo: 350,
   pencilWave: 829,
   demo: 6,
@@ -2193,6 +2195,7 @@ function perform(effect, argument) {
     case FOLDERS.stopImport: return media.stop()
     case EFFECT.chooseFiles:
       return picker.click()
+    case EFFECT.mixSheet: return settle(openMixSheet(ui, store.has, download))
     case EFFECT.listeningPage: {
       const { exports, handle } = ui
       const bytes = pull(exports, Uint8Array, (...out) => exports.app_listening_info(handle, ...out))
