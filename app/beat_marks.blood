@@ -21,6 +21,7 @@ priv fn near_join(xs: [session.Clip], beat: f64, zoom: f64) -> Option<u64> {
 pub fn Model.edit_mark(mut m: Model, clip: u32, x: f64) -> bool {
     let xs = m.song.beat_strip(clip)
     if xs.is_empty() { return false }
+    if m.refuses_mark(clip) { return true }
     let zoom = mark_zoom(m, xs)
     let beat = if m.beat_marks { xs[0].start + (x - DETAIL_X) / zoom } else { m.detail_beat(x) }
     if m.beat_marks && near_join(xs, beat, zoom) is .Some(i) {
@@ -47,7 +48,7 @@ pub fn Model.edit_mark(mut m: Model, clip: u32, x: f64) -> bool {
 /// The gesture has already restored the original pieces, even after the pointer crosses a neighbour.
 pub fn Model.drag_mark(mut m: Model, clip: u32, d: Drag, t: Touch) {
     let xs = m.song.beat_strip(clip)
-    if xs.len() < 2 { return }
+    if xs.len() < 2 || m.refuses_mark(clip) { return }
     let zoom = mark_zoom(m, xs)
     let .Some(i) = near_join(xs, xs[0].start + (d.x - DETAIL_X) / zoom, zoom) else { return }
     let beat = m.snapped(xs[i].start + (t.x - d.x) / zoom, t.alt)
@@ -73,8 +74,10 @@ priv fn hit_moves(clip: (f64, f64), hits: [(f64, f64)], amount: f64) -> Vec<(f64
 /// Keep the split points in source order and move their joins together as one undo step.
 pub fn Model.mark_hits(mut m: Model, amount: u32) {
     let .Some(id) = m.detail_clip() else { m.say("Select a recording first."); return }
-    let xs = m.song.beat_strip(id)
     if amount == 0 && m.beat_marks { m.beat_marks = false; return }
+    if amount > 0 && !m.twins_of(id).is_empty() { m.move_hits_together(id, amount); return }
+    if m.refuses_mark(id) { return }
+    let xs = m.song.beat_strip(id)
     if xs.is_empty() { m.say("Select an unlinked recording without takes."); return }
     if amount == 0 { m.beat_marks = !m.beat_marks; return }
     let .Some(c) = m.song.clip(id) else { return }
