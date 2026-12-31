@@ -119,8 +119,12 @@ your notes and the bars on [sheet music](sheet-music.md). They hold where you ty
 
 To count from the beginning again, choose the same line in the first bar of the song.
 
-- Sheet music of **selected clips** begins with bar 1.
-- A **MIDI file** has no bar numbers, so other programs count from its beginning. After saving, the bottom line says which bar your bar 1 is there.
+- **Sheet music** of the song or a track begins with bar 1, or with the bar of the first note if that comes earlier, as an upbeat does.
+  Sheet music of **selected clips** begins with bar 1.
+- A **REAPER project** keeps the numbers.
+- **Ableton Live**, **DAWproject** and **MIDI files** have no place for the number, so other programs count from the beginning. The file
+  has a marker called **Bar 1** instead, and after the export Bloodline says which bar your bar 1 is there. When you open such a file as
+  a new song in Bloodline, bar 1 is in its place again.
 - In the launcher, the start of a cell is a place in its recording and still counts from 1.
 
 If the song [has a video](files.md), the menu of the ruler also has **Time begins at 00:00:00:00…**. Click it and type the time at

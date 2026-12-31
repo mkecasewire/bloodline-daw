@@ -288,7 +288,7 @@ priv fn tree_order(p: session.Project) -> Vec<(u64, u64)> {
 priv fn Model.reaper_time(m: Model) -> reaper.OutSong {
     let p = m.song.project()
     let first = p.beats_per_bar.change(0.0)
-    let song = reaper.OutSong { bpm: p.bpm.start(), numerator: first.beats, denominator: first.value, loop_on: p.loop_on }
+    let song = reaper.OutSong { bpm: p.bpm.start(), numerator: first.beats, denominator: first.value, first_bar: p.beats_per_bar.number(0), loop_on: p.loop_on }
     song.loop_start = p.bpm.between(0.0, p.loop_start)
     song.loop_end = p.bpm.between(0.0, p.loop_end)
     if !(p.bpm.is_steady() && p.beats_per_bar.is_steady()) { song.tempos = reaper_tempos(p) }
