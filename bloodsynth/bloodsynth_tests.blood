@@ -1,0 +1,87 @@
+namespace bloodsynth
+
+test "bad settings, notes and buffers leave Bloodsynth alone" {
+    for rate in [7999.0f32, 192001.0, std.f32.NAN, std.f32.INFINITY] { assert Instrument.new(rate) is .None }
+    let .Some(i) = move Instrument.new(48000.0) else { assert false; return }
+    for k in 0..10u32 {
+        let p = catalog.BLOODSYNTH_PARAMS[k.to_u64()]
+        assert !i.set(k, p.min - 0.01) && !i.set(k, p.max + 0.01) && !i.set(k, std.f64.NAN)
+        assert i.set(k, p.min) && i.set(k, p.max) && i.set(k, p.default)
+    }
+    assert !i.set(catalog.BLOODSYNTH_SOUND, 0.5) && !i.set(10, 0.0)
+    assert !i.press(128, 60.0, 1.0, false) && !i.press(60, 60.0, 1.1, false) && !i.press(60, std.f64.NAN, 1.0, false) && !i.active()
+    let l = [0.25f32; 4097]
+    let r = [0.25f32; 4097]
+    assert !i.render(mut l, mut r) && !i.render(mut l[0..2], mut r[0..1])
+    assert i.render(mut l[0..64], mut r[0..64]) && l == [0.25f32; 4097]
+}
+
+// Plays the home key of a sound for half a second and lets it go, until it is over or 20 seconds have passed.
+fn home_key(rate: f32, sound: u64, size: u64) -> (Vec<f32>, bool) {
+    let out: Vec<f32> = Vec.new()
+    let .Some(i) = move Instrument.new(rate) else { return (move out, false) }
+    let key = catalog.BLOODSYNTH_SOUNDS[sound].key
+    let _ = i.set(catalog.BLOODSYNTH_SOUND, sound.to_f64())
+    let _ = i.press(key, key.to_f64(), 0.8, false)
+    let half = 4096 * 6u64
+    let at = 0u64
+    while at < 20 * rate.to_u64() && i.active() {
+        let l = [0.0f32; 4096]
+        let r = [0.0f32; 4096]
+        let k = 0u64
+        while k < 4096 {
+            let _ = i.render(mut l[k..k + size], mut r[k..k + size])
+            k += size
+        }
+        for x in l { out.push(x) }
+        for x in r { out.push(x) }
+        at += 4096
+        if at == half { i.note_off(key) }
+    }
+    (move out, !i.active())
+}
+
+test "every built Bloodsynth sound is heard, stays finite, ends and does not depend on the block" {
+    for sound in 0..catalog.BLOODSYNTH_SOUNDS.len() {
+        if !built(sound) { continue }
+        let (whole, ended) = home_key(48000.0, sound, 4096)
+        let peak = 0.0f32
+        for x in whole {
+            assert x.is_finite()
+            peak = std.num.max(peak, x.abs())
+        }
+        assert ended && peak > 0.02 && peak < 1.0
+        let (parts, _) = home_key(48000.0, sound, 64)
+        assert whole == parts
+    }
+}
+
+test "playing any built Bloodsynth sound allocates nothing" {
+    let .Some(i) = move Instrument.new(48000.0) else { assert false; return }
+    let l = [0.0f32; 128]
+    let r = [0.0f32; 128]
+    let before = std.perf.heap_allocs()
+    for sound in 0..catalog.BLOODSYNTH_SOUNDS.len() {
+        if !built(sound) { continue }
+        let _ = i.set(catalog.BLOODSYNTH_SOUND, sound.to_f64())
+        for key in [48u32, 60, 67] { let _ = i.press(key, key.to_f64(), 0.8, false) }
+        for _ in 0..40 { let _ = i.render(mut l, mut r) }
+        i.release_all()
+        for _ in 0..40 { let _ = i.render(mut l, mut r) }
+    }
+    assert std.perf.heap_allocs() == before
+}
+
+test "tones, contacts and the filter are as loud at every rate" {
+    for rate in [8000.0f64, 48000.0, 192000.0] {
+        let .Some(t) = move Tone.new(440.0, 0.5, 1.0, 0.001, 0.0, 0.0, rate) else { assert false; return }
+        let peak = 0.0f64
+        for _ in 0..(rate * 0.1).to_u64() { peak = std.num.max(peak, t.next().abs()) }
+        assert peak > 0.47 && peak < 0.51
+        let s = Strike { hz: 440.0, hard: 0.8, touch: 0.6, decay: 1.0, drive: 1.0, position: 0.0, pressure: 0.0 }
+        let c = Contact.new(s, 900.0, 0.5, 0.001, 1.0, 0.0, 7, rate)
+        let power = 0.0f64
+        for _ in 0..(rate * 0.5).to_u64() { let v = c.next(); power += v * v / (rate * 0.5) }
+        assert std.f64.sqrt(power) > 0.03 && std.f64.sqrt(power) < 0.12
+    }
+}
