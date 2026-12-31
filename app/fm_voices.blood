@@ -1,4 +1,5 @@
-/// Voices of the DX7 on our FM synth. The DX7 has six operators and 32 ways to join them, ours has four and four ways. For each
+/// Voices of the DX7 on our instruments. Six operators plays those that need what the FM synth has not (`needs_six`). The FM synth
+/// plays the others: the DX7 has six operators and 32 ways to join them, ours has four and four ways. For each
 /// voice this takes the way and the operators that change the sound most, and says what it leaves out.
 ///
 /// The curves are those that have been published: a step of level is an eighth of a doubling, a full modulator moves the phase by
@@ -21,6 +22,8 @@ priv const AT_100: f64 = 0.5 + 0.5 * 100.0 / 127.0
 priv const STRONG: f64 = 0.25
 /// A part of the sound that is smaller than this is not worth a word.
 priv const SMALL: f64 = 0.02
+/// More than this between the levels two octaves from the middle and those of the FM synth is worth another instrument.
+priv const KEYS_DB: f64 = 6.0
 /// The share of a sound that has to come across to call it close.
 priv const CLOSE: f64 = 0.9
 
@@ -166,11 +169,11 @@ priv fn pull(cycles: f64) -> f64 { std.f64.min(1.0, cycles / STRONG) }
 /// What a modulator adds to the sound of the operator `c`, if it can move it by at most `most` cycles.
 priv fn pull_on(parts: [DxPart], op: u64, c: u64, most: f64) -> f64 { pull(std.f64.min(parts[op].cycles, most)) * parts[c].weight }
 
-priv fn parts_of(v: sysex.Voice) -> [DxPart; 6] {
+priv fn parts_of(v: sysex.Voice, key: f64) -> [DxPart; 6] {
     let parts = [DxPart {}; 6]
     // An operator is only changed by those with a higher number.
     for k in 0..6u64 {
-        let gain = gain_below(quiet_by(v.ops[k], FM_KEY))
+        let gain = gain_below(quiet_by(v.ops[k], key))
         let to = JOINED[v.algorithm.to_u64()][k]
         let weight = gain
         if to != 0 {
@@ -282,10 +285,56 @@ priv fn op_names(ops: [u64]) -> str {
     "operators ${std.text.join(names[0..names.len() - 1].to_vec(), ", ")} and ${names[names.len() - 1]}"
 }
 
+priv fn all_weights(parts: [DxPart]) -> f64 {
+    let sum = 0.0f64
+    for p in parts { sum += p.weight }
+    sum
+}
+
+/// Whether a voice needs tremolo, a pitch envelope or levels over the keyboard, which only Six operators has.
+priv fn needs_six(v: sysex.Voice) -> bool {
+    if v.pitch_levels.any({ x => x != 50 }) { return true }
+    let middle = parts_of(v, FM_KEY)
+    let whole = all_weights(middle)
+    if v.lfo_level > 0 { for k in 0..6u64 { if v.ops[k].tremolo > 0 && middle[k].weight > SMALL * whole { return true } } }
+    // The FM synth makes all modulators weaker above the middle by the same amount, and changes nothing below it.
+    let darker = modulators_darker(v, middle)
+    for (key, octaves) in [(FM_KEY - 24.0, 0.0f64), (FM_KEY + 24.0, 2.0)] {
+        let there = parts_of(v, key)
+        let all = all_weights(there)
+        for k in 0..6u64 {
+            if middle[k].weight <= SMALL * whole && there[k].weight <= SMALL * all { continue }
+            let ours = if is_heard(v, k) { 0.0 } else { darker * octaves * 6.02 }
+            if (quiet_by(v.ops[k], key) - quiet_by(v.ops[k], FM_KEY) - ours).abs() > KEYS_DB { return true }
+        }
+    }
+    false
+}
+
+/// How much weaker modulators get in the octave above the middle, as our FM synth counts it.
+priv fn modulators_darker(v: sysex.Voice, parts: [DxPart]) -> f64 {
+    let (sum, weights) = (0.0f64, 0.0f64)
+    for k in 0..6u64 {
+        if is_heard(v, k) { continue }
+        weights += parts[k].weight
+        sum += parts[k].weight * (quiet_by(v.ops[k], FM_KEY + 12.0) - quiet_by(v.ops[k], FM_KEY)) / 6.02
+    }
+    if weights > 0.0 { std.f64.clamp(sum / weights, 0.0, 1.0) } else { 0.0 }
+}
+
+/// Makes a sound from a voice of the DX7, on the instrument that comes closer. Six operators plays every number of it.
+pub fn sound_from_dx7(v: sysex.Voice) -> FmVoiceMade {
+    if !needs_six(v) { return fm_from_dx7(v) }
+    let d = new_device(catalog.SIX)
+    let values = six_values(v, d.params[catalog.SIX_LEVEL.to_u64()])
+    for i in 0..values.len() { let _ = set_value(mut d, i, values[i]) }
+    FmVoiceMade { device: d, close: true, lost: [] }
+}
+
 /// Makes a sound for our FM synth from a voice of the DX7.
 pub fn fm_from_dx7(v: sysex.Voice) -> FmVoiceMade {
     let d = new_device(catalog.FM)
-    let parts = parts_of(v)
+    let parts = parts_of(v, FM_KEY)
     let fit = best_fit(v, parts)
     let lost: Vec<str> = []
 
@@ -349,8 +398,7 @@ pub fn fm_from_dx7(v: sysex.Voice) -> FmVoiceMade {
 
     let fed = FED[v.algorithm.to_u64()].to_u64()
     let turns = own_cycles(v, parts)
-    let whole = 0.0f64
-    for p in parts { whole += p.weight }
+    let whole = all_weights(parts)
     if fit.ops[3] == fed {
         let level = d.params[(catalog.FM_OP + 19).to_u64()]
         put_fm(mut d, catalog.FM_FEEDBACK, if level > 0.0 { turns / level } else { 0.0 })
@@ -371,10 +419,6 @@ pub fn fm_from_dx7(v: sysex.Voice) -> FmVoiceMade {
     if moved { words.push("very high tones") }
     if strong { words.push("the strongest modulation") }
     for x in lost { words.push(x.clone()) }
-    let trembles = false
-    for k in 0..6u64 { trembles = trembles || (v.ops[k].tremolo > 0 && parts[k].weight > SMALL * whole) }
-    if v.lfo_level > 0 && trembles { words.push("tremolo") }
-    if v.pitch_levels.any({ x => x != 50 }) { words.push("the pitch envelope") }
     if swing > 1.0 && v.lfo_wave != 0 && v.lfo_wave != 4 { words.push("the shape of the vibrato") }
     if swing > 1.0 && v.lfo_delay > 20 { words.push("the late start of the vibrato") }
     if drones { words.push("a sound that never ends") }

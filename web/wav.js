@@ -126,6 +126,7 @@ function rangePlan(plan, endSec, endFrame, rate) {
 
 /**
  * Renders a whole arrangement (letting effects ring out) or a chosen range. The engine must already hold its samples.
+ * What rings out goes on to the last sound, but at least to second `leastSec`.
  * Calling `renderMix(engine, plan, rate)` with no options matches whole-song export bit for bit.
  */
 export async function renderMix(engine, plan, rate, options = {}) {
@@ -133,6 +134,7 @@ export async function renderMix(engine, plan, rate, options = {}) {
   const {
     startSec = 0,
     endSec = songEnd,
+    leastSec = endSec,
     ringOut = options.endSec === undefined && !options.foldTail,
     foldTail = false,
     maxFrames = MAX_WAV24_FRAMES,
@@ -167,7 +169,7 @@ export async function renderMix(engine, plan, rate, options = {}) {
   let peak = 0
   let length = 0
   // The end of the clips, or of the last sound after them when letting effects ring out.
-  let end = frames
+  let end = ringOut && !foldTail ? Math.max(1, Math.min(frames, Math.round((leastSec - startSec) * rate))) : frames
   const expectedTotal = frames + tailFrames
 
   async function add(size) {
@@ -876,6 +878,8 @@ export async function encodeFile(x, mix, rate, { format, bits = 24, bitrate = 12
  * `settings.least_frames` (at the rate of the project) and `settings.least_peak` make a mix longer and quieter, so that it fits
  * others. `longest` and `loudest` of the result are what it has.
  *
+ * `settings.clips_end_s` is where the last clip ends, which a plan does not say of frozen tracks.
+ *
  * With `settings.place` WAV and AIFF files say where they belong, with `settings.markers` { name, s } among it.
  *
  * Resolves to the `files`, each { format, mime, rate, frames, parts, bytes }, with `part` and `track` for a part of the
@@ -905,7 +909,9 @@ export async function exportFiles({
   // A song whose main track fades out for good ends there, and nothing rings on.
   const ends = range === 'song' && !!settings.ends && settings.end_s > 0
   const songEnd = ends ? settings.end_s : planSeconds(plan)
-  const pieces = range === 'parts' ? (settings.parts ?? []).filter((piece) => piece.start_s < Math.min(piece.end_s, songEnd)) : [null]
+  // A frozen track plays on until its render has rung out, which is not part of the song when nobody hears it.
+  const clipsEnd = settings.clips_end_s > 0 ? Math.min(settings.clips_end_s, songEnd) : songEnd
+  const pieces = range === 'parts' ? (settings.parts ?? []).filter((piece) => piece.start_s < Math.min(piece.end_s, clipsEnd)) : [null]
   if (!pieces.length) throw Error('The song has no named part to export')
   const whole = range === 'song' || range === 'parts'
   const startSec = whole ? 0 : (settings.start_s ?? (range === 'loop' ? plan[5] : 0))
@@ -962,6 +968,7 @@ export async function exportFiles({
       rendered.push(await renderMix(engine, plan, workRate, {
         startSec: from,
         endSec: to,
+        leastSec: Math.min(to, clipsEnd),
         ringOut: whole && !ends,
         foldTail,
         maxFrames: Math.ceil(maxSeconds * workRate) + 1,
