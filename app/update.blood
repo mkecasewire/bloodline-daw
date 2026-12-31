@@ -96,6 +96,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Align { action } => if m.drag.is_none() { on_align(mut m, action) }
         .Hear { action } => if m.drag.is_none() { hear_action(mut m, action) }
         .Groove { msg: asked } => if m.drag.is_none() { m.on_groove(asked) }
+        .CopySound { msg: asked } => if m.drag.is_none() { m.on_copy_sound(asked) }
         .Chords { msg: asked } => if m.drag.is_none() { m.on_chords(move asked) }
         .SongKey { msg: asked } => if m.drag.is_none() { on_song_key(mut m, asked) }
         .Layers { msg: asked } => if m.drag.is_none() { m.notice = ""; on_layers(mut m, asked) }
@@ -115,6 +116,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             if m.menu is .MySounds { view: .Offer } { m.close_offer() }
             if m.menu is .Reaper { m.reaper = .None; m.ask(152, -1.0) }
             if m.menu is .Dawproject { m.dawproject = .None; m.ask(EFF_DAWPROJECT_OPEN, -1.0) }
+            if m.menu is .Score { m.score = .None }
             if m.menu is .LoopSong { m.leave_loop_song() }
             if m.menu is .Align { cancel_align(mut m); return cmds }
             if m.controllers.state is .Learning { m.on_controllers(.CancelLearn) }
@@ -196,8 +198,11 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Shortcuts { msg: asked } => if m.drag.is_none() { m.on_shortcuts(asked) }
         .Mixes { msg: asked } => if m.drag.is_none() { m.on_mixes(asked) }
         .UndoSteps { msg: asked } => if m.drag.is_none() { m.on_steps(asked) }
+        .FirstSteps { msg: asked } => if m.drag.is_none() { m.on_tour(asked) }
+        .NoteCheck { msg: asked } => if m.drag.is_none() { m.on_note_check(asked) }
         .Notepad { msg: asked } => cmds = on_notepad(mut m, move asked, move cmds)
         .StepStrip { right } => if m.drag.is_none() { m.step_strip(right, mut cmds) }
+        .StepStripMore { right } => if m.drag.is_none() { m.step_strip_more(right, mut cmds) }
         .Launcher { act: .Toggle } if m.carries() => m.carry_over()
         // Everything else waits for a drag to end.
         other => if m.drag.is_none() {
@@ -232,10 +237,13 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     m.check_zones()
     m.check_harmony()
     m.check_groove()
+    m.check_tour()
+    m.check_copy()
     m.check_chords()
     m.check_mix()
     m.follow_song_key()
     check_slices(mut m)
+    check_cut_pauses(mut m)
     check_idea(mut m)
     m.check_capture()
     check_builtin(mut m)
@@ -427,10 +435,12 @@ priv fn command(mut m: Model, move msg: Msg) {
         .ClipColour { colour } => m.colour_clips(colour)
         .ClipSound { msg: asked } => m.on_clip_sound(asked)
         .Slices { msg: asked } => m.on_slices(asked)
+        .CutPauses { msg: asked } => m.on_cut_pauses(asked)
         .Beat { msg: asked } => m.on_beat(asked)
         .LoopSong { msg: asked } => m.on_loop_song(asked)
         .Harmony { msg: asked } => m.on_harmony(asked)
         .Instrument { msg: choice } => instrument_command(mut m, choice)
+        .Bass { msg: act } => on_bass(mut m, act)
         .ShowEffects { track } => m.show_effects(track)
         .NewNotes { track } => m.new_notes(track)
         .EditNotes { clip } => m.open_notes(clip)
@@ -476,6 +486,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .ReplaceNow { demo } => replace_now(mut m, demo)
         .Reaper { msg: action } => reaper_command(mut m, action)
         .Dawproject { msg: action } => dawproject_command(mut m, action)
+        .Score { msg: action } => score_command(mut m, action)
         .Time { msg: action } => on_time(mut m, action)
         .Sampled { msg: action } => sampled_command(mut m, action)
         .Tuning { msg: action } => on_tuning(mut m, action)
@@ -514,7 +525,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Tuner => m.ask(OPEN_TUNER, 0.0)
         .Video => m.ask(SHOW_VIDEO, 0.0)
         .DrumSteps => m.ask(OPEN_STEPS, m.marker)
-        .Arm { id } => m.arm(id)
+        .Arm { id } => m.arm_along(id)
         .Record => m.record()
         .CloseRecorder => m.rec.open = false
         .OpenInput => m.open_input()
@@ -548,6 +559,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Capture { act } => m.on_capture(act)
         .KeepPlayed { act } => m.on_keep(act)
         .AddGroup => m.add_group()
+        .SpreadTracks => { let _ = m.spread_tracks() }
         .AddReturn => {
             let n = [t.id for t in m.song.project().tracks if t.kind == session.RETURN].len() + 1
             if m.song.add_return("Return $n") is .Some(id) {
@@ -747,10 +759,7 @@ priv fn split(mut m: Model) {
         if m.song.split_range(r.tracks, r.from, r.to).is_empty() { m.notice = "There are no clips to split in this range." }
         return
     }
-    let made: Vec<u32> = []
-    m.song.begin()
-    for id in m.picked { if m.song.split(id, m.marker) is .Some(right) { made.push(right) } }
-    m.song.commit()
+    let made = m.song.split_clips(m.picked, m.marker)
     if made.is_empty() { m.notice = "To split a clip, select it and place the start marker inside it, or drag over a part of it." }
     m.picked.append_move(move made)
 }
@@ -782,7 +791,7 @@ pub fn Model.start_edit(mut m: Model, what: Editing) {
         .Macro { of } => if m.song.macro_at(of) is .Some(x) { x.name.clone() } else { return }
         .Delay { id } => shift_text(m.delay_of(id))
         .Mix { id } => m.mix_name(id)
-        .Setting { id, index } => if m.setting(id, index) is .Some((p, value)) { setting_text(p, value) } else { return }
+        .Setting { id, index } | .Turned { id, index, .. } => if m.setting(id, index) is .Some((p, value)) { setting_text(p, value) } else { return }
     }
     let field = ui.TextField {}
     field.set(text)
@@ -821,7 +830,7 @@ pub fn Model.finish_edit(mut m: Model) {
             if !(if place is .Some(p) { m.song.rename_cell(p.row, p.track, text) } else { m.song.rename_clip(id, text) }) { m.notice = "Enter a clip name." }
         }
         .Macro { of } => if !m.song.name_macro(of, text) { m.notice = "Enter a name for this macro." }
-        .Setting { id, index } => m.set_setting_text(id, index, text)
+        .Setting { id, index } | .Turned { id, index, .. } => m.set_setting_text(id, index, text)
         .Clip { id, field } => if !m.set_clip_text(id, field, text) { m.notice = field.help() }
         .Level { knob } => if text.trim() != gain_text(m.knob(knob)) {
             if parse_gain(text) is .Some(gain) { m.set_knob(knob, gain) } else { m.notice = "Type a level in decibels, such as -6, or off." }
@@ -909,6 +918,7 @@ priv fn context(mut m: Model, area: Area, x: f64, y: f64) {
     let of: Option<session.Control> = match area {
         .Knob { knob } | .Fader { knob } => m.control_of(knob)
         .Setting { id, index, .. } => .Some(m.setting_control(id, index))
+        .Handle { id, across, up } => (if up.is_some() { up } else { across }).map({ move index => m.setting_control(id, index) })
         _ => .None
     }
     if of is .Some(c) && m.song.control_range(c).is_some() {

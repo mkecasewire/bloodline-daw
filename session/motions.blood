@@ -160,33 +160,40 @@ priv fn check_motions(p: Project) fails { LoadError } {
     check(motion_count(p) <= MAX_MOTIONS, "too many moving settings")?
 }
 
-// The plan's table of motions. `devices` are the rows of the device table; what a device that is not there does is left out.
-priv fn motion_words(p: Project, devices: [Device]) -> Vec<f64> {
+// The plan's table of motions. `chains` are the rows of the device table; what a device that is not there does is left out.
+priv fn motion_words(p: Project, chains: [Vec<Device>], rows_of: TrackRows) -> Vec<f64> {
     let words: Vec<f64> = []
     let sends: u64 = 0
     for i in 0..p.tracks.len() {
-        put_motions(mut words, p, 0.0, i, 0, p.tracks[i].motions)
+        if !p.tracks[i].motions.is_empty() { put_motions(mut words, p, rows_of, 0.0, i, 0, p.tracks[i].motions) }
         for x in p.tracks[i].sends {
-            put_motions(mut words, p, 2.0, sends, 0, x.motions)
+            if !x.motions.is_empty() { put_motions(mut words, p, rows_of, 2.0, sends, 0, x.motions) }
             sends += 1
         }
     }
-    put_motions(mut words, p, 0.0, p.tracks.len(), 0, p.main_motions)
-    for i in 0..devices.len() { 
-        // The track that holds the device, which it hears before its effects.
-        let own = if find_effect(p, devices[i].id) is .Some((track, _)) { track } else { 0 }
-        put_motions(mut words, p, 1.0, i, own, devices[i].motions)
+    if !p.main_motions.is_empty() { put_motions(mut words, p, rows_of, 0.0, p.tracks.len(), 0, p.main_motions) }
+    let index: u64 = 0
+    for chain in chains {
+        for d in chain {
+            if !d.motions.is_empty() {
+                // Only look up the owning track when a motion follows another track or its own.
+                let needs_own = d.motions.view_of().any({ x => x.track != 0 })
+                let own = if needs_own && find_effect(p, d.id) is .Some((track, _)) { track } else { 0 }
+                put_motions(mut words, p, rows_of, 1.0, index, own, d.motions)
+            }
+            index += 1
+        }
     }
     words
 }
 
-priv fn put_motions(mut words: Vec<f64>, p: Project, what: f64, index: u64, own: u32, all: Vec<Motion>) {
+priv fn put_motions(mut words: Vec<f64>, p: Project, rows_of: TrackRows, what: f64, index: u64, own: u32, all: Vec<Motion>) {
     for x in all {
         let values = x.values()
         let seed = x.seed.to_f64()
         if x.track != 0 {
             // A plan of one track alone lacks the others.
-            let .Some(row) = track_index(p, x.track) else { continue }
+            let .Some(row) = track_row(rows_of, p, x.track) else { continue }
             seed = 2.0 * row.to_f64() + if x.track == own { 0.0 } else { 1.0 }
         }
         let way = if x.notes { 3.0 } else { what }

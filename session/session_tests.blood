@@ -803,3 +803,33 @@ test "the loop and mixer keep the clip tables" {
     s.set_loop_on(true)
     assert read_words(s, material)[14] == 0.0
 }
+
+test "plan matches across size query, fill, short plan, and edits with devices, lanes, and delays" {
+    let s = Session.new()
+    let sample = add_sample(mut s, 4000)
+    let t1 = s.add_track("A") ?? 0
+    let t2 = s.add_track("B") ?? 0
+    assert s.set_track_delay(t2, 0.02)
+    let d1 = s.add_effect(t1, 1, 0) ?? 0
+    let _ = s.add_effect(t2, 1, 0) ?? 0
+    assert s.set_lane_points(Control { track: t1, target: d1, param: 0 }, [Point { beat: 0.0, value: 0.2 }, Point { beat: 2.0, value: 0.8 }])
+    for i in 0..8u64 {
+        let track = if i % 2 == 0 { t1 } else { t2 }
+        assert s.add_clip(track, sample, i.to_f64() * 2.0).is_some()
+    }
+    let empty: Vec<f64> = []
+    let need = s.plan(0.0, mut empty)
+    let full = Vec.filled<f64>(need, -1.0)
+    assert s.plan(0.0, mut full) == need
+    assert full[8] == 2.0 && full[9] == 2.0 && full[15] == 8.0 && full[17] == 2.0
+    let short_need = s.plan(full[13], mut empty)
+    let short = Vec.filled<f64>(short_need, -1.0)
+    assert s.plan(full[13], mut short) == short_need
+    assert short[14] == 0.0 && short[15] == 0.0 && short[17] == 0.0
+    assert s.set_track_gain(t1, 0.5)
+    let after = read_words(s, full[13])
+    assert after[14] == 0.0 && after[21] == 0.5
+    assert s.set_track_delay(t2, 0.0)
+    let refilled = read_words(s, full[13])
+    assert refilled[14] >= 1.0 && refilled[13] > full[13] && refilled[17] == 1.0
+}

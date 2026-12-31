@@ -30,6 +30,8 @@ pub struct Dock {
     pub row: u64 = 0
     /// The first row the list shows.
     pub top: u64 = 0
+    /// The cell of the step pattern that the keyboard is on.
+    pub cell: PatternCell = PatternCell {}
     /// The instrument tab, its settings page and selected drum slot.
     pub instrument: bool = false
     pub page: u32 = 0
@@ -59,14 +61,19 @@ pub fn Model.editor_h(m: Model) -> f64 {
     if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.kind == catalog.DYNAMIC_EQ {
         return 1.0 + TABS_H + TITLE_H + catalog.DYNEQ_BAND_PARAMS.to_f64() * CELL_H
     }
+    if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.kind == catalog.NOTE_PATTERN { return 1.0 + TABS_H + TITLE_H + PATTERN_H + 8.0 }
     if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.kind == catalog.RESONATORS && m.h < LOW_H {
         return 1.0 + TABS_H + TITLE_H + RESON_ROWS * CELL_H
     }
     if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.kind == catalog.STEP_FX {
         return 1.0 + TABS_H + TITLE_H + rows_of(step_settings().len(), step_columns(m)).to_f64() * CELL_H + steps_height(m)
     }
-    if m.h < LOW_H { DOCK_LOW_H } else { DOCK_H }
+    if m.dock is .Some(d) && d.instrument { return m.instrument_room() }
+    m.normal_dock()
 }
+
+// The height that a window gives the panel.
+fn Model.normal_dock(m: Model) -> f64 { if m.h < LOW_H { DOCK_LOW_H } else { DOCK_H } }
 
 priv fn band_height(m: Model) -> f64 { if m.h < LOW_H { 31.0 } else { CELL_H } }
 
@@ -142,14 +149,16 @@ pub enum DeviceMsg {
     ResetBand
     Set { index: u32, value: f64 }
     Nudge { index: u32, up: bool, fine: bool }
+    /// For the grid of the step pattern; see `on_pattern`.
+    Pattern { msg: PatternMsg }
     Follow { track: u32 }
     KeyBefore { before: bool }
+    /// Tunes the resonators to the key of the song.
+    InKey
     /// Gives an effect that plays in key the key of the song.
     SongKey
     /// Gives Boom the key of the song.
     TuneBoom
-    /// Tunes the resonators to the key of the song.
-    InKey
     /// Moves the focus to a step of the step effect.
     GoToStep { index: u32 }
 }
@@ -218,6 +227,7 @@ pub fn Model.on_device(mut m: Model, msg: DeviceMsg, mut cmds: ui.Cmds<Msg>) {
             }
             m.song.commit()
         }
+        .Pattern { msg: asked } => m.on_pattern(asked)
         .InKey => m.tune_to_key(d.device)
         .Set { index, value } => if !start_own_scale(mut m, d.device, index, value) && !start_own_notes(mut m, d.device, index, value) { let _ = write_setting(mut m, d.device, index, value) }
         .Follow { track } => {
@@ -234,13 +244,7 @@ pub fn Model.on_device(mut m: Model, msg: DeviceMsg, mut cmds: ui.Cmds<Msg>) {
             m.song.commit()
         }
         .GoToStep { index } => m.focus_step(index, mut cmds)
-        .Nudge { index, up, fine } => {
-            let .Some((p, stored)) = m.setting(d.device, index) else { return }
-            let value = m.led(m.setting_control(d.device, index)) ?? stored
-            if p.whole { let _ = write_setting(mut m, d.device, index, value + if up { 1.0 } else { -1.0 }); return }
-            let by: f64 = if fine { 0.002 } else { 0.02 }
-            let _ = write_setting(mut m, d.device, index, value_at(p, travel_of(p, value) + if up { by } else { -by }))
-        }
+        .Nudge { index, up, fine } => m.step_setting(d.device, index, if up { 1.0 } else { -1.0 }, fine)
     }
 }
 
@@ -330,7 +334,8 @@ pub fn setting_text(p: catalog.Param, value: f64) -> str {
     if sample_position(p) { return "${short_number(value * 100.0, 2)}%" }
     if p.unit == "or none" { return if value == p.min { "None" } else { "${value.to_u32()}" } }
     if p.unit == "key" { return "${pitch_text(value.to_i32())} / ${value.to_u32()}" }
-    if p.unit == "vowel" { return vowel_text(value) }
+    if p.unit == "sung vowel" { return vowel_text(value) }
+    if p.unit == "vowel" { return catalog.vowel_text(value) }
     let thousands = p.unit == "Hz" && value >= 1000.0
     let x = if thousands { value / 1000.0 } else { value }
     let size = std.f64.abs(x)
@@ -348,7 +353,8 @@ pub fn parse_setting(p: catalog.Param, text: str) -> Option<f64> {
         return .None
     }
     if p.unit == "key" && parse_pitch(text) is .Some(pitch) { return .Some(pitch.to_f64()) }
-    if p.unit == "vowel" { for i in 0..5u64 { if std.text.lower(text.trim()) == std.text.lower(VOWELS[i]) { return .Some(i.to_f64()) } } }
+    if p.unit == "sung vowel" { for i in 0..5u64 { if std.text.lower(text.trim()) == std.text.lower(VOWELS[i]) { return .Some(i.to_f64()) } } }
+    if p.unit == "vowel" { return catalog.vowel_place(text) }
     let value: Option<f64> = if p.unit == "Hz" {
         let plain = std.text.lower(text.trim()).replace("hz", "")
         if plain.trim().ends_with("k") {
@@ -375,6 +381,7 @@ priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
         if kind == catalog.NOTE_SCALE && index == catalog.SCALE_SCALE && value == catalog.SCALE_OWN.to_f64() { return "Own notes" }
         if note_choice_name(p.name, value) is .Some(name) { return name }
     }
+    if kind == catalog.NOTE_PATTERN && index == catalog.PATTERN_DIRECTION { return pattern_direction(value) }
     if kind == catalog.ROOM && index == catalog.ROOM_SOURCE { return catalog.room_name(value.to_u32()) ?? "" }
     if kind == catalog.AMP {
         if index.to_u64() == catalog.AMP_CHARACTER { return catalog.AMP_CHARACTERS[value.to_u64()].clone() }
@@ -406,15 +413,16 @@ priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
         else if kind == catalog.SYNTH || kind == catalog.FM || kind == catalog.WAVETABLE || (kind == catalog.CHOIR && index == catalog.VOICES_STEP) { synth_choices(kind, index) }
         else if kind == catalog.SAMPLER { ["Off", "Low pass", "Band pass", "High pass", "Notch"] }
         else if kind == catalog.DRUMS && index % catalog.PAD_PARAMS == 0 { ["Kick", "Snare", "Hat", "Clap", "Tom", "Cymbal", "Sample"] }
+        else if kind == catalog.DRUM_SYNTH && index % catalog.SYNTH_PAD_PARAMS == catalog.PAD_MODEL { [x.clone() for x in catalog.DRUM_MODELS] }
         else if kind == catalog.SATURATOR && index.to_u64() == catalog.SAT_CURVE { ["Soft", "Tube", "Hard", "Fold"] }
         else if kind == catalog.DUCKER { ["1/4 beat", "1/2 beat", "1 beat", "2 beats", "4 beats"] }
         else if kind == catalog.STEP_FX && index == catalog.STEP_LENGTH { [x.clone() for x in catalog.STEP_LENGTHS] }
         else if kind == catalog.STEP_FX && index == catalog.STEP_MOVES { [x.clone() for x in catalog.STEP_MOVE_NAMES] }
         else if kind == catalog.VOCODER && index == catalog.VOC_CHORD { [x.clone() for x in catalog.VOC_CHORDS] }
-        else if kind == catalog.SHIFTER { catalog.shifter_choices(index) }
         else if kind == catalog.RESONATORS && index.to_u64() == catalog.RESON_KIND { [x.clone() for x in catalog.RESON_KINDS] }
         else if kind == catalog.RESONATORS && index.to_u64() == catalog.RESON_CHORD { [x.clone() for x in catalog.RESON_CHORDS] }
         else if kind == catalog.RESONATORS && index.to_u64() == catalog.RESON_SPREAD { [x.clone() for x in catalog.RESON_SPREADS] }
+        else if kind == catalog.SHIFTER { catalog.shifter_choices(index) }
         else if kind == catalog.TREMOLO && index == catalog.TRM_MODE { [x.clone() for x in catalog.TREMOLO_MODES] }
         else if kind == catalog.TREMOLO && index == catalog.TRM_SYNC { [x.clone() for x in catalog.TREMOLO_SYNCS] }
         else if kind == catalog.TREMOLO && index == catalog.TRM_DIVISION { [x.clone() for x in catalog.TRM_DIVISIONS] }
@@ -430,6 +438,7 @@ priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
         else if kind == catalog.DRUM_BUS && index == catalog.DB_CHARACTER { [x.clone() for x in catalog.DB_CHARACTERS] }
         else if kind == catalog.SPECTRAL && index.to_u64() == catalog.SPEC_KEEP { ["All", "Strongest", "The rest"] }
         else if kind == catalog.SPECTRAL && index.to_u64() == catalog.SPEC_WINDOW { ["Short", "Medium", "Long", "Longest"] }
+        else if kind == catalog.VOWEL { catalog.vowel_choices(index) }
         else if kind == catalog.STRINGS && index == 0 { ["String", "Struck bar", "Electric piano"] }
         else if kind == catalog.FILTER && index.to_u64() == catalog.FLT_TYPE { [x.clone() for x in catalog.FLT_TYPES] }
         else if kind == catalog.FILTER && index.to_u64() == catalog.FLT_SLOPE { [x.clone() for x in catalog.FLT_SLOPES] }
@@ -492,21 +501,21 @@ pub fn Model.drag_device(mut m: Model, y: f64) {
 /// A band of the equaliser: the cutoff, the damping, and how much of the input, the band-pass and the low-pass make up the output.
 /// The same filters as `fx/`, which this package cannot use.
 @derive(Copy)
-struct Filter { g: f64, damp: f64, dry: f64, band: f64, low: f64 }
+struct BandFilter { g: f64, damp: f64, dry: f64, band: f64, low: f64 }
 
 /// A band with these settings; none if it is off.
-fn band_filter(v: [f64], b: u64, rate: f64) -> Option<Filter> {
+fn band_filter(v: [f64], b: u64, rate: f64) -> Option<BandFilter> {
     let at = b * catalog.BAND_PARAMS
     if v[at + catalog.BAND_ON] == 0.0 { return .None }
     let w = warped(std.f64.min(v[at + catalog.BAND_FREQ], 0.49 * rate), rate)
     let k = 1.0 / v[at + catalog.BAND_Q]
     let a = std.f64.pow(10.0, v[at + catalog.BAND_GAIN] / 40.0)
     .Some(match v[at + catalog.BAND_SHAPE].to_u32() {
-        catalog.LOW_SHELF => Filter { g: w / std.f64.sqrt(a), damp: k, dry: 1.0, band: k * (a - 1.0), low: a * a - 1.0 }
-        catalog.BELL => Filter { g: w, damp: k / a, dry: 1.0, band: k / a * (a * a - 1.0), low: 0.0 }
-        catalog.HIGH_SHELF => Filter { g: w * std.f64.sqrt(a), damp: k, dry: a * a, band: k * (1.0 - a) * a, low: 1.0 - a * a }
-        catalog.LOW_CUT => Filter { g: w, damp: k, dry: 1.0, band: -k, low: -1.0 }
-        _ => Filter { g: w, damp: k, dry: 0.0, band: 0.0, low: 1.0 }
+        catalog.LOW_SHELF => BandFilter { g: w / std.f64.sqrt(a), damp: k, dry: 1.0, band: k * (a - 1.0), low: a * a - 1.0 }
+        catalog.BELL => BandFilter { g: w, damp: k / a, dry: 1.0, band: k / a * (a * a - 1.0), low: 0.0 }
+        catalog.HIGH_SHELF => BandFilter { g: w * std.f64.sqrt(a), damp: k, dry: a * a, band: k * (1.0 - a) * a, low: 1.0 - a * a }
+        catalog.LOW_CUT => BandFilter { g: w, damp: k, dry: 1.0, band: -k, low: -1.0 }
+        _ => BandFilter { g: w, damp: k, dry: 0.0, band: 0.0, low: 1.0 }
     })
 }
 
@@ -514,7 +523,7 @@ fn band_filter(v: [f64], b: u64, rate: f64) -> Option<Filter> {
 fn warped(hz: f64, rate: f64) -> f64 { std.f64.tan(std.f64.PI * std.f64.min(hz, 0.499 * rate) / rate) }
 
 /// What the band makes of the power at a warped frequency.
-fn Filter.power(f: Filter, at: f64) -> f64 {
+fn BandFilter.power(f: BandFilter, at: f64) -> f64 {
     // s = jx in H = dry + (band s + low) / (s² + damp s + 1).
     let x = at / f.g
     let re = 1.0 - x * x
@@ -601,11 +610,14 @@ pub fn draw_effects(mut v: ui.View<Msg>, m: Model) {
                     }
                     draw_effect_meters(mut v, m, d)
                     v.row("end", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 14.0 }) { mut v =>
+                        // A narrow window has no room for it. The command search still has it.
+                        if d.instrument && m.w >= 1010.0 { copy_sound_button(mut v, m, d) }
                         draw_compare(mut v, m, d)
                         draw_add_layer(mut v, m, d)
                         button(mut v, "close", "Close", .Plain, 64.0, 23.0, false, Msg.CloseEffects)
                     }
                 }
+                if d.instrument { v.on_input(|move e| { pointer(m, e, .InstrumentEdge) }) }
                 if d.instrument { draw_instrument(mut v, m, d) } else if m.song.device(d.device) is .Some(x) { draw_editor(mut v, m, d, x.to_owned()) } else {
                     v.stack("none", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                         write(mut v, "No effects on ${dock_name(m, d)} yet. Press Add and choose one.", 12.0, 14.0, m.w - FILES_W - 24.0, 16.0, DIM_TEXT, ui.Font.sized(12.0, 0))
@@ -729,6 +741,7 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
     v.row("title", ui.Box { h: px(TITLE_H), align: .Center, justify: .End, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
         write(mut v, device_name(x), 12.0, 9.0, 200.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
         if !x.on { write(mut v, "Switched off", if x.kind == session.PLUGIN { 230.0 } else if x.kind == catalog.MULTIBAND { 170.0 } else { 130.0 }, 10.0, 100.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
+        if x.kind == catalog.NOTE_PATTERN { draw_pattern_title(mut v, m, d, m.heard(x)) }
         if catalog.preset_count(x.kind) > 0 {
             let name = if current_sound(x) is .Some(i) && catalog.preset(x.kind, i) is .Some(p) { p.name } else { "Choose sound" }
             value_button(mut v, "sound", "Effect sound", name, .Field, 210.0, 23.0, ui.Font.aligned(11.0, 0, .Center),
@@ -738,13 +751,13 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
             line(mut v, "ask", "Put this on a synth. Choose the track with the voice.", 11.0, 0, TEXT)
         }
         if x.kind == catalog.ROOM { room_title(mut v, m, x) }
+        if x.kind == catalog.RESONATORS { resonators_title(mut v, m, x) }
         if x.kind == catalog.PITCHER && x.params[catalog.PITCHER_IN_KEY] != 0.0 && m.song.song_key() is .Some(k)
             && (x.params[catalog.PITCHER_KEY] != k.tonic.to_f64() || x.params[catalog.PITCHER_SCALE] != k.scale.to_f64()) {
             button(mut v, "song_key", "Use the song's key, ${key_words(k)}", .Plain, 260.0, 23.0, false, Msg.Device { msg: .SongKey })
         }
         if x.kind == catalog.DRUM_BUS { boom_button(mut v, m, x) }
-        if x.kind == catalog.RESONATORS { resonators_title(mut v, m, x) }
-        if catalog.takes_key(x.kind) || (!d.instrument && m.plugin_listens(x)) { draw_key(mut v, m, x) }
+        if m.has_sidechain() { draw_key(mut v, m, x) }
         if x.kind != session.PLUGIN { original_button(mut v, x) }
         if curve {
             group(mut v, "bands") { mut v =>
@@ -776,7 +789,7 @@ priv fn draw_fields(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Devi
     v.row("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         if x.kind == catalog.EQUALISER { draw_curve(mut v, m, d, x) }
         let (columns, each) = m.columns(x)
-        let wide: ui.Sizing = if has_drawing(x.kind) { px(12.0 + columns.to_f64() * (each + CELL_GAP)) } else { .Fill }
+        let wide: ui.Sizing = if has_drawing(x.kind) || x.kind == catalog.NOTE_PATTERN { px(12.0 + columns.to_f64() * (each + CELL_GAP)) } else { .Fill }
         v.col("fields", ui.Box { w: wide, h: .Fill, pad: ui.Insets { left: 12.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
             let shown = m.shown_settings(d, x)
             let height = if x.kind == catalog.MULTIBAND { band_height(m) } else { CELL_H }
@@ -786,6 +799,7 @@ priv fn draw_fields(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Devi
             } }
             if x.kind == catalog.STEP_FX { draw_pattern(mut v, m, x) }
         }
+        if x.kind == catalog.NOTE_PATTERN { draw_note_pattern(mut v, m, d, x) }
         if x.kind == catalog.DUCKER { draw_ducking(mut v, m, x) } else if has_drawing(x.kind) { draw_transfer(mut v, m, x) }
     }
 }
@@ -793,14 +807,18 @@ priv fn draw_fields(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Devi
 pub const FOLLOW_W: f64 = 160.0
 priv const FOLLOW_PLACE_W: f64 = 98.0
 
-// What an effect does without a track to follow.
-priv fn no_key(kind: u32) -> str { if kind == catalog.VOCODER || kind == session.PLUGIN { "No track" } else { "Its own sound" } }
+priv const NO_KEY: str = "No track"
 
-// What the effect follows, and whether it takes that before or after the effects there.
+/// Whether the open effect has a sidechain, so that its panel shows the field for it.
+pub fn Model.has_sidechain(m: Model) -> bool {
+    m.dock is .Some(d) && !d.instrument && m.song.device(d.device) is .Some(x) && (catalog.takes_key(x.kind) || m.plugin_listens(x))
+}
+
+// The track at the sidechain input, and whether it is taken before or after the effects there.
 priv fn draw_key(mut v: ui.View<Msg>, m: Model, x: session.Device) {
-    let name = if m.song.track(x.key) is .Some(t) { t.name.clone() } else { no_key(x.kind) }
-    line(mut v, "follows", if x.kind == catalog.VOCODER { "Voice" } else if x.kind == session.PLUGIN { "Listens to" } else { "Follows" }, 11.0, 0, TEXT)
-    value_button(mut v, "key", if x.kind == session.PLUGIN { "Track to listen to" } else { "Track to follow" }, name, .Field, FOLLOW_W, 23.0, ui.Font.sized(11.0, 0), Msg.Open { menu: .Key })
+    let name = if m.song.track(x.key) is .Some(t) { t.name.clone() } else { NO_KEY }
+    line(mut v, "follows", "Sidechain", 11.0, 0, TEXT)
+    value_button(mut v, "key", "Sidechain track", name, .Field, FOLLOW_W, 23.0, ui.Font.sized(11.0, 0), Msg.Open { menu: .Key })
     if x.key == 0 { return }
     group(mut v, "place") { mut v =>
         for before in [true, false] {
@@ -816,7 +834,7 @@ pub fn key_menu(mut v: ui.View<Msg>, m: Model) {
     let .Some(d) = m.dock else { return }
     let .Some(x) = m.song.device(d.device) else { return }
     let key = x.key
-    let names: Vec<(u32, str)> = [(0, no_key(x.kind))]
+    let names: Vec<(u32, str)> = [(0, NO_KEY)]
     for id in m.song.key_choices(d.device) { if m.song.track(id) is .Some(t) { names.push((id, t.name.clone())) } }
     let rows = std.num.min(names.len(), std.f64.floor((m.h - 20.0) / ITEM_H).to_u64())
     let columns = rows_of(names.len(), rows)
@@ -869,9 +887,9 @@ priv fn Model.shown_settings(m: Model, d: Dock, x: session.Device) -> Vec<u32> {
         // Character and cabinet first, then drive, tone and levels.
         return [0, 9, 10, 1, 4, 8, 5, 6, 7, 2, 3, 11]
     }
+    if x.kind == catalog.RESONATORS { return resonators_shown(x) }
     // Only the bands in use, each with five settings.
     if x.kind == catalog.DISTORTION { return [i for i in 0..catalog.DIST_ONE_BAND + 5 * x.params[0].to_u32()] }
-    if x.kind == catalog.RESONATORS { return resonators_shown(x) }
     if x.kind == catalog.MULTIBAND {
         let bands = x.params[0].to_u64()
         let shown: Vec<u32> = []
@@ -897,6 +915,7 @@ priv fn Model.shown_settings(m: Model, d: Dock, x: session.Device) -> Vec<u32> {
         if x.params[catalog.SCALE_SCALE.to_u64()] != catalog.SCALE_OWN.to_f64() { return [i for i in 0..catalog.SCALE_MAP] }
         return [i for i in 0..catalog.param_count(x.kind) if i != catalog.SCALE_DROP]
     }
+    if x.kind == catalog.NOTE_PATTERN { return [i for i in 0..catalog.PATTERN_STEP] }
     if d.instrument { return instrument_indices(m, d, x) }
     if x.kind != catalog.EQUALISER { return [i.to_u32() for i in 0..x.params.len()] }
     let first = (d.band * catalog.BAND_PARAMS).to_u32()
@@ -908,6 +927,7 @@ priv fn rows_of(n: u64, columns: u64) -> u64 { (n + columns - 1) / columns }
 // How many columns of settings there are, and how wide one is.
 fn Model.columns(m: Model, x: session.Device) -> (u64, f64) {
     if x.kind == catalog.EQUALISER { return (1, BAND_W) }
+    if x.kind == catalog.NOTE_PATTERN { return (1, PATTERN_FIELDS_W) }
     let rows = std.f64.floor((m.editor_h() - 1.0 - TABS_H - TITLE_H) / CELL_H).to_u64()
     let columns = if x.kind == catalog.MULTIBAND { x.params[0].to_u64() + 1 }
         else if x.kind == catalog.AMP { 3 }
@@ -930,6 +950,22 @@ pub fn Model.setting_place(m: Model, id: u32, index: u32) -> (u64, u64) {
     (i / m.columns(x).0, i)
 }
 
+/// Whether a setting changes nothing because another one is at rest: cuts have no gain, and a sampler uses the loop points
+/// only when looping.
+priv fn setting_idle(x: session.Device, index: u32) -> bool {
+    x.kind == catalog.SAMPLER && x.params[catalog.SAMPLER_LOOP.to_u64()] == 0.0
+        && (index == catalog.SAMPLER_LOOP_START || index == catalog.SAMPLER_CROSSFADE)
+        || x.kind == catalog.SAMPLER && x.params[catalog.SAMPLER_FILTER.to_u64()] == 0.0
+        && index >= catalog.SAMPLER_STEEP && index <= catalog.SAMPLER_FILTER_RELEASE
+        || synth_idle(x.kind, index, x.params)
+        || x.kind == catalog.PITCHER && x.params[catalog.PITCHER_IN_KEY] == 0.0 && (index.to_u64() == catalog.PITCHER_STEPS_1 || index.to_u64() == catalog.PITCHER_STEPS_2)
+        || x.kind == catalog.PITCHER && x.params[catalog.PITCHER_IN_KEY] != 0.0 && (index.to_u64() == catalog.PITCHER_VOICE_1 || index.to_u64() == catalog.PITCHER_VOICE_2)
+        || x.kind == catalog.EQUALISER && index.to_u64() % catalog.BAND_PARAMS == catalog.BAND_GAIN
+        && x.params[index.to_u64() - 2].to_u32() >= catalog.LOW_CUT
+        || x.kind == catalog.HARDWARE && index >= catalog.HARDWARE_VALUES && index < catalog.HARDWARE_NUMBERS
+        && x.params[(index + catalog.HARDWARE_CONTROLLERS).to_u64()] == 0.0
+}
+
 priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, place: u64) {
     let .Some(p) = catalog.param(x.kind, index) else { return }
     let id = x.id
@@ -948,23 +984,12 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
         else { p.name.replace("Band $band ", "") }
     } else if x.kind == catalog.NOTE_SCALE && index >= catalog.SCALE_MAP {
         "${scale_note(x.params[catalog.SCALE_TONIC.to_u64()], (index - catalog.SCALE_MAP).to_u64())} plays"
-    } else if x.kind == catalog.SAMPLED && index >= catalog.SAMPLED_SLIDER {
+    } else if x.kind == catalog.SAMPLED {
         slider_name(x, index) ?? p.name.clone()
     } else if x.kind == catalog.HARDWARE { hardware_name(x, index) } else { p.name.clone() }
     // What a screen reader says.
     let said = if x.kind == catalog.SAMPLED { name } else { p.name }
-    // Cuts have no gain. A sampler uses the loop points only when looping.
-    let idle = x.kind == catalog.SAMPLER && x.params[catalog.SAMPLER_LOOP.to_u64()] == 0.0
-        && (index == catalog.SAMPLER_LOOP_START || index == catalog.SAMPLER_CROSSFADE)
-        || x.kind == catalog.SAMPLER && x.params[catalog.SAMPLER_FILTER.to_u64()] == 0.0
-        && index >= catalog.SAMPLER_STEEP && index <= catalog.SAMPLER_FILTER_RELEASE
-        || synth_idle(x.kind, index, x.params)
-        || x.kind == catalog.PITCHER && x.params[catalog.PITCHER_IN_KEY] == 0.0 && (index.to_u64() == catalog.PITCHER_STEPS_1 || index.to_u64() == catalog.PITCHER_STEPS_2)
-        || x.kind == catalog.PITCHER && x.params[catalog.PITCHER_IN_KEY] != 0.0 && (index.to_u64() == catalog.PITCHER_VOICE_1 || index.to_u64() == catalog.PITCHER_VOICE_2)
-        || x.kind == catalog.EQUALISER && index.to_u64() % catalog.BAND_PARAMS == catalog.BAND_GAIN
-        && x.params[index.to_u64() - 2].to_u32() >= catalog.LOW_CUT
-        || x.kind == catalog.HARDWARE && index >= catalog.HARDWARE_VALUES && index < catalog.HARDWARE_NUMBERS
-        && x.params[(index + catalog.HARDWARE_CONTROLLERS).to_u64()] == 0.0
+    let idle = setting_idle(x, index)
     let motion = m.swing(m.setting_control(id, index), value)
     let led = m.song.lane(m.setting_control(id, index)).is_some() || m.song.mover(m.setting_control(id, index)).is_some()
     let bar = m.control_ink(.Some(m.setting_control(id, index)), FILL)

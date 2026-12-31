@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { packProject, unpackProject } from './bundle.js'
+import { createPreview } from './preview.js'
 import { openStore, whyRefused } from './store.js'
+import { createStrays } from './strays.js'
 
 // IndexedDB compares keys that are arrays by what is in them; a Map does not.
 const asKey = (key) => (Array.isArray(key) ? JSON.stringify(key) : key)
@@ -14,6 +16,7 @@ function browser(stores = {}) {
     now: 1700000000000, messages: [], owner: true, quota: 0, crash: Infinity,
     open: (wanted) => openStore((message) => env.messages.push(message), () => env.now, wanted),
     audioCount: () => stores.samples.size,
+    songCount: () => stores.project.get('songs')?.songs.length ?? 0,
     backup: () => stores.project.get('before-songs'),
   }
   // A database without this has the version before there were several songs.
@@ -700,4 +703,219 @@ test('a page that closes before its last change is stored loses nothing, and nev
   s.leave(song('too large'))
   assert.equal(await s.saveProject(song('still works')), true)
   delete globalThis.localStorage
+})
+
+function pageStorage() {
+  const kept = new Map()
+  globalThis.localStorage = { getItem: (key) => kept.get(key) ?? null, setItem: (key, text) => kept.set(key, text), removeItem: (key) => kept.delete(key) }
+  return kept
+}
+
+/** The page during an import: the app's list of files, and the store it plays from. `at` is called between any two steps. */
+function importer(store, at = async () => {}) {
+  const shown = new Set()
+  const used = new Set()
+  let next = 10
+  const strays = createStrays({
+    store,
+    changed() {},
+    cancel: (id) => !used.has(id) && shown.delete(id),
+    async importSample(name, sample, begun) {
+      const id = next++
+      begun(id)
+      await at()
+      // With the last of its sound the app shows a file, and the page goes on a moment later.
+      shown.add(id)
+      await at()
+      return id
+    },
+  })
+  return { shown, used, strays }
+}
+
+test('a file of an import can be heard at every moment, also after the open song was saved', async () => {
+  const s = await browser().open()
+  await s.saveProject(song('mine'))
+  const reports = []
+  const heard = []
+  const preview = createPreview({
+    store: s, report: (text) => reports.push(text), onState() {},
+    context: () => ({ createBuffer: () => ({ copyToChannel: (data) => heard.push(data[0]) }) }),
+  })
+  let saves = 0
+  const page = importer(s, async () => {
+    for (const id of page.shown) {
+      await preview.select(0)
+      await preview.select(id)
+    }
+    // The open song is saved while the import goes on, without its files.
+    await s.saveProject(song(`mine ${++saves}`))
+  })
+  const samples = new Map()
+  for (const n of [1, 2, 3]) await page.strays.add(samples, 'loop', audio(n))
+  await s.newSong()
+  await page.strays.settle(samples, () => s.saveProject(song('set', [...samples.keys()].map((id) => ({ id })))))
+  page.strays.drop(samples)
+  for (const id of samples.keys()) {
+    await preview.select(0)
+    await preview.select(id)
+  }
+  assert.deepEqual(reports, [])
+  assert.deepEqual(heard, [1, 1, 1, 2, 1, 2, 1, 2, 3, 1, 2, 3])
+})
+
+test('an import that is stopped leaves nothing, except what the open song uses', async () => {
+  pageStorage()
+  const env = browser()
+  let s = await env.open()
+  await s.saveProject(song('mine'))
+  const { strays, shown, used } = importer(s)
+  const samples = new Map()
+  const end = s.importing('Harbour.als')
+  const [first, second, third] = [await strays.add(samples, 'a', audio(1)), await strays.add(samples, 'b', audio(2)), await strays.add(samples, 'c', audio(3))]
+  // One was used and saved, one was used since, and one only heard.
+  used.add(first).add(second)
+  await s.saveProject(song('mine', [{ id: first }]))
+  end()
+  strays.drop(samples)
+  assert.deepEqual([...shown], [first, second])
+  await s.saveProject(song('mine', [{ id: first }, { id: second }]))
+  assert.equal(await s.sample(third), undefined)
+  s = await env.open()
+  assert.deepEqual([await s.sample(first), await s.sample(second), await s.sample(third)], [audio(1), audio(2), undefined])
+  assert.deepEqual([env.audioCount(), env.songCount(), s.cutOff()], [2, 1, { name: undefined, lost: [] }])
+})
+
+test('audio of an import that the song uses again after an undo is stored again', async () => {
+  const env = browser()
+  const s = await env.open()
+  s.hold(1, audio(1))
+  for (const samples of [[{ id: 1 }], [], [{ id: 1 }]]) await s.saveProject(song('mine', samples))
+  s.letGo(1)
+  assert.deepEqual(await (await env.open()).sample(1), audio(1))
+})
+
+test('a page that closes at any moment of an import leaves the old song, says so once, or has the whole new one', async () => {
+  let outcomes = ''
+  for (let crash = 1; !outcomes.endsWith('new'); crash++) {
+    pageStorage()
+    const env = browser()
+    let s = await env.open()
+    await s.putSample(1, audio(9))
+    await s.saveProject(song('mine', [{ id: 1 }]))
+    s.importing('Harbour.als')
+    const { strays } = importer(s)
+    const samples = new Map()
+    env.crash = crash
+    for (const n of [1, 2]) await strays.add(samples, 'loop', audio(n))
+    const set = song('set', [...samples.keys()].map((id) => ({ id })))
+    let saved
+    await s.newSong().then(() => strays.settle(samples, async () => {
+      saved ??= await s.saveProject(set)
+      // The page is gone by now, so nothing else of it runs.
+      env.crash = saved ? Infinity : 0
+      return true
+    })).catch(() => {})
+    env.crash = Infinity
+    s = await env.open()
+    assert.deepEqual(await s.project(), saved ? set : song('mine', [{ id: 1 }]))
+    assert.equal(env.songCount(), saved ? 2 : 1)
+    assert.equal(env.audioCount(), saved ? 3 : 1)
+    if (saved) for (const [id, sample] of samples) assert.deepEqual(await s.sample(id), sample)
+    else {
+      assert.equal(s.cutOff().name, 'Harbour.als')
+      assert.equal((await env.open()).cutOff().name, undefined)
+    }
+    outcomes += saved ? 'new' : 'old '
+  }
+  assert.ok(outcomes.startsWith('old old '))
+})
+
+test('no room for all of an import keeps what fits, and the rest until the page closes', async () => {
+  const env = browser()
+  const s = await env.open()
+  await s.saveProject(song('mine'))
+  const { strays } = importer(s)
+  const samples = new Map()
+  const ids = [await strays.add(samples, 'a', audio(1)), await strays.add(samples, 'b', audio(2))]
+  await s.newSong()
+  // The song together with its audio, and then the first file.
+  env.quota = 2
+  const set = song('set', ids.map((id) => ({ id })))
+  await strays.settle(samples, () => s.saveProject(set))
+  strays.drop(samples)
+  assert.deepEqual([await s.sample(ids[0]), await s.sample(ids[1])], [audio(1), audio(2)])
+  assert.match(env.messages.join(' '), /no storage space left/)
+  const next = await env.open()
+  assert.deepEqual(await next.project(), set)
+  assert.deepEqual([await next.sample(ids[0]), await next.sample(ids[1])], [audio(1), audio(2)])
+})
+
+test('the next page knows which audio the last one could not store', async () => {
+  pageStorage()
+  const env = browser()
+  let s = await env.open()
+  await s.putSample(1, audio(1))
+  // The audio of 2 was lost long ago.
+  await s.saveProject(song('mine', [{ id: 1 }, { id: 2 }]))
+  s.leave(song('mine', [{ id: 1 }, { id: 2 }, { id: 3 }]))
+  s = await env.open()
+  assert.deepEqual(s.cutOff().lost, [3])
+  assert.deepEqual((await env.open()).cutOff().lost, [])
+})
+
+test('a recording made while a project file is being stored stays in the song before, and out of the new one', async () => {
+  const env = browser()
+  let s = await env.open()
+  await s.putSample(1, audio(1))
+  await s.saveProject(song('mine', [{ id: 1 }]))
+  const late = song('mine, and a take', [{ id: 1 }, { id: 2 }])
+  let putting
+  const progress = (count) => { if (count === 1) putting = s.putSample(2, audio(7)) }
+  const file = song('file', [{ id: 1 }, { id: 2 }])
+  assert.equal(await s.openProject(file, new Map([[1, audio(5)], [2, audio(6)]]), progress, () => late), true)
+  await putting
+  await s.saveProject(song('file, changed', [{ id: 1 }, { id: 2 }]))
+  s = await env.open()
+  assert.deepEqual([await s.sample(1), await s.sample(2)], [audio(5), audio(6)])
+  await s.openSong(1)
+  assert.deepEqual(await s.project(), late)
+  assert.deepEqual([await s.sample(1), await s.sample(2)], [audio(1), audio(7)])
+  assert.equal(env.audioCount(), 4)
+})
+
+test('a first recording made while a project file is being stored is kept in a version', async () => {
+  const env = browser()
+  let s = await env.open()
+  const late = song('begun', [{ id: 1 }])
+  let putting
+  const progress = (count) => { if (count === 0) putting = s.putSample(1, audio(7)) }
+  assert.equal(await s.openProject(song('file', [{ id: 1 }]), new Map([[1, audio(5)]]), progress, () => late), true)
+  await putting
+  await s.saveProject(song('file, changed', [{ id: 1 }]))
+  s = await env.open()
+  const version = (await s.versions()).at(-1)
+  assert.deepEqual([await s.readVersion(version.id), await s.sample(1, version.id), await s.sample(1)], [late, audio(7), audio(5)])
+})
+
+test('a recording is kept when the project file could not be stored', async () => {
+  const env = browser()
+  const s = await env.open()
+  await s.saveProject(song('mine'))
+  const progress = () => { s.putSample(1, audio(7)); env.quota = 1 }
+  assert.equal(await s.openProject(song('file', [{ id: 1 }]), new Map([[1, audio(5)]]), progress), false)
+  await s.saveProject(song('mine', [{ id: 1 }]))
+  assert.deepEqual(await (await env.open()).sample(1), audio(7))
+})
+
+test('a second tab that opens a project file leaves the song of the first alone', async () => {
+  const env = browser()
+  const s = await env.open()
+  await s.saveProject(song('mine'))
+  env.owner = false
+  const other = await env.open()
+  env.owner = true
+  assert.equal(await other.openProject(song('file'), new Map(), undefined, () => song('of the second tab')), true)
+  await other.openSong(1)
+  assert.deepEqual(await other.project(), song('mine'))
 })
