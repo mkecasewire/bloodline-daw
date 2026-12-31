@@ -1,10 +1,15 @@
 /// The looper in its panel: what its pedals do next, what it has, and keeping the loop as a clip.
 namespace app;
 
-/// Request to the host: put the loop of this effect into the song, or only get the sound ready for 0.
+/// Request to the host about the loop of an effect: `WHAT` times what to do, and the effect. 0 puts it into the song, or only gets the
+/// sound ready for effect 0, 1 puts every layer into the song, and from 2 on it presses what `fx.Device.press_loop` calls 0 and so on.
 priv const KEEP_LOOP: u32 = 354
+priv const WHAT: f64 = 4294967296.0
+priv const REDO: u32 = 4
 /// Numbers for each looper in `app_loops`.
-priv const LOOP_WORDS: u64 = 4
+priv const LOOP_WORDS: u64 = 6
+/// How many layers a loop has at most beside the recording.
+priv const LAYERS: f64 = 8.0
 
 /// What a looper of the engine does, as `bl_loops` says it.
 @derive(Copy, Eq)
@@ -18,6 +23,9 @@ pub struct LoopNow {
     pub waits: bool
     /// The length of the loop, or of what is recorded so far, in seconds.
     pub seconds: f64
+    /// How many layers Undo and Redo can go.
+    pub back: u32
+    pub forward: u32
     /// All of it is in the song as a clip.
     pub kept: bool
 }
@@ -28,6 +36,12 @@ pub enum LooperMsg {
     /// Presses one of the pedals, `catalog.LOOP_PEDAL` to `LOOP_CLEAR`, of an effect, or of the looper that is meant for 0.
     Press { device: u32, index: u32 }
     Keep { device: u32 }
+    /// Puts the recording and every layer on tracks of their own.
+    KeepLayers { device: u32 }
+    /// Brings back the layer that Undo took away last.
+    Redo { device: u32 }
+    /// Whether the foot switch of this person stays down until the next press.
+    Stays
 }
 
 fn Model.loop_now(m: Model, device: u32) -> Option<LoopNow> {
@@ -47,7 +61,12 @@ fn Model.meant_looper(m: Model) -> u32 {
 
 /// Handles the pedals and Keep as a clip.
 pub fn Model.on_looper(mut m: Model, msg: LooperMsg) {
-    let id = match msg { .Press { device, .. } => device, .Keep { device } => device }
+    let id = match msg { .Press { device, .. } => device, .Keep { device } => device, .KeepLayers { device } => device, .Redo { device } => device, .Stays => {
+        m.loop_stays = !m.loop_stays
+        m.notice = if m.loop_stays { "Every change of a foot switch is a press for the Looper now." } else { "Only pressing a foot switch down counts for the Looper now." }
+        m.stale = true
+        return
+    } }
     if id == 0 { id = m.meant_looper() }
     let old = match m.song.device(id) { .Some(x) if x.kind == catalog.LOOPER => x.params.clone(), _ => { m.notice = "Add the effect Looper to a track first."; return } }
     match msg {
@@ -58,6 +77,8 @@ pub fn Model.on_looper(mut m: Model, msg: LooperMsg) {
                 m.notice = if m.song.device(id) is .Some(x) && !x.on { "Switch the Looper on first." } else if m.loops.len() >= catalog.LOOPERS { "Up to ${catalog.LOOPERS} loopers can record in one song. Remove another one first." } else { "The sound is getting ready. Press again in a moment." }
                 return
             }
+            // A macro would put the setting back with the next edit, and that would be a press.
+            if m.song.mover(m.setting_control(id, index)).is_some() { m.press_loop(id, index); return }
             let _ = m.song.set_device_param(id, index, if old[index.to_u64()] == 1.0 { 2.0 } else { 1.0 })
         }
         .Keep { .. } => {
@@ -65,8 +86,41 @@ pub fn Model.on_looper(mut m: Model, msg: LooperMsg) {
             if !(m.loop_now(id) is .Some(x) && x.seconds > 0.0 && !(x.doing is .Recording)) { m.notice = "There is no loop to keep yet."; return }
             m.ask(KEEP_LOOP, id.to_f64())
         }
+        .KeepLayers { .. } => {
+            if m.taking() { m.notice = stop_first("keep a loop"); return }
+            let .Some(x) = m.loop_now(id) else { m.notice = "There is no loop to keep yet."; return }
+            if x.doing is .Adding { m.notice = "Finish adding first. Then every layer can become a clip."; return }
+            if x.back == 0 { m.notice = "This loop has no layers yet. Keep as a clip puts it into the song."; return }
+            m.ask(KEEP_LOOP, WHAT + id.to_f64())
+        }
+        .Redo { .. } => if m.loop_now(id) is .Some(x) && x.forward > 0 { m.press_loop(id, REDO) } else { m.notice = "There is no layer to bring back." }
+        .Stays => ()
     }
 }
+
+// Presses a control of a looper in the engine, past its settings.
+priv fn Model.press_loop(mut m: Model, device: u32, which: u32) { m.ask(KEEP_LOOP, WHAT * (2 + which).to_f64() + device.to_f64()) }
+
+/// Has a controller turn a control with `turn`. A foot switch that stays down until the next press presses a looper on its way back too:
+/// the pedals of loopers heed only what presses them down.
+pub fn Model.by_foot(mut m: Model, of: session.Control, turn: (mut Model) -> bool) -> bool {
+    let down: Vec<(u32, u32)> = []
+    if m.loop_stays {
+        let led: Vec<(u32, u32)> = [(of.target, of.param)]
+        if m.song.macro_at(of) is .Some(k) { led = [(x.target, x.param) for x in k.moves] }
+        for (id, index) in led { if m.is_down(id, index) { down.push((id, index)) } }
+    }
+    let ok = turn(mut m)
+    for (id, index) in down { if !m.is_down(id, index) { m.press_loop(id, index) } }
+    ok
+}
+
+priv fn Model.is_down(m: Model, id: u32, index: u32) -> bool {
+    m.song.device(id) is .Some(x) && catalog.is_press(x.kind, index) && x.params[index.to_u64()] != 0.0
+}
+
+/// Whether closing the page would lose a loop, or part of one.
+fn Model.loop_at_risk(m: Model) -> bool { m.loops.view_of().any({ x => x.seconds > 0.0 && !x.kept }) }
 
 /// Takes what the loopers of the engine do. False, changing nothing, for bad numbers.
 pub fn Model.set_loops(mut m: Model, values: [f64]) -> bool {
@@ -74,11 +128,12 @@ pub fn Model.set_loops(mut m: Model, values: [f64]) -> bool {
     let now: Vec<LoopNow> = []
     for i in 0..values.len() / LOOP_WORDS {
         let x = values[LOOP_WORDS * i..LOOP_WORDS * (i + 1)]
-        if !(x[0] >= 1.0 && x[0] <= 4294967295.0) || !(x[1] >= 0.0 && x[1] < 10.0) || !(x[2] >= 0.0 && x[2] <= 1000.0) || !(x[3] >= 0.0 && x[3] <= 1000.0) { return false }
+        if !(x[0] >= 1.0 && x[0] <= 4294967295.0) || !(x[1] >= 0.0 && x[1] < 10.0) || !(x[2] >= 0.0 && x[2] <= 1000.0) || !(x[3] >= 0.0 && x[3] <= 1000.0) || !(x[4] >= 0.0 && x[4] <= LAYERS) || !(x[5] >= 0.0 && x[5] <= LAYERS) { return false }
         let doing: LoopDoing = match x[1].to_u32() % 5 { 0 => .Empty, 1 => .Recording, 2 => .Playing, 3 => .Adding, _ => .Stopped }
         let device = x[0].to_u32()
-        let kept = m.loop_now(device) is .Some(was) && was.kept && !(doing is .Empty | .Recording | .Adding)
-        now.push(LoopNow { device, doing, waits: x[1] >= 5.0, seconds: x[2], kept })
+        let (back, forward) = (x[4].to_u32(), x[5].to_u32())
+        let kept = m.loop_now(device) is .Some(was) && was.kept && was.back == back && !(doing is .Empty | .Recording | .Adding)
+        now.push(LoopNow { device, doing, waits: x[1] >= 5.0, seconds: x[2], back, forward, kept })
     }
     for was in m.loops {
         if was.seconds > 0.0 && !was.kept && !now.view_of().any({ x => x.device == was.device }) { m.notice = "The loop of the Looper is gone. Only what you keep as a clip stays in the song." }
@@ -88,20 +143,30 @@ pub fn Model.set_loops(mut m: Model, values: [f64]) -> bool {
     true
 }
 
-/// Puts a loop that the host recorded from the engine on a new track, without the effects that are in it already: on the bar that
-/// plays, or at the start marker. False if there is no room.
-pub fn Model.loop_kept(mut m: Model, device: u32, sample: u32) -> bool {
-    if m.taking() { return false }
+/// Puts a loop that the host read from the engine on a new track, or its layers on tracks below each other, with the level of the loop
+/// and without the effects that are in it already: on the bar that plays, or at the start marker. False if there is no room.
+pub fn Model.loop_kept(mut m: Model, device: u32, samples: [u32]) -> bool {
+    if m.taking() || samples.is_empty() { return false }
+    let level = if m.song.device(device) is .Some(x) && x.kind == catalog.LOOPER { x.params[catalog.LOOP_LEVEL.to_u64()] / 100.0 } else { 1.0 }
     let bars = m.bars()
     let beat = if m.clock.playing { bars.beat_of(std.f64.floor(bars.bars(m.playhead()) + 1.0e-6)) } else { m.marker }
     m.finish_edit()
     m.song.begin()
-    if !m.place_clip(sample, .None, beat) { m.song.cancel(); return false }
+    let clips: Vec<u32> = []
+    for sample in samples {
+        if !m.place_clip(sample, .None, beat) { m.song.cancel(); return false }
+        let _ = m.song.set_clip_gain(m.picked[0], level)
+        clips.push(m.picked[0])
+        // Layers that are stretched in different ways are no longer the loop together.
+        if m.song.clip(clips[0]) is .Some(c) { let _ = m.song.set_clip_mode(m.picked[0], c.stretch_mode) }
+    }
     m.song.commit()
+    let many = clips.len()
+    m.picked = move clips
     for x in mut m.loops { if x.device == device { x.kept = true } }
     m.clamp_view()
     m.reveal_picked()
-    m.notice = "The loop is a clip on a new track now. The Looper still has it too: press Clear if you no longer need it there."
+    m.notice = "${if many == 1 { "The loop is a clip on a new track" } else { "The loop is on $many new tracks, a layer on each," }} now. The Looper still has it too: press Clear if you no longer need it there."
     m.stale = true
     true
 }
@@ -122,7 +187,7 @@ fn Model.press_label(m: Model, x: session.Device, index: u32) -> str {
 /// What the looper does now.
 fn Model.loop_text(m: Model, x: session.Device) -> str {
     let .Some(now) = m.loop_now(x.id) else { return if m.loops.len() >= catalog.LOOPERS { "Up to ${catalog.LOOPERS} loopers can record in one song." } else { "Press Record, play, and press again." } }
-    let long = "${short_number(now.seconds, 1)} s"
+    let long = "${short_number(now.seconds, 1)} s${if now.back == 0 { "" } else if now.back == 1 { ", 1 layer" } else { ", ${now.back} layers" }}"
     match now.doing {
         .Empty => if now.waits { "Recording begins on the next bar." } else { "Press Record, play, and press again." }
         .Recording => if now.waits { "Recording ends on the bar. $long" } else { "Recording $long of ${short_number(catalog.LOOP_SECONDS, 0)} s" }
@@ -135,16 +200,26 @@ fn Model.loop_text(m: Model, x: session.Device) -> str {
 fn draw_looper_title(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let has = m.loop_now(x.id) is .Some(now) && now.seconds > 0.0 && !(now.doing is .Recording)
     line(mut v, "loop", m.loop_text(x), 11.0, 0, TEXT)
+    button(mut v, "redo", "Redo", if m.loop_now(x.id) is .Some(now) && now.forward > 0 { .Plain } else { .Off }, 48.0, 23.0, false, Msg.Looper { msg: .Redo { device: x.id } })
+    v.describe(0, "Brings back the layer that Undo took away last")
     button(mut v, "keep", "Keep as a clip", if has { .On } else { .Off }, 104.0, 23.0, false, Msg.Looper { msg: .Keep { device: x.id } })
     v.describe(0, "Puts the loop on a new track, where it is saved with the song")
+    let layers = has && m.loop_now(x.id) is .Some(now) && now.back > 0
+    button(mut v, "layers", "Keep the layers", if layers { .Plain } else { .Off }, 110.0, 23.0, false, Msg.Looper { msg: .KeepLayers { device: x.id } })
+    v.describe(0, "Puts the recording and every layer on tracks of their own, below each other")
 }
 
 /// Under the settings: how long a loop can be and what becomes of it.
 fn draw_looper_note(mut v: ui.View<Msg>, m: Model) {
     v.stack("about", ui.Box { h: px(34.0) }) { mut v =>
-        let w = m.w - FILES_W - 24.0
-        write(mut v, "A loop lasts up to ${short_number(catalog.LOOP_SECONDS, 0)} seconds. It is gone when the song is closed, unless you keep it as a clip.", 0.0, 2.0, w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
-        write(mut v, "Exports and frozen tracks have only the sound that passes, not the loop.", 0.0, 18.0, w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+        let on = m.loop_stays
+        placed(mut v, "stays", 0.0, 4.0) { mut v =>
+            button(mut v, "press", "Foot switch stays down", if on { .On } else { .Plain }, 156.0, 23.0, false, Msg.Looper { msg: .Stays })
+            v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Turn this on if only every other press of your foot switch counts")
+        }
+        let w = m.w - FILES_W - 24.0 - 168.0
+        write(mut v, "A loop lasts up to ${short_number(catalog.LOOP_SECONDS, 0)} seconds. It is gone when the song is closed, unless you keep it as a clip.", 168.0, 2.0, w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+        write(mut v, "Exports and frozen tracks have only the sound that passes, not the loop.", 168.0, 18.0, w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
     }
 }
 
@@ -156,10 +231,28 @@ pub fn app_loops(handle: u64, values: [f64]) -> bool {
     s.model.set_loops(values)
 }
 
-/// Puts the loop of an effect, imported as this sample, into the song. False if there is no room.
+/// Puts the loop of an effect, imported as one sample or as one for each layer, into the song. False if there is no room.
 @export("app_loop_kept")
-pub fn app_loop_kept(handle: u64, device: u32, sample: u32) -> bool {
+pub fn app_loop_kept(handle: u64, device: u32, samples: [u32]) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
-    s.model.loop_kept(device, sample)
+    s.model.loop_kept(device, samples)
+}
+
+/// Whether closing the page would lose a loop that is not in the song.
+@export("app_loop_at_risk")
+pub fn app_loop_at_risk(handle: u64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.loop_at_risk()
+}
+
+/// Whether the foot switch stays down until the next press, for the host to keep with the person's settings. `set` is 1 for yes, 0 for no
+/// and anything else to only ask. False for an unknown handle.
+@export("app_loop_stays")
+pub fn app_loop_stays(handle: u64, set: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if set <= 1 { s.model.loop_stays = set == 1; s.model.stale = true }
+    s.model.loop_stays
 }

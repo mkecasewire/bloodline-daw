@@ -400,7 +400,7 @@ priv const STEREO_TEXTS: [str; 5] = [
 priv const LOOPER_TEXTS: [str; 9] = [
     "Press to record, press again to hear it go round, and again to add more. The next press stops it. A loop lasts up to 60 seconds.",
     "Ends the loop and keeps it. Press the first switch to hear it again from its beginning.",
-    "Takes away what you added since you last pressed to add. Press once more to bring it back.",
+    "Takes away the layer you added last. Press again for the one before, up to eight. Redo brings them back.",
     "Forgets the loop, so that you can record a new one. Keep it as a clip first if you like it.",
     "How loud the loop is beside what you play. At zero only your playing passes, unchanged.",
     "While the song plays, recording starts and ends on a bar line. Without it, or in a stopped song, it follows your foot.",

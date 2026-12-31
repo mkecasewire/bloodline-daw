@@ -263,8 +263,8 @@ priv fn Model.turn_to(mut m: Model, of: session.Control, place: f64) -> bool {
         m.song.begin()
         m.knobs.turning = true
     }
-    if of.is_macro() { m.song.set_macro(of, value) }
-    else { start_own_scale(mut m, of.target, of.param, value) || write_setting(mut m, of.target, of.param, value) }
+    if of.is_macro() { return m.by_foot(of, { mut m => m.song.set_macro(of, value) }) }
+    m.by_foot(of, { mut m => start_own_scale(mut m, of.target, of.param, value) || write_setting(mut m, of.target, of.param, value) })
 }
 
 // Preferences

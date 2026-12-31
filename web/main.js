@@ -50,6 +50,7 @@ import { convertPluginSettings, decodeSetFile, findOnComputer, unpackSet } from 
 import { canCopy, COPIES, createCopyReminder, createFolderCopies } from './folder-copies.js'
 import { createLiveSets, indexOf, listed, walk } from './live-sets.js'
 import { createLoading } from './loading.js'
+import { apart as layersApart } from './loop-layers.js'
 import { createSongLoading } from './song-loading.js'
 import { createMySounds } from './my-sounds.js'
 import { createOwnTemplates, TEMPLATE_FILE } from './own-templates.js'
@@ -1642,7 +1643,7 @@ watchSound({
 // The browser asks only when the page says so.
 addEventListener('beforeunload', (event) => {
   if (appFailed || !ui) return
-  const lost = take || cellTake.active() || liveTake.active() || storing || working || ui.exports.app_revision(ui.handle) !== storedRevision
+  const lost = take || cellTake.active() || liveTake.active() || storing || working || ui.exports.app_loop_at_risk(ui.handle) || ui.exports.app_revision(ui.handle) !== storedRevision
   if (!lost) return
   saveNow()
   event.preventDefault()
@@ -1707,6 +1708,7 @@ try {
   sendTrackViews()
   sendRecorded()
   if (settings.get('carryLanes') === false) opened.exports.app_carry(opened.handle, 0)
+  if (settings.get('loopStays')) opened.exports.app_loop_stays(opened.handle, 1)
   usePluginTags(opened, settings.get('pluginTags'))
   // Controls are explained until somebody turns that off.
   opened.exports.app_explain(opened.handle, settings.get('explain') === false ? 0 : 1)
@@ -2971,6 +2973,7 @@ function keepChoices() {
   // Under the name `carry`, earlier versions could store false without being asked.
   settings.set('carryLanes', !!exports.app_carry(handle, 2))
   settings.set('explain', !!exports.app_explain(handle, 2))
+  settings.set('loopStays', !!exports.app_loop_stays(handle, 2))
   settings.set('notesHeight', exports.app_notes_height(handle, -1))
   settings.set('instrumentHeight', exports.app_instrument_height(handle, -1))
   settings.set('panelKeys', !!exports.app_panel_keys(handle, 2))
@@ -3090,17 +3093,28 @@ async function importSample(name, { rate, channels }, begun = () => {}) {
   return id
 }
 
-/** Puts what a looper plays into the song. For 0 it only gets the sound ready. */
-async function keepLoop(device) {
-  const sample = await audio.readLoop(device)
+/** Does what request 354 asks: puts what a looper plays into the song, as one clip or each layer by itself, or presses it. For 0 it only gets the sound ready. */
+async function keepLoop(argument) {
+  const what = Math.floor(argument / 2 ** 32)
+  const device = argument % 2 ** 32
+  if (what > 1) return audio.pressLoop(device, what - 2)
+  const read = await (what ? audio.readLayers(device) : audio.readLoop(device))
   if (!device) return
-  if (!sample) throw Error('it is gone or changed meanwhile. Try again')
-  const id = await importSample('Loop', sample)
-  if (!ui.exports.app_loop_kept(ui.handle, device, id)) {
-    ui.exports.app_import_cancel(ui.handle, id)
+  if (!read) throw Error('it is gone or changed meanwhile. Try again')
+  const sounds = what ? layersApart(read) : [read.channels]
+  const ids = []
+  const drop = () => ids.forEach((id) => ui.exports.app_import_cancel(ui.handle, id))
+  try {
+    for (const [i, channels] of sounds.entries()) ids.push(await importSample(what ? `Layer ${i + 1}` : 'Loop', { rate: read.rate, channels }))
+  } catch (error) {
+    if (!(error instanceof WebAssembly.RuntimeError)) drop()
+    throw error
+  }
+  if (!lend(ui.exports, [Uint32Array.from(ids)], (ptr, length) => ui.exports.app_loop_kept(ui.handle, device, ptr, length))) {
+    drop()
     throw Error('there is no room for it, or a recording is running')
   }
-  await store.putSample(id, sample)
+  for (const [i, id] of ids.entries()) await store.putSample(id, { rate: read.rate, channels: sounds[i] })
   ui.wake()
 }
 

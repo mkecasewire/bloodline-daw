@@ -8,6 +8,7 @@ import { createLayerKeys } from './layers.js'
 import { createLoad } from './load.js'
 import { liveSides } from './live-sides.js'
 import { BusStream, PlayedStream } from './played-stream.js'
+import { createLoopLayers } from './loop-layers.js'
 import { ReferenceMonitor } from './reference-monitor.js'
 import { warmUp } from './warm.js'
 import { alloc, lend, pull } from './wasm.js'
@@ -82,6 +83,7 @@ class Player extends AudioWorkletProcessor {
       this.engine = new Engine(module, sampleRate)
       this.heard = new HeardInputs(this.engine)
       this.engine.x.bl_let_loops(this.engine.handle)
+      this.layersOfLoops = createLoopLayers(this.engine)
       this.chains = createLayerChains(this.engine, (track, pitch, velocity, on, frame, made) => {
         // The page plays the synths outside the computer, but it does not know what effects make here.
         if (!this.sound(track, pitch, velocity, on, frame) && made) this.port.postMessage({ type: 'layerKey', track, pitch, velocity, on })
@@ -153,6 +155,13 @@ class Player extends AudioWorkletProcessor {
         this.port.postMessage({ type: 'loop', id, total, parts }, parts.map((part) => part.buffer))
         return
       }
+      case 'readLayers':
+        this.port.postMessage({ type: 'loop', id: message.id, read: this.layersOfLoops.read(message.device, message.from, message.count) })
+        return
+      case 'pressLoop':
+        x.bl_loop_press(handle, message.device, message.which)
+        this.quiet = false
+        return
       case 'watch':
         this.watching = x.bl_watch(handle, message.device) ? message.device >>> 0 : 0
         this.report()
@@ -492,6 +501,7 @@ class Player extends AudioWorkletProcessor {
     const loops = pull(x, Float64Array, (ptr, length) => x.bl_loops(handle, ptr, length))
     if (loops.length) state.loops = loops
     this.looped = loops.length > 0
+    this.layersOfLoops.tidy(loops)
     this.port.postMessage(state, [peaks.buffer])
   }
 
@@ -529,6 +539,7 @@ class Player extends AudioWorkletProcessor {
       const position = this.reference ? this.engine.x.bl_position(this.engine.handle) : 0
       const busy = this.load.overloaded(() => this.engine.render(left.length, true), left.length)
       if (busy && !this.quiet) this.shed()
+      if (this.looped) this.layersOfLoops.turn()
       left.set(this.engine.left)
       right.set(this.engine.right)
       this.next = currentFrame + left.length

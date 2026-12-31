@@ -943,6 +943,8 @@ pub struct Model {
     pub learning: NoiseLearning = NoiseLearning {}
     /// The loopers that have memory in the engine.
     pub loops: Vec<LoopNow> = []
+    /// The person's foot switch stays down until the next press; see `by_foot`.
+    pub loop_stays: bool = false
     pub fitting: PhaseFitting = PhaseFitting {}
     /// The picture of the open Sampler or Granular.
     pub sample_view: SampleView = SampleView {}
