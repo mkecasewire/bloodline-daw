@@ -117,11 +117,11 @@ priv const VECTOR_PARAMS: [Param; 54] = [
 /// The name of a wave. The place of the recording holds a sine here.
 pub fn vector_wave_name(wave: u32) -> str { if wave == WT_RECORDING { "Sine" } else if wave.to_u64() < WT_TABLES.len() { WT_TABLES[wave.to_u64()].clone() } else { "" } }
 /// How many sounds there are to start from.
-pub const VECTOR_SOUNDS: u32 = 18
+pub const VECTOR_SOUNDS: u32 = 28
 
 // Across, up, waves A to D / cutoff, resonance, filter envelope, chorus and its speed / path, its length, seconds and points /
 // attack, decay, sustain, release / the same for the filter. Then colours, tunes and levels of A to D, the level, and the path.
-priv fn vector_sound(name: str, first: [f64], colours: [f64; 4], tunes: [f64; 4], level: f64, places: [(f64, f64)]) -> Preset {
+fn vector_sound(name: str, first: [f64], colours: [f64; 4], tunes: [f64; 4], level: f64, places: [(f64, f64)]) -> Preset {
     let sound = filled(VECTOR, name, first, [(VECTOR_LEVEL, level)])
     for k in 0..4u64 {
         sound.values[VECTOR_COLOUR.to_u64() + k] = colours[k]
@@ -170,8 +170,9 @@ priv fn vector_preset(index: u32) -> Preset {
             [0.8, 0.6, 0.7, 0.6], [-9.0, 8.0, 1200.0, -3.0], 0.083, [])
         16 => vector_sound("Broken radio dance", [0.5, 0.5, 30.0, 31.0, 23.0, 27.0,  3400.0, 0.25, 1.0, 0.25, 1.4,  2.0, 1.0, 1.0, 5.0,  0.004, 0.8, 0.8, 0.3,  0.01, 0.6, 0.5, 0.3],
             [0.7, 0.6, 0.7, 0.8], [0.0, 1200.0, -1200.0, 9.0], 0.070, [(0.0, 1.0), (0.6, 0.0), (1.0, 1.0), (0.1, 0.4), (1.0, 0.1)])
-        _ => vector_sound("Evening signal", [0.5, 0.5, 11.0, 20.0, 9.0, 25.0,  2800.0, 0.1, 1.0, 0.55, 0.25,  2.0, 7.0, 24.0, 6.0,  2.2, 4.0, 0.8, 4.5,  3.5, 5.0, 0.6, 4.0],
+        17 => vector_sound("Evening signal", [0.5, 0.5, 11.0, 20.0, 9.0, 25.0,  2800.0, 0.1, 1.0, 0.55, 0.25,  2.0, 7.0, 24.0, 6.0,  2.2, 4.0, 0.8, 4.5,  3.5, 5.0, 0.6, 4.0],
             [0.7, 0.5, 0.6, 0.4], [0.0, 700.0, -1200.0, 4.0], 0.090, [(0.0, 0.7), (0.5, 1.0), (1.0, 0.8), (0.7, 0.3), (0.9, 0.0), (0.2, 0.1)])
+        _ => more_vector(index)
     }
 }
 

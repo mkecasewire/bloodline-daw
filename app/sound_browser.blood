@@ -122,7 +122,7 @@ priv fn listed_sound(of: SoundOf, name: str, kind: u32, group: u64) -> ListedSou
 }
 
 /// The project to store does not have a sound that is only being tried.
-pub fn Model.trying_sound(m: Model) -> bool { m.browse.open && m.browse.trying && m.song.in_gesture() }
+pub fn Model.trying_sound(m: Model) -> bool { m.browse.open && m.browse.trying && m.song.in_trial() }
 
 /// Comes before every message, as `end_groove`. Playing and the panel's own controls keep the sound that is tried, anything
 /// else finds the song as it was. True if that was all the message had to do.
@@ -137,20 +137,20 @@ pub fn Model.end_sounds(mut m: Model, msg: Msg) -> bool {
 
 // Another song or something of the host may have closed the panel or the gesture.
 fn Model.check_sounds(mut m: Model) {
-    if m.browse.open && (!(m.menu is .SoundBrowser) || (m.browse.trying && !m.song.in_gesture())) { m.close_sounds() }
+    if m.browse.open && (!(m.menu is .SoundBrowser) || (m.browse.trying && !m.song.in_trial())) { m.close_sounds() }
 }
 
-priv fn Model.close_sounds(mut m: Model) {
+fn Model.close_sounds(mut m: Model) {
     m.hush_phrase()
     if m.menu is .SoundBrowser { m.menu = .None }
     if m.browse.trying {
         // What is still on its way comes too late.
         m.own.goal = .None
-        if m.song.in_gesture() {
+        if m.song.in_trial() {
             m.song.cancel()
             m.dock = m.browse.before
-            m.check_dock()
         }
+        m.check_dock()
     }
     m.forget_tries()
 }
@@ -472,7 +472,7 @@ fn Model.try_sound(mut m: Model, at: u64) {
     m.browse.asking = false
     m.browse.macro_conflict = false
     m.show_sound()
-    if m.trying_sound() { m.song.restart() } else { m.song.begin() }
+    if m.trying_sound() { m.song.restart() } else { m.song.begin_trial() }
     m.browse.trying = true
     m.browse.picked = .Some(of)
     m.browse.delay = READY_S
@@ -547,7 +547,7 @@ priv fn Model.enter_sound(mut m: Model) {
     } else {
         // A track that nobody has named goes by its sound.
         if !m.browse.named && m.browse.rows.find_index({ r => r.of == of }) is .Some(i) { name_after(mut m, m.browse.dock.track, m.browse.rows[i].name.clone()) }
-        m.song.commit()
+        m.song.keep_trial()
         if m.browse.adds { m.show_new_track(m.browse.dock.track) }
     }
     m.check_dock()
@@ -638,13 +638,15 @@ priv fn Model.phrase_clip(m: Model, track: u32) -> Option<session.Clip> {
 /// What to play for the sound that is tried: the track, the seconds to wait, and rows of start and length in seconds, pitch
 /// and velocity by their start. Empty if nothing is tried.
 pub fn Model.sound_phrase(m: Model) -> Vec<f64> {
-    if m.trying_blend() { return m.phrase_on(m.blend.track, READY_S, m.blend.group) }
+    if m.trying_blend() { return m.phrase_on(m.blend.track, READY_S, trial_phrase(m.blend.group)) }
     if !m.trying_sound() { return m.bloodsynth_note() }
-    m.phrase_on(m.browse.dock.track, m.browse.delay, if m.browse.picked is .Some(.Factory { kind, index }) { catalog.sound_group(kind, index) } else { "Keys" })
+    let phrase = trial_phrase(if m.browse.picked is .Some(.Factory { kind, index }) { catalog.sound_group(kind, index) } else { "Keys" })
+    if m.browse.picked is .Some(.Factory { kind, index }) && kind == catalog.DRIP { phrase = drip_phrase(index, phrase) }
+    m.phrase_on(m.browse.dock.track, m.browse.delay, phrase)
 }
 
-// The notes of the selected clip, or a phrase that suits a group.
-priv fn Model.phrase_on(m: Model, track: u32, delay: f64, group: str) -> Vec<f64> {
+// The notes of the selected clip, or `phrase`.
+priv fn Model.phrase_on(m: Model, track: u32, delay: f64, phrase: [(f64, f64, f64, f64)]) -> Vec<f64> {
     let out: Vec<f64> = [track.to_f64(), delay]
     if m.phrase_clip(track) is .Some(c) {
         let xs = m.song.placed_notes(c)
@@ -659,7 +661,7 @@ priv fn Model.phrase_on(m: Model, track: u32, delay: f64, group: str) -> Vec<f64
             return out
         }
     }
-    for (start, length, pitch, velocity) in trial_phrase(group) { for x in [start, length, pitch, velocity] { out.push(x) } }
+    for (start, length, pitch, velocity) in phrase { for x in [start, length, pitch, velocity] { out.push(x) } }
     out
 }
 

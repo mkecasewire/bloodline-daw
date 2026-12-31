@@ -23,8 +23,8 @@ pub fn Session.make_template(mut s: Session, name: str, clips: bool) -> bool {
         }
         whole.p.video = .None
         whole.notepad = ""
+        whole.p.imports.clear()
         whole.p.to_dos.clear()
-        whole.imported = .None
     }
     // Opened again, it has no history that needs the audio.
     let json = whole.save()

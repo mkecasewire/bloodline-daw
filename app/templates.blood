@@ -98,6 +98,7 @@ pub fn app_template_heard(handle: u64) -> bool {
 pub fn Model.use_template(mut m: Model, which: Template) {
     stop(mut m, 0.0)
     m.menu = .None
+    m.template_folded = m.all_folded([])
     m.ask(NEW_PROJECT, template_place(which).to_f64() + 1.0)
 }
 
@@ -127,6 +128,8 @@ pub fn Model.make_template(mut m: Model, which: Template) {
         .Interview => interview_song(mut m)
     }
     m.song.commit()
+    if m.template_folded { m.fold_new() }
+    m.template_folded = false
     m.mixer = false
     let grid = which is .Loops | .LiveTechno
     if m.launch.open != grid { m.show_launcher(grid) }

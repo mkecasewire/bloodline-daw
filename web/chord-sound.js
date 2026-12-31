@@ -1,4 +1,6 @@
 // Plays a chord of the chord track. It has its own way to the speakers, so it needs no track with an instrument.
+import { toEars } from './to-ears.js'
+
 const LENGTH = 1.6
 
 /** The keys that the app packs into the number of its request: each 128 times the one before it. */
@@ -29,7 +31,7 @@ export function createChordSound(context) {
     level.gain.setValueAtTime(0, at)
     level.gain.linearRampToValueAtTime(0.5 / keys.length, at + 0.01)
     level.gain.setTargetAtTime(0, at + 0.1, LENGTH / 5)
-    level.connect(ctx.destination)
+    level.connect(toEars(ctx))
     last = { ctx, level }
     keys.forEach((key, i) => {
       const tone = ctx.createOscillator()

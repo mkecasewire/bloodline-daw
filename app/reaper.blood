@@ -9,6 +9,8 @@ pub struct ReaperImport {
     pub found: Vec<bool>
     /// For an Ardour session the file with the right channel of each one, or an empty name.
     pub rights: Vec<str> = []
+    /// Whether MIDI files of an Ardour session are missing.
+    pub silent: bool = false
     pub page: u64 = 0
     pub importing: bool = false
     pub read: u64 = 0
@@ -145,8 +147,8 @@ priv fn draw_reaper(mut v: ui.View<Msg>, m: Model, x: ReaperImport) {
             }
             let pad = ui.Insets { left: 16.0, top: (h - 39.0).to_f32(), right: 16.0, bottom: 0.0 }
             v.row("actions", ui.Box { pad, gap: 8.0, w: .Fill, h: .Fill }) { mut v =>
-                if !x.importing && missing > 0 {
-                    button(mut v, "add", "Add recordings", .Plain, 118.0, 26.0, false, Msg.Reaper { msg: .Add { folder: false } })
+                if !x.importing && (missing > 0 || x.silent) {
+                    button(mut v, "add", if missing > 0 { "Add recordings" } else { "Add MIDI files" }, .Plain, 118.0, 26.0, false, Msg.Reaper { msg: .Add { folder: false } })
                     button(mut v, "folder", "Choose folder…", .Plain, 120.0, 26.0, false, Msg.Reaper { msg: .Add { folder: true } })
                 }
                 v.space()
@@ -289,7 +291,7 @@ priv fn place_reaper(mut m: Model, mut x: ReaperImport, ids: [u32]) -> bool {
     lost.append_move(std.mem.replace(mut report.left_out, []))
     report.left_out = lost
     let tracks = [t.id for t in m.song.project().tracks]
-    m.song.keep_import(x.name, report.lines(tracks))
+    m.keep_import(x.name, report.lines(tracks))
     m.fit()
     true
 }

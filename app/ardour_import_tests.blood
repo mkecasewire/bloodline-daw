@@ -43,3 +43,23 @@ test "a file that is no Ardour session leaves the song as it is" {
     assert !r.m.open_ardour("Talk", std.bytes.of_str("<song/>"), ardour.MidiFiles { paths: [], sizes: [], bytes: [] })
     assert r.m.menu is .None && r.m.notice == "Cannot import Talk. It is not an Ardour session."
 }
+
+test "level lines and missing notes of an Ardour session" {
+    let r = Rig.empty()
+    let text = """
+    <Session version="6000" sample-rate="48000"><Sources><Source name="A.wav" id="1"/><Source name="K.mid" type="midi" id="2"/></Sources>
+    <Routes><Route id="11" name="Voice" audio-playlist="20"/><Route id="12" name="Keys" midi-playlist="21"/></Routes>
+    <Playlists><Playlist id="20"><Region name="A" start="0" position="0" length="96000" source-0="1"><Envelope><AutomationList><events>0 0.5 96000 1.5</events></AutomationList></Envelope></Region></Playlist>
+    <Playlist id="21"><Region name="K" start="0" position="0" length="48000" start-beats="0" length-beats="2" source-0="2"/></Playlist></Playlists></Session>
+"""
+    assert r.m.open_ardour("Talk", std.bytes.of_str(text), ardour.MidiFiles { paths: [], sizes: [], bytes: [] }) && r.m.reaper_found([1])
+    r.redraw()
+    r.press_button("Add MIDI files")
+    assert r.m.effects[r.m.effects.len() - 1] == (152, 0.0) && r.m.menu is .Reaper
+    r.redraw()
+    r.press_button("Import")
+    let ids = [sample(mut r.m, "A", 4.0)]
+    assert r.m.build_reaper(ids)
+    let c: view session.Clip = r.m.song.project().clips[0]
+    assert c.line.len() == 2 && near_to(c.gain * c.line[0].level, 0.5) && near_to(c.gain * c.line[1].level, 1.5)
+}

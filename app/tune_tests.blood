@@ -123,12 +123,16 @@ test "notes that make no sense are refused" {
     assert r.controls("Note 1").is_empty() && r.controls("Note 2").len() == 1
 }
 
-test "only one recording can be corrected at a time" {
+test "several selected clips are corrected together, and without one the app says what to select" {
     let r = Rig.new()
     r.click(0, at(1.0), strip(0.0))
     r.click(SHIFT, at(5.0), strip(1.0))
     edit_tune(mut r.m, .Open)
-    assert r.m.menu is .None && r.m.notice == "Select one audio clip to correct its pitch."
+    assert r.m.menu is .Tune && r.m.tool_parts.clips.len() == 2 && !job_request(r.m).is_empty()
+    r.key(0, 27.0)
+    r.m.picked.clear()
+    edit_tune(mut r.m, .Open)
+    assert r.m.menu is .None && r.m.notice == "Select one or more audio clips first."
 }
 
 test "the first notes go again if there is no single voice in the end" {

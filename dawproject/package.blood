@@ -2,4 +2,5 @@
 Package {
     name: "dawproject"
     caps: []
+    deps: [Dep { name: "session", caps: [] }]
 }
