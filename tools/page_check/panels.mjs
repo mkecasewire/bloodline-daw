@@ -46,6 +46,7 @@ const forgotten = ['Preferences: Controllers', { click: 'Forget them' }, { click
 export const PANELS = [
   panel('arrangement'),
   panel('audio clip', audio, 'Show the selected clip below the tracks'),
+  { name: 'beat marks', open: [audio, 'Edit beat marks'], after: ['Edit beat marks'] },
   panel('note clip', notes, 'Show the selected clip below the tracks'),
   panel('ready chains', audio, 'Ready chains of effects…'),
   { name: 'ready chains question', open: [audio, 'Add effect: Delay', 'Ready chains of effects…', { click: 'Clear voice' }], after: [undo] },
