@@ -98,6 +98,13 @@ pub fn open_practice(mut m: Model) {
         let _ = m.song.set_loop(rng.from, rng.to)
         let _ = m.song.set_loop_on(true)
     }
+    // Recordings slow down with the notes, at their own pitch. Closing takes this back too.
+    if steady {
+        let own = [(c.id, c.track) for c in m.song.project().clips if c.tempo == 0.0 && m.song.sample(c.sample).is_some()]
+        // A frozen track plays live at another tempo anyway, and refuses changes to its clips.
+        let _ = m.song.unfreeze([x.1 for x in own])
+        for (id, _) in own { let _ = m.song.set_clip_tempo(id, orig_bpm) }
+    }
     apply_practice_speed(mut m)
     m.menu = .Practice
     m.stale = true
@@ -233,8 +240,11 @@ pub fn tick_practice(mut m: Model) {
     if !m.clock.playing || !m.song.project().loop_on { return }
     let now_beat = m.playhead()
     let prev = m.practice.last_beat
+    let half = (m.song.project().loop_end - m.song.project().loop_start) / 2.0
+    // After a new round begins, a late report can put the playhead back before the end of the loop for a moment.
+    if prev >= 0.0 && now_beat > prev + half { return }
     m.practice.last_beat = now_beat
-    if prev < 0.0 || now_beat >= prev - 0.01 { return }
+    if prev < 0.0 || now_beat >= prev - half { return }
     m.practice.completed_rounds += 1
     let next = next_practice_speed(
         m.practice.from_speed, m.practice.to_speed, m.practice.step_pct,

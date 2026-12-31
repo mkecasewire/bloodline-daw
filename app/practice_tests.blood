@@ -119,3 +119,37 @@ test "practice keeps previews out of autosaves and undo, even after a tempo rend
     close_practice(mut r.m)
     assert r.m.saved() == replacement
 }
+
+test "a recording without a tempo slows down with the song, and closing takes it back" {
+    let r = Rig.new()
+    let p = r.m.song.project()
+    let (clip, track, sound) = (p.clips[0].id, p.clips[0].track, p.clips[0].sample)
+    let beats = p.clips[0].end(p.bpm) - p.clips[0].start
+    assert p.clips[0].tempo == 0.0
+    // Also on a frozen track, which would refuse it.
+    assert r.m.song.add_effect(track, catalog.GATE, 0).is_some() && r.m.song.freeze([(track, sound)])
+    let before = r.m.song.save()
+    open_practice(mut r.m)
+    for pct in [75u32, 50, 100] {
+        on_practice(mut r.m, .SetFrom { pct })
+        let now = r.m.song.project()
+        let c = now.clips[0].clone()
+        assert c.id == clip && (c.end(now.bpm) - c.start - beats).abs() < 0.000001 && r.m.practice.status.is_empty()
+    }
+    close_practice(mut r.m)
+    assert r.m.song.save() == before
+}
+
+test "a late report just after a round begins does not count another round" {
+    let r = Rig.new()
+    assert r.m.song.set_bpm(120.0) && r.m.song.set_loop(0.0, 8.0) && r.m.song.set_loop_on(true)
+    r.m.practice.rounds_per_step = 1
+    open_practice(mut r.m)
+    r.m.clock.playing = true
+    for beat in [3.0f64, 6.0, 7.9, 0.1, 7.95, 0.2, 4.0, 7.9, 0.1] {
+        r.m.clock.at = session.beats_to_seconds(beat, r.m.bpm())
+        r.m.clock.since = r.m.clock.now
+        tick_practice(mut r.m)
+    }
+    assert r.m.practice.completed_rounds == 2 && r.m.practice.current_speed == 85
+}
