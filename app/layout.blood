@@ -113,6 +113,7 @@ priv fn bottom_y(m: Model, rows: [Row]) -> f64 {
 }
 
 /// `lanes` is the height of the automation lanes below it. The track index stays the same when a folded ancestor takes its place on screen.
+/// A hidden track has a height of 0 and none in its place.
 @derive(Copy)
 pub struct Row { pub ix: u64, pub y: f64, pub h: f64, pub lanes: f64, pub depth: u64, pub folded_by: Option<u64> }
 
@@ -120,7 +121,8 @@ pub struct Row { pub ix: u64, pub y: f64, pub h: f64, pub lanes: f64, pub depth:
 // Propagate the outermost folded row in one pass, keeping each member's own height for reopening.
 priv fn track_rows(m: Model) -> Vec<Row> {
     let tracks = m.song.project().tracks.view_of()
-    let groups: Map<u32, u64> = Map.new()
+    // For each group its depth, and which folded row stands for its members.
+    let groups: Map<u32, (u64, Option<u64>)> = Map.new()
     let rows: Vec<Row> = Vec.with_capacity(tracks.len())
     let y = -std.f64.floor(m.top)
     for ix in 0..tracks.len() {
@@ -128,12 +130,14 @@ priv fn track_rows(m: Model) -> Vec<Row> {
         let depth = 0u64
         let folded_by: Option<u64> = .None
         if t.group != 0 && groups.get_cloned(t.group) is .Some(parent) {
-            let group = rows[parent]
-            depth = group.depth + 1
-            folded_by = if group.h == FOLD_H { .Some(parent) } else { group.folded_by }
+            depth = parent.0 + 1
+            folded_by = parent.1
         }
-        if t.kind == session.GROUP { groups.insert(t.id, ix) }
-        let h = if folded_by.is_some() { 0.0 } else { m.height(t.id) }
+        let hidden = m.hides(t.id)
+        let h = if hidden || folded_by.is_some() { 0.0 } else { m.height(t.id) }
+        // A hidden group folds nothing: what is in it can show alone.
+        if t.kind == session.GROUP { groups.insert(t.id, (depth, if h == FOLD_H { .Some(ix) } else { folded_by })) }
+        if hidden { folded_by = .None }
         let lanes = if h < OPEN_H { 0.0 } else { m.takes_h(t.id) + m.autos_h(t.id) }
         rows.push(Row { ix, y, h, lanes, depth, folded_by })
         y += h + lanes

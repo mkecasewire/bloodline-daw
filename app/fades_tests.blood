@@ -1,0 +1,95 @@
+/// Fades and crossfades on the screen: how loud they draw the waves, dragging their lines, and the detail below the tracks.
+namespace app;
+
+// Two halves that meet at beat 10, with sound beyond it. The right one plays a quieter copy, so the two are different sounds.
+priv fn blend_rig() -> (Rig, u32, u32) {
+    let r = Rig.new()
+    let left = r.m.song.project().clips[1].id
+    let right = r.m.song.split(left, 10.0) ?? 0
+    assert r.m.song.set_clip_gain(right, 0.5) && r.m.song.crossfade(left, right, 0.5) == .Done
+    r.redraw()
+    (r, left, right)
+}
+
+priv fn fades_now(r: Rig, id: u32) -> Fades {
+    if r.m.song.clip(id) is .Some(c) { fades_of(r.m, c, r.m.song.crossfades()) } else { assert false; fades_now(r, id) }
+}
+
+// The height of a line at some level in the first row.
+priv fn fade_y(r: Rig, level: f64) -> f64 { LANES_Y + CLIP_HEAD_H + (1.0 - level) * wave_h(r.m, r.m.song.project().tracks[0].id) }
+
+test "the waves in a crossfade are as loud as they sound, on both sides of the edge" {
+    let (r, left, right) = blend_rig()
+    for i in 0..21 {
+        // Seconds from the edge, where the left clip is a second old and the right one begins.
+        let at = -0.25 + i.to_f64() * 0.025
+        let (a, b) = (fades_now(r, left).level(1.0 + at), fades_now(r, right).level(at))
+        assert (a * a + b * b - 1.0).abs() < 0.000001
+    }
+    assert fades_now(r, left).level(0.7) == 1.0 && fades_now(r, right).level(0.3) == 1.0
+    // The same recording that goes straight on adds up in a line.
+    assert r.m.song.set_clip_gain(right, 1.0)
+    assert fades_now(r, left).level(1.0) == 0.5 && fades_now(r, right).level(0.0) == 0.5
+}
+
+test "dragging the line of a fade up or down bends it, in one undo step" {
+    let r = Rig.new()
+    let id = r.m.song.project().clips[1].id
+    assert r.m.song.set_fade_in(id, 1.0)
+    r.redraw()
+    let before = r.m.song.save()
+    let ways: Vec<(f64, Option<session.Curve>)> = [(0.9, .Some(.Round)), (0.1, .Some(.Quick)), (0.52, .None)]
+    for (level, want) in ways {
+        // From the middle of the straight line, a beat into the clip.
+        assert r.m.grab_lane(at(9.0), fade_y(r, 0.5)) == .FadeCurve { clip: id, right: false }
+        r.press(0, at(9.0), fade_y(r, 0.5))
+        r.move_to(0, at(9.0), fade_y(r, 0.0))
+        r.move_to(0, at(9.0), fade_y(r, level))
+        r.lift(0, at(9.0), fade_y(r, level))
+        assert r.m.song.clip(id) is .Some(c) && c.curve_in == want && c.fade_in == 1.0 && r.m.picked == [id]
+        if want.is_some() { assert r.m.song.undo() }
+        assert r.m.song.save() == before
+        r.redraw()
+    }
+    // Beside the line a drag selects time, as before.
+    r.drag(0, (at(9.0), fade_y(r, 0.1)), (at(11.0), fade_y(r, 0.1)))
+    assert r.m.range is .Some(_)
+}
+
+test "both clips of a crossfade show both lines, and either bends them together" {
+    let (r, left, right) = blend_rig()
+    // On the left of the edge the right clip's line is low, and it belongs to the right clip.
+    let f = fades_now(r, right).into
+    let y = fade_y(r, f.curve.level((-0.1 - f.silent) / (f.full - f.silent)))
+    assert r.m.grab_lane(at(9.8), y) == .FadeCurve { clip: right, right: false }
+    r.drag(0, (at(9.8), y), (at(9.8), fade_y(r, 0.0)))
+    assert r.m.song.crossfades()[0].heard() == .Quick
+    assert r.m.song.clip(left) is .Some(a) && a.curve_out == .Some(.Quick)
+}
+
+test "the detail shows how long a crossfade is, takes another length and another curve" {
+    let (r, left, right) = blend_rig()
+    r.click(0, at(9.0), strip(0.0))
+    assert r.m.picked == [left] && r.controls("Fade out").is_empty()
+    let _ = r.control("Crossfade out")
+    assert r.m.song.clip(left) is .Some(c) && r.m.clip_text(c, .FadeOut) == "0.50 s"
+    assert r.m.set_clip_text(left, .FadeOut, "0.2")
+    assert short_number(r.m.song.crossfades()[0].before + r.m.song.crossfades()[0].after, 3) == "0.2"
+    r.redraw()
+    r.press_button("Curve: Equal loudness")
+    assert r.m.menu is .FadeCurve { right: true, .. }
+    r.press_button("Straight")
+    assert r.m.menu is .None && r.m.song.crossfades()[0].heard() == .Straight && !r.controls("Curve: Straight").is_empty()
+    // The search does the same for the clip that is selected, and says if there is nothing to choose.
+    r.run("Curve of the fade or crossfade at the start…")
+    assert r.m.notice.starts_with("There is no fade")
+    // The handle in the detail is where the blend begins. Inwards makes it longer.
+    let .Some(found) = r.m.song.clip(left) else { return }
+    let c = found.to_owned()
+    let x = DETAIL_X + detail_handles(r.m, c).1
+    let y = r.m.h - r.m.status_h() - DETAIL_H + 24.0
+    assert r.m.grab_detail(x, y) is .DetailFade { right: true, .. }
+    r.drag(0, (x, y), (x - 0.1 * r.m.detail_zoom(c), y))
+    assert short_number(r.m.song.crossfades()[0].before + r.m.song.crossfades()[0].after, 3) == "0.3"
+    assert r.m.set_clip_text(right, .FadeIn, "0") && r.m.song.crossfades().is_empty()
+}
