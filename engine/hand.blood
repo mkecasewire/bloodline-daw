@@ -39,7 +39,7 @@ pub fn Engine.set_note_effects(mut e: Engine, words: [f64], mut out: [f64]) -> O
         for i in 0..count { if !x.set(i.to_u32(), words[at + 2 + i]) { return .None } }
         places.push(at + 2)
         at += 2 + count
-        let .Some((moving, next)) = read_courses(words, at, count, kind == .FollowChords) else { return .None }
+        let .Some((moving, next)) = read_courses(words, at, count, catalog.hears_song(code)) else { return .None }
         if !x.follow(moving) { return .None }
         made.push(move x)
         kinds.push(code)
@@ -99,7 +99,7 @@ pub fn Engine.take_keys(mut e: Engine, frames: u32, mut out: [f64]) -> u32 {
     let time = notefx.Time { beat, bpm, playing: e.playing }
     for i in 0..e.hand.chain.len() {
         // Only patterns, counts, held notes and chords follow the song. Without that, the keys of the others stay down through a start and a stop.
-        let at = if e.hand.kinds[i] == catalog.NOTE_ARPEGGIATOR || e.hand.kinds[i] == catalog.NOTE_PASS || e.hand.kinds[i] == catalog.NOTE_PATTERN || e.hand.kinds[i] == catalog.NOTE_RHYTHM || e.hand.kinds[i] == catalog.NOTE_FOLLOW_CHORDS { time } else { notefx.Time { beat, bpm } }
+        let at = if e.hand.kinds[i] == catalog.NOTE_ARPEGGIATOR || e.hand.kinds[i] == catalog.NOTE_PASS || e.hand.kinds[i] == catalog.NOTE_PATTERN || e.hand.kinds[i] == catalog.NOTE_RHYTHM || catalog.hears_song(e.hand.kinds[i]) { time } else { notefx.Time { beat, bpm } }
         e.hand.chain[i].process(e.hand.waiting.view_of(), at, n)
         e.hand.waiting.clear()
         for y in e.hand.chain[i].events() { e.hand.waiting.push(y) }
