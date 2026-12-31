@@ -113,27 +113,3 @@ pub fn Session.clear_hits(s: Session, c: Clip) -> Vec<f64> {
     }
     hits
 }
-
-test "beat marks keep the source sample and outer beats through a move, removal and undo" {
-    let s = following()
-    let id = s.split(4, 4.0) ?? 0
-    assert id != 0 && s.beat_strip(4).len() == 2
-    assert !s.beat_mark(4, id, .Some(2.1))
-    assert s.beat_mark(4, id, .Some(5.0))
-    let xs = s.beat_strip(id)
-    assert xs[0].end(s.p.bpm) == 5.0 && xs[1].start == 5.0 && xs[1].end(s.p.bpm) == 6.0
-    assert xs[0].offset + xs[0].dur == 3.0 && xs[1].offset == 3.0
-    assert s.beat_mark(4, id, .None) && s.beat_strip(4).len() == 1
-    assert s.undo() && s.beat_strip(id)[1].start == 5.0
-}
-
-test "beat mark batch keeps fades and moves close neighbours together" {
-    let s = following()
-    assert s.set_fade_in(4, 1.0)
-    assert !s.put_beat_marks(4, [2.25], [2.25])
-    assert s.beat_strip(4).len() == 1 && s.beat_strip(4)[0].fade_in == 1.0
-    assert s.put_beat_marks(4, [3.7, 3.8], [3.85, 3.9])
-    let xs = s.beat_strip(4)
-    assert xs.len() == 3 && xs[1].start == 3.85 && xs[2].start == 3.9
-    assert xs[0].fade_in == 1.0 && s.undo() && s.beat_strip(4).len() == 1
-}

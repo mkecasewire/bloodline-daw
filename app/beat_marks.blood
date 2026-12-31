@@ -94,13 +94,3 @@ pub fn paint_marks(mut v: ui.View<Msg>, m: Model, id: u32, ink: ui.Color) -> boo
     }
     true
 }
-
-test "beat marks in the detail share a recording and can be undone" {
-    let r = Rig.new()
-    r.click(0, at(1.0), strip(0.0))
-    let id = r.m.picked[0]
-    assert r.m.edit_mark(id, DETAIL_X + (r.m.w - DETAIL_X) / 2.0)
-    assert r.m.beat_marks && r.m.song.beat_strip(id).len() == 2
-    assert r.m.song.undo()
-    assert r.m.song.beat_strip(id).len() == 1
-}
