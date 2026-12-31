@@ -10,7 +10,7 @@ priv fn Rig.lyrics(mut r: Rig, move msg: LyricsMsg) {
 
 priv fn Rig.words(mut r: Rig, text: str) {
     let end = r.m.lyrics.field.value.len()
-    r.lyrics(.Type { change: ui.FieldChange { operation: .Paste, selection: ui.FieldSelection { anchor: end, caret: end }, text: text.clone(), time_ns: r.t, basis: .Some(r.m.lyrics.field.rev) } })
+    r.lyrics(.Type { change: ui.FieldChange { operation: .Paste, selection: ui.doc.Selection { anchor: end, caret: end }, text: text.clone(), time_ns: r.t, basis: .Some(r.m.lyrics.field.rev) } })
 }
 
 // Every line as `words@beat`.

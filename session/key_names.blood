@@ -1,0 +1,86 @@
+/// Names for the keys of an instrument, such as a drum plugin or an orchestra library with key switches. They belong to the
+/// device, so they are saved, copied and undone with it. A list of them is plain text: "36 Kick", one key to a line.
+namespace session
+
+/// The largest list that is read, in bytes.
+pub const MAX_KEY_LIST: u64 = 65536
+// Stands behind the name of a key switch in a list.
+priv const SWITCH_MARK: str = "[key switch]"
+
+/// The name of a key. A key switch chooses how the instrument plays instead of sounding.
+@derive(Eq, std.Json)
+pub struct KeyName {
+    pub key: u32
+    pub name: str
+    pub is_switch: bool = false
+}
+
+/// Names the keys of an instrument in place of the names it had, as one undo step. Names are trimmed, and a key switch
+/// without one is called "Key switch". False for an unknown instrument, or for a key that is named twice or does not exist.
+pub fn Session.name_keys(mut s: Session, id: u32, names: Vec<KeyName>) -> bool {
+    if !s.p.tracks.view_of().any({ t => t.instrument is .Some(d) && d.id == id }) { return false }
+    let made: Vec<KeyName> = []
+    for x in names {
+        let name = clean_name(x.name) ?? if x.is_switch { "Key switch" } else { "" }
+        if !name.is_empty() { made.push(KeyName { name, key: x.key, is_switch: x.is_switch }) }
+    }
+    made.sort_by { a, b => a.key.cmp(b.key) }
+    if !valid_key_names(made) { return false }
+    if s.device(id) is .Some(d) && d.key_names == made { return true }
+    edit_device(mut s, id) { mut d => d.key_names = made.clone() }
+}
+
+priv fn valid_key_names(names: Vec<KeyName>) -> bool {
+    for i in 0..names.len() {
+        if names[i].key > 127 || (i > 0 && names[i - 1].key >= names[i].key) || names[i].name.is_empty() || names[i].name.len() > MAX_NAME { return false }
+    }
+    true
+}
+
+/// Reads a list of names, and says how many of its lines make no sense and were left out. Empty lines and remarks after
+/// #, ; or // do not count. Of two names for a key the last one is taken.
+pub fn read_key_list(text: str) -> (Vec<KeyName>, u64) {
+    let found: Vec<Option<KeyName>> = Vec.filled(128, Option<KeyName>.None)
+    let bad: u64 = 0
+    let bytes = std.bytes.of_str(text)
+    if bytes.len() > MAX_KEY_LIST { return ([], 1) }
+    let from: u64 = 0
+    for i in 0..bytes.len() + 1 {
+        if i < bytes.len() && bytes[i] != 10 && bytes[i] != 13 { continue }
+        let line = std.text.from_utf8_lossy(bytes[from..i]).replace("\u{FEFF}", "").trim()
+        from = i + 1
+        if line.is_empty() || line.starts_with("#") || line.starts_with(";") || line.starts_with("//") { continue }
+        if read_key_line(line) is .Some(x) { found[x.key.to_u64()] = .Some(x) } else { bad += 1 }
+    }
+    let out: Vec<KeyName> = []
+    for x in found { if x is .Some(n) { out.push(n.clone()) } }
+    (out, bad)
+}
+
+priv fn read_key_line(line: str) -> Option<KeyName> {
+    let (key, at) = (0u32, 0u64)
+    while at < line.len() && at < 4 && line.byte(at) >= 48 && line.byte(at) <= 57 {
+        key = key * 10 + (line.byte(at) - 48).to_u32()
+        at += 1
+    }
+    if at == 0 || key > 127 || at == line.len() { return .None }
+    // A space or tab, a colon or an equals sign parts the name from the number.
+    let sign = line.byte(at)
+    if sign != 32 && sign != 9 && sign != 58 && sign != 61 { return .None }
+    let name = line[at + 1..line.len()].trim()
+    let is_switch = std.text.lower(name).ends_with(SWITCH_MARK)
+    if is_switch { name = clean_name(name[0..name.len() - SWITCH_MARK.len()]) ?? "Key switch" }
+    .Some(KeyName { name: clean_name(name) ?? return .None, key, is_switch })
+}
+
+// The key switches of a track, whose notes make no music.
+priv fn switches_of(p: Project, track: u32) -> Vec<i32> {
+    for t in p.tracks { if t.id == track && t.instrument is .Some(d) { return [x.key.to_i32() for x in d.key_names if x.is_switch] } }
+    []
+}
+
+/// The notes of a track that sound, without its key switches.
+pub fn Session.sounding(s: Session, track: u32, xs: [notes.Note]) -> Vec<notes.Note> {
+    let switches = switches_of(s.p, track)
+    [n for n in xs if !switches.contains(n.pitch)]
+}
