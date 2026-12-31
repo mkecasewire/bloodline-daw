@@ -57,8 +57,10 @@ export function connectFolders({ picker, enqueue, show, status, decode, loading,
           if (sets.length > 1) show(`${file.name} was saved last of the ${sets.length} Live sets in this folder. To open another, drop its file.`)
           return
         }
+        // Packs of sounds often have presets beside them. The sounds come first then.
+        const others = folder ? ['audio', 'video'] : ['audio', 'video', 'midi', 'score']
         const presets = point ? files.filter((f) => f.kind === 'preset') : []
-        if (presets.length) {
+        if (presets.length && !files.some((f) => others.includes(f.kind))) {
           progress('')
           return await openPresets(presets, point, signal)
         }
@@ -76,7 +78,7 @@ export function connectFolders({ picker, enqueue, show, status, decode, loading,
           else if (!folder && kind === 'midi') midi.push(item)
           else if (!folder && kind === 'score') scores.push(item)
           else {
-            const reason = /\.rpp$/i.test(path) ? 'a REAPER project' : { live: 'a Live set', project: 'a project', midi: 'a MIDI file', score: 'sheet music' }[kind] || 'not audio or video'
+            const reason = /\.rpp$/i.test(path) ? 'a REAPER project' : { live: 'a Live set', project: 'a project', midi: 'a MIDI file', score: 'sheet music', preset: 'a Live preset' }[kind] || 'not audio or video'
             messages.push(`${path} was skipped: ${reason}.`)
           }
         }
