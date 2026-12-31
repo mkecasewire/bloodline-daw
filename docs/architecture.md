@@ -296,7 +296,7 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
   clip can show after `keep_takes`; kept notes get a list of their own instead.
 - Deleting takes: `take_cut` says which parts of the recording stay, `web/takes-worker.js` writes them one after the other through the clip tools, and
   `drop_takes` moves the clips there. The old recording stays while the history uses it.
-- Saved files have version 123, and versions 1 to 122 still open. The number must rise with every new stored field, because
+- Saved files have version 125, and versions 1 to 124 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - Version 50 has more settings for Synth, FM and Wavetable, at the end and at rest. `fill_instrument` adds them to older songs and saved sounds.
 - Since version 83 a cell can have `launch` settings for mode, timing and legato. Follow action 8 plays again and 9 through 72 jump to rows 1 through 64.
@@ -359,6 +359,8 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
   all before that, they repeat there too, from each change to the next (`macro_cycles`).
   Plugins and hardware synths repeat in the same way (`round_lanes`); a freeze, and what a lane does to notes and layers, gets lanes
   with an end (`macro_end`, `live_end`).
+- The choices for printed notes (`session/sheet.blood`, since version 125) are the staff and strings of each track, the track with the
+  lyrics, chord names and the paper. `finish` forgets those of a deleted track, and the usual ones are not in the file.
 - The crossfader (`session/crossfader.blood`, since version 68) is a control of the main track, `crossfader()`, from 0 for A to 1 for B, so
   lanes, writing, macros and undo treat it like a volume. It has no motions. `Track.side` says where a track belongs, `Project.crossfader`
   where the fader is and its curve. The outermost group with a side has the say over all in it (`side_of_group`), so nothing
@@ -946,6 +948,7 @@ Lanes and motions wait in the same way: volume, pan and sends move with the soun
 strip, a setting with the sound that has been through the effects before it, and the main volume with the sound that has been
 through everything (`lateness`, `Moment` in `engine/delays.blood`). Instruments take their lanes at once, because their
 notes begin on time. A level that a motion follows is not delayed. After a stop lanes stay where the song was heard last.
+Motions, and effects that go with the song's beat, go on from where they were, which is ahead of that by the delay.
 
 The delay of a track is part of the same waiting: a later track gets a longer way to its outputs and returns, and for an
 earlier one all others do (`way` and `due` in `engine/delays.blood`). So it holds in exports, stems and frozen tracks too.
@@ -1515,6 +1518,7 @@ app_score_open(h, name: [u8], file: [u8], x: f32, y: f32) -> bool      shows wha
 app_vital_read(name: [u8], file: [u8], mut out: [u8]) -> u32           the length of a JSON text in 4 bytes, that text about a sound made for Vital, and the waves of its tables as f32; `web/vital-worker.js` calls it, away from the page
 app_vital_open(h, sounds: [u8], waves: [f32], x: f32, y: f32) -> bool   shows a JSON list of those, at most 32, and the waves of all, before Import puts them on tracks
 app_sheet_file(h, mut out: [u8]) -> u32          the latest MusicXML (168) or staff JSON (252); bytes needed, writes only if `out` is large enough
+app_sheet_paper(h, letter: bool) -> bool         keeps US Letter or A4 for the pages with the song, as an undo step; false during a take
 app_lyrics_open(h, name: [u8], file: [u8]) -> bool        replaces the lyrics with those of an .lrc, .srt or ChordPro file; false and no change if it cannot be read
 app_lyrics_file(h, mut out: [u8]) -> u32         the lyrics file made last; bytes needed, writes only if `out` is large enough
 app_song_sheet(h, shift: i32, capo: u32, kind: u32, mut out: [u8]) -> u32    words with chords as JSON (kind 0) or ChordPro (1), `shift` semitones higher (−11 to 11) and shaped for a capo (0 to 11); bytes needed, writes only if `out` is large enough
@@ -1532,6 +1536,7 @@ app_song_name(h, out: [u8]) -> u32               the new name of a song, for eff
 app_caught(h, name: [u8]) -> bool                answers effect 309: the song for an idea is open and gets this name; empty if there is none. True if a recording follows
 app_version_name(h, mut out: [u8]) -> u32        UTF-8 name to keep; bytes needed, writes only if `out` is large enough
 app_version_compare(h, id: f64, json: [u8]) -> bool   shows what differs between the song and this saved version
+app_compare_file(h, name: [u8], json: [u8]) -> bool   shows what differs between the song and a song file; false after a notice that says why not
 app_notice(h, text: [u8])                        a message from the host for the status bar
 app_news(h, text: [u8])                          what an update added, shown in the status bar while nothing plays; empty for nothing
 app_run(h, name: [u8]) -> bool                   runs the command with this name in the search, for buttons in the guide; false if there is none
@@ -1669,6 +1674,11 @@ app_reaper_save_input(h, place: u32, mut out: [f64]) -> u32    the plan of one o
 app_reaper_save_rendered(h, place: u32, seconds: f64) -> bool  how long its audio has become
 app_reaper_save_text(h, mut out: [u8]) -> u32    the `.rpp` file; bytes needed
 app_reaper_save_state(h, state: u32, progress: f64, note: [u8])    0 stopped, 1 at work, 2 done, 3 failed, for the panel
+app_aaf_save_plan(h, rate: f64, mut out: [u8]) -> u32    takes down the song for "Save as AAF session", in frames at `rate`, and gives its recordings and what to render as JSON; 0 unless saving
+app_aaf_save_input(h, place: u32, mut out: [f64]) -> u32    the plan of one of those renders; 0 after a notice if it cannot be made
+app_aaf_save_made(h, facts: [f64]) -> bool       year, month, day, hour, minute, second, two numbers by chance, and of each file its frames (0 if missing), channels and how much louder it has to be played; then writes what lies around the files, false after a notice
+app_aaf_save_file(h, tail: bool, mut out: [u8]) -> u32    what lies before the files, or behind them; bytes needed
+app_aaf_save_state(h, state: u32, progress: f64, note: [u8])    0 stopped, 1 at work, 2 done, 3 failed, for the panel
 app_dawproject_open(h, name: [u8], data: [u8]) -> bool  preview a UTF-8 DAWproject `project.xml` without changing the song
 app_dawproject_needs(h, mut out: [u8]) -> u32    requested archive audio paths as JSON
 app_dawproject_found(h, found: [u8]) -> bool     one flag per requested archive audio path
@@ -1806,6 +1816,10 @@ joins them after decoding.
 
 "Save as REAPER project" uses `287` to save (arg 0) or stop (-1). `web/reaper-export.js` calls the `app_reaper_save_*` functions,
 renders the tracks that need it and makes the ZIP; `reaper/write.blood` writes the `.rpp` text.
+
+"Save as AAF session" uses `335` to save (arg 0) or stop (-1). `web/aaf-export.js` calls the `app_aaf_save_*` functions and makes a WAV
+file of 24 bits of every recording and render, all at the rate of the engine. `aaf/write.blood` writes only what lies before and behind
+them, and the page puts them between, each from a multiple of 4096 bytes on. So the audio never passes through the memory of the app.
 
 Recording effects: `8` close the device (0) or open it (1), `9` record from arg
 seconds, `85` use the input at this place in the list, `86` beats of the next count-in (sent before `9`), `87` measure the
@@ -2126,8 +2140,11 @@ counts the time of work in `sessionStorage` instead.
 Effect `50` requests the list, `51` keeps the current project with the name from `app_version_name`, `52` restores
 a version, `53` deletes one after confirmation, `54` compares with one and `58` gives one the name from `app_version_name`, which
 pins it; an empty name lets go of it. All but the first two take the version id. For `54` the host hands the saved bytes to
-`app_version_compare(h, id: f64, json: [u8]) -> bool`, false if they cannot be read, and `app/compare_versions.blood` makes the sentences. Otherwise it answers
+`app_version_compare(h, id: f64, json: [u8]) -> bool`, false if they cannot be read, and `app/compare_versions.blood` makes the sentences, each with its track and place, for the panel in `app/what_changed.blood`. Otherwise it answers
 `app_versions` with `{ writable, rows: [{ id, time, name, tracks, clips, seconds }] }` in newest-first order.
+Effect `423` chooses a song file for `app_compare_file`. Effect `424` offers one track of the compared version (its id) or file (0): the
+host takes its JSON from `app_tracks_json`, adds the recordings that its ids meant there, and opens the chooser of a friend's tracks.
+Until **Add to song** neither the song nor the storage has any of it. See `web/what-changed.js`.
 The host formats the local date and time. A read-only tab shows the list without controls for changing it.
 
 In a writable tab, save pending edits before naming a version. If saving fails, stop.
