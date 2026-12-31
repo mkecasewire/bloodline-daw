@@ -2639,10 +2639,7 @@ function perform(effect, argument) {
     case EFFECT.micCheck: return settle(arrive(() => import('./mic-check.js')).then(({ openMicCheck }) =>
       openMicCheck(audio.context(), recorder, argument, inputRoutes().find(route => route.track === argument), inputName, runCommand)))
     case EFFECT.loudGuard:
-      settings.set('loudGuard', argument === 1)
-      audio.guard(argument === 1)
-      if (argument !== 1) heldSound.clear()
-      return
+      return void useGuard(argument === 1)
     case EFFECT.room: return argument ? rooms.here() && rooms.change(rooms.here(), { on: argument === 2 }) : settle(arrive(() => import('./room-check.js')).then(({ openRoomCheck }) =>
       openRoomCheck({ context: audio.context(), rooms, findOutput: output.refresh, inputId: inputSettings().id })))
     case EFFECT.tellFault: return settle(tellFault())
@@ -7193,6 +7190,13 @@ async function openSettingsOf(file) {
 /** Runs a job after those that wait, and resolves to what it gives. */
 const inTurn = (job) => new Promise((resolve, reject) => enqueue(() => job().then(resolve, reject)))
 
+function useGuard(on) {
+  settings.set('loudGuard', on)
+  audio.guard(on)
+  if (!on) heldSound.clear()
+  ui.exports.app_loud_guard(ui.handle, on ? 1 : 0)
+}
+
 function settingsHost() {
   return {
     settings, storage: localStorage, controls, appearance, useLanguage, useNotes, listenForKeys,
@@ -7203,6 +7207,7 @@ function settingsHost() {
       settings.set(FINGERS_KEY, mode)
       setFingers(FINGER_MODES[mode])
     },
+    useGuard,
   }
 }
 
