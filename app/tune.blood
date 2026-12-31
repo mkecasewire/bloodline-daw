@@ -242,7 +242,7 @@ priv fn draw_tune_notes(mut v: ui.View<Msg>, m: Model) {
             let w = std.f64.max(3.0, across(n.end, from, wide) - x - 1.0)
             if i == t.picked { block(mut v, x, 0.0, w, TUNE_H, rgb(MAP_VIEW)) }
             block(mut v, x, std.f64.round(TUNE_H - (n.sung - low) * one) - 4.0, w, 8.0, rgb(RULE))
-            if n.own != AS_SUNG { block(mut v, x, std.f64.round(TUNE_H - (n.target - low) * one) - 2.0, w, 4.0, rgb(ON)) }
+            if n.own != AS_SUNG { block(mut v, x, std.f64.round(TUNE_H - (n.target - low) * one) - 2.0, w, 4.0, rgb(LINK)) }
         }
         for k in 0..shown.len() {
             let i = shown[k]

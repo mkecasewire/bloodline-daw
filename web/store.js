@@ -10,7 +10,7 @@ import { startFlacConversion } from './flac-storage.js'
 import { expiredVersions, summary } from './history.js'
 import { forgetIndex, indexRows, keepIndex } from './song-search.js'
 import { brokeOver, dropLeftSteps, leaveSteps, leftSteps, sealOf } from './kept-steps.js'
-import { addSteps, bytesOf, readAudio, remakeable, tally } from './song-space.js'
+import { addSteps, bytesOf, readAudio, remakeable, tally, whyNotStored as explain } from './song-space.js'
 
 const PROJECT_KEY = 'current'
 const HISTORY_KEY = 'history'
@@ -116,10 +116,6 @@ function openDatabase() {
     request.onsuccess = () => resolve(request.result)
     request.onerror = () => reject(request.error)
   })
-}
-
-function explain(error) {
-  return error?.name === 'QuotaExceededError' ? 'the browser has no storage space left for this site' : error?.message
 }
 
 const headOf = (json) => /^{"version":(\d+)/.exec(new TextDecoder().decode(json.subarray(0, 32)))
@@ -552,9 +548,10 @@ function takeCutImport(song) {
 
 /**
  * Opens storage with the song `wanted`, or else the one used last. The optional clock returns milliseconds since the
- * epoch.
+ * epoch. `dropSounds` and `dropVideos` make room when the disk is full, and resolve to whether they deleted anything: the first
+ * what can be made again, the second the files of videos, which the person still has.
  */
-export async function openStore(report, now = Date.now, wanted, { flac, askToKeep = async () => navigator.storage?.persist?.() } = {}) {
+export async function openStore(report, now = Date.now, wanted, { flac, dropSounds, dropVideos, askToKeep = async () => navigator.storage?.persist?.() } = {}) {
   let db
   // The open song: its number, last saved JSON and history, and whether this tab may write it.
   let song = FIRST
@@ -590,6 +587,25 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
     checked.clear()
     for (const key of old.done) checked.add(key)
     converter?.schedule(usedKeys(history))
+  }
+
+  /** Does `work`, and again after each thing that gave way if the disk is full: nobody made any of these here. */
+  async function squeeze(work) {
+    const ways = [dropSounds, dropSteps, dropVideos]
+    for (;;) {
+      try {
+        return await work()
+      } catch (error) {
+        if (error?.name !== 'QuotaExceededError') throw error
+        let freed = false
+        while (!freed && ways.length) {
+          const way = ways.shift()
+          freed = await way?.()
+          if (freed && way === dropVideos) report('Storage is running low. Removed the videos kept in this browser. After a reload, a song asks for its video file again.')
+        }
+        if (!freed) throw error
+      }
+    }
   }
 
   /** Makes a song the open one, without letting go of the one before. */
@@ -660,7 +676,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
   /** Makes a new song the open one. It is not in the list until something is saved in it. */
   async function loadBlank() {
     let id = 0
-    await transaction(db, 'readwrite', (projects) => {
+    await squeeze(() => transaction(db, 'readwrite', (projects) => {
       projects.get(SONGS_KEY).onsuccess = ({ target }) => {
         const list = target.result ?? { next: FIRST + 1, last: FIRST, songs: [] }
         id = list.next++
@@ -670,13 +686,17 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
         }
         projects.put(list, SONGS_KEY)
       }
-    })
+    }))
     await load(id)
   }
 
   // A transaction sees either the entire change or none of it. Check the revision
   // under the write lock too, for browsers without Web Locks and stale tabs.
-  async function commit(change, json = current, saved) {
+  const commit = (change, json, saved) => squeeze(() => commitOnce(change, json, saved))
+
+  // A long sound whose pieces are being written. Nothing links to them before the last one is there.
+  let making
+  async function commitOnce(change, json = current, saved) {
     let next, result, failure
     try {
       await transaction(db, 'readwrite', (projects, samples, versions, tx) => {
@@ -707,6 +727,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
             list.last = song
             projects.put(list, SONGS_KEY)
             const used = usedKeys(next)
+            if (making) used.add(making)
             if (!before || [...before].some((key) => !used.has(key))) collect(projects, samples, otherSongs(list, song), used)
           } catch (error) {
             failure = error
@@ -723,13 +744,14 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
 
   // Space from an aborted transaction is not reclaimed. Commit each eviction
   // separately before retrying, always keeping the current audio and restore target.
-  async function write(change, target, json, saved) {
+  const write = (change, target, json, saved) => insist(() => commit(change, json, saved), target)
+
+  async function insist(work, target) {
     for (;;) {
       try {
-        return await commit(change, json, saved)
+        return await work()
       } catch (error) {
         if (error?.name !== 'QuotaExceededError') throw error
-        if (await dropSteps()) continue
         const oldest = history.versions.findLast((v) => !v.name && v.id !== target)
         if (!oldest) throw error
         await commit((next, versions) => remove(next, versions, [oldest.id], song))
@@ -738,14 +760,16 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
     }
   }
 
-  /** Deletes the undo steps of the open song. False if there were none. */
+  /** Deletes the undo steps of all songs. False if there were none. */
   async function dropSteps() {
     let had = false
     await transaction(db, 'readwrite', (projects) => {
-      const key = songKey(STEPS_KEY, song)
-      projects.get(key).onsuccess = ({ target }) => {
-        had = target.result !== undefined
-        if (had) projects.delete(key)
+      projects.getAllKeys().onsuccess = ({ target }) => {
+        for (const key of target.result) {
+          if (key !== STEPS_KEY && !String(key).startsWith(`${STEPS_KEY}:`)) continue
+          had = true
+          projects.delete(key)
+        }
       }
     })
     return had
@@ -966,7 +990,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
         }
         // They are worth less than anything else: without room for them, the song is saved alone.
         const added = steps?.length
-          ? await commit(change, json, saved).catch((error) => {
+          ? await commitOnce(change, json, saved).catch((error) => {
               if (error?.name !== 'QuotaExceededError') throw error
               room = false
               return write(change, undefined, json, saved)
@@ -1023,7 +1047,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
 
   async function readSteps() {
     if (!writable || !current) return
-    if (brokeOver(song)) return void (await dropSteps())
+    if (brokeOver(song)) return void (await transaction(db, 'readwrite', (projects) => projects.delete(songKey(STEPS_KEY, song))))
     let kept, keys
     await transaction(db, 'readonly', (projects, samples) => {
       projects.get(songKey(STEPS_KEY, song)).onsuccess = ({ target }) => (kept = target.result)
@@ -1131,7 +1155,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
         next.snapshot = undefined
       }, undefined, current)
     }
-    await transaction(db, 'readwrite', (projects, samples) => {
+    await squeeze(() => transaction(db, 'readwrite', (projects, samples) => {
       projects.put(late, songKey(PROJECT_KEY, from))
       projects.get(songKey(HISTORY_KEY, from)).onsuccess = ({ target }) => {
         const next = target.result
@@ -1148,7 +1172,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
         Object.assign(row, { changed: now(), ...describe(late, projects, from) })
         projects.put(target.result, SONGS_KEY)
       }
-    })
+    }))
   }
 
   /** Changes a song that is not open here, in one transaction, after `prepare`. False if another tab has it open. */
@@ -1158,13 +1182,13 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
     try {
       await alone(id, async () => {
         await prepare()
-        await transaction(db, 'readwrite', (projects, samples, versions) => {
+        await squeeze(() => transaction(db, 'readwrite', (projects, samples, versions) => {
           projects.get(SONGS_KEY).onsuccess = ({ target }) => {
             const list = target.result
             const row = list?.songs.find((x) => x.id === id)
             if (row) work(row, list, projects, samples, versions)
           }
-        })
+        }))
       })
       return true
     } catch (error) {
@@ -1360,7 +1384,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
   async function keepPieces(pieces) {
     if (!writable || !keeping) return
     try {
-      await transaction(db, 'readwrite', (_, samples) => { for (const [value, key] of pieces) samples.put(value, key) })
+      await squeeze(() => transaction(db, 'readwrite', (_, samples) => { for (const [value, key] of pieces) samples.put(value, key) }))
     } catch (error) {
       keeping = false
       report(`The recording goes on, but a crash would lose it: ${explain(error)}.`, error)
@@ -1621,12 +1645,13 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
         }
         const key = audioKey({ revision: history.revision + 1 }, id)
         const written = []
+        making = key
         try {
           for (let at = 0; at < frames; at += PIECE) {
             const piece = await assemblePiece(sides, frames, chunkFrames, readChunk, at, Math.min(PIECE, frames - at))
-            await transaction(db, 'readwrite', (_, samples) => {
+            await insist(() => squeeze(() => transaction(db, 'readwrite', (_, samples) => {
               samples.put(piece, [key, at])
-            })
+            })))
             written.push(at)
           }
           await write((next, versions, projects, samples) => {
@@ -1648,6 +1673,8 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
           } catch {}
           report(`An audio file could not be saved: ${explain(error)}. It will be missing after you close this page.`, error)
           return unsaved.has(id)
+        } finally {
+          making = undefined
         }
       })
     },
@@ -1735,10 +1762,10 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
       (projects) => projects.get(songKey(PLUGINS_KEY, id)))),
     keepPluginSounds: (id, update) => enqueue(async () => {
       if (!db || !writable || id !== song) return
-      await transaction(db, 'readwrite', (projects) => {
+      await squeeze(() => transaction(db, 'readwrite', (projects) => {
         const key = songKey(PLUGINS_KEY, id)
         projects.get(key).onsuccess = ({ target }) => projects.put(update(target.result ?? []), key)
-      })
+      })).catch((error) => { throw Error(`The finished sound of the plugins was not kept with the song: ${explain(error)}.`) })
     }),
 
     /** The saved JSON of any song. */
@@ -1768,7 +1795,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
 
     /** Adds a copy as it was last saved, with its versions, whole or not at all. Both share their audio. */
     copySong: (id) => enqueue(() =>
-      transaction(db, 'readwrite', (projects, _, versions) => {
+      squeeze(() => transaction(db, 'readwrite', (projects, _, versions) => {
         projects.get(SONGS_KEY).onsuccess = ({ target }) => {
           const list = target.result
           const row = list?.songs.find((x) => x.id === id)
@@ -1800,7 +1827,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
             next()
           }
         }
-      }).catch((error) => { throw Error(`The song was not copied: ${explain(error)}.`) })),
+      })).catch((error) => { throw Error(`The song was not copied: ${explain(error)}.`) })),
 
     /** Renames a song that is not open here. False if another tab has it open. */
     renameSong: (id, name) => enqueue(() => id !== song && changeOther(id, (row, list, projects) => {
@@ -1810,7 +1837,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
         row.name = name
         projects.put(list, SONGS_KEY)
       }
-    })),
+    }).catch((error) => { throw Error(`The song keeps its old name: ${explain(error)}.`) })),
 
     /** Deletes a song that is not open here, with its versions and the audio no other song has. False as above. */
     deleteSong: (id) => enqueue(() => id !== song && changeOther(id, (row, list, projects, samples, versions) => {

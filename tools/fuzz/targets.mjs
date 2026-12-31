@@ -491,6 +491,7 @@ const CALLS = {
     bl_wave_decode: ['wave', 'bytes', 'channel', 'out'],
     bl_wave_close: ['wave'],
     bl_resample_open: ['rate', 'rate', 'revision', 'channels', 'channel'],
+    bl_resample_loop_open: ['rate', 'rate', 'revision', 'revision'],
     bl_resample_out_frames: ['resampler'],
     bl_resample_next_frame: ['resampler'],
     bl_resample_feed: ['resampler', 'f32', 'same'],
@@ -995,7 +996,7 @@ const CALLS = {
 
 // What gives each kind of handle, and what frees it.
 const OPENERS = {
-  bl_open: 'h', open_surface: 'h', bl_wave_open: 'wave', bl_resample_open: 'resampler', bl_flac_dec_open: 'decoder', bl_flac_open: 'encoder',
+  bl_open: 'h', open_surface: 'h', bl_wave_open: 'wave', bl_resample_open: 'resampler', bl_resample_loop_open: 'resampler', bl_flac_dec_open: 'decoder', bl_flac_open: 'encoder',
   bl_flac_fdec_open: 'reader', bl_dither_open: 'dither', spectro_plan_open: 'h',
 }
 const CLOSERS = Object.fromEntries(Object.keys(OPENERS).map((name) => [name === 'open_surface' ? 'close_surface' : name.replace(/open$/, 'close'), true]))
@@ -1274,7 +1275,7 @@ function calls(name, modules, seeds) {
           const kind = OPENERS[call]
           check(!live.has(result), `${call}: gives a handle that is in use`)
           live.set(result, kind)
-          if (call === 'bl_resample_open' && args[0] === args[1]) copying.add(result)
+          if ((call === 'bl_resample_open' && args[0] === args[1]) || (call === 'bl_resample_loop_open' && args[2] === args[3])) copying.add(result)
           const slot = (slots[kind] ??= [])
           slot.push(result)
           if (kind === 'h') {

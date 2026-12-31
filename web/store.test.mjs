@@ -17,7 +17,7 @@ function browser(stores = {}) {
     now: 1700000000000, messages: [], owner: true, quota: 0, crash: Infinity,
     // How many more values the disk takes before `quota` counts.
     room: 0,
-    open: (wanted) => openStore((message) => env.messages.push(message), () => env.now, wanted),
+    open: (wanted, options) => openStore((message) => env.messages.push(message), () => env.now, wanted, options),
     audioCount: () => stores.samples.size,
     stored: () => stores,
     songCount: () => stores.project.get('songs')?.songs.length ?? 0,
@@ -1858,3 +1858,78 @@ test('steps come along when a page closes before its last change is stored, the 
   delete globalThis.localStorage
 })
 const encodeSteps = (value) => new TextEncoder().encode(JSON.stringify(value))
+
+test('what can be made again makes room for a recording under way, the videos last', async () => {
+  const env = browser()
+  const gone = []
+  // Each takes away what is there once.
+  const way = (name) => async () => !gone.includes(name) && !!gone.push(name)
+  const s = await env.open(undefined, { dropSounds: way('sounds'), dropVideos: way('videos') })
+  await s.saveProject(song('other'), undefined, kept('other'))
+  await s.newSong()
+  await s.saveProject(song('open'), undefined, kept('open'))
+  await s.rescue.begin({ at: 0, track: 1 })
+  env.quota = 1
+  await s.rescue.piece(0, [Float32Array.of(1)])
+  assert.deepEqual([gone, !!stepsOf(env), !!stepsOf(env, 2)], [['sounds'], true, true])
+  env.quota = 1
+  await s.rescue.piece(1, [Float32Array.of(2)])
+  assert.deepEqual([gone, stepsOf(env), stepsOf(env, 2), env.messages], [['sounds'], undefined, undefined, []])
+  env.quota = 1
+  await s.rescue.piece(2, [Float32Array.of(3)])
+  assert.deepEqual(gone, ['sounds', 'videos'])
+  assert.match(env.messages.join(), /^Storage is running low. Removed the videos/)
+  // Now nothing is left to give.
+  env.quota = 1
+  await s.rescue.piece(3, [Float32Array.of(4)])
+  assert.match(env.messages[1], /The recording goes on, but a crash would lose it: the browser has no storage space left/)
+  const again = await env.open(2)
+  assert.equal((await again.rescue.read()).end, 3)
+  assert.deepEqual(await again.project(), song('open'))
+})
+
+test('a long recording is whole when the disk was full at its first, a middle or its last write', async () => {
+  const frames = 3 * (1 << 19) + 5
+  const long = { rate: 48000, channels: [Float32Array.from({ length: frames }, (_, i) => i % 1000)] }
+  const readChunk = async (i) => long.channels.map((data) => data.slice(i * 65536, (i + 1) * 65536))
+  for (const room of [0, 2, 4]) {
+    const env = browser()
+    let s = await env.open()
+    // A version with a recording of its own, which goes to make room.
+    await s.putSample(1, audio(1))
+    await s.saveProject(song('old', [{ id: 1 }]))
+    await s.keepVersion()
+    await s.saveProject(song('now'))
+    Object.assign(env, { quota: 1, room })
+    assert.equal(await s.putSampleChunks(2, { rate: 48000, sides: 1, frames, chunkFrames: 65536, readChunk }), true)
+    assert.equal(env.quota, 0, `the write after ${room} was refused`)
+    assert.deepEqual(env.messages, ['Storage is running low. Removed the oldest unnamed project version.'])
+    await s.saveProject(song('now', [{ id: 2 }]))
+    s = await env.open()
+    assert.deepEqual(await s.sample(2), long, `full after ${room}`)
+  }
+})
+
+test('a refused name says so, and undo steps give way to a new song and to a switch of variants', async () => {
+  const env = browser()
+  const s = await env.open()
+  await s.saveProject(song('one'))
+  await s.newSong()
+  await s.saveProject(song('two'), undefined, kept('two'))
+  env.quota = Infinity
+  await assert.rejects(s.renameSong(1, 'new'), { message: 'The song keeps its old name: the browser has no storage space left for this site.' })
+  env.quota = 0
+  assert.deepEqual((await s.songs()).map((x) => x.name).sort(), ['one', 'two'])
+  await s.saveProject(song('two'), undefined, kept('two'))
+  await s.versions()
+  env.quota = 1
+  await s.newSong()
+  assert.equal(stepsOf(env, 2), undefined)
+  await s.saveProject(song('three'))
+  await s.tryVariant('Other')
+  await s.saveProject(song('three'), undefined, kept('three'))
+  await s.versions()
+  env.quota = 1
+  const [{ id }] = (await s.variants()).others
+  assert.equal(await s.switchVariant(id), true)
+})
