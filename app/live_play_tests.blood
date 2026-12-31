@@ -77,8 +77,8 @@ test "how fingers are told apart is chosen in the panel, which says when an inst
 
 test "the piano panel can skip lookahead without a microphone and keep a take in time" {
     let (r, track) = keyed(120.0)
-    assert r.m.song.add_effect(track, catalog.LIMITER, 0).is_some()
-    assert r.m.song.add_effect(0, catalog.LIMITER, 0).is_some()
+    assert r.m.song.add_effect(track, catalog.PITCHER, 0).is_some()
+    assert r.m.song.add_effect(0, catalog.PITCHER, 0).is_some()
     let before = r.m.song.save()
     r.redraw()
     r.press_button("Leave out effects")

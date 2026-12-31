@@ -106,28 +106,67 @@ test "input that is late, short, too long or damaged leaves silence and is never
     assert loudest(sing(mut e, 0, 1000, 128)) == 0.0
 }
 
-test "effects that look ahead can be left out, and the catalog names exactly those" {
-    for kind in catalog.EFFECTS {
-        let .Some(d) = fx.Device.new(kind, 48000.0) else { continue }
-        assert (d.latency() > 0) == catalog.looks_ahead(kind)
+test "the catalog knows how late every effect is, at every rate and in every way of working" {
+    let known = 0u64
+    for rate in [8000.0f64, 22_050.0, 44_100.0, 48_000.0, 96_000.0, 192_000.0] {
+        for kind in catalog.EFFECTS {
+            for way in 0..2u32 {
+                let settings = [x.default for x in catalog.params(kind)]
+                let .Some(d) = fx.Device.new(kind, rate.to_f32()) else { continue }
+                for i in 0..settings.len() {
+                    if catalog.sets_delay(kind, i.to_u32()) { settings[i] = way.to_f64() }
+                    let _ = d.set(i.to_u32(), settings[i])
+                }
+                assert d.latency().to_u64() == catalog.delay_frames(kind, settings, rate)
+                known += 1
+            }
+        }
     }
-    let words = with_devices(plan([1.0, 2.0], []), [(10.0, 0.0, catalog.SATURATOR), (11.0, 1.0, catalog.LIMITER), (12.0, 2.0, catalog.LIMITER)])
+    assert known > 12 * 30
+}
+
+test "effects whose delay is felt can be left out and taken back" {
+    let words = with_devices(plan([1.0, 2.0], []), [(10.0, 0.0, catalog.PITCHER), (11.0, 1.0, catalog.LIMITER), (12.0, 2.0, catalog.SPECTRAL)])
     let e = hearing(words)
     let late = e.latency()
-    assert late > 0
     let _ = sing(mut e, 0, 1000, 128)
     e.skip_late(true)
     assert e.latency() == late
-    assert e.set_plan(words) == PLAN_OK && e.latency() == 0
+    // The limiter hears only 2 ms ahead and stays.
+    assert e.set_plan(words) == PLAN_OK && e.latency() == limiter_delay()
     let _ = sing(mut e, 0, 1000, 128)
-    // The first track has only a saturator, so now it is untouched.
-    assert sing(mut e, 0, 1000, 128)[..] == voice(0, 1000).0[..]
-    words[23] = 0.0
-    assert e.set_plan(words) == PLAN_OK
-    let _ = sing(mut e, 0, 1000, 128)
+    // The first track has only a pitch shifter, so now it is untouched, and waits for the limiter.
+    assert sing(mut e, 0, 1000, 128)[limiter_delay()..] == voice(0, 1000 - limiter_delay()).0[..]
     e.skip_late(false)
     assert e.set_plan(words) == PLAN_OK && e.latency() == late
     let _ = sing(mut e, 0, 1000, 128)
+}
+
+test "an input played through a distortion comes out distorted while late effects are left out, and a take lies on the frame" {
+    let words = with_devices(plan([1.0, 2.0], [clip(1.0, 1.0, 0.0, 0.0, 100.0)]), [(10.0, 0.0, catalog.DISTORTION), (11.0, 2.0, catalog.PITCHER)])
+    let .Some(e) = Engine.new(48_000.0) else { assert false; return }
+    assert e.begin_sample(1, 1, 1) && e.write_sample(1, 0, 0, [1.0f32])
+    e.skip_late(true)
+    assert e.set_plan(words) == PLAN_OK && e.latency() == 19
+    // A take is moved by the latency that the engine reports, so the song has to be heard just that late.
+    assert e.play(0.0)
+    let (song, _) = render(mut e, 400, 128)
+    assert song.view_of().find_index({ x => x.abs() > 0.1 }) == .Some(19)
+    e.stop()
+    let _ = e.hear_on(0, 1)
+    let _ = sing(mut e, 0, 4000, 128)
+    let heard = sing(mut e, 4000, 4000, 128)
+    let given = voice(4000 - 19, 4000).0
+    // What is left when the sound that went in is taken away at its best level.
+    let both = 0.0f64
+    let alone = 0.0f64
+    let all = 0.0f64
+    for i in 0..4000u64 {
+        both += heard[i].to_f64() * given[i].to_f64()
+        alone += given[i].to_f64() * given[i].to_f64()
+        all += heard[i].to_f64() * heard[i].to_f64()
+    }
+    assert all > 1.0 && all - both * both / alone > 0.01 * all
 }
 
 test "hearing the input allocates nothing" {
@@ -142,11 +181,14 @@ test "hearing the input allocates nothing" {
     assert std.perf.heap_allocs() == before
 }
 
-test "a compressor that follows another track works on without the effects that look ahead" {
-    let words = duck_plan(true, true, true)
-    let e = duck_engine(words)
+test "a compressor that follows another track works on without the effects whose delay is felt" {
+    let words = plan([1.0, 2.0], [clip(1.0, 1.0, 0.0, 0.0, 8000.0), clip(0.0, 1.0, 1000.0, 0.0, 3000.0)])
+    words[23] = 0.0
+    let ducked = with_devices(words, [(11.0, 0.0, catalog.PITCHER), (12.0, 1.0, catalog.SPECTRAL), (13.0, 1.0, catalog.COMPRESSOR)])
+    ducked[32 + 6 * 2 + 2] = 3.0
+    let e = duck_engine(ducked)
     e.skip_late(true)
-    assert e.set_plan(words) == PLAN_OK && e.latency() == 0
+    assert e.set_plan(ducked) == PLAN_OK && e.latency() == 0
     assert e.play(0.0)
     let (l, _) = render(mut e, 4000, 128)
     assert near(l[999], 0.5) && l[2500] < 0.2

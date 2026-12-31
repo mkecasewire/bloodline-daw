@@ -84,7 +84,18 @@ priv fn as_late(d: DeviceSpec, a: [f64], b: [f64]) -> bool {
     true
 }
 
-/// Finds or makes the units of a new mix, without those that look ahead if `skips_late`, and marks the chains that differ from those of `old`.
+/// Which devices of a plan are left out for someone who plays through them.
+priv fn late_devices(p: Plan, rate: f64) -> Vec<bool> {
+    let effects = [catalog.LateEffect {
+        owner: d.owner, delay: catalog.delay_frames(d.kind, p.params[d.first..d.first + d.count], rate),
+        key: if d.key == NO_UNIT { -1 } else { d.key.to_i64() }, key_after: d.key_after,
+    } for d in p.devices]
+    let ways = [(i, p.tracks[i].out) for i in 0..p.tracks.len()]
+    for x in p.sends { ways.push((x.from, x.to)) }
+    catalog.left_out(effects, ways, p.tracks.len(), rate)
+}
+
+/// Finds or makes the units of a new mix, without those whose delay a player feels if `skips_late`, and marks the chains that differ from those of `old`.
 priv fn prepare_chains(mut m: Mix, old: Mix, mut units: Vec<Unit>, rate: f32, skips_late: bool, reaches: [Reach]) {
     let known = units.len()
     let use_map = known > 8 && m.plan.devices.len() > 8
@@ -95,8 +106,10 @@ priv fn prepare_chains(mut m: Mix, old: Mix, mut units: Vec<Unit>, rate: f32, sk
             if by_id.contains(units[i].id) { dup_ids = true } else { by_id.insert(units[i].id, i) }
         }
     }
-    for d in m.plan.devices {
-        if d.instrument {
+    let skipped = if skips_late { late_devices(m.plan, rate.to_f64()) } else { [] }
+    for row in 0..m.plan.devices.len() {
+        let d = m.plan.devices[row]
+        if d.instrument || (skips_late && skipped[row]) {
             m.slots.push(NO_UNIT)
             continue
         }
@@ -109,7 +122,7 @@ priv fn prepare_chains(mut m: Mix, old: Mix, mut units: Vec<Unit>, rate: f32, sk
             units.find_index({ u => u.id == d.id && u.kind == d.kind && as_late(d, u.values, m.plan.params[d.first..d.first + d.count]) })
         }
         if found is .Some(slot) {
-            m.slots.push(if skips_late && units[slot].device.latency() > 0 { NO_UNIT } else { slot })
+            m.slots.push(slot)
             continue
         }
         let .Some(device) = fx.Device.new(d.kind, rate) else {
@@ -119,10 +132,6 @@ priv fn prepare_chains(mut m: Mix, old: Mix, mut units: Vec<Unit>, rate: f32, sk
         let values = m.plan.params[d.first..d.first + d.count].to_vec()
         for i in 0..d.count { let _ = device.set(i.to_u32(), values[i]) }
         device.set_seed(d.id)
-        if skips_late && device.latency() > 0 {
-            m.slots.push(NO_UNIT)
-            continue
-        }
         m.slots.push(units.len())
         let line = new_line(device.latency().to_u64())
         units.push(Unit { id: d.id, kind: d.kind, values: move values, line: move line, device: move device })

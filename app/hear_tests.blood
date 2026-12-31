@@ -39,12 +39,15 @@ test "hearing follows the armed tracks and ends when the last is let go" {
     assert asked(mut r) == "190:0 8:0"
 }
 
-test "effects that look ahead are named and can be left out, but not in the middle of a take" {
+test "effects whose delay is felt are named and can be left out, but not in the middle of a take" {
     let r = ready()
     let track = r.m.song.project().tracks[0].id
-    assert r.m.song.add_effect(track, catalog.REVERB, 0).is_some() && late_effects(r.m).is_empty()
-    assert r.m.song.add_effect(track, catalog.SATURATOR, 0).is_some() && r.m.song.add_effect(0, catalog.LIMITER, 0) is .Some(limiter)
-    assert effect_list(late_effects(r.m)) == "Saturator on A and Limiter on Main"
+    let main = 0u32
+    for (at, kind) in [(track, catalog.REVERB), (track, catalog.DISTORTION), (main, catalog.LIMITER)] { assert r.m.song.add_effect(at, kind, 0).is_some() }
+    // Nobody feels these, so there is nothing to leave out.
+    assert late_effects(r.m).is_empty()
+    assert r.m.song.add_effect(track, catalog.PITCHER, 0).is_some() && r.m.song.add_effect(main, catalog.LIVE_CLEAN, 0).is_some()
+    assert effect_list(late_effects(r.m)) == "Pitch and harmony on A and Noise remover on Main"
     r.redraw()
     r.press_button("Leave out")
     assert asked(mut r) == ""
