@@ -19,7 +19,7 @@ priv const MAX_SHEET: u64 = 20000
 priv struct SheetMoment { second: f64, part: str, next: str, bars: u64, chord: str, chord_next: str, words: str, words_next: str }
 
 /// The second of a count, which one of its bar it is, and how many that bar has.
-@derive(std.Json)
+@derive(Copy, std.Json)
 priv struct SheetCount { second: f64, count: u64, many: u64 }
 
 /// One song for the large view, from its beginning to the end of its last clip.
