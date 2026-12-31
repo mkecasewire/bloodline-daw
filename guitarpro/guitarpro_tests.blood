@@ -238,11 +238,6 @@ test "damaged files are refused at every length, and others with a reason" {
             n += 7
         }
     }
-    let gpx: Vec<u8> = Vec.filled(100, 0u8)
-    gpx[0] = 'B'
-    gpx[1] = 'C'
-    gpx[2] = 'F'
-    assert (try read(gpx)) is .Err(e) && e.reason.contains(".gpx")
     assert (try read(Vec.filled(100, 7u8))) is .Err(e) && e.reason == "This is not a Guitar Pro file."
     assert (try read(Vec.filled(MAX_BYTES + 1, 0u8))) is .Err(e) && e.reason == "The file is too large."
 }

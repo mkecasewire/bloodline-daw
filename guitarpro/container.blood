@@ -1,0 +1,95 @@
+/// The container of a `.gpx` file: a small file system in sectors (`BCFS`), or the same packed bit by bit (`BCFZ`). Such a file is
+/// untrusted: sizes, places and references are checked before they are used.
+namespace guitarpro
+
+priv const SECTOR: u64 = 4096
+priv const SONG: str = "score.gpif"
+// Where the entry of a file has its name, its size and the numbers of its sectors.
+priv const NAME_AT: u64 = 4
+priv const SIZE_AT: u64 = 0x8C
+priv const SECTORS_AT: u64 = 0x94
+
+// `at` counts bits.
+priv struct Bits { data: Vec<u8>, at: u64 }
+
+// The next bit, from the highest of each byte. `.None` at the end.
+priv fn Bits.next(mut b: Bits) -> Option<u32> {
+    let at = b.at
+    if at / 8 >= b.data.len() { return .None }
+    b.at = at + 1
+    .Some((b.data[at / 8].to_u32() >> (7 - at % 8).to_u32()) & 1)
+}
+
+// A number of up to 15 bits with its highest bit first, or with its lowest.
+priv fn Bits.high(mut b: Bits, n: u32) -> Option<u32> {
+    let out: u32 = 0
+    for _ in 0..n { out = out * 2 + (b.next() ?? return .None) }
+    .Some(out)
+}
+priv fn Bits.low(mut b: Bits, n: u32) -> Option<u32> {
+    let out: u32 = 0
+    for k in 0..n { out = out | ((b.next() ?? return .None) << k) }
+    .Some(out)
+}
+
+/// The `score.gpif` in a `.gpx` file.
+priv fn song_in(data: [u8]) -> Vec<u8> fails { Refused } {
+    if data.len() > 8 && data[3] == 'Z' {
+        let plain = unpack(data)?
+        return find_song(plain)?
+    }
+    if data[3] != 'S' { fail damaged() }
+    find_song(data)?
+}
+
+// Bytes as they are and copies of earlier ones, up to the size that stands in front. A file may end before that: the last sectors
+// are often empty. If something is missing in the song itself, the reader of it says so.
+priv fn unpack(data: [u8]) -> Vec<u8> fails { Refused } {
+    let size = std.bytes.load_u32_le(data, 4).to_u64()
+    if size > MAX_BYTES { fail refuse("The file is too large.") }
+    let b = Bits { data: Vec.from_fn(data.len()) { i => data[i] }, at: 64 }
+    let out: Vec<u8> = []
+    while out.len() < size {
+        let copy = b.next() ?? break
+        if copy == 1 {
+            let width = b.high(4) ?? break
+            let back = (b.low(width) ?? break).to_u64()
+            let long = std.num.min((b.low(width) ?? break).to_u64(), back)
+            if back > out.len() { fail damaged() }
+            let from = out.len() - back
+            for k in from..from + std.num.min(long, size - out.len()) { let x = out[k]; out.push(x) }
+        } else {
+            let n = b.low(2) ?? break
+            for _ in 0..n {
+                let x = b.high(8) ?? break
+                out.push(x.to_u8())
+            }
+        }
+    }
+    if out.len() < 4 || out[0] != 'B' || out[1] != 'C' || out[2] != 'F' || out[3] != 'S' { fail damaged() }
+    out
+}
+
+// Sectors count from behind the first four bytes. One that begins with 2 describes a file.
+priv fn find_song(whole: [u8]) -> Vec<u8> fails { Refused } {
+    let data = whole[4..]
+    let at = SECTOR
+    while at + SECTORS_AT < data.len() {
+        if std.bytes.load_u32_le(data, at) == 2 && starts(data, at + NAME_AT, SONG) && data[at + NAME_AT + SONG.len()] == 0 {
+            let size = std.bytes.load_u32_le(data, at + SIZE_AT).to_u64()
+            let out: Vec<u8> = []
+            let list = at + SECTORS_AT
+            // The list of sectors ends with its own sector, so a song has less than 4 MB.
+            while out.len() < size && list + 4 <= std.num.min(at + SECTOR, data.len()) {
+                let from = std.bytes.load_u32_le(data, list).to_u64() * SECTOR
+                if from == 0 || from >= data.len() { fail damaged() }
+                for k in from..std.num.min(from + std.num.min(SECTOR, size - out.len()), data.len()) { out.push(data[k]) }
+                list += 4
+            }
+            if out.is_empty() || out.len() < size { fail damaged() }
+            return out
+        }
+        at += SECTOR
+    }
+    fail refuse("There is no song in this file.")
+}

@@ -1,4 +1,4 @@
-/// The `score.gpif` of a `.gp` file. Bars, voices, beats, notes and rhythms stand in lists of their own and name each other
+/// The `score.gpif` of a `.gp` or `.gpx` file. Bars, voices, beats, notes and rhythms stand in lists of their own and name each other
 /// by number, so that equal ones are stored once.
 namespace guitarpro
 
@@ -45,7 +45,7 @@ priv struct Player { staves: Vec<Staff>, pieces: Vec<i32>, drums: bool }
 priv struct Lists { voices: List, beats: List, notes: List, rhythms: List }
 
 priv fn read_gpif(data: [u8]) -> Score fails { Refused } {
-    let d = parse(if data[0] == 0xEF { data[3..] } else { data })?
+    let d = parse(if data.len() > 3 && data[0] == 0xEF { data[3..] } else { data })?
     let root = d.child(1, "GPIF")
     if root == 0 { fail refuse("This is not a Guitar Pro file.") }
     let score = Score {}
@@ -195,6 +195,8 @@ priv fn read_beat(d: Doc, n: u64, x: Lists, player: Player, staff: u64, mut scor
             (decimal(d.attr(whammy, "middleOffset2")), decimal(d.attr(whammy, "middleValue")))
             (decimal(d.attr(whammy, "destinationOffset")), decimal(d.attr(whammy, "destinationValue")))
         ])
+    } else if property(d, n, "WhammyBar") != 0 {
+        add_bend(d, n, "WhammyBar", mut score.parts[p].points)
     }
     let moved = score.parts[p].points.len() - points
     for id in numbers(d.word(n, "Notes")) {
@@ -222,6 +224,36 @@ priv fn add_turns(mut out: Vec<Turn>, xs: [(Option<f64>, Option<f64>)]) {
 
 priv fn part_of_bend(d: Doc, n: u64, name: str) -> Option<f64> { decimal(d.word(property(d, n, name), "Float")) }
 
+priv fn add_bend(d: Doc, n: u64, name: str, mut out: Vec<Turn>) {
+    add_turns(mut out, [
+        (part_of_bend(d, n, "${name}OriginOffset"), part_of_bend(d, n, "${name}OriginValue"))
+        (part_of_bend(d, n, "${name}MiddleOffset1"), part_of_bend(d, n, "${name}MiddleValue"))
+        (part_of_bend(d, n, "${name}MiddleOffset2"), part_of_bend(d, n, "${name}MiddleValue"))
+        (part_of_bend(d, n, "${name}DestinationOffset"), part_of_bend(d, n, "${name}DestinationValue"))
+    ])
+}
+
+// The key of General MIDI for a piece of the kit in version 6 and the way it is hit.
+priv fn kit_key(element: u64, variation: u64) -> i32 {
+    match element {
+        0 => 36
+        1 => if variation == 2 { 37 } else { 38 }
+        2 | 3 | 4 => 56
+        5 => 43
+        6 => 45
+        7 => 47
+        8 => 48
+        9 => 50
+        10 => if variation == 0 { 42 } else { 46 }
+        11 => 44
+        12 => 57
+        13 => 49
+        14 => 55
+        15 => if variation == 2 { 53 } else { 51 }
+        _ => 52
+    }
+}
+
 // `.None` for a note that has no pitch here.
 priv fn read_note(d: Doc, n: u64, player: Player, staff: u64, mut score: Score, p: u64, at: f64, length: f64, loud: f64) -> Option<Hit> {
     let x = Hit { at, length, string: staff * 8, key: -1, velocity: loud }
@@ -232,12 +264,19 @@ priv fn read_note(d: Doc, n: u64, player: Player, staff: u64, mut score: Score, 
     if player.drums {
         // Each piece of the kit has its own place, for ties.
         let piece = number(d.word(n, "InstrumentArticulation"))
-        x.key = if piece is .Some(k) && k < player.pieces.len() { player.pieces[k] } else { std.num.min(own ?? fret ?? return .None, 127).to_i32() }
+        let element = number(d.word(property(d, n, "Element"), "Element"))
+        x.key = if piece is .Some(k) && k < player.pieces.len() { player.pieces[k] } else if element is .Some(e) {
+            kit_key(e, number(d.word(property(d, n, "Variation"), "Variation")) ?? 0)
+        } else { std.num.min(own ?? fret ?? return .None, 127).to_i32() }
         x.string = x.key.to_u64()
     } else if string is .Some(s) && fret is .Some(f) && s < tuning.len() {
         x.string += s
         x.key = tuning[s] + player.staves[staff].capo + std.num.min(f, 127).to_i32()
     } else {
+        // Version 6 gives keys without a string as an octave and a step in it.
+        if own.is_none() && number(d.word(property(d, n, "Octave"), "Number")) is .Some(o) && number(d.word(property(d, n, "Tone"), "Step")) is .Some(step) {
+            own = .Some(std.num.min(o, 10) * 12 + std.num.min(step, 11))
+        }
         x.key = std.num.min(own ?? return .None, 127).to_i32()
         x.string += x.key.to_u64()
     }
@@ -254,12 +293,7 @@ priv fn read_note(d: Doc, n: u64, player: Player, staff: u64, mut score: Score, 
     }
     if property(d, n, "Bended") != 0 {
         let from = score.parts[p].points.len()
-        add_turns(mut score.parts[p].points, [
-            (part_of_bend(d, n, "BendOriginOffset"), part_of_bend(d, n, "BendOriginValue"))
-            (part_of_bend(d, n, "BendMiddleOffset1"), part_of_bend(d, n, "BendMiddleValue"))
-            (part_of_bend(d, n, "BendMiddleOffset2"), part_of_bend(d, n, "BendMiddleValue"))
-            (part_of_bend(d, n, "BendDestinationOffset"), part_of_bend(d, n, "BendDestinationValue"))
-        ])
+        add_bend(d, n, "Bend", mut score.parts[p].points)
         x.bend = from
         x.bends = score.parts[p].points.len() - from
     }

@@ -1,4 +1,4 @@
-/// Reads songs of Guitar Pro 3, 4 and 5, and the `score.gpif` of the newer `.gp` files. All times are quarter-note beats.
+/// Reads songs of Guitar Pro 3 to 6, and the `score.gpif` of the newer `.gp` files. All times are quarter-note beats.
 namespace guitarpro
 
 /// Largest file accepted, in bytes.
@@ -110,12 +110,13 @@ priv struct Score {
     quick: bool = false
 }
 
-/// Reads a `.gp3`, `.gp4` or `.gp5` file, or the `score.gpif` out of a `.gp` file.
+/// Reads a `.gp3`, `.gp4`, `.gp5` or `.gpx` file, or the `score.gpif` out of a `.gp` file.
 pub fn read(data: [u8]) -> Read fails { Refused } {
     if data.len() > MAX_BYTES { fail refuse("The file is too large.") }
     if data.len() < 32 { fail damaged() }
     if data[0] == 'B' && data[1] == 'C' && data[2] == 'F' {
-        fail refuse("Files of Guitar Pro 6 (.gpx) cannot be read. Save the song as .gp or .gp5 in Guitar Pro first.")
+        let song = song_in(data)?
+        return write_out(read_gpif(song)?)?
     }
     let score = if data[0] == '<' || data[0] == 0xEF { read_gpif(data)? } else { read_binary(data)? }
     write_out(score)?
