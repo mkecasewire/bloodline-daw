@@ -298,7 +298,7 @@ pub fn Roll.forget_view(mut r: Roll) { r.zoom = 0.0 }
 
 /// Makes another of the shown clips the one being edited; `show` follows. The view stays if the clip is in it.
 pub fn Roll.turn_to(mut r: Roll, id: u32) {
-    if !r.go_to(id) {
+    if !r.enter_clip(id) {
         r.forget_view()
         return
     }

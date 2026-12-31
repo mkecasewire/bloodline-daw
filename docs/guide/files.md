@@ -210,6 +210,19 @@ What comes along:
 Effects, arpeggios, stacked chords, controllers, slides inside notes, plugins, other automation and recordings kept inside the
 project file stay behind. A project can be up to 64 MiB when unpacked and hold 200,000 notes.
 
+## Open a tracker module
+
+Choose **Import tracker module…** in the project menu, or drop a `.mod`, `.xm`, `.it` or `.s3m` file on the window. Bloodline shows
+its length, channels, samples and what cannot come along. Choose **Import** to open it as a new song.
+
+- Every instrument that plays gets a track with its samples, loops, volumes and tuning. The volume envelopes of XM and IT become
+  attack, decay, sustain and release.
+- Slides, vibrato and chords of quick notes bend the notes, and moves of the volume become automation. A track has one pitch
+  wheel and one fader, so where notes of the same instrument overlap, these moves are left out.
+- The song plays once, up to where it would start again. The main volume begins at −6 dB, because many channels add up.
+- Tremolo, moves from left to right, filters, and notes that begin inside a sample do not carry over.
+  **What the import changed…** counts them.
+
 ## Import a DAWproject
 
 Choose **Import › Import DAWproject…** in the project menu, or drop a `.dawproject` file (or a folder containing one) on the window. Bloodline opens a preview showing the tracks, clips, length, markers, audio status, and anything left out. Choose **Import** to open it as a new song.

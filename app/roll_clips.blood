@@ -30,7 +30,7 @@ fn Roll.in_clip(mut r: Roll, i: u64, act: |mut Roll| -> ()) {
 }
 
 /// Makes another clip the active one, and leaves the view and the selection. False if it is not shown.
-fn Roll.go_to(mut r: Roll, id: u32) -> bool {
+fn Roll.enter_clip(mut r: Roll, id: u32) -> bool {
     r.typing = .None
     r.hover = .None
     cancel_roll(mut r)

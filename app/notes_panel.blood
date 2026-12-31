@@ -221,7 +221,7 @@ pub fn Model.on_notes(mut m: Model, move msg: RollMsg, move cmds: ui.Cmds<Msg>) 
         n.seen = 0
         // What is under the pointer stays there, also if the other track has other rows.
         let (pitch, y) = (n.roll.pitch_at(t.y), n.roll.y_of(n.roll.pitch_at(t.y)))
-        let _ = n.roll.go_to(id)
+        let _ = n.roll.enter_clip(id)
         if m.song.clip(id) is .Some(c) { m.name_shown_keys(mut n.roll, c.track) }
         n.roll.refit()
         n.roll.top += n.roll.y_of(pitch) - y

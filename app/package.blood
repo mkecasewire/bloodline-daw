@@ -9,6 +9,7 @@ Package {
         Dep { name: "dawproject", caps: [] },
         Dep { name: "renoise", caps: [] },
         Dep { name: "lmms", caps: [] },
+        Dep { name: "tracker", caps: [] },
         Dep { name: "ableton", caps: [] },
         Dep { name: "notes", caps: [] },
         Dep { name: "notefx", caps: [] },

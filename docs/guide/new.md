@@ -56,6 +56,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   [Writing notes](notes.md).
 - **Record a hardware synth for export.** Freeze its return, or record several in turn from the export window.
   [Record the synth](app) Read more in [Instruments](instruments.md).
+- **Open songs from trackers.** Drop a `.mod`, `.xm`, `.it` or `.s3m` file: every instrument gets a track with its own samples, ready to
+  change and mix. [Import tracker module…](app) Read more in [Files and formats](files.md).
 - **See that your Ableton track is loading.** A turning wheel appears as soon as you open a Live set and stays until the song is there. It also
   names the recording it is working on. [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
 - **Turn several tracks together.** Drag volume, pan, send or headers of chosen tracks together (hold **Alt** for one), arm them with **R**, select with **Shift+Left/Right** in the mixer, and spread pans with **Even spread**. Read more in [Mixing](mixing.md).
