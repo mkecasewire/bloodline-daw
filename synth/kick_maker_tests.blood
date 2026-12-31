@@ -136,3 +136,66 @@ test "the time for a full chord of kicks beside the Synth" {
         assert i.voices() == 8
     }
 }
+
+// Level in LUFS of four hits in two seconds, seconds until 40 dB below the peak, pitch of the last two waves before 14 dB below it as a key,
+// and the strongest of 56 bands, eight to an octave from 20 Hz on, in octaves.
+priv fn kick_measures(index: u32) -> [f64; 4] {
+    let .Some(sound) = catalog.preset(KICK, index) else { assert false; return [0.0; 4] }
+    let i = make(KICK, 48_000.0)
+    for k in 0..sound.values.len() { assert i.set(k.to_u32(), sound.values[k]) }
+    let both: Vec<f32> = []
+    for _ in 0..4 {
+        assert i.note_on(36, 0.8)
+        let (l, r) = play_stereo(mut i, [], 24_000)
+        for k in 0..l.len() { both.push(l[k]); both.push(r[k]) }
+    }
+    let loud = audio.measure_lufs(both, 48_000).integrated_lufs.to_f64()
+    let _ = play(mut i, [], 4 * 48_000)
+    assert !i.active() && i.note_on(36, 0.8)
+    let xs = play(mut i, [], 4 * 48_000)
+    let least = peak(xs) / 100.0
+    let end = xs.len()
+    while end > 1 && xs[end - 1].abs() < least { end -= 1 }
+    let rising: Vec<f64> = []
+    let last = end
+    while last > 1 && xs[last - 1].abs() < 20.0 * least { last -= 1 }
+    for k in 1..last { if xs[k - 1] < 0.0 && xs[k] >= 0.0 { rising.push(k.to_f64() - (xs[k] / (xs[k] - xs[k - 1])).to_f64()) } }
+    let n = rising.len()
+    let hz = if n >= 3 { 2.0 * 48_000.0 / (rising[n - 1] - rising[n - 3]) } else { 1.0 }
+    // Every eighth frame will do below 3,000 Hz, once the frames between are added to it.
+    let thin: Vec<f32> = []
+    for k in 0..6_000u64 {
+        let sum = 0.0f32
+        for x in xs[8 * k..8 * k + 8] { sum += x / 8.0 }
+        thin.push(sum)
+    }
+    let best = (0.0f64, 0.0f64)
+    for k in 0..56u64 {
+        let place = k.to_f64() / 8.0
+        let level = 0.0f64
+        for part in 0..8u64 {
+            let x = level_at(thin, 20.0 * std.f64.exp2(place + (part.to_f64() - 3.5) / 64.0), 6_000.0)
+            level += x * x
+        }
+        if level > best.1 { best = (place, level) }
+    }
+    [loud, end.to_f64() / 48_000.0, 69.0 + 12.0 * std.f64.log2(hz / 440.0), best.0]
+}
+
+@timeout(ms: 120000)
+test "no two kicks are close in level, length, last pitch and strongest tone at once" {
+    let all: Vec<[f64; 4]> = []
+    let near: Vec<str> = []
+    for index in 0..catalog.preset_count(KICK) {
+        let m = kick_measures(index)
+        let name = if catalog.preset(KICK, index) is .Some(p) { p.name.clone() } else { "" }
+        let _ = dbg("| $name | ${m[0]} | ${m[1]} | ${m[2]} | ${20.0 * std.f64.exp2(m[3])} |")
+        // 1 dB, a fifth of the length, a semitone and a quarter of an octave. The first 18 are from before.
+        for k in 0..all.len() {
+            let o = all[k]
+            if index >= 18 && (m[0] - o[0]).abs() < 1.0 && std.f64.abs(std.f64.ln(m[1] / o[1])) < 0.2 && (m[2] - o[2]).abs() < 1.0 && (m[3] - o[3]).abs() < 0.25 { near.push("$k and $index") }
+        }
+        all.push(m)
+    }
+    assert near == []
+}

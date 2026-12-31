@@ -19,3 +19,11 @@ test "a step skips the gaps between Drip Synth sounds, and a slider never lands 
     for i in 0..2001 { assert sound.accepts(s.at(i.to_f64() / 2000.0)) }
     assert s.fitted(100.0) == 15.0 && s.fitted(200.4) == 272.0 && s.fitted(-3.0) == 0.0 && s.fitted(9999.0) == 753.0
 }
+
+test "24 sounds of Drip Synth come first in a list, two of each family, and every other one after them" {
+    let order = shown_order(DRIP, preset_count(DRIP))
+    for k in 0..24u64 { assert DRIP_SOUNDS[order[k].to_u64()].family.to_u64() == k / 2 && DRIP_SOUNDS[order[k].to_u64()].number == DRIP_FIRST[k] }
+    let sorted = order.clone()
+    sorted.sort_by { a, b => a.cmp(b) }
+    assert sorted == [i for i in 0..preset_count(DRIP)] && shown_order(DRUMS, 9) == [i for i in 0..9u32]
+}
