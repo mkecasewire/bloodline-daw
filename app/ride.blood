@@ -46,6 +46,8 @@ pub struct Riding {
     follow: bool = false
     above: f64 = 0.0
     keep: bool = false
+    /// Has no panel and gives the clips their lines by itself, for "Even out again".
+    at_once: bool = false
 }
 
 // The ends of a slider and one step on it.
@@ -120,7 +122,7 @@ priv fn end_ride(mut m: Model) {
 // Escape, a click beside the panel or a change of the clips ends it.
 priv fn check_ride(mut m: Model) {
     if m.riding.of.is_empty() { return }
-    let same = m.menu is .Ride && !m.taking() && m.riding.of.view_of().all({ x => m.song.clip(x.id) is .Some(c) && c == x })
+    let same = (m.menu is .Ride || m.riding.at_once) && !m.taking() && m.riding.of.view_of().all({ x => m.song.clip(x.id) is .Some(c) && c == x })
     if !same { end_ride(mut m) }
 }
 
@@ -159,6 +161,7 @@ priv fn take_levels(mut m: Model, clip: u32, levels: [f32]) -> bool {
     if m.riding.levels.len() < m.riding.of.len() { return true }
     m.riding.listens = false
     plan_ride(mut m)
+    if m.riding.at_once { finish_ride_again(mut m) }
     true
 }
 

@@ -116,6 +116,8 @@ pub fn commands_on(m: Model, id: u32) -> Vec<Command> {
     if m.ruler.shows_seconds() {
         all.push(Command { name: "Grid: 1 second", msg: .SetSnapSeconds })
     }
+    // Last, so that what people know stays where it is in the search.
+    all.append_move(quick_commands(id))
     all
 }
 

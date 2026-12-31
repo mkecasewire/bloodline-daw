@@ -102,6 +102,17 @@ In the mixer, **F2**, **Ctrl+D**, **Delete**, **Backspace** and the menu keys
 act on the selected track. With a mixer strip in focus, use **Left** or
 **Right** to step between tracks. Press **Enter** or double-click its name to rename it.
 
+### Commands that act at once
+
+Some commands open no panel and work on all selected clips or tracks. Press **Ctrl+K** and type a part of their name. None has a
+key of its own. Each is one step to undo.
+
+- **Clips:** 1 or 3 dB louder or quieter, peaks to −1 dB, fades of 5, 20 or 100 ms at the start, the end or both, a crossfade with
+  the next clip, a semitone or an octave up or down, reverse, one of the twelve colours, and a cut at the start marker on all tracks.
+- **Tracks:** 1 dB louder or quieter, pan to the middle, and the first eight effects on or off.
+- **Again:** **Clean up again**, **Correct pitch again** and **Even out again** do what these panels did last, on the clips selected
+  now. The line at the bottom says which settings they used. After you reload the page, these are the usual ones.
+
 ## Move around the song
 
 | Shortcut | What happens |

@@ -1,0 +1,308 @@
+/// Commands that act at once on all chosen clips or tracks, without a panel and as one undo step. They are found with the search and
+/// can be part of one key for several commands. Reverse and the peaks to −1 dB let the worker of `sound_edit.blood` make one clip after
+/// the other, and place all of them at the end. "Again" uses the settings that a panel had last.
+namespace app
+
+/// What a quick command does. The tracks are the chosen ones, or `id` if it is none of them.
+@derive(Copy)
+pub enum QuickMsg {
+    Louder { db: f64 }
+    Fade { ms: f64, start: bool, end: bool }
+    Blend
+    Pitch { by: i32 }
+    CutAll
+    Reverse
+    Peaks
+    TrackLouder { id: u32, db: f64 }
+    PanMiddle { id: u32 }
+    Effect { id: u32, ix: u64 }
+    CleanAgain
+    TuneAgain
+    RideAgain
+}
+
+/// A recording that the worker made for a clip, and the part of it that the clip plays.
+@derive(Copy)
+priv struct QuickPart { sample: u32, offset: f64, dur: f64 }
+
+/// An edit of several clips. The clips are as they were when it began. Without any, nothing is under way.
+pub struct QuickWork {
+    clips: Vec<session.Clip> = []
+    made: Vec<QuickPart> = []
+    // Whether the host has begun with the present clip.
+    heard: bool = false
+}
+
+/// The commands of this file, with those for tracks aimed at one of them.
+priv fn quick_commands(id: u32) -> Vec<Command> {
+    let all: Vec<Command> = []
+    for db in [1.0f64, 3.0] {
+        for (sign, word) in [(1.0f64, "louder"), (-1.0, "quieter")] {
+            all.push(Command { name: "Clips ${short_number(db, 0)} dB $word", msg: .Quick { msg: .Louder { db: sign * db } }, needs: .AudioClips, lanes: true, words: "gain volume level" })
+        }
+    }
+    all.push(Command { name: "Peaks of the clips to −1 dB", msg: .Quick { msg: .Peaks }, needs: .AudioClips, lanes: true, words: "normalise normalize" })
+    for ms in [5.0f64, 20.0, 100.0] {
+        for (start, end, place) in [(true, false, "at the start"), (false, true, "at the end"), (true, true, "at both ends")] {
+            all.push(Command { name: "Fade of ${short_number(ms, 0)} ms $place", msg: .Quick { msg: .Fade { ms, start, end } }, needs: .AudioClips, lanes: true })
+        }
+    }
+    all.push(Command { name: "Crossfade clips with the next", msg: .Quick { msg: .Blend }, needs: .AudioClips, lanes: true, words: "blend" })
+    for (by, name) in [(1i32, "a semitone up"), (-1, "a semitone down"), (12, "an octave up"), (-12, "an octave down")] {
+        all.push(Command { name: "Clips $name", msg: .Quick { msg: .Pitch { by } }, needs: .Clips, lanes: true, words: "pitch transpose" })
+    }
+    all.push(Command { name: "Reverse all chosen clips", msg: .Quick { msg: .Reverse }, needs: .AudioClips, lanes: true, words: "backwards" })
+    all.push(Command { name: "Cut all tracks at the start marker", msg: .Quick { msg: .CutAll }, lanes: true, words: "split" })
+    for colour in 0..12 {
+        all.push(Command { name: "Clip colour ${colour + 1}", msg: .ClipColour { colour: .Some(colour.to_u32()) }, needs: .Clips, lanes: true })
+    }
+    all.push(Command { name: "Tracks 1 dB louder", msg: .Quick { msg: .TrackLouder { id, db: 1.0 } }, needs: .Track, track: true, words: "gain volume level" })
+    all.push(Command { name: "Tracks 1 dB quieter", msg: .Quick { msg: .TrackLouder { id, db: -1.0 } }, needs: .Track, track: true, words: "gain volume level" })
+    all.push(Command { name: "Pan tracks to the middle", msg: .Quick { msg: .PanMiddle { id } }, needs: .Track, track: true, words: "centre center" })
+    for ix in 0..8 {
+        all.push(Command { name: "Effect ${ix + 1} of the track on or off", msg: .Quick { msg: .Effect { id, ix } }, needs: .Track, track: true, words: "bypass" })
+    }
+    all.push(Command { name: "Hear yourself on or off", msg: .HearInput, words: "monitoring" })
+    all.push(Command { name: "Clean up again", msg: .Quick { msg: .CleanAgain }, needs: .AudioClips, lanes: true, words: "noise hum clicks" })
+    all.push(Command { name: "Correct pitch again", msg: .Quick { msg: .TuneAgain }, needs: .AudioClips, lanes: true, words: "tune" })
+    all.push(Command { name: "Even out again", msg: .Quick { msg: .RideAgain }, needs: .AudioClips, lanes: true, words: "level voice" })
+    all
+}
+
+priv fn on_quick(mut m: Model, msg: QuickMsg) {
+    if m.drag.is_some() { return }
+    m.finish_edit()
+    m.notice = ""
+    match msg {
+        .Louder { db } => {
+            // Worked out first: linked copies follow each other, and none may get it twice.
+            let all = [(id, c.gain * std.f64.pow(10.0, db / 20.0)) for id in picked_audio_clips(m) if m.song.clip(id) is .Some(c)]
+            m.song.begin()
+            for (id, gain) in all { let _ = m.song.set_clip_gain(id, gain) }
+            m.song.commit()
+        }
+        .Fade { ms, start, end } => {
+            let all = picked_audio_clips(m)
+            m.song.begin()
+            for id in all {
+                if start { let _ = set_fade_seconds(mut m, id, false, ms / 1000.0) }
+                if end { let _ = set_fade_seconds(mut m, id, true, ms / 1000.0) }
+            }
+            m.song.commit()
+        }
+        .Blend => blend_with_next(mut m)
+        .Pitch { by } => move_pitch(mut m, by)
+        .CutAll => {
+            let all = [c.id for c in m.song.project().clips]
+            let made = m.song.split_clips(all, m.marker)
+            if made.is_empty() { m.notice = "No clip lies under the start marker." }
+        }
+        .Reverse => quick_edit(mut m, "Reverse", "{\"edit\":\"Reverse\"}", "Reversing…")
+        .Peaks => quick_edit(mut m, "Normalise", "{\"edit\":\"Normalise\",\"loudness\":false,\"target\":-1.0}", "Peaks to −1 dB…")
+        .TrackLouder { id, db } => {
+            m.song.begin()
+            for x in m.along(id) { if m.song.track(x) is .Some(t) { let gain = t.gain; let _ = m.song.set_track_gain(x, gain * std.f64.pow(10.0, db / 20.0)) } }
+            m.song.commit()
+        }
+        .PanMiddle { id } => {
+            m.song.begin()
+            for x in m.along(id) { let _ = m.song.set_track_pan(x, 0.0) }
+            m.song.commit()
+        }
+        .Effect { id, ix } => switch_effect(mut m, id, ix)
+        .CleanAgain => clean_again(mut m)
+        .TuneAgain => tune_again(mut m)
+        .RideAgain => ride_again(mut m)
+    }
+    m.stale = true
+}
+
+priv fn blend_with_next(mut m: Model) {
+    let done = session.Blend.Apart
+    let some = false
+    m.song.begin()
+    for id in picked_audio_clips(m) {
+        let .Some(next) = m.song.neighbour(id, true) else { continue }
+        done = m.song.crossfade(id, next, session.CROSSFADE_S)
+        if done is .Done { some = true }
+    }
+    m.song.commit()
+    if !some { m.notice = if done is .Apart { "Select an audio clip that touches the next one on its track." } else { blend_notice(done) } }
+}
+
+priv fn move_pitch(mut m: Model, by: i32) {
+    let sounds: Vec<(u32, f64)> = []
+    let written: Vec<(u32, Vec<notes.Note>)> = []
+    for id in m.picked {
+        if m.song.clip_notes(id) is .Some(all) {
+            if all.any({ n => n.pitch + by < 0 || n.pitch + by > 127 }) { m.notice = "Some notes would leave the keyboard. Nothing was changed."; return }
+            written.push((id, [notes.Note { pitch: n.pitch + by, ..n.clone() } for n in all]))
+        } else if m.song.clip(id) is .Some(c) { sounds.push((id, c.pitch + by.to_f64())) }
+    }
+    m.song.begin()
+    for (id, pitch) in sounds { let _ = m.song.set_clip_pitch(id, pitch) }
+    if !written.is_empty() { let _ = m.song.set_notes_of(written) }
+    m.song.commit()
+}
+
+// All chosen tracks go where the first of them that has this effect goes.
+priv fn switch_effect(mut m: Model, id: u32, ix: u64) {
+    let all: Vec<u32> = []
+    let on = false
+    for x in m.along(id) {
+        if m.song.track(x) is .Some(t) && ix < t.effects.len() {
+            if all.is_empty() { on = !t.effects[ix].on }
+            all.push(t.effects[ix].id)
+        }
+    }
+    if all.is_empty() { m.notice = "The track has no effect ${ix + 1}."; return }
+    m.song.begin()
+    for x in all { let _ = m.song.set_device_on(x, on) }
+    m.song.commit()
+    if on { m.notice = room_warning(m) }
+}
+
+// Several clips, one after the other
+
+priv fn quick_edit(mut m: Model, tool: str, settings: str, notice: str) {
+    let clips: Vec<session.Clip> = []
+    for id in picked_audio_clips(m) {
+        let .Some(c) = m.song.clip(id) else { continue }
+        // A linked copy that shows the same part follows by itself.
+        if c.link.is_some() && clips.view_of().any({ x => x.link == c.link && x.offset == c.offset && x.dur == c.dur }) { continue }
+        clips.push(c.to_owned())
+    }
+    if clips.is_empty() { m.notice = "Select audio clips first."; return }
+    start_tool_on(mut m, clips[0].id, .None, tool, settings)
+    m.tool.at_once = m.tool.clip != 0
+    m.quick = QuickWork { clips: move clips }
+    m.notice = notice.clone()
+}
+
+/// Whether the clips that an edit of several works on still play what they did when it began.
+priv fn quick_same(m: Model) -> bool {
+    m.quick.clips.view_of().all({ x => m.song.clip(x.id) is .Some(c) && c.sample == x.sample && c.offset == x.offset && c.dur == x.dur })
+}
+
+/// Forgets an edit of several clips and the recordings that were made for it but are not in the song.
+priv fn drop_quick(mut m: Model) {
+    let old = std.mem.replace(mut m.quick, QuickWork {})
+    for p in old.made { let _ = m.drop_file(p.sample) }
+}
+
+/// Follows the work on one of several clips, and asks for its result. False if no such work is under way.
+priv fn quick_progress(mut m: Model, progress: f64) -> bool {
+    if m.quick.clips.is_empty() { return false }
+    // The end of the work on the clip before.
+    if progress < 0.0 && !m.quick.heard { return true }
+    m.quick.heard = true
+    // It failed, and the host has said why, or its result came back because it could not be used.
+    if progress < 0.0 || (progress == 1.0 && m.tool.applying) { cancel_tool(mut m); return true }
+    m.tool.progress = progress
+    if progress == 1.0 {
+        m.tool.applying = true
+        m.ask(67, 1.0)
+    }
+    true
+}
+
+/// Keeps the result for one of several clips. After the last one all are placed. `.None` if no such work is under way.
+priv fn take_quick(mut m: Model, clip: u32, sample: u32, offset: f64, dur: f64) -> Option<bool> {
+    let i = m.quick.made.len()
+    if m.quick.clips.is_empty() { return .None }
+    if i >= m.quick.clips.len() || m.quick.clips[i].id != clip || !quick_same(m) { return .Some(false) }
+    if i + 1 < m.quick.clips.len() { m.quick.made.push(QuickPart { sample, offset, dur }); return .Some(true) }
+    let parts = m.quick.made.clone()
+    parts.push(QuickPart { sample, offset, dur })
+    let turn = m.tool.request.contains("\"edit\":\"Reverse\"")
+    m.song.begin()
+    for k in 0..parts.len() {
+        let id = m.quick.clips[k].id
+        if !m.song.replace_audio(id, parts[k].sample, parts[k].offset, parts[k].dur) { m.song.cancel(); return .Some(false) }
+        if turn { let _ = m.song.turn_line(id) }
+    }
+    m.song.commit()
+    m.quick = QuickWork {}
+    .Some(true)
+}
+
+/// Starts the worker for the next of several clips. False if there is none left.
+priv fn next_quick(mut m: Model) -> bool {
+    let i = m.quick.made.len()
+    if i == 0 || i >= m.quick.clips.len() { return false }
+    let work = std.mem.replace(mut m.quick, QuickWork {})
+    let (was, id) = (m.tool.clip, work.clips[i].id)
+    // Only the number of the clip and the name of its track differ.
+    let request = m.tool.request.replace("\"clip\":$was,", "\"clip\":$id,")
+    let c: view session.Clip = work.clips[i]
+    m.tool = ToolPanel { clip: id, sample: c.sample, offset: c.offset, dur: c.dur, request: move request, progress: 0.0, at_once: true }
+    m.quick = QuickWork { clips: work.clips.clone(), made: work.made.clone() }
+    m.ask(67, 0.0)
+    true
+}
+
+// Again, with the settings of the last time
+
+// Closes the panel that was about to open. The tool goes on by itself, and says at the end what `say` says.
+priv fn go_on_alone(mut m: Model, say: str) {
+    if m.tool.clip == 0 { return }
+    m.menu = .None
+    m.tool.menu = .None
+    m.tool.at_once = true
+    m.tool.say = say.clone()
+    m.notice = "$say…"
+}
+
+/// What to say once a tool without a panel has placed its result: what it said itself, or the settings that it used.
+priv fn last_words(m: Model) -> str {
+    if m.tool.say.is_empty() { return "" }
+    if m.notice.is_empty() || m.notice == "${m.tool.say}…" { "${m.tool.say}. Done." } else { m.notice.clone() }
+}
+
+priv fn clean_again(mut m: Model) {
+    let why = refused_choice(m)
+    if !why.is_empty() { m.notice = why; return }
+    // A place that holds only noise was marked in another clip.
+    m.cleanup.place = .None
+    run_cleanup(mut m)
+    let name = FAULTS[fault_index(m.cleanup.fault)].1
+    go_on_alone(mut m, "Clean up again: $name, ${short_number(strength(m.cleanup) * 100.0, 0)}%")
+}
+
+priv fn tune_again(mut m: Model) {
+    let why = refused_choice(m)
+    if !why.is_empty() { m.notice = why; return }
+    // Those moved by hand were of another clip.
+    m.tune.notes = []
+    m.tune.picked = 0
+    run_tune(mut m)
+    let scale = if m.tune.scale == 0 { "all notes" } else { "${m.tone(m.tune.root.to_i32())} ${ROLL_SCALES[m.tune.scale - 1].0}" }
+    go_on_alone(mut m, "Correct pitch again: $scale, strength ${m.tune.strength}%, ${TUNE_SPEEDS[m.tune.speed].0.lower()}")
+}
+
+priv fn ride_again(mut m: Model) {
+    open_ride(mut m, 0)
+    if m.riding.of.is_empty() { return }
+    m.menu = .None
+    m.riding.at_once = true
+    m.notice = "${ride_settings(m.riding)}…"
+}
+
+priv fn ride_settings(x: Riding) -> str {
+    "Even out again: closeness ${short_number(x.close * 100.0, 0)}%, a new level every ${short_number(x.hold, 0)} s, at most ${short_number(x.most, 0)} dB"
+}
+
+/// Places the lines of "Even out again" once the clips have been heard.
+priv fn finish_ride_again(mut m: Model) {
+    let used = ride_settings(m.riding)
+    if !ride_changes(m.riding) {
+        let none = m.riding.result.is_none()
+        end_ride(mut m)
+        m.notice = if none { "No voice was found in these clips." } else { "$used. There was nothing to change." }
+        return
+    }
+    let r = m.riding.result.clone()
+    let before = m.song.project().clips.clone()
+    apply_ride(mut m)
+    if r is .Some(x) && m.song.project().clips != before { m.notice = "$used. ${ride_result(x, false)}" }
+}

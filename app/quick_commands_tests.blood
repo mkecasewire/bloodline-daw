@@ -1,0 +1,152 @@
+/// Commands that act at once, run as the search does. The tests play the host's part.
+namespace app;
+
+// Runs the command with exactly this name, and looks that nothing more is needed for it and that no panel opened.
+priv fn quick(mut r: Rig, name: str) {
+    let found = [(c.msg.clone(), missing(r.m, c.needs)) for c in commands(r.m) if c.name == name]
+    assert found.len() == 1 && found[0].1 == ""
+    let _ = on(mut r.m, found[0].0.clone(), ui.Cmds.new())
+    assert r.m.menu is .None
+}
+
+priv fn quick_clips() -> Rig {
+    let r = Rig.new()
+    r.m.picked = [c.id for c in r.m.song.project().clips]
+    r
+}
+
+priv fn near_gain(a: f64, db: f64) -> bool { (a - std.f64.pow(10.0, db / 20.0)).abs() < 1e-9 }
+
+// One step goes back to the song from before, and one forward to it.
+priv fn assert_one_step(mut r: Rig, before: session.Project) {
+    let after = r.m.song.project().to_owned()
+    assert after != before && r.m.song.undo() && r.m.song.project() == before
+    assert r.m.song.redo() && r.m.song.project() == after
+}
+
+test "quick commands come last in the table and every name is there once" {
+    let all = [c.name.clone() for c in commands(Rig.new().m)]
+    assert all[all.len() - 1] == "Even out again"
+    for c in quick_commands(1) { assert c.keys == "" && [1u64 for x in all if x == c.name].len() == 1 }
+}
+
+test "level, fades, pitch and colour change all chosen clips in one step each" {
+    let r = quick_clips()
+    // Linked copies follow each other and get it once.
+    let _ = r.m.song.duplicate_linked([r.m.picked[2]])
+    r.m.picked = [c.id for c in r.m.song.project().clips]
+    let old = r.m.song.project().to_owned()
+    quick(mut r, "Clips 3 dB louder")
+    assert r.m.song.project().clips.view_of().all({ c => near_gain(c.gain, 3.0) })
+    assert_one_step(mut r, old)
+    old = r.m.song.project().to_owned()
+    quick(mut r, "Fade of 20 ms at both ends")
+    assert r.m.song.project().clips.view_of().all({ c => (c.fade_in - 0.02).abs() < 1e-9 && (c.fade_out - 0.02).abs() < 1e-9 })
+    assert_one_step(mut r, old)
+    old = r.m.song.project().to_owned()
+    quick(mut r, "Clips a semitone down")
+    assert r.m.song.project().clips.view_of().all({ c => c.pitch == -1.0 })
+    assert_one_step(mut r, old)
+    quick(mut r, "Clip colour 3")
+    assert r.m.song.project().clips.view_of().all({ c => c.colour == .Some(2) })
+}
+
+test "clips are cut on all tracks and blend with the next" {
+    let r = quick_clips()
+    r.m.marker = 2.0
+    let old = r.m.song.project().to_owned()
+    quick(mut r, "Cut all tracks at the start marker")
+    assert r.m.song.project().clips.len() == 4
+    assert_one_step(mut r, old)
+    let first = [c.id for c in r.m.song.project().clips if c.start == 0.0]
+    r.m.picked = first.clone()
+    quick(mut r, "Crossfade clips with the next")
+    assert r.m.song.clip(first[0]) is .Some(c) && c.cross_out > 0.0
+    r.m.picked = [c.id for c in r.m.song.project().clips if c.start == 8.0]
+    quick(mut r, "Crossfade clips with the next")
+    assert r.m.notice.contains("touches the next")
+}
+
+test "level, pan and effects change all chosen tracks" {
+    let r = Rig.new()
+    let ids = [t.id for t in r.m.song.project().tracks]
+    for id in ids {
+        assert r.m.song.set_track_pan(id, 0.5)
+        assert r.m.song.add_effect(id, catalog.EFFECTS[0], 0).is_some()
+    }
+    r.m.track = .Some(ids[0])
+    r.m.on_track = true
+    r.m.choose_more(ids[1], true)
+    let old = r.m.song.project().to_owned()
+    quick(mut r, "Tracks 1 dB quieter")
+    assert r.m.song.project().tracks.view_of().all({ t => near_gain(t.gain, -1.0) })
+    assert_one_step(mut r, old)
+    quick(mut r, "Pan tracks to the middle")
+    quick(mut r, "Effect 1 of the track on or off")
+    assert r.m.song.project().tracks.view_of().all({ t => t.pan == 0.0 && !t.effects[0].on })
+    quick(mut r, "Effect 2 of the track on or off")
+    assert r.m.notice.contains("no effect 2")
+}
+
+// The worker's result for the present clip.
+priv fn quick_result(mut r: Rig) {
+    job_progress(mut r.m, 0.0)
+    job_progress(mut r.m, 1.0)
+    let clip = r.m.tool.clip
+    assert r.m.tool.applying && job_request(r.m).contains("\"clip\":$clip,")
+    let made = sample(mut r.m, "Made", 2.0)
+    assert take_result(mut r.m, clip, made, 0.0, 2.0)
+    if !next_quick(mut r.m) { close_tool(mut r.m) }
+}
+
+test "reverse works through all chosen clips and is one step, and leaves nothing if one fails" {
+    let r = quick_clips()
+    let old = r.m.song.project().to_owned()
+    let files = r.m.song.samples().len()
+    quick(mut r, "Reverse all chosen clips")
+    quick_result(mut r)
+    assert r.m.song.project() == old
+    // The host's end of the work on the first, and then the second fails.
+    job_progress(mut r.m, -1.0)
+    assert r.m.tool.clip == r.m.picked[1]
+    job_progress(mut r.m, 0.0)
+    job_progress(mut r.m, -1.0)
+    assert r.m.tool.clip == 0 && r.m.song.project() == old && r.m.song.samples().len() == files
+
+    quick(mut r, "Peaks of the clips to −1 dB")
+    assert job_request(r.m).contains("\"target\":-1.0")
+    for _ in 0..3 { quick_result(mut r) }
+    assert r.m.tool.clip == 0 && r.m.song.project().clips.view_of().all({ c => c.sample != old.clips[0].sample })
+    assert_one_step(mut r, old)
+}
+
+test "again takes the settings of the last time, opens no panel and says what they were" {
+    let r = quick_clips()
+    r.m.picked = [r.m.picked[0]]
+    let old = r.m.song.project().to_owned()
+    r.m.cleanup.fault = .Hum
+    r.m.cleanup.strengths[1] = 0.6
+    quick(mut r, "Clean up again")
+    assert job_request(r.m).contains("\"kind\":\"hum\",\"amount\":0.6")
+    job_progress(mut r.m, 1.0)
+    assert r.m.tool.applying && last_words(r.m) == "Clean up again: Hum, 60%. Done."
+    let made = sample(mut r.m, "Made", 2.0)
+    assert take_result(mut r.m, r.m.tool.clip, made, 0.0, 2.0)
+    close_tool(mut r.m)
+    assert_one_step(mut r, old)
+    r.m.tune.strength = 70
+    quick(mut r, "Correct pitch again")
+    assert job_request(r.m).contains("\"strength\":0.7") && r.m.notice.contains("strength 70%")
+}
+
+test "even out again gives the clips their lines without a panel" {
+    let (r, id) = singer()
+    r.m.picked = [id]
+    r.m.riding.most = 9.0
+    let old = r.m.song.project().to_owned()
+    quick(mut r, "Even out again")
+    r.redraw()
+    assert take_levels(mut r.m, id, voice()) && r.m.menu is .None && r.m.riding.of.is_empty()
+    assert r.m.notice.contains("at most 9 dB") && r.m.song.clip(id) is .Some(c) && !c.line.is_empty()
+    assert_one_step(mut r, old)
+}
