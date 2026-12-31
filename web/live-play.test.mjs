@@ -13,7 +13,7 @@ function rig(t) {
   names.forEach((name, i) => Object.defineProperty(globalThis, name, { configurable: true, value: globals[i] }))
   const played = []
   const notes = []
-  const seen = { pedals: [], keys: [], devices: [], problems: [], wheels: [], pedal: [], moves: [], gone: [], heard: [] }
+  const seen = { pedals: [], keys: [], devices: [], problems: [], wheels: [], pedal: [], moves: [], gone: [], heard: [], lifts: [] }
   // The context's clock is a second behind that of the page.
   const context = { state: 'running', currentTime: 0, getOutputTimestamp: () => ({ contextTime: 1, performanceTime: 2000 }) }
   const live = createLivePlay({
@@ -30,6 +30,7 @@ function rig(t) {
     hardwarePedal: (...values) => seen.pedals.push(values),
     onNote: (note) => notes.push(note),
     onWheels: (move) => seen.moves.push(move),
+    onLift: ({ pitch, up }) => seen.lifts.push(`${pitch} ${up ? 'up' : 'down'}`),
     onKeys: (keys) => seen.keys.push(keys),
     onDevices: (devices) => seen.devices.push(devices),
     onGone: (names) => seen.gone.push(names),
@@ -103,6 +104,28 @@ test('a MIDI keyboard plays without the switch, with its pedal, and ends when it
   access.onstatechange({ timeStamp: 3000 })
   assert.deepEqual(take(), ['3 62 1 true', '3 62 0 false'])
   assert.deepEqual(seen.devices.at(-1), [])
+})
+
+test('a key that goes up under the pedal is told at once, when no other keyboard holds it', async (t) => {
+  const { live, midi, key, seen } = rig(t)
+  live.setTrack(3)
+  await live.useMidi()
+  live.useKeys(true)
+  midi([0xb0, 64, 127])
+  midi([0x90, 60, 127])
+  key('keydown', 'KeyA')
+  midi([0x80, 60, 0])
+  assert.deepEqual(seen.lifts, [])
+  key('keyup', 'KeyA')
+  assert.deepEqual(seen.lifts, ['60 up'])
+  midi([0x90, 60, 127])
+  midi([0xb0, 123, 0])
+  assert.deepEqual(seen.lifts, ['60 up', '60 down', '60 up'])
+  midi([0xb0, 64, 0])
+  // Without the pedal the end of the note says it.
+  midi([0x90, 62, 127])
+  midi([0x80, 62, 0])
+  assert.equal(seen.lifts.length, 3)
 })
 
 test('the plugin gets pedal depth before the first key, and a release on blur or a change of track', async (t) => {
