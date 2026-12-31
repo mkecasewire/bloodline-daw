@@ -1,0 +1,474 @@
+/// Drip Synth: 377 sounds of its own making, adapted from https://github.com/jondot/dripsynth at commit 04e031d.
+/// MIT License, Copyright (c) 2026 Dotan J. Nahum. The whole licence is in drip/LICENSE.
+///
+/// Keep the order of the settings and the numbers of the sounds: they are saved in songs.
+namespace catalog
+
+/// The number of the sound, as in `DRIP_SOUNDS`. Other numbers are refused.
+pub const DRIP_SOUND: u32 = 0
+/// Darker or brighter than the sound is by itself.
+pub const DRIP_TONE: u32 = 1
+/// Less or more ringing at the edge of the filter.
+pub const DRIP_RESONANCE: u32 = 2
+/// Less or more of the second half of the sound.
+pub const DRIP_MORPH: u32 = 3
+/// A faster or slower beginning.
+pub const DRIP_ATTACK: u32 = 4
+/// A shorter or longer fall.
+pub const DRIP_DECAY: u32 = 5
+/// A quieter or louder held note.
+pub const DRIP_SUSTAIN: u32 = 6
+/// A shorter or longer end.
+pub const DRIP_RELEASE: u32 = 7
+/// Less or more vibrato.
+pub const DRIP_VIBRATO: u32 = 8
+/// A faster or slower slide between notes.
+pub const DRIP_GLIDE: u32 = 9
+/// Octaves up or down.
+pub const DRIP_OCTAVE: u32 = 10
+/// As the sound does, several notes, one note, or one note that slides.
+pub const DRIP_PLAYING: u32 = 11
+/// As the sound does, off, or a fifth, a triad or a seventh chord on every key.
+pub const DRIP_CHORD: u32 = 12
+/// As the sound does, off, or the held keys one after the other.
+pub const DRIP_ARPEGGIO: u32 = 13
+/// Whether the effects of the sound are on.
+pub const DRIP_EFFECTS: u32 = 14
+/// Less or more drive.
+pub const DRIP_DRIVE: u32 = 15
+/// Less or more of an early digital sound.
+pub const DRIP_CRUSH: u32 = 16
+/// As the sound does, off, or one of three choruses.
+pub const DRIP_CHORUS: u32 = 17
+/// Less or more worn tape.
+pub const DRIP_WOBBLE: u32 = 18
+/// Less or more echo.
+pub const DRIP_ECHO: u32 = 19
+/// Less or more reverb.
+pub const DRIP_SPACE: u32 = 20
+/// Output level.
+pub const DRIP_LEVEL: u32 = 21
+
+/// The controls in saved order. Those from -1 to 1 change what the sound has: at 0 it is as its author made it.
+pub const DRIP_PARAMS: [Param; 22] = [
+    Param { name: "Sound", unit: "", min: 0.0, max: 753.0, default: 0.0, whole: true }
+    Param { name: "Tone", unit: "", min: -1.0, max: 1.0, default: 0.0 }
+    Param { name: "Resonance", unit: "", min: -1.0, max: 1.0, default: 0.0 }
+    Param { name: "Morph", unit: "", min: -1.0, max: 1.0, default: 0.0 }
+    Param { name: "Attack", unit: "", min: -1.0, max: 1.0, default: 0.0 }
+    Param { name: "Decay", unit: "", min: -1.0, max: 1.0, default: 0.0 }
+    Param { name: "Sustain", unit: "", min: -1.0, max: 1.0, default: 0.0 }
+    Param { name: "Release", unit: "", min: -1.0, max: 1.0, default: 0.0 }
+    Param { name: "Vibrato", unit: "", min: -1.0, max: 1.0, default: 0.0 }
+    Param { name: "Glide", unit: "", min: -1.0, max: 1.0, default: 0.0 }
+    Param { name: "Octave", unit: "", min: -2.0, max: 2.0, default: 0.0, whole: true }
+    Param { name: "Playing", unit: "", min: 0.0, max: 3.0, default: 0.0, whole: true }
+    Param { name: "Chord", unit: "", min: 0.0, max: 4.0, default: 0.0, whole: true }
+    Param { name: "Arpeggio", unit: "", min: 0.0, max: 4.0, default: 0.0, whole: true }
+    Param { name: "Effects", unit: "", min: 0.0, max: 1.0, default: 1.0, whole: true }
+    Param { name: "Drive", unit: "", min: -1.0, max: 1.0, default: 0.0 }
+    Param { name: "Crush", unit: "", min: -1.0, max: 1.0, default: 0.0 }
+    Param { name: "Chorus", unit: "", min: 0.0, max: 4.0, default: 0.0, whole: true }
+    Param { name: "Wobble", unit: "", min: -1.0, max: 1.0, default: 0.0 }
+    Param { name: "Echo", unit: "", min: -1.0, max: 1.0, default: 0.0 }
+    Param { name: "Space", unit: "", min: -1.0, max: 1.0, default: 0.0 }
+    Param { name: "Level", unit: "", min: 0.0, max: 1.0, default: 0.5 }
+]
+
+/// How the notes are played, in saved order.
+pub const DRIP_PLAYINGS: [str; 4] = ["As the sound", "Several notes", "One note", "One sliding note"]
+/// What a key starts, in saved order.
+pub const DRIP_CHORDS: [str; 5] = ["As the sound", "Off", "Fifth", "Triad", "Seventh"]
+/// The ways through the held keys, in saved order.
+pub const DRIP_ARPEGGIOS: [str; 5] = ["As the sound", "Off", "Up", "Up and down", "Random"]
+/// The choruses, in saved order.
+pub const DRIP_CHORUSES: [str; 5] = ["As the sound", "Off", "One", "Two", "Both"]
+
+/// The groups that the sounds come in.
+pub const DRIP_BANKS: [str; 7] = ["Drip", "Pocket", "Chip", "Neon", "Drums", "Mono", "Wave"]
+/// The kinds of sounds.
+pub const DRIP_FAMILIES: [str; 12] = ["Bass", "Lead", "Pad", "Keys", "Pluck", "Strings", "Brass", "Bell", "Organ", "Arpeggio", "Effect", "Drums"]
+
+/// A sound, its saved number, its place in `DRIP_BANKS` and in `DRIP_FAMILIES`.
+pub struct DripSound { pub number: u32, pub bank: u32, pub family: u32, pub name: str }
+
+/// All sounds. Numbers in between are not free: they belong to sounds of Drip Synth that are not here.
+pub const DRIP_SOUNDS: [DripSound; 377] = [
+    DripSound { number: 0, bank: 0, family: 4, name: "Rainy arcade" }
+    DripSound { number: 1, bank: 0, family: 3, name: "Jam jar" }
+    DripSound { number: 2, bank: 0, family: 2, name: "Velvet sofa" }
+    DripSound { number: 3, bank: 0, family: 0, name: "Rubber duck" }
+    DripSound { number: 4, bank: 0, family: 7, name: "Glass zoo" }
+    DripSound { number: 5, bank: 0, family: 5, name: "Sunday disco" }
+    DripSound { number: 6, bank: 0, family: 7, name: "Pebble" }
+    DripSound { number: 7, bank: 0, family: 3, name: "Cassette" }
+    DripSound { number: 8, bank: 0, family: 6, name: "Tiny brass" }
+    DripSound { number: 9, bank: 0, family: 1, name: "Laser gum" }
+    DripSound { number: 10, bank: 0, family: 2, name: "Moon milk" }
+    DripSound { number: 11, bank: 0, family: 4, name: "Paper harp" }
+    DripSound { number: 12, bank: 0, family: 0, name: "Jelly bass" }
+    DripSound { number: 13, bank: 0, family: 8, name: "Church mouse" }
+    DripSound { number: 14, bank: 0, family: 10, name: "Snow static" }
+    DripSound { number: 15, bank: 0, family: 1, name: "Hot sauce" }
+    DripSound { number: 272, bank: 1, family: 3, name: "Lunchbox" }
+    DripSound { number: 273, bank: 1, family: 1, name: "Orange knob" }
+    DripSound { number: 274, bank: 1, family: 4, name: "Graph paper" }
+    DripSound { number: 275, bank: 1, family: 4, name: "Paperclip" }
+    DripSound { number: 276, bank: 1, family: 3, name: "Tape turtle" }
+    DripSound { number: 277, bank: 1, family: 4, name: "Matchstick" }
+    DripSound { number: 278, bank: 1, family: 7, name: "Tiny tram" }
+    DripSound { number: 279, bank: 1, family: 4, name: "Bubble level" }
+    DripSound { number: 280, bank: 1, family: 2, name: "Desk plant" }
+    DripSound { number: 281, bank: 1, family: 0, name: "Square meal" }
+    DripSound { number: 282, bank: 1, family: 0, name: "Pocket bass" }
+    DripSound { number: 283, bank: 1, family: 9, name: "Coin purse" }
+    DripSound { number: 284, bank: 1, family: 2, name: "Little fan" }
+    DripSound { number: 285, bank: 1, family: 0, name: "Magnet" }
+    DripSound { number: 286, bank: 1, family: 3, name: "Soft button" }
+    DripSound { number: 287, bank: 1, family: 3, name: "Hard button" }
+    DripSound { number: 288, bank: 1, family: 5, name: "String box" }
+    DripSound { number: 289, bank: 1, family: 4, name: "Elastic" }
+    DripSound { number: 290, bank: 1, family: 4, name: "Wire hanger" }
+    DripSound { number: 291, bank: 1, family: 7, name: "Teaspoon" }
+    DripSound { number: 292, bank: 1, family: 1, name: "Yo-yo" }
+    DripSound { number: 293, bank: 1, family: 10, name: "Zipper" }
+    DripSound { number: 294, bank: 1, family: 3, name: "Vinyl cat" }
+    DripSound { number: 295, bank: 1, family: 2, name: "Postcard" }
+    DripSound { number: 296, bank: 1, family: 0, name: "Mini mono" }
+    DripSound { number: 297, bank: 1, family: 9, name: "Wind-up" }
+    DripSound { number: 298, bank: 1, family: 4, name: "Sugar cube" }
+    DripSound { number: 299, bank: 1, family: 4, name: "Toothpick" }
+    DripSound { number: 300, bank: 1, family: 0, name: "Big thumb" }
+    DripSound { number: 301, bank: 1, family: 10, name: "Fax machine" }
+    DripSound { number: 302, bank: 1, family: 2, name: "Daydream" }
+    DripSound { number: 303, bank: 1, family: 7, name: "Door bell" }
+    DripSound { number: 304, bank: 1, family: 11, name: "Cardboard" }
+    DripSound { number: 305, bank: 1, family: 1, name: "Crayon" }
+    DripSound { number: 306, bank: 1, family: 0, name: "Roller skate" }
+    DripSound { number: 307, bank: 1, family: 2, name: "Thermos" }
+    DripSound { number: 308, bank: 1, family: 4, name: "Pin pon" }
+    DripSound { number: 309, bank: 1, family: 3, name: "Sketchbook" }
+    DripSound { number: 310, bank: 1, family: 1, name: "Goldfish" }
+    DripSound { number: 311, bank: 1, family: 0, name: "Traffic cone" }
+    DripSound { number: 312, bank: 1, family: 4, name: "Ruler twang" }
+    DripSound { number: 313, bank: 1, family: 2, name: "Cloud lamp" }
+    DripSound { number: 314, bank: 1, family: 7, name: "Bike bell" }
+    DripSound { number: 315, bank: 1, family: 4, name: "Ping pong" }
+    DripSound { number: 316, bank: 1, family: 8, name: "Warm radio" }
+    DripSound { number: 317, bank: 1, family: 11, name: "Snap" }
+    DripSound { number: 318, bank: 1, family: 10, name: "Moped" }
+    DripSound { number: 319, bank: 1, family: 7, name: "Good night" }
+    DripSound { number: 320, bank: 2, family: 1, name: "Square lead" }
+    DripSound { number: 321, bank: 2, family: 1, name: "Quarter lead" }
+    DripSound { number: 322, bank: 2, family: 1, name: "Thin lead" }
+    DripSound { number: 323, bank: 2, family: 1, name: "Hero theme" }
+    DripSound { number: 324, bank: 2, family: 1, name: "Echo hero" }
+    DripSound { number: 325, bank: 2, family: 1, name: "Slide whistle" }
+    DripSound { number: 326, bank: 2, family: 0, name: "Stepped bass" }
+    DripSound { number: 327, bank: 2, family: 1, name: "Stepped lead" }
+    DripSound { number: 328, bank: 2, family: 0, name: "Square bass" }
+    DripSound { number: 329, bank: 2, family: 0, name: "Quarter bass" }
+    DripSound { number: 330, bank: 2, family: 0, name: "Thin bass" }
+    DripSound { number: 331, bank: 2, family: 0, name: "Octave bass" }
+    DripSound { number: 332, bank: 2, family: 9, name: "Major arp" }
+    DripSound { number: 333, bank: 2, family: 9, name: "Minor arp" }
+    DripSound { number: 334, bank: 2, family: 9, name: "Wide major arp" }
+    DripSound { number: 335, bank: 2, family: 9, name: "Wide minor arp" }
+    DripSound { number: 336, bank: 2, family: 9, name: "Dim arp" }
+    DripSound { number: 337, bank: 2, family: 9, name: "Sus arp" }
+    DripSound { number: 338, bank: 2, family: 9, name: "Fifth arp" }
+    DripSound { number: 339, bank: 2, family: 9, name: "Major 7 arp" }
+    DripSound { number: 340, bank: 2, family: 9, name: "Minor 7 arp" }
+    DripSound { number: 341, bank: 2, family: 9, name: "Octave flutter" }
+    DripSound { number: 342, bank: 2, family: 9, name: "Slow arp" }
+    DripSound { number: 343, bank: 2, family: 9, name: "Stepped arp" }
+    DripSound { number: 344, bank: 2, family: 0, name: "Beige bass" }
+    DripSound { number: 345, bank: 2, family: 1, name: "Beige lead" }
+    DripSound { number: 346, bank: 2, family: 6, name: "Beige brass" }
+    DripSound { number: 347, bank: 2, family: 5, name: "Beige strings" }
+    DripSound { number: 348, bank: 2, family: 9, name: "Beige arp" }
+    DripSound { number: 349, bank: 2, family: 0, name: "Filter growl" }
+    DripSound { number: 350, bank: 2, family: 7, name: "Ring bell" }
+    DripSound { number: 351, bank: 2, family: 1, name: "Saw buzz" }
+    DripSound { number: 352, bank: 2, family: 1, name: "Hand-held lead" }
+    DripSound { number: 353, bank: 2, family: 0, name: "Hand-held bass" }
+    DripSound { number: 354, bank: 2, family: 1, name: "Wave table" }
+    DripSound { number: 355, bank: 2, family: 8, name: "Wave organ" }
+    DripSound { number: 356, bank: 2, family: 4, name: "Pocket pluck" }
+    DripSound { number: 357, bank: 2, family: 4, name: "Square pluck" }
+    DripSound { number: 358, bank: 2, family: 4, name: "Echo pluck" }
+    DripSound { number: 359, bank: 2, family: 3, name: "Tracker piano" }
+    DripSound { number: 360, bank: 2, family: 2, name: "Tracker choir" }
+    DripSound { number: 361, bank: 2, family: 0, name: "Tracker slap" }
+    DripSound { number: 362, bank: 2, family: 8, name: "Castle organ" }
+    DripSound { number: 363, bank: 2, family: 7, name: "Ice cave" }
+    DripSound { number: 364, bank: 2, family: 9, name: "Water world" }
+    DripSound { number: 365, bank: 2, family: 0, name: "Boss fight" }
+    DripSound { number: 366, bank: 2, family: 1, name: "Final boss" }
+    DripSound { number: 367, bank: 2, family: 2, name: "Title screen" }
+    DripSound { number: 368, bank: 2, family: 10, name: "Game over" }
+    DripSound { number: 369, bank: 2, family: 10, name: "Level up" }
+    DripSound { number: 370, bank: 2, family: 10, name: "Extra life" }
+    DripSound { number: 371, bank: 2, family: 10, name: "Coin" }
+    DripSound { number: 372, bank: 2, family: 10, name: "Jump" }
+    DripSound { number: 373, bank: 2, family: 10, name: "Power up" }
+    DripSound { number: 374, bank: 2, family: 10, name: "Power down" }
+    DripSound { number: 375, bank: 2, family: 10, name: "Zap" }
+    DripSound { number: 376, bank: 2, family: 10, name: "Pew" }
+    DripSound { number: 377, bank: 2, family: 11, name: "Boom" }
+    DripSound { number: 378, bank: 2, family: 11, name: "Metal hit" }
+    DripSound { number: 379, bank: 2, family: 11, name: "Chip kick" }
+    DripSound { number: 380, bank: 2, family: 11, name: "Chip snare" }
+    DripSound { number: 381, bank: 2, family: 11, name: "Chip hat" }
+    DripSound { number: 382, bank: 2, family: 10, name: "Alarm" }
+    DripSound { number: 383, bank: 2, family: 10, name: "Dial-up" }
+    DripSound { number: 384, bank: 3, family: 1, name: "Neon runner" }
+    DripSound { number: 385, bank: 3, family: 1, name: "Midnight cart" }
+    DripSound { number: 386, bank: 3, family: 1, name: "Chrome hero" }
+    DripSound { number: 387, bank: 3, family: 1, name: "Turbo solo" }
+    DripSound { number: 388, bank: 3, family: 1, name: "Rooftop solo" }
+    DripSound { number: 389, bank: 3, family: 1, name: "Laser grid" }
+    DripSound { number: 390, bank: 3, family: 1, name: "Pixel tears" }
+    DripSound { number: 391, bank: 3, family: 1, name: "Glitch lead" }
+    DripSound { number: 392, bank: 3, family: 0, name: "Night drive" }
+    DripSound { number: 393, bank: 3, family: 0, name: "Engine room" }
+    DripSound { number: 394, bank: 3, family: 0, name: "Dark alley" }
+    DripSound { number: 395, bank: 3, family: 0, name: "Chip reactor" }
+    DripSound { number: 396, bank: 3, family: 0, name: "Growl unit" }
+    DripSound { number: 397, bank: 3, family: 0, name: "Sub level" }
+    DripSound { number: 398, bank: 3, family: 0, name: "Rolling sixteens" }
+    DripSound { number: 399, bank: 3, family: 0, name: "Slap machine" }
+    DripSound { number: 400, bank: 3, family: 0, name: "Acid rain" }
+    DripSound { number: 401, bank: 3, family: 0, name: "Reactor drone" }
+    DripSound { number: 402, bank: 3, family: 9, name: "Glitch arp" }
+    DripSound { number: 403, bank: 3, family: 9, name: "Data stream" }
+    DripSound { number: 404, bank: 3, family: 9, name: "Neon minor" }
+    DripSound { number: 405, bank: 3, family: 9, name: "Neon major" }
+    DripSound { number: 406, bank: 3, family: 9, name: "Neon seventh" }
+    DripSound { number: 407, bank: 3, family: 9, name: "Sequence a" }
+    DripSound { number: 408, bank: 3, family: 9, name: "Sequence b" }
+    DripSound { number: 409, bank: 3, family: 9, name: "Crystal sequence" }
+    DripSound { number: 410, bank: 3, family: 2, name: "Skyline" }
+    DripSound { number: 411, bank: 3, family: 2, name: "Purple haze pad" }
+    DripSound { number: 412, bank: 3, family: 2, name: "Rain on glass" }
+    DripSound { number: 413, bank: 3, family: 2, name: "City choir" }
+    DripSound { number: 414, bank: 3, family: 2, name: "Slow sunrise" }
+    DripSound { number: 415, bank: 3, family: 5, name: "Vhs strings" }
+    DripSound { number: 416, bank: 3, family: 5, name: "Chip strings" }
+    DripSound { number: 417, bank: 3, family: 6, name: "Stadium brass" }
+    DripSound { number: 418, bank: 3, family: 6, name: "Chrome stab" }
+    DripSound { number: 419, bank: 3, family: 3, name: "Power chord" }
+    DripSound { number: 420, bank: 3, family: 3, name: "Digital grand" }
+    DripSound { number: 421, bank: 3, family: 3, name: "Arcade e.piano" }
+    DripSound { number: 422, bank: 3, family: 7, name: "Hologram" }
+    DripSound { number: 423, bank: 3, family: 7, name: "Glass elevator" }
+    DripSound { number: 424, bank: 3, family: 10, name: "Tape stop" }
+    DripSound { number: 425, bank: 3, family: 10, name: "System crash" }
+    DripSound { number: 426, bank: 3, family: 10, name: "Riser" }
+    DripSound { number: 427, bank: 3, family: 10, name: "Downlifter" }
+    DripSound { number: 428, bank: 3, family: 10, name: "Impact" }
+    DripSound { number: 429, bank: 3, family: 10, name: "Siren city" }
+    DripSound { number: 430, bank: 3, family: 10, name: "Robot talk" }
+    DripSound { number: 431, bank: 3, family: 10, name: "Data rain" }
+    DripSound { number: 432, bank: 4, family: 11, name: "Kit soft clay" }
+    DripSound { number: 433, bank: 4, family: 11, name: "Kit round eight" }
+    DripSound { number: 434, bank: 4, family: 11, name: "Kit big nine" }
+    DripSound { number: 435, bank: 4, family: 11, name: "Kit stadium" }
+    DripSound { number: 436, bank: 4, family: 11, name: "Kit console" }
+    DripSound { number: 437, bank: 4, family: 11, name: "Kit bedroom 64" }
+    DripSound { number: 438, bank: 4, family: 11, name: "Kit grey brick" }
+    DripSound { number: 439, bank: 4, family: 11, name: "Kit neon night" }
+    DripSound { number: 440, bank: 4, family: 11, name: "Kit pocket" }
+    DripSound { number: 441, bank: 4, family: 11, name: "Kit dusty crate" }
+    DripSound { number: 442, bank: 4, family: 11, name: "Kit robot shop" }
+    DripSound { number: 443, bank: 4, family: 11, name: "Kit kitchen" }
+    DripSound { number: 444, bank: 4, family: 11, name: "Deep kick" }
+    DripSound { number: 445, bank: 4, family: 11, name: "Punch kick" }
+    DripSound { number: 446, bank: 4, family: 11, name: "Click kick" }
+    DripSound { number: 447, bank: 4, family: 11, name: "Crunch kick" }
+    DripSound { number: 448, bank: 4, family: 0, name: "Sliding eight" }
+    DripSound { number: 449, bank: 4, family: 0, name: "Long eight" }
+    DripSound { number: 450, bank: 4, family: 11, name: "Tight snare" }
+    DripSound { number: 451, bank: 4, family: 11, name: "Big snare" }
+    DripSound { number: 452, bank: 4, family: 11, name: "Paper snare" }
+    DripSound { number: 453, bank: 4, family: 11, name: "Metal snare" }
+    DripSound { number: 454, bank: 4, family: 11, name: "Rim tick" }
+    DripSound { number: 455, bank: 4, family: 11, name: "Wide clap" }
+    DripSound { number: 456, bank: 4, family: 11, name: "Dry clap" }
+    DripSound { number: 457, bank: 4, family: 11, name: "Short hat" }
+    DripSound { number: 458, bank: 4, family: 11, name: "Long hat" }
+    DripSound { number: 459, bank: 4, family: 11, name: "Metal hat" }
+    DripSound { number: 460, bank: 4, family: 11, name: "Crash" }
+    DripSound { number: 461, bank: 4, family: 11, name: "Ride" }
+    DripSound { number: 462, bank: 4, family: 11, name: "Low tom" }
+    DripSound { number: 463, bank: 4, family: 11, name: "High tom" }
+    DripSound { number: 464, bank: 4, family: 11, name: "Neon tom" }
+    DripSound { number: 465, bank: 4, family: 11, name: "Hand drum" }
+    DripSound { number: 466, bank: 4, family: 11, name: "Clay pot" }
+    DripSound { number: 467, bank: 4, family: 7, name: "Triangle ting" }
+    DripSound { number: 468, bank: 4, family: 11, name: "Sleigh bells" }
+    DripSound { number: 469, bank: 4, family: 11, name: "Tambourine" }
+    DripSound { number: 470, bank: 4, family: 11, name: "Egg shaker" }
+    DripSound { number: 471, bank: 4, family: 11, name: "Guiro" }
+    DripSound { number: 472, bank: 4, family: 11, name: "Conga" }
+    DripSound { number: 473, bank: 4, family: 11, name: "Bongo" }
+    DripSound { number: 474, bank: 4, family: 7, name: "Agogo" }
+    DripSound { number: 475, bank: 4, family: 11, name: "Wood block" }
+    DripSound { number: 476, bank: 4, family: 10, name: "Vinyl noise" }
+    DripSound { number: 477, bank: 4, family: 10, name: "Reverse hit" }
+    DripSound { number: 478, bank: 4, family: 10, name: "Sub drop" }
+    DripSound { number: 479, bank: 4, family: 10, name: "Noise riser" }
+    DripSound { number: 601, bank: 5, family: 0, name: "Round one" }
+    DripSound { number: 602, bank: 5, family: 0, name: "Velvet thunder" }
+    DripSound { number: 603, bank: 5, family: 0, name: "Rubber sole" }
+    DripSound { number: 604, bank: 5, family: 0, name: "Sub marine" }
+    DripSound { number: 605, bank: 5, family: 0, name: "Acid rain boots" }
+    DripSound { number: 606, bank: 5, family: 0, name: "Fifth floor" }
+    DripSound { number: 607, bank: 5, family: 0, name: "Growler" }
+    DripSound { number: 608, bank: 5, family: 0, name: "Funk plug" }
+    DripSound { number: 609, bank: 5, family: 0, name: "Tape bass" }
+    DripSound { number: 610, bank: 5, family: 0, name: "Night drive" }
+    DripSound { number: 611, bank: 5, family: 0, name: "Wobble board" }
+    DripSound { number: 612, bank: 5, family: 0, name: "Picked bass" }
+    DripSound { number: 613, bank: 5, family: 0, name: "Big foot" }
+    DripSound { number: 614, bank: 5, family: 0, name: "Hollow log" }
+    DripSound { number: 615, bank: 5, family: 0, name: "Sync or swim" }
+    DripSound { number: 616, bank: 5, family: 0, name: "Bass pedals" }
+    DripSound { number: 617, bank: 5, family: 1, name: "Sunday solo" }
+    DripSound { number: 618, bank: 5, family: 1, name: "Silver tongue" }
+    DripSound { number: 619, bank: 5, family: 1, name: "Square dance" }
+    DripSound { number: 620, bank: 5, family: 1, name: "Whistle blower" }
+    DripSound { number: 621, bank: 5, family: 1, name: "Bent sky" }
+    DripSound { number: 622, bank: 5, family: 1, name: "Fifth wheel" }
+    DripSound { number: 623, bank: 5, family: 1, name: "Sync kitten" }
+    DripSound { number: 624, bank: 5, family: 1, name: "Fuzzy logic" }
+    DripSound { number: 625, bank: 5, family: 1, name: "Nose flute" }
+    DripSound { number: 626, bank: 5, family: 1, name: "Wide load" }
+    DripSound { number: 627, bank: 5, family: 1, name: "Glass elevator" }
+    DripSound { number: 628, bank: 5, family: 1, name: "Talk box office" }
+    DripSound { number: 629, bank: 5, family: 6, name: "Tin soldiers" }
+    DripSound { number: 630, bank: 5, family: 6, name: "Low brass club" }
+    DripSound { number: 631, bank: 5, family: 6, name: "Parade float" }
+    DripSound { number: 632, bank: 5, family: 4, name: "Pocket harp" }
+    DripSound { number: 633, bank: 5, family: 4, name: "Knock knock" }
+    DripSound { number: 634, bank: 5, family: 4, name: "Rain dance" }
+    DripSound { number: 635, bank: 5, family: 4, name: "Bubble wrap" }
+    DripSound { number: 636, bank: 5, family: 4, name: "Toy koto" }
+    DripSound { number: 637, bank: 5, family: 3, name: "Round table" }
+    DripSound { number: 638, bank: 5, family: 3, name: "Dusty upright" }
+    DripSound { number: 639, bank: 5, family: 3, name: "Clav-ish" }
+    DripSound { number: 640, bank: 5, family: 3, name: "Soft shoes" }
+    DripSound { number: 641, bank: 5, family: 8, name: "Pipe dream" }
+    DripSound { number: 642, bank: 5, family: 2, name: "Warm blanket" }
+    DripSound { number: 643, bank: 5, family: 2, name: "Slow tide" }
+    DripSound { number: 644, bank: 5, family: 2, name: "Fog lamp" }
+    DripSound { number: 645, bank: 5, family: 2, name: "Choir loft" }
+    DripSound { number: 646, bank: 5, family: 5, name: "Paper violins" }
+    DripSound { number: 647, bank: 5, family: 10, name: "Tiny ufo" }
+    DripSound { number: 648, bank: 5, family: 10, name: "Submarine ping" }
+    DripSound { number: 649, bank: 5, family: 10, name: "Storm window" }
+    DripSound { number: 650, bank: 5, family: 10, name: "Robot sneeze" }
+    DripSound { number: 651, bank: 5, family: 11, name: "Analog kick" }
+    DripSound { number: 652, bank: 5, family: 11, name: "Zap tom" }
+    DripSound { number: 653, bank: 5, family: 11, name: "Hiss hat" }
+    DripSound { number: 654, bank: 6, family: 2, name: "Aurora" }
+    DripSound { number: 655, bank: 6, family: 3, name: "Warehouse piano" }
+    DripSound { number: 656, bank: 6, family: 8, name: "Club organ" }
+    DripSound { number: 657, bank: 6, family: 7, name: "Bottle garden" }
+    DripSound { number: 658, bank: 6, family: 5, name: "Slow curtain" }
+    DripSound { number: 659, bank: 6, family: 10, name: "Loading bay" }
+    DripSound { number: 660, bank: 6, family: 3, name: "Late bus" }
+    DripSound { number: 661, bank: 6, family: 6, name: "Tin parade" }
+    DripSound { number: 662, bank: 6, family: 0, name: "Rubber thumb" }
+    DripSound { number: 663, bank: 6, family: 2, name: "Cathedral air" }
+    DripSound { number: 664, bank: 6, family: 3, name: "Concert room" }
+    DripSound { number: 665, bank: 6, family: 3, name: "Low lid" }
+    DripSound { number: 666, bank: 6, family: 3, name: "High lid" }
+    DripSound { number: 667, bank: 6, family: 3, name: "Piano cloud" }
+    DripSound { number: 668, bank: 6, family: 3, name: "Saloon door" }
+    DripSound { number: 669, bank: 6, family: 3, name: "Glass parlour" }
+    DripSound { number: 670, bank: 6, family: 3, name: "Velvet hammer" }
+    DripSound { number: 671, bank: 6, family: 3, name: "Growl keys" }
+    DripSound { number: 672, bank: 6, family: 3, name: "Night radio" }
+    DripSound { number: 673, bank: 6, family: 3, name: "Funk wire" }
+    DripSound { number: 674, bank: 6, family: 3, name: "Powdered wig" }
+    DripSound { number: 675, bank: 6, family: 3, name: "Toy parlour" }
+    DripSound { number: 676, bank: 6, family: 8, name: "Sunday drawbars" }
+    DripSound { number: 677, bank: 6, family: 8, name: "Corner organ" }
+    DripSound { number: 678, bank: 6, family: 8, name: "Basement stab" }
+    DripSound { number: 679, bank: 6, family: 8, name: "Stone nave" }
+    DripSound { number: 680, bank: 6, family: 8, name: "Wedding march" }
+    DripSound { number: 681, bank: 6, family: 8, name: "Magic lantern" }
+    DripSound { number: 682, bank: 6, family: 2, name: "All the voices" }
+    DripSound { number: 683, bank: 6, family: 2, name: "Humming room" }
+    DripSound { number: 684, bank: 6, family: 2, name: "Ooh then ah" }
+    DripSound { number: 685, bank: 6, family: 2, name: "Paper angels" }
+    DripSound { number: 686, bank: 6, family: 4, name: "Choir drops" }
+    DripSound { number: 687, bank: 6, family: 2, name: "Robot vespers" }
+    DripSound { number: 688, bank: 6, family: 5, name: "String town" }
+    DripSound { number: 689, bank: 6, family: 5, name: "Forty bows" }
+    DripSound { number: 690, bank: 6, family: 5, name: "Rising bows" }
+    DripSound { number: 691, bank: 6, family: 4, name: "Plucked section" }
+    DripSound { number: 692, bank: 6, family: 5, name: "Curtain up" }
+    DripSound { number: 693, bank: 6, family: 5, name: "Solo bow" }
+    DripSound { number: 694, bank: 6, family: 6, name: "Short horns" }
+    DripSound { number: 695, bank: 6, family: 6, name: "Soft horns" }
+    DripSound { number: 696, bank: 6, family: 6, name: "Power lines" }
+    DripSound { number: 697, bank: 6, family: 1, name: "Stage left trumpet" }
+    DripSound { number: 698, bank: 6, family: 1, name: "Hat on trumpet" }
+    DripSound { number: 699, bank: 6, family: 6, name: "Low velvet horn" }
+    DripSound { number: 700, bank: 6, family: 1, name: "Last call sax" }
+    DripSound { number: 701, bank: 6, family: 1, name: "Tenor alley" }
+    DripSound { number: 702, bank: 6, family: 1, name: "Paper flute" }
+    DripSound { number: 703, bank: 6, family: 1, name: "Pan hillside" }
+    DripSound { number: 704, bank: 6, family: 1, name: "Reed boat" }
+    DripSound { number: 705, bank: 6, family: 6, name: "Wind ensemble" }
+    DripSound { number: 706, bank: 6, family: 4, name: "Bottle row" }
+    DripSound { number: 707, bank: 6, family: 4, name: "Porch steel" }
+    DripSound { number: 708, bank: 6, family: 4, name: "Twelve wires" }
+    DripSound { number: 709, bank: 6, family: 4, name: "Warm nylon" }
+    DripSound { number: 710, bank: 6, family: 4, name: "Palm down" }
+    DripSound { number: 711, bank: 6, family: 4, name: "Clean twin" }
+    DripSound { number: 712, bank: 6, family: 1, name: "Burning amp" }
+    DripSound { number: 713, bank: 6, family: 1, name: "Stadium fifths" }
+    DripSound { number: 714, bank: 6, family: 4, name: "Silk koto" }
+    DripSound { number: 715, bank: 6, family: 4, name: "Koto rain" }
+    DripSound { number: 716, bank: 6, family: 4, name: "Bamboo rain" }
+    DripSound { number: 717, bank: 6, family: 4, name: "Raga morning" }
+    DripSound { number: 718, bank: 6, family: 2, name: "Raga drone" }
+    DripSound { number: 719, bank: 6, family: 7, name: "Vibes at two" }
+    DripSound { number: 720, bank: 6, family: 7, name: "Thumb box" }
+    DripSound { number: 721, bank: 6, family: 7, name: "Mallet circuit" }
+    DripSound { number: 722, bank: 6, family: 7, name: "Pan and mallet" }
+    DripSound { number: 723, bank: 6, family: 7, name: "Clock tower" }
+    DripSound { number: 724, bank: 6, family: 7, name: "Bell pull" }
+    DripSound { number: 725, bank: 6, family: 7, name: "Chime porch" }
+    DripSound { number: 726, bank: 6, family: 7, name: "One and zero" }
+    DripSound { number: 727, bank: 6, family: 7, name: "Dark bronze" }
+    DripSound { number: 728, bank: 6, family: 7, name: "Kettle and bell" }
+    DripSound { number: 729, bank: 6, family: 10, name: "Bent spring" }
+    DripSound { number: 730, bank: 6, family: 11, name: "Scrapyard" }
+    DripSound { number: 731, bank: 6, family: 11, name: "Anvil" }
+    DripSound { number: 732, bank: 6, family: 0, name: "No frets" }
+    DripSound { number: 733, bank: 6, family: 0, name: "Pick up" }
+    DripSound { number: 734, bank: 6, family: 0, name: "Upright citizen" }
+    DripSound { number: 735, bank: 6, family: 0, name: "Slap two" }
+    DripSound { number: 736, bank: 6, family: 0, name: "Who is there" }
+    DripSound { number: 737, bank: 6, family: 0, name: "Low current" }
+    DripSound { number: 738, bank: 6, family: 0, name: "Organ bass" }
+    DripSound { number: 739, bank: 6, family: 0, name: "Glass floor" }
+    DripSound { number: 740, bank: 6, family: 0, name: "Rubber room" }
+    DripSound { number: 741, bank: 6, family: 2, name: "Dream ferry" }
+    DripSound { number: 742, bank: 6, family: 2, name: "Rain on koto" }
+    DripSound { number: 743, bank: 6, family: 2, name: "High cloud" }
+    DripSound { number: 744, bank: 6, family: 2, name: "West wind" }
+    DripSound { number: 745, bank: 6, family: 2, name: "Thin air" }
+    DripSound { number: 746, bank: 6, family: 2, name: "Metal sunrise" }
+    DripSound { number: 747, bank: 6, family: 4, name: "Ping city" }
+    DripSound { number: 748, bank: 6, family: 9, name: "Wire dance" }
+    DripSound { number: 749, bank: 6, family: 1, name: "One voice" }
+    DripSound { number: 750, bank: 6, family: 1, name: "Square dancer" }
+    DripSound { number: 751, bank: 6, family: 11, name: "Finger club" }
+    DripSound { number: 752, bank: 6, family: 11, name: "Long pole" }
+    DripSound { number: 753, bank: 6, family: 10, name: "Hold the line" }
+]
