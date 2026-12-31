@@ -1,0 +1,69 @@
+/// Chooses settings to start from with real events.
+namespace app;
+
+priv fn shown(r: Rig) -> session.Device {
+    if r.m.song.device(edited(r)) is .Some(x) { x.to_owned() } else { session.Device { id: 0, kind: 0, on: false, params: [] } }
+}
+
+test "a compressor starts from chosen settings in one undo step and keeps the track that it follows" {
+    let r = effects_rig()
+    add_named(mut r, "Compressor")
+    let other = r.m.song.project().tracks[1].id
+    assert r.m.song.set_device_key(edited(r), other, true)
+    r.redraw()
+    let before = r.m.song.save()
+    press_on(mut r, "Sound of Compressor", 0)
+    press_on(mut r, "Even out a voice", 0)
+    let .Some(p) = catalog.preset(catalog.COMPRESSOR, 1) else { assert false; return }
+    assert shown(r).params == p.values && shown(r).key == other && shown(r).key_before
+    assert r.m.menu is .None && r.m.sound_label(shown(r)) == "Even out a voice"
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "own settings stand first, then the default ones" {
+    let r = effects_rig()
+    add_named(mut r, "Reverb")
+    r.m.song.set_device_param(edited(r), catalog.REVERB_DECAY.to_u32(), 7.0)
+    save_as(mut r, "My church", false)
+    let mine = shown(r).params
+    press_on(mut r, "Sound of Reverb", 0)
+    // The button above the list is named by its label, not by the sound.
+    assert r.control("My church").1 < r.control("Default").1 && r.control("Default").1 < r.control("Small room").1
+    press_on(mut r, "Long hall", 0)
+    assert r.m.sound_label(shown(r)) == "Long hall"
+    press_on(mut r, "Sound of Reverb", 0)
+    press_on(mut r, "My church", 0)
+    assert shown(r).params == mine && r.m.sound_label(shown(r)) == "My church"
+    press_on(mut r, "Sound of Reverb", 0)
+    press_on(mut r, "Default", 0)
+    assert r.m.sound_label(shown(r)) == "Default"
+}
+
+test "an echo follows the tempo of the song" {
+    let r = effects_rig()
+    r.m.song.set_bpm(90.0)
+    add_named(mut r, "Delay")
+    press_on(mut r, "Sound of Delay", 0)
+    press_on(mut r, "Dotted eighth", 0)
+    assert shown(r).params[catalog.DELAY_TIME] == 0.5 && r.m.sound_label(shown(r)) == "Dotted eighth"
+}
+
+test "every setting of every effect, on notes too, can be chosen and undone" {
+    let r = effects_rig()
+    let track = r.m.song.project().tracks[0].id
+    let kinds = [k for k in catalog.EFFECTS]
+    for k in catalog.NOTE_EFFECTS { kinds.push(k) }
+    for kind in kinds {
+        let .Some(id) = r.m.song.add_effect(track, kind, 0) else { assert false; return }
+        r.m.pick_device(id)
+        let before = r.m.song.save()
+        for index in 1..std.num.max(1, catalog.preset_count(kind)) {
+            instrument_command(mut r.m, .Sound { index })
+            let .Some(p) = catalog.preset(kind, index) else { assert false; return }
+            assert r.m.sound_label(shown(r)) == p.name && shown(r).params.len() == p.values.len()
+            assert r.m.song.undo() && r.m.song.save() == before
+        }
+        assert r.m.song.remove_device(id)
+    }
+}

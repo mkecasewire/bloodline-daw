@@ -708,6 +708,8 @@ pub struct Model {
     pub notepad: Notepad = Notepad {}
     pub mix_view: MixView = MixView {}
     pub finish: Finish = Finish {}
+    /// The template that plays in the list of templates.
+    pub template_heard: Option<Template> = .None
     pub match_song: MatchSong = MatchSong {}
     /// Audio being made to freeze or bounce.
     pub render: Option<Rendering> = .None
