@@ -15,7 +15,7 @@ struct VideoLine {
 }
 
 /// A word: the letter of the text before which it stands, and the second when it is sung.
-@derive(std.Json)
+@derive(Copy, std.Json)
 struct VideoWord { at: u32, from: f64 }
 
 /// The words with times of a line, for its text without spaces around it.
