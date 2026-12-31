@@ -31,6 +31,7 @@ priv fn made_part(mut r: Rig, long: f64) -> bool {
     let made = sample(mut r.m, "Made", long)
     if !take_result(mut r.m, clip, made, 0.0, long) { let _ = r.m.drop_file(made); return false }
     if !next_part(mut r.m) { close_tool(mut r.m) }
+    r.redraw()
     true
 }
 
@@ -51,7 +52,7 @@ test "clean up works on a whole best take, keeps its takes and is one step to un
     open_tool(mut r, "Clean up…")
     assert r.m.menu is .Cleanup && r.m.tool_parts.clips.len() == 3
     let before = r.m.song.project().clips.clone()
-    let old = r.m.song.save()
+    let old = r.m.song.project().to_owned()
     assert job_request(r.m).contains("\"part\":{\"from\":0.0,\"dur\":18.0,")
     // The marked place counts in the recording: the first piece plays from 14 s.
     r.m.cleanup.place = .Some((0.5, 1.0))
@@ -63,7 +64,7 @@ test "clean up works on a whole best take, keeps its takes and is one step to un
     assert made_part(mut r, 18.0)
     assert_kept(r, before, a, "Made")
     r.key(CTRL, 122.0)
-    assert r.m.song.save() == old
+    assert r.m.song.project().to_owned() == old
 }
 
 test "correct pitch shows the notes of the clip under the marker and corrects the whole best take" {
@@ -71,7 +72,7 @@ test "correct pitch shows the notes of the clip under the marker and corrects th
     r.m.marker = 3.0
     open_tool(mut r, "Correct pitch…")
     let before = r.m.song.project().clips.clone()
-    let old = r.m.song.save()
+    let old = r.m.song.project().to_owned()
     // The piece from beat 2 plays 3 to 4 s of the recording. The note at 2.2 s is of the first beat, the last of another take.
     let id = r.m.tool.clip
     assert r.m.song.clip(id) is .Some(c) && c.start == 2.0
@@ -87,12 +88,12 @@ test "correct pitch shows the notes of the clip under the marker and corrects th
     assert made_part(mut r, 18.0)
     assert_kept(r, before, a, "Made")
     r.key(CTRL, 122.0)
-    assert r.m.song.save() == old
+    assert r.m.song.project().to_owned() == old
 }
 
 test "cut out pauses shows the clip under the marker and leaves the takes of a best take" {
     let (r, a) = best_take()
-    let old = r.m.song.save()
+    let old = r.m.song.project().to_owned()
     r.m.marker = 5.0
     open_tool(mut r, "Cut out pauses…")
     assert r.m.cut_pauses.sources[r.m.cut_pauses.shown].start == 4.0
@@ -102,7 +103,7 @@ test "cut out pauses shows the clip under the marker and leaves the takes of a b
     let clips = [c.clone() for c in r.m.song.project().clips if c.track == a]
     assert clips.len() == 3 && clips.view_of().all({ c => c.takes is .Some(x) && x.count == 4 && c.dur < 0.5 })
     r.key(CTRL, 122.0)
-    assert r.m.song.save() == old
+    assert r.m.song.project().to_owned() == old
 }
 
 // Two clips of different recordings on one track, and a linked copy of the second one.
@@ -122,13 +123,13 @@ test "recordings are made one after the other, in one step, and a linked copy th
     let (r, ids, copy) = two_recordings()
     open_tool(mut r, "Clean up…")
     let before = r.m.song.project().clips.clone()
-    let old = r.m.song.save()
+    let old = r.m.song.project().to_owned()
     job_progress(mut r.m, 1.0)
     tool_action(mut r.m, .Apply)
     r.m.effects.clear()
     assert made_part(mut r, 4.0)
     // Nothing yet. The host ends the first work, begins the second one, and its result goes on by itself.
-    assert r.m.song.save() == old && r.m.tool.clip == ids[1] && r.m.effects == [(67, 0.0)]
+    assert r.m.song.project().to_owned() == old && r.m.tool.clip == ids[1] && r.m.effects == [(67, 0.0)]
     job_progress(mut r.m, -1.0)
     job_progress(mut r.m, 0.0)
     job_progress(mut r.m, 1.0)
@@ -136,13 +137,13 @@ test "recordings are made one after the other, in one step, and a linked copy th
     assert made_part(mut r, 4.0)
     for b in before { assert r.m.song.clip(b.id) is .Some(c) && (c.sample == b.sample) == (b.id == copy) }
     r.key(CTRL, 122.0)
-    assert r.m.song.save() == old
+    assert r.m.song.project().to_owned() == old
 }
 
 test "if one recording fails, or a clip changes meanwhile, nothing changes and nothing is left" {
     let (r, ids, _) = two_recordings()
     open_tool(mut r, "Clean up…")
-    let old = r.m.song.save()
+    let old = r.m.song.project().to_owned()
     let files = r.m.song.samples().len()
     job_progress(mut r.m, 1.0)
     tool_action(mut r.m, .Apply)
@@ -151,17 +152,17 @@ test "if one recording fails, or a clip changes meanwhile, nothing changes and n
     job_progress(mut r.m, -1.0)
     r.redraw()
     assert r.m.menu is .Cleanup && r.m.tool.clip == ids[0] && r.controls("Retry").len() == 1
-    assert r.m.song.save() == old && r.m.song.samples().len() == files
+    assert r.m.song.project().to_owned() == old && r.m.song.samples().len() == files
 
     press_on(mut r, "Retry", 0)
     job_progress(mut r.m, 1.0)
     tool_action(mut r.m, .Apply)
     assert made_part(mut r, 4.0)
     assert r.m.song.delete_clips([ids[1]])
-    let less = r.m.song.save()
+    let less = r.m.song.project().to_owned()
     r.redraw()
     let _ = on(mut r.m, .PlayStop, ui.Cmds.new())
-    assert r.m.menu is .None && r.m.song.save() == less && r.m.song.samples().len() == files
+    assert r.m.menu is .None && r.m.song.project().to_owned() == less && r.m.song.samples().len() == files
 }
 
 test "clean up stays open after Apply for the next fault" {
