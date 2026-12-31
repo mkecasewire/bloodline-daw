@@ -1,0 +1,82 @@
+/// Tests for moving, copying, clearing and naming pads.
+namespace session
+
+priv fn kit() -> (Session, u32) {
+    let s = fixture()
+    let id = s.set_instrument(1, catalog.DRUMS) ?? 0
+    assert s.set_device_sample(id, 1, 1) && s.set_device_param(id, 0, 6.0) && s.set_device_param(id, 1, 5.0)
+    assert s.rename_pad(id, 0, "  Boom ")
+    assert s.set_lane_points(Control { track: 1, target: id, param: 5 }, [Point { beat: 0.0, value: 0.5 }])
+    assert s.set_motion(Control { track: 1, target: id, param: 1 }, Motion { param: 1, shape: 0, beats: 4.0, depth: 0.25 })
+    assert s.move_by(Control { track: 1, target: id, param: 7 }, .None, .None).is_some()
+    (s, id)
+}
+
+priv fn all_of(s: Session, id: u32) -> Device { [d.clone() for d in all_devices(s.p) if d.id == id][0].clone() }
+
+priv fn pad_control(id: u32, param: u32) -> Control { Control { track: 1, target: id, param } }
+
+// One Undo takes the last change back, and one Redo brings it again.
+priv fn one_step(mut s: Session, before: str) {
+    let after = s.save()
+    assert after != before && s.undo() && s.save() == before
+    assert s.redo() && s.save() == after
+}
+
+test "two pads change places with their recordings, names and what moves them" {
+    let (s, id) = kit()
+    let (old, before) = (all_of(s, id), s.save())
+    assert s.swap_pads(id, 0, 2)
+    let new = all_of(s, id)
+    assert new.params[26..39].to_vec() == old.params[0..13].to_vec() && new.params[0..13].to_vec() == old.params[26..39].to_vec()
+    assert new.samples[17] == 1 && new.samples[1] == 0 && pad_name(new, 2) == "Boom" && pad_name(new, 0) == ""
+    assert s.lane(pad_control(id, 5)).is_none() && s.lane(pad_control(id, 31)).is_some()
+    assert s.motion(pad_control(id, 1)).is_none() && s.motion(pad_control(id, 27)).is_some()
+    assert s.mover(pad_control(id, 7)).is_none() && s.mover(pad_control(id, 33)).is_some()
+    one_step(mut s, before)
+    assert s.swap_pads(id, 2, 0) && s.save() == before
+}
+
+test "a copied pad has everything of the other one but its macro" {
+    let (s, id) = kit()
+    let before = s.save()
+    assert s.copy_pad(id, 0, 15)
+    let d = all_of(s, id)
+    assert d.params[195..208].to_vec() == d.params[0..13].to_vec() && d.samples[121] == 1 && pad_name(d, 15) == "Boom" && pad_name(d, 0) == "Boom"
+    assert s.lane(pad_control(id, 200)).is_some() && s.lane(pad_control(id, 5)).is_some() && s.motion(pad_control(id, 196)).is_some() && s.motion(pad_control(id, 1)).is_some()
+    assert s.mover(pad_control(id, 202)).is_none() && s.mover(pad_control(id, 7)).is_some()
+    one_step(mut s, before)
+    // Copying again replaces what is there.
+    let once = s.save()
+    assert s.copy_pad(id, 0, 15) && s.save() == once
+}
+
+test "a cleared pad is empty and nothing moves it, and the others stay" {
+    let (s, id) = kit()
+    let (old, before) = (all_of(s, id), s.save())
+    assert s.clear_pad(id, 0)
+    let d = all_of(s, id)
+    assert d.samples.view_of().all({ x => x == 0 }) && d.params[0..13].to_vec() == [6.0, 0.0, 0.0, 1.0, 8.0, 0.0, 0.7, 18000.0, 1.0, 0.0, 0.0, 1.0, 0.0]
+    assert d.pad_names.is_empty() && d.motions.is_empty() && d.params[13..].to_vec() == old.params[13..].to_vec()
+    assert s.lane(pad_control(id, 5)).is_none() && s.mover(pad_control(id, 7)).is_none()
+    one_step(mut s, before)
+}
+
+test "names of pads are saved, and wrong pads change nothing" {
+    let (s, id) = kit()
+    let saved = s.save()
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(saved))?
+    assert copy.save() == saved && copy.device(id) is .Some(d) && pad_name(d, 0) == "Boom"
+    assert !s.rename_pad(id, 16, "x") && !s.swap_pads(id, 0, 16) && !s.copy_pad(id, 99, 0) && !s.clear_pad(id, 16) && !s.clear_pad(999, 0)
+    let synth = s.set_instrument(2, catalog.SYNTH) ?? 0
+    assert !s.clear_pad(synth, 0) && !s.rename_pad(synth, 0, "x")
+    assert s.rename_pad(id, 0, " ") && s.device(id) is .Some(d) && d.pad_names.is_empty()
+    for (names, kind) in [("[\"a\"]", catalog.DRUMS), ("[\"a\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\"]", catalog.SYNTH)] {
+        let bad = Session.new()
+        let track = bad.add_track("A") ?? 0
+        assert bad.set_instrument(track, kind).is_some()
+        let text = bad.save().replace("\"original\":null", "\"original\":null,\"pad_names\":$names")
+        assert load_reason(mut bad, text) == "a drum machine has invalid names"
+    }
+}

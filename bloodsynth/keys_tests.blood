@@ -1,0 +1,114 @@
+namespace bloodsynth
+
+priv fn keys_rig(rate: f32, sound: u64) -> Option<Instrument> {
+    let .Some(i) = move Instrument.new(rate) else { return .None }
+    assert i.set(catalog.BLOODSYNTH_SOUND, sound.to_f64())
+    .Some(move i)
+}
+
+priv fn keys_listen(mut i: Instrument, frames: u64) -> Vec<f32> {
+    let l = Vec.filled(frames, 0.0f32)
+    let r = Vec.filled(frames, 0.0f32)
+    let at = 0u64
+    while at < frames {
+        let end = std.num.min(at + 512, frames)
+        assert i.render(mut l[at..end], mut r[at..end])
+        at = end
+    }
+    [l[k] + r[k] for k in 0..frames]
+}
+
+// How far a piece of sound lies from `hz`, in cents: how much its phase drifts between two moments a tenth of a second apart.
+priv fn keys_cents(xs: [f32], hz: f64, rate: f64) -> f64 {
+    let size = (rate * 0.1).to_u64()
+    let turns = [0.0f64; 2]
+    for part in 0..2u64 {
+        let (re, im) = (0.0f64, 0.0f64)
+        for k in 0..size {
+            let n = part * size + k
+            let window = 0.5 - 0.5 * std.f64.cos(std.f64.TAU * k.to_f64() / size.to_f64())
+            let angle = std.f64.TAU * hz * n.to_f64() / rate
+            re += xs[n].to_f64() * window * std.f64.cos(angle)
+            im += xs[n].to_f64() * window * std.f64.sin(angle)
+        }
+        turns[part] = std.f64.atan2(-im, re) / std.f64.TAU
+    }
+    let drift = turns[1] - turns[0]
+    let near = drift - std.f64.round(drift)
+    1200.0 * std.f64.log2(1.0 + near / (size.to_f64() / rate * hz))
+}
+
+test "Bloodsynth keys and mallets all sound different, and their home keys peak near -12 dBFS" {
+    let heard: Vec<Vec<f32>> = []
+    for sound in 0..20u64 {
+        let (out, _) = home_key(48000.0, sound, 4096)
+        let peak = 0.0f32
+        for x in out { peak = std.num.max(peak, x.abs()) }
+        assert peak > 0.178 && peak < 0.355
+        let start = [x for x in out[0..4096]]
+        assert !heard.view_of().any({ other => other == start })
+        heard.push(move start)
+    }
+}
+
+test "Bloodsynth keys and mallets are in tune at two rates" {
+    for rate in [44100.0f32, 96000.0] {
+        // Tine piano, tonewheel, pipe organ, marimba and vibraphone.
+        for sound in [4u64, 7, 8, 10, 12] {
+            let .Some(i) = move keys_rig(rate, sound) else { assert false; return }
+            assert i.press(69, 69.0, 0.8, false)
+            let _ = keys_listen(mut i, (rate * 0.05).to_u64())
+            let out = keys_listen(mut i, (rate * 0.2).to_u64())
+            assert keys_cents(out, 440.0, rate.to_f64()).abs() < 5.0
+        }
+    }
+}
+
+test "the pitch wheel moves a held Bloodsynth organ note by two semitones without a click" {
+    let .Some(i) = move keys_rig(48000.0, 8) else { assert false; return }
+    assert i.press(69, 69.0, 0.8, false)
+    let before = keys_listen(mut i, 24000)
+    i.tune_written(2.0)
+    let after = keys_listen(mut i, 24000)
+    assert keys_cents(after[4800..], 440.0 * std.f64.exp2(2.0 / 12.0), 48000.0).abs() < 5.0
+    let steepest = 0.0f32
+    for k in 20001..24000u64 { steepest = std.num.max(steepest, (before[k] - before[k - 1]).abs()) }
+    assert (after[0] - before[23999]).abs() < 1.3 * steepest
+    for k in 1..200u64 { assert (after[k] - after[k - 1]).abs() < 1.3 * steepest }
+}
+
+test "a short Bloodsynth key ends sooner than a natural one" {
+    for sound in [0u64, 7, 12] {
+        let ends = [0u64; 2]
+        for short in 0..2u64 {
+            let .Some(i) = move keys_rig(48000.0, sound) else { assert false; return }
+            assert i.set(catalog.BLOODSYNTH_ARTICULATION, short.to_f64())
+            assert i.press(60, 60.0, 0.8, false)
+            for block in 0..400u64 {
+                if block == 94 { i.note_off(60) }
+                let _ = keys_listen(mut i, 512)
+                if i.active() { ends[short] += 1 }
+            }
+        }
+        assert ends[1] > 0 && ends[1] < ends[0] && ends[0] < 400
+    }
+}
+
+test "Bloodsynth keys and mallets stay finite with every setting, key and wheel at its ends" {
+    for rate in [8000.0f32, 192000.0] {
+        for sound in 0..20u64 {
+            let .Some(i) = move keys_rig(rate, sound) else { assert false; return }
+            for high in [false, true] {
+                for k in 1..10u64 {
+                    let p = catalog.BLOODSYNTH_PARAMS[k]
+                    assert i.set(k.to_u32(), if high { p.max } else { p.min })
+                }
+                for (key, place) in [(0u32, -100.0f64), (1, 0.0), (64, 64.0), (127, 127.0), (126, 200.0)] {
+                    assert i.press(key, place, if high { 1.0 } else { 0.001 }, false)
+                }
+                i.tune_written(if high { 48.0 } else { -48.0 })
+                for x in keys_listen(mut i, 2048) { assert x.is_finite() && x.abs() < 20.0 }
+            }
+        }
+    }
+}

@@ -150,14 +150,17 @@ priv fn draw_play(mut v: ui.View<Msg>, m: Model, x: LivePlay, h: f64, late: Vec<
     if x.midi {
         let names = if x.names.is_empty() { "No MIDI keyboard is connected." } else { "MIDI: ${std.text.join(x.names, ", ")}" }
         write(mut v, names, 16.0, h - 30.0, PLAY_W - 248.0, 14.0, TEXT, small)
-        draw_fingers(mut v, m, REPEAT_Y + 30.0)
     }
+    let y = h - 64.0
     if !late.is_empty() {
-        let y = h - 64.0
+        let names = effect_list(late)
+        write(mut v, if m.rec.hear.told { "Left out: $names" } else { "Delay from $names" }, 152.0, y + 4.0, PLAY_W - 168.0, 14.0, DIM_TEXT, small)
+    }
+    if x.midi { draw_fingers(mut v, m, REPEAT_Y + 30.0) }
+    if !late.is_empty() {
         let enabled = m.rec.hear.leave_late
         let names = effect_list(late)
         let pad = ui.Insets { left: 16.0, top: y.to_f32(), right: 0.0, bottom: 0.0 }
-        write(mut v, if m.rec.hear.told { "Left out: $names" } else { "Delay from $names" }, 152.0, y + 4.0, PLAY_W - 168.0, 14.0, DIM_TEXT, small)
         v.row("late", ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
             button(mut v, "skip", "Leave out effects", if enabled { .On } else { .Plain }, 126.0, 22.0, false, Msg.LeaveLate)
             v.describe(if enabled { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Skip effects that add delay across the song while playing by hand. $names.")
@@ -239,7 +242,7 @@ pub fn app_live_note(handle: u64, pitch: u32, on: bool) -> bool {
     defer { std.hot.box_put<State>(handle, move s) }
     if pitch > 127 { return false }
     s.model.live_play.held[pitch.to_u64()] = on
-    if s.model.live_play.on { s.model.stale = true }
+    if s.model.live_play.on || s.model.open_drums().is_some() { s.model.stale = true }
     true
 }
 

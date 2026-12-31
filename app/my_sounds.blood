@@ -288,7 +288,7 @@ priv fn Model.take_devices(mut m: Model, from: [session.Device], chain: bool) ->
             samples.push(audio.id)
             m.own.book.samples.push(audio)
         }
-        out.push(session.Device { id: 0, kind: d.kind, on: d.on || !chain, params: d.params.clone(), samples, plugin: m.song.whole_plugin(d), motions: own_motions(d) })
+        out.push(session.Device { id: 0, kind: d.kind, on: d.on || !chain, params: d.params.clone(), samples, plugin: m.song.whole_plugin(d), motions: own_motions(d), pad_names: d.pad_names.clone() })
     }
     out
 }
@@ -373,6 +373,7 @@ priv fn fill_device(mut m: Model, track: u32, id: u32, from: session.Device, pai
         let sample = if pairs.find_index({ p => p.0 == from.samples[i] }) is .Some(k) { pairs[k].1 } else { 0 }
         if old.samples[i] != sample && !m.song.set_device_sample(id, i.to_u32(), sample) { return false }
     }
+    if from.kind == catalog.DRUMS { for pad in 0..catalog.DRUM_PADS { let _ = m.song.rename_pad(id, pad, session.pad_name(from, pad)) } }
     if from.plugin is .Some(p) { return m.song.set_plugin_state(id, p.state) }
     put_own_motions(mut m.song, track, id, from.motions)
 }
