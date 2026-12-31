@@ -759,6 +759,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Launch loops and play on stage
 
+- **Check a whole group in your headphones.** Choose a second output, then right-click the group and choose
+  **Send and delay › Listen first**. You hear its effects, volume and any returns it has to itself. See [Launcher](launcher.md).
 - **Take back up to eight layers of a loop.** In the **Looper**, **Undo** goes back layer by layer and **Redo** brings them back. **Keep the
   layers** puts each on a track of its own, a foot switch that stays down counts on every press, and the page asks before it closes with
   a loop that you did not keep. See [Each effect in detail](each-effect.md).
@@ -1124,6 +1126,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Zoom with Ctrl and + or -.** They zoom the song in and out, as **+** and **-** alone do. Choose the size of the
   interface in the preferences instead. [Preferences: Appearance](app) See [Keyboard and mouse
   shortcuts](shortcuts.md).
+- **Tell tracks apart without relying on hue.** **Track colours: Easy to tell apart** shows neighbouring colours in different
+  brightness, too. Songs stay as they are. Meters have a line where it gets too loud, and muted clips, muted notes and
+  automated sliders are marked with a letter or a line. [Preferences: Appearance](app) See [Your first song](README.md).
 - **Make your own colours.** Choose a light, dark or high contrast theme, one of four ready palettes or your own, and
   a size that suits you. Bloodline adjusts colours to keep text readable. [Preferences: Appearance](app) See [Your
   first song](README.md).

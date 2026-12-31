@@ -1287,7 +1287,7 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
         if idle { return }
         if motion is .Some(way) {
             draw_swing(mut v, travel_of(p, way.low), way.now.map({ move t => travel_of(p, t) }), travel_of(p, way.high), w, 20.0)
-        } else { block(mut v, std.f64.min(at, zero), 20.0, std.f64.abs(at - zero), 6.0, rgb(bar)) }
+        } else { moved_bar(mut v, std.f64.min(at, zero), 20.0, std.f64.abs(at - zero), 6.0, bar) }
         block(mut v, std.f64.clamp(at - 1.0, 0.0, w - 3.0), 18.0, 3.0, 10.0, rgb(TEXT))
         let clear = invisible(mut v)
         v.button_box("press", said, .Fill, .Fill, clear, Msg.Edit { what })

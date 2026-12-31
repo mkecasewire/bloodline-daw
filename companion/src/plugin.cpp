@@ -1,5 +1,6 @@
 // The process of one plugin. The main thread owns the plugin and its window, as VST3 asks; audio has its own thread.
 #include "clap.h"
+#include "driver.h"
 #include "sound.h"
 #include <algorithm>
 #include <atomic>
@@ -818,6 +819,7 @@ static int run_scan (Pipe& pipe, const std::string& path, bool described) {
 
 int run_helper (Pipe& pipe, const std::vector<std::string>& arguments) {
 	auto is = [&] (const char* word, size_t count) { return arguments.size () == count && arguments[0] == word; };
+	if (is ("driver", 4)) { start_main (); return run_driver (pipe, arguments); }
 	if (!is ("scan", 2) && !is ("try", 2) && !is ("plugin", 6)) return 2;
 	start_main ();
 	if (is_clap (arguments.back ())) return run_clap (pipe, arguments);
