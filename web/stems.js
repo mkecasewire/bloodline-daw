@@ -228,7 +228,7 @@ export async function exportStems(
       const { quota = 0, usage = 0 } = await navigator.storage.estimate()
       if (!(quota > 0)) return true
       const estScratch = stems.length * stop * 8
-      const estZip = stems.length * (wavHeader(stop, rate, bits).length + stop * 2 * (bits / 8))
+      const estZip = stems.length * wavHead({ rate, bits, size: stop * 2 * (bits / 8), frames: stop }).length + stems.length * stop * 2 * (bits / 8)
       return quota - usage > (estScratch + estZip) * 1.25 + 16 * 1024 * 1024
     } catch {
       return true

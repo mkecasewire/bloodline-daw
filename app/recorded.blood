@@ -5,9 +5,9 @@ namespace app;
 priv const CLOCK_S: f64 = 3600.0
 /// No recorder counts further than this, so a later time is a fault in the file.
 priv const LATEST_S: f64 = 1.0e6
-priv const PUT_W: f64 = 206.0
+priv const PUT_PLACE_W: f64 = 206.0
 /// Where the text of the offer begins, after its buttons.
-const OFFER_X: f64 = 12.0 + PUT_W + CLOSE_W + 8.0
+const OFFER_X: f64 = 12.0 + PUT_PLACE_W + CLOSE_W + 8.0
 
 /// The times of the files, known until the page closes, and which files came in since the offer was last answered.
 pub struct Recorded {
@@ -138,7 +138,7 @@ pub fn recorded_buttons(mut v: ui.View<Msg>, m: Model) {
     let h = m.status_h()
     let one = m.recorded.fresh.len() == 1
     v.row("recorded", ui.Box { w: px(OFFER_X), h: px(h), pad: ui.Insets { left: 12.0, top: ((h - 20.0) / 2.0).to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
-        button(mut v, "put", if one { "Put it where it was recorded" } else { "Put them where they were recorded" }, .Plain, PUT_W, 20.0, false, Msg.Recorded { act: .Fresh })
+        button(mut v, "put", if one { "Put it where it was recorded" } else { "Put them where they were recorded" }, .Plain, PUT_PLACE_W, 20.0, false, Msg.Recorded { act: .Fresh })
         value_button(mut v, "close", "Leave the files where they are", "×", .Plain, CLOSE_W, 20.0, ui.Font.aligned(13.0, 0, .Center), Msg.Recorded { act: .Dismiss })
     }
 }
