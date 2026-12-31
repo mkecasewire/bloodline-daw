@@ -462,7 +462,7 @@ export const PANELS = [
   { name: 'effect Smooth chords', open: [notes, 'Add effect on notes: Smooth chords'], after: [undo] },
   morePages('FM synth'),
   { name: 'instrument Chip, drawn wave and own list', open: [...instrument('Chip').open, { click: 'Wave' }, { click: 'Drawn' }, { click: 'List' }, { click: 'Own' }], after: [undo, undo] },
-  ...['Harmonics', 'Transitions', 'Phase synth', 'Drone', 'Accordion', 'Chip', 'Six operators', 'Kick maker', 'Four sounds', 'Patchwork', 'Piano', 'Electric keys', 'Strummed guitar', 'String section', 'Pipe organ', 'Junebug'].map((name) => morePages(name)),
+  ...['Harmonics', 'Transitions', 'Phase synth', 'Drone', 'Accordion', 'Chip', 'Six operators', 'Kick maker', 'Four sounds', 'Patchwork', 'Piano', 'Electric keys', 'Strummed guitar', 'String section', 'Pipe organ', 'Junebug', 'synth-80'].map((name) => morePages(name)),
   { name: 'instrument Phase synth, pitch', open: [...instrument('Phase synth').open, { maybe: 'Pitch shape' }] },
   { name: 'instrument Four sounds, last', open: [...instrument('Four sounds').open, { maybe: 'More' }, { maybe: 'More' }] },
   { name: 'instrument Patchwork, a patch', open: [...instrument('Patchwork').open, { click: 'Next' }, { click: 'Next' }, { click: 'Box 3' }] },

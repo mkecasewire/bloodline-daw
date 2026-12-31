@@ -49,6 +49,8 @@ export const ACCEPTED = {
   'Junebug: Picked root': { least: -23.2, why: PLUCKED },
   'Junebug: Clover clav': { least: -20.7, why: PLUCKED },
   'Junebug: Bug zapper': { least: -21.8, why: 'a zap of a tenth of a second, already at the top of its level control' },
+  'synth-80: Spinner descent': { least: -22.7, why: CHORDS },
+  'synth-80: Voight-Kampff': { least: -26.2, why: CHORDS },
   'Drum machine: Tight kit': { least: -26.8, why: 'as loud as Studio kit but with shorter hits, and songs know it by its settings' },
   'Strings: Dry wood tick': { least: -26.6, why: 'a tick of a twentieth of a second, already at the top of its level control' },
   'Bass guitar: Muted pick': { least: -21.8, why: DAMPED },
