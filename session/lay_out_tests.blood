@@ -1,0 +1,58 @@
+/// Loops laid out over the song. At 60 bpm a beat is a second.
+namespace session
+
+priv fn over(track: u32, at: f64, to: f64, into: f64) -> LoopSpan { LoopSpan { track, at, to, into } }
+
+test "a loop fills its spans without a gap, goes on inside itself and is one undo step" {
+    let s = fixture()
+    let _ = put_clip(mut s, 1, 0.0, 4.0)
+    let _ = put_clip(mut s, 1, 4.0, 8.0)
+    let _ = put_clip(mut s, 2, 2.0, 6.0)
+    let before = s.project().to_owned()
+    assert s.lay_out(0.0, 8.0, [over(1, 8.0, 20.0, 0.0), over(1, 20.0, 24.0, 4.0), over(2, 16.0, 24.0, 0.0)]).is_some()
+    assert beats(s, 1) == "0.0-4.0 4.0-8.0 8.0-12.0 12.0-16.0 16.0-20.0 20.0-24.0"
+    assert beats(s, 2) == "2.0-6.0 18.0-22.0"
+    let after = s.project().to_owned()
+    assert s.undo() && s.project() == before && s.redo() && s.project() == after
+}
+
+test "a loop that is cut off fades out, and never goes over a clip" {
+    let s = fixture()
+    let _ = put_clip(mut s, 1, 0.0, 8.0)
+    let .Some(ids) = s.lay_out(0.0, 8.0, [over(1, 8.0, 11.0, 0.0)]) else { fail NotFound {} }
+    let .Some(c) = s.clip(ids[0]) else { fail NotFound {} }
+    assert c.dur == 3.0 && c.fade_out == CUT_FADE_S
+    let before = s.project().to_owned()
+    for x in [over(1, 10.0, 14.0, 0.0), over(1, 4.0, 5.0, 0.0), over(99, 20.0, 24.0, 0.0), over(1, 20.0, 20.0, 0.0), over(1, 20.0, 24.0, 9.0)] {
+        assert s.lay_out(0.0, 8.0, [x]).is_none() && s.project() == before
+    }
+    assert s.lay_out(8.0, 2.0, [over(1, 20.0, 24.0, 0.0)]).is_none() && s.lay_out(0.0, 8.0, []).is_none()
+}
+
+test "at another tempo a loop keeps its beats, and its automation comes along" {
+    let s = fixture()
+    let _ = put_clip(mut s, 1, 0.0, 4.0)
+    assert s.set_tempo(8.0, 120.0, false)
+    let id = Control { track: 1, target: 0, param: VOLUME }
+    assert s.set_lane_points(id, [Point { beat: 0.0, value: 0.2 }, Point { beat: 4.0, value: 1.0 }])
+    let .Some(ids) = s.lay_out(0.0, 4.0, [over(1, 8.0, 16.0, 0.0)]) else { fail NotFound {} }
+    let tempo = s.project().bpm.clone()
+    for i in 0..2 {
+        let .Some(c) = s.clip(ids[i]) else { fail NotFound {} }
+        assert c.start == 8.0 + 4.0 * i.to_f64() && std.f64.abs(c.end(tempo) - c.start - 4.0) < 0.000001 && c.tempo == 60.0
+    }
+    let .Some(l) = s.lane(id) else { fail NotFound {} }
+    assert std.f64.abs(l.value_at(10.0) - 0.6) < 0.0001 && std.f64.abs(l.value_at(14.0) - 0.6) < 0.0001
+}
+
+test "the cells of a row repeat side by side" {
+    let s = fixture()
+    let _ = put_clip(mut s, 1, 0.0, 2.0)
+    let a = s.project().clips[0].id
+    let row = s.add_row("Loop") ?? 0
+    assert s.set_cell_clip(row, 1, a).is_some()
+    assert s.set_cell_notes(row, 2, "notes", 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 60, velocity: 0.8 }]).is_some()
+    assert s.lay_out_row(row, 4.0, [over(1, 8.0, 16.0, 0.0), over(2, 8.0, 16.0, 0.0)]).is_some()
+    assert beats(s, 1) == "0.0-2.0 8.0-10.0 10.0-12.0 12.0-14.0 14.0-16.0" && beats(s, 2) == "8.0-12.0 12.0-16.0"
+    assert s.lay_out_row(99, 4.0, [over(1, 20.0, 24.0, 0.0)]).is_none()
+}

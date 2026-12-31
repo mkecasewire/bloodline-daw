@@ -86,7 +86,7 @@ test "grid limits and an unsafe change of tempo are refused before playback chan
     l.start()
     let _ = advance(mut l, 1)
     assert schedule(mut l, 1, .Beat, .Go(1))? == 24000
-    for bad in [Clock { bpm: 400.0 }, Clock { bpm: std.f64.NAN }, Clock { beats_per_bar: 0 },
+    for bad in [Clock { bpm: 400.0 }, Clock { bpm: std.f64.NAN }, Clock { beats_per_bar: 0.0 },
                 Clock { loop_start: 20, loop_end: 10 }] {
         assert !l.set_clock(bad)
         assert l.pending(10) == .Some((1, 24000))
