@@ -234,7 +234,7 @@ priv fn Model.stick_names(m: Model) -> Vec<str> {
 }
 
 // What a button does, in the few letters that fit on it.
-priv fn Model.gamepad_short(m: Model, button: u64, kit: Vec<str>) -> str {
+fn Model.gamepad_short(m: Model, button: u64, kit: Vec<str>) -> str {
     if m.gamepad_learned(button).is_some() { return "Learned" }
     let k = m.gamepad.shown
     let (g, drums) = (m.gamepad.players[k], m.gamepad_drums(k))
