@@ -280,13 +280,13 @@ export async function exportStems(
         async write(put) {
           const extra = chunksOf(stem.track)
           if (!scratchFull && cached.has(i)) {
-            const crc = await writeFromCache(i, cached.get(i), { frames, gain, ...extra, ...chunksOf(stem.track) }, (part) => report(writes + i, part), put)
+            const crc = await writeFromCache(i, cached.get(i), { frames, gain, ...extra }, (part) => report(writes + i, part), put)
             if (crc !== null) {
               report(writes + i, 1)
               return crc
             }
           }
-          return (await pass(i, writes, (hand, one, progress) => hand.write(one, { frames, gain, ...extra, ...chunksOf(stem.track) }, progress, put))).crc
+          return (await pass(i, writes, (hand, one, progress) => hand.write(one, { frames, gain, ...extra }, progress, put))).crc
         },
       })),
     ]
