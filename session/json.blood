@@ -67,7 +67,7 @@ priv fn encoded(s: Session, p: Project) -> str {
         id: x.id, name: x.name.clone(), channels: x.channels, frames: x.frames, rate: x.rate, bpm: x.bpm
         peaks: std.enc.base64_str(x.levels[0], .Standard)
     } for x in s.samples if x.complete()]
-    let renders = [x for x in s.stretches if x.frames > 0]
+    let renders = [x for x in s.stretches if x.frames > 0 && (!s.practising() || x.id < s.practice_from)]
     std.json.encode(Saved { version: VERSION, notes: save_lists(s, p), renders, project: with_texts(s, p), samples, notepad: s.notepad.clone(), imported: s.imported.clone() })
 }
 

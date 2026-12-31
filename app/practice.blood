@@ -1,15 +1,6 @@
 /// Practise along with a stretch of a song at 50–100% speed, ramping up across loop rounds.
 namespace app
 
-/// Saved state of one track so closing the panel puts everything back.
-@derive(Copy, Eq)
-pub struct TrackSnap {
-    pub id: u32
-    pub mute: bool
-    pub solo: bool
-    pub gain: f64
-}
-
 /// Actions sent from the practice panel and commands.
 @derive(Copy, Eq)
 pub enum PracticeAction {
@@ -21,7 +12,6 @@ pub enum PracticeAction {
     SetTo { pct: u32 }
     SetStep { pct: u32 }
     SetRounds { n: u32 }
-    ToggleCountIn
     ToggleRamp
     QuietTrack { id: u32 }
     MuteTrack { id: u32 }
@@ -38,16 +28,12 @@ pub struct Practice {
     pub step_pct: u32 = 5
     pub rounds_per_step: u32 = 2
     pub ramp: bool = true
-    pub count_in: bool = true
     pub current_speed: u32 = 75
     pub completed_rounds: u32 = 0
     pub last_beat: f64 = -1.0
     pub steady_ok: bool = true
     pub orig_bpm: f64 = 120.0
-    pub orig_loop_on: bool = false
-    pub orig_loop_start: f64 = 0.0
-    pub orig_loop_end: f64 = 0.0
-    pub tracks: Vec<TrackSnap> = []
+    pub gains: Vec<(u32, f64)> = []
     pub status: str = ""
 }
 
@@ -81,19 +67,20 @@ priv fn find_single_stereo_clip(m: Model) -> Option<u32> {
     if s.channels == 2 { .Some(c.id) } else { .None }
 }
 
-/// Opens the practice panel, snapshots tempo, loop and tracks, and applies the starting speed.
+/// Opens a temporary gesture for the whole rehearsal.
 pub fn open_practice(mut m: Model) {
     if m.practice.open {
         m.menu = .Practice
         return
     }
+    if m.taking() || m.cell_taking() { m.notice = stop_first("practise"); return }
+    if m.song.in_gesture() { return }
+    m.song.begin_practice()
     let p = m.song.project()
     let steady = p.bpm.is_steady()
     let orig_bpm = p.bpm.start()
-    let orig_loop_on = p.loop_on
-    let orig_loop_start = p.loop_start
-    let orig_loop_end = p.loop_end
-    let snaps: Vec<TrackSnap> = [TrackSnap { id: t.id, mute: t.mute, solo: t.solo, gain: t.gain } for t in p.tracks]
+    // Quiet toggles between a reduced level and the original gain.
+    m.practice.gains = [(t.id, t.gain) for t in p.tracks]
 
     let from = std.num.clamp(m.practice.from_speed, PRACTICE_MIN_PCT, PRACTICE_MAX_PCT)
     let to = std.num.clamp(m.practice.to_speed, PRACTICE_MIN_PCT, PRACTICE_MAX_PCT)
@@ -105,10 +92,6 @@ pub fn open_practice(mut m: Model) {
     m.practice.last_beat = -1.0
     m.practice.steady_ok = steady
     m.practice.orig_bpm = orig_bpm
-    m.practice.orig_loop_on = orig_loop_on
-    m.practice.orig_loop_start = orig_loop_start
-    m.practice.orig_loop_end = orig_loop_end
-    m.practice.tracks = move snaps
     m.practice.status = if steady { "" } else { "Speed cannot change on a song with tempo changes." }
 
     if m.range is .Some(rng) && rng.to - rng.from >= session.MIN_LOOP {
@@ -126,49 +109,37 @@ pub fn close_practice(mut m: Model) {
         if m.menu == .Practice { m.menu = .None }
         return
     }
-    if m.practice.steady_ok {
-        let _ = m.song.follow_bpm(m.practice.orig_bpm)
-    }
-    let _ = m.song.set_loop(m.practice.orig_loop_start, m.practice.orig_loop_end)
-    let _ = m.song.set_loop_on(m.practice.orig_loop_on)
-    let snaps = m.practice.tracks.clone()
-    for sn in snaps {
-        let cur: Option<(bool, bool, f64)> = if m.song.track(sn.id) is .Some(t) { .Some((t.mute, t.solo, t.gain)) } else { .None }
-        if cur is .Some((cm, cs, cg)) {
-            if cm != sn.mute { let _ = m.song.set_track_mute(sn.id, sn.mute) }
-            if cs != sn.solo { let _ = m.song.set_track_solo(sn.id, sn.solo) }
-            if cg != sn.gain { let _ = m.song.set_track_gain(sn.id, sn.gain) }
-        }
-    }
+    if m.song.practising() { m.song.cancel() }
     m.practice.open = false
     m.practice.completed_rounds = 0
     m.practice.last_beat = -1.0
-    m.practice.tracks.clear()
+    m.practice.gains.clear()
     m.practice.status = ""
     if m.menu == .Practice { m.menu = .None }
     m.stale = true
 }
 
+/// Restore the song before unrelated commands, so their edits survive closing the panel.
+pub fn Model.end_practice(mut m: Model, msg: Msg) -> bool {
+    if !m.practice.open || msg is .Practice { .. } | .Hover { .. } | .Roll { msg: .Hover { .. } }
+        | .ScrollReport { .. } | .PlayStop | .Continue | .Stop | .Record { return false }
+    close_practice(mut m)
+    msg is .Escape | .Undo
+}
+
 /// Handles actions from the practice panel and commands.
 pub fn on_practice(mut m: Model, action: PracticeAction) {
+    if !(action is .Open) && !m.song.practising() { close_practice(mut m); return }
     match action {
         .Open => open_practice(mut m)
         .Close => close_practice(mut m)
         .TogglePlay => {
             if m.clock.playing {
-                m.clock.playing = false
-                m.ask(2, 0.0)
+                stop(mut m, m.position())
             } else {
-                if !m.practice.open { open_practice(mut m) }
-                if m.practice.count_in {
-                    let bars = m.song.project().beats_per_bar.at(m.marker)
-                    m.ask(86, bars)
-                }
-                let start = m.song.project().loop_start
-                if m.song.project().loop_on { m.marker = start }
-                m.practice.last_beat = m.marker
-                m.clock.playing = true
-                m.ask(1, m.position())
+                let start = if m.song.project().loop_on { m.song.project().loop_start } else { m.marker }
+                m.practice.last_beat = start
+                play(mut m, session.beats_to_seconds(start, m.bpm()))
             }
             m.stale = true
         }
@@ -206,10 +177,6 @@ pub fn on_practice(mut m: Model, action: PracticeAction) {
             m.practice.rounds_per_step = std.num.clamp(n, 1, 16)
             m.stale = true
         }
-        .ToggleCountIn => {
-            m.practice.count_in = !m.practice.count_in
-            m.stale = true
-        }
         .ToggleRamp => {
             m.practice.ramp = !m.practice.ramp
             m.practice.current_speed = next_practice_speed(
@@ -226,8 +193,8 @@ pub fn on_practice(mut m: Model, action: PracticeAction) {
         }
         .QuietTrack { id } => {
             if m.song.track(id) is .Some(t) {
-                let base = if m.practice.tracks.find_index({ s => s.id == id }) is .Some(i) {
-                    m.practice.tracks[i].gain
+                let base = if m.practice.gains.find_index({ s => s.0 == id }) is .Some(i) {
+                    m.practice.gains[i].1
                 } else { t.gain }
                 let next = if t.gain < base * 0.75 { base } else { base * 0.35 }
                 let _ = m.song.set_track_gain(id, next)
@@ -261,7 +228,9 @@ pub fn on_practice(mut m: Model, action: PracticeAction) {
 
 /// Detects loop wrap-around while playing and steps the practice speed up.
 pub fn tick_practice(mut m: Model) {
-    if !m.practice.open || !m.clock.playing || !m.song.project().loop_on { return }
+    if !m.practice.open { return }
+    if !m.song.practising() || m.menu != .Practice { close_practice(mut m); return }
+    if !m.clock.playing || !m.song.project().loop_on { return }
     let now_beat = m.playhead()
     let prev = m.practice.last_beat
     m.practice.last_beat = now_beat
@@ -274,10 +243,6 @@ pub fn tick_practice(mut m: Model) {
     if next != m.practice.current_speed {
         m.practice.current_speed = next
         apply_practice_speed(mut m)
-    }
-    if m.practice.count_in {
-        let bars = m.song.project().beats_per_bar.at(m.marker)
-        m.ask(86, bars)
     }
     m.stale = true
 }
@@ -309,7 +274,6 @@ pub fn practice_panel(mut v: ui.View<Msg>, m: Model) {
                 practice_label(mut v, "loop_range", loop_text, 190.0, 0, TEXT)
                 v.space()
                 button(mut v, "loop_on", if p.loop_on { "Loop on" } else { "Loop off" }, if p.loop_on { .On } else { .Plain }, 76.0, 24.0, false, Msg.Practice { action: .ToggleLoop })
-                button(mut v, "count_in", if pr.count_in { "Count-in on" } else { "Count-in off" }, if pr.count_in { .On } else { .Plain }, 92.0, 24.0, false, Msg.Practice { action: .ToggleCountIn })
             }
             v.row("speeds", ui.Box { h: px(26.0), gap: 6.0, align: .Center }) { mut v =>
                 practice_label(mut v, "lbl_from", "From", 42.0, 0, DIM_TEXT)

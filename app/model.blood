@@ -741,6 +741,8 @@ pub fn Model.is_picked(m: Model, clip: u32) -> bool { m.picked.view_of().any({ x
 
 /// Forgets the selection and view after the project was replaced.
 pub fn Model.reset_view(mut m: Model) {
+    if m.menu is .Practice { m.menu = .None }
+    m.practice = Practice {}
     if m.menu is .Versions { m.menu = .None; m.versions = Versions {} }
     if m.menu is .Songs { m.menu = .None; m.songs = Songs {} }
     m.restart_tour()

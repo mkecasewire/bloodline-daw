@@ -556,7 +556,9 @@ transposition. The follower gets what leaves the source's effects on notes, then
   may throw away the rest.
 - `next_stretches(beat, most)` says what to make now and how many seconds from `beat` each is needed: clips that are heard before
   those on silent tracks, the next first. The host asks after every change and when the playhead jumps. After the first `most` it
-  lists what was begun and is still needed; what is not listed is to be thrown away. During a gesture nothing new is asked for.
+  lists what was begun and is still needed; what is not listed is to be thrown away. Only a practice gesture
+  requests new audio, so that tempo changes keep the pitch. The song saves without these temporary renders, and
+  closing practice drops them along with the temporary tempo, loop and mix.
   `start_stretch` lets a clip play audio that is not complete, unless other audio of its pitch stands in. `end_stretch` hands
   the result in, with 0 frames if it failed; that one is not tried again until the project is loaded or `drop_stretch` is called.
   `drop_stretch` is also for audio that is no longer in storage.

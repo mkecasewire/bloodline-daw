@@ -86,3 +86,36 @@ test "unsteady tempo song sets steady_ok false without trapping" {
     close_practice(mut r.m)
     assert !r.m.practice.open
 }
+
+test "practice keeps previews out of autosaves and undo, even after a tempo render or a song change" {
+    let r = Rig.new()
+    let id = r.m.song.project().tracks[0].id
+    let clip = r.m.song.project().clips[0].id
+    assert r.m.song.set_bpm(120.0)
+    assert r.m.song.set_clip_tempo(clip, 120.0)
+    let before = r.m.saved()
+    let counts = r.m.song.step_counts()
+    r.m.range = .Some(Range { from: 0.0, to: 8.0, tracks: [id] })
+    open_practice(mut r.m)
+    let _ = on(mut r.m, .Practice { action: .QuietTrack { id } }, ui.Cmds.new())
+    assert r.m.menu is .Practice && r.m.song.save() != before && r.m.saved() == before
+    let work = r.m.song.next_stretches(0.0, 1)
+    assert work.list.len() == 1
+    assert r.m.song.end_stretch(work.list[0].what.id, 21333)
+    on_practice(mut r.m, .MuteTrack { id })
+    on_practice(mut r.m, .SoloTrack { id })
+    on_practice(mut r.m, .TogglePlay)
+    assert !r.m.effects.view_of().any({ e => e.0 == 86 })
+    assert r.m.saved() == before
+    let _ = on(mut r.m, .Escape, ui.Cmds.new())
+    assert !r.m.song.in_gesture() && r.m.song.step_counts() == counts && r.m.song.save() == before
+
+    let other = Rig.empty()
+    assert other.m.song.set_bpm(143.0)
+    let replacement = other.m.saved()
+    open_practice(mut r.m)
+    assert r.m.load(replacement)
+    assert !r.m.practice.open && r.m.menu != .Practice
+    close_practice(mut r.m)
+    assert r.m.saved() == replacement
+}
