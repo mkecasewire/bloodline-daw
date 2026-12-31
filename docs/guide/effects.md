@@ -147,6 +147,16 @@ A good vocal sound is several effects in the right order. Open **FX** on a track
 your own chains are the ready ones, in groups: voice, drums, bass, guitar, keys, special ones such as an old tape or a
 telephone, and careful ones for Main. A line under each name says what it does. Click one to put it on the track.
 
+If you know what is wrong but not which effect helps, look in the last five groups: **Fix a voice**, **Fix drums**, **Fix a part**,
+**Fix a take** and **Place it**. Their chains have names such as **Voice sounds thin**, **Kick is gone on small speakers**, **Room is too
+large** and **Drums further back**. You can also press Ctrl+K and type what you hear, such as `thin`, `muddy`, `harsh` or `noise`. The
+chain goes on the chosen track.
+
+Each of these forty chains brings two or three macros, such as **More body** and **Thicker**. They start in the middle. Turn
+one up for more of what its name says and down for less. **Guitar lies over the voice**, **Bass fights the kick** and **Music under speech** do
+more once you pick the other track under **Sidechain** in **Make room**. **Hum behind a guitar** is set to the 50 Hz of European mains; in America,
+set it to 60 Hz.
+
 Eight chains for voice, drums and bass begin with a **Split**, so that a part of the sound stays as it is: **Clean low, dirty top** distorts
 only the upper part of a bass, and **Voice and two shadows** leaves the voice alone in the middle. Change **Volume** of a branch in the
 **Split** to have more or less of it.
