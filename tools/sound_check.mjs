@@ -118,6 +118,14 @@ const songs = [
       0, 4, 7, 12, ...Array(12).fill(0), ...Array(16).fill(15), ...Array(16).fill(0), ...Array.from({ length: 32 }, (_, k) => k >> 1)] },
     clips: [{ sample: 900, dur: 4, tempo: 60 }],
   })).concat({ gain: 0 }) },
+  // A beat for every drum and cymbal of the acoustic kit, with its pair above and its room. All is over when the song ends.
+  { name: 'Acoustic drums', seconds: 4, notes: [
+    { id: 920, notes: [35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 55, 57, 59].flatMap((key, i) => [i / 8, 0.1, key, 0.8, 0]) },
+  ], project: { next_id: 1000 }, tracks: [
+    { instrument: { id: 930, kind: 118, on: true, params: [0, 0.7, 0.6, 0.5, 0.46, 1, 0, 0.15, 1, 0.3, 0.5, 0.9, 0.7, 0.6, 0.3, 0.7,
+      0, 0.5, 0.7, 0, 0.35, 0.7, 0, 0.9, 0.7, 0, 0.6, 0.7, 0, 0.6, 0.7, 0, 0.6, 0.7] }, clips: [{ sample: 920, dur: 8, tempo: 60 }] },
+    { gain: 0 },
+  ] },
 ]
 
 export const db = (value) => 20 * Math.log10(value)

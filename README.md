@@ -226,6 +226,7 @@ Click the small keys beside **FX** on a track to open its instrument. Click the 
 | **Sampler** | One recording across the keyboard |
 | **Drum machine** | 18 kits for styles from trap to brushes, or your own recordings on 16 pads, up to eight layers each |
 | **Drum synth** | Electronic kicks, snares, hats and more made from scratch, on 16 pads |
+| **Acoustic drums** | A drummer in a room, with sticks, brushes or mallets, made from scratch |
 | **Granular** | Clouds of sound made from a recording |
 | **Voices** | A choir or a singing robot, from one to eight singers for each note |
 | **SF2 / SFZ** | Recorded pianos, strings and kits from a file. Drop the `.sf2` or `.sf3` file, or the whole folder of an `.sfz`. |

@@ -121,6 +121,8 @@ pub const CHOIR: u32 = 113
 pub const ADDITIVE: u32 = 116
 /// Flutes, reeds and brass made by calculation.
 pub const WINDS: u32 = 115
+/// Kick, snare, toms and cymbals made by calculation, in a room.
+pub const ACOUSTIC_KIT: u32 = 118
 /// One voice with a steep filter, accents and slides.
 pub const ACID: u32 = 112
 /// Sixteen pads of electronic drums made from scratch.
@@ -134,10 +136,10 @@ pub const REEDBOX: u32 = 123
 /// Sweeps that fit between two notes or parts.
 pub const TRANSITIONS: u32 = 119
 /// Every kind of instrument that the engine runs.
-pub const INSTRUMENTS: [u32; 19] = [
+pub const INSTRUMENTS: [u32; 20] = [
     SYNTH, SAMPLER, DRUMS, FM, WAVETABLE, ORGAN, PIANO,
     STRINGS, GRANULAR, SAMPLED, ACID, CHOIR, DRUM_SYNTH, WINDS,
-    ADDITIVE, CHIP, TRANSITIONS, PHASEBEND, REEDBOX,
+    ADDITIVE, CHIP, ACOUSTIC_KIT, TRANSITIONS, PHASEBEND, REEDBOX,
 ]
 
 /// One parameter of a kind. Its index is its position in `params`, and never changes.
@@ -233,6 +235,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         CHOIR => .Some("Voices")
         WINDS => .Some("Winds and brass")
         REEDBOX => .Some("Accordion")
+        ACOUSTIC_KIT => .Some("Acoustic drums")
         ACID => .Some("Bass line")
         DRUM_SYNTH => .Some("Drum synth")
         CHIP => .Some("Chip")
@@ -302,6 +305,7 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         REEDBOX => if index.to_u64() < REEDBOX_PARAMS.len() { .Some(REEDBOX_PARAMS[index.to_u64()].clone()) } else { .None }
         WINDS => if index.to_u64() < WINDS_PARAMS.len() { .Some(WINDS_PARAMS[index.to_u64()].clone()) } else { .None }
         DRUM_SYNTH => drum_synth_param(index)
+        ACOUSTIC_KIT => if index.to_u64() < ACOUSTIC_KIT_PARAMS.len() { .Some(ACOUSTIC_KIT_PARAMS[index.to_u64()].clone()) } else { .None }
         CHIP => if index.to_u64() < CHIP_PARAMS.len() { .Some(CHIP_PARAMS[index.to_u64()].clone()) } else { .None }
         _ => .None
     }
