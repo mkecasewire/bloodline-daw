@@ -331,7 +331,8 @@ priv fn focus_devices(m: Model, mut cmds: ui.Cmds<Msg>) {
 // Dragging
 
 // The track under the pointer, 0 for the main track. Not inside the effects panel.
-priv fn Model.goal_at(m: Model, x: f64, y: f64) -> Option<u32> {
+/// Also used by plugin preset files dropped on the same tracks.
+pub fn Model.goal_at(m: Model, x: f64, y: f64) -> Option<u32> {
     if y >= m.dock_top() { return .None }
     if m.launch.open { return m.grid_track_at(x, y) }
     if m.mixer {

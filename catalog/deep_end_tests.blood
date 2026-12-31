@@ -1,0 +1,12 @@
+namespace catalog
+
+test "the deep end keeps its number, begins as its first sound and has six" {
+    assert DEEP == 59 && kind_name(DEEP) == .Some("Deep end") && is_effect(DEEP) && !takes_key(DEEP) && !looks_ahead(DEEP) && !turns_down(DEEP)
+    assert param_count(DEEP).to_u64() == DEEP_PARAMS && preset_count(DEEP) == 6
+    let list = params(DEEP)
+    assert [p.default for p in list] == DEEP_END_SOUNDS[0].values.to_vec()
+    assert list[DEEP_WAY].max.to_u64() + 1 == DEEP_WAYS.len() && list[DEEP_NOTE].max.to_u64() + 1 == DEEP_NOTES.len()
+    // A1 is key 33.
+    assert DEEP_NOTES[(33 - DEEP_FIRST_KEY + 1).to_u64()] == "A1"
+    check_patches(DEEP)
+}

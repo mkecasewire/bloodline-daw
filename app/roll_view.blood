@@ -418,7 +418,7 @@ priv fn paint_roll(mut v: ui.View<Msg>, r: Roll) {
             let _ = v.paint_rect(ui.PaintRect {
                 at: ui.Rect.new(x0.to_f32(), r.y_of(n.pitch).to_f32(), (x1 - x0).to_f32(), (PITCH_H - 1.0).to_f32())
                 fill: if n.chance < 1.0 { rgb(FIELD) } else if front { rgb(ON) } else if n.mute || r.is_silent(n.pitch) { pale } else { hue }
-                border_w: 1.0, border_color: if front { rgb(ON_EDGE) } else { edge }
+                border_w: if front { 2.0 } else { 1.0 }, border_color: if front { rgb(ON_EDGE) } else { edge }
             })
             // Filled as high as its chance, and with a notch if it takes turns with others.
             if n.chance < 1.0 {
@@ -426,6 +426,8 @@ priv fn paint_roll(mut v: ui.View<Msg>, r: Roll) {
                 block(mut v, x0 + 1.0, r.y_of(n.pitch) + PITCH_H - 2.0 - full, x1 - x0 - 2.0, full, if front { rgb(LINK) } else if n.mute || r.is_silent(n.pitch) { pale } else { hue })
             }
             if n.group != 0 { block(mut v, x0 + 1.0, r.y_of(n.pitch) + 1.0, std.f64.min(4.0, x1 - x0 - 2.0), 5.0, if front { rgb(if n.chance > 0.5 && n.chance < 1.0 { ON_LINK } else { ON_EDGE }) } else { edge }) }
+            // A muted note is struck through.
+            if n.mute || r.is_silent(n.pitch) { block(mut v, x0 + 1.0, r.y_of(n.pitch) + std.f64.floor(PITCH_H / 2.0) - 1.0, x1 - x0 - 2.0, 1.0, if front { rgb(if n.chance == 1.0 { CHALK } else if n.chance > 0.5 { ON_LINK } else { TEXT }) } else { edge }) }
             let name = r.name_on(n)
             let left = std.f64.max(0.0, x0) + 4.0
             if !name.is_empty() { write(mut v, name, left, r.y_of(n.pitch) + 1.0, x1 - left, 13.0, if n.chance < 0.8 || (n.mute && !front) { TEXT } else { WHITE }, ui.Font.sized(10.5, 0)) }
@@ -521,6 +523,8 @@ priv fn paint_columns(mut v: ui.View<Msg>, r: Roll) {
         for x in 0..n {
             let (low, high) = tall[x]
             block(mut v, x.to_f64(), VELOCITY_H - high, 6.0, high - low, if front { rgb(LINK) } else { ink })
+            // A selected one has a broader head.
+            if front { block(mut v, x.to_f64() - 1.0, VELOCITY_H - high, 8.0, 2.0, rgb(ON_EDGE)) }
         }
     }
 }
