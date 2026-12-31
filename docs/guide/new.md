@@ -8,6 +8,10 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Bring in more of an Ardour session.** Automation of volume and pan, level lines and muted regions come along, and layers that sound
+  together get tracks side by side. [Import Ardour session…](app) Read more in [Files and formats](files.md).
+- **Bring in more of an AAF session.** Mute, solo and moving pan come along, and you can give every channel of a surround recording a
+  track of its own. [Import AAF session…](app) Read more in [Files and formats](files.md).
 - **Listen on headphones while the room hears the mix.** Choose a [Second output…](app) for the click, and mark tracks and cells
   with **Listen first** to hear them before the audience does. Read more in [Launching loops](launcher.md).
 - **Repair a click by drawing the wave.** See single samples as dots, draw them anew with the **Pencil**, or select up to 20 ms and let

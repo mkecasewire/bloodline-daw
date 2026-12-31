@@ -11,6 +11,7 @@ async function decode(blob) {
   if (view.getUint32(0) !== 0x52494646) throw Error('unknown')
   const [count, rate, bits] = [view.getUint16(22, true), view.getUint32(24, true), view.getUint16(34, true)]
   assert.equal(bits, 24)
+  assert(count < 3)
   const frames = view.getUint32(40, true) / 3 / count
   const at = (i, c) => ((view.getInt8(44 + 3 * (i * count + c) + 2) * 65536) + view.getUint16(44 + 3 * (i * count + c), true)) / 8388608
   return { rate, channels: Array.from({ length: count }, (_, c) => Float32Array.from({ length: frames }, (_, i) => at(i, c))) }
@@ -35,6 +36,10 @@ test('plain samples in the session get a head, and channels can be picked', asyn
   const second = await read({ name: 'Voice', parts: [inside({ channels: 2, pick: 1 })] }, decode)
   assert.equal(second.sample.channels.length, 1)
   assert.equal(second.sample.channels[0][10], (21 * 40000) / 8388608)
+  // The decoder mixes three channels, so the third comes to it alone.
+  const third = await read({ name: 'Voice', parts: [inside({ channels: 3, pick: 2 })] }, decode)
+  assert.equal(third.sample.channels[0][10], (32 * 40000) / 8388608)
+  assert.equal(await read({ name: 'Voice', parts: [inside({ channels: 3, pick: 3 })] }, decode), undefined)
   assert.equal(await read({ name: 'Packed', parts: [inside({ bits: 0 })] }, decode), undefined)
 })
 

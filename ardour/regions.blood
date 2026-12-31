@@ -16,43 +16,74 @@ fn Reader.next_clip(mut r: Reader) fails { Refused } {
     if r.clips > MAX_REGIONS { fail refuse("It has more than $MAX_REGIONS regions") }
 }
 
-fn Reader.audio_regions(mut r: Reader, d: dawproject.Doc, list: u32) -> Vec<reaper.Clip> fails { Refused } {
+// The clips of a playlist, one list for each track that they need. A region that lets lower ones through lies on a track beside
+// theirs, and so does a muted one that has another beside it.
+fn Reader.audio_regions(mut r: Reader, d: dawproject.Doc, list: u32) -> Vec<Vec<reaper.Clip>> fails { Refused } {
     let all: Vec<Region> = []
     for n in d.all(list, "Region") {
         r.next_clip()?
-        if is_on(text_at(d, n, "muted")) { r.muted += 1; continue }
         let (length, place) = r.span(d, n)
         let start = r.time.second_of(place)
         let dur = r.time.seconds_from(start, length)
         if !(dur > 0.001) { continue }
-        let x = Region { name: text_at(d, n, "name"), layer: parsed(text_at(d, n, "layer")) ?? number(d, n, "layering-index", 0.0), start, end: start + dur, offset: r.time.second_of(text_at(d, n, "start")), node: n }
+        let x = Region {
+            name: text_at(d, n, "name"), layer: parsed(text_at(d, n, "layer")) ?? number(d, n, "layering-index", 0.0), start, end: start + dur, offset: r.time.second_of(text_at(d, n, "start")), node: n
+            mute: is_on(text_at(d, n, "muted")), clear: is_off(text_at(d, n, "opaque"))
+        }
         if !is_off(text_at(d, n, "fade-in-active")) { x.fade_in = r.fade(d, d.child(n, "FadeIn"), dur).0 }
         if !is_off(text_at(d, n, "fade-out-active")) { x.fade_out = r.fade(d, d.child(n, "FadeOut"), dur).0 }
         all.push(move x)
     }
-    // From the top. Of two on one layer the later one lies above.
+    // From the top, the muted ones last. Of two on one layer the later one lies above.
     let order = [i for i in 0..all.len()]
-    order.sort_by { a, b => if all[a].layer > all[b].layer { .Less } else if all[a].layer < all[b].layer { .Greater } else if a > b { .Less } else if a < b { .Greater } else { .Equal } }
-    // What is covered so far, in order and apart from each other.
+    order.sort_by { a, b =>
+        if all[a].mute != all[b].mute { if all[b].mute { .Less } else { .Greater } }
+        else if all[a].layer > all[b].layer { .Less } else if all[a].layer < all[b].layer { .Greater } else if a > b { .Less } else if a < b { .Greater } else { .Equal }
+    }
+    // What is covered so far, in order and apart from each other, and by the muted ones among themselves.
     let covered: Vec<(f64, f64)> = []
+    let silent: Vec<(f64, f64)> = []
     let made: u64 = 0
-    let out: Vec<reaper.Clip> = []
-    for i in order {
-        let x: view Region = all[i]
+    let lanes: Vec<Vec<reaper.Clip>> = [[]]
+    // The regions of each track.
+    let held: Vec<Vec<u64>> = [[]]
+    for k in 0..order.len() {
+        let x: view Region = all[order[k]]
+        let lane: u64 = 0
+        if x.mute || x.clear && lets_through(all, order, k) {
+            // One that lets others through never shares the first track with them. The muted ones all go to one.
+            if !x.mute { lane = 1 }
+            while lane < held.len() && held[lane].view_of().any({ y => meets(all[y], x) && !(x.mute && all[y].mute) }) { lane += 1 }
+            if lane >= MAX_LANES { lane = 0; if !x.mute { r.clear += 1 } }
+            while lane >= held.len() { held.push([]); lanes.push([]) }
+        }
+        let over = lane == 0
+        held[lane].push(order[k])
         let at = x.start
-        for (from, to) in covered {
+        let nested = r.nested
+        for (from, to) in if x.mute { silent.clone() } else { covered.clone() } {
             if to <= at { continue }
             if from >= x.end { break }
-            r.piece(d, x, at, from, mut out, mut made)?
+            r.piece(d, x, at, from, mut lanes[lane], mut made)?
             at = std.f64.max(at, to)
         }
-        r.piece(d, x, at, x.end, mut out, mut made)?
-        if is_off(text_at(d, x.node, "opaque")) && all.view_of().any({ y => y.layer < x.layer && y.start < x.end && y.end > x.start }) { r.clear += 1 }
+        r.piece(d, x, at, x.end, mut lanes[lane], mut made)?
+        // One that is cut into pieces is still one.
+        r.nested = std.num.min(r.nested, nested + 1)
+        if x.mute { cover(mut silent, x.start, x.end); continue }
         let (into, away) = (if x.fade_in >= MIN_LAYER_FADE_S { x.fade_in } else { 0.0 }, if x.fade_out >= MIN_LAYER_FADE_S { x.fade_out } else { 0.0 })
-        cover(mut covered, x.start + into, x.end - away)
+        if over { cover(mut covered, x.start + into, x.end - away) }
     }
-    out
+    lanes
 }
+
+// Whether one that is heard lies under the region at place `k`.
+priv fn lets_through(all: [Region], order: [u64], k: u64) -> bool {
+    for i in order[k + 1..] { if !all[i].mute && meets(all[i], all[order[k]]) { return true } }
+    false
+}
+
+priv fn meets(a: Region, b: Region) -> bool { a.start < b.end && a.end > b.start }
 
 priv fn is_off(text: str) -> bool { text == "0" || text == "no" || text == "false" }
 
@@ -81,8 +112,11 @@ fn Reader.piece(mut r: Reader, d: dawproject.Doc, x: Region, from: f64, to: f64,
     if made > 2 * MAX_REGIONS { fail refuse("It has more layers of regions than Bloodline can take") }
     let own = number(d, x.node, "scale-amplitude", 1.0) * gain
     if own < 0.0 { r.flipped = true }
-    if from <= x.start && d.child(d.child(x.node, "Envelope"), "AutomationList") != 0 && !is_on(text_at(d, d.child(x.node, "Envelope"), "default")) { r.lines += 1 }
-    let clip = reaper.Clip { name: x.name.clone(), file, start: cut(r.time.beat(from)), dur: to - from, offset: x.offset + from - x.start, gain: std.f64.min(own.abs(), 1000.0), channels }
+    let clip = reaper.Clip { name: x.name.clone(), file, start: cut(r.time.beat(from)), dur: to - from, offset: x.offset + from - x.start, gain: std.f64.min(own.abs(), 1000.0), mute: x.mute, channels }
+    let line = d.child(x.node, "Envelope")
+    if !is_on(text_at(d, line, "default")) && !is_off(text_at(d, x.node, "envelope-active")) {
+        for (time, level) in events_of(d, d.child(line, "AutomationList")) { clip.line.push(reaper.Point { time: r.time.second_of(time) - (from - x.start), value: std.f64.clamp(level, 0.0, 1000.0) }) }
+    }
     if from <= x.start && x.fade_in > 0.0 {
         clip.fade_in = std.f64.min(x.fade_in, clip.dur)
         clip.shape_in = reaper.FadeShape { curve: r.fade(d, d.child(x.node, "FadeIn"), x.end - x.start).1 }
@@ -94,17 +128,23 @@ fn Reader.piece(mut r: Reader, d: dawproject.Doc, x: Region, from: f64, to: f64,
     out.push(move clip)
 }
 
-// The seconds of a fade and how it bends: above 0 it stays low for long. The short one of every region counts as none.
-fn Reader.fade(r: Reader, d: dawproject.Doc, n: u32, most: f64) -> (f64, f64) {
-    let events = d.child(d.child(n, "AutomationList"), "events")
-    if events == 0 { return (0.0, 0.0) }
-    let text = d.text_content(events) catch { dawproject.Refused { .. } => return (0.0, 0.0) }
-    let points: Vec<(f64, f64)> = []
-    let at: Option<f64> = .None
+// The points of a list, each a time and a value.
+priv fn events_of(d: dawproject.Doc, list: u32) -> Vec<(str, f64)> {
+    let points: Vec<(str, f64)> = []
+    let events = d.child(list, "events")
+    if events == 0 { return points }
+    let text = d.text_content(events) catch { dawproject.Refused { .. } => return points }
+    let at = ""
     for word in text.replace("\n", " ").split(" ") {
         if word.trim().is_empty() { continue }
-        if at is .Some(x) { points.push((x, std.f64.clamp(parsed(word) ?? 0.0, 0.0, 1.0))); at = .None } else { at = .Some(r.time.second_of(word)) }
+        if at.is_empty() { at = word.trim().clone() } else { points.push((at, parsed(word) ?? 0.0)); at = "" }
     }
+    points
+}
+
+// The seconds of a fade and how it bends: above 0 it stays low for long. The short one of every region counts as none.
+fn Reader.fade(r: Reader, d: dawproject.Doc, n: u32, most: f64) -> (f64, f64) {
+    let points: Vec<(f64, f64)> = [(r.time.second_of(time), std.f64.clamp(level, 0.0, 1.0)) for (time, level) in events_of(d, d.child(n, "AutomationList"))]
     if points.len() < 2 { return (0.0, 0.0) }
     let long = std.f64.min(points[points.len() - 1].0, most)
     if long < 0.003 { return (0.0, 0.0) }
@@ -171,7 +211,7 @@ fn Reader.score(mut r: Reader, source: u64, files: MidiFiles) -> Option<u64> fai
     if r.scores.lookup(source) is .Some(known) { return known }
     let name = r.sources[source].name.clone()
     let found = r.read_score(name, files)?
-    if found.is_none() && !r.unread.contains(name) && r.unread.len() < 20 { r.unread.push(name) }
+    if found.is_none() && !r.out.unread.contains(name) && r.out.unread.len() < 20 { r.out.unread.push(name) }
     r.scores.insert(source, found)
     found
 }

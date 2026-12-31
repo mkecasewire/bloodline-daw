@@ -52,7 +52,7 @@ import { createSimilar } from './similar.js'
 import { createBeatbox } from './beatbox.js'
 import { createOwnTables } from './own-table.js'
 import { createCutPauses } from './cut-pauses.js'
-import { isArdour, joined, readArdour } from './ardour.js'
+import { isArdour, joined, readArdour, withMidi } from './ardour.js'
 import { isAudacity, openAudacity } from './audacity.js'
 import { isAaf, openAaf } from './aaf.js'
 import { matchReaper, reaperDrop, reaperProject, turned } from './reaper.js'
@@ -3820,7 +3820,7 @@ function chooseReaperFiles(add, folder, open = openReaper) {
   const input = Object.assign(document.createElement('input'), { type: 'file', multiple: true, webkitdirectory: folder })
   input.onchange = () => {
     const files = [...input.files]
-    if (files.length) enqueue(() => add ? addReaperAudio(files) : open(files))
+    if (files.length) enqueue(() => add ? addReaperFiles(files) : open(files))
   }
   input.click()
 }
@@ -3858,16 +3858,33 @@ async function openArdour(selection) {
   status('Reading Ardour session…')
   const { exports, handle } = ui
   try {
-    const { name, bytes, midi, files } = await readArdour(selection)
+    const { files, ...session } = await readArdour(selection)
     status('')
-    const encode = (text) => new TextEncoder().encode(text)
-    if (lend(exports, [encode(name), bytes, encode(midi.names.join('\n')), midi.sizes, midi.bytes], (...slices) => exports.app_ardour_open(handle, ...slices))) {
+    if (previewArdour(session)) {
       const rights = pull(exports, Uint8Array, (ptr, size) => exports.app_ardour_rights(handle, ptr, size))
-      showReaper(name, files, JSON.parse(new TextDecoder().decode(rights)))
+      showReaper(session.name, files, JSON.parse(new TextDecoder().decode(rights)))
+      reaperSet.session = session
     } else ui.wake()
   } finally {
     status('')
   }
+}
+
+function previewArdour({ name, bytes, midi }) {
+  const { exports, handle } = ui
+  const encode = (text) => new TextEncoder().encode(text)
+  return lend(exports, [encode(name), bytes, encode(midi.names.join('\n')), midi.sizes, midi.bytes], (...slices) => exports.app_ardour_open(handle, ...slices))
+}
+
+/** Files that the user adds to the preview. New MIDI files belong to the session itself, so the app reads that once more. */
+async function addReaperFiles(files) {
+  const set = reaperSet
+  if (set?.session) {
+    const midi = await withMidi(set.session.midi, files)
+    if (set !== reaperSet) return
+    if (midi !== set.session.midi && previewArdour({ ...set.session, midi })) set.session.midi = midi
+  }
+  addReaperAudio(files)
 }
 
 function addReaperAudio(files) {
@@ -4005,7 +4022,6 @@ async function openAafSession(files) {
       state = lend(exports, [data], (...slice) => exports.app_aaf_feed(handle, ...slice))
       if (!state) return
     }
-    session.sounds = JSON.parse(new TextDecoder().decode(pull(exports, Uint8Array, (ptr, size) => exports.app_aaf_needs(handle, ptr, size))))
     aafSession = session
     findAafAudio([])
   } finally {
@@ -4014,10 +4030,12 @@ async function openAafSession(files) {
   }
 }
 
+const aafSounds = () => JSON.parse(new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, size) => ui.exports.app_aaf_needs(ui.handle, ptr, size))))
+
 function findAafAudio(files) {
   if (!aafSession) return
   aafSession.add(files)
-  const { count, missing } = aafSession.count(aafSession.sounds)
+  const { count, missing } = aafSession.count(aafSounds())
   ui.exports.app_aaf_found(ui.handle, count, missing)
   ui.wake()
 }
@@ -4026,7 +4044,8 @@ async function importAaf(session) {
   if (!session || session !== aafSession) return
   problems.step('import')
   const { exports, handle } = ui
-  const { sounds } = session
+  // Tracks for single channels have recordings of their own.
+  const sounds = aafSounds()
   const ids = new Uint32Array(sounds.length)
   const lost = new Uint32Array(sounds.length)
   const samples = new Map()
