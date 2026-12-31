@@ -39,8 +39,8 @@ You need this only to change the code, or to work without the website.
 1. Install [Git](https://git-scm.com), [Node.js](https://nodejs.org) 20 or newer, and Clang 16 or newer with `wasm-ld`, which is part
    of LLVM's `lld`. On Ubuntu 24.04, run `sudo apt install clang-18 lld-18` and then `export PATH=/usr/lib/llvm-18/bin:$PATH`.
    On Windows, [LLVM's installer](https://github.com/llvm/llvm-project/releases) has both.
-2. Download Blood **0.0.24**, exactly this version, for your system from its
-   [release page](https://github.com/anomalyco/blood/releases/tag/v0.0.24). Unpack it, keep `blood` and its `std-store` folder
+2. Download Blood **0.0.28**, exactly this version, for your system from its
+   [release page](https://github.com/anomalyco/blood/releases/tag/v0.0.28). Unpack it, keep `blood` and its `std-store` folder
    together, and add that folder to your `PATH`.
 3. Get Bloodline and build it. This takes a few minutes.
 
@@ -313,11 +313,11 @@ Click **FX** on a track, a group, a return or **Main**, then **+ Add**. Sound ru
 | In the menu | Effects |
 | --- | --- |
 | At the top | Equaliser, Compressor, Delay, Reverb, Limiter, and **VST3 plugin…** |
-| **Loudness** | Gate, Transient shaper, Dynamic EQ, Multiband compressor, Duck to the beat, Drum bus, Glue, Harshness, Make room |
+| **Loudness** | Gate, Transient shaper, Dynamic EQ, Multiband compressor, Duck to the beat, Drum bus, Glue, Harshness, Make room, Steady level |
 | **Colour** | Saturator, Distortion, Bitcrusher, Glitch, Amp, Resonators, Shifter, Worn tape and vinyl, Bass and air |
 | **Movement** | Chorus, Flanger, Phaser, Step effect, Volume shape, Doubler |
 | **Space and voice** | Grain cloud, De-esser, Stereo tool, Room, Vocoder, Space, Freeze and blur, Pitch and harmony, Width, Live tuning, Noise remover |
-| **Notes** | Arpeggiator, Chord, Scale, Note echo, Step pattern, Human touch, Which notes, Rhythm, Follow the chords. **Single notes** has Velocity, Note length, Pitch, Random. These change notes before the instrument plays them. |
+| **Notes** | Arpeggiator, Chord, Scale, Note echo, Step pattern, Human touch, Which notes, Rhythm, Follow the chords, Canon, Hold. **Single notes** has Velocity, Note length, Pitch, Random. These change notes before the instrument plays them. |
 
 - **On** switches an effect off for a moment, so you can compare. **A** and **B** hold two versions of its settings.
 - **Match level** makes the effect as loud as the sound without it, for a fair comparison.

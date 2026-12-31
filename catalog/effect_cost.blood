@@ -34,12 +34,14 @@ pub fn effect_cost(kind: u32) -> u32 {
         DISTORTION => 15
         CHORUS => 14
         TREMOLO => 13
+        BODY => 13
         GRAINS => 11
         GLITCH => 10
         GATE => 10
         DUCKER => 10
         FILTER => 9
         BUS_GLUE => 8
+        LEVELLER => 8
         LARGE_EQ => 8
         VOWEL => 9
         MULTIBAND => 9

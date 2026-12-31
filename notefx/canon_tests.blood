@@ -1,0 +1,110 @@
+/// Tests for the canon. One beat lasts 24,000 frames.
+namespace notefx
+
+priv fn canon(settings: [(u32, f64)], h: Harmony) -> Effect {
+    let e = make(.Canon, settings)
+    assert e.follow([(SONG_HARMONY, [(0.0, h.word())])])
+    e
+}
+
+priv fn in_c() -> Harmony { Harmony { scale: scale_bits(0, 0) } }
+
+// The keys of a line of notes half a beat apart, each a little shorter.
+priv fn canon_line(pitches: [u32]) -> Vec<Event> {
+    let out: Vec<Event> = []
+    for i in 0..pitches.len { out.push(on(12_000 * i, pitches[i])); out.push(off(12_000 * i + 9_000, pitches[i])) }
+    out
+}
+
+// What sounds from a beat on, as pitch:start+length in beats.
+priv fn canon_from(events: [Event], beat: f64) -> str {
+    let out: Vec<str> = []
+    for i in 0..events.len {
+        let x = events[i]
+        let at = x.frame.to_f64() / 24_000.0
+        if !x.on || at < beat { continue }
+        let end = for y in events[i + 1..] { if y.pitch == x.pitch { break y.frame.to_f64() / 24_000.0 } } else { std.f64.INFINITY }
+        out.push("${x.pitch}:$at+${end - at}")
+    }
+    std.text.join(out, " ")
+}
+
+test "a scale is followed by the same a third higher two beats later" {
+    let e = canon([], in_c())
+    let input = canon_line([60, 62, 64, 65])
+    let want = "64:2.0+0.375 65:2.5+0.375 67:3.0+0.375 69:3.5+0.375"
+    let out = play(mut e, input, 120_000, 128, true, 0, 0)
+    assert canon_from(out, 2.0) == want && well_formed(out) && starts(out)[0..4] == [60u32, 62, 64, 65]
+    // The same while the song stands still, and in other blocks.
+    let still = canon([], in_c())
+    assert play(mut still, input, 120_000, 4096, false, 0, 0) == out
+}
+
+test "a voice turns the line upside down around its first note" {
+    // C, E, G and C sharp, which lies beside the scale, become C, A, F and B.
+    let e = canon([(catalog.CANON_STEPS, 0.0), (catalog.CANON_WAY, 1.0)], in_c())
+    let line = canon_line([60, 64, 67, 61])
+    assert canon_from(play(mut e, line, 120_000, 128, true, 0, 0), 2.0) == "60:2.0+0.375 57:2.5+0.375 53:3.0+0.375 59:3.5+0.375"
+    // After a pause of two beats the line begins anew.
+    let again = canon([(catalog.CANON_STEPS, 0.0), (catalog.CANON_WAY, 1.0)], in_c())
+    let later = [on(0, 60), off(9000, 60), on(72_000, 67), off(80_000, 67)]
+    assert starts(play(mut again, later, 144_000, 128, true, 0, 0)) == [60, 60, 67, 67]
+}
+
+test "a voice plays half as fast, in the key and with long notes" {
+    let e = canon([(catalog.CANON_STEPS, -7.0), (catalog.CANON_WAY, 2.0)], in_c())
+    assert canon_from(play(mut e, canon_line([60, 62, 64]), 144_000, 128, true, 0, 0), 2.0) == "48:2.0+0.75 50:3.0+0.75 52:4.0+0.75"
+}
+
+test "notes that clash go to the chord, and others pass" {
+    // Over C, F lies a semitone above E, and D and A do not rub.
+    let c = Harmony { chord: 0b10010001, ..in_c() }
+    let line = canon_line([60, 62, 64, 65])
+    let e = canon([(catalog.CANON_STEPS, 1.0)], c)
+    assert starts(play(mut e, line, 120_000, 128, true, 0, 0))[4..] == [62, 64, 64, 67]
+    let free = canon([(catalog.CANON_STEPS, 1.0), (catalog.CANON_FIT, 0.0)], c)
+    assert starts(play(mut free, line, 120_000, 128, true, 0, 0))[4..] == [62, 64, 65, 67]
+    // The chord counts where the voice plays, not where the line does.
+    let later = make(.Canon, [(catalog.CANON_STEPS, 3.0)])
+    assert later.follow([(SONG_HARMONY, [(0.0, in_c().word()), (2.0, c.word())])])
+    assert starts(play(mut later, [on(0, 60), off(9000, 60)], 72_000, 128, true, 0, 0)) == [60, 64]
+}
+
+test "stop ends the voices of a canon and leaves the keys that are down" {
+    // Whether the song played or not, with one voice sounding and one still to come.
+    for playing in [true, false] {
+        let e = canon([(catalog.CANON_DELAY, 1.0), (catalog.CANON_PARTS + catalog.CANON_LEVEL, 100.0)], in_c())
+        let held = play(mut e, [on(0, 60)], 30_720, 512, playing, 0, 0)
+        assert starts(held) == [60, 64]
+        if !playing { e.let_go() }
+        assert e.process([], Time { beat: 1.28 }, 512) && e.events() == [off(0, 64)]
+        assert play(mut e, [off(100, 60)], 480_000, 4096, false, 0, 0) == [off(100, 60)]
+        // The next note is the first of a new line.
+        assert starts(play(mut e, [on(0, 72), off(10, 72)], 120_000, 4096, false, 0, 0)) == [72, 76, 79]
+    }
+}
+
+test "a canon changed or turned off under held keys leaves nothing hanging" {
+    let e = canon([(catalog.CANON_DELAY, 1.0), (catalog.CANON_WAY, 2.0)], in_c())
+    let all = play(mut e, [on(0, 60), on(12_000, 64)], 48_000, 4096, true, 0, 0)
+    assert e.set(catalog.CANON_LEVEL, 0.0) && e.set(catalog.CANON_STEPS, -3.0)
+    e.release_all()
+    assert e.process([], Time { beat: 2.0, playing: true }, 64)
+    for x in e.events() { all.push(Event { frame: x.frame + 48_000, ..x }) }
+    let open = [0i64; 128]
+    for x in all { open[x.pitch.to_u64()] = if x.on { 1 } else { 0 } }
+    assert starts(all).len() == 3 && open == [0i64; 128]
+}
+
+test "every place of every scale leads back to its key" {
+    for scale in 0..SCALE_NAMES.len {
+        for tonic in 0..12u32 {
+            let bits = scale_bits(tonic, scale.to_u32())
+            for pitch in 0..128i64 {
+                let (place, off) = canon_place(bits, pitch)
+                assert canon_pitch(bits, place) + off == pitch
+                assert canon_pitch(bits, place + bits.popcount().to_i64()) + off == pitch + 12
+            }
+        }
+    }
+}
