@@ -1927,6 +1927,10 @@ What is deleted, and what never is:
 - `personal` names the settings that may go in and out. Never add `companionKey` or a device: they belong to one computer.
 - A backup is untrusted. A song passes the same checks as a `.bloodline` file and is stored in one step under a new number.
   To replace one, the new song is stored first and only then the old one deleted.
+- `web/backup-check.js` reads a whole backup, or `.bloodline` copies, without changing anything. `inspect` in `web/bundle.js` reads
+  every byte in pieces and compares the checksums, but keeps no audio, and names damaged recordings where `unpack` refuses the file. Each song and
+  each earlier version is loaded in an instance of `app.wasm` of its own (`createOpener`), and its recordings are compared with
+  what the saved song lists. The tar format has no checksum for `songs/N.json`, so a wrong name or date there goes unnoticed.
 - Effect `197` opens the panel. `app_backup` gives the app the line about the last backup. The setting `backup` holds
   `{ last, since, remind }`.
 

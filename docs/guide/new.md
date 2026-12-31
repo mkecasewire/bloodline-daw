@@ -8,6 +8,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Check that a backup can really be opened.** Bloodline reads all of the file, opens every song in it and says what is missing,
+  without changing your songs. One song alone can be brought in from the list. [Back up all songs…](app)
+  Read more in [Saving and backups](storage.md).
 - **Catch an idea on the phone.** Tap **Record an idea**, add layers with headphones and take the song to the computer.
   Read more in [Tablets, pens and phones](touch.md).
 - **Do what most tracks need in one effect.** **Channel strip** has a low cut, a gate, a compressor with one setting, four bands of tone,
