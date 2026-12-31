@@ -22,7 +22,7 @@ const encode = (value) => new TextEncoder().encode(JSON.stringify(value))
 const decoder = new TextDecoder()
 
 // What of the settings belongs to the person and not to this computer, and what each may be.
-const PERSONAL = { theme: 'string', size: 'number', carryLanes: 'boolean', explain: 'boolean', notesHeight: 'number' }
+const PERSONAL = { theme: 'string', size: 'number', motion: 'string', carryLanes: 'boolean', explain: 'boolean', notesHeight: 'number' }
 
 /** The settings that go into a backup, or that are taken from one. */
 export function personal(settings) {
@@ -126,6 +126,7 @@ export async function writeBackup({ songs, read, history, sounds, settings, temp
       const fresh = new Map([...links].filter(([, key]) => !places.has(key)).map(([id, key]) => [key, id]))
       let packed, audio
       try {
+        if (!json) throw Error('its saved song is damaged')
         audio = await history.audio(fresh.keys())
         packed = archive(PROJECT_ENTRY, json, new Map([...audio].map(([key, sample]) => [fresh.get(key), sample])))
       } catch (error) {

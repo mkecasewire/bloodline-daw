@@ -2,7 +2,7 @@
 
 /** The choices, in the order of the preferences. The first three are also the numbers of the themes in `app_appearance`. */
 export const THEMES = ['light', 'dark', 'contrast', 'computer']
-const MOTION = ['computer', 'less', 'full']
+export const MOTION = ['computer', 'less', 'full']
 export const READY_OWN_KEYS = ['warm-dark', 'cool-light', 'soft-evening', 'stage-black']
 export const SIZES = [80, 90, 100, 110, 120, 130, 140, 150]
 

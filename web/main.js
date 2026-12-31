@@ -79,7 +79,7 @@ import { COMPANION_PAGE, createPlugins, detectSystem, startCompanion } from './p
 import { createPluginTracks } from './plugin-tracks.js'
 import { SONG, createRecorder, findTakes, startTake } from './recorder.js'
 import { openRenders } from './render-store.js'
-import { createAppearance, editColours, SIZES, THEMES } from './appearance.js'
+import { createAppearance, editColours, MOTION, SIZES, THEMES } from './appearance.js'
 import { holdsInstrument, loadSampled, openZip, readInstrument } from './sampled.js'
 import { pluginNames as pickerNames, pluginTags } from './plugin-tags.js'
 import { createPhrase } from './phrase.js'
@@ -4970,7 +4970,7 @@ async function songs(effect, id) {
   } catch (error) {
     show(error.message)
   }
-  const rows = (await store.songs(true)).map((x) => ({ ...x, changed: new Date(x.changed).toLocaleString() }))
+  const rows = (await store.songs(binary.build ?? true)).map((x) => ({ ...x, changed: new Date(x.changed).toLocaleString() }))
   function list(rows) {
     const json = new TextEncoder().encode(JSON.stringify({ open: store.song(), rows }))
     return lend(exports, [json], (ptr, n) => exports.app_songs(handle, ptr, n))
@@ -5065,7 +5065,7 @@ async function saveBackup(versions, progress, signal) {
       sounds: await mySounds.file(),
       templates,
       template: ownTemplates.file,
-      settings: { pluginTags: settings.get('pluginTags'), theme: settings.get('theme'), size: settings.get('size'), carryLanes: settings.get('carryLanes'), explain: settings.get('explain'), notesHeight: settings.get('notesHeight') },
+      settings: { pluginTags: settings.get('pluginTags'), theme: settings.get('theme'), size: settings.get('size'), motion: settings.get('motion'), carryLanes: settings.get('carryLanes'), explain: settings.get('explain'), notesHeight: settings.get('notesHeight') },
       progress: (done) => progress(done, songs.length, songs[done].name),
     })
   } catch (error) {
@@ -5179,6 +5179,7 @@ async function bringBack({ songs, templates, sounds, settings: values }, progres
     if (usePluginTags(ui, values.pluginTags)) settings.set('pluginTags', values.pluginTags)
     if (THEMES.includes(values.theme)) appearance.useTheme(THEMES.indexOf(values.theme))
     if (SIZES.includes(values.size)) appearance.useSize(values.size)
+    if (MOTION.includes(values.motion)) appearance.useMotion(MOTION.indexOf(values.motion))
     if ('carryLanes' in values) ui.exports.app_carry(ui.handle, values.carryLanes ? 1 : 0)
     if ('explain' in values) ui.exports.app_explain(ui.handle, values.explain ? 1 : 0)
     if ('notesHeight' in values) ui.exports.app_notes_height(ui.handle, values.notesHeight)

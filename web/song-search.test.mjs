@@ -62,3 +62,30 @@ test('only missing entries read project JSON and an unreadable song keeps its na
   assert.equal(rows[1].search.tracks, 2)
   assert.deepEqual(rows[2], { id: 3, name: 'Old idea', search: { unreadable: true } })
 })
+
+test('a song that could not be read is tried once by each build of the app, and its save is left alone', async () => {
+  const json = new TextEncoder().encode(JSON.stringify({ ...saved, samples: [] }))
+  const map = new Map([['song-search:1', { unreadable: true }], ['project1', json], ['song-search:2', { unreadable: true }], ['project2', Uint8Array.of(255)]])
+  let reads = 0
+  const projects = {
+    get(key) {
+      const request = { result: map.get(key) }
+      if (key.startsWith('project')) reads++
+      queueMicrotask(() => request.onsuccess({ target: request }))
+      return request
+    },
+    put(item, key) {
+      assert.match(key, /^song-search:/)
+      map.set(key, item)
+    },
+  }
+  async function search(build) {
+    const rows = [{ id: 1 }, { id: 2 }]
+    indexRows(projects, rows, (id) => 'project' + id, build)
+    await new Promise(setImmediate)
+    assert.equal(rows[0].search.tracks, 2)
+    assert.deepEqual(rows[1].search, { unreadable: true })
+    return reads
+  }
+  assert.deepEqual([await search('a'), await search('a'), await search('b'), await search('b')], [2, 2, 3, 3])
+})

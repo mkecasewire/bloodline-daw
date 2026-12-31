@@ -69,15 +69,19 @@ export function forgetIndex(projects, id) {
   projects.delete(key(id))
 }
 
-/** For a song from before search, read its JSON alone. Walk one at a time to bound memory. */
-export function indexRows(projects, rows, projectKey) {
+/**
+ * For a song from before search, read its JSON alone. Walk one at a time to bound memory. A song that could not be read is
+ * tried once more by each `build` of the app, which may have learnt to.
+ */
+export function indexRows(projects, rows, projectKey, build) {
   let at = 0
   function next() {
     const row = rows[at++]
     if (!row) return
     projects.get(key(row.id)).onsuccess = ({ target }) => {
-      if (target.result) {
-        row.search = target.result
+      const known = target.result
+      if (known && (!known.unreadable || known.build === build)) {
+        row.search = known.unreadable ? { unreadable: true } : known
         return next()
       }
       projects.get(projectKey(row.id)).onsuccess = ({ target }) => {
@@ -86,7 +90,7 @@ export function indexRows(projects, rows, projectKey) {
         } catch {
           row.search = { unreadable: true }
         }
-        projects.put(row.search, key(row.id))
+        projects.put(row.search.unreadable ? { unreadable: true, build } : row.search, key(row.id))
         next()
       }
     }
