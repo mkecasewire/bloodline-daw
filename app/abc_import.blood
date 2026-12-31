@@ -247,7 +247,7 @@ priv fn suits_chord(n: notes.Note, chords: [session.SongChord]) -> bool { n.leng
 
 // The panel
 
-priv fn abc_field_id() -> ui.Id { ui.Id.root().child("root").child("menu").child("place").child("abc").child("text") }
+priv fn abc_field_id() -> ui.Id { ui.Id.root().child("root").child("menu").child("place").child("box").child("abc").child("text") }
 
 priv fn ask_abc(move msg: AbcMsg) -> Msg { Msg.Abc { msg: move msg } }
 

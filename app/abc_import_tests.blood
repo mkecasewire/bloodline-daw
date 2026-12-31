@@ -29,3 +29,11 @@ test "text that is not ABC changes nothing and says why" {
     r.m.song.add_track("One")
     assert r.m.waits_for_tune()
 }
+
+test "the panel for a tune has the keyboard, so that a text can be pasted at once" {
+    let r = Rig.empty()
+    r.find("Paste a tune in ABC notation")
+    r.key(0, 13.0)
+    r.redraw()
+    assert r.m.menu is .Abc && r.s.win.focused() == abc_field_id()
+}

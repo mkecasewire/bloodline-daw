@@ -208,7 +208,7 @@ status line count them. A file can be up to 32 MB, and 20,000 bars with its repe
 ## Paste a tune in ABC notation
 
 Many websites have folk tunes as a few lines of text that begin with `X:` and `T:`. Copy the whole text and press **Ctrl+V** in an
-empty song. In a song with clips, choose **Import › Paste a tune in ABC notation…** in the project menu and paste into the field. You
+empty song. In a song with clips, press **Ctrl+K**, choose [Paste a tune in ABC notation…](app) and paste into the field. You
 can also drop an `.abc` file, or choose one with **Import sheet music…**.
 
 - If the text holds several tunes, click the one you want. **All tunes** goes back to the list.
