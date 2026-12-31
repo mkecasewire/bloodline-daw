@@ -423,3 +423,24 @@ test "less motion keeps the launcher line steady while the clip plays" {
         assert r.m.playing(track).progress == progress
     }
 }
+
+test "a cell that plays while held goes on from a menu, and the next one on L still starts and stops" {
+    let r = stage()
+    let (a, b) = (track_id(r, 0), track_id(r, 1))
+    let row = row_id(r, 0)
+    let sample = r.m.song.samples()[0].id
+    let first = r.m.song.set_cell_sample(row, a, sample) ?? 0
+    let second = r.m.song.set_cell_sample(row, b, sample) ?? 0
+    for t in [a, b] { assert r.m.song.set_cell_launch(row, t, session.CellLaunch { mode: 3 }) }
+    r.m.launch.grid.cursor = GridPos { row: 0, col: 0 }
+    r.redraw()
+    r.m.launcher_act(.Do { action: .Launch })
+    assert r.m.launch.gates.is_empty() && launches(mut r) == "0 $first 2 0"
+    r.m.launch.grid.cursor = GridPos { row: 0, col: 1 }
+    r.redraw()
+    r.key(0, 108.0)
+    assert launches(mut r) == "0 $second 2 16"
+    let repeats = r.m.live_play.repeat.on
+    assert r.m.press_pad(14, 0, 0.0) && r.m.live_play.repeat.on == repeats
+    assert launches(mut r) == "2 $b 2 0"
+}

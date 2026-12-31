@@ -1,0 +1,20 @@
+/// Tests for Live clips. The XML is made up, like that of `scenes_tests.blood`.
+namespace ableton
+
+test "clips of the Session View go on the timeline, scene after scene" {
+    let one = loops(("0", "4", "0"), "true", "8", "4", "44100", "")
+    let s = read(std.bytes.of_str(session_set("${slot("true", one)}${slot("true", "")}${slot("true", one)}", "")))?
+    assert s.is_one_track() && s.has_clips()
+    let beats = if s.tracks[0].slots[0].held is .Audio { clip, .. } { clip.dur * (if clip.tempo > 0.0 { clip.tempo } else { s.bpm }) / 60.0 } else { 0.0 }
+    s.on_timeline(8.0)
+    assert beats > 0.0 && [c.start for c in s.tracks[0].clips] == [8.0, 8.0 + beats]
+    assert s.tracks[0].slots.is_empty() && s.changed.view_of().any({ x => x.contains("one scene after the other") })
+}
+
+test "clips of the arrangement stay where they are, and the others are named" {
+    let one = loops(("0", "4", "0"), "true", "8", "4", "44100", "")
+    let s = read(std.bytes.of_str(live(audio_track(one, "").replace("<MainSequencer>", "<MainSequencer><ClipSlotList>${slot("true", one)}</ClipSlotList>"), "", "")))?
+    let before = s.tracks[0].clips.clone()
+    s.on_timeline(8.0)
+    assert !before.is_empty() && s.tracks[0].clips == before && s.left_out.view_of().any({ x => x.contains("1 clip of the Session View") })
+}

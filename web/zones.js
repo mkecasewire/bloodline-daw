@@ -2,9 +2,11 @@
 // panel asks for, and saves an instrument as SFZ.
 import { AUDIO_NAME } from './gather.js'
 import { lend, pull } from './wasm.js'
+import { encodeFlac } from './wav.js'
 
 // How much of a recording to listen to for its pitch.
 const PITCH_SECONDS = 6
+const FLAC_FRAMES = 1 << 16
 
 const path = (file) => (file.webkitRelativePath || file.name).replaceAll('\\', '/').normalize('NFC')
 
@@ -58,11 +60,11 @@ function startWorker() {
 /**
  * Connects the zone panel to the page. `ui()` is the app, `read(id)` resolves to the audio of a sample, `add`, `cancel`
  * and `keep` handle new ones as in `loadSampled`, `decode(file)` and `melody(audio)` read a file and its notes, `zip` and
- * `download` save files, and `status` shows how far the work is.
+ * `download` save files, `engine()` resolves to the exports of engine.wasm, and `status` shows how far the work is.
  */
-export function createZones({ ui, read, add, cancel, keep, decode, melody, zip, download, status, worker = startWorker }) {
-  const json = (x, name, handle) => {
-    const bytes = pull(x, Uint8Array, (ptr, length) => x[name](handle, ptr, length))
+export function createZones({ ui, read, add, cancel, keep, decode, melody, zip, engine, download, status, worker = startWorker }) {
+  const json = (x, name, handle, ...more) => {
+    const bytes = pull(x, Uint8Array, (ptr, length) => x[name](handle, ...more, ptr, length))
     return bytes.length ? JSON.parse(new TextDecoder().decode(bytes)) : null
   }
 
@@ -152,19 +154,34 @@ export function createZones({ ui, read, add, cancel, keep, decode, melody, zip, 
     }
   }
 
-  /** Saves the open instrument as a ZIP with an SFZ file and its recordings. */
-  async function save() {
+  // One that is louder than FLAC can hold, or has a rate that it does not know, stays a WAV file.
+  async function flacFile(x, { rate, channels }) {
+    if (channels.some((data) => data.some((v) => v > 1 || v < -1)) || !Number.isInteger(rate) || rate < 8000 || rate > 192000) return null
+    const [left, right = left] = channels
+    const blocks = []
+    for (let at = 0; at < left.length; at += FLAC_FRAMES) blocks.push([left.subarray(at, at + FLAC_FRAMES), right.subarray(at, at + FLAC_FRAMES)])
+    return new Blob(await encodeFlac(x, { blocks, peak: 1, mono: channels.length === 1 }, rate), { type: 'audio/flac' })
+  }
+
+  /** Saves an instrument as a ZIP with an SFZ file and its recordings. `asked` is twice its number, and one more for FLAC. */
+  async function save(asked) {
     const { exports: x, handle } = ui()
-    const pack = json(x, 'app_zones_sfz', handle)
+    const pack = json(x, 'app_zones_sfz', handle, Math.floor(asked / 2), asked % 2)
     if (!pack) return
     try {
-      const files = [{ name: `${pack.name}.sfz`, blob: new Blob([pack.text]) }]
+      const flac = asked % 2 ? await engine() : null
+      let { text } = pack
+      const files = []
       for (const [i, { sample, path: name }] of pack.recordings.entries()) {
         status(`Writing recording ${i + 1} of ${pack.recordings.length}…`)
         const audio = await read(sample)
         if (!audio) throw Error('A recording of this instrument is missing')
-        files.push({ name, blob: wavFile(audio) })
+        const small = flac && await flacFile(flac, audio)
+        const own = flac && !small ? `${name}.wav` : name
+        text = text.replaceAll(`sample=${name}\n`, () => `sample=${own}\n`)
+        files.push({ name: own, blob: small || wavFile(audio) })
       }
+      files.unshift({ name: `${pack.name}.sfz`, blob: new Blob([text]) })
       download(await zip(files), `${pack.name}.zip`)
     } finally {
       status('')

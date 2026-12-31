@@ -242,6 +242,21 @@ Notes that would lie outside the clip or the keyboard are left out, and the pane
 To have all notes of a track fit the chords of the song while it plays, use the effect
 **Follow the chords**. See [Chords of the song](chords.md).
 
+## Write a second voice
+
+1. Select the notes of a melody, or none for the whole clip, and choose **Change notes…**, then **Second voice**.
+   [Write a second voice…](app)
+2. Drag **Place** to put it **Above** or **Below** the melody. **Slow line** holds notes of the chords, and **Bass line** moves
+   from chord to chord. It keeps to thirds and sixths near the melody; **Wide** puts it further away.
+3. Press **Space** to hear it with the song. Click **Another** for a different one; drag **Try** back to find an earlier one.
+4. Choose **Apply**. The new notes come selected, so you can go on with them.
+
+The voice keeps to the [chords of the song](chords.md). Where there are none, it keeps to the key of the song, or to the key that the
+melody seems to have. **New voices** writes up to three at once, for a choir or strings. Of notes that start together, the
+highest one counts as the melody. Switch on **On a new track** to have the voices below on a track of their own, with the
+same instrument and effects. Notes that you did not select stay as they are, and the voices keep off their keys while they sound.
+For a cell of the launcher they always stay in the cell.
+
 ## Let a melody answer itself
 
 Open **FX** on an instrument track, press **+ Add** and choose **Notes: Canon**. Play one line, and other voices come after it with
@@ -338,8 +353,8 @@ exactly in time.
 
 ## Swing, or the feel of another clip
 
-1. Select one or several note clips, or the clips of a loop that you [cut at its hits](arrangement.md), and press
-   **Ctrl+K**, then choose **Time › Groove…**. It is also in the menu of a right-click on a clip.
+1. Select one or several note clips, or the clips of a loop that you [cut at its hits](arrangement.md), right-click one
+   and choose **Time › Groove…**. **Ctrl+K** finds it too.
 2. Pick a ready groove. Or click any other clip, with notes or a recording, to take its feel: which steps come early or late,
    and which are louder. A recording must have hits, as drums do.
 3. Press **Space** to hear it with the song, and drag the sliders. **Timing** sets how far notes move, **Strength** how much
