@@ -8,15 +8,19 @@ priv const QUIETEST: f64 = 1.0 / 127.0
 
 /// A way to change notes.
 @derive(Copy, Eq)
-pub enum NoteTool { OctaveUp, OctaveDown, SemitoneUp, SemitoneDown, Faster, Slower, Legato, Reverse, Vary, Strum, Effect { kind: notefx.Kind } }
+pub enum NoteTool { OctaveUp, OctaveDown, SemitoneUp, SemitoneDown, Faster, Slower, Legato, Reverse, Vary, Strum, Effect { kind: notefx.Kind }, Shape { tool: ShapeTool } }
 
-/// All of them, in menu order: the plain ones first, then the effects of `notefx`.
-pub const NOTE_TOOLS: [NoteTool; 18] = [
+/// All of them, in menu order: the plain ones first, then the effects of `notefx`, and those that the frame around notes has too.
+pub const NOTE_TOOLS: [NoteTool; 26] = [
     .OctaveUp, .OctaveDown, .SemitoneUp, .SemitoneDown, .Faster, .Slower, .Legato, .Reverse, .Vary, .Strum
     .Effect { kind: .Arpeggiator }, .Effect { kind: .Chord }, .Effect { kind: .Scale }, .Effect { kind: .Echo }
     .Effect { kind: .Strength }, .Effect { kind: .Length }, .Effect { kind: .Range }, .Effect { kind: .Random }
+    .Shape { tool: .Stretch }, .Shape { tool: .Line }, .Shape { tool: .Curve }, .Shape { tool: .Wave }
+    .Shape { tool: .Spread }, .Shape { tool: .Split }, .Shape { tool: .Meet }, .Shape { tool: .Join }
 ]
 priv const PLAIN_TOOLS: u64 = 10
+/// The first of those that the frame has.
+pub const FIRST_SHAPE: u64 = 18
 
 /// What the panel asks for. `at` goes from 0 to 1 along a setting.
 @derive(Copy)
@@ -45,7 +49,7 @@ pub fn NoteTool.name(t: NoteTool) -> str {
     match t {
         .OctaveUp => "Octave up", .OctaveDown => "Octave down", .SemitoneUp => "Semitone up", .SemitoneDown => "Semitone down"
         .Faster => "Twice as fast", .Slower => "Twice as slow", .Legato => "Legato", .Reverse => "Reverse"
-        .Vary => "Vary a little", .Strum => "Strum", .Effect { kind } => kind.name()
+        .Vary => "Vary a little", .Strum => "Strum", .Effect { kind } => kind.name(), .Shape { tool } => tool.name()
     }
 }
 
@@ -70,6 +74,7 @@ pub fn NoteTool.params(t: NoteTool) -> Vec<catalog.Param> {
         .Effect { kind: .Chord } => [p.clone() for p in notefx.Kind.Chord.params()[0..9]]
         .Effect { kind: .Strength } => [p.clone() for p in notefx.Kind.Strength.params()[0..5]]
         .Effect { kind } => kind.params()
+        .Shape { tool } => tool.params()
         _ => []
     }
 }
@@ -88,6 +93,7 @@ pub fn note_choice_name(setting: str, value: f64) -> Option<str> {
         "Hold notes" => ["Off", "To next chord", "To new keys"]
         "Moves" => ["Up", "Down", "Both"]
         "Stroke" => ["Upwards", "Downwards", "In turn"]
+        "Notes go to" => ["The chord", "Its scale", "Softer"]
         "Step" => ["1/1", "1/2", "1/4", "1/8", "1/16", "1/32"]
         "Feel" => ["Straight", "Triplet", "Dotted"]
         "Tonic" => [x.clone() for x in PITCH_NAMES]
@@ -95,6 +101,7 @@ pub fn note_choice_name(setting: str, value: f64) -> Option<str> {
         _ => []
     }
     let i = std.f64.max(0.0, value).to_u64()
+    if setting == "Rhythm" || setting == "Bass rhythm" { return .Some(catalog.rhythm_name(setting != "Rhythm", i.to_u32())) }
     if i < names.len() { .Some(names[i].clone()) } else { .None }
 }
 
@@ -138,9 +145,10 @@ pub fn NoteTool.run(t: NoteTool, xs: [notes.Note], values: [f64], origin: f64, f
                 out
             }
             .Effect { kind } => session.play_notes(kind, xs, values, origin, to)
+            .Shape { tool } => tool.run(xs, values)?
         }
     } catch { notes.Invalid.BadNote | notes.Invalid.BadSetting | notes.Invalid.TooLarge => return (xs.to_vec(), 0) }
-    let lost = if t is .Effect { .. } { 0 } else { xs.len() - made.len() }
+    let lost = if t is .Effect { .. } | .Shape { .. } { 0 } else { xs.len() - made.len() }
     let out = Vec.with_capacity<notes.Note>(made.len())
     for n in made {
         let start = std.f64.max(from - origin, n.start)
@@ -209,6 +217,7 @@ priv fn show_change(mut r: Roll) {
     }
     let (made, lost) = c.tool.run(mine, c.values, r.origin, r.from, r.to)
     c.before = mine.len()
+    r.stretched = if c.tool is .Shape { tool: .Stretch } && !mine.is_empty() { .Some(Stretched { from: first_start(mine), to: last_end(mine), factor: c.values[0] / 100.0, keep: c.values[1] == 1.0 }) } else { .None }
     let rest = xs.len()
     for n in made { xs.push((n, !all)) }
     if settled(move xs) is .Some((list, picked, dropped)) {
@@ -225,24 +234,24 @@ pub fn draw_change_button(mut v: ui.View<Msg>, r: Roll) {
     button(mut v, "change", "Change notes…", if r.changing.is_some() { .On } else { .Plain }, 84.0, 23.0, false, Msg.Roll { msg: .Open { menu: .Change } })
 }
 
-/// The menu of changes: the plain ones, the effects, and the pitch of single notes.
+/// The menu of changes: the plain ones, the effects, those that the frame has too, and the pitch of single notes.
 pub fn draw_change_menu(mut v: ui.View<Msg>, r: Roll) {
-    let w = 414.0
-    roll_menu(mut v, std.f64.min(720.0, r.w - FILES_W - w - 8.0), ROLL_TOOLS_H - 4.0, w, PLAIN_TOOLS) { mut v =>
+    let w = 552.0
+    roll_menu(mut v, std.f64.max(4.0, std.f64.min(720.0, r.w - FILES_W - w - 8.0)), ROLL_TOOLS_H - 4.0, w, PLAIN_TOOLS) { mut v =>
         v.row("both", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            for (key, from, to) in [("plain", 0u64, PLAIN_TOOLS), ("effects", PLAIN_TOOLS, NOTE_TOOLS.len())] {
-                v.col(key, ui.Box { w: px(w / 3.0) }) { mut v =>
+            for (key, from, to) in [("plain", 0u64, PLAIN_TOOLS), ("effects", PLAIN_TOOLS, FIRST_SHAPE), ("shapes", FIRST_SHAPE, NOTE_TOOLS.len())] {
+                v.col(key, ui.Box { w: px(w / 4.0) }) { mut v =>
                     for i in from..to {
                         let on = r.changing is .Some(c) && c.tool == NOTE_TOOLS[i]
-                        roll_choice(mut v, i, NOTE_TOOLS[i].name(), w / 3.0, on, Msg.Roll { msg: .Change { msg: .Pick { ix: i } } })
+                        roll_choice(mut v, i, NOTE_TOOLS[i].name(), w / 4.0, on, Msg.Roll { msg: .Change { msg: .Pick { ix: i } } })
                     }
-                    if to == NOTE_TOOLS.len() { roll_choice(mut v, to, "Groove…", w / 3.0, false, Msg.Groove { msg: .Open }) }
+                    if to == FIRST_SHAPE { roll_choice(mut v, to, "Groove…", w / 4.0, false, Msg.Groove { msg: .Open }) }
                 }
             }
-            v.col("pitch", ui.Box { w: px(w / 3.0) }) { mut v =>
-                roll_choice(mut v, 0, "Draw pitch", w / 3.0, r.bending, Msg.Roll { msg: .Line })
-                roll_choice(mut v, 1, "Slide to next note", w / 3.0, false, Msg.Roll { msg: .SlideOn })
-                roll_choice(mut v, 2, "Straighten pitch", w / 3.0, false, Msg.Roll { msg: .Straighten })
+            v.col("pitch", ui.Box { w: px(w / 4.0) }) { mut v =>
+                roll_choice(mut v, 0, "Draw pitch", w / 4.0, r.bending, Msg.Roll { msg: .Line })
+                roll_choice(mut v, 1, "Slide to next note", w / 4.0, false, Msg.Roll { msg: .SlideOn })
+                roll_choice(mut v, 2, "Straighten pitch", w / 4.0, false, Msg.Roll { msg: .Straighten })
             }
         }
     }

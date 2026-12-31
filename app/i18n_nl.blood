@@ -120,6 +120,7 @@ priv fn nl_text(key: str) -> Option<str> {
         "menu.group.edit_audio" => .Some("Audio bewerken")
         "menu.group.time" => .Some("Tijd")
         "menu.group.notes" => .Some("Noten")
+        "menu.group.single_notes" => .Some("Losse noten")
         "menu.group.takes" => .Some("Takes")
         "menu.group.send_delay" => .Some("Send en delay")
         "menu.group.freeze_flatten" => .Some("Freeze en flatten")
