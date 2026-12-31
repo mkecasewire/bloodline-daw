@@ -1,0 +1,327 @@
+/// Four sounds. A point in a square mixes four waves of the wavetable collection, and can travel along a path of its own.
+namespace synth
+
+priv const VECTOR_VOICES: u64 = 16
+priv const VECTOR_TURN: f64 = 4_294_967_296.0
+/// The point crosses the square in no less than this, so that a jump does not click.
+priv const VECTOR_CROSS_S: f64 = 0.01
+/// The delay of the chorus and how far it moves either way, in seconds.
+priv const VECTOR_DELAY_S: f64 = 0.006
+priv const VECTOR_SWAY_S: f64 = 0.0025
+
+struct VectorVoice {
+    phase: [u32; 4] = [0; 4]
+    speed: [f64; 4] = [0.0; 4]
+    /// The harmonics of all four waves side by side: where each goes in this tick, its value now and its step.
+    goal: [simd<f32, 4>; 16] = [std.simd.f32x4.splat(0.0); 16]
+    amp: [simd<f32, 4>; 16] = [std.simd.f32x4.splat(0.0); 16]
+    step: [simd<f32, 4>; 16] = [std.simd.f32x4.splat(0.0); 16]
+    parts: [f64; 4] = [0.0; 4]
+    top: u64 = 0
+    moving: bool = false
+    /// Where the point is, and how much of a round of the path has passed.
+    point: [f64; 2] = [0.5; 2]
+    path: f64 = 0.0
+    sweep: Envelope = Envelope {}
+    filter: audio.CytomicSvf = audio.CytomicSvf {}
+    hz: f32 = 0.0
+    q: f32 = 0.0
+}
+
+struct Vector {
+    voices: Vec<VectorVoice>
+    bank: WaveBank
+    rate: f64
+    /// The harmonics of the four waves, each as strong as a sine of size one.
+    waves: [[f64; 16]; 4] = [[0.0; 16]; 4]
+    /// The same side by side.
+    lanes: [simd<f32, 4>; 16] = [std.simd.f32x4.splat(0.0); 16]
+    ratio: [f64; 4] = [1.0; 4]
+    /// The strength of each pair, 1 for a wave with itself and 0 for two that have nothing in common.
+    pairs: [[f64; 4]; 4] = [[0.0; 4]; 4]
+    /// The settings that these come from.
+    seen: [f64; 12] = [-1.0; 12]
+    fresh: bool = true
+    amp: Rates = Rates { attack: 1.0, decay: 0.0, release: 0.0 }
+    sweep: Rates = Rates { attack: 1.0, decay: 0.0, release: 0.0 }
+    sustain: f64 = 0.0
+    /// Goes on from note to note, for a path that runs through while a hand plays.
+    clock: f64 = 0.0
+    ring: Vec<f32>
+    head: u64 = 0
+    sway: f64 = 0.0
+    dry: Line = Line { from: 1.0 }
+    wet: Line = Line {}
+    delays: [Line; 2] = [Line {}; 2]
+    /// Closes the chorus when everything has to be silent at once.
+    hushed: bool = false
+    open: f64 = 1.0
+    /// Ticks that the chorus still sounds.
+    tail: u32 = 0
+}
+
+priv fn new_vector(rate: f64, v: Values) -> Vector {
+    let size = 64u64
+    while size.to_f64() < (VECTOR_DELAY_S + VECTOR_SWAY_S) * rate + 8.0 { size *= 2 }
+    let q = Vector { voices: Vec.filled(2 * VECTOR_VOICES, VectorVoice {}), bank: new_wave_bank(), rate, ring: Vec.filled(size, 0.0f32) }
+    q.settle(v)
+    q
+}
+
+fn Vector.settle(mut q: Vector, v: Values) {
+    for x in mut q.ring { x = 0.0 }
+    q.head = 0
+    q.sway = 0.0
+    q.hushed = false
+    q.open = 1.0
+    q.tail = 0
+    q.share(v, true)
+}
+
+/// Reads what all notes have in common.
+priv fn Vector.share(mut q: Vector, v: Values, jump: bool) {
+    let ticks = q.rate / TICK.to_f64()
+    q.amp = Rates.new(v.target(catalog.VECTOR_ATTACK), v.target(catalog.VECTOR_DECAY), v.target(catalog.VECTOR_RELEASE), q.rate)
+    q.sustain = v.now(catalog.VECTOR_SUSTAIN)
+    let filter = catalog.VECTOR_FILTER_ATTACK
+    q.sweep = Rates.new(v.target(filter), v.target(filter + 1), v.target(filter + 3), ticks)
+
+    q.sway = std.f64.fract(q.sway + v.now(catalog.VECTOR_CHORUS_SPEED) / ticks)
+    let ramp = 1.0 / std.f64.max(1.0, FADE_S * ticks - 1.0)
+    q.open = std.f64.clamp(q.open + if q.hushed { -ramp } else { ramp }, 0.0, 1.0)
+    let amount = v.now(catalog.VECTOR_CHORUS)
+    q.dry.aim((1.0 - 0.3 * amount).to_f32(), TICK.to_f32(), jump)
+    q.wet.aim((0.7 * amount * q.open).to_f32(), TICK.to_f32(), jump)
+    for side in 0..2u64 {
+        let at = audio.fast_sin01(std.f64.fract(q.sway + 0.25 * side.to_f64()).to_f32()).to_f64()
+        q.delays[side].aim(((VECTOR_DELAY_S + VECTOR_SWAY_S * at) * q.rate).to_f32(), TICK.to_f32(), jump)
+    }
+
+    let now: [f64; 12] = [0.0; 12]
+    let ways = [1.0f32; 4]
+    let arriving = false
+    for k in 0..4u64 {
+        let (table, way) = v.table(catalog.VECTOR_WAVE.to_u64() + k)
+        now[k] = table
+        now[4 + k] = v.now(catalog.VECTOR_COLOUR + k.to_u32())
+        now[8 + k] = v.now(catalog.VECTOR_TUNE + k.to_u32())
+        if !jump { ways[k] = way }
+        if v.all[catalog.VECTOR_WAVE.to_u64() + k].left > 0 { arriving = true }
+    }
+    q.fresh = jump || arriving || now != q.seen
+    if !q.fresh { return }
+    q.seen = now
+    for k in 0..4u64 {
+        let spec = osc_spectrum(q.bank, now[k], now[4 + k], 0.0)
+        let sum = 0.0f64
+        for a in spec { sum += a.to_f64() * a.to_f64() }
+        let scale = 1.0 / std.f64.sqrt(std.f64.max(sum, 1e-9))
+        for h in 0..PARTIALS { q.waves[k][h] += (spec[h].to_f64() * scale - q.waves[k][h]) * ways[k].to_f64() }
+        q.ratio[k] = std.f64.exp2(now[8 + k] / 1200.0)
+    }
+    for h in 0..PARTIALS { q.lanes[h] = vector_lanes([q.waves[0][h], q.waves[1][h], q.waves[2][h], q.waves[3][h]]) }
+    for a in 0..4u64 { for b in 0..4u64 { q.pairs[a][b] = if q.ratio[a] <= q.ratio[b] { q.in_common(a, b) } else { q.in_common(b, a) } } }
+}
+
+// Waves in tune add up as they are, and others by their power. Here the harmonics of the higher wave that fall on some of the lower.
+priv fn Vector.in_common(q: Vector, low: u64, high: u64) -> f64 {
+    let ratio = q.ratio[high] / q.ratio[low]
+    let times = std.f64.round(ratio)
+    let cents = 1200.0 * std.f64.log2(ratio / times)
+    let tuned = std.f64.exp(-0.25 * cents * cents)
+    let every = times.to_u64()
+    if tuned < 0.001 { return 0.0 }
+    let sum = 0.0f64
+    for h in 1..PARTIALS / every + 1 { sum += q.waves[low][h * every - 1] * q.waves[high][h - 1] }
+    tuned * sum
+}
+
+/// How many rounds of the path pass in a second.
+priv fn vector_pace(v: Values) -> f64 {
+    let length = v.target(catalog.VECTOR_LENGTH)
+    if length == 0.0 { 1.0 / v.now(catalog.VECTOR_SECONDS) } else { v.beat_rate / std.f64.exp2(length - 1.0) }
+}
+
+/// The place on the path after this part of a round. Each way from one point to the next takes equally long.
+priv fn vector_place(v: Values, part: f64) -> [f64; 2] {
+    let count = v.target(catalog.VECTOR_POINTS).to_u64()
+    let way = part * count.to_f64()
+    let i = std.num.min(way.to_u64(), count - 1)
+    let along = way - i.to_f64()
+    let from = catalog.VECTOR_PLACES + 2 * i.to_u32()
+    let to = catalog.VECTOR_PLACES + 2 * ((i + 1) % count).to_u32()
+    [v.now(from) + (v.now(to) - v.now(from)) * along, v.now(from + 1) + (v.now(to + 1) - v.now(from + 1)) * along]
+}
+
+/// The parts of the four corners for a point. Their squares add up to one, and a corner has nothing of the others.
+priv fn vector_parts(point: [f64; 2]) -> [f64; 4] {
+    let x = point[0]
+    let y = point[1]
+    let quarter = std.f64.TAU / 4.0
+    let left = if x >= 1.0 { 0.0 } else { std.f64.cos(quarter * x) }
+    let right = if x <= 0.0 { 0.0 } else { std.f64.sin(quarter * x) }
+    let bottom = if y >= 1.0 { 0.0 } else { std.f64.cos(quarter * y) }
+    let top = if y <= 0.0 { 0.0 } else { std.f64.sin(quarter * y) }
+    [left * top, right * top, left * bottom, right * bottom]
+}
+
+fn Vector.start(mut q: Vector, slot: u64, n: Note, v: Values) {
+    q.voices[slot] = VectorVoice { path: if v.target(catalog.VECTOR_PATH) == 2.0 { q.clock } else { 0.0 } }
+    q.hushed = false
+    q.aim(slot, n, v, true)
+    q.ring_on(v)
+}
+
+priv fn Vector.ring_on(mut q: Vector, v: Values) {
+    let ticks = q.rate / TICK.to_f64()
+    q.tail = if v.target(catalog.VECTOR_CHORUS) > 0.0 || v.now(catalog.VECTOR_CHORUS) > 0.0 { std.f64.ceil((VECTOR_DELAY_S + VECTOR_SWAY_S) * ticks).to_u32() + 2 } else { 0 }
+}
+
+/// Puts the point of a written note where it belongs in the song, which counts frames from its start.
+pub fn Instrument.path_from(mut i: Instrument, pitch: u32, start: u64, now: u64) {
+    for q in mut i.vectors {
+        let frames = if i.values.target(catalog.VECTOR_PATH) == 2.0 { now } else { std.u64.saturating_sub(now, start) }
+        let part = std.f64.fract(frames.to_f64() / q.rate * vector_pace(i.values))
+        for k in 0..i.notes.slots.len() {
+            let n = i.notes.slots[k]
+            if !n.used || !n.held || n.live || n.pitch != pitch { continue }
+            q.voices[k].path = part
+            if i.values.target(catalog.VECTOR_PATH) == 2.0 { q.clock = part }
+            if n.envelope.level == 0.0 { q.aim(k, n, i.values, true) }
+        }
+    }
+}
+
+fn Vector.tick(mut q: Vector, mut notes: Notes, mut v: Values) {
+    if notes.active() { q.ring_on(v) } else if q.tail > 0 { q.tail -= 1 }
+    q.share(v, false)
+    if q.hushed && q.open == 0.0 { q.tail = 0 }
+    aim_gains(mut notes, mut v, VECTOR, TICK.to_f64())
+    let pace = vector_pace(v) * TICK.to_f64() / q.rate
+    q.clock = std.f64.fract(q.clock + pace)
+    for k in 0..q.voices.len() {
+        let n = notes.slots[k]
+        if !n.used { continue }
+        q.voices[k].path = std.f64.fract(q.voices[k].path + pace)
+        if !n.held { q.voices[k].sweep.release() }
+        let _ = q.voices[k].sweep.step(q.sweep, v.target(catalog.VECTOR_FILTER_ATTACK + 2))
+        v.enter(VECTOR, n.pitch, notes.ages[k])
+        q.aim(k, n, v, false)
+        v.leave()
+    }
+}
+
+priv fn vector_lanes(x: [f64; 4]) -> simd<f32, 4> { std.simd.f32x4.from_array([x[0].to_f32(), x[1].to_f32(), x[2].to_f32(), x[3].to_f32()]) }
+
+priv fn Vector.aim(mut q: Vector, slot: u64, n: Note, v: Values, jump: bool) {
+    let t = q.voices[slot]
+    let goal = if v.target(catalog.VECTOR_PATH) == 0.0 { [v.now(catalog.VECTOR_ACROSS), v.now(catalog.VECTOR_UP)] } else { vector_place(v, t.path) }
+    if jump { t.point = goal } else {
+        let most = TICK.to_f64() / (VECTOR_CROSS_S * q.rate)
+        for k in 0..2u64 { t.point[k] += std.f64.clamp(goal[k] - t.point[k], -most, most) }
+    }
+    // As loud as the corners would be one by one, however much of the four waves meets.
+    let parts = vector_parts(t.point)
+    let (alone, together) = (0.0f64, 0.0f64)
+    for k in 0..4u64 {
+        parts[k] *= v.now(catalog.VECTOR_CORNER + k.to_u32())
+        alone += parts[k] * parts[k]
+    }
+    for a in 0..4u64 { for b in 0..4u64 { together += parts[a] * parts[b] * q.pairs[a][b] } }
+    let even = if alone > 0.0 { std.f64.sqrt(alone / std.f64.max(together, 0.25 * alone)) } else { 0.0 }
+    let base = 440.0 * std.f64.exp2((n.place + n.bend(v) - 69.0) / 12.0) / q.rate
+    let speed = [0.0f64; 4]
+    for k in 0..4u64 {
+        parts[k] *= even
+        speed[k] = std.f64.min(0.5, base * q.ratio[k])
+    }
+    if jump || q.fresh || parts != t.parts || speed != t.speed {
+        t.top = 0
+        let part = vector_lanes(parts)
+        let turn = vector_lanes(speed)
+        let full = std.simd.f32x4.splat(1.0 / TICK.to_f32())
+        for h in 0..PARTIALS {
+            // A harmonic fades out before it can fold back.
+            let room = std.simd.f32x4.clamp((std.simd.f32x4.splat(0.5) - turn * std.simd.f32x4.splat((h + 1).to_f32())) * std.simd.f32x4.splat(20.0), 0.0, 1.0)
+            let next = q.lanes[h] * part * room
+            let from = if jump { next } else { t.goal[h] }
+            t.amp[h] = from
+            t.step[h] = (next - from) * full
+            t.goal[h] = next
+            if std.simd.f32x4.reduce_max(std.simd.f32x4.abs(next) + std.simd.f32x4.abs(from)) > 0.0 { t.top = h + 1 }
+        }
+        t.moving = !jump
+        t.parts = parts
+        t.speed = speed
+    } else if t.moving {
+        t.moving = false
+        t.amp = t.goal
+    }
+    let octaves = v.now(catalog.VECTOR_CUTOFF) + v.now(catalog.VECTOR_AMOUNT) * t.sweep.level + n.brighter(v)
+    let hz = std.f64.clamp(std.f64.exp2(octaves), 20.0, std.f64.min(20_000.0, 0.45 * q.rate)).to_f32()
+    let lift = (0.707 + 4.0 * v.now(catalog.VECTOR_RESONANCE)).to_f32()
+    if hz != t.hz || lift != t.q {
+        t.filter.set_params_at_sr(hz, lift, q.rate.to_f32())
+        t.hz = hz
+        t.q = lift
+    }
+    q.voices[slot] = t
+}
+
+fn Vector.render(mut q: Vector, mut notes: Notes, at: u64, mut left: [f32], mut right: [f32]) {
+    let bus = [0.0f32; 8]
+    let frames = left.len()
+    for slot in 0..q.voices.len() {
+        if !notes.slots[slot].used { continue }
+        vector_voice(mut q.voices[slot], mut notes.slots[slot], q.amp, q.sustain, notes.fade_step, at, mut bus[0..frames])
+    }
+    let mask = q.ring.len() - 1
+    for k in 0..frames {
+        q.ring[q.head] = bus[k]
+        let dry = bus[k] * q.dry.at(at + k)
+        let wet = q.wet.at(at + k)
+        if wet > 0.0 {
+            left[k] += dry + wet * vector_echo(q.ring, q.head, mask, q.delays[0].at(at + k))
+            right[k] += dry + wet * vector_echo(q.ring, q.head, mask, q.delays[1].at(at + k))
+        } else {
+            left[k] += dry
+            right[k] += dry
+        }
+        q.head = (q.head + 1) & mask
+    }
+}
+
+@inline
+priv fn vector_echo(ring: [f32], head: u64, mask: u64, delay: f32) -> f32 {
+    let whole = delay.to_u64()
+    let at = head + mask + 1 - whole
+    audio.hermite4(ring[(at + 1) & mask], ring[at & mask], ring[(at - 1) & mask], ring[(at - 2) & mask], delay - whole.to_f32())
+}
+
+priv fn vector_voice(mut t: VectorVoice, mut n: Note, rates: Rates, sustain: f64, fade: f64, at: u64, mut out: [f32]) {
+    let speed = [0u32; 4]
+    for k in 0..4u64 { speed[k] = (t.speed[k] * VECTOR_TURN).to_u32() }
+    for k in 0..out.len() {
+        let turn: [f32; 4] = [0.0; 4]
+        for j in 0..4u64 {
+            turn[j] = (t.phase[j] >> 8).to_f32() * (1.0 / 16_777_216.0)
+            t.phase[j] = t.phase[j].wrapping_add(speed[j])
+        }
+        // Clenshaw's sum of a series of sines, for four waves at once.
+        let phase = std.simd.f32x4.from_array(turn)
+        let twice = audio.fast_sin01_x4(phase + std.simd.f32x4.splat(0.25)) * std.simd.f32x4.splat(2.0)
+        let p = std.simd.f32x4.splat(0.0)
+        let r = p
+        for j in 0..t.top {
+            let h = t.top - 1 - j
+            let x = t.amp[h] + twice * p - r
+            r = p
+            p = x
+            if t.moving { t.amp[h] = t.amp[h] + t.step[h] }
+        }
+        let x = t.filter.step(.LowPass, std.simd.f32x4.reduce_add(p * audio.fast_sin01_x4(phase)))
+        let gain = n.step(rates, sustain, fade) * (n.gain + n.gain_step * (at + k).to_f64())
+        out[k] += x * gain.to_f32()
+        if !n.used { break }
+    }
+}
