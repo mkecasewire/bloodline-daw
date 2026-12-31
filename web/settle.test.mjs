@@ -48,8 +48,10 @@ test('all of the page waits while a view scrolls, also on a slow computer', () =
   at(0)
   time = 1000
   assert.equal(at(5), 5, 'one change is shown at once')
-  time += 200
-  assert.equal(at(10), 10)
+  for (const y of [7, 8, 10]) {
+    time += 200
+    assert.equal(at(y), y)
+  }
   time += 200
   assert.equal(at(15), 10, 'a picture takes longer than the usual wait')
   assert.deepEqual(waits, [600])
@@ -69,4 +71,11 @@ test('a few controls that change are shown at once', () => {
   let time = 0
   const settled = settling(() => assert.fail('nothing waits'), () => time)
   for (let i = 0; i < 9; i++) assert.equal(settled([button, { ...end, rect: [i, 0, 9, 9] }], 0n)[1].rect[0], i, String(time += 16))
+})
+
+test('controls that go to different places are shown at once', () => {
+  let time = 0
+  const settled = settling(() => assert.fail('nothing waits'), () => time)
+  const page = (by) => Array.from({ length: 12 }, (_, i) => ({ ...button, id: BigInt(i), rect: [i * by, 0, 9, 9] }))
+  for (let by = 1; by < 6; by++) assert.equal(settled(page(by), 0n)[3].rect[0], 3 * by, String(time += 16))
 })

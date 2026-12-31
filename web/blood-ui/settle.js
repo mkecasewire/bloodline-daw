@@ -2,7 +2,8 @@
 // hundreds of them costs more than a frame has time for, so while they move on and on they stay and follow after it.
 import { CTRL_OVERLAY, ROLE } from './abi.js'
 
-const LONGEST_MS = 600
+// What moves less often than this does not go on moving.
+const SLOW_MS = 250
 // Fewer controls that moved are no trouble, and may be what a person is changing.
 const MANY = 8
 
@@ -20,28 +21,34 @@ function mayWait(controls, shown, focus) {
   return alike(now(controls), now(shown))
 }
 
-/** Whether many controls came or moved, as when a view scrolls. */
+/** Whether a view scrolls: many controls moved, and most of them by the same way. When a panel opens or the window changes, they
+ * go to different places, and a person may press one of them next. */
 function scrolls(controls, seen) {
-  const before = new Map(seen.map((c) => [c.id, c]))
+  const before = new Map(seen.map((c) => [c.id, c.rect])), ways = new Map()
   let moved = 0
-  for (const c of controls) {
-    const was = before.get(c.id)
-    if (!was || c.rect.some((v, k) => v !== was.rect[k])) moved++
+  for (const { id, rect } of controls) {
+    const was = before.get(id)
+    if (!was || rect.every((v, k) => v === was[k])) continue
+    moved++
+    const way = `${Math.round(rect[0] - was[0])} ${Math.round(rect[1] - was[1])}`
+    ways.set(way, (ways.get(way) ?? 0) + 1)
   }
-  return moved >= MANY
+  return moved >= MANY && Math.max(...ways.values()) > moved / 2
 }
 
 /** Remembers when something moved last, and how long nothing has to move until it rests: 50 ms for each of `pictures`. A slow
- * computer may need longer than that for a single one, so there it is the time of that many. */
+ * computer may need longer than that for a single one, so once it goes on and on, it is the time of that many. */
 export function pace(now, pictures = 3) {
   const least = 50 * pictures
-  let at = -Infinity, rest = least
+  let at = -Infinity, rest = least, times = 0
   return {
     get rest() { return rest },
     moving: () => now() - at < rest,
     moved() {
       const gap = now() - at
-      rest = gap > LONGEST_MS ? least : Math.min(LONGEST_MS, Math.max(least, pictures * gap, 0.7 * rest)) // Now and then two come close together.
+      times = gap > SLOW_MS ? 0 : times + 1
+      // Now and then two pictures come close together.
+      rest = times < 3 ? least : Math.max(least, pictures * gap, 0.7 * rest)
       at = now()
     },
   }
