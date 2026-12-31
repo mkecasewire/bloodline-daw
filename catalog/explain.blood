@@ -164,6 +164,8 @@ pub fn search_words(kind: u32) -> str {
         AROUND => "3d headphones binaural behind surround space"
         TAPS => "delay repeats pattern rhythm echo tap"
         SPLIT => "parallel branches rack bands new york multi mid side"
+        PHASEFIT => "align polarity phase delay mic cable bass di"
+        AMPCAP => "nam model profile neural guitar bass amplifier"
         NOTE_ARPEGGIATOR => "arp broken chords pattern up down"
         NOTE_CHORD => "harmony triad one finger"
         NOTE_SCALE => "key wrong notes in tune"
