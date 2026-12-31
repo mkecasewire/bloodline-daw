@@ -134,38 +134,42 @@ priv fn fewer_tempos(all: [session.TempoPoint]) -> ImportedTempo {
 }
 
 // The signatures of a song by bar, from the beats they come on, and how many of them had to go to the nearest bar line or do
-// not fit. One that cuts a bar short after whole beats makes that a bar of its own.
-priv fn import_meter(first: u32, changes: [(f64, u32)]) -> (Vec<session.Signature>, u64) {
-    let out: Vec<session.Signature> = [session.Signature { bar: 0, beats: first }]
+// not fit. One that cuts a bar short after whole sixteenths makes that a bar of its own.
+priv fn import_meter(first: session.Signature, changes: [(f64, session.Signature)]) -> (Vec<session.Signature>, u64) {
+    let out: Vec<session.Signature> = [session.Signature { bar: 0, ..first }]
     let start: f64 = 0.0
     let off: u64 = 0
-    for (at, beats) in changes {
+    for (at, sign) in changes {
         let last = out[out.len() - 1]
         let beat = std.f64.max(at, start)
         if beat > session.MAX_BEATS || out.len() + 2 > session.MAX_CHANGES { off += 1; continue }
-        let bars = std.f64.floor((beat - start) / last.beats.to_f64() + NEAR)
-        let rest = beat - start - bars * last.beats.to_f64()
-        let cut = std.f64.round(rest)
-        if (rest - cut).abs() > ARRIVES_BEFORE {
+        let bars = std.f64.floor((beat - start) / last.long() + NEAR)
+        let rest = beat - start - bars * last.long()
+        let cut = std.f64.round(rest * 4.0) / 4.0
+        let short = session.Signature.of_length(cut)
+        if (rest - cut).abs() > ARRIVES_BEFORE || (cut > 0.0 && short.is_none()) {
             off += 1
             cut = 0.0
-            bars = std.f64.round((beat - start) / last.beats.to_f64())
+            bars = std.f64.round((beat - start) / last.long())
         }
-        start += bars * last.beats.to_f64()
+        start += bars * last.long()
         let bar = last.bar + bars.to_u32()
-        if cut >= 1.0 {
+        if cut > 0.0 && short is .Some(x) {
             if bars < 1.0 { out.truncate(out.len() - 1) }
-            out.push(session.Signature { bar, beats: cut.to_u32() })
+            out.push(session.Signature { bar, ..x })
             start += cut
             bar += 1
         } else if bars < 1.0 { out.truncate(out.len() - 1) }
-        out.push(session.Signature { bar, beats })
+        out.push(session.Signature { bar, ..sign })
     }
     // Without those that change nothing.
     let kept: Vec<session.Signature> = []
-    for x in out { if kept.is_empty() || x.beats != kept[kept.len() - 1].beats { kept.push(x) } }
+    for x in out { if kept.is_empty() || !x.same(kept[kept.len() - 1]) { kept.push(x) } }
     (kept, off)
 }
+
+// The reader has checked that there is one.
+fn live_signature(x: (u32, u32)) -> session.Signature { session.Signature.new(x.0, x.1) ?? session.Signature { bar: 0, beats: 4 } }
 
 // Gives the song the changes of tempo and signature of a Live set.
 fn Builder.time(mut b: Builder, set: ableton.Set) {
@@ -182,7 +186,7 @@ fn Builder.time(mut b: Builder, set: ableton.Set) {
         b.tempo = session.Tempo.new(b.song.tempos.clone())
     }
     if !set.signatures.is_empty() {
-        let (list, off) = import_meter(set.beats_per_bar, set.signatures)
+        let (list, off) = import_meter(b.song.signature, [(at, live_signature(x)) for (at, x) in set.signatures])
         b.report.came.push("The time signature with its changes: ${list.len()}.")
         if off > 0 { b.report.changed.push("${ableton.count(off, "change")} of the time signature away from a bar line: now on the nearest one.") }
         b.song.signatures = list

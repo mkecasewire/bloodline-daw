@@ -1,0 +1,145 @@
+namespace session
+
+priv fn pause_fixture(seconds: f64) -> (Session, u32, u32) {
+    let s = Session.new()
+    let track = s.add_track("Audio") ?? 0
+    // Test helper `add_sample` uses 8000 Hz.
+    let sample = add_sample(mut s, (seconds * 8000.0).to_u64())
+    let clip = s.add_clip(track, sample, 4.0) ?? 0
+    (move s, track, clip)
+}
+
+test "cut_pauses keeps edges exact to the sample and applies short fades on cut edges" {
+    let (s, _, clip) = pause_fixture(4.0)
+    assert s.set_fade_in(clip, 0.05)
+    assert s.set_fade_out(clip, 0.08)
+    let s1_a = 0.0
+    let s1_b = 1.0 + 17.0 / 8000.0
+    let s2_a = 2.0 + 31.0 / 8000.0
+    let s2_b = 4.0
+    let made = s.cut_pauses([PauseCut { clip, spans: [SoundSpan { start: s1_a, end: s1_b }, SoundSpan { start: s2_a, end: s2_b }] }], true, false)
+    assert made.len() == 2
+    let .Some(a) = s.clip(made[0]) else { assert false; return }
+    let .Some(b) = s.clip(made[1]) else { assert false; return }
+    assert std.f64.abs(a.offset - s1_a) < 0.000000001 && std.f64.abs(a.dur - (s1_b - s1_a)) < 0.000000001
+    assert std.f64.abs(b.offset - s2_a) < 0.000000001 && std.f64.abs(b.dur - (s2_b - s2_a)) < 0.000000001
+    assert std.f64.abs(a.start - 4.0) < 0.000000001
+    assert std.f64.abs(b.start - s.project().bpm.after(4.0, s2_a)) < 0.000000001
+    assert std.f64.abs(a.fade_in - 0.05) < 0.000000001
+    assert std.f64.abs(a.fade_out - SLICE_FADE_OUT_S) < 0.000000001
+    assert std.f64.abs(b.fade_in - SLICE_FADE_IN_S) < 0.000000001
+    assert std.f64.abs(b.fade_out - 0.08) < 0.000000001
+}
+
+test "cut_pauses leaves a clip without pauses intact and handles silence-only clips" {
+    let (s, _, clip) = pause_fixture(3.0)
+    let kept = s.cut_pauses([PauseCut { clip, spans: [SoundSpan { start: 0.0, end: 3.0 }] }], true, false)
+    assert kept == [clip]
+    assert s.project().clips.len() == 1
+
+    let split_silent = s.cut_pauses([PauseCut { clip, spans: [] }], false, false)
+    assert split_silent == [clip]
+    assert s.project().clips.len() == 1
+
+    let removed = s.cut_pauses([PauseCut { clip, spans: [] }], true, false)
+    assert removed.is_empty()
+    assert s.project().clips.is_empty()
+    assert s.undo()
+    assert s.project().clips.len() == 1
+}
+
+test "split only keeps every sound and pause segment in place" {
+    let (s, _, clip) = pause_fixture(4.0)
+    let made = s.cut_pauses([PauseCut { clip, spans: [SoundSpan { start: 1.0, end: 2.0 }, SoundSpan { start: 3.0, end: 4.0 }] }], false, false)
+    assert made.len() == 4
+    let expected: [(f64, f64); 4] = [(0.0, 1.0), (1.0, 1.0), (2.0, 1.0), (3.0, 1.0)]
+    for k in 0..4u64 {
+        let .Some(c) = s.clip(made[k]) else { assert false; return }
+        assert std.f64.abs(c.offset - expected[k].0) < 0.000000001
+        assert std.f64.abs(c.dur - expected[k].1) < 0.000000001
+    }
+}
+
+test "close the gaps packs kept pieces back to back starting at clip start" {
+    let (s, _, clip) = pause_fixture(5.0)
+    let bpm = s.project().bpm.clone()
+    let made = s.cut_pauses([PauseCut { clip, spans: [SoundSpan { start: 0.5, end: 1.5 }, SoundSpan { start: 3.0, end: 4.0 }] }], true, true)
+    assert made.len() == 2
+    let .Some(a) = s.clip(made[0]) else { assert false; return }
+    let .Some(b) = s.clip(made[1]) else { assert false; return }
+    assert std.f64.abs(a.start - 4.0) < 0.000000001
+    assert std.f64.abs(b.start - a.end(bpm)) < 0.000000001
+    assert std.f64.abs(a.offset - 0.5) < 0.000000001 && std.f64.abs(b.offset - 3.0) < 0.000000001
+}
+
+test "cut_pauses keeps stretched clip tempo and scales fades" {
+    let (s, _, clip) = pause_fixture(4.0)
+    // Song tempo 120 BPM; source tempo 60 BPM => c.speed(bpm) = 120/60 = 2.0
+    assert s.set_tempo(0.0, 120.0, false)
+    assert s.set_clip_tempo(clip, 60.0)
+    let bpm = s.project().bpm.clone()
+    let made = s.cut_pauses([PauseCut { clip, spans: [SoundSpan { start: 0.0, end: 1.0 }, SoundSpan { start: 2.0, end: 4.0 }] }], true, false)
+    assert made.len() == 2
+    let .Some(a) = s.clip(made[0]) else { assert false; return }
+    let .Some(b) = s.clip(made[1]) else { assert false; return }
+    assert std.f64.abs(a.tempo - 60.0) < 0.000000001 && std.f64.abs(b.tempo - 60.0) < 0.000000001
+    assert std.f64.abs(a.fade_out - SLICE_FADE_OUT_S * 2.0) < 0.000000001
+    assert std.f64.abs(b.fade_in - SLICE_FADE_IN_S * 2.0) < 0.000000001
+    assert std.f64.abs(b.start - 6.0) < 0.000000001
+    assert std.f64.abs(a.end(bpm) - 5.0) < 0.000000001
+}
+
+test "cut_pauses preserves takes and recording-relative level line" {
+    let s = Session.new()
+    let track = s.add_track("Voice") ?? 0
+    let sample = add_sample(mut s, 72000)
+    assert s.begin_take(track, 2.0)
+    let none = PlayedNotes { start: 0.0, dur: 0.0, notes: [] }
+    let made_takes = s.end_takes([sample], 0.5, none, .Some(Takes { count: 4, take: 2, pass: 2.0 }))
+    let id = made_takes[0]
+    let .Some(orig) = s.clip(id) else { assert false; return }
+    let start_off = orig.offset
+    assert s.add_level_point(id, start_off + 0.25, 0.4) is .Some(_)
+    assert s.add_level_point(id, start_off + 1.5, 1.5) is .Some(_)
+    let made = s.cut_pauses([PauseCut { clip: id, spans: [SoundSpan { start: start_off, end: start_off + 0.75 }, SoundSpan { start: start_off + 1.0, end: start_off + 2.0 }] }], true, false)
+    assert made.len() == 2
+    let .Some(a) = s.clip(made[0]) else { assert false; return }
+    let .Some(b) = s.clip(made[1]) else { assert false; return }
+    assert a.takes == .Some(Takes { count: 4, take: 2, pass: 2.0 })
+    assert b.takes == .Some(Takes { count: 4, take: 2, pass: 2.0 })
+    assert a.line.len() == 2 && b.line.len() == 2
+    assert std.f64.abs(a.level_at(start_off + 0.25) - 0.4) < 0.000000001
+    assert std.f64.abs(b.level_at(start_off + 1.5) - 1.5) < 0.000000001
+}
+
+test "cut_pauses_together cuts clips on several tracks at the same timeline places and undoes in one step" {
+    let s = Session.new()
+    let t1 = s.add_track("Lead") ?? 0
+    let t2 = s.add_track("Double") ?? 0
+    let s1 = add_sample(mut s, 4 * 8000)
+    let s2 = add_sample(mut s, 4 * 8000)
+    let c1 = s.add_clip(t1, s1, 0.0) ?? 0
+    let c2 = s.add_clip(t2, s2, 0.0) ?? 0
+    let old = s.project().to_owned()
+    let made = s.cut_pauses_together([
+        PauseCut { clip: c1, spans: [SoundSpan { start: 0.0, end: 1.0 }, SoundSpan { start: 2.0, end: 3.0 }] },
+        PauseCut { clip: c2, spans: [SoundSpan { start: 0.5, end: 1.5 }, SoundSpan { start: 2.5, end: 3.5 }] },
+    ], true, true)
+    assert made.len() == 4
+    let t1_ids: Vec<u32> = []
+    let t2_ids: Vec<u32> = []
+    for id in made {
+        let .Some(c) = s.clip(id) else { assert false; return }
+        if c.track == t1 { t1_ids.push(id) } else { t2_ids.push(id) }
+    }
+    assert t1_ids.len() == 2 && t2_ids.len() == 2
+    let .Some(a1) = s.clip(t1_ids[0]) else { assert false; return }
+    let .Some(b1) = s.clip(t1_ids[1]) else { assert false; return }
+    let .Some(a2) = s.clip(t2_ids[0]) else { assert false; return }
+    let .Some(b2) = s.clip(t2_ids[1]) else { assert false; return }
+    assert std.f64.abs(a1.start - a2.start) < 0.000000001
+    assert std.f64.abs(b1.start - b2.start) < 0.000000001
+    assert std.f64.abs(a1.dur - 1.5) < 0.000000001
+    assert std.f64.abs(b1.dur - 1.5) < 0.000000001
+    assert s.undo() && s.project() == old
+}

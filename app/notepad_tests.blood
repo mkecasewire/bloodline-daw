@@ -123,7 +123,7 @@ test "find_bar_refs parses valid bar mentions and ignores invalid ones" {
 
 test "jumping to a bar moves marker to exact beat and warns past song end" {
     let r = Rig.new()
-    let bpb = r.m.song.project().beats_per_bar.at(0.0).to_f64()
+    let bpb = r.m.song.project().beats_per_bar.at(0.0)
     notepad_open(mut r)
     notepad_apply(mut r, .JumpBar { bar: 0 })
     assert r.m.marker == 0.0
