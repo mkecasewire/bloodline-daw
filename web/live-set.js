@@ -97,6 +97,25 @@ export async function secondsOf(file) {
   }
 }
 
+/** Give the decoder the file itself so it can read in slices. Only the companion supplies bytes without a Blob. */
+export async function decodeSetFile(file, decode) {
+  let input = file
+  if (!(file instanceof Blob)) {
+    try {
+      input = new Blob([await file.arrayBuffer()])
+    } catch {
+      throw Error('it can no longer be opened')
+    }
+  }
+  try {
+    return await decode(input)
+  } catch (error) {
+    // A chosen file can move between finding it and the decoder reading it.
+    if (error?.name === 'NotFoundError' || error?.name === 'NotReadableError') throw Error('it can no longer be opened')
+    throw Error('the browser cannot read this kind of file')
+  }
+}
+
 /** Asks the companion app for each file by the path the set gives. */
 export const findOnComputer = (companion, wanted) => Promise.all(wanted.map(({ path }) => companion.file(path).catch(() => undefined)))
 
