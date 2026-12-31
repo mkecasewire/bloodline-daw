@@ -103,6 +103,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .TempoPitch { index, change } => type_tempo_pitch(mut m, index, change)
         .Tool { action } => if action is .Retry && m.menu is .TempoPitch && m.tool.request.is_empty() { open_tempo_pitch(mut m, false) } else { tool_action(mut m, action) }
         .Beats { action } => if m.drag.is_none() { on_beats(mut m, action) }
+        .SaveSfz { msg: asked } => if m.drag.is_none() { m.on_sfz(asked) }
         .Zones { msg: asked } => if m.drag.is_none() { on_zones(mut m, asked) }
         .Align { action } => if m.drag.is_none() { on_align(mut m, action) }
         .Recorded { act } => if m.drag.is_none() { m.on_recorded(act) }
@@ -113,6 +114,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Chords { msg: asked } => if m.drag.is_none() { m.on_chords(move asked) }
         .Lyrics { msg: asked } => if m.drag.is_none() { m.on_lyrics(move asked, mut cmds) }
         .SongKey { msg: asked } => if m.drag.is_none() { on_song_key(mut m, asked) }
+        .Together { msg: asked } => if m.drag.is_none() { m.notice = ""; if m.taking() { m.notice = stop_first("edit tracks together") } else { m.on_together(asked) } }
         .Layers { msg: asked } => if m.drag.is_none() { m.notice = ""; on_layers(mut m, asked) }
         .ClipEffect { msg: act } => on_clip_effect(mut m, move act)
         .Cleanup { msg: act } => on_cleanup(mut m, act)
@@ -168,6 +170,13 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             m.notice = ""
             m.menu = .None
             m.on_device(asked, mut cmds)
+            m.prune()
+        }
+        .Instrument { msg: .Bloodsynth { msg: asked } } => if m.drag.is_none() {
+            m.finish_edit()
+            m.notice = ""
+            m.menu = .None
+            m.on_bloodsynth(asked, mut cmds)
             m.prune()
         }
         .Strips { msg: asked } => if m.drag.is_none() { m.on_strips(asked, mut cmds) }
@@ -306,6 +315,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     m.check_mix_view()
     m.hush_finish()
     m.check_template()
+    m.check_starts()
     m.hush_match()
     m.check_tracks()
     m.list_files()
@@ -395,7 +405,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Paste => paste(mut m)
         .SelectAll => {
             if m.song.project().clips.is_empty() { m.notice = "There are no clips to select."; return }
-            m.picked = [c.id for c in m.song.project().clips if !m.hides(c.track)]
+            m.picked = [c.id for c in m.song.project().clips if !m.hides_wholly(c.track)]
             if m.picked.is_empty() { m.notice = "There are no clips on the tracks that show." }
             m.on_track = false
         }
@@ -414,8 +424,8 @@ priv fn command(mut m: Model, move msg: Msg) {
             m.notice = blend_notice(m.song.crossfade(m.picked[0], m.picked[1], length))
         }
         .Rename => {
-            if m.picked.len() == 1 {
-                m.start_edit(.ClipName { id: m.picked[0] })
+            if m.sole_clip() is .Some(id) {
+                m.start_edit(.ClipName { id })
             } else if m.picked.is_empty() && m.range.is_none() && m.track is .Some(id) {
                 m.start_edit(.Track { id })
             } else { m.notice = "Select one clip or a track to rename." }
@@ -454,7 +464,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .UseTempo { bpm } => m.use_tempo(bpm)
         .Follow { clip } => m.toggle_follow(clip)
         .StretchMode { mode } => choose_stretch(mut m, mode)
-        .ChooseTake { clip, take } => { let _ = m.song.choose_take(clip, take) }
+        .ChooseTake { clip, take } => { let all = m.whole(clip); let _ = m.song.choose_take_together(all, take) }
         .Takes { msg: asked } => m.on_takes(asked)
         .ScaleTempo { sample, by } => m.scale_tempo(sample, by)
         .Ripple { edit } => if m.range.is_some() && !m.asks_first(.Time { edit }) { ripple_time(mut m, edit) }
@@ -601,7 +611,13 @@ priv fn command(mut m: Model, move msg: Msg) {
         .BuildLiveSet => {
             stop(mut m, 0.0)
             // The project stays until the audio is ready; see `app_live_build`.
-            m.ask(BUILD_LIVE_SET, 0.0)
+            m.ask(BUILD_LIVE_SET, if m.live is .Some(x) && x.spot.is_some() { 1.0 } else { 0.0 })
+        }
+        .AddLiveSet => {
+            m.add_live_set()
+            m.menu = .LiveSet
+            stop(mut m, 0.0)
+            m.ask(BUILD_LIVE_SET, 1.0)
         }
         .ScrollReport { by } => m.scroll_report(by)
         .Imported { msg: asked } => m.on_imported(asked)
@@ -669,6 +685,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         }
         .ClearOver { id } => m.overs.retain { x => x != id }
         .Preferences { page } => {
+            m.shortcuts.look = .None
             m.menu = .Preferences { page }
             m.ask(PREFERENCES, 0.0)
             if page is .Plugins { m.ask(FIND_COMPANION, 0.0) }
@@ -985,7 +1002,9 @@ priv fn copy_selection(mut m: Model, cut: bool) {
 
 priv fn paste(mut m: Model) {
     let .Some(copy) = m.clipboard else { m.notice = "Copy or cut some clips first."; return }
-    let (made, end) = m.song.paste(copy, m.track, m.marker)
+    // Tracks edited together get their own recordings back, whichever of them was clicked.
+    let on = if m.track is .Some(id) && m.song.joined_tracks(id).contains(copy.from) { Option<u32>.Some(copy.from) } else { m.track }
+    let (made, end) = m.song.paste(copy, on, m.marker)
     if made.is_empty() {
         m.notice = "Cannot paste here. Check that the files are still in this project and there is room."
         return
@@ -1066,7 +1085,7 @@ priv fn context(mut m: Model, area: Area, x: f64, y: f64) {
     m.range = .None
     if m.grab_lane(x, y) is .TakeLane { track, .. } { pick_piece(mut m, track, m.beat_at(x)); return }
     if m.grab_lane(x, y).clip() is .Some(id) {
-        if !m.is_picked(id) { m.picked = [id] }
+        if !m.is_picked(id) { m.picked = m.with_twins([id]) }
     } else {
         m.picked.clear()
         m.marker = std.f64.min(session.MAX_BEATS, m.snapped(m.beat_at(x), false))
