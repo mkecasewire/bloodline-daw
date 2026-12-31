@@ -2109,6 +2109,8 @@ arrangement, by its button or the G key, and closes the mixer.
   spans for `Session.capture`. `app_switches` adds the switches that came by themselves, but no tempos of rows. A performance that would replace something waits in `Model.capture` for an answer.
 - Set the tempo with `change_bpm`, not `set_bpm`: it changes the tempo in force at the start marker and says why one is refused.
 - A change of tempo is refused if a cell would be too short at it, or would have to play more than four times as fast or slow.
+- The tools for the sound of a clip work on a cell too (`app/cell_sound.blood`). `Model.tool_clip` says which clip an open tool is for, and
+  `Session.lined` and `replace_audio` take the id of either.
 - `open_cell` shows a cell of notes in the note editor, below the grid. `NotesPanel.cell` tells it from a clip of the song: its
   beats start at 0 and its playhead is that of the cell.
 - A drag goes from one view to the other when it reaches the Launch button, or with G. `carry_over` switches the view and

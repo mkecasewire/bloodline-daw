@@ -79,7 +79,7 @@ priv fn page_setting(e: ClipEffect, i: u64) -> u64 {
 priv fn on_clip_effect(mut m: Model, move msg: ClipEffectMsg) {
     if msg is .Open {
         if m.drag.is_some() { return }
-        if !one_recording(m) { m.notice = "Select one audio clip first."; return }
+        if m.tool_clip().is_none() { m.notice = "Select one audio clip first."; return }
         m.notice = ""
         m.clip_effect.list = .Closed
         m.clip_effect.held = .None
@@ -192,8 +192,9 @@ priv fn typed_effect(mut m: Model, index: u32, text: str) {
     run_effect(mut m)
 }
 
-// Seconds of the clip's own recording that fit between its end and the next clip on the track, up to ten.
+// Seconds of the clip's own recording that fit between its end and the next clip on the track, up to ten. A cell keeps its length.
 priv fn room_after(m: Model, c: session.Clip) -> f64 {
+    if m.song.cell_of(c.id).is_some() { return 0.0 }
     let room = TAIL_S
     for other in m.song.project().clips {
         if other.track != c.track || other.id == c.id || other.start < c.start { continue }
@@ -204,13 +205,12 @@ priv fn room_after(m: Model, c: session.Clip) -> f64 {
 
 // The tempo inside the recording of the chosen clip.
 priv fn effect_bpm(m: Model) -> f64 {
-    let tempo = if !m.picked.is_empty() && m.song.clip(m.picked[0]) is .Some(c) { if c.tempo != 0.0 { c.tempo } else { m.bpm().at(c.start) } } else { m.bpm().at(0.0) }
+    let tempo = if m.tool_clip() is .Some(c) { if c.tempo != 0.0 { c.tempo } else { m.bpm().at(c.start) } } else { m.bpm().at(0.0) }
     std.f64.clamp(tempo, 20.0, 400.0)
 }
 
 priv fn run_effect(mut m: Model) {
-    if m.picked.len() != 1 { return }
-    let .Some(c) = m.song.clip(m.picked[0]) else { return }
+    let .Some(c) = m.tool_clip() else { return }
     let e = m.clip_effect
     let settings = ClipEffectSettings {
         name: catalog.kind_name(e.kind) ?? "", kind: e.kind, values: e.values.clone()
@@ -256,7 +256,7 @@ priv fn effect_panel(mut v: ui.View<Msg>, m: Model) {
                 list_of(mut v, names, |i| Msg.ClipEffect { msg: .Set { index, value: values[i] } })
             }
         }
-        if e.problem.is_empty() { line(mut v, "hint", "What rings on is kept for up to 10 seconds, as far as there is room.", 11.0, 0, DIM_TEXT) }
+        if e.problem.is_empty() { line(mut v, "hint", if m.tool_on_cell() { "The cell keeps its length. What rings on after its end is cut off." } else { "What rings on is kept for up to 10 seconds, as far as there is room." }, 11.0, 0, DIM_TEXT) }
         else { line(mut v, "problem", e.problem, 11.0, ui.FACE_SEMIBOLD, RED) }
     }
 }

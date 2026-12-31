@@ -45,7 +45,7 @@ priv const TUNE_PAGE: f64 = 16.0
 priv fn edit_tune(mut m: Model, edit: TuneEdit) {
     m.stale = true
     if edit is .Open {
-        if !one_recording(m) {
+        if m.tool_clip().is_none() {
             m.menu = .None
             m.notice = "Select one audio clip to correct its pitch."
             return

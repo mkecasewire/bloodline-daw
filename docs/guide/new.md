@@ -18,6 +18,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   with **Listen first** to hear them before the audience does. Read more in [Launching loops](launcher.md).
 - **Change a loop in the launcher while it plays.** Right-click a cell of notes and open **Notes**: add a fill, quantise, vary, strum, make
   chords, change the octave, reverse, or play it twice as fast or slow. It does not stop for that. Read more in [Launching loops](launcher.md).
+- **Reverse a loop in the launcher while it plays.** Right-click a cell of audio and open **Sound**: reverse, put an effect on it, clean it up,
+  normalise it or correct its pitch. It goes on at the same place. Read more in [Launching loops](launcher.md).
 - **Repair a click by drawing the wave.** See single samples as dots, draw them anew with the **Pencil**, or select up to 20 ms and let
   **Smooth** calculate them from both sides. [Draw the wave…](app) Read more in [Sound](sound.md).
 - **Find the sound between two sounds.** Choose two sounds of an instrument and move a slider from one to the other, or let

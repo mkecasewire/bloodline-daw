@@ -51,7 +51,7 @@ priv fn strength(c: Cleanup) -> f64 { c.strengths[fault_index(c.fault)] }
 priv fn on_cleanup(mut m: Model, msg: CleanupMsg) {
     if msg is .Open | .LessRoom {
         if m.drag.is_some() { return }
-        if !one_recording(m) { m.notice = "Select one audio clip first."; return }
+        if m.tool_clip().is_none() { m.notice = "Select one audio clip first."; return }
         if msg is .LessRoom { m.cleanup.fault = .Room }
         m.cleanup.place = .None
         run_cleanup(mut m)
@@ -112,8 +112,7 @@ priv fn move_place(mut m: Model, later: bool, end: bool) {
 }
 
 priv fn run_cleanup(mut m: Model) {
-    if m.picked.len() != 1 { return }
-    let .Some(c) = m.song.clip(m.picked[0]) else { return }
+    let .Some(c) = m.tool_clip() else { return }
     let dur = c.dur
     m.cleanup.held = .Nothing
     m.notice = ""
@@ -197,7 +196,7 @@ priv fn strength_row(mut v: ui.View<Msg>, c: Cleanup) {
 
 // The whole clip, to drag over the place that holds only noise.
 priv fn noise_strip(mut v: ui.View<Msg>, m: Model, c: Cleanup) {
-    let .Some(clip) = m.song.clip(m.tool.clip) else { return }
+    let .Some(clip) = m.song.lined(m.tool.clip) else { return }
     let held = c.held is .Place { .. }
     let w = CLEAN_W
     v.stack("strip", ui.Box { w: px(w), h: px(STRIP_H) }) { mut v =>
