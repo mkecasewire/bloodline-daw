@@ -166,12 +166,12 @@ test "the words of a line are coloured one after the other in the large view" {
     r.lyrics(.Large)
     r.redraw()
     let shown = painted_text(r)
-    // Two pieces while it is sung, and one afterwards.
-    assert shown.contains("One small") && shown.contains("boat") && !shown.contains("One small boat")
+    // The page colours what stands before the mark.
+    assert shown.contains("One small boat") && shown.contains("One small \u{2}boat")
     r.m.marker = 6.0
     r.m.stale = true
     r.redraw()
-    assert painted_text(r).contains("One small boat")
+    assert painted_text(r).contains("One small boat") && !painted_text(r).contains("\u{2}")
 }
 
 test "a file of a Japanese program opens" {

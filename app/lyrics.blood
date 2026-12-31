@@ -618,16 +618,9 @@ fn write_sung(mut v: ui.View<Msg>, row: str, x: f64, y: f64, w: f64, size: f64, 
     }
     sung = .Some(std.u64.saturating_sub(most, all))
     if cut == 0 || cut == row.len() { write(mut v, row, x, y, w, size * 1.25, if cut == 0 { TEXT } else { LINK }, font); return }
-    let (done, rest) = (row[0..cut].trim().clone(), row[cut..].trim().clone())
-    let whole = v.measure_text(row, font).to_f64()
-    let (a, b) = (v.measure_text(done, font).to_f64(), v.measure_text(rest, font).to_f64())
-    let left = x + (w - whole) / 2.0
-    // Arabic and Hebrew begin at the right.
-    let back = false
-    for c in row.chars() { if c >= '\u{590}' && c <= '\u{8ff}' { back = true } }
-    let side = ui.Font.aligned(size.to_f32(), ui.FACE_SEMIBOLD, .Left)
-    write(mut v, done, if back { left + whole - a } else { left }, y, a + 2.0, size * 1.25, LINK, side)
-    write(mut v, rest, if back { left } else { left + whole - b }, y, b + 2.0, size * 1.25, TEXT, side)
+    // The page draws only what stands before the mark, in its place in the row: it alone knows how wide the letters are.
+    write(mut v, row, x, y, w, size * 1.25, TEXT, font)
+    write(mut v, "${row[0..cut]}\u{2}${row[cut..]}", x, y, w, size * 1.25, LINK, font)
 }
 
 // The present line and the next, over all but the bar on top, the recording panel and the status bar.
