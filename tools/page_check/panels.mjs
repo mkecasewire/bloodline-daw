@@ -67,12 +67,12 @@ const unplugged = { run: 'delete navigator.requestMIDIAccess' }
 const turned = [{ run: midiBox }, 'Knobs of a controller follow the open panel…', { run: 'for (let n = 20; n < 28; n++) turnBox(n)' }]
 const forgotten = ['Preferences: Controllers', { click: 'Forget them' }, { click: 'Disconnect' }, unplugged]
 
-// The styles of the drum steps come from a worker, and so do the hits.
+// The page loads the drum steps when they are opened. Their styles come from a worker, and so do the hits.
 const stepsFilled = { run: `(async () => {
   const wait = async (done) => { for (let i = 0; i < 200 && !done(); i++) await new Promise((go) => setTimeout(go, 50)) }
-  const fill = document.querySelector('#drum-steps [data-fill]')
-  await wait(() => !fill.disabled)
-  fill.click()
+  const fill = () => document.querySelector('#drum-steps [data-fill]')
+  await wait(() => fill() && !fill().disabled)
+  fill().click()
   await wait(() => !document.querySelector('#drum-steps [data-add]').disabled)
 })()` }
 
@@ -182,6 +182,7 @@ export const PANELS = [
   panel('sounds of a DX7', { drop: fileURLToPath(new URL('../fuzz/sample.syx', import.meta.url)) }),
   panel('missing plugins', 'Missing plugins…'),
   panel('finish for release', 'Finish for release…'),
+  { name: 'finish for release, done', open: ['Finish for release…', { click: 'Start' }, ...Array(6).fill(shows('Hear after')), { click: 'MP3' }, { click: 'Save MP3' }, { run: 'new Promise((done) => setTimeout(done, 5000))' }], after: ['Finish for release…', { click: 'Change settings' }, { press: 'Escape' }] },
   { name: 'record the synth', open: [{ run: synthReturn }], after: [] },
   panel('practice', 'Practise…'),
   { name: 'practice with many tracks', open: [...Array(3).fill('Add audio track'), 'Practise…', { click: 'Later tracks' }, { click: 'Quiet' }], after: Array(3).fill(undo) },

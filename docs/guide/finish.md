@@ -3,7 +3,7 @@
 [First song and guide index](README.md) · [Mixing](mixing.md) · [Export](export.md)
 
 Finish a mix to even out its tone and adjust its loudness. You get a separate
-24-bit stereo WAV. The tracks in your project stay as they were.
+stereo file as WAV, AIFF, FLAC or MP3, and as Opus or AAC if your browser can make them. The tracks in your project stay as they were.
 
 ![Finish for release in the Finish and share menu, below Match a song.](finish.png)
 
@@ -46,8 +46,18 @@ changes the tone less and goes part of the way towards the loudness goal.
    Click **Hear before** and **Hear after** to switch at the same point in the
    song. They start at the playback position and loop. Bloodline turns down
    the louder version for this comparison only.
-3. Click **Stop listening**, then **Save WAV**. Look for your project name
-   followed by **(finished).wav** in the download.
+3. Click **Stop listening** and choose a **Format**. **Title, artist, picture…** opens the same details as in
+   [Export](export.md), and every format carries them.
+4. Click the button that names the format, such as **Save WAV** or **Save MP3**. Look for your project name
+   followed by **(finished)** in the download. You can save the same result in several formats.
+
+WAV, AIFF and FLAC have 24 bits and keep the sound exactly. Send one of these to a service that publishes your song. An **MP3** is
+smaller, and good for sending to friends. Compressing can lift single peaks above the limit of your goal. Bloodline
+reads an MP3, Opus or AAC file back once, shows its loudness and peaks, and says in red if they are over the limit. A higher
+**Bit rate** gets closer to it.
+
+**Export** saves the mix without the finishing. Once you have finished a song, Export says so and has a button that leads back
+here. It forgets that when you reload the page or open another song.
 
 If you change the song, the result still belongs to the earlier mix.
 **Change settings** discards that result so you can start again.
