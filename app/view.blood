@@ -63,6 +63,7 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
         if !m.mixer && !m.launch.open { draw_take_panel(mut v, m) }
         draw_mix_view(mut v, m)
         draw_lyrics(mut v, m)
+        draw_chord_shapes(mut v, m)
         draw_live(mut v, m)
         draw_chord_pads(mut v, m)
         draw_gamepad(mut v, m)
@@ -302,9 +303,11 @@ priv fn edit_id(m: Model, what: Editing) -> ui.Id {
             page.child("middle").child("heads").child("tracks").child("rows").child("row").index(id.to_u64()).child("head").index(id.to_u64())
                 .child("controls").child("lines").child("top")
         }
+        .Link { id } => link_path(id).child("title")
         .Macro { of } => page.child("effects").child("macros").child("cell").index((of.param - session.MACRO).to_u64()).child("typing")
         .Level { knob } => match knob {
             .Volume { id } => strip_path(id).child("controls").child("readout")
+            .Link { id } => link_path(id).child("readout")
             .Send { track, to } => strip_path(track).child("controls").child("sends").child("send").index(to.to_u64()).child("top")
             _ => page.child("mixer").child("desk").child("main").child("controls").child("readout")
         }
