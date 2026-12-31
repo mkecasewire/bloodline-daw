@@ -55,7 +55,6 @@ pub fn Model.on_songs(mut m: Model, move action: SongAction, mut cmds: ui.Cmds<M
         return
     }
     let .Some(list) = m.songs.list else { return }
-    if move action is .Folders { action: asked } { m.on_song_folders(move asked, mut cmds); return }
     let open = list.open
     let count = m.songs.shown.len()
     match move action {
@@ -98,7 +97,8 @@ pub fn Model.on_songs(mut m: Model, move action: SongAction, mut cmds: ui.Cmds<M
         .Ask { id } => if id != open { m.songs.asking = .Delete { id } }
         .Delete => if m.songs.asking is .Delete { id } { m.ask_song(DELETE_SONG, id) }
         .Cancel => m.songs.asking = .Nothing
-        .Show | .BackUp | .Folders { .. } => ()
+        .Folders { action: asked } => m.on_song_folders(move asked, mut cmds)
+        .Show | .BackUp => ()
     }
 }
 

@@ -74,8 +74,10 @@ moment. **Undo** restores the previous arrangement in one step.
 Long takes with many inputs need memory: eight inputs for ten minutes take about 2 GB while you record and
 finish. In the browser's storage they take 1 GB, and twice that for a moment while the song is saved.
 
-If Bloodline reports gaps, listen back at the times in the warning. Close other
-busy tabs or apps and record another take if sound is missing.
+If the computer was too busy and sound is missing, the clip is marked red at each gap. Right-click it and choose
+**Takes › Next gap in the recording** to go from one to the next, and listen there. [Go to the previous gap in the recordings](app)
+goes back. Close other busy tabs or apps and record another take if it can be heard. The marks stay in this browser. They are
+not in a saved song file, and recordings into the launcher and those that come back after a crash have none.
 
 If the browser crashes or the page is reloaded while you record sound, the recording comes
 back when you open Bloodline again, each input on a new track. The last few seconds can be missing.
@@ -284,6 +286,11 @@ until you close or reload the page. It remembers notes only, not sound from a mi
 
 Arm one instrument track and any number of audio tracks, with **Ctrl+click** on **R** from the second one on. **Record** then writes a clip on each of them, and one undo
 takes back all of them.
+
+## Line up two microphones
+
+Select the recordings of the same moment and choose [Line up](app). They move to where they fit the first. If one would have to
+begin before the song, nothing moves, and **Move the song back by 1 bar** makes room for it and lines up. One **Undo** takes back both.
 
 ## If the recording lands late
 
