@@ -16,3 +16,27 @@ test "a twelve note riff stays in one position and adapts to a new string" {
     let f = finger_riff(low, tuning, 2)
     assert f[0].string == 6 && f[0].fret == 0 && f[1].string == 0 && f[2].string == 0
 }
+
+test "a bend prefers a fretted string and flags a pinned open string" {
+    let tuning = score.tuning(0)
+    let bend = [RiffNote { start: 0.0, length: 1.0, pitch: 64, sign: 1 }]
+    let at = finger_riff(bend, tuning, 0)
+    assert at[0].string == 2 && at[0].fret == 5
+    assert riff_sign(bend, at, 0) == "b"
+
+    let pinned = [RiffNote { start: 0.0, length: 1.0, pitch: 64, pin: 1, sign: 1 }]
+    let open_at = finger_riff(pinned, tuning, 0)
+    assert open_at[0].string == 1 && open_at[0].fret == 0
+    assert riff_sign(pinned, open_at, 0) == "b?"
+}
+
+test "overlapping pinned note refingers an earlier note onto another string" {
+    let tuning = score.tuning(0)
+    let notes = [
+        RiffNote { start: 0.0, length: 2.0, pitch: 64 },
+        RiffNote { start: 1.0, length: 1.0, pitch: 69, pin: 1 },
+    ]
+    let at = finger_riff(notes, tuning, 0)
+    assert at[0].string == 2 && at[0].fret == 5
+    assert at[1].string == 1 && at[1].fret == 5
+}
