@@ -112,6 +112,11 @@ and [Drums](drums.md) about the drum machine, the drum synth and the acoustic dr
   **Reggae bubble** and **Great church organ**.
 - **Piano** is an upright or a grand made by calculation, with its pedals, its lid and its mechanics. Begin with **Concert grand**, **Old
   upright** or **Felt upright**. See [Each instrument in detail](each-instrument.md).
+- **Electric keys** plays a struck tine, a reed or a plucked string. Try **Velvet tines** and
+  play softly, then hard. Drag the pickup at the right closer to the tip for more bark.
+  Move it up or down to change the octave you hear above the note. Drag the hammer
+  up for a harder strike. **Tremolo** swings the sound from side to side. Switch on
+  **Drive** and **Speaker** for a small, warm amplifier sound.
 - **Electric piano** responds to how hard you play. Raise **Hammer hardness** for
   a brighter strike or **Pickup colour** for more bite. The pictures show the hammer, the pickup and the wave
   they make. **Tremolo depth** adds a pulse. Compare **Felt hammers** and **Bell attack**, or

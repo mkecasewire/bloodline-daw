@@ -1,0 +1,124 @@
+/// Fader caps, a rocker switch, a push button, lamps and jewel lights, straight from above, for Bloodline's instrument windows.
+/// Each second-sixtieth is one picture: which state it shows depends on the part, see `draw`.
+namespace bloodshot.parts
+
+priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+priv fn p(radius: f32, height: f32) -> bloodshot.Profile3D { bloodshot.profile3d(radius, height) }
+
+/// The colours of a lamp that is lit, after the first picture, which is dark: red, amber, green.
+priv fn glow(state: u64) -> bloodshot.V3 {
+    match state {
+        1 => v(1.0, 0.07, 0.03)
+        2 => v(1.0, 0.36, 0.03)
+        3 => v(0.12, 1.0, 0.16)
+        _ => v(0.0, 0.0, 0.0)
+    }
+}
+priv fn times(c: bloodshot.V3, by: f32) -> bloodshot.V3 { v(c.x * by, c.y * by, c.z * by) }
+
+@derive(Copy)
+pub struct Bench {
+    priv part: u64
+    priv cap: bloodshot.MeshId
+    priv groove: bloodshot.MeshId
+    priv rocker: bloodshot.MeshId
+    priv marks: bloodshot.MeshId
+    priv button: bloodshot.MeshId
+    priv window: bloodshot.MeshId
+    priv lens: bloodshot.MeshId
+    priv jewel: bloodshot.MeshId
+    priv bezel: bloodshot.MeshId
+    priv card: bloodshot.MeshId
+    priv plate: bloodshot.MeshId
+}
+
+impl bloodshot.Painter for Bench {
+    fn draw(r: Bench, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v2: ui.View<bloodshot.PreviewMsg>) {
+        v2.stack("part", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut _v =>
+            let state = std.f32.floor(bloodshot.secs(sample.t_ns) * 60.0 + 0.5).to_u64()
+            let cam = bloodshot.Camera3D.photograph(v(0.0, 14.0, 0.0), v(0.0, 0.0, 0.0), 13.2, 0.24, 1.38, 22.0).with_up(v(0.0, 0.0, -1.0))
+            stage.scene3d.begin_shutter(cam, cam, bloodshot.Trace3D {
+                spp: 128u32, bounces: 6u32, sample_key: .Some(7u64), denoise_passes: 2u32, coverage_filter: 0.62
+                environment: v(0.32, 0.33, 0.36), exposure: 1.0
+            })
+            let black = bloodshot.Material3D { albedo: v(0.045, 0.046, 0.05), roughness: 0.36, base_ior: 1.46, clearcoat: 0.5, coat_roughness: 0.2 }
+            let metal = bloodshot.Material3D { albedo: v(0.78, 0.76, 0.72), metallic: 1.0, roughness: 0.28 }
+            let cream = bloodshot.Material3D { albedo: v(0.62, 0.55, 0.42), roughness: 0.35, clearcoat: 0.6, coat_roughness: 0.2 }
+            let flat = bloodshot.Transform3D {}
+            let lit = glow(state)
+            match r.part {
+                0 | 1 | 2 => {
+                    stage.scene3d.instance(r.cap, flat, if r.part == 0 { black } else if r.part == 1 { metal } else { cream })
+                    stage.scene3d.instance(r.groove, flat, bloodshot.Material3D { albedo: if r.part == 0 { v(0.95, 0.93, 0.88) } else { v(0.03, 0.025, 0.02) }, roughness: 0.6 })
+                }
+                3 => {
+                    // Picture 0 is off, with the lower half pressed; picture 1 is on.
+                    let tilt: f32 = if state == 0 { -0.2 } else { 0.2 }
+                    stage.scene3d.instance(r.rocker, flat.pitch(tilt), black)
+                    stage.scene3d.instance(r.marks, flat.pitch(tilt), bloodshot.Material3D { albedo: v(0.95, 0.93, 0.88), roughness: 0.6 })
+                }
+                4 => {
+                    stage.scene3d.instance(r.button, flat, black)
+                    let on = v(1.0, 0.36, 0.03)
+                    stage.scene3d.instance(r.window, flat, bloodshot.Material3D { albedo: v(0.22, 0.09, 0.03), roughness: 0.3, emission: if state == 0 { v(0.0, 0.0, 0.0) } else { times(on, 0.6) } })
+                }
+                _ => {
+                    let dark = state == 0
+                    let tint = if dark { v(0.10, 0.03, 0.025) } else { times(lit, 0.8) }
+                    let glass = bloodshot.Material3D { albedo: tint, roughness: 0.12, clearcoat: 1.0, coat_roughness: 0.04, emission: times(lit, 0.3) }
+                    stage.scene3d.instance(r.bezel, flat, metal)
+                    stage.scene3d.instance(if r.part == 5 { r.lens } else { r.jewel }, flat, glass)
+                }
+            }
+            stage.scene3d.instance(r.plate, flat, bloodshot.Material3D { albedo: v(0.03, 0.03, 0.033), roughness: 0.7 })
+            let up = v(0.0, 0.0, -1.0)
+            stage.scene3d.area_light(r.card, v(-2.6, 5.2, -3.4), v(0.0, 0.4, 0.0), up, 2.6, 2.0, v(230.0, 222.0, 208.0))
+            stage.scene3d.area_light(r.card, v(4.0, 3.0, 2.4), v(0.0, 0.4, 0.0), up, 0.8, 3.0, v(60.0, 72.0, 92.0))
+        }
+    }
+}
+
+priv fn film(n: u64) -> bloodshot.Scene<Bench> fails { bloodshot.Error } {
+    let g = bloodshot.Geometry3D {}
+    let cap = bloodshot.Mesh3D {}
+    cap.push_beveled_aabb(v(-0.60, 0.0, -1.0), v(0.60, 0.34, 1.0), 0.08, 5)
+    cap.push_beveled_aabb(v(-0.56, 0.30, -0.92), v(0.56, 0.52, -0.16), 0.09, 5)
+    cap.push_beveled_aabb(v(-0.56, 0.30, 0.16), v(0.56, 0.52, 0.92), 0.09, 5)
+    let groove = bloodshot.Mesh3D {}
+    groove.push_beveled_aabb(v(-0.56, 0.30, -0.035), v(0.56, 0.37, 0.035), 0.012, 3)
+    let rocker = bloodshot.Mesh3D {}
+    rocker.push_beveled_aabb(v(-0.60, -0.3, -1.0), v(0.60, 0.42, 1.0), 0.09, 5)
+    // A line on the half that is down when it is on, a ring on the other.
+    let marks = bloodshot.Mesh3D.ring(0.13, 0.18, 0.02, 0.004, 64)
+    let set = bloodshot.Mesh3D {}
+    set.push_mesh(marks, bloodshot.Transform3D.at(v(0.0, 0.415, 0.55)))
+    set.push_beveled_aabb(v(-0.03, 0.41, -0.73), v(0.03, 0.435, -0.37), 0.008, 2)
+    let button = bloodshot.Mesh3D {}
+    button.push_beveled_aabb(v(-1.55, 0.0, -0.97), v(1.55, 0.36, 0.97), 0.09, 5)
+    let window = bloodshot.Mesh3D {}
+    window.push_beveled_aabb(v(-0.8, 0.30, -0.16), v(0.8, 0.39, 0.16), 0.03, 4)
+    let plate = bloodshot.Mesh3D {}
+    plate.push_box(v(-6.0, -0.5, -6.0), v(6.0, -0.31, 6.0), 1.0)
+    let bench = Bench {
+        part: n
+        cap: g.add(cap), groove: g.add(groove), rocker: g.add(rocker), marks: g.add(set), button: g.add(button), window: g.add(window)
+        lens: g.add(bloodshot.Mesh3D.lathe([p(0.72, 0.05), p(0.72, 0.28), p(0.66, 0.42), p(0.54, 0.53), p(0.38, 0.61), p(0.2, 0.65), p(0.0, 0.66)], 144))
+        // Few sides and flat steps make facets.
+        jewel: g.add(bloodshot.Mesh3D.lathe([p(0.74, 0.05), p(0.74, 0.26), p(0.52, 0.52), p(0.26, 0.60), p(0.0, 0.60)], 10).creased_normals(12.0))
+        bezel: g.add(bloodshot.Mesh3D.ring(0.74, 1.0, 0.3, 0.05, 144))
+        card: g.add(bloodshot.Mesh3D.panel()), plate: g.add(plate)
+    }
+    let seq = bloodshot.Seq.new()
+    seq.seek(bloodshot.ms(1100))
+    bloodshot.Scene<Bench> { title: "Parts", duration_ns: bloodshot.ms(1100), rig: move bench, geometry: move g, spec: bloodshot.CanvasSpec.hd1080p60(), tl: seq.compile_timeline()?, audio: [] }
+}
+
+priv fn settings(mut params: bloodshot.FilmParams) -> u64 fails { bloodshot.Error } {
+    params.float(bloodshot.FloatParam { name: "part", domain: .Look, initial: 0.0, min: 0.0, max: 6.0, help: "0 to 2 fader cap in black, metal and cream, 3 rocker, 4 push button, 5 lamp, 6 jewel" })?.to_u64()
+}
+priv fn bind(mut p: bloodshot.FilmParams) -> Result<u64, bloodshot.Error> { try { .Ok(settings(mut p)?) } catch { e => .Err(e) } }
+priv fn build(n: u64) -> Result<bloodshot.Scene<Bench>, bloodshot.Error> { try { .Ok(film(n)?) } catch { e => .Err(e) } }
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } { bloodshot.run_parametric_cli(std.os.args(), bind, build) }
+}
