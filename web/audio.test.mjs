@@ -260,3 +260,62 @@ test('one worker decodes file after file, and by a new one after a failure', asy
     Object.assign(globalThis, saved)
   }
 })
+
+test('one live plan streams long PCM through advancing reports and seek, but launcher audio stays whole', async t => {
+  const saved = { AudioContext: globalThis.AudioContext, AudioWorkletNode: globalThis.AudioWorkletNode, fetch: globalThis.fetch }
+  t.after(() => Object.assign(globalThis, saved))
+  const ready = [], loaded = [], errors = []
+  let port, plans = 0
+  globalThis.fetch = async () => ({ ok: true, arrayBuffer: async () => Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0).buffer })
+  globalThis.AudioContext = class {
+    sampleRate = 48000
+    state = 'running'
+    audioWorklet = { addModule: async () => {} }
+    addEventListener() {}
+  }
+  globalThis.AudioWorkletNode = class {
+    constructor() {
+      this.port = port = {
+        postMessage(msg) {
+          if (msg.type === 'plan') plans++
+          if (msg.type === 'readyPiece') ready.push([msg.id, msg.piece])
+          if (['begin', 'write', 'beginPaged', 'writePiece', 'readyPiece'].includes(msg.type)) {
+            queueMicrotask(() => port.onmessage({ data: { type: 'answer', ok: true } }))
+          }
+        },
+      }
+    }
+    connect() {}
+  }
+  const rate = 48000
+  const clip = id => [0, id, 0, 0, 3600, 1, 0, 0, 1]
+  const audio = createAudio({
+    store: {
+      sampleInfo: async id => ({ rate, channels: 1, frames: 3600 * rate, format: id === 3 ? 'flac' : undefined }),
+      sampleRange: async (id, from, count) => {
+        assert.equal(id, 1)
+        return { rate, channels: [new Float32Array(count)] }
+      },
+      sample: async id => { loaded.push(id); return { rate, channels: [new Float32Array(128)] } },
+    },
+    readPlan: () => Float64Array.from([
+      2, 120, 4, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 1, 3, 0, 0, 0, 1,
+      1, 1, 0, 1, 0, 1, ...clip(1), ...clip(2), ...clip(3), 0,
+      0, 1, 1, 2, 0, 4, 1, 0, 0, 0, 1, 0, 0,
+    ]),
+    onSound() {}, onState() {}, report: text => errors.push(text),
+  })
+  audio.planChanged()
+  for (let i = 0; i < 50 && ready.length < 2; i++) await new Promise(resolve => setTimeout(resolve, 2))
+  assert.deepEqual(ready, [[1, 0], [1, 1]])
+  assert.deepEqual(loaded.sort(), [2, 3])
+  for (const position of [6, 12, 18]) {
+    port.onmessage({ data: { type: 'state', seq: 0, playing: true, position, made: position, time: position } })
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  audio.seek(120)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(ready.slice(2), [[1, 2], [1, 3], [1, 4], [1, 21], [1, 22]])
+  assert.equal(plans, 1)
+  assert.deepEqual(errors, [])
+})
