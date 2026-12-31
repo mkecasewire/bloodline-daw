@@ -163,7 +163,7 @@ export function liveXml(saved, files, sounds = new Map()) {
     const range = p.tracks.find((t) => t.id === c.track)?.bend_range ?? 2
     const data = list ? midi(list, id, range) : audio(c, file ?? files.get(c.sample), id, beat, warpTempo)
     return `<${kind} Id="${id()}" Time="${c.start}">${v('CurrentStart', c.start)}${v('CurrentEnd', end)}<Loop>${loop}</Loop>`
-      + v('Name', c.name) + v('Color', colour(c.colour ?? colours.get(c.track))) + v('Disabled', false) + data + `</${kind}>`
+      + v('Name', c.name) + v('Color', colour(c.colour ?? colours.get(c.track))) + v('Disabled', !!c.mute) + data + `</${kind}>`
   }
 
   function strip(t, kind, number, content = '') {
@@ -235,7 +235,7 @@ export async function abletonArchive({ saved, sample, render, signal, progress =
   const known = new Map(saved.samples.map((s) => [s.id, s]))
   const sources = new Set(), instruments = new Set()
   for (const c of saved.project.clips) {
-    if (notes.has(c.sample)) instruments.add(c.track)
+    if (notes.has(c.sample)) c.mute || instruments.add(c.track)
     else sources.add(c.sample)
   }
   const count = sources.size + (render ? instruments.size : 0)

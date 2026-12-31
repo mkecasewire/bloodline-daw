@@ -61,6 +61,7 @@ pub struct OutItem {
     pub dur: f64
     pub gain: f64 = 1.0
     pub colour: Option<u32> = .None
+    pub mute: bool = false
     pub fade_in: f64 = 0.0
     pub fade_out: f64 = 0.0
     pub round_in: bool = false
@@ -224,6 +225,7 @@ priv fn write_item(mut out: str, x: OutItem) {
     write_line(mut out, 3, "LOOP 0")
     write_line(mut out, 3, "FADEIN ${flag(x.round_in)} ${digits(x.fade_in)} 0")
     write_line(mut out, 3, "FADEOUT ${flag(x.round_out)} ${digits(x.fade_out)} 0")
+    if x.mute { write_line(mut out, 3, "MUTE 1 0") }
     if x.colour is .Some(rgb) { write_line(mut out, 3, "COLOR ${native(rgb)} R") }
     write_line(mut out, 3, "NAME ${quoted(x.name)}")
     write_line(mut out, 3, "VOLPAN ${digits(x.gain)} 0 1 -1")

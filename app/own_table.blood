@@ -391,6 +391,14 @@ pub fn app_table_made(handle: u64, id: u32, mut out: [f32]) -> u32 {
     need.to_u32()
 }
 
+/// The rate of the audio that `app_table_made` writes for this sample: that of a table, or of a recording that came with a sound. 0 for no sample.
+@export("app_table_rate")
+pub fn app_table_rate(handle: u64, id: u32) -> f64 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0.0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if s.model.song.sample(id) is .Some(x) { x.rate } else { 0.0 }
+}
+
 /// Takes the audio of a table of the song, for its picture.
 @export("app_table_picture")
 pub fn app_table_picture(handle: u64, id: u32, waves: [f32]) -> bool {

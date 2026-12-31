@@ -27,7 +27,7 @@ test('an invented sound with two waves is read, shown and leaves the song alone 
   assert.ok(sounds[0].left_out.includes('effect: reverb'))
   assert.deepEqual([sounds[0].tables, waves.length], [[2], 2 * FRAMES])
   assert.ok(waves.every((x) => Math.abs(x) <= 1) && Math.max(...waves) > 0.99)
-  assert.deepEqual(sounds[1], { name: 'b', params: [], came: '', left_out: ['this sound: the file is damaged'], tables: [] })
+  assert.deepEqual(sounds[1], { name: 'b', params: [], came: '', left_out: ['this sound: the file is damaged'], tables: [], noise: [] })
   const h = x.open_surface(1440, 900, 0)
   const save = () => new TextDecoder().decode(pull(x, Uint8Array, (ptr, size) => x.app_save(h, ptr, size)))
   const before = save()

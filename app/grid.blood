@@ -75,6 +75,7 @@ pub struct GridCell {
     pub notes: bool = false
     /// It changes together with other clips.
     pub linked: bool = false
+    pub mute: bool = false
     /// The plugins of its track are not in its sound yet.
     pub waits: bool = false
     /// What follows it, briefly and in full.
@@ -458,7 +459,7 @@ fn Grid.label(g: Grid) -> str {
         .Empty => "Empty"
         .Missing => "Missing ${cell.name}"
         .Stop => "Stop"
-        .Audio => "${cell.name}${if cell.notes { ", notes" } else { "" }}${if cell.waits { ", without its plugins" } else { "" }}"
+        .Audio => "${cell.name}${if cell.notes { ", notes" } else { "" }}${if cell.mute { ", muted" } else { "" }}${if cell.waits { ", without its plugins" } else { "" }}"
     }
     let state = match cell.state { .Next => ", Next ${cell.target}. Escape to cancel", .Song => "", _ => ", ${grid_source_text(cell.state)}" }
     let coming = if !cell.coming.is_empty() { ", comes by itself at ${cell.coming}" } else { "" }
@@ -678,7 +679,8 @@ priv fn grid_ground(cell: GridCell, hue: ui.Color) -> ui.Color {
     if cell.state is .Live { hue } else { rgb(if cell.kind is .Missing | .Stop { PANEL } else { FIELD }) }
 }
 
-priv fn grid_content(mut v: ui.View<GridMsg>, cell: GridCell, x: f64, y: f64, h: f64, hue: ui.Color, handle: bool) {
+priv fn grid_content(mut v: ui.View<GridMsg>, cell: GridCell, x: f64, y: f64, h: f64, colour: ui.Color, handle: bool) {
+    let hue = if cell.mute { ui.Color.mix_srgb(colour, rgb(LANE), 0.6) } else { colour }
     let mid = y + h / 2.0
     if cell.record is .On | .Waiting || (cell.kind is .Empty && cell.record is .Ready) { grid_record(mut v, cell.record, cell.heard, x, y, h); return }
     if cell.kind is .Empty {
@@ -707,7 +709,7 @@ priv fn grid_content(mut v: ui.View<GridMsg>, cell: GridCell, x: f64, y: f64, h:
     if handle { grid_face(mut v, x + GRID_TRACK - 44.0, y, 44.0, h, "Move", .Plain) }
     let width = GRID_TRACK - 54.0 - if handle { 44.0 } else if cell.notes { 16.0 } else { 0.0 } - if cell.linked { MARK_W } else { 0.0 }
     let label = if stop { "Stop" } else { cell.name.clone() }
-    let state = if cell.state is .Live && cell.coming.is_empty() { cell.sign.clone() } else if next && !cell.target.is_empty() { cell.target.clone() } else if !cell.coming.is_empty() { cell.coming.clone() } else if cell.state is .Song { if cell.waits { "Not ready" } else { cell.sign.clone() } } else { grid_source_text(cell.state) }
+    let state = if cell.mute && cell.coming.is_empty() && !next { "Muted" } else if cell.state is .Live && cell.coming.is_empty() { cell.sign.clone() } else if next && !cell.target.is_empty() { cell.target.clone() } else if !cell.coming.is_empty() { cell.coming.clone() } else if cell.state is .Song { if cell.waits { "Not ready" } else { cell.sign.clone() } } else { grid_source_text(cell.state) }
     grid_write(mut v, label, x + 48.0, mid - 16.0, width, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
     grid_write(mut v, state, x + 48.0, mid - 1.0, std.f64.min(width, 52.0), if live { TEXT } else if next || !cell.coming.is_empty() { LINK } else { DIM_TEXT }, ui.Font.sized(10.5, 0))
     if !handle && !stop {

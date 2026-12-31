@@ -4,7 +4,7 @@ namespace aaf
 priv const RATE: i64 = 48000
 
 // With `avid` the tracks have a list of Media Composer, which the caller adds.
-struct Made { b: BoxFile = BoxFile {}, avid: bool = false }
+struct Made { b: BoxFile = BoxFile {}, avid: bool = false, slow: bool = false }
 
 // The properties of an object while it is written.
 struct Fields { rows: Vec<(u16, u16, Vec<u8>)> = [] }
@@ -97,7 +97,7 @@ priv fn Made.mob(mut m: Made, at: u32, class: u8, id: u8, name: str, names: [str
         s.word(0x4801, (i + 1).to_u32())
         s.name(0x4802, PLAIN, names[i])
         s.name(0x4803, ONE, "S")
-        s.part(0x4B01, RATE.to_u32(), 1, false)
+        s.part(0x4B01, RATE.to_u32(), if m.slow { 2 } else { 1 }, false)
         s.long(0x4B02, 0)
         if m.avid && class == 0x35 { s.name(0xFFC1, VECTOR, "Avid") }
         m.put("$path/Slots{$i}", 0x3B, s)
@@ -415,4 +415,30 @@ test "a recording of six channels can become six tracks" {
     let .Some(q) = p.single_channels() else { assert false; return }
     assert q.wide() == 0 && [t.name.clone() for t in q.tracks] == ["Film 1", "Film 2", "Film 3", "Film 4", "Film 5", "Film 6"]
     assert [t.clips.len() for t in q.tracks] == [2, 1, 1, 1, 1, 1] && [q.sounds[t.clips[0].sound].parts[0].pick for t in q.tracks] == [0, 1, 2, 3, 4, 5]
+}
+
+test "a clip of another frame rate under Audio Warp begins at its place and keeps its speed" {
+    // The recording counts twice as fast as the timeline, and a ratio of a half says so. With another ratio the speed does change.
+    for (over, warped) in [(1u32, false), (3u32, true)] {
+        let m = made_session(5)
+        m.slow = true
+        let top = m.mob(0, 0x35, 1, "Reel", ["Dialog"], Fields {})
+        let path = "$top/Slots{0}/S"
+        let f = sounding(24000)
+        f.points_at(0x0B01, AUDIO_WARP)
+        f.name(0x0B02, VECTOR, "In")
+        f.name(0x0B03, VECTOR, "Par")
+        m.put(path, 0x0A, f)
+        m.list("$path/In", 1, false)
+        m.list("$path/Par", 1, false)
+        let x = Fields {}
+        x.rows.push((0x4C01, PLAIN, made_id(SPEED)))
+        x.part(0x4D01, over, 2, true)
+        m.put("$path/Par{0}", 0x3D, x)
+        m.row("$path/In{0}", 1, 48100)
+        m.clip("$path/In{0}/C{0}", 2, 96000, 48100)
+        let p = read(m.b.bytes())?
+        let c: view Clip = p.tracks[0].clips[0]
+        assert aaf_near(c.dur, 1.0) && aaf_near(c.offset, if warped { 4.01 } else { 2.01 }) && p.left_out.is_empty() != warped
+    }
 }
