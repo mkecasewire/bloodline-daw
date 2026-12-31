@@ -196,6 +196,9 @@ function drawMeasure(staff, index, positions, width, boxes, signs) {
     if (m.lyric) signs.push({ x, size: 12, text: m.lyric, attrs: center, lyric: true })
     if (!heads.length) continue
     boxes.push({ left: x - 8 - 10 * heads.filter((h) => h.sign).length, right: x + 9 + 5 * m.dots, top: top - 5, bottom: bottom + 5 })
+    // The lines between a far note and the staff take space, too.
+    if (top < 0) boxes.push({ left: x - 8, right: x + 8, top, bottom: 0 })
+    if (bottom > 32) boxes.push({ left: x - 8, right: x + 8, top: 32, bottom })
     for (let y = -8; y >= top; y -= 8) body += line(x - 8, y, x + 8, y)
     for (let y = 40; y <= bottom; y += 8) body += line(x - 8, y, x + 8, y)
     let offset = 0, sign = 0
@@ -233,7 +236,8 @@ function drawMeasure(staff, index, positions, width, boxes, signs) {
       if (beam === 'left' || beam === 'right') body += line(sx, sy, sx + (beam === 'left' ? -8 : 8), sy, 4)
       else if (previous && beam !== 'begin') {
         body += line(previous.x, previous.y, sx, sy, 4)
-        boxes.push({ left: previous.x, right: sx, top: sy - 2, bottom: sy + 2 })
+        // Nothing goes between a beam and the staff.
+        boxes.push({ left: previous.x, right: sx, top: Math.min(sy - 2, up ? 0 : 32), bottom: Math.max(sy + 2, up ? 0 : 32) })
       }
       stems.set(key, { x: sx, y: sy })
     }
@@ -329,7 +333,7 @@ export function sheetPages(song, paper = 'A4', part = -1) {
       if (!body || y + tall > height - 38) { finish(); y = 80 }
       for (const { p, first, above, bottom, height, draw } of batch) {
         const base = y + above
-        if (first) body += text(LEFT - 10, base + 20, p.name.slice(0, 11), 11, 'text-anchor="end" font-family="sans-serif"')
+        if (first) body += text(LEFT - 10, base + 20, p.name.slice(0, 16), 11, 'text-anchor="end" font-family="sans-serif"')
         for (let k = 0; k <= bottom; k += 8) body += line(LEFT, base + k, RIGHT, base + k, 0.75)
         body += draw(base) + line(RIGHT, base, RIGHT, base + bottom, 1.5)
         y += height + STAFF_GAP

@@ -197,3 +197,18 @@ test('a bar of drums has crosses above, the kick below and marks over the hi-hat
   staff.bars = [[hat(0, '')]]
   assert.match(sheetPages(song)[0], /stroke-width="1.3" d="M[\d.]+ -4L[\d.]+ -30"/)
 })
+
+test('signs lie over no ledger line, and a 3 does not lie between a beam and the staff', () => {
+  const song = example(1)
+  song.parts.length = 1
+  const [staff] = song.parts[0].staves
+  const marks = staff.bars[0]
+  // A whole note far below the staff has no stem that would keep the dynamic away.
+  staff.bars[0] = [{ at: 0, value: 1, voice: 0, dots: 0, beams: [], heads: [{ y: 17, pitch: 30, sign: '' }] }]
+  assert.ok(Number(sheetPages(song)[0].match(/y="([\d.]+)"[^>]*>mf</)[1]) - 11 > 17 * 4)
+  staff.bars[0] = marks
+  for (const mark of marks) mark.heads[0].y = -1
+  marks[0].three = true
+  // The beam lies 25 above the heads at -4.
+  assert.ok(Number(sheetPages(song)[0].match(/y="(-?[\d.]+)"[^>]*>3</)[1]) < -29)
+})
