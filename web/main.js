@@ -47,6 +47,7 @@ import { matchReaper, reaperDrop, reaperProject, turned } from './reaper.js'
 import { isLmms, lmmsProject } from './lmms.js'
 import { createIdeas } from './ideas.js'
 import { createGrooves } from './grooves.js'
+import { trySteps } from './kept-steps.js'
 import { openKeyNames } from './key-names.js'
 import { savePack } from './loop-pack.js'
 import { createChordSound } from './chord-sound.js'
@@ -1526,8 +1527,10 @@ const saved = await store.project().catch((error) => {
 })
 try {
   if (binary.error) throw binary.error
+  const reading = saved && store.steps()
   const opened = await start({ wasmBytes: binary.wasmBytes, onFrame, problems, onAppError })
   binary.wasmBytes = null
+  const steps = await reading
   if (appFailed) throw Error('The editor stopped during startup.')
   document.getElementById('opening')?.remove()
   ui = opened
@@ -1535,6 +1538,7 @@ try {
     store.protect()
     show(`The saved project could not be opened. ${whyRefused(saved, projectJson(opened.handle))} It is kept, but changes are not saved until you start a new project.`)
   } else if (saved) {
+    useSteps(steps)
     // Only resume the view of the autosave. Opening a file starts with its own fit.
     const view = settings.get('arrangement')
     if (validView(view)) opened.exports.app_restore_view(opened.handle, view.zoom, view.left, view.top)
@@ -2632,6 +2636,25 @@ function songParts() {
   return [json, read]
 }
 
+// The same for the undo steps.
+let stepBytes = 65536
+
+/** The undo steps of the open song, for the store. Take them together with the song. */
+function undoSteps() {
+  const { exports, handle } = ui
+  const steps = pull(exports, Uint8Array, (ptr, length) => exports.app_steps_save(handle, ptr, length), stepBytes)
+  stepBytes = steps.length + 65536
+  return steps
+}
+
+/** Gives the song that was just opened its undo steps back. Whatever is wrong with them, it stays open as it is. */
+function useSteps(kept) {
+  if (!kept) return
+  const done = trySteps(store.song())
+  lend(ui.exports, [kept.json, kept.there], (...slices) => ui.exports.app_steps_load(ui.handle, ...slices))
+  done()
+}
+
 /** The whole open song, without the audio that waits for another one. */
 function withoutStrays() {
   const json = projectJson(ui.handle)
@@ -2679,7 +2702,7 @@ async function saveNow(force = false) {
     const [json, read] = strays.ids.size ? [withoutStrays()] : songParts()
     // Empty when the app is already closed.
     if (!json.length) return false
-    stored = store.saveProject(json, read)
+    stored = store.saveProject(json, read, undoSteps())
   } catch (error) {
     onAppError(error)
     return false
@@ -5126,7 +5149,8 @@ async function openSong(id) {
   }
   await switchSong(async () => {
     await store.openSong(id)
-    replaceSong(await store.project())
+    const [song, steps] = [await store.project(), await store.steps()]
+    if (replaceSong(song)) useSteps(steps)
   })
   enqueue(() => recover(), 0)
 }
