@@ -102,6 +102,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   record or drop a sound, write a melody, mix and export. [First steps…](app) Read more in [Your first song](README.md).
 - **Find wrong notes.** Doubles, tiny notes, notes that make no sound, and notes off the beat or outside the key are listed by kind.
   Click one to see and hear it, or repair the clear ones at once. [Check the notes…](app) Read more in [Writing notes](notes.md).
+- **Start from your own template.** Keep the tracks, effects and routes of a song under a name, with or without its clips, and start new
+  songs from it. One of them can open for every new song. [Keep as a template…](app) Read more in
+  [Start from a template](templates.md).
 - **Sing with yourself.** The new effect **Pitch and harmony** adds an octave, a harmony in the key of the song, or doubles that make
   one voice sound like several. Find it under **Space and voice** in **Effects**. Read more in [Mixing](mixing.md).
 - **Make a synth or a drum speak.** The new effect **Vowels** says "ah" or "yoy", moved by hand, in time with the song or by the

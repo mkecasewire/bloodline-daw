@@ -52,3 +52,25 @@ recording itself stays clean, so you can choose another amp later. Use headphone
 
 A template is an ordinary song once it is open: rename, move or delete anything. **Undo** right
 after choosing one leaves an empty song. Your old song is in **Project › Earlier versions…** if it was saved.
+
+## Keep your own templates
+
+If every song starts with the same tracks, keep them:
+
+1. Set up a song, or open one that has what you need.
+2. Click the song's name at the top left and choose **Project › Keep as a template…**.
+3. Type a name. Tick **Keep the clips and recordings too** if they belong to it, and press **Keep**.
+
+Without the tick, tracks, groups, effects, instruments with their recordings, sends, colours, tempo, time signature, key, named
+parts, mixes and the rows of the launcher stay. Clips, chords, automation, notes in the notepad and the video go.
+
+Your templates stand under the built-in ones in **New from template…**, with a small picture of their tracks. A song made from one is
+a song of its own: what you change there never changes the template. Press **…** beside a template to
+
+- **Rename** it, or **Delete…** it. You can't undo deleting.
+- **Replace…** it with the song that is open. Keeping a song under a name you already have does the same, after asking.
+- save it **To a file** for another computer or a friend. **From a file…** brings it in, and so does dropping it into Bloodline.
+- open it for **Every new song**. **New project** then starts with it. For a song without anything, choose **Empty song** in the list.
+
+**Back up all songs…** includes your templates. They are stored in this browser like your songs, and take space there if they
+hold recordings. Plugins in a template need the Bloodline Companion, as in any song.

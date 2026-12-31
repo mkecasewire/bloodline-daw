@@ -38,8 +38,8 @@ const markup = `
 /**
  * Opens the panel. `songs` are the rows of the store, `last` the time of the last backup, `remind` whether to offer one.
  * `save(progress, signal)` makes a backup and resolves to what to say, or to null if the person changed their mind;
- * `read(files)` resolves to `{ songs, sounds, settings, note }`; `bring(choice, progress)` brings the chosen parts in and
- * resolves to what to say. `choice` is `{ songs: [{ song, replace }], sounds, settings }` with `replace` the id of a song.
+ * `read(files)` resolves to `{ songs, templates, sounds, settings, note }`; `bring(choice, progress)` brings the chosen parts in and
+ * resolves to what to say. `choice` is `{ songs: [{ song, replace }], templates, sounds, settings }` with `replace` the id of a song.
  */
 export function openBackup({ songs, last, remind, onRemind, manyFiles, save, read, bring }) {
   if (document.getElementById('backup')) return
@@ -99,7 +99,7 @@ export function openBackup({ songs, last, remind, onRemind, manyFiles, save, rea
     buttons.replaceChildren()
     status.textContent = said
     const total = songs.reduce((sum, song) => sum + song.bytes, 0)
-    add(body, 'p', `Saves ${count(songs.length, 'song')} with their recordings (${size(total)}), your own sounds and your settings. Keep the backup on another disk or online.`)
+    add(body, 'p', `Saves ${count(songs.length, 'song')} with their recordings (${size(total)}), your own templates and sounds, and your settings. Keep the backup on another disk or online.`)
     if (manyFiles) add(body, 'p', 'This browser saves it as a download. More than 1 GB comes as several files, and all of them belong to the backup.')
     add(add(body, 'p'), 'small', 'Earlier versions of songs stay out. So does sound that VST3 plugins have processed: the Bloodline Companion makes it again. On a computer without it, those tracks play without their plugins.')
     add(body, 'p', lastBackup(last))
@@ -137,16 +137,19 @@ export function openBackup({ songs, last, remind, onRemind, manyFiles, save, rea
       return { song, here, box, how }
     })
     const more = add(body, 'p')
+    const templates = found.templates.length > 0 && tick(more, `${count(found.templates.length, 'template')} of your own, added to the ones here`, true).box
+    if (templates) add(more, 'br')
     const sounds = found.sounds && tick(more, 'Your own sounds, added to the ones here', true).box
     if (sounds) add(more, 'br')
     const settings = Object.keys(found.settings).length > 0 && tick(more, 'Your settings, such as theme and size', !songs.some(({ seconds }) => seconds > 0)).box
     const go = button('Bring back', async () => {
       const choice = {
         songs: rows.filter(({ box }) => box.checked).map(({ song, here, how }) => ({ song, replace: how?.selectedIndex === 1 ? here.id : 0 })),
+        templates: templates?.checked ? found.templates : [],
         sounds: sounds?.checked ? found.sounds : null,
         settings: settings?.checked ? found.settings : null,
       }
-      if (!choice.songs.length && !choice.sounds && !choice.settings) {
+      if (!choice.songs.length && !choice.templates.length && !choice.sounds && !choice.settings) {
         status.textContent = 'Choose what to bring back.'
         return
       }

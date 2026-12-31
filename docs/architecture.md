@@ -1535,7 +1535,7 @@ its audio. Nothing in the app opens it: it is there for a repair.
 
 `web/backup.js` writes and reads `.bloodbackup`, a tar archive: `bloodline-backup.json` with the format and time,
 `sounds.bloodsounds`, `settings.json`, for each song `songs/N.json` (name, date, length, size) and `songs/N.bloodline`, and
-`end.json` with the number of songs. A file without the end was cut off; the songs before that point can still be read.
+`templates/N.json` and `templates/N.bloodline` for each own template, and `end.json` with the number of songs and templates. A file without the end was cut off; the songs before that point can still be read.
 `web/backup-panel.js` is the panel, and `web/main.js` joins both to the store.
 
 - One song at a time is read (`store.wholeSong`) and written, so only the largest song needs memory. With a save dialog the
@@ -1919,6 +1919,21 @@ frame. It reads from the song which steps are done, so an undone step comes back
 are compared with those that the tour first saw for the same id. After a frame, `Model.point_tour` looks for the next thing to use
 among the controls by its name, so renaming a control needs its name changed in `Model.tour_step` too. A step can name several controls:
 the first one on the screen gets the frame, and the project menu comes last. The page keeps `app_tours` in the setting `tours`.
+
+A person's own templates are whole `.bloodline` files. `web/own-templates.js` keeps them in the database `bloodline-templates`,
+apart from the songs, so that no change to a song or its audio can reach one. `app/own_templates.blood` shows them.
+
+- `list` has one record: the next number and a row for each template with its name, size and picture. `files` has the file in
+  pieces of 32 MB under `[id, piece]`. Each change is one transaction over both, so a full disk leaves what was there.
+- The app asks with effect `255`. The host then reads `app_own_request`: `{ act, id, name, clips, every }`, where `act` is
+  `keep`, `rename`, `every`, `delete`, `save`, `choose` or `start`; `start` with id 0 is an empty song. After each change, at
+  the start, and when a person comes back to the tab, the host hands over the list with `app_own_templates`.
+- To keep a song, the host opens it on a hidden surface and calls `app_own_make(h, name, clips)`. `Session.make_template`
+  decides what stays without clips, and drops audio that nothing uses.
+- Starting from one takes the way of a project file: all its checks, then `store.openProject` in one step.
+- A new project (effect `7` with 0) opens the template that has `every`. If that one is damaged, the host says so and the song is empty.
+- A `.bloodtemplate` file is the stored file, and a backup holds the same as `templates/N.bloodline` with the name in
+  `templates/N.json`. A template that is here already, byte for byte, is not added again.
 
 ### Key, chords and parts
 

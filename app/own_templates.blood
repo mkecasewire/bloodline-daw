@@ -1,0 +1,386 @@
+/// Songs that a person keeps as templates. The host stores them (`web/own-templates.js`) and gives us what the list shows; see
+/// "Templates" in docs/architecture.md.
+namespace app;
+
+// The host then reads what is wanted from `app_own_request`.
+priv const OWN_TEMPLATE: u32 = 255
+
+priv const OWN_H: f64 = 46.0
+priv const OWN_GAP: f64 = 2.0
+priv const OWN_LINES: u64 = 3
+priv const OWN_LEAST_W: f64 = 330.0
+priv const OWN_PICTURE_W: f64 = 52.0
+priv const OWN_PICTURE_H: f64 = 34.0
+priv const MOST_OWN_LINES: u64 = 12
+priv const MOST_OWN_SPANS: u64 = 24
+priv const MOST_OWN_NAME: u64 = 60
+
+/// A track in the picture: `spans` has the start and the end of each clip, as parts of the song's length.
+@derive(std.Json)
+pub struct OwnLine { pub colour: u32, pub inside: bool, pub spans: Vec<f64> }
+
+/// What the list shows of a template. The one with `every` opens for every new song.
+@derive(std.Json)
+pub struct OwnTemplate {
+    pub id: u64
+    pub name: str
+    pub every: bool
+    pub tracks: u32
+    pub bpm: f64
+    pub clips: bool
+    pub lines: Vec<OwnLine>
+}
+
+/// What the card of a template shows in place of its text.
+@derive(Copy, Eq)
+pub enum OwnAsk { Nothing, Change { id: u64 }, Delete { id: u64 } }
+
+/// The templates of a person and what their panels show.
+pub struct OwnTemplates {
+    pub rows: Vec<OwnTemplate> = []
+    page: u64 = 0
+    asking: OwnAsk = .Nothing
+    pub field: ui.TextField = ui.TextField {}
+    /// Whether clips and recordings stay in.
+    clips: bool = false
+    // The template that has the name already; keeping again replaces it.
+    taken: u64 = 0
+    // The last request, as JSON.
+    request: str = ""
+}
+
+/// The panels besides the list.
+@derive(Copy, Eq)
+pub enum OwnView {
+    /// Naming what is kept, to replace template `id` if that is not 0, or with `rename` naming that one.
+    Name { id: u64, rename: bool }
+    /// Before a song that is not saved is left.
+    Start { id: u64 }
+}
+
+/// What their controls ask for.
+pub enum OwnTemplateMsg {
+    /// Asks for the name of the open song as a template, in place of template `over` if that is not 0.
+    Name { over: u64 }
+    Rename { id: u64 }
+    Type { change: ui.FieldChange }
+    ToggleClips
+    Keep
+    /// Starts a song, after a question if the open one is not saved.
+    Ask { id: u64 }
+    Start { id: u64 }
+    /// A song without anything, also when a template opens for every new one.
+    Empty
+    Show { what: OwnAsk }
+    Turn { forward: bool }
+    /// Has a template open for every new song, or not any more.
+    Every { id: u64 }
+    Delete { id: u64 }
+    ToFile { id: u64 }
+    FromFile
+}
+
+@derive(std.Json)
+priv struct OwnRequest { act: str, id: u64 = 0, name: str = "", clips: bool = false, every: bool = false }
+
+priv fn Model.own_request(mut m: Model, move what: OwnRequest) {
+    m.templates.request = std.json.encode(what)
+    m.ask(OWN_TEMPLATE, 0.0)
+}
+
+priv fn Model.kept_place(m: Model, id: u64) -> Option<u64> { m.templates.rows.find_index({ x => x.id == id }) }
+
+priv fn Model.own_name(m: Model, id: u64) -> str { if m.kept_place(id) is .Some(i) { m.templates.rows[i].name.clone() } else { "" } }
+
+// The template with this name, or 0.
+priv fn Model.own_namesake(m: Model, name: str) -> u64 {
+    let low = std.text.lower(name.trim())
+    for x in m.templates.rows { if std.text.lower(x.name) == low { return x.id } }
+    0
+}
+
+priv fn own_name_fits(text: str) -> bool { text.len() <= MOST_OWN_NAME && !text.trim().is_empty() }
+
+priv fn Model.ask_own_name(mut m: Model, text: str, id: u64, rename: bool, mut cmds: ui.Cmds<Msg>) {
+    m.menu = .OwnTemplate { view: .Name { id, rename } }
+    m.templates.taken = 0
+    m.templates.field = ui.TextField {}
+    m.templates.field.set(text)
+    m.templates.field.select_all()
+    cmds.focus(box_id().child("own-template").child("name"))
+}
+
+/// Handles a message of the own templates.
+pub fn Model.on_own_template(mut m: Model, move msg: OwnTemplateMsg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Name { over } => {
+            if m.taking() { m.menu = .None; m.notice = stop_first("keep a template"); return }
+            if m.song.project().tracks.is_empty() && m.song.project().main_effects.is_empty() {
+                m.menu = .None
+                m.notice = "Add a track first. Then you can keep the song as a template."
+                return
+            }
+            let name = if over != 0 { m.own_name(over) } else { m.song.project().name.clone() }
+            m.templates.clips = if m.kept_place(over) is .Some(i) { m.templates.rows[i].clips } else { false }
+            m.ask_own_name(name[0..name.floor_char_boundary(std.num.min(name.len(), MOST_OWN_NAME))], over, false, mut cmds)
+        }
+        .Rename { id } => {
+            let name = m.own_name(id)
+            m.ask_own_name(name, id, true, mut cmds)
+        }
+        .Type { change } => {
+            let _ = m.templates.field.apply_change(change)
+            m.templates.taken = 0
+        }
+        .ToggleClips => m.templates.clips = !m.templates.clips
+        .Keep => {
+            let (id, rename) = if m.menu is .OwnTemplate { view: .Name { id, rename } } { (id, rename) } else { return }
+            if !own_name_fits(m.templates.field.value) { return }
+            let name = m.templates.field.value.trim().clone()
+            let other = m.own_namesake(name)
+            if other != 0 && other != id && (rename || m.templates.taken != other) { m.templates.taken = other; return }
+            m.menu = .None
+            if rename { m.own_request(OwnRequest { act: "rename", id, name }); return }
+            if m.taking() { m.notice = stop_first("keep a template"); return }
+            m.own_request(OwnRequest { act: "keep", id: if other != 0 { other } else { id }, name, clips: m.templates.clips })
+        }
+        .Ask { id } => if m.song.project().tracks.is_empty() || m.kept() { m.start_own(id) } else { m.menu = .OwnTemplate { view: .Start { id } } }
+        .Start { id } => m.start_own(id)
+        .Empty => if m.song.project().tracks.is_empty() || m.kept() { m.start_own(0) } else { m.menu = .OwnTemplate { view: .Start { id: 0 } } }
+        .Show { what } => m.templates.asking = what
+        .Turn { forward } => {
+            m.templates.asking = .Nothing
+            m.templates.page = if forward { m.templates.page + 1 } else if m.templates.page > 0 { m.templates.page - 1 } else { 0 }
+        }
+        .Every { id } => if m.kept_place(id) is .Some(i) { m.own_request(OwnRequest { act: "every", id, every: !m.templates.rows[i].every }) }
+        .Delete { id } => {
+            m.templates.asking = .Nothing
+            m.own_request(OwnRequest { act: "delete", id })
+        }
+        .ToFile { id } => m.own_request(OwnRequest { act: "save", id })
+        .FromFile => {
+            m.menu = .None
+            m.own_request(OwnRequest { act: "choose" })
+        }
+    }
+}
+
+// Template 0 is an empty song.
+priv fn Model.start_own(mut m: Model, id: u64) {
+    m.menu = .None
+    if m.taking() { m.notice = stop_first("open another project"); return }
+    stop(mut m, 0.0)
+    m.own_request(OwnRequest { act: "start", id })
+}
+
+/// Takes the list from the host, in the order to show. False, with the list as it was, if it is not in the expected form.
+pub fn Model.show_own_templates(mut m: Model, json: [u8]) -> bool {
+    if json.len() > 8388608 { return false }
+    let rows = std.json.decode_bytes<Vec<OwnTemplate>>(json) catch { std.json.Bad { .. } => return false }
+    for x in rows {
+        if x.id == 0 || x.id > 9007199254740991 || x.name.len() > 256 || x.lines.len() > MOST_OWN_LINES { return false }
+        if !(x.bpm >= 0.0 && x.bpm <= 1000.0) { return false }
+        for l in x.lines { if l.spans.len() > MOST_OWN_SPANS || l.spans.view_of().any({ at => !(at >= 0.0 && at <= 1.0) }) { return false } }
+    }
+    m.templates.rows = move rows
+    // Its buttons stay in view after most of what they do.
+    let still = if m.templates.asking is .Change { id } { m.kept_place(id).is_some() } else { false }
+    if !still { m.templates.asking = .Nothing }
+    m.stale = true
+    true
+}
+
+/// Hands over the list of own templates.
+@export("app_own_templates")
+pub fn app_own_templates(handle: u64, json: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.show_own_templates(json)
+}
+
+/// Writes the last request as JSON if `out` is long enough; returns the bytes it needs.
+@export("app_own_request")
+pub fn app_own_request(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = s.model.templates.request
+    if out.len() >= text.len() { for i in 0..text.len() { out[i] = text.byte(i) } }
+    text.len().to_u32()
+}
+
+/// Makes the song of a hidden surface a template with this name, with its clips or without. See `Session.make_template`.
+@export("app_own_make")
+pub fn app_own_make(handle: u64, name: [u8], clips: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = try { std.text.from_utf8_slice(name)? } catch { std.Malformed => return false }
+    s.model.song.make_template(text, clips != 0)
+}
+
+// Drawing
+
+priv fn own_msg(move msg: OwnTemplateMsg) -> Msg { Msg.OwnTemplate { msg: move msg } }
+
+// How many cards stand side by side in a panel, and on how many lines.
+priv fn Model.own_grid(m: Model, w: f64) -> (u64, u64) {
+    let across = std.num.max(1, ((w + 8.0) / (OWN_LEAST_W + 8.0)).to_u64())
+    (across, std.num.min(OWN_LINES, (m.templates.rows.len() + across - 1) / across))
+}
+
+/// The height that `draw_own_templates` takes in a list this wide; 0 without any.
+pub fn Model.own_templates_h(m: Model, w: f64) -> f64 {
+    if m.templates.rows.is_empty() { 0.0 } else { 36.0 + (OWN_H + OWN_GAP) * m.own_grid(w).1.to_f64() }
+}
+
+/// The own templates below the others.
+pub fn draw_own_templates(mut v: ui.View<Msg>, m: Model, w: f64) {
+    let count = m.templates.rows.len()
+    if count == 0 { return }
+    let (across, lines) = m.own_grid(w)
+    let most = across * OWN_LINES
+    let pages = (count + most - 1) / most
+    let page = std.num.min(m.templates.page, pages - 1)
+    let card = (w - 8.0 * (across - 1).to_f64()) / across.to_f64()
+    v.col("own", ui.Box { w: px(w), h: px(m.own_templates_h(w)), gap: OWN_GAP.to_f32() }) { mut v =>
+        v.row("head", ui.Box { h: px(26.0), gap: 6.0, align: .Center }) { mut v =>
+            line(mut v, "title", "Your templates", 12.0, ui.FACE_SEMIBOLD, TEXT)
+            v.space()
+            if page > 0 { button(mut v, "back", "Back", .Plain, 50.0, 24.0, false, own_msg(.Turn { forward: false })) }
+            if page + 1 < pages { button(mut v, "more", "More", .Plain, 50.0, 24.0, false, own_msg(.Turn { forward: true })) }
+            if m.templates.rows.view_of().any({ x => x.every }) { button(mut v, "empty", "Empty song", .Plain, 84.0, 24.0, false, own_msg(.Empty)) }
+        }
+        for y in 0..lines {
+            v.row_ix(y, ui.Box { h: px(OWN_H), gap: 8.0 }) { mut v =>
+                for i in page * most + y * across..std.num.min(count, page * most + (y + 1) * across) {
+                    v.row_ix(m.templates.rows[i].id, ui.Box { w: px(card), h: px(OWN_H), gap: 4.0, align: .Center }) { mut v => own_card(mut v, m, m.templates.rows[i], card) }
+                }
+            }
+        }
+    }
+}
+
+priv fn own_card(mut v: ui.View<Msg>, m: Model, x: OwnTemplate, card: f64) {
+    let id = x.id
+    let w = card - 32.0
+    let changing = m.templates.asking == (OwnAsk.Change { id })
+    if m.templates.asking == (OwnAsk.Delete { id }) {
+        v.stack("sure", ui.Box { w: px(card - 164.0), h: px(OWN_H) }) { mut v =>
+            write(mut v, "Delete “${x.name}”?", 4.0, 7.0, card - 170.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+            write(mut v, "You cannot undo this.", 4.0, 25.0, card - 170.0, 15.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+        }
+        button(mut v, "no", "Keep it", .Plain, 76.0, 24.0, false, own_msg(.Show { what: .Nothing }))
+        button(mut v, "yes", "Delete", .On, 76.0, 24.0, false, own_msg(.Delete { id }))
+        return
+    }
+    if changing {
+        v.col("change", ui.Box { w: px(w), h: px(OWN_H), gap: 2.0 }) { mut v =>
+            v.stack("name", ui.Box { w: px(w), h: px(18.0) }) { mut v => write(mut v, x.name, 4.0, 2.0, w - 8.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD)) }
+            v.row("buttons", ui.Box { w: px(w), h: px(24.0), gap: 3.0 }) { mut v =>
+                button(mut v, "rename", "Rename", .Plain, 50.0, 24.0, false, own_msg(.Rename { id }))
+                button(mut v, "replace", "Replace…", .Plain, 58.0, 24.0, false, own_msg(.Name { over: id }))
+                button(mut v, "file", "To a file", .Plain, 54.0, 24.0, false, own_msg(.ToFile { id }))
+                button(mut v, "every", "Every new song", if x.every { .On } else { .Plain }, 90.0, 24.0, false, own_msg(.Every { id }))
+                button(mut v, "delete", "Delete…", .Plain, 50.0, 24.0, false, own_msg(.Show { what: .Delete { id } }))
+            }
+        }
+    } else {
+        v.stack("start", ui.Box { w: px(w), h: px(OWN_H) }) { mut v =>
+            let style = v.style(ui.Style {
+                bg: .Some(rgb(FIELD)), hover_bg: .Some(rgb(ROW_PICKED)), pressed_bg: .Some(rgb(PANEL)), corners: .Sharp, font: ui.Font.sized(0.0, 0)
+            })
+            let clips = if x.clips { ", with clips" } else { "" }
+            let about = "${counted(x.tracks.to_u64(), "track")}, ${short_number(x.bpm, 2)} BPM$clips"
+            v.button_box("press", "Your template ${x.name}", .Fill, .Fill, style, own_msg(.Ask { id }))
+            v.describe(0, if x.every { "$about. Opens for every new song" } else { about })
+            v.stack("text", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.decorative()
+                own_picture(mut v, x, 4.0, (OWN_H - OWN_PICTURE_H) / 2.0)
+                let left = OWN_PICTURE_W + 14.0
+                write(mut v, x.name, left, 6.0, w - left - 6.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+                write(mut v, if x.every { "Every new song. $about" } else { about }, left, 24.0, w - left - 6.0, 15.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+            }
+        }
+    }
+    let next: OwnAsk = if changing { .Nothing } else { .Change { id } }
+    value_button(mut v, "change", if changing { "Done with ${x.name}" } else { "Change ${x.name}" }, "…", if changing { .On } else { .Plain }, 24.0, 24.0
+        ui.Font.aligned(12.0, 0, .Center), own_msg(.Show { what: next }))
+}
+
+// The tracks as lines in their colours, those of a group further in, with their clips.
+priv fn own_picture(mut v: ui.View<Msg>, x: OwnTemplate, left: f64, top: f64) {
+    block(mut v, left, top, OWN_PICTURE_W, OWN_PICTURE_H, rgb(PANEL))
+    let step = std.f64.min(6.0, (OWN_PICTURE_H - 2.0) / std.num.max(1, x.lines.len()).to_f64())
+    for i in 0..x.lines.len() {
+        let l = x.lines[i].clone()
+        let y = top + 1.0 + step * i.to_f64()
+        let ink = track_colour(l.colour)
+        let indent = if l.inside { 3.0 } else { 0.0 }
+        block(mut v, left + 1.0 + indent, y, 8.0 - indent, step - 1.0, ink)
+        let from = left + 11.0
+        let wide = OWN_PICTURE_W - 12.0
+        block(mut v, from, y + (step - 1.0) / 2.0 - 0.25, wide, 0.5, rgb(DETAIL_RULE))
+        for k in 0..l.spans.len() / 2 {
+            let (a, b) = (l.spans[2 * k], l.spans[2 * k + 1])
+            block(mut v, from + wide * a, y, std.f64.min(wide - wide * a, std.f64.max(1.0, wide * (b - a))), step - 1.0, ink)
+        }
+    }
+}
+
+/// The buttons under the list for keeping the open song and for a file.
+pub fn own_template_buttons(mut v: ui.View<Msg>) {
+    button(mut v, "keep", "Keep this song…", .Plain, 104.0, 26.0, false, own_msg(.Name { over: 0 }))
+    button(mut v, "file", "From a file…", .Plain, 84.0, 26.0, false, own_msg(.FromFile))
+}
+
+/// The way to the own templates from an empty song.
+pub fn draw_own_line(mut v: ui.View<Msg>, m: Model) {
+    if m.templates.rows.is_empty() { return }
+    button(mut v, "own-templates", "Your templates…", .Plain, 130.0, 28.0, false, Msg.Template { msg: .Choose })
+}
+
+/// The panel for a name, or the question before an unsaved song is left.
+pub fn draw_own_view(mut v: ui.View<Msg>, m: Model, view: OwnView) {
+    match view {
+        .Start { id } => {
+            let what = if id == 0 { "an empty song" } else { "the template “${m.own_name(id)}”" }
+            question(mut v, m, "Replace this project with $what?", "This project is not saved in this browser and will be lost.", if id == 0 { "Empty song" } else { "Use template" }, own_msg(.Start { id }))
+        }
+        .Name { id, rename } => draw_own_name(mut v, m, id, rename)
+    }
+}
+
+priv fn draw_own_name(mut v: ui.View<Msg>, m: Model, id: u64, rename: bool) {
+    let state = m.templates
+    let (w, h): (f64, f64) = (400.0, if rename { 122.0 } else { 152.0 })
+    let taken = state.taken != 0
+    let note = if state.field.value.len() > MOST_OWN_NAME { "Use a shorter name." }
+        else if taken && rename { "Another template has that name." }
+        else if taken { "You have a template of that name. Press Replace to replace it." }
+        else if id != 0 && !rename { "This song takes its place. Songs made from it stay as they are." }
+        else if rename { "Songs made from it keep their names." }
+        else { "Tracks, devices, routes, colours, tempo and key are kept." }
+    panel(mut v, m, (m.w - w) / 2.0, m.h / 3.0, w, h) { mut v =>
+        v.col("own-template", ui.Box { h: .Fill, pad: ui.Insets.all(14.0), gap: 6.0 }) { mut v =>
+            line(mut v, "title", if rename { "Rename the template" } else if id != 0 { "Replace the template" } else { "Keep this song as a template" }, 12.0, ui.FACE_SEMIBOLD, TEXT)
+            let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
+            let spec = ui.FieldSpec { w: .Fill, h: px(24.0), style, font: .Some(ui.Font.sized(11.0, 0)) }
+            v.text_field("name", "Name of the template", state.field, spec, |move change| own_msg(.Type { change }))
+            v.on_key(.Enter, ui.Mods {}, own_msg(.Keep))
+            v.on_key(.Escape, ui.Mods {}, Msg.Escape)
+            if !rename {
+                v.row("clips", ui.Box { h: px(ITEM_H), align: .Center }) { mut v =>
+                    tick_box(mut v, "clips and recordings", state.clips, own_msg(.ToggleClips))
+                    item(mut v, "text", "Keep the clips and recordings too", w - 56.0, false, own_msg(.ToggleClips))
+                }
+            }
+            whole_line(mut v, "note", note, 11.0, 0, if taken { TEXT } else { DIM_TEXT })
+            v.space()
+            v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                v.space()
+                button(mut v, "no", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
+                let yes = if rename { "Rename" } else if id != 0 || taken { "Replace" } else { "Keep" }
+                button(mut v, "yes", yes, if own_name_fits(state.field.value) { .On } else { .Off }, 90.0, 26.0, false, own_msg(.Keep))
+            }
+        }
+    }
+}

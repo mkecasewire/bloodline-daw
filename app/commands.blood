@@ -166,6 +166,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Rename the project", msg: .Edit { what: .Name } },
         Command { name: "New project", msg: .NewProject },
         Command { name: "New from template…", msg: .Template { msg: .Choose } },
+        Command { name: "Keep as a template…", msg: .OwnTemplate { msg: .Name { over: 0 } } },
         Command { name: "Load the demo song", msg: .Demo },
         Command { name: "First steps…", msg: .FirstSteps { msg: .Choose } },
         Command { name: "Mixer or arrangement", keys: "M", msg: .ToggleMixer },

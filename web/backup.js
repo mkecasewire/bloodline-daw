@@ -78,24 +78,32 @@ function createTar(put, time) {
  * Writes all `songs` (the rows of the store) into files that `open(number)` gives: `{ most, put(bytes, position), close(),
  * abort() }`. A new one begins once the next song would make it larger than `most`. `read(id)` gives `{ json, samples }` of
  * a song, one at a time, or undefined if it is gone. `sounds` is a Blob or null. `progress(done)` counts songs. Stops when
- * `signal` is aborted. Returns `{ files, saved, missing, failed }`: `missing` counts recordings, `failed` names songs.
+ * `signal` is aborted. `templates` are rows with a name, and `template(id)` gives the file of one. Returns `{ files, saved,
+ * missing, failed }`: `missing` counts recordings, `failed` names songs and templates.
  */
-export async function writeBackup({ songs, read, sounds, settings, open, now = Date.now(), progress = () => {}, signal }) {
+export async function writeBackup({ songs, read, sounds, settings, templates = [], template, open, now = Date.now(), progress = () => {}, signal }) {
   const result = { files: 0, saved: 0, missing: 0, failed: [] }
   let file = null
   let tar
   let count = 0
+  let kept = 0
   async function begin() {
     file = await open(++result.files)
     tar = createTar(file.put, now)
     count = 0
+    kept = 0
     await tar.json(HEAD, { format: FORMAT, made: now })
   }
   async function finish() {
-    await tar.json(END, { songs: count })
+    await tar.json(END, { songs: count, templates: kept })
     await tar.end()
     await file.close()
     file = null
+  }
+  async function room(size) {
+    if (!(count || kept) || tar.size() + size <= file.most) return
+    await finish()
+    await begin()
   }
   try {
     await begin()
@@ -113,16 +121,27 @@ export async function writeBackup({ songs, read, sounds, settings, open, now = D
         result.failed.push(`${row.name} (${error.message.replace(/\.$/, '')})`)
         continue
       }
-      if (count && tar.size() + packed.totalSize > file.most) {
-        await finish()
-        await begin()
-      }
+      await room(packed.totalSize)
       const { name, changed, seconds, bytes } = row
       await tar.json(`songs/${i + 1}.json`, { name, changed, seconds, bytes })
       await tar.archive(`songs/${i + 1}.bloodline`, packed)
       result.missing += song.missing
       result.saved++
       count++
+    }
+    for (const [i, { id, name }] of templates.entries()) {
+      signal?.throwIfAborted()
+      let blob
+      try {
+        blob = await template(id)
+      } catch (error) {
+        result.failed.push(`the template ${name} (${error.message.replace(/\.$/, '')})`)
+        continue
+      }
+      await room(blob.size)
+      await tar.json(`templates/${i + 1}.json`, { name })
+      await tar.blob(`templates/${i + 1}.bloodline`, blob)
+      kept++
     }
     signal?.throwIfAborted()
     await finish()
@@ -141,12 +160,13 @@ function number(bytes, at, length) {
 }
 
 /**
- * Reads what a backup holds, without the songs themselves: `{ made, complete, songs, sounds, settings }`. A song is
- * `{ name, changed, seconds, bytes, file }`, and `file` a part of the backup for `readSong`. What comes after damage or
- * the point where a file was cut off is missing, and then `complete` is false. Throws an Error to show if it is none.
+ * Reads what a backup holds, without the songs themselves: `{ made, complete, songs, templates, sounds, settings }`. A song
+ * is `{ name, changed, seconds, bytes, file }`, and `file` a part of the backup for `readSong`. A template is `{ name, file }`.
+ * What comes after damage or the point where a file was cut off is missing, and then `complete` is false. Throws an Error to
+ * show if it is none.
  */
 export async function readBackup(blob) {
-  const found = { made: 0, complete: false, songs: [], sounds: null, settings: {} }
+  const found = { made: 0, complete: false, songs: [], templates: [], sounds: null, settings: {} }
   const rows = new Map()
   let at = 0
   const json = async (size) => {
@@ -171,19 +191,25 @@ export async function readBackup(blob) {
       if (at + BLOCK + size > blob.size) break
       const file = blob.slice(at + BLOCK, at + BLOCK + size)
       const [, id, kind] = name.match(/^songs\/(\d+)\.(json|bloodline)$/) ?? []
+      const [, template, part] = name.match(/^templates\/(\d+)\.(json|bloodline)$/) ?? []
       if (kind === 'json') rows.set(id, await json(size))
       else if (kind) {
         const row = rows.get(id) ?? {}
         const amount = (value) => (Number.isFinite(value) && value >= 0 ? value : 0)
         found.songs.push({ name: String(row.name ?? '').slice(0, 200) || 'Untitled', changed: amount(row.changed), seconds: amount(row.seconds), bytes: size, file })
-      } else if (name === SOUNDS) found.sounds = file
+      } else if (part === 'json') rows.set(`template ${template}`, await json(size))
+      else if (part) found.templates.push({ name: String(rows.get(`template ${template}`)?.name ?? '').slice(0, 200) || 'Untitled', file })
+      else if (name === SOUNDS) found.sounds = file
       else if (name === SETTINGS) found.settings = personal(await json(size))
-      else if (name === END) found.complete = (await json(size)).songs === found.songs.length
+      else if (name === END) {
+        const { songs, templates = 0 } = await json(size)
+        found.complete = songs === found.songs.length && templates === found.templates.length
+      }
       at += BLOCK + padded(size)
     }
   } catch (error) {
     // Everything before the damage can still be used.
-    if (!found.songs.length && !found.sounds) {
+    if (!found.songs.length && !found.templates.length && !found.sounds) {
       throw error instanceof SyntaxError || at === 0 && /damaged/.test(error.message) ? Error('This file is not a Bloodline backup, or it is damaged.') : error
     }
   }

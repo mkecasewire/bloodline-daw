@@ -48,6 +48,7 @@ import { createLiveSets, indexOf, listed, walk } from './live-sets.js'
 import { createLoading } from './loading.js'
 import { createSongLoading } from './song-loading.js'
 import { createMySounds } from './my-sounds.js'
+import { createOwnTemplates, TEMPLATE_FILE } from './own-templates.js'
 import { createCellTake } from './cell-take.js'
 import { createLastPlayed } from './last-played.js'
 import { createStrays } from './strays.js'
@@ -157,6 +158,7 @@ const EFFECT = {
   pluginSettings: 195,
   pluginTexts: 196,
   backup: 197,
+  ownTemplate: 255,
   findOutputs: 213,
   endNotes: 214,
   syncOff: 95,
@@ -281,7 +283,7 @@ const trackCard = createLoading(document.getElementById('loading'), document.get
 const picker = document.getElementById('files')
 const setPicker = document.getElementById('live-set')
 const folderPicker = document.getElementById('audio-folder')
-const projectPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.bloodline,.bloodtracks,.bloodbackup' })
+const projectPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.bloodline,.bloodtracks,.bloodbackup,.bloodtemplate' })
 const picturePicker = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*' })
 const midiPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.mid,.midi', multiple: true })
 const scorePicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.musicxml,.mxl,.xml' })
@@ -788,6 +790,31 @@ const matcher = createMatch({
   decodeAudio: (bytes, name) => audio.decode(new Blob([bytes], { name })),
   report: show,
 })
+const ownTemplates = createOwnTemplates({
+  request: () => JSON.parse(new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, n) => ui.exports.app_own_request(ui.handle, ptr, n)))),
+  list(rows) {
+    lend(ui.exports, [new TextEncoder().encode(JSON.stringify(rows))], (ptr, n) => ui.exports.app_own_templates(ui.handle, ptr, n))
+    ui.wake()
+  },
+  song: store.song,
+  json: songJson,
+  sample: (id) => store.sample(id),
+  make: (whole, name, clips) => withHiddenApp((app) => {
+    if (!loadInto(app, whole) || !lend(ui.exports, [new TextEncoder().encode(name)], (ptr, n) => ui.exports.app_own_make(app, ptr, n, clips ? 1 : 0))) return null
+    const json = projectJson(app)
+    return { json, ids: [...savedSampleIds(json)] }
+  }),
+  check: checkProject,
+  open: openTemplate,
+  empty: emptySong,
+  leave() {
+    media.stop(true)
+    cancelDemo()
+  },
+  enqueue, status, download,
+  report: show,
+  title: (name) => fileTitle(name),
+})
 const mySounds = createMySounds({
   app: {
     json: () => pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_sounds(ui.handle, ptr, length)),
@@ -1172,6 +1199,7 @@ try {
   }))
   settle(syncPanel.resume())
   settle(mySounds.start())
+  settle(ownTemplates.start())
   settle(tellBackup(true))
   available()
     .then((formats) => {
@@ -1514,6 +1542,7 @@ function perform(effect, argument) {
       return livePlay.setFingers(FINGER_MODES[argument])
     case EFFECT.guide: return openGuide()
     case EFFECT.backup: return settle(backUp())
+    case EFFECT.ownTemplate: return ownTemplates.perform()
     case EFFECT.news:
       settings.set('news', listNews(guide))
       return argument ? openGuide('new') : undefined
@@ -3329,10 +3358,11 @@ async function saveProjectFile(whole, saved) {
   }
 }
 
-/** Opens a file made by this app: a whole project, tracks to add, or a person's own sounds. */
+/** Opens a file made by this app: a whole project, tracks to add, a template, or a person's own sounds. */
 function openOurFile(file) {
   if (SOUNDS_FILE.test(file.name)) return mySounds.open(file)
   if (BACKUP_FILE.test(file.name)) return settle(backUp([file]))
+  if (TEMPLATE_FILE.test(file.name)) return ownTemplates.openFile(file)
   if (/\.bloodtracks$/i.test(file.name)) enqueue(() => openTracks(file))
   else offerProjectFile(file)
 }
@@ -3359,21 +3389,26 @@ async function openProjectFile(file) {
     const unpacked = await unpackProject(file).catch((error) => {
       throw Error(`${file.name} was not opened. ${error.message}`)
     })
-    const { json, ids, samples } = checkProject(file.name, unpacked)
-    const stored = await switchSong(async () => {
-      const stored = await store.openProject(json, samples, (count, total) => {
-        status(`Storing the audio of ${file.name}: ${count} of ${total}…`)
-      }, () => projectJson(ui.handle))
-      if (stored) replaceSong(json)
-      return stored
-    })
-    if (!stored) return
-    ui.exports.app_file_saved(ui.handle, ui.exports.app_revision(ui.handle))
-    const missing = ids.length - samples.size
-    if (missing) show(`${file.name} lacks ${files(missing)}, so the clips that use them are silent.`)
+    if (await openChecked(file.name, checkProject(file.name, unpacked))) {
+      ui.exports.app_file_saved(ui.handle, ui.exports.app_revision(ui.handle))
+    }
   } finally {
     status('')
   }
+}
+
+/** Makes a song of its own from what `checkProject` gave. False, with the old song open, if it cannot be stored. */
+async function openChecked(name, { json, ids, samples }) {
+  const stored = await switchSong(async () => {
+    const stored = await store.openProject(json, samples, (count, total) => {
+      status(`Storing the audio of ${name}: ${count} of ${total}…`)
+    }, () => projectJson(ui.handle))
+    if (stored) replaceSong(json)
+    return stored
+  })
+  const missing = ids.length - samples.size
+  if (stored && missing) show(`${name} lacks ${files(missing)}, so the clips that use them are silent.`)
+  return stored
 }
 
 /** The tracks the app wants in a file, or added. */
@@ -3950,8 +3985,22 @@ async function restore(id) {
 
 // Several songs. The store keeps them; the app shows the list.
 
+/** A new song: from a template, numbered from 1, or else from the one that a person wants for every new song. */
+async function newSong(template) {
+  const own = template ? null : await ownTemplates.forNewSong()
+  return own ? openTemplate(own.name, own.checked) : emptySong(template)
+}
+
+async function openTemplate(name, checked) {
+  try {
+    return await openChecked(`“${name}”`, checked)
+  } finally {
+    status('')
+  }
+}
+
 /** An empty song, or one from a template, numbered from 1. */
-function newSong(template = 0) {
+function emptySong(template = 0) {
   return switchSong(async () => {
     await store.newSong()
     replaceSong()
@@ -4067,12 +4116,19 @@ async function saveBackup(progress, signal) {
   }
   await saveNow()
   const songs = await backupSongs(store)
+  let unread = ''
+  const templates = await ownTemplates.rows().catch((error) => {
+    unread = `your templates (${error.message})`
+    return []
+  })
   let result
   try {
     result = await writeBackup({
       songs, open, signal,
       read: (id) => readBackupSong(store, id),
       sounds: await mySounds.file(),
+      templates,
+      template: ownTemplates.file,
       settings: { theme: settings.get('theme'), size: settings.get('size'), carryLanes: settings.get('carryLanes'), notesHeight: settings.get('notesHeight') },
       progress: (done) => progress(done, songs.length, songs[done].name),
     })
@@ -4081,6 +4137,7 @@ async function saveBackup(progress, signal) {
     throw error
   }
   const { files: made, saved, missing, failed } = result
+  if (unread) failed.push(unread)
   const text = [
     `Backed up ${saved} of ${songs.length} songs${made > 1 ? ` in ${made} files. Keep all of them` : ''}.`,
     missing ? `${files(missing)} were already missing from storage.` : '',
@@ -4093,12 +4150,13 @@ async function saveBackup(progress, signal) {
 }
 
 async function readBackups(chosen) {
-  const all = { songs: [], sounds: null, settings: {}, note: '' }
+  const all = { songs: [], templates: [], sounds: null, settings: {}, note: '' }
   const notes = []
   for (const file of chosen) {
     try {
-      const { songs, sounds, settings: values, complete } = await readBackup(file)
+      const { songs, templates, sounds, settings: values, complete } = await readBackup(file)
       all.songs.push(...songs)
+      all.templates.push(...templates)
       all.sounds ??= sounds
       Object.assign(all.settings, values)
       if (!complete) notes.push(`${file.name} is damaged or was cut off. What is listed can still be brought back.`)
@@ -4107,12 +4165,12 @@ async function readBackups(chosen) {
     }
   }
   all.note = notes.join(' ')
-  if (!all.songs.length && !all.sounds) throw Error(all.note || 'There is nothing in this backup.')
+  if (!all.songs.length && !all.templates.length && !all.sounds) throw Error(all.note || 'There is nothing in this backup.')
   return all
 }
 
 /** Adds the chosen songs of a backup, each in one step, and leaves the open song open unless it was replaced. */
-async function bringBack({ songs, sounds, settings: values }, progress, signal) {
+async function bringBack({ songs, templates, sounds, settings: values }, progress, signal) {
   let added = 0
   const problems = []
   if (songs.length) await switchSong(async () => {
@@ -4140,6 +4198,7 @@ async function bringBack({ songs, sounds, settings: values }, progress, signal) 
     const json = await store.project()
     if (json) replaceSong(json)
   })
+  if (templates.length && !signal.aborted) problems.push(...await ownTemplates.bringAll(templates))
   if (sounds) mySounds.open(new File([sounds], 'Your own sounds'))
   if (values) {
     if (THEMES.includes(values.theme)) appearance.useTheme(THEMES.indexOf(values.theme))
