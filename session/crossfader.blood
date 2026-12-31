@@ -117,8 +117,11 @@ priv fn fading_sides(p: Project) -> Vec<Option<Side>> {
     out
 }
 
-// Gives a project that was made of some tracks of `p` the crossfader, if any of them has a side there.
+// Gives a project that was made of some tracks of `p` the crossfader, if any of them has a side there, and the automation of its links.
 priv fn take_fader(p: Project, mut made: Project) {
+    for l in made.links.clone() {
+        if lane_index(made.main_lanes, link_fader(l.id)).is_none() && link_course(p, l.id) is .Some(points) { made.main_lanes.push(Lane { target: l.id, param: VOLUME, points }) }
+    }
     if !made.has_sides() { return }
     made.crossfader = p.crossfader
     if fader_lane(p, .Until { beat: macro_end(p) }) is .Some(l) && lane_index(made.main_lanes, crossfader()).is_none() { made.main_lanes.push(l) }
@@ -139,20 +142,37 @@ priv fn volume_moves(t: Track) -> bool {
 priv fn macro_lane(track: u32, slot: u32) -> Control { Control { track, target: 0, param: MACRO + slot } }
 
 // What a plan has of the crossfader: the gain that goes into that of each track, and the lanes of the others by their rows.
-priv struct Fades { gains: Vec<f64>, lanes: Vec<(u64, Vec<Point>)> }
+// With `true` a lane repeats where the crossfader does. Links of faders multiply along; see `fader_links.blood`.
+priv struct Fades { gains: Vec<f64>, lanes: Vec<(u64, Vec<Point>, bool)> }
 
 priv fn fades_of(p: Project) -> Fades {
     let gains = Vec.filled(p.tracks.len(), 1.0f64)
-    let lanes: Vec<(u64, Vec<Point>)> = []
-    if !p.has_sides() { return Fades { gains, lanes } }
+    let lanes: Vec<(u64, Vec<Point>, bool)> = []
+    if !p.has_sides() && p.links.is_empty() { return Fades { gains, lanes } }
     let sides = fading_sides(p)
     let x = p.fader()
-    let course = fader_lane(p, .Repeat { bpm: p.bpm.clone() })
+    let course = if p.has_sides() { fader_lane(p, .Repeat { bpm: p.bpm.clone() }) } else { Option<Lane>.None }
+    let courses = [link_course(p, l.id) for l in p.links]
     for i in 0..p.tracks.len() {
-        let .Some(side) = sides[i] else { continue }
-        if course is .Some(l) { lanes.push((i, faded(x.curve, side, l.points))) }
-        else if volume_moves(p.tracks[i]) { lanes.push((i, [Point { beat: 0.0, value: x.curve.gain(side, x.place) }])) }
-        else { gains[i] = x.curve.gain(side, x.place) }
+        let own = [k for k in 0..courses.len() if p.is_linked(p.links[k], p.tracks[i].id)]
+        if sides[i].is_none() && own.is_empty() { continue }
+        let gain = if sides[i] is .Some(side) && course.is_none() { x.curve.gain(side, x.place) } else { 1.0 }
+        let moving: Option<Vec<Point>> = .None
+        for k in own {
+            if courses[k] is .Some(xs) { moving = .Some(if moving is .Some(so_far) { product(so_far, xs) } else { xs.clone() }) }
+            else { gain *= p.links[k].gain }
+        }
+        let repeats = moving.is_none()
+        if sides[i] is .Some(side) && course is .Some(l) {
+            if moving is .Some(xs) {
+                // Its rounds are written out, because the links do not repeat.
+                let whole = fader_lane(p, .Until { beat: macro_end(p) }) ?? l.clone()
+                moving = .Some(product(xs, faded(x.curve, side, whole.points)))
+            } else { moving = .Some(faded(x.curve, side, l.points)) }
+        }
+        if moving is .Some(xs) { lanes.push((i, [Point { value: std.f64.min(MOST_LINKED, y.value * gain), ..y } for y in xs], repeats)) }
+        else if volume_moves(p.tracks[i]) { lanes.push((i, [Point { beat: 0.0, value: std.f64.min(MOST_LINKED, gain) }], repeats)) }
+        else { gains[i] = std.f64.min(MOST_LINKED, gain) }
     }
     Fades { gains, lanes }
 }
@@ -190,12 +210,12 @@ priv fn faded(curve: FadeCurve, side: Side, xs: [Point]) -> Vec<Point> {
 // How many points the crossfader adds to a plan.
 priv fn fade_points(p: Project) -> u64 {
     let n: u64 = 0
-    for (_, xs) in fades_of(p).lanes { n += xs.len() }
+    for (_, xs, _) in fades_of(p).lanes { n += xs.len() }
     n
 }
 
 // Whether two songs have the same lanes of the crossfader, which only a whole plan has.
-priv fn same_fades(a: Project, b: Project) -> bool { (!a.has_sides() && !b.has_sides()) || fades_of(a).lanes == fades_of(b).lanes }
+priv fn same_fades(a: Project, b: Project) -> bool { (!a.has_sides() && !b.has_sides() && a.links.is_empty() && b.links.is_empty()) || fades_of(a).lanes == fades_of(b).lanes }
 
 priv fn check_crossfader(p: Project) fails { LoadError } {
     check(within(p.fader().place, 0.0, 1.0), "invalid crossfader")?

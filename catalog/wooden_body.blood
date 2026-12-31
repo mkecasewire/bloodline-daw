@@ -1,0 +1,47 @@
+/// Wooden body adds the sound of a hollow instrument to a pickup.
+namespace catalog
+
+/// Body model, in the order of BODY_NAMES.
+pub const BODY_MODEL: u32 = 0
+/// Size relative to the usual size of the instrument.
+pub const BODY_SIZE: u32 = 1
+/// How much the instrument colours the sound.
+pub const BODY_AMOUNT: u32 = 2
+/// Early reflections from nearby walls.
+pub const BODY_AIR: u32 = 3
+/// How much to soften the hard sound of a pickup.
+pub const BODY_TAME: u32 = 4
+/// Whether to cut a whistle, and how to choose it.
+pub const BODY_NOTCH: u32 = 5
+/// The pitch to cut by hand.
+pub const BODY_HZ: u32 = 6
+/// Blend with the original.
+pub const BODY_MIX: u32 = 7
+
+/// Names in saved order.
+pub const BODY_NAMES: [str; 9] = ["Large guitar", "Small guitar", "Nylon guitar", "Ukulele", "Mandolin", "Violin", "Cello", "Double bass", "Wooden box"]
+
+priv fn body_param(index: u32) -> Option<Param> {
+    match index {
+        BODY_MODEL => .Some(choice("Body", 8.0, 0.0))
+        BODY_SIZE => .Some(knob("Size", "%", 65.0, 150.0, 100.0))
+        BODY_AMOUNT => .Some(knob("How much body", "%", 0.0, 100.0, 65.0))
+        BODY_AIR => .Some(knob("Air", "%", 0.0, 100.0, 20.0))
+        BODY_TAME => .Some(knob("Tame the pickup", "%", 0.0, 100.0, 55.0))
+        BODY_NOTCH => .Some(choice("Notch", 2.0, 0.0))
+        BODY_HZ => .Some(knob("Cut at", "Hz", 60.0, 8000.0, 220.0))
+        BODY_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 100.0))
+        _ => .None
+    }
+}
+
+priv struct BodySound { name: str, values: [f64; 8] }
+
+priv const BODY_SOUNDS: [BodySound; 6] = [
+    BodySound { name: "Round out a thin guitar", values: [0.0, 105.0, 80.0, 18.0, 70.0, 0.0, 220.0, 100.0] }
+    BodySound { name: "Bright fingerpicking", values: [1.0, 95.0, 55.0, 12.0, 25.0, 0.0, 220.0, 100.0] }
+    BodySound { name: "Nylon strings in a room", values: [2.0, 100.0, 75.0, 65.0, 80.0, 0.0, 220.0, 100.0] }
+    BodySound { name: "Ukulele on stage", values: [3.0, 100.0, 60.0, 5.0, 45.0, 2.0, 330.0, 100.0] }
+    BodySound { name: "Soften a violin pickup", values: [5.0, 105.0, 80.0, 35.0, 95.0, 0.0, 440.0, 100.0] }
+    BodySound { name: "Upright bass close up", values: [7.0, 95.0, 70.0, 10.0, 45.0, 0.0, 110.0, 100.0] }
+]

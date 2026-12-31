@@ -183,6 +183,8 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         .NotesEdge => .NotesEdge
         .InstrumentEdge => .InstrumentEdge
         .Handle { id, across, up } => .Handle { id, across, up }
+        .Drawbar { id, index } => .Drawbar { id, index }
+        .Key => .Key
         .Source { from } => .Source { from }
         .Chords => m.grab_chords(t.x)
         .Lyrics => m.grab_lyrics(t.x)
@@ -197,6 +199,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         if grab is .NotesEdge { m.toggle_tall_notes(); return }
         if grab is .InstrumentEdge { m.toggle_tall_instrument(); return }
         if grab is .Handle { id, across, up } { m.reset_handle(id, across, up); return }
+        if grab is .Drawbar { id, index } { m.reset_handle(id, .None, .Some(index)); return }
         if grab is .Head { id } {
             // Unlike the FX button, a second double click leaves the panel open.
             if m.dock is .Some(d) && d.track == id { return }
@@ -239,10 +242,16 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         clips: m.song.project().clips.clone(), picked: m.picked.clone(), heights: m.heights.clone(), notes_h: if grab is .InstrumentEdge { m.editor_h() } else { m.notes_h() }, end: m.end()
         steps: if grab is .Steps { m.open_steps() } else if grab is .Pattern { id, ways } { m.pattern_steps(id, ways) } else if grab is .NotePattern { m.open_pattern(t) } else { [] }
     })
+    // A key of the panel changes nothing in the song.
+    if grab is .Key { return }
     m.song.begin()
     m.grasp(grab)
     match grab {
-        .Header { clip } => pick_clip(mut m, clip, t.shift || t.cmd, was_picked)
+        .Header { clip } => {
+            let from = if t.shift && !was_picked && !m.picked.is_empty() { m.picked[m.picked.len() - 1] } else { 0 }
+            pick_clip(mut m, clip, t.shift || t.cmd, was_picked)
+            m.pick_between(from, clip)
+        }
         .Edge { clip, right: _ } => pick_clip(mut m, clip, false, was_picked)
         .Slip { clip } => pick_clip(mut m, clip, false, was_picked)
         .Fade { clip, right: _ } | .FadeCurve { clip, right: _ } => pick_clip(mut m, clip, false, was_picked)
@@ -265,6 +274,23 @@ priv fn pick_clip(mut m: Model, clip: u32, add: bool, was_picked: bool) {
     if m.song.clip(clip) is .Some(c) { m.track = Option.Some(c.track) }
 }
 
+// Selects what lies between two clips, over their time and on their tracks and those between.
+priv fn Model.pick_between(mut m: Model, a: u32, b: u32) {
+    let .Some(x) = m.song.clip(a) else { return }
+    let .Some(y) = m.song.clip(b) else { return }
+    let bpm = m.bpm()
+    let (from, to) = (std.f64.min(x.start, y.start), std.f64.max(x.end(bpm), y.end(bpm)))
+    let rows = [t.id for t in m.song.project().tracks]
+    let one = rows.find_index({ id => id == x.track }) ?? 0
+    let other = rows.find_index({ id => id == y.track }) ?? 0
+    let across = [id for id in rows[std.num.min(one, other)..std.num.max(one, other) + 1] if !m.hides(id)]
+    // The clip that was clicked stays the last, from where the next Shift+click goes on.
+    let more = [c.id for c in m.song.project().clips if across.contains(c.track) && c.start < to - 0.000001 && c.end(bpm) > from + 0.000001 && !m.is_picked(c.id)]
+    m.picked.retain { id => id != b }
+    m.picked.append_move(more)
+    m.picked.push(b)
+}
+
 priv fn drag_to(mut m: Model, t: Touch) {
     let held = std.mem.replace(mut m.drag, .None)
     let .Some(d) = move held else { return }
@@ -272,6 +298,7 @@ priv fn drag_to(mut m: Model, t: Touch) {
     if d.grab is .NotePattern { m.draw_pattern_path(mut d.steps, d.at, t) }
     let reached = m.on_launch_button(t.x, t.y) && !m.on_launch_button(d.at.x, d.at.y)
     d.at = t
+    if d.grab is .Key { m.drag = .Some(move d); return }
     d.entered = d.entered || m.on_lanes(t.x, t.y)
     let far = std.f64.abs(t.x - d.x) >= CLICK_PX || std.f64.abs(t.y - d.y) >= CLICK_PX
     if !d.moved && !far && !(d.grab is .Knob { .. } | .Fader { .. } | .Setting { .. } | .Handle { .. } | .PictureHandle { .. } | .Pattern { .. } | .NotePattern | .Steps) {
@@ -420,6 +447,7 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
         }
         .Setting { id, index, strip } => m.drag_setting(id, index, strip, d, t)
         .Handle { id, across, up } => m.drag_handle(id, across, up, d, t)
+        .Drawbar { id, index } => m.pull_drawbar(id, index, d, t)
         .Band { id, band } => m.drag_band(id, band, d, t)
         .PictureHandle { id, index } => m.drag_picture(id, index, d, t)
         .Device { .. } => if !m.drag_to_track(t) { m.drag_device(t.y) }
@@ -697,7 +725,7 @@ priv fn click(mut m: Model, d: Drag, t: Touch) {
         // An open panel follows the track that is clicked.
         .Head { id } | .Strip { id } => {
             choose_track(mut m, id)
-            if m.dock is .Some(x) && x.track != id { m.target_effects(id) }
+            m.follow_dock(id)
         }
         .Device { .. } if m.dock is .Some(x) && x.instrument => m.access.focus = .Some(handle_id())
         .Device { id } => if d.shift || d.copy { m.choose_effect(id, d.shift) } else { m.pick_device(id) }
@@ -774,6 +802,7 @@ pub fn Model.set_knob(mut m: Model, knob: Knob, value: f64) {
         }
         .Cell { row, track } => m.song.set_cell_gain(row, track, value)
         .Crossfader => m.song.set_crossfader(value)
+        .Link { id } => m.song.set_link_gain(id, value)
         .Macro { track, slot } => m.song.set_macro(macro_control(track, slot), value)
         .Way { .. } => m.set_way_end(knob, value)
     }
@@ -795,6 +824,7 @@ pub fn Model.knob(m: Model, knob: Knob) -> f64 {
         .Send { track, to } => m.send(track, to) ?? 0.0
         .Cell { row, track } => if m.song.cell(row, track) is .Some(c) && c.clip is .Some(x) { x.gain } else { 1.0 }
         .Crossfader => m.song.project().fader().place
+        .Link { id } => if m.link(id) is .Some(l) { l.gain } else { 1.0 }
         .Macro { track, slot } => if m.song.macro_at(macro_control(track, slot)) is .Some(x) { x.value } else { 0.0 }
         .Way { .. } => m.way_end(knob)
     }
