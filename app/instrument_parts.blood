@@ -86,7 +86,7 @@ priv fn turning(mut v: ui.View<Msg>, m: Model, x: session.Device, p: catalog.Par
     let what = Editing.Turned { id, index, home: v.scope_id().child("typing") }
     let clear = invisible(mut v)
     v.button_box("press", p.name, .Fill, .Fill, clear, Msg.Edit { what })
-    describe_slider(mut v, travel_of(p, value), setting_text(p, value))
+    describe_slider(mut v, travel_of(p, value), said_value(x, index, p, value))
     for fine in [false, true] {
         for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] {
             v.on_key(key, ui.Mods { shift: fine }, Msg.Device { msg: .Nudge { index, up, fine } })
@@ -114,7 +114,7 @@ priv fn typing_here(e: Edit, id: u32, index: u32) -> bool {
 }
 
 // The name's colour, as beside a slider.
-priv fn Model.name_ink(m: Model, x: session.Device, index: u32) -> u32 {
+fn Model.name_ink(m: Model, x: session.Device, index: u32) -> u32 {
     let of = m.setting_control(x.id, index)
     if setting_idle(x, index) { OFF_TEXT } else if m.song.lane(of).is_some() || m.song.mover(of).is_some() || m.song.motion(of).is_some() { LINK } else { TEXT }
 }
@@ -133,7 +133,7 @@ pub fn knob(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, name: 
         let ink = m.name_ink(x, index)
         write(mut v, name, 0.0, 0.0, w, 14.0, ink, ui.Font.aligned(11.0, 0, .Center))
         if !(m.edit is .Some(e) && typing_here(e, x.id, index)) {
-            write(mut v, if idle { "Off" } else { setting_text(p, now) }, 0.0, NUMBER_Y + 1.0, w, 14.0, ink, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center))
+            write(mut v, if idle { "Off" } else { said_value(x, index, p, now) }, 0.0, NUMBER_Y + 1.0, w, 14.0, ink, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center))
         }
         v.canvas_static("dial", ui.Size { w: w.to_f32(), h: KNOB_H.to_f32() }, |mut c| {
             let middle = ui.canvas.Pt.new((w / 2.0).to_f32(), DIAL_Y.to_f32())
@@ -165,12 +165,17 @@ pub fn readout(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, nam
         let ink = m.name_ink(x, index)
         write(mut v, name, 0.0, 0.0, w, 14.0, ink, ui.Font.aligned(11.0, 0, .Center))
         if !(m.edit is .Some(e) && typing_here(e, x.id, index)) {
-            write(mut v, if idle { "Off" } else { setting_text(p, m.value_now(x, index)) }, 0.0, 15.0, w, 14.0, ink, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center))
+            write(mut v, if idle { "Off" } else { said_value(x, index, p, m.value_now(x, index)) }, 0.0, 15.0, w, 14.0, ink, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center))
         }
         if idle { return }
         turning(mut v, m, x, p, index, 15.0)
         typing_field(mut v, m, x, p, index, 12.0, w)
     }
+}
+
+// What a knob says of a value: the word for a choice that has one, else the number.
+priv fn said_value(x: session.Device, index: u32, p: catalog.Param, value: f64) -> str {
+    if is_chosen(p) { note_choice(x, index, value) ?? choice_text(x.kind, index, value) } else { setting_text(p, value) }
 }
 
 // The way from the middle of a dial to a share of its turn. The gap is at the bottom.
@@ -255,6 +260,39 @@ fn Model.envelope_line(m: Model, x: session.Device, e: Envelope, w: f64, h: f64)
     (move points, each)
 }
 
+// How fast a time falls at first in the picture, and how wide a column of its ground is.
+priv const FALLS_BY: f64 = 3.5
+priv const SHADE_W: f64 = 2.0
+
+// The height of an envelope at a place of its picture, between the points of `line`: up in a straight line, then down fast at first
+// and slower towards the end, as the synths do. Granular falls in straight lines.
+priv fn envelope_height(line: [(f64, f64)], straight: bool, x: f64) -> f64 {
+    let k: u64 = 1
+    while k + 1 < line.len() && x > line[k].0 { k += 1 }
+    let ((ax, ay), (bx, by)) = (line[k - 1], line[k])
+    if bx <= ax { return by }
+    let t = std.f64.clamp((x - ax) / (bx - ax), 0.0, 1.0)
+    let done = if k == 1 || straight { t } else { (1.0 - std.f64.exp(-FALLS_BY * t)) / (1.0 - std.f64.exp(-FALLS_BY)) }
+    ay + (by - ay) * done
+}
+
+// The same as points to join. The corners are among them, however short a time is.
+priv fn envelope_curve(line: [(f64, f64)], straight: bool) -> Vec<(f64, f64)> {
+    let out = [line[0]]
+    for k in 1..line.len() {
+        let ((ax, _), (bx, by)) = (line[k - 1], line[k])
+        if !straight && (k == 2 || k == 4) {
+            let steps = std.f64.clamp(std.f64.floor((bx - ax) / 3.0), 1.0, 40.0).to_u64()
+            for i in 1..steps {
+                let x = ax + (bx - ax) * i.to_f64() / steps.to_f64()
+                out.push((x, envelope_height(line, straight, x)))
+            }
+        }
+        out.push((bx, by))
+    }
+    out
+}
+
 /// An envelope as a line with handles, and below it its settings as readouts with these short names. It takes the places
 /// of their sliders.
 pub fn envelope_box(mut v: ui.View<Msg>, m: Model, x: session.Device, e: Envelope, w: f64, h: f64) {
@@ -267,9 +305,19 @@ pub fn envelope_box(mut v: ui.View<Msg>, m: Model, x: session.Device, e: Envelop
     v.col_at("envelope", key, ui.Box { w: px(w), h: px(h), gap: 2.0 }) { mut v =>
         v.stack("picture", ui.Box { w: px(w), h: px(tall) }) { mut v =>
             paper(mut v, w, tall)
+            let straight = x.kind == catalog.GRANULAR
+            let floor = envelope_y(0.0, tall)
+            if x.on { v.canvas_static("ground", ui.Size { w: w.to_f32(), h: tall.to_f32() }, |mut c| {
+                let at = line[0].0 + SHADE_W / 2.0
+                while at < line[4].0 {
+                    let top = envelope_height(line, straight, at)
+                    if floor - top >= 1.0 { c.line(ui.canvas.Pt.new(at.to_f32(), top.to_f32()), ui.canvas.Pt.new(at.to_f32(), floor.to_f32()), ui.canvas.StrokeStyle { width: SHADE_W.to_f32(), ink: rgb(PAPER_SCALE) }) }
+                    at += SHADE_W
+                }
+            }) }
             // Where the key is let go.
             if e.release.is_some() { block(mut v, std.f64.round(line[3].0), 1.0, 1.0, tall - 2.0, rgb(MAP_VIEW)) }
-            v.canvas_static("line", ui.Size { w: w.to_f32(), h: tall.to_f32() }, |mut c| { join(mut c, line, if x.on { ON } else { RULE }) })
+            v.canvas_static("line", ui.Size { w: w.to_f32(), h: tall.to_f32() }, |mut c| { join(mut c, envelope_curve(line, straight), if x.on { LINK } else { RULE }) })
             let high = tall - 20.0
             if e.release is .Some(_) { picture_handle(mut v, m, id, 0, line[4].0, line[4].1, e.release, .None, each, high) }
             if e.decay.is_some() || e.sustain.is_some() { picture_handle(mut v, m, id, 1, line[2].0, line[2].1, e.decay, e.sustain, each, high) }
@@ -323,7 +371,7 @@ pub fn filter_box(mut v: ui.View<Msg>, m: Model, x: session.Device, f: Filter, w
             if db < FILTER_FLOOR && !points.is_empty() && points[points.len() - 1].1 >= h - 2.0 { continue }
             points.push((2.0 + (w - 4.0) * at, std.f64.clamp(h * (FILTER_TOP - db) / (FILTER_TOP - FILTER_FLOOR), 2.0, h - 2.0)))
         }
-        v.canvas_static("line", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut c| { join(mut c, points, if x.on && kind >= 0 { ON } else { RULE }) })
+        v.canvas_static("line", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut c| { join(mut c, points, if x.on && kind >= 0 { LINK } else { RULE }) })
         if kind >= 0 { picture_handle(mut v, m, x.id, 0, 10.0 + wide * cutoff, 10.0 + high * (1.0 - resonance), .Some(f.cutoff), .Some(f.resonance), wide, high) }
     }
 }
@@ -343,7 +391,7 @@ pub fn wave_box(mut v: ui.View<Msg>, key: str, values: [f64], look: WaveLook, w:
                 let tall = (h - 4.0) * tame(values[i], 0.0)
                 block(mut v, 1.0 + each * i.to_f64(), h - 1.0 - tall, std.f64.max(1.0, each - 1.0), tall, rgb(ON))
             }
-        } else { wave_line(mut v, values, w, h, ON) }
+        } else { wave_line(mut v, values, w, h, LINK) }
     }
 }
 
@@ -368,7 +416,9 @@ pub fn choice_row(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, 
         for i in 0..count.to_u64() {
             let value = p.min + i.to_f64()
             let on = value == now
-            let name = if p.max == 1.0 && p.min == 0.0 { if i == 0 { "Off" } else { "On" } } else { note_choice(x, index, value) ?? choice_text(x.kind, index, value) }
+            let word = note_choice(x, index, value) ?? choice_text(x.kind, index, value)
+            // A switch has no words of its own.
+            let name = if word == "0" && p.max == 1.0 { "Off" } else if word == "1" && p.max == 1.0 { "On" } else { word }
             v.stack_at("choice", i, ui.Box { w: px(each), h: px(CHOICE_H - 2.0) }) { mut v =>
                 let drawn = i < pictures.len()
                 let style = button_style(mut v, if on { .On } else { .Plain }, true, if drawn { ui.Font.sized(0.0, 0) } else { ui.Font.aligned(11.0, 0, .Center) })

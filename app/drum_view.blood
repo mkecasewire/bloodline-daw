@@ -126,7 +126,7 @@ priv fn layer_box(used: u32, layer: u32, w: f64) -> (f64, f64) {
 }
 
 // The softest and the loudest velocity that play a layer, as notes show them.
-priv fn layer_range(used: u32, layer: u32) -> (u32, u32) {
+priv fn velocity_range(used: u32, layer: u32) -> (u32, u32) {
     (std.num.max(1, (layer * 127 + used - 1) / used), if layer + 1 >= used { 127 } else { ((layer + 1) * 127 + used - 1) / used - 1 })
 }
 
@@ -556,7 +556,7 @@ priv fn drum_layers(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
             let (at, wide) = layer_box(used, layer, w)
             let chosen = d.layer == layer
             let filled = x.samples[(d.pad * catalog.PAD_LAYERS + layer).to_u64()] != 0
-            let (low, high) = layer_range(used, layer)
+            let (low, high) = velocity_range(used, layer)
             v.col_at("layer", layer.to_u64(), ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: at.to_f32(), top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
                 v.stack("box", ui.Box { w: px(wide), h: px(LAYERS_H) }) { mut v =>
                     let style = button_style(mut v, if chosen { .On } else if layer < used { .Plain } else { .Off }, false, ui.Font.sized(0.0, 0))

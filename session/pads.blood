@@ -6,12 +6,12 @@ pub fn Session.swap_pads(mut s: Session, id: u32, a: u32, b: u32) -> bool {
     if a == b { return pad_there(s, id, a) }
     edit_pads(mut s, id, [a, b]) { mut p, track =>
         change_device(mut p, id) { mut d =>
-            for (i, j) in places(a, b, catalog.PAD_PARAMS) {
+            for (i, j) in pad_places(a, b, catalog.PAD_PARAMS) {
                 let x = d.params[i]
                 d.params[i] = d.params[j]
                 d.params[j] = x
             }
-            for (i, j) in places(a, b, catalog.PAD_LAYERS) {
+            for (i, j) in pad_places(a, b, catalog.PAD_LAYERS) {
                 let x = d.samples[i]
                 d.samples[i] = d.samples[j]
                 d.samples[j] = x
@@ -34,8 +34,8 @@ pub fn Session.copy_pad(mut s: Session, id: u32, from: u32, to: u32) -> bool {
     edit_pads(mut s, id, [from, to]) { mut p, track =>
         free_pad(mut p, track, id, to)
         change_device(mut p, id) { mut d =>
-            for (i, j) in places(from, to, catalog.PAD_PARAMS) { d.params[j] = d.params[i] }
-            for (i, j) in places(from, to, catalog.PAD_LAYERS) { d.samples[j] = d.samples[i] }
+            for (i, j) in pad_places(from, to, catalog.PAD_PARAMS) { d.params[j] = d.params[i] }
+            for (i, j) in pad_places(from, to, catalog.PAD_LAYERS) { d.samples[j] = d.samples[i] }
             let name = pad_name(d, from)
             name_pad(mut d, to, name)
             for x in d.motions.clone() { if pad_at(x.param) == from { d.motions.push(Motion { param: swapped(x.param, from, to), ..x.clone() }) } }
@@ -96,7 +96,7 @@ priv fn swapped(param: u32, a: u32, b: u32) -> u32 {
 }
 
 // The places of two pads in a list that has `each` for a pad.
-priv fn places(a: u32, b: u32, each: u32) -> Vec<(u64, u64)> { [((a * each + i).to_u64(), (b * each + i).to_u64()) for i in 0..each] }
+priv fn pad_places(a: u32, b: u32, each: u32) -> Vec<(u64, u64)> { [((a * each + i).to_u64(), (b * each + i).to_u64()) for i in 0..each] }
 
 // Takes away what moves the settings of a pad.
 priv fn free_pad(mut p: Project, track: u64, id: u32, pad: u32) {

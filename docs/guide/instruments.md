@@ -54,10 +54,22 @@ silent until you choose an instrument again.
 - **Strings** plays plucked strings, struck bars or an electric piano. Choose under **Model**.
   Drag a knob up or down, or turn the wheel over it. Hold Shift for fine changes, double-click to
   reset, and click the number to type one. Under **Ring**, drag the squares in the picture.
+  **Voices** and **Winds and brass** have the same knobs.
 - **Winds and brass** blows a tube with a **Flute**, a **Reed** or **Brass** lips. **Play winds and brass** below has more.
 - **Granular** turns a recording into a cloud of short grains. It is silent until you choose
   an audio file on the left of the panel.
 - **Voices** sings, from a quiet choir to a talking robot. See below.
+
+## Shape how a note begins and ends
+
+Under **Envelope**, Strings, Voices, and Winds and brass draw the level of a note as a curve. In Strings the box is called **Ring**.
+
+- **Attack** is the time from silence to the loudest level. Drag the first square sideways.
+- **Decay** is the time to fall to the level of a held note, and **Sustain** is that level. Drag the second square sideways and up or down.
+- **Release** is the time to fade after you let the key go, at the thin upright line. Drag the last square sideways.
+
+Each time has the same scale as its slider, so 2 ms and 10 s can be seen together: twice as wide is much more than twice as long. The
+numbers are below the picture; click one to type it. The curve moves along when automation changes a time.
 
 ## Play winds and brass
 
@@ -72,7 +84,7 @@ The sounds are calculated, not recorded.
   without a new start, in the time of **Slur**. With more voices you can play chords.
 - **Tension** is how firmly the lips hold. **Bore** changes the shape of the tube: from open to stopped for the flute, straight to conical
   for the reed, and narrow to wide for the brass. **Breath noise** adds the hiss of the air.
-- **Vibrato** begins after **Vibrato delay**, so short notes stay plain.
+- Under **Vibrato**, **Amount** begins after **Delay**, so short notes stay plain.
 - **Width** spreads the players of a section from side to side.
 - **Bass line** plays one note at a time through a steep filter, for acid house and other sliding basses. See below.
 
@@ -101,20 +113,20 @@ Choose **Voices** in the list of kinds. It sings vowels, not words, and needs no
 2. Set **Vowel** from **A** over **E**, **I** and **O** to **U**. Between two letters the mouth is in between.
    Double-click the value to type a letter.
 3. **Deep to high** makes the throat shorter: 0 is a deep bass, 1 a man, 2 a woman and 3 a child. The notes stay the same.
-4. **Singers** puts up to eight on every note. Under **More**, **Detune**, **Timing spread** and **Timbre spread** set how much they
+4. **Singers** puts up to eight on every note. Beside it, **Detune**, **Timing** and **Timbre** set how much they
    differ, and **Width** how far apart they stand. A new number of singers is heard from the next note on.
-5. **Natural to robotic** takes away vibrato, drift and late starts and makes the voice buzz.
+5. **Robotic** takes away vibrato, drift and late starts and makes the voice buzz.
 
-**Breath** goes from a clear voice to a whisper. Each singer’s **Vibrato** begins after **Vibrato delay**. **Soft to sharp start** below
+**Breath** goes from a clear voice to a whisper. Each singer’s vibrato begins after **Delay**. **Start** below
 zero begins with breath a little under the note, and above zero with a hard front.
 With **One voice** on and **Glide** above zero, notes that overlap slide from one to the next.
 
 There are four ways to move the vowel:
 
 - Draw it: right-click **Vowel** and choose **Show automation lane**.
-- With your touch: **Velocity to vowel** says how many letters a hard note goes further. At 4, a soft note sings A and the hardest U.
+- With your touch: **To vowel** beside **Velocity** says how many letters a hard note goes further. At 4, a soft note sings A and the hardest U.
 - With the modulation wheel: **Wheel to vowel** does the same. The wheel then adds less vibrato.
-- In time with the song: choose the length of a step under **Vowel steps**, then the **Number of steps** and the vowel of each. The
+- In time with the song: under **Vowel steps**, turn **Length** to the length of a step, then set the number of **Steps** and the vowel of each. The
   steps begin again with every note. Try **Marching vowels** and **Talking machine**.
 
 **Vowel slide** sets how slowly the mouth moves. Many singers on many notes take more work, as with **Unison** in a synth.
@@ -268,7 +280,7 @@ If you delete the source, the line at the bottom names the tracks that lose its 
 
 ## Load an SF2 or SFZ instrument
 
-Drop an `.sf2` file or the folder of an `.sfz` instrument on Bloodline to play a recorded
+Drop an `.sf2` or `.sf3` file or the folder of an `.sfz` instrument on Bloodline to play a recorded
 piano, strings or a drum kit. See [SF2 and SFZ instruments](soundfonts.md).
 
 ## Use a VST3 instrument
@@ -303,6 +315,28 @@ play once, then mute the hardware track. The export window names the tracks that
 The song keeps the name of the output. On a computer without it, the panel says so and the rest of the song plays.
 Bends reach as far as the device is set to, often two semitones. Settings of a hardware synth cannot move by themselves,
 and keys you play live skip the effects on notes.
+
+## Make a sampled copy
+
+A copy made of recordings plays on any computer and costs little, whether the original is a heavy synth, a VST3 plugin or a
+synth on your desk.
+
+1. Click the instrument of the track and choose **Sampled copy…**, or press Ctrl+K and type "sampled copy".
+2. Set the lowest and the highest key. They start at the keys that your notes use. Choose how many keys share a recording: 1
+   sounds closest to the original, 6 is the smallest.
+3. Choose how many velocities to record, how long each note is held and how long its tail may ring. **Effects of the track**
+   go with the new track; click **On the new track** to have them in the recordings instead.
+4. Read below how many notes that makes, about how long it takes and how large it gets, then click **Make the copy**.
+
+You can go on working meanwhile; the status bar shows how far it is, and **Stop** leaves nothing behind. In the end the copy is
+on a new track below, with the same notes, and the original is muted. One undo takes all of it back.
+
+**A synth on your desk** is recorded through an input. Connect it, choose **Hardware synth** as the instrument, and open the
+input in the panel. Bloodline plays a few notes first to measure how late the synth is. This takes as long as the notes do, and
+nothing else can play or record until it is done.
+
+**What a copy cannot do:** a note longer than the recordings ends early, so make them at least as long as your longest note.
+Knobs that you automate, slides from note to note and drums that cut each other off stay with the original.
 
 ## Keep a sound you made
 

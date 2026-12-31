@@ -252,7 +252,7 @@ test "velocities are shared among the layers without a gap, as they play" {
     for used in 1..9u32 {
         let next = 1u32
         for layer in 0..used {
-            let (low, high) = layer_range(used, layer)
+            let (low, high) = velocity_range(used, layer)
             assert low == next && high >= low
             next = high + 1
             for v in [low, high] { assert std.num.min(used - 1, (v.to_f64() / 127.0 * used.to_f64()).to_u32()) == layer }
@@ -282,4 +282,27 @@ test "automation and a macro on a pad show in the panel, and a lane refuses the 
     let (lx, ly) = centre(r.control("Level"))
     on(mut r.m, .Context { area: .Handle { id, across: .None, up: .Some(6) }, x: lx, y: ly }, ui.Cmds.new())
     assert r.m.menu is .Control { of, .. } && of == r.m.setting_control(id, 6)
+}
+
+test "a layer lights the pads that it takes notes for" {
+    let r = pads_rig(1280.0, 720.0)
+    let .Some(d) = r.m.dock else { assert false; return }
+    assert r.m.song.add_note_clip(d.track, "Beat", 0.0, 4.0, [notes.Note { start: 1.0, length: 0.5, pitch: 36 }]).is_some()
+    let .Some(id) = r.m.song.add_layer(d.track, "Layer") else { assert false; return }
+    r.m.place(session.beats_to_seconds(1.02, r.m.bpm()), true)
+    assert r.m.lit_pads(id)[0]
+    assert r.m.song.set_layer(id, .Some(session.Layer { of: d.track, transpose: 1 }))
+    assert r.m.lit_pads(id)[1] && !r.m.lit_pads(id)[0]
+    assert r.m.song.set_layer(id, .Some(session.Layer { of: d.track, low: 40 }))
+    assert [x for x in r.m.lit_pads(id) if x].is_empty()
+}
+
+test "another kit drops the names of the pads, and undo brings them back" {
+    let r = pads_rig(1280.0, 720.0)
+    assert r.m.song.rename_pad(pads_device(r).id, 0, "Boom")
+    r.redraw()
+    r.press_button("Next")
+    assert r.m.pad_names(pads_device(r))[0] == "Kick"
+    r.key(CTRL, 122.0)
+    assert r.m.pad_names(pads_device(r))[0] == "Boom"
 }

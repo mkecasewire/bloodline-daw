@@ -1,0 +1,27 @@
+/// Tests for what differs from Blood's own `flac`.
+namespace flac
+
+test "a product is added with one rounding, bit for bit like the processor does it" {
+    let seed: u64 = 1
+    let next = 0u64
+    let sum = std.simd.f64x4.splat(0.0)
+    for round in 0..20000u64 {
+        let a: [f64; 4] = [0.0; 4]
+        let b: [f64; 4] = [0.0; 4]
+        for lane in 0..4u64 {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+            next = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+            // Whole numbers of 1 to 47 bits, with either sign.
+            a[lane] = (seed.to_i64() >> (17 + (round % 47).to_i64())).to_f64()
+            b[lane] = (next.to_i64() >> (17 + (seed >> 58).to_i64() % 47)).to_f64()
+            seed = next
+        }
+        let x = std.simd.f64x4.load_slice(a, 0)
+        let y = std.simd.f64x4.load_slice(b, 0)
+        let want = std.simd.f64x4.fma(x, y, sum).to_array()
+        sum = add_product(sum, halve(x), halve(y))
+        let got = sum.to_array()
+        for lane in 0..4u64 { assert got[lane].to_bits() == want[lane].to_bits() }
+        if round % 1024 == 1023 { sum = std.simd.f64x4.splat(0.0) }
+    }
+}
