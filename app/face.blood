@@ -7,6 +7,10 @@ namespace app;
 /// Opens the window. The argument is the instrument.
 pub const FACE_HOST: u32 = 470
 
+// Room for this many controls and boxes. With fewer free, a menu that opens later is drawn but takes no click: the library then has
+// 128 and does not grow for it.
+priv const FACE_CONTROLS: u64 = 512
+
 /// What each surface has of its own. `in_front` puts the one that is stepped into the model.
 struct Face {
     surface: ui.web.Surface<Msg>
@@ -217,7 +221,7 @@ pub fn app_face_open(handle: u64, device: u32, width: f32, height: f32, reduced:
     if track == 0 { return false }
     s.in_front(false)
     let dock = Dock { track, device, instrument: true }
-    s.face = .Some(Face { surface: ui.web.Surface.open<Msg>(width, height, reduced), w: size(width), h: size(height), dock: .Some(dock) })
+    s.face = .Some(Face { surface: ui.web.Surface.open_with_capacity<Msg>(FACE_CONTROLS, width, height, reduced), w: size(width), h: size(height), dock: .Some(dock) })
     s.model.face.playing = 0
     s.model.face.device = device
     true

@@ -69,3 +69,18 @@ test "the front of Drip Synth is painted once and then rests, and it hides behin
     assert app_face_drip(h, 540, 252, 0.03, true, mut places) == 768
     assert close_surface(h)
 }
+
+test "a menu that opens over the face of an instrument takes a click" {
+    let h = open_surface(1280.0, 720.0, false)
+    let id = drip_face_add(h)
+    let header = [0u32; 32]
+    assert app_face_open(h, id, DRIP_FACE.0.to_f32(), DRIP_FACE.1.to_f32(), true) && app_face_front(h, 1)
+    let _ = step_surface(h, 1, 0, 0, 0, 0, mut header)
+    // The chord, and "Triad" in its list.
+    for at in [(912i32, 333i32), (840, 432)] {
+        for (kind, mods, x, y) in drip_face_drag(at, at) { let _ = step_surface(h, 2, kind, mods, x, y, mut header) }
+        let _ = step_surface(h, 3, 0, 0, 0, 0, mut header)
+    }
+    assert drip_face_value(h, id, catalog.DRIP_CHORD) == 3.0
+    assert close_surface(h)
+}
