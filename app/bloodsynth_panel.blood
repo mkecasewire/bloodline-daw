@@ -1,4 +1,4 @@
-/// What only Bloodsynth has in its panel: the choice of its sounds by family, and the credit.
+/// What only Bloodsynth has in its panel: its sounds by family, Listen, and the credit.
 namespace app;
 
 /// Opens a page in a new tab: that of Bloodsynth (0) or its licence (1), then that of Drip Synth (2) and its licence, notice and Apache licence.
@@ -15,54 +15,163 @@ priv fn first_offered(kind: u32) -> u32 {
 /// The instruments that somebody can choose. Bloodsynth is one of them as soon as it has a sound.
 priv fn offered_instruments() -> Vec<u32> { [k for k in catalog.INSTRUMENTS if k != catalog.BLOODSYNTH || sound(k, first_offered(k)).is_some()] }
 
-priv fn lists_bloodsynth(kind: u32, index: u32) -> bool { kind == catalog.BLOODSYNTH && index == catalog.BLOODSYNTH_SOUND }
-
-// The built sounds below the names of their families. A family stays together, and starts a new column where the window ends.
-priv fn bloodsynth_columns(m: Model) -> Vec<Vec<(str, Option<u32>)>> {
-    let fit = std.num.clamp(std.f64.floor((m.h - 20.0) / ITEM_H).to_u64(), 11, 22)
-    let columns: Vec<Vec<(str, Option<u32>)>> = [[]]
-    for family in 0..catalog.BLOODSYNTH_FAMILIES.len() {
-        let first = (family * 10).to_u32()
-        let sounds = [i for i in first..first + 10 if bloodsynth.built(i.to_u64())]
-        if sounds.is_empty() { continue }
-        if columns[columns.len() - 1].len() + 1 + sounds.len() > fit { columns.push([]) }
-        let last = columns.len() - 1
-        columns[last].push((catalog.BLOODSYNTH_FAMILIES[family].clone(), .None))
-        for i in sounds { columns[last].push((catalog.BLOODSYNTH_SOUNDS[i.to_u64()].name.clone(), .Some(i))) }
-    }
-    columns
+/// What the panel of Bloodsynth asks for. `home` is the list of sounds on the screen.
+@derive(Copy, Eq)
+pub enum BloodsynthMsg {
+    Pick { sound: u32 }
+    /// Goes on by this many sounds, and the keyboard goes along.
+    Step { by: i64, home: ui.Id }
+    /// Plays the home key of the sound.
+    Listen
 }
 
-priv fn bloodsynth_size(m: Model) -> (f64, f64) {
-    let columns = bloodsynth_columns(m)
-    let rows = 1u64
-    for c in columns { rows = std.num.max(rows, c.len()) }
-    (columns.len().to_f64() * SETTING_MENU_W, rows.to_f64() * ITEM_H)
+priv const BLOODSYNTH_KNOBS: [(u32, str); 7] = [
+    (catalog.BLOODSYNTH_TIGHT, "Tight"), (catalog.BLOODSYNTH_BRIGHT, "Bright"), (catalog.BLOODSYNTH_WARM, "Warm"), (catalog.BLOODSYNTH_GRIT, "Grit")
+    (catalog.BLOODSYNTH_PUNCH, "Punch"), (catalog.BLOODSYNTH_DYNAMICS, "Dynamics"), (catalog.BLOODSYNTH_LEVEL, "Level")
+]
+// The width of the four ways to play.
+priv const BLOODSYNTH_WAYS_W: f64 = 205.0
+// The least width of a sound, and the most.
+priv const BLOODSYNTH_SOUND_W: f64 = 84.0
+priv const BLOODSYNTH_WIDEST: f64 = 112.0
+// About the width of a letter in the name of a family.
+priv const BLOODSYNTH_LETTER_W: f64 = 5.8
+// How long Listen holds the key, in seconds, and how hard it is struck.
+priv const LISTEN_S: f64 = 1.5
+priv const LISTEN_VELOCITY: f64 = 0.8
+
+priv fn built_bloodsynth() -> Vec<u32> { [i.to_u32() for i in 0..catalog.BLOODSYNTH_SOUNDS.len() if bloodsynth.built(i)] }
+
+// The built sounds of a family.
+priv fn bloodsynth_family(family: u64) -> Vec<u32> { [i for i in built_bloodsynth() if i.to_u64() / 10 == family] }
+
+// The open Bloodsynth and the sound that is heard: under the hand, on its lane, or as it was chosen.
+fn Model.open_bloodsynth(m: Model) -> Option<(Dock, u32)> {
+    if m.dock is .Some(d) && d.instrument && m.song.device(d.device) is .Some(x) && x.kind == catalog.BLOODSYNTH {
+        .Some((d, m.bloodsynth_sound(x)))
+    } else { .None }
 }
 
-priv fn bloodsynth_choices(mut v: ui.View<Msg>, m: Model, value: f64, item: |mut ui.View<Msg>, str, bool, move Msg| -> ()) {
-    let columns = bloodsynth_columns(m)
-    v.row("columns", ui.Box { h: .Fill }) { mut v =>
-        for c in 0..columns.len() { v.col_ix(c, ui.Box { w: px(SETTING_MENU_W) }) { mut v =>
-            for i in 0..columns[c].len() { v.col_ix(i, ui.Box {}) { mut v =>
-                let (name, sound) = columns[c][i].clone()
-                if sound is .Some(index) {
-                    item(mut v, name, index.to_f64() == value, Msg.Device { msg: .Set { index: catalog.BLOODSYNTH_SOUND, value: index.to_f64() } })
-                } else {
-                    v.stack("family", ui.Box { h: px(ITEM_H) }) { mut v => write(mut v, name, 10.0, 6.0, SETTING_MENU_W - 12.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD)) }
-                }
-            } }
-        } }
-    }
+// Between two sounds of a lane the nearer one is heard.
+priv fn Model.bloodsynth_sound(m: Model, x: session.Device) -> u32 {
+    std.f64.clamp(std.f64.round(m.value_now(x, catalog.BLOODSYNTH_SOUND)), 0.0, catalog.BLOODSYNTH_SOUNDS.len().to_f64() - 1.0).to_u32()
 }
 
-/// Who made the sounds, with the way to them and to their licence.
-priv fn bloodsynth_credit(mut v: ui.View<Msg>) {
-    v.row("credit", ui.Box { h: px(CREDIT_H), align: .Center, gap: 6.0 }) { mut v =>
-        v.stack("text", ui.Box { w: px(282.0), h: px(16.0) }) { mut v =>
-            write(mut v, "Sounds from Bloodsynth by The Emonad Foundation", 0.0, 1.0, 282.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+/// Handles a message of the panel.
+pub fn Model.on_bloodsynth(mut m: Model, msg: BloodsynthMsg, mut cmds: ui.Cmds<Msg>) {
+    let .Some((d, now)) = m.open_bloodsynth() else { return }
+    match msg {
+        .Pick { sound } => m.tour_bloodsynth(d.device, now, sound)
+        .Step { by, home } => {
+            let to = bloodsynth_after(now, by)
+            m.tour_bloodsynth(d.device, now, to)
+            if m.open_bloodsynth() is .Some((_, sound)) && sound == to { cmds.focus(home.child("sounds").child("sound").index(to.to_u64() % 10).child("press")) }
         }
-        button(mut v, "source", "Open Bloodsynth", .Plain, 112.0, 21.0, false, Msg.Instrument { msg: .Source { page: 0 } })
-        button(mut v, "licence", "Licence", .Plain, 58.0, 21.0, false, Msg.Instrument { msg: .Source { page: 1 } })
+        .Listen => {
+            if m.taking() || m.cell_taking() { return }
+            if !m.song.frozen_tracks(d.track).is_empty() { m.notice = "This track is frozen. Unfreeze it to listen to its sound."; return }
+            m.hear_phrase()
+        }
+    }
+}
+
+// The built sound so many places further, or the last one there is. A song may hold a sound that is not built.
+priv fn bloodsynth_after(now: u32, by: i64) -> u32 {
+    let all = built_bloodsynth()
+    if all.is_empty() { return now }
+    let before = [i for i in all if i < now].len().to_i64()
+    let from = if all.contains(now) || by < 0 { before } else { before - 1 }
+    all[std.num.clamp(from + by, 0, all.len().to_i64() - 1).to_u64()]
+}
+
+// Chooses a sound. As long as nothing else changes the song, one choice after the other stays a single undo step.
+priv fn Model.tour_bloodsynth(mut m: Model, id: u32, now: u32, to: u32) {
+    if now == to { return }
+    let of = m.setting_control(id, catalog.BLOODSYNTH_SOUND)
+    // While the choice is written into a lane, or a lane has the say, the song itself does not change.
+    if m.writes_to(of) || m.led(of).is_some() { let _ = write_setting(mut m, id, catalog.BLOODSYNTH_SOUND, to.to_f64()); return }
+    if m.bloodsynth_tour == .Some((id, m.song.revision())) { let _ = m.song.undo() }
+    m.bloodsynth_tour = .None
+    let before = m.song.revision()
+    let _ = write_setting(mut m, id, catalog.BLOODSYNTH_SOUND, to.to_f64())
+    // Back where the tour began there is no step to go on with.
+    if m.song.revision() != before { m.bloodsynth_tour = .Some((id, m.song.revision())) }
+}
+
+/// What Listen plays, as `Model.sound_phrase` has it.
+pub fn Model.bloodsynth_note(m: Model) -> Vec<f64> {
+    let .Some((d, sound)) = m.open_bloodsynth() else { return [] }
+    [d.track.to_f64(), 0.0, 0.0, LISTEN_S, catalog.BLOODSYNTH_SOUNDS[sound.to_u64()].key.to_f64(), LISTEN_VELOCITY]
+}
+
+/// The panel: the families, the sounds of the chosen one, and the controls.
+priv fn draw_bloodsynth(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let room = m.w - FILES_W - 24.0
+    let now = m.bloodsynth_sound(x)
+    let chosen = now.to_u64() / 10
+    v.col("bloodsynth", ui.Box { w: .Fill, h: .Fill, gap: 5.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+        let home = v.scope_id()
+        let families = [f for f in 0..catalog.BLOODSYNTH_FAMILIES.len() if !bloodsynth_family(f).is_empty()]
+        let letters = 0u64
+        for f in families { letters += catalog.BLOODSYNTH_FAMILIES[f].len() }
+        let gaps = families.len().to_f64() * 2.0
+        let side = std.f64.clamp((room - gaps - letters.to_f64() * BLOODSYNTH_LETTER_W) / std.f64.max(1.0, families.len().to_f64()), 8.0, 32.0)
+        v.row("families", ui.Box { h: px(CHOICE_H), gap: 2.0 }) { mut v =>
+            for f in families {
+                let name = catalog.BLOODSYNTH_FAMILIES[f]
+                bloodsynth_button(mut v, m, x.id, "family", f, name, std.f64.floor(name.len().to_f64() * BLOODSYNTH_LETTER_W + side), f == chosen, bloodsynth_family(f)[0], home, ui.Insets.zero())
+            }
+        }
+        let sounds = bloodsynth_family(chosen)
+        let across: u64 = if room >= 10.0 * (BLOODSYNTH_SOUND_W + 2.0) { 10 } else { 5 }
+        let w = std.f64.min(BLOODSYNTH_WIDEST, std.f64.floor(room / across.to_f64()) - 2.0)
+        // Placed by hand, so that a sound has the same address in one row and in two.
+        v.stack("sounds", ui.Box { w: .Fill, h: px(rows_of(10, across).to_f64() * (CHOICE_H + 2.0) - 2.0) }) { mut v =>
+            for k in 0..sounds.len() {
+                let i = sounds[k]
+                let pad = ui.Insets { left: ((k % across).to_f64() * (w + 2.0)).to_f32(), top: ((k / across).to_f64() * (CHOICE_H + 2.0)).to_f32(), right: 0.0, bottom: 0.0 }
+                bloodsynth_button(mut v, m, x.id, "sound", i.to_u64() % 10, catalog.BLOODSYNTH_SOUNDS[i.to_u64()].name, w, i == now, i, home, pad)
+            }
+        }
+        v.row("controls", ui.Box { h: px(KNOB_H), gap: 12.0 }) { mut v =>
+            let each = std.f64.clamp(std.f64.floor((room - BLOODSYNTH_WAYS_W - 12.0) / 7.0), 48.0, 76.0)
+            knob_row(mut v, m, x, BLOODSYNTH_KNOBS, each)
+            v.col("ways", ui.Box { w: px(BLOODSYNTH_WAYS_W), pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0 }, gap: 8.0 }) { mut v =>
+                choice_row(mut v, m, x, catalog.BLOODSYNTH_ARTICULATION, [], BLOODSYNTH_WAYS_W)
+                v.row("play", ui.Box { h: px(CHOICE_H), gap: 5.0 }) { mut v =>
+                    synth_switch(mut v, m, x, catalog.BLOODSYNTH_ROUND_ROBIN, .Some("Round robin"), 98.0)
+                    button(mut v, "listen", "Listen", if m.clock.playing { .Off } else { .Plain }, 98.0, CHOICE_H, false, Msg.Instrument { msg: .Bloodsynth { msg: .Listen } })
+                }
+            }
+        }
+    }
+}
+
+// A family or a sound. The arrow keys go from sound to sound from either.
+priv fn bloodsynth_button(mut v: ui.View<Msg>, m: Model, id: u32, key: str, i: u64, name: str, w: f64, on: bool, sound: u32, home: ui.Id, at: ui.Insets) {
+    v.stack_at(key, i, ui.Box { w: px(w + at.left.to_f64()), h: px(CHOICE_H + at.top.to_f64()), pad: at }) { mut v =>
+        let style = button_style(mut v, if on { .On } else { .Plain }, false, ui.Font.aligned(11.0, 0, .Center))
+        v.button_box("press", name, .Fill, .Fill, style, Msg.Instrument { msg: .Bloodsynth { msg: .Pick { sound } } })
+        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if key == "family" { "Family" } else { "Sound" })
+        v.on_input(|move e| {
+            if e.kind is .Down { button: .Right, .. } { pointer(m, e, .Handle { id, across: .None, up: .Some(catalog.BLOODSYNTH_SOUND) }) } else { .Pass }
+        })
+        for (press, by) in [(ui.KeyIn.Right, 1i64), (.Down, 1), (.Left, -1), (.Up, -1), (.Home, -90), (.End, 90)] {
+            v.on_key(press, ui.Mods {}, Msg.Instrument { msg: .Bloodsynth { msg: .Step { by, home } } })
+        }
+    }
+}
+
+/// Who made the sounds, with the way to them and to their licence. It stands at the left of every page.
+priv fn bloodsynth_credit(mut v: ui.View<Msg>) {
+    v.col("credit", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.xy(8.0, 8.0) }) { mut v =>
+        v.stack("text", ui.Box { w: px(FILES_W - 16.0), h: px(32.0) }) { mut v =>
+            write(mut v, "Sounds from Bloodsynth", 0.0, 1.0, FILES_W - 16.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+            write(mut v, "by The Emonad Foundation", 0.0, 16.0, FILES_W - 16.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+        }
+        v.row("links", ui.Box { h: px(21.0), gap: 6.0 }) { mut v =>
+            button(mut v, "source", "Open Bloodsynth", .Plain, 112.0, 21.0, false, Msg.Instrument { msg: .Source { page: 0 } })
+            button(mut v, "licence", "Licence", .Plain, 58.0, 21.0, false, Msg.Instrument { msg: .Source { page: 1 } })
+        }
     }
 }

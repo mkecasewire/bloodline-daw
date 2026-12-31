@@ -381,7 +381,7 @@ pub fn LaneKnob.text(k: LaneKnob, value: f64) -> str {
         .Modulation => "${short_number(value * 100.0, 0)}%"
         .Setting { kind, index } => {
             let .Some(p) = k.param() else { return "" }
-            if is_switch(p) { if value >= 0.5 { "On" } else { "Off" } } else if p.whole { choice_text(kind, index, value) } else { setting_text(p, value) }
+            if is_switch(p) { if value >= 0.5 { "On" } else { "Off" } } else if p.whole && p.unit != "or none" { choice_text(kind, index, value) } else { setting_text(p, value) }
         }
     }
 }

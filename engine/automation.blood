@@ -102,7 +102,8 @@ priv fn read_automation(rows: [f64], data: [f64], tracks: u64, devices: [DeviceS
         let max = MAX_GAIN
         if what == 0 {
             if param > FADE || (index == tracks && param > 0) || (param == DELAY && count != 1) { return .None }
-            if param == FADE { max = 1.0 } else if param > 0 { min = -1.0; max = 1.0 }
+            // Linked faders raise it above 1.
+            if param == FADE { max = MAX_GAIN } else if param > 0 { min = -1.0; max = 1.0 }
         } else if what == 1 {
             if index >= devices.len() || param >= devices[index].count { return .None }
             let .Some(p) = catalog.param(devices[index].kind, param.to_u32()) else { return .None }
