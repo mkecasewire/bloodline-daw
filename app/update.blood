@@ -569,6 +569,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Idea { action } => on_idea(mut m, action)
         .Drummer { msg: asked } => m.on_drummer(asked)
         .Live { msg: asked } => m.on_live(asked)
+        .PanelKeys { msg: asked } => m.on_panel_keys(asked)
         .ChordPads { msg: asked } => m.on_pads(asked)
         .Finger { key } => m.press_key(key)
         .Part { msg: asked } => m.on_part(asked)
@@ -879,6 +880,7 @@ pub fn Model.start_edit(mut m: Model, what: Editing) {
         .Tidy { id } => m.tidy_name(id) ?? return
         .TakeName { clip, take } => if m.song.clip(clip) is .Some(c) { m.song.take_name(c.sample, take) } else { return }
         .Setting { id, index } | .Turned { id, index, .. } => if m.setting(id, index) is .Some((p, value)) { setting_text(p, value) } else { return }
+        .Drawbars { id, .. } => m.registration(id)
     }
     let field = ui.TextField {}
     field.set(text)
@@ -919,6 +921,7 @@ pub fn Model.finish_edit(mut m: Model) {
         .Macro { of } => if !m.song.name_macro(of, text) { m.notice = "Enter a name for this macro." }
         .Pad { id, pad, .. } => if m.song.device(id) is .Some(x) && text.trim() != m.pad_names(x)[pad.to_u64()] { let _ = m.song.rename_pad(id, pad, text) }
         .Setting { id, index } | .Turned { id, index, .. } => m.set_setting_text(id, index, text)
+        .Drawbars { id, .. } => m.set_registration(id, text)
         .Clip { id, field } => if !m.set_clip_text(id, field, text) { m.notice = field.help() }
         .Level { knob } => if text.trim() != gain_text(m.knob(knob)) {
             if parse_gain(text) is .Some(gain) { m.set_knob(knob, gain) } else { m.notice = "Type a level in decibels, such as -6, or off." }
@@ -1012,6 +1015,7 @@ priv fn context(mut m: Model, area: Area, x: f64, y: f64) {
         .Setting { id, index, .. } => .Some(m.setting_control(id, index))
         .Curve => if m.grab_band(x, y) is .PictureHandle { id, index } { .Some(m.setting_control(id, index)) } else { .None }
         .Handle { id, across, up } => (if up.is_some() { up } else { across }).map({ move index => m.setting_control(id, index) })
+        .Drawbar { id, index } => .Some(m.setting_control(id, index))
         _ => .None
     }
     if of is .Some(c) && m.song.control_range(c).is_some() {
