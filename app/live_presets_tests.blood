@@ -1,0 +1,20 @@
+namespace app
+
+test "Live preset adds an effect without replacing the song and makes an instrument track on empty space" {
+    let m = Model.new(1440.0, 900.0)
+    let id = m.song.add_track("Keep") ?? 0
+    assert m.open_live_preset("Hall", "<Ableton><AbletonDevicePreset><Device><Reverb/></Device></AbletonDevicePreset></Ableton>", id)
+    assert m.build_live([])
+    assert m.song.track(id) is .Some(t) && t.name == "Keep" && t.effects.len() == 1
+    assert m.open_live_preset("Keys", "<Ableton><Operator/></Ableton>", 0)
+    assert m.build_live([])
+    assert m.song.project().tracks.len() == 2 && m.song.project().tracks[1].instrument.is_some()
+    assert m.song.undo()
+    assert m.song.project().tracks.len() == 1
+}
+
+test "Live preset for My sounds keeps its folder and refuses a whole song" {
+    let json = live_sound("Pads/Warm", "<Ableton><Operator/></Ableton>")
+    assert read_book(std.bytes.of_str(json)) is .Some(book) && book.sounds[0].name == "Pads/Warm"
+    assert live_sound("Set", "<Ableton><LiveSet><Tracks/></LiveSet></Ableton>") == ""
+}

@@ -15,6 +15,7 @@ const NAMES = [
   ['video', /\.(mp4|m4v|mov|webm|mkv|avi|mpe?g|ogv|wmv|flv|mts|m2ts)$/i],
   ['midi', /\.(midi?|rmi)$/i],
   ['score', /\.(musicxml|mxl)$/i],
+  ['preset', /\.ad[gv]$/i],
   ['live', /\.als$/i],
   ['dawproject', /\.dawproject$/i],
   ['project', /\.bloodline$/i],
@@ -135,7 +136,7 @@ async function holdsLiveSet(file) {
   }
 }
 
-/** 'audio', 'video', 'midi', 'score', 'live', 'project' or 'other'. The name counts only where the first bytes do not tell. */
+/** 'audio', 'video', 'midi', 'score', 'live', 'preset', 'project' or 'other'. The name counts only where the first bytes do not tell. */
 export async function kindOf(file) {
   const b = new Uint8Array(await file.slice(0, HEAD_BYTES).arrayBuffer())
   const text = new TextDecoder('latin1').decode(b)

@@ -1,0 +1,20 @@
+namespace ableton
+
+test "Live preset reader shares device settings and nested rack chains with sets" {
+    let device = "<AutoFilter><Frequency><Manual Value=\"850\" /></Frequency></AutoFilter>"
+    for _ in 0..2 {
+        device = "<AudioEffectGroupDevice><Branches><AudioEffectBranch><DeviceChain><AudioToAudioDeviceChain><Devices>$device</Devices></AudioToAudioDeviceChain></DeviceChain></AudioEffectBranch></Branches></AudioEffectGroupDevice>"
+    }
+    let xml = "<Ableton><GroupDevicePreset><Device>$device</Device></GroupDevicePreset></Ableton>"
+    let s = read_preset(std.bytes.of_str(xml), "Bells")?
+    assert s.tracks.len() == 1 && s.tracks[0].name == "Bells"
+    let filter = s.tracks[0].strip.devices[0].chains[0].devices[0].chains[0].devices[0]
+    assert filter.kind == "AutoFilter" && filter.params[0].value == 850.0
+}
+
+test "Live preset reader refuses damaged files, empty presets and whole sets" {
+    for xml in ["<Ableton>", "<Ableton><DevicePreset/></Ableton>", "<Ableton><LiveSet><Tracks/></LiveSet></Ableton>", "<Ableton><Device><Eq8/><Delay/></Device></Ableton>"] {
+        let _ = read_preset(std.bytes.of_str(xml), "Bad") catch { Refused { .. } => continue }
+        assert false
+    }
+}

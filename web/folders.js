@@ -3,7 +3,7 @@ import { gather, decodeAll } from './gather.js'
 import { indexOf } from './live-sets.js'
 
 /** Connects the folder picker and drop target to the page's import queue. */
-export function connectFolders({ picker, enqueue, show, status, decode, loading, openOurFile, openLiveSet, openVideo, importMidi, importScore, importFile }) {
+export function connectFolders({ picker, enqueue, show, status, decode, loading, openOurFile, openLiveSet, openPresets, openVideo, importMidi, importScore, importFile }) {
   const progress = (text) => status('\x1f' + text)
   const pending = new Set()
   picker.addEventListener('change', () => {
@@ -56,6 +56,11 @@ export function connectFolders({ picker, enqueue, show, status, decode, loading,
           await loading.around(() => openLiveSet(file, index.search.bind(index)))()
           if (sets.length > 1) show(`${file.name} was saved last of the ${sets.length} Live sets in this folder. To open another, drop its file.`)
           return
+        }
+        const presets = point ? files.filter((f) => f.kind === 'preset') : []
+        if (presets.length) {
+          progress('')
+          return await openPresets(presets, point, signal)
         }
         // One the browser cannot show still has its sound.
         if (!folder && files.length === 1 && files[0].kind === 'video' && await openVideo(files[0].file)) return

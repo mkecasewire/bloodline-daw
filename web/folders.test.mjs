@@ -16,6 +16,7 @@ async function dropped(list, point = [10, 20], cards = []) {
   let work
   const folders = connectFolders({
     picker: new EventTarget(), enqueue: (run) => (work = run()), status() {}, loading: createLoading(card, {}), show: (text) => did.shown.push(text),
+    openPresets: (presets, at) => did.opened.push([presets.map((p) => p.path), at]),
     openLiveSet: async (file, search) => did.opened.push([file.name, (await search([{ path: 'D:/Old/Song Project/Samples/kick.wav', size: WAV.length }], { set: file })).map((x) => x?.name)]),
     decode: async () => ({ rate: 48000, channels: [new Float32Array(4)] }),
     importFile: async ({ path }) => did.imported.push(path),
@@ -50,4 +51,12 @@ test('a dropped project folder shows at once that a track is loading, and a fold
   const sounds = []
   await dropped([['Sounds/kick.wav', WAV], ['Sounds/Old/Song Project/Song.als', SET]], [10, 20], sounds)
   assert.deepEqual(sounds, [])
+})
+
+test('a drop keeps the target and all 500 Live preset paths together', async () => {
+  const sound = gzipSync('<Ableton><Operator/></Ableton>')
+  const files = Array.from({ length: 500 }, (_, i) => [`Sounds/Keys/Pad ${i}.adv`, sound])
+  const result = await dropped(files)
+  assert.deepEqual(result.opened, [[files.map(([name]) => name), [10, 20]]])
+  assert.deepEqual(result.imported, [])
 })
