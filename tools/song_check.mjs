@@ -537,7 +537,7 @@ async function changeSet() {
   const kit = await box('Instrument of Kit')
   // A long paint between presses can use up the double-click interval.
   await press(LANES_X + SET_BAR * 9 + 20, kit.y - 10, 0, slow ? 1 : 2)
-  if (slow) await key('Enter')
+  if (slow) await click('Edit notes')
   const notes = await grid()
   let before
   await stored('the notes', (p, notes) => (before = notes))
