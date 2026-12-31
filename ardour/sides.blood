@@ -1,0 +1,97 @@
+/// Two mono tracks that are the left and the right side of one stereo track.
+namespace ardour
+
+// Makes one track of each two whose names, or those of all their recordings, end in L and R, and that are otherwise the same.
+fn Reader.join_sides(mut r: Reader) {
+    let n = r.out.set.tracks.len()
+    // Where a track went, and the recordings that were made of two.
+    let into = [i for i in 0..n]
+    let pairs: Map<str, u64> = Map.new()
+    for i in 0..n { for j in 0..n {
+        if i == j || into[i] != i || into[j] != j || !r.same_sides(r.out.set.tracks[i], r.out.set.tracks[j]) { continue }
+        let .Some(name) = r.sides_name(r.out.set.tracks[i], r.out.set.tracks[j]) else { continue }
+        let clips = r.out.set.tracks[i].clips.clone()
+        for k in 0..clips.len() {
+            let b = r.out.set.tracks[j].clips[k].clone()
+            let key = "${clips[k].file} ${b.file}"
+            let file = pairs.lookup(key) ?? r.out.set.files.len()
+            if file == r.out.set.files.len() {
+                pairs.insert(key, file)
+                let (left, right) = (r.out.set.files[clips[k].file].path.clone(), r.out.set.files[b.file].path.clone())
+                // Both sides of one file are all of it.
+                r.out.rights.push(if left == right { "" } else { right })
+                r.out.set.files.push(reaper.File { path: left })
+            }
+            clips[k].file = file
+            clips[k].channels = 0
+            if aaf.stereo_name(clips[k].name, b.name) is .Some(title) { clips[k].name = title }
+        }
+        // It stands where the first of them did.
+        let (stays, goes) = (std.num.min(i, j), std.num.max(i, j))
+        r.out.set.tracks[stays].name = name
+        r.out.set.tracks[stays].pan = 0.0
+        r.out.set.tracks[stays].clips = clips
+        into[goes] = stays
+    } }
+    if pairs.is_empty() { return }
+    let place = [0u64 for _ in 0..n]
+    let tracks: Vec<reaper.Track> = []
+    let old = std.mem.replace(mut r.out.set.tracks, [])
+    let at: u64 = 0
+    for t in move old {
+        if into[at] == at { place[at] = tracks.len(); tracks.push(move t) }
+        at += 1
+    }
+    for t in mut tracks {
+        if t.parent is .Some(p) { t.parent = .Some(place[into[p]]) }
+        for s in mut t.sends { s.to = place[into[s.to]] }
+    }
+    r.out.set.tracks = tracks
+    r.drop_files()
+}
+
+// Leaves out the recordings that no region plays any more.
+fn Reader.drop_files(mut r: Reader) {
+    let place: Vec<Option<u64>> = [.None for _ in r.out.set.files]
+    let files: Vec<reaper.File> = []
+    let rights: Vec<str> = []
+    for t in mut r.out.set.tracks { for c in mut t.clips {
+        let at = place[c.file] ?? files.len()
+        if at == files.len() {
+            place[c.file] = .Some(at)
+            files.push(reaper.File { path: r.out.set.files[c.file].path.clone() })
+            rights.push(r.out.rights[c.file].clone())
+        }
+        c.file = at
+    } }
+    r.out.set.files = files
+    r.out.rights = rights
+}
+
+fn Reader.sides_name(r: Reader, a: reaper.Track, b: reaper.Track) -> Option<str> {
+    if aaf.stereo_name(a.name, b.name) is .Some(name) { return .Some(name) }
+    for i in 0..a.clips.len() { if aaf.stereo_name(r.out.set.files[a.clips[i].file].path, r.out.set.files[b.clips[i].file].path).is_none() { return .None } }
+    .Some(a.name.clone())
+}
+
+fn Reader.same_sides(r: Reader, a: reaper.Track, b: reaper.Track) -> bool {
+    if a.clips.is_empty() || a.clips.len() != b.clips.len() || !aaf.stereo_pans(a.pan, b.pan) || !a.moves.pan.is_empty() || !b.moves.pan.is_empty() { return false }
+    if a.gain != b.gain || a.mute != b.mute || a.solo != b.solo || a.parent != b.parent || a.to_main != b.to_main || a.moves.volume != b.moves.volume { return false }
+    // Two plugins cannot be made one: what each does to its side is unknown.
+    if !a.effects.is_empty() || !b.effects.is_empty() || a.sends.len() != b.sends.len() { return false }
+    for i in 0..a.sends.len() {
+        let (x, y): (view reaper.Send, view reaper.Send) = (a.sends[i], b.sends[i])
+        if x.to != y.to || x.gain != y.gain || x.before != y.before { return false }
+    }
+    for i in 0..a.clips.len() {
+        let (x, y): (view reaper.Clip, view reaper.Clip) = (a.clips[i], b.clips[i])
+        if !close(x.start, y.start) || !close(x.offset, y.offset) || !close(x.dur, y.dur) || x.gain != y.gain || x.mute != y.mute || x.line != y.line { return false }
+        if !close(x.fade_in, y.fade_in) || !close(x.fade_out, y.fade_out) || x.shape_in != y.shape_in || x.shape_out != y.shape_out { return false }
+        // Each side is a file of its own, or they are the first and the second channel of one.
+        let one = r.out.set.files[x.file].path == r.out.set.files[y.file].path
+        if x.channels != 0 || y.channels != if one { 4 } else { 0 } || !r.out.rights[x.file].is_empty() || !r.out.rights[y.file].is_empty() { return false }
+    }
+    true
+}
+
+priv fn close(a: f64, b: f64) -> bool { (a - b).abs() < 0.00001 }

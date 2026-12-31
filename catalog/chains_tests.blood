@@ -19,7 +19,26 @@ test "every ready chain has two to six effects with settings in range" {
             assert is_effect(e.kind) && sample_count(e.kind) == 0 && e.kind != VOCODER && e.values.len() == all.len()
             for k in 0..all.len() { assert all[k].accepts(e.values[k]) }
         }
+        assert CHAIN_GROUPS[0..7].any({ g => g == c.suits })
+        let turned: Vec<(u64, u64)> = []
+        for x in c.macros { for y in x.moves {
+            // It starts in the middle of the macro and has its whole way to both sides. Two macros do not turn one setting.
+            let p = param(c.effects[y.effect].kind, y.param.to_u32()) ?? knob("", "", 0.0, 0.0, 0.0)
+            let at = p.slider().travel(c.effects[y.effect].values[y.param])
+            assert !p.whole && at - std.f64.abs(y.reach) >= 0.0 && at + std.f64.abs(y.reach) <= 1.0 && !turned.contains((y.effect, y.param))
+            turned.push((y.effect, y.param))
+        } }
+        assert c.macros.is_empty() == (i < FIRST_JOB) && c.macros.len() <= 3 && c.macros.len() != 1
         if c.group == "Main" { assert c.effects[c.effects.len() - 1].kind == LIMITER && c.effects[c.effects.len() - 1].values[LIMIT_CEILING] <= -1.0 }
     }
     assert place + 1 == CHAIN_GROUPS.len() && chain(CHAIN_COUNT).is_none()
+}
+
+test "the jobs stand in their groups, at most eight in each" {
+    for i in 0..CHAIN_JOBS.len() { assert chain(FIRST_JOB + i.to_u32()) is .Some(c) && c.name == CHAIN_JOBS[i].name }
+    for group in CHAIN_GROUPS {
+        let count = 0u32
+        for i in 0..CHAIN_COUNT { if chain(i) is .Some(c) && c.group == group { count += 1 } }
+        assert count >= 2 && count <= 8
+    }
 }
