@@ -12,6 +12,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   are calculated, and come from Bloodsynth by The Emonad Foundation. Read more in [Choose an instrument](instruments.md).
 - **Add sung voices without words.** Open **Sounds** for forty single notes and twenty phrases that follow the tempo and the key.
   Read more in [Files](files.md).
+- **Keep one star for each sound.** Open [My sounds…](app) and choose **Favourites** to see
+  sounds you starred there or in the finder. [Saving and sharing sounds](sound.md)
 - **Find your own sounds by star, group or search words.** Open [My sounds…](app), pick a sound and
   choose **Rename** to add details. Drag a sound from the Sounds list to a track or launcher column.
   [Save your own sounds](sound.md)
