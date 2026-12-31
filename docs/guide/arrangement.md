@@ -113,7 +113,10 @@ Select one or more audio clips, right-click and choose **Time › Cut out pauses
 
 - Adjust **Threshold** and **Shortest pause** to find the gaps, and **Before** and **After** to leave a little room around each phrase.
 - Turn on **Close the gaps** to pack spoken words back-to-back from the start of the clip.
-- With several clips selected, turn on **Cut at the same places** to cut them together on the timeline.
+- With several clips selected, **Cut at the same places** cuts them together, and only where all are silent. It turns on by itself for
+  clips on different tracks that sound at the same time, so that two voices stay in step when you close the gaps.
+- To keep a short pause between phrases instead of none, set **Before** and **After** to half of it each.
+- To take out breaths too, raise **Threshold** until they are dimmed.
 
 Press **Cut out pauses** to remove the silence with short fades, or **Split only** to keep every piece in place. One **Undo** restores the original clips.
 If a recording cannot be read, the panel says so and goes by the picture of the waveform instead.
@@ -256,6 +259,7 @@ start of the first clip. With selected time, only the clips in it are cut.
   then select where the other stretch begins and choose **Swap** again. Both get the length of the first.
 - **Fill the selected time** repeats the clip before it on every selected track, up to the end of the selection.
 - **To the start of the next bar** moves the chosen clips together, so that the first begins there.
+- **To the start marker** moves them to the marker, also between two grid lines, such as a frame of a [video](files.md).
 
 As when you drag, a clip replaces what lies where it lands. All of this is in the search too (**Ctrl+K**), and you can give each
 line a key of its own under **Preferences › Keyboard**.
@@ -264,7 +268,7 @@ line a key of its own under **Preferences › Keyboard**.
 
 You have eight good bars and no song? Drag across them on all the tracks they use, or select their clips. Right-click and choose
 **Edit › Make a song from this…**. It takes 4 to 32 bars. In the [clip launcher](launcher.md), right-click a cell and choose
-**Row and track › Make a song from this…** to use its whole row.
+**Use elsewhere › Make a song from this…** to use its whole row.
 
 1. Choose one of the six plans at the top, such as **Pop, 3 minutes** or **Short video, 30 s**. The length fits your tempo in whole
    bars, and the line at the bottom says how long the song will be.
@@ -305,6 +309,8 @@ boundaries with the music.
   the selection.
 - **Time › Remove this time** cuts out the section and pulls later music back to close
   the gap.
+- **Shift+Delete** does the same and also works with clips selected. Use it to take an
+  answer out of a conversation: every voice stays in step.
 - **Time › Repeat this time** inserts a copy after the section and moves later music
   along to make room.
 
@@ -342,6 +348,7 @@ Right-click the clip and look under **Sound**, **Edit audio**, **Takes**, **Time
 | --- | --- |
 | **Clean up…** | Takes out **Noise**, **Hum** or **Clicks**, makes pauses silent with **Silence**, or rebuilds clipped **Peaks**. Choose **Less room** to soften reflections after words. Start at 70% strength, compare before and after, then use **Hear what was removed**. If you hear the ends of words, lower **Strength**. At 0% the sound is unchanged. For noise you can drag over a place that holds nothing else. |
 | **Remove a sound…** | Takes one cough, chair or phone out of a good take. See **Remove a sound from a take** below. |
+| **Draw the wave…** | Repairs one click by hand, sample by sample. See [Repair a click by drawing](sound.md). |
 | **Tidy a voice…** | Turns down pops, breaths and mouth clicks. See **Tidy a voice** below. |
 | **Cover a word…** | Puts silence, a tone or something else over words that must not be heard. See **Cover a word** below. |
 | **Correct pitch…** | Brings a sung line in tune. See [Mixing](mixing.md). |
@@ -527,14 +534,14 @@ Select the tracks with Shift or Ctrl, right-click one of them and choose **Track
 joins the tracks inside. A thin line beside the colour of the headers shows which tracks belong together.
 
 Click a clip and those at the same place on the other tracks are selected too. Moving, trimming, splitting, fading, copying,
-deleting, sliding the sound inside and choosing takes then change all of them alike, so the microphones stay in time with
+deleting, sliding the sound inside, and choosing or deleting takes then change all of them alike, so the microphones stay in time with
 each other. A track without a clip there stays as it is. Volume, pan and effects remain separate.
 
 To change one clip alone, hold **Alt** while you press it. The same entry takes the tracks apart again.
 
 To tighten the playing, choose **Tracks together › Find hits here** on the tracks that show the hits best, such as the kick and
-the snare. Then select a clip, press **Ctrl+K** and choose **Put hits on the grid 50%** or **100%**. All tracks are cut at the
-same moments and moved by the same amount. Nothing is stretched, because that would change each recording in its own way. A
+the snare. Then choose **Tracks together › Put hits on the grid** in the menu of one of them or of their group. To do it to one clip, or
+only half way, select the clip, press **Ctrl+K** and choose **Put hits on the grid 50%** or **100%**. All tracks are cut at the same moments and moved by the same amount. Nothing is stretched, because that would change each recording in its own way. A
 short gap is filled with the sound from just before the next hit. **Beats… › Straighten** works the same way for a whole take.
 The recordings need to be near the tempo of the song: otherwise choose **Use this tempo** first.
 

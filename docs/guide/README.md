@@ -166,6 +166,18 @@ A striped edge marks a missing recording.
 | Rehearse a part at a slower speed | [Practise along with a song](practice.md) |
 | Work faster | [Keyboard and mouse shortcuts](shortcuts.md) |
 
+## When something went wrong
+
+Click **?** at the top right, then **Something went wrong…**, or open [Something went wrong…](app) here. You get a text with
+the version, your browser and system, the size of the song in numbers, the kinds of effects and instruments, and the last
+errors, messages and steps. After a crash, Bloodline offers it once when it starts again.
+
+Bloodline sends nothing by itself. The names of songs, tracks, clips, files, folders, devices and plugins, your words,
+your notes and what you typed are left out: **…** stands in their place. Read the text before you hand it on, and change what you like.
+
+Write above the line what happened and what you expected. Then choose **Copy** or **Save as a file**, and paste the text into a
+new issue of the public repository **mkecasewire/bloodline-daw** on GitHub, under **Issues › New issue**. Everybody can read it there.
+
 ## What does not work yet
 
 - Your songs live in this browser only. [Back them up](storage.md) to a file.

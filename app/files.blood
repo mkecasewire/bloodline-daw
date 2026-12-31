@@ -229,7 +229,7 @@ priv fn draw_player(mut v: ui.View<Msg>, m: Model) {
                         for i in 0..160u64 {
                             let top = 11.0 * std.f64.max(0.0, peaks[i].max.to_f64())
                             let low = 11.0 * std.f64.max(0.0, -peaks[i].min.to_f64())
-                            block(mut v, i.to_f64(), 11.5 - top, 1.0, 1.0 + top + low, rgb(DARK))
+                            block(mut v, i.to_f64(), 11.5 - top, 1.0, 1.0 + top + low, rgb(WAVE))
                         }
                     }
                     let x = std.f64.min(159.0, p.position / s.seconds() * 160.0)

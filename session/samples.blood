@@ -34,6 +34,8 @@ pub struct Sample {
     pub bpm: f64
     /// The beats that a person corrected in it, in parts that are in order and do not overlap.
     pub beats: Vec<BeatPart> = []
+    /// Whether the app made it as a click for the band; see `band_clicks.blood`.
+    pub click: bool = false
     /// What it was made from, if places in it are covered.
     priv covers: Option<Covers> = .None
     priv fed: u64

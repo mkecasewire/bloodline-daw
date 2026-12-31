@@ -5,9 +5,9 @@
 namespace notefx
 
 /// A line begins anew after a pause of this many beats.
-priv const CANON_PAUSE: f64 = 2.0
+pub const CANON_PAUSE: f64 = 2.0
 /// A voice that is half as fast takes so many beats of a line, or it would fall behind without end.
-priv const CANON_HALF: f64 = 32.0
+pub const CANON_HALF: f64 = 32.0
 
 /// The line that the voices follow: when it began and on which key, and when the last key went up.
 @derive(Copy)

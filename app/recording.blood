@@ -415,17 +415,18 @@ pub fn Model.take(mut m: Model, samples: [u32], offset: f64, pass: f64, takes: u
 }
 
 /// Places the recordings that a crash or a reload cut off on new tracks, from second `at` of the song; see `app_rescue`.
-pub fn Model.rescue(mut m: Model, samples: [u32], at: f64, offset: f64, pass: f64, takes: u32, take: u32) -> bool {
+pub fn Model.rescue(mut m: Model, samples: [u32], at: f64, offset: f64, pass: f64, takes: u32, take: u32, idea: u32 = 0) -> bool {
     if !at.is_finite() || !offset.is_finite() || !pass.is_finite() || takes == 0 || take >= takes || m.taking() { return false }
     let rounds: Option<session.Takes> = if takes > 1 { .Some(session.Takes { count: takes, take, pass }) } else { .None }
     m.cancel_drag()
-    let made = m.song.rescue_takes(samples, session.seconds_to_beats(at, m.bpm()), offset, rounds)
+    let made = m.song.rescue_takes(samples, session.seconds_to_beats(at, m.bpm()), offset, rounds, if m.is_idea_track(idea) { idea } else { 0 })
     if made.is_empty() { return false }
     let id = made[0]
     m.picked = made
     m.range = .None
     m.on_track = false
     if m.song.clip(id) is .Some(c) { m.track = .Some(c.track) }
+    m.prune()
     m.reveal_picked()
     m.stale = true
     true
@@ -621,7 +622,15 @@ priv fn draw_commands(mut v: ui.View<Msg>, m: Model) {
             draw_between(mut v, m, 130.0)
         }
         if m.song.adds_notes() { draw_erase(mut v, m, w) } else { draw_keep(mut v, m, w) }
-        button(mut v, "close", "Close panel", .Plain, w, 24.0, false, Msg.CloseRecorder)
+        // What was recorded round the loop is selected afterwards, and its takes are the next thing to look at.
+        let takes = if m.taking() { Option<u32>.None } else { m.takes_track() }
+        v.row("end", ui.Box { h: px(24.0), gap: 5.0 }) { mut v =>
+            if takes is .Some(track) {
+                let label = if m.shows_takes(track) { "Hide takes" } else { "Show ${m.take_count(track)} takes" }
+                button(mut v, "takes", label, .Plain, w - 135.0, 24.0, false, Msg.Takes { msg: .Show { track } })
+            }
+            button(mut v, "close", "Close panel", .Plain, if takes.is_some() { 130.0 } else { w }, 24.0, false, Msg.CloseRecorder)
+        }
     }
 }
 

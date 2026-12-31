@@ -70,6 +70,7 @@ priv fn cancel_tool(mut m: Model) {
 
 priv fn check_tool(mut m: Model) {
     if m.tool.clip != 0 && !tool_valid(m) { cancel_tool(mut m) }
+    if !m.deletes_takes() { m.drop_cuts() }
 }
 
 priv fn tool_action(mut m: Model, action: ToolAction) {

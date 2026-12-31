@@ -6,15 +6,28 @@ export async function chooseReturn(rows, { recorder, context, midiOut, delay, se
   if (recorder.recording()) throw Error('Stop recording first')
   const dialog = document.createElement('dialog')
   dialog.setAttribute('aria-labelledby', 'return-title')
-  dialog.style.cssText = 'color:var(--text);background:var(--field);border:1px solid var(--detail-rule);padding:18px;width:min(390px,80vw);font:14px/1.45 system-ui'
+  dialog.id = 'synth-return'
   dialog.innerHTML = `
+    <style>
+      #synth-return { zoom: var(--size, 1); width: min(390px, 80vw); padding: 18px; color: var(--text);
+        background: var(--field); border: 1px solid var(--detail-rule); font: 14px/1.45 system-ui, sans-serif }
+      #synth-return::backdrop { background: #16161630 }
+      #synth-return p { overflow-wrap: anywhere }
+      #synth-return :is(select, button) { border: 1px solid var(--button-edge); border-radius: 0; padding: 5px 9px;
+        color: inherit; background: var(--white); font: inherit }
+      #synth-return button { background: var(--button); cursor: pointer }
+      #synth-return button:hover { background: var(--button-hover) }
+      #synth-return button.primary { background: var(--on); color: var(--white-ink) }
+      #synth-return button:disabled { opacity: .5; cursor: default }
+      #synth-return :focus-visible { outline: 2px solid var(--on-ink); outline-offset: 2px }
+    </style>
     <strong id="return-title">Record the synth</strong>
     <p></p>
     <label>Audio return <select></select></label>
     <p>Keep this page in view while recording. If you leave, you can continue from the last bar line.</p>
     <p role="status"></p>
     <button>Measure delay</button>
-    <div style="display:flex;gap:8px;justify-content:flex-end"><button>Cancel</button><button>Record</button></div>`
+    <div style="display:flex;gap:8px;justify-content:flex-end"><button>Cancel</button><button class="primary">Record</button></div>`
   const select = dialog.querySelector('select')
   const [measure, cancel, start] = dialog.querySelectorAll('button')
   const list = dialog.querySelector('p')

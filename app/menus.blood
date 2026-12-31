@@ -107,6 +107,8 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .ReaperSave => draw_reaper_save(mut v, m)
         .AafSave => draw_aaf_save(mut v, m)
         .LoopPack => draw_loop_pack(mut v, m)
+        .Band => draw_band(mut v, m)
+        .ConvertFiles => draw_convert_files(mut v, m)
         .Reaper => if m.reaper is .Some(x) { draw_reaper(mut v, m, x) }
         .Audacity => if m.audacity is .Some(x) { draw_audacity(mut v, m, x) }
         .Aaf => if m.aaf is .Some(x) { draw_aaf(mut v, m, x) }
@@ -128,6 +130,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .OwnTable => own_table_panel(mut v, m)
         .NoteTones => draw_note_tones(mut v, m)
         .PaintOut => paint_panel(mut v, m)
+        .Pencil => pencil_panel(mut v, m)
         .Voice => voice_panel(mut v, m)
         .Cover => cover_panel(mut v, m)
         .HearNotes => hear_panel(mut v, m)
@@ -146,6 +149,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .StartLevels => draw_start_levels(mut v, m)
         .Room => draw_room(mut v, m)
         .Alike => alike_panel(mut v, m)
+        .Blend => draw_blend(mut v, m)
         .TuneDrums => draw_tune_drums(mut v, m)
         .References => draw_references(mut v, m)
         .Tuning => draw_tuning(mut v, m)
@@ -304,8 +308,10 @@ pub fn shortcut_item(mut v: ui.View<Msg>, label: str, shortcut: str, w: f64, mov
 fn ripple_time(mut m: Model, edit: session.Ripple) {
     let .Some(r) = m.range else { return }
     let frozen = frozen_count(m)
+    let long = m.bpm().between(r.from, r.to)
     if m.song.ripple(edit, r.from, r.to) {
         m.range = .None
+        if edit is .Remove { m.notice = "Removed ${short_number(long, 1)} seconds from every track." }
         if frozen_count(m) < frozen { m.notice = "Frozen tracks that this changed play live again. Freeze them again in their menus." }
     } else {
         m.notice = "Cannot edit time while recording or beyond the project limits."
@@ -441,8 +447,9 @@ priv fn keys_help(mut v: ui.View<Msg>, m: Model) {
                 write(mut v, rows[i].0, x, y, keys - 2.0, 14.0, TEXT, ui.Font.sized(size, ui.FACE_SEMIBOLD))
                 write(mut v, rows[i].1, x + keys, y, wide - keys - 8.0, 14.0, DIM_TEXT, ui.Font.sized(size, 0))
             }
-            let pad = ui.Insets { left: (3.0 * wide - 220.0).to_f32(), top: (height - 34.0).to_f32(), right: 0.0, bottom: 0.0 }
+            let pad = ui.Insets { left: (3.0 * wide - 394.0).to_f32(), top: (height - 34.0).to_f32(), right: 0.0, bottom: 0.0 }
             v.col("place", ui.Box { h: .Fill, pad }) { mut v => v.row("row", ui.Box { h: px(24.0), gap: 8.0 }) { mut v =>
+                button(mut v, "fault", "Something went wrong…", .Plain, 166.0, 24.0, false, Msg.TellFault)
                 button(mut v, "change", "Change the keys…", .Plain, 134.0, 24.0, false, Msg.Preferences { page: .Keyboard })
                 button(mut v, "close", "Close", .Plain, 74.0, 24.0, false, Msg.Escape)
             } }
