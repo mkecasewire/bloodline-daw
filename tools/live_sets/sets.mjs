@@ -181,7 +181,7 @@ const KINDS = {
   // One note that slides up and down while it is pressed, and the same behind an effect on notes, which cannot pass that on. In Live 11 and 12.
   'slide and pressure': (x) => {
     const list = (note, cc, points) => `<PerNoteEventList Id="${x.id()}" NoteId="${note}" CC="${cc}"><Events>${all(points, ([time, value]) => `<PerNoteEvent TimeOffset="${time}" Value="${value}" />`)}</Events></PerNoteEventList>`
-    const store = x.old ? '' : `<PerNoteEventStore><EventLists>${list(9, 74, [[0, 64], [1, 127], [2, 0]])}${list(9, -1, [[0, 0], [2, 127]])}${list(9, -2, [[0, 0], [1, 2048]])}</EventLists></PerNoteEventStore>`
+    const store = `<PerNoteEventStore><EventLists>${list(9, 74, [[0, 64], [1, 127], [2, 0]])}${list(9, -1, [[0, 0], [2, 127]])}${list(9, -2, [[0, 0], [1, 2048]])}</EventLists></PerNoteEventStore>`
     const clips = () => x.notes([0, 4], [0, 4], [[60, 0, 1, 100, ' NoteId="8"'], [64, 1, 2, 100, ' NoteId="9"']]).replace('</KeyTracks>', `</KeyTracks>${store}`)
     return x.set(x.strip('MidiTrack', { clips: clips(), devices: x.device('UltraAnalog') }) + x.strip('MidiTrack', { clips: clips(), devices: x.device('MidiChord') + x.device('UltraAnalog') }))
   },
@@ -196,7 +196,10 @@ const KINDS = {
   'an empty song': (x) => x.set(''),
 }
 
-/** Every kind in the form of every version, as `{ name, xml }`. */
+// What only newer versions can do, with the first of them.
+const SINCE = { 'slide and pressure': 11 }
+
+/** Every kind in the form of every version that has it, as `{ name, xml }`. */
 export function* madeUpSets() {
-  for (const version of [9, 10, 11, 12]) for (const [kind, make] of Object.entries(KINDS)) yield { name: `Live ${version}, ${kind}`, xml: make(new Live(version)) }
+  for (const version of [9, 10, 11, 12]) for (const [kind, make] of Object.entries(KINDS)) if (version >= (SINCE[kind] ?? 0)) yield { name: `Live ${version}, ${kind}`, xml: make(new Live(version)) }
 }
