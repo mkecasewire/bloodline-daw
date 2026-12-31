@@ -1,4 +1,4 @@
-// CLAP plugins for testing the companion. On a Mac they have no window. "Rude CLAP" multiplies the sound by its first setting, which goes from 0 to 2.
+// CLAP plugins for testing the companion. On a Mac nobody presses its window, so that turns its knob by itself once it is drawn. "Rude CLAP" multiplies the sound by its first setting, which goes from 0 to 2.
 // It misbehaves when its settings hold one of these words: "crash" and "hang" at the next audio, "edit" soon after it reads them, "save" on
 // writing settings, "fault" and "stall" are a wrong address and no end there, "refuse" on reading them, "late" gives it a delay of 64 frames, and "turned" makes it list its settings backwards.
 // Its setting Mode makes it take its second input away (1), or say the tempo and the beat within the bar (2).
@@ -7,7 +7,9 @@
 #include <clap/clap.h>
 #ifdef _WIN32
 #include <windows.h>
-#elif !defined(__APPLE__)
+#elif defined(__APPLE__)
+#import <Cocoa/Cocoa.h>
+#else
 #include <X11/Xlib.h>
 #endif
 #include <algorithm>
@@ -46,7 +48,9 @@ struct Rude {
 
 #ifdef _WIN32
 	HWND inside {nullptr};
-#elif !defined(__APPLE__)
+#elif defined(__APPLE__)
+	NSView* inside {nil};
+#else
 	Display* display {nullptr};
 	::Window inside {0};
 	clap_id timer {CLAP_INVALID_ID};
@@ -189,6 +193,29 @@ const clap_plugin_state_t state {
 		return it.word != "refuse";
 	}};
 
+#ifdef __APPLE__
+} // namespace
+@interface RudeClapView : NSView
+@property (nonatomic) Rude* owner;
+@property (nonatomic) bool pressed;
+@end
+@implementation RudeClapView
+- (void)drawRect:(NSRect)dirty {
+	[NSColor.systemTealColor setFill];
+	NSRectFill (NSMakeRect (0, 0, 420, 100));
+	dispatch_async (dispatch_get_main_queue (), ^{
+		if (!self.owner || self.pressed) return;
+		self.pressed = true;
+		self.owner->press (105);
+		dispatch_after (dispatch_time (DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC), dispatch_get_main_queue (), ^{
+			if (self.owner) self.owner->let_go ();
+		});
+	});
+}
+@end
+namespace {
+#endif
+
 #ifdef _WIN32
 LRESULT CALLBACK message (HWND hwnd, UINT kind, WPARAM first, LPARAM second) {
 	auto* it = reinterpret_cast<Rude*> (GetWindowLongPtrW (hwnd, GWLP_USERDATA));
@@ -220,10 +247,20 @@ bool attach (Rude& it, const clap_window_t* parent) {
 	return it.inside != nullptr;
 }
 #elif defined(__APPLE__)
-const char* const WINDOW = "";
-bool begin (Rude&) { return false; }
-void end (Rude&) {}
-bool attach (Rude&, const clap_window_t*) { return false; }
+const char* const WINDOW = CLAP_WINDOW_API_COCOA;
+bool begin (Rude&) { return true; }
+void end (Rude& it) {
+	((RudeClapView*) it.inside).owner = nullptr;
+	[it.inside removeFromSuperview];
+	it.inside = nil;
+}
+bool attach (Rude& it, const clap_window_t* parent) {
+	auto* view = [[RudeClapView alloc] initWithFrame:NSMakeRect (0, 0, 420, 200)];
+	view.owner = &it;
+	it.inside = view;
+	[(__bridge NSView*) parent->cocoa addSubview:view];
+	return true;
+}
 #else
 const char* const WINDOW = CLAP_WINDOW_API_X11;
 const clap_plugin_timer_support_t timers {[] (const clap_plugin_t* p, clap_id) {
