@@ -1,0 +1,280 @@
+/// Adapted from Drip Synth, https://github.com/jondot/dripsynth at commit 04e031d.
+/// MIT License, Copyright (c) 2026 Dotan J. Nahum. See LICENSE in this folder.
+///
+/// Motion: more slow waves and envelopes, and what they move. There is one set for the whole
+/// synth and not one per note, so a chord moves together, like a hand on a knob would.
+namespace drip
+
+pub const WAVES: u64 = 3
+
+pub const ENVELOPES: u64 = 2
+
+pub const SLOTS: u64 = 12
+
+/// Where things sit among the deep values. A wave: shape, speed, beat, fade, restart, once.
+const M_WAVE: u64 = 192
+
+/// An envelope: attack, hold, decay, sustain, release, first key only.
+const M_SHAPE: u64 = 216
+
+/// Two knobs that do nothing by themselves.
+const M_MACRO: u64 = 232
+
+/// A slot: source, target, amount.
+const M_SLOT: u64 = 240
+
+const M_END: u64 = 288
+
+const DICE_STEPS: i32 = 5
+
+/// How long a wave takes when it follows the beat, in sixteenth notes. The first runs free.
+const BEATS: [f32; 15] = [0.0, 128.0, 64.0, 32.0, 16.0, 12.0, 8.0, 6.0, 4.0, 3.0, 2.6666667, 2.0, 1.3333334, 1.0, 0.5]
+
+const FROM_SHAPE: u64 = 4
+
+const FROM_WHEEL: u64 = 8
+
+const ALL_PITCH: i32 = -2
+
+const TARGET_IDS: [i32; 40] = [
+    -1, -2, 0, 72, 1, 4, 5, 6,
+    7, 8, 9, 10, 11, 12, 13, 14,
+    15, 16, 17, 18, 19, 20, 21, 22,
+    23, 24, 25, 70, 71, 66, 63, 64,
+    27, 67, 33, 29, 30, 31, 32, 62,
+]
+
+/// A wave or an envelope rests where it sounds nice, as it does nothing until a slot uses it.
+pub fn motion_rest(id: u64) -> f32 {
+    if id >= M_SLOT { return if id < M_END && (id - M_SLOT) % 4 == 2 { 0.5 } else { 0.0 } }
+    if id >= M_MACRO { return 0.0 }
+    if id >= M_SHAPE {
+        return match (id - M_SHAPE) % 8 {
+            0 => 0.1
+            2 => 0.45
+            3 => 0.3
+            4 => 0.4
+            _ => 0.0
+        }
+    }
+    if (id - M_WAVE) % 8 == 1 { 0.5 } else { 0.0 }
+}
+
+/// From one turn in 50 seconds up to 41 in one.
+fn wave_hz(v: f32) -> f32 { 0.02 * std.f32.exp2(v * 11.0) }
+
+/// Seconds, finer where they are short.
+fn long_time(v: f32) -> f32 { v * v * v * 8.0 }
+
+@derive(Copy)
+pub struct Motion {
+    /// 0 while no slot does anything, so that it costs nothing.
+    on: i32 = 0,
+    /// Whether a slot wants something. `on` stays up a little longer, to come to rest softly.
+    wants: i32 = 0,
+    /// The song in sixteenth notes, which runs on by itself while nothing plays.
+    beat: f64 = 0.0,
+    seen: f64 = 0.0,
+    turn: [f32; 3] = [0.0; 3],
+    round: [i32; 3] = [0; 3],
+    /// Seconds since the first key, for the fade.
+    since: f32 = 0.0,
+    /// Attack, hold, decay, release: 1 to 4. 0 is asleep.
+    stage: [i32; 2] = [0; 2],
+    level: [f32; 2] = [0.0; 2],
+    held_for: [f32; 2] = [0.0; 2],
+    let_go: [f32; 2] = [0.0; 2],
+    vel: f32 = 0.0,
+    key: f32 = 0.0,
+    luck: f32 = 0.0,
+    notes: i32 = 0,
+    /// What the sources say, the first of them the waves.
+    says: [f32; 16] = [0.0; 16],
+    /// What each slot adds, and where.
+    out: [f32; 12] = [0.0; 12],
+    to: [i32; 12] = [0; 12],
+    /// The slots as numbers, looked up when a value moves.
+    from: [i32; 12] = [0; 12],
+    goal: [i32; 12] = [0; 12],
+    much: [f32; 12] = [0.0; 12],
+    /// Semitones for all notes.
+    pitch: f32 = 0.0,
+    /// How loud the last block ended.
+    gain: f32 = 0.0,
+}
+
+/// A number from -1 to 1 that is always the same for the same throw.
+pub fn dice(which: u32, throw: i32) -> f32 {
+    let h = ((throw & 1023).to_u32().wrapping_add(which.wrapping_mul(7919u32)).wrapping_add(1u32)).wrapping_mul(2654435761u32)
+    h = (h ^ (h >> 15u32)).wrapping_mul(2246822519u32)
+    h = h ^ (h >> 13u32)
+    (h >> 8u32).to_f32() / 8388608.0 - 1.0
+}
+
+/// A wave from -1 to 1. `x` is how far it is in this turn, and `round` counts them.
+pub fn wave_at(shape: i32, x: f32, which: u32, round: i32) -> f32 {
+    match shape {
+        0 => sin_turn(x)
+        1 => {
+            let y = x + 0.25
+            1.0 - 4.0 * (y - std.f32.floor(y) - 0.5).abs()
+        }
+        2 => x * 2.0 - 1.0
+        3 => 1.0 - x * 2.0
+        4 => if x < 0.5 { 1.0 } else { -1.0 }
+        DICE_STEPS => dice(which, round)
+        _ => {
+            let a = dice(which, round)
+            a + (dice(which, round + 1) - a) * x * x * (3.0 - 2.0 * x)
+        }
+    }
+}
+
+/// Looks the slots up again after a value moved.
+pub fn Motion.wake(mut m: Motion, deep: [f32; 2208]) {
+    m.wants = 0
+    for i in 0..SLOTS {
+        let at = M_SLOT + i * 4
+        m.from[i] = choice(deep[at], 16)
+        m.goal[i] = choice(deep[at + 1], 40)
+        let a = deep[at + 2] * 2.0 - 1.0
+        // up to two octaves, and fine near the middle
+        m.much[i] = if TARGET_IDS[m.goal[i].to_u64()] == ALL_PITCH { a * a.abs() * 24.0 } else { a }
+        if m.goal[i] > 0 && a != 0.0 { m.wants = 1 }
+    }
+    if m.wants == 1 { m.on = 1 }
+}
+
+/// A key went down.
+pub fn Motion.press(mut m: Motion, deep: [f32; 2208], note: i32, vel: f32, first: bool) {
+    m.vel = vel
+    m.key = std.f32.clamp((note - 60).to_f32() / 36.0, -1.0, 1.0)
+    m.notes = (m.notes + 1) & 1023
+    m.luck = dice(9u32, m.notes)
+    if first { m.since = 0.0 }
+    for k in 0..WAVES {
+        let at = M_WAVE + k * 8
+        if deep[at + 4] >= 0.5 || deep[at + 5] >= 0.5 {
+            m.turn[k] = 0.0
+            m.round[k] = 0
+        }
+    }
+    for k in 0..ENVELOPES { if first || deep[M_SHAPE + k * 8 + 5] < 0.5 { m.stage[k] = 1 } }
+}
+
+fn Motion.run_wave(mut m: Motion, deep: [f32; 2208], k: u64, dt: f32, bpm: f32) {
+    let at = M_WAVE + k * 8
+    let beats = BEATS[choice(deep[at + 2], 15).to_u64()]
+    let once = deep[at + 5] >= 0.5
+    if beats > 0.0 && !once && deep[at + 4] < 0.5 {
+        // it is where the song is
+        let x = m.beat / beats.to_f64()
+        let whole = std.f64.floor(x)
+        m.turn[k] = std.f32.min((x - whole).to_f32(), 0.99999)
+        m.round[k] = (whole.to_i64() & 1023).to_i32()
+    } else {
+        m.turn[k] += dt * (if beats > 0.0 { bpm / 15.0 / beats } else { wave_hz(deep[at + 1]) })
+        if m.turn[k] >= 1.0 {
+            if once {
+                m.turn[k] = 1.0
+            } else {
+                m.turn[k] -= std.f32.floor(m.turn[k])
+                m.round[k] = (m.round[k] + 1) & 1023
+            }
+        }
+    }
+    let v = wave_at(choice(deep[at], 7), m.turn[k], k.to_u32(), m.round[k])
+    let fade = long_time(deep[at + 3])
+    m.says[k] = if m.since < fade { v * m.since / fade } else { v }
+}
+
+fn Motion.run_shape(mut m: Motion, deep: [f32; 2208], k: u64, dt: f32, held: bool) {
+    let at = M_SHAPE + k * 8
+    if !held && m.stage[k] > 0 && m.stage[k] < 4 { m.stage[k] = 4 }
+    if m.stage[k] == 1 {
+        m.level[k] += dt / (0.001 + long_time(deep[at]))
+        if m.level[k] >= 1.0 {
+            m.level[k] = 1.0
+            m.held_for[k] = 0.0
+            m.stage[k] = 2
+        }
+    } else if m.stage[k] == 2 {
+        m.held_for[k] += dt
+        if m.held_for[k] >= long_time(deep[at + 1]) { m.stage[k] = 3 }
+    } else if m.stage[k] >= 3 {
+        let rest = if m.stage[k] == 3 { deep[at + 3] } else { 0.0 }
+        let time = 0.002 + long_time(if m.stage[k] == 3 { deep[at + 2] } else { deep[at + 4] })
+        m.level[k] += (rest - m.level[k]) * (1.0 - std.f32.exp2(-dt * 6.0 / time))
+        if m.stage[k] == 4 && m.level[k] < 0.0001 {
+            m.level[k] = 0.0
+            m.stage[k] = 0
+        }
+    }
+    m.says[FROM_SHAPE + k] = m.level[k]
+}
+
+/// Moves everything on, and adds it to the knobs. The other sources are in `says` by now.
+pub fn Motion.step(mut m: Motion, deep: [f32; 2208], mut live: [f32; 74], dt: f32, bpm: f32, held: bool) {
+    m.since += dt
+    for k in 0..WAVES { m.run_wave(deep, k, dt, bpm) }
+    for k in 0..ENVELOPES { m.run_shape(deep, k, dt, held) }
+    let busy = m.wants == 1
+    m.pitch = 0.0
+    for i in 0..SLOTS {
+        // a slot that goes elsewhere lets go of its old knob first, and a jump takes a millisecond
+        let same = m.to[i] == m.goal[i]
+        let aim = if same && m.goal[i] > 0 { m.says[m.from[i].to_u64()] * m.much[i] } else { 0.0 }
+        m.out[i] += (aim - m.out[i]) * 0.3
+        if !same || m.goal[i] == 0 {
+            if m.out[i].abs() < 0.001 {
+                m.out[i] = 0.0
+                m.to[i] = m.goal[i]
+            } else {
+                busy = true
+            }
+        }
+        if m.out[i].abs() > 0.0005 { busy = true }
+        let id = TARGET_IDS[m.to[i].to_u64()]
+        if id == ALL_PITCH { m.pitch += m.out[i] } else if id >= 0 { live[id.to_u64()] += m.out[i] }
+    }
+    for i in 0..SLOTS {
+        let id = TARGET_IDS[m.to[i].to_u64()]
+        if id >= 0 { live[id.to_u64()] = std.f32.clamp(live[id.to_u64()], 0.0, 1.0) }
+    }
+    if !busy {
+        m.on = 0
+        m.pitch = 0.0
+        for i in 0..SLOTS { m.out[i] = 0.0 }
+    }
+}
+
+/// A key went down. `first` tells whether no other was held.
+fn Engine.motion_key(mut e: Engine, note: i32, vel: f32, first: bool) { e.motion.press(e.deep, note, vel, first) }
+
+/// Adds the movement to `e.live`, which starts out as a copy of `e.now`.
+fn Engine.move_knobs(mut e: Engine, dt: f32) {
+    if e.motion.on == 0 { return }
+    // a host tells the time once in a while, and in between it runs on
+    if e.beat != e.motion.seen {
+        e.motion.beat = e.beat
+        e.motion.seen = e.beat
+    } else {
+        e.motion.beat += (dt * e.bpm() / 15.0).to_f64()
+    }
+    let held = false
+    for i in 0..VOICES { if e.voices[i].active == 1 && e.voices[i].held == 1 { held = true } }
+    // drums are hit and never held, so there an envelope runs until it has rung out
+    if choice(e.target[P_KIT], KIT_COUNT + 1) > 0 { held = true }
+    e.motion.says[3] = sin_turn(e.lfo)
+    e.motion.says[6] = e.deep[M_MACRO]
+    e.motion.says[7] = e.deep[M_MACRO + 1]
+    e.motion.says[FROM_WHEEL] = e.play[0]
+    e.motion.says[9] = e.play[1]
+    e.motion.says[10] = std.f32.clamp(e.bend * 0.5, -1.0, 1.0)
+    e.motion.says[11] = e.play[2]
+    e.motion.says[12] = e.motion.vel
+    e.motion.says[13] = e.motion.key
+    e.motion.says[14] = e.motion.luck
+    e.motion.says[15] = std.num.max(e.step, 0).to_f32() / 15.0
+    e.motion.step(e.deep, mut e.live, dt, e.bpm(), held)
+}
