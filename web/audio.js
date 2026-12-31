@@ -187,6 +187,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   // What the Meters panel shows, and how the person listens.
   let views = []
   let ears = 0
+  // The bands that even out the room, or null.
+  let room = null
   // The recorder's node, and what of the song it gets.
   let songTo = null
   let outlets = null
@@ -330,6 +332,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     if (showLoad) port.postMessage({ type: 'showLoad', on: true })
     if (views.length) port.postMessage({ type: 'view', sources: views })
     if (ears) port.postMessage({ type: 'ears', way: ears })
+    if (room) port.postMessage({ type: 'evenOut', sides: room })
     if (hearing.length) port.postMessage({ type: 'hear', inputs: hearing })
     if (reach.length) port.postMessage({ type: 'reach', list: reach })
     if (turning) port.postMessage(turning)
@@ -725,6 +728,12 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     listenAs(way) {
       ears = way
       port?.postMessage({ type: 'ears', way })
+    },
+
+    /** Evens out the room for the ears, with the bands of `roomBands`, or not at all for null. As `listenAs`, it changes no export or recording. */
+    evenOut(sides) {
+      room = sides
+      port?.postMessage({ type: 'evenOut', sides })
     },
 
     /** Replaces the arrangement and loads the samples it is the first to use. */

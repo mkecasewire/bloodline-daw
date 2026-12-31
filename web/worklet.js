@@ -1,5 +1,6 @@
 // The audio thread: runs engine.wasm and reports position and meters.
 import { createEars } from './ears.js'
+import { createEvener } from './room.js'
 import { Engine } from './engine.js'
 import { HeardInputs } from './heard-inputs.js'
 import { createLayerChains } from './layer-chains.js'
@@ -40,6 +41,7 @@ class Player extends AudioWorkletProcessor {
     // How many sources the Meters panel looks at, and how the person listens.
     this.views = 0
     this.ears = createEars(sampleRate)
+    this.room = createEvener(sampleRate)
     this.load = createLoad(sampleRate)
     this.showLoad = false
     // How much gives way because the computer is too slow. It goes back to 0 only at rest, so it cannot flutter.
@@ -145,6 +147,9 @@ class Player extends AudioWorkletProcessor {
         return
       case 'ears':
         this.ears.set(message.way)
+        return
+      case 'evenOut':
+        this.room.set(message.sides)
         return
       case 'hear':
         this.heard.set(message.inputs)
@@ -494,6 +499,7 @@ class Player extends AudioWorkletProcessor {
       for (const bus of this.buses.values()) bus.after(this.engine, left.length)
       this.reference?.apply(left, right, position, this.engine.x.bl_playing(this.engine.handle))
       this.ears.apply(left, right)
+      this.room.apply(left, right)
       if (this.incoming.length) this.takeIn()
       this.elapsed += left.length
       // Once stopped, one last report shows the meters at zero and then the page can rest.

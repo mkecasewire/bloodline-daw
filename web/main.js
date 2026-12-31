@@ -98,6 +98,7 @@ import { holdsInstrument, loadSampled, openZip, readInstrument } from './sampled
 import { pluginNames as pickerNames, pluginTags } from './plugin-tags.js'
 import { createPhrase } from './phrase.js'
 import { readScore } from './score.js'
+import { roomBands, roomState } from './room.js'
 import { openSettings } from './settings.js'
 import { askToKeep, nearlyFull, total } from './song-space.js'
 import { openTrackViews } from './track-views.js'
@@ -275,6 +276,7 @@ const EFFECT = {
   album: 261,
   songMix: 360,
   micCheck: 271,
+  room: 378,
   catchIdea: 309,
   video: 80,
   drumSteps: 121,
@@ -1590,6 +1592,7 @@ try {
   usePluginTags(opened, settings.get('pluginTags'))
   // Controls are explained until somebody turns that off.
   opened.exports.app_explain(opened.handle, settings.get('explain') === false ? 0 : 1)
+  useRoom(settings.get('room'), opened)
   const standIns = settings.get('standIns')
   if (standIns) lend(opened.exports, [new TextEncoder().encode(JSON.stringify(standIns))], (ptr, length) => opened.exports.app_use_stand_ins(opened.handle, ptr, length))
   const clicks = settings.get('clicks')
@@ -2048,6 +2051,8 @@ function perform(effect, argument) {
     case EFFECT.drumSteps: return steps.open(argument)
     case EFFECT.micCheck: return settle(import('./mic-check.js').then(({ openMicCheck }) =>
       openMicCheck(audio.context(), recorder, argument, inputRoutes().find(route => route.track === argument), inputName, runCommand)))
+    case EFFECT.room: return argument ? useRoom({ ...settings.get('room'), on: argument === 2 }) : settle(import('./room-check.js').then(({ openRoomCheck }) =>
+      openRoomCheck({ context: audio.context(), room: settings.get('room'), inputId: inputSettings().id, onChange: useRoom })))
     case EFFECT.tuner: return settle(import('./tuner-panel.js').then(({ openTuner }) => openTuner(audio.context(), settings)))
     case EFFECT.album: return openAlbum({ store, context: audio.context(), withHiddenApp, loadInto, x: ui.exports, loadEngine, download })
     case EFFECT.songMix: return openSongMix({
@@ -3023,6 +3028,14 @@ async function openInput(wanted) {
   const names = new TextEncoder().encode(inputs.map((one) => one.label.replaceAll('\n', ' ')).join('\n'))
   lend(ui.exports, [names], (ptr, length) => ui.exports.app_inputs(ui.handle, ptr, length, Math.max(0, used)))
   inputState(state, channels)
+}
+
+/** Keeps what was measured of the room on this computer, and evens it out for the ears if that is on. */
+function useRoom(room, app = ui) {
+  if (room !== settings.get('room')) settings.set('room', room)
+  audio.evenOut(roomBands(room))
+  app.exports.app_room(app.handle, roomState(room))
+  app.wake()
 }
 
 /** Hands the choices for the metronome to the engine and keeps them. */
