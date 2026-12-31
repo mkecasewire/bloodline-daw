@@ -67,11 +67,11 @@ test "normalise asks for its target and starts again when it changes" {
     let r = sound_rig()
     press_on(mut r, "Normalise…", 0)
     assert r.m.menu is .Normalise && job_request(r.m).contains("\"loudness\":false,\"target\":-1")
-    press_on(mut r, "−", 0)
+    press_on(mut r, "Target down", 0)
     assert job_request(r.m).contains("\"loudness\":false,\"target\":-2")
     press_on(mut r, "Loudness", 0)
     r.m.effects.clear()
-    press_on(mut r, "+", 0)
+    press_on(mut r, "Target up", 0)
     assert r.m.menu is .Normalise && job_request(r.m).contains("\"loudness\":true,\"target\":-13")
     assert r.m.effects == [(68, 0.0), (67, 0.0)]
     job_progress(mut r.m, 1.0)

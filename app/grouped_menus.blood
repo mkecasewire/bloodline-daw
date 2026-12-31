@@ -139,7 +139,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "Edit", "Copy to launcher", "Copy to launcher")
     (.Clip, "Edit", "Copy linked to launcher", "Copy linked to launcher")
     (.Clip, "Edit", "Make a song from this…", "Make a song from this…")
-    (.Clip, "Edit", "Select all clips", "Select all clips")
+    (.Clip, "Edit", "Put into a box", "Put clips into a box, or take it away")
     (.Clip, "Sound", "Effect…", "Effect on the clip…")
     (.Clip, "Sound", "Clean up…", "Clean up the clip…")
     (.Clip, "Sound", "Even out…", "Even out…")
@@ -377,7 +377,8 @@ priv fn clip_entry(m: Model, mut e: Entry) {
         else { e.on = !ids.view_of().any({ id => m.song.clip(id) is .Some(c) && c.stretch_mode != mode }) }
     }
     match e.label {
-        "Rename" => if count != 1 { e.why = "Select one clip first." }
+        "Rename" => if count != 1 && m.picked_box().is_none() { e.why = "Select one clip first." }
+        "Put into a box" => if m.picked_box().is_some() { e.label = "Take the box away" } else if count < 2 { e.why = "Select two or more clips first." }
         "Make independent" => if e.why.is_empty() && !m.has_link(if m.range is .Some(r) { m.linked_in(r) } else { m.picked.clone() }) { e.why = "Select a clip with linked copies first." }
         "Join" => if count != 2 { e.why = "Select two clips first." }
         "Crossfade" => if !m.touch_picked() { e.why = "Select two clips that touch first." } else if m.blends_picked() { e.label = "Remove crossfade" }

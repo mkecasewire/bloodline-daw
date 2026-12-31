@@ -417,6 +417,7 @@ In a narrow window the pictures go first, then some of the numbers. All settings
 | **Vowels** | Make a synth, a bass or a drum say "ah" or "yoy", by hand, in time with the song or by its loudness. |
 | **Doubler** | Add two to eight more takes of a voice or guitar, each a little late, out of tune and wandering by itself. Nothing vanishes in mono. |
 | **Make room** | Let a voice through: turn down only the frequencies that another track has at that moment. |
+| **Phase fit** | Bring two recordings of one sound together, such as a bass from its cable and from its amp, so that they do not cancel. |
 | **Clipper** | Cut off drum peaks cleanly at the **Ceiling** with a hard or soft **Knee**, 4x or 8x **Oversampling**, a **True peak** option and **Hear cut** to audition what is removed. |
 | **Volume shape** | Pump, chop or swell in time with the song along a curve, without a second track. |
 | **Harshness** | Turn down whistling and ringing in voices, cymbals and guitars, only while it is there. |
@@ -427,6 +428,7 @@ In a narrow window the pictures go first, then some of the numbers. All settings
 | **Freeze and blur** | Hold a moment of the sound, smear it, or keep only its strongest tones. |
 | **Split** | Send the sound through two to four branches side by side, each with effects of its own. More below. |
 | **Channel strip** | Do what most tracks need in one place: low cut, gate, compressor, tone, warmth and level. |
+| **Amp capture** | Play a guitar or bass through a capture of a real amp or pedal, from a `.nam` file. Find it under **More**. |
 | **Glue** | Hold drums, voices or the whole mix together. It turns loud moments down slowly and gently. |
 
 **Split** divides the sound and adds it up again behind its last branch. Choose under **Split by** what each branch gets: the whole
@@ -720,6 +722,29 @@ and only while it has them.
 they are. **Mid only** turns down only what is the same on both sides, so wide guitars stay wide. It works for more than voices: the sound
 **Bass under a kick** makes room for a kick drum.
 
+## Bring a cable and a microphone together
+
+A bass that you record from its cable and from a microphone at the amp often sounds thin when both play. The sound reaches the
+microphone later, and the amp turns low notes differently from high ones, so some waves cancel. **Phase fit** puts that right.
+
+1. Open the **Effects** panel of the earlier track, usually the one from the cable, and add **Phase fit** under **More**.
+2. Press **Fit to…** and choose the other track. The song plays, and Bloodline listens to eight seconds in which both can be heard.
+3. It sets the effect so that both together have the most bass. **Undo** takes that back.
+
+**Both agree** shows how well it fits while the song plays: 0 means that the two cancel, 50 that they have nothing to do with each
+other and 100 that every wave adds up. You can also set it by hand:
+
+- **Upside down** flips the wave. Try it first.
+- **Delay** makes this track later, by up to 10 milliseconds. Sound takes about 2.9 milliseconds for a metre.
+- **Turn** changes low and high notes by different amounts. **Turn at** is the frequency where half of the turn is reached, and
+  **Sharpness** says how narrow a **Full turn** is.
+
+If this track is the later one, Bloodline says so and changes nothing. Put the effect on the other track then. Leave **Mix** at 100 %, as in
+between the sound cancels part of itself.
+
+**Line up** or **Phase fit**? Use **Line up** for whole recordings of the same moment that start at different places: it moves the clips. If
+they lie right but sound thin together, use **Phase fit**, which moves no clip and can treat low and high notes differently.
+
 ## Make a synth speak
 
 A **Vocoder** gives a synth or any other sound the shape of a voice, so that the synth seems to talk or sing.
@@ -862,6 +887,23 @@ Raise **Gain** for more distortion and trim **Output** to compare at the same vo
 to use another speaker effect later in the chain. If you hear hiss between notes,
 turn on **Gate** and raise **Gate level** until the hiss stops. Check that quiet notes
 still ring out.
+
+## Play through a capture of a real amp
+
+A capture is a small file in which somebody taught a computer how one amp or pedal sounds at one position of its knobs. Such files
+end in `.nam`. Many people make them and share them. Bloodline brings none, so check what its maker allows before you use one.
+
+1. Open **Effects**, click **+ Add**, and choose **Amp capture** under **More**.
+2. Drop a `.nam` file on its panel, or click **Choose capture**. Until then the sound passes through.
+3. Turn **Input** until the amp responds to your playing: up for more drive, down for a cleaner sound.
+4. Set **Output** for the level in the mix. Raise **Gate below** if the amp hums between chords.
+
+Many captures hold an amp without its speaker and sound sharp and thin. Then add a **Room** after it, set **Response** to **Recording**
+and choose a recording of a guitar speaker, with **Dry** at 0% and **Wet** at 100%. **Low**, **Middle** and **High** shape the sound after the amp.
+
+The song keeps the capture like a recording, so it comes along when you send the song. An amp has one input: a stereo track becomes
+mono. The effect is under a millisecond late, so you can play through it. If the panel says that a capture is too heavy
+to play live, freeze the track once it sounds right.
 
 ## Control the bass without turning down the whole mix
 

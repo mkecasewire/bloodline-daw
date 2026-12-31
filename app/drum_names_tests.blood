@@ -1,0 +1,88 @@
+/// One way for the names of the drums of every instrument.
+namespace app
+
+// The rows with a name in the open notes, for keys from 35 on.
+priv fn named_rows(m: Model) -> str {
+    let .Some(n) = m.notes else { return "" }
+    std.text.join(["$p ${n.roll.key_name(p)}" for p in 35i32..64 if is_drum(n.roll.key_name(p))], ", ")
+}
+
+priv fn first_instrument(m: Model) -> u32 { if m.song.project().tracks[0].instrument is .Some(d) { d.id } else { 0 } }
+
+priv fn zone_from_to(low: u8, high: u8) -> multisample.Zone { multisample.Zone { key_low: low, key_high: high } }
+
+// An instrument of recordings with these zones, all of them the first sample.
+priv fn sampled_with(mut r: Rig, track: u32, zones: [(u8, u8)]) -> u32 {
+    let words: Vec<f64> = []
+    for (low, high) in zones { for w in multisample.zone_words(zone_from_to(low, high), 48000.0, .None) { words.push(w) } }
+    r.m.song.set_sampled(track, words, [r.m.song.samples()[0].id]) ?? 0
+}
+
+test "kits of every kind name their rows, and a name that somebody typed wins" {
+    let (r, _, _) = two_clips()
+    let track = r.m.song.project().tracks[0].id
+    // A melodic instrument has none, and no steps.
+    assert r.m.song.set_instrument(track, catalog.BLOODSYNTH).is_some()
+    r.redraw()
+    assert named_rows(r.m).is_empty() && r.controls("Steps").is_empty() && !r.m.plays_drums(track)
+    let id = first_instrument(r.m)
+    assert r.m.song.set_device_param(id, catalog.BLOODSYNTH_SOUND, 23.0)
+    r.redraw()
+    // The other keys play the same drum higher or lower.
+    assert named_rows(r.m) == "57 Taiko" && r.controls("Steps").len() == 1 && !r.m.plays_drums(track)
+    for (kind, kick) in [(catalog.DRUMS, "Kick"), (catalog.DRUM_SYNTH, "Kick"), (catalog.ACOUSTIC_KIT, catalog.AK_KEY_NAMES[0].clone())] {
+        let kit = r.m.song.set_instrument(track, kind) ?? 0
+        r.redraw()
+        assert r.m.plays_drums(track) && r.m.names_on_keys(track)[36] == kick && named_rows(r.m).starts_with("36 $kick, ")
+        assert r.m.song.name_keys(kit, [session.KeyName { key: 36, name: "Boom" }])
+        r.redraw()
+        assert r.m.names_on_keys(track)[36] == "Boom" && named_rows(r.m).starts_with("36 Boom, ")
+    }
+    // Own recordings, one on a key.
+    let own = sampled_with(mut r, track, [(40, 40), (42, 42)])
+    r.redraw()
+    assert named_rows(r.m) == "40 loop, 42 loop" && r.m.plays_drums(track) && !r.m.prints_drums(track)
+    assert r.m.song.name_keys(own, [session.KeyName { key: 42, name: "Hat" }])
+    r.redraw()
+    assert named_rows(r.m) == "40 loop, 42 Hat"
+}
+
+test "a drum kit of a SoundFont has the names of General MIDI on the keys that sound" {
+    let (r, _, _) = two_clips()
+    let track = r.m.song.project().tracks[0].id
+    let zones: Vec<multisample.Zone> = [zone_from_to(30, 37), zone_from_to(38, 38), zone_from_to(41, 43)]
+    let id = sampled_with(mut r, track, [(30, 37), (38, 38), (41, 43)])
+    name_general(mut r.m, id, zones, [session.KeyName { key: 38, name: "My snare" }])
+    r.redraw()
+    assert named_rows(r.m) == "35 Acoustic bass drum, 36 Bass drum, 37 Side stick, 38 My snare, 41 Low floor tom, 42 Closed hi-hat, 43 High floor tom"
+    assert r.m.plays_drums(track) && r.m.prints_drums(track) && r.controls("Steps").len() == 1
+    assert fill_keys(r.m, r.m.song.clip(r.m.picked[0]) ?? r.m.song.project().clips[0].clone()) is .Some(k) && k.0.kicks == [36, 35]
+    // Only the drums of this kit, and the two notes that lie elsewhere.
+    r.pick("Fold the keys")
+    assert r.m.notes is .Some(n) && n.roll.rows_shown == [35, 36, 37, 38, 41, 42, 43, 60, 64]
+}
+
+test "an old song with named keys has rows and steps with these names" {
+    let (r, _, _) = two_clips()
+    let track = r.m.song.project().tracks[0].id
+    let id = r.m.song.set_plugin_instrument(track, "AB12", "Drums", "Maker") ?? 0
+    let names: Vec<session.KeyName> = [session.KeyName { key: 24, name: "Brushes", is_switch: true }, session.KeyName { key: 36, name: "Big kick" }, session.KeyName { key: 40, name: "Snare rim" }]
+    assert r.m.song.name_keys(id, names)
+    let text = r.m.saved()
+    assert r.m.load(text)
+    let .Some(x) = r.m.song.device(id) else { assert false; return }
+    let (first, drums) = r.m.drum_names(x)
+    assert first == 36 && drums[0] == "Big kick" && drums[4] == "Snare rim" && drums[1].is_empty()
+    assert r.m.names_on_keys(track)[24].is_empty()
+    // Names without a kick and a snare are those of some other library.
+    assert r.m.song.name_keys(id, [session.KeyName { key: 36, name: "Low strings" }]) && !r.m.plays_drums(track)
+}
+
+test "printed drum notes have the names of the rows" {
+    let r = Rig.empty()
+    let (track, _) = sheet_track(mut r, "Drums", catalog.DRUMS, 0.0, 4.0, [sheet_note(0.0, 0.25, 36, 0.9), sheet_note(1.0, 0.25, 38, 0.8)])
+    let id = first_instrument(r.m)
+    assert track != 0 && r.m.song.name_keys(id, [session.KeyName { key: 36, name: "Boom & co" }])
+    on(mut r.m, .ExportSheet { scope: .Song }, ui.Cmds.new())
+    assert r.m.sheet_file.contains("<instrument-name>Boom &amp; co</instrument-name>") && r.m.sheet_file.contains("<instrument-name>Snare</instrument-name>")
+}

@@ -465,8 +465,9 @@ priv fn drum_line(mut v: ui.View<Msg>, m: Model, i: u64, w: f64) {
     v.stack("goes", ui.Box { w: px(wide), h: px(16.0) }) { mut v => write(mut v, plan.says, 0.0, 1.0, wide, 14.0, if plan.by != 0.0 { TEXT } else { DIM_TEXT }, small) }
     if !m.tune_drums.trial || d.hz.is_none() { return }
     v.space()
-    value_button(mut v, "leave", "Leave ${d.name} as it is", "Leave", if d.leave { .On } else { .Plain }, 60.0, 20.0, ui.Font.aligned(11.0, 0, .Center), ask_drums(.Leave { row: i }))
-    v.describe(if d.leave { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+    value_button_with(mut v, "leave", "Leave ${d.name} as it is", "Leave", if d.leave { .On } else { .Plain }, 60.0, 20.0, ui.Font.aligned(11.0, 0, .Center), ask_drums(.Leave { row: i })) { mut v =>
+        v.describe(if d.leave { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+    }
 }
 
 // For the host; see "Tuning drums" in docs/architecture.md.

@@ -29,8 +29,8 @@ The tuning is part of the song. It is saved with it, and exports sound the same 
 
 ## Use a Scala file
 
-Thousands of scales are free to download as `.scl` files. Choose **Scala file…** and pick one. If it
-comes with a keyboard map, a `.kbm` file, select both files together.
+Thousands of scales are free to download as `.scl` files. Choose **Scala file…** and pick one,
+or drop it on the window. If it comes with a keyboard map, a `.kbm` file, take both files together.
 
 Without a map, the scale begins on middle C, each key is one step, and the A above middle C has 440 Hz.
 A map can say otherwise, and can leave keys out.

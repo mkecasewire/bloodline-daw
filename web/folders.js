@@ -3,7 +3,7 @@ import { AUDIO_NAME, gather, decodeAll } from './gather.js'
 import { indexOf } from './live-sets.js'
 
 /** Connects the folder picker and drop target to the page's import queue. */
-export function connectFolders({ picker, enqueue, show, status, decode, loading, openOurFile, openLiveSet, openPresets, openFmBanks, openVital, openTracker, openVideo, importMidi, importScore, importGuitarPro, importLyrics, importFile, offerSong = () => {} }) {
+export function connectFolders({ picker, enqueue, show, status, decode, loading, openOurFile, openLiveSet, openPresets, openFmBanks, openVital, openTracker, openVideo, openTuning, importMidi, importScore, importGuitarPro, importLyrics, importFile, offerSong = () => {} }) {
   const progress = (text) => status('\x1f' + text)
   const pending = new Set()
   picker.addEventListener('change', () => {
@@ -40,13 +40,19 @@ export function connectFolders({ picker, enqueue, show, status, decode, loading,
         if (signal.aborted) return status('Stopped. Imported 0 files.')
         const folder = !point || files.some((f) => f.path.includes('/'))
         if (!folder) {
-          const ours = files.find((f) => f.kind === 'project' || /\.(bloodline|bloodtracks|bloodsounds|bloodbackup)$/i.test(f.file.name))
+          const ours = files.find((f) => f.kind === 'project' || /\.(bloodline|bloodtracks|bloodsounds|bloodbackup|bloodsettings)$/i.test(f.file.name))
           const live = files.find((f) => f.kind === 'live')
           const tracker = files.find((f) => f.kind === 'tracker')
           if (ours || live || tracker) progress('')
           if (ours) return openOurFile(ours.file)
           if (live) return await loading.around(() => openLiveSet(live.file))()
           if (tracker) return await openTracker(tracker.file)
+        }
+        // A Scala file, alone or with its keyboard map.
+        const tuning = files.map((f) => f.file)
+        if (!folder && tuning.every((f) => /\.(scl|kbm)$/i.test(f.name)) && tuning.some((f) => /\.scl$/i.test(f.name))) {
+          progress('')
+          return await openTuning(tuning)
         }
         if (await openWhole?.()) return
         // A single Live clip goes where it was dropped, and brings the names of its recordings.
@@ -114,12 +120,13 @@ export function connectFolders({ picker, enqueue, show, status, decode, loading,
         if (midi.length + scores.length + lyrics.length && !sounds.length && !messages.length && !signal.aborted) return
         const ids = new Map()
         let duplicates = 0
+        let shared = 0
         const tracks = []
         const result = await decodeAll(sounds, {
           signal, decode,
           progress: ({ finished, total }) => progress(`Importing audio · ${finished} of ${total}`),
           async each(item) {
-            const id = await importFile(item, place, ids.get(item.sameAs), signal).catch((error) => {
+            const id = await importFile(item, place, ids.get(item.sameAs), signal, () => shared++).catch((error) => {
               // The app stopped, so no other file can come in either.
               if (error instanceof WebAssembly.RuntimeError) {
                 crash = error
@@ -139,9 +146,10 @@ export function connectFolders({ picker, enqueue, show, status, decode, loading,
         const count = ids.size
         const summary = `${result.stopped ? 'Stopped. ' : ''}Imported ${count} ${count === 1 ? 'file' : 'files'}.`
         const reused = duplicates ? ` Reused identical audio ${duplicates} ${duplicates === 1 ? 'time' : 'times'}.` : ''
+        const there = !shared ? '' : count === 1 ? ' The song already had this recording, so it takes no more space.' : ` The song already had ${shared} of them, which ${shared === 1 ? 'takes' : 'take'} no more space.`
         messages.push(...result.problems.map((p) => p.message))
-        if (messages.length) show([summary + reused, ...messages].join('\n'))
-        else status(summary + reused)
+        if (messages.length) show([summary + reused + there, ...messages].join('\n'))
+        else status(summary + reused + there)
       } finally {
         loaded?.()
         pending.delete(controller)
