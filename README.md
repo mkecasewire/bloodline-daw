@@ -322,9 +322,9 @@ Click **FX** on a track, a group, a return or **Main**, then **+ Add**. Sound ru
 | In the menu | Effects |
 | --- | --- |
 | At the top | **VST3 plugin…**, Equaliser, Compressor, Delay, Reverb |
-| **Loudness** | Limiter, Gate, Transient shaper, Dynamic EQ, Multiband compressor, Duck to the beat, Drum bus, Equaliser 8, Glue, Make room, Steady level, Clipper, Harshness |
+| **Loudness** | Limiter, Gate, Transient shaper, Dynamic EQ, Multiband compressor, Drum bus, Equaliser 8, Glue, Make room, Steady level, Clipper, Harshness |
 | **Colour** | Saturator, Bitcrusher, Glitch, Amp, Filter, Shifter, Resonators, Worn tape and vinyl, Bass and air, Distortion, Vowels, Wooden body |
-| **Movement** | Chorus, Flanger, Phaser, Tremolo and pan, Step effect, Rotating speaker, Doubler, Volume shape |
+| **Movement** | Chorus, Flanger, Phaser, Tremolo and pan, Step effect, Rotating speaker, Doubler, Volume shape, Duck to the beat |
 | **Space and voice** | De-esser, Stereo tool, Room, Vocoder, Echo, Space, Pitch and harmony, Grain cloud, Live tuning, Freeze and blur, Noise remover, Width |
 | **More** | Channel strip |
 | **Notes** | Arpeggiator, Chord, Scale, Note echo, Step pattern, Human touch, Which notes, Rhythm, Follow the chords, Canon, Hold. **Single notes** has Velocity, Note length, Pitch, Random. These change notes before the instrument plays them. |
