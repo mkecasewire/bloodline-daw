@@ -812,7 +812,7 @@ fn Engine.play_at(mut e: Engine, times: u64, outer: Block, slow: Slow, poly_oute
         let l: [f32; 16] = [0.0; 16]
         let r: [f32; 16] = [0.0; 16]
         for i in 0..VOICES {
-            if e.voices[i].active == 1 { render_voice(mut e.voices[i], sound, slow, b, poly, q, m, e.waves, e.tables, single, hiss, mut two, mut four, mut l, mut r) }
+            if e.voices[i].active == 1 { render_voice(mut e.voices[i], sound, slow, b, poly, q, m, e.waves, mut e.tables, single, hiss, mut two, mut four, mut l, mut r) }
         }
         if single { e.funnel.run(mono_over(m.chords, b.sr), n, four, mut l, mut r) }
         if poly.on == 1 { e.desk.run(e.live[P_HPF], b.sr, n, two, mut l, mut r) }
