@@ -60,3 +60,27 @@ test "pipe organ factory sounds play audibly and stay finite" {
         assert peak(out) > 0.005 && out.all({ x => x.is_finite() })
     }
 }
+
+test "pipe organ separates the three divisions and plays recorded swell and pressure" {
+    for (stop, key) in [(catalog.PIPES_SUB_16, 36u32), (catalog.PIPES_PRIN_8, 57u32), (catalog.PIPES_FLUTE_8, 69u32)] {
+        for pitch in [36u32, 57u32, 69u32] {
+            let i = pipes_only_stop(48000.0, stop)
+            assert i.set(catalog.PIPES_COUPLED, 0.0)
+            assert i.note_on(pitch, 0.8)
+            let out = play(mut i, [], 4096)
+            assert (peak(out) > 0.01) == (pitch == key)
+        }
+    }
+    let a = pipes_only_stop(48000.0, catalog.PIPES_PRIN_8)
+    let b = pipes_only_stop(48000.0, catalog.PIPES_PRIN_8)
+    assert a.set(catalog.PIPES_SWELL, 0.0) && b.set(catalog.PIPES_SWELL, 0.0)
+    assert a.note_on(69, 0.8) && b.live_note(69, 0.8)
+    let closed = play(mut a, [], 4800)
+    assert closed == play(mut b, [], 4800)
+    assert a.song_wheels(0.0, 1.0, 0.0) && b.wheels(0.0, 1.0, 0.0)
+    let opened = play(mut a, [], 4800)
+    assert opened == play(mut b, [], 4800) && peak(opened) > peak(closed)
+    assert a.song_wheels(0.0, 1.0, 1.0) && b.wheels(0.0, 1.0, 1.0)
+    let pressed = play(mut a, [], 4800)
+    assert pressed == play(mut b, [], 4800) && peak(pressed) > peak(opened) * 1.5
+}

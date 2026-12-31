@@ -46,8 +46,11 @@ pub const PIPES_RELEASE: u32 = 20
 /// Output level.
 pub const PIPES_LEVEL: u32 = 21
 
-/// All 22 controls in saved order.
-pub const PIPES_PARAMS: [Param; 22] = [
+/// First key on the upper manual.
+pub const PIPES_MANUAL: u32 = 22
+
+/// All 23 controls in saved order.
+pub const PIPES_PARAMS: [Param; 23] = [
     Param { name: "Subbass 16'", unit: "%", min: 0.0, max: 100.0, default: 30.0 }
     Param { name: "Principal 8'", unit: "%", min: 0.0, max: 100.0, default: 80.0 }
     Param { name: "Stopped flute 8'", unit: "%", min: 0.0, max: 100.0, default: 40.0 }
@@ -70,28 +73,29 @@ pub const PIPES_PARAMS: [Param; 22] = [
     Param { name: "Attack", unit: "s", min: 0.005, max: 0.5, default: 0.035 }
     Param { name: "Release", unit: "s", min: 0.02, max: 1.2, default: 0.14 }
     Param { name: "Level", unit: "", min: 0.0, max: 1.0, default: 0.18 }
+    Param { name: "Manual split", unit: "key", min: 61.0, max: 96.0, default: 64.0, whole: true }
 ]
 
 /// A starting registration with one value per control.
-pub struct PipesPreset { pub name: str, pub values: [f64; 22] }
+pub struct PipesPreset { pub name: str, pub values: [f64; 23] }
 
 /// Sixteen church organ registrations.
-//  sub16, prin8, flt8, oct4, flt4, 12th, sup2, tierce, mix, trmp8, bsn16, vox8 | chiff, wind, trem, rate, swell, cpl, split, att, rel, lvl
+//  sub16, prin8, flt8, oct4, flt4, 12th, sup2, tierce, mix, trmp8, bsn16, vox8 | chiff, wind, trem, rate, swell, cpl, split, att, rel, lvl, manual split
 pub const PIPES_SOUNDS: [PipesPreset; 16] = [
-    PipesPreset { name: "Principal chorus", values: [30.0, 80.0, 40.0, 50.0, 0.0, 0.0, 25.0, 0.0, 0.0, 0.0, 0.0, 0.0, 35.0, 25.0, 0.0, 5.2, 80.0, 1.0, 48.0, 0.035, 0.14, 0.18] }
-    PipesPreset { name: "Full organ", values: [85.0, 100.0, 60.0, 90.0, 50.0, 45.0, 80.0, 25.0, 85.0, 75.0, 70.0, 0.0, 30.0, 40.0, 0.0, 5.0, 100.0, 1.0, 48.0, 0.025, 0.18, 0.10] }
-    PipesPreset { name: "Quiet bourdon", values: [35.0, 0.0, 90.0, 0.0, 20.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 45.0, 15.0, 0.0, 5.0, 60.0, 1.0, 48.0, 0.06, 0.22, 0.24] }
-    PipesPreset { name: "Cathedral nave", values: [70.0, 85.0, 50.0, 65.0, 40.0, 0.0, 45.0, 0.0, 55.0, 0.0, 35.0, 0.0, 25.0, 35.0, 0.0, 4.8, 85.0, 1.0, 48.0, 0.05, 0.25, 0.13] }
-    PipesPreset { name: "Baroque trio", values: [0.0, 70.0, 0.0, 60.0, 30.0, 35.0, 55.0, 0.0, 0.0, 0.0, 0.0, 0.0, 55.0, 20.0, 0.0, 5.4, 95.0, 1.0, 48.0, 0.02, 0.10, 0.18] }
-    PipesPreset { name: "Trumpet fanfare", values: [20.0, 60.0, 0.0, 40.0, 0.0, 0.0, 30.0, 0.0, 40.0, 100.0, 40.0, 0.0, 25.0, 30.0, 0.0, 5.2, 100.0, 1.0, 48.0, 0.015, 0.12, 0.13] }
-    PipesPreset { name: "Flute solo", values: [0.0, 0.0, 85.0, 0.0, 70.0, 0.0, 20.0, 0.0, 0.0, 0.0, 0.0, 0.0, 60.0, 10.0, 20.0, 5.0, 85.0, 1.0, 48.0, 0.03, 0.14, 0.22] }
-    PipesPreset { name: "Tierce in taille", values: [0.0, 0.0, 80.0, 0.0, 60.0, 65.0, 35.0, 75.0, 0.0, 0.0, 0.0, 0.0, 45.0, 20.0, 25.0, 5.1, 85.0, 1.0, 48.0, 0.03, 0.15, 0.17] }
-    PipesPreset { name: "Evening vespers", values: [50.0, 45.0, 75.0, 0.0, 35.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 30.0, 20.0, 18.0, 4.6, 55.0, 1.0, 48.0, 0.08, 0.30, 0.20] }
-    PipesPreset { name: "Warm foundation", values: [60.0, 90.0, 70.0, 30.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 25.0, 25.0, 0.0, 5.0, 72.0, 1.0, 48.0, 0.04, 0.18, 0.18] }
-    PipesPreset { name: "Pedal thunder", values: [100.0, 60.0, 40.0, 30.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 95.0, 0.0, 35.0, 45.0, 0.0, 4.8, 90.0, 0.0, 52.0, 0.045, 0.24, 0.14] }
-    PipesPreset { name: "Tremulant chapel", values: [25.0, 55.0, 80.0, 35.0, 40.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 30.0, 40.0, 30.0, 55.0, 5.6, 70.0, 1.0, 48.0, 0.05, 0.20, 0.18] }
-    PipesPreset { name: "Vox humana", values: [0.0, 0.0, 65.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 95.0, 35.0, 20.0, 45.0, 5.8, 75.0, 1.0, 48.0, 0.035, 0.18, 0.18] }
-    PipesPreset { name: "Bright mixture", values: [20.0, 75.0, 30.0, 80.0, 0.0, 40.0, 85.0, 20.0, 100.0, 0.0, 0.0, 0.0, 50.0, 25.0, 0.0, 5.2, 100.0, 1.0, 48.0, 0.02, 0.12, 0.13] }
-    PipesPreset { name: "Soft swell", values: [40.0, 35.0, 85.0, 20.0, 30.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 20.0, 20.0, 15.0, 15.0, 4.9, 38.0, 1.0, 48.0, 0.09, 0.35, 0.24] }
-    PipesPreset { name: "Reed plenum", values: [50.0, 70.0, 30.0, 60.0, 0.0, 0.0, 45.0, 0.0, 65.0, 95.0, 85.0, 35.0, 30.0, 35.0, 0.0, 5.2, 95.0, 1.0, 48.0, 0.02, 0.16, 0.11] }
+    PipesPreset { name: "Principal chorus", values: [30.0, 80.0, 40.0, 50.0, 0.0, 0.0, 25.0, 0.0, 0.0, 0.0, 0.0, 0.0, 35.0, 25.0, 0.0, 5.2, 80.0, 1.0, 48.0, 0.035, 0.14, 0.18, 64.0] }
+    PipesPreset { name: "Full organ", values: [85.0, 100.0, 60.0, 90.0, 50.0, 45.0, 80.0, 25.0, 85.0, 75.0, 70.0, 0.0, 30.0, 40.0, 0.0, 5.0, 100.0, 1.0, 48.0, 0.025, 0.18, 0.10, 64.0] }
+    PipesPreset { name: "Quiet bourdon", values: [35.0, 0.0, 90.0, 0.0, 20.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 45.0, 15.0, 0.0, 5.0, 60.0, 1.0, 48.0, 0.06, 0.22, 0.24, 64.0] }
+    PipesPreset { name: "Cathedral nave", values: [70.0, 85.0, 50.0, 65.0, 40.0, 0.0, 45.0, 0.0, 55.0, 0.0, 35.0, 0.0, 25.0, 35.0, 0.0, 4.8, 85.0, 1.0, 48.0, 0.05, 0.25, 0.13, 64.0] }
+    PipesPreset { name: "Baroque trio", values: [0.0, 70.0, 0.0, 60.0, 30.0, 35.0, 55.0, 0.0, 0.0, 0.0, 0.0, 0.0, 55.0, 20.0, 0.0, 5.4, 95.0, 1.0, 48.0, 0.02, 0.10, 0.18, 64.0] }
+    PipesPreset { name: "Trumpet fanfare", values: [20.0, 60.0, 0.0, 40.0, 0.0, 0.0, 30.0, 0.0, 40.0, 100.0, 40.0, 0.0, 25.0, 30.0, 0.0, 5.2, 100.0, 1.0, 48.0, 0.015, 0.12, 0.13, 64.0] }
+    PipesPreset { name: "Flute solo", values: [0.0, 0.0, 85.0, 0.0, 70.0, 0.0, 20.0, 0.0, 0.0, 0.0, 0.0, 0.0, 60.0, 10.0, 20.0, 5.0, 85.0, 1.0, 48.0, 0.03, 0.14, 0.22, 64.0] }
+    PipesPreset { name: "Tierce in taille", values: [0.0, 0.0, 80.0, 0.0, 60.0, 65.0, 35.0, 75.0, 0.0, 0.0, 0.0, 0.0, 45.0, 20.0, 25.0, 5.1, 85.0, 1.0, 48.0, 0.03, 0.15, 0.17, 64.0] }
+    PipesPreset { name: "Evening vespers", values: [50.0, 45.0, 75.0, 0.0, 35.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 30.0, 20.0, 18.0, 4.6, 55.0, 1.0, 48.0, 0.08, 0.30, 0.20, 64.0] }
+    PipesPreset { name: "Warm foundation", values: [60.0, 90.0, 70.0, 30.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 25.0, 25.0, 0.0, 5.0, 72.0, 1.0, 48.0, 0.04, 0.18, 0.18, 64.0] }
+    PipesPreset { name: "Pedal thunder", values: [100.0, 60.0, 40.0, 30.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 95.0, 0.0, 35.0, 45.0, 0.0, 4.8, 90.0, 0.0, 52.0, 0.045, 0.24, 0.14, 64.0] }
+    PipesPreset { name: "Tremulant chapel", values: [25.0, 55.0, 80.0, 35.0, 40.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 30.0, 40.0, 30.0, 55.0, 5.6, 70.0, 1.0, 48.0, 0.05, 0.20, 0.18, 64.0] }
+    PipesPreset { name: "Vox humana", values: [0.0, 0.0, 65.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 95.0, 35.0, 20.0, 45.0, 5.8, 75.0, 1.0, 48.0, 0.035, 0.18, 0.18, 64.0] }
+    PipesPreset { name: "Bright mixture", values: [20.0, 75.0, 30.0, 80.0, 0.0, 40.0, 85.0, 20.0, 100.0, 0.0, 0.0, 0.0, 50.0, 25.0, 0.0, 5.2, 100.0, 1.0, 48.0, 0.02, 0.12, 0.13, 64.0] }
+    PipesPreset { name: "Soft swell", values: [40.0, 35.0, 85.0, 20.0, 30.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 20.0, 20.0, 15.0, 15.0, 4.9, 38.0, 1.0, 48.0, 0.09, 0.35, 0.24, 64.0] }
+    PipesPreset { name: "Reed plenum", values: [50.0, 70.0, 30.0, 60.0, 0.0, 0.0, 45.0, 0.0, 65.0, 95.0, 85.0, 35.0, 30.0, 35.0, 0.0, 5.2, 95.0, 1.0, 48.0, 0.02, 0.16, 0.11, 64.0] }
 ]

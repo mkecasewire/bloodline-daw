@@ -1863,7 +1863,7 @@ priv const REEDBOX_TEXTS: [str; 15] = [
     LEVEL_TEXT,
 ]
 
-priv const PIPES_TEXTS: [str; 22] = [
+priv const PIPES_TEXTS: [str; 23] = [
     "Deep stopped flute pipes one octave below the key you press.",
     "The main foundation pipes at the pitch of the key you press.",
     "Warm, hollow flute pipes at the pitch of the key you press.",
@@ -1886,5 +1886,6 @@ priv const PIPES_TEXTS: [str; 22] = [
     "How long a pipe takes to reach full volume after you press a key.",
     "How long a pipe takes to fade out after you let go of a key.",
     LEVEL_TEXT,
+    "With Coupled off, keys from here up play the flutes, Twelfth, Tierce and Vox humana. The lower manual plays Principal, Octave, Super, Mixture and Trumpet.",
 ]
 

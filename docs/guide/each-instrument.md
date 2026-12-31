@@ -246,7 +246,11 @@ Choose **Pipe organ** for a church organ with twelve stops, from **Subbass 16'**
 - **Wind sag** dips the pitch slightly when heavy chords pull a lot of wind.
 - **Tremulant** and **Tremulant speed** gently wave the wind pressure.
 - **Swell** opens and closes the shutters around the pipes; move the modulation wheel to sweep them while you play.
-- Turn **Coupled** off to split the keyboard at **Pedal split**: keys below it play only the deep 16-foot pipes.
+- Turn **Coupled** off. Below **Pedal split** you hear Subbass and Bassoon. From there up to **Manual split** you hear
+  Principal, Octave, Super, Mixture and Trumpet. From **Manual split** up you hear the two flutes, Twelfth, Tierce and Vox humana.
+  Pull at least one stop for each part you want to hear.
+- Press harder to raise the level. The recorded wheel moves the same shutters as the live one.
+- The starting sounds add **Room** as a separate effect unless the track already has one.
 
 ## Accordion, harmonica and melodica
 

@@ -7,7 +7,7 @@ test "instrument names and recording slots follow the saved codes" {
     assert PIANOFORTE == 129 && kind_name(PIANOFORTE) == .Some("Piano") && sample_count(PIANOFORTE) == 0
     assert param_count(PIANOFORTE) == 18 && preset_count(PIANOFORTE) == 18
     assert PIPES == 135 && kind_name(PIPES) == .Some("Pipe organ") && sample_count(PIPES) == 0
-    assert param_count(PIPES) == 22 && preset_count(PIPES) == 16
+    assert param_count(PIPES) == 23 && preset_count(PIPES) == 16
     assert VECTOR == 128 && kind_name(VECTOR) == .Some("Four sounds") && sample_count(VECTOR) == 0
     assert param_count(VECTOR) == 54 && preset_count(VECTOR) == 32
     assert BLOODSYNTH == 124 && kind_name(BLOODSYNTH) == .Some("Bloodsynth") && sample_count(BLOODSYNTH) == 0

@@ -15,6 +15,8 @@ struct PipeVoice {
     odd: [f32; 9] = [0.0; 9]
     even: [f32; 9] = [0.0; 9]
     amp_env: Rates = Rates { attack: 1.0, decay: 0.0, release: 0.0 }
+    swell_l: f32 = 0.0
+    swell_a: f32 = 0.5
     chiff: f32 = 0.0
     chiff_lp: f32 = 0.0
     seed: u64 = 0
@@ -27,8 +29,6 @@ struct PipeOrgan {
     trem_phase: f64 = 0.0
     trem_depth: f32 = 0.0
     wind_sag: f64 = 0.0
-    swell_l: f32 = 0.0
-    swell_a: f32 = 0.5
     chiff_fall: f32
     crowd: Crowd
 }
@@ -64,21 +64,24 @@ priv fn pipes_aim(mut pv: PipeVoice, n: Note, v: Values, rate: f64, limit: f64, 
 
     let coupled = v.target(catalog.PIPES_COUPLED) >= 0.5
     let split = v.target(catalog.PIPES_SPLIT).to_u32()
-    let pedal_only = !coupled && n.pitch < split
+    let manual = v.target(catalog.PIPES_MANUAL).to_u32()
+    let pedal = coupled || n.pitch < split
+    let lower = coupled || (n.pitch >= split && n.pitch < manual)
+    let upper = coupled || n.pitch >= manual
 
-    // Combine stops that share the same pitch ratio before rendering.
-    let s16 = v.now(catalog.PIPES_SUB_16).to_f32() / 100.0
-    let p8 = v.now(catalog.PIPES_PRIN_8).to_f32() / 100.0
-    let f8 = v.now(catalog.PIPES_FLUTE_8).to_f32() / 100.0
-    let o4 = if pedal_only { 0.0f32 } else { v.now(catalog.PIPES_OCT_4).to_f32() / 100.0 }
-    let f4 = if pedal_only { 0.0f32 } else { v.now(catalog.PIPES_FLUTE_4).to_f32() / 100.0 }
-    let n12 = if pedal_only { 0.0f32 } else { v.now(catalog.PIPES_TWELFTH).to_f32() / 100.0 }
-    let s2 = if pedal_only { 0.0f32 } else { v.now(catalog.PIPES_SUPER_2).to_f32() / 100.0 }
-    let tr = if pedal_only { 0.0f32 } else { v.now(catalog.PIPES_TIERCE).to_f32() / 100.0 }
-    let mx = if pedal_only { 0.0f32 } else { v.now(catalog.PIPES_MIXTURE).to_f32() / 100.0 }
-    let tp8 = if pedal_only { 0.0f32 } else { v.now(catalog.PIPES_TRUMPET_8).to_f32() / 100.0 }
-    let bs16 = v.now(catalog.PIPES_BASSOON_16).to_f32() / 100.0
-    let vx8 = if pedal_only { 0.0f32 } else { v.now(catalog.PIPES_VOX_8).to_f32() / 100.0 }
+    // The divisions own different ranks. Coupling brings all twelve to every key.
+    let s16 = if pedal { v.now(catalog.PIPES_SUB_16).to_f32() / 100.0 } else { 0.0f32 }
+    let p8 = if lower { v.now(catalog.PIPES_PRIN_8).to_f32() / 100.0 } else { 0.0f32 }
+    let f8 = if upper { v.now(catalog.PIPES_FLUTE_8).to_f32() / 100.0 } else { 0.0f32 }
+    let o4 = if lower { v.now(catalog.PIPES_OCT_4).to_f32() / 100.0 } else { 0.0f32 }
+    let f4 = if upper { v.now(catalog.PIPES_FLUTE_4).to_f32() / 100.0 } else { 0.0f32 }
+    let n12 = if upper { v.now(catalog.PIPES_TWELFTH).to_f32() / 100.0 } else { 0.0f32 }
+    let s2 = if lower { v.now(catalog.PIPES_SUPER_2).to_f32() / 100.0 } else { 0.0f32 }
+    let tr = if upper { v.now(catalog.PIPES_TIERCE).to_f32() / 100.0 } else { 0.0f32 }
+    let mx = if lower { v.now(catalog.PIPES_MIXTURE).to_f32() / 100.0 } else { 0.0f32 }
+    let tp8 = if lower { v.now(catalog.PIPES_TRUMPET_8).to_f32() / 100.0 } else { 0.0f32 }
+    let bs16 = if pedal { v.now(catalog.PIPES_BASSOON_16).to_f32() / 100.0 } else { 0.0f32 }
+    let vx8 = if upper { v.now(catalog.PIPES_VOX_8).to_f32() / 100.0 } else { 0.0f32 }
 
     // Ratio order: [0.5, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 12.0]
     let amps: [f32; 9] = [
@@ -135,19 +138,21 @@ fn PipeOrgan.tick(mut o: PipeOrgan, mut notes: Notes, mut v: Values) {
     let trem_rate = v.now(catalog.PIPES_TREM_RATE)
     o.trem_phase = std.f64.fract(o.trem_phase + trem_rate * TICK.to_f64() / o.rate)
     o.trem_depth = (v.now(catalog.PIPES_TREM_DEPTH) / 100.0).to_f32()
-    let swell_base = v.now(catalog.PIPES_SWELL) / 100.0
-    let swell_wheel = v.wheels.depth
-    let swell = std.num.clamp(if swell_wheel > 0.0 { swell_base * (1.0 - 0.55 * swell_wheel) + 0.55 * swell_wheel } else { swell_base }, 0.0, 1.0)
-    let cutoff = 350.0 + swell * swell * 13_500.0
-    o.swell_a = (1.0 - std.f64.exp(-std.f64.TAU * std.num.min(cutoff, 0.44 * o.rate) / o.rate)).to_f32()
-
-    let level = v.now(catalog.PIPES_LEVEL)
     for slot in 0..o.voices.len() {
         let n = notes.slots[slot]
         if !n.used { continue }
         v.enter(PIPES, n.pitch, n.hit, notes.ages[slot])
         pipes_aim(mut o.voices[slot], n, v, o.rate, o.limit, o.wind_sag)
-        notes.slots[slot].gain = level * (0.45 + 0.55 * swell)
+        // A live key and a recorded one can share the organ with different wheel positions.
+        let depth = if n.live { v.wheels.depth } else { v.written.depth }
+        let base = toward(v.now(catalog.PIPES_SWELL) / 100.0, n.finger.now.brightness)
+        let swell = base + 0.55 * depth * (1.0 - base)
+        let cutoff = 350.0 + swell * swell * 13_500.0
+        o.voices[slot].swell_a = (1.0 - std.f64.exp(-std.f64.TAU * std.f64.min(cutoff, 0.44 * o.rate) / o.rate)).to_f32()
+        let target = v.now(catalog.PIPES_LEVEL) * (0.45 + 0.55 * swell) * n.louder(v)
+        let gain = n.gain + n.gain_step * TICK.to_f64()
+        notes.slots[slot].gain = gain
+        notes.slots[slot].gain_step = (target - gain) / TICK.to_f64()
         v.leave()
     }
 }
@@ -167,7 +172,7 @@ fn PipeOrgan.render(mut o: PipeOrgan, mut notes: Notes, at: u64, mut left: [f32]
                     let p = pv.phase[r].to_f32()
                     let s1 = audio.fast_sin01(p)
                     let s2 = if pv.even[r] != 0.0 { audio.fast_sin01(std.f32.fract(p * 2.0)) * pv.even[r] } else { 0.0f32 }
-                    let s3 = if pv.odd[r] != 0.0 { audio.fast_sin01(std.f32.fract(p * 3.0)) * pv.odd[r] } else { 0.0f32 }
+                    let s3 = s1 * (3.0 - 4.0 * s1 * s1) * pv.odd[r]
                     tone += a * s1 + s2 + s3
                 }
                 pv.phase[r] = std.f64.fract(pv.phase[r] + pv.step * PIPES_RATIOS[r])
@@ -179,7 +184,8 @@ fn PipeOrgan.render(mut o: PipeOrgan, mut notes: Notes, at: u64, mut left: [f32]
                 pv.chiff *= o.chiff_fall
             }
             let gain = n.step(pv.amp_env, 1.0, notes.fade_step) * (n.gain + n.gain_step * (at + k).to_f64())
-            sum[k] += tone * gain.to_f32()
+            pv.swell_l += pv.swell_a * (tone - pv.swell_l)
+            sum[k] += pv.swell_l * gain.to_f32()
             if !n.used { break }
         }
         o.voices[slot] = pv
@@ -187,8 +193,7 @@ fn PipeOrgan.render(mut o: PipeOrgan, mut notes: Notes, at: u64, mut left: [f32]
     }
     let trem = 1.0f32 - 0.25 * o.trem_depth * (0.5 - 0.5 * audio.fast_sin01(o.trem_phase.to_f32()))
     for k in 0..count {
-        o.swell_l += o.swell_a * (sum[k] - o.swell_l)
-        let x = o.swell_l * trem
+        let x = sum[k] * trem
         o.crowd.add(x, x, mut left[k], mut right[k])
     }
 }
