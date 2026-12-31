@@ -2,7 +2,7 @@
 namespace session
 
 // Rises with every new stored field, because decoding skips unknown ones without a word.
-priv const VERSION: u64 = 129
+priv const VERSION: u64 = 133
 /// Largest project file, in bytes.
 pub const MAX_FILE: u64 = 117440512
 // Added to the version of a song without its long settings, so that nothing opens it as if it were whole.
@@ -135,6 +135,7 @@ pub fn Session.load(mut s: Session, json: [u8]) fails { LoadError } {
     loosen(mut project)
     prune_sheet(mut project)
     prune_joined(mut project)
+    prune_boxes(mut project)
     if project.next_id > ID_CAP {
         let next_id: u32 = 1
         for t in project.tracks {
@@ -147,9 +148,10 @@ pub fn Session.load(mut s: Session, json: [u8]) fails { LoadError } {
         }
         for d in project.mix_devices { next_id = std.num.max(next_id, d.id + 1) }
         for d in all_devices(project) { next_id = std.num.max(next_id, d.id + 1) }
-        for c in project.clips { next_id = std.num.max(next_id, std.num.max(c.id, c.link ?? 0) + 1) }
+        for c in project.clips { next_id = std.num.max(next_id, std.num.max(c.id, std.num.max(c.link ?? 0, if c.boxed is .Some(b) { b.id } else { 0 })) + 1) }
         for r in project.rows { next_id = std.num.max(next_id, r.id + 1) }
         for x in project.markers { next_id = std.num.max(next_id, x.id + 1) }
+        for x in project.to_dos { next_id = std.num.max(next_id, x.id + 1) }
         for c in project.cells { if c.clip is .Some(x) { next_id = std.num.max(next_id, std.num.max(x.id, x.link ?? 0) + 1) } }
         project.next_id = next_id
     }
@@ -307,6 +309,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
     for r in p.rows { ids.push(r.id) }
     for l in p.links { ids.push(l.id) }
     for x in p.markers { ids.push(x.id) }
+    for x in p.to_dos { ids.push(x.id) }
     for c in p.cells { if c.clip is .Some(x) { ids.push(x.id) } }
     for id in ids { check(valid_item_id(id) && id < p.next_id, "invalid id")? }
     check(valid_id(p.next_id), "invalid id")?
@@ -315,7 +318,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
         let t: view Track = p.tracks[i]
         check(valid_name(t.name) && t.colour < PALETTE_SIZE, "invalid track")?
         check(within(t.gain, 0.0, MAX_GAIN) && within(t.pan, -1.0, 1.0) && within(t.delay, -MAX_TRACK_DELAY, MAX_TRACK_DELAY), "invalid track")?
-        check(t.kind <= RETURN, "invalid track")?
+        check(t.kind <= RETURN && (t.bend_range ?? BEND_RANGE) >= 1 && (t.bend_range ?? BEND_RANGE) <= MAX_BEND_RANGE, "invalid track")?
         if t.output is .Some(wire) {
             let (device, pair) = (wire.id, wire.pair)
             check(t.kind == TRACK && t.instrument.is_none() && pair >= 1 && pair < 8 && output_source(p, device).is_some(), "invalid plugin output")?
@@ -378,6 +381,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
     check_chords(p)?
     check_lyrics(p)?
     check_credits(p)?
+    check_to_dos(p)?
     check_macros(p)?
     check_links(p)?
     check_crossfader(p)?

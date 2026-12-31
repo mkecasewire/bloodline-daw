@@ -251,13 +251,13 @@ pub fn Instrument.press(mut i: Instrument, pitch: u32, place: f64, velocity: f64
 
 /// Retune sounding hand-played voices by `semitones`.
 pub fn Instrument.tune_live(mut i: Instrument, semitones: f64) {
-    if !(semitones >= -2.5 && semitones <= 2.5) { return }
+    if !(semitones >= -48.0 && semitones <= 48.0) { return }
     i.live_ratio = std.f64.exp2(semitones / 12.0)
 }
 
 /// The same for written voices.
 pub fn Instrument.tune_written(mut i: Instrument, semitones: f64) {
-    if !(semitones >= -2.5 && semitones <= 2.5) { return }
+    if !(semitones >= -48.0 && semitones <= 48.0) { return }
     i.written_ratio = std.f64.exp2(semitones / 12.0)
 }
 

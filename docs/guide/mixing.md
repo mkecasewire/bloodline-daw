@@ -426,6 +426,7 @@ In a narrow window the pictures go first, then some of the numbers. All settings
 | **Freeze and blur** | Hold a moment of the sound, smear it, or keep only its strongest tones. |
 | **Split** | Send the sound through two to four branches side by side, each with effects of its own. More below. |
 | **Channel strip** | Do what most tracks need in one place: low cut, gate, compressor, tone, warmth and level. |
+| **Amp capture** | Play a guitar or bass through a capture of a real amp or pedal, from a `.nam` file. Find it under **More**. |
 | **Glue** | Hold drums, voices or the whole mix together. It turns loud moments down slowly and gently. |
 
 **Split** divides the sound and adds it up again behind its last branch. Choose under **Split by** what each branch gets: the whole
@@ -861,6 +862,23 @@ Raise **Gain** for more distortion and trim **Output** to compare at the same vo
 to use another speaker effect later in the chain. If you hear hiss between notes,
 turn on **Gate** and raise **Gate level** until the hiss stops. Check that quiet notes
 still ring out.
+
+## Play through a capture of a real amp
+
+A capture is a small file in which somebody taught a computer how one amp or pedal sounds at one position of its knobs. Such files
+end in `.nam`. Many people make them and share them. Bloodline brings none, so check what its maker allows before you use one.
+
+1. Open **Effects**, click **+ Add**, and choose **Amp capture** under **More**.
+2. Drop a `.nam` file on its panel, or click **Choose capture**. Until then the sound passes through.
+3. Turn **Input** until the amp responds to your playing: up for more drive, down for a cleaner sound.
+4. Set **Output** for the level in the mix. Raise **Gate below** if the amp hums between chords.
+
+Many captures hold an amp without its speaker and sound sharp and thin. Then add a **Room** after it, set **Response** to **Recording**
+and choose a recording of a guitar speaker, with **Dry** at 0% and **Wet** at 100%. **Low**, **Middle** and **High** shape the sound after the amp.
+
+The song keeps the capture like a recording, so it comes along when you send the song. An amp has one input: a stereo track becomes
+mono. The effect is under a millisecond late, so you can play through it. If the panel says that a capture is too heavy
+to play live, freeze the track once it sounds right.
 
 ## Control the bass without turning down the whole mix
 

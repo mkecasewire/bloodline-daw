@@ -115,8 +115,10 @@ pub const AROUND: u32 = catalog.AROUND
 pub const TAPS: u32 = catalog.TAPS
 /// Records a loop while someone plays, and more on top. The sound passes until `Device.let_loop`.
 pub const LOOPER: u32 = catalog.LOOPER
+/// Plays captures of amps and pedals.
+pub const AMPCAP: u32 = catalog.AMPCAP
 /// Every kind, in menu order.
-pub const KINDS: [u32; 54] = catalog.EFFECTS
+pub const KINDS: [u32; 55] = catalog.EFFECTS
 
 /// The name of an effect, or `.None` for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {
@@ -188,6 +190,7 @@ priv enum Unit {
     Around(Around)
     ChannelStrip(ChannelStrip)
     DrawnEchoes(DrawnEchoes)
+    AmpCapture(AmpCapture)
 }
 
 /// One effect with its settings and its sound still ringing.
@@ -293,6 +296,7 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
         catalog.AROUND => .Around(new_around(hz))
         catalog.STRIP => .ChannelStrip(new_channel_strip(hz))
         catalog.TAPS => .DrawnEchoes(new_drawn_echoes(hz))
+        catalog.AMPCAP => .AmpCapture(new_amp_capture(hz))
         _ => { return .None }
     }
     let d = Device { kind, unit: move unit, fresh: true }
@@ -547,6 +551,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
         .DrawnEchoes(u) => {
             drawn_echoes_set(mut u, i, value, snap)
             d.unit = .DrawnEchoes(move u)
+        }
+        .AmpCapture(u) => {
+            amp_capture_set(mut u, i, value, snap)
+            d.unit = .AmpCapture(move u)
         }
     }
     true
@@ -904,6 +912,10 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
             drawn_echoes_process(mut u, mut left, mut right, bpm, fresh)
             d.unit = .DrawnEchoes(move u)
         }
+        .AmpCapture(u) => {
+            amp_capture_process(mut u, mut left, mut right)
+            d.unit = .AmpCapture(move u)
+        }
     }
 }
 
@@ -1194,6 +1206,10 @@ pub fn Device.reset(mut d: Device) {
             drawn_echoes_reset(mut u)
             d.unit = .DrawnEchoes(move u)
         }
+        .AmpCapture(u) => {
+            amp_capture_reset(mut u)
+            d.unit = .AmpCapture(move u)
+        }
     }
 }
 
@@ -1230,6 +1246,7 @@ pub fn Device.latency(d: Device) -> u32 {
         .Clipper(u) => clipper_latency(u)
         .Spectral(_) => SPECTRAL_DELAY.to_u32()
         .Soften(u) => soften_latency(u)
+        .AmpCapture(u) => amp_capture_latency(u)
         _ => 0
     }
 }

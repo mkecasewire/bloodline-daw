@@ -119,6 +119,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Score => if m.score is .Some(x) { draw_score(mut v, m, x) }
         .Vital => if m.vital is .Some(x) { draw_vital(mut v, m, x) }
         .Abc => if m.abc is .Some(x) { draw_abc(mut v, m, x) }
+        .Karaoke => if m.karaoke is .Some(x) { draw_karaoke(mut v, m, x) }
         .TempoPitch => tempo_pitch_panel(mut v, m)
         .ClipEffect => effect_panel(mut v, m)
         .Cleanup => cleanup_panel(mut v, m)
@@ -156,6 +157,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .SongKey => draw_song_key(mut v, m)
         .OtherKey => other_key_panel(mut v, m)
         .Layers => draw_layers(mut v, m)
+        .BendRange { track } => draw_bend_range(mut v, m, track)
         .Find => draw_find(mut v, m)
         .LiveSet => if m.live is .Some(x) { draw_live_set(mut v, m, x) }
         .Tracks => draw_tracks(mut v, m)
@@ -401,6 +403,7 @@ pub fn swatches(mut v: ui.View<Msg>, chosen: u32, make: |u32| -> Msg) {
             })
             v.stack_ix(i, ui.Box { w: px(24.0), h: px(24.0) }) { mut v =>
                 v.button_box("swatch", "Colour ${colour + 1}", .Fill, .Fill, swatch, make(colour))
+                v.describe(if chosen == colour { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
             }
         }
     } }

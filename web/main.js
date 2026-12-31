@@ -13,7 +13,7 @@ import { Engine } from './engine.js'
 import { packProject, unpackProject } from './bundle.js'
 import { connectListening } from './clip-listen.js'
 import { harmony } from './listen.js'
-import { createBuiltin, createMaker } from './builtin.js'
+import { createBuiltin, createMaker, makeUnfinished, noteUnfinished } from './builtin.js'
 import { createFolderKits } from './kit-from-folder.js'
 import { createSampleFolders } from './sample-folders.js'
 import { connectClipJobs } from './clip-job.js'
@@ -52,6 +52,7 @@ import { createSupport } from './support.js'
 import { createSimilar } from './similar.js'
 import { createBeatbox } from './beatbox.js'
 import { createOwnTables } from './own-table.js'
+import { createAmpCaptures } from './amp-capture.js'
 import { createCutPauses } from './cut-pauses.js'
 import { isArdour, joined, readArdour } from './ardour.js'
 import { isAudacity, openAudacity } from './audacity.js'
@@ -117,6 +118,8 @@ import { readScore } from './score.js'
 import { roomBands, roomState } from './room.js'
 import { readSet } from './set-reader.js'
 import { openSettings } from './settings.js'
+import { bringSettings, collectSettings, compare, lostKeys, readSettings, SETTINGS_FILE, writeSettings } from './settings-file.js'
+import { openSettingsFile } from './settings-panel.js'
 import { askToKeep, nearlyFull, total, weighLibrary } from './song-space.js'
 import { openTrackViews } from './track-views.js'
 import { openLanguage } from './i18n.js'
@@ -221,6 +224,7 @@ const EFFECT = {
   secondHas: 302,
   keepStorage: 43,
   folderCopies: 299,
+  settingsFile: 372,
   controllers: 92,
   controllerLearn: 93,
   controllerPair: 94,
@@ -267,6 +271,7 @@ const EFFECT = {
   beatboxHear: 391,
   ownTable: 297,
   ownTableFile: 298,
+  ampCapture: 333,
   findPauses: 262,
   stopPauses: 263,
   findParts: 365,
@@ -458,10 +463,11 @@ const trackCard = createLoading(document.getElementById('loading'), document.get
 const picker = document.getElementById('files')
 const setPicker = document.getElementById('live-set')
 const folderPicker = document.getElementById('audio-folder')
-const projectPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.bloodline,.bloodtracks,.bloodbackup,.bloodtemplate' })
+const projectPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.bloodline,.bloodtracks,.bloodbackup,.bloodtemplate,.bloodsettings' })
+const settingsPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.bloodsettings' })
 const comparePicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.bloodline' })
 const picturePicker = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*' })
-const midiPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.mid,.midi', multiple: true })
+const midiPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.mid,.midi,.kar', multiple: true })
 const programPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.txt,.csv,.nam,text/plain' })
 const lyricsPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.lrc,.srt,.cho,.crd,.chopro,.chordpro,.chord,.pro' })
 const vitalPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.vital', multiple: true })
@@ -757,6 +763,17 @@ const ownTables = createOwnTables({
   download,
   report: show,
 })
+const ampCaptures = createAmpCaptures({
+  ui: () => ui,
+  pick: () => new Promise((resolve) => {
+    const input = Object.assign(document.createElement('input'), { type: 'file', accept: '.nam' })
+    input.onchange = () => resolve(input.files[0] ?? null)
+    input.oncancel = () => resolve(null)
+    input.click()
+  }),
+  keep: (id, sample) => store.putSample(id, sample),
+  report: show,
+})
 const support = createSupport({ ui: () => ui, read: (id) => store.sample(id), report: show })
 const beatbox = createBeatbox({ ui: () => ui, read: (id) => store.sample(id), report: show, preview: () => audio.preview, select: selectPreview })
 const cutPauses = createCutPauses({ ui: () => ui, store })
@@ -823,8 +840,9 @@ const builtin = createBuiltin({
   read: (id) => store.sample(id),
   report: show,
   status,
-  make: (request, rate) => request.phrase ? makePhrase(request, rate) : (request.file === undefined ? makeBuiltin(request, rate) : sampleFolders.make(request)),
+  make: (request, rate) => (request.file === undefined ? makeRequested(request, rate) : sampleFolders.make(request)),
 })
+const makeRequested = (request, rate) => (request.phrase ? makePhrase(request, rate) : makeBuiltin(request, rate))
 const sampleFolders = createSampleFolders({
   app: {
     news(news) {
@@ -1170,6 +1188,11 @@ const mySounds = createMySounds({
     fresh: () => pull(ui.exports, Uint32Array, (ptr, length) => ui.exports.app_sounds_audio(ui.handle, ptr, length)),
     load: (json) => giveSounds('app_sounds_load', json),
     open: (json) => giveSounds('app_sounds_open', json),
+    add() {
+      const added = ui.exports.app_settings_sounds(ui.handle)
+      ui.wake()
+      return added
+    },
     chosen: () => pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_sounds_chosen(ui.handle, ptr, length)),
     plan: () => pull(ui.exports, Float64Array, (ptr, length) => ui.exports.app_sounds_hear(ui.handle, ptr, length)),
     heard() {
@@ -1650,6 +1673,8 @@ const saved = await store.project().catch((error) => {
 })
 try {
   if (binary.error) throw binary.error
+  // Before the song is opened, because the engine then asks for all of its audio.
+  const kits = saved && store.writable() ? await makeUnfinished(store.song(), { samples: samplesOf(saved), has: store.has, make: makeRequested, keep: store.putSample }) : []
   const reading = saved && store.steps()
   const opened = await start({ wasmBytes: binary.wasmBytes, onFrame, problems, onAppError })
   binary.wasmBytes = null
@@ -1662,6 +1687,7 @@ try {
     show(`The saved project could not be opened. ${whyRefused(saved, projectJson(opened.handle))} It is kept, but changes are not saved until you start a new project.`)
   } else if (saved) {
     useSteps(steps)
+    if (kits.length) lend(opened.exports, [Uint32Array.from(kits)], (ptr, length) => opened.exports.app_kits_finish(opened.handle, ptr, length))
     // Only resume the view of the autosave. Opening a file starts with its own fit.
     const view = settings.get('arrangement')
     if (validView(view)) opened.exports.app_restore_view(opened.handle, view.zoom, view.left, view.top)
@@ -1674,6 +1700,8 @@ try {
       opened.exports.app_export_load(opened.handle, ptr, length),
     )
   }
+  // Taken up. A page that closes notes what is left then.
+  if (saved && store.writable()) noteUnfinished(store.song(), { sounds: {}, kits: [] })
   sendTrackViews()
   sendRecorded()
   if (settings.get('carryLanes') === false) opened.exports.app_carry(opened.handle, 0)
@@ -1946,6 +1974,10 @@ function perform(effect, argument) {
         const ok = exports.app_listening_jump(handle, seconds)
         ui.wake()
         return ok
+      }, (notes) => {
+        const ok = lend(exports, [new TextEncoder().encode(JSON.stringify(notes))], (...slices) => exports.app_listening_notes(handle, ...slices))
+        ui.wake()
+        return ok
       })
     }
     case EFFECT.pencilWave:
@@ -2140,7 +2172,7 @@ function perform(effect, argument) {
     }
     case EFFECT.chooseMidi:
       if (argument === 2) return vitalPicker.click()
-      midiPicker.accept = argument ? GUITAR_PRO : '.mid,.midi'
+      midiPicker.accept = argument ? GUITAR_PRO : '.mid,.midi,.kar'
       return (argument ? scorePicker : midiPicker).click()
     case EFFECT.convertFiles: return settle(convertFiles.perform(argument))
     case EFFECT.loopPack:
@@ -2223,6 +2255,7 @@ function perform(effect, argument) {
       return livePlay.setFingers(FINGER_MODES[argument])
     case EFFECT.guide: return argument ? openGuide('questions', argument) : openGuide()
     case EFFECT.backup: return settle(backUp())
+    case EFFECT.settingsFile: return argument ? settingsPicker.click() : enqueue(saveSettings, 0)
     case EFFECT.ownTemplate: return ownTemplates.perform()
     case EFFECT.news:
       settings.set('news', listNews(guide))
@@ -2279,6 +2312,7 @@ function perform(effect, argument) {
     case EFFECT.beatboxHear: return beatbox.hear(argument)
     case EFFECT.ownTable: return ownTables.perform(argument)
     case EFFECT.ownTableFile: return ownTables.save(argument)
+    case EFFECT.ampCapture: return ampCaptures.perform(argument)
     case EFFECT.findPauses: return cutPauses.start(argument)
     case EFFECT.stopPauses: return cutPauses.stop()
     case EFFECT.findParts: return findParts.start(argument)
@@ -2372,11 +2406,7 @@ function perform(effect, argument) {
     case EFFECT.useSize:
       return appearance.useSize(argument)
     case EFFECT.useLanguage:
-      if (language.set(argument)) {
-        document.documentElement.lang = language.tag()
-        ui.exports.app_language(ui.handle, language.code())
-        ui.wake()
-      }
+      useLanguage(argument)
       return
     case EFFECT.allowOutputs:
       return settle(output.allow())
@@ -2911,7 +2941,16 @@ function saveBeforeLeaving() {
   if (!ui || appFailed || restoring || !store.writable()) return
   const { exports, handle } = ui
   const [json, read] = strays.ids.size ? [withoutStrays()] : songParts()
-  if (json.length) store.leave(json, read)
+  if (json.length) store.leave(json, read, undoSteps())
+  noteUnfinished(store.song(), builtin.unfinished())
+  keepChoices()
+  const view = { zoom: exports.app_view(handle, 0), left: exports.app_view(handle, 1), top: exports.app_view(handle, 2) }
+  if (validView(view)) settings.set('arrangement', view)
+}
+
+/** Stores the choices that only the app knows. */
+function keepChoices() {
+  const { exports, handle } = ui
   // Under the name `carry`, earlier versions could store false without being asked.
   settings.set('carryLanes', !!exports.app_carry(handle, 2))
   settings.set('explain', !!exports.app_explain(handle, 2))
@@ -2920,8 +2959,6 @@ function saveBeforeLeaving() {
   settings.set('panelKeys', !!exports.app_panel_keys(handle, 2))
   settings.set('ruler', exports.app_ruler_mode(handle, 3))
   settings.set('tours', exports.app_tours(handle, 32))
-  const view = { zoom: exports.app_view(handle, 0), left: exports.app_view(handle, 1), top: exports.app_view(handle, 2) }
-  if (validView(view)) settings.set('arrangement', view)
 }
 
 async function saveNow(force = false) {
@@ -3060,7 +3097,7 @@ function addSteps({ steps, bars, meter, swing, grid }) {
 const media = connectFolders({
   picker: document.getElementById('import-folder'),
   enqueue: (job) => enqueue(() => { problems.step('import'); return job() }),
-  show, status, decode: audio.decode, loading: trackCard, openOurFile, openLiveSet, openPresets, openFmBanks, openVital, openTracker, openVideo: (file) => film.open(file), importMidi, importScore, importGuitarPro, importLyrics, importFile,
+  show, status, decode: audio.decode, loading: trackCard, openOurFile, openLiveSet, openPresets, openFmBanks, openVital, openTracker, openVideo: (file) => film.open(file), openTuning, importMidi, importScore, importGuitarPro, importLyrics, importFile,
   offerSong(files) {
     lend(ui.exports, [new TextEncoder().encode(JSON.stringify(files))], (ptr, length) => ui.exports.app_song_files(ui.handle, ptr, length))
     ui.wake()
@@ -3414,9 +3451,20 @@ async function keepRecordings(made) {
   if (await saveNow(true)) store.rescue.end()
 }
 
+/** The list of audio in a saved song, empty for a damaged one. */
+function samplesOf(json) {
+  try {
+    return JSON.parse(new TextDecoder().decode(json)).samples ?? []
+  } catch {
+    return []
+  }
+}
+
 /** Says what the page before did not finish, which the song cannot show by itself. */
 function tellCutOff() {
-  const { name, lost } = store.cutOff()
+  const { name, lost: gone } = store.cutOff()
+  // Built-in sounds were made again.
+  const lost = gone.filter((id) => !store.has(id))
   if (name) show(`The page closed while ${name} was being imported, so its song was not made. Import it again.`)
   if (!lost.length) return
   const names = JSON.parse(new TextDecoder().decode(saved)).samples.filter(({ id }) => lost.includes(id)).map((sample) => sample.name)
@@ -3705,20 +3753,19 @@ function chooseKeys() {
 // A tuning is a Scala scale, and may have a keyboard map in a file of its own.
 function chooseScala() {
   const input = Object.assign(document.createElement('input'), { type: 'file', multiple: true, accept: '.scl,.kbm' })
-  input.onchange = () => {
-    const file = (ending) => [...input.files].find(({ name }) => name.toLowerCase().endsWith(ending))
-    const [scale, map] = [file('.scl'), file('.kbm')]
-    if (!input.files.length) return
-    if (!scale) return status('Choose the .scl file of the tuning. Its .kbm file can be chosen together with it.')
-    enqueue(async () => {
-      // The app refuses more than a megabyte, so there is no need to read more.
-      const [scl, kbm] = await Promise.all([scale, map].map(async (blob) => new Uint8Array(blob ? await blob.slice(0, 2 ** 20 + 1).arrayBuffer() : 0)))
-      const name = new TextEncoder().encode(scale.name.slice(0, -4))
-      lend(ui.exports, [name, scl, kbm], (...slices) => ui.exports.app_tuning_file(ui.handle, ...slices))
-      ui.wake()
-    })
-  }
+  input.onchange = () => input.files.length && enqueue(() => openTuning([...input.files]))
   input.click()
+}
+
+async function openTuning(files) {
+  const file = (ending) => files.find(({ name }) => name.toLowerCase().endsWith(ending))
+  const [scale, map] = [file('.scl'), file('.kbm')]
+  if (!scale) return status('Choose the .scl file of the tuning. Its .kbm file can be chosen together with it.')
+  // The app refuses more than a megabyte, so there is no need to read more.
+  const [scl, kbm] = await Promise.all([scale, map].map(async (blob) => new Uint8Array(blob ? await blob.slice(0, 2 ** 20 + 1).arrayBuffer() : 0)))
+  const name = new TextEncoder().encode(scale.name.slice(0, -4))
+  lend(ui.exports, [name, scl, kbm], (...slices) => ui.exports.app_tuning_file(ui.handle, ...slices))
+  ui.wake()
 }
 
 async function openInstrument(files) {
@@ -4936,6 +4983,7 @@ function openOurFile(file) {
   if (SOUNDS_FILE.test(file.name)) return mySounds.open(file)
   if (BACKUP_FILE.test(file.name)) return settle(backUp([file]))
   if (TEMPLATE_FILE.test(file.name)) return ownTemplates.openFile(file)
+  if (SETTINGS_FILE.test(file.name)) return enqueue(() => openSettingsOf(file), 0)
   if (/\.bloodtracks$/i.test(file.name)) enqueue(() => openTracks(file))
   else offerProjectFile(file)
 }
@@ -5569,6 +5617,7 @@ addEventListener('drop', (event) => {
   const kit = folderKits.drop(event.dataTransfer, entries, files, surfacePoint(event))
   if (kit) return void settle(kit)
   if (ownTables.takes(files, surfacePoint(event))) return enqueue(() => ownTables.open(files[0]))
+  if (ampCaptures.takes(files, surfacePoint(event))) return enqueue(() => ampCaptures.open(files[0]))
   media.start(event.dataTransfer, surfacePoint(event), () => openWhole(entries, files))
 })
 
@@ -5925,6 +5974,99 @@ async function startCopies() {
     },
   })
   await folderCopies.start()
+}
+
+// The settings in a file, for another computer.
+
+function useLanguage(code) {
+  if (!language.set(code)) return false
+  document.documentElement.lang = language.tag()
+  ui.exports.app_language(ui.handle, language.code())
+  ui.wake()
+}
+
+async function saveSettings() {
+  status('Collecting your settings…')
+  let done = ''
+  try {
+    keepChoices()
+    const values = collectSettings({ settings, storage: localStorage, controls })
+    const left = []
+    const templates = []
+    const rows = await ownTemplates.rows().catch((error) => void left.push(`Your templates could not be read: ${error.message}.`))
+    for (const { id, name } of rows ?? []) {
+      try {
+        templates.push({ name, file: await ownTemplates.file(id) })
+      } catch (error) {
+        left.push(error.message)
+      }
+    }
+    const file = await writeSettings({ values, sounds: await mySounds.file(), templates })
+    const name = `Bloodline settings ${new Date().toLocaleDateString('sv')}.bloodsettings`
+    download(file, name)
+    if (values.controllers.unknown) left.push('Some assignments of controllers are not in the file. Connect that controller in Preferences, Controllers, and save again.')
+    if (left.length) show(left.join(' '))
+    done = `Check your downloads for ${name}. Your songs are not in it.`
+  } finally {
+    status(done)
+  }
+}
+
+settingsPicker.addEventListener('change', () => {
+  const [file] = settingsPicker.files
+  settingsPicker.value = ''
+  if (file) enqueue(() => openSettingsOf(file), 0)
+})
+
+/** Shows what is in a file of settings, all of it checked. Nothing changes before a person says what to take. */
+async function openSettingsOf(file) {
+  status(`Reading ${file.name}…`)
+  try {
+    const { made, parts, sounds, templates, left } = await readSettings(file)
+    keepChoices()
+    const rows = compare(parts, collectSettings({ settings, storage: localStorage, controls }))
+    const keys = parts.find(({ id }) => id === 'keys')?.values.shortcuts
+    if (keys) left.push(...lostKeys(ui.exports, ui.handle, keys).slice(0, 50).map((name) => `the keys of ${name.slice(0, 120)}`))
+    const own = sounds && await mySounds.read(sounds).catch((error) => void left.push(`your own sounds (${error.message.replace(/\.$/, '')})`))
+    if (own?.count) rows.push({ id: 'own', name: 'Your own sounds and chains', text: `${own.count}, added to those here`, ticked: true })
+    const good = []
+    for (const template of templates) {
+      try {
+        checkProject(template.name, await readSong(template))
+        good.push(template)
+      } catch (error) {
+        left.push(`the template “${template.name}”`)
+      }
+    }
+    if (good.length) rows.push({ id: 'templates', name: 'Your own templates', text: `${good.map(({ name }) => name).join(', ')}, added to those here`, ticked: true })
+    openSettingsFile({
+      name: file.name, made, rows, left,
+      closed: () => surface.focus({ preventScroll: true }),
+      bring: (ids) => new Promise((resolve, reject) => enqueue(() => takeSettings(ids, parts, own, good).then(resolve, reject))),
+    })
+  } finally {
+    status('')
+  }
+}
+
+async function takeSettings(ids, parts, own, templates) {
+  const problems = bringSettings(parts.filter(({ id }) => ids.includes(id)), {
+    settings, storage: localStorage, controls, appearance, useLanguage, listenForKeys,
+    x: ui.exports, handle: ui.handle,
+    usePluginTags: (tags) => usePluginTags(ui, tags),
+    useFingers(mode) {
+      if (!ui.exports.app_finger_mode(ui.handle, mode)) return false
+      settings.set(FINGERS_KEY, mode)
+      livePlay.setFingers(FINGER_MODES[mode])
+    },
+  })
+  if (ids.includes('templates')) problems.push(...await ownTemplates.bringAll(templates))
+  if (ids.includes('own')) {
+    const added = await own.add()
+    if (added < 0) problems.push('Your own sounds could not be added. You may have too many already.')
+  }
+  ui.wake()
+  return ['Done.', ...problems].join(' ')
 }
 
 // Backups of all songs.
