@@ -118,6 +118,7 @@ export const PANELS = [
   panel('correct pitch', audio, 'Correct pitch…'),
   panel('backing voices', audio, 'Add backing voices…'),
   panel('clip effect', audio, 'Effect on the clip…'),
+  panel('export for Ableton Live', 'Export for Ableton Live…'),
   panel('clean up', audio, 'Clean up the clip…'),
   panel('remove a sound', audio, 'Remove a sound…'),
   panel('tidy a voice', audio, 'Tidy a voice…'),

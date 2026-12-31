@@ -5,6 +5,8 @@
 After an update, a line at the bottom left names what was added. The buttons on this page open the
 place in the app. Some need a clip or a track first, and the line at the bottom then says which.
 
+Open the project menu and choose **Guide**, then **Pages › What is new** to return here.
+
 ## 31 December 2026
 
 - **Keep rack changes from Live.** Import a set with an automated chain selector to hear the same switches and blends.
@@ -21,10 +23,6 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 - **Ask what a knob does.** Point at a control of an effect, an instrument, the mixer or a clip, and the line at the bottom says what
   you hear when it goes up, and where to start. Screen readers read it too. One click on **Explain** at the bottom right turns it off.
   [Explain controls on or off](app) Read more in [Your first song](README.md).
-Open the project menu and choose **Guide**, then **Pages › What is new** to return here.
-
-## 30 December 2026
-
 - **See and shape how clips blend.** The waves of a crossfade are as loud as they sound. Below the tracks you see how long it is, can
   type another length and choose its curve: equal loudness, straight or quick. Drag the line of any fade up or down to bend it.
   Blended clips now stay blended when the tempo changes. Read more in [The arrangement](arrangement.md).
