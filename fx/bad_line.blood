@@ -1,0 +1,173 @@
+/// A lossy filter bank, a packet telephone and a two-way radio.
+namespace fx
+
+@derive(Copy)
+priv struct LineBand {
+    low: f64 = 0.0
+    high: f64 = 0.0
+    level: f64 = 0.0
+    gain: f64 = 1.0
+}
+
+@derive(Copy)
+priv struct LineChannel {
+    bands: [LineBand; 7] = [LineBand {}; 7]
+    bass: f64 = 0.0
+    top: f64 = 0.0
+}
+
+priv struct BadLine {
+    rate: f64
+    controls: [Glide; 7] = [Glide {}; 7]
+    // Each section is a damped state variable filter, prewarped at its centre.
+    poles: [f64; 7] = [0.0; 7]
+    hp: f64
+    lp: f64
+    release: f64
+    left: LineChannel = LineChannel {}
+    right: LineChannel = LineChannel {}
+    packet: Vec<(f64, f64)>
+    pos: u64 = 0
+    missing: u64 = 0
+    fade: f64 = 0.0
+    level: f64 = 0.0
+    hold: u64 = 0
+    click: f64 = 0.0
+    air: f64 = 0.0
+    seed: u64 = 0
+    random: u64 = 0
+}
+
+priv fn new_bad_line(rate: f64) -> BadLine {
+    let u = BadLine {
+        rate, hp: 1.0 - std.f64.exp(-1900.0 / rate), lp: 1.0 - std.f64.exp(-17500.0 / rate)
+        release: decay_of(55.0, rate)
+        packet: Vec.filled(frames_in(0.02, rate), (0.0, 0.0))
+    }
+    let hz = 125.0f64
+    for j in 0..7u64 {
+        u.poles[j] = std.f64.tan(3.141592653589793 * std.f64.min(hz / rate, 0.44))
+        hz *= 2.0
+    }
+    move u
+}
+
+priv fn bad_line_seed(mut u: BadLine, seed: u64, fresh: bool) {
+    u.seed = seed
+    if fresh { u.random = seed }
+}
+
+priv fn bad_line_set(mut u: BadLine, i: u64, value: f64, snap: bool) {
+    glide_to(mut u.controls[i], value, if snap { 0 } else { frames_in(GLIDE_S, u.rate) })
+}
+
+priv fn bad_line_reset(mut u: BadLine) {
+    for g in mut u.controls { glide_to(mut g, g.target, 0) }
+    u.left = LineChannel {}
+    u.right = LineChannel {}
+    for pair in mut u.packet { pair = (0.0, 0.0) }
+    u.pos = 0
+    u.missing = 0
+    u.fade = 0.0
+    u.level = 0.0
+    u.hold = 0
+    u.click = 0.0
+    u.air = 0.0
+    u.random = u.seed
+}
+
+// Weaker bands lose their bits first. Decisions change at packet boundaries,
+// while the filters ring on and the band gains ease towards the new targets.
+priv fn tiny_file(mut c: LineChannel, poles: [f64], x: f64, amount: f64, level: f64, release: f64, bits: u64) -> f64 {
+    let sum = 0.0f64
+    let step = 0.00001 + amount * amount * level * 0.13
+    for j in 0..7u64 {
+        let g = poles[j]
+        let b = c.bands[j]
+        let width = 0.72 - 0.59 * amount
+        let mid = (b.high + g * (x - b.low)) / (1.0 + g * (g + width))
+        let low = b.low + g * mid
+        b.low = 2.0 * low - b.low
+        b.high = 2.0 * mid - b.high
+        let band = width * mid
+        b.level = std.f64.max(band.abs(), b.level * release)
+        let mask = amount * amount * level * (0.03 + 0.28 * worn_unit(bits >> (j * 5)) + 0.015 * j.to_f64())
+        b.gain += (if b.level > mask { 1.0 - b.gain } else { -b.gain }) * (1.0 - release) * 15.0
+        sum += b.gain * std.f64.round(band / step) * step
+        c.bands[j] = b
+    }
+    x + amount * (sum - x)
+}
+
+priv fn line_voice(mut c: LineChannel, x: f64, hp: f64, lp: f64) -> f64 {
+    c.bass += hp * (x - c.bass)
+    c.top += lp * (x - c.bass - c.top)
+    c.top
+}
+
+@inline
+priv fn line_drive(x: f64) -> f64 { x / (1.0 + x.abs()) }
+
+@budget(max_heap_allocs: 0)
+priv fn bad_line_process(mut u: BadLine, mut left: [f32], mut right: [f32]) {
+    for i in 0..left.len() {
+        let mode = glide_next(mut u.controls[0])
+        let amount = glide_next(mut u.controls[1]) * 0.01
+        let mix = glide_next(mut u.controls[2]) * 0.01
+        let chance = glide_next(mut u.controls[3]) / u.rate
+        let duration = glide_next(mut u.controls[4])
+        let repeat = glide_next(mut u.controls[5])
+        let hiss = glide_next(mut u.controls[6]) * 0.01
+        let l = within(left[i], LOUDEST).to_f64()
+        let r = within(right[i], LOUDEST).to_f64()
+        let peak = std.f64.max(l.abs(), r.abs())
+        u.level = std.f64.max(peak, u.level * u.release)
+        u.random = u.random.wrapping_add(0x9e3779b97f4a7c15)
+        let bits = worn_scatter(u.random)
+        if u.missing == 0 && u.fade == 0.0 && worn_unit(bits) < chance {
+            u.missing = frames_in(0.001 * duration, u.rate)
+        }
+        let a = line_voice(mut u.left, l, u.hp, u.lp)
+        let b = line_voice(mut u.right, r, u.hp, u.lp)
+        let gain = 1.0 + amount * 2.0 / (0.25 + u.level)
+        let call_l = line_drive(a * gain)
+        let call_r = line_drive(b * gain)
+        let (prev_l, prev_r) = u.packet[u.pos]
+        let ramp = 1000.0 / u.rate
+        if u.missing > 0 {
+            u.fade = std.f64.min(1.0, u.fade + ramp)
+            u.missing -= 1
+        } else {
+            u.fade = std.f64.max(0.0, u.fade - ramp)
+            u.packet[u.pos] = (call_l, call_r)
+        }
+        u.pos = (u.pos + 1) % u.packet.len()
+        let x = call_l + (prev_l * repeat - call_l) * u.fade
+        let y = call_r + (prev_r * repeat - call_r) * u.fade
+        if mode < 1.0 {
+            let mask = worn_scatter(u.random.wrapping_sub(u.pos.wrapping_mul(0x9e3779b97f4a7c15)))
+            let tiny_l = tiny_file(mut u.left, u.poles, l, amount, u.level, u.release, mask)
+            let tiny_r = tiny_file(mut u.right, u.poles, r, amount, u.level, u.release, mask)
+            x += (tiny_l - x) * (1.0 - mode)
+            y += (tiny_r - y) * (1.0 - mode)
+        }
+        if peak > 0.012 { u.air = 1.0; u.hold = frames_in(0.16, u.rate) }
+        else if u.hold > 0 {
+            u.hold -= 1
+            if u.hold == 0 { u.click = 0.24 }
+        }
+        if u.hold == 0 { u.air = std.f64.max(0.0, u.air - 3.0 / u.rate) }
+        if mode > 1.0 {
+            let drive = 1.0 + 11.0 * amount
+            let noise = (2.0 * worn_unit(bits >> 32) - 1.0) * hiss * (u.click + u.air * std.f64.min(0.06, 0.002 / (0.01 + u.level)))
+            let radio = line_drive((a + b) * 0.5 * drive) + noise
+            x += (radio - x) * (mode - 1.0)
+            y += (radio - y) * (mode - 1.0)
+        }
+        u.click *= 1.0 - 450.0 / u.rate
+        if mix > 0.0 {
+            left[i] = (l + (std.f64.clamp(x, -0.99, 0.99) - l) * mix).to_f32()
+            right[i] = (r + (std.f64.clamp(y, -0.99, 0.99) - r) * mix).to_f32()
+        }
+    }
+}

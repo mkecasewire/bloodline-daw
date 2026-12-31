@@ -1166,7 +1166,8 @@ export async function renderer(back, fail, overlay = null, problems) { // Bloodl
   }
   let overlayDirty = false
   let baseDirty = false
-  // Bloodline: `whole` says which canvases the page uses, because `frame` may hold only a part of it.
+  // Bloodline: `whole` says which canvases the page uses, because `frame` may hold only a part of it, and which of the two
+  // layers to paint.
   const paintFrame = (frame, w, h, scale, targets, whole) => {
     const baseInk = targets?.baseInk ?? null
     const overlayInk = targets?.overlayInk ?? null
@@ -1260,7 +1261,9 @@ export async function renderer(back, fail, overlay = null, problems) { // Bloodl
       const ovRuns = overlayInk ? scanRuns(frame.runs, true) : null
       const baseInterleave = whole.baseInterleave
       const ovInterleave = whole.ovInterleave
-      if (showShapes && showLabels && baseInterleave) {
+      if (whole.layer === 1) {
+        // The page below what floats stays as it is.
+      } else if (showShapes && showLabels && baseInterleave) {
         if (baseDirty) {
           ctx.setTransform(scale, 0, 0, scale, 0, 0)
           ctx.clearRect(0, 0, w, h)
@@ -1276,7 +1279,7 @@ export async function renderer(back, fail, overlay = null, problems) { // Bloodl
         if (baseInk) labels(baseInk, frame.runs, w, h, scale, 'base', true)
       }
       // What floats above the page has canvases of its own, which cost time even when only cleared.
-      if (whole.still) return baseInterleave || ovInterleave
+      if (whole.layer === 0) return baseInterleave || ovInterleave
       if (showShapes && showLabels && ovInterleave) {
         if (overlayDirty) {
           ovCtx.setTransform(scale, 0, 0, scale, 0, 0)
@@ -1356,25 +1359,33 @@ export async function renderer(back, fail, overlay = null, problems) { // Bloodl
       [ovCtx, hasOv && !whole.ovInterleave], [targets?.overlayInk, whole.ovInterleave || scanRuns(frame.runs, true).count > 0],
     ])
     if (ovCtx) for (const ink of inks) if (ink.canvas.style) ink.canvas.style.display = used.get(ink) ? '' : 'none'
-    const key = JSON.stringify([w, h, scale, ...used.values(), targets?.showShapes, targets?.showLabels, whole, field, pointerFocus])
-    const rects = ovCtx && changes.next(frame, key, Math.round(w * scale), Math.round(h * scale), scale)
-    if (!rects) return paintFrame(frame, w, h, scale, targets, whole)
-    for (const rect of rects) {
-      const [left, top, right, bottom] = rect
-      const part = changes.inside(frame, rect, scale)
-      for (const ink of inks) {
-        ink.save()
-        ink.setTransform(1, 0, 0, 1, 0, 0)
-        ink.beginPath()
-        ink.rect(left, top, right - left, bottom - top)
-        ink.clip()
+    if (!ovCtx) return paintFrame(frame, w, h, scale, targets, whole)
+    // The focus belongs to one of the layers, and opening a menu leaves the page as it was.
+    const keyOf = (overlay, used, interleave) => JSON.stringify([
+      w, h, scale, targets?.showShapes, targets?.showLabels, used, interleave, ...[field, pointerFocus].map((t) => t?.overlay === overlay ? t : null),
+    ])
+    const keys = [keyOf(false, hasBase, whole.baseInterleave), keyOf(true, hasOv, whole.ovInterleave)]
+    const inksOf = [[ctx, targets?.baseInk], [ovCtx, targets?.overlayInk]]
+    changes.next(frame, keys, Math.round(w * scale), Math.round(h * scale), scale).forEach((rects, layer) => {
+      if (!rects) return paintFrame(frame, w, h, scale, targets, { ...whole, layer })
+      const inks = inksOf[layer].filter(Boolean)
+      for (const rect of rects) {
+        const [left, top, right, bottom] = rect
+        const part = changes.inside(frame, layer, rect, scale)
+        for (const ink of inks) {
+          ink.save()
+          ink.setTransform(1, 0, 0, 1, 0, 0)
+          ink.beginPath()
+          ink.rect(left, top, right - left, bottom - top)
+          ink.clip()
+        }
+        try {
+          paintFrame(part, w, h, scale, targets, { ...whole, layer })
+        } finally {
+          for (const ink of inks) ink.restore()
+        }
       }
-      try {
-        paintFrame(part, w, h, scale, targets, { ...whole, still: !changes.overlay })
-      } finally {
-        for (const ink of inks) ink.restore()
-      }
-    }
+    })
     return whole.baseInterleave || whole.ovInterleave
   }
   draw.forget = changes.forget
