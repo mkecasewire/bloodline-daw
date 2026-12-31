@@ -1,0 +1,205 @@
+/// Fills and breaks for a drum beat that is there already: made from its drums, its feel and its strengths. The caller owns the
+/// notes, whose beats are those of the song.
+namespace patterns
+
+/// The keys of a kit by what they play, the usual one of each first. Toms go from high to low.
+pub struct DrumKeys {
+    pub kicks: Vec<i32> = []
+    pub snares: Vec<i32> = []
+    pub sides: Vec<i32> = []
+    pub hats: Vec<i32> = []
+    pub opens: Vec<i32> = []
+    pub toms: Vec<i32> = []
+    pub crashes: Vec<i32> = []
+}
+
+/// How long a fill is.
+@derive(Copy, Eq, Show)
+pub enum FillSize { Beat, Half, Bar }
+
+/// What a fill is to be. It goes from beat `from` to `to`, in a bar that begins at `bar`.
+@derive(Copy)
+pub struct FillAsk {
+    pub from: f64
+    pub to: f64
+    pub bar: f64
+    /// Whether the bar counts in dotted quarters, as 6/8 does.
+    pub dotted: bool
+    /// From 0, light, to 4, busy.
+    pub busy: u32
+    /// Index in `FILL_IDEAS`.
+    pub idea: u32
+    pub seed: u64
+}
+
+/// The suggestions.
+pub const FILL_IDEAS: [str; 6] = ["Snare roll", "Around the kit", "Kick and snare", "Over the kick", "Hats and snare", "The beat's own rhythm"]
+
+// The key that General MIDI has for each of the groups, and words in the names of its drums.
+priv const FILL_DRUMS: [(str, i32); 7] = [
+    ("open", 46), ("kick bassdrum bd", 36), ("snare sd", 38), ("stick side rim clap", 37), ("hat hats hihat hh closed foot", 42), ("tom toms", 0), ("crash cym cymbal splash", 49),
+]
+
+/// Sorts the keys of a kit by their names. A drum that no name tells stays out.
+pub fn drum_keys(names: [(i32, str)]) -> DrumKeys {
+    let groups: Vec<Vec<i32>> = [[] for _ in 0..7]
+    for (key, name) in names {
+        let words = words_of(name)
+        let k = for k in 0..7u64 { if words.view_of().any({ w => !w.is_empty() && FILL_DRUMS[k].0.split(" ").any({ x => w == x || (x.len() > 3 && w.starts_with(x)) }) }) { break k } } else { 7 }
+        if k < 7 { groups[k].push(key) }
+    }
+    for k in 0..7u64 {
+        let usual = FILL_DRUMS[k].1
+        groups[k].sort_by { a, b => if k == 5 { b.cmp(a) } else { (a - usual).abs().cmp((b - usual).abs()).then(a.cmp(b)) } }
+    }
+    DrumKeys { opens: groups[0].clone(), kicks: groups[1].clone(), snares: groups[2].clone(), sides: groups[3].clone(), hats: groups[4].clone(), toms: groups[5].clone(), crashes: groups[6].clone() }
+}
+
+/// The keys as General MIDI has them.
+pub fn usual_drum_keys() -> DrumKeys {
+    DrumKeys { kicks: [36, 35], snares: [38, 40], sides: [37, 39], hats: [42, 44], opens: [46], toms: [50, 48, 47, 45, 43, 41], crashes: [49, 57] }
+}
+
+/// Whether a bar counts in dotted notes: 6/8, 9/8 and 12/8, but not 3/8.
+pub fn is_dotted(beats: u32, value: u32) -> bool { value >= 8 && beats > 3 && beats % 3 == 0 }
+
+/// How many quarter notes a fill lasts in a bar of some signature, at least one of them unless the bar is shorter.
+pub fn fill_long(beats: u32, value: u32, size: FillSize) -> f64 {
+    let note = 4.0 / std.num.max(1, value).to_f64()
+    let bar = note * beats.to_f64()
+    let pulse = if is_dotted(beats, value) { 3.0 * note } else { note }
+    let long = match size {
+        .Beat => std.f64.max(1.0, pulse)
+        .Half => std.f64.max(1.0, std.f64.ceil(bar / pulse / 2.0) * pulse)
+        .Bar => bar
+    }
+    std.f64.min(bar, long)
+}
+
+// How a beat is played.
+@derive(Copy)
+priv struct Feel {
+    // Three to a quarter instead of four.
+    thirds: bool
+    // How late every second sixteenth is.
+    late: f64
+    loud: f64
+    // Every hit is as loud as the others of its drum.
+    even: bool
+}
+
+priv fn feel_of(beat: [Note], keys: DrumKeys, ask: FillAsk) -> Feel {
+    let (third, straight): (u64, u64) = (0, 0)
+    let (late, lates) = (0.0f64, 0.0f64)
+    let (loud, louds) = (0.0f64, 0.0f64)
+    let (low, high) = (1.0f64, 0.0f64)
+    for n in beat {
+        let at = std.f64.rem_euclid(n.start - ask.bar + 0.0001, 1.0)
+        if std.f64.abs(at - 2.0 / 3.0) < 0.05 { third += 1 } else if std.f64.abs(at - 0.5) < 0.05 || std.f64.abs(at - 0.78) < 0.06 { straight += 1 }
+        let half = std.f64.rem_euclid(at, 0.5)
+        if half > 0.21 && half < 0.35 {
+            late += half - 0.25
+            lates += 1.0
+        }
+        if keys.snares.contains(n.pitch) {
+            low = std.f64.min(low, n.velocity)
+            high = std.f64.max(high, n.velocity)
+            // Ghost notes say nothing about how loud the drummer is.
+            if n.velocity >= 0.45 { loud += n.velocity; louds += 1.0 }
+        }
+    }
+    if louds == 0.0 { for n in beat { loud = std.f64.max(loud, n.velocity); louds = 1.0 } }
+    let thirds = !ask.dotted && third > straight
+    Feel { thirds, late: if thirds || lates == 0.0 { 0.0 } else { late / lates }, loud: if louds == 0.0 { 0.8 } else { loud / louds }, even: high - low < 0.02 }
+}
+
+// Rhythms of one pulse from light to busy: four sixteenths, three to a quarter, and six sixteenths. X is a strong hit and x a softer one.
+priv const FILL_FOURS: [[str; 3]; 5] = [["X---", "--X-", "X-x-"], ["X-x-", "X--x", "--Xx"], ["X-xx", "Xx-x", "x-Xx"], ["Xxx-", "Xx-X", "X-xX"], ["Xxxx", "XxXx", "xxXx"]]
+priv const FILL_THREES: [[str; 3]; 5] = [["X--", "--X", "X--"], ["X-x", "--X", "X-x"], ["X-x", "xX-", "X-x"], ["Xxx", "X-x", "Xxx"], ["Xxx", "XxX", "xxX"]]
+priv const FILL_SIXES: [[str; 3]; 5] = [["X-----", "----X-", "X---x-"], ["X-x-x-", "X---xx", "X-x---"], ["X-x-xx", "Xx--x-", "X-xxx-"], ["Xxx-xx", "X-xxxx", "XxX-x-"], ["Xxxxxx", "XxxXxx", "XxXxXx"]]
+
+// How early or late a note may be and still belong to the place it is played for.
+priv const FILL_NEAR: f64 = 0.04
+
+/// Whether a note begins in the part from `from` to `to`. One that comes a little early belongs to what it leads into.
+pub fn in_fill_part(start: f64, from: f64, to: f64) -> bool { start >= from - FILL_NEAR && start < to - FILL_NEAR }
+
+/// The notes of a fill, in order. They take the place of what the beat has there (`in_fill_part`). The same choices give the same fill; it is empty only
+/// for a kit without drums, or without room for a hit.
+pub fn drum_fill(beat: [Note], keys: DrumKeys, ask: FillAsk) -> Vec<Note> {
+    if !(ask.to - ask.from > 0.1 && ask.to - ask.from <= 64.0) || !ask.bar.is_finite() { return [] }
+    let feel = feel_of(beat, keys, ask)
+    let busy = std.num.min(ask.busy, 4).to_u64()
+    let (idea, seed) = (ask.idea % 6, ask.seed)
+    let long: u64 = if feel.thirds { 3 } else if ask.dotted { 6 } else { 4 }
+    let step = if feel.thirds { 1.0 / 3.0 } else { 0.25 }
+    let steps = std.f64.ceil((ask.to - ask.from) / step - 0.001).to_u64()
+    // Where the kick and the snare of the beat are, for a fill on its own rhythm, and the hits as their step, strength and key.
+    let own: Vec<(u64, i32, f64)> = []
+    for n in beat {
+        if in_fill_part(n.start, ask.from, ask.to) && (keys.kicks.contains(n.pitch) || keys.snares.contains(n.pitch)) {
+            own.push((std.f64.max(0.0, std.f64.round((n.start - ask.from) / step)).to_u64(), n.pitch, n.velocity))
+        }
+    }
+    // Drums for the hands from high to low, or what a small kit has instead.
+    let hands: Vec<i32> = []
+    if first_of(keys.snares) is .Some(k) { hands.push(k) }
+    for k in keys.toms { hands.push(k) }
+    if keys.toms.is_empty() { for k in [first_of(keys.sides), first_of(keys.opens), first_of(keys.kicks)] { if k is .Some(x) { hands.push(x) } } }
+    if hands.is_empty() { for k in [first_of(keys.hats), first_of(keys.crashes)] { if k is .Some(x) { hands.push(x) } } }
+    if hands.is_empty() { return [] }
+    let snare = hands[0]
+    let kick = first_of(keys.kicks)
+    let drums: Vec<i32> = if hands.len() > 1 { [hands[i] for i in 1..hands.len()] } else { [snare] }
+    let hat = first_of(keys.opens) ?? first_of(keys.hats) ?? drums[0]
+    let out: Vec<Note> = []
+    let hits: u64 = 0
+    for k in 0..steps {
+        let (pulse, place) = (k / long, k % long)
+        let row = draw(seed, pulse * 8 + idea.to_u64(), 3)
+        let text = if feel.thirds { FILL_THREES[busy][row] } else if ask.dotted { FILL_SIXES[busy][row] } else { FILL_FOURS[busy][row] }
+        let mark = text.byte(place)
+        let of_beat = own.find_index({ x => x.0 == k })
+        // The beat's own rhythm gets busier only where it asks for that.
+        if idea == 5 && of_beat is .Some(_) { mark = 'X' } else if idea == 5 && !own.is_empty() && (busy < 2 || mark == 'X' && busy < 4) { mark = '-' }
+        let last = k + 1 == steps && hits == 0
+        if mark == '-' && !last { continue }
+        let from_bar = std.f64.round((ask.from - ask.bar) / step).to_i64() + k.to_i64()
+        let at = ask.from + k.to_f64() * step + if !feel.thirds && from_bar % 2 != 0 { feel.late } else { 0.0 }
+        if at >= ask.to - 0.02 { continue }
+        let share = k.to_f64() / steps.to_f64()
+        let part = std.num.min(drums.len() - 1, (share * drums.len().to_f64()).to_u64())
+        let way = std.num.min(hands.len() - 1, (share * hands.len().to_f64()).to_u64())
+        let key = match idea {
+            0 => snare
+            1 => hands[way]
+            2 => if hits % 2 == 1 && kick is .Some(x) { x } else { snare }
+            3 => drums[part]
+            4 => if hits % 2 == 1 { hat } else { snare }
+            _ => if of_beat is .Some(i) { if keys.kicks.contains(own[i].1) { drums[drums.len() - 1] } else { own[i].1 } } else { drums[0] }
+        }
+        // It grows towards the end, up to the strength of the beat and a little more.
+        let grown = feel.loud * (0.78 + 0.27 * (at - ask.from) / (ask.to - ask.from)) - if mark == 'x' { 0.13 } else { 0.0 }
+        let loose = if feel.even { 0.0 } else { (draw(seed, 1000 + k, 101).to_f64() - 50.0) / 1000.0 }
+        out.push(Note { start: at, length: step * 0.9, pitch: key, velocity: std.f64.clamp(grown + loose, 0.05, 1.0) })
+        hits += 1
+    }
+    // The foot goes on below a light fill, and gives the beat below one on the drums.
+    let feet: Vec<(f64, f64)> = if idea == 3 { [(ask.from + p.to_f64() * long.to_f64() * step, feel.loud) for p in 0..(steps + long - 1) / long] }
+        else if busy < 2 && idea != 5 && idea != 2 { [(n.start, n.velocity) for n in beat if in_fill_part(n.start, ask.from, ask.to) && keys.kicks.contains(n.pitch)] } else { [] }
+    if kick is .Some(x) { for (at, loud) in feet { if !out.view_of().any({ n => n.pitch == x && std.f64.abs(n.start - at) < 0.06 }) { out.push(Note { start: at, length: 0.2, pitch: x, velocity: loud }) } } }
+    out.sort_by { a, b => a.start.cmp(b.start).then(a.pitch.cmp(b.pitch)) }
+    out
+}
+
+priv fn first_of(xs: [i32]) -> Option<i32> { if xs.len == 0 { .None } else { .Some(xs[0]) } }
+
+/// The crash on the first beat after a fill. `.None` if the kit has none, or the beat has one there.
+pub fn fill_crash(beat: [Note], keys: DrumKeys, at: f64) -> Option<Note> {
+    let .Some(crash) = first_of(keys.crashes) else { return .None }
+    if beat.any({ n => std.f64.abs(n.start - at) < 0.1 && keys.crashes.contains(n.pitch) }) { return .None }
+    let loud = for n in beat { if n.velocity >= 0.45 { break true } } else { false }
+    let top: f64 = 0.0
+    if loud { for n in beat { top = std.f64.max(top, n.velocity) } }
+    .Some(Note { start: at, length: 1.0, pitch: crash, velocity: if loud { top } else { 0.8 } })
+}

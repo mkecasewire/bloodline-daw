@@ -411,6 +411,7 @@ priv fn clip_commands() -> Vec<Command> {
         Command { name: "Chord at the start marker…", msg: .Chords { msg: .Open { beat: .None } } },
         Command { name: "Find the chords", msg: .Chords { msg: .Find }, lanes: true },
         Command { name: "Draw chord", msg: .Chords { msg: .Draw }, needs: .Notes },
+        Command { name: "Add a fill…", msg: .Fill { msg: .Open }, needs: .NoteClip, lanes: true },
         Command { name: "Move notes to the chords…", msg: .Chords { msg: .Move }, needs: .NoteClip, lanes: true },
         Command { name: "Make a song from this…", msg: .LoopSong { msg: .Open }, needs: .Selected, lanes: true },
         Command { name: "Groove…", msg: .Groove { msg: .Open }, needs: .Groove, lanes: true },

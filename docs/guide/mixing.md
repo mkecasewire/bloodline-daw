@@ -664,7 +664,7 @@ level. **Boom** adds to it. Lower **Mix** to put the result under the original d
 
 A recorded kick that is too thin often gets a better one under it. **Support with a sound…** does that without drawing notes.
 
-1. Select the clips of the drum and choose **Support with a sound…** under **Notes** in the right-click menu. For all clips of a
+1. Select the clips of the drum and choose **Support with a sound…** under **Edit audio** in the right-click menu. For all clips of a
    track use the same entry under **Sound and layers** in the track menu.
 2. Choose **Kick**, **Snare** or **All hits**. Bright lines over the clips show which hits get the sound, as high as they are loud.
    Raise **Sensitivity** for quiet ghost notes. Lower it if other drums that can be heard in the recording are taken for hits.
