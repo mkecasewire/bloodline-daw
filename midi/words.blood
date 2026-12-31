@@ -2,12 +2,16 @@
 namespace midi
 
 /// One line of the words. An empty one with a beat ends the line before it, and one without is a gap between verses.
+/// `words` are the syllables, if there are several: the letter before which each stands, counted from 0, and its beat.
 @derive(Eq)
-pub struct WordLine { pub beat: Option<f64>, pub text: str }
+pub struct WordLine { pub beat: Option<f64>, pub text: str, pub words: Vec<(u32, f64)> = [] }
 
 // The words of one track in one of the two ways to write them, still as bytes: whether they are UTF-8 shows at the end.
 struct Voice {
     lyric: bool
+    // The place of the track, and its name.
+    track: u64
+    name: Vec<u8> = []
     events: Vec<(f64, Vec<u8>)> = []
     // How many have more than a new line in them.
     sung: u64 = 0
@@ -20,22 +24,43 @@ priv const SLASH: u8 = 47
 priv const BACKSLASH: u8 = 92
 priv const HYPHEN: u8 = 45
 
-// What Windows has in place of the control characters of Latin-1. Zero has none.
-priv const WINDOWS: [u32; 32] = [
-    0x20ac, 0, 0x201a, 0x192, 0x201e, 0x2026, 0x2020, 0x2021, 0x2c6, 0x2030, 0x160, 0x2039, 0x152, 0, 0x17d, 0,
-    0, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014, 0x2dc, 0x2122, 0x161, 0x203a, 0x153, 0, 0x17e, 0x178,
-]
-
+// Latin-1 with the letters that Windows added. Bytes without one are a space.
 priv fn latin(bytes: [u8]) -> str {
     let out = std.text.Builder.with_capacity(bytes.len())
     for b in bytes {
-        let known = if b >= 0x80 && b < 0xa0 { WINDOWS[(b - 0x80).to_u64()] } else { b.to_u32() }
-        let _ = out.push_scalar(if known == 0 && b != 0 { 32 } else { known })
+        let c = std.text.windows_1252_char(b)
+        if c >= '\u{80}' && c < '\u{a0}' { out.push_str(" ") } else { let _ = out.push_scalar(c) }
     }
     out.finish()
 }
 
-priv fn decode_text(bytes: [u8]) -> str { std.text.from_utf8_slice(bytes) catch { std.Malformed { .. } => latin(bytes) } }
+// Whether bytes are UTF-8, or else Shift-JIS, shows only in all of them together: a letter can begin in one event and end in the
+// next. It then belongs to the event where it begins.
+priv fn decode_pieces(pieces: Vec<Vec<u8>>) -> Vec<str> {
+    let all: Vec<u8> = []
+    for x in pieces { for b in x { all.push(b) } }
+    let out: Vec<str> = []
+    let (from, to) = (0u64, 0u64)
+    if is_utf8(all) {
+        for x in pieces {
+            to += x.len()
+            // The end of a letter that began here. An event inside a letter gets nothing.
+            let end = std.num.max(from, to)
+            while end < all.len() && all[end] & 0xc0 == 0x80 { end += 1 }
+            out.push(std.text.from_utf8_lossy(all[from..end]))
+            from = end
+        }
+    } else if jis_letters(all) is .Some(letters) {
+        let next: u64 = 0
+        for x in pieces {
+            to += x.len()
+            let text = std.text.Builder.new()
+            while next < letters.len() && letters[next].0 < to { let _ = text.push_scalar(letters[next].1); next += 1 }
+            out.push(text.finish())
+        }
+    } else { for x in pieces { out.push(latin(x)) } }
+    out
+}
 
 priv fn is_utf8(bytes: [u8]) -> bool {
     let _ = std.text.from_utf8_slice(bytes) catch { std.Malformed { .. } => return false }
@@ -51,10 +76,10 @@ fn Voice.add(mut v: Voice, beat: f64, data: [u8]) {
     v.events.push((beat, [b for b in data]))
 }
 
-// Without the marks, to see whether two tracks have the same words.
+// Without the marks and hyphens, to see whether two tracks have the same words.
 priv fn Voice.letters(v: Voice) -> Vec<u8> {
     let out: Vec<u8> = []
-    for (_, data) in v.events { for b in data { if !is_blank(b) && b != SLASH && b != BACKSLASH { out.push(b) } } }
+    for (_, data) in v.events { for b in data { if !is_blank(b) && b != SLASH && b != BACKSLASH && b != HYPHEN { out.push(b) } } }
     out
 }
 
@@ -68,8 +93,10 @@ fn Reader.said(mut r: Reader, mut v: Voice, beat: f64, data: [u8]) {
     if data.len() > MAX_TEXT - r.said_bytes { return }
     r.said_bytes += data.len()
     if !is_header(data) { v.add(beat, data); return }
-    let text = decode_text(data[2..]).trim().clone()
-    if data[1] == 84 { v.headed = true; if r.song.title.is_empty() { r.song.title = text } } else if data[1] == 76 { v.headed = true; if r.song.language.is_empty() { r.song.language = text } }
+    if data[1] != 84 && data[1] != 76 { return }
+    v.headed = true
+    let about: Vec<u8> = [b for b in data[2..]]
+    if data[1] == 84 { if r.title.is_empty() { r.title = about } } else if r.language.is_empty() { r.language = about }
 }
 
 // Ordinary files say in text events who made them. They are words only if something says so.
@@ -79,8 +106,8 @@ fn Voice.has_words(v: Voice, name: str) -> bool {
     v.sung > 0 && (v.headed || v.marked && v.sung > 1 || called == "words" || called == "lyrics")
 }
 
-// Chooses the words of the song. Files often have them twice, or once for each singer: the track with the most counts, and
-// others only before and after it.
+// Chooses the words of the song. Files often have them twice: the track with the most counts, and others that come only before and
+// after it. Tracks with different words at the same time are different singers.
 fn Reader.choose_words(mut r: Reader) {
     let best: Option<u64> = .None
     for i in 0..r.voices.len() {
@@ -88,20 +115,60 @@ fn Reader.choose_words(mut r: Reader) {
         let (a, b) = (r.voices[i].sung, r.voices[k].sung)
         if a > b || a == b && r.voices[i].marked && !r.voices[k].marked { best = .Some(i) }
     }
-    let .Some(first) = best else { return }
-    let lyric = r.voices[first].lyric
-    let taken: Vec<u64> = [first]
-    let spans: Vec<(f64, f64)> = [r.voices[first].span()]
-    let known = r.voices[first].letters()
-    for i in 0..r.voices.len() {
-        if i == first { continue }
-        let (from, to) = r.voices[i].span()
-        if r.voices[i].lyric == lyric && spans.all({ s => to < s.0 || from > s.1 }) { taken.push(i); spans.push((from, to)); continue }
-        if r.voices[i].sung > 0 && r.voices[i].letters() != known { r.song.other_words += 1 }
+    let main = best ?? 0
+    let texts = [v.texts() for v in r.voices]
+    for (about, title) in [(r.title.clone(), true), (r.language.clone(), false)] {
+        // The words help to tell what a short title is written in.
+        let pieces: Vec<Vec<u8>> = [about.clone()]
+        if best.is_some() { for e in r.voices[main].events { pieces.push(e.1.clone()) } }
+        let text = decode_pieces(pieces)[0].trim().clone()
+        if title { r.song.title = text } else { r.song.language = text }
     }
-    taken.sort_by { a, b => a.cmp(b) }
-    let valid = taken.all({ i => r.voices[i].events.all({ e => is_utf8(e.1) }) })
-    for i in taken { for (beat, data) in r.voices[i].events { r.song.lyrics.push(Text { beat, text: if valid { decode_text(data) } else { latin(data) } }) } }
+    if best.is_none() { return }
+    let spans: Vec<(f64, f64)> = [r.voices[main].span()]
+    let known: Vec<Vec<u8>> = [r.voices[main].letters()]
+    let singers: Vec<u64> = [main]
+    for i in 0..r.voices.len() {
+        if i == main { continue }
+        let (from, to) = r.voices[i].span()
+        let same = r.voices[i].lyric == r.voices[main].lyric
+        if same && spans.all({ s => to < s.0 || from > s.1 }) {
+            spans.push((from, to))
+            for x in texts[i] { r.song.lyrics.push(x.clone()) }
+            continue
+        }
+        let letters = r.voices[i].letters()
+        if letters.is_empty() || known.any({ x => x == letters }) { continue }
+        // One track, or the other way to write words, has the same ones again with small differences.
+        if !same || r.voices[i].track == r.voices[main].track { r.song.other_words += 1; continue }
+        known.push(letters)
+        singers.push(i)
+    }
+    for x in texts[main] { r.song.lyrics.push(x.clone()) }
+    if singers.len() == 1 { return }
+    singers.sort_by { a, b => a.cmp(b) }
+    for i in singers {
+        let name = r.voices[i].name_text()
+        let n = r.song.singers.len() + 1
+        if name.is_empty() || r.song.singers.any({ x => x.name == name }) { name = "Singer $n" }
+        // What comes only before and after belongs to the one with the most words.
+        let own: Vec<Text> = if i == main { [x.clone() for x in r.song.lyrics] } else { [x.clone() for x in texts[i]] }
+        own.sort_by { a, b => by_beat(a.beat, b.beat) }
+        r.song.singers.push(Singer { name, lyrics: own })
+    }
+}
+
+priv fn Voice.texts(v: Voice) -> Vec<Text> {
+    let all = decode_pieces([e.1.clone() for e in v.events])
+    [Text { beat: v.events[i].0, text: all[i].clone() } for i in 0..all.len()]
+}
+
+// The name in the letters that the words are written in, short enough to stand before a line.
+priv fn Voice.name_text(v: Voice) -> str {
+    let pieces: Vec<Vec<u8>> = [v.name.clone()]
+    for e in v.events { pieces.push(e.1.clone()) }
+    let name = decode_pieces(pieces)[0].trim().clone()
+    name[0..name.floor_char_boundary(std.num.min(name.len(), 40))].trim().clone()
 }
 
 // Lines
@@ -119,24 +186,37 @@ priv struct Lines {
     letters: u64 = 0
     // The beat of the first syllable, and of the first space.
     beat: Option<f64> = .None
+    words: Vec<(u32, f64)> = []
     blank: Option<f64> = .None
 }
 
 // Ends the line. A mark at the end of an empty one, `closes`, makes a gap between verses.
 priv fn Lines.end(mut l: Lines, closes: bool) {
     let last = l.done.len()
-    if l.beat is .Some(_) { l.done.push(WordLine { beat: l.beat, text: l.text.to_str().trim().clone() }) }
+    if l.beat is .Some(_) {
+        // One time says no more than that of the line.
+        let words = if l.words.len() > 1 { l.words.clone() } else { [] }
+        l.done.push(WordLine { beat: l.beat, text: l.text.to_str().trim().clone(), words })
+    }
     else if last > 0 && l.blank is .Some(_) { if !l.done[last - 1].text.is_empty() { l.done.push(WordLine { beat: l.blank, text: "" }) } }
     else if last > 0 && closes && !(l.done[last - 1].text.is_empty() && l.done[last - 1].beat is .None) { l.done.push(WordLine { beat: .None, text: "" }) }
     l.text.clear()
     l.letters = 0
     l.beat = .None
+    l.words = []
     l.blank = .None
 }
 
-priv fn Lines.add(mut l: Lines, beat: f64, text: str) {
+priv fn Lines.add(mut l: Lines, beat: f64, words: str) {
+    let text = words.clone()
     if text.is_empty() { return }
-    if text.trim().is_empty() { if l.blank is .None { l.blank = .Some(beat) } } else if l.beat is .None { l.beat = .Some(beat) }
+    if text.trim().is_empty() { if l.blank is .None { l.blank = .Some(beat) } } else {
+        // Spaces before the first word are not in the line.
+        if l.beat is .None { l.beat = .Some(beat); l.text.clear(); l.letters = 0; text = std.text.trim_start(text) }
+        let at = l.letters.to_u32()
+        for c in text.chars() { if c <= ' ' || c == '\u{a0}' || c == '\u{3000}' { at += 1 } else { break } }
+        if l.words.is_empty() || l.words[l.words.len() - 1].0 < at { l.words.push((at, beat)) }
+    }
     l.text.push_str(text)
     for _ in text.chars() { l.letters += 1 }
 }
@@ -144,7 +224,7 @@ priv fn Lines.add(mut l: Lines, beat: f64, text: str) {
 // Japanese and Chinese have no spaces between words.
 priv fn needs_no_space(text: str) -> bool {
     let yes = false
-    for c in text.chars() { yes = c >= '\u{3000}' && c < '\u{ac00}' }
+    for c in text.chars() { yes = c >= '\u{3000}' && c < '\u{ac00}' || c >= '\u{ff00}' }
     yes
 }
 
@@ -176,8 +256,8 @@ pub fn word_lines(lyrics: [Text]) -> Vec<WordLine> {
                 let last = l.text.byte(size - 1)
                 let word = last == 32 || text.byte(0) == 32 || !spaced && last != HYPHEN
                 if word && (l.letters >= most || !broken && l.letters >= REST_LETTERS && x.beat - before >= REST_BEATS) { l.end(false) }
-                else if !spaced && last == HYPHEN { l.text.truncate(size - 1) }
-                else if !spaced && !needs_no_space(text) { l.text.push_str(" ") }
+                else if !spaced && last == HYPHEN { l.text.truncate(size - 1); l.letters -= 1 }
+                else if !spaced && !needs_no_space(text) { l.text.push_str(" "); l.letters += 1 }
             }
             l.add(x.beat, text)
             before = x.beat
@@ -189,18 +269,65 @@ pub fn word_lines(lyrics: [Text]) -> Vec<WordLine> {
     move l.done
 }
 
-/// The other way round: an event for each line that has a beat, which `word_lines` reads back as the same lines.
+/// The lines of the song. If it has several singers, those of all come in the order of their beats, and one that another sang before
+/// it begins with the name of its singer. A pause of one of them is none for the others, and is left out.
+pub fn Song.word_lines(s: Song) -> Vec<WordLine> {
+    if s.singers.is_empty() { return word_lines(s.lyrics) }
+    let all: Vec<(u64, WordLine)> = []
+    for i in 0..s.singers.len() { for x in word_lines(s.singers[i].lyrics) { if !x.text.is_empty() { all.push((i, x.clone())) } } }
+    all.sort_by { a, b => by_beat(a.1.beat ?? 0.0, b.1.beat ?? 0.0) }
+    let out: Vec<WordLine> = []
+    let before = s.singers.len()
+    for (i, x) in all {
+        let line = x.clone()
+        if i != before {
+            let name = "${s.singers[i].name}: "
+            let letters: u32 = 0
+            for _ in name.chars() { letters += 1 }
+            line.text = "$name${x.text}"
+            line.words = [(at + letters, beat) for (at, beat) in x.words]
+        }
+        before = i
+        out.push(line)
+    }
+    out
+}
+
+// A line in the pieces that have a time of their own, for events. One that would begin with a mark stays with the piece before it, and
+// so does all from beat `end` on, where the next line begins.
+priv fn word_pieces(x: WordLine, beat: f64, end: f64) -> Vec<Text> {
+    let out: Vec<Text> = [Text { beat, text: "" }]
+    let (count, next) = (0u32, 0u64)
+    for c in x.text.chars() {
+        if next < x.words.len() && x.words[next].0 == count {
+            let last = out.len() - 1
+            if !out[last].text.trim().is_empty() && c != '/' && c != '\\' && x.words[next].1 < end { out.push(Text { beat: x.words[next].1, text: "" }) }
+            next += 1
+        }
+        out[out.len() - 1].text.push_char(c)
+        count += 1
+    }
+    out
+}
+
+/// The other way round: an event for each word with a time, or for a whole line that has only one, which `word_lines` reads back as
+/// the same lines.
 pub fn word_events(lines: [WordLine]) -> Vec<Text> {
     let out: Vec<Text> = []
-    for x in lines {
+    for i in 0..lines.len {
+        let x: view WordLine = lines[i]
         let last = out.len()
         let .Some(beat) = x.beat else {
             if x.text.is_empty() && last > 0 { out[last - 1].text.push("\r") }
             continue
         }
+        let end = for k in i + 1..lines.len { if lines[k].beat is .Some(b) { break b } } else { std.f64.INFINITY }
+        let pieces = word_pieces(x, beat, end)
         // A space keeps a slash at the beginning from being a mark, and says that a line is empty on purpose.
-        let mark = x.text.is_empty() || x.text.starts_with("/") || x.text.starts_with("\\")
-        out.push(Text { beat, text: "${if mark { " " } else { "" }}${x.text}\r" })
+        if x.text.is_empty() || x.text.starts_with("/") || x.text.starts_with("\\") { pieces[0].text = " ${pieces[0].text}" }
+        // One behind a line in pieces says that these words have their spaces, also in a song of single words.
+        pieces[pieces.len() - 1].text.push(if pieces.len() > 1 { " \r" } else { "\r" })
+        out.append_move(move pieces)
     }
     out
 }

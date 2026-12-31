@@ -1,5 +1,6 @@
 // Work on single recordings of an instrument: how loud they are, where they are silent and where they can repeat.
 import { alloc, instantiate, lend } from './wasm.js'
+import { fetchPart } from './late.js'
 
 const FADE_SECONDS = 0.02
 
@@ -51,7 +52,7 @@ if (typeof WorkerGlobalScope !== 'undefined' && location.href === import.meta.ur
   onmessage = async ({ data }) => {
     try {
       if (!module) {
-        const response = await fetch(new URL('./edits.wasm', import.meta.url))
+        const response = await fetchPart(new URL('./edits.wasm', import.meta.url))
         if (!response.ok) throw Error(`edits.wasm could not be loaded (${response.status})`)
         module = new WebAssembly.Module(await response.arrayBuffer())
       }

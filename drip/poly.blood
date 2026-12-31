@@ -254,7 +254,7 @@ fn render_poly(mut v: Voice, q: PolyBlock, b: Block, inc1: f32, glass: [f32; 16]
         v.hiss += dull * (grit - v.hiss)
         let x = saw * q.saw + pulse * q.pulse + sub * q.sub + v.hiss * q.noise
         v.hp += slow * (x - v.hp)
-        x = (x - v.hp) * b.velvet * 0.142 + grit * 0.004 / (1.0 + 1000.0 * (v.s1.abs() + v.s2.abs() + v.s3.abs() + v.s4.abs())) + glass[i / 2] * b.blend * 0.3
+        x = (x - v.hp) * b.velvet_at(i / 2) * 0.142 + grit * 0.004 / (1.0 + 1000.0 * (v.s1.abs() + v.s2.abs() + v.s3.abs() + v.s4.abs())) + glass[i / 2] * b.blend_at(i / 2) * 0.3
 
         v.g += g_slope
         let gg = v.g / (1.0 + v.g)

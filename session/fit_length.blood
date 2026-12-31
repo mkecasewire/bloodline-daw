@@ -382,7 +382,7 @@ pub fn Session.fit_length(mut s: Session, fit: SongFit, seconds: f64) -> bool {
         return false
     }
     thaw_changed(mut s.p, before)
-    finish(mut s, move before)
+    finish_moved(mut s, move before)
 }
 
 priv fn fit_order(mut p: Project, before: Project, moves: [Move]) -> bool {

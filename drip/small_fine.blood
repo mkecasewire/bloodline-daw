@@ -18,9 +18,14 @@ fn render_small_fine(mut v: Voice, c: Classic, slow: Slow, shared: Block, poly: 
     b.dt *= 0.5
     b.glide = 1.0 - std.f32.sqrt(std.f32.max(1.0 - b.glide, 0.0))
     b.fine_from = 1000.0
+    for i in 0..3 { b.by[i] *= 0.5 }
     v.fine = false
     let fine: [f32; 64] = [0.0; 64]
     for part in 0..2 {
+        let to_go = if part == 0 { b.n.to_f32() } else { 0.0 }
+        b.glass = shared.glass - b.by[0] * to_go
+        b.velvet = shared.velvet - b.by[1] * to_go
+        b.blend = shared.blend - b.by[2] * to_go
         let l: [f32; 16] = [0.0; 16]
         let r: [f32; 16] = [0.0; 16]
         render_voice(mut v, c, slow, b, poly, q, m, w, mut t, single, hiss, mut two, mut four, mut l, mut r)
