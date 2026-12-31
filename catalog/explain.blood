@@ -119,6 +119,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         EKEYS => pick(EKEYS_TEXTS, i)
         PATCHWORK => explain_patchwork(index)
         PIANOFORTE => pick(PIANOFORTE_TEXTS, i)
+        STRUMMED => pick(STRUMMED_TEXTS, i)
         BASSGUITAR => pick(BASSGUITAR_TEXTS, i)
         PIPES => pick(PIPES_TEXTS, i)
         GRANULAR => pick(GRANULAR_TEXTS, i)
@@ -287,6 +288,7 @@ pub fn search_words(kind: u32) -> str {
         DRIP => "chiptune 8-bit retro presets arpeggio bass lead pad pluck bells drums"
         EKEYS => "electric piano keyboard tine reed plucked string pickup tremolo"
         PIANOFORTE => "grand upright felt acoustic real keys keyboard classical ballad"
+        STRUMMED => "acoustic strum chords ukulele twelve string folk picking"
         BASSGUITAR => "electric bass guitar fingers pick slap pop flatwound roundwound funk rock"
         PIPES => "church cathedral organ stops ranks reeds flute trumpet pedal swell"
         PATCHWORK => "modular eurorack patch cables semi-modular wires boxes learn"
@@ -1990,6 +1992,29 @@ priv fn explain_vector(index: u32) -> Option<str> {
     if index >= VECTOR_PLACES { return .Some(if (index - VECTOR_PLACES) % 2 == 0 { "Where this point of the path is, from the sounds on the left to those on the right. Drag it in the square." } else { "Where this point of the path is, from the sounds at the bottom to those at the top. Drag it in the square." }) }
     if index == VECTOR_VELOCITY { .Some(VELOCITY_TEXT) } else if index == VECTOR_PRESSURE { .Some(PRESSURE_TEXT) } else { .Some(LEVEL_TEXT) }
 }
+
+priv const STRUMMED_TEXTS: [str; 20] = [
+    "Strums by itself, in time with the song. It plays the chord you hold, or else the chord track while the song runs. Start with Campfire.",
+    "Strums a chord as soon as you hold it. Off leaves the strumming to the lower keys. A pattern strums either way.",
+    "How long the hand takes across the strings. Hard strokes are faster and soft ones slower; start near 0.035 s.",
+    "Chooses a guitar with six strings, one with twelve, or a ukulele. The grips change with it.",
+    "What strikes the strings, from soft fingers at 0 to a hard pick at 1. Up begins sharper; start near 0.6.",
+    "Where the strings are struck. Low is thin and bright beside the bridge, high is round over the neck; start near 0.18.",
+    "How much of the bright upper tones the strings keep. Down sounds like nylon or old strings; start near 0.65.",
+    "How long the strings ring while you hold the chord. Short stops soon, like a banjo; start near 5 s.",
+    "How long the strings ring once all keys are up. Up gives a longer tail; start near 0.25 s.",
+    "Rests the hand on the strings beside the bridge. Up sounds shorter and darker; try 0.75 for a tight rock rhythm.",
+    "How loud the fingers squeak on the strings when the chord changes. A little sounds real; start near 0.35.",
+    "How much of the wooden body you hear. At 0 it is the bare string, as from an electric guitar; start near 0.55.",
+    "How large the body is, from a ukulele at 0 to a large guitar at 1. Up sounds deeper; start near 0.6.",
+    "Puts a clamp on this fret, so that chords are held higher up and more open strings ring. Leave at 0 to begin.",
+    "How late every second stroke of a pattern comes. 0 is even, 1 is the last third of the beat; try 0.3.",
+    "How uneven the strokes are in time and strength. A little sounds like a hand; start near 0.25.",
+    "How far the strings are out of tune with each other. Up sounds older and wider; start near 2 cents.",
+    "How far the strings lie apart between left and right. At 0 all are in the middle; start near 0.4.",
+    VELOCITY_TEXT,
+    LEVEL_TEXT,
+]
 
 priv const SECTION_TEXTS: [str; 24] = [
     "How they play: long strokes, short ones, plucked with a finger, or trembling with quick small strokes.",

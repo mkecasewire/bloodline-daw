@@ -1,0 +1,257 @@
+/// The notes of the grips, the order of the strings, changes of chord and the patterns.
+namespace synth
+
+priv fn strummed(settings: [(u32, f64)]) -> Instrument {
+    let i = make(STRUMMED, 48_000.0)
+    set_all(mut i, [(catalog.STRUM_DETUNE, 0.0), (catalog.STRUM_LOOSE, 0.0)])
+    set_all(mut i, settings)
+    i
+}
+
+// The pitches that each string has after a chord of these keys, the silent ones left out.
+priv fn gripped(mut i: Instrument, keys: [u32]) -> Vec<i32> {
+    for k in keys { assert i.note_on(k, 0.8) }
+    let _ = play_stereo(mut i, [], 64)
+    let out = [p for p in i.strummed[0].grip if p != NO_PITCH]
+    i.release_all()
+    let _ = play_stereo(mut i, [], 4800)
+    out
+}
+
+// The frame at which each string begins, in the order of the strings, 0 for one that does not.
+priv fn string_starts(mut i: Instrument, frames: u64) -> Vec<u64> {
+    let begun: Vec<u64> = Vec.filled(6, 0)
+    let left = [0.0f32; 1]
+    let right = [0.0f32; 1]
+    for at in 1..=frames {
+        assert i.render(mut left, mut right, [], [])
+        for k in 0..6u64 { if begun[k] == 0 && (i.strummed[0].voices[4 * k].gain > 0.0 || i.strummed[0].voices[4 * k + 1].gain > 0.0) { begun[k] = at } }
+    }
+    begun
+}
+
+priv fn song_word(tones: u32, root: u32, bass: u32) -> u64 { (tones | bass << 12 | 1u32 << 16 | root << 17).to_u64() }
+
+test "a held chord has the notes of the grip that a guitarist takes" {
+    let i = strummed([])
+    // C, G, D minor, E minor and F, the last one over all six strings.
+    assert gripped(mut i, [48, 52, 55]) == [48, 52, 55, 60, 64]
+    assert gripped(mut i, [55, 59, 62]) == [43, 47, 50, 55, 59, 67]
+    assert gripped(mut i, [50, 53, 57]) == [50, 57, 62, 65]
+    assert gripped(mut i, [52, 55, 59]) == [40, 47, 52, 55, 59, 64]
+    assert gripped(mut i, [53, 57, 60]) == [41, 48, 53, 57, 60, 65]
+    // C over E, and C on a ukulele.
+    assert gripped(mut i, [52, 55, 60])[0] == 40
+    let small = strummed([(catalog.STRUM_NECK, 2.0)])
+    assert gripped(mut small, [60, 64, 67]) == [67, 60, 64, 72]
+    // One key is one note.
+    assert gripped(mut i, [62]) == [62]
+}
+
+test "the grips are those that the app shows, for every chord of the song" {
+    for (bits, has) in [(0b10010001u32, true), (0b10001001, true), (0b10010010001, true), (0b100010010001, true), (0b10010010101, true), (0b1001001001, true)] { for root in 0..12u32 { for up in [0u32, 7] {
+        let tones = (bits << root | (bits << root) >> 12) & 0xfff
+        let bass = (root + up) % 12
+        let shown = harmony.find_grip_shapes(harmony.GUITAR_STRINGS, root, tones, .Some(bass), 0, 1)
+        let grip = grip_for(harmony.GUITAR_STRINGS, 0, root, tones, bass)
+        assert has && [p for p in grip if p != NO_PITCH] == shown[0].pitches(harmony.GUITAR_STRINGS, 0)
+    } } }
+}
+
+test "down and up have the opposite order, and hard strokes are faster" {
+    let took: Vec<u64> = []
+    for (key, velocity) in [(36u32, 0.6f64), (38, 0.6), (36, 1.0)] {
+        let i = strummed([(catalog.STRUM_AT_ONCE, 0.0)])
+        for k in [52u32, 55, 59] { assert i.note_on(k, 0.8) }
+        assert i.note_on(key, velocity)
+        let begun = string_starts(mut i, 4800)
+        for k in 1..6u64 { assert begun[k] > 0 && (if key == 38 { begun[k] < begun[k - 1] } else { begun[k] > begun[k - 1] }) }
+        took.push(if key == 38 { begun[0] - begun[5] } else { begun[5] - begun[0] })
+    }
+    assert took[0] == took[1] && took[2] * 10 < took[0] * 7
+}
+
+test "the other lower keys strike some strings, single ones and damped ones" {
+    for (key, struck) in [(40u32, [true, true, true, false, false, false]), (41, [false, false, true, true, true, true]), (42, [true, false, false, false, false, false]), (47, [false, false, false, false, false, true])] {
+        let i = strummed([(catalog.STRUM_AT_ONCE, 0.0)])
+        for k in [52u32, 55, 59, key] { assert i.note_on(k, 0.8) }
+        assert [x > 0 for x in string_starts(mut i, 4800)] == struck.to_vec()
+    }
+    let levels: Vec<f64> = []
+    for key in [36u32, 37] {
+        let i = strummed([(catalog.STRUM_AT_ONCE, 0.0)])
+        for k in [52u32, 55, 59, key] { assert i.note_on(k, 0.8) }
+        let _ = play_stereo(mut i, [], 9600)
+        levels.push(rms(play_stereo(mut i, [], 4800).0))
+    }
+    assert levels[1] < 0.05 * levels[0]
+}
+
+test "a change of chord squeaks and does not click" {
+    let steps: Vec<f32> = []
+    for noise in [0.0f64, 1.0] {
+        // Only the grip changes, so that nothing is struck.
+        let i = strummed([(catalog.STRUM_AT_ONCE, 0.0), (catalog.STRUM_FINGERS, noise)])
+        for k in [48u32, 52, 55, 36] { assert i.note_on(k, 0.9) }
+        let (before, _) = play_stereo(mut i, [], 12_000)
+        let rings = largest_step(before[6000..])
+        for k in [48u32, 52, 55] { i.note_off(k) }
+        for k in [55u32, 59, 62] { assert i.note_on(k, 0.9) }
+        let (after, _) = play_stereo(mut i, [], 12_000)
+        assert (after[0] - before[11_999]).abs() <= rings
+        steps.push(largest_step(after[0..4800]))
+        assert steps[0] <= 1.05 * rings
+        // The old notes are gone soon.
+        assert level_at(after[6000..], hertz(52.0), 48_000.0) < 0.05 * level_at(before[6000..], hertz(52.0), 48_000.0)
+    }
+    assert steps[1] > 1.05 * steps[0]
+}
+
+test "a chord under another chord strikes the strings once more without a click" {
+    let i = strummed([(catalog.STRUM_FINGERS, 0.0)])
+    for k in [48u32, 52, 55] { assert i.note_on(k, 0.9) }
+    let (first, _) = play_stereo(mut i, [], 24_000)
+    for k in [48u32, 52, 55] { i.note_off(k) }
+    for k in [48u32, 53, 57] { assert i.note_on(k, 0.9) }
+    let (second, _) = play_stereo(mut i, [], 24_000)
+    assert largest_step(second) < 1.3 * largest_step(first)
+}
+
+test "fingers that come one after the other are one chord" {
+    let i = strummed([])
+    for k in [48u32, 52, 55] { assert i.live_note(k, 0.8); let _ = play_stereo(mut i, [], 200) }
+    let _ = play_stereo(mut i, [], 4800)
+    assert i.strummed[0].grip == [NO_PITCH, 48, 52, 55, 60, 64]
+    // One that is late changes the strings that it needs, and leaving one by one changes nothing.
+    let late = strummed([])
+    for k in [48u32, 52] { assert late.live_note(k, 0.8) }
+    let _ = play_stereo(mut late, [], 1200)
+    assert late.live_note(55, 0.8)
+    let _ = play_stereo(mut late, [], 4800)
+    assert late.strummed[0].grip == [NO_PITCH, 48, 52, 55, 60, 64]
+    let count = late.strummed[0].next
+    late.note_off(48)
+    let _ = play_stereo(mut late, [], 480)
+    assert late.strummed[0].grip == [NO_PITCH, 48, 52, 55, 60, 64] && late.strummed[0].next == count
+}
+
+test "under the pedal the next chord is a new one" {
+    let i = strummed([])
+    assert i.pedal(1.0)
+    for k in [48u32, 52, 55] { assert i.live_note(k, 0.8) }
+    let _ = play_stereo(mut i, [], 12_000)
+    for k in [53u32, 57, 60] { assert i.live_note(k, 0.8) }
+    let _ = play_stereo(mut i, [], 12_000)
+    assert i.strummed[0].grip == [41, 48, 53, 57, 60, 65]
+}
+
+// Plays with the song from a beat on at 120 beats a minute and returns the sound, in blocks of so many frames.
+priv fn with_song(mut i: Instrument, word: u64, from: f64, frames: u64, block: u64) -> Vec<f32> {
+    let left = Vec.filled(frames, 0.0f32)
+    let right = Vec.filled(frames, 0.0f32)
+    let at = 0u64
+    while at < frames {
+        let to = std.num.min(frames, at + block)
+        i.follow(120.0, true, from + at.to_f64() * 120.0 / (60.0 * 48_000.0))
+        i.song_chord(word)
+        assert i.render(mut left[at..to], mut right[at..to], [], [])
+        at = to
+    }
+    left
+}
+
+test "every pattern strums the chords of the song by itself, the same in any blocks" {
+    for pattern in 1..=8u32 {
+        let settings = [(catalog.STRUM_PATTERN, pattern.to_f64()), (catalog.STRUM_LOOSE, 0.6), (catalog.STRUM_SWING, 0.4)]
+        let i = strummed(settings)
+        assert !i.active()
+        let whole = with_song(mut i, song_word(0b10010001, 0, 0), 0.0, 96_000, 4096)
+        for block in [1u64, 100, 128] {
+            let other = strummed(settings)
+            assert with_song(mut other, song_word(0b10010001, 0, 0), 0.0, 48_000, block)[..] == whole[0..48_000]
+        }
+        // A stroke begins on the first frame, and another one before the bar is over.
+        assert loudest(whole[0..2400]) > 0.02 && i.strummed[0].next > 6
+        // Without a chord it ends, and so it does when the song stops.
+        let _ = with_song(mut i, 0, 4.0, 48_000, 128)
+        assert !i.active()
+        let _ = with_song(mut i, song_word(0b10010001, 0, 0), 0.0, 4800, 128)
+        assert i.active()
+        i.release_all()
+        i.follow(120.0, false, 0.1)
+        let _ = play_stereo(mut i, [], 96_000)
+        assert !i.active()
+    }
+}
+
+test "a pattern plays what is held rather than the song, and alone while that stands still" {
+    let i = strummed([(catalog.STRUM_PATTERN, 2.0)])
+    for k in [55u32, 59, 62] { assert i.note_on(k, 0.8) }
+    let _ = with_song(mut i, song_word(0b10010001, 0, 0), 0.0, 9600, 128)
+    assert i.strummed[0].grip == [43, 47, 50, 55, 59, 67]
+    i.release_all()
+    i.follow(120.0, false, 0.0)
+    let _ = play_stereo(mut i, [], 48_000)
+    for k in [48u32, 52, 55] { assert i.live_note(k, 0.8) }
+    let count = i.strummed[0].next
+    for _ in 0..10u64 { i.follow(120.0, false, 0.0); let _ = play_stereo(mut i, [], 4800) }
+    // Two beats in a second, with five strings each.
+    assert i.strummed[0].next == count + 10
+}
+
+test "the strings are in tune with the song and with the wheels" {
+    let i = strummed([(catalog.STRUM_BODY, 0.0), (catalog.STRUM_FINGERS, 0.0)])
+    let keys = [0.0f64; 128]
+    for k in 0..128u64 { keys[k] = k.to_f64() + 0.5 }
+    i.tune_keys(.Some(keys))
+    assert i.note_on(57, 0.8)
+    let (l, _) = play_stereo(mut i, [], 24_000)
+    assert level_at(l[4800..], hertz(57.5), 48_000.0) > 10.0 * level_at(l[4800..], hertz(57.0), 48_000.0)
+}
+
+test "every strummed sound is finite, below full level on a chord, and ends" {
+    for index in 0..catalog.preset_count(STRUMMED) {
+        let i = with_sound(STRUMMED, index)
+        for k in [48u32, 52, 55, 58] { assert i.note_on(k, 1.0) }
+        i.follow(100.0, false, 0.0)
+        let (l, r) = play_stereo(mut i, [], 48_000)
+        assert loudest(l) > 0.02 && loudest(l) <= 1.5 && loudest(r) <= 1.5
+        for x in l { assert x.is_finite() }
+        for k in [48u32, 52, 55, 58] { i.note_off(k) }
+        let _ = play_stereo(mut i, [], 240_000)
+        assert !i.active()
+    }
+}
+
+test "too many voices take the quietest strings first, without a click" {
+    let i = strummed([(catalog.STRUM_FINGERS, 0.0)])
+    for k in [52u32, 55, 59] { assert i.note_on(k, 0.9) }
+    let (before, _) = play_stereo(mut i, [], 12_000)
+    assert i.voices() == 6
+    let .Some((first, least)) = i.quietest() else { assert false; return }
+    for v in i.strummed[0].voices { assert v.gain == 0.0 || v.gain >= least }
+    i.fade_voice(first)
+    assert i.voices() == 5
+    let (after, _) = play_stereo(mut i, [], 4800)
+    assert (after[0] - before[11_999]).abs() <= largest_step(before[6000..]) && largest_step(after) <= 1.2 * largest_step(before[6000..])
+}
+
+priv fn loudest(xs: [f32]) -> f32 {
+    let most = 0.0f32
+    for x in xs { most = std.num.max(most, x.abs()) }
+    most
+}
+
+test "the next pattern stroke resumes an unchanged song chord after a live chord" {
+    let i = strummed([(catalog.STRUM_PATTERN, 2.0)])
+    let c = song_word(0b10010001, 0, 0)
+    let _ = with_song(mut i, c, 0.0, 24_000, 128)
+    let original = i.strummed[0].grip
+    for k in [55u32, 59, 62] { assert i.live_note(k, 0.8) }
+    let _ = with_song(mut i, c, 1.0, 24_000, 128)
+    assert i.strummed[0].grip == [43, 47, 50, 55, 59, 67]
+    for k in [55u32, 59, 62] { i.note_off(k) }
+    let before = i.strummed[0].next
+    let _ = with_song(mut i, c, 2.0, 4800, 128)
+    assert i.strummed[0].next > before && i.strummed[0].grip == original
+}

@@ -34,21 +34,30 @@ priv fn release(mut v: Voice) {
     v.decay = std.num.min(v.decay, v.release)
 }
 
-// A pair of poles and zeros at DC and Nyquist. Bandwidth sets the decay.
+/// A pair of poles and zeros at DC and Nyquist. Bandwidth sets the decay.
 @derive(Copy)
-priv struct Resonance {
-    a: f64
-    b: f64
-    y1: f64 = 0.0
-    y2: f64 = 0.0
+pub struct Resonance {
+    priv a: f64
+    priv b: f64
+    priv y1: f64 = 0.0
+    priv y2: f64 = 0.0
 }
 
-priv fn resonance(rate: f64, hz: f64, bandwidth: f64) -> Resonance {
+/// One at `hz` that is `bandwidth` Hz wide.
+pub fn resonance(rate: f64, hz: f64, bandwidth: f64) -> Resonance {
     let r = std.f64.exp(-0.5 * std.f64.TAU * bandwidth / rate)
     Resonance { a: 2.0 * r * std.f64.cos(std.f64.TAU * hz / rate), b: r * r }
 }
 
-priv fn Resonance.next(mut r: Resonance, difference: f64) -> f64 {
+/// The same resonance at another pitch and width, still ringing.
+pub fn Resonance.retuned(r: Resonance, rate: f64, hz: f64, bandwidth: f64) -> Resonance { Resonance { y1: r.y1, y2: r.y2, ..resonance(rate, hz, bandwidth) } }
+
+/// It no longer rings.
+pub fn Resonance.clear(mut r: Resonance) { r.y1 = 0.0; r.y2 = 0.0 }
+
+/// The next frame, from the difference between the input now and two frames ago.
+@inline
+pub fn Resonance.next(mut r: Resonance, difference: f64) -> f64 {
     let y = 0.5 * (1.0 - r.b) * difference + r.a * r.y1 - r.b * r.y2
     r.y2 = r.y1
     r.y1 = y

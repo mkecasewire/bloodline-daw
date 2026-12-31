@@ -244,6 +244,8 @@ priv struct Voice {
     /// Paged playback state: fades in cleanly when a ready piece arrives after a missing one.
     was_missing: bool = false
     miss_fade: u32 = 0
+    /// Whether a piece was ever missing.
+    missed: bool = false
 }
 
 /// Where playback goes once the current fade-out is over.
@@ -761,6 +763,9 @@ pub fn Engine.ready_sample_piece(mut e: Engine, id: u32, piece: u64) -> bool {
     e.samples[slot].ready[piece] = true
     true
 }
+
+/// Whether a clip was silent for a moment since the plan came because a piece of its recording was not there.
+pub fn Engine.missed_piece(e: Engine) -> bool { e.current.voices[..].any({ v => v.missed }) || e.old.voices[..].any({ v => v.missed }) }
 
 /// Frees one piece of a paged sample and refunds its memory from `pool_used`.
 pub fn Engine.drop_sample_piece(mut e: Engine, id: u32, piece: u64) -> bool {
@@ -1667,6 +1672,7 @@ priv fn mix_voices(mut voices: [Voice], points: [Point], samples: [Sample], edge
             let fade_r = v.miss_fade
             mix_channel_paged(v, points, s, channels - 1, edge, mut was_r, mut fade_r, mut right)
             v.was_missing = was_l
+            if was_l || fade_l > 0 { v.missed = true }
             v.miss_fade = fade_l
         }
     }

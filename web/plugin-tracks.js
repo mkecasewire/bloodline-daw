@@ -2143,8 +2143,14 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, song =
       arrange()
     },
 
-    /** Says whether the engine mixes groups, returns and the main track live now. */
+    /** Says whether the engine mixes groups, returns and the main track live now. Without an answer there is no engine, and its streams went with it. */
     mix(on) {
+      if (on === undefined) {
+        live = queued = []
+        mixing = false
+        for (const track of tracks.values()) if (track.lent) takeBack(track)
+        return
+      }
       if (on === mixing) return
       mixing = on
       byHand ||= on

@@ -6,9 +6,9 @@ import { join } from './file-tags.js'
 import { fileName } from './stems.js'
 import { chunks, planSamples } from './wasm.js'
 import { toFrame, wavHead, wavPlace } from './wav-place.js'
-import { encodeWav, renderMix, resampleMix } from './wav.js'
+import { encodeWav, mixAtRate, renderMix } from './wav.js'
 
-// The blocks of `renderMix` and `resampleMix`, except for the last one.
+// The blocks of `renderMix` and `mixAtRate`, except for the last one.
 const BLOCK = 4096
 // How long a step at the seam is spread out, and how many frames on either side tell how rough the sound is by itself.
 const SEAM_S = 0.005
@@ -88,7 +88,7 @@ export async function makeLoop({ wasm, projectRate, plan, samples, fold, ...loop
   }
   const played = await renderMix(engine, plan, projectRate, { startSec: 0, endSec: toFrame(seconds, projectRate) / projectRate, foldTail: fold })
   const { frames, head, after } = frame(loop)
-  const mix = await resampleMix(closeSeam(played, projectRate), projectRate, rate, { periodic: true, targetFrames: frames })
+  const mix = await mixAtRate(engine.x, closeSeam(played, projectRate), projectRate, rate, { loop: true, targetFrames: frames })
   const [, ...sound] = await encodeWav(mono ? toMono(mix) : mix, rate, { bits, wasm: engine.x })
   return join(head, ...(mono ? sound.map((part) => leftOnly(part, bits / 8)) : sound), after)
 }
