@@ -1,0 +1,81 @@
+/// Parts sung one or more octaves apart. Their vowels look unlike each other, because the harmonics lie so far apart that they miss
+/// the shape of the mouth. What they share is the melody without its octave, so that is compared where the vowels do not fit.
+namespace align
+
+/// The lowest note that is looked for, and how many places there are for each of the five octaves above it.
+priv const LOWEST_SUNG_HZ: f64 = 70.0
+priv const NOTE_PLACES: u64 = 48
+priv const HARMONICS: u64 = 8
+/// Two parts are octaves apart if at least this share of what both sing is, within so many semitones.
+priv const OCTAVE_SHARE: f64 = 0.7
+priv const OCTAVE_OFF: f64 = 0.8
+/// How much the beginnings of sounds count beside the notes.
+priv const RISE_SHARE: f32 = 0.35
+
+// The note sung at each of these seconds, in semitones above the lowest one, or -1 where there is none.
+priv fn notes_at(x: [f32], rate: f64, seconds: [f64], active: [bool]) -> Vec<f64> {
+    let count = (0.09 * rate).to_u64()
+    let n = power_of_two(count)
+    let width = rate / n.to_f64()
+    let out: Vec<f64> = Vec.with_capacity(seconds.len())
+    for t in 0..seconds.len() {
+        if !active[t] { out.push(-1.0); continue }
+        let s = spectrum(x, std.f64.round(seconds[t] * rate).to_i64() - (count / 2).to_i64(), count, n, true)
+        let size = [std.f32.sqrt(s.re[k] * s.re[k] + s.im[k] * s.im[k]) for k in 0..n / 2]
+        let (best, note) = (0.0f64, -1.0f64)
+        for p in 0..5 * NOTE_PLACES {
+            let hz = LOWEST_SUNG_HZ * std.f64.exp2(p.to_f64() / NOTE_PLACES.to_f64())
+            let sum: f64 = 0.0
+            let part: f64 = 1.0
+            for h in 1..=HARMONICS {
+                // What lies between the harmonics speaks for a lower note, and so against this one being its octave.
+                sum += part * (size_at(size, h.to_f64() * hz / width) - 0.6 * size_at(size, (h.to_f64() - 0.5) * hz / width))
+                part *= 0.8
+            }
+            if sum > best { best = sum; note = p.to_f64() * 12.0 / NOTE_PLACES.to_f64() }
+        }
+        out.push(note)
+    }
+    out
+}
+
+priv fn size_at(size: [f32], bin: f64) -> f64 {
+    let k = bin.to_u64()
+    if k + 1 >= size.len() { return 0.0 }
+    let part = bin - k.to_f64()
+    size[k].to_f64() * (1.0 - part) + size[k + 1].to_f64() * part
+}
+
+// The moments with the note, whatever its octave, in the place of the vowel.
+priv fn melody_of(m: Moments, sung: [f64]) -> Moments {
+    let values: Vec<f32> = Vec.filled(m.values.len(), 0.0)
+    for t in 0..m.count {
+        let at = t * WIDTH
+        if !m.active[t] || sung[t] < 0.0 { values[at + 48] = 1.0; continue }
+        for k in 0..12u64 {
+            let off = tune_apart(sung[t], k.to_f64())
+            values[at + k] = std.f64.max(0.0, 1.0 - off / 2.0).to_f32()
+        }
+        unit(mut values[at..at + 12])
+        for k in BANDS..48 { values[at + k] = m.values[at + k] }
+        unit(mut values[at + BANDS..at + 48])
+        for k in BANDS..48 { values[at + k] *= RISE_SHARE }
+        unit(mut values[at..at + WIDTH])
+    }
+    Moments { count: m.count, values: move values, active: m.active.clone() }
+}
+
+// Semitones between two notes without their octaves, 0 to 6.
+priv fn tune_apart(a: f64, b: f64) -> f64 { let off = std.f64.rem_euclid(a - b, 12.0); std.f64.min(off, 12.0 - off) }
+
+// Whether most of what both sing along a path is one or more octaves apart.
+priv fn octaves_apart(path: [(u64, u64)], a: [f64], b: [f64]) -> bool {
+    let (both, fit) = (0.0f64, 0.0f64)
+    for p in path {
+        let (x, y) = (a[p.0], b[p.1])
+        if x < 0.0 || y < 0.0 { continue }
+        both += 1.0
+        if std.f64.abs(x - y) > 6.0 && tune_apart(x, y) <= OCTAVE_OFF { fit += 1.0 }
+    }
+    both > 0.0 && fit >= OCTAVE_SHARE * both
+}

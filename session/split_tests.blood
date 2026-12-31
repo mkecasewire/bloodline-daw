@@ -136,3 +136,39 @@ test "what someone who plays does not wait for is found in the branches too, als
     let late = s.add_to_branch(7, 2, catalog.SPECTRAL) ?? 0
     assert s.set_device_key(comp, 2, false) && s.left_out(48_000.0) == [late]
 }
+
+priv fn volumes(s: Session, n: u64) -> Vec<f64> { if s.device(7) is .Some(d) { [std.f64.round(d.params[catalog.split_param_of(b, catalog.SPLIT_VOLUME)] * 100.0) / 100.0 for b in 0..n] } else { [] } }
+
+priv fn split_setting(mut s: Session, index: u64, value: f64) { assert s.divide_split(7, index.to_u32(), value) }
+
+test "a new Split keeps the level when it makes copies, and with each branch that joins or leaves" {
+    let s = split_rack()
+    split_setting(mut s, catalog.SPLIT_BY, catalog.BY_COPY)
+    assert volumes(s, 3) == [-6.02, -6.02, 0.0]
+    split_setting(mut s, catalog.SPLIT_COUNT, 3.0)
+    assert volumes(s, 4) == [-9.54, -9.54, -9.54, 0.0]
+    // The balance stays, and what was turned down is not turned up.
+    assert s.set_device_param(7, catalog.split_param_of(2, catalog.SPLIT_VOLUME).to_u32(), catalog.SPLIT_SILENT)
+    split_setting(mut s, catalog.SPLIT_COUNT, 2.0)
+    assert volumes(s, 2) == [-9.54, -9.54]
+    assert s.keep_split_level(7, true) && volumes(s, 2) == [-6.02, -6.02]
+    // Parts of the sound do not add up, so they come back as they were, in one step each.
+    split_setting(mut s, catalog.SPLIT_BY, catalog.BY_FREQUENCY)
+    assert volumes(s, 2) == [0.0, 0.0] && s.undo() && volumes(s, 2) == [-6.02, -6.02]
+    // Off, the copies add up, and then a branch changes none of them.
+    assert s.keep_split_level(7, false) && volumes(s, 2) == [0.0, 0.0]
+    let before = volumes(s, 4)
+    split_setting(mut s, catalog.SPLIT_COUNT, 4.0)
+    assert volumes(s, 4) == before && !s.divide_split(8, 0, 1.0) && !s.divide_split(7, 7, 1.0)
+}
+
+test "an old song with a Split keeps its volumes, also when a branch is added" {
+    let s = split_rack()
+    assert s.set_device_param(7, catalog.SPLIT_BY.to_u32(), catalog.BY_COPY)
+    let text = s.save().replace("\"version\":$VERSION,", "\"version\":120,")
+    let old = Session.new()
+    old.load(std.bytes.of_str(text))?
+    assert volumes(old, 4) == [0.0, 0.0, 0.0, 0.0] && old.device(7) is .Some(d) && !split_keeps_level(d.params)
+    split_setting(mut old, catalog.SPLIT_COUNT, 3.0)
+    assert volumes(old, 4) == [0.0, 0.0, 0.0, 0.0]
+}
