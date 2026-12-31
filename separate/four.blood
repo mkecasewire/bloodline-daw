@@ -73,10 +73,9 @@ priv fn four_parts(mut job: Job, left: [f32], right: [f32], offset: u64, count: 
             let centred = if job.stereo { lead[k] } else { 1.0f32 }
             lead[k] = centred * band * change * (sustain - low[k])
         }
-        let copy = s.clone()
-        add_frame(mut copy, low, job.window, at, mut bass)
-        add_frame(mut centre_mix, lead, job.window, at, mut voice)
-        add_frame(mut s, hits[j..j+bins], job.window, at, mut drums)
+        add_frame(mut job.fft, s, low, job.window, at, mut bass)
+        add_frame(mut job.fft, centre_mix, lead, job.window, at, mut voice)
+        add_frame(mut job.fft, s, hits[j..j+bins], job.window, at, mut drums)
         i += 1
     }
     finish(mut drums, mut job.tail, pad, count)
