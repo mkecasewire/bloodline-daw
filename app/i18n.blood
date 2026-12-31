@@ -329,6 +329,7 @@ pub fn all_text_keys() -> Vec<str> { [
     "menu.group.edit_audio"
     "menu.group.time"
     "menu.group.notes"
+    "menu.group.single_notes"
     "menu.group.takes"
     "menu.group.send_delay"
     "menu.group.freeze_flatten"
@@ -461,6 +462,7 @@ priv fn en_text(key: str) -> Option<str> {
         "menu.group.edit_audio" => .Some("Edit audio")
         "menu.group.time" => .Some("Time")
         "menu.group.notes" => .Some("Notes")
+        "menu.group.single_notes" => .Some("Single notes")
         "menu.group.takes" => .Some("Takes")
         "menu.group.send_delay" => .Some("Send and delay")
         "menu.group.freeze_flatten" => .Some("Freeze and flatten")
@@ -596,6 +598,7 @@ priv fn de_text(key: str) -> Option<str> {
         "menu.group.edit_audio" => .Some("Audio bearbeiten")
         "menu.group.time" => .Some("Zeit")
         "menu.group.notes" => .Some("Noten")
+        "menu.group.single_notes" => .Some("Einzelne Noten")
         "menu.group.takes" => .Some("Takes")
         "menu.group.send_delay" => .Some("Send und Verzögerung")
         "menu.group.freeze_flatten" => .Some("Einfrieren und umwandeln")
@@ -731,6 +734,7 @@ priv fn es_text(key: str) -> Option<str> {
         "menu.group.edit_audio" => .Some("Editar audio")
         "menu.group.time" => .Some("Tiempo")
         "menu.group.notes" => .Some("Notas")
+        "menu.group.single_notes" => .Some("Notas sueltas")
         "menu.group.takes" => .Some("Tomas")
         "menu.group.send_delay" => .Some("Envío y retardo")
         "menu.group.freeze_flatten" => .Some("Congelar y aplanar")

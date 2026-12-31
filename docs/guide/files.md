@@ -7,6 +7,8 @@ saved Bloodline song. To bring sounds into the current song, choose an import co
 
 ## Place a recording
 
+![In the project menu, Import audio is the first item under Import.](files.png)
+
 - To line up several recordings, stop playback. Click the numbered ruler where they should
   start. Choose **Import › Import audio** (or click **Import audio** at the top right) and select the files together. They start at the marker
   on separate tracks. A selected empty track can take the first file.
@@ -66,6 +68,30 @@ to open it, or type a name or a style, such as "house", above the list.
   drum pad. Double-click it to place it at the start marker.
 - Loops are made at the tempo of the song. Choose a key with **Key of the loops** below the
   list. Loops in minor stay minor, and drums have no key.
+- Type the name of a set to see the loops that belong together. They share a key and their chords, so the drums, bass, chords and
+  texture of one set fit at any tempo.
+
+| Set | Style |
+| --- | --- |
+| **Attic** | Lo-fi and hip-hop |
+| **Harbour** | House |
+| **Undertow** | Trap |
+| **Slipstream** | Drum and bass |
+| **Boulevard** | Synthwave, with an arpeggio |
+| **Courtyard** | Afro and Latin |
+| **Foundry** | Techno |
+| **Stairwell** | Garage |
+| **Lagoon** | Afro and dancehall |
+| **Skyline** | Synthwave, faster and with brass chords |
+| **Glacier** | Ambient and cinematic |
+| **Mirrorball** | Funk and disco |
+
+The last six also have **Calm Drums** and **Calm Bass**. Use them for a verse or a quiet part, and the others for the chorus.
+Single sounds for these styles are in the other groups: try "afro", "vocal", "build" or "cinematic" in the search.
+
+Try "djembe" for a bass stroke and a slap, or "noise" for clicks, crackle and room sounds.
+Search for "thunder" to find a swell and its matching impact. Place the end of the swell
+and the start of the impact on the same beat.
 
 A sound you place becomes a file in **Project audio**. If you change the tempo later, drag the
 loop in again to get it at the new tempo.
@@ -156,7 +182,7 @@ Session View, note clips, automation, your VST3 plugins and the closest effects 
 
 ## Import a REAPER project
 
-Import makes a new song. The one you have open stays in **Songs…** in the project menu.
+Import makes a new song. The one you have open stays in **Project › Songs…** in the project menu.
 
 1. Open the project menu and choose **Import › Import REAPER project…**. Select one `.rpp`
    file, optionally with its recordings, or a ZIP containing the project. You can also
@@ -190,6 +216,16 @@ choose the project and then its audio folder.
 
 ## Import a DAWproject
 
-Choose **Import DAWproject…** in the project menu, or drop a `.dawproject` file (or a folder containing one) on the window. Bloodline opens a preview showing the tracks, clips, length, markers, audio status, and anything left out. Choose **Import** to open it as a new song.
+Choose **Import › Import DAWproject…** in the project menu, or drop a `.dawproject` file (or a folder containing one) on the window. Bloodline opens a preview showing the tracks, clips, length, markers, audio status, and anything left out. Choose **Import** to open it as a new song.
+
+The mix comes along too:
+
+- Automation of volume, pan, mute, sends and the effects below. Bloodline has no lane for mute, so the volume goes to 0 instead.
+- Groups, returns and the sends to them, and changes of tempo that slide.
+- Equalisers, compressors, noise gates and limiters that the program saved in the standard form of the format. An equaliser with more than
+  four bands becomes several. Bloodline's limiter has no gain of its own, and band pass and notch bands are left out.
+
+Other effects and plugins are left out, and the preview says how many. **Save as DAWproject** writes the same things;
+curves become short straight lines, and the message at the end counts what was left out.
 
 Audio is read one file at a time so large projects stay within memory. Damaged files are refused without changing the open song. To save a song as `.dawproject` with instrument, frozen, and stretched audio, see [Export](export.md).

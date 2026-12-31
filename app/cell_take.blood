@@ -396,6 +396,7 @@ pub fn Model.cell_done(mut m: Model) -> bool {
         m.song.commit()
     }
     m.cell_take = CellTake {}
+    m.tell_late()
     m.launch.shown = .None
     m.stale = true
     true

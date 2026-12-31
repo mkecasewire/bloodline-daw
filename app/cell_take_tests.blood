@@ -161,14 +161,16 @@ test "a cell overdub keeps the last round of movement for each wheel" {
     assert !w.pressure.is_empty()
 }
 
-test "a pad starts a cell and blinks while the held note, wheels and pressure arrive" {
+test "a pad starts a cell and lights while the held note, wheels and pressure arrive" {
     let r = armed_grid()
     let track = track_id(r, 0)
     let _ = cell_asks(mut r)
     assert r.m.press_pad(0, 0, 0.0) && cell_asks(mut r) == [0.0]
+    // 2 while it waits for the bar, and then 4 all the time.
+    assert r.m.pad_lamps().starts_with("\nG\t0\t2") && r.m.cell_began(false)
     let lamps = r.m.pad_lamps()
     r.m.tick(r.m.clock.now + 250000000)
-    assert lamps != r.m.pad_lamps() && r.m.cell_began(false)
+    assert lamps.starts_with("\nG\t0\t4") && lamps == r.m.pad_lamps()
     assert r.m.take_note(0.0, 60, 0.8, true) && r.m.take_wheels(0.1, 0.5, 0.6, 0.7)
     r.redraw()
     assert r.m.shows_cell_keys() && r.m.launch.grid.cells[0].heard == "C4"

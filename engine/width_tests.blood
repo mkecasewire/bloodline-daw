@@ -1,0 +1,33 @@
+namespace engine
+
+test "a lane makes a song wide and leaves its mono sum, the same in any block size" {
+    // Two seconds of 1 kHz. The amount goes from nothing to all in the second half.
+    let words = with_devices(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 16_000.0)]), [(5.0, 0.0, catalog.SURROUND_WIDTH)])
+    let sample = Vec.from_fn(16_000) { i => (0.4 * std.f64.sin(std.f64.TAU * 1000.0 * i.to_f64() / 8000.0)).to_f32() }
+    let plain = wide_song(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 16_000.0)]), sample, 128)
+    words[17] = 1.0
+    words[18] = 2.0
+    words.append_copy([1.0, 0.0, catalog.WIDE_TONE.to_f64(), 2.0, 1.0, 0.0, 1.5, 100.0])
+    let first = wide_song(words, sample, 128)
+    for block in [128u64, 37, 4096] {
+        let (l, r) = wide_song(words, sample, block)
+        for i in 0..l.len() {
+            assert (l[i] + r[i] - plain.0[i] - plain.1[i]).abs() < 0.0001
+            assert (l[i] - first.0[i]).abs() < 0.001 && (r[i] - first.1[i]).abs() < 0.001
+        }
+        assert (wide_sides(l[13_600..], r[13_600..]) - wide_sides(l[1600..8000], r[1600..8000])).abs() > 0.02
+    }
+}
+
+priv fn wide_song(words: Vec<f64>, sample: Vec<f32>, block: u64) -> (Vec<f32>, Vec<f32>) {
+    let e = open()
+    assert e.begin_sample(1, 1, 16_000) && e.write_sample(1, 0, 0, sample)
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+    render(mut e, 16_000, block)
+}
+
+priv fn wide_sides(l: [f32], r: [f32]) -> f32 {
+    let most: f32 = 0.0
+    for i in 0..l.len() { most = std.num.max(most, (l[i] - r[i]).abs()) }
+    most
+}

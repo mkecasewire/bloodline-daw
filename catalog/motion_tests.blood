@@ -71,3 +71,13 @@ test "a level moves along its slider, and one above the slider's end is not pull
     assert std.f64.abs(LEVEL_SLIDER.moved(4.0, 0.1) - 4.0) < 1e-9 && LEVEL_SLIDER.moved(4.0, -0.1) < 4.0
     assert PAN_SLIDER.moved(0.0, 0.25) == 0.5 && PAN_SLIDER.moved(0.9, 0.25) == 1.0
 }
+
+test "a motion of a list in two parts stays in the part where the value is" {
+    let .Some(p) = param(WAVETABLE, WT_TABLE_A) else { assert false; return }
+    let s = p.slider()
+    // Up to the recording as long as there was nothing behind it: half of the slider is ten tables.
+    for (value, by, want) in [(5.0f64, 0.5f64, 15.0f64), (15.0, 0.5, 20.0), (20.0, -1.0, 0.0), (21.0, 1.0, 32.0), (32.0, -2.0, 21.0)] {
+        assert s.part(value).moved(value, by) == want
+    }
+    assert PAN_SLIDER.part(0.5) == PAN_SLIDER
+}

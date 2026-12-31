@@ -7,6 +7,8 @@
 Click the project name and choose **Play and write › Ideas**. You can try a part while the panel
 is open without putting anything in your song.
 
+![In the project menu, choose Play and write, then Ideas at the top of the list.](ideas-menu.png)
+
 1. Choose a **Style**. Watch for a time signature in the list. Choose a key and a scale, such as C and Minor.
 2. Pick **1**, **2**, **4**, **8** or **16** bars. **Calm**, **Normal** and **Busy** change how much happens in each bar.
 3. Switch **Drums**, **Chords**, **Bass** and **Melody** on or off. Keep at least one part on.
@@ -26,6 +28,22 @@ One **Undo** takes back the whole addition.
 With **Notes** under **Add as**, each part is a note clip on a track with an instrument.
 You can change its [notes](notes.md) and its [sound](instruments.md). With **Audio**, each
 part is a recording that you can cut, repeat and mix.
+
+## Drag in a phrase
+
+The **Sounds** list on the left also has over 120 short phrases as notes: chords, bass lines, arpeggios, melodies and drums of
+two to eight bars.
+
+1. Open **Sounds** and click a heading such as **Phrases: chords**, or type a mood into the search: calm, happy, sad, dark,
+   driving or funky.
+2. Select the track whose sound you want to hear. Click a phrase, then click **Play preview**. It repeats at the tempo of the
+   song. With **Auto** on, every phrase plays when you click it. If the track cannot play it, you hear a sound that fits.
+3. Drag the phrase to a track, below the tracks for a new one, or to a cell of the [launcher](launcher.md). A double click adds
+   it at the start marker. A track without an instrument gets one.
+
+Phrases follow the key of the song. If it has none, Bloodline asks for it when you add the first one; close the question to
+use C. You can choose another key with **Key…** below the list. All phrases are in 4/4. Once added, a phrase is a clip like
+any other, and you can change its [notes](notes.md).
 
 ## Build a beat in steps
 

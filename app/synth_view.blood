@@ -1,0 +1,383 @@
+/// The panel of the Synth: the wave of its oscillators, the filter as a curve, the envelopes, what moves a note, and the voices.
+namespace app;
+
+priv const SYNTH_KNOB_W: f64 = 62.0
+// Wider ones, for "-1200 cents", "-0.125 octaves" and "-12.5 semitones".
+priv const SYNTH_DETUNE_W: f64 = 70.0
+priv const SYNTH_OCTAVES_W: f64 = 88.0
+priv const SYNTH_SEMITONES_W: f64 = 96.0
+priv const SYNTH_VOICE_W: f64 = 58.0
+priv const SYNTH_GAP: f64 = 8.0
+priv const SYNTH_ROW_GAP: f64 = 6.0
+// The most that a picture gets of what a line of sections leaves free, and the tallest it gets.
+priv const SYNTH_GROWS_BY: f64 = 160.0
+priv const SYNTH_TALLEST: f64 = 240.0
+// The width of the pictures, and of what stands beside them, in a window without room to spare.
+priv const SYNTH_PICTURE_W: f64 = 190.0
+priv const SYNTH_MOVERS_W: f64 = 172.0
+priv const SYNTH_LFO_W: f64 = 3.0 * SYNTH_KNOB_W + SYNTH_OCTAVES_W + 2.0
+
+// The heights of a line that says what moves, and of one that moves nothing.
+priv const SYNTH_MOVES_H: f64 = 45.0
+priv const SYNTH_RESTS_H: f64 = 24.0
+
+// The picture of the oscillators has this many cycles of the first one, and as many lines as a canvas takes well.
+priv const SYNTH_CYCLES: f64 = 4.0
+priv const SYNTH_WAVE_STEPS: u64 = 240
+
+/// The settings of an LFO in the order of the panel: its speed, then what it moves.
+priv const SYNTH_LFOS: [[u32; 7]; 2] = [
+    [catalog.SYNTH_LFO_RATE, catalog.SYNTH_LFO_SYNC, catalog.SYNTH_LFO_PITCH, catalog.SYNTH_LFO_FILTER, catalog.SYNTH_LFO_LEVEL, catalog.SYNTH_LFO_WIDTH, catalog.SYNTH_LFO_PAN]
+    [catalog.SYNTH_LFO_2_RATE, catalog.SYNTH_LFO_2_SYNC, catalog.SYNTH_LFO_2_PITCH, catalog.SYNTH_LFO_2_FILTER, catalog.SYNTH_LFO_2_LEVEL, catalog.SYNTH_LFO_2_WIDTH, catalog.SYNTH_LFO_2_PAN]
+]
+priv const SYNTH_LFO_TARGETS: [str; 5] = ["Pitch", "Filter", "Level", "Pulse width", "Pan"]
+
+// Where things go
+
+// The titles, the widths, and whether there is a picture that takes more.
+priv fn synth_sections() -> [(str, f64, bool); 6] {
+    [
+        ("Oscillators", section_w(SYNTH_PICTURE_W + SYNTH_GAP + 3.0 * SYNTH_DETUNE_W), true)
+        ("Filter", section_w(SYNTH_PICTURE_W + SYNTH_GAP + SYNTH_KNOB_W), true)
+        ("Filter envelope", section_w(SYNTH_OCTAVES_W + SYNTH_GAP + 200.0), true)
+        ("Amplitude", section_w(200.0), true)
+        ("Movement", section_w(SYNTH_MOVERS_W + SYNTH_GAP + SYNTH_LFO_W), true)
+        ("Voices and output", section_w(4.0 * SYNTH_VOICE_W), false)
+    ]
+}
+
+// The height for sections, title and all.
+priv fn Model.synth_section_h(m: Model) -> f64 { m.section_room() + SECTION_TITLE_H + 6.0 }
+
+// The line that each section stands on.
+priv fn Model.synth_lines(m: Model) -> Vec<u64> { m.section_pages([w for (_, w, _) in synth_sections()]) }
+
+// How many lines go on a page: two in a tall panel.
+priv fn Model.synth_lines_shown(m: Model) -> u64 { if m.synth_section_h() >= 2.0 * (SECTION_LOW_H + SECTION_TITLE_H) + SECTION_GAP { 2 } else { 1 } }
+
+/// How many pages the panel of the Synth has.
+pub fn Model.synth_page_count(m: Model) -> u64 { rows_of(m.synth_lines()[5] + 1, m.synth_lines_shown()) }
+
+/// The panel of the Synth.
+priv fn draw_synth(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Device) {
+    let x = m.heard(stored)
+    let lines = m.synth_lines()
+    let all = synth_sections()
+    let page = std.num.min(d.page.to_u64(), m.synth_page_count() - 1)
+    let first = page * m.synth_lines_shown()
+    let count = std.num.min(m.synth_lines_shown(), lines[5] + 1 - first)
+    let h = std.f64.floor((m.synth_section_h() - SECTION_GAP * (count - 1).to_f64()) / count.to_f64())
+    v.col("body", ui.Box { w: .Fill, h: .Fill, gap: SECTION_GAP.to_f32(), pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+        for line in first..first + count { v.row_at("line", line, ui.Box { h: px(h), gap: SECTION_GAP.to_f32() }) { mut v =>
+            let (free, pictures) = (m.w - FILES_W - 24.0, 0.0f64)
+            for i in 0..6 { if lines[i] == line {
+                free -= all[i].1 + SECTION_GAP
+                if all[i].2 { pictures += 1.0 }
+            } }
+            let more = std.f64.clamp(std.f64.floor((free + SECTION_GAP) / std.f64.max(1.0, pictures)), 0.0, SYNTH_GROWS_BY)
+            let left = FILES_W + 12.0
+            let top = m.dock_top() + 1.0 + TABS_H + TITLE_H + (line - first).to_f64() * (h + SECTION_GAP)
+            for i in 0..6 {
+                if lines[i] != line { continue }
+                let grown = if all[i].2 { more } else { 0.0 }
+                let room = SynthRoom { more: grown, h: h - SECTION_TITLE_H - 6.0, x: left + SECTION_PAD, y: top + SECTION_TITLE_H }
+                section(mut v, i, all[i].0, all[i].1 + grown, h) { mut v => synth_section(mut v, m, d, x, i, room) }
+                left += all[i].1 + grown + SECTION_GAP
+            }
+        } }
+    }
+}
+
+// The room inside a section: what its picture gets besides its usual width, the height, and where it begins in the window.
+@derive(Copy)
+priv struct SynthRoom { more: f64, h: f64, x: f64, y: f64 }
+
+priv fn synth_section(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device, i: u64, room: SynthRoom) {
+    match i {
+        0 => draw_synth_oscillators(mut v, m, x, room)
+        1 => draw_synth_filter(mut v, m, x, room)
+        2 => v.row("parts", ui.Box { gap: SYNTH_GAP.to_f32() }) { mut v =>
+            knob(mut v, m, x, catalog.SYNTH_FILTER_AMOUNT, "Amount", SYNTH_OCTAVES_W)
+            // Without an amount the times are kept, but nothing is heard of them.
+            let shown = x.clone()
+            shown.on = x.on && m.synth_stirs(x, catalog.SYNTH_FILTER_AMOUNT)
+            envelope_box(mut v, m, shown, Envelope {
+                attack: .Some(catalog.SYNTH_FILTER_ATTACK), decay: .Some(catalog.SYNTH_FILTER_DECAY)
+                sustain: .Some(catalog.SYNTH_FILTER_SUSTAIN), release: .Some(catalog.SYNTH_FILTER_RELEASE)
+            }, 200.0 + room.more, std.f64.min(SYNTH_TALLEST, room.h))
+        }
+        3 => envelope_box(mut v, m, x, Envelope {
+            attack: .Some(catalog.SYNTH_ATTACK), decay: .Some(catalog.SYNTH_DECAY)
+            sustain: .Some(catalog.SYNTH_SUSTAIN), release: .Some(catalog.SYNTH_RELEASE)
+        }, 200.0 + room.more, std.f64.min(SYNTH_TALLEST, room.h))
+        4 => draw_synth_movement(mut v, m, d, x, room)
+        _ => {
+            knob_row(mut v, m, x, [(catalog.SYNTH_UNISON, "Unison"), (catalog.SYNTH_SPREAD, "Detune"), (catalog.SYNTH_STEREO, "Width"), (catalog.SYNTH_GLIDE, "Glide")], SYNTH_VOICE_W)
+            v.row("voices", ui.Box { h: px(KNOB_H) }) { mut v =>
+                v.stack("one voice", ui.Box { w: px(SYNTH_VOICE_W), h: px(KNOB_H) }) { mut v =>
+                    write(mut v, "One voice", 0.0, 0.0, SYNTH_VOICE_W, 14.0, synth_ink(m, x, catalog.SYNTH_ONE_VOICE), ui.Font.aligned(11.0, 0, .Center))
+                    v.col("switch", ui.Box { pad: ui.Insets { left: 7.0, top: 24.0, right: 0.0, bottom: 0.0 } }) { mut v => synth_switch(mut v, m, x, catalog.SYNTH_ONE_VOICE, .None, 44.0) }
+                }
+                knob(mut v, m, x, catalog.SYNTH_VELOCITY, "Velocity", SYNTH_VOICE_W)
+                synth_pick(mut v, m, x, catalog.SYNTH_PRESSURE, "Pressure", SYNTH_VOICE_W, room.x + 2.0 * SYNTH_VOICE_W, room.y + KNOB_H + SYNTH_ROW_GAP)
+                knob(mut v, m, x, catalog.SYNTH_LEVEL, "Level", SYNTH_VOICE_W)
+            }
+        }
+    }
+}
+
+// Controls that the shared parts lack
+
+// The colour of a name, as beside a slider.
+priv fn synth_ink(m: Model, x: session.Device, index: u32) -> u32 {
+    let of = m.setting_control(x.id, index)
+    if m.song.lane(of).is_some() || m.song.mover(of).is_some() || m.song.motion(of).is_some() { LINK } else { TEXT }
+}
+
+// A button that shows a word, named by its setting, with the menu of the setting on the right button. The container around it
+// takes no input, because a screen reader would name it as one more control.
+priv fn synth_button(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, word: str, look: Look, w: f64, move msg: Msg) {
+    let .Some(p) = catalog.param(x.kind, index) else { return }
+    let id = x.id
+    v.stack_at("setting", index.to_u64(), ui.Box { w: px(w), h: px(CHOICE_H) }) { mut v =>
+        let style = button_style(mut v, look, false, ui.Font.sized(0.0, 0))
+        v.button_box("press", p.name, .Fill, .Fill, style, move msg)
+        if look is .Field { v.describe(0, word) } else { v.describe(if look is .On { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "") }
+        v.on_input(|move e| {
+            if e.kind is .Down { button: .Right, .. } { pointer(m, e, .Handle { id, across: .None, up: .Some(index) }) } else { .Pass }
+        })
+        let ink = v.style(ui.Style { color: .Some(rgb(if look is .On { CHALK } else { TEXT })), font: ui.Font.aligned(11.0, if look is .On { ui.FACE_BOLD } else { 0 }, .Center), pad: ui.Insets.zero() })
+        v.text_box("text", word, .Fill, .Fill, ink)
+        v.decorative()
+    }
+}
+
+// An on/off setting as one button with its own word, or On and Off.
+priv fn synth_switch(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, word: Option<str>, w: f64) {
+    let on = x.params[index.to_u64()] != 0.0
+    synth_button(mut v, m, x, index, word ?? if on { "On" } else { "Off" }, if on { .On } else { .Plain }, w, Msg.Device { msg: .Set { index, value: if on { 0.0 } else { 1.0 } } })
+}
+
+// A setting with many choices: its name, and a button with the choice, which opens the list below it. `left` and `top` are
+// the cell's place in the window.
+priv fn synth_pick(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, name: str, w: f64, left: f64, top: f64) {
+    v.stack_at("pick", index.to_u64(), ui.Box { w: px(w), h: px(KNOB_H) }) { mut v =>
+        write(mut v, name, 0.0, 0.0, w, 14.0, synth_ink(m, x, index), ui.Font.aligned(11.0, 0, .Center))
+        v.col("place", ui.Box { pad: ui.Insets { left: 2.0, top: 24.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            synth_button(mut v, m, x, index, choice_text(x.kind, index, x.params[index.to_u64()]), .Field, w - 4.0, Msg.Open { menu: .Choice { index, x: left + 2.0, y: top + 24.0 + CHOICE_H } })
+        }
+    }
+}
+
+// Oscillators
+
+priv fn synth_has_pulse(p: [f64]) -> bool { p[catalog.SYNTH_WAVE_1.to_u64()] == 1.0 || p[catalog.SYNTH_WAVE_2.to_u64()] == 1.0 }
+
+/// Whether a setting of the Synth changes nothing because another one is at rest: the copies while there is one, the pulse
+/// width without a pulse, and the rate of an LFO that goes with the beats.
+priv fn synth_rests(index: u32, p: [f64]) -> bool {
+    match index {
+        catalog.SYNTH_SPREAD | catalog.SYNTH_STEREO => p[catalog.SYNTH_UNISON.to_u64()] == 1.0
+        catalog.SYNTH_WIDTH | catalog.SYNTH_LFO_WIDTH | catalog.SYNTH_LFO_2_WIDTH => !synth_has_pulse(p)
+        catalog.SYNTH_LFO_RATE => p[catalog.SYNTH_LFO_SYNC.to_u64()] != 0.0
+        catalog.SYNTH_LFO_2_RATE => p[catalog.SYNTH_LFO_2_SYNC.to_u64()] != 0.0
+        _ => false
+    }
+}
+
+/// One wave of an oscillator at a place in its cycle, as `add_wave` in `synth/analog.blood` makes it: 0 saw, 1 pulse, 2 triangle,
+/// 3 sine. It leaves out the rounding of the corners, which is thinner than a line of the picture.
+priv fn synth_wave(wave: f64, phase: f64, width: f64) -> f64 {
+    let t = std.f64.fract(phase)
+    if wave == 0.0 { 2.0 * t - 1.0 }
+    else if wave == 1.0 { (if t < width { 1.0 } else { -1.0 }) - (2.0 * width - 1.0) }
+    else if wave == 2.0 { 1.0 - 4.0 * std.f64.abs(t - 0.5) }
+    else { std.f64.sin(2.0 * std.f64.PI * t) }
+}
+
+/// What the oscillators and the sub of one voice make together from the start of a note. It is scaled down only where it goes
+/// beyond the height of a single wave.
+priv fn synth_mix(p: [f64]) -> Vec<f64> {
+    let (mix, width, sub) = (p[catalog.SYNTH_MIX.to_u64()], p[catalog.SYNTH_WIDTH.to_u64()], p[catalog.SYNTH_SUB.to_u64()])
+    let ratio = std.f64.exp2(p[catalog.SYNTH_DETUNE.to_u64()] / 1200.0)
+    let out: Vec<f64> = []
+    let top = 1.0
+    for i in 0..SYNTH_WAVE_STEPS + 1 {
+        let phase = SYNTH_CYCLES * i.to_f64() / SYNTH_WAVE_STEPS.to_f64()
+        let y = (1.0 - mix) * synth_wave(p[catalog.SYNTH_WAVE_1.to_u64()], phase, width) + mix * synth_wave(p[catalog.SYNTH_WAVE_2.to_u64()], phase * ratio, width) + sub * synth_wave(3.0, phase / 2.0, width)
+        top = std.f64.max(top, std.f64.abs(y))
+        out.push(y)
+    }
+    [y / top for y in out]
+}
+
+priv fn draw_synth_oscillators(mut v: ui.View<Msg>, m: Model, x: session.Device, room: SynthRoom) {
+    let w = SYNTH_PICTURE_W + room.more
+    let waves: Vec<Vec<f64>> = [[synth_wave(k.to_f64(), i.to_f64() / 40.0, 0.5) * 0.8 for i in 0..41] for k in 0..4]
+    v.row("parts", ui.Box { gap: SYNTH_GAP.to_f32() }) { mut v =>
+        v.col("picture", ui.Box { w: px(w), gap: SYNTH_ROW_GAP.to_f32() }) { mut v =>
+            wave_box(mut v, "wave", synth_mix(x.params), .Line, w, std.f64.min(SYNTH_TALLEST, room.h - 2.0 * (CHOICE_H + SYNTH_ROW_GAP)))
+            for (index, name) in [(catalog.SYNTH_WAVE_1, "1"), (catalog.SYNTH_WAVE_2, "2")] {
+                v.stack_at("oscillator", index.to_u64(), ui.Box { w: px(w), h: px(CHOICE_H) }) { mut v =>
+                    write(mut v, name, 0.0, 5.0, 12.0, 14.0, synth_ink(m, x, index), ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+                    v.col("choice", ui.Box { pad: ui.Insets { left: 14.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v => choice_row(mut v, m, x, index, waves, w - 14.0) }
+                }
+            }
+        }
+        v.col("knobs", ui.Box { gap: SYNTH_ROW_GAP.to_f32() }) { mut v =>
+            knob_row(mut v, m, x, [(catalog.SYNTH_DETUNE, "Detune 2"), (catalog.SYNTH_MIX, "Mix"), (catalog.SYNTH_WIDTH, "Pulse width")], SYNTH_DETUNE_W)
+            knob_row(mut v, m, x, [(catalog.SYNTH_SUB, "Sub"), (catalog.SYNTH_NOISE, "Noise")], SYNTH_DETUNE_W)
+        }
+    }
+}
+
+// Filter
+
+priv const SYNTH_CURVE: Filter = Filter { kind: .Some(catalog.SYNTH_FILTER), cutoff: catalog.SYNTH_CUTOFF, resonance: catalog.SYNTH_RESONANCE, steep: .Some(catalog.SYNTH_STEEP) }
+
+priv fn draw_synth_filter(mut v: ui.View<Msg>, m: Model, x: session.Device, room: SynthRoom) {
+    let w = SYNTH_PICTURE_W + room.more
+    let kinds: Vec<Vec<f64>> = [[std.f64.clamp(filter_db(k.to_u32(), 0.1, false, (i.to_f64() - 20.0) / 5.0) / 15.0 + 0.7, -0.8, 0.8) for i in 0..41] for k in 0..4]
+    v.row("parts", ui.Box { gap: SYNTH_GAP.to_f32() }) { mut v =>
+        v.col("picture", ui.Box { w: px(w), gap: SYNTH_ROW_GAP.to_f32() }) { mut v =>
+            filter_box(mut v, m, x, SYNTH_CURVE, w, std.f64.min(SYNTH_TALLEST, room.h - CHOICE_H - SYNTH_ROW_GAP))
+            v.row("kind", ui.Box { gap: SYNTH_ROW_GAP.to_f32() }) { mut v =>
+                choice_row(mut v, m, x, catalog.SYNTH_FILTER, kinds, w - 56.0)
+                synth_switch(mut v, m, x, catalog.SYNTH_STEEP, .Some("Steep"), 50.0)
+            }
+        }
+        v.col("knobs", ui.Box { gap: SYNTH_ROW_GAP.to_f32() }) { mut v =>
+            knob(mut v, m, x, catalog.SYNTH_CUTOFF, "Cutoff", SYNTH_KNOB_W)
+            knob(mut v, m, x, catalog.SYNTH_RESONANCE, "Resonance", SYNTH_KNOB_W)
+        }
+    }
+}
+
+// Movement
+
+// Whether a setting is away from zero, or a motion takes it there.
+priv fn Model.synth_stirs(m: Model, x: session.Device, index: u32) -> bool {
+    x.params[index.to_u64()] != 0.0 || m.song.motion(m.setting_control(x.id, index)).is_some()
+}
+
+/// What moves the note, in words and as a line. `what` is empty if it does nothing.
+priv struct SynthMover { what: str = "", how: str = "", line: Vec<f64> = [] }
+
+/// The two LFOs, then the pitch envelope.
+fn Model.synth_mover(m: Model, x: session.Device, k: u64) -> SynthMover {
+    if k == 2 { return m.synth_pitch_mover(x) }
+    let all = SYNTH_LFOS[k]
+    let moved = [SYNTH_LFO_TARGETS[i].clone() for i in 0..5 if m.synth_stirs(x, all[i + 2]) && !synth_rests(all[i + 2], x.params)]
+    if moved.is_empty() { return SynthMover {} }
+    let what = if moved.len() == 1 { moved[0].clone() } else if moved.len() == 2 { "${moved[0]} and ${std.text.lower(moved[1])}" } else { "${moved[0]} and ${moved.len() - 1} more" }
+    let sync = x.params[all[1].to_u64()]
+    let rate = x.params[all[0].to_u64()]
+    // A faster one has more waves in its picture, but not in proportion, so that slow and fast ones can be told apart.
+    let hz = if sync == 0.0 { rate } else { m.bpm().start() / 60.0 / synth_synced_beats(sync) }
+    let cycles = std.f64.clamp(std.f64.exp2(1.0 + 0.4 * std.f64.log2(hz)), 0.5, 5.0)
+    SynthMover {
+        what, how: if sync == 0.0 { synth_rate_words(rate) } else { synth_beat_words(synth_synced_beats(sync), m.bars().at(m.marker)) }
+        line: [std.f64.sin(2.0 * std.f64.PI * cycles * i.to_f64() / 128.0) * 0.8 for i in 0..129]
+    }
+}
+
+// The length of a cycle, as `Movers.read` in `synth/voicing.blood` has it.
+priv fn synth_synced_beats(sync: f64) -> f64 { std.f64.exp2(sync - 4.0) }
+
+priv fn synth_rate_words(hz: f64) -> str {
+    if hz < 1.0 { return "every ${short_number(1.0 / hz, 1)} s" }
+    let times = short_number(hz, 1)
+    if times == "1" { "once a second" } else { "$times times a second" }
+}
+
+priv fn synth_beat_words(beats: f64, bar: f64) -> str {
+    if beats < 1.0 { return "${short_number(1.0 / beats, 0)} times a beat" }
+    if beats == bar { return "once per bar" }
+    if beats == 1.0 { return "once per beat" }
+    if beats > bar && std.f64.fract(beats / bar) == 0.0 { "every ${short_number(beats / bar, 0)} bars" } else { "every ${short_number(beats, 0)} beats" }
+}
+
+priv fn Model.synth_pitch_mover(m: Model, x: session.Device) -> SynthMover {
+    if !m.synth_stirs(x, catalog.SYNTH_PITCH_AMOUNT) { return SynthMover {} }
+    let first = catalog.SYNTH_PITCH_AMOUNT.to_u64()
+    let (amount, attack, decay, sustain) = (x.params[first], x.params[first + 1], x.params[first + 2], x.params[first + 3])
+    let sign = if amount < 0.0 { "\u{2212}" } else { "+" }
+    let high = (if amount < 0.0 { -1.0 } else { 1.0 }) * std.f64.clamp(std.f64.abs(amount) / 48.0, 0.3, 0.9)
+    // The way up has its share of the time, and what stays is the last fifth.
+    let up = std.f64.min(0.6, 0.8 * attack / (attack + decay))
+    let line: Vec<f64> = []
+    for i in 0..61 {
+        let t = i.to_f64() / 60.0
+        line.push(high * if t < up { t / up } else if t < 0.8 { 1.0 - (1.0 - sustain) * (t - up) / (0.8 - up) } else { sustain })
+    }
+    SynthMover {
+        what: "$sign${short_number(std.f64.abs(amount), 1)} semitones"
+        how: if attack > 0.0 { "there in ${short_number(attack, 3)} s" } else if sustain > 0.0 { "settles in ${short_number(decay, 3)} s" } else { "gone in ${short_number(decay, 3)} s" }
+        line
+    }
+}
+
+// The three movers in words, one of them open beside the list. `Dock.layer` holds which, as it holds the layer of a drum pad.
+priv fn draw_synth_movement(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device, room: SynthRoom) {
+    let open = std.num.min(d.layer.to_u64(), 2)
+    let w = SYNTH_MOVERS_W + room.more
+    let all = [m.synth_mover(x, k) for k in 0..3]
+    let moving = 0.0f64
+    for a in all { if !a.what.is_empty() { moving += 1.0 } }
+    let tall = std.f64.clamp(std.f64.floor((room.h - 2.0 * SYNTH_ROW_GAP - (3.0 - moving) * SYNTH_RESTS_H) / std.f64.max(1.0, moving)), SYNTH_MOVES_H, 64.0)
+    v.row("parts", ui.Box { gap: SYNTH_GAP.to_f32() }) { mut v =>
+        v.col("movers", ui.Box { w: px(w), gap: SYNTH_ROW_GAP.to_f32() }) { mut v =>
+            for k in 0..3 { draw_synth_mover(mut v, k, ["LFO 1", "LFO 2", "Pitch envelope"][k], all[k], open == k, w, if all[k].what.is_empty() { SYNTH_RESTS_H } else { tall }) }
+        }
+        if open == 2 {
+            v.row("envelope", ui.Box {}) { mut v =>
+                knob(mut v, m, x, catalog.SYNTH_PITCH_AMOUNT, "Amount", SYNTH_SEMITONES_W)
+                let shown = x.clone()
+                shown.on = x.on && !all[2].what.is_empty()
+                envelope_box(mut v, m, shown, Envelope {
+                    attack: .Some(catalog.SYNTH_PITCH_ATTACK), decay: .Some(catalog.SYNTH_PITCH_DECAY)
+                    sustain: .Some(catalog.SYNTH_PITCH_SUSTAIN), release: .Some(catalog.SYNTH_PITCH_RELEASE)
+                }, SYNTH_LFO_W - SYNTH_SEMITONES_W, std.f64.min(SYNTH_TALLEST, room.h))
+            }
+        } else {
+            let of = SYNTH_LFOS[open]
+            v.col("lfo", ui.Box { gap: SYNTH_ROW_GAP.to_f32() }) { mut v =>
+                v.row("speed", ui.Box { h: px(KNOB_H) }) { mut v =>
+                    knob(mut v, m, x, of[0], "Rate", SYNTH_KNOB_W)
+                    synth_pick(mut v, m, x, of[1], "Sync", SYNTH_KNOB_W, room.x + w + SYNTH_GAP + SYNTH_KNOB_W, room.y)
+                    knob(mut v, m, x, of[2], SYNTH_LFO_TARGETS[0], SYNTH_KNOB_W)
+                    knob(mut v, m, x, of[3], SYNTH_LFO_TARGETS[1], SYNTH_OCTAVES_W)
+                }
+                knob_row(mut v, m, x, [(of[i], SYNTH_LFO_TARGETS[i - 2].clone()) for i in 4..7], SYNTH_KNOB_W)
+            }
+        }
+    }
+}
+
+priv fn draw_synth_mover(mut v: ui.View<Msg>, k: u64, name: str, a: SynthMover, open: bool, w: f64, h: f64) {
+    let rests = a.what.is_empty()
+    v.stack_at("mover", k, ui.Box { w: px(w), h: px(h) }) { mut v =>
+        let style = button_style(mut v, if open { .Field } else { .Plain }, false, ui.Font.sized(0.0, 0))
+        // The knob for how far it goes is called "Pitch envelope" already.
+        v.button_box("press", ["Show LFO 1", "Show LFO 2", "Show pitch envelope"][k], .Fill, .Fill, style, Msg.Instrument { msg: .Layer { layer: k.to_u32() } })
+        v.describe(if open { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if rests { "Moves nothing" } else { "${a.what}, ${a.how}" })
+        v.stack("words", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.decorative()
+            if open { block(mut v, 0.0, 0.0, 3.0, h, rgb(ON)) }
+            let ink = if rests { OFF_TEXT } else { TEXT }
+            if rests {
+                write(mut v, name, 9.0, 5.0, 90.0, 14.0, ink, ui.Font.sized(11.0, 0))
+                write(mut v, "At rest", 99.0, 5.0, w - 105.0, 14.0, ink, ui.Font.aligned(11.0, 0, .Right))
+                return
+            }
+            // A wide line gives a part of its room to the picture.
+            let picture = 30.0 + std.f64.min(90.0, w - SYNTH_MOVERS_W)
+            let top = std.f64.round((h - 43.0) / 2.0)
+            let words = w - picture - 17.0
+            write(mut v, name, 9.0, top, words, 14.0, ink, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+            write(mut v, a.what, 9.0, top + 14.0, words, 14.0, ink, ui.Font.sized(11.0, 0))
+            write(mut v, a.how, 9.0, top + 28.0, words, 14.0, ink, ui.Font.sized(11.0, 0))
+            v.col("place", ui.Box { pad: ui.Insets { left: (w - picture - 5.0).to_f32(), top: 5.0, right: 0.0, bottom: 0.0 } }) { mut v => wave_box(mut v, "line", a.line, .Line, picture, h - 10.0) }
+        }
+    }
+}
