@@ -96,6 +96,10 @@ test "undo takes the riser and the crash out of the files, redo brings them back
     r.redraw()
     let with = r.m.files.clone()
     assert with.len() == before.len() + 2
+    // Opening another proposal and dismissing it must leave the first sketch's sounds with its undo step.
+    pick_loop(mut r)
+    open_song(mut r)
+    r.key(0, 27.0)
     command(mut r.m, .Undo); r.redraw()
     assert r.m.files == before
     command(mut r.m, .Redo); r.redraw()
@@ -105,4 +109,15 @@ test "undo takes the riser and the crash out of the files, redo brings them back
     assert r.m.song.rename_track(track, "Other")
     r.redraw()
     for id in with { assert r.m.song.sample(id).is_some() == before.contains(id) }
+}
+
+test "a recording in another song may have the same id as the riser" {
+    let r = sketch_rig()
+    write_it(mut r)
+    let other = loop_rig(5)
+    let id = sample(mut other.m, "Unused recording", 1.0)
+    assert r.m.sketch_samples.contains(id)
+    assert r.m.load(other.m.song.save())
+    r.redraw()
+    assert r.m.files.contains(id) && r.m.song.sample(id).is_some()
 }

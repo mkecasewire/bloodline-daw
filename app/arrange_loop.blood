@@ -62,8 +62,6 @@ pub struct LoopSong {
     /// The sounds that the host still makes, and those it has made, as extra and sample.
     wishes: Vec<(u32, LoopExtra)> = []
     sounds: Vec<(LoopExtra, u32)> = []
-    /// Those in songs that were written, which leave the list of files with the song.
-    made: Vec<u32> = []
     /// Where the song begins that is only being heard.
     trial: Option<f64> = .None
 }
@@ -342,7 +340,7 @@ priv fn make_song(mut m: Model, silent: bool) {
         return
     }
     m.song.commit()
-    for (_, sample) in std.mem.replace(mut m.loop_song.sounds, []) { if sample != 0 { m.loop_song.made.push(sample) } }
+    for (_, sample) in std.mem.replace(mut m.loop_song.sounds, []) { if sample != 0 { m.sketch_samples.push(sample) } }
     m.menu = .None
     m.mixer = false
     if m.launch.open { m.show_launcher(false) }
