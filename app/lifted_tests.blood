@@ -41,3 +41,23 @@ test "while clips are dragged the lanes keep all but those, and at rest nothing 
     r.redraw()
     assert page_blocks(r) == page_blocks(want)
 }
+
+test "clips that the first beat stops are drawn where the drop puts them, however fast the song is there" {
+    let r = Rig.empty()
+    let track = r.m.song.add_track("Voice") ?? 0
+    let (own, follows) = (sample(mut r.m, "own", 1.0), sample(mut r.m, "follows", 1.0))
+    assert r.m.song.set_bpm(300.0) && r.m.song.set_tempo(4.0, 60.0, false)
+    let (first, second) = (r.m.song.add_clip(track, own, 8.0) ?? 0, r.m.song.add_clip(track, follows, 16.0) ?? 0)
+    assert r.m.song.set_clip_tempo(second, 60.0)
+    r.m.zoom = 24.0
+    r.redraw()
+    let y = LANES_Y + 7.0
+    r.click(0, TIMELINE_X + 24.0 * 8.3, y)
+    r.click(SHIFT, TIMELINE_X + 24.0 * 16.3, y)
+    r.press(0, TIMELINE_X + 24.0 * 16.3, y)
+    // The pointer is on beat 0, where the second would have to play five times as fast. But it stops at beat 8.
+    r.move_to(0, TIMELINE_X + 24.0 * 0.3, y)
+    assert [c.start for c in r.m.lifted] == [0.0, 8.0] && r.m.notice != OUT_OF_REACH
+    r.lift(0, TIMELINE_X + 24.0 * 0.3, y)
+    assert r.m.song.clip(first) is .Some(a) && a.start == 0.0 && r.m.song.clip(second) is .Some(b) && b.start == 8.0
+}
