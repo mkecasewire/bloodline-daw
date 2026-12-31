@@ -1,7 +1,7 @@
 // How long a finer export takes, from a short trial.
 import { Engine } from './engine.js'
 import { breathe, chunks, mixPlan } from './wasm.js'
-import { bringDown, encodeWav, measureAudio, resampleChannels } from './wav.js'
+import { bringDown, convertChannels, encodeWav, measureAudio } from './wav.js'
 
 const BLOCK = 4096
 // Seconds of the song that are calculated, after as many in which its effects begin to sound.
@@ -24,7 +24,7 @@ export async function tryFiner({ module, plan, samples, projectRate, start, end,
     const engine = new Engine(module, rate)
     try {
       for (const [id, sample] of samples) {
-        const once = resampleChannels(sample.channels, sample.rate, projectRate)
+        const once = await convertChannels(engine.x, sample.channels, sample.rate, projectRate)
         // How it sounds doesn't matter here, only that there is as much of it.
         const channels = times2 === 1 ? once : once.map((data) => Float32Array.from({ length: 2 * data.length }, (_, i) => data[i >> 1]))
         if (!engine.begin(id, channels.length, channels[0].length)) throw Error('The project holds too much audio for a finer export')
@@ -41,7 +41,7 @@ export async function tryFiner({ module, plan, samples, projectRate, start, end,
       if (times2 === 2) {
         const second = new Float32Array(projectRate)
         let from = clock()
-        resampleChannels([second], projectRate, rate)
+        await convertChannels(engine.x, [second], projectRate, rate)
         up = (clock() - from) / 1000
         from = clock()
         const mix = await bringDown(engine.x, { blocks: [[new Float32Array(rate), new Float32Array(rate)]], frames: rate }, rate, projectRate, projectRate)
