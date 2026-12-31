@@ -167,10 +167,11 @@ A verse from today and a chorus from last week rarely match: the singer stood cl
 1. Select the clips to change. They must lie on one track.
 2. Right-click the clip that sounds right and choose **Sound like this one…** under **Takes**.
 3. Click **Play**. **B** changes between before and after, and **How much** goes from 0 to 100%.
-4. Click **Apply**. **Ctrl+Z** takes it all back in one step.
+4. With several clips, the list shows how much the level of each changes. **Leave out** keeps one as it is and compares the others again.
+5. Click **Apply**. **Ctrl+Z** takes it all back in one step.
 
 It compares only what is sung or spoken, not the pauses or the noise in them. The clips move to a new track with the effects, sends
-and fader of the good one's track, behind an **Equaliser 8** with six broad bands. The clips' own gain takes care of the level. You can
+and fader of the good one's track, behind an **Equaliser 8** with six broad bands. Each clip gets the level that it needs by itself, with its gain. You can
 change all of it afterwards. Neither the tone nor the level moves by more than 9 dB.
 
 If the good clip has more room, **Add a small room** puts the effect **Room** at a low level after the equaliser. If it has less,

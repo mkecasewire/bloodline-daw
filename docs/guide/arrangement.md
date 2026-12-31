@@ -404,9 +404,9 @@ wobble, sing odd notes or are not found at all. Put reverb on the track instead 
 ## Match the timing of doubled voices
 
 Doubles and backing voices sound loose when words start and end a little apart. Click the clip of the lead, then Shift-click the
-clips that sing along, up to eight. Right-click one of them and choose **Takes › Match the timing…**. [Match the timing…](app)
+clips that sing along on other tracks, up to eight. If the lead is cut into several clips, select them all. Right-click one of them and choose **Takes › Match the timing…**. [Match the timing…](app)
 
-1. Check **Lead**. **−** and **+** beside it let another of the chosen clips lead. With several doubles, choose the one in the picture below it.
+1. Check **Lead**. **−** and **+** beside it let the clips on another track lead. With several doubles, choose the one in the picture below it.
 2. The picture shows the lead, and the double as it was and as it becomes. A red place holds something else than the lead sings:
    it stays as it is.
 3. **How close** goes from loose to **Exact**. At 80% a little of the looseness stays, which often sounds more natural.
@@ -415,10 +415,10 @@ clips that sing along, up to eight. Right-click one of them and choose **Takes �
 6. Press **Apply**. Each double gets a new recording in its clip, and one **Undo** brings the old ones back. Your recordings stay in the
    project.
 
-The pitch stays, and pauses are not stretched: a longer one gets silence in the middle, a shorter one loses some of it. A clip may begin
+The points of a level line move with their words. The pitch stays, and pauses are not stretched: a longer one gets silence in the middle, a shorter one loses some of it. A clip may begin
 or end a little earlier or later if there is room on its track.
 
-It compares how the sound of the two develops, so it works best when both sing the same words. A part an octave away, much
+It compares how the sound of the two develops, so it works best when both sing the same words. For a part an octave or two higher it goes by the melody. A part an octave lower, much
 echo or other instruments in the recording can be left alone. If a double lies more than half a second off, use
 **Time › Line up** first or drag it.
 
