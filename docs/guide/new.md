@@ -8,6 +8,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Find the sound between two sounds.** Choose two sounds of an instrument and move a slider from one to the other, or let
+  **Surprise me** make six relatives of the sound you have. Open **Between two sounds…** in the panel of the instrument.
+  Read more in [Choose an instrument](instruments.md).
 - **Change the notes of several clips in one go.** Open a chord part and its bass line together: **Change all…** and **Quantise all**
   take every open clip, and the strip under the notes shows them all. Read more in [Notes](notes.md).
 - **Add a fill that fits your beat.** On a drum clip, choose from six fills made from its drums and its swing, once or every few

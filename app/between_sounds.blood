@@ -81,7 +81,7 @@ priv const BLEND_LEVEL_OFF: f64 = 1.0
 priv const BLEND_SHRILL_HZ: f64 = 4500.0
 priv const BLEND_W: f64 = 580.0
 priv const BLEND_H: f64 = 292.0
-priv const BLEND_ROWS: u64 = 9
+priv const BLEND_ROWS: u64 = 8
 priv const BLEND_COLS: u64 = 3
 
 /// Whether an instrument has sounds that others can lie between: those with recordings, plugins and Bloodsynth do not.
@@ -469,7 +469,7 @@ priv fn blend_page(mut v: ui.View<Msg>, m: Model, w: f64) {
             let side = if second { "right" } else { "left" }
             v.row(key, ui.Box { w: px(half), h: px(24.0), gap: 4.0 }) { mut v =>
                 value_button(mut v, "earlier", "Sound before on the $side", "<", .Plain, 26.0, 24.0, ui.Font.aligned(11.0, 0, .Center), blend_ask(.Skip { second, down: false }))
-                value_button(mut v, "name", "Sound on the $side", b.sounds[at].name, .Field, half - 60.0, 24.0, ui.Font.aligned(11.0, 0, .Center),
+                value_button(mut v, "name", "Sound on the $side", b.sounds[at].name, .Plain, half - 60.0, 24.0, ui.Font.aligned(11.0, 0, .Center),
                     blend_ask(.List { second, first: at / (BLEND_ROWS * BLEND_COLS) * BLEND_ROWS * BLEND_COLS }))
                 value_button(mut v, "next", "Next sound on the $side", ">", .Plain, 26.0, 24.0, ui.Font.aligned(11.0, 0, .Center), blend_ask(.Skip { second, down: true }))
             }

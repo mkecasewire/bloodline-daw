@@ -115,6 +115,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .StartLevels { msg: asked } => if m.drag.is_none() { m.finish_edit(); m.on_levels(asked) }
         .Room { msg: asked } => if m.drag.is_none() { m.finish_edit(); m.on_room(asked) }
         .TuneDrums { msg: asked } => if m.drag.is_none() { m.finish_edit(); m.on_tune_drums(asked) }
+        .Blend { msg: asked } => if m.drag.is_none() { m.finish_edit(); m.on_blend(asked) }
         .Chords { msg: asked } => if m.drag.is_none() { m.on_chords(move asked) }
         .Stage { msg: asked } => if m.drag.is_none() { m.on_stage(asked) }
         .Lyrics { msg: asked } => if m.drag.is_none() { m.on_lyrics(move asked, mut cmds) }

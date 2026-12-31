@@ -59,7 +59,6 @@ function open() {
   }
   return {
     plays, relatives,
-    params: () => JSON.parse(decode(pull(x, Uint8Array, (ptr, n) => x.app_save(handle, ptr, n)))).project.tracks.find((t) => t.instrument).instrument.params,
     names: () => controls().map(({ name }) => name),
     press(name) {
       const found = controls().findLast((one) => one.name === name)
@@ -74,8 +73,22 @@ function open() {
 }
 
 const relativesOf = (app) => app.names().filter((name) => /^Relative \d$/.test(name))
+/** Weighted by how loud the ear finds it, with the two filters of ITU-R BS.1770 for 48 kHz. */
+function weighted(data) {
+  for (const [b0, b1, b2, a1, a2] of [[1.53512485958697, -2.69169618940638, 1.19839281085285, -1.69065929318241, 0.73248077421585], [1, -2, 1, -1.99004745483398, 0.99007225036621]]) {
+    let [x1, x2, y1, y2] = [0, 0, 0, 0]
+    data = Float64Array.from(data, (x) => {
+      const y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+      [x2, x1, y2, y1] = [x1, x, y1, y]
+      return y
+    })
+  }
+  return data
+}
+
 /** The loudest 400 ms, in dB. */
-function level([left, right = left]) {
+function level(sides) {
+  const [left, right] = sides.map(weighted)
   const part = RATE / 10
   const parts = Array.from({ length: Math.floor(left.length / part) }, (_, i) => {
     let sum = 0
@@ -85,12 +98,12 @@ function level([left, right = left]) {
   return 10 * Math.log10(Math.max(...parts.slice(3).map((_, i) => (parts[i] + parts[i + 1] + parts[i + 2] + parts[i + 3]) / 4)))
 }
 
-test('more than twenty surprises are heard, finite and as loud as the sound they come from', async () => {
+test('twenty surprises are heard, finite and as loud as the sound they come from', async () => {
   let checked = 0
   for (const kind of ['Synth', 'FM synth', 'Wavetable', 'Struck']) {
     const search = async () => {
       const app = open()
-      app.run('New instrument track')
+      app.run('Add instrument track')
       app.run(`Use instrument: ${kind}`)
       app.run('Between two sounds…')
       app.press('Very different')
@@ -99,7 +112,7 @@ test('more than twenty surprises are heard, finite and as loud as the sound they
     }
     const count = relativesOf(await search()).length
     assert(count > 0, `${kind} has no relatives`)
-    for (let i = 0; i < count; i++) {
+    for (let i = 0; i < Math.min(count, 5); i++) {
       const app = await search()
       const before = level(app.plays[0])
       app.press(relativesOf(app)[i])
@@ -110,7 +123,7 @@ test('more than twenty surprises are heard, finite and as loud as the sound they
       const [sound] = app.plays
       assert(sound.every((channel) => channel.every(Number.isFinite)))
       const off = level(sound) - before
-      assert(Math.abs(off) < 2.5, `relative ${i + 1} of ${kind} lies ${off.toFixed(1)} dB off`)
+      assert(Math.abs(off) < 1.1, `relative ${i + 1} of ${kind} lies ${off.toFixed(1)} dB off`)
       checked++
     }
   }

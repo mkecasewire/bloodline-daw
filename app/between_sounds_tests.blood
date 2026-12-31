@@ -43,9 +43,9 @@ test "both ends are the sounds themselves, own ones too, and the whole tour is o
     assert r.m.trying_blend() && r.m.blend.percent == 0.0 && r.m.song.save() == before
     r.press_button("Sound on the right")
     assert !r.controls("Mine").is_empty()
-    press_on(mut r, "Warm pad", 0)
-    let .Some(p) = [sound(catalog.SYNTH, i) for i in 0..sound_count(catalog.SYNTH)].find({ x => x is .Some(s) && s.name == "Warm pad" }) ?? .None else { assert false; return }
-    assert synth(r).params == p.values && r.m.sound_label(synth(r)) == "Warm pad"
+    press_on(mut r, "Pad", 0)
+    let .Some(p) = [sound(catalog.SYNTH, i) for i in 0..sound_count(catalog.SYNTH)].find({ x => x is .Some(s) && s.name == "Pad" }) ?? .None else { assert false; return }
+    assert synth(r).params == p.values && r.m.sound_label(synth(r)) == "Pad"
     let phrase = r.m.sound_phrase()
     assert phrase.len() > 2 && phrase[0].to_u32() == r.m.blend.track
     send(mut r, .Blend { msg: .Slide { at: 0.4, phase: .Down } })

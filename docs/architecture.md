@@ -2147,6 +2147,17 @@ panel. It converts times to beats at the song tempo, optionally snaps starts on 
 each note to the clip. A single session gesture inserts the track, instrument and note clip below the
 recording. Cancelling, a stale result or an empty detection leaves the arrangement unchanged.
 
+## Between two sounds
+
+`app/between_sounds.blood` holds a trial gesture (`Session.begin_trial`) while its panel is open, so the tour is one undo step or none.
+`blend_value` goes along the slider of a setting (`Param.slider`), which makes frequencies and times move in even musical steps;
+choices, loaded tables and motions switch in the middle. For relatives of the sound that is heard, `blend_relative` moves the
+settings that do not change pitch, level or the way of playing. Effect `410` with a number of seconds has `web/between-sounds.js`
+play the plan of `app_blend_input(h, out: [f64])` with an engine of its own and give the sound to
+`app_blend_heard(h, rate, left, right)`, again and again until the plan is empty; 0 stops. The first note is the sound itself. Each
+relative that is silent, not finite, shrill or too loud at its peak is dropped, and the others get the loudness of the first through
+their setting **Level**. `app_blend_done(h, problem: [u8])` ends it, with a text if it failed.
+
 ## Tuning drums
 
 "Tune to the song…" (`app/tune_drums.blood`) keeps `Session.source_of` the track and asks with effect `370` and 1; 0 stops.
