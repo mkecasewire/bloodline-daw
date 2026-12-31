@@ -10,11 +10,13 @@ priv fn sung_lines(r: Rig) -> Vec<(str, f64)> { [(l.text.clone(), l.beat ?? -1.0
 test "the words of a MIDI file become lyrics with their times where the file goes, in one undo step" {
     let file = file_of(karaoke_song([(0.5, "/Pa"), (1.0, "per "), (1.5, "boat"), (2.0, "\\row "), (2.5, "home")]))
     let r = Rig.empty()
+    // In a song without clips every file goes to bar 1.
+    assert r.m.import_midi("first", file_of(karaoke_song([])), -1.0, -1.0) && !r.m.lyrics.lane
     assert r.m.import_midi("boat", file, at(4.0), 400.0) && r.m.menu is .None && r.m.lyrics.lane
-    let from = r.m.song.project().clips[0].start
+    let from = r.m.song.project().clips[1].start
     assert from > 0.0 && sung_lines(r) == [("Paper boat", from + 0.5), ("", -1.0), ("row home", from + 2.0)]
     assert r.m.notice.ends_with("The lyrics have 2 lines.") && r.m.song.notepad().is_empty()
-    assert r.m.song.undo() && r.m.song.lyrics().is_empty() && r.m.song.project().tracks.is_empty()
+    assert r.m.song.undo() && r.m.song.lyrics().is_empty() && r.m.song.project().clips.len() == 1
 }
 
 test "a song keeps its words unless the preview says to replace them" {
