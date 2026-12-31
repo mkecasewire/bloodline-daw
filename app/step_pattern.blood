@@ -302,7 +302,7 @@ priv fn draw_pattern_paper(mut v: ui.View<Msg>, n: u64, each: f64) {
 
 priv fn draw_pattern_step(mut v: ui.View<Msg>, s: catalog.PatternStep, left: f64, each: f64, on: bool) {
     let sounds = on && s.note != catalog.STEP_REST && !s.tie
-    let ink = rgb(if sounds { ON } else { SOFT_RULE })
+    let ink = rgb(if sounds { LINK } else { SOFT_RULE })
     let (x, w) = (left + 2.0, each - 3.0)
     let top = 0.0f64
     for row in 0..PATTERN_ROWS.len {
@@ -316,7 +316,7 @@ priv fn draw_pattern_step(mut v: ui.View<Msg>, s: catalog.PatternStep, left: f64
             _ => 0.0
         }
         // The length counts for the last step of a tie too.
-        let shade = if row == LENGTH_ROW && on && s.tie { rgb(ON) } else { ink }
+        let shade = if row == LENGTH_ROW && on && s.tie { rgb(LINK) } else { ink }
         if row < NOTE_ROWS { if s.note != catalog.STEP_REST && row_of_note(s.note) == row { block(mut v, x, top + 2.0, w, h - 4.0, ink) } }
         else if row == OCTAVE_ROW {
             let middle = top + std.f64.round(h / 2.0)
@@ -324,7 +324,7 @@ priv fn draw_pattern_step(mut v: ui.View<Msg>, s: catalog.PatternStep, left: f64
             block(mut v, x, if y > 0.0 { middle - y } else { middle }, w, std.f64.max(2.0, std.f64.abs(y)), ink)
         } else if row == TIE_ROW {
             // It reaches back into the step before.
-            if s.tie { block(mut v, left - each / 2.0, top + 6.0, each * 1.5 - 2.0, h - 11.0, rgb(if on { ON } else { SOFT_RULE })) }
+            if s.tie { block(mut v, left - each / 2.0, top + 6.0, each * 1.5 - 2.0, h - 11.0, rgb(if on { LINK } else { SOFT_RULE })) }
         } else if row == ROLL_ROW {
             for k in 0..s.roll { block(mut v, x, top + h - 7.0 - 5.0 * k.to_f64(), w, 4.0, ink) }
         } else { block(mut v, x, top + 3.0 + long - std.f64.round(long * part), w, std.f64.max(1.0, std.f64.round(long * part)), shade) }

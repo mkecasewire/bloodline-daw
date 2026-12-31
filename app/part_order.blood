@@ -307,7 +307,8 @@ priv fn order_block(mut v: ui.View<Msg>, m: Model, i: u64) {
         }
         let font = ui.Font.aligned(11.0, 0, .Center)
         value_button(mut v, "copy", "Copy ${part.name}, place ${i + 1}", "Copy", .Plain, 48.0, h, font, order(.Copy { key }))
-        value_button(mut v, "out", "Leave out ${part.name}, place ${i + 1}", "Leave out", if x.blocks.len() > 1 { .Plain } else { .Off }, 68.0, h, font, order(.LeaveOut { key }))
-        if x.blocks.len() < 2 { v.describe(ui.DISABLED, "") }
+        value_button_with(mut v, "out", "Leave out ${part.name}, place ${i + 1}", "Leave out", if x.blocks.len() > 1 { .Plain } else { .Off }, 68.0, h, font, order(.LeaveOut { key })) { mut v =>
+            if x.blocks.len() < 2 { v.describe(ui.DISABLED, "") }
+        }
     }
 }

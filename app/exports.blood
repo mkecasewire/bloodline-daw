@@ -221,6 +221,15 @@ pub fn app_save(handle: u64, mut out: [u8]) -> u32 {
     need.to_u32()
 }
 
+/// Like `app_save`, but for a program without layers: each is a track with notes of its own, in a group with the track they come from.
+@export("app_save_layers")
+pub fn app_save_layers(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    copy_text(s.model.song.save_layers(), mut out[0..len])
+}
+
 /// Like `app_save`, but very long settings of plugins are keys that `app_setting` reads. No app opens such a song.
 @export("app_save_apart")
 pub fn app_save_apart(handle: u64, mut out: [u8]) -> u32 {
@@ -562,6 +571,14 @@ pub fn app_system(handle: u64, system: u32) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
     s.model.set_system(system)
+}
+
+/// Tells the app that the browser is Firefox, before it gets the keys that a person chose.
+@export("app_firefox")
+pub fn app_firefox(handle: u64) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.prefs.firefox = true
 }
 
 /// Shows a message in the status bar until the next action; an empty one clears it.

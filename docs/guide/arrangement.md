@@ -76,7 +76,7 @@ selection are grey.
   Split cuts at both ends of the range.
 - **Edit › Join** puts two continuous pieces of the same file back together. They must
   touch on one track, have matching gain and have no fades where they meet.
-- **Edit › Rename** changes the selected clip's name. **Edit › Select all clips** selects the
+- **Edit › Rename** changes the selected clip's name. **Select all clips** in the menu of an empty place, or **Ctrl+A**, selects the
   whole arrangement. **Time › Loop selection** [repeats a passage](time.md) during playback.
 - **Edit › Colour…** gives all selected clips a colour of their own, for example for the choruses. It
   stays with copies and pieces, and on another track. **Like the track** takes it away again.
@@ -299,6 +299,19 @@ the others get a faint outline.
   others keep the old sound and become independent.
 - If a copy is on a frozen track, unfreeze that track before you change any of them.
 
+## Keep clips together in a box
+
+A chorus of ten clips on six tracks is easier to move as one thing. Select the clips, right-click one and choose
+**Edit › Put into a box**, then type a name. A thin frame with that name shows what belongs together.
+
+- Click any clip in the box to select them all. Move, copy, repeat, colour or delete them as usual.
+- A copy is a box of its own. **Split** at the start marker cuts the box in two.
+- Double-click a clip to open the box. Now you can change single clips. Click beside them to close it again.
+- What you record or drop inside the frame does not join the box.
+- **F2** renames a selected box. **Edit › Take the box away** leaves the clips where they are.
+
+A box only groups. It changes nothing in the sound, the automation or an export.
+
 ## Move a section of the song
 
 Drag across a waveform, then right-click inside the range. These three commands
@@ -518,8 +531,8 @@ each other. A track without a clip there stays as it is. Volume, pan and effects
 To change one clip alone, hold **Alt** while you press it. The same entry takes the tracks apart again.
 
 To tighten the playing, choose **Tracks together › Find hits here** on the tracks that show the hits best, such as the kick and
-the snare. Then select a clip, press **Ctrl+K** and choose **Put hits on the grid 50%** or **100%**. All tracks are cut at the
-same moments and moved by the same amount. Nothing is stretched, because that would change each recording in its own way. A
+the snare. Then choose **Tracks together › Put hits on the grid** in the menu of one of them or of their group. To do it to one clip, or
+only half way, select the clip, press **Ctrl+K** and choose **Put hits on the grid 50%** or **100%**. All tracks are cut at the same moments and moved by the same amount. Nothing is stretched, because that would change each recording in its own way. A
 short gap is filled with the sound from just before the next hit. **Beats… › Straighten** works the same way for a whole take.
 The recordings need to be near the tempo of the song: otherwise choose **Use this tempo** first.
 

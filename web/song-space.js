@@ -1,8 +1,20 @@
 // What takes space in this browser: the sums for the panel "Space", and what of it can be made again. The database itself is
 // read and changed by `web/store.js`.
 
-/** How many bytes a stored value has in its audio and text. */
+/** Why something was not stored, for a sentence to the user. */
+export const whyNotStored = (error) =>
+  error?.name === 'QuotaExceededError' ? 'the browser has no storage space left for this site' : error?.message
+
+/** Resolves once a transaction is on the disk. A full disk can still refuse it after each of its requests has succeeded. */
+export const written = (tx) =>
+  new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve()
+    tx.onabort = () => reject(tx.error ?? Error('the browser stopped it'))
+  })
+
+/** How many bytes a stored value has in its audio, files and text. */
 export function bytesOf(value) {
+  if (value instanceof Blob) return value.size
   if (typeof value === 'string') return value.length
   if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer) return value.byteLength
   if (Array.isArray(value)) return value.reduce((sum, x) => sum + bytesOf(x), 0)
@@ -43,16 +55,26 @@ export function readAudio(json) {
 }
 
 /**
- * Counts the undo steps that are kept with a song in what `readAudio` found. A recording that one of them needs is not
+ * Adds the bytes of the undo steps that are kept with a song to what `readAudio` found, as `steps`. A recording that one of them needs is not
  * unused, but only if they `fit` the song: others take space and are never used.
  */
 export function addSteps(audio, json, fit) {
   if (!json) return
-  audio.bytes += json.length
+  audio.steps = json.length
   if (!fit) return
   const used = new Set()
   try { named(JSON.parse(new TextDecoder().decode(json)), used) } catch {}
   for (const id of used) audio.unused.delete(id)
+}
+
+/** Groups of two or more of `keys` for which `look` gives the same words. Those it gives nothing for are left out. */
+export function alike(keys, look) {
+  const groups = new Map()
+  for (const key of keys) {
+    const words = look(key)
+    if (words) groups.set(words, [...(groups.get(words) ?? []), key])
+  }
+  return [...groups.values()].filter((group) => group.length > 1)
 }
 
 // A sound that is several of these counts as the first of them.
@@ -61,7 +83,7 @@ const KINDS = ['recordings', 'frozen', 'unused', 'stretched', 'versions']
 /**
  * Sums the space of `songs`, each `{ id, name, history, audio, versions }` with `readAudio` of the song and, by number, of its
  * versions. `sizes` has the bytes of all stored audio by key. What several songs use is counted once, in `shared`, and what
- * none of them uses is in `other`. `project` is the song without its audio.
+ * none of them uses is in `other`. `project` is the song without its audio and its undo `steps`.
  */
 export function tally(songs, sizes) {
   const owners = new Map()
@@ -81,11 +103,11 @@ export function tally(songs, sizes) {
       for (const [sample, key] of links) add(key, versions.get(id)?.stretched.has(sample) ? 'stretched' : 'versions')
     }
     for (const key of kinds.keys()) owners.set(key, (owners.get(key) ?? 0) + 1)
-    return { id, name, kinds, project: audio?.bytes ?? 0, text: [...versions.values()].reduce((sum, x) => sum + (x?.bytes ?? 0), 0), unnamed: history.versions.filter((v) => !v.name && !v.variant).length }
+    return { id, name, kinds, project: audio?.bytes ?? 0, steps: audio?.steps ?? 0, text: [...versions.values()].reduce((sum, x) => sum + (x?.bytes ?? 0), 0), unnamed: history.versions.filter((v) => !v.name && !v.variant).length }
   })
   const result = { songs: [], shared: 0, other: 0 }
-  for (const { id, name, kinds, project, text, unnamed } of rows) {
-    const row = { id, name, project, recordings: 0, frozen: 0, unused: 0, stretched: 0, versions: text, shared: 0, unnamed }
+  for (const { id, name, kinds, project, steps, text, unnamed } of rows) {
+    const row = { id, name, project, steps, recordings: 0, frozen: 0, unused: 0, stretched: 0, versions: text, shared: 0, unnamed }
     for (const [key, kind] of kinds) row[owners.get(key) > 1 ? 'shared' : kind] += sizes.get(key)
     result.songs.push(row)
   }
@@ -98,7 +120,44 @@ export function tally(songs, sizes) {
 
 /** All bytes that `tally` found. */
 export const total = ({ songs, shared, other }) =>
-  songs.reduce((sum, x) => sum + x.project + x.recordings + x.frozen + x.unused + x.stretched + x.versions, shared + other)
+  songs.reduce((sum, x) => sum + x.project + x.steps + x.recordings + x.frozen + x.unused + x.stretched + x.versions, shared + other)
+
+// What is kept for all songs, apart from them: own sounds, own templates, references, the lists of albums and mixes, and the
+// names in own sample folders and in a folder with copies.
+const LIBRARY = ['bloodline-sounds', 'bloodline-templates', 'bloodline-references', 'bloodline-album', 'bloodline-samples', 'bloodline-folder-copies']
+
+/** How many bytes a database takes, reading one value at a time. 0 if it is not there or cannot be read. */
+async function weighDatabase(name) {
+  const db = await new Promise((resolve) => {
+    const request = indexedDB.open(name)
+    // It was not there. Without this it would be left behind empty, and its owner could not set it up any more.
+    request.onupgradeneeded = () => request.transaction.abort()
+    request.onsuccess = () => resolve(request.result)
+    request.onerror = () => resolve()
+  })
+  if (!db) return 0
+  let sum = 0
+  try {
+    if (!db.objectStoreNames.length) return 0
+    const tx = db.transaction([...db.objectStoreNames])
+    for (const store of db.objectStoreNames) {
+      tx.objectStore(store).openCursor().onsuccess = ({ target: { result: at } }) => {
+        if (!at) return
+        sum += bytesOf(at.value)
+        at.continue()
+      }
+    }
+    await written(tx)
+  } catch (error) {
+    console.warn('A part of the storage could not be counted', error)
+  } finally {
+    db.close()
+  }
+  return sum
+}
+
+/** How many bytes the things take that are kept for all songs. */
+export const weighLibrary = async () => (await Promise.all(LIBRARY.map(weighDatabase))).reduce((a, b) => a + b, 0)
 
 /** The stretched audio among these links that can be made again, because the recording it was made from is there, `whole`. */
 export function remakeable(links, audio, whole) {

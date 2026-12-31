@@ -291,3 +291,34 @@ test "every browser can write an MP3, and only an MP3 has 320 kbit/s" {
     assert again.m.load_export_prefs(std.bytes.of_str(json))
     assert again.m.export_ui.format is .Mp3 && again.m.export_ui.bitrate == 320000
 }
+
+test "the DAWproject export has no choices or measurements of a mix" {
+    let r = dialog()
+    r.click_on(0, "Export\u{2026}")
+    r.m.on_export(.Dawproject { on: true })
+    r.m.set_export_state(2, 1.0, -200.0, -200.0, 1000, "Saved DAWproject archive.")
+    r.redraw()
+    for name in ["Loop", "Selection", "24-bit", "48 kHz", "Off", "Title, artist, picture\u{2026}"] { assert r.controls(name).is_empty() }
+    assert !r.controls("Also as sound").is_empty() && !r.controls("Export").is_empty()
+    assert page_text(r).contains("Exported 1") && !page_text(r).contains("Peak")
+}
+
+test "every track on its own can be an MP3, and the size counts all of them" {
+    let r = dialog()
+    r.click_on(0, "Export\u{2026}")
+    r.click_on(0, "Every track on its own")
+    r.click_on(0, "MP3")
+    r.click_on(0, "320 kbps")
+    let json = r.m.export_settings_json()
+    assert json.contains("\"stems\":true") && json.contains("\"format\":\"mp3\"") && json.contains("\"bitrate\":320000")
+    let files = r.m.export_files()
+    // Six seconds each.
+    assert files > 1 && r.m.export_expected_bytes() == (files * (4096 + 240_000), false)
+}
+
+test "MP3 starts at 192 kbps, and who chose another keeps it" {
+    for (json, want) in [("{}", 192000u32), ("{\"format\":\"wav\",\"bitrate\":128000}", 192000), ("{\"format\":\"mp3\",\"bitrate\":128000}", 128000), ("{\"format\":\"wav\",\"bitrate\":256000}", 256000)] {
+        let r = Rig.new()
+        assert r.m.export_ui.bitrate == 192000 && r.m.load_export_prefs(std.bytes.of_str(json)) && r.m.export_ui.bitrate == want
+    }
+}

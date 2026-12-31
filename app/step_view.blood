@@ -296,7 +296,7 @@ pub fn fill_end(xs: [notes.Note], g: StepRule, pads: [i32], seed: u64, feel: f64
 priv fn step_rows(r: Roll) -> Vec<i32> {
     let used = Vec.filled(PITCHES.to_u64(), false)
     for n in r.list { used[n.pitch.to_u64()] = true }
-    [p for p in 0..PITCHES if used[p.to_u64()] || !(r.key_name(p).is_empty() || r.key_name(p) == "Empty")]
+    [p for p in 0..PITCHES if used[p.to_u64()] || is_drum(r.key_name(p))]
 }
 
 priv fn lay_steps(s: StepGrid, r: Roll) -> StepLay {
@@ -617,7 +617,7 @@ priv fn timing_text(off: f64) -> str {
     if x == 0 { "On time" } else { "$x% ${if off > 0.0 { "late" } else { "early" }}" }
 }
 
-priv fn step_pad_name(r: Roll, key: i32) -> str { if r.key_name(key).is_empty() || r.key_name(key) == "Empty" { pitch_text(key) } else { r.key_name(key) } }
+priv fn step_pad_name(r: Roll, key: i32) -> str { if !is_drum(r.key_name(key)) { pitch_text(key) } else { r.key_name(key) } }
 
 /// What the status bar says about the steps.
 pub const STEPS_HINT: str = "Click to set a step, drag along the row for more, up or down for the strength, right-click to clear it. Or use the arrow keys and Enter."

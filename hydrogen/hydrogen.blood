@@ -214,7 +214,10 @@ priv fn Reader.pattern_list(mut r: Reader, song: u32) fails { Refused } {
         if name.is_empty() { name = text(r.d, n, "pattern_name") }
         if r.names.get_cloned(name).is_none() { let _ = r.names.insert(name.clone(), i) }
         let p = Pattern { name, size: std.f64.round(number(r.d, n, "size", 192.0, 1.0, MAX_SIZE)), notes: [] }
-        for x in r.d.all(r.d.child(n, "noteList"), "note") {
+        let found = r.d.all(r.d.child(n, "noteList"), "note")
+        // Version 0.9.3 has a list for each instrument.
+        for q in r.d.all(r.d.child(n, "sequenceList"), "sequence") { for x in r.d.all(r.d.child(q, "noteList"), "note") { found.push(x) } }
+        for x in found {
             r.notes += 1
             if r.notes > MAX_NOTES { fail refuse("The song has more than $MAX_NOTES notes.") }
             if flag(r.d, x, "note_off") { r.stops += 1; continue }

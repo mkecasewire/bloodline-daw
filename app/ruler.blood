@@ -96,8 +96,9 @@ pub fn draw_ruler(mut v: ui.View<Msg>, m: Model) {
                 let y = if show_bars { if t.major { 22.0 } else { 25.0 } } else if t.major { 14.0 } else { 24.0 }
                 block(mut v, t.x, y, 1.0, 29.0 - y, rgb(if show_bars { SOFT_RULE } else { RULE }))
                 if !t.label.is_empty() {
-                    let film = m.strip_h() > 0.0 && !show_bars
-                    let text = if film { frame_clock(t.second, m.strip.fps) } else { t.label.clone() }
+                    let code = m.sync.shows_timecode()
+                    let film = (code || m.strip_h() > 0.0) && !show_bars
+                    let text = if code && film { m.sync.code.text_at(t.second) } else if film { frame_clock(t.second, m.strip.fps) } else { t.label.clone() }
                     write(mut v, text, t.x + 3.0, 15.0, 72.0, 13.0, tone, ui.Font.sized(if film { 9.0 } else { 10.5 }, ui.FACE_MONO))
                 }
             }
@@ -109,6 +110,7 @@ pub fn draw_ruler(mut v: ui.View<Msg>, m: Model) {
         write_guesses(mut v, guesses)
         draw_parts(mut v, m, names)
         draw_guesses(mut v, m, guesses)
+        draw_to_do_flags(mut v, m)
     }
 }
 
