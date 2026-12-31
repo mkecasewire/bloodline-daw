@@ -81,3 +81,41 @@ test "a grain of Granular is drawn as long as it is in the recording" {
     let places = granular_places(x, 2.0, 0, 0.0, 1.0, 1000.0, 200.0)
     assert places.len() > 0 && std.f64.abs(places[0].2 - 100.0) < 0.001
 }
+
+test "a file chosen in the window of an instrument goes into that instrument and not into the one open in the page" {
+    let h = open_surface(1280.0, 720.0, false)
+    let a = studio_add(h, catalog.SAMPLED)
+    {
+        let .Some(s) = std.hot.try_box_take<State>(h) else { assert false; return }
+        defer { std.hot.box_put<State>(h, move s) }
+        s.model.dock = .None
+    }
+    let _ = studio_add(h, catalog.SAMPLED)
+    let b = 0u32
+    let track = 0u32
+    let next = 0u32
+    let kept: Vec<u32> = []
+    assert app_face_open(h, a, SAMPLED_FACE.0.to_f32(), SAMPLED_FACE.1.to_f32(), true) && app_face_front(h, 1)
+    {
+        let .Some(s) = std.hot.try_box_take<State>(h) else { assert false; return }
+        defer { std.hot.box_put<State>(h, move s) }
+        if s.face is .Some(f) && f.view().dock is .Some(d) { b = d.device }
+        if s.model.dock is .Some(d) { track = d.track }
+        if s.model.song.device(b) is .Some(x) { kept = x.samples.clone() }
+        next = add_tone(mut s.model, 4300)
+        on(mut s.model, .Sampled { msg: .Open }, ui.Cmds.new())
+    }
+    // The page is in front again before the file is there.
+    assert app_face_front(h, 0)
+    let file = "[{\"path\":\"new.sfz\",\"text\":\"<region> sample=low.wav\"}]"
+    assert app_sampled_open(h, 1, std.bytes.of_str("New"), std.bytes.of_str(file), 0)
+    assert app_sampled_add(h, [next], [0.0, -1.0, -1.0])
+    {
+        let .Some(s) = std.hot.try_box_take<State>(h) else { assert false; return }
+        defer { std.hot.box_put<State>(h, move s) }
+        assert b != 0 && b != a && s.model.song.device(b) is .Some(y) && y.samples == kept
+        assert s.model.menu is .None && s.face is .Some(f) && f.view().menu is .None
+        assert s.model.song.track(track) is .Some(t) && t.instrument is .Some(x) && x.samples == [next]
+    }
+    assert close_surface(h)
+}

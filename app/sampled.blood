@@ -609,7 +609,11 @@ pub fn app_sampled_open(handle: u64, kind: u32, name: [u8], file: [u8], frames: 
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
     let text = try { std.text.from_utf8_slice(name)? } catch { std.Malformed => return false }
-    kind <= 1 && s.model.open_sampled(kind, text, file, frames.to_u64())
+    if kind > 1 { return false }
+    let moved = s.to_picker()
+    let done = s.model.open_sampled(kind, text, file, frames.to_u64())
+    s.leave_picker(moved)
+    done
 }
 
 /// Writes what the sound being loaded needs as JSON if `out` is long enough; returns the bytes it needs, 0 once cancelled.
@@ -634,5 +638,8 @@ pub fn app_sampled_twin(handle: u64, id: u32, after: u32) -> u32 {
 pub fn app_sampled_add(handle: u64, ids: [u32], about: [f64]) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
-    s.model.add_sampled(ids, about)
+    let moved = s.to_picker()
+    let done = s.model.add_sampled(ids, about)
+    s.leave_picker(moved)
+    done
 }

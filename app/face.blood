@@ -206,6 +206,24 @@ fn State.in_front(mut s: State, on: bool) -> bool {
     true
 }
 
+/// Puts the window in front if the list for SF2 and SFZ files is open there and not in the page, because what the host brings belongs to
+/// that list. True if it did; then `leave_picker` has to follow.
+fn State.to_picker(mut s: State) -> bool {
+    if s.model.face.front || s.model.menu is .Sampled { return false }
+    let there = if s.face is .Some(f) { f.view().menu is .Sampled } else { false }
+    there && s.in_front(true)
+}
+
+/// Puts the page in front again after `to_picker`.
+fn State.leave_picker(mut s: State, moved: bool) {
+    if !moved { return }
+    s.in_front(false)
+    // The panel below the song may have shown the instrument that was replaced.
+    s.model.check_dock()
+    s.model.stale = true
+    s.tell_other()
+}
+
 // A surface with room for the keys of all knobs of a face. `Surface.open` has room for 256 keys, and the shortcuts of the app alone are
 // about 135, so with more than a dozen knobs the last ones did not hear the keyboard. A menu opened with too few left is drawn but takes no click.
 fn face_surface(width: f32, height: f32, reduced: bool) -> ui.web.Surface<Msg> { ui.web.Surface.open_with_capacity<Msg>(1024, width, height, reduced) }

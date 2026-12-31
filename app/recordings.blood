@@ -69,7 +69,10 @@ pub fn Model.place_recordings(mut m: Model) -> bool {
 pub fn app_recordings_wanted(handle: u64) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
-    s.model.wants_recordings()
+    let moved = s.to_picker()
+    let done = s.model.wants_recordings()
+    s.leave_picker(moved)
+    done
 }
 
 /// Begins an instrument from the recordings with these names, a JSON list. False changes nothing.
@@ -78,7 +81,10 @@ pub fn app_recordings_open(handle: u64, names: [u8]) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
     let list = std.json.decode_bytes<Vec<str>>(names) catch { std.json.Bad { .. } => return false }
-    s.model.open_recordings(list)
+    let moved = s.to_picker()
+    let done = s.model.open_recordings(list)
+    s.leave_picker(moved)
+    done
 }
 
 /// Writes the places in that list of the recordings to listen to, if `out` has room; returns how many there are.
@@ -96,7 +102,10 @@ pub fn app_recordings_unsure(handle: u64, mut out: [u32]) -> u32 {
 pub fn app_recordings_heard(handle: u64, index: u32, dur: f64, rows: [f64]) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
-    s.model.hear_recording(index.to_u64(), dur, rows)
+    let moved = s.to_picker()
+    let done = s.model.hear_recording(index.to_u64(), dur, rows)
+    s.leave_picker(moved)
+    done
 }
 
 /// Asks for the loading of all of them, once the host has listened. False if they are not wanted any more.
@@ -104,5 +113,8 @@ pub fn app_recordings_heard(handle: u64, index: u32, dur: f64, rows: [f64]) -> b
 pub fn app_recordings_place(handle: u64) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
-    s.model.place_recordings()
+    let moved = s.to_picker()
+    let done = s.model.place_recordings()
+    s.leave_picker(moved)
+    done
 }
