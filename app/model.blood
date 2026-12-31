@@ -465,6 +465,7 @@ pub enum Msg {
     ScrollReport { by: i64 }
     Tuner
     OpenAlbum
+    OpenCredits
     OpenSongMix
     Mic { action: MicAction }
     EarRoom { msg: EarRoomMsg }

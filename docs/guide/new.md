@@ -40,6 +40,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   touch or turns the pedal round. [What comes in from MIDI…](app) Read more in [Play an instrument](playing.md).
 - **Start a song in five, six, seven or twelve.** Fifty new styles in 5/4, 6/8, 7/8 and 12/8, each with a quiet and a full version and its own
   fill. Those in the time signature of your song come first. [Ideas](app) Read more in [Ideas](ideas.md).
+- **Keep who wrote, played and sang.** Fill in names, shares, codes and samples, and copy, print or save a credit sheet. Names stay out of
+  shared copies and pages unless you tick them. [Credits: who wrote, played and sang…](app) Read more in [Export](export.md).
 - **Put the whole song into another key.** Open **Change the key of the song…** to move the key, chords, notes, key-following loops, and recordings together (keeping drums intact and voices natural), preview with **Listen**, and undo in one step. Read more in [Chords of the song](chords.md).
 - **Open sounds made for Vital.** Drop `.vital` files on a track or beside the tracks. A list says what comes in and what is
   left out before anything changes. [Import sounds made for Vital…](app) Read more in [Instruments](instruments.md).

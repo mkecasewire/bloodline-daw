@@ -298,7 +298,7 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
   clip can show after `keep_takes`; kept notes get a list of their own instead.
 - Deleting takes: `take_cut` says which parts of the recording stay, `web/takes-worker.js` writes them one after the other through the clip tools, and
   `drop_takes` moves the clips there. The old recording stays while the history uses it.
-- Saved files have version 125, and versions 1 to 124 still open. The number must rise with every new stored field, because
+- Saved files have version 128, and versions 1 to 127 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - Version 50 has more settings for Synth, FM and Wavetable, at the end and at rest. `fill_instrument` adds them to older songs and saved sounds.
 - Since version 83 a cell can have `launch` settings for mode, timing and legato. Follow action 8 plays again and 9 through 72 jump to rows 1 through 64.
@@ -683,6 +683,17 @@ its own with one strummed clip on Strings, and `web/grip-sound.js` plays it.
 - `app/song_sheet.blood` makes the rows of the sheet with words and chords, moves chords to another key or a capo, and writes and reads
   ChordPro. Effect `340` opens it: `web/song-sheet.js` places the rows on pages and prints them. Key and capo are only arguments of
   `app_song_sheet` and never change the song.
+
+## Credits in `session`
+
+- `Project.credits` (since version 128, absent when empty) holds up to 200 people with what they did and their share of the writing, up to 200
+  samples with their licence, the artist, ISRC, ISWC and the copyright line. Texts lie on one line of at most 300 bytes. `check_credits`
+  refuses a file that breaks this. Shares that do not add up are allowed and only said. `session/credits.blood` changes all at once, as one undo step.
+- Names are private. `export_tracks` and `make_template` leave the credits out. "Save a copy" keeps them, as it may be the only copy, unless
+  `in_copies` is unticked (`app_credits_leave`). A page to listen shows people, artist and copyright only with its own tick. Backups, the copies in a folder and the copy that
+  the page offers after a failure hold the whole song. A new way out of the computer must do the same. Exported sound gets the artist, those who wrote and the ISRC as tags,
+  the ISRC only for the whole song and not for a video.
+- `web/credits.js` (request `383`) has the panel and makes the sheet. Typed names are kept in the browser's local storage and nowhere else.
 
 ## Notes from another track in `session`
 
@@ -1731,6 +1742,9 @@ app_file_saved(h, revision: u64)                 a project file holds the projec
 app_export_formats(h, mask: u32)                 compressed formats the browser can write: bit 0 Opus, bit 1 AAC
 app_export_load(h, json: [u8]) -> bool           restores remembered export dialog choices; false leaves them untouched
 app_listening_info(h, mut out: [u8]) -> u32      request 258, the title, top-level groups, named parts and seconds as JSON
+app_credits(h, mut out: [u8]) -> u32             title, credits, tracks that play and recordings in use as JSON; bytes needed
+app_credits_set(h, json: [u8]) -> bool           replaces the credits, one undo step
+app_credits_leave(h) -> bool                     takes them out of a song for others unless they may stay; true if there were any
 app_song_video(h, mut out: [u8]) -> u32          request 350, name, artist, length, start marker and timed lyrics for a video to post, as JSON
 app_fit_name(h, mut out: [u8]) -> u32            request 308, the name of the variant for a song of another length; 0 bytes if nobody asked
 app_fit_length(h, go: bool) -> bool              the long song is kept, so the open one takes its new length; with false it stays

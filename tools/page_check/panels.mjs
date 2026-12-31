@@ -155,6 +155,7 @@ export const PANELS = [
   panel('templates', 'New from template…'),
   panel('video for posting', 'Video for posting…'),
   panel('album', 'Put together an album…'),
+  panel('credits', 'Credits: who wrote, played and sang…', { click: 'Add the tracks' }),
   panel('mix of songs', 'Mix songs into a set…'),
   panel('first steps', 'First steps…'),
   ...['Make a beat', 'Record or drop a sound', 'Write a melody', 'Mix and export'].map((tour) => ({ name: 'tour ' + tour, open: ['First steps: ' + tour], after: ['First steps: Close the tour'] })),
