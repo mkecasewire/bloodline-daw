@@ -40,7 +40,7 @@ pub struct Entry {
 priv enum Line { Entry { at: u64 }, Group { name: str } }
 
 /// The most lines a menu or a group may have.
-pub const MOST_LINES: u64 = 12
+pub const MOST_LINES: u64 = 13
 
 // The order is the order in the menus: what is used most, then Edit, Sound, Time, Notes, Export.
 priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
@@ -52,6 +52,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Project, "Save and send", "Chords to play", "Chords to play: guitar, ukulele and piano")
     (.Project, "Save and send", "Export sheet music", "Export sheet music of the song")
     (.Project, "Save and send", "REAPER project…", "Save as REAPER project…")
+    (.Project, "Save and send", "AAF session…", "Save as AAF session…")
     (.Project, "Save and send", "A page to listen…", "A page to listen…")
     (.Project, "Save and send", "Mix songs into a set…", "Mix songs into a set…")
     (.Project, "Save and send", "Send tracks…", "Send tracks as a file…")
@@ -140,6 +141,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "Sound", "New beat from this loop…", "New beat from this loop…")
     (.Clip, "Sound", "Play as instrument", "Play as instrument")
     (.Clip, "Sound", "Put on a drum pad…", "Put on a drum pad…")
+    (.Clip, "Sound", "Find similar…", "Find sounds like the clip…")
     (.Clip, "Sound", "Find key and chords", "Find key and chords")
     (.Clip, "Sound", "Split into parts…", "Split into parts…")
     (.Clip, "Edit audio", "Remove a sound…", "Remove a sound…")
@@ -210,6 +212,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Track, "", "Show automation", "Show or hide automation")
     (.Track, "Send and delay", "Send to…", "Send track to…")
     (.Track, "Send and delay", "Track delay…", "Track delay…")
+    (.Track, "Send and delay", "Listen first", "Listen first to the track")
     (.Track, "Send and delay", "Even spread", "Even spread")
     (.Track, "Send and delay", "Tracks in a room…", "Place the tracks in a room…")
     (.Track, "Send and delay", "Crossfader side A", "Put track on side A of the crossfader")
@@ -250,7 +253,6 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Cell, "", "What follows…", "Launcher: What follows the cell…")
     (.Cell, "", "Record", "Launcher: Record into the cell")
     (.Cell, "", "Copy to the song", "Launcher: Copy to the song")
-    (.Cell, "Row and track", "Set list…", "Set list…")
     (.Cell, "Row and track", "Large view for the stage", "Large view for the stage")
     (.Cell, "Row and track", "Launch row", "Launcher: Launch the row")
     (.Cell, "Row and track", "Make a song from this…", "Launcher: Make a song from the row…")
@@ -260,6 +262,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Cell, "Row and track", "Mute track", "Launcher: Mute the track")
     (.Cell, "Row and track", "Solo track", "Launcher: Solo the track")
     (.Cell, "Row and track", "Side A, B or neither", "Launcher: Side A, B or neither for the track")
+    (.Cell, "Row and track", "Listen first to the track", "Listen first to the track")
     (.Cell, "Row and track", "Copy the sound", "Copy the sound of the track")
     (.Cell, "Row and track", "Paste onto the track", "Paste the sound onto the track")
     (.Cell, "Edit", "Edit notes", "Launcher: Edit notes of the cell")
@@ -269,6 +272,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Cell, "Edit", "Move row up", "Launcher: Move row up")
     (.Cell, "Edit", "Move row down", "Launcher: Move row down")
     (.Cell, "Edit", "Groove…", "Launcher: Groove of the cell…")
+    (.Cell, "Edit", "Listen first", "Launcher: Listen first to the cell")
     (.Cell, "Edit", "Insert stop", "Launcher: Insert stop")
     (.Cell, "Edit", "Colour…", "Launcher: Colour of the cell…")
     (.Cell, "Edit", "Make independent", "Launcher: Make the cell independent")
@@ -392,6 +396,7 @@ priv fn track_entry(m: Model, id: u32, mut e: Entry) {
         "Delete" => { e.label = "Delete$all"; e.keys = m.key_or("Delete", "") }
         "Paste" | "Paste settings only" => { e.label = "${e.label}$all"; if m.desk.held.is_empty() { e.why = NOTHING_HELD } }
         "Group" => e.label = "Group$all"
+        "Listen first" => e.on = m.listens_first(id)
         "Edit together" => { e.label = "Edit together$all"; e.on = m.is_together(id) }
         "Find hits here" => { e.on = m.finds_hits(id); if m.song.joined_tracks(id).is_empty() { e.why = "Choose “Edit together” for this track and others first." } }
         "Put hits on the grid" => if m.detail_clip().is_none() { e.why = "Select a clip first." }
@@ -433,6 +438,8 @@ priv fn cell_entry(m: Model, mut e: Entry) {
         "Copy" | "Clear" => if !filled { e.why = "This cell is empty." }
         "Record" => e.label = if m.cell_taking() { "Stop recording" } else if noted { "Record more notes" } else { "Record" }
         "Edit notes" | "Groove…" => if !noted { e.why = "There are no notes in this cell." }
+        "Listen first" => { if clip is .Some(x) { e.on = m.listens_first(x) } else { e.why = "There is no clip in this cell." } }
+        "Listen first to the track" => if place is .Some(p) { e.on = m.listens_first(p.track) }
         "Mute track" => e.on = g.tracks[g.cursor.col].mute
         "Solo track" => e.on = g.tracks[g.cursor.col].solo
         _ => ()

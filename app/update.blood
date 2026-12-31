@@ -44,7 +44,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     if msg is .Explain { msg: asked } {
         if !(asked is .Toggle) { m.on_explain(asked); return cmds }
     }
-    if m.end_clash(msg) || m.end_fill(msg) || m.end_trial(msg) || m.end_voices(msg) || m.end_swells(msg) || m.end_two_songs(msg) || m.end_words(msg) || m.end_order(msg) || m.end_fit(msg) || m.end_groove(msg) || m.end_chord_trial(msg) || m.end_mix(msg) || m.end_versions(msg) || m.end_sounds(msg) || m.end_practice(msg) || m.end_ears(msg) || m.end_other_key(msg) || m.end_levels(msg) || m.end_alike(msg) || m.end_drums(msg) { return cmds }
+    if m.end_clash(msg) || m.end_fill(msg) || m.end_trial(msg) || m.end_voices(msg) || m.end_swells(msg) || m.end_two_songs(msg) || m.end_words(msg) || m.end_order(msg) || m.end_fit(msg) || m.end_groove(msg) || m.end_chord_trial(msg) || m.end_mix(msg) || m.end_versions(msg) || m.end_sounds(msg) || m.end_similar(msg) || m.end_practice(msg) || m.end_ears(msg) || m.end_other_key(msg) || m.end_levels(msg) || m.end_alike(msg) || m.end_drums(msg) { return cmds }
     let exporting = m.menu is .Export
     let explained = m.explained_now()
     let detail = m.detail_h()
@@ -129,6 +129,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Cleanup { msg: act } => on_cleanup(mut m, act)
         .Ride { msg: act } => on_ride(mut m, act)
         .Support { msg: act } => on_support(mut m, act)
+        .Similar { msg: asked } => if m.drag.is_none() { m.on_similar(asked, mut cmds) }
         .Beatbox { msg: act } => on_beatbox(mut m, act)
         .MidiIn { msg: act } => if m.drag.is_none() { on_midi_in(mut m, act) }
         .OwnTable { msg: act } => on_own_table(mut m, act)
@@ -205,7 +206,10 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             m.on_chain(asked, mut cmds)
             m.prune()
         }
-        .Grid { msg: asked } => if m.drag.is_none() { m.on_launcher(move asked) }
+        .Grid { msg: asked } => if m.drag.is_none() {
+            m.on_launcher(move asked)
+            if std.mem.replace(mut m.launch.grid.action, .None) is .Escape { return on(mut m, .Escape, move cmds) }
+        }
         .LiveSets { msg: asked } => if m.drag.is_none() { m.on_live_sets(move asked, mut cmds) }
         .Plugin { msg: asked } => if m.drag.is_none() {
             m.finish_edit()
@@ -269,6 +273,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Tidy { msg: asked } => if m.drag.is_none() { m.on_tidy(asked) }
         .SongFiles { msg: asked } => if m.drag.is_none() { m.on_song_files(asked) }
         .UndoSteps { msg: asked } => if m.drag.is_none() { m.on_steps(asked) }
+        .Changes { msg: asked } => m.on_changes(asked)
         .FirstSteps { msg: asked } => if m.drag.is_none() { m.on_tour(asked) }
         .NoteCheck { msg: asked } => if m.drag.is_none() { m.on_note_check(asked) }
         .Fill { msg: asked } => if m.drag.is_none() { m.notice = ""; m.finish_edit(); m.on_fill(asked) }
@@ -291,7 +296,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                  || other is .ScrollReport { .. }
                 || m.menu is .Macro { .. } && other is .Nudge { .. } | .ResetKnob { .. }
                 || m.menu is .Room && other is .PlayStop | .Undo | .Redo
-                || m.trying_groove() || m.moving_notes() || m.practice.open || m.ears.open || m.other_key.open || m.trying_levels() || m.trying_alike() || m.trying_drums() || m.browse.open
+                || m.trying_groove() || m.moving_notes() || m.practice.open || m.ears.open || m.other_key.open || m.trying_levels() || m.trying_alike() || m.trying_drums() || m.browse.open || m.similar.open
             if !stays { m.menu = .None }
             let track = m.track
             command(mut m, move other)
@@ -337,6 +342,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     m.check_mix()
     m.check_versions()
     m.check_sounds()
+    m.check_similar()
     m.check_other_key()
     // A key that is only being tried changes no other place.
     if !m.other_key.open { m.follow_song_key() }
@@ -613,6 +619,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Aaf { msg: action } => aaf_command(mut m, action)
         .Tracker { msg: action } => tracker_command(mut m, action)
         .ReaperSave { msg: action } => m.on_reaper_save(action)
+        .AafSave { msg: action } => m.on_aaf_save(action)
         .Dawproject { msg: action } => dawproject_command(mut m, action)
         .Lmms { msg: action } => lmms_command(mut m, action)
         .Hydrogen { msg: action } => hydrogen_command(mut m, action)
@@ -714,6 +721,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Launcher { act } => m.launcher_act(act)
         .Capture { act } => m.on_capture(act)
         .Crossfader { msg: asked } => m.on_crossfader(asked)
+        .Second { msg: asked } => m.on_second(asked)
         .Link { msg: asked } => m.on_link(asked)
         .KeepPlayed { act } => m.on_keep(act)
         .AddGroup => m.add_group()
@@ -1128,6 +1136,7 @@ priv fn context(mut m: Model, area: Area, x: f64, y: f64) {
         m.menu = .Effect { x, y }
         return
     }
+    if area is .Builtin { index } { m.sound_context(index, x, y); return }
     if area is .Ruler { m.part_context(x, y); return }
     if area is .Lyrics { m.lyrics_context(x); return }
     if !(area is .Lanes) { return }

@@ -31,7 +31,7 @@ pub enum Reach { Song, Fields, Page, Line }
 
 /// What a command works on. Without it, the search says what to do first.
 @derive(Copy, Eq)
-pub enum Need { Nothing, Selected, Chosen, Clip, Audio, Recording, NoteClip, OneNote, Chords, Wheels, Notes, Time, Track, Plain, Group, NoteTrack, Frozen, Sender, Launcher, Clips, Fits, Effect, Device, Sidechain, AutoRange, AutoLane, Line, Groove }
+pub enum Need { Nothing, Selected, Chosen, Clip, Audio, Recording, NoteClip, OneNote, Chords, Wheels, Notes, Time, Track, Plain, Group, NoteTrack, Frozen, Sender, Launcher, Clips, Fits, Effect, Device, Sidechain, Played, AutoRange, AutoLane, Line, Groove }
 
 /// What the search finds.
 @derive(Eq)
@@ -93,6 +93,7 @@ pub fn commands_on(m: Model, id: u32) -> Vec<Command> {
     if m.song.track(id) is .Some(t) && t.plays_outside() { all.push(Command { name: "Record the synth", msg: .Render { msg: .Freeze { id } }, track: true }) }
     all.append_move(line_commands())
     all.append_move(pad_commands(m))
+    all.append_move(similar_commands(m))
     all.append_move(folder_kit_commands(m))
     all.append_move(range_commands())
     for mode in [RulerMode.Bars, .Time, .Both] {
@@ -169,6 +170,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Try a variant…", msg: .Version { action: .Variants } },
         Command { name: "Earlier versions…", msg: .Version { action: .Open } },
         Command { name: "Compare with an earlier version…", msg: .Version { action: .Open } },
+        Command { name: "What changed in a song file…", msg: .Changes { msg: .File } },
         Command { name: "Songs…", msg: .Song { action: .Show } },
         Command { name: "Search songs and take tracks or clips…", msg: .Song { action: .Show } },
         Command { name: "Space: what the songs take…", msg: .Space { msg: .Open } },
@@ -182,6 +184,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Export the video with the music…", msg: .ExportAct { act: .WithFilm } },
         Command { name: "Video for posting…", msg: .ExportAct { act: .SongVideo } },
         Command { name: "Save as REAPER project…", msg: .ReaperSave { msg: .Open } },
+        Command { name: "Save as AAF session…", msg: .AafSave { msg: .Open } },
         Command { name: "Pack of loops to give away…", msg: .LoopPack { msg: .Open } },
         Command { name: "Export MIDI of the song", msg: .ExportMidi { scope: .Song } },
         Command { name: "Show as sheet music", msg: .ShowSheet },
@@ -254,6 +257,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Launcher: New notes in the cell", msg: .Launcher { act: .NewNotes }, needs: .Launcher },
         Command { name: "Launcher: Edit notes of the cell", msg: .Launcher { act: .Do { action: .Details } }, needs: .Launcher },
         Command { name: "Launcher: Colour of the cell…", msg: .Open { menu: .ClipColour { x: 400.0, y: 200.0 } }, needs: .Launcher },
+        Command { name: "Launcher: Listen first to the cell", msg: .Second { msg: .Cell }, needs: .Launcher },
         Command { name: "Launcher: Make the cell independent", msg: .Linked { msg: .FreeCell }, needs: .Launcher },
         Command { name: "Launcher: Copy to the song", msg: .Launcher { act: .ToSong }, needs: .Launcher },
         Command { name: "Launcher: Copy the cell", msg: .Launcher { act: .Do { action: .Copy } }, needs: .Launcher },
@@ -328,6 +332,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Fit the tempo to two moments", msg: .Picture { action: .Fit }, lanes: true },
         Command { name: "Change video frame rate", msg: .Picture { action: .Rate }, lanes: true },
         Command { name: "Preferences: Audio", msg: .Preferences { page: .Audio } },
+        Command { name: "Second output…", msg: .Preferences { page: .Second } },
         Command { name: "Preferences: Appearance", msg: .Preferences { page: .Appearance } },
         Command { name: "Preferences: Keyboard", msg: .Preferences { page: .Keyboard } },
         Command { name: "Preferences: Files", msg: .Preferences { page: .Files } },
@@ -530,6 +535,7 @@ priv fn clip_commands() -> Vec<Command> {
         Command { name: "Beats…", msg: .Beats { action: .Open }, needs: .Recording, lanes: true },
         Command { name: "Turn into notes…", msg: .Hear { action: .Open }, needs: .Audio, lanes: true },
         Command { name: "Turn into drums…", msg: .Beatbox { msg: .Open }, needs: .Audio, lanes: true },
+        Command { name: "Find sounds like the clip…", msg: .Similar { msg: .Clip }, needs: .Audio, lanes: true },
         Command { name: "Support with a sound…", msg: .Support { msg: .Open { track: 0 } }, needs: .Clips, lanes: true },
         Command { name: "Play as instrument", msg: .ClipSound { msg: .Play }, needs: .Audio, lanes: true },
         Command { name: "Make an instrument of its tones…", msg: .NoteTones { msg: .Open }, needs: .OneNote, lanes: true },
@@ -590,6 +596,7 @@ priv fn track_commands(id: u32) -> Vec<Command> {
         Command { name: "Solo track on or off", msg: .ToggleSolo { id }, needs: .Track, track: true },
         Command { name: "Link to a fader…", msg: .Link { msg: .Make { track: id } }, needs: .Track, track: true },
         Command { name: "Even spread", msg: .SpreadTracks, needs: .Track, track: true },
+        Command { name: "Listen first to the track", msg: .Second { msg: .Track { id } }, needs: .Plain, track: true },
         Command { name: "Put track on side A of the crossfader", msg: .Crossfader { msg: .Side { track: id, side: .Some(.A) } }, needs: .Track, track: true },
         Command { name: "Put track on side B of the crossfader", msg: .Crossfader { msg: .Side { track: id, side: .Some(.B) } }, needs: .Track, track: true },
         Command { name: "Take track off the crossfader", msg: .Crossfader { msg: .Side { track: id, side: .None } }, needs: .Track, track: true },
@@ -644,6 +651,7 @@ priv fn track_commands(id: u32) -> Vec<Command> {
         Command { name: "Effects of the track", msg: .ShowEffects { track: id }, track: true },
         Command { name: "Ready chains of effects…", msg: .MySound { msg: .Ready { msg: .Open { track: id } } }, track: true },
         Command { name: "Sidechain: listen to another track…", msg: .Open { menu: .Key }, needs: .Sidechain },
+        Command { name: "Notes from: play this effect with a track or the chords…", msg: .Open { menu: .Key }, needs: .Played },
         Command { name: "Match the level of the open effect", msg: .MatchLevel },
         Command { name: "Turn into Equaliser 8", msg: .Device { msg: .ExpandEqualiser }, needs: .Effect },
         Command { name: "Learn the noise with the open Noise remover", msg: .LearnNoise },
@@ -705,6 +713,7 @@ pub fn missing_on(m: Model, needs: Need, id: u32) -> str {
         .Effect => (!m.chosen_effects().is_empty(), "Open the effects of a track and select one first.")
         .Device => (m.dock is .Some(d) && d.device != 0, "Open an effect or an instrument first.")
         .Sidechain => (m.has_sidechain(), "Open a compressor, a vocoder or a plugin with a sidechain first.")
+        .Played => (m.played_open(), "Open Resonators, Filter or Pitch and harmony first.")
         .AutoRange => (m.range_part(), "Hold Shift and drag in an automation lane first to select time.")
         .AutoLane => (m.range_lane().is_some(), "Click in an automation lane first.")
         .Line => (m.line_at().is_some(), "Go to an automation lane or select one audio clip first.")
