@@ -1,0 +1,83 @@
+namespace notes
+
+priv fn checked(start: f64, length: f64, pitch: i32) -> Note { Note { start, length, pitch, velocity: 0.7 } }
+
+// Two bars of quarters in C major, and one of each flaw among them.
+priv fn flawed() -> Vec<Note> {
+    let xs = [checked(i.to_f64(), 0.9, [60i32, 64, 67, 72][i % 4]) for i in 0..24u64]
+    xs.push(checked(24.0, 1.0, 60))
+    xs.push(checked(24.01, 0.5, 60))
+    xs.push(checked(25.0, 2.0, 64))
+    xs.push(checked(26.0, 1.0, 64))
+    xs.push(checked(27.0, 0.005, 65))
+    xs.push(checked(28.0, 1.0, 20))
+    xs.push(Note { velocity: 3.0 / 127.0, ..checked(29.0, 1.0, 62) })
+    xs.push(checked(30.06, 0.5, 67))
+    xs.push(checked(31.0, 0.5, 66))
+    xs
+}
+
+priv fn strict() -> CheckRules {
+    // C major, over C major chords, on an instrument that begins at key 21.
+    CheckRules { playable: [i >= 21 * 128 for i in 0..128 * 128u64], key: 0b101010110101, chords: [ChordSpan { from: 0.0, to: 40.0, tones: 0b10010001 }] }
+}
+
+priv fn places(found: [Flawed], flaw: Flaw) -> Vec<u64> { [f.index for f in found if f.flaw == flaw] }
+
+test "each flaw of a clip is found once, and the clear ones are repaired" {
+    let xs = flawed()
+    let found = find_flaws(xs, strict()) ?? []
+    assert places(found, .Double) == [25] && places(found, .Overlap) == [26] && places(found, .Tiny) == [28]
+    assert places(found, .Soft) == [30] && places(found, .OffBeat) == [31]
+    // G#0 is neither in the key nor on the instrument, and F#4 is not in the key.
+    assert places(found, .Unplayable) == [29] && places(found, .OutOfKey) == [29, 32]
+    let better = repair_flaws(xs, found) ?? []
+    assert better.len() == xs.len() - 2 && better[25] == checked(25.0, 1.0, 64)
+    let left = find_flaws(better, strict()) ?? []
+    assert left.len() == 5 && !(left.any({ f => f.flaw.is_clear() }))
+}
+
+test "a double that was cut short goes, and the whole note stays" {
+    // What a list without overlaps keeps of two notes that start 5 ms apart.
+    let xs = [checked(0.0, 0.01, 60), checked(0.01, 1.0, 60)]
+    let found = find_flaws(xs, CheckRules {}) ?? []
+    assert found == [Flawed { flaw: .Double, index: 0 }]
+    let left = repair_flaws(xs, found) ?? []
+    assert left == [xs[1]]
+}
+
+test "a held note a semitone above the chord clashes, and a passing one does not" {
+    let rules = CheckRules { key: 0b101010110101, chords: [ChordSpan { from: 4.0, to: 8.0, tones: 0b10010001 }] }
+    let xs = [checked(0.0, 2.0, 65), checked(4.0, 0.5, 65), checked(5.0, 2.0, 65)]
+    let found = find_flaws(xs, rules) ?? []
+    assert found == [Flawed { flaw: .OutOfKey, index: 2 }]
+}
+
+test "muted notes and short drums are left alone, and wrong input is refused" {
+    assert (find_flaws([Note { mute: true, ..checked(0.0, 0.001, 61) }], strict()) ?? []).is_empty()
+    assert (find_flaws([checked(0.0, 0.002, 61)], CheckRules { drums: true, key: 1 }) ?? []).is_empty()
+    let wrong: [Flawed] = [Flawed { flaw: .Tiny, index: 0 }]
+    // What an invalid note or place gives here is this instead.
+    let found = find_flaws([checked(0.0, 1.0, 200)], CheckRules {}) ?? wrong.to_vec()
+    let repaired = repair_flaws([], wrong) ?? [checked(9.0, 1.0, 1)]
+    assert found == wrong && repaired.len() == 1
+}
+
+// Chords and runs of a piano in C major, on the beat or a little beside it.
+priv fn piano(count: u64) -> Vec<Note> {
+    let keys = [48i32, 52, 55, 60, 62, 64, 65, 67, 69, 71, 72, 74]
+    [checked(i.to_f64() * 0.25 + if i % 3 == 0 { 0.004 } else { 0.0 }, 0.24, keys[i * 7 % 12]) for i in 0..count]
+}
+
+test "a clean piano part of 2,000 notes gives nothing" {
+    assert (find_flaws(piano(2000), strict_key()) ?? [Flawed { flaw: .Tiny, index: 0 }]).is_empty()
+}
+
+priv fn strict_key() -> CheckRules { CheckRules { key: 0b101010110101 } }
+
+test "100,000 notes are checked in under a second" {
+    let xs = piano(100000)
+    let start = std.perf.now_ns()
+    let found = find_flaws(xs, strict_key()) ?? [Flawed { flaw: .Tiny, index: 0 }]
+    assert found.is_empty() && std.perf.now_ns() - start < 1000000000
+}

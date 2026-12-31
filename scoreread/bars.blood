@@ -1,0 +1,441 @@
+/// Reads the bars of one part.
+namespace scoreread
+
+// How long a grace note is, in beats. They come before the beat, so that the notes they belong to stay in time.
+priv const GRACE: f64 = 0.125
+// How loud notes without a mark are, and how much an accent adds.
+priv const MIDDLE: f64 = 72.0
+priv const ACCENT: f64 = 16.0
+
+// What all parts share in one bar. Beats count from its start.
+struct Bar {
+    length: f64 = 0.0
+    // The signature written here, and the one that holds.
+    new_meter: Option<(u8, u32)> = .None
+    meter: (u8, u32)
+    // The sounding key: sharps, or flats below 0.
+    key: Option<(i8, bool)> = .None
+    tempos: Vec<(f64, f64)> = []
+    tempo: f64 = 0.0
+    // Where in a pair of eighths the second one is played, and how long the pair is.
+    new_swing: Option<(f64, f64)> = .None
+    swing: (f64, f64)
+    rehearsals: Vec<(f64, str)> = []
+    forward: bool = false
+    // How often a repeat that ends here is played, 0 for none.
+    times: u64 = 0
+    // The rounds of the ending that begins here.
+    rounds: Vec<u64> = []
+    closes: bool = false
+    segno: bool = false
+    coda: bool = false
+    to_coda: bool = false
+    from_sign: bool = false
+    from_start: bool = false
+    fine: bool = false
+}
+
+@derive(Copy)
+struct Sound {
+    at: f64
+    length: f64
+    pitch: u8
+    velocity: f64 = 0.0
+    // Tied to the note before and after it.
+    from: bool = false
+    to: bool = false
+    // How far to move it if there is no time before the first beat.
+    lead: f64 = 0.0
+    swings: bool = true
+    program: Option<u8> = .None
+}
+
+struct PartBar { sounds: Vec<Sound> = [], pedals: Vec<(f64, bool)> = [], pedal: bool = false }
+
+@derive(Copy, Eq)
+priv enum Mode { Ours, Others }
+
+struct Verse { number: str, text: str = "" }
+
+struct PartReader {
+    mode: Mode
+    instruments: Vec<Instrument>
+    first: bool
+    divisions: f64 = 1.0
+    transpose: f64 = 0.0
+    velocity: f64 = MIDDLE
+    pedal: bool = false
+    verses: Vec<Verse> = []
+    // In the bar that is being read: the place, the start of the last note, loudness and grace notes with their number.
+    at: f64 = 0.0
+    last: f64 = 0.0
+    levels: Vec<(f64, f64)> = []
+    accents: Vec<f64> = []
+    graces: Vec<(u64, Sound)> = []
+}
+
+priv fn PartReader.beats(r: PartReader, d: Doc, n: u32) -> f64 fails { Refused } {
+    let node = d.find(n, "duration")
+    if node == 0 { return 0.0 }
+    let .Some(x) = number(d.inside(node)) else { fail refuse("a length in it is not a number") }
+    if x < 0.0 || x / r.divisions > MAX_BAR { fail refuse("a length in it is impossible") }
+    x / r.divisions
+}
+
+priv fn PartReader.move_to(mut r: PartReader, at: f64) fails { Refused } {
+    // The way back may miss the start by a rounding error.
+    r.at = std.f64.max(0.0, at)
+    if r.at > MAX_BAR { fail refuse("a bar in it is too long") }
+}
+
+fn PartReader.bar(mut r: PartReader, d: Doc, n: u32, mut bar: Bar, mut lost: Lost) -> PartBar fails { Refused } {
+    let out = PartBar { pedal: r.pedal }
+    r.at = 0.0
+    r.last = 0.0
+    r.levels = [(-1.0, r.velocity)]
+    r.accents = []
+    let end = 0.0
+    let c = d.first(n)
+    while c != 0 {
+        if d.is(c, "note") {
+            r.note(d, c, mut out, mut lost)?
+        } else if d.is(c, "backup") {
+            r.place_graces(mut out)
+            r.move_to(r.at - r.beats(d, c)?)?
+        } else if d.is(c, "forward") {
+            r.place_graces(mut out)
+            r.move_to(r.at + r.beats(d, c)?)?
+        } else if d.is(c, "attributes") {
+            r.attributes(d, c, mut bar)
+        } else if d.is(c, "direction") {
+            r.direction(d, c, mut bar, mut out, mut lost)
+        } else if d.is(c, "sound") {
+            r.sound(d, c, r.at, mut bar, mut out)
+        } else if d.is(c, "barline") {
+            barline(d, c, mut bar, mut lost)
+        } else if d.is(c, "harmony") || d.is(c, "figured-bass") {
+            lost.chords += 1
+        }
+        end = std.f64.max(end, r.at)
+        c = d.next(c)
+    }
+    r.place_graces(mut out)
+    bar.length = std.f64.max(bar.length, end)
+    r.set_velocities(mut out)
+    out.sounds.sort_by { a, b => by_beat(a.at, b.at).then(a.pitch.cmp(b.pitch)) }
+    out.pedals.sort_by { a, b => by_beat(a.0, b.0) }
+    if !out.pedals.is_empty() { r.pedal = out.pedals[out.pedals.len() - 1].1 }
+    out
+}
+
+priv fn by_beat(a: f64, b: f64) -> Ordering {
+    if a < b { .Less } else if a > b { .Greater } else { .Equal }
+}
+
+// A mark holds for all voices and staves from its place on, wherever it stands in the file.
+priv fn PartReader.set_velocities(mut r: PartReader, mut out: PartBar) {
+    r.levels.sort_by { a, b => by_beat(a.0, b.0) }
+    r.accents.sort_by { a, b => by_beat(a, b) }
+    for s in mut out.sounds {
+        let at = s.at + NEAR
+        if s.velocity <= 0.0 {
+            let (lo, hi) = (0u64, r.levels.len())
+            while lo < hi {
+                let mid = (lo + hi) / 2
+                if r.levels[mid].0 <= at { lo = mid + 1 } else { hi = mid }
+            }
+            // Below 0 is how much louder than the mark a note is.
+            s.velocity = r.levels[std.num.max(lo, 1) - 1].1 - s.velocity
+        }
+        let (lo, hi) = (0u64, r.accents.len())
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if r.accents[mid] < s.at - NEAR { lo = mid + 1 } else { hi = mid }
+        }
+        if lo < r.accents.len() && r.accents[lo] <= at { s.velocity += ACCENT }
+        s.velocity = std.f64.clamp(std.f64.round(s.velocity), 1.0, 127.0)
+    }
+    r.velocity = r.levels[r.levels.len() - 1].1
+}
+
+// Puts the grace notes that wait before the current place.
+priv fn PartReader.place_graces(mut r: PartReader, mut out: PartBar) {
+    if r.graces.is_empty() { return }
+    let count = r.graces[r.graces.len() - 1].0 + 1
+    let step = std.f64.min(GRACE, 1.0 / count.to_f64())
+    let lead = step * count.to_f64()
+    for (i, s) in r.graces { out.sounds.push(Sound { at: r.at - lead + step * i.to_f64(), length: step, lead, ..s }) }
+    r.graces.clear()
+}
+
+priv fn PartReader.attributes(mut r: PartReader, d: Doc, n: u32, mut bar: Bar) {
+    if d.num(n, "divisions") is .Some(x) && x > 0.0 { r.divisions = x }
+    let t = d.find(n, "transpose")
+    if t != 0 {
+        let x = (d.num(t, "chromatic") ?? 0.0) + 12.0 * (d.num(t, "octave-change") ?? 0.0)
+        r.transpose = std.f64.clamp(x, -127.0, 127.0)
+    }
+    if bar.key.is_none() && d.num(n, "key/fifths") is .Some(x) && x.abs() <= 7.0 {
+        // Each semitone is seven fifths, and twelve fifths are the same key again.
+        let sounding = (std.f64.round(x).to_i64() + std.f64.round(r.transpose).to_i64() * 7 + 1200 + 5) % 12 - 5
+        bar.key = .Some((sounding.to_i8(), d.text(n, "key/mode") == "minor"))
+    }
+    let time = d.find(n, "time")
+    if time != 0 && bar.new_meter.is_none() { bar.new_meter = meter_of(d, time) }
+}
+
+// A signature as one fraction, also for 3+2/8 and 3/4 + 3/8. `.None` for one that we cannot hold.
+priv fn meter_of(d: Doc, time: u32) -> Option<(u8, u32)> {
+    // In the finest unit that a signature may have.
+    let units: u64 = 0
+    let finest: u64 = 1
+    let beats: u64 = 0
+    let c = d.first(time)
+    while c != 0 {
+        if d.is(c, "beats") {
+            beats = 0
+            for x in d.inside(c).split("+") {
+                let .Some(v) = number(x.trim()) else { return .None }
+                if v < 1.0 || v > 255.0 { return .None }
+                beats += v.to_u64()
+            }
+        } else if d.is(c, "beat-type") {
+            let .Some(v) = number(d.inside(c)) else { return .None }
+            let unit: u64 = 1
+            while unit < 64 && unit.to_f64() < v { unit *= 2 }
+            if unit.to_f64() != v { return .None }
+            units += beats * (64 / unit)
+            finest = std.num.max(finest, unit)
+            if units > 64 * 255 { return .None }
+        }
+        c = d.next(c)
+    }
+    let count = units / (64 / finest)
+    if count >= 1 && count <= 255 { .Some((count.to_u8(), finest.to_u32())) } else { .None }
+}
+
+priv fn PartReader.note(mut r: PartReader, d: Doc, n: u32, mut out: PartBar, mut lost: Lost) fails { Refused } {
+    let length = r.beats(d, n)?
+    let (chord, grace, cue) = (d.has(n, "chord"), d.has(n, "grace"), d.has(n, "cue"))
+    if !chord {
+        if !grace { r.place_graces(mut out) }
+        r.last = r.at
+        if !grace { r.move_to(r.at + length)? }
+    }
+    let marks = d.find(n, "notations")
+    if marks != 0 {
+        if d.has(marks, "ornaments") { lost.ornaments += 1 }
+        if d.has(marks, "arpeggiate") && !chord { lost.arpeggios += 1 }
+        if d.has(marks, "slide") || d.has(marks, "glissando") { lost.slides += 1 }
+        if d.has(marks, "fermata") && !chord { lost.holds += 1 }
+    }
+    for l in d.all(n, "lyric") { r.sing(d, l) }
+    if d.has(n, "rest") { return }
+    if cue || d.has(n, "grace/cue") { lost.cues += 1; return }
+    if length <= 0.0 && !grace { return }
+
+    let id = d.attr(d.find(n, "instrument"), "id")
+    let sound = r.instruments.find_index({ i => i.id == id }) ?? 0
+    let program = r.instruments[sound].program
+    let free = d.find(n, "unpitched")
+    let pitch = if free != 0 {
+        let own = r.instruments[sound].key
+        if own.is_none() { own = line_drum(d.text(free, "display-step"), d.num(free, "display-octave") ?? 5.0) }
+        let .Some(key) = own else {
+            lost.drums += 1
+            return
+        }
+        key
+    } else {
+        let at = d.find(n, "pitch")
+        let step = "C D EF G A B".find(d.text(at, "step")) ?? 99
+        if at == 0 || d.text(at, "step").len() != 1 || step > 11 { fail refuse("a note in it has no pitch") }
+        let alter = d.num(at, "alter") ?? 0.0
+        let exact = 12.0 * ((d.num(at, "octave") ?? 4.0) + 1.0) + step.to_f64() + alter + r.transpose
+        if std.f64.round(exact) < 0.0 || std.f64.round(exact) > 127.0 { lost.range += 1; return }
+        if std.f64.round(exact) != exact { lost.microtones += 1 }
+        std.f64.round(exact).to_u8()
+    }
+    let s = Sound { at: r.last, length, pitch, program, swings: !d.has(n, "time-modification") }
+    for path in ["tie", "notations/tied"] {
+        let up = path.split("/")
+        let parent = if up.len() > 1 { marks } else { n }
+        for t in d.all(parent, up[up.len() - 1]) {
+            let kind = d.attr(t, "type")
+            if kind == "stop" { s.from = true } else if kind == "start" { s.to = true }
+        }
+    }
+    let shape = d.find(marks, "articulations")
+    if shape != 0 {
+        if d.has(shape, "accent") || d.has(shape, "strong-accent") { s.velocity = -ACCENT }
+        if (d.has(shape, "staccato") || d.has(shape, "staccatissimo")) && !s.to { s.length = length / 2.0 }
+    }
+    if number(d.attr(n, "dynamics")) is .Some(x) && x > 0.0 { s.velocity = std.f64.clamp(x * 0.9, 1.0, 127.0) }
+    if !grace { out.sounds.push(s); return }
+    let index = if r.graces.is_empty() { 0 } else { r.graces[r.graces.len() - 1].0 + if chord { 0u64 } else { 1 } }
+    r.graces.push((index, Sound { from: false, to: false, swings: false, ..s }))
+}
+
+// The drum that is usually written on a line, for files that do not say it.
+priv fn line_drum(step: str, octave: f64) -> Option<u8> {
+    match "$step${if octave == 4.0 { "4" } else if octave == 5.0 { "5" } else { "" }}" {
+        "D4" => .Some(44), "E4" | "F4" => .Some(36), "G4" => .Some(41), "A4" => .Some(43), "B4" => .Some(45)
+        "C5" => .Some(38), "D5" => .Some(47), "E5" => .Some(48), "F5" => .Some(51), "G5" => .Some(42), "A5" => .Some(49)
+        _ => .None
+    }
+}
+
+// A syllable that ends a word is followed by a space.
+priv fn PartReader.sing(mut r: PartReader, d: Doc, n: u32) {
+    let number = d.attr(n, "number")
+    let text = ""
+    let open = false
+    let c = d.first(n)
+    while c != 0 {
+        if d.is(c, "syllabic") {
+            let kind = d.inside(c)
+            open = kind == "begin" || kind == "middle"
+        } else if d.is(c, "elision") { text.push(" ") }
+        else if d.is(c, "text") { text.push(d.inside(c)) }
+        c = d.next(c)
+    }
+    if text.is_empty() { return }
+    if !open { text.push(" ") }
+    let i = r.verses.find_index({ v => v.number == number }) ?? r.verses.len()
+    if i == r.verses.len() {
+        if i == 50 { return }
+        r.verses.push(Verse { number })
+    }
+    r.verses[i].text.push(text)
+}
+
+fn PartReader.verses(r: PartReader) -> str {
+    let out: Vec<str> = []
+    for v in r.verses { out.push(if r.verses.len() > 1 { "${v.number}. ${v.text.trim()}" } else { v.text.trim().clone() }) }
+    std.text.join(out, "\n")
+}
+
+// Velocities for the marks. Ours in the middle of the range that our own export writes them for.
+priv fn level_of(mark: str) -> Option<f64> {
+    match mark {
+        "pppp" | "ppppp" | "pppppp" => .Some(10.0), "ppp" => .Some(16.0), "pp" => .Some(28.0), "p" => .Some(42.0), "mp" => .Some(58.0)
+        "mf" => .Some(MIDDLE), "f" => .Some(92.0), "ff" => .Some(112.0), "fff" => .Some(122.0), "ffff" | "fffff" | "ffffff" => .Some(127.0)
+        "fp" | "pf" | "sfp" => .Some(42.0), "sfpp" => .Some(28.0)
+        _ => .None
+    }
+}
+
+priv fn PartReader.direction(mut r: PartReader, d: Doc, n: u32, mut bar: Bar, mut out: PartBar, mut lost: Lost) {
+    let at = r.at
+    let offset = d.find(n, "offset")
+    // Elsewhere an offset only moves the sign on the page, unless the file says that it also moves the sound.
+    if offset != 0 && (r.mode == .Ours || d.attr(offset, "sound") == "yes") {
+        at = std.f64.clamp(at + (number(d.inside(offset)) ?? 0.0) / r.divisions, 0.0, MAX_BAR)
+    }
+    let sound = d.find(n, "sound")
+    let beat: Option<f64> = .None
+    for kind in d.all(n, "direction-type") {
+        let c = d.first(kind)
+        while c != 0 {
+            if d.is(c, "dynamics") {
+                let mark = d.first(c)
+                while mark != 0 {
+                    let name = d.name(mark)
+                    let level = level_of(name)
+                    if level is .Some(v) { r.levels.push((at, v)) }
+                    if name.contains("f") && (level.is_none() || name.contains("p")) { r.accents.push(at) }
+                    mark = d.next(mark)
+                }
+            } else if d.is(c, "pedal") {
+                let way = d.attr(c, "type")
+                if way == "start" || way == "change" || way == "stop" {
+                    if way != "start" { out.pedals.push((at, false)) }
+                    if way != "stop" { out.pedals.push((at, true)) }
+                }
+            } else if d.is(c, "metronome") { beat = metronome(d, c) }
+            else if d.is(c, "rehearsal") {
+                if r.first && !d.inside(c).is_empty() { bar.rehearsals.push((at, d.inside(c))) }
+            } else if d.is(c, "segno") { bar.segno = true }
+            else if d.is(c, "coda") { if d.attr(sound, "tocoda").is_empty() { bar.coda = true } }
+            else if d.is(c, "wedge") { if d.attr(c, "type") != "stop" && d.attr(c, "type") != "continue" { lost.hairpins += 1 } }
+            else if d.is(c, "words") && sound == 0 && r.first && !d.inside(c).is_empty() { lost.words += 1 }
+            c = d.next(c)
+        }
+    }
+    if sound != 0 { r.sound(d, sound, at, mut bar, mut out) }
+    if beat is .Some(bpm) && d.attr(sound, "tempo").is_empty() { bar.tempos.push((at, bpm)) }
+}
+
+// Quarter notes per minute of a mark such as "dotted quarter = 80". `.None` for "quarter = eighth" and other words.
+priv fn metronome(d: Doc, n: u32) -> Option<f64> {
+    let unit: f64 = match d.text(n, "beat-unit") {
+        "breve" => 8.0, "whole" => 4.0, "half" => 2.0, "quarter" => 1.0, "eighth" => 0.5, "16th" => 0.25, "32nd" => 0.125
+        _ => return .None
+    }
+    for _ in d.all(n, "beat-unit-dot") { return tempo_from(d.text(n, "per-minute"), unit * 1.5) }
+    tempo_from(d.text(n, "per-minute"), unit)
+}
+
+// The first number of "ca. 120" and "100-120".
+priv fn tempo_from(text: str, unit: f64) -> Option<f64> {
+    for word in text.replace("-", " ").replace("–", " ").replace("=", " ").split(" ") {
+        if number(word) is .Some(x) && sane(x * unit) { return .Some(x * unit) }
+    }
+    .None
+}
+
+priv fn sane(bpm: f64) -> bool { bpm >= 1.0 && bpm <= 2000.0 }
+
+// What a `sound` element says about playing.
+priv fn PartReader.sound(mut r: PartReader, d: Doc, n: u32, at: f64, mut bar: Bar, mut out: PartBar) {
+    if number(d.attr(n, "tempo")) is .Some(x) && sane(x) { bar.tempos.push((at, x)) }
+    if number(d.attr(n, "dynamics")) is .Some(x) && x > 0.0 { r.levels.push((at, std.f64.clamp(x * 0.9, 1.0, 127.0))) }
+    let pedal = d.attr(n, "damper-pedal")
+    if !pedal.is_empty() { out.pedals.push((at, pedal != "no" && pedal != "0")) }
+    if !d.attr(n, "segno").is_empty() { bar.segno = true }
+    if !d.attr(n, "coda").is_empty() { bar.coda = true }
+    if !d.attr(n, "tocoda").is_empty() { bar.to_coda = true }
+    if !d.attr(n, "dalsegno").is_empty() { bar.from_sign = true }
+    if d.attr(n, "dacapo") == "yes" { bar.from_start = true }
+    if !d.attr(n, "fine").is_empty() { bar.fine = true }
+    let swing = d.find(n, "swing")
+    if swing == 0 { return }
+    let first = d.num(swing, "first") ?? 1.0
+    let second = d.num(swing, "second") ?? 1.0
+    if first < 1.0 || second < 1.0 || first > 99.0 || second > 99.0 || d.has(swing, "straight") { first = 1.0; second = 1.0 }
+    bar.new_swing = .Some((first / (first + second), if d.text(swing, "swing-type") == "16th" { 0.5 } else { 1.0 }))
+}
+
+priv fn barline(d: Doc, n: u32, mut bar: Bar, mut lost: Lost) {
+    if d.has(n, "segno") { bar.segno = true }
+    if d.has(n, "coda") { bar.coda = true }
+    if d.has(n, "fermata") { lost.holds += 1 }
+    let repeat = d.find(n, "repeat")
+    if d.attr(repeat, "direction") == "forward" { bar.forward = true }
+    if d.attr(repeat, "direction") == "backward" {
+        let x = number(d.attr(repeat, "times")) ?? 2.0
+        bar.times = std.num.max(bar.times, std.f64.clamp(x, 2.0, 99.0).to_u64())
+    }
+    let ending = d.find(n, "ending")
+    if ending == 0 { return }
+    if d.attr(ending, "type") != "start" { bar.closes = true; return }
+    for x in d.attr(ending, "number").replace(",", " ").split(" ") {
+        if number(x) is .Some(v) && v >= 1.0 && v <= 99.0 && !bar.rounds.contains(v.to_u64()) { bar.rounds.push(v.to_u64()) }
+    }
+}
+
+// Gives each bar what holds there as written: its length, signature, tempo and swing.
+priv fn settle(mut bars: Vec<Bar>) {
+    let (meter, tempo, swing) = ((4u8, 4u32), 0.0f64, (0.5f64, 1.0f64))
+    for b in mut bars {
+        if b.new_meter is .Some(x) { meter = x }
+        if b.new_swing is .Some(x) { swing = x }
+        let nominal = meter.0.to_f64() * 4.0 / meter.1.to_f64()
+        b.meter = meter
+        b.swing = swing
+        if b.length < NEAR || (b.length - nominal).abs() < 0.001 { b.length = nominal }
+        b.tempo = tempo
+        b.tempos.sort_by { x, y => by_beat(x.0, y.0) }
+        if !b.tempos.is_empty() { tempo = b.tempos[b.tempos.len() - 1].1 }
+    }
+}
