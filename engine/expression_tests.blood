@@ -187,8 +187,7 @@ test "on every instrument that can, one of two notes bends by two semitones, the
         let plain = pair(kind, .None, 128)
         assert pair(kind, .Some(0.0), 128) == plain
         let bent = pair(kind, .Some(2.0), 128)
-        // Drip Synth moves its settings once a block, so its sound depends on the size of a block.
-        if kind != catalog.DRIP { for block in [7u64, 4096] { assert pair(kind, .Some(2.0), block) == bent } }
+        for block in [7u64, 4096] { assert pair(kind, .Some(2.0), block) == bent }
         let (a, b) = (plain[4000..], bent[4000..])
         for (xs, hz) in [(a, 220.0f64), (a, 329.62756), (b, 246.94165), (b, 329.62756)] {
             assert wheel_level(xs, hz) > 0.002 && cents_off(xs, hz).abs() <= 12.0

@@ -86,3 +86,16 @@ test "Stop ends a long echo and an arpeggio of Drip Synth" {
     let _ = render(mut e, 400, 64)
     assert !e.is_ringing() && !sounds_for(mut e, 500)
 }
+
+test "an arpeggio of Drip Synth that begins after a rest is on the beat, for every block size" {
+    let words = drip_words([(catalog.DRIP_ARPEGGIO, 2.0)], [note(5777, 16000, 60), note(5777, 16000, 64)])
+    let once: Vec<f32> = []
+    for block in [64u64, 7, 4096] {
+        let e = open()
+        assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+        let (l, _) = render(mut e, 14000, block)
+        // The song goes on at 120, so a sixteenth is 1000 frames. The first after the keys is at 6000.
+        assert silent(l[0..6000]) && loudest(l[6000..6200]) > 0.001
+        if block == 64 { once = move l } else { assert l == once }
+    }
+}

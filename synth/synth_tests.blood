@@ -303,7 +303,7 @@ priv fn random_event(mut i: Instrument, kind: u32, mut state: u64) {
 test "output is the same for every block size, and from run to run" (seed: u64) {
     let sample = tape()
     for kind in KINDS {
-        if kind == catalog.BLOODSYNTH || kind == DRIP { continue }
+        if kind == catalog.BLOODSYNTH { continue }
         let whole = perform(kind, seed, 4096, 12_000, sample)
         assert peak(whole) > 0.0
         for block in [1u64, 7, 128, 4096] { assert perform(kind, seed, block, 12_000, sample) == whole }
@@ -322,6 +322,7 @@ test "output stays finite and bounded whatever the parameters" (seed: u64) {
 test "no note hangs after random events" (seed: u64) {
     let sample = tape()
     for kind in KINDS {
+        // The echo of a Drip Synth sound is heard longer than this.
         if kind == catalog.BLOODSYNTH || kind == DRIP { continue }
         let i = if catalog.is_drums(kind) { pure(kind) } else { make(kind, 48_000.0) }
         if kind == SAMPLER { assert i.set(SAMPLER_LOOP, 1.0) }
