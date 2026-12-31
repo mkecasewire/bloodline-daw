@@ -57,7 +57,7 @@ test "a shifted chord stays together and shortens a preceding note on the same k
 
 test "all calculated grooves keep order, valid notes and safe limits" {
     let xs = [pulse(0.0, 0.0), pulse(0.249, 0.7), pulse(0.251, 1.0), pulse(0.5, 0.5), pulse(LIMIT, 0.5)]
-    assert GROOVE_NAMES.len() >= 14
+    assert GROOVE_NAMES.len() == 44
     for i in 0..GROOVE_NAMES.len() {
         let g = groove_preset(i.to_u32(), 4.0, 8)?
         let edited = apply_groove(xs, g, GrooveAmount {})?
@@ -72,7 +72,7 @@ test "invalid input and edited or corrupt groove settings fail before use" {
     assert (try groove_from_notes([], 0.0, 0)) is .Err(.BadSetting)
     assert (try groove_from_hits([], 4.0, std.u64.MAX)) is .Err(.BadSetting)
     assert (try groove_from_hits([Hit { beat: std.f64.NAN, strength: 1.0 }], 4.0, 8)) is .Err(.BadNote)
-    assert (try groove_preset(14, 4.0, 8)) is .Err(.BadSetting)
+    assert (try groove_preset(44, 4.0, 8)) is .Err(.BadSetting)
     let g = groove_preset(0, 4.0, 8)?
     assert (try apply_groove([], g, random: -1.0)) is .Err(.BadSetting)
     g.steps[1] = .Some(Feel { shift: 1.0, strength: 0.5 })
@@ -92,6 +92,26 @@ test "grooving an unsorted part never reorders attacks or adds same-key overlaps
         assert transpose(changed, 0)? == changed
         for j in 1..changed.len() {
             assert changed[j].start + changed[j].length <= changed[j - 1].start
+        }
+    }
+}
+
+test "thirty grooves move notes and accents by half or all in three and seven beats" {
+    for i in 14..44u32 {
+        let division = groove_division(i)
+        for beats in [3u32, 7] {
+            let count = (beats * division).to_u64()
+            let g = groove_preset(i, beats.to_f64(), count)?
+            let xs = [pulse(j.to_f64() / division.to_f64(), 0.5) for j in 0..count]
+            for pct in [50.0f64, 100.0] {
+                let made = apply_groove(xs, g, time: pct, strength: pct)?
+                for j in 0..count {
+                    let shift = SHAPES[i.to_u64() - 14].0[j % 8].to_f64() / 1000.0
+                    let strength = SHAPES[i.to_u64() - 14].1[j % 8].to_f64() / 100.0
+                    assert std.f64.abs(made[j].start - xs[j].start - shift * pct / 100.0) < 0.000001
+                    assert std.f64.abs(made[j].velocity - 0.5 - (strength - 0.5) * pct / 100.0) < 0.000001
+                }
+            }
         }
     }
 }

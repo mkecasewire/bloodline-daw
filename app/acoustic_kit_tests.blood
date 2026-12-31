@@ -1,0 +1,26 @@
+/// The acoustic drums in the app, with real events.
+namespace app;
+
+test "the acoustic drums show their settings page by page, say what plays them and name their keys" {
+    let r = instrument_rig(catalog.ACOUSTIC_KIT)
+    let id = edited(r)
+    for name in ["Played with", "Close", "Above", "Room", "Level", "Size", "Tuning", "Damping"] {
+        let (x, y, w, h) = r.control(name)
+        assert x >= 0.0 && x + w <= 1280.0 && y + h <= 720.0 - STATUS_H
+    }
+    assert choice_text(catalog.ACOUSTIC_KIT, catalog.AK_TOOL, 1.0) == "Brushes" && r.controls("Pad 3").is_empty()
+    assert r.m.song.device(id) is .Some(d) && r.m.pad_names(d)[..3] == ["Kick", "Stick", "Snare"]
+    r.press_button("Next")
+    assert r.m.song.device(id) is .Some(d) && catalog.preset(catalog.ACOUSTIC_KIT, 1) is .Some(p) && d.params == p.values
+}
+
+test "drum steps go to a selected track with acoustic drums" {
+    let r = Rig.new()
+    let t = r.m.song.project().tracks[0].id
+    r.m.song.set_instrument(t, catalog.ACOUSTIC_KIT)
+    r.m.track = .Some(t)
+    let hits = r.m.song.project().clips.len()
+    r.m.marker = 400.0
+    assert add_steps(mut r.m, 16, 1, 4.0, 0.0, Vec.filled(128, 0.8f64))
+    assert r.m.song.project().clips.len() == hits + 1 && r.m.track == .Some(t)
+}

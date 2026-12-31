@@ -1,0 +1,142 @@
+/// Reference songs belong to the browser. Only their names and the listening controls reach this panel.
+namespace app;
+
+priv const REFERENCE_CONTROL: u32 = 259
+/// The shortcut works both in the song and inside the panel.
+pub const REFERENCE_SWITCH: str = "Switch between mix and reference"
+
+/// The host's latest report. The chosen song is counted from zero.
+@derive(std.Json)
+pub struct References {
+    pub names: Vec<str> = []
+    pub chosen: u64 = 0
+    pub hearing: bool = false
+    pub bar: bool = false
+    pub band: u32 = 0
+    pub looped: bool = false
+    pub marks: str = ""
+    pub note: str = ""
+}
+
+/// Controls in the reference panel and the shortcut that works with the panel closed.
+@derive(Copy)
+pub enum ReferenceAction { Open, Add, Switch, Bar, Start, End, Loop, Match, Remove, Reset, Band { band: u32 }, Pick { index: u64 } }
+
+/// Takes a complete report or leaves the previous one alone.
+pub fn Model.show_references(mut m: Model, json: [u8]) -> bool {
+    if json.len() > 32768 { return false }
+    let x = std.json.decode_bytes<References>(json) catch { std.json.Bad { .. } => return false }
+    if x.names.len() > 8 || x.band > 3 || x.marks.len() > 256 || x.note.len() > 2048 { return false }
+    if x.names.is_empty() {
+        if x.chosen != 0 || x.hearing { return false }
+    } else if x.chosen >= x.names.len() { return false }
+    if !(m.menu is .References) && m.references.hearing != x.hearing {
+        m.notice = if x.hearing { "Hearing reference: ${x.names[x.chosen]}" } else { "Hearing the mix." }
+    }
+    m.references = move x
+    m.stale = true
+    true
+}
+
+/// Updates the reference song names and monitor settings without touching the project.
+@export("app_references")
+pub fn app_references(handle: u64, json: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.show_references(json)
+}
+
+// For a timed change the host receives 1000 plus the wait in milliseconds.
+// A loop that jumps back before the next bar switches at its turn instead.
+priv fn reference_switch_arg(m: Model) -> f64 {
+    if !m.references.bar || !m.clock.playing { return 2.0 }
+    let now = m.playhead()
+    let next = m.bars().beat_of(std.f64.floor(m.bars().bars(now)) + 1.0)
+    let p = m.song.project()
+    if p.loop_on && now < p.loop_end { next = std.f64.min(next, p.loop_end) }
+    1000.0 + std.f64.round(1000.0 * std.f64.max(0.0, session.beats_to_seconds(next, m.bpm()) - m.position()))
+}
+
+/// Requests a monitor change. The browser sends back what it could actually do.
+pub fn Model.on_reference(mut m: Model, action: ReferenceAction) {
+    if action is .Open { m.menu = .References }
+    if action is .Match {
+        if m.references.names.is_empty() { return }
+        m.on_match(.Open)
+        if !(m.menu is .Match) { return }
+        m.drop_match()
+    }
+    let arg: f64 = match action {
+        .Open => 0.0
+        .Add => 1.0
+        .Switch => reference_switch_arg(m)
+        .Bar => 3.0
+        .Start => 4.0
+        .End => 5.0
+        .Loop => 6.0
+        .Match => 7.0
+        .Remove => 8.0
+        .Reset => 9.0
+        .Band { band } => 10.0 + band.to_f64()
+        .Pick { index } => 20.0 + index.to_f64()
+    }
+    m.ask(REFERENCE_CONTROL, arg)
+}
+
+priv fn reference_button(mut v: ui.View<Msg>, key: str, text: str, width: f64, on: bool, action: ReferenceAction) {
+    button(mut v, key, text, if on { .On } else { .Plain }, width, 24.0, false, Msg.References { action })
+    if on { v.describe(ui.SELECTABLE | ui.SELECTED, "") }
+}
+
+/// Draws the reference picker, listening modes and marked range.
+pub fn draw_references(mut v: ui.View<Msg>, m: Model) {
+    let x = m.references
+    let w = 500.0f64
+    let h = if x.names.is_empty() { 148.0f64 } else { 212.0 + 28.0 * x.names.len().to_f64() }
+    panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
+        v.col("references", ui.Box { w: .Fill, h: .Fill, gap: 4.0, pad: ui.Insets.all(14.0) }) { mut v =>
+            for at in 0..m.shortcuts.bound.len() {
+                let b: view Bound = m.shortcuts.bound[at]
+                if b.name == REFERENCE_SWITCH || b.name == "Play or stop" { v.key(b.key, b.mods, Msg.Shortcut { at }) }
+            }
+            whole_line(mut v, "title", "Reference songs", 14.0, ui.FACE_SEMIBOLD, TEXT)
+            whole_line(mut v, "privacy", "Only in this browser. Never in recordings, exports or the saved song.", 11.0, 0, DIM_TEXT)
+            if x.names.is_empty() {
+                whole_line(mut v, "empty", "Add up to eight songs to compare with your mix at the same loudness.", 11.0, 0, TEXT)
+            } else {
+                for i in 0..x.names.len() {
+                    v.col_ix(i, ui.Box { w: .Fill, h: px(24.0) }) { mut v =>
+                        item(mut v, "song", "${i + 1}. ${x.names[i]}", w - 28.0, i == x.chosen, Msg.References { action: .Pick { index: i } })
+                    }
+                }
+                v.row("source", ui.Box { w: .Fill, h: px(24.0), gap: 6.0 }) { mut v =>
+                    button(mut v, "play", if m.clock.playing { "Stop" } else { "Play" }, .Plain, 84.0, 24.0, false, Msg.PlayStop)
+                    reference_button(mut v, "switch", m.with_key(if x.hearing { "Hear mix" } else { "Hear reference" }, "Q"), 154.0, x.hearing, .Switch)
+                    reference_button(mut v, "bar", "Switch on bar", 108.0, x.bar, .Bar)
+                    v.space()
+                    reference_button(mut v, "remove", "Remove", 78.0, false, .Remove)
+                }
+                v.row("bands", ui.Box { w: .Fill, h: px(24.0), gap: 6.0 }) { mut v =>
+                    for (i, name) in [(0u32, "Full sound"), (1, "Bass"), (2, "Middle"), (3, "Highs")] {
+                        reference_button(mut v, name, name, 113.0, x.band == i, .Band { band: i })
+                    }
+                }
+                v.row("marks", ui.Box { w: .Fill, h: px(24.0), gap: 6.0, align: .Center }) { mut v =>
+                    reference_button(mut v, "start", "Mark start", 86.0, false, .Start)
+                    reference_button(mut v, "end", "Mark end", 86.0, false, .End)
+                    reference_button(mut v, "loop", "Loop marks", 90.0, x.looped, .Loop)
+                    whole_line(mut v, "times", x.marks, 11.0, 0, TEXT)
+                }
+            }
+            whole_line(mut v, "status", x.note, 11.0, 0, TEXT)
+            v.space()
+            v.row("footer", ui.Box { w: .Fill, h: px(24.0), gap: 6.0 }) { mut v =>
+                if x.names.len() < 8 { reference_button(mut v, "add", "Add songs…", 104.0, false, .Add) }
+                if !x.names.is_empty() { reference_button(mut v, "match", "Match a song…", 128.0, false, .Match) }
+                if !x.names.is_empty() { reference_button(mut v, "reset", "End comparison", 120.0, false, .Reset) }
+                v.space()
+                button(mut v, "close", "Close", .Plain, 74.0, 24.0, false, Msg.Escape)
+            }
+        }
+    }
+}

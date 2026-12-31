@@ -34,8 +34,10 @@ function start({ version, files }) {
     const inUse = await caches.has(name)
     const cache = await caches.open(name)
     try {
+      // The first visit has just fetched the editor and its scripts. Revalidate those responses
+      // so an unchanged file can cost only a 304. The hash still covers the complete body.
       await cache.addAll(Object.entries(files).map(([file, integrity]) =>
-        new Request(scope + file, { integrity, cache: 'no-store' })))
+        new Request(scope + file, { integrity, cache: 'no-cache' })))
     } catch (error) {
       if (!inUse) await caches.delete(name)
       throw error
