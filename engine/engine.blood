@@ -406,6 +406,13 @@ pub struct Engine {
     priv skips_late: bool = false
     /// New loopers get memory; see `Engine.let_loops`.
     priv lets_loop: bool = false
+    /// The kinds of effects and instruments that have run on the side, the one that does so now, and whether to look for more.
+    priv warmed: Vec<u32> = []
+    priv warming: Vec<Warming> = []
+    priv warm_work: bool = false
+    /// The words of the largest plan, and of the one that memory was last touched for.
+    priv plan_words: u64 = 0
+    priv plan_room: u64 = 0
 }
 
 /// An engine at `rate` frames per second, or `.None` outside 8000..=192000.
@@ -499,6 +506,8 @@ pub fn Engine.set_plan(mut e: Engine, all: [f64]) -> u32 {
     if stands_later(e.next, e.current) { e.crossfade = true }
     e.next.link(e.samples, to_frame(DECLICK_S, e.rate))
     e.pending = true
+    e.warm_work = true
+    e.plan_words = std.num.max(e.plan_words, all.len())
     if e.swap_left == 0 { e.begin_change() }
     PLAN_OK
 }
@@ -854,6 +863,7 @@ priv fn Engine.link(mut e: Engine) {
     if e.swap_left > 0 { e.old.link(e.samples, declick) }
     if e.pending { e.next.link(e.samples, declick) }
     for p in mut e.players { p.find_samples(e.samples) }
+    for w in mut e.warming { for p in mut w.players { p.find_samples(e.samples) } }
     e.link_grid()
 }
 
