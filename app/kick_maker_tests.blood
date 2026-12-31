@@ -1,0 +1,73 @@
+/// The panel of the Kick maker, and where its kicks can go.
+namespace app;
+
+priv fn kick_value(r: Rig, index: u32) -> f64 { if r.m.song.device(edited(r)) is .Some(x) { x.params[index.to_u64()] } else { -1.0 } }
+
+test "a point of the curve follows the pointer, and the tail takes the key of the song" {
+    let r = instrument_rig(catalog.KICK)
+    let h = r.m.phase_picture_h()
+    let (left, top, _, _) = r.control("Fall from")
+    let at = (left + 10.0 + (KICK_PICTURE_W - 20.0) * kick_value(r, catalog.KICK_PITCH), top - 4.0 - h + envelope_y(kick_value(r, catalog.KICK_PITCH + 1), h))
+    let (place, height, before) = (kick_value(r, catalog.KICK_PITCH), kick_value(r, catalog.KICK_PITCH + 1), r.m.song.save())
+    r.drag(0, at, (at.0 + 30.0, at.1 - 15.0))
+    assert kick_value(r, catalog.KICK_PITCH) > place && kick_value(r, catalog.KICK_PITCH + 1) > height
+    one_step(mut r, before)
+    assert r.m.song.set_song_key(.Some(session.SongKey { tonic: 2, scale: 1 })) && r.m.song.set_device_param(edited(r), catalog.KICK_FOLLOW, 1.0)
+    r.redraw()
+    r.press_button("Tail in D")
+    // D1 is 26 and D2 is 38, seven above G1.
+    assert kick_value(r, catalog.KICK_TAIL) == 26.0 && kick_value(r, catalog.KICK_FOLLOW) == 0.0
+}
+
+test "the picture shows the kick that is heard" {
+    let r = instrument_rig(catalog.KICK)
+    let id = edited(r)
+    for (index, value) in [(catalog.KICK_CLICK, 0.0f64), (catalog.KICK_TONE, 20_000.0), (catalog.KICK_LEVEL, 1.0), (catalog.KICK_VELOCITY, 0.0)] { assert r.m.song.set_device_param(id, index, value) }
+    let .Some(x) = r.m.song.device(id) else { assert false; return }
+    let .Some(i) = synth.Instrument.new(catalog.KICK, 48_000.0) else { assert false; return }
+    for k in 0..x.params.len() { assert i.set(k.to_u32(), x.params[k]) }
+    assert i.note_on(36, 1.0)
+    let l = Vec.filled(2400, 0.0f32)
+    let right = l.clone()
+    assert i.render(mut l, mut right, [], [])
+    let wave = kick_wave(r.m, x.to_owned(), 0.05, 300)
+    for k in 0..300u64 {
+        let y = l[8 * k + 4].to_f64()
+        assert y > wave[k].0 - 0.12 && y < wave[k].1 + 0.12
+    }
+}
+
+// Asks for the kick at a goal and answers as the host does.
+priv fn made_kick(mut r: Rig, goal: str) -> u32 {
+    r.press_button("To Sampler…")
+    r.press_button(goal)
+    assert r.m.render_request() == "[{\"name\":\"Round house\",\"start\":0.0,\"end\":0.5,\"hardware\":0}]"
+    let none: Vec<f64> = []
+    let plan = Vec.filled(r.m.render_input(0, mut none[0..0]), 0.0f64)
+    let len = plan.len()
+    assert len > 20 && r.m.render_input(0, mut plan[0..len]) == len && plan.contains(catalog.KICK.to_f64())
+    let audio = sample(mut r.m, "Round house (audio)", 1.0)
+    assert r.m.finish_render([audio]) == 1 && r.m.render.is_none()
+    r.redraw()
+    audio
+}
+
+test "a finished kick goes to a Sampler, to a pad or to My sounds, and undo takes it back" {
+    let r = instrument_rig(catalog.KICK)
+    let first = r.m.song.save()
+    let sample = made_kick(mut r, "Sampler on a new track")
+    assert r.m.song.device(edited(r)) is .Some(x) && x.kind == catalog.SAMPLER && x.samples == [sample] && x.params[catalog.SAMPLER_ROOT.to_u64()] == 31.0
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() != "" && !r.m.song.project().tracks.view_of().any({ t => t.instrument is .Some(d) && d.kind == catalog.SAMPLER })
+
+    let r = instrument_rig(catalog.KICK)
+    assert r.m.song.save() == first
+    let sample = made_kick(mut r, "New drum machine")
+    assert r.m.song.device(edited(r)) is .Some(x) && x.kind == catalog.DRUMS && x.samples[0] == sample && x.params[0] == catalog.PAD_SAMPLE.to_f64()
+
+    let r = instrument_rig(catalog.KICK)
+    let tracks = r.m.song.project().tracks.len()
+    let sample = made_kick(mut r, "My sounds")
+    assert r.m.song.project().tracks.len() == tracks && r.m.own.book.sounds.len() == 1
+    assert r.m.own.book.sounds[0].name == "Round house" && r.m.own.book.sounds[0].devices[0].kind == catalog.SAMPLER && r.m.own.fresh.view_of().any({ x => x.1 == sample })
+}
