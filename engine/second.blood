@@ -56,6 +56,9 @@ fn Aside.lingers(a: Aside) -> bool { a.fall.left > 0 || a.last[0] != 0.0 || a.la
 /// False, and no change, for an unknown kind or too many marks. Allocates.
 pub fn Engine.set_second(mut e: Engine, what: u32, marks: [u32]) -> bool {
     if what > SECOND_WHOLE || marks.len() > MAX_MARKS { return false }
+    let chosen = if what == SECOND_OFF { marks[0..0] } else { marks }
+    mark_groups(mut e.current, chosen)
+    if e.pending && e.next.plan.whole { mark_groups(mut e.next, chosen) }
     if what == SECOND_OFF {
         e.second = []
         return true
@@ -95,7 +98,63 @@ priv fn Engine.has_mark(e: Engine, id: u64) -> bool { e.second[0].marks.view_of(
 
 /// Whether only the second output may have what a strip plays now.
 fn Engine.is_aside(e: Engine, i: u64) -> bool {
-    !e.second.is_empty() && (e.current.strips[i].aside.cell || e.has_mark(e.current.strips[i].id))
+    !e.second.is_empty() && (e.current.strips[i].aside.cell || in_marked_group(e.current, i) || e.has_mark(e.current.strips[i].id))
+}
+
+priv fn in_marked_group(m: Mix, i: u64) -> bool { !m.grouped.is_empty() && m.grouped[i] }
+
+// Only when the marks or the plan change. Parents precede their members. In run order every send precedes its
+// return, so even a return feeding another can decide which output it belongs to before the first frame.
+priv fn mark_groups(mut m: Mix, marks: [u32]) {
+    if !m.grouped.is_empty() {
+        for k in 0..m.taps.len() { m.taps[k].bus = m.strips[m.plan.sends[k].to].bus }
+        m.buses.truncate(m.buses.len() - 2)
+        m.grouped = []
+    }
+    if marks.is_empty() || !m.plan.tracks.view_of().any({ t => t.kind == 1 && marks.any({ id => id.to_u64() == t.id }) }) { return }
+    let n = m.strips.len()
+    let group = Vec.filled(n, false)
+    let audience = Vec.filled(n, false)
+    for i in 0..n {
+        let t = m.plan.tracks[i]
+        group[i] = (t.out < n && group[t.out]) || (t.kind == 1 && marks.any({ id => id.to_u64() == t.id }))
+    }
+    for i in m.order {
+        if m.plan.tracks[i].kind == 2 && audience[i] { group[i] = false }
+        for k in m.strips[i].send_start..m.strips[i].send_end {
+            let to = m.plan.sends[k].to
+            if group[i] { group[to] = true } else { audience[to] = true }
+        }
+    }
+    // Main keeps shared returns. Their private sends end in a spare bus, so even pre-fader sends and delayed
+    // samples cannot get to Main. A second spare bus catches each group's own post-fader output in turn.
+    let discard = m.buses.len()
+    m.buses.push(Bus {})
+    m.buses.push(Bus {})
+    for k in 0..m.taps.len() {
+        let send = m.plan.sends[k]
+        if group[send.from] && !group[send.to] { m.taps[k].bus = discard }
+    }
+    m.grouped = move group
+}
+
+// Use the ordinary fader, delay lines and sends all the way through nested groups. Only the outermost strip
+// and each private return leave the mix. Their own routing delay has already been applied.
+fn Engine.hear_group(mut e: Engine, i: u64, n: u64) {
+    let parent = e.current.plan.tracks[i].out
+    let last = parent >= e.current.strips.len() || !in_marked_group(e.current, parent)
+    let bus = e.current.buses.len() - 1
+    let out = e.current.strips[i].out
+    if last { e.current.strips[i].out = bus }
+    route(mut e.current.strips[i], mut e.current.taps, mut e.current.buses, mut e.mix_l[0..n], mut e.mix_r[0..n])
+    if last {
+        e.current.strips[i].out = out
+        let wait = std.u64.saturating_sub(heard_after(e.current, i), e.current.strips[i].delay)
+        let heard = std.mem.replace(mut e.current.buses[bus], Bus {})
+        e.second[0].add(wait, heard.left[0..n], heard.right[0..n])
+    }
+    // A private return can later become shared while the group stays marked. Forget its tail before then.
+    if e.current.plan.tracks[i].kind == 2 { e.current.strips[i].aside.mixed = true }
 }
 
 fn Engine.begin_second(mut e: Engine, n: u64) {
@@ -154,6 +213,8 @@ fn Engine.forget_keys(mut e: Engine, i: u64, aside: bool) {
     } else if e.current.strips[i].aside.mixed {
         e.current.strips[i].aside.mixed = false
         e.current.strips[i].aside.clean = true
+        e.current.strips[i].line.clear()
+        e.current.strips[i].early.clear()
         e.empty_chain(i)
     }
 }

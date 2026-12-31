@@ -39,6 +39,8 @@ jobs:
           node companion/check.mjs "$folder/BloodlineCompanion.exe"
       - name: Use CLAP plugins
         run: node companion/test/clap.mjs out/companion/Release/BloodlineCompanion.exe out/companion/Release/RudeClap.clap
+      - name: Use a made-up sound driver
+        run: out/companion/Release/DriverTest.exe
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: companion

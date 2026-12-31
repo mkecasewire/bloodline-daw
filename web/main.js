@@ -74,6 +74,7 @@ import { createOutput } from './output.js'
 import { createSecondOutput } from './second-output.js'
 import { createListenFirst } from './listen-first.js'
 import { heardPosition, outputDelay } from './output-time.js'
+import { openPluginList } from './plugin-list.js'
 import { COMPANION_PAGE, createPlugins, detectSystem, startCompanion } from './plugins.js'
 import { createSoundDriver } from './sound-driver.js'
 import { createPluginTracks } from './plugin-tracks.js'
@@ -82,7 +83,7 @@ import { SONG, createRecorder, findTakes, startTake } from './recorder.js'
 import { openRenders, openSongs } from './render-store.js'
 import { clearExportFiles, exportFilesSize } from './export-files.js'
 import { library } from './references.js'
-import { createAppearance, editColours, MOTION, SIZES, THEMES } from './appearance.js'
+import { createAppearance, editColours, MOTION, SIZES, THEMES, TRACK_SETS } from './appearance.js'
 import { pluginNames as pickerNames, pluginTags } from './plugin-tags.js'
 import { createRooms } from './rooms.js'
 import { zipSamples } from './save-files.js'
@@ -1174,6 +1175,7 @@ const matcher = tool(show, async () => (await import('./match.js')).createMatch(
   context: audio.context,
   sample: async (id) => pluginTracks.sample(id) ?? store.sample(id),
   readPlan: finishedPlan,
+  readSpan: exportSpan,
   send: sendMatch,
   monitor: audio.reference,
   store: (songs) => songs ? store.squeeze(() => library(songs)) : library(),
@@ -2556,6 +2558,7 @@ function perform(effect, argument) {
         const bytes = pull(ui.exports, Uint8Array, (p, n) => ui.exports.app_theme_text(ui.handle, appearance.now()[1], p, n))
         return editColours(new TextDecoder().decode(bytes), appearance)
       }
+      if (argument > 8) return appearance.useTrackColours(argument - 9)
       return appearance.useTheme(argument)
     case EFFECT.useMotion:
       return appearance.useMotion(argument)
@@ -2601,6 +2604,7 @@ function perform(effect, argument) {
     case EFFECT.enterCode:
       return settle(plugins.enterCode(argument))
     case EFFECT.scanPlugins:
+      if (argument) return settle(openPluginList(liveCompanion, settings))
       return settle(plugins.scan())
     case EFFECT.pluginPreset:
       return settle(plugins.preset(argument, mySounds, pluginTracks))
@@ -6012,6 +6016,7 @@ const mixHost = {
     ui.wake()
   },
   plan: () => exportPlan(),
+  span: exportSpan,
   bounce: (plan, span) => audio.bounce(plan, span),
   loudness: async (wav) => (await measureWav(wav))[4],
   zip: zipFiles,
@@ -6151,6 +6156,7 @@ folderPicker.addEventListener('change', () => {
 /** Repaints the app in the theme the page has. It leaves the song and the sound alone. */
 function sendAppearance() {
   if (!ui || appFailed) return
+  ui.exports.app_track_colours(ui.handle, appearance.trackColours())
   ui.exports.app_appearance(ui.handle, ...appearance.now(), ...appearance.motion())
   if (ui.exports.app_own_theme) {
     const bytes = new TextEncoder().encode(appearance.ownTheme())
@@ -6967,6 +6973,7 @@ async function bringBack({ songs, templates, sounds, settings: values }, progres
     if (usePluginTags(ui, values.pluginTags)) settings.set('pluginTags', values.pluginTags)
     if (THEMES.includes(values.theme)) appearance.useTheme(THEMES.indexOf(values.theme))
     if (SIZES.includes(values.size)) appearance.useSize(values.size)
+    if (TRACK_SETS.includes(values.trackColours)) appearance.useTrackColours(TRACK_SETS.indexOf(values.trackColours))
     if (MOTION.includes(values.motion)) appearance.useMotion(MOTION.indexOf(values.motion))
     if ('carryLanes' in values) ui.exports.app_carry(ui.handle, values.carryLanes ? 1 : 0)
     if ('explain' in values) ui.exports.app_explain(ui.handle, values.explain ? 1 : 0)

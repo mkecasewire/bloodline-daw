@@ -94,10 +94,11 @@ fn muse_renewed(d: Doc, root: u32, mut more: Vec<str>) -> str fails { Refused } 
         let marks: Vec<Vec<(f64, str)>> = Vec.from_fn(bodies[s].len()) { _ => [] }
         let fronts = Vec.filled(bodies[s].len(), "")
         let ties = Set.new<u64>()
-        for x in old_lines(d, loose[s], bodies[s], time, mut ties)? { place_line(d, x, mut marks, mut fronts, mut strange) }
+        let slides = OldSlides {}
+        for x in old_lines(d, loose[s], bodies[s], time, mut ties, mut slides)? { place_line(d, x, mut marks, mut fronts, mut strange) }
         out.push("<Staff>")
         for i in 0..bodies[s].len() {
-            old_bar(d, bodies[s][i], i, time, ties, marks[i], fronts[i], mut out)?
+            old_bar(d, bodies[s][i], i, time, ties, slides, marks[i], fronts[i], mut out)?
             if out.len() > MAX_BYTES { fail refuse("it is too long") }
         }
         out.push("</Staff>")
@@ -169,8 +170,38 @@ priv fn OldClock.share(k: OldClock, id: str) -> f64 {
 // A place and a pitch as one number. The unit holds all notes and usual tuplets as whole numbers.
 priv fn tie_place(at: f64, pitch: f64) -> u64 { std.f64.round(std.f64.max(at, 0.0) * 1_290_240.0).to_u64() * 128 + std.f64.clamp(pitch, 0.0, 127.0).to_u64() }
 
+// In the early files a glissando belongs to the chord it arrives at. Later files number both ends on the notes.
+priv struct OldSlides {
+    previous: [u32; 4] = [0; 4]
+    ids: Set<str> = Set.new<str>()
+    starts: Set<u32> = Set.new<u32>()
+    ends: Set<u32> = Set.new<u32>()
+}
+
+priv fn OldSlides.chord(mut slides: OldSlides, d: Doc, chord: u32) {
+    let voice = std.f64.clamp((d.num(chord, "track") ?? 0.0) % 4.0, 0.0, 3.0).to_u64()
+    let notes = d.all(chord, "Note")
+    if notes.is_empty() { return }
+    let top = notes[notes.len() - 1]
+    if d.has(chord, "Glissando") && slides.previous[voice] != 0 {
+        let _ = slides.starts.insert(slides.previous[voice])
+        let _ = slides.ends.insert(top)
+    }
+    slides.previous[voice] = top
+    for n in notes {
+        for x in d.all(n, "Glissando") {
+            let _ = slides.starts.insert(n)
+            let id = d.attr(x, "id")
+            if !id.is_empty() { let _ = slides.ids.insert(id) }
+        }
+        for x in d.all(n, "endSpanner") {
+            if slides.ids.contains(d.attr(x, "id")) { let _ = slides.ends.insert(n) }
+        }
+    }
+}
+
 // The lines of a staff. `ties` gets each place where a tie ends.
-priv fn old_lines(d: Doc, loose: [u32], bars: [u32], time: OldTime, mut ties: Set<u64>) -> Vec<OldLine> fails { Refused } {
+priv fn old_lines(d: Doc, loose: [u32], bars: [u32], time: OldTime, mut ties: Set<u64>, mut slides: OldSlides) -> Vec<OldLine> fails { Refused } {
     let out: Vec<OldLine> = []
     // Those that have no end yet.
     let open: Vec<u64> = []
@@ -182,6 +213,7 @@ priv fn old_lines(d: Doc, loose: [u32], bars: [u32], time: OldTime, mut ties: Se
             let from = k.at
             let (looks, share) = k.step(d, c, time)?
             if d.is(c, "Chord") && looks > 0.0 {
+                slides.chord(d, c)
                 for n in d.all(c, "Note") { if d.has(n, "Tie") { let _ = ties.insert(tie_place(start + from + looks * share, d.num(n, "pitch") ?? 0.0)) } }
             } else if OLD_LINES.any({ x => d.is(c, x) }) {
                 let x = old_line(d, c, i, k.at, time, bars.len())
@@ -231,7 +263,7 @@ priv fn place_line(d: Doc, x: OldLine, mut marks: Vec<Vec<(f64, str)>>, mut fron
 }
 
 // A bar with a row of its own for each voice.
-priv fn old_bar(d: Doc, bar: u32, i: u64, time: OldTime, ties: Set<u64>, marks: [(f64, str)], front: str, mut out: str) fails { Refused } {
+priv fn old_bar(d: Doc, bar: u32, i: u64, time: OldTime, ties: Set<u64>, slides: OldSlides, marks: [(f64, str)], front: str, mut out: str) fails { Refused } {
     let voices: [Vec<(f64, f64, str)>; 4] = [[(at, 0.0, text.clone()) for (at, text) in marks], [], [], []]
     out.push("<Measure>$front")
     let k = OldClock { bar: i }
@@ -242,7 +274,7 @@ priv fn old_bar(d: Doc, bar: u32, i: u64, time: OldTime, ties: Set<u64>, marks: 
         let (looks, share) = k.step(d, c, time)?
         let v = std.f64.clamp((d.num(c, "track") ?? 0.0) % 4.0, 0.0, 3.0).to_u64()
         if is_timed(d, c) {
-            let (before, text) = old_chord(d, c, looks, start + at, ties)
+            let (before, text) = old_chord(d, c, looks, start + at, ties, slides)
             let whole = if share == 1.0 { text } else { "<Tuplet><normalNotes>$share</normalNotes><actualNotes>1</actualNotes></Tuplet>$text<endTuplet/>" }
             voices[v].push((at, k.at - at, "$before$whole"))
         } else if d.is(c, "KeySig") {
@@ -271,10 +303,9 @@ priv fn old_bar(d: Doc, bar: u32, i: u64, time: OldTime, ties: Set<u64>, marks: 
 }
 
 // A chord, rest or repeated bar in the new form, and what stands before it. `looks` is its length without a tuplet, `at` its place in the score.
-priv fn old_chord(d: Doc, c: u32, looks: f64, at: f64, ties: Set<u64>) -> (str, str) {
+priv fn old_chord(d: Doc, c: u32, looks: f64, at: f64, ties: Set<u64>, slides: OldSlides) -> (str, str) {
     let kind = d.name(c)
     let (before, text) = ("", "<$kind><durationType>measure</durationType><duration>$looks/4</duration>")
-    let slide = d.has(c, "Glissando")
     let x = d.first(c)
     while x != 0 {
         if d.is(x, "Articulation") {
@@ -293,8 +324,8 @@ priv fn old_chord(d: Doc, c: u32, looks: f64, at: f64, ties: Set<u64>) -> (str, 
             text.push("<Note>")
             if ties.contains(tie_place(at, d.num(x, "pitch") ?? 0.0)) && looks > 0.0 { text.push("<Spanner type=\"Tie\"><prev/></Spanner>") }
             if d.has(x, "Tie") { text.push("<Spanner type=\"Tie\"><next/></Spanner>") }
-            // Where these lead is written in other ways, so they are only named.
-            if slide || d.has(x, "Glissando") { text.push("<Spanner type=\"Glissando\"/>"); slide = false }
+            if slides.ends.contains(x) { text.push("<Spanner type=\"Glissando\"><prev/></Spanner>") }
+            if slides.starts.contains(x) { text.push("<Spanner type=\"Glissando\"><next/></Spanner>") }
             for name in ["pitch", "tpc", "play", "veloType", "velocity"] { text.push(d.whole(d.find(x, name))) }
             text.push("</Note>")
         } else if !["Tuplet", "durationType", "duration", "dots", "track"].any({ y => d.is(x, y) }) { text.push(d.whole(x)) }
