@@ -55,6 +55,12 @@ test "MuseScore: chord names, words of a song, jumps, loudness and graces" {
     assert [(t.beat, t.bpm) for t in m.song.tempos] == [(0.0, 120.0), (4.0, 60.0), (8.0, 120.0)]
 }
 
+test "MuseScore: from the Fine on to the coda" {
+    let jump = "<Jump><jumpTo>start</jumpTo><playUntil>fine</playUntil><continueAt>codab</continueAt></Jump>"
+    let m = muse_music("${muse_measure("<Marker><label>fine</label></Marker>", [muse_notes("60 whole")])}${muse_measure(jump, [muse_notes("62 whole")])}${muse_measure("<Marker><label>codab</label></Marker>", [muse_notes("64 whole")])}")?
+    assert [n.pitch for n in m.song.tracks[0].notes] == [60, 62, 60, 64] && m.left_out.is_empty()
+}
+
 test "MuseScore: drums, transposed parts, octave lines, bar repeats and a second staff" {
     let kit = music(muse_score(muse_part("Kit", "<useDrumset>1</useDrumset>"), [muse_measure("", [muse_notes("36 quarter, 42 quarter, r half")])]))?
     assert shown(kit, 0) == "0+1:36 1+1:42" && kit.parts[0].drums

@@ -308,3 +308,19 @@ test "a cell has a name of its own, which goes with it and survives saving" {
     }
     assert s.rename_cell(4, 1, "Verse") && s.undo() && s.cell_of(id) is .Some(c) && c.clip is .Some(x) && x.name == "Drop fill"
 }
+
+test "a row is copied below itself with its cells, tempo and rules, in one undo step" {
+    let s = grid_fixture()
+    let a = s.set_cell_sample(4, 1, 1) ?? 0
+    assert s.set_cell_stop(4, 2) && s.set_row_tempo(4, 90.0)
+    assert s.set_row_then(4, .Some(Then { after: 4.0, first: JUMP_ROW + 1 }))
+    let copy = s.copy_row(4, "Intro again") ?? 0
+    let rows = s.project().rows
+    assert [r.id for r in rows] == [4, copy, 5] && rows[1].name == "Intro again" && rows[1].tempo == 90.0
+    // Both still jump to the verse, which is now the third row.
+    assert [(r.then ?? Then { after: 1.0, first: STAY }).first for r in rows] == [JUMP_ROW + 2, JUMP_ROW + 2, STAY]
+    assert s.cell(copy, 1) is .Some(c) && c.clip is .Some(x) && x.id != a && x.sample == 1
+    assert s.cell(copy, 2) is .Some(c) && c.clip.is_none()
+    assert s.undo() && s.project().rows.len() == 2 && s.project().rows[0].then is .Some(t) && t.first == JUMP_ROW + 1
+    assert s.copy_row(99, "x").is_none() && s.copy_row(4, " ").is_none()
+}

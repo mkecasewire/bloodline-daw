@@ -290,6 +290,8 @@ const [FROM, TO] = ['// The lists, written by the tool.\n', '// The end of the l
 export function trimOf({ group, sound, found }) {
   const room = sound.level < 0 ? Infinity : 20 * Math.log10(sound.top / sound.values[sound.level])
   const by = Math.min(goalOf(group) - found.lufs, LIMITS.peak - 0.1 - found.peak, room)
+  // Songs that saved a sound know it by its level, so a sound that has one keeps it while it is near enough.
+  if (sound.trim !== 0 && Math.abs(by) <= 0.5 && found.peak <= LIMITS.peak) return sound.trim
   return Math.round((sound.trim + by) * 10) / 10
 }
 

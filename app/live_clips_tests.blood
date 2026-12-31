@@ -77,6 +77,18 @@ test "a Live clip lands in a launcher cell, with a new row below the others" {
     assert m.song.project().rows.len() == 1 && m.song.project().cells.len() == 1
 }
 
+test "a Live clip in a cell still plays once, and keeps what follows it" {
+    let (m, id, _, _) = with_track()
+    let row = m.song.add_row("One") ?? 0
+    m.show_launcher(true)
+    m.list_grid()
+    let after = "<FollowAction>${val("FollowTime", "8")}${val("IsLinked", "false")}${val("FollowActionA", "4")}${val("FollowActionB", "0")}${val("FollowChanceA", "100")}${val("FollowChanceB", "0")}${val("FollowActionEnabled", "true")}</FollowAction></MidiClip>"
+    let file = riff_file("").replace(val("LoopOn", "true"), val("LoopOn", "false")).replace("</MidiClip>", after)
+    assert m.open_live_clip("Riff", std.bytes.of_str(file), FILES_W + GRID_LEFT + 5.0, BAR_H + GRID_TOP + 5.0) && m.build_live([])
+    assert m.song.cell(row, id) is .Some(c) && c.clip is .Some(held) && held.once && held.then is .Some(t) && t.after == 8.0 && t.first == session.NEXT
+    assert m.song.undo() && m.song.project().cells.is_empty()
+}
+
 test "tracks of a Live set come into the open song as a group" {
     let (m, _, x, y) = with_track()
     let two = clip_file("${live_strip("MidiTrack", 3, -1, "Keys", [], "", riff("0", "4", "4", event("0", "")), "")}${live_strip("MidiTrack", 4, -1, "Bass", [], "", "", "<Operator />")}")
