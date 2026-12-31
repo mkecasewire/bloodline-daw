@@ -296,7 +296,7 @@ export const PANELS = [
   { name: 'move by itself', open: [notes, 'Add effect: Delay', { menu: 'Mix' }, { click: 'Move by itself' }], after: [undo, undo] },
   { name: 'move by itself, played', open: [notes, 'Use instrument: Synth', 'Instrument of the track', { menu: 'Cutoff' }, { click: 'Move by itself' }, { click: 'Strength' }], after: [undo, undo, undo] },
   { name: 'fit the phase', open: [audio, 'Add effect: Phase fit', 'Fit the phase to another track…'], after: [undo] },
-  { name: 'fit the phase, listening', open: [audio, 'Add effect: Phase fit', 'Fit the phase to another track…', { click: 'Drums' }], after: [{ click: 'Stop and return to the start marker' }, undo, undo] },
+  { name: 'fit the phase, listening', open: [audio, 'Add effect: Phase fit', 'Fit the phase to another track…', { click: 'Bass' }], after: [{ click: 'Stop and return to the start marker' }, undo, undo] },
   { name: 'effect Which notes', open: [notes, 'Add effect on notes: Which notes'], after: [undo] },
   { name: 'tune drums', open: [notes, 'Use instrument: Drum machine', 'Key of the song…', { click: 'Use C major' }, { press: 'Escape' }, 'Tune the drums to the song…', { click: 'After' }], after: [undo, undo] },
   panel('sampled copy', notes, 'Make a sampled copy of the instrument…'),
@@ -409,6 +409,7 @@ export const THEMES = ['light', 'dark', 'contrast']
 
 /** Faults that are meant to be, as a pattern of the fault with the reason. */
 export const ACCEPTED = [
+  [/^fit the phase, listening: Controls overlap: .*"Dismiss"/, 'it plays, and a computer without a sound output says so over the clips'],
   [/^tune drums: Outside the window: "Write"$/, 'while a track is soloed, Clear solo pushes the last button above the tracks out at large scale'],
   [/^practice( with many tracks)?: Cut off: "1:10"$/, 'the times above the tracks end at the edge of a small window'],
   [/^preferences Sync with timecode: Cut off: "01:00:\d\d;\d\d"$/, 'the last time above the tracks ends at the edge of a small window'],
