@@ -727,11 +727,11 @@ priv fn field_text(m: Model, field: ZoneField) -> str {
     if field is .LoopStart | .LoopEnd && !loops(p) { return "\u{2013}" }
     let x = field_value(p, field, zone_seconds(m, p))
     match field {
-        .Lowest | .Highest => pitch_text(x.to_i32())
+        .Lowest | .Highest => m.pitch_text(x.to_i32())
         .Softest | .Loudest => "${x.to_u32()}"
         .Root => {
             let key = std.f64.round(x)
-            if key == x { pitch_text(std.f64.clamp(x, 0.0, 127.0).to_i32()) } else { short_number(x, 2) }
+            if key == x { m.pitch_text(std.f64.clamp(x, 0.0, 127.0).to_i32()) } else { short_number(x, 2) }
         }
         .Tune => "${if x > 0.0 { "+" } else if x < 0.0 { "\u{2212}" } else { "" }}${short_number(x.abs(), 1)} cents"
         .Level => gain_text(p.zone.gain)
@@ -845,7 +845,7 @@ priv fn draw_zone_map(mut v: ui.View<Msg>, m: Model, h: f64) {
             let (left, top, right, bottom) = zone_box(z.zone, h)
             if right - left < 30.0 || bottom - top < 16.0 || (left, top) == last || z.zone.root < 0.0 || z.zone.root > 127.0 { continue }
             last = (left, top)
-            write(mut v, pitch_text(std.f64.round(z.zone.root).to_i32()), left + 4.0, top + 2.0, 26.0, 13.0, TEXT, ui.Font.sized(10.0, 0))
+            write(mut v, m.pitch_text(std.f64.round(z.zone.root).to_i32()), left + 4.0, top + 2.0, 26.0, 13.0, TEXT, ui.Font.sized(10.0, 0))
         } }
         let clear = invisible(mut v)
         v.button_box("press", "Map of the zones", .Fill, .Fill, clear, Msg.Zones { msg: .Step { later: true } })

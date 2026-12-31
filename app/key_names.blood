@@ -58,7 +58,7 @@ priv struct KeyNamesView { key: i32, names: Vec<session.KeyName>, keys: Vec<str>
 
 fn Model.key_names_text(m: Model) -> str {
     let .Some(d) = m.song.device(m.naming_keys.device) else { return "" }
-    std.json.encode(KeyNamesView { key: m.naming_keys.key, names: d.key_names.clone(), keys: [pitch_text(p) for p in 0..PITCHES] })
+    std.json.encode(KeyNamesView { key: m.naming_keys.key, names: d.key_names.clone(), keys: [m.pitch_text(p) for p in 0..PITCHES] })
 }
 
 /// Writes the names being changed as JSON. Returns the bytes needed, or 0 if their instrument is gone.

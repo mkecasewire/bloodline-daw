@@ -130,8 +130,9 @@ The set contains the arrangement, notes, recordings, groups, returns, mix levels
 tempo and time signature changes, and named parts. A track with both notes and recordings becomes two tracks.
 
 **Also as sound** adds a muted recording for each track with notes. To hear it, mute its original and turn the recording on.
-Otherwise choose instruments in Live. Bloodline leaves out devices, plugins, their automation, launcher cells, modulation and
-pressure. Bends are written into the single notes, because only the instrument in Live says how far a wheel goes; they need an instrument
+Otherwise choose instruments in Live. Bloodline leaves out devices, plugins, their automation, and launcher cells.
+What single notes do goes along: bend, slide (their brightness here) and pressure. The wheel's modulation and pressure become envelopes
+inside the clips. Bends of the wheel are written into the single notes, because only the instrument in Live says how far a wheel goes; they need an instrument
 that bends single notes by 48 semitones, as Live's do unless you change it. Curves become straight lines between points. If a recording is missing, restore it before exporting.
 
 Check the mix in Live. The set leaves out clip level lines and crossfades, so a clip you turned down with its
@@ -350,6 +351,8 @@ Choose **DAWproject** in the export dialog to save a `.dawproject` archive that 
 - The recording goes on until its effects have died away. The second track has the same automation of volume, pan and sends.
 - [Muted clips](arrangement.md) are switched off in the file, with their sound or notes.
 - Frozen tracks use their frozen sound. Clips that follow the tempo or change pitch are written as they sound.
+- Crossfades keep their place and length. DAWproject has no curves for fades, so if you chose another curve for one, the message names it.
+- Linked clips stay linked. Those that follow the tempo or change pitch each get a recording of their own, so they no longer change together.
 - DAWproject has no effects side by side, so a track with a **Split** goes along as sound: a second track plays its recording, and the
   track itself is beside it, muted. A Split on a group, a return or **Main** stays out, and the message names it.
 - Bloodline writes one track at a time with progress, so large songs stay within memory. Click **Stop** to cancel.

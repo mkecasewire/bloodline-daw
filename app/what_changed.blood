@@ -45,7 +45,7 @@ pub struct WhatChanged {
 
 /// Opens the panel. An earlier version is what the song was before, and a file is what somebody made of the song.
 pub fn Model.show_changes(mut m: Model, move other: session.Session, id: u64, name: str) {
-    let said = if id == 0 { differences(m.song, other) } else { differences(other, m.song) }
+    let said = if id == 0 { differences(m.prefs.notes, m.song, other) } else { differences(m.prefs.notes, other, m.song) }
     let x = WhatChanged { other, id, name: name.clone(), said }
     let order: Vec<(u32, str)> = []
     let (now, then) = if id == 0 { (x.other.project(), m.song.project()) } else { (m.song.project(), x.other.project()) }

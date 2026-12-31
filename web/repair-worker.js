@@ -1,5 +1,6 @@
 // The "Clean up…" tool of a clip: `cleanClip` repairs the part of a recording that a clip plays, and its worker.
 import { CHUNK, alloc, instantiate, lend } from './wasm.js'
+import { fetchPart } from './late.js'
 
 /** In the order `repair_start` numbers them, with what to say if there is nothing to repair. */
 const KINDS = {
@@ -134,7 +135,7 @@ if (typeof WorkerGlobalScope !== 'undefined' && location.href === import.meta.ur
   onmessage = async ({ data }) => {
     try {
       if (!cachedModule) {
-        const response = await fetch(new URL('./repair.wasm', import.meta.url))
+        const response = await fetchPart(new URL('./repair.wasm', import.meta.url))
         if (!response.ok) throw Error(`repair.wasm could not be loaded (${response.status})`)
         cachedModule = new WebAssembly.Module(await response.arrayBuffer())
       }

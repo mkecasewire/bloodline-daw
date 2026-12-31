@@ -3,6 +3,7 @@
 import { AUDIO_NAME } from './gather.js'
 import { lend, pull } from './wasm.js'
 import { encodeFlac } from './wav.js'
+import { workerFault } from './late.js'
 
 // How much of a recording to listen to for its pitch.
 const PITCH_SECONDS = 6
@@ -49,7 +50,7 @@ function startWorker() {
   const worker = new Worker(new URL('./zones-worker.js', import.meta.url), { type: 'module' })
   return {
     run: (job, transfers) => new Promise((resolve, reject) => {
-      worker.onerror = (event) => reject(Error(event.message || 'Could not start the work on the recordings'))
+      worker.onerror = (event) => reject(Error(workerFault(event)))
       worker.onmessage = ({ data }) => (data.error ? reject(Error(data.error)) : resolve(data))
       worker.postMessage(job, transfers)
     }),

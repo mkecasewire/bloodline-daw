@@ -105,6 +105,7 @@ priv fn pure(kind: u32) -> Instrument {
     if kind == CHOIR { return one_singer(48_000.0) }
     if kind == SIX { return make(SIX, 48_000.0) }
     if kind == VECTOR { return vector_still(48_000.0, []) }
+    if kind == PIANOFORTE { return piano_still(48_000.0) }
     if kind == CHIP { return chip(48_000.0, [(catalog.CHIP_WAVE, 1.0), (catalog.CHIP_SMOOTH, 1.0), (catalog.CHIP_LEVEL, 0.1), (catalog.CHIP_SUSTAIN, 1.0)]) }
     if kind == REEDBOX {
         let i = make(REEDBOX, 48_000.0)
@@ -151,6 +152,7 @@ priv fn level_of(kind: u32) -> u32 {
     if kind == CHIP { return catalog.CHIP_LEVEL }
     if kind == DRIP { return catalog.DRIP_LEVEL }
     if kind == VECTOR { return catalog.VECTOR_LEVEL }
+    if kind == PIANOFORTE { return catalog.PF_LEVEL }
     if kind == DRUMS { 6 } else if kind == FM { FM_LEVEL } else if kind == SYNTH { SYNTH_LEVEL } else { SAMPLER_LEVEL }
 }
 
@@ -330,8 +332,8 @@ test "output stays finite and bounded whatever the parameters" (seed: u64) {
 test "no note hangs after random events" (seed: u64) {
     let sample = tape()
     for kind in KINDS {
-        // The echo of a Drip Synth sound is heard longer than this.
-        if kind == catalog.BLOODSYNTH || kind == DRIP { continue }
+        // The echo of a Drip Synth sound and the room of the piano are heard longer than this.
+        if kind == catalog.BLOODSYNTH || kind == DRIP || kind == PIANOFORTE { continue }
         let i = if catalog.is_drums(kind) { pure(kind) } else { make(kind, 48_000.0) }
         if kind == SAMPLER { assert i.set(SAMPLER_LOOP, 1.0) }
         let state = seed + 1

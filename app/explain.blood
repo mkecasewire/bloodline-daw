@@ -15,6 +15,7 @@ pub enum Topic {
     Field { field: ClipField }
     /// A handle that moves two settings at once.
     Pair { id: u32, across: u32, up: u32 }
+    Title { button: TitleButton }
     Volume, MainVolume, Pan, Send, Macro
     Arm, Mute, Solo, Route, Delay, SendLevel, BeforeFader, AddEffect, AddGroup, AddReturn, ClearSolo
     /// The slider and the level of a send, which say the name of the return.
@@ -22,12 +23,14 @@ pub enum Topic {
     SendTo { to: u32 }
     ShowStrips, Narrow, Mixes
     LevelLine, FollowTempo, FileTempo, HalfTempo, DoubleTempo, Split, Duplicate, Delete, Takes
+    /// What shortens a list of sounds, and the favourites.
+    SoundFilter, SoundSearch, SoundStar
     /// The tabs over a panel, and the buttons that turn its pages.
     ClipTab, InstrumentTab, EffectsTab, NotesTab, Page, PadView
     // What is on a panel without being a setting.
     Pad, KitPiece, KitPlace, Layer, Operator, Mover, Shape, Band, Source, Registration, Hear
     ChooseFile, OwnTable, SaveTable, EchoShape, AddEcho, NoteSteps, FitPhase, AddToBranch
-    LayerBorder, SoftBlend, ByLoudness, Evenly, KickCurve, TailKey, KeepKick, Credit
+    LayerBorder, SoftBlend, ByLoudness, Evenly, KickCurve, TailKey, KeepKick, Credit, FootSwitch
 }
 
 @derive(Copy)
@@ -179,13 +182,14 @@ pub fn Model.explanation(m: Model, topic: Topic) -> Option<str> {
     match topic {
         .Setting { id, index } => {
             let .Some(d) = m.song.device(id) else { return .None }
-            let text = catalog.explain(d.kind, index)
+            let text = catalog.explain(d.kind, index).map({ move t => m.prefs.notes.in_text(t) })
             if m.waiting(d.to_owned(), index) is .Some(why) { .Some(if text is .Some(t) { "$why $t" } else { why }) } else { text }
         }
         .Pair { id, across, up } => {
             let .Some(d) = m.song.device(id) else { return .None }
             catalog.explain_pair(d.kind, across, up)
         }
+        .Title { button } => .Some(title_text(m, button))
         .Field { field } => .Some(clip_field_text(field))
         .SendBy { to } => .Some("To ${track_name(m, to)}. ${control_text(.Send)}")
         .SendTo { to } => .Some("To ${track_name(m, to)}. ${control_text(.SendLevel)}")
@@ -208,6 +212,9 @@ priv fn clip_field_text(field: ClipField) -> str {
 
 priv fn control_text(topic: Topic) -> str {
     match topic {
+        .SoundFilter => "Shortens the list to one group, one kind of sound or your favourites. The sound you hear stays until you choose another."
+        .SoundSearch => "Shortens the list to sounds with these words in their name, group or kind. Enter goes on to the list, Escape clears the words."
+        .SoundStar => "Keeps the sound you hear among your favourites, here and under Find a sound. Press it again to take it out."
         .Volume => "How loud the track is in the song. Set the most important track first and fit the others to it; keep the meters below red."
         .MainVolume => "How loud the whole song is. Leave it at 0 dB, and turn the tracks down if the meters reach the top."
         .Pan => "Where the track sits between the left and right speaker. Keep bass, kick and voice in the middle, and spread the rest."
@@ -257,6 +264,7 @@ priv fn control_text(topic: Topic) -> str {
         .OwnTable => "Makes the tone from a recording of yours. A held note that slowly changes works best."
         .SaveTable => "Saves the tone that you made from a recording as a file, to use it in another song or program."
         .EchoShape => "Replaces the echoes with a ready pattern. Start from one of these, then drag its bars up and down."
+        .FootSwitch => "Turn this on if only every other press of your foot switch counts. This computer remembers it for all songs."
         .AddEcho => "Puts one more echo into the pattern. Then drag its bar for how loud it is and when it comes."
         .NoteSteps => "Each column is a step in time, each row a note that you hold. Click to put a note there; start with one on every step."
         .FitPhase => "Listens to another track and finds the settings with which the two give the most bass. Choose the bass for a kick."
@@ -269,7 +277,7 @@ priv fn control_text(topic: Topic) -> str {
         .TailKey => "Lets the kick end on the first note of the key of your song, so that it agrees with the bass."
         .KeepKick => "Makes a recording of the finished kick, for a Sampler, a drum pad or your own sounds."
         .Credit => "Opens a page about who made this instrument, or about what you may do with it."
-        .Setting { .. } | .Pair { .. } | .Field { .. } | .SendBy { .. } | .SendTo { .. } => ""
+        .Setting { .. } | .Pair { .. } | .Title { .. } | .Field { .. } | .SendBy { .. } | .SendTo { .. } => ""
     }
 }
 

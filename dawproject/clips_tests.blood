@@ -159,3 +159,36 @@ test "with more clips than fit, the tracks that fit come and the others are name
     assert [t.note_clips.len() for t in p.tracks] == [MAX_CLIPS - 1, 0, 1]
     assert p.left_out.len() == 1 && p.left_out[0].contains("“Two” comes without its clips")
 }
+
+test "crossfades and linked copies are written and come back the same" {
+    let sound = AudioClip { name: "a", file: "audio/a.wav", start: 0.0, offset: 1.0, dur: 2.0, gain: 0.5, fade_in: 0.0, fade_out: 0.0, file_dur: 3.05, link: 7 }
+    let keys = NoteClip { name: "n", start: 0.0, offset: 0.0, dur: 4.0, notes: [Note { time: 1.0, duration: 1.0, channel: 0, key: 60, vel: 0.5 }], link: 9 }
+    let first = Project { title: "x", bpm: 120.0, tracks: [
+        // The first recording ends soon after the edge, so more of the crossfade lies before it.
+        Track { id: "a", name: "Sounds", kind: TRACK, audio_clips: [
+            AudioClip { late: 0.05, ..sound.clone() }, AudioClip { name: "b", file: "audio/b.wav", start: 4.0, file_dur: 9.0, early: 0.15, link: 0, ..sound.clone() }
+            AudioClip { start: 10.0, offset: 0.5, dur: 1.0, ..sound.clone() }, AudioClip { start: 20.0, fade_in: 0.1, ..sound.clone() }, AudioClip { start: 30.0, gain: 1.0, ..sound.clone() }
+        ] }
+        Track { id: "b", name: "Keys", kind: TRACK, note_clips: [keys.clone(), NoteClip { start: 8.0, offset: 1.0, dur: 2.0, ..keys.clone() }, NoteClip { start: 16.0, ..keys.clone() }] }
+    ] }
+    let xml = write_project(first)
+    assert xml.split(" reference=\"content_7\"/>").len() == 3 && xml.split(" reference=\"content_9\"/>").len() == 3
+    let p = read_project(std.bytes.of_str(xml))?
+    let again = read_project(std.bytes.of_str(write_project(p)))?
+    // The main track comes first.
+    for q in [p, again] {
+        let (a, n) = (q.tracks[1].audio_clips.clone(), q.tracks[2].note_clips.clone())
+        assert q.left_out.is_empty() && a.len() == 5 && lies(a[0], 0.0, 1.0, 2.0) && lies(a[1], 4.0, 1.0, 2.0) && lies(a[2], 10.0, 0.5, 1.0)
+        assert near(a[0].cross_out, 0.2, 0.000001) && near(a[1].cross_in, 0.2, 0.000001) && near(a[0].late, 0.05, 0.000001) && near(a[1].early, 0.15, 0.000001)
+        assert a[0].link != 0 && [c.link for c in a] == [a[0].link, 0, a[0].link, a[0].link, 0] && a[2].gain == 0.5 && near(a[3].fade_in, 0.1, 0.000001) && a[4].gain == 1.0
+        assert n.len() == 3 && n[0].link != 0 && n[1].link == n[0].link && n[2].link == n[0].link && n[1].offset == 1.0 && n[1].notes == keys.notes
+    }
+}
+
+test "the turns of a loop in linked copies stay linked" {
+    let p = song_with("120", "<Clips><Clip time=\"0\" duration=\"4\"><Notes id=\"n\"><Note time=\"1\" duration=\"1\" key=\"60\"/><Note time=\"3\" duration=\"1\" key=\"62\"/></Notes></Clip>
+<Clip time=\"4\" duration=\"5\" loopStart=\"0\" loopEnd=\"2\" reference=\"n\"/><Clip time=\"10\" duration=\"4\" loopStart=\"0\" loopEnd=\"2\"><Notes><Note time=\"1\" duration=\"1\" key=\"60\"/><Note time=\"3\" duration=\"1\" key=\"62\"/></Notes></Clip></Clips>")?
+    let xs = p.tracks[0].note_clips
+    assert xs.len() == 6 && xs[0].link != 0 && [(c.start, c.dur, c.link == xs[0].link, c.notes.len()) for c in xs]
+        == [(0.0, 4.0, true, 2), (4.0, 2.0, true, 2), (6.0, 2.0, true, 2), (8.0, 1.0, true, 2), (10.0, 2.0, false, 1), (12.0, 2.0, false, 1)]
+}

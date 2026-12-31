@@ -1,6 +1,7 @@
 // Records an instrument note by note for "Make a sampled copy…". See "Sampled copies" in docs/architecture.md.
 import { createPluginTracks } from './plugin-tracks.js'
 import { planSamples } from './wasm.js'
+import { workerFault } from './late.js'
 
 // `session.FIRST_RENDER`: samples from here on are the sound of plugins.
 const FIRST_RENDER = 2 ** 30
@@ -116,7 +117,7 @@ export function onsetOf(channels, quiet) {
 export function workerPlayer({ wasm, rate }, worker = new Worker(new URL('./capture-worker.js', import.meta.url), { type: 'module' })) {
   let waiting = null
   worker.onmessage = ({ data }) => waiting?.(data)
-  worker.onerror = () => waiting?.({ error: 'the sound could not be made' })
+  worker.onerror = (event) => waiting?.({ error: workerFault(event) })
   const ask = async (message, transfer) => {
     const { channels, error } = await new Promise((resolve) => {
       waiting = resolve
