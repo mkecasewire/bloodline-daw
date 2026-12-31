@@ -116,10 +116,13 @@ pub const STOPPER: u32 = 57
 pub const DEEP: u32 = 59
 /// Turns and delays the waves so that two recordings of one sound add up.
 pub const PHASEFIT: u32 = 53
+/// Lets a note hold and grow into feedback.
+pub const SINGBACK: u32 = 58
+/// Every effect, in menu order.
 /// Lost packets, radio and very low quality audio.
 pub const BADLINE: u32 = 60
 /// Every effect, in menu order.
-pub const EFFECTS: [u32; 59] = [
+pub const EFFECTS: [u32; 60] = [
     EQUALISER, COMPRESSOR, DELAY, REVERB, LIMITER,
     SATURATOR, CHORUS, FLANGER, PHASER, BITCRUSHER,
     GATE, DE_ESSER, STEREO_TOOL, TRANSIENT_SHAPER, GLITCH, DYNAMIC_EQ,
@@ -128,7 +131,7 @@ pub const EFFECTS: [u32; 59] = [
     WARMTH, DRUM_BUS, GRAINS, DISTORTION, LIVE_TUNE, ROTARY, SPECTRAL,
     LARGE_EQ, BUS_GLUE, MAKE_ROOM, LIVE_CLEAN, DOUBLER, VOWEL, CLIPPER, SOFTEN, SURROUND_WIDTH, VOLUME_SHAPE, BODY,
     LEVELLER,
-    STRIP, AROUND, TAPS, PHASEFIT, LOOPER, SPLIT, AMPCAP, STOPPER, DEEP, BADLINE,
+    STRIP, AROUND, TAPS, PHASEFIT, LOOPER, SPLIT, AMPCAP, STOPPER, SINGBACK, DEEP, BADLINE,
 ]
 
 /// Two oscillators and noise through a resonant low-pass filter, 16 voices.
@@ -283,6 +286,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         AROUND => .Some("Around the head")
         AMPCAP => .Some("Amp capture")
         STOPPER => .Some("Stop and start")
+        SINGBACK => .Some("Sing back")
         DEEP => .Some("Deep end")
         NOTE_ARPEGGIATOR => .Some("Arpeggiator")
         NOTE_CHORD => .Some("Chord")
@@ -393,6 +397,7 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         AROUND => around_param(index)
         AMPCAP => amp_capture_param(index)
         STOPPER => stopper_param(index)
+        SINGBACK => sing_back_param(index)
         DEEP => deep_end_param(index)
         NOTE_ARPEGGIATOR | NOTE_CHORD | NOTE_SCALE | NOTE_ECHO | NOTE_VELOCITY | NOTE_LENGTH | NOTE_PITCH | NOTE_RANDOM | NOTE_PASS | NOTE_HUMAN | NOTE_PATTERN | NOTE_RHYTHM | NOTE_FOLLOW_CHORDS | NOTE_CANON | NOTE_HOLD => note_effect_param(kind, index)
         ORGAN | PIANO => keys_param(kind, index)

@@ -1,0 +1,12 @@
+namespace catalog
+
+test "Sing back keeps its number, its settings and six sounds" {
+    assert SINGBACK == 58 && kind_name(SINGBACK) == .Some("Sing back") && is_effect(SINGBACK) && !looks_ahead(SINGBACK) && !takes_key(SINGBACK)
+    assert param_count(SINGBACK) == SING_BACK_PARAMS && preset_count(SINGBACK) == 6
+    check_patches(SINGBACK)
+    for i in 0..SING_BACK_PARAMS {
+        let .Some(p) = param(SINGBACK, i) else { assert false; return }
+        // A switch says on and off by itself.
+        assert sing_back_choices(i).len() == (if p.whole && p.max > 1.0 { p.max.to_u64() + 1 } else { 0 })
+    }
+}
