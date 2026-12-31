@@ -50,6 +50,8 @@ priv struct Piece {
     // It has no end of its own. `long` is its length if the clip around it does not tell.
     open: bool = false
     long: f64 = 0.0
+    // It is all that its clip shows, or a turn of that.
+    alone: bool = false
 }
 
 // A straight part of a warped timeline: from `a` to `b` in the content, which takes `k` times as long. Its place `zero` lies at `at`.
@@ -367,17 +369,29 @@ priv fn read_clip(mut r: Reader, node: u32, on: Line, level: u64) -> Vec<Piece> 
         len = std.f64.max(len, least)
     }
 
+    let alone = pieces.len() == 1
     let out: Vec<Piece> = []
     if !round || play + len <= loop_to + least {
         for p in move pieces {
             if cut(r, inside, p, play, play + len, least) is .Some(x) { out.push(moved(r, x, inside, play, on, start)) }
         }
     } else {
+        // Clips that show the same notes keep all of them, so that they can change together. Others keep those that are heard.
+        let turns = (len + loop_to - loop_from) / (loop_to - loop_from)
+        let whole = r.doc.is(content, "Notes") && (elsewhere || !r.doc.attr(content, "id")?.is_empty())
+            && r.note_count.to_f64() + (turns + 1.0) * notes_in(pieces).to_f64() < MAX_NOTES.to_f64()
+        let all: Vec<Note> = if whole && alone { pieces[0].notes.clone() } else { [] }
         for p in pieces {
-            if cut_copy(r, inside, p, play, loop_to, least) is .Some(x) { out.push(moved(r, x, inside, play, on, start)) }
+            if cut_copy(r, inside, p, play, loop_to, least) is .Some(x) {
+                if !all.is_empty() { x.notes = all.clone() }
+                out.push(moved(r, x, inside, play, on, start))
+            }
         }
         let again: Vec<Piece> = []
-        for p in pieces { if cut_copy(r, inside, p, loop_from, loop_to, least) is .Some(x) { again.push(x) } }
+        for p in pieces { if cut_copy(r, inside, p, loop_from, loop_to, least) is .Some(x) {
+            if !all.is_empty() { x.notes = all.clone() }
+            again.push(x)
+        } }
         let notes = notes_in(again)
         let turn: f64 = 0.0
         while !again.is_empty() {
@@ -388,6 +402,7 @@ priv fn read_clip(mut r: Reader, node: u32, on: Line, level: u64) -> Vec<Piece> 
             for p in again {
                 if cut_copy(r, inside, p, loop_from, loop_from + left, least) is .Some(x) {
                     x.from += from - loop_from
+                    if !all.is_empty() { x.notes = all.clone() }
                     out.push(moved(r, x, inside, play, on, start))
                 }
             }
@@ -420,17 +435,18 @@ priv fn read_clip(mut r: Reader, node: u32, on: Line, level: u64) -> Vec<Piece> 
             if fade_out < 0.0 { x.cross_out = -fade_out }
         }
         if x.name.is_empty() { x.name = name.clone() }
+        x.alone = alone
         x.mute = x.mute || mute
     }
     out
 }
 
-// Puts a clip of the arrangement on its track, as one clip for each piece. `r.full` if there are too many.
+// Puts a clip of the arrangement on its track, as one clip for each piece. The turns of a loop change together. `r.full` if there are too many.
 priv fn place_clip(mut r: Reader, node: u32, track: u64, unit: str) fails { Refused } {
     let on = Line { unit: unit.clone(), zero: 0.0 }
     let song = Line { unit: "beats", zero: 0.0 }
     let pieces = read_clip(mut r, node, on, 1)?
-    let link = if pieces.len() == 1 { content_of(mut r, node)?.0 } else { 0 }
+    let link = if pieces.len() == 1 || pieces.view_of().all({ x => x.alone }) { content_of(mut r, node)?.0 } else { 0 }
     for piece in move pieces {
         let .Some(p) = cut(r, song, moved(r, piece, on, 0.0, song, 0.0), 0.0, FAR, 0.000000001) else { continue }
         if r.clip_count >= MAX_CLIPS { r.full = true }
@@ -535,17 +551,22 @@ priv fn join_crossfades(mut r: Reader, track: u64) {
         let end = a.beat_after(a.start, a.dur, r.tempo)
         let over = r.tempo.between(b.start, end)
         let (before, after) = (b.cross_in, a.cross_out)
+        // The first clip may have no more sound, and the second none before.
+        let latest = std.f64.max(end, a.beat_after(end, a.file_dur - a.offset - a.dur, r.tempo))
+        let stays = false
         if before + after > 0.0 {
             if std.f64.abs(over) > TOUCHING { continue }
+            // A recording that ends in its part of the crossfade leaves the edge where it is, as it does in a song.
+            stays = after < before && after >= r.tempo.between(end, latest) - TOUCHING
+                || before < after && before >= r.tempo.between(b.beat_after(b.start, -b.offset, r.tempo), b.start) - TOUCHING
         } else {
             let out = r.tempo.between(a.beat_after(end, -a.fade_out, r.tempo), end)
             let rise = r.tempo.between(b.start, b.beat_after(b.start, b.fade_in, r.tempo))
             if over <= TOUCHING || std.f64.abs(out - over) > TOUCHING || std.f64.abs(rise - over) > TOUCHING { continue }
             after = over
         }
-        // The first clip may have no more sound, and the second none before.
-        let latest = std.f64.max(end, a.beat_after(end, a.file_dur - a.offset - a.dur, r.tempo))
-        let edge = std.f64.max(std.f64.min(r.tempo.after(b.start, (after - before) / 2.0), latest), b.beat_after(b.start, -b.offset, r.tempo))
+        let middle = if stays { b.start } else { std.f64.min(r.tempo.after(b.start, (after - before) / 2.0), latest) }
+        let edge = std.f64.max(middle, b.beat_after(b.start, -b.offset, r.tempo))
         let long = a.heard(a.start, edge, r.tempo)
         let late = b.heard(b.start, edge, r.tempo)
         if edge < 0.0 || !(long > SHORTEST && b.dur - late > SHORTEST) { continue }
@@ -558,6 +579,10 @@ priv fn join_crossfades(mut r: Reader, track: u64) {
         clips[j].fade_in = 0.0
         outs[i] = before + after
         ins[j] = before + after
+        // The clips are heard for as long as before, wherever the edge is.
+        let shift = r.tempo.between(b.start, edge)
+        clips[i].late = std.f64.max(0.0, after - shift)
+        clips[j].early = std.f64.max(0.0, before + shift)
     }
     for i in 0..clips.len() {
         if clips[i].cross_in > 0.0 && ins[i] == 0.0 { r.cross_count += 1 }

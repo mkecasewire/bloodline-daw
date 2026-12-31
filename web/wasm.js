@@ -141,6 +141,8 @@ export function withoutTracks(plan, ids) {
     if (row >= 0 && row < count && ids.includes(plan[HEADER_WORDS + row * TRACK_WORDS])) words[at + 2] = -plan[at + 2]
   }
   for (let i = 0, at = clipsAt(plan); some && i < plan[15]; i++, at += CLIP_WORDS) {
+    // That of a marked group is left out as a whole.
+    if (plan[at] < count && ids.includes(plan[HEADER_WORDS + plan[at] * TRACK_WORDS])) continue
     if (plan[at] === count || plan[HEADER_WORDS + plan[at] * TRACK_WORDS + 4]) {
       throw Error('A plugin on a group, a return or Main already has the tracks marked Listen first in its sound. Take the marks away to export.')
     }
