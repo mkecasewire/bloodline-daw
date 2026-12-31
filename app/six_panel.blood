@@ -1,0 +1,356 @@
+/// The panel of Six operators: how they are wired, the numbers of the one that is chosen, and the voices of a `.syx` file.
+/// The voices stand in "Find a sound", so they are heard, tried and taken back as every other sound.
+namespace app;
+
+/// Lets the user choose a `.syx` file.
+priv const SIX_FILE: u32 = 375
+
+priv const SIX_W: f64 = 318.0
+priv const SIX_FIELDS_W: f64 = 300.0
+priv const SIX_KNOB_W: f64 = 60.0
+priv const SIX_GAP: f64 = 6.0
+priv const SIX_LOOP_W: f64 = 12.0
+
+// The algorithms in the menu: 8 pictures in a row.
+priv const SIX_CELL_W: f64 = 74.0
+priv const SIX_CELL_H: f64 = 66.0
+
+priv fn six_at(op: u32, i: u32) -> u32 { catalog.six_op(op) + i }
+
+priv fn six_chosen(d: Dock) -> u32 { std.num.min(d.pad, 5) }
+
+priv fn six_wiring(x: session.Device) -> u64 { drip.ALGORITHMS[std.f64.clamp(x.params[catalog.SIX_ALGORITHM.to_u64()], 0.0, 31.0).to_u64()] }
+
+// A number that stands for nothing at `middle`.
+priv fn six_signed(value: f64, middle: f64) -> str {
+    let n = value.to_i64() - middle.to_i64()
+    if n > 0 { "+$n" } else if n < 0 { "\u{2212}${-n}" } else { "0" }
+}
+
+/// The words for the settings that are chosen from a list. None for a switch.
+priv fn six_choice(index: u32, value: f64) -> Option<str> {
+    let n = value.to_u64()
+    if index == catalog.SIX_ALGORITHM { return .Some("Algorithm ${n + 1}") }
+    if index == catalog.SIX_LFO + 5 { return .Some(catalog.SIX_WAVES[n].clone()) }
+    if index == catalog.SIX_TRANSPOSE { return .Some(six_signed(value, 24.0)) }
+    if index >= catalog.SIX_PITCH { return .None }
+    let i = index % catalog.SIX_OP
+    if i == catalog.SIX_CURVE || i == catalog.SIX_CURVE + 1 { return .Some(catalog.SIX_CURVES[n].clone()) }
+    if i == catalog.SIX_DETUNE { return .Some(six_signed(value, 7.0)) }
+    .None
+}
+
+// The wiring
+
+/// The operators that this one changes, counted from 0.
+priv fn six_targets(wiring: u64, op: u64) -> Vec<u64> { [i for i in 0..6u64 if (drip.algo_mods(wiring, i) >> op) & 1 == 1] }
+
+/// The column of each operator from the left, its row from the bottom, and how many of both there are.
+priv fn six_places(wiring: u64) -> ([(f64, f64); 6], f64, f64) {
+    let at = [(0.0f64, 0.0f64); 6]
+    let next = 0.0f64
+    let high = 0.0f64
+    for op in 0..6u64 { if drip.algo_heard(wiring, op) { next = six_place(wiring, op, 0.0, next, mut at) } }
+    for (_, row) in at { high = std.f64.max(high, row) }
+    (at, next, high + 1.0)
+}
+
+// Puts an operator over the middle of those that change it, and returns the next free column.
+priv fn six_place(wiring: u64, op: u64, row: f64, from: f64, mut at: [(f64, f64); 6]) -> f64 {
+    let next = from
+    let (first, last) = (from, from)
+    let some = false
+    for by in op + 1..6 {
+        // One that changes several stands over the first of them.
+        let to = six_targets(wiring, by)
+        if to.is_empty() || to[0] != op { continue }
+        next = six_place(wiring, by, row + 1.0, next, mut at)
+        if !some { first = at[by].0 }
+        last = at[by].0
+        some = true
+    }
+    at[op] = ((first + last) / 2.0, row)
+    if some { next } else { from + 1.0 }
+}
+
+// Lines from each operator down to those it changes, or to the bottom, and the loop of the feedback. `at` has the left upper corners.
+priv fn six_lines(mut c: ui.canvas.Ctx, wiring: u64, at: [(f64, f64)], w: f64, h: f64, floor: f64, wide: f64, ink: u32, back: Option<u32>) {
+    for op in 0..6u64 {
+        let (x, y) = (at[op].0 + w / 2.0, at[op].1 + h)
+        if drip.algo_heard(wiring, op) { stretch(mut c, (x, y), (x, floor), wide, ink); continue }
+        for to in six_targets(wiring, op) {
+            let end = (at[to].0 + w / 2.0, at[to].1)
+            let turn = y + (end.1 - y) / 2.0
+            stretch(mut c, (x, y), (x, turn), wide, ink)
+            stretch(mut c, (x, turn), (end.0, turn), wide, ink)
+            stretch(mut c, (end.0, turn), end, wide, ink)
+        }
+    }
+    let .Some(loud) = back else { return }
+    let (from, to) = (at[drip.algo_feedback_from(wiring)], at[drip.algo_feedback_to(wiring)])
+    let side = std.f64.max(from.0, to.0) + w + 0.4 * SIX_LOOP_W * std.f64.min(1.0, w / 30.0)
+    let (low, high) = (from.1 + h * 0.75, to.1 + h * 0.25)
+    for (a, b) in [((from.0 + w, low), (side, low)), ((side, low), (side, high)), ((side, high), (to.0 + w, high))] { stretch(mut c, a, b, wide, loud) }
+}
+
+priv fn six_part(wiring: u64, op: u32) -> str {
+    let to = six_targets(wiring, op.to_u64())
+    if to.is_empty() { return "heard" }
+    "changes ${std.text.join(["${i + 1}" for i in to], ", ")}"
+}
+
+priv fn six_ratio(x: session.Device, op: u32) -> str {
+    let (coarse, fine) = (x.params[six_at(op, catalog.SIX_COARSE).to_u64()], x.params[six_at(op, catalog.SIX_FINE).to_u64()])
+    if x.params[six_at(op, catalog.SIX_FIXED).to_u64()] == 1.0 {
+        return "${short_number(std.f64.pow(10.0, coarse % 4.0) * std.f64.pow(9.772, fine / 100.0), 0)} Hz"
+    }
+    let ratio = (if coarse == 0.0 { 0.5 } else { coarse }) * (1.0 + fine / 100.0)
+    "\u{D7}${short_number(ratio, if ratio < 10.0 { 2 } else { 1 })}"
+}
+
+/// All six as boxes with their ratio and level. A click chooses one.
+priv fn draw_six_wiring(mut v: ui.View<Msg>, m: Model, x: session.Device, chosen: u32, room: f64) {
+    let wiring = six_wiring(x)
+    let (places, columns, rows) = six_places(wiring)
+    let area = room - HEARD_H
+    let w = std.f64.floor(std.f64.min(70.0, (SIX_W - SIX_LOOP_W - (columns - 1.0) * SIX_GAP) / columns))
+    let step = std.f64.min(58.0, area / rows)
+    let h = std.f64.floor(std.f64.min(40.0, step - 9.0))
+    let left = std.f64.floor((SIX_W - SIX_LOOP_W - columns * w - (columns - 1.0) * SIX_GAP) / 2.0)
+    let at = [(left + std.f64.round(column * (w + SIX_GAP)), std.f64.round(area - 6.0 - h - row * step)) for (column, row) in places]
+    v.stack("operators", ui.Box { w: px(SIX_W), h: px(room) }) { mut v =>
+        let back = x.params[catalog.SIX_FEEDBACK.to_u64()] > 0.0
+        v.canvas_static("lines", ui.Size { w: SIX_W.to_f32(), h: room.to_f32() }, |mut c| {
+            six_lines(mut c, wiring, at, w, h, area, 2.0, if x.on { ON } else { RULE }, .Some(if back && x.on { ON } else { RULE }))
+        })
+        v.stack("heard", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.decorative()
+            block(mut v, 0.0, area, SIX_W - SIX_LOOP_W, 2.0, rgb(TEXT))
+            write(mut v, "What you hear", 0.0, area + 4.0, SIX_W - SIX_LOOP_W, 14.0, TEXT, ui.Font.aligned(11.0, 0, .Center))
+        }
+        for op in 0..6u32 {
+            let (px_x, px_y) = at[op.to_u64()]
+            v.stack_at("operator", op.to_u64(), ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: px_x.to_f32(), top: px_y.to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
+                v.stack("box", ui.Box { w: px(w), h: px(h) }) { mut v =>
+                    let on = op == chosen
+                    let level = x.params[six_at(op, catalog.SIX_OUT).to_u64()]
+                    let style = button_style(mut v, if on { .On } else { .Field }, false, ui.Font.sized(0.0, 0))
+                    v.button_box("press", "Operator ${op + 1}", .Fill, .Fill, style, Msg.Instrument { msg: .Pad { pad: op } })
+                    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Ratio ${six_ratio(x, op)}, level ${short_number(level, 0)}, ${six_part(wiring, op)}")
+                    v.stack("face", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                        v.decorative()
+                        let ink = if on { CHALK } else if level > 0.0 { TEXT } else { OFF_TEXT }
+                        let two = h >= 31.0
+                        let y = if two { 2.0 } else { (h - 14.0) / 2.0 - 1.0 }
+                        write(mut v, "${op + 1}", 4.0, y, 10.0, 14.0, ink, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+                        write(mut v, if two { six_ratio(x, op) } else { short_number(level, 0) }, 12.0, y, w - 16.0, 14.0, ink, ui.Font.aligned(11.0, 0, .Right))
+                        if two { write(mut v, short_number(level, 0), 12.0, h - 16.0, w - 16.0, 14.0, ink, ui.Font.aligned(11.0, 0, .Right)) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn lists_six(kind: u32, index: u32) -> bool { kind == catalog.SIX && index == catalog.SIX_ALGORITHM }
+
+priv fn six_menu_size() -> (f64, f64) { (8.0 * SIX_CELL_W, 4.0 * SIX_CELL_H) }
+
+/// The 32 algorithms as pictures.
+priv fn six_algorithms(mut v: ui.View<Msg>, value: f64) {
+    v.col("algorithms", ui.Box { h: .Fill }) { mut v =>
+        for row in 0..4u64 { v.row_ix(row, ui.Box { h: px(SIX_CELL_H) }) { mut v =>
+            for i in row * 8..row * 8 + 8 { v.stack_at("algorithm", i, ui.Box { w: px(SIX_CELL_W), h: px(SIX_CELL_H) }) { mut v =>
+                let on = i.to_f64() == value
+                let style = button_style(mut v, if on { .On } else { .Field }, true, ui.Font.sized(0.0, 0))
+                v.button_box("press", "Algorithm ${i + 1}", .Fill, .Fill, style, Msg.Device { msg: .Set { index: catalog.SIX_ALGORITHM, value: i.to_f64() } })
+                v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                v.stack("picture", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    v.decorative()
+                    let ink = if on { CHALK } else { TEXT }
+                    write(mut v, "${i + 1}", 4.0, 2.0, 20.0, 14.0, ink, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+                    let (places, columns, _) = six_places(drip.ALGORITHMS[i])
+                    let left = std.f64.round((SIX_CELL_W - columns * 11.0 + 5.0) / 2.0)
+                    let at = [(left + std.f64.round(column * 11.0), SIX_CELL_H - 15.0 - 12.0 * high) for (column, high) in places]
+                    v.canvas_static("lines", ui.Size { w: SIX_CELL_W.to_f32(), h: SIX_CELL_H.to_f32() }, |mut c| { six_lines(mut c, drip.ALGORITHMS[i], at, 6.0, 7.0, SIX_CELL_H - 5.0, 1.0, ink, .Some(ink)) })
+                    v.stack("boxes", ui.Box { w: .Fill, h: .Fill }) { mut v => for (x, y) in at { block(mut v, x, y, 6.0, 7.0, rgb(ink)) } }
+                }
+            } }
+        } }
+    }
+}
+
+// An operator
+
+/// The four rates and levels as a line, as far as numbers can show it: a rate of 99 is a jump and 0 takes a whole part of the width.
+priv fn draw_six_envelope(mut v: ui.View<Msg>, x: session.Device, first: u32, middle: bool, w: f64, h: f64) {
+    v.stack_at("envelope", first.to_u64(), ui.Box { w: px(w), h: px(h) }) { mut v =>
+        v.decorative()
+        paper(mut v, w, h)
+        let p = x.params
+        let ys = [6.0 + (h - 12.0) * (1.0 - p[first.to_u64() + 4 + i] / 99.0) for i in 0..4u64]
+        if middle { block(mut v, 1.0, std.f64.round(6.0 + (h - 12.0) * (1.0 - 50.0 / 99.0)), w - 2.0, 1.0, rgb(MAP_VIEW)) }
+        v.canvas_static("line", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut c| {
+            let each = (w - 12.0) / 4.4
+            let points: Vec<(f64, f64)> = [(6.0, ys[3])]
+            let at = 6.0
+            for i in 0..4u64 {
+                if i == 3 { at += each * 0.4; points.push((at, ys[2])) }
+                at += 2.0 + (each - 2.0) * (99.0 - p[first.to_u64() + i]) / 99.0
+                points.push((at, ys[i]))
+            }
+            join(mut c, points, if x.on { LINK } else { RULE })
+        })
+    }
+}
+
+priv fn readouts(mut v: ui.View<Msg>, m: Model, x: session.Device, all: [(u32, str)], w: f64) {
+    v.row_at("readouts", all[0].0.to_u64(), ui.Box { w: px(w), h: px(NUMBERED_H) }) { mut v =>
+        for (index, name) in all { readout(mut v, m, x, index, name, std.f64.floor(w / all.len().to_f64())) }
+    }
+}
+
+priv fn six_envelope(mut v: ui.View<Msg>, m: Model, x: session.Device, first: u32, middle: bool, w: f64, h: f64) {
+    draw_six_envelope(mut v, x, first, middle, w, h)
+    readouts(mut v, m, x, [(first, "Rate 1"), (first + 1, "Rate 2"), (first + 2, "Rate 3"), (first + 3, "Rate 4")], w)
+    readouts(mut v, m, x, [(first + 4, "Level 1"), (first + 5, "Level 2"), (first + 6, "Level 3"), (first + 7, "Level 4")], w)
+}
+
+// The panel
+
+fn Model.six_sections(m: Model, d: Dock, stored: session.Device) -> [(str, f64); 6] {
+    let x = m.heard(stored)
+    let op = six_chosen(d)
+    [
+        (six_choice(catalog.SIX_ALGORITHM, x.params[catalog.SIX_ALGORITHM.to_u64()]) ?? "", section_w(SIX_W))
+        ("Operator ${op + 1}, ${six_part(six_wiring(x), op)}", section_w(SIX_FIELDS_W))
+        ("Envelope of operator ${op + 1}", section_w(216.0))
+        ("Operator ${op + 1} along the keys", section_w(236.0))
+        ("Vibrato and tremolo", section_w(4.0 * SIX_KNOB_W))
+        ("Pitch of all notes", section_w(236.0))
+    ]
+}
+
+priv fn draw_six(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
+    let room = m.section_room()
+    let op = six_chosen(d)
+    let lfo = catalog.SIX_LFO
+    draw_sections(mut v, m, d, m.six_sections(d, x)) { mut v, i =>
+        match i {
+            0 => draw_six_wiring(mut v, m, x, op, room)
+            // Each operator has fields of its own, so typing in one ends when another is chosen.
+            1 => v.col_at("operator", op.to_u64(), ui.Box { gap: 6.0 }) { mut v =>
+                knob_row(mut v, m, x, [(six_at(op, catalog.SIX_OUT), "Level"), (six_at(op, catalog.SIX_COARSE), "Ratio"), (six_at(op, catalog.SIX_FINE), "Fine"), (six_at(op, catalog.SIX_DETUNE), "Detune"), (six_at(op, 15), "Velocity")], SIX_KNOB_W)
+                v.row("whole", ui.Box { h: px(KNOB_H) }) { mut v =>
+                    named_choice(mut v, m, x, six_at(op, catalog.SIX_FIXED), "Fixed pitch", 80.0)
+                    v.rect("space", ui.Box { w: px(40.0) })
+                    knob(mut v, m, x, catalog.SIX_FEEDBACK, "Feedback", SIX_KNOB_W)
+                    knob(mut v, m, x, catalog.SIX_TRANSPOSE, "Transpose", SIX_KNOB_W)
+                    knob(mut v, m, x, catalog.SIX_LEVEL, "Volume", SIX_KNOB_W)
+                }
+            }
+            2 => v.col_at("operator", op.to_u64(), ui.Box { gap: 4.0 }) { mut v =>
+                six_envelope(mut v, m, x, six_at(op, 0), false, 216.0, std.f64.clamp(room - 2.0 * NUMBERED_H - 8.0, 30.0, 180.0))
+            }
+            3 => v.col_at("operator", op.to_u64(), ui.Box { gap: 6.0 }) { mut v =>
+                readouts(mut v, m, x, [(six_at(op, catalog.SIX_BREAK), "Break key"), (six_at(op, 9), "Below"), (six_at(op, 10), "Above")], 236.0)
+                readouts(mut v, m, x, [(six_at(op, 11), "Curve below"), (six_at(op, 12), "Curve above")], 236.0)
+                readouts(mut v, m, x, [(six_at(op, 13), "Key speed"), (six_at(op, 14), "Tremolo")], 236.0)
+            }
+            4 => {
+                knob_row(mut v, m, x, [(lfo, "Speed"), (lfo + 1, "Delay"), (lfo + 2, "Pitch"), (lfo + 3, "Level")], SIX_KNOB_W)
+                v.row("shape", ui.Box { h: px(KNOB_H) }) { mut v =>
+                    knob(mut v, m, x, lfo + 6, "Vibrato", SIX_KNOB_W)
+                    knob(mut v, m, x, lfo + 5, "Wave", SIX_KNOB_W + 20.0)
+                    named_choice(mut v, m, x, lfo + 4, "Restart", SIX_KNOB_W + 30.0)
+                }
+            }
+            _ => {
+                six_envelope(mut v, m, x, catalog.SIX_PITCH, true, 236.0, std.f64.clamp(room - 2.0 * NUMBERED_H - 12.0, 30.0, 180.0))
+            }
+        }
+    }
+}
+
+/// Below the name of the track: the algorithm, a file, and how notes start.
+priv fn six_strip(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    v.col("six", ui.Box { w: .Fill, h: .Fill, gap: 6.0, pad: ui.Insets.xy(8.0, 8.0) }) { mut v =>
+        let w = FILES_W - 16.0
+        let now = six_choice(catalog.SIX_ALGORITHM, x.params[catalog.SIX_ALGORITHM.to_u64()]) ?? ""
+        let (_, tall) = six_menu_size()
+        button(mut v, "algorithm", now, .Field, w, 23.0, false, Msg.Open { menu: .Choice { index: catalog.SIX_ALGORITHM, x: 8.0, y: std.f64.max(8.0, m.dock_top() - tall) } })
+        v.describe(0, "How the six operators are wired")
+        button(mut v, "file", "Open a .syx file…", .Plain, w, 23.0, false, Msg.Instrument { msg: .SixFile { track: 0 } })
+        v.describe(0, "One voice or a bank of 32, as the DX7 and its relatives keep them")
+        if !m.browse.bank.is_empty() { button(mut v, "bank", "Sounds of ${m.browse.bank_name}", .Plain, w, 23.0, false, Msg.Browse { msg: .Bank }) }
+        named_choice(mut v, m, x, catalog.SIX_SYNC, "Same start for all notes", w)
+    }
+}
+
+// Files
+
+priv fn put_six(mut out: Vec<f64>, xs: [u32]) { for x in xs { out.push(x.to_f64()) } }
+
+/// The settings of a voice, in the order of `catalog/six.blood`. The volume stays as it is.
+priv fn six_values(s: sysex.Voice, volume: f64) -> Vec<f64> {
+    let out: Vec<f64> = Vec.with_capacity(catalog.SIX_COUNT.to_u64())
+    for k in 0..6u64 {
+        let o = s.ops[5 - k]
+        put_six(mut out, o.rates)
+        put_six(mut out, o.levels)
+        put_six(mut out, [o.break_key, o.depths[0], o.depths[1], o.curves[0], o.curves[1], o.rate_scale, o.tremolo, o.velocity, o.level, if o.fixed { 1 } else { 0 }, o.coarse, o.fine, o.detune])
+    }
+    put_six(mut out, s.pitch_rates)
+    put_six(mut out, s.pitch_levels)
+    put_six(mut out, [s.algorithm, s.feedback, if s.key_sync { 1 } else { 0 }, s.lfo_speed, s.lfo_delay, s.lfo_pitch, s.lfo_level, if s.lfo_sync { 1 } else { 0 }, s.lfo_wave, s.lfo_sense, s.transpose])
+    out.push(volume)
+    out
+}
+
+/// Lists the voices of a `.syx` file for the open instrument. False after a notice that says why not.
+pub fn Model.open_six_file(mut m: Model, name: str, bytes: [u8]) -> bool {
+    m.stale = true
+    if !(m.dock is .Some(d) && d.instrument) { m.notice = "Open the instrument of a track first, and then the file."; return false }
+    let file = sysex.read(bytes) catch { sysex.Refused { reason } => { m.notice = "$name was not opened. $reason"; return false } }
+    let volume = if catalog.param(catalog.SIX, catalog.SIX_LEVEL) is .Some(p) { p.default } else { 0.0 }
+    m.browse.bank = [catalog.Preset { name: if file.voices[i].name.is_empty() { "Voice ${i + 1}" } else { file.voices[i].name.clone() }, values: six_values(file.voices[i], volume) } for i in 0..file.voices.len()]
+    m.browse.bank_name = name.clone()
+    if !m.open_bank() { return false }
+    if file.wrong_sums > 0 { m.notice = "Wrong check sum: sounds may be damaged." }
+    else if file.damaged > 0 { m.notice = "A part of the file is damaged and left out." }
+    else if file.too_many > 0 { m.notice = "Only the first ${sysex.MAX_VOICES} sounds are here." }
+    true
+}
+
+/// Which voice of the open file an instrument has.
+fn Model.bank_place(m: Model, x: session.Device) -> Option<u32> {
+    if x.kind != catalog.SIX { return .None }
+    let volume = catalog.SIX_LEVEL.to_u64()
+    for i in 0..m.browse.bank.len() { if m.browse.bank[i].values[0..volume] == x.params[0..volume] { return .Some(i.to_u32()) } }
+    .None
+}
+
+/// Puts a voice of the file into the gesture that is open. An instrument of this kind keeps its volume.
+fn Model.put_bank_voice(mut m: Model, d: Dock, at: u32) -> bool {
+    if at.to_u64() >= m.browse.bank.len() { return false }
+    let values = m.browse.bank[at.to_u64()].values.clone()
+    let same = m.song.device(d.device) is .Some(x) && x.kind == catalog.SIX
+    let old = if !same && m.song.track(d.track) is .Some(t) { t.name.clone() } else { "" }
+    let id = if same { d.device } else { m.song.set_instrument(d.track, catalog.SIX) ?? 0 }
+    if id == 0 { m.notice = "No room for another instrument. Remove a device first."; return false }
+    for i in 0..catalog.SIX_LEVEL { m.song.set_device_param(id, i, values[i.to_u64()]) }
+    if unnamed(old) { name_after(mut m, d.track, catalog.kind_name(catalog.SIX) ?? "") }
+    m.check_dock()
+    true
+}
+
+/// Lists the voices of a `.syx` file that the user chose for Six operators. False after a notice if there are none.
+@export("app_six_open")
+pub fn app_six_open(handle: u64, name: [u8], data: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = try { std.text.from_utf8_slice(name)? } catch { std.Malformed => return false }
+    let opened = s.model.open_six_file(text, data)
+    if opened { let _ = s.surface.win.eph.focus_to(sound_search_id()) }
+    opened
+}
