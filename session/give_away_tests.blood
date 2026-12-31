@@ -1,0 +1,71 @@
+namespace session
+
+// Ten seconds at 8 kHz, each second at a level of its own.
+priv fn ten_steps(mut s: Session, name: str) -> u32 {
+    let id = s.begin_sample(name, 8000.0, 1, 80000) ?? 0
+    assert s.feed_sample(id, [0.05f32 * (i / 8000 + 1).to_f32() for i in 0..80000u64], [])
+    id
+}
+
+test "a copy to give away has nothing beyond its clips but half a second, and plays the same place" {
+    let s = Session.new()
+    let track = s.add_track("My secret.wav") ?? 0
+    let id = ten_steps(mut s, "My secret.wav")
+    let clip = s.add_clip(track, id, 0.0) ?? 0
+    assert s.trim_start(clip, 8.0) && s.trim_end(clip, 12.0)
+    let c = s.clip(clip) ?? return
+    let (offset, dur) = (c.offset, c.dur)
+    let _ = ten_steps(mut s, "Never used.wav")
+    assert s.add_to_dos([(0.0, "Call Bo")]) == .Some(1) && s.set_notepad("My notes")
+    let left = s.leave_unheard()
+    assert left.unused == 1 && left.notes == 2 && left.whole == 0 && left.covered == 0
+    let parts = s.given_parts(id) ?? return
+    assert parts.len() == 1 && parts[0].0.to_f64() / 8000.0 > offset - 0.54 && parts[0].0.to_f64() / 8000.0 <= offset - 0.5
+    let end = parts[0].1.to_f64() / 8000.0
+    assert end >= offset + dur + 0.5 && end < offset + dur + 0.54 && s.samples()[0].frames == parts[0].1
+    let text = s.save()
+    for word in ["secret", "Never", "Call Bo", "My notes"] { assert !text.contains(word) }
+    let again = Session.new()
+    again.load(std.bytes.of_str(text))?
+    assert again.clip(clip) is .Some(d) && d.offset == offset && d.dur == dur && d.name == "Audio 1" && !again.can_undo()
+}
+
+test "a copy to give away has no original of a covered word, not even in its waveform" {
+    let s = Session.new()
+    let track = s.add_track("Voice") ?? 0
+    let first = ten_steps(mut s, "Voice")
+    let clip = s.add_clip(track, first, 0.0) ?? 0
+    let made = s.begin_sample("Covered", 8000.0, 1, 80000) ?? 0
+    assert s.feed_sample(made, Vec.filled(80000, 0.0f32), []) && s.replace_audio(clip, made, 0.0, 10.0)
+    assert s.set_covers(made, Covers { sample: first, offset: 0.0, places: [CoveredPlace { from: 0.3, to: 0.4, way: 1 }] })
+    let left = s.leave_unheard()
+    assert left.covered == 1 && left.unused == 0 && s.samples().len == 1 && s.samples()[0].id == made
+    let text = s.save()
+    assert !text.contains("covers") && !text.contains("places") && !s.can_undo()
+    let again = Session.new()
+    again.load(std.bytes.of_str(text))?
+}
+
+test "a recording that plays at another pitch stays whole in a copy to give away, and that is said" {
+    let s = Session.new()
+    let track = s.add_track("Voice") ?? 0
+    let id = ten_steps(mut s, "Voice")
+    let clip = s.add_clip(track, id, 0.0) ?? 0
+    assert s.trim_end(clip, 4.0) && s.set_clip_pitch(clip, 2.0)
+    let left = s.leave_unheard()
+    assert left.whole == 1 && left.beyond == 0.0 && s.given_parts(id).is_none() && s.samples()[0].frames == 80000
+}
+
+test "only the takes that play are in a copy to give away" {
+    let s = Session.new()
+    let track = s.add_track("Keys") ?? 0
+    let xs: Vec<notes.Note> = [notes.Note { start: 1.0, length: 1.0, pitch: 60, velocity: 0.5 }, notes.Note { start: 5.0, length: 1.0, pitch: 62, velocity: 0.5 }]
+    assert s.begin_takes([], track, 8.0)
+    let id = s.end_takes([], 0.0, PlayedNotes { start: 8.0, dur: 4.0, notes: xs, takes: .Some(Takes { count: 2, take: 1, pass: 4.0 }) })[0]
+    assert s.leave_unheard().takes == 1
+    let again = Session.new()
+    again.load(std.bytes.of_str(s.save()))?
+    let c = again.clip(id) ?? return
+    let there = again.placed_notes(c)
+    assert c.takes.is_none() && there.len() == 1 && there[0].pitch == 62 && !s.save().contains("\"pitch\":60")
+}

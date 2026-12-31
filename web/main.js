@@ -104,6 +104,7 @@ import { exportFilename, loadExportPrefs, saveExportPrefs, tagsOf } from './wav.
 const { abletonArchive } = late(() => import('./ableton-export.js'))
 const { openSongMix } = late(() => import('./song-mix.js'))
 const { openCredits, pageCredits, readCredits } = late(() => import('./credits.js'))
+const { openGiveAway, onlyParts } = late(() => import('./give-away.js'))
 const { openListening } = late(() => import('./listening-page.js'))
 const { openSongSheet } = late(() => import('./song-sheet.js'))
 const { openKeyNames } = late(() => import('./key-names.js'))
@@ -294,6 +295,7 @@ const EFFECT = {
   tellFault: 398,
   album: 261,
   credits: 383,
+  giveAway: 946,
   songMix: 360,
   micCheck: 271,
   room: 378,
@@ -2226,6 +2228,7 @@ function perform(effect, argument) {
     case EFFECT.tuner: return settle(import('./tuner-panel.js').then(({ openTuner }) => openTuner(audio.context(), settings)))
     case EFFECT.album: return openAlbum({ store, context: audio.context(), withHiddenApp, loadInto, x: ui.exports, loadEngine, download })
     case EFFECT.credits: return settle(openCredits(ui, download))
+    case EFFECT.giveAway: return giveAway()
     case EFFECT.songMix: return settle(openSongMix({
       store, context: audio.context(), withHiddenApp, loadInto, x: ui.exports, loadEngine, download, loadStretch: () => (stretchModule ??= loadStretch()),
       open: (name, json, samples) => new Promise((resolve) => enqueue(async () => {
@@ -4984,36 +4987,68 @@ function saveCopy(give) {
 
 const files = (count) => `${count} audio ${count === 1 ? 'file' : 'files'}`
 
-async function saveProjectFile(whole, saved, give = download) {
+/**
+ * What a saved copy of a song has in it, as { json, unused, nameless }. With `leave` it goes to somebody else without what cannot be
+ * heard; then `left` has the numbers of `app_leave_unheard` and `parts` the frames that stay of each recording that loses some.
+ */
+function copyOf(whole, leave) {
+  return withHiddenApp((app) => {
+    const x = ui.exports
+    if (!loadInto(app, whole)) throw Error('The project could not be saved to a file.')
+    const nameless = x.app_credits_leave(app)
+    if (!leave) {
+      let unused = 0
+      // The app forgets only audio that no clip uses.
+      for (const id of savedSampleIds(whole)) unused += x.app_import_cancel(app, id)
+      return { json: projectJson(app), unused, nameless, parts: new Map() }
+    }
+    const left = [...pull(x, Float64Array, (ptr, length) => x.app_leave_unheard(app, ptr, length), 6)]
+    if (left.length !== 6) throw Error('The project could not be saved to a file.')
+    const json = projectJson(app)
+    const parts = new Map([...savedSampleIds(json)].map((id) => [id, pull(x, Float64Array, (ptr, length) => x.app_given_parts(app, id, ptr, length))]))
+    return { json, unused: 0, nameless, left, parts }
+  })
+}
+
+/** Asks what goes into a copy for somebody else, and saves it. */
+function giveAway() {
+  enqueue(async () => {
+    await pluginTracks.flush()
+    const json = projectJson(ui.handle)
+    if (!json.length) return
+    const [own, less] = [copyOf(json, false), copyOf(json, true)]
+    await openGiveAway({ own: own.json, less: less.json, left: less.left, save: (leave) => enqueue(() => leave ? saveProjectFile(json, 0, download, true) : saveProjectFile(json, ui.exports.app_revision(ui.handle))) })
+  })
+}
+
+async function saveProjectFile(whole, saved, give = download, leave = false) {
   let done = ''
   status('Saving a copy…')
   try {
-    let unused = 0
-    let nameless = false
-    const json = withHiddenApp((app) => {
-      if (!loadInto(app, whole)) throw Error('The project could not be saved to a file.')
-      nameless = ui.exports.app_credits_leave(app)
-      // The app forgets only audio that no clip uses.
-      for (const id of savedSampleIds(whole)) unused += ui.exports.app_import_cancel(app, id)
-      return projectJson(app)
-    })
+    const { json, unused, nameless, parts } = copyOf(whole, leave)
     const ids = [...savedSampleIds(json)]
     const samples = new Map()
     for (const [i, id] of ids.entries()) {
       status(`Reading audio file ${i + 1} of ${ids.length}…`)
       const sample = await store.sample(id)
-      if (sample) samples.set(id, sample)
+      if (sample) samples.set(id, parts.get(id)?.length ? await onlyParts(sample, parts.get(id)) : sample)
     }
     status('Writing the project file…')
     const included = await portable.choose(pluginTracks, 'Save a copy')
     if (included === null) return
     const file = await packProject(json, samples, included)
-    const name = `${fileName(json)}.bloodline`
+    const name = `${fileName(json)}${leave ? ' (to give away)' : ''}.bloodline`
     const handed = await give(file, name)
     // Nobody has the file.
     if (handed === 'closed') return
     const missing = ids.length - samples.size
     if (missing) show(`${files(missing)} missing from storage could not be put into ${name}.`)
+    // It does not hold the whole song, so nothing counts it as a copy of one's own.
+    if (leave) {
+      done = `Check your downloads for ${name}. It has only what can be heard, so keep your own song too.`
+      if (nameless) done += ' The credits stayed out: tick “Keep the credits” under Credits to send them along.'
+      return
+    }
     // Opening another project may skip its question only if this file holds everything.
     if (!missing && !unused && !nameless) ui.exports.app_file_saved(ui.handle, saved)
     copyReminder?.saved(store.song())

@@ -3313,6 +3313,15 @@ the app all borders (`app_cover_found`). Later work uses these, so they do not w
 that recording instead of the one the clip plays: a place is always made from the original and never from a covered one. With all places
 taken back, Apply puts the original itself into the clip and needs no host.
 
+### A copy for somebody else
+
+`Session.leave_unheard` in `session/give_away.blood` takes out of a song what cannot be heard: originals of covered places, takes that no clip
+plays, unused recordings, notes to oneself and the names of files. It ends undo, so the host only calls it (`app_leave_unheard`) in a hidden
+app that holds a copy. `app_given_parts` then says which frames of a recording stay: what clips and cells play with half a second on both sides, in
+whole peaks. `web/give-away.js` makes all others silent and ends the recording after the last. Nothing moves, so every offset stays and the song sounds the
+same to the bit. A recording that an instrument or a frozen track uses stays whole, and so does one that a clip plays stretched, because
+stretched sound is made from more than the clip shows.
+
 ### Tempo and pitch
 
 “Tempo and pitch” uses the `stretch` job. In `app/tempo_pitch.blood`, the output/input duration ratio is

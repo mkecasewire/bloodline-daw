@@ -72,7 +72,7 @@ Many recorders and studio programs write a time into their WAV files. If new fil
 
 - Files that are not in the song yet get a track each. A clip that would cover another also gets a track of its own.
 - For one clip, right-click it and choose **Time › Put it where it was recorded**. For all files, choose
-  **Project › Put files where recorded** in the project menu.
+  **Import › Put files where recorded** in the project menu.
 - Times of an hour or more come from a clock or a film. Then the first file goes to the start marker, and the others keep
   their distance from it.
 - Bloodline keeps the times with the audio of the song in this browser. A copy of the song and a `.bloodline` file do not have them.
