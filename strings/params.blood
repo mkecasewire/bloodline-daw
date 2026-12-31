@@ -34,11 +34,12 @@ pub fn params() -> Vec<catalog.Param> { catalog.params(catalog.STRINGS) }
 pub struct Preset { pub name: str, pub values: [f64; 11] }
 
 /// Number of starting sounds.
-pub fn preset_count() -> u32 { catalog.STRINGS_PRESETS.len().to_u32() }
+pub fn preset_count() -> u32 { catalog.preset_count(catalog.STRINGS) }
 
 /// A full setting in parameter order, or None past the end.
 pub fn preset(index: u32) -> Option<Preset> {
-    if index >= preset_count() { return .None }
-    let p = catalog.STRINGS_PRESETS[index.to_u64()]
-    .Some(Preset { name: p.name.clone(), values: p.values })
+    let .Some(p) = catalog.preset(catalog.STRINGS, index) else { return .None }
+    let values = [0.0f64; 11]
+    for k in 0..values.len() { values[k] = p.values[k] }
+    .Some(Preset { name: p.name.clone(), values })
 }
