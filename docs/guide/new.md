@@ -31,6 +31,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   at once. [Place the tracks in a room…](app) Read more in [Mixing](mixing.md).
 - **Make two recordings of a voice sound like one.** Select the clips to change, right-click the one that sounds right and choose
   **Takes › Sound like this one…**. Read more in [Mixing](mixing.md).
+- **Find sounds with Ctrl+K.** Type a word such as **lead** and press **Enter** on a sound to put it on the chosen instrument track, or on a
+  new track if none is chosen. Read more in [Sound](sound.md).
 - **Use the keys you know from another program.** Start from those of Ableton Live, FL Studio, Logic, Cubase or REAPER,
   and see first what changes. [Preferences: Keyboard](app) Read more in [Keyboard and mouse shortcuts](shortcuts.md).
 - **Read the song from across the room.** The part, the bars left, the chords and the beat fill the window, for the stage or a

@@ -1797,7 +1797,8 @@ On load, samples keep the ids in the saved project, so the host can feed the eng
 ## Commands and the search
 
 `commands` in `app/commands.blood` is the table of commands: name, shortcut and message, one line each. Ctrl+K searches it together
-with the tracks, clips and audio files. The search hands the message to `on`, so a command does the same as from its menu or key.
+with the tracks, clips and audio files. Below these stand up to eight sounds from the list of [Find a sound](#finding-a-sound), which
+is made once when the search opens; Enter on one tries and keeps it as that panel does. The search hands the message to `on`, so a command does the same as from its menu or key.
 
 - **A new command needs one line there.** `needs` names what it works on, so that the search can say what is missing. `lanes`
   closes the mixer and the launcher first, and `track` brings the chosen track into view.
@@ -2384,6 +2385,7 @@ are open.
   plugins and effects on notes: the first six seconds of the chosen clip, or a phrase for the group.
 - **Previous** and **Next** of the instrument go through what the panel found last. If the sound that is open is not in it,
   they go through all sounds of the instrument.
+- Opened from the search without an instrument track, the panel has `adds` set: each try adds a track within the gesture.
 - Favourites and the last thirty sounds that were kept are numbers: the kind times a million plus the place in the list, or
   10^15 plus the id of an own sound. The page keeps them as text in the setting `sounds`.
 

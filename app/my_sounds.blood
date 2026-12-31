@@ -64,7 +64,7 @@ pub struct SoundBook {
 
 /// Where a sound goes once the host has brought its recordings into the song. Device 0 is a new one.
 @derive(Copy, Eq)
-pub struct SoundGoal { pub id: u32, pub track: u32, pub device: u32, pub insert: Option<u64> = .None, pub source: u32 = 0, pub replace_macros: bool = false }
+pub struct SoundGoal { pub id: u32, pub track: u32, pub device: u32, pub insert: Option<u64> = .None, pub source: u32 = 0, pub replace_macros: bool = false, pub show: bool = false }
 
 /// What the panel asks before it goes on.
 @derive(Copy, Eq)
@@ -530,6 +530,12 @@ pub fn Model.place_sound(mut m: Model, s: OwnSound, goal: SoundGoal, pairs: [(u3
         }
     }
     if !trying { m.song.commit() }
+    if placed.show {
+        if trying {
+            m.browse.dock = Dock { track: placed.track, device, instrument: true }
+            m.dock = .Some(m.browse.dock)
+        } else { m.show_new_track(placed.track) }
+    }
     let instrument = catalog.is_instrument(s.devices[0].kind) || (!s.chain && m.plugin_instrument_sound(s.devices[0]))
     if m.dock is .Some(d) && d.track == placed.track {
         if d.instrument != instrument { m.dock = .Some(Dock { track: d.track, device, instrument }) }
@@ -591,7 +597,7 @@ pub fn Model.drop_own_sound(mut m: Model, id: u32, x: f64, y: f64) {
     m.request_sound(s, goal)
 }
 
-priv fn Model.request_sound(mut m: Model, s: OwnSound, destination: SoundGoal) {
+fn Model.request_sound(mut m: Model, s: OwnSound, destination: SoundGoal) {
     let goal = destination
     // A newer choice takes the place of one whose recordings are still on their way.
     m.own.goal = .None
