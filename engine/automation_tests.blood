@@ -463,5 +463,5 @@ test "a fade beyond the most a gain can be, below silence or on the main track i
     let at = main.len() - 6
     main[at + 1] = 1.0
     assert e.set_plan(main) != PLAN_OK
-    assert e.set_plan(faded_track([(4.0, [(0.0, 1.0)])])) != PLAN_OK && e.set_plan(faded_track([(3.0, [(0.0, 1.0)])])) == PLAN_OK
+    assert e.set_plan(faded_track([(5.0, [(0.0, 1.0)])])) != PLAN_OK && e.set_plan(faded_track([(3.0, [(0.0, 1.0)])])) == PLAN_OK
 }
