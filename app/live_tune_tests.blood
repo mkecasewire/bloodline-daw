@@ -1,0 +1,50 @@
+namespace app;
+
+priv fn tune_values(r: Rig) -> Vec<f64> { if r.m.song.device(edited(r)) is .Some(d) { d.params.clone() } else { [] } }
+
+priv fn page_text(r: Rig) -> str {
+    let bytes = Vec.filled(65536, 0u8)
+    let n = r.s.copy_text(mut bytes).to_u64()
+    std.text.from_utf8_slice(bytes[..n]) ?? ""
+}
+
+test "live tuning begins in the key of the song and offers it again" {
+    let r = effects_rig()
+    add_named(mut r, "Live tuning")
+    // Without a key every note is allowed, and nothing is offered.
+    assert tune_values(r)[..2] == [0.0f64, 12.0] && r.controls("Use the key of the song").is_empty()
+    assert page_text(r).contains("Delay 0 ms")
+    assert r.m.song.set_song_key(.Some(session.SongKey { tonic: 9, scale: 1 }))
+    r.redraw()
+    press_on(mut r, "Use the key of the song", 0)
+    assert tune_values(r)[..2] == [9.0f64, 1.0] && r.controls("Use the key of the song").is_empty()
+    r.key(CTRL, 122.0)
+    assert tune_values(r)[..2] == [0.0f64, 12.0]
+    // A new one has the key at once, and both go with one undo.
+    add_named(mut r, "Live tuning")
+    assert kinds(r).len() == 2 && tune_values(r)[..2] == [9.0f64, 1.0]
+    r.key(CTRL, 122.0)
+    assert kinds(r).len() == 1
+}
+
+test "a sound of live tuning leaves the key alone, and own notes begin with those of the scale" {
+    let r = effects_rig()
+    assert r.m.song.set_song_key(.Some(session.SongKey { tonic: 7, scale: 0 }))
+    add_named(mut r, "Live tuning")
+    press_on(mut r, "Effect sound", 0)
+    press_on(mut r, "Hard and instant", 0)
+    assert tune_values(r)[..4] == [7.0f64, 0.0, 0.0, 100.0]
+    assert r.m.song.device(edited(r)) is .Some(d) && current_sound(d.to_owned()) == .Some(3)
+    // The switch of the effect itself. Single notes only show for a scale of own notes.
+    assert r.controls("On").len() == 1
+    press_on(mut r, "Scale", r.controls("Scale").len() - 1)
+    press_on(mut r, "Own notes", 0)
+    // G major.
+    assert tune_values(r)[catalog.TUNE_NOTES.to_u64()..] == [1.0f64, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0, 0.0, 1.0]
+    // The effect itself, then C, D, E and F sharp.
+    press_on(mut r, "On", 4)
+    assert tune_values(r)[14] == 0.0
+    r.key(CTRL, 122.0)
+    r.key(CTRL, 122.0)
+    assert tune_values(r)[1] == 0.0
+}

@@ -6,8 +6,6 @@ namespace synth
 priv const SAMPLED_VOICES: u64 = 64
 /// Those, and as many that fade out after they were stolen.
 pub const SAMPLED_SLOTS: u64 = 128
-/// The end of a loop blends into its start for this long, in seconds, so that loops need not end on a whole frame.
-priv const SEAM_S: f64 = 0.002
 /// The shortest release, in seconds: a key let go must not click.
 priv const MIN_RELEASE_S: f64 = 0.01
 
@@ -22,6 +20,7 @@ priv struct Placement {
     /// The filter would let everything through.
     open: bool
     damping: f64
+    drive: f32
     /// For one recording on both sides.
     pan_l: f64
     pan_r: f64
@@ -72,6 +71,8 @@ priv struct Voice {
     pos: f64 = 0.0
     looped: bool = false
     opening: f64 = 1.0
+    /// Semitones from the held key to the one just pressed.
+    slide: f64 = 0.0
     /// Frames of the recording per frame of output, without and with the tuning.
     pitch: f64 = 1.0
     speed: f64 = 1.0
@@ -180,6 +181,7 @@ fn Sampled.set_zones(mut s: Sampled, words: [f64]) -> bool {
         zones.push(Placement {
             zone: p.zone.clone(), start: p.start * s.rate, end: p.end * s.rate
             loop_start: p.loop_start * s.rate, loop_end: p.loop_end * s.rate, open
+            drive: if z.drive == 0.0 { 0.0 } else { std.f64.pow(10.0, z.drive / 20.0).to_f32() }
             // A peak of 0 dB is a Butterworth filter.
             damping: if z.filter is .Some(f) { 1.4142135623730951 / std.f64.pow(10.0, f.resonance / 20.0) } else { 1.0 }
             pan_l: std.f64.cos(turn), pan_r: std.f64.sin(turn), moves
@@ -330,6 +332,14 @@ priv fn Sampled.sound(mut s: Sampled, hit: multisample.Hit, key: u32, place: f64
         decay: fall(time_of(z, .Decay, moment.controls, curves[..], z.amp.decay) * s.rate)
         amp: Contour { wait: z.amp.delay * s.rate }
     }
+    if z.glide > 0.0 && moment.joined && !moment.release {
+        let newest: u64 = 0
+        for i in 0..128u64 {
+            if !s.down[i] || s.switches[i] || s.since[i] < newest { continue }
+            newest = s.since[i]
+            v.slide = (s.places[i] - place) * z.key_track / 100.0
+        }
+    }
     if moment.release && z.release_loss > 0.0 { v.gain *= std.f64.pow(10.0, -std.f64.min(z.release_loss * held, 200.0) / 20.0) }
     if z.filter is .Some(f) {
         v.sweep.wait = f.envelope.delay * s.rate
@@ -434,6 +444,10 @@ priv fn Sampled.aim(s: Sampled, mut v: Voice, values: Values) {
         v.motion.steer(moved, v.age == 0)
     }
     let tune = values.now(SAMPLED_TUNE) / 100.0 + bend + moved.cents / 100.0
+    if v.slide != 0.0 {
+        let left = 1.0 - v.age.to_f64() * TICK.to_f64() / (s.rate * p.zone.glide)
+        if left > 0.0 { tune += v.slide * left } else { v.slide = 0.0 }
+    }
     if v.tuned != .Some(tune) {
         v.tuned = .Some(tune)
         // Ten octaves either way at most, however far everything goes together.
@@ -542,7 +556,7 @@ fn Sampled.render(mut s: Sampled, at: u64, mut left: [f32], mut right: [f32], a:
         let loop_end = if r.loop_end == 0.0 { end } else { std.f64.min(r.loop_end, end) }
         let cycle = loop_end - r.loop_start
         let looping = cycle >= 1.0 && (kind == .Always || (kind == .UntilRelease && v.held))
-        let seam = if looping { std.f64.min(SEAM_S * s.rate, std.f64.min(cycle / 2.0, r.loop_start)) } else { 0.0 }
+        let seam = if looping { std.f64.min(r.zone.loop_fade * s.rate, std.f64.min(cycle / 2.0, r.loop_start)) } else { 0.0 }
         // One recording for both sides goes to them as a mono track does; two are balanced, untouched in the middle.
         let stereo = sample.right.len != 0
         let pan_l = if stereo { std.f64.min(1.0, 1.0 - r.zone.pan) } else { r.pan_l }
@@ -572,13 +586,18 @@ fn Sampled.render(mut s: Sampled, at: u64, mut left: [f32], mut right: [f32], a:
                 g *= v.fade
             }
             let turnover = if looping { std.num.max(1, std.f64.round(cycle).to_i64()) } else { 0 }
-            let around = Around { cycle: turnover, looped: v.looped }
-            let (x, y) = read_at(s.kernel, v, v.pos, sample, mut s.weights, mut s.window, around)
+            let around = Around { cycle: turnover, looped: v.looped, reversed: r.zone.reversed }
+            let pos = if r.zone.reversed { frames - 1.0 - v.pos } else { v.pos }
+            let (x, y) = read_at(s.kernel, v, pos, sample, mut s.weights, mut s.window, around)
             if seam > 0.0 && v.pos > loop_end - seam {
                 let part = ((v.pos - (loop_end - seam)) / seam).to_f32()
-                let (x2, y2) = read_at(s.kernel, v, v.pos - cycle, sample, mut s.weights, mut s.window, around)
+                let (x2, y2) = read_at(s.kernel, v, if r.zone.reversed { pos + cycle } else { pos - cycle }, sample, mut s.weights, mut s.window, around)
                 x += (x2 - x) * part
                 y += (y2 - y) * part
+            }
+            if r.drive > 0.0 {
+                x = audio.tanh7(r.drive * x)
+                y = if stereo { audio.tanh7(r.drive * y) } else { x }
             }
             if combed {
                 let line = 2 * i * keep
@@ -610,7 +629,7 @@ fn Sampled.render(mut s: Sampled, at: u64, mut left: [f32], mut right: [f32], a:
 
 /// Where frames beyond the recording come from while a loop reaches its edges. `cycle` is 0 without one.
 @derive(Copy)
-priv struct Around { cycle: i64, looped: bool }
+priv struct Around { cycle: i64, looped: bool, reversed: bool = false }
 
 /// Both sides of a recording at `pos`, the same twice for one side. It weighs and adds in one pass, which takes most of the
 /// time of a voice; only the edges of a recording need `weights` and `window`.
@@ -678,10 +697,10 @@ priv fn tone(sample: [f32], taps: Taps, weights: [f32], mut window: [f32], a: Ar
             let i = taps.first + k.to_i64()
             if a.cycle > 0 {
                 // Once around is nearly always enough, and dividing is slow.
-                if i >= sample.len().to_i64() {
+                if i >= sample.len().to_i64() && (!a.reversed || a.looped) {
                     i -= a.cycle
                     if i >= sample.len().to_i64() { i -= a.cycle * ((i - sample.len().to_i64()) / a.cycle + 1) }
-                } else if i < 0 && a.looped {
+                } else if i < 0 && (a.reversed || a.looped) {
                     i += a.cycle
                     if i < 0 { i += a.cycle * ((-1 - i) / a.cycle + 1) }
                 }

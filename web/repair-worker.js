@@ -7,8 +7,32 @@ const KINDS = {
   hum: 'No mains hum was found in this clip',
   clicks: 'No clicks were found in this clip',
   pauses: 'Nothing in this clip is quiet enough. More strength also silences louder pauses',
+  clipped: 'No clipped peaks were found in this clip',
 }
 const STEP = 65536
+
+function readInfo(x, handle) {
+  const ptr = alloc(x, 24)
+  try {
+    if (x.repair_info(handle, ptr, 3) !== 3) return null
+    const [repaired, longFlat, gainDb] = new Float64Array(x.memory.buffer, ptr, 3)
+    return { repaired, longFlat, gainDb }
+  } finally {
+    x.blood_free(ptr, 24)
+  }
+}
+
+function longFlatError(longFlat) {
+  const stretch = longFlat === 1 ? '1 long flat stretch was' : `${longFlat} long flat stretches were`
+  return `No short clipped peaks were found. ${stretch} left alone`
+}
+
+function clipMessage({ repaired, longFlat, gainDb }) {
+  const parts = [`Repaired ${repaired} clipped ${repaired === 1 ? 'peak' : 'peaks'}`]
+  if (longFlat > 0) parts.push(`${longFlat} long flat ${longFlat === 1 ? 'stretch' : 'stretches'} left alone`)
+  if (gainDb < 0) parts.push(`level lowered by ${Math.abs(gainDb).toFixed(1)} dB`)
+  return parts.join('. ') + '.'
+}
 
 /**
  * Repairs `{ settings, rate, channels, offset, dur }`, with times in seconds. `settings` holds the `kind`, the `amount` from 0
@@ -33,12 +57,18 @@ export function cleanClip(x, { settings, rate, channels, offset, dur }, progress
       const [left, right = none] = input.map((data) => data.subarray(at, at + CHUNK))
       if (!lend(x, [left, right], (l, n, r, m) => x.repair_feed(handle, l, n, r, m))) throw Error('This clip cannot be cleaned up')
     }
-    if (!x.repair_start(handle, Object.keys(KINDS).indexOf(kind), amount, frame(from), frame(to))) throw Error(nothing)
+    if (!x.repair_start(handle, Object.keys(KINDS).indexOf(kind), amount, frame(from), frame(to))) {
+      const info = kind === 'clipped' && readInfo(x, handle)
+      if (info && info.repaired === 0 && info.longFlat > 0) throw Error(longFlatError(info.longFlat))
+      throw Error(nothing)
+    }
     for (let done = 0; done < 1; ) {
       done = x.repair_step(handle, STEP)
       if (done < 0) throw Error('This clip could not be cleaned up')
       progress(done)
     }
+    const info = kind === 'clipped' ? readInfo(x, handle) : null
+    if (info && info.repaired === 0 && info.longFlat > 0) throw Error(longFlatError(info.longFlat))
     let changed = false
     for (const _ of input) ptrs.push(alloc(x, CHUNK * 4))
     for (let at = 0; at < frames; at += CHUNK) {
@@ -52,7 +82,12 @@ export function cleanClip(x, { settings, rate, channels, offset, dur }, progress
     }
     if (!changed) throw Error(nothing)
     // A clip that plays the whole recording needs no other copy of it.
-    return { channels: input.map((data) => data.byteLength === data.buffer.byteLength ? data : data.slice()), offset: 0, dur: Math.min(dur, frames / rate) }
+    const result = { channels: input.map((data) => data.byteLength === data.buffer.byteLength ? data : data.slice()), offset: 0, dur: Math.min(dur, frames / rate) }
+    if (info) {
+      result.info = info
+      result.message = clipMessage(info)
+    }
+    return result
   } finally {
     for (const ptr of ptrs) x.blood_free(ptr, CHUNK * 4)
     x.repair_close(handle)

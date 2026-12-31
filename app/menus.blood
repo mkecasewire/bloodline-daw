@@ -2,6 +2,8 @@
 namespace app;
 
 pub const ITEM_H: f64 = 24.0
+/// The width of the menu of a setting.
+pub const SETTING_MENU_W: f64 = 124.0
 priv const GROUP_GAP: f64 = 7.0
 
 /// Draws the open menu, if any.
@@ -50,15 +52,8 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .HiddenToo => draw_hidden_too(mut v, m)
         .Effect { x, y } => effect_menu(mut v, m, x, y)
         .Choice { index, x, y } => {
-            // A list too long for a low window stands in two columns.
-            let all = m.choices(index).to_u64()
-            let rows = if all > 21 { (all + 1) / 2 } else { all }
-            let w = if all > rows { 124.0 } else { 104.0 }
-            panel(mut v, m, x, y, if all > rows { 2.0 * w + 4.0 } else { w }, rows.to_f64() * ITEM_H) { mut v => v.row("columns", ui.Box { gap: 4.0 }) { mut v =>
-                for i in 0..(if all > rows { 2u64 } else { 1 }) { v.col_ix(i, ui.Box { w: px(w) }) { mut v =>
-                    draw_choices(mut v, m, index, i * rows, rows, |mut v, label, on, move msg| { item(mut v, "choice", label, w, on, move msg) })
-                } }
-            } }
+            let (w, h) = m.choice_size(index)
+            panel(mut v, m, x, y, w, h) { mut v => draw_choices(mut v, m, index, |mut v, label, on, move msg| { item(mut v, "choice", label, SETTING_MENU_W, on, move msg) }) }
         }
         .Key => key_menu(mut v, m)
         .Plugins => draw_plugins(mut v, m)
@@ -79,6 +74,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .DeleteGroup { id } => ask_delete_group(mut v, m, id)
         .Listen => listen_panel(mut v, m)
         .MixCheck => check_panel(mut v, m)
+        .Clashes => clashes_panel(mut v, m)
         .WebEffect => web_panel(mut v, m)
         .Invert => invert_panel(mut v, m)
         .CellDetails => draw_cell_details(mut v, m)
@@ -90,15 +86,20 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .CopySound => draw_copy_sound(mut v, m)
         .KeepPlayed => ask_keep(mut v, m)
         .UndoSteps => draw_undo_steps(mut v, m)
+        .Tidy => draw_tidy(mut v, m)
         .NoteCheck => draw_note_check(mut v, m)
         .Sampled => draw_sampled_menu(mut v, m)
         .Reaper => if m.reaper is .Some(x) { draw_reaper(mut v, m, x) }
+        .Tracker => if m.tracker is .Some(x) { draw_tracker(mut v, m, x) }
         .Dawproject => if m.dawproject is .Some(x) { draw_dawproject(mut v, m, x) }
+        .Lmms => if m.lmms is .Some(x) { draw_lmms(mut v, m, x) }
         .Score => if m.score is .Some(x) { draw_score(mut v, m, x) }
         .TempoPitch => tempo_pitch_panel(mut v, m)
         .ClipEffect => effect_panel(mut v, m)
         .Cleanup => cleanup_panel(mut v, m)
+        .Ride => ride_panel(mut v, m)
         .PaintOut => paint_panel(mut v, m)
+        .Voice => voice_panel(mut v, m)
         .HearNotes => hear_panel(mut v, m)
         .Beats => beats_panel(mut v, m)
         .Zones { .. } => zones_panel(mut v, m)
@@ -110,6 +111,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Tune => tune_panel(mut v, m)
         .Finish => draw_finish(mut v, m)
         .Match => draw_match(mut v, m)
+        .References => draw_references(mut v, m)
         .Tuning => draw_tuning(mut v, m)
         .SongKey => draw_song_key(mut v, m)
         .Layers => draw_layers(mut v, m)
@@ -141,6 +143,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .NewBeat => beat_panel(mut v, m)
         .LoopSong => loop_song_panel(mut v, m)
         .Harmonies => harmony_panel(mut v, m)
+        .PartOrder => order_panel(mut v, m)
         .Groove => groove_panel(mut v, m)
         .Chord => draw_chord_panel(mut v, m)
         .ChordNotes => draw_chord_notes(mut v, m)

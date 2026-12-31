@@ -44,9 +44,10 @@ fn AutoLane.part(l: AutoLane) -> Option<(f64, f64)> {
 pub fn AutoLane.stretch(l: AutoLane, xs: [session.Point], from: f64, to: f64) -> Vec<session.Point> {
     let (a, b) = if xs.len == 0 { (l.base, l.base) } else { (l.knob.settle(curve_at(xs, from, true)), l.knob.settle(curve_at(xs, to, false))) }
     let out: Vec<session.Point> = [session.Point { beat: from, value: a, bend: session.cut_bends(xs, from).1 }]
-    for p in xs { if p.beat > from + SAME && p.beat < to - SAME { out.push(p) } }
+    let start = std.slice.partition_point(xs) { p => p.beat <= from + SAME }
     // The last line may go on after the end.
     let next = std.slice.partition_point(xs) { p => p.beat < to - SAME }
+    for i in start..next { out.push(xs[i]) }
     let last = out[out.len() - 1]
     if next < xs.len { out[out.len() - 1].bend = std.f64.clamp(last.bend * (to - last.beat) / (xs[next].beat - last.beat), -1.0, 1.0) }
     out.push(session.Point { beat: to, value: b })
@@ -74,9 +75,11 @@ priv fn AutoLane.put_at(mut l: AutoLane, xs: [session.Point], at: f64) {
 pub fn AutoLane.clear_part(mut l: AutoLane, from: f64, to: f64) {
     let xs = l.list.clone()
     l.pick_none()
-    if !xs.view_of().any({ p => p.beat >= from - SAME && p.beat <= to + SAME }) { return }
-    let out = [p for p in xs if p.beat < from - SAME]
-    let after = [p for p in xs if p.beat > to + SAME]
+    let before_end = std.slice.partition_point(xs.view_of()) { p => p.beat < from - SAME }
+    let after_start = std.slice.partition_point(xs.view_of()) { p => p.beat <= to + SAME }
+    if before_end == after_start { return }
+    let out = xs[0..before_end].to_vec()
+    let after = xs[after_start..xs.len()]
     let (left, right) = (session.cut_bends(xs, from).0, session.cut_bends(xs, to).1)
     if !out.is_empty() || !after.is_empty() {
         let ends: Vec<session.Point> = []
@@ -85,7 +88,7 @@ pub fn AutoLane.clear_part(mut l: AutoLane, from: f64, to: f64) {
         if to < session.MAX_BEATS { ends.push(session.Point { beat: to, value: l.knob.settle(curve_at(xs, to, true)), bend: right }) }
         for i in 0..ends.len() {
             let next: Option<session.Point> = if i + 1 < ends.len() { .Some(ends[i + 1]) } else if after.is_empty() { .None } else { .Some(after[0]) }
-            let idle = if xs.view_of().any({ p => p.beat == ends[i].beat && p.value == ends[i].value }) { Option<f64>.None } else { is_idle(out, ends[i], next) }
+            let idle = if xs[before_end..after_start].any({ p => p.beat == ends[i].beat && p.value == ends[i].value }) { Option<f64>.None } else { is_idle(out, ends[i], next) }
             if idle is .Some(bend) { if !out.is_empty() { out[out.len() - 1].bend = bend } } else { out.push(ends[i]) }
         }
         for p in after { out.push(p) }
@@ -258,7 +261,9 @@ pub fn AutoLane.extend(mut l: AutoLane, later: bool) {
     l.backwards = to < fixed
     let (from, end) = (std.f64.min(fixed, to), std.f64.max(fixed, to))
     l.span = .Some((from, end))
-    l.picked = [p.beat >= from - SAME && p.beat <= end + SAME for p in l.list]
+    let first = std.slice.partition_point(l.list.view_of()) { p => p.beat < from - SAME }
+    let last = std.slice.partition_point(l.list.view_of()) { p => p.beat <= end + SAME }
+    l.pick_run(first, last - first)
 }
 
 /// Draws the menu of the selected range: what to do with it, and the shapes with their length.

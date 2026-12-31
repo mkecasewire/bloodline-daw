@@ -1,0 +1,18 @@
+/// Decent Sampler files in the person's sample folders open as instruments.
+namespace app
+
+priv fn decent_file(m: Model, index: u64) -> bool {
+    let .Some(file) = m.sample_file(index) else { return false }
+    file.low.ends_with(".dspreset") || file.low.ends_with(".dslibrary")
+}
+
+priv fn decent_settings(mut m: Model, track: u32, id: u32, settings: multisample.DecentSettings) {
+    if settings.level is .Some(level) { let _ = m.song.set_device_param(id, catalog.SAMPLED_LEVEL, level) }
+    if settings.reverb is .Some(mix) {
+        let .Some(t) = m.song.track(track) else { return }
+        let at = t.effects.len()
+        if m.song.add_effect(track, catalog.REVERB, at) is .Some(effect) {
+            let _ = m.song.set_device_param(effect, catalog.REVERB_MIX.to_u32(), mix * 100.0)
+        }
+    }
+}

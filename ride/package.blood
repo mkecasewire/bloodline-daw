@@ -1,0 +1,6 @@
+/// Evens out the loudness of a voice, phrase by phrase, with lines of few points. Also builds `ride.wasm`.
+Package {
+    name: "ride"
+    caps: []
+    ffi: Ffi { symbols: ["ride_*"] }
+}

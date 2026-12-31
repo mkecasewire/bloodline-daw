@@ -6,12 +6,13 @@ priv const OPEN_SONG: u32 = 159
 priv const COPY_SONG: u32 = 160
 priv const RENAME_SONG: u32 = 161
 priv const DELETE_SONG: u32 = 162
+priv const TAKE_SONG: u32 = 269
 priv const BACK_UP: u32 = 197
 priv const SONGS_PER_PAGE: u64 = 6
 priv const MOST_SONG_NAME: u64 = 200
 
 @derive(std.Json)
-priv struct SongRow { id: u64, name: str, changed: str, seconds: f64, bytes: f64 }
+priv struct SongRow { id: u64, name: str, changed: str, seconds: f64, bytes: f64, search: SongSearch = SongSearch {} }
 
 @derive(std.Json)
 priv struct SongList { open: u64, rows: Vec<SongRow> }
@@ -24,7 +25,10 @@ priv enum Asking { Nothing, Name { id: u64 }, Delete { id: u64 } }
 pub struct Songs {
     list: Option<SongList> = .None
     pub field: ui.TextField = ui.TextField {}
+    filter: ui.TextField = ui.TextField {}
+    shown: Vec<u64> = []
     first: u64 = 0
+    taking: bool = false
     asking: Asking = .Nothing
     pub busy: bool = false
 }
@@ -32,6 +36,7 @@ pub struct Songs {
 /// Controls of the songs panel.
 pub enum SongAction {
     Show, Load { id: u64 }, Copy { id: u64 }, Rename { id: u64 }, Type { change: ui.FieldChange }, Save, Ask { id: u64 }, Delete, Cancel, Older, Newer, BackUp
+    Filter { change: ui.FieldChange }, Clear, Take { id: u64 }
 }
 
 /// Only sends one request at a time, and keeps the open song still until the host answers.
@@ -49,8 +54,23 @@ pub fn Model.on_songs(mut m: Model, move action: SongAction, mut cmds: ui.Cmds<M
     }
     let .Some(list) = m.songs.list else { return }
     let open = list.open
-    let count = list.rows.len()
+    let count = m.songs.shown.len()
     match move action {
+        .Filter { change } => {
+            let _ = m.songs.filter.apply_change(change)
+            m.songs.first = 0
+            m.songs.find()
+        }
+        .Clear => {
+            m.songs.filter.set("")
+            m.songs.first = 0
+            m.songs.find()
+        }
+        .Take { id } => if id != open {
+            if m.taking() { m.notice = stop_first("add tracks"); return }
+            m.songs.taking = true
+            m.ask_song(TAKE_SONG, id)
+        }
         .Older => if m.songs.first + SONGS_PER_PAGE < count { m.songs.first += SONGS_PER_PAGE; m.songs.asking = .Nothing }
         .Newer => if m.songs.first >= SONGS_PER_PAGE { m.songs.first -= SONGS_PER_PAGE; m.songs.asking = .Nothing }
         .Load { id } => {
@@ -88,22 +108,31 @@ priv fn song_name(text: str) -> bool {
     text.len() <= MOST_SONG_NAME && !text.trim().is_empty()
 }
 
+priv fn Songs.find(mut state: Songs) {
+    let .Some(list) = state.list else { return }
+    let words = [w.clone() for w in std.text.lower(state.filter.value).split(" ") if !w.is_empty()]
+    state.shown = [i for i in 0..list.rows.len() if list.rows[i].search.matches(list.rows[i].name, words)]
+    state.asking = .Nothing
+    if state.first >= state.shown.len() {
+        state.first = if state.shown.is_empty() { 0 } else { (state.shown.len() - 1) / SONGS_PER_PAGE * SONGS_PER_PAGE }
+    }
+}
+
 /// Reads the list from the host, the last changed song first. Ids must round trip through a host effect.
 pub fn Model.show_songs(mut m: Model, json: [u8]) -> bool {
     if !(m.menu is .Songs) { return false }
     m.stale = true
     m.songs.busy = false
-    m.songs.asking = .Nothing
+    m.songs.taking = false
     if json.len() > 8388608 { return false }
     let list = std.json.decode_bytes<SongList>(json) catch { std.json.Bad { .. } => return false }
     for row in list.rows {
+        if !(row.search.bpm >= 0.0 && row.search.bpm <= session.MAX_BPM) { return false }
         if row.id == 0 || row.id > 9007199254740991 || row.changed.len() > 256 { return false }
         if !(row.seconds >= 0.0 && row.seconds < 1.0e12 && row.bytes >= 0.0 && row.bytes < 1.0e15) { return false }
     }
-    if m.songs.first >= list.rows.len() {
-        m.songs.first = if list.rows.is_empty() { 0 } else { (list.rows.len() - 1) / SONGS_PER_PAGE * SONGS_PER_PAGE }
-    }
     m.songs.list = .Some(move list)
+    m.songs.find()
     true
 }
 
@@ -140,7 +169,7 @@ pub fn app_song_name(handle: u64, mut out: [u8]) -> u32 {
 }
 
 priv fn song_row(mut v: ui.View<Msg>, x: SongRow, open: bool, asking: Asking, field: ui.TextField) {
-    v.row_ix(x.id, ui.Box { w: .Fill, h: px(37.0), gap: 6.0, align: .Center }) { mut v =>
+    v.row_ix(x.id, ui.Box { w: .Fill, h: px(50.0), gap: 6.0, align: .Center }) { mut v =>
         if asking == (Asking.Name { id: x.id }) {
             let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(BUTTON_EDGE)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
             let spec = ui.FieldSpec { w: .Fill, h: px(26.0), style, font: .Some(ui.Font.sized(12.0, 0)) }
@@ -150,8 +179,10 @@ priv fn song_row(mut v: ui.View<Msg>, x: SongRow, open: bool, asking: Asking, fi
             button(mut v, "save", "Save name", if song_name(field.value) { .On } else { .Plain }, 84.0, 24.0, false, Msg.Song { action: .Save })
             return
         }
-        v.col("summary", ui.Box { w: .Fill, h: px(34.0) }) { mut v =>
+        song_picture(mut v, x.search)
+        v.col("summary", ui.Box { w: .Fill, h: px(48.0) }) { mut v =>
             label(mut v, "name", x.name, true)
+            label(mut v, "about", x.search.details(), false)
             let size = "${short_number(x.bytes / 1000000.0, if x.bytes < 10000000.0 { 1 } else { 0 })} MB"
             label(mut v, "details", "${if open { "Open now" } else { x.changed }}    ${clock_text(x.seconds, 0)}    ${size}", false)
         }
@@ -159,6 +190,9 @@ priv fn song_row(mut v: ui.View<Msg>, x: SongRow, open: bool, asking: Asking, fi
             button(mut v, "cancel", "Cancel", .Plain, 64.0, 24.0, false, Msg.Song { action: .Cancel })
             button(mut v, "delete", "Delete song", .On, 100.0, 24.0, false, Msg.Song { action: .Delete })
             return
+        }
+        if !open && !x.search.unreadable && x.search.tracks > 0 {
+            button(mut v, "take", "Take from this song…", .Plain, 142.0, 24.0, false, Msg.Song { action: .Take { id: x.id } })
         }
         if !open { button(mut v, "open", "Open", .Plain, 56.0, 24.0, false, Msg.Song { action: .Load { id: x.id } }) }
         button(mut v, "copy", "Copy", .Plain, 56.0, 24.0, false, Msg.Song { action: .Copy { id: x.id } })
@@ -170,17 +204,20 @@ priv fn song_row(mut v: ui.View<Msg>, x: SongRow, open: bool, asking: Asking, fi
 /// Draws the list of songs.
 pub fn draw_songs(mut v: ui.View<Msg>, m: Model) {
     let state = m.songs
-    panel(mut v, m, (m.w - 600.0) / 2.0, (m.h - 360.0) / 2.0, 600.0, 360.0) { mut v =>
+    panel(mut v, m, (m.w - 800.0) / 2.0, (m.h - 468.0) / 2.0, 800.0, 468.0) { mut v =>
         v.col("songs", ui.Box { w: .Fill, h: .Fill, gap: 5.0, pad: ui.Insets.all(14.0) }) { mut v =>
             label(mut v, "title", "Songs", true)
             let hint = if state.busy { "Working…" }
                 else if state.list.is_none() { "Reading the songs…" }
                 else if state.asking is .Delete { .. } { "Delete this song with its earlier versions? You cannot undo this." }
-                else { "Saved in this browser. Each song keeps its own earlier versions." }
+                else { "Search songs, tracks, clips, recordings, parts and words. Try bpm:120, key:Aminor or uses:piano." }
             label(mut v, "hint", hint, false)
             if state.list is .Some(list) && !state.busy {
+                song_search_field(mut v, state.filter)
                 if list.rows.is_empty() { label(mut v, "empty", "No saved songs yet.", false) }
-                for i in state.first..std.num.min(list.rows.len(), state.first + SONGS_PER_PAGE) {
+                else if state.shown.is_empty() { label(mut v, "none", "No songs match your search.", false) }
+                for at in state.first..std.num.min(state.shown.len(), state.first + SONGS_PER_PAGE) {
+                    let i = state.shown[at]
                     song_row(mut v, list.rows[i], list.rows[i].id == list.open, state.asking, state.field)
                 }
             }
@@ -189,7 +226,7 @@ pub fn draw_songs(mut v: ui.View<Msg>, m: Model) {
                 v.row("buttons", ui.Box { w: .Fill, h: px(26.0), gap: 8.0 }) { mut v =>
                     button(mut v, "new", "New project", .On, 100.0, 26.0, false, Msg.NewProject)
                     if state.first > 0 { button(mut v, "newer", "Newer", .Plain, 76.0, 26.0, false, Msg.Song { action: .Newer }) }
-                    if state.list is .Some(list) && state.first + SONGS_PER_PAGE < list.rows.len() {
+                    if state.first + SONGS_PER_PAGE < state.shown.len() {
                         button(mut v, "older", "Older", .Plain, 76.0, 26.0, false, Msg.Song { action: .Older })
                     }
                     button(mut v, "backup", "Back up all…", .Plain, 100.0, 26.0, false, Msg.Song { action: .BackUp })

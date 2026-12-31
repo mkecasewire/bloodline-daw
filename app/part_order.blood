@@ -1,0 +1,310 @@
+/// "Order of the parts…": the named parts of the song as blocks, to move, copy or leave out. The song changes only with
+/// Apply; until then its new order can be heard.
+namespace app
+
+@derive(Copy)
+pub enum OrderMsg {
+    Open
+    /// A click inside the panel.
+    Ignore
+    /// Chooses the block where listening begins.
+    Pick { key: u64 }
+    Step { key: u64, up: bool }
+    Copy { key: u64 }
+    LeaveOut { key: u64 }
+    /// Drags a block; `y` counts from its upper edge. With `copy` the block itself stays.
+    Drag { key: u64, y: f64, copy: bool, phase: Phase }
+    Scroll { down: bool }
+    /// Back to the order of the song.
+    Reset
+    /// Plays the song in the new order, or stops it.
+    Hear
+    Apply
+}
+
+/// The panel. It is open while it has parts.
+pub struct PartOrder {
+    /// The parts of the song as it is.
+    parts: Vec<session.SongPart> = []
+    /// How long each one is, in words.
+    lengths: Vec<str> = []
+    /// The blocks in their new order: what names one while it moves, and its place in `parts`.
+    blocks: Vec<(u64, u64)> = []
+    /// Names the next block.
+    next: u64 = 0
+    picked: u64 = 0
+    /// The first block in view.
+    top: u64 = 0
+    /// The block that is dragged, the gap between blocks where it would go, and whether it is copied.
+    held: Option<(u64, u64, bool)> = .None
+    /// The song holds the new order in a gesture that is always taken back.
+    trial: bool = false
+}
+
+priv const PART_ORDER_W: f64 = 420.0
+priv const ORDER_H: f64 = 424.0
+priv const BLOCKS: u64 = 10
+priv const BLOCK_H: f64 = 28.0
+priv const BLOCK_W: f64 = 254.0
+
+/// Whether the song holds an order that is only being tried.
+pub fn Model.trying_order(m: Model) -> bool { m.part_order.trial && m.menu is .PartOrder && m.song.in_gesture() }
+
+/// Takes an order that is being tried out of the song before anything else happens. True if the message only had to stop it.
+pub fn Model.end_order(mut m: Model, msg: Msg) -> bool {
+    if !m.part_order.trial || msg is .PartOrder { .. } | .Hover { .. } { return false }
+    quiet_order(mut m)
+    msg is .PlayStop | .Continue | .Stop
+}
+
+priv fn quiet_order(mut m: Model) {
+    if !m.part_order.trial { return }
+    m.part_order.trial = false
+    if m.song.in_gesture() { m.song.cancel() }
+    if m.clock.playing { stop(mut m, session.beats_to_seconds(m.marker, m.bpm())) }
+    m.stale = true
+}
+
+/// Closes the panel after Escape, a click outside and an edit of the parts.
+pub fn Model.check_order(mut m: Model) {
+    if m.part_order.parts.is_empty() { return }
+    if !m.trying_order() { quiet_order(mut m) }
+    if m.menu is .PartOrder {
+        if m.part_order.trial || m.song.song_parts() == m.part_order.parts { return }
+        m.menu = .None
+    }
+    m.part_order = PartOrder {}
+}
+
+/// Handles a message of the panel.
+pub fn Model.on_order(mut m: Model, msg: OrderMsg) {
+    if msg is .Open { open_order(mut m); return }
+    if m.part_order.parts.is_empty() { return }
+    // Every message closes the menu, so it opens again here.
+    m.menu = .PartOrder
+    m.stale = true
+    let was = m.part_order.blocks.clone()
+    match msg {
+        .Open | .Ignore => ()
+        .Pick { key } => m.part_order.picked = key
+        .Step { key, up } => if m.part_order.place(key) is .Some(i) {
+            if up && i > 0 { m.part_order.put(key, i - 1, false) }
+            if !up { m.part_order.put(key, i + 2, false) }
+        }
+        .Copy { key } => if m.part_order.place(key) is .Some(i) { m.part_order.put(key, i + 1, true) }
+        .LeaveOut { key } => if m.part_order.blocks.len() > 1 && m.part_order.place(key) is .Some(i) {
+            m.part_order.blocks.retain { x => x.0 != key }
+            m.part_order.picked = m.part_order.blocks[std.num.min(i, m.part_order.blocks.len() - 1)].0
+        }
+        .Drag { key, y, copy, phase } => m.part_order.drag(key, y, copy, phase)
+        .Scroll { down } => m.part_order.top = if down { m.part_order.top + BLOCKS } else { std.num.max(m.part_order.top, BLOCKS) - BLOCKS }
+        .Reset => {
+            m.part_order.blocks = [(i, i) for i in 0..m.part_order.parts.len()]
+            m.part_order.next = m.part_order.parts.len()
+            m.part_order.picked = 0
+        }
+        .Hear => { hear_order(mut m); return }
+        .Apply => { apply_order(mut m); return }
+    }
+    let count = m.part_order.blocks.len()
+    m.part_order.top = std.num.min(m.part_order.top, std.num.max(count, BLOCKS) - BLOCKS)
+    if m.part_order.blocks != was {
+        m.part_order.show_picked()
+        if m.part_order.trial { let _ = try_order(mut m) }
+    }
+}
+
+priv fn open_order(mut m: Model) {
+    if m.taking() { m.notice = stop_first("change the order of the parts"); return }
+    let parts = m.song.song_parts()
+    if parts.is_empty() { m.notice = "This song has no named parts yet. Shift+M names one at the start marker."; return }
+    let count = parts.len()
+    let lengths = [how_long(m, x) for x in parts]
+    m.part_order = PartOrder { parts, lengths, blocks: [(i, i) for i in 0..count], next: count }
+    m.menu = .PartOrder
+}
+
+priv fn PartOrder.place(x: PartOrder, key: u64) -> Option<u64> { x.blocks.find_index { b => b.0 == key } }
+
+priv fn PartOrder.order(x: PartOrder) -> Vec<u64> { [b.1 for b in x.blocks] }
+
+priv fn PartOrder.is_changed(x: PartOrder) -> bool { x.order() != [i for i in 0..x.parts.len()] }
+
+// Moves a block, or a copy of it, to the gap before the block that is now at `gap`.
+priv fn PartOrder.put(mut x: PartOrder, key: u64, gap: u64, copy: bool) {
+    let .Some(from) = x.place(key) else { return }
+    if copy && x.blocks.len() >= session.MAX_ORDER { return }
+    let block = x.blocks[from]
+    if copy {
+        block.0 = x.next
+        x.next += 1
+    }
+    let to = std.num.min(gap, x.blocks.len())
+    let out: Vec<(u64, u64)> = []
+    for i in 0..x.blocks.len() {
+        if i == to { out.push(block) }
+        if copy || i != from { out.push(x.blocks[i]) }
+    }
+    if to == x.blocks.len() { out.push(block) }
+    x.blocks = out
+    x.picked = block.0
+}
+
+priv fn PartOrder.show_picked(mut x: PartOrder) {
+    let i = x.place(x.picked) ?? 0
+    if i < x.top { x.top = i }
+    if i >= x.top + BLOCKS { x.top = i + 1 - BLOCKS }
+}
+
+priv fn PartOrder.drag(mut x: PartOrder, key: u64, y: f64, copy: bool, phase: Phase) {
+    let .Some(from) = x.place(key) else { return }
+    if phase is .Down { x.picked = key; x.held = .Some((key, from, false)); return }
+    let .Some((_, gap, copies)) = x.held else { return }
+    if phase is .Move {
+        // Within its own block it stays where it is.
+        let to = if y >= 0.0 && y < BLOCK_H { from } else { std.f64.clamp(from.to_f64() + std.f64.round(y / BLOCK_H), x.top.to_f64(), (x.top + BLOCKS).to_f64()).to_u64() }
+        x.held = .Some((key, std.num.min(to, x.blocks.len()), copy))
+        return
+    }
+    x.held = .None
+    if phase is .Up && gap != from { x.put(key, gap, copies) }
+}
+
+// Puts the new order into the song that plays. False, without a trial, if it does not fit.
+priv fn try_order(mut m: Model) -> bool {
+    let _ = m.song.restart()
+    let _ = m.song.set_loop_on(false)
+    if m.song.order_parts(m.part_order.order()) { return true }
+    quiet_order(mut m)
+    m.notice = TOO_LONG
+    false
+}
+
+priv const TOO_LONG: str = "The song would be over the limits of a project in this order."
+
+priv fn hear_order(mut m: Model) {
+    if m.part_order.trial { quiet_order(mut m); return }
+    if m.taking() { m.notice = stop_first("listen to the new order"); return }
+    m.song.begin()
+    m.part_order.trial = true
+    if !try_order(mut m) { return }
+    let at: f64 = 0.0
+    for (key, i) in m.part_order.blocks {
+        if key == m.part_order.picked { break }
+        at += m.part_order.parts[i].to - m.part_order.parts[i].from
+    }
+    let seconds = session.beats_to_seconds(at, m.bpm())
+    play(mut m, seconds)
+}
+
+priv fn apply_order(mut m: Model) {
+    quiet_order(mut m)
+    if !m.part_order.is_changed() { return }
+    let frozen = frozen_count(m)
+    if !m.song.order_parts(m.part_order.order()) { m.notice = TOO_LONG; return }
+    m.range = .None
+    m.menu = .None
+    m.notice = if frozen_count(m) < frozen { "The parts have their new order. Frozen tracks that this changed play live again." } else { "The parts have their new order." }
+}
+
+// Drawing
+
+priv fn how_long(m: Model, x: session.SongPart) -> str {
+    let bars = m.bars().bars(x.to) - m.bars().bars(x.from)
+    let whole = std.f64.round(bars)
+    if whole >= 1.0 && (bars - whole).abs() < 0.001 { return if whole == 1.0 { "1 bar" } else { "${whole.to_u64()} bars" } }
+    let beats = short_number(x.to - x.from, 2)
+    if beats == "1" { "1 beat" } else { "$beats beats" }
+}
+
+priv fn order(msg: OrderMsg) -> Msg { Msg.PartOrder { msg } }
+
+priv fn order_panel(mut v: ui.View<Msg>, m: Model) {
+    let x = m.part_order
+    if x.parts.is_empty() { return }
+    let count = x.blocks.len()
+    panel(mut v, m, std.f64.floor((m.w - PART_ORDER_W) / 2.0), std.f64.floor((m.h - ORDER_H) / 2.0), PART_ORDER_W, ORDER_H) { mut v =>
+        v.stack("dialog", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.rect("inside", ui.Box { w: .Fill, h: .Fill })
+            v.on_click(order(.Ignore))
+            v.decorative()
+            v.col("order", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), gap: 6.0 }) { mut v =>
+                line(mut v, "title", "Order of the parts", 14.0, ui.FACE_SEMIBOLD, TEXT)
+                whole_line(mut v, "help", "Drag a part to move it, or with Ctrl to copy it.", 11.0, 0, DIM_TEXT)
+                v.stack("blocks", ui.Box { w: .Fill, h: px(BLOCK_H * BLOCKS.to_f64() + 2.0) }) { mut v =>
+                    v.col("rows", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                        for i in x.top..std.num.min(count, x.top + BLOCKS) { order_block(mut v, m, i) }
+                    }
+                    if x.held is .Some((key, gap, _)) && x.place(key) != .Some(gap) {
+                        block(mut v, 0.0, BLOCK_H * (gap - std.num.min(gap, x.top)).to_f64(), BLOCK_W, 2.0, rgb(TEXT))
+                    }
+                }
+                v.row("pages", ui.Box { h: px(22.0), gap: 8.0, align: .Center }) { mut v =>
+                    line(mut v, "count", if count == 1 { "1 part" } else { "$count parts" }, 11.0, 0, DIM_TEXT)
+                    v.space()
+                    if count > BLOCKS {
+                        order_button(mut v, "up", "Earlier parts", 88.0, x.top > 0, .Scroll { down: false })
+                        order_button(mut v, "down", "Later parts", 88.0, x.top + BLOCKS < count, .Scroll { down: true })
+                    }
+                }
+                v.space()
+                v.row("bottom", ui.Box { h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
+                    button(mut v, "hear", if x.trial { "Stop listening" } else { "Listen" }, if x.trial { .On } else { .Plain }, 96.0, 26.0, false, order(.Hear))
+                    v.describe(0, "Plays the new order from the chosen part. The song stays as it is.")
+                    order_button(mut v, "reset", "Reset", 60.0, x.is_changed(), .Reset)
+                    v.space()
+                    button(mut v, "cancel", "Cancel", .Plain, 72.0, 26.0, false, Msg.Escape)
+                    button(mut v, "apply", "Apply", if x.is_changed() { .On } else { .Off }, 72.0, 26.0, false, order(.Apply))
+                    if !x.is_changed() { v.describe(ui.DISABLED, "") }
+                }
+            }
+        }
+    }
+}
+
+priv fn order_button(mut v: ui.View<Msg>, key: str, label: str, w: f64, usable: bool, msg: OrderMsg) {
+    button(mut v, key, label, if usable { .Plain } else { .Off }, w, 22.0, false, order(msg))
+    if !usable { v.describe(ui.DISABLED, "") }
+}
+
+priv fn order_block(mut v: ui.View<Msg>, m: Model, i: u64) {
+    let x = m.part_order
+    let (key, at) = x.blocks[i]
+    let part: view session.SongPart = x.parts[at]
+    let long: view str = x.lengths[at]
+    let most = 0.0
+    for p in x.parts { most = std.f64.max(most, p.to - p.from) }
+    let held = x.held is .Some((k, _, _)) && k == key
+    let hue = track_colour(part.colour)
+    let h = BLOCK_H - 3.0
+    v.row_at("block", key, ui.Box { h: px(BLOCK_H), gap: 6.0 }) { mut v =>
+        v.stack("part", ui.Box { w: px(BLOCK_W), h: px(h) }) { mut v =>
+            block(mut v, 0.0, 0.0, BLOCK_W, h, rgb(if key == x.picked { TEXT } else { BUTTON_EDGE }))
+            block(mut v, 1.0, 1.0, BLOCK_W - 2.0, h - 2.0, rgb(BUTTON))
+            block(mut v, 1.0, h - 5.0, std.f64.max(4.0, (BLOCK_W - 2.0) * (part.to - part.from) / most), 4.0, hue)
+            write(mut v, part.name, 8.0, 3.0, BLOCK_W - 90.0, 15.0, if held { DIM_TEXT } else { TEXT }, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+            write(mut v, long, BLOCK_W - 80.0, 4.0, 72.0, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right))
+            let clear = invisible(mut v)
+            v.button_box("press", "${part.name}, place ${i + 1}", .Fill, .Fill, clear, order(.Pick { key }))
+            v.describe(if key == x.picked { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "$long. Up and Down move it, Delete leaves it out.")
+            v.on_key(.Up, ui.Mods {}, order(.Step { key, up: true }))
+            v.on_key(.Down, ui.Mods {}, order(.Step { key, up: false }))
+            v.on_key(.Delete, ui.Mods {}, order(.LeaveOut { key }))
+            v.on_input(|move e| {
+                let copy = e.mods.ctrl || e.mods.cmd || e.mods.opt
+                let y = e.y.to_f64()
+                match e.kind {
+                    .Down { button: .Left, .. } => .Send(order(.Drag { key, y, copy, phase: .Down }))
+                    .Move if held => .Send(order(.Drag { key, y, copy, phase: .Move }))
+                    .Up { .. } if held => .Send(order(.Drag { key, y, copy, phase: .Up }))
+                    .Cancel if held => .Send(order(.Drag { key, y, copy, phase: .Cancel }))
+                    _ => .Pass
+                }
+            })
+        }
+        let font = ui.Font.aligned(11.0, 0, .Center)
+        value_button(mut v, "copy", "Copy ${part.name}, place ${i + 1}", "Copy", .Plain, 48.0, h, font, order(.Copy { key }))
+        value_button(mut v, "out", "Leave out ${part.name}, place ${i + 1}", "Leave out", if x.blocks.len() > 1 { .Plain } else { .Off }, 68.0, h, font, order(.LeaveOut { key }))
+        if x.blocks.len() < 2 { v.describe(ui.DISABLED, "") }
+    }
+}

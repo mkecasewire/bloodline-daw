@@ -58,3 +58,24 @@ test "a late recording comes to a step that was undone, and not to another kit c
     assert s.redo() && on_pads(s, id) == (first, first)
     assert !s.fill_pads(id, [0], 77, kit_one) && !s.fill_pads(99, [0], first, kit_one)
 }
+
+test "a late recording during an open gesture that deletes clips keeps history valid" {
+    let s = Session.new()
+    let drums = s.add_track("Drums") ?? 0
+    let audio = s.add_track("Audio") ?? 0
+    let id = s.set_instrument(drums, catalog.DRUMS) ?? 0
+    let tone = late_sample(mut s, "tone")
+    let late = late_sample(mut s, "late")
+    let a = s.add_clip(audio, tone, 0.0) ?? 0
+    let b = s.add_clip(audio, tone, 4.0) ?? 0
+    ask_kit(mut s, id, 1.0)
+    let before = s.project().to_owned()
+    assert s.rename_clip(b, "Last")
+    s.begin()
+    assert s.delete_clips([a, b])
+    assert s.fill_pads(id, [0], late, kit_one)
+    s.commit()
+    assert s.undo() && s.undo()
+    assert s.project().clips.len() == 2 && s.project().clips == before.clips
+}
+
