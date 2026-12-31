@@ -813,7 +813,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Copy tracks to another song with their words.** The parts, lyrics and chords come along, and in a song that has its own you tick
   which to use. A track you bring back from an earlier version joins its group again. Read more in [Swap tracks](sharing.md).
 - **Hear the ornaments of folk tunes and scores.** Grace notes, rolls, trills, mordents, turns, slides and tremolos are played when you
-  import sheet music or a tune in ABC notation, and one click leaves them out. [Paste a tune in ABC notation…](app) Read more in
+  import sheet music or a tune in ABC notation, also tremolos between two chords, and one click leaves them out. [Paste a tune in ABC notation…](app) Read more in
   [Open songs from other programs](import.md).
 - **Save crossfades and linked clips in a DAWproject.** They now go along to other programs, and are there again when you open the file.
   Read more in [Export](export.md).
@@ -839,6 +839,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Hear songs from other programs closer to how they were written.** Scores slow down at "rit." and "rall." and play
   the coda after the Fine, a Live clip in a cell still plays once and keeps its follow action, and Renoise loops go
   back and forth. See [Open songs from other programs](import.md).
+- **See and change what an import had to guess.** A REAPER project whose single notes bend without saying how far now offers
+  2 semitones instead of 48. An instrument says which root keys came from its recordings, and files that you open as one song can
+  have 3, 4 or 6 beats in a bar. Tracks from another song bring its key and tuning only with a tick. See [Open songs from other programs](import.md) and [Files and formats](files.md).
 - **Open a folder of single tracks as a song.** Drop the recordings of a band or a remix contest, then choose **Open
   as the tracks of one song** at the bottom. They get names, colours, groups and a grid in one step. [Open files as
   the tracks of one song…](app) See [Files and formats](files.md).
