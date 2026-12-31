@@ -231,6 +231,11 @@ pub fn Model.launched(m: Model) -> bool { m.launch.playing.view_of().any({ p => 
 /// The engine's report on the launcher; empty while all tracks follow the song. False changes nothing.
 pub fn Model.set_playing(mut m: Model, values: [f64]) -> bool {
     if values.len() % PLAYING_SIZE != 0 || values.len() / PLAYING_SIZE > session.MAX_TRACKS || values.any({ x => !x.is_finite() }) { return false }
+    for i in 0..values.len() / PLAYING_SIZE {
+        // A track, then what it plays and what comes, are ids.
+        if values[i * PLAYING_SIZE] < 0.0 { return false }
+        for k in [0u64, 1, 4] { if values[i * PLAYING_SIZE + k] > 4294967295.0 { return false } }
+    }
     let had = m.launched()
     m.launch.playing = [Playing {
         track: values[i * PLAYING_SIZE], now: values[i * PLAYING_SIZE + 1], progress: std.f64.clamp(values[i * PLAYING_SIZE + 2], 0.0, 1.0)

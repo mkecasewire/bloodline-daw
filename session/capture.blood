@@ -40,7 +40,6 @@ pub fn Session.add_played(mut s: Session, track: u32, played: [notes.Note]) -> O
     let t = s.track(track)?
     if t.kind != TRACK || t.instrument.is_none() || played.is_empty() { return .None }
     let name = t.name.clone()
-    let bpm = s.p.bpm.clone()
     let (from, to) = (MAX_BEATS, 0.0f64)
     let xs: Vec<notes.Note> = []
     for n in played {

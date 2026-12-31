@@ -92,3 +92,10 @@ test "a row that brought its tempo starts as a whole, and what was changed since
     r.key(0, SPACE_KEY)
     assert launches(mut r) == "1 $row 0 0, 0 ${cell_id(r, 1, 0)} 0 0, 0 ${ids[1]} 0 0, 2 ${track_id(r, 2)} 0 0"
 }
+
+test "a report with numbers that are no ids is refused, also when the song then stops" {
+    let (r, ids) = three_cells()
+    for bad in [[-1.0f64, 1.0, 0.0, 0.0, 0.0, 0.0], [1.0e12, 1.0, 0.0, 0.0, 0.0, 0.0], [1.0, 1.0e12, 0.0, 0.0, 0.0, 0.0]] { assert !r.m.set_playing(bad) }
+    r.key(0, SPACE_KEY)
+    assert r.m.launch.waiting.len() == ids.len()
+}
