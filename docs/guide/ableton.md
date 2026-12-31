@@ -129,10 +129,16 @@ all of them.
 If one chain only passes the sound on, as for a parallel compressor, the track stays one track where that sounds the same.
 Each other chain becomes a return, and the send of the track is its level.
 
+On a top-level group or a return, a parallel effect rack can use one return per chain and another for their sum.
+The filters and plugins stay in their chains. The effects after the rack and the original mixer sit on the sum.
+The input and chain faders are down because their sends take the sound before the fader. Change the send to the
+sum to turn a chain up or down. A rack on Main first gathers the tracks in a group and includes existing returns
+when their routing allows it.
+
 - Chains that are switched off, passed over by the chain selector, or that no note reaches stay out. The list after the
   import names them.
-- Racks with several chains on groups, returns and Main stay as they are if sends cannot replace them. Our effects for
-  their chains stay out, and their plugins are kept, switched off.
+- A rack on a group inside another group, a rack that switches on and off, or a Main rack with returns that also feed
+  other returns can stay unsplit. The list names these racks. Their parallel effects stay out and their plugins stay off.
 - Racks inside racks are taken apart four deep, and up to 256 tracks, groups and returns in all.
 
 ## Plugins

@@ -21,6 +21,9 @@ struct Rebuild {
     // Pads that no longer cut each other off.
     uncut: u64 = 0
     sends: Vec<str> = []
+    buses: Vec<str> = []
+    unsplit: Vec<str> = []
+    bus_sends: u64 = 0
     silent: Vec<str> = []
     unplayed: Vec<str> = []
     full: Vec<str> = []
@@ -34,13 +37,11 @@ pub fn Set.unpack_racks(mut s: Set, most: u64) {
     for i in 0..s.groups.len() { b.tidy_strip(mut s.groups[i]) }
     for i in 0..s.returns.len() { b.tidy_strip(mut s.returns[i]) }
     b.tidy_strip(mut s.main)
-    for i in 0..s.groups.len() {
-        if rack_at(s.groups[i].devices) is .Some(at) && is_light(s.groups[i], at) {
-            let x = std.mem.replace(mut s.groups[i], Strip {})
-            b.to_sends(mut s, mut x, at)
-            s.groups[i] = x
-        }
-    }
+    // A send without a matching return must not come alive when the first return is added.
+    let old = s.returns.len()
+    for t in mut s.tracks { t.strip.sends.truncate(old); t.strip.send_moves.truncate(old) }
+    for x in mut s.groups { x.sends.truncate(old); x.send_moves.truncate(old) }
+    for x in mut s.returns { x.sends.truncate(old); x.send_moves.truncate(old) }
     let splits = [0u32 for _ in s.tracks]
     let i: u64 = 0
     while i < s.tracks.len() {
@@ -49,13 +50,31 @@ pub fn Set.unpack_racks(mut s: Set, most: u64) {
             while splits.len() < s.tracks.len() { splits.push(splits[i]) }
         } else { i += 1 }
     }
+    // Do this after the track splits so their new returns also pass through the rack on Main.
+    for t in s.tracks { b.bus_sends += connections(t.strip) }
+    for x in s.groups { b.bus_sends += connections(x) }
+    for x in s.returns { b.bus_sends += connections(x) }
+    let returns = s.returns.len()
+    for k in 0..s.groups.len() {
+        let x = std.mem.replace(mut s.groups[k], Strip {})
+        b.bus(mut s, mut x, 0)
+        s.groups[k] = x
+    }
+    for k in 0..returns {
+        let x = std.mem.replace(mut s.returns[k], Strip {})
+        b.bus(mut s, mut x, 0)
+        s.returns[k] = x
+    }
+    b.gather(mut s)
     for (names, before, after) in [
+        (b.buses, "Parallel chains on buses became returns that feed a common mixer: ", ".")
         (b.groups, "Racks with chains side by side became groups with a track for each chain: ", ".")
         (b.drums, "Drum racks became groups, with a track for each pad that has effects, or a second kit for more than 16 pads: ", ".")
         (b.sends, "Racks with chains beside the plain sound became sends to returns: ", ".")
     ] { if !names.is_empty() { s.changed.push("$before${some(names)}$after") } }
     if b.uncut > 0 { s.left_out.push("${count(b.uncut, "pad")} of drum racks cut off by a pad that is on another track now.") }
     for (names, before, after) in [
+        (b.unsplit, "Racks whose routing or switches the song cannot reproduce: ", ".")
         (b.silent, "Chains of racks that are switched off: ", ".")
         (b.unplayed, "Chains of racks that no note reaches: ", ".")
         (b.full, "Racks or chains of them, because the song is full: ", ".")
@@ -176,6 +195,143 @@ fn Rebuild.to_sends(mut b: Rebuild, mut s: Set, mut x: Strip, at: u64) -> bool {
         b.room -= 1
     }
     true
+}
+
+// Returns in a saved song cannot belong to a group. Use a return for the sum too. Before-fader sends
+// let a strip pass its sound on without also playing it straight to Main. The engine aligns the inputs
+// of each bus, including a plugin that reports a delay on just one path.
+priv fn feed_bus(mut x: Strip, to: u64, level: f64, moves: [Point]) {
+    while x.sends.len() <= to { x.sends.push(0.0) }
+    x.sends[to] = level
+    if moves.is_empty() { return }
+    while x.send_moves.len() <= to { x.send_moves.push([]) }
+    x.send_moves[to] = moves.to_vec()
+}
+
+priv fn balance_bus(mut x: Strip, pan: f64, moves: [Point]) {
+    if pan == 0.0 && moves.is_empty() { return }
+    let p = Param { name: "Balance", value: pan, moves: moves.to_vec() }
+    x.devices.push(Device { kind: "StereoGain", name: "Balance", on: true, params: [move p], chains: [] })
+}
+
+priv fn Set.add_bus(mut s: Set, move x: Strip) {
+    while s.sends_before.len() < s.returns.len() { s.sends_before.push(false) }
+    s.sends_before.push(true)
+    s.returns.push(move x)
+}
+
+// One input at unity into each chain. Its gain belongs *after* its effects, as do the filters that
+// divide a signal into bands if the rack puts them there. Leave these in the order of the set.
+priv fn Rebuild.bus(mut b: Rebuild, mut s: Set, mut x: Strip, depth: u32) {
+    let .Some(at) = rack_at(x.devices) else { return }
+    let name = "${rack_name(x.devices[at])} on ${x.name}"
+    if x.group.is_some() || depth >= MAX_SPLITS || x.devices[at].kind != "AudioEffectGroupDevice" ||
+        !x.devices[at].switches.is_empty() || x.devices[at].chains.view_of().any({ c => c.mute }) {
+        b.unsplit.push(name)
+        return
+    }
+    let n = x.devices[at].chains.len()
+    if b.room < n + 1 || b.bus_sends + 2 * n > 1024 {
+        if is_light(x, at) && b.bus_sends + n - 1 <= 1024 && b.to_sends(mut s, mut x, at) {
+            b.bus_sends += n - 1
+            return
+        }
+        b.full.push(name)
+        return
+    }
+    let rack = x.devices.remove(at) ?? return
+    b.buses.push(name)
+    b.room -= n + 1
+    b.bus_sends += 2 * n
+    let first = s.returns.len()
+    let sum = first + n
+    let place = std.num.max(s.last_place(), x.place) + 1
+    let input = Strip {
+        name: "${x.name} input", colour: x.colour, place: x.place, solo: x.solo, mute: x.mute && x.switches.is_empty()
+        devices: x.devices.slice(0, at), macros: x.macros.clone(), gain: 0.0
+    }
+    for i in 0..n {
+        let c: view Chain = rack.chains[i]
+        feed_bus(mut input, first + i, 1.0, [])
+        let branch = Strip {
+            place: place + i, name: "${x.name}: ${if c.name.is_empty() { "Chain" } else { c.name }}", colour: x.colour
+            devices: c.devices.clone(), macros: x.macros.clone(), gain: 0.0
+        }
+        write_out(mut branch.devices, false)
+        balance_bus(mut branch, c.pan, c.position)
+        feed_bus(mut branch, sum, c.gain, c.volume)
+        s.add_bus(move branch)
+    }
+    x.devices = x.devices.slice(at, x.devices.len())
+    x.place = place + n
+    x.solo = false
+    let output = std.mem.replace(mut x, Strip {})
+    x = move input
+    s.add_bus(move output)
+    b.bus(mut s, mut x, depth + 1)
+    for i in first..sum {
+        let branch = std.mem.replace(mut s.returns[i], Strip {})
+        b.bus(mut s, mut branch, depth + 1)
+        s.returns[i] = branch
+    }
+}
+
+// Main has no sends. Gather the top-level tracks into one group before its rack. If there are also
+// returns, feed the group and those returns to one more input, without changing any existing send.
+priv fn Rebuild.gather(mut b: Rebuild, mut s: Set) {
+    let .Some(at) = rack_at(s.main.devices) else { return }
+    let name = "${rack_name(s.main.devices[at])} on Main"
+    let count = s.returns.len()
+    if s.main.devices[at].kind != "AudioEffectGroupDevice" || !s.main.devices[at].switches.is_empty() ||
+        s.main.devices[at].chains.view_of().any({ c => c.mute }) ||
+        s.returns.view_of().any({ x => (x.gain != 0.0 || !x.volume.is_empty()) && (!x.switches.is_empty() || connections(x) != 0) }) {
+        b.unsplit.push(name)
+        return
+    }
+    let extra: u64 = if count == 0 { 1 } else { 2 }
+    let n = s.main.devices[at].chains.len()
+    if b.room < n + 1 + extra || b.bus_sends + 2 * n + count + 1 > 1024 {
+        b.full.push(name)
+        return
+    }
+    b.room -= extra
+    let group = s.groups.len()
+    s.move_down(0, 1)
+    for t in mut s.tracks { if t.strip.group.is_none() { t.strip.group = .Some(group) } }
+    for g in mut s.groups { if g.group.is_none() { g.group = .Some(group) } }
+    let input = Strip { place: 1, name: "Main", devices: s.main.devices.slice(0, at + 1), macros: s.main.macros.clone() }
+    s.main.devices = s.main.devices.slice(at + 1, s.main.devices.len())
+    if count == 0 {
+        b.bus(mut s, mut input, 0)
+        s.groups.push(move input)
+        return
+    }
+    let all = Strip { place: 1, name: "All tracks", gain: 0.0 }
+    feed_bus(mut all, count, 1.0, [])
+    s.groups.push(move all)
+    for x in mut s.returns {
+        if x.gain == 0.0 && x.volume.is_empty() { continue }
+        let pan = std.mem.replace(mut x.position, [])
+        let volume = std.mem.replace(mut x.volume, [])
+        let balance = std.mem.replace(mut x.pan, 0.0)
+        let level = std.mem.replace(mut x.gain, 0.0)
+        balance_bus(mut x, balance, pan)
+        feed_bus(mut x, count, level, volume)
+    }
+    b.bus_sends += count + 1
+    input.place = s.last_place() + 1
+    s.add_bus(move input)
+    let placed = std.mem.replace(mut s.returns[count], Strip {})
+    b.bus(mut s, mut placed, 0)
+    s.returns[count] = placed
+}
+
+priv fn connections(x: Strip) -> u64 {
+    let n: u64 = 0
+    for i in 0..x.sends.len() {
+        if x.sends[i] > 0.0 || i < x.send_moves.len() && !x.send_moves[i].is_empty() { n += 1 }
+    }
+    n
 }
 
 fn Set.last_place(s: Set) -> u64 {
