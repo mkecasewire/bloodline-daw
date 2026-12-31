@@ -9,7 +9,7 @@ priv fn note_words(hz: f64, held: bool) -> Vec<f64> {
         for h in 1..5u64 { x += std.f64.sin(std.f64.TAU * std.f64.fract(hz * h.to_f64() * t)) / h.to_f64() }
         (0.3 * x * (if held { std.f64.min(1.0, 20.0 * (1.0 - t)) } else { std.f64.exp(-6.0 * t) })).to_f32()
     } for i in 0..24_000u64]
-    try { resynth.take_apart(24_000.0, sound, [])?.words() } catch { _ => [] }
+    try { resynth.take_apart(24_000.0, sound, [])?.words() } catch { resynth.ToneFault.Short | resynth.ToneFault.Unpitched | resynth.ToneFault.Uneven | resynth.ToneFault.Moving => [] }
 }
 
 priv fn Rig.tones_menu(mut r: Rig) {
@@ -90,7 +90,8 @@ test "the panel says what does not fit, and the Sampler plays the recording inst
 
 test "a stretch of selected time is the note that is taken" {
     let r = trimmed()
-    let c = r.m.song.project().clips[1].clone()
+    let id = second(r)
+    let c = [x.clone() for x in r.m.song.project().clips if x.id == id][0].clone()
     r.m.picked = []
     r.m.range = .Some(Range { from: c.start + 0.5, to: c.start + 1.0, tracks: [c.track] })
     r.m.on_note_tones(.Open)
