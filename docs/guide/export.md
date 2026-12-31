@@ -126,8 +126,9 @@ The set contains the arrangement, notes, recordings, groups, returns, mix levels
 tempo and time signature changes, and named parts. A track with both notes and recordings becomes two tracks.
 
 **Also as sound** adds a muted recording for each track with notes. To hear it, mute its original and turn the recording on.
-Otherwise choose instruments in Live. Bloodline leaves out devices, plugins, their automation, launcher cells and note
-expression. Curves become straight lines between points. If a recording is missing, restore it before exporting.
+Otherwise choose instruments in Live. Bloodline leaves out devices, plugins, their automation, launcher cells, modulation and
+pressure. Bends are written into the single notes, because only the instrument in Live says how far a wheel goes; they need an instrument
+that bends single notes by 48 semitones, as Live's do unless you change it. Curves become straight lines between points. If a recording is missing, restore it before exporting.
 
 Check the mix in Live. The set leaves out clip level lines and crossfades, so a clip you turned down with its
 level line may play louder. Volume and pan automation lanes carry over, but motions you set with
@@ -324,6 +325,8 @@ Choose **DAWproject** in the export dialog to save a `.dawproject` archive that 
 - Tick **Also as sound** to render each instrument track to a 32-bit float recording that sits beside its notes on a second, muted track. Tick **Replace notes** to put that recording in place of the notes instead.
 - The recording goes on until its effects have died away. The second track has the same automation of volume, pan and sends.
 - Frozen tracks use their frozen sound. Clips that follow the tempo or change pitch are written as they sound.
+- DAWproject has no effects side by side, so a track with a **Split** goes along as sound: a second track plays its recording, and the
+  track itself is beside it, muted. A Split on a group, a return or **Main** stays out, and the message names it.
 - Bloodline writes one track at a time with progress, so large songs stay within memory. Click **Stop** to cancel.
 - Anything that cannot be taken along (such as controls set with **Move by itself**, missing recordings, outdated frozen tracks, or unrendered instruments) is named in the message when the export finishes.
 

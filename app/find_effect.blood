@@ -1,0 +1,77 @@
+/// The field in the menu of effects: typing lists the effects of all groups, own chains and plugins with these letters.
+namespace app;
+
+pub const FIND_EFFECT_H: f64 = 28.0
+priv const FOUND_W: f64 = 300.0
+
+/// Whether something is typed in the menu of effects.
+pub fn Model.finds_effects(m: Model) -> bool { m.menu is .AddEffect && !m.grouped.find.value.trim().is_empty() }
+
+/// What has every typed word in its name, those that begin with the text first and then those where each word begins one. The group
+/// of an entry says where it comes from.
+pub fn Model.effects_found(m: Model) -> Vec<Entry> {
+    let text = std.text.lower(m.grouped.find.value.trim())
+    let words = [w.clone() for w in text.split(" ") if !w.is_empty()]
+    let ranked: Vec<(u64, Entry)> = []
+    for e in entries(m) { if rank_of(e.label, text, words) is .Some(r) { ranked.push((r, Entry { group: if e.group.is_empty() { "" } else { group_label(m.prefs.lang, e.group) }, ..e.clone() })) } }
+    // A chain does not go into a branch of a Split.
+    if m.dock is .Some(d) && d.into == 0 {
+        for s in m.own.book.sounds {
+            if !s.chain { continue }
+            if rank_of(s.name, text, words) is .Some(r) { ranked.push((r, Entry { group: "My chain", label: s.name.clone(), keys: "", why: "", on: false, msg: .MySound { msg: .Use { id: s.id, here: false } } })) }
+        }
+    }
+    for x in m.vst.known {
+        if x.instrument { continue }
+        if rank_of(x.name, text, words) is .Some(r) { ranked.push((r, Entry { group: if x.vendor.is_empty() { "Plugin" } else { x.vendor.clone() }, label: x.name.clone(), keys: "", why: "", on: false, msg: .Plugin { msg: .Add { id: x.id.clone() } } })) }
+    }
+    ranked.sort_by { a, b => a.0.cmp(b.0) }
+    [x.1.clone() for x in ranked]
+}
+
+priv fn rank_of(name: str, text: str, words: [str]) -> Option<u64> {
+    let low = std.text.lower(name)
+    if !words.all({ w => low.contains(w) }) { return .None }
+    .Some(if low.starts_with(text) { 0 } else if words.all({ w => " $low".contains(" $w") }) { 1 } else { 2 })
+}
+
+/// What Enter does in the field.
+pub fn Model.chosen_effect(m: Model) -> Option<Msg> {
+    if !m.finds_effects() { return .None }
+    let found = m.effects_found()
+    let at = m.grouped.line ?? 0
+    if at >= found.len() { return .None }
+    if found[at].why.is_empty() { .Some(found[at].msg.clone()) } else { .Some(Msg.Grouped { msg: .Why { text: found[at].why.clone() } }) }
+}
+
+/// Draws the field above the lines of the menu.
+pub fn find_effect_field(mut v: ui.View<Msg>, m: Model, w: f64) {
+    v.col("find", ui.Box { w: px(w), h: px(FIND_EFFECT_H), pad: ui.Insets.all(2.0) }) { mut v =>
+        let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(7.0, 0.0) })
+        let spec = ui.FieldSpec { h: px(FIND_EFFECT_H - 4.0), style, font: .Some(ui.Font.sized(11.0, 0)) }
+        v.text_field("text", "Find an effect, chain or plugin", m.grouped.find, spec, |move change| Msg.Grouped { msg: .Typed { change } })
+        v.on_key(.Enter, ui.Mods {}, Msg.Grouped { msg: .Choose })
+        v.on_key(.Escape, ui.Mods {}, Msg.Escape)
+        v.on_key(.Down, ui.Mods {}, Msg.Grouped { msg: .Step { by: 1 } })
+        v.on_key(.Up, ui.Mods {}, Msg.Grouped { msg: .Step { by: -1 } })
+    }
+}
+
+/// Draws the field and what it finds in the place of the menu.
+pub fn draw_effects_found(mut v: ui.View<Msg>, m: Model) {
+    let found = m.effects_found()
+    let at = std.num.min(m.grouped.line ?? 0, std.u64.saturating_sub(found.len(), 1))
+    let (x, y, _, _) = menu_place(m, .Effects)
+    // As tall as the menu, so that the field stays where it is.
+    let rows = menu_lines(entries(m)).len()
+    let h = FIND_EFFECT_H + ITEM_H * rows.to_f64()
+    let first = std.u64.saturating_sub(at + 1, rows)
+    over_all(mut v, m) { mut v => box_at(mut v, m, "place", x, y, FOUND_W, h) { mut v =>
+        find_effect_field(mut v, m, FOUND_W)
+        if found.is_empty() { v.stack("none", ui.Box { w: px(FOUND_W), h: px(ITEM_H) }) { mut v => write(mut v, "Nothing has this in its name.", 10.0, 6.0, FOUND_W - 20.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) } }
+        for i in first..std.num.min(found.len(), first + rows) { v.col_ix(i, ui.Box {}) { mut v =>
+            let e = found[i].clone()
+            draw_entry(mut v, m, Entry { keys: e.group.clone(), on: i == at, ..e }, FOUND_W)
+        } }
+    } }
+}

@@ -81,7 +81,7 @@ test "a key group that nobody has touched is in tune and follows the keys" {
     assert [(x.tune, x.key_track) for x in z] == [(0.0, 100.0), (0.0, 100.0), (0.0, 0.0)] && z[0].root == 36.0 && z[1].root == 54.0
     // The sixth filter in the list is the first high one.
     assert z[2].filter is .Some(f) && f.kind == .High1
-    assert std.text.join([x.name.clone() for x in p.left_out], "|") == "root keys (lowest key used instead)"
+    assert std.text.join([x.name.clone() for x in p.left_out], "|") == NO_ROOT && [x.root_guessed for x in z] == [true, false, true]
 }
 
 test "settings of the program count also when they follow its pads or key groups" {
@@ -114,5 +114,15 @@ test "damaged and other files are refused, and strange numbers do no harm" {
             for z in p.instrument.zones { push_zone(mut words, z, 48000.0, .None) }
             assert valid_zones(words, p.instrument.recordings.len())
         }
+    }
+}
+
+test "an LFO that stands as in a pad without a sound is not named" {
+    // The MPC software writes such a level by itself, also into pads that nobody has touched.
+    let rest = "<LfoVolume>0.203125</LfoVolume>"
+    for (own, named) in [(rest.clone(), false), ("<LfoVolume>0.3</LfoVolume>", true), ("$rest<LfoPitch>0.1</LfoPitch>", true)] {
+        let body = "${mpc_pad(1, "<OneShot>True</OneShot>$own", ["<SampleName>kick</SampleName>"])}${mpc_pad(2, rest, ["<SampleName></SampleName>"])}"
+        let .Ok(p) = read_mpc("Pack/Kit.xpm", mpc_file("Drum", "", body), MPC_FILES) else { assert false; return }
+        assert p.left_out.view_of().any({ x => x.name.contains("LFO") }) == named
     }
 }

@@ -291,7 +291,7 @@ priv fn place_reaper(mut m: Model, mut x: ReaperImport, ids: [u32]) -> bool {
     lost.append_move(std.mem.replace(mut report.left_out, []))
     report.left_out = lost
     let tracks = [t.id for t in m.song.project().tracks]
-    m.song.keep_import(x.name, report.lines(tracks))
+    m.keep_import(x.name, report.lines(tracks))
     m.fit()
     true
 }
