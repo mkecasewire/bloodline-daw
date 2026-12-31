@@ -111,7 +111,8 @@ pub fn Encoder.write(mut e: Encoder, left: [f32], right: [f32]) -> bool {
 /// Encodes what is left. False if that was done before.
 pub fn Encoder.finish(mut e: Encoder) -> bool {
     if e.done { return false }
-    let frames = (e.taken + ENCODER_DELAY + DECODER_DELAY + 1151) / 1152
+    // Some programs do not take a file of one or two frames for an MP3.
+    let frames = std.num.max(3, (e.taken + ENCODER_DELAY + DECODER_DELAY + 1151) / 1152)
     // The part of the last granule that nothing was written to is still silent.
     while e.frames < frames { e.granule() }
     e.done = true
@@ -323,7 +324,7 @@ priv fn Encoder.frame(mut e: Encoder) {
     while own + e.spare - main.bytes.len() > most_spare { main.bytes.push(0) }
 
     let head = Bits {}
-    e.shape.put_head(mut head, longer, middle_side)
+    e.shape.put_head(mut head, longer, if middle_side { 2 } else { 0 })
     e.shape.put_side(mut head, e.spare, coded)
     let start = e.out.len()
     e.out.append_copy(head.bytes)

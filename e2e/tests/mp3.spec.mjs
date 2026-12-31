@@ -1,8 +1,8 @@
 import { expect, test, visit } from './page.mjs'
 
-// The error lies this many dB below the sound at 192 kbit/s. The noise fills everything up to 20 kHz, so little can be hidden
+// The error lies at least this many dB below the sound at 192 kbit/s. Measured in Chromium: 79, 5.2 and 25.3. The noise fills everything up to 20 kHz, so little can be hidden
 // in it, and an encoder does well to spend its bits where they are heard.
-const LEAST = { tone: 45, noise: 4, drums: 14 }
+const LEAST = { tone: 60, noise: 4.5, drums: 22 }
 
 test('the browser finds a tone, noise and drums in their place in MP3 files of every rate', async ({ page }) => {
   test.slow()

@@ -4,6 +4,7 @@ namespace mp3
 
 // Where a table begins in the two lists below. One with `side` values for each of
 // two lines keeps the pair (x, y) at `side * x + y`.
+@derive(Copy)
 priv struct Codes { from: u64, side: u64 }
 
 /// The table that the standard calls by this number, 1 to 31, or 32 and 33 for the two of four lines at once.
