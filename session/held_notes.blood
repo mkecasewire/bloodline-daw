@@ -1,0 +1,43 @@
+/// A clip that is cut inside a held note: a note is heard only in the clip in which it starts, so the part after the cut gets the
+/// rest of it as a note of its own.
+namespace session
+
+// A rest shorter than this, in beats, is a note that reaches a little over the line, and not one that should be heard again.
+priv const HELD_REST: f64 = 0.25
+
+// Gives the rest of each held note to the new clips that begin inside a clip of `before`. A linked clip keeps the notes it shares, and
+// a note that plays by chance stays whole. Nothing changes if the project has no room for more notes.
+priv fn hold_over(mut s: Session, before: Project) {
+    let known = clip_places(before)
+    let cut = s.p.clone()
+    for i in 0..s.p.clips.len() {
+        let c = s.p.clips[i].clone()
+        if known.contains(c.id) || c.link.is_some() { continue }
+        let .Some(k) = list_index(s.lists, c.sample) else { continue }
+        let .Some(j) = before.clips.view_of().find_index({ b => b.track == c.track && b.sample == c.sample && b.start < c.start
+            && c.offset < b.offset + b.dur && (c.start - b.start - (c.offset - b.offset)).abs() < TOUCH }) else { continue }
+        let first = before.clips[j].offset
+        let rests: Vec<notes.Note> = []
+        let xs: Vec<notes.Note> = []
+        for n in s.lists[k].notes.clone() {
+            let gone = c.offset - n.start
+            let rest = n.length - gone
+            if n.start < first || gone <= 0.0 || rest < HELD_REST || n.mute || n.chance < 1.0 || n.group != 0 { xs.push(n); continue }
+            let curve = if s.curves_of(n) is .Some(x) {
+                let after = NoteCurves { bend: rest_of(x.bend, gone), brightness: rest_of(x.brightness, gone), pressure: rest_of(x.pressure, gone) }
+                s.keep_curves(after) ?? 0
+            } else { 0 }
+            xs.push(notes.Note { length: gone, ..n })
+            rests.push(notes.Note { start: c.offset, length: rest, curve, ..n })
+        }
+        if rests.is_empty() { continue }
+        xs.append_move(rests)
+        let .Some(clean) = tidy(xs) else { continue }
+        s.p.clips[i].sample = add_list(mut s, move clean, s.lists[k].wheels.clone())
+    }
+    if !notes_fit(s.lists, s.p) || !curves_fit(s.curves, s.lists, s.p) { s.p = cut }
+}
+
+priv fn rest_of(xs: [Point], gone: f64) -> Vec<Point> {
+    [Point { beat: std.f64.max(0.0, x.beat), ..x } for x in later(tail(xs, gone), -gone)]
+}

@@ -50,7 +50,7 @@ selection are grey.
 - **Delete** leaves a gap. Later music stays in time.
 - **Split** cuts selected clips at the start marker. Select the clips first, then click
   the ruler to set the marker inside them. Both pieces stay selected. With a time selection,
-  Split cuts at both ends of the range.
+  Split cuts at both ends of the range. A held note goes on in the piece after the cut.
 - **Edit › Join** puts two continuous pieces of the same file back together. They must
   touch on one track, have matching gain, both be [muted](words.md#mute) or neither, and have no fades where they meet.
 - **Edit › Rename** changes the selected clip's name. **Select all clips** in the menu of an empty place, or **Ctrl+A**, selects the
