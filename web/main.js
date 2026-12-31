@@ -5135,10 +5135,10 @@ async function exportAbleton(withSound) {
       module: await WebAssembly.compile(await loadEngine()), rate: audio.sampleRate(), plan, saved, sample, signal,
     })
     const progress = (p) => sendExportState(1, p, -200, -200, 0, 'Packing Live set…')
-    const { name, blob } = await abletonArchive({ saved: apart, sample, render, signal, progress })
+    const { name, note, blob } = await abletonArchive({ saved: apart, sample, render, signal, progress })
     signal.throwIfAborted()
     download(blob, name)
-    sendExportState(2, 1, -200, -200, blob.size, 'Saved the Live set and its recordings.')
+    sendExportState(2, 1, -200, -200, blob.size, `Saved the Live set and its recordings.${note}`)
   } catch (error) {
     if (signal.aborted) sendExportState(0, 0, -200, -200, 0, 'Export stopped.')
     else sendExportState(3, 0, -200, -200, 0, error.message || 'Could not export the Live set.')

@@ -505,7 +505,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 ## Set the tempo and work with video
 
 - **Let bar 1 be where the music begins.** After a pickup or a count, right-click the ruler and call that bar 1. The bars
-  before it are 0 and -1, and nothing moves. The time of a video can begin at 10:00:00:00 too. [Call this bar 1](app) See
+  before it are 0 and -1, and nothing moves. Sheet music begins there, and REAPER, Ableton Live, DAWproject and MIDI files
+  say where it is. The time of a video can begin at 10:00:00:00 too. [Call this bar 1](app) See
   [Time and tempo](time.md).
 - **Put a voice over music at the right tempo.** The tempo that a clip or a file names is used as it is, and what is
   sung before the first bar stays. [Voice over other music…](app) See [Change and repair recordings](repair.md).
