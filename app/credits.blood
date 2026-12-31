@@ -1,0 +1,53 @@
+/// Who wrote, played and sang the song. `web/credits.js` shows the panel and makes the credit sheet.
+namespace app
+
+priv const OPEN_CREDITS: u32 = 383
+
+@derive(std.Json)
+priv struct CreditsView {
+    title: str
+    credits: session.Credits
+    /// The tracks that play something, and the recordings in use.
+    tracks: Vec<str>
+    samples: Vec<str>
+}
+
+/// The credits of the song, and what of the song can fill them in.
+fn Model.credits_text(m: Model) -> str {
+    let p = m.song.project()
+    let (playing, used): (Vec<u32>, Vec<u32>) = ([], [])
+    for c in p.clips { playing.push(c.track); used.push(c.sample) }
+    for c in p.cells { if c.clip is .Some(x) { playing.push(c.track); used.push(x.sample) } }
+    for t in p.tracks { if t.instrument is .Some(d) { for id in d.samples { used.push(id) } } }
+    let (tracks, samples): (Vec<str>, Vec<str>) = ([], [])
+    for t in p.tracks { if t.kind == session.TRACK && playing.contains(t.id) && !tracks.contains(t.name) { tracks.push(t.name.clone()) } }
+    for x in m.song.samples() { if used.contains(x.id) && !samples.contains(x.name) { samples.push(x.name.clone()) } }
+    std.json.encode(CreditsView { title: if p.name == "Untitled" { "" } else { p.name.clone() }, credits: m.song.credits(), tracks, samples })
+}
+
+/// Writes the credits as JSON and returns the bytes needed.
+@export("app_credits")
+pub fn app_credits(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    give(s.model.credits_text(), mut out)
+}
+
+/// Replaces the credits with those in the JSON, as one undo step. False if they cannot be read or are too many.
+@export("app_credits_set")
+pub fn app_credits_set(handle: u64, json: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let new = std.json.decode_bytes<session.Credits>(json) catch { std.json.Bad { .. } => return false }
+    let ok = s.model.song.set_credits(new)
+    s.model.stale = true
+    ok
+}
+
+/// Takes the credits out of a song that is about to be saved for others, unless they may stay. True if there were any.
+@export("app_credits_leave")
+pub fn app_credits_leave(handle: u64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.song.leave_credits()
+}
