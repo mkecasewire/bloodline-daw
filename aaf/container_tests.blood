@@ -206,6 +206,6 @@ test "damaged containers never stop the reader" (seed: u64) {
             let at = (x >> 4) % data.len()
             data[at] = ((x >> 12) & 255).to_u8()
         }
-        let _ = box_refusal(data)
+        assert !box_refusal(data).is_empty()
     }
 }
