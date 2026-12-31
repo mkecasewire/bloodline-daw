@@ -8,7 +8,8 @@ const SHORTEST_MS = 150
  * Sends the notes of MIDI keyboards and computer keys to one track.
  *
  * `play(track, pitch, velocity, on)` makes the sound. `wheels(track, bend, modulation, pressure)` sets bend (−1 to 1),
- * modulation and the pressure of the held keys (0 to 1) for the whole track. `onNote({ type, pitch, velocity, time, track, source })` hears
+ * modulation and the pressure of the held keys (0 to 1) for the whole track. `pedal(track, value)` tells an instrument about the sustain
+ * pedal (0 to 1), which holds the notes here. `onNote({ type, pitch, velocity, time, track, source })` hears
  * every key, with its time in seconds on the audio clock of `context`; `type` is `on` or `off`, and `onHeard` hears the same of
  * every note that this plays. While keys repeat they go to `repeat.key` in place of `play`, with the same words, and whoever plays them
  * tells what is heard. `repeat.step(beats)` and `repeat.press(pitch, pressure)` say how fast and how hard. A pitch held
@@ -19,7 +20,7 @@ const SHORTEST_MS = 150
  * and `report(text)` about problems. `taken(deviceId, data)` says that a press is not a note but for a control.
  * Create it before the UI host, so that a key that is a note never becomes a shortcut.
  */
-export function createLivePlay({ context, play, repeat, wheels, express = () => {}, onNote, onHeard = () => {}, onWheels, onFinger = () => {}, onKeys, onDevices, onGone = () => {}, report, taken }) {
+export function createLivePlay({ context, play, repeat, wheels, express = () => {}, pedal = () => {}, onNote, onHeard = () => {}, onWheels, onFinger = () => {}, onKeys, onDevices, onGone = () => {}, report, taken }) {
   let track = 0
   // Whether its instrument bends each note on its own. For the others the wheels do what all fingers have in common.
   let separate = false
@@ -71,6 +72,7 @@ export function createLivePlay({ context, play, repeat, wheels, express = () => 
   }
 
   function control({ type, value, time, deviceId }) {
+    if (type === 'sustain' && track) pedal(track, value)
     const wheel = { pitchBend: bend, modulation, pressure }[type]
     // The pads play their pressure as loudness then.
     if (!track || !wheel || (step && type === 'pressure')) return

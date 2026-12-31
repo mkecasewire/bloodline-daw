@@ -118,12 +118,13 @@ priv fn draw_play(mut v: ui.View<Msg>, m: Model, x: LivePlay, h: f64) {
     let small = ui.Font.sized(11.0, 0)
     if sounds != 0 { write(mut v, "C${x.octave}, loudness ${(x.velocity * 100.0 + 0.5).to_u32()}%", PLAY_W - 126.0, 14.0, 110.0, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right)) }
     write(mut v, "Z and X change the octave, C and V the loudness. Esc ends playing.", 16.0, PIANO_Y + KEY_H + 6.0, PLAY_W - 32.0, 14.0, DIM_TEXT, small)
-    draw_repeat(mut v, x.repeat)
     if x.midi {
         let names = if x.names.is_empty() { "No MIDI keyboard is connected." } else { "MIDI: ${std.text.join(x.names, ", ")}" }
         write(mut v, names, 16.0, h - 30.0, PLAY_W - 248.0, 14.0, TEXT, small)
         draw_fingers(mut v, m, REPEAT_Y + 30.0)
     }
+    // Text that is painted after a row of buttons does not show.
+    draw_repeat(mut v, x.repeat)
     if sounds == 0 {
         let pad = ui.Insets { left: PLAY_W.to_f32() - 96.0, top: 9.0, right: 0.0, bottom: 0.0 }
         v.stack("sound", ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
