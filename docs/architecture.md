@@ -1470,8 +1470,13 @@ main track, and the settings of one effect in it. Which track and effect it show
 ranges come from `catalog`, so a new kind of effect appears without new code; a few have a drawing of their
 own, which repeats the formula of `fx/equaliser.blood`.
 
+The pictures of the other effects are in `app/effect_pictures.blood`. What they show comes from `fx/pictures.blood`, which runs an effect on
+a short sound or uses its formulas, so `app` depends on `fx` for these functions only. Its tests hold them to what the effects do.
+Handles go through `write_setting`, like the sliders.
+
 `app/moving_meter.blood` draws the meter at the right of every built-in effect from the last 90 reports; whatever else lies beside
-the settings must leave it `moving_meter_w()`. `app/effect_meters.blood` draws what the open effect does and matches its level. The difference in loudness counts only once three
+the settings must leave it `moving_meter_w()`. A picture comes first, and the meter stands beside it where there is room.
+`app/effect_meters.blood` shows the levels of the open effect and matches its level. The difference in loudness counts only once three
 seconds were heard with the settings as they are, so that an old sound never sets a new level.
 
 The instrument tab (`app/instrument.blood`) targets the same track before its effects. It shares the setting

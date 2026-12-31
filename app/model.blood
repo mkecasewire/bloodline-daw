@@ -106,6 +106,8 @@ pub enum Grab {
     Device { id: u32 }
     Setting { id: u32, index: u32, strip: bool }
     Band { id: u32, band: u64 }
+    /// A handle in the picture of an effect.
+    PictureHandle { id: u32, index: u32 }
     Pattern { id: u32, ways: bool }
     Steps
     NotePattern

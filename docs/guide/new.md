@@ -18,6 +18,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Let a drummer play through your song.** It plays along the named parts, quieter in the verse and open in the chorus, with fills in
   between. Choose from 14 styles, let the kick follow the bass, and ask for another try of one part or all of it. Everything is
   ordinary notes. [Drummer…](app) Read more in [Ideas, drummer and drum steps](ideas.md).
+- **See what each effect does.** A picture beside the settings shows the echoes of a delay, the tail of a reverb, the wave after a
+  saturator and more, and changes while you drag. Compressor, gate, limiter and de-esser have handles to drag. Read more in
+  [Mixing](mixing.md).
 - **See and shape how clips blend.** The waves of a crossfade are as loud as they sound. Below the tracks you see how long it is, can
   type another length and choose its curve: equal loudness, straight or quick. Drag the line of any fade up or down to bend it.
   Blended clips now stay blended when the tempo changes. Read more in [The arrangement](arrangement.md).
