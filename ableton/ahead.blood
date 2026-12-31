@@ -1,0 +1,238 @@
+/// The long lists of a set, its notes and the points of its curves, read in pieces before the track or clip that holds them.
+/// What reads the track finds them ready, and reads the short ones itself.
+namespace ableton
+
+// About a millisecond of notes or points.
+priv const PIECE: u64 = 1000
+// A list with fewer events is read together with the rest.
+priv const LONG: u64 = 200
+
+// The points of an envelope from `from` on, as far as they were read.
+struct Course {
+    events: u32
+    from: f64
+    // The next event, 0 at the end.
+    next: u32
+    made: Vec<Point> = []
+    last: Option<Point> = .None
+    bend: Option<Bend> = .None
+    // The first point is the value at `from`, worked out from the two around it.
+    paired: bool = false
+    // Nothing lies after `from`: the only point holds the last value.
+    held: bool = false
+    done: bool = false
+}
+
+// The notes of a clip. They are read, moved by their groove, and sorted: in runs of `PIECE` notes, then two runs at a time.
+struct Taking {
+    clip: u32
+    place: Place
+    groove: Option<u64>
+    // As many notes as the set may still have, and whether there were more.
+    room: u64
+    more: bool = false
+    keys: Vec<u32>
+    key: f64 = 0.0
+    next: u32 = 0
+    notes: Vec<NoteEvent> = []
+    // How many are in runs, how long those are, and the notes of two runs each as far as they were joined.
+    sorted: u64 = 0
+    run: u64 = PIECE
+    joined: Vec<NoteEvent> = []
+    left: u64 = 0
+    right: u64 = 0
+    ready: bool = false
+}
+
+// What was read ahead for the next track or clip.
+struct Ahead { courses: Vec<Course> = [], taking: Option<Taking> = .None }
+
+fn Reader.new_course(r: Reader, events: u32, from: f64) -> Course {
+    Course { events, from, next: if events == 0 { 0 } else { r.doc.first(events) } }
+}
+
+// Reads up to `count` events. True at the end.
+fn Reader.go_course(r: Reader, mut c: Course, count: u64) -> bool {
+    let left = count
+    while c.next != 0 {
+        // Two more than a set may have, so that it shows that there are too many.
+        if left == 0 || c.made.len() > MAX_POINTS + 1 { return left != 0 }
+        left -= 1
+        let node = c.next
+        c.next = r.doc.next(node)
+        let .Some(time) = r.doc.amount(node, "Time") else { continue }
+        let .Some(raw) = setting(r.doc.attr(node, "Value")) else { continue }
+        let p = Point { time, value: std.f64.clamp(raw, -1000000000.0, 1000000000.0) }
+        if time > FAR || (c.last is .Some(b) && time < b.time) { continue }
+        let way: Vec<Point> = []
+        let whole = 0.0f64
+        if c.last is .Some(b) && c.bend is .Some(x) && time > b.time && p.value != b.value {
+            x.split(b, p, 0.0, 1.0, 0, mut way)
+            whole = x.as_ours() ?? 0.0
+            // Bending takes about ten times as long as a straight line.
+            left = std.u64.saturating_sub(left, 9)
+        }
+        let (at, pieces) = (c.made.len(), way.len())
+        way.push(p)
+        c.bend = r.bend(node)
+        for q in way {
+            let before = c.last
+            c.last = .Some(q)
+            if q.time < c.from { continue }
+            if c.made.is_empty() && q.time > c.from && before is .Some(b) {
+                c.paired = true
+                c.made.push(Point { time: c.from, value: b.value + (q.value - b.value) * ((c.from - b.time) / (q.time - b.time)) })
+            }
+            c.made.push(q)
+        }
+        if whole != 0.0 && at > 0 { c.made[at - 1].bend = whole; c.made[at - 1].pieces = pieces.to_u32() }
+    }
+    if c.made.is_empty() && c.last is .Some(b) {
+        c.held = true
+        c.made.push(Point { time: c.from, value: b.value })
+    }
+    true
+}
+
+// The points of a list of events: those read ahead, or read now.
+fn Reader.course_at(r: Reader, events: u32, from: f64) -> Course {
+    for c in r.ahead.courses { if c.done && c.events == events && c.from == from { return c.clone() } }
+    let c = r.new_course(events, from)
+    let _ = r.go_course(mut c, std.u64.MAX)
+    c
+}
+
+fn Reader.new_taking(r: Reader, clip: u32, place: Place) -> Taking {
+    let keys = r.doc.all(r.doc.find(clip, "Notes/KeyTracks"), "KeyTrack")
+    keys.reverse()
+    Taking { clip, place, groove: r.groove_of(clip), room: MAX_NOTES - r.notes_read, keys }
+}
+
+// Does about as much as reading `PIECE` notes. True when all notes are there in order.
+fn Reader.go_taking(r: Reader, mut t: Taking) -> bool {
+    if t.ready { return true }
+    // Notes without a length take time as well.
+    let left = PIECE
+    while left > 0 && !t.more && (t.next != 0 || !t.keys.is_empty()) {
+        left -= 1
+        if t.next == 0 {
+            let .Some(k) = t.keys.try_pop() else { break }
+            t.key = r.key_of(k)
+            let list = r.doc.child(k, "Notes")
+            if list != 0 { t.next = r.doc.first(list) }
+            continue
+        }
+        let node = t.next
+        t.next = r.doc.next(node)
+        if !r.doc.is(node, "MidiNoteEvent") { continue }
+        let n = r.note_event(node, t.key)
+        if !(n.length > 0.0) || n.length > FAR || n.start.abs() > FAR { continue }
+        if t.notes.len() == t.room { t.more = true; break }
+        if t.groove is .Some(g) { r.with_groove(g, t.place, mut n) }
+        t.notes.push(n)
+    }
+    if left < PIECE { return false }
+    t.sort()
+    t.ready
+}
+
+// Equal starts stay in the order of the file.
+fn Taking.sort(mut t: Taking) {
+    let count = t.notes.len()
+    if t.sorted < count {
+        let end = std.num.min(t.sorted + PIECE, count)
+        std.slice.sort_by(mut t.notes[t.sorted..end]) { a, b => if a.start < b.start { .Less } else if a.start > b.start { .Greater } else { .Equal } }
+        t.sorted = end
+        return
+    }
+    if t.run >= count {
+        t.ready = true
+        return
+    }
+    if t.joined.is_empty() { t.joined.reserve(count) }
+    for _ in 0..4 * PIECE {
+        let at = t.joined.len()
+        if at == count {
+            std.mem.swap(mut t.notes, mut t.joined)
+            t.joined.clear()
+            t.run *= 2
+            return
+        }
+        let base = at / (2 * t.run) * (2 * t.run)
+        let middle = std.num.min(base + t.run, count)
+        let end = std.num.min(middle + t.run, count)
+        if at == base { t.left = base; t.right = middle }
+        if t.left < middle && (t.right == end || t.notes[t.left].start <= t.notes[t.right].start) {
+            t.joined.push(t.notes[t.left])
+            t.left += 1
+        } else {
+            t.joined.push(t.notes[t.right])
+            t.right += 1
+        }
+    }
+}
+
+// The notes of a clip: those read ahead, or read now.
+fn Reader.take_notes(mut r: Reader, clip: u32, place: Place) -> Taking {
+    if std.mem.replace(mut r.ahead.taking, .None) is .Some(t) && t.ready && t.clip == clip { return t }
+    let t = r.new_taking(clip, place)
+    while !r.go_taking(mut t) {}
+    t
+}
+
+// Whether an element holds enough to be read in pieces.
+priv fn Reader.long(r: Reader, node: u32) -> bool {
+    let next = r.doc.next(node)
+    next == 0 || (next - node).to_u64() > LONG
+}
+
+// Notes the curves of a track that are long.
+fn Reader.plan_track(mut r: Reader, node: u32) {
+    for e in r.doc.all(r.doc.find(node, "AutomationEnvelopes/Envelopes"), "AutomationEnvelope") {
+        if r.long(e) { r.ahead.courses.push(r.new_course(r.events(e), 0.0)) }
+    }
+}
+
+// Notes what is long in a clip of a track.
+fn Reader.plan_clip(mut r: Reader, part: Part) {
+    r.ahead = Ahead {}
+    let (clip, place): (u32, Option<Place>) = match part {
+        .Audio(_) => return
+        .Notes(c) | .Moves(c) => {
+            if !r.long(c) { return }
+            (c, r.place(c))
+        }
+        .Slot(s) => {
+            let held = if r.long(s) { r.doc.find(s, "ClipSlot/Value") } else { 0 }
+            if held == 0 || r.doc.first(held) == 0 { return }
+            (r.doc.first(held), r.held_place(r.doc.first(held)))
+        }
+    }
+    let .Some(p) = place else { return }
+    if r.doc.is(clip, "MidiClip") && r.note_clips < MAX_CLIPS { r.ahead.taking = .Some(r.new_taking(clip, p)) }
+    for e in r.doc.all(r.doc.find(clip, "Envelopes/Envelopes"), "ClipEnvelope") {
+        if r.long(e) { r.ahead.courses.push(r.new_course(r.events(e), first_beat(r.runs(e, p).1 ?? p))) }
+    }
+}
+
+// Reads the next piece of what was planned. False when nothing is left.
+fn Reader.read_ahead(mut r: Reader) -> bool {
+    if std.mem.replace(mut r.ahead.taking, .None) is .Some(t) {
+        let left = !t.ready
+        if left { let _ = r.go_taking(mut t) }
+        r.ahead.taking = .Some(t)
+        if left { return true }
+    }
+    let held: u64 = 0
+    for i in 0..r.ahead.courses.len() {
+        held += r.ahead.courses[i].made.len()
+        if r.ahead.courses[i].done { continue }
+        // Curves that nothing uses here must not fill the memory.
+        if held > 2 * MAX_POINTS { return false }
+        let c = std.mem.replace(mut r.ahead.courses[i], Course { events: 0, from: 0.0, next: 0 })
+        c.done = r.go_course(mut c, PIECE)
+        r.ahead.courses[i] = c
+        return true
+    }
+    false
+}
