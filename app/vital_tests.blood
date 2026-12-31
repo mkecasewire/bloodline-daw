@@ -41,6 +41,37 @@ test "a sound made for Vital brings its two loudest oscillators, filter, envelop
     assert !s.left_out.any({ x => x.contains("chorus") || x.starts_with("table") })
 }
 
+test "a silent oscillator of a sound for Vital comes in if a connection of ours opens it" {
+    let osc = "\"osc_1_on\":1,\"osc_1_level\":0,\"osc_2_on\":1,\"osc_2_level\":0,\"env_2_attack\":1,\"modulation_7_amount\":0.7"
+    // Six others come first in the file, and their two envelopes would take both places that ours has beside the first.
+    let others = "\"modulation_1_amount\":0.1,\"modulation_2_amount\":0.1,\"modulation_3_amount\":0.1,\"modulation_4_amount\":0.1,\"modulation_5_amount\":0.1,\"modulation_6_amount\":0.1"
+    let one = "{\"source\":\"env_3\",\"destination\":\"osc_1_tune\"},{\"source\":\"env_4\",\"destination\":\"osc_1_tune\"},"
+    let level = "{\"source\":\"env_2\",\"destination\":\"osc_1_level\"}"
+    let s = vital_said(vital_file("Swell", "$osc,$others", "$one$one$one$level"))
+    assert s.came == "1 oscillator, 1 table, 4 connections" && s.at(catalog.WT_LEVEL) == 0.0 && s.at(catalog.WT_ATTACK_2) == 1.0
+    assert s.at(catalog.WT_SOURCE) == 1.0 && s.at(catalog.WT_DESTINATION) == catalog.WT_LEVEL.to_f64()
+    // Open, it is as loud as one that stands at that level.
+    let still = vital_said(vital_file("Still", "\"osc_1_on\":1,\"osc_1_level\":0.7", ""))
+    assert vital_near(s.at(catalog.WT_AMOUNT), still.at(catalog.WT_LEVEL)) && still.at(catalog.WT_LEVEL) > 0.3
+    // The velocity opens it too, by a setting of its own.
+    let hard = vital_said(vital_file("Hard", "\"osc_1_on\":1,\"osc_1_level\":0,\"modulation_1_amount\":0.7", "{\"source\":\"velocity\",\"destination\":\"osc_1_level\"}"))
+    assert hard.at(catalog.WT_LEVEL) == still.at(catalog.WT_LEVEL) && hard.at(catalog.WT_VELOCITY) == 1.0
+    // One that nothing opens stays out, and so does one that is switched off.
+    for (on, more) in [(1u32, "\"modulation_1_amount\":-0.7"), (1, "\"modulation_1_amount\":0.7,\"modulation_1_bypass\":1"), (0, "\"modulation_1_amount\":0.7"), (1, "\"modulation_2_amount\":0.7")] {
+        assert vital_said(vital_file("Off", "\"osc_1_on\":$on,\"osc_1_level\":0,$more", level)).left_out == ["this sound: none of its oscillators is on"]
+    }
+    // Beside one that is heard there is no such connection, and the list says so.
+    let two = vital_said(vital_file("Two", "\"osc_1_on\":1,\"osc_1_level\":0,\"osc_2_on\":1,\"osc_2_level\":0.5,\"modulation_1_amount\":0.7", level))
+    assert two.came == "1 oscillator, 1 table, 0 connections" && two.left_out.contains("oscillator 1, which starts silent") && two.left_out.contains("env 2 to osc 1 level")
+    let r = Rig.empty()
+    let (sound, waves) = vital_sound([], std.bytes.of_str(vital_file("Swell", "$osc,$others", "$one$one$one$level")))
+    assert r.m.open_vital(std.bytes.of_str("[${std.json.encode(sound)}]"), waves, -1.0, -1.0)
+    r.redraw()
+    r.press_button("Import")
+    let p = r.m.song.project()
+    assert p.tracks.len() == 1 && p.tracks[0].instrument is .Some(d) && d.params[catalog.WT_DESTINATION.to_u64()] == catalog.WT_LEVEL.to_f64()
+}
+
 test "a table without drawn waves is named, and one of ours takes its place" {
     let s = vital_said("{\"settings\":{\"osc_1_on\":1,\"osc_1_level\":0.5,\"wavetables\":[{\"name\":\"Grain\",\"groups\":[{\"components\":[{\"type\":\"Audio File Source\"}]}]}]}}")
     assert s.at(catalog.WT_TABLE_A) == 0.0 && s.tables == [0] && s.came == "1 oscillator, 0 tables, 0 connections"

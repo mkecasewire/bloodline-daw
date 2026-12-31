@@ -49,6 +49,11 @@ export function connectFolders({ picker, enqueue, show, status, decode, loading,
           if (tracker) return await openTracker(tracker.file)
         }
         if (await openWhole?.()) return
+        // A single Live clip goes where it was dropped, and brings the names of its recordings.
+        if (!folder && files.length === 1 && files[0].kind === 'clip') {
+          progress('')
+          return await openLiveSet(files[0].file, undefined, point)
+        }
         // A dropped project folder of Live: its sets are right inside, and it brings their audio. Sets further down come with sounds.
         const sets = folder && point ? files.filter((f) => f.kind === 'live' && f.path.split('/').length === 2) : []
         if (sets.length) {
@@ -84,7 +89,7 @@ export function connectFolders({ picker, enqueue, show, status, decode, loading,
           else if (!folder && kind === 'score') scores.push(item)
           else if (!folder && kind === 'lyrics') lyrics.push(item)
           else {
-            const reason = /\.rpp$/i.test(path) ? 'a REAPER project' : { live: 'a Live set', audacity: 'an Audacity project', lmms: 'an LMMS project', project: 'a project', midi: 'a MIDI file', score: 'sheet music', preset: 'a Live preset', vital: 'a sound made for Vital', guitarpro: 'a Guitar Pro file', tracker: 'a tracker module', lyrics: 'a lyrics file' }[kind] || 'not audio or video'
+            const reason = /\.rpp$/i.test(path) ? 'a REAPER project' : { live: 'a Live set', clip: 'a Live clip. Drop it alone', audacity: 'an Audacity project', lmms: 'an LMMS project', project: 'a project', midi: 'a MIDI file', score: 'sheet music', preset: 'a Live preset', vital: 'a sound made for Vital', guitarpro: 'a Guitar Pro file', tracker: 'a tracker module', lyrics: 'a lyrics file' }[kind] || 'not audio or video'
             messages.push(`${path} was skipped: ${reason}.`)
           }
         }

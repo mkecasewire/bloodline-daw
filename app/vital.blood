@@ -28,7 +28,8 @@ pub enum VitalMsg { Choose, Page { page: u64 }, Build }
 
 // Turning a sound into settings
 
-priv struct VitalVoice { s: vital.Sound, d: session.Device, lost: Vec<str> = [], tables: Vec<u32> = [], waves: Vec<f32> = [] }
+// `opener` is the connection that raises the only oscillator from silence, and `gain` what our level is for a full one of theirs.
+priv struct VitalVoice { s: vital.Sound, d: session.Device, opener: Option<u64> = .None, gain: f64 = 0.0, lost: Vec<str> = [], tables: Vec<u32> = [], waves: Vec<f32> = [] }
 
 fn VitalVoice.get(v: VitalVoice, name: str, other: f64) -> f64 { v.s.value(name, other) }
 
@@ -119,7 +120,8 @@ fn VitalVoice.filter(mut v: VitalVoice, used: [u64]) -> Option<u64> {
 }
 
 // Where a connection goes on ours, and by how much a whole turn there differs from theirs.
-fn VitalVoice.target(v: VitalVoice, to: str, used: [u64], filter: Option<u64>) -> Option<(u32, f64)> {
+fn VitalVoice.target(v: VitalVoice, c: VitalLink, used: [u64], filter: Option<u64>) -> Option<(u32, f64)> {
+    let to = c.to
     for i in 0..used.len() {
         let at = 4 * i.to_u32()
         let osc = "osc_${used[i]}"
@@ -127,7 +129,11 @@ fn VitalVoice.target(v: VitalVoice, to: str, used: [u64], filter: Option<u64>) -
         // 96 semitones there, 48 here.
         if to == "${osc}_transpose" { return .Some((catalog.WT_TUNE_A + at, 2.0)) }
         if to == "${osc}_tune" { return .Some((catalog.WT_TUNE_A + at, 200.0 / 4800.0)) }
-        if used.len() == 1 && to == "${osc}_level" { return .Some((catalog.WT_LEVEL, 1.0)) }
+        if used.len() == 1 && to == "${osc}_level" {
+            // Theirs moves the square root of what is heard, ours what is heard.
+            let (low, high) = v.reach(c, used[i])
+            return .Some((catalog.WT_LEVEL, (high * high - low * low) * v.gain / c.amount))
+        }
         if used.len() == 1 && to == "${osc}_pan" { return .Some((catalog.WT_TO_PAN, 1.0)) }
     }
     if filter is .Some(n) {
@@ -177,24 +183,67 @@ fn VitalVoice.lfo(mut v: VitalVoice, theirs: u64, ours: u32) {
     v.lose(points != 3, "drawn shape of LFO $theirs: ours is a sine")
 }
 
+// A connection that does something, `at` its place in the file.
+priv struct VitalLink { at: u64, from: str, to: str, amount: f64, bipolar: bool }
+
+fn VitalVoice.link(v: VitalVoice, at: u64) -> Option<VitalLink> {
+    let (from, to) = (v.s.connections[at].from.clone(), v.s.connections[at].to.clone())
+    let one = "modulation_${at + 1}"
+    let amount = std.f64.clamp(v.get("${one}_amount", 0.0), -1.0, 1.0)
+    if from.is_empty() || to.is_empty() || amount == 0.0 || v.is_on("${one}_bypass") || !v.is_heard(to) { return .None }
+    .Some(VitalLink { at, from, to, amount, bipolar: v.is_on("${one}_bipolar") })
+}
+
+fn VitalVoice.level(v: VitalVoice, osc: u64) -> f64 { std.f64.clamp(v.get("osc_${osc}_level", 0.7071), 0.0, 1.0) }
+
+// The levels of an oscillator while the source of a connection to it is at its lowest and at its highest.
+fn VitalVoice.reach(v: VitalVoice, c: VitalLink, osc: u64) -> (f64, f64) {
+    let low = v.level(osc) - (if c.bipolar { 0.5 * c.amount } else { 0.0 })
+    (std.f64.clamp(low, 0.0, 1.0), std.f64.clamp(low + c.amount, 0.0, 1.0))
+}
+
+// Ours goes round as long as the note lasts. One that runs once, stands still or follows the keys would be something else.
+fn VitalVoice.goes_round(v: VitalVoice, lfo: u64) -> bool {
+    let sync = v.get("lfo_${lfo}_sync", 1.0)
+    v.get("lfo_${lfo}_sync_type", 0.0) < 1.5 && sync < 3.5 && (sync < 0.5 || v.get("lfo_${lfo}_tempo", 7.0) >= 0.5)
+}
+
+// The silent oscillator that a connection of ours makes loudest, how loud, and the connection.
+fn VitalVoice.opened(v: VitalVoice) -> Option<(u64, f64, u64)> {
+    let best: Option<(u64, f64, u64)> = .None
+    for i in 0..v.s.connections.len() {
+        let .Some(c) = v.link(i) else { continue }
+        let known = c.from == "velocity" || (if numbered(c.from, "env") is .Some(n) { n <= 6 } else { false }) || (if numbered(c.from, "lfo") is .Some(n) { v.goes_round(n) } else { false })
+        if !known { continue }
+        for n in 1..=3u64 {
+            if c.to != "osc_${n}_level" || !v.is_on("osc_${n}_on") || v.level(n) > 0.0 { continue }
+            let (low, high) = v.reach(c, n)
+            let most = std.f64.max(low, high)
+            if most > (if best is .Some(b) { b.1 } else { 0.0 }) { best = .Some((n, most, i)) }
+        }
+    }
+    best
+}
+
 // Takes over as many connections as there is room for, and returns their number.
 fn VitalVoice.connect(mut v: VitalVoice, used: [u64], filter: Option<u64>) -> u32 {
     let envelopes: Vec<u64> = []
     let lfos: Vec<u64> = []
     let slot: u32 = 0
-    for i in 0..v.s.connections.len() {
-        let (from, to) = (v.s.connections[i].from.clone(), v.s.connections[i].to.clone())
-        let one = "modulation_${i + 1}"
-        let amount = std.f64.clamp(v.get("${one}_amount", 0.0), -1.0, 1.0)
-        if from.is_empty() || to.is_empty() || amount == 0.0 || v.is_on("${one}_bypass") || !v.is_heard(to) { continue }
+    // Without the one that opens a silent oscillator nothing is heard, so it is the first to get a place.
+    let order: Vec<u64> = []
+    if v.opener is .Some(i) { order.push(i) }
+    for i in 0..v.s.connections.len() { if v.opener != .Some(i) { order.push(i) } }
+    for i in order {
+        let .Some(c) = v.link(i) else { continue }
+        let (from, to, amount) = (c.from.clone(), c.to.clone(), c.amount)
         if from == "velocity" && amount > 0.0 && (to == "volume" || [n for n in used if to == "osc_${n}_level"].len() > 0) {
             v.put(catalog.WT_VELOCITY, std.f64.max(v.d.params[catalog.WT_VELOCITY.to_u64()], amount))
             continue
         }
         let words = "${from.replace("_", " ")} to ${to.replace("_", " ")}"
-        let .Some((goal, scale)) = v.target(to, used, filter) else { v.lose(true, words); continue }
-        let bipolar = v.is_on("${one}_bipolar")
-        let (source, share, shift): (u32, f64, f64) = (0, amount * scale, if bipolar { -0.5 * amount * scale } else { 0.0 })
+        let .Some((goal, scale)) = v.target(c, used, filter) else { v.lose(true, words); continue }
+        let (source, share, shift): (u32, f64, f64) = (0, amount * scale, if c.bipolar { -0.5 * amount * scale } else { 0.0 })
         if numbered(from, "env") is .Some(n) {
             if slot >= VITAL_SLOTS || n > 6 { v.lose(true, words); continue }
             if n > 1 {
@@ -202,13 +251,11 @@ fn VitalVoice.connect(mut v: VitalVoice, used: [u64], filter: Option<u64>) -> u3
                 source = 1 + place
             }
         } else if numbered(from, "lfo") is .Some(n) {
-            // Ours goes round as long as the note lasts. One that runs once, stands still or follows the keys would be something else.
-            let round = v.get("lfo_${n}_sync_type", 0.0) < 1.5 && v.get("lfo_${n}_sync", 1.0) < 3.5 && (v.get("lfo_${n}_sync", 1.0) < 0.5 || v.get("lfo_${n}_tempo", 7.0) >= 0.5)
-            if slot >= VITAL_SLOTS || !round { v.lose(true, words); continue }
+            if slot >= VITAL_SLOTS || !v.goes_round(n) { v.lose(true, words); continue }
             let .Some(place) = place_of_source(mut lfos, n, 3) else { v.lose(true, words); continue }
             source = 3 + place
             share *= 0.5
-            shift = if bipolar { 0.0 } else { share }
+            shift = if c.bipolar { 0.0 } else { share }
         } else { v.lose(true, words); continue }
         v.put(catalog.WT_SOURCE + 3 * slot, source.to_f64())
         v.put(catalog.WT_DESTINATION + 3 * slot, goal.to_f64())
@@ -228,8 +275,15 @@ priv fn sound_from_vital(name: str, move s: vital.Sound) -> (VitalSound, Vec<f32
     // Levels are square roots of what is heard.
     let loud: Vec<(u64, f64)> = []
     for n in 1..=3u64 {
-        let level = std.f64.clamp(v.get("osc_${n}_level", 0.7071), 0.0, 1.0)
+        let level = v.level(n)
         if v.is_on("osc_${n}_on") && level > 0.0 { loud.push((n, level * level)) }
+    }
+    let silent = loud.is_empty()
+    if silent && v.opened() is .Some((n, level, at)) {
+        // The velocity is no connection of ours but a setting: at the hardest stroke the oscillator is as loud as it gets.
+        let hard = v.link(at) is .Some(c) && c.from == "velocity"
+        loud.push((n, if hard { level * level } else { 0.0 }))
+        v.opener = .Some(at)
     }
     if loud.is_empty() { return (VitalSound { name: title, params: [], came: "", left_out: ["this sound: none of its oscillators is on"] }, []) }
     if loud.len() == 3 {
@@ -239,6 +293,9 @@ priv fn sound_from_vital(name: str, move s: vital.Sound) -> (VitalSound, Vec<f32
         loud = [loud[i] for i in 0..3u64 if i != least]
     }
     let used = [x.0 for x in loud]
+    for i in 0..v.s.connections.len() {
+        for n in 1..=3u64 { if v.link(i) is .Some(c) && c.to == "osc_${n}_level" && c.amount > 0.0 && v.level(n) == 0.0 && !used.contains(n) { v.lose(true, "oscillator $n, which starts silent") } }
+    }
     let total = 0.0
     for i in 0..loud.len() {
         total += loud[i].1
@@ -261,8 +318,9 @@ priv fn sound_from_vital(name: str, move s: vital.Sound) -> (VitalSound, Vec<f32
     let filter = v.filter(used)
     // Vital's usual volume with one oscillator at its usual level is as loud as our own sounds.
     let volume = std.f64.sqrt(std.f64.clamp(v.get("volume", 5473.04), 0.0, 7400.0)) - 80.0
-    v.put(catalog.WT_LEVEL, std.f64.clamp(0.35 * std.f64.exp2((volume + 6.02) / 6.02) * total / 0.5, 0.0, 1.0))
-    v.put(catalog.WT_VELOCITY, v.get("velocity_track", 0.0))
+    v.gain = 0.7 * std.f64.exp2((volume + 6.02) / 6.02)
+    v.put(catalog.WT_LEVEL, std.f64.clamp(v.gain * total, 0.0, 1.0))
+    v.put(catalog.WT_VELOCITY, if silent && total > 0.0 { 1.0 } else { v.get("velocity_track", 0.0) })
     v.put(catalog.WT_ONE_VOICE, if v.get("polyphony", 8.0) < 1.5 { 1.0 } else { 0.0 })
     let glide = v.get("portamento_time", -10.0)
     v.put(catalog.WT_GLIDE, if glide > -9.5 { std.f64.exp2(std.f64.min(glide, 5.0)) } else { 0.0 })
