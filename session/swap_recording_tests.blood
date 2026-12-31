@@ -134,3 +134,21 @@ test "lining up skips leading silence at the default start of a pad, sampler and
     assert placed[0].start == 0.25 && placed[0].loop_start == 0.25
     assert s.undo() && s.save() == before
 }
+
+test "lining up warns before replacing one layer of a round robin pad" {
+    let s = fixture()
+    let old = add_sample(mut s, 8000)
+    let new = add_sample(mut s, 10000)
+    let clip = s.add_clip(1, old, 0.0) ?? 0
+    let drums = s.set_instrument(2, catalog.DRUMS) ?? 0
+    assert s.set_device_sample(drums, 0, old) && s.set_device_sample(drums, 1, 1)
+    assert s.set_device_param(drums, 0, 6.0) && s.set_device_param(drums, 11, 2.0) && s.set_device_param(drums, 12, 1.0)
+    assert s.switch_settings(drums)
+    assert s.swap_report(old, new, 0.0) is .Some(plain) && plain.shared_pads.is_empty() && !plain.shared_waiting
+    let said = s.swap_report(old, new, -0.25) ?? fail NotFound {}
+    assert said.shared_pads == [(drums, 0)] && said.shared_waiting && said.moved.is_empty()
+    assert s.swap_recording(old, new, -0.25) is .Some(done) && done == said
+    assert s.clip(clip) is .Some(c) && c.offset == 0.25
+    let pad = s.device(drums) ?? fail NotFound {}
+    assert pad.samples[0] == new && pad.samples[1] == 1 && pad.params[2] == 0.0 && pad.params[3] == 1.0
+}

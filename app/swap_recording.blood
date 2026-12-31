@@ -291,6 +291,8 @@ priv fn swap_troubles(m: Model) -> Vec<str> {
     for id in x.kept { rows.push("${swap_place(m, id)} lies outside the new one and keeps the old one.") }
     for (id, by) in x.cut { rows.push("${swap_place(m, id)} is ${short_number(std.f64.max(0.01, by), 2)} s shorter.") }
     for id in x.takes { rows.push("${swap_place(m, id)} loses the choice of its takes.") }
+    for (id, pad) in x.shared_pads { rows.push("Pad ${pad + 1} shares timing across layers. Hits may shift on ${swap_device(m, id)}.") }
+    if x.shared_waiting { rows.push("A saved pad shares start and length across layers. Its timing may change.") }
     for id in x.moved { rows.push("${swap_device(m, id)}: its start, end or loop has to move.") }
     let live = [x.thawed.clone(), x.followers.clone()]
     for list in live { for id in list { if m.song.track(id) is .Some(t) { rows.push("“${t.name}” is frozen. It plays live until you freeze it again.") } } }
