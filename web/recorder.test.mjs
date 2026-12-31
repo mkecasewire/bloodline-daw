@@ -194,7 +194,7 @@ test('errors are explained in plain words', () => {
 
 // --- The recorder on a fake AudioContext, with the real audio-thread processor
 
-let Processor, Player
+let Processor
 globalThis.sampleRate = RATE
 globalThis.AudioWorkletProcessor = class {
   port = globalThis.nextPort
