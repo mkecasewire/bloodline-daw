@@ -112,7 +112,7 @@ Shortcuts, colours and the like belong to one browser. Take them along in a file
 3. Tick what you want and click **Bring in**. Each line says what is there now and what will come. If you made something of your own
    there, such as other shortcuts, its line starts without a tick. What you leave out stays as it is.
 
-The file has your shortcuts, theme, own colours, size, language and names of notes, the heights of the editors, favourites, the [metronome](words.md#metronome), controllers,
+The file has your shortcuts, theme, own colours, size, language and names of notes, the heights of the editors, favourites, the [metronome](words.md#metronome), whether loud noise fades out, controllers,
 [grooves](words.md#groove), names of keys, and your own sounds and templates with their recordings. Sounds, templates, grooves and names of keys join the
 ones you have.
 

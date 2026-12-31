@@ -143,7 +143,7 @@ setting takes precedence while it is on.
 stop scrolling as soon as you lift your finger and keep the loading wheel and [launcher](words.md#launcher) lines still.
 Choose **Full motion** to allow scrolling and animation again.
 
-If some tracks look alike to you, choose **Easy to tell apart** beside **Track colours**. Tracks with neighbouring colours in
+If some tracks look alike to you, press **Colours of tracks…** there and tick **Easy to tell apart**. Tracks with neighbouring colours in
 the list then also differ in brightness. Only what you see changes: the song, and what others see of it, stays the same.
 
 An underline marks **R** (armed), **M** ([muted](words.md#mute)) and **S** ([solo](words.md#solo)) when on. An exclamation mark above
