@@ -14,12 +14,26 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   warmth and level, with sounds to start from for eight kinds of tracks. Read more in [Mixing](mixing.md).
 - **Use the keys you know from another program.** Start from those of Ableton Live, FL Studio, Logic, Cubase or REAPER,
   and see first what changes. [Preferences: Keyboard](app) Read more in [Keyboard and mouse shortcuts](shortcuts.md).
+- **Read the song from across the room.** The part, the bars left, the chords and the beat fill the window, for the stage or a
+  rehearsal. A pedal can go on to the next part or song. [Large view for the stage](app) Read more in [Launching loops](launcher.md).
+- **Open MPC programs with their samples.** Drop the folder of a pack with `.xpm` files. Pads go on a drum machine with their choke groups,
+  and key groups become an instrument in the Sampler. Read more in [MPC programs](soundfonts.md).
 - **Let a reversed swell lead into a word.** Right-click one or more clips and choose **Edit audio › Swell before…** for a reverb that
   grows and ends where the clip begins. [Swell before…](app) Read more in [Arrangement](arrangement.md).
 - **Train your ears with your own song.** Six short games teach you to hear bands, levels, compression, sides, reverb and
   chords. [Train your ears…](app) Read more in [Practise along](practice.md).
 - **Choose the sound of a synth on your desk by its name.** Type names or open a list, and change the program within the song.
   [Programs of the hardware synth…](app) Read more in [Choose an instrument](instruments.md).
+- **Beatbox a drum part.** Record "boom ts ka ts", right-click the clip and choose **Turn into drums…**. Listen to each
+  sound and choose its drum. Read more in [Ideas](ideas.md).
+- **Export with fewer harsh tones.** The song is calculated at twice the rate, and you see how long that takes.
+  [Export in finer quality…](app) Read more in [Export](export.md).
+- **Bend one note of a chord on almost every instrument.** Strings, winds, voices, electric piano, grains and more follow each finger of
+  an MPE keyboard and each pitch line that you draw. Press harder for more breath, another vowel or a brighter tone.
+  [Draw the pitch of single notes, on or off](app) Read more in [Play an instrument](playing.md).
+- **Put a sound behind, above or close to the listener.** The new effect **Around the head** places it by direction, height and distance
+  for headphones, or lets it go round in time with the song. **For speakers** checks the mix without them. Find it under **More** in
+  **Effects**. Read more in [Mixing](mixing.md).
 - **Edit the microphones of a drum kit as one.** Select the tracks and choose **Tracks together › Edit together** in the
   menu of a track. Cuts, moves, fades and takes then change all of them, and hits go to the grid on every track at the same moments.
   Read more in [The arrangement](arrangement.md).
@@ -40,6 +54,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **See what makes an instrument special, and drag it.** Harmonics shows its tones as bars, Transitions the path of the sweep to its
   beat, Phase synth its bent waves, Drone its slow layers, Accordion its reeds and Chip its wave to draw in. Their settings stand
   in titled groups. [Instrument of the track](app) Read more in [Instruments](instruments.md).
+- **Make a video of the song to post.** Wide, square or tall, with your picture, something that moves and the lyrics.
+  [Video for posting…](app) Read more in [Export](export.md).
 - **Select time over folded tracks.** Drag from the lower part of a folded clip, below its name. Drag the name to move the clip.
   Read more in [The arrangement](arrangement.md).
 - **Mix your songs into one long set.** Put saved songs and finished files in order and choose how each runs into the next, bar on bar.
@@ -47,6 +63,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   [Put together an album](album.md).
 - **Make a wavetable from your own recording.** Drop a sung note or a WAV file of waves on an oscillator of the Wavetable, choose the part
   you like and play it. Read more in [Instruments](instruments.md).
+- **Export the instrumental with one click.** **Versions…** in Export makes the complete song, the instrumental, the voices alone and
+  more, all equally long and loud, and a sing-along video if the words have times. Read more in [Export](export.md).
 - **Hold a chord with no hands.** The new effect **Hold** keeps notes after you let go, until the next chord or until you press their
   keys again, or adds a bass note to all you play. Read more in [Notes](notes.md).
 - **Open scores of MuseScore as they are.** Drop a `.mscz` file of MuseScore 3 or 4 on the arrangement. Chord names, repeats, words
@@ -61,6 +79,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   voices, holds still in pauses and can keep a voice above the music. Read more in [Mixing](mixing.md).
 - **Play with your fingers or the mouse.** Slide on rows of keys to bend each note on its own, and record it.
   [Play on a surface](app) Read more in [Play an instrument](playing.md).
+- **Start from 63 more sounds.** Drone, Harmonics, Phase synth, Bass line, Accordion, Winds and brass, Voices and Chip have seven or
+  eight new ones each at the end of their lists, such as **Fireflies**, **Thumb piano**, **Neon cry** and **Falling laser**.
+  [Instrument of the track](app) Read more in [Choose an instrument](instruments.md).
 - **Click the drums themselves.** Acoustic drums shows its kit from above: click a drum or a cymbal to hear and tune it, and
   watch the pieces light up. Three faders mix the microphones beside a drawing of the room. Read more in [Instruments](instruments.md).
 - **Give a pickup the sound of wood.** Add **Wooden body** under **Colour** to hear a guitar, a violin or another

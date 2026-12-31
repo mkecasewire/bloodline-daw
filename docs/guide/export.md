@@ -26,6 +26,18 @@ even if the download succeeded. **Stop** ends an export without a file.
 
 For more control over loudness, choose [Finish for release…](finish.md).
 
+## Finer sound
+
+Distortion, limiters and synths make overtones that are too high for the song's sample rate. Some of them come back as harsh tones that
+don't belong to the notes. Turn on **Finer: takes longer** in the export, or search the commands for **Export in finer quality…**, to
+have the whole song calculated at twice the rate and then brought down. You hear it most on hard distortion and bright, high synths.
+A song without them sounds the same.
+
+- Beside the button you read how long the export will take both ways. Bloodline finds out by calculating two seconds of your song.
+- The file is as long and as large as without it, and has the sample rate you chose.
+- Frozen tracks and the sound of VST3 plugins are taken as they are. The dialog names those tracks. To make a frozen track finer, unfreeze it first.
+- It works for **Whole mix**. **Every track on its own** and **DAWproject** don't have it, and neither does a song at more than 96 kHz.
+
 ## Podcasts and audiobooks
 
 Choose [New from template…](app), then **Podcast**. Record the host and guest on their own tracks. Each has
@@ -47,6 +59,32 @@ part, such as **01 Intro** and **02 Verse**. What plays before the first named p
 - **Let it ring** plays each part alone and lets its effects die away.
 
 If a part would be too loud, all are turned down by the same amount.
+
+## Versions for singers and videos
+
+Choose **Versions…** in Export to get several versions of the finished song in one ZIP.
+
+| Version | What it leaves out |
+| --- | --- |
+| **Complete** | Nothing |
+| **Instrumental** | All voices |
+| **Voices only** | Everything else |
+| **Without the lead voice** | The lead voice. The backing voices stay |
+| **One part of the song** | All before and after one [named part](arrangement.md) |
+| **Sing-along video** | The voices. The words are on the screen |
+
+1. Tick what you want.
+2. Check which tracks are voices. Bloodline guesses from their sound and their names. Choose **Music**, **Lead voice** or
+   **Backing** where it is wrong.
+3. Click **Export versions**. **Format and details…** leads back to the format, the quality and the title.
+
+All versions go through the same effects of **Main** and are turned down by the same amount, so they are as loud as in the song. All
+but the single part start together and are equally long. The files are called **Title (Instrumental)** and so on. The mutes of
+your song stay as they were, also if you click **Stop**. A track that you muted yourself stays out of every version.
+
+The **Sing-along video** needs [words with times](lyrics.md). It shows the line that is sung and the next one on a dark
+background, as an MP4 with **AAC**, or a MOV if you chose another format. Some browsers cannot make a video. You then get the
+other versions and a message.
 
 ## An MP3 to send
 
@@ -94,6 +132,24 @@ If the song [has a video](files.md), turn on **With the video**. You get one fil
   picture with the sound. If the music is longer, most players keep showing the last picture.
 - A WebM recording in VP8, VP9 or AV1 stays a WebM. Its new sound is **Opus**. If the browser cannot make Opus,
   use another browser for the export. The video window hides while the export dialog is open and returns when you close it.
+
+## A video of the song to post
+
+YouTube, Instagram and the like want a picture that moves. Open [Video for posting…](app), also in the **Export** dialog.
+
+1. Choose **Wide**, **Square** or **Tall**, and a background colour or a **Picture…**. A picture is made a little darker, so that
+   the words can be read.
+2. Type the title and the artist, and choose what moves: the wave of the song, bars of the spectrum, a turning ring or nothing.
+3. **With the lyrics** shows the present line large and the next one smaller. It needs [lyrics with times](lyrics.md).
+4. The preview shows the picture at the start marker, or at the playhead while the song plays. Close the panel to look at another place.
+5. Click **Make video** once the sound is mixed. **Stop** ends it without a file.
+
+You get the whole song at 30 pictures per second, 1920 × 1080, 1080 × 1080 or 1080 × 1920. The panel says beforehand whether it will be:
+
+- **An MP4** with H.264 and AAC, which every site takes. Chrome, Edge and Safari can make it on Windows and on a Mac.
+- **A WebM**, where the browser cannot make one of these, such as on Linux. YouTube takes it. Instagram wants an MP4.
+
+The song may go on playing meanwhile.
 
 ## Files that know their place in the song
 
@@ -168,7 +224,8 @@ Make a pack for other people, or for a sampler with pads: one ZIP with a WAV fil
 - **MIDI too** puts the notes of a loop beside it.
 - The files also hold the tempo, the key and the ends of the loop, which many samplers read.
 
-A loop that is too loud for its file is turned down. A track with a VST3 plugin cannot be used directly: bounce the clip first.
+A loop that is too loud for its file is turned down. A loop with a VST3 plugin stays out, and Bloodline
+names it: bounce the clip first to take it along.
 
 ## Take notes to another program
 
