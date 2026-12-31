@@ -48,7 +48,7 @@ async function check() {
   }
 
   // ---- On Wayland without its part for X11, the companion has a window and plugins have none
-  const wayland = spawn('weston', ['--backend=headless', '--socket=bloodline-check', '--idle-time=0'], { stdio: 'ignore' })
+  const wayland = spawn('weston', ['--backend=headless-backend.so', '--socket=bloodline-check', '--idle-time=0'], { stdio: 'ignore' })
   process.on('exit', () => wayland.kill('SIGKILL'))
   await until(() => existsSync(join(process.env.XDG_RUNTIME_DIR, 'bloodline-check')))
   for (const env of [{ DISPLAY: '' }, { DISPLAY: ':4711' }]) {
@@ -166,7 +166,14 @@ async function check() {
   step('showing a window brings it to the front, with the keyboard')
 
   // ---- Nothing is left behind, and an idle window rests
-  const allHelpers = () => readdirSync(`/proc/${app.pid}/task`).flatMap((task) => readFileSync(`/proc/${app.pid}/task/${task}/children`, 'utf8').trim().split(' ').filter(Boolean))
+  const allHelpers = () => readdirSync(`/proc/${app.pid}/task`).flatMap((task) => {
+    // The thread may have ended since it was listed.
+    try {
+      return readFileSync(`/proc/${app.pid}/task/${task}/children`, 'utf8').trim().split(' ').filter(Boolean)
+    } catch {
+      return []
+    }
+  })
   const [helper] = await until(() => allHelpers().length === 1 && allHelpers())
   const open = (pid) => readdirSync(`/proc/${pid}/fd`).length
   const [before, inHelper] = [open(app.pid), open(helper)]

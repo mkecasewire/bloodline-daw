@@ -1,6 +1,6 @@
 # Companion app
 
-A small program for Windows, macOS and, but for the windows of plugins, Linux that runs VST3 effects and instruments for Bloodline. How it works, and why it is safe to run next to a browser, is
+A small program for Windows, macOS and Linux that runs VST3 effects and instruments for Bloodline. How it works, and why it is safe to run next to a browser, is
 in [docs/design/companion.md](../docs/design/companion.md).
 
 ## Build
@@ -27,6 +27,24 @@ The signature names no maker, because that takes an Apple developer account. mac
 allows it, as [the guide](../docs/guide/plugins.md#on-a-mac) describes, and may ask about folders again after each new version.
 The app runs with Apple's hardened runtime and one exception from it, `disable-library-validation`: without it, no plugin loads, because plugins are signed
 by their makers. Do not add another one without a plugin that needs it.
+
+## Package it for other Linux computers
+
+`companion/packaging/linux/package.sh` packs the program, its icon and the licences as
+`out/companion-linux/Bloodline-Companion-<version>-linux.tar.gz`, for 64-bit PCs. The version is that of the Mac. Words behind the command go to CMake.
+It must run on Ubuntu 22.04, and refuses to pack a program that needs anything newer or another library. In a container:
+
+```sh
+docker run --rm -v "$PWD":/bloodline ubuntu:22.04 sh -c 'apt-get update && apt-get install -y ca-certificates cmake g++ git libgtk-3-dev libx11-dev pkg-config &&
+  /bloodline/companion/packaging/linux/package.sh -DTEST_PLUGIN=ON'
+companion/packaging/linux/check.sh out/companion-linux/Bloodline-Companion-*-linux.tar.gz out/companion-linux/build/Rude.vst3
+```
+
+The second command unpacks it into a new folder and runs the tests below with it. The workflow does both and keeps the file for a week. It publishes nothing.
+
+It is an archive and not an AppImage. An AppImage runs from a folder that is gone when it ends, and the address `bloodline-companion:` and the helpers
+start the program by its path. The program also brings no libraries: GTK 3, libX11 and the C++ library are those of the system, which a plugin
+in the same process uses too. An AppImage would have nothing more to hold.
 
 ## Where things are
 
@@ -84,7 +102,7 @@ delete the program, or run
 On Linux, those files are in `$XDG_DATA_HOME/bloodline-companion` (or `~/.local/share/bloodline-companion`), which only you can read, with an empty
 file `running` that shows a second start where the first is. Each start
 also puts `bloodline-companion.desktop` right in the folder `applications` beside it, and names it in `~/.config/mimeapps.list`, so that the address
-opens this program. To take that back, delete the first and the lines with `bloodline-companion` in the second.
+opens this program, with `bloodline-companion.png` as its icon if that lies beside the program. To take that back, delete the first and the lines with `bloodline-companion` in the second.
 Nothing else is written, and nothing is installed. The VST3 kit's licence is in [LICENSE-vst3sdk.txt](LICENSE-vst3sdk.txt). VST is a registered trademark of Steinberg
 Media Technologies GmbH.
 

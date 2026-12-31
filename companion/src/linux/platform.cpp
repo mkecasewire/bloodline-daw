@@ -33,6 +33,7 @@
 #include <deque>
 #include <mutex>
 #include <queue>
+#include <set>
 #include <thread>
 
 const char* const SYSTEM = "Linux";
@@ -412,10 +413,14 @@ std::string last_name (const std::string& path) {
 std::vector<std::string> plugin_paths () {
 	std::vector<std::string> roots;
 	if (const char* home = ::getenv ("HOME"); home && home[0]) roots.push_back (std::string (home) + "/.vst3");
-	roots.push_back ("/usr/lib/vst3");
-	roots.push_back ("/usr/local/lib/vst3");
+	// Fedora's packages use lib64. On Arch that is another name for lib, so a folder is looked through only once.
+	for (auto* root : {"/usr/lib/vst3", "/usr/lib64/vst3", "/usr/local/lib/vst3", "/usr/local/lib64/vst3"}) roots.push_back (root);
 	std::vector<std::string> paths;
-	for (auto& root : roots) collect_vst3_in (root, paths);
+	std::set<std::pair<dev_t, ino_t>> seen;
+	for (auto& root : roots) {
+		struct stat st {};
+		if (::stat (root.c_str (), &st) == 0 && seen.insert ({st.st_dev, st.st_ino}).second) collect_vst3_in (root, paths);
+	}
 	std::sort (paths.begin (), paths.end ());
 	paths.erase (std::unique (paths.begin (), paths.end ()), paths.end ());
 	return paths;

@@ -14,6 +14,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Print a score.** View the song or one part on A4 or Letter paper. [Show as sheet music](app) Read more in [Notes](notes.md).
 - **See when the audio engine is struggling.** Compare effects on your computer and freeze a track or turn off an effect.
   [What is heavy?](app) Read more in [Sound problems](sound.md).
+- **Use VST3 plugins on Linux.** The companion now runs on Ubuntu, Fedora and Arch too, with the plugins that are made for Linux. Read how to start
+  it and where plugins must lie in [Plugins](plugins.md).
 - **Bring in parallel effects on groups, returns and Main.** Ableton racks can open with a return for each chain.
   [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
 
@@ -622,7 +624,7 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Make a synth speak.** The **Vocoder** gives it the shape of a voice.
   [Effects of the track](app) Read more in [Mixing](mixing.md).
 - **Put an effect on just one clip.** [Effect on the clip…](app) Read more in [The arrangement](arrangement.md).
-- **Use VST3 plugins.** A small companion app on a Windows computer brings them into the song.
+- **Use VST3 plugins.** A small companion app on a Windows or Linux computer brings them into the song.
   [Preferences: Plugins](app) Read more in [VST3 plugins](plugins.md).
 - **Play SF2 and SFZ instruments.** Load a file from your computer.
   Read more in [SF2 and SFZ instruments](soundfonts.md).
