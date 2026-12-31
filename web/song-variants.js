@@ -6,7 +6,7 @@ function barAt(beat, meter = 4) {
   for (const [i, { bar, beats, value = 4 }] of meter.entries()) {
     const length = beats * 4 / value
     const span = ((meter[i + 1]?.bar ?? Infinity) - bar) * length
-    if (beat < span) return bar + 1 + Math.floor(beat / length)
+    if (beat < span) return bar + 1 - (meter[0].one ?? 0) + Math.floor(beat / length)
     beat -= span
   }
 }

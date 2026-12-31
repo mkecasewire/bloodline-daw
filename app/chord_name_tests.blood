@@ -156,7 +156,7 @@ test "the note editor names the chosen notes or those at the playhead, and the c
     }
     r.press_button("Keep chords as text")
     assert r.m.song.notepad() == "Mine\nChords: bar 3 Bb Gm, bar 5 F"
-    assert find_bar_refs(r.m.song.notepad()) == [3, 5]
+    assert find_bar_refs(r.m.song.notepad(), 1) == [3, 5]
     // The selected notes alone.
     r.m.with_notes { mut n => n.roll.picked = [x.start < 1.0 for x in n.roll.list] }
     assert editor_chord(r) == "Bb"

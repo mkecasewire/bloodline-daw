@@ -148,6 +148,8 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Type the tempo", msg: .Edit { what: .Tempo } },
         Command { name: "Change the tempo from the start marker on", msg: .Time { msg: .Tempo } },
         Command { name: "Tempo and time signature changes…", msg: .Time { msg: .Open }, lanes: true },
+        Command { name: "Call this bar 1", msg: .Time { msg: .BarOne }, lanes: true },
+        Command { name: "Time at the start of the video…", msg: .Time { msg: .FilmClock }, lanes: true },
         Command { name: "Add audio track", keys: "Alt+T", msg: .AddTrack },
         Command { name: "Add instrument track", keys: "Alt+Shift+T", msg: .AddInstrument },
         Command { name: "Add group", msg: .AddGroup },

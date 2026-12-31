@@ -94,7 +94,8 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
   numbers and the lines of a grid come from it: `bars`, `beat_of`, `lines` and `Lines`. A `Signature` counts 1 to 16 notes of a
   half, a quarter, an eighth or a sixteenth, and says which are accented (`strong`). A **beat stays a quarter note everywhere**, so
   a bar can last 3.5 beats: never take whole beats in a bar for granted, and never count bars from the start of the song by dividing.
-  In a file, `value` and `accents` stand only where they are not usual (version 60).
+  In a file, `value` and `accents` stand only where they are not usual (version 60). The first can have `one`, the bar that is called bar 1
+  (version 141): only `position_text`, `parse_position`, `number` and `numbered` go by it. For places outside the song, use `from_start`.
 - **The audio thread does not allocate while rendering.** `bl_render` allocates nothing. `bl_plan` and
   `bl_sample_begin` may.
 - **Every export checks its input.** Bad handles, lengths, NaN and out-of-range indices return a failure value. They never
@@ -328,7 +329,7 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
 - Deleting takes: `take_cut` says which parts of the recording stay, `web/takes-worker.js` writes them one after the other through the clip tools, and
   `drop_takes` moves the clips there. The old recording stays while the history uses it. On tracks edited together `takes_together` names a clip of
   each recording. The worker makes one after the other, and `drop_takes_together` moves all clips after the last, as one undo step.
-- Saved files have version 140, and versions 1 to 139 still open. The number must rise with every new stored field, because
+- Saved files have version 141, and versions 1 to 140 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - Since version 131 a sample may have `covers`: the recording it was made from, where it begins in that one, and the places that are covered; see
   `session/covers.blood`. They belong to the audio, so undo leaves them alone and brings back the recording that has none. An original stays while a

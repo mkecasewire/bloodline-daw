@@ -293,7 +293,7 @@ priv fn part_for(track: midi.Track, number: u64, options: Options, mut raws: Vec
 }
 
 priv fn make(song: midi.Song, options: Options) -> Score fails { Error } {
-    let score = Score { title: options.title.clone() }
+    let score = Score { title: options.title.clone(), first: options.first }
     let report = Report {}
     let played: Vec<u64> = []
     let raws: Vec<Vec<Raw>> = []
