@@ -106,6 +106,9 @@ test "two chords in turn, with the strokes of their beams" {
     let m = music(text)?
     assert shown(m, 0) == "${std.text.join(["${round2(k.to_f64() / 8.0)}+0.13:${if k % 2 == 0 { 60u8 } else { 67 }} ${round2(k.to_f64() / 8.0)}+0.13:${if k % 2 == 0 { 64u8 } else { 71 }}" for k in 0..8u64], " ")} 1+1:69"
     assert m.left_out.is_empty() && m.ornaments == 1
+    // Without a note that can be played in the first chord, the second one stays as written.
+    let high = flute(at_tempo(60, "${note("C4 1", "")}${note("C9 1", with_ornament("<tremolo type=\"start\">3</tremolo>"))}${note("G4 1", with_ornament("<tremolo type=\"stop\">3</tremolo>"))}"))
+    assert shown(music(high.replace("<octave>9<", "<octave>12<"))?, 0) == "0+0.5:60 1+0.5:67"
     // Faster than anybody plays it has half of the strokes. Unwanted, it is two plain chords.
     assert music(text.replace("tempo=\"60\"", "tempo=\"240\""))?.song.tracks[0].notes.len() == 9
     let plain = read_plain(std.bytes.of_str(text))?

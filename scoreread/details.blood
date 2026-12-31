@@ -153,7 +153,7 @@ priv fn decorate(mut bar: PartBar, b: Bar, mut count: u64) fails { Refused } {
         i = end
     }
     // Where both chords of a tremolo begin and end, after what grace notes take.
-    let spans: Vec<(f64, f64)> = [(0.0, std.f64.INFINITY) for _ in bar.pairs]
+    let spans: Vec<(f64, f64)> = [(-1.0, std.f64.INFINITY) for _ in bar.pairs]
     for s in bar.sounds {
         if s.pair == 0 { continue }
         let k = (s.pair - 1).to_u64()
@@ -165,7 +165,7 @@ priv fn decorate(mut bar: PartBar, b: Bar, mut count: u64) fails { Refused } {
             let k = (s.pair - 1).to_u64()
             let (from, to) = spans[k]
             // A chord without a note that can be played leaves its turns silent.
-            if !(to > from) || to == std.f64.INFINITY { out.push(s); continue }
+            if from < 0.0 || !(to > from) || to == std.f64.INFINITY { out.push(s); continue }
             let n = ornaments.turns(to - from, tempo_at(b, from), bar.pairs[k].strokes)
             count += n / 2
             if count > MAX_NOTES { fail refuse("it has more than $MAX_NOTES notes") }
