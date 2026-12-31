@@ -107,15 +107,21 @@ priv fn length_of(spans: [Span]) -> u64 {
     sum
 }
 
-// The parts of a chain, neighbours in one. `size` ends it, or without one its own end does.
+// The parts of a chain, neighbours in one, up to `size` or its end. It may be longer than that, but it is followed to its end, so that
+// a circle is found wherever it lies.
 priv fn follow(mut table: Vec<u32>, start: u32, size: Option<u64>, unit: u64, base: u64) -> Vec<Span> fails { Refused } {
     let out: Vec<Span> = []
+    if size is .Some(x) && x == 0 { return out }
     let (n, left) = (start, size ?? MAX_LOADED)
-    while left > 0 && !(size is .None && n == LAST) {
+    while n != LAST {
         let k = n.to_u64()
         if k >= table.len() { fail damaged() }
         if table[k] == USED { fail looped() }
         n = std.mem.replace(mut table[k], USED)
+        if left == 0 {
+            if size is .None { fail refuse("It holds more than can be read.") }
+            continue
+        }
         let len = std.num.min(left, unit)
         left -= len
         let at = base + k * unit
@@ -124,7 +130,7 @@ priv fn follow(mut table: Vec<u32>, start: u32, size: Option<u64>, unit: u64, ba
         if last == MAX_SPANS { fail refuse("It lies in too many pieces.") }
         out.push(Span { at, len })
     }
-    if left == 0 && size is .None { fail refuse("It holds more than can be read.") }
+    if size.is_some() && left > 0 { fail damaged() }
     out
 }
 

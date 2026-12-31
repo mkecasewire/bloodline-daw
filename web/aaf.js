@@ -92,7 +92,9 @@ export function openAaf(files) {
     if (!blob) return
     try {
       const { rate, channels } = await decode(blob)
-      return { rate, channels: part.pick < 0 ? channels : [channels[part.pick] ?? channels[0]] }
+      if (part.pick < 0) return { rate, channels }
+      // Another file of that name may have fewer channels.
+      return channels[part.pick] && { rate, channels: [channels[part.pick]] }
     } catch (error) {
       // One damaged recording does not cost the rest.
       if (error instanceof RangeError || error instanceof WebAssembly.RuntimeError) throw error

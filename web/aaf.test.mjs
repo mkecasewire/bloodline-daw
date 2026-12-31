@@ -48,5 +48,9 @@ test('a recording beside the session is found by name, and a missing side stays 
   assert.deepEqual(project.count([sound]), { count: 1, missing: 0 })
   const both = await project.read(sound, async (blob) => blob.size === 1 ? { rate: 48000, channels: [new Float32Array([1]), new Float32Array([0.5])] } : decode(blob))
   assert.deepEqual([both.lost, both.sample.channels[1][0], both.sample.channels[1].length], [0, 0.5, 3200])
+  // A file of that name with one channel does not have the second, which must not become the first.
+  const mono = await project.read(sound, async (blob) => blob.size === 1 ? { rate: 48000, channels: [new Float32Array([1])] } : decode(blob))
+  assert.deepEqual([mono.lost, mono.sample.channels[1][0]], [1, 0])
+  assert.equal(await project.read({ name: 'Band', parts: [beside] }, async () => ({ rate: 48000, channels: [new Float32Array([1])] })), undefined)
   assert.throws(() => openAaf([]), /Choose an AAF session/)
 })

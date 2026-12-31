@@ -171,6 +171,12 @@ test "circles in the lists of a container end in a refusal" {
     let data = good.clone()
     box_put32(mut data, table + number(good, 48, 4) * 4, number32(good, 48))
     assert box_refusal(data) == turn
+    // The only small piece of the root's three bytes leads back to itself, after the length that they have.
+    data = good.clone()
+    let small = (number(good, 60, 4) + 1) * 512
+    assert number32(good, small) == LAST
+    box_put32(mut data, small, 0)
+    assert box_refusal(data) == turn
     // A storage holds itself, and a sibling comes back.
     data = good.clone()
     box_put32(mut data, head + 2 * ENTRY + 76, 2)
