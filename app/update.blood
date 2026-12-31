@@ -450,7 +450,7 @@ priv fn command(mut m: Model, move msg: Msg) {
                 m.ask(SEEK, 0.0)
             }
         }
-        .ToggleLoop => { let _ = m.song.set_loop_on(!m.song.project().loop_on) }
+        .ToggleLoop => { let _ = m.song.set_loop_on(!m.song.loops()) }
         .LoopSelection => loop_selection(mut m)
         .NewThrow => {
             let done = m.song.new_throw()
@@ -954,7 +954,7 @@ priv fn loop_selection(mut m: Model) {
         return
     }
     if m.picked.is_empty() {
-        m.song.set_loop_on(!m.song.project().loop_on)
+        m.song.set_loop_on(!m.song.loops())
         return
     }
     let from = std.f64.INFINITY

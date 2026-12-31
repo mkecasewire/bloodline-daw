@@ -1911,11 +1911,11 @@ app_click_tracks(h, what: u32, mut out: [u32]) -> u32    what no mix may have: 0
                                                  clicks in clips, 2 tracks where one is baked in with other clips; numbers needed
 app_export_film(h, seconds: f64, note: [u8])     duration with note “WebM” for WebM or empty for MP4 and MOV, 0 with reason on failure
 app_export_picture(h, name: [u8])                name of the picture chosen for exports; empty if there is none
-app_sync(h, state: u32, json: [u8]) -> bool      state 0 off, 1 unavailable, 2 on; JSON with ports, following name, problem, and for MIDI timecode timecode (whether it leads), rate (0 24, 1 25, 2 29.97 drop, 3 30) and start
+app_sync(h, state: u32, json: [u8]) -> bool      state 0 off, 1 unavailable, 2 on; JSON with ports, following name, problem, and for MIDI timecode timecode (whether it leads), rate (0 24, 1 25, 2 29.97 drop, 3 30) and start; leads is true while the song runs by another machine, whose loop then rests (`session/following.blood`), and partial if the browser refused system exclusive messages
 app_sync_config(h, mut out: [u8]) -> u32         JSON of chosen input and outputs with offsets in ms, timecode, rate and start; writes only if `out` holds it
 app_follow_tempo(h, bpm: f64) -> bool            sets song tempo from an outside clock without adding an undo step
 app_tours(h, set: u32) -> u32                    the first steps done, a bit each, and 16 when their button is hidden; up to 31 sets them, others only ask
-app_transport_state(h, mut out: [f64]) -> u32    [playing, bpm, loop_on, loop_start_beats, loop_end_beats, beat_at_0, start_marker_seconds]; bpm at the playhead, a beat is beat_at_0 + seconds × bpm / 60; writes only if `out` holds 7
+app_transport_state(h, mut out: [f64]) -> u32    [playing, bpm, whether it goes round the loop, loop_start_beats, loop_end_beats, beat_at_0, start_marker_seconds]; bpm at the playhead, a beat is beat_at_0 + seconds × bpm / 60; writes only if `out` holds 7
 ```
 
 `app_import_end` completes nothing by itself: a sample is ready once every declared frame has been fed. The first audio
@@ -3841,6 +3841,17 @@ notes already on their way still sound for up to 90 ms.
 
 Host requests: 213 finds the outputs, which may ask the user, 214 ends all notes, 320 sends the program and all
 values of a track again, and 321 asks for a text file with names of programs, which comes through `app_programs_open`. `app_midi_outputs` tells the app the names.
+
+## MIDI clock and following
+
+`web/midi-sync.js` sends the clock and follows one, `web/timecode.js` does so for timecode, and `web/sync-panel.js` connects them. Some browsers,
+Chromium among them, cannot take back what was sent ahead (`MIDIOutput.clear`). There the clock goes out only 40 ms further ahead than the page
+lately took between two updates, at most 100 ms, and whatever changes comes behind the last message that is on its way.
+The reports of the engine and the clock of the sound move in steps, so the sender takes in differences of up to 60 ms slowly and calls only a larger
+one a jump. Links to devices are made anew only when a chosen one comes or goes; one that is away stays in the lists that `app_sync` gets.
+
+While `app_sync` says `leads`, `Session.set_led` leaves the loop out of the plan and of all that asks `Session.loops`. The project keeps it, so neither
+undo nor the saved song hears of it. A person who sets or switches the loop has it until the song is led anew.
 
 ## Keys below an instrument
 
