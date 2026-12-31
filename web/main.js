@@ -6280,7 +6280,7 @@ async function variantTracks(id, name) {
 }
 
 /** Undo ends when a version is restored, so this names the one with the song from before. */
-const wayBack = ({ time, name }) => `Restored. Undo does not reach back before this. To go back, restore ${name ? `“${name}”, ` : 'the version of '}${new Date(time).toLocaleString()} in Earlier versions.`
+const howBack = ({ time, name }) => `Restored. Undo does not reach back before this. To go back, restore ${name ? `“${name}”, ` : 'the version of '}${new Date(time).toLocaleString()} in Earlier versions.`
 
 async function restore(id, wanted) {
   const preview = await store.readVersion(id)
@@ -6293,7 +6293,7 @@ async function restore(id, wanted) {
     if (!loadInto(ui.handle, await store.project())) throw Error('Could not open the restored project.')
   })
   const left = await store.leftVersion()
-  if (left) inform(wayBack(left))
+  if (left) inform(howBack(left))
 }
 
 // Several songs. The store keeps them; the app shows the list.
