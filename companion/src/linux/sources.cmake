@@ -1,4 +1,4 @@
-set(system_sources main.cpp platform.cpp hash.cpp files.cpp)
+set(system_sources main.cpp platform.cpp window.cpp hash.cpp files.cpp)
 set(system_kit public.sdk/source/vst/hosting/module_linux.cpp base/source/timer.cpp)
 set(system_definitions)
 find_package(Threads REQUIRED)
@@ -8,7 +8,12 @@ set(plugin_main public.sdk/source/main/linuxmain.cpp)
 # The kit is also part of the test plugin, which is a shared library.
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
+# Only its headers. The program opens GTK itself: see window.cpp.
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(GTK REQUIRED gtk+-3.0 gio-unix-2.0)
+
 function(finish_program program)
+  target_include_directories(${program} SYSTEM PRIVATE ${GTK_INCLUDE_DIRS})
 endfunction()
 
 function(finish_plugin plugin)

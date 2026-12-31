@@ -35,14 +35,14 @@ need it, such as another delay, not each time that one of its values or names ha
 What the sound part of a plugin tells its window directly is passed on at once, on the thread it comes from.
 
 It runs on Windows. Everything that belongs to one system is behind `companion/src/platform.h`, with a folder for each system beside it.
-That for macOS does all that the one for Windows does. That for Linux is still an empty shell.
+That for macOS does all that the one for Windows does. That for Linux has no windows for plugins yet.
 
 ## Starting it
 
 At every start the companion registers the address `bloodline-companion:` with Windows for this user, so **Launch Bloodline
 Companion App** in the bar can open it later. A browser asks the user before it opens an address like this. Any website can use the address, so the
 companion ignores what stands after the colon: it only starts, or shows the window of the one that runs. On a Mac the address stands in the
-program's `Info.plist`, and macOS follows the program when it is moved.
+program's `Info.plist`, and macOS follows the program when it is moved. On Linux each start writes a `.desktop` file for this user.
 
 ## Who may connect
 

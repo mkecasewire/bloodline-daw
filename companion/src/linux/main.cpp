@@ -1,4 +1,5 @@
-// The start of the companion on Linux. PR #374 adds its window; --log prints pairing codes meanwhile.
+// The start of the companion on Linux.
+#include "system.h"
 #include "../companion.h"
 #include <csignal>
 #include <cstdio>
@@ -31,13 +32,7 @@ int main (int argc, char** argv) {
 		for (int i = 4; i < argc; i++) arguments.emplace_back (argv[i]);
 		result = run_helper (pipe, arguments);
 	} else {
-		start_main ();
-		if (!start_companion (is (1, "--log"))) {
-			fputs ("Another program is using the connection that Bloodline needs (port 47813).\n", stderr);
-			return 1;
-		}
-		run_main ();
-		result = 0;
+		result = run_companion (is (1, "--log"));
 	}
 	fflush (stdout);
 	// Some plugins crash while Linux unloads them. Everything is saved by now, so skip destructors.

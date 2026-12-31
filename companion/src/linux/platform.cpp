@@ -1,6 +1,7 @@
 // Processes, hashes, files, sockets and the main thread on Linux.
 #include "../platform.h"
 #include "hash.h"
+#include "system.h"
 #include "pluginterfaces/gui/iplugview.h"
 #include <arpa/inet.h>
 #include <dirent.h>
@@ -615,48 +616,50 @@ void do_on_main (const std::function<void ()>& work) {
 	done_cv.wait (guard, [&] { return done || stopping.load (); });
 }
 
+int do_work () {
+	drain_wake ();
+	for (;;) {
+		std::function<void ()> job;
+		{
+			std::lock_guard<std::mutex> guard (main_lock);
+			if (immediate_work.empty ()) break;
+			job = std::move (immediate_work.front ());
+			immediate_work.pop_front ();
+		}
+		if (job) job ();
+		if (stopping) return 0;
+	}
+
+	// Run due delayed tasks only once immediate work is clear.
+	for (;;) {
+		std::function<void ()> job;
+		{
+			std::lock_guard<std::mutex> guard (main_lock);
+			if (!immediate_work.empty () || delayed_work.empty ()) break;
+			if (delayed_work.top ().when > SteadyClock::now ()) break;
+			job = std::move (const_cast<DelayedWork&> (delayed_work.top ()).work);
+			delayed_work.pop ();
+		}
+		if (job) job ();
+		if (stopping) return 0;
+	}
+
+	std::lock_guard<std::mutex> guard (main_lock);
+	if (!immediate_work.empty ()) return 0;
+	if (delayed_work.empty ()) return -1;
+	auto left = std::chrono::duration_cast<std::chrono::milliseconds> (delayed_work.top ().when - SteadyClock::now ()).count ();
+	return left > 0 ? static_cast<int> (std::min<long long> (left, 60000)) : 0;
+}
+
+int work_waits () { return wake_fd; }
+
 void run_main () {
 	// PR #375 adds X11 window events and plugin timers to this poll loop.
 	while (!stopping) {
-		for (;;) {
-			std::function<void ()> job;
-			{
-				std::lock_guard<std::mutex> guard (main_lock);
-				if (immediate_work.empty ()) break;
-				job = std::move (immediate_work.front ());
-				immediate_work.pop_front ();
-			}
-			if (job) job ();
-			if (stopping) return;
-		}
-
-		// Run due delayed tasks only once immediate work is clear.
-		for (;;) {
-			std::function<void ()> job;
-			{
-				std::lock_guard<std::mutex> guard (main_lock);
-				if (!immediate_work.empty () || delayed_work.empty ()) break;
-				if (delayed_work.top ().when > SteadyClock::now ()) break;
-				job = std::move (const_cast<DelayedWork&> (delayed_work.top ()).work);
-				delayed_work.pop ();
-			}
-			if (job) job ();
-			if (stopping) return;
-		}
-
-		int timeout_ms = -1;
-		{
-			std::lock_guard<std::mutex> guard (main_lock);
-			if (!immediate_work.empty ()) continue;
-			if (!delayed_work.empty ()) {
-				auto left = std::chrono::duration_cast<std::chrono::milliseconds> (delayed_work.top ().when - SteadyClock::now ()).count ();
-				timeout_ms = left > 0 ? static_cast<int> (std::min<long long> (left, 60000)) : 0;
-			}
-		}
-
+		int timeout_ms = do_work ();
+		if (stopping) return;
 		pollfd pfd {wake_fd, POLLIN, 0};
-		int ready = ::poll (&pfd, wake_fd >= 0 ? 1 : 0, timeout_ms);
-		if (ready > 0 && (pfd.revents & POLLIN)) drain_wake ();
+		::poll (&pfd, wake_fd >= 0 ? 1 : 0, timeout_ms);
 	}
 }
 
@@ -678,10 +681,3 @@ void prepare_sound_thread () {
 const char* const VIEW_TYPE = Steinberg::kPlatformTypeX11EmbedWindowID;
 std::unique_ptr<PluginWindow> PluginWindow::make (const std::string&, bool, PluginWindowEvents) { return nullptr; }
 void* frame_interface (const char*) { return nullptr; }
-
-// ---- The window of the companion (PR #374 adds the Linux window)
-
-void show_status (const Shown&) {}
-bool ask_user (const std::string&) { return false; }
-void tell_user (const std::string&) {}
-std::string choose_folder (const std::string&) { return ""; }
