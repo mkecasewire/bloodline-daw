@@ -554,7 +554,7 @@ priv fn draw_commands(mut v: ui.View<Msg>, m: Model) {
             let armed = m.is_armed(id)
             let choice = m.shows_keys() && !m.launch.open
             v.row("arming", ui.Box { h: px(24.0), gap: 5.0 }) { mut v =>
-                button(mut v, "arm", if armed { "${t.name} is armed" } else { "Arm ${t.name}" }, if armed { .Record } else { .Plain }, if choice { w - 169.0 } else { w }, 24.0, false, Msg.Arm { id })
+                button(mut v, "arm", if armed { "${t.name} is armed" } else { "Arm ${t.name}" }, if armed { .Record } else { .Plain }, if choice { w - 171.0 } else { w }, 24.0, false, Msg.Arm { id })
                 if choice { draw_add_choice(mut v, m) }
             }
         }
