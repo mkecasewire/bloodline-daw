@@ -212,7 +212,7 @@ const EFFECT = {
   launch: 154,
   chooseMidi: 138,
   saveMidi: 139,
-  loopPack: 278,
+  loopPack: 283,
   saveSheet: 168,
   finish: 148,
   listenFinished: 149,

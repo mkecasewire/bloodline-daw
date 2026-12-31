@@ -90,7 +90,7 @@ test "the page gets the lengths, the plans, the notes and the text" {
     r.click_on(0, "Mono")
     r.click_on(0, "44.1 kHz")
     r.click_on(0, "Make the pack")
-    assert r.m.loop_pack.run is .Running && r.m.effects.view_of().any({ e => e.0 == 278 && e.1 == 0.0 })
+    assert r.m.loop_pack.run is .Running && r.m.effects.view_of().any({ e => e.0 == 283 && e.1 == 0.0 })
     let json = r.m.loop_pack_plan()
     assert json.contains("\"rate\":44100,\"mono\":true,\"fold\":true") && json.contains("Made by: Ada") && json.contains("Use them in any song.")
     assert json.contains("{\"name\":\"Chords\",\"path\":\"Chords 120bpm.wav\",\"midi\":\"Chords 120bpm.mid\",\"seconds\":2.0,\"bpm\":120.0,\"key\":\"\"}")
@@ -101,7 +101,7 @@ test "the page gets the lengths, the plans, the notes and the text" {
     assert read.tracks.len() == 1 && read.tracks[0].notes[0].start == 1.0 && read.tempos.len() == 1 && read.tempos[0].bpm == 120.0
     r.redraw()
     r.click_on(0, "Stop")
-    assert r.m.effects.view_of().any({ e => e.0 == 278 && e.1 == -1.0 })
+    assert r.m.effects.view_of().any({ e => e.0 == 283 && e.1 == -1.0 })
     r.m.set_loop_pack(0, 0.0, "Stopped. Nothing was saved.")
     assert r.m.loop_pack_plan() == ""
     assert r.m.song.clip(id).is_some()

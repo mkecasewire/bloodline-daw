@@ -3,7 +3,7 @@
 namespace app;
 
 /// Asks the page to make the pack, or with an argument below 0 to stop.
-pub const EFF_LOOP_PACK: u32 = 278
+pub const EFF_LOOP_PACK: u32 = 283
 
 priv const PACK_W: f64 = 560.0
 priv const PACK_LABEL_W: f64 = 84.0

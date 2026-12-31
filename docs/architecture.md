@@ -1303,7 +1303,7 @@ app_listening_jump(h, seconds: f64) -> bool       moves the start marker to a no
 app_export_settings(h, mut out: [u8]) -> u32     JSON of current export choices and resolved range; writes only if `out` holds it
 app_export_state(h, state: u32, progress: f32, peak_db: f32, lufs: f32, bytes: f64, note: [u8])
                                                  state 0 idle/stopped, 1 running, 2 finished, 3 failed
-app_loop_pack_plan(h, mut out: [u8]) -> u32      the loops to make as JSON for effect 278; 0 unless a pack is being made
+app_loop_pack_plan(h, mut out: [u8]) -> u32      the loops to make as JSON for effect 283; 0 unless a pack is being made
 app_loop_pack_input(h, place: u32, mut out: [f64]) -> u32    the plan of one of them; 0 if it cannot be made any more
 app_loop_pack_midi(h, place: u32, mut out: [u8]) -> u32      its notes as a MIDI file; 0 without any
 app_loop_pack_state(h, state: u32, progress: f64, note: [u8])    0 stopped, 1 at work, 2 done, 3 failed, for the panel
@@ -2225,7 +2225,7 @@ The [collection notes](design/web-plugins-collection.md) give the exact build re
 
 ## A pack of loops
 
-"Pack of loops to give away…" uses request `278` to make the pack (0) or stop (-1). `app/loop_pack.blood` keeps the choices and names the
+"Pack of loops to give away…" uses request `283` to make the pack (0) or stop (-1). `app/loop_pack.blood` keeps the choices and names the
 files. `session/loops.blood` writes the plan of one loop: a clip, a cell or a named part, moved to the start of the song with the
 tempo, bars, chords and automation of its place. `loop_span` rounds it up to whole bars, or to whole beats below one bar; a cell that repeats
 keeps its cycle. `loop_trouble` refuses what has no sound of its own yet: VST3 plugins, hardware synths and audio that is still being stretched.
