@@ -443,7 +443,7 @@ priv fn draw_floor(mut v: ui.View<Msg>, m: Model, f: Frame, marks: [RoomMark]) {
             for x in marks {
                 let .Some(t) = x.tag else { continue }
                 let (a, b) = (std.f64.clamp(x.x, t.x, t.x + t.w), std.f64.clamp(x.y, t.y, t.y + t.h))
-                if std.f64.abs(b - x.y) < ROOM_TAG_H && std.f64.abs(a - x.x) <= x.reach() + 8.0 { continue }
+                if std.f64.abs(b - x.y) <= x.r + 6.0 && std.f64.abs(a - x.x) <= x.reach() + 8.0 { continue }
                 c.line(ui.canvas.Pt.new((x.x - f.x).to_f32(), (x.y - f.y).to_f32()), ui.canvas.Pt.new((a - f.x).to_f32(), (b - f.y).to_f32()), ui.canvas.StrokeStyle { width: 1.0, ink: rgb(RULE) })
             }
         })
