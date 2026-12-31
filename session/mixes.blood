@@ -204,15 +204,19 @@ pub fn Session.turn_down(mut s: Session, gain: f64) {
     let to = if gain.is_finite() { std.f64.clamp(gain, 0.0, 1.0) } else { 1.0 }
     if s.quieter == to { return }
     s.quieter = to
-    // The lanes of the main volume are in whole plans only.
-    if !s.p.main_lanes.is_empty() { new_material(mut s) }
+    // The lanes of the main volume are in whole plans only, and so is what a moving macro makes of it.
+    if !s.p.main_lanes.is_empty() || s.p.main_motions.view_of().any({ x => x.param >= MACRO }) { new_material(mut s) }
     s.rev += 1
 }
 
 priv fn turned_down(s: Session, move p: Project) -> Project {
     if s.quieter == 1.0 { return p }
-    let out = if p.main_macros.is_empty() { p } else { without_macros(p) }
+    let out = p
     out.master_gain *= s.quieter
+    // The slider of a volume runs with the root of the level.
+    for m in mut out.main_macros {
+        for x in mut m.moves { if x.target == 0 && x.param == VOLUME { x.low *= std.f64.sqrt(s.quieter); x.high *= std.f64.sqrt(s.quieter) } }
+    }
     for l in mut out.main_lanes { if l.target == 0 && l.param == VOLUME { for x in mut l.points { x.value *= s.quieter } } }
     out
 }

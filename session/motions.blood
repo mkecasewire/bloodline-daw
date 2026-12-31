@@ -3,6 +3,10 @@ namespace session
 
 /// Most motions in a project.
 pub const MAX_MOTIONS: u64 = 512
+// About the most points that a moving macro makes in a lane.
+priv const MACRO_POINTS: f64 = 16384.0
+// How long a macro moves what the engine does not play, while the launcher runs.
+priv const LAUNCHER_BEATS: f64 = 2048.0
 
 /// Swings one control around its own value, or around that of its lane. It is stored with what it moves: a device, a send,
 /// a track or the main track.
@@ -212,35 +216,80 @@ priv fn has_macro_motion(p: Project) -> bool {
     p.main_motions.view_of().any({ x => x.param >= MACRO }) || p.tracks.view_of().any({ t => t.motions.view_of().any({ x => x.param >= MACRO }) })
 }
 
+// How far the lanes of moving macros go where nothing repeats them: for a freeze, a plugin or a hardware synth.
 priv fn macro_end(p: Project) -> f64 {
     if !has_macro_motion(p) { return 0.0 }
     std.f64.max(p.length(), p.loop_end) + 32.0
 }
 
-priv fn macro_motion(m: Macro, motion: Motion, lanes: Vec<Lane>, own: Option<u64>, end: f64) -> Vec<Point> {
-    let points: Vec<Point> = if own is .Some(i) { lanes[i].points.clone() } else { [] }
-    let last = if points.is_empty() { 0.0 } else { points[points.len() - 1].beat }
-    let until = std.f64.min(MAX_BEATS, std.f64.max(128.0, std.f64.max(last, end)))
-    let values = motion.values()
-    // Keep the sampling aligned with steps, and bound expansion before checking the plan's point limit.
-    let per = if motion.shape == catalog.STEPS { values.len().to_f64() * 2.0 } else { 32.0 }
-    let n = std.f64.min(std.f64.ceil(until / motion.beats * per), 16384.0).to_u64()
-    let step = std.f64.max(motion.beats / per, until / n.to_f64())
-    let out: Vec<Point> = []
-    // Merge in the lane's own points, including the two sides of a jump.
-    let k = 0u64
-    for i in 0..n + 1 {
-        let beat = std.f64.min(i.to_f64() * step, until)
-        while k < points.len() && points[k].beat <= beat + TOUCH {
-            let p = points[k]
-            let by = motion.depth * catalog.swing(motion.shape, motion.beats, motion.seed, values, p.beat, 0.0)
-            out.push(Point { beat: p.beat, value: std.f64.clamp(p.value + by, 0.0, 1.0) })
-            k += 1
-        }
-        if !out.is_empty() && beat - out[out.len() - 1].beat < TOUCH { continue }
-        let base = if points.is_empty() { m.value } else { leaving(points, beat) }
-        let by = motion.depth * catalog.swing(motion.shape, motion.beats, motion.seed, values, beat, 0.0)
-        out.push(Point { beat, value: std.f64.clamp(base + by, 0.0, 1.0) })
+// The same for what is played live. The launcher goes on without an end, so with cells it is a long time.
+priv fn live_end(p: Project) -> f64 {
+    if !has_macro_motion(p) { return 0.0 }
+    std.f64.max(macro_end(p), if p.cells.is_empty() { 0.0 } else { LAUNCHER_BEATS })
+}
+
+// After how many beats the movement of a macro is the same again. Random values are after many rounds.
+priv fn Motion.period(m: Motion) -> f64 {
+    if m.shape == catalog.RANDOM { m.beats * std.f64.clamp(std.f64.floor(4096.0 / m.beats), 1.0, 256.0) } else { m.beats }
+}
+
+// In how many parts of equal length a round jumps, or 0 if it is smooth.
+priv fn Motion.parts(m: Motion) -> f64 {
+    match m.shape { 0 | 1 => 0.0, 4 => 2.0, catalog.STEPS => m.steps.len().to_f64(), _ => 1.0 }
+}
+
+// The beat from which the lanes of a moving macro repeat in a plan, and the beats that repeat: the first period after the last
+// point of the macro's own lane and the last change of the tempo. `.None` if that is too late for `MACRO_POINTS`.
+priv fn macro_repeat(motion: Motion, points: [Point], bpm: Tempo) -> Option<(f64, f64)> {
+    let tempos = bpm.points()
+    let last = tempos[tempos.len - 1].beat
+    if !points.is_empty() { last = std.f64.max(last, points[points.len - 1].beat) }
+    let from = std.f64.ceil(last / motion.beats) * motion.beats
+    let to = from + motion.period()
+    if to > MAX_BEATS || std.f64.round(to / motion.beats) * std.f64.max(4.0, motion.parts()) > MACRO_POINTS { return .None }
+    .Some((from, motion.period()))
+}
+
+// Where a macro goes until a beat, as points between 0 and 1: 32 pieces a round, or fewer where that would be too many.
+priv fn macro_motion(m: Macro, motion: Motion, points: [Point], until: f64) -> Vec<Point> {
+    let parts = motion.parts()
+    let rounds = std.f64.max(1.0, std.f64.ceil(until / motion.beats - TOUCH))
+    let fine = std.f64.clamp(std.f64.floor(MACRO_POINTS / rounds), 4.0, 32.0)
+    // Square, steps and random rest between their jumps, so only a lane under them needs more.
+    let rests = motion.shape == 4 || motion.shape == catalog.STEPS || motion.shape == catalog.RANDOM
+    let per = if !rests { fine } else if points.is_empty() { parts } else { parts * std.f64.max(1.0, std.f64.floor(fine / parts)) }
+    let places = [i.to_f64() / per for i in 0..per.to_u64()]
+    if motion.shape == catalog.DRAWN {
+        for i in 0..motion.points.len() / 2 { places.push(motion.points[2 * i]) }
+        places.sort_by { a, b => a.cmp(b) }
     }
+    let end = std.f64.min(until, std.f64.floor(MACRO_POINTS / per) * motion.beats)
+    let values = motion.values()
+    let out: Vec<Point> = []
+    let k = 0u64
+    for round in 0..rounds.to_u64() {
+        for x in places {
+            let beat = (round.to_f64() + x) * motion.beats
+            if beat > end - TOUCH { break }
+            // The lane's own points lie between.
+            while k < points.len && points[k].beat <= beat + TOUCH { put_moment(mut out, m, motion, values, points, points[k].beat); k += 1 }
+            put_moment(mut out, m, motion, values, points, beat)
+        }
+    }
+    while k < points.len && points[k].beat < end { put_moment(mut out, m, motion, values, points, points[k].beat); k += 1 }
+    put_moment(mut out, m, motion, values, points, end)
     out
+}
+
+// Adds where a macro is at a beat: a point, or two if it jumps there.
+priv fn put_moment(mut out: Vec<Point>, m: Macro, motion: Motion, values: [f64], points: [Point], beat: f64) {
+    if !out.is_empty() && beat - out[out.len() - 1].beat < TOUCH { return }
+    let period = motion.period()
+    let place = beat - period * std.f64.floor(beat / period + TOUCH)
+    let (left, right) = if motion.parts() == 0.0 { (place, place) } else { (if place > TOUCH { place - TOUCH } else { period - TOUCH }, place + TOUCH) }
+    let (before, after) = if points.is_empty() { (m.value, m.value) } else { (arriving(points, beat), leaving(points, beat)) }
+    let a = std.f64.clamp(before + motion.depth * catalog.swing(motion.shape, motion.beats, motion.seed, values, left, 0.0), 0.0, 1.0)
+    let b = std.f64.clamp(after + motion.depth * catalog.swing(motion.shape, motion.beats, motion.seed, values, right, 0.0), 0.0, 1.0)
+    if beat > TOUCH && std.f64.abs(a - b) > 0.0001 { out.push(Point { beat, value: a }) }
+    out.push(Point { beat, value: b })
 }

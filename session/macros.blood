@@ -282,15 +282,43 @@ priv fn is_plugin(devices: [Device], id: u32) -> bool { devices.any({ d => d.id 
 
 // The course of the controls
 
+// How far the lanes of moving macros go: to a beat, or in a plan, where they repeat, through the part that does.
+priv enum Reach { Until { beat: f64 }, Repeat { bpm: Tempo } }
+
+priv fn Reach.end(r: Reach, motion: Motion, points: [Point]) -> f64 {
+    match r {
+        .Until { beat } => std.f64.min(MAX_BEATS, std.f64.max(128.0, std.f64.max(beat, if points.is_empty() { 0.0 } else { points[points.len - 1].beat })))
+        .Repeat { bpm } => if macro_repeat(motion, points, bpm) is .Some((from, beats)) { from + beats } else { MAX_BEATS }
+    }
+}
+
+// From which beat a lane of `without_macros` repeats, and how many beats, if a moving macro made it. `i` is the row of the
+// track, or their number for the main track.
+priv fn repeat_of(p: Project, i: u64, target: u32, param: u32) -> Option<(f64, f64)> {
+    let main = i == p.tracks.len()
+    let motions: view Vec<Motion> = if main { p.main_motions } else { p.tracks[i].motions }
+    if !motions.view_of().any({ x => x.param >= MACRO }) { return .None }
+    let lanes: view Vec<Lane> = if main { p.main_lanes } else { p.tracks[i].lanes }
+    if lanes.view_of().any({ l => l.target == target && l.param == param }) { return .None }
+    let macros: view Vec<Macro> = if main { p.main_macros } else { p.tracks[i].macros }
+    for m in macros {
+        if !m.moves.view_of().any({ x => x.target == target && x.param == param }) { continue }
+        let .Some(motion) = motion_in(motions, MACRO + m.slot) else { return .None }
+        let own = lanes.find_index({ l => l.target == 0 && l.param == MACRO + m.slot })
+        return if own is .Some(k) { macro_repeat(motion, lanes[k].points, p.bpm) } else { macro_repeat(motion, [], p.bpm) }
+    }
+    .None
+}
+
 // The lanes that are heard: those of the track, and in place of those of macros one for each control that has none of its own.
 // A setting of a plugin has one even while its macro stands still. No line of them bends.
-priv fn heard_lanes(lanes: Vec<Lane>, macros: Vec<Macro>, devices: Vec<Device>, motions: Vec<Motion>, end: f64) -> Vec<Lane> {
+priv fn heard_lanes(lanes: Vec<Lane>, macros: Vec<Macro>, devices: Vec<Device>, motions: Vec<Motion>, reach: Reach) -> Vec<Lane> {
     let out = [Lane { target: l.target, param: l.param, points: straightened(l.points), name: l.name.clone() } for l in lanes if !(l.target == 0 && l.param >= MACRO)]
     for m in macros {
         let own = lanes.find_index({ l => l.target == 0 && l.param == MACRO + m.slot })
         let moving = motion_in(motions, MACRO + m.slot)
-        let xs = if moving is .Some(motion) { macro_motion(m, motion, lanes, own, end) }
-            else if own is .Some(i) { straightened(lanes[i].points) } else { [] }
+        let points: Vec<Point> = if own is .Some(i) { straightened(lanes[i].points) } else { [] }
+        let xs = if moving is .Some(motion) { macro_motion(m, motion, points, reach.end(motion, points)) } else { points }
         for x in m.moves {
             if lanes.view_of().any({ l => l.target == x.target && l.param == x.param }) { continue }
             let slider = slider_in(devices, x.target, x.param)
@@ -302,15 +330,15 @@ priv fn heard_lanes(lanes: Vec<Lane>, macros: Vec<Macro>, devices: Vec<Device>, 
 }
 
 priv fn track_heard_lanes(t: Track) -> Vec<Lane> {
-    heard_lanes(t.lanes, t.macros, track_devices(t), t.motions, 0.0)
+    heard_lanes(t.lanes, t.macros, track_devices(t), t.motions, .Until { beat: 0.0 })
 }
 
 priv fn track_lanes_until(t: Track, end: f64) -> Vec<Lane> {
-    heard_lanes(t.lanes, t.macros, track_devices(t), t.motions, end)
+    heard_lanes(t.lanes, t.macros, track_devices(t), t.motions, .Until { beat: end })
 }
 
 priv fn main_heard_lanes(p: Project) -> Vec<Lane> {
-    heard_lanes(p.main_lanes, p.main_macros, p.main_effects, p.main_motions, macro_end(p))
+    heard_lanes(p.main_lanes, p.main_macros, p.main_effects, p.main_motions, .Until { beat: macro_end(p) })
 }
 
 priv fn ramp(s: catalog.Slider, x: Moved, xs: [Point], sampled: bool) -> Vec<Point> {
@@ -358,16 +386,15 @@ priv fn needs_heard_lanes(p: Project) -> bool { has_macros(p) || any_bends(p) }
 
 priv fn has_macros(p: Project) -> bool { !p.main_macros.is_empty() || p.tracks.view_of().any({ t => !t.macros.is_empty() }) }
 
-// The project as the engine has to know it.
+// The project as the engine has to know it, but for what `repeat_of` says.
 priv fn without_macros(p: Project) -> Project {
     let out = p.clone()
-    let end = macro_end(p)
     for t in mut out.tracks {
-        let lanes = track_lanes_until(t, end)
+        let lanes = heard_lanes(t.lanes, t.macros, track_devices(t), t.motions, .Repeat { bpm: p.bpm.clone() })
         t.lanes = lanes
         t.macros = []
     }
-    out.main_lanes = main_heard_lanes(p)
+    out.main_lanes = heard_lanes(p.main_lanes, p.main_macros, p.main_effects, p.main_motions, .Repeat { bpm: p.bpm.clone() })
     out.main_macros = []
     out
 }
@@ -388,7 +415,7 @@ priv fn macros_fit(p: Project) -> bool {
 priv fn same_macro_lanes(lanes: Vec<Lane>, a: Vec<Macro>, b: Vec<Macro>, devices: Vec<Device>) -> bool {
     if a == b { return true }
     let led = lanes.view_of().any({ l => l.target == 0 && l.param >= MACRO }) || devices.view_of().any({ d => d.kind == PLUGIN })
-    !led || heard_lanes(lanes, a, devices, [], 0.0) == heard_lanes(lanes, b, devices, [], 0.0)
+    !led || heard_lanes(lanes, a, devices, [], .Until { beat: 0.0 }) == heard_lanes(lanes, b, devices, [], .Until { beat: 0.0 })
 }
 
 priv fn check_macros(p: Project) fails { LoadError } {

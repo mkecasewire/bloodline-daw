@@ -11,7 +11,8 @@ test "a slider is moved with a new macro, whose way is turned round and which is
     r.press_button("Move with a macro…")
     r.press_button("New macro")
     assert r.m.menu is .Macro { .. } && r.m.song.mover(mix) == .Some(macro_control(track, 0))
-    assert macro_commands(r.m, track).view_of().any({ c => c.name.contains("Move by itself") })
+    let listed = macro_commands(r.m, track)
+    assert listed.view_of().any({ c => c.name.contains("Move by itself") })
     r.press_button("Curve of Delay / Mix: Straight")
     assert r.m.song.macros(track)[0].moves[0].curve == 1
     r.press_button("Move Delay / Mix the other way")

@@ -14,6 +14,10 @@ priv const CELL_WHEELS: u64 = 4
 priv const LINES: u64 = 5
 /// `Lane.param` of the delay of a track, which has one point and never moves.
 priv const DELAY: u64 = 2
+/// Added to the `param` of a lane whose end repeats. Its first pair is no point: when the repeating part begins, and its length.
+priv const REPEATS: f64 = 4_294_967_296.0
+/// The shortest part that repeats, in seconds.
+priv const MIN_REPEAT: f64 = 0.001
 
 /// A track (0), device (1), send (2), the wheels of the notes on a track (3) or in a cell (4) or, while a plan is read, clip (5), and its run of points in the plan.
 /// Send indices follow the engine's order after grouping by source.
@@ -25,6 +29,9 @@ priv struct Lane {
     first: u64
     count: u64
     whole: bool = false
+    /// From this second on it goes round, every `round` seconds. 0 for one that ends.
+    from: f64 = 0.0
+    round: f64 = 0.0
 }
 
 /// Time in seconds, without rounding to the sample grid.
@@ -41,6 +48,8 @@ priv fn read_automation(rows: [f64], data: [f64], tracks: u64, devices: [DeviceS
     let total = data.len() / POINT_WORDS
     let lanes: Vec<Lane> = Vec.with_capacity(rows.len() / LANE_WORDS)
     let points: Vec<Point> = Vec.with_capacity(total)
+    // The next pair of `data`.
+    let next = 0u64
     let send_index = Vec.filled(sends.len(), 0u64)
     for i in 0..sends.len() { send_index[sends[i].row] = i }
 
@@ -49,11 +58,20 @@ priv fn read_automation(rows: [f64], data: [f64], tracks: u64, devices: [DeviceS
         let .Some(what) = whole(row[0], CELL_CURVES) else { return .None }
         let limit = if what == 0 || what == WHEELS { tracks } else if what == 1 { devices.len() } else if what == 2 { sends.len() } else if what == CELL_WHEELS { cells } else if what == LINES { clips } else if what == NOTE_CURVES { notes } else { cell_notes }
         let .Some(index) = whole(row[1], limit) else { return .None }
-        let .Some(param) = whole(row[2], 4_294_967_295) else { return .None }
+        let repeats = what < WHEELS && row[2] >= REPEATS
+        let .Some(param) = whole(if repeats { row[2] - REPEATS } else { row[2] }, 4_294_967_295) else { return .None }
         let first = points.len()
-        let .Some(count) = whole(row[3], total - first) else { return .None }
-        if count == 0 { return .None }
+        let .Some(count) = whole(row[3], total - next) else { return .None }
         let lane = Lane { what, index, param, first, count }
+        if repeats {
+            if count == 0 || !in_range(data[next * POINT_WORDS], 0.0, MAX_SECONDS) || !in_range(data[next * POINT_WORDS + 1], MIN_REPEAT, MAX_SECONDS) { return .None }
+            lane.from = data[next * POINT_WORDS]
+            lane.round = data[next * POINT_WORDS + 1]
+            next += 1
+            count -= 1
+            lane.count = count
+        }
+        if count == 0 { return .None }
         let min = 0.0f64
         let max = MAX_GAIN
         if what == 0 {
@@ -79,8 +97,9 @@ priv fn read_automation(rows: [f64], data: [f64], tracks: u64, devices: [DeviceS
 
         let latest = 0.0f64
         for j in 0..count {
-            let at = data[points.len() * POINT_WORDS]
-            let value = data[points.len() * POINT_WORDS + 1]
+            let at = data[next * POINT_WORDS]
+            let value = data[next * POINT_WORDS + 1]
+            next += 1
             if !in_range(at, latest, MAX_SECONDS) || !in_range(value, min, max) { return .None }
             if lane.whole && std.f64.floor(value) != value { return .None }
             // Two points at one instant make a jump. The third would be ambiguous.
@@ -90,7 +109,7 @@ priv fn read_automation(rows: [f64], data: [f64], tracks: u64, devices: [DeviceS
         }
         lanes.push(lane)
     }
-    if points.len() != total { return .None }
+    if next != total { return .None }
     lanes.sort_by { a, b =>
         if a.what != b.what { a.what.cmp(b.what) }
         else if a.index != b.index { a.index.cmp(b.index) }
@@ -189,6 +208,13 @@ priv fn lane_value(points: [Point], time: f64) -> f64 {
                   std.num.min(a.value, b.value), std.num.max(a.value, b.value))
 }
 
+// The value of a lane at a second of the song.
+priv fn lane_now(all: [Point], l: Lane, time: f64) -> f64 {
+    // A nanosecond more, so that no rounding holds a jump back for a step.
+    let at = if l.round > 0.0 && time >= l.from { time + 1e-9 - l.round * std.f64.floor((time + 1e-9 - l.from) / l.round) } else { time }
+    lane_value(all[l.first..l.first + l.count], at)
+}
+
 // Each control moves with the sound that reaches it then, which left the timeline a while ago. Replace only the controls
 // owned by lanes. Every new plan supplies all
 // stored settings, so deleting a lane automatically restores its knob.
@@ -200,7 +226,7 @@ priv fn read_lanes(mut p: Plan, late: [u64], done: [u64], now: Moment) {
         k += 1
         if row.what >= WHEELS { break }
         let time = now.frame(lateness(p, late, done, row.what, i)).to_f64() / now.rate
-        let x = lane_value(p.points[row.first..row.first + row.count], time)
+        let x = lane_now(p.points, row, time)
         if row.what == 1 {
             p.params[p.devices[i].first + row.param] = if row.whole { std.f64.round(x) } else { x }
         } else if row.what == 2 {
@@ -216,7 +242,7 @@ priv fn read_lanes(mut p: Plan, late: [u64], done: [u64], now: Moment) {
                 gain = x.to_f32()
                 if k < p.lanes.len() && p.lanes[k].what == 0 && p.lanes[k].index == i {
                     let next = p.lanes[k]
-                    pan = lane_value(p.points[next.first..next.first + next.count], time).to_f32()
+                    pan = lane_now(p.points, next, time).to_f32()
                     k += 1
                 }
             } else { pan = x.to_f32() }
