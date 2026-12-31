@@ -30,6 +30,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `convert/` | pure Blood package | sample rate conversion and dither (used by `engine` for 16-bit export dither) |
 | `notes/` | pure Blood package, not connected yet | note editing |
 | `repair/` | Blood → `repair.wasm`, runs in a worker | "Clean up…" of a clip: noise, hum, clicks, pauses |
+| `phrases/` | pure Blood package, used by the app | chords, bass lines, arpeggios, melodies and drums as steps of a scale |
 | `sounds/` | pure Blood package | built-in drum sounds and loops: the list in the app, the audio in the engine |
 | `wave/`, `harmony/`, `transcribe/`, `separate/`, `patterns/` | pure Blood packages, not connected yet | sample files, key and chords, audio to notes, splitting recordings, pattern ideas |
 | `convolve/` | pure Blood package, used by `fx/` | preparation and playback of impulse responses |
@@ -281,7 +282,7 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
 - A sample in a slot of a device cannot be dropped while the project or its undo history uses it.
 - One unknown or damaged device refuses the whole file, so that nothing is lost by saving it again.
 
-- `set_device_key` lets a compressor, a vocoder or a plugin that is an effect (since version 52) follow another track (`Device.key`), before or after the effects there. An edit that
+- `set_device_key` lets a compressor, the bus compressor, a vocoder or a plugin that is an effect (since version 52) follow another track (`Device.key`), before or after the effects there. An edit that
   would send sound round in a circle through groups, sends and keys is refused, and so is such a file. `key_choices` lists
   the tracks that fit. An effect whose key track is deleted follows its own sound again; a vocoder then lets the sound through.
 
@@ -325,15 +326,18 @@ without new project fields or a new plan version.
 | 37 | Freeze and blur | Freeze, fade, blur, smear, tones to keep, strongest tones, gate, shift, stretch, window, mix |
 | 43 | Vowels | Vowel, voice, movement, from, to, time, sharpness, head size, drive, mix, path, loud at, attack, release, output |
 | 46 | Width | Amounts by pitch, time, tone and phase, middle below, widen above, turn, narrow if too wide, mix, pitch difference, time difference, widen up to |
+| 39 | Glue | Threshold, ratio, attack, release, makeup, mix, the most it turns down, low cut on what it hears, mid/side, colour |
 | 106 | Organ | Nine drawbars, percussion, click, drive, rotor depth, speed, spin time, level |
 | 107 | Electric piano | Hardness, pickup, tremolo depth, tremolo rate, level |
 | 108 | Strings | Model, hardness, sharpness, pluck position, brightness, ring, release, pickup position, material, body, level |
 | 109 | Granular | Position, speed, loop, loop start, loop end, reverse, length, grains, edge, position, pitch, time, level and pan spreads, root, tune, attack, decay, sustain, release, cutoff, level, seed |
 | 113 | Voices | Vowel, deep to high, singers, natural to robotic, breath, brightness, vibrato, attack, release, level, detune, timing, timbre, width, vibrato rate and delay, drift, start, one voice, glide, decay, sustain, velocity, velocity and wheel to vowel, vowel slide, steps, number of steps, eight vowels |
 | 115 | Winds and brass | Model, breath, tension, bore, brightness, breath noise, vibrato, vibrato delay, voices, level, attack, release, slur, velocity, wheel, vibrato speed, width |
+| 123 | Accordion | Register, beating, bellows, brightness, shake, per beat, hands open, bend down, wheel, key click, air, attack, release, velocity, level |
 | 112 | Bass line | Square wave, tune, cutoff, resonance, filter envelope, decay, accent, accent over, slide, drive, level, pressure |
 | 114 | Drum synth | Sixteen pads of twelve settings each: model, pitch, fall, decay, tone, noise, snap, drive, character, level, pan, choke group |
 | 117 | Chip | Wave, pulse width, list, smooth edges, attack, decay, sustain, release, level, hold, 60 Hz clock, short noise, one voice, glide, velocity, vibrato, its speed and delay, steps of the own list and where it goes back to, then 16 pitches, 16 levels and 16 pulse widths of the own list, and the 32 places of the drawn wave |
+| 116 | Harmonics | A to B, movement, speed, then brightness, odd to even, spread, comb and noise for A and again for B, damping, attack, release, velocity, level |
 
 Room uses the shared controls in `catalog/room.blood`. Responses 0 to 2 are generated.
 Response 3 uses the single sample slot. With no usable recording the signal passes through.
@@ -428,6 +432,15 @@ setting, a whole number that `catalog.PatternStep` packs and `catalog.pattern_st
 only the settings before `PATTERN_STEP`, because the numbers between two steps mean something else. Step `n` lies at `n` times its length
 in the song, whichever key was pressed when, and chance and the random direction depend on `n` and the seed alone. That is why a
 clip, a cell and keys played by hand agree. `app/step_pattern.blood` draws the grid.
+
+Rhythm (212, `notefx/rhythm_gate.blood`) plays the held keys on the steps of a rhythm, counted from beat 0 of the song. Its rhythms are in
+`catalog.RHYTHMS`, and songs save the place in that list. Each note ends with its hit or its key, whichever comes first. Played by hand it gets the
+transport, as the arpeggiator does; see `Engine.take_keys`.
+
+Follow the chords (213, `notefx/follow_chords.blood`) gets the key and the chords of the song from `session` as one more lane, with the
+number `notefx.SONG_HARMONY`. Its points hold a `Harmony` each, which lasts until the next. They reach a hand with the other words of
+`app_note_effects`, and a plan through `through_effects`. A cell has no place in the song, so it gets the key only. A change of the chords or
+the key makes a new plan where a track has this effect, and has such a track that is frozen play live again (`key_mark`).
 
 ## Crossfades in `session`
 
@@ -815,7 +828,7 @@ pitch offset per instrument. A move takes 10 ms on the eight-frame control clock
 either way. Modulation adds a 5 Hz sine vibrato up to half a semitone deep. Existing phases, envelopes and
 sample positions continue. What pressure does is a setting of the synth, the FM synth, the wavetable synth and the Bass line
 (`catalog.pressure_setting`): vibrato half as deep as that of the wheel, a filter up to two octaves further open (the brightness of the FM synth), a level up to
-6 dB higher, or nothing. The winds take it as more breath.
+6 dB higher, or nothing. The winds and Accordion take it as more air.
 The other instruments take it as vibrato, and drums ignore it. Without pressure every sample is as it was. Written attacks follow a second pair of
 wheels, which the lanes with `what = 3` move in the same way. When the hand and the song hold one pitched key,
 the latest attack sets the origin until either holder lets go. The remaining holder then controls that voice.
@@ -2046,6 +2059,20 @@ in one worker. Which list shows, the open groups and the key belong to the windo
 - When the device gets another kit first, the wishes that are left rest, and are asked again if undo or redo brings the kit back.
 - After a failure, or in a song that was saved too early, the panel counts the empty pads and offers to make their sounds.
 
+### Phrases
+
+`phrases/` holds short phrases written as steps of a scale, and `app/phrases.blood` lists them as further groups of sounds. A
+phrase is a sound with the number 2^40 plus its place in `phrases.PHRASES`, so clicks, drags and stars are those of the sounds.
+
+- `Phrase.notes(tonic, scale)` gives its notes in a key. Pentatonic scales and blues borrow the major or minor scale around them.
+  `likeness` compares two phrases as the share of notes at the same time on the same step; a test keeps it low.
+- Placing needs no audio and no request: the app adds a note clip or fills a cell itself. Its wishes wait like those of the
+  sounds while a drag, a menu or a take is under way. The first one opens "Key of the song…" if the song has no key.
+- For listening the request holds `{ phrase, name, bpm, beats, track, notes, preset, sound, repeats }`. With a `track`,
+  `web/phrases.js` plays the notes on its instrument with the calls for playing by hand, timed on the page, and joins the
+  playing song at its beat. With `track` 0 (no instrument, or one that does not suit) `lab_notes` makes a loop with the
+  given sound.
+
 ### Own sample folders
 
 `web/sample-folders.js` reads the names in folders that the person chose and `app/sample_folders.blood` lists them below the
@@ -2549,6 +2576,8 @@ Host requests: 213 finds the outputs, which may ask the user, and 214 ends all n
 - Every control goes through `Area.Handle`, which names what it changes sideways and upwards, and from there through `write_setting`.
 - A picture's handle is for the pointer only, so the same setting needs a `knob` or a `readout`, which have the keyboard and the name for a screen reader.
 - The panel is 250 to 480 pixels high (`Model.instrument_room`). The host keeps the height; the song does not have it.
+- `app/fm_view.blood` draws the FM synth. For the wave and the overtones it plays `audio.FmVoice`, the voice of the engine, with every
+  operator at its full level, and only when a ratio, a level, the feedback or the order changed. Its test compares them with `synth`.
 - Colours come from `app/theme.blood`. A new page of an instrument needs a line in `tools/page_check/panels.mjs`; see `morePages` there.
 
 ## Freezing and bouncing

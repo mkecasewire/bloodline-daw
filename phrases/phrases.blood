@@ -1,0 +1,160 @@
+/// Short phrases written as steps of a scale, and how alike two of them are.
+///
+/// A `score` is one or more voices with `;` between them, each from the start of the phrase.
+/// - For a pitched voice, a word is a note: its step, 0 for the tonic, 7 an octave above it and -1 the step below. `b` after a
+///   step lowers it by a semitone, whatever the scale has there. Several steps with `,` between them are a chord and `-` is
+///   a rest. `:3` lasts three units of the grid instead of one, `!` is loud and `?` soft. `|` stands between bars.
+/// - A voice of the drums is the letter of one, then a character for each unit of the grid: `X` loud, `x`, `o` soft and `.`
+///   for nothing. A voice shorter than the others repeats.
+namespace phrases
+
+@derive(Copy, Eq, Show)
+pub enum Kind { Chords, Bass, Arpeggio, Melody, Drums }
+
+@derive(Copy, Eq, Show)
+pub enum Mood { Calm, Happy, Sad, Dark, Driving, Funky }
+
+/// One phrase in 4/4.
+pub struct Phrase {
+    pub name: str
+    pub kind: Kind
+    pub mood: Mood
+    /// Whether it was written for a minor key, for a song that has no key.
+    pub minor: bool = false
+    /// Beats in a unit of the score.
+    priv grid: f64
+    /// The part of its length that a note sounds.
+    priv gate: f64 = 1.0
+    priv score: str
+}
+
+// The lowest C of a kind's steps. The tonic lies at most five semitones below it and six above.
+priv fn home(kind: Kind) -> i32 {
+    match kind { .Bass => 36, .Melody => 72, _ => 60 }
+}
+
+// Letters for the keys of the drum machine.
+priv const PADS: [(str, i32); 12] = [
+    ("k", 36), ("i", 37), ("s", 38), ("c", 39), ("h", 42), ("p", 44), ("l", 45), ("o", 46), ("m", 47), ("t", 50), ("x", 49), ("r", 51),
+]
+
+/// The seven steps that phrases take from a scale. One with fewer notes lends the major or minor scale around it.
+pub fn steps_of(scale: notes.Scale) -> Vec<i32> {
+    match scale {
+        .MajorPentatonic => notes.Scale.Major.intervals()
+        .MinorPentatonic | .Blues | .Chromatic => notes.Scale.NaturalMinor.intervals()
+        _ => scale.intervals()
+    }
+}
+
+/// How long it is, in beats.
+pub fn Phrase.beats(p: Phrase) -> f64 {
+    let (_, units) = p.read()
+    units * p.grid
+}
+
+/// The notes in a key, in order of time. `tonic` is 0 for C to 11 for B.
+pub fn Phrase.notes(p: Phrase, tonic: u32, scale: notes.Scale) -> Vec<notes.Note> {
+    let steps = steps_of(scale)
+    let shift = (tonic % 12).to_i32()
+    let from = home(p.kind) + if shift > 6 { shift - 12 } else { shift }
+    let (cues, _) = p.read()
+    let out: Vec<notes.Note> = []
+    for c in cues {
+        let pitch = if p.kind is .Drums { c.step } else {
+            let place = c.step + 70
+            from + (place / 7 - 10) * 12 + steps[(place % 7).to_u64()] - if c.lowered { 1 } else { 0 }
+        }
+        out.push(notes.Note { start: c.at * p.grid, length: c.length * p.grid * p.gate, pitch, velocity: c.velocity })
+    }
+    out
+}
+
+// A note of the score, in units of the grid. The step of a drum is its key.
+@derive(Copy)
+priv struct Cue { at: f64, length: f64, step: i32, lowered: bool = false, velocity: f64 }
+
+// What the score says, in order of time, and its length in units.
+priv fn Phrase.read(p: Phrase) -> (Vec<Cue>, f64) {
+    let cues: Vec<Cue> = []
+    let end: f64 = 0.0
+    if p.kind is .Drums {
+        let voices = [v.trim().replace("|", "") for v in p.score.split(";")]
+        // The letter and a space come before the hits.
+        let units: u64 = 0
+        for v in voices { units = std.num.max(units, v.trim().len() - 2) }
+        for v in voices {
+            let hits = v.trim()
+            let key = 0i32
+            for (letter, pitch) in PADS { if hits.starts_with(letter) { key = pitch } }
+            for i in 0..units {
+                let velocity: f64 = match hits.byte(2 + i % (hits.len() - 2)) { 88 => 0.95, 120 => 0.75, 111 => 0.4, _ => 0.0 }
+                if velocity > 0.0 { cues.push(Cue { at: i.to_f64(), length: 1.0, step: key, velocity }) }
+            }
+        }
+        end = units.to_f64()
+    } else {
+        for v in p.score.split(";") {
+            let at: f64 = 0.0
+            for word in v.split(" ") {
+                if word.is_empty() || word == "|" { continue }
+                let length: f64 = 1.0
+                let velocity: f64 = 0.75
+                let bare = word.replace("!", "").replace("?", "")
+                if word.ends_with("!") { velocity = 0.95 }
+                if word.ends_with("?") { velocity = 0.5 }
+                let colon = bare.find(":") ?? bare.len()
+                if colon < bare.len() { length = (std.text.parse_i64(bare[colon + 1..]) ?? 1).to_f64() }
+                let steps = bare[..colon].clone()
+                if steps != "-" {
+                    for s in steps.split(",") {
+                        let lowered = s.ends_with("b")
+                        let step = (std.text.parse_i64(s.replace("b", "")) ?? 0).to_i32()
+                        cues.push(Cue { at, length, step, lowered, velocity })
+                    }
+                }
+                at += length
+            }
+            end = std.f64.max(end, at)
+        }
+    }
+    cues.sort_by { a, b => if a.at == b.at { a.step.cmp(b.step) } else { a.at.cmp(b.at) } }
+    (cues, end)
+}
+
+/// How much of two phrases is the same, from 0 to 1: the share of their notes that begin at the same time on the same step,
+/// with one of them moved up or down by whichever number of steps makes it the most. The shorter one repeats. A drum is not moved.
+pub fn likeness(a: Phrase, b: Phrase) -> f64 {
+    let drums = a.kind is .Drums
+    if drums != (b.kind is .Drums) { return 0.0 }
+    let beats = std.f64.max(a.beats(), b.beats())
+    let (xs, ys) = (a.laid_out(beats), b.laid_out(beats))
+    let reach: i32 = if drums { 0 } else { 21 }
+    let most: u64 = 0
+    for shift in -reach..=reach {
+        let (i, j, same) = (0u64, 0u64, 0u64)
+        while i < xs.len() && j < ys.len() {
+            let (x, y) = (xs[i], (ys[j].0, ys[j].1 + shift))
+            if x == y { same += 1 }
+            if x.0 < y.0 || (x.0 == y.0 && x.1 <= y.1) { i += 1 }
+            if y.0 < x.0 || (x.0 == y.0 && y.1 <= x.1) { j += 1 }
+        }
+        most = std.num.max(most, same)
+    }
+    2.0 * most.to_f64() / (xs.len() + ys.len()).to_f64()
+}
+
+// The twelfth of a beat and the step of every note, repeated to `beats`, in order.
+priv fn Phrase.laid_out(p: Phrase, beats: f64) -> Vec<(i64, i32)> {
+    let (cues, units) = p.read()
+    let length = units * p.grid
+    let out: Vec<(i64, i32)> = []
+    for i in 0..std.f64.ceil(beats / length).to_u64() {
+        for c in cues {
+            let at = i.to_f64() * length + c.at * p.grid
+            // A lowered step counts as the one below, which it is close to.
+            if at < beats { out.push((std.f64.round(at * 12.0).to_i64(), if c.lowered { c.step - 1 } else { c.step })) }
+        }
+    }
+    out
+}

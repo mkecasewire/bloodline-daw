@@ -64,6 +64,12 @@ priv fn pure(kind: u32) -> Instrument {
         assert i.set(7, 1.0)
         return i
     }
+    if kind == ADDITIVE {
+        let i = make(ADDITIVE, 48_000.0)
+        set_all(mut i, [(catalog.ADDITIVE_BRIGHT_A, 0.0), (catalog.ADDITIVE_NOISE_A, 0.0),
+            (catalog.ADDITIVE_MIX, 0.0), (catalog.ADDITIVE_MOTION, 0.0), (catalog.ADDITIVE_ATTACK, 0.001)])
+        return i
+    }
     if kind == ACID {
         // Little is left of the saw but its lowest tone.
         let i = make(ACID, 48_000.0)
@@ -73,8 +79,23 @@ priv fn pure(kind: u32) -> Instrument {
         ])
         return i
     }
+    if kind == PHASEBEND {
+        let i = make(kind, 48_000.0)
+        set_all(mut i, [(catalog.PHASE_BEND_A, 0.0), (catalog.PHASE_MIX, 0.0)])
+        return i
+    }
     if kind == CHOIR { return one_singer(48_000.0) }
     if kind == CHIP { return chip(48_000.0, [(catalog.CHIP_WAVE, 1.0), (catalog.CHIP_SMOOTH, 1.0), (catalog.CHIP_LEVEL, 0.1), (catalog.CHIP_SUSTAIN, 1.0)]) }
+    if kind == REEDBOX {
+        let i = make(REEDBOX, 48_000.0)
+        set_all(mut i, [(catalog.REEDBOX_REGISTER, 0.0), (catalog.REEDBOX_BRIGHT, 0.0), (catalog.REEDBOX_CLICK, 0.0), (catalog.REEDBOX_AIR, 0.0)])
+        return i
+    }
+    if kind == TRANSITIONS {
+        let i = make(kind, 48_000.0)
+        set_all(mut i, [(catalog.TRANSITION_ROUGH, 0.0), (catalog.TRANSITION_SPAN, 0.0), (catalog.TRANSITION_WIDTH, 0.0)])
+        return i
+    }
     if kind == WINDS { return wind(48_000.0, 0, [(catalog.WINDS_NOISE, 0.0), (catalog.WINDS_BRIGHTNESS, 0.0)]) }
     let i = make(SAMPLER, 48_000.0)
     set_all(mut i, [
@@ -94,9 +115,13 @@ priv fn level_of(kind: u32) -> u32 {
     if kind == PIANO { return catalog.PIANO_LEVEL }
     if kind == WAVETABLE { return catalog.WT_LEVEL }
     if kind == STRINGS { return 10 }
+    if kind == ADDITIVE { return catalog.ADDITIVE_LEVEL }
     if kind == GRANULAR { return 21 }
+    if kind == PHASEBEND { return catalog.PHASE_LEVEL }
     if kind == CHOIR { return catalog.VOICES_LEVEL }
+    if kind == TRANSITIONS { return catalog.TRANSITION_LEVEL }
     if kind == WINDS { return catalog.WINDS_LEVEL }
+    if kind == REEDBOX { return catalog.REEDBOX_LEVEL }
     if kind == ACID { return catalog.ACID_LEVEL }
     if kind == DRUM_SYNTH { return catalog.PAD_LEVEL }
     if kind == CHIP { return catalog.CHIP_LEVEL }
