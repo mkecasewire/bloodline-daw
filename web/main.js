@@ -62,6 +62,7 @@ import { createStrays } from './strays.js'
 import { createLiveTake } from './live-take.js'
 import { showSheet, markSheet } from './sheet-view.js'
 import { createFilm } from './film.js'
+import { videoStrip } from './video.js'
 import { createFinish } from './master.js'
 import { createMatch } from './match.js'
 import { startOffline } from './offline.js'
@@ -82,6 +83,7 @@ import { pluginNames as pickerNames, pluginTags } from './plugin-tags.js'
 import { createPhrase } from './phrase.js'
 import { readScore } from './score.js'
 import { openSettings } from './settings.js'
+import { askToKeep, nearlyFull, total } from './song-space.js'
 import { openTrackViews } from './track-views.js'
 import { openLanguage } from './i18n.js'
 import { SOUNDS_FILE } from './sound-file.js'
@@ -89,6 +91,7 @@ import { openStore, savedSampleIds, whyRefused } from './store.js'
 import { createSteps } from './steps.js'
 import { createStretches, stretchRows, workersFor } from './stretches.js'
 import { createSyncPanel } from './sync-panel.js'
+import { openSetList, onStage } from './setlist.js'
 import { openListening } from './listening-page.js'
 import { createTemplateSound } from './template-sound.js'
 import { openAlbum } from './album.js'
@@ -158,6 +161,7 @@ const EFFECT = {
   preferences: 40,
   useTheme: 88,
   useSize: 89,
+  useMotion: 91,
   useLanguage: 231,
   hearTemplate: 238,
   allowOutputs: 41,
@@ -248,6 +252,7 @@ const EFFECT = {
   keepStandIns: 220,
   keepViews: 251,
   launch: 154,
+  setList: 272,
   chooseMidi: 138,
   saveMidi: 139,
   loopPack: 283,
@@ -278,6 +283,7 @@ const EFFECT = {
   fingers: 260,
   storeSounds: 175,
   soundFile: 176,
+  space: 254,
 }
 const SONGS = { list: 158, open: 159, copy: 160, rename: 161, remove: 162, take: 269 }
 const VERSIONS = { list: 50, keep: 51, restore: 52, remove: 53, compare: 54, name: 58 }
@@ -392,9 +398,21 @@ reload.textContent = 'Reload'
 reload.hidden = true
 reload.onclick = () => perform(EFFECT.reload)
 notice.after(reload)
+// Beside the warning that little space is left.
+const seeSpace = document.createElement('button')
+seeSpace.id = 'make-space'
+seeSpace.type = 'button'
+seeSpace.textContent = 'Make space…'
+seeSpace.hidden = true
+seeSpace.onclick = () => {
+  takeBack(LITTLE_SPACE)
+  runCommand('Space: what the songs take…')
+  surface.focus({ preventScroll: true })
+}
+reload.after(seeSpace)
 
 function canReload() {
-  return !songPlaying && !previewPlaying && !take && !storing && !saveTimer && !pendingSaves && saveState === SAVE.saved
+  return !onStage() && !songPlaying && !previewPlaying && !take && !storing && !saveTimer && !pendingSaves && saveState === SAVE.saved
 }
 
 function refreshReload() {
@@ -416,6 +434,8 @@ function offerUpdate(update) {
   updateNotice('A new version of Bloodline is ready.')
 }
 
+const LITTLE_SPACE = 'Bloodline soon has no more space in this browser. Make some now, so that your next recording can be saved.'
+let warned = false
 const lines = new Set()
 // The timers of those that go away by themselves.
 const brief = new Map()
@@ -462,6 +482,14 @@ function drawNotice() {
     }
   }
   notice.hidden = !notice.textContent
+  // Not every browser says how full the disk is. Then the first word comes from the store.
+  seeSpace.hidden = ![...lines].some((text) => text === LITTLE_SPACE || /no storage space left|Storage is running low/.test(text))
+}
+/** Shows a sentence in the app's status bar until something else is done. */
+function say(text) {
+  if (!ui || appFailed) return
+  lend(ui.exports, [new TextEncoder().encode(text)], (ptr, length) => ui.exports.app_notice(ui.handle, ptr, length))
+  ui.wake()
 }
 /** Shows what the host is busy with in the app's status bar; empty clears it. */
 function status(text) {
@@ -540,7 +568,7 @@ const store = await openStore((text, error) => {
     if (ui) storageProblem(error)
     else openingError = error
   }
-}, Date.now, tab.song, { flac: createFlacStorage(loadEngine) })
+}, Date.now, tab.song, { flac: createFlacStorage(loadEngine), askToKeep: () => askToKeep({ storage: navigator.storage, settings, tell: say }) })
 tab.song = store.song()
 // Audio that waits in the app for the song it will belong to, which is not the open one.
 const strays = createStrays({
@@ -551,7 +579,7 @@ const strays = createStrays({
   changed: () => ui.wake(),
 })
 const binary = await loading
-const listening = connectListening({ ui: () => ui, store, enqueue, report: show })
+const listening = connectListening({ ui: () => ui, store, enqueue, report: show, preview: () => audio.preview })
 const spectrum = clipSpectrum(surface, store, show)
 const hearNotes = createHearNotes({ ui: () => ui, store, report: show })
 const findPitch = createClipPitch({ ui: () => ui, store })
@@ -662,7 +690,7 @@ let friend = null
 const trying = new Map()
 // Keeps the engine from waiting for audio that was not in the file.
 const SILENCE = { rate: 48000, channels: [new Float32Array(1)] }
-const audioStore = { sample: (id) => trying.get(id) ?? ideas.sample(id) ?? builtin.sample(id) ?? beats.sample(id) ?? mySounds.sample(id) ?? clipJobs.audioStore.sample(id) }
+const audioStore = { sample: (id) => listening.sample(id) ?? trying.get(id) ?? ideas.sample(id) ?? builtin.sample(id) ?? beats.sample(id) ?? mySounds.sample(id) ?? clipJobs.audioStore.sample(id) }
 const audio = createAudio({
   onMidiKey(track, pitch, velocity, on) {
     midiOut.play(track, pitch, velocity, on)
@@ -774,6 +802,7 @@ const film = createFilm({
     sound: (id) => ui.exports.app_video_sound(ui.handle, id),
   },
   files: openVideos(),
+  onFile: () => ui.wake(),
   settings,
   enqueue,
   async importSound(name, sample, place) {
@@ -789,6 +818,18 @@ const film = createFilm({
   status,
   onDone: () => surface.focus({ preventScroll: true }),
 })
+
+const pictures = videoStrip(surface, (cuts) => {
+  lend(ui.exports, [cuts], (ptr, n) => ui.exports.app_video_cuts(ui.handle, ptr, n))
+  ui.wake()
+}, show)
+
+function updatePictures() {
+  const file = film.file()
+  const words = file ? pull(ui.exports, Float64Array, (ptr, n) => ui.exports.app_video_strip(ui.handle, ptr, n)) : []
+  pictures(file, words)
+  if (words.length && !songPlaying) film.follow({ position: words[5], fps: words[4], playing: false, at: performance.now() }, () => 0)
+}
 
 function changeVideo(name, text, ...rest) {
   const changed = lend(ui.exports, [new TextEncoder().encode(text)], (ptr, length) => ui.exports[name](ui.handle, ptr, length, ...rest))
@@ -961,7 +1002,7 @@ const ownTemplates = createOwnTemplates({
     ui.wake()
   },
   song: store.song,
-  json: songJson,
+  json: () => projectJson(ui.handle),
   sample: (id) => store.sample(id),
   make: (whole, name, clips) => withHiddenApp((app) => {
     if (!loadInto(app, whole) || !lend(ui.exports, [new TextEncoder().encode(name)], (ptr, n) => ui.exports.app_own_make(app, ptr, n, clips ? 1 : 0))) return null
@@ -1065,7 +1106,7 @@ const controls = createControls({
     return bytes.length ? new TextDecoder().decode(bytes) : ''
   },
   gesture: (op, kind, trackId, value) => {
-    if (!ui || appFailed) return false
+    if (!ui || appFailed || onStage()) return false
     const ok = Boolean(ui.exports.app_control_gesture(ui.handle, op, kind, trackId, value))
     // A launch goes to the engine now, before anything is drawn.
     for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
@@ -1204,7 +1245,7 @@ const livePlay = createLivePlay({
     const [beat = 0, bpm = 120] = pull(ui.exports, Float64Array, (...out) => ui.exports.app_song_place(ui.handle, second, ...out))
     return { playing: songPlaying, beat, bpm }
   },
-  taken: controls.takes,
+  taken: (device, data) => onStage() || controls.takes(device, data),
   onKeys({ octave, velocity }) {
     ui.exports.app_live_keys(ui.handle, octave, velocity)
     ui.wake()
@@ -1435,6 +1476,8 @@ try {
   settle(mySounds.start())
   settle(ownTemplates.start())
   settle(tellBackup(true))
+  settle(watchSpace())
+  setInterval(() => settle(watchSpace()), 60_000)
   available()
     .then((formats) => {
       if (!ui) return
@@ -1466,6 +1509,7 @@ function onFrame() {
   try {
     announce()
     update()
+    updatePictures()
   } catch (error) {
     if (error instanceof WebAssembly.RuntimeError) onAppError(error)
     else show(`Something went wrong: ${error.message}`)
@@ -1484,7 +1528,7 @@ function onPreview(id, seconds, playing) {
 }
 
 function selectPreview() {
-  clipJobs.select(audio.preview, ideas.playing() || builtin.playing() || beats.playing() || mySounds.playing() || ui.exports.app_preview_sample(ui.handle))
+  clipJobs.select(audio.preview, listening.playing() || ideas.playing() || builtin.playing() || beats.playing() || mySounds.playing() || ui.exports.app_preview_sample(ui.handle))
 }
 
 function update() {
@@ -1496,7 +1540,7 @@ function update() {
   for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
   const track = ui.exports.app_live_track(ui.handle)
   // The notes on the track before end first, through its own effects.
-  livePlay.setTrack(track, ui.exports.app_live_fingers(ui.handle))
+  livePlay.setTrack(onStage() ? 0 : track, ui.exports.app_live_fingers(ui.handle))
   const now = ui.exports.app_revision(ui.handle)
   // Their lanes can be long, so they are read only when they may have changed.
   if (notesSeen !== `${track}:${now}`) changeNotes(track)
@@ -1859,6 +1903,19 @@ function perform(effect, argument) {
       return trackViews.keep(store.song(), JSON.parse(new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_track_views(ui.handle, ptr, length)))))
     case EFFECT.storeSounds: return argument < 0 ? copied.paste() : argument ? mySounds.use(argument) : mySounds.keep()
     case EFFECT.soundFile: return [mySounds.save, mySounds.choose, mySounds.keepChosen, mySounds.hear, mySounds.hush, mySounds.forget][argument]?.()
+    case EFFECT.setList:
+      return settle(openSetList({
+        settings, store, context: audio.context, loadEngine,
+        closed() { refreshReload(); ui.wake() },
+        save: () => store.writable() && saveCurrent(),
+        plan: json => withHiddenApp(handle => {
+          if (!loadInto(handle, json)) throw Error('This song cannot be opened.')
+          const plugins = pull(ui.exports, Uint8Array, (...out) => ui.exports.app_plugin_list(handle, ...out))
+          if (JSON.parse(new TextDecoder().decode(plugins) || '[]').some(x => !x.frozen)) throw Error('Freeze tracks with plugins or export a stereo mix first.')
+          if (ui.exports.app_hardware(handle, 0, 0)) throw Error('Record the hardware synths as audio first.')
+          return pull(ui.exports, Float64Array, (...out) => ui.exports.app_plan(handle, 0, ...out))
+        }),
+      }))
     case EFFECT.launch:
       return settle(launch())
     case EFFECT.alignStart: return startAlign()
@@ -1951,6 +2008,8 @@ function perform(effect, argument) {
         return editColours(new TextDecoder().decode(bytes), appearance)
       }
       return appearance.useTheme(argument)
+    case EFFECT.useMotion:
+      return appearance.useMotion(argument)
     case EFFECT.useSize:
       return appearance.useSize(argument)
     case EFFECT.useLanguage:
@@ -1964,6 +2023,8 @@ function perform(effect, argument) {
       return settle(output.allow())
     case EFFECT.useOutput:
       return settle(output.use(argument))
+    case EFFECT.space:
+      return argument ? enqueue(() => makeRoom(argument), 0) : settle(saveNow().then(() => tellSpace()))
     case EFFECT.keepStorage:
       return settle(keepStorage())
     case EFFECT.findCompanion:
@@ -2334,6 +2395,49 @@ async function sendStorage(refused = false) {
   ui.wake()
 }
 
+/** Shows in the open panel "Space" what everything takes, the largest song first. `note` may be made from all bytes counted. */
+async function tellSpace(note = '') {
+  await sendStorage()
+  const [found, plugins] = [await store.space(), await renders.size()]
+  const size = (x) => total({ songs: [x], shared: 0, other: 0 })
+  found.songs.sort((a, b) => size(b) - size(a))
+  const bytes = total(found) + plugins
+  const text = typeof note === 'function' ? note(bytes) : note
+  const json = new TextEncoder().encode(JSON.stringify({ ...found, writable: store.writable(), note: text, plugins }))
+  if (appFailed) return
+  lend(ui.exports, [json], (ptr, n) => ui.exports.app_space(ui.handle, ptr, n))
+  ui.wake()
+}
+
+/** Deletes what the panel "Space" asks for: 1 is the sound from plugins, and else a song times 8 with 2, 3 or 4. */
+async function makeRoom(argument) {
+  const [id, what] = [Math.floor(argument / 8), argument % 8]
+  try {
+    const before = total(await store.space()) + (await renders.size())
+    if (what === 1) await renders.clear()
+    else if (what === 2) {
+      if (id !== store.song()) throw Error('Another song is open now. Nothing was removed.')
+      await store.alone(async () => {
+        if (!ui.exports.app_space_unused(ui.handle)) throw Error('Stop recording first. Nothing was removed.')
+        // The recordings go together with the song that does not name them any more.
+        if (!(await saveNow(true))) throw Error('The song could not be saved, so its unused files still take space.')
+      })
+    } else await store.makeRoom(id, what === 3 ? 'versions' : 'stretched')
+    await tellSpace((after) => `Freed ${Math.max(0, (before - after) / 1e6).toFixed(1)} MB. The browser may need a moment to count it.`)
+  } catch (error) {
+    await tellSpace(error?.name === 'QuotaExceededError' ? 'There is no space left even for this. Nothing was deleted. Delete a song, or free space on your disk.' : error.message)
+  }
+  await watchSpace()
+}
+
+/** Warns before the space runs out, once until there is enough again. */
+async function watchSpace() {
+  const little = nearlyFull(await navigator.storage?.estimate?.())
+  if (little && !warned) show(LITTLE_SPACE)
+  if (!little) takeBack(LITTLE_SPACE)
+  warned = little
+}
+
 async function keepStorage() {
   await sendStorage(!(await navigator.storage.persist()))
 }
@@ -2360,8 +2464,22 @@ function projectJson(handle) {
   return pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_save(handle, ptr, length))
 }
 
-/** The open song as JSON, without the audio that waits for another one. */
-function songJson() {
+// Bytes of the last save, so that the next one is asked for in one call, which writes the whole song.
+let savedBytes = 0
+
+/** The open song for the store: its JSON with keys for very long settings, and what reads them. Take both at once. */
+function songParts() {
+  const { exports, handle } = ui
+  const json = pull(exports, Uint8Array, (ptr, length) => exports.app_save_apart(handle, ptr, length), savedBytes)
+  // Room for a few more clips.
+  savedBytes = json.length + 65536
+  const read = (key) => lend(exports, [new TextEncoder().encode(key)], (at, n) =>
+    pull(exports, Uint8Array, (ptr, length) => exports.app_setting(handle, at, n, ptr, length)))
+  return [json, read]
+}
+
+/** The whole open song, without the audio that waits for another one. */
+function withoutStrays() {
   const json = projectJson(ui.handle)
   if (!strays.ids.size || !json.length) return json
   return withHiddenApp((app) => {
@@ -2381,8 +2499,8 @@ function saveBeforeLeaving() {
   // Moving the view alone doesn't change the project revision or start the save timer.
   if (!ui || appFailed || restoring || !store.writable()) return
   const { exports, handle } = ui
-  const json = songJson()
-  if (json.length) store.leave(json)
+  const [json, read] = strays.ids.size ? [withoutStrays()] : songParts()
+  if (json.length) store.leave(json, read)
   // Under the name `carry`, earlier versions could store false without being asked.
   settings.set('carryLanes', !!exports.app_carry(handle, 2))
   settings.set('explain', !!exports.app_explain(handle, 2))
@@ -2400,18 +2518,19 @@ async function saveNow(force = false) {
   clearTimeout(saveTimer)
   saveTimer = 0
   problems.step('save')
-  let json
+  let stored
   const saving = ui.exports.app_revision(ui.handle)
   try {
-    json = songJson()
+    const [json, read] = strays.ids.size ? [withoutStrays()] : songParts()
+    // Empty when the app is already closed.
+    if (!json.length) return false
+    stored = store.saveProject(json, read)
   } catch (error) {
     onAppError(error)
     return false
   }
-  // Empty when the app is already closed.
-  if (!json.length) return false
   pendingSaves++
-  const ok = await store.saveProject(json)
+  const ok = await stored
   // A newer save can be queued in the store even after its timer fired.
   pendingSaves--
   if (ok) {
@@ -2436,7 +2555,7 @@ function onState(state) {
   songPosition = position
   songSeen = time
   // The sound is heard a little after it is made.
-  film.follow({ position, playing, at: performance.now() }, () => (audio.opened() ? outputDelay(audio.opened()) : 0))
+  if (playing || heardPlaying || !film.file()) film.follow({ position, playing, at: performance.now() }, () => (audio.opened() ? outputDelay(audio.opened()) : 0))
   lastPlayed.song({ time, position, playing })
   const { exports, handle } = ui
   // Wait for real playback. Starting the worklet and loading samples can take seconds.
@@ -4500,7 +4619,7 @@ folderPicker.addEventListener('change', () => {
 /** Repaints the app in the theme the page has. It leaves the song and the sound alone. */
 function sendAppearance() {
   if (!ui || appFailed) return
-  ui.exports.app_appearance(ui.handle, ...appearance.now())
+  ui.exports.app_appearance(ui.handle, ...appearance.now(), ...appearance.motion())
   if (ui.exports.app_own_theme) {
     const bytes = new TextEncoder().encode(appearance.ownTheme())
     lend(ui.exports, [bytes], (p, n) => ui.exports.app_own_theme(ui.handle, p, n))

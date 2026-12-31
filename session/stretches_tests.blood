@@ -315,3 +315,26 @@ test "what sounds now comes first, and may be played before it is complete" {
     let next = s.next_stretches(0.0, 8).list
     assert ["${w.what.pitch} ${w.covered}" for w in next] == ["0.0 false", "1.0 true", "2.0 false"]
 }
+
+test "stretch modes distinguish renders, follow copies and let Tape play directly" {
+    let s = following()
+    assert s.set_bpm(120.0) && make_all(mut s) == 1
+    // The engine takes a new plan whenever a mode changes.
+    let before = s.revision()
+    let material = read_words(s, 0.0)[13]
+    assert s.set_clip_mode(4, STRETCH_DRUMS) && waits(s) && s.revision() != before && read_words(s, 0.0)[13] != material
+    let row = s.add_row("Test") ?? 0
+    assert s.set_cell_clip(row, 2, 4).is_some()
+    assert s.cell(row, 2) is .Some(cell) && cell.clip is .Some(x) && x.stretch_mode == STRETCH_DRUMS
+    material = read_words(s, 0.0)[13]
+    assert s.set_cell_mode(row, 2, STRETCH_VOICE)
+    assert read_words(s, 0.0)[13] != material
+    let needs = s.missing_stretches(0.0)
+    assert needs.len() == 2 && needs.view_of().any({ x => x.stretch_mode == STRETCH_VOICE })
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project()
+    assert s.set_clip_mode(4, STRETCH_TAPE) && !waits(s)
+    assert s.set_cell_mode(row, 2, STRETCH_TAPE) && s.missing_stretches(0.0).is_empty()
+    assert !s.set_clip_mode(4, 4) && s.undo() && s.missing_stretches(0.0).len() == 1
+}

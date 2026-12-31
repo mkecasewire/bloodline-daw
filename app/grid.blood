@@ -511,6 +511,9 @@ priv fn grid_face(mut v: ui.View<GridMsg>, x: f64, y: f64, w: f64, h: f64, text:
     let mid = y + h / 2.0
     let half = if h >= 60.0 { 20.0 } else { 12.0 }
     grid_border(mut v, x + 4.0, mid - half, w - 8.0, half * 2.0, rgb(bg), edge)
+    if look is .Muted | .On && text is "M" | "S" {
+        grid_block(mut v, x + w / 2.0 - 6.0, mid + 7.0, 12.0, 2.0, rgb(if look is .Muted { TEXT } else { CHALK }))
+    }
     let mark = text is "Stop" | "Stop grid" | "Back" | "All back"
     if mark {
         if text is "Stop" | "Stop grid" {
@@ -533,8 +536,8 @@ priv fn grid_line(mut v: ui.View<GridMsg>, state: GridState, progress: f64, x: f
     if state is .Next {
         grid_block(mut v, x, y - 3.0, w, 2.0, rgb(ON))
         grid_block(mut v, x, y, w, 2.0, rgb(ON))
-    } else if state is .Live && progress > 0.0 {
-        grid_block(mut v, x, y, std.f64.round(w * std.f64.min(progress, 1.0)), 2.0, rgb(OUTLINE))
+    } else if state is .Live {
+        grid_block(mut v, x, y, std.f64.max(3.0, std.f64.round(w * std.f64.min(progress, 1.0))), 2.0, rgb(OUTLINE))
     }
 }
 
@@ -605,12 +608,12 @@ priv fn grid_content(mut v: ui.View<GridMsg>, cell: GridCell, x: f64, y: f64, h:
     } else if stop {
         grid_block(mut v, x + 19.0, mid - 5.0, 10.0, 10.0, rgb(TEXT))
     } else {
-        grid_face(mut v, x + 3.0, y, 41.0, h, "Go", .Plain)
+        grid_face(mut v, x + 3.0, y, 41.0, h, if cell.state is .Live { "Live" } else { "Go" }, .Plain)
     }
     if handle { grid_face(mut v, x + GRID_TRACK - 44.0, y, 44.0, h, "Move", .Plain) }
     let width = GRID_TRACK - 54.0 - if handle { 44.0 } else if cell.notes { 16.0 } else { 0.0 } - if cell.linked { MARK_W } else { 0.0 }
     let label = if stop { "Stop" } else { cell.name.clone() }
-    let state = if next && !cell.target.is_empty() { cell.target.clone() } else if !cell.coming.is_empty() { cell.coming.clone() } else if cell.state is .Song { if cell.waits { "Not ready" } else { cell.sign.clone() } } else { grid_source_text(cell.state) }
+    let state = if cell.state is .Live && cell.coming.is_empty() { cell.sign.clone() } else if next && !cell.target.is_empty() { cell.target.clone() } else if !cell.coming.is_empty() { cell.coming.clone() } else if cell.state is .Song { if cell.waits { "Not ready" } else { cell.sign.clone() } } else { grid_source_text(cell.state) }
     grid_write(mut v, label, x + 48.0, mid - 16.0, width, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
     grid_write(mut v, state, x + 48.0, mid - 1.0, std.f64.min(width, 52.0), if next || !cell.coming.is_empty() { LINK } else { DIM_TEXT }, ui.Font.sized(10.5, 0))
     if !handle && !stop {

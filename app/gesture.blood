@@ -118,6 +118,7 @@ pub fn Model.blends_picked(m: Model) -> bool {
 pub fn Model.grab_ruler(m: Model, x: f64, y: f64) -> Grab {
     if m.reduced() { return .Ruler }
     let p = m.song.project()
+    if y >= LANES_Y { return .Ruler }
     if y - RULER_Y >= m.reach(LOOP_H, 20.0) { return if m.part_under(x) is .Some(id) { .Part { id } } else { .Ruler } }
     let from = m.x_of(p.loop_start) + m.timeline_x()
     let to = m.x_of(p.loop_end) + m.timeline_x()
@@ -561,6 +562,7 @@ priv fn ids_at_press(d: Drag, clip: u32) -> Vec<u32> {
 /// A beat on the grid, unless the grid is off or `free` ignores it.
 pub fn Model.snapped(m: Model, beat: f64, free: bool) -> f64 {
     if free || !m.snapping { return std.f64.max(0.0, beat) }
+    if m.near_cut(beat) is .Some(cut) { return cut }
     if m.seconds_snap_on() { snap_to_second(beat, m.bpm()) } else { m.lines().near(beat) }
 }
 
@@ -598,6 +600,7 @@ priv fn magnet(m: Model, d: Drag, ids: [u32], raw: f64, length: f64, home: f64, 
     try_snap(home, raw, reach, mut gap, mut best)
     try_snap(m.marker, raw, reach, mut gap, mut best)
     try_snap(m.marker - length, raw, reach, mut gap, mut best)
+    if m.near_cut(raw + length) is .Some(cut) { try_snap(cut - length, raw, reach, mut gap, mut best) }
     if !(d.grab is .Part { .. }) {
         for x in m.song.project().markers {
             if x.beat > hi { break }
@@ -718,6 +721,7 @@ priv fn seek(mut m: Model, d: Drag, t: Touch) { m.mark(std.f64.min(session.MAX_B
 /// Puts the start marker at a beat, and during playback the playhead too.
 pub fn Model.mark(mut m: Model, beat: f64) {
     if m.taking() { m.notice = stop_first("move the playhead"); return }
+    m.strip.paused_from = .None
     m.marker = beat
     if m.clock.playing {
         let at = session.beats_to_seconds(m.marker, m.bpm())

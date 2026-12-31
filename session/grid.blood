@@ -48,9 +48,14 @@ pub struct CellClip {
     pub tempo: f64 = 0.0
     /// Semitones by which audio is raised, as in `Clip`.
     pub pitch: f64 = 0.0
+    /// How to change its tempo and pitch, see STRETCH_FULL.
+    pub stretch_mode: u32 = 0
     /// How the cell starts when launched on its own.
     @std.Json(omit_empty)
     pub launch: Option<CellLaunch> = .None
+    /// Automation relative to the beginning of this cell.
+    @std.Json(omit_empty)
+    pub lanes: Vec<Lane> = []
     /// What follows it.
     pub then: Option<Then> = .None
     /// As in `Clip`: one of the track colours, if it has its own.
@@ -83,7 +88,7 @@ pub fn Session.has_notes(s: Session, x: CellClip) -> bool { list_index(s.lists, 
 priv fn clip_of(x: CellClip, track: u32, start: f64) -> Clip {
     Clip {
         id: 0, track, sample: x.sample, name: x.name.clone(), start, offset: x.offset, dur: x.dur, gain: x.gain
-        fade_in: x.fade_in, fade_out: x.fade_out, tempo: x.tempo, pitch: x.pitch, colour: x.colour
+        fade_in: x.fade_in, fade_out: x.fade_out, tempo: x.tempo, pitch: x.pitch, stretch_mode: x.stretch_mode, colour: x.colour
     }
 }
 
@@ -213,9 +218,10 @@ pub fn Session.set_cell_clip(mut s: Session, row: u32, track: u32, clip: u32) ->
     let before = s.p.clone()
     let id = new_id(mut s.p)
     let c = s.p.clips[i].clone()
+    let lanes = lanes_for_cell(s.p, c, track)
     put_cell(mut s.p, Cell { row, track, clip: .Some(CellClip {
-        id, sample: c.sample, name: c.name, offset: c.offset, dur: c.dur, gain: c.gain
-        fade_in: c.fade_in, fade_out: c.fade_out, once: false, tempo: c.tempo, pitch: c.pitch, colour: c.colour
+        id, lanes, sample: c.sample, name: c.name, offset: c.offset, dur: c.dur, gain: c.gain
+        fade_in: c.fade_in, fade_out: c.fade_out, once: false, tempo: c.tempo, pitch: c.pitch, stretch_mode: c.stretch_mode, colour: c.colour
     }) })
     if finish(mut s, move before) { .Some(id) } else { .None }
 }
@@ -228,7 +234,10 @@ pub fn Session.add_cell_clip(mut s: Session, row: u32, track: u32, to_track: u32
     if kind_of(s.p, to_track) != .Some(TRACK) || !within(start, 0.0, MAX_BEATS) { return .None }
     let before = s.p.clone()
     let id = new_id(mut s.p)
-    place(mut s.p, [Clip { id, ..clip_of(x, to_track, start) }])
+    let clip = Clip { id, ..clip_of(x, to_track, start) }
+    let end = clip.end(s.p.bpm)
+    if !place_cell_lanes(mut s.p, x, to_track, start, end, 0.0) { s.p = before; return .None }
+    place(mut s.p, [move clip])
     if finish(mut s, move before) { .Some(id) } else { .None }
 }
 
@@ -363,8 +372,8 @@ priv fn check_grid(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fails
         used[at] = true
         if c.clip is .Some(x) {
             let .Some(most) = source_length(samples, lists, x.sample) else { fail LoadError { reason: "a cell uses a missing sample" } }
-            if list_index(lists, x.sample).is_some() { check(x.tempo == NOTE_TEMPO && x.pitch == 0.0, "invalid cell tempo")? }
-            else { check((x.tempo == 0.0 || within(x.tempo, MIN_BPM, MAX_BPM)) && within(x.pitch, -MAX_PITCH, MAX_PITCH), "invalid cell tempo")? }
+            if list_index(lists, x.sample).is_some() { check(x.tempo == NOTE_TEMPO && x.pitch == 0.0 && x.stretch_mode == STRETCH_FULL, "invalid cell tempo")? }
+            else { check((x.tempo == 0.0 || within(x.tempo, MIN_BPM, MAX_BPM)) && within(x.pitch, -MAX_PITCH, MAX_PITCH) && x.stretch_mode <= STRETCH_TAPE, "invalid cell tempo")? }
             let length = most + SLACK_S
             check(valid_name(x.name) && within(x.gain, 0.0, MAX_GAIN) && valid_rule(x.then) && (x.launch ?? CellLaunch {}).valid(), "invalid cell")?
             check(within(x.offset, 0.0, length) && within(x.dur, 0.0, length - x.offset), "invalid cell length")?

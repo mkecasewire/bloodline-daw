@@ -52,6 +52,16 @@ loop. Drag its title to move the window and its corner to resize it.
 - The cross hides the window. Press Ctrl+K and choose **Video** to show it again.
 - **Remove** takes the video out of the song. **Undo** brings it back.
 
+A strip under the ruler shows pictures as the browser reads them. Thin lines mark strong cuts. Click there to
+move the start marker, or drag a clip or part close to a cut to snap to it. Hold **Alt** to ignore snapping.
+The strip looks for cuts in the visible part. Quick flashes, subtle cuts and two cuts less than half a second apart can be missed.
+
+- Click the **fps** button until it matches the file. **Alt+,** and **Alt+.** step one picture back and forward.
+  The clock beside the pictures and the **Time** ruler show hours, minutes, seconds and frames, counting every frame.
+- **Mark this moment** lets you name a part at the marker, or at the playhead while playing.
+- In a song with one steady tempo, select a time range between two moments in the video. **Fit tempo** puts a whole beat
+  on each end. It can change the tempo between the start of the video and the first moment too. **Undo** takes it all back.
+
 The song remembers the name and start of the video, but a saved song file does not hold the pictures. This browser keeps
 the video if there is enough room. Otherwise the window asks for the file by name when you open the song. To put the finished music
 under the picture, turn on **With the video** when you [export](export.md).

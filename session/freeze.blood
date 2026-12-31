@@ -472,11 +472,12 @@ priv fn key_mark(p: Project, track: u32) -> u64 {
         x.colour = 0
         x.frozen = .None
         for y in mut x.sends { y.to = renamed(rows, y.to) }
-        for d in mut x.effects { d.key = renamed(rows, d.key); d.original = .None }
+        for d in mut x.effects { d.key = renamed(rows, d.key); d.original = .None; mark_plugin(mut d) }
         if x.instrument is .Some(d) {
             let old = Device { original: .None, ..d.clone() }
             // Songs were frozen before synths followed pressure, and as vibrato that changes nothing without any.
-            if catalog.pressure_setting(d.kind) == .Some(d.params.len().to_u32() - 1) && d.params[d.params.len() - 1] == 0.0 { old.params.truncate(d.params.len() - 1) }
+            if !d.params.is_empty() && catalog.pressure_setting(d.kind) == .Some(d.params.len().to_u32() - 1) && d.params[d.params.len() - 1] == 0.0 { old.params.truncate(d.params.len() - 1) }
+            mark_plugin(mut old)
             x.instrument = .Some(old)
         }
         rename_followed(mut x, rows)
@@ -496,7 +497,7 @@ priv fn key_mark(p: Project, track: u32) -> u64 {
     song.last_mix = .None
     let text = std.json.encode(song)
     // Songs were frozen before there were these, so where they are not used they must not count.
-    for unused in [",\"original\":null", ",\"was_off\":true", ",\"was_off\":false", ",\"delay\":0.0", ",\"before\":false", ",\"throws\":0", ",\"macros\":[]", ",\"main_macros\":[]"] { text = std.text.replace(text, unused, "") }
+    for unused in [",\"original\":null", ",\"was_off\":true", ",\"was_off\":false", ",\"delay\":0.0", ",\"before\":false", ",\"throws\":0", ",\"stretch_mode\":0", ",\"macros\":[]", ",\"main_macros\":[]"] { text = std.text.replace(text, unused, "") }
     // JavaScript keeps numbers up to here exactly.
     std.num.max(std.hash.xxh64(std.bytes.of_str(text), 0) % 9_007_199_254_740_992, 1)
 }

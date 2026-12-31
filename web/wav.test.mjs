@@ -583,6 +583,20 @@ test('Opus and AAC exports produce valid Ogg and M4A containers and respect norm
   assert.ok(Math.abs(seenPeaks.aac.at(-1) - 10 ** (-1 / 20)) < 1e-2)
 })
 
+test('a range before a clip with a level line can be exported, and other clips keep their own lines', async () => {
+  const song = Array.from(makePlan({ clips: [clip(1, 4, 1), clip(1, 0, 1), clip(1, 5, 1)] }))
+  song[17] = 2
+  song[18] = 4
+  // The second clip is at half its level, and the third, which is left out, is silent.
+  song.push(5, 1, 0, 2, 5, 2, 0, 2, 0, 0.5, 1, 0.5, 5, 0, 6, 0)
+  const engine = new Engine(engineModule, RATE)
+  engine.begin(1, 1, RATE)
+  for (const { at, parts } of chunks([new Float32Array(RATE).fill(0.5)])) engine.write(1, at, parts)
+  const { blocks, frames } = await renderMix(engine, Float64Array.from(song), RATE, { startSec: 0, endSec: 1 })
+  assert.equal(frames, RATE)
+  assert.ok(Math.abs(blocks[Math.floor(blocks.length / 2)][0][100] - 0.25) < 1e-4)
+})
+
 test('exact sample length across tempos, ranges and sample-rate conversions', async () => {
   const sampleDur = 10
   const tone = Float32Array.from({ length: RATE * sampleDur }, (_, i) => 0.3 * Math.sin((2 * Math.PI * 220 * i) / RATE))

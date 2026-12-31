@@ -121,9 +121,9 @@ pub fn app_import_tempo(handle: u64, id: u32, bpm: f64) -> bool {
 priv const STRETCHES: u64 = 12
 
 /// Writes the stretched audio to make, up to twelve and the most urgent first, and then what the host has begun and is still
-/// needed. Twelve numbers each: its id, the sample, the speed, the semitones, the beginning and the length of a window in seconds
+/// needed. Thirteen numbers each: its id, the sample, the speed, the semitones, the beginning and the length of a window in seconds
 /// (length 0 means the whole sample), 1 if that window is a part and not a loop, where in the sample it is needed first, the seconds until then, 1 if other
-/// audio of this pitch plays meanwhile, and how many clips that are heard and clips on silent tracks wait. Returns how many
+/// audio of this pitch plays meanwhile, and how many clips that are heard and clips on silent tracks wait, then the stretch mode. Returns how many
 /// numbers that are.
 @export("app_stretch_next")
 pub fn app_stretch_next(handle: u64, mut out: [f64]) -> u32 {
@@ -136,7 +136,7 @@ pub fn app_stretch_next(handle: u64, mut out: [f64]) -> u32 {
     let words: Vec<f64> = []
     for w in work.list {
         let x = w.what
-        for v in [x.id.to_f64(), x.sample.to_f64(), x.speed, x.pitch, x.from, x.dur, if x.part { 1.0 } else { 0.0 }, w.at, w.wait, if w.covered { 1.0 } else { 0.0 }, work.heard.to_f64(), work.silent.to_f64()] { words.push(v) }
+        for v in [x.id.to_f64(), x.sample.to_f64(), x.speed, x.pitch, x.from, x.dur, if x.part { 1.0 } else { 0.0 }, w.at, w.wait, if w.covered { 1.0 } else { 0.0 }, work.heard.to_f64(), work.silent.to_f64(), x.stretch_mode.to_f64()] { words.push(v) }
     }
     if out.len() >= words.len() { for i in 0..words.len() { out[i] = words[i] } }
     words.len().to_u32()
@@ -217,6 +217,35 @@ pub fn app_save(handle: u64, mut out: [u8]) -> u32 {
     let need = json.len()
     if out.len() >= need {
         for i in 0..need { out[i] = json.byte(i) }
+    }
+    need.to_u32()
+}
+
+/// Like `app_save`, but very long settings of plugins are keys that `app_setting` reads. No app opens such a song.
+@export("app_save_apart")
+pub fn app_save_apart(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let json = s.model.saved_apart()
+    let need = json.len()
+    if out.len() >= need {
+        for i in 0..need { out[i] = json.byte(i) }
+    }
+    need.to_u32()
+}
+
+/// Writes the settings for a key from `app_save_apart` if `out` is long enough; returns the bytes they need, 0 for no such key.
+@export("app_setting")
+pub fn app_setting(handle: u64, key: [u8], mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let name = try { std.text.from_utf8_slice(key)? } catch { std.Malformed => return 0 }
+    let text = s.model.song.settings(name)
+    // What has no settings comes back as it is.
+    if text == name { return 0 }
+    let need = text.len()
+    if out.len() >= need {
+        for i in 0..need { out[i] = text.byte(i) }
     }
     need.to_u32()
 }
@@ -415,13 +444,16 @@ pub fn app_storage(handle: u64, used: f64, room: f64, kept: u32) -> bool {
 }
 
 /// Shows the interface in a theme: 0 light, 1 dark, 2 high contrast. `wanted` is the user's choice, one of those or 3 for
-/// the computer's, and `percent` the size of the interface; both are only shown in the preferences. False changes nothing.
+/// the computer's. Motion is 0 for this computer, 1 for less and 2 for full. The page tells us the result in `calm`.
 @export("app_appearance")
-pub fn app_appearance(handle: u64, wanted: u32, theme: u32, percent: u32) -> bool {
+pub fn app_appearance(handle: u64, wanted: u32, theme: u32, percent: u32, motion: u32, calm: bool) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
     let look: Theme = match theme { 0 => .Light, 1 => .Dark, 2 => .Contrast, _ => return false }
-    if !s.model.set_appearance(wanted, percent) { return false }
+    if motion > 2 || !s.model.set_appearance(wanted, percent) { return false }
+    s.model.prefs.motion = motion
+    s.model.prefs.calm = calm
+    s.surface.win.prefer(if calm { .Instant } else { .Full })
     s.repaint = Repaint.of(look)
     true
 }

@@ -16,6 +16,8 @@ priv const STRIP_Y: f64 = 17.0
 priv const CELL_GAP: f64 = 22.0
 priv const CELL_W: f64 = 280.0
 priv const BAND_W: f64 = 234.0
+priv const LARGE_CELL: f64 = 165.0
+priv const LARGE_W: f64 = 2.0 * LARGE_CELL + CELL_GAP
 /// Decibels from the middle of the equaliser's drawing to its edge: all a band can add or take away.
 priv const CURVE_DB: f64 = 24.0
 priv const CURVE_STEPS: u64 = 160
@@ -110,6 +112,7 @@ pub fn Model.check_dock(mut m: Model) {
     let chain = m.chain(d.track)
     d.row = chain.find_index({ x => x.id == d.device }) ?? std.num.min(d.row, std.u64.saturating_sub(chain.len(), 1))
     d.device = if chain.is_empty() { 0 } else { chain[d.row].id }
+    if !chain.is_empty() && chain[d.row].kind == catalog.EQUALISER && d.band >= catalog.BANDS { d.band = 0 }
     d.top = std.num.min(d.top, std.u64.saturating_sub(chain.len(), m.chain_rows()))
     m.dock = .Some(d)
 }
@@ -147,6 +150,7 @@ pub enum DeviceMsg {
     Remove
     Band { band: u64 }
     ResetBand
+    ExpandEqualiser
     Set { index: u32, value: f64 }
     Nudge { index: u32, up: bool, fine: bool }
     /// For the grid of the step pattern; see `on_pattern`.
@@ -219,11 +223,20 @@ pub fn Model.on_device(mut m: Model, msg: DeviceMsg, mut cmds: ui.Cmds<Msg>) {
             if !d.instrument { focus_row(m, mut cmds) }
         }
         .Band { band } => m.dock = .Some(Dock { band, ..d })
+        .ExpandEqualiser => {
+            if !m.song.expand_equaliser(d.device) { m.notice = "Choose a four-band Equaliser first." }
+        }
         .ResetBand => {
+            let kind = if m.song.device(d.device) is .Some(x) { x.kind } else { return }
+            if kind != catalog.EQUALISER && kind != catalog.LARGE_EQ { return }
+            let indices = [(d.band * catalog.BAND_PARAMS + k).to_u32() for k in 0..catalog.BAND_PARAMS]
+            if kind == catalog.LARGE_EQ {
+                indices.push((catalog.LARGE_SLOPE + d.band).to_u32())
+                indices.push((catalog.LARGE_CHANNEL + d.band).to_u32())
+            }
             m.song.begin()
-            for k in 0..catalog.BAND_PARAMS {
-                let index = (d.band * catalog.BAND_PARAMS + k).to_u32()
-                if catalog.param(catalog.EQUALISER, index) is .Some(p) { m.song.set_device_param(d.device, index, p.default) }
+            for index in indices {
+                if catalog.param(kind, index) is .Some(p) { m.song.set_device_param(d.device, index, p.default) }
             }
             m.song.commit()
         }
@@ -432,6 +445,15 @@ priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
         if index.to_u64() == catalog.PITCHER_KEY { return PITCH_NAMES[i].clone() }
         if index.to_u64() == catalog.PITCHER_SCALE { return catalog.PITCHER_SCALES[i].0.clone() }
     }
+    if kind == catalog.LARGE_EQ {
+        let n = value.to_u64()
+        if index == catalog.LARGE_LISTEN { return if n == 0 { "All" } else { "Band $n" } }
+        if index.to_u64() >= catalog.LARGE_CHANNEL && index < catalog.LARGE_MIX { return ["Both", "Left", "Right", "Middle", "Sides"][n].clone() }
+        if index.to_u64() >= catalog.LARGE_SLOPE { return "${(n + 1) * 6} dB/oct" }
+        if index.to_u64() % catalog.BAND_PARAMS == catalog.BAND_SHAPE {
+            return ["Low shelf", "Bell", "High shelf", "Low cut", "High cut", "Notch", "Tilt"][n].clone()
+        }
+    }
     let names: Vec<str> = if kind == catalog.EQUALISER { ["Low shelf", "Bell", "High shelf", "Low cut", "High cut"] }
         else if kind == catalog.DYNAMIC_EQ && index.to_u64() % catalog.DYNEQ_BAND_PARAMS == catalog.BAND_SHAPE { ["Low shelf", "Bell", "High shelf"] }
         else if kind == catalog.GLITCH && index == catalog.GLITCH_MODE { ["Bypass", "Repeat", "Reverse", "Tape", "Gate", "Low-pass sweep", "High-pass sweep"] }
@@ -574,6 +596,16 @@ fn BandFilter.power(f: BandFilter, at: f64) -> f64 {
 pub fn equaliser_db(v: [f64], hz: f64, rate: f64) -> f64 {
     let at = warped(hz, rate)
     let sum: f64 = 0.0
+    if v.len() > catalog.LARGE_MATCH.to_u64() {
+        for b in 0..catalog.LARGE_BANDS {
+            for j in 0..4u64 {
+                let .Some((g, damp, dry, band, low)) = catalog.large_section(v, b, j, rate) else { break }
+                let f = BandFilter { g, damp, dry, band, low }
+                sum += 10.0 * std.f64.log10(std.f64.max(1e-12, f.power(at)))
+            }
+        }
+        return sum
+    }
     for b in 0..catalog.BANDS { if band_filter(v, b, rate) is .Some(f) { sum += 10.0 * std.f64.log10(std.f64.max(1e-12, f.power(at))) } }
     sum
 }
@@ -588,10 +620,15 @@ pub fn Model.curve_box(m: Model) -> Frame {
     Frame { x: out.x + 40.0, y: out.y + 8.0, w: std.f64.max(1.0, out.w - 54.0), h: std.f64.max(1.0, out.h - 30.0) }
 }
 
+priv fn eq_bands(x: session.Device) -> u64 { if x.kind == catalog.LARGE_EQ { catalog.LARGE_BANDS } else { catalog.BANDS } }
+
+priv fn eq_width(kind: u32) -> f64 { if kind == catalog.LARGE_EQ { LARGE_W } else { BAND_W } }
+
 // The drawing with its scales.
 priv fn Model.curve_frame(m: Model) -> Frame {
+    let width = if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) { eq_width(x.kind) } else { BAND_W }
     let above = TABS_H + TITLE_H + 1.0
-    Frame { x: FILES_W + 10.0, y: m.dock_top() + above, w: std.f64.max(60.0, m.w - FILES_W - BAND_W - 32.0 - m.moving_meter_w()), h: m.editor_h() - above - 10.0 }
+    Frame { x: FILES_W + 10.0, y: m.dock_top() + above, w: std.f64.max(60.0, m.w - FILES_W - width - 32.0 - m.moving_meter_w()), h: m.editor_h() - above - 10.0 }
 }
 
 fn Model.rate(m: Model) -> f64 { if m.host.rate > 0.0 { m.host.rate } else { 48000.0 } }
@@ -608,9 +645,9 @@ pub fn Model.handle(m: Model, d: session.Device, band: u64) -> (f64, f64) {
 pub fn Model.grab_band(m: Model, x: f64, y: f64) -> Grab {
     let best: Grab = .None
     let near: f64 = 14.0
-    if m.dock is .Some(dock) && m.song.device(dock.device) is .Some(found) && found.kind == catalog.EQUALISER {
+    if m.dock is .Some(dock) && m.song.device(dock.device) is .Some(found) && (found.kind == catalog.EQUALISER || found.kind == catalog.LARGE_EQ) {
         let d = found.to_owned()
-        for band in 0..catalog.BANDS {
+        for band in 0..eq_bands(d) {
             let (hx, hy) = m.handle(d, band)
             let off = std.f64.max(std.f64.abs(x - hx), std.f64.abs(y - hy))
             // The chosen band lies on top of the others.
@@ -777,7 +814,7 @@ priv fn room_title(mut v: ui.View<Msg>, m: Model, x: session.Device) {
 }
 
 priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
-    let curve = x.kind == catalog.EQUALISER
+    let curve = x.kind == catalog.EQUALISER || x.kind == catalog.LARGE_EQ
     v.row("title", ui.Box { h: px(TITLE_H), align: .Center, justify: .End, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
         write(mut v, device_name(x), 12.0, 9.0, 200.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
         if !x.on { write(mut v, "Switched off", if x.kind == session.PLUGIN { 230.0 } else if x.kind == catalog.MULTIBAND { 170.0 } else { 130.0 }, 10.0, 100.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
@@ -785,7 +822,7 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
         let wide = catalog.preset_count(x.kind) > catalog.effect_preset_count(x.kind)
         if wide {
             let name = if current_sound(x) is .Some(i) && catalog.preset(x.kind, i) is .Some(p) { p.name } else { "Choose sound" }
-            value_button(mut v, "sound", "Effect sound", name, .Field, 210.0, 23.0, ui.Font.aligned(11.0, 0, .Center),
+            value_button(mut v, "sound", "Effect sound", name, .Field, if x.kind == catalog.LARGE_EQ { 150.0 } else { 210.0 }, 23.0, ui.Font.aligned(11.0, 0, .Center),
                 Msg.Open { menu: .Instrument { menu: .Sounds { first: 0 } } })
         }
         if x.kind == catalog.VOCODER && x.key == 0 && x.on {
@@ -805,9 +842,18 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
         if x.kind == catalog.DRUM_BUS { boom_button(mut v, m, x) }
         if m.has_sidechain() { draw_key(mut v, m, x) }
         if x.kind != session.PLUGIN { original_button(mut v, x) }
+        if x.kind == catalog.EQUALISER {
+            button(mut v, "expand", "Turn into Equaliser 8", .Plain, 142.0, 23.0, false, Msg.Device { msg: .ExpandEqualiser })
+        }
+        if x.kind == catalog.LARGE_EQ {
+            let on = x.params[catalog.LARGE_MATCH.to_u64()] != 0.0
+            button(mut v, "level", "Match level", if on { .On } else { .Plain }, 82.0, 23.0, false,
+                Msg.Device { msg: .Set { index: catalog.LARGE_MATCH, value: if on { 0.0 } else { 1.0 } } })
+            v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Match the level of the input")
+        }
         if curve {
             group(mut v, "bands") { mut v =>
-                for band in 0..catalog.BANDS { v.col_ix(band, ui.Box { w: px(28.0), h: px(21.0) }) { mut v =>
+                for band in 0..eq_bands(x) { v.col_ix(band, ui.Box { w: px(28.0), h: px(21.0) }) { mut v =>
                     button(mut v, "band", "${band + 1}", if band == d.band { .On } else { .Plain }, 28.0, 21.0, true, Msg.Device { msg: .Band { band } })
                     v.describe(if band == d.band { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Band ${band + 1}")
                 } }
@@ -833,7 +879,7 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
 priv fn draw_fields(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Device) {
     let x = m.heard(stored)
     v.row("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        if x.kind == catalog.EQUALISER { draw_curve(mut v, m, d, x) }
+        if x.kind == catalog.EQUALISER || x.kind == catalog.LARGE_EQ { draw_curve(mut v, m, d, x) }
         let (columns, each) = m.columns(x)
         let wide: ui.Sizing = if has_drawing(x.kind) || x.kind == catalog.NOTE_PATTERN { px(12.0 + columns.to_f64() * (each + CELL_GAP)) } else { .Fill }
         v.col("fields", ui.Box { w: wide, h: .Fill, pad: ui.Insets { left: 12.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
@@ -969,6 +1015,10 @@ fn Model.shown_settings(m: Model, d: Dock, x: session.Device) -> Vec<u32> {
     if x.kind == catalog.LIVE_CLEAN && x.params[catalog.CLEAN_FOLLOW.to_u64()] != 0.0 { return [i for i in 0..catalog.CLEAN_NOISE] }
     if x.kind == catalog.NOTE_PATTERN { return [i for i in 0..catalog.PATTERN_STEP] }
     if d.instrument { return instrument_indices(m, d, x) }
+    if x.kind == catalog.LARGE_EQ {
+        let first = (d.band * catalog.BAND_PARAMS).to_u32()
+        return [first + 1, (catalog.LARGE_CHANNEL + d.band).to_u32(), first + 2, first + 3, first + 4, (catalog.LARGE_SLOPE + d.band).to_u32(), catalog.LARGE_LISTEN, catalog.LARGE_MIX]
+    }
     if x.kind != catalog.EQUALISER { return [i.to_u32() for i in 0..x.params.len()] }
     let first = (d.band * catalog.BAND_PARAMS).to_u32()
     [first + i for i in 1..catalog.BAND_PARAMS.to_u32()]
@@ -978,6 +1028,7 @@ priv fn rows_of(n: u64, columns: u64) -> u64 { (n + columns - 1) / columns }
 
 // How many columns of settings there are, and how wide one is.
 fn Model.columns(m: Model, x: session.Device) -> (u64, f64) {
+    if x.kind == catalog.LARGE_EQ { return (2, LARGE_CELL) }
     if x.kind == catalog.EQUALISER { return (1, BAND_W) }
     if x.kind == catalog.NOTE_PATTERN { return (1, PATTERN_FIELDS_W) }
     let columns = m.column_count(x)
@@ -1020,10 +1071,22 @@ priv fn setting_idle(x: session.Device, index: u32) -> bool {
         || synth_idle(x.kind, index, x.params)
         || x.kind == catalog.PITCHER && x.params[catalog.PITCHER_IN_KEY] == 0.0 && (index.to_u64() == catalog.PITCHER_STEPS_1 || index.to_u64() == catalog.PITCHER_STEPS_2)
         || x.kind == catalog.PITCHER && x.params[catalog.PITCHER_IN_KEY] != 0.0 && (index.to_u64() == catalog.PITCHER_VOICE_1 || index.to_u64() == catalog.PITCHER_VOICE_2)
+        || x.kind == catalog.LARGE_EQ && large_idle(x.params, index.to_u64())
         || x.kind == catalog.EQUALISER && index.to_u64() % catalog.BAND_PARAMS == catalog.BAND_GAIN
         && x.params[index.to_u64() - 2].to_u32() >= catalog.LOW_CUT
         || x.kind == catalog.HARDWARE && index >= catalog.HARDWARE_VALUES && index < catalog.HARDWARE_NUMBERS
         && x.params[(index + catalog.HARDWARE_CONTROLLERS).to_u64()] == 0.0
+}
+
+priv fn large_idle(values: [f64], i: u64) -> bool {
+    if i >= catalog.LARGE_CHANNEL { return false }
+    let slope = i >= catalog.LARGE_SLOPE
+    let b = if slope { i - catalog.LARGE_SLOPE } else { i / catalog.BAND_PARAMS }
+    let shape = values[b * catalog.BAND_PARAMS + catalog.BAND_SHAPE].to_u32()
+    let cut = shape == catalog.LOW_CUT || shape == catalog.HIGH_CUT
+    if slope { return !cut }
+    if i % catalog.BAND_PARAMS == catalog.BAND_GAIN { return cut || shape == catalog.LARGE_NOTCH }
+    i % catalog.BAND_PARAMS == catalog.BAND_Q && cut && values[catalog.LARGE_SLOPE + b] != 1.0
 }
 
 priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, place: u64) {
@@ -1032,7 +1095,9 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
     let value = x.params[index.to_u64()]
     let (columns, w) = m.columns(x)
     // A band is named in the title, so its settings need no "Band 2" in front.
-    let name = if x.kind == catalog.EQUALISER {
+    let name = if x.kind == catalog.LARGE_EQ && index.to_u64() >= catalog.LARGE_SLOPE {
+        if index >= catalog.LARGE_MIX { p.name.clone() } else if index.to_u64() >= catalog.LARGE_CHANNEL { "Channel" } else { "Slope" }
+    } else if x.kind == catalog.EQUALISER || x.kind == catalog.LARGE_EQ {
         ["", "Shape", "Frequency", "Gain", "Q"][index.to_u64() % catalog.BAND_PARAMS]
     } else if x.kind == catalog.MULTIBAND && index.to_u64() >= catalog.MULTIBAND_GLOBALS {
         let i = index.to_u64() - catalog.MULTIBAND_GLOBALS
@@ -1071,7 +1136,7 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
                     teach(mut v, m, .Setting { id, index }, if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, p.name)
                 } else {
                     let row = place / columns
-                    let fields = if x.kind == catalog.EQUALISER { m.w - BAND_W - 10.0 } else { FILES_W + 12.0 }
+                    let fields = if x.kind == catalog.EQUALISER || x.kind == catalog.LARGE_EQ { m.w - eq_width(x.kind) - 10.0 } else { FILES_W + 12.0 }
                     let left = fields + (place % columns).to_f64() * (w + CELL_GAP) + w - choice_w - 2.0
                     let top = m.dock_top() + 1.0 + TABS_H + TITLE_H + row.to_f64() * height + 27.0
                     group(mut v, "box") { mut v =>
@@ -1214,9 +1279,9 @@ priv fn draw_curve(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
             })
             v.stack("handles", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 v.decorative()
-                for k in 0..catalog.BANDS + 1 {
+                for k in 0..eq_bands(x) + 1 {
                     // The chosen one last, on top.
-                    let band = if k == catalog.BANDS { d.band } else { k }
+                    let band = if k == eq_bands(x) { d.band } else { k }
                     let (hx, hy) = m.handle(x, band)
                     let on = x.params[band * catalog.BAND_PARAMS] != 0.0
                     v.stack_at("handle", k, ui.Box { w: .Fill, h: .Fill }) { mut v =>

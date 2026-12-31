@@ -41,7 +41,7 @@ pub fn stretch_open_map(rate: f32, map: [f64], semitones: f64, frames: u32) -> u
     keep(Stretcher.along(Settings { rate: rate.to_f64(), frames: frames.to_u64(), ratio: 1.0, semitones }, map))
 }
 
-priv fn keep(move made: Option<Stretcher>) -> u64 {
+fn keep(move made: Option<Stretcher>) -> u64 {
     let .Some(s) = move made else { return 0 }
     if s.out_frames() == 0 || s.out_frames() > std.u32.MAX.to_u64() { return 0 }
     std.hot.box_new<Stretcher>(move s)

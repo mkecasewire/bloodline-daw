@@ -109,7 +109,9 @@ test "every setting of every effect reaches both ends" {
             // The steps have lanes instead of sliders; see `step_effect_tests`.
             if kind == catalog.STEP_FX && i >= catalog.STEP_LEVELS { continue }
             if kind == catalog.EQUALISER && i.to_u64() % catalog.BAND_PARAMS == 1 { continue }
-            if kind == catalog.EQUALISER { r.m.dock = .Some(Dock { track, device: id, band: i.to_u64() / catalog.BAND_PARAMS }); r.redraw() }
+            // A cut has no gain, and a steep one no width.
+            if kind == catalog.LARGE_EQ && r.m.song.device(id) is .Some(d) && large_idle(d.params, i.to_u64()) { continue }
+            if kind == catalog.EQUALISER || kind == catalog.LARGE_EQ && i.to_u64() < catalog.LARGE_SLOPE { r.m.dock = .Some(Dock { track, device: id, band: i.to_u64() / catalog.BAND_PARAMS }); r.redraw() }
             let (x, y, w, h) = r.control(p.name)
             assert x + w <= 1440.0 && y + h <= 900.0 - STATUS_H
             r.drag(0, (x + w / 2.0, y + 23.0), (x + w + 300.0, y + 23.0))
@@ -464,4 +466,33 @@ test "the choices of pitch and harmony are words, and its scales are those of th
         for step in ROLL_SCALES[i].1.intervals() { bits |= 1u32 << step.to_u32() }
         assert catalog.PITCHER_SCALES[i].1 == bits && std.text.lower(catalog.PITCHER_SCALES[i].0) == std.text.lower(ROLL_SCALES[i].0)
     }
+}
+
+test "Equaliser 8 still draws after switching to the A that waited" {
+    let r = effects_rig()
+    add_named(mut r, "Equaliser")
+    let id = edited(r)
+    r.press_button("Settings B")
+    r.press_button("Turn into Equaliser 8")
+    r.press_button("Settings A")
+    r.redraw()
+    assert r.m.song.device(id) is .Some(d) && d.params.len() == 59 && r.m.song.compared(id) == (true, false)
+}
+
+test "Equaliser 8 opens from the four bands and edits its eighth point" {
+    let r = effects_rig()
+    add_named(mut r, "Equaliser")
+    let id = edited(r)
+    r.press_button("Turn into Equaliser 8")
+    assert edited(r) == id && kinds(r) == [catalog.LARGE_EQ]
+    r.press_button("8")
+    r.press_button("Band off")
+    r.press_button("Channel")
+    r.press_button("Sides")
+    let (x, y) = r.m.handle(r.m.song.project().tracks[0].effects[0].clone(), 7)
+    let c = r.m.curve_box()
+    r.drag(0, (x, y), (x - c.w / 3.0, y))
+    assert r.m.song.device(id) is .Some(d) && d.params[37] == 1600.0 && d.params[55] == 4.0
+    r.key(CTRL, 122.0)
+    assert r.m.song.device(id) is .Some(d) && d.params[37] == 16000.0
 }
