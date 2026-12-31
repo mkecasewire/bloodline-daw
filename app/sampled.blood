@@ -224,11 +224,11 @@ priv fn sampled_track(m: Model) -> Option<u32> {
 }
 
 // The root keys that came from the recordings and not from the program. Many programs write one key into every file without knowing its pitch.
-priv fn roots_text(roots: [(str, i32)]) -> str {
+priv fn Model.roots_text(m: Model, roots: [(str, i32)]) -> str {
     if roots.is_empty() { return "" }
     let key = roots[0].1
-    if roots.len() > 1 && roots.all({ r => r.1 == key }) { return "${pitch_text(key)} in all ${roots.len()}, perhaps only a default" }
-    std.text.join(["${name} ${pitch_text(k)}" for (name, k) in roots], ", ")
+    if roots.len() > 1 && roots.all({ r => r.1 == key }) { return "${m.pitch_text(key)} in all ${roots.len()}, perhaps only a default" }
+    std.text.join(["${name} ${m.pitch_text(k)}" for (name, k) in roots], ", ")
 }
 
 /// Puts the loaded sound on the track whose instrument is open, or on a new one, as one undo step; or the sounds for the parts
@@ -261,7 +261,7 @@ pub fn Model.add_sampled(mut m: Model, ids: [u32], about: [f64]) -> bool {
                 if !roots.view_of().any({ r => r.0 == name && r.1 == key }) { roots.push((name, key)) }
             }
         }
-        said.push(roots_text(roots))
+        said.push(m.roots_text(roots))
         if !s.loaded.instrument.zones.view_of().any({ z => z.root_guessed }) { s.loaded.left_out.retain({ l => l.name != multisample.NO_ROOT }) }
         made.push(place_zones(m, s.loaded, ids[from..to], about[3 * from..3 * to]))
         from = to

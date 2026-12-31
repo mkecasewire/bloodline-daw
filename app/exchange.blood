@@ -548,7 +548,7 @@ pub fn draw_tracks(mut v: ui.View<Msg>, m: Model) {
                     }
                 }
             }
-            if along { draw_along(mut v, p, m.song, x.along, along_y) }
+            if along { draw_along(mut v, m, p, x.along, along_y) }
             if odd > 0 {
                 placed(mut v, "speed", 16.0, speed_y) { mut v =>
                     let label = if odd == 1 { "Let it keep its own speed" } else { "Let all $odd keep their own speed" }

@@ -76,18 +76,18 @@ pub fn along_behind(file: session.Project, song: session.Session, a: session.Alo
 }
 
 /// Draws the ticks below their heading at a height of the panel, which writes that before any button: text behind one gets lost.
-pub fn draw_along(mut v: ui.View<Msg>, file: session.Project, song: session.Session, a: session.Along, y: f64) {
-    let rows = along_rows(file, song)
+pub fn draw_along(mut v: ui.View<Msg>, m: Model, file: session.Project, a: session.Along, y: f64) {
+    let rows = along_rows(file, m.song)
     placed(mut v, "along", 16.0, y + 18.0) { mut v => v.col("rows", ui.Box { gap: 4.0 }) { mut v => for i in 0..rows.len() {
         v.row_ix(i, ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
             for k in rows[i] {
                 let on = k.is_on(a)
                 let title = match k {
                     .Parts => "Parts", .Lyrics => "Lyrics", .Chords => "Chords"
-                    .Key => "Key: ${if file.key is .Some(x) { key_words(x) } else { "" }}"
+                    .Key => "Key: ${if file.key is .Some(x) { m.key_words(x) } else { "" }}"
                     .Tuning => "Tuning: ${if file.tuning is .Some(x) { x.name.clone() } else { "" }}"
                 }
-                let label = if k.count(song.project()) == 0 { title } else { "$title, instead of yours" }
+                let label = if k.count(m.song.project()) == 0 { title } else { "$title, instead of yours" }
                 button(mut v, k.word(), label, if on { .On } else { .Plain }, if k.is_of_empty() { 300.0 } else { 196.0 }, 26.0, false, Msg.Tracks { msg: .Along { kind: k } })
                 v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
             }
