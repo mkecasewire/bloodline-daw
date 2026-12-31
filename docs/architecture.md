@@ -4355,6 +4355,14 @@ the first call. The service worker stores all files on the first visit, so these
 scripts that come later, so it never runs one of a newer version. What needs data of a browser event, such as dropped files, has to
 take it before it waits for a script.
 
+On the first visit the page shows how much of `app.wasm` has come. `web/app-module.js` counts the bytes against the size that the build
+writes into the page. If the connection ends, or nothing comes for 20 seconds, the page says so and has a button to reload. Then the
+engine is fetched, because Play needs it next, and only after it all other files, for use without a network.
+
+Until those are stored, a part that is needed later may not arrive. Whatever loads one goes through `web/late.js`, so that the person reads
+what to do instead of the browser's words: `arrive` for a script or a worklet, `fetchPart` for a wasm file, `workerFault` in `onerror` of a
+worker. None of them keeps a failure, so the next click tries again.
+
 ### What the page may do
 
 Bloodline opens files from strangers. Texts from them are set as text, never as HTML; `web/sheet-view.js`, which writes the notes as

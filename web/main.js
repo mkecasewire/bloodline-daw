@@ -105,7 +105,7 @@ import { breathe, chunks, drainEffects, lend, mixPlan, planBpm, planSamples, pul
 import { pieceName, zipFiles } from './export-zip.js'
 import { melody } from './listen.js'
 import { createZones } from './zones.js'
-import { late, tool } from './late.js'
+import { arrive, fetchPart, late, tool, workerFault } from './late.js'
 import { createKeptExports, LONGEST_S, shrink } from './kept-exports.js'
 import { exportFilename, loadExportPrefs, saveExportPrefs, songSpan, tagsOf } from './wav.js'
 
@@ -417,7 +417,7 @@ let guideReady
 /** Shows the text about a fault. The guide tells which words of a message are no names. */
 async function tellFault() {
   const [{ faultText, guideWords, openFault, textsOf }, html] = await Promise.all([
-    import('./fault-report.js'),
+    arrive(() => import('./fault-report.js')),
     fetch('./guide.html').then((response) => (response.ok ? response.text() : ''), () => ''),
   ])
   const project = await Promise.resolve(ui && !appFailed ? projectJson(ui.handle) : store.project()).catch(() => null)
@@ -754,7 +754,7 @@ const findPitch = tool(show, async () => (await import('./clip-pitch.js')).creat
 const findLoop = tool(show, async () => (await import('./find-loop.js')).createFindLoop({ ui: () => ui, store }))
 const takeApart = tool(show, async () => (await import('./note-tones.js')).createNoteTones({ ui: () => ui, store }))
 const lendSound = tool(show, async () => (await import('./sample-lend.js')).createSampleLend({ ui: () => ui, store }))
-const slicing = tool(show, async () => (await import('./slice-worker.js')).createSlicing({ ui: () => ui, store }), 'stop')
+const slicing = tool(show, async () => (await import('./slice-worker.js')).createSlicing({ ui: () => ui, store, report: show }), 'stop')
 // Not loaded late: what is dropped on the panel is gone after the event.
 const convertFiles = createConvertFiles({ app: convertApp(() => (appFailed ? null : ui)), loadEngine, download })
 const ownTables = createOwnTables({
@@ -959,7 +959,7 @@ const stretches = createStretches({
 /** Compiled once, for all workers. */
 async function loadStretch() {
   try {
-    const response = await fetch(new URL('./stretch.wasm', import.meta.url))
+    const response = await fetchPart(new URL('./stretch.wasm', import.meta.url))
     if (!response.ok) throw Error(`stretch.wasm could not be loaded (${response.status})`)
     return await WebAssembly.compile(await response.arrayBuffer())
   } catch (error) {
@@ -1823,7 +1823,9 @@ try {
   sendAppearance()
   sendHostState(store.writable() ? SAVE.saved : SAVE.failed)
   settle(output.refresh())
-  startOffline(offerUpdate, updateNotice)
+  // The first visit stores all files for use without a network. Play needs the engine before the others.
+  if (navigator.serviceWorker && !navigator.serviceWorker.controller) settle(loadEngine().catch(() => {}).then(() => startOffline(offerUpdate, updateNotice)))
+  else startOffline(offerUpdate, updateNotice)
   tellNews(!!saved)
   settle(resumeMidi())
   settle(controls.resume().then(ok => {
@@ -1856,7 +1858,9 @@ try {
 } catch (error) {
   if (error instanceof WebAssembly.RuntimeError) onAppError(error)
   document.getElementById('opening')?.remove()
-  show(`Bloodline could not start: ${error.message}`)
+  const text = `Bloodline could not start: ${error.message}`
+  offers.set(text, ['Reload', () => location.reload()])
+  show(text)
 }
 
 if (openingError) storageProblem(openingError)
@@ -2089,7 +2093,7 @@ function perform(effect, argument) {
     case EFFECT.songVideo: {
       const { exports, handle } = ui
       const info = JSON.parse(new TextDecoder().decode(pull(exports, Uint8Array, (...out) => exports.app_song_video(handle, ...out))))
-      return settle(import('./song-video.js').then(({ openSongVideo }) => openSongVideo({
+      return settle(arrive(() => import('./song-video.js')).then(({ openSongVideo }) => openSongVideo({
         info, start: startExport, stop: cancelExport, playhead: audio.playhead, settings, download,
         fileName: (name) => exportFilename(name, 'wav').slice(0, -4),
       })))
@@ -2248,7 +2252,7 @@ function perform(effect, argument) {
     case EFFECT.measureFile:
       return enqueue(async () => measureFile(await exportPlan()))
     case EFFECT.mixJob:
-      return enqueue(async () => (await import('./mixes.js')).runMixJob(mixHost))
+      return enqueue(async () => (await arrive(() => import('./mixes.js'))).runMixJob(mixHost))
     case EFFECT.creditPage:
       return window.open(['https://github.com/LordEmonad/bloodsynth', 'bloodsynth/LICENSE.txt', 'https://github.com/jondot/dripsynth',
         'drip/LICENSE.txt', 'drip/NOTICE.txt', 'drip/LICENSE-Apache-2.0.txt'][argument], '_blank', 'noopener')
@@ -2297,7 +2301,7 @@ function perform(effect, argument) {
     case EFFECT.showSheet: {
       const { exports, handle } = ui
       const bytes = pull(exports, Uint8Array, (ptr, length) => exports.app_sheet_file(handle, ptr, length))
-      return bytes.length && settle(import('./sheet-view.js').then((script) => {
+      return bytes.length && settle(arrive(() => import('./sheet-view.js')).then((script) => {
         sheetView = script
         script.showSheet(JSON.parse(new TextDecoder().decode(bytes)), (letter) => {
           exports.app_sheet_paper(handle, letter)
@@ -2319,12 +2323,12 @@ function perform(effect, argument) {
       return hold.replace('Making a new song…', (wanted) => newSong(argument, wanted))
     case EFFECT.video: return film.toggle()
     case EFFECT.drumSteps: return steps.open(argument)
-    case EFFECT.micCheck: return settle(import('./mic-check.js').then(({ openMicCheck }) =>
+    case EFFECT.micCheck: return settle(arrive(() => import('./mic-check.js')).then(({ openMicCheck }) =>
       openMicCheck(audio.context(), recorder, argument, inputRoutes().find(route => route.track === argument), inputName, runCommand)))
-    case EFFECT.room: return argument ? rooms.here() && rooms.change(rooms.here(), { on: argument === 2 }) : settle(import('./room-check.js').then(({ openRoomCheck }) =>
+    case EFFECT.room: return argument ? rooms.here() && rooms.change(rooms.here(), { on: argument === 2 }) : settle(arrive(() => import('./room-check.js')).then(({ openRoomCheck }) =>
       openRoomCheck({ context: audio.context(), rooms, findOutput: output.refresh, inputId: inputSettings().id })))
     case EFFECT.tellFault: return settle(tellFault())
-    case EFFECT.tuner: return settle(import('./tuner-panel.js').then(({ openTuner }) => openTuner(audio.context(), settings)))
+    case EFFECT.tuner: return settle(arrive(() => import('./tuner-panel.js')).then(({ openTuner }) => openTuner(audio.context(), settings)))
     case EFFECT.album: return openAlbum({ store, context: audio.context(), withHiddenApp, loadInto, x: ui.exports, loadEngine, download })
     case EFFECT.credits: return settle(openCredits(ui, download))
     case EFFECT.giveAway: return giveAway()
@@ -2390,7 +2394,7 @@ function perform(effect, argument) {
     case EFFECT.stageView:
       return settle(stageView.show(argument === 1))
     case EFFECT.setList:
-      return settle(import('./setlist.js').then((script) => {
+      return settle(arrive(() => import('./setlist.js')).then((script) => {
         setList = script
         return script.openSetList({
           settings, store, context: audio.context, loadEngine,
@@ -3919,7 +3923,7 @@ async function openVital(found, [x, y], signal) {
   const { exports, handle } = ui
   status(found.length === 1 ? `Reading ${found[0].path}…` : `Reading ${found.length} sounds…`)
   try {
-    const { MAX_SOUNDS } = await import('./vital.js')
+    const { MAX_SOUNDS } = await arrive(() => import('./vital.js'))
     const { sounds, waves } = await ask(new URL('./vital-worker.js', import.meta.url), { files: found.slice(0, MAX_SOUNDS).map(({ file }) => file) })
     if (signal.aborted || handle !== ui.handle) return
     lend(exports, [new TextEncoder().encode(JSON.stringify(sounds)), waves], (...slices) => exports.app_vital_open(handle, ...slices, x, y))
@@ -4018,7 +4022,7 @@ async function loadDemo(turn = demoTurn) {
   let importError = null
   try {
     const rate = audio.sampleRate()
-    const [wasm, { startDemoPool, DEMO_ORDER }] = await Promise.all([loadEngine(), import('./demo-worker.js')])
+    const [wasm, { startDemoPool, DEMO_ORDER }] = await Promise.all([loadEngine(), arrive(() => import('./demo-worker.js'))])
     if (!isCurrent()) return
     const url = new URL('./demo-worker.js', import.meta.url)
     const pool = startDemoPool({
@@ -4516,7 +4520,7 @@ async function saveReaperProject() {
   stopped.catch(() => {})
   let heard
   try {
-    const { savedNote, saveReaper } = await import('./reaper-export.js')
+    const { savedNote, saveReaper } = await arrive(() => import('./reaper-export.js'))
     await Promise.race([stopped, songReady(true)])
     // From here to the first render nothing may wait, so that the file is the song at one moment.
     const rate = audio.sampleRate()
@@ -4562,7 +4566,7 @@ async function saveAafSession() {
   stopped.catch(() => {})
   let heard
   try {
-    const [{ saveAaf }, { savedNote }] = await Promise.all([import('./aaf-export.js'), import('./reaper-export.js')])
+    const [{ saveAaf }, { savedNote }] = await arrive(() => Promise.all([import('./aaf-export.js'), import('./reaper-export.js')]))
     await Promise.race([stopped, songReady(true)])
     // From here to the first render nothing may wait, so that the file is the song at one moment.
     const rate = audio.sampleRate()
@@ -4604,14 +4608,14 @@ function chooseDawprojectFile(renoise) {
 const isRenoise = (file) => /\.xrns$/i.test(file.name)
 
 async function openDawproject(blob) {
-  const { isDawprojectFile, openDawprojectPreview, matchDawprojectPaths } = await import('./dawproject-import.js')
+  const { isDawprojectFile, openDawprojectPreview, matchDawprojectPaths } = await arrive(() => import('./dawproject-import.js'))
   if (!isDawprojectFile(blob) && !isRenoise(blob)) return
   dawprojectSet?.abort?.abort()
   const abort = new AbortController()
   status(isRenoise(blob) ? 'Reading Renoise song…' : 'Reading DAWproject…')
   const { exports, handle } = ui
   try {
-    const { name, projectBytes, entries } = await (isRenoise(blob) ? (await import('./renoise.js')).openRenoisePreview : openDawprojectPreview)(blob, abort.signal)
+    const { name, projectBytes, entries } = await (isRenoise(blob) ? (await arrive(() => import('./renoise.js'))).openRenoisePreview : openDawprojectPreview)(blob, abort.signal)
     await sayFirst(`Reading ${blob.name}…`)
     abort.signal.throwIfAborted()
     status('')
@@ -4633,7 +4637,7 @@ async function openDawproject(blob) {
 }
 
 async function buildDawproject(pending) {
-  const { streamDawprojectAudio, matchDawprojectPaths } = await import('./dawproject-import.js')
+  const { streamDawprojectAudio, matchDawprojectPaths } = await arrive(() => import('./dawproject-import.js'))
   if (!pending || pending !== dawprojectSet) return
   const { exports, handle } = ui
   const { blob, entries, paths, abort } = pending
@@ -4641,7 +4645,7 @@ async function buildDawproject(pending) {
   const rates = new Float64Array(paths.length)
   const samples = new Map()
   try {
-    const renoise = isRenoise(blob) && (await import('./renoise.js'))
+    const renoise = isRenoise(blob) && (await arrive(() => import('./renoise.js')))
     const turns = renoise && pull(exports, Float64Array, (p, n) => exports.app_renoise_turns(handle, p, n))
     await streamDawprojectAudio(blob, entries, paths, async (index, bytes, path) => {
       if (!bytes) return
@@ -4790,9 +4794,9 @@ async function exportDawproject(soundMode) {
     const { xmlBytes, exportPlan } = song
     const plan = needsRender ? planNow(true) : null
     heard = songAudio()
-    const [{ parseProjectXml }, { exportDawprojectArchive }] = await Promise.all([
+    const [{ parseProjectXml }, { exportDawprojectArchive }] = await arrive(() => Promise.all([
       import('./dawproject.js'), import('./dawproject-export.js'),
-    ])
+    ]))
     controller.signal.throwIfAborted()
     const { project } = parseProjectXml(xmlBytes)
     project.title = exportPlan.name || 'Untitled'
@@ -5262,7 +5266,7 @@ async function ask(url, question, transfer = []) {
     return await new Promise((resolve, reject) => {
       worker.onmessageerror = () => reject(Error('a background task failed'))
       worker.onmessage = ({ data }) => resolve(data)
-      worker.onerror = (event) => reject(Error(event.message?.replace(/^Uncaught Error: /, '') || 'a background task failed'))
+      worker.onerror = (event) => reject(Error(workerFault(event)))
       worker.postMessage(question, transfer)
     })
   } finally {
@@ -5304,7 +5308,7 @@ function setExportPicture(picture, name = '') {
 // What the export knows of a video, by its file.
 const filmsRead = new WeakMap()
 function readFilmOnce(file) {
-  if (!filmsRead.has(file)) filmsRead.set(file, import('./film-export.js').then(({ readFilm }) => readFilm(file)))
+  if (!filmsRead.has(file)) filmsRead.set(file, arrive(() => import('./film-export.js')).then(({ readFilm }) => readFilm(file)))
   return filmsRead.get(file)
 }
 
@@ -5723,7 +5727,7 @@ async function renderExport(job, { plan, saved, picture, audio: heard }, setting
     }
     worker.onerror = (event) => {
       if (job.controller.signal.aborted) stop()
-      else reject(Error(event.message?.replace(/^Uncaught Error: /, '') || 'Export failed'))
+      else reject(Error(workerFault(event)))
     }
     worker.postMessage({ wasm, plan, samples, saved: stems ? saved : null, projectRate, settings, picture, room, budget: STEMS_BYTES }, samples.flatMap(buffers))
   })
@@ -5760,7 +5764,7 @@ async function startVersions(settings) {
   const tell = (p, stage) => { if (!signal.aborted) sendExportState(1, p, -200, -200, 0, stage) }
   let song
   try {
-    const { exportVersions } = await import('./song-versions.js')
+    const { exportVersions } = await arrive(() => import('./song-versions.js'))
     await exportVersions({
       job: () => new TextDecoder().decode(pull(exports, Uint8Array, (ptr, length) => exports.app_versions_job(handle, ptr, length))),
       show: (place) => { const shown = exports.app_versions_show(handle, place); ui.wake(); return !!shown },
@@ -5779,7 +5783,7 @@ async function startVersions(settings) {
         return { ...answer, files, peak: answer.loudest, frames: answer.longest, seconds: answer.longest / audio.sampleRate() }
       },
       async film({ sound, words, title, seconds }, report) {
-        const [{ singAlong }, { filmFile }] = await Promise.all([import('./sing-along.js'), import('./film-export.js')])
+        const [{ singAlong }, { filmFile }] = await arrive(() => Promise.all([import('./sing-along.js'), import('./film-export.js')]))
         const { file, film: read } = await singAlong({ words, title, seconds, signal }, report)
         return filmFile({ file, film: read, sound, start: 0, whole: false, tags: tagsOf({ ...settings, title: `${title} (Sing-along)`, parts: [], isrc: '', lyrics: '' }, song.picture), signal })
       },
@@ -5885,7 +5889,7 @@ async function startExport(settings, progress = null) {
     if (shot) {
       sendExportState(1, 0.96, -200, -200, 0, 'Adding the picture…')
       if (!shot.file) throw Error('The file of the video is not in this browser.')
-      const { filmFile } = await import('./film-export.js')
+      const { filmFile } = await arrive(() => import('./film-export.js'))
       const read = await readFilmOnce(shot.file)
       const tags = tagsOf(settings, song.picture)
       blob = await filmFile({ file: shot.file, film: read, sound: blob, start: shot.start, whole: settings.range === 'song', tags, signal: controller.signal })
@@ -6024,7 +6028,7 @@ picturePicker.addEventListener('change', async () => {
   picturePicker.value = ''
   if (!file) return
   try {
-    const { readCover } = await import('./cover.js')
+    const { readCover } = await arrive(() => import('./cover.js'))
     setExportPicture(await readCover(file), file.name)
   } catch (error) {
     show(error.message)
@@ -6085,12 +6089,12 @@ function surfacePoint(event) {
 async function openWhole(entries, files) {
   const folders = entries.some((entry) => entry.isDirectory)
   // The import of single files says which of them cannot be read, and takes only the first of very many.
-  const [{ holdsInstrument }, { isArdour }, { isAudacity }, { isAaf }, { findHydrogen }, { isLmms }] = await Promise.all([
+  const [{ holdsInstrument }, { isArdour }, { isAudacity }, { isAaf }, { findHydrogen }, { isLmms }] = await arrive(() => Promise.all([
     import('./sampled.js'), import('./ardour.js'), import('./audacity.js'), import('./aaf.js'), import('./hydrogen.js'), import('./lmms.js'),
-  ])
+  ]))
   const selection = await openZip(folders ? await reaperDrop(entries).catch(() => []) : files)
   const project = selection.some(file => /\.dawproject$/i.test(file.name))
-    && (await import('./dawproject-import.js')).findDawproject(selection)
+    && (await arrive(() => import('./dawproject-import.js'))).findDawproject(selection)
   const recordings = holdsInstrument(selection) ? [] : zones.wanted(selection)
   if (recordings.length) await openRecordings(recordings)
   else if (holdsInstrument(selection)) await openInstrument(selection)
