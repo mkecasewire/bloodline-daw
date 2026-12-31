@@ -277,7 +277,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Cell, "Row and track", "Solo track", "Launcher: Solo the track")
     (.Cell, "Row and track", "Side A, B or neither", "Launcher: Side A, B or neither for the track")
     (.Cell, "Row and track", "Listen first to the track", "Listen first to the track")
-    (.Cell, "Row and track", "Copy the sound", "Copy the sound of the track")
+    (.Cell, "Use elsewhere", "Copy the sound", "Copy the sound of the track")
     (.Cell, "Row and track", "Paste onto the track", "Paste the sound onto the track")
     (.Cell, "Edit", "Edit notes", "Launcher: Edit notes of the cell")
     (.Cell, "Edit", "New notes", "Launcher: New notes in the cell")
@@ -482,7 +482,7 @@ priv fn cell_entry(m: Model, mut e: Entry) {
 priv fn several_entry(m: Model, mut e: Entry) {
     let some = !m.chosen_clips().is_empty()
     match e.label {
-        "Details…" | "What follows…" | "Colour…" | "Transpose…" => e.why = if some { "" } else { "There is no clip in these cells." }
+        "Details…" | "What follows…" | "Mute" | "Unmute" | "Colour…" | "Transpose…" => e.why = if some { "" } else { "There is no clip in these cells." }
         "Copy" | "Clear" => e.why = if m.chosen_places().view_of().any({ p => m.song.cell(p.row, p.track).is_some() }) { "" } else { "These cells are empty." }
         "Make independent" => e.why = if m.has_link(m.chosen_clips()) { "" } else { "These cells have no linked copies." }
         "Octave up" | "Octave down" => e.msg = .Launcher { act: .Transpose { by: if e.label == "Octave up" { 12 } else { -12 } } }
