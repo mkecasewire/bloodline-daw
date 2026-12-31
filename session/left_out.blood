@@ -1,0 +1,33 @@
+/// The effects that are left out while someone plays through them.
+namespace session
+
+/// The ids of the effects that the engine leaves out of this song at a sample rate, in the order of the plan. It asks the plan,
+/// as the engine does, so both agree on frozen tracks, plugins and what the tracks send where.
+pub fn Session.left_out(s: Session, rate: f64) -> Vec<u32> {
+    let posted = s.material.to_f64()
+    let none: Vec<f64> = []
+    let plan = Vec.filled(s.plan(posted, mut none), 0.0f64)
+    let _ = s.plan(posted, mut plan)
+    let tracks = plan[8].to_u64()
+    let count = plan[9].to_u64()
+    let ways = [(i, plan[20 + 6 * i + 5].to_u64()) for i in 0..tracks]
+    let sends = 20 + 6 * tracks + 6 * count + plan[10].to_u64() + plan[11].to_u64()
+    // A send before the fader counts from the number of tracks.
+    for k in 0..plan[12].to_u64() { ways.push((plan[sends + 4 * k + 1].to_u64(), plan[sends + 4 * k + 2].to_u64() % tracks)) }
+    let ids: Vec<u32> = []
+    let effects: Vec<catalog.LateEffect> = []
+    let at = 20 + 6 * tracks + 6 * count
+    for k in 0..count {
+        let row = 20 + 6 * tracks + 6 * k
+        let role = plan[row + 2].to_u64()
+        let settings = plan[row + 4].to_u64()
+        ids.push(plan[row].to_u32())
+        effects.push(catalog.LateEffect {
+            owner: plan[row + 1].to_u64(), delay: catalog.delay_frames(plan[row + 3].to_u32(), plan[at..at + settings], rate),
+            key: if role < 2 { -1 } else { (role / 2 - 1).to_i64() }, key_after: role % 2 == 1,
+        })
+        at += settings
+    }
+    let out = catalog.left_out(effects, ways, tracks, rate)
+    [ids[k] for k in 0..count if out[k]]
+}
