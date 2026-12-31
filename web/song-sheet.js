@@ -191,9 +191,9 @@ export function openSongSheet({ exports: x, handle, wake }, { save }) {
     #song-sheet button:hover { background: var(--button-hover) }
     #song-sheet [data-print] { background: var(--on); color: var(--white-ink) }
     #song-sheet section { flex: 1; overflow: auto; padding: 20px; background: #626468 }
-    #song-sheet svg { display: block; width: min(100%,840px); margin: 0 auto 16px; box-shadow: 0 2px 6px #17191c55 }
+    #song-sheet svg { color: #17191c; fill: currentColor; display: block; width: min(100%,840px); margin: 0 auto 16px; box-shadow: 0 2px 6px #17191c55 }
     #song-sheet .chord { cursor: ew-resize; touch-action: none; user-select: none }
-    #song-sheet .chord:is(:hover,:focus,.held) { fill: #0b63b5; outline: none; text-decoration: underline }
+    #song-sheet .chord:is(:hover,:focus,.held) { color: #0b63b5; fill: currentColor; outline: none; text-decoration: underline }
     #song-sheet footer { padding: 7px 12px; font-size: 12px }
   </style>
   <header><strong>Sheet with words and chords</strong><button data-follow>Use the song’s chords again</button><button data-close>Close</button><span></span>

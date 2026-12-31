@@ -8,7 +8,7 @@ pub const LYRICS_H: f64 = 21.0
 pub const CHOOSE_LYRICS: u32 = 288
 pub const SAVE_LYRICS: u32 = 289
 
-priv const LYRICS_W: f64 = 440.0
+priv const LYRICS_W: f64 = 488.0
 priv const LYRICS_TALL: f64 = 392.0
 priv const LYRIC_ROWS: u64 = 10
 priv const LYRIC_ROW_H: f64 = 22.0
