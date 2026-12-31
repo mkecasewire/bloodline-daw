@@ -49,12 +49,14 @@ pub const PHASEBEND: u32 = catalog.PHASEBEND
 pub const TRANSITIONS: u32 = catalog.TRANSITIONS
 /// The 90 calculated instruments of Bloodsynth, 16 voices.
 pub const BLOODSYNTH: u32 = catalog.BLOODSYNTH
+/// The 377 sounds of Drip Synth, 12 voices and its drums.
+pub const DRIP: u32 = catalog.DRIP
 /// Six sine operators as in the keyboards of 1983, 16 voices.
 pub const SIX: u32 = catalog.SIX
 /// Four waves mixed by a point in a square, 16 voices.
 pub const VECTOR: u32 = catalog.VECTOR
 /// Every kind of instrument.
-pub const KINDS: [u32; 26] = catalog.INSTRUMENTS
+pub const KINDS: [u32; 27] = catalog.INSTRUMENTS
 
 /// Those that work out tables when they are made, which takes longer than a block of sound.
 pub const SLOW_KINDS: [u32; 5] = [SAMPLER, GRANULAR, SAMPLED, ADDITIVE, PHASEBEND]
@@ -113,6 +115,8 @@ pub struct Instrument {
     priv struck_inst: Vec<Struck>
     priv fingers: Fingers
     priv bloodsynths: Vec<bloodsynth.Instrument>
+    /// Each takes 3.7 MB, so it must stay out of `SLOW_KINDS`.
+    priv drips: Vec<drip.Instrument>
     priv sixes: Vec<drip.Six>
     /// Frames of the current tick that have been rendered.
     priv at: u64 = 0
@@ -157,6 +161,7 @@ pub fn Instrument.new(kind: u32, rate: f32) -> Option<Instrument> {
     let grains_inst: Vec<granular.Instrument> = []
     let struck_inst: Vec<Struck> = []
     let bloodsynths: Vec<bloodsynth.Instrument> = []
+    let drips: Vec<drip.Instrument> = []
     let sixes: Vec<drip.Six> = []
     let voices: u64 = 0
     if kind == SYNTH {
@@ -238,13 +243,16 @@ pub fn Instrument.new(kind: u32, rate: f32) -> Option<Instrument> {
     } else if kind == BLOODSYNTH {
         let .Some(b) = bloodsynth.Instrument.new(rate) else { return .None }
         bloodsynths.push(move b)
+    } else if kind == DRIP {
+        let .Some(d) = drip.Instrument.new(rate) else { return .None }
+        drips.push(move d)
     } else if kind == SIX {
         let .Some(s) = drip.Six.new(rate) else { return .None }
         sixes.push(move s)
     } else {
         return .None
     }
-    let own = kind == ORGAN || kind == PIANO || kind == STRINGS || kind == GRANULAR || kind == STRUCK || kind == BLOODSYNTH || kind == SIX
+    let own = kind == ORGAN || kind == PIANO || kind == STRINGS || kind == GRANULAR || kind == STRUCK || kind == BLOODSYNTH || kind == DRIP || kind == SIX
     .Some(Instrument {
         kind
         rate
@@ -274,6 +282,7 @@ pub fn Instrument.new(kind: u32, rate: f32) -> Option<Instrument> {
         struck_inst: move struck_inst
         fingers: Fingers { keys: Vec.filled(if own { 128 } else { 0 }, Touched {}) }
         bloodsynths: move bloodsynths
+        drips: move drips
         sixes: move sixes
         acoustic: move acoustic
     })
@@ -286,6 +295,9 @@ pub fn Instrument.duplicate(i: Instrument) -> Instrument {
     for g in mut made.grains_inst { g.reserve() }
     made
 }
+
+/// Makes ahead what the first notes of the chosen sound need. Call it after loading a sound, not while something plays.
+pub fn Instrument.prepare(mut i: Instrument) { for d in mut i.drips { d.prepare() } }
 
 /// Cutoff moves by octaves, everything else by its plain value.
 priv fn smoothed(kind: u32, param: u32, value: f64) -> f64 {
@@ -303,6 +315,7 @@ pub fn Instrument.set(mut i: Instrument, param: u32, value: f64) -> bool {
     for g in mut i.grains_inst { return g.set(param, value) }
     for s in mut i.struck_inst { return s.set(param, value) }
     for b in mut i.bloodsynths { return b.set(param, value) }
+    for d in mut i.drips { return d.set(param, value) }
     for b in mut i.sixes { return b.set(param, value) }
     let .Some(p) = synth.param(i.kind, param) else { return false }
     if !p.accepts(value) { return false }
@@ -320,6 +333,10 @@ pub fn Instrument.set(mut i: Instrument, param: u32, value: f64) -> bool {
     for w in mut i.winds { w.set_times(i.values) }
     true
 }
+
+/// Tells an instrument that keeps time by itself the tempo and the beat of the song at the next frame. While the song stands still, an
+/// arpeggio runs on its own.
+pub fn Instrument.follow(mut i: Instrument, bpm: f64, playing: bool, beat: f64) { for d in mut i.drips { d.follow(bpm, playing, beat) } }
 
 /// Starts a note. False, and no note, for a pitch above 127 or a velocity outside 0..=1.
 ///
@@ -469,6 +486,7 @@ priv fn Instrument.press_own(mut i: Instrument, pitch: u32, place: f64, velocity
     for s in mut i.strings_inst { return s.press(pitch, place, velocity, live) }
     for s in mut i.struck_inst { return s.press(pitch, place, velocity, live) }
     for b in mut i.bloodsynths { return b.press(pitch, place, velocity, live) }
+    for d in mut i.drips { return d.press(pitch, place, velocity, live) }
     for b in mut i.sixes { return b.press(pitch, place, velocity, live) }
     for g in mut i.grains_inst {
         if velocity == 0.0 {
@@ -513,6 +531,7 @@ pub fn Instrument.hold_as(mut i: Instrument, pitch: u32, live: bool) {
     for s in mut i.strings_inst { s.hold_as(pitch, live) }
     for s in mut i.struck_inst { s.hold_as(pitch, live) }
     for b in mut i.bloodsynths { b.hold_as(pitch, live) }
+    for d in mut i.drips { d.hold_as(pitch, live) }
     for b in mut i.sixes { b.hold_as(pitch, live) }
     for g in mut i.grains_inst { g.hold_as(pitch, live) }
     for s in mut i.sampled { s.hold_as(pitch, live) }
@@ -526,6 +545,7 @@ pub fn Instrument.note_off(mut i: Instrument, pitch: u32) {
     for s in mut i.strings_inst { s.note_off(pitch); return }
     for s in mut i.struck_inst { s.note_off(pitch); return }
     for b in mut i.bloodsynths { b.note_off(pitch); return }
+    for d in mut i.drips { d.note_off(pitch); return }
     for b in mut i.sixes { b.note_off(pitch); return }
     for g in mut i.grains_inst { g.note_off(pitch); return }
     for s in mut i.sampled { s.lift(pitch, mut i.values) }
@@ -549,6 +569,7 @@ pub fn Instrument.release_all(mut i: Instrument) {
     for s in mut i.strings_inst { s.release_all(); return }
     for s in mut i.struck_inst { s.release_all(); return }
     for b in mut i.bloodsynths { b.release_all(); return }
+    for d in mut i.drips { d.release_all(); return }
     for b in mut i.sixes { b.release_all(); return }
     for g in mut i.grains_inst { g.release_all(); return }
     for s in mut i.sampled { s.release_all(mut i.values) }
@@ -563,6 +584,7 @@ pub fn Instrument.silence(mut i: Instrument) {
     for s in mut i.strings_inst { s.silence(); return }
     for s in mut i.struck_inst { s.silence(); return }
     for b in mut i.bloodsynths { b.silence(); return }
+    for d in mut i.drips { d.silence(); return }
     for b in mut i.sixes { b.silence(); return }
     for g in mut i.grains_inst { g.silence(); return }
     for s in mut i.sampled { s.silence() }
@@ -575,7 +597,7 @@ pub fn Instrument.silence(mut i: Instrument) {
 pub fn Instrument.active(i: Instrument) -> bool {
     i.notes.active() || i.analogs.any({ a => a.tail > 0 }) || i.basses.any({ b => b.tail > 0 }) || i.vectors.any({ q => q.tail > 0 }) || i.acoustic.any({ a => a.tail > 0 }) || i.keys.any({ k => k.active() }) ||
         i.strings_inst.any({ s => s.active() }) || i.grains_inst.any({ g => g.active() }) ||
-        i.struck_inst.any({ s => s.active() }) || i.bloodsynths.any({ b => b.active() }) || i.sixes.any({ s => s.active() }) || i.sampled.any({ s => s.active() })
+        i.struck_inst.any({ s => s.active() }) || i.bloodsynths.any({ b => b.active() }) || i.drips.any({ d => d.active() }) || i.sixes.any({ s => s.active() }) || i.sampled.any({ s => s.active() })
 }
 
 /// While nothing sounds, parameters arrive at once and the next note starts a new tick.
@@ -662,6 +684,11 @@ priv fn Instrument.render_own(mut i: Instrument, mut left: [f32], mut right: [f3
             b.tune_live(live.offset)
             b.tune_written(written.offset)
             let _ = b.render(mut left[done..end], mut right[done..end])
+        }
+        for d in mut i.drips {
+            d.tune_live(live.offset)
+            d.tune_written(written.offset)
+            let _ = d.render(mut left[done..end], mut right[done..end])
         }
         for b in mut i.sixes {
             b.tune_live(live.offset)
@@ -828,6 +855,7 @@ pub fn Instrument.voices(i: Instrument) -> u64 {
     for s in i.strings_inst { return s.voices() }
     for s in i.struck_inst { return s.voices() }
     for b in i.bloodsynths { return b.voices() }
+    for d in i.drips { return d.voices() }
     for b in i.sixes { return b.voices() }
     for g in i.grains_inst { return g.voices() }
     let count: u64 = 0
@@ -843,6 +871,7 @@ pub fn Instrument.quietest(i: Instrument) -> Option<(u64, f64)> {
     for s in i.strings_inst { return s.quietest() }
     for s in i.struck_inst { return s.quietest() }
     for b in i.bloodsynths { return b.quietest() }
+    for d in i.drips { return d.quietest() }
     for b in i.sixes { return b.quietest() }
     for g in i.grains_inst { return g.quietest() }
     let best: Option<(u64, f64)> = .None
@@ -885,6 +914,7 @@ pub fn Instrument.fade_voice(mut i: Instrument, voice: u64) {
     for s in mut i.strings_inst { s.fade_voice(voice) }
     for s in mut i.struck_inst { s.fade_voice(voice) }
     for b in mut i.bloodsynths { b.fade_voice(voice) }
+    for d in mut i.drips { d.fade_voice(voice) }
     for b in mut i.sixes { b.fade_voice(voice) }
     for g in mut i.grains_inst { g.fade_voice(voice) }
     if voice < i.notes.slots.len() && i.notes.slots[voice].used { i.notes.slots[voice].fade_out() }
