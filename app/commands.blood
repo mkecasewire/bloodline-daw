@@ -146,6 +146,8 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Finish for release…", msg: .Finish { action: .Open } },
         Command { name: "Key of the song…", msg: .SongKey { msg: .Open } },
         Command { name: "Tuning of the song…", msg: .Tuning { msg: .Open } },
+        Command { name: "Reference songs…", msg: .References { action: .Open } },
+        Command { name: REFERENCE_SWITCH, keys: "Q", msg: .References { action: .Switch } },
         Command { name: "Match a song…", msg: .Match { action: .Open } },
         Command { name: "Loudness", msg: .ToggleLoudness, lanes: true },
         Command { name: "Meters", msg: .MixView { msg: .Toggle } },

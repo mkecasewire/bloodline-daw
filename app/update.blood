@@ -216,6 +216,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                 || m.menu is .Following && other is .Launcher { .. } | .Edit { what: .RowTempo { .. } }
                 || m.menu is .Signature | .Time { .. } && other is .Edit { what: .Signature { .. } }
                 || m.menu is .Motion { .. } && other is .SetMotion { .. }
+                || m.menu is .References && other is .References { .. } | .PlayStop
                  || other is .ScrollReport { .. }
                 || m.menu is .Macro { .. } && other is .Nudge { .. } | .ResetKnob { .. }
                 || m.trying_groove() || m.moving_notes()
@@ -487,6 +488,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .MatchLevel => m.match_level()
         .Finish { action } => m.on_finish(action)
         .Match { action } => m.on_match(action)
+        .References { action } => m.on_reference(action)
         .NewProject => replace(mut m, false)
         .Demo => replace(mut m, true)
         .Template { msg: asked } => m.on_template(asked)
