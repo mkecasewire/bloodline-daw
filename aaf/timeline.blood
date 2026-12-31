@@ -208,7 +208,12 @@ priv fn Work.play(mut w: Work, segment: u64, rate: f64, move p: Place) fails { R
             let slots = w.o.many(t, 0x0C01)
             if !slots.is_empty() { w.play(slots[slots.len() - 1], rate, p)? }
         }
-        0x0E => if w.o.one(t, 0x0F01) is .Some(k) { w.play(k, rate, p)? }
+        0x0E => if w.o.one(t, 0x0F01) is .Some(k) {
+            let before = w.out.len()
+            w.play(k, rate, p)?
+            // A muted clip lies beside the gap that is heard instead.
+            if w.out.len() == before && !w.o.many(t, 0x0F02).is_empty() { w.leave_out("Muted clips.") }
+        }
         0x05 => {
             let choices = w.o.many(t, 0x0501)
             if !choices.is_empty() { w.play(choices[0], rate, p)? }
