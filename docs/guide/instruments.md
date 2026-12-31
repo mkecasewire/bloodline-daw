@@ -103,7 +103,7 @@ Lift the key to stop it early or use the pedal to keep it going.
 
 ## Shape how a note begins and ends
 
-Under **Envelope**, instruments such as Voices, Strings, Chip, Harmonics and Accordion draw the level of a note as a curve. Some have
+The synths, the Sampler, Granular and most other instruments draw the level of a note as a curve. Some have
 only an attack and a release. In Strings the box is called **Ring**, and Phase synth has six steps for each of its curves.
 
 - **Attack** is the time from silence to the loudest level. Drag the first square sideways.
@@ -281,6 +281,7 @@ a long list. Choose a recording to assign it.
   type, and a double-click resets.
 - Turn the wheel over the picture to look closer, and hold **Shift** to move along. **All** shows the whole recording.
   A line shows where each note plays.
+- The curve on the right is how loud each note is as it begins and ends: see **Shape how a note begins and ends** above.
 - The filter with its own envelope and the envelope for the pitch are below the picture. In a low window, click **More**, or drag
   the strip above the instrument up.
 - **One voice** ends a note when the next one starts, as for a bass.
