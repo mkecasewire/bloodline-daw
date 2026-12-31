@@ -560,7 +560,8 @@ test "wooden body and its automation reach the track render after reopening a so
 }
 
 test "phase fit, the track it follows and its automation reach the export after reopening a song" {
-    let s = rack()
+    let s = short_song()
+    assert s.add_clip(1, 1, 0.0).is_some() && s.add_clip(1, 2, 0.0).is_some()
     let id = s.add_effect(1, catalog.PHASEFIT, 99) ?? 0
     let lane = Control { track: 1, target: id, param: catalog.FIT_DELAY.to_u32() }
     assert s.set_device_param(id, catalog.FIT_TURN.to_u32(), catalog.FIT_FULL) && s.set_device_key(id, 2, true)
@@ -569,5 +570,6 @@ test "phase fit, the track it follows and its automation reach the export after 
     copy.load(std.bytes.of_str(s.save()))?
     assert copy.project() == s.project() && copy.lane(lane) is .Some(l) && l.value_at(2.0) == 4.0
     assert copy.device(id) is .Some(d) && d.kind == 53 && d.params == [0.0, 0.0, 2.0, 120.0, 0.7, 100.0] && d.key == 2 && d.key_before
-    assert plan_kinds(planned(copy)).contains(53.0) && planned(copy) == planned(s)
+    let plan = planned(copy)
+    assert plan_kinds(plan) == [53.0] && plan == planned(s)
 }
