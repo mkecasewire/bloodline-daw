@@ -347,7 +347,8 @@ test('Web MIDI explains permission refusal, missing browser support and insecure
   Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {} })
   const second = setup()
   assert.equal(await second.input.connectMidi(), false)
-  assert.match(second.problems[0], /does not support MIDI/i)
+  assert.match(second.problems[0], /does not support MIDI.*draw notes.*computer keyboard/i)
+  assert.equal(explainMidiError({ name: 'NotSupportedError' }), second.problems[0])
 
   // Insecure context (HTTP).
   Object.defineProperty(globalThis, 'isSecureContext', { configurable: true, value: false })

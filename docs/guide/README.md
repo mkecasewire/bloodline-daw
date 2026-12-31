@@ -124,7 +124,8 @@ It has **Light**, **Dark**, **High contrast** and **The same as this computer**,
 - Audio clips that follow the tempo cannot play while the tempo slides, and are cut at tempo jumps. Loops in the launcher do follow slides.
 - Hardware MIDI synths cannot be exported, frozen or bounced directly. Record their audio return first.
 - Encrypted instruments, equalisers, and effects set in the file in SF2/SFZ files are not supported.
-- Safari does not support Web MIDI. Firefox cannot keep added sample folders across restarts without the companion app.
+- Safari does not support Web MIDI. You can [draw notes in a clip](notes.md), [play with the computer keyboard](playing.md) or import a MIDI file.
+- Firefox cannot keep added sample folders across restarts without the companion app.
 - Screen reader announcements have not been tested with a real screen reader yet.
 - Ableton Live imports leave out some devices, groove randomisation, and some clip envelopes. See [From Ableton Live](ableton.md).
 - REAPER imports leave out effects and envelopes of single items, stretch markers, automation items and most of REAPER’s own effects. See [Files and formats](files.md).

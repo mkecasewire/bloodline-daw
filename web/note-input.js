@@ -143,6 +143,8 @@ export function toAudioTime(context, eventMs, nowMs = performance.now()) {
   return fallback
 }
 
+const NO_MIDI = 'This browser does not support MIDI devices. Draw notes in a note clip or play with the computer keyboard.'
+
 /** Explains a Web MIDI failure in plain words for the user. */
 export function explainMidiError(error) {
   switch (error?.name) {
@@ -150,7 +152,7 @@ export function explainMidiError(error) {
     case 'SecurityError':
       return "Bloodline was not allowed to use MIDI devices. Allow MIDI in the browser's settings for this site, then try again."
     case 'NotSupportedError':
-      return 'This browser does not support MIDI devices. You can still play with the computer keyboard.'
+      return NO_MIDI
     case 'AbortError':
     case 'InvalidStateError':
       return 'MIDI devices could not be started. Another program may be using them: close that program, then try again.'
@@ -163,7 +165,7 @@ function explainMidiUnavailable() {
   if (typeof globalThis.isSecureContext === 'boolean' && !globalThis.isSecureContext) {
     return 'MIDI needs a secure address: use https or localhost.'
   }
-  return 'This browser does not support MIDI devices. You can still play with the computer keyboard.'
+  return NO_MIDI
 }
 
 function isTextTarget(node) {
