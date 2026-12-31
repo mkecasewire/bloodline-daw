@@ -208,7 +208,7 @@ function ableton(modules, seeds) {
   return {
     extension: 'xml',
     units: tags,
-    make: (r) => damageXml(r, LIVE),
+    make: (r) => damageXml(r, r.pick([LIVE, LIVE, '<Ableton><GroupDevicePreset><Device><Reverb/></Device></GroupDevicePreset></Ableton>'])),
     run(bytes, beat) {
       const app = new App(modules, beat)
       app.load(text.encode(seeds.projects[0]))
@@ -220,7 +220,11 @@ function ableton(modules, seeds) {
       check(app.call('app_live_sets', app.handle, text.encode(JSON.stringify(news))), 'app_live_sets: refuses what app_live_summary said')
       if (!app.call('app_live_open', app.handle, text.encode('Set'), bytes.slice())) {
         check(same(), 'app_live_open: a refused set changed the project')
-        return false
+        app.call('app_live_sound', text.encode('Sound'), bytes.slice(), new Uint8Array(4096))
+        if (!app.call('app_live_preset', app.handle, text.encode('Sound'), bytes.slice(), -1, -1)) {
+          check(same(), 'app_live_preset: a refused preset changed the project')
+          return false
+        }
       }
       const json = new Uint8Array(app.call('app_live_needs', app.handle, new Uint8Array(0)) >>> 0)
       app.call('app_live_needs', app.handle, json)
@@ -531,6 +535,8 @@ const CALLS = {
     app_zones_job: ['h', 'out8'],
     app_zones_done: ['h', 'id', 'words'],
     app_zones_sfz: ['h', 'out8'],
+    app_live_preset: ['h', 'text', 'xml', 'time', 'time'],
+    app_live_sound: ['text', 'xml', 'out8'],
     app_live_open: ['h', 'text', 'xml'],
     app_live_needs: ['h', 'out8'],
     app_live_report: ['h', 'out8'],

@@ -2147,7 +2147,7 @@ function addSteps({ steps, bars, meter, swing, grid }) {
 const media = connectFolders({
   picker: document.getElementById('import-folder'),
   enqueue: (job) => enqueue(() => { problems.step('import'); return job() }),
-  show, status, decode: audio.decode, loading: trackCard, openOurFile, openLiveSet, openVideo: (file) => film.open(file), importMidi, importScore, importFile,
+  show, status, decode: audio.decode, loading: trackCard, openOurFile, openLiveSet, openPresets, openVideo: (file) => film.open(file), importMidi, importScore, importFile,
 })
 
 /** Feeding the last frame already fills Project audio. A point also places the sample on the lanes. */
@@ -2987,8 +2987,37 @@ async function chooseSetsFolder() {
   }
 }
 
-/** `beside` looks where the list of sets found the set. */
-async function openLiveSet(file, beside) {
+/** Offer a batch in My sounds, or place a single preset on the arrangement. */
+async function openPresets(presets, point, signal) {
+  if (presets.length === 1) return openLiveSet(presets[0].file, undefined, point)
+  const { exports, handle } = ui
+  const sounds = []
+  const skipped = []
+  try {
+    for (const { file, path } of presets) {
+      if (signal.aborted || handle !== ui.handle) return
+      status(`Reading ${path}…`)
+      try {
+        const xml = await unpackSet(file)
+        const name = new TextEncoder().encode(path.replace(/\.ad[gv]$/i, ''))
+        const json = lend(exports, [name, xml], (...args) => pull(exports, Uint8Array, (p, n) => exports.app_live_sound(...args, p, n)))
+        if (json.length && sounds.length < 1000) sounds.push(new TextDecoder().decode(json))
+        else skipped.push(path)
+      } catch (error) {
+        if (error instanceof WebAssembly.RuntimeError) throw error
+        skipped.push(path)
+      }
+    }
+  } finally {
+    status('')
+  }
+  if (signal.aborted || handle !== ui.handle) return
+  if (sounds.length) mySounds.offer('Live presets', sounds)
+  if (skipped.length) show(`Skipped ${skipped.length} presets. Drop them separately to check their recordings and devices. ${skipped.slice(0, 3).join(', ')}`)
+}
+
+/** `beside` looks where the list of sets found the set. A drop point means a preset. */
+async function openLiveSet(file, beside, point) {
   status(`Reading ${file.name}…`)
   const { exports, handle } = ui
   let opened = false
@@ -2997,9 +3026,9 @@ async function openLiveSet(file, beside) {
     // Only reconnect to a companion the user has paired. An offline import keeps disabled slots.
     if (plugins.known()) await plugins.find().catch(() => useCompanion(null))
     if (handle !== ui.handle) return
-    const name = new TextEncoder().encode(file.name.replace(/\.als$/i, ''))
+    const name = new TextEncoder().encode(file.name.replace(/\.(?:als|ad[gv])$/i, ''))
     status('')
-    opened = !!lend(exports, [name, xml], (...slices) => exports.app_live_open(handle, ...slices))
+    opened = !!lend(exports, [name, xml], (...slices) => point ? exports.app_live_preset(handle, ...slices, ...point) : exports.app_live_open(handle, ...slices))
   } catch (error) {
     if (error instanceof WebAssembly.RuntimeError) return onAppError(error)
     status('')
@@ -3008,7 +3037,7 @@ async function openLiveSet(file, beside) {
   // The app says what is wrong with a set it refuses.
   if (opened) {
     const json = pull(exports, Uint8Array, (ptr, length) => exports.app_live_needs(handle, ptr, length))
-    liveSet = { needs: JSON.parse(new TextDecoder().decode(json)), found: new Map(), file, unsure: new Map(), placed: new Set() }
+    liveSet = { preset: !!point, needs: JSON.parse(new TextDecoder().decode(json)), found: new Map(), file, unsure: new Map(), placed: new Set() }
     trouble(NOT_THERE, '')
     // Without the user: at the paths themselves, and in the folders of earlier sets.
     if (liveCompanion?.files) await findAudio((files) => findOnComputer(liveCompanion, files), false)
@@ -3117,10 +3146,15 @@ async function buildLiveSet() {
     }
   }
   if (handle !== ui.handle || set !== liveSet) return
+  if (set.preset) {
+    return buildSet({ ...set, name: set.file.name }, exports.app_live_build, 'The preset did not fit on this track.', {
+      cancelled: () => liveSet !== set, preset: true,
+    })
+  }
   return buildSet({ ...set, name: set.file.name }, ui.exports.app_live_build, 'The Live set was not imported: it does not fit in a project.')
 }
 
-async function buildSet({ name, needs, found }, build, problem, { cancelled = () => false, requireFound = false } = {}) {
+async function buildSet({ name, needs, found }, build, problem, { cancelled = () => false, requireFound = false, preset = false } = {}) {
   problems.step('import')
   const { exports, handle } = ui
   const ids = new Uint32Array(needs.sources.length)
@@ -3150,8 +3184,16 @@ async function buildSet({ name, needs, found }, build, problem, { cancelled = ()
         show(`${file.name} was not imported: ${error.message}.`)
       }
     }
+    const apply = () => lend(exports, [ids], (ptr, length) => build(handle, ptr, length))
+    if (preset) {
+      // The existing song owns any recordings used after the edit. strays.drop stores just those.
+      if (cancelled() || handle !== ui.handle) return
+      if (!apply()) throw Error(problem)
+      ui.wake()
+      return
+    }
     trackCard.tell('Opening the song…')
-    if (cancelled() || handle !== ui.handle || !(await buildSong(samples, () => lend(exports, [ids], (ptr, length) => build(handle, ptr, length))))) {
+    if (cancelled() || handle !== ui.handle || !(await buildSong(samples, apply))) {
       throw Error(problem)
     }
   } catch (error) {

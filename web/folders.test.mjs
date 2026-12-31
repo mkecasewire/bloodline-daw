@@ -16,6 +16,7 @@ async function dropped(list, point = [10, 20], cards = []) {
   let work
   const folders = connectFolders({
     picker: new EventTarget(), enqueue: (run) => (work = run()), status() {}, loading: createLoading(card, {}), show: (text) => did.shown.push(text),
+    openPresets: (presets, at) => did.opened.push([presets.map((p) => p.path), at]),
     openLiveSet: async (file, search) => did.opened.push([file.name, (await search([{ path: 'D:/Old/Song Project/Samples/kick.wav', size: WAV.length }], { set: file })).map((x) => x?.name)]),
     decode: async () => ({ rate: 48000, channels: [new Float32Array(4)] }),
     importFile: async ({ path }) => did.imported.push(path),
@@ -50,4 +51,22 @@ test('a dropped project folder shows at once that a track is loading, and a fold
   const sounds = []
   await dropped([['Sounds/kick.wav', WAV], ['Sounds/Old/Song Project/Song.als', SET]], [10, 20], sounds)
   assert.deepEqual(sounds, [])
+})
+
+test('a drop keeps the target and all 500 Live preset paths together', async () => {
+  const sound = gzipSync('<Ableton><Operator/></Ableton>')
+  const files = Array.from({ length: 500 }, (_, i) => [`Sounds/Keys/Pad ${i}.adv`, sound])
+  const result = await dropped(files)
+  assert.deepEqual(result.opened, [[files.map(([name]) => name), [10, 20]]])
+  assert.deepEqual(result.imported, [])
+})
+
+test('sounds that lie beside a Live preset are imported, and the preset is named as skipped', async () => {
+  const preset = gzipSync('<Ableton><Operator/></Ableton>')
+  const pack = await dropped([['Pack/kick.wav', WAV], ['Pack/snare.wav', Buffer.concat([WAV, WAV])], ['Pack/Kit.adg', preset]])
+  assert.deepEqual([pack.opened, pack.imported], [[], ['Pack/kick.wav', 'Pack/snare.wav']])
+  assert.match(pack.shown[0], /Pack\/Kit\.adg was skipped: a Live preset\./)
+  // Something that cannot be imported does not keep the preset out.
+  const alone = await dropped([['Pack/Kit.adg', preset], ['Pack/Read me.txt', 'Hello']])
+  assert.deepEqual(alone.opened, [[['Pack/Kit.adg'], [10, 20]]])
 })

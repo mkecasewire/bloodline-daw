@@ -85,6 +85,17 @@ different. After the import, clips with dashes under their name are still being 
 What plays next comes first, then the rest of what you can hear, then muted tracks. You can play
 the set meanwhile.
 
+## Drop a Live preset
+
+Drop one `.adv` or `.adg` file on a track in the arrangement. An instrument replaces the one on that track. Effects go
+after those already there. Drop on empty space for a new track. Choose a folder for missing recordings as you would for a
+set, then click **Import**. The list shows what changed and what was left out. **Undo** takes back the whole edit.
+
+Drop several presets together to choose which to keep in **My sounds**. The name includes the folder when you drop a folder.
+If sounds, MIDI files or sheet music lie beside a preset, Bloodline imports those and names the preset as skipped. Then drop the preset alone.
+For presets with recordings or a mix of instruments and effects, drop one at a time on the arrangement. Third-party plugins
+in presets are left out.
+
 ## Look through all your sets
 
 If you have many sets, choose **Import › Import from Ableton…** in the project menu. Click **Choose folder…** and pick the
