@@ -135,7 +135,6 @@ test "a take is deleted on all tracks edited together, once the last recording i
     let (r, a, b) = tied_take_rig()
     let _ = on(mut r.m, .Takes { msg: .Panel }, ui.Cmds.new())
     r.redraw()
-    let old = r.m.song.save()
     r.press_button("Delete Take 2")
     let first = r.m.tool.clip
     assert job_request(r.m).contains("\"name\":\"Voice\"") && r.m.notice == "Deleting…" && r.m.picked.len() == 2
