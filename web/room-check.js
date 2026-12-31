@@ -418,11 +418,11 @@ export function openRoomCheck({ context, room, inputId = '', onChange }) {
   get('.intro').textContent = `Hold a microphone ${WHERE[0]}. Set the speakers as loud as you usually do, and take off headphones. ` +
     'A rising tone comes from each speaker, first very softly, at three places. It takes about a minute.'
   show()
-  ready()
   get('header button').onclick = close
   panel.oncancel = close
   panel.onclose = () => { if (panel.isConnected) close() }
   addEventListener('pagehide', close)
   document.body.append(panel)
   panel.showModal()
+  ready()
 }
