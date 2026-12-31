@@ -43,3 +43,15 @@ test "a held note goes on in every piece, however a clip is cut" {
     let inner = s.split_range([2], 2.0, 6.0)
     assert inner.len() == 1 && held_heard(s, inner[0]) == "2.0+4.0:64 2.0+2.1:48 2.0+4.0:60 4.0+2.0:50"
 }
+
+test "the pieces of a held note are one note again when they are joined, unless one was changed" {
+    let (s, id) = held_rig()
+    let before = s.project().to_owned()
+    let pieces = s.split_at([id], [2.0, 6.0])
+    let whole = held_heard(s, pieces[1])
+    assert s.join_clips(pieces[1], pieces[2]) == .Some(pieces[1]) && held_heard(s, pieces[1]) != whole
+    assert s.join_clips(id, pieces[1]) == .Some(id) && s.project().clips == before.clips
+    let right = s.split(id, 4.0) ?? 0
+    let xs = [notes.Note { velocity: 0.1, ..n } for n in s.clip_notes(right) ?? []]
+    assert s.set_clip_notes(right, xs) && s.join_clips(id, right).is_none()
+}

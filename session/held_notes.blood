@@ -21,14 +21,13 @@ priv fn hold_over(mut s: Session, before: Project) {
         let xs: Vec<notes.Note> = []
         for n in s.lists[k].notes.clone() {
             let gone = c.offset - n.start
-            let rest = n.length - gone
-            if n.start < first || gone <= 0.0 || rest < HELD_REST || n.mute || n.chance < 1.0 || n.group != 0 { xs.push(n); continue }
+            if !holds_over(n, first, c.offset) { xs.push(n); continue }
             let curve = if s.curves_of(n) is .Some(x) {
                 let after = NoteCurves { bend: rest_of(x.bend, gone), brightness: rest_of(x.brightness, gone), pressure: rest_of(x.pressure, gone) }
                 s.keep_curves(after) ?? 0
             } else { 0 }
             xs.push(notes.Note { length: gone, ..n })
-            rests.push(notes.Note { start: c.offset, length: rest, curve, ..n })
+            rests.push(notes.Note { start: c.offset, length: n.length - gone, curve, ..n })
         }
         if rests.is_empty() { continue }
         xs.append_move(rests)
@@ -36,6 +35,30 @@ priv fn hold_over(mut s: Session, before: Project) {
         s.p.clips[i].sample = add_list(mut s, move clean, s.lists[k].wheels.clone())
     }
     if !notes_fit(s.lists, s.p) || !curves_fit(s.curves, s.lists, s.p) { s.p = cut }
+}
+
+// Whether a note that is heard in a clip from `first` on is still held at `at`.
+priv fn holds_over(n: notes.Note, first: f64, at: f64) -> bool {
+    n.start >= first && n.start < at && n.start + n.length - at >= HELD_REST && !n.mute && n.chance == 1.0 && n.group == 0
+}
+
+// Whether a note clip only plays on what the one before it would, so that the two can be one again with the notes of the first.
+priv fn plays_on(s: Session, left: Clip, right: Clip) -> bool {
+    let i = list_index(s.lists, left.sample) ?? return false
+    let k = list_index(s.lists, right.sample) ?? return false
+    let (from, to) = window(s.lists[i].notes, right)
+    let want = s.lists[i].notes[from..to].to_vec()
+    for n in s.lists[i].notes {
+        if holds_over(n, left.offset, right.offset) {
+            want.push(notes.Note { start: right.offset, length: n.start + n.length - right.offset, ..n })
+        }
+    }
+    let (first, last) = window(s.lists[k].notes, right)
+    let heard = s.lists[k].notes[first..last]
+    s.lists[i].wheels == s.lists[k].wheels && want.len() == heard.len && want.all({ n => heard.any({ x =>
+        x.pitch == n.pitch && x.start == n.start && (x.length - n.length).abs() < TOUCH && (x.curve == n.curve || n.start == right.offset)
+            && notes.Note { length: n.length, curve: n.curve, ..x } == n
+    }) })
 }
 
 priv fn rest_of(xs: [Point], gone: f64) -> Vec<Point> {
