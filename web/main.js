@@ -3679,7 +3679,7 @@ async function exportAbleton(withSound) {
   const { signal } = controller
   try {
     const plan = withSound && await finishedPlan({ silent: true })
-    const saved = JSON.parse(new TextDecoder().decode(songJson()))
+    const saved = JSON.parse(new TextDecoder().decode(withoutStrays()))
     const sample = (id) => pluginTracks.sample(id) ?? store.sample(id)
     const render = withSound && liveStems({
       module: await WebAssembly.compile(await loadEngine()), rate: audio.sampleRate(), plan, saved, sample, signal,
