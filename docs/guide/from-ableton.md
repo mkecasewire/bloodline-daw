@@ -77,7 +77,7 @@ every detail.
 - **Keeps:** tracks, groups, returns, colours, volume, pan, mute, solo, sends (including pre-fader and return-to-return), track delay (up to 200 ms), locators as named parts, tempo and time signature changes, warped and unwarped clips, note clips with pitch bend, modulation, pressure and sustain, Session View rows and follow actions, racks with macros (up to 4 deep), Drum Racks, Simpler/Sampler (including multisample zones), common MIDI and audio effects, Operator/Analog/Wavetable approximations, automation (volume, pan, sends, devices, VST3 plugins, and matching VST2 plugins), clip gain/pitch envelopes, and sidechains.
 - **Skips or changes:** Live devices with no counterpart here, VST2 plugins without a matching VST3 version, macOS or Linux plugins, groove randomisation and audio-clip grooves, time signatures with more than 16 notes in a bar (like 17/8), curves in automation (turned into straight lines close to the curve), per-clip warp modes (all audio uses one stretch mode closest to **Complex**), warped clips moving faster or slower than 4x their recording, follow actions that jump to a chosen clip, and muted notes or clips.
 
-After importing, **Import › What the import changed…** keeps the full report of what came in,
+After importing, **Project › What the import changed…** keeps the full report of what came in,
 what changed and what was left out.
 
 ## Tidy up an imported song

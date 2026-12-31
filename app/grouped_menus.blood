@@ -54,6 +54,8 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Project, "Project", "New from template…", "New from template…")
     (.Project, "Project", "Keep as a template…", "Keep as a template…")
     (.Project, "Project", "Earlier versions…", "Earlier versions…")
+    (.Project, "Project", "Add tracks from a file…", "Add tracks from a file…")
+    (.Project, "Project", "What the import changed…", "What the import changed…")
     (.Project, "Project", "Load the demo song", "Load the demo song")
     (.Project, "Project", "Tidy up…", "Tidy up…")
     (.Project, "Project", "First steps…", "First steps…")
@@ -72,8 +74,13 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Project, "Import", "Import MIDI", "Import MIDI")
     (.Project, "Import", "Import sheet music…", "Import sheet music…")
     (.Project, "Import", "Import from Ableton…", "Look through Ableton sets…")
-    (.Project, "Import", "Add tracks from a file…", "Add tracks from a file…")
-    (.Project, "Import", "What the import changed…", "What the import changed…")
+    (.Project, "Import", "Import Guitar Pro…", "Import Guitar Pro…")
+    (.Project, "Import", "Import REAPER project…", "Import REAPER project…")
+    (.Project, "Import", "Import Renoise song…", "Import Renoise song…")
+    (.Project, "Import", "Import DAWproject…", "Import DAWproject…")
+    (.Project, "Import", "Import Audacity project…", "Import Audacity project…")
+    (.Project, "Import", "Import LMMS project…", "Import LMMS project…")
+    (.Project, "Import", "Import tracker module…", "Import tracker module…")
     (.Project, "Finish and share", "Meters", "Meters")
     (.Project, "Finish and share", "Check the mix", "Check the mix")
     (.Project, "Finish and share", "Reference songs…", "Reference songs…")
@@ -86,13 +93,6 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Project, "Finish and share", "Export sheet music", "Export sheet music of the song")
     (.Project, "Finish and share", "A page to listen…", "A page to listen…")
     (.Project, "Finish and share", "Send tracks…", "Send tracks as a file…")
-    (.Project, "Other programs", "Import Guitar Pro…", "Import Guitar Pro…")
-    (.Project, "Other programs", "Import REAPER project…", "Import REAPER project…")
-    (.Project, "Other programs", "Import Renoise song…", "Import Renoise song…")
-    (.Project, "Other programs", "Import DAWproject…", "Import DAWproject…")
-    (.Project, "Other programs", "Import Audacity project…", "Import Audacity project…")
-    (.Project, "Other programs", "Import LMMS project…", "Import LMMS project…")
-    (.Project, "Other programs", "Import tracker module…", "Import tracker module…")
     (.Project, "", "Mixer", "Mixer or arrangement")
     (.Project, "", "Clip launcher", "Clip launcher or arrangement")
     (.Project, "", "Preferences", "Preferences: Audio")
@@ -472,7 +472,6 @@ priv fn group_label(lang: Language, name: str) -> str {
         "Project" => "menu.group.project"
         "Play and write" => "menu.group.play_write"
         "Import" => "menu.group.import"
-        "Other programs" => "menu.group.other_programs"
         "Finish and share" => "menu.group.finish_share"
         "Edit" => "menu.group.edit"
         "Sound" => "menu.group.sound"
