@@ -300,6 +300,9 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
 - `split_drums(track, only, names)` gives the pads of a drum machine or drum synth tracks of their own, as one undo step. The track keeps its id and
   becomes a group with its effects, mixer and automation, so what listens to it still does. The kit's notes, cells and automation go to
   the new tracks. Pads of one choke group stay together, and pads that nothing plays are named in the answer.
+- `session/pads.blood` has `copy_pad`, `swap_pads`, `clear_pad` and `rename_pad`, one undo step each. The first three take the settings,
+  recordings, name, automation and motions of a pad along; a swap also takes what macros move. `Device.pad_names` (since version 93)
+  has sixteen names, empty for a pad that is called after its sound, or none at all.
 - `add_effect`, `copy_effect`, `reorder_effect`, `set_instrument`, `remove_device` and `set_device_on` are one undo step each.
 - `copy_effects`, `copy_instrument` and `copy_sound` (all devices of a track) take devices out of a song with their lanes, motions and
   the macros that move them. `paste_effects` and `move_effects` place all or none; `paste_sound` first takes away what is there. A
@@ -3001,6 +3004,10 @@ Host requests: 213 finds the outputs, which may ask the user, and 214 ends all n
   131,072 frames show. The app has no audio of its own, so it asks the host for a piece with request 280, for a close look and for the zero
   crossings beside a handle (at most 12,288 frames). `app_sample_wanted` says which; `app_sample_lent` takes it and refuses any other.
 - The panel is 250 to 480 pixels high (`Model.instrument_room`). The host keeps the height; the song does not have it.
+- `app/drum_view.blood` is the drum machine: the pads in place of the column on the left (`Model.column_w` is its width), then the chosen
+  pad, its layers and a page with all pads. A file from the computer passes `import_on_pad` in `import_end` before it can become a
+  clip; the files of one drop come with the same point, so the later ones go to the pads after the first. A pad plays by host request
+  `193`. `lit_pads` finds which ones sound from the notes of the song, not from the engine, so it knows nothing of chance.
 - `app/wavetable_view.blood` keeps the place of every control in `wave_spots`, so that a source dragged from the strip (`Area.Source`) finds the one
   under the pointer. Names, groups and harmonics of the tables come from `catalog/wave_tables.blood`. A new table in `synth/` needs a line and its
   harmonics there; without them it is listed by its number and has no picture. A test in `engine/` compares picture and sound.
