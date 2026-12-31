@@ -113,3 +113,36 @@ test('a wheel with a bent line keeps its course in a set', () => {
   assert.equal(values.at(-1), 341)
   assert.equal(values[4], Math.round(8192 / 24 / (Math.exp(1.5) + 1)))
 })
+
+test('each layer of a part is a track with its own notes in a Live group', async () => {
+  const x = await instantiate(await WebAssembly.compile(await readFile(new URL('../dist/app.wasm', import.meta.url))))
+  const encode = (s) => new TextEncoder().encode(s)
+  const read = (h, name) => JSON.parse(new TextDecoder().decode(pull(x, Uint8Array, (ptr, n) => x[name](h, ptr, n))))
+  const open = () => x.open_surface(1280, 800, 0)
+  const h = open()
+  const song = read(h, 'app_save')
+  const row = { colour: 0, gain: 1, pan: 0, mute: false, solo: false, kind: 0, group: 0, sends: [], instrument: null, effects: [], lanes: [] }
+  const layer = { of: 1, low: 0, high: 127, soft: 1, loud: 127, transpose: 0 }
+  song.project.tracks = [
+    { ...row, id: 1, name: 'Keys' }, { ...row, id: 2, name: 'High', layer: { ...layer, low: 60, transpose: 12 } },
+    { ...row, id: 3, name: 'Hard', layer: { ...layer, soft: 100 } }, { ...row, id: 4, name: 'Quiet', mute: true, layer },
+  ]
+  song.notes = [{ id: 1, notes: [0, 1, 48, 1, 0, 1, 1, 72, 0.25, 0, 2, 2, 74, 1, 0] }]
+  song.project.clips = [{ id: 5, track: 1, sample: 1, name: 'Source', start: 4, offset: 0, dur: 4, gain: 1, fade_in: 0, fade_out: 0, tempo: 60 }]
+  song.project.next_id = 6
+  assert(lend(x, [encode(JSON.stringify(song))], (ptr, n) => x.app_load(h, ptr, n)))
+  const xml = liveXml(read(h, 'app_save_layers'), new Map())
+  const other = open()
+  assert(lend(x, [encode('Set'), encode(xml)], (...slices) => x.app_live_open(other, ...slices)))
+  assert(lend(x, [new Uint32Array(0)], (ptr, n) => x.app_live_build(other, ptr, n)))
+  const { project, notes } = read(other, 'app_save')
+  assert.deepEqual(project.tracks.map((t) => t.name), ['Keys', 'Keys', 'High', 'Hard', 'Quiet'])
+  assert(project.tracks.slice(1).every((t) => t.group === project.tracks[0].id))
+  assert.deepEqual(project.tracks.map((t) => t.mute), [false, false, false, false, true])
+  const heard = project.tracks.slice(1).map(({ id }) => {
+    const c = project.clips.find((c) => c.track === id)
+    const list = notes.find((l) => l.id === c.sample).notes
+    return Array.from({ length: list.length / 5 }, (_, i) => [c.start - c.offset + list[5 * i], list[5 * i + 2]])
+  })
+  assert.deepEqual(heard, [[[4, 48], [5, 72], [6, 74]], [[5, 84], [6, 86]], [[4, 48], [6, 74]], [[4, 48], [5, 72], [6, 74]]])
+})

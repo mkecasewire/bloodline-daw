@@ -313,6 +313,7 @@ fn Conversion.joined_items(mut c: Conversion, items: Vec<reaper.Clip>, track: u3
         all[i].start = beat
         all[i].dur -= half
         all[i].offset += half * b.rate
+        for p in mut all[i].line { p.time -= half }
         all[i].fade_in = 0.0
         c.meetings.push(Meeting { track, beat, seconds: over })
     }
@@ -323,8 +324,14 @@ fn Conversion.joined_items(mut c: Conversion, items: Vec<reaper.Clip>, track: u3
 fn Conversion.audio(mut c: Conversion, items: Vec<reaper.Clip>, track: u32) -> (Vec<ableton.Clip>, Vec<ableton.ClipMoves>) {
     let clips: Vec<ableton.Clip> = []
     let moves: Vec<ableton.ClipMoves> = []
-    for x in c.joined_items(items, track) {
+    let all = c.joined_items(items, track)
+    for x in mut all {
         let from = clips.len()
+        // Our lines of clips go up to twice the level, and those of the set to one, so the gain takes the rest.
+        let most: f64 = 1.0
+        for p in x.line { most = std.f64.max(most, p.value) }
+        x.gain *= most
+        for p in mut x.line { p.value /= most }
         let (fade_in, fade_out) = c.pieces(x, mut clips)
         if clips.len() == from { continue }
         if x.mute { c.muted += 1 }
@@ -333,7 +340,7 @@ fn Conversion.audio(mut c: Conversion, items: Vec<reaper.Clip>, track: u32) -> (
         if x.pan != 0.0 { envelopes.push(ableton.Envelope { target: "pan", relative: true, points: [ableton.Point { time: 0.0, value: x.pan }] }) }
         let end = c.tempo.after(x.start, x.dur)
         let length = end - x.start
-        let line = fade_line(x, if fade_in { x.fade_in } else { 0.0 }, if fade_out { x.fade_out } else { 0.0 })
+        let line = with_line(fade_line(x, if fade_in { x.fade_in } else { 0.0 }, if fade_out { x.fade_out } else { 0.0 }), x)
         if !line.is_empty() {
             // From seconds to beats, and from levels to how Live stores them.
             let points = [ableton.Point { time: c.tempo.after(x.start, at) - x.start, value: 2.0 * level - 1.0 } for (at, level) in line]
@@ -461,6 +468,18 @@ priv fn fade_line(x: reaper.Clip, fade_in: f64, fade_out: f64) -> Vec<(f64, f64)
     line
 }
 
+// The same with the level line of the item in it.
+priv fn with_line(move fades: Vec<(f64, f64)>, x: reaper.Clip) -> Vec<(f64, f64)> {
+    if x.line.is_empty() { return fades }
+    let own = [ableton.Point { time: p.time, value: p.value } for p in x.line]
+    let faded = [ableton.Point { time: at, value: level } for (at, level) in fades]
+    let times: Vec<f64> = [0.0, x.dur]
+    for p in own { if p.time > 0.0 && p.time < x.dur { times.push(p.time) } }
+    for p in faded { times.push(p.time) }
+    times.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+    [(at, value_on(own, at, true) * if faded.is_empty() { 1.0 } else { value_on(faded, at, true) }) for at in times]
+}
+
 // A MIDI item as a clip of notes. `.None` if it is too short or there is no more room.
 fn Conversion.part(mut c: Conversion, s: reaper.Score, p: reaper.Part) -> Option<ableton.NoteClip> {
     if !(p.length > 0.0 && p.rate > 0.0) { return .None }
@@ -540,7 +559,7 @@ fn Conversion.tell(mut c: Conversion, project: reaper.Set) {
     if c.full > 0 { c.left_out.push("${ableton.count(c.full, "MIDI item")}, because the project has too many notes.") }
     if c.no_pad > 0 { c.left_out.push("${ableton.count(c.no_pad, "note")} on keys that our drum machine has no drum for.") }
     let moves = project.tracks.view_of().any({ t => !t.moves.volume.is_empty() || t.sends.view_of().any({ x => !x.moves.volume.is_empty() }) })
-    if moves { c.changed.push("Volume automation: the lines between its points are straight in level here, and not along REAPER's fader.") }
+    if moves { c.changed.push("Volume automation: the lines between its points are straight in level here, not along a fader.") }
     c.ready[c.ready.len() - 1] = c.devices(project.master.effects)
 }
 

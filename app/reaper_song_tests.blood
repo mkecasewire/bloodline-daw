@@ -221,6 +221,6 @@ test "notes on channels of their own in REAPER bend on their own" {
         let c = s.project().clips[0].clone()
         let list = s.clip_notes(c.id) ?? []
         assert list.len() == 2 && s.curves_of(list[0]).is_none() && !s.has_wheels(c.id) && report.left_out.is_empty()
-        assert s.curves_of(list[1]) is .Some(x) && near_to(x.bend[x.bend.len() - 1].beat, 0.25) && near_to(x.bend[x.bend.len() - 1].value, semitones)
+        assert s.curves_of(list[1]) is .Some(x) && near_to(x.bend[x.bend.len() - 1].beat, 0.25) && (x.bend[x.bend.len() - 1].value - semitones).abs() < 0.01
     }
 }

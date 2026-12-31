@@ -63,16 +63,15 @@ priv fn moves_between(xs: [session.Point], from: f64, to: f64) -> u64 { std.slic
 
 priv fn slower(xs: [session.Point], rate: f64, most: f64) -> Vec<ableton.Point> { [ableton.Point { time: x.beat / rate, value: std.f64.clamp(x.value / most, -1.0, 1.0) } for x in xs] }
 
-// The notes and wheels of a clip on this track for REAPER, whose places count from beat `start`. Notes that bend on their own get channels of
-// their own.
-priv fn part_for_reaper(s: session.Session, c: session.Clip, end: f64, move bend: Vec<reaper.OutPoint>, move modulation: Vec<reaper.OutPoint>, move pressure: Vec<reaper.OutPoint>) -> reaper.OutPart {
-    let placed = [n for n in s.placed_notes(c) if n.start < end]
-    let part = reaper.OutPart { length: end - c.start, bend, modulation, pressure, range: s.bend_range(c.track) }
-    if !placed.view_of().any({ n => s.curves_of(n).is_some() }) {
-        part.notes = [reaper.OutNote { start: n.start - c.start, length: n.length, key: std.num.clamp(n.pitch, 0, 127).to_u32(), velocity: n.velocity } for n in placed]
+// Notes of a track for REAPER, whose places count from beat `start`, and how far its wheel bends. Notes that bend on their own get channels
+// of their own.
+priv fn part_for_reaper(s: session.Session, track: u32, placed: [notes.Note], start: f64, length: f64) -> reaper.OutPart {
+    let part = reaper.OutPart { length, range: s.bend_range(track) }
+    if !placed.any({ n => s.curves_of(n).is_some() }) {
+        part.notes = [reaper.OutNote { start: n.start - start, length: n.length, key: std.num.clamp(n.pitch, 0, 127).to_u32(), velocity: n.velocity } for n in placed]
         return part
     }
-    let whole = midi.Track { channel: 0, notes: [midi.Note { start: n.start - c.start, length: n.length, pitch: std.num.clamp(n.pitch, 0, 127).to_u8(), velocity: std.f64.round(std.f64.clamp(n.velocity * 127.0, 1.0, 127.0)).to_u8(), mark: n.curve } for n in placed] }
+    let whole = midi.Track { channel: 0, notes: [midi.Note { start: n.start - start, length: n.length, pitch: std.num.clamp(n.pitch, 0, 127).to_u8(), velocity: std.f64.round(std.f64.clamp(n.velocity * 127.0, 1.0, 127.0)).to_u8(), mark: n.curve } for n in placed] }
     for t in spread_track(s, whole) {
         for n in t.notes { part.notes.push(reaper.OutNote { start: n.start, length: n.length, key: n.pitch.to_u32(), velocity: n.velocity.to_f64() / 127.0, channel: t.channel }) }
         for x in t.controls { part.others.push(reaper.Control { at: x.beat, channel: t.channel, number: x.number.to_u32(), value: x.value.to_f64() }) }

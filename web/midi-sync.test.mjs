@@ -97,6 +97,64 @@ test('a loop repositions on its boundary without repeating the forecast on the n
   clocks(a).forEach((t, i) => assert.ok(Math.abs(t - (1030 + i * 2500 / 120)) < 0.1))
 })
 
+// What a synth makes of the messages up to a time: whether it plays, and its place in quarter notes.
+function heard(port, until) {
+  let playing = false, position = 0
+  for (const { data } of port.messages.filter((m) => m.at <= until).sort((x, y) => x.at - y.at)) {
+    if (data[0] === 0xfa) [playing, position] = [true, 0]
+    if (data[0] === 0xfb) playing = true
+    if (data[0] === 0xfc) playing = false
+    if (data[0] === 0xf2 && !playing) position = (data[1] + data[2] * 128) / 4
+    if (data[0] === 0xf8 && playing) position += 1 / 24
+  }
+  return { playing, position }
+}
+
+test('an output without clear(), as in Chrome, follows tempo changes, jumps, loops and stops', () => {
+  const { a, b, sender, player, setLoop, time } = fixture()
+  a.clear = b.clear = undefined
+  let now = 0
+  const run = (ms) => {
+    for (const end = now + ms; now < end; time(now += 20)) sender.update()
+  }
+  const together = () => {
+    // The clock that lies on a place comes first, so a synth is up to one clock ahead.
+    for (const [port, offset] of [[a, -10], [b, 15]]) {
+      const synth = heard(port, 1040 + offset + now)
+      assert.ok(synth.playing)
+      const ahead = (synth.position - player.position()) * 24
+      assert.ok(ahead > -0.01 && ahead < 1.01, 'Clocks ahead: ' + ahead)
+    }
+  }
+  player.play()
+  run(500)
+  together()
+  player.tempo(90)
+  run(500)
+  together()
+  player.tempo(174)
+  run(500)
+  together()
+  player.seek(40.3)
+  run(500)
+  together()
+  player.seek(8)
+  setLoop({ start: 8, end: 9 })
+  run(1500)
+  together()
+  // The jump back is already on its way when the song stops.
+  while (player.position() < 8.85) run(20)
+  player.stop()
+  run(500)
+  for (const port of [a, b]) assert.equal(heard(port, Infinity).playing, false)
+  player.play()
+  run(500)
+  together()
+  while (player.position() < 8.85) run(20)
+  sender.close()
+  for (const port of [a, b]) assert.equal(heard(port, Infinity).playing, false)
+})
+
 function receiver() {
   const { player, time } = fixture()
   const problems = []
