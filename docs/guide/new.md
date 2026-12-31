@@ -80,19 +80,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   right order. [Ready chains of effects…](app) Read more in [Mixing](mixing.md).
 - **Try 150 new sounds.** Open **Sounds** for kicks, snares, claps, cymbals, hand drums,
   impacts, swells and small noises. See [Files and formats](files.md).
-- **Take your mix along in a DAWproject.** Automation of volume, pan, sends and mute, tempo slides, equalisers, compressors, gates and
-  limiters now come in and go out with the tracks. [Import DAWproject…](app) Read more in [Files](files.md).
-- **Repair clipped peaks.** Clean up can now rebuild recordings that were too loud, under **Peaks**, and lowers the level if the
-  rebuilt peaks need headroom. [Clean up the clip…](app) Read more in [The arrangement](arrangement.md).
-- **Export a WebM recording with your music.** Keep the picture from a screen recording and replace the sound with your mix.
-  [Export the video with the music…](app) Read more in [Export](export.md).
 - **Keep the pitch of VST3 loops.** The launcher prepares cells at the tempo of the row or song. Read more in [Launching loops](launcher.md).
 - **Try thirty more grooves.** Hear one on a hi-hat, keep the feel of a clip for another song or share it as a file.
   [Groove…](app) Read more in [Notes](notes.md).
-- **Hear the keys sooner.** The piano panel names effects that add delay and lets you leave them out while you play.
-  [Play an instrument](app) Read more in [Playing](playing.md).
-- **Try another order of the parts.** Drag verse, chorus and bridge to a new place, have one twice or leave it out, and listen before you
-  decide. Clips, automation and tempo go along on all tracks. [Order of the parts…](app) Read more in [The arrangement](arrangement.md).
 - **Compare your mix with a finished song.** Add a reference, play your mix and press **Q** to switch
   at the same loudness. [Reference songs…](app) Read more in [Mixing](mixing.md).
 - **Find a sound across your songs.** Search for a recording, a lyric, an instrument or a key, then take
@@ -114,11 +104,6 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   [Instrument of the track](app) Read more in [Instruments](instruments.md).
 - **End a sweep on the beat.** Choose Transitions for a rise, a fall, an impact or a snare roll.
   Draw a note for the length you want. [Instrument of the track](app) Read more in [Instruments](instruments.md).
-- **Keep a voice at one level.** **Even out…** listens to a voice and draws a level line that brings its phrases together, without
-  raising pauses and breaths. It can also hold the voice above the other tracks. Select the clips of the voice first.
-  [Even out…](app) Read more in [Mixing](mixing.md).
-- **Try thirteen more styles.** Add a second voice, a broken chord or a held layer. Change a few accents with **More like this** or try **Surprise me** for a new part.
-  [Ideas](app) Read more in [Ideas and drum steps](ideas.md).
 - **Make your own colours.** Open **Preferences › Appearance** for four ready themes (**Warm dark**, **Cool light**, **Soft evening**, **Stage black**) and custom palettes kept in your browser, with automatic readability adjustment and system high contrast winning. Read more in [First song](README.md).
 - **Start from a Guitar Pro song.** Open `.gp3`, `.gp4`, `.gp5` and `.gp` files for a cover or for practice: every track gets an instrument,
   drums play the drum machine, and repeats are written out. [Import Guitar Pro…](app) Read more in [Files and formats](files.md).
