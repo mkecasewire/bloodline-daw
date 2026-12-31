@@ -78,6 +78,7 @@ pub enum PadsMsg {
 /// Opens or closes the panel. The keys of the computer play one thing at a time.
 pub fn Model.use_pads(mut m: Model, on: bool) {
     if on && m.live_play.on { m.use_keys(false) }
+    if on { m.use_gamepad(false) }
     if on { m.chord_pads.guess = m.song.chord_key() }
     m.chord_pads.on = on
     m.chord_pads.pressed = false
