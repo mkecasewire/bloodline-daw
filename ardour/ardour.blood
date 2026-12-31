@@ -126,7 +126,13 @@ pub fn read(data: [u8], midi_files: MidiFiles) -> Session fails { Refused } {
 }
 
 fn Reader.read_sources(mut r: Reader, d: dawproject.Doc, root: u32) fails { Refused } {
-    let n = d.first(d.child(root, "Sources"))
+    r.add_sources(d, d.child(root, "Sources"))?
+    // What a combined region plays is written inside the region it was made of.
+    for n in d.all(d.child(root, "Regions"), "Region") { r.add_sources(d, d.child(n, "NestedSource"))? }
+}
+
+fn Reader.add_sources(mut r: Reader, d: dawproject.Doc, list: u32) fails { Refused } {
+    let n = d.first(list)
     while n != 0 {
         if d.is(n, "Source") {
             if r.sources.len() >= MAX_SOURCES { fail refuse("It has more recordings than Bloodline can take") }

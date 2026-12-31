@@ -68,10 +68,12 @@ priv fn muse_beats(text: str) -> Option<f64> {
 }
 
 priv fn muse_length(d: Doc, n: u32) -> f64 {
+    // Two chords that take turns look twice as long as they last, and then the file has both.
+    if muse_beats(d.text(n, "duration")) is .Some(beats) { return beats }
     let base = match d.text(n, "durationType") {
         "longa" => 16.0, "breve" => 8.0, "whole" => 4.0, "half" => 2.0, "quarter" => 1.0, "eighth" => 0.5, "16th" => 0.25, "32nd" => 0.125
         "64th" => 0.0625, "128th" => 0.03125, "256th" => 0.015625, "512th" => 0.0078125, "1024th" => 0.00390625
-        _ => return muse_beats(d.text(n, "duration")) ?? 4.0
+        _ => return 4.0
     }
     let dots = std.f64.clamp(d.num(n, "dots") ?? 0.0, 0.0, 4.0)
     base * (2.0 - std.f64.exp2(-std.f64.floor(dots)))
