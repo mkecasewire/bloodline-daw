@@ -47,6 +47,23 @@ Click the name of the sound, or press **Ctrl+K** and type **Find a sound**. The 
 part of it, they go through all sounds of the instrument. The sounds of **Sampler** and **Granular** are listed only when that
 instrument is open, because they need a recording.
 
+## Find the sound between two sounds
+
+Two sounds are both nearly right? Open the instrument and choose **Between two sounds…**. In a narrow window, click the name of the
+instrument to find it. You can also press **Ctrl+K** and type its name.
+
+1. Choose a sound on the left and one on the right. Your own sounds are in the list too, unless they have recordings.
+   **As it was** is the sound you came with.
+2. Move the slider. Frequencies and times move in even musical steps, and choices such as a wave switch in the middle.
+   The sound plays when you let go. While the song plays, the track changes at once.
+3. **A little different** and **Very different** beside **Surprise me** make up to six relatives of the sound you hear. They are
+   played out of your hearing first, so none of them is silent, much louder or shrill. Click one to hear it.
+4. **Save to My sounds** keeps what you hear in your list. **Apply** keeps it on the track, as one step for **Undo**.
+   **Cancel** or **Escape** brings back the sound from before.
+
+This works for instruments whose sounds are only settings: not for **Drum machine**, sampled instruments, **Bloodsynth**,
+plugins and hardware.
+
 ## Remove the instrument
 
 **Remove instrument** leaves the notes and effects in place. The notes stay
@@ -513,6 +530,7 @@ To fill the layers of one pad, drop several files on a layer.
 
 Right-click a pad, or press **Edit…** below the pads, to **rename** it, **copy** it to another pad, **swap** it with
 another one or **clear** it. Copies and swaps take the automation of the pad along.
+**Find similar…** and **Try the next one** there [look for other sounds like it](files.md).
 
 Each pad can use up to eight layers. The strip shows which velocities play each one. In a small window, press
 **Layers** below the pads to see it. Choose a layer and then its recording, or drop files on the layer.
