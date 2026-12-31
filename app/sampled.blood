@@ -284,7 +284,7 @@ pub fn Model.add_sampled(mut m: Model, ids: [u32], about: [f64]) -> bool {
         return true
     }
     let track = done[0].0
-    if old.is_none() { m.heights.remove(track); choose_track(mut m, track) }
+    if old.is_none() { m.row_added(track); choose_track(mut m, track) }
     open_instrument(mut m, track)
     if old.is_none() && m.song.project().tracks.find_index({ t => t.id == track }) is .Some(row) { m.reveal_row(row) }
     if x.own { open_zones(mut m, done[0].1) }

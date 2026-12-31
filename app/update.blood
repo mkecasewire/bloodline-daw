@@ -46,6 +46,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     }
     if m.end_clash(msg) || m.end_fill(msg) || m.end_trial(msg) || m.end_voices(msg) || m.end_swells(msg) || m.end_order(msg) || m.end_groove(msg) || m.end_chord_trial(msg) || m.end_mix(msg) || m.end_versions(msg) || m.end_sounds(msg) || m.end_practice(msg) || m.end_ears(msg) || m.end_levels(msg) || m.end_alike(msg) || m.end_drums(msg) { return cmds }
     let exporting = m.menu is .Export
+    let explained = m.explained_now()
     let detail = m.detail_h()
     let outdated = m.song.outdated()
     let _ = m.song.take_refusal()
@@ -294,6 +295,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         m.ask(CHECK_FILM, if exporting { -1.0 } else { 0.0 })
     }
     m.check_grouped()
+    m.forget_explained(explained)
     m.explain_frozen(outdated)
     check_tool(mut m)
     check_hearing(mut m)
@@ -690,7 +692,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .AddReturn => {
             let n = [t.id for t in m.song.project().tracks if t.kind == session.RETURN].len() + 1
             if m.song.add_return("Return $n") is .Some(id) {
-                m.heights.remove(id)
+                m.row_added(id)
                 choose_track(mut m, id)
             } else { m.notice = "The project is full." }
         }

@@ -137,8 +137,7 @@ priv fn apply_beat(mut m: Model) {
     end_slicing(mut m)
     if m.beat.below && m.song.clip(made[0]) is .Some(x) {
         let track = x.track
-        // An undone track may have had the same id.
-        m.heights.remove(track)
+        m.row_added(track)
         m.track = .Some(track)
     }
     m.notice = "New beat ${m.beat.number} from “${c.name}” is ${made.len()} clips."

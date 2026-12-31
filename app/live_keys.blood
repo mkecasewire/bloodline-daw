@@ -349,6 +349,7 @@ pub fn Model.rescue_notes(mut m: Model, track: u32, at: f64, whole: f64, until: 
     let on = track
     if on == 0 || !m.song.begin_takes([], on, from) {
         let .Some(id) = m.song.add_track("Rescued notes") else { return false }
+        m.row_added(id)
         on = id
         if !m.song.begin_takes([], on, from) { return false }
     }

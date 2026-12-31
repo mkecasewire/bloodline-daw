@@ -59,7 +59,7 @@ Each drag is one step for undo. **Space** and **Ctrl+Z** work while the room is 
 
 - **Narrow** at the top makes all strips narrow, so that about 40 fit on a wide screen. To change just one, click
   the number in its title, or **↔** when it is narrow. Point at anything in a narrow strip to read its full name.
-  A narrow strip has no **R** button.
+  A narrow strip has no **R** button. Above a send it shows the beginning of the name of the return, or the level if you never named it.
 - Click the triangle of a group to hide its tracks, here and in the arrangement.
 - **Show** chooses what the strips show: **Effects**, **Effects on notes**, **Sends** and **Track delay**. What you leave out gives its
   room to the faders, and still sounds. These choices last until you close the page.

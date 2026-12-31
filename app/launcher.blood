@@ -704,6 +704,7 @@ pub fn Model.fill_beside(mut m: Model, sample: u32, row: Option<u32>, col: Optio
         return false
     }
     m.song.commit()
+    if col.is_none() && track is .Some(id) { m.row_added(id) }
     if place is .Some(p) { m.select_cell(p) }
     true
 }

@@ -237,7 +237,7 @@ priv fn Model.write_pad(mut m: Model, index: u64, track: Option<u32>, beat: f64)
     if on is .Some(id) && (track.is_some() || m.song.set_instrument(id, catalog.SYNTH).is_some())
         && m.song.add_note_clip(id, name, beat, beats, xs) is .Some(clip) {
         m.song.commit()
-        if track.is_none() { m.heights.remove(id) }
+        if track.is_none() { m.row_added(id) }
         choose_track(mut m, id)
         m.picked = [clip]
         m.on_track = false

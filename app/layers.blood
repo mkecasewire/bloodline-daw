@@ -90,8 +90,7 @@ priv fn add_layer(mut m: Model, track: u32) {
     if t.kind != session.TRACK { m.notice = "Only an instrument track can have a layer."; return }
     let count = [x.id for x in m.song.project().tracks if x.instrument.is_some()].len()
     let .Some(id) = m.song.add_layer(track, "Instrument ${count + 1}") else { m.notice = "The project is full."; return }
-    // An undone track may have had the same id.
-    m.heights.remove(id)
+    m.row_added(id)
     choose_track(mut m, id)
     open_instrument(mut m, id)
 }
