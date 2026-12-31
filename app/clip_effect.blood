@@ -291,7 +291,7 @@ priv fn clip_setting(mut v: ui.View<Msg>, e: ClipEffect, i: u64, p: catalog.Para
     let value = e.values[i]
     v.stack_at("setting", i, ui.Box { w: px(w), h: px(EFFECT_ROW_H) }) { mut v =>
         write(mut v, p.name, 0.0, 4.0, w - 78.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
-        let chosen = is_chosen(p)
+        let chosen = setting_choices(e.kind, index, p)
         if chosen {
             v.row("choice", ui.Box { w: px(w), h: px(24.0), justify: .End }) { mut v => group(mut v, "box") { mut v =>
                 if p.max == 1.0 {

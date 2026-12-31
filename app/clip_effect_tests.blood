@@ -44,6 +44,10 @@ test "the panel asks for the chosen effect, its settings and the room before the
     assert sent(r).values[catalog.MULTIBAND_GLOBALS + 3 * catalog.MULTIBAND_BAND_PARAMS + 7] == 1.0
     pick_effect(mut r, "Room")
     press_on(mut r, "Response", 0)
+    assert r.controls("Recording").is_empty()
+    press_on(mut r, "Glass Atrium", 0)
+    assert sent(r).values[8] == 23.0
+    press_on(mut r, "Response", 0)
     press_on(mut r, "Velvet Tail", 0)
     assert sent(r).name == "Room" && sent(r).values[8] == 2.0
     r.key(0, 27.0)

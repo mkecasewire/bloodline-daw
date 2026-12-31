@@ -261,6 +261,11 @@ priv fn in_song_key(mut m: Model, id: u32) {
 /// Whether a setting is chosen from a list or switched, rather than slid.
 pub fn is_chosen(p: catalog.Param) -> bool { p.whole && p.max <= 20.0 && p.max - p.min <= 20.0 }
 
+// The named responses include more than twenty choices on a track and on a clip.
+fn setting_choices(kind: u32, index: u32, p: catalog.Param) -> bool {
+    (kind == catalog.ROOM && index == catalog.ROOM_SOURCE) || is_chosen(p)
+}
+
 // A scale of one's own begins with the notes of the scale before it, so that nothing changes yet.
 priv fn start_own_scale(mut m: Model, id: u32, index: u32, value: f64) -> bool {
     if index != catalog.SCALE_SCALE || value != catalog.SCALE_OWN.to_f64() { return false }
@@ -995,7 +1000,7 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
     let bar = m.control_ink(.Some(m.setting_control(id, index)), FILL)
     let height = if x.kind == catalog.MULTIBAND { band_height(m) } else if voice_grid(m, x.kind) { voice_row(m) } else { CELL_H }
     v.stack_at("cell", place, ui.Box { w: px(w), h: px(height) }) { mut v =>
-        if is_chosen(p) {
+        if setting_choices(x.kind, index, p) {
             let choice_w = if p.max == 1.0 || x.kind == catalog.MULTIBAND { std.f64.min(w, 44.0) } else { std.f64.clamp(w - 58.0, 44.0, 102.0) }
             write(mut v, name, 0.0, 8.0, w - choice_w - 8.0, 14.0, if led || motion.is_some() { LINK } else { TEXT }, ui.Font.sized(11.0, 0))
             v.row("choice", ui.Box { w: px(w), h: px(30.0), align: .Center, justify: .End }) { mut v =>
@@ -1067,16 +1072,28 @@ pub fn draw_add_effect(mut v: ui.View<Msg>, kinds: [u32], item: |mut ui.View<Msg
     } }
 }
 
-/// The menu of a setting with a few choices.
-pub fn draw_choices(mut v: ui.View<Msg>, m: Model, index: u32, item: |mut ui.View<Msg>, str, bool, move Msg| -> ()) {
+/// The menu of a setting with named choices. Longer lists run down two columns.
+pub fn draw_choices(mut v: ui.View<Msg>, m: Model, index: u32, x: f64, y: f64) {
     let .Some(d) = m.dock else { return }
     let .Some((p, value)) = m.setting(d.device, index) else { return }
     let .Some(found) = m.song.device(d.device) else { return }
     let device = found.to_owned()
-    for i in 0..(p.max - p.min).to_u64() + 1 { v.col_ix(i, ui.Box {}) { mut v =>
-        let x = p.min + i.to_f64()
-        item(mut v, note_choice(device, index, x) ?? choice_text(device.kind, index, x), x == value, Msg.Device { msg: .Set { index, value: x } })
-    } }
+    let count = m.choices(index).to_u64()
+    let columns = if count > 21 { 2u64 } else { 1 }
+    let rows = rows_of(count, columns)
+    let width = if columns == 2 { 128.0f64 } else { 104.0 }
+    let height = rows.to_f64() * ITEM_H
+    panel(mut v, m, x, y, columns.to_f64() * width, height) { mut v =>
+        v.row("choices", ui.Box { h: px(height) }) { mut v =>
+            for c in 0..columns { v.col_ix(c, ui.Box { w: px(width) }) { mut v =>
+                for i in c * rows..std.num.min(count, (c + 1) * rows) { v.col_ix(i, ui.Box {}) { mut v =>
+                    let n = p.min + i.to_f64()
+                    let label = note_choice(device, index, n) ?? choice_text(device.kind, index, n)
+                    item(mut v, "choice", label, width, n == value, Msg.Device { msg: .Set { index, value: n } })
+                } }
+            } }
+        }
+    }
 }
 
 /// How many choices a setting has.
