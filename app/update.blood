@@ -736,6 +736,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Mic { action } => m.mic_action(action)
         .EarRoom { msg: asked } => m.on_ear_room(asked)
         .Tuner => m.ask(OPEN_TUNER, 0.0)
+        .Sing { id } => m.ask(OPEN_TUNER, id.to_f64() + 1.0)
         .TellFault => m.ask(TELL_FAULT, 0.0)
         .OpenAlbum => m.ask(OPEN_ALBUM, 0.0)
         .OpenCredits => m.ask(OPEN_CREDITS, 0.0)
