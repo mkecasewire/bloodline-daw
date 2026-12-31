@@ -61,7 +61,8 @@ Choose [New from template…](app), then **Podcast**. Record the host and guest 
 an equaliser, compressor and de-esser. Drop a recording on **Music**. The voices turn the music down as they speak.
 
 Press **Shift+M** at the start of each chapter and name it. Export the **Whole mix** of the whole song.
-Open **Title, artist, picture…** to enter the author as **Artist**, set the episode number and add a picture.
+Click **For speech…** to choose the level that podcasts want. There you also enter the author as **Artist**, set the episode number
+and add a picture, which goes only into files of this song.
 **Copy chapter times** puts the list on the clipboard or downloads **Chapters.txt** if copying is blocked.
 
 The chapters travel with MP3, WAV, FLAC, Ogg Opus and M4A files. M4A holds the first 255. Some players ignore chapters.
@@ -98,6 +99,7 @@ Choose **Versions…** in Export to get several versions of the finished song in
 All versions go through the same effects of **Main** and are turned down by the same amount, so they are as loud as in the song. All
 but the single part start together and are equally long. The files are called **Title (Instrumental)** and so on. The mutes of
 your song stay as they were, also if you click **Stop**. A track that you muted yourself stays out of every version.
+If a track is on solo, every version has only what is on solo, and the panel names it.
 
 The **Sing-along video** needs [words with times](lyrics.md). It shows the line that is sung and the next one on a dark
 background, as an MP4 with **AAC**, or a MOV if you chose another format. Some browsers cannot make a video. You then get the
@@ -199,7 +201,8 @@ The tempo is written by itself if it doesn't change during the song. This works 
 ## Every track on its own
 
 Choose **Every track on its own** to mix the song in another program or to work on it with someone else.
-You get one ZIP with a WAV file for each track you can hear. All files start together and are equally long:
+You get one ZIP with a file for each track you can hear, in any format of the whole mix. Choose WAV or FLAC for more work on
+the tracks, and **MP3** for a small download to listen to or play along with. All files start together and are equally long:
 place them all at the same position.
 
 - Each track has its instrument, effects, automation, level and pan, and what the effects of its groups do to it.
@@ -214,7 +217,7 @@ place them all at the same position.
   of frozen tracks.
 - **Groups too** adds a file for each group, in a folder. It repeats what is in the track files, so use one or the other.
 
-If a file would be too loud, all are turned down by the same amount. Choose **32-bit float** to avoid that. A ZIP
+If a file would be too loud, all are turned down by the same amount. Choose WAV or AIFF with **32-bit float** to avoid that. A ZIP
 holds up to 4 GB.
 
 To keep editable tracks together, [send a tracks file](sharing.md). To keep the entire
