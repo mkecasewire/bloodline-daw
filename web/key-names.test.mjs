@@ -13,6 +13,11 @@ test('a list kept in one song is there for the next and can be replaced by name'
   assert.deepEqual(savedLists(storage).list(), [{ name: 'My kit', text: '35 Kick\n' }, { name: 'Strings', text: '24 Legato [key switch]\n' }])
 })
 
+test('the ready list has the names that a drum kit of a SoundFont gets', () => {
+  const source = readFileSync(new URL('../catalog/drum_names.blood', import.meta.url), 'utf8')
+  assert.deepEqual([...source.matchAll(/"([^"]+)"/g)].map((x) => x[1]), GENERAL_DRUMS.split('\n').map((x) => x.replace(/^\d+ /, '')))
+})
+
 const wasm = new URL('../dist/app.wasm', import.meta.url)
 test('the app reads the ready list and every list that is written', { skip: !existsSync(wasm) && 'needs the app build' }, async () => {
   const module = await WebAssembly.compile(readFileSync(wasm))

@@ -1,0 +1,61 @@
+/// Phase fit in a song: what the engine hears of both tracks is enough to find how one was made from the other.
+namespace engine
+
+/// Two tracks with the same noise, the second 48 frames later. Phase fit on the first follows the second.
+priv fn fit_plan(values: [(u64, f64)]) -> Vec<f64> {
+    let words = with_devices(plan([1.0, 2.0], [clip(0.0, 1.0, 0.0, 0.0, 90_000.0), clip(1.0, 1.0, 48.0, 0.0, 90_000.0)]), [(13.0, 0.0, catalog.PHASEFIT)])
+    words[32 + 2] = 4.0
+    for (i, value) in values { words[38 + i] = value }
+    words
+}
+
+priv fn fit_engine(words: [f64]) -> Engine {
+    let e = open()
+    let seed = 5u64
+    let noise: Vec<f32> = []
+    for _ in 0..90_000 {
+        seed = (seed * 48271) % 2147483647
+        noise.push(seed.to_f32() / 2147483647.0 - 0.5)
+    }
+    assert e.begin_sample(1, 1, 90_000) && e.write_sample(1, 0, 0, noise)
+    assert e.set_plan(words) == PLAN_OK
+    e
+}
+
+test "an open phase fit reports what it needs to find the delay of the other track, in any block size and without memory" {
+    for block in [128u64, 4096] {
+        let e = fit_engine(fit_plan([]))
+        e.set_watch(13)
+        assert e.play(0.0)
+        let _ = render(mut e, 80_000, block)
+        let small: Vec<f32> = [1.0]
+        assert e.read_watch(mut small) == WATCHED + fx.PHASE_HEARD && small[0] == 1.0
+        let out: Vec<f32> = Vec.filled(WATCHED + fx.PHASE_HEARD, 9.0)
+        assert e.read_watch(mut out) == out.len()
+        let heard = [x.to_f64() for x in out[WATCHED..]]
+        let rate = e.rate
+        let .Some(got) = fx.best_phase_fit(heard, rate) else { assert false; return }
+        assert std.f64.abs(got.values[catalog.FIT_DELAY] - 48_000.0 / rate) < 0.05 * 48_000.0 / rate
+        assert got.values[catalog.FIT_TURN] == 0.0 && got.values[catalog.FIT_FLIP] == 0.0 && got.agreement > 97.0
+        // A second read has only what came since.
+        assert e.read_watch(mut out) == out.len() && out[WATCHED] == 0.0
+        assert render_without_heap(mut e, 40) == 5120
+    }
+}
+
+test "phase fit lines two tracks up, and every block size gives the same" {
+    let rate = open().rate
+    let still = fit_plan([(catalog.FIT_DELAY, 48_000.0 / rate)])
+    let e = fit_engine(still)
+    assert e.play(0.0)
+    let (l, _) = render(mut e, 20_000, 128)
+    for block in [1u64, 37, 4096] {
+        let other = fit_engine(still)
+        assert other.play(0.0) && render(mut other, 20_000, block).0 == l
+    }
+    // Both tracks now say the same, so the sum is twice as loud as one.
+    let one = fit_engine(plan([1.0], [clip(0.0, 1.0, 48.0, 0.0, 90_000.0)]))
+    assert one.play(0.0)
+    let (want, _) = render(mut one, 20_000, 128)
+    for i in 1000..20_000 { assert std.f32.abs(l[i] - 2.0 * want[i]) < 0.001 }
+}
