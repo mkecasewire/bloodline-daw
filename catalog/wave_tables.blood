@@ -24,8 +24,7 @@ pub fn wave_table(index: u32) -> Option<WaveTable> {
         23 | 24 | 31 => "Rough"
         _ => "Digital"
     }
-    // The place for a recording. No recording can be loaded yet, so it holds a sine.
-    let name = if index == WT_RECORDING { "Sine" } else { WT_TABLES[index.to_u64()] }
+    let name = WT_TABLES[index.to_u64()]
     .Some(WaveTable { name, group })
 }
 
@@ -86,6 +85,6 @@ priv fn wave_partial(table: u32, n: u64) -> f64 {
         17 => 1.0 / (h * h)
         18 => if n % 2 == 0 { -1.5 / h } else { 0.8 / h }
         19 => if n > 9 { std.f64.sin(h * 2.3) * 0.22 } else { 0.0 }
-        _ => 0.0
+        _ => 0.0 // The place for a recording holds a sine without one.
     }
 }

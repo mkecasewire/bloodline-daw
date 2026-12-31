@@ -8,7 +8,7 @@ test "every wave table has a name of its own and a picture that changes with its
         names.push(t.name.clone())
         let .Some(low) = wave_harmonics(i, 0.0, 0.0) else { assert false; return }
         let .Some(high) = wave_harmonics(i, 1.0, 0.0) else { assert false; return }
-        assert t.name == "Sine" || low != high
+        assert i == WT_RECORDING || low != high
         let sum = 0.0f64
         for x in high { sum += x.abs() }
         assert (sum - 1.0).abs() < 1e-9
