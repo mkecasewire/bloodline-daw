@@ -4348,7 +4348,9 @@ With `--many` the song has instead as many effects as a project holds, on 123 tr
 in the launcher. It then measures the launcher, the mixer and a chain of 16 effects.
 
 The page paints only what changed. `web/blood-ui/changes.js` compares each frame with the one before, item by item, so a panel
-should leave the rest of its rectangles, texts and lines as they were when one thing in it moves.
+should leave the rest of its rectangles, texts and lines as they were when one thing in it moves. The page and what floats above
+it are compared apart: opening a menu or moving through it paints nothing below it. `web/painting.test.mjs` counts the rows.
+Kept pictures of texts were measured and left out: they were no faster than drawing the texts again.
 
 While the timeline scrolls or zooms almost everything changes, so the page is painted whole. Two costs matter then. The browser
 copies every canvas on the page for each frame, also an empty one, so `web/blood-ui/render.js` hides those with nothing to show. And
