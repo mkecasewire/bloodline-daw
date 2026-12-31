@@ -163,6 +163,7 @@ pub fn Session.load(mut s: Session, json: [u8]) fails { LoadError } {
         project.next_id = next_id
     }
     s.samples = samples
+    s.made = []
     s.lists = lists
     s.next_curve = (curves.len() + 1).to_u32()
     s.curves = curves

@@ -257,6 +257,8 @@ pub struct Session {
     priv again: Option<Sample> = .None
     // Samples and lists of notes share one id sequence.
     priv next_sample: u32
+    // Recordings that the app made for a step that may be taken back; see `note_made`. Kept with the steps, not in the song.
+    priv made: Vec<u32> = []
     priv lists: Vec<NoteList> = []
     // See `keep_curves`.
     priv curves: Vec<KeptCurves> = []

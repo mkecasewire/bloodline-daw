@@ -431,6 +431,12 @@ export async function bringDown(x, mix, sourceRate, targetRate, targetFrames, { 
   return { blocks, frames: targetFrames, peak }
 }
 
+/** `bringDown`, or `resampleMix` for what `convert/` does not take. With `loop` the ends of the mix stay neighbours. */
+export async function mixAtRate(x, mix, sourceRate, targetRate, { loop = false, targetFrames = Math.max(1, Math.round((mix.frames * targetRate) / sourceRate)) } = {}) {
+  const better = sourceRate !== targetRate && await bringDown(x, mix, sourceRate, targetRate, targetFrames, { loop })
+  return better || resampleMix(mix, sourceRate, targetRate, { periodic: loop, targetFrames })
+}
+
 /** A sample of one or two channels at another rate, made with `convert/`. */
 export async function sampleAtRate(x, { rate, channels }, targetRate, signal) {
   const { length } = channels[0]

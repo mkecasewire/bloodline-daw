@@ -525,7 +525,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
 
   // Send keys and wheels in order, including those played while the worklet starts.
   function sendLive(message, transfer = []) {
-    if (failed) return endPlayed()
+    // While a new engine is on its way, it gets what waits.
+    if (failed && !opening) return endPlayed()
     if (port) return port.postMessage(message, transfer)
     open()
       .then(() => failed || (message.midi && message.midi !== midi) || port.postMessage(message, transfer))
@@ -533,6 +534,12 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
         endPlayed()
         report(error.message)
       })
+  }
+
+  /** For the engine that is there or on its way, but no reason to start one. */
+  function whenOpen(message, transfer) {
+    if (port) port.postMessage(message, transfer)
+    else opening?.then(() => port?.postMessage(message, transfer), () => {})
   }
 
   function silence() {
@@ -752,7 +759,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
 
     /** Sends what leaves at the place of a device through a stream of the companion, as in `BusStream`, until `closeBus`. */
     openBus(stream) {
-      port?.postMessage({ type: 'openBus', ...stream }, [stream.port])
+      whenOpen({ type: 'openBus', ...stream }, [stream.port])
     },
 
     /** Gives a stream other lanes, of an instrument played by hand by its `track` or of `openBus` by its `device`. */
@@ -766,7 +773,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     },
 
     closeBus(device) {
-      port?.postMessage({ type: 'closeBus', device })
+      whenOpen({ type: 'closeBus', device })
     },
 
     /** Takes the node with the sound of an input that was just opened, which `hear` sends through a track. */

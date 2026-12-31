@@ -902,8 +902,6 @@ pub struct Model {
     pub cover: CoverPanel = CoverPanel {}
     pub beat: NewBeat = NewBeat {}
     pub loop_song: LoopSong = LoopSong {}
-    /// Risers and crashes made for this project, across all visits to the sketch panel.
-    priv sketch_samples: Vec<u32> = []
     pub harmony: Harmonies = Harmonies {}
     pub words: WordsPanel = WordsPanel {}
     pub swell: SwellBefore = SwellBefore {}
@@ -1094,7 +1092,6 @@ pub fn Model.is_picked(m: Model, clip: u32) -> bool { m.picked.view_of().any({ x
 /// Forgets the selection and view after the project was replaced.
 pub fn Model.reset_view(mut m: Model) {
     m.loading = SongLoading {}
-    m.sketch_samples.clear()
     if m.menu is .Practice { m.menu = .None }
     m.practice = Practice {}
     if m.menu is .EarGames { m.menu = .None }
