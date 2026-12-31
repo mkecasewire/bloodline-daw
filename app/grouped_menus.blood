@@ -455,7 +455,7 @@ priv fn cell_entry(m: Model, mut e: Entry) {
 priv fn effect_entries(m: Model) -> Vec<Entry> {
     let out: Vec<Entry> = []
     let groups: [str; 6] = ["", "Loudness", "Colour", "Movement", "Space and voice", "More"]
-    out.push(Entry { group: "", label: "VST3 plugin…", keys: "", why: "", on: false, msg: .Plugin { msg: .Choose } })
+    out.push(Entry { group: "", label: "Plugin…", keys: "", why: "", on: false, msg: .Plugin { msg: .Choose } })
     for group in groups { for kind in catalog.EFFECTS {
         if effect_group(kind) == group { out.push(Entry { group: group.clone(), label: catalog.kind_name(kind) ?? "", keys: "", why: "", on: false, msg: .Device { msg: .Add { kind } } }) }
     } }

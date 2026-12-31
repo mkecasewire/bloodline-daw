@@ -1,11 +1,11 @@
 # Companion app
 
-A small program for Windows, macOS and, but for the windows of plugins, Linux that runs VST3 effects and instruments for Bloodline. How it works, and why it is safe to run next to a browser, is
+A small program for Windows, macOS and, but for the windows of plugins, Linux that runs VST3 and CLAP effects and instruments for Bloodline. How it works, and why it is safe to run next to a browser, is
 in [docs/design/companion.md](../docs/design/companion.md).
 
 ## Build
 
-You need CMake 3.20 and a C++17 compiler. CMake downloads the parts of Steinberg's VST3 kit it needs, and on Linux the headers of
+You need CMake 3.20 and a C++17 compiler. CMake downloads the parts of Steinberg's VST3 kit it needs, and the headers of
 [CLAP](https://github.com/free-audio/clap), each at a fixed version.
 
 ```sh
@@ -34,8 +34,7 @@ by their makers. Do not add another one without a plugin that needs it.
 `src/` holds what is the same everywhere, and includes no header of any system. What it needs from one is in `src/platform.h`. Each of
 `src/windows/`, `src/linux/` and `src/mac/` implements that and `src/files.h`, and has `main` and a `sources.cmake` with its files, its parts of the
 VST3 kit and how its programs are linked, so that `CMakeLists.txt` stays as it is. `clap.cpp` runs CLAP plugins the way
-`plugin.cpp` runs VST3 plugins. It is only built for Linux so far: another system needs its own `clap_system.cpp`, its folders in `plugin_paths` and `WITH_CLAP` in its
-`sources.cmake`. `check.mjs` does the same with `test/windows.mjs`, `test/linux.mjs`
+`plugin.cpp` runs VST3 plugins, and `clap_system` of each system loads them. The one for macOS has never been built. `check.mjs` does the same with `test/windows.mjs`, `test/linux.mjs`
 and `test/mac.mjs`.
 
 ## Try it
@@ -50,6 +49,10 @@ On a Mac, start `Bloodline Companion.app`. With `--log` behind the program insid
 Build with `-DTEST_PLUGIN=ON`, copy `Rude.vst3` into a folder `VST3` next to the program, leave `Answer.exe` beside it, and run
 `node companion/check.mjs <path to BloodlineCompanion.exe>` with Node 22. `node --test web/companion.test.mjs` tests the page's
 side alone. On Linux, set `WINE=wine` and `LANG=C.UTF-8` for the first, and run it under `xvfb-run`.
+
+`test/clap.mjs` tests CLAP plugins with some of its own, which it copies to where the companion looks and takes away again:
+`node companion/test/clap.mjs <path to BloodlineCompanion.exe> <path to RudeClap.clap>`. Under Wine it needs `openbox` and `xdotool` too.
+On Windows and on a Mac themselves it leaves out the window of the plugin.
 
 On a Mac, `-DTEST_PLUGIN=ON` puts `Rude.vst3` where the companion finds it, inside its bundle, so nothing has to be copied:
 `node companion/check.mjs "out/companion/Bloodline Companion.app/Contents/MacOS/Bloodline Companion"`. It gets a made-up

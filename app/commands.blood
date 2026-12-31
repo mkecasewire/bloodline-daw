@@ -15,6 +15,8 @@ pub struct Command {
     pub lanes: bool = false
     /// It works on the chosen track, whose row comes into view.
     pub track: bool = false
+    /// Other words that the search finds it by, in small letters.
+    pub words: str = ""
 }
 
 /// All shortcuts that the table gives a command, the one that people read first.
@@ -38,7 +40,7 @@ pub enum Need { Nothing, Selected, Chosen, Clip, Audio, AudioClips, Recording, N
 pub enum Target { Command { name: str }, Track { id: u32 }, Clip { id: u32 }, File { id: u32 }, Jump { text: str }, Question { at: u64 }, Sound { of: SoundOf }, Sounds }
 
 /// A line of the results. `side` is its shortcut, or what it is, `why` says what it still needs and `place` where it is in the menus.
-pub struct Found { pub target: Target, pub name: str, pub side: str, pub why: str, pub place: str = "" }
+pub struct Found { pub target: Target, pub name: str, pub side: str, pub why: str, pub place: str = "", pub words: str = "" }
 
 /// The state of the search. What was used stays while the window is open, the last first.
 pub struct Finder {
@@ -666,7 +668,7 @@ priv fn track_commands(id: u32) -> Vec<Command> {
         Command { name: "Turn into Equaliser 8", msg: .Device { msg: .ExpandEqualiser }, needs: .Effect },
         Command { name: "Learn the noise with the open Noise remover", msg: .LearnNoise },
         Command { name: "Tune Boom to the key of the song", msg: .Device { msg: .TuneBoom } },
-        Command { name: "Add effect: VST3 plugin…", msg: .Find { msg: .AddPlugin }, needs: .Track, track: true },
+        Command { name: "Add effect: Plugin…", msg: .Find { msg: .AddPlugin }, needs: .Track, track: true, words: "vst vst3 clap" },
     ]
     for kind in catalog.EFFECTS {
         all.push(Command { name: "Add effect: ${catalog.kind_name(kind) ?? ""}", msg: .Find { msg: .AddEffect { kind } }, track: true })
@@ -906,7 +908,7 @@ pub fn Model.look_up(mut m: Model) {
     } else { .None }
     for f in move findable(m) {
         let name = std.text.lower(f.name)
-        let whole = "$name ${std.text.lower(f.side)}"
+        let whole = "$name ${std.text.lower(f.side)} ${f.words}"
         if !words.all({ w => whole.contains(w) }) { continue }
         let rank = if name == text { 0 }
             else if m.find.used.find_index({ x => x == f.target }) is .Some(i) { 1 + i }
@@ -943,7 +945,7 @@ priv fn findable(m: Model) -> Vec<Found> {
         let why = missing(m, c.needs)
         let keys = m.keys_of(c)
         let side = if !keys.is_empty() { keys } else if c.track && why.is_empty() { target_name(m) } else { "" }
-        all.push(Found { target: .Command { name: c.name.clone() }, name: c.name.clone(), side, why, place: if paths.find_index({ x => x.0 == c.name }) is .Some(i) { paths[i].1.clone() } else { "" } })
+        all.push(Found { target: .Command { name: c.name.clone() }, name: c.name.clone(), side, why, place: if paths.find_index({ x => x.0 == c.name }) is .Some(i) { paths[i].1.clone() } else { "" }, words: c.words.clone() })
     }
     for t in p.tracks {
         let side = if t.kind == session.GROUP { "Group" } else if t.kind == session.RETURN { "Return" } else { "Track" }

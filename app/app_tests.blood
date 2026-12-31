@@ -2216,7 +2216,7 @@ test "unsupported systems hide the companion download and launch buttons" {
         // The Windows lines use the same 65-character budget as before (verified visually in Chrome with real fonts).
         for line in [
             "The Bloodline Companion App is not running. It is a small program",
-            "that runs your VST3 plugins. It shows up here once it runs.",
+            "that runs your plugins. It shows up here once it runs.",
             "First time? Click Download… and open the file yourself once.",
             "If your browser asks about opening or reaching apps, allow it.",
         ] {

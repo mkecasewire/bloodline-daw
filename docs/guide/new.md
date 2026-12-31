@@ -8,6 +8,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Use CLAP plugins on Windows.** The companion finds them beside your VST3 plugins, once you have its newest version. **Plugin…** in the menus
+  opens the list of both, and the search finds it by **VST** and **CLAP**. [Add effect: Plugin…](app) Read more in [Plugins](plugins.md).
 - **Send single tracks as MP3 or FLAC.** Every track on its own now comes in all formats of the whole mix.
   [Export song or tracks as WAV…](app) Read more in [Export](export.md).
 - **Run with film recorders, light desks and multitrack machines.** Send MIDI timecode or follow it, at 24, 25, 29.97 or 30 frames, with your own
@@ -820,7 +822,7 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Take plugin audio along.** Include finished VST3 sounds in a song, sent tracks or a backup for a computer without the
   plugins. Read more in [VST3 plugins](plugins.md).
 - **Find a plugin by kind or tag.** Group your plugins by maker or kind, star favourites, hide others or return to the last
-  ten. [Add effect: VST3 plugin…](app) Read more in [Plugins](plugins.md).
+  ten. [Add effect: Plugin…](app) Read more in [Plugins](plugins.md).
 - **Keep and share plugin sounds.** Click **Keep…** above a VST3 plugin, search by name and step through sounds while the
   song plays. [My sounds…](app) includes them in files and backups. Read more in [VST3 plugins](plugins.md).
 - **Play waits until your plugins are ready.** The Play button shows how far the plugins and recordings are. Press Play

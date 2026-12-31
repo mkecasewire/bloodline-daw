@@ -74,7 +74,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `app/` | Blood package, builds `app.wasm` | everything on screen, input, waveform peaks |
 | `web/` | JavaScript | page, worklet, file decoding, storage |
 | `tools/` | Node scripts | build and dev server |
-| `companion/` | C++, a separate Windows program | running VST3 plugins for the page, and CLAP plugins on Linux, see [the design](design/companion.md) |
+| `companion/` | C++, a separate program | running VST3 and CLAP plugins for the page, see [the design](design/companion.md) |
 
 ## Rules
 
@@ -2021,6 +2021,8 @@ is made once when the search opens; Enter on one tries and keeps it as that pane
   `app/shortcuts.blood` reads them, with those a person chose in their place, and the host asks for the list with
   `app_shortcuts`. The help panel, menus and tips write the keys in force; use `key_or` for that. `reach` says whether a
   shortcut also works while typing. Tests press each one and compare it with the search, and look up every entry of the project, clip and track menus.
+- `words` of a command are others that find it, such as VST for plugins. A command that gets another name keeps a person's own keys through a line in
+  `read_key_changes`.
 - A name typed in full comes first, then what was used last. That order belongs to the window and is not saved.
 - The search also finds the answers of `docs/guide/questions.md`. `QUESTIONS` in `app/questions.blood` has the headings of that page in
   its order, with the words that people type for each fault. Request 136 with a number opens the guide at that heading, counted from

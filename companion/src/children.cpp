@@ -1,4 +1,5 @@
 #include "children.h"
+#include "clap.h"
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -134,6 +135,29 @@ static std::string write_plugins (const std::vector<Found>& plugins) {
 
 static constexpr auto TIMEOUT = "It did not answer within 30 seconds";
 
+/** Adds the CLAP plugins in a folder and those below. On a Mac each of them is a folder itself. */
+static void find_claps (const std::filesystem::path& folder, std::vector<std::string>& paths, int depth = 0) {
+	std::error_code wrong;
+	for (std::filesystem::directory_iterator at (folder, std::filesystem::directory_options::skip_permission_denied, wrong), end; !wrong && at != end; at.increment (wrong)) {
+		std::string path;
+		// Windows allows names that are no text.
+		try { path = at->path ().u8string (); } catch (const std::exception&) { continue; }
+		std::error_code unknown;
+		if (is_clap (path)) paths.push_back (path);
+		else if (depth < 8 && at->is_directory (unknown)) find_claps (at->path (), paths, depth + 1);
+	}
+}
+
+static std::vector<std::string> all_plugins () {
+	std::vector<std::string> claps;
+	for (auto& folder : clap_folders ()) if (!folder.empty ()) find_claps (std::filesystem::u8path (folder), claps);
+	std::sort (claps.begin (), claps.end ());
+	claps.erase (std::unique (claps.begin (), claps.end ()), claps.end ());
+	auto paths = plugin_paths ();
+	paths.insert (paths.end (), claps.begin (), claps.end ());
+	return paths;
+}
+
 // A maker can change the description without replacing the plugin, or remove it altogether.
 static uint64_t scan_stamp (const std::string& path) {
 	auto stamp = changed_at (path);
@@ -193,7 +217,7 @@ void Scanner::run (bool failed) {
 	struct Job { size_t slot; File file; bool late, failed; };
 	std::vector<Job> jobs;
 	std::vector<File> now;
-	for (auto& path : plugin_paths ()) {
+	for (auto& path : all_plugins ()) {
 		auto changed = scan_stamp (path);
 		auto old = before.find (path);
 		if (old != before.end () && old->second.changed == changed && !(failed && !old->second.why.empty ())) {

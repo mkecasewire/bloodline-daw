@@ -413,18 +413,22 @@ std::string last_name (const std::string& path) {
 std::vector<std::string> plugin_paths () {
 	std::vector<std::string> paths;
 	const char* home = ::getenv ("HOME");
-	for (std::string kind : {"vst3", "clap"}) {
-		if (home && home[0]) collect_plugins_in (std::string (home) + "/." + kind, "." + kind, paths);
-		collect_plugins_in ("/usr/lib/" + kind, "." + kind, paths);
-		collect_plugins_in ("/usr/local/lib/" + kind, "." + kind, paths);
-	}
-	// More folders, with colons between them, as CLAP asks hosts to look at.
-	const char* more = ::getenv ("CLAP_PATH");
-	std::stringstream folders (more ? more : "");
-	for (std::string folder; std::getline (folders, folder, ':');) if (!folder.empty ()) collect_plugins_in (folder, ".clap", paths);
+	if (home && home[0]) collect_plugins_in (std::string (home) + "/.vst3", ".vst3", paths);
+	collect_plugins_in ("/usr/lib/vst3", ".vst3", paths);
+	collect_plugins_in ("/usr/local/lib/vst3", ".vst3", paths);
 	std::sort (paths.begin (), paths.end ());
 	paths.erase (std::unique (paths.begin (), paths.end ()), paths.end ());
 	return paths;
+}
+
+std::vector<std::string> clap_folders () {
+	std::vector<std::string> folders {"/usr/lib/clap", "/usr/local/lib/clap"};
+	const char* home = ::getenv ("HOME");
+	if (home && home[0]) folders.push_back (std::string (home) + "/.clap");
+	const char* more = ::getenv ("CLAP_PATH");
+	std::stringstream list (more ? more : "");
+	for (std::string folder; std::getline (list, folder, ':');) folders.push_back (folder);
+	return folders;
 }
 
 uint64_t changed_at (const std::string& plugin) {

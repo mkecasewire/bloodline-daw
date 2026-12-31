@@ -198,7 +198,7 @@ test('an older companion is said to have stopped only once it has', async ({ pag
   await page.keyboard.press('Escape')
   await find('Add instrument track')
   await press(page, 'Synth')
-  await press(page, 'VST3 instrument…')
+  await press(page, 'Plugin…')
   await press(page, 'Made-up Tone v1.0, Test, Instrument|Synth')
   await stored(page, (p) => JSON.stringify(p).includes('Made-up Tone'))
   // The list of plugins comes again.

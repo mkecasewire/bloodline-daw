@@ -2,7 +2,7 @@
 
 [First song and guide index](README.md) · [Mixing](mixing.md) · [Instruments](instruments.md)
 
-Bloodline’s [effects](mixing.md) and [instruments](instruments.md) run in the browser. To use VST3
+Bloodline’s [effects](mixing.md) and [instruments](instruments.md) run in the browser. To use VST3 and CLAP
 plugins installed on your computer, run **Bloodline Companion** on it. There is a download for
 Windows only. It also runs on a Mac and on Linux if you build it yourself.
 
@@ -39,7 +39,7 @@ macOS may ask whether the companion may read your desktop, documents, downloads 
 Ableton sets or chose a folder there. If you say no, it leaves that folder out. You can change your answer in
 **System Settings**, **Privacy & Security**, **Files and Folders**.
 
-Plugins must lie in `/Library/Audio/Plug-Ins/VST3`, where installers put them, or in the same folder inside your own **Library**. These do not run:
+VST3 plugins must lie in `/Library/Audio/Plug-Ins/VST3`, where installers put them, or in the same folder inside your own **Library**. These do not run:
 
 - VST2 plugins and Audio Units.
 - Plugins made only for Intel processors, on a Mac with an Apple processor. Look for a newer version.
@@ -50,15 +50,21 @@ Plugins must lie in `/Library/Audio/Plug-Ins/VST3`, where installers put them, o
 There is no download for Linux either. The folder `companion` of Bloodline's source code has the program and says how to build it. Start it,
 open **Preferences**, **Plugins** in Bloodline and click **Look again**. Then go on with **Show a code** above.
 
-It looks for plugins in `~/.vst3`, `/usr/lib/vst3` and `/usr/local/lib/vst3`, and opens their windows. Only plugins made for Linux run.
+It looks for VST3 plugins in `~/.vst3`, `/usr/lib/vst3` and `/usr/local/lib/vst3`, and opens their windows. Only plugins made for Linux run.
 
 ## CLAP plugins
 
-On Linux the companion also runs CLAP plugins. They stand in the same list as VST3 plugins, with **CLAP** or **VST3** beside each name, and work the same way.
-It finds them in `.clap` in your home folder, in `/usr/lib/clap` and in `/usr/local/lib/clap`. Click **Look for new plugins** after you have installed one.
+The companion also runs CLAP plugins. They stand in the same list as VST3 plugins, with **CLAP** or **VST3** beside each name, and work the same way.
+Click **Look for new plugins** after you have installed one. It finds them in these folders and the ones inside them:
+
+- Windows: `C:\Program Files\Common Files\CLAP` and `%LOCALAPPDATA%\Programs\Common\CLAP`.
+- Mac: `/Library/Audio/Plug-Ins/CLAP`, or the same folder inside your own **Library**.
+- Linux: `.clap` in your home folder, `/usr/lib/clap` and `/usr/local/lib/clap`.
+
+If you have an older companion on Windows, get the newest one. CLAP plugins on a Mac have not been tried yet.
 
 If a plugin is there as both, choose either. The song keeps the one you chose, and its settings do not fit the other. While a song plays, the
-knobs in the window of a CLAP plugin move a little ahead of what you hear. CLAP plugins do not run on Windows and Mac yet.
+knobs in the window of a CLAP plugin move a little ahead of what you hear.
 
 ## Open a song with plugins
 
@@ -76,7 +82,7 @@ Without the companion nothing is waited for.
 
 ## Put an effect on a track
 
-1. Click **FX** on a track, group, return or **Main**, then **+ Add** and **VST3 plugin…**.
+1. Click **FX** on a track, group, return or **Main**, then **+ Add** and **Plugin…**.
    **Connect** opens the Plugins preferences if you still need to pair.
 2. Type part of the name, maker, kind or a tag to narrow the list. Use **More** and **Back**
    to change pages. Click an effect to add it or **Cancel** to leave the list.
@@ -87,8 +93,8 @@ Without the companion nothing is waited for.
 
 ## Find and organise plugins
 
-Open **FX** from a track or its mixer strip, or use **Ctrl+K** and search for **Add effect: VST3 plugin…**.
-For a missing plugin, select **Choose…**, then **Browse VST3…**. For an instrument, open the list from its instrument panel.
+Open **FX** from a track or its mixer strip, or use **Ctrl+K** and search for **VST**, **CLAP** or **Add effect: Plugin…**.
+For a missing plugin, select **Choose…**, then **Browse plugins…**. For an instrument, open the list from its instrument panel.
 
 - Type one or more words, such as a maker and **delay**. Use the up and down arrows in the search field and press **Enter** to choose.
 - Click **By maker** or **By kind** to bring related plugins together. **By name** puts newer versions first.
@@ -120,11 +126,11 @@ put the compressor on a group around the bass.
 
 Plugins also follow the tempo and time signature at every change in the song.
 
-## Play notes with a VST3 instrument
+## Play notes with a plugin
 
 1. Open the **Instrument** panel of a track with the small keys beside **FX**, or choose
    **Instrument** in its menu.
-2. Click the kind of instrument and choose **VST3 instrument…**. Pick one from the list.
+2. Click the kind of instrument and choose **Plugin…**. Pick one from the list.
 3. Choose a sound in the plugin’s own window. Then play the song to hear the note clips.
 
 You can also [play it by hand](playing.md), and it plays notes in the
