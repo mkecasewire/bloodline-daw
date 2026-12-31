@@ -110,6 +110,7 @@ pub fn draw_ruler(mut v: ui.View<Msg>, m: Model) {
         write_guesses(mut v, guesses)
         draw_parts(mut v, m, names)
         draw_guesses(mut v, m, guesses)
+        draw_to_do_flags(mut v, m)
     }
 }
 

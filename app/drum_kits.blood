@@ -110,6 +110,52 @@ pub fn Model.kit_waits(m: Model, x: session.Device) -> (u64, u64) {
     (coming, all)
 }
 
+/// The drum machines that wait for sounds of their kit.
+pub fn Model.kits_coming(m: Model) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for w in m.builtin.wishes { if w.goal is .Kit { device, .. } && !out.contains(device) { out.push(device) } }
+    out
+}
+
+/// Asks again for the sounds that these drum machines waited for when the page closed. Returns how many are made now.
+pub fn Model.finish_kits(mut m: Model, devices: [u32]) -> u32 {
+    let count: u32 = 0
+    let coming = m.kits_coming()
+    for device in devices {
+        if coming.contains(device) { continue }
+        let .Some(x) = m.song.device(device) else { continue }
+        if x.kind != catalog.DRUMS { continue }
+        let .Some(kit) = catalog.kit_of(x.params) else { continue }
+        coming.push(device)
+        let missing: Vec<u64> = []
+        for pad in 0..catalog.DRUM_PADS {
+            let sound = kit_index(kit, pad)
+            if x.samples[pad_slot(pad)] == 0 && sound < sounds.SOUNDS.len() && !missing.contains(sound) { missing.push(sound) }
+        }
+        for sound in missing { m.wish_builtin(sound, .Kit { device, kit }); count += 1 }
+    }
+    if count > 0 { m.stale = true }
+    count
+}
+
+/// Writes the ids of the drum machines that wait for sounds of their kit, if `out` is long enough; returns how many there are.
+@export("app_kits_coming")
+pub fn app_kits_coming(handle: u64, mut out: [u32]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let ids = s.model.kits_coming()
+    if out.len() >= ids.len() { for i in 0..ids.len() { out[i] = ids[i] } }
+    ids.len().to_u32()
+}
+
+/// Has the sounds made that these drum machines waited for when the page closed; returns how many.
+@export("app_kits_finish")
+pub fn app_kits_finish(handle: u64, devices: [u32]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.finish_kits(devices)
+}
+
 /// The short name of what a pad plays from a recording, if that is a sound of a kit: "Kick" for "Dusty Kick".
 pub fn Model.kit_pad_name(m: Model, x: session.Device, pad: u32) -> Option<str> {
     let id = x.samples[pad_slot(pad)]

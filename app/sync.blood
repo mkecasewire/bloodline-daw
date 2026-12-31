@@ -164,11 +164,11 @@ pub fn sync_page(mut v: ui.View<Msg>, s: Sync) {
                 v.row("row", ui.Box { w: px(w), h: px(ITEM_H), gap: 4.0 }) { mut v =>
                     let btn_w = w - 144.0
                     choice(mut v, "out", p.name, btn_w, p.on, FIELD, Msg.Sync { msg: .ToggleOutput { index: idx } })
-                    button(mut v, "m5", "-5", .Plain, 26.0, ITEM_H - 2.0, false, Msg.Sync { msg: .StepOffset { index: idx, by: -5.0 } })
-                    button(mut v, "m1", "-", .Plain, 22.0, ITEM_H - 2.0, false, Msg.Sync { msg: .StepOffset { index: idx, by: -1.0 } })
+                    change_button(mut v, "m5", "${p.name}: 5 ms earlier", "-5", "${sign}${ms} ms", .Plain, 26.0, ITEM_H - 2.0, Msg.Sync { msg: .StepOffset { index: idx, by: -5.0 } })
+                    change_button(mut v, "m1", "${p.name}: 1 ms earlier", "-", "${sign}${ms} ms", .Plain, 22.0, ITEM_H - 2.0, Msg.Sync { msg: .StepOffset { index: idx, by: -1.0 } })
                     v.stack("offset", ui.Box { w: px(28.0), h: px(ITEM_H - 2.0) }) { mut v => write(mut v, "${sign}${ms}", 0.0, 4.0, 28.0, 14.0, TEXT, ui.Font.aligned(10.0, ui.FACE_MONO, .Center)) }
-                    button(mut v, "p1", "+", .Plain, 22.0, ITEM_H - 2.0, false, Msg.Sync { msg: .StepOffset { index: idx, by: 1.0 } })
-                    button(mut v, "p5", "+5", .Plain, 26.0, ITEM_H - 2.0, false, Msg.Sync { msg: .StepOffset { index: idx, by: 5.0 } })
+                    change_button(mut v, "p1", "${p.name}: 1 ms later", "+", "${sign}${ms} ms", .Plain, 22.0, ITEM_H - 2.0, Msg.Sync { msg: .StepOffset { index: idx, by: 1.0 } })
+                    change_button(mut v, "p5", "${p.name}: 5 ms later", "+5", "${sign}${ms} ms", .Plain, 26.0, ITEM_H - 2.0, Msg.Sync { msg: .StepOffset { index: idx, by: 5.0 } })
                 }
             } }
         }
