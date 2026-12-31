@@ -4,8 +4,11 @@ const { randomBytes } = require('node:crypto')
 const { mkdirSync, writeFileSync } = require('node:fs')
 const { join } = require('node:path')
 
+// On a Mac it stays a whole .app, because its helpers need the Info.plist to stay out of the Dock.
+const PACKED = { win32: 'BloodlineCompanion.exe', darwin: 'Bloodline Companion.app/Contents/MacOS/Bloodline Companion' }
+
 module.exports = function companion(app, answer, serve, page, launch = spawn) {
-  const program = app.isPackaged ? join(process.resourcesPath, 'companion', process.platform === 'win32' ? 'BloodlineCompanion.exe' : 'BloodlineCompanion') : process.env.BLOODLINE_COMPANION
+  const program = app.isPackaged ? join(process.resourcesPath, 'companion', PACKED[process.platform] ?? 'BloodlineCompanion') : process.env.BLOODLINE_COMPANION
   const folder = join(app.getPath('userData'), 'companion')
   let child, quitting = false
   app.once('will-quit', () => {
@@ -21,7 +24,9 @@ module.exports = function companion(app, answer, serve, page, launch = spawn) {
       // The installed app asks for a driver's inputs itself. Never touch the browser companion's consent.
       writeFileSync(join(folder, 'inputs.txt'), 'yes', { mode: 0o600 })
       const key = randomBytes(32).toString('hex')
-      const env = process.platform === 'linux' ? require('./linux.cjs').companionEnv(page()) : process.env
+      const env = process.platform === 'linux' ? require('./linux.cjs').companionEnv(page())
+        // The windows of plugins follow this program on a Mac. See plugin_window.mm.
+        : process.platform === 'darwin' ? { ...process.env, BLOODLINE_APP: String(process.pid) } : process.env
       const run = child = launch(program, ['--app', folder, String(previous)], { env, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] })
       let line = '', port
       const timer = setTimeout(() => run.kill(), 10000)

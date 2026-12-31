@@ -82,3 +82,29 @@ test('ten recent files and companion lookups beside an opened project', async t 
   assert.deepEqual(requests, [join(folder, 'Samples/take.wav'), join(folder, 'Audio/take.wav')])
   assert.deepEqual(await besideProject(project, null, ['take.wav']), [undefined])
 })
+
+test('a file that macOS sends before there is a window arrives, and the menu opens one the same way', async t => {
+  const folder = mkdtempSync(join(tmpdir(), 'open-early-'))
+  t.after(() => rmSync(folder, { recursive: true, force: true }))
+  const app = new EventEmitter()
+  const answers = new Map()
+  let page
+  const serve = openFiles(app, (name, work) => answers.set(name, work), () => page, ['Bloodline'], false)
+  assert.equal(serve.waiting(), false)
+  for (const name of ['Early.bloodline', 'Chosen.bloodline']) writeFileSync(join(folder, name), name)
+  let taken = false
+  app.emit('open-file', { preventDefault() { taken = true } }, join(folder, 'Early.bloodline'))
+  assert.ok(taken && serve.waiting())
+  page = new EventEmitter()
+  page.send = page.emit
+  page.ask = (name, ...args) => answers.get(name)(...args)
+  const names = []
+  const read = (url, options) => serve(new Request('bloodline://app' + url, options))
+  let second
+  const both = new Promise(done => { second = done })
+  await acceptFiles(({ files }) => { if (names.push(files[0].name) === 2) second() }, () => false, assert.fail, page, read)
+  assert.deepEqual(names, ['Early.bloodline'])
+  serve.add(join(folder, 'Chosen.bloodline'))
+  await both
+  assert.deepEqual(names, ['Early.bloodline', 'Chosen.bloodline'])
+})

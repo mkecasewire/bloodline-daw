@@ -4,10 +4,13 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { mainParts } from '../tools/main_parts.mjs'
+import { openStore } from './store.js'
+import { indexSong } from './song-search.js'
 import { addsLittle, isDue, readBackup, readSong, writeBackup } from './backup.js'
 import { pluginCopies } from './plugin-sounds.js'
 import downloads from '../desktop/downloads.cjs'
-import { alreadyHere, downloaded, groups, readBackups } from './move-songs.js'
+import { alreadyHere, broughtSummary, downloaded, groups, readBackups } from './move-songs.js'
 import { writeSettings } from './settings-file.js'
 
 const encode = (value) => new TextEncoder().encode(JSON.stringify(value))
@@ -375,4 +378,89 @@ test('move a multipart browser backup from Downloads twice and name missing file
     const missing = 'Test part ' + n + '.bloodbackup'
     assert.ok((await readBackups(chosen.filter(file => file.name !== missing))).note.includes(missing))
   }
+})
+
+test('an empty Untitled does not hide a real Untitled, same backup twice doubles nothing, including identical rows', () => {
+  const emptyHere = [{ id: 1, name: 'Untitled', seconds: 0, changed: 5000 }]
+  const realUntitled = { name: 'Untitled', seconds: 42, changed: 1000 }
+  const secondUntitled = { name: 'Untitled', seconds: 80, changed: 2000 }
+  const { seconds } = indexSong({
+    project: { bpm: 120, tracks: [{ id: 1, name: 'Keys' }], clips: [], cells: [{ track: 1, clip: { name: 'Verse', dur: 4 } }] },
+    samples: [],
+  })
+  assert.equal(seconds, 0)
+  const launcherOnly = { name: 'Untitled', seconds, changed: 8000 }
+
+  // A new app with one empty "Untitled" still ticks both real "Untitled" songs.
+  assert.equal(alreadyHere(emptyHere, realUntitled), undefined)
+  assert.equal(alreadyHere(emptyHere, secondUntitled), undefined)
+  // A launcher-only song also starts checked. A matching copy still counts.
+  assert.equal(alreadyHere(emptyHere, launcherOnly), undefined)
+  assert.equal(alreadyHere(emptyHere, { name: 'Untitled', seconds: 0, changed: 5000 })?.id, 1)
+
+  // After bringing them once, bringing the same backup again matches each one and doubles nothing.
+  const afterFirst = [...emptyHere, { id: 2, ...realUntitled }, { id: 3, ...secondUntitled }, { id: 4, ...launcherOnly }]
+  assert.equal(alreadyHere(afterFirst, launcherOnly)?.id, 4)
+  assert.equal(alreadyHere(afterFirst, realUntitled)?.id, 2)
+  assert.equal(alreadyHere(afterFirst, secondUntitled)?.id, 3)
+
+  // A song with the same name but a different length or date is not treated as already here.
+  assert.equal(alreadyHere(afterFirst, { name: 'Untitled', seconds: 45, changed: 1000 }), undefined)
+  assert.equal(alreadyHere(afterFirst, { name: 'Untitled', seconds: 42, changed: 9999 }), undefined)
+
+  const local = [{ id: 2, ...realUntitled }]
+  const backup = [realUntitled, { ...realUntitled }, { ...realUntitled, changed: 1500 }, { ...realUntitled, seconds: 42.005 }]
+  const selected = () => {
+    const matched = new Set()
+    return backup.filter(song => !alreadyHere(local, song, matched))
+  }
+  assert.deepEqual(selected(), backup.slice(1))
+  local.push(...selected().map((song, i) => ({ id: i + 3, ...song })))
+  assert.deepEqual(selected(), [])
+})
+
+test('the restore summary names unchecked songs and those never reached after an error', () => {
+  const all = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'].map(name => ({ name }))
+  const five = all.slice(0, 5)
+  const untitled = { name: 'Untitled' }
+  assert.equal(
+    broughtSummary([...five, untitled], new Set(five)),
+    'Brought back 5 of 6 songs. Not brought: “Untitled”. Find them under Songs… in the project menu.',
+  )
+  assert.equal(
+    broughtSummary(all, new Set([all[7]])),
+    'Brought back 1 of 8 songs. Not brought: “A”, “B”, “C”, “D”, “E” and 2 more. Find them under Songs… in the project menu.',
+  )
+  assert.equal(broughtSummary(all.slice(0, 3), new Set()), 'Brought back 0 of 3 songs. Not brought: “A”, “B”, “C”.')
+  assert.equal(broughtSummary([], new Set()), 'Done.')
+})
+
+test('restore stops before counting or replacing a song that only opened in memory', async () => {
+  const store = await openStore(() => {}) // No IndexedDB in this process.
+  const { rows, read } = makeSongs(2)
+  const first = await read(1)
+  assert.equal(await store.openProject(first.json, first.samples), true)
+  assert.equal(store.writable(), false)
+  const choice = { songs: rows.map(song => ({ song, replace: 7 })), all: rows, templates: [] }
+  let attempts = 0, deleted = 0
+  const { bringBack } = mainParts(['bringBack'], {
+    store, broughtSummary, switchSong: enter => enter(),
+    readSong: song => read(song.id), checkProject: (_, data) => data,
+    bringVersions: async () => '',
+  })
+  store.deleteSong = async () => { deleted++; return true }
+  const restore = () => bringBack(choice, () => attempts++, new AbortController().signal)
+  const check = ({ text }) => {
+    assert.match(text, /Brought back 0 of 2 songs. Not brought: “Song 1”, “Grüße — 日本 “2””\./)
+    assert.match(text, /Keep the backup/)
+    assert.doesNotMatch(text, /Find them/)
+    assert.equal(deleted, 0)
+  }
+  check(await restore())
+  assert.equal(attempts, 0)
+
+  // Even if the window reports it can write, an absent song row must stop the batch.
+  store.writable = () => true
+  check(await restore())
+  assert.equal(attempts, 1)
 })
