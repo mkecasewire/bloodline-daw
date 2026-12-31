@@ -567,7 +567,8 @@ adds to the common panel the menu of its sounds by group and the credit.
   still, an arpeggio played by hand runs on its own.
 - **High rates.** From 88,200 Hz on the engine runs at a half of the rate, from 176,400 Hz on at a quarter, and `drip.Instrument` brings the
   sound up. So it sounds as at 44,100 or 48,000 Hz, with nothing above half of that, and costs little more.
-- **Stop** calls `silence`, not `release_all`, or an arpeggio, a long echo and a drone would go on.
+- **Stop** calls `silence`, not `release_all`, or an arpeggio, a long echo and a drone would go on. Behind the last
+  note of the song it calls `release_all`, because an export stops there and keeps what rings.
 
 ### Effects on notes
 
