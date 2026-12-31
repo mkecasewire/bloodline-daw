@@ -1,0 +1,92 @@
+/// Struck resonant body settings and factory presets in saved order.
+namespace catalog
+
+/// Body shape, a place in `STRUCK_SHAPES`.
+pub const STRK_SHAPE: u32 = 0
+/// Mallet hardness from soft to hard, in percent. Harder strikes are brighter.
+pub const STRK_HARDNESS: u32 = 1
+/// Where the striker hits the body, in percent.
+pub const STRK_POSITION: u32 = 2
+/// Body material from warm wood to bright metal and glass, in percent.
+pub const STRK_MATERIAL: u32 = 3
+/// Overall ring decay time, in seconds.
+pub const STRK_RING: u32 = 4
+/// How fast high resonances die away compared with low ones, in percent.
+pub const STRK_HIGH_DAMP: u32 = 5
+/// Scrape or bow amount that keeps the body ringing while held, in percent.
+pub const STRK_BOW: u32 = 6
+/// Release behaviour, a place in `STRUCK_DAMPS` (ring on or damp by hand).
+pub const STRK_DAMP: u32 = 7
+/// Damp time when a key is lifted and `STRK_DAMP` is `By hand`, in seconds.
+pub const STRK_RELEASE: u32 = 8
+/// Amount of resonator tube under the body, in percent.
+pub const STRK_RESONATOR: u32 = 9
+/// Slow tremolo depth on the resonator, in percent.
+pub const STRK_TREMOLO: u32 = 10
+/// Tremolo rate, in hertz.
+pub const STRK_TREM_RATE: u32 = 11
+/// Second body shape to morph towards, a place in `STRUCK_SHAPES`.
+pub const STRK_SHAPE_B: u32 = 12
+/// Blend from `STRK_SHAPE` to `STRK_SHAPE_B`, in percent.
+pub const STRK_MORPH: u32 = 13
+/// Relative size of the body, in percent.
+pub const STRK_SIZE: u32 = 14
+/// Output level, in percent.
+pub const STRK_LEVEL: u32 = 15
+/// Number of parameters.
+pub const STRK_PARAMS: u32 = 16
+
+/// Resonant body shapes by number.
+pub const STRUCK_SHAPES: [str; 7] = ["Bar", "Tube", "Plate", "Bowl", "Bell", "Glass", "Tine"]
+/// Key-release damping choices by number.
+pub const STRUCK_DAMPS: [str; 2] = ["Ring on", "By hand"]
+
+/// One struck instrument setting in saved order.
+pub fn struck_param(index: u32) -> Option<Param> {
+    match index {
+        STRK_SHAPE => .Some(choice("Shape", 6.0, 0.0))
+        STRK_HARDNESS => .Some(knob("Hardness", "%", 0.0, 100.0, 55.0))
+        STRK_POSITION => .Some(knob("Position", "%", 5.0, 95.0, 22.0))
+        STRK_MATERIAL => .Some(knob("Material", "%", 0.0, 100.0, 50.0))
+        STRK_RING => .Some(knob("Ring", "s", 0.1, 15.0, 3.2))
+        STRK_HIGH_DAMP => .Some(knob("High damp", "%", 0.0, 100.0, 40.0))
+        STRK_BOW => .Some(knob("Bow", "%", 0.0, 100.0, 0.0))
+        STRK_DAMP => .Some(choice("Damp", 1.0, 1.0))
+        STRK_RELEASE => .Some(knob("Release", "s", 0.02, 3.0, 0.25))
+        STRK_RESONATOR => .Some(knob("Resonator", "%", 0.0, 100.0, 35.0))
+        STRK_TREMOLO => .Some(knob("Tremolo", "%", 0.0, 100.0, 0.0))
+        STRK_TREM_RATE => .Some(knob("Tremolo rate", "Hz", 0.5, 12.0, 4.5))
+        STRK_SHAPE_B => .Some(choice("Shape B", 6.0, 4.0))
+        STRK_MORPH => .Some(knob("Morph", "%", 0.0, 100.0, 0.0))
+        STRK_SIZE => .Some(knob("Size", "%", 25.0, 400.0, 100.0))
+        STRK_LEVEL => .Some(knob("Level", "%", 0.0, 100.0, 80.0))
+        _ => .None
+    }
+}
+
+/// A name and a value for every parameter, in index order.
+pub struct StruckPreset {
+    pub name: str
+    pub values: [f64; 16]
+}
+
+/// Sixteen starting points across bars, tubes, plates, bowls, bells, glass and tines.
+pub const STRUCK_PRESETS: [StruckPreset; 16] = [
+    //                                          sh, hard, pos, mat, ring, h_d, bow, dmp, rel,  res, trm, rate, shB, mrph, size, lvl
+    StruckPreset { name: "Warm marimba",      values: [0.0, 30.0, 22.0, 10.0,  1.4, 75.0,  0.0, 1.0, 0.18, 70.0,  0.0, 4.0, 4.0,  0.0, 120.0, 85.0] }
+    StruckPreset { name: "Bright xylophone",  values: [0.0, 88.0, 20.0, 35.0, 0.65, 60.0,  0.0, 0.0, 0.12, 45.0,  0.0, 4.0, 4.0,  0.0,  75.0, 80.0] }
+    StruckPreset { name: "Vibraphone",        values: [0.0, 42.0, 24.0, 72.0,  4.5, 45.0,  0.0, 1.0, 0.28, 85.0, 65.0, 5.2, 4.0,  0.0, 105.0, 82.0] }
+    StruckPreset { name: "Bowed vibraphone",  values: [0.0, 25.0, 30.0, 75.0,  6.5, 35.0, 78.0, 1.0, 0.65, 75.0, 35.0, 3.6, 5.0, 20.0, 100.0, 78.0] }
+    StruckPreset { name: "Steel drum",        values: [1.0, 68.0, 28.0, 65.0,  2.2, 50.0,  0.0, 0.0, 0.30, 55.0,  0.0, 4.0, 2.0, 18.0,  95.0, 82.0] }
+    StruckPreset { name: "Tubular chime",     values: [1.0, 76.0, 16.0, 88.0,  8.5, 30.0,  0.0, 0.0, 0.80, 60.0,  0.0, 3.0, 4.0, 15.0, 140.0, 76.0] }
+    StruckPreset { name: "Hollow bamboo",     values: [1.0, 55.0, 34.0,  8.0,  0.9, 80.0,  0.0, 1.0, 0.15, 68.0,  0.0, 4.0, 0.0, 25.0,  85.0, 84.0] }
+    StruckPreset { name: "Thunder plate",     values: [2.0, 72.0, 38.0, 70.0, 11.0, 28.0,  0.0, 0.0, 1.20, 40.0,  0.0, 2.5, 3.0, 20.0, 220.0, 74.0] }
+    StruckPreset { name: "Shimmering plate",  values: [2.0, 32.0, 25.0, 90.0,  7.0, 25.0, 55.0, 1.0, 0.85, 50.0, 25.0, 2.8, 5.0, 30.0, 125.0, 76.0] }
+    StruckPreset { name: "Singing bowl",      values: [3.0, 24.0, 18.0, 80.0, 12.0, 20.0, 62.0, 1.0, 1.40, 45.0, 18.0, 2.2, 4.0, 15.0, 135.0, 78.0] }
+    StruckPreset { name: "Struck bronze bowl",values: [3.0, 58.0, 14.0, 75.0,  9.5, 32.0,  0.0, 0.0, 0.90, 38.0,  0.0, 3.0, 4.0, 10.0, 160.0, 78.0] }
+    StruckPreset { name: "Church bell",       values: [4.0, 82.0, 12.0, 92.0, 13.0, 22.0,  0.0, 0.0, 1.50, 52.0,  0.0, 2.0, 2.0, 12.0, 185.0, 74.0] }
+    StruckPreset { name: "Hand bell",         values: [4.0, 78.0, 18.0, 95.0,  5.2, 18.0,  0.0, 0.0, 0.60, 28.0,  0.0, 4.5, 5.0, 20.0,  60.0, 76.0] }
+    StruckPreset { name: "Wine glass",        values: [5.0, 18.0, 15.0, 96.0,  8.0, 15.0, 72.0, 1.0, 0.90, 32.0, 12.0, 3.2, 3.0, 12.0,  80.0, 74.0] }
+    StruckPreset { name: "Crystal harp",      values: [5.0, 74.0, 22.0, 94.0,  4.8, 24.0,  0.0, 0.0, 0.50, 25.0,  0.0, 4.0, 0.0, 18.0,  70.0, 78.0] }
+    StruckPreset { name: "Electric tine",     values: [6.0, 52.0, 26.0, 68.0,  4.2, 48.0,  0.0, 1.0, 0.24, 62.0, 42.0, 4.8, 0.0, 15.0, 100.0, 82.0] }
+]

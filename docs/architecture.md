@@ -161,12 +161,15 @@ For `what = 1`, `index` names a device row and `param` its catalog parameter. Fo
 row in the original send order and `param` is 0 for level.
 For `what = 5`, `index` names a clip row and `param` is 0: a line that is multiplied with the clip, frame by frame, with
 values from 0 to 2 in the session's plans. These lines count apart from the 2,048 lanes. Songs without them have the plan they
-always had. For `what = 3`, `index` names an ordinary track and `param` is 0
+always had. `what = 8` is the same line over a cell: `index` is its place among the cells, with at most 128 points, and times count
+from its beginning in every round, in beats if the cell's length is in beats and otherwise in seconds. For `what = 3`, `index` names an ordinary track and `param` is 0
 for the bend of its written notes, −1 to 1, 1 for their modulation, 0 to 1, or 2 for the pressure of the keyboard, 0 to 1.
 `what = 4` is the same for the notes of a cell: `index` is its place among the cells, and times count from its beginning, again in every cycle.
 `what = 6` is one note on its own: `index` is its place in the table of notes, and `param` is 0 for its pitch, −48 to 48 semitones, 1 for its
 brightness, −1 to 1, or 2 for its pressure, 0 to 1. Times are seconds from the start of the note. `what = 7` is the same for the notes
-of cells, by their place among those and in beats. An export leaves 4 and 7 out.
+of cells, by their place among those and in beats. An export leaves 4, 7 and all from 8 on out.
+`what = 9 + 3 * cell + k` is the automation of the cell at place `cell`, for a track (`k` 0), device (1) or send (2), in beats. Its first pair holds
+its own length or 0, and the row of its track.
 With 2^32 added to `param`, a lane with `what` 0 to 2 repeats: its first pair is no point, but the second from which on it goes round and
 the seconds of one round, at least 0.001. Macros that move by themselves make such lanes, so the launcher can play them without an end.
 Lane edits require a whole plan with a new material number.
@@ -270,7 +273,7 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
   clip can show after `keep_takes`; kept notes get a list of their own instead.
 - Deleting takes: `take_cut` says which parts of the recording stay, `web/takes-worker.js` writes them one after the other through the clip tools, and
   `drop_takes` moves the clips there. The old recording stays while the history uses it.
-- Saved files have version 92, and versions 1 to 88 still open. The number must rise with every new stored field, because
+- Saved files have version 95, and versions 1 to 94 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - Version 50 has more settings for Synth, FM and Wavetable, at the end and at rest. `fill_instrument` adds them to older songs and saved sounds.
 - Since version 83 a cell can have `launch` settings for mode, timing and legato. Follow action 8 plays again and 9 through 72 jump to rows 1 through 64.
@@ -521,8 +524,11 @@ list with all notes moved, which copies slid with it share. In the app, Ctrl+Alt
 `Clip.line` holds up to 32 points (`session/level.blood`). They count in seconds of the recording, so cutting, trimming, copying
 and tempo changes need not touch them, and points outside the window stay. `replace_audio` moves the line to the new recording;
 after Reverse the app calls `turn_line`. Two clips only join if they have the same line. The points count towards the
-project's 100,000 points of automation. The plan carries the part that is heard, with a point at both ends. Cells of the
-launcher have no line. In the app, `app/level.blood` finds, drags and draws it, over selected clips while `level_lines` is on.
+project's 100,000 points of automation. The plan carries the part that is heard, with a point at both ends.
+A cell has the same line in `CellClip.line`, takes it along to and from the song, and plays it in every round. While a cell plays, an edit of
+its line fades over at once. A cell that plays a render of its track gets no line in the plan, because the render has it. In the app, `app/level.blood` finds, drags and draws it, over selected clips while `level_lines` is on.
+`app/cell_level.blood` does the same in the details of a cell. Tools that make a new recording work before the line: the worker gets
+the recording without it, `replace_audio` keeps it, and previews apply it (`shapeLevel` in `web/clip-job.js`).
 
 ## Note clips in `session`
 
@@ -615,7 +621,8 @@ transposition. The follower gets what leaves the source's effects on notes, then
   A file has `bend` only where it is not 0. The engine knows none: `heard_lanes` puts at most 16 straight pieces in place of a
   bend, within a 400th of its height, and an edit whose pieces would take a plan over 100,000 points is refused.
   The points of level lines and of the wheels under notes bend the same way: `heard_line` and `placed_turns` make the straight pieces,
-  so plans, exports, MIDI files and hardware get those. The curves of single notes have no `bend`.
+  so plans, exports, MIDI files and hardware get those. `cell_line` does it for a line over a cell and leaves
+  out the points that matter least if there are more than the engine takes. The curves of single notes have no `bend`.
   Two points on a beat are a jump; of more, the first and the last stay. While a lane exists its control's stored value is
   kept but not used. A lane never is empty: it comes with its first point and goes with its last.
 - `set_lane_points` replaces a whole lane. `add_point`, `move_points` and `delete_points` name points by their place in it; a
@@ -1245,7 +1252,7 @@ app_import_end(h, id: u32, x: f32, y: f32) -> bool  places a clip where it was d
 app_import_cancel(h, id: u32) -> bool
 app_steps_add(h, steps: u32, bars: u32, meter: f64, swing: f64, grid: [f64]) -> bool    add a Drum machine note clip
 app_spectrum(h, mut out: [f64]) -> u32          8 words for the frequency view, 0 when hidden
-app_clip_source(h, clip: u32, mut out: [f64]) -> u32     6 words needed, 0 for a missing clip
+app_clip_source(h, clip: u32, mut out: [f64]) -> u32     6 words and 2 for each point of the level line, 0 for a missing clip
 app_clip_replace(h, clip: u32, sample: u32, offset_s: f64, dur_s: f64) -> bool
 app_clip_trim(h, clip: u32, offset_s: f64, dur_s: f64) -> bool   narrows a clip to a part of its range, which keeps its place in the song
 app_job(h, progress: f64)                                 0 to 1, negative when idle
@@ -2199,7 +2206,7 @@ Changing the selected source range, deleting the clip or closing the panel inval
 
 Register a module worker in `web/main.js` with `clipJobs.register('my-tool', new URL('./my-worker.js', import.meta.url))`.
 The host reads `{ tool, clip, settings }` from `app_job_request` and reads the sample id, offset, duration,
-fade in, fade out and linear gain from `app_clip_source`. Times are seconds. Both exports write only if
+fade in, fade out, linear gain and the points of the level line from `app_clip_source`. Times are seconds. Both exports write only if
 the entire result fits.
 
 The worker gets `{ settings, rate, channels, offset, dur }` with a private copy of the source recording

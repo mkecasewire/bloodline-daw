@@ -1,5 +1,6 @@
 // The host's part of the Beats panel: looks for the beats of one clip at a time, looks again around beats that were set by
 // hand, and plays the clip with clicks on its beats. See "The Beats panel" in docs/architecture.md.
+import { shapeLevel } from './clip-job.js'
 import { lend, pull } from './wasm.js'
 
 const WORKER = new URL('./beats-worker.js', import.meta.url)
@@ -46,13 +47,15 @@ export function connectBeats({ ui, store, jobs, report, preview, select, start =
   let heard = null
   let press = 0
 
-  async function recording(clip) {
+  async function recording(clip, heard = false) {
     const { exports: x, handle } = ui()
-    const [sample, offset, dur] = pull(x, Float64Array, (ptr, n) => x.app_clip_source(handle, clip, ptr, n))
+    const [sample, offset, dur, , , , ...line] = pull(x, Float64Array, (ptr, n) => x.app_clip_source(handle, clip, ptr, n))
     const audio = sample && await store.sample(sample)
     if (!audio) throw Error('The recording for this clip is missing.')
     const from = Math.round(offset * audio.rate)
-    return { rate: audio.rate, channels: audio.channels.map((data) => data.slice(from, from + Math.round(dur * audio.rate))) }
+    const channels = audio.channels.map((data) => data.slice(from, from + Math.round(dur * audio.rate)))
+    if (heard) shapeLevel(channels, audio.rate, from / audio.rate, line)
+    return { rate: audio.rate, channels }
   }
 
   function end() {
@@ -123,7 +126,7 @@ export function connectBeats({ ui, store, jobs, report, preview, select, start =
     hush()
     const mine = press
     try {
-      const audio = await recording(clip)
+      const audio = await recording(clip, true)
       if (mine !== press) return
       const { exports: x, handle } = ui()
       const clicks = pull(x, Float64Array, (ptr, n) => x.app_beats_clicks(handle, ptr, n))

@@ -587,21 +587,28 @@ pub fn app_preview_state(handle: u64, id: u32, position: f64, playing: bool) {
     }
 }
 
-/// Reads sample id, offset, duration, fade in, fade out and gain. Times are seconds.
+/// Reads sample id, offset, duration, fade in, fade out and gain, and the time and level of each point of its level line, whose
+/// bends are straight pieces here. Times are seconds, those of the points in the recording.
 @export("app_clip_source")
 pub fn app_clip_source(handle: u64, clip: u32, mut out: [f64]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move s) }
     let .Some(c) = s.model.song.clip(clip) else { return 0 }
-    if out.len() >= 6 {
+    let line = c.straight_line()
+    let need = 6 + 2 * line.len()
+    if out.len() >= need {
         out[0] = c.sample.to_f64()
         out[1] = c.offset
         out[2] = c.dur
         out[3] = c.fade_in
         out[4] = c.fade_out
         out[5] = c.gain
+        for i in 0..line.len() {
+            out[6 + 2 * i] = line[i].at
+            out[7 + 2 * i] = line[i].level
+        }
     }
-    6
+    need.to_u32()
 }
 
 /// Applies a complete recording to one clip in its own undo step.

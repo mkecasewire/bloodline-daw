@@ -10,7 +10,7 @@ const CLIP_WORDS = 9
 const NOTE_WORDS = 4
 const LANE_WORDS = 4
 const POINT_WORDS = 2
-// What a lane moves, by its first word: those of the launcher's cells, which from 8 on are what automation in a cell moves, and
+// What a lane moves, by its first word: those of the launcher's cells, where 8 is the line over a cell and those above are what automation in a cell moves, and
 // those whose times count from the start of a note.
 const isCellLane = (what) => what === 4 || what === 7 || what >= 8
 const NOTE_LANES = 6

@@ -1,4 +1,5 @@
 // Connects app.wasm to the browser. See "Host glue" in docs/architecture.md.
+import { createAtRest } from './at-rest.js'
 import { createAudio, LAUNCH_GRIDS, LAUNCHES, loadEngine, SHED } from './audio.js'
 import { createGapLog } from './load.js'
 import { createComparison } from './load-worker.js'
@@ -434,6 +435,13 @@ function offerUpdate(update) {
   updateNotice('A new version of Bloodline is ready.')
 }
 
+const stoppedPlugins = new Map()
+function pluginFault(device, name, repeated) {
+  if (name === undefined) stoppedPlugins.delete(device)
+  else stoppedPlugins.set(device, repeated ? `${name} stopped twice. It will stay off until you ask.` : `${name} stopped. The song plays without it.`)
+  drawNotice()
+}
+
 const LITTLE_SPACE = 'Bloodline soon has no more space in this browser. Make some now, so that your next recording can be saved.'
 let warned = false
 const lines = new Set()
@@ -478,6 +486,22 @@ function drawNotice() {
       const button = document.createElement('button')
       button.textContent = text + ' What is heavy?'
       button.onclick = () => { takeBack(text); runCommand('What is heavy?') }
+      notice.append(button)
+    }
+  }
+  if (stoppedPlugins.size) {
+    const [device, text] = stoppedPlugins.entries().next().value
+    notice.setAttribute('role', 'alert')
+    notice.append((notice.childNodes.length ? '\n' : '') + text + ' ')
+    for (const label of ['Try again', 'Leave it off']) {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.textContent = label
+      button.onclick = () => {
+        if (label === 'Leave it off') return pluginFault(device)
+        if (!liveCompanion) startCompanion()
+        pluginTracks.show(device)
+      }
       notice.append(button)
     }
   }
@@ -531,6 +555,7 @@ function sendHostState(save = saveState) {
 document.getElementById('dismiss').addEventListener('mousedown', (event) => event.preventDefault())
 document.getElementById('dismiss').addEventListener('click', () => {
   lines.clear()
+  stoppedPlugins.clear()
   updateNotice('')
 })
 
@@ -1055,7 +1080,7 @@ const copied = createCopied({
   enqueue,
   status,
 })
-const pluginTracks = createPluginTracks({ app: pluginCalls(), audio, newEngine, report: show, kept: renders })
+const pluginTracks = createPluginTracks({ app: pluginCalls(), audio, newEngine, settings, fault: pluginFault, report: show, kept: renders })
 const songLoading = createSongLoading({ parts: loadingParts, tell: tellLoading, report: show })
 const freezer = createFreezer({
   app: renderCalls(),
@@ -2186,6 +2211,7 @@ function pluginCalls() {
     stays: (device, setting) => !!ui.exports.app_plugin_stays(ui.handle, device, setting),
     turned: (device, setting, phase, value) => woken(ui.exports.app_plugin_turned(ui.handle, device, setting, phase, value)),
     moved: (device, setting) => woken(ui.exports.app_plugin_moved(ui.handle, device, setting)),
+    outputs: (device, names) => woken(lend(ui.exports, [new TextEncoder().encode(JSON.stringify(names))], (ptr, n) => ui.exports.app_plugin_outputs(ui.handle, device, ptr, n))),
     listens: (device, has) => woken(ui.exports.app_plugin_listens(ui.handle, device, has ? 1 : 0)),
     status: (device, status) => woken(ui.exports.app_plugin_status(ui.handle, device, status)),
     cells: () => JSON.parse(text(read('app_plugin_cells', Uint8Array)) || '[]'),
@@ -2543,6 +2569,7 @@ async function saveNow(force = false) {
 
 // Whether the song played at the last report.
 let heardPlaying = false
+const hasNews = createAtRest()
 const gaps = createGapLog()
 const compareEffects = createComparison(readPlan, () => audio.opened()?.sampleRate, values => showMeasured(3, values))
 
@@ -2585,7 +2612,7 @@ function onState(state) {
   views.forEach((values, i) => lend(exports, [values], (ptr, length) => exports.app_viewed(handle, i, ptr, length)))
   lend(exports, [cuts], (ptr, length) => exports.app_effect_cuts(handle, ptr, length))
   if (latency !== undefined) sendDelay(latency)
-  ui.wake()
+  if (hasNews(state)) ui.wake()
 }
 
 /** `kind` is 0 for what plays, 1 for the exported file, 2 for engine load and gaps, 3 for effect timings. */
@@ -4150,9 +4177,11 @@ function fileName(json) {
 }
 
 function saveCopy() {
-  const json = projectJson(ui.handle)
-  const saved = ui.exports.app_revision(ui.handle)
-  if (json.length) enqueue(() => saveProjectFile(json, saved))
+  enqueue(async () => {
+    await pluginTracks.flush()
+    const json = projectJson(ui.handle)
+    if (json.length) await saveProjectFile(json, ui.exports.app_revision(ui.handle))
+  })
 }
 
 const files = (count) => `${count} audio ${count === 1 ? 'file' : 'files'}`
@@ -4695,6 +4724,7 @@ addEventListener(
 
 // Project versions. Flush an edit even when its autosave timer has not fired yet.
 async function saveCurrent() {
+  await pluginTracks.flush()
   if (!(await saveNow(true))) throw Error('Could not save this project. It has not been replaced.')
 }
 

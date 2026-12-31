@@ -127,6 +127,11 @@ last until you copy something else or close the page.
   and the small square beside it to spread them. Short lines show the grains as they play. **Start** and
   **End** bound the part they stay in while **Loop** is on.
 - **Drone** layers tones, breath, rumble and sparks under one held note. See below.
+- **Struck** builds bells, bars, tubes, plates, bowls, glass and tines from calculated resonances.
+  Choose **Shape** and blend towards **Shape B** with **Morph**. Raise **Hardness** for a brighter
+  strike, move **Position** to hit closer to the centre or edge, or raise **Bow** to keep it ringing
+  while a key is held. Set **Damp** to **By hand** to silence notes on release, or **Ring on** to let
+  them fade naturally.
 - **Voices** sings, from a quiet choir to a talking robot. See below.
 - **Transitions** fills a note with a sweep or drum roll.
 

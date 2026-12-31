@@ -23,8 +23,17 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Adjust the middle or sides with eight bands.** Add Equaliser 8 or keep your four existing bands with
   [Turn into Equaliser 8](app). Try a steep cut, a notch or a tilt. Read more in [Mixing](mixing.md).
 
+## 31 December 2026
+
+- **Mix a drum plugin on separate tracks.** Choose **Outputs…** on the instrument to give the snare or overheads their own fader and effects. Read more in [Plugins](plugins.md).
+
 ## 30 December 2026
 
+- **Keep playing after a plugin stops.** The song goes on without it. Click **Try again** to reopen it with its last saved
+  settings or **Leave it off**. Read more in [VST3 plugins](plugins.md).
+- **Play bells, bars, bowls, glass and plates with Struck.** A calculated resonant body with seven shapes, morphing between two
+  shapes, mallet hardness and position, bowing for sustained tones, a tube resonator with optional tremolo, and hand-damping or
+  ring-on release. Read more in [Instruments](instruments.md).
 - **Find a plugin by kind or tag.** Group your plugins by maker or kind, star favourites, hide others or return to the last ten.
   [Add effect: VST3 plugin…](app) Read more in [Plugins](plugins.md).
 - **Drop a Live preset on a track.** Drop several together to choose sounds for **My sounds**.
@@ -35,6 +44,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Ask what a knob does.** Point at a control of an effect, an instrument, the mixer or a clip, and the line at the bottom says what
   you hear when it goes up, and where to start. Screen readers read it too. One click on **Explain** at the bottom right turns it off.
   [Explain controls on or off](app) Read more in [Your first song](README.md).
+- **Move one hit in a recording.** Double-click the large waveform and drag the mark, or move clear hits towards the grid. [Edit beat marks](app) Read more in [Time and tempo](time.md).
+- **Shape the level of loops in the launcher.** A recorded cell has a level line now, heard in every round. Turn it on in the cell's
+  details; clips copied to the launcher and back keep theirs. Read more in [Launching loops](launcher.md).
 - **Get a first balance with one button.** Bloodline listens to each track, guesses what it is and proposes volumes, a few pans and low
   cuts. Correct the guesses, compare before and after at the same loudness, and take as much of it as you like. It is a start, not a
   mix. [First balance…](app) Read more in [Mixing](mixing.md).

@@ -115,12 +115,16 @@ priv fn tool_button(mut v: ui.View<Msg>, label: str, enabled: bool, action: Tool
     if !enabled { v.describe(ui.DISABLED, "") }
 }
 
+// What a panel says about a clip with a level line. `replace_audio` keeps the line and previews have it, so no tool works it in.
+priv const LINE_AFTER: str = "The level line of this clip stays, and works on the result."
+
 // Each tool draws its controls in the space between the clip name and the progress bar.
 priv fn tool_panel(mut v: ui.View<Msg>, m: Model, title: str, body_h: f64, body: |mut ui.View<Msg>| -> ()) {
     let .Some(c) = m.song.clip(m.tool.clip) else { return }
     let w = m.tool.w
     let idle = m.tool.idle && m.tool.request.is_empty()
-    let h = 150.0 + body_h
+    let lined = !c.line.is_empty()
+    let h = 150.0 + body_h + if lined { 22.0 } else { 0.0 }
     let p = m.tool.progress
     let ready = p == 1.0 && !m.tool.applying
     panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
@@ -134,6 +138,7 @@ priv fn tool_panel(mut v: ui.View<Msg>, m: Model, title: str, body_h: f64, body:
                 let name = v.style(ui.Style { font: ui.Font.sized(12.0, 0), color: .Some(rgb(DIM_TEXT)) })
                 v.text_box("clip", c.name, .Fill, px(16.0), name)
                 v.col("body", ui.Box { h: px(body_h), gap: 3.0 }, body)
+                if lined { line(mut v, "lined", LINE_AFTER, 11.0, 0, DIM_TEXT) }
                 let status = if idle { "" } else if m.tool.applying { "Applying…" } else if ready { "Ready to compare" }
                     else if p < 0.0 { "No result" } else { "Processing ${(p * 100.0).to_u32()}%" }
                 line(mut v, "status", status, 11.0, 0, DIM_TEXT)

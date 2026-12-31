@@ -287,7 +287,7 @@ priv fn edit_id(m: Model, what: Editing) -> ui.Id {
     let row = page.child("bar").child("row")
     let inside = match what {
         .Name => row.child("project")
-        .Point { .. } => page.child("middle").child("timeline").child("lanes-box").child("point")
+        .Point { clip, .. } => if m.song.cell_of(clip).is_some() { cell_settings_id().child("strip").child("point") } else { page.child("middle").child("timeline").child("lanes-box").child("point") }
         .Tempo => row.child("transport").child("tempo")
         .Position => row.child("transport")
         .Signature { .. } => ui.Id.root().child("root").child("menu").child("place").child("box").child("other")
