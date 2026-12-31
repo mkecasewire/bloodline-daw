@@ -51,8 +51,8 @@ import { canCopy, COPIES, createCopyReminder, createFolderCopies } from './folde
 import { createLiveSets, indexOf, listed, walk } from './live-sets.js'
 import { createLoading } from './loading.js'
 import { createSongLoading } from './song-loading.js'
-import { createMySounds } from './my-sounds.js'
-import { createOwnTemplates, TEMPLATE_FILE } from './own-templates.js'
+import { createMySounds, openSoundStore } from './my-sounds.js'
+import { createOwnTemplates, openTemplateStore, TEMPLATE_FILE } from './own-templates.js'
 import { createCellTake } from './cell-take.js'
 import { createLastPlayed, createPlayedTrack } from './last-played.js'
 import { createStrays } from './strays.js'
@@ -74,7 +74,9 @@ import { COMPANION_PAGE, createPlugins, detectSystem, startCompanion } from './p
 import { createPluginTracks } from './plugin-tracks.js'
 import { handOver, ideaName } from './idea.js'
 import { SONG, createRecorder, findTakes, startTake } from './recorder.js'
-import { openRenders } from './render-store.js'
+import { openRenders, openSongs } from './render-store.js'
+import { clearExportFiles, exportFilesSize } from './export-files.js'
+import { library } from './references.js'
 import { createAppearance, editColours, MOTION, SIZES, THEMES } from './appearance.js'
 import { pluginNames as pickerNames, pluginTags } from './plugin-tags.js'
 import { createRooms } from './rooms.js'
@@ -689,8 +691,15 @@ const tab = {
   },
 }
 const flac = createFlacStorage(loadEngine)
-const renders = openRenders()
+const renders = openRenders({
+  // While the page starts, the lock of its song may not be there yet.
+  open: async () => [...await openSongs(), Number(tab.song)],
+  settings,
+  removed: (owners) => settle(tellRemoved(owners)),
+})
 const videos = openVideos()
+let storeOpened
+const whenStoreOpened = new Promise((resolve) => (storeOpened = resolve))
 const store = await openStore((text, error) => {
   show(text)
   if (error) {
@@ -699,9 +708,12 @@ const store = await openStore((text, error) => {
   }
 }, Date.now, tab.song, {
   flac, askToKeep: () => askToKeep({ storage: navigator.storage, settings, tell: say }),
-  dropSounds: () => renders.clear().catch(() => false), dropVideos: () => videos.clear().catch(() => false),
+  dropSounds: renders.makeRoom, dropVideos: () => videos.clear().catch(() => false),
 })
+storeOpened()
 tab.song = store.song()
+/** A small storage beside the songs, of which these functions make room on a full disk as the songs do. */
+const squeezed = (storage, ...names) => ({ ...storage, ...Object.fromEntries(names.map((name) => [name, (...args) => store.squeeze(() => storage[name](...args))])) })
 // Audio that waits in the app for the song it will belong to, which is not the open one.
 const strays = createStrays({
   store,
@@ -1122,6 +1134,7 @@ const matcher = tool(show, async () => (await import('./match.js')).createMatch(
   readPlan: finishedPlan,
   send: sendMatch,
   monitor: audio.reference,
+  store: (songs) => songs ? store.squeeze(() => library(songs)) : library(),
   references(state) {
     const data = new TextEncoder().encode(JSON.stringify(state))
     lend(ui.exports, [data], (...slice) => ui.exports.app_references(ui.handle, ...slice))
@@ -1161,6 +1174,7 @@ const ownTemplates = createOwnTemplates({
   enqueue, status, download,
   report: show,
   title: (name) => fileTitle(name),
+  storage: squeezed(openTemplateStore(), 'keep', 'every'),
 })
 const mySounds = createMySounds({
   app: {
@@ -1191,6 +1205,7 @@ const mySounds = createMySounds({
   rate: () => audio.sampleRate(),
   preview: () => audio.preview,
   select: selectPreview,
+  storage: squeezed(openSoundStore(), 'write'),
 })
 const copied = createCopied({
   app: {
@@ -1203,7 +1218,7 @@ const copied = createCopied({
   status,
 })
 const portable = pluginCopies({ store, renders, flac, convert, show })
-const pluginTracks = createPluginTracks({ app: pluginCalls(), audio, newEngine, settings, fault: pluginFault, report: show, kept: renders, portable })
+const pluginTracks = createPluginTracks({ app: pluginCalls(), audio, newEngine, settings, fault: pluginFault, report: show, kept: renders, song: store.song, lacking: tellLacking, portable })
 const songLoading = createSongLoading({ parts: loadingParts, tell: tellLoading, report: show })
 const freezer = createFreezer({
   app: renderCalls(),
@@ -2686,6 +2701,66 @@ function usePluginTags(opened, data) {
   return tags && lend(opened.exports, [new TextEncoder().encode(JSON.stringify(tags))], (ptr, length) => opened.exports.app_use_plugin_tags(opened.handle, ptr, length))
 }
 
+/** The names of tracks in the JSON of a song, for a sentence. */
+function trackNames(json, ids) {
+  const { tracks = [] } = JSON.parse(new TextDecoder().decode(json)).project ?? {}
+  const names = tracks.filter(({ id }) => ids.includes(id)).map(({ name }) => `“${name}”`)
+  return inWords(names.length > 5 ? [...names.slice(0, 4), `${names.length - 4} more tracks`] : names)
+}
+const inWords = (parts) => (parts.length < 2 ? parts.join() : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`)
+
+/** Says which tracks of other songs lost the finished sound of their plugins to a full disk. */
+async function tellRemoved(owners) {
+  // The store asked for the room, so it answers only after this.
+  await whenStoreOpened
+  const rows = (await store.songs()).filter(({ id }) => owners.some(({ song }) => song === id))
+  const parts = []
+  for (const { id, name } of rows.slice(0, 3)) {
+    const tracks = trackNames(await store.readSong(id), owners.filter(({ song }) => song === id).map(({ track }) => track))
+    if (tracks) parts.push(`${tracks} in the song “${name}”`)
+  }
+  if (rows.length > 3) parts.push('tracks in other songs')
+  if (parts.length) show(`Storage is running low. Removed the finished sound of the plugins on ${inWords(parts)}. Without the companion app they play without their plugins.`)
+}
+
+// The tracks whose finished sound went, and those whose sound found no room.
+let lacking = [[], []]
+let lackText = ''
+let lackTimer = 0
+function tellLacking(silent, loose) {
+  lacking = [silent, loose]
+  clearTimeout(lackTimer)
+  // The companion may be about to answer, and then the sound is made again without a word.
+  lackTimer = setTimeout(showLacking, silent.length ? Math.max(0, companionBy - performance.now()) : 0)
+}
+
+function showLacking() {
+  if (!ui || appFailed) return
+  offers.delete(lackText)
+  const json = lacking.flat().length ? projectJson(ui.handle) : null
+  const [silent, loose] = lacking.map((ids) => (ids.length ? trackNames(json, ids) : ''))
+  lackText = silent
+    ? `The finished sound of the plugins on ${silent} was removed to make room. Until it is made again, you hear ${lacking[0].length > 1 ? 'these tracks' : 'this track'} without plugins.`
+    : loose && `The browser has no storage space left for the finished sound of the plugins on ${loose}. It is gone when you close the song.`
+  if (lackText) offers.set(lackText, silent ? ['Make it again', makeAgain] : ['Try again', makeAgain])
+  trouble('plugin sound', lackText)
+}
+
+/** Makes and keeps the sound of plugins that is not there, once there is room for it and the companion runs. */
+async function makeAgain() {
+  if (nearlyFull(await navigator.storage?.estimate?.())) show(LITTLE_SPACE)
+  else if (liveCompanion) return pluginTracks.keepAgain()
+  // Pairing starts there, and the message would cover it.
+  else if (!plugins.known()) return runCommand('Preferences: Plugins')
+  else {
+    startCompanion()
+    settle(plugins.find())
+    say('Looking for the Bloodline Companion. The sound is made as soon as it runs.')
+  }
+  // Nothing is made yet, so the message stays.
+  showLacking()
+}
+
 function useCompanion(companion, list = []) {
   const had = liveCompanion
   liveCompanion = companion
@@ -2836,24 +2911,25 @@ async function sendStorage(refused = false) {
 /** Shows in the open panel "Space" what everything takes, the largest song first. `note` may be made from all bytes counted. */
 async function tellSpace(note = '') {
   await sendStorage()
-  const [found, plugins, films, library] = await Promise.all([store.space(), renders.size(), videos.size(), weighLibrary()])
+  const [found, plugins, films, library, temporary] = await Promise.all([store.space(), renders.size(), videos.size(), weighLibrary(), exportFilesSize()])
   const size = (x) => total({ songs: [x], shared: 0, other: 0 })
   found.songs.sort((a, b) => size(b) - size(a))
-  const bytes = total(found) + plugins + films
+  const bytes = total(found) + plugins + films + temporary
   const text = typeof note === 'function' ? note(bytes) : note
-  const json = new TextEncoder().encode(JSON.stringify({ ...found, writable: store.writable(), note: text, plugins, videos: films, library }))
+  const json = new TextEncoder().encode(JSON.stringify({ ...found, writable: store.writable(), note: text, plugins, videos: films, library, temporary }))
   if (appFailed) return
   lend(ui.exports, [json], (ptr, n) => ui.exports.app_space(ui.handle, ptr, n))
   ui.wake()
 }
 
-/** Deletes what the panel "Space" asks for: 1 is the sound from plugins, 5 the videos, and else a song times 8 with 2, 3, 4 or 6. */
+/** Deletes what the panel "Space" asks for: 1 is the sound from plugins, 5 the videos, 7 the files of large exports, and else a song times 8 with 2, 3, 4 or 6. */
 async function makeRoom(argument) {
   const [id, what] = [Math.floor(argument / 8), argument % 8]
   try {
-    const before = total(await store.space()) + (await renders.size()) + (await videos.size())
+    const before = total(await store.space()) + (await renders.size()) + (await videos.size()) + (await exportFilesSize())
     if (what === 1) await renders.clear()
     else if (what === 5) await videos.clear()
+    else if (what === 7) await clearExportFiles()
     else if (what === 2) {
       if (id !== store.song()) throw Error('Another song is open now. Nothing was removed.')
       await store.alone(async () => {
@@ -3147,6 +3223,8 @@ async function importFile({ file, tags, sample }, point, previous, signal, onSha
     throw Error('there is no room for it in the project')
   }
   if (!previous && await store.putSample(id, sample, like)) onShared()
+  // Comparing takes a while. If the song was saved meanwhile, it named a recording that was not stored yet.
+  if (!previous && !saveTimer) saveTimer = setTimeout(saveNow, SAVE_DELAY_MS)
   ui.wake()
   return id
 }

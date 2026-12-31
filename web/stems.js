@@ -33,7 +33,7 @@ const ADDITIVE = new Set([1, 3, 4, 13])
 const MAX_ZIP_BYTES = 0xfffffffe
 const NOTE_NAME = 'About these stems.txt'
 const TOO_LARGE = 'These stems are too large for one ZIP (over 4 GB). Choose MP3, FLAC, a shorter range or fewer bits.'
-const SCRATCH_FOLDER = 'bloodline-stems-tmp'
+export const SCRATCH_FOLDER = 'bloodline-stems-tmp'
 const SCRATCH_KEEP_MS = 60 * 60 * 1000
 const WORKER_TIMEOUT_MS = 60_000
 
@@ -1097,7 +1097,7 @@ async function openScratchWriter(spec) {
   }
 }
 
-async function cleanOldScratch(base) {
+export async function cleanOldScratch(base) {
   if (typeof base.entries !== 'function') return
   const now = Date.now()
   const locks = globalThis.navigator?.locks
