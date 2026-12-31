@@ -1,5 +1,6 @@
 // Generated drums, chords, bass and melodies as audio. `makePart` runs on the page, `renderPart` in the worker.
 import { alloc, lend, pull } from './wasm.js'
+import { fetchPart, workerFault } from './late.js'
 
 /** In the order `lab.wasm` numbers them. */
 export const PARTS = ['drums', 'chords', 'bass', 'melody']
@@ -78,7 +79,7 @@ let labBytes
 
 /** The bytes of lab.wasm, fetched once. */
 export function loadLab() {
-  labBytes ??= fetch(new URL('./lab.wasm', import.meta.url)).then((response) => {
+  labBytes ??= fetchPart(new URL('./lab.wasm', import.meta.url)).then((response) => {
     if (!response.ok) throw Error(`lab.wasm could not be loaded (${response.status})`)
     return response.arrayBuffer()
   }).catch((error) => {
@@ -106,7 +107,7 @@ export async function makePart(settings, { signal, onProgress, wasm } = {}) {
         else if (data.result) resolve(data.result)
         else onProgress?.(data.progress)
       }
-      worker.onerror = (event) => reject(Error(event.message || 'The audio could not be made'))
+      worker.onerror = (event) => reject(Error(workerFault(event)))
       worker.postMessage({ wasm, settings })
     })
   } finally {

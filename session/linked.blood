@@ -28,6 +28,10 @@ priv fn new_fades(was: Clip, now: Clip) -> (bool, bool) {
 priv fn follow_edit(c: Clip, was: Clip, now: Clip, notes: bool) -> Option<Clip> {
     let x = Clip { gain: now.gain, tempo: now.tempo, pitch: now.pitch, stretch_mode: now.stretch_mode, line: now.line.clone(), mute: now.mute, ..c.clone() }
     let (fade_in, fade_out) = new_fades(was, now)
+    // A cut out part of the sound begins and ends with a short fade that the edit made. A copy with the fades of the first gets it too.
+    let anew = !notes && was.sample != now.sample
+    if anew && now.fade_in > 0.0 && c.fade_in == was.fade_in && c.curve_in == was.curve_in { fade_in = true }
+    if anew && now.fade_out > 0.0 && c.fade_out == was.fade_out && c.curve_out == was.curve_out { fade_out = true }
     if notes {
         x.sample = now.sample
     } else if was.sample != now.sample && c.sample != now.sample {

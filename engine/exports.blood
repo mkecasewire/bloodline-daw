@@ -44,6 +44,14 @@ pub fn bl_sample_drop(handle: u64, id: u32) -> bool {
     e.drop_sample(id)
 }
 
+/// Forgets a sample that the song no longer has. False while it still sounds; then ask again later.
+@export("bl_sample_release")
+pub fn bl_sample_release(handle: u64, id: u32) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.release_sample(id)
+}
+
 /// Plays from a time in seconds.
 @export("bl_play")
 pub fn bl_play(handle: u64, at_s: f64) -> bool {
