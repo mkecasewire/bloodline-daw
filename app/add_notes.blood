@@ -25,6 +25,10 @@ pub fn Model.add_to_clips(mut m: Model, on: bool) {
     m.rec.add.on = on
 }
 
+/// Tells the host, which keeps a take for the case of a crash, that keys erase from now on (1) or no longer do (0), or that the last
+/// round was taken back (-1).
+pub const EFF_TAKE_BACK: u32 = 446
+
 /// Tells the session about the choice, for a take that has just begun.
 fn Model.begin_adding(mut m: Model) { if m.rec.add.on && m.rec.keys.is_some() { let _ = m.song.take_adds() } }
 
@@ -37,22 +41,28 @@ pub fn Model.erases_notes(m: Model) -> bool { m.song.adds_notes() && (m.rec.add.
 /// The button Erase.
 pub fn Model.toggle_erase(mut m: Model) {
     if !m.song.adds_notes() { return }
+    let before = m.erases_notes()
     m.rec.add.button = !m.rec.add.button
-    m.turn_erasing()
+    m.turn_erasing(before)
 }
 
 /// Delete goes down or up. False if there is nothing to erase, so that it does what it always does.
 pub fn Model.hold_erase(mut m: Model, on: bool) -> bool {
     if !m.song.adds_notes() || !(m.rec.stage is .CountIn | .Running) { m.rec.add.held = false; return false }
+    let before = m.erases_notes()
     m.rec.add.held = on
-    m.turn_erasing()
+    m.turn_erasing(before)
     true
 }
 
 // The keys that are down begin to erase, or stop. What such a key has just played was only meant to say which one.
-priv fn Model.turn_erasing(mut m: Model) {
+priv fn Model.turn_erasing(mut m: Model, before: bool) {
     m.stale = true
-    let now = if m.rec.stage is .Running { (m.clock.now - std.num.min(m.clock.now, m.rec.began)).to_f64() / 1000000000.0 } else { -LONGEST_TAKE }
+    if m.erases_notes() != before { m.ask(EFF_TAKE_BACK, if before { 0.0 } else { 1.0 }) }
+    m.erase_from(if m.rec.stage is .Running { (m.clock.now - std.num.min(m.clock.now, m.rec.began)).to_f64() / 1000000000.0 } else { -LONGEST_TAKE })
+}
+
+priv fn Model.erase_from(mut m: Model, now: f64) {
     if !m.erases_notes() {
         for p in mut m.rec.add.erased { if p.to.is_none() { p.to = .Some(std.f64.max(now, p.from)) } }
         return
@@ -79,6 +89,15 @@ priv fn Model.end_erasing(mut m: Model, at: f64, key: i32) {
     for p in mut m.rec.add.erased { if p.pitch == key && p.to.is_none() { p.to = .Some(std.f64.max(at, p.from)) } }
 }
 
+/// What else a take that was cut off knows, as the host kept it: 7 a key under the pedal went up (1) or down again, 8 keys began to
+/// erase (1) or stopped, 9 the last round was taken back.
+fn Model.replay_added(mut m: Model, what: f64, second: f64, a: f64, b: f64) {
+    if !m.song.adds_notes() || !(second.abs() <= LONGEST_TAKE) { return }
+    if what == 7.0 && a >= 0.0 && a <= 127.0 { let _ = m.lift_key(second, a.to_u32(), b == 1.0) }
+    if what == 8.0 { m.rec.add.button = a == 1.0; m.erase_from(second) }
+    if what == 9.0 { let _ = m.drop_round(beats_in(m, second)) }
+}
+
 /// A key went down or up. True if it erases instead of being a note.
 fn Model.erase_key(mut m: Model, at: f64, key: i32, on: bool) -> bool {
     m.end_erasing(at, key)
@@ -96,21 +115,28 @@ priv fn round_at(m: Model, whole: f64, at: f64) -> u64 { loop_spot(m, beats_in(m
 /// Takes back the last round in which something was played, erased or moved. False if undo has to wait for the end of the take.
 pub fn Model.undo_round(mut m: Model) -> bool {
     if !m.song.adds_notes() || !(m.rec.stage is .Running) { return false }
-    let whole = elapsed(m)
+    if m.drop_round(elapsed(m)) {
+        m.ask(EFF_TAKE_BACK, -1.0)
+        m.notice = ""
+        m.say("The last round was taken back.")
+        m.stale = true
+    } else { m.notice = "Nothing new is left to take back. Stop recording to undo what came before." }
+    true
+}
+
+// Forgets the last round of a take that is `whole` beats long. False if there is none.
+priv fn Model.drop_round(mut m: Model, whole: f64) -> bool {
     let last: Option<u64> = .None
     for p in m.rec.played { last = .Some(std.num.max(last ?? 0, round_at(m, whole, p.from))) }
     for p in m.rec.add.erased { last = .Some(std.num.max(last ?? 0, round_at(m, whole, p.from))) }
     for x in m.rec.turned { if x.at > 0.0 { last = .Some(std.num.max(last ?? 0, round_at(m, whole, x.at))) } }
-    let .Some(round) = last else { m.notice = "Nothing new is left to take back. Stop recording to undo what came before."; return true }
+    let .Some(round) = last else { return false }
     let played = [p for p in m.rec.played if round_at(m, whole, p.from) < round]
     let erased = [p for p in m.rec.add.erased if round_at(m, whole, p.from) < round]
     let turned = [x for x in m.rec.turned if x.at <= 0.0 || round_at(m, whole, x.at) < round]
     m.rec.played = move played
     m.rec.add.erased = move erased
     m.rec.turned = move turned
-    m.notice = ""
-    m.say("The last round was taken back.")
-    m.stale = true
     true
 }
 

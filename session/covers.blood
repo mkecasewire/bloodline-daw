@@ -1,0 +1,74 @@
+/// Places of a recording that were covered, such as words for the radio. Covering makes a new recording, which remembers the
+/// one it was made from. So the places can be changed or taken back later, and undo and copies follow by themselves.
+namespace session
+
+/// Most covered places in one recording.
+pub const MAX_COVERED: u64 = 1000
+/// Shortest covered place, in seconds.
+pub const MIN_COVERED_S: f64 = 0.005
+/// How many ways there are to cover a place.
+pub const COVER_WAYS: u32 = 5
+
+/// One covered place, in seconds of the original recording.
+@derive(Copy, Eq, Show, std.Json)
+pub struct CoveredPlace {
+    pub from: f64
+    pub to: f64
+    /// 0 silence, 1 a tone, 2 backwards, 3 dull, 4 the music alone.
+    pub way: u32
+}
+
+/// What a recording with covered places was made from.
+@derive(Eq, std.Json)
+pub struct Covers {
+    /// The original.
+    pub sample: u32
+    /// Where the recording begins in the original, in seconds.
+    pub offset: f64
+    /// Laid over each other in this order, which is that of their time.
+    pub places: Vec<CoveredPlace>
+}
+
+/// Notes what a recording was made from. It belongs to the audio, so undo leaves it alone. False, changing nothing, for unknown
+/// samples, an original that has covered places itself, and places outside it.
+pub fn Session.set_covers(mut s: Session, id: u32, covers: Covers) -> bool {
+    let .Some(k) = sample_index(s.samples, id) else { return false }
+    let .Some(from) = original_of(s.samples, id, covers) else { return false }
+    if !valid_covers(covers, s.samples[from].seconds()) { return false }
+    s.samples[k].covers = .Some(covers.clone())
+    if s.samples[k].complete() { s.rev += 1 }
+    true
+}
+
+/// What a recording was made from by covering places in it, as long as the original is there.
+pub fn Session.covers(s: Session, id: u32) -> Option<Covers> {
+    let .Some(k) = sample_index(s.samples, id) else { return .None }
+    let .Some(c) = s.samples[k].covers.clone() else { return .None }
+    if original_of(s.samples, id, c).is_some() { .Some(move c) } else { .None }
+}
+
+/// Whether a recording is the original of one with covered places that the song uses now.
+pub fn Session.is_covered(s: Session, id: u32) -> bool {
+    s.samples.view_of().any({ x => x.covers is .Some(c) && c.sample == id && uses(s.p, x.id) })
+}
+
+priv fn original_of(samples: Vec<Sample>, id: u32, covers: Covers) -> Option<u64> {
+    let .Some(k) = sample_index(samples, covers.sample) else { return .None }
+    if covers.sample == id || samples[k].covers.is_some() { .None } else { .Some(k) }
+}
+
+// NaN fails every comparison.
+priv fn valid_covers(x: Covers, length: f64) -> bool {
+    within(x.offset, 0.0, length) && x.places.len() <= MAX_COVERED && x.places.view_of().all({ p =>
+        p.from >= 0.0 && p.to - p.from >= MIN_COVERED_S && p.to <= length + SLACK_S && p.way < COVER_WAYS
+    })
+}
+
+// Tracks that were sent bring their covered recordings without the originals, so those are only recordings.
+priv fn load_covers(mut samples: Vec<Sample>) fails { LoadError } {
+    for i in 0..samples.len() {
+        let .Some(c) = samples[i].covers.clone() else { continue }
+        let .Some(k) = original_of(samples, samples[i].id, c) else { samples[i].covers = .None; continue }
+        check(valid_covers(c, samples[k].seconds()), "invalid covered places")?
+    }
+}

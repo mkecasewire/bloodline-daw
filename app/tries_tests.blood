@@ -1,0 +1,152 @@
+/// A fader of a MIDI controller never keeps what a panel only tries. Tuned drums, fills and matched clips have their tests beside them.
+namespace app;
+
+// Moves the fader of the first track while something is tried, then presses Escape. Only the fader's change is left, as one step.
+priv fn only_fader(mut r: Rig) {
+    let before = r.m.saved()
+    only_fader_after(mut r, before)
+}
+
+priv fn only_fader_after(mut r: Rig, before: str) {
+    let id = r.m.song.project().tracks[0].id
+    assert r.m.is_trying() && r.m.song.save() != before
+    assert r.m.control_gesture(0, 1, id, 0.0) && r.m.control_gesture(1, 1, id, 0.3) && r.m.control_gesture(2, 1, id, 0.0)
+    assert !r.m.is_trying() && !r.m.song.in_gesture()
+    r.redraw()
+    r.key(0, 27.0)
+    let (after, gain) = (r.m.song.save(), gain_at(r.m, 0))
+    assert r.m.song.undo() && r.m.song.save() == before && gain_at(r.m, 0) != gain
+    assert r.m.song.set_track_gain(id, gain) && r.m.song.save() == after
+}
+
+test "a fader takes a compared mix back, and one that is exported" {
+    let r = two_mixes()
+    r.press_button("Compare")
+    assert r.m.show_mix(1)
+    only_fader(mut r)
+    let other = two_mixes()
+    other.press_button("Export each as WAV")
+    assert other.m.show_mix(1)
+    only_fader(mut other)
+    assert other.m.mix_job().is_empty()
+}
+
+test "a fader takes a first balance back and closes its panel" {
+    let r = balance_rig()
+    open_levels(mut r)
+    only_fader(mut r)
+    assert r.m.menu is .None
+}
+
+test "a fader takes a tried sound back, and so does a knob that follows the panel" {
+    let r = browser_rig()
+    r.key(0, DOWN)
+    only_fader(mut r)
+    let other = browser_rig()
+    other.with_knobs("F8 0 0")
+    let before = other.m.song.save()
+    other.key(0, DOWN)
+    assert other.m.trying_sound() && other.m.control_gesture(5, 0, 0, 0.9) && other.m.control_gesture(6, 0, 0, 0.0)
+    other.key(0, 27.0)
+    assert !other.m.song.in_gesture() && other.m.song.save() != before && other.m.song.undo() && other.m.song.save() == before
+}
+
+test "a fader takes a tried sound of one's own back" {
+    let r = synth_rig()
+    save_as(mut r, "Mine", false)
+    r.m.song.set_device_param(synth(r).id, catalog.SYNTH_CUTOFF, 1234.0)
+    r.redraw()
+    r.press_button("Modified")
+    r.press_button("All instruments")
+    r.press_button("Group My sounds")
+    r.press_button("Mine")
+    only_fader(mut r)
+}
+
+test "a fader takes backing voices back" {
+    let (r, id) = harmony_rig()
+    // Closing the panel also lets go of the recordings.
+    let before = r.m.song.save()
+    let _ = voices_made(mut r, id)
+    r.press_button("Listen in the song")
+    only_fader_after(mut r, before)
+}
+
+test "a fader takes swells back" {
+    let r = swell_rig([8.0])
+    let _ = swells_made(mut r, 1.9)
+    r.press_button("Listen in the song")
+    only_fader(mut r)
+}
+
+test "a fader takes a new order of the parts back" {
+    let r = order_rig()
+    drag_block(mut r, "Chorus, place 3", -2.0, 0)
+    r.press_button("Listen")
+    only_fader(mut r)
+}
+
+test "a panel does not put its preview into a gesture of something else" {
+    let r = order_rig()
+    drag_block(mut r, "Chorus, place 3", -2.0, 0)
+    r.press_button("Listen")
+    let id = r.m.song.project().tracks[0].id
+    r.m.song.begin()
+    assert r.m.song.set_track_gain(id, 0.3)
+    r.press_button("Leave out Start, place 2")
+    assert names_of(r) == "Verse Chorus" && gain_at(r.m, 0) == 0.3 && r.m.menu is .PartOrder
+}
+
+test "a fader takes a groove back and closes its panel" {
+    let r = Rig.new()
+    let id = put_notes(mut r, 8.0, 4.0, [0.0, 0.25, 0.5, 0.75])
+    open_on(mut r, [id])
+    only_fader(mut r)
+    assert r.m.menu is .None && starts_of(r.m, id) == "0 0.25 0.5 0.75"
+}
+
+test "a fader takes a new beat back" {
+    let (r, _) = beating(16)
+    r.m.on_beat(.After)
+    r.redraw()
+    only_fader(mut r)
+}
+
+test "a fader takes the mutes of a version back and stops the export" {
+    let r = sung_song()
+    r.press_button("Export versions")
+    assert r.m.show_version(2)
+    only_fader(mut r)
+    assert r.m.versions_job().is_empty() && r.m.effects.contains((CANCEL_EXPORT, 0.0))
+}
+
+test "a fader takes notes back that were moved to the chords" {
+    let (r, pads, lead) = chord_rig()
+    r.m.picked = [pads]
+    r.chords(.Find)
+    r.m.picked = [lead]
+    r.chords(.Move)
+    only_fader(mut r)
+}
+
+test "a fader takes the solos of a clash back" {
+    let r = Rig.new()
+    let ids = [t.id for t in r.m.song.project().tracks]
+    assert r.m.song.add_track("Third").is_some()
+    let bpm = r.m.bpm().to_owned()
+    assert r.m.clashes.receive(r.m.song, bpm, sample_clashes_json(ids[0], ids[1], 6.0))
+    on_clashes(mut r.m, .Listen { index: 0 })
+    only_fader(mut r)
+}
+
+test "a fader that is still held keeps its change when Escape closes two songs" {
+    let (r, _) = two_songs_rig()
+    let id = r.m.song.project().tracks[0].id
+    let before = r.m.song.save()
+    r.press_button("Best: bar 9")
+    assert r.m.control_gesture(0, 1, id, 0.0) && r.m.control_gesture(1, 1, id, 0.3)
+    let gain = gain_at(r.m, 0)
+    r.key(0, 27.0)
+    assert r.m.control_gesture(2, 1, id, 0.0) && gain_at(r.m, 0) == gain
+    assert r.m.song.undo() && r.m.song.save() == before && gain != gain_at(r.m, 0)
+}
