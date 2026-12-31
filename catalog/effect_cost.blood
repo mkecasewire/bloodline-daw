@@ -11,6 +11,7 @@ pub fn effect_cost(kind: u32) -> u32 {
         SOFTEN => 78
         AMP => 65
         LIVE_TUNE => 50
+        MAKE_ROOM => 48
         VOCODER => 44
         DRUM_BUS => 29
         SURROUND_WIDTH => 28
