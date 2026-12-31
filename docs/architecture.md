@@ -1815,9 +1815,10 @@ its audio. Nothing in the app opens it: it is there for a repair.
   `app_save_apart` has their keys, and 1,000,000 added to its version, so that an app or an older page that finds it refuses it as
   newer and changes nothing. Only `web/store.js` sees such JSON: all it gives out is whole. A song without such settings is stored
   as `app_save` writes it.
-- The undo steps of a song lie under `steps`: `{ seal, json }`. They are written in a transaction of their own after the one with the
-  song, and the save does not wait for them. The seal is a hash of the stored song and the steps, so steps of another state, or damaged ones,
-  are never given out. Nothing else knows about them: files, copies and backups are without. A sample stays while the song lists it, and only
+- The undo steps of a song lie under `steps`: `{ seal, json, links }`. They are written in a transaction of their own after the one with the
+  song, and the save does not wait for them. The seal is a hash of the stored song and the steps, and `links` has the keys of its audio at that
+  moment. Steps of another state, with other audio behind the same ids, or damaged ones are never given out, and keep no recording from
+  counting as unused. Nothing else knows about them: files, copies and backups are without. A sample stays while the song lists it, and only
   `Session.drop_sample` takes it out of that list, which knows the steps. When the disk is full, they go before the oldest version does.
   While the app reads steps, `bloodline.steps-trying` in `localStorage` has the song. If the page breaks over them, the next one deletes them.
 - One tab writes a song, by the lock `bloodline-song:<number>`. In a second tab it opens read-only. A tab keeps its song

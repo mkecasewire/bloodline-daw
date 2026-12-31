@@ -42,10 +42,14 @@ export function readAudio(json) {
   }
 }
 
-/** Counts the undo steps that are kept with a song in what `readAudio` found: a recording that one of them needs is not unused. */
-export function addSteps(audio, json) {
+/**
+ * Counts the undo steps that are kept with a song in what `readAudio` found. A recording that one of them needs is not
+ * unused, but only if they `fit` the song: others take space and are never used.
+ */
+export function addSteps(audio, json, fit) {
   if (!json) return
   audio.bytes += json.length
+  if (!fit) return
   const used = new Set()
   try { named(JSON.parse(new TextDecoder().decode(json)), used) } catch {}
   for (const id of used) audio.unused.delete(id)

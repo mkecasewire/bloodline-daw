@@ -1744,6 +1744,38 @@ test('steps of another state or damaged ones are left out, and the song opens', 
   assert.equal(await s.steps(), undefined)
 })
 
+test('steps are left out when other recordings lie behind the same ids of the same song', async () => {
+  const env = browser()
+  let s = await env.open()
+  const bytes = song('same', [{ id: 1 }, { id: 2 }])
+  await s.putSample(1, audio(1))
+  await s.putSample(2, audio(2))
+  await s.saveProject(bytes)
+  const first = await s.keepVersion('first')
+  await s.putSample(2, audio(3))
+  await s.saveProject(bytes, undefined, kept('second'))
+  assert.deepEqual((await s.steps()).json, kept('second'))
+  assert.equal(await s.restoreVersion(first), true)
+  s = await env.open()
+  assert.deepEqual([await s.project(), await s.sample(2)], [bytes, audio(2)])
+  assert.equal(await s.steps(), undefined)
+  // Nor do they keep a recording from being unused.
+  assert.equal((await s.space()).songs[0].unused, 8)
+})
+
+test('steps that an interrupted save left behind do not hide unused recordings', async () => {
+  const env = browser()
+  const s = await env.open()
+  await s.putSample(2, audio(2))
+  await s.saveProject(song('old', [{ id: 2 }]), undefined, kept('old'))
+  // They are written after the save has answered.
+  await s.steps()
+  assert.equal((await s.space()).songs[0].unused, 0)
+  await s.saveProject(song('new', [{ id: 2 }]))
+  assert.ok(stepsOf(env), 'as if the page had closed before the new steps')
+  assert.equal((await s.space()).songs[0].unused, 4)
+})
+
 test('the song is written before its steps, and closing after any request leaves both, one or neither, never a wrong pair', async () => {
   let seen = new Set()
   for (let step = 1; step < 40; step++) {

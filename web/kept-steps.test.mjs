@@ -55,7 +55,7 @@ test('after opening a song again, undo and redo lead through the same songs, and
   // Both recordings are only in steps that can be repeated now, and those are kept as well.
   const audio = readAudio(b.save())
   assert.deepEqual(audio.unused, new Set([one, two]))
-  addSteps(audio, b.steps())
+  addSteps(audio, b.steps(), true)
   assert.deepEqual([audio.unused, audio.bytes], [new Set(), b.save().length + b.steps().length])
   assert.equal(b.x.app_space_unused(b.h), 1)
   const c = app()

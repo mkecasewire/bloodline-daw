@@ -18,7 +18,8 @@ const SONGS_KEY = 'songs'
 const FIRST = 1
 const PLUGINS_KEY = 'plugin-sounds'
 const FLAC_KEY = 'flac-checked'
-// The newest undo steps of a song, `{ seal, json }`, written after it. They count only while `seal` fits what is stored.
+// The newest undo steps of a song, `{ seal, json, links }`, written after it. They count only while `seal` and `links`, the
+// keys behind its ids, fit what is stored.
 const STEPS_KEY = 'steps'
 // The song as the update to several songs found it: its JSON, history and versions. Its audio is kept as well.
 const BACKUP_KEY = 'before-songs'
@@ -982,12 +983,25 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
         projects.get(songKey(HISTORY_KEY, song)).onsuccess = ({ target }) => {
           // Another tab has the song now.
           if ((target.result?.revision ?? 0) !== history.revision) return
-          if (seal) projects.put({ seal, json: steps }, songKey(STEPS_KEY, song))
+          if (seal) projects.put({ seal, json: steps, links: history.links }, songKey(STEPS_KEY, song))
           else projects.delete(songKey(STEPS_KEY, song))
         }
       })
     } catch (error) {
       console.warn('The undo steps were not kept', error)
+    }
+  }
+
+  /**
+   * Whether kept steps belong to the song stored as `json` with `links`. Other audio can lie behind the same ids of the same
+   * text. A link that is gone is no fault: the steps end where its audio is needed.
+   */
+  async function stepsFit(kept, json, links) {
+    try {
+      for (const [id, key] of links) if (kept.links.get(id) !== key) return false
+      return kept.seal === (await sealOf(json, kept.json))
+    } catch {
+      return false
     }
   }
 
@@ -999,7 +1013,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
       projects.get(songKey(STEPS_KEY, song)).onsuccess = ({ target }) => (kept = target.result)
       samples.getAllKeys().onsuccess = ({ target }) => (keys = new Set(target.result))
     })
-    if (!kept || kept.seal !== (await sealOf(current, kept.json))) return
+    if (!kept || !(await stepsFit(kept, current, history.links))) return
     const there = [...history.links].filter(([id, key]) => Number.isInteger(id) && keys.has(key)).map(([id]) => id)
     return { json: kept.json, there: Uint32Array.from(there) }
   }
@@ -1849,10 +1863,11 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
       for (const { id, name } of [...list.songs].sort((a, b) => a.id - b.id)) {
         const json = await readProject(songKey(PROJECT_KEY, id))
         const audio = json ? readAudio(json) : null
-        if (audio) addSteps(audio, (await readProject(songKey(STEPS_KEY, id)))?.json)
         const old = await readProject(songKey(HISTORY_KEY, id))
         // From before versions: the ids are the keys.
         const history = old ?? { ...blankHistory(), links: new Map([...((audio && savedAudioIds(json)) ?? [])].map((x) => [x, x])) }
+        const steps = await readProject(songKey(STEPS_KEY, id))
+        if (audio && steps) addSteps(audio, steps.json, await stepsFit(steps, json, history.links))
         songs.push({ id, name, history, audio, versions: await audioOfVersions(id, history) })
       }
       return { open: song, ...tally(songs, new Map([...sizes].map(([key, { bytes }]) => [key, bytes]))) }
