@@ -8,6 +8,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Play the 90 instruments of Bloodsynth.** Choose **Bloodsynth** on an instrument track and pick one under **Sound**. The sounds
+  are calculated, and come from Bloodsynth by The Emonad Foundation. Read more in [Choose an instrument](instruments.md).
 - **Find your own sounds by star, group or search words.** Open [My sounds…](app), pick a sound and
   choose **Rename** to add details. Drag a sound from the Sounds list to a track or launcher column.
   [Save your own sounds](sound.md)
@@ -438,6 +440,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Open songs with many plugins sooner.** Several plugins now open at the same time, and each track is heard with its plugins as soon as
   its own are ready. Windows of plugins also keep moving while the song plays, which needs the newest companion. Read more in
   [Plugins](plugins.md).
+- **Play the drum machine on its pads.** Sixteen large pads play when you press them and light up with the song. Right-click one to
+  rename, copy, swap or clear it. Beside them are the sound of the pad with its start and end to drag, its layers, and the level and pan
+  of all pads. [Instrument of the track](app) Read more in [Instruments](instruments.md).
 - **Bloodline in German, Spanish or Dutch.** In **Preferences**, **Appearance**, choose a language. For now it covers the bar at the top, the
   preferences and parts of the menus, and nobody has checked the translations yet.
 - **Launch Bloodline Companion App.** On Windows, this button at the top starts the companion that runs your VST3 plugins. If you don't
