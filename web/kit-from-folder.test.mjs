@@ -34,6 +34,7 @@ function openApp(found = []) {
   const handle = x.open_surface(1440, 900, 0)
   const samples = new Map()
   const log = { opened: [], reports: [], cancelled: 0 }
+  const open = { song: 1, ready: Promise.resolve() }
   let now = 0n
   const json = () => JSON.parse(new TextDecoder().decode(pull(x, Uint8Array, (ptr, length) => x.app_save(handle, ptr, length))))
   const step = () => {
@@ -42,7 +43,7 @@ function openApp(found = []) {
   }
   const kits = createFolderKits({
     ui: () => ({ exports: x, handle, wake: step }),
-    recordings: async () => found,
+    recordings: async () => { await open.listed; return found },
     async decode(file) {
       const [id, gain] = JSON.parse(await file.text())
       const { rate, channels } = renderBuiltin(engine, { id, bpm: 120, semitones: 0, stereo: STEREO.includes(id) }, RATE)
@@ -57,6 +58,8 @@ function openApp(found = []) {
     keep: (id, sample) => samples.set(id, sample),
     samples: () => json().samples,
     read: async (id) => samples.get(id),
+    song: () => open.song,
+    queue: (job) => open.ready.then(job),
     report: (text) => log.reports.push(text),
     status() {},
   })
@@ -79,7 +82,7 @@ function openApp(found = []) {
     return drums && Array.from({ length: 16 }, (_, pad) => song.samples.find((s) => s.id === drums.instrument.samples[pad * 8])?.name)
   }
   step()
-  return { x, handle, kits, log, samples, json, step, run, work, kit }
+  return { x, handle, kits, open, log, samples, json, step, run, work, kit }
 }
 
 test('a folder with telling names becomes a kit, and only the sixteen files on its pads are read and kept', async () => {
@@ -143,4 +146,29 @@ test('several sounds or one folder let go on the drum machine are a kit, and any
   await app.work()
   assert.equal(app.kit()[0], 'Kick 27')
   assert.deepEqual(app.log.reports, [])
+})
+
+test('a folder that is listed after another song was opened makes no kit there, and reading waits while a song is being changed', async () => {
+  const files = []
+  const app = openApp(files)
+  files.push(...folder(app.log, (i) => `${SOUNDS[i % 9][0]} ${i}`))
+  let listed
+  app.open.listed = new Promise((resolve) => (listed = resolve))
+  const before = app.json()
+  const late = app.kits.open(0)
+  app.open.song = 2
+  listed()
+  await late
+  await app.work()
+  assert.deepEqual([app.log.opened, app.json()], [[], before])
+  let ready
+  app.open.ready = new Promise((resolve) => (ready = resolve))
+  await app.kits.open(0)
+  const reading = app.kits.open(-1)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.deepEqual(app.log.opened, [])
+  ready()
+  await reading
+  app.step()
+  assert.match(app.kit()[0], /^Kick/)
 })

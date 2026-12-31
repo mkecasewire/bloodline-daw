@@ -14,16 +14,19 @@ const HEARD_S = 3
 /**
  * `ui()` has the app. `recordings(id)` is that of `createSampleFolders`. `importSample(name, sample)` gives the app audio and resolves to
  * its id, `cancel(id)` takes it back and `keep(id, sample)` stores it. `samples()` lists the recordings of the song and `read(id)`
- * resolves to one.
+ * resolves to one. `song()` tells the open song from others. `queue(job)` runs a job when no song is being opened or changed for
+ * another, and resolves after it.
  */
-export function createFolderKits({ ui, recordings, decode, importSample, cancel, keep, samples, read, report, status }) {
+export function createFolderKits({ ui, recordings, decode, importSample, cancel, keep, samples, read, song, queue, report, status }) {
   // Every file that the app was told of, by its number there.
   const files = []
   let running
 
-  /** Tells the app the names in a folder. It then asks with request 305 for what it needs. */
-  function offer(found, device) {
-    if (!found) return
+  /** Tells the app the names in a folder. It then asks with request 305 for what it needs. A folder can take long to list, and it is for the song that was open. */
+  async function offer(listing, device) {
+    const before = song()
+    const found = await listing
+    if (!found || song() !== before) return
     if (!found.length) return report('There are no audio files in it.')
     const { exports: x, handle, wake } = ui()
     const some = found.slice(0, MOST_FILES)
@@ -107,9 +110,9 @@ export function createFolderKits({ ui, recordings, decode, importSample, cancel,
   return {
     /** Request 305: −1 reads what a kit needs, 0 has a folder chosen, and an id takes that folder of the list of sounds. */
     async open(id) {
-      if (id >= 0) return offer(await recordings(id), 0)
+      if (id >= 0) return offer(recordings(id), 0)
       // What the app wants meanwhile is found by the work under way.
-      running ??= run().finally(() => (running = undefined))
+      running ??= queue(run).finally(() => (running = undefined))
       return running
     },
     /** Takes a drop on a drum machine that is a folder or several sounds. False if it is something else. Call it inside the event. */
@@ -118,7 +121,7 @@ export function createFolderKits({ ui, recordings, decode, importSample, cancel,
       const folder = entries.length === 1 && entries[0].isDirectory
       if (!folder && (dropped.length < 2 || entries.some((entry) => entry.isDirectory) || !dropped.every((file) => AUDIO_NAME.test(file.name)))) return
       const device = x.app_kit_drop(handle, ...point, folder ? 1 : 0)
-      return device ? listAudio(data, MOST_FILES).then((found) => offer(found, device)) : undefined
+      return device ? offer(listAudio(data, MOST_FILES), device) : undefined
     },
   }
 }

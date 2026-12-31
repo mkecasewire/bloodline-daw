@@ -346,7 +346,13 @@ priv fn choose_step(k: FolderKit, w: KitWork, now: [Option<u64>], pad: u64, by: 
 priv fn Model.kit_choice(m: Model) -> Option<(u64, KitChoice)> {
     let .Some(w) = m.kits.work else { return .None }
     let .Some(k) = m.kits.index_of(w.device) else { return .None }
-    let now = if m.song.device(w.device) is .Some(x) { m.kits.all[k].files_on(x) } else { Vec.filled(16, Option<u64>.None) }
+    let now = Vec.filled(16, Option<u64>.None)
+    if w.device != 0 {
+        // Undo may have taken the drum machine away, and something else may have its id since.
+        let .Some(x) = m.song.device(w.device) else { return .None }
+        if x.kind != catalog.DRUMS { return .None }
+        now = m.kits.all[k].files_on(x)
+    }
     .Some((k, if w.step is .Some((pad, by)) { choose_step(m.kits.all[k], w, now, pad.to_u64(), by) } else { choose_kit(m.kits.all[k], w, now) }))
 }
 

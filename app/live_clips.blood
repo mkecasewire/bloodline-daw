@@ -1,0 +1,196 @@
+/// Live clips (`.alc`) and tracks saved as a set of their own, which go into the open song.
+namespace app
+
+/// Where the clip or the tracks of a file go.
+@derive(Copy)
+pub enum LiveSpot {
+    /// The clip alone, on a track from this beat on.
+    Lane { track: u32, start: f64 }
+    /// The clip alone, into a cell. Row 0 stands for a new one.
+    Cell { row: u32, track: u32 }
+    /// Tracks of their own below the others.
+    Below
+}
+
+// A recording that is not there gets a silent sample. It lasts as long as its clips, up to an hour.
+priv const SILENT_RATE: f64 = 8000.0
+priv const SILENT_PART: u64 = 65536
+priv const LONGEST_SILENT_S: f64 = 3600.0
+
+/// Opens a Live clip for the usual search for recordings.
+@export("app_live_clip")
+pub fn app_live_clip(handle: u64, name: [u8], xml: [u8], x: f64, y: f64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if !x.is_finite() || !y.is_finite() || name.len() > 4096 { return false }
+    let text = std.text.from_utf8_slice(name) catch { std.Malformed => return false }
+    s.model.open_live_clip(text, xml, x, y)
+}
+
+fn Model.open_live_clip(mut m: Model, name: str, xml: [u8], x: f64, y: f64) -> bool {
+    m.stale = true
+    m.finish_edit()
+    m.cancel_drag()
+    let set = ableton.read(xml) catch { ableton.Refused { reason } => {
+        m.notice = "$name was not imported: $reason."
+        return false
+    } }
+    if set.tracks.is_empty() { m.notice = "$name was not imported: it has no tracks."; return false }
+    let spot = m.live_spot(x, y)
+    if !set.is_one_track() { spot = .Below }
+    if !(spot is .Below) {
+        if !set.has_clips() { m.notice = "$name was not imported: it has no clip."; return false }
+        set.only_clips()
+    } else {
+        set.for_other_song()
+        set.unpack_racks(session.MAX_TRACKS)
+        add_live_recordings(mut set)
+    }
+    set.on_timeline(if m.on_lanes(x, y) { m.snapped(m.beat_at(x), false) } else { m.marker })
+    let found = [false for _ in set.files]
+    let pending = LiveImport { name: name.clone(), set, found, spot: .Some(spot) }
+    pending.prepare_plugins(m.vst)
+    m.live = .Some(move pending)
+    m.menu = .LiveSet
+    true
+}
+
+// A group, a return and the space below or beside the tracks mean new tracks.
+fn Model.live_spot(mut m: Model, x: f64, y: f64) -> LiveSpot {
+    if m.on_grid_area(x, y) {
+        m.list_grid()
+        if m.beside_cell(x, y) is .Some((row, .Some(track))) && x >= FILES_W + GRID_LEFT && m.takes_clip(track) { return .Cell { row: row ?? 0, track } }
+    } else if m.on_lanes(x, y) && m.track_at(y) is .Some(track) && m.takes_clip(track) {
+        return .Lane { track, start: m.snapped(m.beat_at(x), false) }
+    }
+    .Below
+}
+
+priv fn Model.takes_clip(m: Model, track: u32) -> bool { m.song.track(track) is .Some(t) && t.kind == session.TRACK }
+
+/// The set in the window goes into the open song as tracks, instead of taking its place.
+fn Model.add_live_set(mut m: Model) {
+    let held = std.mem.replace(mut m.live, .None)
+    if move held is .Some(x) {
+        if x.spot.is_none() && x.preset.is_none() {
+            x.set.for_other_song()
+            x.set.on_timeline(0.0)
+            x.spot = .Some(.Below)
+        }
+        m.live = .Some(x)
+    }
+}
+
+/// What the window says about the place.
+fn LiveSpot.words(s: LiveSpot) -> str {
+    match s {
+        .Lane { .. } => "Add this clip to the track. Drop it below the tracks to bring its instrument and effects too."
+        .Cell { .. } => "Add this clip to the launcher. Drop it below the tracks to bring its instrument and effects too."
+        .Below => "Add the tracks below those of this song."
+    }
+}
+
+/// Puts the clip or the tracks into the song as one undo step. False, changing nothing, if there is no room.
+fn place_live_part(mut m: Model, mut x: LiveImport, spot: LiveSpot, ids: [u32]) -> bool {
+    m.finish_edit()
+    m.cancel_drag()
+    if spot is .Below { place_live_tracks(mut m, mut x, ids) } else { place_live_clip(mut m, mut x, spot, ids) }
+}
+
+priv fn place_live_clip(mut m: Model, mut x: LiveImport, spot: LiveSpot, ids: [u32]) -> bool {
+    let all = with_silence(mut m.song, x.set, ids)
+    let (song, report) = live_song(x.name, x.set, all, m.vst, [])
+    m.song.begin()
+    let (track, row): (u32, u32) = match spot {
+        .Lane { track, .. } => (track, 0)
+        .Cell { row, track } => (track, if row != 0 { row } else { m.new_row() ?? 0 })
+        .Below => (0, 0)
+    }
+    let ok = if spot is .Lane { start, .. } { m.put_live_clips(song, track, start) } else { row != 0 && m.song.put_cell_of(song, row, track) is .Some(_) }
+    if ok { m.song.commit() } else {
+        m.song.cancel()
+        for i in 0..all.len() { if ids[i] == 0 && all[i] != 0 { m.song.drop_sample(all[i]) } }
+        return false
+    }
+    choose_track(mut m, track)
+    if spot is .Cell { .. } { m.select_cell(Place { row, track }) }
+    let on = if m.song.track(track) is .Some(t) { t.name.clone() } else { "" }
+    x.report = LiveReport { came: ["The clip “${x.name}” on ${on}."], changed: report.changed.clone(), left_out: report.left_out.clone() }
+    if !song.tracks.is_empty() && !song.tracks[0].lanes.is_empty() { x.report.left_out.push("Envelopes of the clip that would move the volume or pan of the track.") }
+    true
+}
+
+priv fn Model.put_live_clips(mut m: Model, song: session.Arrangement, track: u32, start: f64) -> bool {
+    let made = m.song.put_clips_of(song, track, start)
+    if made.is_empty() { return false }
+    m.picked = made
+    true
+}
+
+priv fn place_live_tracks(mut m: Model, mut x: LiveImport, ids: [u32]) -> bool {
+    // A song of its own takes the set first, since the way in for a friend's tracks checks and counts everything.
+    let own = session.Session.new()
+    own.load(std.bytes.of_str(m.song.save())) catch { session.LoadError { .. } => return false }
+    let all = with_silence(mut own, x.set, ids)
+    let (song, report) = live_song(x.name, x.set, all, m.vst, x.conversions)
+    for t in mut song.tracks { if t.instrument is .Some(d) { t.instrument = .Some(even_zones(d, [id for id in ids if m.song.sample(id) is .Some(s) && s.channels == 1])) } }
+    let fed: Vec<u32> = []
+    for t in song.tracks { if t.kind != session.RETURN { for s in t.sends { fed.push(s.to) } } }
+    let kept = [t.kind != session.RETURN || fed.contains(t.id) for t in song.tracks]
+    let loose = [i for i in 0..song.tracks.len() if song.tracks[i].kind != session.RETURN && song.tracks[i].group == 0]
+    if loose.len() > 1 {
+        // No other id is as high.
+        let id = std.u32.MAX
+        for i in loose { song.tracks[i].group = id }
+        let whole: Vec<session.Track> = [session.Track { id, name: x.name.clone(), colour: song.tracks[0].colour, gain: 1.0, pan: 0.0, mute: false, solo: false, kind: session.GROUP }]
+        whole.append_move(song.tracks.clone())
+        song.tracks = whole
+        let all_kept: Vec<bool> = [true]
+        all_kept.append_move(kept.clone())
+        kept = all_kept
+        for l in mut report.on { l.1 = [k + 1 for k in l.1] }
+    }
+    let bpm = song.bpm
+    if !own.arrange(move song) { return false }
+    own.free_clips(m.song.project().bpm)
+    let tracks = own.project().tracks.view_of()
+    let wanted = [tracks[i].id for i in 0..tracks.len() if kept[i]]
+    let .Some(json) = own.export_tracks(wanted) else { return false }
+    let before = m.song.project().tracks.len()
+    let made = m.song.add_tracks(std.bytes.of_str(json), [(s.id, s.id) for s in m.song.samples() if s.complete()]) catch { session.LoadError { reason } => {
+        m.notice = "${x.name} was not added: $reason."
+        return false
+    } }
+    // Undone tracks may have had the same ids.
+    for id in made { m.heights.remove(id) }
+    for l in mut report.on { l.1 = [k + before for k in l.1] }
+    if bpm != m.song.project().bpm.start() { report.changed.push("Made at ${short_number(bpm, 2)} bpm. Notes and warped clips follow the tempo of this song.") }
+    x.report = move report
+    choose_track(mut m, made[0])
+    m.list_files()
+    m.reveal_row(before)
+    m.clamp_view()
+    m.check_dock()
+    true
+}
+
+// The samples for the sources of the set, with a silent one for each clip whose recording is not there.
+priv fn with_silence(mut s: session.Session, set: ableton.Set, ids: [u32]) -> Vec<u32> {
+    let all = ids.to_vec()
+    for i in 0..all.len() {
+        if all[i] != 0 { continue }
+        let long: f64 = 0.0
+        for t in set.tracks { for c in t.clips { if c.source == i { long = std.f64.max(long, c.offset + c.dur) } } }
+        if !(long > 0.0) || !(long <= LONGEST_SILENT_S) { continue }
+        let frames = std.f64.ceil(long * SILENT_RATE).to_u64() + 1
+        let .Some(id) = s.begin_sample("Missing: ${file_name(set.files[set.sources[i].file].path)}", SILENT_RATE, 1, frames) else { continue }
+        let left = frames
+        while left > 0 {
+            let n = std.num.min(left, SILENT_PART)
+            s.feed_sample(id, Vec.filled<f32>(n, 0.0), [])
+            left -= n
+        }
+        all[i] = id
+    }
+    all
+}

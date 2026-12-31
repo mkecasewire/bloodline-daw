@@ -361,12 +361,13 @@ priv fn drum_menu(mut v: ui.View<Msg>, m: Model, menu: DrumMenu) {
     let .Some((d, x)) = m.open_drums() else { return }
     let names = m.pad_names(x)
     match menu {
-        .Pad { pad, x: left, y: top } => panel(mut v, m, left, top, DRUM_PAD_MENU_W, (5 + folder_kit_count(m, x.id)).to_f64() * ITEM_H) { mut v =>
+        .Pad { pad, x: left, y: top } => panel(mut v, m, left, top, DRUM_PAD_MENU_W, (6 + folder_kit_count(m, x.id)).to_f64() * ITEM_H) { mut v =>
             item(mut v, "rename", "Rename pad", DRUM_PAD_MENU_W, false, Msg.Edit { what: .Pad { id: x.id, pad, home: pad_home(pad) } })
             item(mut v, "copy", "Copy to another pad…", DRUM_PAD_MENU_W, false, Msg.Open { menu: .Drum { menu: .Copy { pad, x: left, y: top } } })
             item(mut v, "swap", "Swap with another pad…", DRUM_PAD_MENU_W, false, Msg.Open { menu: .Drum { menu: .Swap { pad, x: left, y: top } } })
             item(mut v, "clear", "Clear pad", DRUM_PAD_MENU_W, false, Msg.Drum { msg: .Clear { pad } })
             item(mut v, "own", "Own track", DRUM_PAD_MENU_W, false, Msg.SplitDrums { track: d.track, only: .Some(pad) })
+            item(mut v, "sfz", "Save the kit as SFZ…", DRUM_PAD_MENU_W, false, Msg.SaveSfz { msg: .Open })
             folder_kit_items(mut v, m, x.id, pad, DRUM_PAD_MENU_W)
         }
         .Copy { pad, x: left, y: top } => pad_chooser(mut v, m, "Copy ${names[pad.to_u64()]} to", names, pad, left, top, |to| DrumMsg.Copy { from: pad, to })
