@@ -417,9 +417,9 @@ test "a motion around the volume cannot be heard on the silent side" {
     assert silent(l) && silent(r)
 }
 
-test "a fade louder than the track, below silence or on the main track is refused" {
+test "a fade beyond the most a gain can be, below silence or on the main track is refused" {
     let e = open()
-    for x in [1.01f64, -0.01] { assert e.set_plan(faded_track([(3.0, [(0.0, x)])])) != PLAN_OK }
+    for x in [100.01f64, -0.01] { assert e.set_plan(faded_track([(3.0, [(0.0, x)])])) != PLAN_OK }
     let main = faded_track([(3.0, [(0.0, 1.0)])])
     let at = main.len() - 6
     main[at + 1] = 1.0
