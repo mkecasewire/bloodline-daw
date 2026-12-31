@@ -1366,6 +1366,8 @@ app_table_name(h, id: u32, mut out: [u8]) -> u32    name of a recording of the s
 app_hits(h, clip: u32, rows: [f64]) -> bool      rows of seconds in the clip, least sensitivity and fade seconds; see “Cutting at hits”
 app_harmony_request(h, mut out: [u8]) -> u32      JSON bytes needed, 0 while the panel for backing voices is closed
 app_harmony(h, clip: u32, progress: f64, samples: [u32]) -> bool   progress of the voices; see “Backing voices”
+app_swell_request(h, mut out: [u8]) -> u32        JSON bytes needed, 0 while the panel for a swell before clips is closed
+app_swell(h, progress: f64, samples: [u32]) -> bool   progress of the swells; see “A swell before a clip”
 app_idea_request(h, mut out: [u8]) -> u32         JSON bytes needed, 0 while the Ideas panel is closed
 app_idea(h, progress: f64)                       0 to 1 while an idea is made, 1 once it is heard, negative when it has stopped
 app_builtin_request(h, wish: u32, mut out: [u8]) -> u32     JSON bytes needed, 0 when nothing is wanted; wish 0 is the sound to be heard
@@ -1375,6 +1377,7 @@ app_samples(h, json: [u8]) -> bool               news of the person's sample fol
 app_samples_marks(h, mut out: [u8]) -> u32       JSON of the stars and the sounds used last; bytes needed, writes only if `out` is large enough
 app_samples_marks_load(h, json: [u8]) -> bool    takes it back; false and no change if it is damaged
 app_sound_phrase(h, mut out: [f64]) -> u32        the notes for request `236`: track, seconds to wait, then rows of start and length in seconds, pitch, velocity; without a tried sound, the home key of the open Bloodsynth, and 0 for any other
+app_ear_best(h, packed: f64) -> bool             the best results of the ear games, as request 385 sent them; false and no change for another number
 app_sound_marks(h, mut out: [u8]) -> u32         JSON of the favourite sounds of instruments and those used last; bytes needed, writes only if `out` is large enough
 app_sound_marks_load(h, json: [u8]) -> bool      takes it back; false and no change if it is damaged
 app_samples_heard(h, file: u32, bpm: f64, seconds: f64) -> f64    tempo (or 0) and length of a file to be heard; the tempo to play it at, 0 for its own
@@ -1540,6 +1543,7 @@ app_audacity_open(h, packed: bool, name: [u8], data: [u8]) -> bool  preview the 
 app_audacity_needs(h, mut out: [u8]) -> u32      its folder and its recordings as JSON, each a list of pieces for each channel
 app_audacity_found(h, pieces: u32, missing: u32) -> bool  how many pieces of audio there are, and how many cannot be found
 app_audacity_build(h, ids: [u32], lost: [u32]) -> bool  after Import only, one sample id per recording, 0 to skip, and its missing pieces
+app_song_mix(h, json: [u8]) -> bool             on a hidden app with the samples: makes its song a set of them, as `SongMix` in `app/song_mix.blood`; false if they do not fit
 app_live_open(h, name: [u8], xml: [u8]) -> bool  reads an unpacked Live set and asks for its audio; false after a notice that says why not
 app_live_clip(h, name: [u8], xml: [u8], x: f64, y: f64) -> bool  the same for a Live clip, which goes into the open song at this point
 app_live_needs(h, mut out: [u8]) -> u32          JSON of its files, sources and conversions; bytes needed, writes only if `out` is large enough
@@ -1643,7 +1647,7 @@ renders the tracks that need it and makes the ZIP; `reaper/write.blood` writes t
 Recording effects: `8` close the device (0) or open it (1), `9` record from arg
 seconds, `85` use the input at this place in the list, `86` beats of the next count-in (sent before `9`), `87` measure the
 delay from playing a sound to recording it, `190` hear the inputs of `app_input_routes` through their tracks (1) or not (0, as at first and after
-`8`), `191` leave out the effects whose delay is felt (1) or not (0), `193` play the note held in the editor (key × 128 + velocity from 1 to 127) or end it (−1), `331` strum the grip of `app_grip_plan`, `245` play a chord (the first key, plus 128 times the second, plus 128² times the third and so on), `236` play the notes of `app_sound_phrase` from their beginning (1) or stop them (0), `237` keep what `app_sound_marks` writes, `206` remember that the news were seen and open the guide at them (1) or not (0), `220` store what `app_stand_ins` (0) or `app_plugin_tags` (1) writes, `211` get ready what armed tracks record of the song, as `app_input_routes` tells, `212` the take of
+`8`), `191` leave out the effects whose delay is felt (1) or not (0), `193` play the note held in the editor (key × 128 + velocity from 1 to 127) or end it (−1), `331` strum the grip of `app_grip_plan`, `245` play a chord (the first key, plus 128 times the second, plus 128² times the third and so on), `236` play the notes of `app_sound_phrase` from their beginning (1) or stop them (0), `237` keep what `app_sound_marks` writes, `385` keep the best results of the ear games, all in one number, `206` remember that the news were seen and open the guide at them (1) or not (0), `220` store what `app_stand_ins` (0) or `app_plugin_tags` (1) writes, `211` get ready what armed tracks record of the song, as `app_input_routes` tells, `212` the take of
 the next `9` leaves the song alone and begins with its first sound. `2` also ends a recording.
 
 Effect `154` launches cells: the host takes one request with `app_launch`, passes it to the engine and answers with
@@ -1814,6 +1818,12 @@ Request `272` opens the set list. The browser stores the order, transitions and 
 arrangement, then the render worker makes a stereo mix. The stage keeps the current mix and prepares one more.
 It schedules switches on the audio clock and leaves the song in the editor alone.
 
+Request `360` opens the mix of songs into a set (`web/song-mix.js`). Each song is rendered to one sample, as for an album, and a
+hidden app lays the samples out with `app_song_mix(h, json) -> bool` (`app/song_mix.blood`): one clip for each song on two tracks in
+turn, the tempo of the first song through a join and then a ramp to that of the next, a jump of a low shelf on both tracks in the
+middle, and a limiter on Main. The page then either stores that project as a new song, whose stretched audio is made as in any
+other, or renders its plan with no more songs in the engine than sound together.
+
 `web/store.js` keeps every song in the database `bloodline`: its JSON, its history with the links to its audio, and its
 versions. The first song has the keys from before there were several (`current`, `history` and plain version numbers), so
 nothing was moved; the others have their number behind them (`current:2`). `songs` holds the list and which song was
@@ -1892,6 +1902,26 @@ What is deleted, and what never is:
   To replace one, the new song is stored first and only then the old one deleted.
 - Effect `197` opens the panel. `app_backup` gives the app the line about the last backup. The setting `backup` holds
   `{ last, since, remind }`.
+
+## Copies in a folder
+
+`web/folder-copies.js` writes the open song as a `.bloodline` file to a folder that the person chose, a minute after the last change
+and at the latest ten minutes after the first. It needs `showDirectoryPicker` and `move` of a file. Elsewhere `createCopyReminder`
+counts the time of work in `sessionStorage` instead.
+
+- The JSON is taken from the app and the links to the audio with `store.later` at one moment, so another song may open meanwhile. Audio
+  is read when its turn comes, one recording at a time. A recording that begins, or another folder, ends the writing up to
+  the last moment before the file gets its name; it is done again later.
+- The file is written as `bloodline-<random>.part`. When it is closed and as long as it should be, it gets its name with the date. Chrome's
+  `move` replaces a file without asking, so the name is looked up right before.
+- The database `bloodline-folder-copies` has `folder` (`{ id, handle, on }`), `copies` (what was written, with size, time and a CRC-32 of
+  all bytes) and `writing`,
+  the file under way, from which the next copy clears up after a crash. All tabs share it under the lock of the same name.
+- Copies are counted for each folder, song number and name. Only a file from the list that still has its size, about its time (some
+  disks round it to two seconds) and all its bytes is deleted, and only after a newer copy is complete. Copies that lack audio which the browser has lost are counted apart.
+- After a start or another song, `changed` in the list of songs says whether a copy is due.
+- Effect `299`: 0 chooses a folder, 1 asks for it again or tries again, 2 stops and 3 saves a copy.
+  `app_folder_copies(h, state, text) -> bool` fills the preferences: 0 this browser cannot, 1 off, 2 on, 3 needs to be allowed, 4 failed.
 
 ## Earlier versions
 
@@ -2521,7 +2551,7 @@ the same name have the same seed (`drum_seed`), so they are played alike until a
 `app/builtin.blood` lists `sounds.SOUNDS` in the column of the project's files, and `web/builtin.js` has them made by `bl_sound`
 in one worker. Which list shows, the open groups and the key belong to the window and are not saved.
 
-- A request holds `{ id, name, bpm, semitones, stereo, repeats }`. Its text says all that the audio depends on, so the app and
+- A request holds `{ id, name, bpm, semitones, stereo, repeats, place }`. A place repeats in the player but has no tempo. Its text says all that the audio depends on, so the app and
   the host compare texts to see whether the tempo of the song has changed since.
 - Listening goes through `web/preview.js` under a negative id, like an idea. A playing loop is made again for a new tempo or key.
 - Each drop, double click or Enter is a *wish* with its own number and goal: a place on a track, a cell or a slot of a sampler.
@@ -2736,6 +2766,15 @@ the clip and gives it to `listen.wasm`. `times` in the request turns seconds of 
 The page imports a mono recording for each voice and hands over the ids with `app_harmony(clip, 1, samples)`. A negative progress
 means a failure, −2 that there is no single voice. The app drops recordings that are not kept. While they are tried, the song holds
 the tracks in a gesture that is always taken back, as for a new beat.
+
+### A swell before a clip
+
+`app/swell_before.blood` holds "Swell before…" and `web/swell-before.js` its worker. Effect `346` asks for what `app_swell_request`
+describes as JSON, and `347` ends the work. The worker turns the beginning of each clip around, sends it through a room of
+`process.wasm` with `processClip`, and turns around what rings on after it. The page imports a recording for each clip and hands over
+the ids with `app_swell(1, samples)`; a negative progress means a failure. The app places each so that it ends where its clip begins.
+Trying them works as for backing voices. Until the panel closes the recordings are strays (`web/strays.js`), which are left out of every
+saved song; the page then drops those that the song does not use.
 
 ### Web effects on a clip
 
