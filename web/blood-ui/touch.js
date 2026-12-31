@@ -4,7 +4,7 @@
 // or a pen opens the menu. A pen takes hold of whatever it touches, as the mouse does.
 
 /** What the app says about a place (`app_pointer`): what a finger that sets off there does. */
-export const ZONE = { hold: 0, scroll: 1, sideways: 2, upright: 3, press: 4 }
+export const ZONE = { hold: 0, scroll: 1, sideways: 2, upright: 3, press: 4, pad: 5 }
 
 /** Pixels a finger may tremble before it moves something. */
 export const SLOP = 8
@@ -80,7 +80,7 @@ export function gestures(other = () => false) {
     if (state === 'idle') {
       first = { ...e, from: e, still: true }
       speed = { x: 0, y: 0, t: e.t }
-      state = e.zone === ZONE.press ? 'hold' : 'wait'
+      state = e.zone === ZONE.press || e.zone === ZONE.pad ? 'hold' : 'wait'
       return state === 'hold' ? [['down', e.x, e.y]] : []
     }
     if (state === 'wait' || state === 'scroll') {
@@ -153,8 +153,8 @@ export function gestures(other = () => false) {
   }
 
   function time(e) {
-    if (!first?.still || e.t - first.from.t < HOLD_MS || (state !== 'wait' && !(state === 'hold' && first.pen))) return []
-    // Keys and pads are held down to sound.
+    if (!first?.still || e.t - first.from.t < HOLD_MS || (state !== 'wait' && !(state === 'hold' && (first.pen || first.from.zone === ZONE.pad)))) return []
+    // Keys are held down to sound. Pads are too, but have a menu.
     if (first.from.zone === ZONE.press) return []
     const { x, y } = first.from
     return [...giveUp(), ['menu', x, y]]
