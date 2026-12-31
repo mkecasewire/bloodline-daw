@@ -445,9 +445,19 @@ priv fn add_sampler(mut out: LiveDevices, set: ableton.Set, strip: ableton.Strip
     let root = std.f64.clamp(std.f64.round(true_key), 0.0, 127.0)
     let whole = z.playback == .OneShot
     let loops = z.loop_end > z.loop_start && !whole
+    let (from, to, again) = if loops { (stretched_place(map, z.from), stretched_place(map, z.loop_end), stretched_place(map, z.loop_start)) }
+        else { (stretched_place(map, z.from), stretched_place(map, z.to), 0.0f64) }
+    if loops && z.reversed && z.loop_end < z.to {
+        // What lies after the loop is heard first. Backwards our sampler begins at End and repeats the part next to Start, which is
+        // as long as that from Loop start to End.
+        let length = to - again
+        from = again
+        to = stretched_place(map, z.to)
+        again = to - length
+    }
     let values = [
-        root, (root - true_key) * 100.0, stretched_place(map, z.from) / seconds, stretched_place(map, if loops { z.loop_end } else { z.to }) / seconds
-        if loops { 1.0 } else { 0.0 }, if loops { stretched_place(map, z.loop_start) / seconds } else { 0.0 }
+        root, (root - true_key) * 100.0, from / seconds, to / seconds
+        if loops { 1.0 } else { 0.0 }, again / seconds
         if loops { stretched_place(map, z.loop_start + z.loop_fade) - stretched_place(map, z.loop_start) } else { 0.01 }
         z.attack, z.decay, z.sustain, z.release, z.velocity, z.gain / boost
         // The filter. Its resonance grows by 4 octaves of Q up to 1, as in Auto Filter.
