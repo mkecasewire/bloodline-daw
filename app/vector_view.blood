@@ -1,0 +1,69 @@
+/// The square of Four sounds, beside its settings: the wave of each corner, the point between them and the path it can take.
+namespace app;
+
+priv const VECTOR_W: f64 = 348.0
+// The point keeps this far from the edge, so that its square stays whole.
+priv const VECTOR_EDGE: f64 = 10.0
+
+/// The settings of the square: the point, and the points of its path. The columns have the others.
+priv fn in_square(index: u32) -> bool { index <= catalog.VECTOR_UP || index >= catalog.VECTOR_PLACES }
+
+/// Whether a setting of Four sounds changes nothing now.
+priv fn vector_idle(index: u32, p: [f64]) -> bool {
+    let travels = p[catalog.VECTOR_PATH.to_u64()] != 0.0
+    if index <= catalog.VECTOR_UP { return travels }
+    if index == catalog.VECTOR_CHORUS_SPEED { return p[catalog.VECTOR_CHORUS.to_u64()] == 0.0 }
+    if index == catalog.VECTOR_LENGTH || index == catalog.VECTOR_POINTS { return !travels }
+    if index == catalog.VECTOR_SECONDS { return !travels || p[catalog.VECTOR_LENGTH.to_u64()] != 0.0 }
+    index >= catalog.VECTOR_PLACES && (!travels || ((index - catalog.VECTOR_PLACES) / 2).to_f64() >= p[catalog.VECTOR_POINTS.to_u64()])
+}
+
+/// The words for the choices of Four sounds.
+priv fn vector_choices(index: u32) -> Vec<str> {
+    if index == catalog.VECTOR_PATH { return [x.clone() for x in catalog.VECTOR_PATHS] }
+    if index == catalog.VECTOR_LENGTH { return [x.clone() for x in catalog.VECTOR_LENGTHS] }
+    if index >= catalog.VECTOR_WAVE && index < catalog.VECTOR_WAVE + 4 { return [catalog.vector_wave_name(i) for i in 0..catalog.WT_TABLES.len().to_u32()] }
+    []
+}
+
+/// The first of the two settings of each point that shows: the one that is moved by hand, or those of the path.
+fn vector_points(x: session.Device) -> Vec<u32> {
+    if x.params[catalog.VECTOR_PATH.to_u64()] == 0.0 { return [catalog.VECTOR_ACROSS] }
+    [catalog.VECTOR_PLACES + 2 * i for i in 0..x.params[catalog.VECTOR_POINTS.to_u64()].to_u32()]
+}
+
+// The height of the square above its two rows of numbers.
+fn Model.vector_field_h(m: Model) -> f64 { std.f64.min(240.0, m.section_h() - 2.0 * NUMBERED_H - 12.0) }
+
+// Where the point of two settings lies in the square.
+fn Model.vector_spot(m: Model, x: session.Device, first: u32, h: f64) -> (f64, f64) {
+    (VECTOR_EDGE + m.travel_now(x, first) * (VECTOR_W - 2.0 * VECTOR_EDGE), h - VECTOR_EDGE - m.travel_now(x, first + 1) * (h - 2.0 * VECTOR_EDGE))
+}
+
+priv fn draw_vector_square(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let points = vector_points(x)
+    let h = m.vector_field_h()
+    let line = [m.vector_spot(x, i, h) for i in points]
+    line.push(line[0])
+    v.col("square", ui.Box { w: px(VECTOR_W), h: .Fill, gap: 4.0 }) { mut v =>
+        v.stack("field", ui.Box { w: px(VECTOR_W), h: px(h) }) { mut v =>
+            paper(mut v, VECTOR_W, h)
+            for k in 0..4u32 {
+                let name = "${["A", "B", "C", "D"][k.to_u64()]}  ${catalog.vector_wave_name(x.params[(catalog.VECTOR_WAVE + k).to_u64()].to_u32())}"
+                let right = k % 2 == 1
+                write(mut v, name, if right { VECTOR_W / 2.0 } else { 8.0 }, if k < 2 { 5.0 } else { h - 20.0 }, VECTOR_W / 2.0 - 8.0, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, if right { .Right } else { .Left }))
+            }
+            if points.len() > 1 { v.canvas_static("path", ui.Size { w: VECTOR_W.to_f32(), h: h.to_f32() }, |mut c| { join(mut c, line, if x.on { LINK } else { RULE }) }) }
+            // The first one lies on top.
+            for k in 0..points.len() {
+                let i = points.len() - 1 - k
+                picture_handle(mut v, m, x.id, i, line[i].0, line[i].1, .Some(points[i]), .Some(points[i] + 1), VECTOR_W - 2.0 * VECTOR_EDGE, h - 2.0 * VECTOR_EDGE)
+            }
+        }
+        let alone = points[0] == catalog.VECTOR_ACROSS
+        let w = VECTOR_W / std.f64.max(4.0, points.len().to_f64())
+        for up in 0..2u32 { v.row_at("numbers", up.to_u64(), ui.Box { h: px(NUMBERED_H) }) { mut v =>
+            for i in 0..points.len() { readout(mut v, m, x, points[i] + up, if alone { ["Across", "Up"][up.to_u64()] } else { "${["Side", "Up"][up.to_u64()]} ${i + 1}" }, w) }
+        } }
+    }
+}

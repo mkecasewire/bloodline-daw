@@ -120,6 +120,7 @@ last until you copy something else or close the page.
   **Voices** and **Winds and brass** have the same knobs.
 - **Accordion** plays free reeds, including harmonica and melodica. See below.
 - **Bloodsynth** holds 90 calculated instruments in one, from a grand piano to pads. See below.
+- **Four sounds** puts a sound in each corner of a square and lets a point wander between them. See below.
 - **Winds and brass** blows a tube with a **Flute**, a **Reed** or **Brass** lips. **Play winds and brass** below has more.
 - **Chip** has the plain beeps, hisses and quick chords of early computers. **Play chip sounds** below has more.
 - **Granular** turns a recording into a cloud of short grains. It is silent until you choose
@@ -193,6 +194,20 @@ Drums ring on after a short note and fade when you press Stop.
 Sounds from Bloodsynth by The Emonad Foundation: [Bloodsynth](https://github.com/LordEmonad/bloodsynth), under the
 [MIT licence](https://github.com/LordEmonad/bloodsynth/blob/6c83175283f56761b7f226380984cc405a7f770e/LICENSE).
 **Licence** in the panel shows it too, also without the internet.
+
+## Glide between four sounds
+
+Choose **Four sounds** and hold a chord. Drag the light point in the square on the right: in a corner you hear only the sound of that corner,
+and in between a mix that stays equally loud. **Wave A** to **Wave D** choose the corners, from the same waves as the Wavetable.
+**Colour** makes a corner dull or bright, **Tune** shifts it in cents, and **Level** makes it softer.
+
+- Record the movement: turn on **Write** and drag the point while the song plays, or draw automation for **Across** and **Up**.
+- Or let the point travel by itself. Set **Path** to **From each note** to begin anew with every note, or to **Runs through** to follow
+  the song. The square then shows the points of the path; drag them. **Path points** sets how many there are, up to eight.
+- **Path length** is the time for one round. 8 beats are two bars of 4/4. With **Free**, **Path seconds** counts.
+- **Chorus** makes the sound wide. **Cutoff** darkens it, and **Filter envelope** opens the filter with each note.
+
+Try **Slow clouds** for a pad, **Restless eighths** for a rhythm and **Corner bass** for a bass.
 
 ## Play accordion, harmonica and melodica
 

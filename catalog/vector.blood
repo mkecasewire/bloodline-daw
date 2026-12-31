@@ -76,11 +76,11 @@ priv const VECTOR_PARAMS: [Param; 54] = [
     Param { name: "Attack", unit: "s", min: 0.001, max: 10.0, default: 0.3 },
     Param { name: "Decay", unit: "s", min: 0.001, max: 10.0, default: 1.5 },
     Param { name: "Sustain", unit: "", min: 0.0, max: 1.0, default: 0.8 },
-    Param { name: "Release", unit: "s", min: 0.001, max: 10.0, default: 1.2 },
+    Param { name: "Release", unit: "s", min: 0.001, max: 10.0, default: 0.25 },
     Param { name: "Filter attack", unit: "s", min: 0.001, max: 10.0, default: 0.8 },
     Param { name: "Filter decay", unit: "s", min: 0.001, max: 10.0, default: 2.0 },
     Param { name: "Filter sustain", unit: "", min: 0.0, max: 1.0, default: 0.4 },
-    Param { name: "Filter release", unit: "s", min: 0.001, max: 10.0, default: 1.2 },
+    Param { name: "Filter release", unit: "s", min: 0.001, max: 10.0, default: 0.25 },
     Param { name: "Colour A", unit: "", min: 0.0, max: 1.0, default: 0.7 },
     Param { name: "Colour B", unit: "", min: 0.0, max: 1.0, default: 0.7 },
     Param { name: "Colour C", unit: "", min: 0.0, max: 1.0, default: 0.7 },
@@ -136,7 +136,7 @@ priv fn vector_sound(name: str, first: [f64], colours: [f64; 4], tunes: [f64; 4]
 
 priv fn vector_preset(index: u32) -> Preset {
     match index {
-        0 => vector_sound("Four winds", [0.5, 0.5, 0.0, 10.0, 17.0, 6.0,  3600.0, 0.1, 1.0, 0.35, 0.5,  2.0, 5.0, 6.0, 4.0,  0.3, 1.5, 0.8, 1.2,  0.8, 2.0, 0.4, 1.2],
+        0 => vector_sound("Four winds", [0.5, 0.5, 0.0, 10.0, 17.0, 6.0,  3600.0, 0.1, 1.0, 0.35, 0.5,  0.0, 5.0, 6.0, 4.0,  0.3, 1.5, 0.8, 1.2,  0.8, 2.0, 0.4, 1.2],
             [0.7, 0.6, 0.8, 0.8], [0.0, 5.0, -5.0, 3.0], 0.095, [])
         1 => vector_sound("Turning glass", [0.5, 0.5, 7.0, 25.0, 11.0, 19.0,  9000.0, 0.05, 0.5, 0.5, 0.35,  1.0, 0.0, 9.0, 5.0,  0.6, 2.0, 0.7, 2.6,  1.0, 3.0, 0.5, 2.0],
             [0.7, 0.6, 0.5, 0.8], [0.0, 1200.0, -4.0, 6.0], 0.096, [(0.1, 0.9), (0.8, 0.7), (0.3, 0.4), (0.9, 0.1), (0.1, 0.1)])
