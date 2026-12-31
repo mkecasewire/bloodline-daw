@@ -416,7 +416,7 @@ pub fn Model.control_gesture(mut m: Model, op: u32, kind: u32, track_id: u32, va
     if !value.is_finite() { return false }
     if m.end_fill_by_hand(op == 3 && kind == 4) { return true }
     // A change from a controller takes back what is only being tried, or it would be lost or kept with it. Pads and the transport may play it.
-    if op < 3 || op == 5 || (op == 3 && kind != 4 && kind != 5 && kind < 8) { m.end_tries() }
+    if op < 3 || op == 5 || (op == 3 && kind != 4 && kind != 5 && kind < 8) { m.end_similar_by_hand(); m.end_tries() }
     if kind == FADE_KIND && op < 3 { return m.fade_gesture(op, value) }
     if kind == LINK_KIND && op < 3 { return m.link_gesture(op, track_id, value) }
     if op == 0 {

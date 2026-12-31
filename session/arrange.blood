@@ -234,6 +234,9 @@ priv fn place_keys(mut p: Project, old: [u32]) {
         set_key(mut p, i, k, key, before)
         if !keys_fit(p) { set_key(mut p, i, k, 0, false) }
     }
+    let players = [t.id for t in p.tracks if t.kind == TRACK]
+    for t in mut p.tracks { for d in mut t.effects { if d.key == 0 || catalog.takes_notes(d.kind) && !has(players, d.key) { let_go(mut d) } } }
+    for d in mut p.main_effects { if d.key == 0 || catalog.takes_notes(d.kind) && !has(players, d.key) { let_go(mut d) } }
 }
 
 // Gives the motions the new ids of the tracks they follow. If any would go round in a circle, all that follow end.
