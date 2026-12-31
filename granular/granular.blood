@@ -303,6 +303,11 @@ priv fn window(g: Grain) -> f32 {
     if t >= 1.0 { 1.0 } else { t * t * (3.0 - 2.0 * t) }
 }
 
+/// Where a recording is silent, a filter falls to numbers just above nothing, which a processor handles many times slower,
+/// and stays there. This ends it at 0, far below what can be heard.
+@inline
+priv fn settled(x: f32) -> f32 { if x.abs() < 1.0e-20 { 0.0 } else { x } }
+
 @derive(Copy)
 priv struct Source {
     l: [f32]
@@ -361,8 +366,8 @@ priv fn Voice.mix(mut v: Voice, s: Source, ratio: f64) -> Pair {
     l *= scale
     r *= scale
     let alpha = (1.0 / (0.03 * s.rate)).to_f32()
-    v.input_power += alpha * (power * scale - v.input_power)
-    v.mix_power += alpha * (l * l + r * r - v.mix_power)
+    v.input_power = settled(v.input_power + alpha * (power * scale - v.input_power))
+    v.mix_power = settled(v.mix_power + alpha * (l * l + r * r - v.mix_power))
     let boost = std.f32.sqrt(std.f32.clamp(v.input_power / (v.mix_power + 1.0e-12), 1.0, std.num.max(1.0f32, weight)))
     Pair { l: l * boost, r: r * boost }
 }
@@ -394,13 +399,13 @@ priv fn Voice.frame(mut v: Voice, s: Source, p: Values, level: f64, target: u64,
     }
     let x = v.mix(s, ratio)
     if v.more != 0.0 {
-        v.low.l += s.pull * (x.l - v.low.l)
-        v.low.r += s.pull * (x.r - v.low.r)
+        v.low.l = settled(v.low.l + s.pull * (x.l - v.low.l))
+        v.low.r = settled(v.low.r + s.pull * (x.r - v.low.r))
         x.l += v.more * (x.l - v.low.l)
         x.r += v.more * (x.r - v.low.r)
     }
-    v.filtered.l += filter * (x.l - v.filtered.l)
-    v.filtered.r += filter * (x.r - v.filtered.r)
+    v.filtered.l = settled(v.filtered.l + filter * (x.l - v.filtered.l))
+    v.filtered.r = settled(v.filtered.r + filter * (x.r - v.filtered.r))
     v.env.advance(p, s.rate)
     if v.env.level <= 0.0 {
         v.stop()

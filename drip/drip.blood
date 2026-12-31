@@ -36,6 +36,8 @@ pub struct Instrument {
     priv level: f32
     // What makes the chosen sound as loud as the others.
     priv trim: f32 = 1.0
+    // Frames since a wave table was last made ahead.
+    priv since: u64 = 0
 }
 
 /// Create an instrument at 8000 to 192000 Hz.
@@ -264,6 +266,10 @@ pub fn Instrument.follow(mut i: Instrument, bpm: f64, playing: bool, beat: f64) 
     }
 }
 
+/// Makes all wave tables of the chosen sound, up to 48 that take about 5 ms together, so that no note has to. Call it after
+/// loading a sound, not while something plays.
+pub fn Instrument.prepare(mut i: Instrument) { while i.e.tables.fill_ahead(i.e.waves) {} }
+
 /// Whether another block needs rendering.
 pub fn Instrument.active(i: Instrument) -> bool { !i.asleep || i.ahead > 0 }
 
@@ -271,6 +277,7 @@ pub fn Instrument.active(i: Instrument) -> bool { !i.asleep || i.ahead > 0 }
 pub fn Instrument.render(mut i: Instrument, mut left: [f32], mut right: [f32]) -> bool {
     if left.len() != right.len() || left.len() > MAX_BLOCK { return false }
     let goal = i.goal()
+    let made = i.e.tables.made
     let at = 0u64
     while at < left.len() && i.active() {
         if i.ahead == 0 { i.piece() }
@@ -288,6 +295,11 @@ pub fn Instrument.render(mut i: Instrument, mut left: [f32], mut right: [f32]) -
             i.fade -= i.fade_step
             if i.fade <= 0.0 { i.clear() }
         }
+    }
+    i.since += left.len()
+    if i.e.tables.made != made { i.since = 0 } else if i.since >= 128 {
+        i.since = 0
+        let _ = i.e.tables.fill_ahead(i.e.waves)
     }
     true
 }
