@@ -155,43 +155,46 @@ test "Even out the speakers is in command search and goal defaults to -16 LUFS" 
 }
 
 test "speakers who take turns many times keep all their own words at one level, and bleed falls in every turn" {
-    let r = Rig.empty()
-    let audio = sample(mut r.m, "Episode", 120.0)
-    let t1 = r.m.song.add_track("Host") ?? 0
-    let t2 = r.m.song.add_track("Guest") ?? 0
-    let c1 = r.m.song.add_clip(t1, audio, 0.0) ?? 0
-    let c2 = r.m.song.add_clip(t2, audio, 0.0) ?? 0
-    // Turns of 1.5 to 2.4 s with a syllable missing in each. Every microphone hears the other person 20 dB softer.
-    let host: Vec<(u64, f32, f32)> = []
-    let guest: Vec<(u64, f32, f32)> = []
-    let blocks: u64 = 0
-    let turns: Vec<(u64, u64)> = []
-    for k in 0..60u64 {
-        let n = 75 + k * 7 % 46
-        turns.push((blocks, blocks + n))
-        for (len, db) in [(40u64, -20.0f32), (3, -72.0), (n - 43, -20.0)] {
-            if k % 2 == 0 { host.push((len, db, 0.9)); guest.push((len, db - 20.0, 0.8)) } else { guest.push((len, db, 0.9)); host.push((len, db - 20.0, 0.8)) }
+    // With 17 the line has two points more than it may, both needless.
+    for many in [17u64, 60] {
+        let r = Rig.empty()
+        let audio = sample(mut r.m, "Episode", 120.0)
+        let t1 = r.m.song.add_track("Host") ?? 0
+        let t2 = r.m.song.add_track("Guest") ?? 0
+        let c1 = r.m.song.add_clip(t1, audio, 0.0) ?? 0
+        let c2 = r.m.song.add_clip(t2, audio, 0.0) ?? 0
+        // Turns of 1.5 to 2.4 s with a syllable missing in each. Every microphone hears the other person 20 dB softer.
+        let host: Vec<(u64, f32, f32)> = []
+        let guest: Vec<(u64, f32, f32)> = []
+        let blocks: u64 = 0
+        let turns: Vec<(u64, u64)> = []
+        for k in 0..many {
+            let n = 75 + k * 7 % 46
+            turns.push((blocks, blocks + n))
+            for (len, db) in [(40u64, -20.0f32), (3, -72.0), (n - 43, -20.0)] {
+                if k % 2 == 0 { host.push((len, db, 0.9)); guest.push((len, db - 20.0, 0.8)) } else { guest.push((len, db, 0.9)); host.push((len, db - 20.0, 0.8)) }
+            }
+            blocks += n
         }
-        blocks += n
+        let end = blocks.to_f64() * SPK_BLOCK_S
+        assert end < 120.0 && r.m.song.trim_end(c1, end * 2.0) && r.m.song.trim_end(c2, end * 2.0)
+        let (l1, s1) = speakers_blocks(host)
+        let (l2, s2) = speakers_blocks(guest)
+        let before = r.m.song.project().to_owned()
+        speakers_ask(mut r, .Open)
+        assert take_speakers_levels(mut r.m, c1, l1, s1) && take_speakers_levels(mut r.m, c2, l2, s2)
+        speakers_ask(mut r, .Apply)
+        let full = std.f64.pow(10.0, 4.0 / 20.0)
+        for k in 0..turns.len() { for i in turns[k].0 + 3..turns[k].1 - 3 {
+            let at = (i.to_f64() + 0.5) * SPK_BLOCK_S
+            for (t, own) in [(t1, k % 2 == 0), (t2, k % 2 == 1)] {
+                let clips: view Vec<session.Clip> = r.m.song.project().clips
+                let .Some(here) = clips.find_index({ c => c.track == t && c.offset <= at && c.offset + c.dur > at }) else { fail NotFound {} }
+                let x: view session.Clip = clips[here]
+                let drop = 20.0 * std.f64.log10(full / (x.gain * x.level_at(at)))
+                assert if own { std.f64.abs(drop) < 0.5 } else { drop > 8.0 }
+            }
+        } }
+        assert r.m.song.undo() && r.m.song.project() == before
     }
-    let end = blocks.to_f64() * SPK_BLOCK_S
-    assert end < 120.0 && r.m.song.trim_end(c1, end * 2.0) && r.m.song.trim_end(c2, end * 2.0)
-    let (l1, s1) = speakers_blocks(host)
-    let (l2, s2) = speakers_blocks(guest)
-    let before = r.m.song.project().to_owned()
-    speakers_ask(mut r, .Open)
-    assert take_speakers_levels(mut r.m, c1, l1, s1) && take_speakers_levels(mut r.m, c2, l2, s2)
-    speakers_ask(mut r, .Apply)
-    let full = std.f64.pow(10.0, 4.0 / 20.0)
-    for k in 0..turns.len() { for i in turns[k].0 + 3..turns[k].1 - 3 {
-        let at = (i.to_f64() + 0.5) * SPK_BLOCK_S
-        for (t, own) in [(t1, k % 2 == 0), (t2, k % 2 == 1)] {
-            let clips: view Vec<session.Clip> = r.m.song.project().clips
-            let .Some(here) = clips.find_index({ c => c.track == t && c.offset <= at && c.offset + c.dur > at }) else { fail NotFound {} }
-            let x: view session.Clip = clips[here]
-            let drop = 20.0 * std.f64.log10(full / (x.gain * x.level_at(at)))
-            assert if own { std.f64.abs(drop) < 0.5 } else { drop > 8.0 }
-        }
-    } }
-    assert r.m.song.undo() && r.m.song.project() == before
 }

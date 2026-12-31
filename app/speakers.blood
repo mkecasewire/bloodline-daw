@@ -550,9 +550,10 @@ priv fn speakers_progress(mut m: Model, value: f64) {
 // Gives a clip its line, cut where one line is not enough.
 priv fn place_speaker_line(mut song: session.Session, cp: SpeakerClipPlan) -> bool {
     let c = (song.clip(cp.clip_id) ?? return false).to_owned()
+    if cp.line.len() <= session.MAX_LEVEL_POINTS { return song.set_level_line(c.id, cp.line) }
     let line = [(p.at - c.offset, p.level) for p in cp.line]
+    // None if the line fits without its needless points.
     let cuts = line_cuts(line, c.dur)
-    if cuts.is_empty() { return song.set_level_line(c.id, cp.line) }
     let id = c.id
     let from = 0.0f64
     for k in 0..=cuts.len() {
