@@ -333,7 +333,7 @@ The mix comes along too:
 - Equalisers, compressors, noise gates and limiters that the program saved in the standard form of the format. An equaliser with more than
   four bands becomes several. Bloodline's limiter has no gain of its own, and band pass and notch bands are left out.
 
-Other effects and plugins are left out, and the preview says how many. **Save as DAWproject** writes the same things;
+Tracks with notes play our Synth; choose other instruments afterwards. Other effects and plugins are left out, and the preview says how many. **Save as DAWproject** writes the same things;
 curves become short straight lines, and the message at the end counts what was left out.
 
 Audio is read one file at a time so large projects stay within memory. Damaged files are refused without changing the open song. To save a song as `.dawproject` with instrument, frozen, and stretched audio, see [Export](export.md).
