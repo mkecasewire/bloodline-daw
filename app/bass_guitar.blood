@@ -1,0 +1,29 @@
+/// Suggested fingering of the sounding notes, starting from the fifth fret.
+/// The player also knows where the hand was before these notes began.
+namespace app
+
+priv fn bass_guitar_strip(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let down = m.sounding_keys()
+    let five = x.params[catalog.BG_STRINGS.to_u64()] == 1.0
+    let slide = x.params[catalog.BG_OVERLAP.to_u64()] == 1.0
+    let frets: [Option<u32>; 5] = [.None; 5]
+    let occupied = 0u32
+    let (hand, position) = (1u32, 5u32)
+    for key in 23..68u32 {
+        if !down[key.to_u64()] || (!five && key < 28) { continue }
+        let (string, fret) = synth.bg_choose_string(key, five, hand, position, occupied)
+        frets[string.to_u64()] = .Some(fret)
+        if !slide { occupied = occupied | (1u32 << string) }
+        if fret > 0 { hand = string; position = fret }
+    }
+    let names = ["B", "E", "A", "D", "G"]
+    let first = if five { 0u64 } else { 1u64 }
+    v.col("frets", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(8.0) }) { mut v =>
+        line(mut v, "title", "Suggested frets", 11.0, ui.FACE_BOLD, TEXT)
+        for i in first..5u64 {
+            let name = names[i]
+            let fret = if frets[i] is .Some(n) { if n == 0 { "Open" } else { "Fret $n" } } else { "—" }
+            line(mut v, name, "$name     $fret", 11.0, 0, if frets[i].is_some() { LINK } else { DIM_TEXT })
+        }
+    }
+}

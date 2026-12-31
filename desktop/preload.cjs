@@ -2,10 +2,11 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron')
 
 // A name is taken only from here, so that the page cannot reach anything else.
-const ASKS = ['about']
-const EVENTS = []
+const ASKS = ['about', 'checkUpdate', 'downloadUpdate', 'copies', 'backups', 'backupPiece', 'companion', 'opened', 'windowState']
+const EVENTS = ['companion-changed', 'files-waiting', 'prepareClose', 'stayOpen']
 
 contextBridge.exposeInMainWorld('bloodlineDesktop', {
+  system: process.platform,
   /** Resolves to the answer of `answer(name, …)` in main.cjs. */
   ask: (name, ...args) => (ASKS.includes(name) ? ipcRenderer.invoke(name, ...args) : Promise.reject(Error(`Unknown: ${name}`))),
   /** Calls `work` with what the program tells by this name. */
@@ -15,4 +16,5 @@ contextBridge.exposeInMainWorld('bloodlineDesktop', {
   },
   /** Where a file lies that was dropped or chosen, or an empty text. */
   pathOf: (file) => webUtils.getPathForFile(file),
+  updateOnClose: () => ipcRenderer.sendSync('updateOnClose'),
 })

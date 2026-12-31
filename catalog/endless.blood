@@ -1,0 +1,72 @@
+/// Settings of Endless, which lets a sound rise or fall without an end, and sounds to start from.
+namespace catalog
+
+/// What rises or falls: a place in `ENDLESS_KINDS`.
+pub const ENDLESS_KIND: u32 = 0
+/// Up, down or still: a place in `ENDLESS_WAYS`.
+pub const ENDLESS_WAY: u32 = 1
+/// Beats of one turn: a place in `ENDLESS_BEATS`, or 0 for the seconds of `ENDLESS_TIME`.
+pub const ENDLESS_EVERY: u32 = 2
+/// Seconds of one turn.
+pub const ENDLESS_TIME: u32 = 3
+/// How many copies there are.
+pub const ENDLESS_COPIES: u32 = 4
+/// Moves all copies by so many turns.
+pub const ENDLESS_HAND: u32 = 5
+/// Semitones from one copy to the next.
+pub const ENDLESS_APART: u32 = 6
+/// Where the copies of the filter and the phaser are the strongest.
+pub const ENDLESS_MIDDLE: u32 = 7
+/// How narrow the filter and the phaser are.
+pub const ENDLESS_SHARP: u32 = 8
+/// How much of the effect is heard.
+pub const ENDLESS_MIX: u32 = 9
+/// Number of parameters.
+pub const ENDLESS_PARAMS: u32 = 10
+
+/// The kinds in saved order.
+pub const ENDLESS_KINDS: [str; 3] = ["Pitch", "Filter", "Phaser"]
+/// The directions in saved order.
+pub const ENDLESS_WAYS: [str; 3] = ["Up", "Down", "Still"]
+/// Beats of one turn, 0 for seconds.
+pub const ENDLESS_BEATS: [f64; 8] = [0.0, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0]
+/// The most copies.
+pub const ENDLESS_MOST: u64 = 8
+
+priv fn endless_param(index: u32) -> Option<Param> {
+    match index {
+        ENDLESS_KIND => .Some(choice("What moves", 2.0, 0.0))
+        ENDLESS_WAY => .Some(choice("Direction", 2.0, 0.0))
+        ENDLESS_EVERY => .Some(choice("One turn", 7.0, 4.0))
+        ENDLESS_TIME => .Some(knob("Turn time", "s", 0.25, 60.0, 8.0))
+        ENDLESS_COPIES => .Some(Param { name: "Copies", unit: "", min: 3.0, max: 8.0, default: 4.0, whole: true })
+        ENDLESS_HAND => .Some(knob("Move by hand", "turns", -4.0, 4.0, 0.0))
+        ENDLESS_APART => .Some(knob("Apart", "st", 1.0, 12.0, 12.0))
+        ENDLESS_MIDDLE => .Some(knob("Middle", "Hz", 100.0, 8000.0, 900.0))
+        ENDLESS_SHARP => .Some(knob("Sharpness", "%", 0.0, 100.0, 40.0))
+        ENDLESS_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 70.0))
+        _ => .None
+    }
+}
+
+/// The words for the values of a setting. Empty for a slider.
+pub fn endless_choices(index: u32) -> Vec<str> {
+    match index {
+        ENDLESS_KIND => [x.clone() for x in ENDLESS_KINDS]
+        ENDLESS_WAY => [x.clone() for x in ENDLESS_WAYS]
+        ENDLESS_EVERY => [if b == 0.0 { "In seconds" } else if b == 1.0 { "1 beat" } else { "${b.to_u64()} beats" } for b in ENDLESS_BEATS]
+        _ => []
+    }
+}
+
+priv struct EndlessSound { name: str, values: [f64; 10] }
+
+priv const ENDLESS_SOUNDS: [EndlessSound; 6] = [
+    //                                             kind, way, every, time, copies, hand, apart, middle, sharpness, mix
+    EndlessSound { name: "Climb before the drop", values: [0.0, 0.0, 4.0, 8.0, 4.0, 0.0, 12.0, 900.0, 40.0, 70.0] }
+    EndlessSound { name: "Falling for ever", values: [0.0, 1.0, 0.0, 14.0, 4.0, 0.0, 12.0, 900.0, 40.0, 80.0] }
+    EndlessSound { name: "Filter that keeps opening", values: [1.0, 0.0, 5.0, 8.0, 5.0, 0.0, 12.0, 900.0, 45.0, 85.0] }
+    EndlessSound { name: "Phaser that never turns back", values: [2.0, 0.0, 4.0, 8.0, 6.0, 0.0, 10.0, 1000.0, 25.0, 100.0] }
+    EndlessSound { name: "Slow swirl under pads", values: [2.0, 1.0, 0.0, 20.0, 8.0, 0.0, 7.0, 700.0, 10.0, 90.0] }
+    EndlessSound { name: "Turn it by hand", values: [1.0, 2.0, 0.0, 8.0, 4.0, 0.0, 12.0, 800.0, 60.0, 100.0] }
+]

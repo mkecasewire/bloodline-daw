@@ -130,6 +130,8 @@ pub struct Grid {
     pub tracks: Vec<GridTrack> = []
     pub cells: Vec<GridCell> = []
     pub touch: bool = false
+    /// The Command key of a Mac does what Ctrl does elsewhere.
+    pub mac: bool = false
     pub typing: bool = false
     pub details: bool = false
     pub focused: bool = false
@@ -523,7 +525,8 @@ pub fn draw_grid(g: Grid, mut v: ui.View<GridMsg>) {
         let style = v.style(ui.Style { font: ui.Font.sized(0.0, 0), corners: .Sharp,
             bg: clear, hover_bg: clear, pressed_bg: clear })
         v.button_box("cursor", g.label(), .Fill, .Fill, style, GridMsg.Open)
-        v.describe(0, "Arrows move. Ctrl Shift with the arrows chooses several cells. Shift with Up or Down launches the row there. Ctrl D duplicates the row. Enter opens Details. F2 renames. Shift B for All back. Shift F10 opens the menu for Stop grid, Add row, Mute, Solo and Insert stop.")
+        let help = "Arrows move. Ctrl Shift with the arrows chooses several cells. Shift with Up or Down launches the row there. Ctrl D duplicates the row. Enter opens Details. F2 renames. Shift B for All back. Shift F10 opens the menu for Stop grid, Add row, Mute, Solo and Insert stop."
+        v.describe(0, if g.mac { help.replace("Ctrl", "Cmd") } else { help })
         if !g.typing { grid_bindings(mut v) }
         v.on_input(|move e| { grid_input(e) })
     }
@@ -564,6 +567,7 @@ priv fn grid_key(mut g: Grid, key: ui.KeyIn, mods: ui.Mods) {
         else { g.emit(.Escape, p) }
         return
     }
+    if key is .Char { ch: 'v' } && mods.cmd { g.emit(.Paste, p); return }
     if !g.valid(p) {
         if key is .F { n: 10 } | .Char { ch: 63285 } { g.emit(.Menu, p) }
         if key is .Char { ch: 'l' } && !mods.shift && g.tracks.find_index({ t => t.record }) is .Some(col) { g.play(GridPos { row: 0, col }) }
@@ -603,7 +607,6 @@ priv fn grid_key(mut g: Grid, key: ui.KeyIn, mods: ui.Mods) {
         .Char { ch: 'x' } => g.emit(.Stop, p)
         .Char { ch: 'b' } | .Char { ch: 'B' } => g.emit(if mods.shift { .BackAll } else { .Back }, p)
         .Char { ch: 'c' } if mods.cmd => g.emit(.Copy, p)
-        .Char { ch: 'v' } if mods.cmd => g.emit(.Paste, p)
         .Char { ch: 'd' } if mods.cmd => g.emit(.CopyRow, p)
         _ => ()
     }
@@ -690,6 +693,8 @@ priv fn grid_strip(mut v: ui.View<GridMsg>, t: GridTrack, x: f64, bottom: f64) {
     if t.meter > 0.0 {
         grid_block(mut v, x + 5.0, bottom + 38.0, std.f64.round(27.0 * std.f64.min(t.meter, 1.0)), 4.0, rgb(METER_LEVEL))
     }
+    // Where it gets too loud.
+    grid_block(mut v, x + 5.0 + std.f64.round(27.0 * UNITY), bottom + 37.0, 1.0, 6.0, rgb(TEXT))
     grid_face(mut v, x + 34.0, bottom, 34.0, GRID_BOTTOM, "R", if t.armed { .Record } else { .Plain })
     grid_face(mut v, x + 68.0, bottom, 34.0, GRID_BOTTOM, "M", if t.mute { .Muted } else { .Plain })
     grid_face(mut v, x + 102.0, bottom, 34.0, GRID_BOTTOM, "S", if t.solo { .On } else { .Plain })

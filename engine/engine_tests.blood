@@ -111,6 +111,22 @@ test "a clip starts, ends and offsets on the exact frame" {
     }
 }
 
+test "values that are not finite are silent wherever they come in a recording" {
+    // In a long run, in the few frames after it, and in frames that are written again.
+    for (at, bad) in [(3u64, std.f32.NAN), (18, std.f32.INFINITY), (66, -std.f32.INFINITY)] {
+        let e = open()
+        assert e.begin_sample(1, 1, 67)
+        let data = Vec.filled<f32>(67, 0.5)
+        assert e.write_sample(1, 0, 0, data[0..30])
+        data[at] = bad
+        assert e.write_sample(1, 0, 0, data)
+        assert e.set_plan(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 67.0)])) == PLAN_OK
+        assert e.play(0.0)
+        let (l, _) = render(mut e, 80, 64)
+        for i in 0..80u64 { assert l[i] == if i < 67 && i != at { 0.5 } else { 0.0 } }
+    }
+}
+
 test "a clip longer than its sample ends with the sample" {
     let e = open()
     add_constant(mut e, 1, 50, 0.5)

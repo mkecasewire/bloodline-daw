@@ -36,6 +36,16 @@ test "a tremolo and controllers move the level and the place between the sides" 
     assert about(l, 0.2) && about(r, 0.05)
 }
 
+test "a slider moves the level to which the envelope falls, for the next key" {
+    let z = multisample.Zone { amp: multisample.Envelope { decay: 0.05, sustain: 1.0 }, routes: [multisample.Route { source: 1, target: .Sustain, amount: -0.75 }], ..flat(3) }
+    let i = with_zones([z])
+    assert i.note_on(60, 1.0) && about(level_after(mut i, 4000).0, 0.4)
+    assert i.set(SAMPLED_SLIDER, 1.0) && about(level_after(mut i, 4000).0, 0.4)
+    i.note_off(60)
+    let _ = level_after(mut i, 4000)
+    assert i.note_on(60, 1.0) && about(level_after(mut i, 4000).0, 0.1)
+}
+
 test "vibrato, an envelope and the wheel move the pitch by the cents of the file" {
     let z = multisample.Zone { root: 45.0, loop_start: .Some(0), loop_end: .Some(43_200), ..flat(0) }
     // An octave up while the square wave is up.
@@ -91,6 +101,19 @@ test "a cutoff follows the key, the slider and an LFO" {
     assert i.set(SAMPLED_SLIDER, 1.0) && peak(play(mut i, high, 9600)[4800..]) > 0.25
     let up = with_zones([z])
     assert up.note_on(120, 1.0) && peak(play(mut up, high, 9600)[4800..]) > 0.25
+}
+
+test "a slider lifts the resonance of the plain and the steeper low-pass" {
+    let tone = sine(1000.0, 48_000.0, 48_000, 0.1)
+    for kind in [multisample.FilterKind.Low2, .Low4] {
+        let filter: Option<multisample.Filter> = .Some(multisample.Filter { kind, cutoff: 1000.0 })
+        let i = with_zones([multisample.Zone { key_track: 0.0, filter, routes: [multisample.Route { source: 1, target: .Resonance, amount: 12.0412 }], ..flat(0) }])
+        assert i.note_on(60, 1.0)
+        let before = peak(play(mut i, tone, 9600)[4800..])
+        assert i.set(SAMPLED_SLIDER, 1.0)
+        let ratio = peak(play(mut i, tone, 9600)[4800..]) / before
+        assert ratio > 3.9 && ratio < 4.1
+    }
 }
 
 test "a sound on release waits for the key, once, and gets weaker with time" {

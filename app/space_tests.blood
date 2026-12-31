@@ -54,6 +54,14 @@ test "the preferences lead to the space of each song, and only what can be lost 
     assert asked(mut r) == "254:5"
 }
 
+test "review993 the Join hint fits beside the size and button" {
+    let r = Rig.empty()
+    r.s.win.invalidate()
+    let wide: Option<f64> = .None
+    let _ = r.s.step_with(mut r.m, r.t, 0, 0, 0, 0, { _m, mut v => wide = .Some(v.measure_text(JOIN_HINT, ui.Font.sized(11.0, 0)).to_f64()) }, on)
+    assert wide is .Some(w) && w <= 600.0 - 28.0 - 64.0 - 86.0 - 20.0
+}
+
 test "recordings of one length can be joined without a question, and without any there is no such button" {
     let r = Rig.new()
     r.space()

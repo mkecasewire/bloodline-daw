@@ -124,7 +124,7 @@ test "the steps of a pattern are explained and can still be drawn" {
         rest_on(mut r, name)
         assert shown_text(r) == (catalog.explain(catalog.STEP_FX, index) ?? "?")
     }
-    r.move_to(0, 700.0, 10.0)
+    r.move_to(0, 700.0, 1.0)
     assert shown_text(r).is_empty()
     let (x, y, w, h) = r.controls("Step 2 level")[0]
     r.drag(0, (x + w / 2.0, y + h / 2.0), (x + w / 2.0, y + 1.0))
@@ -168,7 +168,7 @@ test "every explanation fits into two lines of a window of 1,024" {
             texts.push(t)
         }
     } } }
-    for t in [Topic.Volume, .MainVolume, .Pan, .Send, .Macro, .Arm, .Mute, .Solo, .Route, .Delay, .SendLevel, .BeforeFader, .AddEffect, .AddGroup, .AddReturn, .ClearSolo, .ShowStrips, .Narrow, .Mixes, .LevelLine, .FollowTempo, .FileTempo, .HalfTempo, .DoubleTempo, .Split, .Duplicate, .Delete, .Takes, .ClipTab, .InstrumentTab, .EffectsTab, .NotesTab, .Page, .PadView, .Pad, .KitPiece, .KitPlace, .Layer, .Operator, .Mover, .Shape, .Band, .Source, .Registration, .Hear, .ChooseFile, .OwnTable, .SaveTable, .EchoShape, .AddEcho, .NoteSteps, .FitPhase, .AddToBranch, .LayerBorder, .SoftBlend, .ByLoudness, .Evenly, .KickCurve, .TailKey, .KeepKick, .Credit, .FootSwitch] {
+    for t in [Topic.Volume, .MainVolume, .Pan, .Send, .Macro, .Arm, .Mute, .Solo, .Route, .Delay, .SendLevel, .BeforeFader, .AddEffect, .AddGroup, .AddReturn, .ClearSolo, .ShowStrips, .Narrow, .Mixes, .LevelLine, .FollowTempo, .FileTempo, .HalfTempo, .DoubleTempo, .Split, .Duplicate, .Delete, .Takes, .ClipTab, .InstrumentTab, .EffectsTab, .NotesTab, .Page, .PadView, .Pad, .KitPiece, .KitPlace, .Layer, .Operator, .Mover, .Shape, .Band, .Source, .Registration, .Hear, .ChooseFile, .OwnTable, .SaveTable, .EchoShape, .AddEcho, .NoteSteps, .FitPhase, .AddToBranch, .LayerBorder, .LayerMix, .EvenOut, .WideBlend, .SoftBlend, .ByLoudness, .Evenly, .KickCurve, .TailKey, .KeepKick, .Credit, .FootSwitch] {
         texts.push(r.m.explanation(t) ?? "")
     }
     // The longest keys that a set or a person may give.
@@ -475,4 +475,16 @@ test "a tab and a handle in a picture are explained to the pointer, the keyboard
     r.m.explain.on = false
     r.redraw()
     assert shown_text(r).is_empty() && !spoken_values(r).contains("nine drawbars")
+}
+
+test "the transport bar explains its buttons even without a panel" {
+    let r = Rig.empty()
+    r.m.explain.on = true
+    r.m.notice = ""
+    r.redraw()
+    for (label, button) in [("Metronome", BarButton.Click), ("Go to position", .Position), ("?", .Keys)] {
+        rest_on(mut r, label)
+        assert shown_text(r) == bar_text_of(button)
+        assert spoken_values(r).contains(bar_text_of(button))
+    }
 }

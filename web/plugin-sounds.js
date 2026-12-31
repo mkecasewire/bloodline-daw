@@ -249,7 +249,7 @@ export function pluginCopies({ store, renders, flac, convert, show, most = MAX_B
       }
     },
     /** `{ files, note }`: the sound for each song, and what to say about the songs that go without. Null to stop. */
-    async backup(tracks, songs, signal) {
+    async backup(tracks, songs, signal, includeAll = false) {
       const files = new Map()
       const full = []
       const broken = []
@@ -275,7 +275,7 @@ export function pluginCopies({ store, renders, flac, convert, show, most = MAX_B
         full.length ? `There is too much plugin audio for one backup. Without it: ${full.join(', ')}.` : '',
         broken.length ? `Plugin audio could not be saved for ${broken.join(', ')}.` : '',
       ].filter(Boolean).join(' ')
-      const include = await ask('Back up all songs', bytes, note)
+      const include = includeAll || await ask('Back up all songs', bytes, note)
       if (include === null) return null
       return include ? { files, note } : { files: new Map(), note: files.size ? '' : note }
     },

@@ -1,0 +1,75 @@
+/// The windows of the Drum machine and of the Drum synth.
+namespace app;
+
+// An app whose first track has this instrument, with its window in front.
+priv fn hit_rig(kind: u32) -> Rig {
+    let r = instrument_rig(kind)
+    let (w, h) = face_size(kind)
+    r.m.face.front = true
+    r.m.w = w
+    r.m.h = h
+    r.s = ui.web.Surface.open<Msg>(w.to_f32(), h.to_f32(), false)
+    r.redraw()
+    r
+}
+
+// Whether a control with each of these names is inside the window.
+priv fn hit_shows(r: Rig, names: [str]) -> bool {
+    names.all({ name => r.controls(name).any({ c => c.0 >= 0.0 && c.1 >= 0.0 && c.0 + c.2 <= r.m.w && c.1 + c.3 <= r.m.h }) })
+}
+
+test "every setting of a drum machine's pad can be reached in its window" {
+    let r = hit_rig(catalog.DRUMS)
+    assert hit_shows(r, ["Pad 1", "Pad 16", "Kick", "Pitch", "Decay", "Low pass", "Level", "Start", "Length", "Pan", "Velocity", "Choose file", "Edit…", "Own track"])
+    r.press_button("Layers")
+    // The choices of the round robin and of cutting off have the same words.
+    assert hit_shows(r, ["Layer 1", "Layer 8", "Choke group", "Soft blend", "From loudness", "Evenly", "8"]) && r.controls("Off").len() == 2 && r.controls("On").len() == 2
+    let text = painted_text(r)
+    for word in ["Kick", "Layers of", "Round robin", "Cutting off"] { assert text.contains(word) }
+    r.press_button("8")
+    assert r.m.song.device(edited(r)) is .Some(d) && d.params[DRUM_PAD_LAYERS_USED.to_u64()] == 8.0 && hit_shows(r, ["Border between layers 7 and 8"])
+    r.press_button("All pads")
+    for pad in 0..16u32 { assert [1u32 for c in spoken_controls(r) if c.0.starts_with("Level of ") && c.0.ends_with(", pad ${pad + 1}")].len() == 1 }
+}
+
+test "a pad in the window plays, louder in its middle, and a knob beside it changes the song" {
+    let r = hit_rig(catalog.DRUMS)
+    let id = edited(r)
+    let loud: Vec<f64> = []
+    for off in [0.0f64, 40.0] {
+        let (x, y, w, h) = r.controls("Pad 6")[0]
+        r.press(0, x + w / 2.0 + off, y + h / 2.0)
+        assert r.m.lit_pads(id_of(r, "A"))[5]
+        r.lift(0, x + w / 2.0 + off, y + h / 2.0)
+        let notes = struck(mut r)
+        assert notes.len() == 2 && notes[1] == -1.0
+        loud.push(notes[0] - 41.0 * 128.0)
+    }
+    assert loud[0] > 120.0 && loud[1] < 80.0 && loud[1] >= 1.0
+    let at = (5 * catalog.PAD_PARAMS + DRUM_PAD_DECAY).to_u64()
+    let before = r.m.song.save()
+    let old = if r.m.song.device(id) is .Some(d) { d.params[at] } else { 0.0 }
+    let (x, y, w, _) = r.control("Decay")
+    r.drag(0, (x + w / 2.0, y + 50.0), (x + w / 2.0, y + 20.0))
+    assert r.m.song.device(id) is .Some(d) && d.params[at] > old
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "every setting of a pad of the drum synth can be reached in its window, and its strip plays it" {
+    let r = hit_rig(catalog.DRUM_SYNTH)
+    let id = edited(r)
+    assert hit_shows(r, ["Fall", "Noise", "Snap", "Drive", "Character", "Pan", "Choke group"]) && hit_shows(r, catalog.DRUM_MODELS)
+    for name in ["Pitch", "Decay", "Tone", "Level"] { for pad in 0..16u32 { assert [1u32 for c in spoken_controls(r) if c.0.starts_with("$name of ") && c.0.ends_with(", pad ${pad + 1}")].len() == 1 } }
+    // Every strip has its colour, and its numbers have room.
+    for (dark, _) in HIT_STRIP_COLOURS {
+        let ink = rgb(dark)
+        assert r.s.shell.core.fb.quads.any({ q => { let c = std.simd.f16x4.to_array(q.fill); c[0] == ink.r.to_f16() && c[1] == ink.g.to_f16() && c[2] == ink.b.to_f16() } })
+    }
+    assert painted_text(r).contains("−9 st")
+    r.click_on(0, "Pad 3")
+    let notes = struck(mut r)
+    assert notes.len() == 2 && notes[0] > 38.0 * 128.0 && notes[0] < 39.0 * 128.0 && r.m.dock is .Some(d) && d.pad == 2
+    r.press_button("Cowbell")
+    assert r.m.song.device(id) is .Some(x) && x.params[(2 * catalog.SYNTH_PAD_PARAMS).to_u64()] == 8.0
+}

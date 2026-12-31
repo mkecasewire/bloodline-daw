@@ -1,0 +1,41 @@
+/// The wave on the screen of the window: a real note of the instrument as it is set, not a drawing of one.
+namespace drip
+
+// Rendered at half the usual rate, which is enough for a picture 330 units wide.
+const WAVE_RATE: f32 = 22050.0
+const WAVE_FRAMES: u64 = 4096
+
+/// Plays the home key of the sound and keeps three turns of its wave, if a setting is another one than at the last call.
+pub fn Front.listen(mut p: Front, values: [f64]) {
+    if values.len() != 22 || p.heard == values { return }
+    for k in 0..22u64 { p.heard[k] = values[k] }
+    let .Some(i) = Instrument.new(WAVE_RATE) else { return }
+    for k in 0..values.len() { let _ = i.set(k.to_u32(), values[k]) }
+    // One plain note without echoes: the picture is of the tone.
+    let _ = i.set(catalog.DRIP_CHORD, 1.0)
+    let _ = i.set(catalog.DRIP_ARPEGGIO, 1.0)
+    let _ = i.set(catalog.DRIP_ECHO, -1.0)
+    let _ = i.set(catalog.DRIP_SPACE, -1.0)
+    let key = home_key(std.f64.clamp(values[0], 0.0, 999.0).to_u32())
+    let _ = i.press(key, key.to_f64(), 0.8, false)
+    let left = [0.0f32; 4096]
+    let right = [0.0f32; 4096]
+    let piece = 0u64
+    while piece < WAVE_FRAMES {
+        if !i.render(mut left[piece..piece + 64], mut right[piece..piece + 64]) { return }
+        piece += 64
+    }
+    let pitch = std.num.clamp(key.to_i32() + std.f64.round(std.f64.clamp(values[catalog.DRIP_OCTAVE.to_u64()], -2.0, 2.0)).to_i32() * 12, 24, 108)
+    let turn = WAVE_RATE / (440.0 * std.f32.exp2((pitch - 69).to_f32() / 12.0))
+    let span = std.f32.min(turn * 3.0, 1200.0)
+    // It begins where the wave rises through the middle, so that it does not jump from one setting to the next.
+    let from = 2048u64
+    for at in 2048..2848u64 { if left[at - 1] < 0.0 && left[at] >= 0.0 { from = at; break } }
+    for k in 0..FRONT_WAVE {
+        let at = k.to_f32() * span / (FRONT_WAVE - 1).to_f32()
+        let whole = at.to_u64()
+        let part = at - whole.to_f32()
+        p.wave[k] = left[from + whole] * (1.0 - part) + left[from + whole + 1] * part
+    }
+    p.waved = true
+}

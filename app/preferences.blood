@@ -54,7 +54,10 @@ pub struct Prefs {
     pub copies: FolderCopies = FolderCopies {}
     /// Whether there are settings from before a file was brought in.
     pub settings_kept: bool = false
+    /// Whether a sound that is far too loud fades out.
+    pub loud_guard: bool = true
     pub companion: Companion = .Looking
+    pub installed_plugins: bool = false
     pub system: System = .Unknown
     /// Whether the browser is Firefox, which keeps some keys for itself.
     pub firefox: bool = false
@@ -67,6 +70,8 @@ pub struct Prefs {
     /// The chosen theme, 3 for the computer's, and the size of the interface in percent.
     pub theme: u32 = 0
     pub size: u32 = 100
+    /// Whether tracks have the second set of colours; see `APART_LIGHT`.
+    pub apart: bool = false
     /// 0 follows the computer, 1 means less motion and 2 allows full motion.
     pub motion: u32 = 0
     pub calm: bool = false
@@ -82,13 +87,14 @@ pub struct Prefs {
 /// What the host says of the copies in a folder: 0 the browser cannot write to one, 1 off, 2 on, 3 the browser has to be asked
 /// again, 4 the last copy failed. `text` has up to two lines.
 pub struct FolderCopies {
+    pub installed: bool = false
     pub state: u32 = 0
     pub text: str = ""
 }
 
-/// The kinds of request 299, in its argument.
+/// Requests for copies (299) and showing a song in its folder (468).
 @derive(Copy, Eq)
-pub enum CopiesAction { Choose, Again, Stop, SaveCopy }
+pub enum CopiesAction { Choose, Again, Stop, SaveCopy, Show { id: u64 } }
 
 priv const FOLDER_COPIES: u32 = 299
 priv const MOST_COPIES_TEXT: u64 = 600
@@ -119,22 +125,35 @@ pub fn draw_preferences(mut v: ui.View<Msg>, m: Model, page: Page) {
         }
         // A container of its own: text is painted before the controls of its container.
         v.stack("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            match page { .Audio => audio_page(mut v, m.prefs), .Second => draw_second_page(mut v, m.second, TEXT_X, W - TEXT_X - 16.0), .Appearance => appearance_page(mut v, m.prefs), .Files => files_page(mut v, m.prefs), .Plugins => plugins_page(mut v, m.prefs), .Controllers => draw_controllers_page(mut v, m, W, TEXT_X, PAGES_W), .Sync => sync_page(mut v, m.sync), .Keyboard => keys_page(mut v, m, preferences_w(m)) }
+            match page { .Audio => {
+                let h = preferences_h(m)
+                audio_page(mut v, m.prefs, m.driver, h)
+                v.stack("driver", ui.Box { w: .Fill, h: .Fill }) { mut v => draw_sound_driver(mut v, m.driver, m.clock.playing, TEXT_X, W - TEXT_X - 16.0, h - GUARD_H) }
+                loud_guard_button(mut v, m.prefs, TEXT_X, h - 38.0)
+            }, .Second => draw_second_page(mut v, m.second, m.driver.running is .Some(_), TEXT_X, W - TEXT_X - 16.0), .Appearance => appearance_page(mut v, m.prefs), .Files => files_page(mut v, m), .Plugins => plugins_page(mut v, m.prefs), .Controllers => draw_controllers_page(mut v, m, W, TEXT_X, PAGES_W), .Sync => sync_page(mut v, m.sync), .Keyboard => keys_page(mut v, m, preferences_w(m)) }
         }
+        if page is .Files { desktop_update_row(mut v, m.desktop_updates, TEXT_X, preferences_h(m) - 78.0) }
         placed(mut v, "close", preferences_w(m) - 96.0, preferences_h(m) - 38.0) { mut v => button(mut v, "press", tr(lang, "prefs.close"), .Plain, 80.0, 24.0, false, Msg.Escape) }
     }
 }
 
+priv const GUARD_H: f64 = 48.0
+
 /// The panel grows with the number of devices, so that all of them are in it.
 pub fn preferences_h(m: Model) -> f64 {
     if m.menu is .Preferences { page: .Keyboard } { return keys_page_h(m) }
+    if m.menu is .Preferences { page: .Audio } { 
+        // The guard for the ears lies below what the driver shows.
+        let guard = if m.driver.names.is_empty() && m.driver.words.is_empty() { 0.0 } else { GUARD_H }
+        return std.f64.max(H, audio_page_h(m.driver, 130.0 + ITEM_H * (m.prefs.names.len() + 1).to_f64()) + guard)
+    }
     if m.menu is .Preferences { page: .Second } { return std.f64.max(H, second_page_h(m)) }
     if m.menu is .Preferences { page: .Appearance } {
         let rows = (all_languages().len() + 1) / 2
         let extra = if rows > 1 { (rows - 1).to_f64() * 30.0 } else { 0.0 }
-        return H + 64.0 + NAMES_OF_NOTES_H + extra
+        return H + 98.0 + NAMES_OF_NOTES_H + extra
     }
-    if m.menu is .Preferences { page: .Files } { return H + if m.prefs.settings_kept { 94.0 } else { 62.0 } }
+    if m.menu is .Preferences { page: .Files } { return H + (if m.unmix.available { 36.0 } else { 0.0 }) + (if m.desktop_updates.version.is_empty() { 0.0 } else { 34.0 }) + if m.prefs.settings_kept { 94.0 } else { 62.0 } }
     std.f64.max(std.f64.max(std.f64.max(H, 130.0 + ITEM_H * (m.prefs.names.len() + 1).to_f64()), controllers_page_h(m)), sync_h(m.sync))
 }
 
@@ -166,22 +185,23 @@ priv fn note(mut v: ui.View<Msg>, text: str, y: f64) {
     write(mut v, text, TEXT_X, y, W - TEXT_X - 16.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
 }
 
-priv fn audio_page(mut v: ui.View<Msg>, p: Prefs) {
+priv fn audio_page(mut v: ui.View<Msg>, p: Prefs, d: SoundDriver, h: f64) {
     let lang = p.lang
     heading(mut v, tr(lang, "prefs.audio.heading"))
-    placed(mut v, "second", W - 136.0, 8.0) { mut v => button(mut v, "press", "Second output…", .Plain, 120.0, 24.0, false, Msg.Preferences { page: .Second }) }
-    match p.outputs {
+    note(mut v, LOUD_GUARD_NOTE, h - 58.0)
+    let down = driver_list_h(d)
+    if d.chosen == 0 { match p.outputs {
         .Fixed => {
-            note(mut v, tr(lang, "prefs.audio.fixed_1"), 38.0)
-            note(mut v, tr(lang, "prefs.audio.fixed_2"), 56.0)
+            note(mut v, tr(lang, "prefs.audio.fixed_1"), 38.0 + down)
+            note(mut v, tr(lang, "prefs.audio.fixed_2"), 56.0 + down)
         }
         .Hidden => {
-            note(mut v, tr(lang, "prefs.audio.hidden_1"), 38.0)
-            note(mut v, tr(lang, "prefs.audio.hidden_2"), 64.0)
-            note(mut v, tr(lang, "prefs.audio.hidden_3"), 82.0)
-            placed(mut v, "allow", TEXT_X, 108.0) { mut v => button(mut v, "press", tr(lang, "prefs.audio.show_devices"), .On, 150.0, 26.0, false, Msg.AllowOutputs) }
+            note(mut v, tr(lang, "prefs.audio.hidden_1"), 38.0 + down)
+            note(mut v, tr(lang, "prefs.audio.hidden_2"), 64.0 + down)
+            note(mut v, tr(lang, "prefs.audio.hidden_3"), 82.0 + down)
+            placed(mut v, "allow", TEXT_X, 108.0 + down) { mut v => button(mut v, "press", tr(lang, "prefs.audio.show_devices"), .On, 150.0, 26.0, false, Msg.AllowOutputs) }
         }
-        .Listed => placed(mut v, "devices", PAGES_W + 4.0, 36.0) { mut v =>
+        .Listed => placed(mut v, "devices", PAGES_W + 4.0, 36.0 + down) { mut v =>
             let w = W - PAGES_W - 20.0
             choice(mut v, "default", tr(lang, "prefs.audio.default_output"), w, p.chosen == 0, FIELD, Msg.UseOutput { place: 0 })
             for i in 0..p.names.len() { v.col_ix(i, ui.Box { h: px(ITEM_H) }) { mut v =>
@@ -189,7 +209,9 @@ priv fn audio_page(mut v: ui.View<Msg>, p: Prefs) {
                 choice(mut v, "device", p.names[i], w, p.chosen == place, FIELD, Msg.UseOutput { place })
             } }
         }
-    }
+    } }
+    // After all texts of the page, or they are not painted.
+    placed(mut v, "second", W - 136.0, 8.0) { mut v => button(mut v, "press", "Second output…", .Plain, 120.0, 24.0, false, Msg.Preferences { page: .Second }) }
 }
 
 priv const THEME_KEYS: [str; 4] = ["prefs.theme.light", "prefs.theme.dark", "prefs.theme.contrast", "prefs.theme.system"]
@@ -212,6 +234,7 @@ priv fn appearance_page(mut v: ui.View<Msg>, p: Prefs) {
     note(mut v, tr(lang, "prefs.appearance.note"), 338.0 + extra)
     write(mut v, "Names of notes", TEXT_X, 362.0 + extra, W - TEXT_X - 16.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
     write(mut v, "Middle C", TEXT_X, 418.0 + extra, 70.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+    write(mut v, "Track colours", TEXT_X, H + NAMES_OF_NOTES_H + 31.0 + extra, 90.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
     placed(mut v, "themes", PAGES_W + 4.0, 36.0) { mut v =>
         for i in 0..THEME_KEYS.len() { v.col_ix(i, ui.Box { h: px(ITEM_H) }) { mut v =>
             choice(mut v, "theme", tr(lang, THEME_KEYS[i]), W - PAGES_W - 20.0, p.own_key.is_empty() && p.theme.to_u64() == i, FIELD, Msg.UseTheme { theme: i.to_u32() })
@@ -237,7 +260,14 @@ priv fn appearance_page(mut v: ui.View<Msg>, p: Prefs) {
             v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, size_label)
         } }
     } }
-    placed(mut v, "motion", TEXT_X, H + 64.0 + NAMES_OF_NOTES_H + extra - 38.0) { mut v => group(mut v, "box") { mut v =>
+    placed(mut v, "tracks", TEXT_X + 100.0, H + NAMES_OF_NOTES_H + 26.0 + extra) { mut v => group(mut v, "box") { mut v =>
+        for (i, name, wide) in [(0u32, "Usual", 70.0f64), (1, "Easy to tell apart", 130.0)] { v.col_ix(i.to_u64(), ui.Box { w: .Hug, h: .Hug }) { mut v =>
+            let on = p.apart == (i == 1)
+            button(mut v, "set", name, if on { .On } else { .Plain }, wide, 24.0, true, Msg.UseTheme { theme: 9 + i })
+            v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Track colours")
+        } }
+    } }
+    placed(mut v, "motion", TEXT_X, H + NAMES_OF_NOTES_H + 98.0 + extra - 38.0) { mut v => group(mut v, "box") { mut v =>
         let names = ["prefs.motion.auto", "prefs.motion.less", "prefs.motion.full"]
         for i in 0..names.len() { v.col_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v =>
             let on = p.motion == i.to_u32()
@@ -280,7 +310,8 @@ priv fn appearance_page(mut v: ui.View<Msg>, p: Prefs) {
     }
 }
 
-priv fn files_page(mut v: ui.View<Msg>, p: Prefs) {
+priv fn files_page(mut v: ui.View<Msg>, m: Model) {
+    let p = m.prefs
     let lang = p.lang
     heading(mut v, tr(lang, "prefs.files.heading"))
     folder_copies_text(mut v, p.copies)
@@ -310,13 +341,14 @@ priv fn files_page(mut v: ui.View<Msg>, p: Prefs) {
     }
     folder_copies_buttons(mut v, p.copies)
     settings_file_buttons(mut v, TEXT_X, 314.0, p.settings_kept)
+    unmix_preferences(mut v, m, TEXT_X)
 }
 
 // Written before the controls of the page, because text after them is not painted.
 priv fn folder_copies_text(mut v: ui.View<Msg>, c: FolderCopies) {
     write(mut v, "Copies in a folder", TEXT_X, 194.0, W - TEXT_X - 16.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
     let text = match c.state {
-        0 => "This browser cannot write to a folder; Chrome and Edge can.\nAfter an hour of work it reminds you to save a copy."
+        0 => "Writing to a folder is unavailable here.\nAfter an hour of work Bloodline reminds you to save a copy."
         1 => "Bloodline can also write the song you work on to a folder,\nas a normal song file, and keep the last three copies of it."
         _ => c.text.clone()
     }
@@ -343,8 +375,18 @@ priv fn folder_copies_buttons(mut v: ui.View<Msg>, c: FolderCopies) {
 
 /// Asks the host for a folder, to allow it again, to stop, or to save a copy.
 pub fn Model.use_folder_copies(mut m: Model, action: CopiesAction) {
+    let number = match action {
+        .Show { id } => {
+            if m.prefs.copies.installed { m.ask(468, id.to_f64()) }
+            return
+        }
+        .Choose => 0.0f64
+        .Again => 1.0
+        .Stop => 2.0
+        .SaveCopy => 3.0
+    }
     m.menu = .Preferences { page: .Files }
-    m.ask(FOLDER_COPIES, match action { .Choose => 0.0, .Again => 1.0, .Stop => 2.0, .SaveCopy => 3.0 })
+    m.ask(FOLDER_COPIES, number)
 }
 
 /// Shows how the copies in a folder are. False, and no change, for an unknown state or too much text.
@@ -353,8 +395,10 @@ pub fn app_folder_copies(handle: u64, state: u32, text: [u8]) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
     let words = try { std.text.from_utf8_slice(text)? } catch { std.Malformed => return false }
-    if state > 4 || words.len() > MOST_COPIES_TEXT || [x.clone() for x in words.split("\n")].len() > 2 { return false }
-    s.model.prefs.copies = FolderCopies { state, text: words.clone() }
+    let installed = state >= 8
+    let mode = if installed { state - 8 } else { state }
+    if mode > 4 || words.len() > MOST_COPIES_TEXT || [x.clone() for x in words.split("\n")].len() > 2 { return false }
+    s.model.prefs.copies = FolderCopies { installed, state: mode, text: words.clone() }
     s.model.stale = true
     true
 }
@@ -365,6 +409,7 @@ priv fn plugins_page(mut v: ui.View<Msg>, p: Prefs) {
     heading(mut v, tr(lang, "prefs.plugins.heading"))
     match p.companion {
         .Looking => note(mut v, tr(lang, "prefs.plugins.looking"), 38.0)
+        .Missing if p.installed_plugins => note(mut v, "Plugins are unavailable because Bloodline could not start the companion.", 38.0)
         .Missing => if companion_ready(p.system) {
             note(mut v, tr(lang, "prefs.plugins.missing_1"), 38.0)
             note(mut v, tr(lang, "prefs.plugins.missing_2"), 56.0)
@@ -414,6 +459,7 @@ priv fn plugins_page(mut v: ui.View<Msg>, p: Prefs) {
                 if shown < p.failed.len() { note(mut v, tr1(lang, "prefs.plugins.and_more", "${p.failed.len() - shown}"), 130.0 + 16.0 * shown.to_f64()) }
             }
             if p.companion is .Ready {
+                placed(mut v, "list", TEXT_X + 188.0, 78.0) { mut v => button(mut v, "press", "Plugin list…", .Plain, 150.0, 24.0, false, Msg.PluginList) }
                 placed(mut v, "scan", TEXT_X, 78.0) { mut v => button(mut v, "press", tr(lang, "prefs.plugins.scan"), .Plain, 180.0, 24.0, false, Msg.ScanPlugins) }
             }
         }
@@ -469,11 +515,14 @@ pub fn Model.set_storage(mut m: Model, used: f64, room: f64, kept: u32) -> bool 
 /// Takes the state of the companion app. `text` holds one failed file on each line or, while a code is asked for, why the
 /// last one was refused. False, and no change, for an unknown state or too much text.
 pub fn Model.set_companion(mut m: Model, state: u32, plugins: u32, text: str) -> bool {
-    let companion: Companion = match state { 0 => .Looking, 1 => .Missing, 2 => .Unpaired, 3 => .Asking, 4 => .Ready, 5 => .Scanning, _ => return false }
+    if state > 13 { return false }
+    let companion: Companion = match state & 7 { 0 => .Looking, 1 => .Missing, 2 => .Unpaired, 3 => .Asking, 4 => .Ready, 5 => .Scanning, _ => return false }
     if text.len() > 100000 { return false }
     let asking = companion is .Asking
     // Every new code starts with an empty field.
     if asking { m.prefs.code = ui.TextField {} }
+    m.prefs.installed_plugins = state & 8 != 0
+    if m.prefs.installed_plugins && companion is .Missing && m.prefs.companion is .Looking { m.notice = "Plugins are unavailable because Bloodline could not start the companion." }
     m.prefs.companion = companion
     m.prefs.plugins = plugins
     m.prefs.refused = if asking { text.clone() } else { "" }
@@ -486,13 +535,14 @@ pub fn Model.set_companion(mut m: Model, state: u32, plugins: u32, text: str) ->
 pub fn Model.set_system(mut m: Model, system: u32) -> bool {
     let kind: System = match system { 0 => .Unknown, 1 => .Windows, 2 => .Mac, 3 => .Linux, _ => return false }
     m.prefs.system = kind
+    m.launch.grid.mac = kind is .Mac
     m.bind_keys()
     m.stale = true
     true
 }
 
 /// Whether there is a built companion for this system.
-pub fn Model.companion_ready(m: Model) -> bool { companion_ready(m.prefs.system) }
+pub fn Model.companion_ready(m: Model) -> bool { !m.prefs.installed_plugins && companion_ready(m.prefs.system) }
 
 /// Whether the companion runs and is paired with this page.
 pub fn Model.companion_here(m: Model) -> bool { m.prefs.companion is .Ready | .Scanning }

@@ -26,78 +26,151 @@ pub struct Played { pub from: f64, pub to: Option<f64> = .None, pub pitch: i32, 
 @derive(Copy)
 pub struct Turned { pub at: f64, pub bend: f64, pub modulation: f64, pub pressure: f64 }
 
-/// Arms an instrument track for notes, or disarms it. It needs no input.
-pub fn Model.arm_keys(mut m: Model, id: u32) {
-    if m.rec.keys == .Some(id) {
-        m.drop_keys()
-        return
-    }
-    m.rec.keys = .Some(id)
-    m.show_recorder()
-    choose_track(mut m, id)
+/// What was played on one track during a take.
+pub struct Hand {
+    pub track: u32
+    /// The keys, the wheels, and the fingers on a keyboard that tells them apart.
+    played: Vec<Played> = []
+    turned: Vec<Turned> = []
+    touched: Vec<Touched> = []
+    /// The keys that erased, and when.
+    erased: Vec<Played> = []
+    /// Keys that are up although their notes go on, by the pedal. They erase nothing.
+    lifted: Vec<i32> = []
 }
 
-/// Lets go of the instrument track. The panel closes unless audio is still armed.
+/// Whether a track is armed for notes.
+pub fn Model.arms_notes(m: Model, id: u32) -> bool { m.rec.keys == .Some(id) || m.rec.more.contains(id) }
+
+/// Whether a track can be armed for notes beside those that are. Without a keyboard of its own there can be only one, as nobody
+/// would play the second.
+fn Model.notes_fit(m: Model, id: u32) -> bool {
+    m.rec.keys is .Some(first) && (m.has_player(id) || m.has_player(first) && m.rec.more.view_of().all({ x => m.has_player(x) }))
+}
+
+/// Arms an instrument track for notes, or disarms it. It needs no input. It takes the place of the one that was armed, unless
+/// somebody else plays one of them.
+pub fn Model.arm_keys(mut m: Model, id: u32) {
+    if m.arms_notes(id) {
+        m.drop_notes_of(id)
+        return
+    }
+    let own = m.has_player(id)
+    if m.rec.keys.is_none() { m.rec.keys = .Some(id) }
+    else if own { m.rec.more.push(id) }
+    else if m.notes_fit(id) {
+        // Whoever has no track of their own plays the first.
+        m.rec.more.push(m.rec.keys ?? 0)
+        m.rec.keys = .Some(id)
+    } else if m.rec.keys is .Some(first) && m.has_player(first) {
+        let kept = [x for x in m.rec.more if m.has_player(x)]
+        kept.push(first)
+        m.rec.more = move kept
+        m.rec.keys = .Some(id)
+    } else { m.rec.keys = .Some(id) }
+    m.show_recorder()
+    // Choosing it would have the others play it too.
+    if !own || m.rec.more.is_empty() { choose_track(mut m, id) }
+}
+
+/// Lets go of all tracks that are armed for notes. The panel closes unless audio is still armed.
 pub fn Model.drop_keys(mut m: Model) {
     m.rec.keys = .None
-    m.rec.played.clear()
-    m.rec.turned.clear()
-    m.rec.touched.clear()
+    m.rec.more.clear()
+    m.rec.hands.clear()
     if m.rec.armed.is_empty() { m.rec.open = false }
 }
 
-/// Disarms a track that has gone or has lost its instrument.
+/// Lets go of one of them.
+pub fn Model.drop_notes_of(mut m: Model, id: u32) {
+    m.rec.more.retain { x => x != id }
+    if m.rec.keys != .Some(id) { return }
+    if m.rec.more.is_empty() { m.drop_keys(); return }
+    let next = m.rec.more[0]
+    m.rec.keys = .Some(next)
+    m.rec.more.retain { x => x != next }
+}
+
+/// Disarms tracks that have gone or have lost their instrument.
 pub fn Model.check_keys(mut m: Model) {
-    if m.rec.keys is .Some(id) && !m.taking() && !(m.song.track(id) is .Some(t) && t.instrument.is_some()) { m.drop_keys() }
+    if m.rec.keys.is_none() || m.taking() { return }
+    let all = m.rec.more.clone()
+    all.push(m.rec.keys ?? 0)
+    for id in all { if !(m.song.track(id) is .Some(t) && t.instrument.is_some()) { m.drop_notes_of(id) } }
+}
+
+// Whoever has no track of their own plays the first of the armed ones: one that nobody else has, or the chosen one.
+fn Model.settle_players(mut m: Model) {
+    let .Some(first) = m.rec.keys else { return }
+    let all = m.rec.more.clone()
+    all.insert(0, first) catch { std.NotFound { .. } => return }
+    let free = [x for x in all if !m.has_player(x)]
+    let from = if free.is_empty() { all.clone() } else { free }
+    let main = if from.contains(m.live_track()) { m.live_track() } else { from[0] }
+    m.rec.keys = .Some(main)
+    m.rec.more = [x for x in all if x != main]
 }
 
 /// Tells the host about the notes of a take that begins.
 pub fn Model.ask_notes(mut m: Model) {
-    m.rec.played.clear()
-    m.rec.turned.clear()
-    m.rec.touched.clear()
+    m.rec.hands = if m.rec.keys is .Some(track) { [Hand { track }] } else { [] }
+    for track in m.rec.more { m.rec.hands.push(Hand { track }) }
     m.clear_erased()
     m.rec.notes = .None
+    m.rec.other_notes.clear()
     if m.rec.keys.is_some() { m.ask(TAKE_NOTES, (if !m.rec.armed.is_empty() { 1.0 } else { 2.0 }) + if m.song.adds_notes() { 2.0 } else { 0.0 }) }
 }
 
 /// The line of the repeats that a beat is meant for.
 fn repeat_line(beat: f64) -> f64 { std.f64.round(beat * REPEAT_GRID) / REPEAT_GRID }
 
+// The place of a track among those whose notes are recorded. 0 stands for the first.
+fn Model.player_at(m: Model, track: u32) -> Option<u64> {
+    if !(m.rec.stage is .CountIn | .Running) || m.rec.hands.is_empty() { return .None }
+    if track == 0 { .Some(0) } else { m.rec.hands.view_of().find_index({ h => h.track == track }) }
+}
+
+/// The tracks whose notes are recorded now, in the song or into a cell.
+fn Model.note_tracks(m: Model) -> Vec<u32> {
+    if m.cell_taking() { return m.cell_take.note_tracks() }
+    if m.rec.stage is .CountIn | .Running { [h.track for h in m.rec.hands] } else { [] }
+}
+
 /// A key went down or up at a second of the take, as the player heard the song. Before its start it is negative. With `repeats`
-/// it is a hit of a held key, which lies on a line of the song.
-pub fn Model.take_note(mut m: Model, at: f64, pitch: u32, velocity: f64, on: bool, repeats: bool = false) -> bool {
-    if m.cell_taking() { return m.cell_note(at, pitch, velocity, on, repeats) }
-    if m.rec.keys.is_none() || !(m.rec.stage is .CountIn | .Running) { return false }
+/// it is a hit of a held key, which lies on a line of the song. `track` says who played it, 0 for the first of those that are recorded.
+pub fn Model.take_note(mut m: Model, at: f64, pitch: u32, velocity: f64, on: bool, repeats: bool = false, track: u32 = 0) -> bool {
+    if m.cell_taking() { return m.cell_note(at, pitch, velocity, on, repeats, track) }
+    let i = m.player_at(track) ?? return false
     if !(at.abs() <= LONGEST_TAKE) || pitch > 127 || !(velocity >= 0.0 && velocity <= 1.0) { return false }
     let key = pitch.to_i32()
-    for p in mut m.rec.played { if p.pitch == key && p.to.is_none() { p.to = .Some(std.f64.max(at, p.from)) } }
+    for p in mut m.rec.hands[i].played { if p.pitch == key && p.to.is_none() { p.to = .Some(std.f64.max(at, p.from)) } }
     m.stale = true
-    if m.erase_key(at, key, on) || !on { return true }
-    if m.rec.played.len() >= MOST_PLAYED { return false }
-    m.rec.played.push(Played { from: at, pitch: key, velocity, repeats })
+    if m.erase_key(i, at, key, on) || !on { return true }
+    if m.rec.hands[i].played.len() >= MOST_PLAYED { return false }
+    m.rec.hands[i].played.push(Played { from: at, pitch: key, velocity, repeats })
     true
 }
 
 /// The wheels moved at a second of the take, bend from −1 to 1, modulation and pressure from 0 to 1. The last position before the
 /// take counts from its start.
-pub fn Model.take_wheels(mut m: Model, at: f64, bend: f64, modulation: f64, pressure: f64) -> bool {
+pub fn Model.take_wheels(mut m: Model, at: f64, bend: f64, modulation: f64, pressure: f64, track: u32 = 0) -> bool {
     if !(at.abs() <= LONGEST_TAKE) || !(bend.abs() <= 1.0) || !(modulation >= 0.0 && modulation <= 1.0) || !(pressure >= 0.0 && pressure <= 1.0) { return false }
-    if m.cell_taking() { return m.cell_wheels(Turned { at, bend, modulation, pressure }) }
-    if m.rec.keys.is_none() || !(m.rec.stage is .CountIn | .Running) || m.rec.turned.len() >= MOST_TURNED { return false }
-    m.rec.turned.push(Turned { at, bend, modulation, pressure })
+    if m.cell_taking() { return m.cell_wheels(Turned { at, bend, modulation, pressure }, track) }
+    let i = m.player_at(track) ?? return false
+    if m.rec.hands[i].turned.len() >= MOST_TURNED { return false }
+    m.rec.hands[i].turned.push(Turned { at, bend, modulation, pressure })
     true
 }
 
 // How the wheels moved from round `first` of the loop on, for a list of notes of `dur` beats.
-priv fn kept_wheels(m: Model, first: u64, pass: f64, dur: f64) -> session.Wheels {
+priv fn kept_wheels(m: Model, h: Hand, first: u64, pass: f64, dur: f64) -> session.Wheels {
     let long = if loop_of(m) is .Some((a, b)) { b - a } else { 0.0 }
     let from = first.to_f64() * long
     let lo = m.take_span().0 - m.rec.from
     let bend: Vec<session.Point> = []
     let modulation: Vec<session.Point> = []
     let pressure: Vec<session.Point> = []
-    for x in m.rec.turned {
+    for x in h.turned {
         let beat = beats_in(m, x.at) - from
         if m.song.between().is_some() {
             // The lead-in of each round is left out: the last position in it holds at the first mark.
@@ -168,23 +241,23 @@ priv fn repeat_spot(m: Model, t: f64) -> (u64, f64) {
 
 /// The notes of the take after `whole` beats, and the clip they make. Each round of the loop up to the last with notes is
 /// a take in it, and the clip plays that one.
-pub fn Model.kept_notes(m: Model, whole: f64) -> session.PlayedNotes { kept_rounds(m, whole, Rounds {}).0 }
+pub fn Model.kept_notes(m: Model, h: Hand, whole: f64) -> session.PlayedNotes { kept_rounds(m, h, whole, Rounds {}).0 }
 
 // What to keep of a take: the curves of the fingers, all rounds even if there are more than a clip can have, and keys that are still down.
 @derive(Copy)
 struct Rounds { bent: bool = false, all: bool = false, held: bool = true }
 
 // The same, and the first round it has.
-priv fn kept_rounds(m: Model, whole: f64, how: Rounds) -> (session.PlayedNotes, u64) {
-    let lines = m.fine_lines()
+priv fn kept_rounds(m: Model, h: Hand, whole: f64, how: Rounds) -> (session.PlayedNotes, u64) {
+    let lines = m.played_lines()
     let step = if m.rec.on_grid { lines.step(m.rec.from) } else { 0.0 }
     let marked = m.song.between().is_some()
     let (lo, hi) = { let (a, b) = m.take_span(); (a - m.rec.from, b - m.rec.from) }
     let last = 0u64
     let xs: Vec<(u64, notes.Note, bool)> = []
-    let keys: Vec<Vec<Touched>> = if how.bent && !m.rec.touched.is_empty() { m.touches() } else { [] }
+    let keys: Vec<Vec<Touched>> = if how.bent && !h.touched.is_empty() { h.touches() } else { [] }
     let curves: Vec<session.NoteCurves> = []
-    for p in m.rec.played {
+    for p in h.played {
         if p.to.is_none() && !how.held { continue }
         let from = beats_in(m, p.from)
         let start = from
@@ -214,7 +287,7 @@ priv fn kept_rounds(m: Model, whole: f64, how: Rounds) -> (session.PlayedNotes, 
     }
     let start = m.rec.from + lo
     let (now, _) = loop_spot(m, whole, whole)
-    let dur = if marked { (if now > 0 { hi } else { std.f64.clamp(whole, lo + 0.25, hi) }) - lo } else if loop_of(m) is .Some((a, b)) && now > 0 { b - a } else { linear_end(m, start + whole) - start }
+    let dur = if marked { (if now > 0 { hi } else { std.f64.clamp(whole, lo + 0.25, hi) }) - lo } else if loop_of(m) is .Some((a, b)) && now > 0 { b - a } else { linear_end(m, h.track, start + whole) - start }
     // Beyond the most takes a clip can have, the first ones go.
     let first = if how.all { 0 } else { std.num.max(last + 1, session.MAX_TAKES.to_u64()) - session.MAX_TAKES.to_u64() }
     let kept: Vec<notes.Note> = []
@@ -234,9 +307,8 @@ priv fn kept_rounds(m: Model, whole: f64, how: Rounds) -> (session.PlayedNotes, 
 }
 
 // A clip ends on a bar line, so that it can be repeated, but it does not reach over the next clip.
-priv fn linear_end(m: Model, stop: f64) -> f64 {
+priv fn linear_end(m: Model, track: u32, stop: f64) -> f64 {
     let end = std.f64.max(m.rec.from + 0.25, m.bars().beat_of(std.f64.ceil(m.bars().bars(stop - 0.000001))))
-    let track = m.rec.keys ?? 0
     for c in m.song.project().clips {
         if c.track == track && c.start >= stop { end = std.f64.min(end, c.start) }
     }
@@ -244,32 +316,41 @@ priv fn linear_end(m: Model, stop: f64) -> f64 {
 }
 
 // What the take makes after `whole` beats: a clip of its own, or notes for those that are there.
-priv fn Model.placed_take(m: Model, whole: f64) -> session.PlayedNotes {
-    if m.song.adds_notes() { return m.added_notes_of(whole, .Keeping) }
-    let (x, first) = kept_rounds(m, whole, Rounds { bent: true })
+priv fn Model.placed_take(m: Model, h: Hand, whole: f64) -> session.PlayedNotes {
+    if m.song.adds_notes() { return m.added_notes_of(h, whole, .Keeping) }
+    let (x, first) = kept_rounds(m, h, whole, Rounds { bent: true })
     let rounds = if x.takes is .Some(t) { t.count.to_f64() } else { 1.0 }
-    x.wheels = kept_wheels(m, first, x.dur, rounds * x.dur)
+    x.wheels = kept_wheels(m, h, first, x.dur, rounds * x.dur)
     x
 }
 
+// Whether a take has nothing for a track.
+priv fn no_notes(x: session.PlayedNotes) -> bool { if x.added is .Some(y) { y.is_empty() } else { x.notes.is_empty() } }
+
 /// Fixes the notes of the take as it ends. Held keys end with it. Stopped during the count-in, there are none.
 pub fn Model.close_notes(mut m: Model) {
-    if m.rec.keys.is_none() { return }
+    if m.rec.keys.is_none() || m.rec.hands.is_empty() { return }
+    m.rec.notes = .Some(session.PlayedNotes { start: 0.0, dur: 0.0, notes: [] })
+    m.rec.other_notes.clear()
     if m.rec.stage is .Running {
-        m.rec.notes = .Some(m.placed_take(elapsed(m)))
-    } else { m.rec.notes = .Some(session.PlayedNotes { start: 0.0, dur: 0.0, notes: [] }) }
-    m.rec.played.clear()
-    m.rec.turned.clear()
-    m.rec.touched.clear()
+        let whole = elapsed(m)
+        m.rec.notes = .Some(m.placed_take(m.rec.hands[0], whole))
+        for i in 1..m.rec.hands.len() { m.rec.other_notes.push((m.rec.hands[i].track, m.placed_take(m.rec.hands[i], whole))) }
+    }
+    m.rec.hands.clear()
     m.clear_erased()
-    if m.rec.stage is .Running && m.rec.armed.is_empty() && m.rec.notes is .Some(x) && (if x.added is .Some(y) { y.is_empty() } else { x.notes.is_empty() }) { m.notice = "No notes were played." }
+    if m.rec.stage is .Running && m.rec.armed.is_empty() && m.rec.notes is .Some(x) && no_notes(x) && m.rec.other_notes.view_of().all({ y => no_notes(y.1) }) { m.notice = "No notes were played." }
 }
 
-/// Draws the notes of the take on their lane. The caller's container covers the lanes.
+/// Draws the notes of the take on their lanes. The caller's container covers the lanes.
 priv fn draw_played(mut v: ui.View<Msg>, m: Model) {
-    let .Some(id) = m.rec.keys else { return }
     if !(m.rec.stage is .Running) { return }
-    if m.song.adds_notes() { draw_added(mut v, m, id); return }
+    for i in 0..m.rec.hands.len() { draw_hand(mut v, m, m.rec.hands[i]) }
+}
+
+priv fn draw_hand(mut v: ui.View<Msg>, m: Model, h: Hand) {
+    let id = h.track
+    if m.song.adds_notes() { draw_added(mut v, m, h); return }
     let whole = elapsed(m)
     let (_, here) = loop_spot(m, whole, whole)
     let (first, last) = m.take_span()
@@ -280,7 +361,7 @@ priv fn draw_played(mut v: ui.View<Msg>, m: Model) {
     let tall = m.height(id) - 1.0
     block(mut v, from, y, to - from, tall, rgb(TAKE))
     block(mut v, from, y, to - from, CLIP_HEAD_H, rgb(RED))
-    let x = m.kept_notes(whole)
+    let x = m.kept_notes(h, whole)
     // The round before stays in view until the first key of this one, up to the playhead.
     let skip = if x.takes is .Some(t) { t.take.to_f64() * t.pass } else { 0.0 }
     x.notes.retain { n => n.start >= skip }
@@ -321,9 +402,7 @@ fn Model.notes_of(mut m: Model, track: u32, from: f64, round: Option<(f64, f64)>
     m.rec.from = from
     m.rec.round = round
     m.rec.stage = .Running
-    m.rec.played.clear()
-    m.rec.turned.clear()
-    m.rec.touched.clear()
+    m.rec.hands = [Hand { track }]
     m.clear_erased()
     let held = Turned { at: 0.0, bend: 0.0, modulation: 0.0, pressure: 0.0 }
     for i in 0..events.len() / 4 {
@@ -339,10 +418,9 @@ fn Model.notes_of(mut m: Model, track: u32, from: f64, round: Option<(f64, f64)>
             let _ = m.take_note(second, (if repeats { a - REPEATED } else { a }).to_u32(), b, what == 1.0, repeats)
         }
     }
-    let x = m.placed_take(beats_in(m, whole))
-    m.rec.played.clear()
-    m.rec.turned.clear()
-    m.rec.touched.clear()
+    let x = m.placed_take(m.rec.hands[0], beats_in(m, whole))
+    m.rec.hands.clear()
+    m.clear_erased()
     m.rec.stage = .Idle
     m.rec.round = .None
     m.rec.keys = before
@@ -392,24 +470,34 @@ pub fn app_rescue_notes(handle: u64, track: u32, at: f64, whole: f64, until: f64
 
 /// A key played during a take; see `Model.take_note`.
 @export("app_take_note")
-pub fn app_take_note(handle: u64, at: f64, pitch: u32, velocity: f64, on: bool) -> bool {
+pub fn app_take_note(handle: u64, at: f64, pitch: u32, velocity: f64, on: bool, track: u32 = 0) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
-    s.model.take_note(at, pitch, velocity, on)
+    s.model.take_note(at, pitch, velocity, on, false, track)
 }
 
 /// A hit of a held key that repeats; see `Model.take_note`.
 @export("app_take_repeat")
-pub fn app_take_repeat(handle: u64, at: f64, pitch: u32, velocity: f64, on: bool) -> bool {
+pub fn app_take_repeat(handle: u64, at: f64, pitch: u32, velocity: f64, on: bool, track: u32 = 0) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
-    s.model.take_note(at, pitch, velocity, on, true)
+    s.model.take_note(at, pitch, velocity, on, true, track)
 }
 
 /// The wheels moved during a take; see `Model.take_wheels`.
 @export("app_take_wheels")
-pub fn app_take_wheels(handle: u64, at: f64, bend: f64, modulation: f64, pressure: f64) -> bool {
+pub fn app_take_wheels(handle: u64, at: f64, bend: f64, modulation: f64, pressure: f64, track: u32 = 0) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
-    s.model.take_wheels(at, bend, modulation, pressure)
+    s.model.take_wheels(at, bend, modulation, pressure, track)
+}
+
+/// Writes the tracks whose notes are recorded now if `out` is long enough. Returns how many there are.
+@export("app_note_tracks")
+pub fn app_note_tracks(handle: u64, mut out: [u32]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let all = s.model.note_tracks()
+    if out.len >= all.len() { for i in 0..all.len() { out[i] = all[i] } }
+    all.len().to_u32()
 }

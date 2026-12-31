@@ -38,7 +38,7 @@ async function computer(t, kept = {}, lists = {}) {
 
 const mine = {
   shortcuts: 'Split clips\tCtrl+Shift+Y\n!set live\n!playing',
-  theme: 'dark', ownTheme: 'bloodline-theme-1:dark:101418:-5:ff8800:334455:60', size: 120, motion: 'less', language: 6, notes: 3,
+  theme: 'dark', ownTheme: 'bloodline-theme-1:dark:101418:-5:ff8800:334455:60', trackColours: 'apart', size: 120, motion: 'less', language: 6, notes: 3,
   notesHeight: 333, instrumentHeight: 222, carryLanes: false, explain: false, panelKeys: false, ruler: 1,
   sounds: JSON.stringify({ stars: [5, 1e15 + 7], used: [3, 1e15 + 7] }),
   pluginTags: { entries: [{ id: 'ABC', tags: 'warm', star: true, hidden: false }], recent: ['ABC'] },
@@ -118,6 +118,13 @@ test('no key of the companion, song, device or port is in the file', async (t) =
     assert.ok(!text.includes(word), word)
   }
   assert.ok(text.includes(LAUNCHPAD))
+})
+
+test('chains of commands go along with the keys and are counted apart', async (t) => {
+  const shortcuts = 'Split clips\tCtrl+Shift+Y\n!chains\n!chain\tTidy\tQuantise\tSplit clips'
+  const found = await readSettings(await save(await computer(t, { ...mine, shortcuts }, lists)))
+  const rows = Object.fromEntries(compare(found.parts, (await computer(t, {}, {})).all()).map((row) => [row.id, row]))
+  assert.equal(rows.keys.comes, '1 command with other keys, 1 chain')
 })
 
 test('a part that is not ticked stays, and what would be replaced is named', async (t) => {

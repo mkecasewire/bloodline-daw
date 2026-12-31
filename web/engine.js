@@ -68,6 +68,34 @@ export class Engine {
     })
   }
 
+  /** Adds a paged sample, silent until pieces are written and marked ready. */
+  beginPaged(id, channels, frames, pieceFrames) {
+    return !!this.x.bl_sample_begin_paged(this.handle, id, channels, frames, pieceFrames)
+  }
+
+  /** Writes one chunk of every channel of a paged sample piece. */
+  writePiece(id, piece, at, parts) {
+    return parts.every((data, channel) => {
+      new Float32Array(this.x.memory.buffer, this.chunkPtr, data.length).set(data)
+      return !!this.x.bl_sample_write_piece(this.handle, id, channel, piece, at, this.chunkPtr, data.length)
+    })
+  }
+
+  /** Marks a written piece of a paged sample as ready to play. */
+  readyPiece(id, piece) {
+    return !!this.x.bl_sample_piece_ready(this.handle, id, piece)
+  }
+
+  /** Whether a clip was silent because a piece was not there. */
+  missed() {
+    return !!this.x.bl_sample_missed(this.handle)
+  }
+
+  /** Drops one piece of a paged sample to free memory. */
+  dropPiece(id, piece) {
+    return !!this.x.bl_sample_drop_piece(this.handle, id, piece)
+  }
+
   /** Gives the next `render` the sound of input `number`. False while no track hears it. See `bl_input`. */
   hear(number, left, right) {
     const { length } = left

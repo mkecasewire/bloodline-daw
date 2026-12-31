@@ -72,3 +72,35 @@ test "the host's list of second outputs is taken whole or not at all" {
     let out = [9u32; 2]
     assert app_second(h, mut out) == 1 && out == [1, 9] && app_second(0, mut out) == 0 && !app_seconds(0, 0, false, [])
 }
+
+test "with a driver the page of the second output speaks of its pairs, and says that a change stops the song" {
+    let r = driver_rig(0, 384)
+    r.m.menu = .Preferences { page: .Second }
+    r.redraw()
+    assert painted_text(r).contains("The driver has no other pair of outputs.")
+    r.m.second.names = ["Outputs 3 and 4: Out 3, Out 4"]
+    r.redraw()
+    assert painted_text(r).contains("A change here stops the song.")
+}
+
+test "the copy of a marked track or group is marked too, with its cells" {
+    let r = Rig.new()
+    let id = r.m.song.project().tracks[0].id
+    let group = r.m.song.add_group("Drums") ?? 0
+    assert r.m.song.set_track_group(id, group)
+    let row = r.m.song.add_row("One") ?? 0
+    let clip = r.m.song.set_cell_notes(row, id, "Beat", 4.0, []) ?? 0
+    r.m.second.chosen = 1
+    r.m.second.marks = [id, clip]
+    assert r.m.marked_text() == "2 listen first"
+    let _ = asked(mut r)
+    mark(mut r, Msg.DuplicateTrack { id: group })
+    assert asked(mut r).contains("302:0") && r.m.second.marks.len() == 4 && r.m.marked_text() == "4 listen first"
+    let copy = r.m.track ?? 0
+    assert copy != group && !r.m.listens_first(copy)
+    assert [t.id for t in r.m.song.project().tracks if t.group == copy && r.m.listens_first(t.id)].len() == 1
+    // Nobody has marked anything here, so nothing is asked.
+    r.m.forget_marks()
+    mark(mut r, Msg.DuplicateTrack { id })
+    assert r.m.second.marks.is_empty()
+}

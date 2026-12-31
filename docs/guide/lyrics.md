@@ -26,12 +26,12 @@ time of a line away. While you type in the field, **T** is a letter, so use the 
 ## The lane under the ruler
 
 The lane shows each line from where it begins to where the next one does. Click a line to go there, drag it to move its
-beginning, and double-click it to change its words. Lines stay on the grid unless you hold **Alt**, and between their neighbours. **Hide**
+beginning, and double-click it to change its words. Lines stay on the [grid](words.md#grid) unless you hold **Alt**, and between their neighbours. **Hide**
 at the left puts the lane away, and the words stay in the song. [Lyrics: Show or hide the lane](app)
 
 While the lane shows, the lines also lie over the picture of a recording that you select, so you can see which word is where.
 
-Lines move along when you insert, remove or repeat time. They stay on their beat when you change the tempo.
+Lines move along when you insert, remove or repeat time. They stay on their [beat](words.md#beat) when you change the [tempo](words.md#tempo).
 
 ## Sing from the screen
 
@@ -42,11 +42,11 @@ during a take, but words and times cannot be changed until you stop. Press **Esc
 
 ## Print the words with the chords
 
-Write the [chords of the song](chords.md), give the lines their times, and click **Sheet…** in the lyrics panel. Each chord stands
+Write the [chords of the song](chords.md), give the lines their times, and click **Sheet…** in the lyrics panel. Each [chord](words.md#chord) stands
 above the syllable that is sung when it begins. [Lyrics: Sheet with words and chords…](app)
 
 - Within a line, Bloodline spreads the time evenly over the letters. If a chord stands a little off, drag it to its letter,
-  or click it and press **←** or **→**. The line then keeps its chords as they are, also when the chord track changes.
+  or click it and press **←** or **→**. The line then keeps its chords as they are, also when the chord [track](words.md#track) changes.
   **Use the song’s chords again** puts them all back.
 - [Named parts](song-parts.md), and lines in brackets such as `[Chorus]`, become headings.
 - **Key** and **Capo** change the chords on paper only. The song keeps sounding as it does. With a capo on fret 2, the sheet shows the
@@ -62,22 +62,23 @@ The chords stand on the sheet at once. They don't go to the chord track.
 
 ## Open and save files
 
-**Import…** opens an `.lrc`, `.srt` or ChordPro file, and you can drop one on the window too. It takes the place of the lyrics in
-the song, and **Undo** brings the old ones back. Karaoke files come in with their notes, as told below. The buttons beside **Save as** make a file. They are also in the **Export…** window.
+**Import…** opens an `.lrc`, `.srt`, `.vtt` or ChordPro file, and you can drop one on the window too. It takes the place of the lyrics in
+the song, and **Undo** brings the old ones back. Karaoke files come in with their notes, as told below. The buttons beside **Save** make a file. They are also in the **Export…** window.
 
 | File | What it is for |
 | --- | --- |
 | **LRC** | Music players that show the words. Lines without a time stay in it, without one. |
 | **SRT** | Subtitles for a video. Only lines with a time are in it. If the song has a [video](files.md), times count from its first picture. |
+| **VTT** | Subtitles for a web page, as WebVTT. Like SRT, but with the times of the words, which many players colour as they are sung. |
 | **Text** | Reading and playing along. The [chords of the song](chords.md) stand above the words, about where they change. |
 
 ## Notes to yourself
 
 “Breath too loud here”, “try a second voice”: write it down where it is to be done.
 
-1. Press **Shift+Enter**. The note belongs to the selected time or clip, or else to the start marker. While the song plays, it belongs
+1. Press **Shift+Enter**. The note belongs to the selected time or [clip](words.md#clip), or else to the start marker. While the song plays, it belongs
    to the moment you hear. [To do: add a note here](app)
-2. Type the note and press **Enter**. It is now chosen in the list, and **Enter** once more plays from two bars before it.
+2. Type the note and press **Enter**. It is now chosen in the list, and **Enter** once more plays from two [bars](words.md#bar) before it.
 
 A small flag above the ruler marks each open note. Click it to open the list. Notes that are still open come first. Tick the
 box of one when it is done, and its flag goes away. Click a note to change its words in
@@ -89,7 +90,7 @@ A template that keeps no clips keeps no notes either.
 
 ## Sing to a karaoke file
 
-A `.kar` file is a MIDI file with the words of the song. Drop it on the window or choose **Import › Import MIDI**. The notes become
+A `.kar` file is a [MIDI](words.md#midi) file with the words of the song. Drop it on the window or choose **Import › Import MIDI**. The notes become
 tracks, and the words become the lyrics, line by line, with their times. Ordinary `.mid` files with words work the same way.
 [Import MIDI](app)
 
@@ -106,11 +107,30 @@ Karaoke files, and `.lrc` files with a time before each word (`<00:12.34>`), hav
 **Large view** and the stage view colour each word when it begins. So do the video with the lyrics, the version to sing to and the
 [page to listen](sharing.md). A line without such times looks the same from beginning to end.
 
-- **LRC** and **Export MIDI** write the times of the words again.
+- **LRC**, **VTT** and **Export MIDI** write the times of the words again.
 - The words move with their line, also when you change the tempo or fit the song to a length.
-- Change a word, and the others keep their times. **No time** takes them all away. You cannot set the time of a single word by hand.
+- Change a word, and the others keep their times. **No time** takes them all away.
+
+## Set the time of each word yourself
+
+Click **Word times…** in the lyrics panel. It shows one line, and the voice below it. [Lyrics: Times of the words…](app)
+
+1. Go to the first line with **←** and **→**, and play the song from a little before it.
+2. Press **T**, or click **Tap**, as each word begins. The first word begins its line, and after the last one the next line follows.
+   **Next word** always says which one it waits for.
+3. If you slip, click **Back a line**. The song goes back to just before the line, and you tap it again. To rest, stop the song. Play
+   it again and go on where you were.
+
+One undo step takes back everything you tapped since you pressed Play.
+
+- **Drag** a word over the waveform to correct it. It never passes the words beside it. You can also click a word and press **←** or
+  **→** to move it by 10 ms. The first word takes the beginning of its line along, and the other words stay.
+- **Guess this line** and **Guess all lines** give you a start: they look where notes begin on the track beside **Voice**. This works
+  best if the voice is alone on that track, and the lines need their times first. It is only a guess, so listen and correct it.
+- In Japanese and Chinese, each character counts as a word.
+- When two singers overlap, the large view shows both lines. It can tell only from the times of the words, or if both lines begin together.
 
 ## Good to know
 
-- `.lrc` and `.srt` files must be in UTF-8, which nearly all programs write, or in Shift-JIS. Others are refused, and nothing changes.
+- `.lrc`, `.srt` and `.vtt` files must be in UTF-8, which nearly all programs write, or in Shift-JIS. Others are refused, and nothing changes.
 - Lyrics are plain text. Bold or colours in a subtitle file show as the signs they are written with.
