@@ -85,6 +85,7 @@ silent until you choose an instrument again.
   **Deep frozen hum**, **Stuttering gate** or **Broken radio**. Drag **Grains** on the picture to where they should come from,
   and the small square beside it to spread them. Short lines show the grains as they play. **Start** and
   **End** bound the part they stay in while **Loop** is on.
+- **Drone** layers tones, breath, rumble and sparks under one held note. See below.
 - **Voices** sings, from a quiet choir to a talking robot. See below.
 - **Transitions** fills a note with a sweep or drum roll.
 
@@ -198,6 +199,20 @@ The Synth, FM synth and Wavetable share some settings. In the Synth they are und
   the song. In Wavetable, use its connections.
 
 Try the presets **Sliding bass**, **Wide saw lead**, **Glass pad** and **Drifting pad**.
+
+## Hold a sound with Drone
+
+Choose **Drone** and hold a low key. Try **Morning fog** for a soft opening or **Gathering storm** for a darker one.
+The sound can take several seconds to rise. Use **Fade in** and **Fade out** to set how slowly it arrives and dies away.
+
+- **Tones** brings in two notes that beat against one another. **Breath** adds moving air.
+  **Rumble** adds an octave below, and **Sparks** brings high, distant sounds in and out.
+  In a chord the lowest note takes most of the rumble and the highest takes most of the sparks.
+- **Wander** sets how much the four layers change while you hold a key. They move at different speeds.
+  **Width** spreads the second voice and the sparks across the speakers.
+- Draw a line of [automation](automation.md) for **Brightness** to bring the upper tones forward, or for
+  **Threat** to pull the voices further out of tune. Choose either one under **Wheel** to play that change
+  with the modulation wheel. Pressure adds vibrato, and the pitch wheel bends the whole sound.
 
 ## Let the Wavetable move
 

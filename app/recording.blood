@@ -284,6 +284,7 @@ pub fn Model.record(mut m: Model) {
     m.rec.stage = .CountIn
     m.rec.from = from
     m.rec.loops = loops
+    m.take_panel.marked.clear()
     m.rec.heard = from
     m.rec.since = m.clock.now
     for a in mut m.rec.armed { a.peak = 0.0; a.wave.clear() }
@@ -361,6 +362,7 @@ pub fn Model.take(mut m: Model, samples: [u32], offset: f64, pass: f64, takes: u
     // Whether each recording found its place.
     let kept = !samples.is_empty() && samples.len() == armed.len() && !samples.any({ x => x == 0 })
         && [id for id in made if m.song.clip(id) is .Some(c) && armed.contains(c.track)].len() == armed.len()
+    m.keep_marks(made)
     m.picked = made
     if kept { m.offer_mic_check(samples, offset) }
     kept

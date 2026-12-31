@@ -28,6 +28,9 @@ Hold **Shift** while you drag for fine steps. With the keyboard, select the poin
 Copying, cutting and moving time keep the bend. If you add a point to a bent line, both parts keep their shape. Lanes for a
 switch or a choice have no handles, because they jump from value to value.
 
+The [level line of a clip](arrangement.md) and the strips for **Pitch bend**, **Modulation** and **Pressure**
+[under the notes](notes.md) bend in the same way.
+
 ## Change the points
 
 | I want to… | Do this |
