@@ -37,13 +37,3 @@ test "changing the key names the track of each switch, and tells the chosen key"
     r.redraw()
     assert !is_chosen_one(r, "Move $name")
 }
-
-test "settings with choices make no stop without a name, and keep their menu for the right button beside the button" {
-    let r = effects_rig()
-    add_named(mut r, "Around the head")
-    r.redraw()
-    assert [x.0.clone() for x in spoken_controls(r) if x.0.trim().is_empty()].is_empty()
-    let (x, y, _, h) = r.control("Off")
-    r.click(RIGHT_BUTTON, x - 12.0, y + h / 2.0)
-    assert r.m.menu is .Control { .. }
-}

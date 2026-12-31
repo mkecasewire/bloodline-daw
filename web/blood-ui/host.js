@@ -384,6 +384,9 @@ export function controlRole(value) {
   const [, kind, now, text, about] = value.split('\u0001')
   return { kind, now, value: text, ...(about && { about }) }
 }
+// Bloodline: areas that only take the pointer, such as the edge that is dragged to make a panel higher, have no name. The
+// keyboard and screen readers would stop at them for nothing.
+export const forKeys = controls => controls.filter(c => c.name || c.role === ROLE.textField)
 // Bloodline: the title of a panel that lies over the page: its first text of 13 pixels or more. Menus have none.
 export const panelTitle = runs => runs.find(r => r.overlay && r.size >= 13 && r.text.trim())?.text ?? ''
 const setAttr = (node, name, value) => {
@@ -1213,7 +1216,7 @@ export async function start(opts = {}) {
       lastFrame = frame
       frame.pointerFocus = lastInputWasPointer
       paint(frame)
-      sync({ ...frame, controls: settled(frame.controls, frame.focus) }, type === ev.down) // Bloodline
+      sync({ ...frame, controls: settled(forKeys(frame.controls), frame.focus) }, type === ev.down) // Bloodline
       // Bloodline: a panel is a group with its title as the name, and is announced when it opens.
       const title = panelTitle(frame.runs)
       if (title !== shownTitle) {

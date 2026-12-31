@@ -1151,11 +1151,6 @@ priv fn large_idle(values: [f64], i: u64) -> bool {
     i % catalog.BAND_PARAMS == catalog.BAND_Q && cut && values[catalog.LARGE_SLOPE + b] != 1.0
 }
 
-// The right button opens the menu of a setting on the element just drawn.
-priv fn setting_menu(mut v: ui.View<Msg>, m: Model, id: u32, index: u32) {
-    v.on_input(|move e| { if e.kind is .Down { button: .Right, .. } { pointer(m, e, .Setting { id, index, strip: false }) } else { .Pass } })
-}
-
 priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, place: u64) {
     let .Some(p) = catalog.param(x.kind, index) else { return }
     let id = x.id
@@ -1198,16 +1193,11 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
                 std.f64.clamp(std.f64.max(least, w - 66.0), 44.0, 102.0)
             }
             write(mut v, name, 0.0, 8.0, w - choice_w - 8.0, 14.0, if waits { OFF_TEXT } else if led || motion.is_some() { LINK } else { TEXT }, ui.Font.sized(11.0, 0))
-            // The right button opens the menu beside the button too, but the keyboard and screen readers only stop at the button.
-            v.rect("beside", ui.Box { w: .Fill, h: .Fill })
-            setting_menu(mut v, m, id, index)
-            v.decorative()
             v.row("choice", ui.Box { w: px(w), h: px(30.0), align: .Center, justify: .End }) { mut v =>
                 if p.max == 1.0 {
                     let on = value != 0.0
                     button(mut v, "press", if on { "On" } else { "Off" }, if on { .On } else { .Plain }, 44.0, 23.0, false, Msg.Device { msg: .Set { index, value: if on { 0.0 } else { 1.0 } } })
                     teach(mut v, m, .Setting { id, index }, if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, p.name)
-                    setting_menu(mut v, m, id, index)
                 } else {
                     let row = place / columns
                     let fields = if x.kind == catalog.EQUALISER || x.kind == catalog.LARGE_EQ { m.w - eq_width(x.kind) - 10.0 } else { FILES_W + 12.0 }
@@ -1217,11 +1207,13 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
                         let chosen = note_choice(x, index, value) ?? choice_text(x.kind, index, value)
                         value_button_with(mut v, "value", if x.kind == catalog.NOTE_RHYTHM { p.name } else { name }, chosen, .Field, choice_w, 21.0, ui.Font.aligned(11.0, 0, .Center), Msg.Open { menu: .Choice { index, x: left, y: top } }) { mut v =>
                             teach(mut v, m, .Setting { id, index }, 0, chosen)
-                            setting_menu(mut v, m, id, index)
                         }
                     }
                 }
             }
+            v.on_input(|move e| {
+                if e.kind is .Down { button: .Right, .. } { pointer(m, e, .Setting { id, index, strip: false }) } else { .Pass }
+            })
             return
         }
         let ink = if idle || waits { OFF_TEXT } else if led || motion.is_some() { LINK } else { TEXT }

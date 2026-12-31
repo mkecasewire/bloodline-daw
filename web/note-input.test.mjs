@@ -1,7 +1,8 @@
 // Tests for web/note-input.js using a fake navigator.requestMIDIAccess, fake AudioContext and real Event dispatch.
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, test } from 'node:test'
-import { controlRole, keyText, panelTitle, readShortcuts, shortcutCode, worksWhileTyping } from './blood-ui/host.js'
+import { controlRole, forKeys, keyText, panelTitle, readShortcuts, shortcutCode, worksWhileTyping } from './blood-ui/host.js'
+import { ROLE } from './blood-ui/abi.js'
 import {
   createNoteInput,
   explainMidiError,
@@ -937,6 +938,11 @@ test('the value of a control can say that it is a slider, a clip or a picture to
   assert.equal(controlRole('\u0001drawn\u0001\u0001\u0001Found by itself').about, 'Found by itself')
   assert.deepEqual(controlRole('Mute Bass'), { value: 'Mute Bass' })
   assert.deepEqual(controlRole(undefined), { value: undefined })
+})
+
+test('Tab does not stop at an area that only takes the pointer', () => {
+  const controls = [{ role: ROLE.button, name: 'Mode' }, { role: ROLE.button, name: '' }, { role: ROLE.textField, name: '' }, { role: ROLE.switch, name: 'Loop' }]
+  assert.deepEqual(forKeys(controls), [controls[0], controls[2], controls[3]])
 })
 
 test('a panel over the page is named after its title, and a menu has none', () => {
