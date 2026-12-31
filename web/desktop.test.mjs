@@ -35,3 +35,29 @@ test('daily checks respect the saved preference and only a manual check reports 
   assert.equal(calls.length, 4)
   assert.match(messages.at(-1), /connection/)
 })
+
+test('a Linux package requiring manual updates offers the release page only on request', async t => {
+  let opened = 0, button
+  const messages = []
+  globalThis.bloodlineDesktop = {
+    async ask(name) {
+      if (name === 'about') return { version: '0.1.0', packaged: true }
+      if (name === 'checkUpdate') return { version: '0.1.1', page: 'deb' }
+      if (name === 'downloadUpdate') { opened++; return { page: 'deb' } }
+      assert.fail(name)
+    },
+  }
+  t.after(() => { delete globalThis.bloodlineDesktop })
+  t.mock.method(globalThis, 'setInterval', () => {})
+  const { desktopUpdates } = await import('./desktop.js?deb')
+  desktopUpdates({
+    settings: new Map(), preferences() {}, withdraw() {}, inform: text => messages.push(text),
+    offer(text, label, act) { button = { text, label, act } },
+  })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(opened, 0)
+  assert.equal(button.label, 'Open release page')
+  await button.act()
+  assert.equal(opened, 1)
+  assert.deepEqual(messages, [])
+})

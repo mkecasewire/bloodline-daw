@@ -11,15 +11,18 @@ export function desktopUpdates({ settings, preferences, offer, withdraw, inform 
     notice = undefined
   }
 
-  async function download(next) {
+  async function download(next, page) {
     if (busy) return
     busy = true
     clear()
-    inform('Downloading Bloodline ' + next + '…')
+    if (!page) inform('Downloading Bloodline ' + next + '…')
     try {
-      await desktop.ask('downloadUpdate', next)
+      const result = await desktop.ask('downloadUpdate', next)
+      if (result?.page === 'readOnly') return inform('Bloodline cannot replace this AppImage here. Save the new one from the release page in a folder you can write to.')
+      if (result?.page) return
       inform('Bloodline ' + next + ' is ready. It will install when you close the program with playback stopped and work saved.')
     } catch {
+      if (page) return inform('Could not open the release page. Check your browser settings.')
       inform('The update could not be downloaded and checked. Look for updates again in Preferences.')
     } finally {
       busy = false
@@ -36,11 +39,12 @@ export function desktopUpdates({ settings, preferences, offer, withdraw, inform 
       clear()
       if (result.version) {
         notice = 'Bloodline ' + result.version + ' is available.'
-        offer(notice, 'Download', () => download(result.version))
+        if (result.page === 'readOnly') notice += ' This AppImage cannot be replaced here.'
+        offer(notice, result.page ? 'Open release page' : 'Download', () => download(result.version, result.page))
       } else if (manual) {
         if (result.ready) inform('Bloodline ' + result.ready + ' is ready to install when you close the program.')
         else if (result.downloading) inform('The update is downloading.')
-        else if (result.unavailable) inform('Updates are available in the installed Windows program.')
+        else if (result.unavailable) inform('Updates are available in the installed program.')
         else inform('You have the latest version of Bloodline.')
       }
     } catch {
@@ -51,6 +55,7 @@ export function desktopUpdates({ settings, preferences, offer, withdraw, inform 
   }
 
   desktop.ask('about').then(about => {
+    if (about.packaged === false) return
     version = about.version
     preferences(version, automatic)
     void check()
