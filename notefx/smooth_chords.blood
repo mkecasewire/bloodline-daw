@@ -136,7 +136,8 @@ priv fn Effect.smooth_thin(e: Effect, new: [f64; 128]) -> [bool; 128] {
 // Lays the new keys of one frame.
 priv fn Effect.smooth_chord(mut e: Effect, new: [f64; 128], now: f64, frame: u64) {
     e.refresh(now)
-    if !(now - e.smooth.chord <= CHORD_SPREAD + NEAR) { e.smooth_next(now) }
+    // Once every key is up, a quick repeat needs fresh voice slots even inside the spread.
+    if !(now - e.smooth.chord <= CHORD_SPREAD + NEAR) || !(e.down.any { d => d }) { e.smooth_next(now) }
     for p in 0..KEYS { if new[p] >= 0.0 { e.down[p] = true; e.strength[p] = new[p] } }
     let plays = e.smooth_thin(new)
     let .Some(lowest) = plays[..].find_index({ x => x }) else { return }
