@@ -28,7 +28,8 @@ test "the button sets the best loop and then the next one, each as one undo step
     let before = r.m.song.save()
     let id = sampler_of(r).id
     r.press_button("Find loop")
-    assert asked(mut r) == "265:$id" && r.m.song.save() == before
+    // Opening the panel asks for other things.
+    assert asked(mut r).contains("265:$id") && r.m.song.save() == before
     // A second press while the host listens changes nothing.
     r.press_button("Find loop")
     assert asked(mut r) == ""

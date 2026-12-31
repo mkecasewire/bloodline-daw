@@ -1,0 +1,27 @@
+namespace app;
+
+test "reference songs switch from the panel and keyboard without changing the project" {
+    let r = Rig.new()
+    let before = r.m.song.save()
+    r.run("Reference songs")
+    assert r.m.menu is .References
+    r.click_on(0, "Add songs…")
+    let data = "{\"names\":[\"First\",\"Second\"],\"chosen\":0,\"hearing\":false,\"bar\":false,\"band\":0,\"looped\":false,\"marks\":\"\",\"note\":\"\"}"
+    assert r.m.show_references(std.bytes.of_str(data))
+    assert !r.m.show_references(std.bytes.of_str(data.replace("chosen\":0", "chosen\":2")))
+    r.redraw()
+    r.click_on(0, "2. Second")
+    r.click_on(0, "Bass")
+    r.key(0, 113.0)
+    assert r.m.menu is .References
+    r.click_on(0, "Close")
+    r.key(0, 113.0)
+    assert [e.1 for e in r.m.effects if e.0 == 259] == [0.0, 1.0, 21.0, 11.0, 2.0, 2.0]
+    r.m.references.bar = true
+    r.m.place(session.beats_to_seconds(3.0, r.m.bpm()), true)
+    let wait = session.beats_to_seconds(4.0, r.m.bpm()) - r.m.position()
+    assert reference_switch_arg(r.m) == 1000.0 + std.f64.round(wait * 1000.0)
+    r.m.on_reference(.Match)
+    assert r.m.menu is .Match && r.m.effects[r.m.effects.len() - 1] == (259, 7.0)
+    assert r.m.song.save() == before
+}

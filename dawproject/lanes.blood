@@ -1,0 +1,291 @@
+/// Automation and built-in effects of a DAWproject. Everything here is in the units named, whatever a file uses.
+namespace dawproject
+
+/// `Lane.target` of a channel's volume. Its values are linear.
+pub const LANE_VOLUME: u32 = 0
+/// `Lane.target` of a channel's pan, from −1 to 1.
+pub const LANE_PAN: u32 = 1
+/// `Lane.target` of a channel's mute, 1 for silence.
+pub const LANE_MUTE: u32 = 2
+/// `Lane.target` of the level of a send, linear. `index` is its place in the track.
+pub const LANE_SEND: u32 = 3
+/// `Lane.target` of a setting of an effect. `index` is the place of the effect in the track.
+pub const LANE_DEVICE: u32 = 4
+
+/// `Device.kind` of an equaliser.
+pub const EQUALISER: u32 = 0
+/// `Device.kind` of a compressor.
+pub const COMPRESSOR: u32 = 1
+/// `Device.kind` of a noise gate.
+pub const NOISE_GATE: u32 = 2
+/// `Device.kind` of a limiter.
+pub const LIMITER: u32 = 3
+
+/// Setting: 1 while the effect works.
+pub const SET_ON: u32 = 0
+/// Setting: threshold in dB.
+pub const SET_THRESHOLD: u32 = 1
+/// Setting: ratio, as in 4 to 1.
+pub const SET_RATIO: u32 = 2
+/// Setting: attack in seconds.
+pub const SET_ATTACK: u32 = 3
+/// Setting: release in seconds.
+pub const SET_RELEASE: u32 = 4
+/// Setting: gain in front of the effect in dB.
+pub const SET_INPUT: u32 = 5
+/// Setting: gain behind the effect in dB.
+pub const SET_OUTPUT: u32 = 6
+/// Setting: the most that a gate turns down, in dB, 0 or less.
+pub const SET_RANGE: u32 = 7
+/// Setting: 1 for automatic makeup gain.
+pub const SET_MAKEUP: u32 = 8
+/// The settings of band `b` of an equaliser begin at `SET_BAND + b * BAND_SETTINGS`: on, frequency in Hz, gain in dB and Q.
+pub const SET_BAND: u32 = 16
+/// Settings of one band.
+pub const BAND_SETTINGS: u32 = 4
+
+/// The names of band shapes, by `Device.shapes`.
+pub const SHAPES: [str; 7] = ["highPass", "lowPass", "bandPass", "highShelf", "lowShelf", "bell", "notch"]
+
+priv const KINDS: [str; 4] = ["Equalizer", "Compressor", "NoiseGate", "Limiter"]
+priv const MAX_BANDS: u64 = 64
+priv const MAX_LANES: u64 = 2048
+priv const LEAST_DB: f64 = -120.0
+
+/// A value at a beat. The line to the next point is straight, or level with `hold`.
+@derive(Copy, Eq, Show)
+pub struct Point {
+    pub beat: f64
+    pub value: f64
+    pub hold: bool = false
+}
+
+/// The course of one control of a track.
+@derive(Eq, Show)
+pub struct Lane {
+    pub target: u32
+    pub index: u64 = 0
+    /// One of the `SET_` numbers for `LANE_DEVICE`.
+    pub setting: u32 = 0
+    /// The lines of this level are straight in dB instead of in its linear value.
+    pub decibel: bool = false
+    pub points: Vec<Point> = []
+}
+
+/// One of the effects that the format describes.
+@derive(Eq, Show)
+pub struct Device {
+    pub kind: u32
+    pub name: str = ""
+    pub on: bool = true
+    /// The settings that are given, by their `SET_` numbers.
+    pub values: Vec<(u32, f64)> = []
+    /// The shape of each band of an equaliser, a place in `SHAPES`.
+    pub shapes: Vec<u32> = []
+}
+
+/// The value of a setting. `.None` if it is not given.
+pub fn Device.value(d: Device, setting: u32) -> Option<f64> {
+    for (s, v) in d.values { if s == setting { return .Some(v) } }
+    .None
+}
+
+// What the id of a parameter stands for, and the unit it is in unless its lane says otherwise.
+@derive(Copy)
+priv struct Param { track: u64, target: u32, index: u64, setting: u32 }
+priv struct Known { param: Param, unit: str, min: str, max: str }
+
+// The settings of a kind and their elements, in the order that the format demands.
+priv fn settings_of(kind: u32) -> Vec<(str, u32)> {
+    if kind == COMPRESSOR {
+        [("Attack", SET_ATTACK), ("AutoMakeup", SET_MAKEUP), ("InputGain", SET_INPUT), ("OutputGain", SET_OUTPUT), ("Ratio", SET_RATIO), ("Release", SET_RELEASE), ("Threshold", SET_THRESHOLD)]
+    } else if kind == NOISE_GATE {
+        [("Attack", SET_ATTACK), ("Range", SET_RANGE), ("Ratio", SET_RATIO), ("Release", SET_RELEASE), ("Threshold", SET_THRESHOLD)]
+    } else if kind == LIMITER {
+        [("Attack", SET_ATTACK), ("InputGain", SET_INPUT), ("OutputGain", SET_OUTPUT), ("Release", SET_RELEASE), ("Threshold", SET_THRESHOLD)]
+    } else {
+        [("InputGain", SET_INPUT), ("OutputGain", SET_OUTPUT)]
+    }
+}
+
+priv const BAND_ELEMENTS: [str; 4] = ["Enabled", "Freq", "Gain", "Q"]
+
+// What a setting counts in, with bands reduced to the first one.
+priv fn plain_setting(setting: u32) -> u32 { if setting >= SET_BAND { SET_BAND + (setting - SET_BAND) % BAND_SETTINGS } else { setting } }
+
+priv fn is_switch(setting: u32) -> bool {
+    let s = plain_setting(setting)
+    s == SET_ON || s == SET_MAKEUP || s == SET_BAND
+}
+
+priv fn setting_unit(setting: u32) -> str {
+    let s = plain_setting(setting)
+    if s == SET_RATIO { "percent" } else if s == SET_ATTACK || s == SET_RELEASE { "seconds" }
+    else if s == SET_BAND + 1 { "hertz" } else if s == SET_BAND + 3 { "linear" } else { "decibel" }
+}
+
+// The value of a setting in our unit.
+priv fn setting_value(setting: u32, value: f64, unit: str) -> f64 {
+    let s = plain_setting(setting)
+    let v = if s == SET_RATIO {
+        // The format counts how much of what is over the threshold is taken away.
+        if unit == "percent" || unit == "normalized" {
+            let part = std.f64.clamp(if unit == "percent" { value / 100.0 } else { value }, 0.0, 0.999)
+            1.0 / (1.0 - part)
+        } else { value }
+    } else if s == SET_BAND + 1 && unit == "semitones" {
+        440.0 * std.f64.pow(2.0, (std.f64.clamp(value, -100.0, 300.0) - 69.0) / 12.0)
+    } else if setting_unit(setting) == "decibel" && (unit == "linear" || unit == "normalized" || unit == "percent") && value >= 0.0 {
+        let gain = if unit == "percent" { value / 100.0 } else { value }
+        if gain > 0.000001 { 20.0 * std.f64.log10(gain) } else { LEAST_DB }
+    } else { value }
+    std.f64.clamp(v, -1000.0, 1000000.0)
+}
+
+// The same value as it is written.
+priv fn written_value(setting: u32, value: f64) -> f64 {
+    if setting == SET_RATIO { 100.0 * (1.0 - 1.0 / std.f64.max(1.0, value)) } else { value }
+}
+
+priv fn learn(mut r: Reader, node: u32, param: Param) fails { Refused } {
+    let id = r.doc.attr(node, "id")?
+    if id.is_empty() { return }
+    let unit = r.doc.attr(node, "unit")?
+    let min = r.doc.attr(node, "min")?
+    let max = r.doc.attr(node, "max")?
+    r.params.insert(id, Known { param, unit, min, max })
+}
+
+priv fn read_setting(mut r: Reader, node: u32, param: Param, mut d: Device) fails { Refused } {
+    if node == 0 { return }
+    learn(mut r, node, param)?
+    let text = r.doc.attr(node, "value")?
+    let value: Option<f64> = if is_switch(param.setting) { if text == "true" { .Some(1.0) } else if text == "false" { .Some(0.0) } else { .None } }
+        else if parse_num(text) is .Some(v) { .Some(setting_value(param.setting, v, r.doc.attr(node, "unit")?)) } else { .None }
+    let .Some(v) = value else { return }
+    if param.setting == SET_ON { d.on = v != 0.0 } else { d.values.push((param.setting, v)) }
+}
+
+// Reads the effects that the format describes; all others are counted as left out.
+priv fn read_devices(mut r: Reader, devices: u32, track: u64) fails { Refused } {
+    let n = r.doc.first(devices)
+    while n != 0 {
+        let name = r.doc.name(n)
+        if KINDS.find_index({ x => x == name }) is .Some(kind) {
+            let d = Device { kind: kind.to_u32(), name: r.doc.attr(n, "name")? }
+            if d.name.is_empty() { d.name = r.doc.attr(n, "deviceName")? }
+            let at = Param { track, target: LANE_DEVICE, index: r.project.tracks[track].devices.len(), setting: SET_ON }
+            read_setting(mut r, r.doc.child(n, "Enabled"), at, mut d)?
+            for (element, setting) in settings_of(d.kind) { read_setting(mut r, r.doc.child(n, element), Param { setting, ..at }, mut d)? }
+            if d.kind == EQUALISER {
+                for b in r.doc.all(n, "Band") {
+                    let shape = r.doc.attr(b, "type")?
+                    let .Some(k) = SHAPES.find_index({ x => x == shape }) else { r.other_count += 1; continue }
+                    if d.shapes.len() >= MAX_BANDS { r.other_count += 1; continue }
+                    let first = SET_BAND + d.shapes.len().to_u32() * BAND_SETTINGS
+                    for i in 0..BAND_ELEMENTS.len() {
+                        read_setting(mut r, r.doc.child(b, BAND_ELEMENTS[i]), Param { setting: first + i.to_u32(), ..at }, mut d)?
+                    }
+                    d.shapes.push(k.to_u32())
+                }
+            }
+            r.project.tracks[track].devices.push(d)
+        } else { r.plugin_count += 1 }
+        n = r.doc.next(n)
+    }
+}
+
+priv fn read_lane(mut r: Reader, node: u32, inherited_unit: str) fails { Refused } {
+    let target = r.doc.child(node, "Target")
+    let id = r.doc.attr(target, "parameter")?
+    let .Some(known) = r.params.get_cloned(id) else { r.automation_count += 1; return }
+    let param = known.param
+    let track = param.track
+    for l in r.project.tracks[track].lanes {
+        if l.target == param.target && l.index == param.index && l.setting == param.setting { r.automation_count += 1; return }
+    }
+    if r.lane_count >= MAX_LANES { r.automation_count += 1; return }
+    r.lane_count += 1
+    let own = r.doc.attr(node, "unit")?
+    let unit = if own.is_empty() { known.unit.clone() } else { own }
+    let times = r.doc.attr(node, "timeUnit")?
+    if times.is_empty() { times = inherited_unit.clone() }
+    let switch = param.target == LANE_MUTE || param.target == LANE_DEVICE && is_switch(param.setting)
+    let points: Vec<Point> = []
+    let c = r.doc.first(node)
+    while c != 0 {
+        let n = c
+        c = r.doc.next(c)
+        if n == target { continue }
+        let .Some(t) = parse_num(r.doc.attr(n, "time")?) else { continue }
+        let text = r.doc.attr(n, "value")?
+        let number: Option<f64> = if text == "true" { .Some(1.0) } else if text == "false" { .Some(0.0) } else { parse_num(text) }
+        let .Some(v) = number else { continue }
+        let value = if switch { if v >= 0.5 { 1.0 } else { 0.0 } }
+            else if param.target == LANE_PAN { pan_to_signed(v, unit, known.min, known.max) }
+            else if param.target == LANE_DEVICE { setting_value(param.setting, v, unit) }
+            else { clamp_gain(unit_to_linear(v, unit)) }
+        let beat = std.f64.max(0.0, if times == "seconds" { seconds_to_beats_at(r.project.bpm, t) } else { t })
+        points.push(Point { beat, value, hold: switch || r.doc.attr(n, "interpolation")? != "linear" })
+    }
+    if points.is_empty() { return }
+    points.sort_by { a, b => if a.beat < b.beat { .Less } else if a.beat > b.beat { .Greater } else { .Equal } }
+    let decibel = unit == "decibel" && (param.target == LANE_VOLUME || param.target == LANE_SEND)
+    r.project.tracks[track].lanes.push(Lane { target: param.target, index: param.index, setting: param.setting, decibel, points })
+}
+
+// The id of what a lane moves.
+priv fn param_id(track: u64, l: Lane) -> str {
+    if l.target == LANE_VOLUME { "vol_$track" } else if l.target == LANE_PAN { "pan_$track" } else if l.target == LANE_MUTE { "mute_$track" }
+    else if l.target == LANE_SEND { "send_${track}_${l.index}" } else { "fx_${track}_${l.index}_${l.setting}" }
+}
+
+priv fn write_setting(mut out: str, name: str, setting: u32, value: f64, id: str, indent: str) {
+    if is_switch(setting) { out.push("$indent<$name id=\"$id\" value=\"${value >= 0.5}\"/>\n") }
+    else { out.push("$indent<$name id=\"$id\" unit=\"${setting_unit(setting)}\" value=\"${written_value(setting, value)}\"/>\n") }
+}
+
+priv fn write_devices(mut out: str, t: Track, track: u64, indent: str) {
+    if t.devices.is_empty() { return }
+    out.push("$indent<Devices>\n")
+    let deep = "$indent    "
+    for i in 0..t.devices.len() {
+        let d = t.devices[i]
+        if d.kind.to_u64() >= KINDS.len() { continue }
+        let element = KINDS[d.kind.to_u64()]
+        let name = escape_xml(if d.name.is_empty() { element } else { d.name })
+        let id = "fx_${track}_$i"
+        out.push("$indent  <$element deviceName=\"$name\" deviceRole=\"audioFX\" loaded=\"true\">\n")
+        write_setting(mut out, "Enabled", SET_ON, if d.on { 1.0 } else { 0.0 }, "${id}_$SET_ON", deep)
+        for b in 0..d.shapes.len() {
+            if d.shapes[b].to_u64() >= SHAPES.len() { continue }
+            let first = SET_BAND + b.to_u32() * BAND_SETTINGS
+            out.push("$deep<Band type=\"${SHAPES[d.shapes[b].to_u64()]}\" order=\"$b\">\n")
+            // The switch comes last in a band.
+            for k in [1u32, 2, 3, 0] {
+                if d.value(first + k) is .Some(v) { write_setting(mut out, BAND_ELEMENTS[k.to_u64()], first + k, v, "${id}_${first + k}", "$deep  ") }
+            }
+            out.push("$deep</Band>\n")
+        }
+        for (name, setting) in settings_of(d.kind) {
+            if d.value(setting) is .Some(v) { write_setting(mut out, name, setting, v, "${id}_$setting", deep) }
+        }
+        out.push("$indent  </$element>\n")
+    }
+    out.push("$indent</Devices>\n")
+}
+
+priv fn write_lane(mut out: str, t: Track, track: u64, l: Lane, indent: str) {
+    let switch = l.target == LANE_MUTE || l.target == LANE_DEVICE && is_switch(l.setting)
+    let unit = if l.target == LANE_PAN { "normalized" } else if l.target == LANE_DEVICE { setting_unit(l.setting) } else { "linear" }
+    let of = if t.kind == TRACK || t.kind == GROUP { " track=\"tr_$track\"" } else { "" }
+    out.push("$indent<Points$of timeUnit=\"beats\"${if switch { "" } else { " unit=\"$unit\"" }}>\n")
+    out.push("$indent  <Target parameter=\"${param_id(track, l)}\"/>\n")
+    for p in l.points {
+        if switch { out.push("$indent  <BoolPoint time=\"${p.beat}\" value=\"${p.value >= 0.5}\"/>\n"); continue }
+        let value = if l.target == LANE_PAN { std.f64.clamp((p.value + 1.0) * 0.5, 0.0, 1.0) }
+            else if l.target == LANE_DEVICE { written_value(l.setting, p.value) } else { clamp_gain(p.value) }
+        out.push("$indent  <RealPoint time=\"${p.beat}\" value=\"$value\" interpolation=\"${if p.hold { "hold" } else { "linear" }}\"/>\n")
+    }
+    out.push("$indent</Points>\n")
+}

@@ -291,15 +291,19 @@ priv fn nearest(start: f64, end: f64, line: f64, beat: f64) -> f64 {
 
 // Follows an edit of the whole song. Changes that no longer lie on a bar line go to the nearest one.
 fn Meter.rippled(m: Meter, edit: Ripple, from: f64, to: f64) -> Meter {
-    if m.is_steady() { return m.clone() }
     let long = to - from
     let end = std.f64.INFINITY
-    // The pieces of the song in their new order, and how far each has moved.
     let pieces: Vec<(f64, f64, f64)> = match edit {
         .Insert => [(0.0, from, 0.0), (from, end, long)]
         .Remove => [(0.0, from, 0.0), (to, end, -long)]
         .Repeat => [(0.0, to, 0.0), (from, to, long), (to, end, long)]
     }
+    m.pieced(pieces)
+}
+
+// These pieces of the song one after the other, each with how far it moves.
+fn Meter.pieced(m: Meter, pieces: [(f64, f64, f64)]) -> Meter {
+    if m.is_steady() { return m.clone() }
     let out: Vec<Signature> = [m.list[0]]
     let start: f64 = 0.0
     for (a, b, by) in pieces {

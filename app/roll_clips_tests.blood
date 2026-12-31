@@ -1,0 +1,178 @@
+/// Changes the notes of several clips at once with pointer and keys, and checks the project that comes out.
+namespace app;
+
+// Three clips open together: on track A from beat 4 to 8 and from 12 to 16, and on B from beat 4 to 8. The first is active.
+priv fn three_clips() -> (Rig, [u32; 3]) {
+    let r = Rig.new()
+    let (a, b) = (r.m.song.add_track("Keys") ?? 0, r.m.song.add_track("Bass") ?? 0)
+    let one = r.m.song.add_note_clip(a, "Chords", 4.0, 4.0, [roll_note(1.0, 1.0, 60), roll_note(2.0, 1.0, 64)]) ?? 0
+    let two = r.m.song.add_note_clip(a, "Later", 12.0, 4.0, [roll_note(0.0, 1.0, 62)]) ?? 0
+    let low = r.m.song.add_note_clip(b, "Low", 4.0, 4.0, [roll_note(1.0, 1.0, 58), roll_note(2.5, 1.0, 59)]) ?? 0
+    r.open([one, two, low])
+    (r, [one, two, low])
+}
+
+priv fn Rig.open(mut r: Rig, ids: [u32]) {
+    r.m.picked = ids.to_vec()
+    r.m.open_notes(ids[0])
+    r.redraw()
+    // A click gives the grid the keys. With Select.
+    r.click_at(0, (r.m.song.clip(ids[0]) ?? return).start + 0.1, 66)
+    r.key(0, 118.0)
+}
+
+priv fn listing(r: Rig, ids: [u32]) -> str { std.text.join([listed((r.m.song.clip_notes(id) ?? []).to_vec()) for id in ids], "; ") }
+
+priv fn active(r: Rig) -> u32 { if r.m.notes is .Some(n) { n.clip } else { 0 } }
+
+priv fn Rig.click_at(mut r: Rig, mods: u32, beat: f64, pitch: i32) {
+    let p = r.spot(beat, pitch)
+    r.click(mods, p.0, p.1)
+}
+
+priv const THREE_CLIPS: str = "C4:1+1 E4:2+1; D4:0+1; A#3:1+1 B3:2.5+1"
+
+test "notes of three clips are moved, changed and deleted, each as one undo step" {
+    let (r, ids) = three_clips()
+    // One note of each, with a click on that of another clip making it the active one.
+    r.click_at(0, 5.5, 60)
+    r.click_at(SHIFT, 12.5, 62)
+    assert active(r) == ids[1]
+    r.click_at(SHIFT, 5.5, 58)
+    assert active(r) == ids[2] && r.m.notes is .Some(n) && n.roll.chosen_all().len() == 3
+    assert r.m.notes is .Some(m) && m.roll.spoken_notes() == "3 notes selected in 3 clips"
+    r.drag(0, r.spot(5.5, 58), r.spot(6.5, 60))
+    assert listing(r, ids) == "E4:2+1 D4:2+1; E4:1+1; C4:2+1 B3:2.5+1"
+    r.key(CTRL, 122.0)
+    assert listing(r, ids) == THREE_CLIPS
+    // The keys act on all of them.
+    r.key(CTRL, 97.0)
+    for (mods, code, want) in [
+        (0u32, 63235.0f64, "C4:1.25+1 E4:2.25+1; D4:0.25+1; A#3:1.25+1 B3:2.75+1"), (0, 63232.0, "C#4:1+1 F4:2+1; D#4:0+1; B3:1+1 C4:2.5+1")
+        (SHIFT, 63235.0, "C4:1+1.25 E4:2+1.25; D4:0+1.25; A#3:1+1.25 B3:2.5+1.25"), (0, DELETE, "; ; ")
+    ] {
+        r.key(mods, code)
+        assert listing(r, ids) == want
+        r.key(CTRL, 122.0)
+        assert listing(r, ids) == THREE_CLIPS
+        r.key(CTRL, 97.0)
+    }
+    // Nothing leaves its clip: the note at the start of the second one holds the others back.
+    r.key(0, LEFT)
+    assert listing(r, ids) == THREE_CLIPS
+    r.type_velocity("127")
+    for id in ids { assert (r.m.song.clip_notes(id) ?? []).all({ n => n.velocity == 1.0 }) }
+    r.key(CTRL, 122.0)
+    for id in ids { assert (r.m.song.clip_notes(id) ?? []).all({ n => n.velocity == 0.5 }) }
+}
+
+priv fn Rig.type_velocity(mut r: Rig, text: str) {
+    r.m.with_notes { mut n =>
+        start_typing(mut n.roll, .Velocity)
+        let typed = ui.TextField {}
+        typed.set(text)
+        n.roll.typing = .Some(Typing { field: .Velocity, text: move typed, focused: true })
+    }
+    r.redraw()
+    on(mut r.m, .Roll { msg: .EditDone }, ui.Cmds.new())
+    r.redraw()
+}
+
+test "a drag that would put two notes on one place changes no clip, and Escape takes back all" {
+    let (r, ids) = three_clips()
+    r.click_at(0, 5.5, 60)
+    r.click_at(SHIFT, 5.5, 58)
+    // C4 would land on E4, although A#3 has room.
+    let (from, to) = (r.spot(5.5, 60), r.spot(6.5, 64))
+    r.drag(0, from, to)
+    assert listing(r, ids) == THREE_CLIPS && r.m.status_note().starts_with("Another note starts")
+    r.press(0, from.0, from.1)
+    r.move_to(0, to.0, r.spot(5.5, 62).1)
+    assert r.m.notes is .Some(n) && n.roll.chosen_all().any({ x => x.pitch == 60 && x.start == 6.0 })
+    r.key(0, 27.0)
+    r.lift(0, to.0, to.1)
+    assert listing(r, ids) == THREE_CLIPS && r.m.notes is .Some(m) && m.roll.chosen_all().any({ x => x.pitch == 58 && x.start == 5.0 })
+}
+
+test "a box, quantising, and copies that go back into their clips" {
+    let (r, ids) = three_clips()
+    assert r.m.song.set_clip_notes(ids[0], [roll_note(1.1, 1.0, 60)]) && r.m.song.set_clip_notes(ids[2], [roll_note(1.1, 1.0, 58)])
+    r.redraw()
+    r.drag(0, r.spot(4.5, 65), r.spot(6.5, 57))
+    assert r.m.notes is .Some(n) && n.roll.chosen_all().len() == 2
+    r.press_button("Quantise")
+    r.press_button("Cancel")
+    assert listing(r, ids) == "C4:1.1+1; D4:0+1; A#3:1.1+1"
+    r.press_button("Quantise")
+    r.press_button("Apply")
+    assert listing(r, ids) == "C4:1+1; D4:0+1; A#3:1+1"
+    r.key(CTRL, 99.0)
+    r.m.marker = 6.0
+    r.redraw()
+    r.key(CTRL, 118.0)
+    assert listing(r, ids) == "C4:1+1 C4:2+1; D4:0+1; A#3:1+1 A#3:2+1"
+    r.key(CTRL, 122.0)
+    r.drag(0, r.spot(4.5, 65), r.spot(6.5, 57))
+    r.key(CTRL, 100.0)
+    assert listing(r, ids) == "C4:1+1 C4:2+1; D4:0+1; A#3:1+1 A#3:2+1"
+    // In one clip alone, everything goes there.
+    r.open([ids[1]])
+    r.m.marker = 14.0
+    r.redraw()
+    r.key(CTRL, 118.0)
+    assert listing(r, [ids[1]]) == "D4:0+1 C4:2+1 A#3:2+1"
+}
+
+test "linked copies change once and stay the same" {
+    let (r, ids) = three_clips()
+    let made = r.m.song.duplicate_linked([ids[0]])
+    assert made.len() == 1
+    let copy = made[0]
+    r.open([ids[0], copy, ids[2]])
+    r.key(CTRL, 97.0)
+    // The notes of the copies count once.
+    assert r.m.notes is .Some(n) && n.roll.chosen_all().len() == 4
+    r.key(0, 63232.0)
+    assert listing(r, [ids[0], copy, ids[2]]) == "C#4:1+1 F4:2+1; C#4:1+1 F4:2+1; B3:1+1 C4:2.5+1"
+    // Also from the other copy, whose notes begin at beat 9 of the song.
+    let from = (r.m.song.clip(copy) ?? return).start
+    r.click_at(0, from + 1.5, 61)
+    assert active(r) == copy
+    r.key(0, DELETE)
+    assert listing(r, [ids[0], copy]) == "F4:2+1; F4:2+1" && r.m.song.link_of(copy) is .Some(x) && x.is_some()
+    r.key(CTRL, 122.0)
+    r.key(CTRL, 122.0)
+    assert listing(r, [ids[0], copy, ids[2]]) == "C4:1+1 E4:2+1; C4:1+1 E4:2+1; A#3:1+1 B3:2.5+1"
+}
+
+test "the keys go from clip to clip, and an announcement names the clip" {
+    let (r, ids) = three_clips()
+    let seen: Vec<str> = []
+    for _ in 0..5 {
+        r.key(CTRL, 63235.0)
+        if r.m.notes is .Some(n) { seen.push(n.roll.spoken_notes()) }
+    }
+    assert seen[0].starts_with("A#3, bar 2 beat 2") && seen[0].ends_with(", in Low, bar 2") && seen[1].starts_with("C4, ") && seen[1].ends_with(", in Chords, bar 2")
+    assert seen[4].starts_with("D4, ") && seen[4].ends_with(", in Later, bar 4") && active(r) == ids[1]
+    // A new note goes into the active clip, and each clip has its colour.
+    r.key(0, 110.0)
+    assert listing(r, ids) == "C4:1+1 E4:2+1; D4:0+1 D4:1+1; A#3:1+1 B3:2.5+1"
+    assert r.m.notes is .Some(n) && n.roll.clips[0].colour != n.roll.clips[1].colour && n.roll.clips[1].colour != n.roll.clips[2].colour && n.roll.clips[0].colour != n.roll.clips[2].colour
+}
+
+test "a typed value stays with its clip when a key goes on to another" {
+    let (r, ids) = three_clips()
+    r.click_at(0, 5.5, 60)
+    r.m.with_notes { mut n =>
+        start_typing(mut n.roll, .Pitch)
+        let typed = ui.TextField {}
+        typed.set("C5")
+        n.roll.typing = .Some(Typing { field: .Pitch, text: move typed, focused: true })
+    }
+    r.redraw()
+    on(mut r.m, .Roll { msg: .Pick { later: false } }, ui.Cmds.new())
+    r.redraw()
+    assert active(r) == ids[2] && listing(r, ids) == "C5:1+1 E4:2+1; D4:0+1; A#3:1+1 B3:2.5+1"
+    r.key(CTRL, 122.0)
+    assert listing(r, ids) == THREE_CLIPS
+}
