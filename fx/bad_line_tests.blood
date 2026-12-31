@@ -38,3 +38,32 @@ test "bad line loses exactly the selected number of frames before fading back" {
     bad_line_process(mut u, mut a, mut b)
     assert u.fade < 1.0
 }
+
+test "bad line tiny voice preset stays within 6 dB of a sustained tone" {
+    let input = sine(48_000, 330.0, 0.35, 48_000.0)
+    let d = device(BADLINE, 48_000.0, [(0, 0.0), (1, 96.0), (2, 100.0), (3, 0.0), (4, 40.0), (5, 0.0), (6, 0.0)])
+    let (l, _) = both(mut d, input)
+    let in_sq = 0.0f64
+    let out_sq = 0.0f64
+    for i in 4800..48_000u64 {
+        let a = input[i].to_f64()
+        let b = l[i].to_f64()
+        in_sq += a * a
+        out_sq += b * b
+    }
+    let delta_db = 10.0 * std.f64.log10(std.num.max(out_sq / in_sq, 1.0e-12))
+    assert std.f64.abs(delta_db) < 6.0
+}
+
+test "bad line stuttering packet repeat avoids hard wrap clicks on a sustained tone" {
+    let input = sine(96_000, 330.0, 0.4, 48_000.0)
+    let d = device(BADLINE, 48_000.0, [(0, 1.0), (1, 80.0), (2, 100.0), (3, 4.0), (4, 120.0), (5, 1.0), (6, 0.0)])
+    let (l, _) = both(mut d, input)
+    let max_step = 0.0f32
+    for i in 1..l.len() {
+        let step = (l[i] - l[i - 1]).abs()
+        if step > max_step { max_step = step }
+    }
+    assert max_step < 0.35
+}
+
