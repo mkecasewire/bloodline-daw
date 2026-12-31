@@ -39,6 +39,7 @@ const ARDOUR = readFileSync(join(root, 'tools/fuzz/sample.ardour'), 'utf8')
 const DECENT = readFileSync(join(root, 'tools/fuzz/sample.dspreset'), 'utf8')
 const SCORE = readFileSync(join(root, 'tools/fuzz/sample.musicxml'), 'utf8')
 const MUSESCORE = readFileSync(join(root, 'tools/fuzz/sample.mscx'), 'utf8')
+const MUSESCORE_OLD = readFileSync(join(root, 'tools/fuzz/sample-old.mscx'), 'utf8')
 
 export class Failure extends Error {}
 
@@ -839,6 +840,9 @@ const CALLS = {
     app_live_needs: ['h', 'out8'],
     app_live_report: ['h', 'out8'],
     app_import_text: ['h', 'out8'],
+    app_day: ['h', 'id', 'id', 'id'],
+    app_lost_needs: ['h', 'out8'],
+    app_lost_build: ['h', 'ids'],
     app_groove: ['h', 'id', 'out8'],
     app_groove_open: ['h', 'json'],
     app_key_names: ['h', 'out8'],
@@ -1498,7 +1502,7 @@ export function open(target, files = {}) {
   if (target === 'hydrogen') return { ...reader('hydrogen', modules, 'h2song', (r) => damageXml(r, SAMPLE_HYDROGEN)), modules }
   if (target === 'mpc') return { ...reader('mpc', modules, 'xpm', (r) => damageXml(r, r.chance(0.5) ? MPC : MPC.replace('type="Drum"', 'type="Keygroup"')), tags), modules }
   if (target === 'score') return { ...reader('score', modules, 'musicxml', (r) => damageXml(r, SCORE), tags), modules }
-  if (target === 'musescore') return { ...reader('score', modules, 'mscx', (r) => damageXml(r, MUSESCORE), tags), modules }
+  if (target === 'musescore') return { ...reader('score', modules, 'mscx', (r) => damageXml(r, r.pick([MUSESCORE, MUSESCORE_OLD])), tags), modules }
   if (target === 'vital') return { ...reader('vital', modules, 'vital', (r) => damageJson(r, VITAL)), modules }
   if (target === 'guitarpro') return { ...reader('guitarpro', modules, 'gp5', (r) => new Uint8Array(readFileSync(join(root, `tools/fuzz/sample.${r.pick(['gp3', 'gp4', 'gp5', 'gpif', 'gpx'])}`)))), modules }
   if (target === 'abc') return { ...reader('abc', modules, 'abc', (r) => damageLines(r, ABC)), modules }
