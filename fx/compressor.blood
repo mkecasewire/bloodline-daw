@@ -136,7 +136,7 @@ priv fn Compressor.cut_key(mut c: Compressor, l: f32, r: f32) -> (f32, f32) {
     (settle_f64(a).to_f32(), settle_f64(b).to_f32())
 }
 
-priv fn compressor_process(mut c: Compressor, mut left: [f32], mut right: [f32], key: Option<([f32], [f32])>) {
+priv fn compressor_process(mut c: Compressor, mut left: [f32], mut right: [f32], key: Option<([f32], [f32])>, open: bool) {
     // Without a key or cuts it follows the sound itself, untouched.
     let cuts = c.low_cut.hz != c.low_cut.off || c.high_cut.hz != c.high_cut.off
     for i in 0..left.len() {
@@ -165,6 +165,7 @@ priv fn compressor_process(mut c: Compressor, mut left: [f32], mut right: [f32],
         right[i] = within(r * gain, LARGEST_F32)
         if c.listen.left > 0 || c.listen.now > 0.0 {
             let share = glide_next(mut c.listen).to_f32()
+            if !open { continue }
             left[i] = mixed(left[i], kl, share)
             right[i] = mixed(right[i], kr, share)
         }
