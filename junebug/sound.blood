@@ -7,7 +7,7 @@ pub struct Voices {
     /// Seconds since the first key went down: the LFO comes in late.
     priv since: f32 = 0.0, priv late: f32 = 1.0
     /// The bass of both channels, and how much of it goes away or comes on top.
-    priv bass_l: f32 = 0.0, priv bass_r: f32 = 0.0, priv share: f32 = 0.0
+    priv bass_l: f32 = 0.0, priv bass_r: f32 = 0.0, priv share: f32 = 0.0, priv fresh: bool = true
 }
 pub fn Voices.new(rate: f32) -> Voices { Voices { rate, bank: Bank.new(), hiss: synthkit.white(65536, 77) } }
 pub fn engine(rate: f32) -> synthkit.Engine<Voices> { synthkit.engine(rate, Voices.new(rate), catalog.params(catalog.JUNEBUG), 8) }
@@ -73,8 +73,11 @@ impl synthkit.Voices for Voices {
         let (hz, share) = match value[HPF].to_u64() { 0 => (100.0f32, 1.3f32), 1 => (100.0f32, 0.0f32), 2 => (240.0f32, -1.0f32), _ => (720.0f32, -1.0f32) }
         let g = synthkit.warp(hz, v.rate)
         let k = g / (1.0 + g)
+        // A change takes two milliseconds, but the first note has its bass as it should be.
+        let follow = std.f32.min(480.0 / v.rate, 1.0)
+        if v.fresh { v.share = share; v.fresh = false }
         for i in 0..synthkit.TICK {
-            v.share += (share - v.share) * 0.01
+            v.share += (share - v.share) * follow
             let l = (left[i] - v.bass_l) * k
             let r = (right[i] - v.bass_r) * k
             left[i] += (v.bass_l + l) * v.share
