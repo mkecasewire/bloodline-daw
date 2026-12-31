@@ -318,7 +318,6 @@ fn render_classic(mut v: Voice, c: Classic, slow: Slow, b: Block, octave: f32, b
     v.gain = to
     let fto = algo_feedback_to(b.algo)
     let ffrom = algo_feedback_from(b.algo)
-    let scale = b.glass * 0.16
     let now: [f32; 6] = [0.0; 6]
     for k in 0..b.n {
         let sum = 0.0
@@ -337,7 +336,7 @@ fn render_classic(mut v: Voice, c: Classic, slow: Slow, b: Block, octave: f32, b
             }
             sum += now[i] * heard[i]
         }
-        out[k] = sum * scale
+        out[k] = sum * (b.glass_at(k) * 0.16)
     }
     loudest
 }
