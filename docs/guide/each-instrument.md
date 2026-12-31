@@ -211,6 +211,9 @@ plucked notes.
 Choose **Piano**, then a sound: **Concert grand**, **Jazz club**, **Old upright**, **Saloon** or **Felt upright** are far apart. Nothing is recorded, so
 you can change the instrument itself.
 
+**Window** in its title opens the piano itself: you look into it from above, the strings that sound light up and move, and the keys go
+down as the song plays. **Closed**, **Half** and **Open** move the lid.
+
 - **Size** goes from a small upright to a concert grand. **Hammer** makes the hammers soft or hard, and **Felt** puts a strip of cloth in
   front of the strings for a close, quiet sound. Raise **Key noise** with it to hear the wood and the dampers.
 - **Hold the pedal.** Use the pedal of your keyboard. The other strings then ring along, by as much as **Ring along** says, and with a pedal that

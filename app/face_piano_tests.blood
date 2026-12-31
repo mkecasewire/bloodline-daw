@@ -1,0 +1,78 @@
+namespace app;
+
+test "every setting of the Piano is in its window, and a knob there changes the song" {
+    let h = open_surface(1280.0, 720.0, false)
+    let id = add_face_piano(h)
+    let header = [0u32; 32]
+    let (w, high) = PIANO_FACE
+    assert app_face_open(h, id, w.to_f32(), high.to_f32(), true) && app_face_front(h, 1)
+    let _ = step_surface(h, 1, 0, 0, 0, 0, mut header)
+    // A knob for each setting, and three places of the lid.
+    let nodes: Vec<ui.engine.A11yNode> = []
+    assert read_surface_controls(h, mut nodes) >= catalog.PIANOFORTE_PARAMS.len() + 3
+    // Each knob, dragged up or down by 40 pixels, moves its own setting and no other.
+    let time: u64 = 2
+    let moved = [false; 18]
+    let places: Vec<(f64, f64)> = [(62.0 + 84.0 * i.to_f64(), 429.0) for i in 0..5]
+    for i in 0..7 { places.push((477.0 + 63.0 * i.to_f64(), 391.0)) }
+    for i in 0..6 { places.push((477.0 + 63.0 * i.to_f64(), 481.0)) }
+    for (x, y) in places {
+        let before = face_piano_values(h, id)
+        for (kind, way) in [(4u32, 0.0f64), (3, 40.0), (5, 40.0)] {
+            // The level and others start high, so go down.
+            let _ = step_surface(h, time, kind, 0, (x * 16.0).to_i32(), ((y + way) * 16.0).to_i32(), mut header)
+            time += 1
+        }
+        let after = face_piano_values(h, id)
+        let changed: Vec<u64> = [i for i in 0..18 if before[i] != after[i]]
+        // One at 0 cannot go down.
+        if changed.is_empty() { continue }
+        assert changed.len() == 1 && !moved[changed[0]]
+        moved[changed[0]] = true
+    }
+    assert [i for i in 0..18 if !moved[i]] == [catalog.PF_FELT.to_u64(), catalog.PF_WEAR.to_u64(), catalog.PF_PEDAL.to_u64(), catalog.PF_SOFT.to_u64()]
+    assert close_surface(h)
+}
+
+test "the keys and strings of the picture of the Piano lie where its model has them" {
+    // The lowest A, the B flat above it, middle C and the highest C.
+    assert grand_key(0) == (false, 0.0) && grand_key(1) == (true, 1.0) && grand_key(39) == (false, 23.0) && grand_key(87) == (false, 51.0)
+    // A closed lid covers all strings, an open one none, and each step fewer.
+    let covered = [[k for k in 0..88 if grand_string(k).0 < grand_lid_edge(step.to_f64())].len() for step in 0..5]
+    assert covered[0] == 88 && covered[4] == 0
+    for i in 1..5 { assert covered[i] < covered[i - 1] }
+}
+
+test "a key of the Piano's window stays down as long as its note" {
+    let h = open_surface(1280.0, 720.0, false)
+    let id = add_face_piano(h)
+    assert app_face_open(h, id, 900.0, 520.0, true) && app_face_front(h, 1)
+    if std.hot.try_box_take<State>(h) is .Some(s) {
+        let track = s.model.song.project().tracks[0].id
+        assert s.model.song.add_note_clip(track, "Notes", 0.0, 4.0, [notes.Note { start: 0.0, length: 3.0, pitch: 60, velocity: 0.8 }]).is_some()
+        s.model.place(1.0, true)
+        if s.model.song.device(id) is .Some(dev) {
+            let x = dev.to_owned()
+            // One second is beat 2 at 120.
+            assert s.model.grand_keys_down(x)[60] && !s.model.grand_keys_down(x)[61]
+            s.model.place(1.6, true)
+            assert !s.model.grand_keys_down(x)[60]
+        }
+        std.hot.box_put<State>(h, move s)
+    }
+    assert close_surface(h)
+}
+
+priv fn add_face_piano(h: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(h) else { return 0 }
+    let track = s.model.song.add_track("Piano") ?? 0
+    let id = s.model.song.set_instrument(track, catalog.PIANOFORTE) ?? 0
+    std.hot.box_put<State>(h, move s)
+    id
+}
+
+priv fn face_piano_values(h: u64, id: u32) -> Vec<f64> {
+    let .Some(s) = std.hot.try_box_take<State>(h) else { return [] }
+    defer { std.hot.box_put<State>(h, move s) }
+    if s.model.song.device(id) is .Some(x) { x.params.clone() } else { [] }
+}

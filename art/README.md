@@ -36,3 +36,16 @@ Add `--whole` and a size such as `900x500` for a case or another picture that is
 It renders `art/knobs.blood`, cuts the pictures out round, and writes `web/art/knob-metal-64.webp`. The number says how many
 pictures it has. Then `picture_knob(…, "knob-metal-64", …)` in a face uses it. Look at the strip before you commit it, and keep it below 200 KB.
 A strip is drawn at 40 to 80 pixels, so 160 is sharp on any screen.
+
+## The pictures of the Piano
+
+`art/piano.blood` has them all; `part` chooses one. `app/face_piano.blood` repeats the places of the strings, the keys and the lid, so change both together.
+
+```sh
+node art/strip.mjs ~/bloodshot piano piano-grand 5 1376x400 --whole --set part=0
+node art/strip.mjs ~/bloodshot piano piano-keys 1 1376x112 --whole --set part=1
+node art/strip.mjs ~/bloodshot piano piano-white 1 48x214 --whole --set part=2
+node art/strip.mjs ~/bloodshot piano piano-black 1 40x188 --whole --set part=3
+node art/strip.mjs ~/bloodshot piano piano-ebony 1 40x188 --whole --set part=5
+node art/strip.mjs ~/bloodshot piano knob-brass 64 128 --set part=4
+```
