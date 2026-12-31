@@ -6,6 +6,7 @@
 // Very long settings of plugins lie beside the samples, once each, and are linked like them. The JSON has their keys, and a
 // version that no app opens, until `join` puts them back. Only `current`, the stored songs and the stored versions are like
 // that: everybody else gets whole songs.
+import { wording } from './desktop.js'
 import { foldersOf, placeOf } from './song-folders.js'
 import { startFlacConversion } from './flac-storage.js'
 import { expiredVersions, summary } from './history.js'
@@ -69,7 +70,7 @@ async function claimReading(id) {
   })
 }
 
-const IN_USE = 'This song is open in another tab, which may still need it. Close that tab first.'
+const IN_USE = wording('This song is open in another tab, which may still need it. Close that tab first.', 'Close the song first.')
 
 /** Does `work` while no other tab reads a song. Fails if one does: it may still need audio that this one would delete. */
 async function alone(id, work) {
@@ -198,7 +199,7 @@ function audioIds(saved) {
 export function whyRefused(json, own) {
   const version = (bytes) => JSON.parse(new TextDecoder().decode(bytes)).version
   try {
-    if (version(json) > version(own)) return 'It was made by a newer version of Bloodline. Reload this page to update Bloodline, and try again.'
+    if (version(json) > version(own)) return 'It was made by a newer version of Bloodline. Update Bloodline and try again.'
   } catch {
     // Not even JSON.
   }
@@ -645,7 +646,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
         while (!freed && ways.length) {
           const way = ways.shift()
           freed = await way?.()
-          if (freed && way === dropVideos) report('Storage is running low. Removed the videos kept in this browser. After a reload, a song asks for its video file again.')
+          if (freed && way === dropVideos) report('Storage is running low. Removed the videos kept here. After a reload, a song asks for its video file again.')
         }
         if (!freed) throw error
       }
@@ -680,7 +681,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
     unsaved.clear()
     checked.clear()
     for (const key of Array.isArray(done) ? done : []) checked.add(key)
-    if (!mine) report('This song is already open in another tab. Changes made in this one are not saved.')
+    if (!mine) report(wording('This song is already open in another tab. Changes made in this one are not saved.', 'This song is already open. Changes made here are not saved.'))
     // The original store used numeric ids directly. Leave its PCM in place and do
     // not collect anything if we cannot tell which files the old project needs.
     if (!found && current) {
@@ -749,7 +750,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
           try {
             if ((index.result?.revision ?? 0) !== history.revision) {
               writable = false
-              throw Error('Another tab changed this project. Reload before saving.')
+              throw Error('Another window changed this project. Reload before saving.')
             }
             const before = index.result && usedKeys(index.result)
             next = index.result ?? structuredClone(history)
@@ -854,7 +855,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
   } catch (error) {
     db = null
     writable = false
-    report(`This project cannot be saved in the browser: ${explain(error)}. It will be lost when you close the page.`, error)
+    report(`This project cannot be saved here: ${explain(error)}. It will be lost when you close Bloodline.`, error)
   }
 
   // The host can call putSample and saveProject without awaiting them.
@@ -1065,7 +1066,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
       if (now() - last >= INTERVAL && !history.snapshot) await checkpoint('')
       return true
     } catch (error) {
-      report(`Your last changes could not be saved: ${explain(error)}. Keep this page open, or export your mix.`, error)
+      report(`Your last changes could not be saved: ${explain(error)}. Keep this window open, or export your mix.`, error)
       return false
     }
   }
@@ -1343,7 +1344,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
     const own = id === song
     if (own && !writable) throw Error(IN_USE)
     // Only locks tell whether another tab has a song.
-    if (!navigator.locks) throw Error('This browser does not say what other tabs need, so nothing was deleted.')
+    if (!navigator.locks) throw Error('Other open songs may need these files, so nothing was deleted.')
     if (!own && readLeft(id)) throw Error('This song was not closed properly. Open it once, and try again.')
     let old
     let drop
@@ -1775,7 +1776,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
           unsaved.delete(id)
           converter?.schedule([key])
         } catch (error) {
-          report(`An audio file could not be saved: ${explain(error)}. It will be missing after you close this page.`, error)
+          report(`An audio file could not be saved: ${explain(error)}. It will be missing after you close this window.`, error)
         }
       })
     },
@@ -1820,7 +1821,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
             converter?.schedule([key])
           } catch (error) {
             unsaved.set(id, { rate, channels })
-            report(`An audio file could not be saved: ${explain(error)}. It will be missing after you close this page.`, error)
+            report(`An audio file could not be saved: ${explain(error)}. It will be missing after you close this window.`, error)
           }
           return true
         }
@@ -1852,7 +1853,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
             const channels = await assemblePiece(sides, frames, chunkFrames, readChunk, 0, frames)
             unsaved.set(id, { rate, channels })
           } catch {}
-          report(`An audio file could not be saved: ${explain(error)}. It will be missing after you close this page.`, error)
+          report(`An audio file could not be saved: ${explain(error)}. It will be missing after you close this window.`, error)
           return unsaved.has(id)
         } finally {
           making = undefined
@@ -2193,7 +2194,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
      * Throws if there is no room, and then nothing of it is left. Nothing else is deleted for it.
      */
     addVersion: ({ time, name, json, samples, shared }) => enqueue(async () => {
-      if (!writable) throw Error('this page cannot save')
+      if (!writable) throw Error('this window cannot save')
       try {
         const id = await commit((next, versions, projects, stored) => {
           const links = new Map([...samples.keys()].map((sample) => [sample, audioKey(next, sample)]))

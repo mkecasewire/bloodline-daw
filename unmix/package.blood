@@ -1,0 +1,8 @@
+/// The sound around the trained model that splits songs: pieces of a song as the numbers that it reads, and its answers as four parts.
+/// Builds `unmix.wasm`. The model itself runs elsewhere; see docs/design/ai-stems.md.
+Package {
+    name: "unmix"
+    caps: [.Fs]
+    deps: [Dep { name: "stretch", caps: [.Fs] }]
+    ffi: Ffi { symbols: ["unmix_*"] }
+}

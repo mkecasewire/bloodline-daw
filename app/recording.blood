@@ -232,7 +232,7 @@ pub fn Model.arm_along(mut m: Model, id: u32) {
     } else {
         let parts: Vec<str> = if changed == 0 { [] } else { ["$word $tracks_word."] }
         if !refused.is_empty() { parts.push("Could not arm ${std.text.join(refused, ", ")}.") }
-        if !without.is_empty() { parts.push("Could not arm ${std.text.join(without, ", ")}: this browser offers ${m.count_inputs()} of the device, and all are in use.") }
+        if !without.is_empty() { parts.push("Could not arm ${std.text.join(without, ", ")}: Bloodline can use ${m.count_inputs()} of the device, and all are in use.") }
         let msg = std.text.join(parts, " ")
         m.notice = msg.clone()
         m.say(msg)
@@ -297,7 +297,7 @@ pub fn Model.ready_to_record(mut m: Model) -> bool {
     }
     if m.records_input() && m.rec.input != INPUT_OPEN {
         m.show_recorder()
-        m.notice = if m.rec.input == INPUT_OPENING { "Waiting for the input. Your browser may be asking for permission." } else { "The input is not open. Try again in the Recording panel." }
+        m.notice = if m.rec.input == INPUT_OPENING { "Waiting for the input. Check for a request for permission." } else { "The input is not open. Try again in the Recording panel." }
         return false
     }
     if !m.rec.armed.is_empty() && m.without_input() is .Some(why) {
@@ -470,7 +470,7 @@ pub fn refusal(msg: Msg) -> Option<str> {
         .Export | .ExportAct { act: .Start } | .MeasureFile => "export"
         .LeaveLate => "change which effects are left out"
         .Tracks { msg: .Choose } => "add tracks"
-        .UseOutput { .. } | .Second { msg: .Use { .. } } => "change the output"
+        .UseOutput { .. } | .Second { msg: .Use { .. } } | .SoundDriver { .. } => "change the output"
         .Arm { .. } | .ArmMore { .. } | .OpenInput | .ChooseInput { .. } | .PickInput { .. } | .Open { menu: .PickInput { .. } } | .CountIn { .. } | .Between { .. } | .StartOnSound | .MeasureDelay | .Open { menu: .Inputs } => CHANGE_INPUT
         _ => return .None
     }
@@ -584,7 +584,7 @@ priv fn draw_input(mut v: ui.View<Msg>, m: Model) {
         if m.shows_keys() { draw_key_choices(mut v, m, w); return }
         let state = match r.input { INPUT_OPEN => "Device with ${m.count_inputs()}", INPUT_OPENING => "Input: waiting for permission", INPUT_REFUSED => "Input: could not be opened", _ => if m.records_song() && !m.records_input() { "No input needed" } else { "Input: closed" } }
         write(mut v, state, 10.0, 34.0, w, 14.0, if r.input == INPUT_REFUSED { RED } else { DIM_TEXT }, ui.Font.sized(11.0, 0))
-        let name = if r.device < r.names.len() { r.names[r.device].clone() } else { "The browser's input" }
+        let name = if r.device < r.names.len() { r.names[r.device].clone() } else { "Default input" }
         group(mut v, "device") { mut v =>
             value_button(mut v, "name", "Choose the input", name, .Field, w - 2.0, 22.0, ui.Font.sized(11.0, 0), Msg.Open { menu: .Inputs })
         }

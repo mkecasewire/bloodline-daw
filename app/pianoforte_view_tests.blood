@@ -1,0 +1,79 @@
+/// The panel of the Piano.
+namespace app;
+
+// The left and upper edge of the picture of the piano, whose numbers lie 6 below it.
+priv fn piano_corner(mut r: Rig) -> (f64, f64) {
+    let (left, top, _, _) = r.control("Lid")
+    (left, top - 6.0 - r.m.piano_h())
+}
+
+test "every setting of Piano is on its panel" {
+    newer_everywhere(catalog.PIANOFORTE)
+    let r = instrument_rig(catalog.PIANOFORTE)
+    newer_all_there(mut r, 1024.0, 640.0)
+    instrument_command(mut r.m, .Page { page: 0 })
+    r.redraw()
+    assert r.m.shows_piano() && !r.controls("Lid").is_empty()
+}
+
+test "a microphone of the piano is dragged to its distance and its width, either one, and the lid by its edge" {
+    let r = instrument_rig(catalog.PIANOFORTE)
+    let (left, top) = piano_corner(mut r)
+    let h = r.m.piano_h()
+    for lower in [false, true] {
+        let .Some(d) = r.m.song.device(edited(r)) else { assert false; return }
+        let x = d.to_owned()
+        let (mx, my) = r.m.piano_mic(x, h)
+        let at = (left + mx, top + if lower { h - my } else { my })
+        let before = r.m.song.save()
+        // Away from the middle is wider.
+        r.drag(0, at, (at.0 + 0.2 * PIANO_MIC_WAY, at.1 + 0.2 * piano_mic_way(h) * if lower { 1.0 } else { -1.0 }))
+        assert (turned_to(r, catalog.PF_DISTANCE) - x.params[catalog.PF_DISTANCE.to_u64()] - 0.2).abs() < 0.02
+        assert (turned_to(r, catalog.PF_WIDTH) - x.params[catalog.PF_WIDTH.to_u64()] - 0.2).abs() < 0.03
+        one_step(mut r, before)
+    }
+    let .Some(d) = r.m.song.device(edited(r)) else { assert false; return }
+    let x = d.to_owned()
+    let at = (left + PIANO_LEFT + PIANO_KEYS_W + 32.0, top + r.m.piano_lid_y(x, h))
+    r.drag(0, at, (at.0, at.1 + 0.3 * PIANO_LID_WAY * (h - 18.0)))
+    assert (x.params[catalog.PF_LID.to_u64()] - turned_to(r, catalog.PF_LID) - 0.3).abs() < 0.02
+}
+
+// Whether the picture has to be drawn again after this many seconds.
+priv fn piano_moves(mut r: Rig, s: f64) -> bool {
+    r.m.turn_rotor(s)
+    r.m.stale = false
+    r.m.shake_strings(s)
+    r.m.stale
+}
+
+test "the strings of the piano tremble only while they sound, longer with the pedal, and rest without movement" {
+    let r = instrument_rig(catalog.PIANOFORTE)
+    let .Some(d) = r.m.dock else { assert false; return }
+    r.m.picked = []
+    r.m.track = .Some(d.track)
+    assert !piano_moves(mut r, 0.1) && !r.m.rotor.turns
+    r.m.live_play.held[60] = true
+    assert piano_moves(mut r, 0.1) && r.m.rotor.turns && r.m.piano.ring[60] == 1.0 && r.m.piano.ring[61] == 0.0
+    r.m.live_play.held[60] = false
+    for _ in 0..5u64 { let _ = piano_moves(mut r, 0.1) }
+    assert !piano_moves(mut r, 0.1) && !r.m.rotor.turns
+    // The foot of the player holds them.
+    r.m.piano.foot = 1.0
+    r.m.live_play.held[60] = true
+    let _ = piano_moves(mut r, 0.1)
+    r.m.live_play.held[60] = false
+    for _ in 0..6u64 { let _ = piano_moves(mut r, 0.1) }
+    assert r.m.piano.ring[60] > 0.5 && r.m.rotor.turns
+    // Open another piano directly while this one rings. Only the foot follows the player.
+    let other = id_of(r, "B")
+    let device = r.m.song.set_instrument(other, catalog.PIANOFORTE) ?? 0
+    assert r.m.song.set_device_param(device, catalog.PF_PEDAL, 1.0)
+    open_instrument(mut r.m, other)
+    assert r.m.shows_piano() && !piano_moves(mut r, 0.1) && !r.m.rotor.turns
+    assert r.m.piano.ring[60] == 0.0 && r.m.piano.foot == 1.0
+    // Less movement, as the computer says: a string only changes its colour.
+    r.m.rotor.still = true
+    r.m.live_play.held[62] = true
+    assert piano_moves(mut r, 0.1) && !r.m.rotor.turns && !piano_moves(mut r, 0.1)
+}

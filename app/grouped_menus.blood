@@ -111,6 +111,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Project, "Other programs", "Import tracker module…", "Import tracker module…")
     (.Project, "Finish and share", "Meters", "Meters")
     (.Project, "Finish and share", "First balance…", "First balance…")
+    (.Project, "Finish and share", "Even out the speakers…", "Even out the speakers…")
     (.Project, "Finish and share", "What is heavy?", "What is heavy?")
     (.Project, "Finish and share", "Check the mix", "Check the mix")
     (.Project, "Finish and share", "Reference songs…", "Reference songs…")
@@ -144,7 +145,9 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "Edit", "Put into a box", "Put clips into a box, or take it away")
     (.Clip, "Sound", "Effect…", "Effect on the clip…")
     (.Clip, "Sound", "Clean up…", "Clean up the clip…")
+    (.Clip, "Sound", "Replace everywhere…", "Replace a recording everywhere…")
     (.Clip, "Sound", "Even out…", "Even out…")
+    (.Clip, "Sound", "Even out the speakers…", "Even out the speakers…")
     (.Clip, "Sound", "Add backing voices…", "Add backing voices…")
     (.Clip, "Sound", "Web effect…", "Web effect…")
     (.Clip, "Sound", "Cut at hits…", "Cut at hits…")
@@ -192,6 +195,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "Stretch", "Pitch of the kick…", "Pitch of the kick…")
     (.Clip, "Stretch", "Support with a sound…", "Support with a sound…")
     (.Clip, "Notes", "New note clip", "New note clip")
+    (.Clip, "Notes", "Write as tablature…", "Write as tablature…")
     (.Clip, "Notes", "Turn into notes…", "Turn into notes…")
     (.Clip, "Notes", "Check the notes…", "Check the notes…")
     (.Clip, "Notes", "Keep chords as text", "Keep these chords as a line of text")
@@ -353,8 +357,12 @@ pub fn entries(m: Model) -> Vec<Entry> {
     let id = if m.menu is .Track { id } { id } else if kind is .Cell && m.cursor_place() is .Some(p) { p.track } else { chosen_track(m) ?? 0 }
     let all = commands_on(m, id)
     let out: Vec<Entry> = []
-    for (of, group, label, name) in menu_places() {
+    let places = menu_places()
+    if kind is .Project && m.move_songs != .Off { places.push((.Project, "Other programs", m.move_songs.label(), m.move_songs.label())) }
+    for (of, group, label, name) in places {
         if of != kind || (kind is .Cell && !m.cell_takes(group, label)) { continue }
+        // One line in Notes is for editing a note clip or writing a recording as tablature.
+        if of is .Clip && ((name == "Edit notes" && one_recording(m)) || (name == "Write as tablature…" && !one_recording(m))) { continue }
         for c in all {
             if c.name != name { continue }
             let keys = if kind is .Cell { cell_keys(label) } else { m.keys_of(c) }
@@ -370,6 +378,11 @@ pub fn entries(m: Model) -> Vec<Entry> {
             out.push(e)
             break
         }
+    }
+    if kind is .Project && m.prefs.copies.installed {
+        // Keep Project within twelve lines, even for imported songs.
+        if out.find_index({ e => e.label == "Add tracks from a file…" }) is .Some(i) { out[i].group = "Import" }
+        out.push(Entry { group: "Project", label: "Show in folder", keys: "", why: "", on: false, msg: .FolderCopies { action: .Show { id: 0 } } })
     }
     // Selected time without a clip is mostly there for a new one, and has nothing to stretch.
     if kind is .Clip && m.empty_range() && out.find_index({ e => e.label == "New note clip" }) is .Some(i) {
@@ -656,13 +669,14 @@ priv fn draw_entry(mut v: ui.View<Msg>, m: Model, e: Entry, w: f64) {
     let lang = m.prefs.lang
     v.stack("line", ui.Box { w: px(w), h: px(ITEM_H) }) { mut v =>
         let dim = !e.why.is_empty()
+        let keys = m.with_own_keys(e.keys)
         entry_button(mut v, e.label, w, e.on, dim, if dim { Msg.Grouped { msg: .Why { text: e.why.clone() } } } else { e.msg.clone() })
         if dim {
             v.describe(0, tr1(lang, "menu.not_now", e.why))
             let text = e.why.clone()
             v.on_input(|move i| { if i.kind is .Move && m.notice != text { .Send(Msg.Grouped { msg: .Why { text: text.clone() } }) } else { .Pass } })
-        } else if e.on { v.describe(ui.SELECTABLE | ui.SELECTED, e.keys) } else { v.describe(0, e.keys) }
-        right_text(mut v, e.keys, e.on)
+        } else { v.describe(if e.on { ui.SELECTABLE | ui.SELECTED } else { 0 }, keys) }
+        right_text(mut v, keys, e.on)
     }
 }
 

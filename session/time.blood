@@ -4,20 +4,21 @@ namespace session
 // The adaptive grid keeps its lines at least this many pixels apart.
 priv const MIN_GRID_PX: f64 = 20.0
 
-/// `bar.beat.sixteenth`, where beats are the notes that the signature counts, eighths in 6/8. Each counts from 1, for beats 0 to `MAX_BEATS`; anything outside is clamped.
+/// `bar.beat.sixteenth`, where beats are the notes that the signature counts, eighths in 6/8. Each counts from 1, the bars from the one
+/// that is called bar 1, so that there can be a bar 0 or -1 before it. For beats 0 to `MAX_BEATS`; anything outside is clamped.
 pub fn position_text(beat: f64, meter: Meter) -> str {
     let (bar, of_bar, sixteenth) = position_places(beat, meter)
     "$bar.$of_bar.$sixteenth"
 }
 
 /// The bar, beat and sixteenth of a `position_text`.
-pub fn position_places(beat: f64, meter: Meter) -> (u64, u64, u64) {
+pub fn position_places(beat: f64, meter: Meter) -> (i64, u64, u64) {
     // The nudge keeps a beat that is a rounding error short from showing the sixteenth before it.
     let n = (std.f64.min(std.f64.max(0.0, beat), MAX_BEATS) * 4.0 + 0.00001).to_u64()
     let i = meter.index(n.to_f64() / 4.0)
     let (bar, note) = sixteenths(meter.list[i])
     n -= (4.0 * meter.starts[i]).to_u64()
-    (meter.list[i].bar.to_u64() + n / bar + 1, n % bar / note + 1, n % note + 1)
+    (meter.number(meter.list[i].bar.to_u64() + n / bar), n % bar / note + 1, n % note + 1)
 }
 
 // Sixteenths in a bar, and in one of the notes that the signature counts.
@@ -35,7 +36,7 @@ pub fn length_text(beats: f64, sign: Signature) -> str {
 
 /// The beat a `position_text` stands for. Beat and sixteenth may be left out. `.None` if it is not a position.
 pub fn parse_position(text: str, meter: Meter) -> Option<f64> {
-    let .Some(places) = parse_places(text, 1.0) else { return .None }
+    let .Some(places) = parse_places(text.replace("\u{2212}", "-"), 1.0, meter.one.to_f64()) else { return .None }
     let start = meter.beat_of(places[0])
     let beat = within_bar(places, meter.change(start)) ?? return .None
     if start + beat <= MAX_BEATS { .Some(start + beat) } else { .None }
@@ -43,7 +44,7 @@ pub fn parse_position(text: str, meter: Meter) -> Option<f64> {
 
 /// The beats a `length_text` stands for. Beats and sixteenths may be left out. `.None` if it is not a length.
 pub fn parse_length(text: str, sign: Signature) -> Option<f64> {
-    let .Some(places) = parse_places(text, 0.0) else { return .None }
+    let .Some(places) = parse_places(text, 0.0, 0.0) else { return .None }
     let beats = places[0] * sign.long() + (within_bar(places, sign) ?? return .None)
     if beats <= MAX_BEATS { .Some(beats) } else { .None }
 }
@@ -53,13 +54,14 @@ priv fn within_bar(places: [f64; 3], sign: Signature) -> Option<f64> {
     if places[1] < sign.beats.to_f64() && places[2] < 4.0 * sign.note() { .Some(places[1] * sign.note() + places[2] * 0.25) } else { .None }
 }
 
-// The bars, the beats after them and the sixteenths after those. Each place counts from `first`.
-priv fn parse_places(text: str, first: f64) -> Option<[f64; 3]> {
+// The bars, the beats after them and the sixteenths after those. Each place counts from `first`, and
+// `before` bars lie before the first.
+priv fn parse_places(text: str, first: f64, before: f64) -> Option<[f64; 3]> {
     let places: [f64; 3] = [0.0, 0.0, 0.0]
     let parts = std.text.split(text.trim(), ".")
     if parts.len() > 3 { return .None }
     for i in 0..parts.len() {
-        let n = try { std.num.parse_f64(parts[i])? } catch { std.Malformed => return .None } - first
+        let n = try { std.num.parse_f64(parts[i])? } catch { std.Malformed => return .None } - first + if i == 0 { before } else { 0.0 }
         if !(n >= 0.0 && n < MAX_BEATS) || std.f64.floor(n) != n { return .None }
         places[i] = n
     }

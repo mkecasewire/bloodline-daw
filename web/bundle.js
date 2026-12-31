@@ -1,4 +1,5 @@
 // Portable .bloodline project files: an uncompressed ZIP holding bloodline.json, project.json and 32-bit float WAVs.
+import { wording } from './desktop.js'
 import { pluginEntries, readSounds } from './plugin-sounds.js'
 import { breathe } from './wasm.js'
 
@@ -341,7 +342,7 @@ export async function pack(jsonName, json, samples, plugins) {
     throw Error(
       storageFull
         ? 'There is not enough storage space for this project file. Free some disk space and try again.'
-        : 'This project is too large for this browser to put in one file.',
+        : wording('This project is too large for this browser to put in one file.', 'This project is too large to put in one file.'),
     )
   }
   return blob
@@ -353,7 +354,7 @@ async function readSlice(blob, offset, length) {
   try {
     buf = await blob.slice(offset, offset + length).arrayBuffer()
   } catch {
-    throw Error('The browser could not read this project file. Choose the file again.')
+    throw Error('Bloodline could not read this project file. Choose the file again.')
   }
   if (buf.byteLength !== length) throw Error('This project file is damaged (unexpected end of file).')
   return buf

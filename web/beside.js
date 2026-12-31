@@ -17,7 +17,6 @@ export async function openBeside(context, output) {
     if (closed) return
     closed = true
     context.removeEventListener('statechange', changed)
-    context.removeEventListener('error', close)
     input.disconnect()
     node?.port.postMessage(null)
     node?.disconnect()
@@ -27,7 +26,7 @@ export async function openBeside(context, output) {
     if (context.state === 'closed') close()
   }
   context.addEventListener('statechange', changed)
-  context.addEventListener('error', close)
+  // An error of the browser's device ends nothing: the driver may have just taken that device, and the silent sink needs none.
   try {
     // Firefox has no silent sink. The worklet still leads to the real destination so that the graph keeps running.
     if (context.setSinkId) {
