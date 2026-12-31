@@ -868,6 +868,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   Live](ableton.md).
 - **Hear a whole Sampler from Ableton.** A piano or a string section with many recordings now plays the right one on
   every key. [Import from Ableton…](app) See [From Ableton Live](ableton.md).
+- **Hit drum pads from Ableton softly or hard.** Layers of a Drum Rack pad now play at the strengths they have in Live,
+  with their soft edges. [Import from Ableton…](app) See [From Ableton Live](ableton.md).
 - **Open Ableton sets that use old plugins.** A VST2 plugin finds its VST3 version on your computer, and its
   automation follows if both call the setting the same. See [From Ableton Live](ableton.md).
 - **Keep the movement of an Ableton set.** Bend and modulation, the pedal, level lines, switches and the automation of
