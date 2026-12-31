@@ -144,7 +144,7 @@ const EFFECT = {
   buildReaper: 153,
   saveReaper: 287,
   audacity: 290,
-  aaf: 331,
+  aaf: 402,
   bloodsynthPage: 300,
   chooseDawproject: 222,
   buildDawproject: 223,
@@ -5428,7 +5428,7 @@ async function startCopies() {
       },
       rows: () => store.songs(),
     },
-    pick: () => showDirectoryPicker({ id: 'song-copies', mode: 'readwrite', startIn: 'documents' }).catch((error) => {
+    pick: () => window.showDirectoryPicker({ id: 'song-copies', mode: 'readwrite', startIn: 'documents' }).catch((error) => {
       if (error.name !== 'AbortError') throw error
     }),
     tell,

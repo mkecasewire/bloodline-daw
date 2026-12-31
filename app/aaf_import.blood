@@ -5,7 +5,7 @@ namespace app
 
 /// Asks the host for a session, at 0; for the audio beside it, at 1; for all audio and then `app_aaf_build`, at 2; and to forget
 /// the session, below 0.
-pub const AAF_FILE: u32 = 331
+pub const AAF_FILE: u32 = 402
 
 /// A session that was read, until the user chooses Import.
 pub struct AafImport {

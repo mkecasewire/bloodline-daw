@@ -1631,7 +1631,7 @@ storage, `44` find the companion app (0), start it (1) or open the page to downl
 `web/audacity.js` finds the document and each piece of audio in the SQLite file itself and reads only those pages. The recordings
 are put together one after another, so the file is never whole in memory.
 
-`331` chooses an AAF session (0) or audio beside it (1), fetches its audio and calls `app_aaf_build` (2), or forgets the session (−1).
+`402` chooses an AAF session (0) or audio beside it (1), fetches its audio and calls `app_aaf_build` (2), or forgets the session (−1).
 The package `aaf/` reads the lists of the file step by step: `app_aaf_wants` names parts of the file and `web/aaf.js` hands them
 over. Recordings inside the file are only named, and the page decodes them straight from it.
 
