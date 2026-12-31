@@ -593,6 +593,7 @@ class Player extends AudioWorkletProcessor {
       }
       for (const bus of this.buses.values()) bus.before(this.engine, left.length)
       if (!this.roomWait && !this.incoming.length) this.engine.x.bl_room_step?.(this.engine.handle)
+      if (!this.incoming.length) this.engine.x.bl_warm_step?.(this.engine.handle)
       const position = this.reference ? this.engine.x.bl_position(this.engine.handle) : 0
       const busy = this.load.overloaded(() => this.engine.render(left.length, true), left.length)
       if (busy && !this.quiet) this.shed()

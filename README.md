@@ -244,6 +244,7 @@ Click the small keys beside **FX** on a track to open its instrument. Click the 
 | **Bloodsynth** | 90 calculated pianos, mallets, drums, strings, winds, basses, leads and pads in one instrument |
 | **Drip Synth** | 377 small synth, bass, FM, keyboard and drum sounds with knobs, chords and an arpeggiator |
 | **Six operators** | Electric pianos, bells and basses from six sine waves, with voices from `.syx` files |
+| **Patchwork** | Sounds that you build yourself from up to sixteen boxes and the cables between them |
 | **Voices** | A choir or a singing robot, from one to eight singers for each note |
 | **SF2 / SFZ** | Recorded pianos, strings and kits from a file. Drop the `.sf2` or `.sf3` file, or the whole folder of an `.sfz`. |
 | **Hardware synth** | A device on your desk, played over MIDI |
