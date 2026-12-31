@@ -101,8 +101,10 @@ pub const SPECTRAL: u32 = catalog.SPECTRAL
 pub const VOLUME_SHAPE: u32 = catalog.VOLUME_SHAPE
 /// Eight equaliser bands with independent channel choices.
 pub const LARGE_EQ: u32 = catalog.LARGE_EQ
+/// Places the sound anywhere around a listener with headphones.
+pub const AROUND: u32 = catalog.AROUND
 /// Every kind, in menu order.
-pub const KINDS: [u32; 47] = catalog.EFFECTS
+pub const KINDS: [u32; 48] = catalog.EFFECTS
 
 /// The name of an effect, or `.None` for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {
@@ -167,6 +169,7 @@ priv enum Unit {
     Spectral(Spectral)
     SurroundWidth(SurroundWidth)
     Soften(Soften)
+    Around(Around)
 }
 
 /// One effect with its settings and its sound still ringing.
@@ -247,6 +250,7 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
         catalog.SPECTRAL => .Spectral(new_spectral(hz))
         catalog.SURROUND_WIDTH => .SurroundWidth(new_surround_width(hz))
         catalog.SOFTEN => .Soften(new_soften(hz))
+        catalog.AROUND => .Around(new_around(hz))
         _ => { return .None }
     }
     let d = Device { kind, unit: move unit, fresh: true }
@@ -434,6 +438,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
             volume_shape_set(mut u, i, value, snap)
             d.unit = .VolumeShape(move u)
         }
+        .Around(u) => {
+            around_set(mut u, i, value, snap)
+            d.unit = .Around(move u)
+        }
         .Doubler(u) => {
             doubler_set(mut u, i, value, snap)
             d.unit = .Doubler(move u)
@@ -545,6 +553,10 @@ pub fn Device.set_tempo(mut d: Device, bpm: f64) -> bool {
             volume_shape_set_tempo(mut u, bpm)
             d.unit = .VolumeShape(move u)
         }
+        .Around(u) => {
+            u.bpm = bpm
+            d.unit = .Around(move u)
+        }
         .Doubler(u) => {
             u.bpm = bpm
             d.unit = .Doubler(move u)
@@ -571,6 +583,7 @@ pub fn Device.process(mut d: Device, mut left: [f32], mut right: [f32]) {
         .GrainCloud(u) => grain_cloud_place(u)
         .StepFx(u) => step_fx_place(u)
         .Doubler(u) => doubler_place(u)
+        .Around(u) => around_place(u)
         _ => (0.0f64, DEFAULT_BPM)
     }
     d.process_at(mut left, mut right, beat, bpm)
@@ -736,6 +749,10 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
         .VolumeShape(u) => {
             volume_shape_process(mut u, mut left, mut right, beat, bpm, fresh)
             d.unit = .VolumeShape(move u)
+        }
+        .Around(u) => {
+            around_process(mut u, mut left, mut right, beat, bpm, fresh)
+            d.unit = .Around(move u)
         }
         .Doubler(u) => {
             doubler_process(mut u, mut left, mut right, beat, bpm, fresh)
@@ -966,6 +983,10 @@ pub fn Device.reset(mut d: Device) {
         .VolumeShape(u) => {
             volume_shape_reset(mut u)
             d.unit = .VolumeShape(move u)
+        }
+        .Around(u) => {
+            around_reset(mut u)
+            d.unit = .Around(move u)
         }
         .Doubler(u) => {
             doubler_reset(mut u)
