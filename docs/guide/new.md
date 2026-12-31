@@ -549,6 +549,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   and can be changed. Right-click a track and choose **Freeze and flatten**. See [Mixing](mixing.md).
 - **Hear past the faults of your room.** A microphone finds the bass notes that boom at your desk, and Bloodline turns
   them down for your ears only. [Check your room…](app) See [Measure, check and compare a mix](check-mix.md).
+- **Compare your mix with the file you sent yesterday.** The last three exports of a song stay in the browser. Switch to one
+  with **Q**, equally loud and at the same place, or let a blind test tell which you like better. [Reference
+  songs…](app) See [Finish a mix for release](finish.md).
 - **Compare your mix with a finished song.** Add a reference, play your mix and press **Q** to switch at the same
   loudness. [Reference songs…](app) See [Measure, check and compare a mix](check-mix.md).
 - **Match the sound of a song you like.** Compare your mix with a finished song and get settings for an equaliser, a
@@ -879,6 +882,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Save the finished song as MP3 or FLAC too.** Finish for release now has every format of the export, with artist, album and
   picture, and says if compressing lifted the peaks above the limit. [Finish for release…](app) Read more in
   [Finish a mix for release](finish.md).
+- **Make converted files equally loud, even with high peaks.** **Hold the peaks** in [Convert files…](app) turns down only the loudest moments.
+  Markers and loops now stay in WAV files, and the list names what a new file has lost. Read more in [Export](export.md).
 - **Take layered instruments to REAPER, Ableton Live and AAF.** Each layer arrives as a track of its own beside the first, with the notes that
   it plays. [Save as REAPER project…](app) Read more in [Export](export.md).
 - **Send single tracks as MP3 or FLAC.** Every track on its own now comes in all formats of the whole mix. [Export
