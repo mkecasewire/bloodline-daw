@@ -1,0 +1,46 @@
+/// The tools for the sound of one clip, for the cell under the launcher's cursor. They are those of a clip of the song: only the
+/// clip that they work on is another one.
+namespace app
+
+/// What the menu of a cell with audio can do to its sound.
+@derive(Copy)
+pub enum CellSound { Edit { edit: SoundEdit }, Cleanup, Tune, Effect, Invert }
+
+/// Starts a tool on the cell under the launcher's cursor.
+pub fn Model.cell_sound(mut m: Model, tool: CellSound) {
+    let id = m.clip_at(m.cursor_place()) ?? 0
+    m.menu = .None
+    if !(m.song.lined(id) is .Some(c) && m.song.sample(c.sample).is_some()) { m.notice = "Choose a cell with audio first."; return }
+    m.finish_edit()
+    m.notice = ""
+    m.tool_cell = id
+    match tool {
+        .Edit { edit } => edit_sound(mut m, edit)
+        .Cleanup => on_cleanup(mut m, .Open)
+        .Tune => edit_tune(mut m, .Open)
+        .Effect => on_clip_effect(mut m, .Open)
+        .Invert => tool_action(mut m, .Invert)
+    }
+}
+
+/// The recorded clip that a tool is for: that of the cell whose menu opened it, or else the only selected one of the song.
+fn Model.tool_clip(m: Model) -> Option<session.Clip> {
+    let id = if m.tool_cell != 0 { m.tool_cell } else if m.picked.len() == 1 { m.picked[0] } else { return .None }
+    let c = m.song.lined(id) ?? return .None
+    if m.song.sample(c.sample).is_some() { .Some(move c) } else { .None }
+}
+
+/// Whether the open tool is for a cell, whose length stays.
+fn Model.tool_on_cell(m: Model) -> bool { m.song.cell_of(m.tool.clip).is_some() }
+
+/// The menu of a clip is about the selection again once no panel of a cell is open.
+fn Model.leave_tool_cell(mut m: Model) { if m.menu is .None || m.menu != m.tool.menu || m.tool.clip == 0 { m.tool_cell = 0 } }
+
+/// Narrows a cell to a part of what it plays, in seconds of its recording.
+fn Model.trim_cell(mut m: Model, id: u32, offset: f64, dur: f64) -> bool {
+    let c = m.song.lined(id) ?? return false
+    let .Some(place) = m.song.cell_of(id) else { return false }
+    let (row, track) = (place.row, place.track)
+    let from = std.f64.max(c.offset, offset)
+    m.song.set_cell_window(row, track, from, std.f64.min(c.offset + c.dur, offset + dur) - from)
+}

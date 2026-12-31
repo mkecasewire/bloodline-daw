@@ -278,12 +278,13 @@ test('reports plugins, unknown automation, warped audio, video, varying clip gai
   assert.match(report, /automation/i)
   assert.match(report, /video/i)
   assert.match(report, /external/i)
-  assert.match(report, /disabled/i)
+  assert.doesNotMatch(report, /disabled/i)
   assert.match(report, /scene/i)
   assert.match(report, /VCA/i)
   assert.ok(near(opened.project.tracks[1].gain, 0.5, 0.01))
   assert.ok(near(opened.project.tracks[1].pan, -0.5))
   assert.ok(near(opened.project.tracks[1].audioClips[1].gain, 0.5, 0.01))
+  assert.deepEqual(opened.project.tracks[1].audioClips.map((c) => c.mute), [false, false, true])
 })
 
 test('refuses damaged and hostile archives', async () => {
