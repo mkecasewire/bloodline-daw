@@ -226,6 +226,9 @@ export function collectSite(folder) {
 
   // A clean, single-package build cannot be installed as a complete app.
   if (!paths.every((file) => existsSync(join(dist, file)))) return
+  // The page tells how much of the app has come.
+  const bytes = statSync(join(dist, 'app.wasm')).size
+  writeFileSync(join(dist, 'index.html'), readFileSync(join(dist, 'index.html'), 'utf8').replace('href="app.wasm"', `$& data-bytes="${bytes}"`))
   // The page tells builds apart by this, also those that differ in their scripts alone.
   const page = readFileSync(join(dist, 'index.html'), 'utf8')
   const all = hash(page)

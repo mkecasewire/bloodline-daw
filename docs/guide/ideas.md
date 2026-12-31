@@ -31,7 +31,7 @@ part is a recording that you can cut, repeat and mix.
 
 ## Make a rough song from a loop
 
-Once you have a loop with drums, bass, chords and a melody, drag across its bars on all tracks, right-click and choose **Edit › Make a
+Once you have a loop with drums, bass, chords and a melody, drag across its bars on all tracks, right-click and choose **Stretch › Make a
 song from this…**. **Make the song** turns it into about two and a half minutes that you can listen to: tracks enter one after
 another, a break has no drums, and everything plays at the end. Press **Listen** first to compare three proposals. It uses only copies
 of your clips, fills and automation, and one **Undo** takes it back. Read more in [Build the whole song](song-parts.md).

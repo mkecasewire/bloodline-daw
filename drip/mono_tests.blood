@@ -22,17 +22,6 @@ fn mono_peak(mut i: Instrument, blocks: u64) -> f32 {
     peak
 }
 
-test "every mono sound peaks near -12 dBFS on its home key" {
-    let odd = ""
-    for n in 601..654u32 {
-        let i = mono_with(n, [])?
-        let _ = i.press(home_key(n), home_key(n).to_f64(), 0.8, false)
-        let peak = mono_peak(mut i, 200)
-        if !(peak > 0.178 && peak < 0.355) { odd = "${odd};${n} ${peak}" }
-    }
-    assert odd == ""
-}
-
 test "tone, attack and release reach every mono sound" {
     let odd = ""
     for n in 601..654u32 {

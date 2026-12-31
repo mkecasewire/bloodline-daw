@@ -1,4 +1,5 @@
 import { lend, pull } from './wasm.js'
+import { workerFault } from './late.js'
 
 /** Moves clips to fit the first of them: `start()` looks away from the page and tells the app, `cancel()` stops that, and `clip(id)` reads the audio of a clip. */
 export function createLineUp({ ui, store, report }) {
@@ -36,7 +37,7 @@ export function createLineUp({ ui, store, report }) {
       const [ref, ...targets] = await Promise.all(ids.map(clip))
       if (turn !== mine) return
       worker = new Worker(new URL('./align-worker.js', import.meta.url), { type: 'module' })
-      worker.onerror = (event) => fail(event.message || 'Could not line up the clips.')
+      worker.onerror = (event) => fail(workerFault(event))
       worker.onmessage = ({ data }) => {
         if (turn !== mine) return
         if (data.error) return fail(data.error)

@@ -87,7 +87,7 @@ pub fn Model.on_render(mut m: Model, msg: RenderMsg) {
                 }
                 if t.plays_outside() { m.notice = m.refuse_outside(t.id); return }
                 if plugged(t.to_owned()) && !m.song.is_whole(part) {
-                    m.notice = "${t.name} has a VST3 plugin, so only all of its clips together can be bounced."
+                    m.notice = "${t.name} has a plugin, so only all of its clips together can be bounced."
                     return
                 }
             }
@@ -255,6 +255,7 @@ pub fn Model.finish_render(mut m: Model, samples: [u32]) -> u32 {
 
 /// Says why an edit had no effect on a frozen track, and when a new tempo or a change of a followed track has put renders out of use.
 pub fn Model.explain_frozen(mut m: Model, outdated: u64) {
+    if m.explain_locked() { let _ = m.song.take_refusal() }
     if m.song.take_refusal() { m.notice = FROZEN_NOTE }
     if m.song.outdated() > outdated {
         let late = m.song.project().tracks.view_of().any({ t => t.frozen is .Some(f) && f.bpm != m.bpm() })
