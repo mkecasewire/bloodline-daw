@@ -206,6 +206,8 @@ priv fn drip_sounds(mut v: ui.View<Msg>, m: Model, x: session.Device) {
             v.stack("search", ui.Box { w: .Fill, h: px(CHOICE_H) }) { mut v =>
                 let style = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(BUTTON_EDGE)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
                 v.text_field("text", "Search the sounds of Drip Synth", m.drip.field, ui.FieldSpec { h: px(CHOICE_H), style, font: .Some(ui.Font.sized(11.0, 0)) }, |move change| Msg.Drip { msg: .Typed { change } })
+                // Tells the page that Down belongs to the app here. In other fields outside a menu it keeps the arrows.
+                v.describe(ui.SELECTABLE, m.drip.field.value)
                 for press in [ui.KeyIn.Enter, .Down] { v.on_key(press, ui.Mods {}, Msg.Drip { msg: .Enter { home } }) }
                 // Without a word, Escape is that of the app.
                 if !m.drip.field.value.is_empty() { v.on_key(.Escape, ui.Mods {}, Msg.Drip { msg: .Clear }) }

@@ -123,9 +123,50 @@ test "plain-English diff and control words describe the suggestion clearly" {
     let report = sample_match_report(1.0, 1.5, -1.5, 1.8, 3.0, -2.0)
     let diff = match_diff_words(report, 2)
     assert diff.contains("quieter") && diff.contains("more dynamic") && diff.contains("brighter")
-    let lines = match_control_lines(report)
+    let lines = match_control_lines(report, .None, true)
     assert lines.view_of().any({ l => l.contains("EQ: Bass up") })
     assert lines.view_of().any({ l => l.contains("Compressor:") })
     assert lines.view_of().any({ l => l.contains("Limiter:") })
-    assert lines.view_of().any({ l => l.contains("Trim:") })
+    assert lines.view_of().any({ l => l.contains("turn Main down by") })
+}
+
+// How loud Main is in the plan that is measured, and how many effects it has.
+priv fn match_heard(mut r: Rig) -> (f64, f64) {
+    let plan: Vec<f64> = []
+    plan = Vec.filled<f64>(r.m.match_plan(0.0, mut plan), 0.0)
+    let _ = r.m.match_plan(0.0, mut plan)
+    (plan[7], plan[9])
+}
+
+test "a match measures what its effects will hear, and sets the volume of Main" {
+    let r = opened_match()
+    assert r.m.song.set_master_gain(0.5)
+    let (_, others) = match_heard(mut r)
+    for trim in [0.0f64, -2.0] {
+        r.click_on(0, "Start")
+        // Neither the fader behind the effects nor the effects that will be replaced.
+        assert match_heard(mut r) == (1.0, others)
+        assert r.m.match_report(3, sample_match_report(1.0, 1.8, -1.2, 1.6, 2.5, trim), "")
+        r.redraw()
+        r.click_on(0, "Add to Main")
+        assert r.m.song.project().main_effects.len() == 3
+        assert (r.m.song.project().master_gain - std.f64.pow(10.0, trim / 20.0)).abs() < 0.0001
+        r.click_on(0, "Change settings")
+    }
+    assert r.m.song.undo() && r.m.song.undo() && r.m.song.project().master_gain == 0.5
+}
+
+test "a match raises a Main that is all the way down, and says before where Main will go" {
+    let r = opened_match()
+    for (from, trim, says) in [(0.0f64, 0.0f64, "Main goes to 0.0 dB"), (0.5, -2.0, "Main goes to \u{2212}2.0 dB")] {
+        assert r.m.song.set_master_gain(from)
+        r.click_on(0, "Start")
+        assert r.m.match_report(3, sample_match_report(1.0, 1.8, -1.2, 1.6, 2.5, trim), "")
+        let lines = match_control_lines(r.m.match_song.report, r.m.match_main(), !r.m.main_free())
+        assert lines.view_of().any({ l => l.contains(says) })
+        r.redraw()
+        r.click_on(0, "Add to Main")
+        assert (r.m.song.project().master_gain - std.f64.pow(10.0, trim / 20.0)).abs() < 0.0001
+        r.click_on(0, "Change settings")
+    }
 }
