@@ -1,0 +1,338 @@
+/// "Check the notes…": what is probably wrong with the notes of clips, tracks or the song. A click opens the note in the
+/// editor below and plays it. What it finds is part of the view, never of the project.
+namespace app;
+
+priv const CHECK_W: f64 = 640.0
+priv const CHECK_H: f64 = 304.0
+priv const CHECK_KINDS_W: f64 = 200.0
+priv const CHECK_ROWS: u64 = 8
+priv const CHECK_ROW_H: f64 = 24.0
+// Two notes on one key this close together are one that came twice, and nobody plays a shorter one.
+priv const CHECK_MOMENT_S: f64 = 0.015
+
+// In the order of the list, with the word for one note.
+priv const CHECK_KINDS: [(notes.Flaw, str); 7] = [
+    (.Double, "Doubles"), (.Overlap, "Overlaps on one key"), (.Tiny, "Tiny notes"), (.Unplayable, "Without a sound")
+    (.Soft, "Nearly silent"), (.OffBeat, "Off the beat"), (.OutOfKey, "Outside key or chord"),
+]
+
+/// Which notes are checked.
+@derive(Copy, Eq)
+pub enum CheckScope { Clips, Track, Song }
+
+/// What the controls of the panel ask for.
+@derive(Copy)
+pub enum NoteCheckMsg {
+    Open
+    Scope { scope: CheckScope }
+    Kind { kind: notes.Flaw }
+    /// Opens the note at a place in the shown list and plays it.
+    Go { at: u64 }
+    /// It is meant to be so.
+    Keep { at: u64 }
+    /// Lists again what is meant to be so.
+    Relist
+    Turn { later: bool }
+    Repair
+}
+
+// A note with a flaw. `start` counts in the list of the clip, and `at` where it is shown, in beats of the song or of a cell.
+@derive(Copy)
+priv struct CheckedNote { clip: u32, flaw: notes.Flaw, start: f64, pitch: i32, velocity: f64, at: f64 }
+
+// A flaw that is meant to be so.
+@derive(Copy)
+priv struct KeptFlaw { clip: u32, flaw: notes.Flaw, start: f64, pitch: i32 }
+
+/// The state of the panel.
+pub struct NoteCheck {
+    priv scope: CheckScope = .Clips
+    priv kind: notes.Flaw = .Double
+    priv found: Vec<CheckedNote> = []
+    priv kept: Vec<KeptFlaw> = []
+    // The first row shown, and the row clicked last.
+    priv first: u64 = 0
+    priv went: Option<u64> = .None
+    // The revision of the project that `found` is about.
+    priv seen: u64 = 0
+    // The note to play in the next frame.
+    priv sound: Option<(i32, f64)> = .None
+}
+
+/// Handles a message of the panel.
+pub fn Model.on_note_check(mut m: Model, msg: NoteCheckMsg) {
+    m.notice = ""
+    if msg is .Go { .. } | .Keep { .. } && m.note_check.seen != m.song.revision() {
+        // The rows were those of another state of the song.
+        m.check_notes()
+        return
+    }
+    match msg {
+        .Open => {
+            m.finish_edit()
+            let open = if m.notes is .Some(n) { n.clip } else { 0 }
+            // What is meant to be so counts while the clip is open.
+            m.note_check.kept.retain { k => k.clip == open }
+            m.note_check.scope = if m.clips_to_check(.Clips).is_empty() { .Song } else { .Clips }
+            m.check_notes()
+            m.show_first_kind()
+            m.menu = .NoteCheck
+        }
+        .Scope { scope } => {
+            m.note_check.scope = scope
+            m.check_notes()
+            m.show_first_kind()
+        }
+        .Kind { kind } => m.show_kind(kind)
+        .Go { at } => {
+            let rows = m.checked_rows()
+            if at >= rows.len() { return }
+            m.note_check.went = .Some(at)
+            m.go_to_note(rows[at])
+        }
+        .Keep { at } => {
+            let rows = m.checked_rows()
+            if at >= rows.len() { return }
+            let x = rows[at]
+            m.note_check.kept.push(KeptFlaw { clip: x.clip, flaw: x.flaw, start: x.start, pitch: x.pitch })
+            m.check_notes()
+            m.note_check.went = .None
+            if m.note_check.first >= rows.len() - 1 { m.note_check.first = std.u64.saturating_sub(m.note_check.first, CHECK_ROWS) }
+        }
+        .Relist => {
+            m.note_check.kept.clear()
+            m.check_notes()
+        }
+        .Turn { later } => {
+            let first = m.note_check.first
+            if !later { m.note_check.first = std.u64.saturating_sub(first, CHECK_ROWS) } else if first + CHECK_ROWS < m.checked_rows().len() { m.note_check.first = first + CHECK_ROWS }
+        }
+        .Repair => m.repair_notes()
+    }
+}
+
+priv fn Model.show_kind(mut m: Model, kind: notes.Flaw) {
+    m.note_check.kind = kind
+    m.note_check.first = 0
+    m.note_check.went = .None
+}
+
+priv fn Model.show_first_kind(mut m: Model) {
+    for (kind, _) in CHECK_KINDS { if m.note_check.found.any({ x => x.flaw == kind }) { m.show_kind(kind); return } }
+    m.show_kind(.Double)
+}
+
+// What is found of the chosen kind.
+priv fn Model.checked_rows(m: Model) -> Vec<CheckedNote> { [x for x in m.note_check.found if x.flaw == m.note_check.kind] }
+
+// The note clips of a scope, in the song and in the launcher.
+priv fn Model.clips_to_check(m: Model, scope: CheckScope) -> Vec<u32> {
+    let p = m.song.project()
+    let open = if m.notes is .Some(n) { n.clip } else { 0 }
+    let track = chosen_track(m) ?? 0
+    let all: Vec<u32> = []
+    for c in p.clips {
+        if !m.has_notes(c) { continue }
+        if match scope { .Clips => c.id == open || m.is_picked(c.id), .Track => c.track == track, .Song => true } { all.push(c.id) }
+    }
+    for c in p.cells {
+        let .Some(x) = c.clip else { continue }
+        if m.song.clip_notes(x.id).is_none() { continue }
+        if match scope { .Clips => x.id == open, .Track => c.track == track, .Song => true } { all.push(x.id) }
+    }
+    all
+}
+
+// The track of a clip or cell, its place and its window: start, offset and length. A cell starts at 0.
+priv fn Model.checked_window(m: Model, id: u32) -> Option<(u32, f64, f64, f64)> {
+    if m.song.clip(id) is .Some(c) { return .Some((c.track, c.start, c.offset, c.dur)) }
+    if m.song.cell_of(id) is .Some(c) && c.clip is .Some(x) { .Some((c.track, 0.0, x.offset, x.dur)) } else { .None }
+}
+
+// The places of the first note in the window and of the first one after it.
+priv fn heard_part(xs: [notes.Note], offset: f64, dur: f64) -> (u64, u64) {
+    let from = xs.find_index({ n => n.start >= offset - 0.000001 }) ?? xs.len
+    let to = xs.find_index({ n => n.start >= offset + dur - 0.000001 }) ?? xs.len
+    (from, to)
+}
+
+// The flaws in the part of a clip that is heard, by the place in that part, without those that are meant to be so.
+priv fn Model.flaws_of(m: Model, id: u32, playable: Vec<bool>, drums: bool) -> Vec<notes.Flawed> {
+    let .Some((_, start, offset, dur)) = m.checked_window(id) else { return [] }
+    let .Some(xs) = m.song.clip_notes(id) else { return [] }
+    let (from, to) = heard_part(xs, offset, dur)
+    let key = 0u32
+    if m.song.song_key() is .Some(k) { for x in ROLL_SCALES[k.scale.to_u64()].1.intervals() { key |= 1u32 << ((k.tonic + x.to_u32()) % 12) } }
+    let bpm = m.bpm()
+    let rules = notes.CheckRules {
+        moment: session.seconds_to_beats(session.beats_to_seconds(start, bpm) + CHECK_MOMENT_S, bpm) - start
+        origin: start - offset, drums, playable: playable.clone(), key
+        // The chords belong to the song, and a cell plays at any time.
+        chords: if m.song.clip(id).is_none() { [] } else { [notes.ChordSpan { from: c.beat, to: c.end(), tones: chord_tones(c) } for c in m.song.chords()] }
+    }
+    let found = notes.find_flaws(xs[from..to], rules) catch { notes.Invalid.BadNote | notes.Invalid.BadSetting | notes.Invalid.TooLarge => return [] }
+    let kept = [k for k in m.note_check.kept if k.clip == id]
+    if kept.is_empty() { return found }
+    [f for f in found if !(kept.any({ k => k.flaw == f.flaw && k.pitch == xs[from + f.index].pitch && k.start == xs[from + f.index].start }))]
+}
+
+priv fn chord_tones(c: session.SongChord) -> u32 {
+    let bits = 0u32
+    for p in 0..12i32 { if c.has(p) { bits |= 1u32 << p.to_u32() } }
+    bits
+}
+
+// Which keys and velocities of a track make a sound, as `CheckRules.playable`, and whether it plays drums.
+priv fn Model.playable_on(m: Model, track: u32) -> (Vec<bool>, bool) {
+    let .Some(t) = m.song.track(track) else { return ([], false) }
+    let .Some(x) = t.instrument else { return ([], false) }
+    let drums = x.kind == catalog.DRUMS || (x.kind == catalog.SAMPLED && !m.kit_names(x).1.is_empty())
+    // Effects on notes can turn any key into another.
+    if t.effects.view_of().any({ e => e.on && catalog.is_note_effect(e.kind) }) { return ([], drums) }
+    let out = Vec.filled(128 * 128, true)
+    if x.kind == catalog.DRUMS {
+        let names = m.pad_names(x)
+        for i in 0..out.len() {
+            let pad = i.to_i64() / 128 - catalog.DRUM_FIRST.to_i64()
+            out[i] = pad >= 0 && pad < names.len().to_i64() && names[pad.to_u64()] != "Empty" && names[pad.to_u64()] != "Silent"
+        }
+    } else if x.kind == catalog.SAMPLED {
+        let .Some((zones, _)) = multisample.read_zones(x.zones()) else { return ([], drums) }
+        out = Vec.filled(128 * 128, false)
+        for z in zones {
+            let zone: view multisample.Zone = z.zone
+            if m.song.sample(x.samples[zone.recording]).is_none() { continue }
+            for key in zone.key_low.to_u64()..zone.key_high.to_u64() + 1 { for v in zone.velocity_low.to_u64()..zone.velocity_high.to_u64() + 1 { out[key * 128 + v] = true } }
+        }
+        // These choose a playing style.
+        for (key, _) in style_keys(x) { if key >= 0 && key < PITCHES { for v in 0..128u64 { out[key.to_u64() * 128 + v] = true } } }
+    }
+    let silent = m.silent_keys(track)
+    if !silent.is_empty() { for i in 0..out.len() { if silent[i / 128] { out[i] = false } } }
+    (out, drums)
+}
+
+priv fn Model.check_notes(mut m: Model) {
+    let found: Vec<CheckedNote> = []
+    // The clips of a track follow each other, so this is looked up once for each.
+    let known: Option<(u32, Vec<bool>, bool)> = .None
+    let ids = m.clips_to_check(m.note_check.scope)
+    ids.sort_by { a, b => (m.checked_window(a) ?? (0, 0.0, 0.0, 0.0)).0.cmp((m.checked_window(b) ?? (0, 0.0, 0.0, 0.0)).0) }
+    for id in ids {
+        let .Some((track, start, offset, dur)) = m.checked_window(id) else { continue }
+        if !(known is .Some(k) && k.0 == track) {
+            let (playable, drums) = m.playable_on(track)
+            known = .Some((track, playable, drums))
+        }
+        let .Some(k) = known else { continue }
+        let .Some(xs) = m.song.clip_notes(id) else { continue }
+        let from = heard_part(xs, offset, dur).0
+        for f in m.flaws_of(id, k.1, k.2) {
+            let n = xs[from + f.index]
+            found.push(CheckedNote { clip: id, flaw: f.flaw, start: n.start, pitch: n.pitch, velocity: n.velocity, at: start + n.start - offset })
+        }
+    }
+    m.note_check.found = found
+    m.note_check.seen = m.song.revision()
+}
+
+// Repairs what is clear, in one undo step.
+priv fn Model.repair_notes(mut m: Model) {
+    if m.taking() { m.notice = stop_first("repair the notes"); return }
+    m.check_notes()
+    let ids: Vec<u32> = []
+    let count: u64 = 0
+    for x in m.note_check.found { if x.flaw.is_clear() { count += 1; if ids.is_empty() || ids[ids.len() - 1] != x.clip { ids.push(x.clip) } } }
+    if ids.is_empty() { return }
+    m.song.begin()
+    for id in ids {
+        let .Some((track, _, offset, dur)) = m.checked_window(id) else { continue }
+        // Linked clips change together, so each clip is looked at again.
+        let (playable, drums) = m.playable_on(track)
+        let flaws = m.flaws_of(id, playable, drums)
+        let xs = (m.song.clip_notes(id) ?? []).to_vec()
+        let (from, to) = heard_part(xs, offset, dur)
+        let better = notes.repair_flaws(xs[from..to], flaws) catch { notes.Invalid.BadNote | notes.Invalid.BadSetting | notes.Invalid.TooLarge => continue }
+        let all = xs[0..from].to_vec()
+        for n in better { all.push(n) }
+        for n in xs[to..xs.len()] { all.push(n) }
+        if !m.song.set_clip_notes(id, all) {
+            m.song.cancel()
+            m.notice = "The notes could not be repaired."
+            return
+        }
+    }
+    m.song.commit()
+    m.check_notes()
+    m.show_first_kind()
+    m.say(if count == 1 { "1 note repaired" } else { "$count notes repaired" })
+}
+
+priv fn Model.go_to_note(mut m: Model, x: CheckedNote) {
+    if m.song.clip(x.clip).is_some() {
+        m.open_notes(x.clip)
+        m.mark(x.at)
+    } else {
+        m.mixer = false
+        m.launch.open = true
+        m.open_cell_notes(x.clip)
+    }
+    m.step_grid.on = false
+    m.with_notes { mut n => n.roll.go_to(x.start, x.pitch); n.roll.place_curve() }
+    m.note_check.sound = .Some((x.pitch, x.velocity))
+}
+
+/// The note that was clicked in the panel, for one frame.
+pub fn Model.checked_sound(mut m: Model) -> Option<(i32, f64)> { std.mem.replace(mut m.note_check.sound, .None) }
+
+/// Draws the panel above the note editor.
+fn draw_note_check(mut v: ui.View<Msg>, m: Model) {
+    let c = m.note_check
+    let rows = m.checked_rows()
+    let clear = c.found.count({ x => x.flaw.is_clear() })
+    let small = ui.Font.sized(11.0, 0)
+    panel(mut v, m, (m.w - CHECK_W) / 2.0, BAR_H + 8.0, CHECK_W, CHECK_H) { mut v => v.stack("check", ui.Box { h: .Fill }) { mut v =>
+        write(mut v, "Check the notes", 14.0, 13.0, 160.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+        // Text only shows if it is painted before anything is placed.
+        if rows.is_empty() {
+            write(mut v, if c.found.is_empty() { "Nothing seems wrong with these notes." } else { "None of these." }, CHECK_KINDS_W + 16.0, 48.0, 380.0, 16.0, DIM_TEXT, small)
+        }
+        write(mut v, "Click a note to see and hear it. Repair changes doubles, overlaps and tiny notes only.", 14.0, CHECK_H - 62.0, CHECK_W - 28.0, 14.0, DIM_TEXT, ui.Font.sized(10.5, 0))
+        placed(mut v, "scope", CHECK_W - 14.0 - 3.0 * 92.0, 10.0) { mut v => v.row("box", ui.Box { h: px(23.0), gap: 4.0 }) { mut v =>
+            for (i, name, scope) in [(0u64, "Clip", CheckScope.Clips), (1, "Track", .Track), (2, "Song", .Song)] { v.col_ix(i, ui.Box { w: .Hug }) { mut v =>
+                button(mut v, "scope", name, if c.scope == scope { .On } else { .Plain }, 88.0, 23.0, false, Msg.NoteCheck { msg: .Scope { scope } })
+                v.describe(if c.scope == scope { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+            } }
+        } }
+        for i in 0..CHECK_KINDS.len() {
+            let (kind, name) = CHECK_KINDS[i]
+            let count = c.found.count({ x => x.flaw == kind })
+            placed_at(mut v, "kind", i, 14.0, 44.0 + CHECK_ROW_H * i.to_f64()) { mut v =>
+                button(mut v, "show", "$name: $count", if kind == c.kind { .On } else if count == 0 { .Bare } else { .Plain }, CHECK_KINDS_W - 14.0, CHECK_ROW_H - 2.0, false, Msg.NoteCheck { msg: .Kind { kind } })
+                v.describe(if kind == c.kind { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+            }
+        }
+        for i in c.first..std.num.min(rows.len(), c.first + CHECK_ROWS) {
+            placed_at(mut v, "note", i, CHECK_KINDS_W + 12.0, 44.0 + CHECK_ROW_H * (i - c.first).to_f64()) { mut v => v.row("box", ui.Box { h: px(CHECK_ROW_H - 2.0), gap: 4.0 }) { mut v =>
+                button(mut v, "go", m.checked_text(rows[i]), if c.went == .Some(i) { .On } else { .Plain }, 322.0, CHECK_ROW_H - 2.0, false, Msg.NoteCheck { msg: .Go { at: i } })
+                button(mut v, "keep", "Is meant so", .Plain, 88.0, CHECK_ROW_H - 2.0, false, Msg.NoteCheck { msg: .Keep { at: i } })
+            } }
+        }
+        placed(mut v, "foot", 14.0, CHECK_H - 36.0) { mut v => v.row("box", ui.Box { w: px(CHECK_W - 28.0), h: px(24.0), gap: 6.0 }) { mut v =>
+            button(mut v, "repair", if clear == 0 { "Repair" } else { "Repair $clear" }, if clear == 0 { .Off } else { .On }, 100.0, 24.0, false, Msg.NoteCheck { msg: .Repair })
+            if !c.kept.is_empty() { button(mut v, "relist", "List meant ones again", .Plain, 150.0, 24.0, false, Msg.NoteCheck { msg: .Relist }) }
+            v.space()
+            if rows.len() > CHECK_ROWS {
+                button(mut v, "back", "Earlier", if c.first > 0 { .Plain } else { .Off }, 64.0, 24.0, false, Msg.NoteCheck { msg: .Turn { later: false } })
+                button(mut v, "more", "Later", if c.first + CHECK_ROWS < rows.len() { .Plain } else { .Off }, 64.0, 24.0, false, Msg.NoteCheck { msg: .Turn { later: true } })
+            }
+            button(mut v, "close", "Close", .Plain, 64.0, 24.0, false, Msg.Escape)
+        } }
+    } }
+}
+
+// Where a note is: its pitch, its place and its clip.
+priv fn Model.checked_text(m: Model, x: CheckedNote) -> str {
+    let name = if m.song.clip(x.clip) is .Some(c) { c.name.clone() } else if m.song.cell_of(x.clip) is .Some(c) && c.clip is .Some(k) { k.name.clone() } else { "" }
+    "${pitch_text(x.pitch)} at ${session.position_text(x.at, m.bars())} in $name"
+}
