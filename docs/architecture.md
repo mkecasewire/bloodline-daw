@@ -1682,6 +1682,7 @@ app_aaf_save_state(h, state: u32, progress: f64, note: [u8])    0 stopped, 1 at 
 app_dawproject_open(h, name: [u8], data: [u8]) -> bool  preview a UTF-8 DAWproject `project.xml` without changing the song
 app_dawproject_needs(h, mut out: [u8]) -> u32    requested archive audio paths as JSON
 app_dawproject_found(h, found: [u8]) -> bool     one flag per requested archive audio path
+app_renoise_turns(h, mut out: [f64]) -> u32       for each path of a Renoise song the frames of a loop back and forth, whose way back the host writes behind it; 0, 0 for none
 app_dawproject_build(h, ids: [u32]) -> bool      after Import only, one sample id per path, 0 to skip
 app_dawproject_export(h, mut out: [u8]) -> u32   current song as DAWproject `project.xml`
 app_dawproject_export_plan(h, mut out: [u8]) -> u32  JSON manifest of audio clips and renderable tracks for saving

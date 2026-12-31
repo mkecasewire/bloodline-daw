@@ -76,6 +76,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   staves fit on a page. Read more in [Notes](notes.md).
 - **Catch an idea on the phone.** Tap **Record an idea**, add layers with headphones and take the song to the computer.
   Read more in [Tablets, pens and phones](touch.md).
+- **Hear songs from other programs closer to how they were written.** Scores slow down at "rit." and "rall." and play the coda after the
+  Fine, a Live clip in a cell still plays once and keeps its follow action, and Renoise loops go back and forth. Read more in
+  [Files](files.md).
 - **Do what most tracks need in one effect.** **Channel strip** has a low cut, a gate, a compressor with one setting, four bands of tone,
   warmth and level, with sounds to start from for eight kinds of tracks. Read more in [Mixing](mixing.md).
 - **Draw every single echo.** The new effect **Drawn echoes** plays up to sixteen echoes in time with the song, each with its own level,

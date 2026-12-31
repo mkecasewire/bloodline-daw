@@ -691,6 +691,7 @@ const CALLS = {
     app_dawproject_needs: ['h', 'out8'],
     app_dawproject_found: ['h', 'out8'],
     app_renoise_rates: ['h', 'map'],
+    app_renoise_turns: ['h', 'out64'],
     app_dawproject_build: ['h', 'ids'],
     app_dawproject_export: ['h', 'out8'],
     app_dawproject_export_plan: ['h', 'out8'],

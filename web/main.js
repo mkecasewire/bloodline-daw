@@ -4169,12 +4169,17 @@ async function buildDawproject(pending) {
   const samples = new Map()
   try {
     const renoise = isRenoise(blob) && (await import('./renoise.js'))
+    const turns = renoise && pull(exports, Float64Array, (p, n) => exports.app_renoise_turns(handle, p, n))
     await streamDawprojectAudio(blob, entries, paths, async (index, bytes, path) => {
       if (!bytes) return
       const name = entries.get(path).path.split('/').at(-1)
       const file = new File([bytes], name, { type: /\.flac$/i.test(name) ? 'audio/flac' : 'audio/wav' })
-      if (renoise) rates[index] = renoise.renoiseRate(bytes)
-      ids[index] = await strays.add(samples, path, await audio.decode(file))
+      let sample = await audio.decode(file)
+      if (renoise) {
+        rates[index] = renoise.renoiseRate(bytes)
+        sample = renoise.withWayBack(sample, rates[index], turns[2 * index], turns[2 * index + 1])
+      }
+      ids[index] = await strays.add(samples, path, sample)
     }, {
       signal: abort.signal,
       progress: ({ index, total }) => {
