@@ -32,6 +32,7 @@ import { createFreezer } from './freeze.js'
 import { chooseReturn } from './hardware-record.js'
 import { createGuide, listNews, newsLine } from './help.js'
 import { createHarmonies } from './harmonies.js'
+import { createLineUpWords } from './line-up-words.js'
 import { createHearNotes } from './hear-notes.js'
 import { createClipPitch } from './clip-pitch.js'
 import { createFindLoop } from './find-loop.js'
@@ -743,6 +744,7 @@ const harmonies = createHarmonies({
   ui: () => ui, store, importSample, engine: loadEngine, readPlan: finishedPlan, report: show,
   load: (id) => audio.load(id), rate: () => audio.sampleRate(),
 })
+const lineUpWords = createLineUpWords({ ui: () => ui, store, importSample, report: show })
 const renders = openRenders()
 let stretchModule
 const stretches = createStretches({
@@ -1946,10 +1948,10 @@ function perform(effect, argument) {
       }))
     case EFFECT.launch:
       return settle(launch())
-    case EFFECT.alignStart: return startAlign()
+    case EFFECT.alignStart: return argument < 0 ? lineUpWords.start() : startAlign()
     case EFFECT.ride: return startRide(argument === 1)
     case EFFECT.stopRide: return stopRide()
-    case EFFECT.alignCancel: return cancelAlign()
+    case EFFECT.alignCancel: return argument < 0 ? lineUpWords.stop() : cancelAlign()
     case EFFECT.alignDone: return
     case EFFECT.findBeats: return beats.find(argument)
     case EFFECT.hearBeats: return beats.hear(argument)

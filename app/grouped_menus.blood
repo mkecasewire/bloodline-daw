@@ -138,6 +138,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "Sound", "Split into parts…", "Split into parts…")
     (.Clip, "Edit audio", "Remove a sound…", "Remove a sound…")
     (.Clip, "Edit audio", "Tidy a voice…", "Tidy a voice…")
+    (.Clip, "Edit audio", "Match the timing…", "Match the timing…")
     (.Clip, "Edit audio", "Cut out pauses…", "Cut out pauses…")
     (.Clip, "Edit audio", "Reverse", "Edit audio: Reverse")
     (.Clip, "Edit audio", "Normalise…", "Edit audio: Normalise…")
@@ -329,6 +330,7 @@ priv fn clip_entry(m: Model, mut e: Entry) {
         "Mark as good" | "Mark as bad" | "Use the best" | "Names, order and cuts" => if m.takes_track().is_none() { e.why = "Select a clip with several takes first." }
         "Groove…" => if e.why.is_empty() && !m.can_groove() { e.why = "Select notes or the pieces of a loop first." }
         "Put it where it was recorded" => if !picks_recorded(m) { e.why = "Select a clip whose file says when it was recorded first." }
+        "Match the timing…" => if picked_audio_clips(m).len() < 2 { e.why = "Select the lead first, then the doubles." }
         "Line up" => if picked_audio_clips(m).len() < 2 { e.why = "Select two or more audio clips first." }
         "Even out…" => if picked_audio_clips(m).is_empty() { e.why = "Select audio clips first." }
         "Support with a sound…" => if e.why.is_empty() && picked_audio_clips(m).is_empty() { e.why = "Select audio clips first." }

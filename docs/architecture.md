@@ -1557,6 +1557,9 @@ Line up: `109` starts aligning the selected audio clips to the first one in `web
 or fits in several places); `110` cancels the running worker;
 `111` notes completion.
 
+Match the timing: `109` with −1 makes the doubles that `app_words_request` describes as JSON, and `110` with −1 ends that; see
+[Matching the timing of doubles](#matching-the-timing-of-doubles).
+
 Even out: `276` measures the clips of the panel "Even out…" (0), or its track and the rest of the song (1), in `web/ride-worker.js`;
 `277` stops that. `app_ride_clips` gives `[track, clip...]`. For each clip the worker answers with a level in dB for every 20 ms of
 what it plays, in the same order (`app_ride_levels`). For the song it renders the plan twice, without the devices of the main track:
@@ -2610,6 +2613,26 @@ the clip and gives it to `listen.wasm`. `times` in the request turns seconds of 
 The page imports a mono recording for each voice and hands over the ids with `app_harmony(clip, 1, samples)`. A negative progress
 means a failure, −2 that there is no single voice. The app drops recordings that are not kept. While they are tried, the song holds
 the tracks in a gesture that is always taken back, as for a new beat.
+
+### Matching the timing of doubles
+
+`app/line_up_words.blood` holds "Match the timing…" and `web/line-up-words.js` its worker, with `align.wasm` and `stretch.wasm`:
+
+```
+align_words(left, right, rate: f64, times: [f64], second_left, second_right, second_rate: f64, second_times: [f64], room: [f64], mut out: [f64]) -> u32
+align_words_way(found: [f64], amount: f64, first: f64, last: f64, mut out: [f64]) -> u32
+```
+
+`times` has pairs of a second of the song and one of the clip, so clips may follow the tempo. `room` is how far a word may move, and the free
+seconds before and after the double. `align/words.blood` describes both clips a hundred times a second as `follow` does, but evens out
+neighbouring bands, so that a third above still counts as the same words. Its path stays within the limit and may wait in pauses. It
+gives each moment a shift in seconds and a kind: sung, a pause, or something else, which never moves. `align_words_way` scales the
+shifts by "How close" and returns rows of a second of the song, where it goes and the kind of what begins there.
+
+`moveWords` stretches each sung part with `openStretch` in the way of a voice, copies what only moves, and copies pauses at their own speed.
+The page imports a recording for each double that changes. It hands over with `app_words_found(index, [before, after, furthest, from, to, ...])` how
+far the recording goes beyond the clip and where something else is sung, then the sample ids with `app_words(1, ids)`, 0 for one that stays.
+While they are tried, the song holds them in a gesture that is always taken back, as for backing voices.
 
 ### Web effects on a clip
 
