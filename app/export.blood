@@ -958,7 +958,12 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
                         let count = if e.stems { "  \u{00b7}  up to $files files" } else if files > 1 { "  \u{00b7}  $files files in one ZIP" } else { "" }
                         let frames = std.f64.clamp(std.f64.round(dur * eff_rate.to_f64()), 0.0, 1.0e15).to_u64()
                         v.text("size", "Expected size: $prefix${format_bytes(est_bytes)}$count  \u{00b7}  $frames samples at ${short_number(eff_rate.to_f64() / 1000.0, 1)} kHz", strong_style)
-                        if !e.note.is_empty() { v.text("note", e.note.clone(), note_style) }
+                        if !e.note.is_empty() {
+                            v.text("note", e.note.clone(), note_style)
+                        } else if !e.stems && !e.dawproject && !is_film {
+                            let small = if format_supported(.Opus, e.formats_mask) { "Opus" } else if format_supported(.Aac, e.formats_mask) { "AAC" } else { "FLAC" }
+                            v.text("note", "No MP3 export. Try $small for a smaller file to send.", note_style)
+                        }
                     }
                 }
             }
