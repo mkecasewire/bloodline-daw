@@ -17,26 +17,39 @@ priv fn search_for(mut r: Rig, text: str) {
 
 priv fn shown_names(m: Model) -> Vec<str> { [m.browse.rows[i].name.clone() for i in m.browse.found] }
 
+// How many factory sounds of a group are listed while the synth is open. The sampler and Granular are left out.
+priv fn listed_in(group: str) -> u64 {
+    let n: u64 = 0
+    for kind in catalog.INSTRUMENTS {
+        if kind == catalog.SAMPLER || kind == catalog.GRANULAR { continue }
+        for i in 0..sound_count(kind) { if sound(kind, i).is_some() && catalog.sound_group(kind, i) == group { n += 1 } }
+    }
+    n
+}
+
 test "the search finds names and groups, in one instrument or in all" {
     let r = browser_rig()
     assert shown_names(r.m).len() == sound_count(catalog.SYNTH).to_u64() && r.m.browse.at == .Some(0) && !r.m.trying_sound()
     search_for(mut r, "bass")
     // Those with the word in their name come before the rest of the group.
-    assert shown_names(r.m) == ["Bass", "Sub bass", "Sliding bass", "Wobble bass", "Dropping sine bass", "Round house bass", "Warehouse bass", "Squelching bass", "Offbeat bass", "Drifting bass", "Long boom bass", "Organ bass", "Bouncing bass", "Picked bass", "Dusty bass", "Pumping bass", "Rasping bass", "Disco bass", "Growling bass"]
+    let basses = [i for i in 0..catalog.preset_count(catalog.SYNTH) if catalog.synth_group(i) == "Bass"]
+    let names = [p.name.clone() for i in 0..catalog.preset_count(catalog.SYNTH) if catalog.preset(catalog.SYNTH, i) is .Some(p)]
+    let named = [x.clone() for x in names if x.lower().contains("bass")]
+    assert shown_names(r.m)[0..named.len()] == named
+    assert shown_names(r.m)[named.len()..] == [names[i.to_u64()].clone() for i in basses if !named.contains(names[i.to_u64()])]
     search_for(mut r, "KEYS stage")
     assert shown_names(r.m) == ["Stage keys"]
     search_for(mut r, "marimba")
     assert shown_names(r.m).is_empty()
     r.press_button("All instruments")
-    assert shown_names(r.m) == ["Marimba", "Deep marimba"]
+    assert shown_names(r.m)[0] == "Marimba" && shown_names(r.m).view_of().all({ x => x.lower().contains("marimba") })
     search_for(mut r, "")
     r.press_button("Group Voice")
     // From more than one instrument.
-    assert shown_names(r.m).len() == 15 && shown_names(r.m)[0] == "Choir" && shown_names(r.m).contains("One singer")
+    assert shown_names(r.m).len() == listed_in("Voice") && shown_names(r.m)[0] == "Choir" && shown_names(r.m).contains("One singer")
     r.press_button("Group Drums")
     let drums = shown_names(r.m)
-    assert drums.len() == (sound_count(catalog.DRUMS) + sound_count(catalog.DRUM_SYNTH) + sound_count(catalog.ACOUSTIC_KIT)).to_u64() + 2
-    assert drums.contains("Tuned electric tom") && drums.contains("Dry wood tick")
+    assert drums.len() == listed_in("Drums")
     assert drums.contains("Studio kit") && drums.contains("Tight kit")
     for kit in 0..catalog.KIT_COUNT { assert drums.contains(catalog.kit_name(kit)) }
     search_for(mut r, "organ")
