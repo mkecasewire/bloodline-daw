@@ -26,13 +26,17 @@ globalThis.AudioWorkletNode = class extends NativeNode {
     port.postMessage = (message, transfer) => {
       const { type, id, frames, parts } = message
       if (type === 'begin') missing.set(id, frames)
-      if (type === 'begin' || type === 'write') unanswered.push([id, parts?.[0].length ?? 0])
+      // Of a long recording the engine only holds pieces, so the first one counts as all of it.
+      if (type === 'beginPaged') missing.set(id, 1)
+      if (['begin', 'write'].includes(type)) unanswered.push([id, parts?.[0].length ?? 0])
+      if (['beginPaged', 'writePiece', 'dropPiece'].includes(type)) unanswered.push([id, 0])
+      if (type === 'readyPiece') unanswered.push([id, Infinity])
       post(message, transfer)
     }
     port.addEventListener('message', ({ data }) => {
       if (data.type !== 'answer') return
       const [id, frames] = unanswered.shift()
-      missing.set(id, missing.get(id) - frames)
+      missing.set(id, Math.max(0, missing.get(id) - frames))
       changed()
     })
     changed()

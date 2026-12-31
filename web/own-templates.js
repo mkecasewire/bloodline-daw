@@ -1,6 +1,7 @@
 // The songs a person keeps as templates. They lie in a database of their own, apart from the songs: each is a whole
 // .bloodline file, so that one cannot change with a song, and is read with all the checks of such a file. See "Templates" in
 // docs/architecture.md.
+import { wording } from './desktop.js'
 import { archive, PROJECT_ENTRY, unpackProject, writeArchive } from './bundle.js'
 
 export const TEMPLATE_FILE = /\.bloodtemplate$/i
@@ -14,7 +15,7 @@ const PICTURE_CLIPS = 12
 const blank = () => ({ next: 1, rows: [] })
 /** Why something could not be stored, as the end of a sentence. */
 export const explain = (error) =>
-  (error?.name === 'QuotaExceededError' ? 'the browser has no storage space left for this site' : error?.message || 'the browser stopped it').replace(/\.?$/, '.')
+  (error?.name === 'QuotaExceededError' ? wording('the browser has no storage space left for this site', 'Bloodline has no storage space left') : error?.message || 'the operation stopped').replace(/\.?$/, '.')
 
 function openDatabase() {
   return new Promise((resolve, reject) => {
@@ -90,7 +91,7 @@ export function openTemplateStore() {
     return new Promise((resolve, reject) => {
       let result, failure
       tx.oncomplete = () => resolve(result)
-      tx.onabort = () => reject(failure ?? tx.error ?? Error('the browser stopped it'))
+      tx.onabort = () => reject(failure ?? tx.error ?? Error('the operation stopped'))
       const [list, files] = [tx.objectStore('list'), tx.objectStore('files')]
       list.get(LIST_KEY).onsuccess = ({ target }) => {
         try {

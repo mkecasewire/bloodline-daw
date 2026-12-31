@@ -199,6 +199,12 @@ globalThis.AudioWorkletProcessor = class {
 }
 globalThis.registerProcessor = (_, type) => (Processor = type)
 await import('./recorder-worklet.js')
+// Finish registering both processors before a filtered test can open a recorder.
+const RecorderProcessor = Processor
+await import('./worklet.js')
+const Player = Processor
+Processor = RecorderProcessor
+const wasm = await readFile(new URL('../dist/engine.wasm', import.meta.url))
 
 class FakeNode {
   // Each node this one feeds, with the output it is connected to.
@@ -785,12 +791,6 @@ test('lists the inputs, with a number where the browser hides the name', async (
 
 // --- A take of the song, with the real engine on the same audio thread
 
-const RecorderProcessor = Processor
-await import('./worklet.js')
-const Player = Processor
-Processor = RecorderProcessor
-const wasm = await readFile(new URL('../dist/engine.wasm', import.meta.url))
-
 // 137 beats per minute with the metronome on, so that every beat clicks, and nothing else.
 const CLICKS = Float64Array.from([2, 137, 4, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0])
 const FROM = 60 / 137
@@ -854,6 +854,21 @@ for (const [rate, delay] of [[44100, 1234], [48000, 3001]]) {
     assert.deepEqual(got, onsets(want))
   })
 }
+
+test('a hardware return cuts off Talk before recording, even outside the transport', async () => {
+  let talking = true
+  recorder = createRecorder({ context, onLevel() {}, onProblem() {}, beforeRecord() {
+    assert.equal(recorder.recording(), false)
+    talking = false
+  } })
+  await recorder.open()
+  assert.equal(talking, true)
+  const take = startTake(recorder, RATE, async () => ({ frame: 0, latency: 0 }), () => 0, { use: [0] })
+  assert.equal(talking, false)
+  await take.started
+  render(BLOCK)
+  await take.stop()
+})
 
 test('a song that does not start is no take', async () => {
   await recorder.open()

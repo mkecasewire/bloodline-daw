@@ -4,7 +4,7 @@ namespace app
 
 /// An edit from the "Edit audio" menu, or a change of the Normalise panel.
 @derive(Copy)
-pub enum SoundEdit { Reverse, Normalise, ByLoudness { on: bool }, Target { up: bool }, Silence, Mono, Swap, Offset }
+pub enum SoundEdit { Repair, Reverse, Normalise, ByLoudness { on: bool }, Target { up: bool }, Silence, Mono, Swap, Offset }
 
 /// The targets of Normalise, in dBFS and LUFS.
 @derive(Copy)
@@ -18,6 +18,7 @@ priv const REMOVE_SILENCE: str = "Remove silence"
 
 priv fn edit_sound(mut m: Model, edit: SoundEdit) {
     match edit {
+        .Repair => run_at_once(mut m, "Repair gaps")
         .Reverse => run_at_once(mut m, "Reverse")
         .Silence => run_at_once(mut m, REMOVE_SILENCE)
         .Mono => run_at_once(mut m, "Make mono")

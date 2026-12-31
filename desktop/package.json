@@ -1,0 +1,26 @@
+{
+  "name": "bloodline",
+  "productName": "Bloodline",
+  "version": "0.1.0",
+  "description": "Record, arrange and mix music",
+  "author": "Bloodline",
+  "license": "MIT",
+  "private": true,
+  "main": "main.cjs",
+  "updaterCacheDirName": "bloodline-updater",
+  "scripts": {
+    "start": "electron .",
+    "check": "electron check.cjs",
+    "pack:win": "electron-builder --config builder.json --win --x64 --dir --publish never",
+    "setup:win": "powershell.exe -NoProfile -File wizard.ps1 && electron-builder --config builder.json --win nsis --x64 --publish never",
+    "setup:linux": "bash linux/package.sh"
+  },
+  "devDependencies": {
+    "electron": "45.8.3",
+    "electron-builder": "26.18.0"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  },
+  "homepage": "https://github.com/mkecasewire/bloodline-daw"
+}

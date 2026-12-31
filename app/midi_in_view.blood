@@ -290,7 +290,7 @@ priv fn midi_in_panel(mut v: ui.View<Msg>, m: Model) {
     panel(mut v, m, (m.w - MIDI_IN_W) / 2.0, std.f64.max(0.0, (m.h - MIDI_IN_H) / 2.0), MIDI_IN_W, MIDI_IN_H) { mut v =>
         v.col("midi-in", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(14.0), gap: 8.0 }) { mut v =>
             whole_line(mut v, "title", "What comes in", 13.0, ui.FACE_SEMIBOLD, TEXT)
-            let about = if x.devices.is_empty() { "No MIDI device is connected. Plug one in, and allow MIDI if the browser asks." } else { "Press a key, a pedal or a knob. The newest message is first. What you play sounds and is recorded as always." }
+            let about = if x.devices.is_empty() { "No MIDI device is connected. Plug one in, and allow MIDI if asked." } else { "Press a key, a pedal or a knob. The newest message is first. What you play sounds and is recorded as always." }
             whole_line(mut v, "about", about, 11.0, 0, DIM_TEXT)
             v.stack("keys", ui.Box { w: .Fill, h: px(46.0) }) { mut v => paint_midi_in_keys(mut v, x.keys, MIDI_IN_W - 28.0, 46.0) }
             v.stack("said", ui.Box { w: .Fill, h: px(210.0) }) { mut v => if x.trying { midi_in_test(mut v, x, x.trial) } else { midi_in_said(mut v, x) } }
