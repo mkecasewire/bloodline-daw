@@ -1,7 +1,7 @@
 namespace catalog
 
 test "instrument names and recording slots follow the saved codes" {
-    assert INSTRUMENTS == [101u32, 102, 103, 104, 105, 106, 107, 108, 109, 110, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 134]
+    assert INSTRUMENTS == [101u32, 102, 103, 104, 105, 106, 107, 108, 109, 110, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135]
     assert DRIP == 125 && kind_name(DRIP) == .Some("Drip Synth") && sample_count(DRIP) == 0
     assert param_count(DRIP) == 22 && preset_count(DRIP) == 377
     assert EKEYS == 134 && kind_name(EKEYS) == .Some("Electric keys") && param_count(EKEYS) == 16 && preset_count(EKEYS) == 16
@@ -16,7 +16,17 @@ test "instrument names and recording slots follow the saved codes" {
     }
     assert PIANOFORTE == 129 && kind_name(PIANOFORTE) == .Some("Piano") && sample_count(PIANOFORTE) == 0
     assert param_count(PIANOFORTE) == 18 && preset_count(PIANOFORTE) == 18
+    assert STRINGS_SECTION == 131 && kind_name(STRINGS_SECTION) == .Some("String section") && sample_count(STRINGS_SECTION) == 0
+    assert param_count(STRINGS_SECTION) == 24 && preset_count(STRINGS_SECTION) == 18
+    assert BASSGUITAR == 132 && kind_name(BASSGUITAR) == .Some("Bass guitar") && sample_count(BASSGUITAR) == 0
+    assert param_count(BASSGUITAR) == 12 && preset_count(BASSGUITAR) == 16
+    assert PIPES == 135 && kind_name(PIPES) == .Some("Pipe organ") && sample_count(PIPES) == 0
+    assert param_count(PIPES) == 23 && preset_count(PIPES) == 16
+    assert PATCHWORK == 133 && kind_name(PATCHWORK) == .Some("Patchwork") && sample_count(PATCHWORK) == 0
+    assert param_count(PATCHWORK) == 213 && preset_count(PATCHWORK) == 20
     assert VECTOR == 128 && kind_name(VECTOR) == .Some("Four sounds") && sample_count(VECTOR) == 0
+    assert STRUMMED == 130 && kind_name(STRUMMED) == .Some("Strummed guitar") && sample_count(STRUMMED) == 0
+    assert param_count(STRUMMED) == 20 && preset_count(STRUMMED) == 20 && strum_step_at(0, 0).is_none() && strum_step_at(8, 7).is_some()
     assert param_count(VECTOR) == 54 && preset_count(VECTOR) == 32
     assert BLOODSYNTH == 124 && kind_name(BLOODSYNTH) == .Some("Bloodsynth") && sample_count(BLOODSYNTH) == 0
     assert param_count(BLOODSYNTH) == 10 && preset_count(BLOODSYNTH) == 90
@@ -84,7 +94,7 @@ test "the new effects and keyboards extend the saved numbers without changing ea
     assert ECHO == 23 && is_effect(ECHO) && kind_name(ECHO) == .Some("Echo")
     assert param_count(ECHO) == ECHO_PARAM_COUNT && preset_count(ECHO) == 6
     assert echo_div_beats(5) == 0.5 && echo_div_beats(6) == 0.75 && echo_div_beats(11) == 4.0
-    assert EFFECTS == [1u32, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 63]
+    assert EFFECTS == [1u32, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63]
     assert GLITCH == 15 && DYNAMIC_EQ == 16 && ORGAN == 106 && PIANO == 107
     assert STRINGS == 108 && GRANULAR == 109
     assert AMP == 17 && MULTIBAND == 18 && TREMOLO == 28 && ROTARY == 36 && LIVE_CLEAN == 41 && CLIPPER == 44
@@ -114,6 +124,8 @@ test "the new effects and keyboards extend the saved numbers without changing ea
     check_patches(STOPPER)
     assert ENDLESS == 61 && param_count(ENDLESS) == ENDLESS_PARAMS && preset_count(ENDLESS) == 6 && !takes_notes(ENDLESS) && !takes_key(ENDLESS)
     check_patches(ENDLESS)
+    assert CROWD == 62 && param_count(CROWD) == CROWD_PARAMS && preset_count(CROWD) == 6 && !takes_notes(CROWD) && !takes_key(CROWD)
+    check_patches(CROWD)
     check_patches(VOLUME_SHAPE)
     assert BODY == 48 && kind_name(BODY) == .Some("Wooden body") && param_count(BODY) == 8 && preset_count(BODY) == 6
     check_patches(BODY)

@@ -345,6 +345,14 @@ priv fn note_starts(kind: u32) -> Vec<Start> {
             start("Three voices", [(SMOOTH_VOICES.to_u64(), 3.0)])
             start("High and narrow", [(SMOOTH_LOW.to_u64(), 67.0), (SMOOTH_HIGH.to_u64(), 84.0)])
         ]
+        NOTE_BASSPLAYER => [
+            start("Walking bass", [(BASS_STYLE.to_u64(), 3.0), (BASS_BUSY.to_u64(), 0.75)])
+            start("Root and fifth", [(BASS_STYLE.to_u64(), 1.0), (BASS_BUSY.to_u64(), 0.5)])
+            start("Octaves", [(BASS_STYLE.to_u64(), 2.0), (BASS_BUSY.to_u64(), 0.8)])
+            start("Off the beat", [(BASS_STYLE.to_u64(), 4.0), (BASS_BUSY.to_u64(), 0.6)])
+            start("With the kick", [(BASS_STYLE.to_u64(), 5.0), (BASS_BUSY.to_u64(), 0.5)])
+            start("Held root with chords", [(BASS_STYLE.to_u64(), 6.0), (BASS_CHORDS_TOO.to_u64(), 1.0)])
+        ]
         _ => []
     }
 }

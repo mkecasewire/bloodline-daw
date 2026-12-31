@@ -1,0 +1,448 @@
+/// Playing styles: a note says how it is played, and what its instrument needs for that is sent in front of it. The list belongs to
+/// the instrument; a note has the number of a style. See docs/design/playing-styles.md.
+namespace session
+
+/// Most styles of an instrument.
+pub const MAX_STYLES: u64 = 64
+/// Most things that one style sends.
+pub const MAX_STYLE_SENDS: u64 = 4
+/// How many ms before its note a style is sent, unless `Device.style_lead` says otherwise.
+pub const STYLE_LEAD_MS: f64 = 5.0
+/// The longest that `Device.style_lead` can be.
+pub const MAX_STYLE_LEAD_MS: f64 = 50.0
+/// The velocity of a key switch in the notes for a plugin or a synth outside: played with full strength, and sent again after a jump.
+pub const SWITCH: f64 = 2.0
+// How long a key switch stays down after its note has begun, unless it is held.
+priv const SWITCH_S: f64 = 0.01
+// Notes that begin this close together are played at once.
+priv const TOGETHER_S: f64 = 0.001
+priv const LARGEST_STYLE: u32 = 1000000
+// `StyleMove.what`: this and the number of a controller, or `STYLE_PROGRAM`, and `STYLE_CHANNEL` more for each channel.
+priv const STYLE_CONTROLLER: u32 = 128
+priv const STYLE_PROGRAM: u32 = 256
+priv const STYLE_CHANNEL: u32 = 512
+// A key on a channel of its own has this much more for each channel.
+priv const KEY_CHANNEL: f64 = 1024.0
+
+/// One thing that is sent for a style. Channels and programs count from 1, as on most synths.
+@derive(Eq, std.Json)
+pub enum StyleSend {
+    Key { key: u32 }
+    Controller { number: u32, value: u32 }
+    /// Only for synths outside the computer.
+    Program { number: u32 }
+    /// The notes and all else of the style go out on this channel. Only for synths outside the computer.
+    Channel { number: u32 }
+}
+
+/// A way to play an instrument, such as "Pizzicato".
+@derive(Eq, std.Json)
+pub struct Style {
+    /// Notes name it by this. It never changes, and the number of a deleted style is not given to another as long as a note has it.
+    pub id: u32
+    pub name: str
+    pub sends: Vec<StyleSend> = []
+    /// Its keys stay down until the next style.
+    pub held: bool = false
+}
+
+/// What a key pressed by hand needs in front of it.
+@derive(std.Json)
+priv struct HandStyle {
+    // As in `HardwareMove`, and 0 for the channel of the track.
+    channel: u32
+    keys: Vec<u32>
+    held: bool
+    // Number and value by turns.
+    moves: Vec<u32>
+}
+
+// Where a controller or a program changes: time and value by turns, with two points at each step.
+priv struct StyleMove { what: u32, points: Vec<f64> }
+
+/// Whether an instrument of this kind can have styles: plugins, sampled instruments and synths outside the computer.
+pub fn takes_styles(kind: u32) -> bool { kind == PLUGIN || kind == catalog.HARDWARE || kind == catalog.SAMPLED }
+
+priv fn Style.channel(x: Style) -> u32 {
+    for y in x.sends { if y is .Channel { number } { return number } }
+    0
+}
+
+priv fn Style.keys(x: Style) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for y in x.sends { if y is .Key { key } { out.push(key) } }
+    out
+}
+
+priv fn valid_styles(d: Device) -> bool {
+    if d.styles.len() > MAX_STYLES || !within(d.style_lead ?? STYLE_LEAD_MS, 0.0, MAX_STYLE_LEAD_MS) { return false }
+    for i in 0..d.styles.len() {
+        let x: view Style = d.styles[i]
+        if x.id == 0 || x.id > LARGEST_STYLE || x.name.is_empty() || x.name.len() > MAX_NAME || x.sends.len() > MAX_STYLE_SENDS { return false }
+        for k in 0..i { if d.styles[k].id == x.id { return false } }
+        let channels: u64 = 0
+        for y in x.sends {
+            let ok = match y {
+                .Key { key } => key < 128
+                .Controller { number, value } => number < 128 && value < 128
+                .Program { number } => number >= 1 && number <= 128
+                .Channel { number } => { channels += 1; number >= 1 && number <= 16 }
+            }
+            if !ok { return false }
+        }
+        if channels > 1 { return false }
+    }
+    true
+}
+
+/// Gives an instrument its list of styles, as one undo step. One with the number 0 is new and gets a number of its own. `lead` is in ms.
+/// False for a device that takes none, and for a list that is not right.
+pub fn Session.set_styles(mut s: Session, id: u32, styles: [Style], lead: f64) -> bool {
+    let .Some(d) = s.device(id).cloned() else { return false }
+    if !takes_styles(d.kind) { return false }
+    let next: u32 = 1
+    for x in d.styles { next = std.num.max(next, x.id + 1) }
+    for x in styles { if x.id <= LARGEST_STYLE { next = std.num.max(next, x.id + 1) } }
+    for x in s.lists { for n in x.notes { next = std.num.max(next, n.style + 1) } }
+    let made: Vec<Style> = []
+    for x in styles {
+        let name = clean_name(x.name) ?? "Style ${made.len() + 1}"
+        made.push(Style { id: if x.id == 0 { next } else { x.id }, name, ..x.clone() })
+        if x.id == 0 { next += 1 }
+    }
+    let style_lead: Option<f64> = if lead == STYLE_LEAD_MS { .None } else { .Some(lead) }
+    let after = Device { styles: made, style_lead, ..d.clone() }
+    if !valid_styles(after) { return false }
+    if after == d { return true }
+    edit_device(mut s, id) { mut d => d.styles = after.styles.clone(); d.style_lead = after.style_lead }
+}
+
+/// Styles for the keys that are marked as key switches, one each, for `set_styles`.
+pub fn Session.styles_from_keys(s: Session, id: u32) -> Vec<Style> {
+    let .Some(d) = s.device(id) else { return [] }
+    let out = [Style { id: 0, name: x.name.clone(), sends: [StyleSend.Key { key: x.key }] } for x in d.key_names if x.is_switch]
+    out.truncate(MAX_STYLES)
+    out
+}
+
+/// Gives some notes of a clip a style, by their places in `clip_notes`, as one undo step. 0 is the first style.
+pub fn Session.set_note_style(mut s: Session, id: u32, chosen: [u64], style: u32) -> bool {
+    if style > LARGEST_STYLE { return false }
+    let .Some(xs) = s.clip_notes(id) else { return false }
+    let list = xs.to_vec()
+    for i in chosen {
+        if i >= list.len() { return false }
+        list[i].style = style
+    }
+    s.set_clip_notes(id, list)
+}
+
+// The note clips of a track in order, and then those of its cells, each with where it is in the song or nothing.
+priv fn styled_clips(s: Session, track: u32) -> Vec<(u32, f64, f64, bool)> {
+    let own = [i for i in 0..s.p.clips.len() if s.p.clips[i].track == track && is_notes(s, s.p.clips[i])]
+    own.sort_by { a, b => s.p.clips[a].start.cmp(s.p.clips[b].start) }
+    let out = [(s.p.clips[i].id, s.p.clips[i].offset, s.p.clips[i].dur, true) for i in own]
+    for c in s.p.cells { if c.track == track && c.clip is .Some(x) && list_index(s.lists, x.sample).is_some() { out.push((x.id, x.offset, x.dur, false)) } }
+    out
+}
+
+priv fn styles_of(s: Session, track: u32) -> Option<Device> {
+    let .Some(t) = s.track(track) else { return .None }
+    if t.instrument is .Some(d) && takes_styles(d.kind) && !d.styles.is_empty() { .Some(d.clone()) } else { .None }
+}
+
+// The place of the style that these keys, pressed together, stand for: the one with just these, or else the first with the last of them.
+priv fn style_of_keys(d: Device, keys: [u32]) -> Option<u64> {
+    if keys.is_empty() { return .None }
+    for i in 0..d.styles.len() {
+        let own = d.styles[i].keys()
+        if own.len() == keys.len && own.view_of().all({ k => has(keys, k) }) { return .Some(i) }
+    }
+    d.styles.view_of().find_index({ x => has(x.keys(), keys[keys.len - 1]) })
+}
+
+/// Turns the key switches that are written as notes on a track, in the song and in cells, into styles of the notes behind them, as one
+/// undo step. False if there are none, or the instrument has no styles.
+pub fn Session.switches_to_styles(mut s: Session, track: u32) -> bool {
+    let .Some(d) = styles_of(s, track) else { return false }
+    let keys: Vec<u32> = []
+    for x in d.styles { keys.append_move(x.keys()) }
+    let all: Vec<(u32, Vec<notes.Note>)> = []
+    let carried: u32 = 0
+    for (id, offset, dur, in_song) in styled_clips(s, track) {
+        let .Some(xs) = s.clip_notes(id) else { continue }
+        let now: u32 = if in_song { carried } else { 0 }
+        let after = now
+        let out: Vec<notes.Note> = []
+        let i: u64 = 0
+        while i < xs.len {
+            let next = i + 1
+            while next < xs.len && xs[next].start - xs[i].start < TOUCH { next += 1 }
+            let pressed = [n.pitch.to_u32() for n in xs[i..next] if !n.mute && has(keys, n.pitch.to_u32())]
+            if style_of_keys(d, pressed) is .Some(k) { now = d.styles[k].id }
+            for n in xs[i..next] {
+                if !n.mute && has(keys, n.pitch.to_u32()) { continue }
+                out.push(if n.mute || n.style != 0 || now == 0 { n } else { notes.Note { style: now, ..n } })
+            }
+            if xs[i].start < offset + dur - TOUCH { after = now }
+            i = next
+        }
+        if in_song { carried = after }
+        if out[..] != xs { all.push((id, out)) }
+    }
+    !all.is_empty() && s.set_notes_of(all)
+}
+
+/// The other way round: writes the key switches of the styles as notes in front of the notes on a track, which then have none, as one undo
+/// step. A style without a key stays. False if nothing changes.
+pub fn Session.styles_to_switches(mut s: Session, track: u32) -> bool {
+    let .Some(d) = styles_of(s, track) else { return false }
+    let all: Vec<(u32, Vec<notes.Note>)> = []
+    for (id, offset, _, _) in styled_clips(s, track) {
+        let .Some(xs) = s.clip_notes(id) else { continue }
+        let at = if s.clip(id) is .Some(c) { c.start } else { 0.0 }
+        let lead = s.p.bpm.after(at, lead_of(d)) - at
+        let out = write_switches(d, xs, offset, lead)
+        if out[..] != xs { all.push((id, out)) }
+    }
+    !all.is_empty() && s.set_notes_of(all)
+}
+
+/// Notes of a track in beats of the song, in order, with the key switches of their styles written out among them, for other programs.
+pub fn Session.with_switches(s: Session, track: u32, xs: [notes.Note]) -> Vec<notes.Note> {
+    let .Some(d) = styles_of(s, track) else { return xs.to_vec() }
+    if xs.is_empty() { return [] }
+    write_switches(d, xs, 0.0, s.p.bpm.after(xs[0].start, lead_of(d)) - xs[0].start)
+}
+
+priv fn lead_of(d: Device) -> f64 { (d.style_lead ?? STYLE_LEAD_MS) / 1000.0 }
+
+// `lead` is in beats, and nothing is written before `from`, where the clip begins, unless its note is there too.
+priv fn write_switches(d: Device, xs: [notes.Note], from: f64, lead: f64) -> Vec<notes.Note> {
+    let out: Vec<notes.Note> = []
+    let rows = [[n.start, n.start + n.length, n.pitch.to_f64(), n.velocity, 0.0, 0.0, n.style.to_f64()] for n in xs]
+    let end = 0.0f64
+    for r in rows { end = std.f64.max(end, r[1]) }
+    // Channels cannot be written as notes.
+    let plain = Device { kind: PLUGIN, ..d.clone() }
+    let (marks, _) = switches_for(plain, mut rows, lead, 0.0625, TOUCH, end)
+    for m in marks {
+        let start = if m[0] < from && m[1] > from { from } else { m[0] }
+        out.push(notes.Note { start, length: std.f64.max(notes.MIN_LENGTH, m[1] - start), pitch: m[2].to_i32(), velocity: 1.0 })
+    }
+    for n in xs {
+        let written = !d.styles[style_place(d, n.style.to_f64())].keys().is_empty()
+        out.push(if written { notes.Note { style: 0, ..n } } else { n })
+    }
+    out
+}
+
+// The place of the style that a note has: the first one for 0 and for a number that is not in the list.
+priv fn style_place(d: Device, style: f64) -> u64 { d.styles.view_of().find_index({ x => x.id.to_f64() == style }) ?? 0 }
+
+// The rows of the switches of a track, in order, and what else its styles send. `rows` are in order of start, and those of a style with
+// a channel of its own get that. `lead`, `short` and `together` are how long before a note a switch comes, how long after it a key
+// is let go, and how close together notes are one, all in the unit of the rows, and `end` is where the last held key ends.
+priv fn switches_for(d: Device, mut rows: Vec<[f64; 7]>, lead: f64, short: f64, together: f64, end: f64) -> (Vec<[f64; 7]>, Vec<StyleMove>) {
+    let marks: Vec<[f64; 7]> = []
+    let moves: Vec<StyleMove> = []
+    let outside = d.kind == catalog.HARDWARE
+    let channels = [if outside { x.channel() } else { 0u32 } for x in d.styles]
+    // Keys that somebody wrote as notes choose the style for the notes behind them that say nothing.
+    let written = [false; 128]
+    for x in d.styles { for k in x.keys() { written[k.to_u64()] = true } }
+    let by_hand = false
+    // The style that each channel has, and its keys that are held.
+    let last: [Option<u64>; 17] = [.None; 17]
+    let held: Vec<(u32, u64)> = []
+    let i: u64 = 0
+    while i < rows.len() {
+        let next = i + 1
+        while next < rows.len() && rows[next][0] - rows[i][0] < together { next += 1 }
+        let pressed: Vec<u32> = []
+        for r in rows[i..next] { if written[notes.odds_key(r[2].to_u64()).to_u64()] { pressed.push(notes.odds_key(r[2].to_u64())) } }
+        if style_of_keys(d, pressed) is .Some(k) { last[channels[k].to_u64()] = .Some(k); by_hand = true }
+        // Of notes together on one channel the lowest decides.
+        let lowest: [Option<(u32, u64)>; 17] = [.None; 17]
+        for j in i..next {
+            let key = notes.odds_key(rows[j][2].to_u64())
+            if written[key.to_u64()] { continue }
+            let place = style_place(d, rows[j][6])
+            if by_hand && d.styles[place].id.to_f64() != rows[j][6] { continue }
+            let channel = channels[place].to_u64()
+            if channel > 0 { rows[j][2] += KEY_CHANNEL * channel.to_f64() }
+            if lowest[channel] is .Some((low, _)) && low <= key { continue }
+            lowest[channel] = .Some((key, place))
+        }
+        let start = rows[i][0]
+        let at = std.f64.max(0.0, start - lead)
+        // Not before the notes in front of it, which would get the style too.
+        if i > 0 && at <= rows[i - 1][0] { at = (rows[i - 1][0] + start) / 2.0 }
+        for channel in 0..17u64 {
+            let .Some((_, place)) = lowest[channel] else { continue }
+            if last[channel] == .Some(place) { continue }
+            last[channel] = .Some(place)
+            let own = channel.to_u32()
+            for (c, k) in held { if c == own { marks[k][1] = at } }
+            held.retain { x => x.0 != own }
+            for x in d.styles[place].sends {
+                match x {
+                    .Key { key } => {
+                        if d.styles[place].held { held.push((own, marks.len())) }
+                        let until = if d.styles[place].held { end } else { std.f64.min(end, start + short) }
+                        marks.push([at, std.f64.max(at, until), key.to_f64() + KEY_CHANNEL * channel.to_f64(), if d.kind == catalog.SAMPLED { 1.0 } else { SWITCH }, 0.0, 0.0, 0.0])
+                    }
+                    .Controller { number, value } => step_move(mut moves, STYLE_CONTROLLER + number + STYLE_CHANNEL * own, at, value.to_f64())
+                    .Program { number } => step_move(mut moves, STYLE_PROGRAM + STYLE_CHANNEL * own, at, number.to_f64())
+                    .Channel { .. } => {}
+                }
+            }
+        }
+        i = next
+    }
+    (marks, moves)
+}
+
+priv fn step_move(mut moves: Vec<StyleMove>, what: u32, at: f64, value: f64) {
+    let .Some(k) = moves.view_of().find_index({ x => x.what == what }) else { moves.push(StyleMove { what, points: [at, value] }); return }
+    let old = moves[k].points[moves[k].points.len() - 1]
+    if old == value { return }
+    for x in [at, old, at, value] { moves[k].points.push(x) }
+}
+
+// Puts the switches of an instrument among the notes that it plays, and says what else it is sent. `second` is one second in the
+// unit of the rows, and nothing goes on after `end`.
+priv fn with_sends(d: Device, mut rows: Vec<[f64; 7]>, second: f64, end: f64) -> Vec<StyleMove> {
+    if !d.on || d.styles.is_empty() || !takes_styles(d.kind) || rows.is_empty() { return [] }
+    let (marks, moves) = switches_for(d, mut rows, lead_of(d) * second, SWITCH_S * second, TOGETHER_S * second, end)
+    if marks.is_empty() { return moves }
+    let all = Vec.with_capacity<[f64; 7]>(rows.len() + marks.len())
+    let k: u64 = 0
+    for r in rows {
+        while k < marks.len() && marks[k][0] <= r[0] { all.push(marks[k]); k += 1 }
+        all.push(r)
+    }
+    rows = all
+    moves
+}
+
+priv fn end_of(rows: [[f64; 7]]) -> f64 {
+    let end = 0.0f64
+    for r in rows { end = std.f64.max(end, r[1]) }
+    end
+}
+
+// How many beats of a cell a second lasts.
+priv fn cell_second(p: Project, c: Cell) -> f64 { cell_pace(p, c.row).start() / 60.0 }
+
+// Puts the switches into the notes of a plan, in seconds for the tracks and in beats for the cells.
+priv fn put_switches(p: Project, take: Take, mut rows: Vec<Vec<[f64; 7]>>, mut grid: Vec<Vec<[f64; 7]>>) {
+    let any = false
+    for i in 0..p.tracks.len() {
+        let .Some(d) = p.tracks[i].instrument else { continue }
+        // The host asks `hardware` for those of synths outside, whose keys can have channels.
+        if d.styles.is_empty() || d.kind == catalog.HARDWARE { continue }
+        any = true
+        let _ = with_sends(d, mut rows[i], 1.0, end_of(rows[i]))
+    }
+    if !any { return }
+    let place: u64 = 0
+    for c in p.cells {
+        if take.covers(c.track) { continue }
+        if place < grid.len() && c.clip is .Some(x) && track_index(p, c.track) is .Some(i) && p.tracks[i].instrument is .Some(d) && d.kind != catalog.HARDWARE {
+            let _ = with_sends(d, mut grid[place], cell_second(p, c), x.dur)
+        }
+        place += 1
+    }
+    // The engine refuses a plan with too many.
+    for all in [0u64, 1] {
+        let room = MAX_NOTES
+        for i in 0..(if all == 0 { rows.len() } else { grid.len() }) {
+            if all == 0 { rows[i].truncate(std.num.min(rows[i].len(), room)); room -= rows[i].len() }
+            else { grid[i].truncate(std.num.min(grid[i].len(), room)); room -= grid[i].len() }
+        }
+    }
+}
+
+// Whether the styles of a plugin move controllers, which go to it apart from its notes.
+priv fn moves_controllers(d: Device) -> bool {
+    d.on && d.styles.view_of().any({ x => x.sends.view_of().any({ y => y is .Controller { .. } }) })
+}
+
+// The controllers that styles move, as lanes for the companion.
+priv fn style_lanes(d: Device, move rows: Vec<[f64; 7]>) -> Vec<MoveRow> {
+    let out: Vec<MoveRow> = []
+    for m in with_sends(d, mut rows, 1.0, end_of(rows)) {
+        if m.what >= STYLE_PROGRAM { continue }
+        let points = m.points.clone()
+        for i in 0..points.len() { if i % 2 == 1 { points[i] /= 127.0 } }
+        out.push(MoveRow { setting: MODULATION - 1 + (m.what - STYLE_CONTROLLER), points })
+    }
+    out
+}
+
+/// What goes out before a key that is pressed by hand on a track, as JSON: `channel`, 0 for that of the track, `keys`, whether they are
+/// `held`, and `moves`, number and value by turns, as in what goes to synths outside. Empty for an instrument without styles.
+pub fn Session.hand_style(s: Session, track: u32) -> str {
+    let .Some(t) = s.track(track) else { return "" }
+    let .Some(d) = t.instrument else { return "" }
+    if !d.on || d.styles.is_empty() || !takes_styles(d.kind) { return "" }
+    let chosen: u32 = 0
+    for (t, style) in s.hand_styles { if t == track { chosen = style } }
+    let x: view Style = d.styles[style_place(d, chosen.to_f64())]
+    let outside = d.kind == catalog.HARDWARE
+    let moves: Vec<u32> = []
+    for y in x.sends {
+        if y is .Controller { number, value } { moves.push(STYLE_CONTROLLER + number); moves.push(value) }
+        if outside && y is .Program { number } { moves.push(STYLE_PROGRAM); moves.push(number) }
+    }
+    std.json.encode(HandStyle { channel: if outside { x.channel() } else { 0 }, keys: x.keys(), held: x.held, moves })
+}
+
+/// Chooses the style of the keys that are pressed by hand on a track, 0 for the first one. It is neither saved nor undone.
+pub fn Session.choose_hand_style(mut s: Session, track: u32, style: u32) {
+    s.hand_styles.retain { x => x.0 != track }
+    if style != 0 { s.hand_styles.push((track, style)) }
+}
+
+priv fn same_styles(a: Track, b: Track) -> bool {
+    let .Some(x) = a.instrument else { return true }
+    let .Some(y) = b.instrument else { return true }
+    x.styles == y.styles && x.style_lead == y.style_lead
+}
+
+// What came out of effects on notes has the style of the note that it was made from: the nearest on its key, or else the last to begin.
+priv fn with_styles_of(from: [[f64; 7]], made: Vec<[f64; 4]>) -> Vec<[f64; 7]> {
+    if !from.any({ r => r[6] != 0.0 }) { return [[r[0], r[1], r[2], r[3], 0.0, 0.0, 0.0] for r in made] }
+    let out = Vec.with_capacity<[f64; 7]>(made.len())
+    let k: u64 = 0
+    for r in made {
+        while k < from.len && from[k][0] <= r[0] + TOUCH { k += 1 }
+        let style = from[if k == 0 { 0 } else { k - 1 }][6]
+        let nearest = 0.25f64
+        let j = if k > 16 { k - 16 } else { 0 }
+        while j < from.len && from[j][0] < r[0] + nearest {
+            let far = std.f64.abs(from[j][0] - r[0])
+            if from[j][2] == r[2] && far < nearest { nearest = far; style = from[j][6] }
+            j += 1
+        }
+        out.push([r[0], r[1], r[2], r[3], 0.0, 0.0, style])
+    }
+    out
+}
+
+priv fn style_words(xs: [notes.Note]) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for i in 0..xs.len { if xs[i].style != 0 { out.push(i.to_f64()); out.push(xs[i].style.to_f64()) } }
+    out
+}
+
+priv fn load_styles(words: Vec<f64>, mut xs: Vec<notes.Note>) fails { LoadError } {
+    check(words.len() % 2 == 0 && words.len() / 2 <= xs.len(), "invalid notes")?
+    for i in 0..words.len() / 2 {
+        let (at, style) = (words[i * 2], words[i * 2 + 1])
+        check(within(at, 0.0, xs.len().to_f64() - 1.0) && std.f64.floor(at) == at, "invalid notes")?
+        check(within(style, 0.0, LARGEST_STYLE.to_f64()) && std.f64.floor(style) == style, "invalid notes")?
+        xs[at.to_u64()].style = style.to_u32()
+    }
+}

@@ -58,7 +58,7 @@ export function openMixSheet({ exports: x, handle }, has, download) {
       #mix-sheet :focus-visible {outline:2px solid var(--on-ink)}
       #mix-sheet section {max-height:48vh;overflow:auto;margin:10px 0}
       #mix-sheet label {display:flex;align-items:baseline;gap:6px;padding:4px 0;border-top:1px solid var(--detail-rule);cursor:pointer}
-      #mix-sheet input {flex:none}
+      #mix-sheet input {flex:none;width:18px;height:18px;margin:0;align-self:center}
       #mix-sheet span {white-space:pre-wrap}
       #mix-sheet output {margin-right:auto}
     </style>

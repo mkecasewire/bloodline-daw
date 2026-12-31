@@ -130,7 +130,7 @@ pub fn draw_preferences(mut v: ui.View<Msg>, m: Model, page: Page) {
                 audio_page(mut v, m.prefs, m.driver, h)
                 v.stack("driver", ui.Box { w: .Fill, h: .Fill }) { mut v => draw_sound_driver(mut v, m.driver, m.clock.playing, TEXT_X, W - TEXT_X - 16.0, h - GUARD_H) }
                 loud_guard_button(mut v, m.prefs, TEXT_X, h - 38.0)
-            }, .Second => draw_second_page(mut v, m.second, TEXT_X, W - TEXT_X - 16.0), .Appearance => appearance_page(mut v, m.prefs), .Files => files_page(mut v, m.prefs), .Plugins => plugins_page(mut v, m.prefs), .Controllers => draw_controllers_page(mut v, m, W, TEXT_X, PAGES_W), .Sync => sync_page(mut v, m.sync), .Keyboard => keys_page(mut v, m, preferences_w(m)) }
+            }, .Second => draw_second_page(mut v, m.second, TEXT_X, W - TEXT_X - 16.0), .Appearance => appearance_page(mut v, m.prefs), .Files => files_page(mut v, m), .Plugins => plugins_page(mut v, m.prefs), .Controllers => draw_controllers_page(mut v, m, W, TEXT_X, PAGES_W), .Sync => sync_page(mut v, m.sync), .Keyboard => keys_page(mut v, m, preferences_w(m)) }
         }
         if page is .Files { desktop_update_row(mut v, m.desktop_updates, TEXT_X, preferences_h(m) - 78.0) }
         placed(mut v, "close", preferences_w(m) - 96.0, preferences_h(m) - 38.0) { mut v => button(mut v, "press", tr(lang, "prefs.close"), .Plain, 80.0, 24.0, false, Msg.Escape) }
@@ -153,7 +153,7 @@ pub fn preferences_h(m: Model) -> f64 {
         let extra = if rows > 1 { (rows - 1).to_f64() * 30.0 } else { 0.0 }
         return H + 98.0 + NAMES_OF_NOTES_H + extra
     }
-    if m.menu is .Preferences { page: .Files } { return H + (if m.desktop_updates.version.is_empty() { 0.0 } else { 34.0 }) + if m.prefs.settings_kept { 94.0 } else { 62.0 } }
+    if m.menu is .Preferences { page: .Files } { return H + (if m.unmix.available { 36.0 } else { 0.0 }) + (if m.desktop_updates.version.is_empty() { 0.0 } else { 34.0 }) + if m.prefs.settings_kept { 94.0 } else { 62.0 } }
     std.f64.max(std.f64.max(std.f64.max(H, 130.0 + ITEM_H * (m.prefs.names.len() + 1).to_f64()), controllers_page_h(m)), sync_h(m.sync))
 }
 
@@ -310,7 +310,8 @@ priv fn appearance_page(mut v: ui.View<Msg>, p: Prefs) {
     }
 }
 
-priv fn files_page(mut v: ui.View<Msg>, p: Prefs) {
+priv fn files_page(mut v: ui.View<Msg>, m: Model) {
+    let p = m.prefs
     let lang = p.lang
     heading(mut v, tr(lang, "prefs.files.heading"))
     folder_copies_text(mut v, p.copies)
@@ -340,6 +341,7 @@ priv fn files_page(mut v: ui.View<Msg>, p: Prefs) {
     }
     folder_copies_buttons(mut v, p.copies)
     settings_file_buttons(mut v, TEXT_X, 314.0, p.settings_kept)
+    unmix_preferences(mut v, m, TEXT_X)
 }
 
 // Written before the controls of the page, because text after them is not painted.

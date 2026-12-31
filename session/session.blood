@@ -257,6 +257,8 @@ pub struct Session {
     priv again: Option<Sample> = .None
     // Samples and lists of notes share one id sequence.
     priv next_sample: u32
+    // Recordings that the app made for a step that may be taken back; see `note_made`. Kept with the steps, not in the song.
+    priv made: Vec<u32> = []
     priv lists: Vec<NoteList> = []
     // See `keep_curves`.
     priv curves: Vec<KeptCurves> = []
@@ -306,8 +308,12 @@ pub struct Session {
     priv at_hand: Vec<u32> = []
     // Controls held by hand while the song plays; see `hold`. Neither saved nor undone.
     priv held: Vec<(Control, f64)> = []
+    // See `choose_hand_style`.
+    priv hand_styles: Vec<(u32, u32)> = []
     // See `turn_down`.
     priv quieter: f64 = 1.0
+    // See `emptied_patches`.
+    priv emptied: Vec<str> = []
     // See `name_setting`.
     priv named: Vec<(Control, str)> = []
     // The pass whose moves are the last undo step; see `write_moves`.
@@ -367,6 +373,7 @@ priv fn replace_project(mut s: Session, move p: Project) {
     s.awake = []
     s.at_hand = []
     s.held.clear()
+    s.hand_styles.clear()
     s.quieter = 1.0
     s.loop_woken = false
     s.wrote = 0
@@ -410,10 +417,11 @@ pub fn Clip.inside(c: Clip, beat: f64, bpm: Tempo) -> f64 {
     if c.tempo == 0.0 { bpm.between(c.start, beat) } else { (beat - c.start) * (60.0 / c.tempo) }
 }
 
-/// The beat the last clip ends on; 0 without clips.
+/// The beat the last clip ends on, or the last chord if a guitar strums them; 0 without either.
 pub fn Project.length(p: Project) -> f64 {
     let end: f64 = 0.0
     for c in p.clips { end = std.f64.max(end, c.end(p.bpm)) }
+    if strummed_beats(p, p.tracks) is .Some((_, to)) { end = std.f64.max(end, to) }
     end
 }
 
@@ -613,7 +621,7 @@ priv fn same_routes(a: Track, b: Track) -> bool {
     for i in 0..a.sends.len() {
         if a.sends[i].id != b.sends[i].id || a.sends[i].to != b.sends[i].to || a.sends[i].before != b.sends[i].before { return false }
     }
-    a.lanes == b.lanes && a.frozen == b.frozen && same_notes(a.effects, b.effects) && same_chain(track_devices(a), track_devices(b)) && same_zones(a, b)
+    a.lanes == b.lanes && a.frozen == b.frozen && same_notes(a.effects, b.effects) && same_chain(track_devices(a), track_devices(b)) && same_zones(a, b) && same_styles(a, b)
         && same_macro_lanes(a.lanes, a.macros, b.macros, track_devices(a))
 }
 
@@ -1491,6 +1499,18 @@ pub fn Session.set_master_gain(mut s: Session, gain: f64) -> bool {
     finish(mut s, move before)
 }
 
+/// The plan as it would be without some effects of Main, and with Main at 0 dB if `open_main`. The song stays as it is.
+pub fn Session.plan_without(mut s: Session, main_effects: [u32], open_main: bool, posted: f64, mut out: [f64]) -> u64 {
+    let kept = s.p.clone()
+    for i in 0..s.p.main_effects.len() {
+        if main_effects.any({ id => id == s.p.main_effects[i].id }) { s.p.main_effects[i].on = false }
+    }
+    if open_main { s.p.master_gain = 1.0 }
+    let need = s.plan(posted, mut out)
+    s.p = kept
+    need
+}
+
 /// Writes a v2 plan if the buffer fits, omitting material already posted. Returns the length it needs.
 /// During a take it leaves out the clips and cells of the tracks being recorded.
 pub fn Session.plan(s: Session, posted: f64, mut out: [f64]) -> u64 {
@@ -1546,9 +1566,10 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, curve
         if has_lists { note_rows(lists, p, take, ends) } else { [[] for _ in p.tracks] }
     } else { [] }
     if has_renders { for i in 0..rows.len() { if renders[i].is_some() && !gives_notes(p, p.tracks[i].id) { rows[i].clear() } } }
+    let grid = if whole && !p.cells.is_empty() { cell_rows(lists, p, take) } else { [] }
+    if whole && has_lists { put_switches(p, take, mut rows, mut grid) }
     let placed: u64 = 0
     for r in rows { placed += r.len() }
-    let grid = if whole && !p.cells.is_empty() { cell_rows(lists, p, take) } else { [] }
     // Cells whose sound has gone through the plugins of their track. What comes before those is in it already.
     let heard_cells: Vec<Option<Render>> = []
     let trims: Vec<Option<(Render, u64)>> = if has_renders { renders.clone() } else { [] }
@@ -1624,7 +1645,7 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, curve
         let repeat = repeat_of(p, tracks, 0, CROSSFADER)
         for (i, xs, repeats) in fades.lanes { lanes.push(LaneRow { row: [0.0, i.to_f64(), FADE], points: xs.view_of(), repeat: if repeats { repeat.clone() } else { [] } }) }
     }
-    let harmony = if whole && (chords_play(p.main_effects) || p.tracks.view_of().any({ t => chords_play(t.effects) })) { chord_points(p) } else { [] }
+    let harmony = if whole && (chords_play(p.main_effects) || p.tracks.view_of().any({ t => chords_play(t.effects) || strums_song(t) })) { chord_points(p) } else { [] }
     if !harmony.is_empty() { lanes.push(LaneRow { row: [0.0, tracks.to_f64(), 4.0], points: harmony.view_of() }) }
     let points: u64 = 0
     for l in lanes { points += lane_pairs(l) }

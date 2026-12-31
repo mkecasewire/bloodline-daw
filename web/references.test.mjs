@@ -146,3 +146,24 @@ test('a blind test reports the same whichever side is the export, and tells afte
   assert.notEqual(runs[0].first, runs[1].first)
   assert.equal(runs[0].secret, runs[1].secret)
 })
+
+test('a song dropped on Reference songs joins the library without opening the picker', async () => {
+  let saved, state
+  const file = { name: 'Reference.wav' }
+  const library = createReferences({
+    pickFile: () => assert.fail('unexpected picker'),
+    store: async songs => songs ? (saved = songs) : [],
+    decode: f => {
+      assert.equal(f, file)
+      return { rate: 8000, channels: [new Float32Array(8000)] }
+    },
+    measure: () => [0, 0, 0, 0, -12],
+    show: value => { state = value },
+    monitor() {},
+    position: () => 0,
+  })
+  await library.perform(0)
+  await library.perform(1, [file])
+  assert.equal(saved[0].file, file)
+  assert.deepEqual(state.names, ['Reference.wav'])
+})

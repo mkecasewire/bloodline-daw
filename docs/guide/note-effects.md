@@ -30,6 +30,7 @@ from top to bottom, and always before the effects on the sound.
 - **Smooth chords** lays each chord close to the one before, so that your hand need not. See below.
 - **Follow the chords** has every note fit the chords of the song. See [Chords of the song](chords.md).
 - **Canon** lets up to three voices follow what you play, as in a round. See below.
+- **Bass player** plays a bass line under held chords or the chords of the song. See below.
 - **Ornaments** adds trills, grace notes and turns to what you play. See below.
 
 ## Scale: stay in a scale
@@ -90,7 +91,7 @@ exactly in time.
 Chords from a keyboard or the note editor start exactly together. **Human touch** spreads them like the strings of a guitar and makes
 small differences in time, strength and length. The notes in your clips stay as they are.
 
-1. Open **FX** on the track, press **+ Add** and choose **Notes › Human touch**.
+1. Open **FX** on the track, press **+ Add** and choose **Single notes › Human touch**.
 2. Set **Strum**, the time from the first to the last note of a chord. At 0 the notes start together.
 3. Choose a **Stroke**: **Upwards** from the lowest note, **Downwards** from the highest, or **In turn**.
 4. **Getting faster** brings the later notes closer together. **Getting louder** lets a strum begin softer, or end softer below 0.
@@ -176,9 +177,22 @@ note of that chord. Clips in the launcher have no place in the song, so there on
 The voices end with **Stop**, and in the launcher with the end of their clip. In the arrangement they go on after the last clip until
 they are done.
 
+## Bass player: hold chords and a bass plays along
+
+Open **FX** on an instrument track, press **+ Add** and choose **Notes › Bass player**. Hold a chord, and it finds the root and plays
+a bass line in its own range (**Low key** to **High key**).
+
+- **Style** chooses **Roots**, **Root and fifth**, **Octaves**, **Walking** (which steps toward the next chord's root when the song
+  has chords), **Off the beat**, **With the kick** or **Held**.
+- **Chords too** lets the held chord notes pass through alongside the bass; without it only the bass plays, ready for its own track.
+- **Busy** sets how many beats play, **Strict** keeps closer to chord roots and tones, and **Source** switches between the chords of
+  the song (when available) and the held keys.
+
+It plays the same notes live, in the arrangement, in the launcher, frozen and exported, and stops cleanly when you let go.
+
 ## Ornaments: trills, grace notes and turns
 
-Open **FX** on an instrument track, press **+ Add** and choose **Notes › Ornaments**. Hold a key and it trills. It works for clips, the
+Open **FX** on an instrument track, press **+ Add** and choose **Single notes › Ornaments**. Hold a key and it trills. It works for clips, the
 launcher and what you play, and they all play the same notes. The clips keep only the notes you wrote.
 
 - **Ornament** is a **Grace note**, a **Turn**, a **Mordent**, a **Trill** or a **Roll** as on an Irish flute. A trill goes on until you

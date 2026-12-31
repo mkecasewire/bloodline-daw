@@ -34,6 +34,7 @@ export const LIMITS = { level: -18, around: 2, drums: -24.8, aroundDrums: 1.5, c
 /** Sounds that are too quiet on purpose, by "instrument: name": the least LUFS each may have, and why. All other limits hold. */
 const CHORDS = 'a chord of its many voices reaches full level long before one line is loud'
 const ONE_HIT = 'one hard hit, which reaches full level on a chord long before the whole is loud'
+const DAMPED = 'short damped notes, which reach full level on a chord long before one line is loud'
 export const ACCEPTED = {
   'Transitions: Steel gate': { least: -25.5, why: ONE_HIT },
   'Transitions: Back draft': { least: -25.5, why: ONE_HIT },
@@ -45,11 +46,14 @@ export const ACCEPTED = {
   'Four sounds: Broken radio dance': { least: -26.8, why: 'one long note is its whole phrase, and a chord of four such notes is 7 dB louder' },
   'Drum machine: Tight kit': { least: -26.8, why: 'as loud as Studio kit but with shorter hits, and songs know it by its settings' },
   'Strings: Dry wood tick': { least: -26.6, why: 'a tick of a twentieth of a second, already at the top of its level control' },
+  'Bass guitar: Muted pick': { least: -21.8, why: DAMPED },
+  'Bass guitar: Short palm mute': { least: -23.9, why: DAMPED },
   'Drip Synth: Sequence a': { least: -20.9, why: 'its short hard steps reach full level long before the whole is loud' },
   'Drip Synth: Bent spring': { least: -21.7, why: CHORDS },
   'Drip Synth: Bamboo rain': { least: -21.9, why: CHORDS },
   'Drip Synth: Data rain': { least: -21.9, why: CHORDS },
   'Drip Synth: Vinyl noise': { least: -26.1, why: CHORDS },
+  'Strummed guitar: Hand on the bridge': { least: -22, why: 'damped strings end so soon that a chord reaches full level first' },
   'Chain: Echoes in the gaps of a voice': { least: -21.6, why: 'its quiet echoes after the phrase count as well; the phrase itself is 0.7 dB softer' },
 }
 
@@ -163,7 +167,7 @@ function openPlayer() {
       player.begin(100 + i, sides.length, sides[0].length)
       for (let at = 0; at < sides[0].length; at += 16384) player.write(100 + i, at, sides.map((side) => side.subarray(at, at + 16384)))
     })
-    const mix = await renderMix(player, plan, RATE, { maxFrames: most * RATE, ...(kind === DRIP && { endSec: end + DRIP_REST, leastSec: end, ringOut: true }) })
+    const mix = await renderMix(player, plan, RATE, { maxFrames: most * RATE, ...(kind === DRIP && { maxFrames: Math.max(most, end + DRIP_REST) * RATE, endSec: end + DRIP_REST, leastSec: end, ringOut: true }) })
     return [0, 1].map((side) => {
       const all = new Float32Array(mix.blocks.reduce((sum, block) => sum + block[side].length, 0))
       let at = 0

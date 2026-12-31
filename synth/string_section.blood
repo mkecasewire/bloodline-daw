@@ -1,0 +1,558 @@
+/// Violins, violas, cellos and basses that play together, by calculation: a bowed string moves in a saw (Helmholtz, 1863), and the
+/// wooden body adds a few broad resonances (Fletcher and Rossing, "The Physics of Musical Instruments").
+///
+/// At most four players of a note are worked out one by one, side by side. The bodies belong to the four groups and not to the notes.
+/// The fifth player and those after it are made for all notes together: three echoes, each of all four, that wander slowly. A
+/// wandering echo is late, and as it comes nearer or goes away it is also out of tune, and its vibrato is not in step. So sixteen
+/// players cost a fixed amount more than four, however many notes there are.
+namespace synth
+
+priv const SECTION_VOICES: u64 = 16
+/// Brings the level near that of the other synths.
+priv const SECTION_GAIN: f64 = 0.55
+priv const SECTION_ECHOES: u64 = 3
+/// The longest way through the echoes, in seconds.
+priv const SECTION_ECHO_S: f64 = 0.065
+/// How far an echo sways to either side. The lowest notes need this much, or some keys would always be louder than others.
+priv const SECTION_SWAY_S: f64 = 0.0065
+priv const SECTION_PACES: [f64; 3] = [1.0, 1.31, 0.77]
+/// What is quieter than this (-100 dBFS) is not heard. Squared.
+priv const SECTION_QUIET: f32 = 1.0e-10
+/// Notes that lie further apart than this start together, in seconds; a later one is bound to the one before.
+priv const SECTION_CHORD_S: f64 = 0.05
+/// Time for a note to change its group and its share of a chord, in seconds.
+priv const SECTION_MOVE_S: f64 = 0.04
+
+// The air in the body, the wood, and the hill that the bridge adds, in Hz, for the four groups; how wide and how strong they are.
+priv const SECTION_BODIES: [[f64; 4]; 3] = [[280.0, 225.0, 104.0, 63.0], [470.0, 380.0, 190.0, 108.0], [2500.0, 1900.0, 1400.0, 850.0]]
+priv const SECTION_BODY_Q: [f64; 3] = [3.0, 2.6, 1.0]
+priv const SECTION_BODY_PEAK: [f32; 3] = [0.7, 0.8, 1.1]
+/// How bright each group is, in octaves.
+priv const SECTION_COLOUR: [f64; 4] = [0.3, 0.0, -0.4, -0.9]
+/// Where the saws of the four players begin. At these places each of the first twelve harmonics is as loud as four players are on
+/// average, within half a dB. By chance some keys would begin much louder than others.
+priv const SECTION_PHASES: [f64; 4] = [0.0, 0.46195, 0.38633, 0.15464]
+/// Where the four players of a note lie in pitch and from left to right: those side by side are not also close in pitch.
+priv const SECTION_TUNES: [f64; 4] = [0.1, -0.7, 0.75, -0.2]
+priv const SECTION_CHAIRS: [f64; 4] = [-0.4, 0.9, -1.0, 0.5]
+/// Where each group sits, from left to right.
+priv const SECTION_SEATS: [f64; 4] = [-0.5, -0.15, 0.25, 0.5]
+/// The lowest keys of violins, violas and cellos.
+priv const SECTION_LOWEST: [f64; 3] = [55.0, 48.0, 36.0]
+
+@derive(Copy, Eq)
+priv enum SectionWay { Long, Short, Plucked, Trembling }
+
+/// What makes a player different, and where the vibrato, the wandering pitch and the bow are, as phases.
+@derive(Copy)
+struct SectionPlayer {
+    tune: f64 = 0.0
+    late: f64 = 0.0
+    hurry: f64 = 0.0
+    vibrato: f64 = 0.0
+    drift: f64 = 0.0
+    pace: f64 = 0.0
+    bow: f64 = 0.0
+}
+
+@derive(Copy)
+struct SectionVoice {
+    way: SectionWay = .Long
+    /// Whether it goes on from the note before, with the same stroke.
+    bound: bool = false
+    players: [SectionPlayer; 4] = [SectionPlayer {}; 4]
+    motion: Motion = Motion {}
+    /// Seconds since it began.
+    time: f64 = 0.0
+    /// The group and the share of the chord that it goes to, and where these are.
+    group: u64 = 0
+    share: f64 = 1.0
+    parts: [f64; 4] = [0.0; 4]
+    part_now: f64 = 1.0
+    phase: simd<u32, 4>
+    speed: simd<u32, 4>
+    noise: simd<u32, 4>
+    /// One over the time in which a jump is rounded, as a part of the cycle.
+    per_step: simd<f32, 4>
+    dull: simd<f32, 4>
+    tone: simd<f32, 4>
+    rosin: simd<f32, 4>
+    /// How loud each player is to the left and right, and how much goes to each group, in straight lines through a tick.
+    gain: [simd<f32, 4>; 2]
+    slope: [simd<f32, 4>; 2]
+    to: simd<f32, 4>
+    to_step: simd<f32, 4>
+}
+
+/// Three resonances for each group and side.
+@derive(Copy)
+struct SectionBody {
+    s1: [simd<f32, 4>; 3]
+    s2: [simd<f32, 4>; 3]
+}
+
+struct StringSection {
+    rate: f64
+    voices: Vec<SectionVoice>
+    /// Long notes, those that are bound, and those that end by themselves.
+    amps: [Rates; 3] = [Rates { attack: 1.0, decay: 1.0, release: 1.0 }; 3]
+    bodies: [SectionBody; 2]
+    /// The factors of the resonances, and one over their Q.
+    a: [simd<f32, 4>; 3]
+    b: [simd<f32, 4>; 3]
+    c: [simd<f32, 4>; 3]
+    wood: [simd<f32, 4>; 3]
+    /// How much of each group goes to either side.
+    seats: [simd<f32, 4>; 2]
+    rings: [Vec<f32>; 2]
+    head: u64 = 0
+    sways: [[f64; 2]; 3] = [[0.0; 2]; 3]
+    delays: [Line; 3] = [Line {}; 3]
+    wets: [Line; 3] = [Line {}; 3]
+    dry: Line = Line {}
+    /// Fades the bodies and the echoes when everything has to be silent.
+    open: f64 = 1.0
+    hushed: bool = false
+    out: Line = Line {}
+    /// Ticks that the echoes still have something to play.
+    tail: u32 = 0
+    /// The way that a low key has chosen, and that of the last note.
+    chosen: Option<SectionWay> = .None
+    last: SectionWay = .Long
+    /// Stands for the keys that are down.
+    held: u64 = 0
+}
+
+priv fn quiet_section_voice() -> SectionVoice {
+    let none = each(0.0)
+    let still = std.simd.u32x4.splat(0)
+    SectionVoice {
+        phase: still, speed: still, noise: std.simd.u32x4.splat(1), per_step: none, dull: none, tone: none, rosin: none
+        gain: [none; 2], slope: [none; 2], to: none, to_step: none
+    }
+}
+
+priv fn new_string_section(rate: f64, v: Values) -> StringSection {
+    let size = 64u64
+    while size.to_f64() < SECTION_ECHO_S * rate + 8.0 * rate_gap(rate).to_f64() { size *= 2 }
+    let none = [each(0.0); 3]
+    let body = SectionBody { s1: none, s2: none }
+    let q = StringSection {
+        rate, voices: Vec.filled(2 * SECTION_VOICES, quiet_section_voice()), bodies: [body; 2], a: none, b: none, c: none, wood: none
+        seats: [each(1.0); 2], rings: [Vec.filled(size, 0.0f32), Vec.filled(size, 0.0f32)]
+    }
+    for f in 0..3u64 {
+        let k = 1.0 / SECTION_BODY_Q[f]
+        let (a, b, c) = ([0.0f32; 4], [0.0f32; 4], [0.0f32; 4])
+        for group in 0..4u64 {
+            let g = std.f64.tan(std.f64.PI * std.f64.min(SECTION_BODIES[f][group], 0.4 * rate) / rate)
+            let whole = 1.0 / (1.0 + g * (g + k))
+            a[group] = whole.to_f32()
+            b[group] = (g * whole).to_f32()
+            c[group] = (g * g * whole).to_f32()
+        }
+        q.a[f] = std.simd.f32x4.from_array(a)
+        q.b[f] = std.simd.f32x4.from_array(b)
+        q.c[f] = std.simd.f32x4.from_array(c)
+    }
+    q.settle(v)
+    q
+}
+
+fn StringSection.settle(mut q: StringSection, v: Values) {
+    for side in 0..2u64 {
+        for x in mut q.rings[side] { x = 0.0 }
+        q.bodies[side] = SectionBody { s1: [each(0.0); 3], s2: [each(0.0); 3] }
+    }
+    q.head = 0
+    q.sways = [[0.0, 0.31], [0.37, 0.72], [0.71, 0.11]]
+    q.hushed = false
+    q.open = 1.0
+    q.tail = 0
+    q.held = 0
+    q.share(v, true)
+}
+
+/// Reads what all notes have in common.
+priv fn StringSection.share(mut q: StringSection, v: Values, jump: bool) {
+    let seconds = TICK.to_f64() / q.rate
+    let steps = TICK.to_f32()
+    let (attack, release) = (v.target(catalog.SECTION_ATTACK), v.target(catalog.SECTION_RELEASE))
+    q.amps[0] = Rates.new(attack, 1.0, release, q.rate)
+    q.amps[1] = Rates.new(std.f64.min(attack, 0.03), 1.0, release, q.rate)
+    q.amps[2] = Rates { attack: 1.0 / std.f64.max(1.0, 0.001 * q.rate), decay: 1.0, release: 1.0 }
+
+    let ramp = 1.0 / std.f64.max(1.0, FADE_S / seconds - 1.0)
+    q.open = std.f64.clamp(q.open + if q.hushed { -ramp } else { ramp }, 0.0, 1.0)
+    q.out.aim(q.open.to_f32(), steps, jump)
+
+    let players = v.now(catalog.SECTION_PLAYERS)
+    let (on, power) = ([0.0f64; 3], 1.0f64)
+    for k in 0..SECTION_ECHOES {
+        on[k] = std.f64.clamp((players - 4.0) / 4.0 - k.to_f64(), 0.0, 1.0)
+        power += on[k] * on[k]
+    }
+    let even = 1.0 / std.f64.sqrt(power)
+    q.dry.aim(even.to_f32(), steps, jump)
+    let late = 0.0003 * v.now(catalog.SECTION_TIMING)
+    // At this pace an echo that sways so far is out of tune by about as many cents as the players are.
+    let pace = std.f64.max(1.0, v.now(catalog.SECTION_DETUNE)) / (1731.0 * std.f64.TAU * SECTION_SWAY_S)
+    for k in 0..SECTION_ECHOES {
+        let nth = k.to_f64()
+        if !jump {
+            q.sways[k][0] = std.f64.fract(q.sways[k][0] + SECTION_PACES[k] * pace * seconds)
+            q.sways[k][1] = std.f64.fract(q.sways[k][1] + 1.618 * SECTION_PACES[2 - k] * pace * seconds)
+        }
+        let at = 0.6 * audio.fast_sin01(q.sways[k][0].to_f32()).to_f64() + 0.4 * audio.fast_sin01(q.sways[k][1].to_f32()).to_f64()
+        let delay = 0.004 + 0.0057 * nth + late * (0.4 + 0.3 * nth) + SECTION_SWAY_S * (1.0 + at)
+        q.delays[k].aim((delay * q.rate).to_f32(), steps, jump)
+        q.wets[k].aim((even * on[k]).to_f32(), steps, jump)
+    }
+
+    let body = v.now(catalog.SECTION_BODY).to_f32()
+    for f in 0..3u64 { q.wood[f] = each(2.0 * body * SECTION_BODY_PEAK[f] / SECTION_BODY_Q[f].to_f32()) }
+    let (left, right) = ([0.0f32; 4], [0.0f32; 4])
+    for group in 0..4u64 {
+        let pair = sides(SECTION_SEATS[group] * v.now(catalog.SECTION_WIDTH))
+        left[group] = pair[0]
+        right[group] = pair[1]
+    }
+    q.seats = [std.simd.f32x4.from_array(left), std.simd.f32x4.from_array(right)]
+}
+
+priv fn section_way(x: f64) -> SectionWay { match x.to_u32() { 0 => .Long, 1 => .Short, 2 => .Plucked, _ => .Trembling } }
+
+fn StringSection.is_switch(q: StringSection, key: u32, v: Values) -> bool {
+    v.target(catalog.SECTION_CHOOSE) == 1.0 && key >= catalog.SECTION_FIRST_KEY && key < catalog.SECTION_FIRST_KEY + 4
+}
+
+fn StringSection.switch_to(mut q: StringSection, key: u32, v: Values) {
+    if q.is_switch(key, v) { q.chosen = .Some(section_way((key - catalog.SECTION_FIRST_KEY).to_f64())) }
+}
+
+/// How a note of this strength is played.
+priv fn StringSection.way_of(q: StringSection, velocity: f64, v: Values) -> SectionWay {
+    let set = section_way(v.target(catalog.SECTION_PLAY))
+    match v.target(catalog.SECTION_CHOOSE).to_u32() {
+        0 => set
+        1 => q.chosen ?? set
+        _ => if velocity < 0.35 { .Plucked } else if velocity > 0.85 { .Short } else { set }
+    }
+}
+
+/// Whether the next note goes on with the stroke of the last.
+fn StringSection.bows_on(q: StringSection, v: Values, incoming: Option<f64>) -> bool {
+    if q.last != .Long && q.last != .Trembling { return false }
+    // Releasing a key returns to the previous pitch within the same stroke.
+    if incoming is .Some(velocity) { q.way_of(velocity, v) == q.last } else { true }
+}
+
+priv fn section_trait(key: u32, player: u64, which: u64) -> f64 { catalog.chance(key + 4210, player * 16 + which) }
+
+fn StringSection.start(mut q: StringSection, slot: u64, notes: Notes, v: Values) {
+    let n = notes.slots[slot]
+    let t = quiet_section_voice()
+    t.way = q.way_of(n.velocity, v)
+    q.last = t.way
+    if t.way == .Long || t.way == .Trembling {
+        // The latest note that is still held, unless it belongs to the same chord.
+        let latest: Option<u64> = .None
+        for k in 0..notes.slots.len() {
+            let other = notes.slots[k]
+            if k == slot || !other.used || !other.held || other.fading { continue }
+            if latest is .Some(best) && notes.slots[best].order > other.order { continue }
+            latest = .Some(k)
+        }
+        if latest is .Some(k) && notes.ages[k].to_f64() * TICK.to_f64() > SECTION_CHORD_S * q.rate {
+            let by = notes.slots[k].place - n.place
+            if by.abs() <= 12.0 {
+                t.bound = true
+                t.motion.slide_by(by, v.target(catalog.SECTION_SLIDE) * q.rate / TICK.to_f64())
+            }
+        }
+    }
+    // Each key begins elsewhere, so that octaves do not add up.
+    let begun = 0.5 + 0.5 * section_trait(n.pitch, 0, 7)
+    let (phase, noise) = ([0u32; 4], [1u32; 4])
+    for k in 0..4u64 {
+        t.players[k] = SectionPlayer {
+            tune: 0.85 * SECTION_TUNES[k] + 0.15 * section_trait(n.pitch, k, 0)
+            // The first is always in time.
+            late: if k == 0 || t.bound { 0.0 } else { section_trait(n.pitch, k, 1).abs() }
+            hurry: 0.08 * section_trait(n.pitch, k, 2)
+            vibrato: if k == 0 { 0.0 } else { 0.5 + 0.5 * section_trait(n.pitch, k, 3) }
+            drift: 0.5 + 0.5 * section_trait(n.pitch, k, 4)
+            pace: 0.6 + 0.3 * section_trait(n.pitch, k, 5)
+            bow: 0.5 + 0.5 * section_trait(n.pitch, k, 6)
+        }
+        phase[k] = (std.f64.fract(begun + SECTION_PHASES[k]) * 4_294_967_295.0).to_u32()
+        noise[k] = 1 + ((0.5 + 0.5 * section_trait(n.pitch, k, 8)) * 4_294_967_290.0).to_u32()
+    }
+    t.phase = std.simd.u32x4.from_array(phase)
+    t.noise = std.simd.u32x4.from_array(noise)
+    q.voices[slot] = t
+    q.hushed = false
+    q.divide(notes, v)
+    // A new note is where it belongs at once.
+    q.voices[slot].parts[q.voices[slot].group] = 1.0
+    q.voices[slot].part_now = q.voices[slot].share
+    let _ = q.aim(slot, n, v, true)
+}
+
+/// Shares the held notes out among the groups when they have changed. A note that was let go keeps what it had.
+priv fn StringSection.divide(mut q: StringSection, notes: Notes, v: Values) {
+    let chord = v.target(catalog.SECTION_DIVIDE) == 1.0
+    let only = v.target(catalog.SECTION_GROUP).to_u64()
+    let sign = only * 2 + if chord { 1 } else { 0 }
+    let count = 0u64
+    for n in notes.slots {
+        if !n.used || !n.held || n.fading { continue }
+        count += 1
+        sign = sign.wrapping_mul(1_000_003).wrapping_add(n.order * 128 + n.pitch.to_u64())
+    }
+    if sign == q.held { return }
+    q.held = sign
+    for k in 0..notes.slots.len() {
+        let n = notes.slots[k]
+        if !n.used || !n.held || n.fading { continue }
+        let above = 0u64
+        for m in notes.slots { if m.used && m.held && !m.fading && (m.place > n.place || (m.place == n.place && m.order < n.order)) { above += 1 } }
+        q.voices[k].share = if chord { 1.0 / std.f64.sqrt(count.to_f64()) } else { 1.0 }
+        q.voices[k].group = if only > 0 { only - 1 } else { section_group(n.place, if chord { above } else { 0 }, if chord { count } else { 1 }) }
+    }
+}
+
+/// The group for a note with so many above it in its chord.
+priv fn section_group(place: f64, above: u64, count: u64) -> u64 {
+    if count < 2 { return if place >= 62.0 { 0 } else if place >= 53.0 { 1 } else if place >= 40.0 { 2 } else { 3 } }
+    let group = (3 * above + (count - 1) / 2) / (count - 1)
+    // None plays lower than its lowest string or far above what suits it.
+    let first = if place >= SECTION_LOWEST[0] { 0 } else if place >= SECTION_LOWEST[1] { 1 } else if place >= SECTION_LOWEST[2] { 2 } else { 3u64 }
+    let last = if place > 88.0 { 0 } else if place > 76.0 { 1 } else if place > 57.0 { 2 } else { 3u64 }
+    std.num.clamp(group, first, last)
+}
+
+fn StringSection.tick(mut q: StringSection, mut notes: Notes, mut v: Values) {
+    if q.tail > 0 { q.tail -= 1 }
+    q.share(v, false)
+    if q.hushed && q.open == 0.0 { q.tail = 0 }
+    // What rings on in a group that is silent must not become so small that the processor gets slow.
+    for body in mut q.bodies {
+        for f in 0..3u64 {
+            body.s1[f] = section_whole(body.s1[f])
+            body.s2[f] = section_whole(body.s2[f])
+        }
+    }
+    q.divide(notes, v)
+    for k in 0..q.voices.len() {
+        let n = notes.slots[k]
+        if !n.used { continue }
+        v.enter(STRINGS_SECTION, n.pitch, n.hit, notes.ages[k])
+        let level = q.aim(k, n, v, false)
+        v.leave()
+        notes.slots[k].gain = level
+        if q.voices[k].way != .Long && q.voices[k].way != .Trembling && level < 0.00001 && q.voices[k].time > 0.15 { notes.slots[k].used = false }
+    }
+}
+
+@inline
+priv fn section_whole(x: simd<f32, 4>) -> simd<f32, 4> { std.simd.f32x4.select(x * x < each(1.0e-26), each(0.0), x) }
+
+/// Aims a voice at the end of the tick that begins now. Returns its level.
+priv fn StringSection.aim(mut q: StringSection, slot: u64, n: Note, v: Values, jump: bool) -> f64 {
+    let t = q.voices[slot]
+    let seconds = TICK.to_f64() / q.rate
+    if !jump {
+        t.time += seconds
+        t.motion.slide = if t.motion.slide.abs() <= t.motion.slide_step.abs() { 0.0 } else { t.motion.slide - t.motion.slide_step }
+        let near_by = std.f64.min(1.0, seconds / SECTION_MOVE_S)
+        t.part_now += (t.share - t.part_now) * near_by
+        for g in 0..4u64 {
+            t.parts[g] += (if g == t.group { 1.0 } else { 0.0 } - t.parts[g]) * near_by
+            if t.parts[g] < 1.0e-6 { t.parts[g] = 0.0 }
+        }
+    }
+    let wheels = if n.live { v.wheels } else { v.written }
+    // The wheel, the pressure and the finger all press the bow.
+    let bow = toward(toward(v.now(catalog.SECTION_BOW), std.f64.min(1.0, wheels.depth + wheels.pressed[2])), n.finger.now.push())
+    let short = t.way == .Short
+    let plucked = t.way == .Plucked
+    let trembling = t.way == .Trembling
+
+    let place = n.place + wheels.bent() + n.finger.offset + t.motion.slide
+    let hz = 440.0 * std.f64.exp2((place - 69.0) / 12.0)
+    let colour = 0.0f64
+    for g in 0..4u64 { colour += t.parts[g] * SECTION_COLOUR[g] }
+    let octaves = 4.2 * v.now(catalog.SECTION_BRIGHT) + colour + if plucked { 1.0 + 0.8 * n.velocity } else { 1.6 * (bow - 0.5) + 0.8 * v.now(catalog.SECTION_VELOCITY) * (n.velocity - 0.5) }
+    let cut = 330.0 * std.f64.exp2(octaves) + hz * if plucked { 0.4 } else { 1.5 }
+    // The highs of a plucked string die first, and a short stroke bites.
+    if plucked { cut *= 0.12 + 0.88 * std.f64.exp(-std.f64.min(t.time, 3.0) / (0.05 + 0.1 * v.now(catalog.SECTION_RING))) }
+    if short { cut *= 1.0 + 0.7 * std.f64.exp(-t.time / 0.04) }
+    let tone = 1.0 - std.f64.exp(-std.f64.TAU * std.f64.min(cut, 18_000.0) / q.rate)
+
+    let strength = if plucked { 1.25 } else { 0.4 + 1.2 * bow }
+    let level = SECTION_GAIN * strength * n.target_gain(v.now(catalog.SECTION_VELOCITY), v.now(catalog.SECTION_LEVEL)) * t.part_now
+    let ring = v.now(catalog.SECTION_RING) * std.f64.exp2((60.0 - place) / 24.0)
+    let vibrato = v.now(catalog.SECTION_VIBRATO) * if plucked { 0.4 } else { 1.0 }
+    let begun = v.now(catalog.SECTION_VIBRATO_DELAY)
+    let detune = v.now(catalog.SECTION_DETUNE)
+    let timing = v.now(catalog.SECTION_TIMING) / 1000.0
+    let players = v.now(catalog.SECTION_PLAYERS)
+    let width = v.now(catalog.SECTION_WIDTH)
+
+    let turns = [[0.0f32; 4]; 2]
+    for k in 0..4u64 {
+        let p = t.players[k]
+        if !jump {
+            p.vibrato = std.f64.fract(1.0 + p.vibrato + v.now(catalog.SECTION_VIBRATO_RATE) * (1.0 + p.hurry) * seconds)
+            p.drift = std.f64.fract(p.drift + p.pace * seconds)
+            p.bow = std.f64.fract(1.0 + p.bow + v.now(catalog.SECTION_TREMBLE) * (1.0 + 1.5 * p.hurry) * seconds)
+            t.players[k] = p
+        }
+        turns[0][k] = p.vibrato.to_f32()
+        turns[1][k] = p.drift.to_f32()
+    }
+    let shake = std.simd.f32x4.to_array(sin_of_four(std.simd.f32x4.from_array(turns[0])))
+    let stray = std.simd.f32x4.to_array(sin_of_four(std.simd.f32x4.from_array(turns[1])))
+
+    let power = 0.0f64
+    for k in 0..4u64 {
+        let on = std.f64.clamp(players - k.to_f64(), 0.0, 1.0)
+        power += on * on
+    }
+    let speeds = [0u32; 4]
+    let steps = [0.1f32; 4]
+    let gains = [[0.0f32; 4]; 2]
+    let loudest = 0.0f64
+    for k in 0..4u64 {
+        let p = t.players[k]
+        let on = std.f64.clamp(players - k.to_f64(), 0.0, 1.0)
+        let time = t.time - p.late * timing
+        // One player alone is in tune.
+        // Low notes lie further apart, or they would beat too slowly.
+        let cents = (1.0 + 50.0 / hz) * (p.tune * detune + 0.35 * detune * stray[k].to_f64()) * std.f64.min(1.0, players - 1.0)
+        let grown = std.f64.clamp((t.time - begun) / 0.4, 0.0, 1.0)
+        cents += vibrato * grown * grown * shake[k].to_f64()
+        let cycles = std.f64.min(hz * near(cents) / q.rate, HIGHEST.to_f64())
+        speeds[k] = (cycles * 4_294_967_296.0).to_u32()
+        steps[k] = cycles.to_f32()
+        let heard = if time < 0.0 { 0.0 } else if plucked {
+            std.f64.min(1.0, time / 0.003) * std.f64.exp(-6.9 * time / ring)
+        } else if short {
+            let length = v.now(catalog.SECTION_SHORT)
+            std.f64.min(1.0, time / 0.012) * if time > length { std.f64.exp(-6.9 * (time - length) / (0.12 + length)) } else { 1.0 }
+        } else { std.f64.min(1.0, time / 0.02) }
+        if trembling {
+            // Quiet where the bow turns round.
+            let turn = audio.fast_sin01(p.bow.to_f32()).to_f64()
+            let still = turn * turn * turn * turn
+            heard *= 1.3 * (0.25 + 0.75 * (1.0 - still))
+        }
+        loudest = std.f64.max(loudest, heard * on)
+        // Notes near half the rate fade before they fold back.
+        let sound = level * heard * on / std.f64.sqrt(power) * std.f64.clamp((0.42 - cycles) * 12.0, 0.0, 1.0)
+        let apart = sides(0.45 * width * std.f64.min(1.0, players - 1.0) * SECTION_CHAIRS[k])
+        for side in 0..2u64 { gains[side][k] = sound.to_f32() * apart[side] }
+    }
+    t.speed = std.simd.u32x4.from_array(speeds)
+    t.per_step = each(1.0) / std.simd.f32x4.max(std.simd.f32x4.from_array(steps) * each(rate_above(q.rate).to_f32()), each(1.0e-9))
+    t.tone = std.simd.f32x4.from_array([tone.to_f32(), (0.9 * tone).to_f32(), std.f64.min(1.0, 1.1 * tone).to_f32(), (0.95 * tone).to_f32()])
+    let hiss = v.now(catalog.SECTION_ROSIN) * if plucked { 0.9 * std.f64.exp(-t.time / 0.008) } else { 0.22 + 0.6 * std.f64.exp(-t.time / 0.03) }
+    t.rosin = each(hiss.to_f32() * noise_lift(q.rate))
+    let parts = std.simd.f32x4.from_array([t.parts[0].to_f32(), t.parts[1].to_f32(), t.parts[2].to_f32(), t.parts[3].to_f32()])
+    let whole = each(TICK.to_f32())
+    let part = each(1.0 / TICK.to_f32())
+    if jump {
+        t.to = parts
+        t.to_step = each(0.0)
+    } else {
+        t.to = t.to + t.to_step * whole
+        t.to_step = (parts - t.to) * part
+    }
+    for side in 0..2u64 {
+        let goal = std.simd.f32x4.from_array(gains[side])
+        if jump {
+            t.gain[side] = goal
+            t.slope[side] = each(0.0)
+        } else {
+            t.gain[side] = t.gain[side] + t.slope[side] * whole
+            t.slope[side] = (goal - t.gain[side]) * part
+        }
+    }
+    q.voices[slot] = t
+    level * loudest
+}
+
+fn StringSection.render(mut q: StringSection, mut notes: Notes, at: u64, mut left: [f32], mut right: [f32]) {
+    let frames = left.len()
+    let buses = [[each(0.0); 8]; 2]
+    for slot in 0..q.voices.len() {
+        if !notes.slots[slot].used { continue }
+        let way = q.voices[slot].way
+        let amp = if way == .Short || way == .Plucked { q.amps[2] } else if q.voices[slot].bound { q.amps[1] } else { q.amps[0] }
+        section_voice(mut q.voices[slot], mut notes.slots[slot], amp, notes.fade_step, at, frames, mut buses)
+    }
+    let mask = q.rings[0].len() - 1
+    let gap = rate_gap(q.rate)
+    let loudest = 0.0f32
+    for side in 0..2u64 {
+        let body = q.bodies[side]
+        for j in 0..frames {
+            let x = buses[side][j]
+            let y = x
+            for f in 0..3u64 {
+                let d = x - body.s2[f]
+                let band = q.a[f] * body.s1[f] + q.b[f] * d
+                let low = body.s2[f] + q.b[f] * body.s1[f] + q.c[f] * d
+                body.s1[f] = band + band - body.s1[f]
+                body.s2[f] = low + low - body.s2[f]
+                y = y + q.wood[f] * band
+            }
+            let sum = std.simd.f32x4.reduce_add(y * q.seats[side])
+            q.rings[side][(q.head + j) & mask] = sum
+            loudest = std.f32.max(loudest, sum * sum)
+        }
+        q.bodies[side] = body
+    }
+    if loudest > SECTION_QUIET { q.tail = (SECTION_ECHO_S * q.rate / TICK.to_f64()).to_u32() + 1 }
+    for j in 0..frames {
+        let head = (q.head + j) & mask
+        let dry = q.dry.at(at + j)
+        let (l, r) = (dry * q.rings[0][head], dry * q.rings[1][head])
+        for k in 0..SECTION_ECHOES {
+            if q.wets[k].is_silent() { continue }
+            let wet = q.wets[k].at(at + j)
+            let delay = q.delays[k].at(at + j)
+            let (x, y) = (vector_echo(q.rings[0], head, mask, gap, delay), vector_echo(q.rings[1], head, mask, gap, delay))
+            // Every other echo sits the other way round.
+            if k % 2 == 0 { l += wet * y; r += wet * x } else { l += wet * x; r += wet * y }
+        }
+        let out = q.out.at(at + j)
+        left[j] += l * out
+        right[j] += r * out
+    }
+    q.head = (q.head + frames) & mask
+}
+
+/// Adds the next frames of four players to the groups. `at` is the place in the tick.
+priv fn section_voice(mut t: SectionVoice, mut n: Note, rates: Rates, fade: f64, at: u64, frames: u64, mut buses: [[simd<f32, 4>; 8]; 2]) {
+    let one = each(1.0)
+    let none = each(0.0)
+    for j in 0..frames {
+        t.phase = std.simd.u32x4.wrapping_add(t.phase, t.speed)
+        let p = std.simd.u32x4.to_f32(t.phase) * each(1.0 / 4_294_967_296.0)
+        // The jump of the saw is rounded over a frame on each side, or the time of one at 48,000 Hz.
+        let after = std.simd.f32x4.max(none, one - p * t.per_step)
+        let before = std.simd.f32x4.max(none, one - (one - p) * t.per_step)
+        t.noise = next_noise(t.noise)
+        let white = std.simd.u32x4.to_f32(t.noise) * each(2.0 / 4_294_967_296.0) - one
+        let x = p + p - one + after * after - before * before + white * t.rosin
+        t.dull = t.dull + t.tone * (x - t.dull)
+        let place = each((at + j).to_f32())
+        let to = (t.to + t.to_step * place) * each(n.step(rates, 1.0, fade).to_f32())
+        for side in 0..2u64 {
+            buses[side][j] = buses[side][j] + to * each(std.simd.f32x4.reduce_add(t.dull * (t.gain[side] + t.slope[side] * place)))
+        }
+        if !n.used { break }
+    }
+}

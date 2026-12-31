@@ -79,9 +79,11 @@ test "at most 32 and then 16 voices play, and the quietest go first on every ins
         if kind == catalog.BLOODSYNTH || kind == catalog.DRIP { continue }
         // It has one voice; see `bass_line_tests`.
         if kind == catalog.ACID { continue }
+        // It sounds six strings, however many keys are held; see `strummed_tests` of the synth.
+        if kind == catalog.STRUMMED { continue }
         let e = open()
-        // Granular, the winds and kicks have eight voices, so three tracks of them stay below the first limit.
-        let few = kind == catalog.GRANULAR || kind == catalog.WINDS || kind == catalog.KICK
+        // Granular, the winds, kicks and Patchwork have eight voices, so three tracks of them stay below the first limit.
+        let few = kind == catalog.GRANULAR || kind == catalog.WINDS || kind == catalog.KICK || kind == catalog.PATCHWORK
         let count = if few { 8u64 } else if catalog.is_drums(kind) { 16 } else { 14 }
         let notes: Vec<Placed> = []
         for t in 0..3u64 {

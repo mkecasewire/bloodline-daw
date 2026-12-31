@@ -16,6 +16,9 @@ them. **Keys** hides or shows them.
 **Own window** lets you put the instrument on a second screen. Allow pop-ups for Bloodline if needed.
 **In the song** brings it back. Escape closes the open menu first, then the window.
 
+The window of Drip Synth has three looks. Press one of the three round buttons beside its name to change it: your
+browser remembers it for all songs. The small animal dances while the song plays. **All sounds** opens the list.
+
 ## Synth, FM synth and Wavetable: wide sounds and movement
 
 The Synth, FM synth and Wavetable share some settings. In the Synth they are under **Movement** and
@@ -220,8 +223,13 @@ plucked notes.
 ## Piano
 
 Choose **Piano**, then a sound: **Concert grand**, **Jazz club**, **Old upright**, **Saloon** or **Felt upright** are far apart. Nothing is recorded, so
-you can change the instrument itself.
+you can change the instrument itself. The panel shows it from above: the strings you hear tremble, and the pedals go down as you press them.
 
+**Window** in its title opens the piano itself: you look into it from above, the strings that sound light up and move, and the keys go
+down as the song plays. **Closed**, **Half** and **Open** move the lid.
+
+- **Drag in the picture:** the edge of the lid opens it, and the two rings are the microphones. Pull them to the right for more distance and
+  apart for more width. The pedals can be dragged too.
 - **Size** goes from a small upright to a concert grand. **Hammer** makes the hammers soft or hard, and **Felt** puts a strip of cloth in
   front of the strings for a close, quiet sound. Raise **Key noise** with it to hear the wood and the dampers.
 - **Hold the pedal.** Use the pedal of your keyboard. The other strings then ring along, by as much as **Ring along** says, and with a pedal that
@@ -231,6 +239,22 @@ you can change the instrument itself.
 - **Out of tune** is how long nobody has tuned it. A little is lively; **Saloon** has nearly all of it.
 - **Dampers** sets how fast a note ends after the key, and **Ring** how long it lasts while you hold it. The highest keys have no dampers, as in a
   real piano, and ring on by themselves.
+
+## Strummed guitar: chords as on a guitar
+
+Choose **Strummed guitar** and hold a chord. It takes the grip that a guitarist would take, the same one that
+[Chords to play](chords.md) shows, and strums its strings one after the other. Begin with **Steel strings**, **Nylon strings by hand**, **Twelve strings** or
+**Ukulele**.
+
+- **Let it follow the song.** Write chords on the [chord track](chords.md) and choose a **Pattern**, such as **Campfire**, **Waltz** or **Picking**.
+  It strums them without a clip. If you hold a chord, it plays that one instead. **Swing** and **Looseness** make it less even.
+- **Strum it yourself.** The keys from C2 to B2 are the strokes: down, up, both muted, only the low or the high strings, and each string alone. Hold a
+  chord above them and play the strokes with the other hand. The note editor names these keys. Turn **At once** off if a chord should
+  wait for a stroke.
+- **How hard you play** sets the strength, and hard strokes are faster. **Time** is how long the hand takes across the strings.
+- **Pick** goes from soft fingers to a hard pick, and **Struck at** from the bridge to the neck. **Palm mute** rests the hand on the strings.
+- **Capo** holds the chords higher up the neck, so that more open strings ring.
+- **Finger noise** is the squeak when the chord changes. At 0 there is none.
 
 ## Winds and brass
 
@@ -247,6 +271,21 @@ The sounds are calculated, not recorded.
   for the reed, and narrow to wide for the brass. **Breath noise** adds the hiss of the air.
 - Under **Vibrato**, **Amount** begins after [**Delay**](words.md#delay), so short notes stay plain.
 - **Width** spreads the players of a section from side to side.
+
+## Pipe organ
+
+Choose **Pipe organ** for a church organ with twelve stops, from **Subbass 16'** and **Principal 8'** up to **Mixture IV**, **Trumpet 8'**, **Bassoon 16'** and **Vox humana 8'**.
+
+- Pull the stops in the panel to blend foundation flutes, principals, upper mutations and reeds.
+- **Chiff** adds the brief breathy puff at the start of each pipe.
+- **Wind sag** dips the pitch slightly when heavy chords pull a lot of wind.
+- **Tremulant** and **Tremulant speed** gently wave the wind pressure.
+- **Swell** opens and closes the shutters around the pipes; move the modulation wheel to sweep them while you play.
+- Turn **Coupled** off. Below **Pedal split** you hear Subbass and Bassoon. From there up to **Manual split** you hear
+  Principal, Octave, Super, Mixture and Trumpet. From **Manual split** up you hear the two flutes, Twelfth, Tierce and Vox humana.
+  Pull at least one stop for each part you want to hear.
+- Press harder to raise the level. The recorded wheel moves the same shutters as the live one.
+- The starting sounds add **Room** as a separate effect unless the track already has one.
 
 ## Accordion, harmonica and melodica
 

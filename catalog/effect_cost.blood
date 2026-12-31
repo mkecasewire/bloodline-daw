@@ -7,6 +7,7 @@ pub fn effect_cost(kind: u32) -> u32 {
     match kind {
         AMPCAP => 355
         SPECTRAL => 62
+        CROWD => 52
         MAKE_ROOM => 45
         SOFTEN => 44
         AMP => 44

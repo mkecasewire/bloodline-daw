@@ -28,7 +28,7 @@ priv struct Line {
     need: Need
 }
 
-priv const LINES: [Line; 174] = [
+priv const LINES: [Line; 179] = [
     Line { kind: EQUALISER, settings: "Band # shape, Band # frequency, Band # gain, Band # Q", other: "Band # on", need: .Is(1.0) }
     Line { kind: LARGE_EQ, settings: "Band # shape, Band # frequency, Band # gain, Band # Q, Band # slope, Band # channel", other: "Band # on", need: .Is(1.0) }
     Line { kind: DYNAMIC_EQ, settings: "Band # Shape, Band # Frequency, Band # Gain limit, Band # Q, Band # Threshold, Band # Ratio, Band # Attack, Band # Release", other: "Band # On", need: .Is(1.0) }
@@ -197,6 +197,11 @@ priv const LINES: [Line; 174] = [
     Line { kind: PHASEBEND, settings: "Wave A", other: "Bend A", need: .Not(0.0) }
     Line { kind: PHASEBEND, settings: "Wave B", other: "Bend B", need: .Not(0.0) }
     Line { kind: PHASEBEND, settings: "Vibrato rate", other: "Vibrato", need: .Not(0.0) }
+    Line { kind: STRINGS_SECTION, settings: "Vibrato rate, Vibrato delay", other: "Vibrato", need: .Not(0.0) }
+    Line { kind: STRINGS_SECTION, settings: "Detune, Timing", other: "Players", need: .Not(1.0) }
+    Line { kind: STRINGS_SECTION, settings: "Short", other: "Playing", need: .Is(1.0) }
+    Line { kind: STRINGS_SECTION, settings: "Ring", other: "Playing", need: .Is(2.0) }
+    Line { kind: STRINGS_SECTION, settings: "Tremble", other: "Playing", need: .Is(3.0) }
     Line { kind: REEDBOX, settings: "Per beat", other: "Shake", need: .Not(0.0) }
     Line { kind: ACOUSTIC_KIT, settings: "Room length", other: "Room", need: .Not(0.0) }
     Line { kind: DRIP, settings: "Drive, Crush, Chorus, Wobble, Echo, Space", other: "Effects", need: .Is(1.0) }

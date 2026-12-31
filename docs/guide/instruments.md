@@ -117,6 +117,8 @@ and [Drums](drums.md) about the drum machine, the drum [synth](words.md#synthesi
   Move it up or down to change the octave you hear above the note. Drag the hammer
   up for a harder strike. **Tremolo** swings the sound from side to side. Switch on
   **Drive** and **Speaker** for a small, warm amplifier sound.
+- **Strummed guitar** finds the grip of the chord you hold and strums it, by itself if you like. See
+  [Each instrument in detail](each-instrument.md).
 - **Electric piano** responds to how hard you play. Raise **Hammer hardness** for
   a brighter strike or **Pickup colour** for more bite. The pictures show the hammer, the pickup and the wave
   they make. **Tremolo depth** adds a pulse. Compare **Felt hammers** and **Bell attack**, or
@@ -126,12 +128,25 @@ and [Drums](drums.md) about the drum machine, the drum [synth](words.md#synthesi
   Drag a knob up or down, or turn the wheel over it. Hold Shift for fine changes, double-click to
   reset, and click the number to type one. Under **Ring**, drag the squares in the picture.
   **Voices** and **Winds and brass** have the same knobs.
+- **String section** plays violins, violas, cellos and basses together, by calculation. **Playing** chooses long, short, plucked or
+  trembling notes. With **Chosen by** the four lowest keys from C0 up do it while you play, or your touch: soft notes are plucked and
+  the hardest are short.
+  Push the modulation wheel to bow harder, which is louder and brighter. Let notes overlap to bind them, and turn on **One line** for a
+  melody. **Players** goes from one to sixteen, and **Divide** shares a chord out among the groups, so that it does not get louder with each
+  note. Try **Slow curtain**, **Plucked together** and **Cello song**.
 - **Kick maker** draws a kick from two curves and a click. See [Drums](drums.md).
 - **Accordion** plays free reeds, including harmonica and melodica.
+- **Pipe organ** is a church organ with twelve stops, onset chiff, wind sag, a tremulant and a swell box.
 - **Bloodsynth** holds 90 calculated instruments in one, from a grand piano to pads.
 - **Drip Synth** has 377 small sounds in seven groups, with chords and an [arpeggiator](words.md#arpeggiator).
 - **Six operators** makes sounds from six sine waves that change each other, and opens `.syx` files.
 - **Four sounds** puts a sound in each corner of a square and lets a point wander between them.
+- **Patchwork** is built by you, from up to sixteen boxes such as an oscillator, a filter or a step row. Drag from the socket on the right
+  of a box to the left side of another to draw a cable. Drag a cable away by its end on the left to pull it out. Click a box for its
+  knobs, or an empty one to choose what it becomes; **Delete** empties it. **Amount** says how much comes through a cable, and below 0 it
+  works the other way round. Under **Start from** are eight small patches with a word on what to try: begin with **One oscillator** and
+  **A filter that opens**. A cable may lead back to an earlier box, as in **Echo through a filter**. A patch without an **Output** box
+  makes no sound.
 - **Winds and brass** blows a tube with a **Flute**, a **Reed** or **Brass** lips.
 - **Chip** has the plain beeps, hisses and quick chords of early computers.
 - **Granular** turns a recording into a cloud of short grains. It is silent until you choose
@@ -147,6 +162,11 @@ and [Drums](drums.md) about the drum machine, the drum [synth](words.md#synthesi
   them fade naturally.
 - **Voices** sings, from a quiet choir to a talking robot.
 - **Bass line** plays one note at a time through a steep filter, for acid house and other sliding basses.
+- **Bass guitar** models four or five strings played with **Fingers**, **Pick**, **Slap**, **Pop**, **Auto slap** or
+  **Key switches**. Move **Pickup** and **Tone**, pick **Flatwound** or **Roundwound** strings, adjust **Age** and **Palm mute**,
+  and choose **Hammer-on** or **Slide** when notes overlap on the same string. **Suggested frets** shows
+  one way to play the notes you hear, starting near the fifth fret. The player follows your previous notes
+  and may choose a different string. In **Key switches**, MIDI notes 12 to 15 choose fingers, pick, slap and pop.
 - **Transitions** fills a note with a sweep or drum roll.
 
 ## Try the sound with the keys below
