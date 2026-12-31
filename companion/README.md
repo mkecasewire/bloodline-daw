@@ -15,6 +15,9 @@ cmake --build out/companion --config Release
 
 On a Mac this makes `Bloodline Companion.app`. It is for the kind of processor it is built on. Plugins for Intel only are listed as failed.
 
+The Windows program says in the properties of its file what it is, whose and which version, from `src/windows/about.rc.in`. The version is that of the
+Mac, in `src/mac/Info.plist.in`. Antivirus programs distrust a file that does not say this.
+
 To build the Windows program on Linux, install `mingw-w64` and add `-DCMAKE_TOOLCHAIN_FILE=mingw.cmake` to the first command. Without
 that, Linux builds its own companion. For its windows it needs the headers of GTK 3 and X11, and `pkg-config`; on Ubuntu, install `libgtk-3-dev`, `libx11-dev` and `pkg-config`.
 
