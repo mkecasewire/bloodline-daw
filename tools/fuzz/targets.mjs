@@ -547,6 +547,7 @@ const CALLS = {
     app_audacity_needs: ['h', 'out8'],
     app_audacity_found: ['h', 'frames', 'frames'],
     app_audacity_build: ['h', 'ids', 'ids'],
+    app_song_mix: ['h', 'json'],
     app_lmms_open: ['h', 'text', 'lmms'],
     app_lmms_needs: ['h', 'out8'],
     app_lmms_found: ['h', 'out8'],

@@ -411,6 +411,7 @@ pub enum Msg {
     ScrollReport { by: i64 }
     Tuner
     OpenAlbum
+    OpenSongMix
     Mic { action: MicAction }
     Video
     Picture { action: Picture }
