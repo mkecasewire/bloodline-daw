@@ -33,9 +33,10 @@ export function stickAt(value) {
  * `hear(bytes, at)` takes a MIDI message as a keyboard sends it, with the time on the page's clock in milliseconds, and
  * `gone()` ends all of it. `button(index, down)` tells the app about a button: 1 for down, 0 for up and 2 for one that
  * `takes(bytes)` says is for a learned control. It returns the keys to play as one number, see `unpackChord`. `stick(bytes)` turns a
- * setting like an endless knob, with the controller number 0 or 1. `moved(connected, ...sticks, left, right)` is for the picture.
+ * setting like an endless knob, with the controller number 0 or 1. `ready()` is called when a controller appears. If
+ * it returns a promise, buttons wait until that ends, so that learned ones do not play a note before. `moved(connected, ...sticks, left, right)` is for the picture.
  */
-export function createGamepad({ hear, gone, button, takes, stick, moved, navigator = globalThis.navigator, window = globalThis.window, frame = (run) => requestAnimationFrame(run), cancel = (id) => cancelAnimationFrame(id), now = () => performance.now() }) {
+export function createGamepad({ hear, gone, button, takes, stick, ready = () => null, moved, navigator = globalThis.navigator, window = globalThis.window, frame = (run) => requestAnimationFrame(run), cancel = (id) => cancelAnimationFrame(id), now = () => performance.now() }) {
   let wanted = false
   let timer = null
   // The place of the controller that is read, or null.
@@ -48,6 +49,8 @@ export function createGamepad({ hear, gone, button, takes, stick, moved, navigat
   let rest = [0, 0]
   // Each button that is down, to the notes it began.
   const held = new Map()
+  // The buttons that went down while `ready` was not done, each to how hard, or null.
+  let early = null
   // What has asked for MIDI devices with `midi` below.
   let access = null
   // Whether the browser gave real MIDI devices already.
@@ -92,6 +95,7 @@ export function createGamepad({ hear, gone, button, takes, stick, moved, navigat
     const at = now()
     for (const index of [...held.keys()]) release(index, at)
     gone()
+    early = null
     bend = 0
     pressure = 0
     rest = [0, 0]
@@ -132,8 +136,9 @@ export function createGamepad({ hear, gone, button, takes, stick, moved, navigat
     // notes, so that a chord is one from its start.
     const order = [4, 5, ...Array(BUTTONS).keys()]
     const down = (index) => !!pad.buttons[index]?.pressed
+    if (early) for (const index of order) if (down(index) && !early.has(index)) early.set(index, velocity)
     for (const index of [...held.keys()]) if (!down(index)) release(index, at)
-    for (const index of order) if (down(index) && !held.has(index)) press(index, velocity, at)
+    if (!early) for (const index of order) if (down(index) && !held.has(index)) press(index, velocity, at)
     // Up is more.
     ;[across, -along].forEach((value, i) => {
       rest[i] = value ? rest[i] + (value * 127 * passed) / SWEEP_MS : 0
@@ -143,6 +148,17 @@ export function createGamepad({ hear, gone, button, takes, stick, moved, navigat
       stick([0xb0, i, (steps + 128) % 128])
     })
     show(pad.mapping === 'standard' ? 1 : 2, [x, y, across, along, left, right])
+  }
+
+  async function getReady() {
+    const work = ready()
+    if (!work) return
+    const waiting = (early = new Map())
+    await work
+    // Another controller, or none, by now.
+    if (early !== waiting) return
+    early = null
+    for (const [index, velocity] of waiting) press(index, velocity, now())
   }
 
   function look() {
@@ -155,6 +171,7 @@ export function createGamepad({ hear, gone, button, takes, stick, moved, navigat
       place = all[0].index
       last = now()
       access?.onstatechange?.()
+      getReady()
       read(all[0])
     }
     // Without one, `gamepadconnected` begins again.

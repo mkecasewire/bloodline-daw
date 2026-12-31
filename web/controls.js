@@ -621,7 +621,7 @@ export function createControls({
     useGamepad() {
       if (!connected && !learningKey && saved.assignments.some((a) => a.input === GAMEPAD)) return reconnect()
       emitState()
-      return Promise.resolve(true)
+      return null
     },
     /** Takes a turn of the right stick of a game controller. */
     stick: (bytes) => sticks.receive(GAMEPAD, bytes),

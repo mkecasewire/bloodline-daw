@@ -1058,7 +1058,7 @@ picture, but only while `app_gamepad_wanted` says so and one is connected. It ma
 - Notes, bend and pressure go to `hear` in `web/note-input.js`, so from there on they are those of a MIDI keyboard. Letting go plays the
   keys that the button began, whatever the panel is set to by then.
 - Each button is also a note on channel 16 of an input that `web/controllers.js` sees beside the MIDI devices. So buttons are learned, kept and
-  forgotten like pads. This needs no permission for MIDI.
+  forgotten like pads. This needs no permission for MIDI. Buttons that go down before the saved assignments are ready wait for them.
 - The right stick sends steps of two endless knobs to a `createFollowKnobs` of its own. `Model.followed` gives it at least two settings.
 
 ### Playing on a surface

@@ -36,6 +36,8 @@ pub struct Gamepad {
     /// 0 without a controller, 1 with one, 2 with one whose buttons may lie elsewhere.
     pub connected: u32 = 0
     pub held: [bool; 17] = [false; 17]
+    /// Those that went down for something learned, so they do not change what the others play.
+    pub elsewhere: [bool; 17] = [false; 17]
     /// Both sticks, from −1 to 1, across and then down, and the two triggers.
     pub moved: [f64; 6] = [0.0; 6]
     /// The button that the line below the picture is about.
@@ -111,7 +113,7 @@ pub fn Model.gamepad_keys(m: Model, button: u64) -> Vec<i32> {
     let key = m.song.song_key() ?? g.guess
     let steps = session.SONG_SCALES[key.scale.to_u64()].intervals()
     // A shoulder button adds every second note of the scale: three make a chord, and the right one adds the seventh.
-    let count: u64 = if !g.chords { 1 } else if g.held[RIGHT_SHOULDER] { 4 } else if g.held[LEFT_SHOULDER] { 3 } else { 1 }
+    let count: u64 = if !g.chords { 1 } else if g.held[RIGHT_SHOULDER] && !g.elsewhere[RIGHT_SHOULDER] { 4 } else if g.held[LEFT_SHOULDER] && !g.elsewhere[LEFT_SHOULDER] { 3 } else { 1 }
     let out: Vec<i32> = []
     for i in 0..count {
         let step = place + 2 * i
@@ -125,6 +127,20 @@ pub fn Model.gamepad_keys(m: Model, button: u64) -> Vec<i32> {
 fn Model.press_shoulder(mut m: Model, up: bool) {
     if m.gamepad.drums { m.gamepad.more_pads = up }
     else if !m.gamepad.chords { m.gamepad.octave = std.num.min(HIGHEST_OCTAVE, std.num.max(LOWEST_OCTAVE, m.gamepad.octave + if up { 1 } else { -1 })) }
+}
+
+// See `app_gamepad_button`.
+fn Model.press_gamepad(mut m: Model, index: u64, down: u32) -> f64 {
+    m.gamepad.held[index] = down != 0
+    m.gamepad.elsewhere[index] = down == 2
+    m.stale = true
+    if down == 0 { return 0.0 }
+    m.gamepad.at = index
+    if down == 2 { return 0.0 }
+    if index == LEFT_SHOULDER || index == RIGHT_SHOULDER { m.press_shoulder(index == RIGHT_SHOULDER) }
+    let (sum, place) = (0.0f64, 1.0f64)
+    for p in m.gamepad_keys(index) { sum += p.to_f64() * place; place *= 128.0 }
+    sum
 }
 
 // The panel
@@ -297,15 +313,7 @@ pub fn app_gamepad_button(handle: u64, button: u32, down: u32) -> f64 {
     defer { std.hot.box_put<State>(handle, move s) }
     let index = button.to_u64()
     if index >= GAMEPAD_BUTTONS || down > 2 { return 0.0 }
-    s.model.gamepad.held[index] = down != 0
-    s.model.stale = true
-    if down == 0 { return 0.0 }
-    s.model.gamepad.at = index
-    if down == 2 { return 0.0 }
-    if index == LEFT_SHOULDER || index == RIGHT_SHOULDER { s.model.press_shoulder(index == RIGHT_SHOULDER) }
-    let (sum, place) = (0.0f64, 1.0f64)
-    for p in s.model.gamepad_keys(index) { sum += p.to_f64() * place; place *= 128.0 }
-    sum
+    s.model.press_gamepad(index, down)
 }
 
 /// Where the sticks (−1 to 1, across and down) and triggers (0 to 1) are. `connected` is 0 without a controller, 1 with one and 2

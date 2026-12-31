@@ -1,6 +1,7 @@
 // A game controller with invented states, through `createLivePlay` and `createControls` as the page uses them.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { setTimeout as pause } from 'node:timers/promises'
 import { createControls } from './controls.js'
 import { createGamepad, GAMEPAD, QUIET, stickAt } from './gamepad.js'
 import { createLivePlay } from './live-play.js'
@@ -44,6 +45,7 @@ function rig(t, { navigator: more = {}, saved } = {}) {
     },
     takes: (bytes) => controls.takes(GAMEPAD, bytes),
     stick: (bytes) => controls.stick(bytes),
+    ready: () => controls.useGamepad(),
     moved: (...state) => seen.push(state),
     navigator, window, now: () => time,
     frame: (run) => frames.push(run),
@@ -244,9 +246,15 @@ test('what was learned works again as soon as the controller is read', async (t)
   const r = rig(t, { saved })
   r.gamepad.want(true)
   r.plug()
-  await r.controls.useGamepad()
-  down(r, 9)
+  // A browser shows a controller only once a button is down, so that press comes before the assignments are ready.
+  down(r, 9, 13)
+  down(r)
+  assert.deepEqual([r.app, r.take()], [[], []])
+  await pause(1)
   assert.deepEqual(r.gestures.filter(([op]) => op === 3), [[3, 7, 0]])
+  assert.deepEqual([r.app, r.take()], [['9:2', '13:1'], ['+60 88']])
+  down(r)
+  assert.deepEqual(r.take(), ['-60'])
 })
 
 test('MIDI devices stay as they were beside it', async (t) => {

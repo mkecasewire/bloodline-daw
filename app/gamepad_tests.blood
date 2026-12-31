@@ -46,6 +46,20 @@ test "a shoulder button makes chords of the key" {
     assert r.m.gamepad.octave == 4
 }
 
+test "a shoulder button that learned something else makes no chords" {
+    let r = gamepad_rig(catalog.SYNTH)
+    let _ = r.m.song.set_song_key(.Some(session.SongKey { tonic: 0, scale: 0 }))
+    r.m.on_gamepad(.Chords)
+    for shoulder in [LEFT_SHOULDER, RIGHT_SHOULDER] {
+        let _ = r.m.press_gamepad(shoulder, 2)
+        assert r.m.gamepad.held[shoulder] && r.m.press_gamepad(13, 1) == 60.0
+        let _ = r.m.press_gamepad(shoulder, 0)
+        let _ = r.m.press_gamepad(shoulder, 1)
+        assert r.m.press_gamepad(13, 1) > 128.0
+        let _ = r.m.press_gamepad(shoulder, 0)
+    }
+}
+
 test "on a kit the buttons are its pads" {
     let r = gamepad_rig(catalog.DRUMS)
     assert r.m.gamepad.drums

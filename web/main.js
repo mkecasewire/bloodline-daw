@@ -1224,16 +1224,17 @@ const gamepad = createGamepad({
   },
   takes: (bytes) => controls.takes(GAMEPAD, bytes),
   stick: (bytes) => controls.stick(bytes),
+  // Its learned buttons need it as an input.
+  ready() {
+    const work = controls.useGamepad()
+    return work && settle(work)
+  },
   moved(connected, ...places) {
     if (!ui || appFailed) return
     ui.exports.app_gamepad_moved(ui.handle, connected, ...places)
     ui.wake()
-    // Its learned buttons need it as an input.
-    if (connected && !gamepadSeen) settle(controls.useGamepad())
-    gamepadSeen = !!connected
   },
 })
-let gamepadSeen = false
 const controls = createControls({
   navigator: gamepad.midi,
   settings,
