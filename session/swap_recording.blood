@@ -1,0 +1,253 @@
+/// Another recording in every place that plays one: clips, cells of the launcher, samplers, pads with their layers, zones, rooms,
+/// and the settings that wait in a B or in a kept mix. Everything else about those places stays, as far as the new one goes.
+namespace session
+
+/// What a swap would do, or did. Ids are those of clips, of the clips of cells, of devices and of tracks.
+@derive(Eq)
+pub struct Swapped {
+    pub clips: Vec<u32> = []
+    pub cells: Vec<u32> = []
+    pub devices: Vec<u32> = []
+    /// Settings that wait behind a device or in a kept mix.
+    pub waiting: u64 = 0
+    /// Clips and cells that begin later or end earlier, and by how many seconds of the recording.
+    pub cut: Vec<(u32, f64)> = []
+    /// Clips and cells that would have nothing to play. They keep the old recording.
+    pub kept: Vec<u32> = []
+    /// Clips that are no longer a choice of takes.
+    pub takes: Vec<u32> = []
+    /// Devices whose start, end or loop did not fit.
+    pub moved: Vec<u32> = []
+    /// Device and pad whose layers share a window that cannot move for just one recording.
+    pub shared_pads: Vec<(u32, u64)> = []
+    /// The same conflict in a kept mix or the other settings of a device.
+    pub shared_waiting: bool = false
+    /// Frozen tracks that are no longer frozen, because their finished sound has the old recording in it.
+    pub thawed: Vec<u32> = []
+    /// Frozen tracks whose effects follow one that changes. They play live too.
+    pub followers: Vec<u32> = []
+}
+
+/// How many places get the new recording.
+pub fn Swapped.places(x: Swapped) -> u64 { x.clips.len() + x.cells.len() + x.devices.len() + x.waiting }
+
+// The two recordings: `from` is where the new one begins in the old one. All in seconds.
+@derive(Copy)
+priv struct Swap { old: u32, new: u32, from: f64, was: f64, length: f64 }
+
+// Less than this is the rounding of another program.
+priv const SWAP_SLACK_S: f64 = 0.005
+
+/// What `swap_recording` would do. `.None` where it is refused.
+pub fn Session.swap_report(s: Session, old: u32, new: u32, from: f64) -> Option<Swapped> {
+    let .Some((_, out)) = swap_of(s, old, new, from) else { return .None }
+    .Some(move out)
+}
+
+/// Plays the recording `new` wherever the song plays `old`, as one undo step. The old one stays in the song. `from` is the second
+/// of the old one with which the new one begins, below 0 if it begins earlier. `.None`, changing nothing, for the same or unknown
+/// recordings, for tables of waves and captured amplifiers, and if nothing would change.
+pub fn Session.swap_recording(mut s: Session, old: u32, new: u32, from: f64) -> Option<Swapped> {
+    let .Some((p, out)) = swap_of(s, old, new, from) else { return .None }
+    if out.places() == 0 { return .None }
+    let before = std.mem.replace(mut s.p, p)
+    if finish(mut s, move before) { .Some(move out) } else { .None }
+}
+
+/// Gives a new version of a recording the tempo and the corrected beats of the old one, if it is as long and has none of its own.
+/// They belong to the audio, so undo leaves them alone.
+pub fn Session.pass_beats(mut s: Session, old: u32, new: u32) {
+    let (Option.Some(i), Option.Some(k)) = (sample_index(s.samples, old), sample_index(s.samples, new)) else { return }
+    if (s.samples[i].seconds() - s.samples[k].seconds()).abs() > SWAP_SLACK_S { return }
+    let (bpm, beats) = (s.samples[i].bpm, s.samples[i].beats.clone())
+    if s.samples[k].bpm == 0.0 && bpm != 0.0 { let _ = s.set_sample_bpm(new, bpm) }
+    if s.samples[k].beats.is_empty() && !beats.is_empty() { let _ = s.set_sample_beats(new, beats) }
+}
+
+priv fn swap_of(s: Session, old: u32, new: u32, from: f64) -> Option<(Project, Swapped)> {
+    let a = s.sample(old) ?? return .None
+    let b = s.sample(new) ?? return .None
+    let data = catalog.OWN_TABLE_RATE.to_f64()
+    if old == new || !b.complete() || a.rate == data || b.rate == data || !within(from, -b.seconds(), a.seconds()) { return .None }
+    let x = Swap { old, new, from, was: a.seconds(), length: b.seconds() }
+    let (old_name, new_name) = (a.name.clone(), b.name.clone())
+    let p = s.p.clone()
+    let out = Swapped {}
+    let bpm = p.bpm.clone()
+    for c in mut p.clips {
+        if c.sample != old { continue }
+        let .Some((skip, offset, dur)) = x.window(c.offset, c.dur, MIN_CLIP_S) else { out.kept.push(c.id); continue }
+        if c.dur - dur > SWAP_SLACK_S { out.cut.push((c.id, c.dur - dur)) }
+        if skip > 0.0 { c.start = c.beat_at(skip, bpm) }
+        let had = c.takes.is_some()
+        c.line = x.line(c.line)
+        c.sample = new
+        c.offset = offset
+        c.dur = dur
+        // The marks of takes count in the recording, so it has to be the same one from beginning to end.
+        if from != 0.0 || x.length + SLACK_S < x.was || !takes_fit(c, x.length) { c.takes = .None }
+        if had && c.takes.is_none() { out.takes.push(c.id) }
+        if c.only is .Some(o) { c.only = .Some(SourcePart { from: std.f64.clamp(o.from - from, 0.0, offset), to: std.f64.clamp(o.to - from, offset + dur, x.length) }) }
+        fit_fades(mut c)
+        if c.name == old_name { c.name = new_name.clone() }
+        out.clips.push(c.id)
+    }
+    let (low, high) = p.bpm.range()
+    for cell in mut p.cells {
+        let .Some(c) = cell.clip.clone() else { continue }
+        if c.sample != old { continue }
+        let made = if x.window(c.offset, c.dur, MIN_CELL_S) is .Some((_, offset, dur)) { Option<CellClip>.Some(CellClip { sample: new, offset, dur, line: x.line(c.line), ..c.clone() }) } else { Option<CellClip>.None }
+        let .Some(next) = made else { out.kept.push(c.id); continue }
+        if !lasts(next, low, high) { out.kept.push(c.id); continue }
+        if c.dur - next.dur > SWAP_SLACK_S { out.cut.push((c.id, c.dur - next.dur)) }
+        next.fade_in = std.f64.min(next.fade_in, next.dur)
+        next.fade_out = std.f64.min(next.fade_out, next.dur - next.fade_in)
+        if next.name == old_name { next.name = new_name.clone() }
+        cell.clip = .Some(next)
+        out.cells.push(c.id)
+    }
+    // Before the devices themselves, while each still says its kind.
+    let kinds = [(d.id, d.kind) for d in all_devices(p)]
+    for o in mut p.others {
+        let kind = kinds[kinds.find_index({ k => k.0 == o.device }) ?? continue].1
+        if x.device(kind, o.kept.params, o.kept.samples) is .Some(made) { o.kept.params = made.params.clone(); o.kept.samples = made.samples.clone(); out.count_waiting(made) }
+    }
+    for d in mut p.mix_devices { if x.device(d.kind, d.params, d.samples) is .Some(made) { d.params = made.params.clone(); d.samples = made.samples.clone(); out.count_waiting(made) } }
+    for t in mut p.tracks {
+        if t.instrument is .Some(d) {
+            let next = d.clone()
+            if x.swap_in(mut next, mut out) { t.instrument = .Some(next) }
+        }
+        for d in mut t.effects { let _ = x.swap_in(mut d, mut out) }
+    }
+    for d in mut p.main_effects { let _ = x.swap_in(mut d, mut out) }
+    for t in mut p.tracks { if t.frozen.is_some() && !same_content(s.p, Project { tracks: [t.clone()], clips: [c.clone() for c in p.clips if c.track == t.id], ..empty_project() }, t.id) { t.frozen = .None; out.thawed.push(t.id) } }
+    for t in p.tracks { if t.frozen.is_some() && key_mark(p, t.id) != key_mark(s.p, t.id) { out.followers.push(t.id) } }
+    .Some((move p, move out))
+}
+
+// What a window on the old recording shows of the new one: how much goes at its beginning, and then its place and length.
+priv fn Swap.window(x: Swap, offset: f64, dur: f64, least: f64) -> Option<(f64, f64, f64)> {
+    let at = offset - x.from
+    let skip = if at < -SLACK_S { -at } else { 0.0 }
+    let begin = std.f64.max(0.0, at)
+    let long = std.f64.min(dur - skip, x.length - begin)
+    if long >= least { .Some((skip, begin, long)) } else { .None }
+}
+
+// The points of a level line stay at their places of the sound. All copies of a linked clip get the same ones.
+priv fn Swap.line(x: Swap, line: [LevelPoint]) -> Vec<LevelPoint> {
+    if line.is_empty() { return [] }
+    let whole = clip_of(CellClip { id: 0, sample: 0, name: "", offset: 0.0, dur: x.length, gain: 1.0, fade_in: 0.0, fade_out: 0.0, once: false }, 0, 0.0)
+    whole.line = [LevelPoint { at: p.at - x.from, ..p } for p in line]
+    window_line(whole)
+}
+
+priv fn Swap.swap_in(x: Swap, mut d: Device, mut out: Swapped) -> bool {
+    let .Some(new) = x.device(d.kind, d.params, d.samples) else { return false }
+    d.params = new.params.clone()
+    d.samples = new.samples.clone()
+    out.devices.push(d.id)
+    if !new.fits { out.moved.push(d.id) }
+    for pad in new.shared { out.shared_pads.push((d.id, pad)) }
+    true
+}
+
+// What a device has with the new recording, and whether its places still fit. `.None` if it does not play the old one.
+priv struct SwapSettings { params: Vec<f64>, samples: Vec<u32>, fits: bool, shared: Vec<u64> }
+
+priv fn Swapped.count_waiting(mut out: Swapped, made: SwapSettings) {
+    out.waiting += 1
+    if !made.shared.is_empty() { out.shared_waiting = true }
+}
+
+priv fn Swap.device(x: Swap, kind: u32, old: Vec<f64>, slots: Vec<u32>) -> Option<SwapSettings> {
+    let (params, samples) = (old.clone(), slots.clone())
+    if !has(samples, x.old) { return .None }
+    let fits = true
+    let shared: Vec<u64> = []
+    let same = x.from == 0.0 && (x.was - x.length).abs() <= SWAP_SLACK_S
+    if !same {
+        if kind == catalog.SAMPLER {
+            fits = x.shares(mut params, catalog.SAMPLER_START.to_u64(), catalog.SAMPLER_END.to_u64(), [catalog.SAMPLER_LOOP_START.to_u64()])
+        } else if kind == catalog.GRANULAR {
+            fits = x.shares(mut params, 3, 4, [0])
+        } else if kind == catalog.DRUMS {
+            for pad in 0..catalog.DRUM_PADS.to_u64() { if !x.pad(mut params, samples, pad, mut shared) { fits = false } }
+        } else if kind == catalog.SAMPLED { fits = x.zones(mut params, samples) }
+    }
+    for id in mut samples { if id == x.old { id = x.new } }
+    .Some(SwapSettings { params, samples, fits, shared })
+}
+
+// The share of the new recording at which a place lies that was given as one of the old. An open end stays open. Even a start at zero moves with the sound.
+priv fn Swap.share(x: Swap, at: f64) -> f64 { if at >= 1.0 { at } else { (at * x.was - x.from) / x.length } }
+
+// A start, an end and other places between them. False if one of them lay outside the new recording.
+priv fn Swap.shares(x: Swap, mut params: Vec<f64>, start: u64, end: u64, more: [u64]) -> bool {
+    let fits = true
+    let all = more.to_vec()
+    all.append_copy([start, end])
+    for i in all {
+        let at = x.share(params[i])
+        if at < 0.0 || at > 1.0 { fits = false }
+        params[i] = std.f64.clamp(at, 0.0, 1.0)
+    }
+    if params[start] < params[end] { return fits }
+    params[start] = 0.0
+    params[end] = 1.0
+    false
+}
+
+// All layers of a pad share its start and length, so these move only if all of them play the same recording.
+priv fn Swap.pad(x: Swap, mut params: Vec<f64>, samples: [u32], pad: u64, mut shared: Vec<u64>) -> bool {
+    let layers = catalog.PAD_LAYERS.to_u64()
+    let own = samples[pad * layers..(pad + 1) * layers]
+    if !has(own, x.old) { return true }
+    let at = pad * catalog.PAD_PARAMS.to_u64()
+    let (start, long) = (params[at + 2], params[at + 3])
+    let from = x.share(start)
+    let to = if start + long >= 1.0 { 1.0 } else { x.share(start + long) }
+    if own.any({ id => id != 0 && id != x.old }) {
+        if from != start || to != std.f64.min(1.0, start + long) { shared.push(pad) }
+        return true
+    }
+    let begin = std.f64.clamp(from, 0.0, 1.0)
+    let end = std.f64.clamp(to, 0.0, 1.0)
+    params[at + 2] = if end > begin { begin } else { 0.0 }
+    params[at + 3] = if end > begin { end - begin } else { 1.0 }
+    end > begin && from >= 0.0 && to <= 1.0
+}
+
+// The zones that play the recording. Their places are in seconds, from its end in a zone that plays backwards.
+priv fn Swap.zones(x: Swap, mut params: Vec<f64>, samples: [u32]) -> bool {
+    let own = catalog.param_count(catalog.SAMPLED).to_u64()
+    let .Some((zones, choices)) = multisample.read_zones(params[own..]) else { return true }
+    let fits = true
+    for z in mut zones {
+        if z.zone.recording >= samples.len() || samples[z.zone.recording] != x.old { continue }
+        let by = if z.zone.reversed { x.length - x.was + x.from } else { -x.from }
+        let start = if z.start > 0.0 || x.from != 0.0 { z.start + by } else { 0.0 }
+        // 0 is the end.
+        let end = if z.end > 0.0 { z.end + by } else { x.length }
+        if start < 0.0 || end > x.length + SWAP_SLACK_S { fits = false }
+        start = std.f64.max(0.0, start)
+        end = std.f64.min(x.length, end)
+        if start >= end { start = 0.0; end = x.length; fits = false }
+        z.start = start
+        z.end = if end >= x.length { 0.0 } else { end }
+        if !(z.zone.loop_kind is .Always | .UntilRelease) { continue }
+        let first = if z.loop_start > 0.0 || x.from != 0.0 { z.loop_start + by } else { 0.0 }
+        let last = if z.loop_end > 0.0 { z.loop_end + by } else { end }
+        if first < 0.0 || last > end + SWAP_SLACK_S || first >= std.f64.min(last, end) {
+            fits = false
+            first = std.f64.max(0.0, first)
+            if first >= std.f64.min(last, end) { first = start; last = end }
+        }
+        z.loop_start = first
+        z.loop_end = if last >= end { 0.0 } else { last }
+    }
+    params.truncate(own)
+    params.append_move(multisample.write_zones(zones, choices))
+    fits
+}

@@ -185,6 +185,7 @@ static void overrun () {
 		Head head;
 		memcpy (&head, block.data (), sizeof head);
 		jumps += head.at != next;
+		must (static_cast<double> (ring.missing) == head.at - next, "it knows how many frames were lost before a block");
 		next = head.at + 128;
 		for (int i = 0; i < 128; i++) {
 			float value;
@@ -213,7 +214,7 @@ int main (int count, char** words) {
 	step ("a gap and a new margin make no click, and what comes late is counted");
 
 	overrun ();
-	step ("a reader that is too slow loses whole blocks and mixes none");
+	step ("a reader that is too slow loses whole blocks, knows which, and mixes none");
 
 	registered (false);
 	must (registered (true), "Windows did not take the driver. Run this as an administrator");

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { gunzipSync } from 'node:zlib'
-import { abletonArchive, liveXml } from './ableton-export.js'
+import { abletonArchive, liveCounts, liveXml } from './ableton-export.js'
 import { indexDawproject, readDawprojectEntry } from './dawproject-import.js'
 import { liveStems } from './stems.js'
 import { instantiate, lend, pull } from './wasm.js'
@@ -171,4 +171,22 @@ test('each layer of a part is a track with its own notes in a Live group', async
     return Array.from({ length: list.length / 5 }, (_, i) => [c.start - c.offset + list[5 * i], list[5 * i + 2]])
   })
   assert.deepEqual(heard, [[[4, 48], [5, 72], [6, 74]], [[5, 84], [6, 86]], [[4, 48], [6, 74]], [[4, 48], [5, 72], [6, 74]]])
+})
+
+test('bar 1 goes into a set as a locator and comes back', async () => {
+  const x = await instantiate(await WebAssembly.compile(await readFile(new URL('../dist/app.wasm', import.meta.url))))
+  const h = x.open_surface(1280, 800, 0)
+  const encode = (s) => new TextEncoder().encode(s)
+  // The third bar begins on beat 6.5. Once a part begins there too.
+  const beats_per_bar = [{ bar: 0, beats: 3, one: 2 }, { bar: 1, beats: 7, value: 8 }]
+  for (const markers of [[], [{ beat: 6.5, name: 'Verse', colour: 0 }]]) {
+    const xml = liveXml({ ...saved, project: { ...saved.project, beats_per_bar, markers, tracks: [], clips: [] }, notes: [] }, new Map())
+    assert.match(xml, /<Time Value="6.5" \/><Name Value="Bar 1(: Verse)?" \/>/)
+    assert(lend(x, [encode('Set'), encode(xml)], (...slices) => x.app_live_open(h, ...slices)))
+    assert(lend(x, [new Uint32Array(0)], (ptr, n) => x.app_live_build(h, ptr, n)))
+    const { project } = JSON.parse(new TextDecoder().decode(pull(x, Uint8Array, (ptr, n) => x.app_save(h, ptr, n))))
+    assert.deepEqual([project.beats_per_bar, (project.markers ?? []).map((m) => m.name)], [beats_per_bar, markers.map((m) => m.name)])
+  }
+  assert.match(liveCounts({ project: { beats_per_bar } }), /bar 1 is bar 3 there/)
+  assert.equal(liveCounts({ project: { beats_per_bar: 4 } }), '')
 })
