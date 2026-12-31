@@ -24,6 +24,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         STEREO_TOOL => pick(STEREO_TEXTS, i)
         TRANSIENT_SHAPER => pick(TRANSIENT_TEXTS, i)
         BODY => pick(BODY_TEXTS, i)
+        LOOPER => pick(LOOPER_TEXTS, i)
         GLITCH => pick(GLITCH_TEXTS, i)
         DYNAMIC_EQ => pick(DYNAMIC_TEXTS, i % DYNEQ_BAND_PARAMS)
         AMP => pick(AMP_TEXTS, i)
@@ -96,8 +97,10 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         ACOUSTIC_KIT => pick(ACOUSTIC_KIT_TEXTS, if index < AK_PIECES { i } else { AK_PIECES.to_u64() + (index - AK_PIECES).to_u64() % 3 })
         TRANSITIONS => pick(TRANSITIONS_TEXTS, i)
         DRONE => pick(DRONE_TEXTS, i)
+        KICK => pick(KICK_TEXTS, i)
         PHASEBEND => explain_phase_bend(index)
         REEDBOX => pick(REEDBOX_TEXTS, i)
+        DRIP => pick(DRIP_TEXTS, i)
         BLOODSYNTH => pick(BLOODSYNTH_TEXTS, i)
         SIX => explain_six(index)
         VECTOR => explain_vector(index)
@@ -172,6 +175,7 @@ pub fn search_words(kind: u32) -> str {
         GLITCH => "stutter chop repeat broken"
         DYNAMIC_EQ => "equaliser boomy harsh resonance tame"
         AMP => "guitar amplifier distortion cabinet speaker rock"
+        AMPCAP => "guitar bass amplifier pedal nam capture model profile"
         MULTIBAND => "bands mastering ott dynamics louder"
         ROOM => "reverb hall church space real convolution"
         DUCKER => "sidechain pump pumping kick"
@@ -209,7 +213,6 @@ pub fn search_words(kind: u32) -> str {
         TAPS => "delay repeats pattern rhythm echo tap"
         SPLIT => "parallel branches rack bands new york multi mid side"
         PHASEFIT => "align polarity phase delay mic cable bass di"
-        AMPCAP => "nam model profile neural guitar bass amplifier"
         NOTE_ARPEGGIATOR => "arp broken chords pattern up down"
         NOTE_CHORD => "harmony triad one finger"
         NOTE_SCALE => "key wrong notes in tune"
@@ -250,7 +253,10 @@ pub fn search_words(kind: u32) -> str {
         REEDBOX => "harmonica melodica bandoneon squeezebox folk musette"
         SIX => "dx7 fm syx sysex 80s electric piano bells yamaha"
         BLOODSYNTH => "piano harpsichord strings real orchestra guitar brass keys"
+        DRIP => "chiptune 8-bit retro presets arpeggio bass lead pad pluck bells drums"
         VECTOR => "vector morph joystick square corners blend pad"
+        LOOPER => "loop pedal record overdub layers live repeat"
+        KICK => "bass drum 808 909 sub hardstyle techno"
         _ => ""
     }
 }
@@ -433,6 +439,18 @@ priv const STEREO_TEXTS: [str; 5] = [
     "Puts everything below this in the middle. Try 120 Hz to keep the bass firm; 0 turns it off.",
     "Turns the left side upside down. Try it if a sound gets thin when both sides play together.",
     "Turns the right side upside down. Try it if a sound gets thin when both sides play together.",
+]
+
+priv const LOOPER_TEXTS: [str; 9] = [
+    "Press to record, press again to hear it go round, and again to add more. The next press stops it. A loop lasts up to 60 seconds.",
+    "Ends the loop and keeps it. Press the first switch to hear it again from its beginning.",
+    "Takes away what you added since you last pressed to add. Press once more to bring it back.",
+    "Forgets the loop, so that you can record a new one. Keep it as a clip first if you like it.",
+    "How loud the loop is beside what you play. At zero only your playing passes, unchanged.",
+    "While the song plays, recording starts and ends on a bar line. Without it, or in a stopped song, it follows your foot.",
+    "After you have added something, the next press lets the loop play on instead of stopping it.",
+    "Plays the loop at half speed, an octave lower. What you add then sounds higher once you turn this off.",
+    "Plays the loop from its end to its beginning. What you add is turned round when you turn this off.",
 ]
 
 priv const BODY_TEXTS: [str; 8] = [
@@ -872,6 +890,30 @@ priv const BLOODSYNTH_TEXTS: [str; 10] = [
     "On, a repeated note sounds slightly different four times in turn, as by a person. Off, every note is the same.",
     LEVEL_TEXT,
 ]
+priv const DRIP_TEXTS: [str; 22] = [
+    "Which of the 377 sounds plays. They stand in seven groups, from toy keys and game sounds to drums and thick basses.",
+    "Makes the sound darker or brighter than its author did. At 0 it is as it came; try 0.2 either way.",
+    "Makes the edge of the filter ring less or more. A little up adds bite; at 0 it is as it came.",
+    "Leans towards the first or the second half that a sound is made of. At 0 it is as it came; try both ends.",
+    "Makes notes begin faster or slower. Up swells in, down starts at once; at 0 it is as it came.",
+    "Makes notes fall sooner or later from their loud start. Down is short and plucked; at 0 it is as it came.",
+    "How loud a note stays while you hold the key, less or more than it came. All the way down it dies away by itself.",
+    "Makes notes end sooner or ring longer after you let go of the key. At 0 it is as it came.",
+    "Adds or takes away trembling of the pitch. Up sings more; at 0 it is as it came.",
+    "Makes the pitch slide faster or slower from one note to the next. You hear it most with one note at a time.",
+    "Moves all keys up or down by whole octaves. Drum kits stay where they are.",
+    "Whether several notes sound at once, or only the newest one, with or without a slide. The first choice leaves it to the sound.",
+    "What one key starts: a single note, or two, three or four that fit together. The first choice leaves it to the sound.",
+    "Plays the held keys one after another in time with the song, upwards, there and back or in any order.",
+    "Whether the sound goes through its echo, space and the rest. Off, you hear only the notes, which leaves more room in a full mix.",
+    "Makes the sound rougher and thicker, as an amplifier turned up. Below 0 it is cleaner than it came.",
+    "Makes it grainy like an early digital machine. Up hisses and buzzes; below 0 it is cleaner than it came.",
+    "Widens the sound with moving copies, in one of three ways. The first choice leaves it to the sound.",
+    "Lets the pitch drift like a worn tape. Up is seasick; below 0 it is steadier than it came.",
+    "Adds or takes away repeats of the sound, which follow the tempo of the song. At 0 it is as it came.",
+    "Puts it in a larger or smaller room. Up is far away and long; below 0 it is drier than it came.",
+    LEVEL_TEXT,
+]
 priv const STRUCK_TEXTS: [str; 16] = [
     "What is struck: a bar, tube, plate, bowl, bell, glass or tine. Each has overtones of its own.",
     "How firm the mallet is. Down is soft felt and mellow, up is a hard stick and bright; start at 55%.",
@@ -889,6 +931,34 @@ priv const STRUCK_TEXTS: [str; 16] = [
     "Blends from the first body to the second. In the middle lies one that does not exist; start at 0%.",
     "How large the body is. Up moves the overtones closer together and down spreads them; the note stays the same. Start at 100%.",
     LEVEL_TEXT,
+]
+
+priv const KICK_TEXTS: [str; 25] = [
+    "The note that the kick ends on. Choose the first note of the key of your song so that kick and bass agree; start between E1 and A1.",
+    "Moves that note a little, in hundredths of a semitone. Leave it at 0 unless something beside the kick is out of tune.",
+    "On, the key you play is the note the kick ends on, for bass lines made of kicks. Off, every key plays the same kick.",
+    "How long it takes until the kick is silent. Short leaves room for the bass, long fills it; start at 0.4 to 0.6 s.",
+    "How far above its last note the kick starts. More sounds harder and more electronic, little sounds like a drum with a skin; start at 40.",
+    "How long the pitch takes to come down. Very short is a click with a tone behind it, long is a falling laser; start at 0.1 s.",
+    "Makes the kick thicker and louder on small speakers, up to a rough buzz. Start at 0.25.",
+    "How loud the short knock at the beginning is. It helps the kick through a full mix; start at 0.3.",
+    "What the knock is made of: noise like a beater, a short tone like a tick, or both.",
+    "Where the knock lies. Low sounds like wood or felt, high like a plastic beater; start at 3 kHz.",
+    "How long the knock lasts. A few thousandths of a second are a tick, more is a slap; start at 0.008 s.",
+    "Takes away everything above this point. Lower it for a soft and distant kick, raise it for a sharp one.",
+    "When the falling pitch passes its first point, as a part of the fall time. Early makes a snappier start.",
+    "How high the pitch still is at its first point: 1 is where it began, 0 is its last note.",
+    "When the falling pitch passes its second point, as a part of the fall time.",
+    "How high the pitch still is at its second point. Above the first one, the kick bounces up again.",
+    "How round the lines between the points of the pitch are. At 0 they are straight, at 1 each falls fast and then settles.",
+    "When the level passes its first point, as a part of the length.",
+    "How loud the kick still is at its first point. Keep it high for a solid body.",
+    "When the level passes its second point, as a part of the length.",
+    "How loud the kick still is at its second point. Keep it high for a long boom that ends quickly.",
+    "How round the lines between the points of the level are. At 0 they are straight, at 1 each falls fast and then settles.",
+    "On, the kick ends when you let go of the key, which suits bass lines. Off, it always plays to its end.",
+    "How much softly played notes are quieter and have less of a knock. At 0 every hit is the same; start at 0.5.",
+    "How loud the instrument is. Set it so that the kick is easy to hear beside the bass, then use the fader of the track.",
 ]
 
 priv const GRANULAR_TEXTS: [str; 23] = [

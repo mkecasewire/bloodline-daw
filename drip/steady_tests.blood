@@ -164,3 +164,65 @@ test "a driven Drip Synth sound makes no thump, and a note struck again does not
     let _ = i.press(48, 48.0, 0.8, false)
     assert i.voices() == 1 && i.e.voices[0].pan == pan
 }
+
+test "a prepared Drip Synth sound makes no wave table while it plays, and sounds the same" {
+    for sound in [655u32, 680, 700] {
+        let first = steady_open(sound, true)
+        let ready = steady_open(sound, true)
+        ready.prepare()
+        let made = ready.e.tables.made
+        for i in [36u32, 44, 52, 60, 68, 76] { assert first.press(i, i.to_f64(), 0.8, false) && ready.press(i, i.to_f64(), 0.8, false) }
+        let a = steady_run(mut first, 9600, 128)
+        assert steady_peak(a) > 0.01 && a == steady_run(mut ready, 9600, 128)
+        assert made >= 12 && ready.e.tables.made == made
+    }
+}
+
+test "after a change of the sound Drip Synth makes one wave table in a block, also at rest" {
+    let i = steady_open(655, true)
+    i.prepare()
+    let _ = i.set(catalog.DRIP_SOUND, 680.0)
+    let before = std.perf.heap_allocs()
+    let l = [0.0f32; 128]
+    let r = [0.0f32; 128]
+    let blocks = 0u64
+    let made = i.e.tables.made
+    while blocks < 48 {
+        assert i.render(mut l, mut r)
+        blocks += 1
+        assert i.e.tables.made <= made + blocks
+    }
+    let all = i.e.tables.made
+    assert all > made
+    i.prepare()
+    assert i.e.tables.made == all && std.perf.heap_allocs() == before
+}
+
+// The power of every tenth of a second of a second and a half, at a rate.
+priv fn steady_powers(sound: u32, rate: f64) -> Vec<f64> {
+    let .Some(i) = move Instrument.new(rate.to_f32()) else { assert false; return [] }
+    assert i.set(catalog.DRIP_SOUND, sound.to_f64()) && i.press(48, 48.0, 0.8, false) && i.press(55, 55.0, 0.8, false)
+    let part = (rate / 10.0).to_u64()
+    [{
+        i.follow(120.0, true, k.to_f64() / 5.0)
+        if k == 10 { let _ = i.press(48, 48.0, 0.0, false) && i.press(55, 55.0, 0.0, false) }
+        let xs = steady_run(mut i, part, 1024)
+        let sum = 0.0f64
+        for x in xs { sum += x.to_f64() * x.to_f64() }
+        sum / part.to_f64()
+    } for k in 0..15u64]
+}
+
+test "a Drip Synth sound is as loud all along at two and four times the rate" {
+    // Moon milk, an arpeggio, a kit and a snare.
+    for sound in [10u32, 354, 438, 450] {
+        let plain = steady_powers(sound, 48000.0)
+        let peak = 0.0f64
+        for p in plain { peak = std.f64.max(peak, p) }
+        assert peak > 0.00001
+        for rate in [96000.0f64, 192000.0] {
+            let fine = steady_powers(sound, rate)
+            for k in 0..plain.len() { assert (fine[k] - plain[k]).abs() < peak * 0.01 }
+        }
+    }
+}

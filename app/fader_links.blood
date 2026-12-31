@@ -141,7 +141,7 @@ priv fn draw_link(mut v: ui.View<Msg>, m: Model, l: session.FaderLink) {
             v.stack("tracks", ui.Box { h: px(ROUTE_H) }) { mut v =>
                 value_button(mut v, "choose", "Select the ${counted(n, "track")} of ${l.name}", "$n", .Bare, w - 1.0, ROUTE_H, ui.Font.aligned(11.0, 0, .Center), Msg.Link { msg: .Choose { id } })
             }
-            let sends = if !m.looks.shows(.Sends) { 0.0 } else if m.is_low() { SENDS_BUTTON_H } else { SEND_H * m.send_rows().to_f64() }
+            let sends = if m.is_low() { m.low_row_h() } else { SEND_H * m.send_rows().to_f64() }
             v.stack("room", ui.Box { h: px(m.effects_h() + sends + PAN_H) }) { _ => () }
             draw_link_fader(mut v, m, l, w)
             v.stack("readout", ui.Box { h: px(m.readout_h()) }) { mut v =>

@@ -1,0 +1,42 @@
+/// A steeper filter before the last step down in rate, for a mono sound that is bright right up to what the rate can hold.
+/// Without it a harmonic just above comes back just below, beside the note. It costs little and all voices share it, so
+/// it works on every key, also while a note slides.
+namespace drip
+
+// Silver tongue is the only one that needs it.
+const MONO_CLEAN: i32 = 618
+
+fn mono_clean(number: i32, rate: f32) -> bool { number == MONO_CLEAN && rate < 60000.0 }
+
+@derive(Copy)
+struct CleanTop {
+    s: [f32; 6] = [0.0; 6],
+    // How much of it is heard. It fades when another sound is chosen, so that nothing jumps.
+    part: f32 = 0.0,
+}
+
+// An elliptic low pass at twice the rate, as three pairs of b0 and b1 (b2 is b0) with a1 and a2. Up to 0.4536 of the
+// rate, which is 20 kHz at 44100, it stays within 0.05 dB. From half the rate on it takes away 33 dB.
+const CLEAN_TOP: [[f32; 4]; 3] = [
+    [0.21422921, 0.33707275, -0.3761116, 0.14164276],
+    [0.56231706, 0.2262383, -0.25601898, 0.6068914],
+    [0.83685753, 0.02828977, -0.19406187, 0.90589247],
+]
+
+fn CleanTop.run(mut c: CleanTop, on: bool, mut two: [f32]) {
+    if !on && c.part == 0.0 { return }
+    if c.part == 0.0 { c.s = [0.0; 6] }
+    let step = if on { 0.002 } else { -0.002 }
+    for i in 0..two.len() {
+        c.part = std.f32.clamp(c.part + step, 0.0, 1.0)
+        let x = two[i] + TINY
+        for k in 0..3 {
+            let q = CLEAN_TOP[k]
+            let y = q[0] * x + c.s[k * 2]
+            c.s[k * 2] = q[1] * x - q[2] * y + c.s[k * 2 + 1]
+            c.s[k * 2 + 1] = q[0] * x - q[3] * y
+            x = y
+        }
+        two[i] += (x - two[i]) * c.part
+    }
+}

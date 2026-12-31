@@ -46,6 +46,7 @@ pub fn Session.go_to_step(mut s: Session, done: u64) -> bool {
     if done > s.undos.len() + s.redos.len() { return false }
     if done == s.undos.len() { return true }
     let any_mat = false
+    let held = s.pressed()
     while s.undos.len() > done {
         let u = s.undos.pop() catch { NotFound { .. } => break }
         s.history_weight = std.u64.saturating_sub(s.history_weight, u.weight)
@@ -60,6 +61,7 @@ pub fn Session.go_to_step(mut s: Session, done: u64) -> bool {
         s.history_weight += u.weight
         s.undos.push(move u)
     }
+    s.keep_pressed(held)
     s.wrote = 0
     s.rev += 1
     if any_mat { new_material(mut s) }
@@ -309,6 +311,7 @@ priv fn clip_change(lists: Vec<NoteList>, a: Clip, b: Clip) -> str {
     if a.fade_in != b.fade_in || a.fade_out != b.fade_out || a.curve_in != b.curve_in || a.curve_out != b.curve_out { return "Change a fade" }
     if a.name != b.name { return "Rename a clip" }
     if a.colour != b.colour { return "Colour a clip" }
+    if a.mute != b.mute { return if b.mute.is_some() { "Mute a clip" } else { "Unmute a clip" } }
     if a.link != b.link { return "Make a clip independent" }
     if a.boxed != b.boxed { return if b.boxed.is_none() { "Take clips out of a box" } else if a.boxed is .Some(x) && b.boxed is .Some(y) && x.id == y.id { "Rename a box" } else { "Put clips into a box" } }
     "Change clips"
@@ -424,6 +427,7 @@ priv fn device_change(a: Device, b: Device, of: str) -> str {
         if changed.len() > 1 { return "Change ${changed.len()} settings of $what on $of" }
     }
     if a.pad_names != b.pad_names && a.samples == b.samples && a.params == b.params { return "Rename a pad of $what on $of" }
+    if a.pad_borders != b.pad_borders && a.samples == b.samples { return "Change when the layers of $what on $of play" }
     if a.key_names != b.key_names { return "Name the keys of $what on $of" }
     if a.samples != b.samples { return "Change the sounds of $what on $of" }
     if (a.key != b.key || a.played != b.played) && catalog.takes_notes(b.kind) { return "Change the notes that play $what on $of" }

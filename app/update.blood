@@ -283,6 +283,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Parts { msg: asked } => cmds = m.on_parts(asked, move cmds)
         .Views { msg: asked } => if m.drag.is_none() { m.finish_edit(); m.on_views(move asked, mut cmds); m.prune(); m.clamp_view() }
         .Find { msg: asked } => if m.drag.is_none() { cmds = on_find(mut m, move asked, move cmds) }
+        .Grouped { msg: .Choose } => if m.chosen_effect() is .Some(chosen) { return on(mut m, chosen, move cmds) }
         .Grouped { msg: asked } => m.on_grouped(asked)
         .Shortcuts { msg: asked } => if m.drag.is_none() { m.on_shortcuts(asked) }
         .Mixes { msg: asked } => if m.drag.is_none() { m.on_mixes(asked) }
@@ -581,7 +582,9 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Colour { id, colour } => m.colour_tracks(id, colour)
         .Fade { msg: asked } => m.on_fade(asked)
         .ClipColour { colour } => m.colour_clips(colour)
+        .MuteClips => m.mute_clips()
         .ClipSound { msg: asked } => m.on_clip_sound(asked)
+        .Kick { msg: asked } => m.on_kick(asked)
         .FindLoop => m.find_loop()
         .Slices { msg: asked } => m.on_slices(asked)
         .CutPauses { msg: asked } => m.on_cut_pauses(asked)
@@ -640,6 +643,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .MeasureFile => m.measure_file()
         .MatchLevel => m.match_level()
         .LearnNoise => m.learn_noise()
+        .Looper { msg: asked } => m.on_looper(asked)
         .FitPhase { track } => m.fit_phase(track)
         .Finish { action } => m.on_finish(action)
         .Match { action } => m.on_match(action)

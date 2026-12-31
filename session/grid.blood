@@ -67,6 +67,9 @@ pub struct CellClip {
     /// Shapes the level of audio, as in `Clip`.
     @std.Json(omit_empty)
     pub line: Vec<LevelPoint> = []
+    /// As in `Clip`.
+    @std.Json(omit_empty)
+    pub mute: Option<bool> = .None
 }
 
 /// The length of a cycle in beats, at the tempo that the song begins with.
@@ -91,7 +94,7 @@ pub fn Session.has_notes(s: Session, x: CellClip) -> bool { list_index(s.lists, 
 priv fn clip_of(x: CellClip, track: u32, start: f64) -> Clip {
     Clip {
         id: 0, track, sample: x.sample, name: x.name.clone(), start, offset: x.offset, dur: x.dur, gain: x.gain
-        fade_in: x.fade_in, fade_out: x.fade_out, tempo: x.tempo, pitch: x.pitch, stretch_mode: x.stretch_mode, colour: x.colour, line: x.line.clone()
+        fade_in: x.fade_in, fade_out: x.fade_out, tempo: x.tempo, pitch: x.pitch, stretch_mode: x.stretch_mode, colour: x.colour, line: x.line.clone(), mute: x.mute
     }
 }
 
@@ -252,7 +255,7 @@ pub fn Session.set_cell_clip(mut s: Session, row: u32, track: u32, clip: u32) ->
     let lanes = lanes_for_cell(s.p, c, track)
     put_cell(mut s.p, Cell { row, track, clip: .Some(CellClip {
         id, lanes, sample: c.sample, name: c.name, offset: c.offset, dur: c.dur, gain: c.gain
-        fade_in: c.fade_in, fade_out: c.fade_out, once: false, tempo: c.tempo, pitch: c.pitch, stretch_mode: c.stretch_mode, colour: c.colour, line: c.line
+        fade_in: c.fade_in, fade_out: c.fade_out, once: false, tempo: c.tempo, pitch: c.pitch, stretch_mode: c.stretch_mode, colour: c.colour, line: c.line, mute: c.mute
     }) })
     if finish(mut s, move before) { .Some(id) } else { .None }
 }

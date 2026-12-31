@@ -8,7 +8,7 @@ pub const TITLE_END: f64 = RULER_Y + TOOLS_H + STRIP_TITLE_H
 priv const ROUTE_H: f64 = 30.0
 priv const EFFECTS_H: f64 = 124.0
 priv const SEND_H: f64 = 36.0
-priv const SENDS_BUTTON_H: f64 = 30.0
+priv const LOW_ROW_H: f64 = 30.0
 priv const PAN_H: f64 = 22.0
 // The delay of a track beside its route.
 priv const DELAY_MARK_W: f64 = 50.0
@@ -111,6 +111,9 @@ pub fn Model.effects_h(m: Model) -> f64 {
     if m.is_low() || !m.looks.shows(.Effects) { 0.0 } else { EFFECTS_H + if m.has_pictures() { PICTURE_H } else { 0.0 } }
 }
 
+/// The height of the row that a low screen has for the buttons of the sends and the effects.
+pub fn Model.low_row_h(m: Model) -> f64 { if m.is_low() && (m.looks.shows(.Sends) || m.looks.shows(.Effects)) { LOW_ROW_H } else { 0.0 } }
+
 /// Where the first effect of the lists stands.
 pub fn Model.list_top(m: Model) -> f64 { TITLE_END + ROUTE_H + m.effects_h() - EFFECTS_H + LIST_TOP }
 
@@ -119,7 +122,7 @@ pub fn Model.readout_h(m: Model) -> f64 { if m.looks.narrow || !m.looks.others.i
 
 // What a strip has below its title for the sends and the fader.
 priv fn Model.strip_room(m: Model) -> f64 {
-    let fixed = ROUTE_H + PAN_H + m.readout_h() + SWITCHES_H + m.effects_h() + if m.is_low() && m.looks.shows(.Sends) { SENDS_BUTTON_H } else { 0.0 }
+    let fixed = ROUTE_H + PAN_H + m.readout_h() + SWITCHES_H + m.effects_h() + m.low_row_h()
     m.desk_end() - TITLE_END - fixed
 }
 
@@ -400,7 +403,8 @@ priv fn draw_strip(mut v: ui.View<Msg>, m: Model, ix: u64, w: f64) {
                     }
                     if narrow { write(mut v, if m.is_armed(id) { "R · ${t.name}" } else { t.name.clone() }, 2.0, 5.0, w - 3.0, 14.0, TEXT, ui.Font.sized(9.5, if chosen { ui.FACE_BOLD } else { ui.FACE_SEMIBOLD })) }
                     else {
-                        title(mut v, t.name, "", w, chosen)
+                        // The arrow of a group stands between its name and what it is.
+                        title(mut v, t.name, "", if t.kind == session.GROUP { w - 18.0 } else { w }, chosen)
                         v.row("right", ui.Box { h: .Fill, pad: ui.Insets { left: (w - if t.kind == session.GROUP { 62.0 } else { 44.0 }).to_f32(), top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
                             if t.kind == session.GROUP { fold_button(mut v, m, t, m.is_folded(id)) }
                             value_button(mut v, "narrow", "Make the strip of ${t.name} narrow", kind, .Bare, 40.0, STRIP_TITLE_H, ui.Font.aligned(10.0, 0, .Right), Msg.Strips { msg: .NarrowOne { id } })
@@ -482,13 +486,21 @@ priv fn draw_route(mut v: ui.View<Msg>, m: Model, t: session.Track, whole: f64) 
 priv fn draw_sends(mut v: ui.View<Msg>, m: Model, t: session.Track, w: f64, narrow: bool) {
     let id = t.id
     if m.is_low() {
-        v.row("sends", ui.Box { h: px(SENDS_BUTTON_H), pad: ui.Insets { left: 6.0, top: 2.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-            if m.returns().view_of().any({ x => x.0 != id }) {
-                let n = t.sends.len()
-                let text = "$n ${if n == 1 { "send" } else { "sends" }}"
-                if narrow { value_button(mut v, "open", "$text of ${t.name}", "$n", .Field, w - 13.0, 20.0, ui.Font.aligned(11.0, 0, .Center), Msg.Open { menu: .Sends { id } }) }
-                else { button(mut v, "open", text, .Plain, w - 13.0, 22.0, false, Msg.Open { menu: .Sends { id } }) }
+        if m.low_row_h() == 0.0 { return }
+        v.row("sends", ui.Box { h: px(LOW_ROW_H), pad: ui.Insets { left: 6.0, top: 2.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            // The list of effects has no room here, but one can still be added.
+            let adds = m.looks.shows(.Effects)
+            let add_w = if !adds { 0.0 } else if narrow { std.f64.floor((w - 13.0) / 2.0) } else { 46.0 }
+            let room = w - 13.0 - add_w
+            v.stack("open-place", ui.Box { w: px(room), h: px(22.0) }) { mut v =>
+                if m.looks.shows(.Sends) && m.returns().view_of().any({ x => x.0 != id }) {
+                    let n = t.sends.len()
+                    let text = "$n ${if n == 1 { "send" } else { "sends" }}"
+                    if narrow { value_button(mut v, "open", "$text of ${t.name}", "$n", .Field, room, 20.0, ui.Font.aligned(11.0, 0, .Center), Msg.Open { menu: .Sends { id } }) }
+                    else { button(mut v, "open", text, .Plain, room, 22.0, false, Msg.Open { menu: .Sends { id } }) }
+                }
             }
+            if adds { add_effect_button(mut v, m, id, t.name, narrow, add_w) }
         }
         return
     }
@@ -665,7 +677,12 @@ priv fn draw_main_strip(mut v: ui.View<Msg>, m: Model) {
                 write(mut v, "Stereo out", 0.0, 8.0, MAIN_W, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Center))
             }
             if m.effects_h() > 0.0 { strip_effects(mut v, m, 0, "Main", m.song.project().main_effects, MAIN_W, false) }
-            v.stack("sends", ui.Box { h: px(PAN_H + if !m.looks.shows(.Sends) { 0.0 } else if m.is_low() { SENDS_BUTTON_H } else { SEND_H * m.send_rows().to_f64() }) }) { _ => () }
+            v.row("sends", ui.Box { h: px(PAN_H + if m.is_low() { m.low_row_h() } else { SEND_H * m.send_rows().to_f64() }), pad: ui.Insets { left: 6.0, top: 2.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                if m.low_row_h() > 0.0 && m.looks.shows(.Effects) {
+                    v.stack("place", ui.Box { w: px(MAIN_W - 59.0), h: px(1.0) }) { _ => () }
+                    add_effect_button(mut v, m, 0, "Main", false, 46.0)
+                }
+            }
             draw_fader(mut v, m, "Main level", .Master, 0, 0, MAIN_W, false)
             draw_readout(mut v, m, "Main level", .Master, 0, MAIN_W, false)
         }
