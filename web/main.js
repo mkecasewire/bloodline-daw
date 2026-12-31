@@ -3278,8 +3278,6 @@ async function importFile({ file, tags, sample }, point, previous, signal, onSha
   } finally {
     if (fresh) store.letGo(fresh)
   }
-  // Comparing takes a while. If the song was saved meanwhile, it named a recording that was not stored yet.
-  if (!previous && !saveTimer) saveTimer = setTimeout(saveNow, SAVE_DELAY_MS)
   ui.wake()
   return id
 }
