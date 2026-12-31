@@ -58,7 +58,7 @@ pub fn Model.on_kick(mut m: Model, msg: KickMsg) {
             if goal is .Pad { track: to } && to != 0 && next_pad(m, to).is_none() { m.notice = "All pads of this drum machine are in use. Choose another one."; return }
             let sound = m.sound_label(x)
             let name = if current_sound(x).is_some() { sound } else { "Kick" }
-            m.render = .Some(Rendering { bounce: false, parts: [], from: m.song.project().to_owned(), kick: .Some(KickJob { goal, track, name, device: x }) })
+            m.render = .Some(Rendering { bounce: false, parts: [], from: m.song.project().to_owned(), skipped: "", kick: .Some(KickJob { goal, track, name, device: x }) })
             m.notice = "Making the kick…"
             m.ask(RENDER, 0.0)
         }
