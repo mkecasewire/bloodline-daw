@@ -459,6 +459,7 @@ priv fn clip_commands() -> Vec<Command> {
         Command { name: "Open the right-click menu", keys: "Shift+F10", also: "Menu", msg: .MenuKey, lanes: true },
         Command { name: "New note clip", msg: .NewNotes { track: 0 }, lanes: true },
         Command { name: "Edit notes", keys: "Enter", msg: .EditNotes { clip: 0 }, needs: .NoteClip, lanes: true },
+        Command { name: "Name the keys…", msg: .NameKeys { key: .None }, needs: .Notes, lanes: true },
         Command { name: "Keep these chords as a line of text", msg: .KeepChords, needs: .Chords, lanes: true },
         Command { name: "Remove bends, modulation and pressure", msg: .DropWheels, needs: .Wheels, lanes: true },
         Command { name: "Bounce in place", msg: .Render { msg: .Bounce }, needs: .Selected },
@@ -604,7 +605,7 @@ priv fn track_commands(id: u32) -> Vec<Command> {
     for kind in catalog.NOTE_EFFECTS {
         all.push(Command { name: "Add effect on notes: ${catalog.kind_name(kind) ?? ""}", msg: .Find { msg: .AddEffect { kind } }, needs: .Plain, track: true })
     }
-    for kind in catalog.INSTRUMENTS {
+    for kind in offered_instruments() {
         all.push(Command { name: "Use instrument: ${catalog.kind_name(kind) ?? ""}", msg: .Find { msg: .UseInstrument { kind } }, needs: .Plain, track: true })
     }
     for index in 0..patterns.HAND_BEATS.len() {
