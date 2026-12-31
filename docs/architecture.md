@@ -389,6 +389,7 @@ without new project fields or a new plan version.
 | 49 | Steady level | Goal, raise at most, lower at most, speed, pauses below, keep above, mix |
 | 51 | Around the head | Direction, height, distance, room, turn, in time, every, speed, for speakers, mix |
 | 50 | Channel strip | Low cut, gate, compressor, gains of the four bands, warmth, level, mix, a switch for each of the six parts, tone first, speed, frequencies of the four bands |
+| 52 | Drawn echoes | Pattern, grid, round again, mix, then the times, the levels, the places and the brightness of the 16 echoes |
 | 35 | Live tuning | Key, scale, speed, amount, leave alone, keep vibrato, formants, mix, then a switch for each note from C to B |
 | 42 | Doubler | Copies, delay, spread, detune, width, wander, high cut, mix, low cut, uneven, speed |
 | 40 | Make room | Amount, threshold, attack, release, from, to, only the middle, listen, mix |
