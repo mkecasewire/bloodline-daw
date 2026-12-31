@@ -3108,6 +3108,11 @@ offset, length, gain and fades. The host withholds each final chunk until all pa
 The session adds tracks directly below the source and sets only the original clip's gain to zero in one gesture.
 Failed and stopped jobs discard their imports. Only successful placements reach storage.
 
+The desktop-only option is available after `app_unmix_state(h, ready, bytes, have, room)` reports the model state.
+Requests 471 and 472 in [the desktop split protocol](design/ai-stems.md) run separately from the import queue.
+Progress below 0.9 may carry two numbers, estimated seconds left and zero. The status bar offers a preview
+when all four parts are ready. Each clip is checked against its snapshot before a result can enter the song.
+
 ## Finding the parts of a recording
 
 **Find its parts…** sends `365` with a clip id, and `366` to stop. `web/find-parts.js` reads `app_parts_job` (the recording, the offset

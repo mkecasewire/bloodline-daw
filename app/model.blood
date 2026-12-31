@@ -853,6 +853,7 @@ pub struct Model {
     pub step_grid: StepGrid = StepGrid {}
     pub menu: Menu
     pub listening: Listening = Listening {}
+    pub unmix: Unmix = Unmix {}
     pub check: MixCheck = MixCheck {}
     pub practice: Practice = Practice {}
     /// The box of clips that is open, or 0.

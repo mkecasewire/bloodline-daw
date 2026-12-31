@@ -51,3 +51,15 @@ In a browser and in an older program none of this is there, and the app shows no
 - The model runs apart from the window: if it runs out of memory, Bloodline goes on.
 - Both licences and the names of the makers stand in the notices, and "Stem Fission by Meta" in the panel.
 - **Hugging Face is closed for many cloud sessions.** Everything but the last check works with a tiny made-up ONNX file of the same shapes. Never put the model, or a part of it, in the repository.
+
+## From the split panel to the worker
+
+The panel calls `web/desktop-unmix.js`. Request 471 carries a clip ID and uses an installed model.
+Request 472 with a clip ID means the person accepted the download. Request 472 with zero removes the model.
+Request 64 still handles Stop, preview and acceptance. Only the download button sends consent.
+
+The worker entry point expected from #1109 is the named export `unmix(sample, { run, progress, signal })`
+in `web/unmix.js`. The input is a recording with `rate` and an array of Float32Array `channels`. The worker
+awaits `run(mel, spectrum)` per piece and calls `progress(fraction)` from 0 to 1. It observes the AbortSignal.
+It returns four recordings of the input rate and length in panel order (drums, bass, voice, rest).
+The worker must swap the last two outputs from model order. Only the two tensors go to the desktop process.
