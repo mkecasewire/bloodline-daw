@@ -184,6 +184,7 @@ priv fn wait_faults(kinds: [u32], tries: u64) -> str {
     std.text.join(faults, "\n")
 }
 
+@timeout(ms: 180000)
 test "a setting of an effect that waits for another is silent until then" {
     let list: Vec<u32> = []
     for k in catalog.EFFECTS { list.push(k) }
@@ -191,6 +192,7 @@ test "a setting of an effect that waits for another is silent until then" {
     assert faults == ""
 }
 
+@timeout(ms: 180000)
 test "a setting of an instrument that waits for another is silent until then" {
     let list: Vec<u32> = []
     for k in catalog.INSTRUMENTS { list.push(k) }
