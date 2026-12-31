@@ -362,7 +362,7 @@ Click **Export…**, choose what you need and click **Export**. The file arrives
 | Choice | What you get |
 | --- | --- |
 | **Whole mix** | One finished file: WAV, AIFF, FLAC, MP3, Opus or AAC, or several formats at once. Not every browser has Opus and AAC. |
-| **Every track on its own** | A ZIP with one WAV for each track, all equally long, for another program |
+| **Every track on its own** | A ZIP with one file for each track, in any of the formats, all equally long, for another program |
 | **Whole song**, **Loop**, **Selection**, **Each part** | How much of the song. **Each part** needs [named parts](#arrange-clips). |
 | **With the video** | Your video with the finished music. It shows when the song has one. |
 

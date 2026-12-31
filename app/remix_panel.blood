@@ -333,6 +333,6 @@ priv fn paint_beat(mut v: ui.View<Msg>, m: Model, c: session.Clip, pieces: [sess
         let at = std.f64.floor(c.inside(x.start, bpm) * scale)
         let to = std.f64.min(w, std.f64.floor((c.inside(x.start, bpm) + x.dur) * scale))
         if to > at { paint_part(mut v, m, c, x.inside, x.dur, at, to - at, BEAT_WAVE_H, x.gain) }
-        if x.hit && at > 0.0 { block(mut v, at, 0.0, 1.0, BEAT_WAVE_H, rgb(ON)) }
+        if x.hit && at > 0.0 { block(mut v, at, 0.0, 1.0, BEAT_WAVE_H, rgb(LINK)) }
     }
 }

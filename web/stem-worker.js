@@ -38,7 +38,8 @@ globalThis.onmessage = async ({ data }) => {
     try {
       renderer ??= createRenderer({ ...data.song, sample, lean: true })
       const { stem } = data
-      const value = data.type === 'scan' ? await renderer.scan(stem, report) : await renderer.write(stem, data.as, report, put)
+      const value = data.type === 'scan' ? await renderer.scan(stem, report)
+        : data.type === 'encode' ? await renderer.encode(stem, data.as, report) : await renderer.write(stem, data.as, report, put)
       globalThis.postMessage({ type: 'done', value })
     } catch (error) {
       globalThis.postMessage({ type: 'failed', message: String(error?.message ?? error) })
