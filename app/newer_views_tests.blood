@@ -244,3 +244,101 @@ test "a drag on a wave of the Phase synth bends it, and one on what you hear goe
         for k in 0..only.len() { assert std.f64.abs(heard[k] - only[k]) < 1e-9 }
     }
 }
+
+test "every setting of Drone is on its panel" { newer_everywhere(catalog.DRONE) }
+
+test "every setting of the Accordion is on its panel" { newer_everywhere(catalog.REEDBOX) }
+
+test "every setting of Chip is on its panel, also those of an own list and a drawn wave" {
+    newer_everywhere(catalog.CHIP)
+    for (w, h) in [(1600.0f64, 900.0f64), (1280.0, 720.0), (960.0, 600.0)] {
+        let r = instrument_rig(catalog.CHIP)
+        for (index, value) in [(catalog.CHIP_WAVE, 3.0f64), (catalog.CHIP_LIST, 13.0), (catalog.CHIP_OWN_STEPS, 16.0), (catalog.CHIP_ONE_VOICE, 1.0)] { r.m.song.set_device_param(edited(r), index, value) }
+        newer_all_there(mut r, w, h)
+    }
+}
+
+test "a drag on a layer of Drone changes its level, and wander makes the layers move" {
+    let r = instrument_rig(catalog.DRONE)
+    let before = r.m.song.save()
+    for (index, name) in DRONE_LAYERS {
+        let (x, y, w, h) = r.control(name)
+        let old = turned_to(r, index)
+        let at = (x + w + 60.0, y + h / 2.0)
+        r.drag(0, at, (at.0, at.1 + 16.0))
+        assert std.f64.abs(turned_to(r, index) - std.f64.max(0.0, old - 0.1)) < 0.005
+        one_step(mut r, before)
+    }
+    let p = [p.default for p in catalog.params(catalog.DRONE)]
+    for layer in 0..4u64 {
+        for wander in [0.0f64, 1.0] {
+            p[catalog.DRONE_WANDER.to_u64()] = wander
+            let (low, high) = (9.0f64, 0.0f64)
+            for k in 0..60u64 {
+                let x = drone_level(p, layer, k.to_f64())
+                low = std.f64.min(low, x)
+                high = std.f64.max(high, x)
+            }
+            assert low > 0.0 && high <= p[DRONE_LAYERS[layer].0.to_u64()] && if wander == 0.0 { low == high } else { high > 1.05 * low }
+        }
+    }
+}
+
+test "the reeds in the picture of the Accordion are those that the engine plays" {
+    for register in 0..10u64 {
+        let p = [p.default for p in catalog.params(catalog.REEDBOX)]
+        for (index, value) in [(catalog.REEDBOX_REGISTER, register.to_f64()), (catalog.REEDBOX_BEATING, 0.0f64), (catalog.REEDBOX_BRIGHT, 0.0), (catalog.REEDBOX_AIR, 0.0), (catalog.REEDBOX_CLICK, 0.0)] { p[index.to_u64()] = value }
+        // Without brightness each reed is a sine: an octave down, at the key and an octave up. The second middle one starts 0.18 of a cycle later.
+        let heard = newer_sound(catalog.REEDBOX, p, 48000.0, 57, 8192)
+        let own = [newer_strength(heard, ratio * 220.0 / 48000.0) for ratio in [0.5f64, 1.0, 2.0]]
+        let r = REEDS_RANKS[register]
+        let drawn = [r[0], std.f64.sqrt(r[1] * r[1] + r[2] * r[2] + 2.0 * r[1] * r[2] * std.f64.cos(std.f64.TAU * 0.18)), r[3]]
+        let (a, b) = (own[0] + own[1] + own[2], drawn[0] + drawn[1] + drawn[2])
+        for k in 0..3u64 { assert std.f64.abs(own[k] / a - drawn[k] / b) < 0.02 }
+    }
+}
+
+test "a drag on the reeds of the Accordion changes the beating and the bellows, as one undo step" {
+    let r = instrument_rig(catalog.REEDBOX)
+    let before = r.m.song.save()
+    let (x, y, _, _) = r.control("Beating")
+    let (beating, bellows) = (turned_to(r, catalog.REEDBOX_BEATING), turned_to(r, catalog.REEDBOX_BELLOWS))
+    r.drag(0, (x + 90.0, y - 40.0), (x + 90.0 + REEDS_APART / 4.0, y - 30.0))
+    assert std.f64.abs(turned_to(r, catalog.REEDBOX_BEATING) - beating - 10.0) < 0.01 && turned_to(r, catalog.REEDBOX_BELLOWS) < bellows
+    one_step(mut r, before)
+}
+
+test "the drawn wave of Chip follows a drag across its columns, as one undo step, and the keys" {
+    let r = instrument_rig(catalog.CHIP)
+    r.m.song.set_device_param(edited(r), catalog.CHIP_WAVE, 3.0)
+    r.redraw()
+    let before = r.m.song.save()
+    let (ax, y, w, h) = r.control("Wave 1")
+    let (bx, _, _, _) = r.control("Wave 32")
+    // From the foot on the left to the top on the right: a saw.
+    r.drag(0, (ax + w / 2.0, y + h - 1.0), (bx + w / 2.0, y + 1.0))
+    for i in 0..32u32 { assert std.f64.abs(turned_to(r, catalog.CHIP_DRAWN + i) - 15.0 * i.to_f64() / 31.0) <= 1.0 }
+    one_step(mut r, before)
+    r.tab_to("Wave 5")
+    r.key(0, 63233.0)
+    assert turned_to(r, catalog.CHIP_DRAWN + 4) == 14.0
+    one_step(mut r, before)
+}
+
+test "a drag across the own list of Chip sets the pitch of its steps, and one on the pulse its width" {
+    let r = instrument_rig(catalog.CHIP)
+    let start = r.m.song.save()
+    let (x, y, _, h) = r.control("Smooth edges")
+    r.drag(0, (x + 60.0, y - 20.0), (x + 60.0 - CHIP_WAVE_W / 2.0 * 0.4, y - 20.0))
+    assert turned_to(r, catalog.CHIP_PULSE) == 1.0
+    one_step(mut r, start)
+    r.m.song.set_device_param(edited(r), catalog.CHIP_LIST, 13.0)
+    r.redraw()
+    let before = r.m.song.save()
+    let (ax, top, w, tall) = r.control("Step 2 pitch")
+    let (bx, _, _, _) = r.control("Step 4 pitch")
+    r.drag(0, (ax + w / 2.0, top + 1.0), (bx + w / 2.0, top + 1.0))
+    for i in 1..4u32 { assert turned_to(r, catalog.CHIP_OWN_PITCH + i) >= 21.0 }
+    assert turned_to(r, catalog.CHIP_OWN_PITCH) == 0.0 && turned_to(r, catalog.CHIP_OWN_PITCH + 4) == 0.0
+    one_step(mut r, before)
+}

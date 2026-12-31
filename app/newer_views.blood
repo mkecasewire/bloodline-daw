@@ -14,6 +14,9 @@ priv fn newer_sections(x: session.Device) -> Vec<(str, f64)> {
         catalog.ADDITIVE => harmonics_sections()
         catalog.TRANSITIONS => transition_sections()
         catalog.PHASEBEND => bent_sections()
+        catalog.DRONE => drone_sections()
+        catalog.REEDBOX => reed_sections()
+        catalog.CHIP => chip_sections(x.params)
         _ => []
     }
 }
@@ -26,6 +29,9 @@ priv fn draw_newer(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Devic
             catalog.ADDITIVE => harmonics_section(mut v, m, x, i)
             catalog.TRANSITIONS => transition_section(mut v, m, x, i)
             catalog.PHASEBEND => bent_section(mut v, m, x, i)
+            catalog.DRONE => drone_section(mut v, m, x, i)
+            catalog.REEDBOX => reed_section(mut v, m, x, i)
+            catalog.CHIP => chip_section(mut v, m, x, newer_sections(x)[i].0, i)
             _ => ()
         }
     }
@@ -374,7 +380,7 @@ priv fn bent_section(mut v: ui.View<Msg>, m: Model, x: session.Device, i: u64) {
         1 => {
             bent_picture(mut v, m, x, bent_heard(x.params), BENT_HEARD_W, std.f64.min(NEWER_TALLEST + CHOICE_H + 6.0, room - NUMBERED_H - 6.0), .Some(catalog.PHASE_MIX), .None)
             v.row("numbers", ui.Box { h: px(NUMBERED_H) }) { mut v =>
-                for (index, name) in [(catalog.PHASE_MIX, "A to B"), (catalog.PHASE_DETUNE, "Detune B"), (catalog.PHASE_RING, "Ring"), (catalog.PHASE_NOISE, "Noise")] { readout(mut v, m, x, index, name, BENT_HEARD_W / 4.0) }
+                for (index, name) in [(catalog.PHASE_MIX, "Mix"), (catalog.PHASE_DETUNE, "Detune B"), (catalog.PHASE_RING, "Ring"), (catalog.PHASE_NOISE, "Noise")] { readout(mut v, m, x, index, name, BENT_HEARD_W / 4.0) }
             }
         }
         3 => draw_phase_shape(mut v, m, x)
@@ -399,4 +405,335 @@ priv fn bent_picture(mut v: ui.View<Msg>, m: Model, x: session.Device, wave: Vec
         wave_line(mut v, [y / top for y in wave], w, h, if x.on { LINK } else { RULE })
     }
     newer_hold(mut v, m, x.id, across, up, w, h)
+}
+
+// Drone
+
+priv const DRONE_NAME_W: f64 = 60.0
+priv const DRONE_LANE_W: f64 = 250.0
+priv const DRONE_GAP: f64 = 4.0
+/// Seconds from the left to the right of the picture.
+priv const DRONE_SHOWN: f64 = 60.0
+// Pixels for the whole range of a layer, as long as the turn of a knob.
+priv const DRONE_DRAG: f64 = 160.0
+priv const DRONE_LAYERS: [(u32, str); 4] = [(catalog.DRONE_TONES, "Tones"), (catalog.DRONE_BREATH, "Breath"), (catalog.DRONE_RUMBLE, "Rumble"), (catalog.DRONE_SPARKS, "Sparks")]
+
+priv fn drone_sections() -> Vec<(str, f64)> {
+    [("Layers over a minute", section_w(DRONE_NAME_W + DRONE_LANE_W)), ("Character", section_w(2.0 * NEWER_KNOB_W)), ("Envelope", section_w(NEWER_ENVELOPE_W)), ("Playing and output", section_w(2.0 * NEWER_KNOB_W))]
+}
+
+/// How strong a layer is at a moment, as `drone_aim` in `synth/drone.blood` moves it. 1 is the strongest it can get. Each key
+/// begins somewhere else on this way and goes up to a fifth faster or slower.
+priv fn drone_level(p: [f64], layer: u64, seconds: f64) -> f64 {
+    let wander = p[catalog.DRONE_WANDER.to_u64()]
+    let bright = p[catalog.DRONE_BRIGHT.to_u64()]
+    let sway = wander * std.f64.sin(std.f64.TAU * seconds / [31.83f64, 13.71, 54.73, 7.47][layer])
+    p[DRONE_LAYERS[layer].0.to_u64()] * match layer {
+        0 => (1.0 + bright * (0.31 + 0.16 * sway)) / 1.47
+        1 => (0.21 + 0.09 * sway) / 0.3
+        2 => (0.72 + 0.19 * sway) / 0.91
+        _ => (0.15 + 0.6 * std.f64.pow(0.5 + 0.5 * sway, 6.0)) / 0.75 * (0.36 + bright) / 1.36
+    }
+}
+
+fn Model.drone_lane_h(m: Model) -> f64 { std.f64.floor((std.f64.min(NEWER_TALLEST, m.section_room()) - 3.0 * DRONE_GAP) / 4.0) }
+
+priv fn drone_section(mut v: ui.View<Msg>, m: Model, x: session.Device, i: u64) {
+    match i {
+        0 => {
+            let h = m.drone_lane_h()
+            v.col("layers", ui.Box { gap: DRONE_GAP.to_f32() }) { mut v =>
+                for k in 0..4u64 { v.row_at("layer", k, ui.Box { h: px(h), align: .Center }) { mut v =>
+                    readout(mut v, m, x, DRONE_LAYERS[k].0, DRONE_LAYERS[k].1, DRONE_NAME_W)
+                    drone_lane(mut v, m, x, k, h)
+                } }
+            }
+        }
+        1 => {
+            knob_row(mut v, m, x, [(catalog.DRONE_BRIGHT, "Brightness"), (catalog.DRONE_THREAT, "Threat")], NEWER_KNOB_W)
+            knob_row(mut v, m, x, [(catalog.DRONE_WANDER, "Wander"), (catalog.DRONE_WIDTH, "Width")], NEWER_KNOB_W)
+        }
+        2 => envelope_box(mut v, m, x, Envelope { attack: .Some(catalog.DRONE_RISE), release: .Some(catalog.DRONE_FADE) }, NEWER_ENVELOPE_W, std.f64.min(NEWER_TALLEST, m.section_room()))
+        _ => {
+            knob_row(mut v, m, x, [(catalog.DRONE_LEVEL, "Level"), (catalog.DRONE_VELOCITY, "Velocity")], NEWER_KNOB_W)
+            newer_named_list(mut v, m, x, catalog.DRONE_WHEEL, "Wheel", i, 0.0, 2.0 * NEWER_KNOB_W)
+        }
+    }
+}
+
+// A layer as a band that gets wider and narrower. A drag up or down on it changes its level.
+priv fn drone_lane(mut v: ui.View<Msg>, m: Model, x: session.Device, layer: u64, h: f64) {
+    v.stack("lane", ui.Box { w: px(DRONE_LANE_W), h: px(h) }) { mut v =>
+        paper(mut v, DRONE_LANE_W, h)
+        let step = 2.0f64
+        let columns = ((DRONE_LANE_W - 4.0) / step).to_u64()
+        v.canvas_static("band", ui.Size { w: DRONE_LANE_W.to_f32(), h: h.to_f32() }, |mut c| {
+            for i in 0..columns {
+                let half = std.f64.max(0.5, (h / 2.0 - 3.0) * drone_level(x.params, layer, DRONE_SHOWN * i.to_f64() / columns.to_f64()))
+                let left = (3.0 + step * i.to_f64()).to_f32()
+                c.line(ui.canvas.Pt.new(left, (h / 2.0 - half).to_f32()), ui.canvas.Pt.new(left, (h / 2.0 + half).to_f32()), ui.canvas.StrokeStyle { width: step.to_f32(), ink: rgb(if x.on { ON } else { RULE }) })
+            }
+        })
+    }
+    newer_hold(mut v, m, x.id, .None, .Some(DRONE_LAYERS[layer].0), 1.0, DRONE_DRAG)
+}
+
+// Accordion
+
+priv const REEDS_W: f64 = 230.0
+priv const REEDS_TONGUE_W: f64 = 16.0
+priv const REEDS_WORDS_H: f64 = 17.0
+// Pixels between the two middle reeds at the widest beating, and at none.
+priv const REEDS_APART: f64 = 60.0
+priv const REEDS_NEAR: f64 = 20.0
+/// How loud each register plays its low reed, its two middle ones and its high one, as in `synth/reedbox.blood`.
+priv const REEDS_RANKS: [[f64; 4]; 10] = [
+    [0.0, 1.0, 0.0, 0.0], [0.0, 0.76, 0.65, 0.0], [0.68, 0.73, 0.0, 0.0], [0.78, 0.0, 0.0, 0.63], [1.0, 0.0, 0.0, 0.0]
+    [0.0, 0.0, 0.0, 1.0], [0.0, 0.67, 0.59, 0.45], [0.48, 0.61, 0.48, 0.41], [0.0, 1.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0]
+]
+
+priv fn reed_sections() -> Vec<(str, f64)> {
+    [("Reeds", section_w(REEDS_W)), ("Tone", section_w(2.0 * NEWER_KNOB_W)), ("Shake and wheel", section_w(2.0 * NEWER_KNOB_W)), ("Envelope", section_w(NEWER_ENVELOPE_W)), ("Output", section_w(NEWER_KNOB_W))]
+}
+
+priv fn reed_section(mut v: ui.View<Msg>, m: Model, x: session.Device, i: u64) {
+    match i {
+        0 => {
+            newer_list(mut v, m, x, catalog.REEDBOX_REGISTER, i, 0.0, REEDS_W)
+            reed_picture(mut v, m, x, std.f64.min(NEWER_TALLEST, m.section_room() - CHOICE_H - NUMBERED_H - 12.0))
+            v.row("numbers", ui.Box { h: px(NUMBERED_H) }) { mut v =>
+                readout(mut v, m, x, catalog.REEDBOX_BEATING, "Beating", REEDS_W / 2.0)
+                readout(mut v, m, x, catalog.REEDBOX_BELLOWS, "Bellows", REEDS_W / 2.0)
+            }
+        }
+        1 => {
+            knob_row(mut v, m, x, [(catalog.REEDBOX_BRIGHT, "Brightness"), (catalog.REEDBOX_HANDS, "Hands open")], NEWER_KNOB_W)
+            knob_row(mut v, m, x, [(catalog.REEDBOX_AIR, "Air"), (catalog.REEDBOX_CLICK, "Key click")], NEWER_KNOB_W)
+        }
+        2 => {
+            knob_row(mut v, m, x, [(catalog.REEDBOX_SHAKE, "Shake"), (catalog.REEDBOX_SPEED, "Per beat")], NEWER_KNOB_W)
+            v.row("wheel", ui.Box { h: px(KNOB_H) }) { mut v =>
+                knob(mut v, m, x, catalog.REEDBOX_DIP, "Bend down", NEWER_KNOB_W)
+                newer_named_list(mut v, m, x, catalog.REEDBOX_WHEEL, "Wheel", i, NEWER_KNOB_W, NEWER_KNOB_W)
+            }
+        }
+        3 => envelope_box(mut v, m, x, Envelope { attack: .Some(catalog.REEDBOX_ATTACK), release: .Some(catalog.REEDBOX_RELEASE) }, NEWER_ENVELOPE_W, std.f64.min(NEWER_TALLEST, m.section_room()))
+        _ => {
+            knob_row(mut v, m, x, [(catalog.REEDBOX_LEVEL, "Level")], NEWER_KNOB_W)
+            knob_row(mut v, m, x, [(catalog.REEDBOX_VELOCITY, "Velocity")], NEWER_KNOB_W)
+        }
+    }
+}
+
+// The four reeds. Those that the register opens are as tall as they are loud, and the others are a line. The second middle reed
+// stands further away the faster the two beat. Sideways a drag changes the beating, up and down the bellows.
+priv fn reed_picture(mut v: ui.View<Msg>, m: Model, x: session.Device, h: f64) {
+    let p = x.params
+    let ranks = REEDS_RANKS[std.f64.clamp(p[catalog.REEDBOX_REGISTER.to_u64()], 0.0, 9.0).to_u64()]
+    let middle = 84.0f64
+    let second = middle + REEDS_NEAR + REEDS_APART * m.travel_now(x, catalog.REEDBOX_BEATING)
+    let places = [18.0f64, middle, second, REEDS_W - 18.0 - REEDS_TONGUE_W]
+    let floor = h - REEDS_WORDS_H
+    v.stack("reeds", ui.Box { w: px(REEDS_W), h: px(h) }) { mut v =>
+        paper(mut v, REEDS_W, h)
+        for i in 0..4u64 {
+            let tall = if ranks[i] == 0.0 { 2.0 } else { std.f64.max(4.0, (floor - 6.0) * ranks[i] * (0.08 + 0.92 * m.travel_now(x, catalog.REEDBOX_BELLOWS))) }
+            block(mut v, places[i], floor - tall, REEDS_TONGUE_W, tall, rgb(if x.on && ranks[i] > 0.0 { ON } else { RULE }))
+        }
+        for (left, w, name) in [(1.0f64, 50.0f64, "Low"), (middle, REEDS_NEAR + REEDS_TONGUE_W, "Middle"), (REEDS_W - 51.0, 50.0, "High")] { write(mut v, name, left, floor + 1.0, w, 14.0, TEXT, ui.Font.aligned(11.0, 0, .Center)) }
+    }
+    newer_hold(mut v, m, x.id, .Some(catalog.REEDBOX_BEATING), .Some(catalog.REEDBOX_BELLOWS), REEDS_APART, floor - 6.0)
+}
+
+// Chip
+
+priv const CHIP_WAVE_W: f64 = 240.0
+priv const CHIP_STEP_W: f64 = 20.0
+priv const CHIP_LANE_NAME_W: f64 = 40.0
+priv const CHIP_LANE_GAP: f64 = 4.0
+
+priv fn chip_envelope() -> Envelope {
+    Envelope { attack: .Some(catalog.CHIP_ATTACK), decay: .Some(catalog.CHIP_DECAY), sustain: .Some(catalog.CHIP_SUSTAIN), release: .Some(catalog.CHIP_RELEASE) }
+}
+
+priv fn chip_owns_list(p: [f64]) -> bool { p[catalog.CHIP_LIST.to_u64()] == catalog.CHIP_LISTS.len().to_f64() - 1.0 }
+
+priv fn chip_sections(p: [f64]) -> Vec<(str, f64)> {
+    let two = section_w(2.0 * NEWER_KNOB_W)
+    let all = [("Wave", section_w(CHIP_WAVE_W)), ("List", two)]
+    if chip_owns_list(p) { all.push(("Own list", section_w(NEWER_KNOB_W + CHIP_LANE_NAME_W + 16.0 * CHIP_STEP_W))) }
+    all.push(("Envelope", section_w(NEWER_ENVELOPE_W)))
+    all.push(("Vibrato", two))
+    all.push(("Voices and output", two))
+    all
+}
+
+priv fn chip_section(mut v: ui.View<Msg>, m: Model, x: session.Device, name: str, i: u64) {
+    match name {
+        "Wave" => chip_wave_section(mut v, m, x, i)
+        "List" => {
+            newer_named_list(mut v, m, x, catalog.CHIP_LIST, "Quick changes", i, 0.0, 2.0 * NEWER_KNOB_W)
+            v.row("clock", ui.Box { h: px(KNOB_H) }) { mut v =>
+                knob(mut v, m, x, catalog.CHIP_HOLD, "Hold a step", NEWER_KNOB_W)
+                newer_named_switch(mut v, m, x, catalog.CHIP_CLOCK, "60 Hz clock", NEWER_KNOB_W)
+            }
+        }
+        "Own list" => chip_own_list(mut v, m, x, i)
+        "Envelope" => envelope_box(mut v, m, x, chip_envelope(), NEWER_ENVELOPE_W, std.f64.min(NEWER_TALLEST, m.section_room()))
+        "Vibrato" => {
+            knob_row(mut v, m, x, [(catalog.CHIP_VIBRATO, "Amount"), (catalog.CHIP_VIBRATO_SPEED, "Speed")], NEWER_KNOB_W)
+            knob_row(mut v, m, x, [(catalog.CHIP_VIBRATO_DELAY, "Delay")], NEWER_KNOB_W)
+        }
+        _ => {
+            knob_row(mut v, m, x, [(catalog.CHIP_LEVEL, "Level"), (catalog.CHIP_VELOCITY, "Velocity")], NEWER_KNOB_W)
+            v.row("voices", ui.Box { h: px(KNOB_H) }) { mut v =>
+                newer_named_switch(mut v, m, x, catalog.CHIP_ONE_VOICE, "One voice", NEWER_KNOB_W)
+                knob(mut v, m, x, catalog.CHIP_GLIDE, "Glide", NEWER_KNOB_W)
+            }
+        }
+    }
+}
+
+// A switch in the place of a knob, with its name above.
+priv fn newer_named_switch(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, name: str, w: f64) {
+    v.stack_at("switch", index.to_u64(), ui.Box { w: px(w), h: px(KNOB_H) }) { mut v =>
+        write(mut v, name, 0.0, 0.0, w, 14.0, m.name_ink(x, index), ui.Font.aligned(11.0, 0, .Center))
+        placed(mut v, "place", (w - 44.0) / 2.0, 24.0) { mut v => synth_switch(mut v, m, x, index, .None, 44.0) }
+    }
+}
+
+/// Two cycles of the waves that are not drawn by hand, as `ChipVoice.wanted` in `synth/chip.blood` has them, from -1 to 1. The noise
+/// is a share of its long pattern.
+priv fn chip_wave(p: [f64]) -> Vec<f64> {
+    let wave = p[catalog.CHIP_WAVE.to_u64()]
+    let steps = 256u64
+    if wave == 2.0 {
+        let out: Vec<f64> = []
+        let short = p[catalog.CHIP_NOISE.to_u64()] == 1.0
+        let bits = if short { 89u32 } else { 23089u32 }
+        for k in 0..steps {
+            if k % 4 == 0 { bits = (bits >> 1) | (((bits ^ (bits >> 1)) & 1) << if short { 6 } else { 14 }) }
+            out.push(if bits & 1 == 1 { 0.8 } else { -0.8 })
+        }
+        return out
+    }
+    [{
+        let at = std.f64.fract(2.0 * k.to_f64() / steps.to_f64())
+        if wave == 1.0 {
+            let place = std.f64.floor(at * 32.0)
+            (if place < 16.0 { place } else { 31.0 - place }) / 7.5 - 1.0
+        } else {
+            let up = [0.125f64, 0.25, 0.5, 0.75][std.f64.clamp(p[catalog.CHIP_PULSE.to_u64()], 0.0, 3.0).to_u64()]
+            (if at < up { 2.0 } else { 0.0 }) - 2.0 * up
+        }
+    } for k in 0..steps]
+}
+
+fn Model.chip_wave_h(m: Model) -> f64 { std.f64.min(NEWER_TALLEST, m.section_room() - 2.0 * CHOICE_H - 12.0) }
+
+priv fn chip_wave_section(mut v: ui.View<Msg>, m: Model, x: session.Device, i: u64) {
+    let wave = x.params[catalog.CHIP_WAVE.to_u64()]
+    let half = CHIP_WAVE_W / 2.0 - 3.0
+    let h = m.chip_wave_h()
+    v.row("choices", ui.Box { h: px(CHOICE_H), gap: 6.0 }) { mut v =>
+        newer_list(mut v, m, x, catalog.CHIP_WAVE, i, 0.0, half)
+        // What the other waves leave out has no place here.
+        if wave == 0.0 { newer_list(mut v, m, x, catalog.CHIP_PULSE, i, half + 6.0, half) }
+        if wave == 2.0 { synth_switch(mut v, m, x, catalog.CHIP_NOISE, .Some("Short noise"), half) }
+    }
+    if wave == 3.0 { newer_columns(mut v, m, x, catalog.CHIP_DRAWN, 32, CHIP_WAVE_W, h) } else {
+        v.stack("wave", ui.Box { w: px(CHIP_WAVE_W), h: px(h) }) { mut v =>
+            paper(mut v, CHIP_WAVE_W, h)
+            block(mut v, 1.0, std.f64.round(h / 2.0), CHIP_WAVE_W - 2.0, 1.0, rgb(MAP_VIEW))
+            // Only the corners, so that the level parts are single strokes.
+            let wave = chip_wave(x.params)
+            let line: Vec<(f64, f64)> = []
+            for k in 0..=wave.len() {
+                let at = 3.0 + (CHIP_WAVE_W - 6.0) * k.to_f64() / wave.len().to_f64()
+                if k > 0 && k < wave.len() && wave[k] == wave[k - 1] { continue }
+                if k > 0 { line.push((at, h / 2.0 - (h / 2.0 - 4.0) * wave[k - 1] / 1.8)) }
+                if k < wave.len() { line.push((at, h / 2.0 - (h / 2.0 - 4.0) * wave[k] / 1.8)) }
+            }
+            v.canvas_static("line", ui.Size { w: CHIP_WAVE_W.to_f32(), h: h.to_f32() }, |mut c| { join(mut c, line, if x.on { LINK } else { RULE }) })
+        }
+        // The edge of the pulse goes with the pointer.
+        if wave == 0.0 { newer_hold(mut v, m, x.id, .Some(catalog.CHIP_PULSE), .None, CHIP_WAVE_W / 2.0, h) }
+    }
+    synth_switch(mut v, m, x, catalog.CHIP_SMOOTH, .Some("Smooth edges"), half)
+}
+
+// The steps of the own list in three lanes, and how many there are.
+priv fn chip_own_list(mut v: ui.View<Msg>, m: Model, x: session.Device, i: u64) {
+    let h = std.f64.floor((std.f64.min(NEWER_TALLEST, m.section_room()) - 2.0 * CHIP_LANE_GAP) / 3.0)
+    let steps = std.f64.clamp(x.params[catalog.CHIP_OWN_STEPS.to_u64()], 1.0, 16.0).to_u32()
+    v.row("own", ui.Box { h: .Fill }) { mut v =>
+        v.col("numbers", ui.Box { w: px(NEWER_KNOB_W), gap: 6.0 }) { mut v =>
+            knob(mut v, m, x, catalog.CHIP_OWN_STEPS, "Steps", NEWER_KNOB_W)
+            newer_named_list(mut v, m, x, catalog.CHIP_OWN_BACK, "Repeat from", i, 0.0, NEWER_KNOB_W)
+        }
+        v.col("lanes", ui.Box { gap: CHIP_LANE_GAP.to_f32() }) { mut v =>
+            for (index, name) in [(catalog.CHIP_OWN_PITCH, "Pitch"), (catalog.CHIP_OWN_LEVEL, "Level"), (catalog.CHIP_OWN_PULSE, "Width")] { v.row_at("lane", index.to_u64(), ui.Box { h: px(h) }) { mut v =>
+                v.stack("name", ui.Box { w: px(CHIP_LANE_NAME_W), h: px(h) }) { mut v => write(mut v, name, 6.0, h / 2.0 - 7.0, CHIP_LANE_NAME_W - 8.0, 14.0, TEXT, ui.Font.sized(11.0, 0)) }
+                newer_columns(mut v, m, x, index, steps, 16.0 * CHIP_STEP_W, h)
+            } }
+        }
+    }
+}
+
+// Settings beside each other as columns that a drag draws across
+
+/// Where the settings of such a row are, from -1 at the foot to 1 at the top.
+pub fn Model.columns_drawn(m: Model, id: u32, first: u32, count: u32) -> Vec<f64> {
+    [if m.setting(id, first + i) is .Some((p, value)) { 2.0 * (value - p.min) / (p.max - p.min) - 1.0 } else { 0.0 } for i in 0..count]
+}
+
+/// Gives them the places that were drawn.
+pub fn Model.draw_columns(mut m: Model, id: u32, first: u32, places: [f64]) {
+    let old = m.columns_drawn(id, first, places.len().to_u32())
+    for i in 0..places.len() {
+        if places[i] == old[i] { continue }
+        let index = first + i.to_u32()
+        if m.setting(id, index) is .Some((p, _)) { let _ = write_setting(mut m, id, index, std.f64.round(p.min + (places[i] + 1.0) / 2.0 * (p.max - p.min))) }
+    }
+}
+
+// `count` whole numbers as columns. Those that go both ways grow from the middle.
+priv fn newer_columns(mut v: ui.View<Msg>, m: Model, x: session.Device, first: u32, count: u32, w: f64, h: f64) {
+    let id = x.id
+    let each = (w - 2.0) / count.to_f64()
+    v.stack_at("columns", first.to_u64(), ui.Box { w: px(w), h: px(h) }) { mut v =>
+        paper(mut v, w, h)
+        for i in 0..count {
+            let (at, zero) = column_span(x, first + i)
+            let (from, to) = (std.f64.round((h - 4.0) * std.f64.min(at, zero)), std.f64.round((h - 4.0) * std.f64.max(at, zero)))
+            let left = std.f64.round(1.0 + each * i.to_f64())
+            block(mut v, left, h - 2.0 - std.f64.max(to, from + 2.0), std.f64.round(1.0 + each * (i + 1).to_f64()) - left - 1.0, std.f64.max(2.0, to - from), rgb(m.control_ink(.Some(m.setting_control(id, first + i)), if x.on { ON } else { RULE })))
+        }
+        v.row("press", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 1.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            for i in 0..count { v.row_at("column", i.to_u64(), ui.Box { w: px(each), h: .Fill }) { mut v =>
+                let index = first + i
+                let .Some(p) = catalog.param(x.kind, index) else { return }
+                let value = x.params[index.to_u64()]
+                let clear = invisible(mut v)
+                v.button_box("press", p.name, .Fill, .Fill, clear, Msg.Device { msg: .Set { index, value } })
+                describe_slider(mut v, travel_of(p, value), said_value(x, index, p, value))
+                for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] { v.on_key(key, ui.Mods {}, Msg.Device { msg: .Nudge { index, up, fine: false } }) }
+                v.on_key(.Home, ui.Mods {}, Msg.Device { msg: .Set { index, value: p.min } })
+                v.on_key(.End, ui.Mods {}, Msg.Device { msg: .Set { index, value: p.max } })
+                // A press on any column takes hold of the whole row.
+                let before = (each * i.to_f64()).to_f32()
+                let wide = (each * count.to_f64()).to_f32()
+                v.on_input(|move e| {
+                    if e.kind is .Down { button: .Right, .. } { return pointer(m, e, .Handle { id, across: .None, up: .Some(index) }) }
+                    pointer(m, ui.InputEvent { x: e.x + before, rect: ui.Rect { x: e.rect.x - before, w: wide, ..e.rect }, ..e }, .Columns { id, first, count })
+                })
+            } }
+        }
+    }
+}
+
+// How far up a column is and where it begins, as shares of its height.
+priv fn column_span(x: session.Device, index: u32) -> (f64, f64) {
+    let .Some(p) = catalog.param(x.kind, index) else { return (0.0, 0.0) }
+    ((x.params[index.to_u64()] - p.min) / (p.max - p.min), if p.min < 0.0 { -p.min / (p.max - p.min) } else { 0.0 })
 }

@@ -1,44 +1,9 @@
-/// The envelopes of the instruments that keep their settings in columns: a picture on the right, on every page, in the place of
-/// its sliders. Chip, Harmonics and Accordion use the shared envelope, and Phase synth has six steps for each of its three.
+/// The three shapes of the Phase synth: six steps each for its volume, bend and pitch, as pictures. `newer_views.blood` has the
+/// rest of its panel.
 namespace app;
 
-priv const SIDE_ENVELOPE_W: f64 = 216.0
 priv const PHASE_SHAPE_W: f64 = 348.0
 priv const PHASE_STEPS: u32 = 6
-
-/// The attack, decay, sustain and release that stand beside the columns of an instrument.
-priv fn side_envelope(kind: u32) -> Option<Envelope> {
-    if kind == catalog.CHIP {
-        return .Some(Envelope { attack: .Some(catalog.CHIP_ATTACK), decay: .Some(catalog.CHIP_DECAY), sustain: .Some(catalog.CHIP_SUSTAIN), release: .Some(catalog.CHIP_RELEASE) })
-    }
-    if kind == catalog.ADDITIVE { return .Some(Envelope { attack: .Some(catalog.ADDITIVE_ATTACK), release: .Some(catalog.ADDITIVE_RELEASE) }) }
-    if kind == catalog.REEDBOX { return .Some(Envelope { attack: .Some(catalog.REEDBOX_ATTACK), release: .Some(catalog.REEDBOX_RELEASE) }) }
-    .None
-}
-
-/// The width that the picture takes from the columns, with the gaps on both sides.
-priv fn side_envelope_w(kind: u32) -> f64 {
-    if kind == catalog.PHASEBEND { PHASE_SHAPE_W + 24.0 } else if side_envelope(kind).is_some() { section_w(SIDE_ENVELOPE_W) + 24.0 } else { 0.0 }
-}
-
-/// The settings that stay in the columns, in the order of the pages.
-priv fn column_settings(kind: u32) -> Vec<u32> {
-    let all = paged_settings(kind)
-    if kind == catalog.PHASEBEND { return [i for i in all if i < catalog.PHASE_VOLUME_ENV] }
-    let .Some(e) = side_envelope(kind) else { return all }
-    [i for i in all if e.attack != .Some(i) && e.decay != .Some(i) && e.sustain != .Some(i) && e.release != .Some(i)]
-}
-
-priv fn draw_side_envelope(mut v: ui.View<Msg>, m: Model, x: session.Device) {
-    if side_envelope_w(x.kind) == 0.0 { return }
-    v.stack("side", ui.Box { w: px(side_envelope_w(x.kind) - 12.0), h: .Fill }) { mut v =>
-        if side_envelope(x.kind) is .Some(e) {
-            section(mut v, 0, "Envelope", section_w(SIDE_ENVELOPE_W), m.section_h()) { mut v => envelope_box(mut v, m, x, e, SIDE_ENVELOPE_W, std.f64.min(240.0, m.section_room())) }
-        } else { draw_phase_shape(mut v, m, x) }
-    }
-}
-
-// Phase synth
 
 // The first setting of the open shape: `Dock.layer` holds which, as it holds the layer of a drum pad.
 priv fn Model.phase_shape(m: Model) -> u64 { if m.dock is .Some(d) { std.num.min(d.layer.to_u64(), 2) } else { 0 } }
