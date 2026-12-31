@@ -12,7 +12,7 @@ pub fn Session.source_of(s: Session, track: u32, effects: bool) -> Option<Sessio
     let made = Session.new()
     made.p.bpm = Tempo.steady(s.p.bpm.at(0.0))
     let one = Track { id: track, instrument: t.instrument.clone(), ..plain_track(track, TRACK, []) }
-    if effects { one.effects = [d.clone() for d in t.effects if d.on && !catalog.is_note_effect(d.kind)] }
+    if effects { one.effects = [d.clone() for d in used_devices(t.effects) if !catalog.is_note_effect(d.kind)] }
     for d in mut one.effects { d.key = 0 }
     edit_motions(mut one) { mut all => all.retain { x => x.track == 0 } }
     let used: Vec<u32> = []

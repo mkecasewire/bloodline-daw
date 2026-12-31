@@ -1,0 +1,2 @@
+/// Songs and drum kits of Hydrogen as plain data, read with the bounded XML reader of DAWproject.
+Package { name: "hydrogen", caps: [], deps: [Dep { name: "dawproject", caps: [] }] }

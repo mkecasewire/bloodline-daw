@@ -257,7 +257,13 @@ priv fn harmony_request(m: Model) -> str {
     let .Some(c) = m.harmony.source else { return "" }
     let bits = 0u32
     for i in ROLL_SCALES[m.harmony.scale].1.intervals() { bits |= 1u32 << i.to_u32() }
-    let bpm = m.bpm()
+    let names = std.text.join([std.json.encode("${c.name}, ${VOICE_PARTS[p].0.lower()}") for p in m.harmony.parts], ",")
+    let steps = std.text.join(["${VOICE_PARTS[p].1}" for p in m.harmony.parts], ",")
+    "{\"clip\":${c.id},\"root\":${m.harmony.root},\"scale\":$bits,\"higher\":${c.pitch},\"steps\":[$steps],\"names\":[$names],\"chords\":${m.harmony.chords},\"times\":[${song_times(c, m.bpm())}]}"
+}
+
+// Pairs of a second of the song and one of a clip, from its beginning to its end.
+priv fn song_times(c: session.Clip, bpm: session.Tempo) -> str {
     let long = c.end(bpm) - c.start
     let count = std.f64.clamp(std.f64.ceil(long), 1.0, MOST_TIMES).to_u64()
     let times: Vec<str> = []
@@ -265,9 +271,7 @@ priv fn harmony_request(m: Model) -> str {
         let beat = c.start + long * i.to_f64() / count.to_f64()
         times.push("${session.beats_to_seconds(beat, bpm)},${c.inside(beat, bpm)}")
     }
-    let names = std.text.join([std.json.encode("${c.name}, ${VOICE_PARTS[p].0.lower()}") for p in m.harmony.parts], ",")
-    let steps = std.text.join(["${VOICE_PARTS[p].1}" for p in m.harmony.parts], ",")
-    "{\"clip\":${c.id},\"root\":${m.harmony.root},\"scale\":$bits,\"higher\":${c.pitch},\"steps\":[$steps],\"names\":[$names],\"chords\":${m.harmony.chords},\"times\":[${std.text.join(times, ",")}]}"
+    std.text.join(times, ",")
 }
 
 /// Takes the progress from 0 to 1, with 1 the sample of each voice in order, or below 0 that it failed: -2 if no single voice was

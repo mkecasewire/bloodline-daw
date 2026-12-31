@@ -1,0 +1,421 @@
+/// "What comes in": what MIDI devices send, in plain words, and three settings for each device. `web/midi-in.js` sends the messages,
+/// only while this is open, and keeps the settings, which belong to the person and not to the song.
+namespace app
+
+// 0 closes the view, 1 opens it, and 1000 times the place of a device (from 1) and one of the numbers below changes a setting.
+priv const MIDI_IN: u32 = 332
+priv const MIDI_IN_PEDAL: f64 = 10.0
+priv const MIDI_IN_CHANNEL: f64 = 21.0
+
+priv const MIDI_IN_W: f64 = 700.0
+priv const MIDI_IN_H: f64 = 452.0
+/// How many messages are shown, and in how many rows.
+priv const MIDI_IN_SHOWN: u64 = 40
+priv const MIDI_IN_ROWS: u64 = 14
+priv const MIDI_IN_DEVICES: u64 = 64
+/// The white keys of a large piano, which begins with an A.
+priv const MIDI_IN_WHITE: u64 = 52
+/// The hardest key of a test should reach the first, and the softest stay below the second.
+priv const MIDI_IN_WEAK: i32 = 100
+priv const MIDI_IN_LOUD: i32 = 50
+
+/// What is asked for in the view.
+@derive(Copy, Eq)
+pub enum MidiInMsg {
+    Open
+    /// Shows the settings of the next device.
+    Other
+    /// How strength answers: 0 softer, 1 as is, 2 harder.
+    Curve { curve: u32 }
+    Turned { on: bool }
+    /// Leaves out the channel after or before, or none.
+    Channel { up: bool }
+    Test
+    Next
+    EndTest
+    /// Takes over what the test found.
+    Use
+}
+
+/// A device and what it was told to do differently.
+priv struct MidiInDevice {
+    name: str
+    curve: u32 = 1
+    turned: bool = false
+    /// The channel that is left out, from 0, or −1.
+    without: i32 = -1
+}
+
+@derive(Copy, Eq)
+priv enum MidiInStep { Soft, Hard, Pedal, Wheels, Done }
+
+/// What a test has found so far, 0 or −1 for nothing.
+@derive(Copy)
+priv struct MidiInTest {
+    step: MidiInStep = .Soft
+    device: Option<u64> = .None
+    soft: i32 = 0
+    hard: i32 = 0
+    /// The key and channel that were struck in this step.
+    key: Option<(i32, i32)> = .None
+    /// The channel on which every key comes a second time.
+    double: i32 = -1
+    /// Whether the pedal was seen low and high, and where it is.
+    low: bool = false
+    high: bool = false
+    pedal: i32 = 0
+    bend: bool = false
+    modulation: bool = false
+}
+
+/// What the view holds. All but the devices is gone when it closes.
+pub struct MidiInView {
+    open: bool = false
+    devices: Vec<MidiInDevice> = []
+    /// The device whose settings are shown.
+    at: u64 = 0
+    /// Device and words, the newest last. The line of a clock is kept up to date.
+    said: Vec<(u64, str, bool)> = []
+    keys: Vec<i32> = []
+    /// Device and time of the latest beats of clocks.
+    ticks: Vec<(u64, f64)> = []
+    /// Whether a test runs, and what it found.
+    trying: bool = false
+    trial: MidiInTest = MidiInTest {}
+}
+
+priv fn on_midi_in(mut m: Model, msg: MidiInMsg) {
+    if msg is .Open {
+        m.finish_edit()
+        m.notice = ""
+        m.menu = .MidiIn
+        m.midi_in = MidiInView { open: true }
+        m.ask(MIDI_IN, 1.0)
+        m.stale = true
+        return
+    }
+    if !m.midi_in.open { return }
+    let count = m.midi_in.devices.len()
+    let at = m.midi_in.at
+    match msg {
+        .Open => ()
+        .Other => if count > 0 { m.midi_in.at = (at + 1) % count }
+        .Curve { curve } => if curve < 3 { tell_midi_in(mut m, at, curve.to_f64()) }
+        .Turned { on } => tell_midi_in(mut m, at, MIDI_IN_PEDAL + if on { 1.0 } else { 0.0 })
+        .Channel { up } => if at < count {
+            let now = m.midi_in.devices[at].without + if up { 1 } else { -1 }
+            tell_midi_in(mut m, at, MIDI_IN_CHANNEL + (if now > 15 { -1 } else if now < -1 { 15 } else { now }).to_f64())
+        }
+        .Test => { m.midi_in.trying = true; m.midi_in.trial = MidiInTest {} }
+        .Next => if m.midi_in.trying {
+            m.midi_in.trial.key = .None
+            m.midi_in.trial.step = match m.midi_in.trial.step { .Soft => .Hard, .Hard => .Pedal, .Pedal => .Wheels, .Wheels | .Done => .Done }
+        }
+        .EndTest => m.midi_in.trying = false
+        .Use => use_midi_in_test(mut m)
+    }
+    m.stale = true
+}
+
+priv fn tell_midi_in(mut m: Model, device: u64, change: f64) {
+    if device < m.midi_in.devices.len() { m.ask(MIDI_IN, 1000.0 * (device + 1).to_f64() + change) }
+}
+
+// What the settings of the tested device should be. What was not tried stays.
+priv fn midi_in_advice(x: MidiInView) -> Option<(u64, u32, bool, i32)> {
+    if !x.trying { return .None }
+    let t: view MidiInTest = x.trial
+    let .Some(at) = t.device else { return .None }
+    if at >= x.devices.len() { return .None }
+    let d = x.devices[at]
+    let curve: u32 = if t.soft == 0 || t.hard == 0 { d.curve } else if t.soft == t.hard { 1 } else if t.hard < MIDI_IN_WEAK { 2 } else if t.soft > MIDI_IN_LOUD { 0 } else { 1 }
+    let turned = if t.low && t.high { t.pedal >= 64 } else { d.turned }
+    .Some((at, curve, turned, if t.double >= 0 { t.double } else { d.without }))
+}
+
+priv fn use_midi_in_test(mut m: Model) {
+    let .Some((at, curve, turned, without)) = midi_in_advice(m.midi_in) else { return }
+    let (old_curve, old_turned, old_without) = (m.midi_in.devices[at].curve, m.midi_in.devices[at].turned, m.midi_in.devices[at].without)
+    m.midi_in.at = at
+    m.midi_in.trying = false
+    if curve != old_curve { tell_midi_in(mut m, at, curve.to_f64()) }
+    if turned != old_turned { tell_midi_in(mut m, at, MIDI_IN_PEDAL + if turned { 1.0 } else { 0.0 }) }
+    if without != old_without { tell_midi_in(mut m, at, MIDI_IN_CHANNEL + without.to_f64()) }
+}
+
+// Whatever closed the view, the host then stops sending.
+priv fn check_midi_in(mut m: Model) {
+    if !m.midi_in.open || m.menu is .MidiIn { return }
+    m.midi_in = MidiInView {}
+    m.ask(MIDI_IN, 0.0)
+}
+
+// The devices, a line each: `curve, pedal turned, channel left out, name` with tabs between. False changes nothing.
+priv fn take_midi_in_devices(mut m: Model, text: str) -> bool {
+    if !m.midi_in.open || text.len() > 100000 { return false }
+    let devices: Vec<MidiInDevice> = []
+    for raw in text.split("\n") {
+        if raw.is_empty() { continue }
+        let parts = [p.clone() for p in raw.split("\t")]
+        if parts.len() != 4 || devices.len() == MIDI_IN_DEVICES { return false }
+        let curve = std.num.parse_u32(parts[0]) catch { std.Malformed { .. } | std.Overflow { .. } => return false }
+        let without: i32 = if parts[2] == "-1" { -1 } else {
+            let channel = std.num.parse_u32(parts[2]) catch { std.Malformed { .. } | std.Overflow { .. } => return false }
+            if channel > 15 { return false }
+            channel.to_i32()
+        }
+        if curve > 2 { return false }
+        devices.push(MidiInDevice { name: parts[3].clone(), curve, turned: parts[1] == "1", without })
+    }
+    let before = std.text.join([d.name.clone() for d in m.midi_in.devices], "\n")
+    if before != std.text.join([d.name.clone() for d in devices], "\n") {
+        // The places of the devices are others now.
+        m.midi_in = MidiInView { open: true }
+    }
+    m.midi_in.devices = move devices
+    m.stale = true
+    true
+}
+
+// Messages: the place of the device, the time in milliseconds and three bytes each. False if they make no sense.
+priv fn take_midi_in(mut m: Model, words: [f64]) -> bool {
+    if !m.midi_in.open || words.len() % 5 != 0 { return false }
+    let count = m.midi_in.devices.len().to_f64()
+    for i in 0..words.len() / 5 {
+        let one = words[i * 5..i * 5 + 5]
+        if !one.all({ x => x.is_finite() }) || one[0] < 0.0 || one[0] >= count || !one[2..5].all({ x => x >= 0.0 && x < 256.0 }) { return false }
+    }
+    for i in 0..words.len() / 5 {
+        let one = words[i * 5..i * 5 + 5]
+        hear_midi_in(mut m.midi_in, one[0].to_u64(), one[1], one[2].to_i32(), one[3].to_i32() % 128, one[4].to_i32() % 128)
+    }
+    m.stale = true
+    true
+}
+
+priv fn hear_midi_in(mut x: MidiInView, device: u64, time: f64, status: i32, a: i32, b: i32) {
+    if status < 128 { return }
+    if status == 248 { tick_midi_in(mut x, device, time); return }
+    say_midi_in(mut x, device, midi_in_words(status, a, b), false)
+    let kind = status / 16
+    if kind == 9 && b > 0 { if !x.keys.contains(a) { x.keys.push(a) } }
+    else if kind == 8 || kind == 9 { x.keys.retain({ k => k != a }) }
+    if x.trying { try_midi_in(mut x.trial, device, status, a, b) }
+}
+
+priv fn say_midi_in(mut x: MidiInView, device: u64, move text: str, clock: bool) {
+    if x.said.len() >= MIDI_IN_SHOWN { x.said = x.said[1..x.said.len()].to_vec() }
+    x.said.push((device, move text, clock))
+}
+
+// A clock sends 24 times a beat. Its tempo is that of the last two beats.
+priv fn tick_midi_in(mut x: MidiInView, device: u64, time: f64) {
+    let last = Option<f64>.None
+    for (d, t) in x.ticks { if d == device { last = .Some(t) } }
+    // It stood still, or the time is wrong.
+    if last is .Some(t) && !(time > t && time - t < 1000.0) { x.ticks.retain({ k => k.0 != device }) }
+    x.ticks.push((device, time))
+    let own = [k.1 for k in x.ticks if k.0 == device]
+    if own.len() < 25 { return }
+    let text = "Clock ${short_number(2500.0 * (own.len() - 1).to_f64() / (time - own[0]), 1)} BPM"
+    if own.len() > 48 { x.ticks.retain({ k => k.0 != device || k.1 > own[0] }) }
+    if x.said.view_of().find_index({ s => s.0 == device && s.2 }) is .Some(i) { x.said[i].1 = move text }
+    else { say_midi_in(mut x, device, move text, true) }
+}
+
+priv fn midi_in_key(pitch: i32) -> str { "${PITCH_NAMES[(pitch % 12).to_u64()]}${pitch / 12 - 1}" }
+
+/// A message in plain words. The first channel is not named.
+priv fn midi_in_words(status: i32, a: i32, b: i32) -> str {
+    if status >= 240 {
+        return match status { 250 => "Start", 251 => "Go on", 252 => "Stop", 242 => "Place in the song", 255 => "Reset", _ => "Another message" }
+    }
+    let said = match status / 16 {
+        8 => "${midi_in_key(a)} let go"
+        9 => if b == 0 { "${midi_in_key(a)} let go" } else { "${midi_in_key(a)}, strength $b" }
+        10 => "${midi_in_key(a)} pressed, $b"
+        11 => match a {
+            64 => if b == 0 { "Pedal up" } else if b == 127 { "Pedal down" } else { "Pedal at $b" }
+            1 => "Modulation wheel at $b"
+            120 | 123 => "All notes off"
+            _ => "Knob $a at $b"
+        }
+        12 => "Sound ${a + 1} chosen"
+        13 => "Pressure $a"
+        _ => {
+            let bend = std.f64.round((b * 128 + a - 8192).to_f64() / 81.92).to_i32()
+            if bend == 0 { "Pitch wheel in the middle" } else if bend > 0 { "Pitch wheel up $bend%" } else { "Pitch wheel down ${-bend}%" }
+        }
+    }
+    if status % 16 == 0 { said } else { "$said, channel ${status % 16 + 1}" }
+}
+
+// The device that is tested is the one that sends a key first.
+priv fn try_midi_in(mut t: MidiInTest, device: u64, status: i32, a: i32, b: i32) {
+    let kind = status / 16
+    let channel = status % 16
+    if t.device is .Some(d) && d != device { return }
+    let struck = kind == 9 && b > 0
+    match t.step {
+        .Soft | .Hard => {
+            if struck {
+                t.device = .Some(device)
+                if t.key is .Some((pitch, first)) {
+                    if pitch == a && first != channel { t.double = if first > channel { first } else { channel } }
+                    return
+                }
+                t.key = .Some((a, channel))
+                if t.step is .Soft { t.soft = b } else { t.hard = b }
+            } else if (kind == 8 || kind == 9) && t.key is .Some((pitch, _)) && pitch == a {
+                t.key = .None
+                t.step = if t.step is .Soft { .Hard } else { .Pedal }
+            }
+        }
+        .Pedal => if kind == 11 && a == 64 {
+            t.device = .Some(device)
+            t.pedal = b
+            if b < 64 { t.low = true } else { t.high = true }
+        }
+        .Wheels => {
+            if kind == 14 { t.bend = true }
+            if kind == 11 && a == 1 { t.modulation = true }
+        }
+        .Done => ()
+    }
+}
+
+// Drawing
+
+priv fn midi_in_panel(mut v: ui.View<Msg>, m: Model) {
+    let x: view MidiInView = m.midi_in
+    panel(mut v, m, (m.w - MIDI_IN_W) / 2.0, std.f64.max(0.0, (m.h - MIDI_IN_H) / 2.0), MIDI_IN_W, MIDI_IN_H) { mut v =>
+        v.col("midi-in", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(14.0), gap: 8.0 }) { mut v =>
+            whole_line(mut v, "title", "What comes in", 13.0, ui.FACE_SEMIBOLD, TEXT)
+            let about = if x.devices.is_empty() { "No MIDI device is connected. Plug one in, and allow MIDI if the browser asks." } else { "Press a key, a pedal or a knob. The newest message is first. What you play sounds and is recorded as always." }
+            whole_line(mut v, "about", about, 11.0, 0, DIM_TEXT)
+            v.stack("keys", ui.Box { w: .Fill, h: px(46.0) }) { mut v => paint_midi_in_keys(mut v, x.keys, MIDI_IN_W - 28.0, 46.0) }
+            v.stack("said", ui.Box { w: .Fill, h: px(210.0) }) { mut v => if x.trying { midi_in_test(mut v, x, x.trial) } else { midi_in_said(mut v, x) } }
+            if x.at < x.devices.len() { midi_in_settings(mut v, x, x.devices[x.at]) }
+            v.space()
+            v.row("buttons", ui.Box { h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
+                if x.trying { button(mut v, "list", "Back to the messages", .Plain, 150.0, 26.0, false, Msg.MidiIn { msg: .EndTest }) }
+                else if !x.devices.is_empty() { button(mut v, "test", "Test my keyboard", .On, 130.0, 26.0, false, Msg.MidiIn { msg: .Test }) }
+                v.space()
+                button(mut v, "close", "Close", .Plain, 80.0, 26.0, false, Msg.Escape)
+            }
+        }
+    }
+}
+
+priv fn paint_midi_in_keys(mut v: ui.View<Msg>, keys: [i32], w: f64, h: f64) {
+    let one = w / MIDI_IN_WHITE.to_f64()
+    block(mut v, 0.0, 0.0, w, h, rgb(BUTTON_EDGE))
+    // The first key is the A of octave 0, which is the sixth white one.
+    for black in [false, true] {
+        for i in 0..MIDI_IN_WHITE {
+            if black && ((i + 5) % 7 == 2 || (i + 5) % 7 == 6 || i + 1 == MIDI_IN_WHITE) { continue }
+            let pitch = 12 + ((i + 5) / 7).to_i32() * 12 + PIANO_STEPS[(i + 5) % 7].to_i32() + if black { 1 } else { 0 }
+            let on = keys.any({ k => k == pitch })
+            let left = i.to_f64() * one
+            if black { block(mut v, left + one * 0.68, 0.0, one * 0.64, h * 0.62, rgb(if on { ON } else { EBONY })) }
+            else { block(mut v, left + 0.5, 1.0, one - 1.0, h - 2.0, rgb(if on { ON } else { IVORY })) }
+        }
+    }
+}
+
+priv fn midi_in_said(mut v: ui.View<Msg>, x: MidiInView) {
+    let w = (MIDI_IN_W - 28.0) / 3.0
+    for i in 0..x.said.len() {
+        let (device, _, _) = x.said[x.said.len() - 1 - i]
+        let name = midi_in_name(x, device, 14)
+        write(mut v, "$name: ${x.said[x.said.len() - 1 - i].1}", (i / MIDI_IN_ROWS).to_f64() * w, (i % MIDI_IN_ROWS).to_f64() * 15.0, w - 8.0, 14.0, if i == 0 { TEXT } else { DIM_TEXT }, ui.Font.sized(11.0, 0))
+    }
+}
+
+priv fn midi_in_name(x: MidiInView, device: u64, most: u64) -> str {
+    if device >= x.devices.len() { return "" }
+    let name = x.devices[device].name
+    if name.len() <= most { name.clone() } else { "${name[0..name.floor_char_boundary(most - 1)]}…" }
+}
+
+priv fn midi_in_settings(mut v: ui.View<Msg>, x: MidiInView, d: MidiInDevice) {
+    let caption = v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(TEXT)) })
+    v.row("device", ui.Box { h: px(22.0), gap: 6.0, align: .Center }) { mut v =>
+        v.text_box("for", "Settings of ${midi_in_name(x, x.at, 28)}", px(250.0), px(16.0), caption)
+        if x.devices.len() > 1 { button(mut v, "other", "Another device", .Plain, 110.0, 22.0, false, Msg.MidiIn { msg: .Other }) }
+        v.space()
+        v.text_box("channel", if d.without < 0 { "Leaves out no channel" } else { "Leaves out channel ${d.without + 1}" }, px(126.0), px(16.0), caption)
+        for up in [false, true] {
+            value_button(mut v, if up { "up" } else { "down" }, if up { "Leave out the next channel" } else { "Leave out the channel before" }, if up { "+" } else { "−" }, .Plain, 24.0, 22.0, ui.Font.aligned(11.0, 0, .Center), Msg.MidiIn { msg: .Channel { up } })
+        }
+    }
+    v.row("answers", ui.Box { h: px(22.0), gap: 6.0, align: .Center }) { mut v =>
+        v.text_box("strength", "Strength", px(56.0), px(16.0), caption)
+        for curve in 0..3u32 { midi_in_choice(mut v, "curve$curve", MIDI_IN_CURVES[curve.to_u64()], 64.0, d.curve == curve, .Curve { curve }) }
+        v.space()
+        v.text_box("pedal", "Pedal", px(40.0), px(16.0), caption)
+        midi_in_choice(mut v, "straight", "As it comes", 84.0, !d.turned, .Turned { on: false })
+        midi_in_choice(mut v, "turned", "Other way round", 110.0, d.turned, .Turned { on: true })
+    }
+}
+
+priv const MIDI_IN_CURVES: [str; 3] = ["Softer", "As is", "Harder"]
+
+priv fn midi_in_choice(mut v: ui.View<Msg>, key: str, label: str, w: f64, on: bool, msg: MidiInMsg) {
+    button(mut v, key, label, if on { .On } else { .Plain }, w, 22.0, false, Msg.MidiIn { msg })
+    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+}
+
+priv fn midi_in_test(mut v: ui.View<Msg>, x: MidiInView, t: MidiInTest) {
+    let (ask, found, next) = match t.step {
+        .Soft => ("Press a key as softly as you can, and let it go.", "", "Skip")
+        .Hard => ("Now press a key as hard as you ever will.", if t.soft > 0 { "Softest: ${t.soft}" } else { "" }, "Skip")
+        .Pedal => ("Press the pedal, let it go, and click Next.", if t.low && t.high { "The pedal came." } else { "" }, if t.low || t.high { "Next" } else { "I have no pedal" })
+        .Wheels => ("Move the pitch wheel and the modulation wheel, and click Next.", wheels_midi_in(t), if t.bend || t.modulation { "Next" } else { "I have no wheels" })
+        .Done => ("This is what your keyboard sent.", "", "")
+    }
+    write(mut v, ask, 0.0, 4.0, MIDI_IN_W - 28.0, 18.0, TEXT, ui.Font.sized(13.0, ui.FACE_SEMIBOLD))
+    if t.step is .Done { midi_in_result(mut v, x, t); return }
+    write(mut v, found, 0.0, 30.0, MIDI_IN_W - 28.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+    placed(mut v, "next", 0.0, 56.0) { mut v => button(mut v, "press", next, .On, 120.0, 26.0, false, Msg.MidiIn { msg: .Next }) }
+}
+
+priv fn wheels_midi_in(t: MidiInTest) -> str {
+    if t.bend && t.modulation { "Both wheels came." } else if t.bend { "The pitch wheel came." } else if t.modulation { "The modulation wheel came." } else { "" }
+}
+
+priv fn midi_in_result(mut v: ui.View<Msg>, x: MidiInView, t: MidiInTest) {
+    let lines: Vec<str> = []
+    if t.soft > 0 && t.hard > 0 {
+        lines.push("Softest key ${t.soft}, hardest ${t.hard}, of 127. ${if t.soft == t.hard { "All keys come equally strong. Look for a setting on the keyboard itself." } else if t.hard < MIDI_IN_WEAK { "It answers better set to Harder." } else if t.soft > MIDI_IN_LOUD { "It answers better set to Softer." } else { "Strength is good as it is." }}")
+    } else { lines.push("The strength of the keys was not tested.") }
+    lines.push(if !(t.low && t.high) { "No pedal came." } else if t.pedal >= 64 { "The pedal works the wrong way round." } else { "The pedal works the right way round." })
+    let wheels = wheels_midi_in(t)
+    lines.push(if wheels.is_empty() { "No wheel came." } else { move wheels })
+    if t.double >= 0 { lines.push("Every key comes twice. Leave out channel ${t.double + 1}, and it comes once.") }
+    for i in 0..lines.len() { write(mut v, lines[i], 0.0, 32.0 + 18.0 * i.to_f64(), MIDI_IN_W - 28.0, 14.0, TEXT, ui.Font.sized(11.0, 0)) }
+    let new = midi_in_advice(x) is .Some((at, curve, turned, without)) && (curve != x.devices[at].curve || turned != x.devices[at].turned || without != x.devices[at].without)
+    placed(mut v, "result", 0.0, 116.0) { mut v => v.row("row", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+        if new { button(mut v, "use", "Use the better settings", .On, 160.0, 26.0, false, Msg.MidiIn { msg: .Use }) }
+        button(mut v, "again", "Test again", .Plain, 90.0, 26.0, false, Msg.MidiIn { msg: .Test })
+    } }
+}
+
+/// Takes the MIDI devices and their settings for "What comes in". False while that is closed, or if they make no sense.
+@export("app_midi_in")
+pub fn app_midi_in(handle: u64, text: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let said = try { std.text.from_utf8_slice(text)? } catch { std.Malformed => return false }
+    check_midi_in(mut s.model)
+    take_midi_in_devices(mut s.model, said)
+}
+
+/// Takes MIDI messages as they came. False while "What comes in" is closed, or if they make no sense.
+@export("app_midi_came")
+pub fn app_midi_came(handle: u64, words: [f64]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    check_midi_in(mut s.model)
+    take_midi_in(mut s.model, words)
+}
