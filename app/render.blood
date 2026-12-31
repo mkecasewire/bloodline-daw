@@ -132,7 +132,11 @@ pub fn Model.render_request(m: Model) -> str {
 pub fn Model.render_input(mut m: Model, place: u64, mut out: [f64]) -> u64 {
     let .Some(r) = m.render else { return 0 }
     if place >= r.parts.len() { return 0 }
-    let part = r.parts[place].clone()
+    m.part_plan(r.parts[place].clone(), mut out)
+}
+
+// The plan of a part, or 0 after a notice that says which plugin is missing for it.
+fn Model.part_plan(mut m: Model, part: session.Part, mut out: [f64]) -> u64 {
     let needed = m.song.followed(part.track())
     needed.push(part.track())
     for id in needed {
