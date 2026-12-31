@@ -19,6 +19,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `ableton/`, `reaper/`, `lmms/` | pure Blood packages | reading an Ableton Live set, REAPER or LMMS project into plain data |
 | `stretch/` | Blood package, builds `stretch.wasm` | tempo and hits of a recording, time and pitch |
 | `fx/`, `glitch/`, `dyneq/`, `amp/`, `multiband/`, `vocoder/` | pure Blood packages | effects, including beat-based processing, dynamic EQ, guitar and bass amps, multiband compression and a vocoder |
+| `captures/` | pure Blood package | reads captures of amps (`.nam`) and runs the small neural networks in them; used by `app/` and `fx/` |
 | `multisample/` | pure Blood package | reads SF2, SFZ, Decent Sampler and MPC instruments into zones, and says which zones a key plays |
 | `synth/`, `organ/`, `strings/` | pure Blood packages | instruments, including drawbar organ, electric piano, plucked or struck strings, winds and brass, and a chip |
 | `bloodsynth/` | pure Blood package | the 90 calculated instruments of [Bloodsynth](https://github.com/LordEmonad/bloodsynth), one file for each group; `built` says which are there, and the app offers only those. Its `LICENSE` is copied into the site |
@@ -396,6 +397,7 @@ without new project fields or a new plan version.
 | 49 | Steady level | Goal, raise at most, lower at most, speed, pauses below, keep above, mix |
 | 51 | Around the head | Direction, height, distance, room, turn, in time, every, speed, for speakers, mix |
 | 50 | Channel strip | Low cut, gate, compressor, gains of the four bands, warmth, level, mix, a switch for each of the six parts, tone first, speed, frequencies of the four bands |
+| 55 | Amp capture | Input, low, middle, high, gate, output, mix |
 | 35 | Live tuning | Key, scale, speed, amount, leave alone, keep vibrato, formants, mix, then a switch for each note from C to B |
 | 42 | Doubler | Copies, delay, spread, detune, width, wander, high cut, mix, low cut, uneven, speed |
 | 40 | Make room | Amount, threshold, attack, release, from, to, only the middle, listen, mix |
@@ -431,6 +433,14 @@ shows no such needle.
 
 Around the head (51) delays only the far ear, so it is not late. It hears the place in the song, and a round in time stands at the
 same angle at the same beat. The far ear is turned down more than a head does around the pitch where the two would cancel in mono.
+
+Amp capture (55) runs the network of a `.nam` file. The song has it in the one sample slot of the device as a mono recording with the rate
+`catalog.OWN_TABLE_RATE`, so nothing converts it, and it is saved and sent like every recording. Its numbers are those of `captures/shape.blood`:
+eight that say what it is, the shape of the network, then its weights. `app/amp_capture.blood` reads the file, and the engine checks the numbers again,
+because a project can come from anywhere; with a recording that is no capture the sound passes through. `bl_room_step` makes the network in short
+steps, and a new one takes over in two fades of 20 ms. The network runs at the rate of its capture, between two filters if the song has another, and
+is late by 40 frames at up to 48,000 Hz, or as long at higher rates (`catalog.amp_capture_delay`), with every capture and without one.
+Both sides go in together. A file that says how loud it is comes out at −18 dB for ordinary playing.
 
 Harshness (45) works on windows of about 43 ms (2,048 frames at 44.1 and 48 kHz) and is late by a window and a quarter. It counts as an
 effect that turns down.
@@ -1392,6 +1402,9 @@ app_table_over(h, x: f64, y: f64) -> bool       whether a file dropped here beco
 app_table_made(h, id: u32, mut out: [f32]) -> u32    audio of the table that was just made as this sample; forgotten once it is written
 app_table_picture(h, id: u32, waves: [f32]) -> bool    audio of a table of the song, for its picture
 app_table_name(h, id: u32, mut out: [u8]) -> u32    name of a recording of the song
+app_capture_open(h, name: [u8], data: [u8]) -> bool    reads a `.nam` file for the effect that asked for one or that it was dropped on; false if nothing changed
+app_capture_over(h, x: f64, y: f64) -> bool     whether a file dropped here becomes a capture, which app_capture_open then reads
+app_capture_made(h, id: u32, mut out: [f32]) -> u32    numbers of the capture that was just read as this sample; forgotten once they are written
 app_hits(h, clip: u32, rows: [f64]) -> bool      rows of seconds in the clip, least sensitivity and fade seconds; see “Cutting at hits”
 app_harmony_request(h, mut out: [u8]) -> u32      JSON bytes needed, 0 while the panel for backing voices is closed
 app_harmony(h, clip: u32, progress: f64, samples: [u32]) -> bool   progress of the voices; see “Backing voices”
@@ -1723,6 +1736,9 @@ See “Drums from the mouth”.
 
 Own tables: `297` with 0 chooses a file, with a sample id stores the table that `app_table_made` gives, and with a negative id wants the audio of
 that sample for `app_table_picture`. `298` saves the sample in its argument as a WAV file with a `clm ` note. `web/own-table.js` does both.
+
+Amp captures: `333` with 0 chooses a `.nam` file for `app_capture_open`, and with a sample id stores the capture that `app_capture_made` gives.
+`web/amp-capture.js` does both.
 
 Clip tool effects use **67** with argument **0** to start a job or **1** to apply its prepared result.
 **100** trims the clip to the range of the prepared result.

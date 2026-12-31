@@ -1,0 +1,129 @@
+/// A capture as a list of numbers, which the song keeps as if it were a recording, and the checks that every reader of that list relies on.
+///
+/// Eight numbers come first: `MAGIC`, `VERSION`, the kind, the sample rate, the loudness in dB, the number of parts, the number of weights and
+/// where they begin. A WaveNet then has, for each part, its inputs, channels, outputs to the head, the length of the filter there, whether
+/// that has a constant, and its number of layers, and for each of those the length of its filter, how far apart it reads, its curve,
+/// the slope of that and whether it is gated. An LSTM has the size of its memory. The weights follow in the order of the file. What comes
+/// after them does not count.
+namespace captures;
+
+pub const MAGIC: f32 = 5_128_013.0
+pub const VERSION: f32 = 1.0
+pub const WAVENET: f32 = 1.0
+pub const LSTM: f32 = 2.0
+/// The loudness of a capture that does not say it.
+pub const NO_LOUDNESS: f32 = 1000.0
+
+priv const AT_KIND: u64 = 2
+priv const AT_RATE: u64 = 3
+priv const AT_LOUDNESS: u64 = 4
+priv const AT_PARTS: u64 = 5
+priv const AT_WEIGHTS: u64 = 6
+priv const AT_FIRST: u64 = 7
+priv const HEAD: u64 = 8
+
+priv const TANH: f32 = 0.0
+priv const RELU: f32 = 1.0
+priv const LEAKY: f32 = 2.0
+priv const HARDTANH: f32 = 3.0
+priv const SIGMOID: f32 = 4.0
+
+pub const MOST_WEIGHTS: u64 = 60_000
+priv const MOST_ARRAYS: u64 = 8
+priv const MOST_CHANNELS: u64 = 64
+priv const MOST_LAYERS: u64 = 64
+priv const MOST_KERNEL: u64 = 64
+priv const MOST_DILATION: u64 = 8192
+/// The most numbers that all layers together remember.
+priv const MOST_MEMORY: u64 = 1 << 18
+/// The most multiplications for each frame, about four times those of the largest usual network.
+pub const MOST_WORK: u64 = 60_000
+
+priv fn valid_rate(rate: f64) -> bool { rate >= 44_100.0 && rate <= 192_000.0 && rate == std.f64.round(rate) }
+
+/// One filter of a network: how many go in and come out, its length and how far apart it reads.
+@derive(Copy)
+priv struct Filter { inputs: u64, outputs: u64, kernel: u64 = 1, apart: u64 = 1, constant: bool = true }
+
+fn Filter.weights(f: Filter) -> u64 { f.outputs * (f.inputs * f.kernel + if f.constant { 1 } else { 0 }) }
+fn Filter.memory(f: Filter) -> u64 { (f.kernel - 1) * f.apart * f.inputs }
+
+priv struct LayerShape { filter: Filter, shape: f32, slope: f32, gated: bool }
+priv struct ArrayShape { enter: Filter, layers: Vec<LayerShape>, leave: Filter }
+
+/// What the list says before the weights.
+priv struct Shape { rate: f64, loudness: Option<f64>, arrays: Vec<ArrayShape> = [], cells: u64 = 0, hidden: u64 = 0, first: u64, weights: u64, work: u64 }
+
+priv struct Numbers { words: [f32], at: u64 }
+
+fn Numbers.count(mut n: Numbers, most: u64) -> Option<u64> {
+    if n.at >= n.words.len() { return .None }
+    let x = n.words[n.at]
+    n.at += 1
+    if !(x >= 0.0 && x <= most.to_f32()) || x != std.f32.floor(x) { return .None }
+    .Some(x.to_u64())
+}
+fn Numbers.some(mut n: Numbers, most: u64) -> Option<u64> { let x = n.count(most)?; if x == 0 { .None } else { .Some(x) } }
+
+/// How many multiplications each frame takes, or nothing if this is no capture that can be played.
+pub fn work(words: [f32]) -> Option<u64> { if move shape_of(words) is .Some(s) { .Some(s.work) } else { .None } }
+
+/// The sample rate that a capture was made at, if the list is one.
+pub fn rate_of(words: [f32]) -> Option<f64> { if move shape_of(words) is .Some(s) { .Some(s.rate) } else { .None } }
+
+priv fn shape_of(words: [f32]) -> Option<Shape> {
+    if words.len() < HEAD || words[0] != MAGIC || words[1] != VERSION { return .None }
+    let rate = words[AT_RATE].to_f64()
+    if !valid_rate(rate) { return .None }
+    let db = words[AT_LOUDNESS]
+    let n = Numbers { words, at: AT_PARTS }
+    let parts = n.some(MOST_ARRAYS)?
+    let weights = n.some(MOST_WEIGHTS)?
+    let first = n.some(4096)?
+    let s = Shape { rate, loudness: if db.abs() < 200.0 { .Some(db.to_f64()) } else { .None }, first, weights, work: 0 }
+    let (need, memory) = (0u64, 0u64)
+    if words[AT_KIND] == LSTM {
+        s.cells = parts
+        s.hidden = n.some(MOST_CHANNELS)?
+        for i in 0..parts { need += 4 * s.hidden * ((if i == 0 { 1 } else { s.hidden }) + s.hidden) }
+        s.work = need + s.hidden
+        need += s.hidden * 6 * parts + s.hidden + 1
+    } else if words[AT_KIND] == WAVENET {
+        let (into, head) = (1u64, 0u64)
+        for i in 0..parts {
+            let inputs = n.some(MOST_CHANNELS)?
+            let channels = n.some(MOST_CHANNELS)?
+            let out = n.some(MOST_CHANNELS)?
+            let kernel = n.some(MOST_KERNEL)?
+            let constant = n.count(1)? == 1
+            let layers = n.some(MOST_LAYERS)?
+            // Each part takes what the one before it gives.
+            if inputs != into || (i > 0 && channels != head) { return .None }
+            into = channels
+            head = out
+            let a = ArrayShape { enter: Filter { inputs, outputs: channels, constant: false }, layers: [], leave: Filter { inputs: channels, outputs: out, kernel, constant } }
+            need += a.enter.weights() + a.leave.weights()
+            memory += a.leave.memory()
+            for _ in 0..layers {
+                let filter = Filter { inputs: channels, outputs: channels, kernel: n.some(MOST_KERNEL)?, apart: n.some(MOST_DILATION)? }
+                let shape = n.count(4)?.to_f32()
+                if n.at >= words.len() { return .None }
+                let slope = words[n.at]
+                n.at += 1
+                if !(slope.abs() <= 1.0) { return .None }
+                let gated = n.count(1)? == 1
+                if gated { filter.outputs = 2 * channels }
+                need += filter.weights() + filter.outputs + channels * (channels + 1)
+                memory += filter.memory()
+                a.layers.push(LayerShape { filter, shape, slope, gated })
+            }
+            s.arrays.push(move a)
+        }
+        if head != 1 { return .None }
+        s.work = need
+        need += 1
+    } else { return .None }
+    if n.at != first || need != weights || s.work > MOST_WORK || memory > MOST_MEMORY || words.len() < first + weights { return .None }
+    if words[first..first + weights].any({ w => !(w.abs() < 1.0e6) }) { return .None }
+    .Some(move s)
+}

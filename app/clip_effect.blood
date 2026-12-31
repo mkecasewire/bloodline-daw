@@ -225,7 +225,8 @@ priv fn effect_panel(mut v: ui.View<Msg>, m: Model) {
     let bpm = effect_bpm(m)
     let (from, to) = shown_range(e)
     let (_, _, pages) = effect_pages(e)
-    let kinds = catalog.EFFECTS
+    // A clip has no slot for a capture either.
+    let kinds = [k for k in catalog.EFFECTS if k != catalog.AMPCAP]
     let rows = match e.list {
         .Closed => rows_of(to - from, 2).to_f64() * EFFECT_ROW_H
         .Effects => rows_of(kinds.len(), 2).to_f64() * ITEM_H

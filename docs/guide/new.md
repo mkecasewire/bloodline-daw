@@ -14,6 +14,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   bars, or leave all but the kick out for a moment. [Add a fill…](app) Read more in [Notes](notes.md).
 - **Catch an idea on the phone.** Tap **Record an idea**, add layers with headphones and take the song to the computer.
   Read more in [Tablets, pens and phones](touch.md).
+- **Play guitar through captures of real amps.** Drop a `.nam` file on the new effect **Amp capture** and play through it, live or on a
+  recording. The song keeps the capture and takes it along. Read more in [Mixing](mixing.md).
 - **Do what most tracks need in one effect.** **Channel strip** has a low cut, a gate, a compressor with one setting, four bands of tone,
   warmth and level, with sounds to start from for eight kinds of tracks. Read more in [Mixing](mixing.md).
 - **Write beats and see all of a clip.** With **Draw** on, drag along a row of a drum track for a hit on every step. **Shift+W** shows

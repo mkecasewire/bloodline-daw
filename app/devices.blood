@@ -865,6 +865,10 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
         }
         if x.kind == catalog.LIVE_TUNE { tune_title(mut v, m, x) }
         if x.kind == catalog.ROOM { room_title(mut v, m, x) }
+        if x.kind == catalog.AMPCAP {
+            button(mut v, "choose_capture", "Choose capture", .Plain, 112.0, 23.0, false, Msg.ChooseCapture)
+            v.describe(0, "Choose a .nam file. You can also drop it on this panel.")
+        }
         if x.kind == catalog.LIVE_CLEAN { draw_learning(mut v, m, x) }
         if x.kind == catalog.RESONATORS { resonators_title(mut v, m, x) }
         if x.kind == catalog.PITCHER && x.params[catalog.PITCHER_IN_KEY] != 0.0 && m.song.song_key() is .Some(k)
@@ -899,6 +903,7 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
         if !wide { effect_sound(mut v, m, x) }
     }
     if x.kind == session.PLUGIN { draw_plugin(mut v, m, x); return }
+    if x.kind == catalog.AMPCAP { capture_line(mut v, m, x) }
     draw_fields(mut v, m, d, x)
     if x.kind == catalog.ROOM && x.on {
         let warning = room_warning(m)

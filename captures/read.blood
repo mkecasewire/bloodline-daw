@@ -1,0 +1,220 @@
+/// Reads a `.nam` file: JSON with the shape of a network and its weights.
+///
+/// The names in the files and the order of the weights are those of the MIT-licensed Python package `neural-amp-modeler`, which writes them.
+/// Two generations are read: the one with `head_size` and `gated`, and that of version 0.7 with `head`, `kernel_sizes` and `gating_mode`.
+/// What a network can have besides is refused by its name.
+namespace captures;
+
+/// Why a file cannot be used, as the end of a sentence that begins with its name.
+pub struct Refused { pub reason: str }
+
+/// A capture as a list of numbers that a song can keep like a recording; see `shape.blood`.
+pub struct Capture {
+    pub words: Vec<f32>
+    /// The name that its maker gave it, or nothing.
+    pub name: str
+}
+
+/// The longest file that is read. The usual ones have 20 to 400 kB.
+pub const MAX_FILE: u64 = 8 << 20
+priv const MAX_NAME: u64 = 200
+
+priv fn refused(reason: str) -> Refused { Refused { reason: reason.clone() } }
+
+/// Reads a file.
+pub fn read(data: [u8]) -> Capture fails { Refused } {
+    if data.len() > MAX_FILE { fail Refused { reason: "is too large for a capture" } }
+    let out = try { read_model(std.json.Cursor.new(data), true)? } catch {
+        std.json.Bad { .. } => fail Refused { reason: "is not a capture, or it is damaged" }
+        Refused { reason } => fail Refused { reason }
+    }
+    // The same check as in the engine, which takes nothing on trust.
+    if work(out.words).is_none() { fail Refused { reason: "has the wrong number of weights" } }
+    out
+}
+
+priv fn read_model(c: std.json.Cursor, outer: bool) -> Capture fails { std.json.Bad, Refused } {
+    let kind = c.field("architecture")?.as_str()?
+    let config = c.field("config")?
+    if kind == "SlimmableContainer" && outer { return read_largest(c, config)? }
+    let rate = 48_000.0f64
+    if c.get_field("sample_rate")? is .Some(x) && !(x.kind()? is .Null) { rate = x.as_f64()? }
+    if !valid_rate(rate) { fail Refused { reason: "was made at a sample rate that is not supported" } }
+    let head: Vec<f32> = [MAGIC, VERSION, 0.0, rate.to_f32(), NO_LOUDNESS, 0.0, 0.0, 0.0]
+    let name = ""
+    if c.get_field("metadata")? is .Some(m) && m.kind()? is .Object {
+        if m.get_field("loudness")? is .Some(x) && x.kind()? is .Number {
+            let db = x.as_f64()?
+            if db.abs() < 200.0 { head[AT_LOUDNESS] = db.to_f32() }
+        }
+        if m.get_field("name")? is .Some(x) && x.kind()? is .Str { name = x.as_str()? }
+    }
+    if name.len() > MAX_NAME { name = "" }
+    match kind {
+        "WaveNet" => { head[AT_KIND] = WAVENET; read_wavenet(config, mut head)? }
+        "LSTM" => { head[AT_KIND] = LSTM; read_lstm(config, mut head)? }
+        _ => fail Refused { reason: "is a capture of the kind “${short(kind)}”, which is not supported" }
+    }
+    let first = head.len()
+    let weights = c.field("weights")?
+    while weights.next_elem()? is .Some(x) {
+        if head.len() - first >= MOST_WEIGHTS { fail Refused { reason: "is too large for a capture" } }
+        let w = x.as_f64()?
+        if !(w.abs() < 1.0e6) { fail Refused { reason: "has weights that are not numbers" } }
+        head.push(w.to_f32())
+    }
+    head[AT_WEIGHTS] = (head.len() - first).to_f32()
+    head[AT_FIRST] = first.to_f32()
+    Capture { words: head, name }
+}
+
+// A file can hold one capture in several sizes, each good up to a `max_value`. The largest is the best.
+priv fn read_largest(c: std.json.Cursor, config: std.json.Cursor) -> Capture fails { std.json.Bad, Refused } {
+    let list = config.field("submodels")?
+    let best: Option<std.json.Cursor> = .None
+    let most = -1.0f64
+    let count = 0u64
+    while list.next_elem()? is .Some(x) {
+        count += 1
+        if count > 16 { fail Refused { reason: "has too many sizes" } }
+        let value = x.field("max_value")?.as_f64()?
+        if value > most { most = value; best = .Some(x.field("model")?) }
+    }
+    let .Some(model) = best else { fail Refused { reason: "holds no network" } }
+    let out = read_model(model, false)?
+    // The name stands outside.
+    if out.name.is_empty() && c.get_field("metadata")? is .Some(m) && m.kind()? is .Object && m.get_field("name")? is .Some(x) && x.kind()? is .Str {
+        out.name = x.as_str()?
+        if out.name.len() > MAX_NAME { out.name = "" }
+    }
+    out
+}
+
+priv fn short(text: str) -> str { if text.len() > 40 || text.is_empty() { "unknown" } else { text.clone() } }
+
+priv fn no(feature: str) -> Refused { Refused { reason: "uses “$feature”, which is not supported" } }
+
+// A whole number in a range, or another one if it is not there.
+priv fn count(c: std.json.Cursor, key: str, other: u64, most: u64) -> u64 fails { std.json.Bad, Refused } {
+    let x = c.u64_or(key, other)?
+    if x < 1 || x > most { fail Refused { reason: "has a “$key” that is out of range" } }
+    x
+}
+
+priv fn is_there(c: std.json.Cursor, key: str) -> bool fails { std.json.Bad } {
+    if c.get_field(key)? is .Some(x) { !(x.kind()? is .Null) } else { false }
+}
+
+// Parts that are switched on by `active`.
+priv fn is_active(c: std.json.Cursor, key: str, other: bool) -> bool fails { std.json.Bad } {
+    if c.get_field(key)? is .Some(x) && x.kind()? is .Object { x.bool_or("active", other)? } else { other }
+}
+
+priv fn read_wavenet(config: std.json.Cursor, mut to: Vec<f32>) fails { std.json.Bad, Refused } {
+    if is_there(config, "head")? { fail no("head") }
+    if is_there(config, "condition_dsp")? { fail no("condition_dsp") }
+    let list = config.field("layers")?
+    let arrays = 0u64
+    while list.next_elem()? is .Some(a) {
+        arrays += 1
+        if arrays > MOST_ARRAYS { fail Refused { reason: "has too many layers" } }
+        read_array(a, mut to)?
+    }
+    to[AT_PARTS] = arrays.to_f32()
+}
+
+priv fn read_array(a: std.json.Cursor, mut to: Vec<f32>) fails { std.json.Bad, Refused } {
+    for key in ["conv_pre_film", "conv_post_film", "input_mixin_pre_film", "input_mixin_post_film", "activation_pre_film", "activation_post_film", "layer1x1_post_film", "head1x1_post_film", "head1x1"] {
+        if is_active(a, key, false)? { fail no(key) }
+    }
+    if !is_active(a, "layer1x1", true)? { fail no("layer1x1") }
+    for key in ["groups_input", "groups_input_mixin", "condition_size"] { if a.u64_or(key, 1)? != 1 { fail no(key) } }
+    if a.get_field("layer1x1")? is .Some(x) && x.kind()? is .Object && x.u64_or("groups", 1)? != 1 { fail no("groups") }
+    let channels = count(a, "channels", 0, MOST_CHANNELS)?
+    if a.u64_or("bottleneck", channels)? != channels { fail no("bottleneck") }
+    let (out, kernel, bias) = if a.get_field("head")? is .Some(h) && h.kind()? is .Object {
+        (count(h, "out_channels", 0, MOST_CHANNELS)?, count(h, "kernel_size", 1, MOST_KERNEL)?, h.bool_or("bias", true)?)
+    } else { (count(a, "head_size", 0, MOST_CHANNELS)?, 1u64, a.bool_or("head_bias", true)?) }
+    let dilations = numbers(a.field("dilations")?, MOST_DILATION)?
+    let n = dilations.len()
+    if n == 0 || n > MOST_LAYERS { fail Refused { reason: "has too many layers, or none" } }
+    let kernels = numbers(if a.get_field("kernel_sizes")? is .Some(k) { k } else { a.field("kernel_size")? }, MOST_KERNEL)?
+    let always = a.get_field("gated")? is .Some(x) && x.kind()? is .Bool && x.as_bool()?
+    let curves = each(a.field("activation")?, n)?
+    let gates = if is_there(a, "gating_mode")? { each(a.field("gating_mode")?, n)? } else { [] }
+    let seconds = if is_there(a, "secondary_activation")? { each(a.field("secondary_activation")?, n)? } else { [] }
+    if kernels.len() != 1 && kernels.len() != n { fail Refused { reason: "has layers that do not fit together" } }
+    to.append_copy([count(a, "input_size", 1, MOST_CHANNELS)?.to_f32(), channels.to_f32(), out.to_f32(), kernel.to_f32(), if bias { 1.0 } else { 0.0 }, n.to_f32()])
+    for i in 0..n {
+        let gated = always
+        if !gates.is_empty() {
+            let mode = gates[i].name
+            if mode != "none" && mode != "gated" { fail no(short(mode)) }
+            gated = mode == "gated"
+            if gated && (seconds.is_empty() || seconds[i].name != "Sigmoid") { fail no("secondary_activation") }
+        }
+        to.append_copy([kernels[if kernels.len() == 1 { 0 } else { i }].to_f32(), dilations[i].to_f32(), shape_named(curves[i].name)?, curves[i].slope, if gated { 1.0 } else { 0.0 }])
+    }
+}
+
+// One number, or a list of them.
+priv fn numbers(c: std.json.Cursor, most: u64) -> Vec<u64> fails { std.json.Bad, Refused } {
+    let out: Vec<u64> = []
+    if c.kind()? is .Number { out.push(c.as_u64()?) } else {
+        let list = c.clone()
+        while list.next_elem()? is .Some(x) {
+            if out.len() > MOST_LAYERS { fail Refused { reason: "has too many layers, or none" } }
+            out.push(x.as_u64()?)
+        }
+    }
+    if out.any({ x => x < 1 || x > most }) { fail Refused { reason: "has layers that are out of range" } }
+    out
+}
+
+// The name of a curve and its slope below 0, which only `LeakyReLU` has.
+priv struct Curve { name: str, slope: f32 = 0.0 }
+
+// One value for all layers, or a list with one for each.
+priv fn each(c: std.json.Cursor, n: u64) -> Vec<Curve> fails { std.json.Bad, Refused } {
+    let out: Vec<Curve> = []
+    if !(c.kind()? is .Array) {
+        for _ in 0..n { out.push(read_curve(c)?) }
+        return out
+    }
+    let list = c.clone()
+    while list.next_elem()? is .Some(x) {
+        if out.len() == n { fail Refused { reason: "has layers that do not fit together" } }
+        out.push(read_curve(x)?)
+    }
+    if out.len() != n { fail Refused { reason: "has layers that do not fit together" } }
+    out
+}
+
+// A name, a name with settings, or nothing.
+priv fn read_curve(c: std.json.Cursor) -> Curve fails { std.json.Bad, Refused } {
+    if c.kind()? is .Null { return Curve { name: "" } }
+    let named = !(c.kind()? is .Object)
+    let name = if named { c.as_str()? } else { c.field("type")?.as_str()? }
+    if name == "Hardtanh" && !named && (c.f64_or("min_val", -1.0)? != -1.0 || c.f64_or("max_val", 1.0)? != 1.0) { fail no("Hardtanh") }
+    if name != "LeakyReLU" { return Curve { name } }
+    let slope = if named { 0.01 } else { c.f64_or("negative_slope", 0.01)? }
+    if !(slope.abs() <= 1.0) { fail no("LeakyReLU") }
+    Curve { name, slope: slope.to_f32() }
+}
+
+priv fn shape_named(name: str) -> f32 fails { Refused } {
+    match name {
+        "Tanh" => TANH
+        "ReLU" => RELU
+        "LeakyReLU" => LEAKY
+        "Hardtanh" => HARDTANH
+        "Sigmoid" => SIGMOID
+        _ => fail no(short(name))
+    }
+}
+
+priv fn read_lstm(config: std.json.Cursor, mut to: Vec<f32>) fails { std.json.Bad, Refused } {
+    if config.u64_or("input_size", 1)? != 1 { fail no("input_size") }
+    to[AT_PARTS] = count(config, "num_layers", 1, MOST_ARRAYS)?.to_f32()
+    to.push(count(config, "hidden_size", 0, MOST_CHANNELS)?.to_f32())
+}

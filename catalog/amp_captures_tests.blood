@@ -1,0 +1,12 @@
+namespace catalog
+
+test "the amp capture keeps its number, begins without a change and has six sounds" {
+    assert AMPCAP == 55 && kind_name(AMPCAP) == .Some("Amp capture") && is_effect(AMPCAP) && sample_count(AMPCAP) == 1 && !takes_key(AMPCAP)
+    assert param_count(AMPCAP).to_u64() == AMPCAP_PARAMS && preset_count(AMPCAP) == 6
+    let list = params(AMPCAP)
+    for i in 0..AMPCAP_GATE { assert list[i].default == 0.0 }
+    assert list[AMPCAP_GATE].default == AMPCAP_GATE_OFF && list[AMPCAP_OUTPUT].default == 0.0
+    // As late at every rate, and soon enough to play through.
+    assert delay_frames(AMPCAP, [], 48_000.0) == 40 && delay_frames(AMPCAP, [], 96_000.0) == 80
+    check_patches(AMPCAP)
+}

@@ -12,6 +12,7 @@ priv fn device(kind: u32, rate: f32, settings: [(u64, f64)]) -> Device {
         let .Some(ir) = move convolve.prepare(rate, [[0.5]], request) else { return panic_device() }
         assert d.install_room(move ir)
     }
+    if kind == AMPCAP { amp_capture_give(mut d, 1, amp_capture_words(48_000)) }
     d
 }
 priv fn panic_device() -> Device {
@@ -128,6 +129,7 @@ priv fn lively(kind: u32) -> Vec<(u64, f64)> {
         catalog.TREMOLO => [(catalog.TRM_DEPTH.to_u64(), 80.0), (catalog.TRM_RATE.to_u64(), 5.0), (catalog.TRM_OFFSET.to_u64(), 90.0), (catalog.TRM_HARMONIC.to_u64(), 40.0)]
         catalog.BODY => [(0, 5.0), (2, 75.0), (5, 2.0)]
         catalog.STRIP => [(catalog.STRIP_CUT, 60.0), (catalog.STRIP_GATE, -30.0), (catalog.STRIP_SQUEEZE, 60.0), (3, 6.0), (4, -4.0), (5, 3.0), (6, 5.0), (catalog.STRIP_WARMTH, 60.0), (catalog.STRIP_LEVEL, 2.0), (catalog.STRIP_MIX, 80.0)]
+        catalog.AMPCAP => [(catalog.AMPCAP_INPUT, 6.0), (catalog.AMPCAP_LOW, 4.0), (2, -3.0), (3, 5.0), (catalog.AMPCAP_GATE, -40.0), (catalog.AMPCAP_OUTPUT, -3.0), (catalog.AMPCAP_MIX, 80.0)]
         catalog.VOLUME_SHAPE => [(catalog.VSHAPE_EVERY.to_u64(), 0.0), (catalog.VSHAPE_CURVE.to_u64(), 7.0), (catalog.VSHAPE_PART.to_u64(), 2.0)]
         catalog.VOWEL => [(catalog.VOW_MOVEMENT.to_u64(), 1.0), (catalog.VOW_TIME.to_u64(), 4.0), (catalog.VOW_DRIVE.to_u64(), 30.0), (catalog.VOW_MIX.to_u64(), 80.0)]
         catalog.LIVE_TUNE => [(0, 9.0), (1, 0.0), (2, 0.0), (5, 20.0), (6, 3.0), (7, 80.0)]
@@ -218,8 +220,9 @@ test "the kinds and their parameters keep their numbers" {
         "47 Volume shape: Every, Curve, Amount %, Smooth ms, Part, Split at Hz, Hits, Hit level dB, Points, Place 1 %, Level 1 %, Place 2 %, Level 2 %, Place 3 %, Level 3 %, Place 4 %, Level 4 %, Place 5 %, Level 5 %, Place 6 %, Level 6 %, Place 7 %, Level 7 %, Place 8 %, Level 8 %",
         "48 Wooden body: Body, Size %, How much body %, Air %, Tame the pickup %, Notch, Cut at Hz, Mix %",
         "49 Steady level: Goal LUFS, Raise at most dB, Lower at most dB, Speed, Pauses below LUFS, Keep above dB, Mix %",
-        "51 Around the head: Direction °, Height °, Distance m, Room %, Turn, In time, Every, Speed Hz, For speakers, Mix %",
         "50 Channel strip: Low cut Hz, Gate below dB, Compress %, Low dB, Low mid dB, High mid dB, High dB, Warmth %, Level dB, Mix %, Cut on, Gate on, Comp on, Tone on, Warm on, Level on, Tone first, Speed, Low at Hz, Low mid at Hz, High mid at Hz, High at Hz",
+        "51 Around the head: Direction °, Height °, Distance m, Room %, Turn, In time, Every, Speed Hz, For speakers, Mix %",
+        "55 Amp capture: Input dB, Low dB, Middle dB, High dB, Gate below dB, Output dB, Mix %",
     ]
     assert KINDS.len() == want.len()
     for i in 0..KINDS.len() {
@@ -471,6 +474,8 @@ test "neutral settings return the input unchanged" {
             assert d.latency() == 10_240
         } else if kind == SOFTEN {
             assert d.latency() == 2560
+        } else if kind == AMPCAP {
+            assert d.latency() == 40
         } else {
             assert d.latency() == 0
         }
@@ -597,6 +602,8 @@ priv fn bound(kind: u32) -> f32 {
         catalog.SPECTRAL => 12.0
         // Four bands of +12 dB side by side, +18 dB of level and what the compressor makes up.
         catalog.STRIP => 6000.0
+        // The network gives at most 2.1; three bands of +12 dB and +20 dB of output.
+        catalog.AMPCAP => 1400.0
         // Four ways at once, and all-pass filters that gather noise into peaks.
         catalog.SURROUND_WIDTH => 14.0
         // +18 dB maximum attack/sustain boost.
@@ -651,6 +658,8 @@ priv fn rest_seconds(kind: u32, values: [f64]) -> f64 {
         catalog.AROUND => 0.4
         // The low cut at 20 Hz.
         catalog.STRIP => 0.6
+        // What takes the constant part away works at 5 Hz.
+        catalog.AMPCAP => 1.2
         // The filter at 20 Hz.
         catalog.WARMTH => 0.4
         // The delay and the fade of a held moment at 8 kHz, then 120 dB of blur.
@@ -753,6 +762,7 @@ test "long random movement stays bounded: spectral" (seed: u64) { wander(SPECTRA
 test "long random movement stays bounded: steady level" (seed: u64) { wander(LEVELLER, seed) }
 test "long random movement stays bounded: around the head" (seed: u64) { wander(AROUND, seed) }
 test "long random movement stays bounded: channel strip" (seed: u64) { wander(STRIP, seed) }
+test "long random movement stays bounded: amp capture" (seed: u64) { wander(AMPCAP, seed) }
 test "long random movement stays bounded: width" (seed: u64) { wander(SURROUND_WIDTH, seed) }
 
 /// The sharpest corner: the largest second difference. A smooth low tone has almost none; a jump has its own height.
@@ -986,7 +996,7 @@ test "catalog effect limits and defaults agree with what the device accepts and 
     let input = noise(24000, 0.8, 17)
     for kind in catalog.EFFECTS {
         assert catalog.is_effect(kind) && !catalog.is_instrument(kind)
-        assert catalog.sample_count(kind) == if kind == ROOM { 1 } else { 0 }
+        assert catalog.sample_count(kind) == if kind == ROOM || kind == AMPCAP { 1 } else { 0 }
         let list = catalog.params(kind)
         assert list.len() == catalog.param_count(kind).to_u64()
         let fresh = device(kind, RATE, [])
