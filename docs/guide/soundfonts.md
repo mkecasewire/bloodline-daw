@@ -70,8 +70,16 @@ The buttons above the map do more at once:
   loop choose among the best three. The end of the loop fades into its beginning in a copy of the recording,
   and the recording itself stays as it was.
 
-**Save as SFZ…** saves the instrument as a ZIP that Bloodline and other samplers open. The settings of the panel, such as **Tune** and
-**Level** for the whole instrument, are not part of it.
+## Use it in other samplers
+
+**Save as SFZ…** in the panel of the instrument saves it as a ZIP with an `.sfz` file and its recordings, as WAV or FLAC. Bloodline
+and other samplers open it. The settings of the panel, such as **Tune** and **Level**, are worked into it. Before you save, the
+window names what an SFZ file has no place for.
+
+A kit of the **Drum machine** goes the same way: press **Edit…** below the pads and choose **Save the kit as SFZ…**. Each pad keeps its
+key, layers and choke group. Pads such as **Kick**, whose sound is calculated and not recorded, cannot go along.
+
+If you bought a sound, or it came with an app or a plugin, check that you may hand it on.
 
 ## Use it in other songs
 
@@ -80,6 +88,9 @@ list in every song, with its settings and recordings, and you do not need the fi
 [Shape the sound](sound.md) says more about your own sounds.
 
 ## Settings
+
+**Zones** shows which keys play a recording, and how hard you have to play them: soft at the bottom, hard at
+the top. The keys that sound light up.
 
 - **Tune** moves the pitch, in cents. 100 cents are one key.
 - **Release length** makes notes ring shorter or longer after you let go.
@@ -90,15 +101,15 @@ list in every song, with its settings and recordings, and you do not need the fi
 
 Some instruments hold several ways of playing, such as sustained, short and plucked strings.
 
-- Click the name of the style, beside **SF2 or SFZ file…**, and choose another one.
+- Click its button under **Playing style**.
 - Or play its key. The keys that change the style show its name in the note editor, usually far below
   the notes. Such a key makes no sound, and the style stays until the next one.
 - A song that starts in the middle uses the style that was chosen last before that place.
 
 ## Sliders of the instrument
 
-An SFZ file can name its own controls, such as **Bow noise** or **Air**. They become sliders beside the
-others, up to 32. Those with a name come first. If they do not all fit, **More** shows the rest.
+An SFZ file can name its own controls, such as **Bow noise** or **Air**. They become knobs under
+**File's sliders**, up to 32. Those with a name come first. If they do not all fit, **More** shows the rest.
 Like every setting, they can be automated.
 
 The modulation wheel and pitch bend do what the file says, both live and from the notes in the song.

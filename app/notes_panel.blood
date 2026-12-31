@@ -237,6 +237,10 @@ pub fn Model.on_notes(mut m: Model, move msg: RollMsg, move cmds: ui.Cmds<Msg>) 
     }
     if msg is .Mark { x, free } { if n.cell { n.marker = n.roll.marked(x, free) } else { m.mark(n.roll.marked(x, free)) } }
     let tell = msg is .Place | .Pick { .. } | .Louder { .. } | .Nudge { .. } | .Shift { .. } | .Stretch { .. } | .Delete | .Duplicate | .SelectAll | .Paste
+    if msg is .Apply && m.voice_to_track(mut n) {
+        m.notes = .Some(move n)
+        return cmds
+    }
     // The copied notes outlive the panel.
     n.roll.copied = std.mem.replace(mut m.copied_notes, [])
     n.roll.copied_from = std.mem.replace(mut m.copied_from, [])
@@ -392,6 +396,7 @@ priv fn Model.sync_cell(m: Model, mut n: NotesPanel) -> bool {
 
 /// Asks the host for the note that is held in the editor, once for each change. A recording hears only what is played.
 pub fn Model.sound_written(mut m: Model) {
+    m.sound_panel_key()
     let now = if m.notes is .Some(n) && n.roll.sounding() is .Some((pitch, velocity)) && !m.taking() && m.live_track() != 0 {
         pitch.to_f64() * 128.0 + std.f64.round(velocity * 127.0)
     } else if m.checked_sound() is .Some((pitch, velocity)) && !m.taking() && m.live_track() != 0 {

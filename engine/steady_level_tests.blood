@@ -1,0 +1,32 @@
+namespace engine
+
+test "a lane moves the goal of steady level in a song, the same in any block size and without the heap" {
+    // Two seconds of a quiet 1 kHz. The goal rises from -36 to -20 in the second half.
+    let words = with_devices(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 16_000.0)]), [(5.0, 0.0, catalog.LEVELLER)])
+    let sample = Vec.from_fn(16_000) { i => (0.05 * std.f64.sin(std.f64.TAU * 1000.0 * i.to_f64() / 8000.0)).to_f32() }
+    words[17] = 1.0
+    words[18] = 2.0
+    words.append_copy([1.0, 0.0, catalog.LVL_GOAL.to_f64(), 2.0, 1.0, -36.0, 1.2, -20.0])
+    let first = steady_level_song(words, sample, 128).0
+    for block in [128u64, 37, 4096] {
+        let (l, r) = steady_level_song(words, sample, block)
+        for i in 0..l.len() { assert l[i] == r[i] && (l[i] - first[i]).abs() < 0.0005 }
+    }
+    // It goes down first and then up.
+    assert loudest(first[6000..8000]) < 0.03 && loudest(first[14_000..]) > 2.0 * loudest(first[6000..8000])
+    let e = steady_level_engine(words, sample)
+    let before = std.perf.heap_allocs()
+    let _ = render_without_heap(mut e, 20)
+    assert std.perf.heap_allocs() == before && e.latency() == 0
+}
+
+priv fn steady_level_engine(words: Vec<f64>, sample: Vec<f32>) -> Engine {
+    let e = open()
+    assert e.begin_sample(1, 1, 16_000) && e.write_sample(1, 0, 0, sample)
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+    e
+}
+
+priv fn steady_level_song(words: Vec<f64>, sample: Vec<f32>, block: u64) -> (Vec<f32>, Vec<f32>) {
+    render(mut steady_level_engine(words, sample), 16_000, block)
+}

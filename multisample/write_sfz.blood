@@ -100,6 +100,9 @@ priv fn write_zone(mut out: str, p: Placed, choices: Choices, to: Written, numbe
     push_setting(mut out, "pan", z.pan * 100.0, 0.0)
     push_setting(mut out, "amp_veltrack", z.velocity_depth * 100.0, 100.0)
     if z.velocity_curve != 2.0 && z.velocity_depth != 0.0 && !lost.contains("the curve of the velocity") { lost.push("the curve of the velocity") }
+    for (is_so, what) in [(z.reversed, "playing backwards"), (z.loop_fade != 0.002 && z.loop_kind is .Always | .UntilRelease, "the blend across a loop"), (z.glide != 0.0, "the glide"), (z.drive != 0.0, "the drive of the filter")] {
+        if is_so && !lost.contains(what) { lost.push(what.clone()) }
+    }
     write_envelope(mut out, "ampeg", z.amp)
     if z.pitch_depth != 0.0 {
         push_setting(mut out, "pitcheg_depth", z.pitch_depth, 0.0)
