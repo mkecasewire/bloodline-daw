@@ -183,6 +183,31 @@ test('a track is processed whole, in time despite the delay of its plugins', asy
   assert.deepEqual([tracks.unheard(), log.reports], [[], []])
 })
 
+test('a track that changes during an export gets a sound of its own', async () => {
+  const rows = [{ device: 5 }]
+  const { tracks, log, heard } = rig({ rows })
+  tracks.sync()
+  tracks.use(fakeCompanion(), list)
+  await tracks.settled()
+  const id = log.sounds.get(5)[0]
+  const turn = async (gain) => {
+    rows[0].gain = gain
+    tracks.sync()
+    await tracks.settled()
+    return log.sounds.get(5)[0]
+  }
+  // Without an export the same sound is changed.
+  assert.equal(await turn(0.5), id)
+  const lent = tracks.borrow()
+  const before = lent.sample(id).channels[0].slice()
+  const next = await turn(0.25)
+  assert.notEqual(next, id)
+  assert.deepEqual(lent.sample(id).channels[0], before)
+  close(heard(5)[100], before[100] / 2)
+  lent.done()
+  assert.equal(await turn(0.75), next)
+})
+
 test('plugins of several tracks open at the same time, but not all at once', async () => {
   const rows = [1, 2, 3, 4, 5, 6].map((track) => ({ device: track + 10, track }))
   const { tracks, log } = rig({ rows })

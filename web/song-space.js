@@ -124,9 +124,9 @@ export function tally(songs, sizes) {
 export const total = ({ songs, shared, other }) =>
   songs.reduce((sum, x) => sum + x.project + x.steps + x.recordings + x.frozen + x.unused + x.stretched + x.versions, shared + other)
 
-// What is kept for all songs, apart from them: own sounds, own templates, references, the lists of albums and mixes, and the
+// What is kept for all songs, apart from them: own sounds, own templates, references, the last exports, the lists of albums and mixes, and the
 // names in own sample folders and in a folder with copies.
-const LIBRARY = ['bloodline-sounds', 'bloodline-templates', 'bloodline-references', 'bloodline-album', 'bloodline-samples', 'bloodline-folder-copies']
+const LIBRARY = ['bloodline-sounds', 'bloodline-templates', 'bloodline-references', 'bloodline-exports', 'bloodline-album', 'bloodline-samples', 'bloodline-folder-copies']
 
 /** How many bytes a database takes, reading one value at a time. 0 if it is not there or cannot be read. */
 async function weighDatabase(name) {

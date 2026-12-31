@@ -8,6 +8,8 @@ async function onStage(page) {
   await page.goto('/')
   await control(page, 'Load the demo song').click({ force: true })
   await expect(control(page, 'Drums menu')).toBeAttached({ timeout: 30_000 })
+  // The page takes no edits until the demo is whole.
+  await expect(page.locator('#hold[open]')).toHaveCount(0)
   await expect(control(page, 'Play (Space)')).toBeAttached()
   await page.keyboard.press('Control+k')
   await page.getByRole('textbox', { name: 'Find a command, track, clip or audio file' }).fill('Set list…')

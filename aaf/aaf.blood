@@ -56,6 +56,7 @@ pub struct Clip {
     pub cross_out: f64 = 0.0
     /// Its level, in seconds of the recording. Straight from one point to the next.
     pub line: Vec<Point> = []
+    pub mute: bool = false
 }
 
 /// A point of a line.

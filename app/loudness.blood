@@ -109,7 +109,7 @@ pub fn draw_loudness(mut v: ui.View<Msg>, m: Model) {
                 button(mut v, "file", if p.busy { "Measuring…" } else { "Measure the song" }, if p.busy { .Off } else { .On }, 120.0, 24.0, false, Msg.MeasureFile)
                 button(mut v, "again", "Start again", .Plain, 80.0, 24.0, false, Msg.RestartLoudness)
                 v.space()
-                button(mut v, "close", "Close", .Plain, 60.0, 24.0, false, Msg.ToggleLoudness)
+                close_button(mut v, "the loudness", "Close", 60.0, 24.0, Msg.ToggleLoudness)
             }
         }
     }

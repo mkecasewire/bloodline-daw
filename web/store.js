@@ -567,6 +567,9 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
   const unsaved = new Map()
   // Audio of an import that has no song yet: `{ sample, kept }`, where `kept` says that a saved project has stored it.
   const held = new Map()
+  // The keys of audio that exports still read, each with how many do. It stays, also when no song uses it any more.
+  const borrowed = new Map()
+  const usedNow = (index) => new Set([...usedKeys(index), ...borrowed.keys()])
   // What the page before did not finish: the name of an import, and the ids of audio that its song lists but that was not stored.
   let cut = { lost: [] }
   let asked = false
@@ -727,7 +730,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
             }
             list.last = song
             projects.put(list, SONGS_KEY)
-            const used = usedKeys(next)
+            const used = usedNow(next)
             if (making) used.add(making)
             if (!before || [...before].some((key) => !used.has(key))) collect(projects, samples, otherSongs(list, song), used)
           } catch (error) {
@@ -855,7 +858,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
     await transaction(db, 'readwrite', (projects, samples) => {
       projects.delete(BACKUP_KEY)
       projects.get(SONGS_KEY).onsuccess = ({ target }) =>
-        collect(projects, samples, otherSongs(target.result, FIRST), usedKeys(index))
+        collect(projects, samples, otherSongs(target.result, FIRST), usedNow(index))
     })
   }
 
@@ -962,6 +965,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
             else if (waiting && !(waiting.kept && next.links.has(id))) {
               key = audioKey(next, id)
               arrived.push([key, waiting])
+              if (waiting.sample.recorded >= 0) (next.recorded ??= new Map()).set(key, waiting.sample.recorded)
             }
             key ??= next.staged.get(id) ?? next.links.get(id)
             if (key !== undefined) links.set(id, key)
@@ -1078,6 +1082,8 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
     }).finally(() => { swaps-- })
   }
 
+  // The version that has the song from before the last restore.
+  let left
   // Save the outgoing project, then replace the bytes and links together.
   async function restore(id, variant = false) {
     if (!writable) return false
@@ -1095,7 +1101,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
           next.versions[0].variant = true
           next.activeVariant = target.name
           remove(next, versions, [id], song)
-        } else keep(next, versions, song, current, time, match)
+        } else left = keep(next, versions, song, current, time, match)
         next.staged.clear()
         next.links = target.links
         next.snapshot = variant ? undefined : id
@@ -1345,7 +1351,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
         drop(next, versions, projects)
         next.revision++
         projects.put(next, songKey(HISTORY_KEY, id))
-        collect(projects, samples, otherSongs(list, id), usedKeys(next))
+        collect(projects, samples, otherSongs(list, id), usedNow(next))
       }
     }, prepare)
     if (!done) throw Error(IN_USE)
@@ -1436,14 +1442,17 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
     }
   }
 
-  function dropRescue() {
-    keeping = false
+  /** Forgets the recording, or only its sound before the frame `before`. */
+  function dropRescue(before) {
+    if (before === undefined) keeping = false
     if (!writable) return
     const mine = rescueKey()
     return transaction(db, 'readwrite', (_, samples) => {
       const keys = samples.getAllKeys()
       keys.onsuccess = () => {
-        for (const key of keys.result) if (key === mine || key[0] === mine) samples.delete(key)
+        for (const key of keys.result) {
+          if (before === undefined ? key === mine || key[0] === mine : key[0] === mine && key[1] < before) samples.delete(key)
+        }
       }
     }).catch((error) => console.warn('An old recording was not cleared.', error))
   }
@@ -1502,7 +1511,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
     /**
      * Keeps a recording while it is made, so that a crash or a reload does not lose it. `begin(info)` replaces the one
      * before, `piece(frame, channels)` adds sound, `notes(number, part)` what was played, and `end()` forgets it all, once
-     * the project has the recording. `read()` gives what an earlier page left, as `{ ...info, from, end, channels, notes }`,
+     * the project has the recording, or `end(frame)` only the sound before a frame. `read()` gives what an earlier page left, as `{ ...info, from, end, channels, notes }`,
      * or undefined. The frames `from` and `end` and the number of channels are there only with sound, which
      * `sound(channel)` reads, one at a time to save memory.
      */
@@ -1514,7 +1523,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
       }),
       piece: (frame, channels) => enqueue(() => keepPieces(channels.map((data, i) => [data, [rescueKey(), frame, i]]))),
       notes: (number, part) => enqueue(() => keepPieces([[part, [rescueKey(), 'notes', number]]])),
-      end: () => enqueue(dropRescue),
+      end: (before) => enqueue(() => dropRescue(before)),
       read: () => enqueue(readRescue),
       sound: (channel) => enqueue(() => readSound(channel)),
     },
@@ -1593,6 +1602,45 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
       return readers
     },
 
+    /**
+     * The audio of the active project as it is now, for an export that reads it bit by bit: `sample(id)` resolves to one of `ids`, or
+     * to nothing if it is missing. Until `done()` it stays, whatever happens to the song.
+     */
+    borrow(ids) {
+      const found = new Map()
+      const keys = []
+      let over = false
+      // In turn, so that audio which is just being stored counts too, and later saves find it borrowed.
+      const ready = enqueue(() => {
+        if (over) return
+        for (const id of ids) {
+          const waiting = unsaved.get(id) ?? held.get(id)?.sample
+          const key = history?.staged.get(id) ?? history?.links.get(id)
+          if (waiting) found.set(id, { waiting })
+          else if (key !== undefined) {
+            found.set(id, { key })
+            keys.push(key)
+            borrowed.set(key, (borrowed.get(key) ?? 0) + 1)
+          }
+        }
+      })
+      return {
+        async sample(id) {
+          await ready
+          const { waiting, key } = found.get(id) ?? {}
+          if (key === undefined) return waiting
+          return decoded(await enqueue(() => transaction(db, 'readonly', (_, samples) => getSample(samples, key))))
+        },
+        done() {
+          over = true
+          for (const key of keys.splice(0)) {
+            if (borrowed.get(key) > 1) borrowed.set(key, borrowed.get(key) - 1)
+            else borrowed.delete(key)
+          }
+        },
+      }
+    },
+
     /** Metadata of a sample in the active project or a version, without reading its audio pieces. */
     sampleInfo: (id, version) => enqueue(async () => {
       if (version === undefined && held.has(id)) return sampleInfoOf(held.get(id).sample)
@@ -1657,6 +1705,8 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
         if (arriving.get(id) === sample) arriving.delete(id)
         // Another project has taken the place of its own, where the same id may be other audio.
         if (mine !== turn) return
+        // A save in the meantime has stored it with the song.
+        if (!like && held.get(id)?.kept && held.get(id).sample === sample && history.links.has(id)) return
         unsaved.set(id, sample)
         if (!writable) return
         try {
@@ -1928,7 +1978,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
         dropLeft(id)
         list.songs = list.songs.filter((x) => x !== row)
         projects.put(list, SONGS_KEY)
-        collect(projects, samples, otherSongs(list, id), new Set(), songKey(RESCUE_KEY, id))
+        collect(projects, samples, otherSongs(list, id), new Set(borrowed.keys()), songKey(RESCUE_KEY, id))
       }
     })),
 
@@ -2088,6 +2138,11 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
       } catch (error) {
         throw Error(explain(error))
       }
+    }),
+    /** The version that leads back to the song as it was before the last `restoreVersion`. */
+    leftVersion: () => enqueue(() => {
+      const { time, name } = history?.versions.find((v) => v.id === left) ?? {}
+      return time && { time, name }
     }),
     restoreVersion: (id) => swap(() => id !== undefined && restore(id)),
     deleteVersion: (id) => enqueue(async () => {

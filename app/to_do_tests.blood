@@ -62,6 +62,24 @@ test "a flag opens its note, and one that is done has none and stands last" {
     assert r.m.song.undo() && to_do_words_of(r) == "<b>first</b>@4.0|second@8.0"
 }
 
+test "the flag of a note at the start marker stands beside it" {
+    let r = Rig.new()
+    r.m.marker = 4.0
+    r.note("here")
+    r.key(0, 27.0)
+    let beside = r.controls("here")[0]
+    assert beside.0 == TIMELINE_X + 4.0 * 24.0 + 10.0
+    r.click(0, beside.0 + 5.0, RULER_Y + 5.0)
+    assert r.m.to_do.open && r.m.to_do.field.value == "here"
+    // Just in front of the marker it stands on the other side, and alone at its own place.
+    r.m.marker = 4.25
+    r.redraw()
+    assert r.controls("here")[0].0 == TIMELINE_X + 102.0 - 10.0
+    r.m.marker = 8.0
+    r.redraw()
+    assert r.controls("here")[0].0 == TIMELINE_X + 96.0
+}
+
 test "words typed for a note stay in the field during a take" {
     let (r, voice) = sung()
     select(mut r, 8.0, 12.0, voice)

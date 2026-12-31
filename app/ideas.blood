@@ -428,7 +428,7 @@ priv fn draw_idea(mut v: ui.View<Msg>, m: Model, x: Ideas) {
         button(mut v, "another", "Another idea", .Plain, 84.0, 24.0, false, Msg.Idea { action: .Another })
         button(mut v, "add", "Add to song", if x.stage is .Adding { .Off } else { .Plain }, 80.0, 24.0, false, Msg.Idea { action: .Add })
         v.space()
-        button(mut v, "close", "Close", .Plain, 54.0, 24.0, false, Msg.Idea { action: .Toggle })
+        close_button(mut v, "the ideas", "Close", 54.0, 24.0, Msg.Idea { action: .Toggle })
     }
 }
 

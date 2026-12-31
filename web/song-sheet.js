@@ -190,7 +190,7 @@ export function openSongSheet({ exports: x, handle, wake }, { save }) {
     #song-sheet :is(button,select) { border: 1px solid var(--button-edge); background: var(--button); color: inherit; font: inherit; padding: 5px 9px; max-width: 200px }
     #song-sheet button:hover { background: var(--button-hover) }
     #song-sheet [data-print] { background: var(--on); color: var(--white-ink) }
-    #song-sheet section { flex: 1; overflow: auto; padding: 20px; background: #626468 }
+    #song-sheet section { flex: 1; overflow: auto; padding: 20px; background: var(--base) }
     #song-sheet svg { color: #17191c; fill: currentColor; display: block; width: min(100%,840px); margin: 0 auto 16px; box-shadow: 0 2px 6px #17191c55 }
     #song-sheet .chord { cursor: ew-resize; touch-action: none; user-select: none }
     #song-sheet .chord:is(:hover,:focus,.held) { color: #0b63b5; fill: currentColor; outline: none; text-decoration: underline }

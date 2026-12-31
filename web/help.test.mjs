@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { newsLine, searchPages } from './help.js'
+import { newsLine, searchPages, unseenNews } from './help.js'
 
 const pages = [
   { id: 'intro', title: 'First song', blocks: ['Choose a drum loop.', 'Change the tempo.'] },
@@ -38,4 +38,14 @@ test('a short search can use the heading and a control in either order', () => {
     { id: 'time', title: 'Time and tempo', index: 0, snippet: 'Set the tempo with Tap.' }
   ])
   assert.deepEqual(searchPages(pages, 'missing words'), [])
+})
+
+test('an added entry of the news is marked, but not a moved one or one with a corrected text', () => {
+  const entry = (bold, rest) => ({ rest, querySelector: () => ({ textContent: bold + '.' }) })
+  const before = [entry('Draw a kick', 'Choose Kick maker.'), entry('Tune a voice', 'Press Tune.'), entry('Loop yourself', 'Add Looper.')]
+  const seen = ['Draw a kick', 'Tune a voice', 'Loop yourself']
+  assert.deepEqual(unseenNews(before, seen), [])
+  const [kick, , looper] = before
+  const added = entry('Hum a tune', 'Press Hum.')
+  assert.deepEqual(unseenNews([looper, added, entry('Tune a voice', 'Press Tune twice.'), kick], seen), [added])
 })

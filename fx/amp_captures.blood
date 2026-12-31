@@ -15,8 +15,7 @@ priv const AMPCAP_GATE_DB: f64 = -60.0
 priv const AMPCAP_GATE_RELEASE_MS: f64 = 100.0
 /// How fast the gate lets go when it is switched off.
 priv const AMPCAP_GATE_AWAY_MS: f64 = 20.0
-/// Captures that say how loud they are come out as loud as this, in dB, within so much of a change.
-priv const AMPCAP_LEVEL: f64 = -18.0
+/// The most that `captures.LEVEL` changes a capture.
 priv const AMPCAP_MOST_CHANGE: f64 = 30.0
 /// Takes away the constant part that uneven bending leaves.
 priv const AMPCAP_DC_HZ: f64 = 5.0
@@ -289,7 +288,7 @@ priv fn amp_capture_make(mut u: AmpCapture, id: u32, sound: Option<[f32]>) -> bo
     if id != 0 && sound.is_none() { return false }
     if u.making.is_empty() {
         if id != 0 && sound is .Some(words) && move captures.Net.new(words) is .Some(net) {
-            let gain = if net.loudness is .Some(db) { db_to_gain(std.num.clamp(AMPCAP_LEVEL - db, -AMPCAP_MOST_CHANGE, AMPCAP_MOST_CHANGE)) } else { 1.0 }
+            let gain = if net.loudness is .Some(db) { db_to_gain(std.num.clamp(captures.LEVEL - db, -AMPCAP_MOST_CHANGE, AMPCAP_MOST_CHANGE)) } else { 1.0 }
             let late = u.dry.len() / 2
             u.making.push(AmpSound { net: move net, gain: gain.to_f32(), late: Vec.filled(late, 0.0), wait: late })
             return true
