@@ -91,3 +91,29 @@ test "markers before the video starts stay on their musical beats when the tempo
     assert s.marker(verse) is .Some(b) && b.beat == 4.0
 }
 
+
+test "film timing keeps colliding markers inside a song that can be reopened" {
+    let s = fixture()
+    assert s.set_video("End.mp4", 1000.0, MAX_BEATS - 8.0)
+    s.set_film_cuts([4.0])
+    let cue = s.add_marker(MAX_BEATS - 4.0, "Cut") ?? 0
+    let end = s.add_marker(MAX_BEATS, "End") ?? 0
+    assert s.set_bpm(120.0)
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    let .Some(a) = copy.marker(cue).cloned() else { assert false; return }
+    let .Some(b) = copy.marker(end).cloned() else { assert false; return }
+    assert a.beat != b.beat
+    film_near(a.beat, MAX_BEATS)
+    film_near(b.beat, MAX_BEATS)
+}
+
+test "film timing ignores another video's cuts after undo" {
+    let s = fixture()
+    assert s.set_video("A.mp4", 1000.0, 0.0)
+    let verse = s.add_marker(4.0, "Verse") ?? 0
+    assert s.set_video("B.mp4", 1000.0, 0.0)
+    s.set_film_cuts([4.0])
+    assert s.undo() && s.set_bpm(120.0)
+    assert s.marker(verse) is .Some(m) && m.beat == 4.0
+}

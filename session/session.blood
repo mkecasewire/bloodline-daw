@@ -286,6 +286,7 @@ pub struct Session {
     // What the host has made from plugins. Neither saved nor undone.
     priv renders: Vec<Render> = []
     // Where the cuts of the video are; see `set_film_cuts`.
+    priv cuts_of: Option<(str, f64)> = .None
     priv cuts: Vec<f64> = []
     // What stays of each recording in a copy that is given away; see `give_away.blood`.
     priv given: Vec<(u32, Vec<(u64, u64)>)> = []
