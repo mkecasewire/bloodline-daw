@@ -81,9 +81,10 @@ pub fn draw_chip_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
             pocket_key(mut v, m, x, catalog.CHIP_LIST, i, catalog.CHIP_LISTS[i], 92.0)
         }
     }
-    // Pictures sit above the line work. Keep the pressed metal off the LCD and step editor.
+    // The metal carries the labels only. Pictures over the dials would hide their motion arcs.
     for i in 0..3 {
-        picture(mut v, "case-hammered-1", 0, 12.0 + 180.0 * i.to_f64(), 244.0, 180.0, 204.0)
+        picture(mut v, "case-hammered-1", 0, 12.0 + 180.0 * i.to_f64(), 249.0, 180.0, 15.0)
+        picture(mut v, "case-hammered-1", 0, 12.0 + 180.0 * i.to_f64(), 363.0, 180.0, 15.0)
     }
     let knobs: [(u32, str)] = [
         (catalog.CHIP_ATTACK, "Attack"), (catalog.CHIP_DECAY, "Decay"), (catalog.CHIP_SUSTAIN, "Sustain"), (catalog.CHIP_RELEASE, "Release")
@@ -96,7 +97,7 @@ pub fn draw_chip_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         if !own && i >= 12 { continue }
         let (index, name) = knobs[i]
         let large = i < 4 || i == 6
-        at_place(mut v, 40 + i, 16.0 + (i % 7).to_f64() * 76.0, (if large { 252.0 } else { 262.0 }) + (i / 7).to_f64() * 104.0) { mut v =>
+        at_place(mut v, 40 + i, 16.0 + (i % 7).to_f64() * 76.0, if i < 7 { 251.0 } else { 365.0 }) { mut v =>
             picture_knob(mut v, m, x, index, name, "knob-black-64", if large { 56.0 } else { 36.0 }, 76.0, POCKET_INK)
         }
     }

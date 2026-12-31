@@ -123,7 +123,7 @@ pub fn draw_transitions_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     block(mut v, 0.0, 298.0, 800.0, 142.0, rgb(0x1c3041))
     at_place(mut v, 2, 20.0, 316.0) { mut v => transition_kinds(mut v, m, x) }
     for i in 0..4 {
-        picture(mut v, "case-felt-1", 0, 212.0 + 147.0 * i.to_f64(), 302.0, 147.0, 138.0)
+        picture(mut v, "case-felt-1", 0, 212.0 + 147.0 * i.to_f64(), 315.0, 147.0, 18.0)
     }
     let knobs = [
         (catalog.TRANSITION_SPAN, "Sweep"), (catalog.TRANSITION_TAIL, "Tail"), (catalog.TRANSITION_TIME, "Live length")
@@ -133,7 +133,7 @@ pub fn draw_transitions_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     for i in 0..knobs.len() {
         let (index, name) = knobs[i]
         let big = i < 3 || index == catalog.TRANSITION_LEVEL
-        at_place(mut v, 10 + i, 216.0 + 71.0 * i.to_f64(), if big { 320.0 } else { 330.0 }) { mut v =>
+        at_place(mut v, 10 + i, 216.0 + 71.0 * i.to_f64(), 320.0) { mut v =>
             picture_knob(mut v, m, x, index, name, "knob-black-64", if big { 60.0 } else { 40.0 }, 71.0, SWEEP_INK)
         }
     }

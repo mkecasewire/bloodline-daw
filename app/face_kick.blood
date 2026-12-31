@@ -94,7 +94,7 @@ pub fn draw_kick_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     }
     at_place(mut v, 4, 542.0, 39.0) { mut v => kick_click_scope(mut v, m, x) }
     at_place(mut v, 5, 542.0, 195.0) { mut v => choice_row(mut v, m, x, catalog.KICK_CLICK_KIND, [], 202.0) }
-    picture(mut v, "case-felt-1", 0, 540.0, 111.0, 206.0, 81.0)
+    picture(mut v, "case-felt-1", 0, 540.0, 113.0, 206.0, 15.0)
     let click = [(catalog.KICK_CLICK, "Amount"), (catalog.KICK_CLICK_HZ, "Pitch"), (catalog.KICK_CLICK_TIME, "Length")]
     for i in 0..click.len() {
         let (index, name) = click[i]
@@ -103,10 +103,10 @@ pub fn draw_kick_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     block(mut v, 0.0, 239.0, 760.0, 1.0, rgb(KICK_EDGE))
     // Two separate pads of felt leave the divider and switch row clear.
     for i in 0..2 {
-        picture(mut v, "case-felt-1", 0, 12.0 + 164.0 * i.to_f64(), 244.0, 164.0, 114.0)
+        picture(mut v, "case-felt-1", 0, 12.0 + 164.0 * i.to_f64(), 251.0, 164.0, 15.0)
     }
     for i in 0..3 {
-        picture(mut v, "case-felt-1", 0, 348.0 + 134.0 * i.to_f64(), 244.0, 134.0, 114.0)
+        picture(mut v, "case-felt-1", 0, 348.0 + 134.0 * i.to_f64(), 251.0, 134.0, 15.0)
     }
     block(mut v, 344.0, 249.0, 1.0, 105.0, rgb(KICK_EDGE))
     let knobs: [(u32, str)] = [
@@ -116,7 +116,7 @@ pub fn draw_kick_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     for i in 0..knobs.len() {
         let (index, name) = knobs[i]
         let big = i < 4 || index == catalog.KICK_LEVEL
-        at_place(mut v, 10 + i, 20.0 + 80.0 * i.to_f64(), if big { 252.0 } else { 263.0 }) { mut v =>
+        at_place(mut v, 10 + i, 20.0 + 80.0 * i.to_f64(), 252.0) { mut v =>
             picture_knob(mut v, m, x, index, name, "knob-black-64", if big { 64.0 } else { 42.0 }, 80.0, KICK_INK)
         }
     }
