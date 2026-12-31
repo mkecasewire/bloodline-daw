@@ -221,7 +221,8 @@ slope over the 10 ms before it. The formulas are in `catalog/motion.blood`, for 
 other motions than the one before. [The design](design/modulators.md) has the reasons.
 
 A device is an effect (`role` 0) or an instrument (1). An effect that follows the sound of track row `k` has role `2 + 2k`
-to take it before the effects of that track and `3 + 2k` after them. Only kinds with `catalog.takes_key` may. `owner` is a track index, or `track_count` for the main track.
+to take it before the effects of that track and `3 + 2k` after them. The same below 0 says that no one may hear that
+track itself, as in an export without tracks marked **Listen first**: **Listen to sidechain** then does nothing. Only kinds with `catalog.takes_key` may. `owner` is a track index, or `track_count` for the main track.
 Devices are sorted by owner, the instrument first, then in chain order; one that is switched off is left out. Settings
 and sample ids follow in device order. Their number and ranges come from `catalog/`. Up to 512 devices, 16 effects in a
 chain, and one instrument on an ordinary track. In a whole plan the settings of an SF2 or SFZ instrument (110) are followed
@@ -275,7 +276,7 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
   clip can show after `keep_takes`; kept notes get a list of their own instead.
 - Deleting takes: `take_cut` says which parts of the recording stay, `web/takes-worker.js` writes them one after the other through the clip tools, and
   `drop_takes` moves the clips there. The old recording stays while the history uses it.
-- Saved files have version 105, and versions 1 to 104 still open. The number must rise with every new stored field, because
+- Saved files have version 110, and versions 1 to 105 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - Version 50 has more settings for Synth, FM and Wavetable, at the end and at rest. `fill_instrument` adds them to older songs and saved sounds.
 - Since version 83 a cell can have `launch` settings for mode, timing and legato. Follow action 8 plays again and 9 through 72 jump to rows 1 through 64.
@@ -521,6 +522,16 @@ Canon (214, `notefx/canon.blood`) starts up to three voices for each key, which 
 settled when the key goes down, from the key of the song and, for `CANON_FIT`, the chord at the time the voice will play. It gets both as
 Follow the chords does (`catalog.hears_song`). A line begins with the first key and after two beats without any; the mirror and the half
 tempo count from there. `Engine.stop` ends the voices also while nothing plays, through `Effect.let_go`.
+
+## Tracks edited as one in `session`
+
+- `Track.joined` (since version 110) names the set a track is edited with, by the id of one of its tracks, and whether hits are looked
+  for on it. `join_tracks` and `part_tracks` change it. Sets of one track are dropped.
+- `twins(clip)` gives the clips at the same place on the other tracks. The app selects them with a clip, so most edits need nothing
+  more. `trim_together`, `play_take_together` and `move_seam_together` do what those edits do to one clip, for all or for none.
+- `shift_together` moves places in all recordings to other beats without stretching, because the stretching follows the sound and would
+  change each microphone in its own way. The cuts have the same `start` on all tracks, to the last digit, so the engine rounds them
+  to the same frame.
 
 ## Crossfades in `session`
 

@@ -1163,12 +1163,13 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
             continue
         }
         if e.outlets.len() > FIRST_SIDE { e.fill_side_inputs(i, n) }
-        feed_keys(mut e.current.keys, i, false, e.mix_l[0..n], e.mix_r[0..n])
+        let aside = e.is_aside(i)
+        feed_keys(mut e.current.keys, i, false, aside, e.mix_l[0..n], e.mix_r[0..n])
         hear_track(mut e.current.plan.followers, i, false, e.mix_l[0..n], e.mix_r[0..n])
-        read_keys(mut e.current.keys, e.current.key_of, e.current.strips[i].chain, n)
+        read_keys(mut e.current.keys, e.current.key_of, e.current.strips[i].chain, aside, n)
         let heard = run_chain(mut e.current.strips[i].chain, e.current.slots, mut e.units, mut e.watch, rest, clock, e.current.plan.paces,
                               e.current.keys, e.current.key_of, e.current.late, mut e.mix_l[0..n], mut e.mix_r[0..n])
-        feed_keys(mut e.current.keys, i, true, e.mix_l[0..n], e.mix_r[0..n])
+        feed_keys(mut e.current.keys, i, true, aside, e.mix_l[0..n], e.mix_r[0..n])
         hear_track(mut e.current.plan.followers, i, true, e.mix_l[0..n], e.mix_r[0..n])
         if !heard && !e.current.strips[i].line.is_used() && !e.current.strips[i].aside.lingers() {
             if !e.current.strips[i].is_steady() {
@@ -1203,7 +1204,7 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
     for i in 0..e.current.buses.len() {
         if e.current.buses[i].stand.left > 0 { advance_held_ramp(mut e.current.buses[i].hold, mut e.current.buses[i].stand, n) }
     }
-    read_keys(mut e.current.keys, e.current.key_of, e.current.main, n)
+    read_keys(mut e.current.keys, e.current.key_of, e.current.main, false, n)
     let _ = run_chain(mut e.current.main, e.current.slots, mut e.units, mut e.watch, rest, clock, e.current.plan.paces,
                       e.current.keys, e.current.key_of, e.current.late,
                       mut e.current.buses[0].left[0..n], mut e.current.buses[0].right[0..n])

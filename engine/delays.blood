@@ -221,7 +221,7 @@ priv fn swap_lines(mut m: Mix, mut old: Mix) {
             std.mem.swap(mut s.intake, mut old.strips[i].intake)
         }
     }
-    for k in mut m.keys { if k.previous is .Some(i) { std.mem.swap(mut k.line, mut old.keys[i].line) } }
+    for k in mut m.keys { if k.previous is .Some(i) { std.mem.swap(mut k.line, mut old.keys[i].line); k.aside = old.keys[i].aside } }
     for o in mut m.outsides {
         if old.outsides.view_of().find_index({ x => x.id == o.id && x.delay == o.delay }) is .Some(i) { std.mem.swap(mut o, mut old.outsides[i]) }
     }

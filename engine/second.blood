@@ -91,6 +91,11 @@ fn Engine.sets_aside(e: Engine) -> bool {
 
 priv fn Engine.has_mark(e: Engine, id: u64) -> bool { e.second[0].marks.view_of().any({ x => x.to_u64() == id }) }
 
+/// Whether only the second output may have what a strip plays now.
+fn Engine.is_aside(e: Engine, i: u64) -> bool {
+    !e.second.is_empty() && (e.current.strips[i].aside.cell || e.has_mark(e.current.strips[i].id))
+}
+
 fn Engine.begin_second(mut e: Engine, n: u64) {
     for s in mut e.second {
         s.frames = n
@@ -134,12 +139,11 @@ fn Engine.watch_deck(mut e: Engine, i: u64) {
 /// Takes a marked strip out of the scratch buffers, after its effects and before its fader and sends.
 fn Engine.take_aside(mut e: Engine, i: u64, n: u64) {
     let a = e.current.strips[i].aside
-    let marked = false
+    let marked = e.is_aside(i)
     if !e.second.is_empty() {
         let run = e.second[0].runs
         if a.run + 1 < run { a.last = [0.0; 2] }
         a.run = run
-        marked = a.cell || e.has_mark(e.current.strips[i].id)
     }
     if marked != a.marked {
         a.marked = marked
