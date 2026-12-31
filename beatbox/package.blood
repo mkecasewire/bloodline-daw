@@ -1,0 +1,7 @@
+/// Turns drums made with the mouth, or tapped on a table, into hits of a drum kit.
+Package {
+    name: "beatbox"
+    // `stretch` declares `.Fs`; nothing here touches files.
+    caps: [.Fs]
+    deps: [Dep { name: "stretch", caps: [.Fs] }]
+}

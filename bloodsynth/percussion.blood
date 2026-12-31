@@ -133,7 +133,7 @@ priv fn drum_per_frame(factor: f64, rate: f64) -> f64 { std.f64.pow(factor, 4800
 fn Percussion.start(mut g: Percussion, slot: u64, s: Stroke) {
     let strike = Strike.new(s)
     g.slot = slot
-    g.now = DrumVoice { seed: s.seed, until: std.u64.MAX }
+    g.now = DrumVoice { seed: s.seed, until: std.u64.MAX, left: Pickup.new(g.rate), right: Pickup.new(g.rate) }
     g.strike(mut strike, s.sound)
     let release = if s.short() { std.num.min(g.now.release, 0.036) } else { g.now.release }
     g.now.damp = fall(release * strike.decay, g.rate)
@@ -306,7 +306,7 @@ priv fn DrumHead.ring(mut h: DrumHead, ratio: f64, mut left: [f64], mut right: [
 
 // Moves the band and keeps what rings in it.
 priv fn DrumBand.tune(mut b: DrumBand, ratio: f64, rate: f64) {
-    b.band = Band { z1: b.band.z1, z2: b.band.z2, ..Band.new(b.hz * ratio, b.q, rate) }
+    b.band = Band { z1: b.band.z1, z2: b.band.z2, x1: b.band.x1, x2: b.band.x2, ..Band.new(b.hz * ratio, b.q, rate) }
 }
 
 priv fn DrumBand.hiss(mut b: DrumBand, rattling: f64, mut left: [f64], mut right: [f64]) {
