@@ -171,6 +171,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Try a variant…", msg: .Version { action: .Variants } },
         Command { name: "Earlier versions…", msg: .Version { action: .Open } },
         Command { name: "Compare with an earlier version…", msg: .Version { action: .Open } },
+        Command { name: "What changed in a song file…", msg: .Changes { msg: .File } },
         Command { name: "Songs…", msg: .Song { action: .Show } },
         Command { name: "Search songs and take tracks or clips…", msg: .Song { action: .Show } },
         Command { name: "Space: what the songs take…", msg: .Space { msg: .Open } },
