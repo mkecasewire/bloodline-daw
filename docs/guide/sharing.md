@@ -25,7 +25,9 @@ The list in this window lasts until you close or reload Bloodline. Times are mea
 ![In the project menu, choose Save and send, then Send tracks.](sharing.png)
 
 The file carries clips, notes, effects, volume and recordings. A group brings its
-members. Select a return too if you want to include it. Effects on **Main** stay behind.
+members. Select a return too if you want to include it. The parts of the song, its lyrics, chords
+and key come along, so your friend can choose to use them. Effects on **Main**, the launcher,
+notes in **To do**, credits and kept mixes stay behind.
 
 ## Add tracks
 
@@ -33,13 +35,19 @@ members. Select a return too if you want to include it. Effects on **Main** stay
 2. Click **Listen alone** to hear the incoming tracks or **Listen with the song** to try them in your mix. Click the same button again to stop.
 3. Click a track to leave it out. Click again to include it. A group switches its members together. For a long list, scroll or use **Earlier** and **More**.
 4. If your song has no clips yet and the file has another tempo or other bars, choose **That of the file** or **Mine**. You hear the difference when you listen.
-5. Click **Add to song**. The new tracks appear below yours. **Undo** removes them together.
+5. Below **Bring along from the other song**, tick **Parts**, **Lyrics** and **Chords**. They are ticked if your song has none. A tick at **instead of yours** replaces your own. The line that begins with **Stays behind** names what does not come along.
+6. Click **Add to song**. The new tracks appear below yours. **Undo** removes them together with all they brought.
+
+Into a song without clips, the key and the tuning come along too, if yours has none.
 
 Until you add the tracks, **Cancel** or **Esc** leaves the song as it was.
 
+The same window opens when you take tracks with **Songs… › Take from this song…**, and when you bring back a track
+in **What changed**. A track that comes back joins the group it was in, if that group is still there under the same name and not frozen.
+
 ## If the parts do not fit
 
-- Clips keep their positions in beats. Notes follow your tempo. Recordings keep their speed, so loops may drift. Agree on a tempo and beats per bar first.
+- Clips, parts, lyrics and chords keep their positions in beats, and the tempo of your song counts. Only a song without clips can take the tempo of the file. Notes follow your tempo. Recordings keep their speed, so loops may drift. Agree on a tempo and beats per bar first.
 - Missing recordings leave silent clips. Ask your friend to send another copy with the audio.
 - A clip that follows the tempo can play from a quarter of its speed up to 4 times as fast. If your song needs more, the panel names the clip. Leave out its track, or click **Let it keep its own speed**.
 - If the whole file does not fit in your song, the panel says how much is too much. Choose fewer tracks; you then hear only those.
