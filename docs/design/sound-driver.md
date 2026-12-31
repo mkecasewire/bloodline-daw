@@ -51,7 +51,7 @@ is two packet lengths. If the minimum exceeds 40 ms, the page asks for a smaller
 page. The last pull request of the round measures it with a cable and decides whether the guide recommends it.
 
 The margin grows by one buffer when two blocks came late within ten seconds, up to 40 ms, and never shrinks while the song plays. A block that comes late is
-silence, with a fade of 64 frames on either side.
+silence, with a fade of 64 frames on either side. Blocks that come late in the first second and a half after the engine began do not count: it is not ready yet.
 
 ## Licence
 

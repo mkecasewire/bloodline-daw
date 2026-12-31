@@ -164,6 +164,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Play by hand
 
+- **Play through the ASIO driver of your interface.** On Windows, with the companion, choose the driver, its buffer and its outputs, and see about how
+  long a key takes to reach your ear. [Preferences: Audio](app) See [Sound problems](sound.md).
 - **Keep drum machines in time from every browser.** MIDI clock now also runs in Chrome and Edge. While the song follows another machine, its
   loop is off and comes back by itself. [Preferences: Sync](app) Read more in [Synths and drum machines on your desk](hardware.md).
 - **Hit small buttons with a finger.** On a tablet, a finger beside a small button, a close mark, a point of automation or the end of a clip

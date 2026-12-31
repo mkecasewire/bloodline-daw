@@ -89,6 +89,28 @@ browser can't switch outputs, use your computer's sound settings instead.
 Not every browser lets a page choose the output. Preferences says so then, and the sound goes to the device
 chosen in your computer's sound settings.
 
+## Play through an ASIO driver on Windows
+
+If you have an audio interface, its ASIO driver can shorten the time between a key and the sound. Bloodline reaches it through the
+[companion](plugins.md), so connect that first. Then open [Preferences: Audio](app) and click the name of the driver.
+
+- **Rate** and **Buffer** belong to the driver. A smaller buffer means less delay and more work for the computer.
+- **Outputs** is the pair that the song plays through. **Driver’s window…** opens the settings of the maker, if there are any.
+- Below them you see about how long the sound takes, from a key and from an input to your ear. Bloodline works this out from what the
+  driver says.
+- **Play a test tone** plays one second through whatever is chosen.
+
+The first time, the companion asks in its own window whether pages may hear the inputs. If you say no, the driver only plays.
+
+If blocks of sound come late, you hear short gaps. The page then says how many there were, and Bloodline waits a little longer for each block. Choose a
+larger buffer, or freeze heavy tracks. A change of the driver or its settings stops the song.
+
+The choice stays in this browser and is not part of the song. If the driver is missing the next time, the sound comes from the browser and a line at
+the top says so. A driver may be free for one program only: if it does not open, close other music programs and other pages of Bloodline, then click its
+name again.
+
+ASIO is a trademark of Steinberg Media Technologies GmbH.
+
 ## A recording is missing
 
 A waveform can still be visible when the recording is missing. If you have a

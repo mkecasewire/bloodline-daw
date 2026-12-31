@@ -121,13 +121,16 @@ test('a lost driver opens a fresh browser engine and reports it once', async t =
   globalThis.AudioContext = class {
     state = 'running'
     destination = {}
+    createGain() { return { connect() {}, disconnect() {} } }
     audioWorklet = { async addModule() {} }
     addEventListener() {}
     async close() { this.state = 'closed' }
   }
   globalThis.AudioWorkletNode = class {
-    port = {}
-    connect() { browser = this }
+    port = { postMessage() {} }
+    constructor(_, name) { this.name = name }
+    connect() { if (this.name === 'bloodline-engine') browser = this }
+    disconnect() {}
   }
   globalThis.document = { hidden: false }
   globalThis.fetch = async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(0) })
@@ -172,4 +175,30 @@ test('a driver offering a buffer beyond the 40 ms limit leaves browser sound alo
   }
   assert.equal(driverMargin(48000, 1024).frames, 1024)
   assert.equal(driverMargin(48000, 480).frames, 960)
+})
+
+test('blocks that come late while the engine starts do not raise the margin', async t => {
+  const { Worker } = globalThis
+  t.after(() => Object.assign(globalThis, { Worker }))
+  globalThis.Worker = browserWorker(0, `class {
+    constructor() { queueMicrotask(() => this.onopen()) }
+    tell(data) { this.onmessage({ data: JSON.stringify(data) }) }
+    send(text) {
+      const [re, word, verb] = text.split(' ')
+      const reply = word === 'hello' ? { version: 1, paired: true, drivers: true }
+        : verb === 'open' ? { rates: [48000], buffers: [128], listening: true, inputs: ['A', 'B'], outputs: ['A', 'B'] }
+        : { rate: 48000, buffer: 128, in: 0, out: 0 }
+      queueMicrotask(() => this.tell({ re: Number(re), ...reply }))
+      if (verb !== 'start') return
+      setTimeout(() => this.tell({ event: 'driver', late: 30 }), 900)
+      setTimeout(() => this.tell({ event: 'driver', late: 2 }), 2500)
+    }
+    close() {}
+  }`)
+  const heard = []
+  const output = await openDriverOutput({ ...settings, onLate: (late, { margin }) => heard.push([late, margin]) })
+  output.node('bloodline-recorder', { processorOptions: { channels: 1 } })
+  await new Promise(done => setTimeout(done, 2800))
+  output.close()
+  assert.deepEqual(heard, [[2, 512]])
 })

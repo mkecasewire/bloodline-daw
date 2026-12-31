@@ -119,7 +119,10 @@ pub fn draw_preferences(mut v: ui.View<Msg>, m: Model, page: Page) {
         }
         // A container of its own: text is painted before the controls of its container.
         v.stack("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            match page { .Audio => audio_page(mut v, m.prefs), .Second => draw_second_page(mut v, m.second, TEXT_X, W - TEXT_X - 16.0), .Appearance => appearance_page(mut v, m.prefs), .Files => files_page(mut v, m.prefs), .Plugins => plugins_page(mut v, m.prefs), .Controllers => draw_controllers_page(mut v, m, W, TEXT_X, PAGES_W), .Sync => sync_page(mut v, m.sync), .Keyboard => keys_page(mut v, m, preferences_w(m)) }
+            match page { .Audio => {
+                audio_page(mut v, m.prefs, m.driver)
+                v.stack("driver", ui.Box { w: .Fill, h: .Fill }) { mut v => draw_sound_driver(mut v, m.driver, m.clock.playing, TEXT_X, W - TEXT_X - 16.0, preferences_h(m)) }
+            }, .Second => draw_second_page(mut v, m.second, TEXT_X, W - TEXT_X - 16.0), .Appearance => appearance_page(mut v, m.prefs), .Files => files_page(mut v, m.prefs), .Plugins => plugins_page(mut v, m.prefs), .Controllers => draw_controllers_page(mut v, m, W, TEXT_X, PAGES_W), .Sync => sync_page(mut v, m.sync), .Keyboard => keys_page(mut v, m, preferences_w(m)) }
         }
         placed(mut v, "close", preferences_w(m) - 96.0, preferences_h(m) - 38.0) { mut v => button(mut v, "press", tr(lang, "prefs.close"), .Plain, 80.0, 24.0, false, Msg.Escape) }
     }
@@ -128,6 +131,7 @@ pub fn draw_preferences(mut v: ui.View<Msg>, m: Model, page: Page) {
 /// The panel grows with the number of devices, so that all of them are in it.
 pub fn preferences_h(m: Model) -> f64 {
     if m.menu is .Preferences { page: .Keyboard } { return keys_page_h(m) }
+    if m.menu is .Preferences { page: .Audio } { return std.f64.max(H, audio_page_h(m.driver, 130.0 + ITEM_H * (m.prefs.names.len() + 1).to_f64())) }
     if m.menu is .Preferences { page: .Second } { return std.f64.max(H, second_page_h(m)) }
     if m.menu is .Preferences { page: .Appearance } {
         let rows = (all_languages().len() + 1) / 2
@@ -166,22 +170,24 @@ priv fn note(mut v: ui.View<Msg>, text: str, y: f64) {
     write(mut v, text, TEXT_X, y, W - TEXT_X - 16.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
 }
 
-priv fn audio_page(mut v: ui.View<Msg>, p: Prefs) {
+priv fn audio_page(mut v: ui.View<Msg>, p: Prefs, d: SoundDriver) {
     let lang = p.lang
     heading(mut v, tr(lang, "prefs.audio.heading"))
     placed(mut v, "second", W - 136.0, 8.0) { mut v => button(mut v, "press", "Second output…", .Plain, 120.0, 24.0, false, Msg.Preferences { page: .Second }) }
+    if d.chosen != 0 { return }
+    let down = driver_list_h(d)
     match p.outputs {
         .Fixed => {
-            note(mut v, tr(lang, "prefs.audio.fixed_1"), 38.0)
-            note(mut v, tr(lang, "prefs.audio.fixed_2"), 56.0)
+            note(mut v, tr(lang, "prefs.audio.fixed_1"), 38.0 + down)
+            note(mut v, tr(lang, "prefs.audio.fixed_2"), 56.0 + down)
         }
         .Hidden => {
-            note(mut v, tr(lang, "prefs.audio.hidden_1"), 38.0)
-            note(mut v, tr(lang, "prefs.audio.hidden_2"), 64.0)
-            note(mut v, tr(lang, "prefs.audio.hidden_3"), 82.0)
-            placed(mut v, "allow", TEXT_X, 108.0) { mut v => button(mut v, "press", tr(lang, "prefs.audio.show_devices"), .On, 150.0, 26.0, false, Msg.AllowOutputs) }
+            note(mut v, tr(lang, "prefs.audio.hidden_1"), 38.0 + down)
+            note(mut v, tr(lang, "prefs.audio.hidden_2"), 64.0 + down)
+            note(mut v, tr(lang, "prefs.audio.hidden_3"), 82.0 + down)
+            placed(mut v, "allow", TEXT_X, 108.0 + down) { mut v => button(mut v, "press", tr(lang, "prefs.audio.show_devices"), .On, 150.0, 26.0, false, Msg.AllowOutputs) }
         }
-        .Listed => placed(mut v, "devices", PAGES_W + 4.0, 36.0) { mut v =>
+        .Listed => placed(mut v, "devices", PAGES_W + 4.0, 36.0 + down) { mut v =>
             let w = W - PAGES_W - 20.0
             choice(mut v, "default", tr(lang, "prefs.audio.default_output"), w, p.chosen == 0, FIELD, Msg.UseOutput { place: 0 })
             for i in 0..p.names.len() { v.col_ix(i, ui.Box { h: px(ITEM_H) }) { mut v =>

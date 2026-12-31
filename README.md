@@ -527,4 +527,6 @@ The sound engine of Six operators comes from Music Synthesizer for Android and [
 [Apache License 2.0](drip/LICENSE-Apache-2.0.txt), by way of [Drip Synth](https://github.com/jondot/dripsynth), under the [MIT licence](drip/LICENSE). See
 [the notice](drip/NOTICE).
 
+ASIO is a trademark of Steinberg Media Technologies GmbH.
+
 [NOTICE](NOTICE) names work of others that Bloodline learned from.
