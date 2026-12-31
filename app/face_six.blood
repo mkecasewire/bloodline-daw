@@ -1,0 +1,7 @@
+/// The face of Six operators in its window. See `face.blood`.
+namespace app;
+
+/// The width and height that it is drawn for.
+pub const SIX_FACE: (f64, f64) = (940.0, 600.0)
+
+pub fn draw_six_face(mut v: ui.View<Msg>, m: Model, x: session.Device) { draw_plain_face(mut v, m, x) }

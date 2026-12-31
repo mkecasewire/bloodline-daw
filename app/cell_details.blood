@@ -283,6 +283,7 @@ priv fn draw_window(mut v: ui.View<Msg>, m: Model, x: session.CellClip, p: Place
         let peaks: Vec<session.Peak> = []
         if m.song.has_notes(x) { paint_notes(mut v, m, whole, (0.0, WINDOW_W), left, zoom, 4.0, WINDOW_H - 8.0, detail_ink(hue)) }
         else { paint_wave(mut v, m, whole, 0.0, columns, left, zoom, WINDOW_H / 2.0, WINDOW_H / 2.0 - 3.0, detail_ink(hue), mut peaks) }
+        paint_detail_gaps(mut v, m, whole, left, zoom, WINDOW_W, 0.0, WINDOW_H)
         let shade = rgb(BASE).with_alpha(0.7)
         if from > 0.0 { block(mut v, 0.0, 0.0, from, WINDOW_H, shade) }
         if to < WINDOW_W { block(mut v, to, 0.0, WINDOW_W - to, WINDOW_H, shade) }

@@ -56,7 +56,7 @@ const LINE = [60, 62, 64, 67, 65, 61, null, null, null, 69, 71, 72].flatMap((key
 const CHORDS = [[0, 0, 0], [9, 1, 9], [5, 0, 9], [7, 8, 7]].map(([root, kind, bass], i) => ({ beat: 2 * i, length: 2, root, kind, bass }))
 
 // Four chords, a pause of a bar and more, and three chords that last until the next one or overlap it.
-const SMOOTHED = [[0, 48, 52, 55], [1, 53, 57, 60, 63], [2, 55, 59, 62], [3, 60, 64, 67], [9, 65, 69, 72], [10, 53, 55, 59, 62], [11.5, 60, 64, 67]]
+const SMOOTHED = [[0, 48, 52, 55], [1, 53, 57, 60, 63], [2, 55, 59, 62], [3, 60, 64, 67], [9, 65, 69, 72], [10, 55, 59, 62, 66], [11.5, 60, 64, 67]]
   .flatMap(([beat, ...keys]) => keys.map((key) => [beat, beat < 9 ? 0.9 : 1.6, key, 0.7, 0]))
 
 const CANON = 214, ORNAMENTS = 216, SMOOTH = 217, BASS = 218

@@ -297,7 +297,7 @@ int run_driver (Pipe& pipe, const std::vector<std::string>& arguments) {
 
 // ---- In the companion
 
-std::unique_ptr<DriverProcess> DriverProcess::open (const std::string& id, const std::string& re, bool listening, Receive receive) {
+std::unique_ptr<DriverProcess> DriverProcess::open (const std::string& id, const std::string& re, bool listening, Receive receive, std::function<void ()> lost) {
 	std::unique_ptr<DriverProcess> made (new DriverProcess);
 	made->receive = std::move (receive);
 	made->asked.push_back ({re, "open"});
@@ -305,7 +305,7 @@ std::unique_ptr<DriverProcess> DriverProcess::open (const std::string& id, const
 	made->process = Process::start ({"driver", id, re, listening ? "1" : "0"}, made->pipe.in, made->pipe.out);
 	if (!made->process) return nullptr;
 	auto* self = made.get ();
-	made->reader = std::thread ([self] { self->read (); });
+	made->reader = std::thread ([self, lost] { self->read (lost); });
 	made->watcher = std::thread ([self] { self->watch (); });
 	return made;
 }
@@ -344,7 +344,7 @@ void DriverProcess::ask (const std::string& re, const std::string& words) {
 
 void DriverProcess::play (const Bytes& message) { pipe.send (Pipe::BINARY, message.data (), message.size ()); }
 
-void DriverProcess::read () {
+void DriverProcess::read (const std::function<void ()>& lost) {
 	prepare_sound_thread ();
 	Pipe::Type type;
 	Bytes data;
@@ -373,15 +373,17 @@ void DriverProcess::read () {
 		receive (type == Pipe::REFUSED ? Pipe::TEXT : type, data);
 	}
 	std::deque<Asked> left;
-	bool tell;
+	bool unexpected;
 	{
 		std::lock_guard<std::mutex> guard (lock);
 		ended = true;
 		left.swap (asked);
-		tell = !closing && !refused;
+		unexpected = !closing;
 	}
 	change.notify_one ();
-	if (!tell) return;
+	if (!unexpected) return;
+	if (lost) lost ();
+	if (refused) return;
 	for (auto& one : left) text (failure (one.re, why));
 	if (opened) text ("{\"event\":\"driver\",\"gone\":true,\"why\":" + quoted (why) + "}");
 }
