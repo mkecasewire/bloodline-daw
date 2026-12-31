@@ -325,7 +325,7 @@ priv fn note_rows(lists: Vec<NoteList>, p: Project, take: Take, ends: [f64]) -> 
     let rows: Vec<Vec<[f64; 6]>> = [[] for _ in p.tracks]
     if lists.is_empty() { return rows }
     let bpm = p.bpm.clone()
-    let clips = [i for i in 0..p.clips.len() if !take.silences(p.clips[i].track) && list_index(lists, p.clips[i].sample).is_some()]
+    let clips = [i for i in 0..p.clips.len() if p.clips[i].mute.is_none() && !take.silences(p.clips[i].track) && list_index(lists, p.clips[i].sample).is_some()]
     clips.sort_by { a, b => p.clips[a].start.cmp(p.clips[b].start) }
     // These tracks have effects on notes, which count in beats.
     let turned = [changes_notes(t.effects) for t in p.tracks]
@@ -429,7 +429,7 @@ priv fn cell_rows(lists: Vec<NoteList>, p: Project, take: Take) -> Vec<Vec<[f64;
             // The cell of its source comes before it.
             let from = if all.source[column] == NO_ROW { NO_ROW } else { places[line * p.tracks.len() + all.source[column]] }
             if from != NO_ROW && p.tracks[column].layer is .Some(l) { row = layer_rows(l, rows[from], room) }
-        } else if c.clip is .Some(x) && list_index(lists, x.sample) is .Some(k) {
+        } else if c.clip is .Some(x) && x.mute.is_none() && list_index(lists, x.sample) is .Some(k) {
             let xs: view Vec<notes.Note> = lists[k].notes
             let (from, to) = part(xs, x.offset, x.dur)
             let words = odds_of(p, x.id, xs[from..to])

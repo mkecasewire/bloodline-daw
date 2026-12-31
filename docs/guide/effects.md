@@ -4,7 +4,8 @@
 
 ## Add and arrange effects
 
-An effect changes the sound of all that a track plays. Click **FX** on a track, group, return or Main. Click **+ Add** and pick an effect.
+An effect changes the sound of all that a track plays. Click **FX** on a track, group, return or Main. Click **+ Add** and pick an effect, or type a part of its name, such as
+“comp”, and press **Enter**. In the mixer every strip has its own **+ Add**.
 It goes after the selected effect. The sound passes down the list in order.
 A chain holds up to 16 effects. See [VST3 plugins](plugins.md) for other effects.
 

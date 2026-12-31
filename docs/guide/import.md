@@ -194,6 +194,7 @@ The preview lists the recordings, which of them are missing, and what stays behi
   layers, you hear the top one, and the lower ones are cut where it covers them. A fade at its ends becomes a crossfade.
 - A region that lets lower ones through (not opaque) goes on a second track beside the first, so you hear both. So does a muted region
   with others over or under it.
+- Combined regions, as the parts they were made of. A fade that goes over several parts stays behind.
 - MIDI regions with their notes and controllers, markers and ranges, the loop, tempo and meter with their changes.
 - Plugins as missing plugins with their names, but without their settings. [Plugins](plugins.md) explains how to replace them.
 

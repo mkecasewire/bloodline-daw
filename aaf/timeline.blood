@@ -20,6 +20,8 @@ priv const MONO_PAN: (u64, u64) = (0x9D2EA893_0968_11D3, 0x8A380050_040EF7D2)
 priv const MIXDOWN: (u64, u64) = (0x8D896AD0_2261_11D3, 0x8A4C0050_040EF7D2)
 priv const AMPLITUDE: (u64, u64) = (0xE4962321_2267_11D3, 0x8A4C0050_040EF7D2)
 priv const PAN: (u64, u64) = (0xE4962322_2267_11D3, 0x8A4C0050_040EF7D2)
+priv const AUDIO_WARP: (u64, u64) = (0xF1DB0F27_8D64_11D3, 0x80DF0060_08143E6F)
+priv const SPEED: (u64, u64) = (0x72559A80_24D7_11D3, 0x8A500050_040EF7D2)
 priv const HOLD: (u64, u64) = (0x5B6C85A5_0EDE_11D3, 0x80A90060_08143E6F)
 // Every kind of audio that is made smaller has a number that begins so.
 priv const PACKED: u64 = 0x04020202
@@ -345,6 +347,10 @@ priv fn Work.play_effect(mut w: Work, t: Thing, rate: f64, move p: Place) fails 
             w.sways.push(line)
         }
     }
+    if kind == AUDIO_WARP && inputs.len() == 1 && !off && w.fitted(t, inputs[0], rate)? is .Some(own) {
+        w.play(inputs[0], own, p)?
+        return
+    }
     if inputs.len() == 1 || off && !inputs.is_empty() {
         if !gain && !pan && !off { let name = w.effect_name(kind)?; w.leave_out("The effect “$name” on clips.") }
         w.play(inputs[0], rate, p)?
@@ -359,6 +365,30 @@ priv fn Work.play_effect(mut w: Work, t: Thing, rate: f64, move p: Place) fails 
     }
     w.lines.truncate(depth)
     w.join(move sides, kind != MIXDOWN)
+}
+
+// Media Composer puts this effect around a clip of another frame rate. What is inside counts in the frames of the recording, whose
+// rate this returns, and the clip sounds as fast as ever. None if the effect does change the speed.
+priv fn Work.fitted(mut w: Work, t: Thing, input: u64, rate: f64) -> Option<f64> fails { Refused } {
+    let speed = 0.0
+    for k in w.o.many(t, 0x0B03) {
+        let x = w.look(k)?
+        if x.class == 0x3D && w.o.id(x, 0x4C01) == .Some(SPEED) { speed = w.o.value(x, 0x4D01) ?? 0.0 }
+    }
+    if !(speed > 0.0) { return .None }
+    let c = w.look(input)?
+    if c.class == 0x0F {
+        let row = w.o.many(c, 0x1001)
+        if row.is_empty() { return .None }
+        c = w.look(row[0])?
+    }
+    if c.class != 0x11 { return .None }
+    let .Some(m) = w.by_key.get_cloned(key_text(w.o.field(c, 0x1101, PLAIN))) else { return .None }
+    let id = w.o.little(c, 0x1102)
+    w.spend(w.mobs[m].slots.len())?
+    let .Some(k) = w.mobs[m].slots.find_index { s => s.id == id } else { return .None }
+    let own = w.mobs[m].slots[k].rate
+    if (own * speed - rate).abs() < 0.001 * rate { .Some(own) } else { .None }
 }
 
 priv fn Work.effect_name(mut w: Work, kind: (u64, u64)) -> str fails { Refused } {

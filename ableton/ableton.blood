@@ -108,6 +108,8 @@ pub struct Clip {
     /// Where on the timeline Live begins and stops a clip that keeps its speed in a song whose tempo changes. `start` and `dur`
     /// are then right only for the first tempo.
     pub window: Option<(f64, f64)> = .None
+    /// Whether it is switched off.
+    pub off: bool = false
 }
 
 struct Reader {
@@ -128,7 +130,6 @@ struct Reader {
     late: u64 = 0
     early: u64 = 0
     // Tracks that automation switches on and off.
-    muted: u64 = 0
     rerouted: u64 = 0
     // Clips that sound different, by the kind of stretching in Live.
     beats_warp: u64 = 0
@@ -355,7 +356,6 @@ pub fn Reader.report(mut r: Reader) {
     if r.pitch_warp > 0 { r.change("${count(r.pitch_warp, "clip")} in Re-Pitch now use Tape, so the pitch follows the tempo.") }
     if r.rerouted > 0 { r.change("${count(r.rerouted, "track")} that Live plays through another track or output: now through the group or Main.") }
     if r.foreign_moves > 0 { r.leave("Automation of macros, for ${count(r.foreign_moves, "setting")} of plugins or Max devices.") }
-    if r.muted > 0 { r.leave("${count(r.muted, "audio clip")} that ${if r.muted == 1 { "is" } else { "are" }} switched off.") }
     if r.launched > 0 { r.change("${count(r.launched, "clip")} with a launch mode, legato or quantisation of ${if r.launched == 1 { "its" } else { "their" }} own. Triplets use the straight grid and the shortest step is a sixteenth.") }
     if r.late > 0 { r.change("${count(r.late, "clip")} of the Session View that Live starts elsewhere than at the loop: now from the start of the loop.") }
     if r.early > 0 { r.change("${count(r.early, "clip")} of the Session View with silence before the recording: now without it.") }
@@ -523,10 +523,6 @@ fn Reader.warp_mode(r: Reader, clip: u32) -> u32 {
 }
 
 pub fn Reader.audio_clip(mut r: Reader, mut track: Track, clip: u32) {
-    if r.doc.on(clip, "Disabled") {
-        r.muted += 1
-        return
-    }
     let .Some(file) = r.file(r.doc.child(clip, "SampleRef")) else {
         r.broken += 1
         return
@@ -560,7 +556,7 @@ pub fn Reader.audio_clip(mut r: Reader, mut track: Track, clip: u32) {
             source, gain, name: r.doc.text(clip, "Name"), start: w.start, offset: w.from * h.scale + h.shift, dur: w.length * h.unit
             fade_in: if i == 0 { (r.doc.num(clip, "Fades/FadeInLength") ?? 0.0) * h.unit } else { 0.0 }
             fade_out: if i == last { (r.doc.num(clip, "Fades/FadeOutLength") ?? 0.0) * h.unit } else { 0.0 }
-            tempo: h.tempo, pitch: h.pitch, warp_mode: r.warp_mode(clip), colour: r.clip_colour(clip), window: if h.tempo == 0.0 && !r.set.tempos.is_empty() { .Some((w.start, w.start + w.length)) } else { .None }
+            tempo: h.tempo, pitch: h.pitch, off: r.doc.on(clip, "Disabled"), warp_mode: r.warp_mode(clip), colour: r.clip_colour(clip), window: if h.tempo == 0.0 && !r.set.tempos.is_empty() { .Some((w.start, w.start + w.length)) } else { .None }
         }, h.length)
     }
 }
