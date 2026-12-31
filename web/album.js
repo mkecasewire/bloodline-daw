@@ -13,7 +13,8 @@ const BLOCK = 4096
 const pad = n => String(n).padStart(2, '0')
 const stereo = n => [new Float32Array(n), new Float32Array(n)]
 
-function blocksOf(channels) {
+/** Sound in the blocks that the writers take. */
+export function blocksOf(channels) {
   const blocks = []
   for (let i = 0; i < channels[0].length; i += BLOCK) blocks.push(channels.map(side => side.subarray(i, i + BLOCK)))
   return blocks
@@ -58,7 +59,7 @@ export async function readTrack(track, host, engine, signal) {
 }
 
 // The same integrated loudness and oversampled peak as Finish for release.
-async function measure({ x, handle }, blocks, signal) {
+export async function measure({ x, handle }, blocks, signal) {
   x.bl_measure(handle, 1)
   const feed = sides => {
     if (!lend(x, sides, (...slices) => x.bl_measure_audio(handle, ...slices))) throw Error('Could not measure the song.')

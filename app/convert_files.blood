@@ -1,0 +1,371 @@
+/// "Convert files…": a list of sound files of the computer, each written again in another form. The song has no part in it. The app
+/// keeps the list and the choices and names the new files; `web/convert-files.js` reads, measures and writes them.
+namespace app;
+
+/// Asks the page to let the person choose files (0), to convert the list (1) or to stop (-1), or to
+/// forget one file (its id and 1) or all (-2).
+pub const EFF_CONVERT_FILES: u32 = 310
+
+priv const CONVERT_W: f64 = 660.0
+priv const CONVERT_ROWS: u64 = 7
+priv const CONVERT_ROW_H: f64 = 22.0
+/// The most files in the list.
+pub const CONVERT_MOST: u64 = 2000
+priv const CONVERT_RATES: [(u32, str); 5] = [(0, "Keep"), (44100, "44.1"), (48000, "48"), (88200, "88.2"), (96000, "96")]
+priv const CONVERT_GOALS: [i32; 4] = [-14, -16, -19, -23]
+// Quieter than this many decibels is silence. 0 cuts nothing.
+priv const CONVERT_CUTS: [i32; 3] = [-70, -60, -50]
+priv const CONVERT_FADES: [u32; 4] = [0, 5, 20, 100]
+
+/// How many sides the new files have.
+@derive(Copy, Eq)
+pub enum ConvertSides { Keep, Stereo, Mono }
+
+/// Where the new files go.
+@derive(Copy, Eq)
+pub enum ConvertTo { Files, Zip, Folder }
+
+/// Where a file of the list has got to.
+@derive(Copy, Eq)
+pub enum ConvertStage { Waiting, Read, Working, Done, Failed }
+
+/// What the panel and its command ask for.
+@derive(Copy)
+pub enum ConvertMsg {
+    Open
+    Choose
+    Remove { id: u32 }
+    Clear
+    Format { format: ExportFormat }
+    Bits { bits: u32 }
+    Bitrate { bitrate: u32 }
+    Rate { rate: u32 }
+    Sides { sides: ConvertSides }
+    /// A loudness in LUFS, or 0 to leave it.
+    Goal { lufs: i32 }
+    Ceiling { db: i32 }
+    /// Cuts what is quieter at both ends, or nothing with 0.
+    Cut { db: i32 }
+    Fade { ms: u32 }
+    /// Adds `{number}` or `{name}` to the names.
+    Word { number: bool }
+    To { to: ConvertTo }
+    Start
+    Stop
+    Close
+    /// A click beside the controls, which must not close the panel.
+    Stay
+}
+
+/// A file of the list and what the page has found out about it.
+pub struct ConvertFile {
+    pub id: u32
+    pub name: str
+    pub stage: ConvertStage
+    /// What the file is like, or why it cannot be used.
+    pub about: str
+}
+
+/// The list and the choices. They stay until the page closes.
+pub struct ConvertFiles {
+    pub files: Vec<ConvertFile> = []
+    priv top: u64 = 0
+    pub format: ExportFormat = .Wav
+    pub bits: u32 = 24
+    pub bitrate: u32 = 192000
+    pub rate: u32 = 0
+    pub sides: ConvertSides = .Keep
+    pub goal: i32 = 0
+    pub ceiling: i32 = -1
+    pub cut: i32 = 0
+    pub fade: u32 = 0
+    pub names: ui.TextField = convert_names()
+    pub to: ConvertTo = .Zip
+    /// Whether the browser can write into a folder.
+    pub folders: bool = false
+    pub run: ExportRun = .Idle
+    pub progress: f64 = 0.0
+    pub note: str = ""
+}
+
+@derive(std.Json)
+priv struct ConvertFileNews { id: u32, name: str = "", add: bool = false, stage: str = "", about: str = "" }
+@derive(std.Json)
+priv struct ConvertNews { folders: bool = false, state: u32 = 0, progress: f64 = 0.0, note: str = "", files: Vec<ConvertFileNews> = [] }
+
+@derive(std.Json)
+priv struct ConvertPlanFile { id: u32, path: str }
+@derive(std.Json)
+priv struct ConvertPlan {
+    format: str, bits: u32, bitrate: u32, rate: u32, sides: str, goal: i32, ceiling: i32, cut: i32, fade: u32, to: str
+    files: Vec<ConvertPlanFile>
+}
+
+priv fn convert_names() -> ui.TextField {
+    let field = ui.TextField {}
+    field.set("{name}")
+    field
+}
+
+// A format that came later than this panel loses something until it is named here.
+priv fn convert_exact(format: ExportFormat) -> bool { format is .Wav | .Aiff | .Flac }
+
+/// The depth that is written: FLAC has no floats.
+pub fn ConvertFiles.depth(s: ConvertFiles) -> u32 { if s.format is .Flac { std.num.min(s.bits, 24) } else { s.bits } }
+
+/// Handles a click in the panel.
+pub fn Model.on_convert(mut m: Model, msg: ConvertMsg) {
+    let running = m.convert.run is .Running
+    m.stale = true
+    if !(msg is .Open | .Close) { m.menu = .ConvertFiles }
+    if !running && !(msg is .Start | .Stop | .Stay) { m.convert.run = .Idle; m.convert.note = "" }
+    match msg {
+        .Open => { m.finish_edit(); m.menu = .ConvertFiles }
+        .Close => m.menu = .None
+        .Stay => ()
+        .Stop => if running { m.ask(EFF_CONVERT_FILES, -1.0) }
+        _ if running => ()
+        .Choose => m.ask(EFF_CONVERT_FILES, 0.0)
+        .Remove { id } => {
+            m.convert.files.retain { f => f.id != id }
+            m.ask(EFF_CONVERT_FILES, id.to_f64() + 1.0)
+            m.convert.top = std.num.min(m.convert.top, std.u64.saturating_sub(m.convert.files.len(), CONVERT_ROWS))
+        }
+        .Clear => { m.convert.files.clear(); m.convert.top = 0; m.ask(EFF_CONVERT_FILES, -2.0) }
+        .Format { format } => if format_supported(format, m.export_ui.formats_mask) { m.convert.format = format }
+        .Bits { bits } => if bits == 16 || bits == 24 || bits == 32 { m.convert.bits = bits }
+        .Bitrate { bitrate } => m.convert.bitrate = std.num.clamp(bitrate, 128000, 256000)
+        .Rate { rate } => if CONVERT_RATES[..].any({ r => r.0 == rate }) { m.convert.rate = rate }
+        .Sides { sides } => m.convert.sides = sides
+        .Goal { lufs } => m.convert.goal = std.num.clamp(lufs, -30, 0)
+        .Ceiling { db } => m.convert.ceiling = std.num.clamp(db, -3, -1)
+        .Cut { db } => m.convert.cut = std.num.clamp(db, -90, 0)
+        .Fade { ms } => m.convert.fade = std.num.min(ms, 1000)
+        .Word { number } => {
+            let word = if number { "{number}" } else { "{name}" }
+            let text = m.convert.names.value.clone()
+            m.convert.names.set(if text.is_empty() || text.ends_with(" ") { "$text$word" } else { "$text $word" })
+        }
+        .To { to } => if !(to is .Folder) || m.convert.folders { m.convert.to = to }
+        .Start => {
+            if m.convert.files.is_empty() { return }
+            m.convert.run = .Running
+            m.convert.progress = 0.0
+            m.convert.note = "Preparing\u{2026}"
+            m.ask(EFF_CONVERT_FILES, 1.0)
+        }
+    }
+}
+
+/// Types into the field with the pattern of the names.
+pub fn Model.type_convert(mut m: Model, change: ui.FieldChange) {
+    if m.convert.run is .Running { return }
+    m.convert.run = .Idle
+    m.convert.note = ""
+    m.stale = true
+    let edited = m.convert.names.clone()
+    let _ = edited.apply_change(change)
+    if edited.value.len() <= PACK_TEXT { m.convert.names = edited }
+}
+
+/// Takes in what the page says about the files and its work. False if it cannot be read.
+pub fn Model.convert_news(mut m: Model, json: [u8]) -> bool {
+    let news = std.json.decode_bytes<ConvertNews>(json) catch { std.json.Bad { .. } => return false }
+    m.stale = true
+    m.convert.folders = news.folders
+    for x in news.files {
+        let stage: ConvertStage = match x.stage { "read" => .Read, "working" => .Working, "done" => .Done, "failed" => .Failed, _ => .Waiting }
+        let known = for f in mut m.convert.files {
+            if f.id == x.id { f.stage = stage; f.about = x.about.clone(); break true }
+        } else { false }
+        // One that was taken out of the list does not come back.
+        if !known && x.add && m.convert.files.len() < CONVERT_MOST {
+            m.convert.files.push(ConvertFile { id: x.id, name: x.name.clone(), stage, about: x.about.clone() })
+        }
+    }
+    // While the files are only read, the state is 4 and the choices stay open.
+    if news.state != 4 {
+        m.convert.run = match news.state { 1 => .Running, 2 => .Done, 3 => .Failed, _ => .Idle }
+        m.convert.progress = if news.progress.is_finite() { std.f64.clamp(news.progress, 0.0, 1.0) } else { 0.0 }
+        m.convert.note = news.note.clone()
+        // The panel may have been closed meanwhile.
+        if news.state != 1 && !(m.menu is .ConvertFiles) { m.notice = news.note.clone() }
+    }
+    true
+}
+
+/// The names of the new files without their endings. No two are the same, also where large and small letters are alike.
+pub fn ConvertFiles.paths(s: ConvertFiles) -> Vec<str> {
+    let taken: std.Set<str> = std.Set.new()
+    let out: Vec<str> = []
+    let digits = std.num.max(2, "${s.files.len()}".len())
+    for i in 0..s.files.len() {
+        let number = "${i + 1}"
+        while number.len() < digits { number = "0$number" }
+        let name = pack_name(fill_names(s.names.value, without_ending(s.files[i].name), "", "", number))
+        if name.is_empty() { name = "Sound" }
+        let own = name.clone()
+        let n: u64 = 2
+        while !taken.insert(own.lower()) { own = "$name $n"; n += 1 }
+        out.push(own)
+    }
+    out
+}
+
+/// What the page is to make, as JSON. Empty if nobody asked for it.
+pub fn Model.convert_plan(m: Model) -> str {
+    let s: view ConvertFiles = m.convert
+    if !(s.run is .Running) || s.files.is_empty() { return "" }
+    let paths = s.paths()
+    std.json.encode(ConvertPlan {
+        format: format_name(s.format), bits: s.depth(), bitrate: s.bitrate, rate: s.rate
+        sides: match s.sides { .Keep => "keep", .Stereo => "stereo", .Mono => "mono" }
+        goal: s.goal, ceiling: s.ceiling, cut: s.cut, fade: s.fade
+        to: match s.to { .Files => "files", .Zip => "zip", .Folder => "folder" }
+        files: [ConvertPlanFile { id: s.files[i].id, path: paths[i].clone() } for i in 0..paths.len()]
+    })
+}
+
+/// The wheel over the panel scrolls the list.
+pub fn Model.wheel_convert(mut m: Model, dy: f64) -> bool {
+    let rows = m.wheel_rows(dy, CONVERT_ROW_H)
+    m.convert.top = std.num.min(scrolled(m.convert.top, rows), std.u64.saturating_sub(m.convert.files.len(), CONVERT_ROWS))
+    m.stale = true
+    true
+}
+
+priv fn convert_msg(msg: ConvertMsg) -> Msg { Msg.Convert { msg } }
+
+/// The panel.
+pub fn draw_convert_files(mut v: ui.View<Msg>, m: Model) {
+    let s: view ConvertFiles = m.convert
+    let running = s.run is .Running
+    let count = s.files.len()
+    let h = 408.0 + CONVERT_ROW_H * CONVERT_ROWS.to_f64()
+    panel(mut v, m, (m.w - CONVERT_W) / 2.0, std.f64.max(8.0, (m.h - h) / 2.0), CONVERT_W, h) { mut v => v.stack("dialog", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        // Clicks beside a field must not close the panel.
+        v.rect("inside", ui.Box { w: .Fill, h: .Fill })
+        v.on_click(convert_msg(.Stay))
+        v.decorative()
+        v.col("convert", ui.Box { w: .Fill, h: .Fill, gap: 6.0, pad: ui.Insets.all(14.0) }) { mut v =>
+            line(mut v, "title", "Convert files", 13.0, ui.FACE_SEMIBOLD, TEXT)
+            v.row("choose", ui.Box { h: px(24.0), align: .Center, gap: 8.0 }) { mut v =>
+                button(mut v, "files", "Choose files…", if running { .Off } else { .Plain }, 110.0, 24.0, false, convert_msg(.Choose))
+                line(mut v, "drop", "or drop them on the window. The song and the files you choose stay as they are.", 11.0, 0, DIM_TEXT)
+                v.space()
+                button(mut v, "clear", "Empty the list", if running || count == 0 { .Off } else { .Plain }, 100.0, 24.0, false, convert_msg(.Clear))
+            }
+            let shown = std.num.min(count, s.top + CONVERT_ROWS)
+            v.col("list", ui.Box { h: px(CONVERT_ROW_H * CONVERT_ROWS.to_f64()) }) { mut v =>
+                if count == 0 { line(mut v, "empty", "No files yet.", 11.0, 0, DIM_TEXT) }
+                for i in s.top..shown { v.col_ix(i, ui.Box { h: px(CONVERT_ROW_H) }) { mut v => convert_row(mut v, s.files[i], running) } }
+            }
+            line(mut v, "count", "${counted(count, "file")}${if count > CONVERT_ROWS { ", ${s.top + 1} to $shown shown. Scroll for more." } else { "" }}", 11.0, 0, DIM_TEXT)
+            pack_row(mut v, "format", "Format") { mut v =>
+                group(mut v, "formats") { mut v => for f in EXPORT_FORMATS {
+                    if format_supported(f, m.export_ui.formats_mask) { export_choice(mut v, format_name(f), format_label(f), s.format == f, running, 50.0, convert_msg(.Format { format: f })) }
+                } }
+                if convert_exact(s.format) { group(mut v, "bits") { mut v =>
+                    for bits in [16u32, 24] { export_choice(mut v, "$bits", "$bits-bit", s.depth() == bits, running, 52.0, convert_msg(.Bits { bits })) }
+                    if !(s.format is .Flac) { export_choice(mut v, "32", "32 float", s.bits == 32, running, 60.0, convert_msg(.Bits { bits: 32 })) }
+                } } else { group(mut v, "bitrate") { mut v => for k in [128u32, 192, 256] {
+                    export_choice(mut v, "$k", "$k kbps", s.bitrate == k * 1000, running, 64.0, convert_msg(.Bitrate { bitrate: k * 1000 }))
+                } } }
+            }
+            pack_row(mut v, "rate", "Rate, sides") { mut v =>
+                group(mut v, "rates") { mut v => for (rate, name) in CONVERT_RATES {
+                    export_choice(mut v, name, if rate == 0 { name } else { "$name kHz" }, s.rate == rate, running, 60.0, convert_msg(.Rate { rate }))
+                } }
+                group(mut v, "sides") { mut v =>
+                    export_choice(mut v, "same", "As it is", s.sides is .Keep, running, 60.0, convert_msg(.Sides { sides: .Keep }))
+                    export_choice(mut v, "stereo", "Stereo", s.sides is .Stereo, running, 54.0, convert_msg(.Sides { sides: .Stereo }))
+                    export_choice(mut v, "mono", "Mono", s.sides is .Mono, running, 50.0, convert_msg(.Sides { sides: .Mono }))
+                }
+            }
+            pack_row(mut v, "loudness", "Loudness") { mut v =>
+                group(mut v, "goals") { mut v =>
+                    export_choice(mut v, "0", "Leave it", s.goal == 0, running, 64.0, convert_msg(.Goal { lufs: 0 }))
+                    for lufs in CONVERT_GOALS { export_choice(mut v, "$lufs", "\u{2212}${-lufs} LUFS", s.goal == lufs, running, 66.0, convert_msg(.Goal { lufs })) }
+                }
+                if s.goal != 0 {
+                    line(mut v, "peaks", "Peaks to", 11.0, 0, DIM_TEXT)
+                    group(mut v, "ceiling") { mut v => for db in [-1i32, -2, -3] { export_choice(mut v, "$db", "\u{2212}${-db} dB", s.ceiling == db, running, 46.0, convert_msg(.Ceiling { db })) } }
+                }
+            }
+            pack_row(mut v, "ends", "Cut silence") { mut v =>
+                group(mut v, "cut") { mut v =>
+                    export_choice(mut v, "0", "No", s.cut == 0, running, 36.0, convert_msg(.Cut { db: 0 }))
+                    for db in CONVERT_CUTS { export_choice(mut v, "$db", "Below \u{2212}${-db} dB", s.cut == db, running, 88.0, convert_msg(.Cut { db })) }
+                }
+                line(mut v, "fades", "Fades", 11.0, 0, DIM_TEXT)
+                group(mut v, "fade") { mut v => for ms in CONVERT_FADES {
+                    export_choice(mut v, "$ms", if ms == 0 { "No" } else { "$ms ms" }, s.fade == ms, running, 48.0, convert_msg(.Fade { ms }))
+                } }
+            }
+            pack_row(mut v, "names", "File names") { mut v =>
+                let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), color: .Some(rgb(TEXT)), corners: .Sharp, border: .Some(rgb(BUTTON_EDGE)), border_w: 1.0, pad: ui.Insets.xy(6.0, 0.0) })
+                v.text_field("value", "File names", s.names, ui.FieldSpec { w: px(300.0), h: px(24.0), style, font: .Some(ui.Font.sized(12.0, 0)) }, |move change| Msg.ConvertText { change })
+                v.on_key(.Escape, ui.Mods {}, Msg.Escape)
+                button(mut v, "number", "Number", if running { .Off } else { .Plain }, 62.0, 24.0, false, convert_msg(.Word { number: true }))
+                button(mut v, "name", "Name", if running { .Off } else { .Plain }, 62.0, 24.0, false, convert_msg(.Word { number: false }))
+            }
+            whole_line(mut v, "example", if count == 0 { "Choose files to see their new names." } else { "Example: ${s.files[0].name} becomes ${s.paths()[0]} (${format_label(s.format)})" }, 11.0, ui.FACE_SEMIBOLD, TEXT)
+            pack_row(mut v, "to", "Save as") { mut v => group(mut v, "choices") { mut v =>
+                export_choice(mut v, "zip", "One ZIP", s.to is .Zip, running, 72.0, convert_msg(.To { to: .Zip }))
+                export_choice(mut v, "files", "Single files", s.to is .Files, running, 84.0, convert_msg(.To { to: .Files }))
+                if s.folders { export_choice(mut v, "folder", "Into a folder…", s.to is .Folder, running, 100.0, convert_msg(.To { to: .Folder })) }
+            } }
+            v.space()
+            if running { whole_line(mut v, "status", "${s.note} ${std.f64.round(s.progress * 100.0).to_u32()}%", 11.0, 0, TEXT) } else {
+                whole_line(mut v, "note", if s.note.is_empty() { "A file is only turned up or down. If its peaks leave no room, it stays quieter and the list says so." } else { s.note }, 11.0, 0, if s.run is .Failed { RED } else if s.note.is_empty() { DIM_TEXT } else { TEXT })
+            }
+            v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                v.space()
+                button(mut v, "close", "Close", .Plain, 80.0, 26.0, false, convert_msg(.Close))
+                if running { button(mut v, "stop", "Stop", .Record, 110.0, 26.0, false, convert_msg(.Stop)) } else {
+                    button(mut v, "go", "Convert", if count == 0 { .Off } else { .On }, 110.0, 26.0, false, convert_msg(.Start))
+                }
+            }
+        }
+    } }
+}
+
+// One file: its name, and what it is like or what became of it.
+priv fn convert_row(mut v: ui.View<Msg>, f: ConvertFile, running: bool) {
+    v.row("row", ui.Box { h: px(CONVERT_ROW_H), align: .Center, gap: 8.0 }) { mut v =>
+        v.col("name", ui.Box { w: px(214.0) }) { mut v => whole_line(mut v, "text", f.name, 11.0, 0, TEXT) }
+        v.col("about", ui.Box { w: px(330.0) }) { mut v =>
+            whole_line(mut v, "text", match f.stage { .Waiting => "Waiting\u{2026}", .Working => "Converting\u{2026}", _ => f.about }, 11.0, if f.stage is .Done { ui.FACE_SEMIBOLD } else { 0 }, if f.stage is .Failed { RED } else if f.stage is .Waiting { DIM_TEXT } else { TEXT })
+        }
+        v.space()
+        button(mut v, "remove", "Remove", if running { .Off } else { .Plain }, 62.0, 20.0, false, convert_msg(.Remove { id: f.id }))
+        v.describe(if running { ui.DISABLED } else { 0 }, f.name)
+    }
+}
+
+/// Whether files dropped on the window go into the list, because the panel is open.
+@export("app_convert_files_takes")
+pub fn app_convert_files_takes(handle: u64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.menu is .ConvertFiles
+}
+
+/// What to make as JSON, `{ format, bits, bitrate, rate, sides, goal, ceiling, cut, fade, to, files: [{ id, path }] }`. Returns the bytes
+/// it needs, 0 if nobody asked for it.
+@export("app_convert_files_plan")
+pub fn app_convert_files_plan(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    copy_text(s.model.convert_plan(), mut out[0..len])
+}
+
+/// Hears about the files and the work as JSON, `{ folders, state, progress, note, files: [{ id, name, add, stage, about }] }`. The state is
+/// 0 stopped, 1 at work, 2 done, 3 failed, or 4 while the page only reads the files.
+@export("app_convert_files_news")
+pub fn app_convert_files_news(handle: u64, json: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.convert_news(json)
+}

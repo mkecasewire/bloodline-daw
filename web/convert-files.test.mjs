@@ -1,0 +1,141 @@
+// Run after `node tools/build.mjs engine`: node --test web/convert-files.test.mjs
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { test } from 'node:test'
+import { convertFile, createConvertFiles, describe } from './convert-files.js'
+import { decodeWaveBlob } from './decode.js'
+import { aiffTags, join, wavTags } from './file-tags.js'
+import { unzip } from './reaper.js'
+import { readTags } from './tags.js'
+import { instantiate } from './wasm.js'
+import { toAiff, wavPlace } from './wav-place.js'
+import { encodeWav } from './wav.js'
+
+const wasm = await readFile(new URL('../dist/engine.wasm', import.meta.url))
+const x = instantiate(new WebAssembly.Module(wasm))
+const CHOICES = { format: 'wav', bits: 24, bitrate: 192000, rate: 0, sides: 'keep', goal: 0, ceiling: -1, cut: 0, fade: 0 }
+
+/** A tone with silence before and after it, as the parts of a file. */
+async function sound({ rate = 44100, seconds = 3, quiet = 0, level = 0.1, right = level, mono = false, bits = 16, after }) {
+  const side = (gain) => Float32Array.from({ length: Math.round((seconds + 2 * quiet) * rate) }, (_, i) => {
+    const t = i / rate - quiet
+    return t < 0 || t >= seconds ? 0 : gain * Math.cos(2 * Math.PI * 441 * t)
+  })
+  const left = side(level)
+  return encodeWav({ blocks: [[left, side(right)]], frames: left.length, peak: level, mono }, rate, { bits, after })
+}
+const wave = async (name, of) => new File(await sound(of), name)
+const convert = async (file, settings) => convertFile({ wasm, file, tags: await readTags(file.slice(), { all: true }), settings: { ...CHOICES, ...settings } })
+const heard = (file) => convertFile({ wasm, file })
+
+/** The panel without an app: `news` has all that it was told. */
+function panel(plan, more = {}) {
+  const news = []
+  const saved = []
+  const files = createConvertFiles({
+    app: { tell: (one) => news.push(one), plan: () => ({ ...CHOICES, ...plan }), takes: () => true },
+    loadEngine: async () => wasm, download: (blob, name) => saved.push({ blob, name }), make: convertFile, pickFolder: null,
+    decode: async () => { throw Error('it is damaged, or the browser cannot read this kind of file') }, ...more,
+  })
+  const last = (id) => news.flatMap(({ files = [] }) => files).filter((one) => one.id === id).at(-1)
+  return { files, news, saved, last }
+}
+
+test('files are equally loud afterwards, at the new rate and depth, and a broken one does not stop the rest', async () => {
+  const sources = [
+    await wave('1 Loud.wav', { level: 0.5 }),
+    new File(['RIFF\0\0\0\0WAVE and then nothing'], '2 Broken.wav'),
+    await wave('3 Quiet.wav', { rate: 96000, level: 0.02, mono: true, bits: 24 }),
+  ]
+  const before = await Promise.all(sources.map(async (file) => Buffer.from(await file.arrayBuffer())))
+  const { files, news, saved, last } = panel({ rate: 48000, goal: -16, to: 'zip', files: [{ id: 1, path: '01 Loud' }, { id: 2, path: '02 Broken' }, { id: 3, path: '03 Quiet' }] })
+  await files.add(sources)
+  assert.match(last(1).about, /^3\.00 s · 44\.1 kHz · 16-bit · Stereo · −\d+\.\d LUFS$/)
+  assert.match(last(3).about, /^3\.00 s · 96 kHz · 24-bit · Mono/)
+  assert.equal(last(2).stage, 'failed')
+  await files.perform(1)
+  assert.deepEqual([news.at(-1).state, news.at(-1).note], [2, '2 files saved in Converted files.zip. 1 file could not be converted: the list says why.'])
+  assert.match(last(2).about, /^Not converted: it is damaged/)
+  const entries = await unzip(saved[0].blob)
+  assert.deepEqual(entries.map(({ name }) => name), ['01 Loud.wav', '03 Quiet.wav'])
+  for (const [i, entry] of entries.entries()) {
+    const made = await heard(new File([await entry.arrayBuffer()], entry.name))
+    assert.ok(Math.abs(made.loudness + 16) < 0.2, `${entry.name}: ${made.loudness} LUFS`)
+    assert.deepEqual([made.rate, made.bits, made.sides, made.seconds], [48000, 24, i ? 1 : 2, 3])
+  }
+  for (const [i, file] of sources.entries()) assert.ok(before[i].equals(Buffer.from(await file.arrayBuffer())))
+})
+
+test('peaks stay under their ceiling, and the list says that this kept a file from its goal', async () => {
+  const made = await convert(await wave('a.wav', { level: 0.5, right: 0 }), { goal: -5, ceiling: -3 })
+  assert.ok(made.held && describe(made).endsWith('held by its peaks'))
+  const { peak, loudness } = await heard(made.blob)
+  assert.ok(peak <= -2.95 && peak > -3.2 && Math.abs(loudness - made.loudness) < 0.1, `${peak} dBTP, ${loudness} LUFS`)
+})
+
+test('silence at both ends goes, the ends fade, and stereo becomes mono', async () => {
+  const made = await convert(await wave('a.wav', { quiet: 0.5, seconds: 1, right: 0 }), { cut: -60, fade: 20, sides: 'mono' })
+  assert.ok(Math.abs(made.seconds - 1.01) < 0.001)
+  const { channels } = await decodeWaveBlob(x, made.blob, 0)
+  assert.equal(channels.length, 1)
+  const peak = (from, to) => channels[0].subarray(from * 44100, to * 44100).reduce((most, v) => Math.max(most, Math.abs(v)), 0)
+  assert.ok(peak(0, 0.008) < 0.021 && Math.abs(peak(0.1, 0.9) - 0.05) < 0.001 && peak(1.005, 1.01) < 0.013)
+  // Nothing but silence stays as long as it was.
+  assert.equal((await convert(await wave('b.wav', { level: 0, seconds: 1 }), { cut: -60, goal: -16 })).seconds, 1)
+})
+
+test('details, the loop and the root move to the new file, at its rate', async () => {
+  const details = { title: 'Größe', artist: 'Ada', album: 'Tests', year: '2026', track: 3, tracks: 9, bpm: 96, key: 'F#m' }
+  const place = { rate: 44100, start: 0, frames: 88200, loop: { start: 22050, end: 66150 }, note: 57 }
+  const file = new File(await sound({ seconds: 1, quiet: 0.5, after: join(wavPlace(place), wavTags(details)) }), 'x 120bpm.wav')
+  for (const format of ['wav', 'aiff', 'flac']) {
+    const { blob, seconds } = await convert(file, { format, rate: 48000, cut: -60, fade: 100 })
+    const tags = await readTags(blob, { all: true })
+    assert.deepEqual([tags.title, tags.artist, tags.album, tags.year, tags.track, tags.tracks, tags.bpm, tags.key], ['Größe', 'Ada', 'Tests', '2026', 3, 9, 96, { tonic: 6, minor: true }])
+    if (format === 'flac') continue
+    assert.ok(Math.abs(seconds - 1.01) < 0.001)
+    // The silence before 0.495 s is gone, and the loop, which begins at 0.5 s, comes after it.
+    assert.deepEqual([tags.loop, tags.note], [{ start: 241, end: 48241 }, 57])
+    if (format === 'aiff') assert.deepEqual((await readTags((await convert(blob)).blob, { all: true })).loop, tags.loop)
+  }
+  const old = new File(toAiff(await sound({ bits: 16 }), { rate: 44100, bits: 16, frames: 132300, extra: aiffTags({ title: 'Old' }) }), 'old.aif')
+  assert.equal((await readTags((await convert(old)).blob)).title, 'Old')
+})
+
+test('a loop from a library keeps its beats unless something is cut off', async () => {
+  const file = new File(await sound({ seconds: 2, after: wavPlace({ rate: 44100, start: 0, frames: 88200, bpm: 120, loop: true, key: 'A' }) }), 'x.wav')
+  const read = async (settings) => (await readTags((await convert(file, settings)).blob, { all: true })).acid
+  const { acid } = await readTags(file, { all: true })
+  assert.deepEqual(await read({ rate: 48000 }), acid)
+})
+
+test('Stop ends the work in the middle: what has been saved stays, and the file goes back to what it was', async () => {
+  let files
+  const made = panel({ to: 'files', files: [1, 2, 3].map((id) => ({ id, path: `${id}` })) }, {
+    make: (job, _, signal) => {
+      if (job.settings && made.saved.length === 1) files.perform(-1)
+      signal.throwIfAborted()
+      return convertFile(job)
+    },
+  })
+  files = made.files
+  await files.add(await Promise.all(['a.wav', 'b.wav', 'c.wav'].map((name) => wave(name, { seconds: 0.5 }))))
+  await files.perform(1)
+  assert.deepEqual(made.saved.map(({ name }) => name), ['1.wav'])
+  assert.deepEqual([made.news.at(-1).state, made.news.at(-1).note, made.last(2).stage, made.last(3).stage], [0, 'Stopped. 1 file had been saved.', 'read', 'read'])
+})
+
+test('in a folder no file is ever replaced', async () => {
+  const there = new Map([['a.wav', 'the original']])
+  const folder = {
+    name: 'Kicks',
+    async getFileHandle(name, { create } = {}) {
+      if (!there.has(name) && !create) throw new DOMException('', 'NotFoundError')
+      return { createWritable: async () => ({ write: async (blob) => there.set(name, blob), close: async () => {} }) }
+    },
+  }
+  const { files, news } = panel({ to: 'folder', files: [{ id: 1, path: 'a' }] }, { pickFolder: async () => folder })
+  await files.add([await wave('a.wav', { seconds: 0.5 })])
+  await files.perform(1)
+  assert.deepEqual([[...there.keys()], there.get('a.wav'), news.at(-1).note], [['a.wav', 'a 2.wav'], 'the original', '1 file saved in “Kicks”.'])
+})

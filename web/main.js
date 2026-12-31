@@ -47,6 +47,7 @@ import { createIdeas } from './ideas.js'
 import { createGrooves } from './grooves.js'
 import { openKeyNames } from './key-names.js'
 import { savePack } from './loop-pack.js'
+import { convertApp, createConvertFiles } from './convert-files.js'
 import { createChordSound } from './chord-sound.js'
 import { createLayerKeys } from './layers.js'
 import { createLivePlay } from './live-play.js'
@@ -264,6 +265,7 @@ const EFFECT = {
   chooseMidi: 138,
   saveMidi: 139,
   loopPack: 283,
+  convertFiles: 310,
   saveSheet: 168,
   chooseLyrics: 288,
   saveLyrics: 289,
@@ -619,6 +621,7 @@ const findPitch = createClipPitch({ ui: () => ui, store })
 const findLoop = createFindLoop({ ui: () => ui, store })
 const lendSound = createSampleLend({ ui: () => ui, store })
 const slicing = createSlicing({ ui: () => ui, store })
+const convertFiles = createConvertFiles({ app: convertApp(() => (appFailed ? null : ui)), loadEngine, download })
 const ownTables = createOwnTables({
   ui: () => ui,
   pick: () => new Promise((resolve) => {
@@ -1894,6 +1897,7 @@ function perform(effect, argument) {
     case EFFECT.chooseMidi:
       midiPicker.accept = argument ? GUITAR_PRO : '.mid,.midi'
       return (argument ? scorePicker : midiPicker).click()
+    case EFFECT.convertFiles: return settle(convertFiles.perform(argument))
     case EFFECT.loopPack:
       return argument < 0 ? packing?.abort() : saveLoopPack()
     case EFFECT.saveMidi:
@@ -4739,6 +4743,7 @@ addEventListener('drop', (event) => {
   // Taken now, because dropped data is gone after the event.
   const entries = [...(event.dataTransfer.items ?? [])].map((item) => item.webkitGetAsEntry?.()).filter(Boolean)
   const files = [...event.dataTransfer.files]
+  if (convertFiles.takes()) return settle(convertFiles.add(event.dataTransfer))
   if (ownTables.takes(files, surfacePoint(event))) return enqueue(() => ownTables.open(files[0]))
   media.start(event.dataTransfer, surfacePoint(event), () => openWhole(entries, files))
 })

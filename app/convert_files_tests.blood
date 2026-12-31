@@ -1,0 +1,80 @@
+/// The panel that converts files: its list, the new names and what the page gets.
+namespace app;
+
+priv fn convert_rig(names: [str]) -> Rig {
+    let r = Rig.new()
+    r.m.on_convert(.Open)
+    let files = [ConvertFileNews { id: i.to_u32() + 1, name: names[i].clone(), add: true } for i in 0..names.len()]
+    assert r.m.convert_news(std.bytes.of_str(std.json.encode(ConvertNews { state: 4, folders: true, files: move files })))
+    r.redraw()
+    r
+}
+
+priv fn convert_named(mut r: Rig, text: str) {
+    let t = ui.TextField {}
+    t.set(text)
+    r.m.convert.names = move t
+}
+
+test "files to convert get names of their own, by number and by name" {
+    let r = convert_rig(["Kick.wav", "kick.flac", "a/b.mp3", ".wav"])
+    assert r.m.convert.paths() == ["Kick", "kick 2", "a_b", "wav"]
+    convert_named(mut r, "{number} {name}")
+    assert r.m.convert.paths()[0..3].to_vec() == ["01 Kick", "02 kick", "03 a_b"]
+    convert_named(mut r, "")
+    r.redraw()
+    r.click_on(0, "Number")
+    r.click_on(0, "Name")
+    assert r.m.convert.names.value == "{number} {name}" && r.m.menu is .ConvertFiles
+}
+
+test "the page gets the choices for converting files, and the song stays as it is" {
+    let r = convert_rig(["One.wav", "Two.wav", "Three.wav"])
+    let before = r.m.song.save()
+    assert r.m.convert_plan() == ""
+    r.click_on(0, "FLAC")
+    r.click_on(0, "48 kHz")
+    r.click_on(0, "Mono")
+    r.click_on(0, "\u{2212}16 LUFS")
+    r.click_on(0, "\u{2212}2 dB")
+    r.click_on(0, "Below \u{2212}60 dB")
+    r.click_on(0, "5 ms")
+    r.click_on(0, "Into a folder…")
+    r.m.on_convert(.Bits { bits: 32 })
+    r.m.on_convert(.Remove { id: 2 })
+    r.redraw()
+    r.click_on(0, "Convert")
+    assert r.m.effects.view_of().any({ e => e.0 == EFF_CONVERT_FILES && e.1 == 1.0 })
+    assert r.m.convert_plan() == "{\"format\":\"flac\",\"bits\":24,\"bitrate\":192000,\"rate\":48000,\"sides\":\"mono\",\"goal\":-16,\"ceiling\":-2,\"cut\":-60,\"fade\":5,\"to\":\"folder\",\"files\":[{\"id\":1,\"path\":\"One\"},{\"id\":3,\"path\":\"Three\"}]}"
+    // The list cannot change during the work.
+    r.m.on_convert(.Clear)
+    assert r.m.convert.files.len() == 2
+    r.redraw()
+    r.click_on(0, "Stop")
+    assert r.m.effects.view_of().any({ e => e.0 == EFF_CONVERT_FILES && e.1 == -1.0 })
+    assert r.m.song.save() == before
+}
+
+test "news about files to convert reach the list, and a file taken out stays out" {
+    let r = convert_rig(["One.wav", "Two.wav"])
+    r.m.on_convert(.Remove { id: 1 })
+    assert r.m.convert_news(std.bytes.of_str("{\"state\":4,\"files\":[{\"id\":1,\"stage\":\"read\",\"about\":\"0:01\"},{\"id\":2,\"stage\":\"failed\",\"about\":\"it is damaged\"}]}"))
+    assert r.m.convert.files.len() == 1 && r.m.convert.files[0].stage is .Failed && r.m.convert.files[0].about == "it is damaged" && r.m.convert.run is .Idle
+    r.m.on_convert(.Close)
+    assert r.m.convert_news(std.bytes.of_str("{\"state\":2,\"progress\":1e300,\"note\":\"1 file saved.\"}"))
+    assert r.m.convert.run is .Done && r.m.convert.progress == 1.0 && r.m.notice == "1 file saved."
+    assert !r.m.convert_news(std.bytes.of_str("{\"files\":3}"))
+}
+
+test "every format of the export that the browser can write is offered for files to convert, and the panel fits" {
+    let r = convert_rig(["One.wav"])
+    r.m.set_export_formats(FORMAT_OPUS | FORMAT_AAC)
+    for f in EXPORT_FORMATS {
+        r.m.on_convert(.Format { format: f })
+        r.redraw()
+        assert r.controls(format_label(f)).len() == 1 && r.m.convert.format == f
+        assert r.controls("192 kbps").len() == if convert_exact(f) { 0 } else { 1 }
+    }
+    let (_, y, _, h) = r.control("Convert")
+    assert y + h < r.m.h
+}
