@@ -228,6 +228,7 @@ Click the small keys beside **FX** on a track to open its instrument. Click the 
 | **Drum synth** | Electronic kicks, snares, hats and more made from scratch, on 16 pads |
 | **Acoustic drums** | A drummer in a room, with sticks, brushes or mallets, made from scratch |
 | **Granular** | Clouds of sound made from a recording |
+| **Bloodsynth** | Calculated pianos, mallets, drums, strings, winds, basses, leads and pads in one instrument |
 | **Voices** | A choir or a singing robot, from one to eight singers for each note |
 | **SF2 / SFZ** | Recorded pianos, strings and kits from a file. Drop the `.sf2` or `.sf3` file, or the whole folder of an `.sfz`. |
 | **Hardware synth** | A device on your desk, played over MIDI |
@@ -492,3 +493,5 @@ checks to run for a change.
 ## License
 
 [MIT](LICENSE)
+
+Sounds from [Bloodsynth](https://github.com/LordEmonad/bloodsynth) by The Emonad Foundation, under the [MIT licence](bloodsynth/LICENSE).

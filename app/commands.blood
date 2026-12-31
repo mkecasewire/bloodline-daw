@@ -601,7 +601,7 @@ priv fn track_commands(id: u32) -> Vec<Command> {
     for kind in catalog.NOTE_EFFECTS {
         all.push(Command { name: "Add effect on notes: ${catalog.kind_name(kind) ?? ""}", msg: .Find { msg: .AddEffect { kind } }, needs: .Plain, track: true })
     }
-    for kind in catalog.INSTRUMENTS {
+    for kind in offered_instruments() {
         all.push(Command { name: "Use instrument: ${catalog.kind_name(kind) ?? ""}", msg: .Find { msg: .UseInstrument { kind } }, needs: .Plain, track: true })
     }
     for index in 0..patterns.HAND_BEATS.len() {

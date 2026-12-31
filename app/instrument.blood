@@ -16,6 +16,8 @@ pub enum InstrumentMsg {
     Reveal
     /// A source of the wavetable that begins to move a setting.
     Connect { from: u32, to: u32 }
+    /// Opens the page of Bloodsynth, or its licence.
+    Source { licence: bool }
 }
 
 /// Choices for the current track.
@@ -67,8 +69,8 @@ priv fn instrument_command(mut m: Model, msg: InstrumentMsg) {
         .Open { .. } => {}
         .Choose { kind } => {
             if kind == catalog.SAMPLED { m.menu = .Sampled; return }
-            if d.device == 0 { apply_sound(mut m, d, kind, 0) }
-            else if m.song.device(d.device) is .Some(x) && x.kind != kind { replace_instrument(mut m, d, kind, 0) }
+            if d.device == 0 { apply_sound(mut m, d, kind, first_offered(kind)) }
+            else if m.song.device(d.device) is .Some(x) && x.kind != kind { replace_instrument(mut m, d, kind, first_offered(kind)) }
         }
         .Sound { index } => {
             let .Some(x) = m.song.device(d.device) else { return }
@@ -85,6 +87,7 @@ priv fn instrument_command(mut m: Model, msg: InstrumentMsg) {
         .Assign { sample } => if m.dock is .Some(d) { let _ = assign_sample(mut m, d, sample) }
         .Reveal => reveal_sample(mut m)
         .Connect { from, to } => m.connect_wave(from, to)
+        .Source { licence } => m.ask(BLOODSYNTH_PAGE, if licence { 1.0 } else { 0.0 })
     }
 }
 
@@ -124,6 +127,7 @@ priv fn sound_count(kind: u32) -> u32 {
 }
 
 priv fn sound(kind: u32, index: u32) -> Option<catalog.Preset> {
+    if kind == catalog.BLOODSYNTH && !bloodsynth.built(index.to_u64()) { return .None }
     if kind != catalog.SAMPLER && kind != catalog.DRUMS && kind != catalog.HARDWARE { return catalog.preset(kind, index) }
     if index >= sound_count(kind) { return .None }
     if kind == catalog.DRUMS && index >= PLAIN_KITS {
@@ -212,8 +216,8 @@ priv fn instrument_menu(mut v: ui.View<Msg>, m: Model, menu: InstrumentMenu) {
         .Samples { page } => sample_menu(mut v, m, page)
         .Wave { menu: list } => wave_menu(mut v, m, list)
         .Styles { first } => style_menu(mut v, m, d, left + 492.0, y, first)
-        .Kinds => panel(mut v, m, left, y, 160.0, (catalog.INSTRUMENTS.len() + 3).to_f64() * ITEM_H) { mut v =>
-            for k in catalog.INSTRUMENTS { v.col_ix(k.to_u64(), ui.Box {}) { mut v =>
+        .Kinds => panel(mut v, m, left, y, 160.0, (offered_instruments().len() + 3).to_f64() * ITEM_H) { mut v =>
+            for k in offered_instruments() { v.col_ix(k.to_u64(), ui.Box {}) { mut v =>
                 item(mut v, "kind", catalog.kind_name(k) ?? "", 160.0, k == kind, Msg.Instrument { msg: .Choose { kind: k } })
             } }
             item(mut v, "vst", "VST3 instrument…", 160.0, kind == session.PLUGIN, Msg.Plugin { msg: .Choose })

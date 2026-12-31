@@ -73,6 +73,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         STRINGS => pick(STRINGS_TEXTS, i)
         STRUCK => pick(STRUCK_TEXTS, i)
         CHIP => explain_chip(index)
+        BLOODSYNTH => pick(BLOODSYNTH_TEXTS, i)
         GRANULAR => pick(GRANULAR_TEXTS, i)
         SAMPLED => pick(SAMPLED_TEXTS, if i < 5 { i } else { 5 })
         HARDWARE => pick(HARDWARE_TEXTS, if i < 5 { i } else if index < HARDWARE_NUMBERS { 5 } else { 6 })
@@ -664,6 +665,18 @@ priv const STRINGS_TEXTS: [str; 11] = [
     LEVEL_TEXT,
 ]
 
+priv const BLOODSYNTH_TEXTS: [str; 10] = [
+    "Which of the 90 instruments plays, from a grand piano to pads. It changes with the next note.",
+    "Makes notes die away sooner, during the note and after you let go. Up is short and dry; start at 0.6.",
+    "Adds high overtones. Up is clear and close, down is dull and far away; start at 0.6.",
+    "Takes high overtones away and softens the touch. Up is round and gentle; start at 0.5.",
+    "Roughens the sound, with more breath in the winds and more bow on the strings. A little gives life; start at 0.2.",
+    "How hard each note begins. Up knocks and snaps, down starts gently; start at 0.5.",
+    "How the notes are played: as they are, cut short, with a strong start or softly.",
+    "How much brighter a note gets when you play it harder. At 0 only the loudness changes; start at 0.65.",
+    "On, a repeated note sounds slightly different four times in turn, as by a person. Off, every note is the same.",
+    LEVEL_TEXT,
+]
 priv const STRUCK_TEXTS: [str; 16] = [
     "What is struck: a bar, tube, plate, bowl, bell, glass or tine. Each has overtones of its own.",
     "How firm the mallet is. Down is soft felt and mellow, up is a hard stick and bright; start at 55%.",

@@ -155,9 +155,12 @@ pub fn Instrument.note_off(mut i: Instrument, pitch: u32) {
     for n in 0..SLOTS { if i.slots[n].held && i.slots[n].key == pitch { i.let_go(n) } }
 }
 
-/// Release every held key.
+/// Release every held key, and fade the drums, which ring on without theirs.
 pub fn Instrument.release_all(mut i: Instrument) {
-    for n in 0..SLOTS { if i.slots[n].held { i.let_go(n) } }
+    for n in 0..SLOTS {
+        if i.slots[n].held { i.let_go(n) }
+        if i.slots[n].group == .Percussion { i.fade_voice(n) }
+    }
 }
 
 priv fn Instrument.let_go(mut i: Instrument, n: u64) {
