@@ -140,7 +140,7 @@ priv fn cleanup_panel(mut v: ui.View<Msg>, m: Model) {
         v.row("faults", ui.Box { h: px(26.0) }) { mut v => group(mut v, "box") { mut v =>
             for i in 0..FAULTS.len() { v.col_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v =>
                 let (fault, name) = FAULTS[i]
-                button(mut v, "fault", name, if fault == c.fault { .On } else { .Plain }, if fault is .Room { 80.0 } else { 61.0 }, 24.0, true, Msg.Cleanup { msg: .Choose { fault } })
+                button(mut v, "fault", name, if fault == c.fault { .On } else { .Plain }, if fault is .Room { 76.0 } else { 60.0 }, 24.0, true, Msg.Cleanup { msg: .Choose { fault } })
                 v.describe(if fault == c.fault { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
             } }
         } }
