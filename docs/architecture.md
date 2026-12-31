@@ -995,8 +995,14 @@ bl_view(h, sources: [u32]) -> bool               measures up to two tracks after
 bl_viewed(h, number: u32, mut out: [f32]) -> u32  what one of them sounds like, 645 numbers; 0 without it
 bl_cuts(h, mut out: [f64]) -> u32                most each effect turned down since the last call: id and dB in pairs; the values needed
 bl_let_loops(h) -> bool                          loopers in later plans get memory and heed their pedals; an export never calls it
-bl_loops(h, mut out: [f64]) -> u32               four numbers for each looper with memory; the values needed
+bl_loops(h, mut out: [f64]) -> u32               six numbers for each looper with memory; the values needed
 bl_loop_read(h, device: u32, at: u32, mut left: [f32], mut right: [f32]) -> u32    part of a loop from a frame on; the frames of one round, 0 without one
+bl_loop_press(h, device: u32, which: u32) -> bool    presses a looper past its settings: a pedal 0 to 3, or 4 for Redo
+bl_loop_out(h, mut place: [u32], mut sound: [f32]) -> bool    a page of 2,048 samples that has to leave, and in `place` its device and key; false if all may stay
+bl_loop_wants(h, mut place: [u32]) -> bool       the page that has to come back
+bl_loop_in(h, device: u32, key: u32, sound: [f32]) -> bool    brings it; empty if it is lost, and then that layer and those beyond it cannot be reached
+bl_loop_layers(h, device: u32, mut out: [f64]) -> bool    frames, layers, a number that changes with them, half speed, backwards; false while a layer is added or changed
+bl_loop_page(h, device: u32, back: u32, part: u32, mut sound: [f32]) -> u32    1,024 frames as they were some layers ago: 0 none, 1 like one layer later, 2 written, 3 more than its key if the host has it
 bl_measure_audio(h, left: [f32], right: [f32]) -> bool    up to 4096 frames that do not come from the timeline
 bl_measured(h, mut out: [f32]) -> u32            the measurements; 0 when not measuring
 bl_demo_sample(index: u32, bpm: f32, sample_rate: f32, mut left: [f32], mut right: [f32]) -> u32
@@ -1521,13 +1527,19 @@ connect previews to `toEars(context)`, never to the destination. An `OfflineAudi
 the effects have already worked out, allocates nothing and goes with the same reports.
 
 `bl_loops` says for each looper its id, what it does (0 empty, 1 recording, 2 playing, 3 adding, 4 stopped, and 5 more while it
-waits for the bar), the seconds of its loop and the place in it. The four pedals of a looper (`catalog.is_press`) go from 0 to 2:
+waits for the bar), the seconds of its loop, the place in it and how many layers Undo and Redo can go. The four pedals of a looper (`catalog.is_press`) go from 0 to 2:
 each change to 1 or 2 is a press, so a pedal that springs back presses once. The session makes no undo step of them, and Undo
 leaves them where they are. Only `web/worklet.js` calls `bl_let_loops`, so exports pass the sound through and reserve
 nothing. Up to four loopers have memory: twice 60 seconds in stereo, 46 MB at 48 kHz. Its pages are touched only as a loop reaches them,
-and a layer copies a page before it adds to it, which is what its undo swaps back. A running looper keeps the engine awake in
+and a layer keeps a copy of a page before it adds to it. Undo and Redo swap these pages, so nothing is calculated back. Eight layers of a
+long loop do not fit, so `web/loop-layers.js` moves the pages of the layers furthest away to the memory of the worklet after a block, up to
+eight in each direction, and brings them back in time; a step waits for its last page. 32 pages stay free for the next layer.
+The loop itself never depends on the host: without it the oldest layers can no longer be undone. A running looper keeps the engine awake in
 a stopped song. A loop lives in the engine alone. Host request `354` reads it in parts and hands it to `app_loop_kept` as a
-sample; its argument is the effect, or 0 to only get the sound ready.
+sample. Its argument is the effect, or 0 to only get the sound ready, and 2^32 times what to do: 0 keeps the loop, 1 keeps the recording
+and every layer, each the difference of two states of the loop, and from 2 on it presses what `bl_loop_press` calls 0 and so on.
+A foot switch that stays down moves its macro back only at the next press. `Model.by_foot` turns that into a press if the person said
+so; the choice is kept with the settings of the computer (`loopStays`), not in the song.
 
 `bl_plan` codes: 1 bad handle, 2 wrong length, 3 version, 4 header, 5 track, 6 clip (including speed),
 7 device, 8 send or group, 9 note, 10 automation, 11 material mismatch, 12 cell. Limits: 256 tracks, 10,000 clips, gain
@@ -1611,7 +1623,9 @@ app_view_sources(h, mut out: [u32]) -> u32       what the Meters panel wants mea
 app_viewed(h, number: u32, values: [f32]) -> bool    layout of bl_viewed; false for a source the panel does not show
 app_effect_cuts(h, values: [f64]) -> bool        layout of bl_cuts; left out while nothing plays
 app_loops(h, values: [f64]) -> bool              layout of bl_loops, empty without a looper
-app_loop_kept(h, device: u32, sample: u32) -> bool    puts the loop of a looper, imported as this sample, on a new track; false without room
+app_loop_kept(h, device: u32, samples: [u32]) -> bool    puts the loop of a looper, imported as one sample or one for each layer, on new tracks; false without room
+app_loop_at_risk(h) -> bool                      whether closing the page would lose a loop that is not in the song
+app_loop_stays(h, set: u32) -> bool              whether the person's foot switch stays down until the next press; 1 and 0 set it, others only ask
 app_measured(h, kind: u32, values: [f32]) -> bool    0 what plays, 1 the exported file (bl_measured, empty if export failed), 2 engine load and gaps, 3 effect times
 app_mix_job(h, mut out: [u8]) -> u32             what to do with the kept mixes as JSON, after request 250; 0 for nothing
 app_mix_show(h, place: u32) -> bool              has the song play a mix for that, from 1, or its own for 0; false once it was stopped

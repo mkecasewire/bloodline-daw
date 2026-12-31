@@ -51,6 +51,7 @@ import { canCopy, COPIES, createCopyReminder, createFolderCopies } from './folde
 import { createLiveSets, indexOf, listed, walk } from './live-sets.js'
 import { createHold } from './hold.js'
 import { createLoading } from './loading.js'
+import { apart as layersApart } from './loop-layers.js'
 import { createSongLoading } from './song-loading.js'
 import { createMySounds, openSoundStore } from './my-sounds.js'
 import { createOwnTemplates, openTemplateStore, TEMPLATE_FILE } from './own-templates.js'
@@ -1710,7 +1711,7 @@ watchSound({
 // The browser asks only when the page says so.
 addEventListener('beforeunload', (event) => {
   if (appFailed || !ui) return
-  const lost = take || cellTake.active() || liveTake.active() || storing || working || ui.exports.app_revision(ui.handle) !== storedRevision
+  const lost = take || cellTake.active() || liveTake.active() || storing || working || ui.exports.app_loop_at_risk(ui.handle) || ui.exports.app_revision(ui.handle) !== storedRevision
   if (!lost) return
   saveNow()
   event.preventDefault()
@@ -1778,6 +1779,7 @@ try {
   listenFirst.open()
   sendRecorded()
   if (settings.get('carryLanes') === false) opened.exports.app_carry(opened.handle, 0)
+  if (settings.get('loopStays')) opened.exports.app_loop_stays(opened.handle, 1)
   usePluginTags(opened, settings.get('pluginTags'))
   // Controls are explained until somebody turns that off.
   opened.exports.app_explain(opened.handle, settings.get('explain') === false ? 0 : 1)
@@ -3184,6 +3186,7 @@ function keepChoices() {
   // Under the name `carry`, earlier versions could store false without being asked.
   settings.set('carryLanes', !!exports.app_carry(handle, 2))
   settings.set('explain', !!exports.app_explain(handle, 2))
+  settings.set('loopStays', !!exports.app_loop_stays(handle, 2))
   settings.set('notesHeight', exports.app_notes_height(handle, -1))
   settings.set('instrumentHeight', exports.app_instrument_height(handle, -1))
   settings.set('panelKeys', !!exports.app_panel_keys(handle, 2))
@@ -3303,17 +3306,35 @@ async function importSample(name, { rate, channels }, begun = () => {}) {
   return id
 }
 
-/** Puts what a looper plays into the song. For 0 it only gets the sound ready. */
-async function keepLoop(device) {
-  const sample = await audio.readLoop(device)
+/** Does what request 354 asks: puts what a looper plays into the song, as one clip or each layer by itself, or presses it. For 0 it only gets the sound ready. */
+async function keepLoop(argument) {
+  const what = Math.floor(argument / 2 ** 32)
+  const device = argument % 2 ** 32
+  if (what > 1) return audio.pressLoop(device, what - 2)
+  const read = await (what ? audio.readLayers(device) : audio.readLoop(device))
   if (!device) return
-  if (!sample) throw Error('it is gone or changed meanwhile. Try again')
-  const id = await importSample('Loop', sample)
-  if (!ui.exports.app_loop_kept(ui.handle, device, id)) {
-    ui.exports.app_import_cancel(ui.handle, id)
-    throw Error('there is no room for it, or a recording is running')
+  if (!read) throw Error('it is gone or changed meanwhile. Try again')
+  const sounds = (what ? layersApart(read) : [read.channels]).map((channels) => ({ rate: read.rate, channels }))
+  const ids = []
+  storing++
+  try {
+    for (const [i, sample] of sounds.entries()) {
+      // The app shows each one while the others are on their way.
+      await importSample(what ? `Layer ${i + 1}` : 'Loop', sample, (id) => (ids.push(id), store.hold(id, sample)))
+    }
+    const kept = lend(ui.exports, [Uint32Array.from(ids)], (ptr, length) => ui.exports.app_loop_kept(ui.handle, device, ptr, length))
+    if (!kept) throw Error('there is no room for it, or a recording is running')
+  } catch (error) {
+    for (const id of ids.splice(0)) {
+      if (!(error instanceof WebAssembly.RuntimeError)) ui.exports.app_import_cancel(ui.handle, id)
+      store.letGo(id)
+    }
+    throw error
+  } finally {
+    await Promise.all(ids.map((id, i) => store.putSample(id, sounds[i])))
+    for (const id of ids) store.letGo(id)
+    storing--
   }
-  await store.putSample(id, sample)
   ui.wake()
 }
 
