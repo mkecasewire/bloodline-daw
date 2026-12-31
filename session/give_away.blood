@@ -28,7 +28,7 @@ pub fn Session.leave_unheard(mut s: Session) -> LeftBehind {
     out.notes = s.p.to_dos.len() + if s.notepad.is_empty() { 0 } else { 1 }
     s.p.to_dos = []
     s.notepad = ""
-    s.imported = .None
+    s.p.imports = []
     s.p.take_books = []
     out.takes = other_takes(s.p)
     leave_takes(mut s)
