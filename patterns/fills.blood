@@ -32,6 +32,9 @@ pub struct FillAsk {
     pub seed: u64
 }
 
+/// A fill needs more beats than this.
+pub const FILL_SHORTEST: f64 = 0.1
+
 /// The suggestions.
 pub const FILL_IDEAS: [str; 6] = ["Snare roll", "Around the kit", "Kick and snare", "Over the kick", "Hats and snare", "The beat's own rhythm"]
 
@@ -127,7 +130,7 @@ pub fn in_fill_part(start: f64, from: f64, to: f64) -> bool { start >= from - FI
 /// The notes of a fill, in order. They take the place of what the beat has there (`in_fill_part`). The same choices give the same fill; it is empty only
 /// for a kit without drums, or without room for a hit.
 pub fn drum_fill(beat: [Note], keys: DrumKeys, ask: FillAsk) -> Vec<Note> {
-    if !(ask.to - ask.from > 0.1 && ask.to - ask.from <= 64.0) || !ask.bar.is_finite() { return [] }
+    if !(ask.to - ask.from > FILL_SHORTEST && ask.to - ask.from <= 64.0) || !ask.bar.is_finite() { return [] }
     let feel = feel_of(beat, keys, ask)
     let busy = std.num.min(ask.busy, 4).to_u64()
     let (idea, seed) = (ask.idea % 6, ask.seed)

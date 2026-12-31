@@ -45,6 +45,7 @@ priv const FILL_H: f64 = 362.0
 priv const FILL_SIZES: [(str, patterns.FillSize); 3] = [("One beat", .Beat), ("Half a bar", .Half), ("A bar", .Bar)]
 priv const FILL_BUSY: [str; 5] = ["Light", "Calm", "Medium", "Lively", "Busy"]
 priv const FILL_EVERY: [(str, u32); 4] = [("Once", 0), ("4 bars", 4), ("8 bars", 8), ("16 bars", 16)]
+priv const NO_ROOM_FOR_FILL: str = "There is too little room for a fill here. Choose another bar, or leave something out."
 priv const FILL_KEEPS: [str; 2] = ["Only the kick", "Only the hats"]
 
 /// Whether a fill is being tried in the song.
@@ -60,6 +61,14 @@ pub fn Model.end_fill(mut m: Model, msg: Msg) -> bool {
 /// Ends the trial when it has been heard, or when something else has closed the panel. Call it with every frame.
 pub fn Model.check_fill(mut m: Model) {
     if m.fills.heard.is_some() && (!m.trying_fill() || !m.clock.playing || m.clock.now >= m.fills.until) { m.quiet_fill() }
+}
+
+/// Takes a fill that is being tried out of the song before a controller does something, or it would be kept with that. True if
+/// the press of Play only had to stop it.
+pub fn Model.end_fill_by_hand(mut m: Model, play: bool) -> bool {
+    if m.fills.heard.is_none() { return false }
+    m.quiet_fill()
+    play
 }
 
 priv fn Model.quiet_fill(mut m: Model) {
@@ -114,11 +123,13 @@ priv fn fill_places(m: Model, c: session.Clip) -> Vec<FillPlace> {
     let x: view DrumFills = m.fills
     let bars = fill_bars(m, c)
     let which: Vec<u64> = if x.every == 0 { [std.num.min(x.bar, bars.len() - 1)] } else { [k for k in 0..bars.len() if (k + 1) % x.every.to_u64() == 0] }
-    [{
+    let all: Vec<FillPlace> = [{
         let (bar, end) = bars[k]
         let sign = m.bars().change(bar)
         FillPlace { bar, from: std.f64.max(c.start, end - patterns.fill_long(sign.beats, sign.value, x.size)), to: end }
     } for k in which]
+    // A break fits anywhere.
+    [p for p in all if x.leaves || p.to - p.from > patterns.FILL_SHORTEST]
 }
 
 priv fn as_drums(xs: [notes.Note], by: f64) -> Vec<patterns.Note> { [patterns.Note { start: n.start + by, length: n.length, pitch: n.pitch, velocity: n.velocity } for n in xs if !n.mute] }
@@ -136,6 +147,7 @@ priv fn filled(m: Model, c: session.Clip, idea: u32) -> Vec<(u32, Vec<notes.Note
     let out: Vec<(u32, Vec<notes.Note>)> = []
     let kept = if x.hats { [k for k in keys.hats] } else { keys.kicks.clone() }
     if x.hats { for k in keys.opens { kept.push(k) } }
+    let some = false
     for i in 0..places.len() {
         let p = places[i]
         let sign = m.bars().change(p.bar)
@@ -143,6 +155,9 @@ priv fn filled(m: Model, c: session.Clip, idea: u32) -> Vec<(u32, Vec<notes.Note
             from: p.from, to: p.to, bar: p.bar, dotted: patterns.is_dotted(sign.beats, sign.value), busy: x.busy
             idea: (idea + i.to_u32()) % 6, seed: x.attempt.to_u64() * 1000 + i
         }) }
+        // Without a fill the beat stays as it is.
+        if made.is_empty() && !x.leaves { continue }
+        some = true
         list.retain { n => !patterns.in_fill_part(n.start + origin, p.from, p.to) || switches.contains(n.pitch) || (x.leaves && kept.contains(n.pitch)) }
         for n in made { list.push(notes.Note { start: std.f64.max(0.0, n.start - origin), length: std.f64.min(n.length, p.to - n.start), pitch: n.pitch, velocity: n.velocity }) }
         if p.to < c.start + c.dur - 0.01 {
@@ -161,6 +176,7 @@ priv fn filled(m: Model, c: session.Clip, idea: u32) -> Vec<(u32, Vec<notes.Note
             }
         }
     }
+    if !some { return [] }
     out.push((c.id, fill_in_order(move list)))
     out
 }
@@ -214,7 +230,7 @@ priv fn open_fill(mut m: Model) {
 priv fn hear_fill(mut m: Model, c: session.Clip) {
     let places = fill_places(m, c)
     let made = filled(m, c, m.fills.idea)
-    if made.is_empty() { return }
+    if made.is_empty() { m.notice = NO_ROOM_FOR_FILL; return }
     m.song.begin()
     if !m.song.set_notes_of(made) { m.song.cancel(); return }
     m.fills.heard = .Some(m.fills.idea)
@@ -229,7 +245,7 @@ priv fn hear_fill(mut m: Model, c: session.Clip) {
 priv fn add_fill(mut m: Model, c: session.Clip, copies: bool) {
     let count = fill_places(m, c).len()
     let made = filled(m, c, m.fills.idea)
-    if made.is_empty() { return }
+    if made.is_empty() { m.notice = NO_ROOM_FOR_FILL; return }
     m.song.begin()
     let free = copies || !m.has_link([c.id]) || m.song.unlink_clips([c.id])
     if !free || !m.song.set_notes_of(made) {
@@ -300,7 +316,7 @@ pub fn draw_fill(mut v: ui.View<Msg>, m: Model) {
                 } }
             }
             v.space()
-            whole_line(mut v, "note", if places.is_empty() { "The clip is shorter than ${x.every} bars. Choose Once, or make it longer." } else if linked { "This clip has linked copies. Should all of them change?" } else if x.every != 0 && !x.leaves { "Each of the ${places.len()} fills is a different one, beginning with the chosen one." } else { "The notes in this place are replaced. You can change the new ones like any others." }, 11.0, 0, if places.is_empty() || linked { TEXT } else { DIM_TEXT })
+            whole_line(mut v, "note", if places.is_empty() && x.every == 0 { NO_ROOM_FOR_FILL } else if places.is_empty() { "The clip is shorter than ${x.every} bars. Choose Once, or make it longer." } else if linked { "This clip has linked copies. Should all of them change?" } else if x.every != 0 && !x.leaves { "Each of the ${places.len()} fills is a different one, beginning with the chosen one." } else { "The notes in this place are replaced. You can change the new ones like any others." }, 11.0, 0, if places.is_empty() || linked { TEXT } else { DIM_TEXT })
             v.row("bottom", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
                 if !x.leaves { button(mut v, "others", "Other fills", .Plain, 84.0, 26.0, false, Msg.Fill { msg: .Others }) }
                 v.space()

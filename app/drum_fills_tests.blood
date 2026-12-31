@@ -97,3 +97,39 @@ test "only drums get fills" {
     r.run("Add a fill")
     assert r.m.menu is .None && r.m.notice.starts_with("Fills are for drums")
 }
+
+test "a fader of a controller ends a fill that is being tried, and only the fader changes" {
+    let (r, id) = fill_rig()
+    let copy = r.m.song.duplicate_linked([id])[0]
+    let track = r.m.song.project().tracks[0].id
+    let before = r.m.song.save()
+    r.m.picked = [id]
+    r.run("Add a fill")
+    r.pick("Listen to Around the kit")
+    assert drum_notes(r, id) != plain_beat()
+    assert r.m.control_gesture(0, 1, track, 0.0) && r.m.control_gesture(1, 1, track, 0.3) && r.m.control_gesture(2, 1, track, 0.0)
+    assert drum_notes(r, id) == plain_beat() && drum_notes(r, copy) == plain_beat() && r.m.song.save() != before
+    assert r.m.song.undo() && r.m.song.save() == before
+    // Play on the controller stops it, as the space bar does.
+    r.redraw()
+    r.pick("Listen to Around the kit")
+    assert r.m.control_gesture(3, 4, 0, 1.0) && !r.m.clock.playing && r.m.song.save() == before
+}
+
+test "a clip too short for a fill keeps its notes, but can have a break" {
+    let (r, _) = fill_rig()
+    let track = r.m.song.project().tracks[0].id
+    let hits = [notes.Note { start: 0.0, length: 0.05, pitch: 38, velocity: 0.7 }]
+    let id = r.m.song.add_note_clip(track, "Short", 40.0, 0.0625, hits.to_vec()) ?? 0
+    let before = r.m.song.save()
+    r.m.picked = [id]
+    r.run("Add a fill")
+    r.m.on_fill(.Listen { idea: 0 })
+    assert !r.m.clock.playing && r.m.notice.starts_with("There is too little room")
+    r.m.on_fill(.Add { copies: true })
+    assert r.m.song.save() == before && r.m.menu is .DrumFill
+    r.redraw()
+    r.pick("Leave something out")
+    r.pick("Add break")
+    assert drum_notes(r, id).is_empty()
+}
