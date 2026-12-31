@@ -79,3 +79,10 @@ test "text that is not ABC, or has no notes, is refused" {
     let t = one("X:1\nM:99999/7\nL:1/0\nQ:1/4=1e99\nK:C\nC99999999999/99999999/// (99:99:99D (0 [E9999F/9999]9999 G,,,,,,,,,,,,,,,,,,,,,,,,,, Z9|:C::::::|\n")?
     assert !t.left_out.is_empty() && t.song.tracks[0].notes.any({ n => n.pitch == 60 })
 }
+
+test "many signs of broken rhythm after one note do not stop the reader" {
+    let text = "X:1\nK:C\nG"
+    for _ in 0..100u64 { text.push(">>> ") }
+    let t = one("${text}A|\n")?
+    assert pitches(t) == [67, 69] && t.end <= 2048.0
+}

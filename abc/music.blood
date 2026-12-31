@@ -252,7 +252,8 @@ priv fn broken(ticks: u64, longer: bool, times: u32) -> u64 { if longer { ticks 
 
 // Makes the last note, chord or rest longer or shorter, and the next one the other way.
 fn Voice.break_rhythm(mut v: Voice, longer: bool, times: u32) {
-    if v.lasted == 0 { return }
+    // A second sign for the same two notes says nothing new.
+    if v.lasted == 0 || v.broken != 0 { return }
     let was = v.lasted
     let ticks = broken(was, longer, times)
     for i in v.last..v.bar.hits.len() { if v.bar.hits[i].length == was { v.bar.hits[i].length = ticks } }
