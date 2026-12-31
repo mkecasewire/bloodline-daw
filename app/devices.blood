@@ -888,7 +888,7 @@ priv fn draw_ducking(mut v: ui.View<Msg>, m: Model, x: session.Device) {
 }
 
 // Visible settings in display order. The saved order never changes.
-priv fn Model.shown_settings(m: Model, d: Dock, x: session.Device) -> Vec<u32> {
+fn Model.shown_settings(m: Model, d: Dock, x: session.Device) -> Vec<u32> {
     if x.kind == catalog.HARDWARE { return hardware_settings() }
     if x.kind == catalog.ROOM { return [catalog.ROOM_SOURCE, 0, 1, 2, 3, 4, 5, 6, 7] }
     if x.kind == catalog.STEP_FX { return step_settings() }
@@ -1011,6 +1011,7 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
     let bar = m.control_ink(.Some(m.setting_control(id, index)), FILL)
     let height = if x.kind == catalog.MULTIBAND { band_height(m) } else if voice_grid(m, x.kind) { voice_row(m) } else { CELL_H }
     v.stack_at("cell", place, ui.Box { w: px(w), h: px(height) }) { mut v =>
+        draw_knob(mut v, m, m.setting_control(id, index), -10.0, if is_chosen(p) { 8.0 } else { 1.0 })
         if setting_choices(x.kind, index, p) {
             let choice_w = if p.max == 1.0 || x.kind == catalog.MULTIBAND { std.f64.min(w, 44.0) } else {
                 // In a narrow column of an effect the name comes before the width of the list.
@@ -1055,7 +1056,7 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
         block(mut v, std.f64.clamp(at - 1.0, 0.0, w - 3.0), 18.0, 3.0, 10.0, rgb(TEXT))
         let clear = invisible(mut v)
         v.button_box("press", said, .Fill, .Fill, clear, Msg.Edit { what })
-        describe_slider(mut v, travel_of(p, value), setting_text(p, value))
+        describe_slider(mut v, travel_of(p, value), m.with_knob(setting_text(p, value), m.setting_control(id, index)))
         for fine in [false, true] {
             for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] {
                 v.on_key(key, ui.Mods { shift: fine }, Msg.Device { msg: .Nudge { index, up, fine } })

@@ -218,6 +218,24 @@ test('learn binds on first move without changing value, and sweep is one undo st
   controls.close()
 })
 
+test('a sweep is one undo step although time goes on while the app takes each turn', async () => {
+  const midi = fakeMidi()
+  const knob = midi.addInput('k1', 'Knobs')
+  const app = fakeApp()
+  const clock = fakeClock()
+  const gesture = (...args) => {
+    clock.advance(0.3)
+    return app.gesture(...args)
+  }
+  const controls = createControls({ settings: openSettings(memoryStorage), readSnapshot: app.snapshot, gesture, navigator: midi.navigator, clock })
+  await controls.learn('track.id.1.gain')
+  for (let value = 60; value < 100; value++) knob.send([0xb0, 7, value])
+  clock.advance(500)
+  assert.equal(app.undoStack.length, 1)
+  assert.equal(app.undoStack[0].tracks[0].gain, 0.5)
+  controls.close()
+})
+
 test('deleted track is handled safely without throwing or changing other tracks', async () => {
   const midi = fakeMidi()
   const knob = midi.addInput('k1', 'Knobs')
@@ -259,6 +277,40 @@ test('a knob turns a macro, which has its own name, until it is deleted', async 
   turned.length = 0
   knob.send([0xb0, 8, 10])
   assert.equal(turned.filter(([op]) => op === 1).length, 0)
+  controls.close()
+})
+
+test('a knob moves the crossfader in one step, only while a track is on a side', async () => {
+  const midi = fakeMidi()
+  const knob = midi.addInput('k1', 'Knobs')
+  const turned = []
+  const reports = []
+  let side = '\nX\t0.5'
+  const app = fakeApp()
+  const clock = fakeClock()
+  const controls = createControls({
+    settings: openSettings(() => memoryStorage()), readSnapshot: () => app.snapshot() + side,
+    gesture: (...args) => {
+      turned.push(args)
+      if (args[0] === 1) side = `\nX\t${args[3]}`
+      return true
+    }, navigator: midi.navigator, clock,
+    report: (state, text) => reports.push(text),
+  })
+  await controls.learn('crossfader')
+  knob.send([0xb0, 8, 64])
+  knob.send([0xb0, 8, 100])
+  knob.send([0xb0, 8, 127])
+  clock.advance(500)
+  assert.ok(turned.every(([, kind]) => kind === 32))
+  assert.equal(turned.map(([op]) => op).join(''), '0112')
+  assert.equal(turned[2][3], 1)
+  assert.match(reports.join(), /ACrossfader \(CC 8, ch 1\)/)
+  side = ''
+  controls.sync()
+  turned.length = 0
+  knob.send([0xb0, 8, 10])
+  assert.deepEqual(turned, [])
   controls.close()
 })
 

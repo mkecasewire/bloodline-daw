@@ -92,6 +92,25 @@ Microphones and the song can be recorded in the same take, on different tracks.
 To hear another take, right-click the clip and choose **Takes › Play take 2 of 5**, or close the
 Recording panel, select the clip and press **−** and **+** beside the take at the bottom left.
 
+## Repair one line
+
+Sing one bad line again without touching the rest. The song starts a little earlier, you hear what is on the track, and your
+new recording takes over only in the part you selected. It works for sound and for notes.
+
+1. Arm the track with **R**. In the Recording panel, turn on **Only the selection**.
+2. Drag across the lanes to select the part. Two red marks in the ruler show where the recording begins and ends.
+3. Choose a **Lead-in** of 1 to 4 bars. If the song has not that many bars before the part, a count-in takes the place of those missing.
+4. Press **Record** and sing along. After the second mark the old recording goes on. Press **Space** when you are done.
+
+- With the **loop** on, the song goes back to the lead-in after the part, and each round is a take to choose from. The
+  loop you have set stays as it is.
+- The new clip is blended into the old one at both ends. A little more than the part was recorded, so you can drag the edges.
+- Not happy? Press **Record** again: the marks stay until you select something else. **Undo** brings the old line back in one step.
+- Stop during the lead-in and nothing changes. Stop in the middle, and the old recording goes on from there.
+- What you play or sing along during the lead-in is not kept in the clip.
+
+Turn **Only the selection** off to record from the start marker again. The command search has it too.
+
 ## Record into the launcher
 
 With the launcher open, **Record** writes into its cells instead of the song, and each recording goes on as a loop. See

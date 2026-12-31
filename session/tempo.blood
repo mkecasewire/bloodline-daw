@@ -7,6 +7,10 @@ pub const MAX_CHANGES: u64 = 1000
 // How many beats before a jump a ramp arrives, if an edit makes the two meet.
 priv const JUMP: f64 = 0.001
 
+// How many tempos on the way of a slide to choose from, and how much faster one is at least than the next.
+priv const SLIDE_TEMPOS: u64 = 24
+priv const CLOSE_TEMPOS: f64 = 1.06
+
 /// A tempo that holds from its beat until the next one.
 @derive(Copy, Eq, Show, std.Json)
 pub struct TempoPoint {
@@ -17,7 +21,7 @@ pub struct TempoPoint {
 }
 
 /// All tempos of a song, the first of them on beat 0. In a file it is just a number while there is only one.
-@derive(Eq)
+@derive(Eq, Show)
 pub struct Tempo {
     priv points: Vec<TempoPoint>
     // The second each of them comes on.
@@ -114,7 +118,7 @@ pub fn Tempo.is_steady(t: Tempo) -> bool { t.points.len() == 1 }
 fn Tempo.index(t: Tempo, beat: f64) -> u64 { reached(t.points.len(), beat) { i => t.points[i].beat } - 1 }
 
 // Whether the tempo moves from point `i` to the next.
-priv fn Tempo.moves(t: Tempo, i: u64) -> bool { i + 1 < t.points.len() && t.points[i + 1].ramp && t.points[i + 1].bpm != t.points[i].bpm }
+fn Tempo.moves(t: Tempo, i: u64) -> bool { i + 1 < t.points.len() && t.points[i + 1].ramp && t.points[i + 1].bpm != t.points[i].bpm }
 
 // The slowest and the fastest tempo of the song.
 fn Tempo.range(t: Tempo) -> (f64, f64) {
@@ -123,7 +127,8 @@ fn Tempo.range(t: Tempo) -> (f64, f64) {
     (low, high)
 }
 
-// The tempos that hold longest, at most `most` of them, besides the one that the song begins with.
+// The tempos for which audio is worth making, at most `most` of them, besides the one that the song begins with: those that hold longest,
+// and then some on the way of a slide.
 fn Tempo.others(t: Tempo, most: u64) -> Vec<f64> {
     let found: Vec<(f64, f64)> = []
     for i in 0..t.points.len() {
@@ -134,7 +139,26 @@ fn Tempo.others(t: Tempo, most: u64) -> Vec<f64> {
         if found.view_of().find_index({ x => x.0 == bpm }) is .Some(k) { found[k].1 += beats } else { found.push((bpm, beats)) }
     }
     found.sort_by { a, b => b.1.cmp(a.1) }
-    [x.0 for x in found[..std.num.min(most, found.len())]]
+    // Where it slides, those that leave the least way between one and the next.
+    let out = [x.0 for x in found if x.1 > 0.0]
+    let (low, high) = (std.f64.INFINITY, 0.0f64)
+    for i in 0..t.points.len() {
+        if !t.moves(i) { continue }
+        for x in [t.points[i].bpm, t.points[i + 1].bpm] { low = std.f64.min(low, x); high = std.f64.max(high, x) }
+    }
+    while out.len() < most && high > 0.0 {
+        let (best, far) = (0.0f64, CLOSE_TEMPOS)
+        for i in 0..=SLIDE_TEMPOS {
+            let x = low * std.f64.pow(high / low, i.to_f64() / SLIDE_TEMPOS.to_f64())
+            let near = std.f64.max(x / t.points[0].bpm, t.points[0].bpm / x)
+            for y in out { near = std.f64.min(near, std.f64.max(x / y, y / x)) }
+            if near > far + 0.000001 { far = near; best = x }
+        }
+        if best == 0.0 { break }
+        out.push(best)
+    }
+    out.truncate(most)
+    out
 }
 
 /// The change in force at a beat: the last one at or before it.
@@ -210,7 +234,7 @@ fn Tempo.with(t: Tempo, p: TempoPoint) -> Tempo {
 }
 
 // The tempo just before a beat.
-priv fn Tempo.before(t: Tempo, beat: f64) -> f64 {
+fn Tempo.before(t: Tempo, beat: f64) -> f64 {
     let i = t.index(beat - TOUCH)
     if !t.moves(i) { return t.points[i].bpm }
     let b = t.points[i + 1]
@@ -278,7 +302,7 @@ priv fn spare(out: Vec<TempoPoint>) -> Tempo {
 /// Changes the tempo from a beat on, until the next change; one that is there already on that beat is replaced. `bpm` is
 /// clamped to 20 to 400. With `ramp` the tempo moves there in a straight line from the change before; that on beat 0 never
 /// does. False beyond `MAX_CHANGES`, during a take, for a beat outside 0 to `MAX_BEATS`, and if something cannot follow: a
-/// cell of the clip launcher, or a clip that follows the tempo while it slides. Where the tempo changes at once, such a clip is cut.
+/// cell of the clip launcher, or a clip that would have to play too fast or too slow.
 pub fn Session.set_tempo(mut s: Session, beat: f64, bpm: f64, ramp: bool) -> bool {
     if !bpm.is_finite() || !within(beat, 0.0, MAX_BEATS) || s.take.is_some() { return false }
     // Close to a change means that change.

@@ -45,6 +45,18 @@ Plugins must lie in `/Library/Audio/Plug-Ins/VST3`, where installers put them, o
 - Plugins made only for Intel processors, on a Mac with an Apple processor. Look for a newer version.
 - A few plugins that macOS does not let the companion load. The Plugins page lists them with the reason.
 
+## Open a song with plugins
+
+When you open a song, its plugins have to load first. A line on the Play button and the time display show how much is ready.
+
+- Press Play meanwhile, and the song starts by itself as soon as all is there. The box below the bar names the plugin that is loading.
+- **Play now**, or Play once more, starts at once. Tracks whose plugins are not ready play without them until they are.
+- **Stop** or **Escape** ends the waiting.
+- A plugin that does not open within half a minute is named, and the song starts without it. It may be asking you something in a window of its own.
+- A track that has not changed since last time plays its stored sound, so it need not wait for its plugins.
+
+Without the companion nothing is waited for.
+
 ## Put an effect on a track
 
 1. Click **FX** on a track, group, return or **Main**, then **+ Add** and **VST3 plugin…**.

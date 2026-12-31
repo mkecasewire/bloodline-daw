@@ -115,8 +115,8 @@ The list stays until you close or reload the page.
 
 ## Changes of tempo
 
-Jumps of the tempo come across as they are, and so do slow changes, as slides. A stretched clip can only play at one
-tempo, so a warped clip is cut where the tempo changes. Where the tempo slides under warped clips, it goes in small steps
+Jumps of the tempo come across as they are, and so do slow changes, as slides. The import cuts a warped
+clip where the tempo changes. Where the tempo slides under warped clips, it goes in small steps
 instead, with every beat within 5 ms of its place. The list after the import says so.
 
 - The Session View comes in too, and its clips follow the tempo of the song as they do in Live. One that would play more

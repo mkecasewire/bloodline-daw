@@ -74,9 +74,9 @@ Each change has a flag at the bottom, beside **Main**. Click it to go there and 
 menu, which also removes it. The tempo and **4/4** at the top always show and edit what
 holds at the start marker. With the keyboard, open **4/4** and choose **Change within the song…**.
 
-A clip that follows the tempo is cut where the tempo changes, so that each piece plays at its own
-speed. It cannot play while the tempo slides, and Bloodline tells you when one is in the way. Loops in the
-[clip launcher](launcher.md) follow every change, also a slide.
+Clips that follow the tempo go along with every change, also a gradual one. They stay in one piece, keep their pitch and
+have every beat in its place, as do loops in the [clip launcher](launcher.md). Clips that an older version cut where the tempo changes stay
+as they are and sound the same.
 
 ## Make a live recording keep time
 

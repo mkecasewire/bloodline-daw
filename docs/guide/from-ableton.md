@@ -88,9 +88,8 @@ what changed and what was left out.
   more lines beside them. Press **Ctrl+K** to find commands, tracks, clips and files; it also shows
   which menu holds a command.
 - **Audio stretching.** There is one stretch mode (closest to Live's **Complex**). There are no
-  per-clip warp modes (**Beats**, **Tones**, **Texture**) and no manual warp markers. Clips that
-  follow the tempo are cut at tempo jumps and cannot play through tempo slides. Launcher loops do
-  follow slides.
+  per-clip warp modes (**Beats**, **Tones**, **Texture**) and no manual warp markers. Clips and
+  launcher loops that follow the tempo go along with jumps and slides.
 - **Automation.** Drag the round handle between two points to bend a line. Clip gain uses **Level line** on
   the audio clip (up to 32 points).
 - **Plugins.** VST3 plugins run through **Bloodline Companion** on Windows. VST2 plugins do not run.

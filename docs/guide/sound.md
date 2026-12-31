@@ -23,6 +23,7 @@ At the bottom left, about the song, when you press **Play**:
 - The song is empty. Add a clip to hear something.
 - Nothing plays after this place. Click the ruler above a clip, then press Play.
 - The loop has no clips in it. Move it over a clip, or press Ctrl+L to turn it off.
+- The tracks that play from here are on the silent side of the crossfader. Move it in the mixer to hear them.
 - The tracks that play from here are muted. Click a highlighted M to hear one.
 - Only soloed tracks are heard, and none of them plays from here. Click Clear solo above the tracks.
 - The Main slider is at Off. Raise it to hear the song.

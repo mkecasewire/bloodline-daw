@@ -166,7 +166,8 @@ function explainMidiUnavailable() {
   return 'This browser does not support MIDI devices. You can still play with the computer keyboard.'
 }
 
-function isTextTarget(node) {
+/** Whether what is typed there is text. */
+export function isTextTarget(node) {
   if (!node) return false
   const tag = node.tagName?.toUpperCase?.()
   if (tag === 'TEXTAREA' || tag === 'SELECT') return true

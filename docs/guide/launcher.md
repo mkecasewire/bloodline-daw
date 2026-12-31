@@ -170,6 +170,30 @@ Track volume follows the row's beats. The prepared cycles share 256 MB. Older so
 If the [tempo of the song changes](time.md), loops that follow it change with the song and stay on its beats. With more than
 four tempos in a song, recorded loops sound a little higher or lower at some of them.
 
+## Fade between two sides
+
+Put some tracks on side **A** and others on side **B**, and one wide fader takes you from one to the other.
+
+1. Click **AB** below a track, in the launcher or in the mixer. It becomes **A**, then **B**, then **AB** again for neither. Groups and
+   returns have the button in the mixer. For a narrow strip there, right-click it and choose **Send and delay › Crossfader side A** or
+   **B**.
+2. As soon as a track is on a side, the **Crossfader** lies below the tracks. Drag it, or click it and press the arrow keys. A
+   double click brings it to the middle.
+3. **A**, **Middle** and **B** bring it there at once. Choose **1** to **16** under **Beats** and they take that long, at the
+   tempo of the song. A click on the fader stops it on the way.
+
+- **Even** is as loud in the middle as at the ends, for tracks that differ. **Cut** leaves both sides full until just before the
+  end, for quick changes. **Slow** is quieter in the middle, for tracks that are much alike.
+- A track on neither side is always heard in full.
+- A group takes all its tracks along, whatever side they are on themselves. The buttons of those tracks show its side.
+- What a track sends before its fader is not faded.
+
+Right-click the crossfader to show its automation lane, which lies with those of **Main**, to assign it to a controller, or to have
+a macro move it. With **Write** on, your moves go into the lane while the song plays. The buttons are commands too:
+search for "crossfader" with **Ctrl+K**, and give them keys under **Keyboard** in the preferences.
+
+An export contains the crossfader. A frozen track is still faded by it.
+
 ## Capture a performance
 
 **Capture** turns what you launch into ordinary clips in the song.
@@ -184,11 +208,12 @@ If something in the song would be replaced, Bloodline asks first. Choose **Add t
 **Discard**, or **Not now** to decide later with the **Capture** button. A performance that waits
 is not saved with the project.
 
+Moves of the crossfader go into its automation lane, without turning on **Write**.
+
 What cells and rows did by themselves is written down too. The tempos of rows are not: the clips come at the tempo of the
 song, on the same beats. The bottom line says so when you start.
 
-Clips land where you heard them, also through changes of tempo. Where the tempo slides, recorded loops that follow it cannot be
-written down, and Bloodline says so. A repeating loop becomes one clip for each time it played,
+Clips land where you heard them, also through jumps and slides of the tempo. A repeating loop becomes one clip for each time it played,
 and the last one is cut where it stopped. Only the time a track spent away from the song is
 replaced; the rest stays. **Undo** takes the whole performance out again.
 

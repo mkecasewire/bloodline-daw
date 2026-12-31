@@ -201,7 +201,25 @@ fn Engine.follow_tempo(mut e: Engine, except: u32) {
             // Held keys take the new ends of their notes.
             e.moved = true
         } else if e.grid.decks[k].now is .Cell(c, _) {
-            let next = if e.grid.launcher.renews(id) {
+            let renews = e.grid.launcher.renews(id)
+            if e.grid.decks[k].bent is .Some(b) {
+                let end = e.grid.launcher.end(id) ?? c.end
+                // It goes on at its own speed, unless the slide is over or audio for a closer tempo takes over.
+                let close = e.grid.clips[place]
+                if !renews { tune(e.grid, place, mut close, e.samples) }
+                if e.grid.launcher.slides() && (renews || close.sample == b.clip.sample) {
+                    let longer = Clip { end, ..c }
+                    e.grid.decks[k].now = .Cell(longer, voice_of(longer, e.samples, declick))
+                    continue
+                }
+                let next = if renews {
+                    let even = Bent.even(b, begin, end, bpm, e.rate)
+                    Turn.Cell(even, voice_of(even, e.samples, declick))
+                } else { cell_turn(mut e.grid, id, cell, begin, e.samples, declick, e.rate) }
+                turn(mut e.grid.decks[k], move next, to_frame(HOP_FADE_S, e.rate), true)
+                continue
+            }
+            let next = if renews {
                 let moved = retimed(c, begin, e.grid.launcher.end(id) ?? c.end, by)
                 Turn.Cell(moved, voice_of(moved, e.samples, declick))
             } else { cell_turn(mut e.grid, id, cell, begin, e.samples, declick, e.rate) }

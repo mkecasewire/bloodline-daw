@@ -210,7 +210,7 @@ priv fn voice_picture(mut v: ui.View<Msg>, m: Model) {
             }
             for k in 0..3u64 { block(mut v, VOICE_GUTTER, VOICE_WAVE_H + k.to_f64() * VOICE_LANE_H, w, 1.0, rgb(BASE)) }
             let peaks: Vec<session.Peak> = std.Vec.filled(w.to_u64(), session.Peak { min: 0.0, max: 0.0 })
-            paint_wave_part(mut v, m, clip, VOICE_GUTTER, w.to_u64(), p.left, p.span / w, VOICE_WAVE_H / 2.0, VOICE_WAVE_H / 2.0 - 2.0, rgb(TEXT), mut peaks)
+            paint_wave_part(mut v, m, clip, fades_of(m, clip, []), VOICE_GUTTER, w.to_u64(), p.left, p.span / w, VOICE_WAVE_H / 2.0, VOICE_WAVE_H / 2.0 - 2.0, rgb(TEXT), mut peaks)
             for k in 0..3u64 {
                 let n = [x for x in marks if x.kind == k].len()
                 write(mut v, "${VOICE_KINDS[k].0} $n", 0.0, VOICE_WAVE_H + k.to_f64() * VOICE_LANE_H + 2.0, VOICE_GUTTER - 6.0, 16.0, TEXT, ui.Font.sized(12.0, 0))
