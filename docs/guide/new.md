@@ -254,6 +254,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Hear every song of a set as it was made.** In **Mix songs into a set** a song is stretched only until its own tempo is reached. Songs that
   change their tempo or time signature between the joins can take part too. [Mix songs into a set…](app) Read more in
   [Put together an album](album.md).
+- **Pick a kick that suits the song.** Sixteen more sounds for **Kick maker**, such as **Trunk of the car** for hip-hop, **Attic dust**,
+  **Iron stamp** and **In your key**, which takes its last note from the key you play. **Four sounds** has two basses and two leads that stay
+  as loud as they began for as long as you hold a note, such as **Floorboard bass**. Read more in [Drums](drums.md).
 - **Draw your own kick.** Choose **Kick maker** on an instrument track. Drag two points for how the pitch falls and two for how
   the level falls, add a click, tune the end to the key of the song, and send the result to a drum pad. Read more in
   [Drums](drums.md).
