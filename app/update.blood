@@ -46,7 +46,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     if msg is .Explain { msg: asked } {
         if !(asked is .Toggle) { m.on_explain(asked); return cmds }
     }
-    if m.end_clash(msg) || m.end_fill(msg) || m.end_trial(msg) || m.end_voices(msg) || m.end_swells(msg) || m.end_two_songs(msg) || m.end_words(msg) || m.end_order(msg) || m.end_fit(msg) || m.end_pauses(msg) || m.end_groove(msg) || m.end_chord_trial(msg) || m.end_mix(msg) || m.end_versions(msg) || m.end_sounds(msg) || m.end_similar(msg) || m.end_practice(msg) || m.end_ears(msg) || m.end_other_key(msg) || m.end_levels(msg) || m.end_alike(msg) || m.end_drums(msg) || m.end_blend(msg) { return cmds }
+    if m.end_clash(msg) || m.end_fill(msg) || m.end_trial(msg) || m.end_voices(msg) || m.end_swells(msg) || m.end_two_songs(msg) || m.end_words(msg) || m.end_order(msg) || m.end_song_trial(msg) || m.end_fit(msg) || m.end_pauses(msg) || m.end_groove(msg) || m.end_chord_trial(msg) || m.end_mix(msg) || m.end_versions(msg) || m.end_sounds(msg) || m.end_similar(msg) || m.end_practice(msg) || m.end_ears(msg) || m.end_other_key(msg) || m.end_levels(msg) || m.end_alike(msg) || m.end_drums(msg) || m.end_blend(msg) { return cmds }
     let exporting = m.menu is .Export
     let explained = m.explained_now()
     let detail = m.detail_h()
@@ -354,6 +354,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     m.check_swells()
     m.check_two_songs()
     m.check_order()
+    m.check_song_trial()
     m.check_fit()
     m.check_groove()
     m.check_tour()
