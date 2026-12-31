@@ -107,7 +107,7 @@ async function save({ app, samples }, { signal, onProgress, ...more } = {}) {
   app.press('Finish and share')
   app.press('REAPER project…')
   app.press('Save')
-  assert.deepEqual(app.asked(256), [0])
+  assert.deepEqual(app.asked(287), [0])
   return saveReaper({
     app: app.save, rate: RATE, sample: async (id) => samples.get(id), load: async (id) => samples.get(id),
     make: async (job) => ({ channels: await renderPart({ ...job, wasm: engine }) }), ...more,
@@ -157,7 +157,7 @@ test('the ZIP opens as the same song, with every recording bit for bit', async (
   assert.deepEqual(paths, ['Media/01 Kick.wav', 'Media/02 Keys rendered.wav', 'Media/03 Pad.wav'])
   assert.deepEqual([sounds[0], sounds[2]], [KICK, PAD])
   assert.deepEqual(project.tracks.map(({ name, kind, gain, pan, mute }) => [name, kind, gain, pan, mute]), [
-    ['Band', 1, 0.5, 0, false], ['Kick', 0, 1, -0.25, false], ['Keys', 0, 0.75, 0, false], ['Keys (original)', 0, 1, 0, true], ['Pad', 0, 1, 0, true], ['Echo', 0, 1, 0, false],
+    ['Band', 1, 0.5, 0, false], ['Kick', 0, 1, -0.25, false], ['Keys', 0, 0.75, 0, false], ['Keys (original)', 0, 1, 0, true], ['Pad', 0, 1, 0, true], ['Echo', 2, 1, 0, false],
   ])
   const band = project.tracks[0].id
   assert.deepEqual(project.tracks.map(({ group }) => group === band), [false, true, true, true, false, false])
@@ -181,7 +181,7 @@ test('a missing recording is named, and the rest is saved', async () => {
   const { sounds, project } = await reopen(file)
   assert.equal(sounds[0], undefined)
   assert.equal(project.clips.filter(({ track }) => track === project.tracks[1].id).length, 0)
-  assert.equal(project.clips.length, 2)
+  assert.deepEqual(project.clips.map(({ name, track }) => [name, project.tracks.find(({ id }) => id === track).name]), [['Keys', 'Keys'], ['Clip 122', 'Keys (original)'], ['Clip 123', 'Pad']])
   assert.equal(savedNote('A.zip', ['a', 'b', 'c', 'd', 'e']), 'Saved A.zip without 5 missing recordings: a, b, c and 2 more.')
 })
 
