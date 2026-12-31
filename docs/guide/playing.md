@@ -214,13 +214,22 @@ counts for all. Pressure is recorded with the notes, like the wheels.
 
 ## Bend each finger on its own (MPE)
 
-On a keyboard that tells your fingers apart, such as a Seaboard, a LinnStrument or an Osmose, each note bends, brightens and gets louder by itself in the
-Synth, FM synth, Wavetable and Sampler. Bloodline usually notices such a keyboard by itself. If not, open the
-piano panel and set **Bend each note on its own (MPE)** to **Always**. Choose **Never** to bend all notes together.
+On a keyboard that tells your fingers apart, such as a Seaboard, a LinnStrument or an Osmose, each note bends and changes its sound by itself.
+Bloodline usually notices such a keyboard. If not, open the piano panel and set **Bend each note on its own (MPE)** to **Always**. Choose **Never** to bend all notes together.
 
-Recording into the song keeps what each finger did, and the note editor shows the pitch as [a line over the note](notes.md). Other instruments
-have one pitch for all their notes. They follow what your fingers do together, and the panel says so. A recording in the launcher keeps
-the notes but not the fingers.
+What sliding up and pressing harder do depends on the instrument:
+
+| Instrument | What the finger does |
+| --- | --- |
+| Synth, FM synth, Wavetable, Phase synth | Sliding up is brighter. Pressing does what **Pressure** says. |
+| Sampler | Sliding up is brighter. Pressing adds vibrato. |
+| Winds and brass, Accordion | Both give more breath or air. |
+| Voices | Both move the vowel towards U. Sliding down moves it towards A. |
+| Drone, Harmonics, Strings, Struck, Chip, Electric piano, Grains | Both are brighter. |
+
+Recording into the song keeps what each finger did, and the note editor shows the pitch as [a line over the note](notes.md). The organ,
+the Bass line, Bloodsynth, drums, transitions, SF2 and SFZ instruments and plugins have one pitch for all their notes. They follow what your
+fingers do together, and the panel says so. A recording in the launcher keeps the notes but not the fingers.
 
 ## Play a VST3 instrument
 
@@ -233,8 +242,8 @@ effect on the track adds a little more.
 - The pitch and modulation wheels and the pressure of the keyboard reach the instrument, both while you play and from the notes in the song. How far a bend goes
   is set in the instrument itself: choose two semitones there to match the rest of Bloodline. What modulation and pressure do
   is up to the instrument, and some ignore them.
-- The sustain pedal holds the notes. The instrument itself doesn't see the pedal, so a piano doesn't add pedal noise or let
-  other strings ring along.
+- The sustain pedal reaches the instrument while you play, so a piano can add its pedal noise. A recording, a freeze and an export
+  keep only the longer notes.
 
 ## If you hear nothing
 
@@ -288,8 +297,9 @@ top to bottom, and always before the effects on the sound.
 Add **Notes: Step pattern** and hold a chord. It plays up to 32 steps in time with the song, over and over. Clips, the launcher
 and VST3 instruments play the same pattern.
 
-- **Start from a pattern.** The button at the top right has twelve, from bass lines to chords on the offbeat. Your own can be kept
-  there too.
+- **Start from a pattern.** The button at the top right has 52: bass lines, arpeggios, chord rhythms and melodies. **Listen** plays one
+  with the instrument of the track, over two chords in the key of the song, before you choose it. They fit any chord you
+  hold, because they play only its notes. Your own can be kept there too, under **My patterns**.
 - **Choose what each step plays.** Click a cell to put a note there, and click again for a rest. **Lowest**, **2nd** and so on are the
   keys you hold, counted from below; with fewer keys the count begins again. **All keys** plays the chord, **Next key** the
   key above the last one. Drag to draw a line.

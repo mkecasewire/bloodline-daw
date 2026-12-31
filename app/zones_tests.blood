@@ -195,7 +195,7 @@ test "a found loop gets a recording of its own, and another can be chosen" {
 
 test "the open instrument is written as SFZ with a path for each recording" {
     let r = zone_rig(3)
-    let (file, lost) = zones_sfz(r.m)
+    let .Some((file, lost)) = sfz_of(r.m, r.m.zones.device, false) else { assert false; return }
     assert lost.is_empty() && file.name == "Keys" && file.recordings.len() == 2
     assert file.recordings[0].path == "samples/tone.wav" && file.recordings[1].path == "samples/tone (2).wav"
     assert file.text.contains("sample=samples/tone (2).wav") && file.text.contains("lokey=48 hikey=53")

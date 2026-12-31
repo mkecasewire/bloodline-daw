@@ -3,20 +3,26 @@ namespace app;
 
 priv fn pedals(r: Rig, id: u32) -> Vec<f64> { if r.m.song.device(id) is .Some(x) { x.params[0..4].to_vec() } else { [] } }
 
+// The song's own buttons have some of the same names and come first.
+priv fn pedal(mut r: Rig, name: str) {
+    r.redraw()
+    press_on(mut r, name, r.controls(name).len() - 1)
+}
+
 test "the pedals of a looper say what comes next, press every time and make no undo steps" {
     let (r, id) = metered("Looper")
     let steps = r.m.song.steps().len()
     // Until the engine has the effect a press would be lost.
-    press_on(mut r, "Record", 0)
+    pedal(mut r, "Record")
     assert pedals(r, id)[0] == 0.0 && asked(mut r).contains("305:0")
     assert r.m.set_loops([id.to_f64(), 0.0, 0.0, 0.0])
     r.redraw()
-    press_on(mut r, "Record", 0)
+    pedal(mut r, "Record")
     assert pedals(r, id)[0] == 1.0
     for (doing, label, value) in [(1.0f64, "Play", 2.0f64), (2.0, "Add", 1.0), (3.0, "Stop", 2.0), (4.0, "Play", 1.0)] {
         assert r.m.set_loops([id.to_f64(), doing, 3.2, 1.0])
         r.redraw()
-        press_on(mut r, label, 0)
+        pedal(mut r, label)
         assert pedals(r, id)[0] == value
     }
     r.m.on_looper(.Press { device: 0, index: catalog.LOOP_UNDO })

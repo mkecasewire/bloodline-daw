@@ -716,19 +716,18 @@ priv fn check_lanes(p: Project, track: u32, lanes: Vec<Lane>) fails { LoadError 
     }
 }
 
-// Added to the parameter of a lane in a plan whose end repeats.
+// Added to the parameter of a lane in a plan for each part of it that repeats.
 priv const REPEATS: f64 = 4294967296.0
 
-// A lane of a plan: what it moves, its points, and from which beat how many beats of it repeat.
-@derive(Copy)
+// A lane of a plan: what it moves, its points, and the parts of it that repeat, the last of them without an end.
 priv struct LaneRow {
     row: [f64; 3]
     points: [Point]
-    repeat: Option<(f64, f64)> = .None
+    repeat: Vec<Cycle> = []
 }
 
-// How many pairs of numbers it takes: when a part repeats comes before the points.
-priv fn lane_pairs(l: LaneRow) -> u64 { l.points.len + if l.repeat.is_some() { 1 } else { 0 } }
+// How many pairs of numbers it takes: when its parts repeat comes before the points, one pair for the last of them and two for each other.
+priv fn lane_pairs(l: LaneRow) -> u64 { l.points.len + if l.repeat.is_empty() { 0 } else { 2 * l.repeat.len() - 1 } }
 
 // The rows of the plan's lane table, each with its points. `devices` are the ids and kinds of the device table; a device that is
 // not there has no automation.

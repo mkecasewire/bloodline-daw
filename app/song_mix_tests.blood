@@ -1,0 +1,57 @@
+namespace app
+
+priv fn mix_piece(sample: u32, move title: str, bpm: f64, bars: u32, kind: u32, join: u32) -> MixPiece {
+    MixPiece { sample, title, bpm, first: 0.0, bars, gain: 1.0, kind, join }
+}
+
+// A song of 32 bars at 120, one at 126 and one at 90, with these joins.
+priv fn song_set(mut m: Model, first: u32, second: u32) -> SongMix {
+    let a = sample(mut m, "One", 65.0)
+    let b = sample(mut m, "Two", 62.0)
+    let c = sample(mut m, "Three", 90.0)
+    SongMix { name: "Set", beats: 4, value: 4, pieces: [mix_piece(a, "One", 120.0, 32, first, 8), mix_piece(b, "Two", 126.0, 32, second, 8), mix_piece(c, "Three", 90.0, 32, JOIN_BLEND, 0)] }
+}
+
+test "songs overlap in their joins, at the tempo of the first, and slide to their own afterwards" {
+    let r = Rig.new()
+    let set = song_set(mut r.m, JOIN_BLEND, JOIN_BASS)
+    assert r.m.mix_songs(set)
+    let p = r.m.song.project()
+    assert p.name == "Set" && p.tracks.len() == 2 && p.clips.len() == 3
+    // 24 bars, 24 bars.
+    let starts = [(c.name.clone(), c.start) for c in p.clips]
+    assert starts.contains(("One", 0.0)) && starts.contains(("Two", 96.0)) && starts.contains(("Three", 192.0))
+    assert [x.name.clone() for x in p.markers] == ["One", "Two", "Three"]
+    assert p.bpm.at(100.0) == 120.0 && p.bpm.at(127.9) == 120.0 && p.bpm.at(144.0) == 123.0 && p.bpm.at(160.0) == 126.0 && p.bpm.at(223.9) == 126.0 && p.bpm.at(256.0) == 90.0
+    // Never both basses.
+    for i in 0..60u64 {
+        let beat = 98.0 + i.to_f64() * 2.0
+        assert (p.tracks[0].lanes[0].value_at(beat) > -23.0) != (p.tracks[1].lanes[0].value_at(beat) > -23.0)
+    }
+    assert p.tracks[0].lanes[0].value_at(110.0) == 0.0 && p.tracks[1].lanes[0].value_at(113.0) == 0.0
+    // The last song rings to its end.
+    assert [c.dur for c in p.clips if c.name == "Three"] == [90.0]
+}
+
+test "after a cut the next song begins where the last one ends, with its bass" {
+    let r = Rig.new()
+    let set = song_set(mut r.m, JOIN_CUT, JOIN_BLEND)
+    assert r.m.mix_songs(set)
+    let p = r.m.song.project()
+    assert [(c.start, c.fade_in) for c in p.clips if c.name == "Two"] == [(128.0, 0.0)]
+    assert p.bpm.at(159.0) == 120.0 && p.bpm.at(192.0) == 126.0
+    assert p.tracks[1].lanes[0].value_at(128.0) == 0.0 && p.tracks[0].lanes[0].value_at(20.0) == 0.0
+}
+
+test "a song that is too short for its joins is refused, and the song stays" {
+    let r = Rig.new()
+    let set = song_set(mut r.m, JOIN_BLEND, JOIN_BLEND)
+    let before = r.m.song.save()
+    set.pieces[1].bars = 16
+    assert !r.m.mix_songs(set)
+    set.pieces[1].bars = 17
+    set.pieces[1].sample = 999
+    assert !r.m.mix_songs(set) && r.m.song.save() == before
+    let _ = run_command(mut r.m, "Mix songs into a set…", ui.Cmds.new())
+    assert r.m.effects.contains((360, 0.0))
+}

@@ -73,6 +73,7 @@ priv fn draw_head(mut v: ui.View<Msg>, m: Model, row: Row) {
             block(mut v, indent - 12.0, 0.0, 3.0, tall, track_colour(parent.colour))
         }
         block(mut v, indent, 0.0, 7.0, tall, if audible { track_colour(t.colour) } else { ClipInks.of(track_colour(t.colour), true).head })
+        draw_together(mut v, t, indent, tall)
         block(mut v, 0.0, tall, m.heads_w(), 1.0, rgb(ROW_RULE))
         // A strip at the edge of the lanes that is too thin to hit has no controls; a drag keeps what it holds.
         let seen = std.f64.min(row.y + row.h, m.lanes_h()) - std.f64.max(row.y, 0.0)
@@ -80,7 +81,7 @@ priv fn draw_head(mut v: ui.View<Msg>, m: Model, row: Row) {
         // The whole header is the handle for selecting, renaming and reordering; its controls lie above it.
         let clear = invisible(mut v)
         v.button_box("grip", t.name, .Fill, .Fill, clear, Msg.Edit { what: .Track { id } })
-        v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "${kind} ${row.ix + 1}. Enter renames it.")
+        v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "${kind} ${row.ix + 1}. Enter renames it.${m.together_text(t)}")
         v.on_input(|move e| { pointer(m, e, .Head { id }) })
         v.row("controls", ui.Box { h: px(tall), pad: ui.Insets { left: 11.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
             v.col("lines", ui.Box { w: .Fill, h: .Fill, gap: 5.0, pad: ui.Insets { left: 0.0, top: if folded { 1.0 } else { 6.0 }, right: 8.0, bottom: 0.0 } }) { mut v =>

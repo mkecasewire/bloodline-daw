@@ -119,6 +119,9 @@ priv struct MoveRow {
     setting: u32
     // Seconds and value from 0 to 1, by turns.
     points: Vec<f64>
+    // From which second on they repeat and how many seconds that takes, if they do.
+    @std.Json(omit_empty)
+    round: Vec<f64> = []
 }
 
 priv fn hex_id(id: str) -> bool {
@@ -281,6 +284,9 @@ pub fn Session.set_cycle(mut s: Session, cell: u32, device: u32, sample: u32, se
 /// about each cell.
 pub fn Session.plugin_tracks(s: Session) -> Vec<u32> { [t.id for t in s.p.tracks if last_plugin(s.p, t.id).is_some()] }
 
+/// Whether Main has a plugin in use.
+pub fn Session.plugin_on_main(s: Session) -> bool { s.p.main_effects.view_of().any({ d => runs(d) }) }
+
 /// The cells on tracks with plugins as JSON, in the order of the project.
 pub fn Session.plugin_cells(s: Session) -> str {
     let rows: Vec<CellRow> = []
@@ -408,7 +414,8 @@ priv fn feeds_output(p: Project, t: Track) -> bool {
 priv fn list_plugins(s: Session, track: u32, chain: Vec<Device>, mut rows: Vec<PluginRow>) {
     if !chain.view_of().any({ d => runs(d) }) { return }
     let end = chain_end(s.p, track)
-    let lanes = if track_index(s.p, track) is .Some(i) { track_lanes_until(s.p.tracks[i], macro_end(s.p)) } else { main_heard_lanes(s.p) }
+    let place = track_index(s.p, track) ?? s.p.tracks.len()
+    let lanes = round_lanes(s.p, place)
     let level = level_of(s.p, track)
     let bus = kind_of(s.p, track) != .Some(TRACK)
     for d in chain {
@@ -422,7 +429,7 @@ priv fn list_plugins(s: Session, track: u32, chain: Vec<Device>, mut rows: Vec<P
                 if l.target != d.id { continue }
                 let points: Vec<f64> = []
                 for q in l.points { points.push(beats_to_seconds(q.beat, s.p.bpm)); points.push(q.value) }
-                moves.push(MoveRow { setting: l.param, points })
+                moves.push(MoveRow { setting: l.param, points, round: round_of(s.p, place, l) })
             }
             let outputs: Vec<OutputPair> = []
             if instrument {

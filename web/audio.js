@@ -41,18 +41,27 @@ export function loadEngine() {
   return engineBytes
 }
 
+// Decoding workers that wait for the next file. Ending one takes the processor from the audio thread for about 20 ms,
+// enough for a gap in a song that plays, so they are kept.
+const decoders = []
+
 async function decodeWithWorker(file, rate) {
-  const wasm = await loadEngine()
-  const worker = new Worker(new URL('./decode-worker.js', import.meta.url), { type: 'module' })
+  let worker = decoders.pop()
+  const wasm = worker ? undefined : await loadEngine()
+  worker ??= new Worker(new URL('./decode-worker.js', import.meta.url), { type: 'module' })
+  let result
   try {
-    return await new Promise((resolve, reject) => {
+    result = await new Promise((resolve, reject) => {
       worker.onmessageerror = () => reject(Error('a background task failed'))
       worker.onerror = (event) => reject(Error(event.message?.replace(/^Uncaught Error: /, '') || 'a background task failed'))
       worker.onmessage = ({ data }) => resolve(data)
       worker.postMessage({ wasm, file, rate })
     })
+    return result
   } finally {
-    worker.terminate()
+    // One that failed may be broken.
+    if (result?.ok && decoders.length < READERS) decoders.push(worker)
+    else worker.terminate()
   }
 }
 

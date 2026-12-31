@@ -61,7 +61,7 @@ pub struct ReedboxPreset { pub name: str, pub values: [f64; 15] }
 
 /// Accordion, harmonica and melodica sounds.
 // Register, beating, bellows, brightness / shake, per beat / hands, bend, wheel / click, air / attack, release, velocity, level.
-pub const REEDBOX_SOUNDS: [ReedboxPreset; 16] = [
+pub const REEDBOX_SOUNDS: [ReedboxPreset; 24] = [
     ReedboxPreset { name: "Village dance", values: [1.0, 12.0, 0.74, 0.62,  0.0, 4.0,  1.0, 0.0, 1.0,  0.15, 0.12,  0.012, 0.12, 0.62, 0.075] }
     ReedboxPreset { name: "Single reed", values: [0.0, 0.0, 0.80, 0.43,  0.0, 4.0,  1.0, 0.0, 0.0,  0.10, 0.18,  0.014, 0.10, 0.65, 0.069] }
     ReedboxPreset { name: "Tango steps", values: [2.0, 0.0, 0.89, 0.89,  0.0, 2.0,  1.0, 0.0, 1.0,  0.42, 0.05,  0.005, 0.07, 0.82, 0.040] }
@@ -78,4 +78,12 @@ pub const REEDBOX_SOUNDS: [ReedboxPreset; 16] = [
     ReedboxPreset { name: "Train whistle", values: [8.0, 0.0, 0.79, 0.82,  0.42, 2.0,  0.7, 0.0, 3.0,  0.0, 0.46,  0.017, 0.14, 0.6, 0.084] }
     ReedboxPreset { name: "School melodica", values: [9.0, 0.0, 0.75, 0.65,  0.0, 4.0,  1.0, 0.0, 0.0,  0.35, 0.32,  0.012, 0.10, 0.64, 0.069] }
     ReedboxPreset { name: "Soft melodica", values: [9.0, 0.0, 0.61, 0.36,  0.0, 4.0,  0.8, 0.0, 1.0,  0.12, 0.56,  0.028, 0.16, 0.55, 0.097] }
+    ReedboxPreset { name: "Fairground", values: [6.0, 38.0, 0.95, 0.9,  0.55, 6.0,  1.0, 0.0, 1.0,  0.5, 0.2,  0.006, 0.06, 0.5, 0.0611] }
+    ReedboxPreset { name: "Sleeping bellows", values: [3.0, 0.0, 0.62, 0.05,  0.2, 1.0,  0.5, 0.0, 1.0,  0.0, 0.9,  0.09, 1.0, 0.2, 0.129] }
+    ReedboxPreset { name: "Clicking keys", values: [5.0, 0.0, 0.85, 1.0,  0.0, 4.0,  1.0, 0.0, 0.0,  1.0, 0.0,  0.002, 0.02, 0.9, 0.0559] }
+    ReedboxPreset { name: "Eight to the beat", values: [3.0, 0.0, 0.95, 1.0,  1.0, 2.0,  1.0, 0.0, 1.0,  0.5, 0.1,  0.003, 0.03, 0.5, 0.0754] }
+    ReedboxPreset { name: "Harbour swell", values: [4.0, 0.0, 1.0, 0.9,  0.85, 1.0,  0.5, 0.0, 1.0,  0.0, 0.5,  0.06, 0.5, 0.3, 0.104] }
+    ReedboxPreset { name: "Midnight harmonica", values: [8.0, 0.0, 0.8, 0.8,  0.8, 1.0,  0.35, 0.0, 3.0,  0.0, 1.0,  0.02, 0.25, 0.7, 0.147] }
+    ReedboxPreset { name: "Echoing yard", values: [9.0, 0.0, 0.95, 1.0,  0.3, 2.0,  1.0, 0.0, 1.0,  0.2, 0.3,  0.004, 0.7, 0.4, 0.0605] }
+    ReedboxPreset { name: "Full hall", values: [7.0, 4.0, 1.0, 0.35,  0.0, 4.0,  0.7, 0.0, 1.0,  0.0, 0.05,  0.07, 0.95, 0.15, 0.0592] }
 ]

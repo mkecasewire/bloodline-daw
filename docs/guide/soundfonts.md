@@ -1,4 +1,4 @@
-# SF2, SF3, SFZ and Decent Sampler instruments
+# SF2, SF3, SFZ, Decent Sampler and MPC instruments
 
 [First song and guide index](README.md) · [Play an instrument](playing.md) · [Instruments](instruments.md)
 
@@ -34,9 +34,24 @@ Groups can change sound with the strength of the note, take turns on repeated ke
 A loop blend is made in a copy of the recording. Level, filter frequency and reverb mix carry over where
 they have a matching control. The instrument panel names settings that could not be used.
 
+## MPC programs
+
+Many sample packs come with programs for the MPC, files that end in `.xpm`. Drop the **folder** of the pack, or a ZIP of it, so that the
+recordings are found; capitals in their names do not matter. If there are several programs, choose one.
+
+A preview first says what comes in, what is left out and which recordings are missing. Nothing changes until you click
+**Import**, and one undo takes it back.
+
+- **Drum programs:** the first 16 pads go on a drum machine with their tuning, level, pan, low pass, start and end, layers and choke
+  groups. Turn on **Other banks** to get the other pads as well, with a track for each 16.
+- **Key groups** become an instrument in the Sampler, with their keys, layers, envelopes, filter and loops.
+
+A pad holds one tuning and level for all its layers and plays one layer at a time. Envelope times and filter frequencies are estimates, because
+the file gives no units for them, so listen and adjust. Only programs saved as XML can be read.
+
 ## Make one from your own recordings
 
-![In the project menu, choose Import, then New instrument from recordings.](soundfonts.png)
+![In the project menu, choose Play and write, then New instrument from recordings.](soundfonts.png)
 
 1. Open the project menu and choose **Play and write › New instrument from recordings…**, or find it with **Ctrl+K**.
 2. Drop all recordings of the instrument on the window, or a folder or ZIP of them. **New instrument from
@@ -70,8 +85,16 @@ The buttons above the map do more at once:
   loop choose among the best three. The end of the loop fades into its beginning in a copy of the recording,
   and the recording itself stays as it was.
 
-**Save as SFZ…** saves the instrument as a ZIP that Bloodline and other samplers open. The settings of the panel, such as **Tune** and
-**Level** for the whole instrument, are not part of it.
+## Use it in other samplers
+
+**Save as SFZ…** in the panel of the instrument saves it as a ZIP with an `.sfz` file and its recordings, as WAV or FLAC. Bloodline
+and other samplers open it. The settings of the panel, such as **Tune** and **Level**, are worked into it. Before you save, the
+window names what an SFZ file has no place for.
+
+A kit of the **Drum machine** goes the same way: press **Edit…** below the pads and choose **Save the kit as SFZ…**. Each pad keeps its
+key, layers and choke group. Pads such as **Kick**, whose sound is calculated and not recorded, cannot go along.
+
+If you bought a sound, or it came with an app or a plugin, check that you may hand it on.
 
 ## Use it in other songs
 
