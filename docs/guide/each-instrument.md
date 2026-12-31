@@ -109,10 +109,12 @@ A list shows the sounds, and nothing in your song changes yet.
   open, or to a new one. **Undo** takes it back.
 - **Keep in My sounds** keeps all that are ticked, for every song. See [Save your own sounds](sounds.md).
 
-The DX7 has six operators and 32 ways to join them. The FM synth has four of each, so Bloodline takes the ones that matter most.
+The list chooses the instrument. Sounds with tremolo, a pitch envelope or levels that change over the keyboard go to
+**Six operators**, which has all of that. The others go to the **FM synth**. It has four operators and four ways to join them, and the
+DX7 has six and 32, so Bloodline takes the ones that matter most.
 To hear all six, open the file in **Six operators** instead, as above.
 **Close** means that nearly all of a sound came across. **Similar** means that a part is missing, such as an operator or a fixed
-pitch. Neither sounds exactly the same. Tremolo and the pitch envelope of the DX7 stay behind; you can add both under **More**.
+pitch. Neither sounds exactly the same.
 
 If a file was not copied completely, that part of it is left out. A wrong check sum is common: the sounds are still read, and
 the list says so.
