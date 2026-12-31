@@ -1,0 +1,100 @@
+/// What a track most likely is, and a name for it: from its own name, its files, its instrument and its notes. Nothing listens to
+/// the sound itself.
+namespace app;
+
+/// Kinds of tracks, in the order that "Tidy up…" gives them.
+@derive(Copy, Eq, Show)
+pub enum TrackKind { Drums, Bass, Chords, Melody, Voice, Effects }
+
+/// All kinds in order.
+pub const TRACK_KINDS: [TrackKind; 6] = [.Drums, .Bass, .Chords, .Melody, .Voice, .Effects]
+
+// Words of names and files. The first word of a name that is here decides, but any that speaks of a voice comes before it.
+priv const KIND_WORDS: [(str, TrackKind, str); 74] = [
+    ("kick", .Drums, "Kick"), ("bd", .Drums, "Kick"), ("snare", .Drums, "Snare"), ("sd", .Drums, "Snare"), ("rim", .Drums, "Rim"), ("clap", .Drums, "Clap"), ("claps", .Drums, "Clap"),
+    ("hat", .Drums, "Hats"), ("hats", .Drums, "Hats"), ("hihat", .Drums, "Hats"), ("hh", .Drums, "Hats"), ("tom", .Drums, "Toms"), ("toms", .Drums, "Toms")
+    ("perc", .Drums, "Percussion"), ("percussion", .Drums, "Percussion"), ("shaker", .Drums, "Shaker"), ("cymbal", .Drums, "Cymbals"), ("crash", .Drums, "Cymbals"), ("ride", .Drums, "Cymbals")
+    ("conga", .Drums, "Percussion"), ("bongo", .Drums, "Percussion"), ("tambourine", .Drums, "Percussion"), ("drum", .Drums, "Drums"), ("drums", .Drums, "Drums"), ("beat", .Drums, "Drums"), ("breakbeat", .Drums, "Drums")
+    ("bass", .Bass, "Bass"), ("sub", .Bass, "Sub bass"), ("808", .Bass, "808")
+    ("vox", .Voice, "Voice"), ("vocal", .Voice, "Voice"), ("vocals", .Voice, "Voice"), ("voice", .Voice, "Voice"), ("voices", .Voice, "Voices"), ("singer", .Voice, "Voice"), ("choir", .Voice, "Choir"), ("rap", .Voice, "Voice")
+    ("adlib", .Voice, "Voice"), ("acapella", .Voice, "Voice"), ("acappella", .Voice, "Voice")
+    ("chord", .Chords, "Chords"), ("chords", .Chords, "Chords"), ("pad", .Chords, "Pad"), ("pads", .Chords, "Pad"), ("keys", .Chords, "Keys"), ("piano", .Chords, "Piano"), ("rhodes", .Chords, "Electric piano"), ("organ", .Chords, "Organ")
+    ("strings", .Chords, "Strings"), ("guitar", .Chords, "Guitar"), ("gtr", .Chords, "Guitar"), ("stab", .Chords, "Stabs"), ("stabs", .Chords, "Stabs")
+    ("lead", .Melody, "Lead"), ("melody", .Melody, "Melody"), ("arp", .Melody, "Arpeggio"), ("pluck", .Melody, "Pluck"), ("bell", .Melody, "Bells"), ("bells", .Melody, "Bells"), ("flute", .Melody, "Flute"), ("sax", .Melody, "Saxophone"), ("brass", .Melody, "Brass"), ("violin", .Melody, "Violin")
+    ("fx", .Effects, "Effects"), ("sfx", .Effects, "Effects"), ("riser", .Effects, "Riser"), ("sweep", .Effects, "Sweep"), ("impact", .Effects, "Impact"), ("noise", .Effects, "Noise"), ("atmo", .Effects, "Atmosphere"), ("atmos", .Effects, "Atmosphere"), ("ambience", .Effects, "Atmosphere"), ("ambient", .Effects, "Atmosphere"), ("foley", .Effects, "Foley")
+]
+// Names that programs give by themselves consist of these words and numbers.
+priv const PLAIN_WORDS: [str; 12] = ["audio", "midi", "track", "untitled", "new", "inst", "instrument", "recording", "rec", "take", "clip", "sampler"]
+// A bass plays below this key on average.
+priv const LOW_KEY: f64 = 48.0
+// How many clips of a track are looked at.
+priv const LOOKED_AT: u64 = 12
+
+/// What a kind is called.
+pub fn TrackKind.name(k: TrackKind) -> str { match k { .Drums => "Drums", .Bass => "Bass", .Chords => "Chords", .Melody => "Melody", .Voice => "Voice", .Effects => "Effects" } }
+
+// The words of a name without its numbers, except the one that is the name of a drum machine.
+priv fn words_of(name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let word = ""
+    let digits = false
+    for c in std.text.lower(name).chars() {
+        let letter = std.text.is_alphanumeric(c)
+        // "Kick01" is a word and a number.
+        let turns = !word.is_empty() && letter && is_digit(c) != digits
+        if (!letter || turns) && !word.is_empty() { out.push(word); word = "" }
+        if letter { word.push_char(c); digits = is_digit(c) }
+    }
+    if !word.is_empty() { out.push(word) }
+    out
+}
+
+priv fn is_digit(c: std.text.Char) -> bool { c >= '0' && c <= '9' }
+
+priv fn is_number(word: str) -> bool { std.text.trim_bytes(word, |b| std.text.is_ascii_digit(b)).is_empty() }
+
+/// Whether a name says nothing about the track, such as "Audio 47".
+pub fn is_plain_name(name: str) -> bool { words_of(name).all({ w => is_number(w) && w != "808" || PLAIN_WORDS.any({ x => x == w }) }) }
+
+/// The kind that a name or the name of a file speaks of, with a short name for it.
+pub fn kind_of_name(name: str) -> Option<(TrackKind, str)> {
+    let words = words_of(name)
+    // The word behind it says what these are.
+    if words.len() >= 2 && words[0] == "bass" && words[1] == "drum" { return .Some((.Drums, "Kick")) }
+    let best: Option<(TrackKind, str)> = .None
+    for w in words { for (word, kind, label) in KIND_WORDS {
+        if w != word { continue }
+        // "Lead vox" is a voice.
+        if kind == .Voice { return .Some((kind, label.clone())) }
+        if best.is_none() { best = .Some((kind, label.clone())) }
+    } }
+    best
+}
+
+/// What a track most likely is, and what it could be called; `.None` if nothing tells.
+pub fn Model.kind_of_track(m: Model, t: session.Track) -> Option<(TrackKind, str)> {
+    if kind_of_name(t.name) is .Some(x) { return .Some(x) }
+    let kind = if t.instrument is .Some(d) { d.kind } else { 0 }
+    if kind == catalog.DRUMS || kind == catalog.DRUM_SYNTH { return .Some((.Drums, "Drums")) }
+    if kind == catalog.ACID { return .Some((.Bass, "Bass")) }
+    let own = if kind == catalog.ORGAN || kind == catalog.PIANO || kind == catalog.STRINGS || kind == catalog.CHOIR { catalog.kind_name(kind) } else { Option<str>.None }
+    let (count, sum, together, looked) = (0u64, 0.0f64, 0u64, 0u64)
+    for c in m.song.project().clips {
+        if c.track != t.id { continue }
+        looked += 1
+        if looked > LOOKED_AT { break }
+        if m.song.sample(c.sample) is .Some(x) && kind_of_name(x.name) is .Some(found) { return .Some(found) }
+        if kind_of_name(c.name) is .Some(found) { return .Some(found) }
+        let .Some(xs) = m.song.clip_notes(c.id) else { continue }
+        let last = -1.0
+        for n in xs {
+            count += 1
+            sum += n.pitch.to_f64()
+            if n.start - last < 0.05 { together += 1 }
+            last = n.start
+        }
+    }
+    if count == 0 { return if own is .Some(name) { .Some((.Chords, name)) } else { .None } }
+    let what = if together * 3 > count { TrackKind.Chords } else if sum / count.to_f64() < LOW_KEY { TrackKind.Bass } else { TrackKind.Melody }
+    .Some((what, own ?? what.name()))
+}

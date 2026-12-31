@@ -74,6 +74,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Project, "Import", "New instrument from recordings…", "New instrument from recordings…")
     (.Project, "Import", "Add tracks from a file…", "Add tracks from a file…")
     (.Project, "Import", "What the import changed…", "What the import changed…")
+    (.Project, "Import", "Tidy up…", "Tidy up…")
     (.Project, "Finish and share", "Meters", "Meters")
     (.Project, "Finish and share", "Check the mix", "Check the mix")
     (.Project, "Finish and share", "Match a song…", "Match a song…")
