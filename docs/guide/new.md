@@ -536,6 +536,10 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Keep a voice at one level.** **Even out…** draws a level line that brings the phrases of a voice together, without
   raising pauses and breaths. Select the clips of the voice first. [Even out…](app) See [Change and repair
   recordings](repair.md).
+- **Give every speaker the same loudness.** **Even out the speakers…** measures speech across tracks (ignoring pauses),
+  leaves music and jingles alone, turns mic bleed down gently where another speaker is louder, and shows before and after
+  for each track. It starts at −16 LUFS, writes editable level lines, and one undo takes everything back.
+  [Even out the speakers…](app) See [A podcast with music](evening-podcast.md).
 - **Add backing voices to a sung melody.** Up to four voices sing along a third, a fifth, a sixth or an octave away,
   in the key of the song or following its chords. Listen in the song before you keep them. [Add backing voices…](app)
   See [Change and repair recordings](repair.md).

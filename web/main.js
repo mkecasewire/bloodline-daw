@@ -230,6 +230,8 @@ const EFFECT = {
   alignDone: 111,
   ride: 276,
   stopRide: 277,
+  speakers: 460,
+  stopSpeakers: 461,
   alike: 312,
   findBeats: 112,
   hearBeats: 113,
@@ -1136,6 +1138,49 @@ async function startRide(whole) {
       }
     }
     worker.postMessage(whole ? { song: { plan, wasm, track, rate: audio.sampleRate() } } : { clips })
+  } catch (error) {
+    fail(error)
+  }
+}
+let speakersJob = null
+function stopSpeakers() {
+  speakersJob?.worker?.terminate()
+  speakersJob = null
+}
+/** Measures the clips of "Even out the speakers…" in `web/speakers-level-worker.js`. */
+async function startSpeakers() {
+  stopSpeakers()
+  const { exports: x, handle, wake } = ui
+  const mine = (speakersJob = {})
+  function fail(error) {
+    if (speakersJob !== mine) return
+    stopSpeakers()
+    show(error.message || 'Could not listen to the clips.')
+    x.app_speakers_progress(handle, -1)
+    wake()
+  }
+  try {
+    const clips = [...pull(x, Float64Array, (ptr, n) => x.app_speakers_clips(handle, ptr, n))]
+    const worker = new Worker(new URL('./speakers-level-worker.js', import.meta.url), { type: 'module' })
+    mine.worker = worker
+    worker.onerror = fail
+    worker.onmessage = async ({ data }) => {
+      if (speakersJob !== mine) return
+      try {
+        if (data.error) throw Error(data.error)
+        if (data.levels) {
+          lend(x, [data.levels, data.speech], (...args) => x.app_speakers_levels(handle, data.clip, ...args))
+          if (data.clip === clips.at(-1)) stopSpeakers()
+        } else if (data.clip) {
+          const sample = await lineUp.clip(data.clip)
+          if (speakersJob === mine) worker.postMessage({ sample }, sample.channels.map((channel) => channel.buffer))
+        }
+        wake()
+      } catch (error) {
+        fail(error)
+      }
+    }
+    worker.postMessage({ clips })
   } catch (error) {
     fail(error)
   }
@@ -2441,6 +2486,8 @@ function perform(effect, argument) {
     case EFFECT.alignStart: return argument < 0 ? lineUpWords.start() : lineUp.start()
     case EFFECT.ride: return startRide(argument === 1)
     case EFFECT.stopRide: return stopRide()
+    case EFFECT.speakers: return startSpeakers()
+    case EFFECT.stopSpeakers: return stopSpeakers()
     case EFFECT.alike: return argument === 1 ? alike.start() : alike.stop()
     case EFFECT.alignCancel: return argument < 0 ? lineUpWords.stop() : lineUp.cancel()
     case EFFECT.alignDone: return
@@ -6346,6 +6393,7 @@ async function switchSong(enter, title = 'Opening the song…') {
     beats.adapt(-1)
     lineUp.cancel()
     stopRide()
+    stopSpeakers()
     alike.stop()
     support.stop()
     similar.stop()

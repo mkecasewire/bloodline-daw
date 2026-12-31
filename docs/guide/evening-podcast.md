@@ -36,6 +36,14 @@ You should hear question and answer follow each other without long waits. If a c
 
 You should hear the jingle after the last sentence.
 
+## Even out the speakers
+
+1. Open [Even out the speakers…](app). It listens to each clip and shows before and after loudness for every speaker.
+   Music and jingles are left alone. Clips that already have a level line are skipped, so your edits stay in place.
+2. Leave **−16 LUFS** chosen (asked for by stereo podcasts), or pick another goal. Keep **Turn down mic bleed** on to lower
+   bleed gently where another speaker is louder without silencing the room.
+3. Click **Apply**. Bloodline writes visible level lines you can drag to adjust, and one **Ctrl+Z** takes them all back.
+
 ## Save the episode
 
 1. Open [Export song or tracks as WAV…](app) and choose **MP3**.
