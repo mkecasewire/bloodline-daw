@@ -1,5 +1,6 @@
 // The "Remove a sound…" tool of a clip: `paintClip` takes painted places out of the part of a recording that a clip plays.
 import { instantiate, lend, alloc } from './wasm.js'
+import { fetchPart } from './late.js'
 
 // What `Sample.paint_out` wants to know of the sound around a place, and how far a tone is followed each way, in seconds.
 const AROUND = 0.75
@@ -78,7 +79,7 @@ function paint(x, channels, rate, points, partials, gain) {
 if (typeof WorkerGlobalScope !== 'undefined' && location.href === import.meta.url) {
   onmessage = async ({ data }) => {
     try {
-      const response = await fetch(new URL('./repair.wasm', import.meta.url))
+      const response = await fetchPart(new URL('./repair.wasm', import.meta.url))
       if (!response.ok) throw Error(`repair.wasm could not be loaded (${response.status})`)
       const x = instantiate(new WebAssembly.Module(await response.arrayBuffer()))
       const result = paintClip(x, data, (progress) => postMessage({ progress }))

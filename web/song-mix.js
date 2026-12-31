@@ -12,6 +12,7 @@ import { startWorker, stretchRows } from './stretches.js'
 import { beatSeconds } from './tempo.js'
 import { breathe, chunks, lend, planPlaces, planSeconds, pull } from './wasm.js'
 import { encodeWav } from './wav.js'
+import { workerFault } from './late.js'
 
 const BLOCK = 4096
 const KINDS = ['Blend', 'Bass swap', 'Cut']
@@ -269,7 +270,7 @@ export function findBeats(sound, signal) {
   const worker = new Worker(new URL('./beats-worker.js', import.meta.url), { type: 'module' })
   return new Promise((resolve, reject) => {
     signal.addEventListener('abort', () => reject(signal.reason), { once: true })
-    worker.onerror = event => reject(Error(event.message || 'The beat could not be found.'))
+    worker.onerror = event => reject(Error(workerFault(event)))
     worker.onmessage = ({ data }) => {
       if (data.error) reject(Error(data.error))
       if (data.words) resolve(data.words)

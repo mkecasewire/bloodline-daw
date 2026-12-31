@@ -1,4 +1,5 @@
 import { lend, pull } from './wasm.js'
+import { workerFault } from './late.js'
 
 // The built-in phase tool also uses this module as its worker entry point.
 // postMessage copied the input, so the original is still available for Before.
@@ -69,7 +70,7 @@ export function createClipJobs({ read, sample, importSample, replace, progress, 
       stop()
       report(named(job, message))
     }
-    worker.onerror = (event) => fail(event.message || 'The clip tool failed')
+    worker.onerror = (event) => fail(workerFault(event))
     worker.onmessageerror = () => fail('Could not read the clip tool result')
     worker.onmessage = ({ data }) => {
       if (job !== current || job.after) return

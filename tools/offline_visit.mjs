@@ -14,7 +14,9 @@ const build = JSON.parse(worker.split('\n')[0].slice('const build = '.length))
 const files = new Map(Object.keys(build.files).map(file => [file, readFileSync(join(folder, decodeURIComponent(file)))]))
 const types = { '.js': 'text/javascript', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm' }
 const hash = bytes => createHash('sha256').update(bytes)
-let broken = true
+// Files that the server does not have for now, and those of which it sends only half before the connection ends.
+const missing = new Set(['main.js'])
+const cut = new Set()
 let offline = false
 let script = worker
 let editorBytes = 0
@@ -23,16 +25,18 @@ const server = createServer((request, response) => {
   if (offline) return request.socket.destroy()
   const file = request.url.slice(1) || 'index.html'
   const body = file === 'sw.js' ? script : files.get(file)
-  if (!body || (broken && file === 'main.js')) return response.writeHead(503).end()
+  if (!body || missing.has(file)) return response.writeHead(503).end()
   const etag = '"' + hash(body).digest('hex') + '"'
   response.setHeader('ETag', etag)
   response.setHeader('Cache-Control', 'no-cache')
-  if (request.headers['if-none-match'] === etag) {
+  if (request.headers['if-none-match'] === etag && !cut.has(file)) {
     if (file === 'app.wasm') revalidated++
     return response.writeHead(304).end()
   }
   if (file === 'app.wasm') editorBytes += body.length
-  response.writeHead(200, { 'Content-Type': types[extname(file)] ?? 'application/octet-stream' }).end(body)
+  response.writeHead(200, { 'Content-Type': types[extname(file)] ?? 'application/octet-stream', 'Content-Length': body.length })
+  if (cut.delete(file)) return response.write(body.subarray(0, body.length / 2), () => setTimeout(() => request.socket.destroy(), 500))
+  response.end(body)
 })
 
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
@@ -56,12 +60,34 @@ try {
     await until(`document.querySelector('#access-overlay button[aria-label="${name}"]')`)
     await page.run(`document.querySelector('#access-overlay button[aria-label="${name}"]').click()`)
   }
+  // The editor takes the keyboard when the song is there, which is later than its first buttons.
+  const ready = `!window.beforeReload && document.activeElement?.id === 'surface'`
+  const button = (name) => `[...document.querySelectorAll('#access button, #access-overlay button')].find(x => (x.ariaLabel || x.textContent) === ${JSON.stringify(name)})`
+  const click = async (name) => {
+    await until(`!!${button(name)}`)
+    await page.run(`${button(name)}.click()`)
+  }
+  /** Runs `work` and answers with the first bytes of the file that it downloads, and its length. */
+  async function download(work) {
+    const count = page.downloads.length
+    await work()
+    for (const end = Date.now() + 60000; !page.downloads[count]; await delay(100)) if (Date.now() > end) throw Error('No download came. ' + page.log.slice(-4).join('\n'))
+    const bytes = readFileSync(join(page.profile, page.downloads[count]))
+    return [bytes.toString('latin1', 0, 4), bytes.length]
+  }
   const openCredits = () => command('Credits', 'Credits: who wrote, played and sang…')
   await until(`document.querySelector('#error:not([hidden])')?.textContent.includes('Reload') && !document.querySelector('#opening')`)
-  broken = false
+  missing.clear()
+  // Now the connection ends while the app comes.
+  cut.add('app.wasm')
+  const again = `[...document.querySelectorAll('#error button')].find(x => x.textContent === 'Reload')`
+  await page.run(`${again}.click()`)
+  await until(`document.querySelector('#opening-amount')?.textContent.includes('% of ')`)
+  await until(`document.querySelector('#error')?.textContent.includes('the connection was lost') && !!${again}`)
+  console.log('A first visit that is cut off says so and offers to reload.')
   editorBytes = 0
   revalidated = 0
-  await page.reload()
+  await page.run(`${again}.click()`)
   await until(`navigator.serviceWorker.controller && document.querySelector('#access button')`)
   const cached = await page.run(`(async () => (await (await caches.open((await caches.keys())[0])).keys()).map(r => new URL(r.url).pathname.slice(1)))()`)
   assert.deepEqual(cached.sort(), [...files.keys()].sort())
@@ -80,7 +106,7 @@ try {
   offline = true
   await page.run('window.beforeReload = true')
   await page.reload()
-  await until(`!window.beforeReload && document.querySelector('#access button')`)
+  await until(ready)
   await command('Guide', 'Guide')
   await until(`document.querySelector('#guide:not([hidden]) #guide-README:not([hidden])')`)
   assert.equal(await page.run(`import('./mixes.js').then(m => typeof m.runMixJob)`), 'function')
@@ -88,6 +114,21 @@ try {
   await openCredits()
   await until(`document.querySelector('#credits-panel[open]')`)
   console.log('Reloaded offline and opened the guide, a deferred module and a panel that loads late.')
+
+  // Play, save and export without a network.
+  await page.run(`document.querySelector('#credits-panel').close()`)
+  await click('Load the demo song')
+  await until(`!!${button('Drums menu')}`)
+  await click('Play (Space)')
+  await until(`!${button('Go to position')}.getAttribute('aria-description').startsWith('1.')`)
+  await click('Pause (Space)')
+  await page.allowDownloads(page.profile)
+  const [song] = await download(() => page.press('s', 2))
+  assert.equal(song, 'PK\x03\x04')
+  const [wave, length] = await download(async () => { for (const name of ['Export…', 'Export']) await click(name) })
+  assert.equal(wave, 'RIFF')
+  assert.ok(length > 1e6)
+  console.log('Without a network the demo song was made, played, saved and exported.')
 
   // Publish a new page without changing the files on disk. Its worker must wait for Reload.
   offline = false
@@ -109,7 +150,7 @@ try {
   await page.send('Network.setBypassServiceWorker', { bypass: true })
   await page.run('window.beforeReload = true')
   await page.reload()
-  await until(`!window.beforeReload && document.querySelector('#access button')`)
+  await until(ready)
   const credits = files.get('credits.js')
   files.set('credits.js', Buffer.from(credits + '\n// newer'))
   await openCredits()
@@ -117,6 +158,17 @@ try {
   assert.equal(await page.run(`document.querySelector('#credits-panel')`), null)
   files.set('credits.js', credits)
   console.log('A late script of another version was refused, with a word about it.')
+
+  // A worker that does not arrive: a sentence, the song stays, and the next try works.
+  missing.add('export-worker.js')
+  await page.run(`document.querySelector('#dismiss').click()`)
+  await click('Export…')
+  await click('Export')
+  await until(`document.body.textContent.includes('A part of Bloodline could not be loaded.')`)
+  await until(`!!${button('Drums menu')}`)
+  missing.clear()
+  assert.equal((await download(() => click('Export')))[0], 'RIFF')
+  console.log('A worker that did not arrive was named, and arrived at the next try.')
 
   // The policy of the page let all of that through, and stops a script that somebody else got into the page.
   const refused = () => page.log.filter(line => /Content Security Policy/i.test(line))

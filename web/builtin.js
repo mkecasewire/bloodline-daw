@@ -2,6 +2,7 @@
 import { findSame } from './exchange.js'
 import { renderPlayedLoop } from './played-loops.js'
 import { alloc, lend, pull } from './wasm.js'
+import { workerFault } from './late.js'
 
 // The ids of sounds in the preview player go down from here. Below those of the ideas, and never in the project.
 const FIRST_ID = -(2 ** 30)
@@ -72,7 +73,7 @@ export function createMaker(loadEngine, start = () => new Worker(new URL('./buil
     try {
       return await new Promise((resolve, reject) => {
         worker.onmessage = ({ data }) => data.error ? reject(Error(data.error)) : resolve(data.sample)
-        worker.onerror = (event) => reject(Error(event.message || 'a background task failed'))
+        worker.onerror = (event) => reject(Error(workerFault(event)))
         worker.postMessage({ wasm, request, rate })
       })
     } catch (error) {

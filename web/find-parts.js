@@ -1,5 +1,6 @@
 // The host's part of "Find its parts…": gives the recording of a clip to a worker, piece by piece.
 import { lend, pull } from './wasm.js'
+import { workerFault } from './late.js'
 
 // Frames in a piece, about five seconds.
 const PIECE = 2 ** 18
@@ -40,7 +41,7 @@ export function createFindParts({ ui, store, report, open = () => new Worker(new
       const to = Math.min(channels[0].length, from + Math.round(dur * rate))
       let at = from
       const w = worker = open()
-      w.onerror = (event) => fail(event.message || 'The search for parts failed.')
+      w.onerror = (event) => fail(workerFault(event))
       w.onmessage = ({ data }) => {
         if (!current()) return
         if (data.error) return fail(data.error)
