@@ -159,3 +159,58 @@ test "a search that fails ends, and the list fits small windows" {
     r.press_button("More like this")
     assert similar_answer(mut r, []) && !r.m.similar.searching && r.m.similar_state() == "Nothing similar was found."
 }
+
+test "a fader of a controller gives the pad its sound back and is the only change" {
+    let r = pads_rig(1280.0, 720.0)
+    r.press_button("Pad 3")
+    let track = r.m.song.project().tracks[0].id
+    let was = tried_sample(r)
+    for come in [true, false] {
+        let gain = r.m.song.project().tracks[0].gain
+        r.press_button("Edit…")
+        r.press_button("Find similar…")
+        assert similar_answer(mut r, [700.0, 700.0, 1.0, 5.0, 1.0])
+        r.key(0, 63233.0)
+        // The second time the sound is still being made.
+        if come { let _ = similar_bring(mut r, "Tried") }
+        assert r.m.control_gesture(0, 1, track, 0.0) && r.m.control_gesture(1, 1, track, if come { 0.3 } else { 0.5 }) && r.m.control_gesture(2, 1, track, 0.0)
+        r.redraw()
+        assert !r.m.similar.open && r.m.builtin.wishes.is_empty() && tried_sample(r) == was
+        let moved = r.m.song.project().tracks[0].gain
+        assert moved != gain
+        r.m.close_similar()
+        assert r.m.song.project().tracks[0].gain == moved
+        assert r.m.song.undo() && r.m.song.project().tracks[0].gain == gain && tried_sample(r) == was
+        assert r.m.song.redo()
+        r.redraw()
+    }
+}
+
+test "a sound that cannot be read is not kept, and can be tried again" {
+    let r = pads_rig(1280.0, 720.0)
+    r.press_button("Pad 3")
+    let before = r.m.song.project().to_owned()
+    r.press_button("Edit…")
+    r.press_button("Find similar…")
+    assert similar_answer(mut r, [700.0, 700.0, 1.0, 5.0, 1.0])
+    // The first one of all fails: nothing is chosen, so nothing can be kept.
+    r.key(0, 63233.0)
+    assert r.m.builtin_made([w.id for w in r.m.builtin.wishes if w.goal is .Similar][0], 0)
+    r.redraw()
+    assert r.m.similar.at.is_none() && r.m.song.project() == before
+    r.key(0, 63233.0)
+    let good = similar_bring(mut r, "Good")
+    // The next one fails while "Keep it" waits for it: the one on the pad is the chosen one again.
+    r.key(0, 63233.0)
+    r.press_button("Keep it")
+    assert r.m.builtin_made([w.id for w in r.m.builtin.wishes if w.goal is .Similar][0], 0)
+    r.redraw()
+    assert r.m.menu is .Similar && r.m.similar.at == .Some(0) && tried_sample(r) == good && r.m.trying_similar()
+    // It is asked for again.
+    r.key(0, 63233.0)
+    assert r.m.similar.at == .Some(1)
+    let second = similar_bring(mut r, "Second")
+    r.press_button("Keep it")
+    assert tried_sample(r) == second && !r.m.song.in_gesture()
+    assert r.m.song.undo() && r.m.song.project() == before
+}

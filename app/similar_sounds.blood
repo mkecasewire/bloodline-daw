@@ -45,6 +45,8 @@ pub struct Similar {
     next: bool = false
     /// The pad plays a sound of the list, in a gesture.
     trying: bool = false
+    /// The sound of the list that the pad plays.
+    on: Option<u64> = .None
     /// Keep the sound that is still being made.
     keep: bool = false
     /// The recording on the pad, and those the song had before.
@@ -80,7 +82,7 @@ priv struct SimilarSound { index: u64, id: str, stereo: bool }
 priv struct SimilarAsk { of: SimilarOf, sounds: Vec<SimilarSound>, first: u64 }
 
 /// The project to store does not have a sound that a pad only tries.
-pub fn Model.trying_similar(m: Model) -> bool { m.similar.open && m.similar.trying && m.song.in_gesture() }
+pub fn Model.trying_similar(m: Model) -> bool { m.similar.open && m.similar.trying && m.song.in_trial() }
 
 /// Comes before every message, as `end_sounds`. Playing and the panel's own controls keep what is tried. True if closing the panel was
 /// all the message had to do.
@@ -95,13 +97,16 @@ pub fn Model.end_similar(mut m: Model, msg: Msg) -> bool {
 pub fn Model.check_similar(mut m: Model) {
     if !m.similar.open { return }
     let gone = m.similar.pad is .Some(d) && m.song.device(d.device).is_none()
-    if gone || !(m.menu is .Similar) || m.taking() || (m.similar.trying && !m.song.in_gesture()) { m.close_similar() }
+    if gone || !(m.menu is .Similar) || m.taking() || (m.similar.trying && !m.song.in_trial()) { m.close_similar() }
 }
+
+/// A controller changes the song itself, not a sound that a pad only tries, nor one that is still to come.
+pub fn Model.end_similar_by_hand(mut m: Model) { if m.similar.pad.is_some() { m.close_similar() } }
 
 /// Takes back what is tried and closes the panel.
 pub fn Model.close_similar(mut m: Model) {
     if !m.similar.open { return }
-    if m.similar.trying && m.song.in_gesture() { m.song.cancel(); m.check_dock() }
+    if m.trying_similar() { m.song.cancel(); m.check_dock() }
     m.leave_similar()
 }
 
@@ -302,22 +307,33 @@ fn Model.similar_waits(m: Model) -> bool { m.builtin.wishes.view_of().any({ w =>
 pub fn Model.similar_made(mut m: Model, sample: u32) {
     m.stale = true
     let pad = m.similar.pad
-    if !m.similar.open || sample == 0 { m.similar.keep = false; return }
+    if !m.similar.open || sample == 0 { m.similar.keep = false; m.choose_played(); return }
     let .Some(d) = pad else { return }
-    if m.trying_similar() { let _ = m.song.restart() } else { m.song.begin() }
+    if m.trying_similar() { let _ = m.song.restart() } else { m.song.begin_trial() }
     m.similar.trying = true
     let old = m.similar.sample
     m.similar.sample = sample
+    m.similar.on = m.chosen_similar()
     if !slot_sample(mut m, d, sample) {
         m.song.cancel()
         m.similar.trying = false
         m.similar.sample = 0
+        m.similar.on = .None
+        m.similar.keep = false
+        m.choose_played()
         m.notice = "This sound does not fit into the project."
         m.drop_similar(sample, m.similar.had.clone())
     }
     if old != sample { m.drop_similar(old, m.similar.had.clone()) }
     m.list_files()
     if m.similar.keep { m.use_similar() }
+}
+
+// A sound that could not be had is not the chosen one: "Keep it" is for the one that the pad plays, and the other can be tried again.
+priv fn Model.choose_played(mut m: Model) {
+    m.similar.at = .None
+    let .Some(on) = m.similar.on else { return }
+    for i in 0..m.similar.found.len() { if m.similar.found[i] == on { m.similar.at = .Some(i) } }
 }
 
 priv fn Model.use_similar(mut m: Model) {
@@ -329,7 +345,7 @@ priv fn Model.use_similar(mut m: Model) {
     }
     if m.similar_waits() { m.similar.keep = true; return }
     if !m.trying_similar() { return }
-    m.song.commit()
+    m.song.keep_trial()
     m.leave_similar()
     m.check_dock()
     m.sound_used(index)

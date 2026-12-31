@@ -2827,8 +2827,9 @@ alike_nearest(want: [f32], all: [f32], mut out: [f64]) -> u32                  p
 - Descriptions stay in the database `bloodline-alike-1`, a file by its path with size and date. It is described anew if those have changed,
   which is looked at once after its folder was read. Files of the companion app come whole, so what is kept for them stays.
   **Raise the number in the name of the database when `alike/` describes sounds differently.**
-- On a pad each choice is a wish with the goal `Similar`. Its recording goes on the pad in an open gesture that restarts for each, so "Keep it"
-  makes one undo step, and closing the panel cancels. `Model.saved` leaves out what is being tried.
+- On a pad each choice is a wish with the goal `Similar`. Its recording goes on the pad in a trial (`Session.begin_trial`) that restarts for each,
+  so "Keep it" makes one undo step, and closing the panel or moving something on a controller cancels. `Model.saved` leaves out what is
+  being tried. After a sound that could not be had, the one on the pad is the chosen one again.
 
 ### Kits from a folder
 
