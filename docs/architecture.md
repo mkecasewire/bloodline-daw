@@ -312,7 +312,7 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
 - Deleting takes: `take_cut` says which parts of the recording stay, `web/takes-worker.js` writes them one after the other through the clip tools, and
   `drop_takes` moves the clips there. The old recording stays while the history uses it. On tracks edited together `takes_together` names a clip of
   each recording. The worker makes one after the other, and `drop_takes_together` moves all clips after the last, as one undo step.
-- Saved files have version 136, and versions 1 to 135 still open. The number must rise with every new stored field, because
+- Saved files have version 137, and versions 1 to 136 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - Since version 131 a sample may have `covers`: the recording it was made from, where it begins in that one, and the places that are covered; see
   `session/covers.blood`. They belong to the audio, so undo leaves them alone and brings back the recording that has none. An original stays while a
@@ -739,7 +739,11 @@ its own with one strummed clip on Strings, and `web/grip-sound.js` plays it.
 - `LyricLine.chords` (since version 123, absent when empty) holds at most 64 chords, each with the letter it stands before, counted in
   characters, and a name of at most 24 bytes. They exist only where somebody dragged one on the sheet or opened ChordPro; any other line
   takes its chords from `Project.chords` when the sheet is made. Changing the words of a line keeps them, at most at its end.
-- `session/lyrics_files.blood` reads LRC, SubRip and text, of at most 1 MiB in UTF-8, and writes them. Tags in a file stay text.
+- `LyricLine.words` (since version 137, absent when empty) holds at most 256 `WordTime`s: the letter a word or syllable stands before and
+  the beats after its line begins, so words go wherever their line goes. Only a line with a beat has any. `LyricLine.sung` says how many
+  letters have begun at a beat. `order_lyrics` moves the lines with the parts of the song, also when it is fitted to a length.
+- `session/lyrics_files.blood` reads LRC, SubRip and text, of at most 1 MiB in UTF-8, and writes them. `<00:12.34>` in a timed line of LRC is
+  the time of a word; other tags in a file stay text. The app turns Shift-JIS into UTF-8 before.
 - `app/lyrics.blood` has the panel, the lane, the lines over a chosen recording and the large view. `check_lyrics` keeps the panel
   in step with undo and with playback. The words are drawn as text everywhere and never become markup.
 - `app/song_sheet.blood` makes the rows of the sheet with words and chords, moves chords to another key or a capo, and writes and reads
@@ -1319,6 +1323,22 @@ seconds, the recorder makes new ones rather than lose sound.
 A plan leaves out the clips of tracks that are recorded, so Main does not hold the track that records it. A take after `212`
 sends no transport command: it runs while the song is at rest or playing, and goes to the start marker.
 
+### Waiting for sound
+
+`app/wait_sound.blood` has the window **Wait for sound…** and the menu of the Record button. Request `450` names the level that the input
+must reach (linear, also while it waits), `451` says that the next `9` waits for it and after how many seconds of quiet a piece ends,
+0 for never. `web/recorder-worklet.js` keeps the last four seconds in a ring. Eight loud hundredths of a second within one second are a
+beginning, so a click is none; the take starts half a second before the first of them, but never before the last one ended.
+`web/wait-sound.js` begins the next take as soon as one ends, before that is stored, and the ring covers the time between.
+
+The app stays in one take all the while. `app_wait_piece` places a piece as `end_takes` does and begins again at the next bar line, or in
+the same place if the pieces are to be takes;
+`app_take` places the last one, or none, and ends it. If the pieces are to be takes, `452` follows: the page puts the samples of
+`app_wait_pieces` one after the other, all as long as the longest, and `app_wait_stack` puts that in the place of their clips.
+
+For a crash all pieces are kept under one entry of `rescue` with `waits`. `rescue.end(frame)` lets go of those that the song was saved
+with, so what is left begins with the first one that was not.
+
 ### Recording notes
 
 `web/live-take.js` takes each note of `onNote` during a take, subtracts when the player heard the song's first beat (`frame`
@@ -1475,7 +1495,7 @@ one, and its level; then 121 levels from 20 Hz to 20 kHz, twelve to an octave an
 right, the oldest first, over about a thirtieth of a second. The sound comes from two outlets behind the sixteen of `bl_outlet`,
 so the metronome is not in it. The app (`app/meter_view.blood`) sends 232 when the sources change, with 1 to measure from
 nothing, and the page reads `app_view_sources`. Request 233 says how the person listens, by the place in `EARS`: `web/ears.js`
-and `web/speakers.js`, which has the filters, room and gain of each place from phone to one ear, change only what the worklet gives to the speakers, after the outlets were read, so no export, recording or plan knows of it.
+and `web/speakers.js`, which has the filters, room, bending of loud sound and gain of each place from phone to club, change only what the worklet gives to the speakers, after the outlets were read, so no export, recording or plan knows of it.
 `web/room.js` comes right after it and evens out the room below 500 Hz, with at most six bands for each speaker that only turn
 down. `web/room-check.js` measures the room with a tone that goes straight to the speakers, past the engine. Request 378 opens
 that panel with 0 and switches with 1 for off and 2 for on. `app_room` tells the app.
@@ -1803,6 +1823,10 @@ app_input_levels(h, levels: [f32])               the peak of each channel since 
 app_input_routes(h, mut out: [u32]) -> u32       four words for each armed audio track: id, first channel from 1, channels (1 or 2), 0; or for sound of the song id, 0, the id of its source (0 for Main), 1 if after its level; words needed
 app_input_delay(h, trip_s: f64, late_s: f64, measured: bool) -> bool     how late you hear yourself: from playing a sound to having it recorded, and what effects add
 app_take(h, ids: [u32], offset_s: f64, pass_s: f64, takes: u32, take: u32) -> bool    ends a take, with a sample for each of `app_input_routes`; none when nothing was recorded; `takes` rounds of `pass_s`, of which `take` (from 0) plays
+app_wait_heard(h, on: bool) -> bool              while the app waits for sound: a piece begins or ends
+app_wait_piece(h, ids: [u32]) -> bool            places a piece, with a sample for each of `app_input_routes`, and goes on waiting; false if not every one has a place
+app_wait_pieces(h, mut out: [u32]) -> u32        how many tracks the pieces have, then the samples of each piece; words needed, 0 with fewer than two pieces
+app_wait_stack(h, ids: [u32], pass_s: f64) -> bool    puts a sample for each track, with all pieces as rounds of `pass_s`, in the place of their clips
 app_rescue(h, ids: [u32], at_s: f64, offset_s: f64, pass_s: f64, takes: u32, take: u32, idea: u32) -> bool    the same for recordings that were cut off, each on a new track from second `at_s` of the song; the track `idea` goes if it is still as it was made
 app_idea_track(h) -> u32    the track that an idea is being recorded on, or 0
 app_rescue_notes(h, track: u32, at_s: f64, whole_s: f64, until_s: f64, events: [f64]) -> bool    the notes of a take that was cut off, which went round from until_s back to at_s, 0 without a loop; four numbers an event: 0 key up, 1 key down, 2 wheels, 3 pressure, then the second of the take and pitch (128 more for a hit that a held key repeated) and velocity, bend and modulation, or pressure and 0
@@ -1920,11 +1944,11 @@ app_file_ready(h)                                the host has a project file; as
 app_file_saved(h, revision: u64)                 a project file holds the project as it was at this `app_revision`
 app_export_formats(h, mask: u32)                 compressed formats the browser can write: bit 0 Opus, bit 1 AAC
 app_export_load(h, json: [u8]) -> bool           restores remembered export dialog choices; false leaves them untouched
-app_listening_info(h, mut out: [u8]) -> u32      request 258, the title, top-level groups, named parts and seconds as JSON
+app_listening_info(h, mut out: [u8]) -> u32      request 258, the title, top-level groups, named parts, seconds and timed lyrics as JSON
 app_credits(h, mut out: [u8]) -> u32             title, credits, tracks that play and recordings in use as JSON; bytes needed
 app_credits_set(h, json: [u8]) -> bool           replaces the credits, one undo step
 app_credits_leave(h) -> bool                     takes them out of a song for others unless they may stay; true if there were any
-app_song_video(h, mut out: [u8]) -> u32          request 350, name, artist, length, start marker and timed lyrics for a video to post, as JSON
+app_song_video(h, mut out: [u8]) -> u32          request 350, name, artist, length, start marker and timed lyrics, with the times of their words, for a video to post, as JSON
 app_fit_name(h, mut out: [u8]) -> u32            request 308, the name of the variant for a song of another length; 0 bytes if nobody asked
 app_fit_length(h, go: bool) -> bool              the long song is kept, so the open one takes its new length; with false it stays
 app_listening_jump(h, seconds: f64) -> bool       moves the start marker to a note from a listener, refused while recording
@@ -2035,7 +2059,7 @@ Recording effects: `8` close the device (0) or open it (1), `9` record from arg
 seconds, `85` use the input at this place in the list, `86` beats of the next count-in (sent before `9`), `87` measure the
 delay from playing a sound to recording it, `190` hear the inputs of `app_input_routes` through their tracks (1) or not (0, as at first and after
 `8`), `191` leave out the effects whose delay is felt (1) or not (0), `193` play the note held in the editor (key × 128 + velocity from 1 to 127) or end it (−1), `331` strum the grip of `app_grip_plan`, `245` play a chord (the first key, plus 128 times the second, plus 128² times the third and so on), `236` play the notes of `app_sound_phrase` from their beginning (1) or stop them (0), `237` keep what `app_sound_marks` writes, `385` keep the best results of the ear games, all in one number, `206` remember that the news were seen and open the guide at them (1) or not (0), `220` store what `app_stand_ins` (0) or `app_plugin_tags` (1) writes, `211` get ready what armed tracks record of the song, as `app_input_routes` tells, `212` the take of
-the next `9` leaves the song alone and begins with its first sound. `2` also ends a recording.
+the next `9` leaves the song alone and begins with its first sound. `2` also ends a recording. `450` to `452`: see “Waiting for sound”.
 
 Effect `154` launches cells: the host takes all requests with `app_launch`, passes them to the engine and answers each with
 `app_launched`. 155 to 157 are kept for the launcher.
@@ -2194,6 +2218,12 @@ is made once when the search opens; Enter on one tries and keeps it as that pane
 - `Model.say` announces a change. Nothing is said while the song plays, unless the person switched that on. A notice in the
   status bar is announced by itself.
 - Set `m.access.focus` to move the focus after a change. A control must keep its id while it has the focus.
+- A switch is named after what it switches, and its state is a state: `on_off_with` for a button with On or Off,
+  `setting_switch_name` ("Compressor, auto gain") and `device_switch` for effects. Tests find them with `switch_of`.
+- `step_app` (`app/focus_return.blood`) gives the focus back after Escape or a button named "Close…", "Cancel" or "Done": to the
+  control that opened the panel, or to the one that lay closest to it. A panel needs nothing for that. Where a message moves
+  the focus itself, that counts.
+- A panel that stays open beside others uses `close_button`, whose name says what it closes.
 - Commands with `reach: .Line` are the keys of automation lanes and level lines (`app/line_keys.blood`, `range_commands`). They
   work only there, so they may be the same as others. `Model.on_lane_key` announces what a key did in a lane and joins moves in a
   row into one undo step; `on_level_line` does both for the level line, whose element is drawn by `draw_level_keys`.
@@ -4083,9 +4113,11 @@ keeping go the same way. The page has no recordings to hold for it (`offered` in
   drawn together, and slides under clips that follow the tempo become steps with every beat within 5 ms.
 - The drum machine has the keys 36 to 51. The second kick, crash and ride of General MIDI go to the first ones; other drums
   keep their note but are silent.
-- `midi/words.blood` finds the words, in lyric events or in text events that are marked as words, and `word_lines` joins the syllables of one
-  track to lines. `Song.lyrics` has the syllables, which are Latin-1 (with the letters of Windows) unless all of them are UTF-8. `app/midi_words.blood`
-  makes them the lyrics of the song, asks first if it has some, and exports lines that have a time as one lyric event each.
+- `midi/words.blood` finds the words, in lyric events or in text events that are marked as words, and `Song.word_lines` joins the syllables to
+  lines with a time for each syllable. `Song.lyrics` has the syllables of one singer, and `Song.singers` those of everyone if several tracks have
+  different words. A track is UTF-8 if all its bytes together are, else Shift-JIS (`midi/shift_jis.blood`) if they fit and have kana, else
+  Latin-1 with the letters of Windows. `app/midi_words.blood` makes the lines the lyrics of the song, asks first if it has some, and exports
+  those that have a time, with one lyric event for each word that has one.
 - An export holds the notes as they are heard: cut at the end of their clip and without muted notes. Drum machines use
   channel 10 and the other tracks share the remaining 15.
 - `app/midi_fingers.blood` reads and writes MPE: a source track that begins with the announcement of a zone (registered parameter 6) and has
@@ -4128,6 +4160,9 @@ sentence, how to try it, and a button `[Name of the command](app)` where the sea
 sentences with those in the setting `news`, which holds what was there when the person last read or closed the line. On a first visit all of them are
 stored and nothing is told. `app/news.blood` shows the line in the status bar.
 
+The page itself marks the entries that are not in the setting `newsRead`, compared in the same way. That one holds what was there when the
+person last reached the end of the page or pressed **Mark all as seen**; it begins as a copy of `news`, or with everything.
+
 ### What a control does
 
 Every setting of a device has a sentence or two in `catalog/explain.blood`; a test names those that lack one. The texts of the
@@ -4152,7 +4187,12 @@ other. The clip, note and song map colours are mixed from the track colour, so `
 
 - A new colour goes in `app/theme.blood` with a light value nothing else has, and gets a row in `SHADES`, and in `INKS` if
   text in it needs another one. `web/appearance.test.mjs` fails for a colour anywhere else in `app/`, or without a row.
+- `ON` and `RED` are grounds for white text and too dark for a mark on black. Bars, lines and marks use `LINK` and `SIGNAL`, a
+  chosen row has an edge (`chosen_edge`), a chosen stretch a line at each end (`picked_span`), and a held key `KEY_DOWN` where it
+  may be black. Text on these is `ON_LINK`. `app/themes_tests.blood` calculates the contrast in all themes.
 - `web/style.css` holds the few colours the page needs as variables, for each theme. The same test compares them.
+  So do `player/style.css`, which follows the choice made in the app, and the page of `web/listening-page.js`, which follows the
+  computer of whoever listens.
 - A colour that is in no table, such as one halfway through a fade, has its lightness turned around.
 
 `web/appearance.js` keeps the choice, follows the computer's theme if that is chosen, and sets `data-theme` and `--size` on

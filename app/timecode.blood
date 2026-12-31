@@ -149,7 +149,7 @@ pub fn draw_timecode(mut v: ui.View<Msg>, t: Timecode, x: f64, y: f64) {
         } }
     } }
     placed(mut v, "sync-start", x + 110.0, y + 60.0) { mut v =>
-        let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(if t.wrong { RED } else { RULE })), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
+        let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(if t.wrong { SIGNAL } else { RULE })), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
         let spec = ui.FieldSpec { w: px(104.0), h: px(24.0), style, font: .Some(ui.Font.sized(12.0, ui.FACE_MONO)) }
         v.text_field("time", "Timecode at the start of the song", t.field, spec, |move change| timecode_msg(.Type { change }))
         v.on_key(.Enter, ui.Mods {}, timecode_msg(.Tidy))

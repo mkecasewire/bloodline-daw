@@ -276,7 +276,7 @@ pub fn draw_take_panel(mut v: ui.View<Msg>, m: Model) {
                         button(mut v, "best", "Use the best", .On, 88.0, 24.0, false, ask_take(.Best))
                         v.describe(0, "Plays the good places and leaves out the bad ones, with cuts at pauses")
                     }
-                    button(mut v, "close", "Close", .Plain, 50.0, 24.0, false, ask_take(.Panel))
+                    close_button(mut v, "the takes", "Close", 50.0, 24.0, ask_take(.Panel))
                 }
                 if clip is .Some(c) { take_rows(mut v, m, c) }
                 else { whole_line(mut v, "none", "Select a clip with several takes. Record with the loop on to make some.", 11.0, 0, TEXT) }

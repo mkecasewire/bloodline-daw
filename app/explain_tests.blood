@@ -40,7 +40,7 @@ test "resting on a setting explains it, and one click ends that" {
     // The bar has its height already, so nothing moves under the pointer.
     assert r.controls("Threshold")[0] == before
     // Switches and choices have no slider that the pointer takes hold of.
-    let on = r.controls("Off")[0]
+    let on = r.controls(switch_of(catalog.COMPRESSOR, .Some(catalog.COMP_KEY_LISTEN.to_u32())))[0]
     r.move_to(0, on.0 + 5.0, on.1 + 5.0)
     assert shown_text(r) == (catalog.explain(catalog.COMPRESSOR, catalog.COMP_KEY_LISTEN.to_u32()) ?? "")
     // Messages come first.
@@ -94,7 +94,7 @@ test "knobs, buttons and columns on the panels of instruments are explained" {
 
 test "a switch keeps its menu for the right button while it is explained" {
     let r = taught(1440.0, 900.0)
-    let (x, y, w, h) = r.controls("Off")[0]
+    let (x, y, w, h) = r.controls(switch_of(catalog.COMPRESSOR, .Some(catalog.COMP_KEY_LISTEN.to_u32())))[0]
     r.move_to(0, x + w / 2.0, y + h / 2.0)
     r.click(RIGHT_BUTTON, x + w / 2.0, y + h / 2.0)
     assert r.m.menu is .Control { .. }

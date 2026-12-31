@@ -1,23 +1,28 @@
-// Six places to hear a mix, for the ears only: `web/ears.js` uses them on the audio thread, so `play` allocates nothing.
+// Eight places to hear a mix, for the ears only: `web/ears.js` uses them on the audio thread, so `play` allocates nothing.
 // Every value was chosen here by reasoning about size and place, not measured on a product. A filter is [shape, Hz, dB, Q].
 //
 // side  how much of the difference between left and right is left, 1 for all
 // room  how long the sound takes to fade by 60 dB, the size of the room in milliseconds, and how much of it is heard
+// warp  how much a small speaker bends loud sound: a full tone comes out 1 / (1 + warp) as high, with overtones that quiet sound does not get
 // gain  in dB, so that a mix is as loud as without it; web/speakers.test.mjs measures that
 
 export const SPEAKERS = [
   // A speaker the size of a fingernail moves no air below 350 Hz and rings around 1 kHz. Left and right are a hand apart.
-  { name: 'phone', side: 0.15, gain: 0.4, filters: [['low cut', 350, 0, 0.54], ['low cut', 350, 0, 1.31], ['bell', 1000, 4, 1.2], ['bell', 3500, 4, 1], ['high cut', 12000, 0, 0.71]] },
+  { name: 'phone', side: 0.15, gain: 0.7, warp: 0.5, filters: [['low cut', 350, 0, 0.54], ['low cut', 350, 0, 1.31], ['bell', 1000, 4, 1.2], ['bell', 3500, 4, 1], ['high cut', 12000, 0, 0.71]] },
   // Two flat speakers under the keys: a little lower, thin in the low middle, sharp on top.
-  { name: 'laptop', side: 0.5, gain: 1.2, filters: [['low cut', 180, 0, 0.54], ['low cut', 180, 0, 1.31], ['bell', 420, -3, 1], ['bell', 5000, 3, 1], ['high cut', 15000, 0, 0.71]] },
+  { name: 'laptop', side: 0.5, gain: 1.4, warp: 0.3, filters: [['low cut', 180, 0, 0.54], ['low cut', 180, 0, 1.31], ['bell', 420, -3, 1], ['bell', 5000, 3, 1], ['high cut', 15000, 0, 0.71]] },
   // One speaker in a wooden or plastic box that booms, between tiles and cupboards.
-  { name: 'kitchen radio', side: 0, gain: 2.1, room: [0.35, 11, 0.25], filters: [['low cut', 130, 0, 0.71], ['bell', 220, 4, 1.2], ['high cut', 7000, 0, 0.71]] },
+  { name: 'kitchen radio', side: 0, gain: 2.35, warp: 0.4, room: [0.35, 11, 0.25], filters: [['low cut', 130, 0, 0.71], ['bell', 220, 4, 1.2], ['high cut', 7000, 0, 0.71]] },
   // The closed cabin lifts the bass. Speakers by the feet lose treble on the seats, and glass answers at once.
   { name: 'car', side: 0.8, gain: 0.6, room: [0.09, 5, 0.3], filters: [['low shelf', 90, 7, 0.71], ['bell', 300, -3, 1], ['high shelf', 6000, -4, 0.71]] },
   // Far from the speakers most of what arrives comes from the walls: more bass, less treble, less left and right.
   { name: 'large room', side: 0.6, gain: -0.2, room: [1.3, 37, 0.45], filters: [['low shelf', 120, 3, 0.71], ['high shelf', 4000, -5, 0.71]] },
   // The whole mix in one earbud, as when two people share a pair.
   { name: 'one ear', side: 0, gain: 3.8, one: true, filters: [] },
+  // Small ones that do not seal the ear: the lowest bass leaks out, and the ear canal lifts what lies above 2 kHz.
+  { name: 'earphones', side: 1, gain: -1.8, filters: [['low cut', 35, 0, 0.71], ['low shelf', 110, -3, 0.71], ['bell', 3000, 4, 1], ['bell', 8000, 4, 1.5]] },
+  // Large speakers for the bass, turned up, under a hard ceiling. What is low comes out nearly mono.
+  { name: 'club', side: 0.4, gain: -0.2, room: [0.8, 23, 0.3], filters: [['low shelf', 80, 9, 0.8], ['bell', 350, -2, 1], ['high shelf', 8000, -3, 0.71]] },
 ]
 
 /** The five numbers of a second-order filter, from the formulas of the Audio EQ Cookbook. */
@@ -72,6 +77,7 @@ export function createSpeaker(place, rate) {
   // Walls take the treble first.
   const dull = 1 - Math.exp((-2 * Math.PI * 4000) / rate)
   const gain = 10 ** (place.gain / 20)
+  const warp = place.warp ?? 0
   const recover = 1 - Math.exp(-1 / (0.2 * rate))
   const ahead = Math.round(AHEAD * rate)
   const waiting = [new Float64Array(ahead), new Float64Array(ahead)]
@@ -107,6 +113,10 @@ export function createSpeaker(place, rate) {
       const apart = ((l - r) / 2) * place.side
       l = filtered(middle + apart, 0)
       r = place.side ? filtered(middle - apart, 1) : l
+      if (warp) {
+        l /= 1 + warp * Math.abs(l)
+        r /= 1 + warp * Math.abs(r)
+      }
       if (wet) {
         let all = 0
         for (let i = 0; i < 4; i++) {

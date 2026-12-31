@@ -120,7 +120,7 @@ What comes along:
 - VST3 plugins with their settings and automation, if you have the plugins. ReaEQ, ReaComp and the JS effect
   **delay/delay** become our closest effects.
 
-What stays behind is in the list before you import, and later under **What the import changed…** in the project menu.
+What stays behind is in the list before you import, and later under **Project › What the import changed…** in the project menu.
 The main things are effects and envelopes of single items, stretch markers, automation items, the settings of VST2
 plugins, and REAPER’s other effects such as ReaDelay. Only the chosen take and the lanes that
 play come in. Render those parts to audio in REAPER first if you need their exact sound.
@@ -174,7 +174,7 @@ Recordings with three to eight channels are mixed to stereo. Click **Use single 
 instead.
 
 An AAF file has no tempo, so the song gets 120 beats a minute, and clips lie where they were in time. The song begins at 0:
-the time of day stays in **What the import changed…** in the project menu.
+the time of day stays in **Project › What the import changed…** in the project menu.
 
 Not read: pictures, plugin effects, sends, clips that play at another speed, and audio in MXF files.
 The curves of fades are not kept, and recordings with more than eight channels are mixed to stereo. Single channels
@@ -221,7 +221,7 @@ their places, their hidden ends, their stretch and pitch, and their volume envel
 named parts of the song. A stereo track whose two channels were cut in different places becomes two tracks, left and right.
 
 Live effects, the time track, MIDI tracks and the ends of labels that mark a range do not come along. Render the effects in Audacity
-first if you need them. Audio that is missing stays silent, and **What the import changed…** in the project menu says how much.
+first if you need them. Audio that is missing stays silent, and **Project › What the import changed…** in the project menu says how much.
 
 The project file itself can be very large, because only the audio in use is read, piece by piece. That audio must fit in the
 memory of the browser.
