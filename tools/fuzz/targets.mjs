@@ -1045,6 +1045,7 @@ const CALLS = {
     app_settings_kept: ['h', 'channel'],
     app_live_keys: ['h', 'channel', 'time'],
     app_live_note: ['h', 'id', 'channel'],
+    app_live_pedal: ['h', 'time'],
     app_panel_keys: ['h', 'channel'],
     app_grip_plan: ['h', 'out64'],
     app_chord_pad: ['h', 'id', 'channel'],

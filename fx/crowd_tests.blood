@@ -1,0 +1,99 @@
+namespace fx
+
+/// Crowd with some settings, at full mix.
+priv fn crowd(settings: [(u32, f64)]) -> Device {
+    let d = device(CROWD, RATE, [(catalog.CROWD_MIX.to_u64(), 100.0)])
+    for s in settings { assert d.set(s.0, s.1) }
+    d
+}
+
+test "the loudness of a crowd stays within 2 dB over the number of people" {
+    // Something like a voice: a sound of many tones that wavers and sings a melody, and breath.
+    let voice = noise(144_000, 0.02, 3)
+    let phase: f64 = 0.0
+    for i in 0..voice.len() {
+        let t = i.to_f64() / 48_000.0
+        phase += 170.0 * std.f64.exp2([0.0f64, 4.0, 7.0, 2.0, 5.0, 9.0, 11.0, 12.0][i / 6_000 % 8] / 12.0) * (1.0 + 0.01 * std.f64.sin(TAU_F64 * 5.3 * t)) / 48_000.0
+        for k in 1..12u64 { voice[i] += (0.2 / k.to_f64() * std.f64.sin(TAU_F64 * phase * k.to_f64())).to_f32() }
+    }
+    for input in [voice, noise(144_000, 0.4, 8)] {
+        for together in [0.0f64, 100.0] {
+            let (low, high) = (1.0e9f64, -1.0e9f64)
+            for people in [4.0f64, 7.0, 12.0, 20.0, 32.0] {
+                let d = crowd([(catalog.CROWD_PEOPLE, people), (catalog.CROWD_TOGETHER, together)])
+                let (l, r) = both(mut d, input)
+                let change = db(std.f64.sqrt((power(l[48_000..]) + power(r[48_000..])) / (2.0 * power(input[48_000..]))))
+                low = std.f64.min(low, change)
+                high = std.f64.max(high, change)
+            }
+            assert high - low < 2.0 && low > -5.0 && high < 3.0
+        }
+    }
+}
+
+test "one clap becomes many, later and wider the looser they are" {
+    let clap = silence(48_000)
+    let burst = noise(480, 0.8, 5)
+    for i in 0..480 { clap[i] = burst[i] * (1.0 - i.to_f32() / 480.0) }
+    let ends: Vec<u64> = []
+    for together in [100.0f64, 0.0] {
+        let d = crowd([(catalog.CROWD_PEOPLE, 32.0), (catalog.CROWD_TOGETHER, together), (catalog.CROWD_ALIVE, 0.0)])
+        let (l, r) = both(mut d, clap)
+        assert l != r
+        // The frame by which nine tenths of the sound have come.
+        let (all, so_far, end) = (power(l), 0.0f64, 0u64)
+        for x in l { so_far += (x * x).to_f64(); if so_far < 0.9 * all { end += 1 } }
+        ends.push(end)
+        assert peak(l[40_000..]) < 1.0e-6
+    }
+    assert ends[0] < 2_400 && ends[1] > 4_800
+}
+
+test "men sound darker and women brighter, at the same note" {
+    // Every tone of 150 Hz, with one peak around 1500 Hz.
+    let input = silence(96_000)
+    for k in 1..40u64 {
+        let hz = 150.0 * k.to_f64()
+        let far = std.f64.ln(hz / 1500.0) * 3.0
+        let tone = sine(96_000, hz, 0.1 * std.f64.exp(-far * far), 48_000.0)
+        for i in 0..input.len() { input[i] += tone[i] }
+    }
+    let balance: Vec<f64> = []
+    for who in 0..2u64 {
+        let d = crowd([(catalog.CROWD_WHO, who.to_f64()), (catalog.CROWD_ALIVE, 0.0), (catalog.CROWD_FAR, 1.0)])
+        let (l, _) = both(mut d, input)
+        let at: Vec<f64> = [spectrum_at(l[48_000..], hz, 48_000.0) for hz in [1050.0f64, 1200.0, 1500.0, 1575.0, 1950.0, 2100.0]]
+        balance.push(db((at[4] + at[5]) / (at[0] + at[1])))
+        // The tones stay where they are.
+        assert at[2] > 20.0 * at[3]
+    }
+    assert balance[1] > balance[0] + 4.0
+}
+
+test "a crowd is in the same state at the same place of the song" {
+    let input = noise(24_000, 0.5, 9)
+    let first: Vec<f32> = []
+    for block in [1000u64, 125, 1] {
+        let d = crowd([(catalog.CROWD_TOGETHER, 20.0), (catalog.CROWD_ALIVE, 100.0)])
+        // What went before does not count.
+        if block == 125 { let _ = both(mut d, input); d.reset() }
+        let (l, r) = (input.clone(), input.clone())
+        for at in 0..24_000 / block {
+            d.process_at(mut l[at * block..(at + 1) * block], mut r[at * block..(at + 1) * block], 7.3 + (at * block).to_f64() / 24_000.0, 120.0)
+        }
+        if block == 1000 { first = l.clone() }
+        assert l == first
+    }
+}
+
+test "ten seconds of noise at full level stay finite with every setting of Crowd at its ends" {
+    let all = params(CROWD)
+    for bits in 0..16u64 {
+        let d = crowd([])
+        for i in 0..all.len() { assert d.set(i.to_u32(), if (bits >> (i % 4)) & 1 == 1 { all[i].max } else { all[i].min }) }
+        assert d.set(catalog.CROWD_MIX, 100.0)
+        let (l, r) = (noise(480_000, 1.0, bits), noise(480_000, 1.0, bits + 50))
+        play(mut d, mut l, mut r, 512)
+        assert std.num.max(peak(l), peak(r)) < 12.0
+    }
+}

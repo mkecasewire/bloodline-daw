@@ -126,8 +126,15 @@ and [Drums](drums.md) about the drum machine, the drum synth and the acoustic dr
   Drag a knob up or down, or turn the wheel over it. Hold Shift for fine changes, double-click to
   reset, and click the number to type one. Under **Ring**, drag the squares in the picture.
   **Voices** and **Winds and brass** have the same knobs.
+- **String section** plays violins, violas, cellos and basses together, by calculation. **Playing** chooses long, short, plucked or
+  trembling notes. With **Chosen by** the four lowest keys from C0 up do it while you play, or your touch: soft notes are plucked and
+  the hardest are short.
+  Push the modulation wheel to bow harder, which is louder and brighter. Let notes overlap to bind them, and turn on **One line** for a
+  melody. **Players** goes from one to sixteen, and **Divide** shares a chord out among the groups, so that it does not get louder with each
+  note. Try **Slow curtain**, **Plucked together** and **Cello song**.
 - **Kick maker** draws a kick from two curves and a click. See [Drums](drums.md).
 - **Accordion** plays free reeds, including harmonica and melodica.
+- **Pipe organ** is a church organ with twelve stops, onset chiff, wind sag, a tremulant and a swell box.
 - **Bloodsynth** holds 90 calculated instruments in one, from a grand piano to pads.
 - **Drip Synth** has 377 small sounds in seven groups, with chords and an arpeggiator.
 - **Six operators** makes sounds from six sine waves that change each other, and opens `.syx` files.
@@ -147,6 +154,11 @@ and [Drums](drums.md) about the drum machine, the drum synth and the acoustic dr
   them fade naturally.
 - **Voices** sings, from a quiet choir to a talking robot.
 - **Bass line** plays one note at a time through a steep filter, for acid house and other sliding basses.
+- **Bass guitar** models four or five strings played with **Fingers**, **Pick**, **Slap**, **Pop**, **Auto slap** or
+  **Key switches**. Move **Pickup** and **Tone**, pick **Flatwound** or **Roundwound** strings, adjust **Age** and **Palm mute**,
+  and choose **Hammer-on** or **Slide** when notes overlap on the same string. **Suggested frets** shows
+  one way to play the notes you hear, starting near the fifth fret. The player follows your previous notes
+  and may choose a different string. In **Key switches**, MIDI notes 12 to 15 choose fingers, pick, slap and pop.
 - **Transitions** fills a note with a sweep or drum roll.
 
 ## Try the sound with the keys below
