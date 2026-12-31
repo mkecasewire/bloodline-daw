@@ -162,10 +162,8 @@ priv fn draw_roll_tools(mut v: ui.View<Msg>, r: Roll) {
         if fit >= 4 { button(mut v, "quantise", if r.takes_all() { "Quantise all" } else { "Quantise" }, .Plain, quantise_w(r), 23.0, false, ask(.Quantise)) }
         if fit >= 5 { value_button(mut v, "hear", "Hear notes while writing", "Hear", if r.hear { .On } else { .Plain }, 48.0, 23.0, ui.Font.aligned(11.0, 0, .Center), ask(.ToggleHear)) }
         if fit >= 6 {
-            value_button(mut v, "out", "Zoom \u{2212}", "\u{2212}", .Plain, 22.0, 23.0, ui.Font.aligned(13.0, 0, .Center), ask(.Zoom { closer: false }))
-            tell_whole(mut v, r)
-            value_button(mut v, "in", "Zoom +", "+", .Plain, 22.0, 23.0, ui.Font.aligned(13.0, 0, .Center), ask(.Zoom { closer: true }))
-            tell_whole(mut v, r)
+            value_button_with(mut v, "out", "Zoom \u{2212}", "\u{2212}", .Plain, 22.0, 23.0, ui.Font.aligned(13.0, 0, .Center), ask(.Zoom { closer: false })) { mut v => tell_whole(mut v, r) }
+            value_button_with(mut v, "in", "Zoom +", "+", .Plain, 22.0, 23.0, ui.Font.aligned(13.0, 0, .Center), ask(.Zoom { closer: true })) { mut v => tell_whole(mut v, r) }
         }
         if fit >= 7 { draw_parts_tools(mut v, r, r.parts_on) }
         if fit >= 8 { draw_change_button(mut v, r) } else {

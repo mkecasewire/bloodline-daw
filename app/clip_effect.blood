@@ -347,13 +347,9 @@ priv fn clip_setting(mut v: ui.View<Msg>, e: ClipEffect, i: u64, p: catalog.Para
             v.row("choice", ui.Box { w: px(w), h: px(24.0), justify: .End }) { mut v => group(mut v, "box") { mut v =>
                 if p.max == 1.0 {
                     let on = value != 0.0
-                    value_button(mut v, "press", p.name, if on { "On" } else { "Off" }, if on { .On } else { .Plain }, 44.0, 22.0, ui.Font.aligned(11.0, 0, .Center), Msg.ClipEffect { msg: .Set { index, value: if on { 0.0 } else { 1.0 } } })
-                    v.describe(0, about)
-                    v.on_input(|move x| { point_at(e, index, waits, x) })
+                    value_button_with(mut v, "press", p.name, if on { "On" } else { "Off" }, if on { .On } else { .Plain }, 44.0, 22.0, ui.Font.aligned(11.0, 0, .Center), Msg.ClipEffect { msg: .Set { index, value: if on { 0.0 } else { 1.0 } } }) { mut v => tell_why(mut v, e, index, about) }
                 } else {
-                    value_button(mut v, "press", p.name, choice_text(e.kind, index, value), .Field, 88.0, 22.0, ui.Font.aligned(11.0, 0, .Center), Msg.ClipEffect { msg: .Show { list: .Choices { index } } })
-                    v.describe(0, about)
-                    v.on_input(|move x| { point_at(e, index, waits, x) })
+                    value_button_with(mut v, "press", p.name, choice_text(e.kind, index, value), .Field, 88.0, 22.0, ui.Font.aligned(11.0, 0, .Center), Msg.ClipEffect { msg: .Show { list: .Choices { index } } }) { mut v => tell_why(mut v, e, index, about) }
                 }
             } }
             return
@@ -396,6 +392,13 @@ priv fn clip_setting(mut v: ui.View<Msg>, e: ClipEffect, i: u64, p: catalog.Para
             v.on_key(.Escape, ui.Mods {}, Msg.Escape)
         }
     }
+}
+
+// The same for the button of a choice, just drawn.
+priv fn tell_why(mut v: ui.View<Msg>, e: ClipEffect, index: u32, about: str) {
+    if about.is_empty() { return }
+    v.describe(0, about)
+    v.on_input(|move x| { point_at(e, index, true, x) })
 }
 
 // Tells the panel which pale setting the pointer or the keyboard is on.
