@@ -14,6 +14,9 @@ pub fn Model.drum_names(m: Model, x: session.Device) -> (i32, Vec<str>) {
         if sound / 10 != BLOODSYNTH_DRUMS { return (0, []) }
         return (catalog.BLOODSYNTH_SOUNDS[sound].key.to_i32(), [catalog.BLOODSYNTH_SOUNDS[sound].name.clone()])
     }
+    if x.kind == catalog.DRIP && catalog.is_drip_kit(x.params[catalog.DRIP_SOUND.to_u64()]) {
+        return (catalog.DRIP_DRUM_FIRST.to_i32(), [n.clone() for n in catalog.DRIP_DRUMS])
+    }
     let names: Vec<str> = if x.kind == catalog.SAMPLED { m.kit_names(x).1 } else { [] }
     if names.is_empty() && typed_drums(x) {
         names = Vec.filled(PITCHES.to_u64(), "")

@@ -47,14 +47,14 @@ test "a double that is kept has the new sound, in one undo step, and the lead an
 test "the host hears what to compare, and any clip can lead" {
     let (r, lead, double) = timing_rig()
     let text = words_request(r.m)
-    assert text.contains("{\"lead\":{\"clip\":$lead,\"times\":[4.0,0.0,") && text.contains("\"doubles\":[{\"clip\":$double,\"times\":[4.25,0.0,")
+    assert text.contains("{\"lead\":[{\"clip\":$lead,\"times\":[4.0,0.0,") && text.contains("\"doubles\":[{\"clip\":$double,\"times\":[4.25,0.0,")
     // The clip before it on the track ends at beat 8, a quarter of a second earlier.
     assert text.contains("\"before\":0.2,\"after\":0.2,") && text.contains("\"limit\":0.2,\"amount\":0.8")
     press_on(mut r, "Move at most up", 0)
     press_on(mut r, "How close up", 0)
     assert words_request(r.m).contains("\"before\":0.25,\"after\":0.3,") && words_request(r.m).contains("\"limit\":0.3,\"amount\":0.9")
     press_on(mut r, "Lead up", 0)
-    assert words_request(r.m).contains("{\"lead\":{\"clip\":$double,")
+    assert words_request(r.m).contains("{\"lead\":[{\"clip\":$double,")
 }
 
 test "lead and double play alone, before and after, and leave nothing behind" {
@@ -169,4 +169,40 @@ test "one piece of a split linked double becomes independent, and the other copi
     for id in [right, copy, other] { assert r.m.song.clip(id) is .Some(c) && c.sample != made && r.m.has_link([id]) }
     r.key(CTRL, 122.0)
     assert r.m.song.save() == before
+}
+
+test "a lead that is cut into clips leads as a whole, and the doubles need another track" {
+    let (r, lead, double) = timing_rig()
+    r.key(0, 27.0)
+    let _ = asked(mut r)
+    let right = r.m.song.split(lead, 9.0) ?? 0
+    r.m.picked = [right, lead]
+    r.m.on_words(.Open)
+    assert r.m.menu is .None && r.m.notice == "The doubles must lie on another track than the lead."
+    r.m.picked = [right, double, lead]
+    r.m.on_words(.Open)
+    let text = words_request(r.m)
+    assert text.contains("{\"lead\":[{\"clip\":$lead,") && text.contains("},{\"clip\":$right,") && text.contains("\"doubles\":[{\"clip\":$double,")
+    let made = timing_made(mut r)
+    r.press_button("Apply")
+    assert r.m.notice == "1 double sings in time with the lead." && r.m.song.clip(double) is .Some(c) && c.sample == made
+}
+
+test "the points of a level line move with the words of the double" {
+    let (r, _, double) = timing_rig()
+    r.key(0, 27.0)
+    let line = [session.LevelPoint { at: 0.4, level: 1.0 }, session.LevelPoint { at: 0.5, level: 0.25, bend: 0.5 }, session.LevelPoint { at: 0.9, level: 1.0 }]
+    assert r.m.song.set_level_line(double, line)
+    r.m.on_words(.Open)
+    assert words_request(r.m).contains("\"points\":[0.4,0.5,0.9],")
+    // The first two come together: they stay in order, a millisecond apart.
+    assert !take_words_found(mut r.m, 0, [0.1, 0.05, 0.12]) && take_words_found(mut r.m, 0, [0.1, 0.05, 0.12, 0.62, 0.62, 1.1, 0.7, 1.0])
+    let made = sample(mut r.m, "Double, in time", 1.65)
+    assert take_words(mut r.m, 1.0, [made])
+    r.redraw()
+    r.press_button("Apply")
+    let .Some(c) = r.m.song.clip(double) else { return assert false }
+    let wanted = [(0.62f64, 1.0f64, 0.0f64), (0.621, 0.25, 0.5), (1.1, 1.0, 0.0)]
+    assert c.sample == made && c.line.len() == 3
+    for i in 0..3u64 { assert (c.line[i].at - wanted[i].0).abs() < 0.000001 && c.line[i].level == wanted[i].1 && c.line[i].bend == wanted[i].2 }
 }
