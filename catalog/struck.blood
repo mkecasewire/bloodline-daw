@@ -74,12 +74,12 @@ pub struct StruckPreset {
 pub const STRUCK_PRESETS: [StruckPreset; 16] = [
     //                                          sh, hard, pos, mat, ring, h_d, bow, dmp, rel,  res, trm, rate, shB, mrph, size, lvl
     StruckPreset { name: "Warm marimba",      values: [0.0, 30.0, 22.0, 10.0,  1.4, 75.0,  0.0, 1.0, 0.18, 70.0,  0.0, 4.0, 4.0,  0.0, 120.0, 85.0] }
-    StruckPreset { name: "Bright xylophone",  values: [0.0, 88.0, 20.0, 35.0, 0.65, 60.0,  0.0, 0.0, 0.12, 45.0,  0.0, 4.0, 4.0,  0.0,  75.0, 80.0] }
+    StruckPreset { name: "Bright xylophone",  values: [0.0, 88.0, 25.0, 35.0, 0.9, 60.0,  0.0, 0.0, 0.12, 45.0,  0.0, 4.0, 4.0,  0.0,  75.0, 80.0] }
     StruckPreset { name: "Vibraphone",        values: [0.0, 42.0, 24.0, 72.0,  4.5, 45.0,  0.0, 1.0, 0.28, 85.0, 65.0, 5.2, 4.0,  0.0, 105.0, 82.0] }
     StruckPreset { name: "Bowed vibraphone",  values: [0.0, 25.0, 30.0, 75.0,  6.5, 35.0, 78.0, 1.0, 0.65, 75.0, 35.0, 3.6, 5.0, 20.0, 100.0, 78.0] }
     StruckPreset { name: "Steel drum",        values: [1.0, 68.0, 28.0, 65.0,  2.2, 50.0,  0.0, 0.0, 0.30, 55.0,  0.0, 4.0, 2.0, 18.0,  95.0, 82.0] }
     StruckPreset { name: "Tubular chime",     values: [1.0, 76.0, 16.0, 88.0,  8.5, 30.0,  0.0, 0.0, 0.80, 60.0,  0.0, 3.0, 4.0, 15.0, 140.0, 76.0] }
-    StruckPreset { name: "Hollow bamboo",     values: [1.0, 55.0, 34.0,  8.0,  0.9, 80.0,  0.0, 1.0, 0.15, 68.0,  0.0, 4.0, 0.0, 25.0,  85.0, 84.0] }
+    StruckPreset { name: "Hollow bamboo",     values: [1.0, 40.0, 34.0,  8.0,  1.0, 80.0,  0.0, 1.0, 0.15, 68.0,  0.0, 4.0, 0.0, 25.0,  85.0, 84.0] }
     StruckPreset { name: "Thunder plate",     values: [2.0, 72.0, 38.0, 70.0, 11.0, 28.0,  0.0, 0.0, 1.20, 40.0,  0.0, 2.5, 3.0, 20.0, 220.0, 74.0] }
     StruckPreset { name: "Shimmering plate",  values: [2.0, 32.0, 25.0, 90.0,  7.0, 25.0, 55.0, 1.0, 0.85, 50.0, 25.0, 2.8, 5.0, 30.0, 125.0, 76.0] }
     StruckPreset { name: "Singing bowl",      values: [3.0, 24.0, 18.0, 80.0, 12.0, 20.0, 62.0, 1.0, 1.40, 45.0, 18.0, 2.2, 4.0, 15.0, 135.0, 78.0] }

@@ -1,0 +1,204 @@
+/// The undo and redo steps as JSON, for the host to keep beside the saved song and to give back when it opens that song again.
+/// They mean something only for exactly that song. The host makes sure of it, and everything in them is checked here as well:
+/// whatever they hold, the song stays as it is.
+namespace session
+
+/// Most steps kept for the next time.
+pub const MAX_KEPT_STEPS: u64 = 50
+/// Most bytes of kept steps, with the notes and settings that only they need.
+pub const MAX_KEPT_BYTES: u64 = 5000000
+priv const MAX_STEP_NAME: u64 = 4096
+
+@derive(std.Json)
+priv struct KeptStep {
+    name: str
+    // Nothing, or the two beats of its place.
+    @std.Json(omit_empty)
+    place: Vec<f64> = []
+    deltas: Vec<ProjectDelta>
+}
+
+@derive(std.Json)
+priv struct KeptSteps {
+    // That of saved songs.
+    version: u64
+    // The next one to take back or to repeat comes first.
+    undos: Vec<KeptStep>
+    redos: Vec<KeptStep>
+    // Those that the song itself does not have.
+    lists: Vec<SavedList>
+    texts: Vec<str>
+}
+
+/// The newest steps, for the song as `save_apart` writes it with the same `base`. Empty if there are none, and while practising.
+/// Those furthest from the present are left out beyond `MAX_KEPT_STEPS` and `MAX_KEPT_BYTES`.
+pub fn Session.save_steps(s: Session, base: bool) -> str {
+    if s.practising() { return "" }
+    // An open gesture is saved as it stands, so it is the newest step.
+    let open = !base && s.base is .Some(b) && s.p != b
+    let own: Vec<UndoStep> = if open && s.base is .Some(b) { [UndoStep { deltas: [diff_projects(b, s.p)], material: true, weight: 0, step: compare_songs(s.lists, b, s.p) }] } else { [] }
+    let undos = own.len() + s.undos.len()
+    let redos = if open { 0 } else { s.redos.len() }
+    let lists = Vec.filled(s.lists.len(), false)
+    let texts = Vec.filled(s.texts.len(), false)
+    if base && s.base is .Some(b) {
+        mark_lists(s.lists, b, mut lists)
+        mark_texts(s.texts, b, mut texts)
+    } else {
+        mark_lists(s.lists, s.p, mut lists)
+        mark_texts(s.texts, s.p, mut texts)
+    }
+    let (done, undone, new_lists, new_texts): (Vec<str>, Vec<str>, Vec<str>, Vec<str>) = ([], [], [], [])
+    // Room for what stands around the steps.
+    let size: u64 = 100
+    let (at_undo, at_redo): (u64, u64) = (0, 0)
+    // In turns, so that a long list of one kind does not push out the other.
+    while done.len() + undone.len() < MAX_KEPT_STEPS && (at_undo < undos || at_redo < redos) {
+        let back = at_redo >= redos || (at_undo < undos && at_undo <= at_redo)
+        let u: view UndoStep = if !back { s.redos[redos - 1 - at_redo] } else if at_undo < own.len() { own[at_undo] } else { s.undos[undos - 1 - at_undo] }
+        let text = kept_text(u)
+        let (more_lists, more_texts) = (lists.clone(), texts.clone())
+        mark_step_lists(s.lists, u, mut more_lists)
+        mark_step_texts(s.texts, u, mut more_texts)
+        let xs = [std.json.encode(save_list(s, k)) for k in 0..lists.len() if more_lists[k] && !lists[k]]
+        let ys = [std.json.encode(s.texts[k].text) for k in 0..texts.len() if more_texts[k] && !texts[k]]
+        let more = text.len() + 1
+        for x in xs { more += x.len() + 1 }
+        for y in ys { more += y.len() + 1 }
+        if size + more > MAX_KEPT_BYTES {
+            // What lies behind this step needs it.
+            if back { at_undo = undos } else { at_redo = redos }
+            continue
+        }
+        size += more
+        lists = more_lists
+        texts = more_texts
+        new_lists.append_move(xs)
+        new_texts.append_move(ys)
+        if back { at_undo += 1 } else { at_redo += 1 }
+        // One that only changed settings that wait behind a device, which no saved song has, does nothing any more.
+        if text.is_empty() { continue }
+        if back { done.push(text) } else { undone.push(text) }
+    }
+    if done.is_empty() && undone.is_empty() { return "" }
+    "{\"version\":$VERSION,\"undos\":[${std.text.join(done, ",")}],\"redos\":[${std.text.join(undone, ",")}],\"lists\":[${std.text.join(new_lists, ",")}],\"texts\":[${std.text.join(new_texts, ",")}]}"
+}
+
+// Empty for a step that does nothing without the settings that wait behind devices.
+priv fn kept_text(u: UndoStep) -> str {
+    let nothing = std.json.encode(ProjectDelta {})
+    let parts: Vec<str> = []
+    for d in u.deltas {
+        let text = if d.others.is_some() { std.json.encode(ProjectDelta { others: .None, ..d.clone() }) } else { std.json.encode(d) }
+        if text != nothing { parts.push(text) }
+    }
+    if parts.is_empty() { return "" }
+    let place = if u.step.place is .Some((from, to)) { ",\"place\":[${std.json.encode(from)},${std.json.encode(to)}]" } else { "" }
+    "{\"name\":${std.json.encode(u.step.name)}$place,\"deltas\":[${std.text.join(parts, ",")}]}"
+}
+
+/// Gives the song that was just loaded the steps that `save_steps` wrote with it, and returns how many there are now. `there` has
+/// the ids of the recordings whose audio is still there. The list ends before the first step that is damaged or needs another
+/// recording. Damaged JSON and steps of another version give none. The song itself never changes.
+pub fn Session.load_steps(mut s: Session, json: [u8], there: [u32]) -> u64 {
+    if s.take.is_some() || s.base.is_some() || !s.undos.is_empty() || !s.redos.is_empty() || json.len() > MAX_KEPT_BYTES { return 0 }
+    // Curves get their numbers from the length of the table, which is so only right after loading.
+    if (s.curves.len() + 1).to_u32() != s.next_curve { return 0 }
+    let version = read_version(json) catch { std.json.Bad { .. } => return 0 }
+    if version != VERSION { return 0 }
+    let kept = std.json.decode_bytes<KeptSteps>(json) catch { std.json.Bad { .. } => return 0 }
+    if kept.undos.len() + kept.redos.len() > MAX_KEPT_STEPS { return 0 }
+    let curves = s.curves.clone()
+    let lists = s.lists.clone()
+    // One by one, because the history may hold more notes than a song.
+    for x in kept.lists { lists.append_move(load_lists([x.clone()], mut curves) catch { LoadError { .. } => return 0 }) }
+    let ids = [x.id for x in lists]
+    for x in s.samples { ids.push(x.id) }
+    for x in s.stretches { ids.push(x.id) }
+    if !unique(ids.clone()) { return 0 }
+    lists.sort_by { a, b => a.id.cmp(b.id) }
+    if !kept.texts.view_of().all({ x => valid_state(x) }) { return 0 }
+    let old_texts = s.texts.len()
+    for x in kept.texts { let _ = text_key(mut s, x.clone()) }
+    let lost = [x.id for x in s.samples if !has(there, x.id)]
+    let undos = kept_steps(s, lists, curves, kept.undos, lost, true)
+    let redos = kept_steps(s, lists, curves, kept.redos, lost, false)
+    let n = undos.len() + redos.len()
+    if n == 0 { while s.texts.len() > old_texts { let _ = s.texts.try_pop() }; return 0 }
+    for x in lists { s.next_sample = std.num.max(s.next_sample, x.id + 1) }
+    s.lists = lists
+    s.next_curve = (curves.len() + 1).to_u32()
+    s.curves = curves
+    for u in undos { s.history_weight += u.weight }
+    s.undos = undos
+    s.redos = redos
+    trim_texts(mut s)
+    sweep(mut s)
+    n
+}
+
+// The steps up to the first that cannot be used, in the order of the history: the nearest one last.
+priv fn kept_steps(s: Session, lists: Vec<NoteList>, curves: Vec<KeptCurves>, steps: Vec<KeptStep>, lost: [u32], back: bool) -> Vec<UndoStep> {
+    let out: Vec<UndoStep> = []
+    let p = s.p.clone()
+    for x in steps {
+        // All names begin with a plain letter, which the app makes small.
+        if x.name.floor_char_boundary(1) != 1 || x.name.len() > MAX_STEP_NAME || x.deltas.is_empty() { break }
+        if !x.place.is_empty() && !(x.place.len() == 2 && x.place[0].is_finite() && x.place[1].is_finite()) { break }
+        let n = x.deltas.len()
+        // On a copy, because a delta that was used leads back.
+        let ok = for i in 0..n {
+            let d = x.deltas[if back { n - 1 - i } else { i }].clone()
+            if !kept_delta_fits(p, d) || lost.any({ id => delta_uses(d, id) }) { break false }
+            apply_delta(mut p, mut d)
+        } else { true }
+        if !ok || !kept_song_loads(s, lists, curves, p) { break }
+        let weight: u64 = 0
+        for d in x.deltas { weight += delta_weight(d) }
+        let place: Option<(f64, f64)> = if x.place.is_empty() { .None } else { .Some((x.place[0], x.place[1])) }
+        // Whether the engine needs all of the song again is not worth finding out for each step.
+        out.push(UndoStep { deltas: x.deltas.clone(), material: true, weight, step: Step { name: x.name.clone(), place } })
+    }
+    out.reverse()
+    out
+}
+
+// Whether the places that a delta names are there.
+priv fn kept_delta_fits(p: Project, d: ProjectDelta) -> bool {
+    if d.others.is_some() || !kept_patch_fits(p.clips.len(), d.clips) || !kept_patch_fits(p.main_lanes.len(), d.main_lanes) || !kept_patch_fits(p.cells.len(), d.cells) { return false }
+    match d.tracks {
+        .None => true
+        .Replace { items } => kept_places_fit(p.tracks.len(), [x.index for x in items]) && items.view_of().all({ x => kept_patch_fits(p.tracks[x.index].lanes.len(), x.lanes) })
+        .Splice { start, len, .. } => start <= p.tracks.len() && len <= p.tracks.len() - start
+    }
+}
+
+priv fn kept_patch_fits<T>(size: u64, x: VecPatch<T>) -> bool {
+    match x {
+        .None => true
+        .Replace { items } => kept_places_fit(size, [y.at for y in items])
+        .Splice { start, len, .. } => start <= size && len <= size - start
+    }
+}
+
+// Whether each place comes once and is there. Otherwise a step would not lead back to where it came from.
+priv fn kept_places_fit(size: u64, places: [u64]) -> bool {
+    for i in 0..places.len { if places[i] >= size || i > 0 && places[i] <= places[i - 1] { return false } }
+    true
+}
+
+// What `load` asks of a project. Its long settings are keys, and it may have marks of takes that no clip has any more.
+priv fn kept_song_loads(s: Session, lists: Vec<NoteList>, curves: Vec<KeptCurves>, p: Project) -> bool {
+    let plain = without_texts(p)
+    plain.take_books.retain { b => source_length(s.samples, lists, b.sample).is_some() }
+    if (try check_project(plain, s.samples, lists)).is_err() || !curves_fit(curves, lists, p) || plugin_text(s.texts, p) > MAX_PLUGIN_TEXT { return false }
+    let plugins = [x.clone() for d in all_devices(p) if d.plugin is .Some(x)]
+    for d in p.mix_devices {
+        if d.plugin is .Some(x) { plugins.push(x.clone()) }
+        if d.original is .Some(x) { plugins.push(x.plugin.clone()) }
+    }
+    for x in originals(p) { plugins.push(x.plugin.clone()) }
+    plugins.view_of().all({ x => has_kept_text(s, x.state) && has_kept_text(s, x.replacement_state) })
+}
+
+priv fn has_kept_text(s: Session, state: str) -> bool { !state.starts_with("#") || s.texts.view_of().any({ x => x.key == state }) }
