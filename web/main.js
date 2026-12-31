@@ -1,5 +1,5 @@
 // Connects app.wasm to the browser. See "Host glue" in docs/architecture.md.
-import { acceptFiles, besideProject, desktop, desktopCopies, desktopUpdates, download as appDownload, followWindow, inputProblem, pathOf, safeForUpdate, windowProgress, windowSong, wording, desktopGuide, desktopNews } from './desktop.js'
+import { acceptFiles, besideProject, desktop, desktopCopies, desktopUpdates, download as appDownload, followMenu, followWindow, inputProblem, pathOf, safeForUpdate, windowProgress, windowSong, wording, desktopGuide, desktopNews } from './desktop.js'
 import { appModule } from './app-module.js'
 import { copyChapters, copyDetails } from './chapters.js'
 import { openAlbum } from './album.js'
@@ -222,6 +222,7 @@ const EFFECT = {
   useMotion: 91,
   useLanguage: 231,
   useNotes: 981,
+  keepHues: 1031,
   hearTemplate: 238,
   hearSong: 986,
   allowOutputs: 41,
@@ -2872,6 +2873,8 @@ function perform(effect, argument) {
     case EFFECT.useLanguage:
       useLanguage(argument)
       return
+    case EFFECT.keepHues:
+      return settings.set('trackHues', argument)
     case EFFECT.useNotes:
       useNotes(argument)
       return
@@ -6594,6 +6597,7 @@ function sendAppearance() {
   }
   ui.exports.app_language(ui.handle, language.code())
   ui.exports.app_note_names(ui.handle, readNoteNames(settings))
+  ui.exports.app_track_hues(ui.handle, settings.get('trackHues') ?? -1)
   ui.wake()
 }
 
@@ -6651,6 +6655,7 @@ addEventListener('drop', (event) => {
 
 acceptFiles(dropFiles, () => !ui || appFailed || working || hold.active() || take || cellTake.active() ||
   document.querySelector('dialog[open]') || ui.exports.app_file_pending(ui.handle), show)
+followMenu(runCommand)
 
 function dropFiles(data, point) {
   // Taken now, because dropped data is gone after the event.
