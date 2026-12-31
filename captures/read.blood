@@ -161,7 +161,7 @@ priv fn read_array(a: std.json.Cursor, mut to: Vec<f32>) fails { std.json.Bad, R
 priv fn numbers(c: std.json.Cursor, most: u64) -> Vec<u64> fails { std.json.Bad, Refused } {
     let out: Vec<u64> = []
     if c.kind()? is .Number { out.push(c.as_u64()?) } else {
-        let list = c.clone()
+        let list = c
         while list.next_elem()? is .Some(x) {
             if out.len() > MOST_LAYERS { fail Refused { reason: "has too many layers, or none" } }
             out.push(x.as_u64()?)
@@ -181,7 +181,7 @@ priv fn each(c: std.json.Cursor, n: u64) -> Vec<Curve> fails { std.json.Bad, Ref
         for _ in 0..n { out.push(read_curve(c)?) }
         return out
     }
-    let list = c.clone()
+    let list = c
     while list.next_elem()? is .Some(x) {
         if out.len() == n { fail Refused { reason: "has layers that do not fit together" } }
         out.push(read_curve(x)?)

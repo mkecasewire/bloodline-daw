@@ -137,7 +137,7 @@ test "smooth edges leave nothing audible folded back, and sharp ones little" {
 
 test "every starting sound of the chip is as loud as those of the Synth and ends" {
     for index in 0..catalog.preset_count(CHIP) {
-        let p = catalog.preset(CHIP, index) ?? catalog.Preset { name: "", values: [] }
+        let p = catalog.first_preset(CHIP, index) ?? catalog.Preset { name: "", values: [] }
         let i = make(CHIP, 48_000.0)
         for k in 0..param_count(CHIP) { assert i.set(k, p.values[k.to_u64()]) }
         let one = p.values[catalog.CHIP_ONE_VOICE.to_u64()] == 1.0

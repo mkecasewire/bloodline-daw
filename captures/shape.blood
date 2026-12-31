@@ -48,6 +48,7 @@ priv struct Filter { inputs: u64, outputs: u64, kernel: u64 = 1, apart: u64 = 1,
 fn Filter.weights(f: Filter) -> u64 { f.outputs * (f.inputs * f.kernel + if f.constant { 1 } else { 0 }) }
 fn Filter.memory(f: Filter) -> u64 { (f.kernel - 1) * f.apart * f.inputs }
 
+@derive(Copy)
 priv struct LayerShape { filter: Filter, shape: f32, slope: f32, gated: bool }
 priv struct ArrayShape { enter: Filter, layers: Vec<LayerShape>, leave: Filter }
 

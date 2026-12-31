@@ -70,6 +70,7 @@ pub fn Model.editor_h(m: Model) -> f64 {
     if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.kind == catalog.STEP_FX {
         return 1.0 + TABS_H + TITLE_H + rows_of(step_settings().len(), step_columns(m)).to_f64() * CELL_H + steps_height(m)
     }
+    if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.kind == catalog.TAPS { return 1.0 + TABS_H + TITLE_H + CELL_H + taps_height(m) }
     if m.dock is .Some(d) && d.instrument { return m.instrument_room() }
     m.normal_dock()
 }
@@ -168,6 +169,8 @@ pub enum DeviceMsg {
     Starts { msg: StartMsg }
     /// For the grid of the step pattern; see `on_pattern`.
     Pattern { msg: PatternMsg }
+    /// For the pattern of Drawn echoes; see `on_taps`.
+    Taps { msg: TapsMsg }
     Follow { track: u32 }
     KeyBefore { before: bool }
     /// Tunes the resonators to the key of the song.
@@ -259,6 +262,7 @@ pub fn Model.on_device(mut m: Model, msg: DeviceMsg, mut cmds: ui.Cmds<Msg>) {
         }
         .Pattern { msg: asked } => m.on_pattern(asked)
         .Starts { msg: asked } => m.on_starts(asked)
+        .Taps { msg: asked } => m.on_taps(d.device, asked)
         .InKey => m.tune_to_key(d.device)
         .Set { index, value } => if !start_own_scale(mut m, d.device, index, value) && !start_own_notes(mut m, d.device, index, value) && !start_own_curve(mut m, d.device, index, value) { let _ = write_setting(mut m, d.device, index, value) }
         .Follow { track } => {
@@ -526,6 +530,7 @@ priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
         else if kind == catalog.STRIP && index.to_u64() == catalog.STRIP_SPEED { [x.clone() for x in catalog.STRIP_SPEEDS] }
         else if kind == catalog.VOLUME_SHAPE { catalog.volume_shape_choices(index) }
         else if kind == catalog.LEVELLER && index.to_u64() == catalog.LVL_SPEED { [x.clone() for x in catalog.LVL_SPEEDS] }
+        else if kind == catalog.TAPS { catalog.taps_choices(index) }
         else if kind == catalog.STRINGS && index == 0 { ["String", "Struck bar", "Electric piano"] }
         else if kind == catalog.STRUCK && (index == catalog.STRK_SHAPE || index == catalog.STRK_SHAPE_B) { [x.clone() for x in catalog.STRUCK_SHAPES] }
         else if kind == catalog.STRUCK && index == catalog.STRK_DAMP { [x.clone() for x in catalog.STRUCK_DAMPS] }
@@ -927,6 +932,7 @@ priv fn draw_fields(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Devi
                 for i in r * columns..std.num.min(shown.len(), (r + 1) * columns) { draw_setting(mut v, m, x, shown[i], i) }
             } }
             if x.kind == catalog.STEP_FX { draw_pattern(mut v, m, x) }
+            if x.kind == catalog.TAPS { draw_taps(mut v, m, x) }
             if x.kind == catalog.NOTE_RHYTHM { draw_rhythm_steps(mut v, m, x) }
         }
         if x.kind == catalog.NOTE_PATTERN { draw_note_pattern(mut v, m, d, x) }
@@ -1015,6 +1021,7 @@ fn Model.shown_settings(m: Model, d: Dock, x: session.Device) -> Vec<u32> {
     if x.kind == catalog.LIVE_TUNE { return tune_settings(x) }
     if x.kind == catalog.ROOM { return [catalog.ROOM_SOURCE, 0, 1, 2, 3, 4, 5, 6, 7] }
     if x.kind == catalog.STEP_FX { return step_settings() }
+    if x.kind == catalog.TAPS { return taps_settings() }
     if x.kind == catalog.NOTE_RHYTHM { return rhythm_settings(x) }
     if x.kind == catalog.AMP {
         // Character and cabinet first, then drive, tone and levels.
@@ -1080,6 +1087,7 @@ fn Model.column_count(m: Model, x: session.Device) -> u64 {
         else if x.kind == catalog.AMP { 3 }
         else if x.kind == catalog.RESONATORS { RESON_COLUMNS }
         else if x.kind == catalog.STEP_FX { step_columns(m) }
+        else if x.kind == catalog.TAPS { taps_settings().len() }
         else if x.kind == catalog.HARDWARE || x.kind == catalog.DISTORTION || x.kind == catalog.NOTE_RHYTHM { 5 }
         else if catalog.is_instrument(x.kind) { instrument_columns(m, x.kind) }
         else if x.kind == catalog.NOTE_SCALE { if x.params[catalog.SCALE_SCALE.to_u64()] == catalog.SCALE_OWN.to_f64() { rows_of(17, rows) } else { rows_of(6, rows) } }
@@ -1153,9 +1161,10 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
     // What a screen reader says.
     let said = if x.kind == catalog.SAMPLED { name } else { p.name }
     let idle = setting_idle(x, index)
+    let waits = m.waiting(x, index).is_some()
     let motion = m.swing(m.setting_control(id, index), value)
     let led = m.song.lane(m.setting_control(id, index)).is_some() || m.song.mover(m.setting_control(id, index)).is_some()
-    let bar = m.control_ink(.Some(m.setting_control(id, index)), FILL)
+    let bar = if waits { BUTTON_EDGE } else { m.control_ink(.Some(m.setting_control(id, index)), FILL) }
     let height = if x.kind == catalog.MULTIBAND || x.kind == catalog.DYNAMIC_EQ { band_height(m) } else { CELL_H }
     v.stack_at("cell", place, ui.Box { w: px(w), h: px(height) }) { mut v =>
         draw_knob(mut v, m, m.setting_control(id, index), -10.0, if is_chosen(p) { 8.0 } else { 1.0 })
@@ -1165,7 +1174,7 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
                 let least = if catalog.is_effect(x.kind) { std.f64.min(62.0, w - 58.0) } else { w - 58.0 }
                 std.f64.clamp(std.f64.max(least, w - 66.0), 44.0, 102.0)
             }
-            write(mut v, name, 0.0, 8.0, w - choice_w - 8.0, 14.0, if led || motion.is_some() { LINK } else { TEXT }, ui.Font.sized(11.0, 0))
+            write(mut v, name, 0.0, 8.0, w - choice_w - 8.0, 14.0, if waits { OFF_TEXT } else if led || motion.is_some() { LINK } else { TEXT }, ui.Font.sized(11.0, 0))
             v.row("choice", ui.Box { w: px(w), h: px(30.0), align: .Center, justify: .End }) { mut v =>
                 if p.max == 1.0 {
                     let on = value != 0.0
@@ -1189,7 +1198,7 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
             })
             return
         }
-        let ink = if idle { OFF_TEXT } else if led || motion.is_some() { LINK } else { TEXT }
+        let ink = if idle || waits { OFF_TEXT } else if led || motion.is_some() { LINK } else { TEXT }
         write(mut v, name, 0.0, 1.0, w * 0.68, 14.0, ink, ui.Font.sized(11.0, 0))
         let what = Editing.Setting { id, index }
         let typing = m.edit is .Some(e) && e.what == what

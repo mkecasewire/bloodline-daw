@@ -72,7 +72,6 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Project, "Play and write", "Drummer…", "Drummer…")
     (.Project, "Play and write", "Notes", "Notes")
     (.Project, "Play and write", "Play an instrument", "Play an instrument")
-    (.Project, "Play and write", "New instrument from recordings…", "New instrument from recordings…")
     (.Project, "Play and write", "Chord pads", "Chord pads")
     (.Project, "Play and write", "Drum steps", "Drum steps")
     (.Project, "Play and write", "Percussion beats", "Percussion beats")
@@ -80,18 +79,23 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Project, "Play and write", "Lyrics", "Lyrics")
     (.Project, "Play and write", "Order of the parts…", "Order of the parts…")
     (.Project, "Play and write", "Tuner", "Tuner")
+    (.Project, "Play and write", "Clip launcher", "Clip launcher or arrangement")
     (.Project, "Import", "Import audio", "Import audio")
     (.Project, "Import", "Import a folder…", "Import a folder…")
     (.Project, "Import", "Import MIDI", "Import MIDI")
     (.Project, "Import", "Import sheet music…", "Import sheet music…")
     (.Project, "Import", "Import from Ableton…", "Look through Ableton sets…")
-    (.Project, "Import", "Import Guitar Pro…", "Import Guitar Pro…")
-    (.Project, "Import", "Import REAPER project…", "Import REAPER project…")
-    (.Project, "Import", "Import Renoise song…", "Import Renoise song…")
-    (.Project, "Import", "Import DAWproject…", "Import DAWproject…")
-    (.Project, "Import", "Import Audacity project…", "Import Audacity project…")
-    (.Project, "Import", "Import LMMS project…", "Import LMMS project…")
-    (.Project, "Import", "Import tracker module…", "Import tracker module…")
+    (.Project, "Import", "New instrument from recordings…", "New instrument from recordings…")
+    (.Project, "Other programs", "Import Guitar Pro…", "Import Guitar Pro…")
+    (.Project, "Import", "Import sounds made for Vital…", "Import sounds made for Vital…")
+    (.Project, "Other programs", "Import REAPER project…", "Import REAPER project…")
+    (.Project, "Other programs", "Import Renoise song…", "Import Renoise song…")
+    (.Project, "Other programs", "Import DAWproject…", "Import DAWproject…")
+    (.Project, "Other programs", "Import Ardour session…", "Import Ardour session…")
+    (.Project, "Other programs", "Import Audacity project…", "Import Audacity project…")
+    (.Project, "Other programs", "Import AAF session…", "Import AAF session…")
+    (.Project, "Other programs", "Import LMMS project…", "Import LMMS project…")
+    (.Project, "Other programs", "Import tracker module…", "Import tracker module…")
     (.Project, "Finish and share", "Meters", "Meters")
     (.Project, "Finish and share", "First balance…", "First balance…")
     (.Project, "Finish and share", "What is heavy?", "What is heavy?")
@@ -105,7 +109,6 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Project, "Finish and share", "Set list…", "Set list…")
     (.Project, "Finish and share", "Video", "Video")
     (.Project, "", "Mixer", "Mixer or arrangement")
-    (.Project, "", "Clip launcher", "Clip launcher or arrangement")
     (.Project, "", "Preferences", "Preferences: Audio")
     (.Project, "", "Guide", "Guide")
 
@@ -189,6 +192,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "Takes", "Keep only what plays", "Keep only what plays of the takes")
     (.Clip, "Takes", "Tidy a voice…", "Tidy a voice…")
     (.Clip, "Takes", "Sound like this one…", "Sound like this one…")
+    (.Clip, "Takes", "Match the timing…", "Match the timing…")
 
     (.Empty, "", "Paste", "Paste")
     (.Empty, "", "New note clip", "New note clip")
@@ -355,6 +359,7 @@ priv fn clip_entry(m: Model, mut e: Entry) {
         "Mark as good" | "Mark as bad" | "Use the best" | "Names, order and cuts" => if m.takes_track().is_none() { e.why = "Select a clip with several takes first." }
         "Groove…" => if e.why.is_empty() && !m.can_groove() { e.why = "Select notes or the pieces of a loop first." }
         "Put it where it was recorded" => if !picks_recorded(m) { e.why = "Select a clip whose file says when it was recorded first." }
+        "Match the timing…" => if picked_audio_clips(m).len() < 2 { e.why = "Select the lead first, then the doubles." }
         "Line up" => if picked_audio_clips(m).len() < 2 { e.why = "Select two or more audio clips first." }
         "Even out…" => if picked_audio_clips(m).is_empty() { e.why = "Select audio clips first." }
         "Sound like this one…" => {
@@ -534,6 +539,7 @@ priv fn group_label(lang: Language, name: str) -> str {
         "Project" => "menu.group.project"
         "Play and write" => "menu.group.play_write"
         "Import" => "menu.group.import"
+        "Other programs" => "menu.group.other_programs"
         "Save and send" => "menu.group.save_send"
         "Finish and share" => "menu.group.finish_share"
         "Edit" => "menu.group.edit"

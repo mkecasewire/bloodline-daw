@@ -19,7 +19,7 @@ priv fn amp_capture_plain(rate: u32) -> Vec<f32> {
         """)
 }
 
-priv fn amp_capture_read(file: str) -> Vec<f32> { try { captures.read(std.bytes.of_str(file))?.words } catch { _ => [] } }
+priv fn amp_capture_read(file: str) -> Vec<f32> { try { captures.read(std.bytes.of_str(file))?.words } catch { captures.Refused { .. } => [] } }
 
 priv fn amp_capture_give(mut d: Device, id: u32, words: [f32]) { while d.amp_capture_step(id, .Some(words)) {} }
 
