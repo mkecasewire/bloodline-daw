@@ -321,6 +321,7 @@ Right-click the clip and look under **Sound**, **Time** or **Notes** for these. 
 | **Find key and chords** | Lists the most likely keys and the chords with their times. |
 | **Split into parts…** | Choose **Drums, bass, voice, rest**, hits and tones, a repeating backing and what changes, or the centre and sides of a stereo mix. |
 | **Turn into notes…** | Writes a [note clip](notes.md) from a melody or a beat. |
+| **Turn into drums…** | Makes a drum clip from beatboxing or taps on a table. See [Beatbox a rhythm](ideas.md). |
 | **Play as instrument** | Plays the clip from the keys. **Put on a drum pad…** puts it on a pad. See [Play a clip as an instrument](sound.md). |
 
 ## Listen to the four parts

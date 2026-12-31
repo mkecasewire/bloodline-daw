@@ -38,6 +38,7 @@ import { createFindLoop } from './find-loop.js'
 import { createSampleLend } from './sample-lend.js'
 import { createSlicing } from './slice-worker.js'
 import { createSupport } from './support.js'
+import { createBeatbox } from './beatbox.js'
 import { createOwnTables } from './own-table.js'
 import { createCutPauses } from './cut-pauses.js'
 import { isAudacity, openAudacity } from './audacity.js'
@@ -212,6 +213,8 @@ const EFFECT = {
   stopHits: 134,
   supportListen: 291,
   supportSound: 292,
+  beatboxListen: 390,
+  beatboxHear: 391,
   ownTable: 297,
   ownTableFile: 298,
   findPauses: 262,
@@ -641,6 +644,7 @@ const ownTables = createOwnTables({
   report: show,
 })
 const support = createSupport({ ui: () => ui, read: (id) => store.sample(id), report: show })
+const beatbox = createBeatbox({ ui: () => ui, read: (id) => store.sample(id), report: show, preview: () => audio.preview, select: selectPreview })
 const cutPauses = createCutPauses({ ui: () => ui, store })
 const clipJobs = connectClipJobs({ ui: () => ui, store, importSample, enqueue, report: show })
 const painting = paintView(surface, store, () => clipJobs.after, show)
@@ -744,7 +748,7 @@ let friend = null
 const trying = new Map()
 // Keeps the engine from waiting for audio that was not in the file.
 const SILENCE = { rate: 48000, channels: [new Float32Array(1)] }
-const audioStore = { sample: (id) => listening.sample(id) ?? trying.get(id) ?? ideas.sample(id) ?? builtin.sample(id) ?? beats.sample(id) ?? mySounds.sample(id) ?? clipJobs.audioStore.sample(id) }
+const audioStore = { sample: (id) => listening.sample(id) ?? beatbox.sample(id) ?? trying.get(id) ?? ideas.sample(id) ?? builtin.sample(id) ?? beats.sample(id) ?? mySounds.sample(id) ?? clipJobs.audioStore.sample(id) }
 const audio = createAudio({
   onMidiKey(track, pitch, velocity, on) {
     midiOut.play(track, pitch, velocity, on)
@@ -1601,7 +1605,7 @@ function onPreview(id, seconds, playing) {
 }
 
 function selectPreview() {
-  clipJobs.select(audio.preview, listening.playing() || ideas.playing() || builtin.playing() || beats.playing() || mySounds.playing() || ui.exports.app_preview_sample(ui.handle))
+  clipJobs.select(audio.preview, listening.playing() || beatbox.playing() || ideas.playing() || builtin.playing() || beats.playing() || mySounds.playing() || ui.exports.app_preview_sample(ui.handle))
 }
 
 /** Tells the keys which track they play, and returns the revision of the song. */
@@ -2026,6 +2030,8 @@ function perform(effect, argument) {
     case EFFECT.hearTemplate: return templateSound.hear(argument)
     case EFFECT.supportListen: return argument ? support.listen() : support.stop()
     case EFFECT.supportSound: return support.compare(argument)
+    case EFFECT.beatboxListen: return beatbox.listen(argument)
+    case EFFECT.beatboxHear: return beatbox.hear(argument)
     case EFFECT.ownTable: return ownTables.perform(argument)
     case EFFECT.ownTableFile: return ownTables.save(argument)
     case EFFECT.findPauses: return cutPauses.start(argument)
@@ -4904,6 +4910,7 @@ async function switchSong(enter) {
     cancelAlign()
     stopRide()
     support.stop()
+    beatbox.stop()
     clipJobs.perform(68, 0, audio.preview) // Cancel prepared audio before sample IDs change.
     audio.preview.select(0)
     stretches.forget()
