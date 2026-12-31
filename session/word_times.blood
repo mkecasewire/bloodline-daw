@@ -1,0 +1,78 @@
+/// The times of single words in a line of the lyrics: setting them by hand, and which lines are sung together.
+namespace session
+
+priv const SMALL_KANA: [std.text.Char; 18] = ['\u{3041}', '\u{3043}', '\u{3045}', '\u{3047}', '\u{3049}', '\u{3063}', '\u{3083}', '\u{3085}', '\u{3087}', '\u{30a1}', '\u{30a3}', '\u{30a5}', '\u{30a7}', '\u{30a9}', '\u{30c3}', '\u{30e3}', '\u{30e5}', '\u{30e7}']
+
+/// Where the words of a text begin, counted in letters. Of scripts without spaces every letter is a word. At most as many as a line can hold.
+pub fn word_starts(text: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let at: u32 = 0
+    let apart = true
+    for c in text.chars() {
+        // Chinese characters and Japanese syllables. The small ones and the long dash belong to the letter before.
+        let alone = c >= '\u{3041}' && c <= '\u{9fff}'
+        let small = c == '\u{30fc}' || SMALL_KANA.find_index({ x => x == c }).is_some()
+        if c > ' ' && !small && (apart || alone) && out.len() < MAX_LINE_WORDS { out.push(at) }
+        apart = c <= ' ' || alone
+        at += 1
+    }
+    out
+}
+
+/// The letters of a line from one place to another, without the spaces around them.
+pub fn LyricLine.part(x: LyricLine, from: u32, to: u32) -> str {
+    let out = std.text.Builder.new()
+    let at: u32 = 0
+    for c in x.text.chars() {
+        if at >= to { break }
+        if at >= from { out.push_char(c) }
+        at += 1
+    }
+    out.to_str().trim()
+}
+
+/// The beat where the last word of a line begins, or the line itself. `.None` without a time.
+pub fn LyricLine.last_word(x: LyricLine) -> Option<f64> {
+    let b = x.beat ?? return .None
+    .Some(if x.words.is_empty() { b } else { b + x.words[x.words.len() - 1].after })
+}
+
+/// Lets a line begin on a beat, with these times for its words. Like `time_lyric`, it takes the times of lines that are then out of order.
+/// Calls with the same `pass`, not 0, are one undo step unless another edit came between them. False for times that cannot be.
+pub fn Session.time_words(mut s: Session, i: u64, beat: f64, words: [WordTime], pass: u64) -> bool {
+    if i >= s.p.lyrics.len() || !within(beat, 0.0, MAX_BEATS) || !line_words_fit(words) { return false }
+    let joins = pass != 0 && s.wrote == pass
+    let before = s.p.clone()
+    for k in 0..s.p.lyrics.len() {
+        if s.p.lyrics[k].beat is .Some(x) && (k < i && x > beat || k > i && x < beat) { s.p.lyrics[k].beat = .None; s.p.lyrics[k].words = [] }
+    }
+    s.p.lyrics[i].beat = .Some(beat)
+    s.p.lyrics[i].words = words.to_vec()
+    s.p.lyrics[i] = lyric_kept(s.p.lyrics[i])
+    s.wrote = pass
+    let done = finish(mut s, move before)
+    // Recording a step clears the mark.
+    let recorded = s.wrote == 0
+    s.wrote = if joins || recorded { pass } else { 0 }
+    if joins && recorded { merge_last_undo(mut s) }
+    done
+}
+
+/// The lines that are sung at a beat, at most two: the last that has begun, and before it one that began on the same beat or
+/// whose words went on when that one began, as when two people sing.
+pub fn Session.lyrics_sung(s: Session, beat: f64) -> Vec<u64> {
+    let i = s.lyric_at(beat) ?? return []
+    let from = s.p.lyrics[i].beat ?? return []
+    if s.p.lyrics[i].text.is_empty() { return [i] }
+    let k = i
+    while k > 0 {
+        k -= 1
+        let x: view LyricLine = s.p.lyrics[k]
+        let .Some(last) = x.last_word() else { continue }
+        // A pause ends everything before it.
+        if x.text.is_empty() { break }
+        if last > from + TOUCH || (x.beat ?? 0.0) >= from - TOUCH { return [k, i] }
+        if i - k > 8 { break }
+    }
+    [i]
+}

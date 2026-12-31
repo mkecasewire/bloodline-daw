@@ -14,8 +14,8 @@ priv const GENERAL: [GeneralSound; 128] = [
     GeneralSound { name: "Bright piano", kind: catalog.STRINGS, sound: "Bright electric piano", level: 0.71 },
     GeneralSound { name: "Electric grand piano", kind: catalog.PIANO, sound: "Copper bite", level: 0.98 },
     GeneralSound { name: "Honky-tonk piano", kind: catalog.FM, sound: "Felt piano", level: 0.71 },
-    GeneralSound { name: "Electric piano 1", kind: catalog.PIANO, sound: "Felt hammers", level: 0.94 },
-    GeneralSound { name: "Electric piano 2", kind: catalog.FM, sound: "Reed keys", level: 0.76 },
+    GeneralSound { name: "Electric piano 1", kind: catalog.EKEYS, sound: "Velvet tines", level: 0.94 },
+    GeneralSound { name: "Electric piano 2", kind: catalog.EKEYS, sound: "Reed bounce", level: 0.9 },
     GeneralSound { name: "Harpsichord", kind: catalog.WAVETABLE, sound: "Plucked wire", level: 0.68 },
     GeneralSound { name: "Clavinet", kind: catalog.STRINGS, sound: "Short pluck", level: 1.44 },
     // 8: Bells and bars

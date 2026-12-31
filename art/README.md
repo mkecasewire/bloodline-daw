@@ -36,3 +36,20 @@ Add `--whole` and a size such as `900x500` for a case or another picture that is
 It renders `art/knobs.blood`, cuts the pictures out round, and writes `web/art/knob-metal-64.webp`. The number says how many
 pictures it has. Then `picture_knob(…, "knob-metal-64", …)` in a face uses it. Look at the strip before you commit it, and keep it below 200 KB.
 A strip is drawn at 40 to 80 pixels, so 160 is sharp on any screen.
+
+## What is there
+
+All of it is finished, so a face can use it without Bloodshot. Sizes are those of one picture in the file.
+
+| Name | Pictures | Size | Scene |
+|---|---|---|---|
+| `knob-black-64`, `knob-metal-64`, `knob-cream-64` | lowest to highest | 160 × 160 | `knobs`, look 0, 1, 2 |
+| `knob-brass-64` | the same, for small knobs | 112 × 112 | `knobs`, look 3 |
+| `fader-black-1`, `fader-metal-1`, `fader-cream-1` | the cap; the face draws the slot | 160 × 256 | `parts`, part 0, 1, 2 |
+| `switch-rocker-2` | off, on | 160 × 256 | `parts`, part 3 |
+| `button-lamp-2` | dark, lit | 256 × 160 | `parts`, part 4 |
+| `lamp-4`, `jewel-4` | dark, red, amber, green | 160 × 160 | `parts`, part 5, 6 |
+| `case-steel-1`, `case-walnut-1`, `case-hammered-1`, `case-felt-1` | a tile that repeats without a seam | 256 × 256 | `node art/tiles.mjs`, calculated, not rendered |
+
+`picture(v, "lamp-4", 2, x, y, 24.0, 24.0)` paints an amber lamp. For a case, paint its tile side by side before everything else.
+Pictures lie above rectangles and lines, so draw a curve on glass in a part of the face that has no tile under it.

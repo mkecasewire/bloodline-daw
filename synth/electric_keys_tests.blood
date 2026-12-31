@@ -1,0 +1,64 @@
+namespace synth
+
+test "Electric keys keep all 88 pitches within three cents" {
+    for key in 21..109u32 {
+        let rate = [44100.0f64, 48000.0, 96000.0][key.to_u64() % 3]
+        let i = make(EKEYS, rate)
+        let hz = hertz(key.to_f64())
+        assert i.note_on(key, 0.7)
+        let out = play(mut i, [], 500 + std.num.max(2048, (rate * 14.0 / hz).to_u64()))
+        assert cents_off(out[500..], hz, rate).abs() < 3.0
+    }
+}
+
+test "Electric keys bark harder as the hammer hits harder on all three models" {
+    for model in [0.0f64, 1.0, 2.0] {
+        let soft = 0.0
+        for velocity in [0.2f64, 1.0] {
+            let i = make(EKEYS, 48000.0)
+            set_all(mut i, [(catalog.EK_MODEL, model), (catalog.EK_HEIGHT, 0.85)])
+            assert i.note_on(57, velocity)
+            let out = play(mut i, [], 4096)
+            let bark = level_at(out, 440.0, 48000.0) / level_at(out, 220.0, 48000.0)
+            if velocity < 1.0 { soft = bark } else { assert bark > 2.0 * soft }
+        }
+    }
+}
+
+test "Electric keys release a voice from a live eight-note chord and damp the rest when the pedal lifts" {
+    let i = make(EKEYS, 48000.0)
+    assert i.pedal(1.0)
+    for key in 48..56u32 { assert i.live_note(key, 0.65) }
+    assert peak(play(mut i, [], 1024)) > 0.01 && i.voices() == 8
+    let .Some((slot, _)) = i.quietest() else { assert false; return }
+    i.fade_voice(slot)
+    for key in 48..56u32 { i.note_off(key) }
+    assert peak(play(mut i, [], 12000)[11000..]) > 0.01 && i.voices() == 7
+    assert i.pedal(0.0)
+    let _ = play(mut i, [], 18000)
+    assert !i.active()
+}
+
+test "Electric keys and Synth play eight notes without allocating" {
+    for kind in [SYNTH, EKEYS] {
+        let i = make(kind, 48000.0)
+        let start = std.perf.now_ns()
+        let (most, voices) = sing_without_heap(mut i, 64)
+        let each = (std.perf.now_ns() - start) / 64
+        assert voices == 8 && most > 0.01 && most < 8.0
+        let _ = dbg("Instrument $kind, eight notes, $each ns per 128 frames")
+    }
+}
+
+test "Electric keys factory sounds play a chord at a useful level" {
+    for index in 0..catalog.preset_count(EKEYS) {
+        let .Some(p) = catalog.preset(EKEYS, index) else { assert false; return }
+        let i = make(EKEYS, 48000.0)
+        for k in 0..p.values.len() { assert i.set(k.to_u32(), p.values[k]) }
+        for key in [60u32, 63, 67] { assert i.note_on(key, 0.79) }
+        let out = listen_to(mut i, [], 28800)
+        let loud = audio.measure_lufs(out, 48000).integrated_lufs
+        let _ = dbg("Sound $index at $loud LUFS")
+        assert loud > -25.0 && loud < -12.0 && peak(out) < 1.0
+    }
+}

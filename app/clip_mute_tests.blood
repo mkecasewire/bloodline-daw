@@ -36,6 +36,39 @@ test "a cell of the launcher is muted from its menu" {
     assert r.m.launch.open && r.m.launch.grid.label().contains(", muted")
 }
 
+test "review993 Alt+M toggles the launcher cell" {
+    let r = stage()
+    assert r.m.song.set_cell_sample(row_id(r, 0), track_id(r, 0), 1).is_some()
+    r.redraw()
+    for mute in [true, false] {
+        r.key(ALT, 109.0)
+        assert r.m.launch.open && r.m.launch.grid.cells[0].mute == mute
+    }
+}
+
+test "review993 mute counts linked copies in both views" {
+    let (r, id) = one_riff()
+    r.run("Duplicate linked")
+    r.run("Copy linked to launcher")
+    r.m.picked.push(id)
+    r.m.mute_clips()
+    assert r.m.notice == "3 clips muted."
+}
+
+test "review993 a muted clip is pale in detail" {
+    let r = Rig.new()
+    r.m.picked = [r.m.song.project().clips[0].id]
+    r.m.mute_clips()
+    r.redraw()
+    let pale = ClipInks.of(track_colour(r.m.song.project().tracks[0].colour), true).body
+    let found = false
+    for q in r.s.shell.core.fb.quads {
+        let (rect, c) = (std.simd.f32x4.to_array(q.rect), std.simd.f16x4.to_array(q.fill))
+        if rect[0] == DETAIL_X.to_f32() && rect[2] == (r.m.w - DETAIL_X).to_f32() && c[0] == pale.r.to_f16() && c[1] == pale.g.to_f16() && c[2] == pale.b.to_f16() { found = true }
+    }
+    assert found
+}
+
 test "a muted clip is left out of a MIDI file and of sheet music" {
     let r = Rig.new()
     let t = r.m.song.project().tracks[0].id
