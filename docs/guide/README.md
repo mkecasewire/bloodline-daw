@@ -54,7 +54,7 @@ Use **Backbeat**, **4** bars and **Normal**. Leave **Drums**, **Chords**,
 
 ## 4. Listen first
 
-Click **Listen**. The four bars repeat. For a different tune, click **Another**
+Click **Listen**. The four bars repeat. For a different tune, click **Surprise me**
 beside Melody. Click **Stop** when you hear a version you like.
 
 ## 5. Put it in the song
@@ -95,7 +95,7 @@ Click **Export…** at the top right, or choose it from the project menu. Keep *
 and **WAV**, then click **Export**. Open the WAV from your downloads. It has the name of
 your song. You can send this mix to anyone with a WAV player.
 
-![Export audio in Chromium with WAV, FLAC and Opus available.](export-formats.png)
+![Export audio in Chromium with WAV, AIFF, FLAC and Opus. WAV is chosen.](export-formats.png)
 
 ## Find your way around
 
