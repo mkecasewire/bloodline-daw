@@ -45,5 +45,5 @@ test "a lane has the say over the program, and says None in words" {
     r.press_button("5 Keys")
     assert r.m.notice.contains("follows its automation lane") && program_params(r)[2] == 0.0
     assert r.m.song.device(id) is .Some(x) && r.m.program_text(x.to_owned()) == "6 Bass"
-    assert lane_knob(r.m, of).text(0.0) == "None" && lane_knob(r.m, of).text(6.0) == "6"
+    assert lane_knob(r.m, of).text(NoteNames {}, 0.0) == "None" && lane_knob(r.m, of).text(NoteNames {}, 6.0) == "6"
 }

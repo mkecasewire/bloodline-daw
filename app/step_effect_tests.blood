@@ -36,7 +36,7 @@ test "moves are drawn from the middle, and stay on whole semitones for the pitch
     r.click(0, x + w / 2.0, y + h * 0.2)
     let way = step_value_of(r, id, catalog.STEP_WAYS + 2)
     assert way == 58.33 && catalog.step_semitones(way, 100.0) == 7.0
-    assert r.m.song.device(id) is .Some(d) && way_text(d.params, way) == "+7 st" && way_text(d.params, -100.0) == "\u{2212}12 st"
+    assert r.m.song.device(id) is .Some(d) && way_text(NoteNames {}, d.params, way) == "+7 st" && way_text(NoteNames {}, d.params, -100.0) == "\u{2212}12 st"
     r.click(0, x + w / 2.0, y + h / 2.0)
     assert step_value_of(r, id, catalog.STEP_WAYS + 2) == 0.0
 }
