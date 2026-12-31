@@ -581,7 +581,7 @@ priv fn dawproject_end_beat(p: session.Project) -> f64 {
 }
 
 priv fn session_to_dawproject(song: session.Session, mut lost: DawprojectLost) -> dawproject.Project {
-    let p = song.project()
+    let p = song.project().unlinked()
     let base_bpm = p.bpm.start()
     let sigs = p.beats_per_bar.signatures()
     let tempos: Vec<dawproject.TempoChange> = []

@@ -12,6 +12,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   and see first what changes. [Preferences: Keyboard](app) Read more in [Keyboard and mouse shortcuts](shortcuts.md).
 - **Write a second voice to a melody.** Bloodline adds one to three voices above or below it, a slow line or a bass that fits the
   chords of the song. [Write a second voice…](app) Read more in [Notes](notes.md).
+- **Move several tracks with one fader.** Select tracks anywhere in the song and choose [Link to a fader…](app). Their own faders
+  stay where they are. Read more in [Mixing](mixing.md).
 - **See where the fingers go.** The present and the next chord show as grips for guitar or ukulele, or on piano keys, also with a capo.
   [Chords to play: guitar, ukulele and piano](app) Read more in [Chords of the song](chords.md).
 - **Drop a Live clip into your song.** An `.alc` file lands on a track or a launcher cell, or brings its instrument and effects

@@ -804,6 +804,7 @@ pub fn Model.set_knob(mut m: Model, knob: Knob, value: f64) {
         }
         .Cell { row, track } => m.song.set_cell_gain(row, track, value)
         .Crossfader => m.song.set_crossfader(value)
+        .Link { id } => m.song.set_link_gain(id, value)
         .Macro { track, slot } => m.song.set_macro(macro_control(track, slot), value)
         .Way { .. } => m.set_way_end(knob, value)
     }
@@ -825,6 +826,7 @@ pub fn Model.knob(m: Model, knob: Knob) -> f64 {
         .Send { track, to } => m.send(track, to) ?? 0.0
         .Cell { row, track } => if m.song.cell(row, track) is .Some(c) && c.clip is .Some(x) { x.gain } else { 1.0 }
         .Crossfader => m.song.project().fader().place
+        .Link { id } => if m.link(id) is .Some(l) { l.gain } else { 1.0 }
         .Macro { track, slot } => if m.song.macro_at(macro_control(track, slot)) is .Some(x) { x.value } else { 0.0 }
         .Way { .. } => m.way_end(knob)
     }
