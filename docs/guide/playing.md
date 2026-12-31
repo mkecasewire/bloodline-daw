@@ -171,11 +171,15 @@ The picture in the panel shows what each button does and lights up as you play. 
 | Left stick, sideways | Bends the notes. |
 | Right stick | Moves the first two settings of the open instrument or effect for as long as you push it. The panel names them. |
 
-With **Drums layout** on, the eight buttons are pads of a kit, and the shoulder buttons choose pads 1 to 8 or 9 to 16. It is on
-from the start if the selected track has a kit.
+With **Drums layout** on, the eight buttons are pads of a kit, and the shoulder buttons choose pads 1 to 8 or 9 to 16. It turns on
+by itself when you select a track with a kit, and off on the others. If you change it, that stays for the same kind of track.
 
 - **Teach a button something else.** Click **Teach a button…** and choose what, such as **Play** or **Record**, or right-click a volume and
   choose **Assign to a controller**. Then press the button. Click it in the picture and choose **Forget this** to have its note back.
+- **Teach a stick.** Push it instead of pressing a button. For something like **Play**, each way you can push it learns its own. A volume
+  moves for as long as you push. To forget it, click the stick in the picture.
+- **Play with two.** A second controller plays the next track below that has an instrument. **Another track** in the panel chooses a
+  different one. You hear it, but only the first controller is recorded. Both do what you taught either of them.
 - **Play with this panel closed** goes on while the selected track has an instrument. Otherwise Bloodline reads the controller only while
   the panel is open.
 - **A note starts a little late.** A browser reads a controller only once for each picture: up to 16 ms late on most screens, plus the
@@ -183,7 +187,8 @@ from the start if the selected track has a kit.
 - Unplugging the controller ends all its notes. If the panel says that the browser does not know your controller, its buttons may lie
   elsewhere than in the picture.
 
-Playing records like a MIDI keyboard. What the buttons have learned is remembered in this browser, not in the song.
+Playing records like a MIDI keyboard. What the buttons and sticks have learned is remembered in this browser, not in the
+song. So are the three switches, for each kind of controller.
 
 ## Turn the sound with your knobs
 

@@ -1118,7 +1118,17 @@ picture, but only while `app_gamepad_wanted` says so and one is connected. It ma
   keys that the button began, whatever the panel is set to by then.
 - Each button is also a note on channel 16 of an input that `web/controllers.js` sees beside the MIDI devices. So buttons are learned, kept and
   forgotten like pads. This needs no permission for MIDI. Buttons that go down before the saved assignments are ready wait for them.
-- The right stick sends steps of two endless knobs to a `createFollowKnobs` of its own. `Model.followed` gives it at least two settings.
+- A stick is learned there too: for a job, each way it can be pushed is a button of its own, the notes from 17 on. For a value, each axis
+  is an endless knob, the controllers 0 to 3. What is learned no longer bends or turns anything else.
+- The right stick sends steps of two endless knobs to a `createFollowKnobs` of its own, also parts of a step. `Model.followed` gives it at
+  least two settings.
+
+A second `createGamepad` reads another controller and shares what is learned. It plays into a `createLivePlay` of its own, on the track that
+`app_gamepad_track` names. These notes are heard, but no recorder gets them. The app keeps the octave and the held buttons for each of the two.
+
+`createGamepadChoices` keeps the switches of the panel in the setting `gamepad`, as the number of `app_gamepad_choices` for each kind of
+controller, which is the browser's name for it. The kind that was there last is used before a controller is seen, because the switch for playing
+with the panel closed decides whether one is read at all. Whether the buttons are drums is kept apart for tracks with a kit and without.
 
 ### Playing on a surface
 
