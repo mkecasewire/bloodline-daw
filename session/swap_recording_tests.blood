@@ -1,0 +1,114 @@
+namespace session
+
+// A clip and a cell on A, a drum machine with a pad on B, and a sampled instrument on C, which all play recording 1 of 8 seconds.
+priv fn swap_rig() -> (Session, u32) {
+    let s = fixture()
+    let clip = put_clip(mut s, 1, 2.0, 6.0)
+    assert s.set_fade_out(clip, 1.0) && s.set_clip_tempo(clip, 60.0) && s.set_level_line(clip, [LevelPoint { at: 1.0, level: 0.5 }, LevelPoint { at: 4.5, level: 1.0 }])
+    let row = s.add_row("One") ?? 0
+    assert s.set_cell_sample(row, 1, 1).is_some()
+    let drums = s.set_instrument(2, catalog.DRUMS) ?? 0
+    assert s.set_device_sample(drums, 8, 1)
+    let zones: Vec<f64> = []
+    multisample.push_zone(mut zones, multisample.Zone { start: 8000, end: .Some(48000) }, 8000.0, .None)
+    assert s.set_sampled(3, zones, [1]).is_some()
+    (s, clip)
+}
+
+test "a recording is replaced in a clip, a cell, a pad and a zone in one undo step, and stays in the song" {
+    let (s, id) = swap_rig()
+    let new = add_sample(mut s, 64000)
+    let before = s.save()
+    let old = s.clip(id) ?? fail NotFound {}
+    let was = old.to_owned()
+    let .Some(done) = s.swap_recording(1, new, 0.0) else { fail NotFound {} }
+    assert done.clips == [id] && done.cells.len() == 1 && done.devices.len() == 2 && done.cut.is_empty() && done.moved.is_empty()
+    assert !uses(s.p, 1) && s.sample(1).is_some()
+    assert s.clip(id) is .Some(c) && c == Clip { sample: new, ..was.clone() }
+    let after = s.save()
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(after))?
+    assert copy.save() == after
+    assert s.undo() && s.save() == before && !s.drop_sample(new) && s.redo() && s.save() == after
+}
+
+test "what a shorter recording cannot play is said before, ends earlier or keeps the old one" {
+    let (s, id) = swap_rig()
+    // The clip shows seconds 1 to 5, this one seconds 5 to 6.
+    let late = s.add_clip(1, 1, 20.0) ?? 0
+    assert s.replace_audio(late, 1, 5.0, 1.0)
+    let new = add_sample(mut s, 24000)
+    let before = s.save()
+    let .Some(said) = s.swap_report(1, new, 0.0) else { fail NotFound {} }
+    assert s.save() == before
+    assert said.kept == [late] && said.cut.len() == 2 && said.cut[0] == (id, 2.0) && said.moved.len() == 1
+    assert s.swap_recording(1, new, 0.0) is .Some(done) && done == said
+    assert s.clip(id) is .Some(c) && c.sample == new && c.start == 2.0 && c.dur == 2.0 && c.fade_out == 1.0
+    assert s.clip(late) is .Some(c) && c.sample == 1
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert s.undo() && s.save() == before
+}
+
+test "a recording that begins later is lined up, so that every sound stays at its beat" {
+    let (s, id) = swap_rig()
+    let new = add_sample(mut s, 52000)
+    let .Some(done) = s.swap_recording(1, new, 1.5) else { fail NotFound {} }
+    assert done.cut.len() == 2
+    assert s.clip(id) is .Some(c) && c.start == 2.5 && c.offset == 0.0 && c.dur == 3.5 && c.line[c.line.len() - 1].at == 3.0
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    // One that begins earlier fits everywhere.
+    let long = add_sample(mut s, 80000)
+    assert s.swap_recording(new, long, -1.0) is .Some(x) && x.cut.is_empty()
+    assert s.clip(id) is .Some(c) && c.start == 2.5 && c.offset == 1.0 && c.dur == 3.5
+}
+
+test "linked clips stay linked, and settings that wait and kept mixes follow" {
+    let (s, id) = swap_rig()
+    let copy = s.duplicate_linked([id])
+    let room = s.add_effect(1, catalog.ROOM, 0) ?? 0
+    assert s.set_device_sample(room, 0, 1) && s.keep_mix("Before").is_some() && s.switch_settings(room)
+    let new = add_sample(mut s, 48000)
+    let .Some(done) = s.swap_recording(1, new, 0.0) else { fail NotFound {} }
+    assert done.clips.len() == 1 + copy.len() && done.waiting == 2 && !uses(s.p, 1)
+    for x in copy { assert s.link_of(x) == s.link_of(id) }
+}
+
+test "a frozen track that plays it is no longer frozen, and one undo freezes it again" {
+    let (s, id) = swap_rig()
+    assert s.add_effect(1, catalog.FILTER, 0).is_some()
+    let render = add_sample(mut s, 64000)
+    assert s.freeze([(1, render)])
+    let new = add_sample(mut s, 64000)
+    let before = s.save()
+    let .Some(done) = s.swap_recording(1, new, 0.0) else { fail NotFound {} }
+    assert done.thawed == [1] && s.track(1) is .Some(t) && t.frozen.is_none()
+    assert s.clip(id) is .Some(c) && c.sample == new
+    assert s.undo() && s.save() == before
+}
+
+test "a choice of takes stays with a recording of the same length and never leaves a song that cannot be opened" {
+    let s = fixture()
+    let id = put_clip(mut s, 1, 0.0, 2.0)
+    assert s.replace_audio(id, 1, 0.0, 2.0)
+    if clip_index(s.p, id) is .Some(i) { s.p.clips[i].takes = .Some(Takes { pass: 2.0, count: 4, take: 0, first: .None }) }
+    assert s.mark_take(1, .Some(3), 0.5, 1.0, true)
+    let (same, short) = (add_sample(mut s, 64000), add_sample(mut s, 40000))
+    assert s.swap_recording(1, same, 0.0) is .Some(x) && x.takes.is_empty() && s.take_marks(same).len() == 1
+    assert s.swap_recording(same, short, 0.0) is .Some(y) && y.takes == [id]
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+}
+
+test "unknown and unfinished recordings and tables of waves are refused" {
+    let (s, _) = swap_rig()
+    let table = s.begin_sample("Waves", catalog.OWN_TABLE_RATE.to_f64(), 1, 2048) ?? 0
+    assert s.feed_sample(table, Vec.filled<f32>(2048, 0.5), [])
+    let partial = s.begin_sample("Half", 8000.0, 1, 8000) ?? 0
+    let before = s.project().to_owned()
+    for new in [1u32, 99, table, partial] { assert s.swap_report(1, new, 0.0).is_none() && s.swap_recording(1, new, 0.0).is_none() }
+    let good = add_sample(mut s, 8000)
+    assert s.swap_recording(1, good, std.f64.NAN).is_none() && s.swap_recording(1, good, 1.0e9) is .None && s.swap_recording(good, 1, 0.0).is_none()
+    assert s.drop_sample(good) && s.project() == before
+}
