@@ -244,12 +244,13 @@ export function createMidiOut({
 
   function move(track, what, value, at) {
     if (what >= STYLED) {
-      const amount = byte(value)
-      if (track.sent.get(what) === amount) return
-      track.sent.set(what, amount)
       const channel = what >= STYLE_CHANNEL ? Math.floor(what / STYLE_CHANNEL) - 1 : track.channel
       const number = what % STYLE_CHANNEL
-      return send(track, number === STYLE_PROGRAM ? [PROGRAM | channel, byte(value - 1)] : [CONTROL | channel, number - STYLED, amount], at)
+      const isProgram = number === STYLE_PROGRAM
+      const amount = byte(isProgram ? value - 1 : value)
+      if (track.sent.get(what) === amount) return
+      track.sent.set(what, amount)
+      return send(track, isProgram ? [PROGRAM | channel, amount] : [CONTROL | channel, number - STYLED, amount], at)
     }
     if (what === 0) {
       const bend = Math.max(0, Math.min(16383, Math.round(8192 + value * (value < 0 ? 8192 : 8191))))
@@ -335,8 +336,12 @@ export function createMidiOut({
       run.wheels[wheel] = value
       move(track, wheel, value, at)
     }
-    // Ahead by a step, so that a style is there before its note.
-    for (const { what: styled, points } of what?.styled ?? []) move(track, styled, valueAt(points, walk(what, position, STEP)), at)
+    // Ahead by a step, so that a style is there before its note, but never before its first point.
+    const ahead = walk(what, position, STEP)
+    for (const { what: styled, points } of what?.styled ?? []) {
+      if (!points.length || ahead < points[0]) continue
+      move(track, styled, valueAt(points, ahead), at)
+    }
     run.fresh = false
   }
 

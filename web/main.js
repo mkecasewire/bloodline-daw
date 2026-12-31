@@ -1454,7 +1454,8 @@ let effected = new Set()
 
 /** A note of a layer: on a hardware synth, or else in the engine if the track that is played is `outside`. */
 function playLayer(note, outside = false, time) {
-  if (effected.has(note[0]) || !midiOut.play(...note, time)) outside && audio.live(...note)
+  const [layerTrack, layerPitch, layerVelocity, layerOn] = note
+  if (effected.has(layerTrack) || !midiOut.play(layerTrack, handStyles.place(layerTrack, layerPitch, layerOn), layerVelocity, layerOn, time)) outside && audio.live(...note)
 }
 const playedTrack = createPlayedTrack(settings)
 

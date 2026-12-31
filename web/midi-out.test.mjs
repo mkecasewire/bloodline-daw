@@ -553,3 +553,24 @@ test('a playing style goes out before its note, also from the middle, and on a c
   s.run(100)
   assert.deepEqual(s.notes(0, from).slice(0, 2).map(([what, pitch]) => [what, pitch]), [['on', 26], ['off', 26]])
 })
+
+test('a style program waits for its first point time, sends on seek, and distinguishes 127 from 128', async () => {
+  const notes = [0, 0.5, 60, 0.5, 2, 0.5, 62, 0.5, 3, 0.5, 64, 0.5]
+  const moves = [{ what: 256, points: [1.995, 127, 2.995, 127, 2.995, 128] }]
+  const s = await studio([row({ notes, moves })]).open()
+  s.play(0)
+  s.run(500)
+  assert.deepEqual(s.ports[0].got.filter(({ data }) => data[0] === 0xc0), [])
+  s.run(2700)
+  const programs = s.ports[0].got.filter(({ data }) => data[0] === 0xc0).map(({ data, at }) => [data[1], Math.round(at) - 1000])
+  assert.deepEqual(programs.map(([p]) => p), [126, 127])
+  assert.ok(programs[0][1] > 1970 && programs[0][1] <= 1995, `first: ${programs[0][1]}`)
+  assert.ok(programs[1][1] > 2970 && programs[1][1] <= 3000, `second: ${programs[1][1]}`)
+  s.stop()
+  s.run(100)
+  const from = s.ports[0].got.length
+  s.play(2.1)
+  s.run(100)
+  assert.deepEqual(s.ports[0].got.slice(from).filter(({ data }) => data[0] === 0xc0).map(({ data }) => data[1]), [126])
+})
+

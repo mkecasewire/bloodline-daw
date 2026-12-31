@@ -181,8 +181,8 @@ pub fn Session.switches_to_styles(mut s: Session, track: u32) -> bool {
             let pressed = [n.pitch.to_u32() for n in xs[i..next] if !n.mute && has(keys, n.pitch.to_u32())]
             if style_of_keys(d, pressed) is .Some(k) { now = d.styles[k].id }
             for n in xs[i..next] {
-                if has(keys, n.pitch.to_u32()) { continue }
-                out.push(notes.Note { style: if now == 0 { n.style } else { now }, ..n })
+                if !n.mute && has(keys, n.pitch.to_u32()) { continue }
+                out.push(if n.mute || n.style != 0 || now == 0 { n } else { notes.Note { style: now, ..n } })
             }
             if xs[i].start < offset + dur - TOUCH { after = now }
             i = next

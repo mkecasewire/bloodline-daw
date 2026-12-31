@@ -106,3 +106,27 @@ test "lists that are not right are refused, and so is a song with one" {
     assert load_reason(mut copy, s.save().replace("\"key\":24", "\"key\":128")) == "an instrument has invalid playing styles"
     assert s.hand_style(1) == "{\"channel\":0,\"keys\":[24],\"held\":false,\"moves\":[]}" && s.hand_style(2) == ""
 }
+
+test "switches_to_styles keeps explicit note styles and muted switches" {
+    let (s, id, clip) = styled_line(PLUGIN)
+    assert s.set_styles(id, [
+        Style { id: 1, name: "A", sends: [.Key { key: 24 }] }
+        Style { id: 2, name: "B", sends: [.Key { key: 26 }] }
+    ], STYLE_LEAD_MS)
+    assert s.set_clip_notes(clip, [
+        notes.Note { start: 0.0, length: 0.05, pitch: 24 }
+        notes.Note { start: 0.5, length: 0.5, pitch: 60, style: 0 }
+        notes.Note { start: 1.0, length: 0.5, pitch: 62, style: 2 }
+        notes.Note { start: 1.5, length: 0.05, pitch: 26, mute: true }
+        notes.Note { start: 2.0, length: 0.5, pitch: 64, style: 0 }
+    ])
+    assert s.switches_to_styles(1)
+    let got = s.clip_notes(clip) ?? []
+    assert [(n.pitch, n.style, n.mute) for n in got] == [
+        (60, 1, false)
+        (62, 2, false)
+        (26, 0, true)
+        (64, 1, false)
+    ]
+}
+
