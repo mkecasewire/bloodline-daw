@@ -22,6 +22,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   fifty steps stay with each song in this browser. [Undo steps…](app) Read more in [Saving and backups](storage.md).
 - **See and place your tracks in a room.** Drag marks to the side for the pan and to the back or front for the volume, several
   at once. [Place the tracks in a room…](app) Read more in [Mixing](mixing.md).
+- **Make two recordings of a voice sound like one.** Select the clips to change, right-click the one that sounds right and choose
+  **Edit audio › Sound like this one…**. Read more in [Mixing](mixing.md).
 - **Use the keys you know from another program.** Start from those of Ableton Live, FL Studio, Logic, Cubase or REAPER,
   and see first what changes. [Preferences: Keyboard](app) Read more in [Keyboard and mouse shortcuts](shortcuts.md).
 - **Let a reversed swell lead into a word.** Right-click one or more clips and choose **Edit audio › Swell before…** for a reverb that

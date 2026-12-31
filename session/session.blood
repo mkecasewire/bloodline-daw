@@ -241,6 +241,8 @@ pub struct Session {
     priv base: Option<Project>
     // First id reserved for temporary renders during practice, or zero outside practice.
     priv practice_from: u32 = 0
+    // Whether the open gesture is only tried.
+    priv trial: bool = false
     priv rev: u64
     priv material: u64 = 1
     priv take: Option<Take> = .None
@@ -315,6 +317,7 @@ priv fn replace_project(mut s: Session, move p: Project) {
     store_texts(mut s)
     s.base = .None
     s.practice_from = 0
+    s.trial = false
     s.renders.clear()
     s.named.clear()
     s.stretches.clear()
@@ -1229,6 +1232,22 @@ pub fn Session.begin_practice(mut s: Session) {
     s.practice_from = s.next_sample
 }
 
+/// Opens a gesture for what is only tried: it is taken back, not kept, if another gesture takes over. `keep_trial` keeps it.
+pub fn Session.begin_trial(mut s: Session) {
+    s.begin()
+    s.trial = true
+}
+
+/// Whether the open gesture is one of `begin_trial`.
+pub fn Session.in_trial(s: Session) -> bool { s.trial }
+
+/// Closes what was tried as one undo step.
+pub fn Session.keep_trial(mut s: Session) {
+    if !s.trial { return }
+    s.trial = false
+    s.commit()
+}
+
 /// Whether the open gesture is for practice.
 pub fn Session.practising(s: Session) -> bool { s.practice_from != 0 }
 
@@ -1246,7 +1265,7 @@ pub fn Session.restart(mut s: Session) -> bool {
 
 /// Closes the gesture and records it as one undo step, if it changed anything.
 pub fn Session.commit(mut s: Session) {
-    if s.practising() { s.cancel(); return }
+    if s.practising() || s.trial { s.cancel(); return }
     let base = std.mem.replace(mut s.base, .None)
     if move base is .Some(b) {
         if s.p != b { record(mut s, move b) } else { sweep(mut s) }
@@ -1258,6 +1277,7 @@ pub fn Session.commit(mut s: Session) {
 pub fn Session.cancel(mut s: Session) {
     s.restart()
     s.base = .None
+    s.trial = false
     if s.practising() {
         let first = s.practice_from
         s.stretches.retain { x => x.id < first }
