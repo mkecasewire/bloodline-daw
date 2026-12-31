@@ -161,6 +161,14 @@ priv fn chords_play(effects: [Device]) -> bool { effects.any({ d => d.on && d.fo
 // Whether the instrument of a track strums the chords of the song.
 priv fn strums_song(t: Track) -> bool { if t.instrument is .Some(d) { d.on && d.kind == catalog.STRUMMED } else { false } }
 
+// From where to where the chords make tracks sound that have no notes there: those with a pattern that strums them.
+priv fn strummed_beats(p: Project, tracks: [Track]) -> Option<(f64, f64)> {
+    if p.chords.is_empty() || !tracks.any({ t => strums_song(t) && t.instrument is .Some(d) && d.params[catalog.STRUM_PATTERN.to_u64()] > 0.0 }) { return .None }
+    let end = 0.0f64
+    for c in p.chords { end = std.f64.max(end, c.end()) }
+    .Some((p.chords[0].beat, end))
+}
+
 // The chords of the song as the engine takes them: from which beat on, the pitch classes as bits, C = 1, then the bass,
 // 1 and the root; or 0 where there is none.
 priv fn chord_points(p: Project) -> Vec<Point> {

@@ -175,6 +175,12 @@ pub fn Session.render_input(s: Session, part: Part, mut out: [f64]) -> u64 {
     let end = part_end(s.p, all)
     let made = alone(s.p, t, move clips, t.effects.clone())
     if part is .Track { .. } { made.tracks[0].layer = t.layer }
+    // The chords outside of a part would go on after its end.
+    if !(part is .Track { .. }) && strums_song(t) {
+        let first = first_beat(all)
+        for c in mut made.chords { let to = std.f64.min(c.end(), end); c.beat = std.f64.max(c.beat, first); c.length = to - c.beat }
+        made.chords.retain { c => c.length > TOUCH }
+    }
     let keys = key_song(s.p, t.id)
     if !keys.tracks.is_empty() {
         let ids = [x.id for x in keys.tracks]
