@@ -1,0 +1,115 @@
+/// Files made here byte by byte. Every sound in them is invented.
+namespace sysex
+
+// A message with these numbers and a right sum.
+priv fn message(kind: u8, data: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = [0xF0, 0x43, 0, kind, if kind == 9 { 0x20 } else { 1 }, if kind == 9 { 0 } else { 27 }]
+    for x in data { out.push(x) }
+    out.push(((128 - sum(data) % 128) % 128).to_u8())
+    out.push(0xF7)
+    out
+}
+
+// The numbers of a voice in a bank. Voice `n` has a level of its own in each operator.
+priv fn packed(n: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for op in 0..6u64 {
+        for x in [99u8, 80, 60, 40, 98, 77, 55, 0, 39, 10, 20] { out.push(x) }
+        // Right curve 2, left 1; detune 9, rate scaling 5; velocity 6, tremolo 3; level; coarse 17, fixed; fine.
+        for x in [9u8, 77, 27, (n * 3 + op).to_u8(), 35, 50] { out.push(x) }
+    }
+    for x in [90u8, 91, 92, 93, 50, 51, 52, 53, 31, 14, 35, 36, 37, 38, 89, 36] { out.push(x) }
+    let name = std.bytes.of_str(if n < 10 { "VOICE  0$n" } else { "VOICE  $n" })
+    for x in name { out.push(x) }
+    out.push(32)
+    out
+}
+
+priv fn bank() -> Vec<u8> {
+    let all: Vec<u8> = []
+    for n in 0..32u64 { for x in packed(n) { all.push(x) } }
+    message(9, all)
+}
+
+priv fn single() -> Vec<u8> {
+    let numbers: Vec<u8> = []
+    for x in unpacked(packed(7)) { numbers.push(x) }
+    message(0, numbers)
+}
+
+priv fn joined(parts: [Vec<u8>]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for p in parts { for x in p { out.push(x) } }
+    out
+}
+
+test "a bank of 32 has every number where the manual puts it" {
+    let file = bank()
+    assert file.len() == 4104
+    let f = read(file)?
+    assert f.voices.len() == 32 && f.wrong_sums == 0 && f.damaged == 0 && f.others == 0
+    for n in 0..32u64 {
+        let v: view Voice = f.voices[n]
+        assert v.name == (if n < 10 { "VOICE  0$n" } else { "VOICE  $n" })
+        // Operator 6 is the first in the file.
+        for op in 0..6u64 { assert v.ops[op].level.to_u64() == n * 3 + 5 - op }
+    }
+    let v: view Voice = f.voices[3]
+    let x = v.ops[2]
+    assert x.rates == [99, 80, 60, 40] && x.levels == [98, 77, 55, 0]
+    assert x.break_key == 39 && x.depths == [10, 20] && x.curves == [1, 2]
+    assert x.rate_scale == 5 && x.detune == 9 && x.velocity == 6 && x.tremolo == 3
+    assert x.fixed && x.coarse == 17 && x.fine == 50
+    assert v.pitch_rates == [90, 91, 92, 93] && v.pitch_levels == [50, 51, 52, 53]
+    assert v.algorithm == 31 && v.feedback == 6 && v.lfo_speed == 35 && v.lfo_delay == 36 && v.lfo_pitch == 37 && v.lfo_level == 38
+    assert v.lfo_wave == 4 && v.lfo_sense == 5 && v.transpose == 36
+}
+
+test "a single voice, several parts in one file and other messages between them" {
+    assert single().len() == 163
+    let other: Vec<u8> = [0xF0, 0x41, 1, 2, 3, 0xF7]
+    let f = read(joined([single(), other, bank(), [0u8, 1, 2], single()]))?
+    assert f.voices.len() == 34 && f.others == 1 && f.damaged == 0 && f.wrong_sums == 0
+    assert f.voices[0].name == "VOICE  07" && f.voices[33].name == "VOICE  07" && f.voices[1].name == "VOICE  00"
+    assert f.voices[0].ops == f.voices[8].ops && f.voices[0].pitch_levels == f.voices[8].pitch_levels
+    assert f.voices[0].lfo_wave == f.voices[8].lfo_wave && f.voices[0].transpose == f.voices[8].transpose
+}
+
+test "a wrong sum is counted and the voices are read" {
+    let file = bank()
+    file[4102] = (file[4102] + 1) % 128
+    let f = read(file)?
+    assert f.voices.len() == 32 && f.wrong_sums == 1
+}
+
+priv fn refusal(data: [u8]) -> str {
+    let _ = read(data) catch { Refused { reason } => return reason }
+    ""
+}
+
+test "a cut file is refused at every length, and stops no good part beside it" {
+    let file = bank()
+    for n in [6u64, 100, 163, 4000, 4096, 4101, 4102] { assert refusal(file[0..n]).starts_with("It is damaged") }
+    for n in 0..5u64 { assert refusal(file[0..n]) == "It has no sounds of a DX7." }
+    // Only the last mark is missing.
+    assert read(file[0..4103])?.voices.len() == 32
+    let f = read(joined([file[0..2000].to_vec(), single()]))?
+    assert f.voices.len() == 1 && f.damaged == 1
+    // A mark inside ends the message.
+    file[900] = 200
+    assert refusal(file).starts_with("It is damaged")
+    assert refusal(Vec.filled(MAX_BYTES + 1, 0u8)) == "It is larger than 4 MB."
+}
+
+test "numbers out of range and strange names become usable" {
+    let f = read(message(9, Vec.filled(4096, 127u8)))?
+    for v in f.voices {
+        assert v.name == "" && v.algorithm == 31 && v.feedback == 7 && v.lfo_wave == 5 && v.transpose == 48
+        for x in v.ops { assert x.level == 99 && x.detune == 14 && x.coarse == 31 && x.fine == 99 && x.rates == [99; 4] }
+    }
+}
+
+test "no more than a thousand voices are read" {
+    let f = read(joined(Vec.filled(32, bank())))?
+    assert f.voices.len() == 1000 && f.too_many == 24
+}

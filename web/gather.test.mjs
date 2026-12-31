@@ -98,6 +98,7 @@ test('the first bytes decide the kind, and the name only where they do not tell'
     ['video', 'a.mov', '\0\0\0\x08wide'],
     ['midi', 'a.wav', 'MThd'],
     ['guitarpro', 'a.bin', '\x18FICHIER GUITAR PRO v5.10'],
+    ['sysex', 'a.syx', '\xf0\x43\0\x09\x20\0'],
     ['guitarpro', 'a.gp', `PK\x03\x04${'0'.repeat(26)}Content/`],
     ['lyrics', 'a.lrc', '[00:01.00]La la'],
     ['lyrics', 'A.SRT', '1\n00:00:01,000 --> 00:00:02,000\nLa la\n'],

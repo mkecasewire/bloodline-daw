@@ -14,6 +14,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   take every open clip, and the strip under the notes shows them all. Read more in [Notes](notes.md).
 - **Add a fill that fits your beat.** On a drum clip, choose from six fills made from its drums and its swing, once or every few
   bars, or leave all but the kick out for a moment. [Add a fill…](app) Read more in [Notes](notes.md).
+- **Open sounds of a DX7.** Drop a `.syx` file on the window, listen to its sounds, then put one on a track or keep all in
+  My sounds. They play on the FM synth. Read more in [Instruments](instruments.md).
 - **Catch an idea on the phone.** Tap **Record an idea**, add layers with headphones and take the song to the computer.
   Read more in [Tablets, pens and phones](touch.md).
 - **Do what most tracks need in one effect.** **Channel strip** has a low cut, a gate, a compressor with one setting, four bands of tone,
