@@ -18,7 +18,7 @@ priv fn beatboxing() -> (Rig, u32) {
     r.redraw()
     r.press_button("Notes")
     r.press_button("Turn into drums…")
-    assert asked(mut r) == "300:$id" && r.m.menu is .Beatbox
+    assert asked(mut r) == "390:$id" && r.m.menu is .Beatbox
     (r, id)
 }
 
@@ -36,11 +36,11 @@ test "beatboxing at its own tempo becomes a corrected beat on the grid in one un
     r.press_button("Of the song")
     r.press_button("As spoken, 100")
     r.press_button("Listen to group 2")
-    assert asked(mut r) == "301:2"
+    assert asked(mut r) == "391:2"
     r.press_button("Clap for group 3")
     r.press_button("Leave out for group 4")
     r.press_button("Add drums")
-    assert r.m.menu is .None && asked(mut r).contains("300:0")
+    assert r.m.menu is .None && asked(mut r).contains("390:0")
     let p = r.m.song.project()
     assert p.tracks.len() == tracks + 1 && p.tracks[1].instrument is .Some(d) && d.kind == catalog.DRUMS
     // 0.1 seconds after beat 8 of the song is nearest to beat 8. The loudest of each drum plays at full strength.

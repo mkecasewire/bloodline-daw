@@ -3,8 +3,8 @@
 namespace app
 
 // Requests to the host; see docs/architecture.md.
-priv const BEATBOX_LISTEN: u32 = 300
-priv const BEATBOX_HEAR: u32 = 301
+priv const BEATBOX_LISTEN: u32 = 390
+priv const BEATBOX_HEAR: u32 = 391
 
 priv const BEATBOX_W: f64 = 640.0
 priv const BEATBOX_H: f64 = 330.0
