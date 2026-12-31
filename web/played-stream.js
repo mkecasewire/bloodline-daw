@@ -174,7 +174,17 @@ export class PlayedStream {
     }
     this.notes = []
     const later = others.map((moves) => packMoves([...moves, ...clock]))
-    this.port.postMessage({ serial: this.asked++, data, moves: later }, [data, ...later])
+    const message = { serial: this.asked++, data, moves: later }
+    if (this.sides && frames > 1) this.pending = { message, frames }
+    else this.port.postMessage(message, [data, ...later])
+  }
+
+  // The keys go out in this same quantum, once its side inputs are available.
+  after() {
+    if (!this.pending) return
+    const { message, frames } = this.pending
+    this.pending = undefined
+    this.sides.send(this.port, message, frames)
   }
 
   /**
@@ -184,7 +194,7 @@ export class PlayedStream {
   pull(left, right, at) {
     const frames = left.length
     this.playing = at !== undefined
-    this.at = at === undefined ? this.at + frames : at + this.lead * frames
+    this.at = at === undefined ? this.at + frames : this.sides ? at : at + this.lead * frames
     if (this.asked - this.next < MOST_WAITING) this.ask(frames)
     // They are late already.
     else for (const note of this.notes) note.at = 0
@@ -227,6 +237,7 @@ export class PlayedStream {
     this.notes = [...this.held].map((key) => ({ at: 0, key, velocity: 0 }))
     this.turn(0, 0, 0)
     if (this.notes.length || [...(this.wheels ?? [])].some(([setting, value]) => this.known.get(setting) !== value)) this.ask(1)
+    this.sides?.close()
     this.port.close()
   }
 }
@@ -301,10 +312,13 @@ export class BusStream {
     new Uint8Array(data).set(new Uint8Array(first), HEAD + frames * 8)
     this.unanswered++
     this.sent.add(serial)
-    this.port.postMessage({ serial, data, moves: others }, [data, ...others])
+    const message = { serial, data, moves: others }
+    if (this.sides) this.sides.send(this.port, message, frames)
+    else this.port.postMessage(message, [data, ...others])
   }
 
   end() {
+    this.sides?.close()
     this.port.close()
   }
 }

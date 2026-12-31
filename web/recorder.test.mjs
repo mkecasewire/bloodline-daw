@@ -1100,3 +1100,19 @@ test('the song goes on being there when an input is closed, and can be let go', 
   await recorder.song(0)
   assert.throws(() => recorder.start(undefined, null, [SONG]), /Choose an input/)
 })
+
+test('the microphone check borrows just the chosen input for ten seconds, then restores monitoring', async () => {
+  settings = { channelCount: 2, echoCancellation: true }
+  await recorder.open()
+  recorder.monitor(true)
+  const result = recorder.checkInput([1], new AbortController().signal)
+  assert.equal(monitored(), 0)
+  render(RATE * 10.3, (_, count) => [new Float32Array(count), new Float32Array(count).fill(-0.25)])
+  const sample = await result
+  assert.equal(sample.settings.echoCancellation, true)
+  assert.equal(sample.channels.length, 1)
+  assert.equal(sample.channels[0].length, RATE * 10)
+  assert.ok(sample.channels[0].every(x => x === -0.25))
+  assert.equal(monitored(), 1)
+  assert.equal(recorder.recording(), false)
+})

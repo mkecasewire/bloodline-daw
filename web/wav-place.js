@@ -87,12 +87,12 @@ export function wavHead({ rate, channels = 2, bits, code = bits === 32 ? 3 : 1, 
  * Turns the parts of a WAV file of `encodeWav` into those of an AIFF file with the same sound, whose bytes come the other way
  * round. Changes the audio in place. `extra` holds chunks that go behind it.
  */
-export function toAiff([, ...audio], { rate, bits, frames, extra = none }) {
+export function toAiff([, ...audio], { rate, bits, channels = 2, frames, extra = none }) {
   const width = bits / 8
-  const size = frames * 2 * width
+  const size = frames * channels * width
   const float = bits === 32
   const common = bytes(float ? 24 : 18, (view, text) => {
-    view.setUint16(0, 2)
+    view.setUint16(0, channels)
     view.setUint32(2, frames)
     view.setUint16(6, bits)
     // The rate as a float of 80 bits.
@@ -104,7 +104,7 @@ export function toAiff([, ...audio], { rate, bits, frames, extra = none }) {
   // Only AIFF-C has floats, and asks for the date of its version.
   const version = float ? chunk('FVER', Uint8Array.of(0xa2, 0x80, 0x51, 0x40), true) : none
   const comm = chunk('COMM', common, true)
-  const whole = 4 + version.length + comm.length + 16 + size + extra.length
+  const whole = 4 + version.length + comm.length + 16 + size + (size % 2) + extra.length
   if (whole > MOST) throw Error('The arrangement is too long for an AIFF file. Choose WAV.')
   const start = bytes(12, (view, text) => {
     text(0, 'FORM')
@@ -116,7 +116,8 @@ export function toAiff([, ...audio], { rate, bits, frames, extra = none }) {
     view.setUint32(4, 8 + size)
   })
   for (const part of audio) {
-    for (let at = 0; at < part.length; at += width) {
+    // The byte that makes an odd size even stays as it is.
+    for (let at = 0; at + width <= part.length; at += width) {
       for (let a = at, b = at + width - 1; a < b; a++, b--) [part[a], part[b]] = [part[b], part[a]]
     }
   }

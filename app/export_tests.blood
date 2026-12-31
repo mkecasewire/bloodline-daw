@@ -18,6 +18,7 @@ priv fn fill_in(mut r: Rig, detail: ExportDetail, text: str) {
         .Album => r.m.export_ui.album = move typed
         .Year => r.m.export_ui.year = move typed
         .Key => r.m.export_ui.key = move typed
+        .Episode => r.m.export_ui.episode = move typed
     }
 }
 

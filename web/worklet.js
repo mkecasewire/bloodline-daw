@@ -4,6 +4,7 @@ import { Engine } from './engine.js'
 import { HeardInputs } from './heard-inputs.js'
 import { createLayerKeys } from './layers.js'
 import { createLoad } from './load.js'
+import { liveSides } from './live-sides.js'
 import { BusStream, PlayedStream } from './played-stream.js'
 import { ReferenceMonitor } from './reference-monitor.js'
 import { warmUp } from './warm.js'
@@ -46,6 +47,7 @@ class Player extends AudioWorkletProcessor {
     // Device id to how late sound comes back to its place, and to the stream that brings it.
     this.reach = new Map()
     this.buses = new Map()
+    this.listen = liveSides()
     // The last message about the wheels.
     this.wheels = null
     // The track whose keys go through effects on notes, or 0.
@@ -161,12 +163,15 @@ class Player extends AudioWorkletProcessor {
         const late = (times) => this.port.postMessage({ type: 'late', device, times })
         this.closeBus(device)
         this.buses.set(device, new BusStream({ ...message, rate: sampleRate, late }))
+        this.listen(this.engine, this.buses.get(device), message.sources)
         x.bl_outside(handle, device, this.reach.get(device) ?? 0, true)
         return
       }
       case 'streamLanes': {
         const { track, device, lanes } = message
         const bus = this.buses.get(device)
+        const stream = bus ?? (track && this.played?.track === track ? this.played.stream : undefined)
+        if (stream && 'sources' in message) this.listen(this.engine, stream, message.sources)
         if (bus) bus.moves = lanes
         if (track && this.played?.track === track) this.played.stream.lanes = lanes
         return
@@ -208,6 +213,7 @@ class Player extends AudioWorkletProcessor {
       case 'played':
         this.endPlayed()
         this.played = { id: message.id, track: message.track, stream: new PlayedStream({ ...message, rate: sampleRate }) }
+        this.listen(this.engine, this.played.stream, message.sources)
         this.turnPlayed()
         this.quiet = false
         return
@@ -453,6 +459,7 @@ class Player extends AudioWorkletProcessor {
       this.next = currentFrame + left.length
       const song = outputs[1]
       for (let i = 0; i < this.outlets; i++) this.engine.outlet(i, song[2 * i], song[2 * i + 1])
+      this.played?.stream.after()
       for (const bus of this.buses.values()) bus.after(this.engine, left.length)
       this.reference?.apply(left, right, position, this.engine.x.bl_playing(this.engine.handle))
       this.ears.apply(left, right)

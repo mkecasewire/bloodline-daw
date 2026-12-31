@@ -140,11 +140,13 @@ struct Reader {
     zones_read: u64 = 0
     devices_read: u64 = 0
     plugin_text: u64 = 0
-    // The grooves of the set, the clips of notes that got theirs, the audio clips that did not, and whether chance was left out.
+    // The grooves of the set, the clips of notes and of audio that got theirs, whether a recording lacks a part of it, and the
+    // audio clips that did not get it.
     pool: Vec<SetGroove> = []
     swung: u64 = 0
+    paced: u64 = 0
+    partly: bool = false
     stiff: u64 = 0
-    chancy: bool = false
     // The envelopes of the track being read, by the id of the setting that they control.
     curves: Map<str, u32> = Map.new<str, u32>()
     // Controls named by clips in this track's slots, and the racks whose selector can move.
@@ -471,13 +473,15 @@ fn Reader.heard(mut r: Reader, clip: u32, file: u64) -> Option<Heard> {
     pitch = std.f64.clamp(pitch, -48.0, 48.0)
     let plain = Source { file, map: [], semitones: 0.0 }
     if !r.doc.on(clip, "IsWarped") {
+        r.audio_groove(clip)
         // Without warping, content is counted in seconds of the file, and a change of pitch changes the speed too.
         let speed = std.f64.exp2(pitch / 12.0)
         let length = seconds / speed
         if pitch.abs() > 0.001 { plain = Source { file, map: [0.0, 0.0, seconds, length], semitones: pitch } }
         return .Some(Heard { source: plain, scale: 1.0 / speed, shift: 0.0, unit: beat, length })
     }
-    let w = warp_map(r.markers(clip), seconds, beat)?
+    let markers = steady_markers(r.markers(clip), beat)?
+    let w = warp_map(r.grooved(clip, move markers, seconds, if r.doc.num(clip, "WarpMode") == .Some(3.0) { 0.0 } else { pitch }), seconds, beat)?
     let length = w.map[w.map.len() - 1]
     let mode = r.doc.num(clip, "WarpMode") ?? 0.0
     // Mode 3 changes speed like a record: the pitch follows.
@@ -503,7 +507,6 @@ pub fn Reader.audio_clip(mut r: Reader, mut track: Track, clip: u32) {
         r.muted += 1
         return
     }
-    r.audio_groove(clip)
     let .Some(file) = r.file(r.doc.child(clip, "SampleRef")) else {
         r.broken += 1
         return
@@ -569,7 +572,7 @@ pub fn Reader.markers(r: Reader, clip: u32) -> Vec<(f64, f64)> {
 struct Warp { first: f64, map: Vec<f64> }
 
 // `.None` unless there are two markers or more, rising in both beats and seconds.
-priv fn warp_map(all: Vec<(f64, f64)>, seconds: f64, beat: f64) -> Option<Warp> {
+priv fn steady_markers(all: Vec<(f64, f64)>, beat: f64) -> Option<Vec<(f64, f64)>> {
     if all.len() < 2 { return .None }
     // Live leaves markers in one place, a rounding error apart. Only the first of them counts.
     let markers: Vec<(f64, f64)> = [all[0]]
@@ -586,6 +589,11 @@ priv fn warp_map(all: Vec<(f64, f64)>, seconds: f64, beat: f64) -> Option<Warp> 
         let bpm = 60.0 * (b.0 - a.0) / (b.1 - a.1)
         markers.push((a.0 + 1.0, a.1 + (if bpm >= MIN_BPM && bpm <= MAX_BPM { 60.0 / bpm } else { beat })))
     }
+    .Some(markers)
+}
+
+priv fn warp_map(all: Vec<(f64, f64)>, seconds: f64, beat: f64) -> Option<Warp> {
+    let markers = steady_markers(all, beat)?
     let first = beat_at(markers, 0.0)
     let points: Vec<(f64, f64)> = [(0.0, 0.0)]
     let inner: Vec<f64> = [s for (_, s) in markers if s > 0.0 && s < seconds]
@@ -611,9 +619,25 @@ priv fn warp_map(all: Vec<(f64, f64)>, seconds: f64, beat: f64) -> Option<Warp> 
 
 // Outside the markers, the tempo of the nearest two goes on.
 priv fn beat_at(markers: Vec<(f64, f64)>, second: f64) -> f64 {
-    let i: u64 = 1
-    while i + 1 < markers.len() && markers[i].1 < second { i += 1 }
+    let i = pair_at(markers.len(), { k => markers[k].1 < second })
     let (b0, s0) = markers[i - 1]
     let (b1, s1) = markers[i]
     b0 + (second - s0) * (b1 - b0) / (s1 - s0)
+}
+
+fn second_at(markers: Vec<(f64, f64)>, beat: f64) -> f64 {
+    let i = pair_at(markers.len(), { k => markers[k].0 < beat })
+    let (b0, s0) = markers[i - 1]
+    let (b1, s1) = markers[i]
+    s0 + (beat - b0) * (s1 - s0) / (b1 - b0)
+}
+
+// The first of `count` rising markers that does not lie before a place, but never the first or beyond the last of all.
+priv fn pair_at(count: u64, before: |u64| -> bool) -> u64 {
+    let (low, high) = (1u64, count - 1)
+    while low < high {
+        let half = (low + high) / 2
+        if before(half) { low = half + 1 } else { high = half }
+    }
+    low
 }

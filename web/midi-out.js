@@ -88,6 +88,7 @@ export function createMidiOut({
   const tracks = new Map()
   let loop = null
   // The last report of the engine; `at` is when its position is heard.
+  let recording = false
   let last = { at: 0, position: 0, playing: false, launches: [] }
   let reported = 0
   let dirty = false
@@ -348,6 +349,7 @@ export function createMidiOut({
   }
 
   function tick() {
+    if (recording) return
     const time = now()
     if (dirty && (!last.playing || time - loaded >= REREAD)) load()
     const runs = last.playing && time - reported < LOST
@@ -525,6 +527,46 @@ export function createMidiOut({
     ready(id) {
       const track = trackOf(id)
       return !!track?.port && track.heard
+    },
+
+    /** Play just this track from the song, once, using the same clock, notes and automation as playback.
+     * The recorder calls step at least as often as the usual timer. No launcher cells or timeline loop. */
+    record(id, position, time) {
+      if (dirty) load()
+      const track = trackOf(id)
+      if (last.playing || recording) throw Error('Stop playback and recording first')
+      if (!track?.port) throw Error('Choose a connected MIDI output for the synth')
+      if (!track.song.rows.length) throw Error('This track has no notes to send')
+      silence(track)
+      const song = { ...track.song, loop: null }
+      const solo = { ...track, song, source: () => song, program: '' }
+      const early = solo.settings[DELAY]
+      const at = heardAt(time)
+      const run = begin(solo, 0, at, position)
+      let next = at
+      recording = true
+      choose(solo)
+      return {
+        step() {
+          if (last.playing || track.port !== solo.port || !solo.port || solo.port.state === 'disconnected') {
+            throw Error('Playback started or the MIDI output was disconnected')
+          }
+          const horizon = now() + AHEAD + early
+          if (run.at < now() - 400) throw Error('MIDI playback fell behind')
+          while (next < horizon) {
+            control(solo, position + (next - at) / 1000, next - early)
+            next += STEP
+          }
+          advance(solo, run, horizon, early)
+        },
+        stop() {
+          recording = false
+          silence(solo)
+          track.again = solo.again
+          track.last = solo.last
+          track.sent.clear()
+        },
+      }
     },
 
     /** A note played by hand, now or when `time` on the audio clock is heard. False if the track has no hardware synth. */

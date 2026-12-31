@@ -197,6 +197,115 @@ function getSample(samples, key, rawOnly = false) {
   return found
 }
 
+function sampleInfoOf(head) {
+  if (!head) return undefined
+  if (head.format === 'flac') return { rate: head.rate, channels: head.count, frames: head.frames, format: 'flac' }
+  if (head.frames) return { rate: head.rate, channels: head.count, frames: head.frames }
+  return { rate: head.rate, channels: head.channels.length, frames: head.channels[0]?.length ?? 0 }
+}
+
+function sliceSample(sample, from, count) {
+  const total = sample.channels[0]?.length ?? 0
+  const start = Number.isFinite(from) ? Math.max(0, Math.min(total, Math.floor(from))) : 0
+  const want = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0
+  const end = Math.min(total, start + want)
+  return { rate: sample.rate, channels: sample.channels.map((data) => data.slice(start, end)) }
+}
+
+/** Reads only the stored pieces covering `[from, from + count)`, or the FLAC record to decode. */
+function getSampleRange(samples, key, from, count) {
+  const found = {}
+  samples.get(key).onsuccess = ({ target: { result: head } }) => {
+    if (!head) {
+      found.result = undefined
+      return
+    }
+    if (head.format === 'flac') {
+      if (!head.bytes || !head.piece) {
+        found.result = head
+        return
+      }
+      const pieces = Math.ceil(head.bytes / head.piece)
+      const parts = new Array(pieces)
+      let missing = false
+      for (let i = 0, at = 0; i < pieces; i++, at += head.piece) {
+        samples.get([key, 'flac', at]).onsuccess = ({ target }) => {
+          if (!target.result) {
+            missing = true
+            found.result = undefined
+            return
+          }
+          if (!missing) parts[i] = target.result
+        }
+      }
+      found.result = { ...head, parts }
+      return
+    }
+    if (!head.frames) {
+      found.result = sliceSample(head, from, count)
+      return
+    }
+    const total = head.frames
+    const start = Number.isFinite(from) ? Math.max(0, Math.min(total, Math.floor(from))) : 0
+    const want = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0
+    const end = Math.min(total, start + want)
+    const len = end - start
+    const channels = Array.from({ length: head.count }, () => new Float32Array(len))
+    if (len === 0) {
+      found.result = { rate: head.rate, channels }
+      return
+    }
+    const firstPiece = Math.floor(start / PIECE) * PIECE
+    const lastPiece = Math.floor((end - 1) / PIECE) * PIECE
+    let missing = false
+    for (let at = firstPiece; at <= lastPiece; at += PIECE) {
+      samples.get([key, at]).onsuccess = ({ target }) => {
+        const piece = target.result
+        if (!piece) {
+          missing = true
+          found.result = undefined
+          return
+        }
+        if (missing) return
+        const copyFrom = Math.max(start, at)
+        const copyTo = Math.min(end, at + PIECE)
+        const srcOff = copyFrom - at
+        const dstOff = copyFrom - start
+        channels.forEach((data, channel) => {
+          const src = piece[channel]
+          const srcEnd = Math.min(copyTo - at, src.length)
+          if (srcEnd > srcOff) data.set(src.subarray(srcOff, srcEnd), dstOff)
+        })
+      }
+    }
+    found.result = { rate: head.rate, channels }
+  }
+  return found
+}
+
+async function assemblePiece(sides, frames, chunkFrames, readChunk, start, len) {
+  const out = Array.from({ length: sides }, () => new Float32Array(len))
+  if (len <= 0) return out
+  const end = start + len
+  const firstIdx = Math.floor(start / chunkFrames)
+  const lastIdx = Math.floor((end - 1) / chunkFrames)
+  for (let idx = firstIdx; idx <= lastIdx; idx++) {
+    const chunk = await readChunk(idx)
+    const chunkStart = idx * chunkFrames
+    const chunkLen = Math.min(chunkFrames, Math.max(0, frames - chunkStart))
+    if (!chunk || chunk.length !== sides) throw Error('A stretch chunk is missing')
+    const copyFrom = Math.max(start, chunkStart)
+    const copyTo = Math.min(end, chunkStart + chunkLen)
+    const srcOff = copyFrom - chunkStart
+    const srcEnd = copyTo - chunkStart
+    const dstOff = copyFrom - start
+    for (let side = 0; side < sides; side++) {
+      out[side].set(chunk[side].subarray(srcOff, srcEnd), dstOff)
+    }
+  }
+  return out
+}
+
 const blankHistory = () => ({ revision: 0, links: new Map(), staged: new Map(), versions: [] })
 
 const songKey = (key, song) => (song === FIRST ? key : `${key}:${song}`)
@@ -972,6 +1081,33 @@ export async function openStore(report, now = Date.now, wanted, { flac } = {}) {
       return flac.decode(record)
     },
 
+    /** Metadata of a sample in the active project or a version, without reading its audio pieces. */
+    sampleInfo: (id, version) => enqueue(async () => {
+      if (version === undefined && unsaved.has(id)) return sampleInfoOf(unsaved.get(id))
+      const key = version === undefined
+        ? history?.staged.get(id) ?? history?.links.get(id)
+        : history?.versions.find((v) => v.id === version)?.links.get(id)
+      if (key === undefined) return
+      const head = await transaction(db, 'readonly', (_, samples) => samples.get(key))
+      const info = sampleInfoOf(head)
+      return info ? { ...info, key } : undefined
+    }),
+
+    /** Read `[from, from + count)` frames of a sample, fetching only the stored pieces that overlap that range. */
+    sampleRange: async (id, from, count, version) => {
+      const record = await enqueue(() => {
+        if (version === undefined && unsaved.has(id)) return sliceSample(unsaved.get(id), from, count)
+        const key = version === undefined
+          ? history?.staged.get(id) ?? history?.links.get(id)
+          : history?.versions.find((v) => v.id === version)?.links.get(id)
+        if (key === undefined) return
+        return transaction(db, 'readonly', (_, samples) => getSampleRange(samples, key, from, count))
+      })
+      if (!record || record.format !== 'flac') return record
+      if (!flac) throw Error('Cannot read FLAC audio without a FLAC decoder')
+      return sliceSample(await flac.decode(record), from, count)
+    },
+
     /** Whether there is audio for an id in the active project, without reading it. */
     has: (id) => unsaved.has(id) || history.staged.has(id) || history.links.has(id),
 
@@ -1012,6 +1148,61 @@ export async function openStore(report, now = Date.now, wanted, { flac } = {}) {
 
     /** What the page before did not finish in this song: `{ name, lost }`, the import and the ids of audio that was not stored. */
     cutOff: () => cut,
+
+    /** Stage a sample from chunks without assembling the whole recording in memory. */
+    putSampleChunks(id, { rate, sides, frames, chunkFrames, readChunk }) {
+      const mine = turn
+      return enqueue(async () => {
+        if (mine !== turn) return false
+        if (!writable || !db) {
+          const channels = await assemblePiece(sides, frames, chunkFrames, readChunk, 0, frames)
+          unsaved.set(id, { rate, channels })
+          return true
+        }
+        if (frames <= PIECE) {
+          const channels = await assemblePiece(sides, frames, chunkFrames, readChunk, 0, frames)
+          try {
+            const key = await write((next, versions, projects, samples) => stage(next, samples, id, { rate, channels }))
+            unsaved.delete(id)
+            converter?.schedule([key])
+          } catch (error) {
+            unsaved.set(id, { rate, channels })
+            report(`An audio file could not be saved: ${explain(error)}. It will be missing after you close this page.`, error)
+          }
+          return true
+        }
+        const key = audioKey({ revision: history.revision + 1 }, id)
+        const written = []
+        try {
+          for (let at = 0; at < frames; at += PIECE) {
+            const piece = await assemblePiece(sides, frames, chunkFrames, readChunk, at, Math.min(PIECE, frames - at))
+            await transaction(db, 'readwrite', (_, samples) => {
+              samples.put(piece, [key, at])
+            })
+            written.push(at)
+          }
+          await write((next, versions, projects, samples) => {
+            samples.put({ rate, frames, count: sides }, key)
+            next.staged.set(id, key)
+            return key
+          })
+          unsaved.delete(id)
+          return true
+        } catch (error) {
+          if (written.length) {
+            await transaction(db, 'readwrite', (_, samples) => {
+              for (const at of written) samples.delete([key, at])
+            }).catch(() => {})
+          }
+          try {
+            const channels = await assemblePiece(sides, frames, chunkFrames, readChunk, 0, frames)
+            unsaved.set(id, { rate, channels })
+          } catch {}
+          report(`An audio file could not be saved: ${explain(error)}. It will be missing after you close this page.`, error)
+          return unsaved.has(id)
+        }
+      })
+    },
 
     writable: () => writable,
     protect() { writable = false },

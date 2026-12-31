@@ -1,0 +1,2 @@
+/// Renoise Song.xml, using the same bounded XML reader and arrangement data as DAWproject.
+Package { name: "renoise", caps: [], deps: [Dep { name: "dawproject", caps: [] }] }
