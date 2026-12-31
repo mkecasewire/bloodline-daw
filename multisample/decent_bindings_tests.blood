@@ -141,3 +141,15 @@ test "tags of a Decent Sampler file in odd places do no harm" {
         assert d.instrument.zones.len() == 2
     }
 }
+
+test "Decent Sampler never reopens every disabled group when the opening state is silent" {
+    let disabled = "<groups><group enabled='false'><sample path='a.wav'/></group></groups>"
+    assert read_decent("", "<DecentSampler>$disabled</DecentSampler>") is .Err(.Empty)
+    // This sample spans the keyboard, leaving no spare keys for the menu.
+    let menu = "<ui><menu value='2'>
+        <option name='On'/>
+        <option name='Off'><binding type='general' level='group' position='0' parameter='ENABLED' translation='fixed_value' translationValue='false'/></option>
+    </menu></ui>"
+    let all = "<groups><group><sample path='a.wav'/></group></groups>"
+    assert read_decent("", "<DecentSampler>$menu$all</DecentSampler>") is .Err(.Empty)
+}

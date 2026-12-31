@@ -672,10 +672,24 @@ priv fn ds_apply_styles(mut r: DsReader, mut homes: Vec<DsHome>, c: Option<view 
     let states: Vec<Vec<bool>> = []
     let first: Option<u64> = .None
     if c is .Some(x) {
-        for o in x.options { states.push(ds_state(homes, o)) }
         first = ds_free_keys(r.instrument.zones, x.options.len())
-        // Without free keys it stays as the file opens.
-        if first.is_none() { r.lost.add(x.tag.title()); states = [states[x.opening()].clone()] }
+        if first.is_some() {
+            // Each consecutive run of enabled options needs one copy of the zone.
+            let needed = 0u64
+            for o in x.options {
+                let next = ds_state(homes, o)
+                for i in 0..homes.len() {
+                    if next[i] && (states.is_empty() || !states[states.len() - 1][i]) { needed += 1 }
+                }
+                if needed > MAX_ZONES { first = .None; break }
+                states.push(next)
+            }
+        }
+        // Without space for the keys or the zones, keep only the opening choice.
+        if first.is_none() {
+            r.lost.add(x.tag.title())
+            states = [ds_state(homes, x.options[x.opening()])]
+        }
     } else { states = [[h.on && h.tag_on for h in homes]] }
     let zones: Vec<Zone> = []
     for i in 0..homes.len() {
@@ -688,10 +702,7 @@ priv fn ds_apply_styles(mut r: DsReader, mut homes: Vec<DsHome>, c: Option<view 
             if first is .Some(key) && k - from < states.len() { z.style = .Some(((key + from).to_u8(), (key + k - 1).to_u8())) }
             zones.push(z)
         }
-        // Too many zones, or none that play: then all of them do.
-        if zones.len() > MAX_ZONES { return }
     }
-    if zones.is_empty() { return }
     r.instrument.zones = zones
     if first is .Some(key) && c is .Some(x) {
         r.instrument.choices.styles = [Style { key: (key + k).to_u8(), name: x.options[k].name.clone() } for k in 0..x.options.len()]
