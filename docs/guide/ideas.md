@@ -9,10 +9,10 @@ is open without putting anything in your song.
 
 ![In the project menu, choose Play and write, then Ideas at the top of the list.](ideas-menu.png)
 
-1. Choose a **Style**. The list has rock, folk, jazz, afrobeat, ballads and dance beats in 5/4, 6/8, 7/8 and 12/8 too. Those in the time signature of your song at the start marker come first. In these fifty, **Calm** plays a quiet version, and each has its own fill at the end of every fourth bar. Choose a key and a scale, such as C and Minor.
+1. Choose a **Style**. The list has rock, folk, jazz, afrobeat, ballads and dance [beats](words.md#beat) in 5/4, 6/8, 7/8 and 12/8 too. Those in the [time signature](words.md#time-signature) of your song at the start marker come first. In these fifty, **Calm** plays a quiet version, and each has its own fill at the end of every fourth [bar](words.md#bar). Choose a key and a [scale](words.md#scale), such as C and Minor.
 2. Pick **1**, **2**, **4**, **8** or **16** bars. Drag the slider from **Calm** towards **Busy** for more notes. Click **Normal** to return to the middle.
-3. Switch parts on or off. **Second voice** sings along with the melody. **Broken chord** plays the chord one note at a time. **Held layer** sustains it for the bar. Keep at least one part on.
-4. Click **Listen**. Song playback stops and the idea repeats at the project tempo. Click **Stop** to end the preview.
+3. Switch parts on or off. **Second voice** sings along with the melody. **Broken chord** plays the [chord](words.md#chord) one note at a time. **Held layer** sustains it for the bar. Keep at least one part on.
+4. Click **Listen**. Song playback stops and the idea repeats at the project [tempo](words.md#tempo). Click **Stop** to end the preview.
 5. Click **More like this** beside a part for a few different accents. **Surprise me** tries a new version of that part over the same chords. **Another idea** changes the whole pattern.
 
 If your song has [chords](chords.md) at the start marker, all parts except the drums follow them. Choose **New ones** beside
@@ -21,20 +21,20 @@ If your song has [chords](chords.md) at the start marker, all parts except the d
 ## Keep the parts you like
 
 For a precise start, stop the song and click the ruler where you want the parts.
-Click **Add to song**. Wait for a new track for each part you left on, then click
+Click **Add to song**. Wait for a new [track](words.md#track) for each part you left on, then click
 **Close**. If the song is playing, the parts go at the playhead with snapping applied.
 One **Undo** takes back the whole addition.
 
-With **Notes** under **Add as**, each part is a note clip on a track with an instrument.
+With **Notes** under **Add as**, each part is a note [clip](words.md#clip) on a track with an instrument.
 You can change its [notes](notes.md) and its [sound](instruments.md). With **Audio**, each
 part is a recording that you can cut, repeat and mix.
 
 ## Make a rough song from a loop
 
-Once you have a loop with drums, bass, chords and a melody, drag across its bars on all tracks, right-click and choose **Stretch › Make a
+Once you have a [loop](words.md#loop) with drums, bass, chords and a melody, drag across its bars on all tracks, right-click and choose **Stretch › Make a
 song from this…**. **Make the song** turns it into about two and a half minutes that you can listen to: tracks enter one after
 another, a break has no drums, and everything plays at the end. Press **Listen** first to compare three proposals. It uses only copies
-of your clips, fills and automation, and one **Undo** takes it back. Read more in [Build the whole song](song-parts.md).
+of your clips, fills and [automation](words.md#automation), and one **Undo** takes it back. Read more in [Build the whole song](song-parts.md).
 
 ## Drag in a phrase
 
@@ -55,7 +55,7 @@ any other, and you can change its [notes](notes.md).
 ## Let a drummer play the whole song
 
 Choose **Play and write › Drummer…** in the project menu. The drummer plays along the [named parts](song-parts.md) of your song:
-quieter in a verse, open and loud in a chorus, with a fill before each new part and a crash where it begins. The fill before a
+quieter in a verse, open and loud in a [chorus](words.md#chorus), with a fill before each new part and a crash where it begins. The fill before a
 chorus is longer. A song without named parts is played as one.
 
 1. Choose a **Style**, and next to **Playing** how exact or loose the drummer is.
@@ -83,7 +83,7 @@ Say "boom ts ka ts" into the microphone, or tap on a table, and get a drum clip.
 2. Right-click the clip and choose **Edit audio › Turn into drums…**.
 3. Hits that sound alike are in one row. Click **Listen** to hear a few of them, and choose what they become: **Kick**, **Snare**,
    **Clap**, **Closed hat** or **Open hat**. **Leave out** is for breaths. Two rows can become the same drum.
-4. Choose a **Tempo**. **Of the song** is for a take along with the metronome. **As spoken** finds the tempo you kept, and makes
+4. Choose a **Tempo**. **Of the song** is for a take along with the [metronome](words.md#metronome). **As spoken** finds the tempo you kept, and makes
    the beat fit the tempo of the song.
 5. Lower **On the grid** to keep more of your own timing. At 100% every hit is on a sixteenth.
 6. Click **Add drums**. A drum track with a note clip appears below the recording, which stays as it was. One **Undo** takes it away.
@@ -96,8 +96,8 @@ Choose **Play and write › Drum steps** in the project menu. Each row is a drum
 in the bar.
 
 1. Click a square to place a hit. Drag up or down to make it louder or softer, and right-click to
-   clear it. **Start from a style** fills the grid for you. The styles in the time signature of your song come first in the list.
-2. Choose one to four **Bars**, the **Steps per bar** and some **Swing**. A bar of 4/4 has 16 or 32 steps, one of 7/8 has 14 or 28.
+   clear it. **Start from a style** fills the [grid](words.md#grid) for you. The styles in the time signature of your song come first in the list.
+2. Choose one to four **Bars**, the **Steps per bar** and some [**Swing**](words.md#swing). A bar of 4/4 has 16 or 32 steps, one of 7/8 has 14 or 28.
 3. The beat repeats while you build it. **Stop loop** silences it and **Play loop** starts it again.
 4. Click **Add to song**. A new track gets a drum machine and a note clip at the start marker.
 

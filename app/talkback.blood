@@ -1,0 +1,22 @@
+/// The host owns the microphone and the held key, even when the stage covers the controls.
+namespace app
+
+priv const OPEN_TALKBACK: u32 = 303
+
+/// Opens the microphone chooser or takes the person to the missing output first.
+pub fn Model.open_talkback(mut m: Model) {
+    if m.second.chosen == 0 {
+        m.menu = .Preferences { page: .Second }
+        m.notice = "Choose a second output for the band first."
+        return
+    }
+    m.menu = .None
+    m.ask(OPEN_TALKBACK, 0.0)
+}
+
+/// The way into Talk from the second output page.
+pub fn draw_talkback_button(mut v: ui.View<Msg>, x: f64, y: f64) {
+    placed(mut v, "talkback", x, y) { mut v =>
+        button(mut v, "press", "Talk to the band…", .Plain, 154.0, 24.0, false, Msg.Second { msg: .Talk })
+    }
+}

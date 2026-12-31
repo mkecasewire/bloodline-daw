@@ -205,3 +205,16 @@ test "changing every setting of the chip while it plays keeps it in bounds" {
         }
     }
 }
+
+test "switching to mono glide after a key is released does not hang the remaining note" {
+    let i = chip(44_100.0, [(catalog.CHIP_ATTACK, 0.001), (catalog.CHIP_RELEASE, 0.01), (catalog.CHIP_ONE_VOICE, 0.0), (catalog.CHIP_GLIDE, 0.0)])
+    assert i.note_on(90, 0.8)
+    assert i.note_on(96, 1.0)
+    i.note_off(96)
+    let _ = play(mut i, [], 512)
+    set_all(mut i, [(catalog.CHIP_ONE_VOICE, 1.0), (catalog.CHIP_GLIDE, 0.5)])
+    i.note_off(90)
+    let tail = play(mut i, [], 8_000)
+    assert peak(tail[6_000..]) < 0.01 && !i.active()
+}
+

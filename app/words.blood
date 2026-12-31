@@ -1,0 +1,31 @@
+/// The short explanations in the guide, for the search with Ctrl+K.
+namespace app
+
+/// Headings of docs/guide/words.md, in order. tools/guide.test.mjs checks that they agree.
+const GUIDE_WORDS: [str; 84] = [
+    "Arrangement", "Arpeggiator", "Attack", "Audio interface", "Automation", "Bar", "Beat"
+    "Bit depth", "BPM", "Buffer", "Bus", "Bypass", "Chord", "Chorus"
+    "Clip", "Clipping", "Compressor", "Count-in", "Crossfade", "dB", "Delay"
+    "Distortion", "Dynamics", "Effect", "Envelope", "EQ", "Fader", "Feedback"
+    "Filter", "Flanger", "Freeze", "Frequency", "Gain", "Gate", "Grid"
+    "Groove", "Headroom", "Hz", "Latency", "Launcher", "LFO", "Limiter"
+    "Loop", "LUFS", "Mastering", "Metronome", "MIDI", "Mixer", "Monitoring"
+    "Mono", "Mute", "Octave", "Oscillator", "Pan", "Peak", "Phase"
+    "Pitch", "Plugin", "Quantise", "Ratio", "Release", "Return track", "Reverb"
+    "Sample", "Sample rate", "Sampler", "Scale", "Semitone", "Send", "Sidechain"
+    "Solo", "SoundFont", "Stem", "Stereo", "Swing", "Synthesiser", "Tempo"
+    "Threshold", "Time signature", "Track", "Transpose", "Velocity", "WAV", "Waveform"
+]
+
+/// Put an explicit question first. For a word on its own, keep Enter working as before.
+fn Finder.offer_definition(mut find: Finder, text: str) {
+    let asking = text.starts_with("what ") || text.starts_with("what's ") || text.starts_with("what’s ")
+    let term = if asking { std.text.join(telling_words(text), " ") } else { text.clone() }
+    for at in 0..GUIDE_WORDS.len() {
+        if std.text.lower(GUIDE_WORDS[at]) != term { continue }
+        let line = Found { target: .Definition { at }, name: GUIDE_WORDS[at].clone(), side: "Meaning in the guide", why: "" }
+        let place: u64 = if asking || find.found.is_empty() { 0 } else { 1 }
+        find.found.insert(place, move line) catch { std.NotFound { .. } => return }
+        return
+    }
+}
