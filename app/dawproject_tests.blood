@@ -344,6 +344,53 @@ test "a dawproject keeps three tempos, crossfades and linked copies when it open
     }
 }
 
+// The song of a model after it went out as a dawproject and came back.
+priv fn dawproject_again(mut m: Model, ids: [u32]) -> Option<session.Project> {
+    let xml = m.export_dawproject_xml()
+    if !m.open_dawproject("Again", std.bytes.of_str(xml).view_of()) { return .None }
+    let .Some(x) = std.mem.replace(mut m.dawproject, .None) else { return .None }
+    x.importing = true
+    m.dawproject = .Some(x)
+    if m.build_dawproject(ids) { .Some(m.song.project().to_owned()) } else { .None }
+}
+
+test "a song with a crossfade and three linked clips goes out as a dawproject and comes back the same" {
+    let m = Model.new(1280.0, 800.0)
+    // Two seconds and ten.
+    let .Some(short) = test_sample(mut m, "short.wav", 96000) else { assert(false); return }
+    let .Some(long) = test_sample(mut m, "long.wav", 480000) else { assert(false); return }
+    let .Some(track) = m.song.add_track("Sounds") else { assert(false); return }
+    let after = m.song.add_clip(track, long, 5.9) ?? 0
+    let first = m.song.add_clip(track, short, 4.0) ?? 0
+    assert m.song.trim_end(first, 7.9) && m.song.trim_start(after, 7.9) && m.song.trim_end(after, 11.9)
+    let second = m.song.add_clip(track, short, 20.0) ?? 0
+    let third = m.song.add_clip(track, short, 30.0) ?? 0
+    assert m.song.trim_start(second, 21.0)
+    for id in [first, second, third] { assert m.song.set_clip_gain(id, 0.5) }
+    assert m.song.crossfade(first, after, 0.4) == .Done && m.song.link_copies([(first, second), (first, third)])
+    assert m.song.set_curve(after, false, .Quick)
+    let blend = m.song.crossfades()[0]
+    assert close_to(blend.before, 0.35) && close_to(blend.after, 0.05)
+    assert m.export_dawproject_plan().contains("another shape: “short.wav” to “long.wav”.")
+    let p = m.song.project().to_owned()
+    let .Some(q) = dawproject_again(mut m, [short, long]) else { assert(false); return }
+    assert p.clips.len() == 4 && q.clips.len() == 4
+    let links: Vec<Option<u32>> = []
+    for a in p.clips {
+        let b = q.clips[q.clips.view_of().find_index({ x => close_to(x.start, a.start) }) ?? 0].clone()
+        if b.name.contains("short") { links.push(b.link) }
+        assert a.name == b.name && close_to(a.start, b.start) && close_to(a.offset, b.offset) && close_to(a.dur, b.dur) && a.gain == b.gain
+        assert close_to(a.cross_in, b.cross_in) && close_to(a.cross_out, b.cross_out) && a.link.is_some() == b.link.is_some()
+    }
+    assert links.len() == 3 && links[0].is_some() && links[1] == links[0] && links[2] == links[0]
+    assert m.song.crossfades().len() == 1 && close_to(m.song.crossfades()[0].before, 0.35)
+
+    // One that changes pitch is written as it sounds, with what is heard of it in the crossfade.
+    assert m.song.set_clip_pitch(m.song.crossfades()[0].right, 3.0)
+    let plan = m.export_dawproject_plan()
+    assert plan.contains("\"early\":0.3") && plan.contains("\"late\":0") && m.export_dawproject_xml().contains("fadeInTime=\"-0.3")
+}
+
 // The lists copied while a song with this many clips of one note each, on ten tracks, is added.
 priv fn copies_to_add(clips: u64) -> u64 {
     let tracks = std.text.join(["<Track id=\"t$t\" name=\"Keys $t\" contentType=\"notes\" loaded=\"true\"><Channel id=\"c$t\" role=\"regular\" audioChannels=\"2\" destination=\"main\"/></Track>" for t in 0..10u64], "")

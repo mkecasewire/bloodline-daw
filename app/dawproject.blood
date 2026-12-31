@@ -39,6 +39,9 @@ priv struct DawprojectExportAudio {
     offset: f64
     dur: f64
     dur_s: f64 = 0.0
+    /// Seconds of the song it is heard before its start and after its end in crossfades. Only a stretched one needs them.
+    early: f64 = 0.0
+    late: f64 = 0.0
     tempo: f64
     pitch: f64
     gain: f64 = 1.0
@@ -176,6 +179,7 @@ pub fn Model.export_dawproject_plan(m: Model) -> str {
     let audio: Vec<DawprojectExportAudio> = []
     let seen: Vec<u32> = []
     let renders: Vec<DawprojectExportRender> = []
+    let blends = m.song.crossfades()
     let frozen_ids: Vec<u32> = []
     for t in p.tracks {
         if t.plays_frozen(p.bpm) { frozen_ids.push(t.id) }
@@ -188,9 +192,10 @@ pub fn Model.export_dawproject_plan(m: Model) -> str {
         if !stretched { seen.push(c.sample) }
         let dur_s = if c.tempo > 0.0 { p.bpm.between(c.start, c.start + c.dur * c.tempo / 60.0) } else { c.dur }
         let path = if stretched { "audio/clip-${c.id}.wav" } else { "audio/sample-${c.sample}.wav" }
+        let (early, late) = if stretched { outside(blends, c.id) } else { (0.0f64, 0.0f64) }
         audio.push(DawprojectExportAudio {
             sample: c.sample, path, clip: c.id, track: c.track, stretched
-            start: c.start, start_s: p.bpm.between(0.0, c.start), offset: c.offset, dur: c.dur, dur_s, tempo: c.tempo, pitch: c.pitch
+            start: c.start, start_s: p.bpm.between(0.0, c.start), offset: c.offset, dur: c.dur, dur_s, early, late, tempo: c.tempo, pitch: c.pitch
             gain: clamp_gain(c.loudness()), fade_in: std.f64.max(0.0, c.fade_in), fade_out: std.f64.max(0.0, c.fade_out)
         })
     }
@@ -639,6 +644,31 @@ priv fn dawproject_end_beat(p: session.Project) -> f64 {
     end
 }
 
+// How many seconds of the song a clip is heard before its start and after its end.
+priv fn outside(blends: Vec<session.Crossfade>, id: u32) -> (f64, f64) {
+    let (early, late) = (0.0f64, 0.0f64)
+    for x in blends {
+        if x.right == id { early = x.before }
+        if x.left == id { late = x.after }
+    }
+    (early, late)
+}
+
+// What a chosen curve belongs to, by name. The format has none, so the usual one is heard.
+priv fn lost_curves(p: session.Project, blends: Vec<session.Crossfade>, written: [u32]) -> Vec<str> {
+    let names: Vec<str> = []
+    for c in p.clips {
+        if !written.any({ id => id == c.id }) { continue }
+        for x in blends {
+            let usual = if x.straight { session.Curve.Straight } else { session.Curve.Round }
+            if x.left != c.id || x.curve.is_none() || x.heard() == usual { continue }
+            for d in p.clips { if d.id == x.right { names.push("“${c.name}” to “${d.name}”") } }
+        }
+        if c.fade_in > 0.0 && c.curve_in.is_some() || c.fade_out > 0.0 && c.curve_out.is_some() { names.push("“${c.name}”") }
+    }
+    names
+}
+
 priv fn session_to_dawproject(song: session.Session, mut lost: DawprojectLost) -> dawproject.Project {
     let p = song.project().unlinked()
     let base_bpm = p.bpm.start()
@@ -731,6 +761,9 @@ priv fn session_to_dawproject(song: session.Session, mut lost: DawprojectLost) -
         })
     }
 
+    let blends = song.crossfades()
+    let linked = p.links()
+    let sounds: Vec<u32> = []
     for c in p.clips {
         if frozen_ids.any({ id => id == c.track }) || layered.contains(c.track) && song.clip_notes(c.id).is_some() { continue }
         let idx = track_ids.len()
@@ -746,30 +779,35 @@ priv fn session_to_dawproject(song: session.Session, mut lost: DawprojectLost) -
                 notes.push(dawproject.Note { time: n.start, duration: n.length, channel: 0, key: n.pitch.to_u32(), vel: n.velocity })
             }
             tracks[idx].note_clips.push(dawproject.NoteClip {
-                name: c.name.clone(), start: c.start, offset: c.offset, dur: c.dur, notes
+                name: c.name.clone(), start: c.start, offset: c.offset, dur: c.dur, notes, link: c.link ?? 0
             })
         } else {
             let stretched = c.tempo > 0.0 || c.pitch != 0.0
+            let (early, late) = outside(blends, c.id)
+            sounds.push(c.id)
             let path = if stretched { "audio/clip-${c.id}.wav" } else { "audio/sample-${c.sample}.wav" }
             let rate = if song.sample(c.sample) is .Some(s) { s.rate.to_u32() } else { 48000u32 }
             let chans = if song.sample(c.sample) is .Some(s) { s.channels } else { 2u32 }
             if stretched {
                 let dur_s = if c.tempo > 0.0 { p.bpm.between(c.start, c.start + c.dur * c.tempo / 60.0) } else { c.dur }
+                if c.link is .Some(x) && linked.contains(x) { lost.links += 1 }
                 tracks[idx].audio_clips.push(dawproject.AudioClip {
-                    name: c.name.clone(), file: path, start: c.start, offset: 0.0, dur: dur_s
+                    name: c.name.clone(), file: path, start: c.start, offset: early, dur: dur_s, early, late
                     gain: clamp_gain(c.loudness()), fade_in: std.f64.max(0.0, c.fade_in), fade_out: std.f64.max(0.0, c.fade_out)
-                    sample_rate: rate, channels: 2u32, file_dur: dur_s
+                    sample_rate: rate, channels: 2u32, file_dur: early + dur_s + late
                 })
             } else {
                 let file_dur = if song.sample(c.sample) is .Some(s) && s.rate > 0.0 { s.frames.to_f64() / s.rate } else { c.dur }
                 tracks[idx].audio_clips.push(dawproject.AudioClip {
-                    name: c.name.clone(), file: path, start: c.start, offset: c.offset, dur: c.dur
+                    name: c.name.clone(), file: path, start: c.start, offset: c.offset, dur: c.dur, early, late, link: c.link ?? 0
                     gain: clamp_gain(c.loudness()), fade_in: std.f64.max(0.0, c.fade_in), fade_out: std.f64.max(0.0, c.fade_out)
                     sample_rate: rate, channels: std.num.max(1, chans), file_dur
                 })
             }
         }
     }
+
+    lost.curves = lost_curves(p, blends, sounds)
 
     let main = dawproject.Track { id: "master", name: "Master", kind: dawproject.MASTER, gain: clamp_gain(p.master_gain) }
     lost.motions += p.main_motions.len()

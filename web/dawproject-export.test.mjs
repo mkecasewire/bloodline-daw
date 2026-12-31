@@ -6,7 +6,7 @@ import {
   buildSingleTrackPlan,
   exportDawprojectArchive,
 } from './dawproject-export.js'
-import { readDawproject } from './dawproject.js'
+import { parseProjectXml, readDawproject, serializeDawprojectXml } from './dawproject.js'
 import { Engine } from './engine.js'
 
 const RATE = 48000
@@ -495,4 +495,41 @@ test('a track with a Split goes along as sound beside its muted recording', asyn
   assert.ok(result.leftOut.some((x) => x.startsWith('1 track(s) with a Split')))
   const [left] = read.audio.get('audio/track-10.wav').channels
   assert.ok(peakDiffDb(left, samples.get(1).channels[0].map((x) => 2 * x)) < -80)
+})
+
+test('a stretched clip in a crossfade brings the sound beyond its edges, and linked copies stay so', async () => {
+  const module = await loadEngineModule()
+  const samples = new Map([[101, makeSine(RATE, 440)], [104, makeSine(RATE, 220)]])
+  // Track 40 plays its recording at half speed from 0.4 s, a tenth of a second before the clip starts.
+  const plan = Float64Array.from([
+    2, 120, 4, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0,
+    40, 1, 0, 1, 0, 1,
+    0, 104, 0.4, 0.05, 0.8, 1, -0.2, 0, 0.5,
+    0,
+  ])
+  const track = { kind: 'track', parent: null, gain: 1, pan: 0, sends: [], noteClips: [] }
+  const rec = { name: 'Rec', file: 'audio/sample-101.wav', start: 0, offset: 0.2, dur: 0.5, gain: 0.5, fadeIn: 0, fadeOut: -0.1, sampleRate: RATE, channels: 2, fileDur: 1, link: 'a' }
+  const xml = serializeDawprojectXml({
+    title: 'x', bpm: 120, tracks: [{ ...track, name: 'One', audioClips: [
+      rec,
+      { ...rec, file: 'audio/clip-400.wav', start: 1, offset: 0.1, dur: 0.6, gain: 1, fadeIn: -0.1, fadeOut: 0.05, fileDur: 0.8, link: undefined },
+      { ...rec, start: 4, offset: 0, fadeOut: 0 }, { ...rec, start: 6, fadeOut: 0 },
+    ] }],
+  })
+  assert.equal(xml.match(/reference="content_1"/g).length, 2)
+  const result = await exportDawprojectArchive({
+    module, rate: RATE, plan, project: parseProjectXml(new TextEncoder().encode(xml)).project,
+    exportPlan: { audio: [
+      { sample: 101, path: 'audio/sample-101.wav', track: 40, stretched: false },
+      { sample: 104, path: 'audio/clip-400.wav', track: 40, stretched: true, start_s: 0.5, offset: 0.1, dur: 0.3, dur_s: 0.6, early: 0.1, late: 0.1 },
+    ], renders: [] },
+    sample: async (id) => samples.get(id) ?? null,
+  })
+  const read = await readDawproject(result.file)
+  const [first, second, third, fourth] = read.project.tracks.find((t) => t.name === 'One').audioClips
+  assert.ok(Math.abs(first.fadeOut + 0.1) < 1e-9 && Math.abs(second.fadeIn + 0.1) < 1e-9 && second.fadeOut === 0.05)
+  assert.ok(Math.abs(second.offset - 0.1) < 1e-9 && Math.abs(second.dur - 0.6) < 1e-6 && Math.abs(second.fileDur - 0.8) < 1e-9)
+  assert.ok(first.link && third.link === first.link && fourth.link === first.link && !second.link && fourth.gain === 0.5)
+  const want = renderWholePlan(module, RATE, buildSingleClipPlan([0, 104, 0, 0.05, 0.8, 1, 0, 0, 0.5], 120), samples)
+  assert.ok(peakDiffDb(read.audio.get('audio/clip-400.wav').channels[0], want[0]) < -80)
 })
