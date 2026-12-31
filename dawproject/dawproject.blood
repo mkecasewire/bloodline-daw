@@ -180,6 +180,8 @@ priv struct Reader {
     video_count: u64 = 0
     external_audio_count: u64 = 0
     covered_count: u64 = 0
+    // The first of them, each with its track.
+    covered: Vec<str> = []
     // Clips that repeats and changes of speed added.
     made: u64 = 0
     // Clips that are too deep, that show what is elsewhere, that go round too often and that cross into others.
@@ -329,6 +331,8 @@ priv fn add_left_out_summary(mut r: Reader) {
     }
     if r.covered_count > 0 {
         r.project.left_out.push("${r.covered_count} muted clip(s) at the same place as others skipped.")
+        let more = if r.covered_count > r.covered.len() { " and ${r.covered_count - r.covered.len()} more" } else { "" }
+        r.project.left_out.push("Muted and skipped: ${std.text.join(r.covered, ", ")}$more.")
     }
     if r.scene_count > 0 {
         r.project.left_out.push("${r.scene_count} launcher scene(s) skipped.")

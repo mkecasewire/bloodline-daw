@@ -927,14 +927,14 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       return result.sample
     },
 
-    /** Decodes an audio file to the output's sample rate and at most two channels. */
-    async decode(file) {
+    /** Decodes an audio file to the output's sample rate and at most two channels, or to the single channel `pick`, which is `picked` then. */
+    async decode(file, pick = -1) {
       // For an empty file WebKit never answers, and then decodes nothing after it either.
       if (!file.size) throw Error('it is empty')
       const kind = await sniffFormat(file)
       if (kind && typeof Worker !== 'undefined') {
         const rate = ensureContext().sampleRate
-        const result = await decodeWithWorker({ file }, rate).catch((error) => ({ ok: false, fault: error.message }))
+        const result = await decodeWithWorker({ file, pick }, rate).catch((error) => ({ ok: false, fault: error.message }))
         if (result?.ok) return result.sample
         if (kind === 'aiff') throw Error(result.fault ?? 'it could not be read as AIFF')
       }
@@ -946,6 +946,10 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
         rate = decoded.rate
       }
       if (!channels[0]?.length) throw Error('it has no audio')
+      if (pick >= 0) {
+        if (!channels[pick]) throw Error('it does not have this channel')
+        return { rate, channels: [channels[pick]], picked: true }
+      }
       return convert({ rate, channels }, rate)
     },
 

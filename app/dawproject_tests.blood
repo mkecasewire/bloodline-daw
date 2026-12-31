@@ -420,9 +420,10 @@ priv fn open_and_build(mut m: Model, xml: str, sample: u32, over: bool) -> bool 
     if !m.open_dawproject("Muted", std.bytes.of_str(xml).view_of()) { return false }
     let .Some(x) = std.mem.replace(mut m.dawproject, .None) else { return false }
     let said = std.text.join(x.project.left_out, " ").contains("1 muted clip(s) at the same place as others skipped.")
+    let named = std.text.join(x.project.left_out, " ").contains("Muted and skipped: “kick.wav” on ")
     x.importing = true
     m.dawproject = .Some(x)
-    said == over && m.build_dawproject([sample])
+    said == over && named == over && m.build_dawproject([sample])
 }
 
 // The lists copied while a song with this many clips of one note each, on ten tracks, is added.

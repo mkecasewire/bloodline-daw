@@ -764,9 +764,9 @@ its own with one strummed clip on Strings, and `web/grip-sound.js` plays it.
 ## Details of the song in `session`
 
 `Project.details` (since version 138, absent when empty) holds what shops ask about the song: `session/song_details.blood`. `set_song_details`
-tidies the texts and replaces all in one undo step. It refuses an ISRC, year or number of a wrong form, and so does loading. No plan holds
+tidies the texts and replaces all in one undo step, or `joins` the one that it just made. It refuses an ISRC, year or number of a wrong form, and so does loading. No plan holds
 them, freezing ignores them, and a template loses the title, number and ISRC. `app/song_details.blood` has the panel; `check_details` keeps
-what was typed once the panel is closed, and fills the fields again after undo.
+what is typed while it is typed, as one undo step for each time the panel is open, and fills the fields again after undo.
 
 `last_artist` and `last_album` are the remembered ones: they fill in a song without details and are stored as `own_artist` and `own_album`,
 never those of the open song. A field that is empty here takes the artist, the composer or the ISRC of the credits into the files.

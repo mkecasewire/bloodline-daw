@@ -512,6 +512,14 @@ priv fn AudioClip.heard(c: AudioClip, from: f64, to: f64, tempo: session.Tempo) 
     if c.tempo > 0.0 { (to - from) * 60.0 / c.tempo } else { tempo.between(from, to) }
 }
 
+priv fn file_only(path: str) -> str {
+    let parts = path.split("/")
+    parts[parts.len() - 1].clone()
+}
+
+// So many muted clips that stay behind are named, and the others counted.
+priv const NAMED_COVERED: u64 = 8
+
 // Other programs let a muted clip lie over one that is heard. On a track of a song it would cut it, so it stays behind.
 priv fn uncover(mut r: Reader, track: u64) {
     let t = r.project.tracks[track].clone()
@@ -521,10 +529,13 @@ priv fn uncover(mut r: Reader, track: u64) {
     heard.sort_by { a, b => a.0.cmp(b.0) }
     // From here on, how far those before reach.
     for i in 1..heard.len() { heard[i].1 = std.f64.max(heard[i].1, heard[i - 1].1) }
+    // A clip without a name of its own has that of its file.
+    let gone = [if c.name == c.file { file_only(c.file) } else { c.name.clone() } for c in t.audio_clips if c.mute && !is_free(heard, c.start, c.beat_after(c.start, c.dur, r.tempo))]
+    for c in t.note_clips { if c.mute && !is_free(heard, c.start, c.start + c.dur) { gone.push(c.name.clone()) } }
     t.audio_clips.retain { c => !c.mute || is_free(heard, c.start, c.beat_after(c.start, c.dur, r.tempo)) }
     t.note_clips.retain { c => !c.mute || is_free(heard, c.start, c.start + c.dur) }
-    let all: view Track = r.project.tracks[track]
-    r.covered_count += all.audio_clips.len() + all.note_clips.len() - t.audio_clips.len() - t.note_clips.len()
+    r.covered_count += gone.len()
+    for name in gone { if r.covered.len() < NAMED_COVERED { r.covered.push("“$name” on ${t.name}") } }
     r.project.tracks[track] = t
 }
 

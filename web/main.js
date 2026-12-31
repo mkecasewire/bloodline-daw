@@ -1169,6 +1169,7 @@ const matcher = tool(show, async () => (await import('./match.js')).createMatch(
   context: audio.context,
   sample: async (id) => pluginTracks.sample(id) ?? store.sample(id),
   readPlan: finishedPlan,
+  readSpan: exportSpan,
   send: sendMatch,
   monitor: audio.reference,
   store: (songs) => songs ? store.squeeze(() => library(songs)) : library(),
@@ -5982,6 +5983,7 @@ const mixHost = {
     ui.wake()
   },
   plan: () => exportPlan(),
+  span: exportSpan,
   bounce: (plan, span) => audio.bounce(plan, span),
   loudness: async (wav) => (await measureWav(wav))[4],
   zip: zipFiles,
