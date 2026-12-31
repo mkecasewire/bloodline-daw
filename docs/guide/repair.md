@@ -102,7 +102,12 @@ right-click and choose **Takes › Cover a word…**. [Cover a word…](app)
 
 Open the panel again on the same clip, even after you saved and closed the song, and the places are still there to change or take back. The
 original recording stays in the project, and in a copy of the song that you save. Send an export if nobody may hear the words.
-If you change the clip with another audio edit afterwards, the list starts again from the result.
+**Clean up…** keeps the list too: it also cleans the original, so a word that you take back is as clean as the rest. After any other audio
+edit the list starts again from the result.
+
+If the clip has several takes, the others wait while a word is covered. They come back with their names when you take back the last covered
+place. A copy for somebody else, and tracks that you send, hold neither the word nor the waiting takes. If another clip still plays the same
+recording, it does go along, and Bloodline tells you when you send tracks.
 
 **Music alone** is an estimate. It needs a stereo mix with the voice in the middle, and some of the voice can stay audible. Listen to
 every place before you give the song away.
