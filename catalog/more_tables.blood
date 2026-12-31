@@ -1,7 +1,7 @@
 /// The tables behind the recording, 21 to 32: voices, growls, bells, pipes and broken waves. All are calculated.
 ///
 /// As with the first tables, each has four cycles of sixteen harmonics, so none of them brings more to fold back.
-namespace synth
+namespace catalog
 
 // How strongly the harmonic `h` is heard near a peak at `at`, with a slope of about `width` harmonics to either side.
 priv fn hump(h: f64, at: f64, width: f64) -> f64 {
@@ -33,7 +33,7 @@ priv fn harmonics_of(wave: |f64| -> f64) -> [f64; 16] {
     let xs: [f64; 240] = [0.0; 240]
     for k in 0..xs.len() { xs[k] = wave((k.to_f64() + 0.5) / 240.0) }
     let out: [f64; 16] = [0.0; 16]
-    for h in 0..PARTIALS {
+    for h in 0..16u64 {
         // A turning pointer takes the place of a sine for every sample.
         let turn = std.f64.TAU * (h + 1).to_f64() / 240.0
         let (step_re, step_im) = (std.f64.cos(turn), std.f64.sin(turn))
@@ -56,8 +56,9 @@ priv const TURNED: [bool; 16] = [
     false, false, false, true, false, false, true, false, false, false, false, true, true, true, false, true,
 ]
 
-// One of the four cycles of a table, counted from the first behind the recording.
-priv fn later_cycle(table: u64, frame: u64) -> [f64; 16] {
+/// The harmonics of one of the four cycles of a table, counted from the first behind the recording. The synth plays them and
+/// the panel draws them.
+pub fn later_cycle(table: u64, frame: u64) -> [f64; 16] {
     let out: [f64; 16] = match table {
         6 => harmonics_of({ t => std.f64.sin(FOLDS[frame] * std.f64.sin(std.f64.TAU * t) + 0.35) }) // Folded
         7 => harmonics_of({ t => 1.0 - 2.0 * std.f64.fract(SYNCS[frame] * t) }) // Synced
@@ -65,7 +66,7 @@ priv fn later_cycle(table: u64, frame: u64) -> [f64; 16] {
         9 => harmonics_of({ t => if (CODES[frame] >> (t * 16.0).to_u64()) & 1 == 1 { 1.0 } else { -1.0 } }) // Broken code
         _ => [0.0; 16]
     }
-    for h in 0..PARTIALS {
+    for h in 0..16u64 {
         if table < 6 || table > 9 { out[h] = later_harmonic(table, frame, h + 1) }
         if TURNED[h] { out[h] = -out[h] }
     }

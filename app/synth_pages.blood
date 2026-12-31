@@ -38,7 +38,6 @@ priv fn synth_choices(kind: u32, index: u32) -> Vec<str> {
     if (kind == catalog.SYNTH && index == catalog.SYNTH_FILTER) || (kind == catalog.WAVETABLE && index == catalog.WT_FILTER) {
         return ["Low pass", "Band pass", "High pass", "Notch"]
     }
-    if kind == catalog.WAVETABLE && (index == catalog.WT_TABLE_A || index == catalog.WT_TABLE_B) { return [x.clone() for x in catalog.WT_TABLES] }
     if kind == catalog.FM && index == catalog.FM_FILTER { return ["Off", "Low pass", "Band pass", "High pass", "Notch"] }
     if kind == catalog.FM && index == catalog.FM_ROUTE { return ["Two pairs", "Three mods", "Stack", "Additive"] }
     if kind == catalog.SYNTH && index <= catalog.SYNTH_WAVE_2 { return ["Saw", "Pulse", "Triangle", "Sine"] }

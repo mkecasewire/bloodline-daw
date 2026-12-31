@@ -13,31 +13,19 @@ pub fn wave_table_count() -> u32 { WT_PARAMS[WT_TABLE_A.to_u64()].max.to_u32() +
 
 /// The name of a table by its number, or none if nobody has named it yet.
 pub fn wave_table(index: u32) -> Option<WaveTable> {
-    let (name, group) = match index {
-        0 => ("Saw", "Basic")
-        1 => ("Square", "Basic")
-        2 => ("Triangle", "Basic")
-        3 => ("Octaves", "Stacked")
-        4 => ("Fifths", "Stacked")
-        5 => ("Reed", "Wind")
-        6 => ("Vowel", "Voice")
-        7 => ("Glass", "Bells")
-        8 => ("Chime", "Bells")
-        9 => ("Hollow", "Wind")
-        10 => ("Brass", "Wind")
-        11 => ("Pipe", "Wind")
-        12 => ("Comb", "Stacked")
-        13 => ("Bell", "Bells")
-        14 => ("Wire", "Keys")
-        15 => ("Organ", "Keys")
-        16 => ("Nasal", "Voice")
-        17 => ("Flute", "Wind")
-        18 => ("Clavinet", "Keys")
-        19 => ("Air", "Voice")
-        // The place for a recording. No recording can be loaded yet, so it holds a sine.
-        20 => ("Sine", "Basic")
-        _ => return .None
+    if index.to_u64() >= WT_TABLES.len() { return .None }
+    let group = match index {
+        0 | 1 | 2 | 20 => "Basic"
+        3 | 4 | 12 => "Stacked"
+        5 | 9 | 10 | 11 | 17 => "Wind"
+        6 | 16 | 19 | 21 | 22 => "Voice"
+        7 | 8 | 13 | 25 => "Bells"
+        14 | 15 | 18 | 26 | 32 => "Keys"
+        23 | 24 | 31 => "Rough"
+        _ => "Digital"
     }
+    // The place for a recording. No recording can be loaded yet, so it holds a sine.
+    let name = if index == WT_RECORDING { "Sine" } else { WT_TABLES[index.to_u64()] }
     .Some(WaveTable { name, group })
 }
 
@@ -65,11 +53,10 @@ pub fn wave_harmonics(table: u32, position: f64, warp: f64) -> Option<[f64; 16]>
 priv fn wave_cycle(table: u32, frame: u64) -> [f64; 16] {
     let roll = [2.0f64, 0.5, 0.12, 0.0][frame]
     let out: [f64; 16] = [0.0; 16]
+    if table > WT_RECORDING { out = later_cycle((table - WT_RECORDING - 1).to_u64(), frame) }
+    else { for h in 0..16u64 { out[h] = wave_partial(table, h + 1) / (1.0 + h.to_f64() * roll) } }
     let sum = 0.0f64
-    for h in 0..16u64 {
-        out[h] = wave_partial(table, h + 1) / (1.0 + h.to_f64() * roll)
-        sum += out[h].abs()
-    }
+    for x in out { sum += x.abs() }
     for x in mut out { x /= sum }
     out
 }

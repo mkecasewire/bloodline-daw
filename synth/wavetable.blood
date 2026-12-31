@@ -63,7 +63,7 @@ priv fn new_wave_bank() -> WaveBank {
     for cycle in mut bank.cycles[RECORDED] { cycle[0] = 1.0 }
     for table in RECORDED + 1..TABLES {
         for frame in 0..4u64 {
-            let cycle = later_cycle(table - RECORDED - 1, frame)
+            let cycle = catalog.later_cycle(table - RECORDED - 1, frame)
             for h in 0..PARTIALS { bank.cycles[table][frame][h] = cycle[h].to_f32() }
             scale_cycle(mut bank.cycles[table][frame])
         }
