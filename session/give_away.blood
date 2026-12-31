@@ -18,7 +18,7 @@ pub struct LeftBehind {
     pub unused: u64 = 0
     /// Notes to oneself, with the notepad as one.
     pub notes: u64 = 0
-    /// Recordings that stay whole, because they are played at another tempo or pitch, or by an instrument.
+    /// Recordings that stay whole although clips play only a part, because they sound at another tempo or pitch, or an instrument has them.
     pub whole: u64 = 0
 }
 
@@ -44,7 +44,9 @@ pub fn Session.leave_unheard(mut s: Session) -> LeftBehind {
     s.given = []
     for k in 0..parts.len() {
         s.samples[k].covers = .None
-        let .Some(heard) = parts[k].clone() else { out.whole += 1; continue }
+        let (heard, stays) = (parts[k].0.clone(), parts[k].1)
+        if heard == [(0u64, s.samples[k].frames)] { continue }
+        if stays { out.whole += 1; continue }
         out.beyond += silence_rest(mut s.samples[k], heard)
         s.given.push((s.samples[k].id, move heard))
     }
@@ -93,18 +95,18 @@ priv fn leave_takes(mut s: Session) {
     }
 }
 
-// The frames of a recording that clips and cells play, with some room, in order and apart. `.None` if all of it has to stay: an
+// The frames of a recording that clips and cells play, with some room, in order and apart, and whether all of it has to stay: an
 // instrument may play any part, and a sound at another tempo or pitch is made from more than the clip shows.
-priv fn heard_parts(s: Session, k: u64) -> Option<Vec<(u64, u64)>> {
+priv fn heard_parts(s: Session, k: u64) -> (Vec<(u64, u64)>, bool) {
     let x = s.samples[k]
     let id = x.id
-    if all_devices(s.p).view_of().any({ d => has(d.samples, id) }) || s.p.mix_devices.view_of().any({ d => has(d.samples, id) })
-        || s.p.tracks.view_of().any({ t => t.frozen is .Some(f) && f.sample == id }) { return .None }
+    let stays = all_devices(s.p).view_of().any({ d => has(d.samples, id) }) || s.p.mix_devices.view_of().any({ d => has(d.samples, id) })
+        || s.p.tracks.view_of().any({ t => t.frozen is .Some(f) && f.sample == id })
     let clips = [c.clone() for c in s.p.clips if c.sample == id]
     for c in s.p.cells { if c.clip is .Some(y) && y.sample == id { clips.push(clip_of(y, 0, 0.0)) } }
     let parts: Vec<(u64, u64)> = []
     for c in clips {
-        if c.stretch_mode != STRETCH_TAPE && (c.tempo != 0.0 || c.pitch != 0.0) { return .None }
+        if c.stretch_mode != STRETCH_TAPE && (c.tempo != 0.0 || c.pitch != 0.0) { stays = true }
         // Crossfades are in seconds of the song.
         let fast = if c.tempo == 0.0 { 1.0 } else { MAX_SPEED }
         let from = std.f64.max(0.0, c.offset - c.cross_in * fast - GIVE_ROOM_S)
@@ -120,7 +122,7 @@ priv fn heard_parts(s: Session, k: u64) -> Option<Vec<(u64, u64)>> {
         let last = out.len()
         if last > 0 && a <= out[last - 1].1 { out[last - 1].1 = std.num.max(out[last - 1].1, b) } else { out.push((a, b)) }
     }
-    if out.is_empty() || out == [(0u64, x.frames)] { .None } else { .Some(move out) }
+    (move out, stays || out.is_empty())
 }
 
 // Ends a recording with its last part and makes the waveform between the parts flat. Returns how many seconds went.

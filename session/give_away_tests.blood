@@ -54,6 +54,12 @@ test "a recording that plays at another pitch stays whole in a copy to give away
     assert s.trim_end(clip, 4.0) && s.set_clip_pitch(clip, 2.0)
     let left = s.leave_unheard()
     assert left.whole == 1 && left.beyond == 0.0 && s.given_parts(id).is_none() && s.samples()[0].frames == 80000
+    // Nothing to say where a clip plays all of it.
+    let all = Session.new()
+    let on = all.add_track("Voice") ?? 0
+    let long = ten_steps(mut all, "Voice")
+    let other = all.add_clip(on, long, 0.0) ?? 0
+    assert all.set_clip_pitch(other, 2.0) && all.leave_unheard().whole == 0
 }
 
 test "only the takes that play are in a copy to give away" {
