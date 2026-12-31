@@ -112,6 +112,8 @@ struct Reader {
     doc: Doc
     set: Set
     clips: u64 = 0
+    // The files of the set by their paths. Each clip looks for its own.
+    known: Map<str, u64> = Map.new<str, u64>()
     // Clips that could not be used, by reason.
     broken: u64 = 0
     tiny: u64 = 0
@@ -286,7 +288,7 @@ pub fn Reader.tracks(mut r: Reader, live: u32) {
         let inside = groups.find_index({ g => g.id == parent })
         let name = r.track_name(node)
         if r.doc.is(node, "GroupTrack") {
-            groups.push(Group { id: number(r.doc.attr(node, "Id")) ?? -2.0, gain, mute })
+            groups.push(Group { id: r.doc.amount(node, "Id") ?? -2.0, gain, mute })
             r.set.groups.push(r.strip(node, inside))
             continue
         }
@@ -395,7 +397,8 @@ pub fn Reader.file_of(r: Reader, sample: u32) -> Option<File> {
 // Its number among the files of the set.
 pub fn Reader.file(mut r: Reader, sample: u32) -> Option<u64> {
     let file = r.file_of(sample)?
-    if r.set.files.find_index({ f => f.path == file.path }) is .Some(i) { return .Some(i) }
+    if r.known.get_cloned(file.path) is .Some(i) { return .Some(i) }
+    r.known.insert(file.path.clone(), r.set.files.len())
     r.set.files.push(move file)
     .Some(r.set.files.len() - 1)
 }
@@ -551,7 +554,7 @@ fn Reader.stands_still(r: Reader, clip: u32, beats: f64) -> bool {
 pub fn Reader.markers(r: Reader, clip: u32) -> Vec<(f64, f64)> {
     let found: Vec<(f64, f64)> = []
     for m in r.doc.all(r.doc.child(clip, "WarpMarkers"), "WarpMarker") {
-        if number(r.doc.attr(m, "BeatTime")) is .Some(b) && number(r.doc.attr(m, "SecTime")) is .Some(s) { found.push((b, s)) }
+        if r.doc.amount(m, "BeatTime") is .Some(b) && r.doc.amount(m, "SecTime") is .Some(s) { found.push((b, s)) }
     }
     found.sort_by { a, b => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal } }
     found
