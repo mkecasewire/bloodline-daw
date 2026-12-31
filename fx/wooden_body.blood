@@ -1,0 +1,216 @@
+/// A pickup drives five parallel modes. Their pitches stand for the air, plates and smaller parts of the box.
+/// The tables are listening choices, not measurements. For the model see Julius O. Smith, Modal Expansion,
+/// https://www.dsprelated.com/freebooks/pasp/Modal_Expansion.html
+namespace fx
+
+// Frequencies in Hz at normal size, in the same order as catalog.BODY_NAMES.
+priv const BODY_MODES: [[f64; 5]; 9] = [
+    [96.0, 181.0, 285.0, 435.0, 695.0]
+    [120.0, 222.0, 343.0, 535.0, 866.0]
+    [104.0, 196.0, 253.0, 385.0, 590.0]
+    [218.0, 394.0, 636.0, 985.0, 1520.0]
+    [246.0, 468.0, 715.0, 1140.0, 1940.0]
+    [280.0, 455.0, 550.0, 1010.0, 2470.0]
+    [98.0, 174.0, 231.0, 341.0, 819.0]
+    [61.0, 109.0, 158.0, 238.0, 473.0]
+    [157.0, 273.0, 489.0, 719.0, 1307.0]
+]
+priv const BODY_WEIGHT: [f64; 5] = [0.78, 0.93, 0.74, 0.59, 0.42]
+priv const BODY_Q: [f64; 5] = [9.0, 12.0, 13.0, 10.0, 6.0]
+
+priv struct BodySide {
+    modes: [Svf64; 5] = [Svf64 {}; 5]
+    pickup: Svf64 = Svf64 {}
+    notch: Svf64 = Svf64 {}
+    room: Vec<f64>
+}
+
+priv struct WoodenBody {
+    rate: f64
+    model: u64 = 0
+    size: f64 = 100.0
+    pitches: [Glide; 5] = [Glide {}; 5]
+    amount: Glide = Glide {}
+    air: Glide = Glide {}
+    tame: Glide = Glide {}
+    mix: Glide = Glide {}
+    cut: Glide = Glide {}
+    pitch: Glide = Glide {}
+    manual: f64 = 220.0
+    mode: u32 = 0
+    left: BodySide
+    right: BodySide
+    at: u64 = 0
+    near: u64
+    // Auto listens to both inputs together, before the cut. The sound never waits for the analysis.
+    roots: CleanRoots
+    window: Vec<f32>
+    re: Vec<f32>
+    im: Vec<f32>
+    heard: u64 = 0
+    last: f64 = 0.0
+}
+
+priv fn new_wooden_body(rate: f64) -> WoodenBody {
+    let n = pow2_ring_cap(frames_in(0.05, rate))
+    let window = Vec.from_fn(n) { i => (0.5 - 0.5 * std.f64.cos(TAU_F64 * i.to_f64() / n.to_f64())).to_f32() }
+    let length = frames_in(0.0141, rate)
+    let side = BodySide { room: Vec.filled(length, 0.0) }
+    svf64_tune(mut side.pickup, rate, 1750.0, 0.85)
+    WoodenBody {
+        rate, left: side.clone(), right: move side, near: frames_in(0.0053, rate)
+        roots: clean_new_roots(n), window, re: Vec.filled(n, 0.0), im: Vec.filled(n, 0.0)
+    }
+}
+
+priv fn WoodenBody.tune_modes(mut u: WoodenBody, n: u64) {
+    for i in 0..5u64 {
+        exp_glide_to(mut u.pitches[i], BODY_MODES[u.model][i] * 100.0 / u.size, n)
+        if n == 0 {
+            svf64_tune(mut u.left.modes[i], u.rate, u.pitches[i].now, BODY_Q[i])
+            svf64_tune(mut u.right.modes[i], u.rate, u.pitches[i].now, BODY_Q[i])
+        }
+    }
+}
+
+priv fn WoodenBody.tune_cut(mut u: WoodenBody, hz: f64, n: u64) {
+    exp_glide_to(mut u.pitch, hz, n)
+    if n == 0 {
+        svf64_tune(mut u.left.notch, u.rate, hz, 14.0)
+        svf64_tune(mut u.right.notch, u.rate, hz, 14.0)
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn wooden_body_set(mut u: WoodenBody, index: u64, value: f64, snap: bool) {
+    let n = if snap { 0u64 } else { frames_in(GLIDE_S, u.rate) }
+    match index.to_u32() {
+        catalog.BODY_MODEL => { u.model = value.to_u64(); u.tune_modes(n) }
+        catalog.BODY_SIZE => { u.size = value; u.tune_modes(n) }
+        catalog.BODY_AMOUNT => glide_to(mut u.amount, value / 100.0, n)
+        catalog.BODY_AIR => glide_to(mut u.air, value / 100.0, n)
+        catalog.BODY_TAME => glide_to(mut u.tame, value / 100.0, n)
+        catalog.BODY_NOTCH => {
+            if u.mode == value.to_u32() && !snap { return }
+            u.mode = value.to_u32()
+            u.heard = 0
+            u.last = 0.0
+            if u.mode == 1 || snap { u.tune_cut(u.manual, n) }
+            glide_to(mut u.cut, if u.mode == 1 { 1.0 } else { 0.0 }, n)
+        }
+        catalog.BODY_HZ => { u.manual = value; if u.mode == 1 || snap { u.tune_cut(value, n) } }
+        _ => glide_to(mut u.mix, value / 100.0, n)
+    }
+}
+
+priv fn BodySide.clear_body(mut side: BodySide) {
+    for f in mut side.modes { svf64_reset(mut f) }
+    svf64_reset(mut side.pickup)
+    svf64_reset(mut side.notch)
+    std.slice.fill(mut side.room, 0.0)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn wooden_body_reset(mut u: WoodenBody) {
+    u.left.clear_body()
+    u.right.clear_body()
+    u.at = 0
+    u.tune_modes(0)
+    glide_to(mut u.amount, u.amount.target, 0)
+    glide_to(mut u.air, u.air.target, 0)
+    glide_to(mut u.tame, u.tame.target, 0)
+    glide_to(mut u.mix, u.mix.target, 0)
+    wooden_body_set(mut u, catalog.BODY_NOTCH.to_u64(), u.mode.to_f64(), true)
+}
+
+// Left and right are the real and imaginary inputs. Adding mirror bins counts both, even for opposite polarities.
+priv fn WoodenBody.bin_power(u: WoodenBody, i: u64) -> f64 {
+    let j = u.re.len() - i
+    (u.re[i] * u.re[i] + u.im[i] * u.im[i] + u.re[j] * u.re[j] + u.im[j] * u.im[j]).to_f64()
+}
+
+// A steady narrow peak must stand out in two successive windows. Interpolate its pitch between the three Hann bins.
+priv fn WoodenBody.find_whistle(mut u: WoodenBody) {
+    clean_transform(u.roots, mut u.re, mut u.im)
+    let n = u.re.len()
+    let step = u.rate / n.to_f64()
+    let peak = 0.0f64
+    let total = 0.0f64
+    let best = 0u64
+    for i in 2..n / 2 - 1 {
+        let hz = i.to_f64() * step
+        if hz < 60.0 - step || hz > 8000.0 + step { continue }
+        let power = u.bin_power(i)
+        total += power
+        if power > peak { peak = power; best = i }
+    }
+    let found = 0.0f64
+    if best > 0 && peak > 0.24 * total && peak > 1.0e-9 * n.to_f64() * n.to_f64() {
+        let a = std.f64.sqrt(u.bin_power(best - 1))
+        let b = std.f64.sqrt(peak)
+        let c = std.f64.sqrt(u.bin_power(best + 1))
+        found = (best.to_f64() + 2.0 * (c - a) / (a + 2.0 * b + c)) * step
+    }
+    let steady = found >= 60.0 && found <= 8000.0 && std.f64.abs(found - u.last) < 0.015 * found
+    let glide = frames_in(GLIDE_S, u.rate)
+    if steady { u.tune_cut(found, glide) }
+    glide_to(mut u.cut, if steady { 1.0 } else { 0.0 }, glide)
+    u.last = found
+    u.heard = 0
+}
+
+@inline
+priv fn BodySide.colour_body(mut side: BodySide, x: f64, at: u64, near: u64, amount: f64, air: f64, tame: f64, cut: f64) -> f64 {
+    let (_, hard, _) = svf64_step(mut side.pickup, x)
+    let source = x - 0.8 * tame * hard
+    let wood = source * 0.83
+    for i in 0..5u64 {
+        let (_, band, _) = svf64_step(mut side.modes[i], source)
+        wood += BODY_WEIGHT[i] * band
+    }
+    let room = 0.24 * side.room[near] + 0.13 * side.room[at]
+    side.room[at] = wood
+    let tone = x + amount * (wood + air * room - x)
+    let (_, whistle, _) = svf64_step(mut side.notch, tone)
+    tone - cut * whistle
+}
+
+@budget(max_heap_allocs: 0)
+priv fn wooden_body_process(mut u: WoodenBody, mut left: [f32], mut right: [f32]) {
+    let length = u.left.room.len()
+    for i in 0..left.len() {
+        let l = within(left[i], LOUDEST)
+        let r = within(right[i], LOUDEST)
+        if u.mode == 2 {
+            u.re[u.heard] = l * u.window[u.heard]
+            u.im[u.heard] = r * u.window[u.heard]
+            u.heard += 1
+            if u.heard == u.re.len() { u.find_whistle() }
+        }
+        for k in 0..5u64 {
+            if u.pitches[k].left == 0 { continue }
+            let hz = exp_glide_next(mut u.pitches[k])
+            svf64_tune(mut u.left.modes[k], u.rate, hz, BODY_Q[k])
+            svf64_tune(mut u.right.modes[k], u.rate, hz, BODY_Q[k])
+        }
+        if u.pitch.left > 0 {
+            let hz = exp_glide_next(mut u.pitch)
+            svf64_tune(mut u.left.notch, u.rate, hz, 14.0)
+            svf64_tune(mut u.right.notch, u.rate, hz, 14.0)
+        }
+        let amount = glide_next(mut u.amount)
+        let air = glide_next(mut u.air)
+        let tame = glide_next(mut u.tame)
+        let mix = glide_next(mut u.mix)
+        let cut = glide_next(mut u.cut)
+        let near = back(u.at, u.near, length)
+        let a = u.left.colour_body(l.to_f64(), u.at, near, amount, air, tame, cut)
+        let b = u.right.colour_body(r.to_f64(), u.at, near, amount, air, tame, cut)
+        if mix > 0.0 && (amount > 0.0 || cut > 0.0) {
+            left[i] = mixed(l, a.to_f32(), mix.to_f32())
+            right[i] = mixed(r, b.to_f32(), mix.to_f32())
+        }
+        u.at += 1
+        if u.at == length { u.at = 0 }
+    }
+}

@@ -23,6 +23,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         DE_ESSER => pick(DE_ESSER_TEXTS, i)
         STEREO_TOOL => pick(STEREO_TEXTS, i)
         TRANSIENT_SHAPER => pick(TRANSIENT_TEXTS, i)
+        BODY => pick(BODY_TEXTS, i)
         GLITCH => pick(GLITCH_TEXTS, i)
         DYNAMIC_EQ => pick(DYNAMIC_TEXTS, i % DYNEQ_BAND_PARAMS)
         AMP => pick(AMP_TEXTS, i)
@@ -249,6 +250,17 @@ priv const STEREO_TEXTS: [str; 5] = [
     "Puts everything below this in the middle. Try 120 Hz to keep the bass firm; 0 turns it off.",
     "Turns the left side upside down. Try it if a sound gets thin when both sides play together.",
     "Turns the right side upside down. Try it if a sound gets thin when both sides play together.",
+]
+
+priv const BODY_TEXTS: [str; 8] = [
+    "Which instrument rings along with the pickup. Try a large guitar for more low notes.",
+    "A larger instrument rings lower. Start at 100% and move a little either way.",
+    "How much of the wood, softer pickup and room you hear. Start at 65%.",
+    "Adds the first echoes from nearby walls. Start at 20% for a little space.",
+    "Softens the hard edge of the pick between 1 and 3 kHz. Try half first.",
+    "Cuts a narrow whistle. Choose Manual to set its pitch or Auto to find a steady loud tone.",
+    "The pitch to turn down in Manual. Move it slowly until the whistle is quietest.",
+    "Blends in the changed sound. At zero you hear only the original.",
 ]
 
 priv const TRANSIENT_TEXTS: [str; 2] = [

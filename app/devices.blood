@@ -499,6 +499,8 @@ priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
         else if kind == catalog.SPECTRAL && index.to_u64() == catalog.SPEC_KEEP { ["All", "Strongest", "The rest"] }
         else if kind == catalog.SPECTRAL && index.to_u64() == catalog.SPEC_WINDOW { ["Short", "Medium", "Long", "Longest"] }
         else if kind == catalog.VOWEL { catalog.vowel_choices(index) }
+        else if kind == catalog.BODY && index == catalog.BODY_MODEL { [name.clone() for name in catalog.BODY_NAMES] }
+        else if kind == catalog.BODY && index == catalog.BODY_NOTCH { ["Off", "Manual", "Auto"] }
         else if kind == catalog.VOLUME_SHAPE { catalog.volume_shape_choices(index) }
         else if kind == catalog.STRINGS && index == 0 { ["String", "Struck bar", "Electric piano"] }
         else if kind == catalog.STRUCK && (index == catalog.STRK_SHAPE || index == catalog.STRK_SHAPE_B) { [x.clone() for x in catalog.STRUCK_SHAPES] }

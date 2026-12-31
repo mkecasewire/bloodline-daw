@@ -324,6 +324,7 @@ In a narrow window some of the numbers are left out.
 | **Gate** | Turn down quiet gaps. Raise **Hold** if it closes too soon. |
 | **De-esser** | Tame sharp S sounds. Turn **Listen** on to find the frequency, then turn it off and lower **Threshold**. |
 | **Stereo tool** | Adjust **Width** or **Balance**. Use **Mono below** to centre the bass. |
+| **Wooden body** | Choose the hollow instrument that rings with your pickup. Turn up **Size** to make it ring lower. **Tame the pickup** softens the hard edge and **Air** adds nearby walls. For a whistle, set **Notch** to **Manual** and sweep **Cut at**, or choose **Auto** to follow the strongest steady tone. Auto can also catch a held note. |
 | **Transient shaper** | Raise **Attack** to bring out the hit. Lower **Sustain** to shorten the sound behind it. |
 | **Glitch** | Repeat, reverse, stop, chop or filter sound in time with the song. |
 | **Dynamic EQ** | Change the tone only when a band crosses its threshold. |
