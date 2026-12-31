@@ -162,6 +162,25 @@ With the keyboard, the arrows choose a step and **Enter** sets or clears it. **C
 | **1**, **2**, **3**, **4**, **6** | hits |
 | **Delete** | clears the step |
 
+## Add fills and breaks to a beat
+
+A beat that never changes tires after eight bars. Right-click a drum clip and choose **Notes › Add a fill…** ([Add a fill…](app) for the
+selected clip).
+
+1. Choose how long the fill is and how busy.
+2. Press **Listen** beside one of the six suggestions. The song plays from a bar before it, with the fill in place.
+   **Other fills** makes six new ones.
+3. Press **Add fill**. It replaces what the beat has in that place.
+
+The fills use the drums of your kit, and take over the swing and the strength of the beat. After a fill comes a crash on the
+first beat, if the kit has one, also in the clip that follows unless that is a linked copy.
+
+- **Every 4, 8 or 16 bars** puts a different fill at the end of each group of bars, counted from the start of the clip.
+- **Leave something out** does the opposite: only the kick or only the hats go on for a moment.
+- If the clip has linked copies, choose whether all of them change or only this one.
+
+A plugin needs names for its keys first, or a kick and a snare on the usual keys. See **Name the keys** above.
+
 ## Enter exact values
 
 Click a selected note's value on the left. Press **Enter** to accept it or **Esc** to

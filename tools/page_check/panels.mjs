@@ -151,6 +151,7 @@ export const PANELS = [
   { name: 'order of the parts', open: ['Name this part', { press: 'Enter' }, 'Order of the parts…'], after: [undo] },
   panel('song from a loop', { press: 'a', modifiers: 2 }, 'Make a song from this…'),
   panel('groove', notes, 'Groove…'),
+  { name: 'drum fill', open: [notes, 'Use instrument: Drum machine', 'Add a fill…'], after: [undo] },
   { name: 'names of keys', open: [notes, 'Edit notes', 'Name the keys…'], after: [] },
   { name: 'chord', open: chord, after: [undo, 'Show or hide the chord track'] },
   { name: 'chord track', open: [...chord, { press: 'Escape' }], after: [undo, 'Show or hide the chord track'] },

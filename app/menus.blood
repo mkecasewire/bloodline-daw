@@ -85,6 +85,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Practice => practice_panel(mut v, m)
         .EarGames => ears_panel(mut v, m)
         .Clashes => clashes_panel(mut v, m)
+        .DrumFill => draw_fill(mut v, m)
         .WebEffect => web_panel(mut v, m)
         .Invert => invert_panel(mut v, m)
         .CellDetails => draw_cell_details(mut v, m)

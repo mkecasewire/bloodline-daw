@@ -2596,6 +2596,13 @@ keeps one hand and the kick free for whatever comes next, so parts can be writte
 in one gesture. There is no request to the host and no export. The choices belong to the window and are not saved. Parts of
 the same name have the same seed (`drum_seed`), so they are played alike until another try is asked for one of them.
 
+### Fills
+
+`patterns/fills.blood` makes a fill for a beat that is there. `drum_keys` sorts the keys of a kit by the names of its drums, and
+`drum_fill` takes the feel (sixteenths, how late they are, or thirds), the strength and the drums from the notes of the clip. The same choices give the same
+notes. `app/drum_fills.blood` is the panel. Listening puts the fill into the song in a gesture that is always taken back, as with
+"New beat": `end_fill` runs before every message and `check_fill` with every frame.
+
 ## Built-in sounds
 
 `app/builtin.blood` lists `sounds.SOUNDS` in the column of the project's files, and `web/builtin.js` has them made by `bl_sound`
