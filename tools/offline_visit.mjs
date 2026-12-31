@@ -163,12 +163,19 @@ try {
   missing.add('export-worker.js')
   await page.run(`document.querySelector('#dismiss').click()`)
   await click('Export…')
+  await page.run(`{
+    const { prototype } = CanvasRenderingContext2D, { fillText } = prototype
+    window.drawn = ''
+    prototype.fillText = function (text, ...at) { window.drawn += text; return fillText.call(this, text, ...at) }
+  }`)
   await click('Export')
-  await until(`document.body.textContent.includes('A part of Bloodline could not be loaded.')`)
-  await until(`!!${button('Drums menu')}`)
+  // The dialog of the export only draws what went wrong.
+  await until(`window.drawn.includes('A part of Bloodline could not be loaded.')`)
   missing.clear()
   assert.equal((await download(() => click('Export')))[0], 'RIFF')
-  console.log('A worker that did not arrive was named, and arrived at the next try.')
+  await click('Close')
+  await until(`!!${button('Drums menu')}`)
+  console.log('A worker that did not arrive was named, the song stayed open, and the worker arrived at the next try.')
 
   // The policy of the page let all of that through, and stops a script that somebody else got into the page.
   const refused = () => page.log.filter(line => /Content Security Policy/i.test(line))

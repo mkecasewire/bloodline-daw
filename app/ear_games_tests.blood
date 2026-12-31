@@ -40,7 +40,7 @@ test "the changed sound of an ear game is what its answer says" {
     for seed in 1..9u32 {
         for level in 1..EAR_LEVELS + 1 {
             for game in EVERY_EAR_GAME {
-                let q = ear_question(game, level, seed, seed, -18.0)
+                let q = ear_question(NoteNames {}, game, level, seed, seed, -18.0)
                 assert q.right < q.choices.len()
                 let said = q.choices[q.right]
                 match game {

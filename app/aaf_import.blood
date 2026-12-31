@@ -151,7 +151,7 @@ priv fn place_aaf(mut m: Model, x: AafImport, ids: [u32], lost: [u32]) -> bool {
             clips.push(session.Clip {
                 id: 0, track, sample: ids[c.sound], name: if c.name.trim().is_empty() { t.name.clone() } else { c.name.clone() }
                 start, offset: c.offset, dur: c.dur, gain: std.f64.min(c.gain, session.MAX_GAIN), fade_in: c.fade_in, fade_out: c.fade_out
-                cross_in: c.cross_in, cross_out: c.cross_out, line
+                cross_in: c.cross_in, cross_out: c.cross_out, line, mute: switched(c.mute)
             })
         }
     }
@@ -168,7 +168,7 @@ priv fn place_aaf(mut m: Model, x: AafImport, ids: [u32], lost: [u32]) -> bool {
     if !m.song.arrange(move song) { m.song.cancel(); return false }
     m.song.commit()
     m.notice = "Imported ${counted(p.tracks.len(), "track")} from ${x.name}.${if lines.is_empty() { "" } else { " Project menu › What the import changed… lists what is different." }}"
-    if !lines.is_empty() { m.song.keep_import(x.name, lines) }
+    if !lines.is_empty() { m.keep_import(x.name, lines) }
     m.fit()
     true
 }

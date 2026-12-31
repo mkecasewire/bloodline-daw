@@ -63,6 +63,13 @@ test('a transposed recording keeps its one-second offset and two-second duration
   assert.match(audio, /<CurrentEnd Value="5"/)
 })
 
+test('a muted clip is switched off in Live', () => {
+  const [mic, again, notes] = saved.project.clips
+  const project = { ...saved.project, clips: [{ ...mic, mute: true }, again, { ...notes, mute: true }] }
+  const xml = liveXml({ ...saved, project }, new Map([[1, { path: 'Mic.wav', frames: 8000, rate: 8000, size: 32044 }]]))
+  assert.deepEqual([...xml.matchAll(/<Disabled Value="(\w+)"/g)].map(([, off]) => off), ['true', 'false', 'true'])
+})
+
 test('a clip without a colour of its own has that of its track', () => {
   const files = new Map([[1, { path: 'Mic.wav', frames: 8000, rate: 8000, size: 32044 }]])
   const xml = liveXml({ ...saved, project: { ...saved.project, clips: [clip, { ...clip, colour: 3 }] } }, files)
@@ -83,6 +90,54 @@ test('the optional sound uses an isolated track from the real engine', async () 
   const { blob, frames } = await render(1)
   assert.equal(frames, 4800)
   assert.ok(new DataView(await blob.arrayBuffer()).getFloat32(400, true) > 0)
+})
+
+test('an octave of the wheel and of a single note is in the notes of the set, and comes back', async () => {
+  // The wheel goes up by 12 semitones in two beats, then stays. The third note goes down by 6 from its middle on.
+  const list = { id: 2, notes: [0, 2, 60, 1, 0, 2, 1, 62, 1, 0, 3, 1, 64, 1, 0], bend: [0, 0, 2, 1], curves: [2, 3, 0, 0, 0, 0, 0.5, 0, 0.5, -6] }
+  const project = { ...saved.project, bpm: 120, tracks: [{ id: 2, name: 'Bass', gain: 1, bend_range: 12 }], clips: [{ track: 2, name: 'Notes', sample: 2, tempo: 60, start: 0, offset: 0, dur: 4, gain: 1 }] }
+  const xml = liveXml({ ...saved, project, notes: [list] }, new Map())
+  const events = [...xml.matchAll(/<PerNoteEventList [^>]*NoteId="(\d+)" CC="-2">(.*?)<\/PerNoteEventList>/g)]
+  assert.deepEqual(events.map(([, , x]) => [...x.matchAll(/TimeOffset="(.*?)" Value="(.*?)"/g)].map((m) => [+m[1], +m[2]])),
+    [[[0, 0], [2, 2048]], [[0, 2048], [1, 2048]], [[0, 2048], [0.5, 2048], [0.5, 1024], [1, 1024]]])
+  for (const [, id] of events) assert.equal(xml.match(new RegExp(`<MidiNoteEvent [^>]*NoteId="${id}"`, 'g')).length, 1)
+
+  const x = await instantiate(await WebAssembly.compile(await readFile(new URL('../dist/app.wasm', import.meta.url))))
+  const h = x.open_surface(1280, 800, 0)
+  const encode = (s) => new TextEncoder().encode(s)
+  assert(lend(x, [encode('Set'), encode(xml)], (...slices) => x.app_live_open(h, ...slices)))
+  assert(lend(x, [new Uint32Array(0)], (ptr, n) => x.app_live_build(h, ptr, n)))
+  const back = JSON.parse(new TextDecoder().decode(pull(x, Uint8Array, (ptr, n) => x.app_save(h, ptr, n))))
+  assert.deepEqual(back.notes[0].curves, [0, 2, 0, 0, 0, 0, 2, 12, 1, 2, 0, 0, 0, 12, 1, 12, 2, 4, 0, 0, 0, 12, 0.5, 12, 0.5, 6, 1, 6])
+})
+
+test('slide and pressure of a single note, and those of the wheels, go into a set and come back', async () => {
+  // The second note slides up and then down, and is pressed half. Under both, the modulation rises and the pressure falls.
+  const list = { id: 2, notes: [0, 1, 60, 1, 0, 1, 2, 64, 1, 0], curves: [1, 0, 3, 1, 0, 0, 1, 1, 2, -1, 0, 64 / 127], modulation: [0, 0, 4, 1], pressure: [0, 1, 2, 0] }
+  const project = { ...saved.project, bpm: 120, tracks: [{ id: 2, name: 'Bass', gain: 1 }], clips: [{ track: 2, name: 'Notes', sample: 2, tempo: 60, start: 0, offset: 0, dur: 4, gain: 1 }] }
+  const xml = liveXml({ ...saved, project, notes: [list] }, new Map())
+  const ids = [...xml.matchAll(/ Id="(\d+)"/g)].map((m) => m[1])
+  assert.equal(new Set(ids).size, ids.length)
+  assert.deepEqual([...xml.matchAll(/ CC="(.*?)"/g)].map((m) => m[1]), ['74', '-1'])
+
+  const x = await instantiate(await WebAssembly.compile(await readFile(new URL('../dist/app.wasm', import.meta.url))))
+  const h = x.open_surface(1280, 800, 0)
+  const encode = (s) => new TextEncoder().encode(s)
+  assert(lend(x, [encode('Set'), encode(xml)], (...slices) => x.app_live_open(h, ...slices)))
+  assert(lend(x, [new Uint32Array(0)], (ptr, n) => x.app_live_build(h, ptr, n)))
+  const [back] = JSON.parse(new TextDecoder().decode(pull(x, Uint8Array, (ptr, n) => x.app_save(h, ptr, n)))).notes
+  assert.deepEqual(back.curves, [1, 0, 3, 2, 0, 0, 1, 1, 2, -1, 0, 0.5039, 2, 0.5039])
+  assert.deepEqual([back.modulation, back.pressure.slice(0, 4)], [list.modulation, list.pressure])
+})
+
+test('a wheel with a bent line keeps its course in a set', () => {
+  const list = { id: 2, notes: [0, 1, 60, 1, 0], bend: [0, 0, 1, 1], bows: [0, 0, 0.25] }
+  const project = { ...saved.project, clips: [{ ...clip, track: 2, sample: 2, tempo: 60 }] }
+  const xml = liveXml({ ...saved, project, notes: [list] }, new Map())
+  const values = [...xml.matchAll(/<PerNoteEvent TimeOffset="(.*?)" Value="(.*?)"/g)].map((m) => +m[2])
+  // Two semitones are 341, and half way it has gone 1 / (e^1.5 + 1) of that.
+  assert.equal(values.at(-1), 341)
+  assert.equal(values[4], Math.round(8192 / 24 / (Math.exp(1.5) + 1)))
 })
 
 test('each layer of a part is a track with its own notes in a Live group', async () => {

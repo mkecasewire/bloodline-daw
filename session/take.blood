@@ -77,6 +77,26 @@ pub fn Session.end_takes(mut s: Session, samples: [u32], offset: f64, played: Pl
     made
 }
 
+/// Puts one recording for each track in the place of `clips`, the pieces it was made of, as rounds of `pass` seconds at
+/// `beat` with the last one playing, in one undo step. Returns the new clips. None, with nothing changed, if a clip or
+/// a track is not there, a recording does not hold `count` rounds, during a take, and in a full project.
+pub fn Session.stack_takes(mut s: Session, clips: [u32], tracks: [u32], samples: [u32], beat: f64, pass: f64, count: u32) -> Vec<u32> {
+    if s.take.is_some() || tracks.is_empty() || tracks.len() != samples.len() || count < 2 || !within(beat, 0.0, MAX_BEATS) { return [] }
+    if clips.any({ id => s.clip(id).is_none() }) || tracks.any({ id => kind_of(s.p, id) != .Some(TRACK) || !s.frozen_tracks(id).is_empty() }) { return [] }
+    let made: Vec<u32> = []
+    s.begin()
+    if clips.is_empty() || s.delete_clips(clips) {
+        for i in 0..tracks.len() {
+            let .Some(id) = place_take(mut s, tracks[i], beat, samples[i], 0.0, .Some(Takes { count, take: count - 1, pass }), .None) else { break }
+            made.push(id)
+            if !(s.clip(id) is .Some(c) && c.takes.is_some()) { break }
+        }
+    }
+    if !(made.len() == tracks.len() && made.view_of().all({ id => s.clip(id) is .Some(c) && c.takes.is_some() })) { s.cancel(); return [] }
+    s.commit()
+    made
+}
+
 priv fn close_take(mut s: Session) {
     s.commit()
     s.take = .None

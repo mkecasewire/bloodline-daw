@@ -186,7 +186,7 @@ priv fn strength_row(mut v: ui.View<Msg>, c: Cleanup) {
             block(mut v, (w - 3.0) * value, 5.0, 3.0, 12.0, rgb(TEXT))
             let clear = invisible(mut v)
             v.button_box("press", "Strength", .Fill, .Fill, clear, Msg.Tool { action: .Ignore })
-            describe_slider(mut v, value, percent)
+            describe_placed(mut v, value, percent, "")
             for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] {
                 v.on_key(key, ui.Mods {}, Msg.Cleanup { msg: .Nudge { up } })
             }
@@ -211,7 +211,7 @@ priv fn noise_strip(mut v: ui.View<Msg>, m: Model, c: Cleanup) {
     let w = CLEAN_W
     v.stack("strip", ui.Box { w: px(w), h: px(STRIP_H) }) { mut v =>
         block(mut v, 0.0, 0.0, w, STRIP_H, rgb(TROUGH))
-        if c.place is .Some((from, to)) { block(mut v, from * w, 0.0, std.f64.max(1.0, (to - from) * w), STRIP_H, ui.Color.mix_srgb(rgb(TROUGH), rgb(ON), 0.35)) }
+        if c.place is .Some((from, to)) { picked_span(mut v, from * w, to * w, 0.0, w, 0.0, STRIP_H, ui.Color.mix_srgb(rgb(TROUGH), rgb(ON), 0.35)) }
         let peaks = std.Vec.filled(w.to_u64(), session.Peak { min: 0.0, max: 0.0 })
         // In seconds of the clip: where it starts in the song does not matter here.
         paint_wave_part(mut v, m, clip, fades_of(m, clip, []), 0.0, w.to_u64(), 0.0, clip.dur / w, STRIP_H / 2.0, STRIP_H / 2.0 - 2.0, rgb(TEXT), mut peaks)

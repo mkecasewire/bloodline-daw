@@ -1002,6 +1002,22 @@ test('export-worker handles export, progress, cancellation and follow-up jobs cl
   assert.ok(Math.abs(crossings - 440) <= 1)
 })
 
+test('a recording at another rate and a file at another rate keep their treble', async () => {
+  const hz = 15000
+  const wave = Float32Array.from({ length: 2 * 44100 }, (_, i) => 0.25 * Math.sin((2 * Math.PI * hz * i) / 44100))
+  const { parts } = await exportMix({
+    module: engineModule, plan: makePlan({ clips: [clip(1, 0, 2)] }), samples: new Map([[1, { rate: 44100, channels: [wave] }]]),
+    projectRate: RATE, settings: { format: 'wav', bits: 32, rate: 44100 },
+  })
+  const left = decodeWav(parts).left.slice(22050, 66150)
+  // What is left of the sound without its tone. A whole second holds whole turns of it.
+  const turn = left.map((_, i) => (2 * Math.PI * hz * i) / 44100)
+  const [a, b] = [Math.sin, Math.cos].map((f) => left.reduce((sum, v, i) => sum + v * f(turn[i]), 0) * 2 / left.length)
+  const rest = left.reduce((sum, v, i) => sum + (v - a * Math.sin(turn[i]) - b * Math.cos(turn[i])) ** 2, 0)
+  const db = 10 * Math.log10(rest / left.reduce((sum, v) => sum + v * v, 0))
+  assert.ok(db < -110, `${db} dB`)
+})
+
 test('app.wasm export exports round-trip preferences and format availability cleanly', () => {
   const x = instantiate(appModule)
   const h = x.open_surface(1440, 900, 0)

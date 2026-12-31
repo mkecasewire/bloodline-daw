@@ -120,10 +120,24 @@ test "the menu of a cell has only the tools for what is in it" {
     let x = cell_tools(some_late_notes(), catalog.SYNTH)
     open_cell_menu(mut x)
     let tools = [e.label.clone() for e in entries(x.r.m) if e.group == "Notes"]
-    assert tools.len() == 10 && !tools.contains("Add a fill…")
+    assert tools.len() == 11 && !tools.contains("Add a fill…")
     let row = x.r.m.song.project().rows[0].id
     let audio = sample(mut x.r.m, "loop", 2.0)
     assert x.r.m.song.set_cell_sample(row, x.track, audio).is_some()
     let left = entries(x.r.m)
     assert !left.is_empty() && !left.any({ e => e.group == "Notes" })
+}
+
+test "undo scrolls to the notes of a cell that lie outside the keys shown" {
+    let x = cell_tools(some_late_notes(), catalog.SYNTH)
+    x.r.m.show_launcher(true)
+    x.r.m.open_cell_notes(x.cell)
+    x.r.redraw()
+    assert x.r.m.song.set_notes_of([(x.cell, [notes.Note { start: 0.0, length: 1.0, pitch: 110, velocity: 0.7 }])])
+    x.r.redraw()
+    x.r.m.with_notes { mut n => n.roll.centre(); n.roll.clamp() }
+    x.r.key(CTRL, 122.0)
+    let .Some(n) = x.r.m.notes else { assert false; return }
+    assert n.roll.list.len() == 5
+    assert n.roll.list.all({ y => n.roll.y_of(y.pitch) >= 0.0 && n.roll.y_of(y.pitch) + PITCH_H <= n.roll.grid_h() })
 }

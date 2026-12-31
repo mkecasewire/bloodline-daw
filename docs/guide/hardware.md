@@ -47,7 +47,7 @@ To include the synth in an export, connect its return to your interface and open
 [recording panel](recording.md). Measure the delay there for best timing. Leave that input open.
 Keep any audio clips on a separate track.
 
-1. Stop playback and choose **Record the synth** in its panel or **Freeze** in the track menu.
+1. Stop playback and choose **Record the synth** in its panel or **Freeze and flatten › Freeze** in the track menu.
    For several synths sharing a return, choose **Record synths…** in **Export audio**.
 2. Choose one input or a stereo pair. Bloodline remembers this choice. Check the tracks and estimated time,
    then choose **Record**. Only one synth plays at a time, from its first clip with an extra second for releases.
@@ -86,10 +86,14 @@ click **Turn on**. Only one of the two, clock or timecode, leads at a time.
 3. Choose the outputs that get the time, or the input to follow.
 
 - **Sending:** machines get the time while the song plays, and the new place when you stop or jump. If you allow only some MIDI
-  messages, they get it only while the song plays.
+  messages, they get it only while the song plays. **Ask again** has the browser put its question once more.
 - **Following:** the song starts at the right place shortly after the time runs, and waits if the start time has not come yet. The rate
   comes from the other machine. If the song drifts by more than half a frame, it is put right, which you may hear as a tiny skip.
-- If frames are missing for a second, the song goes on. After that it stops, and a line says why. Turn the loop off while you follow.
+- If frames are missing for a second, the song goes on. After that it stops, and a line says why.
+- A loop is off while the song follows, with timecode and with MIDI clock, and comes back afterwards. Click the loop button to go round it
+  all the same; that counts until the song follows anew.
+- If you unplug the device that the song follows, the song stops and the page says so. Chosen devices stay in the list as **not connected**
+  and work again when they are back.
 - With **Ruler: Time** in the command search (**Ctrl+K**), the ruler shows timecode instead of minutes and seconds.
 
 The time counts seconds, so changes of tempo do not matter to it. Try it with your machine before you rely on it.

@@ -201,7 +201,7 @@ fn Roll.shape(mut r: Roll, tool: ShapeTool, d: RollDrag, t: Touch) -> bool {
         .Join => []
     }
     let made = tool.run(mine, values) catch { notes.Invalid.BadNote | notes.Invalid.BadSetting | notes.Invalid.TooLarge => return false }
-    r.stretched = if tool is .Stretch { .Some(Stretched { from: first, to: last, factor: values[0] / 100.0, keep: values[1] == 1.0 }) } else { .None }
+    r.stretched = if tool is .Stretch { [Stretched { from: first, to: last, factor: values[0] / 100.0, keep: values[1] == 1.0 }] } else { [] }
     r.shape_text = tool.told(values)
     let end = r.to - r.origin
     let xs = [(d.list[i], false) for i in 0..d.list.len() if !d.picked[i]]
@@ -254,11 +254,11 @@ fn ShapeTool.hint(t: ShapeTool) -> str {
 
 // The wheels
 
-/// The wheels of the clip with the part under stretched notes stretched along.
-fn Roll.wheels_along(r: Roll, s: Stretched) -> session.Wheels {
-    session.Wheels {
-        bend: stretch_curve(r.wheels.bend, s), modulation: stretch_curve(r.wheels.modulation, s), pressure: stretch_curve(r.wheels.pressure, s)
-    }
+/// The wheels of the clip with the parts under stretched notes stretched along.
+fn Roll.wheels_along(r: Roll, parts: [Stretched]) -> session.Wheels {
+    let w = r.wheels.clone()
+    for s in parts { w = session.Wheels { bend: stretch_curve(w.bend, s), modulation: stretch_curve(w.modulation, s), pressure: stretch_curve(w.pressure, s) } }
+    w
 }
 
 /// Stretches the lines over single notes, their brightness and their pressure with the notes that were just stretched.
@@ -266,21 +266,22 @@ fn Roll.stretch_lines(mut r: Roll, mut s: session.Session) {
     let rest = std.mem.replace(mut r.rest_factors, [])
     for (id, by) in rest {
         let .Some(k) = r.clips.find_index({ c => c.id == id }) else { continue }
-        longer_lines(mut r.clips[k].list, r.clips[k].picked.clone(), by, mut s)
+        r.in_clip(k) { mut c => let parts = c.windows(); longer_lines(mut c.list, c.picked.clone(), parts, by, mut s) }
         for i in 0..r.made_rest.len() { if r.made_rest[i].0 == id { r.made_rest[i].1 = r.clips[k].list.clone() } }
     }
     let held = std.mem.replace(mut r.made_factor, .None)
     let .Some(by) = held else { return }
-    longer_lines(mut r.list, r.picked.clone(), by, mut s)
+    let parts = r.windows()
+    longer_lines(mut r.list, r.picked.clone(), parts, by, mut s)
     r.made = .Some(r.list.clone())
     r.show_lines(s)
 }
 
-// Of the selected notes, or of all.
-priv fn longer_lines(mut list: Vec<notes.Note>, picked: [bool], by: f64, mut s: session.Session) {
+// Of the selected notes, or of all that show.
+priv fn longer_lines(mut list: Vec<notes.Note>, picked: [bool], parts: [(f64, f64, f64)], by: f64, mut s: session.Session) {
     let some = picked.any({ on => on })
     for i in 0..list.len() {
-        if some && !picked[i] { continue }
+        if if some { !picked[i] } else { window_with(parts, list[i].start).is_none() } { continue }
         let c = session.NoteCurves {}
         if s.curves_of(list[i]) is .Some(x) { c.bend = longer_line(x.bend, by); c.brightness = longer_line(x.brightness, by); c.pressure = longer_line(x.pressure, by) } else { continue }
         list[i].curve = s.keep_curves(c) ?? list[i].curve
@@ -319,7 +320,7 @@ fn paint_shapes(mut v: ui.View<Msg>, r: Roll) {
     let _ = v.paint_rect(ui.PaintRect {
         at: ui.Rect.new(x0.to_f32(), y0.to_f32(), (x1 - x0).to_f32(), (y1 - y0).to_f32()), fill: ui.Color.clear(), border_w: 1.0, border_color: rgb(ON_EDGE)
     })
-    if r.grip_at(f) is .Some(from) { block(mut v, std.f64.floor(from) + 1.0, y0, SHAPE_GRIP_W - 1.0, y1 - y0, rgb(ON).with_alpha(if hand == .Some(.Stretch) { 1.0 } else { 0.55 })) }
+    if r.grip_at(f) is .Some(from) { block(mut v, std.f64.floor(from) + 1.0, y0, SHAPE_GRIP_W - 1.0, y1 - y0, rgb(LINK).with_alpha(if hand == .Some(.Stretch) { 1.0 } else { 0.55 })) }
     // A drag of the notes themselves needs none.
     if moving && hand.is_none() { return }
     let (left, top) = r.pads_at(f)

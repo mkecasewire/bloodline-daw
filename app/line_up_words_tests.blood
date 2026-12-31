@@ -152,6 +152,25 @@ test "matching the timing needs a lead and a double" {
     assert r.m.menu is .None && r.m.notice == "Select the lead first, then the doubles."
 }
 
+test "one piece of a split linked double becomes independent, and the other copies stay linked" {
+    let (r, lead, double) = timing_rig()
+    r.key(0, 27.0)
+    let copy = r.m.song.duplicate_linked([double])[0]
+    let right = r.m.song.split(double, 9.5) ?? 0
+    let other = r.m.song.split(copy, (r.m.song.clip(copy) ?? return).start + 1.0) ?? 0
+    r.m.picked = [lead, double]
+    r.m.on_words(.Open)
+    let made = sample(mut r.m, "Double, in time", 1.65)
+    assert take_words_found(mut r.m, 0, [0.0, 0.0, 0.12]) && take_words(mut r.m, 1.0, [made])
+    r.redraw()
+    let before = r.m.song.save()
+    r.press_button("Apply")
+    assert r.m.song.clip(double) is .Some(c) && c.sample == made && !r.m.has_link([double])
+    for id in [right, copy, other] { assert r.m.song.clip(id) is .Some(c) && c.sample != made && r.m.has_link([id]) }
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
 test "a lead that is cut into clips leads as a whole, and the doubles need another track" {
     let (r, lead, double) = timing_rig()
     r.key(0, 27.0)

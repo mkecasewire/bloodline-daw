@@ -83,18 +83,19 @@ priv fn paint_lanes(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
         for picked in [false, true] {
             for (i, until) in clips {
                 let c: view session.Clip = p.clips[i]
+                let pale = quiet || c.mute.is_some()
                 if until <= m.left || m.is_picked(c.id) != picked { continue }
                 let x0 = std.f64.floor(m.x_of(c.start))
                 let x1 = std.f64.max(x0 + 1.0, std.f64.floor(m.x_of(until)))
-                let own = if c.colour is .Some(k) { ClipInks.of(track_colour(k), quiet) } else { inks }
+                let own = if c.colour is .Some(k) { ClipInks.of(track_colour(k), pale) } else if c.mute.is_some() { ClipInks.of(track_colour(t.colour), true) } else { inks }
                 let held = picked && is_dragging(m)
                 if held { paint_covered(mut v, m, c, y, tall, mut peaks) }
                 paint_clip(mut v, m, c, own, y, tall, (x0, x1), (x0, x1), if held { 0.5 } else { 1.0 }, blends, mut peaks)
                 if picked { outline(mut v, x0 - 1.0, y - 1.0, x1 - x0 + 2.0, tall + 2.0) } else if c.link is .Some(k) && chosen.contains(k) { faint_outline(mut v, x0, y, x1 - x0, tall) }
                 let from = std.f64.max(x0, 0.0) + 5.0
                 let marked = c.link is .Some(k) && links.contains(k) && x1 - x0 >= 2.0 * MARK_W && x1 <= w
-                if marked { link_mark(mut v, x1 - MARK_W, y + 4.0, if quiet { rgb(DARK) } else { rgb(TEXT) }) }
-                names.push((c.name.clone(), from, y + 1.0, std.f64.min(x1, w) - from - if marked { MARK_W + 2.0 } else { 2.0 }, picked, quiet))
+                if marked { link_mark(mut v, x1 - MARK_W, y + 4.0, if pale { rgb(DARK) } else { rgb(TEXT) }) }
+                names.push((c.name.clone(), from, y + 1.0, std.f64.min(x1, w) - from - if marked { MARK_W + 2.0 } else { 2.0 }, picked, pale))
                 let active = picked || !is_dragging(m) && m.hover.clip() == .Some(c.id)
                 let (a, b) = fade_ends(m, c, blends)
                 add_fade_lines(m, c, blends, y + CLIP_HEAD_H + 1.0, y + tall - 1.0, mut fades)
@@ -111,11 +112,9 @@ priv fn paint_lanes(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
     }
     paint_boxes(mut v, m, rows, w, h)
     if m.range is .Some(r) {
-        let from = std.f64.clamp(std.f64.floor(m.x_of(r.from)), 0.0, w)
-        let to = std.f64.clamp(std.f64.floor(m.x_of(r.to)), 0.0, w)
         for row in rows {
             if !row_visible(row, h) { continue }
-            if r.tracks.view_of().any({ id => id == p.tracks[row.ix].id }) { block(mut v, from, row.y, to - from, row.h, rgb(ON).with_alpha(RANGE_ALPHA)) }
+            if r.tracks.view_of().any({ id => id == p.tracks[row.ix].id }) { picked_span(mut v, m.x_of(r.from), m.x_of(r.to), 0.0, w, row.y, row.h, rgb(ON).with_alpha(RANGE_ALPHA)) }
         }
     }
     paint_dashes(mut v, m.x_of(m.marker), w, 0.0, h)
@@ -180,7 +179,7 @@ priv fn paint_groups(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
 
 priv fn paint_grid(mut v: ui.View<Msg>, m: Model, w: f64, h: f64) {
     let p = m.song.project()
-    if p.loop_on {
+    if m.song.loops() {
         let from = std.f64.max(0.0, std.f64.floor(m.x_of(p.loop_start)))
         block(mut v, from, 0.0, std.f64.min(w, m.x_of(p.loop_end)) - from, h, rgb(LANE_LOOP))
     }

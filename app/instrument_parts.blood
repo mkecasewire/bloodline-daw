@@ -89,7 +89,7 @@ priv fn turning(mut v: ui.View<Msg>, m: Model, x: session.Device, p: catalog.Par
     let what = Editing.Turned { id, index, home: v.scope_id().child("typing") }
     let clear = invisible(mut v)
     v.button_box("press", p.name, .Fill, .Fill, clear, Msg.Edit { what })
-    describe_slider_about(mut v, travel_of(p, value), said_value(x, index, p, value), m.about(.Some(.Setting { id, index })))
+    describe_slider_about(mut v, travel_of(p, value), said_value(m.prefs.notes, x, index, p, value), m.about(.Some(.Setting { id, index })))
     for fine in [false, true] {
         for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] {
             v.on_key(key, ui.Mods { shift: fine }, Msg.Device { msg: .Nudge { index, up, fine } })
@@ -136,7 +136,7 @@ pub fn knob(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, name: 
         let ink = m.name_ink(x, index)
         write(mut v, name, 0.0, 0.0, w, 14.0, ink, ui.Font.aligned(11.0, 0, .Center))
         if !(m.edit is .Some(e) && typing_here(e, x.id, index)) {
-            write(mut v, if idle { "Off" } else { said_value(x, index, p, now) }, 0.0, NUMBER_Y + 1.0, w, 14.0, ink, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center))
+            write(mut v, if idle { "Off" } else { said_value(m.prefs.notes, x, index, p, now) }, 0.0, NUMBER_Y + 1.0, w, 14.0, ink, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center))
         }
         v.canvas_static("dial", ui.Size { w: w.to_f32(), h: KNOB_H.to_f32() }, |mut c| {
             let middle = ui.canvas.Pt.new((w / 2.0).to_f32(), DIAL_Y.to_f32())
@@ -151,7 +151,7 @@ pub fn knob(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, name: 
                 ui.canvas.Pt.new((w / 2.0 + 17.0 * sx).to_f32(), (DIAL_Y + 17.0 * sy).to_f32()), ui.canvas.StrokeStyle { width: 2.5, ink: rgb(TEXT) })
             if motion is .Some(way) {
                 sweep(mut c, middle, 20.0, travel_of(p, way.low), travel_of(p, way.high), 2.0, LINK)
-                if way.now is .Some(here) { sweep(mut c, middle, 20.0, travel_of(p, here) - 0.015, travel_of(p, here) + 0.015, 4.0, RED) }
+                if way.now is .Some(here) { sweep(mut c, middle, 20.0, travel_of(p, here) - 0.015, travel_of(p, here) + 0.015, 4.0, SIGNAL) }
             } else if led is .Some(here) { sweep(mut c, middle, 20.0, 0.0, travel_of(p, here), 2.0, bar) }
         })
         if idle { return }
@@ -168,7 +168,7 @@ pub fn readout(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, nam
         let ink = m.name_ink(x, index)
         write(mut v, name, 0.0, 0.0, w, 14.0, ink, ui.Font.aligned(11.0, 0, .Center))
         if !(m.edit is .Some(e) && typing_here(e, x.id, index)) {
-            write(mut v, if idle { "Off" } else { said_value(x, index, p, m.value_now(x, index)) }, 0.0, 15.0, w, 14.0, ink, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center))
+            write(mut v, if idle { "Off" } else { said_value(m.prefs.notes, x, index, p, m.value_now(x, index)) }, 0.0, 15.0, w, 14.0, ink, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center))
         }
         if idle { return }
         turning(mut v, m, x, p, index, 15.0)
@@ -177,8 +177,8 @@ pub fn readout(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, nam
 }
 
 // What a knob says of a value: the word for a choice that has one, else the number.
-priv fn said_value(x: session.Device, index: u32, p: catalog.Param, value: f64) -> str {
-    if is_chosen(p) { note_choice(x, index, value) ?? choice_text(x.kind, index, value) } else { setting_text(p, value) }
+priv fn said_value(names: NoteNames, x: session.Device, index: u32, p: catalog.Param, value: f64) -> str {
+    if is_chosen(p) { note_choice(names, x, index, value) ?? choice_text(names, x.kind, index, value) } else { setting_text(names, p, value) }
 }
 
 // The way from the middle of a dial to a share of its turn. The gap is at the bottom.
@@ -419,7 +419,7 @@ pub fn choice_row(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, 
         for i in 0..count.to_u64() {
             let value = p.min + i.to_f64()
             let on = value == now
-            let word = note_choice(x, index, value) ?? choice_text(x.kind, index, value)
+            let word = note_choice(m.prefs.notes, x, index, value) ?? choice_text(m.prefs.notes, x.kind, index, value)
             // A switch has no words of its own.
             let name = if word == "0" && p.max == 1.0 { "Off" } else if word == "1" && p.max == 1.0 { "On" } else { word }
             v.stack_at("choice", i, ui.Box { w: px(each), h: px(CHOICE_H - 2.0) }) { mut v =>

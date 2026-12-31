@@ -8,10 +8,10 @@ import { zipFiles } from './export-zip.js'
 import { aiffTags, flacTags, join, wavTags } from './file-tags.js'
 import { gather } from './gather.js'
 import { readTags } from './tags.js'
-import { instantiate, lend, pull } from './wasm.js'
+import { alloc, instantiate, lend, pull } from './wasm.js'
 import { aiffPlace, broadcast, toAiff, wavPlace } from './wav-place.js'
 import { encodeFlac, encodeWav, exportFilename, measureAudio, rateOf, resampleMix, scaleMix } from './wav.js'
-import { workerFault } from './late.js'
+import { fetchPart, workerFault } from './late.js'
 
 // Below this the meter has heard nothing: silence, or less than the 400 ms that it needs.
 const UNHEARD = -70
@@ -22,6 +22,10 @@ const FASTEST = 192000
 // For a file that does not say its rate.
 const USUAL_RATE = 48000
 const MOST_FILES = 2000
+// An AIFF file counts its markers in 16 bits.
+const MOST_MARKERS = 60000
+// A file that misses its goal by more than this is said to miss it, though its peaks were held.
+const NEAR = 0.5
 const ACID_HEAD = Uint8Array.of(0x61, 0x63, 0x69, 0x64, 24, 0, 0, 0)
 const NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B']
 const ZIP_NAME = 'Converted files.zip'
@@ -35,6 +39,32 @@ async function levels(module, mix, rate) {
   } finally {
     engine.x.bl_close(engine.handle)
   }
+}
+
+/**
+ * Brings a mix to its goal with the limiter of "Finish for release" (`master.wasm`) and writes over its blocks. Returns by how many dB
+ * the highest peak was held.
+ */
+async function holdPeaks(master, { blocks, frames }, rate, goal, ceiling) {
+  const x = instantiate(await WebAssembly.compile(master))
+  const handle = x.master_open(rate, frames)
+  if (!handle) throw Error('it is too long to hold its peaks')
+  for (const block of blocks) {
+    if (!lend(x, block, (...slices) => x.master_feed(handle, ...slices))) throw Error('it has numbers in it that are not sound')
+  }
+  const held = x.master_hold(handle, goal, ceiling)
+  if (held < 0) throw Error('its peaks could not be held')
+  // No block is longer than the first.
+  const most = blocks[0][0].length
+  const ptrs = [alloc(x, most * 4), alloc(x, most * 4)]
+  let at = 0
+  for (const block of blocks) {
+    const { length } = block[0]
+    if (x.master_read(handle, at, ptrs[0], length, ptrs[1], length) !== length) throw Error('its peaks could not be held')
+    block.forEach((side, i) => side.set(new Float32Array(x.memory.buffer, ptrs[i], length)))
+    at += length
+  }
+  return held
 }
 
 /** The part without the silence at both ends, as [from, to]. A loop stays whole, and so does a file of nothing but silence. */
@@ -85,19 +115,21 @@ function detailsOf({ title, artist, album, year, track, tracks, bpm, key, pictur
 /**
  * Reads a sound and, with `settings` from `app_convert_files_plan`, writes it again. `file` is a WAV or AIFF file; of any other the browser
  * has made the `sound` { rate, channels }. `tags` are those of `readTags` with `all`. Resolves to what the sound is like,
- * { seconds, rate, sides, bits, loudness }, with the new file as `blob`. `held` says that its peaks kept it from its goal. A file that
+ * { seconds, rate, sides, bits, loudness }, with the new file as `blob`. `held` says that its peaks kept it from its goal. With
+ * `settings.hold` a limiter in the bytes `master` holds them, by `peaks` dB. `lost` names what the new file has no place for. A file that
  * cannot be read here gives { unread }. If only the page can write the format, the `mix` and its `tags` come instead of the `blob`.
  */
-export async function convertFile({ wasm, file, sound, tags = {}, settings }) {
+export async function convertFile({ wasm, master, file, sound, tags = {}, settings }) {
   const module = await WebAssembly.compile(wasm)
   sound ??= await decodeWaveBlob(instantiate(module), file, 0)
   if (!sound?.channels[0]?.length) return { unread: true }
   const { rate } = sound
   let { channels } = sound
+  const sides = sound.sides ?? tags.sides ?? channels.length
   if (!settings) {
     const [left] = channels
     const heard = rate >= SLOWEST && rate <= FASTEST ? await levels(module, { blocks: twoSides(channels), frames: left.length }, rate) : {}
-    return { seconds: left.length / rate, rate, sides: sound.sides ?? tags.sides ?? channels.length, bits: sound.bits ?? tags.bits, ...heard }
+    return { seconds: left.length / rate, rate, sides, bits: sound.bits ?? tags.bits, ...heard }
   }
 
   const { format, bits, bitrate, goal, ceiling, cut } = settings
@@ -105,38 +137,67 @@ export async function convertFile({ wasm, file, sound, tags = {}, settings }) {
   const mono = settings.sides !== 'stereo' && channels.length === 1
   const whole = channels[0].length
   const known = tags.loop?.end <= whole ? tags.loop : undefined
-  const [from, to] = cut ? soundingPart(channels, rate, cut, known) : [0, whole]
+  // Only a WAV file has a place for more than one, and for one that does not simply go round.
+  const further = (format === 'wav' && tags.loops?.filter(({ end }) => end <= whole)) || []
+  const looped = [...(known ? [known] : []), ...further]
+  const span = looped.length ? { start: Math.min(...looped.map(({ start }) => start)), end: Math.max(...looped.map(({ end }) => end)) } : undefined
+  const [from, to] = cut ? soundingPart(channels, rate, cut, span) : [0, whole]
   if (to - from < whole) channels = channels.map((side) => side.subarray(from, to))
   const newRate = rateOf(format, Math.min(FASTEST, Math.max(SLOWEST, settings.rate || rate)))
   let mix = await resampleMix({ blocks: twoSides(channels), frames: to - from }, rate, newRate)
   sound.channels = channels = null
   const { frames } = mix
   const moved = (frame) => Math.min(frames, Math.round(((frame - from) * newRate) / rate))
-  const loop = known && moved(known.start) < moved(known.end) ? { start: moved(known.start), end: moved(known.end) } : undefined
+  const movedLoop = (one) => (moved(one.start) < moved(one.end) ? [{ ...one, start: moved(one.start), end: moved(one.end) }] : [])
+  const [loop] = known ? movedLoop(known) : []
+  const loops = further.flatMap(movedLoop)
+  const inLoops = span && { start: moved(span.start), end: moved(span.end) }
   const length = Math.min(Math.round((settings.fade / 1000) * newRate), frames >> 1)
   // Whoever repeats the loop must not hear the fades.
-  if (length) fade(mix, Math.min(length, loop?.start ?? length), Math.min(length, loop ? frames - loop.end : length))
+  if (length) fade(mix, Math.min(length, inLoops?.start ?? length), Math.min(length, inLoops ? frames - inLoops.end : length))
 
   let { loudness, peak } = await levels(module, mix, newRate)
   let held = false
+  let peaks = 0
   if (goal && loudness > UNHEARD) {
-    const change = Math.min(goal - loudness, ceiling - peak)
-    held = goal - loudness - change > 0.05
-    mix = { ...scaleMix(mix, 10 ** (change / 20)), peak: 1 }
-    loudness += change
+    const wanted = goal - loudness
+    const change = Math.min(wanted, ceiling - peak)
+    held = wanted - change > 0.05
+    if (held && settings.hold) {
+      // A sound that is too short for the meter of `master.wasm` keeps the level that it gets here.
+      mix = { ...scaleMix(mix, 10 ** (wanted / 20)), peak: 1 }
+      peaks = await holdPeaks(master, mix, newRate, goal, ceiling)
+      ;({ loudness } = await levels(module, mix, newRate))
+      held = Math.abs(goal - loudness) > NEAR
+    } else {
+      mix = { ...scaleMix(mix, 10 ** (change / 20)), peak: 1 }
+      loudness += change
+    }
   } else {
     // The writers turn down what is over full scale, unless the file can hold it.
     mix.peak = measureAudio(mix, newRate).peak
     if (!((format === 'wav' || format === 'aiff') && bits === 32)) loudness -= 20 * Math.log10(Math.max(1, mix.peak))
   }
   mix.mono = mono
-  const made = { seconds: frames / newRate, rate: newRate, sides: mono ? 1 : 2, loudness, held }
-
   const details = detailsOf(tags)
+  const placed = format === 'wav' || format === 'aiff'
+  const { markers = [] } = tags
+  const kept = placed ? markers.filter(({ frame }) => frame >= from && frame <= to).slice(0, MOST_MARKERS) : []
+  const made = { seconds: frames / newRate, rate: newRate, sides: mono ? 1 : 2, loudness, held, peaks }
+  made.lost = [
+    some(markers.length - kept.length, 'marker'), kept.length && tags.regions && `the ends of ${some(tags.regions, 'region')}`,
+    some((tags.loop ? 1 : 0) + (tags.loops?.length ?? 0) - (placed && loop ? 1 : 0) - loops.length, 'loop'),
+    tags.chapters && 'the chapters', some((tags.pictures ?? 0) - (details.picture ? 1 : 0), 'picture'),
+    sides > 2 && `${sides - made.sides} of ${sides} channels`,
+  ].filter(Boolean)
+
   const { x } = new Engine(module, newRate)
   let parts
-  if (format === 'wav' || format === 'aiff') {
-    const place = { rate: newRate, start: 0, frames, loop, note: tags.note }
+  if (placed) {
+    const place = {
+      rate: newRate, start: 0, frames, loop, loops, note: tags.note,
+      markers: kept.map(({ name, frame }) => ({ name, s: Math.min(frames - 1, moved(frame)) / newRate })),
+    }
     if (format === 'aiff') {
       parts = toAiff(await encodeWav(mix, newRate, { bits, wasm: x }), { rate: newRate, bits, channels: made.sides, frames, extra: join(aiffPlace(place), aiffTags(details)) })
     } else {
@@ -194,7 +255,7 @@ async function browserSound(file, rate = USUAL_RATE) {
     throw Error('damaged, or of an unknown kind')
   }
   const sound = { rate: buffer.sampleRate, channels: Array.from({ length: buffer.numberOfChannels }, (_, i) => buffer.getChannelData(i).slice()) }
-  return sound.channels.length > 2 ? (await import('./audio.js')).convert(sound, sound.rate) : sound
+  return sound.channels.length > 2 ? { ...(await (await import('./audio.js')).convert(sound, sound.rate)), sides: sound.channels.length } : sound
 }
 
 const notEnough = (error) => error instanceof RangeError || error instanceof WebAssembly.RuntimeError
@@ -207,6 +268,8 @@ function why(error) {
   return error?.message || 'it could not be converted'
 }
 
+const some = (count, thing) => (count > 0 ? `${count} ${thing}${count === 1 ? '' : 's'}` : '')
+
 const number = (value, digits) => value.toFixed(digits).replace('-', '−')
 
 function lasting(seconds) {
@@ -216,12 +279,17 @@ function lasting(seconds) {
 }
 
 /** What a file is like, in words for the list. */
-export function describe({ seconds, rate, sides, bits, loudness, held }) {
+export function describe({ seconds, rate, sides, bits, loudness, held, peaks }) {
   return [
     lasting(seconds), `${Number((rate / 1000).toFixed(3))} kHz`, bits && `${bits}-bit`,
     sides === 1 ? 'Mono' : sides === 2 ? 'Stereo' : sides && `${sides} channels`,
-    loudness > UNHEARD ? `${number(loudness, 1)} LUFS${held ? ', held by its peaks' : ''}` : loudness !== undefined && 'Silent',
+    loudness > UNHEARD ? `${number(loudness, 1)} LUFS${held ? (peaks ? ', not at its goal' : ', held by its peaks') : ''}` : loudness !== undefined && 'Silent',
   ].filter(Boolean).join(' · ')
+}
+
+/** What was done to the peaks of a file and what it lost, in words for the line under it. */
+export function describeChanges({ peaks, lost = [] }) {
+  return [peaks > 0.05 && `Peaks held by ${number(peaks, 1)} dB.`, lost.length && `Lost: ${lost.join(', ')}.`].filter(Boolean).join(' ')
 }
 
 /**
@@ -274,11 +342,17 @@ export const convertApp = (ui) => ({
   },
 })
 
+async function fetchMaster() {
+  const response = await fetchPart(new URL('./master.wasm', import.meta.url))
+  if (!response.ok) throw Error(`master.wasm could not be loaded (${response.status})`)
+  return response.arrayBuffer()
+}
+
 /**
- * Connects the panel. `app` is a `convertApp`. The last three are for tests: `make(job, transfer, signal)` runs `convertFile`, and
+ * Connects the panel. `app` is a `convertApp`. The last four are for tests: `make(job, transfer, signal)` runs `convertFile`, and
  * `decode(file, rate)` reads what is neither WAV nor AIFF.
  */
-export function createConvertFiles({ app, loadEngine, download, make = inWorker, decode = browserSound, pickFolder = globalThis.showDirectoryPicker && (() => showDirectoryPicker({ id: 'converted', mode: 'readwrite' })) }) {
+export function createConvertFiles({ app, loadEngine, download, loadMaster = fetchMaster, make = inWorker, decode = browserSound, pickFolder = globalThis.showDirectoryPicker && (() => showDirectoryPicker({ id: 'converted', mode: 'readwrite' })) }) {
   // The files of the list by their ids, each { file, about }, without `about` as long as nobody has read it.
   const list = new Map()
   let last = 0
@@ -287,7 +361,7 @@ export function createConvertFiles({ app, loadEngine, download, make = inWorker,
 
   const tell = (state, news) => app.tell({ folders: !!pickFolder, state, ...news })
 
-  async function one(file, settings, signal) {
+  async function one(file, settings, signal, master) {
     if (!file.size) throw Error('it is empty')
     // Without its name, from which `readTags` would guess.
     const { picture, ...tags } = await readTags(file.slice(), { all: true })
@@ -296,11 +370,11 @@ export function createConvertFiles({ app, loadEngine, download, make = inWorker,
       try { tags.picture = await (await import('./cover.js')).readCover(picture) } catch {}
     }
     const wasm = await loadEngine()
-    let made = (await sniffFormat(file)) ? await make({ wasm, file, tags, settings }, [], signal) : { unread: true }
+    let made = (await sniffFormat(file)) ? await make({ wasm, master, file, tags, settings }, [], signal) : { unread: true }
     if (made.unread) {
       const sound = await decode(file, tags.rate)
       signal.throwIfAborted()
-      made = await make({ wasm, sound, tags, settings }, sound.channels.map((side) => side.buffer), signal)
+      made = await make({ wasm, master, sound, tags, settings }, sound.channels.map((side) => side.buffer), signal)
       if (made.unread) throw Error('there is no sound in it')
     }
     if (made.mix) made.blob = await encode(made.mix, made.rate, { format: settings.format, bitrate: settings.bitrate, tags: made.tags }, undefined, signal)
@@ -366,6 +440,7 @@ export function createConvertFiles({ app, loadEngine, download, make = inWorker,
     try {
       await place.open()
       opened = true
+      const master = settings.hold ? await loadMaster() : undefined
       for (const [i, { id, path }] of files.entries()) {
         // Stop may have come while the last file was put into its place. That one is saved.
         signal.throwIfAborted()
@@ -374,11 +449,11 @@ export function createConvertFiles({ app, loadEngine, download, make = inWorker,
         tell(1, { progress: i / files.length, note: `File ${i + 1} of ${files.length}…`, files: [{ id, stage: 'working' }] })
         try {
           if (!entry) throw Error('it can no longer be opened')
-          const made = await one(entry.file, settings, signal)
+          const made = await one(entry.file, settings, signal, master)
           signal.throwIfAborted()
           await place.add(path, ending, made.blob)
           saved++
-          tell(1, { progress: (i + 1) / files.length, note: `File ${i + 1} of ${files.length}…`, files: [{ id, stage: 'done', about: describe(made) }] })
+          tell(1, { progress: (i + 1) / files.length, note: `File ${i + 1} of ${files.length}…`, files: [{ id, stage: 'done', about: describe(made), more: describeChanges(made) }] })
         } catch (error) {
           signal.throwIfAborted()
           tell(1, { progress: (i + 1) / files.length, note: `File ${i + 1} of ${files.length}…`, files: [{ id, stage: 'failed', about: `Not converted: ${why(error)}` }] })

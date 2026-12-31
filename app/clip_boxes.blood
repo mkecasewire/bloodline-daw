@@ -127,7 +127,7 @@ pub fn paint_boxes(mut v: ui.View<Msg>, m: Model, rows: [Row], w: f64, h: f64) {
     for f in box_frames(m, rows) {
         if f.to < 0.0 || f.x > w || f.bottom < 0.0 || f.y > h { continue }
         let open = f.id == m.box_open
-        let ink = if open { rgb(ON) } else { rgb(OUTLINE) }
+        let ink = if open { rgb(LINK) } else { rgb(OUTLINE) }
         // What lies outside the view is cut off, so that a long box still shows its sides only where they are.
         let (x, to) = (std.f64.max(-4.0, std.f64.floor(f.x) - 2.0), std.f64.min(w + 4.0, std.f64.floor(f.to) + 2.0))
         let (y, bottom) = (std.f64.max(-4.0, f.y - 1.0), std.f64.min(h + 4.0, f.bottom + 1.0))

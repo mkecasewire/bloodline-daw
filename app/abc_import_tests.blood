@@ -57,8 +57,16 @@ test "the preview of a tune names the tempo, meter and key that a song with clip
     let .Some(a) = r.m.abc else { assert false; return }
     let .Some(t) = a.tune else { assert false; return }
     let lost = [x.1.clone() for x in abc_rows(r.m, a, t) if x.0 == "Left out"]
-    assert lost == ["its key of ${key_words(session.SongKey { tonic: 7, scale: 0 })}", "its tempo of 90 BPM", "its meter of 3/4"]
+    assert lost == ["its key of ${NoteNames {}.key(session.SongKey { tonic: 7, scale: 0 })}", "its tempo of 90 BPM", "its meter of 3/4"]
     r.redraw()
     r.click_on(0, "Import")
     for x in lost { assert r.m.notice.contains(x) }
+}
+
+test "a voice of a tune on channel 10 plays the drum machine" {
+    let r = Rig.empty()
+    assert r.m.open_abc("", std.bytes.of_str("X:1\nT:Beat\nM:2/4\nL:1/4\nK:C\n%%MIDI channel 10\nC,,D,,|\n"), -1.0, -1.0)
+    r.redraw()
+    r.click_on(0, "Import")
+    assert [if t.instrument is .Some(d) { d.kind } else { 0u32 } for t in r.m.song.project().tracks] == [catalog.DRUMS]
 }
