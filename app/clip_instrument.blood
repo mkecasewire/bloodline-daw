@@ -128,7 +128,7 @@ priv fn place_clip_sound(mut m: Model) {
     m.song.commit()
     let device = made ?? 0
     m.clip_sound.unsure = if pitch.is_none() { device } else { 0 }
-    let key = pitch_text(if pitch is .Some(p) { std.f64.round(p).to_i32() } else { PLAIN_KEY.to_i32() })
+    let key = m.pitch_text(if pitch is .Some(p) { std.f64.round(p).to_i32() } else { PLAIN_KEY.to_i32() })
     m.notice = if pitch.is_some() { "“${c.name}” is in tune with the keys. Its own pitch is $key." }
         else { "No clear pitch found. “${c.name}” plays as recorded on $key." }
     if x.device != 0 { return }
@@ -256,7 +256,7 @@ priv fn clip_on_next_pad(mut m: Model, clip: u32, to: u32) {
     if to == 0 { m.row_added(track) }
     show_instrument(mut m, track)
     if m.dock is .Some(d) { m.dock = .Some(Dock { pad, layer: 0, ..d }) }
-    m.notice = "“${c.name}” is on pad ${pad + 1}, key ${pitch_text((catalog.DRUM_FIRST + pad).to_i32())}."
+    m.notice = "“${c.name}” is on pad ${pad + 1}, key ${m.pitch_text((catalog.DRUM_FIRST + pad).to_i32())}."
 }
 
 /// The entries of the clip menu.

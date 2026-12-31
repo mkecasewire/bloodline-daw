@@ -81,7 +81,7 @@ test "the panel says what does not fit, and the Sampler plays the recording inst
     words[7] = 40.0
     r.tones_heard(words)
     let .Some(t) = r.m.tones.tones else { assert false; return }
-    let said = std.text.join(tones_words(t, 6.2), " ")
+    let said = std.text.join(tones_words(NoteNames {}, t, 6.2), " ")
     for part in ["no multiples, as a bell has. The Sampler suits it better", "6.2 dB off", "does not die away", "leaves it out", "vibrato is taken out"] { assert said.contains(part) }
     let _ = asked(mut r)
     r.press_button("Sampler")

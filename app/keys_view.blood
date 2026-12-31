@@ -94,11 +94,11 @@ priv fn drawbar(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, h:
             if s.now is .Some(now) { block(mut v, middle + 14.0, BAR_TOP + CAP_H / 2.0 - 1.0 + way * std.f64.clamp(now, p.min, p.max) / p.max, 4.0, 3.0, rgb(RED)) }
         }
         write(mut v, p.name.replace("Drawbar ", ""), 0.0, 0.0, BAR_W, 14.0, ink, ui.Font.aligned(11.0, 0, .Center))
-        if !(m.edit is .Some(e) && typing_here(e, id, index)) { write(mut v, setting_text(p, value), 0.0, h - 15.0, BAR_W, 14.0, ink, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center)) }
+        if !(m.edit is .Some(e) && typing_here(e, id, index)) { write(mut v, setting_text(m.prefs.notes, p, value), 0.0, h - 15.0, BAR_W, 14.0, ink, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center)) }
         let what = Editing.Turned { id, index, home: v.scope_id().child("typing") }
         let clear = invisible(mut v)
         v.button_box("press", p.name, .Fill, .Fill, clear, Msg.Edit { what })
-        describe_slider(mut v, value / p.max, setting_text(p, value))
+        describe_slider(mut v, value / p.max, setting_text(m.prefs.notes, p, value))
         for fine in [false, true] {
             for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] {
                 v.on_key(key, ui.Mods { shift: fine }, Msg.Device { msg: .Set { index, value: bar_step(value, up, fine) } })
@@ -374,7 +374,7 @@ priv fn style_buttons(mut v: ui.View<Msg>, m: Model, x: session.Device, first: u
             for i in first + column * rows..std.num.min(first + count, first + (column + 1) * rows) { v.col_ix(i, ui.Box { h: px(STYLE_H - 4.0) }) { mut v =>
                 let on = now == i.to_f64()
                 button(mut v, "style", all[i].1, if on { .On } else { .Plain }, STYLE_W - 4.0, STYLE_H - 4.0, false, Msg.Device { msg: .Set { index: catalog.SAMPLED_STYLE, value: i.to_f64() } })
-                v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Playing style, also with the key ${pitch_text(all[i].0)}")
+                v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Playing style, also with the key ${m.pitch_text(all[i].0)}")
                 v.on_input(|move e| { heed(m, e, .Setting { id, index: catalog.SAMPLED_STYLE }) })
             } }
         } }
@@ -437,7 +437,7 @@ priv fn zone_map(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f6
                     } else if step is 0 | 5 && pitch > first { block(mut v, zone_x(first, each, pitch), top + 1.0, 1.0, MAP_KEYS_H - 2.0, rgb(BUTTON_EDGE)) }
                 }
                 for pitch in first..last {
-                    if pitch % 12 == 0 && each * 12.0 >= 26.0 { write(mut v, pitch_text(pitch), zone_x(first, each, pitch), h - 14.0, 26.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
+                    if pitch % 12 == 0 && each * 12.0 >= 26.0 { write(mut v, m.pitch_text(pitch), zone_x(first, each, pitch), h - 14.0, 26.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
                 }
             }
             v.end_memo(move memo)

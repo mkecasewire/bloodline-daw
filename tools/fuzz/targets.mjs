@@ -817,6 +817,7 @@ const CALLS = {
     app_own_theme: ['h', 'json'],
     app_theme_text: ['h', 'channel', 'out8'],
     app_language: ['h', 'channel'],
+    app_note_names: ['h', 'channel'],
     app_template: ['h', 'channel'],
     app_template_heard: ['h'],
     app_own_templates: ['h', 'json'],

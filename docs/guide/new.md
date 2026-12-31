@@ -99,6 +99,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Write and change notes
 
+- **Call the notes as you learned them.** Choose C D E, the same with H and B, or do re mi, and whether middle C is C3, C4 or
+  C5. Chords, keys, sheets and the tuner follow, and you can type names that way. See [Writing notes](notes.md).
 - **Read the names of the drums in every kit.** Drum kits of SoundFonts, kits of your own recordings and named drum plugins show their drums
   in the note editor, in the steps and in exported sheet music. **Fold** leaves only the drums of the kit. Read more in [Notes](notes.md).
 - **Change the notes of several clips in one go.** Select a chord part and its bass line and open them together.

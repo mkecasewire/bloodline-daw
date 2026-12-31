@@ -13,7 +13,6 @@ priv const CHORDS_LINE: f64 = 30.0
 priv const FIELD_X: f64 = 76.0
 priv const PARTS: [str; 7] = ["Drums", "Chords", "Bass", "Melody", "Second voice", "Broken chord", "Held layer"]
 priv const PART_COLOURS: [u32; 7] = [1, 6, 4, 7, 2, 5, 3]
-priv const KEYS: [str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
 priv const MODES: [str; 4] = ["Major", "Minor", "Dorian", "Mixolydian"]
 priv const LENGTHS: [u32; 5] = [1, 2, 4, 8, 16]
 // Density and complexity of each feel.
@@ -336,7 +335,7 @@ pub fn draw_idea_list(mut v: ui.View<Msg>, m: Model, list: IdeaList) {
                 let index = if list == .Style { styles[i] } else { i.to_u32() }
                 match list {
                     .Style => item(mut v, "style", style_text(index), w, m.ideas.style == index, Msg.Idea { action: .Style { index } })
-                    .Key => item(mut v, "key", KEYS[i], w, m.ideas.tonic == index, Msg.Idea { action: .Key { tonic: index } })
+                    .Key => item(mut v, "key", m.tone(i.to_i32()), w, m.ideas.tonic == index, Msg.Idea { action: .Key { tonic: index } })
                     .Mode => item(mut v, "mode", MODES[i], w, m.ideas.mode == index, Msg.Idea { action: .Mode { index } })
                 }
             } }
@@ -402,7 +401,7 @@ priv fn draw_idea(mut v: ui.View<Msg>, m: Model, x: Ideas) {
     placed(mut v, "style", FIELD_X, 36.0) { mut v => pick(mut v, "pick", "Style of the idea", style_text(x.style), 180.0, .Style) }
     placed(mut v, "key", FIELD_X, 66.0) { mut v =>
         v.row("row", ui.Box { h: px(24.0), gap: 6.0 }) { mut v =>
-            pick(mut v, "tonic", "Key of the idea", KEYS[x.tonic.to_u64()], 60.0, .Key)
+            pick(mut v, "tonic", "Key of the idea", m.tone(x.tonic.to_i32()), 60.0, .Key)
             pick(mut v, "mode", "Scale of the idea", MODES[x.mode.to_u64()], 110.0, .Mode)
         }
     }

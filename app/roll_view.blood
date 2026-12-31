@@ -156,7 +156,7 @@ priv fn draw_roll_tools(mut v: ui.View<Msg>, r: Roll) {
             v.text("effect", "Moves ${q.changed} ${if q.changed == 1 { "note" } else { "notes" }}.$lost", style)
             return
         }
-        if fit >= 1 { button(mut v, "key", "${PITCH_NAMES[r.tonic.to_u64()]} ${ROLL_SCALES[r.scale].0}", .Plain, 112.0, 23.0, false, ask(.Open { menu: .Scale })) }
+        if fit >= 1 { button(mut v, "key", "${r.note_names.tone(r.tonic)} ${ROLL_SCALES[r.scale].0}", .Plain, 112.0, 23.0, false, ask(.Open { menu: .Scale })) }
         if fit >= 2 { button(mut v, "scale", "Scale", if r.lock { .On } else { .Plain }, 57.0, 23.0, false, ask(.ToggleLock)) }
         if fit >= 3 { draw_fold_button(mut v, r) }
         if fit >= 4 { button(mut v, "quantise", if r.takes_all() { "Quantise all" } else { "Quantise" }, .Plain, quantise_w(r), 23.0, false, ask(.Quantise)) }
@@ -237,7 +237,7 @@ priv fn draw_keys(mut v: ui.View<Msg>, r: Roll) {
             }
             if !folded && (!r.drums.is_empty() || is_black(p)) { continue }
             let font = ui.Font.aligned(10.5, if p % 12 == 0 { ui.FACE_BOLD } else { 0 }, .Right)
-            write(mut v, pitch_text(p), 4.0, r.y_of(p) + 1.0, KEYS_W - 20.0, 13.0, if dark { WHITE } else if r.is_silent(p) { DIM_TEXT } else { TEXT }, font)
+            write(mut v, r.note_names.pitch(p), 4.0, r.y_of(p) + 1.0, KEYS_W - 20.0, 13.0, if dark { WHITE } else if r.is_silent(p) { DIM_TEXT } else { TEXT }, font)
         }
         let clear = invisible(mut v)
         v.button_box("press", "Piano keys", .Fill, .Fill, clear, ask(.Key { pitch: .None }))
@@ -325,7 +325,7 @@ priv fn spoken(r: Roll) -> str {
     if count > 1 { return "$count notes selected${r.spoken_clip()}" }
     let range = if n.range == 0.0 { "" } else { ", range ${r.field_text(n, .Range)}" }
     let odds = if n.group != 0 { ", one of a group" } else if n.chance < 1.0 { ", plays ${r.field_text(n, .Chance)} of the time" } else { "" }
-    "${pitch_text(n.pitch)} at ${r.field_text(n, .Start)}, velocity ${r.field_text(n, .Velocity)}${if r.is_silent(n.pitch) { ", silent in this tuning" } else { "" }}$range$odds${r.spoken_clip()}"
+    "${r.note_names.pitch(n.pitch)} at ${r.field_text(n, .Start)}, velocity ${r.field_text(n, .Velocity)}${if r.is_silent(n.pitch) { ", silent in this tuning" } else { "" }}$range$odds${r.spoken_clip()}"
 }
 
 priv fn paint_playhead(mut v: ui.View<Msg>, r: Roll, h: f64) {
@@ -435,7 +435,7 @@ priv fn paint_roll(mut v: ui.View<Msg>, r: Roll) {
     if mine.len() == 1 && r.name_on(mine[0]).is_empty() {
         let x = std.f64.max(0.0, r.x_of(mine[0].start + r.origin)) + 4.0
         let room = r.x_of(mine[0].start + mine[0].length + r.origin) - x
-        if room >= 20.0 { write(mut v, pitch_text(mine[0].pitch), x, r.y_of(mine[0].pitch) + 1.0, room, 13.0, if mine[0].chance < 0.8 { TEXT } else { WHITE }, ui.Font.sized(10.5, ui.FACE_BOLD)) }
+        if room >= 20.0 { write(mut v, r.note_names.pitch(mine[0].pitch), x, r.y_of(mine[0].pitch) + 1.0, room, 13.0, if mine[0].chance < 0.8 { TEXT } else { WHITE }, ui.Font.sized(10.5, ui.FACE_BOLD)) }
     }
     paint_pitch_lines(mut v, r)
 }
@@ -543,7 +543,7 @@ priv fn draw_roll_menu(mut v: ui.View<Msg>, r: Roll) {
         .Scale => roll_menu(mut v, 216.0, ROLL_TOOLS_H - 4.0, 310.0, 12) { mut v =>
             v.row("both", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 v.col("tonics", ui.Box { w: px(50.0) }) { mut v =>
-                    for i in 0..12u64 { roll_choice(mut v, i, PITCH_NAMES[i], 50.0, r.tonic.to_u64() == i, ask(.Tonic { tonic: i.to_i32() })) }
+                    for i in 0..12u64 { roll_choice(mut v, i, r.note_names.tone(i.to_i32()), 50.0, r.tonic.to_u64() == i, ask(.Tonic { tonic: i.to_i32() })) }
                 }
                 v.col("scales", ui.Box { w: px(140.0) }) { mut v =>
                     for i in 0..ROLL_SCALES.len() { roll_choice(mut v, i, ROLL_SCALES[i].0, 140.0, r.scale == i, ask(.Scale { ix: i })) }
@@ -568,7 +568,7 @@ priv fn draw_more_menu(mut v: ui.View<Msg>, r: Roll) {
         v.col("more", ui.Box { w: px(w) }) { mut v =>
             let i: u64 = 0
             if fit < 1 {
-                roll_choice(mut v, i, "${PITCH_NAMES[r.tonic.to_u64()]} ${ROLL_SCALES[r.scale].0}…", w, false, ask(.Open { menu: .Scale }))
+                roll_choice(mut v, i, "${r.note_names.tone(r.tonic)} ${ROLL_SCALES[r.scale].0}…", w, false, ask(.Open { menu: .Scale }))
                 i += 1
             }
             if fit < 2 {

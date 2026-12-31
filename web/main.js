@@ -86,6 +86,7 @@ import { openSettingsFile } from './settings-panel.js'
 import { askToKeep, nearlyFull, total, weighLibrary } from './song-space.js'
 import { openTrackViews } from './track-views.js'
 import { openLanguage } from './i18n.js'
+import { readNoteNames, setNoteNames } from './note-names.js'
 import { SOUNDS_FILE } from './sound-file.js'
 import { openStore, savedSampleIds, whyRefused } from './store.js'
 import { createStretches, stretchRows, workersFor } from './stretches.js'
@@ -196,6 +197,7 @@ const EFFECT = {
   useSize: 89,
   useMotion: 91,
   useLanguage: 231,
+  useNotes: 981,
   hearTemplate: 238,
   allowOutputs: 41,
   useOutput: 42,
@@ -2450,6 +2452,9 @@ function perform(effect, argument) {
       return appearance.useSize(argument)
     case EFFECT.useLanguage:
       useLanguage(argument)
+      return
+    case EFFECT.useNotes:
+      useNotes(argument)
       return
     case EFFECT.allowOutputs:
       return settle(output.allow())
@@ -5742,6 +5747,7 @@ function sendAppearance() {
     lend(ui.exports, [bytes], (p, n) => ui.exports.app_own_theme(ui.handle, p, n))
   }
   ui.exports.app_language(ui.handle, language.code())
+  ui.exports.app_note_names(ui.handle, readNoteNames(settings))
   ui.wake()
 }
 
@@ -6168,6 +6174,12 @@ function useLanguage(code) {
   ui.wake()
 }
 
+function useNotes(code) {
+  if (!setNoteNames(settings, code)) return
+  ui.exports.app_note_names(ui.handle, code)
+  ui.wake()
+}
+
 async function saveSettings() {
   status('Collecting your settings…')
   let done = ''
@@ -6234,7 +6246,7 @@ async function openSettingsOf(file) {
 
 async function takeSettings(ids, parts, own, templates) {
   const problems = bringSettings(parts.filter(({ id }) => ids.includes(id)), {
-    settings, storage: localStorage, controls, appearance, useLanguage, listenForKeys,
+    settings, storage: localStorage, controls, appearance, useLanguage, useNotes, listenForKeys,
     x: ui.exports, handle: ui.handle,
     usePluginTags: (tags) => usePluginTags(ui, tags),
     useFingers(mode) {

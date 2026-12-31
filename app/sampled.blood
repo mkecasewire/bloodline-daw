@@ -488,7 +488,7 @@ priv fn style_menu(mut v: ui.View<Msg>, m: Model, d: Dock, x: f64, y: f64, first
         if first > 0 { item(mut v, "earlier", "Earlier styles", 210.0, false, Msg.Open { menu: .Instrument { menu: .Styles { first: std.u64.saturating_sub(first, STYLE_ROWS) } } }) }
         for i in first..end { v.col_ix(i, ui.Box {}) { mut v =>
             let on = device.params[catalog.SAMPLED_STYLE.to_u64()] == i.to_f64()
-            item(mut v, "style", "${pitch_text(all[i].0)}  ${all[i].1}", 210.0, on, Msg.Device { msg: .Set { index: catalog.SAMPLED_STYLE, value: i.to_f64() } })
+            item(mut v, "style", "${m.pitch_text(all[i].0)}  ${all[i].1}", 210.0, on, Msg.Device { msg: .Set { index: catalog.SAMPLED_STYLE, value: i.to_f64() } })
         } }
         if end < all.len() { item(mut v, "more", "More styles", 210.0, false, Msg.Open { menu: .Instrument { menu: .Styles { first: end } } }) }
     }

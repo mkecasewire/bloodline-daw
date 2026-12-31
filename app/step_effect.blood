@@ -78,11 +78,11 @@ priv fn next_way(values: [f64], way: f64, up: bool, fine: bool) -> f64 {
 }
 
 /// What a move does, in words.
-priv fn way_text(values: [f64], way: f64) -> str {
+priv fn way_text(names: NoteNames, values: [f64], way: f64) -> str {
     let range = values[catalog.STEP_RANGE.to_u64()]
     match values[catalog.STEP_MOVES.to_u64()].to_u32() {
         catalog.STEP_FILTER => if catalog.param(catalog.STEP_FX, catalog.STEP_CUTOFF) is .Some(p) {
-            setting_text(p, std.f64.round(catalog.step_cutoff(values[catalog.STEP_CUTOFF.to_u64()], way, range)))
+            setting_text(names, p, std.f64.round(catalog.step_cutoff(values[catalog.STEP_CUTOFF.to_u64()], way, range)))
         } else { "" }
         catalog.STEP_PAN => pan_text(way * range / 10_000.0)
         catalog.STEP_PITCH => {
@@ -191,7 +191,7 @@ priv fn press_pattern(mut v: ui.View<Msg>, m: Model, x: session.Device, ways: bo
             let value = x.params[index.to_u64()]
             let clear = invisible(mut v)
             v.button_box("press", p.name, .Fill, .Fill, clear, Msg.Edit { what: .Setting { id, index } })
-            describe_slider_about(mut v, travel_of(p, value), if ways { way_text(x.params, value) } else { setting_text(p, value) }, m.about(.Some(.Setting { id, index })))
+            describe_slider_about(mut v, travel_of(p, value), if ways { way_text(m.prefs.notes, x.params, value) } else { setting_text(m.prefs.notes, p, value) }, m.about(.Some(.Setting { id, index })))
             for fine in [false, true] {
                 for (key, up) in [(ui.KeyIn.Up, true), (.Down, false)] {
                     let to = if ways { next_way(x.params, value, up, fine) } else {

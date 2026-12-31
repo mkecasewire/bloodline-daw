@@ -147,7 +147,7 @@ priv fn kick_on_pad(mut m: Model, job: KickJob, sample: u32, to: u32) -> bool {
     if to == 0 { m.heights.remove(track) }
     show_instrument(mut m, track)
     if m.dock is .Some(d) { m.dock = .Some(Dock { pad, layer: 0, ..d }) }
-    m.notice = "“${job.name}” is on pad ${pad + 1}, key ${pitch_text((catalog.DRUM_FIRST + pad).to_i32())}."
+    m.notice = "“${job.name}” is on pad ${pad + 1}, key ${m.pitch_text((catalog.DRUM_FIRST + pad).to_i32())}."
     true
 }
 
@@ -273,7 +273,7 @@ priv fn kick_buttons(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         }
         let key = m.song.song_key()
         let there = key is .Some(k) && kick_note(x, k.tonic) == x.params[catalog.KICK_TAIL.to_u64()] && x.params[catalog.KICK_FINE.to_u64()] == 0.0 && x.params[catalog.KICK_FOLLOW.to_u64()] == 0.0
-        button(mut v, "key", if key is .Some(k) { "Tail in ${PITCH_NAMES[k.tonic.to_u64()]}" } else { "Key of the song…" }, if there { .On } else { .Plain }, KICK_BUTTON_W, CHOICE_H, false, Msg.Kick { msg: .Tune })
+        button(mut v, "key", if key is .Some(k) { "Tail in ${m.tone(k.tonic.to_i32())}" } else { "Key of the song…" }, if there { .On } else { .Plain }, KICK_BUTTON_W, CHOICE_H, false, Msg.Kick { msg: .Tune })
         v.describe(0, if key.is_some() { "In the key of the song: end on its first note" } else { "The kick can end on the first note of the key of the song. Choose one first." })
         button(mut v, "sampler", "To Sampler…", .Plain, KICK_BUTTON_W, CHOICE_H, false, Msg.Kick { msg: .Where })
     }

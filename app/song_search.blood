@@ -13,14 +13,14 @@ struct SongSearch {
     unreadable: bool = false
 }
 
-fn SongSearch.key_text(s: SongSearch) -> str {
-    if s.key is .Some(k) && k.tonic < 12 && k.scale.to_u64() < session.SONG_SCALES.len { key_words(k) } else { "" }
+fn SongSearch.key_text(s: SongSearch, names: NoteNames) -> str {
+    if s.key is .Some(k) && k.tonic < 12 && k.scale.to_u64() < session.SONG_SCALES.len { names.key(k) } else { "" }
 }
 
-fn SongSearch.matches(s: SongSearch, name: str, words: [str]) -> bool {
+fn SongSearch.matches(s: SongSearch, names: NoteNames, name: str, words: [str]) -> bool {
     if words.is_empty() { return true }
     let title = std.text.lower(name)
-    let key = std.text.lower(s.key_text())
+    let key = std.text.lower(s.key_text(names))
     let devices = std.text.join([std.text.lower(catalog.kind_name(k) ?? "") for k in s.kinds], " ")
     for w in words {
         if w.starts_with("bpm:") {
@@ -59,10 +59,10 @@ fn song_picture(mut v: ui.View<Msg>, s: SongSearch) {
     }
 }
 
-fn SongSearch.details(s: SongSearch) -> str {
+fn SongSearch.details(s: SongSearch, names: NoteNames) -> str {
     if s.unreadable { return "Cannot read this song" }
     if s.bpm == 0.0 { return "" }
-    "${tempo_text(s.bpm)}    ${if s.key.is_some() { s.key_text() } else { "No key" }}    ${counted(s.tracks, "track")}"
+    "${tempo_text(s.bpm)}    ${if s.key.is_some() { s.key_text(names) } else { "No key" }}    ${counted(s.tracks, "track")}"
 }
 
 // A stored song may have unused recordings, launcher cells and settings for Main. Only the

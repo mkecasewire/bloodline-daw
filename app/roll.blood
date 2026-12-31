@@ -188,6 +188,8 @@ pub struct Roll {
     priv renamed: bool = false
     /// The key of the song, which spells the names of chords.
     pub key_named: Option<session.SongKey> = .None
+    /// How notes are called.
+    pub note_names: NoteNames = NoteNames {}
     /// Which keys have a row, and their pitches from the lowest on.
     pub fold: Fold = .Off
     pub rows_shown: Vec<i32> = all_rows()
@@ -654,24 +656,6 @@ pub fn Roll.held_text(r: Roll) -> Option<str> {
 }
 
 // Pitches
-
-/// A pitch by name; middle C is C4.
-pub fn pitch_text(pitch: i32) -> str { "${PITCH_NAMES[(pitch % 12).to_u64()]}${pitch / 12 - 1}" }
-
-/// The pitch a name such as F#3 or Bb2 stands for.
-pub fn parse_pitch(text: str) -> Option<i32> {
-    let plain = std.text.lower(text.trim())
-    if plain.len() < 2 { return .None }
-    let step: i32 = match plain.byte(0) { 99 => 0, 100 => 2, 101 => 4, 102 => 5, 103 => 7, 97 => 9, 98 => 11, _ => return .None }
-    let mark = plain.byte(1)
-    let at: u64 = 1
-    // # or b
-    if mark == 35 { step += 1; at = 2 } else if mark == 98 { step -= 1; at = 2 }
-    let octave = try { std.num.parse_i64(plain[at..plain.len()])? } catch { std.Malformed | std.Overflow => return .None }
-    if octave < -1 || octave > 9 { return .None }
-    let pitch = (octave.to_i32() + 1) * 12 + step
-    if pitch >= 0 && pitch < PITCHES { .Some(pitch) } else { .None }
-}
 
 /// Which of the twelve pitch classes belong to the chosen scale.
 pub fn Roll.in_scale(r: Roll) -> Vec<bool> {
@@ -1156,7 +1140,7 @@ pub fn Roll.lead(r: Roll) -> Option<notes.Note> {
 /// What a field shows for a note.
 pub fn Roll.field_text(r: Roll, n: notes.Note, field: NoteField) -> str {
     match field {
-        .Pitch => pitch_text(n.pitch)
+        .Pitch => r.note_names.pitch(n.pitch)
         .Start => session.position_text(n.start + r.origin, r.meter)
         .Length => session.length_text(n.length, r.meter.change(n.start + r.origin))
         .Velocity => "${std.f64.round(n.velocity * 127.0).to_u32()}"
@@ -1186,7 +1170,7 @@ priv fn finish_typing(mut r: Roll) {
     let (xs, others) = (r.chosen(), r.chosen_beside())
     let done = false
     match x.field {
-        .Pitch => if parse_pitch(text) is .Some(p) {
+        .Pitch => if r.note_names.parse_pitch(text) is .Some(p) {
             done = true
             // Key switches and notes go separate ways.
             let kind = r.is_switch(n.pitch)
@@ -1217,7 +1201,7 @@ priv fn finish_typing(mut r: Roll) {
     }
     if !done {
         r.notice = match x.field {
-            .Pitch => "Type a pitch from C-1 to G9, such as F#3."
+            .Pitch => "Type a pitch from ${r.note_names.pitch(0)} to ${r.note_names.pitch(127)}, such as ${r.note_names.pitch(54)}."
             .Start => "Type a position as bar.beat.sixteenth, such as 17.3.1."
             .Length => "Type a length as bars.beats.sixteenths, such as 0.1.0."
             .Velocity => "Type a velocity from 1 to 127."
@@ -1470,7 +1454,7 @@ pub fn Roll.spoken_notes(r: Roll) -> str {
     if mine.len() > 1 { return "${mine.len()} notes selected${r.spoken_clip()}" }
     let .Some(n) = r.lead() else { return "No note selected" }
     let chance = if n.chance < 1.0 { ", chance ${short_number(n.chance * 100.0, 0)} percent" } else { "" }
-    "${pitch_text(n.pitch)}, ${spoken_beat(n.start + r.origin, r.meter)}, length ${r.field_text(n, .Length)}, velocity ${r.field_text(n, .Velocity)}$chance${r.spoken_clip()}"
+    "${r.note_names.pitch(n.pitch)}, ${spoken_beat(n.start + r.origin, r.meter)}, length ${r.field_text(n, .Length)}, velocity ${r.field_text(n, .Velocity)}$chance${r.spoken_clip()}"
 }
 
 // Puts a copy after the selection, on the next grid line after its end.

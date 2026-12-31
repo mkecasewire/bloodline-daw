@@ -252,7 +252,7 @@ priv fn press_echoes(mut v: ui.View<Msg>, m: Model, x: session.Device, there: [u
                 } else {
                     v.button_box("press", p.name, .Fill, .Fill, clear, Msg.Edit { what: .Setting { id, index } })
                     let beat = short_number(taps_part(x.params, k) * taps_span(x.params), 2)
-                    describe_slider_about(mut v, travel_of(p, value), "${setting_text(p, value)}, after $beat beats", m.about(.Some(.Setting { id, index })))
+                    describe_slider_about(mut v, travel_of(p, value), "${setting_text(m.prefs.notes, p, value)}, after $beat beats", m.about(.Some(.Setting { id, index })))
                     for fine in [false, true] { for (key, up) in [(ui.KeyIn.Up, 1.0f64), (.Down, -1.0)] {
                         // The arrow leaves the last of an echo; Delete takes it away.
                         let least = if lane == 0 { 1.0 } else { p.min }

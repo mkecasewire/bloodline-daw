@@ -315,7 +315,7 @@ test "moving and trimming the clip keeps the zoom and the place" {
 
 // What the host was asked to sound since the last time: key and velocity, or "-" for the end of a note.
 priv fn Rig.asked_notes(mut r: Rig) -> str {
-    let out = [if x < 0.0 { "-" } else { "${pitch_text((x / 128.0).to_i32())}:${x.to_u32() % 128}" } for (e, x) in r.m.effects if e == 193]
+    let out = [if x < 0.0 { "-" } else { "${NoteNames {}.pitch((x / 128.0).to_i32())}:${x.to_u32() % 128}" } for (e, x) in r.m.effects if e == 193]
     r.m.effects = []
     std.text.join(out, " ")
 }

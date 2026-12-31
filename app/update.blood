@@ -28,6 +28,7 @@ priv const USE_THEME: u32 = 88
 priv const USE_SIZE: u32 = 89
 priv const USE_MOTION: u32 = 91
 priv const USE_LANGUAGE: u32 = 231
+priv const USE_NOTES: u32 = 981
 priv const FIND_COMPANION: u32 = 44
 priv const SHOW_CODE: u32 = 45
 priv const ENTER_CODE: u32 = 46
@@ -812,6 +813,10 @@ priv fn command(mut m: Model, move msg: Msg) {
             m.menu = .Preferences { page: .Appearance }
             if m.set_language(lang) { m.ask(USE_LANGUAGE, lang.to_f64()) }
         }
+        .UseNotes { code } => {
+            m.menu = .Preferences { page: .Appearance }
+            if m.set_note_names(code) { m.ask(USE_NOTES, code.to_f64()) }
+        }
         .UseOutput { place } => {
             m.menu = .Preferences { page: .Audio }
             m.ask(USE_OUTPUT, place.to_f64())
@@ -1021,7 +1026,7 @@ pub fn Model.start_edit(mut m: Model, what: Editing) {
         .Mix { id } => m.mix_name(id)
         .Tidy { id } => m.tidy_name(id) ?? return
         .TakeName { clip, take } => if m.song.clip(clip) is .Some(c) { m.song.take_name(c.sample, take) } else { return }
-        .Setting { id, index } | .Turned { id, index, .. } => if m.setting(id, index) is .Some((p, value)) { setting_text(p, value) } else { return }
+        .Setting { id, index } | .Turned { id, index, .. } => if m.setting(id, index) is .Some((p, value)) { setting_text(m.prefs.notes, p, value) } else { return }
         .Drawbars { id, .. } => m.registration(id)
     }
     let field = ui.TextField {}
