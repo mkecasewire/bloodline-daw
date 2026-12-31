@@ -49,8 +49,7 @@ priv fn bend_words(n: u32) -> str { "$n semitone${if n == 1 { "" } else { "s" }}
 pub fn draw_bend_button(mut v: ui.View<Msg>, m: Model, d: Dock) {
     let .Some(x) = m.song.device(d.device) else { return }
     if !d.instrument || x.kind == session.PLUGIN || x.kind == catalog.HARDWARE { return }
-    let (both, _) = m.song.compared(d.device)
-    if m.w - m.column_w() < 976.0 + if both { 270.0 } else { 0.0 } { return }
+    if m.w - m.column_w() < m.instrument_row_w(d) + 80.0 { return }
     let n = m.song.bend_range(d.track)
     value_button(mut v, "bend", "How far the pitch wheel bends", "Bend $n st", .Plain, 76.0, 21.0, ui.Font.aligned(11.0, 0, .Center), Msg.BendRange { msg: .Open { track: d.track } })
     v.describe(0, bend_words(n))
