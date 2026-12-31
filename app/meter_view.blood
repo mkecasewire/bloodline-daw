@@ -8,10 +8,11 @@ pub const VIEW_MIX: u32 = 232
 pub const LISTEN_AS: u32 = 233
 
 /// Ways to listen: the name of the button, and what the sign says.
-pub const EARS: [(str, str); 11] = [
+pub const EARS: [(str, str); 13] = [
     ("Stereo", ""), ("Mono", "Listening in mono"), ("Left", "Only the left side"), ("Right", "Only the right side"), ("Difference", "Only the difference"),
     ("Phone", "As on a phone"), ("Laptop", "As on a laptop"), ("Kitchen radio", "As on a kitchen radio"), ("Car", "As in a car"),
     ("Large room", "As in a large room"), ("One ear", "In one ear only"),
+    ("Earphones", "As on earphones"), ("Club", "As in a club"),
 ]
 
 // Places in the engine's values; see docs/architecture.md.
@@ -45,7 +46,7 @@ priv const CLASH_DB: f64 = 18.0
 priv const CLASH_LOW: f64 = -66.0
 
 priv const VIEW_W: f64 = 700.0
-priv const VIEW_H: f64 = 426.0
+priv const VIEW_H: f64 = 454.0
 priv const PICTURE_W: f64 = 200.0
 priv const FINE_X: f64 = 232.0
 priv const FINE_W: f64 = 452.0
@@ -72,6 +73,8 @@ pub enum MixViewMsg {
     Goal
     /// Listens as `EARS` says. The way that is on already goes back to stereo.
     Listen { ears: u32 }
+    /// Goes to the next place that `web/speakers.js` makes, and after the last one back to the mix.
+    NextPlace
 }
 
 /// What one source sounded like.
@@ -163,6 +166,13 @@ pub fn Model.on_mix_view(mut m: Model, msg: MixViewMsg) {
         .Listen { ears } => {
             m.mix_view.ears = if ears.to_u64() >= EARS.len() || ears == m.mix_view.ears { 0 } else { ears }
             m.ask(LISTEN_AS, m.mix_view.ears.to_f64())
+            // The panel shows this itself.
+            if !m.mix_view.open && m.mix_view.ears.to_u64() >= FIRST_SPEAKER { m.notice = m.hear_text() }
+        }
+        .NextPlace => {
+            let next = std.num.max(FIRST_SPEAKER, m.mix_view.ears.to_u64() + 1)
+            m.on_mix_view(.Listen { ears: if next < EARS.len() { next.to_u32() } else { 0 } })
+            if m.mix_view.ears == 0 { m.notice = "You hear the mix itself again." }
         }
     }
 }
