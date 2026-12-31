@@ -2032,7 +2032,7 @@ function perform(effect, argument) {
       return chooseReaperFiles(true, !!argument)
     case EFFECT.buildReaper: {
       const pending = reaperSet
-      return importSong(() => buildReaper(pending))
+      return importSong(() => buildReaper(pending), () => (reaperSet = null))
     }
     case EFFECT.ardour:
       return chooseReaperFiles(false, true, openArdour)
@@ -2044,7 +2044,7 @@ function perform(effect, argument) {
       if (argument < 2) return chooseAudacityFiles(!!argument)
       {
         const pending = audacityProject
-        return importSong(() => importAudacity(pending))
+        return importSong(() => importAudacity(pending), () => (audacityProject = null))
       }
     case EFFECT.aaf:
       if (argument < 0) {
@@ -2054,7 +2054,7 @@ function perform(effect, argument) {
       if (argument < 2) return chooseAafFiles(!!argument)
       {
         const pending = aafSession
-        return importSong(() => importAaf(pending))
+        return importSong(() => importAaf(pending), () => (aafSession = null))
       }
     case EFFECT.chooseLmms:
       if (argument < 0) {
@@ -2066,7 +2066,7 @@ function perform(effect, argument) {
       return chooseLmmsFiles(true, !!argument)
     case EFFECT.buildLmms: {
       const pending = lmmsSet
-      return importSong(() => buildLmms(pending))
+      return importSong(() => buildLmms(pending), () => (lmmsSet = null))
     }
     case EFFECT.hydrogen: return hydrogen.ask(argument)
     case EFFECT.saveReaper:
@@ -2082,7 +2082,10 @@ function perform(effect, argument) {
       return chooseDawprojectFile(argument === 1)
     case EFFECT.buildDawproject: {
       const pending = dawprojectSet
-      return importSong(() => buildDawproject(pending))
+      return importSong(() => buildDawproject(pending), () => {
+        pending?.abort.abort()
+        dawprojectSet = null
+      })
     }
     case EFFECT.exportAbleton: return exportAbleton(!!argument)
     case EFFECT.tracker: {
@@ -2092,7 +2095,7 @@ function perform(effect, argument) {
       }
       if (!argument) return chooseTracker()
       const file = trackerFile
-      return importSong(() => buildTracker(file))
+      return importSong(() => buildTracker(file), () => (trackerFile = null))
     }
     case EFFECT.exportDawproject:
       return exportDawproject(argument)
@@ -2173,7 +2176,7 @@ function perform(effect, argument) {
     case EFFECT.saveFile:
       return saveCopy()
     case EFFECT.catchIdea:
-      return argument === 3 ? saveCopy(shareFile) : argument === 1 ? enqueue(() => catchIdea(argument)) : hold.replace('Making a new song…', () => catchIdea(argument))
+      return argument === 3 ? saveCopy(shareFile) : argument === 1 ? enqueue(() => catchIdea(argument)) : hold.replace('Making a new song…', () => catchIdea(argument), () => tellCaught(''))
     case EFFECT.chooseFile:
       return projectPicker.click()
     case EFFECT.openFile: {
@@ -2887,14 +2890,12 @@ function enqueue(job, lost = 1) {
   jobs = settle(jobs.then(job)).then(() => (working -= lost))
 }
 
-/** Queues an import that becomes a song of its own. Cancel does what Escape does in its preview, and `forget` lets go of its files. */
+/** Queues an import that becomes a song of its own. For Cancel, `forget` lets go of its files, which ends it, and the preview closes. */
 function importSong(job, forget) {
   hold.replace('Importing the song…', job, () => {
+    forget()
     if (appFailed) return
-    forget?.()
     ui.exports.app_escape(ui.handle)
-    // Now, because the import could go on before the next frame.
-    for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
     ui.wake()
   })
 }
@@ -5882,9 +5883,14 @@ async function catchIdea(what) {
     show(error.message)
   }
   // The microphone takes a moment, so the song is stored under its name before anything can be cut off.
+  if (tellCaught(name)) await saveNow(true)
+}
+
+/** Gives the song for an idea its name, or an empty one if there is none. False if nothing is recorded then. */
+function tellCaught(name) {
   const goes = lend(ui.exports, [new TextEncoder().encode(name)], (ptr, length) => ui.exports.app_caught(ui.handle, ptr, length))
   ui.wake()
-  if (goes) await saveNow(true)
+  return goes
 }
 
 async function openSong(id, wanted) {
