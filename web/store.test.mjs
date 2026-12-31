@@ -1888,6 +1888,17 @@ test('what can be made again makes room for a recording under way, the videos la
   assert.deepEqual(await again.project(), song('open'))
 })
 
+test('what is stored beside the songs makes room as they do', async () => {
+  const env = browser()
+  const s = await env.open(undefined, { dropSounds: async () => true })
+  let tries = 0
+  const write = async () => {
+    if (!tries++) throw new DOMException('full', 'QuotaExceededError')
+    return 'kept'
+  }
+  assert.deepEqual([await s.squeeze(write), tries], ['kept', 2])
+})
+
 test('a long recording is whole when the disk was full at its first, a middle or its last write', async () => {
   const frames = 3 * (1 << 19) + 5
   const long = { rate: 48000, channels: [Float32Array.from({ length: frames }, (_, i) => i % 1000)] }

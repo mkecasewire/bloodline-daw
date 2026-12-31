@@ -9,7 +9,7 @@ import { names, scales } from './setlist.js'
 import { fileName } from './stems.js'
 import { partFrames } from './stretch-loop.js'
 import { startWorker, stretchRows } from './stretches.js'
-import { beatSeconds } from './tempo.js'
+import { beatSeconds, secondsBeat } from './tempo.js'
 import { breathe, chunks, lend, planPlaces, planSeconds, pull } from './wasm.js'
 import { encodeWav } from './wav.js'
 
@@ -23,9 +23,47 @@ const LONGEST_SONG_S = 90 * 60
 const PIECE = 700
 // Blocks between two looks at which songs are needed next.
 const LOOK = 32
+// Beats closer together than this are the same.
+const NEAR = 1e-6
 
-const beatsOf = ({ beats, value }) => beats * 4 / value
-const secondsOf = track => track.bars * beatsOf(track) * 60 / track.bpm
+const beatsOf = ({ beats, value = 4 }) => beats * 4 / value
+// A saved song that changes them has all its tempos in `tempos` and all its time signatures in `meters`, as in its project.
+const temposOf = track => track.tempos ?? [{ beat: 0, bpm: track.bpm }]
+const metersOf = track => track.meters ?? [{ bar: 0, beats: track.beats, value: track.value }]
+
+// The beat on which a bar of the song begins.
+function beatOf(track, bar) {
+  const meters = metersOf(track)
+  return meters.reduce((sum, meter, i) => sum + Math.max(0, Math.min(bar, meters[i + 1]?.bar ?? bar) - meter.bar) * beatsOf(meter), 0)
+}
+
+// The bar that begins on a beat or has it in it, counted on from there.
+function barsUntil(track, beat) {
+  const meters = metersOf(track)
+  for (const [i, meter] of meters.entries()) {
+    const bars = beat / beatsOf(meter)
+    if (!meters[i + 1] || meter.bar + bars <= meters[i + 1].bar) return meter.bar + bars
+    beat -= (meters[i + 1].bar - meter.bar) * beatsOf(meter)
+  }
+}
+
+const meterAt = (track, bar) => metersOf(track).findLast(meter => meter.bar <= bar)
+const secondsOf = track => beatSeconds(beatOf(track, track.bars), temposOf(track))
+// The tempo with which a song ends.
+function lastBpm(track) {
+  const end = beatOf(track, track.bars)
+  return temposOf(track).findLast(({ beat, ramp }) => beat < end - NEAR || ramp && beat <= end + NEAR).bpm
+}
+
+// Whether the tempo stays the same between two beats.
+function steady(track, from, to) {
+  const tempos = temposOf(track)
+  return tempos.every(({ beat, bpm, ramp }, i) => !i || bpm === tempos[i - 1].bpm ||
+    (ramp ? beat <= from + NEAR || tempos[i - 1].beat >= to - NEAR : beat <= from + NEAR || beat >= to - NEAR))
+}
+
+// Whether the bars stay the same between two of them.
+const even = (track, from, to) => metersOf(track).every(({ bar }) => bar <= from || bar >= to)
 
 /** Seconds as in a list of titles: 4:05 or 1:04:05. */
 export function clock(seconds) {
@@ -45,40 +83,56 @@ export function keysFit(a, b) {
   return Math.min(far, 12 - far) <= 1
 }
 
-/** Why these songs cannot be joined, or nothing. */
+/** Why these songs cannot be joined, or nothing. `app/song_mix.blood` has the same rules. */
 export function problem(tracks) {
   for (const [i, track] of tracks.entries()) {
-    if (beatsOf(track) !== beatsOf(tracks[0])) return `“${track.title}” counts ${track.beats}/${track.value} and the first song ${tracks[0].beats}/${tracks[0].value}. Bars of one length are needed.`
+    const last = i + 1 === tracks.length
     const before = i ? tracks[i - 1].join : 0
-    const after = i + 1 < tracks.length && track.kind !== CUT ? track.join : 0
+    const after = !last && track.kind !== CUT ? track.join : 0
+    if (i) {
+      const [{ beats, value = 4 }, old] = [metersOf(track)[0], meterAt(tracks[i - 1], tracks[i - 1].bars - 1)]
+      if (beatsOf({ beats, value }) !== beatsOf(old)) return `“${track.title}” counts ${beats}/${value} and the song before ${old.beats}/${old.value ?? 4}. Bars of one length are needed.`
+    }
     if (track.bars < before + after + 1) return `“${track.title}” has ${track.bars} bars, too few for joins of ${before + after}. Choose shorter joins.`
-    if (i && (track.bpm / tracks[i - 1].bpm > 2 || track.bpm / tracks[i - 1].bpm < 0.5)) return `“${track.title}” is more than twice as fast or slow as the song before.`
+    const end = beatOf(track, track.bars)
+    const out = beatOf(track, track.bars - after)
+    const moves = `“${track.title}” changes its tempo or its time signature where it `
+    if (after && !(steady(track, out, end) && even(track, track.bars - after, track.bars))) return moves + 'joins the next song. Choose a shorter join, or another number of bars.'
+    // A cut may not come in the middle of a slide.
+    if (!last && temposOf(track).some((tempo, k, all) => k && tempo.ramp && tempo.bpm !== all[k - 1].bpm && all[k - 1].beat < end - NEAR && tempo.beat > end + NEAR)) return moves + 'ends. Choose another number of bars.'
+    if (!i) continue
+    const shared = tracks[i - 1].kind !== CUT
+    const bpm = lastBpm(tracks[i - 1])
+    if (track.bpm / bpm > 2 || track.bpm / bpm < 0.5) return `“${track.title}” is more than twice as fast or slow as the song before.`
+    // After the join the set slides to the tempo of the song for a bar or more, and one bar later that may change.
+    const bar = beatsOf(metersOf(track)[0])
+    if (out < (before + 1) * bar) return `“${track.title}” is too short for joins of ${before + after} bars. Choose shorter joins.`
+    const until = track.bpm !== bpm ? (before + 2) * bar : shared ? before * bar : 0
+    if (!steady(track, 0, until) || shared && !even(track, 0, before)) return moves + 'begins. Choose a shorter join before it.'
   }
 }
 
 /** What the list shows of a saved song: `plan` is that of its project `json`. */
 export function songDetails(json, plan) {
   const { project: { bpm, beats_per_bar: meter, key } } = JSON.parse(new TextDecoder().decode(json))
-  if (Array.isArray(bpm) && bpm.length > 1 || Array.isArray(meter) && meter.length > 1) {
-    throw Error('This song changes its tempo or its time signature, so its bars cannot lie on those of another.')
-  }
+  const [tempos, meters] = [bpm, meter].map(list => Array.isArray(list) && list.length > 1 ? list : null)
   const [{ beats, value = 4 }] = Array.isArray(meter) ? meter : [{ beats: meter }]
-  const track = { bpm: Array.isArray(bpm) ? bpm[0].bpm : bpm, beats, value, first: 0, key: key ?? null }
+  const track = { bpm: Array.isArray(bpm) ? bpm[0].bpm : bpm, beats, value, tempos, meters, first: 0, key: key ?? null }
   track.seconds = planSeconds(plan)
   if (!track.seconds) throw Error('This song has no clips in the arrangement.')
-  track.bars = Math.max(1, Math.ceil(track.seconds * track.bpm / 60 / beatsOf(track) - 0.02))
+  track.bars = Math.max(1, Math.ceil(barsUntil(track, secondsBeat(track.seconds, temposOf(track))) - 0.02))
   return track
 }
 
 /**
  * The steady grid of a recording from the words of `beats_finish`: `{ bpm, beats, value, first, loose }`, with the second where its
- * first bar begins. `loose` says that its beats do not lie on such a grid.
+ * first bar begins. `loose` says that its beats do not lie on such a grid. `known` is the tempo that the recording is said to have.
  */
-export function gridOf([beats, count, ...rest], { rate, channels }) {
+export function gridOf([beats, count, ...rest], { rate, channels }, known = 0) {
   if (count < 8) throw Error('No beat was found in this file.')
   const times = rest.slice(0, count)
   const steps = times.slice(1).map((t, i) => t - times[i]).sort((a, b) => a - b)
-  const step = steps[steps.length >> 1]
+  const step = known ? 60 / known : steps[steps.length >> 1]
   // The number of each beat. Some may be missing.
   const at = [0]
   for (let i = 1; i < count; i++) at.push(at[i - 1] + Math.max(1, Math.round((times[i] - times[i - 1]) / step)))
@@ -90,6 +144,8 @@ export function gridOf([beats, count, ...rest], { rate, channels }) {
   // Nearly all songs have a whole tempo, or half of one.
   const whole = Math.round(bpm * 2) / 2
   if (seconds * Math.abs(bpm - whole) / bpm < 0.03) bpm = whole
+  // A written tempo is often rounded. Only a long recording can be measured more exactly than that.
+  if (known && !(seconds >= 60 && Math.abs(bpm - known) <= 0.5)) bpm = known
   const beat = 60 / bpm
   let first = mean - middle * beat
   const loose = Math.sqrt(times.reduce((sum, t, i) => sum + (t - first - at[i] * beat) ** 2, 0) / count) > 0.025
@@ -149,15 +205,16 @@ export async function makeSet(x, name, tracks, ready, { stretch, work = startWor
       if (!id) throw Error('There is too much audio in this set.')
       for (const { parts } of chunks(channels)) lend(x, parts, (...slices) => x.app_import_feed(app, id, ...slices))
       own.set(id, ready[i])
-      const { title, bpm, first, bars, kind, join } = track
-      pieces.push({ sample: id, title, bpm, first, bars, gain: ready[i].gain, kind, join })
+      const { title, first, bars, kind, join } = track
+      pieces.push({ sample: id, title, bpm: temposOf(track), meter: metersOf(track), first, bars, gain: ready[i].gain, kind, join })
       await breathe()
     }
-    const words = new TextEncoder().encode(JSON.stringify({ name, beats: tracks[0].beats, value: tracks[0].value, pieces }))
+    const words = new TextEncoder().encode(JSON.stringify({ name, pieces }))
     if (!lend(x, [words], (ptr, n) => x.app_song_mix(app, ptr, n))) throw Error('These songs cannot be joined. Check their bars and tempos.')
     const json = pull(x, Uint8Array, (ptr, n) => x.app_save(app, ptr, n))
     const { project } = JSON.parse(new TextDecoder().decode(json))
-    const starts = project.clips.map(clip => clip.start).sort((a, b) => a - b).map(beat => beatSeconds(beat, project.bpm))
+    // A song can have two clips: on the way to its own tempo, and then as it is.
+    const starts = [...own.keys()].map(id => beatSeconds(Math.min(...project.clips.filter(clip => clip.sample === id).map(clip => clip.start)), project.bpm))
     // The plan is to play the stretched audio, which is made when it is needed.
     const made = new Map()
     for (;;) {
@@ -264,8 +321,8 @@ export async function finishedFiles(engine, name, tracks, set, signal, report = 
   ]
 }
 
-/** Listens to a finished file in a worker and returns the words of `beats_finish`. */
-export function findBeats(sound, signal) {
+/** Listens to a finished file in a worker and returns the words of `beats_finish`. `tempo` is its own if that is known. */
+export function findBeats(sound, signal, tempo = 0) {
   const worker = new Worker(new URL('./beats-worker.js', import.meta.url), { type: 'module' })
   return new Promise((resolve, reject) => {
     signal.addEventListener('abort', () => reject(signal.reason), { once: true })
@@ -275,7 +332,7 @@ export function findBeats(sound, signal) {
       if (data.words) resolve(data.words)
     }
     worker.postMessage(sound)
-    worker.postMessage({ hints: [0, 0], turn: 0 })
+    worker.postMessage({ hints: [0, tempo ? 60 / tempo : 0], turn: 0 })
   }).finally(() => worker.terminate())
 }
 
@@ -385,7 +442,7 @@ export async function openSongMix(host) {
     const notes = []
     if (track.loose) notes.push('Its tempo moves, so bars may drift apart.')
     if (next && !keysFit(track.key, next.key)) notes.push('The keys of this song and the next do not go together.')
-    if (next && Math.abs(Math.log(next.bpm / track.bpm)) > Math.log(1.1)) notes.push('The tempos lie far apart.')
+    if (next && Math.abs(Math.log(next.bpm / lastBpm(track))) > Math.log(1.1)) notes.push('The tempos lie far apart.')
     return notes.join(' ')
   }
 
@@ -479,7 +536,7 @@ export async function openSongMix(host) {
     const module = await compile()
     const pair = tracks.slice(index, index + 2)
     const set = await prepare(module, pair, signal)
-    const bar = beatsOf(pair[0]) * 60 / pair[0].bpm
+    const bar = beatsOf(meterAt(pair[0], pair[0].bars - 1)) * 60 / lastBpm(pair[0])
     const start = set.starts[1]
     const engine = new Engine(module, RATE)
     const heard = []
@@ -546,7 +603,8 @@ export async function openSongMix(host) {
     if (track.file) continue
     try {
       const { bars, ...now } = await readSaved(track.id)
-      Object.assign(track, now, now.seconds === track.seconds && now.bpm === track.bpm ? {} : { bars })
+      const shape = ({ seconds, bpm, tempos, meters }) => JSON.stringify([seconds, bpm, tempos, meters])
+      Object.assign(track, now, shape(now) === shape(track) ? {} : { bars })
     } catch { /* Preparing it says what is wrong. */ }
   }
   if (!panel.open) return

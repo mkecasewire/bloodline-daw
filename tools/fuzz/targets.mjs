@@ -39,6 +39,7 @@ const ARDOUR = readFileSync(join(root, 'tools/fuzz/sample.ardour'), 'utf8')
 const DECENT = readFileSync(join(root, 'tools/fuzz/sample.dspreset'), 'utf8')
 const SCORE = readFileSync(join(root, 'tools/fuzz/sample.musicxml'), 'utf8')
 const MUSESCORE = readFileSync(join(root, 'tools/fuzz/sample.mscx'), 'utf8')
+const MUSESCORE_OLD = readFileSync(join(root, 'tools/fuzz/sample-old.mscx'), 'utf8')
 
 export class Failure extends Error {}
 
@@ -583,6 +584,7 @@ const CALLS = {
     app_table_sound: ['h', 'text', 'rate', 'frames', 'f32'],
     app_table_over: ['h', 'px', 'px'],
     app_table_made: ['h', 'id', 'out'],
+    app_table_rate: ['h', 'id'],
     app_table_picture: ['h', 'id', 'f32'],
     app_table_name: ['h', 'id', 'out8'],
     app_capture_open: ['h', 'text', 'text'],
@@ -747,6 +749,9 @@ const CALLS = {
     app_live_needs: ['h', 'out8'],
     app_live_report: ['h', 'out8'],
     app_import_text: ['h', 'out8'],
+    app_day: ['h', 'id', 'id', 'id'],
+    app_lost_needs: ['h', 'out8'],
+    app_lost_build: ['h', 'ids'],
     app_groove: ['h', 'id', 'out8'],
     app_groove_open: ['h', 'json'],
     app_key_names: ['h', 'out8'],
@@ -983,6 +988,7 @@ const CALLS = {
     app_launches: ['h', 'map'],
     app_switches: ['h', 'map'],
     app_capture: ['h', 'channel', 'id', 'time', 'time', 'time'],
+    app_capture_key: ['h', 'id', 'time', 'time', 'channel', 'time', 'channel'],
     app_touch: ['h', 'channel'],
     app_pointer: ['h', 'level', 'px', 'px'],
     app_held: ['h'],
@@ -1118,7 +1124,7 @@ function argument(r, kind) {
   if (kind === 'score') return r.pick(['sheet', 'sheet', '"<score-partwise/>"', '[255]'])
   if (kind === 'vital') return r.pick(['vital', 'vital', '"{}"', '[255]'])
   // What `app_vital_read` may say of a sound, with too few settings and with enough.
-  if (kind === 'said') return r.chance(0.2) ? '"[]"' : JSON.stringify(JSON.stringify([{ name: 'a', params: Array(r.pick([0, 1, 62, 62])).fill(r.pick([0, 1, -1e308, 1e308])), came: '', left_out: ['b'], tables: r.pick([[], [0, 0], [1, 0], [2 ** 32 - 1, 1]]) }]))
+  if (kind === 'said') return r.chance(0.2) ? '"[]"' : JSON.stringify(JSON.stringify([{ name: 'a', params: Array(r.pick([0, 1, 62, 62])).fill(r.pick([0, 1, -1e308, 1e308])), came: '', left_out: ['b'], tables: r.pick([[], [0, 0], [1, 0], [2 ** 32 - 1, 1]]), ...(r.chance(0.3) && { params: [], tables: [], noise: Array(r.pick([1, 16, 16])).fill(r.pick([0, 1, -1e308, 9000, 48000])) }) }]))
   if (kind === 'audacity') return r.pick(['packed', 'packed', '"<project/>"', '[0,2]'])
   if (kind === 'aaf') return r.pick(['aafhead', 'aafhead', '512*0', '[0,2]'])
   if (kind === 'ardour') return r.pick(['session', 'session', '"<Session/>"', '[255]'])
@@ -1401,7 +1407,7 @@ export function open(target, files = {}) {
   if (target === 'hydrogen') return { ...reader('hydrogen', modules, 'h2song', (r) => damageXml(r, SAMPLE_HYDROGEN)), modules }
   if (target === 'mpc') return { ...reader('mpc', modules, 'xpm', (r) => damageXml(r, r.chance(0.5) ? MPC : MPC.replace('type="Drum"', 'type="Keygroup"')), tags), modules }
   if (target === 'score') return { ...reader('score', modules, 'musicxml', (r) => damageXml(r, SCORE), tags), modules }
-  if (target === 'musescore') return { ...reader('score', modules, 'mscx', (r) => damageXml(r, MUSESCORE), tags), modules }
+  if (target === 'musescore') return { ...reader('score', modules, 'mscx', (r) => damageXml(r, r.pick([MUSESCORE, MUSESCORE_OLD])), tags), modules }
   if (target === 'vital') return { ...reader('vital', modules, 'vital', (r) => damageJson(r, VITAL)), modules }
   if (target === 'guitarpro') return { ...reader('guitarpro', modules, 'gp5', (r) => new Uint8Array(readFileSync(join(root, `tools/fuzz/sample.${r.pick(['gp3', 'gp4', 'gp5', 'gpif', 'gpx'])}`)))), modules }
   if (target === 'abc') return { ...reader('abc', modules, 'abc', (r) => damageLines(r, ABC)), modules }

@@ -126,10 +126,12 @@ function difference(a, b) {
   return 20 * Math.log10(most)
 }
 
+const SILENCE = { frames: 0, sides: [[], []] }
+
 const names = (app) => app.json().project.tracks.map((track) => track.name)
 
 // Where the menu keeps the effects that are not at its top.
-const GROUPS = { Limiter: 'Loudness', Chorus: 'Movement', Saturator: 'Colour' }
+const GROUPS = { Limiter: 'Loudness and tone', Chorus: 'Movement', Saturator: 'Colour' }
 
 /** The song of `song` in the app: devices come from its own menus, and the rest is written into the project. */
 function song(automated = true, instrument = 'Synth') {
@@ -340,6 +342,53 @@ test('a bass line with slides and accents sounds the same live, frozen and opene
   assert.equal(devices(app), 0)
   const apart = difference(live, await listen(app))
   assert(apart < -85, `frozen and live differ by ${apart} dB`)
+})
+
+test('muted clips are silent in an export, and a freeze sounds as they do', async () => {
+  const app = song()
+  const live = await listen(app)
+  app.key(1, 97)
+  app.key(4, 109)
+  assert(app.json().project.clips.every((clip) => clip.mute))
+  assert.equal(difference(await listen(app), SILENCE), -Infinity)
+  app.key(1, 122)
+  assert.equal(difference(live, await listen(app)), -Infinity)
+  const json = app.json()
+  for (const i of [1, 2]) json.project.clips[i].mute = true
+  assert(app.load(json))
+  const some = await listen(app)
+  assert(difference(live, some) > -30)
+  await turnIntoAudio(app, () => {
+    app.press('Group menu')
+    app.press('Freeze and flatten')
+    app.press('Freeze its tracks')
+  })
+  const apart = difference(some, await listen(app))
+  assert(apart < AUTOMATED_DB, `frozen and live differ by ${apart} dB`)
+})
+
+test('muting a clip while it plays fades it out within a few milliseconds', () => {
+  const app = openApp()
+  const channels = [new Float32Array(2 * RATE).fill(0.5)]
+  const sample = app.import('Level', { rate: RATE, channels })
+  app.samples.set(sample, { rate: RATE, channels })
+  app.x.app_import_end(app.handle, sample, 500, 150)
+  const engine = engineFor(app)
+  assert.equal(engine.plan(app.plan()), 0)
+  // At 120 bpm.
+  engine.x.bl_play(engine.handle, app.json().project.clips[0].start / 2 + 0.1)
+  const heard = []
+  const play = () => { for (let i = 0; i < 40; i++) { engine.render(128); heard.push(...engine.left) } }
+  play()
+  const at = heard.length
+  app.key(1, 97)
+  app.key(4, 109)
+  assert.equal(engine.plan(app.plan()), 0)
+  play()
+  assert(heard[at - 1] > 0.1 && heard.at(-1) === 0, `${heard[at - 1]} and ${heard.at(-1)}`)
+  const silent = heard.findIndex((x, i) => i > at && x === 0) - at
+  const step = heard.slice(at).reduce((most, x, i) => Math.max(most, Math.abs(x - heard[at + i - 1])), 0)
+  assert(silent > 48 && silent < 2400 && step < heard[at - 1] / 20, `silent after ${silent} frames, with a step of ${step}`)
 })
 
 test('bounced clips sound as they did', async () => {

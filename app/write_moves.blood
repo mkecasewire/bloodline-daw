@@ -119,6 +119,12 @@ pub fn Model.held_from(m: Model, of: session.Control) -> Option<f64> {
     .None
 }
 
+/// Where the hand has a control that is being written, without the lane that a trim adds it to.
+pub fn Model.hand_value(m: Model, of: session.Control) -> Option<f64> {
+    for h in m.moves.held { if h.of == of { return .Some(h.value) } }
+    .None
+}
+
 /// Whether any control is in the hand.
 pub fn Model.is_writing(m: Model) -> bool { m.moves.held.view_of().any({ h => !h.resting }) }
 
@@ -294,7 +300,7 @@ priv fn Held.track_playhead(mut h: Held, m: Model) {
     h.seen = m.clock.now
     h.at = at
     if std.f64.abs(at - last - went) > SEEK_S {
-        let round = p.loop_on && last <= to && at >= from && at < last && std.f64.abs(to - last + at - from - went) <= SEEK_S
+        let round = m.song.loops() && last <= to && at >= from && at < last && std.f64.abs(to - last + at - from - went) <= SEEK_S
         if round { h.add(m, turn) }
         h.end_run(m)
         h.raw.push(session.Point { beat: if round { first } else { m.playhead() }, value: h.value })
