@@ -25,6 +25,8 @@ pub struct Instrument {
     priv quiet: u64
     priv rest: u64
     priv level: f32
+    // What makes the chosen sound as loud as the others.
+    priv trim: f32 = 1.0
     priv live_bend: f64 = 0.0
     priv written_bend: f64 = 0.0
 }
@@ -69,8 +71,13 @@ priv fn Instrument.choose(mut i: Instrument, number: i32) {
     let deeps = [0.0f32; 384]
     sound_deeps(number, mut deeps)
     for k in 0..384u64 { if deep_of_sound(k) { i.e.go_deep(k.to_i32(), deeps[k]) } }
+    i.trim = std.f32.exp2(correction(number.to_u32()).0 / 6.0206)
+    if !i.active() { i.level = i.goal() }
     i.shape()
 }
+
+// How loud it plays: the setting with the correction of the sound.
+priv fn Instrument.goal(i: Instrument) -> f32 { i.value(catalog.DRIP_LEVEL).to_f32() * i.trim }
 
 // The engine's own value for a setting that says "as the sound" at 0.
 priv fn Instrument.chosen(i: Instrument, index: u32, at: u64, choices: i32) -> f32 {
@@ -204,7 +211,7 @@ pub fn Instrument.active(i: Instrument) -> bool { i.quiet < i.rest }
 /// Add stereo frames, leaving the destination unchanged for unequal lengths or oversized blocks.
 pub fn Instrument.render(mut i: Instrument, mut left: [f32], mut right: [f32]) -> bool {
     if left.len() != right.len() || left.len() > MAX_BLOCK { return false }
-    let goal = i.value(catalog.DRIP_LEVEL).to_f32()
+    let goal = i.goal()
     let at = 0u64
     while at < left.len() && i.active() {
         let n = std.num.min(PIECE, left.len() - at)
