@@ -207,6 +207,27 @@ It replaces what the track had there. One undo takes the whole recording back.
 The sustain pedal and the pitch and modulation wheels are recorded too. While the computer keys play notes, use the buttons
 instead of shortcuts; **Esc** gives the shortcuts back.
 
+## Add notes round by round
+
+Build a beat kick first, then snare, then hats, all in one clip.
+
+1. Press **R** on the instrument track and choose **Add to the clip** beside the armed button.
+2. Set the **loop** around the part, turn it on and press **Record**.
+3. Play the kick in the first round and the snare in the next. You hear each round again in the ones that follow.
+
+- What you play over a clip joins its notes, the pedal and the wheels too. Where there is no clip, you get a new one in the gap.
+  Without the loop, notes join the clips that the song passes.
+- A wheel that you move replaces its old movement from there until it is back at rest, or until the round ends.
+- **Ctrl+Z** while you record takes back the last round. Press it again for the one before. After you stop, one undo takes back the
+  whole recording.
+- To take out a wrong note, hold its key and press **Delete** while you record. All notes of that key go as the song passes them. The button
+  **Erase the keys I hold** does the same without the second hand.
+- If you edit the clip while you record, your edit stays and the new notes join it.
+- If the browser crashes, the notes come back into the clip, with those you had taken back or erased.
+- Notes for plugins and hardware synths are kept in the same way, but you only hear them again after you stop.
+
+Choose **New clip** to record as before.
+
 ## Keep what you just played
 
 You played something good, but nothing was recording? Press **Shift+R**, or click **Keep what I just played** in the

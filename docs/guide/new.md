@@ -8,6 +8,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Build a beat in rounds.** Record the kick, then the snare, then the hats into the same clip while the loop goes round.
+  Take back a round or erase a key without stopping. Press **R** on an instrument track and choose **Add to the clip**.
+  Read more in [Recording](recording.md).
 - **Find your own sounds by star, group or search words.** Open [My sounds…](app), pick a sound and
   choose **Rename** to add details. Drag a sound from the Sounds list to a track or launcher column.
   [Save your own sounds](sound.md)

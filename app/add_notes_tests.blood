@@ -1,0 +1,208 @@
+/// Records more notes into clips, with the test in the place of the host.
+namespace app;
+
+// An armed synth that adds to its clips, and a loop of four beats, or two seconds, that has begun.
+priv fn adding_rig(kick: bool) -> (Rig, u32) {
+    let (r, id) = keyed(120.0)
+    assert r.m.song.set_loop(0.0, 4.0) && r.m.song.set_loop_on(true)
+    if kick { assert r.m.song.add_note_clip(id, "Beat", 0.0, 4.0, [notes.Note { start: 0.0, length: 0.5, pitch: 36 }, notes.Note { start: 2.0, length: 0.5, pitch: 36 }]).is_some() }
+    r.redraw()
+    r.click_on(0, "Add to the clip")
+    assert r.m.rec.add.on
+    adding_begin(mut r)
+    (r, id)
+}
+
+priv fn adding_begin(mut r: Rig) {
+    r.m.effects.clear()
+    r.m.marker = 0.0
+    r.m.record()
+    assert r.m.effects.contains((171, 4.0))
+    begin_song(mut r)
+    r.redraw()
+}
+
+// Plays a key for a quarter of a beat, from a beat of the take on, and goes on to `until`.
+priv fn adding_key(mut r: Rig, beat: f64, pitch: u32) { assert r.m.take_note(beat / 2.0, pitch, 0.5, true) && r.m.take_note(beat / 2.0 + 0.125, pitch, 0.0, false) }
+
+priv fn adding_until(mut r: Rig, beat: f64) {
+    while (r.m.clock.now - r.m.rec.began).to_f64() / 500000000.0 < beat - 0.01 { pass(mut r, 0.125) }
+    r.redraw()
+}
+
+priv fn adding_heard(r: Rig) -> f64 { plan_words(r)[16] }
+
+test "a beat is made in three rounds of a loop, each heard in the next, and one undo takes back the whole recording" {
+    let (r, id) = adding_rig(false)
+    let before = r.m.song.save()
+    adding_key(mut r, 0.0, 36)
+    adding_key(mut r, 2.0, 36)
+    adding_until(mut r, 3.0)
+    assert adding_heard(r) == 2.0
+    adding_until(mut r, 4.5)
+    adding_key(mut r, 5.0, 38)
+    adding_key(mut r, 7.0, 38)
+    adding_until(mut r, 8.5)
+    assert adding_heard(r) == 4.0 && r.m.song.save() == before
+    // The last of these is a little early for the round after it.
+    for beat in [8.5f64, 9.5, 10.5, 11.95] { adding_key(mut r, beat, 42) }
+    adding_until(mut r, 12.5)
+    r.m.record()
+    assert !r.m.taking() && r.m.song.project().clips.len() == 1
+    assert sheet(r, id) == "0+4 0:0.3:36 0:0.3:42 0.5:0.3:42 1:0.3:38 1.5:0.3:42 2:0.3:36 2.5:0.3:42 3:0.3:38"
+    assert r.m.song.clip(r.m.picked[0]) is .Some(c) && c.takes.is_none()
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "undo while recording takes back the last round, then the one before, and never what was there" {
+    let (r, id) = adding_rig(true)
+    let was = sheet(r, id)
+    adding_key(mut r, 1.0, 38)
+    adding_until(mut r, 4.5)
+    adding_key(mut r, 5.5, 40)
+    adding_until(mut r, 6.0)
+    // Still held when it is taken back.
+    assert r.m.take_note(2.9, 41, 0.5, true)
+    r.key(CTRL, 122.0)
+    assert r.m.taking() && r.m.take_note(3.1, 41, 0.0, false)
+    r.redraw()
+    assert adding_heard(r) == 3.0
+    r.key(CTRL, 122.0)
+    r.key(CTRL, 122.0)
+    r.redraw()
+    assert r.m.taking() && adding_heard(r) == 2.0 && !r.m.notice.is_empty() && sheet(r, id) == was
+    adding_key(mut r, 7.0, 45)
+    adding_until(mut r, 7.5)
+    r.m.record()
+    assert sheet(r, id) == "0+4 0:0.5:36 2:0.5:36 3:0.3:45"
+    r.key(CTRL, 122.0)
+    assert sheet(r, id) == was
+}
+
+test "a held key erases its notes as the song passes them, by Delete or by the button" {
+    let (r, id) = adding_rig(true)
+    assert !app_erase_keys(0, true)
+    adding_key(mut r, 1.0, 38)
+    adding_until(mut r, 5.5)
+    // The key that is held when Delete goes down was not meant as a note. Beat 0 of the loop has passed, beat 2 comes.
+    assert r.m.take_note(2.7, 36, 0.5, true) && r.m.hold_erase(true)
+    adding_until(mut r, 6.5)
+    assert adding_heard(r) == 1.0
+    assert r.m.take_note(3.25, 36, 0.0, false) && r.m.hold_erase(false)
+    r.redraw()
+    assert adding_heard(r) == 2.0
+    adding_until(mut r, 8.5)
+    r.click_on(0, "Erase the keys I hold")
+    assert r.m.erases_notes() && r.m.take_note(4.4, 38, 0.5, true)
+    adding_until(mut r, 9.5)
+    r.click_on(0, "Erase the keys I hold")
+    assert !r.m.erases_notes() && r.m.take_note(4.8, 38, 0.0, false)
+    adding_key(mut r, 9.6, 50)
+    adding_until(mut r, 10.0)
+    r.m.record()
+    assert sheet(r, id) == "0+4 0:0.5:36 1.6:0.3:50"
+    assert !r.m.hold_erase(true) && !r.m.erases_notes()
+    r.key(CTRL, 122.0)
+    assert sheet(r, id) == "0+4 0:0.5:36 2:0.5:36"
+}
+
+test "the pedal and the wheels join too, and the bend that was there stays outside the new one" {
+    let (r, id) = adding_rig(true)
+    let clip = r.m.song.project().clips[0].id
+    adding_until(mut r, 1.0)
+    // The pedal holds the note, so its end arrives late.
+    assert r.m.take_note(0.5, 60, 0.5, true) && r.m.take_wheels(0.5, 0.5, 0.0, 0.0) && r.m.take_wheels(1.0, 0.0, 0.0, 0.0) && r.m.take_note(1.5, 60, 0.0, false)
+    adding_until(mut r, 5.0)
+    assert plan_words(r)[16] == 3.0
+    r.m.record()
+    assert sheet(r, id) == "0+4 0:0.5:36 1:2:60 2:0.5:36"
+    assert bends(r, id) == "0=0 1=0 1=0.5 2=0.5 2=0 4=0"
+    // A second recording without a move leaves the wheels alone.
+    adding_begin(mut r)
+    assert r.m.take_wheels(-1.0, 0.0, 0.0, 0.0)
+    adding_key(mut r, 3.0, 61)
+    adding_until(mut r, 3.5)
+    r.m.record()
+    assert bends(r, id) == "0=0 1=0 1=0.5 2=0.5 2=0 4=0" && r.m.song.clip_notes(clip) is .Some(xs) && xs.len() == 4
+}
+
+test "a clip that is edited, moved or deleted during the recording keeps the edit, and an interruption keeps all notes" {
+    let (r, id) = adding_rig(true)
+    let clip = r.m.song.project().clips[0].id
+    adding_key(mut r, 1.0, 38)
+    adding_until(mut r, 2.0)
+    let .Some(old) = r.m.song.clip_notes(clip) else { assert false; return }
+    let more = old.to_vec()
+    more.push(notes.Note { start: 3.0, length: 0.5, pitch: 70 })
+    assert r.m.song.set_clip_notes(clip, more)
+    adding_until(mut r, 3.5)
+    // The audio engine fails, which ends the take.
+    r.m.transport(1.75, false)
+    assert !r.m.taking() && sheet(r, id) == "0+4 0:0.5:36 1:0.3:38 2:0.5:36 3:0.5:70"
+    r.key(CTRL, 122.0)
+    assert sheet(r, id) == "0+4 0:0.5:36 2:0.5:36 3:0.5:70"
+    adding_begin(mut r)
+    adding_key(mut r, 1.0, 38)
+    adding_until(mut r, 2.0)
+    assert r.m.song.move_clips([clip], 8.0, 0)
+    r.m.record()
+    assert r.m.song.clip_notes(clip) is .Some(xs) && xs.len() == 3 && r.m.song.project().clips.len() == 2
+    // Nothing played changes nothing.
+    let same = r.m.song.save()
+    adding_begin(mut r)
+    adding_until(mut r, 1.0)
+    r.m.record()
+    assert r.m.song.save() == same && r.m.notice == "No notes were played."
+}
+
+test "after a crash the notes come back into the clip and replace nothing" {
+    let (r, id) = keyed(120.0)
+    let clip = r.m.song.add_note_clip(id, "Beat", 0.0, 4.0, [notes.Note { start: 0.0, length: 0.5, pitch: 36 }]) ?? 0
+    let events = [1.0f64, 0.5, 60.0, 0.8, 0.0, 1.0, 60.0, 0.0, 1.0, 3.5, 62.0, 0.8, 0.0, 3.75, 62.0, 0.0]
+    assert r.m.rescue_notes(id, 0.0, 3.9, 2.0, events, true)
+    assert sheet(r, id) == "0+4 0:0.5:36 1:1:60 3:0.5:62" && r.m.picked == [clip] && !r.m.taking() && !r.m.song.adds_notes()
+    assert !app_rescue_added(0, id, 0.0, 1.0, 0.0, [])
+}
+
+test "with audio beside it the notes still join their clip, and all of it is one step" {
+    let (r, keys) = keyed(120.0)
+    assert r.m.song.add_note_clip(keys, "Beat", 0.0, 8.0, [notes.Note { start: 0.0, length: 0.5, pitch: 36 }]).is_some()
+    let voice = r.m.song.add_track("Voice") ?? 0
+    r.m.arm(voice)
+    r.m.input_state(INPUT_OPEN, 2)
+    r.m.add_to_clips(true)
+    let before = r.m.song.project().to_owned()
+    r.m.marker = 0.0
+    r.m.effects.clear()
+    r.m.record()
+    assert r.m.effects.contains((171, 3.0))
+    begin_song(mut r)
+    r.m.add_to_clips(false)
+    assert r.m.rec.add.on && !r.m.notice.is_empty()
+    adding_key(mut r, 1.0, 60)
+    adding_until(mut r, 2.0)
+    r.m.record()
+    assert r.m.rec.stage is .Saving
+    assert r.m.take([sample(mut r.m, "take", 1.0)], 0.0, 0.0, 1, 0)
+    assert sheet(r, keys) == "0+8 0:0.5:36 1:0.3:60" && r.m.song.project().clips.len() == 2
+    r.key(CTRL, 122.0)
+    assert r.m.song.project().clips == before.clips
+}
+
+test "with only the selection, notes join between the marks and nothing there is replaced" {
+    let (r, id) = keyed(120.0)
+    let old = [notes.Note { start: beat, length: 0.5, pitch: 36 } for beat in [0.0f64, 4.0, 6.0]]
+    assert r.m.song.add_note_clip(id, "Beat", 0.0, 8.0, old).is_some()
+    r.m.add_to_clips(true)
+    r.m.rec.between.on = true
+    r.m.rec.between.marks = .Some((4.0, 8.0))
+    r.m.record()
+    begin_song(mut r)
+    assert r.m.rec.from == 0.0 && adding_heard(r) == 3.0
+    adding_key(mut r, 1.0, 60)
+    adding_key(mut r, 5.0, 61)
+    adding_until(mut r, 6.5)
+    r.m.record()
+    assert sheet(r, id) == "0+8 0:0.5:36 4:0.5:36 5:0.3:61 6:0.5:36"
+}
