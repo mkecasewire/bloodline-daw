@@ -122,11 +122,11 @@ pub fn draw_parts_menu(mut v: ui.View<Msg>, r: Roll) {
             } }
         }
         v.row("all", ui.Box { w: .Fill, h: px(MENU_ITEM_H) }) { mut v =>
+            if count > listed { write(mut v, "+${count - listed}", 146.0, 3.0, 30.0, 14.0, DIM_TEXT, ui.Font.sized(10.5, 0)) }
             if count > 0 {
                 v.col("show", ui.Box { w: px(72.0), h: .Fill }) { mut v => item(mut v, "item", "Show all", 72.0, false, Msg.Parts { msg: .All { on: true } }) }
                 v.col("hide", ui.Box { w: px(72.0), h: .Fill }) { mut v => item(mut v, "item", "Hide all", 72.0, false, Msg.Parts { msg: .All { on: false } }) }
             }
-            if count > listed { write(mut v, "+${count - listed}", 146.0, 3.0, 30.0, 14.0, DIM_TEXT, ui.Font.sized(10.5, 0)) }
         }
     }
 }

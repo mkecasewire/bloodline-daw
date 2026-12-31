@@ -1,8 +1,5 @@
 namespace catalog
 
-// Kinds whose texts somebody still has to write. Take a kind out once it has them.
-priv const MAY_LACK_TEXTS: [u32; 15] = [BUS_GLUE, ADDITIVE, TRANSITIONS, PHASEBEND, REEDBOX, NOTE_RHYTHM, NOTE_FOLLOW_CHORDS, LIVE_TUNE, MAKE_ROOM, LIVE_CLEAN, DOUBLER, SOFTEN, VOLUME_SHAPE, ACOUSTIC_KIT, DRONE]
-
 // Words that a beginner does not know. A text may use one only if another setting of the same kind has it in its name.
 priv const HARD_WORDS: [str; 38] = [
     "threshold", "ratio", "knee", "resonance", "lfo", "envelope", "env", "sibilance", "unison", "hysteresis", "transient", "attenuation",
@@ -16,11 +13,6 @@ priv fn all_kinds() -> Vec<u32> {
     for k in NOTE_EFFECTS { all.push(k) }
     for k in INSTRUMENTS { all.push(k) }
     all
-}
-
-priv fn may_lack(kind: u32) -> bool {
-    for k in MAY_LACK_TEXTS { if k == kind { return true } }
-    false
 }
 
 priv fn is_hard(word: str) -> bool {
@@ -37,7 +29,6 @@ priv fn words(text: str) -> Vec<str> {
 test "every setting says what it does" {
     let missing: Vec<str> = []
     for kind in all_kinds() {
-        if may_lack(kind) { continue }
         for i in 0..param_count(kind) {
             let text = explain(kind, i) ?? ""
             if text.len() < 30 || !(text.ends_with(".")) { missing.push("${kind_name(kind) ?? ""} $i ${if param(kind, i) is .Some(p) { p.name.clone() } else { "" }}") }
