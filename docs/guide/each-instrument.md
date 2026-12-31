@@ -57,7 +57,8 @@ left out. **Import** puts one sound on the track where you dropped it, or on a n
 The sounds play on our **Wavetable**, so they come close but are not the same. The two loudest oscillators come in with their
 tuning, unison, one filter, the envelopes, up to three LFOs, six connections, glide and level. Their tables come in as
 own tables, kept in the song, with up to 65 waves each. A table that is not made of drawn waves gets one of ours in its place, and
-the list says so. Effects, a third oscillator and other connections stay behind: add our effects after the instrument
+the list says so. A sound that is silent until an LFO opens it comes in too: an LFO that runs once becomes an envelope. A sound of
+noise alone plays its own recording on our **Sampler**. If nothing would be heard, the list gives the reason. Effects, a third oscillator and other connections stay behind: add our effects after the instrument
 where you miss them.
 
 ## Phase synth: bend a wave
@@ -78,7 +79,7 @@ For a soft start and a bright finish, try a bend of 0.1 on step one and 1 on ste
 
 ## Six operators, and .syx files
 
-Choose **Six operators** and start with one of its eight sounds, such as **Lantern piano**, **Harbour bell** or **Chapel organ**.
+Choose **Six operators** and start with one of its 22 sounds, such as **Lantern piano**, **Iron string bass** or **Winter choir**.
 Each sound has six sine waves, called operators. Some are heard. The others change the tone of the ones below them.
 
 - **Open a .syx file…** takes voices for the Yamaha DX7 and keyboards that share its format, one at a time or 32 in a bank. The voices
@@ -164,6 +165,24 @@ Sounds from Bloodsynth by The Emonad Foundation: [Bloodsynth](https://github.com
 [MIT licence](https://github.com/LordEmonad/bloodsynth/blob/6c83175283f56761b7f226380984cc405a7f770e/LICENSE).
 **Licence** in the panel shows it too, also without the internet.
 
+## Play Drip Synth
+
+Choose **Drip Synth** and click **Sound**. The seven groups are at the left; click one to see its sounds beside it. **Previous** and
+**Next** step through them, and a click on the name of the sound opens the list where you can search.
+
+- Most knobs start in the middle, where the sound is as its author made it. Turn them to either side for less or more.
+- **Chord** plays a fifth, a triad or a seventh chord on every key.
+- **Arpeggio** plays the keys you hold one after the other, in the tempo of the song. It also runs while the song stands still.
+- **Playing** chooses between several notes, one note, and one note that slides to the next.
+- **Effects** turns the effects of the sound off. **Echo** and **Space** set how much of them you hear.
+
+The sounds under **Drums** whose names begin with **Kit** have a drum on every key, and the note editor shows which. Stop ends every
+arpeggio, echo and long tail. When automation or a macro moves **Sound**, it only stops at sounds that exist.
+
+Drip Synth by Dotan J. Nahum: [Drip Synth](https://github.com/jondot/dripsynth), under the
+[MIT licence](https://github.com/jondot/dripsynth/blob/04e031d39167e6fae307fef2d22359f8c652bde0/LICENSE), with a part under the Apache
+licence 2.0. **Licence**, **Notice** and **Apache licence** in the panel show them too, also without the internet.
+
 ## Four sounds: glide between them
 
 Choose **Four sounds** and hold a chord. Drag the point in the square on the left: in a corner you hear only the sound of that corner,
@@ -176,7 +195,8 @@ and in between a mix that stays equally loud. **Sound A** to **Sound D** are the
 - **Length** is the time for one round. 8 beats are two bars of 4/4. With **Free**, **Seconds** counts.
 - **Chorus** makes the sound wide. **Cutoff** darkens it, and **Envelope** beside it opens the filter with each note.
 
-Try **Slow clouds** for a pad, **Restless eighths** for a rhythm and **Corner bass** for a bass.
+Try **Slow clouds** for a pad, **Restless eighths** or **Paddle wheel** for a rhythm, **Corner bass** for a bass and **Raindrop strings** for
+plucked notes.
 
 ## Winds and brass
 

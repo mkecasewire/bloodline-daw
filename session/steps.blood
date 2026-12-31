@@ -311,6 +311,7 @@ priv fn clip_change(lists: Vec<NoteList>, a: Clip, b: Clip) -> str {
     if a.fade_in != b.fade_in || a.fade_out != b.fade_out || a.curve_in != b.curve_in || a.curve_out != b.curve_out { return "Change a fade" }
     if a.name != b.name { return "Rename a clip" }
     if a.colour != b.colour { return "Colour a clip" }
+    if a.mute != b.mute { return if b.mute.is_some() { "Mute a clip" } else { "Unmute a clip" } }
     if a.link != b.link { return "Make a clip independent" }
     if a.boxed != b.boxed { return if b.boxed.is_none() { "Take clips out of a box" } else if a.boxed is .Some(x) && b.boxed is .Some(y) && x.id == y.id { "Rename a box" } else { "Put clips into a box" } }
     "Change clips"
