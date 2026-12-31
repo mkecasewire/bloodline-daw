@@ -38,8 +38,10 @@ test "sounds go out and in again with every value, and are not added twice" {
     let audio = other.m.own.book.samples.clone()
     assert audio.len() == 1 && audio[0].name == "Bell" && audio[0].frames == 8000 && b[0].devices[0].samples == [audio[0].id]
     assert other.m.own.fresh == [(audio[0].id, r.m.own.book.samples[0].id)]
-    // Again: all are known, so none is chosen.
-    assert offered(mut other, sound_file_of(r.m.chosen_book()))
+    // Again: the host has compared the audio and found the same recording under its new id.
+    let file = std.json.decode<SoundFile>(sound_file_of(r.m.chosen_book()))?
+    file.matches.push(SoundMatch { incoming: r.m.own.book.samples[0].id, stored: audio[0].id })
+    assert offered(mut other, std.json.encode(file))
     press_on(mut other, "Add 0 sounds", 0)
     assert other.m.own.book.sounds.len() == 3 && other.m.menu is .MySounds { view: .Offer }
     // One that is chosen all the same gets a number.
@@ -138,4 +140,26 @@ test "a recording that is already kept takes the place of its copy" {
     b.sounds[0].devices[0].samples[0] = 78
     assert b.join(78, 77) && b.samples.len() == 1 && b.sounds[0].devices[0].samples == [77]
     assert !b.join(5, 77) && !b.join(77, 77) && !b.join(77, 0)
+}
+
+test "equal length takes keep separate recordings unless the host verified a match" {
+    let r = three()
+    let b = r.m.chosen_book()
+    let bell = b.sounds[0].clone()
+    let audio = b.samples[0].clone()
+    bell.tags = "second"
+    let another = bell.clone()
+    another.devices[0].samples[0] = 92
+    another.tags = "third"
+    let file = SoundBook { version: 1, sounds: [bell, another], samples: [audio.clone(), SoundAudio { id: 92, ..audio }] }
+    assert offered(mut r, sound_file_of(file))
+    press_on(mut r, "Add 2 sounds", 0)
+    assert r.m.own.book.samples.len() == 3 && r.m.own.fresh.len() == 2
+    assert r.m.own.book.sounds[0].tags.is_empty() && r.m.own.book.sounds[1].tags == "second" && r.m.own.book.sounds[2].tags == "third"
+    b.sounds[0].tags = "verified"
+    let same = std.json.decode<SoundFile>(sound_file_of(b))?
+    same.matches.push(SoundMatch { incoming: b.samples[0].id, stored: b.samples[0].id })
+    assert offered(mut r, std.json.encode(same))
+    press_on(mut r, "Add 1 sound", 0)
+    assert r.m.own.book.samples.len() == 3 && r.m.own.book.sounds[0].tags == "verified"
 }

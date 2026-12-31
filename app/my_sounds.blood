@@ -554,7 +554,10 @@ fn Model.use_sound(mut m: Model, id: u32, here: bool) {
     if m.sound_missing(choice) is .Some(text) { m.notice = text; return }
     let .Some(d) = m.dock else { m.notice = "Open an instrument or effect before using a sound."; return }
     if !choice.chain && choice.devices[0].plugin.is_some() && m.song.device(d.device) is .Some(open) && same_kind(open, choice.devices[0]) {
-        m.try_preset(d.device, i)
+        if choice.macros.is_empty() { m.try_preset(d.device, i); return }
+        // Put the state and its assignments in one song edit. The host follows that edit as it does Undo.
+        if !m.plugin_runs(d.device) { m.notice = "Open the plugin before choosing a sound."; return }
+        m.request_sound(choice.to_owned(), SoundGoal { id, track: d.track, device: d.device })
         return
     }
     let s = choice.to_owned()
@@ -1114,13 +1117,15 @@ priv fn read_book(json: [u8]) -> Option<SoundBook> {
     .Some(b)
 }
 
-priv fn same_sound(a: SoundBook, x: OwnSound, b: SoundBook, y: OwnSound) -> bool {
+// Recording ids are local to a file. Across files only the host can verify equal audio.
+priv fn same_sound(a: SoundBook, x: OwnSound, b: SoundBook, y: OwnSound, matches: Map<u32, u32>) -> bool {
     if x.name != y.name || x.follows != y.follows || x.macros != y.macros || x.chain != y.chain || x.devices.len() != y.devices.len() { return false }
     for i in 0..x.devices.len() {
         let (d, e) = (x.devices[i].clone(), y.devices[i].clone())
         if d.on != e.on || !same_state(d, e) || plugin_state(d) != plugin_state(e) { return false }
         for k in 0..d.samples.len() {
             if d.samples[k] == 0 && e.samples[k] == 0 { continue }
+            if (matches.get(e.samples[k]) ?? 0) != d.samples[k] { return false }
             let .Some(p) = a.audio(d.samples[k]) else { return false }
             let .Some(q) = b.audio(e.samples[k]) else { return false }
             if !same_audio(p, q) { return false }

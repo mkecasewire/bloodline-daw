@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { packSounds } from './sound-file.js'
 import { createMySounds, openSoundStore } from './my-sounds.js'
 
 const bytes = (value) => new TextEncoder().encode(JSON.stringify(value))
@@ -79,6 +80,7 @@ function page(recordings = new Map()) {
     chosen: () => bytes(list),
     // The panel of the app shows what it can read.
     open(json) {
+      at.matches = parse(json).matches
       at.offer = parse(json).sounds.map((text) => JSON.parse(text)).filter(({ sounds }) => sounds[0]?.name)
       return at.offer.length > 0
     },
@@ -320,4 +322,17 @@ test('a large plugin preset comes back from the backup file with its class and s
   await other.jobs()
   await other.add(1)
   assert.deepEqual(other.sounds.preset(0), plugin)
+})
+
+test('the offer distinguishes different takes even if file and library ids and descriptions agree', async () => {
+  fakeDisk()
+  const at = await withBell()
+  for (const value of [0.25, 0.5]) {
+    const incoming = { ...bell, sounds: [{ ...bell.sounds[0], tags: 'soft' }] }
+    const file = await packSounds(bytes(incoming), new Map([[1, tone(value)]]))
+    at.sounds.open(Object.assign(file, { name: 'Bell.bloodsounds' }))
+    await at.jobs()
+    assert.deepEqual(at.matches, value === 0.5 ? [{ incoming: 1, stored: 1 }] : [])
+    assert.deepEqual(at.list(), bell)
+  }
 })

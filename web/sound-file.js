@@ -33,5 +33,5 @@ export async function readSounds(file) {
     const used = new Set(devices.flatMap((device) => (Array.isArray(device?.samples) ? device.samples : [])))
     return JSON.stringify({ version: 1, sounds: [sound], samples: [...used].filter((id) => listed.has(id)).map((id) => listed.get(id)) })
   })
-  return { sounds, samples }
+  return { sounds, samples, listed }
 }

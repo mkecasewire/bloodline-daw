@@ -10,7 +10,11 @@ priv const FORGET_FILE: f64 = 5.0
 
 /// A file as the host sends it. Every sound is a `SoundBook` of its own as JSON, so that a damaged one stops no other.
 @derive(std.Json)
-priv struct SoundFile { name: str, sounds: Vec<str> }
+priv struct SoundFile { name: str, sounds: Vec<str>, matches: Vec<SoundMatch> = [] }
+
+// From the host, never from the file itself.
+@derive(std.Json)
+priv struct SoundMatch { incoming: u32, stored: u32 }
 
 /// One sound of an open file.
 priv struct Offered {
@@ -26,6 +30,7 @@ pub struct SoundOffer {
     pub name: str
     priv rows: Vec<Offered> = []
     priv samples: Vec<SoundAudio> = []
+    priv matches: Map<u32, u32> = Map.new()
     /// How many of its sounds could not be read.
     priv bad: u64 = 0
     priv page: u64 = 0
@@ -71,14 +76,17 @@ pub fn Model.offer_sounds(mut m: Model, json: [u8]) -> bool {
     }
     let theirs = SoundBook { version: BOOK_VERSION, sounds: [x.sound.clone() for x in offer.rows], samples: offer.samples.clone() }
     // Combine repeated rows of the file before comparing their details with the library.
+    let within: Map<u32, u32> = Map.new()
+    for x in theirs.samples { within.insert(x.id, x.id) }
+    for pair in file.matches { offer.matches.insert(pair.incoming, pair.stored) }
     offer.rows.clear()
     for s in theirs.sounds {
-        if offer.rows.find_index({ row => same_sound(theirs, row.sound, theirs, s) }) is .Some(k) {
+        if offer.rows.find_index({ row => same_sound(theirs, row.sound, theirs, s, within) }) is .Some(k) {
             join_details(mut offer.rows[k].sound, s)
         } else { offer.rows.push(Offered { sound: s.clone(), have: false, chosen: true }) }
     }
     for row in mut offer.rows {
-        if m.own.book.sounds.find_index({ x => same_sound(m.own.book, x, theirs, row.sound) }) is .Some(i) {
+        if m.own.book.sounds.find_index({ x => same_sound(m.own.book, x, theirs, row.sound, offer.matches) }) is .Some(i) {
             let existing = m.own.book.sounds[i].clone()
             row.have = true
             row.update = join_details(mut existing, row.sound)
@@ -119,7 +127,7 @@ pub fn Model.on_offer(mut m: Model, msg: OfferMsg) {
         .Add => {
             let new = [x.sound.clone() for x in o.rows if x.chosen && !x.update]
             let updates = [x.sound.clone() for x in o.rows if x.chosen && x.update]
-            if (!new.is_empty() || !updates.is_empty()) && m.add_sounds(new, updates, SoundBook { version: BOOK_VERSION, sounds: [], samples: o.samples.clone() }) {
+            if (!new.is_empty() || !updates.is_empty()) && m.add_sounds(new, updates, SoundBook { version: BOOK_VERSION, sounds: [], samples: o.samples.clone() }, o.matches) {
                 m.show_all_sounds()
                 m.ask(SOUND_FILE, KEEP_CHOSEN)
                 return
@@ -157,12 +165,12 @@ priv fn join_details(mut s: OwnSound, other: OwnSound) -> bool {
 }
 
 // Adds sounds of a file, whose recordings the host then stores. False after a notice if there is no room.
-priv fn Model.add_sounds(mut m: Model, move new: Vec<OwnSound>, updates: Vec<OwnSound>, from: SoundBook) -> bool {
+priv fn Model.add_sounds(mut m: Model, move new: Vec<OwnSound>, updates: Vec<OwnSound>, from: SoundBook, matches: Map<u32, u32>) -> bool {
     if m.own.book.sounds.len() + new.len() > MAX_SOUNDS { m.notice = "You can keep up to $MAX_SOUNDS sounds. Delete some first."; return false }
     let changes: Vec<(u64, OwnSound)> = []
     let bytes = std.json.encode(new).len()
     for s in updates {
-        let .Some(i) = m.own.book.sounds.find_index({ x => same_sound(m.own.book, x, from, s) }) else {
+        let .Some(i) = m.own.book.sounds.find_index({ x => same_sound(m.own.book, x, from, s, matches) }) else {
             m.notice = "Your sounds changed. Open the file again."
             return false
         }

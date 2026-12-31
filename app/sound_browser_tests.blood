@@ -410,3 +410,29 @@ test "a saved macro needs consent in the library and finder and leaves other ass
         assert r.m.song.undo() && r.m.song.save() == before
     }
 }
+
+test "legacy stars survive a failed delete and do not limit built-in favourites" {
+    let r = synth_rig()
+    save_as(mut r, "Old", false)
+    let id = r.m.own.picked
+    let code = code_of(.Own { id })
+    let old = std.json.encode(r.m.own.book).replace("\"shared_stars\":true,", "")
+    let marks = SoundMarks { stars: [OWN_CODE + id.to_u64() + i for i in 0..MOST_STARS], used: [code] }
+    let other = synth_rig()
+    assert other.m.load_sound_marks(std.bytes.of_str(std.json.encode(marks))) && other.m.load_sounds(std.bytes.of_str(old))
+    assert other.m.own.book.sounds[0].favourite
+    let bass = SoundOf.Factory { kind: catalog.SYNTH, index: 0 }
+    other.m.toggle_sound_star(bass)
+    assert other.m.browse.stars == [code_of(bass)]
+    other.m.own.picked = id
+    other.m.own.ask = .Delete
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    other.m.on_my_sound(.Sure, mut cmds)
+    assert other.m.own.book.sounds.is_empty()
+    let after = std.json.encode(other.m.browse.marks())
+    // The host hands the previous bytes back on a write failure.
+    assert other.m.load_sounds(std.bytes.of_str(old)) && other.m.own.book.sounds[0].favourite
+    let again = synth_rig()
+    assert again.m.load_sound_marks(std.bytes.of_str(after)) && again.m.load_sounds(std.bytes.of_str(old))
+    assert again.m.own.book.sounds[0].favourite && again.m.browse.stars == [code_of(bass)]
+}

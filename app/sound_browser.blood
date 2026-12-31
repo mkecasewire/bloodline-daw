@@ -69,6 +69,8 @@ pub struct SoundBrowser {
     brought: Vec<u32> = []
     delay: f64 = 0.0
     stars: Vec<u64> = []
+    // Keep the old finder marks separate until a stored library confirms their migration.
+    legacy: Vec<u64> = []
     used: Vec<u64> = []
 }
 
@@ -508,9 +510,9 @@ priv fn SoundBrowser.starred(b: SoundBrowser, r: ListedSound) -> bool {
 // keep those settings intact so a failed write or a reload can still recover them.
 fn Model.read_old_stars(mut m: Model) {
     if m.own.book.shared_stars {
-        m.browse.stars.retain { code => code < OWN_CODE }
+        m.browse.legacy.clear()
     } else {
-        for s in mut m.own.book.sounds { if m.browse.stars.contains(code_of(.Own { id: s.id })) { s.favourite = true } }
+        for s in mut m.own.book.sounds { if m.browse.legacy.contains(code_of(.Own { id: s.id })) { s.favourite = true } }
     }
     if m.browse.open { m.list_sounds(); m.find_sounds() }
 }
@@ -546,8 +548,11 @@ pub fn Model.forget_sound(mut m: Model, id: u32) {
 pub fn Model.load_sound_marks(mut m: Model, json: [u8]) -> bool {
     if json.len() > 65536 { return false }
     let x = std.json.decode_bytes<SoundMarks>(json) catch { std.json.Bad { .. } => return false }
-    if x.stars.len() > MOST_STARS || x.used.len() > MOST_USED { return false }
-    m.browse.stars = x.stars.clone()
+    let built = [code for code in x.stars if code < OWN_CODE]
+    let legacy = [code for code in x.stars if code >= OWN_CODE]
+    if built.len() > MOST_STARS || legacy.len() > MOST_STARS || x.used.len() > MOST_USED { return false }
+    m.browse.stars = built
+    m.browse.legacy = legacy
     m.browse.used = x.used.clone()
     m.read_old_stars()
     m.stale = true
@@ -705,13 +710,19 @@ pub fn app_sound_phrase(handle: u64, mut out: [f64]) -> u32 {
     words.len().to_u32()
 }
 
+fn SoundBrowser.marks(b: SoundBrowser) -> SoundMarks {
+    let stars = b.stars.clone()
+    for code in b.legacy { stars.push(code) }
+    SoundMarks { stars, used: b.used.clone() }
+}
+
 /// Writes the favourites and the sounds used last as JSON if `out` is long enough; returns the bytes it needs.
 @export("app_sound_marks")
 pub fn app_sound_marks(handle: u64, mut out: [u8]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move s) }
     let len = out.len()
-    copy_text(std.json.encode(SoundMarks { stars: s.model.browse.stars.clone(), used: s.model.browse.used.clone() }), mut out[0..len])
+    copy_text(std.json.encode(s.model.browse.marks()), mut out[0..len])
 }
 
 /// Takes back what `app_sound_marks` wrote. False, and no change, if it is damaged.
