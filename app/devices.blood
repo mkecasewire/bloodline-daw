@@ -576,16 +576,17 @@ priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
 
 // Drags
 
-/// Moves a setting by the way the pointer has gone since the press, or to the pointer if the press was on the slider.
+/// Moves a setting by the way the pointer has gone since the press, or to the pointer if the press was on the slider. A finger
+/// moves the slider from where it stands, wherever it landed.
 pub fn Model.drag_setting(mut m: Model, id: u32, index: u32, strip: bool, d: Drag, t: Touch) {
     if m.drag_point(id, index, d, t) { return }
     let .Some((p, stored)) = m.setting(id, index) else { return }
     let old = m.held_from(m.setting_control(id, index)) ?? stored
     let w = std.f64.max(1.0, t.width)
-    let from = if strip && !d.shift { (d.x - t.left) / w } else { travel_of(p, old) }
+    let from = if strip && !d.shift && !m.fingers.now { (d.x - t.left) / w } else { travel_of(p, old) }
     // Up counts too, unless the hand is following the slider.
     let way = t.x - d.x + if strip { 0.0 } else { d.y - t.y }
-    if way == 0.0 && !strip { return }
+    if way == 0.0 && !(strip && !m.fingers.now) { return }
     let _ = write_setting(mut m, id, index, value_at(p, from + way / w * if d.shift { 0.1 } else { 1.0 }))
 }
 
