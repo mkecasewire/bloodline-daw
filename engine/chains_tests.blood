@@ -44,6 +44,7 @@ priv fn through(c: catalog.Chain, left: [f32], right: [f32]) -> (Vec<f32>, Vec<f
     assert e.begin_sample(1, 2, left.len().to_u32()) && e.write_sample(1, 0, 0, left) && e.write_sample(1, 1, 0, right)
     let owner = if c.group == "Main" { 1.0f64 } else { 0.0 }
     let words = with_devices(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, CHAIN_S * RATE)]), [(10.0 + i.to_f64(), owner, c.effects[i].kind) for i in 0..c.effects.len()])
+    for i in 0..c.effects.len() { words[26 + 6 * i + 2] = c.effects[i].branch.to_f64() * 65_536.0 }
     let at = settings_at(c.effects.len())
     for x in c.effects { for value in x.values { words[at] = value; at += 1 } }
     assert e.set_plan(words) == PLAN_OK && e.play(0.0)

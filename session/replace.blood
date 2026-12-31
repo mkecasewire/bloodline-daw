@@ -22,3 +22,44 @@ pub fn Session.replace_audio(mut s: Session, clip: u32, sample: u32, offset: f64
     s.p.clips[i] = move c
     finish(mut s, move before)
 }
+
+/// A new version of a recording, or of a part of it that begins at `from` seconds.
+@derive(Copy)
+pub struct NewRecording { pub old: u32, pub from: f64, pub sample: u32 }
+
+/// Moves clips to new versions of their recordings, in one undo step. Place, length, fades, level line and takes stay. Linked
+/// copies that are not among several clips keep what they had. False, changing nothing, if one of the clips does not fit.
+pub fn Session.use_recordings(mut s: Session, ids: [u32], made: [NewRecording]) -> bool {
+    if ids.is_empty() { return false }
+    let next: Vec<Clip> = []
+    for id in ids {
+        let c = s.p.clips[clip_index(s.p, id) ?? return false].clone()
+        let i = made.find_index({ x => x.old == c.sample }) ?? return false
+        let x = made[i]
+        let new = s.sample(x.sample) ?? return false
+        let length = new.seconds()
+        let offset = c.offset - x.from
+        if !new.complete() || !x.from.is_finite() || offset < -SLACK_S || offset + c.dur > length + SLACK_S { return false }
+        offset = std.f64.clamp(offset, 0.0, std.f64.max(0.0, length - c.dur))
+        c.dur = std.f64.min(c.dur, length)
+        if x.from != 0.0 { c.line = moved_line(c, offset, c.dur) }
+        c.offset = offset
+        c.sample = x.sample
+        if c.takes is .Some(t) { c.takes = .Some(Takes { first: if t.first is .Some(f) { .Some(f - x.from) } else { .None }, ..t }) }
+        if c.only is .Some(o) { c.only = .Some(SourcePart { from: std.f64.clamp(o.from - x.from, 0.0, offset), to: std.f64.clamp(o.to - x.from, offset + c.dur, std.f64.max(offset + c.dur, length)) }) }
+        if !takes_fit(c, length) || !only_fits(c, length) { return false }
+        next.push(move c)
+    }
+    let before = s.p.clone()
+    if ids.len() > 1 {
+        let links: Vec<(u32, u32)> = []
+        for c in linked_clips(s.p) {
+            let link = c.link ?? 0
+            if has(ids, c.id) || links.view_of().any({ x => x.0 == link }) { continue }
+            links.push((link, new_id(mut s.p)))
+        }
+        for c in mut next { if links.find_index({ x => x.0 == (c.link ?? 0) }) is .Some(i) { c.link = .Some(links[i].1) } }
+    }
+    for c in next { if clip_index(s.p, c.id) is .Some(i) { s.p.clips[i] = c.clone() } }
+    finish(mut s, move before)
+}

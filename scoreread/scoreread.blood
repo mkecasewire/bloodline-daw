@@ -35,6 +35,8 @@ pub struct Music {
     pub song: midi.Song = midi.Song {}
     /// Chord symbols where they are played, in order and never over each other.
     pub chords: Vec<Chord> = []
+    /// How many grace notes, slides and other ornaments it has that can be played, also if they are left out.
+    pub ornaments: u64 = 0
     /// The lyrics as text, by part and verse.
     pub words: str = ""
     /// How often a word such as "rit." slows it down.
@@ -45,7 +47,7 @@ pub struct Music {
 
 // What was found and is not kept.
 priv struct Lost {
-    chords: u64 = 0, simpler: u64 = 0, figures: u64 = 0, hairpins: u64 = 0, ornaments: u64 = 0, slides: u64 = 0, holds: u64 = 0, cues: u64 = 0
+    graces: u64 = 0, chords: u64 = 0, simpler: u64 = 0, figures: u64 = 0, hairpins: u64 = 0, ornaments: u64 = 0, slides: u64 = 0, holds: u64 = 0, cues: u64 = 0
     words: u64 = 0, microtones: u64 = 0, range: u64 = 0, drums: u64 = 0, jumps: u64 = 0
 }
 
@@ -56,6 +58,7 @@ priv fn Lost.lines(x: Lost) -> Vec<str> {
         (x.simpler, "chord symbol's added notes", "chord symbols' added notes")
         (x.figures, "figured bass sign", "figured bass signs")
         (x.hairpins, "crescendo or diminuendo without an end", "crescendos and diminuendos without an end")
+        (x.graces, "grace note", "grace notes")
         (x.ornaments, "tremolo or other ornament", "tremolos and other ornaments")
         (x.slides, "slide", "slides")
         (x.holds, "fermata over a bar line", "fermatas over bar lines")
@@ -72,14 +75,19 @@ priv fn Lost.lines(x: Lost) -> Vec<str> {
 }
 
 /// Reads a MusicXML file, or a score of MuseScore 3 or 4, that is not packed, in UTF-8.
-pub fn read(data: [u8]) -> Music fails { Refused } {
+pub fn read(data: [u8]) -> Music fails { Refused } { read_as(data, false)? }
+
+/// The same without grace notes, trills and other ornaments, which `left_out` counts.
+pub fn read_plain(data: [u8]) -> Music fails { Refused } { read_as(data, true)? }
+
+priv fn read_as(data: [u8], plain: bool) -> Music fails { Refused } {
     let doc = parse(data)?
     let root = doc.first(0)
     while doc.next(root) != 0 && !doc.is(root, "museScore") && !doc.is(root, "score-partwise") && !doc.is(root, "score-timewise") { root = doc.next(root) }
     if doc.is(root, "museScore") {
         let more: Vec<str> = []
         let text = musescore_text(doc, root, mut more)?
-        let m = read(std.bytes.of_str(text))?
+        let m = read_as(std.bytes.of_str(text), plain)?
         m.left_out.append_move(move more)
         return m
     }
@@ -97,10 +105,13 @@ pub fn read(data: [u8]) -> Music fails { Refused } {
     let ours = doc.text(root, "identification/encoding/software") == "Bloodline"
     let staves: Vec<Vec<PartBar>> = []
     let sung: Vec<str> = []
+    let found: u64 = 0
     for p in players {
-        let r = PartReader { mode: if ours { .Ours } else { .Others }, instruments: p.instruments.clone(), first: staves.is_empty() }
+        let r = PartReader { mode: if ours { .Ours } else { .Others }, instruments: p.instruments.clone(), first: staves.is_empty(), plain }
         let own: Vec<PartBar> = []
         for i in 0..p.bars.len() { own.push(r.bar(doc, p.bars[i], mut bars[i], mut lost)?) }
+        land_slides(mut own, r.slides, mut lost)
+        found += r.found
         staves.push(move own)
         sung.push(r.verses())
     }
@@ -120,6 +131,7 @@ pub fn read(data: [u8]) -> Music fails { Refused } {
     let out = play(players, bars, staves, order)?
     out.written = written
     out.played = order.len()
+    out.ornaments = found
     out.slows = slows
     out.title = doc.text(root, "work/work-title")
     if out.title.is_empty() { out.title = doc.text(root, "movement-title") }
