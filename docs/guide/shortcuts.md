@@ -228,5 +228,6 @@ button or accepts a typed value. **Esc** cancels a typed change.
 | Volume or pan | Up or Right raises the level or pans right. Down or Left does the reverse. Enter or double-click resets the slider. |
 | Effect name in the chain | Up and Down select effects. Ctrl+C, Ctrl+X, Ctrl+V and Ctrl+D copy, cut, paste and duplicate them. Ctrl-click and Shift-click select several. Delete or Backspace removes them. Shift+F10 opens the menu. |
 | Instrument or effect slider | Use arrows to change it. Hold Shift while dragging or using arrows for finer steps. Enter or double-click lets you type. Home sets the minimum. |
-| Sampler handle | Left or Right moves one frame. Hold Shift for ten frames. |
+| Sampler handle | Left or Right moves one frame. Hold Shift for ten frames. Enter lets you type. Hold Alt while dragging to place it without snapping. |
+| Picture of a recording in an instrument | The wheel zooms. Shift and the wheel move along. |
 | Guide search | Enter opens the first match. Esc closes the guide. |
