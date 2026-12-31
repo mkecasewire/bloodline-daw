@@ -12,6 +12,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   [Find its parts…](app) Read more in [The arrangement](arrangement.md).
 - **Write a second voice to a melody.** Bloodline adds one to three voices above or below it, a slow line or a bass that fits the
   chords of the song. [Write a second voice…](app) Read more in [Notes](notes.md).
+- **See where the fingers go.** The present and the next chord show as grips for guitar or ukulele, or on piano keys, also with a capo.
+  [Chords to play: guitar, ukulele and piano](app) Read more in [Chords of the song](chords.md).
 - **Make a wavetable from your own recording.** Drop a sung note or a WAV file of waves on an oscillator of the Wavetable, choose the part
   you like and play it. Read more in [Instruments](instruments.md).
 - **Hold a chord with no hands.** The new effect **Hold** keeps notes after you let go, until the next chord or until you press their
@@ -24,6 +26,10 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   first effect, and recordings that of their track. Read more in [Choose an instrument](instruments.md).
 - **Select many clips at once.** Shift+click a clip's name strip to take all clips up to it. Ctrl+click adds only one.
   Read more in [Shortcuts](shortcuts.md).
+- **Keep a live voice at one level.** The new effect **Steady level** rides the volume of a microphone, a stream or a group of
+  voices, holds still in pauses and can keep a voice above the music. Read more in [Mixing](mixing.md).
+- **Play with your fingers or the mouse.** Slide on rows of keys to bend each note on its own, and record it.
+  [Play on a surface](app) Read more in [Play an instrument](playing.md).
 - **Give a pickup the sound of wood.** Add **Wooden body** under **Colour** to hear a guitar, a violin or another
   hollow instrument. See [Mixing](mixing.md).
 
@@ -31,6 +37,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   key switches, which then stay where they are when you transpose or quantise. [Name the keys…](app) Read more in [Notes](notes.md).
 - **Let a melody answer itself.** The new effect **Canon** has up to three voices follow what you play: higher, lower, upside down or
   half as fast. Read more in [Notes](notes.md).
+- **Ask what is wrong.** Press **Ctrl+K** and type what you see or hear, such as "silent", "crackle", "late" or "gone". Thirty short
+  answers say how to find the cause and what to press. Read more in [Questions and answers](questions.md).
 - **Play the 90 instruments of Bloodsynth.** Choose **Bloodsynth** on an instrument track and pick one under **Sound**. The sounds
   are calculated, and come from Bloodsynth by The Emonad Foundation. Read more in [Choose an instrument](instruments.md).
 - **Add sung voices without words.** Open **Sounds** for forty single notes and twenty phrases that follow the tempo and the key.
