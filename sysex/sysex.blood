@@ -67,6 +67,10 @@ pub struct Voice {
     pub lfo_sense: u32
     /// Semitones up to 48; 24 leaves the pitch as it is.
     pub transpose: u32
+    /// Every note starts its operators from the beginning of the wave.
+    pub key_sync: bool
+    /// Every note starts the LFO again.
+    pub lfo_sync: bool
 }
 
 /// What a file holds.
@@ -168,6 +172,7 @@ priv fn voice(d: [u8]) -> Voice {
         algorithm: upto(d[134], 31), feedback: upto(d[135], 7)
         lfo_speed: upto(d[137], 99), lfo_delay: upto(d[138], 99), lfo_pitch: upto(d[139], 99), lfo_level: upto(d[140], 99)
         lfo_wave: upto(d[142], 5), lfo_sense: upto(d[143], 7), transpose: upto(d[144], 48)
+        key_sync: d[136] != 0, lfo_sync: d[141] != 0
     }
 }
 

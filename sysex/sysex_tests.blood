@@ -62,7 +62,7 @@ test "a bank of 32 has every number where the manual puts it" {
     assert x.fixed && x.coarse == 17 && x.fine == 50
     assert v.pitch_rates == [90, 91, 92, 93] && v.pitch_levels == [50, 51, 52, 53]
     assert v.algorithm == 31 && v.feedback == 6 && v.lfo_speed == 35 && v.lfo_delay == 36 && v.lfo_pitch == 37 && v.lfo_level == 38
-    assert v.lfo_wave == 4 && v.lfo_sense == 5 && v.transpose == 36
+    assert v.lfo_wave == 4 && v.lfo_sense == 5 && v.transpose == 36 && v.key_sync && v.lfo_sync
 }
 
 test "a single voice, several parts in one file and other messages between them" {

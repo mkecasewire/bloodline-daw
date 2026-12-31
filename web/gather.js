@@ -32,6 +32,7 @@ const NAMES = [
   ['ardour', /\.ardour$/i],
   ['lmms', /\.mmpz?$/i],
   ['sysex', /\.syx$/i],
+  ['hydrogen', /\.h2(song|drumkit)$/i],
   ['project', /\.bloodline$/i],
 ]
 

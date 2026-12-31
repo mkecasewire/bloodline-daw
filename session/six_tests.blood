@@ -1,0 +1,21 @@
+namespace session
+
+test "six operators keep all their numbers when reopened or frozen" {
+    let s = fixture()
+    let id = s.set_instrument(1, catalog.SIX) ?? 0
+    for i in 0..catalog.SIX_LEVEL {
+        let .Some((max, _)) = catalog.six_range(i) else { assert false; return }
+        assert s.set_device_param(id, i, std.f64.min(max, (i % 7).to_f64()))
+    }
+    let .Some(d) = s.device(id) else { assert false; return }
+    let numbers = d.params.clone()
+    assert numbers.len() == catalog.SIX_COUNT.to_u64() && numbers[13] == 6.0 && numbers[144] == 4.0
+    assert s.add_note_clip(1, "Six", 0.0, 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 60 }]) is .Some(_)
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project()
+    let audio = add_sample(mut copy, 64_000)
+    assert copy.freeze([(1, audio)]) && plan_kinds(planned(copy)).is_empty()
+    assert copy.unfreeze([1]) && plan_kinds(planned(copy)) == [126.0]
+    assert copy.device(id) is .Some(x) && x.params == numbers
+}
