@@ -9,17 +9,20 @@ const ALIASES = ['', 'default', 'communications']
 /**
  * `context()` gives the AudioContext and `onChange({ state, chosen, names })` hears about the list: `chosen` is 0 for the
  * computer's own choice, otherwise a place in `names` counted from 1. `report(text)` tells the user about problems, and `missing(text)` that the
- * chosen device is not there, until it gets an empty text. `onOutput(output)` hears after every look where the sound goes: `{ id, name, twins }`,
- * where `twins` says that another device has the same name, null if the browser does not tell, and undefined without any output.
+ * chosen device is not there, until it gets an empty text. `leaving()` hears before the sound goes to another device.
+ * `onOutput(output)` hears after every look where the sound goes: `{ id, name, twins }`, where `twins` says that another device has
+ * the same name, null if the browser does not tell, and undefined without any output.
  */
-export function createOutput({ media, context, settings, onChange, report, missing = report, onOutput = () => {} }) {
+export function createOutput({ media, context, settings, onChange, report, missing = report, leaving = () => {}, onOutput = () => {} }) {
   let devices = []
   let warned = false
   let outputs = null
   const possible = () => !!media?.enumerateDevices && typeof context().setSinkId === 'function'
 
   async function send(id) {
-    if ((context().sinkId || '') !== id) await context().setSinkId(id)
+    if ((context().sinkId || '') === id) return
+    leaving()
+    await context().setSinkId(id)
   }
 
   // Where the sound goes now. For the computer's own choice Chrome has an entry with the name of that device at its end.

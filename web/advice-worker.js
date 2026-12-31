@@ -1,10 +1,10 @@
 // One offline engine, one analyser, no rendered tracks kept. Only the main thread owns the sample store.
 import { Engine } from './engine.js'
-import { changesAt, chunks, instantiate, lend, mixPlan, planSeconds, pull, wholePlan } from './wasm.js'
+import { changesAt, chunks, followedRow, instantiate, lend, mixPlan, planSeconds, pull, wholePlan } from './wasm.js'
 
 const BLOCK = 4096
 // A device's role without the branch of a Split that it is in.
-const roleOf = (word) => word % 65536
+const roleOf = (word) => Math.abs(word) % 65536
 
 // Like stem export, take tracks after their faders and before buses and the main chain.
 // Keep their instruments, effects, sample assignments and notes from the whole plan. The changes of the tempo and the
@@ -112,8 +112,9 @@ export function keyedStem(plan, index, rest = false) {
   const points = []
   let point = lanes + 4 * plan[17]
   for (let i = lanes; i < lanes + 4 * plan[17]; i += 4) {
-    const [what, target, , count] = plan.subarray(i, i + 4)
-    if ((what === 0 && target === plan[8]) || (what === 1 && target >= rows[9])) {
+    const [what, target, param, count] = plan.subarray(i, i + 4)
+    // The chords of the song are a lane of the main track, too.
+    if ((what === 0 && target === plan[8] && param !== 4) || (what === 1 && target >= rows[9])) {
       rows[17]--
       rows[18] -= count
     } else {
@@ -133,8 +134,8 @@ export function schedule(plan, rate, frames, source) {
   const keys = new Set()
   const devices = 20 + plan[8] * 6
   for (let i = 0; i < plan[9]; i++) {
-    const role = roleOf(plan[devices + i * 6 + 2])
-    if (role > 1) keys.add(Math.floor((role - 2) / 2))
+    const key = followedRow(plan.subarray(devices + i * 6, devices + i * 6 + 6))
+    if (key >= 0) keys.add(key)
   }
   const slots = devices + plan[9] * 6 + plan[10]
   for (const id of plan.subarray(slots, slots + plan[11])) {
