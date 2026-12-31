@@ -142,6 +142,8 @@ and [Drums](drums.md) about the drum machine, the drum [synth](words.md#synthesi
 - **Junebug** has one oscillator, a filter that whistles and the wide chorus of the eighties, with 64 sounds. It comes from Synthin.
 - **synth-80** has two layers for each key like the big synths of the seventies, for brass and slow pads, with 16 sounds. It comes from Synthin.
 - **Juniper** has two oscillators for each voice and can play two whole and at once, with 16 sounds. It comes from Synthin.
+- **Minnow** has three oscillators and a filter that growls, for basses and leads, with 24 sounds. It comes from Synthin.
+- **Sibyl** has two oscillators that can move each other, for sharp leads, bells and strange noises, with 40 sounds. It comes from Synthin.
 - **Six operators** makes sounds from six sine waves that change each other, and opens `.syx` files.
 - **Four sounds** puts a sound in each corner of a square and lets a point wander between them.
 - **Patchwork** is built by you, from up to sixteen boxes such as an oscillator, a filter or a step row. Drag from the socket on the right

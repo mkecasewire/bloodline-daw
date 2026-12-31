@@ -287,6 +287,7 @@ pub fn search_words(kind: u32) -> str {
         SYNTH80 => "synthin cs-80 analog polysynth brass pad seventies film"
         JUNIPER => "synthin jupiter 8 analog polysynth pad brass strings arpeggio 80s"
         MINNOW => "synthin minimoog moog model d analog fat bass lead mono"
+        SIBYL => "synthin prophet 5 analog polysynth sync brass lead bells 80s"
         SIX => "dx7 fm syx sysex 80s electric piano bells yamaha"
         BLOODSYNTH => "piano harpsichord strings real orchestra guitar brass keys"
         DRIP => "chiptune 8-bit retro presets arpeggio bass lead pad pluck bells drums"

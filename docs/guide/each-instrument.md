@@ -262,6 +262,21 @@ Choose **Minnow** and play one note after the other. Step through its 24 sounds 
 
 Minnow comes from [Synthin](https://github.com/binpas/synthin) by binpas, with permission. **Notice** in the panel says so too.
 
+## Sibyl
+
+Choose **Sibyl** and hold a chord. Step through its 40 sounds with **Next**: brass, strings, keys, basses, leads, bells and effects.
+
+- **Oscillator B moves** and **Envelope moves** say how far the second wave and each note move the first one. **Move pitch A**, **Move width A** and
+  **Move filter** choose what they move. At first nothing is chosen.
+- **Sync** ties the first wave to the second. Turn **Pitch A** for a sharp lead.
+- **LFO amount** lets in a slow wave, and the second wheel of a keyboard adds more. The switches that begin with **Wheel to** choose what it moves.
+- **Later filter** swaps the early filter, which bends loud sounds, for a smoother one.
+- **Unison** puts all eight voices on one note.
+
+**More** goes on to the other settings, with echo and reverb at the end.
+
+Sibyl comes from [Synthin](https://github.com/binpas/synthin) by binpas, with permission. **Notice** in the panel says so too.
+
 ## Four sounds: glide between them
 
 Choose **Four sounds** and hold a chord. Drag the point in the square on the left: in a corner you hear only the sound of that corner,

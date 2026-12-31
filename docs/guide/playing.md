@@ -212,6 +212,7 @@ What sliding up and pressing harder do depends on the instrument:
 | synth-80 | Pressing does what **Pressure filter**, **Pressure level** and **Pressure vibrato** say, for each layer. |
 | Juniper | Pressing does what **Pressure filter** and **Pressure vibrato** say. |
 | Minnow | Pressing does what **Pressure filter** and **Pressure modulation** say. |
+| Sibyl | Pressing does what **Pressure filter** and **Pressure LFO** say. |
 | Winds and brass, Accordion | Both give more breath or air. |
 | Voices | Both move the vowel towards U. Sliding down moves it towards A. |
 | Drone, Harmonics, Strings, Struck, Chip, Electric piano, Piano, Grains | Both are brighter. |
