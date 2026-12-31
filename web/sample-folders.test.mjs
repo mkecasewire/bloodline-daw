@@ -322,3 +322,14 @@ test('a sound whose key cannot be looked for is still heard', async () => {
   await ready()
   assert.equal((await mine.make({ file: 0 })).channels[0].length, 32000)
 })
+
+test('the recordings of a folder are listed with their paths and read one by one', async () => {
+  const packs = folder('Packs', { 'Kick.wav': wave(1), 'Kit.dspreset': wave(1), Hats: { 'Open.wav': wave(2) } })
+  const { mine, log, ready } = host({ pickFolder: async () => packs })
+  const found = await mine.recordings(0)
+  await ready()
+  assert.deepEqual(found.map((file) => file.webkitRelativePath), ['Packs/Kick.wav', 'Packs/Hats/Open.wav'])
+  assert.equal((await found[1].getFile()).size, wave(2).size)
+  assert.equal((await mine.recordings(log.roots[0].id)).length, 2, 'it is in the list of sounds from now on')
+  assert.equal(await mine.recordings(99), undefined)
+})
