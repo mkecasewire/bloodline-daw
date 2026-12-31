@@ -6,9 +6,9 @@ namespace app;
 @derive(Copy, Eq)
 pub enum BoxPad { Cell, Row, Stop, StopAll, BackAll, Capture, Play, Halt, Record, Loop, Up, Down, Left, Right, Fill, Teach, Repeat, Slower, Faster }
 
-/// Most rows and tracks that boxes can reach at once.
 /// Rows that the number keys reach.
 priv const ROW_KEYS: u64 = 10
+/// Most rows and tracks that boxes can reach at once.
 priv const PAD_REACH: u64 = 32
 
 /// Assigning in the panel: name in the parameter key, label and what it is.
