@@ -41,6 +41,7 @@ pub enum ExportAct {
     Rings { on: bool }
     /// Shares the mix on a page or brings back timed notes.
     Listening
+    MixSheet
     /// Makes a video of the song to post.
     SongVideo
     /// Opens the dialog with the finer export turned on.
@@ -466,6 +467,7 @@ pub fn Model.on_export(mut m: Model, act: ExportAct) {
         return
     }
     match act {
+        .MixSheet => { m.menu = .None; m.ask(SHOW_MIX_SHEET, 0.0) }
         .Listening => {
             m.menu = .None
             let silent = m.silent_export()

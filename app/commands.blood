@@ -196,6 +196,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Save a copy for somebody else…", msg: .GiveAway },
         Command { name: "Export song or tracks as WAV…", msg: .Export },
         Command { name: "A page to listen…", msg: .ExportAct { act: .Listening } },
+        Command { name: "Mix as a sheet…", msg: .ExportAct { act: .MixSheet }, words: "print mixer settings text" },
         Command { name: "Export in finer quality…", msg: .ExportAct { act: .Finer } },
         Command { name: "Export each part of the song…", msg: .ExportAct { act: .EachPart } },
         Command { name: "Export versions: instrumental, voices…", msg: .ExportAct { act: .Versions { msg: .Open } } },

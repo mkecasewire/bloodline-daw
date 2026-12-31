@@ -971,6 +971,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 - **See which tracks stay out of a mix.** Check the names before exporting and tick **Include them** to bring back tracks marked
   **Listen first**. [Export song or tracks as WAV…](app) See [Export](export.md).
+- **Take your mix settings to another studio.** Choose tracks, then print their levels, sends and effects, or save a
+  page or text file. [Mix as a sheet…](app) See [Export](export.md).
 - **Save a finished song with 16 bits.** WAV, AIFF and FLAC files of Finish for release can have 16 bits with dither, for a CD or a service
   that asks for it. [Finish for release…](app) Read more in [Finish a mix for release](finish.md).
 - **Send a song to shops with all they ask for.** Click **Details…** in the export for the composer, year, genre, ISRC and more. They stay with

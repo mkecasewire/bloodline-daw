@@ -94,7 +94,7 @@ loop. Drag its title to move the window and its corner to resize it.
 
 - **Starts at** says where the video begins. Type a bar such as `5.1.1`, or click **At the marker**.
 - **Sound on a track** puts the sound of the video on a new track. The window itself is silent.
-- The cross hides the window. Choose **Finish and share › Video** in the project menu to show it again.
+- The cross hides the window. Choose **Import › Video** in the project menu to show it again.
 - **Remove** takes the video out of the song. **Undo** brings it back.
 
 A strip under the ruler shows pictures as the browser reads them. Thin lines mark strong cuts. Click there to
