@@ -99,11 +99,9 @@ priv fn wt_oscillator(mut v: ui.View<Msg>, m: Model, x: session.Device, side: u6
     let a = side == 0
     let base = if a { catalog.WT_TABLE_A } else { catalog.WT_TABLE_B }
     let accent = if a { WT_MINT } else { WT_GOLD }
-    wt_plate(mut v, left, 14.0, 530.0, 322.0, if a { "OSCILLATOR   A" } else { "OSCILLATOR   B" }, accent)
     at_place(mut v, 1 + side, left + 165.0, 20.0) { mut v =>
         choice_button(mut v, m, x, base, .Field, 200.0, 23.0, Msg.Open { menu: .Instrument { menu: .Wave { menu: .Tables { index: base } } } })
     }
-    write(mut v, "Drag up or down", left + 376.0, 23.0, 142.0, 16.0, WT_INK, ui.Font.aligned(11.0, 0, .Right))
     at_place(mut v, 3 + side, left + 12.0, 49.0) { mut v => wt_landscape(mut v, m, x, side, accent) }
     wt_dial(mut v, m, x, base + 1, "Position", left + 12.0, 231.0, 106.0, 62.0)
     wt_dial(mut v, m, x, base + 2, "Warp", left + 118.0, 235.0, 98.0, 54.0)
@@ -122,8 +120,30 @@ priv fn wt_select(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, 
 pub fn draw_wavetable_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let (w, h) = WAVETABLE_FACE
     block(mut v, 0.0, 0.0, w, h, rgb(0x0c1119))
-    for side in 0..2u64 { wt_oscillator(mut v, m, x, side) }
+    // Paint the fixed panels and captions before adding any child controls.
+    for side in 0..2u64 {
+        let left = 16.0 + 542.0 * side.to_f64()
+        let a = side == 0
+        wt_plate(mut v, left, 14.0, 530.0, 322.0, if a { "OSCILLATOR   A" } else { "OSCILLATOR   B" }, if a { WT_MINT } else { WT_GOLD })
+        write(mut v, "Drag up or down", left + 376.0, 23.0, 142.0, 16.0, WT_INK, ui.Font.aligned(11.0, 0, .Right))
+    }
     wt_plate(mut v, 16.0, 348.0, 348.0, 192.0, "FILTER", WT_MINT)
+    wt_plate(mut v, 378.0, 348.0, 348.0, 192.0, "VOICES   /   OUTPUT", WT_INK)
+    write(mut v, "Pressure", 558.0, 501.0, 59.0, 22.0, WT_INK, ui.Font.sized(11.0, 0))
+    wt_plate(mut v, 740.0, 348.0, 348.0, 192.0, "MOVEMENT", WT_GOLD)
+    for i in 0..3u32 {
+        let left = 750.0 + 82.0 * i.to_f64()
+        let index = catalog.WT_RATE + 2 * i
+        write(mut v, rate_words(wave_value(x, index), wave_value(x, index + 1)), left - 2.0, 505.0, 86.0, 16.0, WT_INK, ui.Font.aligned(11.0, 0, .Center))
+    }
+    for i in 0..3u64 {
+        let left = 16.0 + i.to_f64() * 274.0
+        wt_plate(mut v, left, 552.0, 262.0, 164.0, if i == 0 { "ENV 1   /   LEVEL" } else { "ENV ${i + 1}" }, WT_INK)
+        block(mut v, left + 10.0, 582.0, 242.0, 124.0, rgb(0xe5eef8))
+    }
+    wt_plate(mut v, 838.0, 552.0, 250.0, 164.0, "SOURCE    /    TARGET    /    AMOUNT", WT_GOLD)
+
+    for side in 0..2u64 { wt_oscillator(mut v, m, x, side) }
     at_place(mut v, 7, 27.0, 377.0) { mut v => choice_row(mut v, m, x, catalog.WT_FILTER, [], 258.0) }
     at_place(mut v, 8, 289.0, 377.0) { mut v => switch_button(mut v, m, x, catalog.WT_STEEP, "Steep", 64.0, CHOICE_H) }
     at_place(mut v, 9, 27.0, 405.0) { mut v => filter_box(mut v, m, x, WAVE_FILTER, 326.0, 53.0) }
@@ -133,23 +153,19 @@ pub fn draw_wavetable_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         wt_dial(mut v, m, x, catalog.WT_CUTOFF + i.to_u32(), name, 26.0 + 82.0 * i.to_f64(), 463.0, 82.0, 35.0)
     }
 
-    wt_plate(mut v, 378.0, 348.0, 348.0, 192.0, "VOICES   /   OUTPUT", WT_INK)
     let voice: [(u32, str)] = [(catalog.WT_UNISON, "Unison"), (catalog.WT_DETUNE, "Detune"), (catalog.WT_STEREO, "Width"), (catalog.WT_GLIDE, "Glide"), (catalog.WT_VELOCITY, "Velocity"), (catalog.WT_LEVEL, "Level")]
     for i in 0..voice.len() {
         let (index, name) = voice[i]
         wt_dial(mut v, m, x, index, name, 384.0 + 84.0 * (i % 4).to_f64(), 377.0 + 81.0 * (i / 4).to_f64(), 84.0, 39.0)
     }
     at_place(mut v, 10, 558.0, 468.0) { mut v => switch_button(mut v, m, x, catalog.WT_ONE_VOICE, "One voice", 146.0, 22.0) }
-    write(mut v, "Pressure", 558.0, 501.0, 59.0, 22.0, WT_INK, ui.Font.sized(11.0, 0))
     wt_select(mut v, m, x, catalog.WT_PRESSURE, 617.0, 501.0, 87.0)
 
-    wt_plate(mut v, 740.0, 348.0, 348.0, 192.0, "MOVEMENT", WT_GOLD)
     for i in 0..3u32 {
         let left = 750.0 + 82.0 * i.to_f64()
         let index = catalog.WT_RATE + 2 * i
         wt_dial(mut v, m, x, index, "LFO ${i + 1}", left, 381.0, 82.0, 45.0)
         wt_select(mut v, m, x, index + 1, left + 2.0, 473.0, 78.0)
-        write(mut v, rate_words(wave_value(x, index), wave_value(x, index + 1)), left - 2.0, 505.0, 86.0, 16.0, WT_INK, ui.Font.aligned(11.0, 0, .Center))
     }
     wt_dial(mut v, m, x, catalog.WT_BPM, "Tempo", 996.0, 381.0, 82.0, 45.0)
     at_place(mut v, 11, 994.0, 473.0) { mut v => switch_button(mut v, m, x, catalog.WT_FOLLOW, "Song tempo", 86.0, 22.0) }
@@ -157,13 +173,10 @@ pub fn draw_wavetable_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     for i in 0..3u64 {
         let left = 16.0 + i.to_f64() * 274.0
         let first = catalog.WT_ATTACK + i.to_u32() * 4
-        wt_plate(mut v, left, 552.0, 262.0, 164.0, if i == 0 { "ENV 1   /   LEVEL" } else { "ENV ${i + 1}" }, WT_INK)
-        block(mut v, left + 10.0, 582.0, 242.0, 124.0, rgb(0xe5eef8))
         at_place(mut v, 12 + i, left + 10.0, 582.0) { mut v =>
             envelope_box(mut v, m, x, Envelope { attack: .Some(first), decay: .Some(first + 1), sustain: .Some(first + 2), release: .Some(first + 3) }, 242.0, 124.0)
         }
     }
-    wt_plate(mut v, 838.0, 552.0, 250.0, 164.0, "SOURCE    /    TARGET    /    AMOUNT", WT_GOLD)
     for r in 0..WAVE_ROUTES {
         let top = 580.0 + WAVE_ROUTE_H * r.to_f64()
         let source = catalog.WT_SOURCE + 3 * r
