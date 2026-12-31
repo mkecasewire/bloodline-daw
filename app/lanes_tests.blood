@@ -1,0 +1,25 @@
+namespace app
+
+// How many rectangles 300 notes on one key take on the timeline, one every `every` pixels and `long` pixels long.
+priv fn note_rectangles(every: f64, long: f64) -> u64 {
+    let r = Rig.empty()
+    let track = r.m.song.add_track("Keys") ?? 0
+    r.m.zoom = 1.0
+    r.redraw()
+    let clip = r.m.song.add_note_clip(track, "Fast", 0.0, 300.0 * every + 2.0, []) ?? 0
+    r.redraw()
+    let without = r.s.shell.core.fb.quads.len()
+    // The first and the last pixel of a clip are its border.
+    let xs = [notes.Note { start: 1.0 + i.to_f64() * every, length: long, pitch: 60 } for i in 0..300u64]
+    assert r.m.song.set_clip_notes(clip, xs)
+    r.redraw()
+    r.s.shell.core.fb.quads.len() - without
+}
+
+test "notes narrower than a pixel become one rectangle, and wider ones stay apart" {
+    assert note_rectangles(1.0, 0.5) == 1
+    assert note_rectangles(2.0, 0.5) == 1
+    // Two pixels between them are drawn, and so is the one between longer notes.
+    assert note_rectangles(3.0, 0.5) == 300
+    assert note_rectangles(2.0, 2.0) == 300
+}

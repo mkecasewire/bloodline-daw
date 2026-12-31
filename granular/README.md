@@ -2,8 +2,8 @@
 
 This package has no device kind yet. It takes one recording, already decoded at
 the output rate. Prepare the instrument with `Instrument.new(rate)` at 8–192 kHz.
-Read `params()` and `preset(index)` outside the audio thread. Each of the eight
-presets has 23 values in parameter order.
+Read `params()` and `preset(index)` outside the audio thread. Each
+preset has 23 values in parameter order.
 
 1. Apply settings with `set(index, value)`. A bad setting returns false and leaves
    the instrument alone. Positions, loop points, edge widths and spreads are

@@ -1,0 +1,103 @@
+/// Takes between two marks, as a caller sees them: the project after the take, and the plan during it.
+namespace session
+
+// A track with one clip of 10 seconds from beat 0 to 20 at 120 bpm, of sample 1, whose first second lies before it.
+priv fn voiced() -> (Session, u32) {
+    let s = Session.new()
+    let track = s.add_track("Voice") ?? 0
+    let sample = add_sample(mut s, 96000)
+    let id = s.add_clip(track, sample, 0.0) ?? 0
+    assert s.trim_start(id, 2.0) && s.trim_end(id, 22.0) && s.move_clips([id], -2.0, 0)
+    (s, track)
+}
+
+priv fn unplayed() -> PlayedNotes { PlayedNotes { start: 0.0, dur: 0.0, notes: [] } }
+
+// Start, end and offset of the clips of a track.
+priv fn voice_row(s: Session, track: u32) -> Vec<str> {
+    let p = s.project()
+    let clips = [c.clone() for c in p.clips if c.track == track]
+    clips.sort_by { a, b => a.start.cmp(b.start) }
+    ["${fixed(c.start)}-${fixed(c.end(p.bpm))}@${fixed(c.offset)}" for c in clips]
+}
+
+test "the recording lies between the marks to the frame, early or late, and the old one goes on around it" {
+    // The second of the recording in which the take began, and where in it the first mark is heard.
+    for (offset, first) in [(0.0f64, 2.0f64), (0.25, 2.25), (-0.5, 1.5)] {
+        let (s, track) = voiced()
+        let old = s.project().to_owned()
+        assert s.begin_take(track, 4.0) && s.take_between(8.0, 12.0, .None)
+        let sample = add_sample(mut s, 48000)
+        let made = s.end_takes([sample], offset, unplayed())
+        assert made.len() == 1 && s.between().is_none()
+        assert voice_row(s, track) == ["0.000-8.000@1.000", "8.000-12.000@${fixed(first)}", "12.000-20.000@7.000"]
+        // Ten milliseconds of blend at each edge, with sound on both sides to drag it over.
+        assert s.crossfades().len() == 2 && s.crossfades().view_of().all({ x => (x.before + x.after - TAKE_FADE_S).abs() < 0.000001 })
+        assert s.trim_start(made[0], 7.0) && s.trim_end(made[0], 13.0)
+        assert s.undo() && s.undo() && s.undo() && s.project() == old
+    }
+}
+
+test "a take that stops in the middle ends there, and one that stops in the lead-in changes nothing" {
+    let (s, track) = voiced()
+    let old = s.project().to_owned()
+    assert s.begin_take(track, 4.0) && s.take_between(8.0, 12.0, .None)
+    // Three seconds are six beats.
+    let half = add_sample(mut s, 24000)
+    let made = s.end_takes([half], 0.0, unplayed())
+    assert made.len() == 1 && voice_row(s, track) == ["0.000-8.000@1.000", "8.000-10.000@2.000", "10.000-20.000@6.000"]
+    assert s.undo() && s.project() == old
+    assert s.begin_take(track, 4.0) && s.take_between(8.0, 12.0, .None)
+    let early = add_sample(mut s, 12000)
+    assert s.end_takes([early], 0.0, unplayed()).is_empty() && s.project() == old && s.take.is_none()
+}
+
+test "each round of the lead-in and the part is a take" {
+    let (s, track) = voiced()
+    assert s.set_loop(0.0, 4.0) && s.set_loop_on(true)
+    assert s.begin_take(track, 4.0) && s.take_between(8.0, 11.0, .Some((4.0, 12.0)))
+    assert s.goes_round() == (4.0, 12.0) && s.project().loop_end == 4.0
+    let w = read_words(s, 0.0)
+    assert w[4] == 1.0 && w[5] == 2.0 && w[6] == 6.0
+    // Half a second before the first round, then three of four seconds.
+    let sample = add_sample(mut s, 8000 * 12 + 4000)
+    let id = s.end_takes([sample], 0.5, unplayed(), .Some(Takes { count: 3, take: 2, pass: 4.0 }))[0]
+    assert s.goes_round() == (0.0, 4.0)
+    assert voice_row(s, track)[1] == "8.000-11.000@10.500"
+    assert s.choose_take(id, 0) && voice_row(s, track)[1] == "8.000-11.000@2.500"
+}
+
+test "with a tempo change in the lead-in and one in the part, both ends stay on their marks" {
+    let (s, track) = voiced()
+    assert s.set_tempo(6.0, 60.0, false) && s.set_tempo(10.0, 240.0, false)
+    assert s.begin_take(track, 4.0) && s.take_between(8.0, 12.0, .None)
+    let sample = add_sample(mut s, 80000)
+    let id = s.end_takes([sample], 0.125, unplayed())[0]
+    // Two beats at 120 and two at 60 are three seconds; then two at 60 and two at 240.
+    assert s.clip(id) is .Some(c) && c.start == 8.0 && (c.end(s.p.bpm) - 12.0).abs() < 0.000001
+    assert s.clip(id) is .Some(c) && (c.offset - 3.125).abs() < 0.000001 && (c.dur - 2.5).abs() < 0.000001
+}
+
+test "during the take the old clip is heard up to the first mark and after the second" {
+    let (s, track) = voiced()
+    let keys = s.add_track("Keys") ?? 0
+    assert s.add_note_clip(keys, "Tune", 0.0, 16.0, tune([(1.0, 1.0, 60), (7.0, 3.0, 62), (9.0, 1.0, 64), (12.5, 1.0, 65)])).is_some()
+    assert s.begin_takes([track], keys, 4.0)
+    assert read_words(s, 0.0)[15] == 0.0 && read_words(s, 0.0)[16] == 0.0
+    assert s.take_between(8.0, 12.0, .None)
+    let rows = heard_rows(s)
+    // Sample, start, offset and length in seconds, then short fades at the marks.
+    assert rows.len() == 2 && rows[0] == "1.000 0.000 1.000 4.000 0.000 0.010"
+    assert rows[1] == "1.000 6.000 7.000 4.000 0.010 0.000"
+    assert read_words(s, 0.0)[16] == 3.0
+    assert s.project().clips.len() == 2
+}
+
+test "marks out of order or outside the take are refused" {
+    let (s, track) = voiced()
+    assert !s.take_between(8.0, 12.0, .None)
+    assert s.begin_take(track, 4.0)
+    for (a, b) in [(3.0f64, 8.0f64), (8.0, 8.0), (12.0, 8.0), (std.f64.NAN, 8.0), (8.0, std.f64.INFINITY)] { assert !s.take_between(a, b, .None) }
+    assert !s.take_between(8.0, 12.0, .Some((3.0, 12.0))) && !s.take_between(8.0, 12.0, .Some((4.0, 11.0)))
+    assert s.between().is_none() && s.take_between(4.0, 12.0, .Some((4.0, 12.0)))
+}

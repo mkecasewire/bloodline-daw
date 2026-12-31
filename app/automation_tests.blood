@@ -385,3 +385,46 @@ test "5,000 points stay whole, and are drawn with few shapes" {
     // A steep line covers every pixel that it crosses.
     assert columns([(0.0, 0.0), (1.0, 10.0), (4.0, 10.0)], 4.0) == [(0.0, 2.0, 0.0, 10.0), (2.0, 2.0, 10.0, 10.0)]
 }
+
+test "dense lane drag, bend, range select, stretch, and spliced stay exact" {
+    let xs: Vec<session.Point> = []
+    for i in 0..10000u64 {
+        let value = if i % 2 == 0 { -0.6 } else { 0.6 }
+        let bend = if i % 4 == 0 { 0.5 } else { 0.0 }
+        xs.push(session.Point { beat: i.to_f64() * 0.5, value, bend })
+    }
+    let r = LaneRig.with(.Pan, xs)
+    // Zoom in around index 5000 (beat 2500.0) so individual points and bend handles are wide apart.
+    r.d.lane.place(PAPER_W, 200.0, 2499.0, session.Lines { grid: .Quarter, meter: session.Meter.steady(4) }, 2499.0)
+    let ix: u64 = 5000
+    let (px, py) = ((xs[ix].beat - r.d.lane.left) * r.d.lane.zoom, r.d.lane.y_of(.None, xs[ix].value))
+    r.drag(0, (px, py), (px, py - 20.0))
+    assert r.d.now.len() == 10000
+    assert r.d.now[ix].value > xs[ix].value
+    assert r.d.now[ix - 1] == xs[ix - 1] && r.d.now[ix + 1] == xs[ix + 1]
+    // Drag the bend handle after index 5000 (midpoint between ix and ix + 1).
+    let half = (r.d.now[ix].beat + r.d.now[ix + 1].beat) / 2.0
+    let (hx, hy) = ((half - r.d.lane.left) * r.d.lane.zoom, r.d.lane.y_of(.None, r.d.now[ix].towards(r.d.now[ix + 1], half)))
+    let bend_before = r.d.now[ix].bend
+    r.drag(0, (hx, hy), (hx, hy + 15.0))
+    assert r.d.now[ix].bend != bend_before
+    assert r.d.now[ix - 1] == xs[ix - 1] && r.d.now[ix + 1] == xs[ix + 1]
+    // Shift+drag selects the exact [from - SAME, to + SAME] range.
+    let from_beat = 2500.0
+    let to_beat = 2502.0
+    r.drag(SHIFT, ((from_beat - r.d.lane.left) * r.d.lane.zoom, 10.0), ((to_beat - r.d.lane.left) * r.d.lane.zoom, 10.0))
+    let expected_count: u64 = 0
+    for i in 0..r.d.lane.list.len() {
+        let inside = r.d.lane.list[i].beat >= from_beat - SAME && r.d.lane.list[i].beat <= to_beat + SAME
+        assert r.d.lane.picked[i] == inside
+        if inside { expected_count += 1 }
+    }
+    assert r.d.lane.chosen_count == expected_count && expected_count == 5
+    // stretch and spliced preserve exact boundary points and scaled bend.
+    let part = r.d.lane.stretch(r.d.lane.list.view_of(), 2500.25, 2501.75)
+    assert part[0].beat == 2500.25 && part[part.len() - 1].beat == 2501.75
+    assert part.len() == 5
+    let (sp, first) = spliced(.Pan, r.d.lane.list.view_of(), part.view_of(), 0.0)
+    assert sp[first].beat == 2500.25
+    assert sp[first + part.len() - 1].beat == 2501.75
+}

@@ -372,12 +372,11 @@ priv fn lyrics_of(song: midi.Song) -> str {
     out.trim().clone()
 }
 
-/// Puts the lyrics below the notes beside the song, unless they are there. False without room.
-priv fn place_lyrics(mut m: Model, song: midi.Song) -> bool {
-    let words = lyrics_of(song)
+/// Puts lyrics below the notes beside the song, unless they are there. False without room.
+priv fn place_lyrics(mut m: Model, words: str) -> bool {
     let old = m.song.notepad()
     if words.is_empty() || old.contains(words) { return true }
-    if !m.song.set_notepad(if old.trim().is_empty() { words } else { "${old}\n\n$words" }) { return false }
+    if !m.song.set_notepad(if old.trim().is_empty() { words.clone() } else { "${old}\n\n$words" }) { return false }
     sync_notepad(mut m)
     true
 }

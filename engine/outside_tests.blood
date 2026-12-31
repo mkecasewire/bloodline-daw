@@ -171,3 +171,17 @@ test "sound that leaves rings out after a stop, then rests, and all of it alloca
     let _ = run(mut e, mut far([50]), 400, false)
     assert !e.is_ringing() && !e.mixes_live() && e.take_outside(50, mut x, mut y) == -1.0
 }
+
+test "Live parallel rack aligns both chains when one has a delayed plugin" {
+    // A group input, one member, two parallel returns and their sum. The plugin doubles the second chain.
+    let rows = [Row { kind: 1.0, gain: 0.0 }, Row { out: .Some(0) }, Row { kind: 2.0, gain: 0.0 }, Row { kind: 2.0, gain: 0.0 }, Row { kind: 2.0, gain: 0.5 }]
+    let words = routes(rows, [(0, 2, 1.0, true), (0, 3, 1.0, true), (2, 4, 0.5, true), (3, 4, 0.25, true)], [(3, OUTSIDE)], [1])
+    let e = open()
+    add_impulse(mut e)
+    assert e.reach(100, WAY.to_u32(), true) && e.set_plan(words) == PLAN_OK && e.play(0.0)
+    let f = far([100])
+    let heard = run(mut e, mut f, 8, true)
+    assert e.latency() == WAY
+    let want: f32 = 0.01 * (0.5 + 2.0 * 0.25) * 0.5
+    for i in 0..heard.len() { assert near(heard[i], if i == 100 + WAY { want } else { 0.0 }) }
+}

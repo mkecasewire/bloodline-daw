@@ -47,7 +47,7 @@ test "MIDI, empty and unsupported active takes never fall back to another file" 
     assert midi.files.is_empty() && midi.tracks[0].clips.is_empty()
     assert midi.left_out.view_of().any { line => line.contains("MIDI") }
     for other in ["TAKE NULL SEL", "TAKE SEL\n<SOURCE VIDEO\nFILE movie.mp4\n>",
-                  "TAKE SEL\n<SOURCE SECTION\nMODE 3\n<SOURCE WAVE\nFILE reversed.wav\n>\n>"] {
+                  "TAKE SEL\n<SOURCE SECTION\nMODE 3\n<SOURCE VIDEO\nFILE reversed.mp4\n>\n>"] {
         let set = project_item("$first\n$other")?
         assert set.files.is_empty() && set.tracks[0].clips.is_empty()
         assert set.left_out.view_of().any { line => line.contains("unsupported source") }
@@ -64,4 +64,40 @@ test "damaged active take fields give a reason" {
     for bad in ["FILE", "FILE \"\"", "FILE a.wav\nFILE b.wav"] {
         assert (try project_item("LENGTH 1\n<SOURCE WAVE\n$bad\n>")).is_err()
     }
+}
+
+test "a source played backwards is a file of its own, and a section keeps its place" {
+    let wave = "<SOURCE WAVE\nFILE drum.wav\n>"
+    let text = "<ITEM\nLENGTH 1\n$wave\n>\n<ITEM\nLENGTH 1\n<SOURCE SECTION\nLENGTH 2\nMODE 3\nSTARTPOS 0.5\nOVERLAP 0.01\n$wave\n>\n>"
+    let more = "<ITEM\nLENGTH 1\nLOOP 1\n<SOURCE SECTION\nLENGTH 2\nMODE 2\nSTARTPOS 0.5\n$wave\n>\n>\n<ITEM\nLENGTH 1\n<SOURCE SECTION\nLENGTH 2\nSTARTPOS 0.5\n$wave\n>\n>"
+    let s = read(std.bytes.of_str("<REAPER_PROJECT\n<TRACK\n$text\n$more\n>\n>"))?
+    assert [(f.path.clone(), f.backwards) for f in s.files] == [("drum.wav", false), ("drum.wav", true)]
+    let c = s.tracks[0].clips
+    let part = Option.Some(Section { start: 0.5, length: 2.0 })
+    assert [x.file for x in c] == [0, 1, 1, 0]
+    assert [x.section for x in c] == [.None, .None, part, part]
+    assert !c[1].loops && c[2].loops && s.left_out.is_empty()
+}
+
+test "pan, fades with their shapes, automatic crossfades and silence before a recording" {
+    let wave = "<SOURCE WAVE\nFILE voice.wav\n>"
+    let s = project_item("POSITION 2\nLENGTH 4\nCOLOR 16777471\nCHANMODE 2\nFADEIN 1 0.5 0 1 0 -0.5 0.25\nFADEOUT 3 0.25 1.5\nVOLPAN 1 -0.5 1 -1\n$wave")?
+    let c = s.tracks[0].clips[0]
+    assert c.pan == -0.5 && c.colour == 16777471 && c.channels == 2
+    assert c.fade_in == 0.5 && c.shape_in == FadeShape { shape: 1, curve: -0.5 }
+    // The third number is a crossfade that REAPER made, and a file without the seventh is an old one.
+    assert c.fade_out == 1.5 && c.shape_out == FadeShape { shape: 3, curve: -1.0 }
+    let late = project_item("POSITION 2\nLENGTH 4\nFADEIN 0 0.75\nSOFFS -1\nPLAYRATE 2\n$wave")?.tracks[0].clips[0]
+    assert late.start == 3.75 && late.dur == 3.5 && late.offset == 0.0 && late.fade_in == 0.25
+    assert project_item("LENGTH 1\nSOFFS -2\n$wave")?.tracks[0].clips.is_empty()
+    let lost = project_item("LENGTH 1\nSM 0 0 + 0.5 0.6\n<TAKEFX\n<JS gain\n0 -\n>\n>\n<VOLENV\nPT 0 1\n>\n$wave")?.left_out
+    assert lost.len() == 3 && lost[0].contains("Stretch markers") && lost[1].contains("Effects on items") && lost[2].contains("Envelopes of items")
+}
+
+test "only the items on lanes that play" {
+    let item: fn(str) -> str = { n => "<ITEM\nPOSITION $n\nLENGTH 1\nYPOS 0.$n 0.25 2\n<SOURCE WAVE\nFILE a.wav\n>\n>\n" }
+    let items = "${item("0")}${item("25")}${item("5")}"
+    let s = read(std.bytes.of_str("<REAPER_PROJECT\nTEMPO 60 4 4\n<TRACK\nFREEMODE 2\nLANESOLO 5 0 0\n$items>\n<TRACK\n$items>\n>"))?
+    assert [c.start for c in s.tracks[0].clips] == [0.0, 5.0] && s.tracks[1].clips.len() == 3
+    assert s.left_out == ["Items on lanes that do not play."]
 }

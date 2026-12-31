@@ -124,7 +124,7 @@ priv fn is_curve(x: session.Device) -> bool { x.kind == catalog.EQUALISER && x.o
 
 /// What equalisers with these settings do together, in dB, at `PICTURE_STEPS` + 1 frequencies from 20 Hz to 20 kHz.
 pub fn picture_line(all: [Vec<f64>], rate: f64) -> Vec<f64> {
-    let filters: Vec<Filter> = []
+    let filters: Vec<BandFilter> = []
     for v in all { for b in 0..catalog.BANDS { if band_filter(v, b, rate) is .Some(f) { filters.push(f) } } }
     [{
         let at = warped(20.0 * std.f64.pow(1000.0, i.to_f64() / PICTURE_STEPS.to_f64()), rate)
@@ -194,7 +194,7 @@ pub fn strip_effects(mut v: ui.View<Msg>, m: Model, track: u32, name: str, chain
         if above > 0.0 { draw_picture(mut v, m, track, chain, name, w) }
         v.row("top", ui.Box { h: px(LIST_TOP) }) { mut v =>
             if !narrow { v.stack("label", ui.Box { w: px(w - 60.0), h: .Fill }) { mut v => write(mut v, "Effects", 1.0, 2.0, 60.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD)) } }
-            value_button(mut v, "add", "Add an effect to $name", if narrow { "+" } else { "+ Add" }, .Link, if narrow { w - 13.0 } else { 46.0 }, 18.0, ui.Font.aligned(11.0, 0, if narrow { .Center } else { .Right }), Msg.AddEffectTo { track })
+            value_button_with(mut v, "add", "Add an effect to $name", if narrow { "+" } else { "+ Add" }, .Link, if narrow { w - 13.0 } else { 46.0 }, 18.0, ui.Font.aligned(11.0, 0, if narrow { .Center } else { .Right }), Msg.AddEffectTo { track }) { mut v => teach(mut v, m, .AddEffect, 0, if narrow { "+" } else { "+ Add" }) }
         }
         // The last row counts the effects that do not fit; the panel shows them all.
         let (rows, more) = m.effect_rows(chain)

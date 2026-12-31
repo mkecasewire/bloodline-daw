@@ -1,0 +1,5 @@
+/// Reads LMMS projects into plain data.
+Package {
+    name: "lmms"
+    caps: []
+}

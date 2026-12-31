@@ -378,12 +378,12 @@ async function flac(read, size, out) {
   }
 }
 
-// The ID3 tag that a WAV file can hold in a chunk of its own.
-async function riff(read, blob, out) {
+// The ID3 tag that a WAV or AIFF file can hold in a chunk of its own.
+async function riff(read, blob, out, sizeOf) {
   for (let at = 12; at + 8 <= blob.size; ) {
     const header = await read(at, 8)
     const start = at + 8
-    const size = le32(header, 4)
+    const size = sizeOf(header, 4)
     if (/^id3 $/i.test(ascii(header, 0, 4))) {
       const tag = blob.slice(start, start + size)
       const inner = reader(tag)
@@ -482,7 +482,8 @@ export async function readTags(blob) {
     const read = reader(blob)
     const h = await read(0, 10)
     if (ascii(h, 0, 4) === 'fLaC') await flac(read, size, out)
-    else if (ascii(h, 0, 4) === 'RIFF') await riff(read, blob, out)
+    else if (ascii(h, 0, 4) === 'RIFF') await riff(read, blob, out, le32)
+    else if (ascii(h, 0, 4) === 'FORM') await riff(read, blob, out, u32)
     else if (ascii(h, 0, 4) === 'OggS') await ogg(read, size, out)
     else if (['ftyp', 'moov', 'free', 'mdat'].includes(ascii(h, 4, 4))) await movie(read, size, out)
     else {

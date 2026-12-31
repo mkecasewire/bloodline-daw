@@ -1,0 +1,151 @@
+/// The search in Songs. The saved index holds device numbers and leaves their names to the app.
+namespace app;
+
+@derive(std.Json)
+struct SongSearch {
+    bpm: f64 = 0.0
+    tracks: u64 = 0
+    key: Option<session.SongKey> = .None
+    picture: Vec<u32> = []
+    text: str = ""
+    kinds: Vec<u32> = []
+    plugins: str = ""
+    unreadable: bool = false
+}
+
+fn SongSearch.key_text(s: SongSearch) -> str {
+    if s.key is .Some(k) && k.tonic < 12 && k.scale.to_u64() < session.SONG_SCALES.len { key_words(k) } else { "" }
+}
+
+fn SongSearch.matches(s: SongSearch, name: str, words: [str]) -> bool {
+    if words.is_empty() { return true }
+    let title = std.text.lower(name)
+    let key = std.text.lower(s.key_text())
+    let devices = std.text.join([std.text.lower(catalog.kind_name(k) ?? "") for k in s.kinds], " ")
+    for w in words {
+        if w.starts_with("bpm:") {
+            if s.bpm <= 0.0 || short_number(s.bpm, 2) != w[4..w.len()] { return false }
+        } else if w.starts_with("key:") {
+            if !key.replace(" ", "").starts_with(w[4..w.len()]) { return false }
+        } else if w.starts_with("uses:") {
+            let what = w[5..w.len()]
+            if !devices.contains(what) && !s.plugins.contains(what) { return false }
+        } else if !title.contains(w) && !s.text.contains(w) && !s.plugins.contains(w) && !devices.contains(w) && !key.contains(w) { return false }
+    }
+    true
+}
+
+fn song_search_field(mut v: ui.View<Msg>, field: ui.TextField) {
+    v.row("find", ui.Box { w: .Fill, h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
+        let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(BUTTON_EDGE)), color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
+        let spec = ui.FieldSpec { w: .Fill, h: px(26.0), style, font: .Some(ui.Font.sized(12.0, 0)) }
+        button(mut v, "clear", "Clear search", .Plain, 94.0, 26.0, false, Msg.Song { action: .Clear })
+        v.text_field("query", "Search songs", field, spec, |move change| Msg.Song { action: .Filter { change } })
+    }
+}
+
+// Six bands of tracks, from the start of the song to the last clip.
+fn song_picture(mut v: ui.View<Msg>, s: SongSearch) {
+    v.stack("picture", ui.Box { w: px(66.0), h: px(26.0) }) { mut v =>
+        block(mut v, 0.0, 0.0, 66.0, 26.0, rgb(WHITE))
+        if s.picture.len() != 32 { return }
+        for i in 0..32u64 {
+            for lane in 0..6u32 {
+                if s.picture[i] & (1u32 << lane) != 0 {
+                    block(mut v, 1.0 + 2.0 * i.to_f64(), 1.0 + 4.0 * lane.to_f64(), 2.0, 3.0, rgb(ON))
+                }
+            }
+        }
+    }
+}
+
+fn SongSearch.details(s: SongSearch) -> str {
+    if s.unreadable { return "Cannot read this song" }
+    if s.bpm == 0.0 { return "" }
+    "${tempo_text(s.bpm)}    ${if s.key.is_some() { s.key_text() } else { "No key" }}    ${counted(s.tracks, "track")}"
+}
+
+// A stored song may have unused recordings, launcher cells and settings for Main. Only the
+// arrangement belongs in the track preview. Let session choose its recordings just as for a file.
+fn Model.open_saved_tracks(mut m: Model, json: [u8], audio: [u32]) -> bool {
+    m.songs.busy = false
+    m.songs.taking = false
+    m.stale = true
+    let source = session.Session.new()
+    source.load(json) catch { session.LoadError { reason } => { m.notice = "Cannot take tracks: $reason."; return false } }
+    let ids = [t.id for t in source.project().tracks]
+    let .Some(all) = source.export_tracks(ids) else { m.notice = "That song has no tracks."; return false }
+    if !m.open_tracks(source.project().name, std.bytes.of_str(all), audio) { return false }
+    let held = std.mem.replace(mut m.swap.open, .None)
+    if move held is .Some(x) { x.from_song = true; m.swap.open = .Some(x) }
+    true
+}
+
+/// A choice of clips before the usual preview of their tracks.
+@derive(Copy)
+pub enum SongClipAction { Show, Back, Earlier, Later, Toggle { id: u32 }, Preview }
+
+priv const CLIPS_SHOWN: u64 = 10
+
+fn Model.on_choose_song_clips(mut m: Model, action: SongClipAction) {
+    if action is .Preview {
+        let .Some(x) = m.swap.open else { return }
+        if !x.from_song || !x.picking { return }
+        let tracks = [t.id for t in x.file.project().tracks if x.file.project().clips.view_of().any({ c => c.track == t.id && x.picked.contains(c.id) })]
+        let .Some(file) = x.file.export_tracks(tracks) else { return }
+        let source = session.Session.new()
+        source.load(std.bytes.of_str(file)) catch { session.LoadError { .. } => return }
+        let remove = [c.id for c in source.project().clips if !x.picked.contains(c.id)]
+        // Keep the original automation at the selected clips' places.
+        source.set_carries(false)
+        if !remove.is_empty() && !source.delete_clips(remove) { m.notice = "Cannot separate these clips."; return }
+        let .Some(json) = source.export_tracks(tracks) else { return }
+        let audio = x.audio.clone()
+        let name = x.name.clone()
+        let _ = m.open_tracks(name, std.bytes.of_str(json), audio)
+        return
+    }
+    let held = std.mem.replace(mut m.swap.open, .None)
+    let .Some(x) = move held else { return }
+    if x.from_song {
+        match action {
+            .Show => x.picking = true
+            .Back => x.picking = false
+            .Earlier => if x.clip_first >= CLIPS_SHOWN { x.clip_first -= CLIPS_SHOWN }
+            .Later => if x.clip_first + CLIPS_SHOWN < x.file.project().clips.len() { x.clip_first += CLIPS_SHOWN }
+            .Toggle { id } => if x.picked.contains(id) { x.picked.retain { k => k != id } } else { x.picked.push(id) }
+            _ => ()
+        }
+    }
+    m.swap.open = .Some(x)
+}
+
+fn choose_song_clips(action: SongClipAction) -> Msg { Msg.Tracks { msg: .SongClips { action } } }
+
+fn draw_choose_song_clips(mut v: ui.View<Msg>, m: Model, x: Offer) {
+    let p = x.file.project()
+    panel(mut v, m, (m.w - 610.0) / 2.0, (m.h - 420.0) / 2.0, 610.0, 420.0) { mut v =>
+        v.col("clips", ui.Box { w: .Fill, h: .Fill, gap: 6.0, pad: ui.Insets.all(14.0) }) { mut v =>
+            label(mut v, "title", "Choose clips from “${x.name}”", true)
+            label(mut v, "hint", "The clips keep their places and come with their tracks. ${x.picked.len()} selected.", false)
+            for i in x.clip_first..std.num.min(p.clips.len(), x.clip_first + CLIPS_SHOWN) {
+                let c: view session.Clip = p.clips[i]
+                let track = if x.file.track(c.track) is .Some(t) { t.name.clone() } else { "" }
+                let on = x.picked.contains(c.id)
+                v.row_ix(i, ui.Box { w: .Fill, h: px(24.0) }) { mut v =>
+                    let text = "${clock_text(session.beats_to_seconds(c.start, p.bpm), 1)}    $track    ${c.name}"
+                    button(mut v, "pick", text, if on { .On } else { .Plain }, 580.0, 24.0, false, choose_song_clips(.Toggle { id: c.id }))
+                    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                }
+            }
+            v.space()
+            v.row("buttons", ui.Box { w: .Fill, h: px(26.0), gap: 8.0 }) { mut v =>
+                button(mut v, "back", "Back to tracks", .Plain, 120.0, 26.0, false, choose_song_clips(.Back))
+                if x.clip_first > 0 { button(mut v, "prev", "Earlier", .Plain, 76.0, 26.0, false, choose_song_clips(.Earlier)) }
+                if x.clip_first + CLIPS_SHOWN < p.clips.len() { button(mut v, "next", "More", .Plain, 76.0, 26.0, false, choose_song_clips(.Later)) }
+                v.space()
+                button(mut v, "preview", "Preview clips…", if x.picked.is_empty() { .Off } else { .On }, 126.0, 26.0, false, choose_song_clips(.Preview))
+            }
+        }
+    }
+}

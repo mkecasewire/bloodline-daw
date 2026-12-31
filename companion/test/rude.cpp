@@ -14,6 +14,7 @@
 #endif
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <thread>
@@ -429,6 +430,7 @@ public:
 };
 
 BEGIN_FACTORY_DEF ("Bloodline", "", "")
+if (std::getenv ("BLOODLINE_TEST_SLOW_FACTORY")) std::this_thread::sleep_for (std::chrono::milliseconds (800));
 DEF_CLASS2 (INLINE_UID (0x5A1D0C11, 0x3B7E4F02, 0x9C6A2D84, 0x71E05B93), PClassInfo::kManyInstances, kVstAudioEffectClass, "Rude", 0, "Fx", "1.0.0", kVstVersionString, Rude::create)
 DEF_CLASS2 (INLINE_UID (0x5A1D0C11, 0x3B7E4F02, 0x9C6A2D84, 0x71E05B94), PClassInfo::kManyInstances, kVstAudioEffectClass, "Keys", 0, "Instrument", "1.0.0", kVstVersionString, Keys::create)
 DEF_CLASS2 (INLINE_UID (0x5A1D0C11, 0x3B7E4F02, 0x9C6A2D84, 0x71E05B95), PClassInfo::kManyInstances, kVstAudioEffectClass, "Listener", 0, "Fx", "1.0.0", kVstVersionString, Listener<false>::create)

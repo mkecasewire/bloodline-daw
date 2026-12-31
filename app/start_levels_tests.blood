@@ -1,0 +1,115 @@
+/// Tests for "First balance…", with the test in the place of the host that listens.
+namespace app;
+
+// What the host reports of a track at one loudness, with a little rumble.
+priv fn heard_row(id: u32, lufs: f64) -> advice.Heard {
+    advice.Heard { id, lufs, under: 0.01, lows: 0.02, warmth: 0.3, middle: 0.4, highs: 0.2, punch: 3.0, tone: 0.5, width: 0.0, loud: Vec.filled(4, lufs), peaks: Vec.filled(4, lufs + 12.0) }
+}
+
+priv fn report(rows: [advice.Heard]) -> str { std.json.encode(rows.to_vec()) }
+
+priv fn balance_rig() -> Rig {
+    let r = Rig.new()
+    let ids = [t.id for t in r.m.song.project().tracks]
+    assert r.m.song.rename_track(ids[0], "Vocals") && r.m.song.rename_track(ids[1], "Guitar")
+    r
+}
+
+// Opens the panel and answers: both tracks at -20 LUFS.
+priv fn open_levels(mut r: Rig) {
+    r.click_on(0, "Project menu")
+    r.click_on(0, "First balance…")
+    assert r.m.menu is .StartLevels && r.m.effects.view_of().any({ x => x.0 == 281 })
+    let ids = [t.id for t in r.m.song.project().tracks]
+    assert r.m.levels_heard(0.5, []) && r.m.levels_start.progress == 0.5
+    assert !r.m.levels_heard(1.0, std.bytes.of_str("[")) && !r.m.levels_heard(1.0, std.bytes.of_str(report([heard_row(3, -20.0)])))
+    assert r.m.levels_heard(1.0, std.bytes.of_str(report([heard_row(0, -17.0), heard_row(ids[0], -20.0), heard_row(ids[1], -20.0)])))
+    r.redraw()
+}
+
+priv fn track_db(r: Rig, i: u64) -> f64 { std.f64.round(200.0 * std.f64.log10(r.m.song.project().tracks[i].gain)) / 10.0 }
+
+test "a first balance is heard at once, compared at one loudness and kept as one undo step" {
+    let r = balance_rig()
+    let before = r.m.song.save()
+    open_levels(mut r)
+    assert r.m.trying_levels() && r.m.saved() == before && track_db(r, 0) == -4.0 && track_db(r, 1) == -10.0
+    assert r.m.song.project().tracks[0].effects.len() == 1 && r.m.song.project().master_gain == 1.0
+    // The song as it was is the louder one, so it is turned down on Main.
+    r.press_button("Before")
+    let main = 20.0 * std.f64.log10(r.m.song.project().master_gain)
+    assert track_db(r, 0) == 0.0 && (main - r.m.levels_start.made.after + r.m.levels_start.made.before).abs() < 0.001 && main < -3.0
+    // Playing keeps the panel and what is tried.
+    r.press_button("Play")
+    assert r.m.clock.playing && r.m.trying_levels()
+    r.press_button("After")
+    // A guess is put right: the guitar is a pad.
+    r.press_button("Part after, Guitar")
+    assert track_db(r, 1) == -13.0
+    r.press_button("Leave Guitar as it is")
+    assert track_db(r, 1) == 0.0 && r.m.song.project().tracks[1].effects.is_empty()
+    r.press_button("Leave Guitar as it is")
+    let _ = on(mut r.m, .StartLevels { msg: .Slide { at: 0.5, phase: .Down } }, ui.Cmds.new())
+    assert track_db(r, 0) == -2.0 && track_db(r, 1) == -6.5
+    r.redraw()
+    r.press_button("Apply")
+    assert r.m.menu is .None && !r.m.song.in_gesture() && track_db(r, 0) == -2.0 && r.m.notice.contains("not a mix")
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "closing leaves no trace, and what was heard and chosen is there again" {
+    let r = balance_rig()
+    let before = r.m.song.save()
+    open_levels(mut r)
+    r.press_button("Part before, Guitar")
+    r.press_button("Cancel")
+    assert r.m.menu is .None && r.m.song.save() == before && !r.m.song.in_gesture()
+    let asked = r.m.effects.len()
+    let _ = on(mut r.m, .StartLevels { msg: .Open }, ui.Cmds.new())
+    assert r.m.trying_levels() && r.m.effects.len() == asked && track_db(r, 1) == -10.0 && r.m.levels_start.picks[1].part == .Keys
+    // Any other command finds the song without it, and a changed song is listened to again.
+    let _ = on(mut r.m, .AddTrack, ui.Cmds.new())
+    assert r.m.song.project().tracks.len() == 3 && track_db(r, 0) == 0.0 && !r.m.trying_levels()
+    let _ = on(mut r.m, .StartLevels { msg: .Open }, ui.Cmds.new())
+    assert !r.m.trying_levels() && r.m.levels_start.running
+    let _ = on(mut r.m, .StartLevels { msg: .Stop }, ui.Cmds.new())
+    assert !r.m.levels_start.running && r.m.effects[r.m.effects.len() - 1].0 == 282 && !r.m.levels_heard(0.5, [])
+}
+
+test "volume lanes, groups, own low cuts and a Main that moves by itself stay as they are" {
+    let r = balance_rig()
+    let ids = [t.id for t in r.m.song.project().tracks]
+    let volume = session.Control { track: ids[0], target: 0, param: session.VOLUME }
+    assert r.m.song.add_point(volume, 0.0, 0.5) && r.m.song.add_point(session.Control { track: 0, ..volume }, 0.0, 0.8)
+    let group = r.m.song.add_group("Band") ?? 0
+    assert r.m.song.set_track_group(ids[1], group) && r.m.song.set_track_gain(group, 0.5)
+    let cut = r.m.song.add_effect(ids[1], catalog.EQUALISER, 0) ?? 0
+    assert r.m.song.set_device_param(cut, catalog.BAND_SHAPE.to_u32(), catalog.LOW_CUT.to_f64())
+    let was = [(t.id, t.gain) for t in r.m.song.project().tracks]
+    let main = r.m.song.project().master_gain
+    let _ = on(mut r.m, .StartLevels { msg: .Open }, ui.Cmds.new())
+    assert r.m.levels_heard(1.0, std.bytes.of_str(report([heard_row(0, -17.0), heard_row(ids[0], -20.0), heard_row(ids[1], -20.0)])))
+    r.redraw()
+    for (id, gain) in was { if r.m.song.track(id) is .Some(t) { assert (t.gain == gain) == (id != ids[1]) } }
+    let .Some(guitar) = r.m.song.track(ids[1]) else { assert false }
+    // The voice stays 4 dB over its goal, so the guitar does too, and the group takes 6 dB more off it.
+    assert (20.0 * std.f64.log10(guitar.gain) + 6.0 - 6.02).abs() < 0.01 && guitar.effects.len() == 1 && r.m.song.project().master_gain == main
+    assert r.m.levels_start.made.main == 0.0
+}
+
+test "a song without sound says so, and one that changed meanwhile is not touched" {
+    let r = Rig.empty()
+    let _ = on(mut r.m, .StartLevels { msg: .Open }, ui.Cmds.new())
+    assert r.m.menu is .None && r.m.notice.contains("nothing to balance")
+    let s = balance_rig()
+    let _ = on(mut s.m, .StartLevels { msg: .Open }, ui.Cmds.new())
+    assert s.m.levels_heard(1.0, std.bytes.of_str("[]")) && s.m.levels_start.problem.contains("No track makes a sound")
+    s.redraw()
+    s.press_button("Listen again")
+    let ids = [t.id for t in s.m.song.project().tracks]
+    assert s.m.song.set_track_pan(ids[0], 0.3)
+    let before = s.m.song.save()
+    assert s.m.levels_heard(1.0, std.bytes.of_str(report([heard_row(0, -17.0), heard_row(ids[0], -20.0)])))
+    assert s.m.levels_start.problem.contains("has changed") && s.m.song.save() == before && !s.m.song.in_gesture()
+}

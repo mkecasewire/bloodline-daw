@@ -78,7 +78,7 @@ test "100000 random commands agree with a frame by frame player" {
         let i = rng.below(3)
         let track = tracks[i].id
         let grid = grids[rng.below(3)]
-        let step = match grid { .Now => 1u64, .Beat => 2000, .Bar => 6000 }
+        let step = match grid { .Now => 1u64, .Beat => 2000, .Bar | .Steps(_) => 6000 }
         let target = frame + (step - frame % step) % step
         let accept = true
         let action: Action = match rng.below(12) {

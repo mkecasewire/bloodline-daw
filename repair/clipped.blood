@@ -1,0 +1,258 @@
+namespace repair
+
+/// Summary of a clipped-peak repair pass.
+@derive(Copy)
+pub struct ClipReport {
+    /// Number of clipped peaks repaired across both channels.
+    repaired: u64 = 0
+    /// Number of long flat stretches left untouched across both channels.
+    long_flat: u64 = 0
+    /// Shared linear gain applied to both channels to preserve headroom.
+    gain: f32 = 1.0
+    /// Shared gain adjustment in decibels (0.0 when no reduction was needed).
+    gain_db: f64 = 0.0
+}
+
+priv struct ClipPatch {
+    start: u64
+    end: u64
+    values: Vec<f32>
+}
+
+/// Precomputed clipped regions and global headroom gain for streaming `Job` steps.
+pub struct Declipper {
+    priv left: Vec<ClipPatch>
+    priv right: Vec<ClipPatch>
+    priv gain: f32
+    priv gain_db: f64
+}
+
+// Samples of a flat top differ by at most this share of the highest peak, and a rounding step of 16 bits.
+priv const FLAT: f64 = 4.0e-5
+priv const ROUNDING: f64 = 3.5e-5
+// A clipped top ends in a corner. The sound falls by this many times that difference within three samples and more.
+priv const CORNER: f64 = 20.0
+// The most that is added above a flat top, as a share of its level: 14 dB. Steeper edges are those of a square wave.
+priv const HIGHEST: f64 = 4.0
+
+/// The slope towards the gap at `at`, from a parabola through that sample and the `m` beyond it, and how much of the
+/// movement there the parabola misses, from 0 to 1. `sign` turns a lower top up.
+priv fn bent_slope(x: [f32], at: u64, back: bool, sign: f64, m: u64) -> (f64, f64) {
+    let y0 = clean(x[at]).to_f64() * sign
+    let k2: f64 = 0.0
+    let k3: f64 = 0.0
+    let k4: f64 = 0.0
+    let y1: f64 = 0.0
+    let y2: f64 = 0.0
+    let all: f64 = 0.0
+    for i in 1..=m {
+        let k = i.to_f64()
+        let y = clean(x[if back { at - i } else { at + i }]).to_f64() * sign - y0
+        k2 += k * k
+        k3 += k * k * k
+        k4 += k * k * k * k
+        y1 += k * y
+        y2 += k * k * y
+        all += y * y
+    }
+    let d = k2 * k4 - k3 * k3
+    let line = (y1 * k4 - y2 * k3) / d
+    let bend = (k2 * y2 - k3 * y1) / d
+    let missed = std.f64.max(0.0, all - line * y1 - bend * y2)
+    (-line, missed / (all + 1.0e-12))
+}
+
+/// The same from a straight line.
+priv fn straight_slope(x: [f32], at: u64, back: bool, sign: f64, m: u64) -> f64 {
+    let y0 = clean(x[at]).to_f64() * sign
+    let k2: f64 = 0.0
+    let y1: f64 = 0.0
+    for i in 1..=m {
+        let k = i.to_f64()
+        k2 += k * k
+        y1 += k * (clean(x[if back { at - i } else { at + i }]).to_f64() * sign - y0)
+    }
+    -y1 / k2
+}
+
+/// How steeply the sound goes into the gap at `at`, 0 or more. Where treble lies over it, the lower of two guesses.
+priv fn edge_slope(x: [f32], at: u64, back: bool, sign: f64, near: u64, far: u64) -> f64 {
+    let (bent, missed) = bent_slope(x, at, back, sign, near)
+    let room = if back { at } else { x.len() - 1 - at }
+    let s = if near > 3 && missed >= 0.01 { std.f64.min(bent, straight_slope(x, at, back, sign, std.num.min(far, room))) } else { bent }
+    std.f64.max(0.0, s)
+}
+
+/// How far the sound falls below `level` in the three samples from `at` on.
+priv fn fall(x: [f32], at: u64, back: bool, sign: f64, level: f64) -> f64 {
+    let low = level
+    for i in 0..3u64 { low = std.f64.min(low, clean(x[if back { at - i } else { at + i }]).to_f64() * sign) }
+    level - low
+}
+
+/// Draws the missing curve over the flat top `start..end`, or `.None` where the sound around it is not that of a clipped top.
+priv fn rebuilt(x: [f32], start: u64, end: u64, sign: f64, level: f64, tol: f64, rate: u64, mix: f32) -> Option<ClipPatch> {
+    let len = end - start
+    let near = std.num.max(3, std.num.min(rate / 2000, 2 * len / 5))
+    let far = std.num.max(12, std.num.min(rate / 375, len))
+    if start < near + 1 || end + near >= x.len() { return .None }
+    if std.f64.min(fall(x, start - 1, true, sign, level), fall(x, end, false, sign, level)) < CORNER * tol { return .None }
+    let up = edge_slope(x, start - 1, true, sign, near, far)
+    let down = edge_slope(x, end, false, sign, near, far)
+    let long = (len + 1).to_f64()
+    let height = (up + down) / 8.0 * long
+    if height < CORNER * tol || height > HIGHEST * level { return .None }
+    let a = clean(x[start - 1]).to_f64() * sign
+    let b = clean(x[end]).to_f64() * sign
+    let values: Vec<f32> = Vec.with_capacity(len)
+    for i in start..end {
+        let t = (i + 1 - start).to_f64() / long
+        let y = a + (b - a) * t * t * (3.0 - 2.0 * t) + t * (1.0 - t) * long * ((1.0 - t) * up + t * down)
+        let old = clean(x[i]).to_f64()
+        // What was cut off lay above the top.
+        let new = sign * std.f64.max(y, old * sign)
+        values.push((old + mix.to_f64() * (new - old)).to_f32())
+    }
+    .Some(ClipPatch { start, end, values })
+}
+
+/// Scans one channel for flat tops that nothing near them exceeds.
+/// Returns (patches, long_flat_count, channel_new_peak).
+priv fn scan_channel(x: [f32], rate: u64, mix: f32) -> (Vec<ClipPatch>, u64, f64) {
+    let n = x.len()
+    let max_abs: f64 = 0.0
+    // The highest and the lowest sample of each tenth of a second.
+    let part = std.num.max(1, rate / 10)
+    let highs: Vec<f64> = Vec.filled(n / part + 1, 0.0)
+    let lows: Vec<f64> = highs.clone()
+    for i in 0..n {
+        let v = clean(x[i]).to_f64()
+        max_abs = std.f64.max(max_abs, v.abs())
+        highs[i / part] = std.f64.max(highs[i / part], v)
+        lows[i / part] = std.f64.max(lows[i / part], -v)
+    }
+    if n < 5 || max_abs < 0.05 { return ([], 0, max_abs) }
+
+    let longest = std.num.max(256, rate / 100)
+    let floor = std.f64.max(0.05, 0.35 * max_abs)
+    let tol = FLAT * max_abs + ROUNDING
+    let patches: Vec<ClipPatch> = []
+    let long_flat: u64 = 0
+    let new_peak = max_abs
+    let i: u64 = 0
+    while i < n {
+        let v = clean(x[i]).to_f64()
+        let level = v.abs()
+        if level < floor { i += 1; continue }
+        let j = i + 1
+        while j < n && (clean(x[j]).to_f64() - v).abs() <= tol { j += 1 }
+        if j - i > longest { long_flat += 1 } else if j - i >= 3 {
+            let sign = if v > 0.0 { 1.0 } else { -1.0 }
+            let highest: f64 = 0.0
+            for k in std.u64.saturating_sub(i / part, 5)..std.num.min(highs.len(), i / part + 6) {
+                highest = std.f64.max(highest, if v > 0.0 { highs[k] } else { lows[k] })
+            }
+            if highest <= level + tol && rebuilt(x, i, j, sign, level, tol, rate, mix) is .Some(p) {
+                for y in p.values { new_peak = std.f64.max(new_peak, y.abs().to_f64()) }
+                patches.push(move p)
+            }
+        }
+        i = j
+    }
+    (move patches, long_flat, new_peak)
+}
+
+/// Finds the first patch whose `end > at` by binary search.
+priv fn first_patch(patches: [ClipPatch], at: u64) -> u64 {
+    let lo: u64 = 0
+    let hi = patches.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if patches[mid].end <= at { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+/// Applies the shared gain and writes precomputed peak patches to one channel inside `at..stop`.
+priv fn apply_channel(mut out: [f32], patches: [ClipPatch], gain: f32, at: u64, stop: u64) {
+    let end = std.num.min(stop, out.len())
+    if at >= end { return }
+    let idx = first_patch(patches, at)
+    let cur = at
+    while cur < end {
+        if idx < patches.len() && patches[idx].start < end {
+            let p_start = std.num.max(patches[idx].start, cur)
+            let p_end = std.num.min(patches[idx].end, end)
+            for i in cur..p_start { out[i] = clean(out[i]) * gain }
+            for i in p_start..p_end {
+                out[i] = patches[idx].values[i - patches[idx].start] * gain
+            }
+            cur = p_end
+            idx += 1
+        } else {
+            for i in cur..end { out[i] = clean(out[i]) * gain }
+            cur = end
+        }
+    }
+}
+
+/// Scans both channels for flat tops, draws the missing curve over them and computes one shared gain. Softly bent tops look
+/// like clean sounds and stay, and so do square waves and flat stretches longer than max(256, rate / 100) frames.
+/// Returns (Option<Declipper>, ClipReport). None when repaired == 0 (report still keeps long_flat).
+pub fn declipper(s: Sample, mix: f32) -> (Option<Declipper>, ClipReport) {
+    if !valid(s) || !mix.is_finite() || mix <= 0.0 || s.left.is_empty() {
+        return (.None, ClipReport {})
+    }
+    let wet = std.f32.min(mix, 1.0)
+    let (left_patches, left_long, left_peak) = scan_channel(s.left, s.rate, wet)
+    let right_patches: Vec<ClipPatch> = []
+    let right_long: u64 = 0
+    let right_peak: f64 = 0.0
+    if !s.right.is_empty() {
+        let (rp, rl, rpk) = scan_channel(s.right, s.rate, wet)
+        right_patches = move rp
+        right_long = rl
+        right_peak = rpk
+    }
+    let repaired = left_patches.len() + right_patches.len()
+    let long_flat = left_long + right_long
+    if repaired == 0 {
+        return (.None, ClipReport { repaired: 0, long_flat, gain: 1.0, gain_db: 0.0 })
+    }
+    let new_peak = std.f64.max(left_peak, right_peak)
+    let gain: f32 = 1.0
+    let gain_db: f64 = 0.0
+    if new_peak > 1.0 && new_peak.is_finite() {
+        gain = (0.999999 / new_peak).to_f32()
+        gain_db = 20.0 * std.f64.log10(gain.to_f64())
+    }
+    let report = ClipReport { repaired, long_flat, gain, gain_db }
+    let d = Declipper { left: move left_patches, right: move right_patches, gain, gain_db }
+    (.Some(move d), report)
+}
+
+/// Applies the shared gain and writes precomputed peak patches inside `at..stop`.
+/// Undamaged frames are strictly `clean(orig) * gain` (bit-for-bit identical apart from gain).
+pub fn run_clipped(mut out: Sample, d: Declipper, at: u64, stop: u64) {
+    apply_channel(mut out.left, d.left, d.gain, at, stop)
+    if !out.right.is_empty() {
+        apply_channel(mut out.right, d.right, d.gain, at, stop)
+    }
+}
+
+/// Repairs clipped peaks in both channels, returning the repaired sample and summary report.
+pub fn Sample.declip(s: Sample, edit: Edit) -> (Sample, ClipReport) {
+    if bypass(s, edit) { return (s.clone(), ClipReport {}) }
+    let (opt, report) = declipper(s, std.f32.min(edit.amount, 1.0))
+    let out = copy_audio(s)
+    if opt is .Some(d) {
+        let n = out.left.len()
+        let at: u64 = 0
+        while at < n {
+            let stop = block_end(at, edit.chunk, n)
+            run_clipped(mut out, d, at, stop)
+            at = stop
+        }
+    }
+    (out, report)
+}

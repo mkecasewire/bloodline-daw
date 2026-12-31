@@ -81,7 +81,7 @@ test "only two audio clips that touch can blend" {
 
 test "editing either clip ends or shortens the crossfade and leaves nothing behind" {
     for (kind, want) in [
-        (0u64, ""), (1, ""), (2, ""), (3, ""), (4, ""), (5, ""), (6, ""), (7, ""), (8, ""), (9, ""),
+        (0u64, ""), (1, ""), (2, ""), (3, ""), (4, ""), (5, ""), (6, ""), (7, ""), (8, "4>5 -0.500+0.500"), (9, ""),
         (10, "4>5 -0.750+0.250"), (11, "4>5 -0.250+0.750"), (12, "6>5 -0.250+0.750"), (13, "4>5 -0.750+0.250"), (17, "4>5 -0.250+0.250"),
         (14, "4>5 -0.500+0.500"), (15, "6>7 -0.500+0.500"), (16, "4>5 -0.500+0.500"),
     ] {
@@ -158,7 +158,7 @@ test "a frozen track keeps its crossfade through another tempo" {
     let render = add_sample(mut s, 64000)
     assert s.freeze([(1, render)]) && s.crossfade(4, 5, 0.5) == .Locked
     assert s.set_bpm(90.0) && blends_of(s) == "" && s.set_bpm(60.0) && blends_of(s) == "4>5 -0.500+0.500"
-    assert s.set_bpm(90.0) && s.unfreeze([1]) && s.set_bpm(60.0) && blends_of(s) == ""
+    assert s.set_bpm(90.0) && s.unfreeze([1]) && blends_of(s) == "4>5 -0.500+0.500"
 }
 
 test "older files open unchanged and a damaged crossfade is refused" {
@@ -171,6 +171,72 @@ test "older files open unchanged and a damaged crossfade is refused" {
     assert other.project() == s.project() && heard_rows(other) == heard_rows(s)
     let bad = saved.replace("\"cross_in\":0.0", "\"cross_in\":-1.0")
     assert bad != saved
+    let refused = false
+    other.load(std.bytes.of_str(bad)) catch { LoadError { .. } => { refused = true } }
+    assert refused
+}
+
+test "clips stay blended through other tempos, and one undo step brings the old one back" {
+    let s = pair()
+    let third = put_clip(mut s, 1, 6.0, 8.0)
+    assert s.crossfade(4, 5, 0.5) == .Done && s.crossfade(5, third, 0.5) == .Done
+    let before = s.project().to_owned()
+    for bpm in [90.0f64, 45.0] {
+        assert s.set_bpm(bpm) && blends_of(s) == "4>5 -0.250+0.250 5>6 -0.250+0.250"
+        // They still begin where they did, on the beat and in the recording.
+        for c in before.clips { assert s.clip(c.id) is .Some(x) && x.start == c.start && x.offset == c.offset }
+        assert s.undo() && s.project() == before
+    }
+    // Dragging the tempo adds nothing up on the way.
+    s.begin()
+    for bpm in [90.0f64, 200.0, 20.0, 61.0, 60.0] { assert s.set_bpm(bpm) }
+    s.commit()
+    for c in before.clips { assert s.clip(c.id) is .Some(x) && (x.dur - c.dur).abs() < 0.000001 && (x.start - c.start).abs() < 0.000001 }
+    assert blends_of(s) == "4>5 -0.250+0.250 5>6 -0.250+0.250"
+    // Where the left recording ends too soon, the right one begins earlier.
+    let short = fixture()
+    let a = short.add_clip(1, 1, 0.0) ?? 0
+    let b = short.add_clip(1, 1, 8.0) ?? 0
+    assert short.trim_start(b, 12.0) && short.move_clips([b], -4.0, 0) && short.crossfade(a, b, 1.0) == .Done
+    assert short.set_bpm(50.0) && short.crossfades().len() == 1 && short.clip(b) is .Some(c) && c.start < 8.0 && c.offset < 4.0
+}
+
+test "a copy blends only with a copy, as the originals did" {
+    let s = pair()
+    let third = put_clip(mut s, 1, 6.0, 8.0)
+    assert s.crossfade(4, 5, 0.5) == .Done && s.crossfade(5, third, 0.5) == .Done
+    let before = s.project().to_owned()
+    let blend = "4>5 -0.250+0.250"
+    // The copy of the middle one lies over the third.
+    let made = s.duplicate_clips([5])
+    assert made.len() == 1 && blends_of(s) == blend && s.undo()
+    assert s.repeat_clips([5], .Copies { count: 2 }).len() == 2 && blends_of(s) == blend && s.undo()
+    assert s.duplicate_range([1], 4.0, 6.0).len() == 1 && blends_of(s) == blend && s.undo()
+    let .Some(copy) = move s.copy_selection([5]) else { fail NotFound {} }
+    assert s.paste(copy, .Some(1), 6.0).0.len() == 1 && blends_of(s) == blend && s.undo() && s.project() == before
+    let pair = s.duplicate_clips([4, 5])
+    assert s.crossfades().view_of().any({ x => x.left == pair[0] && x.right == pair[1] }) && s.crossfades().len() == 2
+}
+
+test "fades and crossfades have a curve, in the plan, in the file and in one undo step" {
+    let s = pair()
+    let rows = heard_rows(s)
+    assert !s.set_curve(4, true, .Quick) && s.set_fade_out(5, 0.5) && s.set_fade_in(4, 0.25)
+    let straight = s.project().to_owned()
+    assert s.set_curve(5, true, .Quick) && s.set_curve(4, false, .Round)
+    assert heard_rows(s) == ["1.000 2.000 1.000 2.000 -0.250 0.000", "1.000 4.000 1.000 2.000 0.000 2000000.500"]
+    assert s.undo() && s.undo() && s.project() == straight && s.redo() && s.redo()
+    assert s.crossfade(4, 5, 1.0) == .Done && s.crossfades()[0].heard() == .Round
+    assert s.set_curve(4, true, .Straight) && s.crossfades()[0].heard() == .Straight
+    assert s.set_curve(5, false, .Quick) && s.crossfade(4, 5, 0.5) == .Done && s.crossfades()[0].heard() == .Quick
+    assert heard_rows(s)[0].ends_with("-0.250 2000000.500")
+    let other = Session.new()
+    other.load(std.bytes.of_str(s.save()))?
+    assert other.project() == s.project() && heard_rows(other) == heard_rows(s)
+    // A new crossfade begins with the curve that keeps the level, and nothing is left of an old one.
+    assert s.crossfade(4, 5, 0.0) == .Done && s.clip(4) is .Some(c) && c.curve_out.is_none() && s.clip(5) is .Some(d) && d.curve_in.is_none()
+    assert s.set_fade_in(4, 0.0) && s.set_fade_out(5, 0.0) && heard_rows(s) == rows && !s.save().contains("curve")
+    let bad = s.save().replace("\"cross_in\":0.0", "\"cross_in\":0.0,\"curve_in\":\"Wild\"")
     let refused = false
     other.load(std.bytes.of_str(bad)) catch { LoadError { .. } => { refused = true } }
     assert refused

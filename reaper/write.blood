@@ -1,0 +1,323 @@
+/// Writes REAPER project files. Times are seconds and levels are linear; only notes count in quarter notes from the start of
+/// their item. The fields follow ReaTeam's State Chunk Definitions.
+namespace reaper
+
+/// A song to write. Tracks stand in the order of the project.
+pub struct OutSong {
+    pub bpm: f64 = 120.0
+    pub numerator: u32 = 4
+    pub denominator: u32 = 4
+    /// Every change of tempo or meter, from the first at 0. Empty for a song that keeps both.
+    pub tempos: Vec<OutTempo> = []
+    pub loop_on: bool = false
+    pub loop_start: f64 = 0.0
+    pub loop_end: f64 = 0.0
+    pub master_gain: f64 = 1.0
+    pub master_volume: Vec<OutPoint> = []
+    pub regions: Vec<OutRegion> = []
+    pub tracks: Vec<OutTrack> = []
+    /// Lines for whoever opens the project.
+    pub notes: Vec<str> = []
+}
+
+/// The tempo from a second on. With `slides` it moves evenly in time to the next one. `beats` notes of `1/value` begin a
+/// meter; 0 keeps the one before. The tempo always counts quarter notes.
+@derive(Copy)
+pub struct OutTempo { pub at: f64, pub bpm: f64, pub slides: bool = false, pub beats: u32 = 0, pub value: u32 = 4 }
+
+/// A named part of the song. Colours are 0xRRGGBB.
+pub struct OutRegion { pub start: f64, pub end: f64, pub name: str, pub colour: u32 }
+
+/// A value at a second. The way to the next one is a straight line, and two at one time are a jump.
+@derive(Copy)
+pub struct OutPoint { pub at: f64, pub value: f64 }
+
+/// A track. It is in the folder of the last track above it with a smaller `depth`, and every track with a deeper one right
+/// below it is a folder. An envelope replaces the value of its fader.
+pub struct OutTrack {
+    pub name: str
+    pub colour: u32 = 0
+    pub depth: u64 = 0
+    pub gain: f64 = 1.0
+    /// From -1 for left to 1.
+    pub pan: f64 = 0.0
+    pub mute: bool = false
+    pub solo: bool = false
+    /// How much later it is heard.
+    pub delay: f64 = 0.0
+    pub volume: Vec<OutPoint> = []
+    pub pans: Vec<OutPoint> = []
+    pub sends: Vec<OutSend> = []
+    pub items: Vec<OutItem> = []
+}
+
+/// What a track sends to the track with the index `to`, after its fader or before it.
+pub struct OutSend { pub to: u64, pub gain: f64, pub before: bool = false, pub volume: Vec<OutPoint> = [] }
+
+/// Something on the timeline. Fades are straight, or `round` to keep the level of a crossfade.
+pub struct OutItem {
+    pub name: str
+    pub start: f64
+    pub dur: f64
+    pub gain: f64 = 1.0
+    pub colour: Option<u32> = .None
+    pub fade_in: f64 = 0.0
+    pub fade_out: f64 = 0.0
+    pub round_in: bool = false
+    pub round_out: bool = false
+    pub holds: OutSound
+}
+
+/// What an item plays.
+pub enum OutSound {
+    /// A recording: from its second `offset`, `rate` times as fast at the same pitch and then `semitones` higher. The points of
+    /// `level` count in seconds of the recording after `offset`.
+    Audio { path: str, offset: f64, rate: f64, semitones: f64, level: Vec<OutPoint> }
+    Midi { part: OutPart }
+}
+
+/// Notes and the wheels under them, all in quarter notes. A `bend` goes from -1 to 1, `modulation` and `pressure` from 0 to 1.
+pub struct OutPart {
+    pub length: f64
+    pub notes: Vec<OutNote> = []
+    pub bend: Vec<OutPoint> = []
+    pub modulation: Vec<OutPoint> = []
+    pub pressure: Vec<OutPoint> = []
+}
+
+/// A note. `velocity` goes from 0 to 1.
+@derive(Copy)
+pub struct OutNote { pub start: f64, pub length: f64, pub key: u32, pub velocity: f64 }
+
+priv const TICKS: f64 = 960.0
+// Beyond this many quarter notes no song goes on.
+priv const LAST_BEAT: f64 = 1.0e6
+// Ticks between two messages of a wheel on its way.
+priv const WHEEL_STEP: u64 = 30
+
+// Digits enough for a sample frame in an hour, and never an exponent.
+priv fn digits(x: f64) -> str {
+    let out: str = ""
+    std.text.push_f64_trimmed(mut out, if x.is_finite() { std.f64.clamp(x, -1.0e9, 1.0e9) } else { 0.0 }, 10)
+    if out == "-0" { "0" } else { out }
+}
+
+// A field cannot hold line breaks, and has no way to write its own quotes: it needs one of three kinds that it does not hold.
+priv fn quoted(text: str) -> str {
+    let clean = std.text.from_utf8_slice([if b < 32 || b == 127 { ' ' } else { b } for b in std.bytes.of_str(text)]) catch { std.Malformed => "Unnamed" }
+    if !clean.contains("\"") { return "\"$clean\"" }
+    if !clean.contains("'") { return "'$clean'" }
+    "`${clean.replace("`", "'")}`"
+}
+
+// REAPER's own order of the colours, with the bit that says there is one.
+priv fn native(rgb: u32) -> u32 { 0x1000000 | (rgb & 255) << 16 | (rgb & 0xff00) | (rgb >> 16 & 255) }
+
+priv fn flag(on: bool) -> str { if on { "1" } else { "0" } }
+
+priv fn write_line(mut out: str, depth: u64, text: str) {
+    for _ in 0..depth { out.push("  ") }
+    out.push(text)
+    out.push("\n")
+}
+
+/// The text of a project file.
+pub fn write(song: OutSong) -> str {
+    let out: str = ""
+    write_line(mut out, 0, "<REAPER_PROJECT 0.1 \"7.0\" 0")
+    if !song.notes.is_empty() {
+        write_line(mut out, 1, "<NOTES 0 2")
+        for text in song.notes { for row in text.split("\n") { write_line(mut out, 2, "|${row.replace("\r", "")}") } }
+        write_line(mut out, 1, ">")
+    }
+    write_line(mut out, 1, "TEMPO ${digits(song.bpm)} ${song.numerator} ${song.denominator}")
+    write_line(mut out, 1, "LOOP ${flag(song.loop_on)}")
+    write_line(mut out, 1, "SELECTION ${digits(song.loop_start)} ${digits(song.loop_end)}")
+    write_line(mut out, 1, "SELECTION2 ${digits(song.loop_start)} ${digits(song.loop_end)}")
+    write_line(mut out, 1, "MASTER_VOLUME ${digits(if song.master_volume.is_empty() { song.master_gain } else { 1.0 })} 0 -1 -1 1")
+    if !song.tempos.is_empty() {
+        write_line(mut out, 1, "<TEMPOENVEX")
+        write_line(mut out, 2, "ACT 1 -1")
+        for t in song.tempos {
+            // The meter as one number, and the flag that there is one.
+            let meter = if t.beats == 0 { "" } else { " ${t.beats + t.value * 65536} 0 1" }
+            write_line(mut out, 2, "PT ${digits(t.at)} ${digits(t.bpm)} ${flag(!t.slides)}$meter")
+        }
+        write_line(mut out, 1, ">")
+    }
+    envelope(mut out, 1, "MASTERVOLENV2", song.master_volume, 1.0)
+    for i in 0..song.regions.len() {
+        let r = song.regions[i]
+        write_line(mut out, 1, "MARKER ${i + 1} ${digits(r.start)} ${quoted(r.name)} 1 ${native(r.colour)} 1 R")
+        write_line(mut out, 1, "MARKER ${i + 1} ${digits(r.end)} \"\" 1")
+    }
+    let depths = depths_of(song.tracks)
+    let receives: Vec<Vec<(u64, u64)>> = [[] for _ in song.tracks]
+    for i in 0..song.tracks.len() {
+        for k in 0..song.tracks[i].sends.len() {
+            let to = song.tracks[i].sends[k].to
+            if to < receives.len() && to != i { receives[to].push((i, k)) }
+        }
+    }
+    for i in 0..song.tracks.len() {
+        write_track(mut out, song, i, depths[i], if i + 1 < depths.len() { depths[i + 1] } else { 0 }, receives[i])
+    }
+    write_line(mut out, 0, ">")
+    out
+}
+
+// A track can be only one level deeper than the one above it.
+priv fn depths_of(tracks: [OutTrack]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let most: u64 = 0
+    for t in tracks {
+        let depth = std.num.min(t.depth, most)
+        out.push(depth)
+        most = depth + 1
+    }
+    out
+}
+
+priv fn write_track(mut out: str, song: OutSong, row: u64, depth: u64, next: u64, receives: [(u64, u64)]) {
+    let t: view OutTrack = song.tracks[row]
+    write_line(mut out, 1, "<TRACK")
+    write_line(mut out, 2, "NAME ${quoted(t.name)}")
+    write_line(mut out, 2, "PEAKCOL ${native(t.colour)}")
+    write_line(mut out, 2, "AUTOMODE 0")
+    // In this mode the fader works on top of its envelope, so it stands still.
+    let gain = if t.volume.is_empty() { t.gain } else { 1.0 }
+    let pan = if t.pans.is_empty() { std.f64.clamp(t.pan, -1.0, 1.0) } else { 0.0 }
+    write_line(mut out, 2, "VOLPAN ${digits(gain)} ${digits(pan)} -1 -1 1")
+    write_line(mut out, 2, "MUTESOLO ${flag(t.mute)} ${if t.solo { "2" } else { "0" }} 0")
+    if t.delay != 0.0 { write_line(mut out, 2, "PLAYOFFS ${digits(t.delay)} 0") }
+    write_line(mut out, 2, if next > depth { "ISBUS 1 1" } else if next < depth { "ISBUS 2 -${depth - next}" } else { "ISBUS 0 0" })
+    write_line(mut out, 2, "MAINSEND 1 0")
+    for (from, k) in receives {
+        let s: view OutSend = song.tracks[from].sends[k]
+        write_line(mut out, 2, "AUXRECV $from ${if s.before { "3" } else { "0" }} ${digits(if s.volume.is_empty() { s.gain } else { 1.0 })} 0 0 0 0 0 0 -1 0 -1")
+        envelope(mut out, 2, "AUXVOLENV", s.volume, 1.0)
+    }
+    envelope(mut out, 2, "VOLENV2", t.volume, 1.0)
+    // A pan envelope is 1 on the left.
+    envelope(mut out, 2, "PANENV2", t.pans, -1.0)
+    for x in t.items { write_item(mut out, x) }
+    write_line(mut out, 1, ">")
+}
+
+priv fn envelope(mut out: str, depth: u64, tag: str, points: [OutPoint], sign: f64) {
+    if points.len == 0 { return }
+    write_line(mut out, depth, "<$tag")
+    write_line(mut out, depth + 1, "ACT 1 -1")
+    write_line(mut out, depth + 1, "VIS 1 1 1")
+    write_line(mut out, depth + 1, "ARM 0")
+    for p in points { write_line(mut out, depth + 1, "PT ${digits(p.at)} ${digits(p.value * sign)} 0") }
+    write_line(mut out, depth, ">")
+}
+
+priv fn write_item(mut out: str, x: OutItem) {
+    write_line(mut out, 2, "<ITEM")
+    write_line(mut out, 3, "POSITION ${digits(x.start)}")
+    write_line(mut out, 3, "LENGTH ${digits(x.dur)}")
+    write_line(mut out, 3, "LOOP 0")
+    write_line(mut out, 3, "FADEIN ${flag(x.round_in)} ${digits(x.fade_in)} 0")
+    write_line(mut out, 3, "FADEOUT ${flag(x.round_out)} ${digits(x.fade_out)} 0")
+    if x.colour is .Some(rgb) { write_line(mut out, 3, "COLOR ${native(rgb)} R") }
+    write_line(mut out, 3, "NAME ${quoted(x.name)}")
+    write_line(mut out, 3, "VOLPAN ${digits(x.gain)} 0 1 -1")
+    match x.holds {
+        .Audio { path, offset, rate, semitones, level } => {
+            write_line(mut out, 3, "SOFFS ${digits(offset)}")
+            write_line(mut out, 3, "PLAYRATE ${digits(rate)} 1 ${digits(semitones)} -1")
+            write_line(mut out, 3, "<SOURCE WAVE")
+            write_line(mut out, 4, "FILE ${quoted(path)}")
+            write_line(mut out, 3, ">")
+            envelope(mut out, 3, "VOLENV", level, 1.0)
+        }
+        .Midi { part } => {
+            write_line(mut out, 3, "SOFFS 0 0")
+            write_line(mut out, 3, "PLAYRATE 1 1 0 -1")
+            write_line(mut out, 3, "<SOURCE MIDI")
+            write_part(mut out, part)
+            write_line(mut out, 3, ">")
+        }
+    }
+    write_line(mut out, 2, ">")
+}
+
+// A message with its place in ticks. Of those on one tick the notes that end come first and those that begin last.
+@derive(Copy)
+priv struct Message { tick: u64, rank: u64, status: u32, a: u32, b: u32 }
+
+priv fn tick_of(beat: f64) -> u64 { if beat.is_finite() { std.f64.round(std.f64.clamp(beat, 0.0, LAST_BEAT) * TICKS).to_u64() } else { 0 } }
+
+priv fn write_part(mut out: str, part: OutPart) {
+    let all: Vec<Message> = []
+    for n in part.notes {
+        if n.key > 127 { continue }
+        let from = tick_of(n.start)
+        let to = std.num.max(from + 1, tick_of(n.start + n.length))
+        // A velocity of 0 would end the note.
+        let velocity = seven(std.f64.max(n.velocity, 0.008))
+        all.push(Message { tick: from, rank: 2, status: 0x90, a: n.key, b: velocity })
+        all.push(Message { tick: to, rank: 0, status: 0x80, a: n.key, b: 0 })
+    }
+    wheel(mut all, part.bend, 0xe0)
+    wheel(mut all, part.modulation, 0xb0)
+    wheel(mut all, part.pressure, 0xd0)
+    all.sort_by { a, b => (a.tick * 4 + a.rank).cmp(b.tick * 4 + b.rank) }
+    write_line(mut out, 4, "HASDATA 1 960 QN")
+    let at: u64 = 0
+    for m in all {
+        write_line(mut out, 4, "E ${m.tick - at} ${midi_hex(m.status)} ${midi_hex(m.a)} ${midi_hex(m.b)}")
+        at = m.tick
+    }
+    // The end of the part.
+    write_line(mut out, 4, "E ${std.num.max(at, tick_of(part.length)) - at} b0 7b 00")
+}
+
+priv fn seven(x: f64) -> u32 { if x.is_finite() { std.f64.round(std.f64.clamp(x, 0.0, 1.0) * 127.0).to_u32() } else { 0 } }
+
+priv fn turn(tick: u64, status: u32, value: u32) -> Message {
+    match status {
+        0xe0 => Message { tick, rank: 1, status, a: value & 127, b: value >> 7 }
+        0xb0 => Message { tick, rank: 1, status, a: 1, b: value }
+        _ => Message { tick, rank: 1, status, a: value, b: 0 }
+    }
+}
+
+// The number that a message has for the place of its wheel. That of a bend rests in the middle.
+priv fn place_of(status: u32, x: f64) -> u32 {
+    if status != 0xe0 || !x.is_finite() { return if status == 0xe0 { 8192 } else { seven(x) } }
+    (8192.0 + std.f64.round(std.f64.clamp(x, -1.0, 1.0) * 8191.0)).to_u32()
+}
+
+// The messages of a wheel: where its value changes, but at most one every `WHEEL_STEP` ticks between two points.
+priv fn wheel(mut all: Vec<Message>, points: [OutPoint], status: u32) {
+    let turns: Vec<(u64, u32)> = []
+    for i in 0..points.len {
+        let p = points[i]
+        let to = tick_of(p.at)
+        if i > 0 {
+            let q = points[i - 1]
+            let from = tick_of(q.at)
+            let k = from + WHEEL_STEP
+            while k < to && p.value != q.value {
+                add_turn(mut turns, k, place_of(status, q.value + (p.value - q.value) * ((k - from).to_f64() / (to - from).to_f64())))
+                k += WHEEL_STEP
+            }
+        }
+        add_turn(mut turns, to, place_of(status, p.value))
+    }
+    for (tick, value) in turns { all.push(turn(tick, status, value)) }
+}
+
+priv fn add_turn(mut turns: Vec<(u64, u32)>, tick: u64, value: u32) {
+    let n = turns.len()
+    if n > 0 && turns[n - 1].0 == tick { turns[n - 1].1 = value } else if n == 0 || turns[n - 1].1 != value { turns.push((tick, value)) }
+}
+
+priv fn midi_hex(x: u32) -> str {
+    let all = "0123456789abcdef"
+    let (high, low) = ((x >> 4 & 15).to_u64(), (x & 15).to_u64())
+    "${all[high..high + 1]}${all[low..low + 1]}"
+}

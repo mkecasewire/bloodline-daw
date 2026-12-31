@@ -116,13 +116,13 @@ priv fn prepare_chains(mut m: Mix, old: Mix, mut units: Vec<Unit>, rate: f32, sk
             m.slots.push(NO_UNIT)
             continue
         }
+        let values = m.plan.params[d.first..d.first + d.count].to_vec()
+        for i in 0..d.count { let _ = device.set(i.to_u32(), values[i]) }
+        device.set_seed(d.id)
         if skips_late && device.latency() > 0 {
             m.slots.push(NO_UNIT)
             continue
         }
-        let values = m.plan.params[d.first..d.first + d.count].to_vec()
-        for i in 0..d.count { let _ = device.set(i.to_u32(), values[i]) }
-        device.set_seed(d.id)
         m.slots.push(units.len())
         let line = new_line(device.latency().to_u64())
         units.push(Unit { id: d.id, kind: d.kind, values: move values, line: move line, device: move device })
@@ -251,7 +251,7 @@ priv fn run_chain(
             if key_of[i] != NO_UNIT {
                 let k = key_of[i]
                 units[slot].device.process_keyed(mut left[at..to], mut right[at..to], keys[k].now.left[at..to], keys[k].now.right[at..to])
-            } else if units[slot].kind is catalog.DUCKER | catalog.FILTER | catalog.TREMOLO | catalog.SHIFTER | catalog.GRAINS | catalog.STEP_FX | catalog.VOWEL {
+            } else if units[slot].kind is catalog.DUCKER | catalog.FILTER | catalog.TREMOLO | catalog.SHIFTER | catalog.GRAINS | catalog.STEP_FX | catalog.VOWEL | catalog.VOLUME_SHAPE | catalog.DOUBLER {
                 let from = at
                 while from < to {
                     let (frame, run) = clock.heard(late[i], from)

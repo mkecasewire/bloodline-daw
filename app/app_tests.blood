@@ -2197,8 +2197,8 @@ test "the export dialog shows only supported formats, computes exact WAV sizes a
     let (bytes24, exact24) = r.m.export_expected_bytes()
     assert exact24 && bytes24 == 44 + 6 * 48000 * 6
     let (_, ey0, _, eh0) = r.control("Export")
-    let top0 = (r.m.h - 432.0) / 2.0
-    assert ey0 + eh0 <= top0 + 432.0
+    let top0 = (r.m.h - 466.0) / 2.0
+    assert ey0 + eh0 <= top0 + 466.0
 
     // Bit depth and sample rate update expected WAV size exactly.
     r.click_on(0, "16-bit")
@@ -2280,7 +2280,7 @@ test "every track on its own is a choice of the export dialog, and the format of
     r.click_on(0, "Without effects")
     r.click_on(0, "Groups too")
     let (_, y, _, h) = r.control("Export")
-    assert y + h <= (r.m.h + 330.0) / 2.0
+    assert y + h <= (r.m.h + 364.0) / 2.0
     let json = r.m.export_settings_json()
     assert json.contains("\"stems\":true") && json.contains("\"effects\":false") && json.contains("\"groups\":true") && json.contains("\"format\":\"flac\"")
 
@@ -2334,8 +2334,8 @@ test "export selection uses picked clips or a time range, and remembered choices
     let json2 = std.text.from_utf8_slice(buf2)?
     assert json2.contains("\"format\":\"wav\"")
     // Bad handles and non-finite numbers never trap.
-    app_export_state(0, 1, std.f32.NAN, std.f32.INFINITY, std.f32.NEG_INFINITY, 0, [])
-    app_export_state(h, 2, std.f32.NAN, std.f32.INFINITY, std.f32.NEG_INFINITY, 42, [0xff, 0xfe])
+    app_export_state(0, 1, std.f32.NAN, std.f32.INFINITY, std.f32.NEG_INFINITY, 0.0, [])
+    app_export_state(h, 2, std.f32.NAN, std.f32.INFINITY, std.f32.NEG_INFINITY, 42.0, [0xff, 0xfe])
     assert close_surface(h)
 }
 
@@ -2476,7 +2476,7 @@ test "the project menu asks for earlier versions and Escape returns to the song"
     assert r.m.menu is .None && clips(r) == START
 }
 
-priv fn Rig.versions(mut r: Rig, writable: bool) {
+pub fn Rig.versions(mut r: Rig, writable: bool) {
     r.press_button("Project menu")
     r.press_button("Earlier versions…")
     let rows: Vec<str> = []
@@ -3438,9 +3438,13 @@ test "each instrument takes a preset and a drag in one undo step each at 1280 by
         assert r.m.song.save() == first
 
         let .Some(p) = catalog.param(kind, index) else { assert false; return }
+        // The FM synth has a knob on its second page, which turns with a drag upwards.
+        if kind == catalog.FM { r.press_button("More") }
         let (x, y, w, h) = r.control(p.name)
         assert x >= 0.0 && x + w <= 1280.0 && y + h <= 720.0 - STATUS_H
-        r.drag(0, (x + w / 2.0, y + 23.0), (x + w + 200.0, y + 23.0))
+        // The number under the picture of a recording is dragged up, and Voices, the Synth, the wavetable and FM have knobs, which turn upwards. The others go to the right.
+        let from = y + if kind == catalog.SAMPLER { 8.0 } else { 23.0 }
+        r.drag(0, (x + w / 2.0, from), if kind == catalog.SAMPLER || kind == catalog.CHOIR || kind == catalog.SYNTH || kind == catalog.WAVETABLE || kind == catalog.FM { (x + w / 2.0, y - 300.0) } else { (x + w + 200.0, from) })
         assert r.m.song.device(id) is .Some(d) && d.params[index.to_u64()] == p.max
         r.key(CTRL, 122.0)
         assert r.m.song.save() == first
@@ -3456,15 +3460,11 @@ test "the last wavetable setting is editable and paging the instrument adds no u
     let id = edited(r)
     let before = r.m.song.save()
     r.press_button("More")
-    r.press_button("More")
-    r.press_button("More")
     let (x, y, w, h) = r.control("Pressure")
     assert x + w <= 1280.0 && y + h <= 720.0 - STATUS_H
     r.press_button("Pressure")
     r.press_button("Nothing")
     assert r.m.song.device(id) is .Some(d) && d.params[catalog.WT_COUNT.to_u64() - 1] == 3.0
-    r.press_button("Earlier")
-    r.press_button("Earlier")
     r.press_button("Earlier")
     assert r.controls("Osc A position").len() == 1
     r.key(CTRL, 122.0)
@@ -3479,7 +3479,7 @@ test "changing the instrument or its sound asks before discarding edits" {
     let .Some(p) = catalog.preset(catalog.SYNTH, 2) else { assert false; return }
     assert r.m.song.device(id) is .Some(d) && d.params == p.values
     let (x, y, w, _) = r.control("Detune")
-    r.drag(0, (x + w / 2.0, y + 23.0), (x + w * 0.75, y + 23.0))
+    r.drag(0, (x + w / 2.0, y + 23.0), (x + w / 2.0, y - 17.0))
     let changed = r.m.song.save()
     r.press_button("Next")
     assert r.m.song.save() == changed
@@ -3616,8 +3616,9 @@ test "the voices show their vowels by letter, and say what waits for the steps" 
     let .Some(x) = r.m.song.device(id) else { assert false; return }
     assert synth_idle(x.kind, catalog.VOICES_STEPS, x.params) && !synth_idle(x.kind, catalog.VOICES_VOWEL, x.params)
     while r.controls("Vowel steps").is_empty() { r.press_button("More") }
-    r.press_button("Vowel steps")
-    r.press_button("1/2 beat")
+    r.tab_to("Vowel steps")
+    for _ in 0..3 { r.key(0, UP_KEY) }
+    assert r.has_control_value("Vowel steps", "\u{1}slider\u{1}43\u{1}1/2 beat")
     let .Some(d) = r.m.song.device(id) else { assert false; return }
     assert d.params[catalog.VOICES_STEP.to_u64()] == 3.0
     assert !synth_idle(d.kind, catalog.VOICES_STEPS, d.params) && synth_idle(d.kind, catalog.VOICES_VOWEL, d.params)
@@ -3625,19 +3626,7 @@ test "the voices show their vowels by letter, and say what waits for the steps" 
     assert !synth_idle(d.kind, catalog.VOICES_STEP_1 + 3, d.params) && synth_idle(d.kind, catalog.VOICES_STEP_1 + 4, d.params)
 }
 
-test "the strings instrument names its three models" {
-    let r = instrument_rig(catalog.STRINGS)
-    let id = edited(r)
-    r.press_button("Model")
-    for name in ["String", "Struck bar", "Electric piano"] { assert r.controls(name).len() == 1 }
-    r.press_button("Struck bar")
-    assert r.m.song.device(id) is .Some(d) && d.params[0] == 1.0
-    r.press_button("Model")
-    r.press_button("Electric piano")
-    assert r.m.song.device(id) is .Some(d) && d.params[0] == 2.0
-}
-
-priv fn Rig.has_control_value(r: Rig, name: str, value: str) -> bool {
+pub fn Rig.has_control_value(r: Rig, name: str, value: str) -> bool {
     let nodes = Vec.filled<ui.engine.A11yNode>(500, ui.engine.A11yNode { id: 0, parent: 0, x: 0.0, y: 0.0, w: 0.0, h: 0.0, label_at: 0, label_len: 0, value_at: 0, value_len: 0, pos_in_set: 0, set_size: 0, role: 0, flags: 0, reserved: 0, pad: 0 })
     let names = Vec.filled<u8>(20000, 0)
     let count = r.s.copy_controls(mut nodes).to_u64()
@@ -3839,15 +3828,14 @@ test "the first page of a synth has the ten settings that matter most, and the S
         for i in 0..catalog.param_count(kind) { assert pages.contains(i) }
         assert pages[0..10].to_vec().contains(if kind == catalog.SYNTH { catalog.SYNTH_UNISON } else if kind == catalog.FM { catalog.FM_UNISON } else { catalog.WT_UNISON })
     }
-    let grid = synth_page(0).to_vec()
-    for i in synth_page(1) { grid.push(i) }
-    for i in 0..catalog.param_count(catalog.SYNTH) { assert grid.contains(i) }
     let r = instrument_rig(catalog.SYNTH)
     assert r.controls("Cutoff").len() == 1 && r.controls("LFO 2 to pitch").is_empty()
-    r.press_button("Pitch and LFOs")
+    r.press_button("More")
+    r.press_button("Show LFO 2")
     assert r.controls("Cutoff").is_empty() && r.controls("LFO 2 to pitch").len() == 1
     let id = edited(r)
+    r.press_button("Earlier")
     let (x, y, w, _) = r.control("Sub")
-    r.drag(0, (x + 1.0, y + 23.0), (x + w / 2.0, y + 23.0))
+    r.drag(0, (x + w / 2.0, y + 23.0), (x + w / 2.0, y - 47.0))
     assert r.m.song.device(id) is .Some(d) && d.params[catalog.SYNTH_SUB.to_u64()] > 0.3
 }

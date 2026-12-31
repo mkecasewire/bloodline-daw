@@ -1,4 +1,5 @@
 // What was played by hand while nothing was recording. See "Keeping what was just played" in docs/architecture.md.
+import { REPEATED } from './live-take.js'
 
 /** How long the notes of a track are remembered, in seconds. */
 export const REMEMBERED_S = 300
@@ -101,6 +102,9 @@ export function createLastPlayed({ now, place, changed }) {
     }
   }
 
+  // Tells hits of a held key that repeats from others, as live-take.js does.
+  const marked = (note) => (note.repeats ? { ...note, pitch: note.pitch + REPEATED } : note)
+
   return {
     /** Hears each report of the engine: whether the song plays, and which second of it was heard at `time`. */
     song({ time, position, playing }) {
@@ -108,10 +112,10 @@ export function createLastPlayed({ now, place, changed }) {
       if (!song.playing) run = null
     },
 
-    /** Hears every note, as `onNote` of live-play.js gives it. One that is `recorded` is not remembered. */
+    /** Hears every note, as `onHeard` of live-play.js gives it. One that is `recorded` is not remembered. */
     note(note, recorded = false) {
-      if (note.type !== 'on') lift(note)
-      else if (!recorded) press(note)
+      if (note.type !== 'on') lift(marked(note))
+      else if (!recorded) press(marked(note))
     },
 
     /** Hears every move of the wheels, as `onWheels` of live-play.js gives it. */

@@ -1,4 +1,5 @@
 // The panel for backing up all songs and bringing them back. What it does is in backup.js and main.js.
+import { addsLittle } from './backup.js'
 
 const size = (bytes) => (bytes < 1e6 ? 'under 1 MB' : bytes < 1e9 ? `${Math.round(bytes / 1e6)} MB` : `${(bytes / 1e9).toFixed(1)} GB`)
 const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`
@@ -37,11 +38,12 @@ const markup = `
 
 /**
  * Opens the panel. `songs` are the rows of the store, `last` the time of the last backup, `remind` whether to offer one.
- * `save(progress, signal)` makes a backup and resolves to what to say, or to null if the person changed their mind;
- * `read(files)` resolves to `{ songs, sounds, settings, note }`; `bring(choice, progress)` brings the chosen parts in and
- * resolves to what to say. `choice` is `{ songs: [{ song, replace }], sounds, settings }` with `replace` the id of a song.
+ * `measure()` resolves to the number of earlier versions and the bytes that they add, `{ count, bytes }`.
+ * `save(versions, progress, signal)` makes a backup, with `versions` resolving to whether they go in, and to what to say, or to null if the person changed their mind;
+ * `read(files)` resolves to `{ songs, templates, sounds, settings, note }`; `bring(choice, progress)` brings the chosen parts in and
+ * resolves to what to say. `choice` is `{ songs: [{ song, replace }], templates, sounds, settings }` with `replace` the id of a song.
  */
-export function openBackup({ songs, last, remind, onRemind, manyFiles, save, read, bring }) {
+export function openBackup({ songs, last, remind, onRemind, manyFiles, measure, save, read, bring }) {
   if (document.getElementById('backup')) return
   const panel = document.createElement('dialog')
   panel.id = 'backup'
@@ -50,6 +52,9 @@ export function openBackup({ songs, last, remind, onRemind, manyFiles, save, rea
   const [title, body, status, buttons] = ['h2', '[data-body]', '[data-status]', '[data-buttons]'].map((name) => panel.querySelector(name))
   const picker = Object.assign(document.createElement('input'), { type: 'file', multiple: true, accept: '.bloodbackup' })
   let busy = null
+  // Whether earlier versions go in: what the person chose, or else what their size suggests.
+  let chosen = null
+  let measured = null
 
   function add(parent, tag, text = '', fields = {}) {
     const node = Object.assign(document.createElement(tag), { textContent: text }, fields)
@@ -99,14 +104,28 @@ export function openBackup({ songs, last, remind, onRemind, manyFiles, save, rea
     buttons.replaceChildren()
     status.textContent = said
     const total = songs.reduce((sum, song) => sum + song.bytes, 0)
-    add(body, 'p', `Saves ${count(songs.length, 'song')} with their recordings (${size(total)}), your own sounds and your settings. Keep the backup on another disk or online.`)
+    add(body, 'p', `Saves ${count(songs.length, 'song')} with their recordings (${size(total)}), your own templates and sounds, and your settings. Keep the backup on another disk or online.`)
+    add(body, 'p', 'Closing the last private window clears songs and recordings saved in private browsing. Back them up first.')
     if (manyFiles) add(body, 'p', 'This browser saves it as a download. More than 1 GB comes as several files, and all of them belong to the backup.')
-    add(add(body, 'p'), 'small', 'Earlier versions of songs stay out. So does sound that VST3 plugins have processed: the Bloodline Companion makes it again. On a computer without it, those tracks play without their plugins.')
+    add(add(body, 'p'), 'small', 'Sound that VST3 plugins have processed stays out: the Bloodline Companion makes it again. On a computer without it, those tracks play without their plugins.')
+    measured ??= measure()
+    const place = add(body, 'p')
+    const { box: earlier } = tick(place, 'Earlier versions of the songs', chosen ?? false)
+    earlier.onchange = () => (chosen = earlier.checked)
+    const adds = add(place, 'small', 'Looking how much they add…')
+    adds.setAttribute('style', 'display: block')
+    const wanted = measured.then(({ count: versions, bytes }) => {
+      adds.textContent = versions ? `${count(versions, 'version')}, which add ${size(bytes)}` : 'There are none yet.'
+      earlier.disabled = !versions
+      return (earlier.checked = versions > 0 && (chosen ?? addsLittle(bytes, total)))
+    })
+    // Without it, backing up says what is wrong.
+    wanted.catch((error) => (adds.textContent = error.message))
     add(body, 'p', lastBackup(last))
     const { box } = tick(add(body, 'p'), 'Remind me after two weeks with changes', remind)
     box.onchange = () => onRemind((remind = box.checked))
     const go = button('Back up', async () => {
-      const said = await run('Backing up song', save)
+      const said = await run('Backing up song', (progress, signal) => save(chosen === null ? wanted : chosen, progress, signal))
       if (said.time) last = said.time
       first(said.text ?? said)
     }, true)
@@ -131,22 +150,25 @@ export function openBackup({ songs, last, remind, onRemind, manyFiles, save, rea
       const here = songs.find((mine) => mine.name === song.name && mine.seconds > 0)
       const row = add(list, 'li')
       const { label, box } = tick(row, song.name, !here)
-      add(label, 'small', `${date(song.changed)}, ${length(song.seconds)}, ${size(song.bytes)}${here ? `. A song of that name is here, last changed ${date(here.changed)}.` : ''}`)
+      add(label, 'small', `${date(song.changed)}, ${length(song.seconds)}, ${size(song.bytes)}${song.versions.length ? `, with ${count(song.versions.length, 'earlier version')}` : ''}${here ? `. A song of that name is here, last changed ${date(here.changed)}.` : ''}`)
       const how = here && add(row, 'select', '', { ariaLabel: `What to do with ${song.name}` })
       if (how) for (const text of ['Keep both', 'Replace the one here']) how.add(new Option(text))
       return { song, here, box, how }
     })
     const more = add(body, 'p')
+    const templates = found.templates.length > 0 && tick(more, `${count(found.templates.length, 'template')} of your own, added to the ones here`, true).box
+    if (templates) add(more, 'br')
     const sounds = found.sounds && tick(more, 'Your own sounds, added to the ones here', true).box
     if (sounds) add(more, 'br')
     const settings = Object.keys(found.settings).length > 0 && tick(more, 'Your settings, such as theme and size', !songs.some(({ seconds }) => seconds > 0)).box
     const go = button('Bring back', async () => {
       const choice = {
         songs: rows.filter(({ box }) => box.checked).map(({ song, here, how }) => ({ song, replace: how?.selectedIndex === 1 ? here.id : 0 })),
+        templates: templates?.checked ? found.templates : [],
         sounds: sounds?.checked ? found.sounds : null,
         settings: settings?.checked ? found.settings : null,
       }
-      if (!choice.songs.length && !choice.sounds && !choice.settings) {
+      if (!choice.songs.length && !choice.templates.length && !choice.sounds && !choice.settings) {
         status.textContent = 'Choose what to bring back.'
         return
       }
@@ -159,6 +181,7 @@ export function openBackup({ songs, last, remind, onRemind, manyFiles, save, rea
       }
       const said = await run('Bringing back song', (progress, signal) => bring(choice, progress, signal))
       songs = said.now ?? songs
+      measured = null
       first(said.text ?? said)
     }, true)
     list.onchange = () => {

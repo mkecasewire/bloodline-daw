@@ -1,0 +1,13 @@
+namespace engrave
+
+test "middle C is a ledger line below treble and above bass" {
+    let c = score.Head { pitch: 60, step: 0, octave: 4, alter: 0 }
+    let event = score.Event { at: 0, length: 24, value: .Quarter, heads: [c] }
+    let m = score.Measure { voices: [[event]] }
+    let treble = score.Staff { clef: .Treble, measures: [m.clone()] }
+    let bass = score.Staff { clef: .Bass, measures: [m] }
+    let bar = score.Bar { start: 0, length: 96, numerator: 4, denominator: 4, sharps: 0, minor: false }
+    let part = score.Part { name: "Piano", channel: 0, staves: [treble, bass] }
+    let text = pages(score.Score { parts: [part], bars: [bar] }, [0.0])
+    assert text.contains("\"y\":10,") && text.contains("\"y\":-2,")
+}

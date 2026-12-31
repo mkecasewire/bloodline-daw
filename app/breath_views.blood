@@ -1,0 +1,93 @@
+/// The panels of Voices and of Winds and brass, in the shared parts of the instrument panels.
+namespace app;
+
+priv const BREATH_KNOB_W: f64 = 78.0
+priv const BREATH_ENVELOPE_W: f64 = 216.0
+
+priv fn breath_w(knobs: f64) -> f64 { section_w(knobs * BREATH_KNOB_W) }
+
+priv fn choir_sections() -> [(str, f64); 7] {
+    [("Voice", breath_w(3.0)), ("Envelope", section_w(BREATH_ENVELOPE_W)), ("Singers", breath_w(3.0)), ("Vibrato", breath_w(2.0))
+        ("Playing", breath_w(3.0)), ("Vowel steps", breath_w(5.0)), ("Output", breath_w(1.0))]
+}
+
+/// The panel of Voices.
+priv fn draw_choir(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Device) {
+    let x = m.heard(stored)
+    let room = m.section_room()
+    let step = catalog.VOICES_STEP_1
+    draw_sections(mut v, m, d, choir_sections()) { mut v, i =>
+        match i {
+            0 => {
+                knob_row(mut v, m, x, [(catalog.VOICES_VOWEL, "Vowel"), (catalog.VOICES_SIZE, "Deep to high"), (catalog.VOICES_ROBOT, "Robotic")], BREATH_KNOB_W)
+                knob_row(mut v, m, x, [(catalog.VOICES_BREATH, "Breath"), (catalog.VOICES_BRIGHTNESS, "Brightness"), (catalog.VOICES_START, "Start")], BREATH_KNOB_W)
+            }
+            1 => envelope_box(mut v, m, x, Envelope {
+                attack: .Some(catalog.VOICES_ATTACK), decay: .Some(catalog.VOICES_DECAY), sustain: .Some(catalog.VOICES_SUSTAIN), release: .Some(catalog.VOICES_RELEASE)
+            }, BREATH_ENVELOPE_W, std.f64.min(240.0, room))
+            2 => {
+                knob_row(mut v, m, x, [(catalog.VOICES_SINGERS, "Singers"), (catalog.VOICES_DETUNE, "Detune"), (catalog.VOICES_WIDTH, "Width")], BREATH_KNOB_W)
+                knob_row(mut v, m, x, [(catalog.VOICES_TIMING, "Timing"), (catalog.VOICES_TIMBRE, "Timbre")], BREATH_KNOB_W)
+            }
+            3 => {
+                knob_row(mut v, m, x, [(catalog.VOICES_VIBRATO, "Amount"), (catalog.VOICES_RATE, "Rate")], BREATH_KNOB_W)
+                knob_row(mut v, m, x, [(catalog.VOICES_DELAY, "Delay"), (catalog.VOICES_DRIFT, "Drift")], BREATH_KNOB_W)
+            }
+            4 => {
+                knob_row(mut v, m, x, [(catalog.VOICES_VELOCITY, "Velocity"), (catalog.VOICES_VELOCITY_VOWEL, "To vowel"), (catalog.VOICES_WHEEL_VOWEL, "Wheel vowel")], BREATH_KNOB_W)
+                v.row("slide", ui.Box { h: px(KNOB_H) }) { mut v =>
+                    knob(mut v, m, x, catalog.VOICES_SLIDE, "Vowel slide", BREATH_KNOB_W)
+                    knob(mut v, m, x, catalog.VOICES_GLIDE, "Glide", BREATH_KNOB_W)
+                    named_choice(mut v, m, x, catalog.VOICES_ONE_VOICE, "One voice", BREATH_KNOB_W)
+                }
+            }
+            5 => {
+                knob_row(mut v, m, x, [(catalog.VOICES_STEP, "Length"), (step, "1"), (step + 1, "2"), (step + 2, "3"), (step + 3, "4")], BREATH_KNOB_W)
+                knob_row(mut v, m, x, [(catalog.VOICES_STEPS, "Steps"), (step + 4, "5"), (step + 5, "6"), (step + 6, "7"), (step + 7, "8")], BREATH_KNOB_W)
+            }
+            _ => knob_row(mut v, m, x, [(catalog.VOICES_LEVEL, "Level")], BREATH_KNOB_W)
+        }
+    }
+}
+
+priv fn winds_sections() -> [(str, f64); 5] {
+    [("Model", section_w(200.0)), ("Tone", breath_w(3.0)), ("Envelope", section_w(BREATH_ENVELOPE_W)), ("Vibrato", breath_w(2.0)), ("Playing and output", breath_w(3.0))]
+}
+
+/// The panel of Winds and brass.
+priv fn draw_winds(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Device) {
+    let x = m.heard(stored)
+    draw_sections(mut v, m, d, winds_sections()) { mut v, i =>
+        match i {
+            0 => {
+                choice_row(mut v, m, x, catalog.WINDS_MODEL, [], 200.0)
+                knob_row(mut v, m, x, [(catalog.WINDS_BREATH, "Breath"), (catalog.WINDS_TENSION, "Tension")], 100.0)
+            }
+            1 => {
+                knob_row(mut v, m, x, [(catalog.WINDS_BORE, "Bore"), (catalog.WINDS_BRIGHTNESS, "Brightness")], BREATH_KNOB_W)
+                knob_row(mut v, m, x, [(catalog.WINDS_NOISE, "Breath noise")], BREATH_KNOB_W)
+            }
+            2 => envelope_box(mut v, m, x, Envelope { attack: .Some(catalog.WINDS_ATTACK), release: .Some(catalog.WINDS_RELEASE) }, BREATH_ENVELOPE_W, std.f64.min(240.0, m.section_room()))
+            3 => {
+                knob_row(mut v, m, x, [(catalog.WINDS_VIBRATO, "Amount"), (catalog.WINDS_VIBRATO_SPEED, "Speed")], BREATH_KNOB_W)
+                knob_row(mut v, m, x, [(catalog.WINDS_VIBRATO_DELAY, "Delay")], BREATH_KNOB_W)
+            }
+            _ => {
+                knob_row(mut v, m, x, [(catalog.WINDS_VOICES, "Voices"), (catalog.WINDS_SLUR, "Slur"), (catalog.WINDS_VELOCITY, "Velocity")], BREATH_KNOB_W)
+                v.row("last", ui.Box { h: px(KNOB_H) }) { mut v =>
+                    named_choice(mut v, m, x, catalog.WINDS_WHEEL, "Wheel", 2.0 * BREATH_KNOB_W - 40.0)
+                    knob(mut v, m, x, catalog.WINDS_WIDTH, "Width", 59.0)
+                    knob(mut v, m, x, catalog.WINDS_LEVEL, "Level", 59.0)
+                }
+            }
+        }
+    }
+}
+
+// Choices with their name above, in the place of a knob.
+priv fn named_choice(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, name: str, w: f64) {
+    v.col_at("named", index.to_u64(), ui.Box { w: px(w), h: px(KNOB_H), gap: 6.0 }) { mut v =>
+        v.stack("name", ui.Box { w: px(w), h: px(16.0) }) { mut v => write(mut v, name, 0.0, 0.0, w, 14.0, m.name_ink(x, index), ui.Font.aligned(11.0, 0, .Center)) }
+        choice_row(mut v, m, x, index, [], w)
+    }
+}

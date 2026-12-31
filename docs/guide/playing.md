@@ -13,8 +13,13 @@ Your notes go through the selected track's instrument, effects and volume contro
 3. If the track has no instrument, click **Choose one** and [pick a sound](instruments.md).
    In an empty song, click **Add a synth** to make a track.
 
+![The piano button between Launch and Mixer opens the keyboard for playing by hand.](playing.png)
+
 Changing tracks ends the notes you're holding. You can leave the panel open as you
 work on the song.
+
+If the panel names effects that delay your notes, choose **Leave out effects** before playing or recording.
+This skips those effects across the song while the piano panel is open or **Hear yourself** is on, and leaves exports unchanged.
 
 ## Use the computer keyboard
 
@@ -37,6 +42,54 @@ MIDI notes 36 to 51, starting at C2.
 While the panel is open, these keys play the instrument or change how you play.
 Use **Close**, **Esc** or the piano button to get the usual shortcuts back.
 
+## Repeat held keys
+
+For fast hi-hats and rolls, let a key or a pad strike by itself for as long as you hold it. It works with the drum
+machine and every other instrument.
+
+1. Open the piano panel and click **Repeat**.
+2. Choose how fast, from **1/4** to **1/64**. **Triplet** puts three hits in the time of two, **Dotted** makes each
+   half as long again.
+3. Hold one or more keys. You can change the rate while you hold them.
+
+While the song plays, the hits fall on its beats, also when the tempo changes, so a key that you press between two of
+them waits for the next. When the song stands still, the first key is heard at once, and the rest follow at the song's tempo.
+**Stop** ends the hits until you press again.
+
+| Keys | What they do |
+| --- | --- |
+| 1 2 3 4 5 | Choose 1/4, 1/8, 1/16, 1/32 or 1/64, and switch Repeat on. |
+| 6 | Triplets, or straight notes again. |
+| 7 | Dotted notes, or straight notes again. |
+| 8 | Switch Repeat on or off. |
+
+- If your pads tell how hard you press them, press harder or softer while you hold one to make the hits louder or softer. Otherwise all are as
+  loud as your first strike.
+- On a keyboard that tells your fingers apart, only their pressure counts while keys repeat. The hits don't bend.
+- The sustain pedal of a MIDI keyboard keeps the hits going after you let go.
+- To switch Repeat on or off or change the rate from a controller, right-click **Play** at the top and choose
+  **Repeat held keys**, **Repeat slower** or **Repeat faster**. Then press the button or pad for it.
+- Repeat stays on when you close the panel. **Repeat held keys** in the command search switches it too.
+- When you [record](recording.md), the hits become notes exactly on the grid. To let them swing, right-click the new clip and
+  choose **Time › Groove…**.
+
+## See which chord you are playing
+
+Hold two or more keys. Below the piano, the panel shows the name of the chord and a small keyboard with every key that is
+down, also those a MIDI keyboard plays outside the letters. **Am7/C** is an A minor seventh with C as its lowest note.
+
+- If a second name fits the same keys, it stands beside the first in small letters. The likelier one in the key of the song
+  comes first: **C6** in C major, **Am7/C** in A minor.
+- Notes are spelled as the key wants them: `Bb` in F major, `A#` in B major. Choose it with **Key of the song…**. Without a key, names
+  are spelled as in C major.
+- **(no5)** marks two keys that are only a third apart. Keys side by side, drums and rare chords get no name.
+
+The note editor shows the chord of the notes you selected, or of those at the playhead if none is selected. Click
+**Keep chords as text** there, or right-click a note clip and choose **Notes › Keep chords as text**. This adds a line such as
+"Chords: bar 1 C Am7, bar 3 F" to the **Notes** of the song, where you can jump to each bar. It takes the selected notes, or
+all of the clip. Broken chords, played one key after another, are not found. To put chords on a line over the song instead, see
+[Chords of the song](chords.md).
+
 ## Use a MIDI keyboard
 
 Connect your keyboard. Open the piano panel and click **Use a MIDI keyboard**.
@@ -49,6 +102,54 @@ Bloodline tries to reconnect when you reload if the browser still allows access.
 
 Use Chrome, Edge or Firefox for MIDI. Safari does not support it. Firefox may first ask to add a
 permission for this site: allow that, and then MIDI itself.
+
+## Play chords with one key
+
+Open the project menu and choose **Play and write › Chord pads**. Hold a pad, and its chord sounds on the selected track.
+The seven pads at the top have the chords of the song's key. The five below are borrowed from other keys, for a surprise.
+Choose the key with **Key of the song…** in the command search (**Ctrl+K**). Without one, the pads use the key that fits your notes best.
+
+| To play | Use |
+| --- | --- |
+| The chords of the key | **1** to **7**, or the white keys of a MIDI keyboard from C to B |
+| The borrowed chords | **8**, **9**, **0**, **-** and **=**, or the black keys |
+
+While the panel is open, a MIDI keyboard plays only pads. Close it with **Close** or **Esc** to play single notes again.
+
+- **At once** starts all notes together, and **Strummed** one shortly after the other. **Every beat**, **Twice a beat** and **Off the beat**
+  repeat the chord in time with the song while you hold the pad.
+- **Change** opens the settings of the pad you played last: the **Kind** of chord, the **Order** of its notes, how wide apart they are,
+  and a **Bass** note below. **Nearest** keeps all pads close to each other, so changes sound smooth.
+- Drag a pad onto a track with an instrument to write one bar of it. Elsewhere on the lanes it gets a new track with a synth.
+  **Write as notes** does the same at the start marker.
+
+Chords record like other notes, and **Keep what I just played** knows them too. The settings of the pads are not saved with the song.
+
+## Turn the sound with your knobs
+
+If your keyboard or controller has knobs, they can move whatever is open, without assigning each one.
+
+1. Press **Ctrl+K** and choose **Knobs of a controller follow the open panel…**. Allow MIDI if the browser asks.
+2. Turn each knob a little to the right, one after the other. After the eighth you're done. With fewer knobs, press
+   **That is all**.
+
+Now open an instrument or an effect. Small blue numbers beside the settings show which knob moves which one, and the line at
+the bottom shows the name and value while you turn. With no panel open, or on a track without
+effects, the knobs move the instrument of the selected track.
+
+- The first knobs get the settings that matter most. For the others, choose **Knobs: next settings** in the search, or go to
+  **Preferences**, **Controllers** and give two buttons of your controller this job with **Button for next…** and
+  **Button for previous…**.
+- **A knob takes over at the present value**: turn it until it gets there, so that the sound never jumps. The line at the bottom
+  says where the value and the knob are. If you'd rather hear it move at once, choose **From where it is**. Endless knobs always
+  move at once, and Bloodline finds out by itself which ones are endless.
+- **First on the knobs** puts the [macros of the track](mixing.md) before the other settings.
+- A knob that you assigned by hand to a volume, a pan or a macro keeps that job.
+- Turning is one step to undo. With **Write** on, it is written into the [automation](automation.md) while the song plays,
+  like moving a slider.
+
+The knobs are remembered in this browser, not in the song. A VST3 plugin has its own window for its settings, so the knobs
+reach only the macros that move them.
 
 ## Bend a note or add vibrato
 
@@ -144,10 +245,13 @@ top to bottom, and always before the effects on the sound.
 - **Note length** gives every note the same length.
 - **Pitch** moves all notes and leaves out those beyond **Lowest key** and **Highest key**.
 - **Random** moves some notes by chance. **Chance** says how many.
+- **Rhythm** plays the chords you hold in a rhythm, with one of its own for the bass if you like. See
+  [Writing notes](notes.md).
 - **Which notes** lets only some notes through and can hold them. See [Writing notes](notes.md).
 - **Human touch** strums chords and adds small differences, so that nothing sounds like a machine. See
   [Writing notes](notes.md).
 - **Step pattern** plays the keys you hold in a rhythm or a melody of your own. The next part explains it.
+- **Follow the chords** has every note fit the chords of the song. See [Chords of the song](chords.md).
 
 ## Rhythms and melodies in steps
 

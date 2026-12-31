@@ -103,8 +103,7 @@ async function measureAudioEngine(appBytes, engBytes) {
     runs.push(performance.now() - t0)
   }
   const medianMs = [...runs].sort((a, b) => a - b)[1]
-  // Simulate 10 minutes at rest by fast-forwarding silence blocks? Wait: 600s = 225000 blocks.
-  // With 7.8ms per 3750 blocks, 225000 blocks takes only ~470 ms!
+  // Ten minutes at rest, as fast as they can be made.
   for (let i = 0; i < 375 * 600; i++) eng.render(BLOCK, true)
   let firstNonZero = -1
   let liveTrack = 0

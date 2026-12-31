@@ -1,0 +1,71 @@
+/// Adjustable density and per-part variations in the Ideas panel.
+namespace app
+
+priv fn idea_gain(x: Ideas) -> f64 {
+    let count = [on for on in x.parts if on].len()
+    PART_GAIN * 4.0 / std.num.max(count, 4u64).to_f64()
+}
+
+priv fn set_idea_density(mut x: Ideas, n: u32) {
+    x.density = std.num.clamp(n, 35, 95)
+    x.feel = if x.density == 35 { 0 } else if x.density == 95 { 2 } else { 1 }
+}
+
+// Keep all three original settings exactly at their stops.
+priv fn idea_feel(x: Ideas) -> (u32, u32) {
+    let d = x.density
+    (d, if d < 65 { 25 + (d - 35) * 25 / 30 } else { 50 + d - 65 })
+}
+
+priv fn idea_commands(mut all: Vec<Command>, x: Ideas) {
+    for i in 0..PARTS.len() {
+        let name = std.text.lower(PARTS[i])
+        all.push(Command { name: "Ideas: toggle $name", msg: .Idea { action: .Part { index: i } } })
+        if x.parts[i] {
+            all.push(Command { name: "Ideas: more like this $name", msg: .Idea { action: .Like { index: i } } })
+            all.push(Command { name: "Ideas: surprise me with another $name", msg: .Idea { action: .Vary { index: i } } })
+        }
+    }
+}
+
+priv fn idea_controls(mut v: ui.View<Msg>, x: Ideas) {
+    let at = (x.density - 35).to_f64() / 60.0
+    let held = x.sliding
+    placed(mut v, "feel", FIELD_X, 126.0) { mut v =>
+        v.row("row", ui.Box { h: px(24.0), gap: 4.0 }) { mut v =>
+            for i in 0..3u64 { option(mut v, i, FEELS[i], FEELS[i], x.feel == i.to_u32() && BUSY[i].0 == x.density, 48.0, .Feel { index: i.to_u32() }) }
+            v.stack("slider", ui.Box { w: px(118.0), h: px(24.0) }) { mut v =>
+                block(mut v, 0.0, 9.0, 118.0, 6.0, rgb(TROUGH))
+                block(mut v, 0.0, 9.0, 118.0 * at, 6.0, rgb(FILL))
+                block(mut v, 115.0 * at, 6.0, 3.0, 12.0, rgb(TEXT))
+                let clear = invisible(mut v)
+                v.button_box("press", "Calm to busy", .Fill, .Fill, clear, Msg.Idea { action: .Release })
+                describe_slider(mut v, at, "${x.density}%")
+                for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] {
+                    v.on_key(key, ui.Mods {}, Msg.Idea { action: .Nudge { up } })
+                }
+                v.on_input(|move e| {
+                    let slide = Msg.Idea { action: .Slide { at: (e.x / std.f32.max(1.0, e.rect.w)).to_f64() } }
+                    match e.kind {
+                        .Down { button: .Left, .. } => .Send(move slide)
+                        .Move if held => .Send(move slide)
+                        .Up { .. } | .Cancel if held => .Send(Msg.Idea { action: .Release })
+                        _ => .Pass
+                    }
+                })
+            }
+        }
+    }
+    placed(mut v, "parts", FIELD_X, 156.0) { mut v =>
+        for i in 0..PARTS.len() {
+            v.row_ix(i, ui.Box { h: px(28.0), gap: 4.0 }) { mut v =>
+                option(mut v, 0, PARTS[i], PARTS[i], x.parts[i], 92.0, .Part { index: i })
+                if x.parts[i] {
+                    let name = std.text.lower(PARTS[i])
+                    option(mut v, 1, "More like this $name", "More like this", false, 88.0, .Like { index: i })
+                    option(mut v, 2, "Another $name", "Surprise me", false, 86.0, .Vary { index: i })
+                }
+            }
+        }
+    }
+}

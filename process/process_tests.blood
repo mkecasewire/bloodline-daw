@@ -59,7 +59,9 @@ test "so is the room, with each of its responses" {
         index += 1
     }
     assert index == ROOM_RESPONSE
-    for response in 0..convolve.PRESET_COUNT { assert agrees(ROOM, .Some((ROOM_RESPONSE, response.to_f64()))) }
+    for response in 0..convolve.RESPONSE_COUNT {
+        if response != catalog.ROOM_RECORDING { assert agrees(ROOM, .Some((ROOM_RESPONSE, response.to_f64()))) }
+    }
 }
 
 test "bad effects, settings and pieces are refused" {

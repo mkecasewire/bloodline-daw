@@ -1,0 +1,215 @@
+/// Puts many clips in place, or cuts them in many places, in one undo step. Like every edit of clips, what is moved wins over
+/// what lies there, and its automation goes along.
+namespace session
+
+/// What stays free between clips that are put one after another.
+@derive(Copy, Eq)
+pub enum Gap { None, Beat, Bar }
+
+/// Cuts clips at every one of these beats that lies inside them. Returns the ids of all the pieces, or none if nothing was cut
+/// or the project has no room for so many clips.
+pub fn Session.split_at(mut s: Session, ids: [u32], beats: [f64]) -> Vec<u32> {
+    let cuts = [b for b in beats if within(b, 0.0, MAX_BEATS)]
+    cuts.sort()
+    let before = s.p.clone()
+    let bpm = s.p.bpm.clone()
+    let made: Vec<u32> = []
+    for id in ids {
+        let i = clip_index(s.p, id) ?? continue
+        if !has(made, id) { made.push(id) }
+        for beat in cuts {
+            let c = s.p.clips[i].clone()
+            if beat <= c.start { continue }
+            if beat > c.beat_at(c.dur - MIN_CLIP_S, bpm) { break }
+            if beat < c.beat_at(MIN_CLIP_S, bpm) { continue }
+            if s.p.clips.len() >= MAX_CLIPS { s.p = before; return [] }
+            c.id = new_id(mut s.p)
+            made.push(c.id)
+            keep_tail(mut c, beat, bpm)
+            keep_head(mut s.p.clips[i], beat, bpm)
+            i = s.p.clips.len()
+            s.p.clips.push(move c)
+        }
+    }
+    if s.p.clips.len() > before.clips.len() && finish(mut s, move before) { made } else { [] }
+}
+
+/// The beats to cut at for pieces of `bars` bars, counted from the bar line nearest to `from`, so that an upbeat becomes a
+/// piece of its own.
+pub fn Meter.every(m: Meter, bars: u32, from: f64, to: f64) -> Vec<f64> {
+    let out: Vec<f64> = []
+    let first = std.f64.round(m.bars(from))
+    let n = 0.0f64
+    while bars > 0 && m.beat_of(first + n) <= to && first + n <= MAX_BEATS {
+        out.push(m.beat_of(first + n))
+        n += bars.to_f64()
+    }
+    out
+}
+
+/// The notes that the time signature counts, between two beats.
+pub fn Meter.counts(m: Meter, from: f64, to: f64) -> Vec<f64> { [x.0 for x in m.lines(from, to, |sign| (sign.note(), sign.long()))] }
+
+// Clips in the order of their starts.
+priv fn by_start(p: Project, ids: [u32]) -> Vec<Clip> {
+    let out = picked(p, ids)
+    out.sort_by { a, b => if a.start != b.start { a.start.cmp(b.start) } else { a.id.cmp(b.id) } }
+    out
+}
+
+/// Moves clips together so that each begins where the one before it ends, or a gap later. The first stays. Clips that sound at
+/// the same time, such as the microphones of a drum kit, stay together as one. False if none has another place now.
+pub fn Session.close_up(mut s: Session, ids: [u32], gap: Gap) -> bool {
+    let bpm = s.p.bpm.clone()
+    let moves: Vec<(u32, f64)> = []
+    // The end of what sounds together, as it was and as it is now, and how far that has moved.
+    let was: f64 = 0.0
+    let now: f64 = 0.0
+    let by: f64 = 0.0
+    let moved = false
+    for c in by_start(s.p, ids) {
+        if !moves.is_empty() && c.start >= was - TOUCH {
+            let free = match gap { .None => 0.0, .Beat => s.p.beats_per_bar.change(now).note(), .Bar => s.p.beats_per_bar.at(now) }
+            by = now + free - c.start
+            if by.abs() <= TOUCH { by = 0.0 }
+        }
+        let start = c.start + by
+        if start > MAX_BEATS { return false }
+        moved = moved || by != 0.0
+        moves.push((c.id, start))
+        was = std.f64.max(was, c.end(bpm))
+        now = std.f64.max(now, (Clip { start, ..c.clone() }).end(bpm))
+    }
+    moved && s.set_clip_starts(moves)
+}
+
+/// Lets clips begin at equal distances between the first and the last, which stay. Clips that begin together stay together.
+/// False if fewer than three begin at different beats or if two on one track would overlap.
+pub fn Session.spread_clips(mut s: Session, ids: [u32]) -> bool {
+    let bpm = s.p.bpm.clone()
+    let clips = by_start(s.p, ids)
+    let steps: Vec<u64> = []
+    for i in 0..clips.len() { steps.push(if i == 0 { 0 } else { steps[i - 1] + (if clips[i].start > clips[i - 1].start + TOUCH { 1 } else { 0 }) }) }
+    let last = steps.len()
+    if last == 0 || steps[last - 1] < 2 { return false }
+    let first = clips[0].start
+    let step = (clips[last - 1].start - first) / steps[last - 1].to_f64()
+    let ends: Map<u32, f64> = Map.new()
+    let moves: Vec<(u32, f64)> = []
+    for i in 0..last {
+        let start = if steps[i] == steps[last - 1] { clips[i].start } else { first + step * steps[i].to_f64() }
+        let c = Clip { start, ..clips[i].clone() }
+        if start < (ends.get(c.track) catch { NotFound { .. } => 0.0 }) - TOUCH { return false }
+        ends.insert(c.track, c.end(bpm))
+        moves.push((c.id, start))
+    }
+    s.set_clip_starts(moves)
+}
+
+// Gives clips another place, each the one with its id.
+priv fn put_clips(mut s: Session, move moved: Vec<Clip>) -> bool {
+    let before = s.p.clone()
+    let ids = [c.id for c in moved]
+    let pairs = [(before.clips[clip_index(before, c.id) ?? continue].clone(), c.clone()) for c in moved]
+    s.p.clips.retain { c => !has(ids, c.id) }
+    place(mut s.p, move moved)
+    carry_along(mut s, before, pairs, true)
+    finish(mut s, move before)
+}
+
+/// Lets two clips change places. On one track the pair stays within the time it had if one is too long for the place of the
+/// other: then the later one ends where the pair ended.
+pub fn Session.swap_clips(mut s: Session, a: u32, b: u32) -> bool {
+    let pair = by_start(s.p, [a, b])
+    if pair.len() != 2 { return false }
+    let bpm = s.p.bpm.clone()
+    let (x, y) = (pair[0].clone(), pair[1].clone())
+    let first = Clip { start: x.start, track: x.track, ..y.clone() }
+    let last = Clip { start: y.start, track: y.track, ..x.clone() }
+    if x.track == y.track {
+        let end = last.end(bpm)
+        let covers = s.p.clips.view_of().any({ c => c.track == x.track && c.id != a && c.id != b && c.start < end - TOUCH && c.end(bpm) > y.end(bpm) - TOUCH })
+        if first.end(bpm) > y.start + TOUCH || (end > y.end(bpm) + TOUCH && covers) {
+            // Where the tempo changes, a recording has another length in beats at another place.
+            let from = if x.tempo > 0.0 { y.end(bpm) - (x.end(bpm) - x.start) } else { seconds_to_beats(beats_to_seconds(y.end(bpm), bpm) - x.dur, bpm) }
+            last.start = std.f64.max(from, first.end(bpm))
+        }
+    }
+    if last.start > MAX_BEATS { return false }
+    put_clips(mut s, [first, last])
+}
+
+/// Lets what lies on `tracks` in two stretches of `length` beats change places. False if they overlap or are both empty.
+pub fn Session.swap_ranges(mut s: Session, tracks: [u32], a: f64, b: f64, length: f64) -> bool {
+    if !is_range(a, a + length) || !is_range(b, b + length) || (a - b).abs() < length - TOUCH { return false }
+    let bpm = s.p.bpm.clone()
+    let before = s.p.clone()
+    let old = pieces(s.p, tracks, a, a + length)
+    let count = old.len()
+    old.append_move(pieces(s.p, tracks, b, b + length))
+    if old.is_empty() { return false }
+    // They leave their places first, which cuts them out of longer clips.
+    let whole = [clip_index(s.p, c.id) is .Some(i) && s.p.clips[i].start == c.start && s.p.clips[i].dur == c.dur for c in old]
+    let new = old.clone()
+    for i in 0..new.len() { if !whole[i] { new[i].id = new_id(mut s.p) } }
+    let ids = [c.id for c in new]
+    s.p.clips.retain { c => !has(ids, c.id) }
+    place(mut s.p, new.clone())
+    s.p.clips.retain { c => !has(ids, c.id) }
+    for i in 0..new.len() {
+        let (from, to) = if i < count { (a, b) } else { (b, a) }
+        new[i].start = std.f64.max(to, to + (new[i].start - from))
+        if new[i].end(bpm) > to + length + TOUCH { keep_head(mut new[i], to + length, bpm) }
+    }
+    new.retain { c => c.dur >= MIN_CLIP_S }
+    let pairs = [(old[ids.find_index({ x => x == c.id }) ?? continue].clone(), c.clone()) for c in new]
+    place(mut s.p, move new)
+    carry_along(mut s, before, pairs, true)
+    finish(mut s, move before)
+}
+
+/// Fills a stretch of time on each of `tracks` with repeats of the last clip that begins before it. If that clip reaches into
+/// the stretch, they follow its end. The last one is cut at `to`. Returns the new ids, or none if there is nothing to repeat.
+pub fn Session.fill_range(mut s: Session, tracks: [u32], from: f64, to: f64) -> Vec<u32> {
+    if !is_range(from, to) { return [] }
+    let bpm = s.p.bpm.clone()
+    let before = s.p.clone()
+    let placed: Vec<Clip> = []
+    let pairs: Vec<(Clip, Clip)> = []
+    for track in tracks {
+        let mine = by_start(before, [c.id for c in before.clips if c.track == track && c.start < from - TOUCH])
+        if mine.is_empty() { continue }
+        let source = mine[mine.len() - 1].clone()
+        let at = source.end(bpm)
+        if at < from + TOUCH { at = from }
+        while at < to - TOUCH {
+            let c = Clip { start: at, link: .None, ..source.clone() }
+            // As in `repeat_clips`: a loop that is a hair off a whole number of beats keeps to the beat.
+            let span = c.end(bpm) - at
+            let whole = std.f64.round(span)
+            at += if whole > 0.0 && (whole - span).abs() <= 0.01 + 1.0e-10 { whole } else { span }
+            let end = std.f64.min(at, to)
+            if c.end(bpm) > end + TOUCH { keep_head(mut c, end, bpm) }
+            if c.dur < MIN_CLIP_S { break }
+            if placed.len() == MAX_CLIPS { s.p = before; return [] }
+            c.id = new_id(mut s.p)
+            if s.carries() { pairs.push((source.clone(), c.clone())) }
+            placed.push(move c)
+        }
+    }
+    if placed.is_empty() { return [] }
+    let made = [c.id for c in placed]
+    place(mut s.p, move placed)
+    carry_along(mut s, before, pairs, false)
+    if finish(mut s, move before) { made } else { [] }
+}
+
+/// Moves clips together so that the first begins with the next bar.
+pub fn Session.to_next_bar(mut s: Session, ids: [u32]) -> bool {
+    let clips = by_start(s.p, ids)
+    if clips.is_empty() { return false }
+    let start = clips[0].start
+    let m = s.p.beats_per_bar.clone()
+    let next = m.beat_of(std.f64.floor(m.bars(start) + TOUCH) + 1.0)
+    clips[clips.len() - 1].start + (next - start) <= MAX_BEATS && s.move_clips(ids, next - start, 0)
+}

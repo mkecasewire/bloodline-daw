@@ -65,7 +65,8 @@ Run only what your change can break, once, when the work is finished. This table
   passed. After taking in `main` without conflicts, `blood check` is enough.
 - **Leave Blood's cache on.** It runs again only the tests that a change can reach, except in `app/`, where `-k` picks those you need. Never set `BLOOD_NO_VERDICT_CACHE` or delete the cache.
 - **Tests in a brief** say what to prove. One short test for each is enough, and each measurement is made once unless the brief says
-  how often. If it takes over five minutes in all, leave the rest out and say so in the Result.
+  how often. If it takes over five minutes in all, leave the rest out and say so in the Result. Compiling and
+  `blood check` do not count towards the five minutes: let them finish.
 - **Build** only for a check that needs `dist/`: `node tools/build.mjs engine` or `app` builds one part. Most tests in `web/` need both.
 
 A new version of the saved file needs a song of its own in `tools/old_songs/`, or `old_songs` fails and says how to keep
@@ -86,7 +87,7 @@ The sections below explain the tools. They are for the cases in the table, not a
 
 After a change to a file reader or a wasm export, run `node tools/fuzz.mjs [target] [--seconds n] [--seed n]`. It feeds
 damaged files and hostile numbers to the built code, so run `node tools/build.mjs` first. The targets are `project`,
-`plan`, `app`, `engine`, `flac`, `midi`, `wave`, `ableton` and `sampled`. Name yours: it takes 10 seconds. Without one, all run.
+`plan`, `app`, `engine`, `flac`, `midi`, `wave`, `ableton`, `score` and `sampled`. Name yours: it takes 10 seconds. Without one, all run.
 
 - A failure is a trap, a call of more than two seconds, too much memory, output that is not finite, or a refused load
   that changed the project. It is made smaller and saved in `out/fuzz/`, with the command that repeats it.
@@ -105,7 +106,11 @@ Never put anybody's set, or a part of one, in the repository.
 
 ## Measure performance
 
-Only for work on speed. After building, run `node tools/bench.mjs` on a quiet machine. Audio times are percentages of a 128-frame block.
+Only for work on speed, after building on a quiet computer. For a [short report](docs/speed.md), run
+`node tools/speed.mjs`. Use `--only engine`, `app`, `large`, `browser` or `export` for one part,
+or `--compare ../other/dist` to see only changes above the noise. The browser part uses Chrome or Chromium.
+
+The CI benchmark is `node tools/bench.mjs`. Audio times are percentages of a 128-frame block.
 A worst block over 100% missed its deadline. To compare with another build, run `node tools/bench.mjs --compare other/dist`.
 CI compares with main in five alternating pairs. It reports a median change above both 5% and four times the measured
 noise, with each pair moving at least 3% in the same direction. Noise is the largest median absolute deviation among

@@ -1,0 +1,105 @@
+/// Projects of LMMS made up for these tests become songs.
+namespace app;
+
+priv fn an_lmms_project(head: str, tracks: str, mixer: str) -> str {
+    "<!DOCTYPE lmms-project><lmms-project type=\"song\"><head timesig_numerator=\"4\">$head</head><song><trackcontainer>$tracks</trackcontainer>$mixer</song></lmms-project>"
+}
+
+priv fn lmms_player(name: str, strip: str, instrument: str, clips: str) -> str {
+    "<track type=\"0\" name=\"$name\"><instrumenttrack $strip>$instrument</instrumenttrack>$clips</track>"
+}
+
+priv const LMMS_OSCILLATORS: str = "<instrument name=\"tripleoscillator\"><tripleoscillator vol0=\"50\" wavetype0=\"3\" coarse0=\"-12\" vol1=\"25\" wavetype1=\"2\" coarse1=\"0\" vol2=\"0\"/></instrument>"
+
+priv fn from_lmms(text: str, ids: [u32], mut m: Model) -> bool {
+    if !m.open_lmms("Tune", std.bytes.of_str(text)) { return false }
+    lmms_command(mut m, .Build)
+    m.build_lmms(ids)
+}
+
+priv const ONE_NOTE: str = "<pattern type=\"1\" pos=\"192\" len=\"192\"><note pos=\"48\" len=\"24\" key=\"57\" vol=\"100\"/></pattern>"
+
+test "an LMMS project opens as a song with our instruments" {
+    let m = Model.new(1280.0, 800.0)
+    let kick = "<instrument name=\"kicker\"><kicker startfreq=\"110\" endfreq=\"55\" decay=\"200\"/></instrument>"
+    let tracks = "${lmms_player("Lead", "vol=\"50\" pan=\"20\"", LMMS_OSCILLATORS, ONE_NOTE)}${lmms_player("Boom", "", kick, ONE_NOTE)}${lmms_player("Acid", "", "<instrument name=\"lb302\"><lb302 shape=\"2\"/></instrument>", "")}"
+    assert from_lmms(an_lmms_project("<bpm value=\"98\" id=\"1\"/>", tracks, ""), [], mut m) && m.menu is .None
+    let p = m.song.project()
+    assert p.name == "Tune" && p.bpm.start() == 98.0 && [t.name.clone() for t in p.tracks] == ["Lead", "Boom", "Acid"]
+    assert p.tracks[0].gain == 0.5 && p.tracks[0].pan == 0.2
+    let .Some(lead) = p.tracks[0].instrument else { assert false; return }
+    // A square an octave down, with a quieter saw an octave above it.
+    assert lead.kind == catalog.SYNTH && lead.params[catalog.SYNTH_WAVE_1.to_u64()] == 1.0 && lead.params[catalog.SYNTH_WAVE_2.to_u64()] == 0.0
+    assert lead.params[catalog.SYNTH_DETUNE.to_u64()] == 1200.0 && (lead.params[catalog.SYNTH_MIX.to_u64()] - 1.0 / 3.0).abs() < 0.001
+    let c = p.clips[0]
+    let xs = m.song.clip_notes(c.id) ?? []
+    assert c.start == 4.0 && c.dur == 4.0 && [(n.start, n.length, n.pitch, n.velocity) for n in xs] == [(1.0, 0.5, 57, 1.0)]
+    // Every note of a Kicker plays the pitch it falls to: 55 Hz is key 33.
+    assert m.song.clip_notes(p.clips[1].id) is .Some(ys) && ys[0].pitch == 33
+    assert p.tracks[2].instrument is .Some(d) && d.kind == catalog.ACID && d.params[catalog.ACID_SQUARE.to_u64()] == 1.0
+    assert m.song.imported() is .Some(x) && x.lines.view_of().any({ l => l.text.starts_with("Lead: TripleOscillator is now our Synth") })
+}
+
+test "channels of the LMMS mixer become groups, or the track that has one for itself" {
+    let m = Model.new(1280.0, 800.0)
+    let mixer = "<fxmixer><fxchannel num=\"0\" volume=\"0.5\"/><fxchannel num=\"1\" name=\"Drums\" volume=\"0.8\"><send channel=\"3\" amount=\"0.5\"/></fxchannel><fxchannel num=\"2\" name=\"Lead\" volume=\"0.5\" muted=\"1\"><send channel=\"0\" amount=\"1\"/></fxchannel><fxchannel num=\"3\" name=\"Bus\" volume=\"1\"/></fxmixer>"
+    let tracks = "${lmms_player("Kick", "fxch=\"1\"", "", "")}${lmms_player("Solo", "fxch=\"2\"", "", "")}${lmms_player("Hat", "fxch=\"1\"", "", "")}${lmms_player("Dry", "", "", "")}"
+    assert from_lmms(an_lmms_project("", tracks, mixer), [], mut m)
+    let t = m.song.project().tracks
+    assert [x.name.clone() for x in t] == ["Bus", "Drums", "Kick", "Hat", "Solo", "Dry"]
+    assert t[1].group == t[0].id && t[2].group == t[1].id && t[3].group == t[1].id && t[4].group == 0
+    assert t[1].kind == session.GROUP && t[1].gain == 0.4 && t[4].gain == 0.5 && t[4].mute && m.song.project().master_gain == 0.5
+}
+
+test "automation of an LMMS project moves our tempo and levels, with jumps" {
+    let m = Model.new(1280.0, 800.0)
+    let moves = "<track type=\"5\"><automationpattern pos=\"192\" len=\"192\" prog=\"0\"><time pos=\"0\" value=\"50\"/><object id=\"2\"/></automationpattern><automationpattern pos=\"192\" len=\"192\" prog=\"1\"><time pos=\"0\" value=\"100\"/><time pos=\"96\" value=\"140\"/><object id=\"1\"/></automationpattern></track>"
+    let tracks = "${lmms_player("Lead", "", "<vol value=\"100\" id=\"2\"/>", ONE_NOTE)}$moves"
+    assert from_lmms(an_lmms_project("<bpm value=\"120\" id=\"1\"/>", tracks, ""), [], mut m)
+    let p = m.song.project()
+    assert p.tracks[0].lanes[0].target == 0
+    assert [(x.beat, x.value) for x in p.tracks[0].lanes[0].points] == [(0.0, 1.0), (4.0, 1.0), (4.0, 0.5)]
+    assert [(x.beat, x.bpm, x.ramp) for x in p.bpm.points()] == [(0.0, 120.0, false), (4.0, 100.0, false), (6.0, 140.0, true)]
+}
+
+test "recordings of an LMMS project are asked for once, and go on tracks and into the Sampler" {
+    let m = Model.new(1280.0, 800.0)
+    let sample = sample(mut m, "kick", 1.0)
+    let player = "<instrument name=\"audiofileprocessor\"><audiofileprocessor src=\"factorysample:drums/kick.ogg\" amp=\"60\" reversed=\"1\" sframe=\"0.25\" eframe=\"0.5\"/></instrument>"
+    let beat = "<pattern type=\"0\" steps=\"16\"><note pos=\"0\" len=\"-192\" key=\"57\"/></pattern>"
+    let loops = "<track type=\"2\" name=\"Loops\"><sampletrack vol=\"100\"/><sampletco src=\"drums/kick.ogg\" pos=\"0\" len=\"48\"/><sampletco src=\"gone.wav\" pos=\"96\" len=\"48\"/><sampletco src=\"drums/kick.ogg\" pos=\"192\" len=\"48\" off=\"-24\"/></track>"
+    let text = an_lmms_project("<bpm value=\"120\"/>", "${lmms_player("Kick", "", player, beat)}$loops", "")
+    assert m.open_lmms("Tune", std.bytes.of_str(text)) && m.lmms_needs() == "[\"drums/kick.ogg\",\"gone.wav\"]"
+    assert !m.lmms_found([1]) && m.lmms_found([1, 0]) && !m.build_lmms([sample, 0])
+    lmms_command(mut m, .Build)
+    assert !m.build_lmms([999, 0])
+    lmms_command(mut m, .Build)
+    assert m.build_lmms([sample, 0])
+    let p = m.song.project()
+    let .Some(d) = p.tracks[0].instrument else { assert false; return }
+    let set = [d.params[i.to_u64()] for i in [catalog.SAMPLER_ROOT, catalog.SAMPLER_START, catalog.SAMPLER_END, catalog.SAMPLER_LEVEL, catalog.SAMPLER_ONE_SHOT, catalog.SAMPLER_REVERSE]]
+    assert d.kind == catalog.SAMPLER && d.samples[0] == sample && set == [69.0, 0.25, 0.5, 0.6, 1.0, 1.0]
+    let clips = [(c.start, c.offset, c.dur) for c in p.clips if c.track == p.tracks[1].id]
+    assert clips == [(0.0, 0.0, 0.5), (4.0, 0.25, 0.5)]
+    assert m.song.imported() is .Some(x) && x.lines[0].text == "The recording gone.wav, which was missing."
+}
+
+test "beats that sound together keep all their notes on the track they share" {
+    let m = Model.new(1280.0, 800.0)
+    let kit = "<trackcontainer>${lmms_player("Kick", "", "", "<pattern type=\"0\" steps=\"16\"><note pos=\"0\" len=\"-192\" key=\"57\"/></pattern><pattern type=\"0\" steps=\"16\"><note pos=\"96\" len=\"-192\" key=\"57\"/></pattern>")}</trackcontainer>"
+    let tracks = "<track type=\"1\" name=\"One\"><bbtrack>$kit</bbtrack><bbtco pos=\"0\" len=\"384\"/></track><track type=\"1\" name=\"Two\"><bbtrack/><bbtco pos=\"192\" len=\"384\"/></track>"
+    assert from_lmms(an_lmms_project("", tracks, ""), [], mut m)
+    let c = m.song.project().clips
+    assert c.len() == 1 && c[0].start == 0.0 && c[0].dur == 12.0
+    assert [n.start for n in m.song.clip_notes(c[0].id) ?? []] == [0.0, 4.0, 6.0, 10.0]
+}
+
+test "a damaged LMMS project says why, and leaves the open song alone" {
+    let m = Model.new(1280.0, 800.0)
+    let t = m.song.add_track("Mine")
+    assert t.is_some() && !m.open_lmms("Tune.mmp", std.bytes.of_str("<lmms-project><song>"))
+    assert m.notice.starts_with("Cannot import Tune.mmp. ") && !(m.menu is .Lmms) && m.song.project().tracks.len() == 1
+    assert m.open_lmms("Tune", std.bytes.of_str(an_lmms_project("", "", "")))
+    let _ = on(mut m, .Escape, ui.Cmds.new())
+    assert m.lmms.is_none() && m.menu is .None && m.song.project().tracks.len() == 1
+}

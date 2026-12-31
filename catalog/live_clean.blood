@@ -1,0 +1,79 @@
+/// Settings of the noise remover, the names of its choices and sounds to start from.
+namespace catalog
+
+/// Whether it follows the noise by itself. Off, it takes away the noise that it was taught.
+pub const CLEAN_FOLLOW: u32 = 0
+/// How far down the noise goes.
+pub const CLEAN_AMOUNT: u32 = 1
+/// How much louder than the noise a sound must not be to be taken for noise: less with more care.
+pub const CLEAN_CARE: u32 = 2
+/// The noise is never made quieter than this, so that no hole is heard behind the voice.
+pub const CLEAN_FLOOR: u32 = 3
+/// Takes away the hum of the mains, a place in `CLEAN_HUMS`.
+pub const CLEAN_HUM: u32 = 4
+/// How many overtones of the hum go too.
+pub const CLEAN_OVERTONES: u32 = 5
+/// No delay at all, for hearing yourself, but less exact.
+pub const CLEAN_QUICK: u32 = 6
+/// How much of the sound is cleaned. Zero passes the sound unchanged.
+pub const CLEAN_MIX: u32 = 7
+/// The first of the levels of the taught noise, from low to high.
+pub const CLEAN_NOISE: u32 = 8
+/// How many of them there are.
+pub const CLEAN_BANDS: u32 = 15
+/// Number of parameters.
+pub const CLEAN_PARAMS: u32 = CLEAN_NOISE + CLEAN_BANDS
+
+/// A level that says there is no noise.
+pub const CLEAN_NONE: f64 = -120.0
+
+/// The kinds of hum by number.
+pub const CLEAN_HUMS: [str; 3] = ["Off", "50 Hz", "60 Hz"]
+
+priv const CLEAN_NAMES: [str; 15] = [
+    "25 Hz", "40 Hz", "63 Hz", "100 Hz", "160 Hz", "250 Hz", "400 Hz", "630 Hz", "1 kHz", "1.6 kHz", "2.5 kHz", "4 kHz", "6.3 kHz", "10 kHz", "16 kHz",
+]
+
+/// The middle of a band of the taught noise in Hz. Its level is that of the third of an octave around it.
+pub fn clean_band_hz(band: u32) -> f64 { 20.0 * std.f64.pow(10.0, (2 * band + 1).to_f64() / 10.0) }
+
+/// Whether the effect learned this setting from the sound. Choosing a sound to start from leaves it alone.
+pub fn is_learned(kind: u32, index: u32) -> bool { kind == LIVE_CLEAN && (index == CLEAN_FOLLOW || index >= CLEAN_NOISE) }
+
+
+priv fn live_clean_param(index: u32) -> Option<Param> {
+    match index {
+        CLEAN_FOLLOW => .Some(choice("Follow", 1.0, 1.0))
+        CLEAN_AMOUNT => .Some(knob("Amount", "dB", 0.0, 40.0, 18.0))
+        CLEAN_CARE => .Some(knob("Care", "%", 0.0, 100.0, 60.0))
+        CLEAN_FLOOR => .Some(knob("Floor", "dB", -100.0, -30.0, -80.0))
+        CLEAN_HUM => .Some(choice("Hum", 2.0, 0.0))
+        CLEAN_OVERTONES => .Some(choice("Tones", 15.0, 7.0))
+        CLEAN_QUICK => .Some(choice("Quick", 1.0, 0.0))
+        CLEAN_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 100.0))
+        _ => if index < CLEAN_PARAMS { .Some(knob(CLEAN_NAMES[(index - CLEAN_NOISE).to_u64()], "dB", CLEAN_NONE, 0.0, CLEAN_NONE)) } else { .None }
+    }
+}
+
+/// A name and a value for every parameter before the taught noise.
+pub struct CleanSound {
+    pub name: str
+    pub values: [f64; 8]
+}
+
+/// Six starting points, called after what is to be cleaned.
+pub const CLEAN_SOUNDS: [CleanSound; 6] = [
+    //                                            follow, amount, care, floor, hum, overtones, quick, mix
+    CleanSound { name: "Voice at home", values: [1.0, 18.0, 60.0, -80.0, 0.0, 7.0, 0.0, 100.0] }
+    CleanSound { name: "Hearing yourself", values: [1.0, 12.0, 70.0, -75.0, 0.0, 7.0, 1.0, 100.0] }
+    CleanSound { name: "Loud fan", values: [1.0, 26.0, 40.0, -75.0, 0.0, 7.0, 0.0, 100.0] }
+    CleanSound { name: "Tape hiss", values: [1.0, 10.0, 85.0, -80.0, 0.0, 7.0, 0.0, 100.0] }
+    CleanSound { name: "Guitar hum, 50 Hz", values: [1.0, 10.0, 85.0, -80.0, 1.0, 15.0, 0.0, 100.0] }
+    CleanSound { name: "Guitar hum, 60 Hz", values: [1.0, 10.0, 85.0, -80.0, 2.0, 15.0, 0.0, 100.0] }
+]
+
+priv fn clean_sound(index: u64) -> Preset {
+    let values = [p.default for p in params(LIVE_CLEAN)]
+    for i in 0..CLEAN_SOUNDS[index].values.len() { values[i] = CLEAN_SOUNDS[index].values[i] }
+    Preset { name: CLEAN_SOUNDS[index].name.clone(), values }
+}
