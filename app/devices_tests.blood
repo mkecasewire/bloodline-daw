@@ -346,6 +346,24 @@ test "a vocoder asks for the track with the voice, and has sounds and named chor
     assert r.m.song.device(id) is .Some(d) && d.params[catalog.VOC_BUILT_IN.to_u64()] == 1.0 && d.params[catalog.VOC_CHORD.to_u64()] == 2.0
 }
 
+test "make room asks for the track that needs it, and shows how far it turns down" {
+    let r = effects_rig()
+    let b = r.m.song.project().tracks[1].id
+    add_named(mut r, "Make room")
+    let id = edited(r)
+    let bytes = Vec.filled(65536, 0u8)
+    let n = r.s.copy_text(mut bytes).to_u64()
+    assert std.text.from_utf8_slice(bytes[..n])?.contains("Choose the track that needs room")
+    press_on(mut r, "Sidechain track", 0)
+    press_on(mut r, "B", r.controls("B").len() - 1)
+    assert r.m.song.device(id) is .Some(d) && d.kind == 40 && d.key == b
+    let left = r.s.copy_text(mut bytes).to_u64()
+    assert !std.text.from_utf8_slice(bytes[..left])?.contains("Choose the track")
+    press_on(mut r, "Effect sound", 0)
+    press_on(mut r, "Only the consonants", 0)
+    assert r.m.song.device(id) is .Some(d) && d.params[catalog.MAKE_FROM] == 2000.0 && catalog.turns_down(d.kind)
+}
+
 test "a scale goes in front, and one of one's own begins with the notes of the scale before it" {
     let r = effects_rig()
     add_named(mut r, "Delay")

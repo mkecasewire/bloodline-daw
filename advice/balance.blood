@@ -1,0 +1,429 @@
+/// A first balance: listens to each track, guesses what it is and proposes volumes, pans and low cuts. It is a place to start from.
+namespace advice
+
+/// What a track plays.
+@derive(Copy, Eq, Show)
+pub enum Part { Kick, Snare, Drums, Bass, Voice, Keys, Guitar, Pad, Other }
+
+/// All parts, in the order in which a person goes through them.
+pub const PARTS: [Part; 9] = [.Kick, .Snare, .Drums, .Bass, .Voice, .Keys, .Guitar, .Pad, .Other]
+
+/// The word for a part.
+pub fn Part.name(p: Part) -> str {
+    match p {
+        .Kick => "Kick"
+        .Snare => "Snare"
+        .Drums => "Drums"
+        .Bass => "Bass"
+        .Voice => "Voice"
+        .Keys => "Keys"
+        .Guitar => "Guitar"
+        .Pad => "Pad"
+        .Other => "Other"
+    }
+}
+
+/// How loud a track of this part should be on its own while it plays, in LUFS. Together they leave room on Main.
+pub fn Part.goal(p: Part) -> f64 {
+    match p {
+        .Voice => -24.0
+        .Drums => -26.0
+        .Bass => -27.0
+        .Kick => -28.0
+        .Snare => -29.0
+        .Keys | .Guitar => -30.0
+        .Other => -31.0
+        .Pad => -33.0
+    }
+}
+
+// How far to a side one of a pair goes, or 0 for what belongs in the middle.
+priv fn Part.side(p: Part) -> f64 {
+    match p { .Guitar => 0.5, .Keys => 0.3, .Other => 0.4, _ => 0.0 }
+}
+
+// Below this many Hz the part has nothing that the mix needs.
+priv fn Part.cut(p: Part) -> Option<f64> {
+    match p { .Voice | .Guitar => .Some(80.0), .Snare | .Pad => .Some(100.0), _ => .None }
+}
+
+/// What was heard of a track after its fader, or of the whole mix for id 0.
+@derive(std.Json)
+pub struct Heard {
+    pub id: u32
+    /// Loudness while it plays, in LUFS; -120 for silence.
+    pub lufs: f64
+    /// Shares of the power: under 80 Hz, under 120, 120 to 500, 500 to 2000, and above.
+    pub under: f64
+    pub lows: f64
+    pub warmth: f64
+    pub middle: f64
+    pub highs: f64
+    /// How far the loudest hundredth of a second stands above the average around it, in dB. Hits are high, held notes low.
+    pub punch: f64
+    /// The share of the time it sounds in which there is a clear tone.
+    pub tone: f64
+    /// The share of the power that differs between left and right.
+    pub width: f64
+    /// The loudness in LUFS and the peak in dBFS of each stretch of the song, all of one length. Every track has as many.
+    pub loud: Vec<f64>
+    pub peaks: Vec<f64>
+}
+
+/// Most stretches kept for a track. A longer song has longer ones.
+pub const MOST_STRETCHES: u64 = 1024
+
+priv const SILENT: f64 = -70.0
+priv const FLOOR: f64 = -120.0
+/// The peak that a first balance leaves on Main, in dBFS.
+pub const ROOM_DB: f64 = -6.0
+
+priv fn power(db: f64) -> f64 { std.f64.pow(10.0, db / 10.0) }
+priv fn tenth(x: f64) -> f64 { std.f64.round(x * 10.0) / 10.0 }
+
+// The power, the peak and the windows of a stretch so far.
+@derive(Copy)
+priv struct Stretch { sum: f64 = 0.0, peak: f64 = 0.0, n: u64 = 0 }
+
+/// Listens to one track from the beginning of the song.
+pub struct Ear {
+    priv id: u32
+    priv meter: meter.Meter
+    priv step: u64
+    priv left: Vec<f32> = []
+    priv right: Vec<f32> = []
+    priv steps: u64 = 0
+    // The loudest and all of the last forty steps, for `punch`.
+    priv most: f64 = 0.0
+    priv sum: f64 = 0.0
+    priv top: f64 = 0.0
+    priv bands: [f64; 5] = [0.0; 5]
+    priv struck: f64 = 0.0
+    priv weight: f64 = 0.0
+    priv sounding: f64 = 0.0
+    priv tones: f64 = 0.0
+    priv whole: f64 = 0.0
+    priv apart: f64 = 0.0
+    // Power and peak of the finished stretches, how many windows each has, and the one that is open.
+    priv loud: Vec<f64> = []
+    priv peaks: Vec<f64> = []
+    priv span: u64 = 1
+    priv open: Stretch = Stretch {}
+}
+
+/// `.None` for a rate that cannot be measured.
+pub fn Ear.new(rate: f32, id: u32) -> Option<Ear> {
+    let .Some(m) = move meter.Meter.new(rate) else { return .None }
+    .Some(Ear { id, meter: move m, step: std.f64.round(rate.to_f64() / 100.0).to_u64() })
+}
+
+/// Takes the next block. A bad one is refused whole.
+pub fn Ear.feed(mut e: Ear, left: [f32], right: [f32]) -> bool {
+    if left.len() != right.len() || left.any({ x => !x.is_finite() }) || right.any({ x => !x.is_finite() }) { return false }
+    for i in 0..left.len() {
+        e.left.push(left[i])
+        e.right.push(right[i])
+        if e.left.len() == e.step { e.hear() }
+    }
+    true
+}
+
+// A hundredth of a second.
+priv fn Ear.hear(mut e: Ear) {
+    let _ = e.meter.feed(e.left, e.right)
+    let sum: f64 = 0.0
+    let side: f64 = 0.0
+    for i in 0..e.left.len() {
+        let l = e.left[i].to_f64()
+        let r = e.right[i].to_f64()
+        sum += 0.5 * (l * l + r * r)
+        side += 0.25 * (l - r) * (l - r)
+        e.top = std.f64.max(e.top, std.f64.max(l.abs(), r.abs()))
+    }
+    e.whole += sum
+    e.apart += side
+    e.sum += sum
+    e.most = std.f64.max(e.most, sum)
+    e.left.clear()
+    e.right.clear()
+    e.steps += 1
+    if e.steps % 10 == 0 && sum > 0.0 { e.divide() }
+    if e.steps % 40 == 0 { e.window(40) }
+}
+
+// Adds the spectrum to the five shares.
+priv fn Ear.divide(mut e: Ear) {
+    let now = e.meter.read()
+    for i in 0..meter.SPECTRUM_BANDS {
+        let hz = meter.spectrum_band_hz(i)
+        let p = power(now.spectrum[i].to_f64())
+        if hz < 75.0 { e.bands[0] += p }
+        let k: u64 = if hz < 120.0 { 1 } else if hz < 490.0 { 2 } else if hz < 1950.0 { 3 } else { 4 }
+        e.bands[k] += p
+    }
+}
+
+// 0.4 seconds, as long as one measurement of loudness.
+priv fn Ear.window(mut e: Ear, steps: u64) {
+    let loud = e.meter.read().momentary_lufs.to_f64()
+    if e.sum > 0.0 && loud > SILENT {
+        let p = power(loud)
+        e.struck += p * 10.0 * std.f64.log10(e.most * steps.to_f64() / e.sum)
+        e.weight += p
+        e.sounding += 1.0
+        if e.meter.strongest_tone().is_some() { e.tones += 1.0 }
+    }
+    e.open = Stretch { sum: e.open.sum + power(loud), peak: std.f64.max(e.open.peak, e.top), n: e.open.n + 1 }
+    if e.open.n == e.span { e.close_stretch() }
+    e.top = 0.0
+    e.sum = 0.0
+    e.most = 0.0
+}
+
+priv fn Ear.close_stretch(mut e: Ear) {
+    e.loud.push(e.open.sum / e.open.n.to_f64())
+    e.peaks.push(e.open.peak)
+    e.open = Stretch {}
+    if e.loud.len() < MOST_STRETCHES { return }
+    e.loud = [0.5 * (e.loud[2 * i] + e.loud[2 * i + 1]) for i in 0..MOST_STRETCHES / 2]
+    e.peaks = [std.f64.max(e.peaks[2 * i], e.peaks[2 * i + 1]) for i in 0..MOST_STRETCHES / 2]
+    e.span *= 2
+}
+
+/// Ends listening.
+pub fn Ear.finish(move e: Ear) -> Heard {
+    if e.steps % 40 > 0 { e.window(e.steps % 40) }
+    if e.open.n > 0 { e.close_stretch() }
+    let all = std.f64.max(1.0e-30, e.bands[1] + e.bands[2] + e.bands[3] + e.bands[4])
+    Heard {
+        id: e.id, lufs: gated(e.loud)
+        under: e.bands[0] / all, lows: e.bands[1] / all, warmth: e.bands[2] / all, middle: e.bands[3] / all, highs: e.bands[4] / all
+        punch: if e.weight > 0.0 { e.struck / e.weight } else { 0.0 }
+        tone: if e.sounding > 0.0 { e.tones / e.sounding } else { 0.0 }
+        width: if e.whole > 0.0 { e.apart / e.whole } else { 0.0 }
+        loud: [tenth(std.f64.max(FLOOR, 10.0 * std.f64.log10(std.f64.max(1.0e-12, x)))) for x in e.loud]
+        peaks: [tenth(20.0 * std.f64.log10(std.f64.max(1.0e-6, x))) for x in e.peaks]
+    }
+}
+
+// Loudness of a row of powers without its pauses, by the two gates of BS.1770.
+priv fn gated(xs: [f64]) -> f64 {
+    let least = power(SILENT)
+    for round in 0..2 {
+        let sum: f64 = 0.0
+        let n: f64 = 0.0
+        for x in xs { if x > least { sum += x; n += 1.0 } }
+        if n == 0.0 { return FLOOR }
+        if round == 1 { return 10.0 * std.f64.log10(sum / n) }
+        least = std.f64.max(least, 0.1 * sum / n)
+    }
+    FLOOR
+}
+
+priv fn level(x: f64) -> bool { x >= FLOOR && x <= 100.0 }
+
+/// Whether a row from outside can be used: numbers in range, and as many stretches as `count`.
+pub fn Heard.fits(h: Heard, count: u64) -> bool {
+    let shares = [h.under, h.lows, h.warmth, h.middle, h.highs, h.tone, h.width]
+    h.loud.len() == count && h.peaks.len() == count && count <= MOST_STRETCHES && level(h.lufs) && h.punch >= 0.0 && h.punch <= 100.0
+        && shares.all({ x => x >= 0.0 && x <= 1.001 }) && h.loud.all({ x => level(x) }) && h.peaks.all({ x => level(x) })
+}
+
+/// Whether there was nothing to hear.
+pub fn Heard.silent(h: Heard) -> bool { h.lufs <= SILENT }
+
+/// Guesses the part: from the name, or else from the instrument, or else from the sound.
+pub fn guess(h: Heard, name: str, instrument: Option<Part>) -> Part { from_name(name) ?? instrument ?? from_sound(h) }
+
+// Longer names first where one is inside another: a bass drum is no bass, and a bass guitar no guitar.
+priv const NAMES: [(str, Part); 73] = [
+    ("bass drum", .Kick), ("bassdrum", .Kick), ("kick", .Kick), ("kik", .Kick), ("bd", .Kick), ("bombo", .Kick)
+    ("snare", .Snare), ("snr", .Snare), ("sd", .Snare), ("clap", .Snare), ("claps", .Snare), ("rim", .Snare), ("rimshot", .Snare), ("caja", .Snare)
+    ("bass", .Bass), ("basses", .Bass), ("sub", .Bass), ("808", .Bass), ("bajo", .Bass), ("basslinie", .Bass), ("bassline", .Bass)
+    ("vocal", .Voice), ("vocals", .Voice), ("vox", .Voice), ("voc", .Voice), ("voice", .Voice), ("voices", .Voice), ("vocoder", .Voice), ("choir", .Voice), ("rap", .Voice)
+    ("singer", .Voice), ("gesang", .Voice), ("stimme", .Voice), ("voz", .Voice), ("voces", .Voice), ("adlib", .Voice), ("adlibs", .Voice)
+    ("drum", .Drums), ("drums", .Drums), ("beat", .Drums), ("break", .Drums), ("hat", .Drums), ("hats", .Drums), ("hihat", .Drums), ("hh", .Drums), ("tom", .Drums), ("toms", .Drums)
+    ("perc", .Drums), ("percussion", .Drums), ("cymbal", .Drums), ("ride", .Drums), ("crash", .Drums), ("shaker", .Drums), ("overheads", .Drums), ("schlagzeug", .Drums)
+    ("pad", .Pad), ("pads", .Pad), ("strings", .Pad), ("atmo", .Pad), ("drone", .Pad), ("streicher", .Pad)
+    ("piano", .Keys), ("keys", .Keys), ("rhodes", .Keys), ("organ", .Keys), ("wurli", .Keys), ("klavier", .Keys), ("chords", .Keys)
+    ("guitar", .Guitar), ("guitars", .Guitar), ("gtr", .Guitar), ("gitarre", .Guitar), ("guitarra", .Guitar)
+]
+
+// Compares whole words, so that "Padua" is no pad. Digits end a word: "Kick2" is a kick, while "808" stays one.
+priv fn from_name(name: str) -> Option<Part> {
+    let low = std.text.lower(name)
+    let words: Vec<str> = []
+    let word: Vec<u8> = []
+    for i in 0..=low.len() {
+        let c: u8 = if i < low.len() { low.byte(i) } else { 32 }
+        let letter = c >= 97 && c <= 122 || c > 127
+        let digit = c >= 48 && c <= 57
+        let was_digit = !word.is_empty() && word[word.len() - 1] >= 48 && word[word.len() - 1] <= 57
+        if !word.is_empty() && (!letter && !digit || digit != was_digit) { words.push(std.text.from_utf8_lossy(word)); word.clear() }
+        if letter || digit { word.push(c) }
+    }
+    let plain = std.text.join(words, " ")
+    for (word, part) in NAMES { if " $plain ".contains(" $word ") { return .Some(part) } }
+    .None
+}
+
+// Only what the sound says clearly. A voice, a guitar and keys are too much alike to be told apart by these few numbers.
+priv fn from_sound(h: Heard) -> Part {
+    let hits = h.punch >= 5.0
+    // Most of the power of a kit is its bass drum, but a bass drum has next to nothing up high.
+    if h.lows >= 0.6 { return if !hits { .Bass } else if h.highs >= 0.015 { .Drums } else { .Kick } }
+    // A drum can have a tone, but it is over at once.
+    if hits && h.tone < 0.6 || h.punch >= 8.0 && h.highs >= 0.1 {
+        // A kit has something at both ends. Hats alone are drums too.
+        return if h.lows >= 0.1 || h.highs >= 0.75 { .Drums } else { .Snare }
+    }
+    if h.lows + h.warmth >= 0.95 && h.lows >= 0.2 && !hits { return .Bass }
+    if h.punch < 2.0 && h.width >= 0.03 { return .Pad }
+    .Other
+}
+
+/// A track as it stands, and what may change.
+@derive(Copy)
+pub struct Stand {
+    /// Its place in the list of what was heard.
+    pub at: u64
+    pub part: Part
+    pub gain: f64
+    pub pan: f64
+    /// What the groups that it goes through add, in dB.
+    pub above: f64 = 0.0
+    pub volume_free: bool = true
+    pub pan_free: bool = true
+    pub cut_free: bool = true
+}
+
+/// What becomes of a track. The same numbers as before mean that it stays as it is.
+@derive(Copy, Show)
+pub struct Move {
+    pub gain: f64
+    pub pan: f64
+    pub low_cut: Option<f64> = .None
+    /// The fader ends before the goal.
+    pub short: bool = false
+}
+
+/// The whole proposal, with the loudness of the mix before and after it in LUFS as far as it can be foretold.
+pub struct Balance {
+    pub moves: Vec<Move>
+    /// The change of the volume of Main, in dB.
+    pub main: f64 = 0.0
+    pub before: f64 = -120.0
+    pub after: f64 = -120.0
+}
+
+/// The highest volume that is proposed, about +6 dB.
+pub const MOST_GAIN: f64 = 2.0
+priv const LEAST_CUT: f64 = 20.0
+
+/// Proposes a balance. `mix` is what was heard on Main, and `amount` from 0 to 1 says how far to go.
+pub fn balance(mix: Heard, heard: [Heard], stands: [Stand], amount: f64, main_free: bool) -> Balance {
+    let part = std.f64.clamp(amount, 0.0, 1.0)
+    let goals = [s.part.goal() - crowd(heard, stands, s) for s in stands]
+    // What stays as it is sets the level for the others.
+    let off: f64 = 0.0
+    let still: f64 = 0.0
+    for i in 0..stands.len() {
+        let s = stands[i]
+        if s.volume_free || heard[s.at].silent() { continue }
+        off += heard[s.at].lufs + s.above - goals[i]
+        still += 1.0
+    }
+    if still > 0.0 { off = std.f64.clamp(off / still, -12.0, 12.0) }
+    let sides = pans(heard, stands)
+    let out = Balance { moves: [] }
+    let changes: Vec<f64> = []
+    for i in 0..stands.len() {
+        let s = stands[i]
+        let h: view Heard = heard[s.at]
+        let x = Move { gain: s.gain, pan: s.pan }
+        let change: f64 = 0.0
+        if !h.silent() {
+            if s.volume_free && s.gain > 0.0 {
+                let wanted = goals[i] + off - h.lufs - s.above
+                let most = std.f64.max(0.0, 20.0 * std.f64.log10(MOST_GAIN / s.gain))
+                x.short = wanted > most + 0.1
+                change = std.f64.min(wanted, most) * part
+                x.gain = s.gain * std.f64.pow(10.0, change / 20.0)
+            }
+            if s.pan_free { x.pan = s.pan + (sides[i] - s.pan) * part }
+            if s.cut_free && part > 0.0 && s.part.cut() is .Some(hz) && h.under > 0.0001 && h.under < 0.25 {
+                x.low_cut = .Some(LEAST_CUT * std.f64.pow(hz / LEAST_CUT, part))
+            }
+        }
+        changes.push(change)
+        out.moves.push(x)
+    }
+    foretell(mut out, mix, heard, stands, changes, part, main_free)
+    out
+}
+
+// Tracks of one part that play at the same time share its loudness. In dB.
+priv fn crowd(heard: [Heard], stands: [Stand], s: Stand) -> f64 {
+    let mine: view Heard = heard[s.at]
+    let on: f64 = 0.0
+    let all: f64 = 0.0
+    for k in 0..mine.loud.len() {
+        if mine.loud[k] < mine.lufs - 15.0 || mine.loud[k] <= SILENT { continue }
+        on += 1.0
+        for t in stands {
+            if t.part != s.part { continue }
+            let other: view Heard = heard[t.at]
+            if other.loud[k] > SILENT && other.loud[k] >= other.lufs - 15.0 { all += 1.0 }
+        }
+    }
+    if on == 0.0 { 0.0 } else { 10.0 * std.f64.log10(std.f64.max(1.0, all / on)) }
+}
+
+// Pairs of one-sided parts go left and right. One that is left over stays in the middle.
+priv fn pans(heard: [Heard], stands: [Stand]) -> Vec<f64> {
+    let out = [s.pan for s in stands]
+    let picked: Vec<u64> = []
+    for part in [Part.Guitar, .Keys, .Other] {
+        for i in 0..stands.len() {
+            let s = stands[i]
+            let h: view Heard = heard[s.at]
+            // What somebody has placed, and what fills both sides, stays.
+            if s.part == part && s.pan_free && s.pan.abs() < 0.02 && h.width < 0.05 && !h.silent() { picked.push(i) }
+        }
+    }
+    for k in 0..picked.len() / 2 {
+        let (a, b) = (picked[2 * k], picked[2 * k + 1])
+        let far = std.f64.min(stands[a].part.side(), stands[b].part.side())
+        // The next pair swaps sides, so that not all of one part comes from the same.
+        out[a] = if k % 2 == 0 { -far } else { far }
+        out[b] = -out[a]
+    }
+    out
+}
+
+// Works out the mix from the parts: how much more or less of it there is in each stretch. Returns, effects on Main and tracks
+// that were not heard alone count as if they went along.
+priv fn foretell(mut out: Balance, mix: Heard, heard: [Heard], stands: [Stand], changes: [f64], part: f64, main_free: bool) {
+    let was: Vec<f64> = []
+    let now: Vec<f64> = []
+    let top = FLOOR
+    for k in 0..mix.loud.len() {
+        let (a, b, high_a, high_b) = (0.0f64, 0.0f64, 0.0f64, 0.0f64)
+        for i in 0..stands.len() {
+            let h: view Heard = heard[stands[i].at]
+            let p = power(h.loud[k] + stands[i].above)
+            let q = std.f64.pow(10.0, (h.peaks[k] + stands[i].above) / 20.0)
+            a += p
+            b += p * power(changes[i])
+            high_a += q
+            high_b += q * std.f64.pow(10.0, changes[i] / 20.0)
+        }
+        let p = power(mix.loud[k])
+        was.push(p)
+        now.push(if a > 0.0 { p * b / a } else { p })
+        if high_a > 0.0 { top = std.f64.max(top, mix.peaks[k] + 20.0 * std.f64.log10(high_b / high_a)) } else { top = std.f64.max(top, mix.peaks[k]) }
+    }
+    if main_free && top > ROOM_DB { out.main = (ROOM_DB - top) * part }
+    out.before = gated(was)
+    out.after = std.f64.max(FLOOR, gated(now) + out.main)
+}

@@ -85,6 +85,11 @@ const songs = [
   { name: 'Glue that follows another track', project: { next_id: 100 }, tracks: [{ clips: [{ start: 0.5 }] }, {
     effects: [{ id: 50, kind: 39, on: true, key: 100, key_before: true, params: [-30, 2, 1, 1, 0, 100, 40, 20, 0, 20] }],
   }] },
+  // The second track gets the number 102 and needs the room, though it cannot be heard itself.
+  { name: 'Make room with automation', live: true, stereo: true, project: { next_id: 100 }, tracks: [{
+    effects: [{ id: 50, kind: 40, on: true, key: 102, key_before: true, params: [12, -45, 10, 150, 20, 12000, 0, 0, 100] }],
+    lanes: [{ target: 50, param: 0, points: [{ beat: 0, value: 0 }, { beat: 1, value: 18 }] }],
+  }, { mute: true, clips: [{ start: 0.5, dur: 0.4 }] }] },
   // Effect 24 with its shimmer. Lanes move the decay and the size, freeze the space and make its tail swell.
   { name: 'Space', live: true, project: { next_id: 100 }, tracks: [{
     clips: [{ dur: 0.2 }, { start: 1, dur: 0.3 }],

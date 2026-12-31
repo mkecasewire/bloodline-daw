@@ -1,0 +1,173 @@
+/// The notation to use for each track while this song stays open.
+namespace app;
+
+@derive(Copy, Eq)
+priv enum Paper { Notes, Tab, Both, Drums }
+
+priv struct SheetPart {
+    track: u32
+    paper: Paper
+    open: Vec<u8> = score.tuning(0)
+}
+
+/// Choices for the next sheet music export, indexed by track id.
+pub struct SheetOptions {
+    priv parts: Vec<SheetPart> = []
+    priv singer: u32 = 0
+    priv chords: bool = true
+}
+
+/// Controls in the sheet music dialog.
+@derive(Copy)
+pub enum SheetMsg {
+    Open { id: u32 }
+    Style { which: u64 }
+    Tuning { which: u64 }
+    String { at: u64, by: i32 }
+    Chords
+    Lyrics
+}
+
+priv const PAPER_KINDS: [(str, Paper); 4] = [("Notes", .Notes), ("Tablature", .Tab), ("Both", .Both), ("Drums", .Drums)]
+priv const SHEET_TUNINGS: [str; 5] = ["Guitar 6", "Drop D", "Guitar 7", "Bass 4", "Bass 5"]
+
+priv fn sheet_part(m: Model, id: u32) -> SheetPart {
+    for p in m.sheet.parts { if p.track == id { return p.clone() } }
+    let drums = m.song.track(id) is .Some(t) && t.instrument is .Some(d) && catalog.is_drums(d.kind)
+    SheetPart { track: id, paper: if drums { .Drums } else { .Notes } }
+}
+
+/// Applies one change immediately. It has no effect on how the song sounds.
+pub fn on_sheet(mut m: Model, msg: SheetMsg) {
+    if msg is .Open { id } {
+        if m.song.track(id).is_some() { m.menu = .Sheet { id } }
+        return
+    }
+    let .Sheet { id } = m.menu else { return }
+    let p = sheet_part(m, id)
+    match msg {
+        .Style { which } => if which < PAPER_KINDS.len { p.paper = PAPER_KINDS[which].1 }
+        .Tuning { which } => p.open = score.tuning(which)
+        .String { at, by } => if at < p.open.len() && (by == -1 || by == 1) {
+            p.open[at] = std.num.clamp(p.open[at].to_i32() + by, 12, 103).to_u8()
+        }
+        .Chords => m.sheet.chords = !m.sheet.chords
+        .Lyrics => m.sheet.singer = if m.sheet.singer == id { 0 } else { id }
+        .Open { .. } => return
+    }
+    if p.paper == .Drums && m.sheet.singer == id { m.sheet.singer = 0 }
+    m.sheet.parts.retain { x => x.track != id }
+    m.sheet.parts.push(move p)
+}
+
+/// The track's notation, open strings and choice of words.
+pub fn draw_sheet(mut v: ui.View<Msg>, m: Model, id: u32) {
+    let p = sheet_part(m, id)
+    let tab = p.paper is .Tab | .Both
+    let (w, h) = (456.0f64, if tab { 336.0f64 } else { 182.0f64 })
+    panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
+        v.col("sheet", ui.Box { w: .Fill, h: .Fill, gap: 9.0, pad: ui.Insets.all(15.0) }) { mut v =>
+            line(mut v, "title", "Sheet music for this track", 14.0, ui.FACE_SEMIBOLD, TEXT)
+            v.row("style", ui.Box { h: px(26.0), gap: 6.0 }) { mut v =>
+                for i in 0..PAPER_KINDS.len { v.col_ix(i, ui.Box {}) { mut v =>
+                    button(mut v, "style", PAPER_KINDS[i].0, if p.paper == PAPER_KINDS[i].1 { .On } else { .Plain }, 102.0, 26.0, false, Msg.Sheet { msg: .Style { which: i } })
+                } }
+            }
+            if tab {
+                line(mut v, "tuning", "Choose a tuning or change each open string by a semitone.", 11.0, 0, TEXT)
+                v.row("presets", ui.Box { h: px(24.0), gap: 6.0 }) { mut v =>
+                    for i in 0..SHEET_TUNINGS.len { v.col_ix(i, ui.Box {}) { mut v =>
+                        button(mut v, "preset", SHEET_TUNINGS[i], if p.open == score.tuning(i) { .On } else { .Plain }, 80.0, 24.0, false, Msg.Sheet { msg: .Tuning { which: i } })
+                    } }
+                }
+                v.row("strings", ui.Box { h: px(74.0), gap: 6.0 }) { mut v =>
+                    for i in 0..p.open.len() { v.col_ix(i, ui.Box { w: px(54.0), gap: 4.0 }) { mut v =>
+                        let name = pitch_text(p.open[i].to_i32())
+                        let number = p.open.len() - i
+                        letter_button(mut v, "up", "Raise string $number from $name", "+", .Plain, 54.0, 23.0, Msg.Sheet { msg: .String { at: i, by: 1 } })
+                        whole_line(mut v, "note", name, 12.0, ui.FACE_SEMIBOLD, TEXT)
+                        letter_button(mut v, "down", "Lower string $number from $name", "−", .Plain, 54.0, 23.0, Msg.Sheet { msg: .String { at: i, by: -1 } })
+                    } }
+                }
+            }
+            v.row("words", ui.Box { h: px(26.0), gap: 6.0 }) { mut v =>
+                button(mut v, "chords", "Chord names for the song", if m.sheet.chords { .On } else { .Plain }, 184.0, 26.0, false, Msg.Sheet { msg: .Chords })
+                if p.paper != .Drums {
+                    button(mut v, "lyrics", "Use the notepad as lyrics here", if m.sheet.singer == id { .On } else { .Plain }, 236.0, 26.0, false, Msg.Sheet { msg: .Lyrics })
+                }
+            }
+            line(mut v, "hint", "These choices apply to exports until you close the song.", 11.0, 0, DIM_TEXT)
+            v.space()
+            v.row("foot", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                v.space()
+                button(mut v, "done", "Close", .Plain, 72.0, 26.0, false, Msg.Escape)
+                button(mut v, "save", "Export this track", .On, 126.0, 26.0, false, Msg.ExportSheet { scope: .Track { id } })
+            }
+        }
+    }
+}
+
+// Choose a single guitar or bass staff before the score builder splits wide keyboard parts between the hands.
+priv fn prepare_sheet(m: Model, ids: [u32], mut song: midi.Song) {
+    for i in 0..ids.len {
+        let p = sheet_part(m, ids[i])
+        if p.paper == .Drums { song.tracks[i].channel = DRUM_CHANNEL; continue }
+        if song.tracks[i].channel == DRUM_CHANNEL { song.tracks[i].channel = 0 }
+        if p.paper is .Tab | .Both {
+            song.tracks[i].program = .Some(midi.Program { beat: 0.0, number: if p.open.len() < 6 { 33 } else { 25 } })
+        }
+    }
+}
+
+// The project keeps lyrics and other notes together, without times. Only include them when asked.
+priv fn sheet_words(text: str, mut part: score.Part, mut lines: Vec<str>) {
+    let words = [w.clone() for w in text.replace("\n", " ").replace("\t", " ").split(" ") if !w.trim().is_empty()]
+    let k: u64 = 0
+    for b in 0..part.staves[0].measures.len() {
+        let order: Vec<(u64, u64, u64, u64)> = []
+        for s in 0..part.staves.len() {
+            let voices = part.staves[s].measures[b].voices
+            for v in 0..voices.len() { for i in 0..voices[v].len() {
+                let e = voices[v][i]
+                if e.heads.view_of().any({ h => !h.tied_from }) { order.push((e.at, s, v, i)) }
+            } }
+        }
+        order.sort_by { a, b => a.0.cmp(b.0).then(a.1.cmp(b.1)) }
+        let last = std.u64.MAX
+        for (at, s, v, i) in order {
+            if k == words.len() { return }
+            if last == at { continue }
+            part.staves[s].measures[b].voices[v][i].lyric = .Some(score.Lyric { text: words[k].clone(), syllable: .Single })
+            last = at
+            k += 1
+        }
+    }
+    if k < words.len() { lines.push("${words.len() - k} words had no note.") }
+}
+
+priv fn finish_sheet(m: Model, ids: [u32], scope: MidiScope, from: f64, mut built: score.Score, mut lines: Vec<str>) {
+    for i in 0..ids.len {
+        let p = sheet_part(m, ids[i])
+        if p.paper is .Tab | .Both {
+            let missing = built.parts[i].tablature(p.open, p.paper == .Both)
+            if !missing.is_empty() {
+                let names = [pitch_text(x.to_i32()) for x in missing]
+                lines.push("${built.parts[i].name} could not fit ${std.text.join(names, ", ")} on the strings.")
+            }
+        }
+        if m.sheet.singer == ids[i] { sheet_words(m.song.notepad(), mut built.parts[i], mut lines) }
+    }
+    if !m.sheet.chords { return }
+    let clips: Vec<u32> = []
+    if !(scope is .Song) {
+        for c in m.song.project().clips {
+            if (scope is .Clips && m.is_picked(c.id)) || (scope is .Track { id } && c.track == id) { clips.push(c.id) }
+        }
+    }
+    let (_, _, chords) = m.song.find_chords(clips)
+    for c in chords {
+        if c.beat < from { continue }
+        let tick = std.f64.round((c.beat - from) * score.TICKS.to_f64()).to_u64()
+        built.symbols.push(score.ChordSymbol { tick, root: c.root, bass: c.bass, suffix: session.CHORD_KINDS[c.kind.to_u64()].clone() })
+    }
+}

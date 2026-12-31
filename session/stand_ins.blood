@@ -134,15 +134,17 @@ priv fn originals(p: Project) -> Vec<Original> {
 }
 
 priv fn each_original(mut p: Project, f: (mut Original) -> ()) {
-    for t in mut p.tracks {
-        if t.instrument is .Some(d) && d.original is .Some(x) {
-            let made = x.clone()
-            f(mut made)
-            t.instrument = .Some(Device { original: .Some(made), ..d.clone() })
-        }
-        for d in mut t.effects { change_original(mut d, f) }
-    }
+    for t in mut p.tracks { track_originals(mut t, f) }
     for d in mut p.main_effects { change_original(mut d, f) }
+}
+
+priv fn track_originals(mut t: Track, f: (mut Original) -> ()) {
+    if t.instrument is .Some(d) && d.original is .Some(x) {
+        let made = x.clone()
+        f(mut made)
+        t.instrument = .Some(Device { original: .Some(made), ..d.clone() })
+    }
+    for d in mut t.effects { change_original(mut d, f) }
 }
 
 priv fn change_original(mut d: Device, f: (mut Original) -> ()) {

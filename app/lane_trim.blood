@@ -1,0 +1,65 @@
+/// Raises or lowers a lane by what a hand moves: how one value changes, and what becomes of the curve under the hand.
+namespace app;
+
+// Below this level, -60 dB, a hand does not count in ratios: a fader taken at silence would multiply all by thousands.
+priv const TRIM_LEAST: f64 = 0.001
+// Pieces of a beat where the new curve is neither a straight line nor the old one moved.
+priv const TRIM_PIECES: f64 = 16.0
+
+/// How a control is trimmed: by a factor where people hear ratios, as with levels and frequencies, and otherwise by a sum.
+@derive(Copy)
+pub struct Trim { ratio: bool, min: f64, max: f64 }
+
+fn Trim.of(k: LaneKnob, r: session.ControlRange) -> Trim {
+    Trim { ratio: k is .Gain || (k.param() is .Some(p) && p.slider().log), min: r.min, max: r.max }
+}
+
+// A value after the hand has gone from one value to another, which may lie outside the range.
+priv fn Trim.shifted(t: Trim, x: f64, from: f64, to: f64) -> f64 {
+    if from == to { x } else if t.ratio && from > TRIM_LEAST { x * (to / from) } else { x + to - from }
+}
+
+/// The same, within the range.
+fn Trim.moved(t: Trim, x: f64, from: f64, to: f64) -> f64 { std.f64.clamp(t.shifted(x, from, to), t.min, t.max) }
+
+/// The lane under a hand's course, changed by how far the hand is from where it was at `from`. Where the hand stands still, bent
+/// lines stay as they are. Neither list may be empty.
+fn Trim.curve(t: Trim, lane: [session.Point], hand: [session.Point], from: f64) -> Vec<session.Point> {
+    let out: Vec<session.Point> = []
+    for i in 1..hand.len {
+        let (a, b) = (hand[i - 1], hand[i])
+        if b.beat <= a.beat { continue }
+        let k = std.slice.partition_point(lane) { p => p.beat <= a.beat }
+        let start = session.Point { beat: a.beat, value: curve_at(lane, a.beat, true) }
+        while start.beat < b.beat {
+            // On to the next point of the lane or the end of the hand's line.
+            let inside = k < lane.len && lane[k].beat < b.beat
+            let end = if inside { session.Point { bend: 0.0, ..lane[k] } } else { session.Point { beat: b.beat, value: curve_at(lane, b.beat, false) } }
+            if k > 0 && k < lane.len { start.bend = lane[k - 1].bend * (end.beat - start.beat) / (lane[k].beat - lane[k - 1].beat) }
+            t.piece(start, end, a, b, from, mut out)
+            if !inside { break }
+            start = end
+            k += 1
+            // Of a jump the second point counts from here on.
+            if k < lane.len && lane[k].beat == start.beat { start = session.Point { bend: 0.0, ..lane[k] }; k += 1 }
+        }
+    }
+    if out.is_empty() { out.push(session.Point { beat: hand[0].beat, value: t.moved(curve_at(lane, hand[0].beat, true), from, hand[hand.len - 1].value) }) }
+    out
+}
+
+// One line of the lane under one line of the hand.
+priv fn Trim.piece(t: Trim, p: session.Point, q: session.Point, a: session.Point, b: session.Point, from: f64, mut out: Vec<session.Point>) {
+    let (first, last) = (a.towards(b, p.beat), a.towards(b, q.beat))
+    let (low, high) = (t.shifted(p.value, from, first), t.shifted(q.value, from, last))
+    let fits = std.f64.min(low, high) >= t.min && std.f64.max(low, high) <= t.max
+    let still = a.value == b.value
+    // A line plus a line is one again. A bend or a factor that changes makes another curve.
+    let plain = fits && (still || (p.bend == 0.0 && !(t.ratio && from > TRIM_LEAST && p.value != q.value)))
+    let n: u64 = if plain { 1 } else { std.f64.ceil((q.beat - p.beat) * TRIM_PIECES).to_u64() }
+    for i in 0..n + 1 {
+        let beat = if i == n { q.beat } else { p.beat + (q.beat - p.beat) * i.to_f64() / n.to_f64() }
+        let x = session.Point { beat, value: t.moved(p.towards(q, beat), from, a.towards(b, beat)), bend: if plain && i == 0 { p.bend } else { 0.0 } }
+        if !out.is_empty() && out[out.len() - 1].beat == x.beat && out[out.len() - 1].value == x.value { out[out.len() - 1] = x } else { out.push(x) }
+    }
+}

@@ -81,6 +81,8 @@ pub const DISTORTION: u32 = catalog.DISTORTION
 pub const LIVE_CLEAN: u32 = catalog.LIVE_CLEAN
 /// Shapes the sound like the vowels of a voice, by hand, in time or by loudness.
 pub const VOWEL: u32 = catalog.VOWEL
+/// Turns down only the frequencies that its key has at that moment. Without one the sound passes through.
+pub const MAKE_ROOM: u32 = catalog.MAKE_ROOM
 /// Oversampled stereo peak clipper with variable soft knee and true-peak ceiling guard.
 pub const CLIPPER: u32 = catalog.CLIPPER
 /// Makes a sound wide and keeps what is heard in mono.
@@ -96,7 +98,7 @@ pub const SPECTRAL: u32 = catalog.SPECTRAL
 /// Draws the volume over every beat, or after every hit.
 pub const VOLUME_SHAPE: u32 = catalog.VOLUME_SHAPE
 /// Every kind, in menu order.
-pub const KINDS: [u32; 44] = catalog.EFFECTS
+pub const KINDS: [u32; 45] = catalog.EFFECTS
 
 /// The name of an effect, or `.None` for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {
@@ -151,6 +153,7 @@ priv enum Unit {
     LiveClean(LiveClean)
     Vowel(Vowel)
     VolumeShape(VolumeShape)
+    MakeRoom(MakeRoom)
     Clipper(Clipper)
     Worn(Worn)
     StepFx(StepFx)
@@ -228,6 +231,7 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
         catalog.LIVE_CLEAN => .LiveClean(new_live_clean(hz))
         catalog.VOWEL => .Vowel(new_vowel(hz))
         catalog.VOLUME_SHAPE => .VolumeShape(new_volume_shape(hz))
+        catalog.MAKE_ROOM => .MakeRoom(new_make_room(hz))
         catalog.CLIPPER => .Clipper(new_clipper(hz))
         catalog.WORN => .Worn(new_worn(hz))
         catalog.STEP_FX => .StepFx(new_step_fx(hz))
@@ -417,6 +421,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
         .VolumeShape(u) => {
             volume_shape_set(mut u, i, value, snap)
             d.unit = .VolumeShape(move u)
+        }
+        .MakeRoom(u) => {
+            make_room_set(mut u, i, value, snap)
+            d.unit = .MakeRoom(move u)
         }
         .Clipper(u) => {
             clipper_set(mut u, i, value, snap)
@@ -704,6 +712,10 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
             volume_shape_process(mut u, mut left, mut right, beat, bpm, fresh)
             d.unit = .VolumeShape(move u)
         }
+        .MakeRoom(u) => {
+            make_room_process(mut u, mut left, mut right, .None)
+            d.unit = .MakeRoom(move u)
+        }
         .Clipper(u) => {
             clipper_process(mut u, mut left, mut right)
             d.unit = .Clipper(move u)
@@ -735,8 +747,8 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
     }
 }
 
-/// Like `process`, but both compressors follow the key instead of the sound they turn down, and a vocoder gives the sound
-/// the shape of the key. Other kinds ignore the key.
+/// Like `process`, but both compressors follow the key instead of the sound they turn down, a vocoder gives the sound
+/// the shape of the key, and Make room turns down what the key has. Other kinds ignore the key.
 /// Does nothing unless all four lengths are the same.
 pub fn Device.process_keyed(mut d: Device, mut left: [f32], mut right: [f32], key_left: [f32], key_right: [f32]) {
     let n = left.len()
@@ -760,6 +772,10 @@ pub fn Device.process_keyed(mut d: Device, mut left: [f32], mut right: [f32], ke
         .Vocoder(u) => {
             u.process(mut left, mut right, key_left, key_right)
             d.unit = .Vocoder(move u)
+        }
+        .MakeRoom(u) => {
+            make_room_process(mut u, mut left, mut right, .Some((key_left, key_right)))
+            d.unit = .MakeRoom(move u)
         }
         other => { d.unit = move other }
     }
@@ -918,6 +934,10 @@ pub fn Device.reset(mut d: Device) {
             volume_shape_reset(mut u)
             d.unit = .VolumeShape(move u)
         }
+        .MakeRoom(u) => {
+            make_room_reset(mut u)
+            d.unit = .MakeRoom(move u)
+        }
         .Clipper(u) => {
             clipper_reset(mut u)
             d.unit = .Clipper(move u)
@@ -985,6 +1005,7 @@ pub fn Device.reduction(d: Device) -> f32 {
         .Ducker(u) => ducker_reduction(u)
         .BusGlue(u) => bus_glue_reduction(u)
         .DrumBus(u) => drum_bus_reduction(u)
+        .MakeRoom(u) => make_room_reduction(u)
         .Clipper(u) => clipper_reduction(u)
         .SurroundWidth(u) => surround_width_lost(u)
         .VolumeShape(u) => volume_shape_reduction(u)
