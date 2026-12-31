@@ -359,7 +359,7 @@ Click **Export…**, choose what you need and click **Export**. The file arrives
 
 | Choice | What you get |
 | --- | --- |
-| **Whole mix** | One finished file: WAV, AIFF, FLAC, Opus or AAC, or several formats at once. Not every browser has Opus and AAC. |
+| **Whole mix** | One finished file: WAV, AIFF, FLAC, MP3, Opus or AAC, or several formats at once. Not every browser has Opus and AAC. |
 | **Every track on its own** | A ZIP with one WAV for each track, all equally long, for another program |
 | **Whole song**, **Loop**, **Selection**, **Each part** | How much of the song. **Each part** needs [named parts](#arrange-clips). |
 | **With the video** | Your video with the finished music. It shows when the song has one. |
@@ -479,7 +479,7 @@ browser you use, what you did and what happened.
 
 - Your songs live in one browser on one computer. Nothing copies them elsewhere, so [keep backups](#save-your-work).
 - VST3 plugins need the companion. It can be downloaded for Windows only, and on a Mac or Linux you have to build it yourself. VST2 plugins do not run.
-- Bloodline opens MP3 files where the browser can, but does not export them.
+- Bloodline opens MP3 files only where the browser can. It exports them in every browser.
 - An import from Ableton Live or another program leaves some things out. The list after it says what.
 - Safari has no MIDI, and Bloodline has not been tested in it. It is made for a computer with a mouse, not for phones.
 
