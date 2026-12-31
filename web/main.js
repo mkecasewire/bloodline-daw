@@ -19,6 +19,7 @@ import { createSampleFolders } from './sample-folders.js'
 import { connectClipJobs } from './clip-job.js'
 import { resolveImportTempo } from './decode.js'
 import { createControls } from './controls.js'
+import { createGamepad, GAMEPAD } from './gamepad.js'
 import { createCopied } from './copied.js'
 import { copyChapters } from './chapters.js'
 import { collection as webEffects } from './effects/collection.js'
@@ -52,6 +53,7 @@ import { isArdour, joined, readArdour } from './ardour.js'
 import { isAudacity, openAudacity } from './audacity.js'
 import { isAaf, openAaf } from './aaf.js'
 import { matchReaper, reaperDrop, reaperProject, turned } from './reaper.js'
+import { connectHydrogen, findHydrogen } from './hydrogen.js'
 import { isLmms, lmmsProject } from './lmms.js'
 import { createIdeas } from './ideas.js'
 import { createGrooves } from './grooves.js'
@@ -66,6 +68,7 @@ import { toAudioTime } from './note-input.js'
 import { convertPluginSettings, decodeSetFile, findOnComputer, unpackSet } from './live-set.js'
 import { BACKUP_FILE, chooseFile, downloads, isDue, readBackup, readSong, writeBackup } from './backup.js'
 import { backupSongs, fitVariant, openVariants, readBackupSong } from './song-variants.js'
+import { checkBackup, createOpener } from './backup-check.js'
 import { lastBackup, openBackup } from './backup-panel.js'
 import { canCopy, COPIES, createCopyReminder, createFolderCopies } from './folder-copies.js'
 import { createLiveSets, indexOf, listed, walk } from './live-sets.js'
@@ -118,7 +121,9 @@ import { createTemplateSound } from './template-sound.js'
 import { openAlbum } from './album.js'
 import { listenForTunes } from './abc.js'
 import { openSongMix } from './song-mix.js'
+import { createTwoSongs } from './two-songs.js'
 import { GUITAR_PRO, readGuitarPro } from './guitar-pro.js'
+import { createMidiIn } from './midi-in.js'
 import { createMidiOut } from './midi-out.js'
 import { abletonArchive } from './ableton-export.js'
 import { liveStems } from './stems.js'
@@ -158,6 +163,7 @@ const EFFECT = {
   aaf: 402,
   ardour: 403,
   bloodsynthPage: 300,
+  sixFile: 375,
   chooseDawproject: 222,
   buildDawproject: 223,
   exportDawproject: 224,
@@ -166,6 +172,7 @@ const EFFECT = {
   addLmmsAudio: 285,
   buildLmms: 286,
   tracker: 278,
+  hydrogen: 338,
   chooseSampled: 177,
   chooseScala: 188,
   loadSampled: 178,
@@ -251,6 +258,7 @@ const EFFECT = {
   stopVoices: 242,
   makeSwells: 346,
   stopSwells: 347,
+  twoSongs: 395,
   hearIdea: 55,
   stopIdea: 56,
   addIdea: 57,
@@ -274,6 +282,7 @@ const EFFECT = {
   keepSoundMarks: 237,
   hearChord: 245,
   hearGrip: 331,
+  midiIn: 332,
   groove: 279,
   keyNames: 306,
   usePads: 294,
@@ -851,6 +860,15 @@ const harmonies = createHarmonies({
 })
 const lineUpWords = createLineUpWords({ ui: () => ui, store, importSample, report: show })
 const swells = createSwells({ ui: () => ui, store, strays, report: show })
+const twoSongs = createTwoSongs({
+  ui: () => ui, store, strays, report: show, decode: (file) => audio.decode(file),
+  pick: () => new Promise((resolve) => {
+    const input = Object.assign(document.createElement('input'), { type: 'file', accept: 'audio/*' })
+    input.onchange = () => resolve(input.files[0] ?? null)
+    input.oncancel = () => resolve(null)
+    input.click()
+  }),
+})
 const renders = openRenders()
 let stretchModule
 const stretches = createStretches({
@@ -908,6 +926,7 @@ const problems = createProblems({
 
 function disableApp() {
   appFailed = true
+  gamepad.want(false)
   livePlay.close()
   phrases.stop()
   ui?.close()
@@ -1236,7 +1255,30 @@ const capture = createCapture({
   report: show,
 })
 const plugins = createPlugins({ settings, onChange: sendCompanion, onEvent: onPluginEvent, onReady: useCompanion })
+const gamepad = createGamepad({
+  hear: (bytes, at) => livePlay.hear(GAMEPAD, bytes, at),
+  gone: () => livePlay.unplug(GAMEPAD),
+  button(index, down) {
+    if (!ui || appFailed) return 0
+    const keys = ui.exports.app_gamepad_button(ui.handle, index, down)
+    ui.wake()
+    return keys
+  },
+  takes: (bytes) => controls.takes(GAMEPAD, bytes),
+  stick: (bytes) => controls.stick(bytes),
+  // Its learned buttons need it as an input.
+  ready() {
+    const work = controls.useGamepad()
+    return work && settle(work)
+  },
+  moved(connected, ...places) {
+    if (!ui || appFailed) return
+    ui.exports.app_gamepad_moved(ui.handle, connected, ...places)
+    ui.wake()
+  },
+})
 const controls = createControls({
+  navigator: gamepad.midi,
   settings,
   readSnapshot: () => {
     if (!ui || appFailed) return ''
@@ -1347,6 +1389,18 @@ const playGrip = createGripSound({
 })
 const grooves = createGrooves(audio, download, status)
 const stageView = createStageView({ settings, go: () => runCommand('Large view for the stage: Start, or go on to the next part') })
+const midiIn = createMidiIn({
+  settings,
+  release: (id) => livePlay.releaseDevice(id),
+  devices(lines) {
+    lend(ui.exports, [new TextEncoder().encode(lines.join('\n'))], (...slice) => ui.exports.app_midi_in(ui.handle, ...slice))
+    ui.wake()
+  },
+  came(words) {
+    lend(ui.exports, [Float64Array.from(words)], (...slice) => ui.exports.app_midi_came(ui.handle, ...slice))
+    ui.wake()
+  },
+})
 const livePlay = createLivePlay({
   context: audio.context,
   play: playNote,
@@ -1412,7 +1466,9 @@ const livePlay = createLivePlay({
     ui.wake()
   },
   onGone: (names) => trouble('keyboard', names.length ? `${names.join(' and ')} was disconnected. Plug it in again to go on playing.` : '', true),
-  onDevices(names) {
+  tame: midiIn.hear,
+  onDevices(names, devices) {
+    midiIn.connected(devices)
     lend(ui.exports, [new TextEncoder().encode(names.map((name) => name.replaceAll('\n', ' ')).join('\n'))], (...slice) => ui.exports.app_live_midi(ui.handle, ...slice))
     ui.wake()
   },
@@ -1709,6 +1765,7 @@ function aimKeys() {
   // The notes on the track before end first, through its own effects.
   livePlay.useSurface(ui.exports.app_surface_keys(ui.handle))
   livePlay.setTrack(onStage() ? 0 : track, ui.exports.app_live_fingers(ui.handle))
+  gamepad.want(!onStage() && !!ui.exports.app_gamepad_wanted(ui.handle))
   const now = ui.exports.app_revision(ui.handle)
   // Their lanes can be long, so they are read only when they may have changed.
   if (notesSeen !== `${track}:${now}`) changeNotes(track)
@@ -1944,6 +2001,7 @@ function perform(effect, argument) {
       const pending = lmmsSet
       return enqueue(() => buildLmms(pending))
     }
+    case EFFECT.hydrogen: return hydrogen.ask(argument)
     case EFFECT.saveReaper:
       return argument < 0 ? reaperSave?.abort() : saveReaperProject()
     case EFFECT.chooseDawproject:
@@ -2023,6 +2081,8 @@ function perform(effect, argument) {
       return enqueue(async () => (await import('./mixes.js')).runMixJob(mixHost))
     case EFFECT.bloodsynthPage:
       return window.open(argument ? 'bloodsynth/LICENSE.txt' : 'https://github.com/LordEmonad/bloodsynth', '_blank', 'noopener')
+    case EFFECT.sixFile:
+      return chooseSixVoices()
     case EFFECT.tidyJob:
       return enqueue(() => runTidyJob(tidyHost))
     case EFFECT.songFilesJob:
@@ -2114,6 +2174,9 @@ function perform(effect, argument) {
       return livePlay.playPad(argument)
     case EFFECT.useKeys: return livePlay.useKeys(!!argument)
     case EFFECT.useMidi: return settle(useMidi())
+    case EFFECT.midiIn:
+      midiIn.perform(argument)
+      return argument === 1 ? settle(useMidi()) : undefined
     case EFFECT.fingers:
       settings.set(FINGERS_KEY, argument)
       return livePlay.setFingers(FINGER_MODES[argument])
@@ -2178,6 +2241,7 @@ function perform(effect, argument) {
     case EFFECT.stopVoices: return harmonies.stop()
     case EFFECT.makeSwells: return swells.start()
     case EFFECT.stopSwells: return swells.stop()
+    case EFFECT.twoSongs: return settle(twoSongs(argument))
     case EFFECT.hearIdea: return ideas.hear()
     case EFFECT.stopIdea: return ideas.stop()
     case EFFECT.hearBuiltin: return builtin.hear()
@@ -2221,7 +2285,10 @@ function perform(effect, argument) {
       controls.refresh()
       return settle(sendStorage())
     case EFFECT.controllers:
-      if (argument === 0) return settle(controls.connect())
+      if (argument === 0) {
+        gamepad.askMidi()
+        return settle(controls.connect())
+      }
       if (argument === 1) return controls.disconnect()
       if (argument === 2) return controls.refresh()
       if (argument === 3) return controls.cancelLearn()
@@ -3357,6 +3424,23 @@ async function openVital(found, [x, y], signal) {
   }
 }
 
+/** Voices for Six operators. The app lists them, or says in the status bar why it cannot. */
+function chooseSixVoices() {
+  const input = Object.assign(document.createElement('input'), { type: 'file', accept: '.syx' })
+  input.onchange = () => enqueue(async () => {
+    const [file] = input.files
+    if (!file) return
+    // The largest bank has 4,104 bytes, but some files hold other messages too.
+    if (file.size > 4 * 2 ** 20) return status('Could not open ' + file.name + ': it is too large for a file of voices.')
+    const name = new TextEncoder().encode(file.name.replace(/\.syx$/i, ''))
+    const bytes = new Uint8Array(await file.arrayBuffer())
+    status('')
+    lend(ui.exports, [name, bytes], (...slices) => ui.exports.app_six_open(ui.handle, ...slices))
+    ui.wake()
+  })
+  input.click()
+}
+
 function saveMidi(name) {
   const { exports, handle } = ui
   const bytes = pull(exports, Uint8Array, (ptr, length) => exports.app_midi_file(handle, ptr, length))
@@ -3888,6 +3972,8 @@ async function buildLmms(pending) {
     throw error
   }
 }
+
+const hydrogen = connectHydrogen({ app: () => ui, lend, pull, status, enqueue, buildSet })
 
 // The controller of the REAPER project that is being saved.
 let reaperSave = null
@@ -5232,6 +5318,7 @@ async function openWhole(entries, files) {
   else if (selection.some((file) => isAaf(file.name))) await openAafSession(selection)
   else if (selection.some(isRenoise)) await openDawproject(selection.find(isRenoise))
   else if (project) await openDawproject(project)
+  else if (findHydrogen(selection)) await hydrogen.open(selection)
   else if (selection.some(isLmms)) await openLmms(selection)
   else if (selection.some((file) => /\.rpp$/i.test(file.name)) || (!folders && files.some((file) => /\.zip$/i.test(file.name)))) await openReaper(selection)
   else return false
@@ -5342,6 +5429,7 @@ async function switchSong(enter) {
     }
     // Its recordings belong to the song that goes. In the next one their ids can be other audio.
     swells.stop()
+    twoSongs(0)
     copied.leave()
     if (store.writable()) session.close()
     releaseHardware()
@@ -5639,8 +5727,23 @@ async function tellBackup(starting = false) {
   inform(`${what} Project menu, Back up all songs… saves them to a file.`)
 }
 
+// A module that checks songs of a backup, kept while the page is open.
+let checkModule
+
+async function checkBackups(files, progress, signal) {
+  checkModule ??= await WebAssembly.compile(await (await load('./app.wasm')).arrayBuffer())
+  // Chrome starts a module of this size on the page only in this way.
+  const make = async () => {
+    const { exports } = await WebAssembly.instantiate(checkModule, {})
+    exports.__wasm_call_ctors()
+    return exports
+  }
+  return checkBackup(files, { open: createOpener(make), progress, signal })
+}
+
 async function backUp(files) {
   await saveNow()
+  const folder = await folderCopies?.folder()
   const { last, remind } = backupState()
   const panel = openBackup({
     songs: await store.songs(),
@@ -5651,6 +5754,16 @@ async function backUp(files) {
     measure: measureVersions,
     save: saveBackup,
     read: readBackups,
+    check: checkBackups,
+    copies: folder && globalThis.showOpenFilePicker ? async () => {
+      try {
+        const chosen = await window.showOpenFilePicker({ startIn: folder, multiple: true, types: [{ description: 'Bloodline song', accept: { 'application/zip': ['.bloodline'] } }] })
+        return await Promise.all(chosen.map((handle) => handle.getFile()))
+      } catch (error) {
+        if (error.name === 'AbortError') return []
+        throw error
+      }
+    } : null,
     bring: (choice, progress, signal) => new Promise((resolve, reject) => enqueue(() => bringBack(choice, progress, signal).then(resolve, reject))),
   })
   if (files) await panel?.open(files)
@@ -5718,7 +5831,7 @@ async function saveBackup(versions, progress, signal) {
     without.length ? `With the sound of plugins, these songs were too large for the backup, so they are in it without: ${without.join(', ')}.` : '',
     failed.length ? `Not in it: ${failed.join(', ')}.` : '',
   ].filter(Boolean).join(' ')
-  if (failed.length) return text
+  if (failed.length) return { text }
   keepBackupState({ last: now.getTime() })
   settle(tellBackup())
   return { text, time: now.getTime() }

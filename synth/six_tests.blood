@@ -1,0 +1,32 @@
+/// That notes, wheels and Stop reach Six operators. The voice has tests of its own in `drip/`.
+namespace synth
+
+priv fn six_sound(index: u32) -> Instrument {
+    let i = make(SIX, 48_000.0)
+    let .Some(p) = catalog.preset(SIX, index) else { return i }
+    for k in 0..p.values.len() { assert i.set(k.to_u32(), p.values[k]) }
+    i
+}
+
+test "written and played keys of Six operators each follow their own wheels" {
+    for live in [false, true] {
+        let (still, bent, other) = (six_sound(5), six_sound(5), six_sound(5))
+        assert still.start_note(57, 0.8, live) && bent.start_note(57, 0.8, live) && other.start_note(57, 0.8, live)
+        assert if live { bent.wheels(1.0, 0.0, 0.0) && other.song_wheels(1.0, 0.0, 0.0) } else { bent.song_wheels(1.0, 0.0, 0.0) && other.wheels(1.0, 0.0, 0.0) }
+        let plain = play_stereo(mut still, [], 4800)
+        assert peak(plain.0) > 0.01 && play_stereo(mut other, [], 4800) == plain && play_stereo(mut bent, [], 4800) != plain
+    }
+}
+
+test "the sounds of Six operators play a chord at a useful level" {
+    for index in 0..catalog.preset_count(SIX) {
+        let i = six_sound(index)
+        let down: u32 = if index == 1 { 24 } else { 0 }
+        for key in [57u32, 60, 64, 69] { assert i.note_on(key - down, 0.8) }
+        let xs = play(mut i, [], 48_000)
+        let both: Vec<f32> = Vec.with_capacity(96_000)
+        for x in xs { both.push(x); both.push(x) }
+        let loud = audio.measure_lufs(both, 48_000).integrated_lufs
+        assert loud > -26.0 && loud < -14.0 && peak(xs) < 0.95
+    }
+}

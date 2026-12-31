@@ -84,7 +84,7 @@ const songs = [
     0.9, -0.4, 0.3, 1.1, -0.2, 0.5, 0.4, -0.7, 0.6, 0.2, 0.1, -0.05, 0.8, 0.5, 0.6, -0.3, 0.2, 0.4, 0.02, 0.03,
     -0.5, 0.9, 0.3, 0.4, 0.7, -0.6, 0.1, 0.8, -0.1, 0.07, 0.3, 0.6, 0.4, 0.2, -0.3, 0.5, 0.01, -0.04, 0.6, 0.45, 1, ...Array(191).fill(0)],
   project: { next_id: 1000 }, tracks: [{
-    effects: [{ id: 900, kind: 55, on: true, params: [12, 3, -4, 5, -50, -3, 80] }],
+    effects: [{ id: 900, kind: 56, on: true, params: [12, 3, -4, 5, -50, -3, 80] }],
     lanes: [{ target: 900, param: 0, points: [{ beat: 0, value: -12 }, { beat: 1, value: 18 }] }],
   }] },
   { name: 'Channel strip', live: true, project: { next_id: 1000 }, tracks: [{
@@ -191,6 +191,15 @@ const songs = [
   { name: 'Doubler with automation', live: true, stereo: true, project: { next_id: 100 }, tracks: [{
     effects: [{ id: 50, kind: 42, on: true, params: [5, 12, 20, 15, 80, 60, 9000, 60, 120, 3, 0.5] }],
     lanes: [{ target: 50, param: 3, points: [{ beat: 0, value: 0 }, { beat: 1, value: 40 }] }],
+  }] },
+  // Three ranges. A limiter in one looks ahead, so the others wait for it.
+  { name: 'Split with a late effect and automation', live: true, stereo: true, project: { next_id: 100 }, tracks: [{
+    effects: [
+      { id: 50, kind: 55, on: true, params: [1, 3, 300, 3000, 8000, 0, 0, 0, 0, -3, -50, 0, 0, 0, 50, 0, 0, 0, 0, 0, 0] },
+      { id: 51, kind: 5, on: true, branch: 1, params: [-20, 100] },
+      { id: 52, kind: 3, on: true, branch: 3, params: [0.1, 40, 100, 8000, 0, 30] },
+    ],
+    lanes: [{ target: 50, param: 5, points: [{ beat: 0, value: 0 }, { beat: 1, value: -20 }] }],
   }] },
   { name: 'Doubler in a loop', live: true, project: { next_id: 100, loop_on: true, loop_start: 0.25, loop_end: 0.75 }, tracks: [{
     effects: [{ id: 50, kind: 42, on: true, params: [8, 10, 20, 25, 100, 80, 9000, 100, 120, 3, 1] }],

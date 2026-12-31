@@ -1,7 +1,7 @@
 namespace catalog
 
 test "the amp capture keeps its number, begins without a change and has six sounds" {
-    assert AMPCAP == 55 && kind_name(AMPCAP) == .Some("Amp capture") && is_effect(AMPCAP) && sample_count(AMPCAP) == 1 && !takes_key(AMPCAP)
+    assert AMPCAP == 56 && kind_name(AMPCAP) == .Some("Amp capture") && is_effect(AMPCAP) && sample_count(AMPCAP) == 1 && !takes_key(AMPCAP)
     assert param_count(AMPCAP).to_u64() == AMPCAP_PARAMS && preset_count(AMPCAP) == 6
     let list = params(AMPCAP)
     for i in 0..AMPCAP_GATE { assert list[i].default == 0.0 }
