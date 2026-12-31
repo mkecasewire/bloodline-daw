@@ -626,6 +626,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .FindLoop => m.find_loop()
         .Slices { msg: asked } => m.on_slices(asked)
         .CutPauses { msg: asked } => m.on_cut_pauses(asked)
+        .Quick { msg: asked } => on_quick(mut m, asked)
         .FindParts { msg: asked } => m.on_find_parts(asked)
         .Beat { msg: asked } => m.on_beat(asked)
         .Drum { msg: asked } => m.on_drum(asked)

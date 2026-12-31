@@ -145,6 +145,18 @@ const KINDS = {
     + x.strip('AudioTrack', { devices: all(['AutoFilter', 'Gate', 'Chorus', 'Phaser', 'StereoGain', 'Redux', 'Vocoder', 'Looper', 'Tuner', 'Echo', 'DrumBuss', 'Amp', 'Cabinet', 'Overdrive', 'Resonator', 'BeatRepeat', 'FilterEQ3'], (tag) => x.device(tag)) })
     + x.strip('MidiTrack', { clips: x.notes([0, 16], [0, 4], beat), devices: x.device('MidiScale', { Base: 2 }) + x.device('MidiChord') + x.rack('InstrumentGroupDevice', x.chain('InstrumentBranch', x.device('Operator')) + x.chain('InstrumentBranch', x.device('UltraAnalog') + x.device('Reverb'))) + x.rack('AudioEffectGroupDevice', x.chain('AudioEffectBranch', x.device('Eq8') + x.device('Reverb'))) })
     + x.strip('MidiTrack', { devices: `<PluginDevice Id="${x.id()}">${x.setting('On', true)}<PluginDesc><VstPluginInfo Id="0">${v('PlugName', 'Old Synth')}${v('UniqueId', 1397572658)}${v('Category', 2)}<Preset><VstPreset Id="0"><Buffer>00FF01</Buffer></VstPreset></Preset></VstPluginInfo></PluginDesc></PluginDevice><PluginDevice Id="${x.id()}">${x.setting('On', false)}<PluginDesc><Vst3PluginInfo Id="0">${v('Name', 'New Room')}<Uid>${all(range(4), (i) => v(`Fields.${i}`, i * 1000 - 1500))}</Uid>${v('DeviceType', 2)}</Vst3PluginInfo></PluginDesc></PluginDevice><MxDeviceAudioEffect Id="${x.id()}">${x.setting('On', true)}${v('UserName', '')}</MxDeviceAudioEffect>` })),
+  'racks with chains side by side': (x) => {
+    const chain = (...tags) => x.chain('AudioEffectBranch', all(tags, (tag) => x.device(tag)))
+    const rack = (...chains) => x.rack('AudioEffectGroupDevice', chains.join(''))
+    const off = (chains) => chains.replace(/(<Speaker>.*?<Manual Value=)"true"/, '$1"false"')
+    const clips = () => x.audio([0, 16], [0, 4], { markers: four })
+    return x.set(x.strip('AudioTrack', { clips: clips(), devices: x.device('Eq8') + rack(chain(), chain('Saturator', 'Limiter')) + x.device('Reverb') })
+      + x.strip('AudioTrack', { clips: clips(), devices: rack(chain('AutoFilter'), chain('Saturator'), off(chain('Reverb')), chain('Delay').replace('<Name>', `${v('IsSoloed', true)}<Name>`)) })
+      + x.strip('AudioTrack', { clips: clips(), devices: rack(...range(5).map(() => chain('Saturator'))) })
+      + x.strip('AudioTrack', { clips: clips(), devices: rack(chain(), chain('Reverb').replace('<Devices>', `$&<PluginDevice Id="${x.id()}">${x.setting('On', true)}<PluginDesc><Vst3PluginInfo Id="0">${v('Name', 'New Room')}</Vst3PluginInfo></PluginDesc></PluginDevice>`)) })
+      + x.strip('GroupTrack', { devices: rack(chain(), x.chain('AudioEffectBranch', rack(chain('Eq8'), chain('Saturator')))) })
+      + x.strip('ReturnTrack', { devices: rack(chain('Reverb'), chain('Delay')) }), { main: { devices: rack(chain('Compressor2'), chain()) } })
+  },
   // The names of the settings are guesses: nobody here has seen these instruments in a file.
   'instruments seen only in the manual': (x) => x.set(all([
     () => x.device('Collision', { MalletOn: true, MalletStiffness: [0.6, 0, 1] }, `<Resonator1>${x.setting('Type', 1)}${x.setting('Decay', 1200)}${x.setting('Material', 0.3)}${x.setting('Hit', 0.2)}${x.setting('Tune', 5)}</Resonator1>`),

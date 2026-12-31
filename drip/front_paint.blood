@@ -1,0 +1,238 @@
+/// Adapted from Drip Synth, https://github.com/jondot/dripsynth at commit 2d87cf1a.
+/// MIT License, Copyright (c) 2026 Dotan J. Nahum. See LICENSE in this folder.
+///
+/// A small software painter: every shape is a distance, and every edge is smooth.
+namespace drip
+
+@derive(Copy)
+pub struct Rgb { r: f32, g: f32, b: f32 }
+
+fn rgb(r: f32, g: f32, b: f32) -> Rgb { Rgb { r, g, b } }
+
+/// Where to paint: the size in pixels, pixels per unit, the only pixels that may change, and which skin the front wears.
+@derive(Copy)
+pub struct Canvas { w: i32, h: i32, s: f32, x0: i32, y0: i32, x1: i32, y1: i32, skin: i32 }
+
+/// The same canvas, but only the pixels of one rectangle may change.
+fn Canvas.clip(c: Canvas, x: f32, y: f32, w: f32, h: f32) -> Canvas {
+    Canvas {
+        x0: std.num.clamp((x * c.s).to_i32(), c.x0, c.x1), y0: std.num.clamp((y * c.s).to_i32(), c.y0, c.y1)
+        x1: std.num.clamp(std.f32.ceil((x + w) * c.s).to_i32(), c.x0, c.x1), y1: std.num.clamp(std.f32.ceil((y + h) * c.s).to_i32(), c.y0, c.y1), ..c
+    }
+}
+
+@inline(always)
+pub fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
+    Rgb { r: a.r + (b.r - a.r) * t, g: a.g + (b.g - a.g) * t, b: a.b + (b.b - a.b) * t }
+}
+
+/// Lightens (above 0) or darkens (below 0) a colour. `dark` is the skin's own dark.
+@inline(always)
+pub fn shade(c: Rgb, by: f32, dark: Rgb) -> Rgb {
+    if by >= 0.0 { mix(c, Rgb { r: 255.0, g: 250.0, b: 244.0 }, by) } else { mix(c, dark, -by) }
+}
+
+/// Runs `shader` on every pixel of a rectangle. It returns a colour and how much of it to use.
+@inline(always)
+pub fn paint(mut fb: [u32], c: Canvas, x0: f32, y0: f32, x1: f32, y1: f32, shader: (f32, f32) -> (Rgb, f32)) {
+    let ax = std.num.max((x0 * c.s).to_i32(), c.x0)
+    let ay = std.num.max((y0 * c.s).to_i32(), c.y0)
+    let bx = std.num.min((x1 * c.s).to_i32() + 1, c.x1)
+    let by = std.num.min((y1 * c.s).to_i32() + 1, c.y1)
+    let inv = 1.0 / c.s
+    for y in ay..by {
+        let py = (y.to_f32() + 0.5) * inv
+        for x in ax..bx {
+            let (k, a) = shader((x.to_f32() + 0.5) * inv, py)
+            if a > 0.003 {
+                let i = (y * c.w + x).to_u64()
+                let d = fb[i]
+                let q = 1.0 - a
+                // A little dither keeps long gradients from banding.
+                let n = 0.5 + ((x * 7 + y * 13) & 7).to_f32() * 0.09 - 0.31
+                let r = (d & 255u32).to_f32() * q + k.r * a + n
+                let g = ((d >> 8u32) & 255u32).to_f32() * q + k.g * a + n
+                let b = ((d >> 16u32) & 255u32).to_f32() * q + k.b * a + n
+                fb[i] = 0xff000000u32 | byte(r) | (byte(g) << 8u32) | (byte(b) << 16u32)
+            }
+        }
+    }
+}
+
+@inline(always)
+fn byte(x: f32) -> u32 { if x >= 255.0 { 255u32 } else { x.to_u32() } }
+
+/// How much of a pixel a shape covers, from its distance.
+@inline(always)
+pub fn cover(d: f32, s: f32) -> f32 { unit(0.5 - d * s) }
+
+@inline(always)
+pub fn box_distance(x: f32, y: f32, cx: f32, cy: f32, hw: f32, hh: f32, r: f32) -> f32 {
+    let qx = (x - cx).abs() - hw + r
+    let qy = (y - cy).abs() - hh + r
+    let ox = if qx > 0.0 { qx } else { 0.0 }
+    let oy = if qy > 0.0 { qy } else { 0.0 }
+    let inner = if qx > qy { qx } else { qy }
+    length(ox, oy) + (if inner < 0.0 { inner } else { 0.0 }) - r
+}
+
+@inline(always)
+pub fn line_distance(x: f32, y: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
+    let px = x - ax
+    let py = y - ay
+    let dx = bx - ax
+    let dy = by - ay
+    let t = unit((px * dx + py * dy) / (dx * dx + dy * dy + 0.000001))
+    length(px - dx * t, py - dy * t)
+}
+
+/// Joins two shapes as if they were wet.
+@inline(always)
+pub fn melt(a: f32, b: f32, k: f32) -> f32 {
+    let h = unit(0.5 + 0.5 * (b - a) / k)
+    b + (a - b) * h - k * h * (1.0 - h)
+}
+
+/// A drop: a circle of radius `r1` at the origin, and a small one of radius `r2`, `h` above it.
+@inline(always)
+pub fn drop_distance(x: f32, y: f32, r1: f32, r2: f32, h: f32) -> f32 {
+    let px = x.abs()
+    let py = -y
+    let b = (r1 - r2) / h
+    let a = std.f32.sqrt(1.0 - b * b)
+    let k = py * a - px * b
+    if k < 0.0 {
+        length(px, py) - r1
+    } else if k > a * h {
+        length(px, py - h) - r2
+    } else {
+        px * a + py * b - r1
+    }
+}
+
+pub fn fill_box(mut fb: [u32], c: Canvas, x: f32, y: f32, w: f32, h: f32, r: f32, col: Rgb, a: f32) {
+    let cx = x + w * 0.5
+    let cy = y + h * 0.5
+    let hw = w * 0.5
+    let hh = h * 0.5
+    let s = c.s
+    paint(mut fb, c, x - 1.0, y - 1.0, x + w + 1.0, y + h + 1.0) { px, py =>
+        (col, cover(box_distance(px, py, cx, cy, hw, hh, r), s) * a)
+    }
+}
+
+/// A box with light from above: `top` at the top, `bottom` at the bottom, and a thin bright edge.
+pub fn lit_box(mut fb: [u32], c: Canvas, x: f32, y: f32, w: f32, h: f32, r: f32, top: Rgb, bottom: Rgb, edge: f32) {
+    let cx = x + w * 0.5
+    let cy = y + h * 0.5
+    let hw = w * 0.5
+    let hh = h * 0.5
+    let s = c.s
+    let night = skin(c.skin).dark
+    paint(mut fb, c, x - 1.0, y - 1.0, x + w + 1.0, y + h + 1.0) { px, py =>
+        let d = box_distance(px, py, cx, cy, hw, hh, r)
+        let below = box_distance(px, py - 1.6, cx, cy, hw, hh, r)
+        let above = box_distance(px, py + 1.6, cx, cy, hw, hh, r)
+        let rim = unit((above - below) * 0.4) * unit(1.0 + d / 3.0) * edge
+        let dark = unit((below - above) * 0.4) * unit(1.0 + d / 3.0) * edge
+        let k = shade(shade(mix(top, bottom, unit((py - y) / h)), rim, night), -dark * 0.5, night)
+        (k, cover(d, s))
+    }
+}
+
+/// A soft shadow (or a glow) around a box.
+pub fn soft_box(mut fb: [u32], c: Canvas, x: f32, y: f32, w: f32, h: f32, r: f32, blur: f32, col: Rgb, a: f32) {
+    let cx = x + w * 0.5
+    let cy = y + h * 0.5
+    let hw = w * 0.5
+    let hh = h * 0.5
+    paint(mut fb, c, x - blur, y - blur, x + w + blur, y + h + blur) { px, py =>
+        let t = unit(0.5 - box_distance(px, py, cx, cy, hw, hh, r) / (blur * 2.0))
+        (col, t * t * (3.0 - 2.0 * t) * a)
+    }
+}
+
+pub fn fill_circle(mut fb: [u32], c: Canvas, x: f32, y: f32, r: f32, col: Rgb, a: f32) {
+    let s = c.s
+    paint(mut fb, c, x - r - 1.0, y - r - 1.0, x + r + 1.0, y + r + 1.0) { px, py =>
+        (col, cover(length(px - x, py - y) - r, s) * a)
+    }
+}
+
+/// A light that fades out towards `r`.
+pub fn glow(mut fb: [u32], c: Canvas, x: f32, y: f32, r: f32, col: Rgb, a: f32) {
+    paint(mut fb, c, x - r, y - r, x + r, y + r) { px, py =>
+        let t = unit(1.0 - length(px - x, py - y) / r)
+        (col, t * t * a)
+    }
+}
+
+pub fn ring(mut fb: [u32], c: Canvas, x: f32, y: f32, r: f32, width: f32, col: Rgb, a: f32) {
+    let s = c.s
+    let e = r + width
+    paint(mut fb, c, x - e, y - e, x + e, y + e) { px, py =>
+        (col, cover((length(px - x, py - y) - r).abs() - width * 0.5, s) * a)
+    }
+}
+
+pub fn ellipse(mut fb: [u32], c: Canvas, x: f32, y: f32, rx: f32, ry: f32, col: Rgb, a: f32) {
+    let s = c.s
+    let small = std.f32.min(rx, ry)
+    paint(mut fb, c, x - rx - 1.0, y - ry - 1.0, x + rx + 1.0, y + ry + 1.0) { px, py =>
+        (col, cover((length((px - x) / rx, (py - y) / ry) - 1.0) * small, s) * a)
+    }
+}
+
+pub fn line(mut fb: [u32], c: Canvas, ax: f32, ay: f32, bx: f32, by: f32, width: f32, col: Rgb, a: f32) {
+    let s = c.s
+    let e = width * 0.5
+    paint(
+        mut fb,
+        c,
+        std.f32.min(ax, bx) - e - 1.0,
+        std.f32.min(ay, by) - e - 1.0,
+        std.f32.max(ax, bx) + e + 1.0,
+        std.f32.max(ay, by) + e + 1.0,
+    ) { px, py => (col, cover(line_distance(px, py, ax, ay, bx, by) - e, s) * a) }
+}
+
+/// Draws the curve that `f` gives for each `x`, with a glow. `floor` is where the fill under it ends.
+@inline(always)
+pub fn plot(mut fb: [u32], c: Canvas, x0: f32, y0: f32, x1: f32, y1: f32, width: f32, col: Rgb, a: f32, fill: f32, floor: f32, f: f32 -> f32) {
+    let ax = std.num.max((x0 * c.s).to_i32(), c.x0)
+    let bx = std.num.min((x1 * c.s).to_i32(), c.x1)
+    let inv = 1.0 / c.s
+    let last = 0.0f32
+    for x in ax - 1..bx {
+        let next = f((x.to_f32() + 1.0) * inv)
+        if x >= ax {
+            let px = (x.to_f32() + 0.5) * inv
+            let mid = (last + next) * 0.5
+            let slope = (next - last) * c.s
+            let lean = 1.0 / std.f32.sqrt(1.0 + slope * slope)
+            let span = (next - last).abs() * 0.5
+            let s = c.s
+            paint(mut fb, c, px, y0, px, y1) { _, py =>
+                let off = (py - mid).abs()
+                let d = std.f32.min(off * lean, std.f32.max(off - span, 0.0) + 0.3)
+                let halo = unit(1.0 - d / 9.0)
+                let under = if (py - mid) * (floor - mid) > 0.0 && (py - floor) * (mid - floor) > 0.0 { fill * unit(1.0 - (py - mid).abs() / 70.0) } else { 0.0 }
+                (col, unit(cover(d - width * 0.5, s) + halo * halo * 0.22 + under) * a)
+            }
+        }
+        last = next
+    }
+}
+
+/// Half a ring: a smile, or a frown when `up` is true.
+pub fn smile(mut fb: [u32], c: Canvas, x: f32, y: f32, r: f32, width: f32, up: bool, col: Rgb, a: f32) {
+    let s = c.s
+    let e = r + width
+    let way = if up { -1.0f32 } else { 1.0f32 }
+    paint(mut fb, c, x - e, y - e, x + e, y + e) { px, py =>
+        let dx = (px - x).abs()
+        let dy = (py - y) * way
+        let d = if dy > 0.0 { (length(dx, dy) - r).abs() } else { length(dx - r, dy) }
+        (col, cover(d - width * 0.5, s) * a)
+    }
+}

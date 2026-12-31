@@ -94,6 +94,10 @@ pub enum Target {
     LfoCutoff
     LfoVolume
     LfoRate
+    /// Added to the level that the envelope falls to, read when the key goes down.
+    Sustain
+    /// In dB.
+    Resonance
 }
 
 /// `amount` is added when the controller is all the way up.
@@ -284,7 +288,7 @@ priv fn more_range(id: u64) -> Option<(f64, f64, bool)> {
                     _ => return .None
                 }
             } else if id >= 100 && id < 100 + 4 * MAX_ROUTES {
-                match id % 4 { 0 => (0.0, MAX_SLIDERS.to_f64(), true), 1 => (0.0, 11.0, true), 2 => (0.0, 2.0, true), _ => (-100_000.0, 100_000.0, false) }
+                match id % 4 { 0 => (0.0, MAX_SLIDERS.to_f64(), true), 1 => (0.0, 13.0, true), 2 => (0.0, 2.0, true), _ => (-100_000.0, 100_000.0, false) }
             } else if id >= 200 && id < 200 + 4 * MAX_ROUTES {
                 match id % 4 { 0 => (0.0, MAX_SLIDERS.to_f64(), true), 1 => (0.0, 4.0, true), _ => (0.0, 127.0, false) }
             } else if id >= 300 && id < 300 + MAX_ROUTES {
@@ -365,7 +369,7 @@ priv fn more_of(z: Zone) -> Vec<(u64, f64)> {
     all
 }
 
-priv const TARGETS: [Target; 12] = [.Pitch, .Volume, .Amplitude, .Pan, .Cutoff, .Attack, .Decay, .Release, .LfoPitch, .LfoCutoff, .LfoVolume, .LfoRate]
+priv const TARGETS: [Target; 14] = [.Pitch, .Volume, .Amplitude, .Pan, .Cutoff, .Attack, .Decay, .Release, .LfoPitch, .LfoCutoff, .LfoVolume, .LfoRate, .Sustain, .Resonance]
 
 priv fn target_number(t: Target) -> f64 {
     for i in 0..TARGETS.len() { if TARGETS[i] == t { return i.to_f64() } }
