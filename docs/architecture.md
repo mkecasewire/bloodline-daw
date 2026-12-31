@@ -2203,9 +2203,9 @@ its audio. Nothing in the app opens it: it is there for a repair.
 
 ### Space
 
-Effect `254` serves the panel **Space**: 0 asks for the sums, 1 clears the sound from plugins, 5 the videos, and a song times 8 plus 2 removes the
+Effect `254` serves the panel **Space**: 0 asks for the sums, 1 clears the sound from plugins, 5 the videos, 7 the files that large exports leave in private storage (`web/export-files.js`), and a song times 8 plus 2 removes the
 unused files of the open song, plus 3 deletes the versions without a name of any song, plus 4 its stretched audio, and plus 6 joins its doubles. The
-host answers each with `app_space` and `{ open, writable, note, plugins, videos, library, shared, other, songs: [{ id, name, project, steps, recordings, frozen,
+host answers each with `app_space` and `{ open, writable, note, plugins, videos, library, temporary, shared, other, songs: [{ id, name, project, steps, recordings, frozen,
 unused, stretched, versions, shared, unnamed, alike }] }` in bytes, the largest song first. `alike` counts recordings that are
 as long as another of the song.
 
@@ -2233,7 +2233,8 @@ What is deleted, and what never is:
 - Sound from plugins asks first: it can be made again only with the companion and every one of the plugins.
 
 When a write to `bloodline` is refused because the disk is full, `squeeze` in `web/store.js` lets go of one thing after another and
-tries again: the cache of `web/render-store.js`, the undo steps of all songs, then the videos, which it tells the person.
+tries again: the cache of `web/render-store.js`, the undo steps of all songs, then the videos, which it tells the person. The stores of own
+sounds, templates and references write through `store.squeeze` too.
 Saving a song and storing a recording also delete the oldest versions without a name; the pieces of a recording under way
 do not. A transaction counts as written only at `complete`: a full disk can refuse it after each request has succeeded.
 
@@ -3745,7 +3746,9 @@ song.
 
 `web/render-store.js` keeps results in IndexedDB, up to 1 GB, by a digest of all that went into them: the plans, the audio,
 the plugins and their settings. Without the companion a track plays the stored result that fits. Once such a track is
-changed, it plays without its plugins until the companion runs. The cache gives way under storage pressure. Optionally, format-1 archives
+changed, it plays without its plugins until the companion runs. The cache gives way under storage pressure, except for the songs that a tab
+has open: each result lists the song and track that it is for, and the locks of the songs tell which are open. The keys of what went stay in
+the settings (`removedSounds`). A track without a stored result asks for its key there, and `lacking` tells the page to say so. Optionally, format-1 archives
 carry a separate `plugins/index.json` and numbered FLAC files. Old readers check their CRCs and skip them.
 The imported records stay with the receiving song. The portable key uses the source audio and plans with
 local ids remapped so adding tracks can still match. Only missing plugins use this copy.
