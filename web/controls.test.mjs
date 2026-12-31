@@ -360,7 +360,8 @@ test('Mackie desk pairing sends feedback on app changes and survives unplug/repl
 /** A launcher of three rows and four tracks, and what is asked of it. */
 function launcher(saved) {
   const midi = fakeMidi()
-  const settings = openSettings(memoryStorage())
+  const storage = memoryStorage()
+  const settings = openSettings(() => storage)
   if (saved) settings.set('controllers', saved)
   const asked = []
   const reports = []
@@ -448,4 +449,54 @@ test('two pads of no known box ask again and assign nothing', async () => {
   box.send([0x90, 36, 100])
   assert.equal(controls.assignments().length, 16)
   assert.equal(controls.assignments().find((a) => a.number === 48).parameter, 'pad.cell.0.0')
+})
+
+test('teach an unfamiliar eight by eight box from the corners, including reversed columns', async () => {
+  const { midi, settings, asked, reports, controls } = launcher()
+  const box = midi.addInput('box')
+  await controls.learn('pad.teach')
+  for (const [n, place] of [[15, 'bottom left'], [8, 'bottom right'], [92, 'top right'], [99, 'top left']]) {
+    assert.ok(reports.at(-1)[1].includes(place))
+    box.send([0x90, n, 100])
+    box.send([0x80, n, 0])
+  }
+  assert.equal(controls.assignments().length, 64)
+  assert.equal(settings.get('controllers').assignments.length, 64)
+  assert.match(reports.at(-1)[1], /^D$/m)
+  box.send([0x90, 73, 100])
+  assert.deepEqual(asked, [[4, 0, 2, 2]])
+})
+
+test('saved pads wait for permission and hot-plug, restore playing and recording lamps and go dark immediately', async () => {
+  const binding = input => ({ input, channel: 0, type: 'note', number: 11, parameter: 'pad.cell.0.0', mode: 'button' })
+  const { midi, clock, controls, grid } = launcher({ assignments: [binding('a'), binding('b')] })
+  midi.navigator.permissions = { query: async () => ({ state: 'denied' }) }
+  assert.equal(await controls.resume(), false)
+  assert.equal(midi.calls(), 0)
+  midi.navigator.permissions.query = async () => ({ state: 'granted' })
+  assert.equal(await controls.resume(), true)
+  grid[0] = '3'
+  const a = midi.addInput('a', 'Launchpad X')
+  const first = midi.addOutput('1', 'Launchpad X')
+  midi.addInput('b', 'Launchpad X')
+  const second = midi.addOutput('2', 'Launchpad X')
+  clock.advance(20)
+  assert.deepEqual(first.sent, [[0x90, 11, 21]])
+  midi.disconnect(a)
+  midi.disconnect(first)
+  midi.reconnect(first)
+  midi.reconnect(a)
+  clock.advance(20)
+  assert.deepEqual(first.sent.at(-1), [0x90, 11, 21])
+  assert.deepEqual(second.sent, [[0x90, 11, 21]])
+  grid[0] = '4'
+  controls.sync()
+  clock.advance(20)
+  assert.deepEqual(second.sent.at(-1), [0x90, 11, 5])
+  controls.dark()
+  assert.equal(first.sent.at(-1)[2], 0)
+  controls.sync()
+  controls.close()
+  clock.advance(20)
+  assert.equal(second.sent.at(-1)[2], 0)
 })

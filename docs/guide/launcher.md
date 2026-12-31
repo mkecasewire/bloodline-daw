@@ -121,12 +121,19 @@ To assign one pad or button, choose something else from that list: this cell, th
 **All back**, **Capture**, the buttons of the transport, or moving the pads. Then press the pad. A right click on **Capture**
 or on a button of the transport opens the same list. **Esc** stops assigning.
 
-A pad belongs to a place in the grid, not to one loop, so it works in every song. **Move the pads one row down** and its three
-sisters bring other places under the same pads. The assignments stay in this browser and come back when you plug the box in
-again. After opening the page anew, click **Connect** under **Controllers** in the preferences.
+For another eight by eight grid, choose [Launcher: Teach a box](app). Press the four corners once each,
+starting at the bottom left, then bottom right, top right and top left. The numbers or channels must change by a
+steady step along each row and column.
 
-The pads show what is in the grid: dark is empty, and filled, waiting and playing have a colour each. If the box can only
-light in one colour, waiting and playing are bright and filled is dim.
+A frame shows up to eight rows and eight tracks. Click the name area of a cell to put the top left pad there.
+Assign **Move the pads one row down** and the other directions to the arrow buttons of your box to move the frame.
+
+The browser remembers the assignments. If MIDI permission still holds, the pads work when the page opens or when
+you plug the box in later. If asked, open [Preferences: Controllers](app) and click **Connect** or **Try again**.
+
+Dark is empty. On colour boxes a clip takes its own colour or the track's colour where possible. On RGB Launchpads
+and APCs, yellow means waiting, green means playing and red means recording. On single-colour boxes, a filled pad
+is dim and an active one is bright.
 
 The numbers of the lamps come from the makers' documents for Launchpad X, the older Launchpad S, and APC40 in both kinds. Other
 Launchpads, APC mini, APC Key 25, Fire, Push and boxes with 16 or 8 pads are expected to work the same way. No box has been

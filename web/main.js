@@ -1000,6 +1000,8 @@ const syncPanel = createSyncPanel({
 })
 // Added before the UI host's own listener, which closes the app when the page goes away.
 addEventListener('pagehide', (event) => {
+  if (event.persisted) controls.dark()
+  else controls.close()
   syncPanel.dispose()
   midiOut.close()
   problems.playing(false)
@@ -1135,7 +1137,9 @@ try {
   startOffline(offerUpdate, updateNotice)
   tellNews(!!saved)
   settle(resumeMidi())
-  settle(controls.resume())
+  settle(controls.resume().then(ok => {
+    if (!ok) inform('To use your pads, open Preferences, choose Controllers and click Connect or Try again.')
+  }))
   settle(syncPanel.resume())
   settle(mySounds.start())
   settle(tellBackup(true))
@@ -1192,6 +1196,7 @@ function selectPreview() {
 
 function update() {
   if (restoring) return
+  if (!songPlaying) controls.sync()
   selectPreview()
   spectrum(ui)
   painting(ui)
@@ -3808,6 +3813,7 @@ async function switchSong(enter) {
     drawNotice()
     sendHostState(SAVE.saving)
     const done = await enter()
+    controls.dark()
     clearTimeout(saveTimer)
     saveTimer = 0
     revision = ui.exports.app_revision(ui.handle)
