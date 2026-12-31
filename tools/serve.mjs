@@ -12,6 +12,7 @@ const TYPES = {
   '.png': 'image/png',
   '.webmanifest': 'application/manifest+json',
   '.wasm': 'application/wasm',
+  '.txt': 'text/plain; charset=utf-8',
   '.wgsl': 'text/plain; charset=utf-8',
 }
 
