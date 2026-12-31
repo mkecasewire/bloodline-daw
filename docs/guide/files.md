@@ -45,9 +45,15 @@ The count and size at the bottom still include hidden files.
 Drag a name onto the arrangement to reuse the whole recording, even if you trimmed the
 original clip. Double-click to add it at the start marker on an empty or new track.
 
+Hold **Ctrl** (**Cmd** on a Mac) and click more names to select several, or **Shift** to select all up to there. With the keyboard, hold
+**Shift** and use the up and down arrows. The triangle then plays them one after the other, and below it **To tracks** puts each on a new
+track at the start marker, **Save** gives you a ZIP of WAV files, and **Remove** asks and then removes those that the song does not need.
+
 A blue bar marks files used by audio clips. **Remove unused** asks before clearing unused
 audio from the project. **Remove files** cannot be undone. Files needed for undo or redo
 stay. This does not delete the originals on your computer.
+
+A file that a tool made from a clip has the name of the track in front, such as **Voice - Correct pitch**.
 
 ## Open a folder of single tracks as a song
 
@@ -59,7 +65,8 @@ bottom offers **Open as the tracks of one song**. Nothing in the song changes be
 - Names lose their numbers and what all of them share, such as the title. The names tell which tracks are drums, bass, chords, melody,
   voice or effects. That gives them a colour, an order and a group. Click the kind at the right to change it.
 - Tempo, bars and key are found by listening. The grid moves to the music and nothing is stretched. Names
-  such as Kick, Snare and Bass help. If the tempo is wrong, for example half as fast, click another one beside **It could be**. Take the
+  such as Kick, Snare and Bass help. If the tempo is wrong, for example half as fast, click another one beside **It could be**. Click 3, 4 or 6 beside **Beats in a bar** if the
+  bars are wrong; a short recording in three is easily taken for four. Take the
   tick away if none is right. A key without a tick is only a guess. A song that has other clips already keeps its own.
 - Silent files, files with the same sound as another and what may be a mix of the whole song have no tick at first. Whatever has no
   tick stays in Project audio.
