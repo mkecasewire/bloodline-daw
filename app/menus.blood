@@ -46,6 +46,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Followed { of, x, y } => followed_menu(mut v, m, of, x, y)
         .Instrument { menu } => instrument_menu(mut v, m, menu)
         .BassStep { step, octave, x, y } => bass_step_menu(mut v, m, step, octave, x, y)
+        .SoundBrowser => sounds_panel(mut v, m)
         .MySounds { view } => draw_my_sounds(mut v, m, view)
         .Strips => strips_menu(mut v, m)
         .TrackViews => draw_views_menu(mut v, m)

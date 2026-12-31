@@ -30,6 +30,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Put a better kick under a recorded one.** **Support with a sound…** finds the hits of a recorded drum, to a fraction of a millisecond, and
   puts a second sound under each, as loud as the hit. It comes as a drum track that you can edit. **Replace it** also silences the
   original. Select the clips of the drum first. [Support with a sound…](app) Read more in [Mixing](mixing.md).
+- **Find a sound by group, search or favourites.** Click the name of an instrument's sound: every click plays the sound, **Enter** keeps
+  it and **Escape** brings back the one before. [Find a sound…](app) Read more in [Choose an instrument](instruments.md).
 - **See and shape how clips blend.** The waves of a crossfade are as loud as they sound. Below the tracks you see how long it is, can
   type another length and choose its curve: equal loudness, straight or quick. Drag the line of any fade up or down to bend it.
   Blended clips now stay blended when the tempo changes. Read more in [The arrangement](arrangement.md).
