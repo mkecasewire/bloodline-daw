@@ -789,6 +789,14 @@ pub fn Device.play_keys(mut d: Device, keys: [PlayedKey]) {
             resonators_play(mut u, keys, snap)
             d.unit = .Resonators(move u)
         }
+        .Filter(u) => {
+            filter_play(mut u, keys, snap)
+            d.unit = .Filter(move u)
+        }
+        .Pitcher(u) => {
+            pitcher_play(mut u, keys, snap)
+            d.unit = .Pitcher(move u)
+        }
         other => { d.unit = move other }
     }
 }

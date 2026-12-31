@@ -381,7 +381,7 @@ pub fn looks_ahead(kind: u32) -> bool { kind == LIMITER || kind == SATURATOR || 
 pub fn takes_key(kind: u32) -> bool { kind == COMPRESSOR || kind == VOCODER || kind == BUS_GLUE || kind == MAKE_ROOM }
 
 /// Whether the notes of a track, or the chords of the song, can play this effect. None of these takes a key too.
-pub fn takes_notes(kind: u32) -> bool { kind == RESONATORS }
+pub fn takes_notes(kind: u32) -> bool { kind == RESONATORS || kind == FILTER || kind == PITCHER }
 
 /// Whether this is an instrument.
 pub fn is_instrument(kind: u32) -> bool {

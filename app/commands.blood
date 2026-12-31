@@ -650,7 +650,7 @@ pub fn missing_on(m: Model, needs: Need, id: u32) -> str {
         .Effect => (!m.chosen_effects().is_empty(), "Open the effects of a track and select one first.")
         .Device => (m.dock is .Some(d) && d.device != 0, "Open an effect or an instrument first.")
         .Sidechain => (m.has_sidechain(), "Open a compressor, a vocoder or a plugin with a sidechain first.")
-        .Played => (m.played_open(), "Open Resonators first.")
+        .Played => (m.played_open(), "Open Resonators, Filter or Pitch and harmony first.")
         .AutoRange => (m.range_part(), "Hold Shift and drag in an automation lane first to select time.")
         .AutoLane => (m.range_lane().is_some(), "Click in an automation lane first.")
         .Line => (m.line_at().is_some(), "Go to an automation lane or select one audio clip first.")
