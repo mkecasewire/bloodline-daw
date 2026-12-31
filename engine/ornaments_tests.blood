@@ -5,7 +5,7 @@ test "a trill under a hand goes on through start and stop, and ends with its key
     let e = open()
     let out = Vec.filled<f64>(HAND_WORDS, 0.0)
     assert e.set_plan(organ([])) == PLAN_OK
-    let words = [catalog.NOTE_ORNAMENTS.to_f64(), 11.0]
+    let words: Vec<f64> = [catalog.NOTE_ORNAMENTS.to_f64(), 11.0]
     for p in catalog.params(catalog.NOTE_ORNAMENTS) { words.push(p.default) }
     words.push(0.0)
     for end in 0..2u64 {
