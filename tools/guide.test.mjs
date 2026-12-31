@@ -55,6 +55,16 @@ test('only news is inline, every page and picture is cached, and all local links
   assert.ok(!page.includes('data:image/png'))
 })
 
+test('the search with Ctrl+K knows every question on its page, in the same order', () => {
+  const page = readFileSync(new URL('../docs/guide/questions.md', import.meta.url), 'utf8')
+  const app = readFileSync(new URL('../app/questions.blood', import.meta.url), 'utf8')
+  const headings = Array.from(page.matchAll(/^## (.+)$/gm), m => m[1])
+  assert.equal(headings.length, 30)
+  assert.deepEqual(Array.from(app.matchAll(/Question \{ title: "([^"]+)"/g), m => m[1]), headings)
+  // Another answer that a text names is one of them too.
+  for (const [, name] of page.matchAll(/(?:[Rr]ead|see) "([^"]+)"/g)) assert.ok(headings.includes(name), name)
+})
+
 test('wrapped text, lists, tables and links use known elements with escaped contents', (t) => {
   const { guide, build } = site(t)
   writeFileSync(join(guide, 'README.md'), [
