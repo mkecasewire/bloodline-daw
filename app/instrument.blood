@@ -232,17 +232,20 @@ priv fn instrument_menu(mut v: ui.View<Msg>, m: Model, menu: InstrumentMenu) {
     let left = m.column_w() + 12.0
     let y = m.h - m.status_h() - m.dock_h() + TABS_H + TITLE_H
     let kind = if m.song.device(d.device) is .Some(x) { x.kind } else { 0 }
+    // Where its button has no room.
+    let between = m.w < BLEND_WIDE && has_blends(kind)
     match menu {
         .Samples { page } => sample_menu(mut v, m, page)
         .Wave { menu: list } => wave_menu(mut v, m, list)
         .Styles { first } => style_menu(mut v, m, d, left + 492.0, y, first)
-        .Kinds => panel(mut v, m, left, y, 160.0, (offered_instruments().len() + 3).to_f64() * ITEM_H) { mut v =>
+        .Kinds => panel(mut v, m, left, y, 160.0, (offered_instruments().len() + if between { 4 } else { 3 }).to_f64() * ITEM_H) { mut v =>
             for k in offered_instruments() { v.col_ix(k.to_u64(), ui.Box {}) { mut v =>
                 item(mut v, "kind", catalog.kind_name(k) ?? "", 160.0, k == kind, Msg.Instrument { msg: .Choose { kind: k } })
             } }
             item(mut v, "vst", "VST3 instrument…", 160.0, kind == session.PLUGIN, Msg.Plugin { msg: .Choose })
             item(mut v, "hardware", "Hardware synth", 160.0, kind == catalog.HARDWARE, Msg.Instrument { msg: .Choose { kind: catalog.HARDWARE } })
             item(mut v, "find", "Find a sound…", 160.0, false, Msg.Browse { msg: .Open })
+            if between { item(mut v, "between", "Between two sounds…", 160.0, false, Msg.Blend { msg: .Open { track: d.track } }) }
         }
         .Confirm { kind: new_kind, index } => {
             let replacing = kind != new_kind
@@ -370,6 +373,7 @@ priv fn draw_instrument(mut v: ui.View<Msg>, m: Model, d: Dock) {
         button(mut v, "prev", "Previous", .Plain, 70.0, 23.0, false, Msg.Browse { msg: .Skip { down: false } })
         button(mut v, "sound", name, .Field, if m.w < WIDE_W { 92.0 } else if m.w < 1010.0 { 100.0 } else { 154.0 }, 23.0, false, Msg.Browse { msg: .Open })
         button(mut v, "next", "Next", .Plain, 48.0, 23.0, false, Msg.Browse { msg: .Skip { down: true } })
+        blend_button(mut v, m, d, x)
         original_button(mut v, x)
         button(mut v, "remove", "Remove instrument", .Plain, 132.0, 23.0, false, Msg.Device { msg: .Remove })
         if pages > 1 { setting_pages(mut v, page, pages) }

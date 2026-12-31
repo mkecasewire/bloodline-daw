@@ -10,6 +10,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 - **Listen on headphones while the room hears the mix.** Choose a [Second output…](app) for the click, and mark tracks and cells
   with **Listen first** to hear them before the audience does. Read more in [Launching loops](launcher.md).
+- **Find the sound between two sounds.** Choose two sounds of an instrument and move a slider from one to the other, or let
+  **Surprise me** make six relatives of the sound you have. Open **Between two sounds…** in the panel of the instrument.
+  Read more in [Choose an instrument](instruments.md).
 - **Hear past the faults of your room.** A microphone finds the bass notes that boom at your desk, and Bloodline turns them down for your
   ears only. [Check your room…](app) Read more in [Mixing](mixing.md).
 - **Hum a note and play it on every key.** Right-click a clip of one note and choose **Edit audio › Instrument of its tones…**. High keys are as slow
