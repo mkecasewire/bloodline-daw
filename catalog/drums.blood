@@ -13,6 +13,45 @@ pub const DRUM_PADS: u32 = 16
 /// Number of recordings available to each pad.
 pub const PAD_LAYERS: u32 = 8
 
+/// The lowest of the velocities 1 to 127 that plays a layer other than the first, where all share them evenly.
+pub fn even_border(layers: u32, layer: u32) -> u32 { (layer * 127 + layers - 1) / layers }
+
+/// Whether words say how the layers of the pads share the velocities. There are none, or for each pad 1 for a soft blend, then the lowest
+/// velocity of its second layer and of those after it, rising, and 0 for the rest. A pad whose number of layers does not
+/// fit its borders shares evenly.
+pub fn valid_pad_borders(words: [f64]) -> bool {
+    if words.is_empty() { return true }
+    let row = PAD_LAYERS.to_u64()
+    if words.len() != DRUM_PADS.to_u64() * row { return false }
+    for i in 0..words.len() {
+        let x = words[i]
+        if i % row == 0 { if x != 0.0 && x != 1.0 { return false }; continue }
+        if x == 0.0 { continue }
+        if !(x >= 2.0 && x <= 127.0) || x != std.f64.floor(x) { return false }
+        if i % row > 1 && words[i - 1] >= x || i % row > 1 && words[i - 1] == 0.0 { return false }
+    }
+    true
+}
+
+/// The borders of a pad with this many layers, from its row of `valid_pad_borders`, 0 for those it does not have.
+pub fn borders_of(row: [f64], layers: u32) -> [f64; 8] {
+    let out: [f64; 8] = [0.0; 8]
+    let n = layers.to_u64()
+    let own = row.len() == 8 && n > 1 && row[n - 1] != 0.0 && (n == 8 || row[n] == 0.0)
+    for k in 1..n { out[k] = if own { row[k] } else { even_border(layers, k.to_u32()).to_f64() } }
+    out
+}
+
+/// How far a soft blend reaches to each side of a border, at most.
+pub const BLEND_REACH: f64 = 10.0
+
+/// Half the width of the blend at a border: no blend reaches into the next one.
+pub fn blend_reach(borders: [f64; 8], layers: u32, layer: u64) -> f64 {
+    let below = if layer == 1 { 1.0 } else { borders[layer - 1] }
+    let above = if layer + 1 >= layers.to_u64() { 128.0 } else { borders[layer + 1] }
+    std.f64.min(BLEND_REACH, 0.5 * std.f64.min(borders[layer] - below, above - borders[layer]))
+}
+
 priv const PAD_SETTINGS: [Param; 13] = [
     Param { name: "Source", unit: "", min: 0.0, max: 6.0, default: 0.0, whole: true },
     Param { name: "Pitch", unit: "semitones", min: -24.0, max: 24.0, default: 0.0 },

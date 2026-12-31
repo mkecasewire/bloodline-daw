@@ -60,7 +60,8 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
             let (w, h) = m.choice_size(index)
             panel(mut v, m, x, y, w, h) { mut v => draw_choices(mut v, m, index, |mut v, label, on, move msg| { item(mut v, "choice", label, SETTING_MENU_W, on, move msg) }) }
         }
-        .Key => key_menu(mut v, m)
+        .Key | .FitKey => key_menu(mut v, m)
+        .DripSounds { bank, x, y } => drip_menu(mut v, m, bank, x, y)
         .Plugins => draw_plugins(mut v, m)
         .PluginSettings { device } => draw_settings(mut v, m, device)
         .WriteWays { x, y } => write_ways(mut v, m, x, y)
@@ -133,6 +134,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .PaintOut => paint_panel(mut v, m)
         .Pencil => pencil_panel(mut v, m)
         .Voice => voice_panel(mut v, m)
+        .Cover => cover_panel(mut v, m)
         .HearNotes => hear_panel(mut v, m)
         .Beats => beats_panel(mut v, m)
         .Zones { .. } => zones_panel(mut v, m)
@@ -182,6 +184,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Export => draw_export(mut v, m)
         .Drum { menu } => drum_menu(mut v, m, menu)
         .Pads { x, y } => pads_menu(mut v, m, x, y)
+        .KickTo => kick_menu(mut v, m)
         .Slices => slices_panel(mut v, m)
         .CutPauses => cut_pauses_panel(mut v, m)
         .FindParts => find_parts_panel(mut v, m)

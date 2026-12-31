@@ -41,7 +41,7 @@ pub enum RollPart { Grid, Velocity }
 
 /// What the pointer is over or took hold of. Notes go by their place in the list.
 @derive(Copy, Eq)
-pub enum RollGrab { None, Empty, Note { ix: u64 }, End { ix: u64 }, Velocity { ix: u64 }, Ramp, Line { ix: u64 }, Shape { tool: ShapeTool } }
+pub enum RollGrab { None, Empty, Note { ix: u64 }, End { ix: u64 }, Velocity { ix: u64 }, Ramp, Line { ix: u64 }, Shape { tool: ShapeTool }, ZoomButton }
 
 @derive(Copy, Eq)
 pub enum RollMenu { None, Grid, Scale, Parts, Change, Lane, More }
@@ -965,7 +965,7 @@ priv fn follow(mut r: Roll, d: RollDrag, t: Touch) -> bool {
             r.follow_rest(r.taken_along(d), false) { c, _, them => [c.levelled(x, c.level(x) + up) for x in them] }
         }
         .Shape { tool } => r.shape(tool, d, t)
-        .Ramp | .Line { .. } | .None => true
+        .Ramp | .Line { .. } | .None | .ZoomButton => true
     }
 }
 
@@ -1422,7 +1422,8 @@ priv fn place_note(mut r: Roll) {
     for n in r.chosen() { if !(last is .Some(x) && x.start + x.length >= n.start + n.length) { last = .Some(n) } }
     let made = if last is .Some(x) { notes.Note { start: x.start + x.length, ..x } } else {
         let at = if r.marker >= r.from && r.marker < r.to { r.marker } else { r.from }
-        let first = if r.drums.is_empty() { 60 } else { catalog.DRUM_FIRST.to_i32() }
+        let kick = catalog.DRUM_FIRST.to_i32()
+        let first = if r.drums.is_empty() { 60 } else if is_drum(r.key_name(kick)) { kick } else { r.first_key }
         notes.Note { start: at - r.origin, length: r.some_unit(), pitch: if r.lock { r.locked(first) } else { first }, velocity: NEW_VELOCITY }
     }
     let room = r.to - r.origin - made.start

@@ -85,8 +85,8 @@ pub struct StepGrid {
     priv rev: u64 = 0
 }
 
-// Where everything lies. `bar` is the steps in a bar.
-pub struct StepLay { rule: StepRule, rows: Vec<i32>, top: u64, shown: u64, bar: u64, first: u64, cols: u64, cell: f64 }
+// Where everything lies. `bar` is the steps in a bar, and `groups` those on which its beats or groups begin.
+pub struct StepLay { rule: StepRule, rows: Vec<i32>, top: u64, shown: u64, bar: u64, groups: Vec<u64>, first: u64, cols: u64, cell: f64 }
 
 // Notes as steps
 
@@ -217,18 +217,23 @@ priv fn repeat_row(row: [notes.Note], g: StepRule, key: i32, len: u64, others: [
 
 // Patterns
 
-// A style with bars of this many beats, chosen by the seed.
-priv fn style_for(beats: u32, seed: u64) -> Option<u32> {
-    let fits: Vec<u32> = []
-    for i in 0..patterns.STYLE_COUNT { if patterns.style(i) is .Some(s) && s.numerator * 4 == beats * s.denominator { fits.push(i) } }
+// A style for bars of this signature, or else for bars as long, chosen by the seed.
+priv fn style_for(sign: session.Signature, seed: u64) -> Option<u32> {
+    let (fits, long): (Vec<u32>, Vec<u32>) = ([], [])
+    for i in 0..if sign.long() == 4.0 { patterns.STYLE_COUNT } else { patterns.IDEA_STYLES } {
+        let .Some(s) = patterns.idea_style(i) else { continue }
+        if s.numerator * sign.value == sign.beats * s.denominator { long.push(i) }
+        if s.numerator == sign.beats && s.denominator == sign.value { fits.push(i) }
+    }
+    if fits.is_empty() || sign.long() == 4.0 { fits = move long }
     if fits.is_empty() { .None } else { .Some(fits[seed % fits.len()]) }
 }
 
 // The drums of a style on straight sixteenths, with `feel` beats of delay on every second one.
 priv fn drums_of(style: u32, bars: u32, density: u32, complexity: u32, seed: u64, feel: f64) -> Vec<notes.Note> {
-    let .Some(p) = patterns.generate(patterns.Settings { style, bars, density, complexity, humanise: 0 }, seed) else { return [] }
+    let .Some(drums) = patterns.idea_line(patterns.Settings { style, bars, density, complexity, humanise: 0 }, seed, 0, 0, 0) else { return [] }
     let out: Vec<notes.Note> = []
-    for n in p.drums {
+    for n in drums {
         let sixteenth = std.f64.floor(n.start * 4.0 + 0.001)
         out.push(notes.Note { start: sixteenth / 4.0 + if sixteenth.to_u64() % 2 == 1 { feel } else { 0.0 }, length: 0.25, pitch: n.pitch, velocity: n.velocity })
     }
@@ -236,19 +241,19 @@ priv fn drums_of(style: u32, bars: u32, density: u32, complexity: u32, seed: u64
 }
 
 // Another rhythm for a pad: that of a kick, snare or hat in one of the styles, or else about as many hits as before spread evenly.
-priv fn vary_row(row: [notes.Note], g: StepRule, key: i32, beats: u32, seed: u64, feel: f64) -> Vec<notes.Note> {
+priv fn vary_row(row: [notes.Note], g: StepRule, key: i32, sign: session.Signature, seed: u64, feel: f64) -> Vec<notes.Note> {
     let lane: i32 = match key { 35 | 36 => 36, 37 => 37, 38 | 39 | 40 => 38, 42 | 44 => 42, _ => 0 }
-    let bar = beats.to_f64()
+    let bar = sign.long()
     let bars = std.f64.max(1.0, std.f64.ceil((g.to - g.from) / bar - 0.001))
     let source: Vec<notes.Note> = []
     let long: f64 = 4.0
-    if lane != 0 && style_for(beats, seed) is .Some(style) {
+    if lane != 0 && style_for(sign, seed) is .Some(style) {
         source = [n for n in drums_of(style, 4, 65, 50, seed, feel) if n.pitch == lane]
     } else {
         long = 1.0
-        let steps = beats * 4
+        let steps = std.f64.round(bar * 4.0).to_u32()
         let usual = std.f64.round(row.len.to_f64() / bars).to_u32() + (seed % 3).to_u32()
-        let hits = patterns.euclidean(steps, std.num.clamp(usual, 2, steps / 2 + 1) - 1, (seed % steps.to_u64()).to_i32()) ?? []
+        let hits = patterns.euclidean(steps, std.num.clamp(usual, 2, std.num.max(2, steps / 2 + 1)) - 1, (seed % steps.to_u64()).to_i32()) ?? []
         for i in 0..hits.len() {
             if hits[i] { source.push(notes.Note { start: i.to_f64() / 4.0 + if i % 2 == 1 { feel } else { 0.0 }, length: 0.25, pitch: key, velocity: if i % 4 == 0 { 0.8 } else { 0.6 } }) }
         }
@@ -276,7 +281,7 @@ priv fn tom_pad(pitch: i32, pads: [i32]) -> i32 {
 /// Snare and toms over the last two beats of the clip, in place of all but the kick. `.None` if no pad fits.
 pub fn fill_end(xs: [notes.Note], g: StepRule, pads: [i32], seed: u64, feel: f64) -> Option<Vec<notes.Note>> {
     let from = std.f64.max(g.from, g.to - 2.0)
-    let style = style_for(4, seed) ?? 0
+    let style = style_for(session.Signature { bar: 0, beats: 4 }, seed) ?? 0
     let made: Vec<notes.Note> = []
     for n in drums_of(style, 1, 100, 90, seed, feel) {
         let pad = if n.pitch == 36 || n.pitch == 42 { -1 } else { tom_pad(n.pitch, pads) }
@@ -296,7 +301,14 @@ pub fn fill_end(xs: [notes.Note], g: StepRule, pads: [i32], seed: u64, feel: f64
 priv fn step_rows(r: Roll) -> Vec<i32> {
     let used = Vec.filled(PITCHES.to_u64(), false)
     for n in r.list { used[n.pitch.to_u64()] = true }
-    [p for p in 0..PITCHES if used[p.to_u64()] || !(r.key_name(p).is_empty() || r.key_name(p) == "Empty")]
+    [p for p in 0..PITCHES if used[p.to_u64()] || is_drum(r.key_name(p))]
+}
+
+// The steps on which the groups of a bar begin, such as those of 3+2+2.
+priv fn step_groups(sign: session.Signature, w: f64) -> Vec<u64> {
+    let out = [std.f64.round(i.to_f64() * sign.note() / w).to_u64() for i in 0..sign.beats if sign.strong() >> i & 1 == 1]
+    out.dedup()
+    out
 }
 
 priv fn lay_steps(s: StepGrid, r: Roll) -> StepLay {
@@ -311,7 +323,7 @@ priv fn lay_steps(s: StepGrid, r: Roll) -> StepLay {
     let cell = std.f64.clamp(std.f64.floor(room / (fit * bar).to_f64()), 4.0, MOST_STEP_W)
     let top = std.num.min(s.top, rows.len() - std.num.min(rows.len(), shown))
     let first = std.num.min(s.bar, bars - fit) * bar
-    StepLay { rule, rows, top, shown, bar, first, cols: std.num.min(fit * bar, rule.count() - first), cell }
+    StepLay { rule, rows, top, shown, bar, groups: step_groups(r.meter.change(r.from), w), first, cols: std.num.min(fit * bar, rule.count() - first), cell }
 }
 
 /// Whether the open clip shows as steps: only that of a drum machine or a sampled kit can.
@@ -584,10 +596,11 @@ priv fn Model.vary_steps(mut m: Model, l: StepLay, key: i32) {
     let old = row_notes(now, g, key)
     let looped = m.step_grid.loop_of(now, g, key)
     let len = if looped is .Some(i) { m.step_grid.loops[i].len } else { g.count() }
-    let beats = std.num.max(1, std.f64.round(l.bar.to_f64() * g.w).to_u32())
+    let .Some(n) = m.notes else { return }
+    let sign = n.roll.meter.change(n.roll.from)
     // A short row can come out as it was, or empty.
     for _ in 0..24 {
-        let row = vary_row(old, g, key, beats, m.next_seed_of_steps(), step_feel_beats(now, g))
+        let row = vary_row(old, g, key, sign, m.next_seed_of_steps(), step_feel_beats(now, g))
         let made = [(n.start, n.velocity) for n in row_notes(with_row(now, g, key, row, len), g, key)]
         if made.is_empty() || made == [(n.start, n.velocity) for n in old] { continue }
         if looped.is_some() { m.put_row(g, key, row, len) } else { let _ = m.put_steps(with_row(now, g, key, row, len)) }
@@ -617,7 +630,7 @@ priv fn timing_text(off: f64) -> str {
     if x == 0 { "On time" } else { "$x% ${if off > 0.0 { "late" } else { "early" }}" }
 }
 
-priv fn step_pad_name(r: Roll, key: i32) -> str { if r.key_name(key).is_empty() || r.key_name(key) == "Empty" { pitch_text(key) } else { r.key_name(key) } }
+priv fn step_pad_name(r: Roll, key: i32) -> str { if !is_drum(r.key_name(key)) { pitch_text(key) } else { r.key_name(key) } }
 
 /// What the status bar says about the steps.
 pub const STEPS_HINT: str = "Click to set a step, drag along the row for more, up or down for the strength, right-click to clear it. Or use the arrow keys and Enter."
@@ -699,27 +712,26 @@ priv fn draw_step_bar(mut v: ui.View<Msg>, m: Model, r: Roll, l: StepLay) {
 priv fn draw_step_ruler(mut v: ui.View<Msg>, r: Roll, l: StepLay) {
     let bg = v.style(ui.Style { bg: .Some(rgb(PANEL)), clip_children: true })
     v.stack("ruler", ui.Box { h: px(ROLL_RULER_H), style: bg }) { mut v =>
-        let beat = l.beat()
-        for i in 0..l.cols { if i % beat == 0 { block(mut v, l.x(i), if (l.first + i) % l.bar == 0 { 4.0 } else { 12.0 }, 1.0, ROLL_RULER_H, rgb(RULE)) } }
+        for i in 0..l.cols { if l.begins(l.first + i) { block(mut v, l.x(i), if (l.first + i) % l.bar == 0 { 4.0 } else { 12.0 }, 1.0, ROLL_RULER_H, rgb(RULE)) } }
         for i in 0..l.cols {
-            if i % beat != 0 { continue }
             let at = l.first + i
+            if !l.begins(at) { continue }
             let whole = at % l.bar == 0
             // Beats of the clip, whose first bar is 1.
-            let text = if whole { "${at / l.bar + 1}" } else { "${at / l.bar + 1}.${at % l.bar / beat + 1}" }
+            let text = if whole { "${at / l.bar + 1}" } else { "${at / l.bar + 1}.${l.group(at) % l.groups.len() + 1}" }
             write(mut v, text, l.x(i) + 4.0, 4.0, 40.0, 13.0, DARK, ui.Font.sized(10.5, ui.FACE_MONO))
         }
     }
 }
 
-// The steps in a beat, and the left edge of a step in view.
-pub fn StepLay.beat(l: StepLay) -> u64 { std.num.max(1, std.f64.round(1.0 / l.rule.w).to_u64()) }
+// The group of a step, counted from the beginning of the clip, whether one begins there, and the left edge of a step in view.
+priv fn StepLay.group(l: StepLay, at: u64) -> u64 { at / l.bar * l.groups.len() + l.groups.count({ x => x <= at % l.bar }) - 1 }
+priv fn StepLay.begins(l: StepLay, at: u64) -> bool { l.groups.contains(at % l.bar) }
 pub fn StepLay.x(l: StepLay, col: u64) -> f64 { STEP_NAMES_W + col.to_f64() * l.cell }
 
 priv fn paint_steps(mut v: ui.View<Msg>, m: Model, r: Roll, l: StepLay, xs: [notes.Note]) {
     let g = l.rule
     let s = m.step_grid
-    let beat = l.beat()
     for i in 0..l.shown {
         if l.top + i >= l.rows.len() { break }
         let key = l.rows[l.top + i]
@@ -727,7 +739,7 @@ priv fn paint_steps(mut v: ui.View<Msg>, m: Model, r: Roll, l: StepLay, xs: [not
         if key == s.key { block(mut v, 0.0, y, STEP_NAMES_W - 4.0, STEP_ROW_H - 1.0, rgb(ROW_PICKED)) }
         let len = if s.loop_of(xs, g, key) is .Some(k) { s.loops[k].len } else { 0 }
         for col in 0..l.cols {
-            let shade = if (l.first + col) / beat % 2 == 0 { BUTTON } else { BASE }
+            let shade = if l.group(l.first + col) % 2 == 0 { BUTTON } else { BASE }
             block(mut v, l.x(col) + 1.0, y + 1.0, l.cell - 2.0, STEP_ROW_H - 3.0, rgb(shade))
         }
         for c in step_cells(xs, g, key) {

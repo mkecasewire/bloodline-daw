@@ -167,10 +167,10 @@ For one audio clip, the menu has more:
 
 | Menu | What it offers |
 | --- | --- |
-| **Sound** | **Effect…** on just this clip, **Clean up…** for noise, hum, clicks and pauses, **Correct pitch…** for a voice, **Add backing voices…**, **Cut at hits…**, **New beat from this loop…**, **Play as instrument**, **Find key and chords** and **Split into parts…** |
+| **Sound** | **Effect…** on just this clip, **Clean up…** for noise, hum, clicks and pauses, **Add backing voices…**, **Cut at hits…**, **New beat from this loop…**, **Play as instrument**, **Find key and chords** and **Split into parts…** |
 | **Edit audio** | Reverse, normalise, remove silence at the ends, make mono, swap left and right, and **Find its parts…** to name the verse and chorus of a finished song |
 | **Time** | **Beats…** to make a live recording keep time, and **Cut out pauses…** |
-| **Stretch** | **Tempo and pitch…** and **Fit to the song** |
+| **Stretch** | **Tempo and pitch…**, **Correct pitch…** for a voice and **Fit to the song** |
 | **Notes** | **Turn into notes…** writes notes from a melody or a beat |
 
 To add a track, use **Audio track**, **Instrument track** or **Return** below the tracks on the right. The small arrow beside a track name opens its menu, with its
@@ -235,10 +235,12 @@ Click the small keys beside **FX** on a track to open its instrument. Click the 
 | **Drum machine** | 26 kits, from trap and brushes to hand percussion, or your own recordings on 16 pads, up to eight layers each |
 | **Drum synth** | Electronic kicks, snares, hats and more made from scratch, on 16 pads |
 | **Acoustic drums** | A drummer in a room, with sticks, brushes or mallets, made from scratch |
+| **Kick maker** | A kick drawn as two curves, with a click, in the key of the song |
 | **Granular** | Clouds of sound made from a recording |
 | **Drone** | One held note that keeps changing |
 | **Transitions** | Risers, falls, impacts and snare rolls that end on the beat |
 | **Bloodsynth** | 90 calculated pianos, mallets, drums, strings, winds, basses, leads and pads in one instrument |
+| **Drip Synth** | 377 small synth, bass, FM, keyboard and drum sounds with knobs, chords and an arpeggiator |
 | **Six operators** | Electric pianos, bells and basses from six sine waves, with voices from `.syx` files |
 | **Voices** | A choir or a singing robot, from one to eight singers for each note |
 | **SF2 / SFZ** | Recorded pianos, strings and kits from a file. Drop the `.sf2` or `.sf3` file, or the whole folder of an `.sfz`. |
@@ -246,7 +248,7 @@ Click the small keys beside **FX** on a track to open its instrument. Click the 
 | **VST3 instrument…** | A plugin on your computer. See [VST3 plugins](#vst3-plugins). |
 
 To use your own version of a sound in other songs, click its name and choose **Save sound…**.
-[More about instruments](docs/guide/instruments.md), [SF2 and SFZ](docs/guide/soundfonts.md) and [your own sounds](docs/guide/sound.md)
+[More about instruments](docs/guide/instruments.md), [SF2 and SFZ](docs/guide/soundfonts.md) and [your own sounds](docs/guide/sounds.md)
 
 ## Play live
 
@@ -257,7 +259,7 @@ To use your own version of a sound in other songs, click its name and choose **S
 
 **Esc** gives the letters back to the shortcuts. If you played something good and nothing was recording, press **Shift+R** to keep it.
 
-For wrong keys that sound right, chords from one key or an arpeggio, open **FX**, then **+ Add › Notes**. [More about playing](docs/guide/playing.md)
+For wrong keys that sound right, chords from one key or an arpeggio, open **FX**, then **+ Add › Notes**. [More about effects on notes](docs/guide/note-effects.md)
 
 ## Record
 
@@ -337,7 +339,7 @@ Click **FX** on a track, a group, a return or **Main**, then **+ Add**. Sound ru
 - **Chains** saves all effects of a track for other songs.
 - Right-click a slider and choose **Move with a macro…** to turn several settings with one knob.
 
-[What each effect does](docs/guide/mixing.md)
+[What each effect does](docs/guide/effects.md)
 
 ## Automation
 
@@ -498,10 +500,10 @@ These pages are also in the app under **Guide**.
 | Topic | Pages |
 | --- | --- |
 | Start | [First song](docs/guide/README.md) · [Templates](docs/guide/templates.md) · [What is new](docs/guide/new.md) |
-| Files | [Files and formats](docs/guide/files.md) · [Saving and backups](docs/guide/storage.md) · [Swap tracks](docs/guide/sharing.md) · [Coming from Ableton Live](docs/guide/from-ableton.md) · [Songs from Ableton Live](docs/guide/ableton.md) |
+| Files | [Files and formats](docs/guide/files.md) · [Saving and backups](docs/guide/storage.md) · [Swap tracks](docs/guide/sharing.md) · [Coming from Ableton Live](docs/guide/from-ableton.md) · [Songs from Ableton Live](docs/guide/ableton.md) · [Songs from other programs](docs/guide/import.md) |
 | Make | [Arrangement](docs/guide/arrangement.md) · [Time and tempo](docs/guide/time.md) · [Notes](docs/guide/notes.md) · [Chords](docs/guide/chords.md) · [Lyrics](docs/guide/lyrics.md) · [Ideas, drummer and drum steps](docs/guide/ideas.md) · [Launcher](docs/guide/launcher.md) · [Recording](docs/guide/recording.md) · [Playing](docs/guide/playing.md) · [Practise](docs/guide/practice.md) |
-| Sounds | [Instruments](docs/guide/instruments.md) · [SF2 and SFZ](docs/guide/soundfonts.md) · [Tunings](docs/guide/tunings.md) · [VST3 plugins](docs/guide/plugins.md) · [Sound problems and own sounds](docs/guide/sound.md) |
-| Finish | [Mixing](docs/guide/mixing.md) · [Automation](docs/guide/automation.md) · [Finish for release](docs/guide/finish.md) · [Album](docs/guide/album.md) · [Export](docs/guide/export.md) |
+| Sounds | [Instruments](docs/guide/instruments.md) · [SF2 and SFZ](docs/guide/soundfonts.md) · [Tunings](docs/guide/tunings.md) · [VST3 plugins](docs/guide/plugins.md) · [Own sounds](docs/guide/sounds.md) · [Drums](docs/guide/drums.md) · [Sound problems](docs/guide/sound.md) |
+| Finish | [Mixing](docs/guide/mixing.md) · [Effects](docs/guide/effects.md) · [Check a mix](docs/guide/check-mix.md) · [Automation](docs/guide/automation.md) · [Finish for release](docs/guide/finish.md) · [Album](docs/guide/album.md) · [Export](docs/guide/export.md) |
 | Keys and touch | [Keyboard and mouse shortcuts](docs/guide/shortcuts.md) · [Tablets, pens and phones](docs/guide/touch.md) |
 
 ## Contribute
@@ -516,6 +518,9 @@ checks to run for a change.
 [MIT](LICENSE)
 
 Sounds from [Bloodsynth](https://github.com/LordEmonad/bloodsynth) by The Emonad Foundation, under the [MIT licence](bloodsynth/LICENSE).
+
+Drip Synth by Dotan J. Nahum: [Drip Synth](https://github.com/jondot/dripsynth), under the [MIT licence](drip/LICENSE), with a part under the
+[Apache licence 2.0](drip/LICENSE-Apache-2.0.txt). The [notice](drip/NOTICE) says which.
 
 The sound engine of Six operators comes from Music Synthesizer for Android and [Dexed](https://github.com/asb2m10/dexed), under the
 [Apache License 2.0](drip/LICENSE-Apache-2.0.txt), by way of [Drip Synth](https://github.com/jondot/dripsynth), under the [MIT licence](drip/LICENSE). See

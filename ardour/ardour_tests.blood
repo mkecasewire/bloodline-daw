@@ -137,3 +137,54 @@ test "a plugin id with other letters" {
     let s = ardour_read(ardour_text("7003", "", "<Route id=\"2\" name=\"P\"><Processor type=\"vst3\" name=\"Organ\" unique-id=\"é123456789abcdef0123456789abcde\"/></Route>", "", ""))?
     assert s.set.tracks[0].effects.len() == 1
 }
+
+priv const ARDOUR_ONE: str = "<Source name=\"A.wav\" id=\"1\"/><Source name=\"B.wav\" id=\"2\"/>"
+
+priv fn ardour_region(name: str, layer: u32, at: u32, more: str, inside: str) -> str {
+    "<Region name=\"$name\" layer=\"$layer\" start=\"0\" position=\"$at\" length=\"96000\" source-0=\"1\" $more>$inside</Region>"
+}
+
+test "a muted region comes in muted beside the one that is heard" {
+    let list = "<Playlist id=\"5\">${ardour_region("Take", 1, 0, "muted=\"1\"", "")}${ardour_region("Best", 0, 0, "", "")}${ardour_region("Later", 0, 96000, "muted=\"1\"", "")}</Playlist>"
+    let s = ardour_read(ardour_text("6000", ARDOUR_ONE, ARDOUR_TRACK, list, ""))?
+    let t: view Vec<reaper.Track> = s.set.tracks
+    assert [x.name.clone() for x in t] == ["Voice", "Voice 2"] && s.set.left_out.is_empty()
+    assert [(c.name.clone(), c.mute, c.dur) for c in t[0].clips] == [("Best", false, 2.0), ("Later", true, 2.0)]
+    assert [(c.name.clone(), c.mute, c.dur) for c in t[1].clips] == [("Take", true, 2.0)]
+}
+
+test "a region that lets lower ones through lies on a track beside them" {
+    let routes = """
+        <Route id="7" name="First" audio-playlist="5"><IO direction="Output"><Port><Connection other="Choir/audio_in 1"/></Port></IO></Route>
+        <Route id="8" name="Choir"/><Route id="9" name="Next" audio-playlist="5"><Processor type="intsend" target="10"/></Route><Route id="10" name="Hall"/>
+"""
+    let list = "<Playlist id=\"5\">${ardour_region("Low", 0, 0, "", "")}${ardour_region("Clear", 1, 48000, "opaque=\"0\"", "")}${ardour_region("Top", 2, 96000, "opaque=\"1\"", "")}</Playlist>"
+    let s = ardour_read(ardour_text("6000", ARDOUR_ONE, routes, list, ""))?
+    let t: view Vec<reaper.Track> = s.set.tracks
+    assert [x.name.clone() for x in t] == ["Choir", "First", "First 2", "Next", "Next 2", "Hall"] && s.set.left_out.is_empty()
+    // The lower one is whole, and the one above both still covers the clear one.
+    assert [(c.name.clone(), c.dur) for c in t[1].clips] == [("Top", 2.0), ("Low", 2.0)] && [(c.name.clone(), c.dur) for c in t[2].clips] == [("Clear", 1.0)]
+    assert t[2].parent == .Some(0) && t[3].sends[0].to == 5 && t[4].sends[0].to == 5
+}
+
+test "the level line of a region goes on in its pieces" {
+    let line = "<Envelope><AutomationList><events>0 0.5 96000 1.5</events></AutomationList></Envelope>"
+    let list = "<Playlist id=\"5\">${ardour_region("Low", 0, 0, "", line)}${ardour_region("Off", 0, 200000, "envelope-active=\"0\"", line)}<Region name=\"High\" layer=\"1\" start=\"0\" position=\"24000\" length=\"24000\" source-0=\"2\"/></Playlist>"
+    let s = ardour_read(ardour_text("6000", ARDOUR_ONE, ARDOUR_TRACK, list, ""))?
+    let clips: view Vec<reaper.Clip> = s.set.tracks[0].clips
+    assert [c.name.clone() for c in clips] == ["High", "Off", "Low", "Low"] && clips[1].line.is_empty() && s.set.left_out.is_empty()
+    assert [(p.time, p.value) for p in clips[2].line] == [(0.0, 0.5), (2.0, 1.5)] && [(p.time, p.value) for p in clips[3].line] == [(-1.0, 0.5), (1.0, 1.5)]
+}
+
+test "automation of volume and pan that is on" {
+    let list = "<AutomationList automation-id=\"gain\" state=\"Play\" interpolation-style=\"Linear\"><events>0 1 48000 0.5</events></AutomationList>"
+    let s = ardour_read(ardour_text("6000", "", """
+        <Route id="2" name="A"><Pannable><Automation><AutomationList automation-id="pan-azimuth" state="Touch" interpolation-style="Discrete"><events>0 0 48000 1</events></AutomationList></Automation></Pannable>
+        <Processor type="trim"><Controllable name="trimcontrol" value="0.5"/></Processor><Processor type="amp"><Automation>$list</Automation><Controllable name="gaincontrol" value="0.2"/></Processor></Route>
+        <Route id="3" name="B"><Processor type="amp"><Automation>${list.replace("Play", "Off")}</Automation></Processor></Route>
+""", "", ""))?
+    let t: view Vec<reaper.Track> = s.set.tracks
+    assert [(p.time, p.value) for p in t[0].moves.volume] == [(0.0, 0.5), (2.0, 0.25)]
+    assert [(p.time, p.value) for p in t[0].moves.pan] == [(0.0, -1.0), (2.0, -1.0), (2.0, 1.0)]
+    assert t[1].moves.volume.is_empty() && s.set.left_out.len() == 1 && s.set.left_out[0].starts_with("Automation that is switched off")
+}

@@ -323,3 +323,72 @@ test('a hit inside a block tells its frame, and one that had to wait for an answ
   r.pull()
   assert.deepEqual(frames(r.asked[0]), [0, 10])
 })
+
+/** What is heard at these frames of a loop, one row for each round. `change(round)` comes before it begins. */
+function rounds(r, { loop, places, count, change }) {
+  const all = []
+  for (let round = 0; round < count; round++) {
+    change(round)
+    const row = []
+    for (let at = loop.start; at < loop.end; at += BLOCK) {
+      r.pull(at)
+      r.answer()
+      for (const place of places) if (place >= at && place < at + BLOCK) row.push(+r.heard.at(-1)[place - at].toFixed(3))
+    }
+    all.push(row)
+  }
+  return all
+}
+
+const press = (at, key, velocity) => ({ at, key, velocity })
+
+test('each round of a loop plays what the rounds before added, and nothing is left after Stop', () => {
+  const r = rig(2)
+  const loop = { start: 1280, end: 1280 + 100 * BLOCK }
+  // The last note goes on to the end of the loop, which lets go of it.
+  const added = [[press(2000, 60, 0.5), press(4000, 60, 0)], [press(6000, 62, 0.25), press(8000, 62, 0)], [press(12000, 64, 0.125), press(99000, 64, 0)]]
+  const presses = []
+  const early = 300
+  const heard = rounds(r, { loop, places: [1500, 3500, 7500, 13500], count: 5, change: (round) => {
+    if (added[round]) r.stream.sing({ presses: presses.concat(added[round]).sort((a, b) => a.at - b.at), loop, early })
+    presses.push(...(added[round] ?? []))
+  } })
+  assert.deepEqual(heard, [[0, 0.5, 0, 0], [0, 0.5, 0.25, 0], ...Array(3).fill([0, 0.5, 0.25, 0.125])])
+  for (let at = loop.start; at < 3000; at += BLOCK) r.pull(at), r.answer()
+  assert.equal(r.keys.get(60), 0.5)
+  r.pull()
+  r.answer()
+  assert.deepEqual([...r.keys.values()], [0, 0, 0])
+  // The song is still there for the next Play, and with the end of the take the stream ends too.
+  assert.ok(r.pull())
+  r.answer()
+  r.stream.sing(null)
+  let blocks = 0
+  while (r.pull()) r.answer(), assert.ok(blocks++ < 2 * RATE / BLOCK)
+})
+
+test('a note that is erased while it sounds stops, and a key that hand and song share is held by either', () => {
+  const r = rig(2)
+  const loop = { start: 0, end: 100 * BLOCK }
+  const song = (...presses) => ({ presses, loop, early: 0 })
+  const run = (from, to) => { for (let at = from; at < to; at += BLOCK) r.pull(at), r.answer() }
+  const [down, up] = [press(1000, 60, 0.5), press(6000, 60, 0)]
+  r.stream.sing(song(down, up))
+  run(0, 20 * BLOCK)
+  assert.equal(r.keys.get(60), 0.5)
+  r.stream.sing(song())
+  run(20 * BLOCK, 21 * BLOCK)
+  assert.equal(r.keys.get(60), 0)
+  r.stream.sing(song(down, up))
+  r.stream.note(60, 0.75, true)
+  run(21 * BLOCK, 60 * BLOCK)
+  // The song has let go of it, but the hand has not.
+  assert.equal(r.keys.get(60), 0.75)
+  run(60 * BLOCK, 100 * BLOCK)
+  run(0, 20 * BLOCK)
+  r.stream.note(60, 0, false)
+  run(20 * BLOCK, 21 * BLOCK)
+  assert.equal(r.keys.get(60), 0.5)
+  run(21 * BLOCK, 60 * BLOCK)
+  assert.equal(r.keys.get(60), 0)
+})

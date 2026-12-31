@@ -47,6 +47,7 @@ pub fn Model.check_watch(mut m: Model) {
     if open == m.effect_meters.device { return }
     m.effect_meters = EffectMeters { device: open }
     m.learning = NoiseLearning {}
+    m.fitting = PhaseFitting {}
     m.ask(WATCH, open.to_f64())
 }
 
@@ -71,9 +72,13 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
         }
         return true
     }
-    if device == 0 || device != m.effect_meters.device || values.len() != WATCHED { return false }
-    for x in values { if !(x.abs() <= 1000.0) { return false } }
-    let .Some(x) = m.song.device(device) else { return false }
+    if device == 0 || device != m.effect_meters.device || values.len() < WATCHED { return false }
+    let .Some(found) = m.song.device(device) else { return false }
+    let x = found.to_owned()
+    // What Phase fit heard comes behind the others.
+    if values.len() != WATCHED && !(x.kind == catalog.PHASEFIT && values.len() == WATCHED + fx.PHASE_HEARD) { return false }
+    for y in values[..WATCHED] { if !(y.abs() <= 1000.0) { return false } }
+    for y in values[WATCHED..] { if !y.is_finite() { return false } }
     let settings = x.params.clone()
     let quiet = values[LEVEL_IN] <= SILENT.to_f32()
     m.effect_meters.steady = if quiet || settings != m.effect_meters.settings { 0 } else { std.num.min(1000, m.effect_meters.steady + 1) }
@@ -83,9 +88,10 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
     let recent = m.effect_meters.recent[m.effect_meters.recent.len() - kept..].to_vec()
     if !quiet { recent.push(values[CUT]) }
     m.effect_meters.recent = move recent
-    m.effect_meters.values = [v for v in values]
+    m.effect_meters.values = values[..WATCHED].to_vec()
     m.hear_noise(device, values)
     m.measured_ears(device)
+    m.hear_phase(x, values[WATCHED..])
     m.effect_meters.passed.push(Passed { before: values[PEAK_IN].to_f64(), after: values[PEAK_OUT].to_f64(), cut: values[CUT].to_f64() })
     if m.effect_meters.passed.len() > KEPT_CUTS { m.effect_meters.passed = m.effect_meters.passed[m.effect_meters.passed.len() - KEPT_CUTS..].to_vec() }
     m.stale = true
