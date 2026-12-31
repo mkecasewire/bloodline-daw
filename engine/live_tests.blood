@@ -189,6 +189,10 @@ priv fn tune_simply(mut words: Vec<f64>, kind: u32) {
             (catalog.PF_BOARD, 0.0), (catalog.PF_RING, 2.0), (catalog.PF_STRETCH, 0.0), (catalog.PF_SIZE, 1.0), (catalog.PF_SOFT, 1.0)
             (catalog.PF_STRIKE, 0.25), (catalog.PF_WIDTH, 0.0), (catalog.PF_ALONG, 0.0)
         ] { words[at + index.to_u64()] = value }
+    } else if kind == catalog.PATCHWORK {
+        // Its oscillator plays a sine.
+        words[at + catalog.box_setting(0, 1).to_u64()] = 0.0
+        words[at + catalog.PATCH_ATTACK.to_u64()] = 0.001
     } else if kind == catalog.VECTOR {
         // A sine in one corner.
         for (index, value) in [

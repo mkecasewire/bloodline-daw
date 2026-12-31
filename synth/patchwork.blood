@@ -1,0 +1,563 @@
+/// Patchwork. Every voice works out its boxes one after the other, eight frames at a time, in the order of `catalog.patch_order`. A cable
+/// that leads back in a loop brings the eight frames before, at high rates as many as last just as long. When a cable or a box changes,
+/// what changes fades out, the whole patch changes at once, and it fades in again, so nothing clicks and nothing is allocated.
+namespace synth
+
+priv const PATCH_VOICES: u64 = 8
+priv const PATCH_BOXES: u64 = 16
+// What a box gives stays within this, so that no loop runs away.
+priv const PATCH_MOST: f32 = 4.0
+priv const PATCH_FADE_S: f64 = 0.005
+// The steps of slow boxes become slopes about this long.
+priv const PATCH_SLOPE_S: f64 = 0.0012
+// A cable starts something when it rises above this.
+priv const PATCH_UP: f32 = 0.25
+// Semitones and octaves that a full cable moves a pitch, a filter and a speed.
+priv const PATCH_SEMITONES: f32 = 48.0
+priv const PATCH_CUTOFF: f64 = 6.0
+priv const PATCH_SPEED: f64 = 3.0
+
+/// A box as all voices share it.
+@derive(Copy)
+priv struct PatchBox {
+    kind: u32 = 0
+    /// The values of its knobs.
+    knob: [f64; 6] = [0.0; 6]
+    /// The knobs whose choices jump, as numbers.
+    picks: [u32; 6] = [0; 6]
+    from: [u32; 3] = [0; 3]
+    late: [bool; 3] = [false; 3]
+    gain: [Line; 3] = [Line {}; 3]
+    /// How far each cable and the box itself have faded in.
+    open: [f64; 3] = [0.0; 3]
+    shown: f64 = 0.0
+    out: Line = Line {}
+    /// Levels that move evenly: of the mixer, the amplifier and the output, or the mix.
+    level: Line = Line {}
+    pan: Line = Line {}
+    rates: Rates = Rates { attack: 1.0, decay: 0.0, release: 0.0 }
+    /// Which memory a delay uses.
+    ring: Option<u64> = .None
+}
+
+/// What one voice remembers of a box. What each field means depends on the kind.
+@derive(Copy)
+priv struct PatchState {
+    phase: f64 = 0.0
+    a: f32 = 0.0
+    b: f32 = 0.0
+    luck: u64 = 0
+    count: u64 = 0
+    since: u64 = 0
+    up: bool = false
+    begun: bool = false
+    envelope: Envelope = Envelope { stage: .Off }
+    filter: audio.CytomicSvf = audio.CytomicSvf {}
+    low: LowShares = LowShares {}
+    hz: f32 = 0.0
+    q: f32 = 0.0
+}
+
+@derive(Copy)
+priv struct PatchVoice {
+    states: [PatchState; 16] = [PatchState {}; 16]
+    /// What each box gave in the last four steps, and which of them is the latest.
+    past: [[[f32; 8]; 16]; 4] = [[[0.0; 8]; 16]; 4]
+    step: u64 = 0
+    left: [f32; 8] = [0.0; 8]
+    right: [f32; 8] = [0.0; 8]
+    // The controls that are the same for eight frames, where they were at the start.
+    hands: [f32; 4] = [0.0; 4]
+}
+
+struct Patchwork {
+    voices: Vec<PatchVoice>
+    /// `PATCH_DELAYS` pieces of memory for each voice, one after the other.
+    rings: Vec<f32>
+    ring: u64
+    rate: f64
+    gap: u64
+    boxes: [PatchBox; 16] = [PatchBox {}; 16]
+    order: catalog.PatchOrder = catalog.PatchOrder {}
+    /// How the way of each knob of each kind becomes a value, so that no words are copied while it plays.
+    ways: [[(catalog.KnobWay, f64, f64, bool); 6]; 13]
+    /// Steps until nothing moves any more.
+    moving: u32 = 0
+    waiting: bool = false
+    amp: Rates = Rates { attack: 1.0, decay: 1.0, release: 0.0 }
+}
+
+fn Patchwork.new(rate: f64, v: Values) -> Patchwork {
+    let ring = 64u64
+    while ring.to_f64() < catalog.PATCH_LONGEST * rate + 16.0 { ring *= 2 }
+    let ways = [[(catalog.KnobWay.Line, 0.0f64, 1.0f64, false); 6]; 13]
+    for kind in 0..13u32 { for k in 0..6u32 { if catalog.box_knob(kind, k) is .Some(x) { ways[kind.to_u64()][k.to_u64()] = (x.way, x.low, x.high, x.jumps) } } }
+    let slots = 2 * PATCH_VOICES
+    let p = Patchwork { voices: Vec.filled(slots, PatchVoice {}), rings: Vec.filled(slots * catalog.PATCH_DELAYS.to_u64() * ring, 0.0f32), ring, rate, gap: rate_gap(rate), ways }
+    p.settle(v)
+    p
+}
+
+fn Patchwork.settle(mut p: Patchwork, v: Values) {
+    p.moving = 1
+    p.share(v, true)
+}
+
+// Reads what all voices have in common. While nothing moves there is nothing to do.
+priv fn Patchwork.share(mut p: Patchwork, v: Values, jump: bool) {
+    if !jump {
+        let turning = false
+        for s in v.all { if s.left > 0 { turning = true } }
+        // One step more, so that every line comes to rest.
+        if turning || p.waiting { p.moving = v.ticks + 2 } else if p.moving > 0 { p.moving -= 1 }
+        if p.moving == 0 { return }
+    }
+    p.amp = Rates.new(v.target(catalog.PATCH_ATTACK), 1.0, v.target(catalog.PATCH_RELEASE), p.rate)
+
+    // The patch as it is wanted.
+    let kinds = [0u32; 16]
+    let from = [[0u32; 3]; 16]
+    for b in 0..PATCH_BOXES { kinds[b] = v.target(catalog.box_setting(b.to_u32(), 0)).to_u32() }
+    for b in 0..PATCH_BOXES {
+        if kinds[b] == 0 { continue }
+        for k in 0..3u64 {
+            let x = v.target(catalog.box_setting(b.to_u32(), catalog.PATCH_FROM + k.to_u32())).to_u32()
+            if x > catalog.PATCH_COUNT || (x > 0 && kinds[(x - 1).to_u64()] != 0) { from[b][k] = x }
+        }
+    }
+    let order = catalog.patch_order(kinds, from)
+    let step = TICK.to_f64() / (PATCH_FADE_S * p.rate)
+    let ready = true
+    p.waiting = false
+    let picks = [[0u32; 6]; 16]
+    for b in 0..PATCH_BOXES {
+        for k in 0..6u64 { if p.ways[kinds[b].to_u64()][k].3 { picks[b][k] = p.value_of(kinds[b], k, v.target(catalog.box_setting(b.to_u32(), 1 + k.to_u32()))).to_u32() } }
+        let same = p.boxes[b].kind == kinds[b] && p.boxes[b].picks == picks[b]
+        // It has gone only when the step that ends in silence has been played.
+        let shown = p.boxes[b].shown > 0.0
+        p.boxes[b].shown = std.f64.clamp(p.boxes[b].shown + if same && !jump { step } else { -step }, 0.0, 1.0)
+        if !same {
+            p.waiting = true
+            if p.boxes[b].kind != 0 && shown { ready = false }
+        }
+        for k in 0..3u64 {
+            let kept = p.boxes[b].from[k] == from[b][k] && p.boxes[b].late[k] == order.late[b][k]
+            let open = p.boxes[b].open[k] > 0.0
+            p.boxes[b].open[k] = std.f64.clamp(p.boxes[b].open[k] + if kept { step } else { -step }, 0.0, 1.0)
+            if !kept {
+                p.waiting = true
+                if p.boxes[b].from[k] != 0 && open { ready = false }
+            }
+        }
+    }
+    if jump || (p.waiting && ready) {
+        let taken = [false; 4]
+        for b in 0..PATCH_BOXES { if kinds[b] == catalog.BOX_DELAY && p.boxes[b].kind == catalog.BOX_DELAY && p.boxes[b].ring is .Some(r) { taken[r] = true } }
+        for b in 0..PATCH_BOXES {
+            if p.boxes[b].kind != kinds[b] {
+                p.boxes[b].ring = .None
+                for voice in mut p.voices {
+                    voice.states[b] = PatchState { luck: voice.states[b].luck }
+                    for past in mut voice.past { past[b] = [0.0; 8] }
+                }
+            }
+            if kinds[b] == catalog.BOX_DELAY && p.boxes[b].ring is .None {
+                if taken.find_index({ t => !t }) is .Some(r) { taken[r] = true; p.boxes[b].ring = .Some(r) }
+            }
+            // A cable that is new, or that now brings something else, rises from nothing.
+            for k in 0..3u64 { if p.boxes[b].from[k] != from[b][k] || p.boxes[b].late[k] != order.late[b][k] { p.boxes[b].open[k] = 0.0; p.boxes[b].gain[k] = Line {} } }
+            if p.boxes[b].kind != kinds[b] { p.boxes[b].shown = 0.0; p.boxes[b].out = Line {} }
+            p.boxes[b].kind = kinds[b]
+            p.boxes[b].picks = picks[b]
+            p.boxes[b].from = from[b]
+            p.boxes[b].late = order.late[b]
+        }
+        p.order = order
+        // The next step begins to fade in.
+        p.waiting = !jump
+    }
+    for b in 0..PATCH_BOXES {
+        if p.boxes[b].kind == 0 { continue }
+        if jump { p.boxes[b].open = [1.0; 3]; p.boxes[b].shown = 1.0 }
+        if p.boxes[b].shown < 1.0 || p.boxes[b].open.any({ x => x < 1.0 }) { p.waiting = true }
+        p.read_box(b, v, jump)
+    }
+}
+
+@inline
+priv fn Patchwork.value_of(p: Patchwork, kind: u32, k: u64, x: f64) -> f64 {
+    let (way, low, high, _) = p.ways[kind.to_u64()][k]
+    match way {
+        .Line => low + (high - low) * x
+        .Times => low * std.f64.pow(high / low, x)
+        .Choice => std.f64.round(high * x)
+    }
+}
+
+priv fn Patchwork.read_box(mut p: Patchwork, b: u64, v: Values, jump: bool) {
+    let x = p.boxes[b]
+    let first = catalog.box_setting(b.to_u32(), 0)
+    for k in 0..6u64 {
+        // A knob whose choice jumps waits until the box has faded out.
+        x.knob[k] = if p.ways[x.kind.to_u64()][k].3 { x.picks[k].to_f64() } else { p.value_of(x.kind, k, v.now(first + 1 + k.to_u32())) }
+    }
+    let steps = TICK.to_f32()
+    for k in 0..3u64 { x.gain[k].aim((v.now(first + catalog.PATCH_AMOUNT + k.to_u32()) * x.open[k]).to_f32(), steps, jump) }
+    x.out.aim(x.shown.to_f32(), steps, jump)
+    let (level, pan) = match x.kind {
+        catalog.BOX_MIXER | catalog.BOX_AMPLIFIER => (x.knob[0], 0.0f64)
+        catalog.BOX_OUTPUT => (x.knob[0], x.knob[1])
+        catalog.BOX_DELAY => (x.knob[3], x.knob[1])
+        catalog.BOX_BEND => (x.knob[3], x.knob[2])
+        _ => (0.0f64, 0.0f64)
+    }
+    x.level.aim(level.to_f32(), steps, jump)
+    x.pan.aim(pan.to_f32(), steps, jump)
+    if x.kind == catalog.BOX_ENVELOPE { x.rates = Rates.new(x.knob[0], x.knob[1], x.knob[3], p.rate) }
+    p.boxes[b] = x
+}
+
+fn Patchwork.start(mut p: Patchwork, slot: u64, n: Note, v: Values) {
+    let fresh = PatchVoice {}
+    for b in 0..PATCH_BOXES {
+        // What chance draws depends on the key and on when the note begins, so a song repeats it.
+        fresh.states[b].luck = n.hit.luck.wrapping_mul(131).wrapping_add(n.pitch.to_u64()).wrapping_mul(17).wrapping_add(b)
+    }
+    fresh.hands = patch_hands(n, v)
+    p.voices[slot] = fresh
+    p.sing(slot, n, v)
+}
+
+fn Patchwork.tick(mut p: Patchwork, mut notes: Notes, mut v: Values) {
+    p.share(v, false)
+    aim_gains(mut notes, mut v, PATCHWORK, TICK.to_f64())
+    for k in 0..p.voices.len() { if notes.slots[k].used { p.sing(k, notes.slots[k], v) } }
+}
+
+/// Where the hand is for the four other places that cables come from.
+priv fn patch_hands(n: Note, v: Values) -> [f32; 4] {
+    let w = if n.live { v.wheels } else { v.written }
+    [((n.place + n.bend(v) - 60.0) / 48.0).to_f32(), n.velocity.to_f32(), w.depth.to_f32(), std.f64.min(1.0, w.pressure + n.finger.now.pressure).to_f32()]
+}
+
+/// Works out the next eight frames of a voice.
+priv fn Patchwork.sing(mut p: Patchwork, slot: u64, n: Note, v: Values) {
+    let hands = patch_hands(n, v)
+    let was = p.voices[slot].hands
+    // Pressure has no line of its own.
+    hands[3] = was[3] + (hands[3] - was[3]) * std.f64.min(1.0, TICK.to_f64() / (0.005 * p.rate)).to_f32()
+    p.voices[slot].hands = hands
+    let held = [[0.0f32; 8]; 4]
+    for h in 0..4u64 { for i in 0..8u64 { held[h][i] = was[h] + (hands[h] - was[h]) * (i + 1).to_f32() / 8.0 } }
+    p.voices[slot].step += 1
+    let now = p.voices[slot].step % 4
+    let before = (p.voices[slot].step + 4 - p.gap) % 4
+    // Four steps back is the step that is about to be overwritten.
+    let l = [0.0f32; 8]
+    let r = [0.0f32; 8]
+    for o in 0..p.order.count {
+        let b = p.order.boxes[o].to_u64()
+        let x = p.boxes[b]
+        let ins = [[0.0f32; 8]; 3]
+        for k in 0..3u64 {
+            if x.from[k] == 0 { continue }
+            let source = if x.from[k] > catalog.PATCH_COUNT { held[(x.from[k] - catalog.PATCH_COUNT - 1).to_u64()] }
+                else { p.voices[slot].past[if x.late[k] { before } else { now }][(x.from[k] - 1).to_u64()] }
+            for i in 0..8u64 { ins[k][i] = source[i] * x.gain[k].at(i) }
+        }
+        let out = if x.kind == catalog.BOX_DELAY { p.hold_back(slot, b, x, ins) } else { patch_box(mut p.voices[slot].states[b], x, ins, n, v, p.rate) }
+        for i in 0..8u64 { out[i] = tame(out[i] * x.out.at(i)) }
+        p.voices[slot].past[now][b] = out
+        if x.kind != catalog.BOX_OUTPUT { continue }
+        for i in 0..8u64 {
+            let pan = std.f32.clamp(x.pan.at(i) + ins[2][i], -1.0, 1.0)
+            l[i] += out[i] * std.f32.min(1.0, 1.0 - pan)
+            r[i] += out[i] * std.f32.min(1.0, 1.0 + pan)
+        }
+    }
+    p.voices[slot].left = l
+    p.voices[slot].right = r
+}
+
+/// Keeps a number within what boxes may give. Not a number becomes silence.
+@inline
+priv fn tame(x: f32) -> f32 { if x > PATCH_MOST { PATCH_MOST } else if x < -PATCH_MOST { -PATCH_MOST } else if x.abs() > 1.0e-15 { x } else { 0.0 } }
+
+@inline
+priv fn patch_mean(xs: [f32; 8]) -> f64 {
+    let sum = 0.0f32
+    for x in xs { sum += x }
+    sum.to_f64() / 8.0
+}
+
+/// Whether the cable has risen since the frame before.
+@inline
+priv fn rises(mut s: PatchState, x: f32) -> bool {
+    let up = x > PATCH_UP
+    let rose = up && !s.up
+    s.up = up
+    rose
+}
+
+priv fn patch_box(mut s: PatchState, x: PatchBox, ins: [[f32; 8]; 3], n: Note, v: Values, rate: f64) -> [f32; 8] {
+    let out = [0.0f32; 8]
+    match x.kind {
+        catalog.BOX_OSCILLATOR => {
+            let place = 60.0 + (n.place + n.bend(v) - 60.0) * x.knob[4] + x.knob[1] + x.knob[2] / 100.0
+            let speed = 440.0 * std.f64.exp2((place - 69.0) / 12.0) / rate
+            for i in 0..8u64 {
+                let dt = if x.from[0] == 0 { std.f64.min(speed, 0.45) } else { std.f64.min(speed * std.f32.exp2(ins[0][i] * (PATCH_SEMITONES / 12.0)).to_f64(), 0.45) }
+                let t = if x.from[1] == 0 { s.phase.to_f32() } else { patch_wrap(s.phase.to_f32() + ins[1][i]) }
+                out[i] = patch_wave(x.picks[0], t, dt.to_f32(), std.f32.clamp(x.knob[3].to_f32() + 0.5 * ins[2][i], 0.05, 0.95))
+                s.phase += dt
+                if s.phase >= 1.0 { s.phase -= 1.0 }
+            }
+        }
+        catalog.BOX_NOISE => {
+            let hz = std.f64.clamp(x.knob[0] * std.f64.exp2(PATCH_CUTOFF * patch_mean(ins[0])), 20.0, 20_000.0)
+            let share = 1.0 - std.f64.exp(-std.f64.TAU * hz / rate)
+            // As strong for every brightness, and at every rate.
+            let base = 1.0 - std.f64.exp(-std.f64.TAU * hz / std.f64.min(rate, 48_000.0))
+            let lift = noise_lift(rate) * std.f64.sqrt((2.0 - base) / base).to_f32()
+            for i in 0..8u64 {
+                s.a += (audio.rng_bipolar(mut s.luck) * lift - s.a) * share.to_f32()
+                out[i] = s.a
+            }
+        }
+        catalog.BOX_FILTER => {
+            let octaves = PATCH_CUTOFF * patch_mean(ins[1]) + x.knob[3] * (n.place + n.bend(v) - 60.0) / 12.0 + n.brighter(v)
+            let hz = std.f64.clamp(x.knob[0] * std.f64.exp2(octaves), 20.0, std.f64.min(20_000.0, 0.45 * rate)).to_f32()
+            let lift = std.f64.clamp(x.knob[1] + patch_mean(ins[2]), 0.0, 1.0)
+            let q = (0.707 * std.f64.pow(60.0, lift)).to_f32()
+            if hz != s.hz || q != s.q {
+                if x.picks[2] == 0 { s.low = tune_low(mut s.filter, hz, q, rate.to_f32()) } else { s.filter.set_params_at_sr(hz, q, rate.to_f32()) }
+                s.hz = hz
+                s.q = q
+            }
+            let drive = x.knob[4].to_f32()
+            // A band is as strong as what it lets through, so it is turned up as it gets narrow.
+            let band = std.f32.sqrt(1.0 / q)
+            let mode: audio.SvfMode = match x.picks[2] { 1 => .BandPass, 2 => .HighPass, _ => .Notch }
+            for i in 0..8u64 {
+                let y = if drive > 1.001 { audio.tanh7(ins[0][i] * drive) } else { ins[0][i] }
+                out[i] = if x.picks[2] == 0 { step_low(mut s.filter, y, s.low) } else { s.filter.step(mode, y) * if x.picks[2] == 1 { band } else { 1.0 } }
+            }
+            // A state that is not finite would stay so.
+            if !(s.filter.ic1eq.is_finite() && s.filter.ic2eq.is_finite()) { s.filter.ic1eq = 0.0; s.filter.ic2eq = 0.0 }
+        }
+        catalog.BOX_ENVELOPE => {
+            for i in 0..8u64 {
+                if x.from[0] == 0 {
+                    if !s.begun { s.begun = true; s.envelope = Envelope {} }
+                    if !n.held { s.envelope.release() }
+                } else if rises(mut s, ins[0][i]) { s.envelope.stage = .Attack } else if !s.up { s.envelope.release() }
+                let y = s.envelope.step(x.rates, x.knob[2])
+                if x.knob[4] == 1.0 && s.envelope.stage == .Decay && y < x.knob[2] + 0.02 { s.envelope.stage = .Attack }
+                out[i] = if x.from[1] == 0 { y.to_f32() } else { y.to_f32() * ins[1][i] }
+            }
+        }
+        catalog.BOX_SLOW => {
+            let in_time = x.knob[1].to_u64()
+            let hz = if in_time == 0 { x.knob[0] } else { v.beat_rate * catalog.PATCH_SPEEDS[in_time - 1] }
+            let dt = std.f64.min(0.25, hz * std.f64.exp2(PATCH_SPEED * patch_mean(ins[0])) / rate)
+            let slope = patch_slope(rate)
+            if !s.begun {
+                s.phase = std.f64.fract(x.knob[3])
+                s.a = slow_wave(x.picks[2], s.phase)
+                s.begun = true
+            }
+            for i in 0..8u64 {
+                if x.from[1] != 0 && rises(mut s, ins[1][i]) { s.phase = std.f64.fract(x.knob[3]) }
+                s.a += (slow_wave(x.picks[2], s.phase) - s.a) * slope
+                let y = if x.picks[4] == 1 { 0.5 + 0.5 * s.a } else { s.a }
+                if x.knob[5] > 0.0 { y *= std.f64.min(1.0, s.since.to_f64() / (x.knob[5] * rate)).to_f32() }
+                out[i] = y
+                s.since += 1
+                s.phase += dt
+                if s.phase >= 1.0 { s.phase -= 1.0 }
+            }
+        }
+        catalog.BOX_STEPS => {
+            let dt = v.beat_rate * catalog.PATCH_SPEEDS[x.knob[0].to_u64()] / rate
+            let slope = patch_slope(rate)
+            for i in 0..8u64 {
+                let on = if x.from[0] == 0 {
+                    let there = s.phase < x.knob[1]
+                    s.phase += dt
+                    there
+                } else {
+                    let up = ins[0][i] > PATCH_UP
+                    // The first clock plays the first step.
+                    if up && !s.up { if s.begun { s.count += 1 }; s.begun = true }
+                    s.up = up
+                    up || x.knob[1] >= 1.0
+                }
+                if x.from[1] != 0 {
+                    let up = ins[1][i] > PATCH_UP
+                    if up && s.luck % 2 == 0 { s.count = 0; s.phase = 0.0 }
+                    s.luck = if up { 1 } else { 0 }
+                }
+                let y = if on { x.knob[2 + s.count % 4].to_f32() } else { 0.0 }
+                s.a = if s.since == 0 { y } else { s.a + (y - s.a) * slope }
+                s.since += 1
+                out[i] = s.a
+                if s.phase >= 1.0 { s.phase -= 1.0; s.count += 1 }
+            }
+        }
+        catalog.BOX_MIXER => { for i in 0..8u64 { out[i] = (ins[0][i] + ins[1][i] + ins[2][i]) * x.level.at(i) } }
+        catalog.BOX_AMPLIFIER => { for i in 0..8u64 { out[i] = ins[0][i] * (x.level.at(i) + ins[1][i]) * if x.from[2] == 0 { 1.0 } else { ins[2][i] } } }
+        catalog.BOX_BEND => {
+            let drive = std.f64.clamp(x.knob[0] * std.f64.exp2(4.0 * patch_mean(ins[1])), 0.25, 60.0).to_f32()
+            // The drive goes there in a line.
+            let was = if s.begun { s.a } else { drive }
+            s.begun = true
+            s.a = drive
+            for i in 0..8u64 {
+                let d = was + (drive - was) * (i + 1).to_f32() / 8.0
+                let mix = x.level.at(i)
+                out[i] = ins[0][i] * (1.0 - mix) + bent(x.picks[1], ins[0][i], d, std.f32.clamp(x.pan.at(i) + ins[2][i], -1.0, 1.0)) * mix
+            }
+        }
+        catalog.BOX_CHANCE => {
+            let dt = v.beat_rate * catalog.PATCH_SPEEDS[x.knob[0].to_u64()] / rate
+            let slope = std.f64.min(patch_slope(rate).to_f64(), 1.0 / (PATCH_SLOPE_S * rate + x.knob[2] * x.knob[2] * 0.5 * rate)).to_f32()
+            for i in 0..8u64 {
+                let drawn = !s.begun
+                if x.from[0] == 0 {
+                    s.phase += dt
+                    if s.phase >= 1.0 { s.phase -= 1.0; drawn = true }
+                } else {
+                    drawn = rises(mut s, ins[0][i])
+                }
+                if drawn {
+                    let hits = audio.rng_u01(mut s.luck).to_f64() < x.knob[1]
+                    let next = audio.rng_bipolar(mut s.luck)
+                    if x.picks[3] == 1 { s.b = if hits { 1.0 } else { 0.0 } } else if hits { s.b = if x.picks[4] == 1 { 0.5 + 0.5 * next } else { next } }
+                    if !s.begun { s.a = s.b }
+                    s.begun = true
+                }
+                // A hit lasts for half of its step, or as long as the clock is up.
+                let aim = if x.picks[3] == 1 && (if x.from[0] == 0 { s.phase >= 0.5 } else { !s.up }) { 0.0 } else { s.b }
+                s.a += (aim - s.a) * slope
+                out[i] = s.a
+            }
+        }
+        catalog.BOX_OUTPUT => { for i in 0..8u64 { out[i] = ins[0][i] * x.level.at(i) * if x.from[1] == 0 { 1.0 } else { ins[1][i] } } }
+        _ => ()
+    }
+    out
+}
+
+@inline
+priv fn patch_slope(rate: f64) -> f32 { (1.0 - std.f64.exp(-1.0 / (PATCH_SLOPE_S * rate))).to_f32() }
+
+@inline
+priv fn patch_wrap(t: f32) -> f32 {
+    let x = t - std.f32.floor(t)
+    if x < 1.0 { x } else { 0.0 }
+}
+
+/// The waves of an oscillator, from -1 to 1, with their corners rounded so that they do not fold back.
+@inline
+priv fn patch_wave(wave: u32, t: f32, dt: f32, width: f32) -> f32 {
+    match wave {
+        0 => audio.fast_sin01(t)
+        1 => 1.0 - 4.0 * (t - 0.5).abs() + 4.0 * dt * (corner(t, dt) - corner(half_on(t), dt))
+        2 => 2.0 * t - 1.0 - audio.poly_blep(t, dt)
+        _ => {
+            let since_fall = if t < width { t - width + 1.0 } else { t - width }
+            (if t < width { 1.0 } else { -1.0 }) + audio.poly_blep(t, dt) - audio.poly_blep(since_fall, dt) - (2.0 * width - 1.0)
+        }
+    }
+}
+
+@inline
+priv fn slow_wave(shape: u32, phase: f64) -> f32 {
+    let t = phase.to_f32()
+    match shape {
+        0 => audio.fast_sin01(t)
+        1 => if t < 0.25 { 4.0 * t } else if t < 0.75 { 2.0 - 4.0 * t } else { 4.0 * t - 4.0 }
+        2 => 2.0 * t - 1.0
+        3 => 1.0 - 2.0 * t
+        _ => if t < 0.5 { 1.0 } else { -1.0 }
+    }
+}
+
+/// Bends a wave. What the lean alone would give is taken away again, so silence stays silent.
+@inline
+priv fn bent(kind: u32, x: f32, drive: f32, lean: f32) -> f32 {
+    let y = x * drive
+    match kind {
+        0 => audio.tanh7(y + lean) - audio.tanh7(lean)
+        1 => audio.fast_sin01(0.25 * (y + lean)) - audio.fast_sin01(0.25 * lean)
+        2 => std.f32.clamp(y + lean, -1.0, 1.0) - lean
+        // Fewer steps the more it is driven.
+        _ => {
+            let steps = 1.0 + 30.0 / drive
+            std.f32.round((x + lean) * steps) / steps - std.f32.round(lean * steps) / steps
+        }
+    }
+}
+
+// What was written so many frames ago. Memory from an earlier note is not read.
+@inline
+priv fn ring_back(ring: [f32], since: u64, k: u64) -> f32 { if since >= k { ring[(since + ring.len() - k) & (ring.len() - 1)] } else { 0.0 } }
+
+/// A delay with a loop of its own. Before anything has come back, and without memory, only the sound itself is heard.
+priv fn Patchwork.hold_back(mut p: Patchwork, slot: u64, b: u64, x: PatchBox, ins: [[f32; 8]; 3]) -> [f32; 8] {
+    let out = ins[0]
+    let .Some(which) = x.ring else { return out }
+    let s = p.voices[slot].states[b]
+    let first = (slot * catalog.PATCH_DELAYS.to_u64() + which) * p.ring
+    let mask = p.ring - 1
+    let wanted = std.f64.clamp(x.knob[0] * std.f64.exp2(2.0 * patch_mean(ins[1])), 0.001, catalog.PATCH_LONGEST) * p.rate
+    if !s.begun { s.phase = wanted; s.begun = true }
+    let was = s.phase
+    // Like a tape that is moved: it gets there in about a twentieth of a second.
+    s.phase += (wanted - was) * (1.0 - std.f64.exp(-TICK.to_f64() / (0.05 * p.rate)))
+    let share = (1.0 - std.f64.exp(-std.f64.TAU * x.knob[2] / p.rate)).to_f32()
+    for i in 0..8u64 {
+        let far = was + (s.phase - was) * i.to_f64() / 8.0
+        let whole = far.to_u64()
+        let part = (far - whole.to_f64()).to_f32()
+        let own = p.rings[first..first + p.ring]
+        let y = audio.hermite4(ring_back(own, s.since, whole - 1), ring_back(own, s.since, whole), ring_back(own, s.since, whole + 1), ring_back(own, s.since, whole + 2), part)
+        s.a += (y - s.a) * share
+        p.rings[first + (s.since & mask)] = tame(ins[0][i] + s.a * x.pan.at(i))
+        s.since += 1
+        let mix = x.level.at(i)
+        out[i] = ins[0][i] * (1.0 - mix) + s.a * mix
+    }
+    p.voices[slot].states[b] = s
+    out
+}
+
+fn Patchwork.render(mut p: Patchwork, mut notes: Notes, at: u64, mut left: [f32], mut right: [f32]) {
+    let l = [0.0f32; 8]
+    let r = [0.0f32; 8]
+    for slot in 0..p.voices.len() {
+        if !notes.slots[slot].used { continue }
+        let n = notes.slots[slot]
+        for k in 0..left.len() {
+            let gain = (n.step(p.amp, 1.0, notes.fade_step) * (n.gain + n.gain_step * (at + k).to_f64())).to_f32()
+            l[k] += p.voices[slot].left[at + k] * gain
+            r[k] += p.voices[slot].right[at + k] * gain
+            if !n.used { break }
+        }
+        notes.slots[slot] = n
+    }
+    for k in 0..left.len() {
+        left[k] += patch_limit(l[k])
+        right[k] += patch_limit(r[k])
+    }
+}
+
+/// Leaves quiet sound alone and never gives more than full level.
+@inline
+priv fn patch_limit(x: f32) -> f32 {
+    let far = x.abs()
+    if far <= 0.7 { return x }
+    let over = (far - 0.7) / 0.3
+    let y = 0.7 + 0.3 * over / (1.0 + over)
+    if x < 0.0 { -y } else { y }
+}

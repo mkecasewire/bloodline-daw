@@ -1,0 +1,138 @@
+/// Boxes and cables: loops, cables that are pulled while a note sounds, the sounds to start from, and what a chord costs.
+namespace synth
+
+/// A sine through the output.
+priv fn patch_still(rate: f64) -> Instrument {
+    let i = make(PATCHWORK, rate)
+    set_all(mut i, [(catalog.box_setting(0, 1), 0.0), (catalog.PATCH_VELOCITY, 0.0), (catalog.PATCH_ATTACK, 0.001), (catalog.PATCH_RELEASE, 0.05)])
+    i
+}
+
+priv fn patch_sound(index: u32, rate: f64) -> Instrument {
+    let i = make(PATCHWORK, rate)
+    if catalog.preset(PATCHWORK, index) is .Some(x) { for k in 0..x.values.len() { assert i.set(k.to_u32(), x.values[k]) } }
+    i
+}
+
+test "patchwork: loops of every kind of box stay finite and within full level" {
+    // Each box hears the next and itself as loudly as it can, and the last one the first.
+    for kind in 1..13u32 {
+        let i = patch_still(48_000.0)
+        for b in 0..16u32 {
+            set_all(mut i, [(catalog.box_setting(b, 0), if b == 0 { 1.0 } else if b == 15 { 12.0 } else { kind.to_f64() })])
+            for k in 0..3u32 { set_all(mut i, [(catalog.box_setting(b, catalog.PATCH_FROM + k), [((b + 1) % 16 + 1).to_f64(), (b + 1).to_f64(), ((b + 15) % 16 + 1).to_f64()][k.to_u64()])]) }
+            for k in 0..6u32 { if b > 0 { set_all(mut i, [(catalog.box_setting(b, 1 + k), 1.0)]) } }
+        }
+        assert i.set(catalog.PATCH_LEVEL, 1.0) && i.note_on(48, 1.0) && i.note_on(103, 1.0)
+        let (l, r) = play_stereo(mut i, [], 48_000)
+        for x in l { assert x.is_finite() && x.abs() <= 1.0 }
+        for x in r { assert x.is_finite() && x.abs() <= 1.0 }
+        i.release_all()
+        let _ = play_stereo(mut i, [], 48_000)
+        assert !i.active()
+    }
+}
+
+test "patchwork: pulling and plugging a cable while a note sounds makes no click and allocates nothing" {
+    let i = patch_still(48_000.0)
+    assert i.note_on(45, 1.0)
+    let calm = largest_step(play(mut i, [], 4800))
+    let cable = catalog.box_setting(1, catalog.PATCH_FROM)
+    for k in 0..6u32 { assert i.set(catalog.box_setting(2, 1 + k), catalog.new_knob(catalog.BOX_FILTER, k)) }
+    let left = [0.0f32; 128]
+    let right = left
+    let before = std.perf.heap_allocs()
+    let last = 0.0f32
+    let most = 0.0f32
+    let quiet = 1.0f32
+    for block in 0..60u64 {
+        // Out, in again, another box between them, and that box gone.
+        if block == 10 { assert i.set(cable, 0.0) }
+        if block == 20 { assert i.set(cable, 1.0) }
+        if block == 30 { assert i.set(catalog.box_setting(2, 0), 3.0) && i.set(catalog.box_setting(2, catalog.PATCH_FROM), 1.0) && i.set(cable, 3.0) }
+        if block == 40 { assert i.set(catalog.box_setting(2, 0), 0.0) }
+        if block == 50 { assert i.set(cable, 1.0) && i.set(catalog.box_setting(0, 1), 1.0) }
+        std.slice.fill(mut left, 0.0)
+        std.slice.fill(mut right, 0.0)
+        assert i.render(mut left, mut right, [], [])
+        let peak = 0.0f32
+        for x in left {
+            if block > 0 && block < 50 { most = std.num.max(most, (x - last).abs()) }
+            last = x
+            peak = std.num.max(peak, x.abs())
+        }
+        if block == 18 || block == 48 { quiet = std.num.min(quiet, 1.0 - peak) }
+    }
+    assert std.perf.heap_allocs() == before
+    let _ = dbg("steps: calm $calm, while changing $most")
+    // A filter that wakes up adds a little of its own.
+    assert most < 1.6 * calm && quiet == 1.0
+}
+
+test "patchwork: a loop has one step of the sound, as long at every rate, and a line of boxes none" {
+    let kinds = [0u32; 16]
+    let from = [[0u32; 3]; 16]
+    for (b, kind, by) in [(0u64, 12u32, 2u32), (1, 3, 3), (2, 7, 4), (3, 1, 0)] { kinds[b] = kind; from[b][0] = by }
+    let line = catalog.patch_order(kinds, from)
+    assert line.count == 4 && line.boxes[0] == 3 && line.boxes[3] == 0 && line.late == [[false; 3]; 16]
+    from[2][1] = 2
+    let loop_order = catalog.patch_order(kinds, from)
+    let late = 0u64
+    for b in loop_order.late { for x in b { if x { late += 1 } } }
+    assert loop_order.count == 4 && late == 1 && !loop_order.late[0][0]
+}
+
+test "patchwork: every sound is heard, stays below full level and ends, at three rates" {
+    let wrong: Vec<str> = []
+    for index in 0..catalog.preset_count(PATCHWORK) {
+        let name = if catalog.preset(PATCHWORK, index) is .Some(x) { x.name.clone() } else { "" }
+        for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+            let i = patch_sound(index, rate)
+            let low = catalog.sound_group(PATCHWORK, index) == "Bass"
+            for key in if low { [33u32, 36, 40, 45] } else { [57u32, 60, 64, 69] } { assert i.note_on(key, 1.0) }
+            let (l, r) = play_stereo(mut i, [], (1.5 * rate).to_u64())
+            let most = std.f32.max(peak(l), peak(r))
+            let _ = dbg("$index $name at $rate: ${vector_lufs(l, r, rate.to_u32())} LUFS, peak $most")
+            if !(most > 0.02 && most < 1.0) { wrong.push("$name: $most") }
+            i.release_all()
+            let _ = play_stereo(mut i, [], (8.0 * rate).to_u64())
+            if i.active() { wrong.push("$name does not end") }
+        }
+    }
+    assert wrong == []
+}
+
+test "patchwork: the same notes give the same sound in any block size, and a voice that is taken away does not click" {
+    for index in [5u32, 7, 19] {
+        let a = patch_sound(index, 48_000.0)
+        let b = patch_sound(index, 48_000.0)
+        assert a.note_on(60, 0.8) && b.note_on(60, 0.8)
+        let l = [0.0f32; 4096]
+        let r = l
+        assert a.render(mut l, mut r, [], [])
+        let (x, _) = play_stereo(mut b, [], 4096)
+        assert x[..] == l[..]
+    }
+    let i = patch_still(48_000.0)
+    for k in 0..8u32 { assert i.note_on(45 + k, 1.0) }
+    let calm = largest_step(play(mut i, [], 9600))
+    // One more than there are voices, then one is let go as when the computer is too slow.
+    assert i.note_on(57, 1.0) && i.voices() == 8
+    let _ = play(mut i, [], 480)
+    if i.quietest() is .Some((voice, _)) { i.fade_voice(voice) }
+    assert i.voices() == 7
+    assert largest_step(play(mut i, [], 4800)) < 1.6 * calm
+}
+
+test "patchwork: a full chord allocates nothing, beside the Synth" {
+    for kind in [SYNTH, PATCHWORK] {
+        let i = if kind == SYNTH { make(SYNTH, 48_000.0) } else { patch_sound(7, 48_000.0) }
+        let before = std.perf.heap_allocs()
+        let start = std.perf.now_ns()
+        let (most, voices) = sing_without_heap(mut i, 160)
+        let each = (std.perf.now_ns() - start) / 160
+        assert std.perf.heap_allocs() == before
+        assert voices == 8 && most > 0.01 && most < 8.0
+        let _ = dbg("${kind_name(kind) ?? ""}: ${each / 1000} microseconds for 128 frames of eight notes")
+    }
+}

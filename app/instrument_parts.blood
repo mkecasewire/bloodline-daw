@@ -43,7 +43,7 @@ fn Model.travel_now(m: Model, x: session.Device, index: u32) -> f64 {
 pub fn Model.step_setting(mut m: Model, id: u32, index: u32, steps: f64, fine: bool) {
     let .Some((p, stored)) = m.setting(id, index) else { return }
     let value = m.led(m.setting_control(id, index)) ?? stored
-    let to = if p.whole { p.slider().stepped(value, steps) } else { value_at(p, travel_of(p, value) + steps * if fine { 0.002 } else { 0.02 }) }
+    let to = if m.song.device(id) is .Some(x) && patch_step(x, index, value, steps) is .Some(next) { next } else if p.whole { p.slider().stepped(value, steps) } else { value_at(p, travel_of(p, value) + steps * if fine { 0.002 } else { 0.02 }) }
     let _ = write_setting(mut m, id, index, to)
 }
 
@@ -178,7 +178,8 @@ pub fn readout(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, nam
 
 // What a knob says of a value: the word for a choice that has one, else the number.
 priv fn said_value(names: NoteNames, x: session.Device, index: u32, p: catalog.Param, value: f64) -> str {
-    if x.kind == catalog.DRIP && p.min == -1.0 && value == 0.0 { "As the sound" }
+    if patch_text(names, x, index, value) is .Some(text) { text }
+    else if x.kind == catalog.DRIP && p.min == -1.0 && value == 0.0 { "As the sound" }
     else if is_chosen(p) { note_choice(names, x, index, value) ?? choice_text(names, x.kind, index, value) } else { setting_text(names, p, value) }
 }
 

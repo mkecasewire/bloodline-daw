@@ -458,6 +458,22 @@ test "a path of four sounds that runs through is where the song is, in any block
     assert loudest(song.0) > 0.01 && song == render(mut b, 6000, 4096)
 }
 
+test "patchwork exports a chord in large blocks as in playback, and nothing of it is left at the end" {
+    let chord = [note(3, 1600, 52), note(2003, 3600, 60), note(2003, 3600, 67)]
+    let words = with_devices(with_notes(plan([1.0], []), chord), [(9.0, 0.0, catalog.PATCHWORK)])
+    let at = settings_at(1)
+    // Chance, a ring and an echo.
+    if catalog.preset(catalog.PATCHWORK, 19) is .Some(x) { for i in 0..x.values.len() { words[at + i] = x.values[i] } }
+    words[at + catalog.PATCH_RELEASE.to_u64()] = 0.01
+    let a = open()
+    let b = open()
+    assert a.set_plan(words) == PLAN_OK && b.set_plan(words) == PLAN_OK
+    assert a.play(0.0) && b.play(0.0)
+    let song = render(mut a, 6000, 128)
+    assert loudest(song.0) > 0.001 && silent(song.0[5800..])
+    assert song == render(mut b, 6000, 4096)
+}
+
 test "transitions export the same chord in different blocks and stop at a loop cut" {
     let chord = [note(301, 6401, 52), note(301, 6401, 60), note(301, 6401, 67)]
     let words = with_devices(with_notes(plan([1.0], []), chord), [(9.0, 0.0, catalog.TRANSITIONS)])

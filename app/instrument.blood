@@ -424,6 +424,7 @@ priv fn sample_slot(d: Dock, kind: u32) -> u32 {
 priv fn select_pad(mut m: Model, pad: u32) {
     if m.dock is .Some(d) && pad < catalog.DRUM_PADS {
         m.dock = .Some(Dock { pad, layer: 0, ..d })
+        if m.song.device(d.device) is .Some(x) && x.kind == catalog.PATCHWORK { m.access.focus = .Some(patch_box_id(pad)) }
     }
 }
 

@@ -106,6 +106,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         BLOODSYNTH => pick(BLOODSYNTH_TEXTS, i)
         SIX => explain_six(index)
         VECTOR => explain_vector(index)
+        PATCHWORK => explain_patchwork(index)
         PIANOFORTE => pick(PIANOFORTE_TEXTS, i)
         GRANULAR => pick(GRANULAR_TEXTS, i)
         SAMPLED => pick(SAMPLED_TEXTS, if i < 5 { i } else { 5 })
@@ -263,6 +264,7 @@ pub fn search_words(kind: u32) -> str {
         BLOODSYNTH => "piano harpsichord strings real orchestra guitar brass keys"
         DRIP => "chiptune 8-bit retro presets arpeggio bass lead pad pluck bells drums"
         PIANOFORTE => "grand upright felt acoustic real keys keyboard classical ballad"
+        PATCHWORK => "modular eurorack patch cables semi-modular wires boxes learn"
         VECTOR => "vector morph joystick square corners blend pad"
         STOPPER => "tape stop record vinyl turntable brake spin back rewind slow down"
         LOOPER => "loop pedal record overdub layers live repeat"
@@ -1849,3 +1851,90 @@ priv const REEDBOX_TEXTS: [str; 15] = [
     LEVEL_TEXT,
 ]
 
+
+priv const PATCHWORK_TEXTS: [str; 5] = [
+    "How loud the whole patch is. Whatever the boxes do, the output never goes over full level.",
+    "How long a note takes to be all there. Boxes that shape the note come on top of it, so leave it short if you use them.",
+    "How long a note may ring after you let go of the key. Echoes and loops end with it; start at 0.2 s, or 2 s for echoes.",
+    VELOCITY_TEXT,
+    PRESSURE_TEXT,
+]
+priv const PATCHWORK_BOX_TEXTS: [str; 4] = [
+    "What this box is. A box works on what comes in through its cables and gives the result to the cables that leave it.",
+    "One of the knobs of this box. What it does depends on the kind of the box and stands above it.",
+    "Where the cable into this socket comes from: another box, or the key, its strength, the wheel or the pressure. A loop is allowed.",
+    "How much arrives through this cable. At 0 nothing does, and below 0 it works the other way round.",
+]
+
+/// What a knob does in this kind of box. `.None` for one that it does not have.
+pub fn explain_box(kind: u32, knob: u32) -> Option<str> {
+    let texts: Vec<str> = match kind {
+        BOX_OSCILLATOR => [
+            "The shape of the wave: a sine is pure, a triangle soft, a saw bright and a pulse hollow. Start with a saw and a filter after it."
+            "Moves the tone up or down in semitones, the steps from one piano key to the next. 12 is one octave."
+            "Moves the tone by hundredths of a semitone. A few of them between two of these boxes make the sound wide."
+            "How long the pulse is up in each wave. The middle is hollow, the ends are thin; only the pulse has it."
+            "How far the tone goes with the keys. At 100 every key has its own note, at 0 all of them give middle C."
+        ]
+        BOX_NOISE => ["How much of the hiss is left. Up is air and cymbals, down is a rumble."]
+        BOX_FILTER => [
+            CUTOFF_TEXT.clone()
+            RESONANCE_TEXT.clone()
+            "Which part it leaves: all below, a band around one spot, all above, or everything but that spot. Start with low pass."
+            "How far the filter goes up with the keys, so that high notes stay as bright as low ones. Start at 0."
+            "Pushes the sound into the filter harder, which makes it rougher and fuller. Start at 1."
+        ]
+        BOX_ENVELOPE => [
+            "How long it takes to rise after a note starts. Near 0 it is there at once."
+            "How long it takes to fall from the top. Short gives a pluck; start near 0.4 s."
+            "Where it stays while you hold the key. At 0 it is over by itself."
+            "How long it takes to fall to nothing after you let go."
+            "Again and again lets it begin anew when it has fallen, while you hold the key. Start with once."
+        ]
+        BOX_SLOW => [
+            "How often it goes up and down in a second. 5 is a vibrato, 0.2 a slow sway."
+            "Lets it go with the tempo of the song, for one round in the length you choose. Free uses the speed beside it."
+            "How it moves: round, straight, only up, only down, or jumping. Start with the sine."
+            "At which place of its round a note begins. At 25 a sine starts at its top."
+            "Both ways goes above and below the middle, for vibrato. Upwards only adds, for something that opens."
+            "How long it takes to come in after a note starts. Try 0.5 s for a vibrato as a singer does it."
+        ]
+        BOX_STEPS => [
+            "How long each of the four steps lasts, in beats of the song. A cable into the clock takes its place."
+            "How much of each step sounds before a gap. At 100 the steps join."
+            "What the first step gives. 100 is all, 0 nothing."
+            "What the second step gives. 100 is all, 0 nothing."
+            "What the third step gives. 100 is all, 0 nothing."
+            "What the fourth step gives. 100 is all, 0 nothing."
+        ]
+        BOX_MIXER => ["How loud the sum of the three cables is. How much each gives is the amount of its cable."]
+        BOX_AMPLIFIER => ["How much goes through without a cable. Leave it at 0 and let a cable open it."]
+        BOX_DELAY => [
+            "How long the sound is held back. Below 0.02 s it colours the sound, above it you hear an echo."
+            "How much of each echo comes back once more. High values ring on for long; start at 40."
+            "How bright the echoes are. Down makes each one duller than the last."
+            "How much of the echoes you hear beside the sound itself. At 100 only the echoes are left."
+        ]
+        BOX_BEND => [
+            "How hard the sound is pushed into the bend. More is rougher and louder; start at 4."
+            "How it bends: soft rounds the tops, fold turns them over, clip cuts them, steps makes them coarse."
+            "Bends one side of the wave more than the other, which adds a warm octave. Start in the middle."
+            "How much of the bent sound you hear beside the clean one."
+        ]
+        BOX_CHANCE => [
+            "How often it draws a new value, in beats of the song. A cable into the clock takes its place."
+            "How often something happens at all. At 50 every second turn stays as it was, on average."
+            "Glides from one value to the next in place of a jump. Turn it up for a slow sway."
+            "Values gives a new height each time. Hits gives short pushes, to start another box."
+            "Both ways goes above and below the middle. Upwards only adds."
+        ]
+        BOX_OUTPUT => ["How much of this box you hear.", "Where it stands between left and right. Two of these boxes give a wide sound."]
+        _ => []
+    }
+    pick(texts, knob.to_u64())
+}
+
+priv fn explain_patchwork(index: u32) -> Option<str> {
+    let .Some((_, part)) = box_of(index) else { return pick(PATCHWORK_TEXTS, index.to_u64()) }
+    pick(PATCHWORK_BOX_TEXTS, if part == 0 { 0 } else if part < PATCH_FROM { 1 } else if part < PATCH_AMOUNT { 2 } else { 3 })
+}

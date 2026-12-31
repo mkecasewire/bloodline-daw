@@ -19,6 +19,7 @@ priv fn newer_sections(x: session.Device) -> Vec<(str, f64)> {
         catalog.CHIP => chip_sections(x.params)
         catalog.KICK => kick_sections()
         catalog.VECTOR => vector_sections()
+        catalog.PATCHWORK => patchwork_sections()
         _ => []
     }
 }
@@ -36,6 +37,7 @@ priv fn draw_newer(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Devic
             catalog.CHIP => chip_section(mut v, m, x, newer_sections(x)[i].0, i)
             catalog.KICK => kick_section(mut v, m, x, i)
             catalog.VECTOR => vector_section(mut v, m, x, i)
+            catalog.PATCHWORK => patchwork_section(mut v, m, d, x, i)
             _ => ()
         }
     }
