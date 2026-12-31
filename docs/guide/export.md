@@ -234,6 +234,8 @@ Turn a pile of sound files into another format without opening them in a song.
 1. Open the project menu and choose **Save and send › Convert files…**.
 2. Click **Choose files…** or drop files or a folder on the window. The list shows length, rate, bits, channels and loudness.
 3. Choose the format and what else should change. **Keep** and **As it is** leave the rate and the channels alone.
+   MP3 and AAC files have 44.1 or 48 kHz: with **Keep** every other rate becomes 48 kHz. Opus files always have 48 kHz. The other formats
+   keep rates from 8 to 192 kHz.
 4. Choose where the new files go, then click **Convert**. **Stop** ends the work.
 
 - **Loudness** makes all files equally loud, measured in LUFS as streaming services do. **Peaks to** is a limit that no file passes. A file is

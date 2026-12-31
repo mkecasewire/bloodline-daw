@@ -50,6 +50,9 @@ function soundingPart(channels, rate, cut, loop) {
   return [Math.min(Math.max(0, from - margin), loop?.start ?? length), Math.max(Math.min(length, to + margin), loop?.end ?? 0)]
 }
 
+/** A sound as the blocks of a mix. Both sides of a mono sound are the same array, so that `fade` sees that they are one. */
+const twoSides = (channels) => blocksOf(channels).map(([left, right = left]) => [left, right])
+
 /** Lets the first and the last frames of a mix come and go. */
 function fade({ blocks, frames }, first, last) {
   let at = 0
@@ -91,8 +94,8 @@ export async function convertFile({ wasm, file, sound, tags = {}, settings }) {
   const { rate } = sound
   let { channels } = sound
   if (!settings) {
-    const [left, right = left] = channels
-    const heard = rate >= SLOWEST && rate <= FASTEST ? await levels(module, { blocks: blocksOf([left, right]), frames: left.length }, rate) : {}
+    const [left] = channels
+    const heard = rate >= SLOWEST && rate <= FASTEST ? await levels(module, { blocks: twoSides(channels), frames: left.length }, rate) : {}
     return { seconds: left.length / rate, rate, sides: sound.sides ?? tags.sides ?? channels.length, bits: sound.bits ?? tags.bits, ...heard }
   }
 
@@ -104,7 +107,7 @@ export async function convertFile({ wasm, file, sound, tags = {}, settings }) {
   const [from, to] = cut ? soundingPart(channels, rate, cut, known) : [0, whole]
   if (to - from < whole) channels = channels.map((side) => side.subarray(from, to))
   const newRate = rateOf(format, Math.min(FASTEST, Math.max(SLOWEST, settings.rate || rate)))
-  let mix = await resampleMix({ blocks: blocksOf([channels[0], channels[1] ?? channels[0]]), frames: to - from }, rate, newRate)
+  let mix = await resampleMix({ blocks: twoSides(channels), frames: to - from }, rate, newRate)
   sound.channels = channels = null
   const { frames } = mix
   const moved = (frame) => Math.min(frames, Math.round(((frame - from) * newRate) / rate))
@@ -219,8 +222,11 @@ export function describe({ seconds, rate, sides, bits, loudness, held }) {
   ].filter(Boolean).join(' · ')
 }
 
-/** A new file in a folder. What is there already is never replaced: the new one gets a number behind its name. */
-async function writeInto(folder, stem, ending, blob) {
+/**
+ * A new file in a folder. What is there already is never replaced: the new one gets a number behind its name. If `signal` stops it
+ * before the file is complete, nothing of it stays.
+ */
+async function writeInto(folder, stem, ending, blob, signal) {
   let name = stem + ending
   for (let n = 2; ; n++) {
     try {
@@ -231,11 +237,14 @@ async function writeInto(folder, stem, ending, blob) {
     }
     name = `${stem} ${n}${ending}`
   }
+  signal.throwIfAborted()
   const handle = await folder.getFileHandle(name, { create: true })
   let writable
   try {
     writable = await handle.createWritable()
     await writable.write(blob)
+    // Closing is what puts the file into the folder.
+    signal.throwIfAborted()
     await writable.close()
   } catch (error) {
     await writable?.abort().catch(() => {})
@@ -322,7 +331,7 @@ export function createConvertFiles({ app, loadEngine, download, make = inWorker,
       let folder
       return {
         open: async () => { folder = await pickFolder() },
-        add: (stem, ending, blob) => writeInto(folder, stem, ending, blob),
+        add: (stem, ending, blob) => writeInto(folder, stem, ending, blob, signal),
         finish: async () => `in “${folder.name}”`,
       }
     }
@@ -356,6 +365,8 @@ export function createConvertFiles({ app, loadEngine, download, make = inWorker,
       await place.open()
       opened = true
       for (const [i, { id, path }] of files.entries()) {
+        // Stop may have come while the last file was put into its place. That one is saved.
+        signal.throwIfAborted()
         const entry = list.get(id)
         current = { id, entry }
         tell(1, { progress: i / files.length, note: `File ${i + 1} of ${files.length}…`, files: [{ id, stage: 'working' }] })
@@ -373,6 +384,7 @@ export function createConvertFiles({ app, loadEngine, download, make = inWorker,
         if (entry) entry.about ??= '' // read already
         current = null
       }
+      signal.throwIfAborted()
       const missing = files.length - saved
       if (!saved) return tell(3, { note: 'None of the files could be converted. The list says why.' })
       const where = await place.finish()

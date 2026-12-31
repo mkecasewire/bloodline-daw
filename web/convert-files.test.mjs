@@ -84,6 +84,16 @@ test('silence at both ends goes, the ends fade, and stereo becomes mono', async 
   assert.equal((await convert(await wave('b.wav', { level: 0, seconds: 1 }), { cut: -60, goal: -16 })).seconds, 1)
 })
 
+test('the fades of a mono file, and of stereo that becomes mono, are applied once', async () => {
+  for (const [of, sides] of [[{ mono: true }, 'keep'], [{}, 'mono']]) {
+    const file = await wave('a.wav', { seconds: 1, level: 0.5, bits: 32, ...of })
+    const { channels: [before] } = await decodeWaveBlob(x, file, 0)
+    const { channels: [after] } = await decodeWaveBlob(x, (await convert(file, { fade: 100, bits: 32, sides })).blob, 0)
+    // A tenth of a second has 4410 frames; the tone is at a peak in the middle of it, at frame 2200.
+    assert.ok(Math.abs(after[2200] / before[2200] - 2200 / 4410) < 0.001, `${after[2200] / before[2200]} of the level in the middle`)
+  }
+})
+
 test('details, the loop and the root move to the new file, at its rate', async () => {
   const details = { title: 'Größe', artist: 'Ada', album: 'Tests', year: '2026', track: 3, tracks: 9, bpm: 96, key: 'F#m' }
   const place = { rate: 44100, start: 0, frames: 88200, loop: { start: 22050, end: 66150 }, note: 57 }
@@ -138,4 +148,27 @@ test('in a folder no file is ever replaced', async () => {
   await files.add([await wave('a.wav', { seconds: 0.5 })])
   await files.perform(1)
   assert.deepEqual([[...there.keys()], there.get('a.wav'), news.at(-1).note], [['a.wav', 'a 2.wav'], 'the original', '1 file saved in “Kicks”.'])
+})
+
+test('Stop while a file is written into a folder leaves no part of it, and one that is already complete counts as saved', async () => {
+  for (const [moment, kept, note, stage] of [['write', [], 'Stopped. Nothing was saved.', 'read'], ['close', ['a.wav'], 'Stopped. 1 file had been saved.', 'done']]) {
+    const there = new Set()
+    let aborted = 0
+    let made
+    const step = async (name) => { if (name === moment) made.files.perform(-1) }
+    const folder = {
+      name: 'Kicks',
+      async getFileHandle(name, { create } = {}) {
+        if (!there.has(name) && !create) throw new DOMException('', 'NotFoundError')
+        there.add(name)
+        return { createWritable: async () => ({ write: () => step('write'), close: () => step('close'), abort: async () => { aborted++ } }) }
+      },
+      async removeEntry(name) { there.delete(name) },
+    }
+    made = panel({ to: 'folder', files: [{ id: 1, path: 'a' }] }, { pickFolder: async () => folder })
+    await made.files.add([await wave('a.wav', { seconds: 0.5 })])
+    await made.files.perform(1)
+    const { state, note: said } = made.news.at(-1)
+    assert.deepEqual([[...there], aborted, state, said, made.last(1).stage], [kept, kept.length ? 0 : 1, 0, note, stage])
+  }
 })

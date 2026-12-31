@@ -113,6 +113,18 @@ priv fn convert_exact(format: ExportFormat) -> bool { format is .Wav | .Aiff | .
 /// The depth that is written: FLAC has no floats.
 pub fn ConvertFiles.depth(s: ConvertFiles) -> u32 { if s.format is .Flac { std.num.min(s.bits, 24) } else { s.bits } }
 
+// Whether a format can be written at this rate, 0 for that of each file. `rateOf` in web/wav.js decides what is written.
+priv fn convert_offers(format: ExportFormat, rate: u32) -> bool {
+    match format {
+        .Opus => rate == 48000
+        .Aac | .Mp3 => rate == 0 || rate == 44100 || rate == 48000
+        _ => true
+    }
+}
+
+/// The rate that is written, 0 for that of each file. The choice itself waits for a format that has it.
+pub fn ConvertFiles.new_rate(s: ConvertFiles) -> u32 { if convert_offers(s.format, s.rate) { s.rate } else { 48000 } }
+
 /// Handles a click in the panel.
 pub fn Model.on_convert(mut m: Model, msg: ConvertMsg) {
     let running = m.convert.run is .Running
@@ -135,7 +147,7 @@ pub fn Model.on_convert(mut m: Model, msg: ConvertMsg) {
         .Format { format } => if format_supported(format, m.export_ui.formats_mask) { m.convert.format = format }
         .Bits { bits } => if bits == 16 || bits == 24 || bits == 32 { m.convert.bits = bits }
         .Bitrate { bitrate } => m.convert.bitrate = std.num.clamp(bitrate, 128000, 256000)
-        .Rate { rate } => if CONVERT_RATES[..].any({ r => r.0 == rate }) { m.convert.rate = rate }
+        .Rate { rate } => if convert_offers(m.convert.format, rate) && CONVERT_RATES[..].any({ r => r.0 == rate }) { m.convert.rate = rate }
         .Sides { sides } => m.convert.sides = sides
         .Goal { lufs } => m.convert.goal = std.num.clamp(lufs, -30, 0)
         .Ceiling { db } => m.convert.ceiling = std.num.clamp(db, -3, -1)
@@ -218,7 +230,7 @@ pub fn Model.convert_plan(m: Model) -> str {
     if !(s.run is .Running) || s.files.is_empty() { return "" }
     let paths = s.paths()
     std.json.encode(ConvertPlan {
-        format: format_name(s.format), bits: s.depth(), bitrate: s.bitrate, rate: s.rate
+        format: format_name(s.format), bits: s.depth(), bitrate: s.bitrate, rate: s.new_rate()
         sides: match s.sides { .Keep => "keep", .Stereo => "stereo", .Mono => "mono" }
         goal: s.goal, ceiling: s.ceiling, cut: s.cut, fade: s.fade
         to: match s.to { .Files => "files", .Zip => "zip", .Folder => "folder" }
@@ -273,14 +285,17 @@ pub fn draw_convert_files(mut v: ui.View<Msg>, m: Model) {
                 } } }
             }
             pack_row(mut v, "rate", "Rate, sides") { mut v =>
-                group(mut v, "rates") { mut v => for (rate, name) in CONVERT_RATES {
-                    export_choice(mut v, name, if rate == 0 { name } else { "$name kHz" }, s.rate == rate, running, 60.0, convert_msg(.Rate { rate }))
-                } }
+                if s.format is .Opus { line(mut v, "fixed", "48 kHz (Opus standard)", 11.0, 0, DIM_TEXT) } else {
+                    group(mut v, "rates") { mut v => for (rate, name) in CONVERT_RATES {
+                        if convert_offers(s.format, rate) { export_choice(mut v, name, if rate == 0 { name } else { "$name kHz" }, s.new_rate() == rate, running, 60.0, convert_msg(.Rate { rate })) }
+                    } }
+                }
                 group(mut v, "sides") { mut v =>
                     export_choice(mut v, "same", "As it is", s.sides is .Keep, running, 60.0, convert_msg(.Sides { sides: .Keep }))
                     export_choice(mut v, "stereo", "Stereo", s.sides is .Stereo, running, 54.0, convert_msg(.Sides { sides: .Stereo }))
                     export_choice(mut v, "mono", "Mono", s.sides is .Mono, running, 50.0, convert_msg(.Sides { sides: .Mono }))
                 }
+                if !convert_offers(s.format, 96000) && s.new_rate() == 0 { line(mut v, "else", "Rates but 44.1 become 48 kHz.", 11.0, 0, DIM_TEXT) }
             }
             pack_row(mut v, "loudness", "Loudness") { mut v =>
                 group(mut v, "goals") { mut v =>

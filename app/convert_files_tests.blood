@@ -55,6 +55,25 @@ test "the page gets the choices for converting files, and the song stays as it i
     assert r.m.song.save() == before
 }
 
+test "only the rates that a format can have are offered for files to convert, and the page gets the one that is shown" {
+    let r = convert_rig(["One.wav"])
+    r.m.set_export_formats(FORMAT_OPUS | FORMAT_AAC)
+    r.click_on(0, "96 kHz")
+    r.click_on(0, "MP3")
+    assert r.controls("96 kHz").is_empty() && r.controls("88.2 kHz").is_empty() && r.m.convert.new_rate() == 48000
+    r.click_on(0, "44.1 kHz")
+    assert r.m.convert.new_rate() == 44100
+    // A rate that the format cannot have is not taken, wherever it comes from.
+    r.m.on_convert(.Rate { rate: 88200 })
+    assert r.m.convert.new_rate() == 44100
+    r.click_on(0, "Keep")
+    assert r.m.convert.new_rate() == 0
+    r.click_on(0, "Opus")
+    assert r.controls("Keep").is_empty() && r.controls("44.1 kHz").is_empty()
+    r.click_on(0, "Convert")
+    assert r.m.convert_plan().contains("\"format\":\"opus\",\"bits\":24,\"bitrate\":192000,\"rate\":48000,")
+}
+
 test "news about files to convert reach the list, and a file taken out stays out" {
     let r = convert_rig(["One.wav", "Two.wav"])
     r.m.on_convert(.Remove { id: 1 })
