@@ -81,6 +81,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         NOTE_FOLLOW_CHORDS => pick(FOLLOW_CHORDS_TEXTS, i)
         NOTE_CANON => pick(CANON_TEXTS, if index < CANON_FIT { i % CANON_PARTS.to_u64() } else { CANON_PARTS.to_u64() })
         NOTE_HOLD => pick(HOLD_TEXTS, i)
+        NOTE_ORNAMENTS => pick(ORNAMENT_TEXTS, i)
         ACID => pick(ACID_TEXTS, i)
         DRUM_SYNTH => pick(SYNTH_PAD_TEXTS, i % SYNTH_PAD_PARAMS.to_u64())
         SYNTH => pick(SYNTH_TEXTS, i)
@@ -184,6 +185,7 @@ pub fn search_words(kind: u32) -> str {
         NOTE_FOLLOW_CHORDS => "harmony key fit wrong notes"
         NOTE_CANON => "round imitate copy echo harmony later"
         NOTE_HOLD => "latch sustain pedal drone keep"
+        NOTE_ORNAMENTS => "trill grace note turn mordent roll appoggiatura decorate"
         SYNTH => "synthesizer synthesiser pad lead bass analog electronic"
         SAMPLER => "sample recording own sound audio file"
         DRUMS => "beat kit kick snare hi-hat 808 percussion"
@@ -1261,6 +1263,20 @@ priv const HOLD_TEXTS: [str; 3] = [
     "What keeps sounding after you let go: a chord until you play the next one, each key until you press it again, or only a low note along with your keys.",
     "Only keys below this one hold, so the other hand plays freely above it. At the top, G9, every key holds.",
     "The low note that sounds along while you hold keys down. It counts only when Kind of hold is Fixed bass note.",
+]
+
+priv const ORNAMENT_TEXTS: [str; 11] = [
+    "What is added: one quick note before yours, a turn around it, a short shake, a long one, or the cuts of an Irish roll.",
+    "Whether the quick note lies above or below yours. A turn and a roll use both, and this one comes first.",
+    "How far away the quick notes are. In the key takes the next note of the song's key, C major without one; 1 st is a half step.",
+    "What sounds the moment you press a key: what is usual for the ornament, your own note, or the quick note beside it.",
+    "Which notes get it: every one, those you hold for a while, those you play hard, or those you play while the switch key is down.",
+    "How long you hold a note before its ornament begins. Shorter notes stay plain.",
+    "How hard you play for an ornament. Softer notes stay plain; try 80 %.",
+    "Hold this key to add ornaments to the notes you play. It makes no sound of its own.",
+    "How long the quick notes are: free of the tempo, or in time with the song. Try 1/32 for a fast trill.",
+    "How fast the quick notes are when they are free of the tempo. 100 % is as in printed music.",
+    "How much slower a trill begins before it reaches its speed. At 0 % it is even from the start.",
 ]
 
 priv const HUMAN_TEXTS: [str; 9] = [

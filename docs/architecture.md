@@ -624,6 +624,12 @@ settled when the key goes down, from the key of the song and, for `CANON_FIT`, t
 Follow the chords does (`catalog.hears_song`). A line begins with the first key and after two beats without any; the mirror and the half
 tempo count from there. `Engine.stop` ends the voices also while nothing plays, through `Effect.let_go`.
 
+Ornaments (216, `notefx/ornaments.blood`) plays what the package `ornaments` calculates for printed ones. `ornament_shapes` asks it once,
+in `Effect.new`, because playing allocates nothing. How long a key will be down is unknown under a hand, so nothing depends on it in a clip
+either: an ornament begins with its key, or `ORNAMENT_LONG` beats later, and its last note or its trill goes on until the key goes up. All
+notes of one key are one voice with that key, one after the other, so its release ends whatever sounds. The key of the song comes
+as for Follow the chords.
+
 ## Tracks edited as one in `session`
 
 - `Track.joined` (since version 110) names the set a track is edited with, by the id of one of its tracks, and whether hits are looked

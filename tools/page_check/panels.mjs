@@ -331,6 +331,7 @@ export const PANELS = [
   { name: 'effect Follow the chords', open: [notes, 'Add effect on notes: Follow the chords'], after: [undo] },
   { name: 'effect Canon', open: [notes, 'Add effect on notes: Canon'], after: [undo] },
   { name: 'effect Hold', open: [notes, 'Add effect on notes: Hold'], after: [undo] },
+  { name: 'effect Ornaments', open: [notes, 'Add effect on notes: Ornaments'], after: [undo] },
   morePages('FM synth'),
   { name: 'instrument Chip, drawn wave and own list', open: [...instrument('Chip').open, { click: 'Wave' }, { click: 'Drawn' }, { click: 'List' }, { click: 'Own' }], after: [undo, undo] },
   ...['Harmonics', 'Transitions', 'Phase synth', 'Drone', 'Accordion', 'Chip', 'Six operators', 'Kick maker', 'Four sounds'].map((name) => morePages(name)),

@@ -1,0 +1,45 @@
+/// Ornaments: the effect on notes that plays trills, grace notes and turns on what is played. `notefx/ornaments.blood` plays it.
+namespace catalog
+
+/// Decorates notes.
+pub const NOTE_ORNAMENTS: u32 = 216
+
+/// 0 grace note, 1 turn, 2 mordent, 3 trill, 4 roll.
+pub const ORNAMENT_KIND: u32 = 0
+/// 0 takes the note above, or that one first, and 1 the one below.
+pub const ORNAMENT_SIDE: u32 = 1
+/// How far the neighbours are, in half steps. 0 takes the next notes in the key of the song.
+pub const ORNAMENT_DISTANCE: u32 = 2
+/// What sounds when the key goes down: 0 as printed ornaments are played, 1 the note itself, 2 its neighbour.
+pub const ORNAMENT_FIRST: u32 = 3
+/// 0 every note, 1 those held for `ORNAMENT_LONG`, 2 those as hard as `ORNAMENT_HARD`, 3 those that begin while `ORNAMENT_KEY` is down.
+pub const ORNAMENT_WHEN: u32 = 4
+/// After how many beats the ornament of a long note begins.
+pub const ORNAMENT_LONG: u32 = 5
+/// The least strength of a hard note.
+pub const ORNAMENT_HARD: u32 = 6
+/// The key that turns ornaments on while it is down. With that choice it makes no sound.
+pub const ORNAMENT_KEY: u32 = 7
+/// How long the quick notes are: 0 as `ORNAMENT_FREE` says, or a place in `ORNAMENT_STEPS` from 1.
+pub const ORNAMENT_SPEED: u32 = 8
+/// The speed without the tempo of the song, in percent of printed ornaments.
+pub const ORNAMENT_FREE: u32 = 9
+/// How much slower a trill begins, in percent.
+pub const ORNAMENT_FASTER: u32 = 10
+
+/// The beats of the choices of `ORNAMENT_SPEED` from 1 on: eighths, sixteenths and thirty-seconds, each straight and as triplets.
+pub const ORNAMENT_STEPS: [f64; 6] = [0.5, 1.0 / 3.0, 0.25, 1.0 / 6.0, 0.125, 1.0 / 12.0]
+
+priv const ORNAMENT_PARAMS: [Param; 11] = [
+    Param { name: "Ornament", unit: "", min: 0.0, max: 4.0, default: 3.0, whole: true }
+    Param { name: "Neighbour", unit: "", min: 0.0, max: 1.0, default: 0.0, whole: true }
+    Param { name: "Distance", unit: "st", min: 0.0, max: 12.0, default: 0.0, whole: true }
+    Param { name: "On the beat", unit: "", min: 0.0, max: 2.0, default: 0.0, whole: true }
+    Param { name: "Decorate", unit: "", min: 0.0, max: 3.0, default: 0.0, whole: true }
+    Param { name: "Long from", unit: "beats", min: 0.125, max: 16.0, default: 1.0 }
+    Param { name: "Hard from", unit: "", min: 0.0, max: 1.0, default: 0.8 }
+    Param { name: "Switch key", unit: "key", min: 0.0, max: 127.0, default: 36.0, whole: true }
+    Param { name: "Quick notes", unit: "", min: 0.0, max: 6.0, default: 0.0, whole: true }
+    Param { name: "Free speed", unit: "%", min: 25.0, max: 200.0, default: 100.0 }
+    Param { name: "Slow start", unit: "%", min: 0.0, max: 100.0, default: 0.0 }
+]

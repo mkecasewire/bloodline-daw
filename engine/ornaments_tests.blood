@@ -1,0 +1,35 @@
+/// Tests for Ornaments under a hand.
+namespace engine
+
+test "a trill under a hand goes on through start and stop, and ends with its key or without the effect" {
+    let e = open()
+    let out = Vec.filled<f64>(HAND_WORDS, 0.0)
+    assert e.set_plan(organ([])) == PLAN_OK
+    let words = [catalog.NOTE_ORNAMENTS.to_f64(), 11.0]
+    for p in catalog.params(catalog.NOTE_ORNAMENTS) { words.push(p.default) }
+    words.push(0.0)
+    for end in 0..2u64 {
+        assert e.set_note_effects(words, mut out) == .Some(0)
+        let sounds = Vec.filled<bool>(128, false)
+        assert e.give_key(60, 0.5, true)
+        let changes = 0u64
+        for at in 0..300u64 {
+            if at == 100 { e.play(0.0) }
+            if at == 200 { e.stop() }
+            let xs = taken(mut e)
+            for i in 0..xs.len() / 2 { sounds[xs[2 * i].to_u64()] = xs[2 * i + 1] > 0.0; changes += 1 }
+            // Always one note, never none or two.
+            assert sounds.count({ x => x }) == 1 && (sounds[60] || sounds[62])
+            let _ = render(mut e, 128, 128)
+        }
+        assert changes > 10
+        if end == 0 {
+            assert e.give_key(60, 0.0, false)
+            let xs = taken(mut e)
+            assert xs.len() == 2 && sounds[xs[0].to_u64()] && xs[1] == 0.0 && !e.hand_waits()
+            for _ in 0..100u64 { assert taken(mut e).is_empty() }
+        } else {
+            assert e.set_note_effects([], mut out) == .Some(1) && sounds[out[0].to_u64()] && taken(mut e).is_empty()
+        }
+    }
+}
