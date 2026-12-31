@@ -188,3 +188,41 @@ test "sampled voices sound the same at every block size" {
         if block == 128 { want = move out } else { assert out == want }
     }
 }
+
+test "Decent Sampler divides four hundred presses among four random recordings" {
+    for mode in ["random", "true_random"] {
+        let xml = "<DecentSampler><groups seqMode='$mode'>
+            <group><sample path='a.wav' seqPosition='1'/><sample path='b.wav' seqPosition='2'/>
+                   <sample path='c.wav' seqPosition='3'/><sample path='d.wav' seqPosition='4'/></group>
+        </groups></DecentSampler>"
+        let .Ok(d) = multisample.read_decent("", xml) else { assert false; return }
+        assert d.left_out.is_empty()
+        for i in 0..4u64 {
+            let z = d.instrument.zones[i]
+            assert z.random_low == i.to_f64() / 4.0 && z.random_high == (i + 1).to_f64() / 4.0
+        }
+        let count = [0u64; 4]
+        for turn in 0..400u64 {
+            let chosen = multisample.choose(d.instrument, 60, 127, turn, chance_of(60, turn))
+            assert chosen.count == 1
+            count[chosen.hits[0].zone] += 1
+        }
+        for n in count { assert n >= 80 && n <= 120 }
+    }
+}
+
+test "Decent Sampler limits a tag to one voice and a closed hat stops the open hat" {
+    let xml = "<DecentSampler><tags><tag name='open' polyphony='1'/></tags><groups>
+        <group tags='metal,open' silencedByTags='pedal,closed'>
+            <sample path='a.wav' loNote='60' hiNote='60'/><sample path='b.wav' loNote='61' hiNote='61'/>
+        </group>
+        <group tags='metal,closed'><sample path='c.wav' loNote='62' hiNote='62'/></group>
+    </groups></DecentSampler>"
+    let .Ok(d) = multisample.read_decent("", xml) else { assert false; return }
+    let hats = with_zones(d.instrument.zones)
+    let bank = steady()
+    for (key, want) in [(60u32, 0.1f32), (61, 0.2), (62, 0.3)] {
+        assert hats.note_on(key, 1.0)
+        assert (play_bank(mut hats, bank, 512, 128)[511] - want).abs() < 0.001
+    }
+}

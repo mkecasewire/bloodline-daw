@@ -30,8 +30,12 @@ choose **Open a Decent Sampler instrument…** to pick the file or folder. You c
 instrument in a sample folder. If a recording is missing, choose the whole folder again, including the named file.
 
 Choose a sound to load only its recordings. **Edit zones…** shows which keys play each one.
-Groups can change sound with the strength of the note, take turns on repeated keys or play when you let go.
-A loop blend is made in a copy of the recording. Level, filter frequency and reverb mix carry over where
+Groups can change sound with the strength of the note, take turns, or pick a recording at random.
+Both random modes can pick the same recording twice. A sound can play on the first key, only when keys overlap
+(legato), or when you let go. Tags can limit voices or stop other sounds. For example, a closed hi-hat
+can cut off the open one. The normal setting lets the old sound fade with its release.
+
+A loop blend is made in a copy of the recording. Equal-power blends use a straight fade here. Level, filter frequency and reverb mix carry over where
 they have a matching control. The instrument panel names settings that could not be used.
 
 ## MPC programs
