@@ -1,0 +1,75 @@
+/// Settings of "Deep end", which puts a pure low tone under a kick or a bass, the words of its choices and sounds to start from.
+namespace catalog
+
+/// What it listens for and which tone it adds, a place in `DEEP_WAYS`.
+pub const DEEP_WAY: u64 = 0
+/// How strong the added tone is beside the lows of the sound.
+pub const DEEP_LEVEL: u64 = 1
+/// Time in which the added tone falls by 60 dB once the sound falls faster.
+pub const DEEP_FALL: u64 = 2
+/// Where the tone of a kick ends, a place in `DEEP_NOTES`.
+pub const DEEP_NOTE: u64 = 3
+/// No tone is added below this frequency.
+pub const DEEP_FROM: u64 = 4
+/// No tone is added above this frequency.
+pub const DEEP_TO: u64 = 5
+/// What is quieter than this gets no new tone.
+pub const DEEP_ABOVE: u64 = 6
+/// Plays only what is added.
+pub const DEEP_LISTEN: u64 = 7
+/// How much of the result is heard.
+pub const DEEP_MIX: u64 = 8
+/// Number of parameters.
+pub const DEEP_PARAMS: u64 = 9
+
+/// The value of `DEEP_WAY` for a bass and a tone an octave below it.
+pub const DEEP_OCTAVE: f64 = 0.0
+/// The value of `DEEP_WAY` for a bass and a tone at its own pitch.
+pub const DEEP_SAME: f64 = 1.0
+/// The value of `DEEP_WAY` for kicks.
+pub const DEEP_KICKS: f64 = 2.0
+/// The words for `DEEP_WAY`.
+pub const DEEP_WAYS: [str; 3] = ["Bass, octave", "Bass, same", "Kicks"]
+/// The words for `DEEP_NOTE`.
+pub const DEEP_NOTES: [str; 18] = ["As the kick", "B0", "C1", "C#1", "D1", "D#1", "E1", "F1", "F#1", "G1", "G#1", "A1", "A#1", "B1", "C2", "C#2", "D2", "D#2"]
+/// The key of the first note in `DEEP_NOTES`, which has the place 1.
+pub const DEEP_FIRST_KEY: u32 = 23
+
+priv fn deep_end_param(index: u32) -> Option<Param> {
+    match index.to_u64() {
+        DEEP_WAY => .Some(choice("Made for", 2.0, DEEP_OCTAVE))
+        DEEP_LEVEL => .Some(knob("Deep tone", "%", 0.0, 200.0, 60.0))
+        DEEP_FALL => .Some(knob("Fall", "s", 0.05, 2.0, 0.2))
+        DEEP_NOTE => .Some(choice("Kick ends on", 17.0, 0.0))
+        DEEP_FROM => .Some(knob("From", "Hz", 20.0, 50.0, 30.0))
+        DEEP_TO => .Some(knob("To", "Hz", 60.0, 160.0, 80.0))
+        DEEP_ABOVE => .Some(knob("Only above", "dB", -70.0, -10.0, -50.0))
+        DEEP_LISTEN => .Some(choice("Listen", 1.0, 0.0))
+        DEEP_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 100.0))
+        _ => .None
+    }
+}
+
+/// The names of the choices of a setting, empty for one without names.
+pub fn deep_end_choices(index: u32) -> Vec<str> {
+    if index.to_u64() == DEEP_WAY { return [x.clone() for x in DEEP_WAYS] }
+    if index.to_u64() == DEEP_NOTE { return [x.clone() for x in DEEP_NOTES] }
+    []
+}
+
+/// A name and a value for every parameter, in index order.
+pub struct DeepEndSound {
+    pub name: str
+    pub values: [f64; 9]
+}
+
+/// Six starting points, named after what they are for.
+pub const DEEP_END_SOUNDS: [DeepEndSound; 6] = [
+    //                                               for, level, fall, note, from, to, above, listen, mix
+    DeepEndSound { name: "Octave under a bass", values: [0.0, 60.0, 0.2, 0.0, 30.0, 80.0, -50.0, 0.0, 100.0] }
+    DeepEndSound { name: "More body for a thin bass", values: [1.0, 70.0, 0.15, 0.0, 35.0, 110.0, -50.0, 0.0, 100.0] }
+    DeepEndSound { name: "Heavier kick, as short as it is", values: [2.0, 60.0, 0.12, 0.0, 35.0, 90.0, -35.0, 0.0, 100.0] }
+    DeepEndSound { name: "Long low tail for a kick", values: [2.0, 80.0, 0.9, 0.0, 30.0, 80.0, -30.0, 0.0, 100.0] }
+    DeepEndSound { name: "Kick that ends on a low A", values: [2.0, 80.0, 0.6, 11.0, 30.0, 80.0, -30.0, 0.0, 100.0] }
+    DeepEndSound { name: "Quiet floor under a synth bass", values: [0.0, 30.0, 0.4, 0.0, 30.0, 80.0, -45.0, 0.0, 100.0] }
+]

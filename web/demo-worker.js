@@ -1,5 +1,6 @@
 // Synthesises the demo loops away from the page, in parallel workers ordered nearest-to-playhead first.
 import { demoLoop, instantiate } from './wasm.js'
+import { workerFault } from './late.js'
 
 /** Order in which demo stems enter the arrangement: Chords (bar 0), Drums & Bass (bar 4), Lead (bar 8). */
 export const DEMO_ORDER = [2, 0, 1, 3]
@@ -110,7 +111,7 @@ export function startDemoPool({ createWorker, wasm, count, bpm, rate, concurrenc
       }
       worker.onerror = (event) => {
         if (cancelled || settled) return
-        fail(Error(event.message?.replace(/^Uncaught Error: /, '') || 'a background task failed'))
+        fail(Error(workerFault(event)))
       }
       worker.onmessage = ({ data }) => {
         if (cancelled || settled) return

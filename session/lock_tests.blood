@@ -1,0 +1,183 @@
+/// Locks on clips and tracks.
+namespace session
+
+priv const LOCK_CHANGES: u32 = 47
+
+// Four clips of audio on track 1, the last with two takes, notes on track 2, and a cell of each: 2 beats a second.
+priv struct LockSong { s: Session, a: u32, b: u32, notes: u32, taken: u32, long: u32, spare: u32, row: u32, eq: u32 }
+
+priv fn lock_song() -> LockSong {
+    let s = Session.new()
+    let _ = s.add_track("Bass")
+    let _ = s.add_track("Keys")
+    let _ = s.add_track("Free")
+    let long = add_sample(mut s, 80000)
+    let spare = add_sample(mut s, 80000)
+    let a = s.add_clip(1, long, 8.0) ?? 0
+    assert s.trim_start(a, 10.0) && s.trim_end(a, 14.0)
+    let b = s.split(a, 12.0) ?? 0
+    assert s.set_clip_colour([b], .Some(2))
+    let list = [notes.Note { start: 0.5, length: 1.0, pitch: 60, velocity: 0.5 }]
+    let n = s.add_note_clip(2, "Riff", 8.0, 4.0, list) ?? 0
+    assert s.begin_take(1, 24.0)
+    let taken = s.end_takes([long], 0.0, PlayedNotes { start: 0.0, dur: 0.0, notes: [] }, .Some(Takes { count: 2, take: 0, pass: 4.0 }))[0]
+    let row = s.add_row("One") ?? 0
+    assert s.set_cell_clip(row, 1, a).is_some() && s.set_cell_clip(row, 2, n).is_some()
+    let eq = s.add_effect(1, catalog.EQUALISER, 0) ?? 0
+    LockSong { s, a, b, notes: n, taken, long, spare, row, eq }
+}
+
+// One change to clips: every way there is, by number. Its name, for a test that fails.
+priv fn lock_change(mut x: LockSong, i: u32) -> str {
+    let (a, b, n, t) = (x.a, x.b, x.notes, x.taken)
+    let note = notes.Note { start: 1.0, length: 0.5, pitch: 64, velocity: 0.5 }
+    match i {
+        0 => { let _ = x.s.move_clips([a], 40.0, 0); "move" }
+        1 => { let _ = x.s.move_clips([a], 0.0, 2); "move to another track" }
+        2 => { let _ = x.s.set_clip_starts([(a, 60.0)]); "set the start" }
+        3 => { let _ = x.s.trim_start(a, 11.0); "trim the start" }
+        4 => { let _ = x.s.trim_end(b, 13.0); "trim the end" }
+        5 => { let _ = x.s.split(a, 11.0); "split" }
+        6 => { let _ = x.s.split_clips([a, n], 11.0); "split several" }
+        7 => { let _ = x.s.split_range([1], 10.5, 11.5); "split a range" }
+        8 => { let _ = x.s.split_at([a], [11.0]); "split at beats" }
+        9 => { let _ = x.s.delete_clips([a]); "delete" }
+        10 => { let _ = x.s.set_fade_in(a, 0.2); "fade in" }
+        11 => { let _ = x.s.set_fade_out(a, 0.2); "fade out" }
+        12 => { let _ = x.s.rename_clip(a, "Other"); "rename" }
+        13 => { let _ = x.s.set_clip_colour([a], .Some(5)); "colour" }
+        14 => { let _ = x.s.crossfade(a, b, 0.2); "crossfade" }
+        15 => { let _ = x.s.slip_clips([a], 1.0); "slip" }
+        16 => { let _ = x.s.shift_clips([Shift { id: a, start: 9.0, gain: 1.0 }]); "shift" }
+        17 => { let _ = x.s.swap_clips(a, b); "swap" }
+        18 => { let _ = x.s.swap_ranges([1], 10.0, 12.0, 2.0); "swap ranges" }
+        19 => { let _ = x.s.set_clip_tempo(a, 100.0); "tempo" }
+        20 => { let _ = x.s.set_clip_pitch(a, 2.0); "pitch" }
+        21 => { let _ = x.s.set_level_line(a, [LevelPoint { at: 1.5, level: 0.5 }]); "level line" }
+        22 => { let _ = x.s.replace_audio(a, x.spare, 0.0, 1.0); "replace the audio" }
+        23 => { let _ = x.s.use_recordings([a], [NewRecording { old: x.long, from: 0.0, sample: x.spare }]); "use another recording" }
+        24 => { let _ = x.s.slice_clip(a, [Slice { inside: 0.0, start: 10.0 }, Slice { inside: 0.5, start: 11.2 }]); "slice" }
+        25 => { let _ = x.s.arrange_clip(a, 1, [Piece { inside: 0.5, dur: 0.5, start: 10.0 }]); "arrange its pieces" }
+        26 => { let _ = x.s.cut_pauses([PauseCut { clip: a, spans: [SoundSpan { start: 1.2, end: 1.6 }] }], true, false); "cut pauses" }
+        27 => { let _ = x.s.set_clip_notes(n, [note]); "change notes" }
+        28 => { let _ = x.s.set_notes_of([(n, [note])]); "change the notes of several" }
+        29 => { let _ = x.s.set_clip_wheels(n, Wheels { bend: [Point { beat: 1.0, value: 0.5 }] }); "bend" }
+        30 => { let _ = x.s.choose_take(t, 1); "choose a take" }
+        31 => { let _ = x.s.play_take(1, 1, 25.0, 27.0); "play a part of a take" }
+        32 => { let _ = x.s.keep_takes([t]); "keep only what plays" }
+        33 => { let _ = x.s.add_clip(1, x.spare, 9.0); "put a clip over it" }
+        34 => { let _ = x.s.add_note_clip(2, "New", 9.0, 1.0, [note]); "put notes over it" }
+        35 => { let _ = x.s.copy_clips([b], -2.0, 0); "copy over it" }
+        36 => { let _ = x.s.fill_range([1], 13.0, 28.0); "fill a range" }
+        37 => { let _ = x.s.repeat_clips([a], .Copies { count: 1 }); "repeat over the next" }
+        38 => { if x.s.copy_selection([t]) is .Some(c) { let _ = x.s.paste(c, .Some(1), 9.0) }; "paste over it" }
+        39 => { let _ = x.s.delete_track(1); "delete the track" }
+        40 => { let _ = x.s.split_range([1], 0.0, 40.0); let _ = x.s.spread_clips([a, b, t]); "spread" }
+        41 => { let _ = x.s.bounce([(Part.Clips { track: 1, ids: [a] }, x.spare)]); "bounce" }
+        42 => { let _ = x.s.set_song_key(.Some(SongKey { tonic: 0, scale: 0 })); let _ = x.s.move_to_key(SongKey { tonic: 0, scale: 0 }, SongKey { tonic: 2, scale: 0 }); "move to another key" }
+        43 => { let _ = x.s.stack_takes([a], [1], [x.spare], 10.0, 2.0, 2); "stack takes" }
+        44 => { let _ = x.s.set_clip_mode(a, STRETCH_VOICE); "way of stretching" }
+        45 => { let _ = x.s.ripple(.Remove, 10.5, 11.0); "remove time inside it" }
+        46 => { let _ = x.s.ripple(.Insert, 11.0, 12.0); "insert time inside it" }
+        _ => "nothing"
+    }
+}
+
+priv fn lock_starts(x: LockSong) -> Vec<f64> { [if x.s.clip(id) is .Some(c) { c.start } else { -1.0 } for id in [x.a, x.b, x.notes]] }
+
+priv fn locked_clips(s: Session) -> Vec<Clip> { [c.clone() for c in s.project().clips if c.locked.is_some()] }
+
+test "no way to change a clip works on a locked one, and each says so" {
+    let idle: Vec<str> = []
+    let changed: Vec<str> = []
+    let silent: Vec<str> = []
+    let on_track: Vec<str> = []
+    for i in 0..LOCK_CHANGES {
+        // Without a lock it changes the clips, so that the list tests something.
+        let free = lock_song()
+        let was = free.s.project().clips.clone()
+        let name = lock_change(mut free, i)
+        if free.s.project().clips == was { idle.push(name.clone()) }
+        let x = lock_song()
+        assert x.s.set_clips_locked([c.id for c in x.s.project().clips], true) && x.s.take_held().is_none()
+        let kept = locked_clips(x.s)
+        let _ = lock_change(mut x, i)
+        if locked_clips(x.s) != kept || kept.len() != 4 { changed.push(name.clone()) }
+        if x.s.take_held().is_none() { silent.push(name.clone()) }
+        // The same by the lock of the track.
+        let y = lock_song()
+        assert y.s.set_track_locked(1, true) && y.s.set_track_locked(2, true)
+        let _ = lock_change(mut y, i)
+        if y.s.project().clips != was || !(y.s.take_held() is .Some(h) && h.clip == 0) { on_track.push(name) }
+    }
+    assert std.text.join(idle, ", ") == ""
+    assert std.text.join(changed, ", ") == ""
+    assert std.text.join(silent, ", ") == ""
+    assert std.text.join(on_track, ", ") == ""
+}
+
+test "time that is inserted or removed for the whole song moves locked clips along, and never cuts them" {
+    let x = lock_song()
+    assert x.s.set_clips_locked([x.a], true) && x.s.set_track_locked(2, true)
+    assert x.s.ripple(.Insert, 4.0, 8.0) && lock_starts(x) == [14.0, 16.0, 12.0]
+    assert x.s.ripple(.Remove, 0.0, 6.0) && lock_starts(x) == [8.0, 10.0, 6.0] && x.s.take_held().is_none()
+    // The note clip lies from 6 to 10 and is locked.
+    assert !x.s.ripple(.Remove, 7.0, 7.5) && x.s.take_held() == .Some(Held { track: 2 })
+    assert x.s.undo() && x.s.undo() && lock_starts(x) == [10.0, 12.0, 8.0]
+    // Another order of the parts takes them along too.
+    let _ = x.s.add_marker(0.0, "A")
+    let _ = x.s.add_marker(8.0, "B")
+    assert x.s.order_parts([1, 0]) && lock_starts(x) == [2.0, 4.0, 0.0]
+    assert x.s.set_bpm(90.0) && x.s.take_held().is_none()
+}
+
+test "what is locked can be copied, muted and turned up, and a copy is free" {
+    let x = lock_song()
+    assert x.s.set_clips_locked([x.a], true) && x.s.set_track_locked(2, true) && !x.s.set_clips_locked([999], true)
+    assert x.s.is_clip_locked(x.a) && !x.s.is_clip_locked(x.b) && x.s.is_clip_locked(x.notes) && x.s.lock_over(1) == 0
+    assert x.s.set_clip_mute([x.a, x.notes], true) && x.s.set_clip_gain(x.a, 0.5)
+    assert x.s.set_track_gain(2, 0.5) && x.s.set_track_pan(2, 0.5) && x.s.set_track_mute(2, true) && x.s.set_track_solo(2, true)
+    let copy = x.s.copy_clips([x.a], 50.0, 0)[0]
+    assert !x.s.is_clip_locked(copy) && x.s.move_clips([copy], 1.0, 0) && x.s.take_held().is_none()
+    let track = x.s.duplicate_track(2) ?? 0
+    assert x.s.lock_over(track) == 0 && x.s.rename_track(track, "Mine") && x.s.delete_track(track)
+    // A change of a linked copy would reach the locked one.
+    let linked = x.s.duplicate_linked([x.a])
+    assert linked.len() == 1 && !x.s.set_clip_pitch(linked[0], 2.0) && x.s.take_held().is_some() && x.s.move_clips(linked, 40.0, 0)
+    // On its track nothing is put, and its instrument, effects and cells stay.
+    assert x.s.add_clip(2, x.long, 70.0).is_none() && x.s.set_instrument(2, catalog.SYNTH).is_none() && x.s.add_effect(2, catalog.DELAY, 0).is_none()
+    assert !x.s.clear_cell(x.row, 2) && !x.s.move_clips([x.a], 90.0, 1) && x.s.take_held() is .Some(h) && h.clip == x.a
+    // Opened again and undone, the locks are as they were.
+    let t = Session.new()
+    t.load(std.bytes.of_str(x.s.save())) catch { LoadError { reason } => assert reason == "" }
+    assert t.project() == x.s.project() && t.is_clip_locked(x.a) && t.lock_over(2) == 2
+    assert t.set_clips_locked([x.a], false) && t.move_clips([x.a], 90.0, 0) && t.undo() && t.undo() && t.is_clip_locked(x.a)
+    assert t.set_track_locked(2, false) && t.delete_track(2) && t.undo() && t.undo() && t.lock_over(2) == 2
+}
+
+test "the lock of a group holds for the tracks in it" {
+    let x = lock_song()
+    let group = x.s.add_group("Band") ?? 0
+    assert x.s.set_track_group(1, group) && x.s.set_track_locked(group, true) && x.s.lock_over(1) == group
+    assert !x.s.delete_clips([x.a]) && x.s.take_held() == .Some(Held { track: group })
+    assert !x.s.remove_device(x.eq) && !x.s.ungroup(group) && !x.s.delete_track(group) && x.s.delete_clips([x.notes])
+}
+
+test "a recording that would cover something locked goes to a new track" {
+    let x = lock_song()
+    let n = notes.Note { start: 0.5, length: 1.0, pitch: 60, velocity: 0.5 }
+    assert x.s.set_clips_locked([x.a, x.notes], true)
+    let before = x.s.project().to_owned()
+    assert x.s.begin_takes([1], 2, 6.0)
+    let made = x.s.end_takes([x.spare], 0.0, PlayedNotes { start: 6.0, dur: 6.0, notes: [n] })
+    assert made.len() == 2 && before.clips.view_of().any({ c => x.s.clip(x.a) is .Some(now) && c == now })
+    assert x.s.take_held() is .Some(h) && h.beside && !x.s.take_refusal()
+    for id in made { assert x.s.clip(id) is .Some(c) && c.track > 3 && [y.id for y in x.s.project().clips if y.track == c.track] == [id] }
+    assert x.s.undo() && x.s.project() == before
+    // Notes that are added to a locked clip lie beside it, and nobody can record on a locked track.
+    assert x.s.begin_takes([], 2, 8.0) && x.s.take_adds()
+    let added = AddedNotes { notes: [notes.Note { start: 9.0, ..n }], from: 8.0, to: 12.0, gone: [] }
+    let more = x.s.end_takes([], 0.0, PlayedNotes { start: 8.0, dur: 4.0, notes: [], added: .Some(added) })
+    assert more.len() == 1 && more[0] != x.notes && x.s.clip_notes(x.notes) is .Some(kept) && kept.len() == 1
+    assert x.s.set_track_locked(1, true) && !x.s.begin_take(1, 50.0) && x.s.take_held() == .Some(Held { track: 1 })
+}
