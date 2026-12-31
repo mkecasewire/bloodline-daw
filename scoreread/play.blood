@@ -46,6 +46,9 @@ priv fn play_order(bars: [Bar], mut lost: Lost) -> Vec<u64> fails { Refused } {
     let out: Vec<u64> = []
     let i: u64 = 0
     let (jumped, back, at_coda) = (false, false, false)
+    // Each jump back is taken once. What the last one says to look for.
+    let taken: Vec<bool> = Vec.filled(bars.len(), false)
+    let (seeks_fine, seeks_coda) = (true, true)
     let steps: u64 = 0
     while i < bars.len() {
         steps += 1
@@ -56,13 +59,15 @@ priv fn play_order(bars: [Bar], mut lost: Lost) -> Vec<u64> fails { Refused } {
         let start = home[i]
         if after[i] > i && !b.rounds.contains(if jumped { rounds[root[i]] } else { round[root[i]] }) { i = after[i]; continue }
         out.push(i)
-        if jumped && b.fine { break }
-        if jumped && b.to_coda && !at_coda {
+        if jumped && b.fine && seeks_fine { break }
+        if jumped && b.to_coda && seeks_coda && !at_coda {
             let to = i + 1
             while to < bars.len() && !bars[to].coda { to += 1 }
             at_coda = true
             if to < bars.len() { i = to; continue }
+            // A jump that leads nowhere ends the piece.
             lost.jumps += 1
+            break
         }
         if b.times > 0 && !jumped && round[start] < rounds[start] {
             round[start] += 1
@@ -70,12 +75,17 @@ priv fn play_order(bars: [Bar], mut lost: Lost) -> Vec<u64> fails { Refused } {
             i = start
             continue
         }
-        if !jumped && (b.from_start || b.from_sign) {
+        if !taken[i] && (b.from_start || b.from_sign) {
+            taken[i] = true
             jumped = true
+            at_coda = false
+            seeks_fine = !b.al_coda
+            seeks_coda = !b.al_fine
             let to = i + 1
             while to > 0 && !bars[to - 1].segno { to -= 1 }
             if b.from_start || to > 0 { i = if b.from_start { 0 } else { to - 1 }; continue }
             lost.jumps += 1
+            break
         }
         i += 1
     }
@@ -112,6 +122,8 @@ priv fn play(players: [Player], bars: [Bar], staves: [Vec<PartBar>], order: [u64
     let tempo: f64 = 0.0
     let meter = (0u8, 0u32)
     let key: Option<(i8, bool)> = .None
+    let chords: Vec<Chord> = []
+    let last_chord: f64 = -1.0
     for i in order {
         let b: view Bar = bars[i]
         starts.push(at)
@@ -141,10 +153,20 @@ priv fn play(players: [Player], bars: [Bar], staves: [Vec<PartBar>], order: [u64
             seen[i] = true
             for (x, text) in b.rehearsals { song.markers.push(midi.Text { beat: if x == 0.0 { line } else { at + x }, text: text.clone() }) }
         }
+        budget.take(b.chords.len())?
+        for (x, chord) in b.chords {
+            if x >= b.length { break }
+            // Of several on one beat the first counts, which is that of the first part.
+            if last_chord == at + x { continue }
+            last_chord = at + x
+            end_chord(mut chords, at + x)
+            if chord is .Some(c) { chords.push(Chord { beat: at + x, ..c.clone() }) }
+        }
         at += b.length
     }
+    end_chord(mut chords, at)
 
-    let out = Music { numerator: bars[0].meter.0, denominator: bars[0].meter.1 }
+    let out = Music { numerator: bars[0].meter.0, denominator: bars[0].meter.1, chords }
     if !song.tempos.is_empty() { out.bpm = song.tempos[0].bpm }
     let total: u64 = 0
     for p in 0..players.len() {
@@ -155,6 +177,12 @@ priv fn play(players: [Player], bars: [Bar], staves: [Vec<PartBar>], order: [u64
     if total == 0 { fail refuse("it has no notes") }
     out.song = move song
     out
+}
+
+// The last chord holds until here, unless something ended it before.
+priv fn end_chord(mut chords: Vec<Chord>, at: f64) {
+    let n = chords.len()
+    if n > 0 && chords[n - 1].length == 0.0 { chords[n - 1].length = at - chords[n - 1].beat }
 }
 
 priv fn play_part(p: u64, player: Player, bars: [Bar], staff: [PartBar], order: [u64], starts: [f64], end: f64, mut budget: Budget, mut total: u64) -> midi.Track fails { Refused } {
@@ -186,6 +214,7 @@ priv fn play_part(p: u64, player: Player, bars: [Bar], staff: [PartBar], order: 
             if from < 0.0 { from = std.f64.max(0.0, from + s.lead) }
             let to = from + s.length
             if s.swings { from = swung(from, swing); to = swung(to, swing) }
+            from += s.late
             let key = s.pitch.to_u64()
             if last[key] is .Some(i) {
                 let before = track.notes[i]

@@ -177,3 +177,11 @@ test "transitions use a live length unless the pedal or hand lets go earlier" {
     assert play_sustain(h, false) && quiet(listen(h, 500)[100..])
     assert play_close(h)
 }
+
+test "Bloodsynth keys play in the player" {
+    let h = play_open(8000.0)
+    assert play_choose(h, catalog.BLOODSYNTH, 0) && play_note(h, 60, 0.8)
+    let l = [0.0f32; 2048]
+    let r = l
+    assert play_render(h, mut l, mut r) && audible(l) && play_close(h)
+}
