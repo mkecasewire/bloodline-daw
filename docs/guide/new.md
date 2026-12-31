@@ -553,6 +553,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Mix
 
+- **Mix the demo song in one evening.** Twelve steps from the first listen to the finished file. Each says what you should hear and
+  how to tell that you went too far. See [An evening of mixing](evening-mixing.md).
 - **Touch a fader without a jump.** A click beside the handle no longer changes the level, and a drag moves it from where it is.
   Click **+ Add** in any strip of the mixer and type “comp” to find every compressor. Read more in [Mixing](mixing.md).
 - **Keep a room for each sound output.** What was measured of your room is off when you plug in headphones, and on again at the speakers.
