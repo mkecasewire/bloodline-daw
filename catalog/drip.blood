@@ -516,3 +516,6 @@ pub const DRIP_DRUMS: [str; 48] = [
     "High agogo", "Low agogo", "Cabasa", "Maracas", "Tiny tom 1", "Tiny tom 2", "High guiro", "Low guiro",
     "Claves", "High wood block", "Low wood block", "Tiny tom 3", "Tiny tom 4", "Triangle 1", "Triangle 2", "Shaker",
 ]
+
+/// Whether a sound of Drip Synth is a whole kit, with a drum on every key.
+pub fn is_drip_kit(number: f64) -> bool { DRIP_SOUNDS[drip_place(number)].name.starts_with("Kit ") }

@@ -235,8 +235,8 @@ Choose **Drip Synth** and click **Sound**. The seven groups are at the left; cli
 - **Playing** chooses between several notes, one note, and one note that slides to the next.
 - **Effects** turns the effects of the sound off. **Echo** and **Space** set how much of them you hear.
 
-The sounds under **Drums** have a whole kit across the keys. Stop ends every arpeggio, echo and long tail. When automation or a macro moves
-**Sound**, it only stops at sounds that exist.
+The sounds under **Drums** whose names begin with **Kit** have a drum on every key, and the note editor shows which. Stop ends every
+arpeggio, echo and long tail. When automation or a macro moves **Sound**, it only stops at sounds that exist.
 
 Drip Synth by Dotan J. Nahum: [Drip Synth](https://github.com/jondot/dripsynth), under the
 [MIT licence](https://github.com/jondot/dripsynth/blob/04e031d39167e6fae307fef2d22359f8c652bde0/LICENSE), with a part under the Apache
