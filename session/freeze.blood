@@ -178,6 +178,7 @@ pub fn Session.render_input(s: Session, part: Part, mut out: [f64]) -> u64 {
         let until = std.f64.min(end + seconds_to_beats(KEY_TAIL_S, s.p.bpm), MAX_BEATS)
         made.clips.append_move(pieces(keys, ids, 0.0, until))
         add_unheard(mut made, FIRST_RENDER, keys.tracks)
+        made.links = keys.links.clone()
         take_fader(s.p, mut made)
     }
     add_note_sources(s.p, mut made)
@@ -332,6 +333,7 @@ priv fn track_below(mut p: Project, i: u64, what: str) -> Option<u32> {
     t.effects = []
     t.frozen = .None
     t.layer = .None
+    t.joined = .None
     let ids = [(x.id, if x.id == p.tracks[i].id { t.id } else { x.id }) for x in p.tracks]
     rename_followed(mut t, ids)
     renew_parts(mut p, mut t)
@@ -434,8 +436,10 @@ priv fn song_of(p: Project, track: u32, ids: Vec<u32>) -> Project {
     if ids.is_empty() { return made }
     let song = p.clone()
     for t in mut song.tracks { t.solo = false }
+    for l in mut song.links { l.solo = false }
     let audible = heard(song, targets(song))
     let sides = fading_sides(song)
+    let faded: Vec<u32> = []
     for i in 0..song.tracks.len() {
         let t = song.tracks[i].clone()
         if !has(ids, t.id) { continue }
@@ -450,6 +454,7 @@ priv fn song_of(p: Project, track: u32, ids: Vec<u32>) -> Project {
         let level = t.group != 0 || !t.sends.is_empty()
         t.mute = !audible[i] && (level || t.kind != TRACK)
         t.side = if level { sides[i] } else { .None }
+        if level { faded.push(t.id) }
         if !level {
             t.gain = 1.0
             t.pan = 0.0
@@ -459,6 +464,7 @@ priv fn song_of(p: Project, track: u32, ids: Vec<u32>) -> Project {
         made.tracks.push(move t)
     }
     made.clips = [c.clone() for c in song.clips if has(ids, c.track)]
+    made.links = links_among(p, faded, false)
     take_fader(p, mut made)
     prune_lanes(mut made)
     made
@@ -476,6 +482,7 @@ priv fn key_mark(p: Project, track: u32) -> u64 {
     let tracks: Vec<Track> = []
     for t in song.tracks {
         let x = t.clone()
+        x.joined = .None
         x.id = renamed(rows, t.id)
         x.group = renamed(rows, t.group)
         x.name = ""
@@ -496,6 +503,7 @@ priv fn key_mark(p: Project, track: u32) -> u64 {
         tracks.push(move x)
     }
     song.tracks = tracks
+    mark_links(mut song, rows)
     song.clips.sort_by { a, b => a.id.cmp(b.id) }
     for c in mut song.clips { c.id = 0; c.track = renamed(rows, c.track); c.name = ""; c.takes = .None; c.only = .None; c.colour = .None; c.link = .None }
     song.video = .None

@@ -27,10 +27,29 @@ const AGAIN_S = 0.5
 const MOST_AGAIN_S = 8
 
 /**
+ * The part of a curve that repeats at a time, `{ from, length, until }`, if one does. `round` has the time from which it repeats
+ * without an end and how long that takes, and then for each part before: from when, how long, and until when.
+ */
+export function roundAt(round, time) {
+  if (time >= round[0]) return { from: round[0], length: round[1], until: Infinity }
+  // The last part that has begun.
+  let [low, high] = [0, (round.length - 2) / 3]
+  while (low < high) {
+    const middle = (low + high) >> 1
+    if (round[2 + middle * 3] <= time) low = middle + 1
+    else high = middle
+  }
+  const [from, length, until] = round.slice(low * 3 - 1, low * 3 + 2)
+  return low && time < until ? { from, length, until } : null
+}
+
+/**
  * The points of a plugin's lanes in `frames` from frame `at` on: `{ at, setting, value }`, with one on the first and the last
- * frame. `moves` has rows of `{ setting, points }`, seconds and value by turns, and lines are straight between them.
+ * frame. `moves` has rows of `{ setting, points }`, seconds and value by turns, and lines are straight between them. With
+ * `round`, as `roundAt` takes it, parts of a row repeat.
  */
 export function movesIn(moves, at, frames, rate) {
+  if (moves.some(({ round }) => round)) return moves.flatMap((row) => (row.round ? roundsIn(row, at, frames, rate) : movesIn([row], at, frames, rate)))
   const made = []
   for (const { setting, points } of moves) {
     const count = points.length / 2
@@ -67,6 +86,24 @@ export function movesIn(moves, at, frames, rate) {
       put(frame(i), points[i * 2 + 1])
     }
     if (last > at) put(last, value(last))
+  }
+  return made
+}
+
+/** The points of one row that goes round, piece by piece: each round reads the same points. */
+function roundsIn({ setting, points, round }, at, frames, rate) {
+  const made = []
+  for (let place = at; place < at + frames; ) {
+    // The part that repeats here, or the next one. Up to the end of its first round nothing does. Half a frame more, as frames are rounded.
+    const part = roundAt(round, (place + 0.5) / rate)
+    const next = round.findIndex((time, i) => i % 3 === 2 && time * rate > place)
+    const { from, length, until } = part ?? (next < 0 ? { from: round[0], length: round[1], until: Infinity } : { from: round[next], length: round[next + 1], until: round[next + 2] })
+    const count = Math.max(0, Math.floor((place - Math.round(from * rate)) / (length * rate)))
+    const shift = Math.round(count * length * rate)
+    let end = Math.min(Math.round((from + (count + 1) * length) * rate), Math.round(until * rate))
+    end = Math.max(place + 1, Math.min(at + frames, end))
+    for (const move of movesIn([{ setting, points }], place - shift, end - place, rate)) made.push({ ...move, at: move.at + place - at })
+    place = end
   }
   return made
 }

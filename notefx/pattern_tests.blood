@@ -163,3 +163,25 @@ test "a pattern changed while it plays leaves no note behind" {
         assert all.len() > 200 && well_formed(all)
     }
 }
+
+test "every pattern to start from plays notes of the held chord over two bars, each in its own way" {
+    // A minor and G7, both in C major.
+    let heard: Vec<Vec<Event>> = []
+    for i in 0..catalog.preset_count(catalog.NOTE_PATTERN) {
+        let .Some(p) = catalog.preset(catalog.NOTE_PATTERN, i) else { assert false; return }
+        let settings = [(k.to_u32(), p.values[k]) for k in 0..p.values.len()]
+        for held in [[57u32, 60, 64, 69], [55, 59, 62, 65]] {
+            let input = [on(0, k) for k in held]
+            for k in held { input.push(off(192_000, k)) }
+            let e = make(.Pattern, settings)
+            let got = play(mut e, input, 192_100, 128, true, 0, 0)
+            assert well_formed(got)
+            let starts = [x for x in got if x.on]
+            // Something plays in both bars, and only what is held, in any octave.
+            assert starts.view_of().any({ x => x.frame < 96_000 }) && starts.view_of().any({ x => x.frame >= 96_000 })
+            for x in starts { assert held[..].any({ k => k % 12 == x.pitch % 12 }) }
+            assert !(heard.any { x => x == got })
+            heard.push(got)
+        }
+    }
+}

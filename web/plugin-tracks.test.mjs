@@ -1882,3 +1882,26 @@ test('separate outputs of a long song are heard with its first seconds, and are 
   await tracks.settled()
   assert.deepEqual([...log.sounds.keys()], [5])
 })
+
+test('a lane that repeats in parts has the points of one that is written out', () => {
+  const swing = (from, length) => [from, 0, from + length / 2, 1, from + length, 0]
+  const points = [swing(1, 2), swing(9, 1), swing(12, 2)].flat()
+  const long = [0, 1, 2, 3].flatMap((i) => swing(1 + 2 * i, 2)).concat([9, 10, 11].flatMap((at) => swing(at, 1)), [12, 14].flatMap((at) => swing(at, 2)))
+  const lane = (at, row) => movesIn([{ setting: 1, ...row }], at, 1, 100)[0].value
+  for (const frames of [64, 1600]) {
+    for (let at = 0; at < 1600; at += frames) {
+      const made = movesIn([{ setting: 1, points, round: [12, 2, 1, 2, 9, 9, 1, 12] }], at, frames, 100)
+      for (const move of made) assert.ok(Math.abs(move.value - lane(at + move.at, { points: long })) < 1e-9, `frame ${at + move.at}`)
+      for (let i = 1; i < made.length; i++) assert.ok(made[i].at > made[i - 1].at)
+    }
+  }
+})
+
+test('a lane with a round goes on without an end and without a jump', () => {
+  // Up and down between seconds 1 and 3, at 10 frames a second.
+  const row = { setting: 9, points: [0, 0.5, 1, 0, 2, 1, 3, 0], round: [1, 2] }
+  const at = (from, frames) => movesIn([row], from, frames, 10).map((x) => [x.at, Math.round(x.value * 1e6) / 1e6])
+  assert.deepEqual(at(10005, 1), at(25, 1))
+  assert.deepEqual(at(2e6 + 28, 5), [[0, 0.2], [1, 0.1], [2, 0], [4, 0.2]])
+  assert.deepEqual(at(0, 12), movesIn([{ setting: 9, points: row.points }], 0, 12, 10).map((x) => [x.at, Math.round(x.value * 1e6) / 1e6]))
+})
