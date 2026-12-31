@@ -113,7 +113,7 @@ pub const JUNIPER_CONTROLS: [SynthinControl; 105] = [
     SynthinControl { key: "reverb_time", name: "Reverb time", unit: "s", min: 0.3, max: 30.0, default: 3.0, choices: "", text: "How long the room rings after a note." }
     SynthinControl { key: "reverb_damp", name: "Reverb damping", unit: "", min: 0.0, max: 1.0, default: 0.4, choices: "", text: "How quickly the room loses the high part." }
     SynthinControl { key: "reverb_mix", name: "Reverb", unit: "", min: 0.0, max: 1.0, default: 0.2, choices: "", text: "How much of the room is heard." }
-    SynthinControl { key: "volume", name: "Level", unit: "", min: 0.0, max: 1.0, default: 0.49, choices: "", text: "How loud the whole instrument is." }
+    SynthinControl { key: "volume", name: "Level", unit: "", min: 0.0, max: 2.0, default: 0.49, choices: "", text: "How loud the whole instrument is." }
 ]
 
 /// The sounds in saved order.
