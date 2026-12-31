@@ -68,7 +68,7 @@ test "a clip at another pitch and an instrument are rendered and written as soun
     let (plan, p) = saved_aaf(mut m, [(48000, 2, 1.0), (200000, 2, 1.0)])
     assert plan.contains("\"files\":[]") && plan.contains("\"pieces\":[{\"file\":0,\"first\":96000,\"frames\":48000}]") && plan.contains("\"first\":96000,\"end\":4.0,\"pieces\":[{\"file\":1,\"first\":96000,\"frames\":0}]")
     let y = p.tracks[0].clips[0].clone()
-    assert y.offset == 0.0 && on_frame(y.start, 2.0) && on_frame(y.dur, 1.0) && p.sounds[0].parts[0].channels == 2
+    assert y.offset == 0.0 && on_frame(y.start, 2.0) && on_frame(y.dur, 1.0) && p.sounds[0].parts[0].pick == -1
     assert matches(p.tracks[1].clips[0].start, 2.0) && matches(p.tracks[1].clips[0].dur, 200000.0 / 48000.0)
     let none: [f64; 0] = []
     assert m.aaf_save_input(0, mut none) > 0 && m.aaf_save_input(1, mut none) > 0 && m.aaf_save_input(2, mut none) == 0
