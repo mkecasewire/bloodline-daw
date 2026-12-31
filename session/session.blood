@@ -1028,6 +1028,7 @@ priv struct ProjectDelta {
     lyrics: Option<Vec<LyricLine>> = .None
     @std.Json(omit_empty)
     details: std.FieldPatch<SongDetails> = .Unchanged
+    @std.Json(omit_empty)
     credits: std.FieldPatch<Credits> = .Unchanged
     @std.Json(omit_empty)
     to_dos: Option<Vec<ToDo>> = .None
