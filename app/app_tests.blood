@@ -48,6 +48,7 @@ pub fn Rig.send(mut r: Rig, kind: u32, mods: u32, a: f64, b: f64) {
 }
 
 pub fn Rig.redraw(mut r: Rig) {
+    r.m.still += 1
     r.s.win.invalidate()
     r.send(0, 0, 0.0, 0.0)
 }

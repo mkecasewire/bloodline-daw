@@ -97,6 +97,8 @@ int main (int count, char** words) {
 			if (count < 3 || !*words[2]) return 1;
 			start_main ();
 			[NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+			// It has no window that would tell macOS to leave it at full speed. For as long as it runs.
+			[[maybe_unused]] static id awake = keep_awake ();
 			if (!start_companion (false, words[2], count > 3 ? atoi (words[3]) : 0)) return 1;
 			run_main ();
 			result = 0;

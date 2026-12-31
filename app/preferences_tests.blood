@@ -19,7 +19,7 @@ test "preferences appearance paints all headings and notes" {
         "Your own colours",
         "Accent moved for contrast.",
         "Size of the interface",
-        "Track colours",
+        "Colours of tracks…",
         "Language",
         "These settings apply to all your songs here.",
     ] {

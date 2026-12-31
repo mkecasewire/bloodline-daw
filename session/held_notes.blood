@@ -1,0 +1,85 @@
+/// A clip that is cut inside a held note: a note is heard only in the clip in which it starts, so the part after the cut gets the
+/// rest of it as a note of its own.
+namespace session
+
+// A rest shorter than this, in beats, is a note that reaches a little over the line, and not one that should be heard again.
+priv const HELD_REST: f64 = 0.25
+
+// Gives the rest of each held note to the new clips that begin inside a clip of `before`. A linked clip keeps the notes it shares, and
+// a note that plays by chance stays whole. Nothing changes if the project has no room for more notes.
+priv fn hold_over(mut s: Session, before: Project) {
+    let known = clip_places(before)
+    let cut = s.p.clone()
+    for i in 0..s.p.clips.len() {
+        let c = s.p.clips[i].clone()
+        if known.contains(c.id) || c.link.is_some() { continue }
+        let .Some(k) = list_index(s.lists, c.sample) else { continue }
+        let .Some(j) = before.clips.view_of().find_index({ b => b.track == c.track && b.sample == c.sample && b.start < c.start
+            && c.offset < b.offset + b.dur && (c.start - b.start - (c.offset - b.offset)).abs() < TOUCH }) else { continue }
+        let first = before.clips[j].offset
+        let rests: Vec<notes.Note> = []
+        let xs: Vec<notes.Note> = []
+        for n in s.lists[k].notes.clone() {
+            let gone = c.offset - n.start
+            if !holds_over(n, first, c.offset) { xs.push(n); continue }
+            let curve = if s.curves_of(n) is .Some(x) {
+                s.keep_curves(rest_curves(x, gone)) ?? 0
+            } else { 0 }
+            xs.push(notes.Note { length: gone, ..n })
+            rests.push(notes.Note { start: c.offset, length: n.length - gone, curve, ..n })
+        }
+        if rests.is_empty() { continue }
+        xs.append_move(rests)
+        let .Some(clean) = tidy(xs) else { continue }
+        s.p.clips[i].sample = add_list(mut s, move clean, s.lists[k].wheels.clone())
+    }
+    if !notes_fit(s.lists, s.p) || !curves_fit(s.curves, s.lists, s.p) { s.p = cut }
+}
+
+// Whether a note that is heard in a clip from `first` on is still held at `at`.
+priv fn holds_over(n: notes.Note, first: f64, at: f64) -> bool {
+    n.start >= first && n.start < at && n.start + n.length - at >= HELD_REST && !n.mute && n.chance == 1.0 && n.group == 0
+}
+
+// Whether a note clip only plays on what the one before it would, so that the two can be one again with the notes of the first.
+priv fn plays_on(s: Session, left: Clip, right: Clip) -> bool {
+    let i = list_index(s.lists, left.sample) ?? return false
+    let k = list_index(s.lists, right.sample) ?? return false
+    let (from, to) = window(s.lists[i].notes, right)
+    let want = s.lists[i].notes[from..to].to_vec()
+    for n in s.lists[i].notes {
+        if holds_over(n, left.offset, right.offset) {
+            want.push(n)
+        }
+    }
+    let (first, last) = window(s.lists[k].notes, right)
+    let heard = s.lists[k].notes[first..last]
+    if s.lists[i].wheels != s.lists[k].wheels || want.len() != heard.len { return false }
+    for n in want {
+        let gone = std.f64.max(0.0, right.offset - n.start)
+        let start = std.f64.max(n.start, right.offset)
+        let .Some(at) = heard.find_index({ x => x.pitch == n.pitch && x.start == start }) else { return false }
+        let x = heard[at]
+        if (x.length - (n.length - gone)).abs() >= TOUCH || (notes.Note { start, length: x.length, curve: x.curve, ..n }) != x { return false }
+        if !same_expression(s, n, x, gone) { return false }
+    }
+    true
+}
+
+// A split stores the tail under a new id, rounded just as keep_curves rounds it.
+priv fn same_expression(s: Session, n: notes.Note, x: notes.Note, gone: f64) -> bool {
+    if gone == 0.0 && n.curve == x.curve { return true }
+    let .Some(original) = s.curves_of(n) else { return x.curve == 0 }
+    let .Some(actual) = s.curves_of(x) else { return false }
+    if gone == 0.0 { return original == actual }
+    let expected = clean_curves(rest_curves(original, gone)) ?? return false
+    expected == actual
+}
+
+priv fn rest_curves(x: NoteCurves, gone: f64) -> NoteCurves {
+    NoteCurves { bend: rest_of(x.bend, gone), brightness: rest_of(x.brightness, gone), pressure: rest_of(x.pressure, gone) }
+}
+
+priv fn rest_of(xs: [Point], gone: f64) -> Vec<Point> {
+    [Point { beat: std.f64.max(0.0, x.beat), ..x } for x in later(tail(xs, gone), -gone)]
+}
