@@ -3814,8 +3814,9 @@ part of the song do not wait.
 - `pluginTracks.loading(from)`: the plugins of tracks that have no sound with them yet, or of long tracks not enough of it
   (`mayStart`). A change of a finished track does not count, nor do plugins that are missing, refused or crashed. Without a
   companion there are none.
-- `audio.loading()`: the engine while it starts, and recordings that are heard in the first ten seconds after the start marker. These are
-  sent first.
+- `audio.loading()`: the engine while it starts, and recordings of which something is missing that is heard in the first ten seconds after the
+  start marker. That is sent first, and the rest of a long recording follows while the song plays. Should the song get to a place whose
+  recording is not there for a quarter of a second or more, the page says so.
 - The search for the companion of a page that was paired before, for two seconds at most.
 - The plan that has what became ready last. It goes to the engine before Play does.
 
@@ -4214,8 +4215,10 @@ same stale material triggers just one whole plan. A rejected whole plan is repor
 times a second. While the loudness panel is
 open the reports carry `measured` too; the page sends `{ type: 'measure', action }` with the argument of effect 14. "Measure
 the song" exports to memory and measures those bytes on the main thread. Audio data is copied to the worklet in small chunks so loading a file does not interrupt playback.
-`web/uploads.js` chooses the next chunk: always from the sample that the playhead reaches first, so Play starts with what is there. Each sample is
-written from its start on, and about 128 MB of decoded samples wait on the page. A recording that no plan has used for 30
+`web/uploads.js` chooses the next chunk: always from the sample that the playhead reaches first, so Play starts with what is there. That goes by
+the chunks that clips play, not by whole samples. Of a recording that is needed soon, the first 30 seconds are read alone if that is less than half of it
+(`store.samplePart`), so that every long recording has a start before one is read whole. A file that was just opened gives them from memory.
+Nothing is compressed to FLAC meanwhile. About 128 MB of decoded samples wait on the page. A recording that no plan has used for 30
 seconds is dropped from the audio thread at the next plan, so what was deleted does not pile up; undo has it read again.
 With the first plan the page also starts the engine, while the AudioContext is still suspended, so plan and samples are there before the first Play.
 Only a gesture resumes the context.
@@ -4266,6 +4269,7 @@ buttons for ideas of `app/idea.blood`. Use `Model.timeline_x`,
 the same for one `--seed`. It opens the song in headless Chrome or Chromium and prints how much work the page has for each frame
 while it scrolls, zooms, drags and plays. `--dist folder` measures another build, `--only dragging,playing` some of the actions.
 Compare two builds on the same quiet machine, in turns.
+`node tools/opening.mjs` measures from the click until a song with long recordings can be seen and until Play sounds.
 With `--notes` it measures the note editor with a clip of 20,000 notes instead, in a few seconds and without a browser.
 With `--many` the song has instead as many effects as a project holds, on 123 tracks with three sends each, and 60 rows
 in the launcher. It then measures the launcher, the mixer and a chain of 16 effects.

@@ -520,6 +520,29 @@ test('a project file becomes a song of its own with the same ids, whole or not a
   assert.ok(outcomes.startsWith('old old '))
 })
 
+test('the player gets the part of a long recording that it needs first, from the file or from storage, and never that of another song', async () => {
+  const env = browser()
+  const s = await env.open()
+  const long = (sign) => ({ rate: 48000, channels: [Float32Array.from({ length: 2 ** 21 + 5 }, (_, i) => sign * i)] })
+  await s.putSample(1, long(-1))
+  await s.saveProject(song('mine', [{ id: 1 }]))
+  assert.equal(await s.openProject(song('file', [{ id: 1 }, { id: 2 }]), new Map([[1, long(1)], [2, audio(6)]])), true)
+  const block = 16384
+  // The first time from memory, then from storage.
+  for (let i = 0; i < 2; i++) {
+    const { rate, frames, at, channels: [data] } = await s.samplePart(1, 12, 20, block)
+    assert.deepEqual([rate, frames, at, data.length % block, data[0], data.at(-1)], [48000, 2 ** 21 + 5, 35 * block, 0, at, at + data.length - 1])
+    assert(at + data.length >= 20 * 48000)
+  }
+  // Short ones, and those of which most is needed, come whole.
+  assert.deepEqual(await s.samplePart(2, 0, 1, block), { at: 0, frames: audio(6).channels[0].length, ...audio(6) })
+  assert.equal((await s.samplePart(1, 5, 40, block)).channels[0].length, 2 ** 21 + 5)
+  assert.equal(await s.openProject(song('other', [{ id: 1 }]), new Map([[1, long(1)]])), true)
+  await s.openSong(1)
+  assert.equal((await s.samplePart(1, 12, 20, block)).channels[0][1], -(35 * block + 1))
+  assert.equal(await s.samplePart(9, 0, 1, block), undefined)
+})
+
 test('what is changed while a project file is being stored stays in the song before', async () => {
   const env = browser()
   let s = await env.open()

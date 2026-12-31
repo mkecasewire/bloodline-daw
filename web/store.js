@@ -1152,6 +1152,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
       current = json
       dropLeft(song)
       unsaved.clear()
+      fresh.clear()
       last = time
       converter?.schedule(history.links.values())
       return true
