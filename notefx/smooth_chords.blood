@@ -45,7 +45,7 @@ struct SmoothLine {
     open: bool = false
 }
 
-// The key with the name of `pitch` that is nearest to `to`, from `low` to `high`; the lower of two that are as near. These are 12 keys or more.
+// The nearest octave of `pitch` to `to`, preferring the lower one on a tie. At least one must fit between `low` and `high`.
 priv fn smooth_near(pitch: i64, to: i64, low: i64, high: i64) -> i64 {
     let at = std.num.max(low, std.num.min(high, to))
     let up = at + (pitch - at + 144) % 12
@@ -179,8 +179,6 @@ priv fn Effect.smooth_chord(mut e: Effect, new: [f64; 128], now: f64, frame: u64
         let want = if from is .Some(k) { e.smooth.notes[k].pitch } else { lowest.to_i64() }
         e.smooth_place(lowest, want, from, true, low, high, now, frame)
     }
-    let floor = e.smooth_floor(low, high)
-
     // The keys and the notes before that go together, so that the squares of all ways are least.
     let keys = [0u64; 8]
     let n: u64 = 0
@@ -194,6 +192,7 @@ priv fn Effect.smooth_chord(mut e: Effect, new: [f64; 128], now: f64, frame: u64
     best[0] = 0
     let took = [0u8; 2048]
     for i in 0..n {
+        let floor = e.smooth_floor(keys[i], low, high)
         let after = [none; 256]
         for set in 0..1u64 << m {
             if best[set] >= none { continue }
@@ -234,15 +233,15 @@ priv fn Effect.smooth_chord(mut e: Effect, new: [f64; 128], now: f64, frame: u64
     }
 }
 
-// The lowest key for a note that is not the root.
-priv fn Effect.smooth_floor(e: Effect, low: i64, high: i64) -> i64 {
+// Even when less than an octave fits above the bass, keep each note above it if that note fits.
+priv fn Effect.smooth_floor(e: Effect, key: u64, low: i64, high: i64) -> i64 {
     let rooted = e.value(catalog.SMOOTH_ROOT) == 1.0 && e.smooth.root < KEYS
-    if rooted && e.smooth.bass + 12 <= high { e.smooth.bass + 1 } else { low }
+    if rooted && smooth_near(key.to_i64(), high, low, high) > e.smooth.bass { e.smooth.bass + 1 } else { low }
 }
 
 // Starts the note of a key as near to `to` as it can, in place of the note `from` of the chord before. The root leaves room above it.
 priv fn Effect.smooth_place(mut e: Effect, key: u64, to: i64, from: Option<u64>, root: bool, low: i64, high: i64, now: f64, frame: u64) {
-    let floor = if root { low } else { e.smooth_floor(low, high) }
+    let floor = if root { low } else { e.smooth_floor(key, low, high) }
     let top = if root { std.num.max(low + 11, high - 12) } else { high }
     let pitch = smooth_near(key.to_i64(), to, floor, top)
     if e.smooth.used[pitch.to_u64()] {

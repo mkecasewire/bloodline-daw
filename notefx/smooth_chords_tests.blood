@@ -87,6 +87,12 @@ test "smooth chords keep the root lowest, stay in the range, open up and leave v
     assert smoothed([(catalog.SMOOTH_VOICES, 3.0)], input, 6 * 24_000)[0] == [48u32, 52, 58]
 }
 
+test "smooth chords keep F below A and C in High and narrow" {
+    let settings = [(catalog.SMOOTH_LOW, 67.0f64), (catalog.SMOOTH_HIGH, 84.0), (catalog.SMOOTH_ROOT, 1.0)]
+    let input = smooth_input([[60, 64, 67], [65, 69, 72]], 1)
+    assert smoothed(settings, input, 3 * 24_000)[1] == [77u32, 81, 84]
+}
+
 test "smooth chords take keys one by one, over the chord before, and the same keys again" {
     // F comes by hand while C is still down.
     let keys = [on(0, 60), on(300, 64), on(500, 67), on(24_000, 65), on(24_200, 69), on(24_400, 72), off(24_900, 60), off(25_000, 64), off(25_100, 67), off(48_000, 65), off(48_000, 69), off(48_000, 72)]
