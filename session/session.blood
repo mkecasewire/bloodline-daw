@@ -1436,7 +1436,7 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, curve
     let fades = fades_of(p)
     if whole {
         let repeat = repeat_of(p, tracks, 0, CROSSFADER)
-        for (i, xs, repeats) in fades.lanes { lanes.push(LaneRow { row: [0.0, i.to_f64(), FADE], points: xs.view_of(), repeat: if repeats { repeat } else { .None } }) }
+        for (i, xs, repeats) in fades.lanes { lanes.push(LaneRow { row: [0.0, i.to_f64(), FADE], points: xs.view_of(), repeat: if repeats { repeat.clone() } else { [] } }) }
     }
     let points: u64 = 0
     for l in lanes { points += lane_pairs(l) }
@@ -1511,13 +1511,17 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, curve
     }
     for r in rows { put(mut out, mut at, [r.len().to_f64()]) }
     for r in rows { for n in r { put(mut out, mut at, n[0..4]) } }
-    for l in lanes { put(mut out, mut at, [l.row[0], l.row[1], l.row[2] + if l.repeat.is_some() { REPEATS } else { 0.0 }, lane_pairs(l).to_f64()]) }
+    for l in lanes { put(mut out, mut at, [l.row[0], l.row[1], l.row[2] + REPEATS * l.repeat.len().to_f64(), lane_pairs(l).to_f64()]) }
     for i in lined { put(mut out, mut at, [5.0, i.to_f64(), 0.0, heard_as[i].2.line.len().to_f64()]) }
     for (place, param, xs) in bent { put(mut out, mut at, [6.0, place.to_f64(), param.to_f64(), xs.len().to_f64()]) }
     for (place, param, xs) in bent_cells { put(mut out, mut at, [7.0, place.to_f64(), param.to_f64(), xs.len().to_f64()]) }
     for (place, xs) in cell_lines { put(mut out, mut at, [8.0, place.to_f64(), 0.0, xs.len().to_f64()]) }
     for l in lanes {
-        if l.repeat is .Some((from, beats)) { put(mut out, mut at, [beats_to_seconds(from, p.bpm), p.bpm.between(from, from + beats)]) }
+        for i in 0..l.repeat.len() {
+            let c = l.repeat[(i + l.repeat.len() - 1) % l.repeat.len()]
+            put(mut out, mut at, [beats_to_seconds(c.from, p.bpm), p.bpm.between(c.from, c.from + c.beats)])
+            if i > 0 { put(mut out, mut at, [beats_to_seconds(c.until, p.bpm), 0.0]) }
+        }
         for x in l.points { put(mut out, mut at, [if l.row[0] >= 9.0 { x.beat } else { beats_to_seconds(x.beat, p.bpm) }, x.value]) }
     }
     for i in lined { for x in heard_as[i].2.line { put(mut out, mut at, [x.0, x.1]) } }
