@@ -495,6 +495,7 @@ priv fn clip_commands() -> Vec<Command> {
         Command { name: "Tidy a voice…", msg: .Voice { msg: .Open }, needs: .Audio, lanes: true },
         Command { name: "Turn upside down…", msg: .Tool { action: .Invert }, needs: .Audio, lanes: true },
         Command { name: "Find key and chords", msg: .Listen { action: .Harmony }, needs: .Audio, lanes: true },
+        Command { name: "Find its parts…", msg: .FindParts { msg: .Open }, needs: .Audio, lanes: true },
         Command { name: "Split into parts…", msg: .Listen { action: .Choose }, needs: .Audio, lanes: true },
         Command { name: "Web effect…", msg: .Web { action: .Choose { index: 0 } }, needs: .Audio, lanes: true },
         Command { name: "Beats…", msg: .Beats { action: .Open }, needs: .Recording, lanes: true },

@@ -46,6 +46,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `master/` | Blood package, builds `master.wasm` | tone, width and loudness of a finished mix |
 | `edits/` | Blood package, builds `edits.wasm` | edits that make a new recording: reverse, normalise, mono, silence at the ends, loops |
 | `beats/` | Blood package, builds `beats.wasm` | beats and bars of live playing, and the map that makes them even |
+| `sections/` | Blood package, builds `sections.wasm`, with `beats/` and `harmony/` | where the parts of a finished recording begin, and which sound alike |
 | `tune/` | Blood package, builds `tune.wasm` | correcting the pitch of one voice, with `stretch/` |
 | `listen/` | Blood package for clip analysis in a worker | key, chords, notes, loops and separated parts |
 | `lab/` | Blood package, builds `lab.wasm` | notes and step grids turned into audio for Ideas and Drum steps |
@@ -1343,6 +1344,8 @@ app_clip_trim(h, clip: u32, offset_s: f64, dur_s: f64) -> bool   narrows a clip 
 app_job(h, progress: f64)                                 0 to 1, negative when idle
 app_job_request(h, mut out: [u8]) -> u32                   JSON bytes needed, 0 without an active request
 app_beats(h, clip: u32, progress: f64, data: [f64]) -> bool     the search for beats: 0 to 1, −1 on failure, at 1 with what `beats_finish` wrote; false when nobody waits for it
+app_parts_job(h, clip: u32, mut out: [f64]) -> u32     what "Find its parts…" listens to, 0 if this clip does not wait
+app_parts_found(h, clip: u32, progress: f64, rows: [f64]) -> bool     its progress, −1 on failure, at 1 with what `sections_finish` wrote
 app_beats_hints(h, mut out: [f64]) -> u32       what a person has set, for `beats_hint`
 app_beats_clicks(h, mut out: [f64]) -> u32      seconds in the clip, and 1 on the first beat of a bar, else 0, for each beat
 app_beats_heard(h, seconds: f64)                where the clip is heard with clicks, negative when it has ended
@@ -2443,6 +2446,17 @@ closes a failed job. Below 1 the panel shows progress. At 1, data holds the harm
 offset, length, gain and fades. The host withholds each final chunk until all parts can be completed together.
 The session adds tracks directly below the source and sets only the original clip's gain to zero in one gesture.
 Failed and stopped jobs discard their imports. Only successful placements reach storage.
+
+## Finding the parts of a recording
+
+**Find its parts…** sends `365` with a clip id, and `366` to stop. `web/find-parts.js` reads `app_parts_job` (the recording, the offset
+and seconds of the clip, and the bar lines of the song in it) and gives the range to `web/sections-worker.js` in pieces. `sections.wasm`
+finds the bars with `beats/` and the chords with `harmony/`, and compares four bars before each bar line with four after it. For each part
+`sections_finish` gives its start in seconds, its letter from 0, how sure its border is (0 to 1; below 0.5 it is a guess) and its level in dB.
+Without a clear beat it uses the given bar lines, and all borders are guesses. `app_parts_found` takes the progress and at last these numbers.
+
+`app/find_parts.blood` makes markers of the sure borders in one undo step. The guesses are drawn over the ruler until the person agrees or the
+clip changes; they are not saved. **Cut there** uses the places where the markers stand by then.
 
 ## The Beats panel
 

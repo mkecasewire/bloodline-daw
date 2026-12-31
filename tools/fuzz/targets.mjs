@@ -576,6 +576,8 @@ const CALLS = {
     app_hits: ['h', 'id', 'map'],
     app_pauses_job: ['h', 'id', 'out64'],
     app_pauses: ['h', 'id', 'map'],
+    app_parts_job: ['h', 'id', 'out64'],
+    app_parts_found: ['h', 'id', 'time', 'map'],
     app_harmony_request: ['h', 'out8'],
     app_harmony: ['h', 'id', 'time', 'ids'],
     app_swell_request: ['h', 'out8'],
