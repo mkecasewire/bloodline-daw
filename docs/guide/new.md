@@ -18,6 +18,10 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   rehearsal. A pedal can go on to the next part or song. [Large view for the stage](app) Read more in [Launching loops](launcher.md).
 - **Open MPC programs with their samples.** Drop the folder of a pack with `.xpm` files. Pads go on a drum machine with their choke groups,
   and key groups become an instrument in the Sampler. Read more in [MPC programs](soundfonts.md).
+- **Let a reversed swell lead into a word.** Right-click one or more clips and choose **Edit audio › Swell before…** for a reverb that
+  grows and ends where the clip begins. [Swell before…](app) Read more in [Arrangement](arrangement.md).
+- **Train your ears with your own song.** Six short games teach you to hear bands, levels, compression, sides, reverb and
+  chords. [Train your ears…](app) Read more in [Practise along](practice.md).
 - **Choose the sound of a synth on your desk by its name.** Type names or open a list, and change the program within the song.
   [Programs of the hardware synth…](app) Read more in [Choose an instrument](instruments.md).
 - **Beatbox a drum part.** Record "boom ts ka ts", right-click the clip and choose **Turn into drums…**. Listen to each
@@ -33,6 +37,10 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Edit the microphones of a drum kit as one.** Select the tracks and choose **Tracks together › Edit together** in the
   menu of a track. Cuts, moves, fades and takes then change all of them, and hits go to the grid on every track at the same moments.
   Read more in [The arrangement](arrangement.md).
+- **Keep a copy of every song in a folder.** Chrome and Edge write the song you work on to a folder of your computer and keep the last
+  three copies. Click **Keep copies in a folder…** in [Preferences: Files](app). Read more in [Saving and backups](storage.md).
+- **Put a place behind your song.** Open **Places** in the list of built-in sounds for rain, waves, birds, a train or a
+  murmuring crowd, forty in all. See [Files](files.md).
 - **Write a second voice to a melody.** Bloodline adds one to three voices above or below it, a slow line or a bass that fits the
   chords of the song. [Write a second voice…](app) Read more in [Notes](notes.md).
 - **Take your instruments to other samplers.** Save a sampled instrument or a drum kit as an SFZ file with its recordings.
@@ -48,6 +56,11 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   in titled groups. [Instrument of the track](app) Read more in [Instruments](instruments.md).
 - **Make a video of the song to post.** Wide, square or tall, with your picture, something that moves and the lyrics.
   [Video for posting…](app) Read more in [Export](export.md).
+- **Select time over folded tracks.** Drag from the lower part of a folded clip, below its name. Drag the name to move the clip.
+  Read more in [The arrangement](arrangement.md).
+- **Mix your songs into one long set.** Put saved songs and finished files in order and choose how each runs into the next, bar on bar.
+  Open the set as a new song, or download it with a list of titles and times. [Mix songs into a set…](app) Read more in
+  [Put together an album](album.md).
 - **Make a wavetable from your own recording.** Drop a sung note or a WAV file of waves on an oscillator of the Wavetable, choose the part
   you like and play it. Read more in [Instruments](instruments.md).
 - **Export the instrumental with one click.** **Versions…** in Export makes the complete song, the instrumental, the voices alone and

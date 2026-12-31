@@ -1625,12 +1625,13 @@ test "a triangle folds its track, with Alt all of them, and folded rows are hit"
     let r = Rig.new()
     r.click_on(0, "Fold A")
     assert heights(r) == "A27 B66 "
-    // B begins right below. All of a folded clip moves it, and it has no fade handles.
+    // B begins right below. The upper part of a folded clip moves it, the lower part selects time, and it has no fade handles.
     r.click(0, at(5.0), LANES_Y + 27.0 + 7.0)
     assert r.m.track == .Some(r.m.song.project().tracks[1].id) && r.m.picked.len() == 1
-    assert r.m.grab_lane(at(1.0), LANES_Y + 20.0) is .Header { .. } && r.m.grab_lane(at(0.0) + 7.0, LANES_Y + 20.0) is .Header { .. }
+    assert r.m.grab_lane(at(1.0), LANES_Y + 14.0) is .Header { .. } && r.m.grab_lane(at(0.0) + 7.0, LANES_Y + 14.0) is .Header { .. }
+    assert r.m.grab_lane(at(1.0), LANES_Y + 20.0) is .Body { .. } && r.m.grab_lane(at(0.0) + 7.0, LANES_Y + 20.0) is .Body { .. }
     assert r.m.grab_lane(at(4.0) - 2.0, LANES_Y + 20.0) is .Edge { .. } && r.m.grab_lane(at(5.0), LANES_Y + 27.0 + 40.0) is .Body { .. }
-    r.drag(0, (at(1.0), LANES_Y + 20.0), (at(13.0), LANES_Y + 30.0))
+    r.drag(0, (at(1.0), LANES_Y + 10.0), (at(13.0), LANES_Y + 30.0))
     assert clips(r) == "0:8+4 1:4+4 1:12+4"
     r.click(0, at(20.0), LANES_Y + 20.0)
     assert r.m.marker == 20.0 && r.m.track == .Some(r.m.song.project().tracks[0].id)
@@ -1642,6 +1643,41 @@ test "a triangle folds its track, with Alt all of them, and folded rows are hit"
     assert heights(r) == "A27 B27 "
     r.click_on(ALT, "Open A")
     assert heights(r) == "A66 B66 " && !r.m.song.in_gesture()
+}
+
+test "over folded tracks a drag from the lower part of a clip selects time, and one from its name moves it" {
+    let r = Rig.new()
+    assert r.m.song.add_track("C").is_some()
+    r.redraw()
+    r.click_on(ALT, "Fold A")
+    assert heights(r) == "A27 B27 C27 "
+    let tracks = [t.id for t in r.m.song.project().tracks]
+    let low = LANES_Y + 20.0
+    let before = r.m.song.save()
+    r.drag(0, (at(1.0), low), (at(3.0), low + 2.0 * FOLD_H))
+    assert r.m.range is .Some(x) && x.from == 1.0 && x.to == 3.0 && x.tracks == tracks
+    assert r.m.picked.is_empty() && r.m.song.save() == before
+    // A click there selects the clip instead, and with Shift the clips up to it.
+    r.click(0, at(9.0), low)
+    let second = r.m.picked.clone()
+    assert second.len() == 1 && r.m.range is .None && r.m.marker == 8.0 && r.m.track == .Some(tracks[0])
+    r.click(SHIFT, at(1.0), low)
+    assert r.m.picked.len() == 2 && r.m.picked.contains(second[0])
+    r.click(SHIFT, at(1.0), low)
+    assert r.m.picked == second && r.m.song.save() == before
+    // The pointer and the line at the bottom tell the two parts apart.
+    r.m.hover = r.m.grab_lane(at(1.0), low)
+    assert r.m.cursor() == 5 && status_text(r.m).contains("Drag to select time")
+    r.m.hover = r.m.grab_lane(at(1.0), LANES_Y + 7.0)
+    assert r.m.cursor() == 1 && status_text(r.m).starts_with("Drag to move")
+    // Ctrl copies from both parts, and a finger moves from both.
+    r.drag(CTRL, (at(1.0), low), (at(17.0), low))
+    assert clips(r) == "0:0+4 0:8+4 0:16+4 1:4+4"
+    r.key(CTRL, 122.0)
+    r.drag(0, (at(1.0), LANES_Y + 7.0), (at(17.0), LANES_Y + 7.0))
+    assert clips(r) == "0:8+4 0:16+4 1:4+4"
+    r.m.fingers.now = true
+    assert r.m.grab_lane(at(9.0), low) is .Header { .. }
 }
 
 test "the lower edge of a header changes the height, which Escape takes back" {
