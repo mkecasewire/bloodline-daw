@@ -74,6 +74,7 @@ test "knobs, buttons and columns on the panels of instruments are explained" {
     for (kind, name, index) in [
         (catalog.DRONE, "Rumble", catalog.DRONE_RUMBLE), (catalog.REEDBOX, "Bellows", catalog.REEDBOX_BELLOWS),
         (catalog.TRANSITIONS, "Climb", catalog.TRANSITION_KIND), (catalog.ACOUSTIC_KIT, "Played with", catalog.AK_TOOL),
+        (catalog.SIX, "Algorithm 1", catalog.SIX_ALGORITHM),
     ] {
         let _ = r.m.song.set_instrument(track, kind)
         open_instrument(mut r.m, track)
