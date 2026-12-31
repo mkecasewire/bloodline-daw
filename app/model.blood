@@ -1038,6 +1038,7 @@ pub struct Model {
     pub play_surface: PlaySurface = PlaySurface {}
     pub panel_keys: PanelKeys = PanelKeys {}
     pub rotor: Rotor = Rotor {}
+    pub piano: PianoStrings = PianoStrings {}
     pub chord_pads: ChordPads = ChordPads {}
     pub gamepad: Gamepad = Gamepad {}
     /// The keyboards and controllers that are connected.
