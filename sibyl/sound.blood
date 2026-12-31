@@ -58,7 +58,7 @@ impl synthkit.Voices for Voices {
         }
         e.bank.aim(v, a, e.rate)
         keys.seed = synthkit.random(keys.seed)
-        e.bank.play(v, moved, e.hiss, (keys.seed >> 12).to_u64() % 60000, std.simd.f32x8.from_array(side), mut left, mut right)
+        e.bank.play(v, moved, e.rate, e.hiss, (keys.seed >> 12).to_u64() % 60000, std.simd.f32x8.from_array(side), mut left, mut right)
     }
     fn after(mut v: Voices, value: [f32], mut left: [f32; 16], mut right: [f32; 16]) {}
 }

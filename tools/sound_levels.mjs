@@ -46,6 +46,8 @@ export const ACCEPTED = {
   'Junebug: Picked root': { least: -23.2, why: PLUCKED },
   'Junebug: Clover clav': { least: -20.7, why: PLUCKED },
   'Junebug: Bug zapper': { least: -21.8, why: 'a zap of a tenth of a second, already at the top of its level control' },
+  'Sibyl: Comet': { least: -20.8, why: CHORDS },
+  'Sibyl: Thunder god': { least: -20.4, why: CHORDS },
   'Drum machine: Tight kit': { least: -26.8, why: 'as loud as Studio kit but with shorter hits, and songs know it by its settings' },
   'Strings: Dry wood tick': { least: -26.6, why: 'a tick of a twentieth of a second, already at the top of its level control' },
   'Chain: Echoes in the gaps of a voice': { least: -21.6, why: 'its quiet echoes after the phrase count as well; the phrase itself is 0.7 dB softer' },

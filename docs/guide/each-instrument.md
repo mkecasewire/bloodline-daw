@@ -214,7 +214,7 @@ Choose **Sibyl** and hold a chord. Step through its 40 sounds with **Next**: bra
   **Move filter** choose what they move. At first nothing is chosen.
 - **Sync** ties the first wave to the second. Turn **Pitch A** for a sharp lead.
 - **LFO amount** lets in a slow wave, and the second wheel of a keyboard adds more. The switches that begin with **Wheel to** choose what it moves.
-- **Filter kind** goes from an early filter that bends loud sounds to a smoother, later one.
+- **Later filter** swaps the early filter, which bends loud sounds, for a smoother one.
 - **Unison** puts all eight voices on one note.
 
 **More** goes on to the other settings, with echo and reverb at the end.

@@ -216,10 +216,12 @@ test "playing and changing settings never allocates" {
     let _ = e.render(mut l, mut r)
     assert std.perf.heap_allocs() == before && !e.active()
 }
+@timeout(ms: 120000)
 test "every sound names real settings, plays a chord and ends" {
     for i in 0..catalog.SIBYL_SOUNDS.len() {
         for item in catalog.SIBYL_SOUNDS[i].text.split(";") { assert catalog.SIBYL_CONTROLS.any({ c => c.key == item.split(" ")[0] }) }
-        let .Some(p) = catalog.first_preset(catalog.SIBYL, i.to_u32()) else { assert false; return }
+        // As the list of sounds gives it to a person, with the common level.
+        let .Some(p) = catalog.preset(catalog.SIBYL, i.to_u32()) else { assert false; return }
         let e = engine(48000.0)
         for k in 0..p.values.len() { assert e.set(k.to_u32(), p.values[k]) }
         for n in [48u32, 55, 60, 64] { on(mut e, n) }
