@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { albumFiles, assemble, readTrack } from './album.js'
+import { Engine } from './engine.js'
+import { instantiate, lend, pull } from './wasm.js'
 
 const module = await WebAssembly.compile(await readFile(process.env.ALBUM_ENGINE || new URL('../dist/engine.wasm', import.meta.url)))
 const rate = 48000
@@ -64,6 +66,44 @@ test('a lost recording stops the export with the affected title', async () => {
   const stop = new AbortController().signal
   await assert.rejects(assemble({ tracks: [track('Lost')] }, module, stop,
     (t, engine) => readTrack(t, host, engine, stop), assert.fail), /Lost.*recording is missing/)
+})
+
+test('a song with a finished stretched clip is read, and one whose stretch was deleted is not called incomplete', async () => {
+  const x = instantiate(new WebAssembly.Module(await readFile(new URL('../dist/app.wasm', import.meta.url))))
+  const encode = value => new TextEncoder().encode(value)
+  const loadInto = (h, json) => !!lend(x, [json], (ptr, n) => x.app_load(h, ptr, n))
+  const h = x.open_surface(800, 600, 0)
+  const save = () => pull(x, Uint8Array, (ptr, n) => x.app_save(h, ptr, n))
+  const tone = (value, seconds) => ({ rate, channels: [new Float32Array(seconds * rate).fill(value)] })
+  const recording = tone(0.125, 2)
+  const id = lend(x, [encode('Tone')], (name, n) => x.app_import_begin(h, name, n, rate, 1, 2 * rate))
+  lend(x, recording.channels, (ptr, n) => x.app_import_feed(h, id, ptr, n, ptr, n))
+  assert.ok(x.app_import_end(h, 1, -1, -1))
+  const json = JSON.parse(new TextDecoder().decode(save()))
+  json.project.clips[0].tempo = 60
+  json.project.bpm = 120
+  assert.ok(loadInto(h, encode(JSON.stringify(json))))
+  const [stretched] = pull(x, Float64Array, (ptr, n) => x.app_stretch_next(h, ptr, n))
+  assert.ok(x.app_stretch_done(h, stretched, rate))
+
+  const samples = new Map([[id, recording], [stretched, tone(0.25, 1)]])
+  const song = { json: save(), missing: 0 }
+  const host = {
+    x, loadInto,
+    withHiddenApp(use) {
+      const app = x.open_surface(1, 1, 0)
+      try { return use(app) } finally { x.close_surface(app) }
+    },
+    store: { wholeSong: async (_, version, name, { includeRenders } = {}) =>
+      ({ ...song, samples: new Map([...samples].filter(([key]) => includeRenders || key === id)) }) },
+  }
+  const stop = new AbortController().signal
+  const read = () => readTrack(track('Stretched'), host, new Engine(module, rate), stop)
+  const { blocks } = await read()
+  // The clip plays the stretched audio: twice as loud as the recording.
+  assert.ok(Math.abs(blocks[5][0][0] / 0.25 - 1) < 0.01, String(blocks[5][0][0]))
+  samples.delete(stretched)
+  await assert.rejects(read(), /stretched clips as a WAV first/)
 })
 
 test('stopping inside a read neither publishes the song nor starts the next one', async () => {

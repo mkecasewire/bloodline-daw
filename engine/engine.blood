@@ -351,7 +351,7 @@ pub struct Engine {
     priv due_next: u64 = 0
     /// Something played by hand or an input would be lost in a stand-in, so everything is mixed live until playback starts again.
     priv by_hand: bool = false
-    /// Plans leave out effects that look ahead.
+    /// Plans leave out the effects whose delay a player feels.
     priv skips_late: bool = false
 }
 
