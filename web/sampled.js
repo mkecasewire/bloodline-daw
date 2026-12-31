@@ -146,7 +146,7 @@ async function decodePacked({ file, rate: own, frames }, rate, decode) {
 
 /**
  * What the header of an audio file says: `{ rate, frames, channels, loop }`, with 0 where it is unknown and `loop` as
- * `[first, end]`. The browser decodes to its own rate, but an SFZ file counts in frames of the recording.
+ * `[first, end]`, and in a WAV file that names it, `root`, the key of its pitch. The browser decodes to its own rate, but an SFZ file counts in frames of the recording.
  */
 export async function readHeader(file) {
   const unknown = { rate: 0, frames: 0, channels: 0, loop: null }
@@ -170,6 +170,9 @@ export async function readHeader(file) {
     } else if (id === 'data' && bytes) about.frames = Math.floor(Math.min(size, file.size - at) / bytes)
     else if (id === 'smpl' && size >= 60 && at + 60 <= file.size) {
       const smpl = await view(file, at, at + 60)
+      const root = smpl.getUint32(12, true)
+      // 0 is what programs write that do not know it.
+      if (root > 0 && root < 128) about.root = root
       // The last frame of the loop is played.
       if (smpl.getUint32(28, true)) about.loop = [smpl.getUint32(44, true), smpl.getUint32(48, true) + 1]
     }
@@ -324,7 +327,8 @@ export async function loadSampled(source, song) {
     if (packed && !opened && packed === recordings.length) {
       throw Error(`${name} was not loaded. Its recordings are compressed (Ogg Vorbis), and this browser cannot read them, or they are damaged. Try another browser, or the SF2 file of the same instrument.`)
     }
-    if (!song.finish(ids, Float64Array.from(headers.flatMap(({ rate, loop }) => [rate, ...(loop ?? [-1, -1])])))) throw null
+    const about = [...headers.flatMap(({ rate, loop }) => [rate, ...(loop ?? [-1, -1])]), ...headers.map(({ root }) => root ?? -1)]
+    if (!song.finish(ids, Float64Array.from(about))) throw null
   } catch (error) {
     for (const id of made) song.cancel(id)
     // The app has already said why, or the user cancelled.
