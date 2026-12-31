@@ -1421,7 +1421,11 @@ nothing, and the page reads `app_view_sources`. Request 233 says how the person 
 and `web/speakers.js`, which has the filters, room and gain of each place from phone to one ear, change only what the worklet gives to the speakers, after the outlets were read, so no export, recording or plan knows of it.
 `web/room.js` comes right after it and evens out the room below 500 Hz, with at most six bands for each speaker that only turn
 down. `web/room-check.js` measures the room with a tone that goes straight to the speakers, past the engine. Request 378 opens
-that panel with 0 and switches with 1 for off and 2 for on. The result is the setting `room`; `app_room` tells the app.
+that panel with 0 and switches with 1 for off and 2 for on. `app_room` tells the app.
+`web/rooms.js` keeps the results in the setting `rooms`, each with the output it was measured with (`onOutput` of `web/output.js`),
+found by its id or else by its name; with another output it is off until the person says that these are the speakers. The older
+setting `room` is one without an output. `web/to-ears.js` does the same as `web/room.js` for what is heard without the engine:
+connect previews to `toEars(context)`, never to the destination. An `OfflineAudioContext` gets its own destination back.
 
 `bl_cuts` lists every compressor, limiter, gate and other effect that turns down, for the bars in the mixer. It only reads what
 the effects have already worked out, allocates nothing and goes with the same reports.
@@ -1683,7 +1687,7 @@ app_plugin_turned(h, device: u32, setting: u32, phase: u32, value: f64) -> bool 
 app_clicks(h, mut out: [f64]) -> u32             the metronome: level in dB, sound, clicks in a beat, when, whether the song has them now; 5
 app_use_clicks(h, level: f64, sound: u32, parts: u32, time: u32) -> bool   restores the first four; false for bad values
 app_carry(h, set: u32) -> bool                   whether automation goes along with clips; 1 and 0 set it, others only ask
-app_room(h, state: u32) -> bool                  the room: 0 never measured, 1 measured, 2 evened out while listening
+app_room(h, state: u32) -> bool                  the room: 0 never measured, 1 measured, 2 evened out while listening, 3 measured with another output
 app_restore_track(h, track: u32) -> bool         after a reload, chooses the track that was played last; false if it has no instrument now
 app_explain(h, set: u32) -> bool                 whether controls are explained in the status bar; 1 and 0 set it, others only ask
 app_notes_height(h, set: f64) -> f64             the height given to the note editor, 0 for the window's; a negative `set` only asks
@@ -4097,6 +4101,14 @@ The host checks song playback, file preview, recording and pending or failed sav
 and when the new controller takes over. If the app becomes busy during activation, the page stays put
 until another click. A take blocks the switch until its audio is stored.
 
+### What loads when
+
+The build follows the imports of `web/main.js` (`scriptsOf` in `tools/build.mjs`) and announces every script of the first picture in the
+page. A panel, an import or an export that the first picture does not need belongs behind `late` or `tool` from `web/late.js`, which load it with
+the first call. The service worker stores all files on the first visit, so these work offline too. The page holds the hashes of the
+scripts that come later, so it never runs one of a newer version. What needs data of a browser event, such as dropped files, has to
+take it before it waits for a script.
+
 ### What the page may do
 
 Bloodline opens files from strangers. Texts from them are set as text, never as HTML; `web/sheet-view.js`, which writes the notes as
@@ -4104,7 +4116,7 @@ SVG, escapes them. If a script got into the page all the same, the content secur
 
 | For | Allowed |
 |---|---|
-| scripts, WebAssembly, workers | the files of the app, and the script written in the page, whose hash `tools/build.mjs` puts in |
+| scripts, WebAssembly, workers | the files of the app, and what is written in the page as a script, whose hashes `tools/build.mjs` puts in |
 | connections | the files of the app and the companion on this computer (`COMPANION_URL`) |
 | styles | the files of the app and those written in the page, which every panel has |
 | pictures, video | also `data:` and `blob:` addresses, as in the guide and for a video from disk |
@@ -4148,8 +4160,8 @@ After building, run `node player/check.mjs` with Playwright available to Node. S
 Chromium executable to use it. The check creates a song with `web/bundle.js` and uses a loopback server.
 ### Recovery
 
-`web/main.js` installs `createProblems` from `web/problems.js`. The host loads the editor once and passes
-the same bytes to `start` and their SHA-256 hash to the local problem report. The UI reports traps and watches
+`web/main.js` installs `createProblems` from `web/problems.js`. `web/app-module.js` compiles the editor
+while the other scripts come. The local problem report names the build that `tools/build.mjs` writes into the page. The UI reports traps and watches
 the graphics device before teardown. The audio host reports processor failures separately from device changes.
 Only live playback reports start the two-second sound check. Hiding the tab, exporting, stopping playback
 or interrupting the audio context suspends it until playback reports resume. A short delay lets queued

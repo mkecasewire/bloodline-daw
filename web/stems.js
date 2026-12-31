@@ -743,19 +743,43 @@ function pathTo(track, bus, blocked = () => false) {
 
 const hasSound = ({ clips, notes }) => clips.length > 0 || notes.length > 0
 
+/** Tells whether a fader or a send, turned to `gain`, stays closed for the whole song. */
+function shutIn({ lanes, motions }) {
+  const moved = new Set([...lanes, ...motions].filter(({ row }) => (row[0] === 0 || row[0] === 2) && row[2] === 0).map(({ target }) => target))
+  return (x, gain) => gain === 0 && !moved.has(x)
+}
+
 /**
  * The returns that only take on what others send before a closed fader, as the chains of a rack on a group do. What is sent
  * there is heard nowhere else, so it belongs in the files of its tracks. A sound made ahead of playback cannot be told
  * apart like that and keeps the return a file of its own.
  */
-function findRoutes({ tracks, lanes, motions }) {
-  const moved = new Set([...lanes, ...motions].filter(({ row }) => (row[0] === 0 || row[0] === 2) && row[2] === 0).map(({ target }) => target))
-  const shut = (x, gain) => gain === 0 && !moved.has(x)
+function findRoutes(song) {
+  const { tracks } = song
+  const shut = shutIn(song)
   return new Set(tracks.filter((track) => {
     if (track.row[4] !== RETURN || hasSound(track)) return false
     const from = tracks.filter(({ row }) => row[3]).flatMap((x) => x.sends.filter((send) => send.to === track && !shut(send, send.row[3])).map(({ before }) => before && shut(x, x.row[1])))
     return from.length > 0 && !from.includes(false)
   }))
+}
+
+/** The returns whose plugins were rendered ahead, each with the names of the tracks that are heard only there: `[return, names]`. */
+function takenOver(song) {
+  const { tracks, routes } = song
+  const shut = shutIn(song)
+  // Whether what comes into a strip gets out without a return that has a file of its own.
+  const gets = (x, seen = new Set()) => {
+    if (seen.has(x)) return false
+    seen.add(x)
+    const open = !shut(x, x.row[1])
+    return (open && (!x.group || gets(x.group, seen)))
+      || x.sends.some((send) => routes.has(send.to) && !shut(send, send.row[3]) && (send.before || open) && gets(send.to, seen))
+  }
+  const silent = tracks.filter((track) => track.row[4] === 0 && track.row[3] && hasSound(track) && !gets(track))
+  return tracks.filter((bus) => bus.row[4] === RETURN && bus.row[3] && hasSound(bus))
+    .map((bus) => [bus.name, silent.filter((track) => pathTo(track, bus).length).map(({ name }) => name)])
+    .filter(([, names]) => names.length)
 }
 
 /** All that sound goes through from `strips` on, without the returns that have files of their own. */
@@ -925,6 +949,9 @@ function describe({ plan, saved, song, rate, bits, range, from, to, tracks, effe
       lines.push(`The files do not add up to the mix exactly. The effects on ${uneven.map((name) => `"${name}"`).join(', ')} sound different with one track at a time than with the whole group.`)
     }
     if (bare.length) lines.push(`Track files leave out the VST3 plugins on ${bare.map((name) => `"${name}"`).join(', ')} and the effects before them, which work on the whole group. Export with "Groups too" for a file with them.`)
+    for (const [bus, names] of takenOver(song)) {
+      lines.push(`${names.map((name) => `"${name}"`).join(', ')}: silent in ${names.length === 1 ? 'its own file' : 'their own files'}. The sound is in the file of the return "${bus}", whose VST3 plugins work on all of it together.`)
+    }
     if (!uneven.length && !bare.length) lines.push('Played together, the files are the mix before the volume and effects of the main track.')
   } else {
     if (plugins) lines.push('Tracks with VST3 plugins keep them, because only their finished sound is known.')
