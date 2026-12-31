@@ -400,6 +400,7 @@ pub fn is_instrument(kind: u32) -> bool {
 pub fn sample_count(kind: u32) -> u32 {
     match kind {
         SAMPLER | GRANULAR | ROOM => 1
+        WAVETABLE => 2
         DRUMS => DRUM_PADS * PAD_LAYERS
         _ => 0
     }
