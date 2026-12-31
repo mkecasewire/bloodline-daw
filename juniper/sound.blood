@@ -1,0 +1,83 @@
+/// How juniper makes its sound. The upper and the lower sound play alone, together, or each on its own
+/// side of the keyboard.
+/// Adapted from Synthin, https://github.com/binpas/synthin at commit 4644f23. See ../synthin/NOTICE.
+namespace juniper
+
+pub struct Voices { priv rate: f32, priv upper: Layer, priv lower: Layer, priv hiss: Vec<f32> }
+pub fn Voices.new(rate: f32) -> Voices { Voices { rate, upper: Layer.new(), lower: Layer.new(), hiss: synthkit.white(65536, 77) } }
+pub fn engine(rate: f32) -> synthkit.Engine<Voices> { synthkit.engine(rate, Voices.new(rate), catalog.params(catalog.JUNIPER), 8) }
+
+priv const WHOLE: u64 = 0
+priv const DUAL: u64 = 1
+/// The lowest note of the upper sound in the split mode.
+fn split_note(value: [f32]) -> u32 { value[SPLIT_AT].to_u32() }
+
+impl synthkit.Voices for Voices {
+    fn at_rate(v: Voices, rate: f32) -> Voices { Voices.new(rate) }
+    fn habits(v: Voices, value: [f32]) -> synthkit.Habits {
+        let climb = value[ARP_MODE].to_u64()
+        synthkit.Habits {
+            assign: match value[ASSIGN].to_u64() { 0 => .Solo, 1 => .Unison, 2 => .Poly, _ => .Reuse }
+            portamento: value[PORTAMENTO]
+            arpeggio: if climb == 0 { 0.0 } else { value[ARP_RATE] }, octaves: value[ARP_RANGE].to_u64() + 1
+            climb: match climb { 2 => .Down, 3 => .Both, 4 => .Random, _ => .Up }
+            // On a split keyboard only the lower side goes round.
+            arpeggio_below: if value[MODE].to_u64() > DUAL { split_note(value) } else { 128 }
+        }
+    }
+    fn settings(v: Voices, value: [f32]) -> synthkit.Settings {
+        synthkit.Settings {
+            drive: value[DRIVE], chorus: value[CHORUS].to_u64(), chorus_speed: value[CHORUS_SPEED], chorus_depth: value[CHORUS_DEPTH]
+            delay_time: value[DELAY_TIME], delay_feed: value[DELAY_FEED], delay_mix: value[DELAY_MIX]
+            reverb_time: value[REVERB_TIME], reverb_damp: value[REVERB_DAMP], reverb_mix: value[REVERB_MIX], volume: value[VOLUME]
+        }
+    }
+    fn level(v: Voices, lane: u64) -> f32 { std.f32.max(v.upper.env2.level[lane], v.lower.env2.level[lane]) }
+    fn alive(v: Voices, lane: u64) -> bool { v.upper.alive(lane) || v.lower.alive(lane) }
+    fn quench(mut v: Voices, lane: u64) { v.upper.quench(lane); v.lower.quench(lane) }
+    fn pressed(mut v: Voices) {}
+    fn strike(mut v: Voices, lane: u64, value: [f32]) { v.upper.strike(lane); v.lower.strike(lane) }
+    fn begin(mut v: Voices, value: [f32], mut keys: synthkit.Keys, dt: f32) {
+        v.upper.sway(value[0..LAYER_COUNT], mut keys.seed, dt)
+        v.lower.sway(value[LAYER_COUNT..MODE], mut keys.seed, dt)
+    }
+    fn play(mut e: Voices, v: [f32], h: synthkit.Habits, mut keys: synthkit.Keys, mut left: [f32; 32], mut right: [f32; 32]) {
+        let up: Aim = Aim {}
+        let side: [f32; 8] = [0.5; 8]
+        let unison = h.assign == .Unison
+        let mode = v[MODE].to_u64()
+        let split = split_note(v)
+        for i in 0..8u64 {
+            let k = keys.key[i]
+            let fan = (i.to_f32() - 3.5) / 3.5 * (if i % 2 == 0 { 1.0 } else { -1.0 })
+            side[i] = 0.5 + 0.5 * fan * v[SPREAD] * 0.8
+            up.pitch[i] = k.pitch + keys.bent(i) + v[TUNE] / 100.0 + k.wander * v[DRIFT] * 0.22 + (if unison { fan * (0.03 + 0.22 * v[DRIFT]) } else { 0.0 })
+            let finger = k.touch * v[TOUCH_LFO]
+            up.sway[i] = (keys.wheel(i) * keys.wheel(i) * v[WHEEL_VCO] + finger * finger) * 2.0
+            up.bright[i] = (k.velocity - 0.6) * v[VEL_VCF] * 4.0 + k.touch * v[TOUCH_VCF] * 4.0 + keys.bent(i) / 12.0 * v[BEND_VCF] * 4.0 + keys.wheel(i) * v[WHEEL_VCF] * 3.0 + keys.timbre(i) * 2.0 + k.wander * v[DRIFT] * 0.15
+            up.gain[i] = 0.38 * k.fade * (if unison { 0.45 } else { 1.0 }) * (1.0 - v[VEL_VCA] + v[VEL_VCA] * k.velocity * k.velocity * 1.35)
+            up.quick[i] = synthkit.pow2((k.note.to_f32() - 48.0) / 18.0)
+            up.gate[i] = k.gate() && (mode <= DUAL || k.note >= split)
+        }
+        let down = up
+        let balance = v[BALANCE]
+        for i in 0..8u64 {
+            down.gate[i] = keys.key[i].gate() && (mode == DUAL || (mode > DUAL && keys.key[i].note < split))
+            if mode != WHOLE { up.gain[i] *= std.f32.min(2.0 * balance, 1.0); down.gain[i] *= std.f32.min(2.0 - 2.0 * balance, 1.0) }
+        }
+        let sides = std.simd.f32x8.from_array(side)
+        keys.seed = synthkit.random(keys.seed)
+        let from = (keys.seed >> 12).to_u64() % 60000
+        e.upper.sound(v[0..LAYER_COUNT], up, e.rate, e.hiss, from, sides, mut left, mut right)
+        e.lower.sound(v[LAYER_COUNT..MODE], down, e.rate, e.hiss, (from + 2777) % 60000, sides, mut left, mut right)
+    }
+    fn after(mut v: Voices, value: [f32], mut left: [f32; 16], mut right: [f32; 16]) {}
+}
+/// One tick of a sound, or nothing when none of its keys can be heard.
+fn Layer.sound(mut y: Layer, p: [f32], a: Aim, rate: f32, hiss: [f32], from: u64, sides: simd<f32, 8>, mut left: [f32; 32], mut right: [f32; 32]) {
+    let any = false
+    for i in 0..8u64 { if a.gate[i] || y.alive(i) { any = true } }
+    if !any { return }
+    y.aim(p, a, rate)
+    y.play(p, hiss, from, sides, mut left, mut right)
+}

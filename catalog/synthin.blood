@@ -32,6 +32,7 @@ pub fn synthin_control(kind: u32, index: u32) -> Option<SynthinControl> {
     match kind {
         JUNEBUG => if i < JUNEBUG_CONTROLS.len() { .Some(JUNEBUG_CONTROLS[i].clone()) } else { .None }
         SYNTH80 => if i < SYNTH80_CONTROLS.len() { .Some(SYNTH80_CONTROLS[i].clone()) } else { .None }
+        JUNIPER => if i < JUNIPER_CONTROLS.len() { .Some(JUNIPER_CONTROLS[i].clone()) } else { .None }
         _ => .None
     }
 }
@@ -40,6 +41,7 @@ priv fn synthin_count(kind: u32) -> u32 {
     match kind {
         JUNEBUG => JUNEBUG_SOUNDS.len().to_u32()
         SYNTH80 => SYNTH80_SOUNDS.len().to_u32()
+        JUNIPER => JUNIPER_SOUNDS.len().to_u32()
         _ => 0
     }
 }
@@ -50,6 +52,7 @@ priv fn synthin_sound(kind: u32, index: u32) -> Option<SynthinSound> {
     match kind {
         JUNEBUG => .Some(JUNEBUG_SOUNDS[i].clone())
         SYNTH80 => .Some(SYNTH80_SOUNDS[i].clone())
+        JUNIPER => .Some(JUNIPER_SOUNDS[i].clone())
         _ => .None
     }
 }
@@ -58,6 +61,7 @@ priv fn synthin_group(kind: u32, index: u32) -> str {
     match kind {
         JUNEBUG => placed(IN_JUNEBUG, index)
         SYNTH80 => placed(IN_SYNTH80, index)
+        JUNIPER => placed(IN_JUNIPER, index)
         _ => ""
     }
 }

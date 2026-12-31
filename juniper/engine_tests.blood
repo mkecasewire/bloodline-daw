@@ -1,0 +1,233 @@
+/// What Juniper does with its settings, measured in the sound. Adapted from the tests of Synthin,
+/// https://github.com/binpas/synthin at commit 4644f23. See ../synthin/NOTICE.
+namespace juniper
+
+/// Changes settings as the lists of sounds write them.
+fn load(mut e: synthkit.Engine<Voices>, text: str) {
+    for item in text.split(";") {
+        let words = item.split(" ")
+        for i in 0..catalog.JUNIPER_CONTROLS.len() {
+            if words.len() == 2 && catalog.JUNIPER_CONTROLS[i].key == words[0] { assert e.set(i.to_u32(), std.num.parse_f64(words[1]) ?? std.f64.NAN) }
+        }
+    }
+}
+/// Plays for a while and gives back the left channel.
+fn hear(mut e: synthkit.Engine<Voices>, frames: u64) -> Vec<f32> { stereo(mut e, frames).0 }
+fn stereo(mut e: synthkit.Engine<Voices>, frames: u64) -> (Vec<f32>, Vec<f32>) {
+    let (l, r) = (synthkit.zeros(frames), synthkit.zeros(frames))
+    let at = 0u64
+    while at < frames { let to = std.num.min(at + 480, frames); assert e.render(mut l[at..to], mut r[at..to]); at = to }
+    (l, r)
+}
+fn loudest(xs: [f32]) -> f32 {
+    let m: f32 = 0.0
+    for x in xs { m = std.f32.max(m, x.abs()) }
+    m
+}
+/// How much of the frequency `hz` is in the sound.
+fn tone(xs: [f32], hz: f32) -> f32 {
+    let a: f64 = 0.0
+    let c: f64 = 0.0
+    let w = std.f64.TAU * hz.to_f64() / 48000.0
+    for i in 0..xs.len() {
+        let x = xs[i]
+        let t = w * i.to_f64()
+        let window = 0.5 - 0.5 * (std.f64.TAU * i.to_f64() / xs.len().to_f64()).cos()
+        a += x.to_f64() * window * t.cos()
+        c += x.to_f64() * window * t.sin()
+    }
+    ((a * a + c * c).sqrt() * 4.0 / xs.len().to_f64()).to_f32()
+}
+/// An engine without effects, drift or detuning.
+fn dry(text: str) -> synthkit.Engine<Voices> {
+    let e = engine(48000.0)
+    load(mut e, "drift 0;u.fine 0;l.fine 0;chorus 0;reverb_mix 0;drive 0;spread 0;$text")
+    e
+}
+/// How much of `hz` a sound has while one key is down.
+fn heard(text: str, note: u32, hz: f32) -> f32 {
+    let e = dry(text)
+    on(mut e, note)
+    tone(hear(mut e, 24000)[9600..24000], hz)
+}
+fn on(mut e: synthkit.Engine<Voices>, note: u32) { assert e.press(note, note.to_f64(), 0.7874, false) }
+
+test "each oscillator plays the pitch and the range that it says" {
+    for (text, hz) in [("u.mix 0", 440.0f32), ("u.mix 0;u.range1 3", 1760.0), ("u.mix 1", 440.0), ("u.mix 1;u.range2 7", 659.26), ("u.mix 1;u.wave2 0;u.range2 -12", 220.0), ("u.mix 0;u.wave1 0", 440.0), ("u.mix 0;u.wave1 3", 440.0)] {
+        let e = dry(text)
+        on(mut e, 69)
+        let xs = hear(mut e, 24000)
+        let there = tone(xs[4800..24000], hz)
+        assert there > 0.02
+        assert there > 30.0 * tone(xs[4800..24000], hz * 1.0595) && there > 30.0 * tone(xs[4800..24000], hz * 0.9439)
+    }
+}
+
+test "sync ties the second oscillator to the first one, without a loud alias" {
+    // Only the tied one repeats at the pitch of the first oscillator.
+    for (sync, tied) in [(0u32, false), (1, true)] { assert (heard("u.mix 1;u.range2 7;u.sync $sync;u.cutoff 18000;u.f_key 0", 69, 440.0) > 0.01) == tied }
+    let e = dry("u.mix 1;u.range2 7;u.sync 1;u.cutoff 18000;u.f_key 0")
+    on(mut e, 93)
+    let xs = hear(mut e, 24000)
+    let there = tone(xs[4800..24000], 1760.0)
+    for hz in [640.0f32, 1330.0, 2600.0, 4400.0] { assert tone(xs[4800..24000], hz) < there * 0.02 }
+}
+
+test "the filter falls twice as steeply with four poles, and resonance lifts its corner" {
+    let four = heard("u.mix 0;u.f_key 0;u.cutoff 440;u.slope 0", 57, 3520.0) / heard("u.mix 0;u.f_key 0;u.cutoff 440;u.slope 0", 57, 220.0)
+    let two = heard("u.mix 0;u.f_key 0;u.cutoff 440;u.slope 1", 57, 3520.0) / heard("u.mix 0;u.f_key 0;u.cutoff 440;u.slope 1", 57, 220.0)
+    // Three octaves above the corner: about 36 dB more.
+    assert two / four > 30.0 && two / four < 120.0
+    assert heard("u.mix 0;u.f_key 0;u.cutoff 440;u.res .8", 57, 440.0) / heard("u.mix 0;u.f_key 0;u.cutoff 440;u.res .8", 57, 220.0) > 1.6 * heard("u.mix 0;u.f_key 0;u.cutoff 440;u.res 0", 57, 440.0) / heard("u.mix 0;u.f_key 0;u.cutoff 440;u.res 0", 57, 220.0)
+}
+
+test "the upper and the lower sound share the keyboard as the key mode says" {
+    // The upper sound is a sine an octave up, the lower one a sine an octave down.
+    let text = "u.mix 1;u.wave2 0;u.range2 12;l.mix 1;l.wave2 0;l.range2 -12;split 60"
+    for (mode, note, high, low) in [(0u32, 48u32, true, false), (1, 48, true, true), (2, 48, false, true), (2, 60, true, false), (2, 59, false, true)] {
+        let e = dry("$text;mode $mode")
+        on(mut e, note)
+        let xs = hear(mut e, 24000)
+        let hz = 440.0 * synthkit.pow2((note.to_f32() - 69.0) / 12.0)
+        assert (tone(xs[4800..24000], hz * 2.0) > 0.01) == high
+        assert (tone(xs[4800..24000], hz * 0.5) > 0.01) == low
+    }
+}
+
+/// The notes that start, in order, while the arpeggio runs.
+fn steps(mut e: synthkit.Engine<Voices>, count: u64) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let was: [bool; 8] = [false; 8]
+    for _ in 0..20000u64 {
+        if out.len() >= count { break }
+        let _ = hear(mut e, 16)
+        for i in 0..8u64 { let k = e.keys.key[i]; if k.down && !was[i] { out.push(k.note) }; was[i] = k.down }
+    }
+    out
+}
+test "the arpeggio climbs through its octaves, and leaves the upper side of a split alone" {
+    for (mode, range, want) in [(1u32, 0u32, [48u32, 52, 55, 48, 52, 55]), (2, 0, [55, 52, 48, 55, 52, 48]), (3, 0, [48, 52, 55, 52, 48, 52]), (1, 1, [48, 52, 55, 60, 64, 67])] {
+        let e = dry("arp_mode $mode;arp_range $range;arp_rate 20")
+        for n in [55u32, 48, 52] { on(mut e, n) }
+        assert steps(mut e, 6) == want
+        for n in [55u32, 48, 52] { e.note_off(n) }
+        let _ = hear(mut e, 96000)
+        assert e.voices() == 0
+    }
+    let e = dry("mode 2;split 60;arp_mode 1;arp_rate 20")
+    on(mut e, 72)
+    let _ = hear(mut e, 24000)
+    let down: u64 = 0
+    for i in 0..8u64 { if e.keys.key[i].down { down += 1; assert e.keys.key[i].note == 72 } }
+    assert down == 1
+}
+
+test "releasing an upper key during a lower split arpeggio step closes its gate while the arpeggio continues" {
+    let e = dry("mode 2;split 60;arp_mode 1;arp_range 1;arp_rate 20")
+    on(mut e, 48)
+    on(mut e, 72)
+    // Advance until the first lower arpeggio step (48) is active alongside the upper key (72).
+    let _ = hear(mut e, 2400)
+    let both_seen = false
+    for _ in 0..200u64 {
+        let _ = hear(mut e, 16)
+        let has48 = false
+        let has72 = false
+        for i in 0..8u64 {
+            let k = e.keys.key[i]
+            if k.down && k.note == 48 { has48 = true }
+            if k.down && k.note == 72 { has72 = true }
+        }
+        if has48 && has72 { both_seen = true; break }
+    }
+    assert both_seen
+    // Release the upper key (72) during that lower step: its gate must close while 48 keeps running.
+    e.note_off(72)
+    let upper_down = false
+    let lower_down = false
+    for i in 0..8u64 {
+        let k = e.keys.key[i]
+        if k.down && k.note == 72 { upper_down = true }
+        if k.down && k.note == 48 { lower_down = true }
+    }
+    assert !upper_down
+    assert lower_down
+}
+
+test "poly 2 cuts the end of the chord before, and poly 1 lets it ring" {
+    for (assign, ringing) in [(2u32, 6u64), (3, 3)] {
+        let e = dry("assign $assign;u.r2 5")
+        for n in [48u32, 52, 55] { on(mut e, n) }
+        let _ = hear(mut e, 4800)
+        for n in [48u32, 52, 55] { e.note_off(n) }
+        for n in [50u32, 53, 57] { on(mut e, n) }
+        let _ = hear(mut e, 4800)
+        assert e.voices() == ringing
+    }
+}
+
+test "an inverted envelope closes the filter that a normal one opens" {
+    let text = "u.mix 0;u.cutoff 600;u.f_env .3;u.a1 .0015;u.s1 1"
+    assert heard("$text;u.polarity 0", 45, 1100.0) > 4.0 * heard("$text;u.polarity 1", 45, 1100.0)
+}
+
+test "any place of the settings gives a finite sound" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    let e = engine(if seed % 2 == 0 { 48000.0 } else { 96000.0 })
+    for round in 0..12u32 {
+        for i in 0..catalog.JUNIPER_CONTROLS.len() {
+            let .Some(p) = catalog.param(catalog.JUNIPER, i.to_u32()) else { assert false; return }
+            let x = p.min + (p.max - p.min) * std.f64.clamp(rng.range_f64(-0.4, 1.4), 0.0, 1.0)
+            assert e.set(i.to_u32(), if p.whole { std.f64.round(x) } else { x })
+        }
+        for k in 0..5u32 { assert e.press((round * 17 + k * 23) % 128, ((round * 17 + k * 23) % 128).to_f64(), (1 + k * 31).to_f64() / 127.0, k % 2 == 0) }
+        e.express(false, 1.0, 1.0)
+        e.express(true, 1.0, 1.0)
+        for x in hear(mut e, 6007) { assert x.abs() <= 8.0 }
+        for k in 0..5u32 { e.note_off((round * 17 + k * 23) % 128) }
+    }
+}
+test "playing and changing settings never allocates" {
+    let e = engine(48000.0)
+    load(mut e, "mode 1;arp_mode 3;arp_rate 20;chorus 2")
+    let l = synthkit.zeros(512)
+    let r = synthkit.zeros(512)
+    on(mut e, 60)
+    assert e.render(mut l, mut r)
+    let before = std.perf.heap_allocs()
+    for n in 0..60u32 {
+        let _ = e.press(40 + n, (40 + n).to_f64(), 0.8, false)
+        let _ = e.render(mut l, mut r)
+        e.note_off(38 + n)
+        let _ = e.set(CUTOFF.to_u32(), 100.0 + 100.0 * n.to_f64())
+        if n == 30 { let _ = e.set(ARP_MODE.to_u32(), 0.0); let _ = e.set(ASSIGN.to_u32(), 0.0) }
+    }
+    e.silence()
+    let _ = e.render(mut l, mut r)
+    assert std.perf.heap_allocs() == before && !e.active()
+}
+test "every sound names real settings, plays a chord and ends" {
+    for i in 0..catalog.JUNIPER_SOUNDS.len() {
+        for item in catalog.JUNIPER_SOUNDS[i].text.split(";") { assert catalog.JUNIPER_CONTROLS.any({ c => c.key == item.split(" ")[0] }) }
+        // As the list of sounds gives it to a person, with the common level.
+        let .Some(p) = catalog.preset(catalog.JUNIPER, i.to_u32()) else { assert false; return }
+        let e = engine(48000.0)
+        for k in 0..p.values.len() { assert e.set(k.to_u32(), p.values[k]) }
+        for n in [48u32, 55, 60, 64] { on(mut e, n) }
+        let loud = loudest(hear(mut e, 96000))
+        assert loud > 0.08 && loud < 2.0
+        e.release_all()
+        let seconds = 0u32
+        while e.active() && seconds < 60 { let _ = hear(mut e, 48000); seconds += 1 }
+        assert !e.active() && !loudest(hear(mut e, 480)).is_nan()
+    }
+}
+test "blocks of any size give the same sound" {
+    let (a, b) = (engine(48000.0), engine(48000.0))
+    on(mut a, 57)
+    on(mut b, 57)
+    let whole = hear(mut a, 4800)
+    let parts: Vec<f32> = []
+    while parts.len() < 4800 { for x in hear(mut b, 37) { parts.push(x) } }
+    for i in 0..4800u64 { assert whole[i] == parts[i] }
+}

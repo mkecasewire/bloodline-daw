@@ -211,15 +211,17 @@ pub const PATCHWORK: u32 = 133
 pub const JUNEBUG: u32 = 136
 /// synth-80 of Synthin; see `synth80.blood`.
 pub const SYNTH80: u32 = 137
+/// Juniper of Synthin; see `juniper.blood`.
+pub const JUNIPER: u32 = 138
 /// Sweeps that fit between two notes or parts.
 pub const TRANSITIONS: u32 = 119
 /// Every kind of instrument that the engine runs.
-pub const INSTRUMENTS: [u32; 36] = [
+pub const INSTRUMENTS: [u32; 37] = [
     SYNTH, SAMPLER, DRUMS, FM, WAVETABLE, ORGAN, PIANO,
     STRINGS, GRANULAR, SAMPLED, ACID, CHOIR, DRUM_SYNTH, WINDS,
     ADDITIVE, CHIP, ACOUSTIC_KIT, TRANSITIONS, STRUCK, DRONE, PHASEBEND,
     REEDBOX, BLOODSYNTH, DRIP, SIX, KICK, VECTOR, PIANOFORTE,
-    STRUMMED, STRINGS_SECTION, BASSGUITAR, PATCHWORK, EKEYS, PIPES, JUNEBUG, SYNTH80,
+    STRUMMED, STRINGS_SECTION, BASSGUITAR, PATCHWORK, EKEYS, PIPES, JUNEBUG, SYNTH80, JUNIPER,
 ]
 
 /// One parameter of a kind. Its index is its position in `params`, and never changes.
@@ -368,6 +370,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         CHIP => .Some("Chip")
         JUNEBUG => .Some("Junebug")
         SYNTH80 => .Some("synth-80")
+        JUNIPER => .Some("Juniper")
         _ => .None
     }
 }

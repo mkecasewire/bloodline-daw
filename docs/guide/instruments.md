@@ -141,6 +141,7 @@ and [Drums](drums.md) about the drum machine, the drum [synth](words.md#synthesi
 - **Drip Synth** has 377 small sounds in seven groups, with chords and an [arpeggiator](words.md#arpeggiator).
 - **Junebug** has one oscillator, a filter that whistles and the wide chorus of the eighties, with 64 sounds. It comes from Synthin.
 - **synth-80** has two layers for each key like the big synths of the seventies, for brass and slow pads, with 16 sounds. It comes from Synthin.
+- **Juniper** has two oscillators for each voice and can play two whole sounds at once, with 16 sounds. It comes from Synthin.
 - **Six operators** makes sounds from six sine waves that change each other, and opens `.syx` files.
 - **Four sounds** puts a sound in each corner of a square and lets a point wander between them.
 - **Patchwork** is built by you, from up to sixteen boxes such as an oscillator, a filter or a step row. Drag from the socket on the right

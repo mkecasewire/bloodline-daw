@@ -285,6 +285,7 @@ pub fn search_words(kind: u32) -> str {
         REEDBOX => "harmonica melodica bandoneon squeezebox folk musette"
         JUNEBUG => "synthin juno 106 chorus analog warm pad strings polysynth 80s"
         SYNTH80 => "synthin cs-80 analog polysynth brass pad seventies film"
+        JUNIPER => "synthin jupiter 8 analog polysynth pad brass strings arpeggio 80s"
         SIX => "dx7 fm syx sysex 80s electric piano bells yamaha"
         BLOODSYNTH => "piano harpsichord strings real orchestra guitar brass keys"
         DRIP => "chiptune 8-bit retro presets arpeggio bass lead pad pluck bells drums"
