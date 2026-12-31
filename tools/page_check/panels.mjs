@@ -202,6 +202,7 @@ export const PANELS = [
   panel('set list', 'Set list…'),
   panel('stage', 'Large view for the stage'),
   panel('tuner', 'Tuner'),
+  panel('singing along', notes, 'Sing along…'),
   panel('what is heavy', 'What is heavy?'),
   panel('microphone check', 'Check microphone'),
   panel('room check', 'Check your room…'),
