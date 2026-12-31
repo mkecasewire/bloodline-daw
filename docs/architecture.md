@@ -498,6 +498,11 @@ number `notefx.SONG_HARMONY`. Its points hold a `Harmony` each, which lasts unti
 `app_note_effects`, and a plan through `through_effects`. A cell has no place in the song, so it gets the key only. A change of the chords or
 the key makes a new plan where a track has this effect, and has such a track that is frozen play live again (`key_mark`).
 
+Canon (214, `notefx/canon.blood`) starts up to three voices for each key, which lag behind it as the repeats of an echo do. Where each goes is
+settled when the key goes down, from the key of the song and, for `CANON_FIT`, the chord at the time the voice will play. It gets both as
+Follow the chords does (`catalog.hears_song`). A line begins with the first key and after two beats without any; the mirror and the half
+tempo count from there. `Engine.stop` ends the voices also while nothing plays, through `Effect.let_go`.
+
 ## Crossfades in `session`
 
 - `crossfade(a, b, seconds)` blends two audio clips that touch, and `crossfades` lists the blends. The clips keep their places

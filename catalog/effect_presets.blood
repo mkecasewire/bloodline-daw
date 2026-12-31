@@ -307,6 +307,16 @@ priv fn note_starts(kind: u32) -> Vec<Start> {
             start("Without the softest", [(PASS_SOFTEST.to_u64(), 0.4)])
             start("Hold to next chord", [(PASS_HOLD.to_u64(), 1.0)])
         ]
+        // Delay, steps, level and line of the first voice, then those of the second and the third.
+        NOTE_CANON => [
+            start("Round, a bar later", [(0, 4.0), (1, 0.0)])
+            start("Round for four", [(0, 4.0), (1, 0.0), (4, 8.0), (5, 0.0), (6, 70.0), (8, 12.0), (9, 0.0), (10, 60.0)])
+            start("Octave below", [(0, 4.0), (1, -7.0)])
+            start("Fifth, then octave", [(1, 4.0), (5, 7.0), (6, 70.0)])
+            start("Upside down", [(1, 0.0), (3, 1.0)])
+            start("Slow bass", [(0, 1.0), (1, -14.0), (3, 2.0)])
+            start("Mirror and slow bass", [(1, 0.0), (3, 1.0), (4, 1.0), (5, -7.0), (6, 80.0), (7, 2.0)])
+        ]
         _ => []
     }
 }
