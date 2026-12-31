@@ -216,4 +216,14 @@ choose the project and then its audio folder.
 
 Choose **Import DAWproject…** in the project menu, or drop a `.dawproject` file (or a folder containing one) on the window. Bloodline opens a preview showing the tracks, clips, length, markers, audio status, and anything left out. Choose **Import** to open it as a new song.
 
+The mix comes along too:
+
+- Automation of volume, pan, mute, sends and the effects below. Bloodline has no lane for mute, so the volume goes to 0 instead.
+- Groups, returns and the sends to them, and changes of tempo that slide.
+- Equalisers, compressors, noise gates and limiters that the program saved in the standard form of the format. An equaliser with more than
+  four bands becomes several. Bloodline's limiter has no gain of its own, and band pass and notch bands are left out.
+
+Other effects and plugins are left out, and the preview says how many. **Save as DAWproject** writes the same things;
+curves become short straight lines, and the message at the end counts what was left out.
+
 Audio is read one file at a time so large projects stay within memory. Damaged files are refused without changing the open song. To save a song as `.dawproject` with instrument, frozen, and stretched audio, see [Export](export.md).
