@@ -2524,6 +2524,18 @@ test "a loop chosen or heard while the demo loads stays so when the demo song ar
     assert r.m.demo(ids) && r.m.preview.sample == 0
 }
 
+test "a slider goes as far in small steps as in one, also that of the file preview" {
+    let r = Rig.new()
+    for (name, knob) in [("Preview volume", Knob.Preview), ("A volume", Knob.Volume { id: id_of(r, "A") }), ("A pan", Knob.Pan { id: id_of(r, "A") })] {
+        let (x, y, w, h) = r.control(name)
+        let old = slider_at(knob, r.m.knob(knob))
+        r.press(0, x + w * 0.8, y + h / 2.0)
+        for i in 1..=10 { r.move_to(0, x + w * 0.8 - i.to_f64(), y + h / 2.0) }
+        r.lift(0, x + w * 0.8 - 10.0, y + h / 2.0)
+        assert std.f64.abs(old - slider_at(knob, r.m.knob(knob)) - 10.0 / w) < 0.001
+    }
+}
+
 test "file player selects by click and arrow, previews independently, and Enter still places" {
     let r = Rig.new()
     let other = sample(mut r.m, "Bass", 1.0)

@@ -269,7 +269,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
     let was_picked = if grab.clip() is .Some(id) { m.is_picked(id) } else { false }
     m.drag = .Some(Drag {
         grab, x: t.x, y: t.y, beat: if area is .Detail { m.detail_beat(t.x) } else { m.beat_at(t.x) }, row: m.row_at(t.y), left: m.left, zoom: m.zoom, bpm: m.bpm().to_owned()
-        copy: t.cmd && grab is .Header { .. } | .Device { .. }, shift: t.shift, was_picked
+        copy: t.cmd && grab is .Header { .. } | .Device { .. }, shift: t.shift, was_picked, preview_gain: m.preview.gain
         repeat: t.alt && t.shift && grab is .Edge { right: true, .. }
         // Alt has another meaning with these two.
         alone: t.alt && !(grab is .Slip { .. }) && !(t.shift && grab is .Edge { right: true, .. })
@@ -465,7 +465,8 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
         .Knob { knob } => {
             // From where the slider stands, wherever it was pressed.
             let old = if m.control_of(knob) is .Some(of) { m.held_from(of) } else { Option<f64>.None }
-            let at = std.f64.clamp(slider_at(knob, old ?? m.knob(knob)) + (t.x - d.x) / std.f64.max(1.0, t.width), 0.0, 1.0)
+            let from = if knob is .Preview { d.preview_gain } else { old ?? m.knob(knob) }
+            let at = std.f64.clamp(slider_at(knob, from) + (t.x - d.x) / std.f64.max(1.0, t.width), 0.0, 1.0)
             let value = match knob {
                 .Pan { .. } => if std.f64.abs(at - 0.5) < 0.04 { 0.0 } else { at * 2.0 - 1.0 }
                 .Macro { .. } | .Way { .. } => at
