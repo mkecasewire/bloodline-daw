@@ -1,0 +1,52 @@
+/// What `web/encode.js` calls. Bad input gives a failure value and never traps.
+namespace mp3
+
+// The most samples in one call.
+priv const MOST_SAMPLES: u64 = 1_048_576
+
+/// Opens an encoder for 44,100 or 48,000 Hz, one or two channels and 128, 192, 256 or 320 kbit/s; 0 on failure.
+@export("mp3_open")
+pub fn mp3_open(rate: u32, channels: u32, kbps: u32) -> u64 {
+    let .Some(e) = Encoder.new(rate.to_u64(), channels.to_u64(), kbps.to_u64()) else { return 0 }
+    std.hot.box_new<Encoder>(move e)
+}
+
+/// Encodes samples between -1 and 1; one channel leaves `right` empty. False on a bad handle or lengths that differ.
+@export("mp3_write")
+pub fn mp3_write(handle: u64, left: [f32], right: [f32]) -> bool {
+    let .Some(e) = std.hot.try_box_take<Encoder>(handle) else { return false }
+    defer { std.hot.box_put<Encoder>(handle, move e) }
+    // Nobody takes what is ready, so stop before the memory is full.
+    if left.len() > MOST_SAMPLES || e.waiting() > 64 * 1024 * 1024 { return false }
+    e.write(left, right)
+}
+
+/// Encodes what is left; false if that was done before.
+@export("mp3_finish")
+pub fn mp3_finish(handle: u64) -> bool {
+    let .Some(e) = std.hot.try_box_take<Encoder>(handle) else { return false }
+    defer { std.hot.box_put<Encoder>(handle, move e) }
+    e.finish()
+}
+
+/// Takes finished frames; returns the bytes waiting, copying and clearing them only if `out` holds them.
+@export("mp3_take")
+pub fn mp3_take(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(e) = std.hot.try_box_take<Encoder>(handle) else { return 0 }
+    defer { std.hot.box_put<Encoder>(handle, move e) }
+    e.take(mut out).to_u32()
+}
+
+/// Reads the frame that goes before all others, with the exact length of the music. 0 until all is finished and taken.
+@export("mp3_head")
+pub fn mp3_head(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(e) = std.hot.try_box_take<Encoder>(handle) else { return 0 }
+    defer { std.hot.box_put<Encoder>(handle, move e) }
+    let .Some(head) = e.head() else { return 0 }
+    if out.len() >= head.len() { for i in 0..head.len() { out[i] = head[i] } }
+    head.len().to_u32()
+}
+
+/// Frees an encoder.
+@export("mp3_close")
+pub fn mp3_close(handle: u64) -> bool { std.hot.try_box_drop<Encoder>(handle) }

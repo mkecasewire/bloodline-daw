@@ -1,0 +1,181 @@
+/// Tests for linked faders. The plan is read with the helpers of the tests of the crossfader.
+namespace session
+
+// Two links on the second track, one of them also on the first.
+priv fn link_song() -> (Session, u32, u32) {
+    let s = fixture()
+    let a = s.link_tracks([2, 1]) ?? 0
+    let b = s.link_tracks([2]) ?? 0
+    (s, a, b)
+}
+
+priv fn link_heard(s: Session) -> Vec<bool> { [s.project().audible(t) for t in s.project().tracks] }
+
+priv fn link_near(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 0.0001 }
+
+test "links move the gains in the plan by the same share, and add up where a track has two" {
+    let (s, a, b) = link_song()
+    assert s.set_track_gain(1, 0.5) && s.set_track_gain(2, 0.8) && s.project().links[0].tracks == [1u32, 2]
+    let first = planned(s)
+    assert s.set_link_gain(a, 0.5) && s.set_link_gain(b, 3.0)
+    // The clips stay where they are, so moving it costs no whole plan.
+    let w = next_plan(s, first)
+    assert w[14] == 0.0 && track_gain(w, 0) == 0.25 && link_near(track_gain(w, 1), 1.2) && track_gain(w, 2) == 1.0
+    assert s.project().tracks[0].gain == 0.5 && s.project().tracks[1].gain == 0.8
+    assert !s.set_link_gain(a, std.f64.NAN) && !s.set_link_gain(99, 1.0) && s.set_link_gain(a, 99.0) && s.project().links[0].gain == MAX_GAIN
+    assert s.link_tracks([]).is_none() && s.link_tracks([99]).is_none()
+}
+
+test "a linked group takes its members along once" {
+    let s = fixture()
+    let group = s.add_group("Bus") ?? 0
+    assert s.set_track_group(1, group)
+    let id = s.link_tracks([group, 1, 2]) ?? 0
+    assert s.set_link_gain(id, 0.5) && gains(s, [group, 1u32, 2]) == [0.5, 1.0, 0.5]
+}
+
+test "a link mutes and solos its tracks, and leaves their buttons alone" {
+    let (s, a, b) = link_song()
+    assert s.set_link_mute(a, true) && link_heard(s) == [false, false, true]
+    assert s.set_link_mute(a, false) && s.set_link_solo(b, true) && link_heard(s) == [false, true, false]
+    assert s.project().tracks.view_of().all({ t => !t.mute && !t.solo })
+}
+
+test "the lanes of two links, a volume and the crossfader are heard together" {
+    let (s, a, b) = link_song()
+    let of = link_fader(a)
+    assert s.control_range(of) == .Some(ControlRange { min: 0.0, max: MAX_GAIN, whole: false }) && s.control_value(of) == .Some(1.0) && !s.can_swing(of)
+    assert s.set_lane_points(of, curve([(0.0, 0.0), (8.0, 2.0)])) && s.set_link_gain(b, 0.5)
+    let w = planned(s)
+    assert fade_lane(w, 0) == [(0.0, 0.0), (8.0, 2.0)] && fade_lane(w, 1) == [(0.0, 0.0), (8.0, 1.0)] && fade_lane(w, 2).is_empty()
+    // Two that move: the curve between the points is their product.
+    assert s.set_lane_points(link_fader(b), curve([(0.0, 1.0), (4.0, 0.0), (4.0, 1.0)])) && s.set_side(2, .Some(.A)) && s.set_crossfader(0.5) && s.set_fade_curve(.Slow)
+    let both = [Point { beat: x.0, value: x.1 } for x in fade_lane(planned(s), 1)]
+    for i in 0..80 {
+        let at = i.to_f64() / 10.0
+        let want = at / 4.0 * (if at < 4.0 { 1.0 - at / 4.0 } else { 1.0 }) * 0.5
+        assert std.f64.abs(leaving(both, at) - want) < 0.003
+    }
+    // Held by hand it is heard at once.
+    assert s.hold(of, 0.0) == .Some(0.0) && fade_lane(planned(s), 0).is_empty() && track_gain(planned(s), 0) == 0.0
+    s.let_go(of)
+    assert fade_lane(planned(s), 0).len() == 2
+}
+
+test "deleting a link can keep what one hears" {
+    for keep in [true, false] {
+        let (s, a, b) = link_song()
+        assert s.set_link_gain(a, 0.5) && s.set_track_gain(1, 0.5) && s.set_lane_points(Control { track: 2, target: 0, param: VOLUME }, curve([(0.0, 1.0), (4.0, 0.5)]))
+        assert s.set_link_mute(a, true) && s.delete_link(a, keep) && s.project().links.len() == 1
+        assert s.project().tracks[0].gain == if keep { 0.25 } else { 0.5 }
+        assert s.project().tracks[0].mute == keep && points_of(s, Control { track: 2, target: 0, param: VOLUME })[1].value == if keep { 0.25 } else { 0.5 }
+        // One undo step brings all of it back.
+        assert s.undo() && s.project().links.len() == 2 && s.project().tracks[0].gain == 0.5 && !s.project().tracks[0].mute
+        // The automation of a link goes to its tracks.
+        assert s.set_lane_points(link_fader(b), curve([(0.0, 1.0), (4.0, 0.0)])) && s.delete_link(b, keep) && s.lane(link_fader(b)).is_none()
+        let xs = points_of(s, Control { track: 2, target: 0, param: VOLUME })
+        assert xs[xs.len() - 1].value == if keep { 0.0 } else { 0.5 }
+        assert !s.delete_link(b, keep)
+    }
+}
+
+test "a link goes with its last track, and a copy of a track joins it" {
+    let (s, a, b) = link_song()
+    let copy = s.duplicate_track(1) ?? 0
+    assert s.project().links[0].tracks == [1u32, 2, copy] && s.set_linked(a, copy, false) && s.set_linked(a, 3, true) && s.project().links[0].tracks == [1u32, 2, 3]
+    assert s.set_lane_points(link_fader(b), curve([(0.0, 1.0)])) && s.delete_track(2)
+    assert s.project().links.len() == 1 && s.lane(link_fader(b)).is_none()
+    assert s.undo() && s.project().links.len() == 2 && s.lane(link_fader(b)).is_some()
+}
+
+test "links are undone, saved and opened, and damaged ones are refused" {
+    let plain = fixture().save()
+    assert !plain.contains("\"links\"")
+    let (s, a, _) = link_song()
+    assert s.rename_link(a, "Voices") && !s.rename_link(a, " ") && s.set_link_colour(a, 3) && !s.set_link_colour(a, PALETTE_SIZE)
+    assert s.set_link_gain(a, 0.25) && s.set_lane_points(link_fader(a), curve([(0.0, 0.25), (4.0, 1.0)]))
+    let file = s.save()
+    let other = Session.new()
+    assert (try other.load(std.bytes.of_str(file))) is .Ok(_) && other.project() == s.project() && other.save() == file
+    for (x, y) in [("\"gain\":0.25", "\"gain\":99.0"), ("\"tracks\":[1,2]", "\"tracks\":[1,99]"), ("\"tracks\":[1,2]", "\"tracks\":[]"), ("\"tracks\":[1,2]", "\"tracks\":[1,1]")] {
+        let bad = std.text.replace(file, x, y)
+        assert bad != file && (try other.load(std.bytes.of_str(bad))) is .Err(_)
+    }
+    assert s.undo() && s.lane(link_fader(a)).is_none() && last_step(s) == "Change linked fader “Voices”"
+    assert s.undo() && s.project().links[0].gain == 1.0 && s.undo() && s.undo() && s.project().links[0].name == "Link 1"
+    assert s.undo() && s.undo() && s.project().links.is_empty() && s.redo() && s.project().links.len() == 1
+}
+
+test "a render to freeze a track has no link in it, and the frozen track still follows" {
+    let s = short_song()
+    assert s.add_clip(1, 1, 0.0).is_some() && effect_on(mut s, 1) != 0
+    let plain = part_plan(s, Part.Track { id: 1 })
+    let id = s.link_tracks([1]) ?? 0
+    assert s.set_link_gain(id, 0.5) && s.set_link_mute(id, true) && part_plan(s, Part.Track { id: 1 }) == plain && s.set_link_mute(id, false)
+    let sound = tone(mut s, 12.0)
+    assert s.freeze([(1, sound)]) && track_gain(planned(s), 0) == 0.5
+    assert s.set_link_gain(id, 0.3) && s.outdated() == 0
+}
+
+test "what a frozen track follows through a group, and what goes into a plugin, has the links of the members" {
+    let s = short_song()
+    let group = s.add_group("Drums") ?? 0
+    for id in [1u32, 2] { assert s.add_clip(id, 1, 0.0).is_some() }
+    assert s.set_track_group(2, group)
+    let comp = s.add_effect(1, catalog.COMPRESSOR, 0) ?? 0
+    assert s.set_device_key(comp, group, false)
+    let link = s.link_tracks([1, 2]) ?? 0
+    let sound = tone(mut s, 12.0)
+    assert s.freeze([(1, sound)]) && s.outdated() == 0
+    assert s.set_link_gain(link, 0.5) && s.outdated() == 1
+    let w = part_plan(s, Part.Track { id: 1 })
+    assert [track_gain(w, i) for i in 0..w[8].to_u64() if w[20 + 6 * i] == 2.0] == [0.5]
+
+    let (t, a, _) = plugged()
+    let bus = t.add_group("Bus") ?? 0
+    assert t.set_track_group(2, bus) && t.set_track_group(3, bus)
+    let on_bus = t.add_plugin(bus, ID, "Pro-L 2", "FabFilter", 0) ?? 0
+    let x = t.link_tracks([1, 2]) ?? 0
+    let y = t.link_tracks([bus]) ?? 0
+    assert t.set_link_gain(x, 0.5) && t.set_link_gain(y, 0.1)
+    assert gain_into(t, on_bus, 2) == 0.5 && gain_into(t, on_bus, 3) == 1.0 && gain_into(t, on_bus, bus) == 1.0 && track_gain(input_of(t, a), 0) == 1.0
+    assert t.set_lane_points(link_fader(x), curve([(0.0, 0.0), (4.0, 1.0)]))
+    let into = input_of(t, on_bus)
+    assert [i for i in 0..into[8].to_u64() if !fade_lane(into, i).is_empty()].len() == 1
+}
+
+test "a song without links for other programs has their levels on its tracks" {
+    let (s, a, b) = link_song()
+    assert s.set_link_gain(a, 0.5) && s.set_link_gain(b, 0.5) && s.set_link_solo(b, true)
+    let p = s.project().unlinked()
+    assert p.links.is_empty() && p.tracks[0].gain == 0.5 && p.tracks[1].gain == 0.25 && p.tracks[1].solo && !p.tracks[0].solo
+}
+
+test "the order of the links does not change what other programs get" {
+    for (first, second) in [(3.0f64, 0.25f64), (0.25, 3.0)] {
+        for moves in [false, true] {
+            let (s, a, b) = link_song()
+            assert s.set_track_gain(2, 2.0) && s.set_link_gain(a, first) && s.set_link_gain(b, second)
+            if moves { for (id, level) in [(a, first), (b, second)] { assert s.set_lane_points(link_fader(id), curve([(0.0, level), (4.0, level)])) } }
+            let t = s.project().unlinked().tracks[1].clone()
+            assert if moves { t.lanes[0].points.view_of().all({ x => link_near(x.value, 1.5) }) } else { link_near(t.gain, 1.5) }
+        }
+    }
+}
+
+test "a volume that a macro moves goes on to the end of a long song without its link" {
+    let (s, a, _) = link_song()
+    assert s.add_clip(1, 1, 300.0).is_some()
+    let volume = Control { track: 1, target: 0, param: VOLUME }
+    let of = s.move_by(volume, .None, .None) ?? volume
+    assert s.set_macro(of, 0.5) && s.set_motion(of, Motion { param: 0, shape: 0, beats: 4.0, depth: 0.5 })
+    assert s.set_lane_points(link_fader(a), curve([(0.0, 1.0), (8.0, 0.5)]))
+    let was = [x.clone() for x in track_lanes_until(s.project().tracks[0], 320.0) if x.param == VOLUME][0].points.clone()
+    assert s.delete_link(a, true)
+    let xs = points_of(s, volume)
+    for i in 0..60 {
+        let at = 290.0 + i.to_f64() / 4.0
+        assert std.f64.abs(leaving(xs, at) - leaving(was, at) * 0.5) < 0.01
+    }
+    assert std.f64.abs(leaving(xs, 297.0) - leaving(xs, 299.0)) > 0.1
+}
