@@ -53,3 +53,15 @@ All of it is finished, so a face can use it without Bloodshot. Sizes are those o
 
 `picture(v, "lamp-4", 2, x, y, 24.0, 24.0)` paints an amber lamp. For a case, paint its tile side by side before everything else.
 Pictures lie above rectangles and lines, so draw a curve on glass in a part of the face that has no tile under it.
+
+## The pictures of the Piano
+
+`art/piano.blood` has them all; `part` chooses one. `app/face_piano.blood` repeats the places of the strings, the keys and the lid, so change both together.
+
+```sh
+node art/strip.mjs ~/bloodshot piano piano-grand 5 1376x400 --whole --set part=0
+node art/strip.mjs ~/bloodshot piano piano-keys 1 1376x112 --whole --set part=1
+node art/strip.mjs ~/bloodshot piano piano-white 1 48x214 --whole --set part=2
+node art/strip.mjs ~/bloodshot piano piano-black 1 40x188 --whole --set part=3
+node art/strip.mjs ~/bloodshot piano piano-ebony 1 40x188 --whole --set part=4
+```

@@ -80,6 +80,8 @@ class Recorder extends AudioWorkletProcessor {
     this.listener = null
     // The first frame this has not seen yet.
     this.next = 0
+    // Whether the device has delivered anything yet.
+    this.delivered = false
     this.peaks = new Float32Array(this.channels)
     // The peaks of the song's channels, of which there can be none.
     this.songPeaks = new Float32Array(0)
@@ -132,7 +134,7 @@ class Recorder extends AudioWorkletProcessor {
     if (take.sound && !take.begun) from = Math.max(from, this.firstSound(song, frames))
     if (!take.begun && from < end) {
       take.begun = true
-      this.port.postMessage({ type: 'begin', id: take.id, at: currentFrame + from })
+      this.port.postMessage({ type: 'begin', id: take.id, at: currentFrame + from, opening: !this.delivered })
     }
     const missFrom = this.lost ? Math.max(from, this.lost[0] - currentFrame) : end
     const missTo = this.lost ? Math.min(end, this.lost[1] - currentFrame) : end
@@ -234,6 +236,7 @@ class Recorder extends AudioWorkletProcessor {
   // The output stays silent. It only connects this node to the speakers, so that every browser runs it.
   process([input, song = NOTHING], [[output]]) {
     if (this.closed) return false
+    if (input.length) this.delivered = true
     this.level(input, song, output.length)
     this.listener?.hear(input, song, output.length, currentFrame + output.length)
     if (this.take?.wait) this.recordHeard(input, song, output.length)

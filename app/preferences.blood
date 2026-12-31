@@ -54,6 +54,8 @@ pub struct Prefs {
     pub copies: FolderCopies = FolderCopies {}
     /// Whether there are settings from before a file was brought in.
     pub settings_kept: bool = false
+    /// Whether a sound that is far too loud fades out.
+    pub loud_guard: bool = true
     pub companion: Companion = .Looking
     pub installed_plugins: bool = false
     pub system: System = .Unknown
@@ -123,23 +125,35 @@ pub fn draw_preferences(mut v: ui.View<Msg>, m: Model, page: Page) {
         }
         // A container of its own: text is painted before the controls of its container.
         v.stack("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            match page { .Audio => audio_page(mut v, m.prefs), .Second => draw_second_page(mut v, m.second, TEXT_X, W - TEXT_X - 16.0), .Appearance => appearance_page(mut v, m.prefs), .Files => files_page(mut v, m.prefs), .Plugins => plugins_page(mut v, m.prefs), .Controllers => draw_controllers_page(mut v, m, W, TEXT_X, PAGES_W), .Sync => sync_page(mut v, m.sync), .Keyboard => keys_page(mut v, m, preferences_w(m)) }
+            match page { .Audio => {
+                let h = preferences_h(m)
+                audio_page(mut v, m.prefs, m.driver, h)
+                v.stack("driver", ui.Box { w: .Fill, h: .Fill }) { mut v => draw_sound_driver(mut v, m.driver, m.clock.playing, TEXT_X, W - TEXT_X - 16.0, h - GUARD_H) }
+                loud_guard_button(mut v, m.prefs, TEXT_X, h - 38.0)
+            }, .Second => draw_second_page(mut v, m.second, TEXT_X, W - TEXT_X - 16.0), .Appearance => appearance_page(mut v, m.prefs), .Files => files_page(mut v, m), .Plugins => plugins_page(mut v, m.prefs), .Controllers => draw_controllers_page(mut v, m, W, TEXT_X, PAGES_W), .Sync => sync_page(mut v, m.sync), .Keyboard => keys_page(mut v, m, preferences_w(m)) }
         }
         if page is .Files { desktop_update_row(mut v, m.desktop_updates, TEXT_X, preferences_h(m) - 78.0) }
         placed(mut v, "close", preferences_w(m) - 96.0, preferences_h(m) - 38.0) { mut v => button(mut v, "press", tr(lang, "prefs.close"), .Plain, 80.0, 24.0, false, Msg.Escape) }
     }
 }
 
+priv const GUARD_H: f64 = 48.0
+
 /// The panel grows with the number of devices, so that all of them are in it.
 pub fn preferences_h(m: Model) -> f64 {
     if m.menu is .Preferences { page: .Keyboard } { return keys_page_h(m) }
+    if m.menu is .Preferences { page: .Audio } { 
+        // The guard for the ears lies below what the driver shows.
+        let guard = if m.driver.names.is_empty() && m.driver.words.is_empty() { 0.0 } else { GUARD_H }
+        return std.f64.max(H, audio_page_h(m.driver, 130.0 + ITEM_H * (m.prefs.names.len() + 1).to_f64()) + guard)
+    }
     if m.menu is .Preferences { page: .Second } { return std.f64.max(H, second_page_h(m)) }
     if m.menu is .Preferences { page: .Appearance } {
         let rows = (all_languages().len() + 1) / 2
         let extra = if rows > 1 { (rows - 1).to_f64() * 30.0 } else { 0.0 }
         return H + 98.0 + NAMES_OF_NOTES_H + extra
     }
-    if m.menu is .Preferences { page: .Files } { return H + (if m.desktop_updates.version.is_empty() { 0.0 } else { 34.0 }) + if m.prefs.settings_kept { 94.0 } else { 62.0 } }
+    if m.menu is .Preferences { page: .Files } { return H + (if m.unmix.available { 36.0 } else { 0.0 }) + (if m.desktop_updates.version.is_empty() { 0.0 } else { 34.0 }) + if m.prefs.settings_kept { 94.0 } else { 62.0 } }
     std.f64.max(std.f64.max(std.f64.max(H, 130.0 + ITEM_H * (m.prefs.names.len() + 1).to_f64()), controllers_page_h(m)), sync_h(m.sync))
 }
 
@@ -171,22 +185,23 @@ priv fn note(mut v: ui.View<Msg>, text: str, y: f64) {
     write(mut v, text, TEXT_X, y, W - TEXT_X - 16.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
 }
 
-priv fn audio_page(mut v: ui.View<Msg>, p: Prefs) {
+priv fn audio_page(mut v: ui.View<Msg>, p: Prefs, d: SoundDriver, h: f64) {
     let lang = p.lang
     heading(mut v, tr(lang, "prefs.audio.heading"))
-    placed(mut v, "second", W - 136.0, 8.0) { mut v => button(mut v, "press", "Second output…", .Plain, 120.0, 24.0, false, Msg.Preferences { page: .Second }) }
-    match p.outputs {
+    note(mut v, LOUD_GUARD_NOTE, h - 58.0)
+    let down = driver_list_h(d)
+    if d.chosen == 0 { match p.outputs {
         .Fixed => {
-            note(mut v, tr(lang, "prefs.audio.fixed_1"), 38.0)
-            note(mut v, tr(lang, "prefs.audio.fixed_2"), 56.0)
+            note(mut v, tr(lang, "prefs.audio.fixed_1"), 38.0 + down)
+            note(mut v, tr(lang, "prefs.audio.fixed_2"), 56.0 + down)
         }
         .Hidden => {
-            note(mut v, tr(lang, "prefs.audio.hidden_1"), 38.0)
-            note(mut v, tr(lang, "prefs.audio.hidden_2"), 64.0)
-            note(mut v, tr(lang, "prefs.audio.hidden_3"), 82.0)
-            placed(mut v, "allow", TEXT_X, 108.0) { mut v => button(mut v, "press", tr(lang, "prefs.audio.show_devices"), .On, 150.0, 26.0, false, Msg.AllowOutputs) }
+            note(mut v, tr(lang, "prefs.audio.hidden_1"), 38.0 + down)
+            note(mut v, tr(lang, "prefs.audio.hidden_2"), 64.0 + down)
+            note(mut v, tr(lang, "prefs.audio.hidden_3"), 82.0 + down)
+            placed(mut v, "allow", TEXT_X, 108.0 + down) { mut v => button(mut v, "press", tr(lang, "prefs.audio.show_devices"), .On, 150.0, 26.0, false, Msg.AllowOutputs) }
         }
-        .Listed => placed(mut v, "devices", PAGES_W + 4.0, 36.0) { mut v =>
+        .Listed => placed(mut v, "devices", PAGES_W + 4.0, 36.0 + down) { mut v =>
             let w = W - PAGES_W - 20.0
             choice(mut v, "default", tr(lang, "prefs.audio.default_output"), w, p.chosen == 0, FIELD, Msg.UseOutput { place: 0 })
             for i in 0..p.names.len() { v.col_ix(i, ui.Box { h: px(ITEM_H) }) { mut v =>
@@ -194,7 +209,9 @@ priv fn audio_page(mut v: ui.View<Msg>, p: Prefs) {
                 choice(mut v, "device", p.names[i], w, p.chosen == place, FIELD, Msg.UseOutput { place })
             } }
         }
-    }
+    } }
+    // After all texts of the page, or they are not painted.
+    placed(mut v, "second", W - 136.0, 8.0) { mut v => button(mut v, "press", "Second output…", .Plain, 120.0, 24.0, false, Msg.Preferences { page: .Second }) }
 }
 
 priv const THEME_KEYS: [str; 4] = ["prefs.theme.light", "prefs.theme.dark", "prefs.theme.contrast", "prefs.theme.system"]
@@ -293,7 +310,8 @@ priv fn appearance_page(mut v: ui.View<Msg>, p: Prefs) {
     }
 }
 
-priv fn files_page(mut v: ui.View<Msg>, p: Prefs) {
+priv fn files_page(mut v: ui.View<Msg>, m: Model) {
+    let p = m.prefs
     let lang = p.lang
     heading(mut v, tr(lang, "prefs.files.heading"))
     folder_copies_text(mut v, p.copies)
@@ -323,6 +341,7 @@ priv fn files_page(mut v: ui.View<Msg>, p: Prefs) {
     }
     folder_copies_buttons(mut v, p.copies)
     settings_file_buttons(mut v, TEXT_X, 314.0, p.settings_kept)
+    unmix_preferences(mut v, m, TEXT_X)
 }
 
 // Written before the controls of the page, because text after them is not painted.

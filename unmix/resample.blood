@@ -1,0 +1,110 @@
+/// Changes the rate of a sound between any two whole rates, at any place in it, without a memory of what came before.
+namespace unmix
+
+// Steps of the table for each crossing of zero. Straight lines between them are off by less than -140 dB.
+priv const FINE: f64 = 4096.0
+
+/// How steep the low pass is: `crossings` of zero on each side, and where it begins as a share of half the lower rate.
+/// A `beta` above 0 means a Kaiser window, else it is a Hann window.
+@derive(Copy)
+priv struct Slope { crossings: f64, begins: f64, beta: f64 = 0.0 }
+
+/// As the pipeline of Stem Fission changes songs, and as its encoder does.
+priv const SONG_SLOPE: Slope = Slope { crossings: 64.0, begins: 0.95, beta: 14.77 }
+priv const MEL_SLOPE: Slope = Slope { crossings: 6.0, begins: 0.99 }
+
+pub struct Resampler {
+    from: u64
+    to: u64
+    // Crossings of zero in each frame of the input.
+    pace: f64
+    // Frames of the input that count on each side.
+    reach: u64
+    table: Vec<f32>
+    weights: Vec<f32> = []
+}
+
+// The modified Bessel function of the first kind and order 0.
+priv fn bessel(x: f64) -> f64 {
+    let term = 1.0f64
+    let sum = 1.0f64
+    for k in 1..60u64 {
+        let y = x / (2.0 * k.to_f64())
+        term *= y * y
+        sum += term
+    }
+    sum
+}
+
+pub fn Resampler.new(from: u64, to: u64, slope: Slope) -> Resampler {
+    if from == to { return Resampler { from, to, pace: 0.0, reach: 0, table: [] } }
+    let pace = std.num.min(from, to).to_f64() * slope.begins / from.to_f64()
+    let whole = bessel(slope.beta)
+    let table = Vec.from_fn((slope.crossings * FINE).to_u64() + 2) { i =>
+        let t = std.f64.min(i.to_f64() / FINE, slope.crossings)
+        let part = t / slope.crossings
+        let window = if slope.beta > 0.0 {
+            bessel(slope.beta * std.f64.sqrt(1.0 - part * part)) / whole
+        } else {
+            std.f64.pow(std.f64.cos(0.25 * std.f64.TAU * part), 2.0)
+        }
+        let turn = 0.5 * std.f64.TAU * t
+        let sinc = if t == 0.0 { 1.0f64 } else { std.f64.sin(turn) / turn }
+        (sinc * window * pace).to_f32()
+    }
+    Resampler { from, to, pace, reach: std.f64.ceil(slope.crossings / pace).to_u64(), table: move table }
+}
+
+/// How many frames come out.
+pub fn Resampler.frames(r: Resampler, frames: u64) -> u64 { (frames * r.to + r.from - 1) / r.from }
+
+/// The frames of the input that the output frames `first..=last` need, before the start of the sound too.
+pub fn Resampler.needs(r: Resampler, first: u64, last: u64) -> (i64, i64) {
+    ((first * r.from / r.to).to_i64() - r.reach.to_i64(), (last * r.from / r.to + r.reach + 2).to_i64())
+}
+
+/// Gets ready for output frame `at` and returns the input frame of the first weight.
+pub fn Resampler.aim(mut r: Resampler, at: u64) -> i64 {
+    let place = at * r.from
+    let whole = place / r.to
+    r.weights.clear()
+    if r.from == r.to {
+        r.weights.push(1.0)
+        return whole.to_i64()
+    }
+    let rest = (place % r.to).to_f64() / r.to.to_f64()
+    let end = r.table.len() - 2
+    for i in 0..2 * r.reach + 2 {
+        let t = (i.to_f64() - r.reach.to_f64() - rest).abs() * r.pace * FINE
+        let k = t.to_u64()
+        if k > end {
+            r.weights.push(0.0)
+        } else {
+            let a = r.table[k]
+            r.weights.push(a + (r.table[k + 1] - a) * (t - k.to_f64()).to_f32())
+        }
+    }
+    whole.to_i64() - r.reach.to_i64()
+}
+
+/// The output for the last `aim`. `data` begins at input frame `start`; around it is silence.
+pub fn Resampler.read(r: Resampler, data: [f32], start: i64, first: i64) -> f32 {
+    let skip = std.num.max(start - first, 0i64).to_u64()
+    let end = std.num.min(r.weights.len().to_i64(), start + data.len().to_i64() - first)
+    if end <= skip.to_i64() { return 0.0 }
+    let count = end.to_u64() - skip
+    let from = (first + skip.to_i64() - start).to_u64()
+    let sum = std.simd.f32x4.splat(0.0)
+    let i = 0u64
+    while i + 4 <= count {
+        sum = sum + std.simd.f32x4.load_slice(r.weights, skip + i) * std.simd.f32x4.load_slice(data, from + i)
+        i += 4
+    }
+    let four = std.simd.f32x4.to_array(sum)
+    let all = four[0] + four[1] + four[2] + four[3]
+    while i < count {
+        all += r.weights[skip + i] * data[from + i]
+        i += 1
+    }
+    all
+}

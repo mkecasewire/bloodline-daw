@@ -387,6 +387,9 @@ pub fn Model.export_midi(mut m: Model, scope: MidiScope) {
             if file.repairs.view_of().any({ r => r == .Overlap }) {
                 m.notice = "Some notes were shortened: a MIDI file has 16 channels, and tracks that share one also share its keys."
             }
+            // There is no number of a bar in the file.
+            let one = m.bars().one()
+            if one > 0 && !(scope is .Clips) { m.notice = "${m.notice} A MIDI file counts from the start of the song: bar 1 is bar ${one + 1} there.".trim().clone() }
             m.notice = "${m.notice}$words".trim().clone()
             m.midi_file = move file.bytes
             m.ask(SAVE_MIDI, match scope { .Song => 0.0, .Track { .. } => 1.0, .Clips => 2.0 })

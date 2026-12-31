@@ -578,7 +578,7 @@ priv fn project_material_changed(p: Project, other: Project) -> bool {
     } else { true } && same_chain(p.main_effects, other.main_effects) && p.main_lanes == other.main_lanes
         && same_macro_lanes(p.main_lanes, p.main_macros, other.main_macros, p.main_effects)
     // One signature is in the head of every plan, several only in a whole one.
-    let same_bars = p.beats_per_bar == other.beats_per_bar || (p.beats_per_bar.is_steady() && other.beats_per_bar.is_steady())
+    let same_bars = p.beats_per_bar.list == other.beats_per_bar.list || (p.beats_per_bar.is_steady() && other.beats_per_bar.is_steady())
     let same_clips = p.clips.len() == other.clips.len() && for i in 0..p.clips.len() {
         if !same_clip_sound(p.clips[i], other.clips[i]) { break false }
     } else { true }
@@ -1061,7 +1061,8 @@ priv struct ProjectDelta {
     @std.Json(omit_empty)
     crossfader: std.FieldPatch<Crossfader> = .Unchanged
     @std.Json(omit_empty)
-    sheet: Option<Option<Sheet>> = .None
+    sheet: std.FieldPatch<Sheet> = .Unchanged
+    @std.Json(omit_empty)
     links: Option<Vec<FaderLink>> = .None
     @std.Json(omit_empty)
     next_id: Option<u32> = .None
@@ -1102,7 +1103,7 @@ priv fn diff_projects(a: Project, b: Project) -> ProjectDelta {
         mix_devices: diff_opt(a.mix_devices, b.mix_devices)
         last_mix: diff_patch(a.last_mix, b.last_mix)
         crossfader: diff_patch(a.crossfader, b.crossfader)
-        sheet: diff_opt(a.sheet, b.sheet)
+        sheet: diff_patch(a.sheet, b.sheet)
         links: diff_opt(a.links, b.links)
         next_id: diff_opt(a.next_id, b.next_id)
     }
@@ -1142,7 +1143,7 @@ priv fn apply_delta(mut p: Project, mut d: ProjectDelta) {
     swap_opt(mut p.mix_devices, mut d.mix_devices)
     swap_patch(mut p.last_mix, mut d.last_mix)
     swap_patch(mut p.crossfader, mut d.crossfader)
-    swap_opt(mut p.sheet, mut d.sheet)
+    swap_patch(mut p.sheet, mut d.sheet)
     swap_opt(mut p.links, mut d.links)
     swap_opt(mut p.next_id, mut d.next_id)
 }

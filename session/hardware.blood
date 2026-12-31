@@ -111,7 +111,7 @@ pub fn Session.hardware(s: Session) -> str {
     for id in played { heard_on.append_move(note_sources(s.p, id)) }
     let p = empty_project()
     p.bpm = s.p.bpm.clone()
-    p.beats_per_bar = s.p.beats_per_bar.clone()
+    p.beats_per_bar = s.p.beats_per_bar.from_start()
     p.throws = s.p.throws
     p.key = s.p.key
     p.chords = s.p.chords.clone()

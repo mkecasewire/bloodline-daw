@@ -551,11 +551,13 @@ priv fn support_panel(mut v: ui.View<Msg>, m: Model) {
             whole_line(mut v, "note", second, 11.0, 0, DIM_TEXT)
             v.space()
             v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                let ready = support_ready(m)
+                let warning = if ready { "Moving notes to the grid can shift them off the hits." } else { "" }
+                if ready { line(mut v, "grid", warning, 11.0, 0, DIM_TEXT) }
                 v.space()
                 button(mut v, "cancel", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
-                let ready = support_ready(m)
                 button(mut v, "apply", "Apply", if ready { .On } else { .Off }, 80.0, 26.0, false, Msg.Support { msg: .Apply })
-                v.describe(if ready { 0 } else { ui.DISABLED }, "$first $second")
+                v.describe(if ready { 0 } else { ui.DISABLED }, if ready { "$first $second $warning" } else { "$first $second" })
             }
         }
     }

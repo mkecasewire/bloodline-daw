@@ -105,6 +105,8 @@ export function madeUpDriver(send, { pace = 1, listening = true, onOutput = () =
     if (typeof data !== 'string') return sound(data)
     const [re, word, verb, ...more] = data.split(' ')
     if (word === 'hello') return answer(re, { version: 1, drivers: true, paired: true })
+    // The page asks for the plugins first.
+    if (word === 'list') return answer(re, { plugins: [], failed: [], scanning: false })
     if (word === 'drivers') return answer(re, { drivers: [DRIVER] })
     if (word !== 'driver') return answer(re, { error: 'This stand-in only knows a driver' })
     if (verb === 'open' && more[0] === DRIVER.id) {
