@@ -30,6 +30,9 @@ const ADDITIVE = new Set([1, 3, 4, 13])
 const MAX_ZIP_BYTES = 0xfffffffe
 const NOTE_NAME = 'About these stems.txt'
 const TOO_LARGE = 'These stems are too large for one ZIP (over 4 GB). Choose a shorter range or fewer bits.'
+const SCRATCH_FOLDER = 'bloodline-stems-tmp'
+const SCRATCH_KEEP_MS = 60 * 60 * 1000
+const WORKER_TIMEOUT_MS = 60_000
 
 // A worker does not keep an engine that grew larger than this.
 const LEAN_BYTES = 128 << 20
@@ -48,6 +51,8 @@ const encoder = new TextEncoder()
  * - `effects` false leaves out all effects, and the returns with them. Instruments, levels and automation stay.
  * - `groups` true adds a file for each group, in a folder of its own.
  * - `room`, `budget` and `start` are for making several files at once, see `createPool`. The files do not depend on them.
+ * - `scratch` is an optional temporary store for the first pass so stems are rendered only once; defaults to OPFS.
+ * - `workerTimeoutMs` is how long a silent worker may wait before it is stopped and named.
  *
  * Tracks are heard through their groups, and every return in use has a file too, so tracks and returns add up to the
  * mix. `uneven` names the groups whose effects prevent that, and `bare` those whose plugins are heard only in the
@@ -59,7 +64,7 @@ const encoder = new TextEncoder()
 export async function exportStems(
   {
     module, rate, plan, saved, sample, bits = 24, range = 'song', tracks = 'heard', effects = true, groups = false,
-    room = () => 1, budget = 0, start,
+    room = () => 1, budget = 0, start, scratch, workerTimeoutMs = WORKER_TIMEOUT_MS,
   },
   onProgress = () => {},
   signal,
@@ -112,13 +117,16 @@ export async function exportStems(
   }
 
   const shape = { module, rate, bits, from, base, stop, rings: range === 'song' }
-  const pool = createPool({ song: shape, here: createRenderer({ ...shape, sample, signal }), sample, room, budget, start })
+  const pool = createPool({ song: shape, here: createRenderer({ ...shape, sample, signal }), sample, room, budget, start, timeoutMs: workerTimeoutMs })
   const weigh = weights(saved, rate, stop)
 
   /** One pass over a stem. `work` gets a renderer, the stem and a function for its progress. */
-  async function pass(i, first, work) {
+  async function pass(i, first, work, getExtra) {
     const words = stems[i].plan()
-    const result = await pool.run(weigh(words), (hand) => work(hand, { track: stems[i].track, words: words.slice() }, (part) => report(first + i, part)))
+    const result = await pool.run(weigh(words), (hand) => {
+      const extra = typeof getExtra === 'function' ? getExtra() : (getExtra ?? {})
+      return work(hand, { track: stems[i].track, words: words.slice(), ...extra }, (part) => report(first + i, part))
+    })
     signal?.throwIfAborted()
     for (const id of result.missing) missing.add(id)
     report(first + i, 1)
@@ -131,6 +139,7 @@ export async function exportStems(
   const aborted = new Promise((_, reject) => signal?.addEventListener('abort', () => reject(signal.reason), { once: true }))
   aborted.catch(() => {})
   let output = null
+  let temp = null
   try {
     return await Promise.race([aborted, finish()])
   } catch (error) {
@@ -140,13 +149,104 @@ export async function exportStems(
       throw Error('There is not enough storage space for these stems. Free some disk space and try again.')
     }
     throw error
+  } finally {
+    pool.stop()
+    await temp?.discard()
+  }
+
+  async function writeFromCache(i, cachedFrames, { frames, gain }, progress, put) {
+    const reader = await temp?.openRead(i)
+    if (!reader) return null
+    const header = wavHeader(frames, rate, bits)
+    await put(header, 0)
+    let crc = crcUpdate(0xffffffff, header)
+    let written = header.length
+    const chunkFrames = BLOCK * BLOCKS_PER_SLICE
+    const bytesPerFrame = 2 * (bits / 8)
+    const outBytes = new Uint8Array(chunkFrames * bytesPerFrame)
+    const outView = new DataView(outBytes.buffer)
+    const zeros = new Uint8Array(chunkFrames * bytesPerFrame)
+    try {
+      let at = 0
+      const fromCache = Math.min(frames, cachedFrames)
+      while (at < fromCache) {
+        signal?.throwIfAborted()
+        const count = Math.min(chunkFrames, fromCache - at)
+        const raw = await reader.read(at * 8, count * 8)
+        let piece
+        if (bits === 32) {
+          piece = raw
+        } else {
+          const samples = new Float32Array(raw.buffer, raw.byteOffset, count * 2)
+          const used = encodeInterleavedBlock(outView, samples, bits, gain)
+          piece = outBytes.subarray(0, used)
+        }
+        crc = crcUpdate(crc, piece)
+        await put(piece, written)
+        written += piece.length
+        at += count
+        progress(at / frames)
+        await breathe()
+        signal?.throwIfAborted()
+      }
+      while (at < frames) {
+        signal?.throwIfAborted()
+        const count = Math.min(chunkFrames, frames - at)
+        const piece = zeros.subarray(0, count * bytesPerFrame)
+        crc = crcUpdate(crc, piece)
+        await put(piece, written)
+        written += piece.length
+        at += count
+        progress(at / frames)
+        await breathe()
+        signal?.throwIfAborted()
+      }
+      return crc
+    } finally {
+      await reader.close?.().catch(() => {})
+      await temp?.remove(i).catch(() => {})
+    }
+  }
+
+  async function hasRoomForScratch() {
+    if (!globalThis.navigator?.storage?.estimate) return true
+    try {
+      const { quota = 0, usage = 0 } = await navigator.storage.estimate()
+      if (!(quota > 0)) return true
+      const estScratch = stems.length * stop * 8
+      const estZip = stems.length * (wavHeader(stop, rate, bits).length + stop * 2 * (bits / 8))
+      return quota - usage > (estScratch + estZip) * 1.25 + 16 * 1024 * 1024
+    } catch {
+      return true
+    }
   }
 
   async function finish() {
     // The highest peak, and the end of the last sound of a whole song.
     let peak = 0
+    const cached = new Map()
+    let scratchFull = false
     if (scans) {
-      const found = await Promise.all(stems.map((_, i) => pass(i, 0, (hand, stem, progress) => hand.scan(stem, progress))))
+      if (scratch === null) {
+        temp = null
+      } else if (scratch) {
+        temp = scratch
+      } else if (await hasRoomForScratch()) {
+        temp = await openScratch()
+      }
+      const found = await Promise.all(stems.map((_, i) => {
+        const getExtra = () => (temp && !scratchFull ? { cache: temp.spec(i) } : {})
+        return pass(i, 0, (hand, stem, progress) => hand.scan(stem, progress), getExtra).then(async (one) => {
+          if (one.quota && !scratchFull) {
+            scratchFull = true
+            cached.clear()
+            await temp?.discard()
+          } else if (one.cached && !scratchFull) {
+            cached.set(i, one.cachedFrames)
+          }
+          return one
+        })
+      }))
       for (const one of found) {
         peak = Math.max(peak, one.peak)
         frames = Math.max(frames, one.frames)
@@ -163,7 +263,16 @@ export async function exportStems(
       ...stems.map((stem, i) => ({
         name: String.fromCharCode(...encoder.encode(stem.file)),
         size,
-        write: async (put) => (await pass(i, writes, (hand, one, progress) => hand.write(one, { frames, gain }, progress, put))).crc,
+        async write(put) {
+          if (!scratchFull && cached.has(i)) {
+            const crc = await writeFromCache(i, cached.get(i), { frames, gain }, (part) => report(writes + i, part), put)
+            if (crc !== null) {
+              report(writes + i, 1)
+              return crc
+            }
+          }
+          return (await pass(i, writes, (hand, one, progress) => hand.write(one, { frames, gain }, progress, put))).crc
+        },
       })),
     ]
     const headers = new Set()
@@ -175,18 +284,33 @@ export async function exportStems(
     const totalSize = entries.reduce((sum, { name }) => sum + 46 + name.length, offset + 22)
     if (totalSize > MAX_ZIP_BYTES) throw Error(TOO_LARGE)
 
-    output = await openOutput()
-    if (signal?.aborted) await output.discard()
-    signal?.throwIfAborted()
-    await writeArchive(entries, totalSize, async (data, position) => {
+    const buildZip = async () => {
+      output = await openOutput()
+      if (signal?.aborted) await output.discard()
       signal?.throwIfAborted()
-      // Flag bit 11 of a local header: the name is UTF-8. The writer copies the flags to its directory afterwards.
-      if (headers.has(position)) data[7] |= 0x08
-      await output.write(data, position)
-    })
-    const file = await output.finish()
+      await writeArchive(entries, totalSize, async (data, position) => {
+        signal?.throwIfAborted()
+        // Flag bit 11 of a local header: the name is UTF-8. The writer copies the flags to its directory afterwards.
+        if (headers.has(position)) data[7] |= 0x08
+        await output.write(data, position)
+      })
+      return output.finish()
+    }
+
+    let file
+    try {
+      file = await buildZip()
+    } catch (error) {
+      if (error?.name !== 'QuotaExceededError' || scratchFull || !cached.size) throw error
+      scratchFull = true
+      cached.clear()
+      await output?.discard()
+      await temp?.discard()
+      file = await buildZip()
+    }
     signal?.throwIfAborted()
     pool.stop()
+    await temp?.discard()
     return { file, name: `${fileName(saved.project.name)} stems.zip`, gain, count: stems.length, missing: missing.size, uneven, bare, plugins, frozen }
   }
 }
@@ -283,19 +407,60 @@ export function createRenderer({ module, rate, bits, from, base, stop, rings, sa
       const longest = rings ? base + MAX_TAIL_SECONDS * rate : base
       let peak = 0
       let frames = 0
+      let cachedFrames = 0
+      let quota = false
+      let writer = stem.cache ? await openScratchWriter(stem.cache).catch((error) => {
+        if (error?.name === 'QuotaExceededError') quota = true
+        return null
+      }) : null
+      const inter = writer ? new Float32Array(BLOCK * BLOCKS_PER_SLICE * 2) : null
       await prepare(stem)
-      for (let at = 0; at < stop || (at < longest && engine.x.bl_ringing(engine.handle));) {
-        at += renderSlice(at, at < stop ? stop : longest, (left, right, start) => {
-          for (let i = 0; i < left.length; i++) {
-            const level = Math.max(Math.abs(left[i]), Math.abs(right[i]))
-            peak = Math.max(peak, level)
-            if (level > SILENCE && start + i >= frames) frames = start + i + 1
+      try {
+        for (let at = 0; at < stop || (at < longest && engine.x.bl_ringing(engine.handle));) {
+          let packed = 0
+          at += renderSlice(at, at < stop ? stop : longest, (left, right, start) => {
+            for (let i = 0; i < left.length; i++) {
+              const l = left[i]
+              const r = right[i]
+              const level = Math.max(Math.abs(l), Math.abs(r))
+              peak = Math.max(peak, level)
+              if (level > SILENCE && start + i >= frames) frames = start + i + 1
+              if (writer) {
+                inter[packed++] = l
+                inter[packed++] = r
+              }
+            }
+          })
+          if (writer && packed > 0) {
+            try {
+              const bytes = new Uint8Array(inter.buffer, 0, packed * 4)
+              await writer.write(bytes)
+              cachedFrames += packed / 2
+            } catch (error) {
+              if (error?.name === 'QuotaExceededError') quota = true
+              await writer.discard?.().catch(() => {})
+              writer = null
+              cachedFrames = 0
+            }
           }
-        })
-        report(Math.min(at, base) / base)
-        await pause()
+          report(Math.min(at, base) / base)
+          await pause()
+        }
+        if (writer) {
+          try {
+            await writer.finish()
+          } catch (error) {
+            if (error?.name === 'QuotaExceededError') quota = true
+            await writer.discard?.().catch(() => {})
+            writer = null
+            cachedFrames = 0
+          }
+        }
+      } catch (error) {
+        if (writer) await writer.discard?.().catch(() => {})
+        throw error
       }
-      return { peak, frames, missing }
+      return { peak, frames, missing, cached: Boolean(writer), cachedFrames, quota }
     },
 
     /** Makes a WAV file of so many `frames`, turned down by `gain`, with `put(bytes, at)`. `crc` is its checksum. */
@@ -736,5 +901,175 @@ export async function openOutput() {
       return file
     },
     async discard() {},
+  }
+}
+
+/** Encodes interleaved float32 samples into 16-bit (with dither) or 24-bit PCM bytes in `view`. */
+function encodeInterleavedBlock(view, samples, bits, gain) {
+  let to = 0
+  if (bits === 24) {
+    for (let i = 0; i < samples.length; i++) {
+      const word = Math.round(samples[i] * gain * 0x7fffff)
+      view.setInt16(to, word, true)
+      view.setInt8(to + 2, word >> 16)
+      to += 3
+    }
+  } else {
+    for (let i = 0; i < samples.length; i++) {
+      const word = Math.round(samples[i] * gain * 0x7fff + Math.random() - Math.random())
+      view.setInt16(to, Math.max(-0x8000, Math.min(0x7fff, word)), true)
+      to += 2
+    }
+  }
+  return to
+}
+
+/** Opens a scratch file writer from either an injected `{ open }` object or an OPFS `{ folder, run, name }` descriptor. */
+async function openScratchWriter(spec) {
+  if (typeof spec?.open === 'function') return spec.open()
+  if (!spec?.folder || !spec?.run || !spec?.name) return null
+  if (!globalThis.navigator?.storage?.getDirectory) return null
+  const root = await navigator.storage.getDirectory()
+  // Never recreate the folder after discard() removed it.
+  const base = await root.getDirectoryHandle(spec.folder)
+  const dir = await base.getDirectoryHandle(spec.run)
+  const handle = await dir.getFileHandle(spec.name, { create: true })
+  if (typeof handle.createSyncAccessHandle === 'function') {
+    const access = await handle.createSyncAccessHandle()
+    let offset = 0
+    return {
+      async write(bytes) {
+        access.truncate(offset)
+        const wrote = access.write(bytes, { at: offset })
+        if (wrote !== bytes.byteLength) {
+          const error = new Error('Quota exceeded')
+          error.name = 'QuotaExceededError'
+          throw error
+        }
+        offset += bytes.byteLength
+      },
+      async finish() {
+        access.flush()
+        access.close()
+      },
+      async discard() {
+        try { access.close() } catch {}
+        await dir.removeEntry(spec.name).catch(() => {})
+      },
+    }
+  }
+  const writable = await handle.createWritable()
+  return {
+    write: (bytes) => writable.write(bytes),
+    finish: () => writable.close(),
+    async discard() {
+      await writable.abort().catch(() => {})
+      await dir.removeEntry(spec.name).catch(() => {})
+    },
+  }
+}
+
+async function cleanOldScratch(base) {
+  if (typeof base.entries !== 'function') return
+  const now = Date.now()
+  const locks = globalThis.navigator?.locks
+  for await (const [name, entry] of base.entries()) {
+    if (entry.kind !== 'directory') continue
+    if (locks?.request) {
+      let busy = false
+      await locks.request(`${SCRATCH_FOLDER}-${name}`, { mode: 'exclusive', ifAvailable: true }, async (lock) => {
+        if (!lock) {
+          busy = true
+          return
+        }
+        await base.removeEntry(name, { recursive: true }).catch(() => {})
+      }).catch(() => {})
+      if (!busy) continue
+    } else {
+      const stamp = Number(name.split('-')[0])
+      if (Number.isFinite(stamp) && now - stamp > SCRATCH_KEEP_MS) {
+        await base.removeEntry(name, { recursive: true }).catch(() => {})
+      }
+    }
+  }
+}
+
+/** Opens a per-export OPFS scratch folder for one-pass stem rendering, or returns null when OPFS is unavailable. */
+export async function openScratch() {
+  if (!globalThis.navigator?.storage?.getDirectory) return null
+  try {
+    const root = await navigator.storage.getDirectory()
+    const base = await root.getDirectoryHandle(SCRATCH_FOLDER, { create: true })
+    if (typeof base.getDirectoryHandle !== 'function') return null
+    await cleanOldScratch(base)
+    const run = `${Date.now()}-${crypto.randomUUID()}`
+    const dir = await base.getDirectoryHandle(run, { create: true })
+    let releaseLock = () => {}
+    if (globalThis.navigator?.locks?.request) {
+      const ready = new Promise((resolve) => {
+        navigator.locks.request(`${SCRATCH_FOLDER}-${run}`, { mode: 'exclusive' }, () => new Promise((done) => {
+          releaseLock = done
+          resolve()
+        })).catch(resolve)
+      })
+      await ready
+    }
+    let closing = false
+    let discarded = false
+    let discarding = null
+    const fileNameFor = (i) => `${i}.f32`
+    const retryDelays = [0, 50, 100, 150, 250, 400, 500, 500, 500, 500, 500]
+    return {
+      spec: (i) => (closing ? null : { folder: SCRATCH_FOLDER, run, name: fileNameFor(i) }),
+      async openRead(i) {
+        if (closing) return null
+        try {
+          const handle = await dir.getFileHandle(fileNameFor(i))
+          const file = await handle.getFile()
+          return {
+            size: file.size,
+            async read(offset, length) {
+              return new Uint8Array(await file.slice(offset, offset + length).arrayBuffer())
+            },
+            async close() {},
+          }
+        } catch {
+          return null
+        }
+      },
+      async remove(i) {
+        if (closing) return
+        await dir.removeEntry(fileNameFor(i)).catch(() => {})
+      },
+      async discard() {
+        if (discarded) return
+        if (discarding) return discarding
+        closing = true
+        discarding = (async () => {
+          try {
+            for (const wait of retryDelays) {
+              if (wait) await new Promise((resolve) => setTimeout(resolve, wait))
+              try {
+                await base.removeEntry(run, { recursive: true })
+                discarded = true
+                return
+              } catch (error) {
+                if (error?.name === 'NotFoundError') {
+                  discarded = true
+                  return
+                }
+              }
+            }
+          } finally {
+            discarding = null
+            if (discarded) releaseLock()
+          }
+        })()
+        return discarding
+      },
+    }
+  } catch (error) {
+    console.warn('Temporary stem storage could not be opened', error)
+    return null
   }
 }

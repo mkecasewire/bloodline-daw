@@ -1,0 +1,120 @@
+/// Effects whose data is put together here, byte by byte.
+namespace reaper
+
+priv fn put(mut out: Vec<u8>, x: u32) { for i in 0..4u32 { out.push((x >> (8 * i) & 255).to_u8()) } }
+
+priv fn put_double(mut out: Vec<u8>, x: f64) {
+    let bits = std.f64.to_bits(x)
+    put(mut out, (bits & 0xffffffff).to_u32())
+    put(mut out, (bits >> 32).to_u32())
+}
+
+// What REAPER writes around the settings of a VST with one input and two outputs, in lines as uneven as its own.
+priv fn wrapped(state: [u8]) -> str {
+    let head: Vec<u8> = []
+    put(mut head, 7)
+    put(mut head, 0xFEED5EEE)
+    put(mut head, 1)
+    for _ in 0..2 { put(mut head, 1) }
+    put(mut head, 2)
+    for _ in 0..4 { put(mut head, 1) }
+    put(mut head, state.len.to_u32())
+    put(mut head, 1)
+    put(mut head, 0x100000)
+    let half = state.len / 2
+    "${std.enc.base64_str(head, .Standard)}\n${std.enc.base64_str(state[..half], .Standard)}\n${std.enc.base64_str(state[half..], .Standard)}\nAFByb2cAEAAAAA==\n"
+}
+
+priv fn chain_of(text: str) -> Vec<Effect> fails { Refused } {
+    let all = read(std.bytes.of_str("<REAPER_PROJECT\nTEMPO 60 4 4\n<TRACK\n<FXCHAIN\nSHOW 0\n$text\n>\n>\n>"))?
+    std.mem.replace(mut all.tracks[0], Track {}).effects
+}
+
+priv const CLASS: str = "123{00112233445566778899aabbccddeeff}"
+
+test "a VST3 plug-in with its settings, its switch and the envelope of one of them" {
+    // Bytes that look like a comment in base64.
+    let own: Vec<u8> = Vec.filled(60, 255u8)
+    let state: Vec<u8> = []
+    put(mut state, own.len().to_u32())
+    put(mut state, 1)
+    for b in own { state.push(b) }
+    put(mut state, 2)
+    put(mut state, 0)
+    state.push(9)
+    state.push(9)
+    let block = "<VST \"VST3i: Big Synth (Some Maker) (64 out)\" \"Big.vst3\" 0 \"\" $CLASS \"\"\n${wrapped(state)}>"
+    let env = "<PARMENV 3:77 0 1 0.5 \"Cutoff / Big Synth\"\nPT 0 0.25 0\nPT 2 1.5 0\n>\n<PARMENV 4:bypass 0 1 0.5 \"Bypass / Big Synth\"\nACT 0 -1\nPT 0 1 1\n>"
+    let e = chain_of("BYPASS 1 0 0\n$block\nWET 0.5 0\n$env\nBYPASS 0 0 0\n$block")?
+    assert e.len() == 2 && e[0].name == "Big Synth" && !e[0].on && e[1].on && e[0].wet == 0.5 && e[1].wet == 1.0
+    let .Plugin { plugin: p } = e[0].kind else { assert false; return }
+    assert !p.vst2 && p.instrument && p.vendor == "Some Maker" && p.id == "00112233445566778899AABBCCDDEEFF" && !p.damaged
+    assert p.state == std.enc.base64_str(own, .Standard)
+    assert e[0].moved.len() == 1 && e[0].moved[0].id == .Some(77) && e[0].moved[0].name == "Cutoff"
+    assert [(x.time, x.value) for x in e[0].moved[0].points] == [(0.0, 0.25), (2.0, 1.0)]
+}
+
+test "a VST2 plug-in keeps its buffer, and settings that cannot be read are called damaged" {
+    let state = [1u8, 2, 3, 4, 5]
+    let e = chain_of("<VST \"VST: Echo Box (Maker)\" echo.dll 0 \"My echo\" 1163018360<5653544563686F> \"\"\n${wrapped(state)}>")?
+    let .Plugin { plugin: p } = e[0].kind else { assert false; return }
+    assert e[0].name == "My echo" && p.vst2 && !p.instrument && p.id == "45524078" && p.state == std.enc.base64_str(state, .Standard) && !p.damaged
+    let short: Vec<u8> = []
+    put(mut short, 200)
+    put(mut short, 1)
+    let empty: Vec<u8> = []
+    for x in [8u32, 1, 0xDEADBEEF, 0xDEADF00D] { put(mut empty, x) }
+    for text in ["AAAA", "&&&&", "", wrapped(short), wrapped(empty)] {
+        let damaged = chain_of("<VST \"VST3: Room\" room.vst3 0 \"\" $CLASS \"\"\n$text\n>")?
+        assert damaged[0].kind is .Plugin { plugin } && plugin.damaged && plugin.state.is_empty() && plugin.id.len() == 32
+    }
+}
+
+priv fn put_band(mut out: Vec<u8>, shape: u32, on: bool, hz: f64, gain: f64, octaves: f64) {
+    put(mut out, shape)
+    put(mut out, if on { 1 } else { 0 })
+    put_double(mut out, hz)
+    put_double(mut out, gain)
+    put_double(mut out, octaves)
+    out.push(1)
+}
+
+test "the bands of ReaEQ and the settings of ReaComp" {
+    let eq: Vec<u8> = []
+    put(mut eq, 33)
+    put(mut eq, 3)
+    put_band(mut eq, 0, true, 120.0, 2.0, 1.0)
+    put_band(mut eq, 8, false, 1000.0, 0.5, 0.5)
+    put_band(mut eq, 77, true, 1000.0, 0.5, 0.5)
+    put(mut eq, 1)
+    put(mut eq, 1)
+    put_double(mut eq, 0.25)
+    put(mut eq, 0)
+    let comp: Vec<u8> = []
+    put(mut comp, 0xDEADBEEF)
+    put(mut comp, 0xDEADF00D)
+    for x in [0.1f32, 3.0 / 99.0, 0.02, 0.05, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.25, 0.0, 0.0, 0.0, 0.0] { put(mut comp, std.f32.to_bits(x)) }
+    let e = chain_of("<VST \"VST: ReaEQ (Cockos)\" reaeq.dll 0 \"\" 1919247729<> \"\"\n${wrapped(eq)}>\n<VST \"VST: ReaComp (Cockos)\" reacomp.dll 0 \"\" 1919247213<> \"\"\n${wrapped(comp)}>")?
+    let .Equaliser { bands, gain } = e[0].kind else { assert false; return }
+    assert gain == 0.25 && bands == [
+        Band { on: true, shape: .LowShelf, hz: 120.0, gain: 2.0, octaves: 1.0 }
+        Band { on: false, shape: .Bell, hz: 1000.0, gain: 0.5, octaves: 0.5 }
+        Band { on: true, shape: .Unknown, hz: 1000.0, gain: 0.5, octaves: 0.5 }
+    ]
+    let .Compressor { settings: c } = e[1].kind else { assert false; return }
+    assert (c.threshold - 0.1).abs() < 0.00001 && (c.ratio - 4.0).abs() < 0.0001 && (c.attack - 10.0).abs() < 0.0001 && (c.release - 250.0).abs() < 0.001
+    assert c.ahead == 0.0 && c.knee == 6.0 && c.dry == 0.0 && c.wet == 2.0 && !c.filtered
+    // Without settings that make sense they are no more than a name.
+    for id in ["1919247729", "1919247213"] {
+        assert chain_of("<VST \"VST: Rea (Cockos)\" rea.dll 0 \"\" $id\n${wrapped([1u8, 2, 3])}>")?[0].kind is .Other { .. }
+    }
+}
+
+test "the delay of REAPER's scripts, other scripts, and effects in containers and side by side" {
+    let text = "<JS delay/delay \"\"\n250 -6 0 -3 0 0 - - -\n>\nPARALLEL 1\n<JS utility/volume Trim\n-3 -\n>\n<CONTAINER Container \"\"\nBYPASS 0 0 0\n<JS delay/delay \"\"\n1\n>\n>\n<AU \"AU: Low (Apple)\" x\n>"
+    let all = read(std.bytes.of_str("<REAPER_PROJECT\n<TRACK\nFX 0\n<FXCHAIN\n$text\n>\n>\n>"))?
+    let e: view Vec<Effect> = all.tracks[0].effects
+    assert [x.name.clone() for x in e] == ["delay/delay", "Trim", "Low"] && !e[0].on && !e[2].on
+    assert e[0].kind is .Delay { settings } && settings == Delay { seconds: 0.25, feedback: -6.0, input: 0.0, wet: -3.0, dry: 0.0 }
+    assert e[1].kind is .Other { what } && what == "JS" && all.left_out.len() == 2
+}
