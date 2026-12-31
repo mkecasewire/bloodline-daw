@@ -964,14 +964,17 @@ priv fn Roll.hits_along(r: Roll, d: RollDrag, t: Touch) -> Option<Vec<notes.Note
     let pitch = if r.lock { r.locked(d.pitch) } else { d.pitch }
     let row = [n for n in d.list if n.pitch == pitch && n.start + r.origin >= r.from && n.start + r.origin < r.to]
     let out: Vec<notes.Note> = []
+    let before: Option<f64> = if line > r.from { .Some(std.f64.max(r.from, r.before(line - 0.0001, w))) } else { .None }
     while line < last + 0.0001 {
+        let start = std.f64.max(r.from, line)
         let next = r.after(line + 0.0001, w)
-        // The step is the middle one of three, so that a hit a little early or late counts for its own.
-        let g = StepRule { from: line - w - r.origin, to: line + 2.0 * w - r.origin, w }
-        if !(row.any({ n => g.plays(n) && g.place(n.start).0 == 1 })) {
-            let start = std.f64.max(r.from, line)
+        // A hit counts for the nearest step that the clip has, and halfway between two for the first, as in the Steps view.
+        let from = if before is .Some(b) { (b + start) / 2.0 + 0.000001 } else { r.from }
+        let to = if next <= r.to - notes.MIN_LENGTH { (start + next) / 2.0 + 0.000001 } else { r.to }
+        if !row.any({ n => n.start + r.origin >= from && n.start + r.origin < to }) {
             out.push(notes.Note { start: start - r.origin, length: std.f64.max(notes.MIN_LENGTH, std.f64.min(r.to, next) - start), pitch, velocity: NEW_VELOCITY })
         }
+        before = .Some(start)
         line = next
     }
     .Some(out)
