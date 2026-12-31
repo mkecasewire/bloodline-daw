@@ -42,6 +42,36 @@ function rest(value) {
   return body
 }
 
+// How far a rest reaches above and below the top line.
+const restTop = (value) => value === 2 ? 12 : value <= 2 ? 8 : value === 4 ? 2 : 7
+const restBottom = (value) => value === 2 ? 16 : value <= 2 ? 12 : value === 4 ? 30 : 27
+
+// The rests of a bar, once its notes are drawn. With two voices, those of the upper one go up and those of the lower one down
+// until they are clear of all in `boxes`. A rest that both have is drawn once.
+function drawRests(marks, positions, width, boxes, bottom) {
+  const rests = marks.filter((m) => !m.heads.length)
+  const poly = marks.some((m) => m.voice)
+  const middle = Math.floor((bottom - 32) / 16) * 8
+  let body = ''
+  for (const m of rests) {
+    const both = rests.some((o) => o.voice !== m.voice && o.at === m.at && (m.full ? o.full : o.value === m.value && o.dots === m.dots))
+    if (both && m.voice) continue
+    const x = m.full ? width / 2 : positions.get(m.at), value = m.full ? 1 : m.value
+    const step = m.voice ? 8 : -8
+    let drop = middle + (poly && !both ? step : 0)
+    const box = () => ({ left: x - 8, right: x + 8 + 5 * m.dots, top: drop + restTop(value) - 1, bottom: drop + restBottom(value) + 1 })
+    const hit = (a) => boxes.some((b) => b.left < a.right && b.right > a.left && b.top < a.bottom && b.bottom > a.top)
+    if (poly) while (hit(box())) drop += step
+    body += group(x, drop, rest(value))
+    for (let dot = 0; dot < m.dots; dot++) body += `<circle cx="${x + 9 + dot * 5}" cy="${drop + 12}" r="1.6"/>`
+    // Outside the staff, a long rest has a line of its own to hang from or to lie on.
+    const own = drop + (value === 2 ? 16 : 8)
+    if (value <= 2 && (own < 0 || own > bottom)) body += line(x - 9, own, x + 9, own)
+    boxes.push(box())
+  }
+  return body
+}
+
 function chord(heads) {
   const notes = new Set(heads.map((h) => h.pitch % 12))
   if (notes.size < 3) return ''
@@ -82,11 +112,6 @@ function drawFrets(staff, index, positions, width, boxes, signs, rhythm) {
   for (const m of marks) {
     const x = m.full ? width / 2 : positions.get(m.at)
     const up = poly && !m.voice, dir = up ? -1 : 1
-    if (rhythm && !m.heads.length) {
-      const drop = (bottom - 32) / 2 + (poly ? (up ? -11 : 11) : 0)
-      body += group(x, drop, rest(m.full ? 1 : m.value))
-      boxes.push({ left: x - 8, right: x + 8, top: drop, bottom: drop + 34 })
-    }
     for (const h of m.heads) {
       const fret = h.before ? `(${h.fret})` : String(h.fret), room = 6 * fret.length + 2
       body += `<rect x="${x - room / 2}" y="${h.y * 4 - 4}" width="${room}" height="8" fill="white"/>`
@@ -118,7 +143,7 @@ function drawFrets(staff, index, positions, width, boxes, signs, rhythm) {
     if (!m.beams.length) for (let n = 0; n < Math.log2(m.value / 4); n++) body += line(x, end - dir * n * 5, x + 7, end - dir * (n * 5 + 4), 2)
     before = m
   }
-  return body
+  return rhythm ? body + drawRests(marks, positions, width, boxes, bottom) : body
 }
 
 // Moves a sign up or down from its usual baseline until it lies over nothing, and keeps its place in `boxes`.
@@ -159,9 +184,8 @@ function drawMeasure(staff, index, positions, width, boxes, signs) {
   for (const m of marks) {
     const x = m.full ? width / 2 : positions.get(m.at)
     const heads = [...m.heads].sort((a, b) => a.y - b.y)
-    if (!heads.length) body += group(x, poly ? (m.voice ? 11 : -11) : 0, rest(m.full ? 1 : m.value))
     const top = (heads[0]?.y ?? 4) * 4, bottom = (heads.at(-1)?.y ?? 4) * 4
-    const up = poly ? !m.voice : m.beams.length ? true : top + bottom > 32
+    const up = poly || staff.clef === 'drums' ? !m.voice : m.beams.length ? true : top + bottom > 32
     const dir = up ? -1 : 1
     const name = staff.clef === 'drums' ? '' : chord(heads)
     if (name && lastChord !== m.at) {
@@ -170,49 +194,55 @@ function drawMeasure(staff, index, positions, width, boxes, signs) {
     }
     if (m.three) signs.push({ x: x + 17, y: -18, size: 12, text: '3', attrs: center + ' font-style="italic"' })
     if (m.lyric) signs.push({ x, size: 12, text: m.lyric, attrs: center, lyric: true })
-    if (heads.length) boxes.push({ left: x - 8 - 10 * heads.filter((h) => h.sign).length, right: x + 9 + 5 * m.dots, top: top - 5, bottom: bottom + 5 })
-    else {
-      const drop = poly ? (m.voice ? 11 : -11) : 0
-      boxes.push({ left: x - 8, right: x + 8, top: drop, bottom: drop + 34 })
-    }
+    if (!heads.length) continue
+    boxes.push({ left: x - 8 - 10 * heads.filter((h) => h.sign).length, right: x + 9 + 5 * m.dots, top: top - 5, bottom: bottom + 5 })
+    // The lines between a far note and the staff take space, too.
+    if (top < 0) boxes.push({ left: x - 8, right: x + 8, top, bottom: 0 })
+    if (bottom > 32) boxes.push({ left: x - 8, right: x + 8, top: 32, bottom })
     for (let y = -8; y >= top; y -= 8) body += line(x - 8, y, x + 8, y)
     for (let y = 40; y <= bottom; y += 8) body += line(x - 8, y, x + 8, y)
     let offset = 0, sign = 0
+    const next = marks.find((n) => n.voice === m.voice && n.at > m.at)
+    const end = (next ? positions.get(next.at) : width) - 4
     for (const [i, h] of heads.entries()) {
       const y = h.y * 4
-      offset = i && heads[i - 1].y + 1 === h.y && !offset ? 9 : 0
+      offset = i && heads[i - 1].y + 1 >= h.y && !offset ? 9 : 0
       if (h.sign) body += text(x - 8 - 9 * sign++, y + 5, h.sign, 16, 'text-anchor="end"')
-      const head = h.cross ? line(-4,-4,4,4,1.8) + line(-4,4,4,-4,1.8) : `<ellipse rx="4.5" ry="3" stroke="${ink}" stroke-width="1.6" fill="${m.value <= 2 ? 'white' : ink}" transform="rotate(-19)"/>`
+      const fill = `stroke="${ink}" stroke-width="1.6" fill="${m.value <= 2 ? 'white' : ink}"`
+      const head = h.shape === 'cross' ? line(-4,-4,4,4,1.8) + line(-4,4,4,-4,1.8)
+        : h.shape === 'diamond' ? `<path d="M-4.5 0L0 -4L4.5 0L0 4Z" ${fill}/>`
+        : h.shape === 'triangle' ? `<path d="M-4.5 3.5L0 -4L4.5 3.5Z" ${fill}/>`
+        : `<ellipse rx="4.5" ry="3" ${fill} transform="rotate(-19)"/>`
       body += group(x + offset, y, head)
-      if (h.before || h.after) boxes.push({ left: h.before ? x - 16 : x, right: h.after ? width : x, top: y, bottom: y + 12 })
+      if (h.mark) signs.push({ x, y: -10, size: 13, text: h.mark, attrs: center + ' font-family="sans-serif"' })
+      if (h.before || h.after) boxes.push({ left: h.before ? x - 16 : x, right: h.after ? end : x, top: y, bottom: y + 12 })
       if (h.after) {
-        const next = marks.find((n) => n.voice === m.voice && n.at > m.at)
-        const end = (next ? positions.get(next.at) : width) - 4
         body += path(`M${x + 4} ${y + 5}Q${(end+x)/2} ${y+16} ${end} ${y+5}Q${(end+x)/2} ${y+12} ${x+4} ${y+5}`)
       }
       if (h.before && m.at === 0) body += group(x, y, path('M-16 7Q-9 12 -4 5Q-10 9 -16 7'))
     }
     for (let dot = 0; dot < m.dots; dot++) body += `<circle cx="${x + 9 + dot * 5}" cy="${top % 8 ? top : top - 4}" r="1.6"/>`
-    if (!heads.length || m.value < 2) continue
-    const sx = x - dir * 4.4, end = beams.get(m) ?? ((up ? top : bottom) + dir * 26)
-    body += line(sx, up ? bottom : top, sx, end, 1.3)
-    boxes.push({ left: sx - 2, right: sx + (m.value < 8 || m.beams.length ? 2 : 12), top: Math.min(top, end - 2), bottom: Math.max(bottom, end + 2) })
+    if (m.value < 2) continue
+    const sx = x - dir * 4.4, tip = beams.get(m) ?? ((up ? top : bottom) + dir * 26)
+    body += line(sx, up ? bottom : top, sx, tip, 1.3)
+    boxes.push({ left: sx - 2, right: sx + (m.value < 8 || m.beams.length ? 2 : 12), top: Math.min(top, tip - 2), bottom: Math.max(bottom, tip + 2) })
     if (m.value < 8) continue
     if (!m.beams.length) {
-      for (let n = 0; n < Math.log2(m.value / 4); n++) body += group(sx, end - n * dir * 6, path(`M0 0q11 ${-dir * 7} 6 ${-dir * 16}q1 ${dir * 7} -6 ${dir * 10}Z`))
+      for (let n = 0; n < Math.log2(m.value / 4); n++) body += group(sx, tip - n * dir * 6, path(`M0 0q11 ${-dir * 7} 6 ${-dir * 16}q1 ${dir * 7} -6 ${dir * 10}Z`))
     }
     for (const [n, beam] of m.beams.entries()) {
-      const key = `${m.voice}/${n}`, sy = end - dir * n * 6
+      const key = `${m.voice}/${n}`, sy = tip - dir * n * 6
       const previous = stems.get(key)
       if (beam === 'left' || beam === 'right') body += line(sx, sy, sx + (beam === 'left' ? -8 : 8), sy, 4)
       else if (previous && beam !== 'begin') {
         body += line(previous.x, previous.y, sx, sy, 4)
-        boxes.push({ left: previous.x, right: sx, top: sy - 2, bottom: sy + 2 })
+        // Nothing goes between a beam and the staff.
+        boxes.push({ left: previous.x, right: sx, top: Math.min(sy - 2, up ? 0 : 32), bottom: Math.max(sy + 2, up ? 0 : 32) })
       }
       stems.set(key, { x: sx, y: sy })
     }
   }
-  return body
+  return body + drawRests(marks, positions, width, boxes, depth(staff))
 }
 
 // One staff of a row, and how far it reaches above and below its top line. Lyrics share a baseline under all else.
@@ -303,7 +333,7 @@ export function sheetPages(song, paper = 'A4', part = -1) {
       if (!body || y + tall > height - 38) { finish(); y = 80 }
       for (const { p, first, above, bottom, height, draw } of batch) {
         const base = y + above
-        if (first) body += text(LEFT - 10, base + 20, p.name.slice(0, 11), 11, 'text-anchor="end" font-family="sans-serif"')
+        if (first) body += text(LEFT - 10, base + 20, p.name.slice(0, 16), 11, 'text-anchor="end" font-family="sans-serif"')
         for (let k = 0; k <= bottom; k += 8) body += line(LEFT, base + k, RIGHT, base + k, 0.75)
         body += draw(base) + line(RIGHT, base, RIGHT, base + bottom, 1.5)
         y += height + STAFF_GAP
@@ -369,7 +399,7 @@ export function showSheet(song, keepPaper) {
     #sheet-view :is(button,select) { border: 1px solid var(--button-edge); background: var(--button); color: inherit; font: inherit; padding: 5px 9px; max-width: 200px }
     #sheet-view button:hover { background: var(--button-hover) }
     #sheet-view [data-print], #sheet-view [data-print]:hover { background: var(--on); color: var(--white-ink) }
-    #sheet-view section { flex: 1; overflow: auto; padding: 20px; background: #626468 }
+    #sheet-view section { flex: 1; overflow: auto; padding: 20px; background: var(--base) }
     #sheet-view svg { display: block; width: var(--zoom); margin: 0 auto 16px; box-shadow: 0 2px 6px #17191c55 }
     #sheet-view .playing { fill: #c2e4f3; fill-opacity: .55 }
     #sheet-view footer { padding: 7px 12px; font-size: 12px }

@@ -120,7 +120,7 @@ What comes along:
 - VST3 plugins with their settings and automation, if you have the plugins. ReaEQ, ReaComp and the JS effect
   **delay/delay** become our closest effects.
 
-What stays behind is in the list before you import, and later under **What the import changed…** in the project menu.
+What stays behind is in the list before you import, and later under **Project › What the import changed…** in the project menu.
 The main things are effects and envelopes of single items, stretch markers, automation items, the settings of VST2
 plugins, and REAPER’s other effects such as ReaDelay. Only the chosen take and the lanes that
 play come in. Render those parts to audio in REAPER first if you need their exact sound.
@@ -147,6 +147,7 @@ Recordings come in where they are heard, also from clips inside clips, as Bitwig
   four times as fast or as slow as it was made keeps its own speed.
 - Clips lie right also in songs that change tempo, and where the file gives their places in seconds.
 - Crossfades stay crossfades: the two clips touch in the middle of them. Linked clips stay linked and change together.
+- Clips that are switched off come in muted. Select one and press **Alt+M** to hear it. One that lies over a clip you hear is left out.
 - If a song has more than 10,000 clips or 200,000 notes, the tracks that fit bring theirs. The preview names the tracks that stay empty.
 
 Tracks with notes play our Synth; choose other instruments afterwards. Other effects and plugins are left out, and the preview says how many. **Save as DAWproject** writes the same things;
@@ -167,17 +168,18 @@ session…** in the project menu, or drop the file on the window. Import makes a
 Clips keep their names, places, hidden ends, fades, crossfades and gain. Volume that moves becomes a [level line](arrangement.md) on
 each clip. A line of more than 32 points is spread over several clips that touch. Pan comes along, and as [automation](automation.md)
 if it moves. Mute and solo of tracks come along from Media Composer. Two mono recordings that are the sides of a stereo track
-become one stereo recording, and markers become named parts of the song.
+become one stereo recording, and markers become named parts of the song. Muted clips come in muted: select one and press **Alt+M** to hear it.
 
 Recordings with three to eight channels are mixed to stereo. Click **Use single tracks** in the preview to get a track for each channel
 instead.
 
 An AAF file has no tempo, so the song gets 120 beats a minute, and clips lie where they were in time. The song begins at 0:
-the time of day stays in **What the import changed…** in the project menu.
+the time of day stays in **Project › What the import changed…** in the project menu.
 
 Not read: pictures, plugin effects, sends, clips that play at another speed, and audio in MXF files.
 The curves of fades are not kept, and recordings with more than eight channels are mixed to stereo. Single channels
-of such a recording come only from WAV files and audio in the session. Old OMF files cannot be opened.
+of such a recording come from WAV and AIFF files and audio in the session, not from packed audio. Two mono tracks that are the same
+but for their channel, with names that end in L and R (`Choir.L` and `Choir.R`), become one stereo track. Old OMF files cannot be opened.
 
 ## Import an Ardour session
 
@@ -189,8 +191,10 @@ The preview lists the recordings, which of them are missing, and what stays behi
 
 - Tracks and buses with their names, colours, volume, pan, mute and solo. A bus becomes a group of the tracks that only play through it,
   or a return if sends reach it.
-- Automation of volume and pan that is switched on.
-- Regions with their place, their start inside the file, level, level line and fades. Muted ones come in silent. Where regions lie in
+- Automation of volume and pan that is switched on. Lines that Ardour bends stay bent, with points between where one bend cannot follow.
+  The preview names lines that are still more than 1 dB off.
+- Two mono tracks with the same regions and settings, no plugins, and names that end in L and R or .L and .R become one stereo track.
+- Regions with their place, their start inside the file, level, level line and fades. Muted ones come in muted. Where regions lie in
   layers, you hear the top one, and the lower ones are cut where it covers them. A fade at its ends becomes a crossfade.
 - A region that lets lower ones through (not opaque) goes on a second track beside the first, so you hear both. So does a muted region
   with others over or under it.
@@ -217,7 +221,7 @@ their places, their hidden ends, their stretch and pitch, and their volume envel
 named parts of the song. A stereo track whose two channels were cut in different places becomes two tracks, left and right.
 
 Live effects, the time track, MIDI tracks and the ends of labels that mark a range do not come along. Render the effects in Audacity
-first if you need them. Audio that is missing stays silent, and **What the import changed…** in the project menu says how much.
+first if you need them. Audio that is missing stays silent, and **Project › What the import changed…** in the project menu says how much.
 
 The project file itself can be very large, because only the audio in use is read, piece by piece. That audio must fit in the
 memory of the browser.

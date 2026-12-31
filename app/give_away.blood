@@ -1,0 +1,35 @@
+/// A copy of the song for somebody else, without what cannot be heard. `web/give-away.js` shows the panel.
+namespace app
+
+priv const GIVE_AWAY: u32 = 946
+
+/// Takes out of a song what cannot be heard, and writes how many originals of covered places, takes, seconds, unused recordings, notes to
+/// oneself and recordings that stay whole. Only for a copy: undo ends here. Returns 6, or 0 without doing anything if they do not fit.
+@export("app_leave_unheard")
+pub fn app_leave_unheard(handle: u64, mut out: [f64]) -> u32 {
+    if out.len() < 6 { return 0 }
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let x = s.model.song.leave_unheard()
+    let words = [x.covered.to_f64(), x.takes.to_f64(), x.beyond, x.unused.to_f64(), x.notes.to_f64(), x.whole.to_f64()]
+    for i in 0..6u64 { out[i] = words[i] }
+    s.model.stale = true
+    6
+}
+
+/// After it, the parts of a recording that stay: for each its first frame and the one after its last. Returns the numbers needed; 0 if the
+/// whole recording stays.
+@export("app_given_parts")
+pub fn app_given_parts(handle: u64, id: u32, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let parts = s.model.song.given_parts(id) ?? return 0
+    let need = 2 * parts.len()
+    if out.len() >= need {
+        for i in 0..parts.len() {
+            out[2 * i] = parts[i].0.to_f64()
+            out[2 * i + 1] = parts[i].1.to_f64()
+        }
+    }
+    need.to_u32()
+}

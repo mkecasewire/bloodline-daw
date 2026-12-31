@@ -472,7 +472,7 @@ export function parseProjectXml(bytes) {
   const controls = new Map()
   const counts = {
     plugins: 0, automation: 0, clipGainAuto: 0, warps: 0, video: 0,
-    external: 0, badPath: 0, disabled: 0, scenes: 0, vca: 0, other: 0,
+    external: 0, badPath: 0, scenes: 0, vca: 0, other: 0,
   }
   let clipCount = 0
   let noteCount = 0
@@ -640,7 +640,7 @@ export function parseProjectXml(bytes) {
 
   function readClip(clipEl, trackIdx, unit) {
     check(clipCount < MAX_CLIPS, 'This DAWproject file has too many clips.')
-    if (attr(clipEl, 'enable') === 'false') { counts.disabled++; return }
+    const mute = attr(clipEl, 'enable') === 'false'
     const tRaw = num(attr(clipEl, 'time'), 0)
     const start = Math.max(0, unit === 'seconds' ? sToBeats(tRaw) : tRaw)
     const durOpt = num(attr(clipEl, 'duration'), null)
@@ -721,6 +721,7 @@ export function parseProjectXml(bytes) {
         offset: offsetS,
         dur,
         gain,
+        mute,
         fadeIn,
         fadeOut,
         sampleRate: audio.sampleRate,
@@ -736,6 +737,7 @@ export function parseProjectXml(bytes) {
         start,
         offset: offsetB,
         dur: Math.max(0.001, durBeats > 0 ? durBeats : 4),
+        mute,
         notes,
         ...(link && { link }),
       })
@@ -820,7 +822,6 @@ export function parseProjectXml(bytes) {
   if (counts.video > 0) leftOut.push(`${counts.video} video clip(s) skipped.`)
   if (counts.external > 0) leftOut.push(`${counts.external} external audio reference(s) skipped.`)
   if (counts.badPath > 0) leftOut.push(`${counts.badPath} audio clip(s) had unsafe file paths and were skipped.`)
-  if (counts.disabled > 0) leftOut.push(`${counts.disabled} disabled clip(s) skipped.`)
   if (counts.scenes > 0) leftOut.push(`${counts.scenes} launcher scene(s) skipped.`)
   if (counts.vca > 0) leftOut.push(`${counts.vca} VCA channel(s) skipped.`)
   if (counts.other > 0) leftOut.push(`${counts.other} unsupported element(s) skipped.`)
@@ -1113,7 +1114,7 @@ export function serializeDawprojectXml(project) {
       const fileDur = c.fileDur > 0 ? c.fileDur : playStop
       const gain = clamp(c.gain ?? 1, 0, MAX_GAIN)
       const { end, id, refers } = sharing(c)
-      lines.push(`        <Clip name="${esc(c.name)}" time="${c.start}" duration="${durBeats}" contentTimeUnit="seconds" playStart="${offset}" playStop="${playStop}" fadeTimeUnit="seconds" fadeInTime="${c.fadeIn ?? 0}" fadeOutTime="${c.fadeOut ?? 0}" enable="true"${end}`)
+      lines.push(`        <Clip name="${esc(c.name)}" time="${c.start}" duration="${durBeats}" contentTimeUnit="seconds" playStart="${offset}" playStop="${playStop}" fadeTimeUnit="seconds" fadeInTime="${c.fadeIn ?? 0}" fadeOutTime="${c.fadeOut ?? 0}" enable="${!c.mute}"${end}`)
       if (refers) continue
       if (Math.abs(gain - 1) > 0.000001) {
         lines.push(`          <Lanes${id} timeUnit="seconds">`)
@@ -1135,7 +1136,7 @@ export function serializeDawprojectXml(project) {
     for (const nc of t.noteClips ?? []) {
       const offset = nc.offset ?? 0
       const { end, id, refers } = sharing(nc)
-      lines.push(`        <Clip name="${esc(nc.name)}" time="${nc.start}" duration="${nc.dur}" contentTimeUnit="beats" playStart="${offset}" playStop="${offset + nc.dur}" enable="true"${end}`)
+      lines.push(`        <Clip name="${esc(nc.name)}" time="${nc.start}" duration="${nc.dur}" contentTimeUnit="beats" playStart="${offset}" playStop="${offset + nc.dur}" enable="${!nc.mute}"${end}`)
       if (refers) continue
       lines.push(`          <Notes${id} timeUnit="beats">`)
       for (const n of nc.notes ?? []) {

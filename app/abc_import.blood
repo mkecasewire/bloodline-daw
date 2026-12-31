@@ -189,7 +189,7 @@ priv fn abc_losses(m: Model, a: AbcImport, t: abc.Tune) -> Vec<str> {
 priv fn place_lines(mut m: Model, lines: [session.LyricLine], replace: bool, at: f64, mut left_out: Vec<str>) {
     if lines.is_empty() { return }
     if !replace && !m.song.lyrics().is_empty() { left_out.push("the words, because the song has lyrics"); return }
-    if m.song.set_lyrics([session.LyricLine { text: l.text.clone(), beat: if l.beat is .Some(b) { .Some(b + at) } else { .None } } for l in lines]) { m.lyrics.lane = true } else { left_out.push("words without room") }
+    if m.song.set_lyrics([session.LyricLine { beat: if l.beat is .Some(b) { .Some(b + at) } else { .None }, ..l.clone() } for l in lines]) { m.lyrics.lane = true } else { left_out.push("words without room") }
 }
 
 // The accompaniment
@@ -340,7 +340,7 @@ priv fn draw_abc_paste(mut v: ui.View<Msg>, m: Model, a: AbcImport) {
     panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
         v.col("abc", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(14.0), gap: 9.0 }) { mut v =>
             line(mut v, "title", "Paste a tune in ABC notation", 13.0, ui.FACE_SEMIBOLD, TEXT)
-            let style = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
+            let style = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(LINK)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
             v.text_field("text", "Paste the whole text here", a.field, ui.FieldSpec { w: .Fill, h: px(24.0), style, font: .Some(ui.Font.sized(12.0, 0)) }, |move change| ask_abc(.Type { change }))
             v.on_key(.Escape, ui.Mods {}, Msg.Escape)
             line(mut v, "help", "Nothing changes in the song before you see what is in it.", 11.0, 0, DIM_TEXT)
