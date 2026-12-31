@@ -1,0 +1,223 @@
+/// "Notes from…": a track that plays the notes of another one, and "Add a layer", which makes such a track with one click.
+namespace app;
+
+priv const LAYER_W: f64 = 460.0
+priv const LAYER_LIST_W: f64 = 200.0
+priv const LAYER_HEAD: f64 = 62.0
+priv const LAYER_FOOT: f64 = 44.0
+priv const LAYER_ROW_H: f64 = 30.0
+priv const LAYER_ROWS: u64 = 10
+
+/// One of the limits of a layer.
+@derive(Copy, Eq)
+pub enum LayerLimit { Low, High, Soft, Loud, Transpose }
+
+/// What the panel and the instrument ask for.
+@derive(Copy, Eq)
+pub enum LayersMsg {
+    Open { track: u32 }
+    /// Shows the tracks to choose from beginning with this one.
+    Show { first: u64 }
+    /// Takes the notes from this track, or with 0 from none.
+    From { of: u32 }
+    Turn { what: LayerLimit, by: i32 }
+    /// All keys at any strength, as they are.
+    AllNotes
+    /// Adds a track that plays the notes of this one, and opens the choice of its instrument.
+    Add { track: u32 }
+}
+
+/// Which track the panel is for.
+@derive(Copy)
+pub struct LayerPanel {
+    priv track: u32 = 0
+    priv first: u64 = 0
+}
+
+/// Handles a message about layers. The panel stays open.
+pub fn on_layers(mut m: Model, msg: LayersMsg) {
+    match msg {
+        .Open { track } => {
+            m.finish_edit()
+            m.menu = .None
+            if m.taking() { m.notice = stop_first("choose where the notes come from"); return }
+            if m.song.track(track) is .Some(t) && t.kind == session.TRACK {
+                m.layers = LayerPanel { track }
+                m.menu = .Layers
+            }
+        }
+        .Add { track } => add_layer(mut m, track)
+        .Show { first } => m.layers.first = first
+        .From { of } => m.take_notes_from(of)
+        .Turn { what, by } => m.turn_limit(what, by)
+        .AllNotes => if m.layer() is .Some(l) { let _ = m.song.set_layer(m.layers.track, .Some(session.Layer { of: l.of })) }
+    }
+}
+
+priv fn Model.layer(m: Model) -> Option<session.Layer> { if m.song.track(m.layers.track) is .Some(t) { t.layer } else { .None } }
+
+priv fn Model.take_notes_from(mut m: Model, of: u32) {
+    let id = m.layers.track
+    if of == 0 { let _ = m.song.set_layer(id, .None); return }
+    if !m.song.layer_choices(id).contains(of) {
+        let (one, other) = (track_name(m, id), track_name(m, of))
+        m.notice = "“$other” already plays the notes of “$one”. They would go round in a circle."
+        return
+    }
+    let old = m.layer() ?? session.Layer { of }
+    let _ = m.song.set_layer(id, .Some(session.Layer { of, ..old }))
+}
+
+priv fn limited(now: u32, by: i32, from: u32, to: u32) -> u32 { std.num.clamp(now.to_i32() + std.num.clamp(by, -127, 127), from.to_i32(), to.to_i32()).to_u32() }
+
+priv fn Model.turn_limit(mut m: Model, what: LayerLimit, by: i32) {
+    let .Some(l) = m.layer() else { return }
+    match what {
+        .Low => l.low = limited(l.low, by, 0, l.high)
+        .High => l.high = limited(l.high, by, l.low, 127)
+        .Soft => l.soft = limited(l.soft, by, 1, l.loud)
+        .Loud => l.loud = limited(l.loud, by, l.soft, 127)
+        .Transpose => l.transpose = std.num.clamp(l.transpose + std.num.clamp(by, -127, 127), -session.MAX_LAYER_SHIFT, session.MAX_LAYER_SHIFT)
+    }
+    let _ = m.song.set_layer(m.layers.track, .Some(l))
+}
+
+priv fn add_layer(mut m: Model, track: u32) {
+    m.finish_edit()
+    m.menu = .None
+    if m.taking() { m.notice = stop_first("add a layer"); return }
+    let .Some(t) = m.song.track(track) else { return }
+    if t.kind != session.TRACK { m.notice = "Only an instrument track can have a layer."; return }
+    let count = [x.id for x in m.song.project().tracks if x.instrument.is_some()].len()
+    let .Some(id) = m.song.add_layer(track, "Instrument ${count + 1}") else { m.notice = "The project is full."; return }
+    // An undone track may have had the same id.
+    m.heights.remove(id)
+    choose_track(mut m, id)
+    open_instrument(mut m, id)
+}
+
+/// Says which tracks just lost their notes with their source. `before` are the tracks that had one.
+pub fn Model.say_lost_notes(mut m: Model, before: Vec<u32>) {
+    let names = [t.name.clone() for t in m.song.project().tracks if t.layer.is_none() && before.contains(t.id)]
+    if names.is_empty() { return }
+    let shown = [names[i].clone() for i in 0..std.num.min(names.len(), 4)]
+    let more = if names.len() > 4 { " and ${names.len() - 4} more" } else { "" }
+    let text = "The notes for ${std.text.join(shown, ", ")}$more went with it. Undo brings them back."
+    m.notice = if m.notice.is_empty() { text } else { "${m.notice} $text" }
+}
+
+/// The tracks that take notes from another one.
+pub fn Model.layered(m: Model) -> Vec<u32> { [t.id for t in m.song.project().tracks if t.layer.is_some()] }
+
+priv fn is_own_cell(source: f64) -> bool { source > 0.0 && source < session.LAYER_CELL.to_f64() }
+
+/// The layers of a track that do what it does in the launcher: all but those that play a cell of their own, or will.
+pub fn Model.following_layers(m: Model, track: u32) -> Vec<u32> {
+    let out: Vec<u32> = [track]
+    let next: u64 = 0
+    while next < out.len() {
+        for id in m.song.layers_of(out[next]) {
+            let p = m.playing(id)
+            if !out.contains(id) && !is_own_cell(p.now) && !is_own_cell(p.next) { out.push(id) }
+        }
+        next += 1
+    }
+    out.drop_front(1)
+    out
+}
+
+/// The button beside the views of an instrument.
+pub fn draw_add_layer(mut v: ui.View<Msg>, m: Model, d: Dock) {
+    if !d.instrument || m.song.device(d.device).is_none() { return }
+    button(mut v, "layer", "Add a layer", .Plain, 82.0, 21.0, false, Msg.Layers { msg: .Add { track: d.track } })
+    v.describe(0, "A second instrument that plays the same notes")
+}
+
+/// Draws the panel.
+pub fn draw_layers(mut v: ui.View<Msg>, m: Model) {
+    let .Some(t) = m.song.track(m.layers.track) else { return }
+    let id = t.id
+    let w = LAYER_W
+    let small = ui.Font.sized(11.0, 0)
+    let others = [x.id for x in m.song.project().tracks if x.kind == session.TRACK && x.id != id]
+    let first = if m.layers.first < others.len() { m.layers.first } else { 0 }
+    let end = std.num.min(others.len(), first + LAYER_ROWS)
+    // The limits need as much room as ten rows.
+    let rows = 1 + end - first + (if first > 0 { 1 } else { 0 }) + (if end < others.len() { 1 } else { 0 })
+    let h = LAYER_HEAD + std.num.max(rows, LAYER_ROWS).to_f64() * ITEM_H + LAYER_FOOT
+    panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
+        v.col("head", ui.Box { w: .Fill, h: px(LAYER_HEAD), gap: 4.0, pad: ui.Insets { left: 16.0, top: 12.0, right: 16.0, bottom: 0.0 } }) { mut v =>
+            whole_line(mut v, "title", "Notes from…", 14.0, ui.FACE_SEMIBOLD, TEXT)
+            let text = if t.layer is .Some(l) { "“${t.name}” plays the notes of “${track_name(m, l.of)}” besides its own." }
+                else if others.is_empty() { "Add another track first. “${t.name}” can then play its notes." }
+                else { "“${t.name}” plays only its own notes. Choose a track to play its notes too." }
+            whole_line(mut v, "text", text, 11.0, 0, TEXT)
+        }
+        v.row("parts", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.col("sources", ui.Box { w: px(LAYER_LIST_W), h: .Fill }) { mut v =>
+                item(mut v, "none", "Only its own notes", LAYER_LIST_W, t.layer.is_none(), Msg.Layers { msg: .From { of: 0 } })
+                if first > 0 { item(mut v, "earlier", "Earlier tracks", LAYER_LIST_W, false, Msg.Layers { msg: .Show { first: std.u64.saturating_sub(first, LAYER_ROWS) } }) }
+                for i in first..end { v.col_ix(i, ui.Box {}) { mut v =>
+                    let on = t.layer is .Some(l) && l.of == others[i]
+                    item(mut v, "source", track_name(m, others[i]), LAYER_LIST_W, on, Msg.Layers { msg: .From { of: others[i] } })
+                } }
+                if end < others.len() { item(mut v, "more", "More tracks", LAYER_LIST_W, false, Msg.Layers { msg: .Show { first: end } }) }
+            }
+            v.col("limits", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 16.0, top: 0.0, right: 16.0, bottom: 0.0 } }) { mut v =>
+                let .Some(l) = t.layer else { return }
+                draw_limit(mut v, "low", "Lowest key", pitch_text(l.low.to_i32()), .Low, 12)
+                draw_limit(mut v, "high", "Highest key", pitch_text(l.high.to_i32()), .High, 12)
+                draw_limit(mut v, "soft", "Softest", "${l.soft}", .Soft, 10)
+                draw_limit(mut v, "loud", "Loudest", "${l.loud}", .Loud, 10)
+                draw_limit(mut v, "shift", "Transpose", if l.transpose > 0 { "+${l.transpose}" } else if l.transpose < 0 { "\u{2212}${-l.transpose}" } else { "0" }, .Transpose, 12)
+                v.stack("about", ui.Box { w: .Fill, h: px(52.0) }) { mut v =>
+                    write(mut v, "Two tracks with keys side by side split", 0.0, 8.0, 230.0, 14.0, DIM_TEXT, small)
+                    write(mut v, "the keyboard. Loudness goes from 1 to 127.", 0.0, 24.0, 230.0, 14.0, DIM_TEXT, small)
+                }
+                if l != (session.Layer { of: l.of }) { button(mut v, "all", "All notes as they are", .Plain, 150.0, 23.0, false, Msg.Layers { msg: .AllNotes }) }
+            }
+        }
+        v.row("foot", ui.Box { w: .Fill, h: px(LAYER_FOOT), align: .Center, gap: 8.0, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+            v.space()
+            button(mut v, "close", "Close", .Plain, 70.0, 26.0, false, Msg.Escape)
+        }
+    }
+}
+
+// A name, the value and four steps.
+priv fn draw_limit(mut v: ui.View<Msg>, key: str, name: str, value: str, what: LayerLimit, big: i32) {
+    v.row(key, ui.Box { w: .Fill, h: px(LAYER_ROW_H), align: .Center, gap: 3.0 }) { mut v =>
+        v.stack("name", ui.Box { w: px(68.0), h: .Fill }) { mut v => write(mut v, name, 0.0, 8.0, 68.0, 14.0, TEXT, ui.Font.sized(11.0, 0)) }
+        for (at, by) in [("a", -big), ("b", -1), ("", 0), ("c", 1), ("d", big)] {
+            if by == 0 {
+                v.stack("value", ui.Box { w: px(36.0), h: .Fill }) { mut v => write(mut v, value, 0.0, 8.0, 36.0, 14.0, TEXT, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center)) }
+                continue
+            }
+            let text = if by < 0 { "\u{2212}${-by}" } else { "+$by" }
+            value_button(mut v, at, "$name $text", text, .Plain, 28.0, 22.0, ui.Font.aligned(11.0, 0, .Center), Msg.Layers { msg: .Turn { what, by } })
+            v.describe(0, value)
+        }
+    }
+}
+
+/// The tracks that sound with keys played by hand on `app_live_track`, if `out` has room: for each its id, lowest and highest key,
+/// softest and loudest strength from 1 to 127, and semitones to add. Returns the numbers it needs.
+@export("app_layers")
+pub fn app_layers(handle: u64, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let words = s.model.layer_words()
+    if out.len() >= words.len() { for i in 0..words.len() { out[i] = words[i] } }
+    words.len().to_u32()
+}
+
+// Plugins sound live on one track only, and a frozen track has no instrument to play.
+fn Model.layer_words(m: Model) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for l in m.song.live_layers(m.live_track()) {
+        if m.song.track(l.track) is .Some(t) && t.frozen.is_none() && t.instrument is .Some(x) && x.kind != session.PLUGIN {
+            for n in [l.track.to_f64(), l.low.to_f64(), l.high.to_f64(), l.soft.to_f64(), l.loud.to_f64(), l.transpose.to_f64()] { out.push(n) }
+        }
+    }
+    out
+}

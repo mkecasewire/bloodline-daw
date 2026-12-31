@@ -1,0 +1,375 @@
+/// Flutes, reeds and brass made by calculation: a tube with a wave running round it, and a mouth that keeps it going.
+///
+/// The tube is a delay line whose length makes a round trip as long as one cycle of the note. What sits at its end
+/// bends the pitch by a few cents, by an amount that depends on every setting. So each voice also listens to itself: it
+/// compares its phase with that of the wanted note and trims the tube until the two run side by side.
+namespace synth
+
+priv const WINDS_VOICES: u64 = 8
+priv const FLUTE: u32 = 0
+priv const REED: u32 = 1
+/// The lowest pitch that the tubes are long enough for. Keys below sound in the next octave that fits.
+priv const WINDS_LOWEST: f64 = 16.0
+/// The highest one, as a part of the rate of the voices.
+priv const WINDS_HIGHEST: f64 = 0.12
+/// What a wave keeps of itself in one round.
+priv const TUBE_GAIN: f64 = 0.98
+/// How far a voice may trim its tube.
+priv const TRIM: f64 = 0.02
+/// Vibrato takes this long to reach its full depth.
+priv const VIBRATO_RISE_S: f64 = 0.4
+
+/// A length of tube, as a straight line through one tick.
+@derive(Copy)
+priv struct Reach {
+    now: f64 = 1.0
+    step: f64 = 0.0
+}
+
+priv fn Reach.aim(mut r: Reach, to: f64, steps: f64, jump: bool) {
+    let target = std.num.max(1.0, to)
+    if jump { r.now = target }
+    r.step = (target - r.now) / steps
+}
+
+@inline
+priv fn Reach.next(mut r: Reach) -> f64 {
+    r.now += r.step
+    r.now
+}
+
+/// The state of one voice besides its `Note` and its tube.
+@derive(Copy)
+struct WindVoice {
+    model: u32 = 0
+    motion: Motion = Motion {}
+    sway: f64 = 0.0
+    hz: f64 = 440.0
+    /// The two ways through the tube, and the way of the air from the lips of a flute player to the edge.
+    ways: [Reach; 3] = [Reach {}; 3]
+    /// Where the next value goes in both halves of the tube.
+    at: u64 = 0
+    breath: f64 = 0.0
+    tension: f64 = 0.0
+    bore: f64 = 0.0
+    noise: f64 = 0.0
+    /// How much the end of the tube takes from the overtones, and what is left there of the last wave.
+    damp: f64 = 1.0
+    ends: [f64; 2] = [0.0; 2]
+    /// Keeps a constant pressure from building up in the tube.
+    keep: f64 = 0.0
+    still: [f64; 2] = [0.0; 2]
+    /// The lips as a resonance: gain, two poles, and the last two values in and out.
+    lips: [f64; 3] = [0.0; 3]
+    moved: [f64; 4] = [0.0; 4]
+    /// The low part that a bell keeps to itself.
+    bell: f64 = 0.0
+    random: u64 = 0
+    hiss: f64 = 0.0
+    down: audio.HalfbandPoly = audio.HalfbandPoly.new()
+    tone: audio.CytomicSvf = audio.CytomicSvf {}
+    rest: f64 = 0.0
+    rest_pull: f64 = 0.0
+    gain: Line = Line {}
+    sides: [f32; 2] = [1.0; 2]
+    /// The wanted note, and what the voice hears of itself at that pitch.
+    phase: f64 = 0.0
+    heard: [f64; 2] = [0.0; 2]
+    lag: f64 = 0.0
+    trim: f64 = 0.0
+    /// Cycles since the note started or last slid, for only a steady wave tells how far the tube is off.
+    steady: f64 = 0.0
+}
+
+struct Winds {
+    voices: Vec<WindVoice>
+    /// Two lines for each voice: what comes back from either end of a reed's tube, or the tube and the air stream of a flute.
+    near: Vec<f32>
+    far: Vec<f32>
+    length: u64
+    /// The engine's rate, and how many steps the voices take in a frame.
+    rate: f64
+    over: u64
+    amp: Rates
+    /// How quickly the hiss and the bell follow, and the level of the hiss.
+    hiss_pull: f64
+    hiss_gain: f64
+    bell_pull: f64
+}
+
+fn Winds.new(rate: f64, v: Values) -> Winds {
+    let over: u64 = if rate < 64_000.0 { 2 } else { 1 }
+    let fast = rate * over.to_f64()
+    let length = 64u64
+    while length.to_f64() < 1.03 * fast / WINDS_LOWEST + 8.0 { length *= 2 }
+    let hiss_pull = pull(5000.0, fast)
+    let w = Winds {
+        voices: Vec.filled(WINDS_VOICES * 2, WindVoice {})
+        near: Vec.filled(WINDS_VOICES * 2 * length, 0.0)
+        far: Vec.filled(WINDS_VOICES * 2 * length, 0.0)
+        length
+        rate
+        over
+        amp: Rates { attack: 1.0, decay: 0.0, release: 0.0 }
+        hiss_pull
+        hiss_gain: 0.42 * std.f64.sqrt((2.0 - hiss_pull) / hiss_pull)
+        bell_pull: pull(1000.0, fast)
+    }
+    w.set_times(v)
+    w
+}
+
+/// How far a one-pole filter moves in a step.
+priv fn pull(hz: f64, rate: f64) -> f64 { 1.0 - std.f64.exp(-std.f64.TAU * hz / rate) }
+
+fn Winds.set_times(mut w: Winds, v: Values) { w.amp = Rates.new(v.target(catalog.WINDS_ATTACK), 1.0, v.target(catalog.WINDS_RELEASE), w.rate) }
+
+/// Starts with a wave already in the tube, so that every note sounds at once.
+fn Winds.start(mut w: Winds, slot: u64, n: Note, v: Values) {
+    let t = WindVoice {
+        model: v.target(catalog.WINDS_MODEL).to_u32()
+        // A key hisses the same each time, so a repeated song does too.
+        random: audio.hash_event_seed(NOISE_SEED, 0, n.pitch)
+    }
+    w.aim(mut t, n, v, 0, true)
+    let base = slot * w.length
+    std.slice.fill(mut w.near[base..base + w.length], 0.0f32)
+    std.slice.fill(mut w.far[base..base + w.length], 0.0f32)
+    let cycle = w.rate * w.over.to_f64() / t.hz
+    let count = cycle.to_u64() + 8
+    // No more than the weakest breath keeps up: a stronger wave would break up into overtones first.
+    let (size, back) = if t.model == FLUTE { (1.6f64, -1.28f64) } else if t.model == REED { (0.25f64, 0.25f64) } else { (0.25f64, -0.2f64) }
+    for i in 0..count {
+        let x = audio.fast_sin01(((i.to_f64() - count.to_f64()) / cycle + 9.0).to_f32()).to_f64()
+        w.near[base + i] = (size * x).to_f32()
+        w.far[base + i] = (back * x).to_f32()
+    }
+    t.at = count
+    let side = if slot % 2 == 0 { 1.0 } else { -1.0 }
+    let out = side * (0.25 + 0.25 * (slot / 2 % 4).to_f64())
+    if v.target(catalog.WINDS_VOICES) > 1.0 { t.sides = sides(out * v.target(catalog.WINDS_WIDTH)) }
+    w.voices[slot] = t
+}
+
+fn Winds.tick(mut w: Winds, mut notes: Notes, mut v: Values) {
+    for i in 0..w.voices.len() {
+        if !notes.slots[i].used { continue }
+        v.enter(WINDS, notes.slots[i].pitch, notes.ages[i])
+        let t = w.voices[i]
+        w.aim(mut t, notes.slots[i], v, notes.ages[i], false)
+        // How loud the voice counts when the quietest has to go.
+        notes.slots[i].gain = v.now(catalog.WINDS_LEVEL) * loud(t.breath)
+        w.voices[i] = t
+        v.leave()
+    }
+}
+
+/// How loud a breath from 0 to 1 is. Even the weakest is heard.
+priv fn loud(breath: f64) -> f64 { 0.12 + 0.88 * breath }
+
+/// The breath of a note: its own, and what is left to the full one as far as the player adds it.
+priv fn breath_of(n: Note, v: Values) -> f64 {
+    let wheels = if n.live { v.wheels } else { v.written }
+    let touch = v.now(catalog.WINDS_VELOCITY)
+    let own = v.now(catalog.WINDS_BREATH) * (1.0 - touch + touch * n.velocity)
+    let more = wheels.pressed[2] + (if v.target(catalog.WINDS_WHEEL) == 1.0 { wheels.depth } else { 0.0 })
+    own + (1.0 - own) * std.num.min(1.0, more)
+}
+
+/// Aims one voice at where it is at this tick. With `jump` it is there at once.
+priv fn Winds.aim(w: Winds, mut t: WindVoice, n: Note, v: Values, age: u64, jump: bool) {
+    let seconds = TICK.to_f64() / w.rate
+    if !jump {
+        t.motion.slide = if t.motion.slide.abs() <= t.motion.slide_step.abs() { 0.0 } else { t.motion.slide - t.motion.slide_step }
+    }
+    let since = age.to_f64() * seconds - v.now(catalog.WINDS_VIBRATO_DELAY)
+    let vibrato = 0.0f64
+    if since > 0.0 {
+        t.sway = std.f64.fract(t.sway + v.now(catalog.WINDS_VIBRATO_SPEED) * seconds)
+        vibrato = v.now(catalog.WINDS_VIBRATO) / 100.0 * std.num.min(1.0, since / VIBRATO_RISE_S) * audio.fast_sin01(t.sway.to_f32()).to_f64()
+    }
+    let wheels = if n.live { v.wheels } else { v.written }
+    let bend = if v.target(catalog.WINDS_WHEEL) == 1.0 { 2.0 * wheels.bend } else { wheels.offset }
+    let fast = w.rate * w.over.to_f64()
+    let hz = 440.0 * std.f64.exp2((n.place + bend + t.motion.slide + vibrato - 69.0) / 12.0)
+    while hz < WINDS_LOWEST { hz *= 2.0 }
+    t.hz = std.num.min(hz, WINDS_HIGHEST * fast)
+    // A player's breath sways with the pitch.
+    let full = std.f64.clamp(breath_of(n, v) * (1.0 + 0.2 * vibrato), 0.0, 1.0)
+    t.breath = full * (if jump { 0.0 } else { n.envelope.level })
+    t.tension = v.now(catalog.WINDS_TENSION)
+    t.bore = v.now(catalog.WINDS_BORE)
+    t.noise = v.now(catalog.WINDS_NOISE)
+    if jump { t.heard = [0.0; 2] } else { t.listen() }
+    t.tune(fast, (TICK * w.over).to_f64(), jump)
+    let bright = 8.3 + 6.0 * v.now(catalog.WINDS_BRIGHTNESS) + 1.2 * t.breath + 0.4 * std.f64.log2(t.hz / 261.6)
+    t.tone.set_params_at_sr(std.num.min(audio.fast_exp2(bright.to_f32()), 0.45 * w.rate.to_f32()), 0.6, w.rate.to_f32())
+    t.rest_pull = pull(0.1 * t.hz, w.rate)
+    t.gain.aim((v.now(catalog.WINDS_LEVEL) * loud(full) * t.evenness()).to_f32(), TICK.to_f32(), jump)
+}
+
+/// The gain that makes the models and their bores about equally loud at full breath.
+priv fn WindVoice.evenness(t: WindVoice) -> f64 {
+    if t.model == FLUTE { return 0.16 }
+    // What the bell leaves of the note itself.
+    let kept = if t.model == REED { 0.6 } else { 0.85 - 0.6 * t.bore }
+    let x = t.hz / 1000.0
+    let left = 0.12 + std.f64.sqrt(((1.0 - kept) * (1.0 - kept) + x * x) / (1.0 + x * x))
+    if t.model == REED { 0.45 / left } else { 0.375 / left }
+}
+
+/// Trims the tube by how far the voice has run ahead of the wanted note, or behind it, since the last tick.
+priv fn WindVoice.listen(mut t: WindVoice) {
+    let lag = std.f64.atan2(t.heard[1], t.heard[0])
+    let moved = lag - t.lag
+    moved -= std.f64.TAU * std.f64.round(moved / std.f64.TAU)
+    t.lag = lag
+    if t.motion.slide != 0.0 { t.steady = 0.0 }
+    if t.steady < 4.0 { return }
+    t.trim = std.f64.clamp(t.trim - std.num.min(t.hz / 12.0, 30.0) / (std.f64.TAU * t.hz) * moved, -TRIM, TRIM)
+}
+
+/// Works out the lengths that give the wanted pitch, less what the filters in the way delay it.
+priv fn WindVoice.tune(mut t: WindVoice, rate: f64, steps: f64, jump: bool) {
+    // How far each model would be off, in parts of the tube.
+    let usual = if t.model == FLUTE { -0.0026 } else if t.model == REED { 0.0035 + 0.0055 * (1.0 - t.bore) * (1.0 - t.bore) } else { -0.0092 }
+    let cycle = rate / t.hz * (1.0 + usual + t.trim)
+    let turn = std.f64.TAU / cycle
+    let (s, c) = (std.f64.sin(turn), std.f64.cos(turn))
+    // The end must take enough of the overtones for a reed to find back to its note from any of them.
+    let reach = if t.model <= REED { 5.0 } else { 25.6 - 17.6 * t.bore }
+    t.damp = pull(std.num.min(reach * t.hz, 0.3 * rate), rate)
+    let left = 1.0 - t.damp
+    let late = std.f64.atan2(left * s, 1.0 - left * c) / turn
+    if t.model == REED {
+        // A straight tube sounds like one blown in the middle, a cone like one blown near its end.
+        let near = std.num.max((0.5 - 0.2 * t.bore) * cycle, 3.0 + late)
+        t.ways[0].aim(near - late - 1.0, steps, jump)
+        t.ways[1].aim(cycle - near - late - 1.0, steps, jump)
+        return
+    }
+    t.keep = 1.0 - std.f64.TAU * 0.03 * t.hz / rate
+    let early = (std.f64.atan2(s, 1.0 - c) - std.f64.atan2(t.keep * s, 1.0 - t.keep * c)) / turn
+    let whole = cycle - late - 1.0 + early
+    if t.model == FLUTE {
+        t.ways[0].aim(whole, steps, jump)
+        t.ways[1].aim(whole - cycle / 2.0, steps, jump)
+        t.ways[2].aim(cycle / 2.0 - 1.0, steps, jump)
+        return
+    }
+    let r = std.f64.exp(-turn / 8.0)
+    let (s2, c2) = (2.0 * s * c, 2.0 * c * c - 1.0)
+    let up = [1.0 - c2, s2]
+    let under = [1.0 - 2.0 * r * c * c + r * r * c2, 2.0 * r * c * s - r * r * s2]
+    t.lips = [std.f64.sqrt((under[0] * under[0] + under[1] * under[1]) / (up[0] * up[0] + up[1] * up[1])), 2.0 * r * c, -r * r]
+    let ahead = std.f64.atan2(up[1], up[0]) - std.f64.atan2(under[1], under[0])
+    ahead -= std.f64.TAU * std.f64.round(ahead / std.f64.TAU)
+    t.ways[0].aim(whole + ahead / turn, steps, jump)
+}
+
+/// What a line held `back` steps ago, on a curve through the four values around it.
+@inline
+priv fn past(line: [f32], at: u64, back: f64) -> f64 {
+    let i = back.to_u64()
+    let f = back - i.to_f64()
+    let mask = line.len() - 1
+    let from = at + line.len() - i
+    let a = line[from & mask].to_f64()
+    let b = line[(from - 1) & mask].to_f64()
+    let c = line[(from - 2) & mask].to_f64()
+    let d = line[(from - 3) & mask].to_f64()
+    let (p, q, r) = (f + 1.0, f - 1.0, f - 2.0)
+    -a * f * q * r / 6.0 + b * p * q * r / 2.0 - c * p * f * r / 2.0 + d * p * f * q / 6.0
+}
+
+/// One step in the tube. Returns the pressure at the mouth and what is heard outside.
+@inline
+priv fn WindVoice.step(mut t: WindVoice, mut near: [f32], mut far: [f32], hiss: f64, bell: f64) -> (f64, f64) {
+    let at = t.at & (near.len() - 1)
+    t.at = at + 1
+    let first = past(near, at, t.ways[0].next())
+    if t.model == REED {
+        let second = past(far, at, t.ways[1].next())
+        t.ends[0] += t.damp * (first - t.ends[0])
+        t.ends[1] += t.damp * (second - t.ends[1])
+        // Each end sends the wave back upside down.
+        let (a, b) = (-TUBE_GAIN * t.ends[0], -TUBE_GAIN * t.ends[1])
+        // The reed lets less through the harder it is pressed, until it shuts.
+        let shut = 1.15 - 0.3 * t.tension
+        let push = shut * (0.47 + 0.33 * t.breath) * (1.0 + 0.3 * hiss) - a - b
+        let flow = if push > shut { 0.0 } else if push > 0.0 { 0.9 * push * (1.0 - push / shut) } else { 0.9 * push }
+        near[at] = (b + flow).to_f32()
+        far[at] = (a + flow).to_f32()
+        let out = a + b + flow
+        // The open holes let the overtones out more easily.
+        t.bell += bell * (out - t.bell)
+        return (out, out + 0.25 * hiss - 0.6 * t.bell)
+    }
+    let wave = first
+    if t.model == FLUTE {
+        // In a stopped tube the wave comes back after half the way, upside down.
+        wave = (1.0 - t.bore) * first - t.bore * past(near, at, t.ways[1].next())
+    }
+    t.ends[0] += t.damp * (wave - t.ends[0])
+    let back = TUBE_GAIN * t.ends[0]
+    let y = back - t.still[0] + t.keep * t.still[1]
+    t.still = [back, y]
+    if t.model == FLUTE {
+        // The wave steers the breath at the lips, and half a cycle later that reaches the edge.
+        let jet = past(far, at, t.ways[2].next())
+        let force = 1.05 + 1.35 * t.breath
+        let aside = force * (0.05 + 0.2 * t.tension)
+        let blown = 0.7 * (audio.tanh7((force * jet + aside).to_f32()) - audio.tanh7(aside.to_f32())).to_f64()
+        far[at] = (0.5 * hiss - 0.8 * y).to_f32()
+        let out = 0.8 * blown + 0.75 * y
+        near[at] = out.to_f32()
+        return (out, blown + y + (0.03 + 0.25 * t.tension) * y * y + 1.5 * hiss)
+    }
+    // The lips swing at the pitch of the note and let the breath through while they are apart.
+    let swing = t.lips[0] * (y - t.moved[1]) + t.lips[1] * t.moved[2] + t.lips[2] * t.moved[3]
+    t.moved = [y, t.moved[0], swing, t.moved[2]]
+    let open = std.f64.clamp(0.45 - 0.45 * t.tension + swing * (3.0 + 5.0 * t.breath), 0.0, 1.0)
+    open *= open
+    let out = open * (0.3 + 0.7 * t.breath) * (1.0 + 0.5 * hiss) + (1.0 - open) * y
+    near[at] = out.to_f32()
+    // A narrow bell keeps more of the low part inside.
+    t.bell += bell * (out - t.bell)
+    (out, out + 0.1 * hiss - (0.85 - 0.6 * t.bore) * t.bell)
+}
+
+/// Adds `left.len()` frames, which begin `at` frames into the current tick.
+fn Winds.render(mut w: Winds, mut notes: Notes, at: u64, mut left: [f32], mut right: [f32]) {
+    for i in 0..w.voices.len() {
+        if !notes.slots[i].used { continue }
+        let t = w.voices[i]
+        let n = notes.slots[i]
+        let base = i * w.length
+        for k in 0..left.len() {
+            let mouth = 0.0f64
+            let out = [0.0f32; 2]
+            for o in 0..w.over {
+                t.hiss += w.hiss_pull * (audio.rng_bipolar(mut t.random).to_f64() - t.hiss)
+                let hiss = t.noise * w.hiss_gain * t.hiss
+                let (inside, outside) = t.step(mut w.near[base..base + w.length], mut w.far[base..base + w.length], hiss, w.bell_pull)
+                mouth = inside
+                out[o] = outside.to_f32()
+            }
+            // It hears itself through a narrow filter at the wanted pitch.
+            let speed = t.hz / w.rate
+            t.phase = std.f64.fract(t.phase + speed)
+            t.steady += speed
+            let turn = t.phase.to_f32()
+            let slow = std.f64.TAU / 12.0 * speed
+            t.heard[0] += slow * (mouth * audio.fast_sin01(turn + 0.25).to_f64() - t.heard[0])
+            t.heard[1] += slow * (mouth * audio.fast_sin01(turn).to_f64() - t.heard[1])
+            let x = if w.over == 2 { t.down.downsample(out[0], out[1]) } else { out[0] }
+            t.rest += t.rest_pull * (x.to_f64() - t.rest)
+            let y = t.tone.step(.LowPass, x - t.rest.to_f32()) * t.gain.at(at + k) * n.step(w.amp, 1.0, notes.fade_step).to_f32()
+            left[k] += y * t.sides[0]
+            right[k] += y * t.sides[1]
+            if !n.used { break }
+        }
+        w.voices[i] = t
+        notes.slots[i] = n
+    }
+}

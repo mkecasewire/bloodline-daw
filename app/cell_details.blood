@@ -54,7 +54,7 @@ priv fn Model.source_beats(m: Model, x: session.CellClip) -> f64 {
     if !m.song.has_notes(x) { return m.song.whole_cell(x, 0.0).dur * x.rate(m.bpm()) }
     let end = x.offset + x.dur
     if m.song.clip_notes(x.id) is .Some(list) { for n in list { end = std.f64.max(end, n.start + n.length) } }
-    let bar = m.bars().at(0.0).to_f64()
+    let bar = m.bars().at(0.0)
     std.f64.min(session.MAX_BEATS, (std.f64.floor(end / bar - SLACK) + 2.0) * bar)
 }
 
@@ -85,7 +85,7 @@ priv fn Model.set_part(mut m: Model, x: session.CellClip, offset: f64, dur: f64)
 pub fn Model.cell_bars(mut m: Model, bars: u32) {
     let x = m.cursor_clip() ?? return
     let (offset, _) = m.cell_part(x)
-    let _ = m.set_part(x, offset, (bars * m.bars().at(0.0)).to_f64())
+    let _ = m.set_part(x, offset, bars.to_f64() * m.bars().at(0.0))
 }
 
 /// Drags the part that a cell plays, or moves it with the arrow keys. The cell changes once the pointer lets go.
@@ -166,7 +166,7 @@ pub fn Model.cell_text(m: Model, x: session.CellClip, field: ClipField) -> str {
     let (offset, dur) = m.cell_part(x)
     match field {
         .Start => session.position_text(offset, m.bars())
-        .Length => session.length_text(dur, m.bars().at(0.0))
+        .Length => session.length_text(dur, m.bars().change(0.0))
         _ => clip_sound_text(field, x.tempo, x.pitch)
     }
 }
@@ -176,7 +176,7 @@ pub fn Model.set_window_text(mut m: Model, x: session.CellClip, field: ClipField
     let (offset, dur) = m.cell_part(x)
     if field is .Start {
         if session.parse_position(text, m.bars()) is .Some(at) { m.set_part(x, at, dur) } else { false }
-    } else if session.parse_length(text, m.bars().at(0.0)) is .Some(long) { m.set_part(x, offset, long) } else { false }
+    } else if session.parse_length(text, m.bars().change(0.0)) is .Some(long) { m.set_part(x, offset, long) } else { false }
 }
 
 // Drawing
@@ -247,7 +247,7 @@ priv fn bar_buttons(mut v: ui.View<Msg>, m: Model, x: session.CellClip) {
     let (_, dur) = m.cell_part(x)
     group(mut v, "box") { mut v =>
         for bars in [1u32, 2, 4, 8] {
-            let on = std.f64.abs(dur - (bars * m.bars().at(0.0)).to_f64()) < SLACK
+            let on = std.f64.abs(dur - bars.to_f64() * m.bars().at(0.0)) < SLACK
             let text = if bars == 1 { "1 bar" } else { "$bars bars" }
             button(mut v, text, text, if on { .On } else { .Plain }, 44.0, 22.0, true, Msg.Launcher { act: .Bars { bars } })
         }

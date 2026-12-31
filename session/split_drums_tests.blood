@@ -90,3 +90,27 @@ test "a split keeps takes and copies, and is refused where the sound could not s
     let _ = o.add_effect(k, catalog.NOTE_SCALE, 0)
     assert o.split_drums(k, .None, pads_named()) is .Err(.NoteEffects) && o.split_drums(k, .Some(99), pads_named()) is .Err(_)
 }
+
+test "the drum synth is split pad by pad, and is the same song after saving" {
+    let s = Session.new()
+    let t = s.add_track("Kit") ?? 0
+    let kit = s.set_instrument(t, catalog.DRUM_SYNTH) ?? 0
+    let size = catalog.SYNTH_PAD_PARAMS
+    assert s.device(kit) is .Some(d) && d.params.len() == 192 && d.samples.is_empty()
+    // The clap gets a kick's model, and the snare's level has a lane.
+    assert s.set_device_param(kit, 3 * size, 1.0) && !s.set_device_param(kit, 192, 0.0)
+    assert s.set_lane_points(Control { track: t, target: kit, param: 2 * size + catalog.PAD_LEVEL }, [Point { beat: 0.0, value: 0.5 }])
+    let _ = s.add_note_clip(t, "Beat", 0.0, 8.0, hits_on([36, 38, 39, 42, 46]))
+    let before = s.save()
+    let .Ok(made) = s.split_drums(t, .None, pads_named()) else { assert false; return }
+    assert [x.name.clone() for x in s.project().tracks] == ["Kit", "P0", "P2", "P3", "P6, P10"]
+    let levels = [[pad for pad in 0..16u32 if d.params[(pad * size + catalog.PAD_LEVEL).to_u64()] > 0.0] for x in s.project().tracks if x.instrument is .Some(d)]
+    assert levels == [[0], [2], [3], [6, 10]]
+    let .Some(snare) = s.track(made.tracks[1]) else { assert false; return }
+    assert snare.lanes.len() == 1 && snare.lanes[0].param == 2 * size + catalog.PAD_LEVEL
+    let saved = s.save()
+    let other = Session.new()
+    other.load(std.bytes.of_str(saved)) catch { _ => { assert false; return } }
+    assert other.project() == s.project() && other.save() == saved
+    assert s.undo() && s.save() == before
+}
