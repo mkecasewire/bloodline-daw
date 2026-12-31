@@ -170,6 +170,10 @@ export const PANELS = [
   ...['velocity', 'how often notes play', 'the range of the velocities', 'pitch bend', 'modulation'].map((lane) =>
     ({ name: 'notes ' + lane, open: [notes, 'Edit notes', `Show ${lane} under the notes`], after: ['Show velocity under the notes'] })),
   ...['Synth', 'Sampler', 'Drum machine', 'FM synth', 'Wavetable', 'Organ', 'Electric piano', 'Strings', 'Granular', 'Voices', 'Winds and brass', 'Bass line', 'Drum synth', 'Phase synth', 'Chip', 'Accordion', 'Harmonics', 'Transitions', 'Drone', 'Acoustic drums', 'Hardware synth'].map(instrument),
+  { name: 'instrument Drum machine, layers', open: [...instrument('Drum machine').open, { maybe: 'Layers' }] },
+  { name: 'instrument Drum machine, all pads', open: [...instrument('Drum machine').open, { click: 'All pads' }] },
+  { name: 'instrument Drum machine, menu of a pad', open: [...instrument('Drum machine').open, { click: 'Edit…' }] },
+  { name: 'instrument Drum machine, copy a pad', open: [...instrument('Drum machine').open, { click: 'Edit…' }, { click: 'Copy to another pad…' }] },
   ...['Strings', 'Voices', 'Winds and brass', 'Acoustic drums'].map((name) => morePages(name)),
   panel('drum kit', notes, 'Use drum kit: Drum and bass'),
   { name: 'instrument Bass line steps', open: [...instrument('Bass line').open, { click: 'Steps' }, { click: 'Another pattern' }], after: [undo, undo] },

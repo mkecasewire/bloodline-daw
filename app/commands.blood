@@ -87,6 +87,7 @@ pub fn commands_on(m: Model, id: u32) -> Vec<Command> {
     all.append_move(macro_commands(m, id))
     if m.song.track(id) is .Some(t) && t.plays_outside() { all.push(Command { name: "Record the synth", msg: .Render { msg: .Freeze { id } }, track: true }) }
     all.append_move(line_commands())
+    all.append_move(pad_commands(m))
     all.append_move(range_commands())
     for mode in [RulerMode.Bars, .Time, .Both] {
         all.push(Command { name: "Ruler: ${mode.name()}", msg: .SetRuler { mode }, lanes: true })

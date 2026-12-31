@@ -356,7 +356,10 @@ use **Replace** to choose an available one.
 
 ## Build a drum kit
 
-**Drum machine** has 16 pads on MIDI keys 36 to 51. Choose a pad to edit it.
+**Drum machine** has 16 pads on MIDI keys 36 to 51. Press a pad to hear it and to choose it. It is louder
+towards its top edge. Each pad shows its sound and its key, and lights up when the song or a key plays it.
+Beside the pads are the settings of the chosen one.
+
 Pick **Kick**, **Snare**, **Hat**, **Clap**, **Tom** or **Cymbal** as the source
 for a built-in sound. **Tight kit** has shorter hits than **Studio kit**.
 
@@ -370,16 +373,22 @@ same drums on the same pads, so a beat works on all of them. Percussion has hand
 - If some could not be made, or the song was closed too early, press **Make them** below the pads.
 - **Ctrl+K** finds the kits too: type **Use drum kit** and a name.
 
-Choose a pad and layer, then assign a recording as for the sampler.
-This sets the source to **Sample**. A drop on another pad fills its first
-layer. A drop on the current pad fills the selected layer. You can also
-drop directly on a layer number.
+To use your own sounds, drop files on a pad, from **Project audio** or from your computer. Drop several files
+from your computer at once and they go to that pad and those after it. The source becomes **Sample**. In the
+picture, drag the two handles to set where the sound starts and how much of it plays. The line shows how fast it dies away.
 
-Each pad can use up to eight layers. Fill every layer in use to avoid silent hits.
+Right-click a pad, or press **Edit…** below the pads, to **rename** it, **copy** it to another pad, **swap** it with
+another one or **clear** it. Copies and swaps take the automation of the pad along.
+
+Each pad can use up to eight layers. The strip shows which velocities play each one. In a small window, press
+**Layers** below the pads to see it. Choose a layer and then its recording, or drop files on the layer.
+Fill every layer in use to avoid silent hits.
 Normally harder hits choose higher layers. Turn on **Round robin** to cycle
-through them instead. Give two pads the same nonzero **Choke group** to let
-one hit cut off the other, as with a closed and open hi-hat.
+through them instead. Give two pads the same **Choke group** to let
+one hit cut off the other, as with a closed and open hi-hat. Pads of a group show its number in the same colour.
 **Cut previous** stops an earlier hit on the same pad.
+
+Press **All pads** to set the level and pan of all of them side by side.
 
 ## Make electronic drums
 
