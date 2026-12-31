@@ -127,6 +127,7 @@ pub fn search_words(kind: u32) -> str {
         GLITCH => "stutter chop repeat broken"
         DYNAMIC_EQ => "equaliser boomy harsh resonance tame"
         AMP => "guitar amplifier distortion cabinet speaker rock"
+        AMPCAP => "guitar bass amplifier pedal nam capture model profile"
         MULTIBAND => "bands mastering ott dynamics louder"
         ROOM => "reverb hall church space real convolution"
         DUCKER => "sidechain pump pumping kick"
