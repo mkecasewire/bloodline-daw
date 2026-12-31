@@ -216,7 +216,9 @@ pub fn Model.ring_input(mut m: Model, key: u32, mut out: [f64]) -> u64 {
 pub fn Model.ring_heard(mut m: Model, place: u64, rate: f64, left: [f32], right: [f32]) -> bool {
     let looped = m.tune_drums.clip != 0
     if !m.tune_drums.running || !looped && place >= m.tune_drums.rows.len() || m.tune_drums.heard >= 128 { return false }
-    let hz = ring_pitch(left, right, rate, looped)
+    // Some cymbals ring long on one of their many tones. That is not a note.
+    let metal = !looped && kind_of_name(m.tune_drums.rows[place].name) is .Some((_, "Hats" | "Cymbals"))
+    let hz = if metal { Option<f64>.None } else { ring_pitch(left, right, rate, looped) }
     if looped { m.tune_drums.hits.push(hz ?? 0.0) } else { m.tune_drums.rows[place].hz = hz }
     m.tune_drums.heard += 1
     m.stale = true
@@ -378,7 +380,7 @@ pub fn draw_tune_drums(mut v: ui.View<Msg>, m: Model) {
     let s = m.tune_drums
     let w = std.f64.min(RING_W, m.w - 24.0)
     let listed = !s.running && s.problem.is_empty() && s.clip == 0
-    let h = if listed { 172.0 + RING_ROW * std.num.min(RING_PAGE, s.rows.len()).to_f64() } else { 134.0 }
+    let h = if listed { 150.0 + RING_ROW * std.num.min(RING_PAGE, s.rows.len()).to_f64() } else { 134.0 }
     panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
         v.stack("dialog", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.rect("inside", ui.Box { w: .Fill, h: .Fill })

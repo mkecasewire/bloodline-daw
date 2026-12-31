@@ -57,12 +57,20 @@ pub fn ring_pitch(left: [f32], right: [f32], rate: f64, in_loop: bool) -> Option
         all += power[k]
         if k.to_f64() * hz <= highest && (best == 0 || power[k] > power[best]) { best = k }
     }
-    let found = best.to_f64() * hz
+    // The top of the curve through the strongest place and those beside it.
+    let found = (best.to_f64() + ring_top(power, best)) * hz
     // About a semitone to each side, or as near as so short a sound can tell.
     let reach = (std.f64.max(found * 0.06, 2.5 * rate / count.to_f64()) / hz).to_u64()
     let near: f64 = 0.0
     for k in std.num.max(1, std.u64.saturating_sub(best, reach))..std.num.min(last, best + reach) + 1 { near += power[k] }
     if all > 0.0 && near / all >= RING_CLEAR { .Some(found) } else { .None }
+}
+
+priv fn ring_top(power: [f64], at: u64) -> f64 {
+    if at == 0 || at + 1 >= power.len() || !(power[at - 1] > 0.0 && power[at + 1] > 0.0) { return 0.0 }
+    let (a, b, c) = (std.f64.ln(power[at - 1]), std.f64.ln(power[at]), std.f64.ln(power[at + 1]))
+    let bend = a - 2.0 * b + c
+    if bend < 0.0 { std.f64.clamp(0.5 * (a - c) / bend, -0.5, 0.5) } else { 0.0 }
 }
 
 // The level of each step, a little smoothed so that a slow wave does not show in it.

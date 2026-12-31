@@ -97,7 +97,7 @@ test('the kick of a drum machine is heard at 58 Hz, tuned to C2 and heard there 
   app.load(song)
   const pitches = () => app.save().project.tracks.find((track) => track.id === drums.id).instrument.params.filter((_, i) => i % 13 === 1)
   async function tune() {
-    app.run('Tune the drums to the song…')
+    for (const step of [`${drums.name} menu`, 'Sound and layers', 'Tune to the song…']) app.press(step)
     assert(app.asked().includes(1))
     await app.ring.start()
     assert.equal(app.x.app_drum_ring_done(app.handle, 0, 0), 0, 'the app still waits')
