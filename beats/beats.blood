@@ -32,11 +32,12 @@ pub struct SetBeat {
 
 /// What a person has said about the recording.
 pub struct Hints {
-    /// Rising times, at least 0.29 seconds apart. Two neighbours one beat apart also set the tempo.
+    /// Rising times, at least 0.29 seconds apart, or as close as `CLOSEST_S` if `step` is shorter. Two neighbours one beat apart also set the tempo.
     pub set: Vec<SetBeat> = []
     /// 3, 4 or 6 beats in a bar, or 0 to find out.
     pub beats_per_bar: u32 = 0
-    /// Seconds from beat to beat, or 0 to find out. Outside the range of `SLOWEST` to `FASTEST` it says nothing.
+    /// Seconds from beat to beat, or 0 to find out. Beyond `SLOWEST` and `FASTEST`, up to 8 seconds, the search takes a few beats
+    /// together or parts of one.
     pub step: f64 = 0.0
 }
 
@@ -89,20 +90,23 @@ pub fn Follower.finish(f: Follower, hints: Hints) -> Option<Beats> {
     if !(hints.beats_per_bar is 0 | 3 | 4 | 6) { return .None }
     let end = f.duration()
     let last = -1.0
+    let close = if beats_together(hints.step).0 > 1 { CLOSEST_S - SAME_PLACE_S } else { SHORTEST_STEP_S }
     for s in hints.set {
-        if !(s.time >= 0.0 && s.time <= end && s.time - last >= 0.29) { return .None }
+        if !(s.time >= 0.0 && s.time <= end && s.time - last >= close) { return .None }
         last = s.time
     }
     let ear = f.ear.clone()
     close_ear(mut ear)
-    let found = follow(ear, hints, end)
-    let bars = find_bars(ear, found, hints)
-    .Some(Beats {
+    let reached = within_reach(hints)
+    let found = follow(ear, reached, end)
+    let bars = find_bars(ear, found, reached)
+    let all = Beats {
         times: move found.times
         place: move bars.place
         beats_per_bar: bars.length
         stretches: move found.stretches
-    })
+    }
+    .Some(from_reach(move all, hints))
 }
 
 /// The same beats in double time: one more halfway between each two of a stretch.
@@ -135,7 +139,7 @@ pub fn Beats.half(b: Beats) -> Beats {
 }
 
 // Counts the bars of the beats from `from` on, where the beat `first` places later starts one.
-priv fn Beats.close_stretch(mut b: Beats, from: u64, first: u64, confidence: f64) {
+fn Beats.close_stretch(mut b: Beats, from: u64, first: u64, confidence: f64) {
     let count = b.times.len() - from
     let bar = b.beats_per_bar.to_u64()
     for i in 0..count { b.place.push(((i + bar - first % bar) % bar).to_u32()) }
