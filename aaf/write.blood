@@ -1,0 +1,418 @@
+/// Writes a song as an AAF file: a timeline with the clips, and for each recording a master clip and the file it comes from.
+///
+/// Written from the published descriptions of the format, not from other programs.
+namespace aaf
+
+/// A song to write. Places and lengths are in frames at `rate`, which all recordings share.
+pub struct OutSong {
+    pub name: str = ""
+    pub rate: u32 = 48000
+    pub files: Vec<OutFile> = []
+    pub tracks: Vec<OutTrack> = []
+    pub labels: Vec<OutLabel> = []
+    /// When it is written: year, month, day, hour, minute and second.
+    pub date: [u32; 6] = [2000, 1, 1, 0, 0, 0]
+    /// Two numbers that no other file has.
+    pub seed: u64 = 0
+    pub seed_2: u64 = 0
+}
+
+/// A recording: a WAV file of 24 bits with a head of 44 bytes.
+pub struct OutFile { pub name: str, pub frames: u64, pub channels: u32 }
+
+/// A track. A level line replaces the gain. `pan` goes from -1 to 1.
+pub struct OutTrack { pub name: str = "", pub gain: f64 = 1.0, pub line: Vec<Point> = [], pub pan: f64 = 0.0, pub clips: Vec<OutClip> = [] }
+
+/// A clip. In order of time. One that begins before the one before it ends is in a crossfade with it.
+@derive(Show)
+pub struct OutClip {
+    pub name: str = ""
+    pub file: u64 = 0
+    pub start: u64 = 0
+    pub offset: u64 = 0
+    pub len: u64 = 0
+    pub gain: f64 = 1.0
+    /// Its level besides, in frames from its beginning.
+    pub line: Vec<Point> = []
+    pub fade_in: u64 = 0
+    pub fade_out: u64 = 0
+}
+
+/// A marker.
+pub struct OutLabel { pub at: u64, pub name: str }
+
+/// Bytes of a WAV file as `OutFile` describes it. The host adds silence until it has at least `LEAST_WAV`.
+pub fn wav_bytes(f: OutFile) -> u64 { let data = wav_data(f); WAV_HEAD + data + data % 2 }
+
+priv fn wav_data(f: OutFile) -> u64 { f.frames * f.channels.to_u64() * 3 }
+
+priv const WAV_HEAD: u64 = 44
+/// Shorter files would lie elsewhere in the container.
+pub const LEAST_WAV: u64 = 4096
+
+priv const MOBS_WAY: [u16; 3] = [2, 0x3B03, 0x1901]
+priv const DATA_WAY: [u16; 3] = [2, 0x3B04, 0x2605]
+priv const EFFECT_WAY: [u16; 3] = [2, 0x3B04, 0x2603]
+priv const SETTING_WAY: [u16; 3] = [2, 0x3B04, 0x2604]
+priv const CONTAINER_WAY: [u16; 3] = [2, 0x3B04, 0x2608]
+priv const LINE_WAY: [u16; 3] = [2, 0x3B04, 0x2609]
+
+priv const TIMECODE: (u64, u64) = (0x01030201_0100_0000, 0x060E2B34_04010101)
+priv const LABELS: (u64, u64) = (0x01030201_1000_0000, 0x060E2B34_04010101)
+priv const DISSOLVE: (u64, u64) = (0x0C3BEA41_FC05_11D2, 0x8A290050_040EF7D2)
+priv const LEVEL: (u64, u64) = (0xE4962320_2267_11D3, 0x8A4C0050_040EF7D2)
+priv const LINEAR: (u64, u64) = (0x5B6C85A4_0EDE_11D3, 0x80A90060_08143E6F)
+priv const INSIDE: (u64, u64) = (0x4313B571_D8BA_11D2, 0x809B0060_08143E6F)
+priv const ONE_TIMELINE: (u64, u64) = (0x0D011201_0100_0000, 0x060E2B34_04010105)
+priv const PRODUCT: (u64, u64) = (0x6A1F5B0C_2D3E_4B7A, 0x9C41D25E_83F07B16)
+
+// Frames of the timecode a second. The song begins at 0.
+priv const TIMECODE_FPS: u32 = 25
+// A level is a fraction of this.
+priv const FINE: f64 = 1000000.0
+priv const MOST_NAME: u64 = 500
+// Fractions have 31 bits above and below.
+priv const MOST_FRAMES: u64 = 0x7FFF_FFFF
+
+// `masters` are the master clips, each a recording under a name, since a clip is called as its master clip.
+priv struct Pen { w: Writer = Writer {}, seeds: (u64, u64), masters: Vec<(u64, str)> = [], by_name: Map<str, u64> = Map.new() }
+
+// The number of the n-th timeline, master clip or file: a fixed beginning and 16 bytes that no other has.
+priv fn Pen.mob_key(p: Pen, n: u64) -> Vec<u8> {
+    let v: Vec<u8> = [6, 10, 43, 52, 1, 1, 1, 5, 1, 1, 15, 16, 19, 0, 0, 0]
+    let text = std.bytes.of_str("${p.seeds.0} ${p.seeds.1} $n")
+    let (a, b) = (std.hash.xxh64(text, 1), std.hash.xxh64(text, 2))
+    // Marked as a random one.
+    v.push_bytes(id_bytes(((a & 0xFFFF_FFFF_FFFF_0FFF) | 0x4000, (b & 0x3FFF_FFFF_FFFF_FFFF) | 0x8000_0000_0000_0000)))
+    v
+}
+
+priv fn stamp(date: [u32]) -> Vec<u8> {
+    let v: Vec<u8> = []
+    v.push_u16_le(std.num.min(date[0], 9999).to_u16())
+    for i in 1..6u64 { v.push(std.num.min(date[i], 59).to_u8()) }
+    v.push(0)
+    v
+}
+
+priv fn out_title(name: str) -> str {
+    let out = ""
+    let n: u64 = 0
+    for c in name.chars() {
+        if n >= MOST_NAME { break }
+        out.push_char(c)
+        n += 1
+    }
+    out
+}
+
+// The number of the master clip of a recording under a name.
+priv fn Pen.master(mut p: Pen, file: u64, name: str) -> u64 {
+    let key = "$file $name"
+    if p.by_name.get_cloned(key) is .Some(n) { return n }
+    p.masters.push((file, name.clone()))
+    let n = 2 * p.masters.len()
+    p.by_name.insert(key, n)
+    n
+}
+
+// A definition in the dictionary; returns it.
+priv fn Pen.define(mut p: Pen, set: u64, class: u16, id: (u64, u64), name: str) -> u64 {
+    let d = p.w.keyed(set, class, id_bytes(id))
+    p.w.id(d, 0x1B01, id)
+    p.w.words(d, 0x1B02, name)
+    d
+}
+
+priv fn Pen.dictionary(mut p: Pen, header: u64) {
+    let all = p.w.one(header, 0x3B04, "Dictionary", 0x0122)
+    let effects = p.w.set(all, 0x2603, "OperationDefinitions", 0x1B01, 16)
+    for (id, name, inputs, setting) in [(MONO_GAIN, "Mono Audio Gain", 1u32, AMPLITUDE), (MONO_PAN, "Mono Audio Pan", 1u32, PAN), (DISSOLVE, "Mono Audio Dissolve", 2u32, LEVEL)] {
+        let d = p.define(effects, 0x011C, id, name)
+        p.w.points_at(d, 0x1E01, DATA_WAY, 0x1B01, id_bytes(SOUND))
+        p.w.word(d, 0x1E07, inputs)
+        p.w.points_at_all(d, 0x1E09, "ParametersDefined", true, SETTING_WAY, 0x1B01, [id_bytes(setting)])
+    }
+    let settings = p.w.set(all, 0x2604, "ParameterDefinitions", 0x1B01, 16)
+    for (id, name) in [(AMPLITUDE, "Amplitude"), (PAN, "Pan"), (LEVEL, "Level")] {
+        let d = p.define(settings, 0x011D, id, name)
+        p.w.points_at(d, 0x1F01, TYPES, 5, id_bytes((0x03010100_0000_0000, 0x060E2B34_01040101)))
+    }
+    let data = p.w.set(all, 0x2605, "DataDefinitions", 0x1B01, 16)
+    for (id, name) in [(SOUND, "Sound"), (TIMECODE, "Timecode"), (LABELS, "DescriptiveMetadata")] { let _ = p.define(data, 0x011B, id, name) }
+    let containers = p.w.set(all, 0x2608, "ContainerDefinitions", 0x1B01, 16)
+    let _ = p.define(containers, 0x0120, INSIDE, "AAF")
+    let lines = p.w.set(all, 0x2609, "InterpolationDefinitions", 0x1B01, 16)
+    let _ = p.define(lines, 0x0121, LINEAR, "Linear")
+}
+
+// A timeline, master clip or file, and the list of its slots.
+priv fn Pen.mob(mut p: Pen, set: u64, class: u16, n: u64, name: str, date: Vec<u8>) -> (u64, u64) {
+    let key = p.mob_key(n)
+    let m = p.w.keyed(set, class, key)
+    p.w.plain(m, 0x4401, key)
+    p.w.words(m, 0x4402, out_title(name))
+    let slots = p.w.list(m, 0x4403, "Slots")
+    p.w.plain(m, 0x4404, date.clone())
+    p.w.plain(m, 0x4405, date.clone())
+    (m, slots)
+}
+
+priv fn Pen.slot(mut p: Pen, slots: u64, n: u32, name: str, rate: u32) -> u64 {
+    let s = p.w.member(slots, 0x013B)
+    p.w.word(s, 0x4801, n)
+    p.w.words(s, 0x4802, out_title(name))
+    p.w.word(s, 0x4804, n)
+    p.w.fraction(s, 0x4B01, rate, 1)
+    p.w.long(s, 0x4B02, 0)
+    s
+}
+
+// What every part of a track has: that it is sound, and how long.
+priv fn Pen.sound(mut p: Pen, at: u64, len: u64) {
+    p.w.points_at(at, 0x0201, DATA_WAY, 0x1B01, id_bytes(SOUND))
+    p.w.long(at, 0x0202, len)
+}
+
+priv fn Pen.source(mut p: Pen, at: u64, mob: [u8], start: u64, len: u64) {
+    p.sound(at, len)
+    p.w.plain(at, 0x1101, mob.to_vec())
+    p.w.word(at, 0x1102, if mob.all({ b => b == 0 }) { 0 } else { 1 })
+    p.w.long(at, 0x1201, start)
+}
+
+// Fills in an effect around one thing; returns the storage for that. The value stays or follows a line over `len`.
+priv fn Pen.effect(mut p: Pen, at: u64, len: u64, effect: (u64, u64), setting: (u64, u64), value: f64, line: [Point], class: u16) -> u64 {
+    p.sound(at, len)
+    p.w.points_at(at, 0x0B01, EFFECT_WAY, 0x1B01, id_bytes(effect))
+    let inputs = p.w.list(at, 0x0B02, "InputSegments")
+    let settings = p.w.list(at, 0x0B03, "Parameters")
+    if line.is_empty() {
+        let c = p.w.member(settings, 0x013D)
+        p.w.id(c, 0x4C01, setting)
+        p.w.value(c, 0x4D01, fine(value), FINE.to_u32())
+    } else {
+        let c = p.w.member(settings, 0x013E)
+        p.w.id(c, 0x4C01, setting)
+        p.w.points_at(c, 0x4E01, LINE_WAY, 0x1B01, id_bytes(LINEAR))
+        let points = p.w.list(c, 0x4E02, "PointList")
+        for x in line {
+            let q = p.w.member(points, 0x0119)
+            p.w.value(q, 0x1A02, fine(x.level * value), FINE.to_u32())
+            p.w.fraction(q, 0x1A03, std.f64.round(x.at).to_u32(), std.num.max(len, 1).to_u32())
+        }
+    }
+    p.w.member(inputs, class)
+}
+
+// A line from the first frame to the last, with a point at both.
+priv fn whole_line_of(line: Vec<Point>, len: u64) -> Vec<Point> {
+    if line.is_empty() || len == 0 { return [] }
+    let end = len.to_f64()
+    let out = [Point { at: 0.0, level: level_at(line, 0.0) }]
+    for x in line { if x.at > 0.0 && x.at < end { out.push(x) } }
+    out.push(Point { at: end, level: level_at(line, end) })
+    out
+}
+
+priv fn fine(value: f64) -> u32 { std.f64.round(std.f64.clamp(value, 0.0, 1000.0) * FINE).to_u32() }
+
+// A fade between what is before and behind it, a straight line.
+priv fn Pen.transition(mut p: Pen, parts: u64, len: u64) {
+    let t = p.w.member(parts, 0x0117)
+    p.sound(t, len)
+    let e = p.w.one(t, 0x1801, "OperationGroup", 0x010A)
+    p.sound(e, len)
+    p.w.points_at(e, 0x0B01, EFFECT_WAY, 0x1B01, id_bytes(DISSOLVE))
+    p.w.long(t, 0x1802, len / 2)
+}
+
+priv fn Pen.gap(mut p: Pen, parts: u64, len: u64) { let g = p.w.member(parts, 0x0109); p.sound(g, len) }
+
+// The clips of a track in a row. A transition lies over the end of what is before it and the beginning of what comes next, so a
+// fade needs a gap of its length.
+priv fn Pen.row(mut p: Pen, at: u64, clips: [OutClip], files: [OutFile]) {
+    let parts = p.w.list(at, 0x1001, "Components")
+    let (end, out): (u64, u64) = (0, 0)
+    for i in 0..clips.len {
+        let c: view OutClip = clips[i]
+        if i > 0 && c.start < end { p.transition(parts, end - c.start) } else {
+            if out > 0 { p.transition(parts, out) }
+            let gap = c.start - end + out + c.fade_in
+            if gap > 0 { p.gap(parts, gap) }
+            if c.fade_in > 0 { p.transition(parts, c.fade_in) }
+        }
+        let n = p.master(c.file, if c.name.is_empty() { files[c.file].name.clone() } else { c.name.clone() })
+        let mob = p.mob_key(n)
+        let clip = if c.gain == 1.0 && c.line.is_empty() { p.w.member(parts, 0x0111) } else {
+            let e = p.w.member(parts, 0x010A)
+            p.effect(e, c.len, MONO_GAIN, AMPLITUDE, c.gain, whole_line_of(c.line, c.len), 0x0111)
+        }
+        p.source(clip, mob, c.offset, c.len)
+        end = c.start + c.len
+        out = if i + 1 < clips.len && clips[i + 1].start < end { 0 } else { c.fade_out }
+    }
+    if out > 0 { p.transition(parts, out); p.gap(parts, out) }
+    p.sound(at, end)
+}
+
+// The clips as the format can hold them: within their recordings, in order, with fades that do not meet.
+priv fn OutSong.fit(s: OutSong, t: OutTrack) -> Vec<OutClip> {
+    let out: Vec<OutClip> = []
+    for x in t.clips {
+        let c = x.clone()
+        if c.file >= s.files.len() || c.offset >= s.files[c.file].frames { continue }
+        c.len = std.num.min(c.len, s.files[c.file].frames - c.offset)
+        if out.len() > 0 {
+            // Two crossfades of a clip cannot meet.
+            let last: view OutClip = out[out.len() - 1]
+            let from = if out.len() > 1 { std.num.max(last.start, out[out.len() - 2].start + out[out.len() - 2].len) } else { last.start + last.fade_in }
+            if c.start < from {
+                let by = from - c.start
+                if by >= c.len { continue }
+                c.start += by
+                c.offset += by
+                c.len -= by
+            }
+        }
+        if c.len == 0 { continue }
+        c.fade_in = std.num.min(c.fade_in, c.len)
+        c.fade_out = std.num.min(c.fade_out, c.len - c.fade_in)
+        if out.len() > 0 { let last: view OutClip = out[out.len() - 1]; if last.start + last.len >= c.start + c.len { continue } }
+        out.push(c)
+    }
+    out
+}
+
+/// Writes the song: what the host puts before and behind the recordings, which each begin at a multiple of 4096 bytes.
+pub fn write(song: OutSong) -> Written fails { Refused } {
+    let p = Pen { seeds: (song.seed, song.seed_2) }
+    let _ = p.w.add(0, "", .Storage, 0)
+    p.w.describe()
+    let date = stamp(song.date)
+    let header = p.w.one(0, 2, "Header", 0x012F)
+    p.w.short(header, 0x3B01, 0x4949)
+    p.w.plain(header, 0x3B02, date.clone())
+    let content = p.w.one(header, 0x3B03, "Content", 0x0118)
+    p.dictionary(header)
+    p.w.plain(header, 0x3B05, [1, 2])
+    let makers = p.w.list(header, 0x3B06, "IdentificationList")
+    p.w.word(header, 0x3B07, 1)
+    p.w.points_at(header, 0x3B08, MOBS_WAY, 0x4401, p.mob_key(0))
+    p.w.id(header, 0x3B09, ONE_TIMELINE)
+    let maker = p.w.member(makers, 0x0130)
+    p.w.words(maker, 0x3C01, "Bloodline")
+    p.w.words(maker, 0x3C02, "Bloodline")
+    p.w.words(maker, 0x3C04, "1.0")
+    p.w.id(maker, 0x3C05, PRODUCT)
+    p.w.plain(maker, 0x3C06, date.clone())
+    p.w.words(maker, 0x3C08, "Browser")
+    p.w.plain(maker, 0x3C09, p.mob_key(1)[16..32].to_vec())
+
+    let mobs = p.w.set(content, 0x1901, "Mobs", 0x4401, 32)
+    let sounds = p.w.set(content, 0x1902, "EssenceData", 0x2701, 32)
+    let (top, slots) = p.mob(mobs, 0x0135, 0, song.name, date)
+    p.w.id(top, 0x4408, TOP_LEVEL)
+    let n: u32 = 1
+    let longest: u64 = 0
+    for t in song.tracks {
+        let clips = song.fit(t)
+        let len = if clips.is_empty() { 0 } else { clips[clips.len() - 1].start + clips[clips.len() - 1].len }
+        if len > MOST_FRAMES { fail refuse("The song is too long for an AAF file.") }
+        longest = std.num.max(longest, len)
+        let at = p.slot(slots, n, t.name, song.rate)
+        n += 1
+        let line = whole_line_of(t.line, len)
+        // The level around the pan around the clips.
+        let level = t.gain != 1.0 || !t.line.is_empty()
+        let class: u16 = if len == 0 { 0x0109 } else if level || t.pan != 0.0 { 0x010A } else { 0x010F }
+        let inner = p.w.one(at, 0x4803, "Segment", class)
+        if len == 0 { p.sound(inner, 0); continue }
+        if level { inner = p.effect(inner, len, MONO_GAIN, AMPLITUDE, if line.is_empty() { t.gain } else { 1.0 }, line, if t.pan != 0.0 { 0x010A } else { 0x010F }) }
+        if t.pan != 0.0 { inner = p.effect(inner, len, MONO_PAN, PAN, (t.pan + 1.0) / 2.0, [], 0x010F) }
+        p.row(inner, clips, song.files)
+    }
+    p.times(slots, n, song, longest)
+
+    for k in 0..p.masters.len() {
+        let (file, name) = p.masters[k].clone()
+        let (_, slots) = p.mob(mobs, 0x0136, 2 * k + 2, name, date)
+        let s = p.slot(slots, 1, name, song.rate)
+        let c = p.w.one(s, 0x4803, "Segment", 0x0111)
+        let key = p.mob_key(3 + 2 * file)
+        p.source(c, key, 0, song.files[file].frames)
+    }
+    let first: u32 = 0
+    let sizes: Vec<u64> = []
+    for i in 0..song.files.len() {
+        let f: view OutFile = song.files[i]
+        let size = wav_bytes(f)
+        if size < LEAST_WAV || f.frames > MOST_BYTES { fail refuse("A recording was not written as it should be.") }
+        p.recording(mobs, sounds, 3 + 2 * i, f, song.rate, first, size, date)
+        sizes.push(size)
+        first += ((size + PAGE - 1) / PAGE).to_u32()
+    }
+    p.w.finish(sizes)?
+}
+
+// The time of day and the markers.
+priv fn Pen.times(mut p: Pen, slots: u64, n: u32, song: OutSong, longest: u64) {
+    let at = p.slot(slots, n, "Timecode", TIMECODE_FPS)
+    let c = p.w.one(at, 0x4803, "Segment", 0x0114)
+    p.w.points_at(c, 0x0201, DATA_WAY, 0x1B01, id_bytes(TIMECODE))
+    p.w.long(c, 0x0202, longest * TIMECODE_FPS.to_u64() / std.num.max(song.rate, 1).to_u64() + 1)
+    p.w.long(c, 0x1501, 0)
+    p.w.short(c, 0x1502, TIMECODE_FPS.to_u16())
+    p.w.byte(c, 0x1503, 0)
+    if song.labels.is_empty() { return }
+    let s = p.w.member(slots, 0x0139)
+    p.w.word(s, 0x4801, n + 1)
+    p.w.words(s, 0x4802, "Markers")
+    p.w.fraction(s, 0x4901, song.rate, 1)
+    let row = p.w.one(s, 0x4803, "Segment", 0x010F)
+    p.w.points_at(row, 0x0201, DATA_WAY, 0x1B01, id_bytes(LABELS))
+    let parts = p.w.list(row, 0x1001, "Components")
+    for x in song.labels {
+        let m = p.w.member(parts, 0x0108)
+        p.w.points_at(m, 0x0201, DATA_WAY, 0x1B01, id_bytes(LABELS))
+        p.w.long(m, 0x0601, x.at)
+        p.w.words(m, 0x0602, out_title(x.name))
+    }
+}
+
+// The file of a recording, and where that lies in the container.
+priv fn Pen.recording(mut p: Pen, mobs: u64, sounds: u64, i: u64, f: OutFile, rate: u32, first: u32, size: u64, date: Vec<u8>) {
+    let key = p.mob_key(i)
+    let (m, inner) = p.mob(mobs, 0x0137, i, f.name, date)
+    let s = p.slot(inner, 1, f.name, rate)
+    let c = p.w.one(s, 0x4803, "Segment", 0x0111)
+    p.source(c, Vec.filled<u8>(32, 0), 0, f.frames)
+    let d = p.w.one(m, 0x4701, "EssenceDescription", 0x012C)
+    p.w.fraction(d, 0x3001, rate, 1)
+    p.w.long(d, 0x3002, f.frames)
+    p.w.points_at(d, 0x3004, CONTAINER_WAY, 0x1B01, id_bytes(INSIDE))
+    p.w.plain(d, 0x3801, wav_head(f, rate))
+
+    let e = p.w.keyed(sounds, 0x0123, key)
+    p.w.plain(e, 0x2701, key)
+    p.w.recording(e, 0x2702, "Data", first, size)
+}
+
+// The head of the WAV file, as the host writes it too.
+priv fn wav_head(f: OutFile, rate: u32) -> Vec<u8> {
+    let v: Vec<u8> = []
+    let (each, data) = (f.channels * 3, wav_data(f).to_u32())
+    v.push_str("RIFF")
+    v.push_u32_le(36 + data + data % 2)
+    v.push_str("WAVEfmt ")
+    v.push_u32_le(16)
+    v.push_u16_le(1)
+    v.push_u16_le(f.channels.to_u16())
+    v.push_u32_le(rate)
+    v.push_u32_le(rate * each)
+    v.push_u16_le(each.to_u16())
+    v.push_u16_le(24)
+    v.push_str("data")
+    v.push_u32_le(data)
+    v
+}

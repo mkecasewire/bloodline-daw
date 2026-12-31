@@ -129,7 +129,8 @@ fn AdditiveVoice.aim(mut t: AdditiveVoice, n: Note, v: Values, rate: f64, limit:
         // Fade the entire group before its highest partial can fold back.
         if high >= 1.0 { break }
         level *= ratio
-        t.weight[band] = (level * std.f64.min(1.0, 5.0 - 5.0 * high)).to_f32()
+        // Numbers just above nothing are slow to work with.
+        t.weight[band] = if level < 1.0e-15 { 0.0 } else { (level * std.f64.min(1.0, 5.0 - 5.0 * high)).to_f32() }
         t.speed[band] = (speed * ADDITIVE_TURN).to_u32()
         t.octaves += 1
     }
