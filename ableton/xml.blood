@@ -116,6 +116,14 @@ fn Parsing.go(mut p: Parsing, until: u64) fails { Refused } {
     p.at = at
 }
 
+// Makes room for as many elements as there will be if the rest is like the beginning, but for no more bytes than the file has.
+// Moving millions of elements to a larger place later would take too long.
+fn Parsing.make_room(mut p: Parsing) {
+    let size = p.doc.data.len()
+    let like = p.doc.nodes.len() * (size / std.num.max(p.at, 1) + 1)
+    p.doc.nodes.reserve(std.num.min(like + like / 8, size / 20))
+}
+
 // Every element must have been closed.
 fn Parsing.done(p: Parsing) fails { Refused } {
     if p.open.len() != 1 || p.doc.nodes.len() == 1 { fail refuse("the file is damaged") }

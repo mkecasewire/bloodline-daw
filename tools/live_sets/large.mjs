@@ -24,3 +24,11 @@ export function largeSet(bytes, tracks = 200) {
   const [{ xml }] = small
   return xml.replace(between(xml, 'Tracks'), () => made.join(''))
 }
+
+/** A set of one track with one clip of `count` notes, which begin in no order. */
+export function longClip(count) {
+  const value = (name, x) => `<${name} Value="${x}" />`
+  const notes = Array.from({ length: count }, (_, i) => `<MidiNoteEvent Time="${(i * 17.25) % count}" Duration="0.25" Velocity="${1 + (i % 127)}" OffVelocity="64" />`)
+  const clip = `<MidiClip>${value('CurrentStart', 0)}${value('CurrentEnd', count)}<Loop>${value('LoopStart', 0)}${value('LoopEnd', count)}${value('LoopOn', false)}</Loop>${value('Name', 'Long take')}<Notes><KeyTracks><KeyTrack><Notes>${notes.join('')}</Notes>${value('MidiKey', 60)}</KeyTrack></KeyTracks></Notes></MidiClip>`
+  return `<Ableton><LiveSet><Tracks><MidiTrack Id="1"><DeviceChain><MainSequencer><ClipTimeable><ArrangerAutomation><Events>${clip}</Events></ArrangerAutomation></ClipTimeable></MainSequencer></DeviceChain></MidiTrack></Tracks></LiveSet></Ableton>`
+}

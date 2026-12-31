@@ -164,6 +164,7 @@ struct Reader {
     // Settings of plugins that an automated macro moves.
     foreign_moves: u64 = 0
     groups: Vec<Group> = []
+    ahead: Ahead = Ahead {}
     // There are more tracks than a project can hold.
     enough: bool = false
 }
@@ -195,10 +196,14 @@ pub fn Reader.leave(mut r: Reader, move text: str) { r.set.left_out.push(move te
 
 pub fn Reader.change(mut r: Reader, move text: str) { r.set.changed.push(move text) }
 
-pub fn Reader.song(mut r: Reader, live: u32) {
-    // Live 12 calls the master track the main track.
+// Live 12 calls the master track the main track.
+fn Reader.main_track(r: Reader, live: u32) -> u32 {
     let main = r.doc.child(live, "MasterTrack")
-    if main == 0 { main = r.doc.child(live, "MainTrack") }
+    if main == 0 { r.doc.child(live, "MainTrack") } else { main }
+}
+
+pub fn Reader.song(mut r: Reader, live: u32) {
+    let main = r.main_track(live)
     let mixer = r.doc.find(main, "DeviceChain/Mixer")
     let own = r.doc.num(mixer, "Tempo/Manual") ?? 120.0
     r.set.bpm = std.f64.clamp(own, MIN_BPM, MAX_BPM)

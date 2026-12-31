@@ -2786,7 +2786,8 @@ Host requests are `165` (start: `goal * 1000 + percent`), `166` (listen: `1` bef
 `transform`, so it goes on turning while a call into the app holds up the page.
 
 1. `web/set-reader.js` unpacks the `.als` file (gzip), hands the XML to `app_live_add` in pieces and calls `app_live_read`,
-   for at most 8 ms at a time, so that the page moves. The song can be changed meanwhile. `ableton.Reading` turns the arrangement,
+   for at most 8 ms at a time, so that the page moves. The song can be changed meanwhile. `ableton/ahead.blood`
+   reads the notes of a long clip and the points of a long curve in pieces, too. `ableton.Reading` turns the arrangement,
    the Session View and the mixer into plain data, and says in words what it changes and leaves out.
 2. `app_live_needs` answers `{ files: [{ path, size, seconds }], sources: [{ file, map, semitones }], conversions }`. A page cannot open
    those paths, so the [companion app](design/companion.md) hands over those it finds there (`look`, `read`). For the

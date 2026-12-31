@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { gzipSync } from 'node:zlib'
-import { largeSet } from '../tools/live_sets/large.mjs'
+import { largeSet, longClip } from '../tools/live_sets/large.mjs'
 import { readSet } from './set-reader.js'
 import { instantiate, lend, pull } from './wasm.js'
 
@@ -59,6 +59,28 @@ test('Cancel in the middle leaves the song as it was changed meanwhile', { skip 
   const cancel = new AbortController()
   setTimeout(() => cancel.abort(), 20)
   assert.equal(await app.go(packed(xml), { signal: cancel.signal, ready: () => new Promise(() => {}) }), false)
+})
+
+test('one clip with 100,000 notes is read in many short calls, and Cancel stops in the middle of it', { skip }, async () => {
+  const set = encode(longClip(100_000))
+  // `stop` ends the reading after that many calls; the clip begins once the elements are found, at a share of 0.3.
+  const run = async (stop) => {
+    const app = open()
+    const cancel = new AbortController()
+    let calls = 0
+    const exports = { ...app.x, app_live_read(h) {
+      const share = app.x.app_live_read(h)
+      if (share >= 0.3 && ++calls === stop) cancel.abort()
+      return share
+    } }
+    return { app, done: await app.go(packed(set), { exports, signal: cancel.signal }), calls }
+  }
+  const { app, done, calls } = await run()
+  assert(done && calls > 150, `the clip took ${calls} calls`)
+  assert.match(build(app), /Long take/)
+  const stopped = await run(50)
+  assert.deepEqual([stopped.done, stopped.app.read('app_live_needs')], [false, ''])
+  assert(stopped.calls < 80, `it went on for ${stopped.calls - 50} calls`)
 })
 
 test('a file that is no set is refused', { skip }, async () => {

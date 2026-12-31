@@ -8,7 +8,8 @@ priv const MANY: u32 = 4000
 // The share of the work that is done once the elements are found, roughly.
 priv const FOUND: f64 = 0.3
 
-priv enum Stage { Elements, Song, Tracks { next: u32 }, Rest, Done }
+@derive(Copy)
+priv enum Stage { Elements, Main, Song, Tracks { next: u32 }, Returns, Rest, Done }
 
 /// A set that is being read.
 pub struct Reading {
@@ -17,6 +18,8 @@ pub struct Reading {
     stage: Stage = .Elements
     live: u32 = 0
     half: Option<HalfTrack> = .None
+    // Whether the long lists of the next track or clip were looked for.
+    planned: bool = false
 }
 
 /// Begins with an empty set and room for `size` bytes of XML.
@@ -32,21 +35,40 @@ pub fn Reading.add(mut x: Reading, bytes: [u8]) fails { Refused } {
 pub fn Reading.step(mut x: Reading) -> bool fails { Refused } {
     match x.stage {
         .Elements => {
+            let begun = x.parsing.at > 0
             x.parsing.go(x.parsing.at + STEP)?
+            if !begun { x.parsing.make_room() }
             if x.parsing.at < x.parsing.doc.data.len() { return false }
             x.parsing.done()?
             x.reader.doc = std.mem.replace(mut x.parsing.doc, Doc { data: [], nodes: [] })
             x.live = x.reader.doc.find(0, "Ableton/LiveSet")
             if x.live == 0 || x.reader.doc.find(x.live, "Tracks") == 0 { fail refuse("it is not an Ableton Live set") }
+            x.stage = .Main
+        }
+        .Main => {
+            x.reader.plan_track(x.reader.main_track(x.live))
             x.stage = .Song
         }
         .Song => {
+            if x.reader.read_ahead() { return false }
             x.reader.song(x.live)
             x.reader.grooves(x.live)
             x.stage = .Tracks { next: x.reader.doc.first(x.reader.doc.child(x.live, "Tracks")) }
         }
-        .Tracks { next } => x.track(next)
+        .Tracks { .. } => {
+            // A project can have ten thousand clips, and most are tiny.
+            let from = x.element()
+            while x.stage is .Tracks { next } && x.element() >= from && x.element() <= from + MANY {
+                if !x.track(next) { break }
+            }
+        }
+        .Returns => {
+            x.reader.ahead = Ahead {}
+            for t in x.reader.doc.all(x.reader.doc.child(x.live, "Tracks"), "ReturnTrack") { x.reader.plan_track(t) }
+            x.stage = .Rest
+        }
         .Rest => {
+            if x.reader.read_ahead() { return false }
             x.reader.returns(x.live)
             x.reader.scenes(x.live)
             x.reader.groove_report()
@@ -58,33 +80,44 @@ pub fn Reading.step(mut x: Reading) -> bool fails { Refused } {
     x.stage is .Done
 }
 
-priv fn Reading.track(mut x: Reading, node: u32) {
-    if std.mem.replace(mut x.half, .None) is .Some(half) {
-        let from = half.element()
-        while x.reader.clip(mut half) {
-            // A project can have ten thousand clips, and most are tiny.
-            if half.element() < from || half.element() > from + MANY {
-                x.half = .Some(half)
-                return
-            }
+// True if nothing long was read.
+priv fn Reading.track(mut x: Reading, node: u32) -> bool {
+    if !x.planned {
+        if x.half is .Some(half) {
+            if half.next < half.parts.len() { x.reader.plan_clip(half.parts[half.next]) }
+        } else {
+            x.reader.ahead = Ahead {}
+            if node != 0 { x.reader.plan_track(node) }
         }
-        x.reader.set.tracks.push(half.track)
+        x.planned = true
+    }
+    if x.reader.read_ahead() { return false }
+    x.planned = false
+    if std.mem.replace(mut x.half, .None) is .Some(half) {
+        if x.reader.clip(mut half) { x.half = .Some(half) } else { x.reader.set.tracks.push(half.track) }
     } else if node == 0 || x.reader.enough {
-        x.stage = .Rest
+        x.stage = .Returns
     } else {
         x.half = x.reader.track(node)
         x.stage = .Tracks { next: x.reader.doc.next(node) }
     }
+    true
+}
+
+// The number of the element that is read next, of the track after this one at its end.
+priv fn Reading.element(x: Reading) -> u32 {
+    if x.half is .Some(half) && half.next < half.parts.len() { return half.element() }
+    if x.stage is .Tracks { next } { next } else { 0 }
 }
 
 /// How much of the work is done, from 0 to 1.
 pub fn Reading.share(x: Reading) -> f64 {
     match x.stage {
         .Elements => FOUND * x.parsing.at.to_f64() / std.num.max(x.parsing.doc.data.len(), 1).to_f64()
-        .Song => FOUND
+        .Main | .Song => FOUND
         // The elements lie in the order of the file.
         .Tracks { next } => if next == 0 { 1.0 } else { FOUND + (1.0 - FOUND) * next.to_f64() / x.reader.doc.nodes.len().to_f64() }
-        .Rest | .Done => 1.0
+        .Returns | .Rest | .Done => 1.0
     }
 }
 

@@ -116,6 +116,14 @@ fn Reader.slot(mut r: Reader, mut track: Track, slot: u32, targets: Vec<Target>)
         mode: if mode >= 0.0 && mode <= 3.0 { mode.to_u32() } else { 0 }, legato: clip != 0 && r.doc.on(clip, "Legato") })
 }
 
+// What a clip in a slot plays. None for one without length.
+fn Reader.held_place(r: Reader, clip: u32) -> Option<Place> {
+    let from = r.doc.num(clip, "Loop/LoopStart") ?? 0.0
+    let to = r.doc.num(clip, "Loop/LoopEnd") ?? 0.0
+    if !(to > from) || from.abs() > FAR || to > FAR { return .None }
+    .Some(Place { start: 0.0, length: to - from, offset: from, loop_on: r.doc.on(clip, "Loop/LoopOn"), loop_start: from, loop_end: to })
+}
+
 fn Reader.held(mut r: Reader, clip: u32, targets: Vec<Target>) -> Held {
     let audio = r.doc.is(clip, "AudioClip")
     if !audio && !r.doc.is(clip, "MidiClip") { return .Nothing }
@@ -123,14 +131,11 @@ fn Reader.held(mut r: Reader, clip: u32, targets: Vec<Target>) -> Held {
         r.muted += 1
         return .Nothing
     }
-    let from = r.doc.num(clip, "Loop/LoopStart") ?? 0.0
-    let to = r.doc.num(clip, "Loop/LoopEnd") ?? 0.0
-    if !(to > from) || from.abs() > FAR || to > FAR {
+    let .Some(place) = r.held_place(clip) else {
         r.broken += 1
         return .Nothing
     }
-    let once = !r.doc.on(clip, "Loop/LoopOn")
-    let place = Place { start: 0.0, length: to - from, offset: from, loop_on: !once, loop_start: from, loop_end: to }
+    let once = !place.loop_on
     let made: Held = if audio { r.held_audio(clip, place, targets) } else if r.note_clip(clip, place, targets) is .Some(c) {
         .Notes { clip: c.clone(), once }
     } else { .Nothing }
