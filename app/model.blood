@@ -298,6 +298,7 @@ pub enum Msg {
     /// For the built-in sounds; see `on_builtin`.
     Builtin { msg: BuiltinMsg }
     ChordPads { msg: PadsMsg }
+    Gamepad { msg: GamepadMsg }
     Shapes { msg: ShapesMsg }
     TogglePreview
     Listen { action: ListenAction }
@@ -893,6 +894,7 @@ pub struct Model {
     pub panel_keys: PanelKeys = PanelKeys {}
     pub rotor: Rotor = Rotor {}
     pub chord_pads: ChordPads = ChordPads {}
+    pub gamepad: Gamepad = Gamepad {}
     pub chord_shapes: ChordShapes = ChordShapes {}
     pub loading: SongLoading = SongLoading {}
     pub moves: Moves = Moves {}

@@ -255,6 +255,9 @@ export function createNoteInput({ context, onNote, onFinger, onLift, onControl, 
   // Active note and sustain state per MIDI device and channel: deviceId -> Map<channel, { sustainDown, pressed, sustained }>.
   const midiState = new Map()
 
+  // Inputs that are not MIDI devices, such as a game controller. The browser does not list them.
+  const others = new Set()
+
   const mpe = createMpe()
 
   // Computer keyboard state: disabled until switched on.
@@ -501,6 +504,7 @@ export function createNoteInput({ context, onNote, onFinger, onLift, onControl, 
       }
     }
     for (const deviceId of [...midiState.keys()]) {
+      if (others.has(deviceId)) continue
       if (!byId.has(deviceId) || (selectedId !== null && selectedId !== deviceId)) {
         releaseMidiDevice(deviceId, now)
       }
@@ -690,6 +694,17 @@ export function createNoteInput({ context, onNote, onFinger, onLift, onControl, 
 
   return {
     connectMidi,
+
+    /** Takes a message from something that is not a MIDI device but plays like one, with its time in milliseconds. */
+    hear(deviceId, data, timeStamp) {
+      others.add(deviceId)
+      handleMidiMessage(deviceId, { data, timeStamp })
+    },
+
+    /** Lets go of all that `hear` got from it. */
+    unplug(deviceId) {
+      if (!closed) releaseMidiDevice(deviceId, audioTime())
+    },
 
     /** Connected MIDI inputs as `{ id, name, manufacturer, state }`. */
     devices: () => lastDevices.map((device) => ({ ...device })),
