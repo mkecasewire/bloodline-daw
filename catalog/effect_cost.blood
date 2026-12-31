@@ -20,7 +20,7 @@ pub fn effect_cost(kind: u32) -> u32 {
         CLIPPER => 20
         SPACE => 20
         PITCHER => 18
-        SATURATOR => 15
+        SATURATOR => 16
         SHIFTER => 15
         PHASER => 15
         GRAINS => 14
@@ -49,13 +49,13 @@ pub fn effect_cost(kind: u32) -> u32 {
         GATE => 4
         STEP_FX => 4
         GLITCH => 4
+        TAPS => 4
         EQUALISER => 3
-        DUCKER => 2
-        BITCRUSHER => 2
-        DELAY => 2
+        DUCKER => 3
+        BITCRUSHER => 3
+        DELAY => 3
         VOLUME_SHAPE => 2
         LIMITER => 2
-        TAPS => 4
         _ => 1
     }
 }
