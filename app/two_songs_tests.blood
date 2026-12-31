@@ -28,7 +28,7 @@ priv fn two_songs_rig() -> (Rig, Vec<u32>) {
     assert choose_song_file(mut r.m, 0, 1, "Song in A minor") && choose_song_file(mut r.m, 1, 2, "Chords")
     r.redraw()
     r.press_button("Put together")
-    assert asked(mut r) == "395:3" && two_songs_request(r.m) == "{\"clips\":[0,0],\"files\":[1,2],\"tempos\":[0,0]}"
+    assert asked(mut r) == "395:3" && two_songs_request(r.m) == "{\"clips\":[0,0],\"files\":[1,2],\"tempos\":[0.0,0.0]}"
     let made: Vec<u32> = [sample(mut r.m, "Voice", 25.0), sample(mut r.m, "Drums", 64.5), sample(mut r.m, "Bass", 64.5), sample(mut r.m, "Rest", 64.5)]
     let json = std.json.encode(HeardSongs { voice: invented_voice(), music: invented_chords() })
     assert take_two_songs(mut r.m, 0.5, [], []) && take_two_songs(mut r.m, 1.0, made, std.bytes.of_str(json))
@@ -71,10 +71,10 @@ test "two songs come with the tempo of a clip, or else with that of its file" {
     let clip = r.m.song.project().clips[0].clone()
     r.m.two_songs = TwoSongs { sides: [SongSide { clip: clip.id }, SongSide { file: 1 }], stage: .Working }
     r.m.menu = .TwoSongs
-    assert r.m.song.set_sample_bpm(clip.sample, 90.0) && two_songs_request(r.m).contains("\"tempos\":[90,0]")
+    assert r.m.song.set_sample_bpm(clip.sample, 90.0) && two_songs_request(r.m).contains("\"tempos\":[90.0,0.0]")
     r.m.song.begin()
     assert r.m.song.set_clip_tempo(clip.id, 112.0)
-    assert two_songs_request(r.m).contains("\"tempos\":[112,0]")
+    assert two_songs_request(r.m).contains("\"tempos\":[112.0,0.0]")
 }
 
 test "the two songs become two groups in one undo step, with tempo, pitch and start still free" {
