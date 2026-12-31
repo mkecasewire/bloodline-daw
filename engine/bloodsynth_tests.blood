@@ -1,0 +1,32 @@
+/// Bloodsynth in the engine: notes of the song, notes by hand, and Stop.
+namespace engine
+
+priv fn bloodsynth_player(sound: u32, written: [Placed]) -> Engine {
+    let e = open()
+    let words = with_devices(with_notes(plan([1.0], []), written), [(9.0, 0.0, catalog.BLOODSYNTH)])
+    words[settings_at(1)] = sound.to_f64()
+    assert e.set_plan(words) == PLAN_OK
+    e
+}
+
+test "Bloodsynth plays the notes of the song and those by hand" {
+    let written = bloodsynth_player(0, [note(100, 4000, 60)])
+    assert written.play(0.0)
+    let (l, _) = render(mut written, 4000, 128)
+    assert silent(l[0..100]) && loudest(l) > 0.01
+    let by_hand = bloodsynth_player(0, [])
+    press(mut by_hand, 60)
+    let (h, _) = render(mut by_hand, 2000, 128)
+    assert loudest(h) > 0.01
+}
+
+test "Stop fades a Bloodsynth drum that rings on after its note" {
+    if !bloodsynth.built(28) { return }
+    let e = bloodsynth_player(28, [note(0, 10, 57)])
+    assert e.play(0.0)
+    let _ = render(mut e, 300, 64)
+    assert sounds_for(mut e, 500)
+    e.stop()
+    let _ = render(mut e, 200, 64)
+    assert !e.is_ringing() && !sounds_for(mut e, 500)
+}
