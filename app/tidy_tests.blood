@@ -1,0 +1,78 @@
+/// Tests for the window that tidies up a song, with real events.
+namespace app;
+
+// Two tracks of audio that say nothing by their names, a bare track, one with an instrument, and an effect that is off.
+priv fn messy_rig() -> Rig {
+    let r = Rig.empty()
+    let kick = sample(mut r.m, "Kick01.wav", 2.0)
+    let vox = sample(mut r.m, "lead vox dry", 2.0)
+    for (name, file) in [("Audio 47", kick), ("Audio 48", kick), ("Verse", vox)] {
+        let id = r.m.song.add_track(name) ?? 0
+        assert r.m.song.add_clip(id, file, 0.0).is_some() && r.m.song.set_track_colour(id, 9)
+    }
+    for name in ["MIDI 3", "Keys"] { r.m.song.set_track_colour(r.m.song.add_track(name) ?? 0, 9) }
+    assert r.m.song.set_instrument(r.m.song.project().tracks[4].id, catalog.PIANO).is_some()
+    let off = r.m.song.add_effect(r.m.song.project().tracks[0].id, catalog.DELAY, 0) ?? 0
+    r.m.song.set_device_on(off, false)
+    r.redraw()
+    r
+}
+
+priv fn open_tidy_window(mut r: Rig) { r.m.on_tidy(.Open); r.redraw() }
+
+priv fn said(name: str) -> str { if kind_of_name(name) is .Some((kind, label)) { "${kind.name()} $label" } else { "" } }
+
+test "names say what a track is, and plain ones do not" {
+    assert said("Kick01.wav") == "Drums Kick" && said("bass drum 2") == "Drums Kick" && said("BASS_loop_120") == "Bass Bass" && said("tr808") == "Bass 808"
+    assert said("Backing Vocals") == "Voice Voice" && said("lead vox") == "Voice Voice" && said("Submarine") == "" && said("Pianola") == ""
+    assert is_plain_name("Audio 47") && is_plain_name("12-MIDI") && is_plain_name("  ") && !is_plain_name("Verse") && !is_plain_name("Audio Anna")
+}
+
+test "what is ticked happens in one step, and the rest stays" {
+    let r = messy_rig()
+    open_tidy_window(mut r)
+    assert r.m.menu is .Tidy && r.controls("MIDI 3: an empty track").len() == 1 && r.controls("Keys: an empty track with an instrument").len() == 1 && r.controls("Audio 47: Delay is switched off").len() == 1
+    r.click_on(0, "Drums, bass, chords, melody, voice and effects below each other")
+    r.click_on(0, "A group for each kind that has more than one track")
+    r.click_on(0, "Tidy up")
+    let p = r.m.song.project()
+    assert r.m.menu is .None && [(t.name.clone(), t.colour) for t in p.tracks] == [("Drums", 0), ("Kick", 0), ("Kick 2", 0), ("Verse", 7), ("Keys", 9)]
+    assert p.tracks[1].effects.is_empty() && p.tracks[1].group == p.tracks[0].id
+    r.key(CTRL, 122.0)
+    assert [t.name.clone() for t in r.m.song.project().tracks] == ["Audio 47", "Audio 48", "Verse", "MIDI 3", "Keys"]
+    r.key(CTRL, 122.0)
+    assert r.m.song.device(r.m.song.project().tracks[0].effects[0].id) is .Some(d) && d.on
+}
+
+test "a name, a kind and its colour are changed in the list" {
+    let r = messy_rig()
+    open_tidy_window(mut r)
+    r.click_on(0, "New name of Audio 48")
+    if r.m.edit is .Some(e) { let field = e.field.clone(); field.set("Boom"); r.m.edit = .Some(Edit { what: e.what, field, focused: true }) }
+    r.click_on(0, "Kind of Audio 47: Drums")
+    r.click_on(0, "Another colour for Bass")
+    r.click_on(0, "Change Verse")
+    r.click_on(0, "Tidy up")
+    let p = r.m.song.project()
+    assert [(t.name.clone(), t.colour) for t in p.tracks] == [("Bass", 2), ("Boom", 0), ("Verse", 9), ("Keys", 9)]
+}
+
+test "stereo files with two equal sides are found and replaced once the host has mono copies" {
+    let r = messy_rig()
+    let wide = r.m.song.begin_sample("Room", 8000.0, 2, 8000) ?? 0
+    let tone: Vec<f32> = [0.5f32 for _ in 0..8000]
+    r.m.song.feed_sample(wide, tone, tone)
+    let clip = r.m.song.add_clip(r.m.song.project().tracks[0].id, wide, 40.0) ?? 0
+    open_tidy_window(mut r)
+    assert r.m.tidy_job().contains("\"make\":false,\"samples\":[$wide]") && r.m.end_tidy_job([wide, 999])
+    r.redraw()
+    assert r.m.tidy_job().is_empty() && r.controls("Room: both sides are the same").len() == 1
+    r.click_on(0, "Tidy up")
+    assert r.m.menu is .Tidy && r.m.tidy_job().contains("\"make\":true,\"samples\":[$wide]")
+    let mono = sample(mut r.m, "Room", 1.0)
+    assert r.m.end_tidy_job([wide, mono]) && r.m.song.clip(clip) is .Some(c) && c.sample == mono && r.m.song.project().tracks[0].name == "Kick"
+    // Closing the window ends the job.
+    open_tidy_window(mut r)
+    r.m.menu = .None
+    assert r.m.tidy_job().is_empty() && !r.m.end_tidy_job([])
+}
