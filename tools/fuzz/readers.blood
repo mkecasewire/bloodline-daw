@@ -263,6 +263,36 @@ pub fn read_audacity(data: [u8]) -> u32 {
     0
 }
 
+/// Checks that everything the AAF reader returns is finite, in range and names what exists.
+@export("read_aaf")
+pub fn read_aaf(data: [u8]) -> u32 {
+    let p = aaf.read(data) catch { aaf.Refused { .. } => return 2 }
+    if p.tracks.is_empty() || p.sounds.len() > aaf.MAX_SOUNDS { return BAD_OUTPUT }
+    for s in p.sounds {
+        if s.parts.is_empty() || s.parts.len() > 2 { return BAD_OUTPUT + 1 }
+        for x in s.parts {
+            if !time(x.rate) || x.channels == 0 { return BAD_OUTPUT + 2 }
+            for q in x.spans { if q.at > data.len() || q.len > data.len() - q.at { return BAD_OUTPUT + 3 } }
+        }
+    }
+    for t in p.tracks {
+        if !(t.pan >= -1.0 && t.pan <= 1.0) { return BAD_OUTPUT + 4 }
+        let end: f64 = 0.0
+        for c in t.clips {
+            if c.sound >= p.sounds.len() || !time(c.start) || !time(c.offset) || !(c.dur > 0.0) || !time(c.gain) { return BAD_OUTPUT + 5 }
+            if !time(c.fade_in) || !time(c.fade_out) || !time(c.cross_in) || !time(c.cross_out) || c.line.len() > aaf.MAX_LINE { return BAD_OUTPUT + 6 }
+            if c.start < end - 0.00001 { return BAD_OUTPUT + 7 }
+            end = c.start + c.dur
+            for k in 0..c.line.len() {
+                if !time(c.line[k].at) || !(c.line[k].level >= 0.0 && c.line[k].level <= aaf.MAX_LEVEL + 0.000001) { return BAD_OUTPUT + 8 }
+                if k > 0 && c.line[k].at < c.line[k - 1].at + 0.0009 { return BAD_OUTPUT + 9 }
+            }
+        }
+    }
+    for k in 1..p.labels.len() { if !(p.labels[k].at > p.labels[k - 1].at) { return BAD_OUTPUT + 10 } }
+    0
+}
+
 /// Checks that everything the LMMS reader returns is finite, in range and names what exists.
 @export("read_lmms")
 pub fn read_lmms(data: [u8]) -> u32 {

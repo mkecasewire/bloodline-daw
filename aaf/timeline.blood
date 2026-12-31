@@ -1,0 +1,581 @@
+/// Walks from the timeline of a session to its recordings. A clip names a master clip, which names a recording, and effects
+/// and transitions lie around them.
+namespace aaf
+
+priv const MAX_DEPTH: u64 = 32
+// Objects and points looked at. A small file can name the same objects again and again.
+priv const MAX_WORK: u64 = 4000000
+priv const NEAR: f64 = 0.000001
+priv const NO_MOB: str = "0000000000000000000000000000000000000000000000000000000000000000"
+
+// What a line or number means, as the format numbers it.
+priv const SOUND: (u64, u64) = (0x01030202_0200_0000, 0x060E2B34_04010101)
+priv const OLD_SOUND: (u64, u64) = (0x78E1EBE1_6CEF_11D2, 0x807D0060_08143E6F)
+priv const PICTURE: (u64, u64) = (0x01030202_0100_0000, 0x060E2B34_04010101)
+priv const OLD_PICTURE: (u64, u64) = (0x6F3C8CE1_6CEF_11D2, 0x807D0060_08143E6F)
+priv const TOP_LEVEL: (u64, u64) = (0x0D010102_0101_0700, 0x060E2B34_04010101)
+priv const MONO_GAIN: (u64, u64) = (0x9D2EA894_0968_11D3, 0x8A380050_040EF7D2)
+priv const STEREO_GAIN: (u64, u64) = (0x9D2EA895_0968_11D3, 0x8A380050_040EF7D2)
+priv const MONO_PAN: (u64, u64) = (0x9D2EA893_0968_11D3, 0x8A380050_040EF7D2)
+priv const MIXDOWN: (u64, u64) = (0x8D896AD0_2261_11D3, 0x8A4C0050_040EF7D2)
+priv const AMPLITUDE: (u64, u64) = (0xE4962321_2267_11D3, 0x8A4C0050_040EF7D2)
+priv const PAN: (u64, u64) = (0xE4962322_2267_11D3, 0x8A4C0050_040EF7D2)
+priv const HOLD: (u64, u64) = (0x5B6C85A5_0EDE_11D3, 0x80A90060_08143E6F)
+// Every kind of audio that is made smaller has a number that begins so.
+priv const PACKED: u64 = 0x04020202
+
+// A timeline, a master clip or a recording.
+struct Mob { class: u8, key: str, name: str, usage: Option<(u64, u64)>, slots: Vec<Slot>, form: Option<u64> }
+
+// A track of one. `rate` is how many of its units are a second, and `kind` what it carries.
+struct Slot { id: u32, name: str, rate: f64, origin: f64, segment: Option<u64>, kind: Option<(u64, u64)>, channel: u32, moving: bool }
+
+// A fade: where it begins on the timeline, or ends if it goes down, and how long it is.
+@derive(Copy)
+struct Fade { at: f64 = 0.0, len: f64 = 0.0 }
+
+// Where a part of a segment is heard: from `from` seconds in it, for `dur` seconds, at `at` on the timeline.
+struct Place {
+    at: f64, from: f64, dur: f64
+    depth: u64 = 0
+    name: str = ""
+    gain: f64 = 1.0
+    pan: Option<f64> = .None
+    rise: Fade = Fade {}
+    fall: Fade = Fade {}
+    pick: i32 = -1
+}
+
+// A clip as it was found. `right` is a second recording for the right side, and `lane` counts what sounds at the same time.
+struct Found { clip: Clip, left: u64, right: Option<u64> = .None, pan: Option<f64> = .None, lane: u64 = 0 }
+
+// A recording that is in use: its mob and the channel.
+@derive(Copy, Eq)
+struct Source { mob: u64, pick: i32 }
+
+struct Work {
+    o: Opening
+    p: Project = Project {}
+    mobs: Vec<Mob> = []
+    by_key: Map<str, u64> = Map.new()
+    essence: Map<str, u64> = Map.new()
+    effects: Vec<u64> = []
+    sources: Vec<Source> = []
+    by_source: Map<str, u64> = Map.new()
+    pairs: Map<str, u64> = Map.new()
+    known: Map<u64, Vec<Span>> = Map.new()
+    out: Vec<Found> = []
+    // Level lines around the place, on the timeline.
+    lines: Vec<Vec<Point>> = []
+    work: u64 = 0
+}
+
+priv fn Work.leave_out(mut w: Work, text: str) { if !w.p.left_out.contains(text) && w.p.left_out.len() < 200 { w.p.left_out.push(text.clone()) } }
+
+priv fn Work.spend(mut w: Work, n: u64) fails { Refused } {
+    w.work += n
+    if w.work > MAX_WORK { fail refuse("It is too complicated.") }
+}
+
+priv fn Work.look(mut w: Work, storage: u64) -> Thing fails { Refused } {
+    w.spend(1)?
+    w.o.thing(storage)
+}
+
+priv fn key_text(data: [u8]) -> str {
+    let out: Vec<u8> = []
+    for b in data { out.push_hex(b.to_u64(), 2, .Lower) }
+    std.text.from_utf8_lossy(out)
+}
+
+fn Work.read(mut w: Work) fails { Refused } {
+    let root = w.look(0)?
+    let .Some(at) = w.o.one(root, 2) else { fail refuse("It is not an AAF file.") }
+    let header = w.look(at)?
+    let .Some(inside) = w.o.one(header, 0x3B03) else { fail damaged() }
+    let content = w.look(inside)?
+    if w.o.one(header, 0x3B04) is .Some(k) {
+        let dictionary = w.look(k)?
+        w.effects = w.o.many(dictionary, 0x2603)
+    }
+    for k in w.o.many(content, 0x1902) {
+        let t = w.look(k)?
+        if w.o.recording(t, 0x2702) is .Some(stream) { w.essence.insert(key_text(w.o.field(t, 0x2701, PLAIN)), stream) }
+    }
+    for k in w.o.many(content, 0x1901) { w.read_mob(k)? }
+    let first = key_text(w.o.key(header, 0x3B08))
+    let .Some(top) = w.timeline(first) else { fail refuse("It has no timeline with sound.") }
+    w.p.name = w.mobs[top].name.clone()
+    for i in 0..w.mobs.len() {
+        if i != top && w.mobs[i].class == 0x35 && (w.mobs[i].usage is .Some(u) && u == TOP_LEVEL) {
+            let name = w.mobs[i].name.clone()
+            w.leave_out("The timeline “$name”. Only one can be opened.")
+        }
+    }
+    w.read_timeline(top)?
+}
+
+priv fn Work.read_mob(mut w: Work, storage: u64) fails { Refused } {
+    let t = w.look(storage)?
+    if t.class != 0x35 && t.class != 0x36 && t.class != 0x37 { return }
+    let slots: Vec<Slot> = []
+    for k in w.o.many(t, 0x4403) {
+        let s = w.look(k)?
+        let moving = s.class == 0x3B
+        let rate = w.o.fraction(s, if moving { 0x4B01 } else { 0x4901 }) ?? 0.0
+        if rate <= 0.0 { continue }
+        let segment = w.o.one(s, 0x4803)
+        let kind = if segment is .Some(x) { let inner = w.look(x)?; w.o.target(inner, 0x0201) } else { Option<(u64, u64)>.None }
+        slots.push(Slot {
+            id: w.o.little(s, 0x4801), name: w.o.words(s, 0x4802), rate, origin: (w.o.count(s, 0x4B02) ?? 0.0) / rate, segment, kind
+            channel: w.o.little(s, 0x4804), moving
+        })
+    }
+    let key = key_text(w.o.field(t, 0x4401, PLAIN))
+    w.by_key.insert(key.clone(), w.mobs.len())
+    w.mobs.push(Mob { class: t.class, key, name: w.o.words(t, 0x4402), usage: w.o.id(t, 0x4408), slots, form: w.o.one(t, 0x4701) })
+}
+
+priv fn Slot.sounds(s: Slot) -> bool { s.moving && (s.kind is .Some(k) && (k == SOUND || k == OLD_SOUND)) }
+
+priv fn Mob.sounds(m: Mob) -> u64 {
+    let n: u64 = 0
+    for s in m.slots { if s.sounds() { n += 1 } }
+    n
+}
+
+// The one that the file names, or one that says it is on top, or the one with the most tracks.
+priv fn Work.timeline(w: Work, first: str) -> Option<u64> {
+    let (best, most) = (Option<u64>.None, 0u64)
+    for i in 0..w.mobs.len() {
+        let m: view Mob = w.mobs[i]
+        let sounds = m.sounds()
+        if m.class != 0x35 || sounds == 0 { continue }
+        let rank = sounds + if m.key == first { 2000000 } else if m.usage is .Some(u) && u == TOP_LEVEL { 1000000 } else { 0 }
+        if rank > most { best = .Some(i); most = rank }
+    }
+    best
+}
+
+priv fn Work.read_timeline(mut w: Work, top: u64) fails { Refused } {
+    let pictures: u64 = 0
+    for i in 0..w.mobs[top].slots.len() {
+        let .Some(segment) = w.mobs[top].slots[i].segment else { continue }
+        let (rate, kind, sounds) = (w.mobs[top].slots[i].rate, w.mobs[top].slots[i].kind, w.mobs[top].slots[i].sounds())
+        w.read_labels(segment, rate)?
+        if kind is .Some(k) && (k == PICTURE || k == OLD_PICTURE) { pictures += 1 }
+        if !sounds { continue }
+        let name = track_name(w.mobs[top].slots[i].name, w.p.tracks.len())
+        w.play(segment, rate, Place { at: 0.0, from: 0.0, dur: 1.0e9 })?
+        w.add_track(name)?
+    }
+    if pictures > 0 { w.leave_out(if pictures == 1 { "The picture track." } else { "$pictures picture tracks." }) }
+}
+
+// Time of day, and markers.
+priv fn Work.read_labels(mut w: Work, segment: u64, rate: f64) fails { Refused } {
+    let t = w.look(segment)?
+    let parts: Vec<u64> = if t.class == 0x0F { w.o.many(t, 0x1001) } else { [segment] }
+    let first = true
+    for k in parts {
+        let c = w.look(k)?
+        if c.class == 0x14 && first && w.p.begins.is_empty() {
+            let fps = w.o.little(c, 0x1502).to_u64()
+            let drop = w.o.little(c, 0x1503) > 0
+            if fps >= 1 && fps <= 1000 { w.p.begins = "${day_time(w.o.count(c, 0x1501) ?? 0.0, fps, drop)} at $fps frames a second" }
+        }
+        first = false
+        if c.class != 0x08 && c.class != 0x41 { continue }
+        let at = (w.o.count(c, 0x0601) ?? -1.0) / rate
+        let text = w.o.words(c, 0x0602)
+        if at >= 0.0 && w.p.labels.len() < MAX_LABELS { w.p.labels.push(Label { at, name: if text.trim().is_empty() { "Marker" } else { text } }) }
+    }
+}
+
+// Finds the clips of a part of a segment. `rate` is how many of its units are a second.
+priv fn Work.play(mut w: Work, segment: u64, rate: f64, move p: Place) fails { Refused } {
+    if p.depth > MAX_DEPTH { fail refuse("It is too complicated.") }
+    p.depth += 1
+    let t = w.look(segment)?
+    if w.o.count(t, 0x0202) is .Some(n) && (n > 0.0 || t.class != 0x0F) { p.dur = std.f64.min(p.dur, n / rate - p.from) }
+    if !(p.dur > 0.0) { return }
+    match t.class {
+        0x0F => w.play_row(t, rate, p)?
+        0x11 => w.play_source(t, rate, p)?
+        0x0A => w.play_effect(t, rate, p)?
+        0x0B => {
+            // The last one is heard. The others are there for it to refer to.
+            let slots = w.o.many(t, 0x0C01)
+            if !slots.is_empty() { w.play(slots[slots.len() - 1], rate, p)? }
+        }
+        0x0E => if w.o.one(t, 0x0F01) is .Some(k) { w.play(k, rate, p)? }
+        0x05 => {
+            let choices = w.o.many(t, 0x0501)
+            if !choices.is_empty() { w.play(choices[0], rate, p)? }
+        }
+        _ => {}
+    }
+}
+
+// A clip, gap or effect of a row: where it begins, how long it is, and its fades, in units.
+@derive(Copy)
+struct Piece { segment: u64, at: f64, len: f64, rise: f64, fall: f64 }
+
+priv fn Work.play_row(mut w: Work, t: Thing, rate: f64, p: Place) fails { Refused } {
+    let row: Vec<Piece> = []
+    let (at, rise) = (0.0f64, 0.0f64)
+    for k in w.o.many(t, 0x1001) {
+        let c = w.look(k)?
+        let len = std.f64.clamp(w.o.count(c, 0x0202) ?? 0.0, 0.0, 1.0e15)
+        if c.class == 0x17 {
+            // A transition lies over the end of what is before it and the beginning of what comes next.
+            at = std.f64.max(0.0, at - len)
+            if !row.is_empty() { let last = row.len() - 1; row[last].fall = len }
+            rise = len
+            continue
+        }
+        row.push(Piece { segment: k, at, len, rise, fall: 0.0 })
+        rise = 0.0
+        at += len
+    }
+    for x in row {
+        let start = x.at / rate
+        let from = std.f64.max(p.from, start)
+        let to = std.f64.min(p.from + p.dur, (x.at + x.len) / rate)
+        if to - from < NEAR { continue }
+        let inner = Place { at: p.at + from - p.from, from: from - start, dur: to - from, ..p.clone() }
+        if x.rise > 0.0 { inner.rise = Fade { at: inner.at + start - from, len: x.rise / rate } }
+        if x.fall > 0.0 { inner.fall = Fade { at: inner.at + (x.at + x.len) / rate - from, len: x.fall / rate } }
+        w.play(x.segment, rate, inner)?
+    }
+}
+
+priv fn Work.play_source(mut w: Work, t: Thing, rate: f64, move p: Place) fails { Refused } {
+    let key = key_text(w.o.field(t, 0x1101, PLAIN))
+    // It names nothing: silence.
+    if key == NO_MOB || key.is_empty() { return }
+    if w.o.count(t, 0x1202) is .Some(n) && n > 0.0 { p.rise = Fade { at: p.at - p.from, len: n / rate } }
+    if w.o.count(t, 0x1204) is .Some(n) && n > 0.0 && w.o.count(t, 0x0202) is .Some(len) { p.fall = Fade { at: p.at - p.from + len / rate, len: n / rate } }
+    p.from += (w.o.count(t, 0x1201) ?? 0.0) / rate
+    if p.name.is_empty() && w.by_key.get_cloned(key) is .Some(m) { p.name = w.mobs[m].name.clone() }
+    let .Some(m) = w.by_key.get_cloned(key) else {
+        w.leave_out("Clips whose recording the file does not describe.")
+        return
+    }
+    let channels = w.o.field(t, 0x1103, PLAIN)
+    if channels.len() == 4 { p.pick = std.num.min(number(channels, 0, 4), 256).to_i32() - 1 }
+    let several = w.o.field(t, 0x1104, PLAIN)
+    let slots: Vec<u32> = if several.len() == 8 { numbers(several) } else { [w.o.little(t, 0x1102)] }
+    if slots.len() == 1 { w.play_slot(m, slots[0], p)?; return }
+    let sides: Vec<Vec<Found>> = []
+    for id in slots {
+        let before = std.mem.replace(mut w.out, [])
+        w.play_slot(m, id, p.clone())?
+        sides.push(std.mem.replace(mut w.out, before))
+    }
+    w.join(move sides, true)
+}
+
+priv fn Work.play_slot(mut w: Work, m: u64, id: u32, move p: Place) fails { Refused } {
+    w.spend(w.mobs[m].slots.len())?
+    let .Some(k) = w.mobs[m].slots.find_index { s => s.id == id } else {
+        // A recording may name its audio without describing its tracks.
+        if w.mobs[m].form.is_some() { w.add_clip(m, p)? }
+        return
+    }
+    let (rate, origin, segment, channel) = (w.mobs[m].slots[k].rate, w.mobs[m].slots[k].origin, w.mobs[m].slots[k].segment, w.mobs[m].slots[k].channel)
+    p.from += origin
+    if w.mobs[m].class == 0x37 {
+        // One track for each channel of the same audio.
+        if p.pick < 0 && w.mobs[m].sounds() > 1 && channel >= 1 && channel <= 256 { p.pick = channel.to_i32() - 1 }
+        w.add_clip(m, p)?
+        return
+    }
+    if segment is .Some(x) { w.play(x, rate, p)? }
+}
+
+priv fn Work.play_effect(mut w: Work, t: Thing, rate: f64, move p: Place) fails { Refused } {
+    let inputs = w.o.many(t, 0x0B02)
+    let kind = w.o.target(t, 0x0B01) ?? (0u64, 0u64)
+    let whole = (w.o.count(t, 0x0202) ?? 0.0) / rate
+    let off = w.o.little(t, 0x0B04) > 0
+    let depth = w.lines.len()
+    let (gain, pan) = (kind == MONO_GAIN || kind == STEREO_GAIN, kind == MONO_PAN)
+    if (gain || pan) && !off {
+        for k in w.o.many(t, 0x0B03) {
+            let x = w.look(k)?
+            let what = w.o.id(x, 0x4C01) ?? (0u64, 0u64)
+            if gain && what != AMPLITUDE || pan && what != PAN { continue }
+            if x.class == 0x3D && w.o.value(x, 0x4D01) is .Some(value) {
+                if gain { p.gain *= std.f64.clamp(value, 0.0, 1000.0) } else { p.pan = .Some(std.f64.clamp(value * 2.0 - 1.0, -1.0, 1.0)) }
+            }
+            if x.class != 0x3E { continue }
+            if pan { w.leave_out("Pan that moves."); continue }
+            let line = w.line_of(x, p.at - p.from, whole)?
+            if !line.is_empty() { w.lines.push(line) }
+        }
+    }
+    if inputs.len() == 1 || off && !inputs.is_empty() {
+        if !gain && !pan && !off { let name = w.effect_name(kind)?; w.leave_out("The effect “$name” on clips.") }
+        w.play(inputs[0], rate, p)?
+        w.lines.truncate(depth)
+        return
+    }
+    let sides: Vec<Vec<Found>> = []
+    for k in inputs {
+        let before = std.mem.replace(mut w.out, [])
+        w.play(k, rate, p.clone())?
+        sides.push(std.mem.replace(mut w.out, before))
+    }
+    w.lines.truncate(depth)
+    w.join(move sides, kind != MIXDOWN)
+}
+
+priv fn Work.effect_name(mut w: Work, kind: (u64, u64)) -> str fails { Refused } {
+    for k in w.effects.clone() {
+        let t = w.look(k)?
+        if w.o.id(t, 0x1B01) is .Some(x) && x == kind { return w.o.words(t, 0x1B02) }
+    }
+    "unknown"
+}
+
+// The points of a value that changes, on the timeline. They are given as parts of the whole length.
+priv fn Work.line_of(mut w: Work, t: Thing, start: f64, whole: f64) -> Vec<Point> fails { Refused } {
+    let hold = w.o.target(t, 0x4E01) is .Some(x) && x == HOLD
+    let line: Vec<Point> = []
+    for k in w.o.many(t, 0x4E02) {
+        let c = w.look(k)?
+        let .Some(time) = w.o.fraction(c, 0x1A03) else { continue }
+        let .Some(value) = w.o.value(c, 0x1A02) else { continue }
+        let at = start + std.f64.clamp(time, -1000.0, 1000.0) * whole
+        let level = std.f64.clamp(value, 0.0, 1000.0)
+        let n = line.len()
+        if n > 0 && at < line[n - 1].at { continue }
+        if hold && n > 0 && at - line[n - 1].at > 0.002 { let before = line[n - 1].level; line.push(Point { at: at - 0.001, level: before }) }
+        line.push(Point { at, level })
+    }
+    line
+}
+
+// Puts together what sounds at the same time. Two sides with the same clips become stereo ones.
+priv fn Work.join(mut w: Work, move sides: Vec<Vec<Found>>, stereo: bool) {
+    let pair = stereo && sides.len() == 2
+    if pair && sides[0].len() == sides[1].len() {
+        let same = true
+        for i in 0..sides[0].len() { if !w.matches(sides[0][i], sides[1][i]) { same = false } }
+        if same {
+            for i in 0..sides[0].len() { w.out.push(Found { right: .Some(sides[1][i].left), ..sides[0][i].clone() }) }
+            return
+        }
+    }
+    for i in 0..sides.len() {
+        for x in sides[i] {
+            let pan = if pair { Option.Some(if i == 0 { -1.0f64 } else { 1.0f64 }) } else { x.pan }
+            w.out.push(Found { pan, lane: std.num.min(x.lane + i, 15), ..x.clone() })
+        }
+    }
+}
+
+priv fn same_time(a: f64, b: f64) -> bool { (a - b).abs() < 0.00001 }
+
+priv fn Work.matches(w: Work, a: Found, b: Found) -> bool {
+    if a.right.is_some() || b.right.is_some() || a.lane != b.lane || a.pan != b.pan { return false }
+    let (x, y): (view Clip, view Clip) = (a.clip, b.clip)
+    if !same_time(x.start, y.start) || !same_time(x.offset, y.offset) || !same_time(x.dur, y.dur) || x.gain != y.gain || x.line != y.line { return false }
+    if !same_time(x.fade_in, y.fade_in) || !same_time(x.fade_out, y.fade_out) { return false }
+    // One of them must not be stereo already.
+    let (l, r) = (w.sources[a.left], w.sources[b.left])
+    l.mob != r.mob || l.pick >= 0 && r.pick >= 0
+}
+
+priv fn level_at(line: [Point], at: f64) -> f64 {
+    let (low, high) = (0u64, line.len())
+    // The first point that lies later.
+    while low < high {
+        let middle = (low + high) / 2
+        if line[middle].at > at { high = middle } else { low = middle + 1 }
+    }
+    if low == 0 { return line[0].level }
+    if low == line.len() { return line[low - 1].level }
+    let (a, b) = (line[low - 1], line[low])
+    a.level + (b.level - a.level) * ((at - a.at) / (b.at - a.at))
+}
+
+// The product of all lines from `start` to `end` of the timeline.
+priv fn Work.levels(mut w: Work, start: f64, end: f64) -> Vec<Point> fails { Refused } {
+    let times: Vec<f64> = [start, end]
+    for line in w.lines { for q in line { if q.at > start + 0.001 && q.at < end - 0.001 { times.push(q.at) } } }
+    let looked: u64 = 0
+    for line in w.lines { looked += line.len() }
+    w.spend(looked / 16 + times.len() * w.lines.len())?
+    times.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+    let out: Vec<Point> = []
+    for at in times {
+        let n = out.len()
+        if n > 0 && at - out[n - 1].at < 0.001 { continue }
+        let level: f64 = 1.0
+        for line in w.lines { level *= level_at(line, at) }
+        out.push(Point { at, level: std.f64.min(level, 1000.0) })
+    }
+    thin(out)
+}
+
+// Keeps the points that matter most: each time the one that is furthest from the line so far.
+priv fn thin(line: [Point]) -> Vec<Point> {
+    let n = line.len()
+    if n == 0 { return [] }
+    // The kept points, and for each stretch after one the point that is furthest away.
+    let kept: Vec<u64> = [0, n - 1]
+    let worst: Vec<(u64, f64)> = [furthest(line, 0, n - 1)]
+    while kept.len() < MAX_LINE {
+        let best: u64 = 0
+        for i in 1..worst.len() { if worst[i].1 > worst[best].1 { best = i } }
+        let (at, off) = worst[best]
+        if off < 0.0005 { break }
+        kept.push(at)
+        kept.sort_u64()
+        worst[best] = furthest(line, kept[best], at)
+        worst.push(furthest(line, at, kept[best + 2]))
+        // In the order of the points.
+        let i = worst.len() - 1
+        while i > best + 1 { let x = worst[i]; worst[i] = worst[i - 1]; worst[i - 1] = x; i -= 1 }
+    }
+    [line[k] for k in kept]
+}
+
+priv fn furthest(line: [Point], from: u64, to: u64) -> (u64, f64) {
+    let (at, most) = (from, 0.0f64)
+    for i in from + 1..to {
+        let (a, b) = (line[from], line[to])
+        let off = (line[i].level - a.level - (b.level - a.level) * ((line[i].at - a.at) / (b.at - a.at))).abs()
+        if off > most { at = i; most = off }
+    }
+    (at, most)
+}
+
+// The clip of a recording, once the walk has come to one.
+priv fn Work.add_clip(mut w: Work, m: u64, p: Place) fails { Refused } {
+    if w.out.len() >= 2 * MAX_CLIPS { fail refuse("It has more clips than a song can hold.") }
+    let source = "$m ${p.pick}"
+    let left = w.by_source.get_cloned(source) ?? w.sources.len()
+    if left == w.sources.len() {
+        w.sources.push(Source { mob: m, pick: p.pick })
+        w.by_source.insert(source, left)
+    }
+    let clip = Clip { name: if p.name.is_empty() { w.mobs[m].name.clone() } else { p.name.clone() }, start: p.at, offset: p.from, dur: p.dur, gain: p.gain }
+    if clip.offset < 0.0 { clip.start -= clip.offset; clip.dur += clip.offset; clip.offset = 0.0 }
+    if clip.dur <= NEAR { return }
+    if p.rise.len > 0.0 && same_time(p.rise.at, p.at) { clip.fade_in = std.f64.min(p.rise.len, clip.dur) }
+    if p.fall.len > 0.0 && same_time(p.fall.at, p.at + p.dur) { clip.fade_out = std.f64.min(p.fall.len, clip.dur) }
+    if !w.lines.is_empty() {
+        let line = w.levels(clip.start, clip.start + clip.dur)?
+        let most: f64 = 0.0
+        for q in line { most = std.f64.max(most, q.level) }
+        // A line that never moves is only a level, and one that goes too high is lowered against it.
+        let flat = line.view_of().all { q => (q.level - most).abs() < 0.0005 }
+        if flat { clip.gain *= most } else {
+            let scale = std.f64.max(1.0, most / MAX_LEVEL)
+            clip.gain *= scale
+            for q in line { clip.line.push(Point { at: q.at - clip.start + clip.offset, level: q.level / scale }) }
+        }
+    }
+    w.out.push(Found { clip, left, pan: p.pan })
+}
+
+// Makes tracks of what was found on one of the session: one, or one for each lane.
+priv fn Work.add_track(mut w: Work, name: str) fails { Refused } {
+    let found = std.mem.replace(mut w.out, [])
+    let lanes: u64 = 1
+    for x in found { lanes = std.num.max(lanes, x.lane + 1) }
+    for lane in 0..lanes {
+        let clips: Vec<Clip> = []
+        let (pan, mixed) = (Option<f64>.None, false)
+        for x in found {
+            if x.lane != lane { continue }
+            if !clips.is_empty() && x.pan != pan { mixed = true }
+            if clips.is_empty() { pan = x.pan }
+            let .Some(sound) = w.sound_of(x)? else { continue }
+            clips.push(Clip { sound, ..x.clip.clone() })
+        }
+        if lane > 0 && clips.is_empty() { continue }
+        if mixed { w.leave_out("Pan that differs between the clips of a track.") }
+        if w.p.tracks.len() >= MAX_TRACKS { fail refuse("It has more tracks than a song can hold.") }
+        clips.sort_by { a, b => if a.start < b.start { .Less } else if a.start > b.start { .Greater } else { .Equal } }
+        for i in 1..clips.len() {
+            let before = clips[i - 1].clone()
+            meet(mut before, mut clips[i])
+            clips[i - 1] = before
+        }
+        clips.retain { c => c.dur > 0.0 }
+        let title = if lane == 0 { name.clone() } else { "$name ${lane + 1}" }
+        w.p.tracks.push(Track { name: title, pan: if mixed { 0.0 } else { pan ?? 0.0 }, clips })
+    }
+}
+
+priv fn Work.sound_of(mut w: Work, x: Found) -> Option<u64> fails { Refused } {
+    let other = if x.right is .Some(r) { r + 1 } else { 0 }
+    let pair = "${x.left} $other"
+    if w.pairs.get_cloned(pair) is .Some(k) { return .Some(k) }
+    if w.p.sounds.len() >= MAX_SOUNDS { w.leave_out("Clips of more than $MAX_SOUNDS recordings."); return .None }
+    let left = w.sources[x.left]
+    let name = x.clip.name.clone()
+    if name.trim().is_empty() { name = "Audio" }
+    let parts: Vec<Part> = [w.part(left)?]
+    if x.right is .Some(r) {
+        let right = w.sources[r]
+        // Both channels of one recording are simply all of it.
+        if right.mob == left.mob && left.pick == 0 && right.pick == 1 && parts[0].channels == 2 { parts[0].pick = -1 } else { parts.push(w.part(right)?) }
+    }
+    w.pairs.insert(pair, w.p.sounds.len())
+    w.p.sounds.push(Sound { name, parts })
+    .Some(w.p.sounds.len() - 1)
+}
+
+// What the file says of a recording: where it is and, for audio without a head, how it is stored.
+priv fn Work.part(mut w: Work, s: Source) -> Part fails { Refused } {
+    let part = Part { pick: s.pick }
+    if w.mobs[s.mob].form is .Some(k) {
+        let form = w.look(k)?
+        // Several descriptions, of picture and sound. The one of the sound counts.
+        if form.class == 0x44 {
+            for k in w.o.many(form, 0x3F01) { let x = w.look(k)?; if x.class == 0x42 || x.class == 0x47 || x.class == 0x48 { form = x } }
+        }
+        part.rate = std.f64.clamp(w.o.fraction(form, 0x3D03) ?? w.o.fraction(form, 0x3001) ?? 0.0, 0.0, 1.0e6)
+        part.channels = std.f64.clamp(w.o.count(form, 0x3D07) ?? 1.0, 1.0, 256.0).to_u32()
+        let packed = w.o.id(form, 0x3D06) is .Some(x) && x.0 >> 32 == PACKED
+        if form.class == 0x2C || form.class == 0x26 || packed { part.bits = 0 } else { part.bits = std.f64.clamp(w.o.count(form, 0x3D01) ?? 16.0, 1.0, 64.0).to_u32() }
+        let base = w.look(k)?
+        for l in w.o.many(base, 0x2F01) {
+            let x = w.look(l)?
+            let name = file_name(w.o.words(x, 0x4001))
+            if part.file.is_empty() && !name.is_empty() { part.file = name }
+        }
+    }
+    let key = w.mobs[s.mob].key.clone()
+    if w.essence.get_cloned(key) is .Some(stream) {
+        part.file = ""
+        part.spans = w.spans(stream)?
+    } else if part.file.is_empty() { part.file = w.mobs[s.mob].name.clone() }
+    part
+}
+
+// A stream can be followed once, and the left and the right side may both ask for it.
+priv fn Work.spans(mut w: Work, stream: u64) -> Vec<Span> fails { Refused } {
+    if w.known.get_cloned(stream) is .Some(spans) { return spans }
+    let spans = w.o.places(stream)?
+    w.known.insert(stream, spans.clone())
+    spans
+}
+
+fn Work.finish(move w: Work) -> Project fails { Refused } {
+    let clips: u64 = 0
+    for t in w.p.tracks { clips += t.clips.len() }
+    if clips == 0 { fail refuse("It has no clips with sound.") }
+    if clips > MAX_CLIPS { fail refuse("It has more clips than a song can hold.") }
+    w.p.labels.sort_by { a, b => if a.at < b.at { .Less } else if a.at > b.at { .Greater } else { .Equal } }
+    let labels: Vec<Label> = []
+    for l in w.p.labels { if labels.is_empty() || l.at > labels[labels.len() - 1].at { labels.push(l.clone()) } }
+    let Work { p, .. } = move w
+    p.labels = labels
+    p
+}

@@ -67,6 +67,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   more, all equally long and loud, and a sing-along video if the words have times. Read more in [Export](export.md).
 - **Hold a chord with no hands.** The new effect **Hold** keeps notes after you let go, until the next chord or until you press their
   keys again, or adds a bass note to all you play. Read more in [Notes](notes.md).
+- **Open a session from Pro Tools, Logic, Cubase or Premiere.** Drop an AAF file on the window. Tracks, clips, fades, clip gain and the
+  recordings inside come along, and a preview shows what stays out. [Import AAF session…](app) Read more in [Files](files.md).
 - **Open scores of MuseScore as they are.** Drop a `.mscz` file of MuseScore 3 or 4 on the arrangement. Chord names, repeats, words
   and loudness come along, and a preview shows what stays out. [Import sheet music…](app) Read more in [Files](files.md).
 - **Make a beat in fewer clicks.** In **Steps**, drag along a row to fill it. Every row in view now takes clicks.
