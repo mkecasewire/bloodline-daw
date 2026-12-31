@@ -202,6 +202,7 @@ pub fn search_words(kind: u32) -> str {
         REEDBOX => "harmonica melodica bandoneon squeezebox folk musette"
         SIX => "dx7 fm syx sysex 80s electric piano bells yamaha"
         BLOODSYNTH => "piano harpsichord strings real orchestra guitar brass keys"
+        VECTOR => "vector morph joystick square corners blend pad"
         _ => ""
     }
 }
