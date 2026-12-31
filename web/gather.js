@@ -222,7 +222,7 @@ export async function readSound({ file, kind }, decode) {
     throw Error('it is damaged, or the browser cannot read this kind of file')
   }
   if (!sample.channels[0]?.length) throw Error('there is no sound in it')
-  return { sample, silent: isSilent(sample), tags: await readTags(file), print: await fingerprint(sample) }
+  return { sample, silent: isSilent(sample), tags: await readTags(file, { seconds: sample.channels[0].length / sample.rate }), print: await fingerprint(sample) }
 }
 
 /** Equal for equal sound, whatever the file's name, tags or lossless format. */

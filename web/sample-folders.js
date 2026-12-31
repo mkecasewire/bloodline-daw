@@ -390,7 +390,7 @@ export function createSampleFolders({ app, pickFolder, pickFiles, companion = ()
   /** Tells the app the key in the tags of a file, or finds it in the sound. `wanted()` is false once it is of no use. */
   function tellKey(number, sample, tags, seconds, wanted) {
     // The app reads the name by itself, and knows drums.
-    if (tags.key && !factsFromName(files[number][2]).key) app.key(number, tags.key.tonic, tags.key.minor, 1, 0)
+    if (tags.key && !factsFromName(files[number][2]).key) app.key(number, tags.key.tonic, tags.key.minor, 1, tags.key.minor == null ? -1 : 0)
     search = search.then(async () => {
       if (!wanted() || !app.unkeyed(number, seconds)) return
       const { key, runnerUp } = await findKey(sample)
@@ -470,10 +470,10 @@ export function createSampleFolders({ app, pickFolder, pickFiles, companion = ()
     async make({ file, place }) {
       const { sample, tags } = await sound(file)
       const seconds = sample.channels[0].length / sample.rate
-      const own = tags.bpm ?? 0
+      const own = tags.oneShot ? 0 : tags.bpm ?? 0
       await tellKey(file, sample, tags, seconds, () => place || last.number === file)
       const bpm = app.heard(file, own, seconds)
-      if (place) return { ...sample, bpm: own || (await findTempo(sample)) }
+      if (place) return { ...sample, bpm: tags.oneShot ? 0 : own || (await findTempo(sample)) }
       if (seconds > LONGEST_LOOP_S) return sample
       const semitones = app.shift(file)
       const ratio = bpm ? own / bpm : 1

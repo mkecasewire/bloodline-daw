@@ -1646,6 +1646,7 @@ app_preview_state(h, id: u32, position_s: f64, playing: bool)     file player st
 app_import_begin(h, name: [u8], sample_rate: f32, channels: u32, frames: u32) -> u32     sample id, 0 on failure
 app_import_feed(h, id: u32, left: [f32], right: [f32]) -> bool       in order; updates waveform peaks
 app_import_again(h, id: u32) -> bool             feeds a stored sample anew, all of it, after a part of it changed
+app_import_loop(h, id: u32, bpm: f64, tonic: i32, mode: i32, measured: f64) -> bool   tagged loop, tonic 0–11 or −1, mode 0 major, 1 minor or −1 unknown, measured BPM or 0
 app_import_tempo(h, id: u32, bpm: f64) -> bool   the tempo recognised in it, before app_import_end
 app_import_recorded(h, id: u32, at_s: f64, new: bool) -> bool   where its file says it was recorded, offered in the status bar if `new`; not in the saved song
 app_stretch_next(h, mut out: [f64]) -> u32       the stretched audio to make, the most urgent first, 13 numbers each: id, sample, speed, semitones, the beginning and length of a window in seconds (length 0 for the whole sample), 1 if that is a part and 0 if it is a loop, the second of the sample where it is needed first, the seconds until then, 1 if other audio stands in, and how many heard clips and how many silent ones wait, then the stretch mode
@@ -1725,7 +1726,7 @@ app_kit_wants(h, mut out: [f64]) -> u32          the number of the work and the 
 app_kit_place(h, turn: u32, pairs: [u32]) -> bool    those files with their samples; false if that work is no longer wanted
 app_samples_heard(h, file: u32, bpm: f64, seconds: f64) -> f64    tempo (or 0) and length of a file to be heard; the tempo to play it at, 0 for its own
 app_samples_unkeyed(h, file: u32, seconds: f64) -> bool    whether to look for the key of a file in its sound
-app_samples_key(h, file: u32, tonic: i32, minor: bool, clear: f64, next: f64) -> bool    a key found, or −1 for none, how clear it is and how clear the next best one, from 0 to 1; 1 and 0 for a tag
+app_samples_key(h, file: u32, tonic: i32, minor: bool, clear: f64, next: f64) -> bool    a key found, or −1 for none, how clear it is and how clear the next best one, from 0 to 1; 1 and 0 for a tag, 1 and −1 for a root without a mode
 app_samples_shift(h, file: u32) -> i32    semitones to move a file that is about to be heard
 app_samples_beat(h, at_s: f64) -> f64            the beat of the song at a time
 app_similar_ask(h, mut out: [u8]) -> u32         JSON of the search that is wanted; bytes needed, writes only if `out` is large enough, 0 for none
@@ -2004,7 +2005,11 @@ app_transport_state(h, mut out: [f64]) -> u32    [playing, bpm, whether it goes 
 ```
 
 `app_import_end` completes nothing by itself: a sample is ready once every declared frame has been fed. The first audio
-of a project that still has the default tempo sets the tempo, if one was recognised.
+of a project that still has the default tempo sets the tempo, if one was recognised. A tagged loop instead follows
+the project tempo. The host gives `app_import_loop` the file tempo and a separate measurement. A difference over 3%
+offers the measurement in the status bar. The loop flag and offer live only in this window. The clip keeps its tempo.
+`web/tags.js` reads WAV acid, AIFF basc and CAF basc or Apple Loops UUID chunks. The beat count and decoded length
+give the tempo when needed. `web/wav-place.js` writes acid for both WAV loops and packs.
 
 Effects: `1` play from arg seconds, `2` stop, `3` seek to arg seconds, `4` choose audio files, `5` start export with `app_export_settings` (4 copy the details as text, 2 the versions of `app_versions_job`),
 `6` load the demo project, `7` start a new project (the host clears stored samples), `11` choose an Ableton Live set, `12`

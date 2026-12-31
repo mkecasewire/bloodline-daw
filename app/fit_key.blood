@@ -215,6 +215,12 @@ pub fn Model.take_key(mut m: Model, file: u64, tonic: i32, minor: bool, clear: f
     if m.builtin.own.files[file].drums || (old is .Some(k) && k.sure) { return true }
     m.builtin.own.files[file].listened = true
     if tonic < 0 || clear < FAINT { return true }
+    // An ACID root by itself does not imply major.
+    if clear == 1.0 && next == -1.0 {
+        m.builtin.own.files[file].key = .Some(FileKey { tonic: tonic.to_u32(), minor: .None, sure: true })
+        m.stale = true
+        return true
+    }
     let new = FileKey { tonic: tonic.to_u32(), minor: .Some(minor), sure: clear >= CLEAR && clear - next >= CLEARER }
     if old is .Some(k) {
         let same = if k.minor is .Some(x) { signature(k.tonic, x) == signature(new.tonic, minor) } else { k.tonic == new.tonic }
@@ -270,6 +276,8 @@ pub fn Model.fit_pitch(m: Model, sample: u32) -> f64 {
 
 /// Moves a file that was just put into a cell.
 pub fn Model.fit_cell(mut m: Model, row: u32, track: u32, sample: u32) {
+    let loop_bpm = m.file_loop_bpm(sample)
+    if loop_bpm > 0.0 { let _ = m.song.set_cell_tempo(row, track, loop_bpm) }
     let mode = suggested_stretch(m, sample)
     if mode != session.STRETCH_FULL { let _ = m.song.set_cell_mode(row, track, mode) }
     let pitch = m.fit_pitch(sample)
@@ -371,4 +379,20 @@ pub fn app_samples_shift(handle: u64, file: u32) -> i32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move s) }
     s.model.file_shift(sounds.SOUNDS.len() + file.to_u64())
+}
+
+/// A loop tag on a file about to be dropped. A root note alone says nothing about major or minor.
+@export("app_import_loop")
+pub fn app_import_loop(handle: u64, id: u32, bpm: f64, tonic: i32, mode: i32, measured: f64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if !s.model.song.set_sample_bpm(id, bpm) { return false }
+    if tonic >= 0 && tonic < 12 {
+        let minor: Option<bool> = if mode == 0 || mode == 1 { .Some(mode == 1) } else { .None }
+        s.model.builtin.fit.known.retain { x => x.0 != id }
+        s.model.builtin.fit.known.push((id, FileKey { tonic: tonic.to_u32(), minor, sure: true }))
+    }
+    let other = if measured >= session.MIN_BPM && measured <= session.MAX_BPM && std.f64.abs(measured - bpm) > bpm * 0.03 { measured } else { 0.0 }
+    s.model.recorded.loops.insert(id, other)
+    true
 }

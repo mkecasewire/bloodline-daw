@@ -345,3 +345,42 @@ test('every truncation and 10,000 seeded damaged files return safe fields', asyn
     await verify(data)
   }
 })
+
+test('loop metadata reads our exported WAV after its audio and distinguishes one-shots', async () => {
+  const { wavPlace } = await import('./wav-place.js')
+  const { wavTags } = await import('./file-tags.js')
+  const wav = (loop) => {
+    const chunks = [...bytes('WAVEdata'), ...le(2), 0, 0, ...wavTags({ key: 'Am' }),
+      ...wavPlace({ rate: 48000, frames: 96000, start: 0, bpm: 118, loop, key: 'Am' })]
+    return file([...bytes('RIFF'), ...le(chunks.length), ...chunks])
+  }
+  const tag = await readTags(wav(true))
+  assert.equal(tag.loopBpm, 118)
+  assert.deepEqual(tag.key, am)
+  const shot = await readTags(wav(false))
+  assert.equal(shot.oneShot, true)
+  assert.equal(shot.loopBpm, undefined)
+})
+
+test('loop metadata reads basc from AIFF and CAF and uses the decoded length', async () => {
+  const basic = [...u32(1), ...u32(4), 0, 69, 0, 2, 0, 4, 0, 4, 0, 1, ...zero(66)]
+  const aiff = file([...bytes('FORM'), ...u32(12 + basic.length), ...bytes('AIFFbasc'), ...u32(basic.length), ...basic])
+  const caf = file([...bytes('caff'), 0, 1, 0, 0, ...bytes('basc'), ...zero(4), ...u32(basic.length), ...basic])
+  for (const blob of [aiff, caf]) {
+    const tags = await readTags(blob, { seconds: 2 })
+    assert.equal(tags.loopBpm, 120)
+    assert.deepEqual(tags.key, am)
+    assert.deepEqual(await readTags(blob, { seconds: 0.01 }), {})
+  }
+})
+
+test('loop metadata reads the Apple CAF UUID and ignores damaged sizes and tempos', async () => {
+  const info = [...Buffer.from('29819273b5bf4aefb78d62d1ef90bb2c', 'hex'), ...u32(3),
+    ...bytes('Beat Count\x008\0Key Signature\0A\0Key Type\0minor\0')]
+  const caf = file([...bytes('caff'), 0, 1, 0, 0, ...bytes('uuid'), ...zero(4), ...u32(info.length), ...info])
+  assert.deepEqual(await readTags(caf, { seconds: 4 }), { loopBpm: 120, bpm: 120, key: am })
+  for (const blob of [caf.slice(0, -1), file([...bytes('FORM'), ...u32(32), ...bytes('AIFFbasc'), ...u32(20), ...zero(19)]),
+    file([...bytes('RIFF'), ...le(36), ...bytes('WAVEacid'), ...le(24), ...zero(20), ...le(0x7f800000)])]) {
+    assert.deepEqual(await readTags(blob, { seconds: 4 }), {})
+  }
+})

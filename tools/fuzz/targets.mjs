@@ -655,6 +655,7 @@ const CALLS = {
     app_loop_stays: ['h', 'channel'],
     app_import_begin: ['h', 'text', 'rate', 'channels', 'frames'],
     app_import_feed: ['h', 'id', 'f32', 'same'],
+    app_import_loop: ['h', 'id', 'bpm', 'id', 'id', 'bpm'],
     app_import_tempo: ['h', 'id', 'bpm'],
     app_import_recorded: ['h', 'id', 'time', 'channel'],
     app_stretch_next: ['h', 'out64'],
