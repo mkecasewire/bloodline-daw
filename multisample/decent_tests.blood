@@ -46,3 +46,21 @@ test "Decent Sampler refuses damaged presets" {
         assert read_decent("", "<DecentSampler><groups><group><sample $bad/></group></groups></DecentSampler>") is .Err(_)
     }
 }
+
+test "Decent Sampler pan is a percentage and loop markers can come from the WAV" {
+    let text = "<DecentSampler><groups ampEnvAttack='0.2'><group pan='50'>
+        <sample path='keys.wav' loopEnabled='true'/>
+        <sample path='light.wav' pan='1' loopEnabled='true' loopStart='100' loopCrossfade='8'/>
+        <sample path='bad.wav' hiVel='300'/>
+        <sample path='left.wav' pan='-100' trigger='legato'/>
+    </group></groups></DecentSampler>"
+    let .Ok(d) = read_decent("", text) else { assert false; return }
+    let z = d.instrument.zones
+    assert z.len() == 3 && d.instrument.recordings.len() == 3
+    assert z[0].pan == 0.5 && z[1].pan == 0.01 && z[2].pan == -1.0 && z[0].amp.attack == 0.2
+    assert z[0].loop_kind == .Always && z[0].loop_start.is_none() && z[0].loop_end.is_none()
+    assert zone_words(z[0], 1000.0, .Some((0.2, 0.7)))[10..13] == [2.0, 0.2, 0.7]
+    assert zone_words(z[0], 1000.0, .None)[10..13] == [2.0, 0.0, 0.0]
+    assert zone_words(z[1], 1000.0, .Some((0.2, 0.7)))[10..13] == [2.0, 0.1, 0.7]
+    assert uses(d, "bad.wav") == 1 && uses(d, "trigger=legato") == 1 && uses(d, "loopCrossfade") == 1
+}
