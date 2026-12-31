@@ -108,7 +108,7 @@ A list shows the sounds, and nothing in your song changes yet.
 - **Listen** plays a sound and shows below the list what is left out of it.
 - **Use** puts one sound on the track where you dropped the file. If you dropped it elsewhere, it goes to the track whose panel is
   open, or to a new one. **Undo** takes it back.
-- **Keep in My sounds** keeps all that are ticked, for every song. See [Save your own sounds](sounds.md).
+- **Keep 3 in My sounds** keeps all that are ticked, here three, for every song. See [Save your own sounds](sounds.md).
 
 The list chooses the instrument. Sounds with tremolo, a pitch envelope or levels that change over the keyboard go to
 **Six operators**, which has all of that. The others go to the **FM synth**. It has four operators and four ways to join them, and the

@@ -67,7 +67,7 @@ to the launcher to take the automation over its length with it.
 ## Write notes in a cell
 
 1. Double-click an empty cell on a track with an instrument. On any other track, right-click the
-   cell and choose **New notes**; the track gets a synth if it has no instrument.
+   cell and choose **Edit › New notes**; the track gets a synth if it has no instrument.
 2. The note editor opens below the grid. Draw notes as you do for a [clip in the song](notes.md).
    You can go on while the cell plays.
 3. A new cell lasts one bar. To make it longer, right-click it, choose **Details…** and then
@@ -159,7 +159,7 @@ times slower or faster than a loop that follows it.
    does that for every track.
 
 A row leaves tracks without a cell alone. To make a row silence a track, right-click the empty
-cell and choose **Insert stop**.
+cell and choose **Edit › Insert stop**.
 
 What plays has the full colour of its track, and the row it is in has a dark name. If that row is out of view, the bottom line
 names it.
@@ -377,7 +377,7 @@ and the bright part is what the cell plays.
 If the cell is playing, it finishes its round and goes on with the new part, so you can try things without a gap.
 
 There you also set volume, tempo and pitch, or play the cell once instead of repeating it. Right-click for more, such as
-**Colour…** for a colour that differs from the track.
+**Edit › Colour…** for a colour that differs from the track.
 
 A sound from the **Sounds** list whose beats are known follows the song's tempo at once. For other files, press **Follow**.
 

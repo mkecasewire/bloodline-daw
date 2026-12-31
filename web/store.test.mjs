@@ -612,6 +612,12 @@ test('a recording under way survives saving, a reload and the clean-up, until it
   await s.rescue.begin({ rate: 48000, played: 7 })
   assert.equal(await s.rescue.read(), undefined)
   await s.rescue.piece(1, piece(1))
+  await s.rescue.piece(1000, piece(1000))
+  // What the project has already goes, and the rest stays and goes on.
+  await s.rescue.end(1000)
+  await s.rescue.piece(1003, piece(1003))
+  const rest = await s.rescue.read()
+  assert.deepEqual([rest.from, rest.end, rest.rate], [1000, 1006, 48000])
   await s.rescue.end()
   await s.rescue.piece(4, piece(4))
   assert.equal(await s.rescue.read(), undefined)

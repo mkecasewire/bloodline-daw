@@ -190,7 +190,7 @@ Press **Add a layer** in the instrument panel, choose a second instrument, and b
 stands in a group with the first one, so one fader moves the whole sound. A track can have any number of layers.
 
 A layer is an ordinary track that takes notes from another one. To set this yourself, or to change it, right-click a track and
-choose **Sound and layers**, **Notes from…**. Notes that you draw on a layer play besides those it takes.
+choose **Sound and layers › Notes from…**. Notes that you draw on a layer play besides those it takes.
 
 - **Lowest key** and **Highest key** choose a part of the keyboard. Give the bass the keys up to B3 and the piano those from C4 to
   split the keyboard between two sounds.

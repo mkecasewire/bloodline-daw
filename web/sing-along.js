@@ -1,6 +1,7 @@
 // A video with the words of a song, for `film-export.js` to put the sound under.
 import { box, full, uint, word, zeros } from './encode.js'
 import { join } from './file-tags.js'
+import { paintSung, sungLetters, sungPart } from './sung.js'
 
 const WIDTH = 1280
 const HEIGHT = 720
@@ -12,12 +13,15 @@ const TICK = SCALE / RATE
 const KEY_S = 2
 const CODECS = ['avc1.4d001f', 'avc1.42001f', 'vp09.00.31.08']
 const FONT = 'system-ui, sans-serif'
+// The words that were sung, of a line whose words have times.
+const SUNG = '#ffd257'
 
-/** What is on the screen at a time: the line that is sung and the one after it. Before the first line the title is there. */
+/** What is on the screen at a time: the line that is sung and the one after it. Before the first line the title is there. `sung` says which letters were sung, if the words have times. */
 export function wordsAt(words, seconds) {
   const now = words.findLast(({ start_s, end_s }) => start_s <= seconds && seconds < end_s)
   const next = words.find(({ start_s }) => start_s > seconds)
-  return { now: now?.text ?? '', next: next?.text ?? '', title: !words.length || seconds < words[0].start_s }
+  const shown = { now: now?.text ?? '', next: next?.text ?? '', title: !words.length || seconds < words[0].start_s }
+  return now?.words ? { ...shown, sung: sungLetters(now.text, now.words, seconds) } : shown
 }
 
 /** `text` in lines of at most `most` as `width` measures them. A word that is longer has a line of its own. */
@@ -32,7 +36,7 @@ export function wrapWords(text, most, width) {
 }
 
 function draw(canvas, title, shown) {
-  const put = (text, size, weight, colour, middle, most) => {
+  const put = (text, size, weight, colour, middle, most, sung) => {
     let lines
     do {
       canvas.font = `${weight} ${size}px ${FONT}`
@@ -40,15 +44,22 @@ function draw(canvas, title, shown) {
       if (lines.length <= most && lines.every((line) => canvas.measureText(line).width <= WIDTH - 160)) break
       size -= 4
     } while (size > 20)
-    canvas.fillStyle = colour
-    for (const [i, line] of lines.entries()) canvas.fillText(line, WIDTH / 2, middle + (i - (lines.length - 1) / 2) * size * 1.25, WIDTH - 80)
+    let at = 0
+    for (const [i, line] of lines.entries()) {
+      const { part, next } = sungPart(line, sung ?? [], at)
+      at = next
+      paintSung(canvas, line, part, WIDTH / 2, (done) => {
+        canvas.fillStyle = done ? SUNG : colour
+        canvas.fillText(line, WIDTH / 2, middle + (i - (lines.length - 1) / 2) * size * 1.25, WIDTH - 80)
+      })
+    }
   }
   canvas.fillStyle = '#17191d'
   canvas.fillRect(0, 0, WIDTH, HEIGHT)
   canvas.textAlign = 'center'
   canvas.textBaseline = 'middle'
   if (shown.title) put(title, 64, 600, '#ffffff', 270, 3)
-  put(shown.now, 72, 600, '#ffffff', 300, 3)
+  put(shown.now, 72, 600, '#ffffff', 300, 3, shown.sung)
   put(shown.next, 40, 400, '#9aa0a8', 560, 2)
 }
 

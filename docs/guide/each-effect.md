@@ -174,7 +174,7 @@ A recording stays as it came in, so you can change all of this later.
 Breath and S sounds pass unchanged. It is made for one voice at a time, from about 70 to 1,000 Hz.
 It adds no delay, so it also works with [Hear yourself](recording.md); a sung note comes at most about one wave later,
 9 ms for a low A and 2 ms for a high one. With **Formants** above 0 low notes come a little later still.
-To correct single notes of a finished recording, use **Correct pitch…** in the menu of a clip.
+To correct single notes of a finished recording, use **Stretch › Correct pitch…** in the menu of a clip.
 
 ## Pitch and harmony: add an octave, a harmony or doubles
 

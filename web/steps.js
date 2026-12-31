@@ -82,7 +82,7 @@ if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScop
     }
     try {
       const samples = render(x, data)
-      self.postMessage({ samples, audition: data.audition, grid: data.style ? data.grid : null }, [samples.buffer])
+      self.postMessage({ samples, audition: data.audition, grid: data.style ? data.grid : null, steps: data.steps }, [samples.buffer])
     } catch (error) {
       self.postMessage({ error: error.message, audition: data.audition })
     }
@@ -96,7 +96,7 @@ const markup = `
   box-sizing:border-box; position:fixed; inset:60px 0 0; zoom:var(--size,1);
   width:min(950px,calc(96vw / var(--size,1))); max-height:calc(100dvh / var(--size,1) - 76px);
   padding:0; border:1px solid var(--rule); border-radius:5px; background:var(--field); color:var(--text);
-  font:13px system-ui,sans-serif; box-shadow:0 8px 36px #0004; z-index:10; user-select:none; accent-color:var(--on)
+  font:13px system-ui,sans-serif; box-shadow:0 8px 36px #0004; z-index:10; user-select:none; accent-color:var(--on-ink)
 }
 #drum-steps header,#drum-steps footer,#drum-steps .row {display:flex; flex-wrap:wrap; gap:10px; align-items:center; padding:9px 14px}
 #drum-steps header {background:var(--base); border-bottom:1px solid var(--soft-rule); font-size:14px}
@@ -117,11 +117,11 @@ const markup = `
 #drum-steps .grid span {font:12px/22px system-ui; text-align:center; border-radius:2px}
 #drum-steps .grid button {padding:0; height:30px; cursor:ns-resize; touch-action:none; background:var(--button)}
 #drum-steps .grid button.shade {background:var(--base)}
-#drum-steps .grid button[aria-pressed=true] {background:linear-gradient(to top,var(--on) var(--level),color-mix(in srgb,var(--on) 40%,var(--field)) var(--level))}
+#drum-steps .grid button[aria-pressed=true] {background:linear-gradient(to top,var(--on-ink) var(--level),color-mix(in srgb,var(--on-ink) 40%,var(--field)) var(--level))}
 #drum-steps .grid .start {margin-left:5px}
 #drum-steps .grid span.start {font-weight:700; border-left:2px solid var(--text); border-radius:0}
-#drum-steps .grid .now {box-shadow:inset 0 0 0 2px #dd8126}
-#drum-steps .grid span.now {background:#ffbd6a; color:#161616}
+#drum-steps .grid .now {box-shadow:inset 0 0 0 2px var(--outline),inset 0 0 0 3px var(--field)}
+#drum-steps .grid span.now {background:var(--outline); color:var(--field)}
 </style>
 <header><strong>Drum steps</strong><output data-tempo></output>
 <button class="end" data-play>Stop loop</button><button data-close>Close</button></header>
@@ -292,7 +292,8 @@ export function createSteps({ audio, readPlan, add }) {
         get('fill').disabled = false
         return request()
       }
-      if (data.grid) {
+      // The time signature may have changed since, and with it the length of a bar.
+      if (data.grid && data.steps === steps) {
         grid = data.grid
         draw()
       }

@@ -91,7 +91,7 @@ priv fn drawbar(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, h:
         if m.swing(of, value) is .Some(s) {
             let (from, to) = (std.f64.clamp(s.low, p.min, p.max) / p.max, std.f64.clamp(s.high, p.min, p.max) / p.max)
             block(mut v, middle + 15.0, BAR_TOP + CAP_H / 2.0 + way * from, 2.0, std.f64.max(1.0, way * (to - from)), rgb(LINK))
-            if s.now is .Some(now) { block(mut v, middle + 14.0, BAR_TOP + CAP_H / 2.0 - 1.0 + way * std.f64.clamp(now, p.min, p.max) / p.max, 4.0, 3.0, rgb(RED)) }
+            if s.now is .Some(now) { block(mut v, middle + 14.0, BAR_TOP + CAP_H / 2.0 - 1.0 + way * std.f64.clamp(now, p.min, p.max) / p.max, 4.0, 3.0, rgb(SIGNAL)) }
         }
         write(mut v, p.name.replace("Drawbar ", ""), 0.0, 0.0, BAR_W, 14.0, ink, ui.Font.aligned(11.0, 0, .Center))
         if !(m.edit is .Some(e) && typing_here(e, id, index)) { write(mut v, setting_text(p, value), 0.0, h - 15.0, BAR_W, 14.0, ink, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center)) }
@@ -443,6 +443,6 @@ priv fn zone_map(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f6
             v.end_memo(move memo)
         }
         let on = m.sounding_keys()
-        for pitch in first..last { if on[pitch.to_u64()] { block(mut v, zone_x(first, each, pitch), top + 1.0, std.f64.max(2.0, zone_x(first, each, pitch + 1) - zone_x(first, each, pitch)), MAP_KEYS_H - 2.0, rgb(ON)) } }
+        for pitch in first..last { if on[pitch.to_u64()] { block(mut v, zone_x(first, each, pitch), top + 1.0, std.f64.max(2.0, zone_x(first, each, pitch + 1) - zone_x(first, each, pitch)), MAP_KEYS_H - 2.0, rgb(KEY_DOWN)) } }
     }
 }

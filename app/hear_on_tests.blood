@@ -6,15 +6,37 @@ test "hearing the mix as on a phone shows a sign, leaves the song and its plan a
     let (revision, plan) = (r.m.song.revision(), plan_words(r))
     on(mut r.m, .MixView { msg: .Toggle }, ui.Cmds.new())
     r.redraw()
-    for (i, name, sign) in [(5u32, "Phone", "As on a phone"), (8, "Car", "As in a car"), (10, "One ear", "In one ear only")] {
+    for (i, name, sign) in [(5u32, "Phone", "As on a phone"), (8, "Car", "As in a car"), (10, "One ear", "In one ear only"), (12, "Club", "As in a club")] {
         r.press_button(name)
         assert r.m.effects.contains((LISTEN_AS, i.to_f64())) && r.controls("$sign \u{00D7}").len() == 1
     }
     assert r.m.song.revision() == revision && plan_words(r) == plan
-    r.press_button("One ear")
-    assert r.m.mix_view.ears == 0 && r.controls("In one ear only \u{00D7}").is_empty()
+    r.press_button("Club")
+    assert r.m.mix_view.ears == 0 && r.controls("As in a club \u{00D7}").is_empty()
     r.press_button("Large room")
     r.m.effects.clear()
     r.m.reset_view()
     assert r.m.effects.contains((LISTEN_AS, 0.0)) && r.m.mix_view.ears == 0
+}
+
+priv fn next_place(mut r: Rig) {
+    r.m.effects.clear()
+    r.key(SHIFT, 113.0)
+}
+
+test "one key goes round the places and back to the mix, and says what to listen for in each" {
+    let r = Rig.new()
+    let heard: Vec<str> = []
+    for i in FIRST_SPEAKER..EARS.len() {
+        next_place(mut r)
+        assert r.m.effects.contains((LISTEN_AS, i.to_f64())) && r.controls("${EARS[i].1} \u{00D7}").len() == 1
+        assert r.m.notice == r.m.hear_text() && r.m.notice.ends_with("?") == (i != FIRST_SPEAKER) && !heard.contains(r.m.notice)
+        heard.push(r.m.notice.clone())
+    }
+    next_place(mut r)
+    assert r.m.effects.contains((LISTEN_AS, 0.0)) && r.m.mix_view.ears == 0 && r.m.notice == "You hear the mix itself again."
+    // Out of mono it begins with the first.
+    on(mut r.m, .MixView { msg: .Listen { ears: 1 } }, ui.Cmds.new())
+    next_place(mut r)
+    assert r.m.mix_view.ears.to_u64() == FIRST_SPEAKER
 }

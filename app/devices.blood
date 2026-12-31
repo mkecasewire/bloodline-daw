@@ -761,7 +761,7 @@ pub fn draw_effects(mut v: ui.View<Msg>, m: Model) {
                         draw_compare(mut v, m, d)
                         draw_bend_button(mut v, m, d)
                         draw_add_layer(mut v, m, d)
-                        button(mut v, "close", "Close", .Plain, 64.0, 23.0, false, Msg.CloseEffects)
+                        close_button(mut v, if d.instrument { "the instrument" } else { "the effects" }, "Close", 64.0, 23.0, Msg.CloseEffects)
                     }
                 }
                 if d.instrument { v.on_input(|move e| { pointer(m, e, .InstrumentEdge) }) }
@@ -816,7 +816,7 @@ priv fn draw_device(mut v: ui.View<Msg>, m: Model, d: Dock, i: u64, x: session.D
     let id = x.id
     let chosen = d.device == id
     let along = !chosen && m.chosen_effects().contains(id)
-    let bg = fill(mut v, if chosen { ON } else if along { ROW_PICKED } else { FIELD })
+    let bg = row_fill(mut v, if chosen { ON } else if along { ROW_PICKED } else { FIELD }, chosen || along)
     let ink = if chosen { WHITE } else if x.on { TEXT } else { DIM_TEXT }
     let name = device_name(x)
     v.stack_at("device", id.to_u64(), ui.Box { h: px(DEVICE_H), style: bg }) { mut v =>
@@ -845,8 +845,7 @@ priv fn draw_device(mut v: ui.View<Msg>, m: Model, d: Dock, i: u64, x: session.D
         v.on_key(.Backspace, ui.Mods {}, Msg.Device { msg: .Remove })
         v.on_input(|move e| { pointer(m, e, .Device { id }) })
         v.row("switch", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: 154.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-            button(mut v, "on", if x.on { "On" } else { "Off" }, .Plain, 44.0, 21.0, false, Msg.Device { msg: .Switch { id } })
-            v.describe(if x.on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, name)
+            device_switch(mut v, x, .Plain, 21.0, "Place ${i + 1} in the chain")
         }
     }
 }
@@ -949,7 +948,7 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
             }
             let index = (d.band * catalog.BAND_PARAMS).to_u32()
             let on = x.params[index.to_u64()] != 0.0
-            button(mut v, "on", if on { "Band on" } else { "Band off" }, if on { .On } else { .Plain }, 62.0, 23.0, false, Msg.Device { msg: .Set { index, value: if on { 0.0 } else { 1.0 } } })
+            named_switch(mut v, "on", "${device_name(x)}, band ${d.band + 1}", if on { "Band on" } else { "Band off" }, on, 62.0, 23.0, Msg.Device { msg: .Set { index, value: if on { 0.0 } else { 1.0 } } })
             button(mut v, "reset", "Reset", .Plain, 46.0, 23.0, false, Msg.Device { msg: .ResetBand })
         }
         // Those with sounds that do not start with the defaults have them in a wider button, above.
@@ -1238,8 +1237,9 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
                     teach(mut v, m, .Setting { id, index }, 0, p.name)
                 } else if p.max == 1.0 {
                     let on = value != 0.0
-                    button(mut v, "press", if on { "On" } else { "Off" }, if on { .On } else { .Plain }, 44.0, 23.0, false, Msg.Device { msg: .Set { index, value: if on { 0.0 } else { 1.0 } } })
-                    teach(mut v, m, .Setting { id, index }, if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, p.name)
+                    on_off_with(mut v, "press", setting_switch_name(device_name(x), p.name), on, if on { .On } else { .Plain }, 44.0, 23.0, Msg.Device { msg: .Set { index, value: if on { 0.0 } else { 1.0 } } }) { mut v =>
+                        teach(mut v, m, .Setting { id, index }, pressed(on), "")
+                    }
                 } else {
                     let row = place / columns
                     let fields = if x.kind == catalog.EQUALISER || x.kind == catalog.LARGE_EQ { m.w - eq_width(x.kind) - 10.0 } else { FILES_W + 12.0 }
@@ -1393,9 +1393,9 @@ priv fn draw_curve(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
                     v.stack_at("handle", k, ui.Box { w: .Fill, h: .Fill }) { mut v =>
                         let (a, b) = (std.f64.round(hx - out.x) - 8.0, std.f64.round(hy - out.y) - 8.0)
                         let chosen = band == d.band
-                        block(mut v, a, b, 17.0, 17.0, rgb(if on { if chosen { ON } else { LINK } } else { BUTTON_EDGE }))
+                        block(mut v, a, b, 17.0, 17.0, rgb(if on { LINK } else if chosen { OFF_TEXT } else { BUTTON_EDGE }))
                         if !chosen { block(mut v, a + 1.0, b + 1.0, 15.0, 15.0, rgb(WHITE)) }
-                        write(mut v, "${band + 1}", a, b + 2.0, 17.0, 13.0, if chosen { WHITE } else if on { ON } else { DIM_TEXT }, ui.Font.aligned(10.5, ui.FACE_BOLD, .Center))
+                        write(mut v, "${band + 1}", a, b + 2.0, 17.0, 13.0, if chosen { ON_LINK } else if on { LINK } else { DIM_TEXT }, ui.Font.aligned(10.5, ui.FACE_BOLD, .Center))
                     }
                 }
             }
