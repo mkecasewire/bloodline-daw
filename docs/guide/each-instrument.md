@@ -222,6 +222,9 @@ plucked notes.
 Choose **Piano**, then a sound: **Concert grand**, **Jazz club**, **Old upright**, **Saloon** or **Felt upright** are far apart. Nothing is recorded, so
 you can change the instrument itself. The panel shows it from above: the strings you hear tremble, and the pedals go down as you press them.
 
+**Window** in its title opens the piano itself: you look into it from above, the strings that sound light up and move, and the keys go
+down as the song plays. **Closed**, **Half** and **Open** move the lid.
+
 - **Drag in the picture:** the edge of the lid opens it, and the two rings are the microphones. Pull them to the right for more distance and
   apart for more width. The pedals can be dragged too.
 - **Size** goes from a small upright to a concert grand. **Hammer** makes the hammers soft or hard, and **Felt** puts a strip of cloth in

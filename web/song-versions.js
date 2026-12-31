@@ -70,7 +70,7 @@ export async function exportVersions(host, settings) {
       }
       try {
         const report = (p) => host.progress((versions.length + 0.2 * p) / (versions.length + 0.2), 'Drawing the words…')
-        files.push({ name: `${name}.${version.film === 'aac' ? 'mp4' : 'mov'}`, blob: await host.film({ sound: blob, words, title, seconds: made[i].seconds }, report) })
+        files.push({ name: `${name}.${version.film === 'wav' ? 'mov' : 'mp4'}`, blob: await host.film({ sound: blob, words, title, seconds: made[i].seconds }, report) })
       } catch (error) {
         if (error?.name === 'AbortError' || !files.length && versions.length === 1) throw error
         notes.push(error.message)

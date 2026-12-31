@@ -1,0 +1,54 @@
+namespace app;
+
+priv fn drawn_sound(kind: u32) -> (Rig, u32) {
+    let (w, h) = face_size(kind)
+    let r = Rig { m: Model.new(w, h), s: ui.web.Surface.open<Msg>(w.to_f32(), h.to_f32(), false), t: 0 }
+    let track = r.m.song.add_track("Shape") ?? 0
+    let id = r.m.song.set_instrument(track, kind) ?? 0
+    r.m.dock = .Some(Dock { track, device: id, instrument: true })
+    r.m.face = FaceNow { device: id, front: true }
+    r.redraw()
+    (move r, id)
+}
+
+test "Transitions face has all seven sounds, eight knobs and a sweep that writes the song" {
+    let (r, id) = drawn_sound(catalog.TRANSITIONS)
+    for name in catalog.TRANSITION_KINDS { assert !r.controls(name).is_empty() }
+    for i in 1u32..catalog.param_count(catalog.TRANSITIONS) {
+        assert catalog.param(catalog.TRANSITIONS, i) is .Some(p) && !r.controls(p.name).is_empty()
+    }
+    let (x, y, w, h) = r.control("Sweep")
+    let before = r.m.song.revision()
+    r.drag(0, (x + w / 2.0, y + h / 2.0), (x + w / 2.0, y - 8.0))
+    assert r.m.song.revision() != before && r.m.song.device(id) is .Some(d) && d.params[catalog.TRANSITION_SPAN.to_u64()] > 12.0
+    let track = r.m.song.project().tracks[0].id
+    assert r.m.song.add_note_clip(track, "Rise", 4.0, 12.0, [notes.Note { start: 1.0, length: 8.0, pitch: 60 }]).is_some()
+    assert r.m.sweep_note(7.0) == .Some((5.0, 13.0)) && r.m.sweep_note(13.0).is_none()
+}
+
+test "Kick maker face exposes all settings across the two curves, the tuning action and the destination" {
+    let (r, _) = drawn_sound(catalog.KICK)
+    for name in catalog.KICK_CLICKS { assert !r.controls(name).is_empty() }
+    for i in 0u32..catalog.param_count(catalog.KICK) {
+        if i == catalog.KICK_CLICK_KIND { continue }
+        if i == catalog.KICK_SHAPE { r.click_on(0, "Level curve") }
+        assert catalog.param(catalog.KICK, i) is .Some(p) && !r.controls(p.name).is_empty()
+    }
+    assert r.m.dock is .Some(d) && d.layer == 1 && !r.controls("To Sampler…").is_empty()
+    assert !r.controls("Key of the song…").is_empty()
+}
+
+test "Transitions bar grid follows tempo changes and sweep_note clamps to the loop end" {
+    let (r, _) = drawn_sound(catalog.TRANSITIONS)
+    let track = r.m.song.project().tracks[0].id
+    assert r.m.song.set_tempo(0.0, 60.0, false)
+    assert r.m.song.set_tempo(4.0, 120.0, false)
+    assert r.m.song.add_note_clip(track, "Sweep", 0.0, 8.0, [notes.Note { start: 0.0, length: 8.0, pitch: 60 }]).is_some()
+    let seconds = r.m.bpm().between(0.0, 8.0)
+    assert (seconds - 6.0).abs() < 0.001
+    // Bar 2 (4 beats at 60 BPM) takes 4 s of the 6 s sweep, so it sits two-thirds across.
+    assert (sweep_bar_t(r.m, 0.0, seconds, 1.0) - 2.0 / 3.0).abs() < 0.001
+    assert r.m.sweep_note(2.0) == .Some((0.0, 8.0))
+    assert r.m.song.set_loop(0.0, 4.0) && r.m.song.set_loop_on(true)
+    assert r.m.sweep_note(2.0) == .Some((0.0, 4.0))
+}
