@@ -3147,6 +3147,29 @@ test "ripple commands appear for a range and edit even the unselected track in o
     }
 }
 
+test "Shift+Delete takes the time of the chosen clips out of every track and says how long it was" {
+    let r = Rig.new()
+    r.m.picked = [c.id for c in r.m.song.project().clips if c.start == 4.0]
+    r.key(SHIFT, DELETE)
+    assert clips(r) == "0:0+4 0:4+4" && r.m.notice.contains("2 seconds")
+    r.key(CTRL, 122.0)
+    assert clips(r) == START
+}
+
+test "a sound dropped on a group gets a track in the group" {
+    let r = Rig.new()
+    let group = r.m.song.add_group("Music") ?? 0
+    let id = r.m.song.project().clips[0].sample
+    r.redraw()
+    let row = r.m.song.project().tracks.find_index({ t => t.id == group }) ?? 9
+    let y = r.m.lanes_y() + r.m.row_y(row) + 20.0
+    assert r.m.import_end(id, 700.0, y)
+    let .Some(made) = r.m.song.track(r.m.track ?? 0) else { assert false; return }
+    assert made.kind == session.TRACK && made.group == group
+    let count = r.m.song.project().tracks.len()
+    assert r.m.song.undo() && r.m.song.project().tracks.len() == count - 1
+}
+
 // MIDI files
 
 priv fn part(name: str, channel: u8, xs: [(f64, f64, u8)]) -> midi.Track {
