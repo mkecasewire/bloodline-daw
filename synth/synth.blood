@@ -57,6 +57,7 @@ pub const SIX: u32 = catalog.SIX
 pub const VECTOR: u32 = catalog.VECTOR
 /// A piano with pedals, a lid and a soundboard, 24 voices.
 pub const PIANOFORTE: u32 = catalog.PIANOFORTE
+/// Violins, violas, cellos and basses together, 16 voices.
 pub const STRINGS_SECTION: u32 = catalog.STRINGS_SECTION
 /// Every kind of instrument.
 pub const KINDS: [u32; 29] = catalog.INSTRUMENTS
