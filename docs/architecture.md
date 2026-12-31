@@ -469,6 +469,7 @@ without new project fields or a new plan version.
 | 55 | Split | Split by, branches, three borders, then volume, pan, mute and solo of each of the four branches |
 | 56 | Amp capture | Input, low, middle, high, gate, output, mix |
 | 57 | Stop and start | Stop, by itself, length, time and curve of the stop, afterwards, length, time and curve of the start, backwards, catch-up speed, mix |
+| 58 | Sing back | Hold, how soon, which overtone, wild, fade out, only with the pedal, the pedal, mix |
 | 59 | Deep end | Made for (bass an octave lower, bass at its pitch, kicks), deep tone, fall, note a kick ends on, from, to, only above, listen, mix |
 | 61 | Endless | What moves, direction, one turn in beats, turn time, copies, move by hand, semitones apart, middle, sharpness, mix |
 | 42 | Doubler | Copies, delay, spread, detune, width, wander, high cut, mix, low cut, uneven, speed |
@@ -658,6 +659,12 @@ Canon (214, `notefx/canon.blood`) starts up to three voices for each key, which 
 settled when the key goes down, from the key of the song and, for `CANON_FIT`, the chord at the time the voice will play. It gets both as
 Follow the chords does (`catalog.hears_song`). A line begins with the first key and after two beats without any; the mirror and the half
 tempo count from there. `Engine.stop` ends the voices also while nothing plays, through `Effect.let_go`.
+
+Smooth chords (217, `notefx/smooth_chords.blood`) moves the keys of a chord by octaves, so that the squares of all ways from the notes of the
+chord before are least. Keys within a tenth of a beat form one chord until all keys are up. Keys of one frame are laid together,
+later ones beside them. The effect starts afresh after four beats without a key. Live playing also starts afresh when playback
+starts or jumps. A plan always goes through all notes of a track or a cell, so playback from the middle, an export and a frozen
+track have the same notes.
 
 ## Tracks edited as one in `session`
 
@@ -1818,7 +1825,7 @@ app_outputs(h, state: u32, chosen: u32, names: [u8]) -> bool    output devices, 
 app_appearance(h, wanted: u32, theme: u32, percent: u32, motion: u32, calm: bool) -> bool   the theme to draw in: 0 light, 1 dark, 2 high contrast; the user's choice (3 is the computer's) and size, for the preferences
 app_track_colours(h, chosen: u32) -> bool        track colours for the next app_appearance and app_own_theme: 0 usual, 1 the second set
 app_language(h, code: u32) -> u32                                     gets or sets the interface language: 0 English, 1 German, 2 Spanish, 6 Dutch; other values query without changing
-app_companion(h, state: u32, plugins: u32, text: [u8]) -> bool  the companion app: 0 looking, 1 not found, 2 not paired, 3 shows a code, 4 ready, 5 scanning; text has failed files, one a line, or in state 3 why a code was refused
+app_companion(h, state: u32, plugins: u32, text: [u8]) -> bool  the companion app: 0 looking, 1 not found, 2 not paired, 3 shows a code, 4 ready, 5 scanning; add 8 for the built-in companion of the installed program; text has failed files, one a line, or in state 3 why a code was refused
 app_live_sets(h, json: [u8]) -> bool             news of the list of Live sets; false and no change if it is damaged
 app_live_summary(xml: [u8], plugins: [u8], mut out: [u8]) -> u32    JSON of what a Live set holds, without opening it; writes only if `out` holds it
 app_plugin_names(h, json: [u8]) -> bool          the companion's plugins, a list of { id, name, vendor, instrument, version, kind, order }
@@ -2016,6 +2023,7 @@ app_tracks_json(h, mut out: [u8]) -> u32         tracks to put into a file (effe
 app_tracks_open(h, name: [u8], json: [u8], audio: [u32]) -> bool     previews a file's tracks; `audio` lists the recordings that came with it
 app_tracks_audio(h, mut out: [u32]) -> u32       pairs of a sample id in the plan and one in the previewed file; numbers needed
 app_tracks_add(h, json: [u8], pairs: [u32]) -> bool    adds tracks; pairs of a recording's id in `json` and a complete sample's
+app_file_pending(h) -> bool                     wait before delivering another desktop file during the open question, effect 26 or a Live or REAPER preview
 app_file_ready(h)                                the host has a project file; asks first if the open one is not saved, then effect 26
 app_file_saved(h, revision: u64)                 a project file holds the project as it was at this `app_revision`
 app_export_formats(h, mask: u32)                 compressed formats the browser can write: bit 0 Opus, bit 1 AAC
@@ -2531,6 +2539,9 @@ counts the time of work in `sessionStorage` instead.
 - After a start or another song, `changed` in the list of songs says whether a copy is due.
 - Effect `299`: 0 chooses a folder, 1 asks for it again or tries again, 2 stops and 3 saves a copy.
   `app_folder_copies(h, state, text) -> bool` fills the preferences: 0 this browser cannot, 1 off, 2 on, 3 needs to be allowed, 4 failed.
+  In the installed program add 8 to the state. Effect 468 shows a song in its folder (0 for the open song, otherwise its id).
+  The same scheduler sends archive pieces to the installed program with `ask('copies', …)`; the native side keeps its own
+  folder choice and list of checksummed files, publishes only completed copies and reveals only files from that list.
 
 ## Earlier versions
 

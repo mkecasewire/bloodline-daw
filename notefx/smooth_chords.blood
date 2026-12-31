@@ -1,0 +1,264 @@
+/// Smooth chords: moves the notes of each chord by octaves, so that they lie as near as possible to those of the chord before.
+///
+/// What comes out depends on the chords since the last pause of `SMOOTH_PAUSE` beats, and never on where playback began: a plan
+/// goes through all notes of a track, and a start or a jump under a hand begins afresh.
+namespace notefx
+
+/// The first chord after a pause of this many beats is laid as it is played.
+pub const SMOOTH_PAUSE: f64 = 4.0
+/// The most notes of a chord that look for the nearest one of the chord before. Others go beside them.
+priv const SMOOTH_PLACES: u64 = 8
+// Every set of these.
+priv const SMOOTH_SETS: u64 = 256
+/// Worse than any way between two notes.
+priv const SMOOTH_FAR: i64 = 100_000
+
+/// A note that the next chord can go on from.
+@derive(Copy)
+priv struct SmoothNote {
+    key: u32 = 0
+    pitch: i64 = 0
+    /// It belongs to the chord that is being played now.
+    fresh: bool = false
+    /// Its key went up before or just as the present chord began, so the chord after that one does not see it.
+    old: bool = false
+}
+
+/// The chord before, and where the present one stands.
+struct SmoothLine {
+    notes: [SmoothNote; 16] = [SmoothNote {}; 16]
+    count: u64 = 0
+    /// The clock at the first key of the present chord, NaN before any, and when the last key went up.
+    chord: f64 = std.f64.NAN
+    up: f64 = 0.0
+    /// Whether the present chord has none before it, and how far it is moved into the range.
+    first: bool = false
+    shift: i64 = 0
+    /// The keys of the present chord that play, how many they are, and the pitches that they play.
+    keys: [bool; 128] = [false; 128]
+    size: u64 = 0
+    used: [bool; 128] = [false; 128]
+    /// The lowest of these keys, `KEYS` for none, and its pitch.
+    root: u64 = KEYS
+    bass: i64 = 0
+    /// The choice of `SMOOTH_OPEN` that the chords began with.
+    open: bool = false
+}
+
+// The nearest octave of `pitch` to `to`, preferring the lower one on a tie. At least one must fit between `low` and `high`.
+priv fn smooth_near(pitch: i64, to: i64, low: i64, high: i64) -> i64 {
+    let at = std.num.max(low, std.num.min(high, to))
+    let up = at + (pitch - at + 144) % 12
+    let down = up - 12
+    if up > high || (down >= low && (down - to).abs() <= (up - to).abs()) { down } else { up }
+}
+
+fn Effect.smooth_begin(mut e: Effect) {
+    e.smooth = SmoothLine { up: e.clock }
+}
+
+/// Handles all keys of one frame, from `next` on, and returns the first event after them.
+fn Effect.smooth_keys(mut e: Effect, input: [Event], next: u64) -> u64 {
+    let frame = input[next].frame
+    let now = e.clock + frame.to_f64() * e.speed
+    let i = next
+    // The strength of each new key, below 0 for none.
+    let new = [-1.0f64; 128]
+    while i < input.len && input[i].frame == frame {
+        let x = input[i]
+        e.smooth_up(x.pitch, now, frame)
+        new[x.pitch.to_u64()] = if x.on { x.velocity } else { -1.0 }
+        i += 1
+    }
+    if new[..].any({ x => x >= 0.0 }) { e.smooth_chord(new, now, frame) }
+    i
+}
+
+// Ends the notes of a key.
+priv fn Effect.smooth_up(mut e: Effect, key: u32, now: f64, frame: u64) {
+    if !e.down[key.to_u64()] { return }
+    e.release(key, frame)
+    e.down[key.to_u64()] = false
+    e.smooth.up = now
+    // By hand, keys of the chord before often go up just after the new ones went down.
+    if now <= e.smooth.chord + CHORD_SPREAD + NEAR {
+        for k in 0..e.smooth.count { if e.smooth.notes[k].key == key && !e.smooth.notes[k].fresh { e.smooth.notes[k].old = true } }
+    }
+}
+
+// Has the present chord be the one before.
+priv fn Effect.smooth_next(mut e: Effect, now: f64) {
+    let open = e.value(catalog.SMOOTH_OPEN) == 1.0
+    let paused = !(e.down.any { d => d }) && now - e.smooth.up >= SMOOTH_PAUSE - ROUNDING
+    if paused || open != e.smooth.open { e.smooth.count = 0 }
+    let kept: u64 = 0
+    for k in 0..e.smooth.count {
+        let x = e.smooth.notes[k]
+        if !x.fresh && x.old { continue }
+        e.smooth.notes[kept] = SmoothNote { fresh: false, old: !e.down[x.key.to_u64()], ..x }
+        kept += 1
+    }
+    e.smooth.count = kept
+    e.smooth.open = open
+    e.smooth.chord = now
+    e.smooth.first = kept == 0
+    e.smooth.shift = 0
+    e.smooth.size = 0
+    e.smooth.root = KEYS
+    e.smooth.keys = [false; 128]
+    e.smooth.used = [false; 128]
+}
+
+// Which of the new keys play: without those that are too many. The first to go are those whose name is there already, then the
+// fifth above the lowest key, then the highest.
+priv fn Effect.smooth_thin(e: Effect, new: [f64; 128]) -> [bool; 128] {
+    let plays = [false; 128]
+    let left: u64 = 0
+    for p in 0..KEYS { if new[p] >= 0.0 { plays[p] = true; left += 1 } }
+    let most = e.value(catalog.SMOOTH_VOICES).to_u64()
+    if most == 0 { return plays }
+    while left > 0 && e.smooth.size + left > most {
+        let low = e.smooth.root
+        let names = [0u32; 12]
+        for p in 0..KEYS { if plays[p] || e.smooth.keys[p] { low = std.num.min(low, p); names[p % 12] += 1 } }
+        let (out, best) = (0u64, 0u32)
+        for p in 0..KEYS {
+            if !plays[p] { continue }
+            let rank: u32 = if p == low { 1 } else if names[p % 12] > 1 { 4 } else if (p - low) % 12 == 7 { 3 } else { 2 }
+            if rank >= best { out = p; best = rank }
+        }
+        plays[out] = false
+        left -= 1
+    }
+    plays
+}
+
+// Lays the new keys of one frame.
+priv fn Effect.smooth_chord(mut e: Effect, new: [f64; 128], now: f64, frame: u64) {
+    e.refresh(now)
+    // Once every key is up, a quick repeat needs fresh voice slots even inside the spread.
+    if !(now - e.smooth.chord <= CHORD_SPREAD + NEAR) || !(e.down.any { d => d }) { e.smooth_next(now) }
+    for p in 0..KEYS { if new[p] >= 0.0 { e.down[p] = true; e.strength[p] = new[p] } }
+    let plays = e.smooth_thin(new)
+    let .Some(lowest) = plays[..].find_index({ x => x }) else { return }
+    let low = e.value(catalog.SMOOTH_LOW).to_i64()
+    let high = std.num.max(e.value(catalog.SMOOTH_HIGH).to_i64(), low + 11)
+    let rooted = e.value(catalog.SMOOTH_ROOT) == 1.0
+
+    if e.smooth.first {
+        // Where the chord is moved to, by the keys that come first.
+        let far = [0i64; 128]
+        let rank: i64 = 0
+        let (bottom, top) = (127i64, 0i64)
+        for p in 0..KEYS {
+            if e.smooth.keys[p] { rank += 1; continue }
+            if !plays[p] { continue }
+            far[p] = p.to_i64() + if e.smooth.open && rank % 2 == 1 { 12 } else { 0 }
+            rank += 1
+            bottom = std.num.min(bottom, far[p])
+            top = std.num.max(top, far[p])
+        }
+        if e.smooth.size == 0 {
+            while bottom + e.smooth.shift < low { e.smooth.shift += 12 }
+            while top + e.smooth.shift > high && bottom + e.smooth.shift - 12 >= low { e.smooth.shift -= 12 }
+        }
+        for p in 0..KEYS {
+            if !plays[p] { continue }
+            let root = rooted && p < e.smooth.root
+            e.smooth_place(p, far[p] + e.smooth.shift, .None, root, low, high, now, frame)
+        }
+        return
+    }
+
+    if rooted && lowest < e.smooth.root {
+        plays[lowest] = false
+        let from: Option<u64> = .None
+        for k in 0..e.smooth.count {
+            let x = e.smooth.notes[k]
+            if !x.fresh && (from.is_none() || x.pitch < e.smooth.notes[from ?? 0].pitch) { from = .Some(k) }
+        }
+        let want = if from is .Some(k) { e.smooth.notes[k].pitch } else { lowest.to_i64() }
+        e.smooth_place(lowest, want, from, true, low, high, now, frame)
+    }
+    // The keys and the notes before that go together, so that the squares of all ways are least.
+    let keys = [0u64; 8]
+    let n: u64 = 0
+    for p in 0..KEYS { if plays[p] && n < SMOOTH_PLACES { keys[n] = p; n += 1 } }
+    let places = [0u64; 8]
+    let m: u64 = 0
+    for k in 0..e.smooth.count { if !e.smooth.notes[k].fresh && m < SMOOTH_PLACES { places[m] = k; m += 1 } }
+    let none = 1000 * SMOOTH_FAR
+    // For each set of places that are taken, the least sum so far, and which place the last key took, from 1.
+    let best = [none; 256]
+    best[0] = 0
+    let took = [0u8; 2048]
+    for i in 0..n {
+        let floor = e.smooth_floor(keys[i], low, high)
+        let after = [none; 256]
+        for set in 0..1u64 << m {
+            if best[set] >= none { continue }
+            if best[set] + SMOOTH_FAR < after[set] { after[set] = best[set] + SMOOTH_FAR; took[i * SMOOTH_SETS + set] = 0 }
+            for j in 0..m {
+                let bit = 1u64 << j
+                if set & bit != 0 { continue }
+                let to = e.smooth.notes[places[j]].pitch
+                let way = smooth_near(keys[i].to_i64(), to, floor, high) - to
+                let sum = best[set] + way * way
+                if sum < after[set | bit] { after[set | bit] = sum; took[i * SMOOTH_SETS + (set | bit)] = (j + 1).to_u8() }
+            }
+        }
+        best = after
+    }
+    let set: u64 = 0
+    for k in 1..1u64 << m { if best[k] < best[set] { set = k } }
+    let ways = [SMOOTH_PLACES; 8]
+    for k in 0..n {
+        let i = n - 1 - k
+        let j = took[i * SMOOTH_SETS + set].to_u64()
+        if j == 0 { continue }
+        ways[i] = j - 1
+        set = set ^ (1u64 << (j - 1))
+    }
+    for i in 0..n {
+        if ways[i] == SMOOTH_PLACES { continue }
+        plays[keys[i]] = false
+        let place = places[ways[i]]
+        e.smooth_place(keys[i], e.smooth.notes[place].pitch, .Some(place), false, low, high, now, frame)
+    }
+    // The others go into the middle of what is there.
+    for p in 0..KEYS {
+        if !plays[p] { continue }
+        let (sum, count) = (0i64, 0i64)
+        for x in 0..KEYS { if e.smooth.used[x] { sum += x.to_i64(); count += 1 } }
+        e.smooth_place(p, if count == 0 { p.to_i64() } else { sum / count }, .None, false, low, high, now, frame)
+    }
+}
+
+// Even when less than an octave fits above the bass, keep each note above it if that note fits.
+priv fn Effect.smooth_floor(e: Effect, key: u64, low: i64, high: i64) -> i64 {
+    let rooted = e.value(catalog.SMOOTH_ROOT) == 1.0 && e.smooth.root < KEYS
+    if rooted && smooth_near(key.to_i64(), high, low, high) > e.smooth.bass { e.smooth.bass + 1 } else { low }
+}
+
+// Starts the note of a key as near to `to` as it can, in place of the note `from` of the chord before. The root leaves room above it.
+priv fn Effect.smooth_place(mut e: Effect, key: u64, to: i64, from: Option<u64>, root: bool, low: i64, high: i64, now: f64, frame: u64) {
+    let floor = if root { low } else { e.smooth_floor(key, low, high) }
+    let top = if root { std.num.max(low + 11, high - 12) } else { high }
+    let pitch = smooth_near(key.to_i64(), to, floor, top)
+    if e.smooth.used[pitch.to_u64()] {
+        // Another key plays this one, so take the next octave that is free. Without any, the name sounds already.
+        let free: Option<i64> = .None
+        for k in 1..=10i64 {
+            if free.is_none() && pitch + 12 * k <= top && !e.smooth.used[(pitch + 12 * k).to_u64()] { free = .Some(pitch + 12 * k) }
+            if free.is_none() && pitch - 12 * k >= floor && !e.smooth.used[(pitch - 12 * k).to_u64()] { free = .Some(pitch - 12 * k) }
+        }
+        pitch = free ?? return
+    }
+    e.smooth.used[pitch.to_u64()] = true
+    e.smooth.keys[key] = true
+    e.smooth.size += 1
+    if key < e.smooth.root { e.smooth.root = key; e.smooth.bass = pitch }
+    let note = SmoothNote { key: key.to_u32(), pitch, fresh: true }
+    if from is .Some(k) { e.smooth.notes[k] = note } else if e.smooth.count < e.smooth.notes.len { e.smooth.notes[e.smooth.count] = note; e.smooth.count += 1 }
+    e.add(Voice { key: key.to_u32(), pitch: pitch.to_u32(), velocity: e.strength[key], start: now }, frame)
+}

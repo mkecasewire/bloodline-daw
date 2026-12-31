@@ -190,7 +190,7 @@ uint64_t changed_at (const std::string& plugin) {
 
 static SOCKET plug (Socket socket) { return static_cast<SOCKET> (socket); }
 
-Socket listen_at (int port) {
+Socket listen_at (int& port) {
 	WSADATA data;
 	if (WSAStartup (MAKEWORD (2, 2), &data)) return NO_SOCKET;
 	SOCKET door = socket (AF_INET, SOCK_STREAM, 0);
@@ -200,7 +200,10 @@ Socket listen_at (int port) {
 	address.sin_addr.s_addr = htonl (INADDR_LOOPBACK);
 	int only = 1;
 	setsockopt (door, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<char*> (&only), sizeof only);
-	if (bind (door, reinterpret_cast<sockaddr*> (&address), sizeof address) || listen (door, 8)) return NO_SOCKET;
+	if (bind (door, reinterpret_cast<sockaddr*> (&address), sizeof address) || listen (door, 8)) { closesocket (door); return NO_SOCKET; }
+	int size = sizeof address;
+	if (::getsockname (door, reinterpret_cast<sockaddr*> (&address), &size)) { closesocket (door); return NO_SOCKET; }
+	port = ntohs (address.sin_port);
 	return static_cast<Socket> (door);
 }
 Socket accept_from (Socket door) {
