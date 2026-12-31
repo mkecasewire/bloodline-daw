@@ -87,14 +87,19 @@ pub fn synthin_choices(kind: u32, index: u32) -> Vec<str> {
 
 priv fn synthin_preset(kind: u32, index: u32) -> Option<Preset> {
     let s = synthin_sound(kind, index)?
+    // Read once, because panels ask for the sounds in every frame.
+    let said: Vec<(str, f64)> = []
+    for item in s.text.split(";") {
+        let words = item.split(" ")
+        if words.len() != 2 { continue }
+        let value = std.num.parse_f64(words[1]) catch { std.Malformed { .. } => continue }
+        said.push((words[0].clone(), value))
+    }
     let values: Vec<f64> = []
     let i = 0u32
     while synthin_control(kind, i) is .Some(c) {
         let value = c.default
-        for item in s.text.split(";") {
-            let words = item.split(" ")
-            if words.len() == 2 && words[0] == c.key { value = std.num.parse_f64(words[1]) ?? value }
-        }
+        for x in said { if x.0 == c.key { value = x.1 } }
         // Their volume counts by its square.
         if c.key == "volume" && s.text.contains("volume ") { value *= value }
         values.push(std.f64.clamp(value, c.min, c.max))
