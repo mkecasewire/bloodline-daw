@@ -124,9 +124,16 @@ function rangePlan(plan, endSec, endFrame, rate) {
   return { plan: placeLanes(out, (what, index) => (what === CLIP_LINE ? places.get(index) : index)), tailFrames: Math.max(0, tailEndFrame - endFrame) }
 }
 
+/** The options of `renderMix` for a whole song that has to end as its export does. `settings` are those of `app_export_settings`. */
+export const songSpan = ({ clips_end_s: clips, silent_s: silent }) =>
+  silent > 0 ? { endSec: silent, ringOut: false } : clips > 0 ? { leastSec: clips } : {}
+
+/** How much a file is turned down so that a mix with this peak does not clip, in dB, at most 0. */
+export const turnedDown = (peak = 0) => -20 * Math.log10(Math.max(1, peak))
+
 /**
  * Renders a whole arrangement (letting effects ring out) or a chosen range. The engine must already hold its samples.
- * What rings out goes on to the last sound, but at least to second `leastSec`.
+ * What rings out goes on to the last sound over `silence`, but at least to second `leastSec`.
  * Calling `renderMix(engine, plan, rate)` with no options matches whole-song export bit for bit.
  */
 export async function renderMix(engine, plan, rate, options = {}) {
@@ -136,6 +143,7 @@ export async function renderMix(engine, plan, rate, options = {}) {
     endSec = songEnd,
     leastSec = endSec,
     ringOut = options.endSec === undefined && !options.foldTail,
+    silence = SILENCE,
     foldTail = false,
     maxFrames = MAX_WAV24_FRAMES,
     onProgress,
@@ -183,7 +191,7 @@ export async function renderMix(engine, plan, rate, options = {}) {
       for (let i = 0; i < kept; i++) {
         const level = Math.abs(data[i])
         peak = Math.max(peak, level)
-        if (ringOut && level > SILENCE) end = Math.max(end, length + i + 1)
+        if (ringOut && level > silence) end = Math.max(end, length + i + 1)
       }
     }
     blocks.push(block)

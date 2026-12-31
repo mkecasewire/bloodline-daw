@@ -88,6 +88,7 @@ import { openSettingsFile } from './settings-panel.js'
 import { askToKeep, nearlyFull, total, weighLibrary } from './song-space.js'
 import { openTrackViews } from './track-views.js'
 import { openLanguage } from './i18n.js'
+import { readNoteNames, setNoteNames } from './note-names.js'
 import { SOUNDS_FILE } from './sound-file.js'
 import { openStore, savedAudioIds, savedSampleIds, whyRefused } from './store.js'
 import { createStretches, stretchRows, workersFor } from './stretches.js'
@@ -103,7 +104,7 @@ import { melody } from './listen.js'
 import { createZones } from './zones.js'
 import { late, tool } from './late.js'
 import { createKeptExports, LONGEST_S, shrink } from './kept-exports.js'
-import { exportFilename, loadExportPrefs, saveExportPrefs, tagsOf } from './wav.js'
+import { exportFilename, loadExportPrefs, saveExportPrefs, songSpan, tagsOf } from './wav.js'
 
 // These scripts are loaded when they are first used, so their functions answer with a promise.
 const { abletonArchive } = late(() => import('./ableton-export.js'))
@@ -200,6 +201,7 @@ const EFFECT = {
   useSize: 89,
   useMotion: 91,
   useLanguage: 231,
+  useNotes: 981,
   hearTemplate: 238,
   allowOutputs: 41,
   useOutput: 42,
@@ -1141,6 +1143,7 @@ const finish = tool(show, async () => (await import('./master.js')).createFinish
   context: audio.context,
   sample: async (id) => pluginTracks.sample(id) ?? store.sample(id),
   readPlan: (options) => exportPlan(options),
+  readSpan: exportSpan,
   send: sendFinish,
   position: () => songPosition,
   name: () => fileName(projectJson(ui.handle)),
@@ -2502,6 +2505,9 @@ function perform(effect, argument) {
     case EFFECT.useLanguage:
       useLanguage(argument)
       return
+    case EFFECT.useNotes:
+      useNotes(argument)
+      return
     case EFFECT.allowOutputs:
       return settle(output.allow())
     case EFFECT.useOutput:
@@ -2933,6 +2939,9 @@ function takeSong(silent = false) {
 function clicks() {
   return findClicks((what) => pull(ui.exports, Uint32Array, (ptr, length) => ui.exports.app_click_tracks(ui.handle, what, ptr, length)))
 }
+
+/** Where the song ends in a file of all of it, for `renderMix`. */
+const exportSpan = () => songSpan(JSON.parse(new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_export_settings(ui.handle, ptr, length)))))
 
 /** The same for a file that others get: without the tracks that only the second output has. */
 const exportPlan = async (options) => withoutTracks(await finishedPlan(options), secondOutput.only())
@@ -5905,7 +5914,7 @@ async function measureFile(plan) {
   let measured = new Float32Array(0)
   status('Measuring the song…')
   try {
-    const { wav, missing } = await audio.bounce(plan)
+    const { wav, missing } = await audio.bounce(plan, exportSpan())
     measured = await measureWav(wav)
     if (missing) show(`${missing} audio files are missing from storage and are silent in the measurement.`)
   } finally {
@@ -6011,6 +6020,7 @@ function sendAppearance() {
     lend(ui.exports, [bytes], (p, n) => ui.exports.app_own_theme(ui.handle, p, n))
   }
   ui.exports.app_language(ui.handle, language.code())
+  ui.exports.app_note_names(ui.handle, readNoteNames(settings))
   ui.wake()
 }
 
@@ -6460,6 +6470,12 @@ function useLanguage(code) {
   ui.wake()
 }
 
+function useNotes(code) {
+  if (!setNoteNames(settings, code)) return
+  ui.exports.app_note_names(ui.handle, code)
+  ui.wake()
+}
+
 async function saveSettings() {
   status('Collecting your settings…')
   let done = ''
@@ -6526,7 +6542,7 @@ async function openSettingsOf(file) {
 
 async function takeSettings(ids, parts, own, templates) {
   const problems = bringSettings(parts.filter(({ id }) => ids.includes(id)), {
-    settings, storage: localStorage, controls, appearance, useLanguage, listenForKeys,
+    settings, storage: localStorage, controls, appearance, useLanguage, useNotes, listenForKeys,
     x: ui.exports, handle: ui.handle,
     usePluginTags: (tags) => usePluginTags(ui, tags),
     useFingers(mode) {

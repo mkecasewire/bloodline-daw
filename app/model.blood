@@ -561,6 +561,8 @@ pub enum Msg {
     UseMotion { motion: u32 }
     /// The interface language code for `app_language` (0 English, 1 German, 2 Spanish, 6 Dutch).
     UseLanguage { lang: u32 }
+    /// How notes are called: see `NoteNames.code`.
+    UseNotes { code: u32 }
     /// Sends the sound to a device of the list, counted from 1; 0 is the computer's own choice.
     UseOutput { place: u32 }
     AllowOutputs
