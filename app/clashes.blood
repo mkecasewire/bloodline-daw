@@ -171,7 +171,7 @@ pub fn Model.end_clash(mut m: Model, msg: Msg) -> bool {
 pub fn Model.quiet_clash(mut m: Model) {
     if m.clashes.listening.is_none() { return }
     m.clashes.listening = .None
-    if m.song.in_gesture() { m.song.cancel() }
+    if m.song.in_trial() { m.song.cancel() }
     if m.clock.playing { stop(mut m, session.beats_to_seconds(m.marker, m.bpm())) }
     m.stale = true
 }
@@ -180,7 +180,7 @@ priv fn listen_clash_pair(mut m: Model, index: u64) {
     if index >= m.clashes.items.len() { return }
     let item = m.clashes.items[index].clone()
     let rows = [(t.id, t.solo) for t in m.song.project().tracks if t.kind == session.TRACK]
-    m.song.begin()
+    m.song.begin_trial()
     for (tid, solo) in rows {
         let want = tid == item.a || tid == item.b
         if solo != want { let _ = m.song.set_track_solo(tid, want) }
