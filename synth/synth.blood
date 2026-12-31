@@ -50,6 +50,9 @@ pub const BLOODSYNTH: u32 = catalog.BLOODSYNTH
 /// Every kind of instrument.
 pub const KINDS: [u32; 23] = catalog.INSTRUMENTS
 
+/// Those that work out tables when they are made, which takes longer than a block of sound.
+pub const SLOW_KINDS: [u32; 5] = [SAMPLER, GRANULAR, SAMPLED, ADDITIVE, PHASEBEND]
+
 /// The most frames one `Instrument.render` call may ask for.
 pub const MAX_BLOCK: u64 = 4096
 /// Pitch, filter and smoothed parameters are worked out once per this many frames.
@@ -245,8 +248,10 @@ pub fn Instrument.new(kind: u32, rate: f32) -> Option<Instrument> {
 
 /// Returns a fresh copy of a kit instrument, preserving preallocated voice buffers.
 pub fn Instrument.duplicate(i: Instrument) -> Instrument {
-    if i.kind == GRANULAR { return Instrument.new(GRANULAR, i.rate) ?? i.clone() }
-    i.clone()
+    let made = i.clone()
+    // A copy of an empty list has no room, and a grain that starts must not allocate.
+    for g in mut made.grains_inst { g.reserve() }
+    made
 }
 
 /// Cutoff moves by octaves, everything else by its plain value.
