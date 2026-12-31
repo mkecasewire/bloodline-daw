@@ -917,8 +917,10 @@ pub fn draw_start(mut v: ui.View<Msg>, m: Model) {
     group(mut v, "start") { mut v =>
         for (start, text, label) in [(Start.Now, "Now", "Start cells at once"), (.Beat, "Beat", "Start cells on the next beat"), (.Bar, "Bar", "Start cells on the next bar")] {
             let on = m.launch.start == start
-            value_button(mut v, text, label, text, if on { .On } else { .Plain }, if start is .Now { 48.0 } else { 47.0 }, 22.0,
-                ui.Font.aligned(11.0, 0, .Center), Msg.Launcher { act: .Start { start } })
+            value_button_with(mut v, text, label, text, if on { .On } else { .Plain }, if start is .Now { 48.0 } else { 47.0 }, 22.0,
+                ui.Font.aligned(11.0, 0, .Center), Msg.Launcher { act: .Start { start } }) { mut v =>
+                    teach(mut v, m, .Bar { button: .LaunchTime }, 0, text)
+                }
         }
     }
 }
