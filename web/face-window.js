@@ -101,8 +101,8 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
     note(note) { if (note.track === info?.track) child?.note(note.pitch, note.type === 'on') },
     play(pitch) {
       if (pitch === null && !pressed) return
+      if (!x.app_face_key(handle, pitch === null ? 0 : 1)) return
       pressed = pitch !== null
-      link.playing = pressed ? info?.track : 0
       press(pitch)
     },
     pin() {
@@ -150,6 +150,7 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
       window.faceLink = undefined
       clearInterval(watch)
       const page = child
+      if (reason) pressed = false // The app has stopped. Do not call its exports for a note-off.
       release()
       if (reason) page?.stopped(reason)
       if (!reason) popped?.close()

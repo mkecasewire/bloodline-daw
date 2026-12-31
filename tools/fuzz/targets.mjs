@@ -1104,6 +1104,7 @@ const CALLS = {
     app_cursor: ['h'],
     app_face_info: ['h'],
     app_face_keys: ['h'],
+    app_face_key: ['h', 'channel'],
     app_face_selected: ['h'],
     app_face_action: ['h', 'id'],
     app_launch: ['h', 'out64'],

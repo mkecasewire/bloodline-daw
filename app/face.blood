@@ -32,6 +32,8 @@ pub struct FaceNow {
     /// Counts what was done, except for moves of the pointer.
     pub done: u64 = 0
     pub waits: bool = false
+    /// Track of a held face key, even if the song selection has moved elsewhere.
+    pub playing: u32 = 0
     pub last_head: u32 = 0
     pub last_press: u64 = 0
 }
@@ -213,6 +215,7 @@ pub fn app_face_open(handle: u64, device: u32, width: f32, height: f32, reduced:
     s.in_front(false)
     let dock = Dock { track, device, instrument: true }
     s.face = .Some(Face { surface: ui.web.Surface.open<Msg>(width, height, reduced), w: size(width), h: size(height), dock: .Some(dock) })
+    s.model.face.playing = 0
     s.model.face.device = device
     true
 }
@@ -227,6 +230,7 @@ pub fn app_face_close(handle: u64) -> bool {
         if s.model.drag.is_some() { s.model.song.commit() }
     }
     s.in_front(false)
+    s.model.face.playing = 0
     s.model.face.device = 0
     std.mem.replace(mut s.face, .None).is_some()
 }
@@ -329,4 +333,19 @@ pub fn app_face_keys(handle: u64) -> u64 {
     let bits = 0u64
     for i in 0..49u64 { bits = bits * 2 + if keys[84 - i] { 1 } else { 0 } }
     bits
+}
+
+/// Route live notes, layers, effects and finger mode together until the face key is released.
+@export("app_face_key")
+pub fn app_face_key(handle: u64, down: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if down == 0 { s.model.face.playing = 0; return true }
+    if down != 1 || s.model.face.front { return false }
+    let .Some(f) = s.face else { return false }
+    let .Some(d) = f.dock else { return false }
+    let .Some(t) = s.model.song.track(d.track) else { return false }
+    if t.frozen.is_some() || !(t.instrument is .Some(x) && x.id == d.device) { return false }
+    s.model.face.playing = d.track
+    true
 }

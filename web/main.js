@@ -1918,7 +1918,7 @@ function selectPreview() {
 
 /** Tells the keys which track they play, and returns the revision of the song. */
 function aimKeys() {
-  const track = window.faceLink?.playing || ui.exports.app_live_track(ui.handle)
+  const track = ui.exports.app_live_track(ui.handle)
   // The notes on the track before end first, through its own effects.
   livePlay.useSurface(ui.exports.app_surface_keys(ui.handle))
   livePlay.setTrack(onStage() ? 0 : track, ui.exports.app_live_fingers(ui.handle))

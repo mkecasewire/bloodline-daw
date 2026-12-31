@@ -124,3 +124,29 @@ test('open, detach, return, detach, close and reopen, with no hidden-page frame 
   close()
   assert.equal(retired, 5)
 })
+
+test('pinned face key switches the shared live route to A and restores selected B on release or close', t => {
+  Object.assign(globalThis, {
+    window: {}, innerWidth: 1200, innerHeight: 800,
+    document: { createElement: () => ({ style: {}, remove() {} }), body: { append() {} } },
+  })
+  t.after(() => { for (const key of ['window', 'document', 'innerWidth', 'innerHeight']) delete globalThis[key] })
+  const a = { id: 1, effects: [], layers: [], fingers: true }
+  const b = { id: 2, effects: ['Chord'], layers: [1], fingers: false }
+  let route = b
+  const x = {
+    app_face_selected: () => b.id, app_face_size: () => (900 << 16) + 520,
+    app_face_key(h, down) { route = down ? a : b; return true },
+  }
+  const played = []
+  openFace({ exports: x, handle: 1n, wake() {} }, a.id, { press: pitch => played.push([pitch, route]) })
+  const face = window.faceLink
+  face.pin()
+  face.play(60)
+  face.play(62)
+  face.play(null)
+  face.play(64)
+  face.close()
+  assert.deepEqual(played, [[60, a], [62, a], [null, b], [64, a], [null, b]])
+  assert.equal(route, b)
+})

@@ -4046,7 +4046,8 @@ ends the key when the window loses the focus or is hidden, and then waits for a 
   main page's animation frames. A retired frame cannot close a newer surface.
 - **Header and keys.** `app_face_selected` follows the chosen instrument unless pinned. With the face in front,
   `app_face_info` gives the device, kind, track and names and `app_face_action` runs Browse (list, previous or next)
-  or Escape. The pointer keyboard uses `livePlay.press` with the face track while held. Played notes light its keys.
+  or Escape. The pointer keyboard uses `livePlay.press` with the face track while held. `app_face_key` sets and
+  clears that track in `Model.live_track` so note effects, layers and finger mode follow it too. Played notes light its keys.
   Geometry and the keys choice stay in `bloodline-face` by instrument kind. The page closes the face on song changes.
 - **A face** is `app/face_….blood`: `X_FACE`, the size it is drawn for, and `draw_x_face`. The page scales the whole of it, so places are fixed
   numbers. `app/face_kick.blood` is the example. An instrument without one gets all its settings as knobs. A face has its own colours in every
