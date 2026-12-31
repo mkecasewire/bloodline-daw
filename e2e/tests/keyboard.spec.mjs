@@ -95,7 +95,7 @@ test('a shortcut is changed with the keyboard and kept after a reload', async ({
   const change = page.getByRole('button', { name: /^Change the keys of Mixer or arrangement/ })
   await tabTo(page, 'Change the keys of Mixer or arrangement, now M')
   await keys(page, 'Enter', 'Control+t')
-  await heard(page, 'The browser keeps Ctrl+T')
+  await heard(page, 'Bloodline reserves Ctrl+T for windows')
   await keys(page, 'g')
   await heard(page, 'G already does: Clip launcher or arrangement')
   await tabTo(page, 'Leave it')
