@@ -67,6 +67,8 @@ pub fn draw_ruler(mut v: ui.View<Msg>, m: Model) {
         block(mut v, 0.0, RULER_H - 1.0, w, 1.0, rgb(RULE))
         let names = part_names(m)
         paint_parts(mut v, m, names)
+        let guesses = guessed_names(m, names)
+        paint_guesses(mut v, m, guesses)
         // The start marker points right.
         let at = std.f64.floor(m.x_of(m.marker))
         for i in 0..9 {
@@ -74,11 +76,13 @@ pub fn draw_ruler(mut v: ui.View<Msg>, m: Model) {
             block(mut v, at + i.to_f64(), 6.5 - half, 1.0, half * 2.0, rgb(TEXT))
         }
         let blocked: Vec<(f64, f64)> = [(n.1, n.2) for n in names]
+        for (_, _, from, to) in guesses { blocked.push((from, to)) }
+        let covered = blocked.clone()
         if show_bars {
             for (beat, named) in ticks {
                 let x = std.f64.floor(m.x_of(beat))
                 // A name takes the place of the numbers under it.
-                if !named || names.view_of().any({ n => n.1 < x + 26.0 && n.2 > x }) { continue }
+                if !named || covered.view_of().any({ n => n.0 < x + 26.0 && n.1 > x }) { continue }
                 let label = ruler_label(beat, p.beats_per_bar)
                 let lw = time_label_width(label)
                 blocked.push((x + 3.0, x + 3.0 + lw))
@@ -103,6 +107,7 @@ pub fn draw_ruler(mut v: ui.View<Msg>, m: Model) {
         if to - from > 70.0 { write(mut v, text, from + 5.0, 0.0, to - from - 10.0, 13.0, WHITE, ui.Font.aligned(10.5, 0, .Center)) }
         draw_marks(mut v, m)
         draw_parts(mut v, m, names)
+        draw_guesses(mut v, m, guesses)
     }
 }
 

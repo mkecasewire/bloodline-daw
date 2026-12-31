@@ -137,6 +137,7 @@ export const PANELS = [
   panel('repeat', audio, 'Repeat the selection…'),
   panel('cut at hits', audio, 'Cut at hits…'),
   panel('cut out pauses', audio, 'Cut out pauses…'),
+  panel('find its parts', audio, 'Find its parts…'),
   panel('new beat', audio, 'New beat from this loop…'),
   { name: 'order of the parts', open: ['Name this part', { press: 'Enter' }, 'Order of the parts…'], after: [undo] },
   panel('song from a loop', { press: 'a', modifiers: 2 }, 'Make a song from this…'),

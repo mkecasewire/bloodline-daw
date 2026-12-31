@@ -157,6 +157,21 @@ The part lasts until the next name. The song map at the top shows where each one
 Clips and time selections snap to the beginning of a part. The names stay on their bars when
 you move clips. **Insert silence here**, **Remove this time** and **Repeat this time** take them along.
 
+## Find the parts of a finished song
+
+A song that you imported as one long recording has no names yet. Select its clip, right-click it and choose
+**Sound › Find its parts…**. Bloodline compares the recording with itself, bar by bar: how loud it is, how bright, and which chords it
+has. Where that changes for good, a new part begins, and parts that sound alike get the same letter.
+
+- Borders that are clear become named parts at once. One **Undo** takes them all away.
+- Paler names with a question mark are guesses. Click one, in the panel or over the ruler, to agree with it. With the keyboard,
+  **Delete** takes it away. The percentage under a border says how sure it is.
+- **Verse, chorus** turns the letters into words. It guesses them: of the parts that come back, the loudest becomes the chorus.
+- **Cut there** cuts the clip at the names. A guess that you did not agree with is left out.
+
+A part needs at least four bars. Two parts with the same sound and other words count as alike. If the recording has no clear
+beat, the bars of your song are used and every border is a guess. The guesses are not saved with the song.
+
 ## Try another order of the parts
 
 Once your parts have names, right-click the numbered ruler and choose **Order of the parts…**. It is also under
@@ -319,6 +334,7 @@ Right-click the clip and look under **Sound**, **Time** or **Notes** for these. 
 | **Web effect…** | Works the same way with five extra effects from the DaisySP collection. |
 | **Tempo and pitch…** | Makes a new recording that is longer, shorter, higher or lower. See [Time and tempo](time.md). |
 | **Find key and chords** | Lists the most likely keys and the chords with their times. |
+| **Find its parts…** | Names the intro, verse and chorus of a finished song. See **Find the parts of a finished song** above. |
 | **Split into parts…** | Choose **Drums, bass, voice, rest**, hits and tones, a repeating backing and what changes, or the centre and sides of a stereo mix. |
 | **Turn into notes…** | Writes a [note clip](notes.md) from a melody or a beat. |
 | **Play as instrument** | Plays the clip from the keys. **Put on a drum pad…** puts it on a pad. See [Play a clip as an instrument](sound.md). |

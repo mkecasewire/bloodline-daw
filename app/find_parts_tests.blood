@@ -1,0 +1,88 @@
+/// "Find its parts…", with the test in the place of the host.
+namespace app
+
+// One clip of 32 beats, its panel open. The rig has 120 beats a minute, so a bar takes two seconds.
+priv fn with_song() -> (Rig, u32) {
+    let r = Rig.empty()
+    let song = sample(mut r.m, "song", 16.0)
+    let track = r.m.song.add_track("Song") ?? 0
+    let id = r.m.song.add_clip(track, song, 0.0) ?? 0
+    assert id != 0
+    r.m.picked = [id]
+    r.redraw()
+    r.m.on_find_parts(.Open)
+    assert r.m.menu is .FindParts
+    r.redraw()
+    (r, id)
+}
+
+priv fn part_names_of(r: Rig) -> str { std.text.join(["${x.name}@${x.beat}" for x in r.m.song.project().markers], " ") }
+
+priv fn parts_asked(mut r: Rig) -> str { std.text.join([x.clone() for x in asked(mut r).split(" ") if x.starts_with("365:") || x.starts_with("366:")], " ") }
+
+// A B A C, the last border a guess. The second lies 5 ms behind a bar line, the third a beat behind one.
+priv const ABAC: [f64; 16] = [0.0, 0.0, 1.0, -20.0, 4.005, 1.0, 0.9, -12.0, 8.5, 0.0, 0.8, -20.0, 12.0, 2.0, 0.3, -25.0]
+
+test "sure borders become named parts in one step, and a guess waits until the person agrees" {
+    let (r, id) = with_song()
+    assert parts_asked(mut r) == "365:$id"
+    let before = r.m.song.save()
+    let job = parts_job(r.m, id)
+    assert job[1] == 0.0 && job[2] == 16.0 && job[3] == 0.0 && job[4] == 2.0 && job.len() == 12
+    assert take_parts(mut r.m, id, 0.5, []) && r.m.song.save() == before
+    assert take_parts(mut r.m, id, 1.0, ABAC)
+    assert part_names_of(r) == "A@0.0 B@8.0 A@17.0"
+    let xs = r.m.song.project().markers.view_of()
+    assert xs[0].colour == xs[2].colour && xs[0].colour != xs[1].colour
+    // The guess shows its question mark in the panel, and on the ruler when that is closed.
+    r.redraw()
+    r.press_button("Verse, chorus")
+    assert part_names_of(r) == "Chorus@0.0 Bridge@8.0 Chorus@17.0"
+    r.press_button("A, B, C")
+    r.press_button("Close")
+    assert r.m.menu is .None && !r.controls("Agree with C?").is_empty()
+    r.press_button("Agree with C?")
+    assert part_names_of(r) == "A@0.0 B@8.0 A@17.0 C@24.0" && r.controls("Agree with C?").is_empty() && r.m.menu is .None
+    r.key(CTRL, 122.0)
+    assert part_names_of(r) == "A@0.0 B@8.0 A@17.0"
+}
+
+test "one undo takes all found names away, and a name that a person gave stays" {
+    let (r, id) = with_song()
+    assert r.m.song.add_marker(8.25, "My verse").is_some()
+    let before = r.m.song.save()
+    assert take_parts(mut r.m, id, 1.0, ABAC)
+    assert part_names_of(r) == "A@0.0 My verse@8.25 A@17.0"
+    r.redraw()
+    r.press_button("Close")
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "cut there cuts at the names, not at a guess, and one undo joins it again" {
+    let (r, id) = with_song()
+    assert take_parts(mut r.m, id, 1.0, ABAC)
+    r.redraw()
+    let before = r.m.song.save()
+    r.press_button("Cut there")
+    assert r.m.menu is .None && std.text.join(["${c.start}" for c in r.m.song.project().clips], " ") == "0.0 8.0 17.0"
+    assert r.m.picked.len() == 3 && r.controls("Agree with C?").is_empty()
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "no borders, a failure and bad or late answers leave the song as it is" {
+    let answers: Vec<Vec<f64>> = [[], [0.0, 0.0, 1.0], [0.0, 1.0, 1.0, 0.0, 4.0, 0.0, 1.0, 0.0], [0.0, 0.0, 1.0, 0.0, 99.0, 1.0, 1.0, 0.0], [0.0, 0.0, 1.0, 0.0, std.f64.NAN, 1.0, 1.0, 0.0], [4.0, 0.0, 1.0, 0.0, 2.0, 1.0, 1.0, 0.0]]
+    for rows in answers {
+        let (r, id) = with_song()
+        let before = r.m.song.save()
+        assert !take_parts(mut r.m, id + 1, 1.0, rows) && take_parts(mut r.m, id, 1.0, rows)
+        assert r.m.song.save() == before && r.m.menu is .FindParts && !r.m.find_parts.note.is_empty() && !take_parts(mut r.m, id, 1.0, ABAC)
+    }
+    let (r, id) = with_song()
+    let _ = parts_asked(mut r)
+    r.press_button("Stop")
+    assert parts_asked(mut r) == "366:0" && !take_parts(mut r.m, id, 1.0, ABAC)
+    let (s, clip) = with_song()
+    assert s.m.song.move_clips([clip], 4.0, 0) && !take_parts(mut s.m, clip, 1.0, ABAC)
+}

@@ -35,6 +35,7 @@ import { createHarmonies } from './harmonies.js'
 import { createHearNotes } from './hear-notes.js'
 import { createClipPitch } from './clip-pitch.js'
 import { createFindLoop } from './find-loop.js'
+import { createFindParts } from './find-parts.js'
 import { createSampleLend } from './sample-lend.js'
 import { createSlicing } from './slice-worker.js'
 import { createSupport } from './support.js'
@@ -209,6 +210,8 @@ const EFFECT = {
   supportSound: 292,
   findPauses: 262,
   stopPauses: 263,
+  findParts: 365,
+  stopParts: 366,
   makeVoices: 241,
   stopVoices: 242,
   hearIdea: 55,
@@ -616,6 +619,7 @@ const lendSound = createSampleLend({ ui: () => ui, store })
 const slicing = createSlicing({ ui: () => ui, store })
 const support = createSupport({ ui: () => ui, read: (id) => store.sample(id), report: show })
 const cutPauses = createCutPauses({ ui: () => ui, store })
+const findParts = createFindParts({ ui: () => ui, store, report: show })
 const clipJobs = connectClipJobs({ ui: () => ui, store, importSample, enqueue, report: show })
 const painting = paintView(surface, store, () => clipJobs.after, show)
 for (const effect of webEffects) clipJobs.register(effect.name, new URL('./effects/worker.js', import.meta.url))
@@ -1968,6 +1972,8 @@ function perform(effect, argument) {
     case EFFECT.supportSound: return support.compare(argument)
     case EFFECT.findPauses: return cutPauses.start(argument)
     case EFFECT.stopPauses: return cutPauses.stop()
+    case EFFECT.findParts: return findParts.start(argument)
+    case EFFECT.stopParts: return findParts.stop()
     case EFFECT.makeVoices: return harmonies.start()
     case EFFECT.stopVoices: return harmonies.stop()
     case EFFECT.hearIdea: return ideas.hear()
