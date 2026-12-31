@@ -206,7 +206,7 @@ priv fn voice_picture(mut v: ui.View<Msg>, m: Model) {
                 if !kept { block(mut v, VOICE_GUTTER + from, 0.0, std.f64.max(1.0, to - from), VOICE_WAVE_H, ui.Color.mix_srgb(rgb(TROUGH), rgb(ON), 0.35)) }
                 let lane = VOICE_WAVE_H + marks[i].kind.to_f64() * VOICE_LANE_H
                 let (bar, at) = (std.f64.max(3.0, to - from), std.f64.min(from, w - 3.0))
-                if kept { block(mut v, VOICE_GUTTER + at, lane + 9.0, bar, 3.0, rgb(FILL)) } else { block(mut v, VOICE_GUTTER + at, lane + 4.0, bar, 13.0, rgb(ON)) }
+                if kept { block(mut v, VOICE_GUTTER + at, lane + 9.0, bar, 3.0, rgb(FILL)) } else { block(mut v, VOICE_GUTTER + at, lane + 4.0, bar, 13.0, rgb(LINK)) }
             }
             for k in 0..3u64 { block(mut v, VOICE_GUTTER, VOICE_WAVE_H + k.to_f64() * VOICE_LANE_H, w, 1.0, rgb(BASE)) }
             let peaks: Vec<session.Peak> = std.Vec.filled(w.to_u64(), session.Peak { min: 0.0, max: 0.0 })

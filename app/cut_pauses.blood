@@ -306,21 +306,21 @@ priv fn cut_pauses_panel(mut v: ui.View<Msg>, m: Model) {
                 v.stack("wave", ui.Box { w: px(wave), h: px(PAUSE_WAVE_H) }) { mut v => paint_pauses(mut v, m, c, kept, wave, PAUSE_WAVE_H) }
                 v.row("row1", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
                     line(mut v, "thr_lbl", "Threshold ${x.threshold_db} dB", 11.0, 0, TEXT)
-                    button(mut v, "thr_dn", "−", if x.threshold_db > MIN_THRESHOLD_DB { .Plain } else { .Off }, 28.0, 24.0, false, Msg.CutPauses { msg: .Threshold { up: false } })
-                    button(mut v, "thr_up", "+", if x.threshold_db < MAX_THRESHOLD_DB { .Plain } else { .Off }, 28.0, 24.0, false, Msg.CutPauses { msg: .Threshold { up: true } })
+                    change_button(mut v, "thr_dn", "Threshold down", "−", "${x.threshold_db} dB", if x.threshold_db > MIN_THRESHOLD_DB { .Plain } else { .Off }, 28.0, 24.0, Msg.CutPauses { msg: .Threshold { up: false } })
+                    change_button(mut v, "thr_up", "Threshold up", "+", "${x.threshold_db} dB", if x.threshold_db < MAX_THRESHOLD_DB { .Plain } else { .Off }, 28.0, 24.0, Msg.CutPauses { msg: .Threshold { up: true } })
                     v.space()
                     line(mut v, "gap_lbl", "Shortest pause ${x.min_pause_ms} ms", 11.0, 0, TEXT)
-                    button(mut v, "gap_dn", "−", if x.min_pause_ms > MIN_PAUSE_MS { .Plain } else { .Off }, 28.0, 24.0, false, Msg.CutPauses { msg: .MinPause { up: false } })
-                    button(mut v, "gap_up", "+", if x.min_pause_ms < MAX_PAUSE_MS { .Plain } else { .Off }, 28.0, 24.0, false, Msg.CutPauses { msg: .MinPause { up: true } })
+                    change_button(mut v, "gap_dn", "Shortest pause down", "−", "${x.min_pause_ms} ms", if x.min_pause_ms > MIN_PAUSE_MS { .Plain } else { .Off }, 28.0, 24.0, Msg.CutPauses { msg: .MinPause { up: false } })
+                    change_button(mut v, "gap_up", "Shortest pause up", "+", "${x.min_pause_ms} ms", if x.min_pause_ms < MAX_PAUSE_MS { .Plain } else { .Off }, 28.0, 24.0, Msg.CutPauses { msg: .MinPause { up: true } })
                 }
                 v.row("row2", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
                     line(mut v, "pb_lbl", "Before ${x.pad_before_ms} ms", 11.0, 0, TEXT)
-                    button(mut v, "pb_dn", "−", if x.pad_before_ms > MIN_PAD_MS { .Plain } else { .Off }, 28.0, 24.0, false, Msg.CutPauses { msg: .PadBefore { up: false } })
-                    button(mut v, "pb_up", "+", if x.pad_before_ms < MAX_PAD_MS { .Plain } else { .Off }, 28.0, 24.0, false, Msg.CutPauses { msg: .PadBefore { up: true } })
+                    change_button(mut v, "pb_dn", "Time before down", "−", "${x.pad_before_ms} ms", if x.pad_before_ms > MIN_PAD_MS { .Plain } else { .Off }, 28.0, 24.0, Msg.CutPauses { msg: .PadBefore { up: false } })
+                    change_button(mut v, "pb_up", "Time before up", "+", "${x.pad_before_ms} ms", if x.pad_before_ms < MAX_PAD_MS { .Plain } else { .Off }, 28.0, 24.0, Msg.CutPauses { msg: .PadBefore { up: true } })
                     v.space()
                     line(mut v, "pa_lbl", "After ${x.pad_after_ms} ms", 11.0, 0, TEXT)
-                    button(mut v, "pa_dn", "−", if x.pad_after_ms > MIN_PAD_MS { .Plain } else { .Off }, 28.0, 24.0, false, Msg.CutPauses { msg: .PadAfter { up: false } })
-                    button(mut v, "pa_up", "+", if x.pad_after_ms < MAX_PAD_MS { .Plain } else { .Off }, 28.0, 24.0, false, Msg.CutPauses { msg: .PadAfter { up: true } })
+                    change_button(mut v, "pa_dn", "Time after down", "−", "${x.pad_after_ms} ms", if x.pad_after_ms > MIN_PAD_MS { .Plain } else { .Off }, 28.0, 24.0, Msg.CutPauses { msg: .PadAfter { up: false } })
+                    change_button(mut v, "pa_up", "Time after up", "+", "${x.pad_after_ms} ms", if x.pad_after_ms < MAX_PAD_MS { .Plain } else { .Off }, 28.0, 24.0, Msg.CutPauses { msg: .PadAfter { up: true } })
                 }
                 v.row("opts", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
                     pause_choice(mut v, "close", "Close the gaps", 118.0, x.close_gaps, .ToggleClose)
@@ -353,6 +353,7 @@ priv fn paint_pauses(mut v: ui.View<Msg>, m: Model, c: session.Clip, kept: [sess
     if c.dur <= 0.0 { return }
     let at: f64 = c.offset
     let end = c.offset + c.dur
+    let ends: Vec<f64> = []
     for s in kept {
         let a = std.f64.max(c.offset, s.start)
         let b = std.f64.min(end, s.end)
@@ -362,14 +363,16 @@ priv fn paint_pauses(mut v: ui.View<Msg>, m: Model, c: session.Clip, kept: [sess
             if x1 > x0 { block(mut v, x0, 0.0, x1 - x0, h, rgb(PANEL).with_alpha(0.65)) }
         }
         let ex = std.f64.floor((b - c.offset) / c.dur * w)
-        if a > c.offset { block(mut v, std.f64.floor((a - c.offset) / c.dur * w), 0.0, 1.0, h, rgb(ON)) }
-        if b < end { block(mut v, ex, 0.0, 1.0, h, rgb(ON)) }
+        if a > c.offset { block(mut v, std.f64.floor((a - c.offset) / c.dur * w), 0.0, 1.0, h, rgb(LINK)) }
+        if b < end { ends.push(ex) }
         at = std.f64.max(at, b)
     }
     if at < end {
         let x0 = std.f64.floor((at - c.offset) / c.dur * w)
         if w > x0 { block(mut v, x0, 0.0, w - x0, h, rgb(PANEL).with_alpha(0.65)) }
     }
+    // Last, or the shade of the pause behind a sound covers its end.
+    for x in ends { block(mut v, x, 0.0, 1.0, h, rgb(LINK)) }
 }
 
 /// Gives the host `[sample, offset, dur, threshold_linear, gap_seconds]` for the next pause-detection job.

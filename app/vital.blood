@@ -268,10 +268,35 @@ fn VitalVoice.connect(mut v: VitalVoice, used: [u64], filter: Option<u64>) -> u3
     slot
 }
 
+// A macro stands where the file has it, so what it adds to the level of an oscillator is a part of that level. A sound that is
+// silent until somebody turns a macro up comes in with it turned up.
+fn VitalVoice.set_levels(mut v: VitalVoice) {
+    let start = [v.level(n) for n in 1..=3u64]
+    for up in [false, true] {
+        let loud = false
+        for n in 1..=3u64 {
+            let name = "osc_${n}_level"
+            let (level, found) = (start[n - 1], false)
+            for i in 0..v.s.connections.len() {
+                let .Some(c) = v.link(i) else { continue }
+                if c.to != name || numbered(c.from, "macro_control").is_none() { continue }
+                level += c.amount * ((if up { 1.0 } else { std.f64.clamp(v.get(c.from, 0.0), 0.0, 1.0) }) - if c.bipolar { 0.5 } else { 0.0 })
+                found = true
+            }
+            level = std.f64.clamp(level, 0.0, 1.0)
+            if found && v.s.settings.find_index({ x => x.name == name }) is .Some(k) { v.s.settings[k].value = level }
+            if found && level > 0.0 && v.is_on("osc_${n}_on") { loud = true }
+        }
+        if up { v.lose(loud, "macros at the bottom, where the sound is silent: they are at the top here"); return }
+        if [n for n in 1..=3u64 if v.is_on("osc_${n}_on") && v.level(n) > 0.0].len() > 0 || v.opened().is_some() { return }
+    }
+}
+
 /// What our Wavetable makes of a sound.
 priv fn sound_from_vital(name: str, move s: vital.Sound) -> (VitalSound, Vec<f32>) {
     let title = if s.name.is_empty() { name.clone() } else { s.name.clone() }
     let v = VitalVoice { s: move s, d: new_device(catalog.WAVETABLE) }
+    v.set_levels()
     // Levels are square roots of what is heard.
     let loud: Vec<(u64, f64)> = []
     for n in 1..=3u64 {

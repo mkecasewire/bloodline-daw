@@ -14,13 +14,17 @@ pub struct Settings {
     pub channels: u32 = 1
     pub quality: Quality = .Export
     pub wrap: bool = false
+    /// The frames that a loop must have afterwards if that is not the rounded number, but one more or less. 0 is as rounded.
+    pub loop_frames: u64 = 0
 }
 
 /// Checks the rates and source size and gives the exact output length, including a final partial frame if it rounds up.
 pub fn Settings.out_frames(s: Settings) -> Option<u64> {
     if s.input_rate < 8000 || s.input_rate > 192000 || s.output_rate < 8000 || s.output_rate > 192000 ||
         s.channels < 1 || s.channels > 2 || s.frames == 0 || s.frames > (1u64 << 48) { return .None }
-    .Some(std.num.max(1, audio.resampled_frames(s.frames, s.input_rate, s.output_rate)))
+    let rounded = std.num.max(1, audio.resampled_frames(s.frames, s.input_rate, s.output_rate))
+    if !s.wrap || s.loop_frames == 0 { return .Some(rounded) }
+    if s.loop_frames > rounded + 1 || rounded > s.loop_frames + 1 { .None } else { .Some(s.loop_frames) }
 }
 
 /// A pair of delay lines sharing a filter and an exact rational clock.
