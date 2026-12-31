@@ -229,6 +229,7 @@ pub fn preset_count(kind: u32) -> u32 {
         LOOPER => LOOPER_SOUNDS.len().to_u32()
         STOPPER => STOPPER_SOUNDS.len().to_u32()
         ENDLESS => ENDLESS_SOUNDS.len().to_u32()
+        CROWD => CROWD_SOUNDS.len().to_u32()
         PHASEFIT => PHASE_FIT_SOUNDS.len().to_u32()
         DOUBLER => DOUBLER_SOUNDS.len().to_u32()
         MAKE_ROOM => MAKE_ROOM_SOUNDS.len().to_u32()
@@ -408,6 +409,10 @@ pub fn first_preset(kind: u32, index: u32) -> Option<Preset> {
     if kind == ENDLESS {
         let p = ENDLESS_SOUNDS[i]
         return .Some(filled(ENDLESS, p.name, p.values, []))
+    }
+    if kind == CROWD {
+        let p = CROWD_SOUNDS[i]
+        return .Some(filled(CROWD, p.name, p.values, []))
     }
     if kind == STOPPER {
         let p = STOPPER_SOUNDS[i]

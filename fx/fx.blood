@@ -124,12 +124,14 @@ pub const STOPPER: u32 = catalog.STOPPER
 pub const DEEP: u32 = catalog.DEEP
 /// Lets a sound rise or fall without an end.
 pub const ENDLESS: u32 = catalog.ENDLESS
+/// Turns one voice or clap into many people.
+pub const CROWD: u32 = catalog.CROWD
 /// Turns and delays the waves so that two recordings of one sound add up.
 pub const PHASEFIT: u32 = catalog.PHASEFIT
 /// Lets a note hold and grow into feedback.
 pub const SINGBACK: u32 = catalog.SINGBACK
 /// Every kind, in menu order.
-pub const KINDS: [u32; 61] = catalog.EFFECTS
+pub const KINDS: [u32; 62] = catalog.EFFECTS
 
 /// The name of an effect, or `.None` for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {
@@ -190,6 +192,7 @@ priv enum Unit {
     VolumeShape(VolumeShape)
     Stopper(Stopper)
     Endless(Endless)
+    Crowd(Crowd)
     Split(Split)
     Doubler(Doubler)
     MakeRoom(MakeRoom)
@@ -317,6 +320,7 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
         catalog.TAPS => .DrawnEchoes(new_drawn_echoes(hz))
         catalog.STOPPER => .Stopper(new_stopper(hz))
         catalog.ENDLESS => .Endless(new_endless(hz))
+        catalog.CROWD => .Crowd(new_crowd(hz))
         catalog.AMPCAP => .AmpCapture(new_amp_capture(hz))
         catalog.DEEP => .DeepEnd(new_deep_end(hz))
         catalog.SINGBACK => .SingBack(new_sing_back(hz))
@@ -522,6 +526,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
         .Endless(u) => {
             endless_set(mut u, index, value, snap)
             d.unit = .Endless(move u)
+        }
+        .Crowd(u) => {
+            crowd_set(mut u, index, value, snap)
+            d.unit = .Crowd(move u)
         }
         .Stopper(u) => {
             stopper_set(mut u, i, value, snap)
@@ -736,6 +744,7 @@ priv fn Device.place(d: Device) -> (f64, f64) {
         .VolumeShape(u) => volume_shape_place(u)
         .Stopper(u) => stopper_place(u)
         .Endless(u) => endless_place(u)
+        .Crowd(u) => crowd_place(u)
         .GrainCloud(u) => grain_cloud_place(u)
         .StepFx(u) => step_fx_place(u)
         .Doubler(u) => doubler_place(u)
@@ -920,6 +929,10 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
         .Endless(u) => {
             endless_process(mut u, mut left, mut right, beat, bpm, fresh)
             d.unit = .Endless(move u)
+        }
+        .Crowd(u) => {
+            crowd_process(mut u, mut left, mut right, beat, bpm, fresh)
+            d.unit = .Crowd(move u)
         }
         .Stopper(u) => {
             stopper_process(mut u, mut left, mut right, beat, bpm, fresh)
@@ -1247,6 +1260,10 @@ pub fn Device.reset(mut d: Device) {
         .Endless(u) => {
             endless_reset(mut u)
             d.unit = .Endless(move u)
+        }
+        .Crowd(u) => {
+            crowd_reset(mut u)
+            d.unit = .Crowd(move u)
         }
         .Stopper(u) => {
             stopper_reset(mut u)
