@@ -417,6 +417,30 @@ test "a recording of six channels can become six tracks" {
     assert [t.clips.len() for t in q.tracks] == [2, 1, 1, 1, 1, 1] && [q.sounds[t.clips[0].sound].parts[0].pick for t in q.tracks] == [0, 1, 2, 3, 4, 5]
 }
 
+test "a left and a right track become one stereo track, and an AIFF head names its channels" {
+    let m = made_session(6)
+    let top = m.mob(0, 0x35, 1, "Reel", ["Choir.L", "Dialog", "Choir.R"], Fields {})
+    let form = Fields {}
+    form.name(0x4701, ONE, "Form")
+    let source = m.mob(5, 0x37, 6, "Surround", [""], move form)
+    m.gap("$source/Slots{0}/S", 0x11, 4000000)
+    let head: Vec<u8> = []
+    head.push_bytes(std.bytes.of_str("FORM1234AIFFCOMM"))
+    for x in [0u8, 0, 0, 18, 0, 6, 0, 0] { head.push(x) }
+    let f = Fields {}
+    f.rows.push((0x3101, PLAIN, head))
+    m.put("$source/Form", 0x26, f)
+    for (i, k) in [(0u32, 2u8), (1u32, 6u8), (2u32, 2u8)] { m.clip("$top/Slots{$i}/S", k, 0, 48000) }
+    let p = read(m.b.bytes())?
+    assert [t.name.clone() for t in p.tracks] == ["Choir", "Dialog"] && p.wide() == 1
+    assert p.sounds.len() == 2 && p.sounds[p.tracks[0].clips[0].sound].parts.len() == 2 && p.sounds[p.tracks[1].clips[0].sound].parts[0].channels == 6
+}
+
+test "names of two sides" {
+    for (left, right, name) in [("Choir.L.wav", "Choir.R.wav", "Choir"), ("P%L", "P%R", "P"), ("Kit_l", "Kit_r", "Kit"), ("GtrL", "GtrR", "Gtr"), ("L", "R", "L/R")] { assert stereo_name(left, right) == .Some(name.clone()) }
+    for (left, right) in [("Choir R", "Choir L"), ("Vocal", "Vocar"), ("", ""), ("A L", "B R"), ("é.L", "ab.R"), ("a.é", "aé.")] { assert stereo_name(left, right).is_none() }
+}
+
 test "a clip of another frame rate under Audio Warp begins at its place and keeps its speed" {
     // The recording counts twice as fast as the timeline, and a ratio of a half says so. With another ratio the speed does change.
     for (over, warped) in [(1u32, false), (3u32, true)] {

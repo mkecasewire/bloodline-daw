@@ -681,9 +681,9 @@ priv fn Work.part(mut w: Work, s: Source) -> Part fails { Refused } {
             for k in w.o.many(form, 0x3F01) { let x = w.look(k)?; if x.class == 0x42 || x.class == 0x47 || x.class == 0x48 { form = x } }
         }
         part.rate = std.f64.clamp(w.o.fraction(form, 0x3D03) ?? w.o.fraction(form, 0x3001) ?? 0.0, 0.0, 1.0e6)
-        // A WAV file is described by its own head.
+        // A WAV or AIFF file is described by its own head.
         let head = w.o.field(form, 0x3801, PLAIN)
-        let own = if head.len() >= 24 && head[12..15] == std.bytes.of_str("fmt") { number(head, 22, 2).to_f64() } else { 1.0 }
+        let own = if head.len() >= 24 && head[12..15] == std.bytes.of_str("fmt") { number(head, 22, 2).to_f64() } else { aiff_channels(w.o.field(form, 0x3101, PLAIN)) }
         part.channels = std.f64.clamp(w.o.count(form, 0x3D07) ?? own, 1.0, 256.0).to_u32()
         let packed = w.o.id(form, 0x3D06) is .Some(x) && x.0 >> 32 == PACKED
         if form.class == 0x2C || form.class == 0x26 || packed { part.bits = 0 } else { part.bits = std.f64.clamp(w.o.count(form, 0x3D01) ?? 16.0, 1.0, 64.0).to_u32() }
@@ -702,6 +702,18 @@ priv fn Work.part(mut w: Work, s: Source) -> Part fails { Refused } {
     part
 }
 
+// How many channels the head of an AIFF file has. One if there is none.
+priv fn aiff_channels(head: [u8]) -> f64 {
+    let at: u64 = 12
+    while at + 10 <= head.len() {
+        if head[at..at + 4] == std.bytes.of_str("COMM") { return head[at + 8].to_f64() * 256.0 + head[at + 9].to_f64() }
+        let size: u64 = 0
+        for x in head[at + 4..at + 8] { size = size * 256 + x.to_u64() }
+        at += 8 + size + size % 2
+    }
+    1.0
+}
+
 // A stream can be followed once, and the left and the right side may both ask for it.
 priv fn Work.spans(mut w: Work, stream: u64) -> Vec<Span> fails { Refused } {
     if w.known.get_cloned(stream) is .Some(spans) { return spans }
@@ -718,6 +730,7 @@ fn Work.finish(move w: Work) -> Project fails { Refused } {
     w.p.labels.sort_by { a, b => if a.at < b.at { .Less } else if a.at > b.at { .Greater } else { .Equal } }
     let labels: Vec<Label> = []
     for l in w.p.labels { if labels.is_empty() || l.at > labels[labels.len() - 1].at { labels.push(l.clone()) } }
+    w.p.join_sides()
     let room = MAX_CLIPS - clips
     for i in 0..w.p.tracks.len() {
         let all: Vec<Clip> = []

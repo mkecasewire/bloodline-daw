@@ -177,7 +177,8 @@ the time of day stays in **What the import changed…** in the project menu.
 
 Not read: pictures, plugin effects, sends, clips that play at another speed, and audio in MXF files.
 The curves of fades are not kept, and recordings with more than eight channels are mixed to stereo. Single channels
-of such a recording come only from WAV files and audio in the session. Old OMF files cannot be opened.
+of such a recording come from WAV and AIFF files and audio in the session, not from packed audio. Two mono tracks that are the same
+but for their channel, with names that end in L and R (`Choir.L` and `Choir.R`), become one stereo track. Old OMF files cannot be opened.
 
 ## Import an Ardour session
 
@@ -189,7 +190,9 @@ The preview lists the recordings, which of them are missing, and what stays behi
 
 - Tracks and buses with their names, colours, volume, pan, mute and solo. A bus becomes a group of the tracks that only play through it,
   or a return if sends reach it.
-- Automation of volume and pan that is switched on.
+- Automation of volume and pan that is switched on. Lines that Ardour bends stay bent, with points between where one bend cannot follow.
+  The preview names lines that are still more than 1 dB off.
+- Two mono tracks with the same regions and settings, no plugins, and names that end in L and R or .L and .R become one stereo track.
 - Regions with their place, their start inside the file, level, level line and fades. Muted ones come in silent. Where regions lie in
   layers, you hear the top one, and the lower ones are cut where it covers them. A fade at its ends becomes a crossfade.
 - A region that lets lower ones through (not opaque) goes on a second track beside the first, so you hear both. So does a muted region
