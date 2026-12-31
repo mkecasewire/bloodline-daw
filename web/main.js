@@ -35,6 +35,7 @@ import { createClipPitch } from './clip-pitch.js'
 import { createFindLoop } from './find-loop.js'
 import { createSampleLend } from './sample-lend.js'
 import { createSlicing } from './slice-worker.js'
+import { createSupport } from './support.js'
 import { createCutPauses } from './cut-pauses.js'
 import { isAudacity, openAudacity } from './audacity.js'
 import { matchReaper, reaperDrop, reaperProject, turned } from './reaper.js'
@@ -77,6 +78,7 @@ import { openRenders } from './render-store.js'
 import { createAppearance, editColours, SIZES, THEMES } from './appearance.js'
 import { holdsInstrument, loadSampled, openZip, readInstrument } from './sampled.js'
 import { pluginNames as pickerNames, pluginTags } from './plugin-tags.js'
+import { createPhrase } from './phrase.js'
 import { readScore } from './score.js'
 import { openSettings } from './settings.js'
 import { openTrackViews } from './track-views.js'
@@ -195,6 +197,8 @@ const EFFECT = {
   findHits: 133,
   copySound: 268,
   stopHits: 134,
+  supportListen: 291,
+  supportSound: 292,
   findPauses: 262,
   stopPauses: 263,
   makeVoices: 241,
@@ -217,6 +221,8 @@ const EFFECT = {
   leaveLate: 191,
   clicks: 194,
   soundNote: 193,
+  hearPhrase: 236,
+  keepSoundMarks: 237,
   hearChord: 245,
   groove: 279,
   usePads: 294,
@@ -548,6 +554,7 @@ const findPitch = createClipPitch({ ui: () => ui, store })
 const findLoop = createFindLoop({ ui: () => ui, store })
 const lendSound = createSampleLend({ ui: () => ui, store })
 const slicing = createSlicing({ ui: () => ui, store })
+const support = createSupport({ ui: () => ui, read: (id) => store.sample(id), report: show })
 const cutPauses = createCutPauses({ ui: () => ui, store })
 const clipJobs = connectClipJobs({ ui: () => ui, store, importSample, enqueue, report: show })
 const painting = paintView(surface, store, () => clipJobs.after, show)
@@ -1142,6 +1149,10 @@ function releaseHardware() {
 addEventListener('blur', releaseHardware)
 document.addEventListener('visibilitychange', () => { if (document.hidden) releaseHardware() })
 
+const phrase = createPhrase({
+  read: () => pull(ui.exports, Float64Array, (ptr, length) => ui.exports.app_sound_phrase(ui.handle, ptr, length)),
+  play: playNote,
+})
 // Before the UI host, whose shortcuts must not see the keys that are notes.
 const playChord = createChordSound(audio.context)
 const grooves = createGrooves(audio, download, status)
@@ -1202,6 +1213,12 @@ const livePlay = createLivePlay({
   report: show,
 })
 // Made before `watchSound`, whose timer asks it while a slow computer still starts the editor.
+function feedCell(id, channels) {
+  for (const { parts } of chunks(channels)) {
+    if (!lend(ui.exports, [parts[0], parts[1] ?? parts[0]], (...args) => ui.exports.app_import_feed(ui.handle, id, ...args))) throw Error('The recording was interrupted.')
+  }
+}
+
 const cellTake = createCellTake({
   audio,
   recorder: () => recorder,
@@ -1225,11 +1242,14 @@ const cellTake = createCellTake({
     accepted: (action, id, { frame, asked, beat }) => ui.exports.app_capture(ui.handle, LAUNCHES[action], id, frame, asked, beat),
   },
   importSample,
+  stream: {
+    begin: (name, rate, count, frames) => lend(ui.exports, [new TextEncoder().encode(name)], (ptr, n) => ui.exports.app_import_begin(ui.handle, ptr, n, rate, count, frames)),
+    resize: (id, frames) => ui.exports.app_cell_frames(ui.handle, id, frames),
+    cancel: (id) => ui.exports.app_import_cancel(ui.handle, id),
+    feed: feedCell,
+  },
   again(id, { channels }) {
-    if (!ui.exports.app_import_again(ui.handle, id)) return
-    for (const { parts } of chunks(channels)) {
-      lend(ui.exports, [parts[0], parts[1] ?? parts[0]], (left, n, right, m) => ui.exports.app_import_feed(ui.handle, id, left, n, right, m))
-    }
+    if (ui.exports.app_import_again(ui.handle, id)) feedCell(id, channels)
   },
   // Not at the next frame of the page, which may be hidden.
   plan() {
@@ -1391,6 +1411,8 @@ try {
   if (Number.isInteger(tours) && tours >= 0) opened.exports.app_tours(opened.handle, tours)
   const keys = settings.get('shortcuts')
   if (typeof keys === 'string') lend(opened.exports, [new TextEncoder().encode(keys)], (ptr, length) => opened.exports.app_set_key_changes(opened.handle, ptr, length))
+  const marks = settings.get('sounds')
+  if (typeof marks === 'string') lend(opened.exports, [new TextEncoder().encode(marks)], (ptr, length) => opened.exports.app_sound_marks_load(opened.handle, ptr, length))
   listenForKeys()
   // The host gives a control the keyboard only while the page's focus is inside the surface.
   if (document.activeElement === document.body) surface.focus({ preventScroll: true })
@@ -1804,6 +1826,8 @@ function perform(effect, argument) {
     case EFFECT.soundNote: return livePlay.sound(argument < 0 ? null : argument >> 7, (argument & 127) / 127)
     case EFFECT.repeat: return livePlay.repeat(argument)
     case EFFECT.groove: return grooves(ui, argument)
+    case EFFECT.hearPhrase: return argument ? phrase.start() : phrase.stop()
+    case EFFECT.keepSoundMarks: return settings.set('sounds', new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_sound_marks(ui.handle, ptr, length))))
     case EFFECT.hearChord:
       audio.resume()
       return playChord(argument)
@@ -1846,6 +1870,8 @@ function perform(effect, argument) {
     case EFFECT.findHits: return slicing.start(argument)
     case EFFECT.stopHits: return slicing.stop()
     case EFFECT.hearTemplate: return templateSound.hear(argument)
+    case EFFECT.supportListen: return argument ? support.listen() : support.stop()
+    case EFFECT.supportSound: return support.compare(argument)
     case EFFECT.findPauses: return cutPauses.start(argument)
     case EFFECT.stopPauses: return cutPauses.stop()
     case EFFECT.makeVoices: return harmonies.start()
@@ -4573,6 +4599,7 @@ async function switchSong(enter) {
     beats.adapt(-1)
     cancelAlign()
     stopRide()
+    support.stop()
     clipJobs.perform(68, 0, audio.preview) // Cancel prepared audio before sample IDs change.
     audio.preview.select(0)
     stretches.forget()
