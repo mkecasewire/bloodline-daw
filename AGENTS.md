@@ -55,6 +55,7 @@ Run only what your change can break, once, when the work is finished. This table
 | `web/x.js` | `node --test web/x.test.mjs` |
 | the engine or its exports | also `node tools/build.mjs engine && node tools/engine_smoke.mjs` |
 | how something existing sounds | also `node tools/sound_check.mjs` |
+| a built-in sound, kit or ready chain | also `node tools/sound_levels.mjs` (a minute); `--write` first for a new sound, which sets its level |
 | the saved file | also `node tools/old_songs.mjs` |
 | a file reader or a wasm export | also `node tools/fuzz.mjs <target>`, that target only |
 | `ableton/` or `app/live_*.blood` | also `node tools/live_sets.mjs` |

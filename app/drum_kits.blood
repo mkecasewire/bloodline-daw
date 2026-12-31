@@ -3,7 +3,7 @@
 namespace app;
 
 /// Kits that the drum machine plays without recordings, which come first: Studio kit and Tight kit.
-priv const PLAIN_KITS: u32 = 2
+priv const PLAIN_KITS: u32 = catalog.PLAIN_KITS
 
 // The place in `sounds.SOUNDS` of what a pad of a kit plays.
 priv fn kit_index(kit: u32, pad: u32) -> u64 {

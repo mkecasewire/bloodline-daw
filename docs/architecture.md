@@ -2326,6 +2326,10 @@ first, then built-in ones, else "Modified".
 group stands under "More". A sampler and Granular are silent without a recording, so their sounds are listed only when they
 are open.
 
+All sounds have one level. The lists in `catalog/` hold a sound as it was written (`catalog.first_preset`), and `catalog.preset`
+moves only its output level, by the trim in `catalog/sound_levels.blood`. `node tools/sound_levels.mjs --write` measures the
+sounds and writes these trims. A song keeps the level that it saved, and its sound keeps its name.
+
 - A chosen sound is in the song at once, in an open gesture as with [Groove](#groove). Each try starts again from the song as
   it was, `Model.saved` leaves it out, and whatever is not a control of the panel or of playing takes it back. **Enter** makes
   all tries one undo step. It asks first if it would discard settings or files.

@@ -374,15 +374,16 @@ priv fn struck_excite(mut v: StruckVoice, p: StruckParams, velocity: f64, add_to
         scale *= 1.0 - 0.5 * p.bow
     }
 
+    // Only `im` is heard, so the strike goes into `re`: each mode begins at 0, and the note without a click.
     for m in 0..STRK_MODES {
         if !v.mode_on[m] { continue }
         let impulse = amps[m] * scale
         if add_to_existing {
             // Re-strike adds energy directly to the ringing body without clearing existing oscillation.
-            v.im[m] += impulse
+            v.re[m] += impulse
         } else {
-            v.re[m] = 0.0
-            v.im[m] = impulse
+            v.re[m] = impulse
+            v.im[m] = 0.0
         }
     }
 
