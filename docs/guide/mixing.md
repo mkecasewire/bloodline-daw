@@ -270,7 +270,7 @@ curve is, and **Amount** how deep it goes. If you hear clicks, turn up **Smooth*
 
 - **Part** moves only the lows or only the highs, with the border at **Split at**. With **Lows** and **Short dip** the bass makes room
   for the kick and the rest stays.
-- **Started by** **Hits** begins the curve when the track itself is louder than **Hit level**, not with the beat. It then runs once.
+- **Hits** begins the curve when the track itself is louder than **Hit level**, not with the beat. It then runs once.
 - Choose **Own points** as the curve to change it. It begins with the points of the curve before it. **Points** says how many there
   are; each has a place in the curve and a level.
 

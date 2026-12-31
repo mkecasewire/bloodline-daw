@@ -19,7 +19,7 @@ test "own points begin with those of the curve before, and one undo brings that 
 }
 
 test "the choices of Volume shape are shown in words" {
-    for (index, value, name) in [(catalog.VSHAPE_EVERY, 2.0f64, "1 beat"), (catalog.VSHAPE_CURVE, 0.0, "Pump"), (catalog.VSHAPE_CURVE, 12.0, "Own points"), (catalog.VSHAPE_PART, 1.0, "Lows"), (catalog.VSHAPE_START, 1.0, "Hits")] {
+    for (index, value, name) in [(catalog.VSHAPE_EVERY, 2.0f64, "1 beat"), (catalog.VSHAPE_CURVE, 0.0, "Pump"), (catalog.VSHAPE_CURVE, 12.0, "Own points"), (catalog.VSHAPE_PART, 1.0, "Lows")] {
         assert choice_text(catalog.VOLUME_SHAPE, index, value) == name
     }
 }

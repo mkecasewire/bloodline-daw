@@ -13,7 +13,7 @@ pub const VSHAPE_SMOOTH: u32 = 3
 pub const VSHAPE_PART: u32 = 4
 /// The border between the lows and the highs.
 pub const VSHAPE_SPLIT: u32 = 5
-/// What starts the curve: the song, or a hit in the sound itself.
+/// Whether a hit in the sound itself starts the curve, not the beat of the song.
 pub const VSHAPE_START: u32 = 6
 /// How loud a hit must be to start the curve.
 pub const VSHAPE_HIT: u32 = 7
@@ -34,8 +34,6 @@ pub const VSHAPE_BEATS: [f64; 5] = [0.25, 0.5, 1.0, 2.0, 4.0]
 pub const VSHAPE_LENGTHS: [str; 5] = ["1/4 beat", "1/2 beat", "1 beat", "2 beats", "4 beats"]
 /// The parts of the sound by number.
 pub const VSHAPE_PARTS: [str; 3] = ["All", "Lows", "Highs"]
-/// What starts the curve, by number.
-pub const VSHAPE_STARTS: [str; 2] = ["Song", "Hits"]
 
 /// A curve as pairs of a place and a level, both in percent.
 pub struct VolumeCurve {
@@ -72,7 +70,7 @@ pub fn volume_shape_param(index: u32) -> Option<Param> {
         VSHAPE_SMOOTH => .Some(knob("Smooth", "ms", 1.0, 100.0, 4.0))
         VSHAPE_PART => .Some(choice("Part", 2.0, 0.0))
         VSHAPE_SPLIT => .Some(knob("Split at", "Hz", 40.0, 8000.0, 160.0))
-        VSHAPE_START => .Some(choice("Started by", 1.0, 0.0))
+        VSHAPE_START => .Some(choice("Hits", 1.0, 0.0))
         VSHAPE_HIT => .Some(knob("Hit level", "dB", -60.0, 0.0, -20.0))
         VSHAPE_COUNT => .Some(Param { name: "Points", unit: "", min: 2.0, max: 8.0, default: 7.0, whole: true })
         _ => {
@@ -93,7 +91,6 @@ pub fn volume_shape_choices(index: u32) -> Vec<str> {
             names
         }
         VSHAPE_PART => [x.clone() for x in VSHAPE_PARTS]
-        VSHAPE_START => [x.clone() for x in VSHAPE_STARTS]
         _ => []
     }
 }
