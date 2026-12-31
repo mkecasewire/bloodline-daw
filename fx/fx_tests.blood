@@ -231,8 +231,8 @@ test "the kinds and their parameters keep their numbers" {
         "50 Channel strip: Low cut Hz, Gate below dB, Compress %, Low dB, Low mid dB, High mid dB, High dB, Warmth %, Level dB, Mix %, Cut on, Gate on, Comp on, Tone on, Warm on, Level on, Tone first, Speed, Low at Hz, Low mid at Hz, High mid at Hz, High at Hz",
         "51 Around the head: Direction °, Height °, Distance m, Room %, Turn, In time, Every, Speed Hz, For speakers, Mix %",
         "52 Drawn echoes: Pattern, Grid, Round again %, Mix %, ${std.text.join(echoes, ", ")}",
-        "54 Looper: Record, play, add, Stop the loop, Undo the last layer, Clear, Loop level %, Wait for the bar, Then play on, Half speed, Backwards",
         "53 Phase fit: Upside down, Delay ms, Turn, Turn at Hz, Sharpness, Mix %",
+        "54 Looper: Record, play, add, Stop the loop, Undo the last layer, Clear, Loop level %, Wait for the bar, Then play on, Half speed, Backwards",
         "55 Split: Split by, Branches, Border 1 Hz, Border 2 Hz, Border 3 Hz, ${std.text.join(branches, ", ")}",
         "56 Amp capture: Input dB, Low dB, Middle dB, High dB, Gate below dB, Output dB, Mix %",
     ]
@@ -251,7 +251,7 @@ test "the kinds and their parameters keep their numbers" {
         assert param(kind, parts.len().to_u32()) is .None
         assert device(kind, RATE, []).kind() == kind
     }
-    for unknown in [0u32, 54, std.u32.MAX] {
+    for unknown in [0u32, 57, std.u32.MAX] {
         assert kind_name(unknown) is .None
         assert param(unknown, 0) is .None
         assert params(unknown).is_empty()

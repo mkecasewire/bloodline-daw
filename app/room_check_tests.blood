@@ -19,6 +19,15 @@ test "the room is evened out by a switch that shows once it was measured, and th
     assert r.m.song.revision() == revision && plan_words(r) == plan
 }
 
+test "with an output that no room was measured with, the switch opens the panel" {
+    let r = Rig.new()
+    r.m.room = .Elsewhere
+    r.redraw()
+    r.press_button("Other output")
+    assert r.m.effects.contains((ROOM, 0.0)) && r.m.room == .Elsewhere
+    assert !r.m.effects.contains((ROOM, 1.0)) && !r.m.effects.contains((ROOM, 2.0))
+}
+
 test "the room is not checked while the song plays" {
     let r = Rig.new()
     r.m.clock.playing = true

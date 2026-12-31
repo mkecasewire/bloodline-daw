@@ -216,6 +216,22 @@ test "practice begins at once in a song that plays, and Play on a controller sta
     }
 }
 
+test "closing practice in a song that plays stays on its beat, at the tempo of the song" {
+    for (escape, from) in [(false, 20.0f64), (true, 30.0)] {
+        let r = rehearsal(from)
+        let own = r.m.bpm().start()
+        open_practice(mut r.m)
+        r.m.effects.clear()
+        let before = r.m.playhead()
+        assert (before - from).abs() < 0.001 && r.m.bpm().start() < own
+        let _ = on(mut r.m, if escape { .Escape } else { .Practice { action: .Close } }, ui.Cmds.new())
+        assert !r.m.practice.open && r.m.clock.playing && r.m.bpm().start() == own
+        assert (r.m.playhead() - before).abs() < 0.001
+        let there = session.beats_to_seconds(before, r.m.bpm())
+        assert r.m.effects.view_of().any({ e => e.0 == PLAY && (e.1 - there).abs() < 0.001 })
+    }
+}
+
 test "stopping late in a loop and playing again is not a round of practice" {
     let r = rehearsal(16.0)
     open_practice(mut r.m)

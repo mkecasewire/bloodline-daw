@@ -35,7 +35,7 @@ export function searchPages(pages, query) {
   return results
 }
 
-/** What the page What is new lists, by the bold words that begin each entry: the last day first, and each day the best first. */
+/** What the page What is new lists, by the bold words that begin each entry: in groups by purpose, the ten best first and the newest at the top of each group. */
 export function listNews(guide) {
   return [...guide.querySelectorAll('#guide-new li > strong:first-child')].map((title) => title.textContent.replace(/\.$/, ''))
 }
