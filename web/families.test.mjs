@@ -29,14 +29,14 @@ globalThis.AudioWorkletProcessor = class {
 globalThis.registerProcessor = (name, type) => { Player = type }
 await import('./worklet.js')
 
-/** Four seconds of sample 5 on the right side and, with `settings` of an organ, a long note on the left. */
+/** Four seconds of sample 5 on the right side and, with `settings` of an organ, a note on the left every half second. */
 function song(settings) {
-  const head = [2, 120, 4, 0, 0, 0, 0, 1, 2, settings ? 1 : 0, settings?.length ?? 0, 0, 0, 1, 1, 1, settings ? 1 : 0, 0, 0, 0]
+  const head = [2, 120, 4, 0, 0, 0, 0, 1, 2, settings ? 1 : 0, settings?.length ?? 0, 0, 0, 1, 1, 1, settings ? 8 : 0, 0, 0, 0]
   return Float64Array.from([
     ...head, 1, 1, -1, 1, 0, 2, 2, 1, 1, 1, 0, 2,
     ...(settings ? [10, 0, 1, ORGANS, settings.length, 0, ...settings] : []),
     1, 5, 0, 0, 4, 1, 0, 0, 1,
-    settings ? 1 : 0, 0, ...(settings ? [0, 4, 60, 0.8] : []),
+    settings ? 8 : 0, 0, ...(settings ? Array.from({ length: 8 }, (_, i) => [i / 2, i / 2 + 0.4, 60, 0.8]).flat() : []),
   ])
 }
 

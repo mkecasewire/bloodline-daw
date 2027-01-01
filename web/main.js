@@ -1201,7 +1201,9 @@ async function startRide(whole) {
   }
   try {
     const [track, ...clips] = pull(x, Float64Array, (ptr, n) => x.app_ride_clips(handle, ptr, n))
-    const [plan, wasm] = whole ? await Promise.all([finishedPlan(), loadEngine()]) : []
+    // One after the other, because the plan tells what the engine needs.
+    const plan = whole ? await finishedPlan() : undefined
+    const wasm = plan && await loadEngine()
     if (ride !== mine) return
     const worker = new Worker(new URL('./ride-worker.js', import.meta.url), { type: 'module' })
     mine.worker = worker
@@ -3456,7 +3458,9 @@ function createCheck(answer, calls) {
       update(-1, new TextEncoder().encode(error.message?.slice(0, 512) || 'The mix check failed.'))
     }
     try {
-      const [plan, wasm] = await Promise.all([finishedPlan(), loadEngine()])
+      // One after the other, because the plan tells what the engine needs.
+      const plan = await finishedPlan()
+      const wasm = await loadEngine()
       if (running !== check) return
       const worker = new Worker(new URL('./advice-worker.js', import.meta.url), { type: 'module' })
       check.worker = worker
