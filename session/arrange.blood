@@ -155,7 +155,7 @@ priv fn place_tracks(mut p: Project, tracks: Vec<Track>) -> Vec<Vec<(u32, u32)>>
         let made = Track {
             id: rows[i].1, name: clean_name(t.name) ?? "Track", colour: t.colour % PALETTE_SIZE
             gain: finite(t.gain, 0.0, MAX_GAIN), pan: finite(t.pan, -1.0, 1.0), kind
-            group: if inside { renamed(rows, t.group) } else { 0 }, solo: t.solo && kind != RETURN, sends
+            group: if inside { renamed(rows, t.group) } else { 0 }, solo: t.solo && kind != RETURN, solo_safe: t.solo_safe && kind != RETURN, sends
             delay: finite(t.delay, -MAX_TRACK_DELAY, MAX_TRACK_DELAY), bend_range: if t.bend_range is .Some(x) && x >= 1 && x <= MAX_BEND_RANGE { t.bend_range } else { .None }, ..t
         }
         made.frozen = .None

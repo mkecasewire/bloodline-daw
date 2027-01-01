@@ -92,6 +92,20 @@ function reaches(words, i) {
   return kind === QUAD_KIND.rect ? (words[i * WORDS + QUAD.shadow / 4] & 0x7fff) !== 0 : kind !== QUAD_KIND.gradient
 }
 
+/** Left, top, right and bottom of each quad in a list, without an end where one may paint outside its rectangle. Every part of a
+ * frame looks through all of them, and the quads themselves are too far apart in memory to go through thousands that often. */
+function quadBoxes(words, items) {
+  const floats = new Float32Array(words.buffer), boxes = new Float64Array(4 * items.length)
+  for (let k = 0; k < items.length; k++) {
+    const r = items[k] * WORDS + QUAD.rect / 4, out = reaches(words, items[k]) ? Infinity : 0
+    boxes[4 * k] = floats[r] - out
+    boxes[4 * k + 1] = floats[r + 1] - out
+    boxes[4 * k + 2] = floats[r] + floats[r + 2] + out
+    boxes[4 * k + 3] = floats[r + 1] + floats[r + 3] + out
+  }
+  return boxes
+}
+
 /** The box around a line, curve or arc, as `[x, y, w, h]`, with room for its smooth edge. It is asked for each stroke of the
  * page in each frame, so it makes no other lists. */
 function strokeBox(floats, words, i) {
@@ -239,7 +253,7 @@ export function createChanges(now = () => performance.now()) {
       const strokes = new Uint32Array(strokeCount * STROKE_WORDS)
       bytes(strokes).set(bytes(frame.strokes).subarray(0, 4 * strokes.length))
       last = {
-        keys, quads, clips, strokes, runs, cells: [null, null],
+        keys, quads, clips, strokes, runs, cells: [null, null], boxes: [null, null],
         quadsOf: sorted(count, (i) => quads[i * WORDS + QUAD.flags / 4] & QUAD_OVERLAY),
         strokesOf: sorted(strokeCount, (i) => strokes[i * STROKE_WORDS + STROKE.meta / 4 + 2] & QUAD_OVERLAY),
         runsOf: sorted(runs.length, (i) => runs[i].overlay),
@@ -298,11 +312,10 @@ export function createChanges(now = () => performance.now()) {
       const [left, top, right, bottom] = rect.map((v) => v / scale)
       const touches = (x, y, w, h) => x < right && y < bottom && x + w > left && y + h > top
       const { quads, strokes, runs } = last
-      const floats = new Float32Array(quads.buffer)
-      const some = last.quadsOf[layer].filter((i) => {
-        const r = i * WORDS + QUAD.rect / 4
-        return touches(floats[r], floats[r + 1], floats[r + 2], floats[r + 3]) || reaches(quads, i)
-      })
+      const items = last.quadsOf[layer], boxes = last.boxes[layer] ??= quadBoxes(quads, items), some = []
+      for (let k = 0, at = 0; k < items.length; k++, at += 4) {
+        if (boxes[at] < right && boxes[at + 1] < bottom && boxes[at + 2] > left && boxes[at + 3] > top) some.push(items[k])
+      }
       const lines = new Float32Array(strokes.buffer)
       const drawn = last.strokesOf[layer].filter((i) => touches(...strokeBox(lines, strokes, i)))
       return {
