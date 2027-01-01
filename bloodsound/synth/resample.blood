@@ -57,6 +57,7 @@ priv struct RsState {
     host_rate: SampleRate
     ratio: f64 = 1.0
     passthrough: bool = true
+    step: u64 = RS_STEP
     produced: u64 = 0
     host_pos: u64 = 0
     ring_l: [f32; 256] = [0.0; 256]
@@ -94,6 +95,16 @@ pub fn Resampled.new<P>(move inner: P, inner_rate: SampleRate) -> Resampled<P> {
     Resampled {
         inner: move inner
         st: RsState { inner_rate, host_rate: inner_rate }
+    }
+}
+
+/// Family buffers a full quantum before accepting the next gesture. Pull the
+/// same number of model frames on faster hosts so a note still changes the
+/// model on the same boundary, including which noise samples feed its attack.
+pub fn Resampled.buffered<P>(move inner: P, inner_rate: SampleRate) -> Resampled<P> {
+    Resampled {
+        inner: move inner
+        st: RsState { inner_rate, host_rate: inner_rate, step: QUANTUM }
     }
 }
 
@@ -169,19 +180,19 @@ impl<P: Playable> Playable for Resampled<P> {
             let base_f = std.f64.floor(src_pos)
             let base_u = base_f.to_u64()
             let frac = src_pos - base_f
-            // Pull inner in fixed 8-frame quantum-aligned steps driven solely by `host_pos`.
+            // Pull inner in fixed quantum-aligned steps driven solely by `host_pos`.
             while r.st.produced <= base_u {
                 let prod = r.st.produced
                 let ilo = prod & RS_Q_MASK
-                let ihi = ilo + RS_STEP
+                let ihi = ilo + r.st.step
                 let ictx = ProcessContext { frame: prod - ilo, lo: ilo, hi: ihi, bpm: ctx.bpm }
                 r.inner.run(ictx, mut r.st.inner_out)
-                for k in 0..RS_STEP {
+                for k in 0..r.st.step {
                     let slot = (prod + k) & RS_RING_MASK
                     r.st.ring_l[slot] = r.st.inner_out.l[ilo + k]
                     r.st.ring_r[slot] = r.st.inner_out.r[ilo + k]
                 }
-                r.st.produced = prod + RS_STEP
+                r.st.produced = prod + r.st.step
             }
             let pf = frac * phases_f
             let p_raw = pf.to_u64()

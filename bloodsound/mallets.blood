@@ -34,7 +34,7 @@ priv fn prepare_mallets(mut p: Player, id: str) {
     }
     if id == "vibraphone" || id == "celesta" || id == "tubular_bells" || id == "brushed_piano" {
         for s in p.patch {
-            if s.play.table.find(ParamId.of("exc.ring")) is .Some(k) { p.mallets.ring_base = s.play.table.norm_at(k).raw() }
+            if s.play.inner.table.find(ParamId.of("exc.ring")) is .Some(k) { p.mallets.ring_base = s.play.inner.table.norm_at(k).raw() }
         }
     }
 }

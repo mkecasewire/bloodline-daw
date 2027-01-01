@@ -25,6 +25,7 @@ player.blood, bloodsound.blood and the tests beside them were written for Bloodl
 Bloodline changes in the copied files:
 - synth/poly.blood allows a patch to set the gap between notes that still counts as a slur.
 - synth/engine.blood sets that gap to zero for woodwinds, so a rest gives a new attack.
+- synth/resample.blood lets the player pull a full model quantum to keep note timing consistent across output rates.
 
 synth/drum/kit.blood: scale the round-robin pitch, decay, tone and hand differences for the Variation setting in drums.blood.
 

@@ -60,11 +60,11 @@ test "solo bows join overlapping notes, bow again after a gap and play chords" {
         assert i.press(60, 60.0, 0.8, false)
         let _ = bs_loudest(mut i, 20)
         assert i.press(62, 62.0, 0.8, false)
-        assert i.player[0].patch[0].play.active_voices() == 1
+        assert i.player[0].patch[0].play.inner.active_voices() == 1
         i.release_all()
         let _ = bs_loudest(mut i, 5)
         assert i.press(64, 64.0, 0.8, false) && i.press(67, 67.0, 0.8, false)
         // Two fresh voices and the end of the preceding bow.
-        assert i.player[0].patch[0].play.active_voices() == 3
+        assert i.player[0].patch[0].play.inner.active_voices() == 3
     }
 }
