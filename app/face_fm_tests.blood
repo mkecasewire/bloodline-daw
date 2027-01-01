@@ -77,7 +77,21 @@ priv fn fm_face_param(h: u64, id: u32, index: u32) -> f64 {
     if s.model.song.device(id) is .Some(x) { x.params[index.to_u64()] } else { -1.0 }
 }
 
-test "the FM synth face after turning a knob matches a freshly opened face" {
+// Snapshot the actual stroke data before the next draw reuses the surface.
+priv fn face_stroke_words(strokes: [ui.engine.StrokeInst]) -> Vec<u32> {
+    assert !strokes.is_empty()
+    let words = Vec.with_capacity<u32>(20 * strokes.len())
+    for s in strokes {
+        for n in std.simd.f32x4.to_array(s.ctrl) { words.push(n.to_bits()) }
+        for n in std.simd.f32x4.to_array(s.end_w) { words.push(n.to_bits()) }
+        for n in std.simd.f16x4.to_array(s.arc) { words.push(n.to_f32().to_bits()) }
+        for n in std.simd.f16x4.to_array(s.ink) { words.push(n.to_f32().to_bits()) }
+        for n in std.simd.u32x4.to_array(s.meta) { words.push(n) }
+    }
+    words
+}
+
+priv fn fm_face_strokes(h: u64) -> Vec<u32> {
     let z = ui.engine.StrokeInst {
         ctrl: std.simd.f32x4.splat(0.0),
         end_w: std.simd.f32x4.splat(0.0),
@@ -86,19 +100,27 @@ test "the FM synth face after turning a knob matches a freshly opened face" {
         meta: std.simd.u32x4.splat(0),
     }
     let out = Vec.filled<ui.engine.StrokeInst>(4096, z)
+    let count = read_surface_strokes(h, mut out).to_u64()
+    assert count <= out.len()
+    face_stroke_words(out[..count])
+}
+
+test "the FM synth face after turning a knob matches a freshly opened face" {
     let h = open_surface(1280.0, 720.0, false)
     let id = fm_face_add(h, catalog.FM)
     let header = [0u32; 32]
     assert app_face_open(h, id, 980.0, 600.0, true) && app_face_front(h, 1)
     let _ = step_surface(h, 1, 0, 0, 0, 0, mut header)
+    let before = fm_face_param(h, id, catalog.FM_FEEDBACK)
     // Feedback knob on the right of the FM face.
     let x: i32 = 691 * 16
     let _ = step_surface(h, 2, 4, 0, x, 260 * 16, mut header)
     let _ = step_surface(h, 3, 3, 0, x, 220 * 16, mut header)
     let _ = step_surface(h, 4, 5, 0, x, 220 * 16, mut header)
     let _ = step_surface(h, 5, 0, 0, 0, 0, mut header)
-    let after = read_surface_strokes(h, mut out)
+    let after = fm_face_strokes(h)
     let feedback = fm_face_param(h, id, catalog.FM_FEEDBACK)
+    assert feedback > before
     assert close_surface(h)
 
     let fresh = open_surface(1280.0, 720.0, false)
@@ -106,7 +128,6 @@ test "the FM synth face after turning a knob matches a freshly opened face" {
     fm_face_set_param(fresh, fid, catalog.FM_FEEDBACK, feedback)
     assert app_face_open(fresh, fid, 980.0, 600.0, true) && app_face_front(fresh, 1)
     let _ = step_surface(fresh, 1, 0, 0, 0, 0, mut header)
-    assert read_surface_strokes(fresh, mut out) == after
+    assert fm_face_strokes(fresh) == after
     assert close_surface(fresh)
 }
-
