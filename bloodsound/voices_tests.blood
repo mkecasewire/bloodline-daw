@@ -94,6 +94,13 @@ priv fn bs_playing(i: Family) -> u64 {
         for s in p.pipes { for v in s.play.inner.voices { if v.active { n += 1 } } }
         for s in p.music_box { for v in s.play.inner.voices { if v.live { n += 1 } } }
         for s in p.organ { for d in s.play.inner.down { if d > 0u8 { n += 1 } } }
+        for s in p.section {
+            for c in 0..s.seats.len() {
+                let again = s.seats[c].voice.play.active_voices() == 0
+                for d in 0..c { if s.seats[d].source.note == s.seats[c].source.note { again = true } }
+                if !again { n += 1 }
+            }
+        }
         // Several chairs may share a note.
         for s in p.chamber {
             for c in 0..s.play.inner.voices.len() {

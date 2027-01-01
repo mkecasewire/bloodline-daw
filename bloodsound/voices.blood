@@ -87,6 +87,10 @@ priv fn bs_speaks(p: Player, note: NoteRef, struck: f32) -> Option<f32> {
         for v in s.play.inner.voices { if v.active && v.held && v.key == note.key && v.ch == note.channel { return .Some(0.2 * struck) } }
         return .None
     }
+    // Each of the four players takes one of the held keys. The others wait until one is free.
+    for s in p.section {
+        return if s.seats.any({ seat => seat.source.strike != 0 && seat.source.note == note }) { .Some(0.2 * struck) } else { .None }
+    }
     for s in p.rhodes { return bs_tine(s.play.inner.inst.core, note.key, struck) }
     for s in p.wurli { return bs_tine(s.play.inner.inst.core, note.key, struck) }
     // The wheels of the organ turn for as long as a key is down.

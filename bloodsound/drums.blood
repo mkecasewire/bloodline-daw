@@ -152,6 +152,7 @@ pub fn DrumSet.new(rate: f32) -> Option<DrumSet> {
         let live = LiveKit { kit: DrumKit.new(DrumKitSpec { style }) }
         if !player_open(Resampled.from_studio(move live), hz, mut d.streams) { return .None }
     }
+    prepare_stream(mut d.streams)
     .Some(move d)
 }
 
