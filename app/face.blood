@@ -69,6 +69,7 @@ priv fn face_dimensions(kind: u32, plain: (f64, f64)) -> (f64, f64) {
         catalog.ACID => BASS_FACE
         catalog.ORGAN => ORGAN_FACE
         catalog.PIANO => ELECTRIC_FACE
+        catalog.EKEYS => EKEYS_FACE
         catalog.REEDBOX => REED_FACE
         catalog.PIANOFORTE => PIANO_FACE
         catalog.STRINGS => STRINGS_FACE
@@ -142,6 +143,7 @@ pub fn draw_face(m: Model, mut v: ui.View<Msg>) {
                 catalog.ACID => draw_bass_face(mut v, m, x)
                 catalog.ORGAN => draw_organ_face(mut v, m, x)
                 catalog.PIANO => draw_electric_face(mut v, m, x)
+                catalog.EKEYS => draw_electric_keys_face(mut v, m, x)
                 catalog.REEDBOX => draw_reed_face(mut v, m, x)
                 catalog.PIANOFORTE => draw_piano_face(mut v, m, x)
                 catalog.STRINGS => draw_strings_face(mut v, m, x)
