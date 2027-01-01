@@ -21,7 +21,7 @@ pub fn draw_bs_plucked_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     }
     let level = if x.on { m.wood_level() } else { 0.0 }
     let time = if active_bits != 0 || level != 0.0 { m.wood_time() } else { 0.0 }
-    let course_stamp = mix(mix(mix(model, active_bits), level.to_bits()), time.to_bits())
+    let course_stamp = pluck_course_stamp(model, active_bits, level, time)
     at_place(mut v, 720, 16.0, 81.0) { mut v =>
         if v.begin_memo("courses", course_stamp) is .Some(memo) {
             v.canvas_static("courses", ui.Size { w: 948.0, h: 242.0 }, |mut c| {
@@ -56,6 +56,11 @@ pub fn draw_bs_plucked_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         }
     }
     bs_knobs(mut v, m, x, if keys { 112.0 } else { 28.0 }, 468.0, 924.0, placed)
+}
+
+// Pack the model (0..=12) above the 40-bit active-course mask so distinct instruments never collide via XOR.
+priv fn pluck_course_stamp(model: u64, active_bits: u64, level: f64, time: f64) -> u64 {
+    mix(mix((model << 40) | active_bits, level.to_bits()), time.to_bits())
 }
 
 // Only the selected instrument changes the wood and course label. Return true on a fresh drawing.

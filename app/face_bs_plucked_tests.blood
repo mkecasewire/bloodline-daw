@@ -30,3 +30,27 @@ test "bs_plucked reuses the stationary drawing until the instrument changes" {
         v.finish_build()
     }
 }
+
+test "bs_plucked course stamp separates model from active course mask" {
+    // Key 56 gives active_bits = 1 on Upright bass (4 strings) and 4 on Jazz guitar (6 strings).
+    // Previously model ^ active_bits == 1 for both.
+    let bass = pluck_course_stamp(0, 1u64 << (56 % 4), 0.0, 0.0)
+    let guitar = pluck_course_stamp(5, 1u64 << (56 % 6), 0.0, 0.0)
+    assert bass != guitar
+
+    let v = ui.View.new<Msg>(64, 980.0, 560.0)
+    v.begin()
+    if v.begin_memo("courses", bass) is .Some(m1) { v.end_memo(move m1) } else { assert false }
+    v.finish_build()
+
+    v.begin()
+    if v.begin_memo("courses", guitar) is .Some(m2) { v.end_memo(move m2) } else { assert false }
+    v.finish_build()
+
+    // Reopening directly on guitar produces the same stamp.
+    let fresh = ui.View.new<Msg>(64, 980.0, 560.0)
+    fresh.begin()
+    if fresh.begin_memo("courses", pluck_course_stamp(5, 1u64 << (56 % 6), 0.0, 0.0)) is .Some(mf) { fresh.end_memo(move mf) } else { assert false }
+    fresh.finish_build()
+    assert guitar == pluck_course_stamp(5, 1u64 << (56 % 6), 0.0, 0.0)
+}

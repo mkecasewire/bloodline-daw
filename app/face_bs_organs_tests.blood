@@ -21,3 +21,30 @@ test "bs_organs changes fronts, exposes only the right controls and edits the so
     assert turned_to(r, 28) > before
     assert r.m.song.undo() && turned_to(r, 28) == before
 }
+
+test "bs_organs switches away from tonewheel at 4% and 8% speaker speed without reusing the wrong front" {
+    for (travel, target, expected, unexpected) in [
+        (0.04f64, 1u64, "keys-chrome-1", "keys-horn-24"),
+        (0.08f64, 2u64, "jewel-4", "keys-horn-24"),
+    ] {
+        let r = keys_face_rig(catalog.BS_ORGANS)
+        let id = edited(r)
+        let .Some(speed) = catalog.param(catalog.BS_ORGANS, 12) else { assert false; return }
+        r.m.song.set_device_param(id, 12, speed.min + (speed.max - speed.min) * travel)
+        r.m.song.set_device_param(id, catalog.BS_INSTRUMENT, 0.0)
+        r.redraw()
+        assert painted_text(r).contains("keys-horn-24")
+
+        r.m.song.set_device_param(id, catalog.BS_INSTRUMENT, target.to_f64())
+        r.redraw()
+        let switched = painted_text(r)
+        assert switched.contains(expected) && !switched.contains(unexpected)
+
+        let fresh = keys_face_rig(catalog.BS_ORGANS)
+        let fresh_id = edited(fresh)
+        fresh.m.song.set_device_param(fresh_id, 12, speed.min + (speed.max - speed.min) * travel)
+        fresh.m.song.set_device_param(fresh_id, catalog.BS_INSTRUMENT, target.to_f64())
+        fresh.redraw()
+        assert switched == painted_text(fresh)
+    }
+}

@@ -155,8 +155,8 @@ pub fn draw_bs_organs_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
             let speed = m.travel_now(x, 12)
             let part = std.f64.fract(speed + time * (0.6 + 5.5 * speed))
             let frame = std.f64.round(24.0 * part).to_u32() % 24
-            if v.begin_memo("front", mix(0, frame.to_u64())) is .Some(memo) {
-                v.stack("front", ui.Box { w: px(BS_ORGANS_FACE.0), h: px(374.0) }) { mut v =>
+            if v.begin_memo("front-tonewheel", frame.to_u64()) is .Some(memo) {
+                v.stack("front-tonewheel", ui.Box { w: px(BS_ORGANS_FACE.0), h: px(374.0) }) { mut v =>
                     v.decorative()
                     picture(mut v, "keys-speaker-1", 0, 588.0, 123.0, 220.0, 220.0)
                     picture(mut v, "keys-horn-24", frame, 593.0, 128.0, 210.0, 210.0)
@@ -173,8 +173,8 @@ pub fn draw_bs_organs_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
             bank = [2, 13, 14, 15, 16, 1]
         }
         1 => {
-            if v.begin_memo("front", mix(1, level.to_bits())) is .Some(memo) {
-                v.stack("front", ui.Box { w: px(BS_ORGANS_FACE.0), h: px(374.0) }) { mut v =>
+            if v.begin_memo("front-pipe", level.to_bits()) is .Some(memo) {
+                v.stack("front-pipe", ui.Box { w: px(BS_ORGANS_FACE.0), h: px(374.0) }) { mut v =>
                     v.decorative()
                     bso_pipes(mut v, 88.0, 31, 262.0, level, false)
                     picture(mut v, "keys-chrome-1", 0, 72.0, 250.0, 836.0, 13.0)
@@ -190,8 +190,8 @@ pub fn draw_bs_organs_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
             bank = [18, 19, 20, 1]
         }
         2 => {
-            if v.begin_memo("front", mix(2, level.to_bits())) is .Some(memo) {
-                v.stack("front", ui.Box { w: px(BS_ORGANS_FACE.0), h: px(374.0) }) { mut v =>
+            if v.begin_memo("front-barrel", level.to_bits()) is .Some(memo) {
+                v.stack("front-barrel", ui.Box { w: px(BS_ORGANS_FACE.0), h: px(374.0) }) { mut v =>
                     v.decorative()
                     fp_plate(mut v, 68.0, 108.0, 580.0, 250.0, 0x14504b, 13.0, 4.0, BSO_GOLD)
                     fp_plate(mut v, 116.0, 118.0, 484.0, 184.0, 0x551823, 12.0, 2.0, BSO_GOLD)
@@ -208,8 +208,8 @@ pub fn draw_bs_organs_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         }
         _ => {
             let opening = std.f64.min(1.0, 0.6 * m.travel_now(x, 28) + level)
-            if v.begin_memo("front", mix(3, opening.to_bits())) is .Some(memo) {
-                v.stack("front", ui.Box { w: px(BS_ORGANS_FACE.0), h: px(374.0) }) { mut v =>
+            if v.begin_memo("front-accordion", opening.to_bits()) is .Some(memo) {
+                v.stack("front-accordion", ui.Box { w: px(BS_ORGANS_FACE.0), h: px(374.0) }) { mut v =>
                     v.decorative()
                     bso_accordion(mut v, opening)
                 }
