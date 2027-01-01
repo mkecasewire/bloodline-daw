@@ -2,7 +2,7 @@
 namespace app;
 
 /// The width and height that the face is drawn for.
-pub const VECTOR_FACE: (f64, f64) = (1080.0, 630.0)
+pub const VECTOR_FACE: (f64, f64) = (1346.0, 630.0)
 
 priv const VEC_CASE: u32 = 0x0c101c
 priv const VEC_PANEL: u32 = 0x161c2d
@@ -72,13 +72,13 @@ priv fn vector_along(path: [(f64, f64)], way: f64) -> (f64, f64) {
 
 // The most recent held note starts the path again in "From each note".
 priv fn vector_elapsed(m: Model, x: session.Device) -> f64 {
-    if !x.on || !m.clock.playing || m.prefs.calm { return 0.0 }
+    if !x.on || !m.clock.playing { return 0.0 }
     if x.params[catalog.VECTOR_PATH.to_u64()] == 2.0 { return m.position() }
-    let .Some(d) = m.dock else { return 0.0 }
+    let track = m.track_of(x.id)
     let beat = m.playhead()
     let start = -1.0
     for c in m.song.project().clips {
-        if c.track != d.track || c.mute.is_some() || beat < c.start || beat >= c.start + c.dur { continue }
+        if c.track != track || c.mute.is_some() || beat < c.start || beat >= c.start + c.dur { continue }
         for n in m.song.clip_notes(c.id) ?? [] {
             let at = c.start + n.start - c.offset
             if at > beat { break }
@@ -108,11 +108,23 @@ priv fn vector_pointer(m: Model, x: session.Device, move e: ui.InputEvent) -> ui
     pointer(m, e, .Handle { id: x.id, across: .Some(which), up: .Some(which + 1) })
 }
 
-priv fn vector_glass(mut v: ui.View<Msg>, m: Model, x: session.Device, points: [u32]) {
-    let path = [vector_xy(m.travel_now(x, i), m.travel_now(x, i + 1)) for i in points]
+// How many points of the path have passed after these seconds. With less motion it goes from point to point at once.
+priv fn vector_way(m: Model, x: session.Device, count: u64, seconds: f64) -> f64 {
+    if count < 2 { return 0.0 }
     let length = x.params[catalog.VECTOR_LENGTH.to_u64()]
     let duration = if length == 0.0 { x.params[catalog.VECTOR_SECONDS.to_u64()] } else { 60.0 * std.f64.exp2(length - 1.0) / m.bpm().start() }
-    let way = if path.len() > 1 { vector_elapsed(m, x) * path.len().to_f64() / duration } else { 0.0 }
+    let way = seconds * count.to_f64() / duration
+    if m.vector_calm() { std.f64.floor(way) } else { way }
+}
+
+// The point between the corners, across and up, after the path was followed for these seconds.
+fn vector_heard_point(m: Model, x: session.Device, points: [u32], seconds: f64) -> (f64, f64) {
+    vector_along([(m.travel_now(x, i), m.travel_now(x, i + 1)) for i in points], vector_way(m, x, points.len(), seconds))
+}
+
+priv fn vector_glass(mut v: ui.View<Msg>, m: Model, x: session.Device, points: [u32]) {
+    let path = [vector_xy(m.travel_now(x, i), m.travel_now(x, i + 1)) for i in points]
+    let way = vector_way(m, x, path.len(), vector_elapsed(m, x))
     let head = vector_along(path, way)
     let tail = head
     if m.drag is .Some(d) && d.grab is .Handle { across: .Some(i), .. } && i == catalog.VECTOR_ACROSS {
@@ -205,39 +217,41 @@ priv fn vector_case(mut v: ui.View<Msg>) {
         write(mut v, VEC_LETTERS[row], 34.0, top + 11.0, 34.0, 26.0, ink, ui.Font.sized(20.0, ui.FACE_SEMIBOLD))
     }
     block(mut v, 305.0, 14.0, 470.0, 432.0, rgb(0x51456e))
+    block(mut v, 784.0, 14.0, 258.0, 603.0, rgb(0x51456e))
     block(mut v, 306.0, 454.0, 468.0, 161.0, rgb(VEC_PANEL))
     block(mut v, 312.0, 540.0, 456.0, 1.0, rgb(0x393756))
     let groups = ["FILTER   /   OUTPUT", "FILTER ENVELOPE", "AMPLITUDE", "CHORUS   /   FILTER", "TOUCH"]
     let places: [f64; 5] = [15.0, 159.0, 275.0, 391.0, 507.0]
     for k in 0..groups.len() {
         let y = places[k]
-        block(mut v, 786.0, y, 280.0, if k == 0 { 136.0 } else { 108.0 }, rgb(VEC_PANEL))
-        write(mut v, groups[k], 800.0, y + 6.0, 174.0, 16.0, VEC_LILAC, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
-        block(mut v, 949.0, y + 13.0, 103.0, 1.0, rgb(0x534974))
+        block(mut v, 1052.0, y, 280.0, if k == 0 { 136.0 } else { 108.0 }, rgb(VEC_PANEL))
+        write(mut v, groups[k], 1066.0, y + 6.0, 174.0, 16.0, VEC_LILAC, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+        block(mut v, 1215.0, y + 13.0, 103.0, 1.0, rgb(0x534974))
     }
 }
 
-/// Draw the four sources, the path between them and the sound of the mix.
+/// Draw the four sources, the cloud of their mixture, the path between them and the sound of the mix.
 pub fn draw_vector_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     vector_case(mut v)
     for k in 0..4u32 { vector_corner(mut v, m, x, k) }
     let points = vector_points(x)
     at_place(mut v, 64, 306.0, 15.0) { mut v => vector_glass(mut v, m, x, points) }
+    at_place(mut v, 65, 785.0, 15.0) { mut v => draw_vector_show(mut v, m, x, vector_heard_point(m, x, points, m.face.vector.travelled)) }
     let travel = ["Path", "Length", "Seconds", "Points"]
     for k in 0..4u64 { vector_dial(mut v, m, x, catalog.VECTOR_PATH + k.to_u32(), travel[k], 312.0 + k.to_f64() * 114.0, 460.0, 114.0, 40.0) }
     vector_coordinates(mut v, m, x, points)
-    vector_dial(mut v, m, x, catalog.VECTOR_CUTOFF, "Cutoff", 788.0, 40.0, 88.0, 66.0)
-    vector_dial(mut v, m, x, catalog.VECTOR_RESONANCE, "Resonance", 882.0, 40.0, 88.0, 66.0)
-    vector_dial(mut v, m, x, catalog.VECTOR_LEVEL, "Level", 976.0, 40.0, 88.0, 66.0)
+    vector_dial(mut v, m, x, catalog.VECTOR_CUTOFF, "Cutoff", 1054.0, 40.0, 88.0, 66.0)
+    vector_dial(mut v, m, x, catalog.VECTOR_RESONANCE, "Resonance", 1148.0, 40.0, 88.0, 66.0)
+    vector_dial(mut v, m, x, catalog.VECTOR_LEVEL, "Level", 1242.0, 40.0, 88.0, 66.0)
     for k in 0..4u32 {
         let label = ["Attack", "Decay", "Sustain", "Release"][k.to_u64()]
-        let left = 790.0 + 68.0 * k.to_f64()
+        let left = 1056.0 + 68.0 * k.to_f64()
         vector_dial(mut v, m, x, catalog.VECTOR_FILTER_ATTACK + k, label, left, 185.0, 68.0, 40.0)
         vector_dial(mut v, m, x, catalog.VECTOR_ATTACK + k, label, left, 301.0, 68.0, 40.0)
     }
-    vector_dial(mut v, m, x, catalog.VECTOR_CHORUS, "Mix", 788.0, 417.0, 92.0, 40.0)
-    vector_dial(mut v, m, x, catalog.VECTOR_CHORUS_SPEED, "Speed", 880.0, 417.0, 92.0, 40.0)
-    vector_dial(mut v, m, x, catalog.VECTOR_AMOUNT, "Filter amount", 972.0, 417.0, 92.0, 40.0)
-    vector_dial(mut v, m, x, catalog.VECTOR_VELOCITY, "Velocity", 788.0, 533.0, 138.0, 40.0)
-    vector_dial(mut v, m, x, catalog.VECTOR_PRESSURE, "Pressure", 926.0, 533.0, 138.0, 40.0)
+    vector_dial(mut v, m, x, catalog.VECTOR_CHORUS, "Mix", 1054.0, 417.0, 92.0, 40.0)
+    vector_dial(mut v, m, x, catalog.VECTOR_CHORUS_SPEED, "Speed", 1146.0, 417.0, 92.0, 40.0)
+    vector_dial(mut v, m, x, catalog.VECTOR_AMOUNT, "Filter amount", 1238.0, 417.0, 92.0, 40.0)
+    vector_dial(mut v, m, x, catalog.VECTOR_VELOCITY, "Velocity", 1054.0, 533.0, 138.0, 40.0)
+    vector_dial(mut v, m, x, catalog.VECTOR_PRESSURE, "Pressure", 1192.0, 533.0, 138.0, 40.0)
 }

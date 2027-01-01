@@ -1,0 +1,95 @@
+/// The cloud of Four sounds in its window.
+namespace app;
+
+priv fn vector_counts(shares: [f64; 4]) -> [u64; 4] {
+    let out = [0u64; 4]
+    for i in 0..VECTOR_SPARKS { out[vector_spark(shares, i, 0.0, true).corner] += 1 }
+    out
+}
+
+test "the cloud of Four sounds is the form of a corner, and in the middle each form has a quarter" {
+    let even = [1.0f64; 4]
+    for k in 0..4u64 {
+        // A is at the top left, B at the top right, C and D below them.
+        let shares = vector_shares((k % 2).to_f64(), 1.0 - (k / 2).to_f64(), even)
+        for j in 0..4u64 { assert shares[j] == if j == k { 1.0 } else { 0.0 } }
+        for i in 0..VECTOR_SPARKS {
+            let (x, y, z) = vector_form(k, i, 2.0)
+            let s = vector_spark(shares, i, 2.0, true)
+            assert s.corner == k && (s.x / s.scale - x).abs() < 1.0e-9 && (s.y / s.scale - y).abs() < 1.0e-9 && (1.0 / (1.0 + z * 0.26) - s.scale).abs() < 1.0e-9
+        }
+    }
+    let middle = vector_shares(0.5, 0.5, even)
+    for share in middle { assert (share - 0.25).abs() < 1.0e-9 }
+    assert vector_counts(middle) == [32u64, 32, 32, 32]
+    // A corner that is turned down has no part in it, and without any sound there is no mixture.
+    assert vector_counts(vector_shares(0.5, 0.5, [1.0, 0.0, 1.0, 0.0])) == [64u64, 0, 64, 0]
+    assert vector_shares(0.5, 0.5, [0.0; 4]) == [0.0f64; 4]
+}
+
+priv fn vector_test_spark(across: f64, flies: bool) -> VectorSpark { vector_spark(vector_shares(across, 1.0, [1.0; 4]), 7, 0.0, flies) }
+
+test "a spark of Four sounds flies from form to form, and with less motion it changes at once" {
+    let (far, most) = (0.0f64, 0.0f64)
+    let halfway = false
+    let before = (vector_test_spark(0.0, true), vector_test_spark(0.0, false))
+    for step in 1..201u64 {
+        let now = (vector_test_spark(step.to_f64() / 200.0, true), vector_test_spark(step.to_f64() / 200.0, false))
+        far = std.f64.max(far, (now.0.x - before.0.x).abs() + (now.0.y - before.0.y).abs())
+        most = std.f64.max(most, (now.1.x - before.1.x).abs() + (now.1.y - before.1.y).abs())
+        if now.1.x != vector_test_spark(0.0, false).x && now.1.x != vector_test_spark(1.0, false).x { halfway = true }
+        before = now
+    }
+    assert far < 0.2 * most && !halfway
+}
+
+test "the cloud of Four sounds moves only while its track sounds, and follows its path" {
+    let m = Model.new(1346.0, 630.0)
+    let track = m.song.add_track("Square") ?? 0
+    let id = m.song.set_instrument(track, catalog.VECTOR) ?? 0
+    m.face.device = id
+    m.levels = [Level {}, Level {}, Level {}, Level {}]
+    m.stale = false
+    m.advance_vector(0.02)
+    assert m.face.vector.turn == 0.0 && !m.rotor.turns && !m.stale
+    m.levels[2].now = 0.25
+    m.advance_vector(0.02)
+    let turned = m.face.vector.turn
+    assert turned > 0.0 && m.face.vector.loud == 0.5 && m.rotor.turns && m.stale
+    m.rotor.still = true
+    m.rotor.turns = false
+    m.advance_vector(0.02)
+    assert m.face.vector.turn == turned && m.face.vector.loud == 0.0 && !m.rotor.turns
+
+    // Two points of four seconds: after one second the point is half of the way from the first to the second.
+    for (index, value) in [(catalog.VECTOR_PATH, 2.0f64), (catalog.VECTOR_LENGTH, 0.0), (catalog.VECTOR_SECONDS, 4.0), (catalog.VECTOR_POINTS, 2.0), (catalog.VECTOR_PLACES, 0.0), (catalog.VECTOR_PLACES + 1, 0.0), (catalog.VECTOR_PLACES + 2, 1.0), (catalog.VECTOR_PLACES + 3, 1.0)] { assert m.song.set_device_param(id, index, value) }
+    let .Some(d) = m.song.device(id) else { assert false; return }
+    let x = d.to_owned()
+    assert vector_heard_point(m, x, vector_points(x), 1.0) == (0.0, 0.0) && vector_heard_point(m, x, vector_points(x), 2.0) == (1.0, 1.0)
+    m.rotor.still = false
+    assert vector_heard_point(m, x, vector_points(x), 1.0) == (0.5, 0.5)
+}
+
+test "every setting of Four sounds is in its window, and a drag in the cloud changes nothing" {
+    let r = instrument_rig(catalog.VECTOR)
+    let (w, h) = VECTOR_FACE
+    r.m.face.device = edited(r)
+    r.m.face.front = true
+    r.m.w = w
+    r.m.h = h
+    r.s = face_surface(w.to_f32(), h.to_f32(), false)
+    r.redraw()
+    // The point and the settings of the path take turns.
+    let found = Vec.filled(catalog.param_count(catalog.VECTOR).to_u64(), false)
+    for path in [1.0f64, 0.0] {
+        for (index, value) in [(catalog.VECTOR_PATH, path), (catalog.VECTOR_LENGTH, 0.0), (catalog.VECTOR_CHORUS, 0.5)] { assert r.m.song.set_device_param(edited(r), index, value) }
+        air_found(mut r, [], 1, mut found)
+    }
+    assert found[..catalog.VECTOR_PLACES.to_u64()].all({ on => on })
+    assert painted_text(r).contains("MIXTURE OF THE CORNERS") && painted_text(r).contains("25 %")
+    let before = r.m.song.save()
+    r.drag(0, (910.0, 240.0), (960.0, 200.0))
+    assert r.m.song.save() == before
+    r.drag(0, (540.0, 230.0), (600.0, 200.0))
+    assert r.m.song.save() != before && !painted_text(r).contains("25 %")
+}

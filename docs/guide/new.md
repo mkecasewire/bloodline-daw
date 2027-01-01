@@ -11,6 +11,9 @@ takes the marks away.
 
 ## January 2027
 
+- **See how Four sounds mixes its corners.** Its window has a cloud of sparks beside the square. Each corner has a form, and the
+  cloud divides itself between them as the sound does. Below it you read how much comes from each corner. See
+  [Each instrument](each-instrument.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,

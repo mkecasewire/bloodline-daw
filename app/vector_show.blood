@@ -1,0 +1,200 @@
+/// The cloud of Four sounds: each corner of its square has a form, and the sparks divide themselves between the forms as the corners divide the sound.
+namespace app;
+
+/// What the cloud needs from frame to frame. Only sound moves it.
+@derive(Copy)
+pub struct VectorShow {
+    /// How long it has turned, in the seconds of the component.
+    pub turn: f64 = 0.0
+    /// From 0 to 1, how loud the track is.
+    pub loud: f64 = 0.0
+    /// How long the point had travelled along its path when a sound was last heard.
+    pub travelled: f64 = 0.0
+}
+
+/// One spark: its place from the middle, where 0.66 is the edge of a form, how near it is from 0 to 1, and the corner that it comes from most.
+@derive(Copy)
+struct VectorSpark { x: f64, y: f64, scale: f64, near: f64, corner: u64 }
+
+priv const VECTOR_SPARKS: u64 = 128
+priv const VECTOR_SHOW_W: f64 = 256.0
+priv const VECTOR_SHOW_H: f64 = 601.0
+priv const VECTOR_FORMS: [str; 4] = ["Ring", "Cube", "Sphere", "Struck ring"]
+// All turning speeds are whole hundredths, so after this every form is back where it began.
+priv const VECTOR_ROUND: f64 = 628.3185307179587
+// A spark is on its way between two forms while the border between their shares is this near.
+priv const VECTOR_BORDER: f64 = 0.05
+
+/// What part of the sound comes from each corner, all together one, or nothing at all. The same curve as in synth/vector.blood.
+fn vector_shares(across: f64, up: f64, levels: [f64; 4]) -> [f64; 4] {
+    let quarter = std.f64.PI / 2.0
+    let right = if across >= 1.0 { 1.0 } else { std.f64.pow(std.f64.sin(quarter * across), 2.0) }
+    let top = if up >= 1.0 { 1.0 } else { std.f64.pow(std.f64.sin(quarter * up), 2.0) }
+    let out = [(1.0 - right) * top, right * top, (1.0 - right) * (1.0 - top), right * (1.0 - top)]
+    let sum = 0.0f64
+    for k in 0..4u64 { out[k] *= levels[k] * levels[k]; sum += out[k] }
+    for k in 0..4u64 { out[k] = if sum > 0.0 { out[k] / sum } else { 0.0 } }
+    out
+}
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi: the next five functions, and in `vector_spark` the turning, the depth and the size.
+// https://github.com/rishabhx29/serumui, src/particles.blood at 784d1c2b. The struck ring is its "glyph" as it was up to 4f99e51.
+
+priv fn vector_hash(x: f32) -> f32 {
+    let s = std.f32.sin(x * 12.9898 + 4.1414) * 43758.5453
+    let f = s - std.f32.floor(s)
+    if std.f32.is_finite(f) { f } else { 0.5 }
+}
+
+priv fn vector_ring(i: u64) -> (f32, f32, f32) {
+    let fi = i.to_f32()
+    let u = fi * 2.39996323
+    let v = std.f32.fract(fi * 0.7548776662 + 0.13) * std.f32.TAU
+    let rr = 0.30 * (0.94 + 0.12 * vector_hash(fi * 3.9 + 0.4))
+    let ring = 0.90 + rr * std.f32.cos(v)
+    (ring * std.f32.cos(u) * 0.55, ring * std.f32.sin(u) * 0.98 * 0.55, rr * std.f32.sin(v) * 0.55)
+}
+
+priv fn vector_cube(i: u64) -> (f32, f32, f32) {
+    let fi = i.to_f32()
+    let s: f32 = 0.62
+    let face = (vector_hash(fi * 1.37 + 0.11) * 6.0).to_u64() % 6u64
+    let a = (vector_hash(fi * 2.13 + 0.3) * 2.0 - 1.0) * s
+    let b = (vector_hash(fi * 3.71 + 0.7) * 2.0 - 1.0) * s
+    let x = if face % 3u64 == 2u64 { if face == 2u64 { s } else { -s } } else { a }
+    let y = if face % 3u64 == 1u64 { if face == 1u64 { s } else { -s } } else if face % 3u64 == 2u64 { a } else { b }
+    let z = if face % 3u64 == 0u64 { if face == 0u64 { s } else { -s } } else { b }
+    let len = std.f32.sqrt(x * x + y * y + z * z)
+    let inv = if len > 0.001 { 1.0 / len } else { 0.0 }
+    let target = s * 1.12
+    ((x + (x * inv * target - x) * 0.22) * 0.60, (y + (y * inv * target - y) * 0.22) * 0.60, (z + (z * inv * target - z) * 0.22) * 0.60)
+}
+
+priv fn vector_sphere(i: u64) -> (f32, f32, f32) {
+    let fi = i.to_f32()
+    let z = 1.0 - 2.0 * ((fi + 0.5) / VECTOR_SPARKS.to_f32())
+    let rad = std.f32.sqrt(std.num.max<f32>(0.0, 1.0 - z * z))
+    let theta = fi * 2.39996323
+    let r = 0.63 * (0.985 + 0.03 * vector_hash(fi * 3.3 + 0.7))
+    (r * rad * std.f32.cos(theta), r * z, r * rad * std.f32.sin(theta))
+}
+
+priv fn vector_struck_ring(i: u64) -> (f32, f32, f32) {
+    let fi = i.to_f32()
+    if vector_hash(fi * 1.37 + 0.2) < 0.32 {
+        let t = (vector_hash(fi * 2.13 + 0.5) * 2.0 - 1.0) * 0.74
+        let jx = (vector_hash(fi * 3.71 + 0.9) - 0.5) * 0.07
+        let jy = (vector_hash(fi * 4.19 + 0.1) - 0.5) * 0.07
+        (std.f32.sin(1.18682) * t + jx, std.f32.cos(1.18682) * t + jy, (vector_hash(fi * 5.7 + 0.3) - 0.5) * 0.26)
+    } else {
+        let t = std.f32.fract(fi * 0.6180339887 + 0.31) * std.f32.TAU
+        let band = 0.50 + (vector_hash(fi * 2.71 + 0.7) - 0.5) * 0.22 * (0.7 + 0.6 * vector_hash(fi * 3.3 + 0.2))
+        (std.f32.cos(t) * band, std.f32.sin(t) * band, (vector_hash(fi * 5.3 + 0.4) - 0.5) * 0.40)
+    }
+}
+
+/// The place of a spark in the form of a corner after `turn` seconds: right, up and away. The ring sways where that of SerumUI turns
+/// all the way round, because from its side nobody sees a ring.
+priv fn vector_form(corner: u64, i: u64, turn: f64) -> (f64, f64, f64) {
+    let (x, y, z) = match corner { 0 => vector_ring(i), 1 => vector_cube(i), 2 => vector_sphere(i), _ => vector_struck_ring(i) }
+    let rot = match corner { 0 => std.f64.sin(turn * 0.42) * 0.5, 1 => turn * 0.55 + 0.3, 2 => turn * 0.32, _ => std.f64.sin(turn * 0.55) * 0.26 }
+    let tilt: f64 = match corner { 0 => 0.58, 1 => 0.34, _ => 0.0 }
+    let (cr, sr, ct, st) = (std.f64.cos(rot), std.f64.sin(rot), std.f64.cos(tilt), std.f64.sin(tilt))
+    let (px, py, pz) = (x.to_f64(), y.to_f64(), z.to_f64())
+    let away = -px * sr + pz * cr
+    (px * cr + pz * sr, py * ct - away * st, py * st + away * ct)
+}
+
+/// Where a spark is. Every spark has a number between 0 and 1, and the shares lie end to end on that line, so a quarter of the sound has
+/// a quarter of the sparks. `flies` lets one cross from form to form while a border passes its number; else it changes over at once.
+fn vector_spark(shares: [f64; 4], i: u64, turn: f64, flies: bool) -> VectorSpark {
+    // 53 has no factor in common with 128, so neighbours on the line come from all over each form.
+    let number = ((i * 53 % VECTOR_SPARKS).to_f64() + 0.5) / VECTOR_SPARKS.to_f64()
+    let (from, to) = if flies { (std.f64.max(0.0, number - VECTOR_BORDER), std.f64.min(1.0, number + VECTOR_BORDER)) } else { (number, number) }
+    let (x, y, z) = (0.0f64, 0.0f64, 0.0f64)
+    let corner = 0u64
+    let best = -1.0f64
+    let end = 0.0f64
+    for k in 0..4u64 {
+        let start = end
+        end = if k == 3 { 1.0 } else { start + shares[k] }
+        if shares[k] <= 0.0 { continue }
+        let part = if to > from { std.f64.max(0.0, std.f64.min(end, to) - std.f64.max(start, from)) / (to - from) } else if number >= start && number < end { 1.0 } else { 0.0 }
+        if part > best { best = part; corner = k }
+        if part == 0.0 { continue }
+        let (a, b, c) = vector_form(k, i, turn)
+        x += part * a
+        y += part * b
+        z += part * c
+    }
+    let scale = 1.0 / (1.0 + z * 0.26)
+    VectorSpark { x: x * scale, y: y * scale, scale, near: std.f64.clamp(0.5 - z * 0.8, 0.0, 1.0), corner }
+}
+
+/// Whether the person wants less motion, here or in the system.
+fn Model.vector_calm(m: Model) -> bool { m.rotor.still || m.prefs.calm }
+
+/// Moves the cloud while the instrument in the window sounds. Only the song page advances time, and its panel may show another track.
+fn Model.advance_vector(mut m: Model, passed: f64) {
+    if m.face.device == 0 { return }
+    let .Some(dev) = m.song.device(m.face.device) else { return }
+    if dev.kind != catalog.VECTOR { return }
+    let x = dev.to_owned()
+    let was = m.face.vector
+    let now = was
+    let level = 0.0f64
+    let sounds = false
+    let tracks = m.song.project().tracks.view_of()
+    for i in 0..tracks.len() {
+        if !(tracks[i].instrument is .Some(own) && own.id == x.id) { continue }
+        let at = 2 + 2 * i
+        if at + 1 < m.levels.len() { level = std.f64.min(1.0, std.f64.sqrt(std.f64.max(m.levels[at].now, m.levels[at + 1].now))) }
+        sounds = x.on && (level > 0.01 || m.sounding_on(tracks[i].id).any({ on => on }))
+        break
+    }
+    now.loud = if sounds && !m.vector_calm() { level } else { 0.0 }
+    if sounds || !m.clock.playing { now.travelled = vector_elapsed(m, x) }
+    if sounds && !m.vector_calm() {
+        now.turn = std.f64.rem_euclid(now.turn + passed * (0.5 + 1.5 * level), VECTOR_ROUND)
+        m.rotor.turns = true
+    }
+    if now.loud != was.loud || now.turn != was.turn || now.travelled != was.travelled { m.stale = true }
+    m.face.vector = now
+}
+
+/// The cloud, and below it how much of the sound comes from each corner.
+fn draw_vector_show(mut v: ui.View<Msg>, m: Model, x: session.Device, at: (f64, f64)) {
+    let levels: [f64; 4] = [0.0; 4]
+    for k in 0..4u64 { levels[k] = x.params[catalog.VECTOR_CORNER.to_u64() + k] }
+    let shares = vector_shares(at.0, at.1, levels)
+    let (turn, loud, flies, on) = (m.face.vector.turn, m.face.vector.loud, !m.vector_calm(), x.on)
+    let stamp = mix(mix(turn.to_bits(), loud.to_bits()), if flies { 2 } else { 0 } + if on { 1 } else { 0 })
+    for share in shares { stamp = mix(stamp, share.to_bits()) }
+    let .Some(memo) = v.begin_memo("cloud", stamp) else { return }
+    v.stack("cloud", ui.Box { w: px(VECTOR_SHOW_W), h: px(VECTOR_SHOW_H) }) { mut v =>
+        v.decorative()
+        block(mut v, 0.0, 0.0, VECTOR_SHOW_W, VECTOR_SHOW_H, rgb(VEC_GLASS))
+        write(mut v, "MIXTURE OF THE CORNERS", 14.0, 10.0, 228.0, 16.0, VEC_LILAC, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+        for k in 0..4u64 {
+            let top = 446.0 + 36.0 * k.to_f64()
+            write(mut v, "${VEC_LETTERS[k]}  ${VECTOR_FORMS[k]}", 14.0, top, 150.0, 16.0, VEC_INKS[k], ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+            write(mut v, "${std.f64.round(100.0 * shares[k]).to_u32()} %", 172.0, top, 70.0, 16.0, VEC_TEXT, ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Right))
+            block(mut v, 14.0, top + 20.0, 228.0, 4.0, rgb(0x242044))
+            block(mut v, 14.0, top + 20.0, 228.0 * shares[k], 4.0, rgb(VEC_INKS[k]))
+        }
+        if shares[0] + shares[1] + shares[2] + shares[3] == 0.0 { return }
+        v.canvas_static("sparks", ui.Size { w: VECTOR_SHOW_W.to_f32(), h: 430.0 }, |mut c| {
+            let wide = 106.0 * (1.0 + 0.14 * loud)
+            for i in 0..VECTOR_SPARKS {
+                let s = vector_spark(shares, i, turn, flies)
+                let (left, top) = (VECTOR_SHOW_W / 2.0 + s.x * wide / 0.66, 230.0 - s.y * wide / 0.66)
+                // A square that stands on its corner, as a short wide stroke: the painter of the page has no triangles.
+                let half = 0.7071 * (2.0 + 1.7 * vector_hash(i.to_f32() * 0.77 + 0.4).to_f64()) * s.scale * (0.9 + 0.25 * loud)
+                let ink = if on { rgb(VEC_INKS[s.corner]) } else { rgb(0x6a6f8c) }
+                let alpha = std.f64.min(1.0, (0.32 + 0.56 * s.near) * (0.74 + 0.26 * loud) + 0.10)
+                c.line(ui.canvas.Pt.new((left - half).to_f32(), (top - half).to_f32()), ui.canvas.Pt.new((left + half).to_f32(), (top + half).to_f32()), ui.canvas.StrokeStyle { width: (2.828 * half).to_f32(), ink: ui.Color.mix_srgb(ink, rgb(0xfafbff), (0.10 + 0.30 * loud).to_f32()).with_alpha(alpha.to_f32()) })
+            }
+        })
+    }
+    v.end_memo(move memo)
+}
