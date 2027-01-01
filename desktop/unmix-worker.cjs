@@ -61,11 +61,12 @@ async function open({ way, encoder, separator }) {
     ...(way === 'cpu' && { enableMemPattern: false, enableCpuMemArena: false }),
     logSeverityLevel: 3,
   }
-  const session = (path) => (way === 'cpu'
+  const session = (path, settings = options) => (way === 'cpu'
     ? InferenceSession.create(unplanned(path), { ...options, externalData: [{ path: basename(path) + '.data', data: readFileSync(path + '.data') }] })
-    : InferenceSession.create(path, options))
+    : InferenceSession.create(path, settings))
   const listens = await session(encoder)
-  const parts = await session(separator)
+  // Even basic optimisations on DirectML can put most of the drums in other parts.
+  const parts = await session(separator, way === 'dml' ? { ...options, graphOptimizationLevel: 'disabled' } : options)
   return async ({ mel, spectrum }) => {
     const { features } = await listens.run({ mel: new Tensor('float16', half(mel), [1, 1, 800, 128]) })
     const { masks } = await parts.run({ spec_in: new Tensor('float16', half(spectrum), [1, 4, 801, 1025]), features })
@@ -78,7 +79,7 @@ async function open({ way, encoder, separator }) {
 }
 
 let model
-port.on('message', async ({ data }) => {
+port?.on('message', async ({ data }) => {
   if (data.way) {
     model = open(data)
     // Whoever asks for the first piece hears of it.
@@ -91,3 +92,5 @@ port.on('message', async ({ data }) => {
     port.postMessage({ error: /memory|alloc|8007000e/i.test(String(error?.message)) ? 'memory' : 'broken' })
   }
 })
+
+module.exports = { open }
