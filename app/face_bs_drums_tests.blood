@@ -13,6 +13,8 @@ test "bs_drums plays near and far from the centre, changes kit and edits the son
     r.press(0, middle.0, middle.1)
     assert painted_text(r).contains("bs-drums-hit-1")
     r.lift(0, middle.0, middle.1)
+    let released = painted_text(r)
+    assert !released.contains("bs-drums-hit-1") && released.contains("kit-mark-1")
     assert struck(mut r) == [38.0 * 128.0 + 127.0, -1.0]
     r.click(0, left + 4.0, middle.1)
     let edge = struck(mut r)

@@ -85,15 +85,22 @@ pub fn draw_bs_drums_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         if lane == i { block(mut v, left, 456.0, 114.0, 3.0, rgb(gold)) }
         write(mut v, lanes[i.to_u64()], left, 464.0, 114.0, 16.0, gold, ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center))
     }
-    hit_choice(mut v, m, x, 0, catalog.BS_KITS, 16.0, 14.0, 1048.0)
-    for (base, cx, cy, radius) in BS_SKINS {
+    // Paint all markers before the first child control closes the parent paint layer.
+    // Reuse the same scene-adjusted centres and radii for the invisible buttons.
+    let skins = BS_SKINS
+    for i in 0..skins.len() {
+        let (base, cx, cy, radius) = BS_SKINS[i]
         let note = if scene == "concert" && base == 36 { 94u32 } else { base }
         let r = radius * (if scene == "pads" { 0.85 } else if scene == "jazz" && base <= 48 && base != 42 { 0.82 } else if note == 94 { 1.17 } else { 1.0 })
         let (x0, y0) = (16.0 + cx, 54.0 + cy)
+        skins[i] = (note, x0, y0, r)
         let hit = lit[note.to_u64()] || lit[base.to_u64()]
         if hit { picture(mut v, "bs-drums-hit-1", 0, x0 - r, y0 - r * 0.8, 2.0 * r, 1.6 * r) }
         if key == note { picture(mut v, "kit-mark-1", 0, x0 - 10.0, y0 + 0.45 * r, 20.0, 20.0) }
-        bs_strike(mut v, m, note, (x0 - r, y0 - 0.8 * r, 2.0 * r, 1.6 * r), false, key == note, hit)
+    }
+    hit_choice(mut v, m, x, 0, catalog.BS_KITS, 16.0, 14.0, 1048.0)
+    for (note, x0, y0, r) in skins {
+        bs_strike(mut v, m, note, (x0 - r, y0 - 0.8 * r, 2.0 * r, 1.6 * r), false, key == note, false)
     }
     for i in 0..BS_TABLE.len() {
         let note = if scene == "concert" && BS_TABLE[i] == 94 { 36u32 } else { BS_TABLE[i] }
