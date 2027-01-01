@@ -28,6 +28,8 @@ priv enum SimilarTo {
 /// The panel.
 pub struct Similar {
     pub open: bool = false
+    /// It is open in the window of an instrument, not in the page.
+    window: bool = false
     /// The number of the search. It never comes twice.
     turn: u32 = 0
     of: SimilarTo = .Listed { index: 0 }
@@ -84,20 +86,44 @@ priv struct SimilarAsk { of: SimilarOf, sounds: Vec<SimilarSound>, first: u64 }
 /// The project to store does not have a sound that a pad only tries.
 pub fn Model.trying_similar(m: Model) -> bool { m.similar.open && m.similar.trying && m.song.in_trial() }
 
+// Whether the panel is open in the surface that is in front.
+fn Model.similar_here(m: Model) -> bool { m.similar.open && m.similar.window == m.face.front }
+
 /// Comes before every message, as `end_sounds`. Playing and the panel's own controls keep what is tried. True if closing the panel was
-/// all the message had to do.
+/// all the message had to do. A message of the other surface leaves the panel open there, with nothing tried.
 pub fn Model.end_similar(mut m: Model, msg: Msg) -> bool {
-    if !m.similar.open || msg is .Similar { .. } | .Hover { .. } | .PlayStop | .Continue | .Stop { return false }
+    if !m.similar.open || msg is .Hover { .. } | .PlayStop | .Continue | .Stop { return false }
+    let here = m.similar_here()
+    if here && msg is .Similar { .. } { return false }
     let tried = m.similar.trying
-    m.close_similar()
-    msg is .Escape || (tried && msg is .Undo)
+    if here || msg is .Similar { .. } { m.close_similar() } else { m.lift_similar() }
+    (here && msg is .Escape) || (tried && msg is .Undo | .Escape)
 }
 
 /// Another song or something of the host may have closed the panel or the gesture.
 pub fn Model.check_similar(mut m: Model) {
     if !m.similar.open { return }
     let gone = m.similar.pad is .Some(d) && m.song.device(d.device).is_none()
-    if gone || !(m.menu is .Similar) || m.taking() || (m.similar.trying && !m.song.in_trial()) { m.close_similar() }
+    if gone || (m.similar_here() && !(m.menu is .Similar)) || m.taking() || (m.similar.trying && !m.song.in_trial()) { m.close_similar() }
+}
+
+/// Comes after the page or the window was put in front: a panel that was closed meanwhile goes.
+pub fn Model.settle_similar(mut m: Model) {
+    if m.menu is .Similar && !m.similar_here() { m.menu = .None; m.stale = true }
+}
+
+// Gives the pad its sound back, and nothing that is still on its way comes into the song.
+priv fn Model.lift_similar(mut m: Model) {
+    m.similar.next = false
+    m.similar.keep = false
+    m.builtin.wishes.retain { w => !(w.goal is .Similar) }
+    if !m.similar.trying { return }
+    if m.trying_similar() { m.song.cancel(); m.check_dock() }
+    m.similar.trying = false
+    m.similar.on = .None
+    let sample = std.mem.replace(mut m.similar.sample, 0)
+    m.drop_similar(sample, m.similar.had.clone())
+    m.stale = true
 }
 
 /// A controller changes the song itself, not a sound that a pad only tries, nor one that is still to come.
@@ -166,7 +192,7 @@ priv fn Model.open_similar(mut m: Model, move of: SimilarTo, name: str, pad: Opt
     // The folders may not have been shown yet.
     m.ask_folders()
     if m.preview.playing { m.preview_play(false) }
-    m.similar = Similar { open: true, turn: m.similar.turn, of: move of, name: name.clone(), pad, next, had: [s.id for s in m.song.samples()], was: m.preview.sound }
+    m.similar = Similar { open: true, window: m.face.front, turn: m.similar.turn, of: move of, name: name.clone(), pad, next, had: [s.id for s in m.song.samples()], was: m.preview.sound }
     m.menu = .Similar
     m.search_similar()
 }
@@ -284,7 +310,7 @@ fn Model.try_similar(mut m: Model, at: u64, mut cmds: ui.Cmds<Msg>) {
 pub fn Model.choose_similar(mut m: Model, at: u64) {
     if at >= m.similar.found.len() { return }
     let index = m.similar.found[at]
-    let again = m.similar.at == .Some(at)
+    let again = m.similar.at == .Some(at) && (m.similar_waits() || m.similar.on == .Some(index))
     m.similar.at = .Some(at)
     m.similar.next = false
     m.similar.keep = false
@@ -343,6 +369,8 @@ priv fn Model.use_similar(mut m: Model) {
         m.add_builtin(index)
         return
     }
+    // The other surface may have taken it back.
+    if !m.similar_waits() && !m.trying_similar() && m.similar.at is .Some(at) { m.choose_similar(at) }
     if m.similar_waits() { m.similar.keep = true; return }
     if !m.trying_similar() { return }
     m.song.keep_trial()
