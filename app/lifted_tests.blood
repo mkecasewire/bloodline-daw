@@ -61,3 +61,51 @@ test "clips that the first beat stops are drawn where the drop puts them, howeve
     r.lift(0, TIMELINE_X + 24.0 * 0.3, y)
     assert r.m.song.clip(first) is .Some(a) && a.start == 0.0 && r.m.song.clip(second) is .Some(b) && b.start == 8.0
 }
+
+// Lets time pass as the page does, without an event.
+fn rest_lifted(mut r: Rig, ns: u64) -> Option<ui.Wakeup> {
+    r.t += ns
+    r.m.tick(r.t)
+    r.m.tell_lifted(r.t)
+}
+
+test "the song learns the place of a dragged clip when the hand rests and once a second, in one undo step" {
+    let r = Rig.new()
+    let (start, steps, y) = (clips(r), r.m.song.step_counts().0, LANES_Y + 7.0)
+    let id = r.m.song.project().clips[0].id
+    r.press(0, TIMELINE_X + 24.0, y)
+    r.move_to(0, TIMELINE_X + 24.0 * 3.0, y)
+    // The page is asked to come back, and the song is told once the hand has rested.
+    assert rest_lifted(mut r, 1000000) is .Some(.At { .. }) && clips(r) == start
+    assert rest_lifted(mut r, 250000000).is_none() && r.m.song.clip(id) is .Some(c) && c.start == 2.0 && r.m.lifted.len() == 1
+    let told = r.m.song.revision()
+    assert rest_lifted(mut r, 2000000000).is_none() && r.m.song.revision() == told
+    // A hand that never rests cannot keep it waiting for more than a second.
+    let most: u64 = 0
+    let since: u64 = 0
+    for i in 0..150u64 {
+        r.move_to(0, TIMELINE_X + 24.0 * (4.0 + (i % 9).to_f64()), y)
+        let _ = rest_lifted(mut r, 16000000)
+        since = if r.m.song.revision() == told { since + 1 } else { 0 }
+        told = r.m.song.revision()
+        most = std.num.max(most, since)
+    }
+    assert most * 32 > 800 && most * 32 <= 1100
+    // Each move counts from where the clip was at the press, and the drop is the only step.
+    r.move_to(0, TIMELINE_X + 24.0 * 6.0, y)
+    assert r.m.lifted[0].start == 5.0
+    r.lift(0, TIMELINE_X + 24.0 * 6.0, y)
+    assert r.m.song.clip(id) is .Some(c) && c.start == 5.0 && r.m.song.step_counts().0 == steps + 1
+    assert r.m.song.undo() && clips(r) == start
+}
+
+test "Escape takes back a place that the song was told during the drag" {
+    let r = Rig.new()
+    let (start, steps, y) = (clips(r), r.m.song.step_counts().0, LANES_Y + 7.0)
+    r.press(0, TIMELINE_X + 24.0, y)
+    r.move_to(0, TIMELINE_X + 24.0 * 3.0, y)
+    let _ = rest_lifted(mut r, 250000000)
+    assert clips(r) != start
+    r.key(0, 27.0)
+    assert clips(r) == start && r.m.song.step_counts().0 == steps && r.m.lifted.is_empty()
+}
