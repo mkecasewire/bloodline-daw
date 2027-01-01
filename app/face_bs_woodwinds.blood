@@ -46,7 +46,7 @@ priv fn ww_play(mut v: ui.View<Msg>, m: Model, x: session.Device, model: u32) {
                     4 => (105.0f64, 61.0f64)
                     6 => (202.0f64, 67.0f64)
                     7 => ww_hole(model, pitch % 10)
-                    _ => (102.0, 111.0)
+                    _ => (102.0f64, 111.0f64)
                 }
                 for k in 0..13u64 {
                     let a = std.f64.fract(t * 2.2 + k.to_f64() / 13.0)
