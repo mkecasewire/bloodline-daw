@@ -33,9 +33,9 @@ priv const TAPE_TEXTS: [str; 11] = [
 ]
 
 priv struct TapeSound { name: str, values: [f64; 11] }
-priv const TAPE_SOUNDS: [TapeSound; 6] = [
+// What a warm mix needs is where the effect starts, as Default.
+priv const TAPE_SOUNDS: [TapeSound; 5] = [
     TapeSound { name: "Open mix", values: [2.0, 24.0, 18.0, 65.0, 1.2, -62.0, 0.012, 0.008, -120.0, 100.0, 0.0] }
-    TapeSound { name: "Warm mix", values: [1.0, 36.0, 30.0, 55.0, 1.65, -52.0, 0.035, 0.018, -86.0, 100.0, 0.0] }
     TapeSound { name: "Soft piano", values: [0.0, 28.0, 22.0, 38.0, 1.0, -55.0, 0.06, 0.02, -80.0, 80.0, 0.0] }
     TapeSound { name: "Round bass", values: [1.0, 65.0, 48.0, 45.0, 3.0, -120.0, 0.0, 0.0, -120.0, 85.0, -1.0] }
     TapeSound { name: "Thick drums", values: [2.0, 115.0, 70.0, 60.0, 2.0, -45.0, 0.0, 0.01, -120.0, 60.0, 0.0] }
