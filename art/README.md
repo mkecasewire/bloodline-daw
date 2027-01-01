@@ -95,3 +95,7 @@ match the holes and mouthpieces in `app/face_bs_woodwinds.blood`, which draws th
 Run `python3 art/bs-bowed.py` with CairoSVG and Pillow installed. The scene uses original vector shapes.
 The eight frames of `bs-bowed-stage-8` are in instrument order at 1480 × 560. The separate `bs-bowed-stick-1`
 and `bs-bowed-chair-1` let the window move the bow and spread the players without redrawing the bodies.
+
+## Nine drum kits
+
+Run `node art/bs-drums.mjs` with ffmpeg and its librsvg decoder. The four views from the stool and the hit ring are drawn from shapes once. The centres and radii in the scene match `BS_SKINS` in `app/face_bs_drums.blood`.

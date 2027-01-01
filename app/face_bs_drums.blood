@@ -1,10 +1,123 @@
-/// The nine drum kits of blood-sound in their window. So far a plain start: the instruments as buttons and the settings as knobs.
+/// Nine drum kits seen from the stool, with the other percussion on a side table.
 namespace app;
 
-/// The width and height that it is drawn for.
-pub const BS_DRUMS_FACE: (f64, f64) = (980.0, 560.0)
+/// Size of the kit window before the page scales it.
+pub const BS_DRUMS_FACE: (f64, f64) = (1080.0, 650.0)
 
+// Key, centre and radius in art/bs-drums.mjs.
+priv const BS_SKINS: [(u32, f64, f64, f64); 9] = [
+    (36, 330.0, 262.0, 82.0), (38, 175.0, 275.0, 65.0), (48, 239.0, 118.0, 53.0)
+    (45, 364.0, 110.0, 60.0), (41, 494.0, 267.0, 72.0), (42, 77.0, 202.0, 52.0)
+    (49, 112.0, 81.0, 72.0), (55, 490.0, 62.0, 49.0), (51, 595.0, 146.0, 76.0)
+]
+
+priv const BS_TABLE: [u32; 32] = [
+    35, 94, 95, 37, 40, 85, 87, 88, 39, 44, 86, 46, 53, 56, 52, 60, 62, 64,
+    89, 54, 90, 70, 73, 75, 76, 83, 84, 91, 80, 81, 92, 93,
+]
+
+// Keep pad zero on the kick, as in the rest of the app. Key 35 gets the spare slot above key 95.
+priv fn bs_drum_key(pad: u32) -> u32 { if pad == 60 { 35 } else { catalog.DRUM_FIRST + pad } }
+
+// Same five mixer strips as DrumPiece.lane.
+priv fn bs_strip(key: u32) -> u32 {
+    match key {
+        35 | 36 | 94 => 0
+        37 | 38 | 39 | 40 | 85 | 87 | 88 | 95 => 1
+        41 | 45 | 48 | 60 | 62 | 64 | 89 => 2
+        42 | 44 | 46 | 54 | 70 | 73 | 75 | 76 | 83 | 86 | 90 => 3
+        _ => 4
+    }
+}
+
+priv fn bs_strike(mut v: ui.View<Msg>, m: Model, key: u32, box: (f64, f64, f64, f64), table: bool, on: bool, hit: bool) {
+    let (left, top, w, h) = box
+    let pad = if key == 35 { 60 } else { key - catalog.DRUM_FIRST }
+    let name = catalog.BS_DRUM_NAMES[(key - 35).to_u64()]
+    at_place(mut v, 200 + key.to_u64(), left, top) { mut v =>
+        let style = if table { hit_style(mut v, hit || on) } else { invisible(mut v) }
+        let label = if key == 94 { "Bass drum" } else if key == 90 { "Tamb. shake" } else { name }
+        v.button_box("strike", if table { label } else { name }, px(w), px(h), style, Msg.Drum { msg: .Tap { pad } })
+        v.describe(pressed(on), "$name, MIDI key $key")
+        v.on_input(|move e| {
+            match e.kind {
+                .Down { button: .Left, .. } => {
+                    let dx = e.x.to_f64() / w - 0.5
+                    let dy = e.y.to_f64() / h - 0.5
+                    .Send(Msg.Drum { msg: .Hit { pad, velocity: std.f64.clamp(1.0 - 1.6 * std.f64.sqrt(dx * dx + dy * dy), 0.15, 1.0) } })
+                }
+                .Up { .. } | .Cancel => if m.drums.down.is_some() { .Send(Msg.Drum { msg: .Lift }) } else { .Pass }
+                _ => heed(m, e, .Pad)
+            }
+        })
+    }
+}
+
+/// Playable pieces, the five shared level/tuning pairs and the four kit controls.
 pub fn draw_bs_drums_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
-    bs_names(mut v, m, x, 16.0, 14.0, 948.0, 7)
-    bs_knobs(mut v, m, x, 16.0, 90.0, 948.0, [])
+    let .Some(d) = m.dock else { return }
+    let style = m.value_now(x, catalog.BS_INSTRUMENT).to_u32()
+    let scene = match style { 1 | 2 => "jazz", 4 => "pads", 5 | 7 => "concert", _ => "studio" }
+    let key = bs_drum_key(std.num.min(d.pad, 60))
+    let lane = bs_strip(key)
+    let lit = m.lit_keys(d.track)
+    if m.drums.down is .Some(60) { lit[35] = true }
+    // Alternate General MIDI notes play the same physical piece.
+    for (a,b) in [(43u64,41u64),(47,45),(50,48),(57,49),(58,56),(59,51),(61,60),(63,62),(77,76),(82,70)] {
+        if lit[a] { lit[b] = true }
+    }
+    block(mut v, 0.0, 0.0, BS_DRUMS_FACE.0, BS_DRUMS_FACE.1, rgb(0x101519))
+    picture(mut v, "bs-drums-$scene-1", 0, 16.0, 54.0, 680.0, 392.0)
+    block(mut v, 706.0, 54.0, 358.0, 392.0, rgb(0x282d31))
+    block(mut v, 616.0, 456.0, 448.0, 178.0, rgb(0x222b30))
+    let gold: u32 = 0xffcb82
+    let ink: u32 = 0xf4f1e8
+    let title = ui.Font.sized(12.0, ui.FACE_SEMIBOLD)
+    write(mut v, "PERCUSSION", 718.0, 64.0, 140.0, 16.0, gold, title)
+    write(mut v, "Strike the centre for a louder hit", 857.0, 64.0, 195.0, 16.0, ink, ui.Font.aligned(11.0, 0, .Right))
+    write(mut v, "WHOLE KIT", 632.0, 470.0, 100.0, 16.0, gold, title)
+    let name = catalog.BS_DRUM_NAMES[(key - 35).to_u64()]
+    write(mut v, "$name  /  MIDI $key", 737.0, 470.0, 311.0, 16.0, ink, ui.Font.aligned(12.0, 0, .Right))
+    let lanes = ["Kick", "Snare", "Toms", "Hats", "Cymbals"]
+    for i in 0..5u32 {
+        let left = 16.0 + i.to_f64() * 120.0
+        block(mut v, left, 456.0, 114.0, 178.0, rgb(if lane == i { 0x354e52 } else { 0x222b30 }))
+        if lane == i { block(mut v, left, 456.0, 114.0, 3.0, rgb(gold)) }
+        write(mut v, lanes[i.to_u64()], left, 464.0, 114.0, 16.0, gold, ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center))
+    }
+    // Paint all markers before the first child control closes the parent paint layer.
+    // Reuse the same scene-adjusted centres and radii for the invisible buttons.
+    let skins = BS_SKINS
+    for i in 0..skins.len() {
+        let (base, cx, cy, radius) = BS_SKINS[i]
+        let note = if scene == "concert" && base == 36 { 94u32 } else { base }
+        let r = radius * (if scene == "pads" { 0.85 } else if scene == "jazz" && base <= 48 && base != 42 { 0.82 } else if note == 94 { 1.17 } else { 1.0 })
+        let (x0, y0) = (16.0 + cx, 54.0 + cy)
+        skins[i] = (note, x0, y0, r)
+        let hit = lit[note.to_u64()] || lit[base.to_u64()]
+        if hit { picture(mut v, "bs-drums-hit-1", 0, x0 - r, y0 - r * 0.8, 2.0 * r, 1.6 * r) }
+        if key == note { picture(mut v, "kit-mark-1", 0, x0 - 10.0, y0 + 0.45 * r, 20.0, 20.0) }
+    }
+    hit_choice(mut v, m, x, 0, catalog.BS_KITS, 16.0, 14.0, 1048.0)
+    for (note, x0, y0, r) in skins {
+        bs_strike(mut v, m, note, (x0 - r, y0 - 0.8 * r, 2.0 * r, 1.6 * r), false, key == note, false)
+    }
+    for i in 0..BS_TABLE.len() {
+        let note = if scene == "concert" && BS_TABLE[i] == 94 { 36u32 } else { BS_TABLE[i] }
+        let left = 718.0 + (i % 3).to_f64() * 113.0
+        let top = 90.0 + (i / 3).to_f64() * 31.0
+        bs_strike(mut v, m, note, (left, top, 109.0, 27.0), true, key == note, lit[note.to_u64()])
+    }
+    for i in 0..10u32 {
+        let left = 16.0 + (i / 2).to_f64() * 120.0
+        at_place(mut v, 400 + i.to_u64(), left, 482.0 + (i % 2).to_f64() * 75.0) { mut v =>
+            picture_knob(mut v, m, x, 2 + i, if i % 2 == 0 { "Level" } else { "Tuning" }, "knob-metal-64", 36.0, 114.0, ink)
+        }
+    }
+    for (index, col) in [(1u32, 0.0f64), (12, 1.0), (13, 2.0), (14, 3.0)] {
+        at_place(mut v, 500 + index.to_u64(), 620.0 + 110.0 * col, 501.0) { mut v =>
+            picture_knob(mut v, m, x, index, catalog.BS_DRUM_PARAMS[index.to_u64()].name, "knob-cream-64", 78.0, 110.0, ink)
+        }
+    }
+    bs_knobs(mut v, m, x, 16.0, 650.0, 1048.0, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14])
 }
