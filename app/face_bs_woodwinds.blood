@@ -59,8 +59,8 @@ priv fn ww_play(mut v: ui.View<Msg>, m: Model, x: session.Device, model: u32) {
                 }
             }
             let prev = ui.canvas.Pt.new(56.0, 213.0)
-            for k in 1..161u64 {
-                let f = k.to_f64() / 160.0
+            for k in 1..97u64 {
+                let f = k.to_f64() / 96.0
                 let wave = std.f64.sin(std.f64.TAU * speed * (f - t)) * std.f64.sin(std.f64.PI * f)
                 let next = ui.canvas.Pt.new((56.0 + 848.0 * f).to_f32(), (213.0 + depth * (10.0 + 12.0 * level) * wave).to_f32())
                 c.line(prev, next, ui.canvas.StrokeStyle { width: 1.6, ink: rgb(if level > 0.0 { 0x91f3d9 } else { 0x659e99 }) })

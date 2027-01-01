@@ -27,7 +27,12 @@ pub fn bs_knobs(mut v: ui.View<Msg>, m: Model, x: session.Device, left: f64, top
         let index = i.to_u32()
         if index == catalog.BS_INSTRUMENT && catalog.bloodsound_count(x.kind) > 0 || placed.find_index({ k => k == index }) is .Some(_) { continue }
         let name = if m.setting(x.id, index) is .Some((p, _)) { p.name.clone() } else { continue }
-        at_place(mut v, 9100 + i, left + BS_KNOB_W * (n % across).to_f64(), top + BS_KNOB_LINE * (n / across).to_f64()) { mut v => knob(mut v, m, x, index, name, BS_KNOB_W - 4.0) }
+        at_place(mut v, 9100 + i, left + BS_KNOB_W * (n % across).to_f64(), top + BS_KNOB_LINE * (n / across).to_f64()) { mut v =>
+            // These two dark cases need a fixed light ink even in the light theme.
+            if x.kind == catalog.BS_WOODWINDS || x.kind == catalog.BS_MALLETS {
+                picture_knob(mut v, m, x, index, name, "knob-steel-64", 44.0, BS_KNOB_W - 4.0, 0xf3f5f1)
+            } else { knob(mut v, m, x, index, name, BS_KNOB_W - 4.0) }
+        }
         n += 1
     }
 }
