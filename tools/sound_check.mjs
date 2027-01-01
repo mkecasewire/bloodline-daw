@@ -228,8 +228,8 @@ const songs = [
   // One instrument of each family of blood-sound, with notes that overlap and a setting that moves.
   { name: 'Families of blood-sound', live: true, seconds: 2, notes: [
     { id: 920, notes: [0.03, 0.9, 60, 0.8, 0, 0.51, 0.7, 64, 0.5, 0, 1.27, 1.1, 67, 0.9, 0] },
-  ], project: { next_id: 1000 }, tracks: [[142, 1], [143, 3], [144, 0], [145, 0], [146, 0], [147, 0], [148, 0]].map(([kind, chosen]) => ({
-    gain: 0.3, instrument: { id: 800 + kind, kind, on: true, params: [chosen, 0.5, 0.2] }, clips: [{ sample: 920, dur: 4, tempo: 60 }],
+  ], project: { next_id: 1000 }, tracks: [[142, 1, 14], [143, 3, 15], [144, 0, 15], [145, 0, 14], [146, 0, 10], [147, 0, 16], [148, 0, 29]].map(([kind, chosen, controls]) => ({
+    gain: 0.3, instrument: { id: 800 + kind, kind, on: true, params: [chosen, 0.5, 0.2, ...Array(controls - 1).fill(0)] }, clips: [{ sample: 920, dur: 4, tempo: 60 }],
     lanes: [{ target: 800 + kind, param: 2, points: [{ beat: 0, value: -0.5 }, { beat: 2, value: 1 }] }],
   })).concat({ gain: 0 }) },
   { name: 'Live tuning with automation', live: true, stereo: true, project: { next_id: 100 }, tracks: [{
