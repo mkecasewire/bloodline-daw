@@ -19,16 +19,14 @@ pub const ASK_SILENCE: u32 = 6
 pub const ASK_PASS: u32 = 7
 /// Answers 1 if it is `active`.
 pub const ASK_ACTIVE: u32 = 8
-/// The rest is for `web/families.js` and answers 0 here. Makes a family of the kind for the rate, and answers its number or 0.
+/// The rest is answered by `families/`, and 0 here. Makes a family of the kind for the rate, and answers the bits of its number or 0.
 pub const ASK_OPEN: u32 = 100
 /// Frees the family.
 pub const ASK_CLOSE: u32 = 101
-/// Renders that many frames, and answers 1. The next two answer their samples.
+/// Renders that many frames, and answers 1.
 pub const ASK_RENDER: u32 = 102
-/// A sample on the left, by its place in the last render.
-pub const ASK_LEFT: u32 = 103
-/// The same on the right.
-pub const ASK_RIGHT: u32 = 104
+/// A frame by its place in the last render: the bits of the left sample, and above them those of the right one.
+pub const ASK_FRAME: u32 = 103
 
 priv fn asked_key(x: f64) -> u32 { if x >= 0.0 && x <= 127.0 { x.to_u32() } else { std.u32.MAX } }
 

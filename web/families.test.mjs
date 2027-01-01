@@ -159,6 +159,6 @@ test('only a song with one of them asks for their file, and until it is there th
   await settle(() => sent.filter((type) => type === 'plan').length > plans)
   assert.equal(named().length, 0)
   await render
-  assert.ok(new Engine(await WebAssembly.compile(whole), RATE).families.ready())
+  assert.ok(new Engine(await WebAssembly.compile(whole), RATE).families)
   assert.deepEqual(asked, ['engine.wasm', 'families.wasm'])
 })

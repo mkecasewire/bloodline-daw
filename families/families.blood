@@ -1,29 +1,37 @@
-/// What `synth` calls in `families.wasm`. See "Loaded when a song uses them" in docs/architecture.md.
+/// The instruments of blood-sound for an engine in another WebAssembly module. See "Loaded when a song uses them" in docs/architecture.md.
 namespace families
 
-/// Makes a family of `catalog`, or returns 0. It allocates and takes up to a quarter of a second.
-@export("family_open")
-pub fn family_open(kind: u32, rate: f32) -> u64 {
-    let .Some(f) = bloodsound.Family.new(kind, rate) else { return 0 }
-    std.hot.box_new<bloodsound.Family>(move f)
+/// The most frames of a render, as `synth.MAX_BLOCK`.
+priv const MOST: u64 = 4096
+
+priv struct Player {
+    family: bloodsound.Family
+    left: Vec<f32>
+    right: Vec<f32>
 }
 
-/// Frees it.
-@export("family_close")
-pub fn family_close(h: u64) -> bool { std.hot.try_box_drop<bloodsound.Family>(h) }
-
-/// Everything but sound; see `bloodsound.Family.ask`.
+/// What `synth/family.blood` asks; see `bloodsound.ASK_SET` and those after it. `h` is what `ASK_OPEN` answered. Anything wrong answers 0.
 @export("family_ask")
 pub fn family_ask(h: u64, what: u32, a: f64, b: f64, c: f64) -> f64 {
-    let .Some(f) = std.hot.try_box_take<bloodsound.Family>(h) else { return 0.0 }
-    defer { std.hot.box_put<bloodsound.Family>(h, move f) }
-    f.ask(what, a, b, c)
-}
-
-/// Writes the next frames. False for an unknown one or buffers that do not fit.
-@export("family_render")
-pub fn family_render(h: u64, mut left: [f32], mut right: [f32]) -> bool {
-    let .Some(f) = std.hot.try_box_take<bloodsound.Family>(h) else { return false }
-    defer { std.hot.box_put<bloodsound.Family>(h, move f) }
-    f.render(mut left, mut right)
+    if what == bloodsound.ASK_OPEN {
+        if !(a >= 0.0 && a <= 65535.0) { return 0.0 }
+        let .Some(family) = bloodsound.Family.new(a.to_u32(), b.to_f32()) else { return 0.0 }
+        return std.f64.from_bits(std.hot.box_new<Player>(Player {
+            family: move family, left: Vec.filled(MOST, 0.0f32), right: Vec.filled(MOST, 0.0f32)
+        }))
+    }
+    if what == bloodsound.ASK_CLOSE { return if std.hot.try_box_drop<Player>(h) { 1.0 } else { 0.0 } }
+    let .Some(p) = std.hot.try_box_take<Player>(h) else { return 0.0 }
+    defer { std.hot.box_put<Player>(h, move p) }
+    if what == bloodsound.ASK_RENDER {
+        if !(a >= 0.0 && a <= MOST.to_f64()) { return 0.0 }
+        let n = a.to_u64()
+        return if p.family.render(mut p.left[..n], mut p.right[..n]) { 1.0 } else { 0.0 }
+    }
+    if what == bloodsound.ASK_FRAME {
+        if !(a >= 0.0 && a < MOST.to_f64()) { return 0.0 }
+        let k = a.to_u64()
+        return std.f64.from_bits(p.left[k].to_bits().to_u64() | (p.right[k].to_bits().to_u64() << 32))
+    }
+    p.family.ask(what, a, b, c)
 }

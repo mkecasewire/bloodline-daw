@@ -20,6 +20,5 @@ Package {
         Dep { name: "sounds", caps: [.Fs] },
     ]
     test_deps: [Dep { name: "bloodsynth", caps: [.Fs] }, Dep { name: "captures", caps: [] }]
-    // `family_ask` is found when the engine starts, in `web/families.js`.
-    ffi: Ffi { symbols: ["bl_*", "family_ask"], common: Link { ld_flags: ["--allow-undefined"] } }
+    ffi: Ffi { symbols: ["bl_*"] }
 }

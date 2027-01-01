@@ -9,7 +9,6 @@ import { cpus } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
-import { instantiate } from '../web/wasm.js'
 
 const BLOCK = 128
 const RATES = [48000, 96000]
@@ -318,7 +317,9 @@ function makeNoise(frames, seed = 0x12345678, amp = 0.25) {
 }
 
 function createEngine(module, rate) {
-  const x = instantiate(module)
+  const instance = new WebAssembly.Instance(module, {})
+  const x = instance.exports
+  x.__wasm_call_ctors?.()
   const h = x.bl_open(rate)
   assert.notEqual(h, 0n, `bl_open(${rate}) failed`)
 

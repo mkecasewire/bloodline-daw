@@ -91,7 +91,7 @@ export function loadEngine(plan) {
 
 /** Gives an engine that was made without knowing the `plan` what that needs. */
 export async function prepareEngine(engine, plan) {
-  if (usesFamilies(plan) && !engine.families.ready()) engine.families.use(await WebAssembly.compile(await loadFamilies()))
+  if (usesFamilies(plan) && !engine.families) engine.join(await WebAssembly.compile(await loadFamilies()))
 }
 
 // Decoding workers that wait for the next file. Ending one takes the processor from the audio thread for about 20 ms,

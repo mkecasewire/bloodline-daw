@@ -131,7 +131,7 @@ class Player extends AudioWorkletProcessor {
       case 'families':
         // On the side: compiling takes many times as long as a block.
         WebAssembly.compile(message.wasm).then((module) => {
-          this.engine.families.use(module)
+          this.engine.join(module)
           this.port.postMessage({ type: 'families' })
         }).catch((error) => this.port.postMessage({ type: 'families', error: String(error?.message ?? error) }))
         return

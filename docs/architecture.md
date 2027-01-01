@@ -660,6 +660,8 @@ A synth without a panel of its own has the plain one with all its settings.
   `catalog/bloodsound.blood` has the lists, one file for each family has its settings. Their order is saved in songs.
 - **Settings** go from -1 to 1 with 0 for "as it was made", so one setting fits every instrument of a family.
 - **The app never depends on the package `bloodsound`**, only on `catalog`: the tables take megabytes. The engine gets them apart; see below.
+- **Steps.** `Family` always asks its player for 64 frames and hands them out, so the sound does not depend on the block size. A note or
+  setting counts from the next step, at most 63 frames later; a note from rest starts at once.
 - **Building** an instrument takes up to a quarter of a second, and up to 12 MB for a harp. It must never happen while a block is made.
 
 #### Loaded when a song uses them
@@ -675,11 +677,15 @@ So the tables alone in a file would still add 0.5 MB of code to the engine for e
 to take over the recordings, tails and held notes of a song that plays, and would load all code twice. A module of its own beside the
 engine has neither fault, and its 5 MB of memory exist only where it is used.
 
-- **The line between the two** is `synth/family.blood`. In a browser it calls four imported functions (`family_open`, `family_close`,
-  `family_ask`, `family_render`), which `web/families.js` passes to the other module. Everywhere else `bloodsound` is linked as usual, so
-  the tests of `synth` and `engine` play the real instruments: `std.os.target()` decides, and the compiler leaves out the other side.
-  All but the sound goes through `bloodsound.Family.ask`, so a new function of a family is one more `ASK_` number there. Each module
-  has its own memory, so `family_render` copies the sound.
+- **The line between the two** is `synth/family.blood`. In a browser it asks the function `family_ask` of the other module, by numbers
+  only: each module has its own memory, so the sound comes back frame by frame, which costs some millionths of a second a block.
+  Everywhere else `bloodsound` is linked as usual, so the tests of `synth` and `engine` play the real instruments: `std.os.target()`
+  decides, and the compiler leaves out the other side. A new function of a family is one more `ASK_` number in `bloodsound/ask.blood`.
+- **The door.** Blood allows a call to another module only in an exported function, and everything between that and an instrument, with
+  all tests, would have to be given the right to it. Instead `openDoor` in `tools/build.mjs` changes one function of the finished
+  `engine.wasm`, `beside` of `synth`: it calls the last place of the function table, which is exported as `families`. `web/families.js`
+  puts `family_ask` there. Before that the place holds what `beside` was, which answers 0. So the engine still has no imports and starts
+  alone. The build stops if the compiler gives `beside` another form.
 - **Giving back.** Dropping a value tells nobody, so `Instrument.let_go` frees what an instrument has in the other module. Call it
   before an instrument is dropped or replaced.
 - **While it is not there,** `Instrument.missing` is true and the instrument silent. `web/audio.js` looks at the plans it sends. The first

@@ -1,5 +1,5 @@
 // Calling Blood's WebAssembly modules: memory, slices and the plan layout. Runs on every thread and in Node.
-import { createFamilies } from './families.js'
+import { familiesIn, joinFamilies } from './families.js'
 
 /** Frames per chunk when audio is copied to a module. */
 export const CHUNK = 16384
@@ -69,10 +69,12 @@ export function pull(x, Type, read, guess = 0) {
   }
 }
 
-/** Instantiates a module and returns its exports. Only the engine has an import, which `families` answers. */
-export function instantiate(module, families = createFamilies(module)) {
-  const x = new WebAssembly.Instance(module, { env: families.env }).exports
+/** Instantiates a module that has no imports and returns its exports. An engine gets the instruments that its bytes brought along. */
+export function instantiate(module) {
+  const x = new WebAssembly.Instance(module, {}).exports
   x.__wasm_call_ctors()
+  const families = familiesIn(module)
+  if (families) joinFamilies(x, families)
   return x
 }
 

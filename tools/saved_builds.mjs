@@ -14,7 +14,7 @@ export function buildKey(root, name, tools) {
   const packages = readPackages(root)
   const needed = new Set([name])
   for (const each of needed) for (const dep of packages.get(each).deps) needed.add(dep)
-  const files = ['workspace.blood', 'package.lock', 'tools/build.mjs', 'tools/wasm_link.mjs']
+  const files = ['workspace.blood', 'package.lock', 'tools/build.mjs']
   for (const each of needed) {
     const { folder } = packages.get(each)
     for (const path of readdirSync(join(root, folder), { recursive: true })) {
