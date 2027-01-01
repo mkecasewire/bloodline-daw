@@ -70,3 +70,47 @@ test "listen from a pinned Forge keeps its own track and sound after the main do
     assert again.len() == 6 && again[0] == track_a.to_f64() && again[4] == catalog.BLOODSYNTH_SOUNDS[1].key.to_f64()
 }
 
+
+// The thin columns under the wave, in screen coordinates.
+priv fn forge_columns(h: u64) -> Vec<[f32; 4]> {
+    let .Some(s) = std.hot.try_box_take<State>(h) else { return [] }
+    defer { std.hot.box_put<State>(h, move s) }
+    let out: Vec<[f32; 4]> = []
+    for q in s.surface.shell.core.fb.quads {
+        let r = std.simd.f32x4.to_array(q.rect)
+        if r[2] == 2.0 && r[0] > 256.0 && r[1] >= 136.0 && r[1] < 398.0 { out.push(r) }
+    }
+    out
+}
+
+test "releasing Bright restores the exact Forge curve and the panel value" {
+    let h = open_surface(1280.0, 720.0, false)
+    let id = forge_add(h)
+    let header = [0u32; 32]
+    if std.hot.try_box_take<State>(h) is .Some(s) {
+        s.model.dock = .Some(Dock { track: s.model.song.project().tracks[0].id, device: id, instrument: true })
+        std.hot.box_put<State>(h, move s)
+    }
+    assert app_face_open(h, id, 1000.0, 660.0, true) && app_face_front(h, 1)
+    let _ = step_surface(h, 1, 0, 0, 0, 0, mut header)
+    let before = forge_value(h, id, catalog.BLOODSYNTH_BRIGHT)
+    let _ = step_surface(h, 2, 4, 0, 306 * 16, 460 * 16, mut header)
+    let _ = step_surface(h, 3, 3, 0, 306 * 16, 430 * 16, mut header)
+    let preview = forge_columns(h)
+    let _ = app_face_waits(h)
+    let _ = step_surface(h, 4, 5, 0, 306 * 16, 430 * 16, mut header)
+    let exact = forge_columns(h)
+    assert preview.len() > 0 && preview.len() < exact.len() && app_face_waits(h)
+    let turned = forge_value(h, id, catalog.BLOODSYNTH_BRIGHT)
+    assert turned > before && app_face_front(h, 0)
+    let _ = step_surface(h, 5, 0, 0, 0, 0, mut header)
+    let .Some(s) = std.hot.try_box_take<State>(h) else { assert false; return }
+    let .Some(d) = s.model.dock else { assert false; return }
+    let .Some(x) = s.model.song.device(d.device) else { assert false; return }
+    assert s.model.value_now(x, catalog.BLOODSYNTH_BRIGHT) == turned
+    std.hot.box_put<State>(h, move s)
+    assert app_face_close(h) && app_face_open(h, id, 1000.0, 660.0, true) && app_face_front(h, 1)
+    let _ = step_surface(h, 6, 0, 0, 0, 0, mut header)
+    assert forge_columns(h) == exact
+    assert close_surface(h)
+}
