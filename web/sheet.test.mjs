@@ -172,6 +172,8 @@ test('app.wasm exports MusicXML on effect 168 for song, track and clips with pic
     saved.project.next_id = next + 10
     assert.ok(app.load(saved), 'app_load refused project with notes')
     app.step()
+    // The new instruments have asked for their windows.
+    drainEffects(app.x, app.h)
 
     // Whole song export -> effect 168 with arg 0.
     app.runCommand('Export sheet music of the song')

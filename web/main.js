@@ -1207,7 +1207,7 @@ async function startRide(whole) {
     const [track, ...clips] = pull(x, Float64Array, (ptr, n) => x.app_ride_clips(handle, ptr, n))
     // One after the other, because the plan tells what the engine needs.
     const plan = whole ? await finishedPlan() : undefined
-    const wasm = plan && await loadEngine()
+    const wasm = plan && await loadEngine(plan)
     if (ride !== mine) return
     const worker = new Worker(new URL('./ride-worker.js', import.meta.url), { type: 'module' })
     mine.worker = worker
@@ -3469,7 +3469,7 @@ function createCheck(answer, calls) {
     try {
       // One after the other, because the plan tells what the engine needs.
       const plan = await finishedPlan()
-      const wasm = await loadEngine()
+      const wasm = await loadEngine(plan)
       if (running !== check) return
       const worker = new Worker(new URL('./advice-worker.js', import.meta.url), { type: 'module' })
       check.worker = worker
@@ -6209,7 +6209,7 @@ async function finerTrial(settings) {
   }
   try {
     const plan = readPlan()
-    const wasm = await loadEngine()
+    const wasm = await loadEngine(plan)
     const heard = samplesSoon(plan, trialAt(settings.start_s, settings.end_s), 2 * TRIAL_S)
     const samples = []
     let seconds = 0
@@ -6230,7 +6230,7 @@ async function finerTrial(settings) {
 /** Has a worker make the files of `settings` from what `takeSong` gave. `job` holds the worker, and its controller stops it. */
 async function renderExport(job, { plan, saved, picture, audio: heard }, settings, progress) {
   const projectRate = audio.sampleRate()
-  const wasm = await loadEngine()
+  const wasm = await loadEngine(plan)
   job.controller.signal.throwIfAborted()
   const { stems } = settings
   // Copied, so that audio the store still holds is never detached by the transfer.

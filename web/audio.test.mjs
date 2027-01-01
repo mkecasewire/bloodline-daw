@@ -430,3 +430,28 @@ test('packed recordings and those at another rate are read in pieces', async t =
   assert.ok(asked.every(([, , count]) => count <= 262144))
   assert.deepEqual(parts.map(({ count }) => count), [262144, 262144])
 })
+
+test('an unavailable instrument does not block a plain export after switching songs', async (t) => {
+  // Give this offline page a fresh module cache.
+  const { needed, loadEngine } = await import('./audio.js?offline-song')
+  const files = []
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const file = url.pathname.split('/').pop()
+    files.push(file)
+    return file === 'engine.wasm' ? new Response(new Uint8Array(8)) : new Response(null, { status: 503 })
+  })
+  const plain = wholePlanWords()
+  const organ = Float64Array.from([...plain, 10, 0, 1, 148, 2, 0, 0, 0.5])
+  organ[9] = 1
+  organ[10] = 2
+  needed(plain)
+  const core = await loadEngine()
+  needed(organ)
+  needed(new Float64Array(20)) // A partial update keeps the organ.
+  await assert.rejects(loadEngine(), /503/)
+  assert.equal(await loadEngine(plain), core)
+  needed(plain)
+  await assert.rejects(loadEngine(organ), /503/) // A job from the earlier song still needs it.
+  assert.equal(await loadEngine(), core)
+  assert.deepEqual(files, ['engine.wasm', 'families.wasm', 'families.wasm'])
+})

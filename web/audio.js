@@ -66,24 +66,24 @@ function loadFamilies() {
   return bytes
 }
 
-// Whether something that this page played or read uses them.
+// A partial update keeps the instruments of the last whole plan of the open song.
 let wanted = false
 let whole
 
 /** Notes what a plan of the page needs, and returns the plan. */
 export function needed(plan) {
-  wanted ||= wholePlan(plan) && usesFamilies(plan)
+  if (wholePlan(plan)) wanted = usesFamilies(plan)
   return plan
 }
 
 /**
- * The bytes of engine.wasm. From the first plan on that has instruments of blood-sound they have those too; see `withFamilies`. Give
- * it the `plan` of anything but the open song.
+ * The bytes of engine.wasm with the instruments needed by this job. A saved plan can differ
+ * from the open song, so it decides for itself without changing what the page needs.
  */
 export function loadEngine(plan) {
   const engine = loadModule('./engine.wasm', 'The audio engine')
-  if (plan) needed(plan)
-  if (!wanted) return engine
+  const needsFamilies = plan && wholePlan(plan) ? usesFamilies(plan) : wanted
+  if (!needsFamilies) return engine
   whole ??= Promise.all([engine, loadFamilies()]).then((files) => withFamilies(...files))
   whole.catch(() => (whole = undefined))
   return whole
