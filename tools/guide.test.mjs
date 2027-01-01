@@ -210,3 +210,18 @@ test('the site brings the licences and the credit of the six operators', (t) => 
   assert.match(readFileSync(join(root, 'dist/drip/NOTICE.txt'), 'utf8'), /Copyright 2012-2013 Google Inc\./)
   assert.ok(readFileSync(join(root, 'dist/sw.js'), 'utf8').includes('"drip/LICENSE-Apache-2.0.txt"'))
 })
+
+test('the site ships the licence and table credits of blood-sound offline', (t) => {
+  const { root, guide, build } = site(t)
+  writeFileSync(join(guide, 'README.md'), '# Guide\n')
+  mkdirSync(join(root, 'bloodsound'))
+  const names = ['LICENSE', 'THIRD-PARTY-NOTICES.md', 'NOTICE']
+  for (const name of names) cpSync(new URL('../bloodsound/' + name, import.meta.url), join(root, 'bloodsound', name))
+  build()
+  const sw = readFileSync(join(root, 'dist/sw.js'), 'utf8')
+  for (const name of names) {
+    const file = 'bloodsound/' + (name.endsWith('.md') ? name : name + '.txt')
+    assert.deepEqual(readFileSync(join(root, 'dist', file)), readFileSync(join(root, 'bloodsound', name)))
+    assert.ok(sw.includes(JSON.stringify(file)))
+  }
+})

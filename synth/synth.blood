@@ -70,7 +70,7 @@ pub const BASSGUITAR: u32 = catalog.BASSGUITAR
 /// Boxes and cables, 8 voices.
 pub const PATCHWORK: u32 = catalog.PATCHWORK
 /// Every kind of instrument.
-pub const KINDS: [u32; 39] = catalog.INSTRUMENTS
+pub const KINDS: [u32; 40] = catalog.INSTRUMENTS
 
 /// Those that work out tables when they are made, which takes longer than a block of sound.
 pub const SLOW_KINDS: [u32; 5] = [SAMPLER, GRANULAR, SAMPLED, ADDITIVE, PHASEBEND]
@@ -106,6 +106,7 @@ pub struct Instrument {
     priv samplers: Vec<Sampler>
     priv drums: Vec<Drums>
     priv pads: Vec<DrumSynth>
+    priv bs_drums: Vec<bloodsound.DrumSet>
     priv acoustic: Vec<AcousticKit>
     priv fm: Vec<Fm>
     priv tables: Vec<Wavetable>
@@ -164,6 +165,7 @@ pub fn Instrument.new(kind: u32, rate: f32) -> Option<Instrument> {
     let samplers: Vec<Sampler> = []
     let drums: Vec<Drums> = []
     let pads: Vec<DrumSynth> = []
+    let bs_drums: Vec<bloodsound.DrumSet> = []
     let acoustic: Vec<AcousticKit> = []
     let fm: Vec<Fm> = []
     let tables: Vec<Wavetable> = []
@@ -211,6 +213,9 @@ pub fn Instrument.new(kind: u32, rate: f32) -> Option<Instrument> {
     } else if kind == DRUM_SYNTH {
         pads.push(new_drum_synth(hz))
         voices = PAD_VOICES
+    } else if kind == catalog.BS_DRUMS {
+        let .Some(set) = bloodsound.DrumSet.new(rate) else { return .None }
+        bs_drums.push(move set)
     } else if kind == ACOUSTIC_KIT {
         acoustic.push(new_acoustic_kit(hz))
         voices = KIT_VOICES
@@ -345,6 +350,7 @@ pub fn Instrument.new(kind: u32, rate: f32) -> Option<Instrument> {
         sixes: move sixes
         strummed: move strummed
         synthins: move synthins
+        bs_drums: move bs_drums
         acoustic: move acoustic
     })
 }
@@ -368,6 +374,7 @@ priv fn smoothed(kind: u32, param: u32, value: f64) -> f64 {
 
 /// Changes a parameter. False, and no change, for an unknown parameter or a value it does not accept.
 pub fn Instrument.set(mut i: Instrument, param: u32, value: f64) -> bool {
+    for d in mut i.bs_drums { return d.set(param, value) }
     for k in mut i.keys {
         let .Some(control) = catalog.keys_control(i.kind, param) else { return false }
         return k.set(control, value)
@@ -505,6 +512,7 @@ fn Instrument.start_note(mut i: Instrument, pitch: u32, velocity: f64, live: boo
         }
     }
     let hit = if pitch <= 127 && velocity > 0.0 && velocity <= 1.0 { i.remember(pitch, velocity) } else { NoteFacts {} }
+    for d in mut i.bs_drums { return d.press(pitch, velocity) }
     if !i.fingers.keys.is_empty() {
         if !i.press_own(pitch, place, velocity, live) { return false }
         i.fingers.keys[pitch.to_u64()] = touched(i.incoming)
@@ -697,6 +705,7 @@ pub fn Instrument.release_all(mut i: Instrument) {
 
 /// Fades everything out in 5 ms (3 ms for the keyboards).
 pub fn Instrument.silence(mut i: Instrument) {
+    for d in mut i.bs_drums { d.silence(); return }
     for k in mut i.keys { k.silence() }
     for s in mut i.strings_inst { s.silence(); return }
     for s in mut i.struck_inst { s.silence(); return }
@@ -717,7 +726,7 @@ pub fn Instrument.silence(mut i: Instrument) {
 
 /// Whether anything still sounds. Rendering an instrument that is not active changes nothing.
 pub fn Instrument.active(i: Instrument) -> bool {
-    i.notes.active() || i.analogs.any({ a => a.tail > 0 }) || i.basses.any({ b => b.tail > 0 }) || i.vectors.any({ q => q.tail > 0 }) || i.pianofortes.any({ p => p.tail > 0 }) || i.sections.any({ s => s.tail > 0 }) || i.acoustic.any({ a => a.tail > 0 }) || i.keys.any({ k => k.active() }) ||
+    i.notes.active() || i.analogs.any({ a => a.tail > 0 }) || i.basses.any({ b => b.tail > 0 }) || i.vectors.any({ q => q.tail > 0 }) || i.pianofortes.any({ p => p.tail > 0 }) || i.sections.any({ s => s.tail > 0 }) || i.bs_drums.any({ d => d.active() }) || i.acoustic.any({ a => a.tail > 0 }) || i.keys.any({ k => k.active() }) ||
         i.strings_inst.any({ s => s.active() }) || i.grains_inst.any({ g => g.active() }) ||
         i.struck_inst.any({ s => s.active() }) || i.bass_guitars.any({ b => b.active() }) || i.bloodsynths.any({ b => b.active() }) || i.drips.any({ d => d.active() }) || i.sixes.any({ s => s.active() }) || i.synthins.any({ s => s.active() }) || i.strummed.any({ s => s.active() }) || i.sampled.any({ s => s.active() })
 }
@@ -776,6 +785,10 @@ priv fn loudness_of(kind: u32, values: Values) -> (f64, f64) {
 /// sampled instrument for every zone unless you call `render_voices`.
 /// The synths ignore both. Call `silence` and let it end before passing another recording.
 pub fn Instrument.render(mut i: Instrument, mut left: [f32], mut right: [f32], sample_l: [f32], sample_r: [f32]) -> bool {
+    for d in mut i.bs_drums {
+        if sample_r.len() != 0 && sample_l.len() != sample_r.len() { return false }
+        return d.render(mut left, mut right)
+    }
     if !i.fingers.keys.is_empty() { return i.render_own(mut left, mut right, sample_l, sample_r) }
     render_block(mut i, mut left, mut right, sample_l, sample_r, [])
 }

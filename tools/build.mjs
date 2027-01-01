@@ -224,6 +224,13 @@ export function collectSite(folder) {
   }
 
   // The licence goes wherever the sounds go. `.txt` has browsers show it.
+  if (existsSync(join(folder, 'bloodsound'))) {
+    for (const name of ['LICENSE', 'THIRD-PARTY-NOTICES.md', 'NOTICE']) {
+      const path = 'bloodsound/' + (name.endsWith('.md') ? name : name + '.txt')
+      cpSync(join(folder, 'bloodsound', name), join(dist, path))
+      paths.push(path)
+    }
+  }
   if (existsSync(join(folder, 'bloodsynth'))) {
     cpSync(join(folder, 'bloodsynth', 'LICENSE'), join(dist, 'bloodsynth', 'LICENSE.txt'))
     paths.push('bloodsynth/LICENSE.txt')

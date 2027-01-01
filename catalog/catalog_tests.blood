@@ -77,7 +77,7 @@ test "the pads of the drum synth start as its first kit, with hats that cut each
         }
         for other in 0..index { assert preset(DRUM_SYNTH, other) is .Some(y) && y.name != x.name && y.values != x.values }
     }
-    for kind in INSTRUMENTS { assert is_drums(kind) == (kind == DRUMS || kind == DRUM_SYNTH || kind == ACOUSTIC_KIT) && has_pads(kind) == (kind == DRUMS || kind == DRUM_SYNTH) }
+    for kind in INSTRUMENTS { assert is_drums(kind) == (kind == DRUMS || kind == DRUM_SYNTH || kind == ACOUSTIC_KIT || kind == BS_DRUMS) && has_pads(kind) == (kind == DRUMS || kind == DRUM_SYNTH) }
 }
 
 test "factory patches have one accepted value per setting" {
