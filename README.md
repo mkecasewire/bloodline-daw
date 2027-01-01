@@ -6,16 +6,40 @@ song. Your songs and recordings stay on your computer: nothing is uploaded.
 
 **[Try Bloodline in your browser](https://mkecasewire.github.io/bloodline-daw/)** · nothing to install, no account
 
-**[Download it for Windows, Mac or Linux](https://github.com/mkecasewire/bloodline-daw/releases/tag/app)** · works without the internet, with the companion for VST3 plugins.
-The Linux program is an early version that nobody has used on a real desktop yet. How to install it: [Windows](docs/guide/windows.md), [Mac](docs/guide/mac.md), [Linux](docs/guide/linux.md)
+## Download the desktop app
+
+| Your computer | Download | The file to choose | Help |
+| --- | --- | --- | --- |
+| **Windows** 10 or 11, 64-bit | **[Download for Windows](https://github.com/mkecasewire/bloodline-daw/releases/tag/app)** | `Bloodline-Setup-….exe` | [Install on Windows](docs/guide/windows.md) |
+| **macOS** 13 or newer, Apple or Intel | **[Download for macOS](https://github.com/mkecasewire/bloodline-daw/releases/tag/app)** | `Bloodline-…-mac.dmg` | [Install on a Mac](docs/guide/mac.md) |
+| **Linux**: Ubuntu 22.04 or newer, Mint, Debian, Pop!_OS, 64-bit | **[Download for Linux, .deb](https://github.com/mkecasewire/bloodline-daw/releases/tag/app)** | `Bloodline-…-amd64.deb` | [Install on Linux](docs/guide/linux.md) |
+| **Linux**: Fedora, Arch, openSUSE and others, 64-bit | **[Download for Linux, AppImage](https://github.com/mkecasewire/bloodline-daw/releases/tag/app)** | `Bloodline-…-x86_64.AppImage` | [Install on Linux](docs/guide/linux.md) |
+
+All the files are under **Assets** on that page. Take the one with the highest number. The app is free, works without the internet,
+runs your VST3 and CLAP plugins without a second download, and tells you when there is a new version.
+
+- **Windows** may say "Windows protected your PC", although the file is signed. If you trust it, click **More info**, then **Run anyway**.
+- **macOS** blocks the first start, because Apple has not checked the app. [How to allow it](docs/guide/mac.md#install-bloodline)
+- **Linux** is an early version that nobody has used on a real desktop yet. Please [tell us](https://github.com/mkecasewire/bloodline-daw/issues) how it goes.
 
 ![The demo song in the arrangement. Files are on the left, clips in the middle and the tracks with their volume on the right.](docs/images/arrangement.png)
 
 Bloodline is in early development. [Save a copy](#save-your-work) of every song you care about.
 
+## What is new
+
+- **63 instruments from blood-sound:** pianos, strings, horns, saxophones, woodwinds, mallets, organs and guitars, with nine drum kits.
+- **More synths and players:** Junebug, synth-80, Juniper, Minnow and Sibyl from Synthin, a pipe organ, a bass guitar and electric keys.
+- **Instruments in windows of their own,** with larger pictures and knobs, also on a second screen.
+- **New effects:** Tape machine, Microphone, Bad line, and four measured rooms for Room.
+- **Twenty templates,** now with a jazz quartet and a small orchestra.
+- **Music from speech:** a spoken recording gets a drummer or a band that follows it.
+
+[Everything that is new](docs/guide/new.md)
+
 ## Contents
 
-**Start:** [Run Bloodline](#run-bloodline) · [Your first song](#your-first-song) · [Find your way around](#find-your-way-around) ·
+**Start:** [Download](#download-the-desktop-app) · [What is new](#what-is-new) · [Run Bloodline](#run-bloodline) · [Your first song](#your-first-song) · [Find your way around](#find-your-way-around) ·
 [Save your work](#save-your-work)
 
 **Make music:** [Add sounds and files](#add-sounds-and-files) · [Arrange clips](#arrange-clips) ·
@@ -32,12 +56,15 @@ Bloodline is in early development. [Save a copy](#save-your-work) of every song 
 
 ## Run Bloodline
 
-Open **<https://mkecasewire.github.io/bloodline-daw/>** in a current desktop version of Chrome, Edge or Firefox. Songs belong to the
+**In the browser:** open **<https://mkecasewire.github.io/bloodline-daw/>** in a current desktop version of Chrome, Edge or Firefox. Songs belong to the
 address and the browser in which you made them, so always open the same one. A page may only make sound after you click it.
 
-### Run it on your own computer
+**As a program:** [download it](#download-the-desktop-app) for Windows, macOS or Linux. To bring your songs over, choose
+**Back up all songs…** on the website, then **Bring songs from your browser…** in the program. After that, each keeps its own songs.
 
-You need this only to change the code, or to work without the website.
+### Build it yourself
+
+You need this only to change the code.
 
 1. Install [Git](https://git-scm.com), [Node.js](https://nodejs.org) 20 or newer, and Clang 16 or newer with `wasm-ld`, which is part
    of LLVM's `lld`. On Ubuntu 24.04, run `sudo apt install clang-18 lld-18` and then `export PATH=/usr/lib/llvm-18/bin:$PATH`.
@@ -81,7 +108,8 @@ Other ways to begin, in the middle of an empty song:
 
 - **Load the demo song** gives you a finished arrangement to take apart.
 - A template: **Beat** has drums and bass, **Song** has 16 bars with groups and a reverb, **Voice** is one track ready to record, and
-  **Loops** opens an empty launcher grid. Eight more start a style, from house to a podcast, and can be heard before you choose. [More about templates](docs/guide/templates.md)
+  **Loops** opens an empty launcher grid. Sixteen more start a style, from house and lo-fi to a jazz
+  quartet, a small orchestra and a podcast, and can be heard before you choose. [More about templates](docs/guide/templates.md)
 - Drop audio, MIDI or Ableton files anywhere on the page.
 
 ## Find your way around
@@ -174,7 +202,7 @@ For one audio clip, the menu has more:
 | **Edit audio** | Reverse, normalise, remove silence at the ends, make mono, swap left and right, and **Find its parts…** to name the verse and chorus of a finished song |
 | **Time** | **Beats…** to make a live recording keep time, and **Cut out pauses…** |
 | **Stretch** | **Tempo and pitch…**, **Correct pitch…** for a voice and **Fit to the song** |
-| **Notes** | **Turn into notes…** writes notes from a melody or a beat |
+| **Notes** | **Turn into notes…** writes notes from a melody or a beat, and **Music from speech…** gives a spoken recording a band |
 
 To add a track, use **Audio track**, **Instrument track** or **Return** below the tracks on the right. The small arrow beside a track name opens its menu, with its
 colour, **Rename**, **Duplicate** and **Group**. Drag a name to reorder tracks. [More about the arrangement](docs/guide/arrangement.md)
@@ -223,6 +251,7 @@ For a beat, **Play and write › Drum steps** in the project menu gives you a gr
 ## Instruments
 
 Click the small keys beside **FX** on a track to open its instrument. Click the kind of instrument to change it, and the name of the sound for presets.
+**Window** in its title opens it in a window of its own.
 
 | Instrument | Good for |
 | --- | --- |
@@ -231,6 +260,9 @@ Click the small keys beside **FX** on a track to open its instrument. Click the 
 | **Bass line** | Sliding, squelching basses |
 | **Piano** | Grands and uprights with pedals, a lid and felt, made by calculation |
 | **Strummed guitar** | Guitars with six or twelve strings and a ukulele that find the grip of your chord and strum it |
+| **Bass guitar** | Four or five strings played with fingers, a pick, slap or pop |
+| **Electric keys** | Electric pianos with tines, reeds or plucked strings, in sixteen sounds |
+| **Pipe organ** | A church organ with twelve stops, pedals and a swell box |
 | **Organ**, **Electric piano**, **Strings** | Keys, and plucked or struck sounds |
 | **String section** | Violins, violas, cellos and basses with up to sixteen players a note: long, short, plucked or trembling |
 | **Struck** | Bells, bars, bowls, glass and plates |
@@ -245,6 +277,10 @@ Click the small keys beside **FX** on a track to open its instrument. Click the 
 | **Granular** | Clouds of sound made from a recording |
 | **Drone** | One held note that keeps changing |
 | **Transitions** | Risers, falls, impacts and snare rolls that end on the beat |
+| **Pianos**, **Plucked strings**, **Bowed strings**, **Horns and saxes**, **Woodwinds**, **Mallets and bells**, **Organs and accordion** | The instruments of blood-sound, from a felt upright to a tuba, with settings for how each is played |
+| **Nine drum kits** | Different drummers and drums for the same beat, from brushes to electronic |
+| **Junebug**, **synth-80**, **Juniper**, **Minnow**, **Sibyl** | Warm synths from Synthin for pads, brass, basses, leads and bells, with 160 sounds together |
+| **Four sounds** | A point that glides between the sounds in the corners of a square |
 | **Bloodsynth** | 90 calculated pianos, mallets, drums, strings, winds, basses, leads and pads in one instrument |
 | **Drip Synth** | 377 small synth, bass, FM, keyboard and drum sounds with knobs, chords and an arpeggiator |
 | **Six operators** | Electric pianos, bells and basses from six sine waves, with voices from `.syx` files |
@@ -332,13 +368,14 @@ Click **FX** on a track, a group, a return or **Main**, then **+ Add**. Sound ru
 
 | In the menu | Effects |
 | --- | --- |
-| At the top | **Plugin…**, Equaliser, Compressor, Delay, Reverb |
-| **Loudness** | Limiter, Gate, Transient shaper, Dynamic EQ, Multiband compressor, Drum bus, Equaliser 8, Glue, Make room, Steady level, Clipper, Harshness |
-| **Colour** | Saturator, Bitcrusher, Glitch, Amp, Filter, Shifter, Resonators, Worn tape and vinyl, Bass and air, Distortion, Vowels, Wooden body |
-| **Movement** | Chorus, Flanger, Phaser, Tremolo and pan, Step effect, Rotating speaker, Doubler, Volume shape, Duck to the beat |
-| **Space and voice** | De-esser, Stereo tool, Room, Vocoder, Echo, Space, Pitch and harmony, Grain cloud, Live tuning, Freeze and blur, Noise remover, Width |
-| **More** | Channel strip, Around the head, Drawn echoes, Amp capture, Stop and start, Sing back, Endless, Crowd, Throw |
-| **Notes** | Arpeggiator, Chord, Scale, Note echo, Step pattern, Human touch, Which notes, Rhythm, Follow the chords, Canon, Hold, Ornaments, Smooth chords. **Single notes** has Velocity, Note length, Pitch, Random. These change notes before the instrument plays them. |
+| At the top | **Plugin…**, Equaliser, Compressor, Reverb |
+| **Delay and tape** | Delay, Tape machine |
+| **Loudness and tone** | Limiter, Gate, Transient shaper, Dynamic EQ, Multiband compressor, Equaliser 8, Make room, Steady level, Clipper, Harshness, De-esser, Noise remover |
+| **Colour** | Saturator, Bitcrusher, Amp, Amp capture, Filter, Microphone, Resonators, Worn tape and vinyl, Bass and air, Distortion, Vowels, Wooden body |
+| **Movement** | Chorus, Flanger, Phaser, Shifter, Tremolo and pan, Step effect, Rotating speaker, Doubler, Volume shape, Duck to the beat, Glitch, Endless |
+| **Space and voice** | Stereo tool, Room, Vocoder, Echo, Drawn echoes, Space, Pitch and harmony, Grain cloud, Live tuning, Freeze and blur, Width, Around the head |
+| **Split, buses and more** | Split, Channel strip, Drum bus, Glue, Deep end, Phase fit, Looper, Crowd, Throw, Stop and start, Sing back, Bad line |
+| **Notes** | Arpeggiator, Chord, Scale, Note echo, Step pattern, Which notes, Rhythm, Follow the chords, Canon, Hold, Smooth chords, Bass player. **Single notes** has Velocity, Note length, Pitch, Random, Human touch, Ornaments. These change notes before the instrument plays them. |
 
 - **On** switches an effect off for a moment, so you can compare. **A** and **B** hold two versions of its settings.
 - **Match level** makes the effect as loud as the sound without it, for a fair comparison.
@@ -405,10 +442,12 @@ With many sets, choose **Choose folder…** in the same window. The list shows f
 
 ## VST3 plugins
 
-A web page cannot run plugins, so a small program, the **Bloodline Companion**, does it. You need it only for VST3 and CLAP plugins. There is a download for
-Windows, Mac and Linux.
+A web page cannot run plugins, so a small program, the **Bloodline Companion**, does it. You need it only for VST3 and CLAP plugins.
 
-On Windows 10 or 11:
+**In the [desktop app](#download-the-desktop-app)** the companion is already inside. Open **Preferences › Plugins**, click **Look for new plugins**, and go on
+with [using them](#use-your-plugins).
+
+**On the website** you connect it once. There is a download for Windows, Mac and Linux. On Windows 10 or 11:
 
 1. Download **BloodlineCompanion.exe** from its [download page](https://github.com/mkecasewire/bloodline-daw/releases/tag/companion), put it in a
    folder where it can stay, and open it. Nothing is installed. The file is signed, but Windows may still say "Windows protected your PC" at first. If you
@@ -424,7 +463,7 @@ macOS blocks it, because Apple has not checked it: [how to allow it](docs/guide/
 On Linux, get the file that ends in `linux.tar.gz` from the same page, unpack it, put the folder where it can stay and open **BloodlineCompanion** in it.
 Then go on with step 2. It needs GTK 3 and plugins made for Linux: [where they must lie](docs/guide/plugins.md#on-linux).
 
-Then use your plugins:
+### Use your plugins
 
 - **An effect:** **FX**, **+ Add**, **Plugin…**.
 - **An instrument:** open the instrument of a track, click its kind and choose **Plugin…**.
@@ -432,7 +471,7 @@ Then use your plugins:
 - **Its knobs over time:** click **Automate a setting…**.
 - **Plugins you do not have,** for example after an import: press **Ctrl+K**, choose **Missing plugins…** and pick a replacement.
 
-Next time, click **Launch Bloodline Companion App** at the top of the page, and keep the companion running while you work. It works with
+On the website, next time click **Launch Bloodline Companion App** at the top of the page, and keep the companion running while you work. It works with
 the website in Chrome and with Bloodline on your own computer. If you downloaded the companion before 31 December 2026, download it again: older ones do not
 accept the website. VST2 plugins do not run. [More about plugins](docs/guide/plugins.md)
 
@@ -494,8 +533,8 @@ browser you use, what you did and what happened.
 
 ## What does not work yet
 
-- Your songs live in one browser on one computer. Nothing copies them elsewhere, so [keep backups](#save-your-work).
-- VST3 plugins need the companion on your computer. VST2 plugins do not run.
+- Your songs live in one browser, or in the desktop app, on one computer. Nothing copies them elsewhere, so [keep backups](#save-your-work).
+- On the website, VST3 and CLAP plugins need the companion on your computer. VST2 plugins do not run.
 - Bloodline opens MP3 files only where the browser can. It exports them in every browser.
 - An import from Ableton Live or another program leaves some things out. The list after it says what.
 - Safari has no MIDI, and Bloodline has not been tested in it. It is made for a computer with a mouse, not for phones.
@@ -506,6 +545,7 @@ These pages are also in the app under **Guide**.
 
 | Topic | Pages |
 | --- | --- |
+| Install | [Windows](docs/guide/windows.md) · [Mac](docs/guide/mac.md) · [Linux](docs/guide/linux.md) |
 | Start | [First song](docs/guide/README.md) · [Templates](docs/guide/templates.md) · [What is new](docs/guide/new.md) |
 | Files | [Files and formats](docs/guide/files.md) · [Saving and backups](docs/guide/storage.md) · [Swap tracks](docs/guide/sharing.md) · [Coming from Ableton Live](docs/guide/from-ableton.md) · [Songs from Ableton Live](docs/guide/ableton.md) · [Songs from other programs](docs/guide/import.md) |
 | Make | [Arrangement](docs/guide/arrangement.md) · [Time and tempo](docs/guide/time.md) · [Notes](docs/guide/notes.md) · [Chords](docs/guide/chords.md) · [Lyrics](docs/guide/lyrics.md) · [Ideas, drummer and drum steps](docs/guide/ideas.md) · [Launcher](docs/guide/launcher.md) · [Recording](docs/guide/recording.md) · [Playing](docs/guide/playing.md) · [Practise](docs/guide/practice.md) |
