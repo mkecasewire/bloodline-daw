@@ -133,7 +133,7 @@ priv fn bg_wood(mut c: ui.canvas.Ctx) {
         let mid = bg_wire(fret.to_f64() - 0.5)
         if fret == 12 || fret == 24 {
             for y in [135.0f64, 177.0] { bg_dot(mut c, mid, y, 4.0, 0xe3cb9d) }
-        } else if [3u64, 5, 7, 9, 15, 17, 19, 21].contains(fret) { bg_dot(mut c, mid, 156.0, 4.0, 0xe3cb9d) }
+        } else if fret % 12 == 3 || fret % 12 == 5 || fret % 12 == 7 || fret % 12 == 9 { bg_dot(mut c, mid, 156.0, 4.0, 0xe3cb9d) }
     }
 }
 
