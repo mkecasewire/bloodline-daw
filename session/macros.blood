@@ -24,6 +24,9 @@ pub struct Moved {
     pub high: f64
     /// 0 straight, 1 slow at first, 2 quick at first. Applied before the range, even if it is reversed.
     pub curve: u32 = 0
+    /// A new pad Level mapping spans +12 dB. Older mappings used unity at 100%.
+    @std.Json(omit_empty)
+    pub pad_boost: Option<bool> = .None
     /// What a plugin calls the setting, as in `Lane`.
     @std.Json(omit_empty)
     pub name: str = ""
@@ -79,7 +82,7 @@ pub fn Session.mover(s: Session, id: Control) -> Option<Control> {
 pub fn Session.moved_to(s: Session, id: Control, place: f64) -> Option<f64> {
     let m = find_macro(s.p, s.mover(id) ?? return .None) ?? return .None
     let slider = slider_of(s.p, id) ?? return .None
-    for x in m.moves { if x.target == id.target && x.param == id.param { return .Some(slider.at(x.place(place))) } }
+    for x in m.moves { if x.target == id.target && x.param == id.param { return .Some(x.mapped_slider(slider).at(x.place(place))) } }
     .None
 }
 
@@ -102,6 +105,12 @@ priv fn slider_in(devices: [Device], target: u32, param: u32) -> catalog.Slider 
         return catalog.Slider { min: 0.0, max: 1.0, whole: false, log: false }
     }
     catalog.LEVEL_SLIDER
+}
+
+// Keep the scale with the assignment, even in a saved sound or mix snapshot.
+// Otherwise a change to a pad's upper limit multiplies a saved macro's gain.
+priv fn Moved.mapped_slider(x: Moved, s: catalog.Slider) -> catalog.Slider {
+    if x.pad_boost != .Some(true) && s.min == 0.0 && s.max == catalog.PAD_LOUD { catalog.Slider { max: 1.0, ..s } } else { s }
 }
 
 fn Moved.place(x: Moved, place: f64) -> f64 {
@@ -142,7 +151,7 @@ pub fn Session.move_by(mut s: Session, id: Control, slot: Option<u32>, now: Opti
             if m.slot != place { continue }
             // The widest way through its present place.
             let (low, high): (f64, f64) = if m.value > 0.0 && at <= m.value { (0.0, at / m.value) } else { ((at - m.value) / (1.0 - m.value), 1.0) }
-            m.moves.push(Moved { target: id.target, param: id.param, low, high, name: name.clone() })
+            m.moves.push(Moved { target: id.target, param: id.param, low, high, pad_boost: if slider.max == catalog.PAD_LOUD { .Some(true) } else { .None }, name: name.clone() })
         }
         macros.sort_by { a, b => a.slot.cmp(b.slot) }
     }
@@ -273,7 +282,7 @@ priv fn macro_values(track: u32, macros: Vec<Macro>, devices: Vec<Device>) -> Ve
     for m in macros {
         for x in m.moves {
             if is_plugin(devices, x.target) { continue }
-            out.push((Control { track, target: x.target, param: x.param }, slider_in(devices, x.target, x.param).at(x.place(m.value))))
+            out.push((Control { track, target: x.target, param: x.param }, x.mapped_slider(slider_in(devices, x.target, x.param)).at(x.place(m.value))))
         }
     }
     out
@@ -326,7 +335,7 @@ priv fn heard_lanes(lanes: Vec<Lane>, macros: Vec<Macro>, devices: Vec<Device>, 
         } else { points }
         for x in m.moves {
             if lanes.view_of().any({ l => l.target == x.target && l.param == x.param }) { continue }
-            let slider = slider_in(devices, x.target, x.param)
+            let slider = x.mapped_slider(slider_in(devices, x.target, x.param))
             if !xs.is_empty() { out.push(Lane { target: x.target, param: x.param, points: ramp(slider, x, xs, moving.is_some()) }) }
             else if is_plugin(devices, x.target) { out.push(Lane { target: x.target, param: x.param, points: [Point { beat: 0.0, value: x.place(m.value) }] }) }
         }
