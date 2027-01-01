@@ -61,6 +61,8 @@ async function open(page, inputs, count) {
   await page.goto('/')
   await control(page, 'Play (Space)').waitFor({ state: 'attached' })
   await press(page, 'Record')
+  // The panel of the recording moves the track buttons.
+  await control(page, 'Start recording').waitFor({ state: 'attached' })
   for (let i = 0; i < count; i++) {
     await press(page, i ? 'Audio track' : 'Add audio track')
     await control(page, `Arm Track ${i + 1}`).click({ force: true, modifiers: ['Control'] })
