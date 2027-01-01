@@ -11,6 +11,11 @@ double Line::at (uint32_t frame) {
 	return a.value + (b.value - a.value) * (frame - a.at) / (b.at - a.at);
 }
 
+/** Whether a bar may last so many beats: from one sixteenth to 64 beats. Not a number is never right. */
+static bool is_bar (double beats) {
+	return beats >= 0.25 && beats <= 64;
+}
+
 /** Takes the rows of the clock out of the lines. False if they do not fit together. */
 bool Sound::read_places () {
 	auto first = std::find_if (lines.begin (), lines.end (), [] (Line& l) { return l.setting >= CLOCK; });
@@ -20,7 +25,7 @@ bool Sound::read_places () {
 	for (uint32_t i = 0; i < first->count; i++) {
 		for (int row = 1; row < 4; row++) if (first[row].points[i].at != first->points[i].at) return false;
 		Place p {first->points[i].at, first[0].points[i].value, first[1].points[i].value, first[2].points[i].value, first[3].points[i].value};
-		if (p.tempo < 1 || p.tempo > 1000 || p.beats_per_bar < 1 || p.beats_per_bar > 64) return false;
+		if (p.tempo < 1 || p.tempo > 1000 || !is_bar (p.beats_per_bar)) return false;
 		places.push_back (p);
 	}
 	lines.erase (first, lines.end ());
@@ -29,7 +34,7 @@ bool Sound::read_places () {
 
 const char* Sound::read (const Bytes& message) {
 	memcpy (&head, message.data (), sizeof head);
-	bool sound = std::isfinite (head.at) && std::fabs (head.at) < 1e12 && head.bpm >= 1 && head.bpm <= 1000 && head.beats_per_bar >= 1 && head.beats_per_bar <= 64;
+	bool sound = std::isfinite (head.at) && std::fabs (head.at) < 1e12 && head.bpm >= 1 && head.bpm <= 1000 && is_bar (head.beats_per_bar);
 	uint32_t inputs = head.kind == SIDE_AUDIO ? 4 : 2;
 	if (!sound || !head.frames || head.frames > MAX_FRAMES || head.extra > MAX_NOTES || head.count > MAX_MOVES ||
 		message.size () != sizeof head + head.frames * inputs * sizeof (float) + head.extra * sizeof (Note) + head.count * sizeof (Move)) return "The audio message is not right";

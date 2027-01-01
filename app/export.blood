@@ -159,6 +159,7 @@ pub struct ExportState {
     pub key: ui.TextField = ui.TextField {}
     /// The name of the picture, which the host keeps.
     pub picture: str = ""
+    pub picture_square: bool = true
     /// The export is a video with the picture of the song's video.
     pub with_film: bool = false
     /// Its sound is not compressed, even where the browser can make AAC.
@@ -279,7 +280,7 @@ priv struct ExportRequest {
     key: str
     bpm: f64
     number: u32
-    // The credits fill in an empty artist, composer and code. The code belongs to the whole recording, so a part or a video goes without it.
+    // The credits fill in an empty artist, composer, copyright and code. The code belongs to the whole recording, so a part or a video goes without it.
     composer: str
     lyricist: str
     genre: str
@@ -333,9 +334,10 @@ pub fn Model.begin_details(mut m: Model) {
 }
 
 /// The host has a picture of this name for the files, or none for an empty name.
-pub fn Model.set_export_picture(mut m: Model, name: str) {
+pub fn Model.set_export_picture(mut m: Model, name: str, square: bool) {
     clear_export_result(mut m.export_ui)
     m.export_ui.picture = name.clone()
+    m.export_ui.picture_square = square
     m.stale = true
 }
 
@@ -954,7 +956,7 @@ pub fn Model.export_settings_json(m: Model) -> str {
         lyricist: session.detail_words(m.export_ui.lyricist.value)
         genre: session.detail_words(m.export_ui.genre.value)
         language: language_code(m.export_ui.language.value)
-        copyright: session.detail_words(m.export_ui.copyright.value)
+        copyright: m.detail_copyright()
         isrc: m.export_isrc()
         explicit: explicit_word(m.export_ui.explicit).lower()
         lyrics: m.export_words()
@@ -1025,7 +1027,9 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
     let unfinished = m.finish.ever && !e.stems && !e.dawproject
     let omissions = if mix { m.export_omissions() } else { ExportOmissions {} }
     let extra = if omissions.height() > 0.0 { omissions.height() + 8.0 } else { 0.0 }
-    let h = extra + film_h + if unfinished { 28.0 } else { 0.0 } + if words_row { 34.0 } else { 0.0 } + if is_film { -34.0 } else { 0.0 } + if mix { 390.0 } else { 186.0 } + if silent.is_empty() { 0.0 } else { 24.0 } + if is_loop { 32.0 } else { 0.0 } + if is_parts { 34.0 } else { 0.0 } + if e.stems { 0.0 } else { 68.0 } + if lossless && lossy { 34.0 } else { 0.0 } + if placed { 34.0 } else { 0.0 } + if m.can_be_finer() { 34.0 } else { 0.0 } + if as_is.is_empty() { 0.0 } else { 24.0 }
+    // Room for the rows that only some formats have, so that the buttons keep their place when the format changes.
+    let for_formats = if !mix || is_film { 0.0 } else if e.stems { 34.0 } else { 68.0 }
+    let h = extra + film_h + if unfinished { 28.0 } else { 0.0 } + if words_row { 34.0 } else { 0.0 } + if is_film { -34.0 } else { 0.0 } + if mix { 390.0 } else { 186.0 } + if silent.is_empty() { 0.0 } else { 24.0 } + if is_loop { 32.0 } else { 0.0 } + if is_parts { 34.0 } else { 0.0 } + if e.stems { 0.0 } else { 68.0 } + for_formats + if m.can_be_finer() { 34.0 } else { 0.0 } + if as_is.is_empty() { 0.0 } else { 24.0 }
 
     panel(mut v, m, (m.w - EXPORT_W) / 2.0, std.f64.max(40.0, (m.h - h) / 2.0), EXPORT_W, h) { mut v =>
         let pad = ui.Insets { left: 16.0, top: 14.0, right: 16.0, bottom: 14.0 }

@@ -1548,6 +1548,37 @@ test('tempo changes go to a companion that knows them, and are said to be missin
   }
 })
 
+test('a companion that takes short bars hears 3/16, also where an older one made the sound, and an older one hears no bar below a beat', async () => {
+  const kept = memory()
+  const words = [...input(7, 2)]
+  words[2] = 3 + 256 * 16
+  words[14] = 5
+  words.push(0, 1, 4, 1 + 256 * 16)
+  const told = async (shortBars, offline) => {
+    const { tracks } = rig({ rows: [{ device: 5, words: Float64Array.from(words) }], kept })
+    const seen = []
+    const companion = fakeCompanion()
+    const { process } = companion
+    Object.assign(companion, { sides: true, shortBars, process: (n, block) => (seen.push(block.beatsPerBar, ...block.moves.filter((move) => move.setting === CLOCK + 3).map((move) => move.value)), process.call(companion, n, block)) })
+    if (offline) {
+      tracks.sync()
+      await tracks.settled()
+      assert.equal(tracks.unheard().length, 0, 'the kept sound plays without a companion')
+    }
+    tracks.use(companion, list)
+    tracks.sync()
+    await tracks.settled()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    return [...new Set(seen)].sort()
+  }
+  assert.deepEqual(await told(false), [1, 1.5])
+  const [[key, old]] = kept.all
+  assert.deepEqual(await told(true), [0.25, 0.75], 'the sound of an older companion is made again')
+  kept.all.set(key, old)
+  assert.deepEqual(await told(true, true), [0.25, 0.75], 'also when it was there first')
+  assert.deepEqual(await told(true, true), [], 'and is then kept')
+})
+
 test('a crash while saving bypasses the middle plugin and keeps the last settings of all three', async () => {
   const rows = [{ device: 5 }, { device: 6, plugin: 'B', name: 'Middle' }, { device: 7, plugin: 'C' }]
   const plugins = [...list, { id: 'C' }]

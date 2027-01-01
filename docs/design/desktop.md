@@ -96,7 +96,7 @@ A release has the installer, its `.blockmap` and `latest.yml`, which is uploaded
 
 The first installer is not signed. Windows then says "Windows protected your PC", and the person has to click **More info** and **Run anyway**. Windows 11 with **Smart App Control** switched on refuses it entirely.
 Signing would show a name, and lets trust grow from one version to the next, but the warning can still come at first, whatever the certificate costs.
-So nothing may depend on being signed, and everything must be ready for it: one place in `desktop/builder.json`.
+So nothing may depend on being signed, and everything must be ready for it: [Signing the Windows programs](windows-signing.md), which is not set up yet.
 
 ## Who builds what
 
