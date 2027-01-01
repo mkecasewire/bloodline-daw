@@ -172,7 +172,7 @@ priv fn minnow_space(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let controls = [(50u32, "Chorus", 51u32, "Speed", 52u32, "Depth"), (56, "Echo", 54, "Time", 55, "Repeats"), (59, "Reverb", 57, "Time", 58, "Damping")]
     for i in 0..3u64 {
         let left = 32.0 + i.to_f64() * 324.0
-        let (main, label, a, first, b, second) = controls[i]
+        let (main, label, a, first, b, second) = controls[i].clone()
         minnow_section(mut v, left, 312.0, names[i])
         minnow_dial(mut v, m, x, main, label, left + 66.0, 190.0, 180.0, 82.0)
         minnow_row(mut v, m, x, left + 6.0, 321.0, [(a, first), (b, second)])
