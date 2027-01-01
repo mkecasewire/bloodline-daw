@@ -51,15 +51,22 @@ export function pace(now, pictures = 3) {
       rest = times < 3 ? least : Math.max(least, pictures * gap, 0.7 * rest)
       at = now()
     },
+    /** What moved before counts no more. */
+    stop() {
+      at = -Infinity
+      rest = least
+      times = 0
+    },
   }
 }
 
 /**
- * Returns a function that takes the controls of a frame and its focus, and gives the controls that the page should have now.
+ * Returns a function that takes the controls of a frame, its focus and the size of the surface, and gives the controls that the
+ * page should have now. Nothing waits when the size changes: everything lies somewhere else then, also if it all moved one way.
  * It calls `later(ms)` when the page has to ask again. Controls that did not change are the same objects as before.
  */
 export function settling(later, now = () => performance.now()) {
-  let shown = [], seen = [], focus = null
+  let shown = [], seen = [], focus = null, size = ''
   // The same for the whole page.
   let page = [], last = []
   const clipPace = pace(now), pagePace = pace(now)
@@ -78,9 +85,15 @@ export function settling(later, now = () => performance.now()) {
     const at = controls.indexOf(clips[0])
     return [...controls.slice(0, at), ...shown, ...controls.slice(at).filter((control) => !isClip(control))]
   }
-  return (controls, nextFocus) => {
+  return (controls, nextFocus, nextSize = '') => {
+    const resized = nextSize !== size
+    size = nextSize
+    if (resized) {
+      clipPace.stop()
+      pagePace.stop()
+    }
     const waits = nextFocus === focus && pagePace.moving() && !alike(controls, page) && mayWait(controls, page, nextFocus)
-    if (scrolls(controls, last)) pagePace.moved()
+    if (!resized && scrolls(controls, last)) pagePace.moved()
     last = controls
     if (waits) {
       later(pagePace.rest)
