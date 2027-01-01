@@ -193,9 +193,9 @@ test('automatic windows fit above the panel, respect Pin and leave the keyboard 
   const ui = { handle: 2n, exports: x, wake() {}, announce(text) { announces.push(text) } }
   const said = []
   const say = text => said.push(text)
-  for (let i = 0; i < 2; i++) openFace(ui, 1, { automatic: true, say })
+  for (let i = 0; i < 3; i++) openFace(ui, 1, { automatic: true, say })
   assert.equal(song.faceLink, undefined)
-  assert.equal(said.length, 1, 'the reason is given once')
+  assert.equal(said.length, 2, 'the reason is not repeated for ever')
   available = 540
   openFace(ui, 1, { automatic: true })
   assert.ok(attached)

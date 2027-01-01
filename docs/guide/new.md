@@ -17,6 +17,10 @@ takes the marks away.
   Running plugins also open their own windows. For just the panel, turn off **Open instrument windows by themselves**
   in **Preferences › Appearance**. See [Each instrument](each-instrument.md).
 
+- **Read every instrument window on a small laptop.** A window no longer shrinks until its words are too small to read. Its
+  keys make way first, and without enough room it waits until you click **Window**. It also stays inside the page when the
+  page gets smaller. See [Each instrument](each-instrument.md).
+
 ## December 2026
 
 The following changes came between 29 and 31 December 2026. They are sorted by what you may want to do, with the newest or most useful first.

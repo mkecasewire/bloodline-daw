@@ -12,6 +12,9 @@ and there is room above the panel, its window opens in the song. The space bar s
 computer keys still play notes. Escape closes the window. Opening a song or changing tracks leaves a closed window closed.
 
 For just the panel, turn off **Open instrument windows by themselves** in **Preferences › Appearance**.
+
+On a small screen the window leaves out its keys to keep its words readable: **Keys** in its title shows them again. If it would
+still be too small, only the panel opens, and **Window** opens the drawing over the song.
 This choice applies to all your songs here. It also applies to running VST3 and CLAP plugins, which open their
 own windows when you open the instrument or choose the effect.
 

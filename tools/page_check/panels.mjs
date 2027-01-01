@@ -579,7 +579,7 @@ export const ACCEPTED = [
   [/^effect Multiband compressor: .*"(Bar = used|Remove unused)"/, 'the tall panel covers the end of the list of files in a low window'],
   [/^effect (Dynamic EQ|Multiband compressor): Control too small: "(Chords|Lead)"/, 'the tall panel covers the lower edge of the track list'],
   [/^(effect|instrument) .+: Control too small: "Lead" \(312x12 px/, 'the open panel covers the lower edge of the track list at large scale'],
-  [/^effect Dynamic EQ: Control too small: "(Auto|Preview volume)"/, 'the tall panel covers the lower edge of the files bar at large scale'],
+  [/^effect (Dynamic EQ|Multiband compressor|Step pattern): Control too small: "(Auto|Preview volume)"/, 'the tall panel covers the lower edge of the files bar at large scale and in a low window'],
   [/^(drum kit|built-in sounds|(effect|instrument) .+): Control too small: "[^"]+" \(208x/, 'a long list of files or sounds scrolls and shows a part of its last row'],
   [/^instrument Chip, drawn wave and own list: Control too small: "Wave \d+"/, 'one drag draws across the 32 heights of a cycle, and the arrow keys change each'],
   [/^names of keys: Controls overlap: "Name of [^"]+" .* and "List to use"/, 'the list of keys scrolls and shows a part of its last row'],

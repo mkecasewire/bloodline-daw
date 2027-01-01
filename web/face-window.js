@@ -75,10 +75,11 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
     const size = x.app_face_size(handle, device)
     if (!size) return
     if (besidePanel(size >>> 16, size & 65535, TOOLBAR) < READABLE) {
-      const places = saved()
-      if (places.told) return
-      say?.('This window is too small for the instrument to open by itself. Click Window to open it.')
-      return store({ ...places, told: true })
+      // Twice, because the first track of all also brings the word about keeping songs, in the same place.
+      const places = saved(), told = places.told ?? 0
+      if (told > 1) return
+      say?.('There is too little room for the instrument to open its window by itself. Click Window to open it.')
+      return store({ ...places, told: told + 1 })
     }
   }
   let opener = document.activeElement, enter = !automatic
@@ -313,7 +314,10 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
         if (saved()[info.kind]?.hidden === place.hidden) return
       }
       place.popup = { left, top, width, height }
-    } else if (moved) Object.assign(place, { left: bounds.left, top: bounds.top, scale: bounds.width / link.size.width })
+    } else if (moved) {
+      Object.assign(place, { left: bounds.left, top: bounds.top, scale: bounds.width / link.size.width })
+      if (link.hidden) place.hidden = true
+    }
     store({ ...saved(), [info.kind]: place })
   }
   function release() {
