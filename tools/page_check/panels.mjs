@@ -303,6 +303,7 @@ export const PANELS = [
   { name: 'end of the blind test', open: [{ run: earlierExport }, 'Reference songs…', { click: 'Blind test…' }, ...Array(5).fill({ click: 'A is better' })],
     after: ['Reference songs…', { click: 'Back to the list' }, { press: 'Escape' }, { run: "new Promise((done) => { indexedDB.deleteDatabase('bloodline-exports').onsuccess = done })" }] },
   panel('match a song', 'Match a song…'),
+  { name: 'match a song, done', open: ['Match a song…', { click: 'Start' }, ...Array(6).fill(shows('Hear after')), { click: 'Add to Main' }], after: ['Match a song…', { click: 'Change settings' }, { press: 'Escape' }, undo] },
   panel('templates', 'New from template…'),
   panel('video for posting', 'Video for posting…'),
   panel('album', 'Put together an album…'),
