@@ -361,12 +361,16 @@ priv fn Roll.row_shows(r: Roll, pitch: i32) -> bool { r.y_of(pitch) > -PITCH_H &
 
 priv fn Roll.heard(r: Roll, xs: [notes.Note]) -> Vec<notes.Note> { [n for n in xs if n.start + r.origin >= r.from - 0.000001 && n.start + r.origin < r.to] }
 
-// Scrolls up or down to the nearest note if the notes were in view before a change and none is now.
+// Scrolls up or down to all notes, or to the nearest one if they don't fit, if the notes were in view before a change and none is now.
 priv fn Roll.follow_notes(mut r: Roll, seen: bool) {
     if !seen || r.sees(r.list) { return }
     let middle = (r.grid_h() - PITCH_H) / 2.0
     let by = std.f64.INFINITY
-    for n in r.heard(r.list) { if (r.y_of(n.pitch) - middle).abs() < by.abs() { by = r.y_of(n.pitch) - middle } }
+    let heard = r.heard(r.list)
+    let (low, high) = reach(heard)
+    if !heard.is_empty() && r.y_of(low) - r.y_of(high) + PITCH_H <= r.grid_h() {
+        by = (r.y_of(low) + r.y_of(high)) / 2.0 - middle
+    } else { for n in heard { if (r.y_of(n.pitch) - middle).abs() < by.abs() { by = r.y_of(n.pitch) - middle } } }
     if by.is_finite() { r.top += by; r.clamp() }
 }
 
