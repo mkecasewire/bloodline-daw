@@ -742,7 +742,8 @@ function tellNews(returning) {
 }
 /** Runs a command of the app that the guide names. */
 function runCommand(name) {
-  if (!ui || appFailed || hold.active()) return
+  if (!ui || appFailed) return
+  if (hold.active()) return void hold.defer(() => runCommand(name))
   lend(ui.exports, [new TextEncoder().encode(name)], (ptr, length) => ui.exports.app_run(ui.handle, ptr, length))
   ui.wake()
 }
@@ -2040,7 +2041,7 @@ try {
   const coming = saved && store.writable() ? unfinishedSounds(store.song()) : null
   const reading = saved && store.steps()
   const opened = await start({
-    wasmModule: appModule, onFrame, problems, onAppError,
+    wasmModule: appModule, onFrame, problems, onAppError, deferShortcut: hold.shortcut,
     // The button for the companion depends on the system, and the whole bar moves with it. The keys of another program are not the same on a Mac.
     beforeFirst: ({ exports, handle }) => exports.app_system(handle, detectSystem()),
   })
@@ -6838,6 +6839,7 @@ async function switchSong(enter, title = 'Opening the song…') {
     if (saveState === SAVE.saving) sendHostState(store.writable() ? SAVE.saved : SAVE.failed)
     if (saveState !== SAVE.failed) storedRevision = revision
     if (desktop) windowSong(projectJson(ui.handle))
+    if (done !== false) hold.changed()
     return done
   } finally {
     tab.song = store.song()
