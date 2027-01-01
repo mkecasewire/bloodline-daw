@@ -810,7 +810,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         }
         .OpenEffect { track, id } => {
             m.target_effects(track)
-            m.pick_device(id)
+            m.open_effect(id)
         }
         .AddEffectTo { track } => {
             m.target_effects(track)
@@ -889,6 +889,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .FolderCopies { action } => m.use_folder_copies(action)
         .SettingsFile { bring } => m.settings_file(bring)
         .SettingsBack => m.settings_back()
+        .AutoWindows => { m.prefs.auto_windows = !m.prefs.auto_windows; m.menu = .Preferences { page: .Appearance } }
         .LoudGuard => m.switch_loud_guard()
         .CheckUpdate => m.ask(466, 0.0)
         .AutoUpdate => m.ask(467, 0.0)

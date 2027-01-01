@@ -16,7 +16,7 @@ pub fn Model.new_track(mut m: Model, instrument: bool) {
     m.song.commit()
     m.row_added(id)
     choose_track(mut m, id)
-    if instrument { open_instrument(mut m, id) }
+    if instrument { open_instrument(mut m, id); m.auto_window() }
     if m.song.project().tracks.find_index({ t => t.id == id }) is .Some(row) { m.reveal_row(row) }
 }
 

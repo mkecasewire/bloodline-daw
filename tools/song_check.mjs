@@ -53,7 +53,8 @@ server.listen(0, '127.0.0.1')
 await once(server, 'listening')
 // The test microphone beeps once a second.
 const url = 'http://127.0.0.1:' + server.address().port + '/'
-const page = await open(slow ? 'about:blank' : url, [
+// The app opens once its settings are made, below. Firefox can change them only from a file of the same address.
+const page = await open(firefox ? url + 'icons/bloodline-16.png' : 'about:blank', [
   ...(slow?.switches ?? []),
   '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required',
 ])
@@ -584,6 +585,15 @@ async function sameSet() {
 let step
 try {
   await page.allowDownloads(page.profile)
+  // These gestures draw notes in the lanes behind the floating instrument. An app that is open would write its own settings over this.
+  const panels = "if (window === top) localStorage.setItem('bloodline-settings', JSON.stringify({ ...JSON.parse(localStorage.getItem('bloodline-settings')), autoWindows: false }))"
+  if (firefox) {
+    await page.run(`(() => { ${panels} })()`)
+    await page.run(`(() => { location.href = ${JSON.stringify(url)} })()`)
+  } else {
+    await page.send('Page.addScriptToEvaluateOnNewDocument', { source: panels })
+    if (!slow) await page.send('Page.navigate', { url })
+  }
   const steps = {
     first: [writeParts, melody, recordTake, arrange, mix, play, saveAndOpen, exportMix, reload, backUp, keepLateWork, openOldSong, openCompressed],
     second: [secondSong, drumSteps, follow, writePan, captureCells, freeze, sameSound],

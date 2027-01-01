@@ -909,7 +909,7 @@ export async function panelFaults(open, { theme, size, folder, readPng, only = P
   try {
     await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${watchText})()
       ;(${watchProblems})()
-      localStorage.setItem('bloodline-settings', JSON.stringify({ ...JSON.parse(localStorage.getItem('bloodline-settings')), theme: '${theme}', size: ${percent} }))
+      localStorage.setItem('bloodline-settings', JSON.stringify({ ...JSON.parse(localStorage.getItem('bloodline-settings')), theme: '${theme}', size: ${percent}, autoWindows: false }))
       addEventListener('DOMContentLoaded', () => document.head.insertAdjacentHTML('beforeend', '<style>[data-no-text] * { color: transparent !important }</style>'))` })
     await page.resize(width, height)
     await page.reload()

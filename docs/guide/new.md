@@ -9,7 +9,15 @@ need a [clip](words.md#clip) or a [track](words.md#track) first, and the line at
 Entries marked **New** came since you last read this page to its end. **Only these** hides the others, and **Mark all as seen**
 takes the marks away.
 
-All of this came between 29 and 31 December 2026. It is sorted by what you may want to do, with the newest or most useful first.
+## In the next release
+
+- **See the instrument as soon as you open its panel.** Its drawing floats above the panel when there is room.
+  Running plugins also open their own windows. For just the panel, turn off **Open instrument windows by themselves**
+  in **Preferences › Appearance**. See [Each instrument](each-instrument.md).
+
+## December 2026
+
+The following changes came between 29 and 31 December 2026. They are sorted by what you may want to do, with the newest or most useful first.
 
 ## Your instruments in their own windows
 
