@@ -327,6 +327,29 @@ function decoder(file, fps) {
   }
 }
 
+/** Look in order from the requested frame. Cached empty intervals are as useful as known cuts.
+ * Stop at the first cut or the end. A new view, file or frame rate cancels this job. */
+export async function nextPictureCut({ fps, read }, duration, from, cuts, checked, current, pause = idle) {
+  const step = Math.round(fps / 2)
+  let until = duration
+  for (const cut of cuts) if (cut > from) until = Math.min(until, cut)
+  for (let i = Math.floor(from * fps / step) * step; i < until * fps; i += step) {
+    if (checked.has(i)) continue
+    await pause()
+    if (!current()) return null
+    if (cuts.size >= MAX_CUTS) throw Error('Too many cuts in this video.')
+    const last = Math.min(i + step, Math.ceil(duration * fps) - 1)
+    const frame = last > i ? await pictureCut(i, last, read) : null
+    if (!current()) return null
+    checked.add(i)
+    if (frame !== null) {
+      cuts.add(frame / fps)
+      if (frame / fps > from) break
+    }
+  }
+  return Float64Array.of(-1 - from, ...Float64Array.from(cuts).sort())
+}
+
 /** Fill the visible tiles first, then look for cuts in half-second intervals of the visible video. */
 export function videoStrip(surface, sendCuts, report) {
   let canvas, source, reader, view, busy = false
@@ -343,6 +366,11 @@ export function videoStrip(surface, sendCuts, report) {
     if (!cuts.size && duration > 0) {
       cuts.add(duration)
       sendCuts(Float64Array.of(duration))
+    }
+    if (job.seek >= 0) {
+      const result = await nextPictureCut(reader, duration, job.seek, cuts, checked, () => current(job))
+      if (result && current(job)) sendCuts(result)
+      return
     }
     const tiles = pictureTiles(edges, startX, duration, fps)
     const ctx = canvas.getContext('2d')
@@ -387,7 +415,7 @@ export function videoStrip(surface, sendCuts, report) {
   }
 
   return (file, words) => {
-    const [x, y, width, height, fps, , startX] = words
+    const [x, y, width, height, fps, , startX, seek] = words
     if (source !== file || (fps && reader && reader.fps !== fps)) {
       reader?.close()
       reader = view = null
@@ -407,15 +435,15 @@ export function videoStrip(surface, sendCuts, report) {
       canvas.setAttribute('aria-hidden', 'true')
       surface.querySelector('#access').before(canvas)
     }
-    const edges = words.subarray(7)
-    if (view && x === view.x && width === view.width && startX === view.startX &&
+    const edges = words.subarray(8)
+    if (view && seek === view.seek && x === view.x && width === view.width && startX === view.startX &&
         edges.length === view.edges.length && edges.every((t, i) => t === view.edges[i])) return
     canvas.hidden = false
     canvas.width = Math.ceil(width)
     canvas.height = height
     Object.assign(canvas.style, { left: x + 'px', top: y + 'px', width: width + 'px', height: height + 'px' })
     reader ??= decoder(file, fps)
-    view = { x, width, startX, edges }
+    view = { x, width, startX, edges, seek }
     run()
   }
 }
