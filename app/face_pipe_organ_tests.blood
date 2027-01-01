@@ -1,0 +1,41 @@
+namespace app;
+
+priv fn po_face_level(h: u64, id: u32) -> f64 {
+    let .Some(s) = std.hot.try_box_take<State>(h) else { return -1.0 }
+    defer { std.hot.box_put<State>(h, move s) }
+    if s.model.song.device(id) is .Some(x) { x.params[catalog.PIPES_LEVEL.to_u64()] } else { -1.0 }
+}
+
+test "Pipe organ window exposes every setting and edits Level in the song" {
+    let h = open_surface(1280.0, 720.0, false)
+    let .Some(s) = std.hot.try_box_take<State>(h) else { assert false; return }
+    let track = s.model.song.add_track("Pipe organ") ?? 0
+    let id = s.model.song.set_instrument(track, catalog.PIPES) ?? 0
+    std.hot.box_put<State>(h, move s)
+    assert app_face_open(h, id, 1060.0, 562.0, true) && app_face_front(h, 1)
+    let head = [0u32; 32]
+    let _ = step_surface(h, 1, 0, 0, 0, 0, mut head)
+    let nodes = Vec.filled<ui.engine.A11yNode>(100, ui.engine.A11yNode { id: 0, parent: 0, x: 0.0, y: 0.0, w: 0.0, h: 0.0, label_at: 0, label_len: 0, value_at: 0, value_len: 0, pos_in_set: 0, set_size: 0, role: 0, flags: 0, reserved: 0, pad: 0 })
+    let names = Vec.filled<u8>(16384, 0)
+    let count = read_surface_controls(h, mut nodes).to_u64()
+    assert count >= 23 && read_surface_names(h, mut names) <= 16384
+    let labels = [std.text.from_utf8_slice(names[n.label_at.to_u64()..n.label_at.to_u64() + n.label_len.to_u64()]) ?? "" for n in nodes[0..count]]
+    for i in 0..catalog.PIPES_PARAMS.len() { assert labels.contains(catalog.PIPES_PARAMS[i].name) }
+    let before = po_face_level(h, id)
+    let _ = step_surface(h, 2, 4, 0, 886 * 16, 445 * 16, mut head)
+    let _ = step_surface(h, 3, 3, 0, 886 * 16, 405 * 16, mut head)
+    let _ = step_surface(h, 4, 5, 0, 886 * 16, 405 * 16, mut head)
+    assert po_face_level(h, id) > before && app_face_waits(h)
+    assert app_face_front(h, 0) && take_back(h) && po_face_level(h, id) == before
+    assert app_face_close(h) && close_surface(h)
+}
+
+test "Pipe organ divisions include each split note on the higher manual" {
+    let down = [false; 128]
+    for i in [47u64, 48, 63, 64] { down[i] = true }
+    let notes = po_notes(down, false, 48, 64)
+    assert notes[po_division(catalog.PIPES_SUB_16)][47] && !notes[0][48]
+    assert notes[po_division(catalog.PIPES_PRIN_8)][48] && notes[1][63] && !notes[1][64]
+    assert notes[po_division(catalog.PIPES_VOX_8)][64] && !notes[2][63]
+    for part in po_notes(down, true, 48, 64) { assert part == down }
+}
