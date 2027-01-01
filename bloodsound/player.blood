@@ -17,6 +17,7 @@ pub struct Player {
     priv accordion: Vec<Stream<Accordion>> = []
     priv barrel: Vec<Stream<BarrelOrgan>> = []
     priv pipes: Vec<Stream<PipeOrgan>> = []
+    priv mallets: Mallets = Mallets {}
     priv music_box: Vec<Stream<MusicBox>> = []
     priv mandolin: Vec<Stream<Mandolin>> = []
     priv jazz: Vec<Stream<Resampled<LegacyKeyed<JazzGrand>>>> = []
@@ -71,12 +72,15 @@ pub fn Player.new(id: str, hz: u32) -> Option<Player> {
             player_open(Engine.new(move patch), rate, mut p.patch)
         }
     }
-    if ok { .Some(p) } else { .None }
+    if !ok { return .None }
+    prepare_mallets(mut p, id)
+    .Some(p)
 }
 
 /// Gives the instrument a gesture, which takes effect at the next frame.
 pub fn Player.send(mut p: Player, g: Gesture) {
     if p.horn is .Some(h) { if !horn_accepts(h, g) { return } }
+    if p.mallets.knee > 0.0 && !mallet_send(mut p, g) { return }
     for s in mut p.patch { s.play.send(g, s.frame()) }
     for s in mut p.bass { s.play.send(g, s.frame()) }
     for s in mut p.harpsichord { s.play.send(g, s.frame()) }
@@ -115,6 +119,7 @@ pub fn Player.render(mut p: Player, mut left: [f32], mut right: [f32]) -> bool {
     for s in mut p.waveguide { s.process(none, mut left, mut right) }
     for s in mut p.rhodes { s.process(none, mut left, mut right) }
     for s in mut p.wurli { s.process(none, mut left, mut right) }
+    if p.mallets.knee > 0.0 { mallet_peaks(p.mallets, mut left, mut right) }
     if p.gain != 1.0 { for k in 0..left.len() { left[k] *= p.gain; right[k] *= p.gain } }
     true
 }
@@ -129,7 +134,15 @@ pub fn Player.reset(mut p: Player) {
     for s in mut p.accordion { s.reset(1) }
     for s in mut p.barrel { s.reset(1) }
     for s in mut p.pipes { s.reset(1) }
-    for s in mut p.music_box { s.reset(1) }
+    // Clear the notes, keeping the chosen Ring and music box settings.
+    p.mallets.pedal = 0.0
+    if p.mallets.lift > 0.0 { mallet_pedal(mut p) }
+    for s in mut p.music_box {
+        let touched = s.play.touched
+        s.play.touched = false
+        s.reset(1)
+        s.play.touched = touched
+    }
     for s in mut p.mandolin { s.reset(1) }
     for s in mut p.jazz { s.reset(1) }
     for s in mut p.felt { s.reset(1) }
