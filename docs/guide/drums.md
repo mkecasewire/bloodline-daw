@@ -8,7 +8,7 @@ drawing it yourself, see [Ideas, drummer and drum steps](ideas.md).
 
 ## Nine drum kits
 
-Try the same beat with **Studio**, **Funk** and **Jazz brushes**. Choose **Style** before playback. It stays in the song
+Choose **Nine drum kits** as the instrument, then change **Style** to hear the same beat with **Studio**, **Funk** or **Jazz brushes** before you start playback. The style stays in the song
 and cannot be automated. With **Jazz brushes**, play the snare on key 38 for a tap and 40 for a sweep. Key 46 lets the
 open hat ring until you close it with 42 or the pedal on 44.
 

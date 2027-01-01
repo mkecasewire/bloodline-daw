@@ -68,6 +68,14 @@ Try typing `house` in **Find sounds** for a bass, chords, an arpeggio and drums 
 - You can also drop it into an empty cell of the [launcher](launcher.md). To keep a loop as audio instead of
   notes, [bounce it in place](mixing.md).
 
+## Find a sound to play on the keys
+
+To compare instruments on a part you have written, select its note clip. Press **Ctrl+K**, choose **Find a sound…** and click **All instruments**. Type **woodwinds**. The name on the right tells you which instrument plays each sound.
+
+![Find a sound with All instruments selected and Breathy flute in the Woodwinds results.](flute-sounds.png)
+
+Click **Breathy flute** to hear the part with a softer start. Try **Concert flute** on the same notes. Press **Enter** to keep your choice or **Escape** to go back. For a drum hit or loop to drag into the song, use **Sounds** beside **Project audio** instead.
+
 ## Find a sound by typing
 
 Press **Ctrl+K** and type a word such as **lead**, **warm** or the name of an instrument. Below the commands, tracks, clips and files
