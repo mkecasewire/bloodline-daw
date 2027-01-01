@@ -134,13 +134,26 @@ pub fn draw_face(m: Model, mut v: ui.View<Msg>) {
     }
 }
 
+// Only the printed label is short. The knob still reads the full setting name aloud.
+priv fn plain_face_label(kind: u32, index: u32, name: str) -> str {
+    if kind == catalog.PIPES && index == catalog.PIPES_TREM_RATE { return "Trem. speed" }
+    if kind == catalog.PATCHWORK && name.starts_with("Box ") && !name.ends_with(" kind") {
+        // Keep the box number on each control, including its cable source and amount.
+        let short = name[4..].clone()
+        if short.ends_with(" cable") { return short.replace(" cable", " in") }
+        if short.ends_with(" amount") { return short.replace(" amount", " amt") }
+        return short
+    }
+    name.clone()
+}
+
 // All settings as knobs, for an instrument without a face of its own.
 priv fn draw_plain_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let across = std.f64.max(1.0, std.f64.floor((m.w - 24.0) / 84.0)).to_u64()
     let rows = std.f64.max(1.0, std.f64.floor((m.h - 24.0) / (KNOB_H + 8.0))).to_u64()
     let count = std.num.min(x.params.len(), across * rows)
     for i in 0..count {
-        let name = if m.setting(x.id, i.to_u32()) is .Some((p, _)) { p.name.clone() } else { continue }
+        let name = if m.setting(x.id, i.to_u32()) is .Some((p, _)) { plain_face_label(x.kind, i.to_u32(), p.name) } else { continue }
         at_place(mut v, i, 12.0 + 84.0 * (i % across).to_f64(), 12.0 + (KNOB_H + 8.0) * (i / across).to_f64()) { mut v => knob(mut v, m, x, i.to_u32(), name, 80.0) }
     }
 }
@@ -272,7 +285,11 @@ pub fn app_face_close(handle: u64) -> bool {
     defer { std.hot.box_put<State>(handle, move s) }
     if s.in_front(true) {
         if s.model.menu is .SoundBrowser { s.model.close_sounds() }
-        if s.model.drag.is_some() { s.model.song.commit() }
+        if s.model.drag.is_some() {
+            s.model.song.commit()
+            // Closing during a turn also ends the preview, even without a pointer release.
+            s.model.stale = true
+        }
     }
     s.in_front(false)
     s.model.face.playing = 0
@@ -311,12 +328,18 @@ pub fn app_face_waits(handle: u64) -> bool {
     needed
 }
 
-/// Says that the surface behind has to be drawn again.
+// A picture knob, or the same vertical handle on the plain front.
+fn Model.face_turning(m: Model, id: u32) -> bool {
+    if m.face.front && m.drag is .Some(d) && d.grab is .Handle { id: held, across: .None, up: .Some(_), .. } { return held == id }
+    false
+}
+
+/// Keep sending the edits to the page (and audio), but let the panel catch up on release.
 fn State.tell_other(mut s: State) {
     let .Some(kept) = std.mem.replace(mut s.face, .None) else { return }
     let f = std.Box.into_inner(move kept)
     f.waits = true
-    f.surface.win.invalidate()
+    if !s.model.face_turning(s.model.face.device) { f.surface.win.invalidate() }
     s.face = .Some(std.Box.new(move f))
 }
 
