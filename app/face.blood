@@ -469,15 +469,36 @@ pub fn app_face_action(handle: u64, action: u32) -> bool {
     true
 }
 
-/// Keys C2 through C6 of the open instrument, including notes in the arrangement. The low bit is C2.
+// Low 49 bits mark playable keys. Next seven give the first pitch, then the computer A pitch (128 if elsewhere).
+priv fn Model.face_layout(m: Model) -> u64 {
+    let .Some(t) = m.panel_track() else { return 0 }
+    let .Some(x) = t.instrument else { return 0 }
+    let has = sounds(x)
+    let first = best_c(has, 49, 36)
+    let computer = if m.live_track() == t.id { (12 * (m.live_play.octave + 1)).to_u64() } else { 128u64 }
+    let bits = 0u64
+    for i in 0..49u64 { bits = bits * 2 + if has[first + 48 - i] { 1 } else { 0 } }
+    bits | (first << 49) | (computer << 56)
+}
+
+/// The four octaves in the window and the keys that sound on this instrument.
+@export("app_face_layout")
+pub fn app_face_layout(handle: u64) -> u64 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if s.model.face.front { s.model.face_layout() } else { 0 }
+}
+
+/// The low bit is the first visible key. Include notes in the arrangement.
 @export("app_face_keys")
 pub fn app_face_keys(handle: u64) -> u64 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move s) }
     if !s.model.face.front { return 0 }
+    let first = (s.model.face_layout() >> 49) & 127
     let keys = s.model.sounding_keys()
     let bits = 0u64
-    for i in 0..49u64 { bits = bits * 2 + if keys[84 - i] { 1 } else { 0 } }
+    for i in 0..49u64 { bits = bits * 2 + if keys[first + 48 - i] { 1 } else { 0 } }
     bits
 }
 
