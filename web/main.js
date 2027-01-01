@@ -1,5 +1,6 @@
 // Connects app.wasm to the browser. See "Host glue" in docs/architecture.md.
-import { acceptFiles, besideProject, desktop, desktopCopies, desktopUpdates, download as appDownload, followMenu, followWindow, inputProblem, pathOf, safeForUpdate, windowProgress, windowSong, wording, desktopGuide, desktopNews } from './desktop.js'
+import { acceptFiles, besideProject, coverOverlays, desktop, desktopCopies, desktopUpdates, download as appDownload, followMenu, followWindow, inputProblem, pathOf, safeForUpdate, windowProgress, windowSong, wording, desktopGuide, desktopNews } from './desktop.js'
+import { createScrub } from './scrub.js'
 import { appModule } from './app-module.js'
 import { copyChapters, copyDetails } from './chapters.js'
 import { openAlbum } from './album.js'
@@ -10,7 +11,7 @@ import { readScore } from './score.js'
 import { available, encode } from './encode.js'
 import { createAtRest } from './at-rest.js'
 import { pluginCopies } from './plugin-sounds.js'
-import { convert, createAudio, LAUNCH_GRIDS, LAUNCHES, loadEngine, SHED } from './audio.js'
+import { convert, createAudio, exportEngine, familiesForNotes, LAUNCH_GRIDS, LAUNCHES, loadEngine, loadFamilies, needed, SHED } from './audio.js'
 import { createGapLog } from './load.js'
 import { createComparison } from './load-worker.js'
 import { connectBeats } from './beats.js'
@@ -25,6 +26,7 @@ import { createBuiltin, createMaker, makeUnfinished, noteUnfinished, unfinishedS
 import { createFolderKits } from './kit-from-folder.js'
 import { createSampleFolders } from './sample-folders.js'
 import { connectClipJobs } from './clip-job.js'
+import { createSpeechMusic } from './speech-music.js'
 import { resolveImportTempo } from './decode.js'
 import { createControls } from './controls.js'
 import { createGamepad, createGamepadChoices, GAMEPAD } from './gamepad.js'
@@ -53,7 +55,7 @@ import { convertPluginSettings, decodeSetFile, findOnComputer, unpackSet } from 
 import { canCopy, COPIES, createCopyReminder, createFolderCopies } from './folder-copies.js'
 import { createLiveSets, indexOf, listed, walk } from './live-sets.js'
 import { createHandStyles } from './hand-styles.js'
-import { createHold } from './hold.js'
+import { chooseProject, createHold } from './hold.js'
 import { createLoading } from './loading.js'
 import { apart as layersApart } from './loop-layers.js'
 import { createSongLoading } from './song-loading.js'
@@ -82,7 +84,7 @@ import { createListenFirst, exportMix } from './listen-first.js'
 import { heardPosition, outputDelay } from './output-time.js'
 import { openPluginList } from './plugin-list.js'
 import { talkControls } from './talkback.js'
-import { COMPANION_PAGE, createPlugins, detectSystem, startCompanion } from './plugins.js'
+import { COMPANION, COMPANION_PAGE, createPlugins, detectSystem, startCompanion } from './plugins.js'
 import { createSoundDriver } from './sound-driver.js'
 import { acceptedState, presetPlugin, readPreset, soundOf, writePreset } from './plugin-presets.js'
 import { createPluginTracks, fromBase64, toBase64 } from './plugin-tracks.js'
@@ -289,6 +291,8 @@ const EFFECT = {
   findSimilar: 400,
   beatboxListen: 390,
   beatboxHear: 391,
+  speechListen: 475,
+  speechStop: 476,
   ownTable: 297,
   ownTableFile: 298,
   ampCapture: 333,
@@ -739,7 +743,8 @@ function tellNews(returning) {
 }
 /** Runs a command of the app that the guide names. */
 function runCommand(name) {
-  if (!ui || appFailed || hold.active()) return
+  if (!ui || appFailed) return
+  if (hold.active()) return void hold.defer(() => runCommand(name))
   lend(ui.exports, [new TextEncoder().encode(name)], (ptr, length) => ui.exports.app_run(ui.handle, ptr, length))
   ui.wake()
 }
@@ -867,6 +872,7 @@ const beatbox = tool(show, async () => (await import('./beatbox.js')).createBeat
 const cutPauses = tool(show, async () => (await import('./cut-pauses.js')).createCutPauses({ ui: () => ui, store }), 'stop')
 const findParts = tool(show, async () => (await import('./find-parts.js')).createFindParts({ ui: () => ui, store, report: show }), 'stop')
 const clipJobs = connectClipJobs({ ui: () => ui, store, importSample, enqueue, report: show, forget: takeBack })
+const speechMusic = createSpeechMusic({ ui: () => ui, store, report: show })
 const painting = paintView(surface, store, () => clipJobs.after, show)
 for (const effect of webEffects) clipJobs.register(effect.name, new URL('./effects/worker.js', import.meta.url))
 const ideas = tool(show, async () => (await import('./ideas.js')).createIdeas({
@@ -1017,8 +1023,18 @@ const audio = createAudio({
   },
   onRenew: renewed,
   onLoading: () => songLoading.check(),
+  onMissingFamilies(ids) {
+    const names = ids.length && ui && !appFailed && trackNames(projectJson(ui.handle), ids)
+    const text = ids.length ? `Missing instruments keep ${names || 'the blood-sound tracks'} silent. Retrying the download automatically.` : ''
+    if (troubles.get('instruments') !== text) trouble('instruments', text)
+  },
   onTooLoud,
 })
+const scrub = createScrub({
+  context: audio.context, readPlan, store, load: audio.load, report: show,
+  recording: () => !!take || cellTake.active() || liveTake.active() || !!recorder?.recording(),
+})
+addEventListener('blur', scrub.stop)
 arriving = audio.arriving
 audio.guard(settings.get('loudGuard') !== false)
 const harmonies = tool(show, async () => (await import('./harmonies.js')).createHarmonies({
@@ -1118,6 +1134,7 @@ function disableApp() {
 
 function onAppError(error) {
   faults.error(error)
+  notice.parentElement.hidden = false
   disableApp()
   problems.notice('app', error)
 }
@@ -1201,7 +1218,9 @@ async function startRide(whole) {
   }
   try {
     const [track, ...clips] = pull(x, Float64Array, (ptr, n) => x.app_ride_clips(handle, ptr, n))
-    const [plan, wasm] = whole ? await Promise.all([finishedPlan(), loadEngine()]) : []
+    // One after the other, because the plan tells what the engine needs.
+    const plan = whole ? await finishedPlan() : undefined
+    const wasm = plan && await loadEngine(plan)
     if (ride !== mine) return
     const worker = new Worker(new URL('./ride-worker.js', import.meta.url), { type: 'module' })
     mine.worker = worker
@@ -2020,7 +2039,7 @@ addEventListener('keydown', (event) => {
   ui.wake()
 }, { capture: true })
 
-listenForTunes(() => (ui && !appFailed ? ui : null))
+listenForTunes(() => (ui && !appFailed ? ui : null), globalThis, familiesForNotes)
 
 problems.step('open')
 const saved = await store.project().catch((error) => {
@@ -2034,7 +2053,7 @@ try {
   const coming = saved && store.writable() ? unfinishedSounds(store.song()) : null
   const reading = saved && store.steps()
   const opened = await start({
-    wasmModule: appModule, onFrame, problems, onAppError,
+    wasmModule: appModule, onFrame, problems, onAppError, deferShortcut: hold.shortcut,
     // The button for the companion depends on the system, and the whole bar moves with it. The keys of another program are not the same on a Mac.
     beforeFirst: ({ exports, handle }) => exports.app_system(handle, detectSystem()),
   })
@@ -2042,6 +2061,8 @@ try {
   if (appFailed) throw Error('The editor stopped during startup.')
   document.getElementById('opening')?.remove()
   ui = opened
+  // An unpaired browser does not start a search, so there is no list to wait for.
+  if (!plugins.known()) sendCompanion({ state: COMPANION.missing })
   settle(unmix.start())
   // After the interface has its listeners, so that it sees what a key did.
   createThrowKey({
@@ -2124,8 +2145,8 @@ try {
       ui.wake()
     },
   })
-  else if (navigator.serviceWorker && !navigator.serviceWorker.controller) settle(loadEngine().catch(() => {}).then(() => startOffline(offerUpdate, updateNotice)))
-  else startOffline(offerUpdate, updateNotice)
+  else if (navigator.serviceWorker && !navigator.serviceWorker.controller) settle(loadEngine().catch(() => {}).then(() => startOffline(offerUpdate, updateNotice, loadFamilies)))
+  else startOffline(offerUpdate, updateNotice, loadFamilies)
   tellNews(!!saved)
   settle(resumeMidi())
   settle(controls.resume().then(ok => {
@@ -2211,7 +2232,7 @@ function aimKeys() {
   const track = ui.exports.app_live_track(ui.handle)
   // The notes on the track before end first, through its own effects.
   livePlay.useSurface(ui.exports.app_surface_keys(ui.handle))
-  livePlay.setTrack(onStage() ? 0 : track, ui.exports.app_live_fingers(ui.handle))
+  livePlay.setTrack(onStage() ? 0 : track, ui.exports.app_live_fingers(ui.handle), ui.exports.app_live_octave(ui.handle))
   const second = onStage() ? 0 : ui.exports.app_gamepad_track(ui.handle)
   players.aim()
   const wanted = !onStage() && !!ui.exports.app_gamepad_wanted(ui.handle)
@@ -2232,7 +2253,7 @@ function update(fromWindow = false) {
   spectrum(ui)
   painting(ui)
   for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
-  film.covers(!!ui.exports.app_video_covers(ui.handle))
+  coverOverlays(!!ui.exports.app_page_waits(ui.handle), notice.parentElement, film)
   const now = aimKeys()
   if (now === revision) return
   problems.step('edit')
@@ -2290,6 +2311,8 @@ function changeNotes(track) {
 }
 
 function perform(effect, argument) {
+  if (effect >= 13690 && effect <= 13695) return scrub.request(effect, argument)
+  if ([EFFECT.play, EFFECT.stop, EFFECT.record, EFFECT.cellTake, EFFECT.preview, EFFECT.newProject].includes(effect)) scrub.stop()
   // Both lists wait for an answer, also after Cancel.
   if (effect === SONGS.open) return hold.replace('Opening the song…', (wanted) => songs(effect, argument, wanted), () => enqueue(() => songs(SONGS.list)))
   if (Object.values(SONGS).includes(effect)) return enqueue(() => songs(effect, argument))
@@ -2582,7 +2605,7 @@ function perform(effect, argument) {
     case EFFECT.creditPage:
       return window.open(['https://github.com/LordEmonad/bloodsynth', 'bloodsynth/LICENSE.txt', 'https://github.com/jondot/dripsynth',
         'drip/LICENSE.txt', 'drip/NOTICE.txt', 'drip/LICENSE-Apache-2.0.txt', 'https://github.com/binpas/synthin',
-        'synthin/NOTICE.txt'][argument], '_blank', 'noopener')
+        'synthin/NOTICE.txt', 'bloodsound/NOTICE.txt'][argument], '_blank', 'noopener')
     case EFFECT.sixFile:
       return chooseSixVoices()
     case EFFECT.tidyJob:
@@ -2607,8 +2630,14 @@ function perform(effect, argument) {
       return saveCopy()
     case EFFECT.catchIdea:
       return argument === 3 ? saveCopy(shareFile) : argument === 1 ? enqueue(() => catchIdea(argument)) : hold.replace('Making a new song…', () => catchIdea(argument), () => tellCaught(''))
-    case EFFECT.chooseFile:
-      return projectPicker.click()
+    case EFFECT.chooseFile: {
+      const text = 'The browser needs another click to open a file.'
+      takeBack(text)
+      return chooseProject(projectPicker, (label, act) => {
+        offers.set(text, [label, act])
+        show(text)
+      })
+    }
     case EFFECT.openFile: {
       cancelDemo()
       const file = projectFile
@@ -2693,7 +2722,7 @@ function perform(effect, argument) {
     case EFFECT.keyNames: return settle(openKeyNames(ui, download, () => runCommand('Playing styles…')))
     case EFFECT.playingStyles: return settle(openPlayingStyles(ui, (on) => settings.set('stylesPlayed', on)))
     case EFFECT.face: return settle(openFace(ui, Math.abs(argument), { automatic: argument < 0,
-      onAppError, update: () => update(true), listen: livePlay.listen,
+      onAppError, say, update: () => update(true), listen: livePlay.listen,
       press(pitch) {
         if (appFailed) return
         if (pitch !== null) { audio.gesture(); aimKeys() }
@@ -2792,6 +2821,8 @@ function perform(effect, argument) {
     case EFFECT.findSimilar: return similar.search(argument)
     case EFFECT.beatboxListen: return beatbox.listen(argument)
     case EFFECT.beatboxHear: return beatbox.hear(argument)
+    case EFFECT.speechListen: return speechMusic.listen(argument)
+    case EFFECT.speechStop: return speechMusic.stop()
     case EFFECT.ownTable: return ownTables.perform(argument)
     case EFFECT.ownTableFile: return ownTables.save(argument)
     case EFFECT.ampCapture: return ampCaptures.perform(argument)
@@ -3459,7 +3490,9 @@ function createCheck(answer, calls) {
       update(-1, new TextEncoder().encode(error.message?.slice(0, 512) || 'The mix check failed.'))
     }
     try {
-      const [plan, wasm] = await Promise.all([finishedPlan(), loadEngine()])
+      // One after the other, because the plan tells what the engine needs.
+      const plan = await finishedPlan()
+      const wasm = await loadEngine(plan)
       if (running !== check) return
       const worker = new Worker(new URL('./advice-worker.js', import.meta.url), { type: 'module' })
       check.worker = worker
@@ -3575,7 +3608,7 @@ function readPlan(material = 0, name = 'app_plan') {
   if (appFailed) return new Float64Array(0)
   const { exports, handle } = ui
   try {
-    return pull(exports, Float64Array, (ptr, length) => exports[name](handle, material, ptr, length))
+    return needed(pull(exports, Float64Array, (ptr, length) => exports[name](handle, material, ptr, length)))
   } catch (error) {
     if (error instanceof WebAssembly.RuntimeError) onAppError(error)
     throw error
@@ -3831,7 +3864,7 @@ function addSteps({ steps, bars, meter, swing, grid }) {
 const media = connectFolders({
   picker: document.getElementById('import-folder'),
   enqueue: (job) => enqueue(() => { problems.step('import'); return job() }),
-  show, status, decode: (file, signal) => decodeToStore(file, signal, { decode: audio.decode, store }), loading: trackCard, openOurFile, openLiveSet, openPresets, openFmBanks, openVital, openTracker, openVideo: (file) => film.open(file), openTuning, importMidi, importScore, importGuitarPro, importLyrics, importFile,
+  show, status, decode: (file, signal) => decodeToStore(file, signal, { decode: audio.decode, store, status }), loading: trackCard, openOurFile, openLiveSet, openPresets, openFmBanks, openVital, openTracker, openVideo: (file) => film.open(file), openTuning, importMidi, importScore, importGuitarPro, importLyrics, importFile,
   offerSong(files) {
     lend(ui.exports, [new TextEncoder().encode(JSON.stringify(files))], (ptr, length) => ui.exports.app_song_files(ui.handle, ptr, length))
     ui.wake()
@@ -4397,31 +4430,29 @@ async function recover(starting = false) {
 /** Hands a MIDI file to the app, which says in the status bar what came of it. */
 async function importMidi(file, x, y) {
   if (file.size > MAX_MIDI_BYTES) throw Error('it is too large')
-  importNotes('app_midi_import', file, new Uint8Array(await file.arrayBuffer()), x, y)
+  await importNotes('app_midi_import', file, new Uint8Array(await file.arrayBuffer()), x, y)
 }
 
 /** Does the same with a Guitar Pro file. */
 async function importGuitarPro(file, x, y) {
-  importNotes('app_guitarpro_import', file, await readGuitarPro(file), x, y)
+  await importNotes('app_guitarpro_import', file, await readGuitarPro(file), x, y)
 }
 
-function importNotes(call, file, bytes, x, y) {
+async function importNotes(call, file, bytes, x, y) {
   const { exports, handle } = ui
+  const available = await familiesForNotes()
+  if (handle !== ui.handle) return
   const name = new TextEncoder().encode(file.name.replace(/\.[^.]+$/, '') || file.name)
   status('')
-  lend(exports, [name, bytes], (...slices) => exports[call](handle, ...slices, x, y))
+  lend(exports, [name, bytes], (...slices) => exports[call](handle, ...slices, x, y, !available))
   ui.wake()
 }
 
 /** Hands sheet music to the app, which shows what is in it, or says in the status bar why it cannot. */
 async function importScore(file, x, y) {
-  const { exports, handle } = ui
   const bytes = await readScore(file)
   await sayFirst(`Reading ${file.name}…`)
-  const name = new TextEncoder().encode(file.name.replace(/\.[^.]+$/, '') || file.name)
-  status('')
-  lend(exports, [name, bytes], (...slices) => exports[/\.abc$/i.test(file.name) ? 'app_abc_open' : 'app_score_open'](handle, ...slices, x, y))
-  ui.wake()
+  await importNotes(/\.abc$/i.test(file.name) ? 'app_abc_open' : 'app_score_open', file, bytes, x, y)
 }
 
 /** Has a worker read sounds made for Vital. The app then shows what comes in and what does not. */
@@ -5783,7 +5814,7 @@ async function findTempo({ rate, channels, frames = channels[0].length, read }) 
 
 /** Starts a worker for one question and returns its answer. */
 async function renderPart(job, transfer) {
-  return ask(new URL('./render-worker.js', import.meta.url), { ...job, wasm: await loadEngine() }, transfer)
+  return ask(new URL('./render-worker.js', import.meta.url), { ...job, wasm: await loadEngine(job.plan) }, transfer)
 }
 
 function giveSounds(name, json) {
@@ -6199,7 +6230,7 @@ async function finerTrial(settings) {
   }
   try {
     const plan = readPlan()
-    const wasm = await loadEngine()
+    const wasm = await loadEngine(plan)
     const heard = samplesSoon(plan, trialAt(settings.start_s, settings.end_s), 2 * TRIAL_S)
     const samples = []
     let seconds = 0
@@ -6220,7 +6251,11 @@ async function finerTrial(settings) {
 /** Has a worker make the files of `settings` from what `takeSong` gave. `job` holds the worker, and its controller stops it. */
 async function renderExport(job, { plan, saved, picture, audio: heard }, settings, progress) {
   const projectRate = audio.sampleRate()
-  const wasm = await loadEngine()
+  const wasm = await exportEngine(plan, (ids) => {
+    job.controller.signal.throwIfAborted()
+    const names = trackNames(saved, ids) || 'the blood-sound tracks'
+    return confirm(`The instruments for ${names} could not be downloaded. Export with those tracks silent?`)
+  })
   job.controller.signal.throwIfAborted()
   const { stems } = settings
   // Copied, so that audio the store still holds is never detached by the transfer.
@@ -6780,6 +6815,7 @@ function enginePlan(material) {
 async function switchSong(enter, title = 'Opening the song…') {
   if (take || cellTake.active()) throw Error('Stop recording before you open another project.')
   window.faceLink?.close()
+  scrub.stop()
   restoring = true
   // Also when nobody asked for it through `hold`. What is changed after this save would be in no song.
   const end = hold.start(title)
@@ -6807,6 +6843,7 @@ async function switchSong(enter, title = 'Opening the song…') {
     support.stop()
     similar.stop()
     beatbox.stop()
+    speechMusic.stop()
     clipJobs.perform(68, 0, audio.preview) // Cancel prepared audio before sample IDs change.
     audio.preview.select(0)
     stretches.forget()
@@ -6827,6 +6864,7 @@ async function switchSong(enter, title = 'Opening the song…') {
     if (saveState === SAVE.saving) sendHostState(store.writable() ? SAVE.saved : SAVE.failed)
     if (saveState !== SAVE.failed) storedRevision = revision
     if (desktop) windowSong(projectJson(ui.handle))
+    if (done !== false) hold.changed()
     return done
   } finally {
     tab.song = store.song()
@@ -6941,6 +6979,7 @@ async function restore(id, wanted) {
 
 /** A new song: from a template, numbered from 1, or else from the one that a person wants for every new song. */
 async function newSong(template, wanted) {
+  // Open the full template even offline. Playback fetches any missing instruments when it can.
   const own = template ? null : await ownTemplates.forNewSong()
   if (!wanted()) return
   return own ? openTemplate(own.name, own.checked) : emptySong(template)
@@ -7447,7 +7486,7 @@ async function bringBack({ songs, all, templates, sounds, settings: values }, pr
         // Its audio is let go of before the versions come.
         const stored = await readSong(song).then((unpacked) => {
           const { json, samples, plugins } = checkProject(song.name, unpacked)
-          return store.openProject(json, samples, undefined, undefined, plugins)
+          return store.openProject(json, samples, undefined, undefined, plugins, { restored: true })
         })
         // openProject can succeed in memory alone. The list row is committed with the song and its audio.
         let saved = false

@@ -12,6 +12,9 @@ and there is room above the panel, its window opens in the song. The space bar s
 computer keys still play notes. Escape closes the window. Opening a song or changing tracks leaves a closed window closed.
 
 For just the panel, turn off **Open instrument windows by themselves** in **Preferences › Appearance**.
+
+On a small screen the window leaves out its keys to keep its words readable: **Keys** in its title shows them again. If it would
+still be too small, only the panel opens, and **Window** opens the drawing over the song.
 This choice applies to all your songs here. It also applies to running VST3 and CLAP plugins, which open their
 own windows when you open the instrument or choose the effect.
 
@@ -327,6 +330,37 @@ down as the song plays. **Closed**, **Half** and **Open** move the lid.
 - **Dampers** sets how fast a note ends after the key, and **Ring** how long it lasts while you hold it. The highest keys have no dampers, as in a
   real piano, and ring on by themselves.
 
+## Pianos from blood-sound
+
+Choose **Piano** to move the microphones, **Electric keys** to set the pickup distance, or the pianos from **blood-sound** to
+compare seven keyboards with the same passage. Start on middle C. Each control starts at zero, the sound of the instrument as made.
+
+- Try **Jazz grand** for a close sound, **Concert grand** for ringing chords or **Waveguide grand** for a lively bass.
+  Raise **Unison** to hear the strings of one key beat against each other. **Stretch** lifts the upper overtones.
+- For a quiet verse, try **Felt upright** with **Felt** turned up, or **Felt grand** for a softer attack and a long tail.
+  Turn up **Key noise** to hear the action. A control only changes an instrument with that part.
+- Play **Tine piano** or **Reed piano** harder for a sharper edge. Raise **Drive** to push the amplifier.
+  **Tremolo** moves the tines between the speakers and makes the reeds pulse. Then set **Tremolo speed**.
+- Hold the sustain pedal and play the same key again to hear a fresh attack over the ringing note.
+  Try the soft pedal before striking a chord for a gentler start.
+
+## Plucked strings
+
+Pick one of three basses, four guitars, two harps, mandolin, harpsichord, pizzicato strings or psaltery.
+The middle of each setting keeps the sound of that instrument. A setting for a part it lacks has no effect.
+
+- Turn **Sustain** down before playing the guitar for the short sound of a palm resting on the strings.
+  Leave it in the middle for an open sound. **Ring** changes how long the note lasts after you lift your finger.
+- For a clearer start, turn up **Pluck noise** or **Thump**. Try **Buzz** on the upright bass.
+- On the mandolin, **Pair tuning** sets the difference in pitch between the two strings of a pair.
+  Turn up **Pick delay** to hear the pick cross from one to the other.
+- On the harpsichord, raise **Unison** to double the note or **Octave** to add a higher string.
+
+A guitar has six strings and a bass has four. When a new note needs a string that is already sounding,
+it cuts the old note short. In a seven-note guitar chord at least one note gives way. Even a smaller
+chord can lose a note if several low notes need the same string. Try moving one up an octave.
+Keys far outside the range of each instrument are silent.
+
 ## Strummed guitar: chords as on a guitar
 
 Choose **Strummed guitar** and hold a chord. It takes the grip that a guitarist would take, the same one that
@@ -342,6 +376,45 @@ Choose **Strummed guitar** and hold a chord. It takes the grip that a guitarist 
 - **Pick** goes from soft fingers to a hard pick, and **Struck at** from the bridge to the neck. **Palm mute** rests the hand on the strings.
 - **Capo** holds the chords higher up the neck, so that more open strings ring.
 - **Finger noise** is the squeak when the chord changes. At 0 there is none.
+
+## Bowed strings, bars and glass
+
+Hold a note on **Solo violin**, **Viola** or **Cello**. Press the next key before you let go and the player changes pitch in one bow.
+Leave a gap longer than 15 milliseconds to start a fresh bow. Notes within 10 milliseconds of each other sound together as a chord.
+Use **Scoop** to slide into a note and **Vibrato** to widen the sway once it settles.
+
+On **Chamber strings**, turn up **Width** to spread the players across the speakers. Add **Stagger** to hear their bows start a little
+apart, **Detune** for small differences in pitch and **Swell** to bring out the middle of a long note.
+
+Give **Bowed vibraphone** and **Bowed piano** time to sing. Shorten **Attack** for quicker notes, or raise **Grip** for more bite.
+On **Bowed glass** and **Bowed mug**, raise **Split** to hear two pitches and **Circling** to move faster between them.
+
+Zero keeps each instrument's own sound. A setting only affects instruments that use it. Keys outside the playing range stay silent.
+
+## Mallets, bells and found objects
+
+Try **Vibraphone** with a short note, then hold the same key. Letting go brings a damper down
+on the bar. Turn **Release** up to slow it down. Turn **Ring** down for a short tap or up to let
+the sound last. Above the middle, Ring also lifts the damper. All the way up, the note rings
+freely even after you let go.
+
+- **Tubular bells** and **Celesta** have dampers too. The highest celesta notes (key 96 and up)
+  always ring freely.
+- **Marimba**, **Xylophone**, **Glockenspiel**, **Kalimba**, **Hand chimes** and **Timpani**
+  fade on their own, however short the note. Try **Tap** and **Thump** to change the stroke.
+  **Touch** spreads soft and hard strokes further apart in volume. **Variation** makes repeated
+  strokes less even. **Soft strokes** takes the edge off the quietest ones.
+- In **Music box**, a tooth rings until the next pin catches it. Close the **Lid** for a muffled
+  sound or bring up **Pin click** and **Shimmer** to hear the mechanism and the other teeth.
+- **Mugs** plays a different pitch on each key. **One mug** hits the same cup in different places.
+  Both ring after you let go. Try **Hardness** to change the tip that strikes the cup.
+- Hold a key to brush a **Brushed bronze plate** or **Brushed piano strings**. **Brush speed**
+  sets how fast the brush circles and **Swirl** brings out each turn. Try **Wires** and **Hiss**
+  for a rougher sound. Letting go lifts the brush. The plate rings on. The strings have dampers
+  below key 89.
+
+**Brightness** and **Ring** work on all fourteen sounds. The middle of each setting gives the
+original sound. Keys far outside the playing range stay silent.
 
 ## Winds and brass
 
@@ -359,6 +432,18 @@ The sounds are calculated, not recorded.
 - Under **Vibrato**, **Amount** begins after [**Delay**](words.md#delay), so short notes stay plain.
 - **Width** spreads the players of a section from side to side.
 
+## Horns and saxes
+
+Choose a trumpet, muted trumpet, trombone, French horn, tuba or one of four saxophones. For four players together, choose **Brass section**. Play softly for a darker tone.
+Strike harder to blow harder. A key far outside the player's range stays silent.
+
+- Overlap notes to slur a melody. Leave more than 15 ms between them to hear a fresh **Tongue** attack.
+  Notes that start within 10 ms of one another get separate players. This works both on the keyboard and in a clip.
+- Hold a long note to hear **Vibrato** come in. Turn **Scoop** down to slide up into the note.
+- Turn **Mute** up on the trumpet or trombone, or down to open up the muted trumpet.
+  On alto, tenor and baritone sax, turn **Subtone** up for a gentler, breathier sound. Try **Growl** or **Flutter** for a rough edge.
+- Return any setting to zero to hear the player's usual sound.
+
 ## Pipe organ
 
 Choose **Pipe organ** for a church organ with twelve stops, from **Subbass 16'** and **Principal 8'** up to **Mixture IV**, **Trumpet 8'**, **Bassoon 16'** and **Vox humana 8'**.
@@ -373,6 +458,23 @@ Choose **Pipe organ** for a church organ with twelve stops, from **Subbass 16'**
   Pull at least one stop for each part you want to hear.
 - Press harder to raise the level. The recorded wheel moves the same shutters as the live one.
 - The starting sounds add **Room** as a separate effect unless the track already has one.
+
+## Organs and accordion from blood-sound
+
+Choose **Organ** to type a drawbar setting or **Pipe organ** to split the keyboard, and try these four for a
+percussive lead, a small group of pipes, a hand crank or the shimmer of several reeds.
+
+- **Tonewheel organ** plays the upper keyboard only. Hold a chord and raise **Speaker speed** to hear the
+  speaker speed up. Lift all the keys to hear **Percussion** again on the next note. Turn it off to use the
+  highest drawbar, **1'**. **Chorus** offers three depths of vibrato alone, then three mixed with the steady note.
+- On **Small pipe organ**, start with **8'** alone. Add **4'** for an octave above and **Mixture** for a bright
+  edge. Raise **Wind sag** to hear the pipes dip in pitch as you add notes.
+- On **Barrel organ**, raise **Wobble** to hear each turn of the handle. **Crank speed** changes how fast it
+  turns and **Wear** lets the pipes drift apart in pitch.
+- On **Musette accordion**, raise **Musette** to bring in the extra reeds and **Beating** to make them shimmer
+  faster. Move **Bellows** to shape a long note.
+
+The keys run from C2 to C7, with one more octave below on **Small pipe organ**.
 
 ## Accordion, harmonica and melodica
 
@@ -393,6 +495,21 @@ Turn **Beating** up for a faster shimmer. It sets the distance between the middl
   faster, and up or down for **Bellows**.
 - **Wheel** chooses between vibrato, pushing the bellows, opening the hands and bending down.
   The pitch wheel bends either way as usual.
+
+## Woodwinds from blood-sound
+
+Choose **Woodwinds** for a solo with automatic slurs or a harmonica chord. Choose **Winds and brass** for a whole section or to change the shape of the tube.
+
+In the **Woodwinds** window, click **Concert flute** and play a few notes. Switch to **Piccolo** in the same row and try them again. If a low note goes quiet, check the [player’s range](notes.md).
+
+![Concert flute in the Woodwinds window, with the other players along the top.](woodwinds-window.png)
+
+Choose a concert flute, piccolo, oboe, clarinet, bassoon, recorder, ocarina or harmonica.
+Hold one key until you play the next to join the notes in one breath. Leave a short gap for a fresh attack.
+It works the same way when you draw the notes. Strike several keys together for a chord.
+
+Turn **Tongue** up for crisp starts and **Breath noise** up to hear more air. Try **Scoop** to slide into the pitch
+and **Vibrato** for a sway on long notes. At zero each setting follows the instrument you chose.
 
 ## Voices: let them sing
 

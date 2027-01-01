@@ -1,0 +1,258 @@
+/// `WaveguideGrand`: a concert grand whose strings are real traveling waves. The hammer's first wave
+/// comes from the measured piano, partial by partial; after one round trip it lives in the delay
+/// lines alone, where stiffness, losses, unison beating and the dampers act on the wave itself.
+/// Knock, pedals, sympathetic strings and room are played by the shared `PianoCore`.
+namespace bloodsound
+
+priv const WG_JOIN: u64 = 192 // frames over which the string takes over from the laid-down wave
+
+/// The moving part of one struck key. Lanes are the four loops of `WgKey`.
+priv struct WgString {
+    priv left: Vec<simd<f32, 4>>
+    priv right: Vec<simd<f32, 4>>
+    priv head: u64 = 0
+    priv on: bool = false
+    priv first: u64 = 0          // the first wave's partials in the voice's bank
+    priv count: u64 = 0
+    priv join: u64 = 0           // frame at which the string starts to take over
+    priv back: [u64; 4] = [0; 4]
+    priv level: bool = false     // all four read offsets agree
+    priv chain: u64 = 0
+    priv a1: [simd<f32, 4>; 14] = [std.simd.f32x4.splat(0.0); 14]
+    priv a2: [simd<f32, 4>; 14] = [std.simd.f32x4.splat(0.0); 14]
+    priv l1: [simd<f32, 4>; 14] = [std.simd.f32x4.splat(0.0); 14]
+    priv l2: [simd<f32, 4>; 14] = [std.simd.f32x4.splat(0.0); 14]
+    priv r1: [simd<f32, 4>; 14] = [std.simd.f32x4.splat(0.0); 14]
+    priv r2: [simd<f32, 4>; 14] = [std.simd.f32x4.splat(0.0); 14]
+    priv frac: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    priv fl: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    priv fr: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    priv pole_mid: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    priv pole_top: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    priv ml: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    priv mr: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    priv tl: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    priv tr: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    priv mid: simd<f32, 4> = std.simd.f32x4.splat(1.0)
+    priv top: simd<f32, 4> = std.simd.f32x4.splat(1.0)
+    priv top_to: simd<f32, 4> = std.simd.f32x4.splat(1.0)
+    priv top_free: simd<f32, 4> = std.simd.f32x4.splat(1.0)
+    priv gain: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    priv gain_to: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    priv gain_free: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    priv felt: f32 = 0.0
+    priv felt_top: f32 = 0.0
+    priv out: f32 = 1.0
+    priv power: f32 = 0.0
+}
+
+/// `strung` allocates the delay lines; pianos without loops keep empty ones.
+priv fn wg_string_new(strung: bool) -> WgString {
+    let n: u64 = if strung { WG_RING } else { 0 }
+    let z = std.simd.f32x4.splat(0.0)
+    WgString { left: Vec.filled(n, z), right: Vec.filled(n, z) }
+}
+
+/// Lays the first wave of a fresh strike into the voice's bank, one quad per partial with a lane for
+/// each loop, and readies the empty string to take it over.
+priv fn wg_launch(mut v: PvVoice, k: WgKey, tones: [[WgTone; 4]; 64], counts: [u8; 64], ramps: [f32; 3]) {
+    let zero = std.simd.f32x4.splat(0.0)
+    v.wave.first = v.quads
+    v.wave.count = 0
+    for n in 1..=k.count {
+        if counts[n] == 0 || v.wave.first + v.wave.count >= PV_QUADS { continue }
+        let p = WgPartial { n, hz: k.turn[n][0] * SR_F64 / std.f64.TAU, count: counts[n].to_u64(), tones: tones[n] }
+        let fall: [f64; 4] = [0.0; 4]
+        let turn: [f64; 4] = [0.0; 4]
+        for j in 0..4 {
+            fall[j] = k.fall[n][j] * SR_F64
+            turn[j] = k.turn[n][j] * SR_F64
+        }
+        let start = wg_share(p, fall, turn, k.cents)
+        let a = PvLane4 {}
+        let g = PvGain4 {}
+        for j in 0..4 {
+            let r = std.f64.exp(-k.fall[n][j])
+            a.x[j] = 1.0
+            a.c[j] = (r * std.f64.cos(k.turn[n][j])).to_f32()
+            a.s[j] = (r * std.f64.sin(k.turn[n][j])).to_f32()
+            g.lx[j] = start[j][0].to_f32()
+            g.ly[j] = start[j][1].to_f32()
+            g.rx[j] = start[j][2].to_f32()
+            g.ry[j] = start[j][3].to_f32()
+        }
+        let ramp = ramps[if p.hz < 600.0 { 0 } else if p.hz < 2400.0 { 1 } else { 2 }]
+        v.ramp_end = std.num.max(v.ramp_end, ramp.to_u64() + 1)
+        pv_store(mut v, a, g, [1.0 / ramp; 4], [k.drag[n]; 4])
+        v.wave.count += 1
+    }
+    // The bank past the knock belongs to the string from here on.
+    v.quads = v.wave.first
+    for x in mut v.wave.left { x = zero }
+    for x in mut v.wave.right { x = zero }
+    v.wave.head = 0
+    v.wave.on = v.wave.count > 0
+    v.wave.join = v.ramp_end + (k.trip * 1.12).to_u64() + 360
+    v.wave.back = k.back
+    v.wave.level = k.back[0] == k.back[1] && k.back[0] == k.back[2] && k.back[0] == k.back[3]
+    v.wave.chain = k.chain
+    for i in 0..WG_CHAIN {
+        v.wave.a1[i] = std.simd.f32x4.splat(k.a1[i])
+        v.wave.a2[i] = std.simd.f32x4.splat(k.a2[i])
+        v.wave.l1[i] = zero
+        v.wave.l2[i] = zero
+        v.wave.r1[i] = zero
+        v.wave.r2[i] = zero
+    }
+    v.wave.frac = std.simd.f32x4.from_array(k.frac)
+    v.wave.fl = zero
+    v.wave.fr = zero
+    v.wave.ml = zero
+    v.wave.mr = zero
+    v.wave.tl = zero
+    v.wave.tr = zero
+    v.wave.pole_mid = std.simd.f32x4.splat(k.pole_mid)
+    v.wave.pole_top = std.simd.f32x4.splat(k.pole_top)
+    v.wave.mid = std.simd.f32x4.from_array(k.mid)
+    v.wave.top = std.simd.f32x4.from_array(k.top)
+    v.wave.top_to = v.wave.top
+    v.wave.top_free = v.wave.top
+    v.wave.gain = std.simd.f32x4.from_array(k.gain)
+    v.wave.gain_to = v.wave.gain
+    v.wave.gain_free = v.wave.gain
+    v.wave.felt = k.felt
+    v.wave.felt_top = k.felt_top
+    v.wave.out = 1.0
+    v.wave.power = 0.0
+}
+
+/// Presses the damper on the traveling wave, and on whatever part of the first wave is still being
+/// laid down.
+priv fn wg_press(mut v: PvVoice, press: f32) {
+    v.wave.gain_to = v.wave.gain_free * std.simd.f32x4.splat(fast_exp(-press * v.wave.felt))
+    v.wave.top_to = v.wave.top_free * std.simd.f32x4.splat(fast_exp(-press * v.wave.felt_top))
+    for q in v.wave.first..(v.wave.first + v.wave.count) {
+        let m = std.simd.f32x4.splat(fast_exp(-v.damp[q][0] * press * 0.11512925 / SR_F32))
+        v.c[q] = v.free_c[q] * m
+        v.s[q] = v.free_s[q] * m
+    }
+}
+
+/// Runs the string and adds what reaches the two ears.
+@budget(max_heap_allocs: 0)
+priv fn wg_render(mut v: PvVoice, frames: u64, gain: [f32; 64], mut al: [simd<f32, 4>; 64], mut ar: [simd<f32, 4>; 64]) {
+    let zero = std.simd.f32x4.splat(0.0)
+    let one = std.simd.f32x4.splat(1.0)
+    let first_l: [simd<f32, 4>; 64] = [zero; 64]
+    let first_r: [simd<f32, 4>; 64] = [zero; 64]
+    let until = v.wave.join + WG_JOIN
+    let laying = v.age < until
+    if laying {
+        let flat: [f32; 64] = [1.0; 64]
+        let from = v.wave.first
+        let to = from + v.wave.count
+        let rising = v.age < v.ramp_end
+        pv_bank(mut v, from, to, frames, rising, flat, mut first_l, mut first_r)
+    }
+    let half = std.simd.f32x4.splat(0.5)
+    let is0 = std.simd.f32x4.from_array([1.0, 0.0, 0.0, 0.0]) > half
+    let is1 = std.simd.f32x4.from_array([0.0, 1.0, 0.0, 0.0]) > half
+    let is2 = std.simd.f32x4.from_array([0.0, 0.0, 1.0, 0.0]) > half
+    let ease = std.simd.f32x4.splat(0.012)
+    let pm = v.wave.pole_mid
+    let pt = v.wave.pole_top
+    let om = one - pm
+    let ot = one - pt
+    let chain = v.wave.chain
+    let b0 = WG_RING - v.wave.back[0]
+    let b1 = WG_RING - v.wave.back[1]
+    let b2 = WG_RING - v.wave.back[2]
+    let b3 = WG_RING - v.wave.back[3]
+    let mask = WG_RING - 1
+    let energy = zero
+    for i in 0..frames {
+        let h = v.wave.head
+        let yl = v.wave.left[(h + b0) & mask]
+        let yr = v.wave.right[(h + b0) & mask]
+        if !v.wave.level {
+            let i1 = (h + b1) & mask
+            let i2 = (h + b2) & mask
+            let i3 = (h + b3) & mask
+            yl = std.simd.f32x4.select(is0, yl, std.simd.f32x4.select(is1, v.wave.left[i1], std.simd.f32x4.select(is2, v.wave.left[i2], v.wave.left[i3])))
+            yr = std.simd.f32x4.select(is0, yr, std.simd.f32x4.select(is1, v.wave.right[i1], std.simd.f32x4.select(is2, v.wave.right[i2], v.wave.right[i3])))
+        }
+        let fa = v.wave.frac
+        let xl = std.simd.f32x4.fma(fa, yl, v.wave.fl)
+        let xr = std.simd.f32x4.fma(fa, yr, v.wave.fr)
+        v.wave.fl = yl - fa * xl
+        v.wave.fr = yr - fa * xr
+        for s in 0..chain {
+            let a1 = v.wave.a1[s]
+            let a2 = v.wave.a2[s]
+            let ol = std.simd.f32x4.fma(a2, xl, v.wave.l1[s])
+            let or = std.simd.f32x4.fma(a2, xr, v.wave.r1[s])
+            v.wave.l1[s] = std.simd.f32x4.fma(a1, xl - ol, v.wave.l2[s])
+            v.wave.r1[s] = std.simd.f32x4.fma(a1, xr - or, v.wave.r2[s])
+            v.wave.l2[s] = xl - a2 * ol
+            v.wave.r2[s] = xr - a2 * or
+            xl = ol
+            xr = or
+        }
+        let ml = std.simd.f32x4.fma(om, xl, pm * v.wave.ml)
+        let mr = std.simd.f32x4.fma(om, xr, pm * v.wave.mr)
+        v.wave.ml = ml
+        v.wave.mr = mr
+        xl = std.simd.f32x4.fma(v.wave.mid, xl - ml, ml)
+        xr = std.simd.f32x4.fma(v.wave.mid, xr - mr, mr)
+        let tl = std.simd.f32x4.fma(ot, xl, pt * v.wave.tl)
+        let tr = std.simd.f32x4.fma(ot, xr, pt * v.wave.tr)
+        v.wave.tl = tl
+        v.wave.tr = tr
+        xl = v.wave.gain * std.simd.f32x4.fma(v.wave.top, xl - tl, tl)
+        xr = v.wave.gain * std.simd.f32x4.fma(v.wave.top, xr - tr, tr)
+        v.wave.gain = std.simd.f32x4.fma(ease, v.wave.gain_to - v.wave.gain, v.wave.gain)
+        v.wave.top = std.simd.f32x4.fma(ease, v.wave.top_to - v.wave.top, v.wave.top)
+        if laying {
+            let t = v.age + i
+            let mix = std.simd.f32x4.splat(if t <= v.wave.join { 0.0 } else { std.num.min((t - v.wave.join).to_f32() / WG_JOIN.to_f32(), 1.0) })
+            xl = std.simd.f32x4.fma(mix, xl - first_l[i], first_l[i])
+            xr = std.simd.f32x4.fma(mix, xr - first_r[i], first_r[i])
+        }
+        if i == 0 {
+            xl = xl + denorm_bias4()
+            xr = xr + denorm_bias4()
+        }
+        let next = (h + 1) & mask
+        v.wave.head = next
+        v.wave.left[next] = xl
+        v.wave.right[next] = xr
+        let g = std.simd.f32x4.splat(v.wave.out * gain[i])
+        al[i] = std.simd.f32x4.fma(xl, g, al[i])
+        ar[i] = std.simd.f32x4.fma(xr, g, ar[i])
+        energy = std.simd.f32x4.fma(xl, xl, std.simd.f32x4.fma(xr, xr, energy))
+    }
+    v.wave.power = std.num.max(0.9 * v.wave.power, std.simd.f32x4.reduce_add(energy) * v.wave.out * v.wave.out / frames.to_f32())
+    if laying && v.age + frames >= until { v.wave.count = 0 }
+}
+
+pub struct WaveguideGrand {
+    priv core: PianoCore
+}
+
+pub fn WaveguideGrand.new() -> WaveguideGrand { WaveguideGrand { core: pg_new(PianoBook.concert(), pg_concert_base(1.1), true) } }
+
+impl KeyedInstrument for WaveguideGrand {
+    fn create() -> Self { WaveguideGrand.new() }
+    fn reset(mut inst: Self, seed: u64) { pg_reset(mut inst.core, seed) }
+    fn set_knobs(mut inst: Self, knobs: PhysKnobs) { inst.core.knobs = knobs; pg_configure(mut inst.core) }
+    fn note_on(mut inst: Self, midi: u8, vel: f32) { pg_note_on(mut inst.core, midi, vel) }
+    fn note_off(mut inst: Self, midi: u8, rel_vel: f32) { pg_note_off(mut inst.core, midi, rel_vel) }
+    fn set_sustain(mut inst: Self, value: f32) { pg_set_sustain(mut inst.core, value) }
+    fn set_una_corda(mut inst: Self, value: f32) { inst.core.una_corda = clamp_f32(value, 0.0, 1.0) }
+    @budget(max_heap_allocs: 0)
+    fn render_block(mut inst: Self, frames: u64, mut out: [f32; 128]) { pg_render(mut inst.core, frames, mut out) }
+    fn param_count(_inst: Self) -> u64 { PG_PARAMS }
+    fn param_spec(inst: Self, idx: u64) -> ParamSpec { pg_spec_of(inst.core, idx) }
+    fn get_params(inst: Self, mut out: Vec<f32>) { pg_get(inst.core, mut out) }
+    fn set_params(mut inst: Self, vals: [f32]) { pg_set(mut inst.core, vals) }
+}

@@ -7,7 +7,9 @@ click **More styles…** for all of them. At any other time, click the song's na
 **Project › New from template…**. It opens as a new song, and the one you had stays in **Project › Songs…**. If this browser
 could not save that one, Bloodline asks first.
 
-Click **Listen** beside a template to hear its main part before you choose. Your own song stops for that and does not change.
+The first time you choose **Jazz quartet** or **Small orchestra**, Bloodline downloads the instruments of blood-sound. If you are offline and they are not on this computer yet, choose another template.
+
+Click **Listen** beside a template to hear its main part before you choose. Your own song stops for that and does not change. Click **Stop** to end the preview. To try the [instruments](instruments.md) from blood-sound, start with **Jazz quartet** for a walking bass or **Small orchestra** for bowed strings.
 
 ![Choose New from template in the Project submenu below Back up all songs.](templates.png)
 
@@ -30,6 +32,8 @@ Click **Listen** beside a template to hear its main part before you choose. Your
 | **Band session** | A guide of drums, bass and piano, and six armed tracks with channel strips to record a band, at 100 BPM |
 | **Rainy lo-fi** | An upright piano, a vibraphone and a [muted](words.md#mute) trumpet on a crackling record over dusty drums, at 82 BPM |
 | **Live techno** | Five rows of the clip launcher that go together, and 16 bars made from them, at 130 BPM |
+| **Jazz quartet** | Sixteen bars of swinging piano chords, walking bass, brushes and alto sax in a small room at 116 BPM |
+| **Small orchestra** | Sixteen bars of strings, oboe and harp joined by a horn and timpani in a concert hall at 89 BPM |
 | **Interview** | Three voices held at one level, and a theme with marimba that goes down when somebody speaks, at 100 BPM |
 
 Press **Space** to hear the song. The names above the tracks, such as **Intro** and **Main part**, say where its parts begin.

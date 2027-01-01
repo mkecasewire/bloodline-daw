@@ -27,7 +27,7 @@ priv struct Staff { clef: str, lines: u64 = 5, bars: Vec<Vec<Mark>> = [], octave
 priv struct Dynamic { bar: u64, at: u64, text: str }
 
 @derive(std.Json)
-priv struct Part { name: str, keys: Vec<i8>, staves: Vec<Staff> = [], dynamics: Vec<Dynamic> = [] }
+priv struct Part { name: str, chromatic: i8, keys: Vec<i8>, staves: Vec<Staff> = [], dynamics: Vec<Dynamic> = [] }
 
 @derive(std.Json)
 priv struct Bar { second: f64, top: u8, bottom: u32, length: u64 }
@@ -37,7 +37,10 @@ priv struct Bar { second: f64, top: u8, bottom: u32, length: u64 }
 priv struct Tempo { bar: u64, at: u64, value: u8, dots: u8, bpm: f64 }
 
 @derive(std.Json)
-priv struct Pages { title: str, note: str, paper: str, first: i64, bars: Vec<Bar> = [], parts: Vec<Part> = [], tempos: Vec<Tempo> = [] }
+priv struct Rehearsal { bar: u64, at: u64, text: str }
+
+@derive(std.Json)
+priv struct Pages { title: str, note: str, paper: str, first: i64, bars: Vec<Bar> = [], parts: Vec<Part> = [], tempos: Vec<Tempo> = [], rehearsals: Vec<Rehearsal> = [] }
 
 priv fn part_of_whole(value: score.Value) -> u8 {
     match value { .Breve => 0, .Whole => 1, .Half => 2, .Quarter => 4, .Eighth => 8, .Sixteenth => 16, .ThirtySecond => 32 }
@@ -101,8 +104,9 @@ pub fn pages(song: score.Score, seconds: [f64], note: str, letter: bool) -> str 
         out.bars.push(Bar { second: seconds[i], top: b.numerator, bottom: b.denominator, length: b.length })
     }
     for t in song.tempos { out.tempos.push(Tempo { bar: t.bar, at: t.at, value: part_of_whole(t.value), dots: t.dots, bpm: std.f64.round(t.bpm * 10.0) / 10.0 }) }
+    for r in song.rehearsals { out.rehearsals.push(Rehearsal { bar: r.bar, at: r.at, text: r.text.clone() }) }
     for p in song.parts {
-        let part = Part { name: p.name.clone(), keys: [p.sharps(b) for b in song.bars], staves: [staff(s) for s in p.staves] }
+        let part = Part { name: p.name.clone(), chromatic: p.transpose.chromatic, keys: [p.sharps(b) for b in song.bars], staves: [staff(s) for s in p.staves] }
         for d in p.dynamics {
             let text = match d.level { .Pianissimo => "pp", .Piano => "p", .MezzoPiano => "mp", .MezzoForte => "mf", .Forte => "f", .Fortissimo => "ff" }
             part.dynamics.push(Dynamic { bar: d.bar, at: d.at, text })

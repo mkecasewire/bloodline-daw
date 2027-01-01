@@ -1,0 +1,725 @@
+/// Shared engine of the electric pianos. Every key is one vibrating tine or reed: a hammer pushes it
+/// for a few milliseconds, air and metal slow it down, and a pickup reads its position through a
+/// measured flux curve. Bark, bell and the harmonics that come and go while a note fades all follow
+/// from that one motion. Zero heap allocations after construction.
+namespace bloodsound
+
+priv const EC_ROW: u64 = 9       // floats per measured key
+priv const EC_NODES: u64 = 260   // flux table per key
+priv const EC_REACH: f32 = 2.5   // table resolution is finest within this distance of the pole
+priv const EC_PARAMS: u64 = 27
+priv const EC_MF: f32 = 0.6      // touch at which keys are regulated
+priv const EC_CLICK: u64 = 24    // frames of the hammer tip's click, which starts the bell
+
+/// Resonances of the frame that carries the pickups: a soft thump under every blow, whatever the key,
+/// and the short tick of the hammer tip. Hz, level against a medium note (dB), seconds to fall 60 dB.
+priv const EC_FRAME: [f32; 48] = [
+    47.0, -57.0, 1.0,
+    60.0, -54.0, 2.0,
+    68.0, -56.0, 1.9,
+    79.0, -54.0, 1.0,
+    84.0, -53.0, 1.1,
+    91.0, -51.0, 1.5,
+    100.0, -49.0, 1.0,
+    121.0, -51.0, 0.7,
+    163.0, -50.0, 0.5,
+    236.0, -47.0, 0.42,
+    318.0, -47.0, 0.38,
+    427.0, -46.0, 0.36,
+    571.0, -46.0, 0.34,
+    764.0, -46.0, 0.32,
+    1010.0, -46.0, 0.30,
+    1370.0, -47.0, 0.28,
+]
+
+/// The same for the rail that carries the reeds.
+priv const EC_RAIL: [f32; 48] = [
+    94.0, -41.0, 0.7,
+    106.0, -42.0, 0.7,
+    116.0, -42.0, 0.7,
+    157.0, -42.0, 0.8,
+    171.0, -45.0, 0.8,
+    193.0, -41.0, 1.1,
+    220.0, -46.0, 1.0,
+    271.0, -47.0, 0.8,
+    349.0, -46.0, 0.6,
+    433.0, -46.0, 0.5,
+    547.0, -45.0, 0.45,
+    689.0, -45.0, 0.40,
+    861.0, -45.0, 0.36,
+    1090.0, -45.0, 0.33,
+    1390.0, -47.0, 0.30,
+    1820.0, -50.0, 0.26,
+]
+
+/// One key's motion and its fixed physics.
+priv struct EcKey {
+    priv speed: f32 = 1.0
+    priv up: f32 = 0.0           // displacement, pole distances
+    priv go: f32 = 0.0           // velocity over the pitch: a quarter turn ahead of `up`
+    priv bell_up: f32 = 0.0
+    priv bell_go: f32 = 0.0
+    priv live: bool = false
+    priv held: bool = false
+    priv push: f32 = 0.0         // hammer force at the middle of the contact
+    priv push_at: u64 = 0
+    priv push_len: u64 = 0
+    priv choke: f32 = 1.0        // what each frame of contact leaves of the old ring
+    priv bell_push: f32 = 0.0
+    priv damp: f32 = 0.0         // felt loss, nepers per frame
+    priv damp_to: f32 = 0.0
+    priv turn: f32 = 0.0         // radians per frame
+    priv turn_c: f32 = 1.0
+    priv turn_s: f32 = 0.0
+    priv bell_c: f32 = 1.0
+    priv bell_s: f32 = 0.0
+    priv bell_ratio: f32 = 7.4
+    priv rest: f32 = 1.0
+    priv loss: f32 = 0.0
+    priv drag: f32 = 0.0
+    priv swing: f32 = 1.0        // amplitude at touch `EC_MF`
+    priv touch: f32 = 2.6        // nepers of amplitude per unit of touch
+    priv glide: f32 = 0.0        // relative pitch change per squared swing (in units of `swing`)
+    priv gain: f32 = 1.0
+    priv soft_db: f32 = 0.0      // extra level at touch 0.2 and 0.95
+    priv hard_db: f32 = 0.0
+    priv voice: f32 = 1.0        // extra level of the current touch, and where it is heading
+    priv voice_to: f32 = 1.0
+    // The whole assembly rocks on its rubber mounts and carries the note past the pickup with it.
+    priv sway_up: f32 = 0.0
+    priv sway_go: f32 = 0.0
+    priv sway_push: f32 = 0.0
+    priv sway_c: f32 = 1.0
+    priv sway_s: f32 = 0.0
+    priv sway_ratio: f32 = 0.5
+}
+
+priv struct ElectricCore {
+    priv reed: bool
+    priv keys: Vec<EcKey>
+    priv flux: Vec<f32>          // [key][node]
+    priv pole: [f32; 8]          // the pickup's shape, common to all keys
+    priv table: Vec<f32>         // measured rows
+    priv base: [f32; 32]
+    priv trim: [f32; 32]
+    priv knobs: PhysKnobs
+    priv tone: [Biquad; 6]
+    priv frame_x: [simd<f32, 4>; 4]
+    priv frame_y: [simd<f32, 4>; 4]
+    priv frame_c: [simd<f32, 4>; 4]
+    priv frame_s: [simd<f32, 4>; 4]
+    priv frame_live: bool
+    priv dc: DcBlocker
+    priv action: PianoAction
+    priv room: HouseholderFdnReverb
+    priv room_used: bool
+    priv phase: f32
+    priv sustain: f32
+    priv una_corda: f32
+    priv pedal_latch: f32
+    priv strikes: u64
+    priv seed: u64
+}
+
+/// `(name, neutral, lo, hi)` of the smooth voicing trims.
+priv fn ec_spec(i: u64) -> ParamSpec {
+    match i {
+        0 => ParamSpec.new("gain_db", 0.0, -24.0, 24.0)
+        1 => ParamSpec.new("swing_oct", 0.0, -2.0, 2.0)
+        2 => ParamSpec.new("touch", 1.0, 0.5, 1.6)
+        3 => ParamSpec.new("rest", 1.0, 0.5, 1.6)
+        4 => ParamSpec.new("pole_oct", 0.0, -1.0, 1.0)
+        5 => ParamSpec.new("decay_oct", 0.0, -1.0, 1.0)
+        6 => ParamSpec.new("drag", 1.0, 0.0, 3.0)
+        7 => ParamSpec.new("damper_oct", 0.0, -2.0, 2.0)
+        8 => ParamSpec.new("contact_oct", 0.0, -2.0, 2.0)
+        9 => ParamSpec.new("bell_db", 0.0, -24.0, 18.0)
+        10 => ParamSpec.new("bell_touch", 0.0, -12.0, 12.0)
+        11 => ParamSpec.new("bell_decay_oct", 0.0, -2.0, 2.0)
+        12 => ParamSpec.new("low_db", 0.0, -9.0, 9.0)
+        13 => ParamSpec.new("mid_db", 0.0, -9.0, 9.0)
+        14 => ParamSpec.new("high_db", 0.0, -12.0, 9.0)
+        15 => ParamSpec.new("regulate", 1.0, 0.0, 1.0)
+        16 => ParamSpec.new("soft_db", 0.0, -10.0, 10.0)
+        17 => ParamSpec.new("hard_db", 0.0, -10.0, 10.0)
+        18 => ParamSpec.new("action_db", 0.0, -24.0, 18.0)
+        19 => ParamSpec.new("glide", 1.0, 0.0, 6.0)
+        20 => ParamSpec.new("scatter", 0.3, 0.0, 1.0)
+        21 => ParamSpec.new("treble_db", 0.0, -9.0, 9.0)
+        22 => ParamSpec.new("room_s", 1.1, 0.3, 3.0)
+        23 => ParamSpec.new("room_dark", 0.62, 0.2, 0.9)
+        24 => ParamSpec.new("sway_db", 0.0, -30.0, 12.0)
+        25 => ParamSpec.new("frame_db", 0.0, -30.0, 12.0)
+        _ => ParamSpec.new("frame_decay_oct", 0.0, -2.0, 2.0)
+    }
+}
+
+priv fn ec_base(gain_db: f32) -> [f32; 32] {
+    let out: [f32; 32] = [0.0; 32]
+    for i in 0..EC_PARAMS { out[i] = ec_spec(i).nominal }
+    out[0] = gain_db
+    out
+}
+
+/// How much the pickup's flux changes per step along the vibrator's path. `wide` is the ln half-width
+/// of the pole; `pole` holds skew, ln power of the fall-off, and six measured corrections.
+pub fn electric_flux_slope(y: f64, wide: f64, pole: [f32; 8]) -> f64 {
+    let a = std.f64.exp(wide)
+    let p = std.f64.exp(pole[1].to_f64())
+    let u = y + a
+    let v = y - a
+    let s = std.f64.exp(-p * std.f64.ln(1.0 + u * u)) - std.f64.exp(-p * std.f64.ln(1.0 + v * v))
+    s * (1.0 + pole[0].to_f64() * y / std.f64.sqrt(1.0 + y * y)) * (1.0 + 1.0 / a) * std.f64.exp(ec_warp(y, pole))
+}
+
+// Smooth curve through the corrections at asinh(y) = -3, -2, -1, (0), 1, 2, 3; flat outside.
+priv fn ec_warp(y: f64, pole: [f32; 8]) -> f64 {
+    let m = y.abs()
+    let u = std.f64.ln(m + std.f64.sqrt(m * m + 1.0))
+    let own: u64 = if y < 0.0 { 2 } else { 5 }
+    let other: u64 = if y < 0.0 { 5 } else { 2 }
+    if u >= 3.0 { return pole[own + 2].to_f64() }
+    let at: [f64; 6] = [pole[other].to_f64(), 0.0, pole[own].to_f64(), pole[own + 1].to_f64(), pole[own + 2].to_f64(), pole[own + 2].to_f64()]
+    let k = u.to_u64()
+    let f = u - k.to_f64()
+    let a = at[k]
+    let b = at[k + 1]
+    let c = at[k + 2]
+    let d = at[k + 3]
+    b + 0.5 * f * (c - a + f * (2.0 * a - 5.0 * b + 4.0 * c - d + f * (3.0 * (b - c) + d - a)))
+}
+
+// The fixed wiring. A coil hears speed; a reed's plate hears position, which is 6 dB per octave
+// darker, through a coupling capacitor that thins the bottom.
+priv fn ec_wiring(reed: bool) -> [Biquad; 3] {
+    let q: [Biquad; 3] = [Biquad {}; 3]
+    if reed {
+        let k = std.f64.tan(std.f64.PI * 450.0 / SR_F64)
+        q[0].b0 = (k / (1.0 + k)).to_f32()
+        q[0].b1 = q[0].b0
+        q[0].a1 = ((k - 1.0) / (k + 1.0)).to_f32()
+        q[1].set_hp(35.0, 0.6)
+        q[2].set_high_shelf(2000.0, 3.0)
+    } else {
+        q[0].set_low_shelf(60.0, 3.0)
+        q[1].set_peak(220.0, 0.6, -1.5)
+        q[2].set_high_shelf(2200.0, 4.5)
+    }
+    q
+}
+
+priv fn ec_biquad_db(q: Biquad, hz: f64) -> f64 {
+    let w = std.f64.TAU * hz / SR_F64
+    let c1 = std.f64.cos(w); let s1 = std.f64.sin(w)
+    let c2 = std.f64.cos(2.0 * w); let s2 = std.f64.sin(2.0 * w)
+    let nr = q.b0.to_f64() + q.b1.to_f64() * c1 + q.b2.to_f64() * c2
+    let ni = q.b1.to_f64() * s1 + q.b2.to_f64() * s2
+    let dr = 1.0 + q.a1.to_f64() * c1 + q.a2.to_f64() * c2
+    let di = q.a1.to_f64() * s1 + q.a2.to_f64() * s2
+    10.0 * std.f64.log10((nr * nr + ni * ni + 1.0e-24) / (dr * dr + di * di))
+}
+
+/// Level of the fixed wiring at a frequency, dB. The offline fitter uses the same curve.
+pub fn electric_wiring_db(reed: bool, hz: f64) -> f64 {
+    let q = ec_wiring(reed)
+    ec_biquad_db(q[0], hz) + ec_biquad_db(q[1], hz) + ec_biquad_db(q[2], hz)
+}
+
+priv fn ec_new(reed: bool, pole: [f32; 8], table: [f32], base: [f32; 32]) -> ElectricCore {
+    let core = ec_unvoiced(reed, pole, table, base)
+    ec_configure(mut core)
+    core
+}
+
+priv fn ec_unvoiced(reed: bool, pole: [f32; 8], table: [f32], base: [f32; 32]) -> ElectricCore {
+    let keys: Vec<EcKey> = Vec.with_capacity(88)
+    for _ in 0..88 { keys.push(EcKey {}) }
+    let rows: Vec<f32> = Vec.with_capacity(table.len())
+    for v in table { rows.push(v) }
+    let z = std.simd.f32x4.splat(0.0)
+    ElectricCore {
+        reed, keys, flux: Vec.filled(88 * EC_NODES, 0.0), pole, table: rows, base, trim: base, knobs: PhysKnobs.nominal()
+        tone: [Biquad {}; 6], frame_x: [z; 4], frame_y: [z; 4], frame_c: [z; 4], frame_s: [z; 4], frame_live: false, dc: DcBlocker.new(8.0), action: pj_new(), room: HouseholderFdnReverb.new(1.1, 9.0, 0.62)
+        room_used: false, phase: 0.0, sustain: 0.0, una_corda: 0.0, pedal_latch: 0.0, strikes: 0, seed: 1977
+    }
+}
+
+// Physics of one piano key: straight blends between the two measured neighbors. Rows are midi,
+// cents, rest, ln pole half-width, ln decay dB/s, ln drag, ln swing, touch, cents per squared swing.
+priv fn ec_row(p: ElectricCore, midi: f32) -> [f32; 9] {
+    let n = p.table.len() / EC_ROW
+    let hi: u64 = 0
+    while hi < n && p.table[hi * EC_ROW] < midi { hi += 1 }
+    let lo = if hi == 0 { 0 } else { hi - 1 }
+    if hi == n { hi = n - 1 }
+    let a = lo * EC_ROW
+    let b = hi * EC_ROW
+    let span = p.table[b] - p.table[a]
+    let t = if span > 0.0 { (midi - p.table[a]) / span } else { 0.0 }
+    let out: [f32; 9] = [0.0; 9]
+    for i in 0..EC_ROW { out[i] = lerp_f32(p.table[a + i], p.table[b + i], t) }
+    if midi < p.table[0] || midi > p.table[(n - 1) * EC_ROW] {
+        // Beyond the last measured key the trend of swing, decay and drag carries on.
+        let away = midi - (if midi < p.table[0] { p.table[0] } else { p.table[(n - 1) * EC_ROW] })
+        out[4] += 0.030 * away
+        out[6] -= 0.065 * away
+    }
+    let near = std.num.min((midi - p.table[a]).abs(), (midi - p.table[b]).abs())
+    let loose = p.trim[20] * std.num.min(near / 4.0, 1.0)
+    let state = 0x7E1E_C7A1_0000u64 + midi.to_u64()
+    out[2] = out[2] * (1.0 + 0.16 * loose * (2.0 * pv_unit(mut state) - 1.0))
+    out[6] += 0.14 * loose * (2.0 * pv_unit(mut state) - 1.0)
+    out[1] = 0.6 * out[1] + 2.4 * loose * (2.0 * pv_unit(mut state) - 1.0)
+    out
+}
+
+priv fn ec_configure(mut p: ElectricCore) {
+    ec_configure_keys(mut p, 0, 88)
+}
+
+// A waiting player works out only these keys. The last group balances them against each other.
+priv fn ec_configure_keys(mut p: ElectricCore, first: u64, end: u64) {
+    let k = p.knobs.clamped()
+    p.knobs = k
+    let t = p.trim
+    let hard = clamp_f32(k.hammer_hardness, 0.0, 1.0) - 0.5
+    let felt = clamp_f32(k.felt, 0.0, 1.0)
+    let wear = clamp_f32(k.age_wear, 0.0, 1.0)
+    let length = clamp_f32(k.string_length, 0.3, 4.0)
+    for i in first..end {
+        let midi = 21 + i
+        let row = ec_row(p, midi.to_f32())
+        let state = PG_WEAR_SALT + midi
+        let old = 2.0 * pv_unit(mut state) - 1.0
+        let shifted = 2.0 * pv_unit(mut state) - 1.0
+        row[2] = row[2] * t[3] * (1.0 + 0.35 * wear * shifted)
+        row[3] += 0.6931472 * t[4]
+        let cents = row[1] + 9.0 * wear * old
+        let hz = clamp_f64(k.tuning_hz.to_f64(), 300.0, 600.0) * std.f64.pow(2.0, (midi.to_f64() - 69.0 + cents.to_f64() / 100.0) / 12.0)
+        let w = std.f64.TAU * hz / SR_F64
+        let ratio = clamp_f64((7.4 + 0.02 * (midi.to_f64() - 62.0)) * (0.7 + 0.3 * clamp_f64(k.inharmonicity.to_f64(), 0.0, 3.0)), 4.0, 14.0)
+        let bw = std.num.min(w * ratio, std.f64.PI * 0.9)
+        // Table of the flux slope, densest around the pole.
+        for j in 0..EC_NODES {
+            let u = (j.to_f64() - 129.0) / 127.0
+            let y = if u.abs() < 1.0 { EC_REACH.to_f64() * u / (1.0 - u.abs()) } else { 400.0 * u }
+            p.flux[i * EC_NODES + j] = electric_flux_slope(y, row[3].to_f64(), p.pole).to_f32()
+        }
+        let bell_keep = std.f64.exp(-std.f64.pow(2.0, -t[11].to_f64()) * (14.0 + 0.6 * std.num.max(midi.to_f64() - 40.0, 0.0)) * 0.1151292546 / SR_F64)
+        p.keys[i].turn = w.to_f32()
+        p.keys[i].turn_c = std.f64.cos(w).to_f32()
+        p.keys[i].turn_s = std.f64.sin(w).to_f32()
+        p.keys[i].bell_ratio = (bw / w).to_f32()
+        p.keys[i].bell_c = (bell_keep * std.f64.cos(bw)).to_f32()
+        p.keys[i].bell_s = (bell_keep * std.f64.sin(bw)).to_f32()
+        p.keys[i].rest = row[2]
+        p.keys[i].loss = (std.f64.exp(row[4].to_f64()) * 0.1151292546 / SR_F64 * std.f64.pow(2.0, -t[5].to_f64()) / std.f64.pow(length.to_f64(), 0.8)).to_f32()
+        p.keys[i].drag = std.f64.exp(row[5].to_f64()).to_f32() * t[6]
+        p.keys[i].swing = std.f64.exp((row[6] + 0.6931472 * t[1] + 0.7 * hard - 0.45 * felt).to_f64()).to_f32()
+        p.keys[i].touch = row[7] * t[2]
+        p.keys[i].glide = row[8] * t[19] * 0.00057762265
+        // Heavy bass assemblies rock slowly and for seconds, light ones hardly at all. Reeds sit on a
+        // stiff common rail.
+        let oct = std.f64.log2(hz / 82.4)
+        let rock = if p.reed { 104.0 } else { 57.0 * std.f64.pow(2.0, 0.76 * oct) }
+        let last = if p.reed { 1.3 } else { 4.5 * std.f64.pow(2.0, (if oct < 0.0 { -0.75 } else { -1.95 }) * oct) }
+        let ws = std.f64.TAU * rock / SR_F64
+        let sk = std.f64.exp(-6.9077553 / (last * SR_F64))
+        p.keys[i].sway_c = (sk * std.f64.cos(ws)).to_f32()
+        p.keys[i].sway_s = (sk * std.f64.sin(ws)).to_f32()
+        p.keys[i].sway_ratio = (ws / w).to_f32()
+    }
+    for q in 0..4 {
+        let c: [f32; 4] = [0.0; 4]; let s: [f32; 4] = [0.0; 4]
+        for j in 0..4 {
+            let m = 3 * (4 * q + j)
+            let f = if p.reed { EC_RAIL[m] } else { EC_FRAME[m] }
+            let t60 = (if p.reed { EC_RAIL[m + 2] } else { EC_FRAME[m + 2] }) * fast_exp2(t[26])
+            let keep = std.f64.exp(-6.9077553 / (t60.to_f64() * SR_F64))
+            c[j] = (keep * std.f64.cos(std.f64.TAU * f.to_f64() / SR_F64)).to_f32()
+            s[j] = (keep * std.f64.sin(std.f64.TAU * f.to_f64() / SR_F64)).to_f32()
+        }
+        p.frame_c[q] = std.simd.f32x4.from_array(c)
+        p.frame_s[q] = std.simd.f32x4.from_array(s)
+    }
+    let fixed = ec_wiring(p.reed)
+    for i in 0..3 { p.tone[i] = fixed[i] }
+    let low = 1.0 - clamp_f32(k.lid, 0.0, 1.0)
+    p.tone[3].set_low_shelf(150.0, t[12] + 7.0 * (clamp_f32(k.body, 0.0, 1.0) - 0.5))
+    p.tone[4].set_peak(900.0, 0.7, t[13])
+    p.tone[5].set_high_shelf(2600.0 / (1.0 + 1.6 * felt), t[14] - 9.0 * low - 11.0 * felt + 5.0 * hard)
+    for i in first..end {
+        let level = ec_loudness(p, i, EC_MF)
+        p.keys[i].soft_db = ec_loudness(p, i, 0.2) - level
+        p.keys[i].hard_db = ec_loudness(p, i, 0.95) - level
+        p.keys[i].gain = level
+    }
+    if end < 88 { return }
+    ec_regulate(mut p)
+    let mix = clamp_f32(k.room_mix, 0.0, 0.85)
+    if mix > 0.0001 { p.room.set_params(clamp_f32(t[22] * (0.85 + 1.0 * mix), 0.3, 3.4), 7.0 + 16.0 * mix, t[23]) }
+}
+
+// Loudness of a key at a touch: one swing cycle, taken apart into harmonics, at three moments.
+priv fn ec_loudness(p: ElectricCore, i: u64, vel: f32) -> f32 {
+    let start = p.keys[i].swing * fast_exp(p.keys[i].touch * (vel - EC_MF))
+    let hz = p.keys[i].turn.to_f64() * SR_F64 / std.f64.TAU
+    let top = std.num.clamp((15000.0 / hz).to_u64(), 1u64, 24u64)
+    let sum: f64 = 1.0e-20
+    let v: [f32; 48] = [0.0; 48]
+    for at in 0..3 {
+        let t: f32 = [0.02f32, 0.12, 0.32][at]
+        let e = fast_exp(-p.keys[i].loss * t * SR_F32)
+        let a = start * e / (1.0 + p.keys[i].drag * start * (1.0 - e))
+        for j in 0..48 {
+            let th = std.f64.PI * (j.to_f64() + 0.5) / 48.0
+            v[j] = ec_read(p.flux, i * EC_NODES, p.keys[i].rest + a * std.f64.cos(th).to_f32()) * a * std.f64.sin(th).to_f32()
+        }
+        for h in 1..=top {
+            let s: f32 = 0.0
+            let c = 2.0 * std.f64.cos(std.f64.PI * h.to_f64() / 48.0).to_f32()
+            let y1 = std.f64.sin(std.f64.PI * h.to_f64() * 0.5 / 48.0).to_f32()
+            let y0 = -y1
+            for j in 0..48 { s += v[j] * y1; let y2 = c * y1 - y0; y0 = y1; y1 = y2 }
+            let f = h.to_f64() * hz
+            let ear = f * f / (f * f + 1600.0) * (1.0 + f * f / (f * f + 2250000.0))
+            let db: f64 = 0.0
+            for q in p.tone { db += ec_biquad_db(q, f) }
+            sum += (s * s).to_f64() * ear * std.f64.pow(10.0, db / 10.0) * [0.2f64, 0.35, 0.45][at]
+        }
+    }
+    (10.0 * std.f64.log10(sum) - 30.6145).to_f32() // sine sums over 48 points to mean square
+}
+
+// Sets every key's gain so that the keyboard speaks evenly at a medium touch, with a gently falling
+// top. Louder and softer playing follow from the physics; registers whose pickups saturate early or
+// late are brought part of the way toward the rest.
+priv fn ec_regulate(mut p: ElectricCore) {
+    let level: [f32; 88] = [0.0; 88]
+    let mean: f32 = 0.0
+    let down: f32 = 0.0
+    let up: f32 = 0.0
+    for i in 0..88 {
+        level[i] = p.keys[i].gain
+        mean += level[i] / 88.0
+        down += p.keys[i].soft_db / 88.0
+        up += p.keys[i].hard_db / 88.0
+    }
+    for i in 0..88 {
+        p.keys[i].soft_db = p.trim[16] + 0.7 * p.trim[15] * (down - p.keys[i].soft_db)
+        p.keys[i].hard_db = p.trim[17] + 0.7 * p.trim[15] * (up - p.keys[i].hard_db)
+    }
+    for i in 0..88 {
+        let over = std.num.max(i.to_f32() - 55.0, 0.0) / 12.0
+        let under = std.num.max(15.0 - i.to_f32(), 0.0) / 12.0
+        let want = p.trim[21] * (i.to_f32() - 39.0) / 24.0 - 2.0 * over - 1.5 * under
+        p.keys[i].gain = pv_db(p.trim[0] - 27.0 + p.trim[15] * want - mean - p.trim[15] * (level[i] - mean))
+    }
+}
+
+// Flux slope at `y` from a key's table: four-point cubic on a grid that stretches with distance. The
+// table ends where the field does, so any `y` at all reads a finite slope.
+@inline
+priv fn ec_read(flux: Vec<f32>, base: u64, y: f32) -> f32 {
+    let u = clamp_f32(129.0 + 127.0 * (y / (y.abs() + EC_REACH)), 2.0, 256.0)
+    let j = u.to_u64()
+    let f = u - j.to_f32()
+    let a = flux[base + j - 1]
+    let b = flux[base + j]
+    let c = flux[base + j + 1]
+    let d = flux[base + j + 2]
+    b + 0.5 * f * (c - a + f * (2.0 * a - 5.0 * b + 4.0 * c - d + f * (3.0 * (b - c) + d - a)))
+}
+
+priv fn ec_reset(mut p: ElectricCore, seed: u64) {
+    for k in mut p.keys {
+        k.up = 0.0; k.go = 0.0; k.bell_up = 0.0; k.bell_go = 0.0
+        k.live = false; k.held = false
+        k.push_len = 0; k.push_at = 0; k.damp = 0.0; k.damp_to = 0.0
+        k.sway_up = 0.0; k.sway_go = 0.0
+    }
+    for q in 0..4 { p.frame_x[q] = std.simd.f32x4.splat(0.0); p.frame_y[q] = std.simd.f32x4.splat(0.0) }
+    p.frame_live = false
+    for i in 0..6 { p.tone[i].reset() }
+    p.dc.reset()
+    p.seed = if seed == 0 { 1977 } else { seed }
+    pj_reset(mut p.action, p.seed ^ PG_ACTION_SALT)
+    if p.room_used { p.room.reset(); p.room_used = false }
+    p.phase = 0.0
+    p.sustain = 0.0
+    p.una_corda = 0.0
+    p.pedal_latch = 0.0
+    p.strikes = 0
+}
+
+// Gain that makes a raised-cosine push of `len` frames leave a swing of one at `w` radians a frame.
+priv fn ec_push_gain(w: f32, len: u64) -> f32 {
+    let cr = std.f64.cos(w.to_f64())
+    let ci = std.f64.sin(w.to_f64())
+    let dr = std.f64.cos(std.f64.TAU / len.to_f64())
+    let di = std.f64.sin(std.f64.TAU / len.to_f64())
+    let re: f64 = 1.0; let im: f64 = 0.0
+    let hr = std.f64.cos(std.f64.PI / len.to_f64()); let hi = std.f64.sin(std.f64.PI / len.to_f64())
+    let a: f64 = 0.0; let b: f64 = 0.0
+    for _ in 0..len {
+        let f = 0.5 - 0.5 * hr
+        a += f * re; b += f * im
+        let t = re * cr - im * ci; im = re * ci + im * cr; re = t
+        let u = hr * dr - hi * di; hi = hr * di + hi * dr; hr = u
+    }
+    (1.0 / std.num.max(std.f64.sqrt(a * a + b * b), 0.02)).to_f32()
+}
+
+priv fn ec_note_on(mut p: ElectricCore, midi: u8, vel: f32) {
+    if midi < 21 || midi > 108 { return }
+    let i = midi.to_u64() - 21
+    let v = clamp_f32(vel, 0.01, 1.0) * (1.0 - 0.16 * p.una_corda)
+    let t = p.trim
+    let hard = clamp_f32(p.knobs.hammer_hardness, 0.0, 1.0) - 0.5
+    let felt = clamp_f32(p.knobs.felt, 0.0, 1.0)
+    p.strikes += 1
+    let state = pg_strike_seed(p.seed, p.strikes)
+    // At the faintest touch the hammer barely reaches: the swing falls away faster than the touch law.
+    let faint = if v < 0.12 { std.f32.sqrt(v / 0.12) } else { 1.0 }
+    let want = p.keys[i].swing * fast_exp(p.keys[i].touch * (v - EC_MF)) * faint * (1.0 + 0.03 * (pv_unit(mut state) - 0.5)) * (1.0 - 0.10 * p.una_corda)
+    // Measured contact: a tine's neoprene tip leaves after 2.7 ms at E2 and halves that every two
+    // octaves; the felt under a reed stays for most of one vibration.
+    let period = 6.2831853 / p.keys[i].turn
+    let soft = fast_exp2(t[8] - 1.6 * hard) * (1.0 + 1.6 * felt) * (1.25 - 0.45 * v)
+    let most = if p.reed { std.num.min(410.0, 0.9 * period) } else { std.num.min(150.0, 130.0 * fast_exp2((40.0 - midi.to_f32()) / 24.0)) }
+    let len = std.num.clamp(std.num.min(most * soft, 1.25 * period).to_u64(), 8u64, 900u64)
+    p.keys[i].push = want * ec_push_gain(p.keys[i].turn, len)
+    p.keys[i].push_at = 0
+    p.keys[i].push_len = len
+    // While it rests on the metal the hammer kills about a third of whatever still rings.
+    let ringing = std.f32.sqrt(p.keys[i].up * p.keys[i].up + p.keys[i].go * p.keys[i].go) > 0.02 * p.keys[i].swing
+    p.keys[i].choke = if ringing { fast_exp(-0.45 / len.to_f32()) } else { 1.0 }
+    let bell = pv_db((if p.reed { -56.0 } else { -45.0 }) - 1.3 * std.num.max(midi.to_f32() - 66.0, 0.0) + t[9] + (t[10] + 5.0) * (v - 0.6) + 14.0 * hard - 14.0 * felt - 5.0 * p.una_corda)
+    let wb = p.keys[i].turn * p.keys[i].bell_ratio
+    p.keys[i].bell_push = if wb < 2.8 { want * bell / p.keys[i].bell_ratio * ec_push_gain(wb, EC_CLICK) } else { 0.0 }
+    // Players lean on the volume more than the pickup lets them.
+    let lean = (if v < EC_MF { p.keys[i].soft_db * (EC_MF - v) / 0.4 } else { p.keys[i].hard_db * (v - EC_MF) / 0.35 }) - 2.2 * p.una_corda
+    p.keys[i].voice_to = pv_db(lean)
+    if !p.keys[i].live { p.keys[i].voice = p.keys[i].voice_to }
+    // The blow also shoves what the vibrator is mounted on.
+    p.keys[i].sway_push = want * pv_db((if p.reed { -54.0 } else { -41.0 }) + t[24]) * 2.0 / len.to_f32()
+    let thump = pv_db(t[0] - 24.0 + t[25] + 31.0 * (v - EC_MF) + 0.18 * std.num.max(midi.to_f32() - 62.0, 0.0))
+    for q in 0..4 {
+        let g: [f32; 4] = [0.0; 4]
+        for j in 0..4 {
+            let m = 3 * (4 * q + j)
+            let z = 2.0 * pv_unit(mut state) - 1.0
+            g[j] = thump * pv_db((if p.reed { EC_RAIL[m + 1] } else { EC_FRAME[m + 1] }) + 3.0 * z) * (if (i + m) & 1 == 0 { 1.0 } else { -1.0 })
+        }
+        p.frame_y[q] = p.frame_y[q] + std.simd.f32x4.from_array(g)
+    }
+    p.frame_live = true
+    p.keys[i].speed = 1.0
+    p.keys[i].live = true
+    p.keys[i].held = true
+    // The damper is off the metal before the hammer arrives.
+    p.keys[i].damp = 0.0
+    p.keys[i].damp_to = 0.0
+    pj_knock(mut p.action, pv_db(t[18] - 66.0 + 12.0 * v) * pj_gain(p.knobs.mech_noise), 1.0, 1.25, ec_spread(p), 0)
+}
+
+// Action noise sits in the room, not in the wiring: it only spreads once there is a room.
+@inline
+priv fn ec_spread(p: ElectricCore) -> f32 { if p.knobs.room_mix > 0.0001 { 0.4 * clamp_f32(p.knobs.stereo_width, 0.0, 1.0) } else { 0.0 } }
+
+priv fn ec_felt(p: ElectricCore, i: u64, contact: f32) -> f32 {
+    let t60 = (0.30 - 0.0022 * i.to_f32()) * fast_exp2(-p.trim[7])
+    6.9077553 / (t60 * SR_F32) * contact * contact * (0.35 + 0.65 * contact)
+}
+
+priv fn ec_note_off(mut p: ElectricCore, midi: u8, rel_vel: f32) {
+    if midi < 21 || midi > 108 { return }
+    let i = midi.to_u64() - 21
+    if !p.keys[i].held { return }
+    p.keys[i].held = false
+    p.keys[i].damp_to = ec_felt(p, i, pg_contact(p.sustain))
+    let g = pv_db(p.trim[18] - 60.0) * pj_gain(p.knobs.mech_noise) * (0.45 + 1.1 * clamp_f32(rel_vel, 0.0, 1.0))
+    pj_knock(mut p.action, g, 0.5, 1.10, ec_spread(p), 400)
+}
+
+priv fn ec_set_sustain(mut p: ElectricCore, value: f32) {
+    p.sustain = clamp_f32(value, 0.0, 1.0)
+    let contact = pg_contact(p.sustain)
+    for i in 0..88 { if p.keys[i].live && !p.keys[i].held { p.keys[i].damp_to = ec_felt(p, i, contact) } }
+    let move_by = p.sustain - p.pedal_latch
+    if move_by.abs() > 0.18 {
+        p.pedal_latch = p.sustain
+        let g = pv_db(p.trim[18] - 58.0) * pj_gain(p.knobs.mech_noise) * std.num.min(move_by.abs(), 1.0)
+        pj_knock(mut p.action, g, -3.0, 0.85, ec_spread(p), 300)
+    }
+}
+
+// One key for one block, added to `out`.
+@budget(max_heap_allocs: 0)
+priv fn ec_ring(mut k: EcKey, flux: Vec<f32>, base: u64, n: u64, mut out: [f32; 64]) {
+    k.damp = pv_flush(k.damp + 0.22 * (k.damp_to - k.damp))
+    let a = std.f32.sqrt(k.up * k.up + k.go * k.go)
+    let ratio = a / k.swing
+    let bend = k.glide * std.num.min(ratio * ratio, 8.0) * k.turn
+    // Bending the turn also stretches it. Take that out, or a wide swing would feed itself for ever.
+    let keep = fast_exp(-k.loss * (1.0 + k.drag * a) - k.damp) / std.f32.sqrt(1.0 + bend * bend)
+    let tc = if k.speed == 1.0 { k.turn_c } else { std.f32.cos(k.turn * k.speed) }
+    let ts = if k.speed == 1.0 { k.turn_s } else { std.f32.sin(k.turn * k.speed) }
+    let c = (tc - bend * ts) * keep
+    let s = (ts + bend * tc) * keep
+    let up = k.up; let go = k.go
+    let bu = k.bell_up; let bg = k.bell_go
+    let su = k.sway_up; let sg = k.sway_go
+    let bkeep = fast_exp(-k.damp)
+    let bc = k.bell_c * bkeep; let bs = k.bell_s * bkeep
+    let sc = k.sway_c * bkeep; let ss = k.sway_s * bkeep
+    let br = k.bell_ratio; let sr = k.sway_ratio
+    let rest = k.rest
+    k.voice += 0.30 * (k.voice_to - k.voice)
+    let gain = k.gain * k.voice
+    if k.push_at < std.num.max(k.push_len, EC_CLICK) {
+        let turn = std.f64.TAU / k.push_len.to_f64()
+        for i in 0..n {
+            let at = k.push_at.to_f64() + 0.5
+            let choke: f32 = 1.0
+            if k.push_at < k.push_len {
+                let force = 0.5 - 0.5 * std.f64.cos(turn * at).to_f32()
+                go += k.push * force
+                sg += k.sway_push * force
+                choke = k.choke
+            }
+            // The click keeps its full length even when a hard tip is gone sooner.
+            if k.push_at < EC_CLICK { bg += k.bell_push * (0.5 - 0.5 * std.f64.cos(std.f64.TAU * at / EC_CLICK.to_f64()).to_f32()) }
+            k.push_at += 1
+            out[i] = out[i] + ec_read(flux, base, rest + up + bu + su) * (go + br * bg + sr * sg) * gain
+            let ng = (go * c - up * s) * choke
+            up = (up * c + go * s) * choke
+            go = ng
+            let nb = bg * bc - bu * bs
+            bu = bu * bc + bg * bs
+            bg = nb
+            let ns = sg * sc - su * ss
+            su = su * sc + sg * ss
+            sg = ns
+        }
+    } else {
+        for i in 0..n {
+            out[i] = out[i] + ec_read(flux, base, rest + up + bu + su) * (go + br * bg + sr * sg) * gain
+            let ng = go * c - up * s
+            up = up * c + go * s
+            go = ng
+            let nb = bg * bc - bu * bs
+            bu = bu * bc + bg * bs
+            bg = nb
+            let ns = sg * sc - su * ss
+            su = su * sc + sg * ss
+            sg = ns
+        }
+        if !((a + bu.abs() + bg.abs() + su.abs() + sg.abs()) * gain >= 2.0e-6) {
+            k.live = false
+            k.damp = 0.0
+            up = 0.0; go = 0.0; bu = 0.0; bg = 0.0; su = 0.0; sg = 0.0
+        }
+    }
+    k.up = pv_flush(up); k.go = pv_flush(go)
+    k.bell_up = pv_flush(bu); k.bell_go = pv_flush(bg)
+    k.sway_up = pv_flush(su); k.sway_go = pv_flush(sg)
+}
+
+// The frame's soft thump for one block, added to `out`.
+@budget(max_heap_allocs: 0)
+priv fn ec_frame(mut p: ElectricCore, n: u64, mut out: [f32; 64]) {
+    let left: f32 = 0.0
+    for q in 0..4 {
+        let x = p.frame_x[q]; let y = p.frame_y[q]
+        let c = p.frame_c[q]; let s = p.frame_s[q]
+        let ns = std.simd.f32x4.splat(0.0) - s
+        for i in 0..n {
+            out[i] = out[i] + std.simd.f32x4.reduce_add(x)
+            let ny = std.simd.f32x4.fma(y, c, x * ns)
+            x = std.simd.f32x4.fma(x, c, y * s)
+            y = ny
+        }
+        p.frame_x[q] = pv_flush4(x)
+        p.frame_y[q] = pv_flush4(y)
+        left += std.simd.f32x4.reduce_add(std.simd.f32x4.fma(x, x, y * y))
+    }
+    p.frame_live = left > 1.0e-13
+}
+
+@budget(max_heap_allocs: 0)
+priv fn ec_render(mut p: ElectricCore, frames: u64, mut out: [f32; 128]) {
+    let n = std.num.min(frames, QUANTUM)
+    if n == 0 { return }
+    let x: [f32; 64] = [0.0; 64]
+    for i in 0..88 { if p.keys[i].live { ec_ring(mut p.keys[i], p.flux, i * EC_NODES, n, mut x) } }
+    if p.frame_live { ec_frame(mut p, n, mut x) }
+    let drive = clamp_f32(p.knobs.drive, 0.0, 1.0)
+    let push = 1.0 + 3.6 * drive
+    let pull = 3.125 / (1.0 + 1.35 * drive)
+    let l: [f32; 64] = [0.0; 64]
+    let r: [f32; 64] = [0.0; 64]
+    let depth = clamp_f32(p.knobs.tremolo_depth, 0.0, 1.0)
+    let step = clamp_f32(p.knobs.tremolo_hz, 0.2, 14.0) / SR_F32
+    let wide = clamp_f32(p.knobs.stereo_width, 0.0, 1.4)
+    for i in 0..n {
+        let y = x[i]
+        for q in 0..6 { y = p.tone[q].step(y) }
+        if drive > 0.0001 {
+            // A warm, slightly lopsided preamp with headroom for whole chords.
+            let d = y * 0.32 * push
+            y = tanh7(d + 0.14 * drive * (d * d) / (1.0 + d * d)) * pull
+        }
+        y = p.dc.step(y)
+        let a = y
+        let b = y
+        if depth > 0.0001 {
+            if p.reed {
+                // One lamp fades the whole amplifier: volume, not place.
+                let lag = wrap01(p.phase + 0.09 * wide)
+                a = y * clamp_f32(1.0 - 0.42 * depth * (0.45 + 0.48 * (fast_sin01(p.phase) + 0.14 * fast_sin01(wrap01(2.0 * p.phase)))), 0.2, 1.25)
+                b = y * clamp_f32(1.0 - 0.42 * depth * (0.45 + 0.48 * (fast_sin01(lag) + 0.14 * fast_sin01(wrap01(2.0 * lag)))), 0.2, 1.25)
+            } else {
+                // Two lamps take turns: the sound walks from speaker to speaker.
+                let lamp = tanh7(1.35 * fast_sin01(p.phase)) * 1.144
+                let span = clamp_f32(0.55 * depth * wide, 0.0, 0.72)
+                a = y * (1.0 + span * lamp)
+                b = y * (1.0 - span * lamp)
+            }
+            p.phase = wrap01(p.phase + step)
+        }
+        l[i] = a
+        r[i] = b
+    }
+    pj_render(mut p.action, n, mut l, mut r)
+    let mix = clamp_f32(p.knobs.room_mix, 0.0, 0.85)
+    if mix > 0.0001 { p.room_used = true }
+    for i in 0..n {
+        let a = l[i]
+        let b = r[i]
+        if mix > 0.0001 {
+            let (wl, wr) = p.room.step(a, b, i == 0)
+            a = a * (1.0 - 0.42 * mix) + wl * mix
+            b = b * (1.0 - 0.42 * mix) + wr * mix
+        }
+        out[2 * i] = a
+        out[2 * i + 1] = b
+    }
+    for q in 0..6 { p.tone[q].flush_denorm() }
+}
+
+priv fn ec_get(p: ElectricCore, mut out: Vec<f32>) { pg_copy_params(p.trim, EC_PARAMS, mut out) }
+
+priv fn ec_set(mut p: ElectricCore, vals: [f32]) {
+    for i in 0..std.num.min(vals.len(), EC_PARAMS) {
+        let s = ec_spec(i)
+        p.trim[i] = clamp_f32(vals[i], s.lo, s.hi)
+    }
+    ec_configure(mut p)
+}
+
+priv fn ec_spec_of(p: ElectricCore, i: u64) -> ParamSpec {
+    let s = ec_spec(i)
+    s.nominal = p.base[std.num.min(i, EC_PARAMS - 1)]
+    s
+}

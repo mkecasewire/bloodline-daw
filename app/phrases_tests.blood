@@ -16,7 +16,7 @@ test "a phrase lies in the list by its kind and is found by name and mood" {
     look_in_list(mut r, "slow tide")
     assert r.m.builtin.rows.len() == 2 && r.controls("Phrases: chords").len() == 1 && r.controls("Slow tide").len() == 1
     look_in_list(mut r, "dark bass lines")
-    assert r.m.builtin.rows.len() == 6
+    assert r.m.builtin.rows.len() == 7 && r.controls("Timpani roll and reply").len() == 1
 }
 
 test "a command goes to the phrases, also from the mixer" {

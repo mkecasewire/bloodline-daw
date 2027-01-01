@@ -1,0 +1,7 @@
+Adapted from blood-sound, Copyright (c) 2026 Anomaly, MIT licence.
+https://github.com/anomalyco/blood-sound/tree/003677f/pkg/sounds/score
+speechband.blood adapts the five speech moods from sketch.blood and the
+stress tiers, bass placement and accent voicing from speech/groove.blood,
+speech/harmony.blood and speech/horns.blood for editable notes. It omits
+rendering and uses a simplified diatonic arrangement without random fills.
+See ../bloodsound/LICENSE and ../bloodsound/THIRD-PARTY-NOTICES.md.

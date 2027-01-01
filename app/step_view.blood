@@ -94,11 +94,18 @@ pub fn StepRule.count(g: StepRule) -> u64 { std.f64.max(1.0, std.f64.ceil((g.to 
 
 priv fn StepRule.start(g: StepRule, at: u64) -> f64 { g.from + at.to_f64() * g.w }
 
-// The nearest step and how late the note is there. Half a step late, the most that swing makes, still belongs to the step before.
+// A swung eighth can fall two thirds of the way through a beat, past the midpoint between sixteenths.
+priv fn StepRule.latest(g: StepRule, at: u64) -> f64 {
+    if g.w == 0.25 && at % 4 == 2 { 0.8 } else { LATEST }
+}
+
+// The step and how late the note is there. Keep the fourth sixteenth distinct from the swung eighth.
 priv fn StepRule.place(g: StepRule, start: f64) -> (u64, f64) {
     let x = (start - g.from) / g.w
     let k = std.f64.clamp(std.f64.ceil(x - LATEST - 0.000001), 0.0, (g.count() - 1).to_f64())
-    (k.to_u64(), x - k)
+    let at = k.to_u64()
+    if at > 0 && x - (k - 1.0) <= g.latest(at - 1) + 0.000001 { return (at - 1, x - (k - 1.0)) }
+    (at, x - k)
 }
 
 priv fn StepRule.plays(g: StepRule, n: notes.Note) -> bool { n.start >= g.from - 0.000001 && n.start < g.to - 0.000001 }
@@ -133,14 +140,20 @@ pub fn step_cells(xs: [notes.Note], g: StepRule, key: i32) -> Vec<StepCell> {
     out
 }
 
-// How late the second step of each pair usually is, so that a new hit there swings along.
-priv fn step_feel(xs: [notes.Note], g: StepRule) -> f64 {
+// The second step of each pair, and the second eighth when the grid shows sixteenths.
+priv fn step_feel(xs: [notes.Note], g: StepRule) -> (f64, f64) {
     let late: Vec<f64> = []
+    let eighths: Vec<f64> = []
     for n in xs {
         if !g.plays(n) { continue }
         let (at, off) = g.place(n.start)
         if at % 2 == 1 { late.push(off) }
+        if g.w == 0.25 && at % 4 == 2 { eighths.push(off) }
     }
+    (usual_delay(move late), usual_delay(move eighths))
+}
+
+priv fn usual_delay(move late: Vec<f64>) -> f64 {
     if late.len() < 3 { return 0.0 }
     late.sort_by { a, b => a.cmp(b) }
     let mid = late[late.len() / 2]
@@ -149,13 +162,13 @@ priv fn step_feel(xs: [notes.Note], g: StepRule) -> f64 {
 
 /// The list after a change of one step of a pad, with all other notes exactly as they were. `.None` where there is nothing to change or
 /// the hits would run into another step.
-pub fn change_step(xs: [notes.Note], g: StepRule, key: i32, at: u64, edit: StepEdit, feel: f64) -> Option<Vec<notes.Note>> {
+pub fn change_step(xs: [notes.Note], g: StepRule, key: i32, at: u64, edit: StepEdit, feel: f64, eighth: f64 = 0.0) -> Option<Vec<notes.Note>> {
     if at >= g.count() { return .None }
     let cells = step_cells(xs, g, key)
     let found = cells.find_index({ c => c.at == at })
     let hits: Vec<u64> = if found is .Some(i) { cells[i].hits.clone() } else { [] }
     let mine = [xs[i] for i in hits]
-    let off = if found is .Some(i) { cells[i].off } else if at % 2 == 1 { feel } else { 0.0 }
+    let off = if found is .Some(i) { cells[i].off } else if at % 2 == 1 { feel } else if at % 4 == 2 { eighth } else { 0.0 }
     let start = g.start(at)
     if mine.is_empty() {
         let velocity = if edit is .Level { to } { to } else { STEP_SET }
@@ -174,7 +187,7 @@ pub fn change_step(xs: [notes.Note], g: StepRule, key: i32, at: u64, edit: StepE
         .Hits { n } => {
             if n == 0 { return .None }
             let part = 1.0 / n.to_f64()
-            let most = if n == 1 { LATEST } else { part - TIMING }
+            let most = if n == 1 { g.latest(at) } else { part - TIMING }
             let first = start + std.f64.clamp(off, if at == 0 { 0.0 } else { -most }, most) * g.w
             let length = if n == 1 && mine.len() == 1 { mine[0].length } else { std.f64.max(notes.MIN_LENGTH, g.w * part) }
             // As one of a group, only one hit of the roll would ever play.
@@ -357,11 +370,11 @@ priv fn Model.step_after(m: Model, g: StepRule, key: i32, at: u64, edit: StepEdi
     let xs = m.step_notes_now()
     let feel = step_feel(xs, g)
     let .Some(i) = m.step_grid.loop_of(xs, g, key) else {
-        let .Some(out) = change_step(xs, g, key, at, edit, feel) else { return .None }
+        let .Some(out) = change_step(xs, g, key, at, edit, feel.0, feel.1) else { return .None }
         return .Some(StepChange { notes: out, row: .None })
     }
     let len = m.step_grid.loops[i].len
-    let .Some(row) = change_step(m.step_grid.loops[i].whole, g, key, at % len, edit, feel) else { return .None }
+    let .Some(row) = change_step(m.step_grid.loops[i].whole, g, key, at % len, edit, feel.0, feel.1) else { return .None }
     .Some(StepChange { notes: with_row(xs, g, key, row, len), row: .Some((row, len)) })
 }
 
@@ -407,7 +420,7 @@ priv fn Model.steps_dragged(m: Model, g: StepRule, d: StepDrag) -> Option<StepCh
     let any = false
     for at in std.num.min(d.at, d.reached)..std.num.max(d.at, d.reached) + 1 {
         if at != d.at && step_cells(row, g, d.key).any({ c => c.at == at % len }) { continue }
-        if change_step(row, g, d.key, at % len, .Level { to: d.to }, feel) is .Some(next) { row = next; any = true }
+        if change_step(row, g, d.key, at % len, .Level { to: d.to }, feel.0, feel.1) is .Some(next) { row = next; any = true }
     }
     if !any { return .None }
     .Some(if looped.is_some() { StepChange { notes: with_row(xs, g, d.key, row, len), row: .Some((row, len)) } } else { StepChange { notes: row, row: .None } })
@@ -530,7 +543,7 @@ pub fn Model.on_step_grid(mut m: Model, msg: StepGridMsg, mut cmds: ui.Cmds<Msg>
         .Shift { later } => if cell is .Some(c) {
             let to = std.f64.round(c.off / TIMING) * TIMING + if later { TIMING } else { -TIMING }
             let most = if c.even && c.hits.len() > 1 { 1.0 / c.hits.len().to_f64() - TIMING / 2.0 } else { 1.0 }
-            let fits = to >= std.f64.max(EARLIEST, -most) - 0.001 && to <= std.f64.min(LATEST, most) + 0.001
+            let fits = to >= std.f64.max(EARLIEST, -most) - 0.001 && to <= std.f64.min(g.latest(at), most) + 0.001
             if !fits || !m.edit_step(g, key, at, .Shift { to }) { m.notice = "This step can't move further ${if later { "back" } else { "forward" }}." }
         }
         .Length { longer } => {
@@ -588,7 +601,7 @@ priv fn Model.set_row_length(mut m: Model, g: StepRule, key: i32, len: u64) {
 }
 
 // The swing of a clip in beats, for patterns in sixteenths; 0 when the steps have another size.
-priv fn step_feel_beats(xs: [notes.Note], g: StepRule) -> f64 { if g.w == 0.25 { step_feel(xs, g) * g.w } else { 0.0 } }
+priv fn step_feel_beats(xs: [notes.Note], g: StepRule) -> f64 { if g.w == 0.25 { step_feel(xs, g).0 * g.w } else { 0.0 } }
 
 priv fn Model.vary_steps(mut m: Model, l: StepLay, key: i32) {
     let g = l.rule

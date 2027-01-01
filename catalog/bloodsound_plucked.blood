@@ -1,0 +1,24 @@
+/// The plucked instruments of blood-sound: the settings after `BS_INSTRUMENT` and `BS_LEVEL`.
+///
+/// Keep their order and add new ones at the end: their numbers are saved in songs.
+namespace catalog
+
+/// The settings in saved order.
+pub const BS_PLUCKED_CONTROLS: [BloodsoundControl; 15] = [
+    BloodsoundControl { key: "exc.release_ms|bass.release_ms|mandolin.release_ms|harpsichord.release_ms", name: "Ring", text: "How long a string goes on after you let go of the key." }
+    BloodsoundControl { key: "exc.ring", name: "Sustain", text: "How long a held note rings. Turn down for a muted pluck." }
+    BloodsoundControl { key: "exc.tilt_db|mandolin.tilt_db|harpsichord.tilt_db", name: "Brightness", text: "Turn up to bring out the high tones." }
+    BloodsoundControl { key: "exc.noise_db|bass.noise_db|mandolin.noise_db|harpsichord.jack_db", name: "Pluck noise", text: "How much you hear the finger, pick or harpsichord jack." }
+    BloodsoundControl { key: "exc.thump_db|bass.transient", name: "Thump", text: "How strong the knock at the start of a note is." }
+    BloodsoundControl { key: "exc.loud_db|harpsichord.loud_db", name: "Dynamics", text: "How much quieter a light touch sounds than a hard one." }
+    BloodsoundControl { key: "exc.dark_db", name: "Soft touch", text: "How much darker the string sounds when you play softly." }
+    BloodsoundControl { key: "exc.aim_cents|bass.aim_cents", name: "Pitch drift", text: "How far a note starts from its pitch before it settles." }
+    BloodsoundControl { key: "body.body_gain|bass.body_mix", name: "Body", text: "How much of the wooden body you hear." }
+    BloodsoundControl { key: "body.strings|bass.sympathy", name: "Other strings", text: "How strongly the other strings ring along." }
+    BloodsoundControl { key: "bass.buzz", name: "Buzz", text: "How much the upright bass string rattles against the fingerboard." }
+    BloodsoundControl { key: "mandolin.detune_cents", name: "Pair tuning", text: "How far apart in pitch the two strings of a mandolin pair are." }
+    BloodsoundControl { key: "mandolin.stagger_ms", name: "Pick delay", text: "How long the pick takes to reach the second string of a mandolin pair." }
+    // Each coupler mixes in another rank continuously from silence at the centre.
+    BloodsoundControl { key: "harpsichord.couple_8", name: "Unison", text: "Turn up to add a second set of harpsichord strings at the same pitch." }
+    BloodsoundControl { key: "harpsichord.couple_4", name: "Octave", text: "Turn up to add a set of harpsichord strings an octave higher." }
+]

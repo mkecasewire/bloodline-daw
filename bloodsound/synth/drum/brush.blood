@@ -1,0 +1,677 @@
+/// Continuous 2-hand wire-brush-on-coated-head engine (`BrSnare` v2), calibrated on Karoryfer
+/// Swirly Drums (CC0 1.0, `train` split only, zero raw PCM).
+///
+/// Models two independent 2D hands (`0` = left, `1` = right) sweeping a fan of spring-steel wire
+/// strands across a textured coated Mylar 14-inch snare head (Cook PhISM 1997/2002; Avanzini,
+/// Rocchesso & Fontana friction/contact physics; Torin et al., DAFx 2014 snare-wire coupling):
+/// - Per-hand finite-duration, 2-pole-smoothed micro-scrape strand-cluster envelopes (zero raw
+///   1-sample bipolar impulses or Nyquist static), shaped by each hand's own 24-band valley-floor
+///   friction filterbank, 4-mode spring-steel bristle-fan resonance, and moving hoop-reflection comb.
+/// - Per-hand 2D `(x, y)` position (explicit via `has_xy` or organic elliptical/figure-8 orbit with
+///   natural push/pull wrist asymmetry, slow breathing drift, and 2D coated-head roughness).
+/// - Shared live 48-mode SIMD resonant coated snare head (`Br2Head`, 140..5405 Hz) with Bessel-like
+///   `J_m(j_{mn} r)` radial/angular coupling, gentle pressure damping & pitch lift (+2..8 cents),
+///   and coupling into both a silky local wire rattle and the kit's shared sympathetic strainer.
+/// - Realistic, strongly correlated 14-inch snare stereo imaging (subtle per-hand `x` pan, centered
+///   resonant drum body, symmetric L/R filters, zero uncorrelated white-noise decorrelation).
+namespace bloodsound
+
+/// Motion kind for one hand of the continuous wire-brush engine.
+@derive(Copy, Eq, Show)
+pub enum BrushMode {
+    /// Lift the brush smoothly off the coated head.
+    Off
+    /// Continuous circular swirl (ballad / medium-swing left hand).
+    Stir
+    /// One-shot arched sweep that joins seamlessly into the next sweep if retriggered.
+    Sweep
+    /// Rapid shimmering wrist-flutter across the coated head.
+    Flutter
+    /// Pressed, biting short scrape into the head (damps head ring slightly).
+    Dig
+}
+
+/// Continuous control event for one wire-brush hand (`<= 64 B`, `Copy`).
+@derive(Copy, Eq, Show)
+pub struct BrushGesture {
+    /// Timestamp in seconds (used by [[render_drum_kit_with_brushes]]; ignored by [[DrumKit.set_brush]]).
+    pub at_s: f64 = 0.0
+    /// `0` = left hand, `1` = right hand.
+    pub hand: u8 = 0u8
+    /// Gesture mode.
+    pub mode: BrushMode = .Stir
+    /// When `true`, positions the hand directly at `(x, y)` on the unit snare disk instead of orbiting `radius`.
+    pub has_xy: bool = false
+    /// Normalized radial position on the snare head (`0` = center, `1` = near rim/edge).
+    pub radius: f32 = 0.52
+    /// Normalized brush speed (`0..1`; drives contact density, loudness, and spectral tilt).
+    pub speed: f32 = 0.55
+    /// Normalized downward pressure (`0..1`; drives bite, gentle head damping, and +2..8 cent lift).
+    pub pressure: f32 = 0.45
+    /// Circular orbit frequency in Hz for `.Stir` / `.Sweep` (e.g. `bpm / 120.0`).
+    pub orbit_hz: f32 = 1.05
+    /// Wire-fan spread (`0` = tight/retracted & stiffer, `1` = wide/extended & silkier).
+    pub spread: f32 = 0.55
+    /// Explicit normalized horizontal position on the snare head (`-1` = left rim, `+1` = right rim).
+    pub x: f32 = 0.0
+    /// Explicit normalized front-to-back position on the snare head (`-1` = near rim, `+1` = far rim).
+    pub y: f32 = 0.0
+}
+
+priv const BR_CTRL: u32 = 16u32
+
+/// Default 24-band friction profile (dB, `HvBank` scale; replaced by `BR_PROF_SWIRLY` on prepare).
+priv const BR_PROF_DEFAULT: [f32; 120] = [
+    -46.0, -45.0, -43.0, -40.0, -37.0, -34.0, -31.0, -29.0, -28.0, -28.0, -29.0, -30.0,
+    -32.0, -34.0, -36.0, -39.0, -42.0, -45.0, -48.0, -51.0, -54.0, -57.0, -60.0, -64.0,
+    -45.0, -44.0, -42.0, -39.0, -35.0, -32.0, -29.0, -27.0, -26.0, -25.0, -25.0, -26.0,
+    -27.0, -28.0, -30.0, -32.0, -34.0, -36.0, -39.0, -42.0, -45.0, -48.0, -52.0, -56.0,
+    -44.0, -43.0, -41.0, -38.0, -34.0, -30.0, -27.0, -25.0, -24.0, -23.0, -22.5, -23.0,
+    -23.5, -24.0, -25.0, -26.0, -27.5, -29.0, -30.5, -32.5, -35.0, -38.0, -42.0, -46.0,
+    -43.0, -42.0, -40.0, -36.0, -32.0, -28.0, -25.0, -23.0, -22.0, -21.0, -20.5, -20.5,
+    -21.0, -21.5, -22.0, -23.0, -24.0, -25.5, -27.0, -29.0, -31.5, -34.5, -38.5, -43.0,
+    -48.0, -46.0, -43.0, -39.0, -35.0, -31.0, -28.0, -26.0, -24.5, -23.5, -22.5, -22.0,
+    -21.5, -21.0, -20.5, -20.0, -20.0, -20.5, -21.5, -23.0, -25.5, -28.5, -32.5, -37.0,
+]
+
+@derive(Copy)
+priv struct BrHand { // 60 B <= 64 B
+    mode: BrushMode = .Off
+    has_xy: bool = false
+    live: bool = false
+    rad_tgt: f32 = 0.52, rad_cur: f32 = 0.52
+    spd_tgt: f32 = 0.0, spd_cur: f32 = 0.0
+    prs_tgt: f32 = 0.0, prs_cur: f32 = 0.0
+    spr_tgt: f32 = 0.55, spr_cur: f32 = 0.55
+    x_tgt: f32 = 0.0, y_tgt: f32 = 0.0
+    x_cur: f32 = 0.0, y_cur: f32 = 0.0
+    env_tgt: f32 = 0.0, env_cur: f32 = 0.0
+}
+
+@derive(Copy)
+priv struct BrOrbit { // 48 B <= 64 B
+    orbit_hz: f32 = 1.05, orbit_ph: f32 = 0.0, flut_ph: f32 = 0.0
+    drift_a: f32 = 0.0, drift_b: f32 = 0.0, drift_c: f32 = 0.0
+    sweep_rem_s: f32 = 0.0, sweep_dur_s: f32 = 1.0
+    sweep_peak: f32 = 0.0, sweep_start: f32 = 0.0
+    flut_mul: f32 = 1.0, flut_tilt: f32 = 0.0
+}
+
+@derive(Copy)
+priv struct BrGrain { // 36 B <= 64 B
+    p_trig: f32 = 0.02, cl_dec: f32 = 0.96, cl_atk: f32 = 0.12
+    grain_amt: f32 = 0.30, cl_norm: f32 = 1.0, rim_amt: f32 = 0.10
+    pan_cur: f32 = 0.0, pan_tgt: f32 = 0.0, head_drv: f32 = 1.0
+}
+
+/// Persistent 2-hand wire-brush + live 48-mode resonant coated snare head + snare-wire rattle.
+priv struct BrSnare {
+    rate: SampleRate = SampleRate.studio()
+    awake: bool = false
+    sample_cnt: u32 = 0u32
+    rng: u64 = 0xB205_4A71_9C3E_6D15u64
+    hands: [BrHand; 2] = [BrHand {}; 2]
+    orbits: [BrOrbit; 2] = [BrOrbit {}; 2]
+    grains: [BrGrain; 2] = [BrGrain {}; 2]
+    fan0: Br2Fan = Br2Fan {}
+    fan1: Br2Fan = Br2Fan {}
+    head: Br2Head = Br2Head {}
+    prof: [f32; 120] = BR_PROF_DEFAULT
+    // Separate per-hand 24-band valley-floor friction filterbanks: [0..12] = hand 0, [12..24] = hand 1.
+    s1: [simd<f32, 4>; 24] = [std.simd.f32x4.splat(0.0); 24]
+    s2: [simd<f32, 4>; 24] = [std.simd.f32x4.splat(0.0); 24]
+    gain: [simd<f32, 4>; 12] = [std.simd.f32x4.splat(0.0); 12]
+    slope: [simd<f32, 4>; 12] = [std.simd.f32x4.splat(0.0); 12]
+    // Silky live snare-wire rattle (Torin-style thresholded collision buzz, driven by resonant head).
+    wire1: RateBiquad = RateBiquad.identity()
+    wire2: RateBiquad = RateBiquad.identity()
+    wire_env: f32 = 0.0
+    wire_atk: f32 = 0.05
+    wire_dec: f32 = 0.999
+    wires_amt: f32 = 1.0
+    // Smoothing & output balance (symmetric L/R filters!).
+    sm_atk: f32 = 0.008
+    sm_sweep_atk: f32 = 0.003
+    sm_ctrl: f32 = 0.001
+    sm_rel: f32 = 0.0002
+    out_gain: f32 = 0.92
+    out_gain_cur: f32 = 0.92
+    room_send: f32 = 0.12
+    def_out_gain: f32 = 0.92
+    def_room_send: f32 = 0.12
+    hp_l: RateBiquad = RateBiquad.identity()
+    hp_r: RateBiquad = RateBiquad.identity()
+    lp_l: RateBiquad = RateBiquad.identity()
+    lp_r: RateBiquad = RateBiquad.identity()
+    // Subtle 1-pole low-pass on raw body sub-air so 38..100 Hz stays warm and clean.
+    sub_lp: RatePole = RatePole.new()
+}
+
+priv fn br_snare_new() -> BrSnare { BrSnare {} }
+
+priv fn br_snare_prepare(mut b: BrSnare, rate: SampleRate, tune: f32, wires: f32, prof: [f32]) {
+    b.rate = rate
+    b.wires_amt = clamp_f32(wires, 0.0, 1.0)
+    if prof.len() >= 120 {
+        for i in 0..120 { b.prof[i] = prof[i] }
+    }
+    let sr = rate.hz()
+    // Crisp, click-free ~3.0 ms onset for Stir/Flutter/Dig; ~10 ms for Sweep; smooth 22 ms for controls.
+    b.sm_atk = rate.smooth_alpha(3.0, 1)
+    b.sm_sweep_atk = rate.smooth_alpha(10.0, 1)
+    b.sm_ctrl = rate.smooth_alpha(22.0, 1)
+    b.sm_rel = rate.smooth_alpha(115.0, 1)
+    b.wire_atk = rate.smooth_alpha(1.8, 1)
+    b.wire_dec = rate.radius(0.085)
+    b.wire1 = RateBiquad.bandpass(rate, clamp_f32(1520.0, 300.0, (0.38 * sr).to_f32()), 1.8)
+    b.wire2 = RateBiquad.bandpass(rate, clamp_f32(3450.0, 600.0, (0.42 * sr).to_f32()), 1.5)
+    let hp_f = clamp_f32(34.0, 15.0, (0.10 * sr).to_f32())
+    let lp_f = clamp_f32(19200.0, 500.0, (0.46 * sr).to_f32())
+    b.hp_l = RateBiquad.highpass(rate, hp_f, 0.707)
+    b.hp_r = RateBiquad.highpass(rate, hp_f, 0.707)
+    b.lp_l = RateBiquad.lowpass(rate, lp_f, 0.707)
+    b.lp_r = RateBiquad.lowpass(rate, lp_f, 0.707)
+    b.sub_lp.set_lp(rate, clamp_f32(82.0, 30.0, (0.20 * sr).to_f32()))
+    b.def_out_gain = 0.92
+    b.def_room_send = 0.12
+    br2_head_prepare(mut b.head, rate, tune)
+    br2_fan_prepare(mut b.fan0, rate)
+    br2_fan_prepare(mut b.fan1, rate)
+    br_snare_reset(mut b, 1u64)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn br_snare_reset(mut b: BrSnare, seed: u64) {
+    let z = std.simd.f32x4.splat(0.0)
+    b.awake = false
+    b.sample_cnt = 0u32
+    b.rng = (seed ^ 0xB205_4A71_9C3E_6D15u64) | 1u64
+    b.hands[0] = BrHand {}; b.hands[1] = BrHand {}
+    b.orbits[0] = BrOrbit { orbit_ph: 1.15, drift_a: 0.4, drift_b: 1.7, drift_c: 2.8 }
+    b.orbits[1] = BrOrbit { orbit_ph: 4.29, drift_a: 2.1, drift_b: 0.6, drift_c: 4.3 }
+    b.grains[0] = BrGrain {}; b.grains[1] = BrGrain {}
+    br2_head_reset(mut b.head)
+    br2_fan_reset(mut b.fan0, b.rate)
+    br2_fan_reset(mut b.fan1, b.rate)
+    for i in 0..24 { b.s1[i] = z; b.s2[i] = z }
+    for g in 0..12 { b.gain[g] = z; b.slope[g] = z }
+    b.wire1.reset(); b.wire2.reset(); b.wire_env = 0.0
+    b.hp_l.reset(); b.hp_r.reset(); b.lp_l.reset(); b.lp_r.reset()
+    b.sub_lp.reset()
+    b.out_gain = b.def_out_gain
+    b.out_gain_cur = b.def_out_gain
+    b.room_send = b.def_room_send
+}
+
+/// Returns the effective downward pressure (`0..1`) currently applied to the snare head by either
+/// active brush hand (used to gently damp `BrushTap` strikes when the other hand is pressed in).
+@inline
+priv fn br_hand_pressure(b: BrSnare) -> f32 {
+    if !b.awake { return 0.0 }
+    let p0 = b.hands[0].prs_cur * clamp_f32(b.hands[0].env_cur * 2.2, 0.0, 1.0)
+    let p1 = b.hands[1].prs_cur * clamp_f32(b.hands[1].env_cur * 2.2, 0.0, 1.0)
+    clamp_f32(std.num.max(p0, p1), 0.0, 1.0)
+}
+
+@inline
+priv fn br_clamp_disk(x: f32, y: f32) -> (f32, f32) {
+    let fx = if std.f32.is_finite(x) { clamp_f32(x, -1.0, 1.0) } else { 0.0 }
+    let fy = if std.f32.is_finite(y) { clamp_f32(y, -1.0, 1.0) } else { 0.0 }
+    let r2 = fx * fx + fy * fy
+    if r2 > 0.9216 { // 0.96^2
+        let s = 0.96 / std.f32.sqrt(r2)
+        return (fx * s, fy * s)
+    }
+    (fx, fy)
+}
+
+/// Applies a continuous [[BrushGesture]] to hand 0 or 1 (zero-alloc).
+@budget(max_heap_allocs: 0)
+priv fn br_set_gesture(mut b: BrSnare, g: BrushGesture) {
+    let hi: u64 = if g.hand == 0u8 { 0 } else { 1 }
+    let h = b.hands[hi]; let o = b.orbits[hi]
+    let was_live = h.env_cur > 0.008
+    let was_awake = b.awake
+    h.mode = g.mode
+    h.has_xy = g.has_xy
+    let (cx, cy) = br_clamp_disk(g.x, g.y)
+    h.x_tgt = cx; h.y_tgt = cy
+    h.rad_tgt = if g.has_xy {
+        clamp_f32(std.f32.sqrt(cx * cx + cy * cy), 0.0, 0.96)
+    } else if std.f32.is_finite(g.radius) {
+        clamp_f32(g.radius, 0.0, 0.96)
+    } else { 0.52 }
+    let spd = if std.f32.is_finite(g.speed) { clamp_f32(g.speed, 0.0, 1.0) } else { 0.5 }
+    let prs = if std.f32.is_finite(g.pressure) { clamp_f32(g.pressure, 0.0, 1.0) } else { 0.45 }
+    let spr = if std.f32.is_finite(g.spread) { clamp_f32(g.spread, 0.0, 1.0) } else { 0.55 }
+    h.spr_tgt = spr
+    o.orbit_hz = if std.f32.is_finite(g.orbit_hz) { clamp_f32(g.orbit_hz, 0.15, 8.0) } else { 1.05 }
+    match g.mode {
+        .Off => {
+            h.env_tgt = 0.0; h.spd_tgt = 0.0; h.prs_tgt = 0.0; o.sweep_rem_s = 0.0
+        }
+        .Stir | .Flutter => {
+            h.spd_tgt = spd; h.prs_tgt = prs
+            h.env_tgt = clamp_f32(0.16 + 0.84 * spd * (0.45 + 0.55 * prs), 0.0, 1.2)
+            o.sweep_rem_s = 0.0
+            if g.mode is .Flutter {
+                // Organic per-gesture wrist-flutter rate & subtle spectral offset (leaves .Stir untouched).
+                o.flut_mul = 0.90 + 0.22 * rng_u01(mut b.rng)
+                o.flut_tilt = 0.22 * rng_bipolar(mut b.rng)
+            }
+            if !was_live {
+                h.spd_cur = spd; h.prs_cur = prs; h.rad_cur = h.rad_tgt; h.spr_cur = spr
+                h.x_cur = cx; h.y_cur = cy
+            }
+            b.awake = true
+        }
+        .Sweep => {
+            h.spd_tgt = spd; h.prs_tgt = prs
+            let dur = clamp_f32(1.0 / std.num.max(0.25, o.orbit_hz) * 1.26, 0.35, 3.0)
+            o.sweep_dur_s = dur; o.sweep_rem_s = dur
+            o.sweep_peak = clamp_f32(0.18 + 0.82 * spd * (0.5 + 0.5 * prs), 0.05, 1.2)
+            // Seamless handoff on overlapping sweeps: start from current live envelope (no dip!).
+            o.sweep_start = if was_live { h.env_cur } else { o.sweep_peak * 0.45 }
+            h.env_tgt = std.num.max(o.sweep_start, o.sweep_peak * 0.85)
+            if !was_live {
+                h.spd_cur = spd; h.prs_cur = prs; h.rad_cur = h.rad_tgt; h.spr_cur = spr
+                h.x_cur = cx; h.y_cur = cy
+            }
+            b.awake = true
+        }
+        .Dig => {
+            // Fast decaying pressed-wire scrape paired with a crisp head impact (and HD_BRUSH_DIG in DrumKit).
+            h.spd_tgt = clamp_f32(spd * 1.05, 0.08, 1.0)
+            h.prs_tgt = clamp_f32(0.60 + 0.40 * prs, 0.55, 1.0)
+            o.sweep_dur_s = 0.14; o.sweep_rem_s = 0.14
+            o.sweep_peak = clamp_f32(db_to_lin(24.0 * (spd - 0.85)) * 0.16 * (0.4 + 0.6 * prs), 0.003, 0.24)
+            o.sweep_start = if was_live { std.num.min(h.env_cur, o.sweep_peak) } else { o.sweep_peak * 0.35 }
+            h.env_tgt = o.sweep_peak
+            if !was_live {
+                h.spd_cur = h.spd_tgt; h.prs_cur = h.prs_tgt; h.rad_cur = h.rad_tgt; h.spr_cur = spr
+                h.x_cur = cx; h.y_cur = cy
+            }
+            br2_head_excite_tap(mut b.head, clamp_f32(spd, 0.05, 1.0) * 0.75, h.rad_tgt, splitmix64_next(mut b.rng))
+            b.awake = true
+        }
+    }
+    if !(g.mode is .Off) {
+        b.out_gain = b.def_out_gain
+        if !was_awake { b.out_gain_cur = b.def_out_gain }
+        b.room_send = b.def_room_send
+    }
+    b.hands[hi] = h; b.orbits[hi] = o
+}
+
+/// Triggers a seamless `DrumPiece.BrushSweep` on the left hand (hand 0). If the hand is already
+/// sweeping, it preserves orbit phase and bridges smoothly from `env_cur` with zero puff-gap.
+@budget(max_heap_allocs: 0)
+priv fn br_trigger_sweep(mut b: BrSnare, vel: f32, decay: f32, zone: f32, seed: u64, gain: f32, room: f32) {
+    let sd = seed | 1u64
+    let v = clamp_f32(vel, 0.02, 1.0)
+    let dec = clamp_f32(decay, 0.25, 3.0)
+    let dur = 1.26 * dec
+    let rad = if zone >= 0.0 && zone <= 1.0 { zone } else { 0.52 + 0.10 * rng_bipolar(mut sd) }
+    let h = b.hands[0]; let o = b.orbits[0]
+    let was_live = h.env_cur > 0.015
+    h.mode = .Sweep
+    h.has_xy = false
+    h.rad_tgt = clamp_f32(rad, 0.12, 0.90)
+    h.spd_tgt = clamp_f32(0.18 + 0.78 * v + 0.05 * rng_bipolar(mut sd), 0.08, 1.0)
+    h.prs_tgt = clamp_f32(0.28 + 0.48 * v + 0.05 * rng_bipolar(mut sd), 0.10, 0.95)
+    h.spr_tgt = clamp_f32(0.55 + 0.08 * rng_bipolar(mut sd), 0.20, 0.90)
+    o.orbit_hz = clamp_f32(1.05 / dec, 0.35, 3.0)
+    o.sweep_dur_s = dur
+    o.sweep_rem_s = dur
+    o.sweep_peak = db_to_lin(22.0 * (v - 0.85)) * 1.15
+    o.sweep_start = if was_live { h.env_cur } else { o.sweep_peak * 0.50 }
+    h.env_tgt = std.num.max(o.sweep_start, o.sweep_peak * 0.88)
+    if !was_live {
+        h.spd_cur = h.spd_tgt; h.prs_cur = h.prs_tgt; h.rad_cur = h.rad_tgt; h.spr_cur = h.spr_tgt
+        h.x_cur = h.x_tgt; h.y_cur = h.y_tgt
+        o.orbit_ph = rng_u01(mut sd) * 6.2831853
+    }
+    b.hands[0] = h; b.orbits[0] = o
+    b.out_gain = gain
+    if !b.awake { b.out_gain_cur = gain }
+    b.room_send = room
+    b.awake = true
+}
+
+/// Gently excites the live 48-mode resonant coated head when a `BrushTap` strikes (so taps and
+/// swirls share one physical snare drum and wire rattle).
+@budget(max_heap_allocs: 0)
+priv fn br_excite_tap(mut b: BrSnare, vel: f32, radius: f32, seed: u64) {
+    br2_head_excite_tap(mut b.head, vel, radius, seed)
+    b.awake = true
+}
+
+@inline
+priv fn br_prof_db(b: BrSnare, spd: f32, is_flut: bool, band: u64) -> f32 {
+    if is_flut {
+        let s = clamp_f32(spd, 0.0, 1.0)
+        let f_db = b.prof[4 * 24 + band]
+        let m_db = b.prof[2 * 24 + band]
+        return m_db + (0.82 + 0.18 * s) * (f_db - m_db)
+    }
+    let x = clamp_f32((spd - 0.125) / 0.25, 0.0, 3.0)
+    let lo = std.num.min(2u64, x.to_u64())
+    let u = x - lo.to_f32()
+    let a = b.prof[lo * 24 + band]
+    let z = b.prof[(lo + 1) * 24 + band]
+    a + u * (z - a)
+}
+
+@inline
+priv fn br_wrap_tau(ph: f32) -> f32 {
+    if ph > 6.2831853 { ph - 6.2831853 } else { ph }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn br_control_step(mut b: BrSnare, bank: HvBank) {
+    let dt = BR_CTRL.to_f32() * b.rate.dt_f32()
+    let sr_f = b.rate.hz().to_f32()
+    let inv = std.simd.f32x4.splat(1.0 / BR_CTRL.to_f32())
+    let sum_prs: f32 = 0.0
+    let any_hand = false
+    let both_on = (b.hands[0].env_cur > 0.005 || b.hands[0].env_tgt > 0.005)
+        && (b.hands[1].env_cur > 0.005 || b.hands[1].env_tgt > 0.005)
+
+    for hi in 0..2 {
+        let h = b.hands[hi]; let o = b.orbits[hi]; let gr = b.grains[hi]
+        if h.mode is .Sweep || h.mode is .Dig {
+            if o.sweep_rem_s > 0.0 {
+                o.sweep_rem_s = std.num.max(0.0, o.sweep_rem_s - dt)
+                let u = 1.0 - o.sweep_rem_s / std.num.max(0.05, o.sweep_dur_s)
+                // Smooth non-pumping arch: blends seamlessly from `sweep_start` into `sweep_peak`,
+                // stays warm and alive through 74% of the stroke, then tapers with a cosine tail.
+                let tgt = if h.mode is .Dig {
+                    if u < 0.08 {
+                        let t = u / 0.08
+                        o.sweep_start + (o.sweep_peak - o.sweep_start) * t * t * (3.0 - 2.0 * t)
+                    } else {
+                        o.sweep_peak * fast_exp(-4.5 * (u - 0.08)) * (1.0 - u)
+                    }
+                } else if u < 0.20 {
+                    let t = u / 0.20
+                    let s = t * t * (3.0 - 2.0 * t)
+                    o.sweep_start + (o.sweep_peak * 0.94 - o.sweep_start) * s
+                } else if u < 0.74 {
+                    let t = (u - 0.20) / 0.54
+                    o.sweep_peak * (0.90 + 0.10 * std.f32.sin(t * 3.14159265))
+                } else {
+                    let t = (u - 0.74) / 0.26
+                    o.sweep_peak * 0.90 * 0.5 * (1.0 + std.f32.cos(t * 3.14159265))
+                }
+                h.env_tgt = tgt
+                if o.sweep_rem_s <= 0.0 { h.mode = .Off; h.env_tgt = 0.0 }
+            }
+        }
+
+        // Advance orbit, flutter, and three incommensurate slow organic breathing oscillators.
+        o.orbit_ph = br_wrap_tau(o.orbit_ph + 6.2831853 * o.orbit_hz * dt)
+        let flut_hz = (12.8 + 6.2 * h.spd_cur) * o.flut_mul
+            * (1.0 + 0.14 * std.f32.sin(o.drift_a) + 0.09 * std.f32.cos(o.drift_c))
+        o.flut_ph = br_wrap_tau(o.flut_ph + 6.2831853 * flut_hz * dt)
+        o.drift_a = br_wrap_tau(o.drift_a + 6.2831853 * (if hi == 0 { 0.17 } else { 0.21 }) * dt)
+        o.drift_b = br_wrap_tau(o.drift_b + 6.2831853 * (if hi == 0 { 0.31 } else { 0.39 }) * dt)
+        o.drift_c = br_wrap_tau(o.drift_c + 6.2831853 * (if hi == 0 { 0.53 } else { 0.61 }) * dt)
+
+        let active = h.env_cur > 1.0e-5 || h.env_tgt > 1.0e-5
+        h.live = active
+        if active {
+            any_hand = true
+            let is_flut = h.mode is .Flutter
+            let is_stir = h.mode is .Stir
+            // 2D position on the 14-inch coated head.
+            let (hx, hy, eff_rad, theta) = if h.has_xy {
+                let r = clamp_f32(std.f32.sqrt(h.x_cur * h.x_cur + h.y_cur * h.y_cur), 0.02, 0.96)
+                let th = std.f32.atan2(h.y_cur, h.x_cur)
+                (h.x_cur, h.y_cur, r, th)
+            } else {
+                // Organic slightly elliptical / figure-8 orbit; subtle L/R separation when 2-handed.
+                let cx: f32 = if both_on { if hi == 0 { -0.14 } else { 0.14 } } else { 0.0 }
+                let rx = h.rad_cur * (1.02 + 0.09 * std.f32.sin(o.drift_b))
+                let ry = h.rad_cur * (0.86 + 0.10 * std.f32.cos(o.drift_a))
+                let px = cx + rx * std.f32.cos(o.orbit_ph) + 0.04 * std.f32.sin(2.0 * o.orbit_ph)
+                let py = ry * std.f32.sin(o.orbit_ph) + 0.03 * std.f32.cos(o.drift_c)
+                let (kx, ky) = br_clamp_disk(px, py)
+                let r = clamp_f32(std.f32.sqrt(kx * kx + ky * ky), 0.04, 0.96)
+                (kx, ky, r, std.f32.atan2(ky, kx))
+            }
+            let rough = br2_roughness(hx, hy, eff_rad)
+
+            // Organic breathing: stronger at slow/medium ballad Stir (real Swirly LRA ~1.5..3.0 LU),
+            // gentler on fast Stir (dl4) and rapid Flutter, and restrained on one-shot Sweep/Dig.
+            let breath_d: f32 = if is_stir {
+                clamp_f32(0.38 - 0.24 * h.spd_cur, 0.11, 0.38)
+            } else if is_flut { 0.20 } else { 0.08 }
+            let slow_br = 1.0 + breath_d * (0.58 * std.f32.sin(o.drift_a) + 0.30 * std.f32.sin(o.drift_b) + 0.18 * std.f32.cos(o.drift_c))
+            // Wrist push/pull asymmetry across the stroke (stronger on push, softer on turn-around).
+            let rip = if is_flut {
+                let d_mod = 0.20 + 0.05 * std.f32.sin(o.drift_b)
+                (1.0 + d_mod * std.f32.sin(o.flut_ph)
+                    + 0.07 * std.f32.sin(2.0 * o.flut_ph + 0.5 + 0.35 * std.f32.sin(o.drift_b))
+                    + 0.03 * std.f32.sin(3.0 * o.flut_ph + 1.1)) * slow_br * (0.94 + 0.06 * rough)
+            } else {
+                let stroke = 1.0 + 0.20 * std.f32.sin(o.orbit_ph) + 0.09 * std.f32.sin(2.0 * o.orbit_ph + 0.65)
+                stroke * slow_br * (0.94 + 0.06 * rough)
+            }
+            let eff_spd = clamp_f32(h.spd_cur * clamp_f32(rip, 0.55, 1.45), 0.04, 1.0)
+            let rad_tilt = (eff_rad - 0.52) * 1.45 // brighter near rim, warmer near center
+            let prs_bite = (h.prs_cur - 0.45) * 0.95
+            let spr_tilt = (0.55 - h.spr_cur) * 0.85 // tight fan slightly brighter/focused, wide silkier
+                + (if is_flut { o.flut_tilt + 0.26 * std.f32.sin(o.flut_ph) } else { 0.0 })
+            let lvl = h.env_cur * clamp_f32(rip, 0.45, 1.65)
+            sum_prs = std.num.max(sum_prs, h.prs_cur * clamp_f32(h.env_cur * 1.6, 0.0, 1.0))
+
+            // Update this hand's 24-band valley-floor friction gains.
+            let g_off = hi * 6
+            for g in 0..6 {
+                let to: [f32; 4] = [0.0; 4]
+                for l in 0..4 {
+                    let bd = g * 4 + l
+                    let oct = clamp_f32(std.f32.log2(hit_band_hz(bd).to_f32() / 1200.0), -3.5, 3.5)
+                    let db = br_prof_db(b, eff_spd, is_flut, bd) - BR2_FLOOR_DROP_DB[bd]
+                        + (rad_tilt + prs_bite + spr_tilt) * oct
+                    let lin = db_to_lin(clamp_f32(db, -130.0, 6.0)) * lvl
+                    if lin > 1.0e-8 { to[l] = bank.unit[bd] * lin }
+                }
+                let x = std.simd.f32x4.from_array(to)
+                b.slope[g_off + g] = (x - b.gain[g_off + g]) * inv
+            }
+
+            // PhISM smoothed micro-scrape cluster parameters (0.2..1.4 ms finite-duration bursts).
+            // Wider spread -> denser, softer overlapping strands; slower/pressed -> more tactile grain.
+            let rate_hz = (450.0 + 4200.0 * eff_spd * (0.55 + 0.45 * h.prs_cur)) * (0.65 + 0.70 * h.spr_cur) * rough
+            let p_tr = clamp_f32(rate_hz / sr_f, 0.002, 0.45)
+            let tau_dec_s = clamp_f32(0.00125 - 0.00080 * eff_spd - 0.00020 * h.prs_cur, 0.00028, 0.0015)
+            let tau_atk_s = clamp_f32(0.00032 - 0.00016 * eff_spd, 0.00014, 0.00038)
+            gr.p_trig = p_tr
+            gr.cl_dec = fast_exp(-1.0 / (tau_dec_s * sr_f))
+            gr.cl_atk = clamp_f32(1.0 - fast_exp(-1.0 / (tau_atk_s * sr_f)), 0.02, 0.65)
+            // Normalize mean cluster envelope near 1.0 so loudness stays invariant to speed/rate.
+            let mean_k = 0.675 * p_tr / std.num.max(1.0e-4, 1.0 - gr.cl_dec)
+            gr.cl_norm = clamp_f32(1.0 / std.num.max(0.08, mean_k), 0.15, 3.2)
+            gr.grain_amt = clamp_f32((0.36 - 0.14 * eff_spd + 0.12 * h.prs_cur) * (1.18 - 0.36 * h.spr_cur), 0.12, 0.48)
+
+            // Moving-contact hoop/rim reflection delay (closer to rim -> shorter reflection time).
+            let del_ms = 0.22 + 1.08 * (1.0 - eff_rad)
+            let del_s = clamp_f32(del_ms * 0.001 * sr_f, 2.0, (BR2_COMB_CAP - 4).to_f32())
+            gr.rim_amt = clamp_f32(0.06 + 0.10 * eff_rad, 0.05, 0.16)
+            // Subtle, physically realistic 14-inch snare pan (strongly correlated, zero static!).
+            let pan_span: f32 = if h.has_xy || both_on { 0.12 } else { 0.06 }
+            gr.pan_tgt = clamp_f32(hx * pan_span, -0.14, 0.14)
+            // Slightly stronger drum-head coupling when pressing into the head.
+            gr.head_drv = 0.86 + 0.34 * h.prs_cur
+
+            if hi == 0 {
+                b.fan0.del_tgt = del_s
+                br2_fan_tune(mut b.fan0, b.rate, h.spr_cur, h.prs_cur)
+            } else {
+                b.fan1.del_tgt = del_s
+                br2_fan_tune(mut b.fan1, b.rate, h.spr_cur, h.prs_cur)
+            }
+            if (b.sample_cnt & 63u32) == 0u32 {
+                br2_head_update_weights(mut b.head, hi, eff_rad, theta, h.spr_cur)
+            }
+        } else {
+            // Snap decaying controls of an idle hand to their exact target so none sit in subnormals.
+            if h.env_tgt == 0.0 && h.env_cur < 1.0e-12 { h.env_cur = 0.0 }
+            if (h.spd_cur - h.spd_tgt).abs() < 1.0e-12 { h.spd_cur = h.spd_tgt }
+            if (h.prs_cur - h.prs_tgt).abs() < 1.0e-12 { h.prs_cur = h.prs_tgt }
+            if (h.rad_cur - h.rad_tgt).abs() < 1.0e-12 { h.rad_cur = h.rad_tgt }
+            if (h.spr_cur - h.spr_tgt).abs() < 1.0e-12 { h.spr_cur = h.spr_tgt }
+            if (h.x_cur - h.x_tgt).abs() < 1.0e-12 { h.x_cur = h.x_tgt }
+            if (h.y_cur - h.y_tgt).abs() < 1.0e-12 { h.y_cur = h.y_tgt }
+            if (gr.pan_cur - gr.pan_tgt).abs() < 1.0e-12 { gr.pan_cur = gr.pan_tgt }
+            let g_off = hi * 6
+            let z = std.simd.f32x4.splat(0.0)
+            for g in 0..6 {
+                b.gain[g_off + g] = z
+                b.slope[g_off + g] = z
+            }
+        }
+        b.hands[hi] = h; b.orbits[hi] = o; b.grains[hi] = gr
+    }
+
+    if (b.sample_cnt & 63u32) == 0u32 {
+        b.sub_lp.flush()
+        if (sum_prs - b.head.last_prs).abs() > 0.02 {
+            br2_head_rebuild(mut b.head, sum_prs)
+        }
+        if !any_hand {
+            if br2_head_energy(b.head) < 1.0e-12 && b.wire_env < 1.0e-6 {
+                b.awake = false
+            }
+        }
+    }
+}
+
+@inline
+@budget(max_heap_allocs: 0)
+@overflow(wrap)
+priv fn br_step_bank(
+    mut b: BrSnare, bank: HvBank, hi: u64, x: simd<f32, 4>,
+) -> f32 {
+    let two = std.simd.f32x4.splat(2.0)
+    let acc = std.simd.f32x4.splat(0.0)
+    let s_off = hi * 12
+    let g_off = hi * 6
+    for g in 0..6 {
+        let y = x
+        for s in 0..2 {
+            let j = s_off + s * 6 + g
+            let v3 = y - b.s2[j]
+            let v1 = std.simd.f32x4.fma(bank.c1[g], b.s1[j], bank.c2[g] * v3)
+            let v2 = b.s2[j] + std.simd.f32x4.fma(bank.c2[g], b.s1[j], bank.c3[g] * v3)
+            b.s1[j] = two * v1 - b.s1[j]
+            b.s2[j] = two * v2 - b.s2[j]
+            y = v1
+        }
+        acc = std.simd.f32x4.fma(y, b.gain[g_off + g], acc)
+        b.gain[g_off + g] = b.gain[g_off + g] + b.slope[g_off + g]
+    }
+    std.simd.f32x4.reduce_add(acc)
+}
+
+/// Renders `[lo, hi)` of the 2-hand brush engine into `out`, `room_blk`, and the kit's shared
+/// sympathetic snare-wire send `symp_buf` (zero-alloc, sub-block bit-identical).
+@budget(max_heap_allocs: 0)
+@overflow(wrap)
+priv fn br_render_add(
+    mut b: BrSnare, bank: HvBank, lo: u64, hi: u64,
+    mut out: StereoBlock, mut room_blk: StereoBlock, mut symp_buf: [f32; 64],
+) {
+    if !b.awake || lo >= hi { return }
+
+    for i in lo..hi {
+        if !b.awake { break }
+        if (b.sample_cnt & (BR_CTRL - 1u32)) == 0u32 {
+            br_control_step(mut b, bank)
+            if !b.awake { break }
+        }
+
+        // Smooth each hand's controls per sample (click-free, partition-independent).
+        let f0: f32 = 0.0; let f1: f32 = 0.0
+        let fl: f32 = 0.0; let fr: f32 = 0.0
+        for hi_idx in 0..2 {
+            let h = b.hands[hi_idx]; let gr = b.grains[hi_idx]
+            let atk = if h.mode is .Sweep { b.sm_sweep_atk } else { b.sm_atk }
+            let ae = if h.env_tgt > h.env_cur { atk } else { b.sm_rel }
+            h.env_cur = h.env_cur + ae * (h.env_tgt - h.env_cur)
+            h.spd_cur = h.spd_cur + b.sm_ctrl * (h.spd_tgt - h.spd_cur)
+            h.prs_cur = h.prs_cur + b.sm_ctrl * (h.prs_tgt - h.prs_cur)
+            h.rad_cur = h.rad_cur + b.sm_ctrl * (h.rad_tgt - h.rad_cur)
+            h.spr_cur = h.spr_cur + b.sm_ctrl * (h.spr_tgt - h.spr_cur)
+            h.x_cur = h.x_cur + b.sm_ctrl * (h.x_tgt - h.x_cur)
+            h.y_cur = h.y_cur + b.sm_ctrl * (h.y_tgt - h.y_cur)
+            gr.pan_cur = gr.pan_cur + b.sm_ctrl * (gr.pan_tgt - gr.pan_cur)
+            b.hands[hi_idx] = h; b.grains[hi_idx] = gr
+
+            if h.live || h.env_cur > 1.0e-5 {
+                let raw = if hi_idx == 0 {
+                    let x0 = br2_fan_excite(mut b.fan0, mut b.rng, gr.p_trig, gr.cl_dec, gr.cl_atk, gr.grain_amt, gr.cl_norm)
+                    let s0 = br_step_bank(mut b, bank, 0, x0)
+                    br2_fan_color(mut b.fan0, s0, gr.rim_amt)
+                } else {
+                    let x1 = br2_fan_excite(mut b.fan1, mut b.rng, gr.p_trig, gr.cl_dec, gr.cl_atk, gr.grain_amt, gr.cl_norm)
+                    let s1 = br_step_bank(mut b, bank, 1, x1)
+                    br2_fan_color(mut b.fan1, s1, gr.rim_amt)
+                }
+                if hi_idx == 0 { f0 = raw * gr.head_drv } else { f1 = raw * gr.head_drv }
+                fl = fl + raw * (1.0 - gr.pan_cur)
+                fr = fr + raw * (1.0 + gr.pan_cur)
+            }
+        }
+
+        // Shared 48-mode resonant coated snare head (batter + reso + shell/air + upper membrane).
+        let (head, head_lo) = br2_head_step(mut b.head, f0, f1)
+
+        // Subtle, warm, silky snare-wire rattle driven by resonant head velocity (never harsh hiss).
+        let wr: f32 = 0.0
+        if b.wires_amt > 0.001 {
+            let hv = std.num.max(0.0, head_lo.abs() - 0.00025)
+            b.wire_env = if hv > b.wire_env {
+                b.wire_env + b.wire_atk * (hv - b.wire_env)
+            } else {
+                b.wire_env * b.wire_dec + DENORM_BIAS
+            }
+            if b.wire_env > 1.0e-6 {
+                let wn = (rng_bipolar(mut b.rng) + rng_bipolar(mut b.rng)) * 0.70710678
+                wr = (b.wire1.step(wn) * 0.55 + b.wire2.step(wn) * 0.40) * b.wire_env * b.wires_amt * 0.14
+            }
+            // Couple low-mid resonant head motion gently into the kit's shared sympathetic strainer.
+            symp_buf[i] = symp_buf[i] + head_lo * 0.35
+        }
+
+        // Gentle shell/air-cavity low-end warmth from the moving brush pressure on the head.
+        let sub = b.sub_lp.step_lp(f0 + f1) * 0.18
+        let body = head + wr + sub
+        b.out_gain_cur = b.out_gain_cur + b.sm_atk * (b.out_gain - b.out_gain_cur)
+        let g_out = b.out_gain_cur
+        let ol = b.lp_l.step(b.hp_l.step(fl + body)) * g_out
+        let or_v = b.lp_r.step(b.hp_r.step(fr + body)) * g_out
+        out.l[i] = out.l[i] + ol
+        out.r[i] = out.r[i] + or_v
+        if b.room_send > 0.001 {
+            room_blk.l[i] = room_blk.l[i] + ol * b.room_send
+            room_blk.r[i] = room_blk.r[i] + or_v * b.room_send
+        }
+        b.sample_cnt = b.sample_cnt + 1u32
+    }
+}
+
+priv fn br_snare_is_finite(b: BrSnare) -> bool {
+    if !std.f32.is_finite(b.wire_env) { return false }
+    for h in 0..2 {
+        let bh = b.hands[h]
+        if !std.f32.is_finite(bh.env_cur) || !std.f32.is_finite(bh.spd_cur)
+            || !std.f32.is_finite(bh.prs_cur) || !std.f32.is_finite(bh.rad_cur)
+            || !std.f32.is_finite(bh.spr_cur) || !std.f32.is_finite(bh.x_cur)
+            || !std.f32.is_finite(bh.y_cur) || !std.f32.is_finite(b.grains[h].pan_cur) { return false }
+    }
+    for i in 0..24 { if !sw_x4_finite(b.s1[i]) || !sw_x4_finite(b.s2[i]) { return false } }
+    for g in 0..12 { if !sw_x4_finite(b.gain[g]) || !sw_x4_finite(b.slope[g]) { return false } }
+    br2_head_is_finite(b.head) && br2_fan_is_finite(b.fan0) && br2_fan_is_finite(b.fan1)
+}

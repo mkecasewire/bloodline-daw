@@ -1,0 +1,234 @@
+/// Four keyboards in one walnut case. The settings retain their family numbers across fronts.
+namespace app;
+
+/// The size of the four fronts.
+pub const BS_ORGANS_FACE: (f64, f64) = (980.0, 560.0)
+
+priv const BSO_INK: u32 = 0xffefd3
+priv const BSO_GOLD: u32 = 0xe4b566
+priv const BSO_WELL: u32 = 0x130f10
+
+// A rank of flue pipes with rolled rims and mouths. A little light escapes at the lip while playing.
+priv fn bso_pipes(mut v: ui.View<Msg>, start: f64, count: u64, bottom: f64, level: f64, brass: bool) {
+    let step = if brass { 22.0f64 } else { 26.0f64 }
+    for i in 0..count {
+        let x = start + i.to_f64() * step
+        let distance = std.f64.abs(i.to_f64() - (count.to_f64() - 1.0) / 2.0)
+        let h = if brass { 116.0 + 58.0 * distance / 10.0 } else { 162.0 - 12.0 * std.f64.abs(distance - 10.0 * std.f64.round(distance / 10.0)) }
+        let top = bottom - h
+        let w = step - 3.0
+        block(mut v, x, top, w, h, rgb(if brass { 0x986038 } else { 0x726d69 }))
+        block(mut v, x + 2.0, top, w * 0.65, h, rgb(if brass { 0xd7a554 } else { 0xb5b2ab }))
+        block(mut v, x + 5.0, top, 3.0, h, rgb(BSO_INK))
+        block(mut v, x + w - 3.0, top, 2.0, h, rgb(if brass { 0xc28c46 } else { 0x928984 }))
+        block(mut v, x, top + 3.0, w, 2.0, rgb(BSO_INK))
+        let mouth = bottom - 30.0 - distance
+        block(mut v, x + 3.0, mouth, w - 6.0, 10.0, rgb(BSO_WELL))
+        block(mut v, x + 3.0, mouth + 8.0, w - 6.0, 2.0, rgb(BSO_INK))
+        block(mut v, x + 3.0, mouth + 7.0 - 6.0 * level, w - 6.0, 6.0 * level, rgb(0xffb558))
+    }
+}
+
+// Pull upwards for more. The travel shows the signed adjustment from the factory registration.
+priv fn bso_pull(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, stop: bool) {
+    let .Some((p, _)) = m.setting(x.id, index) else { return }
+    let (w, h) = if stop { (108.0f64, 100.0f64) } else { (56.0f64, 242.0f64) }
+    let mid = w / 2.0
+    let value = m.value_now(x, index)
+    let at = travel_of(p, value)
+    v.stack_at("pull", index.to_u64(), ui.Box { w: px(w), h: px(h) }) { mut v =>
+        let font = ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center)
+        if stop {
+            let y = 36.0 - 18.0 * at
+            fp_plate(mut v, mid - 18.0, 44.0, 36.0, 34.0, BSO_WELL, 17.0, 2.0, BSO_GOLD)
+            block(mut v, mid - 6.0, y + 20.0, 12.0, 46.0 - y, rgb(0x977450))
+            block(mut v, mid - 4.0, y + 20.0, 3.0, 46.0 - y, rgb(BSO_GOLD))
+            fp_plate(mut v, mid - 20.0, y, 40.0, 40.0, BSO_INK, 20.0, 3.0, BSO_GOLD)
+            fp_plate(mut v, mid - 13.0, y + 7.0, 26.0, 26.0, BSO_INK, 13.0, 1.0, 0xc59f63)
+        } else {
+            let y = 193.0 - 168.0 * at
+            // Keep the scale on the pull itself. A child stack suppresses the
+            // parent's painted rod, cap, label and value.
+            for step in 0..9u64 {
+                block(mut v, 6.0, 37.0 + 21.0 * step.to_f64(), w - 12.0, 1.0, rgb(if step == 4 { BSO_GOLD } else { 0x584a3c }))
+            }
+            picture(mut v, "keys-rod-1", 0, mid - 8.0, y + 18.0, 16.0, 201.0 - y)
+            picture(mut v, "keys-cap-3", if index < 5 { 0 } else if index is 7 | 9 | 10 { 2 } else { 1 }, mid - 19.0, y, 38.0, 25.0)
+        }
+        write(mut v, p.name, 0.0, 0.0, w, 15.0, BSO_INK, font)
+        if !(m.edit is .Some(e) && typing_here(e, x.id, index)) {
+            write(mut v, setting_text(m.prefs.notes, p, value), 0.0, h - 16.0, w, 15.0, BSO_INK, font)
+        }
+        turning(mut v, m, x, p, index, h - 16.0)
+        typing_field(mut v, m, x, p, index, h - 18.0, w)
+    }
+}
+
+// Hand-painted rosettes on the barrel organ's door.
+priv fn bso_rosette(mut v: ui.View<Msg>, x: f64, y: f64) {
+    for i in 0..8u64 {
+        let angle = std.f64.TAU * i.to_f64() / 8.0
+        fp_plate(mut v, x - 6.0 + 15.0 * std.f64.sin(angle), y - 6.0 + 15.0 * std.f64.cos(angle), 12.0, 12.0, 0xbe4233, 6.0, 1.0, BSO_GOLD)
+    }
+    fp_plate(mut v, x - 8.0, y - 8.0, 16.0, 16.0, BSO_GOLD, 8.0, 2.0, BSO_INK)
+}
+
+// The arm turns as the organ sounds. A drag anywhere on its dial adjusts the crank.
+priv fn bso_crank(mut v: ui.View<Msg>, m: Model, x: session.Device, time: f64) {
+    let index = 22u32
+    let .Some((p, _)) = m.setting(x.id, index) else { return }
+    let value = m.value_now(x, index)
+    let at = travel_of(p, value)
+    let angle = std.f64.TAU * (0.75 * at - 0.25 + time * (0.4 + 2.0 * at))
+    let (cx, cy) = (120.0 + 72.0 * std.f64.cos(angle), 124.0 + 72.0 * std.f64.sin(angle))
+    v.stack("crank", ui.Box { w: px(240.0), h: px(250.0) }) { mut v =>
+        fp_plate(mut v, 20.0, 24.0, 200.0, 200.0, 0x661f20, 100.0, 6.0, BSO_GOLD)
+        fp_plate(mut v, 31.0, 35.0, 178.0, 178.0, 0x802d28, 89.0, 2.0, BSO_INK)
+        fp_plate(mut v, 93.0, 97.0, 54.0, 54.0, BSO_WELL, 27.0, 3.0, BSO_GOLD)
+        write(mut v, p.name, 0.0, 0.0, 240.0, 16.0, BSO_INK, ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center))
+        if !(m.edit is .Some(e) && typing_here(e, x.id, index)) {
+            write(mut v, setting_text(m.prefs.notes, p, value), 0.0, 233.0, 240.0, 15.0, BSO_INK, ui.Font.aligned(11.0, 0, .Center))
+        }
+        picture(mut v, "knob-brass-64", 0, 102.0, 106.0, 36.0, 36.0)
+        picture(mut v, "knob-cream-64", 0, cx - 21.0, cy - 21.0, 42.0, 42.0)
+        if v.begin_memo("arm", mix(cx.to_bits(), cy.to_bits())) is .Some(memo) {
+            v.canvas_static("arm", ui.Size { w: 240.0, h: 225.0 }, |mut c| {
+                c.line(ui.canvas.Pt.new(120.0, 124.0), ui.canvas.Pt.new(cx.to_f32(), cy.to_f32()), ui.canvas.StrokeStyle { width: 12.0, ink: rgb(BSO_GOLD) })
+            })
+            v.end_memo(move memo)
+        }
+        turning(mut v, m, x, p, index, 232.0)
+        typing_field(mut v, m, x, p, index, 230.0, 240.0)
+    }
+}
+
+// The two lacquered ends move apart as the bellows open.
+priv fn bso_accordion(mut v: ui.View<Msg>, opening: f64) {
+    let wide = 354.0 + 164.0 * opening
+    let left = 490.0 - wide / 2.0
+    let right = left + wide
+    for x in [left - 144.0, right] {
+        fp_plate(mut v, x, 113.0, 144.0, 242.0, 0x9c3038, 14.0, 4.0, 0x571720)
+        fp_plate(mut v, x + 9.0, 123.0, 126.0, 222.0, 0x72212b, 9.0, 2.0, BSO_GOLD)
+    }
+    for row in 0..9u64 {
+        for col in 0..5u64 {
+            fp_plate(mut v, left - 120.0 + 20.0 * col.to_f64(), 143.0 + 20.0 * row.to_f64() + 8.0 * (col % 2).to_f64(), 13.0, 13.0, BSO_INK, 6.5, 2.0, 0xb28d68)
+        }
+    }
+    for key in 0..14u64 {
+        block(mut v, right + 34.0, 136.0 + key.to_f64() * 14.0, 84.0, 13.0, rgb(BSO_INK))
+    }
+    for key in 0..13u64 {
+        if key % 7 is 2 | 6 { continue }
+        block(mut v, right + 34.0, 146.0 + key.to_f64() * 14.0, 52.0, 8.0, rgb(BSO_WELL))
+    }
+    picture(mut v, "keys-bellows-12", std.f64.round(11.0 * opening).to_u32(), left, 118.0, wide, 232.0)
+}
+
+/// Draw the selected instrument, then its own controls and any future settings.
+pub fn draw_bs_organs_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let which = m.value_now(x, catalog.BS_INSTRUMENT).to_u64()
+    let level = if x.on && !m.rotor.still { m.wood_level() } else { 0.0 }
+    let time = if level > 0.01 { m.wood_time() } else { 0.0 }
+    let placed: Vec<u32> = []
+    for i in 1..x.params.len() {
+        if !catalog.bloodsound_organ_uses(which, i.to_u32()) { placed.push(i.to_u32()) }
+    }
+    let case_stamp = if which == 3 { 1u64 } else { 0u64 }
+    if v.begin_memo("case", case_stamp) is .Some(memo) {
+        v.stack("case", ui.Box { w: px(BS_ORGANS_FACE.0), h: px(BS_ORGANS_FACE.1) }) { mut v =>
+            v.decorative()
+            walnut_case(mut v, BS_ORGANS_FACE.0, BS_ORGANS_FACE.1, if which == 3 { 0x30191d } else { 0x28211d })
+            fp_plate(mut v, 48.0, 92.0, 884.0, 282.0, BSO_WELL, 9.0, 2.0, 0x856846)
+            block(mut v, 54.0, 384.0, 872.0, 1.0, rgb(BSO_GOLD))
+        }
+        v.end_memo(move memo)
+    }
+    let bank: Vec<u32> = []
+    match which {
+        0 => {
+            let speed = m.travel_now(x, 12)
+            let part = std.f64.fract(speed + time * (0.6 + 5.5 * speed))
+            let frame = std.f64.round(24.0 * part).to_u32() % 24
+            if v.begin_memo("front-tonewheel", frame.to_u64()) is .Some(memo) {
+                v.stack("front-tonewheel", ui.Box { w: px(BS_ORGANS_FACE.0), h: px(374.0) }) { mut v =>
+                    v.decorative()
+                    picture(mut v, "keys-speaker-1", 0, 588.0, 123.0, 220.0, 220.0)
+                    picture(mut v, "keys-horn-24", frame, 593.0, 128.0, 210.0, 210.0)
+                }
+                v.end_memo(move memo)
+            }
+            for i in 0..9u64 {
+                let index = 3 + i.to_u32()
+                at_place(mut v, 100 + i, 66.0 + 56.0 * i.to_f64(), 111.0) { mut v => bso_pull(mut v, m, x, index, false) }
+                placed.push(index)
+            }
+            at_place(mut v, 110, 816.0, 171.0) { mut v => picture_knob(mut v, m, x, 12, "Speaker speed", "knob-cream-64", 86.0, 108.0, BSO_INK) }
+            placed.push(12)
+            bank = [2, 13, 14, 15, 16, 1]
+        }
+        1 => {
+            if v.begin_memo("front-pipe", level.to_bits()) is .Some(memo) {
+                v.stack("front-pipe", ui.Box { w: px(BS_ORGANS_FACE.0), h: px(374.0) }) { mut v =>
+                    v.decorative()
+                    bso_pipes(mut v, 88.0, 31, 262.0, level, false)
+                    picture(mut v, "keys-chrome-1", 0, 72.0, 250.0, 836.0, 13.0)
+                    for x0 in [74.0f64, 342.0, 626.0, 894.0] { picture(mut v, "keys-cheek-1", 0, x0, 98.0, 12.0, 161.0) }
+                }
+                v.end_memo(move memo)
+            }
+            let stops = [3u32, 5, 6, 7, 8, 17]
+            for i in 0..stops.len() {
+                at_place(mut v, 120 + i, 111.0 + 130.0 * i.to_f64(), 268.0) { mut v => bso_pull(mut v, m, x, stops[i], true) }
+                placed.push(stops[i])
+            }
+            bank = [18, 19, 20, 1]
+        }
+        2 => {
+            if v.begin_memo("front-barrel", level.to_bits()) is .Some(memo) {
+                v.stack("front-barrel", ui.Box { w: px(BS_ORGANS_FACE.0), h: px(374.0) }) { mut v =>
+                    v.decorative()
+                    fp_plate(mut v, 68.0, 108.0, 580.0, 250.0, 0x14504b, 13.0, 4.0, BSO_GOLD)
+                    fp_plate(mut v, 116.0, 118.0, 484.0, 184.0, 0x551823, 12.0, 2.0, BSO_GOLD)
+                    bso_pipes(mut v, 128.0, 21, 298.0, level, true)
+                    for col in 0..5u64 { bso_rosette(mut v, 134.0 + 112.0 * col.to_f64(), 327.0) }
+                    for side in [92.0f64, 624.0] { for y in [160.0f64, 222.0, 284.0] { bso_rosette(mut v, side, y) } }
+                    picture(mut v, "jewel-4", if level > 0.01 { 2 } else { 0 }, 344.0, 313.0, 28.0, 28.0)
+                }
+                v.end_memo(move memo)
+            }
+            at_place(mut v, 130, 666.0, 108.0) { mut v => bso_crank(mut v, m, x, time) }
+            placed.push(22)
+            bank = [6, 24, 13, 18, 19, 21, 23, 25, 1]
+        }
+        _ => {
+            let opening = std.f64.min(1.0, 0.6 * m.travel_now(x, 28) + level)
+            if v.begin_memo("front-accordion", opening.to_bits()) is .Some(memo) {
+                v.stack("front-accordion", ui.Box { w: px(BS_ORGANS_FACE.0), h: px(374.0) }) { mut v =>
+                    v.decorative()
+                    bso_accordion(mut v, opening)
+                }
+                v.end_memo(move memo)
+            }
+            bank = [3, 6, 26, 27, 28, 29, 30, 13, 25, 1]
+        }
+    }
+    bs_names(mut v, m, x, 48.0, 54.0, 884.0, 4)
+    // Leave space on the right for knobs added by future versions of the catalog.
+    let known = placed.len() + bank.len() + 1
+    let more = x.params.len() - std.num.min(x.params.len(), known)
+    let rest = 84.0 * more.to_f64()
+    let step = (880.0 - rest) / bank.len().to_f64()
+    for i in 0..bank.len() {
+        let index = bank[i]
+        let .Some(p) = catalog.param(x.kind, index) else { continue }
+        let large = index is 1 | 2 | 16 | 17 | 20 | 23 | 24 | 27 | 28 | 29
+        let size = if large { 76.0f64 } else { 54.0f64 }
+        at_place(mut v, 200 + i, 50.0 + step * i.to_f64(), 438.0 - size / 2.0) { mut v =>
+            picture_knob(mut v, m, x, index, p.name, if large { "knob-cream-64" } else { "knob-brass-64" }, size, step, BSO_INK)
+        }
+        placed.push(index)
+    }
+    bs_knobs(mut v, m, x, 930.0 - rest, 422.0, rest, placed)
+}

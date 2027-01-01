@@ -1,0 +1,679 @@
+/// Dedicated, rate-aware, zero-allocation harpsichord engine (`Harpsichord`, catalog ID
+/// `harpsichord`). Shares one decoded [[StruckModel.Harpsichord]] table across a 32-voice
+/// [[SkVoice]] pool: a primary 8' quill-plucked choir, optional slightly staggered/detuned 8' II
+/// and 4' octave couplers (via `harpsichord.couple_8` / `harpsichord.couple_4` or global
+/// `Bright > 0.55`), click-free voice-steal residual decay, and a subtle rate-aware 3-mode wooden
+/// jack-return click on note-off and pedal-up.
+namespace bloodsound
+
+priv const PLK_HS_VOICES: u64 = 32
+priv const PLK_HS_JACKS: u64 = 8
+priv const PLK_HS_QUEUE: u64 = 128
+priv const PLK_HS_PARAMS: u64 = 8
+priv const PLK_HS_SALT: u64 = 0x4A29_51C0u64
+priv const PLK_HS_DENORM: f32 = 1.0e-18
+
+/// Declarative configuration for [[Harpsichord]].
+@derive(Copy, Eq, Show)
+pub struct HarpsichordSpec {
+    /// Second unison 8' choir blend (0 = single 8', 1 = full 8'+8').
+    pub couple_8: f32 = 0.0
+    /// Octave 4' choir blend (0 = off, 1 = full 8'+4').
+    pub couple_4: f32 = 0.0
+    /// Wooden jack-return transient level on note-off (dB; -60 = silent).
+    pub jack_db: f32 = -36.0
+    /// Narrow dynamic span across velocity (dB).
+    pub loud_db: f32 = 7.5
+    /// Spectral tilt around 500 Hz (dB/octave).
+    pub tilt_db: f32 = 0.0
+    /// Damper release time (ms at 200 Hz).
+    pub release_ms: f32 = 165.0
+    /// Stereo keyboard spread (0 = mono, 1 = wide).
+    pub width: f32 = 0.55
+    /// Output gain (dB).
+    pub gain_db: f32 = PLK_HS_GAIN_DB
+    /// When true, omits the internal chamber room reverb.
+    pub dry: bool = false
+}
+
+/// Aims a shared [[RdRamp]] (snapping `<= 0.05 ms` or nonfinite); returns `true` when snapped.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn plk_hs_ramp_aim(mut r: RdRamp, to: f32, over_ms: f32, sr: f32) -> bool {
+    let ms = if !std.f32.is_finite(over_ms) || over_ms <= 0.05 { 0.0 } else { over_ms }
+    rd_ramp_aim(mut r, to, ms, sr)
+    r.rem == 0
+}
+
+/// Advances a shared [[RdRamp]] by one `QUANTUM` (called strictly at `ctx.lo == 0`).
+@inline
+@budget(max_heap_allocs: 0)
+priv fn plk_hs_ramp_step(mut r: RdRamp) -> bool {
+    if r.rem == 0 { return false }
+    let _ = rd_ramp_step_n(mut r, QUANTUM)
+    true
+}
+
+priv struct PlkHsSlot {
+    held: bool = false
+    sustained: bool = false
+    note: NoteRef = NoteRef { key: 0u8 }
+    rank: u8 = 0u8
+    base_hz: f32 = 220.0
+    base_ratio: f32 = 1.0
+    bend: RdRamp = RdRamp {}
+    palm: RdRamp = RdRamp {}
+    bright: RdRamp = RdRamp { val: 0.5, from: 0.5, to: 0.5 }
+    bright_0: f32 = 0.5
+    pan_l: f32 = 0.707
+    pan_r: f32 = 0.707
+    gain: f32 = 1.0
+    last_y: f32 = 0.0
+    env: f32 = 0.0
+    started: u64 = 0
+}
+
+priv struct PlkHsEv {
+    frame: u64 = 0
+    note: NoteRef = NoteRef { key: 0u8 }
+    rank: u8 = 0u8
+    sustained: bool = false
+    hz: f32 = 220.0
+    vel: f32 = 0.7
+    gain: f32 = 1.0
+    tilt: f32 = 0.0
+    bright_0: f32 = 0.5
+    bend: RdRamp = RdRamp {}
+    palm: RdRamp = RdRamp {}
+    bright: RdRamp = RdRamp { val: 0.5, from: 0.5, to: 0.5 }
+}
+
+priv struct PlkHsJack {
+    live: bool = false
+    age: u32 = 0u32
+    max_n: u32 = 0u32
+    ph: [f32; 3] = [0.0; 3]
+    inc: [f32; 3] = [0.0; 3]
+    amp: [f32; 3] = [0.0; 3]
+    dec: [f32; 3] = [0.0; 3]
+    n_amp: f32 = 0.0
+    n_dec: f32 = 0.0
+    n_lp: f32 = 0.0
+    pan_l: f32 = 0.707
+    pan_r: f32 = 0.707
+}
+
+/// Rate-aware, zero-allocation harpsichord with 8' + optional 8'/4' couplers and jack-return noise.
+pub struct Harpsichord {
+    priv spec: HarpsichordSpec
+    priv init_spec: HarpsichordSpec
+    priv rate: SampleRate = SampleRate.studio()
+    priv pitch: f64 = 1.0
+    priv seed: u64 = 1
+    priv bank: HvBank = HvBank {}
+    priv tables: Vec<StruckTable> = []
+    priv voices: Vec<SkVoice> = []
+    priv slots: Vec<PlkHsSlot> = []
+    priv jacks: Vec<PlkHsJack> = []
+    priv jack_next: u64 = 0
+    priv jack_ramp_n: f32 = 36.0
+    priv jack_lp_a: f32 = 0.32
+    priv steal_l: f32 = 0.0
+    priv steal_r: f32 = 0.0
+    priv steal_dec: f32 = 0.95
+    priv env_dec: f32 = 0.999
+    priv queue: Vec<PlkHsEv> = []
+    priv sustain: bool = false
+    priv bright: RdRamp = RdRamp { val: 0.5, from: 0.5, to: 0.5 }
+    priv post: Chain
+    priv table: ParamTable
+    priv last_phys: [f32; 8] = [0.0; 8]
+    priv touched: bool = false
+    priv pending_sync: bool = false
+}
+
+priv fn plk_hs_descs_for(s: HarpsichordSpec) -> Vec<ParamDesc> {
+    [
+        ParamDesc { key: "harpsichord.couple_8", label: "8' II Coupler", lo: 0.0, hi: 1.0, nominal: s.couple_8, role: .Macro },
+        ParamDesc { key: "harpsichord.couple_4", label: "4' Octave Coupler", lo: 0.0, hi: 1.0, nominal: s.couple_4, role: .Macro },
+        ParamDesc { key: "harpsichord.jack_db", label: "Jack Return", lo: -60.0, hi: -18.0, nominal: s.jack_db, unit: .Db, scale: .Db },
+        ParamDesc { key: "harpsichord.loud_db", label: "Dynamic Span", lo: 2.0, hi: 18.0, nominal: s.loud_db, unit: .Db, scale: .Db },
+        ParamDesc { key: "harpsichord.tilt_db", label: "Tilt", lo: -6.0, hi: 6.0, nominal: s.tilt_db, unit: .Db, scale: .Db },
+        ParamDesc { key: "harpsichord.release_ms", label: "Damper Release", lo: 40.0, hi: 600.0, nominal: s.release_ms, unit: .Ms, scale: .Log },
+        ParamDesc { key: "harpsichord.width", label: "Stereo Width", lo: 0.0, hi: 1.0, nominal: s.width, role: .Mix },
+        ParamDesc { key: "harpsichord.gain_db", label: "Output Gain", lo: -24.0, hi: 12.0, nominal: s.gain_db, unit: .Db, scale: .Db, role: .Mix, smooth_ms: 15.0 },
+    ]
+}
+
+/// Returns the 8 automatable `harpsichord.*` parameter descriptors for [[Harpsichord]].
+pub fn harpsichord_param_descs() -> Vec<ParamDesc> {
+    plk_hs_descs_for(HarpsichordSpec {})
+}
+
+/// Creates a new [[Harpsichord]]. Tables and voice buffers are allocated in `prepare`.
+pub fn Harpsichord.new(spec: HarpsichordSpec) -> Harpsichord {
+    let cs = plk_harpsichord_chain(spec.dry)
+    let table = ParamTable.new()
+    let rows = plk_hs_descs_for(spec)
+    let _ = table.mount("", rows.view_of()) catch { DuplicateParam { .. } => ParamGroup {} }
+    let last_phys: [f32; 8] = [0.0; 8]
+    let n = std.num.min(PLK_HS_PARAMS, table.len())
+    for i in 0..n { last_phys[i] = table.physical_at(i) }
+    table.clear_dirty()
+    Harpsichord { spec, init_spec: spec, post: Chain.from_spec(cs), table, last_phys }
+}
+
+/// Sets the master tuning ratio (e.g. `2^(cents / 1200)`).
+pub fn Harpsichord.set_pitch(mut h: Harpsichord, ratio: f64) {
+    h.pitch = clamp_f64(ratio, 0.5, 2.0)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn plk_hs_sync(mut h: Harpsichord) {
+    h.pending_sync = false
+    let n = std.num.min(PLK_HS_PARAMS, h.table.len())
+    for i in 0..n {
+        let v = h.table.physical_at(i)
+        if v == h.last_phys[i] { continue }
+        h.last_phys[i] = v
+        match i {
+            0 => h.spec.couple_8 = clamp_f32(v, 0.0, 1.0)
+            1 => h.spec.couple_4 = clamp_f32(v, 0.0, 1.0)
+            2 => h.spec.jack_db = clamp_f32(v, -60.0, -18.0)
+            3 => h.spec.loud_db = clamp_f32(v, 2.0, 18.0)
+            4 => h.spec.tilt_db = clamp_f32(v, -6.0, 6.0)
+            5 => h.spec.release_ms = clamp_f32(v, 40.0, 600.0)
+            6 => h.spec.width = clamp_f32(v, 0.0, 1.0)
+            7 => h.spec.gain_db = clamp_f32(v, -24.0, 12.0)
+            _ => {}
+        }
+    }
+    h.table.clear_dirty()
+}
+
+@inline
+priv fn plk_hs_pan(key: u8, width: f32) -> (f32, f32) {
+    let u = clamp_f32((key.to_f32() - 60.0) / 30.0, -1.0, 1.0) * clamp_f32(width, 0.0, 1.0) * 0.72
+    let ang = (u + 1.0) * 0.25 * std.f32.PI
+    (std.f32.cos(ang), std.f32.sin(ang))
+}
+
+@inline
+priv fn plk_hs_apply_touch(mut h: Harpsichord, vi: u64) {
+    let p = h.slots[vi].palm.val * 0.5
+    let b = clamp_f32(2.0 * (h.slots[vi].bright.val - h.slots[vi].bright_0), -1.0, 1.0)
+    sk_touch(mut h.voices[vi], p, b)
+}
+
+@inline
+priv fn plk_hs_apply_bend(mut h: Harpsichord, vi: u64) {
+    let r = fast_exp2(h.slots[vi].bend.val / 12.0)
+    h.voices[vi].ratio = h.slots[vi].base_ratio * r
+}
+
+@inline
+priv fn plk_hs_quieter(a: PlkHsSlot, b: PlkHsSlot) -> bool {
+    if (a.env - b.env).abs() > 1.0e-5 { a.env < b.env } else { a.started < b.started }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn plk_hs_pick_voice(h: Harpsichord, note: NoteRef, rank: u8) -> u64 {
+    let nv = h.voices.len()
+    for i in 0..nv {
+        if !h.voices[i].live { return i }
+    }
+    // 1. Quietest (tie: oldest) released voice.
+    let best: u64 = 0
+    let found = false
+    for i in 0..nv {
+        if !h.slots[i].held && !h.slots[i].sustained {
+            if !found || plk_hs_quieter(h.slots[i], h.slots[best]) { found = true; best = i }
+        }
+    }
+    if found { return best }
+    // 2. Same (note, rank) when re-striking.
+    for i in 0..nv {
+        if h.slots[i].note == note && h.slots[i].rank == rank { return i }
+    }
+    // 3. Quietest (tie: oldest) pedal-sustained voice, then quietest/oldest held voice.
+    for i in 0..nv {
+        if !h.slots[i].held {
+            if !found || plk_hs_quieter(h.slots[i], h.slots[best]) { found = true; best = i }
+        }
+    }
+    if found { return best }
+    for i in 1..nv {
+        if plk_hs_quieter(h.slots[i], h.slots[best]) { best = i }
+    }
+    best
+}
+
+@budget(max_heap_allocs: 0)
+priv fn plk_hs_strike(mut h: Harpsichord, ev: PlkHsEv, now: u64) {
+    if h.tables.is_empty() || h.voices.is_empty() { return }
+    let f = clamp_f32(ev.hz, 20.0, 0.4 * h.rate.hz_f32())
+    // Softly damp any still-ringing copy of the same (note, rank) before re-plucking.
+    for i in 0..h.voices.len() {
+        if h.voices[i].live && h.slots[i].note == ev.note && h.slots[i].rank == ev.rank {
+            sk_stop(mut h.voices[i], h.bank, 0.030)
+            h.slots[i].held = false; h.slots[i].sustained = false
+        }
+    }
+    let vi = plk_hs_pick_voice(h, ev.note, ev.rank)
+    // Carry the stolen voice's last sample into a ~3.5 ms decaying residual to prevent steal clicks.
+    if h.voices[vi].live {
+        let ly = h.slots[vi].last_y
+        h.steal_l += ly * h.slots[vi].pan_l
+        h.steal_r += ly * h.slots[vi].pan_r
+    }
+    let midi = 69.0 + 12.0 * std.f32.log2(f / 440.0)
+    let pick = ks_pick(h.tables, midi)
+    let (pl, pr) = plk_hs_pan(ev.note.key, h.spec.width)
+    let v = clamp_f32(ev.vel, 0.05, 1.0)
+    let bend_r = fast_exp2(ev.bend.val / 12.0)
+    let f_bent = clamp_f32(f * bend_r, 20.0, 0.4 * h.rate.hz_f32())
+    // Velocity shapes slight quill brightness and a very narrow acoustic level span.
+    let v_tilt = 1.6 * (v - 0.70)
+    sk_strike(mut h.voices[vi], h.bank, h.tables[pick], SkStroke {
+        vel: v, seed: splitmix64_next(mut h.seed), hz: f_bent,
+        dyn_db: h.spec.loud_db, thump_db: 0.0, noise_db: 0.0,
+        tilt: h.spec.tilt_db + ev.tilt + v_tilt, ring: 1.0, loose: 0.75, fixed_hit: true,
+    })
+    let base_ratio = h.voices[vi].ratio / std.num.max(0.25, f_bent / f)
+    h.slots[vi] = PlkHsSlot {
+        held: !ev.sustained, sustained: ev.sustained, note: ev.note, rank: ev.rank,
+        base_hz: f, base_ratio,
+        bend: ev.bend, palm: ev.palm, bright: ev.bright, bright_0: ev.bright_0,
+        pan_l: pl, pan_r: pr, gain: ev.gain, last_y: 0.0, env: 0.0, started: now,
+    }
+    if ev.palm.val > 0.0 || (ev.bright.val - ev.bright_0).abs() > 1.0e-5 {
+        plk_hs_apply_touch(mut h, vi)
+    }
+}
+
+/// Drops the oldest (earliest-frame, nearest-tail) pending event of `rank` in-place.
+@budget(max_heap_allocs: 0)
+priv fn plk_hs_shed_rank(mut h: Harpsichord, rank: u8) -> bool {
+    let n = h.queue.len()
+    let idx = n
+    let i = n
+    while i > 0 {
+        i -= 1
+        if h.queue[i].rank == rank { idx = i; break }
+    }
+    if idx >= n { return false }
+    for j in idx..(n - 1) { h.queue.swap(j, j + 1) }
+    h.queue.truncate(n - 1)
+    true
+}
+
+/// Removes all pending queued ranks for `note` in-place while preserving latest-first order.
+@budget(max_heap_allocs: 0)
+priv fn plk_hs_cancel_note(mut h: Harpsichord, note: NoteRef) {
+    let w: u64 = 0
+    for i in 0..h.queue.len() {
+        if h.queue[i].note != note {
+            if w != i { h.queue.swap(w, i) }
+            w += 1
+        }
+    }
+    h.queue.truncate(w)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn plk_hs_push(mut h: Harpsichord, move ev: PlkHsEv) {
+    if h.queue.len() >= PLK_HS_QUEUE {
+        // Shed optional coupled ranks (4' first, then 8' II, oldest first) before ever dropping a
+        // primary 8' attack; never fire a future event early.
+        if !plk_hs_shed_rank(mut h, 2u8) {
+            if ev.rank == 2u8 { return }
+            if !plk_hs_shed_rank(mut h, 1u8) {
+                if ev.rank == 1u8 { return }
+                h.queue.truncate(h.queue.len() - 1)
+            }
+        }
+    }
+    h.queue.push(move ev)
+    let i = h.queue.len() - 1
+    while i > 0 && h.queue[i - 1].frame < h.queue[i].frame {
+        h.queue.swap(i - 1, i)
+        i -= 1
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn plk_hs_trigger_jack(mut h: Harpsichord, key: u8, rel_vel: f32) {
+    if h.spec.jack_db <= -59.5 { return }
+    let sr = h.rate.hz_f32()
+    let lvl = db_to_lin(h.spec.jack_db) * (0.72 + 0.35 * clamp_f32(rel_vel, 0.0, 1.0)) * 0.22
+    let k_sc = 0.85 + 0.35 * clamp_f32((key.to_f32() - 36.0) / 52.0, 0.0, 1.0)
+    let j0 = 1.0 + 0.08 * rng_bipolar(mut h.seed)
+    let f0 = std.num.min(0.38 * sr, 420.0 * k_sc * j0)
+    let f1 = std.num.min(0.38 * sr, 1380.0 * k_sc * (1.0 + 0.06 * rng_bipolar(mut h.seed)))
+    let f2 = std.num.min(0.38 * sr, 3250.0 * k_sc * (1.0 + 0.06 * rng_bipolar(mut h.seed)))
+    let (pl, pr) = plk_hs_pan(key, h.spec.width)
+    if h.jacks.is_empty() { return }
+    let ji = h.jack_next % h.jacks.len()
+    h.jack_next += 1
+    h.jacks[ji] = PlkHsJack {
+        live: true, age: 0u32, max_n: std.num.max(64u32, (0.022 * sr).to_u32()),
+        ph: [0.0; 3],
+        inc: [std.f32.TAU * f0 / sr, std.f32.TAU * f1 / sr, std.f32.TAU * f2 / sr],
+        amp: [lvl * 0.55, lvl * 0.42, lvl * 0.24],
+        dec: [fast_exp(-1.0 / (0.0045 * sr)), fast_exp(-1.0 / (0.0028 * sr)), fast_exp(-1.0 / (0.0016 * sr))],
+        n_amp: lvl * 0.45,
+        n_dec: fast_exp(-1.0 / (0.0022 * sr)),
+        n_lp: 0.0,
+        pan_l: pl, pan_r: pr,
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn plk_hs_release_note(mut h: Harpsichord, note: NoteRef, vel: f32) {
+    if h.sustain {
+        // Keep pending coupled plucks alive while the pedal is down; they enter as sustained.
+        for i in 0..h.queue.len() {
+            if h.queue[i].note == note { h.queue[i].sustained = true }
+        }
+    } else {
+        plk_hs_cancel_note(mut h, note)
+    }
+    let rel_s = 0.001 * h.spec.release_ms
+    let any_primary = false
+    for i in 0..h.voices.len() {
+        if h.slots[i].held && h.slots[i].note == note {
+            if h.sustain {
+                h.slots[i].held = false; h.slots[i].sustained = true
+            } else {
+                h.slots[i].held = false
+                sk_stop(mut h.voices[i], h.bank, rel_s)
+                if h.slots[i].rank == 0u8 { any_primary = true }
+            }
+        }
+    }
+    if any_primary { plk_hs_trigger_jack(mut h, note.key, vel) }
+}
+
+@inline
+priv fn plk_hs_slot_hit(h: Harpsichord, i: u64, target: Option<NoteRef>) -> bool {
+    if !h.voices[i].live { return false }
+    match target {
+        .None => true
+        .Some(nr) => h.slots[i].note == nr
+    }
+}
+
+@inline
+priv fn plk_hs_ev_hit(ev: PlkHsEv, target: Option<NoteRef>) -> bool {
+    match target {
+        .None => true
+        .Some(nr) => ev.note == nr
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn plk_hs_step_ramps(mut h: Harpsichord) {
+    let _ = plk_hs_ramp_step(mut h.bright)
+    for i in 0..h.queue.len() {
+        let _ = plk_hs_ramp_step(mut h.queue[i].bend)
+        let _ = plk_hs_ramp_step(mut h.queue[i].palm)
+        let _ = plk_hs_ramp_step(mut h.queue[i].bright)
+    }
+    for i in 0..h.voices.len() {
+        if !h.voices[i].live { continue }
+        if plk_hs_ramp_step(mut h.slots[i].bend) { plk_hs_apply_bend(mut h, i) }
+        let dp = plk_hs_ramp_step(mut h.slots[i].palm)
+        let db = plk_hs_ramp_step(mut h.slots[i].bright)
+        if dp || db { plk_hs_apply_touch(mut h, i) }
+    }
+}
+
+impl Playable for Harpsichord {
+    fn prepare(mut h: Self, spec: StreamSpec) {
+        h.rate = spec.rate
+        let sr = spec.rate.hz_f32()
+        // 0.75 ms attack ramp (36 samples at 48 kHz) and ~2.95 kHz 1-pole HP split (0.32 at 48 kHz).
+        h.jack_ramp_n = std.num.max(1.0, 0.00075 * sr)
+        h.jack_lp_a = clamp_f32(1.0 - fast_exp(-std.f32.TAU * 2950.0 / sr), 0.02, 0.95)
+        h.steal_dec = spec.rate.radius(0.0035)
+        h.env_dec = spec.rate.radius(0.030)
+        hv_prepare(mut h.bank, spec.rate)
+        h.tables = struck_tables(.Harpsichord)
+        h.voices.clear()
+        h.slots.clear()
+        for _ in 0..PLK_HS_VOICES {
+            let v = SkVoice {}
+            sk_prepare(mut v)
+            h.voices.push(v)
+            h.slots.push(PlkHsSlot {})
+        }
+        h.jacks.clear()
+        for _ in 0..PLK_HS_JACKS { h.jacks.push(PlkHsJack {}) }
+        h.queue = Vec.with_capacity(PLK_HS_QUEUE + 1)
+        h.table.prepare(spec.rate)
+        h.post.prepare(spec)
+        h.reset(spec.seed)
+    }
+
+    fn reset(mut h: Self, seed: u64) {
+        if h.touched {
+            h.spec = h.init_spec
+            let n = std.num.min(PLK_HS_PARAMS, h.table.len())
+            for i in 0..n {
+                let nm = h.table.descs_view()[i].to_norm(h.table.descs_view()[i].nominal)
+                h.table.snap_idx(i, nm)
+                h.last_phys[i] = h.table.physical_at(i)
+            }
+            h.table.clear_dirty()
+            h.touched = false; h.pending_sync = false
+        }
+        h.seed = (if seed == 0 { 1 } else { seed }) ^ PLK_HS_SALT
+        h.queue.clear()
+        for i in 0..h.voices.len() { h.voices[i].live = false; h.slots[i] = PlkHsSlot {} }
+        for i in 0..h.jacks.len() { h.jacks[i] = PlkHsJack {} }
+        h.jack_next = 0
+        h.steal_l = 0.0; h.steal_r = 0.0
+        h.sustain = false
+        rd_ramp_set(mut h.bright, 0.5)
+        h.post.reset(h.seed)
+    }
+
+    fn send(mut h: Self, g: Gesture, frame: u64) {
+        let sr_f = h.rate.hz_f32()
+        match g {
+            .NoteOn { note, vel } => {
+                if h.touched && h.pending_sync { plk_hs_sync(mut h) }
+                let v = vel.raw()
+                if !std.f32.is_finite(v) || v <= 0.0 { plk_hs_release_note(mut h, note, 0.2); return }
+                // Cancel superseded pending ranks (including pedal-sustained delayed couplers).
+                plk_hs_cancel_note(mut h, note)
+                let hz = (midi_to_hz(note.key.to_f32()).to_f64() * h.pitch).to_f32()
+                let b0 = h.bright.val
+                let c8 = clamp_f32(std.num.max(h.spec.couple_8, clamp_f32((b0 - 0.55) / 0.30, 0.0, 0.75)), 0.0, 1.0)
+                let c4 = clamp_f32(std.num.max(h.spec.couple_4, clamp_f32((b0 - 0.70) / 0.28, 0.0, 0.55)), 0.0, 1.0)
+                let b_tilt = 2.0 * (b0 - 0.5)
+                let norm = 1.0 / std.f32.sqrt(1.0 + 0.55 * c8 * c8 + 0.35 * c4 * c4)
+                let br = h.bright
+                plk_hs_push(mut h, PlkHsEv { frame, note, rank: 0u8, hz, vel: v, gain: norm, tilt: b_tilt, bright_0: b0, bright: br })
+                let sr = h.rate.hz()
+                if c8 > 0.02 {
+                    let d8 = ((0.0032 + 0.0020 * (1.0 - v).to_f64()) * sr + 0.5).to_u64()
+                    plk_hs_push(mut h, PlkHsEv { frame: frame + d8, note, rank: 1u8, hz: hz * 1.00185, vel: v, gain: norm * c8 * 0.74, tilt: b_tilt + 0.9, bright_0: b0, bright: br })
+                }
+                if c4 > 0.02 && hz * 2.0 < 0.38 * sr_f {
+                    let d4 = ((0.0052 + 0.0025 * (1.0 - v).to_f64()) * sr + 0.5).to_u64()
+                    plk_hs_push(mut h, PlkHsEv { frame: frame + d4, note, rank: 2u8, hz: hz * 1.9971, vel: v, gain: norm * c4 * 0.56, tilt: b_tilt + 0.4, bright_0: b0, bright: br })
+                }
+            }
+            .NoteOff { note, vel } => plk_hs_release_note(mut h, note, vel.raw())
+            .Pedal { kind, to } => {
+                if kind is .Sustain {
+                    let down = to.raw() >= 0.5
+                    if h.sustain && !down {
+                        // Drop any still-pending coupled plucks that were only kept alive by the pedal.
+                        let w: u64 = 0
+                        for i in 0..h.queue.len() {
+                            if !h.queue[i].sustained {
+                                if w != i { h.queue.swap(w, i) }
+                                w += 1
+                            }
+                        }
+                        h.queue.truncate(w)
+                        let rel_s = 0.001 * h.spec.release_ms
+                        for i in 0..h.voices.len() {
+                            if h.slots[i].sustained {
+                                h.slots[i].sustained = false
+                                sk_stop(mut h.voices[i], h.bank, rel_s)
+                                if h.slots[i].rank == 0u8 {
+                                    plk_hs_trigger_jack(mut h, h.slots[i].note.key, 0.22)
+                                }
+                            }
+                        }
+                    }
+                    h.sustain = down
+                }
+            }
+            .Touch { note, axis, to, over_ms } => {
+                let u = clamp_f32(to.raw(), 0.0, 1.0)
+                if axis is .Bright {
+                    // Only global (.None) Bright alters couplers and initial tilt for future notes.
+                    if note is .None { let _ = plk_hs_ramp_aim(mut h.bright, u, over_ms, sr_f) }
+                    for i in 0..h.queue.len() {
+                        if plk_hs_ev_hit(h.queue[i], note) { let _ = plk_hs_ramp_aim(mut h.queue[i].bright, u, over_ms, sr_f) }
+                    }
+                    for i in 0..h.voices.len() {
+                        if plk_hs_slot_hit(h, i, note) && plk_hs_ramp_aim(mut h.slots[i].bright, u, over_ms, sr_f) {
+                            plk_hs_apply_touch(mut h, i)
+                        }
+                    }
+                } else if axis is .Pressure {
+                    for i in 0..h.queue.len() {
+                        if plk_hs_ev_hit(h.queue[i], note) { let _ = plk_hs_ramp_aim(mut h.queue[i].palm, u, over_ms, sr_f) }
+                    }
+                    for i in 0..h.voices.len() {
+                        if plk_hs_slot_hit(h, i, note) && plk_hs_ramp_aim(mut h.slots[i].palm, u, over_ms, sr_f) {
+                            plk_hs_apply_touch(mut h, i)
+                        }
+                    }
+                }
+            }
+            .Bend { note, semitones, over_ms } => {
+                let st_c = clamp_f32(if std.f32.is_finite(semitones) { semitones } else { 0.0 }, -12.0, 12.0)
+                for i in 0..h.queue.len() {
+                    if plk_hs_ev_hit(h.queue[i], note) { let _ = plk_hs_ramp_aim(mut h.queue[i].bend, st_c, over_ms, sr_f) }
+                }
+                for i in 0..h.voices.len() {
+                    if plk_hs_slot_hit(h, i, note) && plk_hs_ramp_aim(mut h.slots[i].bend, st_c, over_ms, sr_f) {
+                        plk_hs_apply_bend(mut h, i)
+                    }
+                }
+            }
+            .SetParam { id, to } => { if h.table.aim(id, to) { h.touched = true; h.pending_sync = true } }
+            .RampParam { id, to, over_ms } => { if h.table.aim_over(id, to, over_ms) { h.touched = true; h.pending_sync = true } }
+            .AllNotesOff => {
+                h.queue.clear()
+                h.sustain = false
+                for i in 0..h.voices.len() {
+                    h.slots[i].held = false; h.slots[i].sustained = false
+                    if h.voices[i].live { sk_stop(mut h.voices[i], h.bank, 0.04) }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    @budget(max_heap_allocs: 0)
+    fn run(mut h: Self, ctx: ProcessContext, mut out: StereoBlock) {
+        let hi = std.num.min(ctx.hi, QUANTUM)
+        if ctx.lo >= hi { return }
+        if ctx.lo == 0 {
+            if h.touched {
+                let changed = h.table.step_quantum()
+                if changed || h.pending_sync { plk_hs_sync(mut h) }
+            }
+            if !(h.steal_l.abs() > PLK_HS_DENORM) { h.steal_l = 0.0 }
+            if !(h.steal_r.abs() > PLK_HS_DENORM) { h.steal_r = 0.0 }
+            plk_hs_step_ramps(mut h)
+        }
+        let nv = h.voices.len()
+        let j_ramp = h.jack_ramp_n
+        let j_lpa = h.jack_lp_a
+        let e_dec = h.env_dec
+        for i in ctx.lo..hi {
+            let now = ctx.frame + i
+            while !h.queue.is_empty() && h.queue[h.queue.len() - 1].frame <= now {
+                let ev = h.queue.pop() catch { std.NotFound { .. } => break }
+                plk_hs_strike(mut h, ev, now)
+            }
+            let sl: f32 = h.steal_l
+            let sr_s: f32 = h.steal_r
+            h.steal_l *= h.steal_dec
+            h.steal_r *= h.steal_dec
+            for vi in 0..nv {
+                if h.voices[vi].live {
+                    let y = sk_step(mut h.voices[vi], h.bank) * h.slots[vi].gain
+                    h.slots[vi].last_y = y
+                    let ay = y.abs()
+                    let ev_d = h.slots[vi].env * e_dec
+                    h.slots[vi].env = if ay > ev_d { ay } else { ev_d }
+                    sl += y * h.slots[vi].pan_l
+                    sr_s += y * h.slots[vi].pan_r
+                } else {
+                    h.slots[vi].last_y = 0.0
+                    h.slots[vi].env = 0.0
+                }
+            }
+            for ji in 0..h.jacks.len() {
+                if !h.jacks[ji].live { continue }
+                let ramp = std.num.min(1.0, (h.jacks[ji].age + 1u32).to_f32() / j_ramp)
+                let jy: f32 = 0.0
+                for m in 0..3 {
+                    let ph = h.jacks[ji].ph[m]
+                    jy += std.f32.sin(ph) * h.jacks[ji].amp[m]
+                    let nph = ph + h.jacks[ji].inc[m]
+                    h.jacks[ji].ph[m] = if nph > std.f32.TAU { nph - std.f32.TAU } else { nph }
+                    h.jacks[ji].amp[m] *= h.jacks[ji].dec[m]
+                }
+                let wn = rng_bipolar(mut h.seed)
+                let nlp = h.jacks[ji].n_lp + j_lpa * (wn - h.jacks[ji].n_lp)
+                h.jacks[ji].n_lp = nlp
+                jy += (wn - nlp) * h.jacks[ji].n_amp
+                h.jacks[ji].n_amp *= h.jacks[ji].n_dec
+                h.jacks[ji].age += 1u32
+                if h.jacks[ji].age >= h.jacks[ji].max_n { h.jacks[ji].live = false }
+                let s = jy * ramp
+                sl += s * h.jacks[ji].pan_l
+                sr_s += s * h.jacks[ji].pan_r
+            }
+            out.l[i] = sl
+            out.r[i] = sr_s
+        }
+        let quiet = StereoBlock {}
+        h.post.process(ctx, quiet, mut out)
+        let gain = db_to_lin(h.spec.gain_db)
+        for i in ctx.lo..hi { out.l[i] = out.l[i] * gain; out.r[i] = out.r[i] * gain }
+    }
+
+    fn latency(h: Self) -> u32 { h.post.latency() }
+    /// Advertised -60 dB tail after `NoteOff`: `sk_stop` scales `release_ms` (T60 at 200 Hz) by
+    /// `(200 / max(50, hz))^0.35`, peaking at `4^0.35 ~= 1.625` for `<= 50 Hz` partials, plus
+    /// coupler stagger, 22 ms jack-return decay, and post-chain tail.
+    fn tail_s(h: Self) -> f32 { h.post.tail_s() + 0.001 * h.spec.release_ms * 1.625 + 0.08 }
+}
+
+/// Renders `harpsichord` offline across `dur_s` seconds at `spec.rate` and `cents` tuning offset.
+pub fn render_harpsichord(tl: Timeline, dur_s: f64, spec: CatalogRenderSpec, cents: f64) -> AudioBuffer fails { SoundError } {
+    let clean_dur = if std.f64.is_finite(dur_s) && dur_s > 0.0 { dur_s } else { 0.0 }
+    let total = spec.rate.frames(clean_dur)
+    if total == 0 || total > 0x1FFF_FFFFu64 {
+        return AudioBuffer.silent(spec.rate.hz_u32(), 0)
+    }
+    let inst = Harpsichord.new(HarpsichordSpec { dry: spec.dry })
+    let tc = if std.f64.is_finite(cents) { cents } else { 0.0 }
+    inst.set_pitch(std.f64.pow(2.0, tc / 1200.0))
+    let stream = Stream.open(move inst, StreamSpec { rate: spec.rate, taps: .Off, seed: spec.seed, trace_s: 0.0 }) catch {
+        RateError { hz } => fail sound_err("unsupported sample rate: $hz")
+    }
+    stream.set_bpm(spec.bpm)
+    stream.bounce(tl, clean_dur).audio
+}

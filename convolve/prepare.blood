@@ -75,7 +75,9 @@ priv fn Preparation.shape(mut p: Preparation, ir: [Vec<f32>]) -> bool {
     let k = p.channel
     if p.at == 0 && p.index != catalog.ROOM_RECORDING { p.generator = generator(p.index, p.rate, k) }
     if p.at == 0 { p.paths.push(Vec.with_capacity(p.delay + p.keep)) }
-    let end = std.num.min(p.delay + p.frames, p.at + 8192)
+    // Decoding and filtering a measured response costs more per tap.
+    let budget = if p.index >= catalog.ROOM_MEASURED { 256u64 } else { 8192 }
+    let end = std.num.min(p.delay + p.frames, p.at + budget)
     for at in p.at..end {
         if at < p.delay { p.paths[k].push(0.0); continue }
         let i = at - p.delay

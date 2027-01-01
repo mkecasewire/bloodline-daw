@@ -1,0 +1,796 @@
+/// Rate-aware voice modification: pitch correction (TD-PSOLA + phase-locked phase vocoder),
+/// independent pitch & formant shifting (grain resampling + 6-round cepstral true envelope),
+/// diatonic harmony, stereo doubling, and the 10 `ModPreset` recipes (`namespace sounds`, `caps: []`).
+namespace bloodsound
+
+priv const VF_LN10_OVER_20: f64 = 0.11512925464970229
+priv const VF_20_OVER_LN10: f64 = 8.685889638065037
+priv const VF_PSOLA_LO: f64 = 0.6
+priv const VF_PSOLA_HI: f64 = 1.7
+priv const VF_PEAK_CEIL: f32 = 0.97
+
+/// Pitch-correction parameters (20 bytes, `Copy`). `strength == 0.0` is bit-identical bypass.
+@derive(Copy, Eq, Show)
+pub struct TuneSpec {
+    pub strength: f32 = 0.65, pub retune_ms: f32 = 90.0, pub vibrato_keep: f32 = 1.0,
+    pub max_cents: f32 = 120.0, pub min_conf: f32 = 0.55,
+}
+
+/// Independent pitch and formant shift in semitones (8 bytes, `Copy`). `0/0` is bit-identical.
+@derive(Copy, Eq, Show)
+pub struct ShiftSpec { pub semitones: f32 = 0.0, pub formant_semitones: f32 = 0.0 }
+
+/// Diatonic harmony parameters (24 bytes, `Copy`). A degree of `0` disables that voice.
+@derive(Copy, Eq, Show)
+pub struct HarmonySpec {
+    pub degrees_up: i32 = 2i32, pub degrees_down: i32 = 0i32, pub gain_db: f32 = -9.0,
+    pub width: f32 = 0.6, pub late_ms: f32 = 14.0, pub detune_cents: f32 = 6.0,
+}
+
+/// Stereo vocal-doubler parameters (16 bytes, `Copy`).
+@derive(Copy, Eq, Show)
+pub struct DoubleSpec {
+    pub gain_db: f32 = -8.0, pub width: f32 = 0.7, pub late_ms: f32 = 22.0, pub drift_cents: f32 = 9.0,
+}
+
+/// Voice-modification recipe dispatched by `mod_voice`.
+@derive(Copy, Eq, Show)
+pub enum VoiceMod {
+    Tune(TuneSpec), Shift(ShiftSpec), Harmony(HarmonySpec), Double(DoubleSpec),
+    Vocoder(VocoderSpec), Whisper, Phone,
+}
+
+/// Named voice-modification presets in UI display order.
+@derive(Copy, Eq, Show)
+pub enum ModPreset {
+    TuneNatural, TuneFirm, Deeper, Brighter, OctaveDown,
+    HarmonyThird, Double, Vocoder, Whisper, Phone,
+}
+
+/// Input bundle for `mod_voice` and `correct_pitch`. When `track` is empty, `track_pitch` runs
+/// automatically; when `notes` is empty, `correct_pitch` uses a 160 ms running median.
+pub struct ModInput {
+    pub audio: AudioBuffer, pub track: PitchTrack, pub notes: Vec<SungNote>,
+    pub key: Key, pub tuning_cents: f32 = 0.0,
+}
+
+/// Parses a `ModPreset` from its `snake_case` name, failing with `VoiceError.UnknownPreset`.
+pub fn mod_preset(name: str) -> ModPreset fails { VoiceError } {
+    if name == "tune_natural" { .TuneNatural } else if name == "tune_firm" { .TuneFirm }
+    else if name == "deeper" { .Deeper } else if name == "brighter" { .Brighter }
+    else if name == "octave_down" { .OctaveDown } else if name == "harmony_third" { .HarmonyThird }
+    else if name == "double" { .Double } else if name == "vocoder" { .Vocoder }
+    else if name == "whisper" { .Whisper } else if name == "phone" { .Phone }
+    else { fail .UnknownPreset }
+}
+
+/// Returns all 10 `ModPreset` variants in display order.
+pub fn mod_presets_all() -> Vec<ModPreset> {
+    [.TuneNatural, .TuneFirm, .Deeper, .Brighter, .OctaveDown, .HarmonyThird, .Double, .Vocoder, .Whisper, .Phone]
+}
+
+/// Returns the stable `snake_case` identifier for `p`.
+pub fn ModPreset.name(p: ModPreset) -> str {
+    match p {
+        .TuneNatural => "tune_natural", .TuneFirm => "tune_firm",
+        .Deeper => "deeper", .Brighter => "brighter", .OctaveDown => "octave_down",
+        .HarmonyThird => "harmony_third", .Double => "double",
+        .Vocoder => "vocoder", .Whisper => "whisper", .Phone => "phone",
+    }
+}
+
+/// Returns the short UI label for `p`.
+pub fn ModPreset.label(p: ModPreset) -> str {
+    match p {
+        .TuneNatural => "Tune", .TuneFirm => "Firm tune",
+        .Deeper => "Deeper", .Brighter => "Brighter", .OctaveDown => "Octave down",
+        .HarmonyThird => "Harmony", .Double => "Double",
+        .Vocoder => "Vocoder", .Whisper => "Whisper", .Phone => "Phone",
+    }
+}
+
+/// Returns a concise one-line description of `p`.
+pub fn ModPreset.blurb(p: ModPreset) -> str {
+    match p {
+        .TuneNatural => "Gently nudges note centers to the key while keeping vibrato."
+        .TuneFirm => "Tight, fast pitch lock with reduced vibrato."
+        .Deeper => "Lowers pitch and vocal-tract formants by two semitones."
+        .Brighter => "Lifts formants by two semitones without changing pitch."
+        .OctaveDown => "Drops an octave with slightly darker, natural formants."
+        .HarmonyThird => "Adds a delayed, panned harmony a third above in key."
+        .Double => "Widens the vocal with two drifting stereo copies."
+        .Vocoder => "Drives a warm saw-and-pulse chord with crisp consonants."
+        .Whisper => "Replaces vocal pitch with breathy LPC-shaped noise."
+        .Phone => "Narrow 300 to 3400 Hz band with light telephone grit."
+    }
+}
+
+/// Returns the `VoiceMod` recipe corresponding to `p`.
+pub fn ModPreset.recipe(p: ModPreset) -> VoiceMod {
+    match p {
+        .TuneNatural => .Tune(TuneSpec {})
+        .TuneFirm => .Tune(TuneSpec { strength: 1.0, retune_ms: 20.0, vibrato_keep: 0.35 })
+        .Deeper => .Shift(ShiftSpec { semitones: -2.0, formant_semitones: -2.0 })
+        .Brighter => .Shift(ShiftSpec { semitones: 0.0, formant_semitones: 2.0 })
+        .OctaveDown => .Shift(ShiftSpec { semitones: -12.0, formant_semitones: -3.0 })
+        .HarmonyThird => .Harmony(HarmonySpec {})
+        .Double => .Double(DoubleSpec {})
+        .Vocoder => .Vocoder(VocoderSpec {})
+        .Whisper => .Whisper
+        .Phone => .Phone
+    }
+}
+
+// ── Small helpers ───────────────────────────────────────────────────────────
+
+@inline
+priv fn vf_fin(x: f32, def: f32) -> f32 { if std.f32.is_finite(x) { x } else { def } }
+@inline
+priv fn vf_at(x: [f32], i: i64) -> f64 { if i < 0 || i >= x.len().to_i64() { 0.0 } else { x[i.to_u64()].to_f64() } }
+@inline
+priv fn vf_wrap_pi(a: f64) -> f64 { a - std.f64.TAU * std.f64.floor((a + std.f64.PI) / std.f64.TAU) }
+@inline
+priv fn vf_fft_size(sr_hz: f64) -> u64 {
+    let r = fft_next_pow2(std.f64.round(0.042 * sr_hz).to_u64())
+    if r < 1024 { 1024 } else if r > 4096 { 4096 } else { r }
+}
+
+@inline
+priv fn vf_hermite(x: [f32], pos: f64) -> f32 {
+    let i = std.f64.floor(pos).to_i64(); let f = pos - i.to_f64()
+    let ym1 = vf_at(x, i - 1); let y0 = vf_at(x, i); let y1 = vf_at(x, i + 1); let y2 = vf_at(x, i + 2)
+    let c1 = 0.5 * (y1 - ym1); let c2 = ym1 - 2.5 * y0 + 2.0 * y1 - 0.5 * y2
+    let c3 = 0.5 * (y2 - ym1) + 1.5 * (y0 - y1)
+    (((c3 * f + c2) * f + c1) * f + y0).to_f32()
+}
+
+@inline
+priv fn vf_interp_f32(v: [f32], pos: f64) -> f64 {
+    if v.len() == 0 { return 0.0 }
+    if pos <= 0.0 { return v[0].to_f64() }
+    let last = v.len() - 1
+    if pos >= last.to_f64() { return v[last].to_f64() }
+    let i0 = std.f64.floor(pos).to_u64(); let fr = pos - i0.to_f64()
+    v[i0].to_f64() + (v[i0 + 1].to_f64() - v[i0].to_f64()) * fr
+}
+
+@budget(max_heap_allocs: 0)
+priv fn vf_match_rms(mut y: Vec<f32>, target_rms: f64) {
+    let yr = vo_rms_mono(y.view_of())
+    if !(yr > 1.0e-8) || !(target_rms > 1.0e-8) { return }
+    let g = clamp_f64(target_rms / yr, 0.25, 4.0).to_f32()
+    for i in 0..y.len() { y[i] *= g }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn vf_cap_buf(mut buf: AudioBuffer) {
+    let pk: f32 = 0.0
+    for i in 0..buf.samples.len() {
+        let v = buf.samples[i]
+        if !std.f32.is_finite(v) { buf.samples[i] = 0.0 } else if v.abs() > pk { pk = v.abs() }
+    }
+    if pk > VF_PEAK_CEIL {
+        let g = VF_PEAK_CEIL / pk
+        for i in 0..buf.samples.len() { buf.samples[i] *= g }
+    }
+}
+
+@inline
+priv fn vf_pan_lr(pan: f32) -> (f32, f32) {
+    let (sn, cs) = std.f64.sin_cos((0.5 + 0.5 * clamp_f32(pan, -1.0, 1.0).to_f64()) * (0.5 * std.f64.PI))
+    (cs.to_f32(), sn.to_f32())
+}
+
+@budget(max_heap_allocs: 0)
+priv fn vf_blend_run(mut out: Vec<f32>, wet: [f32], s0: u64, s1: u64, fade: u64) {
+    let len = s1 - s0; let fd = if fade * 2 > len { len / 2 } else { fade }
+    for k in 0..len {
+        let w = if fd > 0 && k < fd { 0.5 - 0.5 * std.f64.cos(std.f64.PI * k.to_f64() / fd.to_f64()) }
+            else if fd > 0 && len - 1 - k < fd { 0.5 - 0.5 * std.f64.cos(std.f64.PI * (len - 1 - k).to_f64() / fd.to_f64()) }
+            else { 1.0 }
+        let wf = w.to_f32(); let i = s0 + k
+        out[i] = out[i] * (1.0 - wf) + wet[k] * wf
+    }
+}
+
+// ── Iterative 6-round cepstral true envelope ────────────────────────────────
+
+@budget(max_heap_allocs: 0)
+priv fn vf_true_env(log_mag: [f32], plan: FftPlan, q_cut: u64, mut cur: Vec<f32>, mut re: Vec<f32>, mut im: Vec<f32>, mut env: Vec<f32>) {
+    let nf = plan.n; let half = nf / 2; let bins = half + 1
+    let qc = if q_cut < 6 { 6 } else if q_cut > half / 2 { half / 2 } else { q_cut }
+    let taper0 = (qc * 4) / 5
+    for k in 0..bins { cur[k] = log_mag[k] }
+    for _ in 0..6 {
+        for k in 0..bins { re[k] = cur[k]; im[k] = 0.0 }
+        for k in 1..half { re[nf - k] = cur[k]; im[nf - k] = 0.0 }
+        plan.exec_inv(mut re, mut im)
+        for q in taper0..qc {
+            let w = (0.5 + 0.5 * std.f64.cos(std.f64.PI * (q - taper0).to_f64() / (qc - taper0).to_f64())).to_f32()
+            re[q] *= w; re[nf - q] *= w
+        }
+        for q in qc..=(nf - qc) { re[q] = 0.0 }
+        for q in 0..nf { im[q] = 0.0 }
+        plan.exec(mut re, mut im)
+        for k in 0..bins { let e = re[k]; env[k] = e; if e > cur[k] { cur[k] = e } }
+    }
+}
+
+// ── TD-PSOLA (with optional grain resampling for formant shift) ─────────────
+
+priv fn vf_psola_run(x: [f32], marks: [u32], m0: u64, m1: u64, s0: u64, s1: u64, sr_hz: f64, track: PitchTrack, ratios: [f32], formant_r: f64) -> Vec<f32> {
+    let len = s1 - s0
+    let acc: Vec<f32> = Vec.filled(len, 0.0); let wsum: Vec<f32> = Vec.filled(len, 0.0)
+    let hs_track = track.hop_s(); let fr = clamp_f64(formant_r, 0.7, 1.45)
+    let s0_i = s0.to_i64(); let s1_i = s1.to_i64()
+    let ts = marks[m0].to_f64(); let mp = m0; let last_f0 = 160.0
+    while ts < s1.to_f64() + 1.0 {
+        while mp + 1 < m1 && (marks[mp + 1].to_f64() - ts).abs() <= (marks[mp].to_f64() - ts).abs() { mp += 1 }
+        let ta = marks[mp].to_f64()
+        let hz_q = track.hz_at(ta / sr_hz).to_f64()
+        if hz_q > 0.0 { last_f0 = hz_q }
+        let pa = clamp_f64(sr_hz / last_f0, 8.0, 0.05 * sr_hz)
+        let r_pos = if hs_track > 0.0 { (ts / sr_hz) / hs_track } else { 0.0 }
+        let pr = clamp_f64(vf_interp_f32(ratios, r_pos), VF_PSOLA_LO, VF_PSOLA_HI)
+        // Reading x[ta + (i - ts) * fr] compresses the grain when fr > 1, shifting formants UP.
+        let half_s = pa / fr
+        let i_lo_r = std.f64.ceil(ts - half_s).to_i64(); let i_hi_r = std.f64.floor(ts + half_s).to_i64()
+        let i = if i_lo_r < s0_i { s0_i } else { i_lo_r }
+        let i_hi = if i_hi_r >= s1_i { s1_i - 1 } else { i_hi_r }
+        while i <= i_hi {
+            let dt = i.to_f64() - ts
+            let w = (0.5 + 0.5 * std.f64.cos(std.f64.PI * (dt / half_s))).to_f32()
+            let dst = (i - s0_i).to_u64()
+            acc[dst] += vf_hermite(x, ta + dt * fr) * w; wsum[dst] += w
+            i += 1
+        }
+        ts += pa / pr
+    }
+    for k in 0..len { acc[k] = acc[k] / (if wsum[k] > 0.3 { wsum[k] } else { 0.3 }) }
+    acc
+}
+
+// ── Phase-locked phase vocoder (time-stretch + resample + true envelope) ────
+
+priv fn vf_phase_vocoder_const(x: [f32], sr: SampleRate, track: PitchTrack, time_off_s: f64, ratio: f64, formant_r: f64) -> Vec<f32> {
+    let n = x.len()
+    if n == 0 { return [] }
+    let sr_hz = sr.hz(); let pr = clamp_f64(ratio, 0.25, 4.0); let fr = clamp_f64(formant_r, 0.7, 1.45)
+    let nf = vf_fft_size(sr_hz); let half = nf / 2; let bins = half + 1; let base_hop = (nf / 8).to_f64()
+    let ha = if pr <= 1.0 { base_hop } else { base_hop / pr }; let hs = ha * pr
+    let y_len = std.f64.ceil(n.to_f64() * pr).to_u64() + nf
+    let y_acc: Vec<f32> = Vec.filled(y_len, 0.0); let y_wsum: Vec<f32> = Vec.filled(y_len, 0.0)
+    let plan = FftPlan.new(nf); let win = fft_sqrt_hann(nf)
+    let re: Vec<f32> = Vec.filled(nf, 0.0); let im: Vec<f32> = Vec.filled(nf, 0.0)
+    let mag: Vec<f32> = Vec.filled(bins, 0.0); let lmag: Vec<f32> = Vec.filled(bins, 0.0)
+    let ph: Vec<f64> = Vec.filled(bins, 0.0); let prev_ph: Vec<f64> = Vec.filled(bins, 0.0)
+    let syn_ph: Vec<f64> = Vec.filled(bins, 0.0); let cur_e: Vec<f32> = Vec.filled(bins, 0.0)
+    let ere: Vec<f32> = Vec.filled(nf, 0.0); let eim: Vec<f32> = Vec.filled(nf, 0.0)
+    let env: Vec<f32> = Vec.filled(bins, 0.0); let peaks: Vec<u64> = Vec.filled(bins, 0)
+
+    let n_frames = std.f64.ceil(n.to_f64() / ha).to_u64() + 1
+    let prev_energy: f64 = 0.0; let env_scale = pr / fr; let bin_hz = sr_hz / nf.to_f64()
+    let nyq_bin = if pr > 1.0 { std.f64.floor(0.45 * nf.to_f64() / pr).to_u64() } else { half }
+    let half_f = half.to_f64(); let nff = nf.to_f64()
+
+    for f in 0..n_frames {
+        let ta = f.to_f64() * ha; let energy: f64 = 0.0
+        for k in 0..nf {
+            let s = vf_hermite(x, ta - half_f + k.to_f64()) * win[k]
+            re[k] = s; im[k] = 0.0; let sd = s.to_f64(); energy += sd * sd
+        }
+        plan.exec(mut re, mut im)
+        for k in 0..bins {
+            let r = re[k].to_f64(); let m = im[k].to_f64(); let mg = std.f64.sqrt(r * r + m * m)
+            mag[k] = mg.to_f32(); lmag[k] = std.f64.ln(if mg > 1.0e-7 { mg } else { 1.0e-7 }).to_f32()
+            ph[k] = std.f64.atan2(m, r)
+        }
+        let f0 = track.hz_at(time_off_s + ta / sr_hz).to_f64()
+        let q_cut = if f0 > 40.0 { std.f64.round(0.7 * sr_hz / f0).to_u64() } else { std.f64.round(0.0015 * sr_hz).to_u64() }
+        vf_true_env(lmag.view_of(), plan, q_cut, mut cur_e, mut ere, mut eim, mut env)
+
+        let onset = f == 0 || (energy > 4.0 * prev_energy && energy > 1.0e-5)
+        prev_energy = energy
+        if onset {
+            for k in 0..bins { syn_ph[k] = ph[k] }
+        } else {
+            let np: u64 = 0
+            for k in 2..(bins - 2) {
+                let mk = mag[k]
+                if mk >= mag[k - 1] && mk >= mag[k + 1] && mk >= mag[k - 2] && mk >= mag[k + 2] && mk > 1.0e-6 {
+                    peaks[np] = k; np += 1
+                }
+            }
+            if np == 0 {
+                for k in 0..bins {
+                    let wb = std.f64.TAU * k.to_f64() / nff
+                    syn_ph[k] = vf_wrap_pi(syn_ph[k] + (wb + vf_wrap_pi(ph[k] - prev_ph[k] - wb * ha) / ha) * hs)
+                }
+            } else {
+                for pi in 0..np {
+                    let p = peaks[pi]; let wb = std.f64.TAU * p.to_f64() / nff
+                    let sp = vf_wrap_pi(syn_ph[p] + (wb + vf_wrap_pi(ph[p] - prev_ph[p] - wb * ha) / ha) * hs)
+                    let lo = if pi == 0 { 0 } else { (peaks[pi - 1] + p) / 2 + 1 }
+                    let hi = if pi + 1 == np { bins - 1 } else { (p + peaks[pi + 1]) / 2 }
+                    let rot = sp - ph[p]
+                    for k in lo..=hi { syn_ph[k] = ph[k] + rot }
+                }
+            }
+        }
+        for k in 0..bins {
+            prev_ph[k] = ph[k]
+            if k > nyq_bin { re[k] = 0.0; im[k] = 0.0 } else {
+                let fade = (1.0 - smooth_gate((k.to_f64() * bin_hz * pr).to_f32(), 9000.0, 12000.0)).to_f64()
+                let d_ln = (vf_interp_f32(env.view_of(), k.to_f64() * env_scale) - env[k].to_f64()) * fade
+                let mg = mag[k].to_f64() * std.f64.exp(clamp_f64(d_ln * VF_20_OVER_LN10, -18.0, 12.0) * VF_LN10_OVER_20)
+                let (sn, cs) = std.f64.sin_cos(syn_ph[k])
+                re[k] = (mg * cs).to_f32(); im[k] = (mg * sn).to_f32()
+            }
+        }
+        im[0] = 0.0; im[half] = 0.0
+        for k in 1..half { re[nf - k] = re[k]; im[nf - k] = -im[k] }
+        plan.exec_inv(mut re, mut im)
+        let ts_i = std.f64.round(f.to_f64() * hs).to_u64()
+        for k in 0..nf {
+            let dst = ts_i + k
+            if dst < y_len { let wk = win[k]; y_acc[dst] += re[k] * wk; y_wsum[dst] += wk * wk }
+        }
+    }
+    for i in 0..y_len { y_acc[i] = y_acc[i] / (if y_wsum[i] > 1.0e-5 { y_wsum[i] } else { 1.0e-5 }) }
+    let out: Vec<f32> = Vec.filled(n, 0.0)
+    for i in 0..n { out[i] = vf_hermite(y_acc.view_of(), half_f + i.to_f64() * pr) }
+    out
+}
+
+// ── Streaming cepstral formant warp (40% on unvoiced frames, 9-12 kHz fade) ─
+
+priv fn vf_formant_warp_unvoiced(x: [f32], sr: SampleRate, track: PitchTrack, formant_semi: f32) -> Vec<f32> {
+    let n = x.len(); let sr_hz = sr.hz(); let nf = vf_fft_size(sr_hz)
+    let half = nf / 2; let bins = half + 1; let hop = nf / 4
+    let plan = FftPlan.new(nf); let win = fft_sqrt_hann(nf)
+    let re: Vec<f32> = Vec.filled(nf, 0.0); let im: Vec<f32> = Vec.filled(nf, 0.0)
+    let lmag: Vec<f32> = Vec.filled(bins, 0.0); let cur_e: Vec<f32> = Vec.filled(bins, 0.0)
+    let ere: Vec<f32> = Vec.filled(nf, 0.0); let eim: Vec<f32> = Vec.filled(nf, 0.0)
+    let env: Vec<f32> = Vec.filled(bins, 0.0)
+    let acc: Vec<f32> = Vec.filled(n, 0.0); let wsum: Vec<f32> = Vec.filled(n, 0.0)
+    let r_uv = clamp_f64(std.f64.exp2(0.4 * formant_semi.to_f64() / 12.0), 0.7, 1.45)
+    let q_uv = std.f64.round(0.0015 * sr_hz).to_u64(); let bin_hz = sr_hz / nf.to_f64()
+    let n_frames = (n + hop - 1) / hop + 1; let n_i = n.to_i64()
+    for f in 0..n_frames {
+        let c = f * hop; let base = c.to_i64() - half.to_i64()
+        for k in 0..nf {
+            let idx = base + k.to_i64()
+            re[k] = (if idx >= 0 && idx < n_i { x[idx.to_u64()] } else { 0.0 }) * win[k]; im[k] = 0.0
+        }
+        if !(track.hz_at(c.to_f64() / sr_hz) > 0.0) {
+            plan.exec(mut re, mut im)
+            for k in 0..bins {
+                let mg = std.f64.sqrt(re[k].to_f64() * re[k].to_f64() + im[k].to_f64() * im[k].to_f64())
+                lmag[k] = std.f64.ln(if mg > 1.0e-7 { mg } else { 1.0e-7 }).to_f32()
+            }
+            vf_true_env(lmag.view_of(), plan, q_uv, mut cur_e, mut ere, mut eim, mut env)
+            for k in 0..bins {
+                let rk = 1.0 + (r_uv - 1.0) * (1.0 - smooth_gate((k.to_f64() * bin_hz).to_f32(), 9000.0, 12000.0)).to_f64()
+                let d_db = clamp_f64((vf_interp_f32(env.view_of(), k.to_f64() / rk) - env[k].to_f64()) * VF_20_OVER_LN10, -18.0, 12.0)
+                let g = std.f64.exp(d_db * VF_LN10_OVER_20).to_f32()
+                re[k] *= g; im[k] *= g
+            }
+            im[0] = 0.0; im[half] = 0.0
+            for k in 1..half { re[nf - k] = re[k]; im[nf - k] = -im[k] }
+            plan.exec_inv(mut re, mut im)
+        }
+        for k in 0..nf {
+            let idx = base + k.to_i64()
+            if idx >= 0 && idx < n_i { let u = idx.to_u64(); let wk = win[k]; acc[u] += re[k] * wk; wsum[u] += wk * wk }
+        }
+    }
+    for i in 0..n { acc[i] = acc[i] / (if wsum[i] > 1.0e-5 { wsum[i] } else { 1.0e-5 }) }
+    acc
+}
+
+// ── Run-level dispatcher (TD-PSOLA vs phase vocoder, 5 ms crossfades) ───────
+
+priv fn vf_apply_ratios(x: [f32], sr: SampleRate, track: PitchTrack, ratios: [f32], formant_r: f64, min_conf: f32) -> Vec<f32> {
+    let n = x.len(); let out = vs_copy_f32(x); let nf = track.len()
+    if n < 16 || nf == 0 || track.hop == 0u32 { return out }
+    let sr_hz = sr.hz(); let hop = track.hop.to_u64(); let fade = sr.frames_ms(5.0)
+    let marks = vp_pitch_marks_at(x, sr, track); let mp: u64 = 0; let f: u64 = 0
+    while f < nf {
+        if !(track.f0_hz[f] > 0.0) { f += 1; continue }
+        let r0 = f; while f < nf && track.f0_hz[f] > 0.0 { f += 1 }; let r1 = f
+        let s0 = r0 * hop; if s0 >= n { break }
+        let s1 = if r1 * hop < n { r1 * hop } else { n }
+        if s1 <= s0 + 16 { continue }
+        while mp < marks.len() && marks[mp].to_u64() < s0 { mp += 1 }; let m0 = mp
+        while mp < marks.len() && marks[mp].to_u64() < s1 { mp += 1 }; let m1 = mp
+        let psola_ok = m1 >= m0 + 3; let r_vals: Vec<f32> = []
+        for i in r0..r1 {
+            let rv = ratios[i].to_f64(); r_vals.push(ratios[i])
+            let cf = if i < track.conf.len() && std.f32.is_finite(track.conf[i]) { track.conf[i] } else { 0.0 }
+            if !(cf >= min_conf) || rv < VF_PSOLA_LO || rv > VF_PSOLA_HI { psola_ok = false }
+        }
+        if psola_ok {
+            let wet = vf_psola_run(x, marks.view_of(), m0, m1, s0, s1, sr_hz, track, ratios, formant_r)
+            vf_blend_run(mut out, wet.view_of(), s0, s1, fade)
+        } else {
+            let med_r = percentile_f32(r_vals.view_of(), 50.0).to_f64()
+            let seg: Vec<f32> = Vec.filled(s1 - s0, 0.0)
+            for k in 0..(s1 - s0) { seg[k] = x[s0 + k] }
+            let wet = vf_phase_vocoder_const(seg.view_of(), sr, track, s0.to_f64() / sr_hz, med_r, formant_r)
+            vf_blend_run(mut out, wet.view_of(), s0, s1, fade)
+        }
+    }
+    out
+}
+
+priv fn vf_correct_with_track(mono: [f32], sr: SampleRate, track: PitchTrack, notes: [SungNote], key: Key, tuning_cents: f32, spec: TuneSpec) -> Vec<f32> {
+    let nf = track.len()
+    if nf == 0 { return vs_copy_f32(mono) }
+    let hs = track.hop_s()
+    let strength = clamp_f32(vf_fin(spec.strength, 0.65), 0.0, 1.0).to_f64()
+    let retune = clamp_f64(vf_fin(spec.retune_ms, 90.0).to_f64(), 0.5, 1000.0)
+    let vib_keep = clamp_f64(vf_fin(spec.vibrato_keep, 1.0).to_f64(), 0.0, 1.5)
+    let max_c = clamp_f64(vf_fin(spec.max_cents, 120.0).to_f64(), 0.0, 1200.0)
+    let min_conf = clamp_f32(vf_fin(spec.min_conf, 0.55), 0.1, 0.99)
+    let tune_m = vf_fin(tuning_cents, 0.0) * 0.01
+    let alpha = 1.0 - std.f64.exp(-(hs * 1000.0) / retune)
+
+    let midi: Vec<f32> = Vec.filled(nf, 0.0)
+    for f in 0..nf { if track.f0_hz[f] > 0.0 { midi[f] = hz_to_midi(track.f0_hz[f]) } }
+    let hw_r = if hs > 0.0 { std.f64.round(0.08 / hs).to_u64() } else { 16 }
+    let half_w: u64 = if hw_r < 1 { 1 } else { hw_r }
+    let ratios: Vec<f32> = Vec.filled(nf, 1.0)
+    let eased_c: f64 = 0.0; let was_v = false
+    for f in 0..nf {
+        let mf = midi[f]
+        if !(mf > 0.0) { eased_c = 0.0; was_v = false; continue }
+        let t = f.to_f64() * hs; let center: f32 = 0.0
+        let found = for ni in 0..notes.len() {
+            let nt = notes[ni]
+            if t >= nt.at_s - 0.02 && t <= nt.at_s + nt.dur_s + 0.02 { center = nt.midi + nt.cents * 0.01; break true }
+        } else { false }
+        if !found {
+            let lo = if f > half_w { f - half_w } else { 0 }
+            let hi = if f + half_w < nf { f + half_w } else { nf - 1 }
+            let win_m: Vec<f32> = []
+            for j in lo..=hi { if midi[j] > 0.0 { win_m.push(midi[j]) } }
+            center = if win_m.len() > 0 { percentile_f32(win_m.view_of(), 50.0) } else { mf }
+        }
+        let target = key_nearest_midi(key, center - tune_m).to_f32() + tune_m
+        let want_c = clamp_f64(strength * (target - center).to_f64() * 100.0, -max_c, max_c)
+        if !was_v { eased_c = want_c * alpha; was_v = true } else { eased_c += alpha * (want_c - eased_c) }
+        let delta_c = eased_c + (mf - center).to_f64() * 100.0 * (vib_keep - 1.0)
+        ratios[f] = std.f64.exp2(delta_c / 1200.0).to_f32()
+    }
+    vf_apply_ratios(mono, sr, track, ratios.view_of(), 1.0, min_conf)
+}
+
+@inline
+priv fn vf_track_usable(track: PitchTrack, sr: SampleRate) -> bool { track.len() > 0 && track.hop > 0u32 && track.sample_rate == sr.hz_u32() }
+
+/// Corrects note centers of `input` toward `input.key` (on `input.tuning_cents`) while keeping
+/// vibrato scaled by `spec.vibrato_keep`. `spec.strength == 0.0` returns `voice_mono_input` unchanged.
+/// Recomputes the pitch track when `input.track` is empty, has zero hop, or has a different sample rate.
+pub fn correct_pitch(input: ModInput, spec: TuneSpec) -> Vec<f32> {
+    let mono = voice_mono_input(input.audio)
+    if mono.len() == 0 || spec.strength == 0.0 { return mono }
+    let sr = voice_rate(input.audio)
+    if vf_track_usable(input.track, sr) {
+        vf_correct_with_track(mono.view_of(), sr, input.track, input.notes.view_of(), input.key, input.tuning_cents, spec)
+    } else {
+        let tr = track_pitch(mono.view_of(), sr, PitchSpec {})
+        vf_correct_with_track(mono.view_of(), sr, tr, input.notes.view_of(), input.key, input.tuning_cents, spec)
+    }
+}
+
+priv fn vf_shift_with_track(clean: [f32], sr: SampleRate, track: PitchTrack, pr: f64, fr: f64, fsemi: f32) -> Vec<f32> {
+    let ratios: Vec<f32> = Vec.filled(track.len(), pr.to_f32())
+    let shifted = vf_apply_ratios(clean, sr, track, ratios.view_of(), fr, 0.55)
+    if fsemi != 0.0 { vf_formant_warp_unvoiced(shifted.view_of(), sr, track, fsemi) } else { shifted }
+}
+
+/// Shifts pitch and vocal-tract formants independently on mono `x`. `ShiftSpec { 0.0, 0.0 }`
+/// returns a bit-identical copy of `x`. Positive `formant_semitones` shifts formants UP in Hz.
+/// Fails with `VoiceError.BadRate` when `track.sample_rate` is outside `SampleRate`'s valid range.
+pub fn shift_voice(x: [f32], track: PitchTrack, spec: ShiftSpec) -> Vec<f32> fails { VoiceError } {
+    let sr = SampleRate.from_hz(track.sample_rate) catch { _ => fail .BadRate }
+    if spec.semitones == 0.0 && spec.formant_semitones == 0.0 { return vs_copy_f32(x) }
+    if x.len() == 0 { return [] }
+    let clean = sanitize_mono(x); let in_rms = vo_rms_mono(clean.view_of())
+    let semi = clamp_f64(vf_fin(spec.semitones, 0.0).to_f64(), -24.0, 24.0)
+    let fsemi = clamp_f32(vf_fin(spec.formant_semitones, 0.0), -12.0, 12.0)
+    let pr = std.f64.exp2(semi / 12.0); let fr = clamp_f64(std.f64.exp2(fsemi.to_f64() / 12.0), 0.7, 1.45)
+    let out = if vf_track_usable(track, sr) { vf_shift_with_track(clean.view_of(), sr, track, pr, fr, fsemi) }
+        else { let tr = track_pitch(clean.view_of(), sr, PitchSpec {}); vf_shift_with_track(clean.view_of(), sr, tr, pr, fr, fsemi) }
+    vf_match_rms(mut out, in_rms)
+    out
+}
+
+priv fn vf_harmony_voice(mono: [f32], sr: SampleRate, track: PitchTrack, key: Key, tuning_cents: f32, degrees: i32, detune_cents: f32) -> Vec<f32> {
+    let nf = track.len(); let ratios: Vec<f32> = Vec.filled(nf, 1.0)
+    let tune_m = vf_fin(tuning_cents, 0.0) * 0.01; let det_m = vf_fin(detune_cents, 0.0) * 0.01
+    for f in 0..nf {
+        if track.f0_hz[f] > 0.0 {
+            let base_m = key_nearest_midi(key, hz_to_midi(track.f0_hz[f]) - tune_m)
+            let tgt_m = key_step_midi(key, base_m, degrees)
+            ratios[f] = std.f64.exp2((tgt_m.to_f32() - base_m.to_f32() + det_m).to_f64() / 12.0).to_f32()
+        }
+    }
+    vf_apply_ratios(mono, sr, track, ratios.view_of(), 1.0, 0.55)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn vf_mix_delayed(mut out_l: Vec<f32>, mut out_r: Vec<f32>, v: [f32], delay: u64, gl: f32, gr: f32) {
+    let n = out_l.len(); if delay >= n { return }
+    for i in delay..n { let s = v[i - delay]; out_l[i] += s * gl; out_r[i] += s * gr }
+}
+
+priv fn vf_render_harmony(mono: [f32], sr: SampleRate, track: PitchTrack, key: Key, tuning_cents: f32, hs: HarmonySpec) -> AudioBuffer {
+    let out_l = vs_copy_f32(mono); let out_r = vs_copy_f32(mono)
+    let g = db_to_lin(clamp_f32(vf_fin(hs.gain_db, -9.0), -48.0, 6.0))
+    let w = clamp_f32(vf_fin(hs.width, 0.6), 0.0, 1.0)
+    let d0 = sr.frames_ms(clamp_f32(vf_fin(hs.late_ms, 14.0), 0.0, 150.0))
+    if hs.degrees_up != 0i32 {
+        let vu = vf_harmony_voice(mono, sr, track, key, tuning_cents, hs.degrees_up, hs.detune_cents)
+        let (gl, gr) = vf_pan_lr(w); vf_mix_delayed(mut out_l, mut out_r, vu.view_of(), d0, g * gl, g * gr)
+    }
+    if hs.degrees_down != 0i32 {
+        let vd = vf_harmony_voice(mono, sr, track, key, tuning_cents, -hs.degrees_down.abs(), -hs.detune_cents)
+        let (gl, gr) = vf_pan_lr(-w); vf_mix_delayed(mut out_l, mut out_r, vd.view_of(), d0 + sr.frames_ms(5.0), g * gl, g * gr)
+    }
+    buf_from_lr(sr.hz_u32(), out_l.view_of(), out_r.view_of())
+}
+
+priv fn vf_render_double(mono: [f32], sr: SampleRate, ds: DoubleSpec) -> AudioBuffer {
+    let n = mono.len(); let sr_hz = sr.hz()
+    let out_l = vs_copy_f32(mono); let out_r = vs_copy_f32(mono)
+    let g = db_to_lin(clamp_f32(vf_fin(ds.gain_db, -8.0), -48.0, 6.0))
+    let w = clamp_f32(vf_fin(ds.width, 0.7), 0.0, 1.0)
+    let (l1, r1) = vf_pan_lr(-w); let (l2, r2) = vf_pan_lr(w)
+    let d1 = clamp_f64(vf_fin(ds.late_ms, 22.0).to_f64(), 1.0, 120.0) * 0.001 * sr_hz; let d2 = d1 * 1.37
+    let max_rate = std.f64.exp2(clamp_f64(vf_fin(ds.drift_cents, 9.0).to_f64(), 0.0, 50.0) / 1200.0) - 1.0
+    let f1 = 0.37; let f2 = 0.53
+    let a1 = clamp_f64(max_rate * sr_hz / (std.f64.TAU * f1), 0.0, 0.45 * d1)
+    let a2 = clamp_f64(max_rate * sr_hz / (std.f64.TAU * f2), 0.0, 0.45 * d2)
+    for i in 0..n {
+        let t = i.to_f64() / sr_hz
+        let s1 = vf_hermite(mono, i.to_f64() - (d1 + a1 * std.f64.sin(std.f64.TAU * f1 * t + 0.3))) * g
+        let s2 = vf_hermite(mono, i.to_f64() - (d2 + a2 * std.f64.sin(std.f64.TAU * f2 * t + 2.1))) * g
+        out_l[i] += s1 * l1 + s2 * l2; out_r[i] += s1 * r1 + s2 * r2
+    }
+    buf_from_lr(sr.hz_u32(), out_l.view_of(), out_r.view_of())
+}
+
+/// Applies `recipe` to `input`, returning a stereo `AudioBuffer` of the exact same frame count.
+///
+/// Validates non-empty input, sample rate in `16..=192 kHz`, and duration in `0.1..=900 s`.
+/// `Tune` with `strength == 0.0` and `Shift` with `0.0 / 0.0` return a bit-identical copy.
+pub fn mod_voice(input: ModInput, recipe: VoiceMod) -> AudioBuffer fails { VoiceError } {
+    let n = input.audio.frames()
+    if n == 0 { fail .Empty }
+    let sr_u32 = input.audio.sample_rate
+    if sr_u32 < 16000u32 || sr_u32 > 192000u32 { fail .BadRate }
+    let sr = SampleRate.from_hz(sr_u32) catch { _ => fail .BadRate }
+    if input.track.len() > 0 && input.track.sample_rate != sr_u32 { fail .BadRate }
+    let dur_s = n.to_f64() / sr.hz()
+    if dur_s < 0.1 { fail .TooShort }
+    if dur_s > 900.0 { fail .TooLong }
+    match recipe {
+        .Tune(ts) => { if ts.strength == 0.0 { return AudioBuffer { sample_rate: sr_u32, samples: vs_copy_f32(input.audio.samples.view_of()) } } }
+        .Shift(ss) => { if ss.semitones == 0.0 && ss.formant_semitones == 0.0 { return AudioBuffer { sample_rate: sr_u32, samples: vs_copy_f32(input.audio.samples.view_of()) } } }
+        _ => {}
+    }
+    let mono = voice_mono_input(input.audio)
+    let out = match recipe {
+        .Tune(ts) => {
+            let y = if vf_track_usable(input.track, sr) { vf_correct_with_track(mono.view_of(), sr, input.track, input.notes.view_of(), input.key, input.tuning_cents, ts) }
+                else { let tr = track_pitch(mono.view_of(), sr, PitchSpec {}); vf_correct_with_track(mono.view_of(), sr, tr, input.notes.view_of(), input.key, input.tuning_cents, ts) }
+            buf_from_mono(sr_u32, y.view_of())
+        }
+        .Shift(ss) => {
+            let y = if vf_track_usable(input.track, sr) { shift_voice(mono.view_of(), input.track, ss)? }
+                else { let tr = track_pitch(mono.view_of(), sr, PitchSpec {}); shift_voice(mono.view_of(), tr, ss)? }
+            buf_from_mono(sr_u32, y.view_of())
+        }
+        .Harmony(hs) => {
+            if vf_track_usable(input.track, sr) { vf_render_harmony(mono.view_of(), sr, input.track, input.key, input.tuning_cents, hs) }
+            else { let tr = track_pitch(mono.view_of(), sr, PitchSpec {}); vf_render_harmony(mono.view_of(), sr, tr, input.key, input.tuning_cents, hs) }
+        }
+        .Double(ds) => vf_render_double(mono.view_of(), sr, ds)
+        .Vocoder(vs) => {
+            let car = if input.notes.len() > 0 { carrier_from_notes(input.notes.view_of(), n, sr) }
+                else {
+                    let med = if input.track.len() > 0 { input.track.median_hz() } else { track_pitch(mono.view_of(), sr, PitchSpec {}).median_hz() }
+                    carrier_from_key(input.key, med, n, sr)
+                }
+            let vbuf = vocode(mono.view_of(), car, vs)?; vbuf
+        }
+        .Whisper => { let y = voice_whisper(mono.view_of(), sr); buf_from_mono(sr_u32, y.view_of()) }
+        .Phone => { let y = voice_phone(mono.view_of(), sr); buf_from_mono(sr_u32, y.view_of()) }
+    }
+    vf_cap_buf(mut out)
+    out
+}
+
+// ── Tests ───────────────────────────────────────────────────────────────────
+
+priv fn vf_synth_vowel(sr: SampleRate, f0: f64, dur: f64, vib_cents: f64) -> Vec<f32> {
+    let n = sr.frames(dur); let sr_hz = sr.hz()
+    let b1 = RateBiquad.bandpass(sr, 700.0, 5.5); let b2 = RateBiquad.bandpass(sr, 1220.0, 8.0); let b3 = RateBiquad.bandpass(sr, 2600.0, 10.0)
+    let out: Vec<f32> = Vec.filled(n, 0.0); let ph: f64 = 0.0
+    for i in 0..n {
+        let fi = f0 * std.f64.exp2(vib_cents * std.f64.sin(std.f64.TAU * 5.5 * i.to_f64() / sr_hz) / 1200.0)
+        let prev = ph; ph += fi / sr_hz; if ph >= 1.0 { ph -= 1.0 }
+        let imp: f32 = if ph < prev { 1.0 } else { 0.0 }
+        // Klatt alternating-sign parallel formants avoid inter-formant cancellation zeros.
+        out[i] = b1.step(imp) - 0.75 * b2.step(imp) + 0.45 * b3.step(imp)
+    }
+    let pk: f32 = 0.0
+    for i in 0..n { if out[i].abs() > pk { pk = out[i].abs() } }
+    if pk > 1.0e-6 { let g = 0.5 / pk; for i in 0..n { out[i] *= g } }
+    out
+}
+
+priv fn vf_lpc_peak_hz(x: [f32], sr: SampleRate, lo_hz: f64, hi_hz: f64) -> f64 {
+    // Decimate 4x (~12 kHz) and fit order-12 LPC (textbook formant envelope, avoids 48 kHz ill-conditioning).
+    let lp = filtfilt_lp(x, sr, 4200.0, 4u32); let dec: u64 = 4; let dsr = sr.hz() / dec.to_f64()
+    let s0 = lp.len() / 4; let s1 = (lp.len() * 3) / 4; let len = (s1 - s0) / dec
+    let seg: Vec<f32> = Vec.filled(len, 0.0); let step = std.f64.TAU / len.to_f64()
+    for i in 0..len { seg[i] = lp[s0 + i * dec] * (0.5 - 0.5 * std.f64.cos(i.to_f64() * step)).to_f32() }
+    let (a, _) = lpc_levinson(seg.view_of(), 12)
+    let best_f = lo_hz; let best_inv = 1.0e30; let p2 = 1.0e30; let p1 = 1.0e30; let f = lo_hz - 4.0
+    while f <= hi_hz + 4.0 {
+        let w = std.f64.TAU * f / dsr; let re: f64 = 1.0; let im: f64 = 0.0
+        for k in 1..a.len() { let (sn, cs) = std.f64.sin_cos(w * k.to_f64()); re += a[k] * cs; im -= a[k] * sn }
+        let d2 = re * re + im * im
+        if f >= lo_hz + 4.0 && p1 <= p2 && p1 <= d2 && p1 < best_inv { best_inv = p1; best_f = f - 4.0 }
+        p2 = p1; p1 = d2; f += 4.0
+    }
+    best_f
+}
+
+test "voice.vocal_fx: shift +3 st formants, formant-only +-3 st, octave down -12 st" {
+    assert std.mem.size_of<TuneSpec>() <= 24 && std.mem.size_of<ShiftSpec>() <= 24
+    assert std.mem.size_of<HarmonySpec>() <= 24 && std.mem.size_of<DoubleSpec>() <= 24
+    let sr = SampleRate.studio()
+    let vw = vf_synth_vowel(sr, 160.0, 0.7, 0.0)
+    let tr = track_pitch(vw.view_of(), sr, PitchSpec {})
+    let f1_in = vf_lpc_peak_hz(vw.view_of(), sr, 500.0, 900.0)
+    let f2_in = vf_lpc_peak_hz(vw.view_of(), sr, 980.0, 1500.0)
+    let f3_in = vf_lpc_peak_hz(vw.view_of(), sr, 2100.0, 3100.0)
+
+    let id = shift_voice(vw.view_of(), tr, ShiftSpec {}) catch { _ => { assert false; return } }
+    assert id.len() == vw.len()
+    for i in 0..vw.len() { assert id[i].to_bits() == vw[i].to_bits() }
+
+    let up3 = shift_voice(vw.view_of(), tr, ShiftSpec { semitones: 3.0, formant_semitones: 0.0 }) catch { _ => { assert false; return } }
+    let tr_up3 = track_pitch(up3.view_of(), sr, PitchSpec {})
+    let err_up3 = (1200.0 * std.f64.log2(tr_up3.median_hz().to_f64() / (160.0 * std.f64.exp2(3.0 / 12.0)))).abs()
+    let e1 = ((vf_lpc_peak_hz(up3.view_of(), sr, 500.0, 900.0) - f1_in) / f1_in).abs() * 100.0
+    let e2 = ((vf_lpc_peak_hz(up3.view_of(), sr, 980.0, 1500.0) - f2_in) / f2_in).abs() * 100.0
+    let e3 = ((vf_lpc_peak_hz(up3.view_of(), sr, 2100.0, 3100.0) - f3_in) / f3_in).abs() * 100.0
+
+    let fp3 = shift_voice(vw.view_of(), tr, ShiftSpec { semitones: 0.0, formant_semitones: 3.0 }) catch { _ => { assert false; return } }
+    let fm3 = shift_voice(vw.view_of(), tr, ShiftSpec { semitones: 0.0, formant_semitones: -3.0 }) catch { _ => { assert false; return } }
+    let tr_fp3 = track_pitch(fp3.view_of(), sr, PitchSpec {})
+    let tr_fm3 = track_pitch(fm3.view_of(), sr, PitchSpec {})
+    let f1_p = vf_lpc_peak_hz(fp3.view_of(), sr, 550.0, 1050.0); let f2_p = vf_lpc_peak_hz(fp3.view_of(), sr, 1050.0, 1750.0)
+    let f1_m = vf_lpc_peak_hz(fm3.view_of(), sr, 420.0, 820.0); let f2_m = vf_lpc_peak_hz(fm3.view_of(), sr, 820.0, 1300.0)
+
+    let dn12 = shift_voice(vw.view_of(), tr, ShiftSpec { semitones: -12.0, formant_semitones: 0.0 }) catch { _ => { assert false; return } }
+    assert dn12.len() == vw.len()
+    for i in 0..dn12.len() { assert std.f32.is_finite(dn12[i]) }
+    let tr_dn12 = track_pitch(dn12.view_of(), sr, PitchSpec {})
+    let err_dn12 = (1200.0 * std.f64.log2(tr_dn12.median_hz().to_f64() / 80.0)).abs()
+
+    assert err_up3 <= 5.0 && e1 <= 4.0 && e2 <= 4.0 && e3 <= 4.0
+    assert (1200.0 * std.f64.log2(tr_fp3.median_hz().to_f64() / 160.0)).abs() <= 5.0
+    assert (1200.0 * std.f64.log2(tr_fm3.median_hz().to_f64() / 160.0)).abs() <= 5.0
+    assert f1_p > f1_in * 1.08 && f2_p > f2_in * 1.08
+    assert f1_m < f1_in * 0.92 && f2_m < f2_in * 0.92
+    assert err_dn12 <= 10.0
+}
+
+test "voice.vocal_fx: correct_pitch, bypass, and all 10 ModPresets with empty track/notes" {
+    let sr = SampleRate.studio(); let sr_u = sr.hz_u32(); let key = Key.minor(9u8)
+    let vw = vf_synth_vowel(sr, 220.0 * std.f64.exp2(-35.0 / 1200.0), 0.7, 30.0)
+    let ref_buf = buf_from_mono(sr_u, vw.view_of())
+
+    let inp0 = ModInput { audio: buf_from_mono(sr_u, vw.view_of()), track: PitchTrack.empty(sr_u, 0u32), notes: [], key }
+    let byp = mod_voice(inp0, .Tune(TuneSpec { strength: 0.0 })) catch { _ => { assert false; return } }
+    assert byp.samples.len() == ref_buf.samples.len()
+    for i in 0..ref_buf.samples.len() { assert byp.samples[i].to_bits() == ref_buf.samples[i].to_bits() }
+
+    let inp1 = ModInput { audio: buf_from_mono(sr_u, vw.view_of()), track: PitchTrack.empty(sr_u, 0u32), notes: [], key }
+    let tuned = correct_pitch(inp1, TuneSpec { strength: 1.0, retune_ms: 20.0, vibrato_keep: 1.0 })
+    let tr_t = track_pitch(tuned.view_of(), sr, PitchSpec {})
+    let mid_c: Vec<f32> = []
+    for f in 0..tr_t.len() {
+        let t = f.to_f64() * tr_t.hop_s()
+        if t >= 0.2 && t <= 0.6 && tr_t.f0_hz[f] > 0.0 {
+            mid_c.push((1200.0 * std.f64.log2(tr_t.f0_hz[f].to_f64() / 220.0)).to_f32())
+        }
+    }
+    assert percentile_f32(mid_c.view_of(), 50.0).abs() < 10.0
+    assert percentile_f32(mid_c.view_of(), 90.0) - percentile_f32(mid_c.view_of(), 10.0) > 25.0
+
+    let all = mod_presets_all()
+    assert all.len() == 10
+    for i in 0..all.len() {
+        let p = all[i]
+        let parsed = mod_preset(p.name()) catch { _ => { assert false; return } }
+        assert parsed == p && !p.label().is_empty() && !p.blurb().is_empty()
+        let inp = ModInput { audio: buf_from_mono(sr_u, vw.view_of()), track: PitchTrack.empty(sr_u, 0u32), notes: [], key }
+        let res = mod_voice(inp, p.recipe()) catch { _ => { assert false; return } }
+        assert res.frames() == ref_buf.frames()
+        let pk: f32 = 0.0
+        for k in 0..res.samples.len() { let v = res.samples[k]; assert std.f32.is_finite(v); if v.abs() > pk { pk = v.abs() } }
+        assert pk > 0.05 && pk < 0.98
+        if p == .HarmonyThird || p == .Double { assert !buf_is_mono(res) }
+    }
+    let bad = try { let _ = mod_preset("nope")?; false } catch { VoiceError.UnknownPreset => true, e => fail e }
+    assert bad
+}
+
+test "voice.vocal_fx: short PitchTrack.conf and invalid/mismatched sample_rate" {
+    let sr = SampleRate.studio(); let sr_u = sr.hz_u32()
+    let vw = vf_synth_vowel(sr, 180.0, 0.25, 0.0)
+    let short_tr = PitchTrack {
+        sample_rate: sr_u, hop: 240u32,
+        f0_hz: Vec.filled(40, 180.0), conf: [0.9, 0.9], level_db: Vec.filled(40, -18.0),
+    }
+    let sh = shift_voice(vw.view_of(), short_tr, ShiftSpec { semitones: 2.0, formant_semitones: 0.0 }) catch { _ => { assert false; return } }
+    assert sh.len() == vw.len()
+    for i in 0..sh.len() { assert std.f32.is_finite(sh[i]) }
+
+    let bad_sr0 = try { let _ = shift_voice(vw.view_of(), PitchTrack.empty(0u32, 240u32), ShiftSpec { semitones: 1.0 })?; false } catch { VoiceError.BadRate => true, e => fail e }
+    assert bad_sr0
+
+    let mis_tr = PitchTrack { sample_rate: 44100u32, hop: 240u32, f0_hz: [180.0], conf: [0.9], level_db: [-18.0] }
+    let inp_mis = ModInput { audio: buf_from_mono(sr_u, vw.view_of()), track: mis_tr, notes: [], key: Key.minor(9u8) }
+    let bad_mis = try { let _ = mod_voice(inp_mis, .Shift(ShiftSpec { semitones: 2.0 }))?; false } catch { VoiceError.BadRate => true, e => fail e }
+    assert bad_mis
+
+    let z_tr = PitchTrack { sample_rate: 0u32, hop: 240u32, f0_hz: [180.0], conf: [0.9], level_db: [-18.0] }
+    let inp_z = ModInput { audio: buf_from_mono(sr_u, vw.view_of()), track: z_tr, notes: [], key: Key.minor(9u8) }
+    let bad_z = try { let _ = mod_voice(inp_z, .Tune(TuneSpec { strength: 0.5 }))?; false } catch { VoiceError.BadRate => true, e => fail e }
+    assert bad_z
+
+    // NaN confidence is treated identically to 0.0 (low confidence, never bypasses min_conf).
+    let nan_tr = PitchTrack { sample_rate: sr_u, hop: 240u32, f0_hz: Vec.filled(40, 180.0), conf: Vec.filled(40, std.f32.NAN), level_db: Vec.filled(40, -18.0) }
+    let zero_tr = PitchTrack { sample_rate: sr_u, hop: 240u32, f0_hz: Vec.filled(40, 180.0), conf: Vec.filled(40, 0.0), level_db: Vec.filled(40, -18.0) }
+    let sh_nan = shift_voice(vw.view_of(), nan_tr, ShiftSpec { semitones: 1.0 }) catch { _ => { assert false; return } }
+    let sh_zero = shift_voice(vw.view_of(), zero_tr, ShiftSpec { semitones: 1.0 }) catch { _ => { assert false; return } }
+    assert sh_nan == sh_zero
+    for i in 0..sh_nan.len() { assert std.f32.is_finite(sh_nan[i]) }
+
+    // correct_pitch recomputes a mismatched-rate or zero-rate non-empty track at the audio rate.
+    let ts = TuneSpec { strength: 0.8, retune_ms: 20.0 }
+    let ab = buf_from_mono(sr_u, vw.view_of())
+    let cp_ref = correct_pitch(ModInput { audio: ab.clone(), track: PitchTrack.empty(sr_u, 240u32), notes: [], key: Key.minor(9u8) }, ts)
+    let cp_mis = correct_pitch(ModInput { audio: ab.clone(), track: PitchTrack { sample_rate: 44100u32, hop: 240u32, f0_hz: [180.0], conf: [0.9], level_db: [-18.0] }, notes: [], key: Key.minor(9u8) }, ts)
+    let cp_z = correct_pitch(ModInput { audio: ab, track: PitchTrack { sample_rate: 0u32, hop: 240u32, f0_hz: [180.0], conf: [0.9], level_db: [-18.0] }, notes: [], key: Key.minor(9u8) }, ts)
+    assert cp_mis == cp_ref && cp_z == cp_ref
+
+    // Nonempty zero-hop track matches fresh tracking at 44.1 and 48 kHz, with and without note targets.
+    for r in [SampleRate.cd(), SampleRate.studio()] {
+        let ru = r.hz_u32(); let key = Key.minor(9u8)
+        let sig = vf_synth_vowel(r, 220.0 * std.f64.exp2(-35.0 / 1200.0), 0.25, 0.0)
+        let buf = buf_from_mono(ru, sig.view_of())
+        let zh0 = PitchTrack { sample_rate: ru, hop: 0u32, f0_hz: [180.0, 200.0], conf: [0.9, 0.9], level_db: [-18.0, -18.0] }
+        let zh1 = PitchTrack { sample_rate: ru, hop: 0u32, f0_hz: [180.0, 200.0], conf: [0.9, 0.9], level_db: [-18.0, -18.0] }
+        let fr0 = correct_pitch(ModInput { audio: buf.clone(), track: PitchTrack.empty(ru, 240u32), notes: [], key }, ts)
+        let zp0 = correct_pitch(ModInput { audio: buf.clone(), track: zh0, notes: [], key }, ts)
+        assert zp0 == fr0 && zp0 != sig
+        let nt = [SungNote { at_s: 0.0, dur_s: 0.25, midi: 57.0, cents: -35.0 }]
+        let fr1 = correct_pitch(ModInput { audio: buf.clone(), track: PitchTrack.empty(ru, 240u32), notes: [nt[0]], key }, ts)
+        let zp1 = correct_pitch(ModInput { audio: buf, track: zh1, notes: [nt[0]], key }, ts)
+        assert zp1 == fr1 && zp1.len() == sig.len() && zp1 != sig
+        for i in 0..zp1.len() { assert std.f32.is_finite(zp1[i]) }
+        let ss = ShiftSpec { semitones: 3.0, formant_semitones: 0.0 }
+        let zh2 = PitchTrack { sample_rate: ru, hop: 0u32, f0_hz: [180.0, 200.0], conf: [0.9, 0.9], level_db: [-18.0, -18.0] }
+        let sh_fr = shift_voice(sig.view_of(), PitchTrack.empty(ru, 240u32), ss) catch { _ => { assert false; return } }
+        let sh_zh = shift_voice(sig.view_of(), zh2, ss) catch { _ => { assert false; return } }
+        assert sh_zh == sh_fr && sh_zh != sig
+    }
+}

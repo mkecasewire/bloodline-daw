@@ -1,0 +1,294 @@
+/// Rotating speaker cabinet in the manner of a Leslie 122: behind a crossover a treble horn and a bass
+/// drum turn on motors of their own, heard by two microphones and off the walls of the cabinet.
+namespace bloodsound
+
+/// Slow speed of a rotor as a share of its fast one.
+priv const RY_SLOW: f32 = 0.118
+/// Radius of the horn mouth and of the drum scoop, and distance to the microphones, as sound travel
+/// time in seconds.
+priv const RY_HORN_S: f32 = 0.00055
+priv const RY_DRUM_S: f32 = 0.00020
+priv const RY_BASE_S: f32 = 0.0011
+/// Direct sound and two reflections: where the image faces in turns, extra travel time, level.
+priv const RY_PATHS: [[f32; 3]; 3] = [[0.0, 0.0, 1.0], [0.31, 0.0017, 0.46], [0.64, 0.0031, 0.34]]
+
+@derive(Copy, Eq, Show)
+pub struct RotarySpec {
+    /// 0 turns slowly (chorale), 1 fast (tremolo). The rotors take their time to follow.
+    pub speed: f32 = 1.0
+    /// Fast speed of the horn.
+    pub horn_hz: f32 = 6.8
+    /// Fast speed of the drum.
+    pub drum_hz: f32 = 5.8
+    pub crossover_hz: f32 = 800.0
+    pub depth: f32 = 1.0
+    /// Angle between the microphones: 1 puts them on opposite sides of the cabinet.
+    pub width: f32 = 0.85
+}
+
+/// Motor, belt and rotor.
+@derive(Copy)
+priv struct RyRotor {
+    turn: f64 = 0.0
+    hz: f64 = 0.0
+    up: f64 = 0.0
+    down: f64 = 0.0
+}
+
+/// Two-rotor speaker effect. Sums its input to mono, as the single amplifier in the cabinet does.
+pub struct Rotary {
+    priv spec: RotarySpec
+    priv rate: SampleRate = SampleRate.studio()
+    priv horn: RyRotor = RyRotor {}
+    priv drum: RyRotor = RyRotor {}
+    priv horn_line: RateDelay = RateDelay.new()
+    priv drum_line: RateDelay = RateDelay.new()
+    priv high: RateBiquad = RateBiquad.identity()
+    priv honk: RateBiquad = RateBiquad.identity()
+    priv roof: RateBiquad = RateBiquad.identity()
+    priv low: RateBiquad = RateBiquad.identity()
+    priv ear_l: [RatePole; 3] = [RatePole.new(); 3]
+    priv ear_r: [RatePole; 3] = [RatePole.new(); 3]
+    priv sub_l: RatePole = RatePole.new()
+    priv sub_r: RatePole = RatePole.new()
+}
+
+pub fn Rotary.new(spec: RotarySpec) -> Rotary { Rotary { spec } }
+
+/// Turns the motors toward the slow (0) or fast (1) speed.
+pub fn Rotary.set_speed(mut r: Rotary, speed: f32) { r.spec.speed = clamp_f32(speed, 0.0, 1.0) }
+
+/// Current speed of the horn in turns per second.
+pub fn Rotary.horn_hz(r: Rotary) -> f32 { r.horn.hz.to_f32() }
+
+@inline
+priv fn ry_goal(fast: f32, speed: f32) -> f64 {
+    (clamp_f32(fast, 0.0, 20.0) * (RY_SLOW + (1.0 - RY_SLOW) * clamp_f32(speed, 0.0, 1.0))).to_f64()
+}
+
+@inline
+priv fn ry_spin(mut m: RyRotor, goal: f64, dt: f64) -> f32 {
+    m.hz += (if goal > m.hz { m.up } else { m.down }) * (goal - m.hz)
+    m.turn += m.hz * dt
+    if m.turn >= 1.0 || m.turn < 0.0 { m.turn -= std.f64.floor(m.turn) }
+    m.turn.to_f32()
+}
+
+priv fn ry_voice(mut r: Rotary) {
+    let s = r.spec
+    let hz = clamp_f32(s.crossover_hz, 300.0, 1800.0)
+    r.high.set_coeffs(RateBiquad.highpass(r.rate, hz, 0.707))
+    r.low.set_coeffs(RateBiquad.lowpass(r.rate, hz, 0.707))
+    // The compression driver honks around 2.6 kHz and gives out above 6 kHz.
+    r.honk.set_coeffs(RateBiquad.peak(r.rate, 2600.0, 0.9, 3.5))
+    r.roof.set_coeffs(RateBiquad.lowpass(r.rate, 6300.0, 0.72))
+}
+
+/// Sound of the horn at one microphone. Turning toward it raises the pitch, and behind the horn the
+/// top is gone before the middle is.
+@inline
+priv fn ry_horn(line: RateDelay, mut ear: [RatePole; 3], hz: f32, turn: f32, depth: f32) -> f32 {
+    let y: f32 = 0.0
+    for p in 0..3 {
+        let c = fast_sin01(wrap01(turn + RY_PATHS[p][0] + 0.25))
+        let v = line.read_hermite(hz * (RY_BASE_S + RY_PATHS[p][1] - RY_HORN_S * depth * c))
+        let q = 0.5 + 0.5 * c
+        let lo = ear[p].step_lp(v)
+        y += RY_PATHS[p][2] * (lo * (1.0 - 0.52 * depth * (1.0 - q)) + (v - lo) * (1.0 - 0.90 * depth * (1.0 - q * q)))
+    }
+    y
+}
+
+/// Sound of the drum at one microphone. Its scoop hardly moves the lowest octave.
+@inline
+priv fn ry_drum(line: RateDelay, mut sub: RatePole, hz: f32, turn: f32, depth: f32) -> f32 {
+    let c = fast_sin01(wrap01(turn + 0.25))
+    let v = line.read_hermite(hz * (RY_BASE_S - RY_DRUM_S * depth * c))
+    let lo = sub.step_lp(v)
+    lo + (v - lo) * (1.0 - 0.58 * depth * (0.5 - 0.5 * c))
+}
+
+impl Module for Rotary {
+    fn prepare(mut r: Self, spec: StreamSpec) {
+        r.rate = spec.rate
+        r.horn_line.prepare(r.rate, 0.007)
+        r.drum_line.prepare(r.rate, 0.004)
+        // The light horn follows its motor in a second, the drum needs five.
+        r.horn.up = r.rate.smooth_alpha(330.0, 1).to_f64()
+        r.horn.down = r.rate.smooth_alpha(560.0, 1).to_f64()
+        r.drum.up = r.rate.smooth_alpha(1700.0, 1).to_f64()
+        r.drum.down = r.rate.smooth_alpha(1300.0, 1).to_f64()
+        for p in 0..3 {
+            r.ear_l[p].set_lp(r.rate, 1900.0)
+            r.ear_r[p].set_lp(r.rate, 1900.0)
+        }
+        r.sub_l.set_lp(r.rate, 170.0)
+        r.sub_r.set_lp(r.rate, 170.0)
+        ry_voice(mut r)
+        r.reset(spec.seed)
+    }
+    fn reset(mut r: Self, _seed: u64) {
+        r.horn.turn = 0.0
+        r.drum.turn = 0.37
+        r.horn.hz = ry_goal(r.spec.horn_hz, r.spec.speed)
+        r.drum.hz = ry_goal(r.spec.drum_hz, r.spec.speed)
+        r.horn_line.reset()
+        r.drum_line.reset()
+        r.high.reset()
+        r.honk.reset()
+        r.roof.reset()
+        r.low.reset()
+        for p in 0..3 { r.ear_l[p].reset(); r.ear_r[p].reset() }
+        r.sub_l.reset()
+        r.sub_r.reset()
+    }
+    fn describe(r: Self, mut rows: Vec<ParamDesc>) {
+        let s = r.spec
+        rows.push(ParamDesc { key: "speed", label: "Speed", lo: 0.0, hi: 1.0, nominal: s.speed, role: .Macro })
+        rows.push(ParamDesc { key: "horn_hz", label: "Horn", lo: 0.0, hi: 9.0, nominal: s.horn_hz, unit: .Hz, role: .Mix })
+        rows.push(ParamDesc { key: "drum_hz", label: "Drum", lo: 0.0, hi: 8.0, nominal: s.drum_hz, unit: .Hz, role: .Mix })
+        rows.push(ParamDesc { key: "crossover_hz", label: "Crossover", lo: 300.0, hi: 1800.0, nominal: s.crossover_hz, scale: .Log, unit: .Hz, role: .Mix })
+        rows.push(ParamDesc { key: "depth", label: "Depth", lo: 0.0, hi: 1.0, nominal: s.depth, unit: .Percent, role: .Mix })
+        rows.push(ParamDesc { key: "width", label: "Width", lo: 0.0, hi: 1.0, nominal: s.width, unit: .Percent, role: .Mix })
+    }
+    fn configure(mut r: Self, v: [f32]) {
+        if v.len() < 6 { return }
+        r.spec = RotarySpec { speed: v[0], horn_hz: v[1], drum_hz: v[2], crossover_hz: v[3], depth: v[4], width: v[5] }
+        ry_voice(mut r)
+    }
+}
+
+impl Effect for Rotary {
+    @budget(max_heap_allocs: 0)
+    fn process(mut r: Self, ctx: ProcessContext, _key: StereoBlock, mut io: StereoBlock, mut _m: Meter) {
+        let lo = ctx.lo
+        let hi = std.num.min(ctx.hi, QUANTUM)
+        if lo >= hi { return }
+        if lo == 0 {
+            r.high.flush()
+            r.honk.flush()
+            r.roof.flush()
+            r.low.flush()
+            for p in 0..3 {
+                r.ear_l[p].flush()
+                r.ear_r[p].flush()
+            }
+            r.sub_l.flush()
+            r.sub_r.flush()
+            r.horn.hz = cl_flush_f64(r.horn.hz)
+            r.drum.hz = cl_flush_f64(r.drum.hz)
+        }
+        let s = r.spec
+        let depth = clamp_f32(s.depth, 0.0, 1.0)
+        let ear = 0.25 * clamp_f32(s.width, 0.0, 1.0)
+        let horn_goal = ry_goal(s.horn_hz, s.speed)
+        let drum_goal = ry_goal(s.drum_hz, s.speed)
+        let hz = r.rate.hz().to_f32()
+        let dt = r.rate.dt()
+        for i in lo..hi {
+            let x = (io.l[i] + io.r[i]) * 0.5
+            let top = r.high.step(x)
+            top = r.honk.step(top)
+            let hw = r.roof.step(top)
+            let dw = r.low.step(x)
+            r.horn_line.write(if std.f32.is_finite(hw) { hw } else { 0.0 })
+            r.drum_line.write(if std.f32.is_finite(dw) { dw } else { 0.0 })
+            let h = ry_spin(mut r.horn, horn_goal, dt)
+            // The drum turns the other way.
+            let d = 1.0 - ry_spin(mut r.drum, drum_goal, dt)
+            io.l[i] = 0.84 * ry_horn(r.horn_line, mut r.ear_l, hz, h + ear, depth) + ry_drum(r.drum_line, mut r.sub_l, hz, d + ear, depth)
+            io.r[i] = 0.84 * ry_horn(r.horn_line, mut r.ear_r, hz, h + 1.0 - ear, depth) + ry_drum(r.drum_line, mut r.sub_r, hz, d + 1.0 - ear, depth)
+        }
+    }
+    fn tail_s(_r: Self) -> f32 { 0.02 }
+}
+
+test "dsp.rotary: the horn takes a second to spin up and beats at its own speed" {
+    let r = Rotary.new(RotarySpec { speed: 0.0 })
+    let rate = SampleRate.studio()
+    r.prepare(StreamSpec { rate })
+    let key = StereoBlock {}
+    let io = StereoBlock {}
+    let m = Meter {}
+    assert r.horn_hz() > 0.5 && r.horn_hz() < 1.2
+    r.set_speed(1.0)
+    let at_300ms: f32 = 0.0
+    // How strongly the level at the left microphone swings at the speed of the horn and beside it.
+    let probe: [f64; 3] = [6.8, 4.9, 9.7]
+    let re: [f64; 3] = [0.0; 3]
+    let im: [f64; 3] = [0.0; 3]
+    for q in 0..3000 {
+        let peak: f32 = 0.0
+        for i in 0..QUANTUM {
+            let x = 0.2 * fast_sin01(wrap01(((q * QUANTUM + i) % 48000).to_f32() * 3000.0 / 48000.0))
+            io.l[i] = x
+            io.r[i] = x
+        }
+        r.process(ProcessContext { frame: q * QUANTUM }, key, mut io, mut m)
+        for i in 0..QUANTUM { peak = std.num.max(peak, io.l[i].abs()) }
+        if q == 225 { at_300ms = r.horn_hz() }
+        if q < 1500 { continue }
+        // Two seconds under a raised cosine.
+        let u = (q - 1500).to_f64() / 1500.0
+        let w = peak.to_f64() * (1.0 - std.f64.cos(std.f64.TAU * u))
+        for k in 0..3 {
+            let (sn, cs) = std.f64.sin_cos(std.f64.TAU * probe[k] * 2.0 * u)
+            re[k] = re[k] + w * cs
+            im[k] = im[k] + w * sn
+        }
+    }
+    assert at_300ms > 2.0 && at_300ms < 5.5
+    assert (r.horn_hz() - 6.8).abs() < 0.1
+    let at_horn = std.f64.hypot(re[0], im[0])
+    assert at_horn > 6.0 * std.f64.hypot(re[1], im[1]) && at_horn > 6.0 * std.f64.hypot(re[2], im[2])
+}
+
+test "dsp.rotary: clamps bad rotor speeds and recovers from a NaN input sample" {
+    let z: f32 = 0.0
+    let nan = z / z
+    let inf = 1.0 / z
+    let bad: [f32; 5] = [nan, inf, -inf, -5.0, 1.0e6]
+    let rate = SampleRate.studio()
+    let key = StereoBlock {}
+    let io = StereoBlock {}
+    let m = Meter {}
+    for v in bad {
+        let r = Rotary.new(RotarySpec { speed: 1.0, horn_hz: v, drum_hz: v })
+        r.prepare(StreamSpec { rate })
+        assert std.f32.is_finite(r.horn_hz()) && r.horn_hz() >= 0.0 && r.horn_hz() <= 20.0
+        let cfg_bad: [f32; 6] = [1.0, v, v, 800.0, 1.0, 0.85]
+        r.configure(cfg_bad)
+        for i in 0..QUANTUM { io.l[i] = 0.1; io.r[i] = 0.1 }
+        r.process(ProcessContext { frame: 0, lo: 0, hi: QUANTUM }, key, mut io, mut m)
+        assert std.f32.is_finite(r.horn_hz()) && r.horn_hz() >= 0.0 && r.horn_hz() <= 20.0
+        assert r.horn.turn >= 0.0 && r.horn.turn < 1.0
+        assert r.drum.turn >= 0.0 && r.drum.turn < 1.0
+        let cfg_ok: [f32; 6] = [1.0, 6.8, 5.8, 800.0, 1.0, 0.85]
+        r.configure(cfg_ok)
+        r.process(ProcessContext { frame: QUANTUM, lo: 0, hi: QUANTUM }, key, mut io, mut m)
+        assert std.f32.is_finite(r.horn_hz())
+        for i in 0..QUANTUM {
+            assert std.f32.is_finite(io.l[i]) && std.f32.is_finite(io.r[i])
+        }
+    }
+
+    let r = Rotary.new(RotarySpec {})
+    r.prepare(StreamSpec { rate })
+    for i in 0..QUANTUM { io.l[i] = 0.0; io.r[i] = 0.0 }
+    io.l[0] = nan
+    r.process(ProcessContext { frame: 0, lo: 0, hi: QUANTUM }, key, mut io, mut m)
+    let energy: f64 = 0.0
+    for q in 1..12 {
+        for i in 0..QUANTUM {
+            let x = 0.2 * fast_sin01(wrap01((q * QUANTUM + i).to_f32() * 440.0 / 48000.0))
+            io.l[i] = x
+            io.r[i] = x
+        }
+        r.process(ProcessContext { frame: q * QUANTUM, lo: 0, hi: QUANTUM }, key, mut io, mut m)
+        for i in 0..QUANTUM {
+            assert std.f32.is_finite(io.l[i]) && std.f32.is_finite(io.r[i])
+            energy += (io.l[i] * io.l[i]).to_f64()
+        }
+    }
+    assert energy > 0.1
+}

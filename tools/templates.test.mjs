@@ -4,6 +4,8 @@ import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { openWindow } from '../web/blood-ui/window.js'
 import { Engine } from '../web/engine.js'
+import { familyTracks, usesFamilies } from '../web/families.js'
+import { mainParts } from './main_parts.mjs'
 import { chunks, lend, pull } from '../web/wasm.js'
 import { measureAudio, renderMix } from '../web/wav.js'
 
@@ -27,6 +29,7 @@ const TEMPLATES = [
   ['Beat', 2, true], ['Song', 7, true], ['Voice', 1, false], ['Loops', 6, false], ['House', 12, true], ['Techno', 12, true],
   ['Trap', 11, true], ['Drum and bass', 11, true], ['Lo-fi', 7, true], ['Ambient', 9, true], ['Band', 8, true], ['Podcast', 8, true],
   ['Film', 15, true], ['Synth pop', 12, true], ['Band session', 12, true], ['Rainy lo-fi', 9, true], ['Live techno', 10, true], ['Interview', 10, true],
+  ['Jazz quartet', 6, true], ['Small orchestra', 7, true],
 ]
 // The loudness of those that play, in LUFS. They are heard one after the other in the list.
 const loudness = new Map()
@@ -39,6 +42,11 @@ for (const [i, [name, tracks, sounds]] of TEMPLATES.entries()) {
     ui.close()
     assert.equal(plan[8], tracks)
     const engine = new Engine(engineModule, RATE)
+    const ensemble = name === 'Jazz quartet' || name === 'Small orchestra'
+    if (ensemble) {
+      assert.ok(usesFamilies(plan))
+      engine.join(await WebAssembly.compile(await read('families')))
+    }
     if (!sounds) {
       // Nothing to hear yet, but the engine takes the song with its effects and stays silent.
       assert.equal(engine.plan(plan), 0)
@@ -56,9 +64,42 @@ for (const [i, [name, tracks, sounds]] of TEMPLATES.entries()) {
     for (const [k, track] of project.tracks.entries()) {
       if (track.instrument) assert.ok(Math.max(levels[2 + 2 * k], levels[3 + 2 * k]) > 0.003, `${track.name} is silent`)
     }
+    if (ensemble) {
+      const bars = new Set()
+      const frames = 4 * RATE * 60 / plan[1]
+      let at = 0
+      for (const [left, right] of mix.blocks) {
+        for (let j = 0; j < left.length; j++, at++) {
+          if (Math.abs(left[j]) + Math.abs(right[j]) > 0.001) bars.add(Math.floor(at / frames))
+        }
+      }
+      for (let bar = 0; bar < 16; bar++) assert.ok(bars.has(bar), `bar ${bar + 1} is silent`)
+    }
     loudness.set(name, measureAudio(mix, RATE).lufs)
   })
 }
+
+test('an offline ensemble keeps its instruments when saved and plays once they arrive', async () => {
+  const { newSong } = mainParts(['newSong'], { emptySong: start })
+  const ui = await newSong(19, () => true)
+  try {
+    const saved = save(ui)
+    assert.ok(load(ui, saved))
+    const plan = planOf(ui)
+    assert.ok(usesFamilies(plan))
+    const engine = new Engine(engineModule, RATE)
+    assert.equal(engine.plan(plan, true), 0)
+    assert.ok(save(ui) === saved, 'the saved song must be identical without the instruments')
+    engine.join(await WebAssembly.compile(await read('families')))
+    await renderMix(engine, plan, RATE, { startSec: 0, endSec: 2, ringOut: false })
+    const levels = engine.meters()
+    const ids = familyTracks(plan)
+    assert.ok(JSON.parse(saved).project.tracks.some(({ id }, k) =>
+      ids.includes(id) && Math.max(levels[2 + 2 * k], levels[3 + 2 * k]) > 0.003))
+  } finally {
+    ui.close()
+  }
+})
 
 test('the templates are about as loud as each other', () => {
   const all = [...loudness.values()]

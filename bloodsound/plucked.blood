@@ -1,0 +1,30 @@
+/// Short peaks from several picks striking at once can exceed full scale
+/// even when the chord as a whole is quiet.
+namespace bloodsound
+
+// Keep the quieter part linear. Above 0.6 ease the peak towards 0.98 with
+// the same gain on both sides. Measure after trim but before Level and Stop.
+@inline
+priv fn plucked_trim(trim: f32, left: f32, right: f32) -> f32 {
+    if !left.is_finite() || !right.is_finite() { return 0.0 }
+    let peak = std.f32.max(left.abs(), right.abs()) * trim
+    if !peak.is_finite() || trim <= 0.0 { return 0.0 }
+    if peak <= 0.6 { return trim }
+    let over = peak - 0.6
+    trim * (0.6 + 0.38 * over / (0.38 + over)) / peak
+}
+
+// The two harps let their strings ring together. Share power between up to four keys,
+// centred on a pair. Smooth changes over 10 ms and leave the final release alone.
+priv fn balance_harp(mut i: Family) {
+    let keys = 0u64
+    for h in i.held { if h.on { keys += 1 } }
+    let target = if keys == 0 { i.strings_gain } else { std.f32.sqrt(2.0 / std.num.min(4, keys).to_f32()) }
+    if i.strings_gain == 0.0 { i.strings_gain = target }
+    let follow = 100.0 / i.hz.to_f32()
+    for k in 0..QUANTUM {
+        i.strings_gain += (target - i.strings_gain) * follow
+        i.step.l[k] *= i.strings_gain
+        i.step.r[k] *= i.strings_gain
+    }
+}

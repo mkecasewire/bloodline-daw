@@ -1,0 +1,25 @@
+namespace app;
+
+test "the floating window gives way to a question or menu on the page but keeps its own menu" {
+    let h = open_surface(1280.0, 720.0, false)
+    let id = add_kick(h)
+    assert app_face_open(h, id, 760.0, 400.0, true) && !app_page_waits(h)
+    let .Some(page) = std.hot.try_box_take<State>(h) else { assert false; return }
+    page.model.menu = .Instrument { menu: .Confirm { kind: catalog.KICK, index: 0 } }
+    std.hot.box_put<State>(h, move page)
+    assert app_page_waits(h) && app_face_front(h, 1) && app_page_waits(h)
+    let .Some(window) = std.hot.try_box_take<State>(h) else { assert false; return }
+    window.model.menu = .SoundBrowser
+    std.hot.box_put<State>(h, move window)
+    assert app_face_front(h, 0)
+    let .Some(back) = std.hot.try_box_take<State>(h) else { assert false; return }
+    back.model.menu = .None
+    std.hot.box_put<State>(h, move back)
+    assert !app_page_waits(h) && app_face_front(h, 1) && !app_page_waits(h)
+    assert app_face_front(h, 0)
+    let .Some(song) = std.hot.try_box_take<State>(h) else { assert false; return }
+    song.model.menu = .Project
+    std.hot.box_put<State>(h, move song)
+    assert app_page_waits(h)
+    assert app_face_close(h) && close_surface(h)
+}

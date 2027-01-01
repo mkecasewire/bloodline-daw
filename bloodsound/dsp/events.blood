@@ -1,0 +1,57 @@
+/// Sample-accurate score events: the `EventKind` vocabulary and the one `ScheduledEvent` record
+/// every `Score` lane compiles into, carrying its frame, duration, instrument macros and seed.
+namespace bloodsound
+
+@derive(Copy, Eq, Show)
+pub enum EventKind {
+    Drum
+    SubBass
+    FmPluck
+    ModalHit
+    RiserStart
+    SidechainPulse
+    Reese
+    Automate
+    ReverseSwell
+    CinemaBoom
+    Braam
+}
+
+pub struct ScheduledEvent {
+    frame: u64
+    dur_frames: u64 = 0
+    kind: EventKind = .Drum
+    pad_role: PadRole = .Kick
+    fm_algo: FmAlgo = .TwoTwo
+    modal_mat: ModalMaterial = .Glass
+    freq_hz: f32 = 55.0
+    vel: f32 = 0.8
+    pan: f32 = 0.0
+    use_pan: bool = false
+    pitch_st: f32 = 0.0
+    glide_ms: f32 = 0.0
+    tight: f32 = 0.7
+    warm: f32 = 0.5
+    grit: f32 = 0.2
+    room: f32 = 0.2
+    punch: f32 = 0.6
+    bright: f32 = 0.5
+    seed: u64 = 0x5004_D501u64
+    reese: ReeseTone = ReeseTone {}
+    attack_ms: f32 = 0.0
+    release_ms: f32 = 280.0
+    decay_ms: f32 = 650.0
+    swell_ms: f32 = 450.0
+    dissonant_st: f32 = 0.0
+    decay_mul: f32 = 1.0
+    detune_cents: f32 = 0.0
+    dive_oct: f32 = 0.0
+    auto_param: AutoParam = .ReeseCutoff
+    auto_from: f32 = 0.0
+    auto_to: f32 = 0.0
+    auto_curve: AutoCurve = .Linear
+    from_current: bool = false
+    breath: f32 = 0.4
+    t60_s: f32 = 2.6
+    slot: u32 = 0u32
+}

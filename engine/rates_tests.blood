@@ -89,7 +89,8 @@ priv fn rate_effect(kind: u32, values: [f64], rate: u64, tones: (Vec<f32>, Vec<f
     octaves(l, r)
 }
 
-// Of the octaves that count at either rate, so that sound which only one of them has is found too.
+// Ignore the noise floor more than 50 dB below the peak, where random drift can outweigh the note.
+// Keep a band if it stands out at either rate so a missing octave still counts.
 priv fn worst_octave(a: [f64; 9], b: [f64; 9]) -> (f64, u64) {
     let top = -200.0
     for x in a { top = std.f64.max(top, x) }
@@ -172,7 +173,8 @@ priv fn rate_instruments(part: u64) {
     let apart: Vec<str> = []
     for i in 0..catalog.INSTRUMENTS.len() {
         let kind = catalog.INSTRUMENTS[i]
-        if i % 4 != part || kind == catalog.SAMPLED { continue }
+        let group = if catalog.bloodsound_count(kind) > 0 { 4u64 } else { i % 4 }
+        if group != part || kind == catalog.SAMPLED { continue }
         // Their noise is drawn anew for each frame, so no two hits or sweeps are alike.
         // The later synths of Synthin have waves, slow waves and noise that run on between notes, where each take also begins elsewhere.
         let by_chance = catalog.is_synthin(kind) && kind != catalog.JUNEBUG
@@ -210,6 +212,9 @@ test "instruments sound the same at twice the rate, part 3" { rate_instruments(2
 @timeout(ms: 600000)
 test "instruments sound the same at twice the rate, part 4" { rate_instruments(3) }
 
+@timeout(ms: 600000)
+test "blood-sound instruments sound the same at twice the rate" { rate_instruments(4) }
+
 // Bow pressure, seeds and the hiss of metal are drawn by chance, so one take says little about the low octaves.
 @timeout(ms: 600000)
 test "the cello, seed shaker and ride cymbal of Bloodsynth sound the same at twice the rate, over sixteen takes" {
@@ -233,4 +238,26 @@ test "the cello, seed shaker and ride cymbal of Bloodsynth sound the same at twi
     }
     for a in apart { let _ = dbg(a.clone()) }
     assert found == 3 && apart == []
+}
+
+// These nine sounds fall between the regular PRESET_STEP checks. Favourites keep their indices.
+@timeout(ms: 60000)
+test "Six operators sounds with strong feedback keep their octave levels at twice the rate" {
+    let low = rate_tones(48_000)
+    let high = rate_tones(96_000)
+    let apart: Vec<str> = []
+    for (index, name) in [
+        (11u32, "Willow whistle"), (13, "Iron string bass"), (14, "Paper cut lead"),
+        (18, "Falling sparks"), (19, "Breathing machine"), (31, "String theory"),
+        (34, "Clav command"), (38, "Breath of air"), (51, "Feedback lead")
+    ] {
+        let .Some(p) = catalog.preset(catalog.SIX, index) else { assert false; return }
+        assert p.name == name
+        let a = rate_instrument(catalog.SIX, p.values, 48_000, low)
+        let b = rate_instrument(catalog.SIX, p.values, 96_000, high)
+        let (d, k) = worst_octave(a, b)
+        if d.abs() > 1.0 { apart.push("$name: $d dB at ${40.0 * std.f64.exp2(k.to_f64())} Hz") }
+    }
+    for a in apart { let _ = dbg(a.clone()) }
+    assert apart == []
 }

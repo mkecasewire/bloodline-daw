@@ -1,0 +1,631 @@
+/// Dedicated 4-string (plus C1 extension) jazz upright bass `Playable` (`UprightBass`, `UprightBassSpec`).
+///
+/// Combines multi-string, multi-velocity body-deconvolved 2-stage partials (up to 192 per note,
+/// 2-polarization beating on the lowest 16) with a stationary 224-bin carved-body curve, a live
+/// 40-mode carved spruce/maple body bank, 16-mode open-string sympathetic resonance, unilateral ebony fingerboard
+/// buzz/growl, and a 24-band (60 Hz .. 16.5 kHz) stochastic residual & parametric noise-event engine.
+///
+/// Touch lanes: `Pressure` = palm mute, `Place` = vibrato depth (at 0, subtle `<= 3.2 c` natural
+/// drift/vibrato enters after 0.42 s on sustained stopped notes), `Bright` = pluck
+/// position / tilt (neutral 0.5), `Speed` = extra fingerboard dig/growl above 0.5, `Bend` = `+-12 st`
+/// fretless slide. Optional `note.channel` `1..=4` hints string `E/C, A, D, G`.
+namespace bloodsound
+
+priv const UB_STRINGS: u64 = 4
+priv const UB_SLOTS: u64 = 2
+priv const UB_VOICES: u64 = 8
+priv const UB_NOISE_STEP: u64 = 16
+priv const UB_MAX_TOKENS: u64 = 64
+
+/// Outstanding note-on ownership token (oldest-first FIFO per `(key, channel)`).
+@derive(Copy)
+priv struct UbToken {
+    key: u8 = 0u8
+    channel: u8 = 0u8
+    gen: u64 = 0
+}
+
+/// Declarative recipe for [[UprightBass]] (`Copy`, `<= 64` bytes).
+@derive(Copy, Eq, Show)
+pub struct UprightBassSpec {
+    pub gain_db: f32 = -1.5
+    /// Fraction of string bridge force routed into the live 40-mode carved wooden body bank.
+    pub body_mix: f32 = 0.28
+    /// Ebony fingerboard collision / growl amount (`0..1`).
+    pub buzz: f32 = 0.06
+    /// Open-string sympathetic resonance level (`0..1`).
+    pub sympathy: f32 = 0.12
+    /// Offset (dB) on the 24-band stochastic pluck/string residual.
+    pub noise_db: f32 = 2.2
+    /// Level of the 0-30 ms fleshy pluck/thump/mute transient events (`0..2`).
+    pub transient: f32 = 1.05
+    /// Note-off left-hand release T60 at 200 Hz (ms).
+    pub release_ms: f32 = 205.0
+    /// Maximum left-hand vibrato depth (cents) at `Place = 1.0`.
+    pub vib_cents: f32 = 15.0
+    /// Fretless initial finger-aim spread (cents, 0 on open strings; settles ~72% in 80 ms).
+    pub aim_cents: f32 = 10.5
+    /// Internal room reverb blend when `dry == false`.
+    pub room_mix: f32 = 0.13
+    /// When true, omits the internal `.Room` stage while keeping the carved wooden body.
+    pub dry: bool = false
+}
+
+/// Rate-aware, zero-allocation 4-string upright bass `Playable`.
+pub struct UprightBass {
+    priv spec: UprightBassSpec
+    priv rate: SampleRate = SampleRate.studio()
+    priv pitch: f64 = 1.0
+    priv seed: u64 = 1
+    priv voices: Vec<SuVoice> = []
+    priv body_lut: Vec<f32> = []
+    priv bode_ph: Vec<f32> = []
+    priv cur_slot: [u64; 4] = [0; 4]
+    priv hand_pos: f32 = 2.0
+    priv last_on_frame: u64 = 0
+    priv has_prev_onset: bool = false
+    priv next_gen: u64 = 1
+    priv tok: [UbToken; 64] = [UbToken {}; 64]
+    priv tok_len: u64 = 0
+    priv sustain: bool = false
+    priv body: UbsBody = UbsBody {}
+    priv noise: UbsNoiseBank = UbsNoiseBank {}
+    priv dc_l: RateDc = RateDc.new()
+    priv dc_r: RateDc = RateDc.new()
+    priv comp: Chain
+    priv room: Chain
+    priv init_spec: UprightBassSpec
+    priv table: ParamTable
+    priv last_phys: [f32; 10] = [0.0; 10]
+    priv touched: bool = false
+    priv pending_sync: bool = false
+}
+
+priv const UB_PARAMS: u64 = 10
+
+priv fn ub_param_descs_for(s: UprightBassSpec) -> Vec<ParamDesc> {
+    [
+        ParamDesc { key: "bass.gain_db", label: "Output Gain", lo: -24.0, hi: 12.0, nominal: s.gain_db, scale: .Db, unit: .Db, role: .Mix, smooth_ms: 15.0 },
+        ParamDesc { key: "bass.body_mix", label: "Body Mix", lo: 0.0, hi: 1.0, nominal: s.body_mix },
+        ParamDesc { key: "bass.buzz", label: "Fingerboard Buzz", lo: 0.0, hi: 1.0, nominal: s.buzz, role: .Macro },
+        ParamDesc { key: "bass.sympathy", label: "Sympathetic", lo: 0.0, hi: 1.0, nominal: s.sympathy },
+        ParamDesc { key: "bass.noise_db", label: "Residual Noise", lo: -60.0, hi: 12.0, nominal: s.noise_db, scale: .Db, unit: .Db },
+        ParamDesc { key: "bass.transient", label: "Pluck Transient", lo: 0.0, hi: 2.0, nominal: s.transient },
+        ParamDesc { key: "bass.release_ms", label: "Release", lo: 60.0, hi: 900.0, nominal: s.release_ms, scale: .Log, unit: .Ms },
+        ParamDesc { key: "bass.vib_cents", label: "Vibrato Depth", lo: 0.0, hi: 60.0, nominal: s.vib_cents, unit: .Cents },
+        ParamDesc { key: "bass.aim_cents", label: "Finger Aim", lo: 0.0, hi: 30.0, nominal: s.aim_cents, unit: .Cents },
+        ParamDesc { key: "bass.room_mix", label: "Room Mix", lo: 0.0, hi: 0.6, nominal: if s.dry { 0.0 } else { s.room_mix }, role: .Mix },
+    ]
+}
+
+/// Returns the 10 automatable `bass.*` parameter descriptors for [[UprightBass]].
+pub fn upright_bass_param_descs() -> Vec<ParamDesc> {
+    ub_param_descs_for(UprightBassSpec {})
+}
+
+@budget(max_heap_allocs: 0)
+priv fn ub_sync_params(mut u: UprightBass) {
+    u.pending_sync = false
+    let n = std.num.min(UB_PARAMS, u.table.len())
+    for i in 0..n {
+        let v = u.table.physical_at(i)
+        if v == u.last_phys[i] { continue }
+        u.last_phys[i] = v
+        match i {
+            0 => u.spec.gain_db = v
+            1 => u.spec.body_mix = v
+            2 => u.spec.buzz = v
+            3 => u.spec.sympathy = v
+            4 => {
+                u.spec.noise_db = v
+                let ng = db_to_lin(v)
+                for vi in 0..u.voices.len() { if u.voices[vi].live { u.voices[vi].noise_gain = ng } }
+            }
+            5 => u.spec.transient = v
+            6 => u.spec.release_ms = v
+            7 => {
+                u.spec.vib_cents = v
+                for vi in 0..u.voices.len() {
+                    if u.voices[vi].live && !u.voices[vi].is_open { u.voices[vi].vib_max_c = v }
+                }
+            }
+            8 => u.spec.aim_cents = v
+            9 => {
+                u.spec.room_mix = v
+                if !u.spec.dry { u.room.set_mix(0, clamp_f32(v, 0.0, 0.6)) }
+            }
+            _ => {}
+        }
+    }
+    u.table.clear_dirty()
+}
+
+/// Creates a new [[UprightBass]] from `spec`.
+pub fn UprightBass.new(spec: UprightBassSpec) -> UprightBass {
+    let cs = ChainSpec.new()
+    // Very gentle glue leveling preserves natural jazz dynamics (no brickwall squash).
+    cs.then(.Comp(CompSpec { thresh_db: -4.5, ratio: 1.25, attack_ms: 30.0, release_ms: 220.0, knee_db: 6.0, hp_hz: 30.0 }))
+    let rs = ChainSpec.new()
+    if !spec.dry && spec.room_mix > 0.001 {
+        rs.blend(.Room(RoomSpec { t60_s: 0.65, size: 0.52, predelay_ms: 6.0, damp: 0.48, hp_hz: 80.0 }), clamp_f32(spec.room_mix, 0.0, 0.6), .DryUnity)
+    }
+    let table = ParamTable.new()
+    let rows = ub_param_descs_for(spec)
+    let _ = table.mount("", rows.view_of()) catch { DuplicateParam { .. } => ParamGroup {} }
+    let last_phys: [f32; 10] = [0.0; 10]
+    let n = std.num.min(UB_PARAMS, table.len())
+    for i in 0..n { last_phys[i] = table.physical_at(i) }
+    table.clear_dirty()
+    UprightBass { spec, comp: Chain.from_spec(cs), room: Chain.from_spec(rs), init_spec: spec, table, last_phys }
+}
+
+/// Sets the global tuning multiplier (e.g. `2^(cents / 1200)`). Applies to subsequent notes and,
+/// when called after `prepare`, immediately retunes the open-string sympathetic bank (zero-alloc).
+@budget(max_heap_allocs: 0)
+pub fn UprightBass.set_pitch(mut u: UprightBass, ratio: f64) {
+    if !std.f64.is_finite(ratio) { return }
+    let next = clamp_f64(ratio, 0.5, 2.0)
+    let changed = next != u.pitch
+    u.pitch = next
+    if changed && !u.voices.is_empty() {
+        ubs_body_tune_symp(mut u.body, u.rate, u.pitch)
+    }
+}
+
+/// Pushes a fresh note-on generation token into the bounded FIFO (never allocates; evicts oldest
+/// dead token if full, which always exists because at most `UB_VOICES` = 8 tokens are live).
+@budget(max_heap_allocs: 0)
+priv fn ub_tok_push(mut u: UprightBass, note: NoteRef) -> u64 {
+    let g = u.next_gen
+    u.next_gen = if g == std.u64.MAX { 1u64 } else { g + 1u64 }
+    if u.tok_len >= UB_MAX_TOKENS {
+        let drop_i: u64 = 0
+        for i in 0..u.tok_len {
+            let tg = u.tok[i].gen
+            for vi in 0..u.voices.len() {
+                if u.voices[vi].live && u.voices[vi].held && u.voices[vi].gen == tg { break }
+            } else {
+                drop_i = i; break
+            }
+        }
+        for j in drop_i..(u.tok_len - 1) { u.tok[j] = u.tok[j + 1] }
+        u.tok_len -= 1
+    }
+    u.tok[u.tok_len] = UbToken { key: note.key, channel: note.channel, gen: g }
+    u.tok_len += 1
+    g
+}
+
+/// Pops and returns the oldest outstanding generation matching `(key, channel)`, or `0` if none.
+@budget(max_heap_allocs: 0)
+priv fn ub_tok_pop(mut u: UprightBass, note: NoteRef) -> u64 {
+    for i in 0..u.tok_len {
+        if u.tok[i].key == note.key && u.tok[i].channel == note.channel {
+            let g = u.tok[i].gen
+            for j in i..(u.tok_len - 1) { u.tok[j] = u.tok[j + 1] }
+            u.tok_len -= 1
+            return g
+        }
+    }
+    0u64
+}
+
+/// Computes `(open_mask, any_held)` for sympathetic open-string resonance.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn ub_symp_mask(u: UprightBass) -> (u32, bool) {
+    let open_mask: u32 = 0xFu32
+    let any_held = u.sustain
+    for s in 0..UB_STRINGS {
+        for sl in 0..UB_SLOTS {
+            let vi = s * UB_SLOTS + sl
+            if u.voices[vi].live && u.voices[vi].held {
+                any_held = true
+                open_mask = open_mask & (0xFu32 ^ (1u32 << s.to_u32()))
+            }
+        }
+    }
+    (open_mask, any_held)
+}
+
+/// True when two MIDI pitches form a consonant open-string ring interval (unison/4th/5th/octave).
+@inline
+priv fn ub_consonant(a: u8, b: u8) -> bool {
+    let d = (a.to_i32() - b.to_i32()).abs() % 12
+    d == 0 || d == 5 || d == 7
+}
+
+/// Idiomatic jazz bassist 4-string allocator (`0=E/C-ext, 1=A, 2=D, 3=G`).
+/// Returns `(string_idx_0_3, table_sid_0_4)`.
+priv fn ub_pick_string(u: UprightBass, note: NoteRef, is_chord: bool) -> (u64, u8) {
+    let k = note.key.to_i32()
+    if k < 28 { return (0, 0u8) } // C1 extension on the E string
+    // Optional explicit MIDI/MPE channel 1..=4 string hint.
+    if note.channel >= 1u8 && note.channel <= 4u8 {
+        let hs = (note.channel - 1u8).to_u64()
+        if k >= UB_OPEN_MIDI5[hs + 1] && k - UB_OPEN_MIDI5[hs + 1] <= 24 {
+            return (hs, (hs + 1).to_u8())
+        }
+    }
+    let best_s: u64 = 3
+    let best_cost: f32 = 1.0e9
+    for s in 0..UB_STRINGS {
+        let fret = k - UB_OPEN_MIDI5[s + 1]
+        if fret < 0 || (s < 3 && fret > 14) { continue }
+        let ff = fret.to_f32()
+        let cost = if fret == 0 {
+            // Open strings are natural in low/half/first position.
+            if u.hand_pos <= 4.5 { 0.35 } else { 2.4 }
+        } else {
+            (ff - u.hand_pos).abs() + (if fret > 7 && s < 3 { 1.4 * (ff - 7.0) } else { 0.0 }) + 0.12 * ff
+        }
+        // Prefer a free string during simultaneous double-stops/chords.
+        let vi = s * UB_SLOTS + u.cur_slot[s]
+        let busy = if vi < u.voices.len() { u.voices[vi].live && u.voices[vi].held } else { false }
+        let c2 = if is_chord && busy { cost + 12.0 } else { cost }
+        if c2 < best_cost { best_cost = c2; best_s = s }
+    }
+    (best_s, (best_s + 1).to_u8())
+}
+
+@budget(max_heap_allocs: 0)
+priv fn ub_note_on(mut u: UprightBass, note: NoteRef, vel: f32, frame: u64) {
+    if u.voices.len() < UB_VOICES { return }
+    let v = clamp_f32(if std.f32.is_finite(vel) { vel } else { 0.0 }, 0.0, 1.0)
+    if !(v > 0.0) { ub_note_off(mut u, note, 0.5); return }
+    let dt_prev = if u.has_prev_onset && frame >= u.last_on_frame { (frame - u.last_on_frame).to_f64() * u.rate.dt() } else { 1.0 }
+    let is_chord = u.has_prev_onset && dt_prev < 0.038
+    u.last_on_frame = frame
+    u.has_prev_onset = true
+
+    let (s, sid) = ub_pick_string(u, note, is_chord)
+    let fret = std.num.max(0, note.key.to_i32() - UB_OPEN_MIDI5[sid.to_u64()])
+    if fret > 0 {
+        u.hand_pos = clamp_f32(0.55 * u.hand_pos + 0.45 * fret.to_f32(), 1.0, 12.0)
+    }
+
+    // Check same-string previous voice: legato slide if overlapping, else smooth handoff + mute thump.
+    let prev_i = s * UB_SLOTS + u.cur_slot[s]
+    let leg_st: f32 = 0.0; let leg_ms: f32 = 0.0
+    if u.voices[prev_i].live {
+        let dk = (note.key.to_i32() - u.voices[prev_i].note.key.to_i32()).abs()
+        let prev_e = u.voices[prev_i].energy_est
+        if u.voices[prev_i].held && u.voices[prev_i].age_s > 0.045 && dk >= 1 && dk <= 5 && fret > 0 {
+            // Overlapping same-string fretless legato slide!
+            leg_st = (u.voices[prev_i].note.key.to_i32() - note.key.to_i32()).to_f32()
+            leg_ms = 34.0 + 5.0 * dk.to_f32()
+            su_damp(mut u.voices[prev_i], u.rate, 0.068)
+        } else {
+            // Smooth same-string handoff (replaces the old 45 ms guillotine).
+            su_damp(mut u.voices[prev_i], u.rate, 0.082)
+            if prev_e > 0.008 && u.spec.transient > 0.0 {
+                let mg = clamp_f32(prev_e * 0.09 * u.spec.transient, 0.0, 0.018)
+                ubs_noise_trigger(mut u.noise, 2u8, mg, -0.4)
+            }
+        }
+        u.voices[prev_i].held = false
+    }
+
+    // Cross-string connected walking-bass damping: gentle left-hand mute, no dead-air hole or mud.
+    if !is_chord && !u.sustain {
+        for os in 0..UB_STRINGS {
+            if os == s { continue }
+            for sl in 0..UB_SLOTS {
+                let oi = os * UB_SLOTS + sl
+                if !u.voices[oi].live { continue }
+                // Leave genuinely held double-stops alone only if very recent; otherwise walk cleanly.
+                if u.voices[oi].held && u.voices[oi].age_s < 0.070 { continue }
+                let cons = u.voices[oi].is_open && ub_consonant(u.voices[oi].note.key, note.key)
+                let t60: f32 = if cons { 0.260 } else if u.voices[oi].held { 0.195 } else { 0.165 }
+                su_damp(mut u.voices[oi], u.rate, t60)
+            }
+        }
+    }
+
+    let next_slot = 1 - u.cur_slot[s]
+    u.cur_slot[s] = next_slot
+    let vi = s * UB_SLOTS + next_slot
+    let hz = (440.0 * std.f64.pow(2.0, (note.key.to_f64() - 69.0) / 12.0) * u.pitch).to_f32()
+    let nseed = splitmix64_next(mut u.seed)
+    su_strike_with(mut u.voices[vi], u.rate, SuPluck {
+        note, sid, hz, vel: v, seed: nseed,
+        aim_cents: u.spec.aim_cents, vib_cents: u.spec.vib_cents,
+        buzz_amt: u.spec.buzz, noise_gain: db_to_lin(u.spec.noise_db),
+        legato_from_st: leg_st, legato_ms: leg_ms,
+    }, u.bode_ph.view_of())
+    u.voices[vi].gen = ub_tok_push(mut u, note)
+
+    // Fire calibrated fleshy/woody 0-30 ms pluck transient + body pull (avoids double-counting the
+    // fitted 0-25 ms HF residual at default `transient`, while opening up for slap/attack when raised).
+    let tr = u.spec.transient
+    if tr > 0.0 {
+        let ng = u.voices[vi].note_gain
+        let j = 0.82 + 0.36 * rng_u01(mut u.seed)
+        if leg_ms > 0.0 {
+            // Subtle warm finger-shift pad brush on legato fretless slides.
+            ubs_noise_trigger(mut u.noise, 2u8, ng * 0.035 * tr * j, -0.95)
+        } else if u.voices[vi].is_ghost {
+            ubs_noise_trigger(mut u.noise, 2u8, ng * 0.90 * tr * j, -0.55)
+            ubs_body_kick(mut u.body, ng * 0.42 * tr * j, 74.0 + 16.0 * s.to_f32(), u.rate)
+        } else {
+            // Decouple click brightness from woody body kick; darken thumb-position plucks on thick strings.
+            let fret_f = std.num.max(0.0, note.key.to_f32() - UB_OPEN_MIDI5[s + 1].to_f32())
+            let hp_u = clamp_f32((fret_f - (if s < 3 { 4.0 } else { 14.0 })) / 4.0, 0.0, 1.0)
+            let extra = std.num.max(0.0, tr - 0.85)
+            let cg = ng * (0.018 + 0.054 * v * v) * (tr + 1.05 * extra) * (1.0 - 0.55 * hp_u) * j
+            ubs_noise_trigger(mut u.noise, 0u8, cg, -0.68 + 0.55 * v + 0.75 * extra - 0.65 * hp_u)
+            let tg = ng * (0.058 + 0.088 * v) * tr * j
+            ubs_noise_trigger(mut u.noise, 1u8, tg, -0.95 + 0.30 * v)
+            let hi_sc = 1.0 - 0.38 * clamp_f32((note.key.to_f32() - 43.0) / 16.0, 0.0, 1.0)
+            ubs_body_kick(mut u.body, ng * (0.18 + 0.24 * v) * tr * hi_sc * j, 62.0 + 11.0 * s.to_f32(), u.rate)
+            let sl_thr = clamp_f32(0.85 - 0.20 * extra + 0.10 * hp_u, 0.60, 0.95)
+            if v > sl_thr {
+                let sg = ng * ((v - sl_thr) / (1.0 - sl_thr)) * (0.026 * tr + 0.068 * extra) * (1.0 - 0.6 * hp_u) * j
+                ubs_noise_trigger(mut u.noise, 3u8, sg, -0.60 + 0.70 * extra - 0.5 * hp_u)
+            }
+        }
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn ub_note_off(mut u: UprightBass, note: NoteRef, rel_vel: f32) {
+    let g = ub_tok_pop(mut u, note)
+    if g == 0u64 { return }
+    let rv = clamp_f32(if std.f32.is_finite(rel_vel) { rel_vel } else { 0.5 }, 0.0, 1.0)
+    for i in 0..u.voices.len() {
+        if !u.voices[i].live || !u.voices[i].held || u.voices[i].gen != g { continue }
+        u.voices[i].held = false
+        if !u.sustain {
+            // Short staccato notes (< 180 ms) stop crisply; sustained walking notes lift warmly.
+            let base = 0.001 * clamp_f32(u.spec.release_ms, 60.0, 900.0)
+            let short_sc: f32 = if u.voices[i].age_s < 0.18 { 0.62 } else { 1.0 }
+            let rv_sc = 1.15 - 0.30 * rv
+            su_damp(mut u.voices[i], u.rate, base * short_sc * rv_sc)
+            // Subtle finger-lift flesh-stop on still-ringing stopped notes.
+            if !u.voices[i].is_open && u.voices[i].energy_est > 0.015 && u.spec.transient > 0.0 {
+                let mg = clamp_f32(u.voices[i].energy_est * 0.06 * u.spec.transient, 0.0, 0.012)
+                ubs_noise_trigger(mut u.noise, 2u8, mg, -0.7)
+            }
+        }
+        break
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn ub_touch(mut u: UprightBass, target: Option<NoteRef>, axis: TouchAxis, to: f32, over_ms: f32) {
+    let sr = u.rate.hz_f32()
+    let val = clamp_f32(to, 0.0, 1.0)
+    for i in 0..u.voices.len() {
+        if !u.voices[i].live { continue }
+        if target is .Some(nr) {
+            if u.voices[i].note.key != nr.key || u.voices[i].note.channel != nr.channel { continue }
+        }
+        match axis {
+            .Pressure => rd_ramp_aim(mut u.voices[i].palm, val, over_ms, sr)
+            .Place => rd_ramp_aim(mut u.voices[i].place, val, over_ms, sr)
+            .Bright => rd_ramp_aim(mut u.voices[i].bright, val, over_ms, sr)
+            .Speed => rd_ramp_aim(mut u.voices[i].dig, val, over_ms, sr)
+        }
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn ub_bend(mut u: UprightBass, target: Option<NoteRef>, st: f32, over_ms: f32) {
+    let sr = u.rate.hz_f32()
+    let val = clamp_f32(if std.f32.is_finite(st) { st } else { 0.0 }, -12.0, 12.0)
+    for i in 0..u.voices.len() {
+        if !u.voices[i].live { continue }
+        if target is .Some(nr) {
+            if u.voices[i].note.key != nr.key || u.voices[i].note.channel != nr.channel { continue }
+        }
+        rd_ramp_aim(mut u.voices[i].bend, val, over_ms, sr)
+    }
+}
+
+impl Playable for UprightBass {
+    fn supports(_u: Self, _rate: SampleRate) -> bool { true }
+
+    fn prepare(mut u: Self, spec: StreamSpec) {
+        u.rate = spec.rate
+        let (blut, bph) = ub4_build_body_tables(u.rate, UB4_NOM_BODY_MIX)
+        u.body_lut = blut
+        u.bode_ph = bph
+        u.voices.clear()
+        for _ in 0..UB_VOICES {
+            let v = SuVoice {}
+            su_prepare_shared(mut v, u.rate)
+            u.voices.push(v)
+        }
+        ubs_body_prepare(mut u.body, u.rate, u.pitch)
+        ubs_noise_prepare(mut u.noise, u.rate)
+        u.dc_l.prepare(u.rate, 10.0)
+        u.dc_r.prepare(u.rate, 10.0)
+        u.table.prepare(u.rate)
+        u.comp.prepare(spec)
+        u.room.prepare(spec)
+        u.reset(spec.seed)
+    }
+
+    fn reset(mut u: Self, seed: u64) {
+        if u.touched {
+            u.spec = u.init_spec
+            let n = std.num.min(UB_PARAMS, u.table.len())
+            for i in 0..n {
+                let nm = u.table.descs_view()[i].to_norm(u.table.descs_view()[i].nominal)
+                u.table.snap_idx(i, nm)
+                u.last_phys[i] = u.table.physical_at(i)
+            }
+            u.table.clear_dirty()
+            if !u.spec.dry { u.room.set_mix(0, clamp_f32(u.spec.room_mix, 0.0, 0.6)) }
+            u.touched = false; u.pending_sync = false
+        }
+        u.seed = if seed == 0 { 1u64 } else { seed }
+        for i in 0..u.voices.len() { su_reset(mut u.voices[i]) }
+        for s in 0..UB_STRINGS { u.cur_slot[s] = 0 }
+        u.hand_pos = 2.0; u.last_on_frame = 0; u.has_prev_onset = false
+        u.next_gen = 1; u.tok_len = 0; u.sustain = false
+        ubs_body_reset(mut u.body)
+        ubs_noise_reset(mut u.noise, u.seed)
+        u.dc_l.reset(); u.dc_r.reset()
+        u.comp.reset(u.seed); u.room.reset(u.seed)
+    }
+
+    @budget(max_heap_allocs: 0)
+    fn send(mut u: Self, g: Gesture, frame: u64) {
+        match g {
+            .NoteOn { note, vel } => {
+                if u.touched && u.pending_sync { ub_sync_params(mut u) }
+                ub_note_on(mut u, note, vel.raw(), frame)
+            }
+            .NoteOff { note, vel } => ub_note_off(mut u, note, vel.raw())
+            .Touch { note, axis, to, over_ms } => ub_touch(mut u, note, axis, to.raw(), over_ms)
+            .Bend { note, semitones, over_ms } => ub_bend(mut u, note, semitones, over_ms)
+            .Pedal { kind, to } => {
+                if kind is .Sustain {
+                    let down = to.raw() >= 0.5
+                    u.sustain = down
+                    if !down {
+                        let t60 = 0.001 * clamp_f32(u.spec.release_ms, 60.0, 900.0)
+                        for i in 0..u.voices.len() {
+                            if u.voices[i].live && !u.voices[i].held { su_damp(mut u.voices[i], u.rate, t60) }
+                        }
+                    }
+                }
+            }
+            .SetParam { id, to } => {
+                if u.table.aim(id, to) { u.touched = true; u.pending_sync = true }
+            }
+            .RampParam { id, to, over_ms } => {
+                if u.table.aim_over(id, to, over_ms) { u.touched = true; u.pending_sync = true }
+            }
+            .AllNotesOff => {
+                u.sustain = false; u.tok_len = 0; u.has_prev_onset = false
+                for i in 0..u.voices.len() {
+                    if u.voices[i].live { u.voices[i].held = false; su_damp(mut u.voices[i], u.rate, 0.045) }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    @budget(max_heap_allocs: 0)
+    fn run(mut u: Self, ctx: ProcessContext, mut out: StereoBlock) {
+        let hi = std.num.min(ctx.hi, QUANTUM)
+        if ctx.lo >= hi { return }
+        if ctx.lo == 0 {
+            if u.touched {
+                let changed = u.table.step_quantum()
+                if changed || u.pending_sync { ub_sync_params(mut u) }
+            }
+            for i in 0..u.voices.len() { if u.voices[i].live { su_flush(mut u.voices[i]) } }
+            ubs_body_flush(mut u.body)
+            ubs_noise_flush(mut u.noise)
+            u.dc_l.flush(); u.dc_r.flush()
+        }
+        // Open-string sympathy mask; refreshed immediately below whenever a voice retires mid-block.
+        let (open_mask, any_held) = ub_symp_mask(u)
+        let body_mix = clamp_f32(u.spec.body_mix, 0.0, 1.0)
+        let symp_mix = clamp_f32(u.spec.sympathy, 0.0, 1.0)
+        let rate = u.rate
+        for i in ctx.lo..hi {
+            let now = ctx.frame + i
+            let bridge: f32 = 0.0
+            let buzz_sum: f32 = 0.0
+            let ps_sig: f32 = 0.0
+            let ps_e: f32 = 0.0
+            let retired = false
+            for vi in 0..UB_VOICES {
+                if !u.voices[vi].live { continue }
+                let (ys, yb) = su_step_with(mut u.voices[vi], rate, u.body_lut.view_of())
+                if !u.voices[vi].live { retired = true }
+                bridge += ys
+                buzz_sum += yb
+                if u.voices[vi].energy_est > ps_e {
+                    ps_e = u.voices[vi].energy_est
+                    ps_sig = u.voices[vi].last_f0_sig
+                }
+            }
+            if retired {
+                let (om, ah) = ub_symp_mask(u)
+                open_mask = om; any_held = ah
+            }
+            // Update shared 24-band noise bank on the absolute 16-frame grid (sub-block bit-identical).
+            if (now & (UB_NOISE_STEP - 1)) == 0 {
+                let rpw: [f32; 24] = [0.0; 24]
+                let sl_sp: f32 = 0.0; let sl_g: f32 = 0.0
+                for vi in 0..UB_VOICES {
+                    if !u.voices[vi].live { continue }
+                    for b in 0..24 { rpw[b] += u.voices[vi].res_pw[b] }
+                    if u.voices[vi].slide_speed > sl_sp && !u.voices[vi].is_open {
+                        sl_sp = u.voices[vi].slide_speed
+                        sl_g = u.voices[vi].energy_est
+                    }
+                }
+                ubs_noise_aim(mut u.noise, rpw, sl_sp, sl_g, UB_NOISE_STEP)
+            }
+            let (n_body, n_dir) = ubs_noise_step(mut u.noise, ps_sig)
+            // Route ebony fingerboard collision mainly through the carved wooden body (woody growl, not direct fret clank).
+            let (bl, br) = ubs_body_step(mut u.body, bridge + 0.22 * buzz_sum, n_body + 0.85 * buzz_sum, body_mix, symp_mix, open_mask, any_held)
+            out.l[i] = u.dc_l.step(bl + n_dir)
+            out.r[i] = u.dc_r.step(br + n_dir)
+        }
+        let quiet = StereoBlock {}
+        u.comp.process(ctx, quiet, mut out)
+        u.room.process(ctx, quiet, mut out)
+        let gain = db_to_lin(u.spec.gain_db)
+        for i in ctx.lo..hi {
+            // Strictly linear below -2.2 dBFS (0.78); smooth soft-knee safety ceiling above.
+            let xl = out.l[i] * gain; let xr = out.r[i] * gain
+            let al = xl.abs(); let ar = xr.abs()
+            out.l[i] = if al <= 0.78 { xl } else { (if xl < 0.0 { -1.0 } else { 1.0 }) * (0.78 + 0.20 * tanh7((al - 0.78) * 5.0)) }
+            out.r[i] = if ar <= 0.78 { xr } else { (if xr < 0.0 { -1.0 } else { 1.0 }) * (0.78 + 0.20 * tanh7((ar - 0.78) * 5.0)) }
+        }
+    }
+
+    fn latency(u: Self) -> u32 { u.comp.latency() + u.room.latency() }
+    fn tail_s(u: Self) -> f32 {
+        // Worst-case 40 Hz release T60 at rel_vel = 0: 1.15 * (200/40)^0.32 ~= 1.925 * release_s.
+        u.room.tail_s() + 0.001 * clamp_f32(u.spec.release_ms, 60.0, 900.0) * 1.93 + 0.05
+    }
+}
+
+/// Renders [[UprightBass]] offline across `dur_s` seconds at `spec.rate`, honoring `spec.dry` and `cents`.
+pub fn render_upright_bass(tl: Timeline, dur_s: f64, spec: CatalogRenderSpec, cents: f64) -> AudioBuffer fails { SoundError } {
+    let clean_dur = if std.f64.is_finite(dur_s) && dur_s > 0.0 { dur_s } else { 0.0 }
+    let total = spec.rate.frames(clean_dur)
+    if total == 0 || total > 0x1FFF_FFFFu64 {
+        return AudioBuffer.silent(spec.rate.hz_u32(), 0)
+    }
+    let bass = UprightBass.new(UprightBassSpec { dry: spec.dry })
+    let tc = if std.f64.is_finite(cents) { cents } else { 0.0 }
+    bass.set_pitch(std.f64.pow(2.0, tc / 1200.0))
+    let stream = Stream.open(move bass, StreamSpec { rate: spec.rate, taps: .Off, seed: spec.seed, trace_s: 0.0 }) catch {
+        RateError { hz } => fail sound_err("unsupported sample rate: $hz")
+    }
+    stream.set_bpm(spec.bpm)
+    stream.bounce(tl, clean_dur).audio
+}
+
+test "synth.upright_bass: set_pitch post-prepare retunes sympathetic bank without allocating" {
+    let ss = StreamSpec { rate: SampleRate.studio() }
+    let ratio = std.f64.pow(2.0, 100.0 / 1200.0)
+    let pre = UprightBass.new(UprightBassSpec { dry: true })
+    pre.set_pitch(ratio)
+    pre.prepare(ss)
+
+    let post = UprightBass.new(UprightBassSpec { dry: true })
+    post.prepare(ss)
+    let before = std.simd.f32x4.to_array(post.body.s_sn[0])[0]
+    let a0 = std.perf.heap_allocs()
+    post.set_pitch(ratio)
+    assert std.perf.heap_allocs() == a0
+    let after = std.simd.f32x4.to_array(post.body.s_sn[0])[0]
+    assert after != before
+    for s in 0..UBS_SYMP_STRINGS {
+        let pc = std.simd.f32x4.to_array(pre.body.s_cs[s])
+        let qc = std.simd.f32x4.to_array(post.body.s_cs[s])
+        let ps = std.simd.f32x4.to_array(pre.body.s_sn[s])
+        let qs = std.simd.f32x4.to_array(post.body.s_sn[s])
+        for h in 0..4 { assert pc[h] == qc[h] && ps[h] == qs[h] }
+    }
+}

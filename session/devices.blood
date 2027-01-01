@@ -106,7 +106,10 @@ priv fn same_chain(a: [Device], b: [Device]) -> bool {
 }
 
 priv fn device_key(d: Device) -> ((u32, u32, u32), (u32, f64), u32) {
-    ((d.id, d.kind, d.branch), (d.key, extra_role(d)), if d.kind == catalog.ROOM || d.kind == catalog.AMPCAP { d.samples[0] } else { 0u32 })
+    // Choosing another instrument needs a whole plan so the engine can prepare it before the next block.
+    let source = if catalog.bloodsound_count(d.kind) > 0 { d.params[catalog.BS_INSTRUMENT.to_u64()].to_u32() }
+        else if d.kind == catalog.ROOM || d.kind == catalog.AMPCAP { d.samples[0] } else { 0u32 }
+    ((d.id, d.kind, d.branch), (d.key, extra_role(d)), source)
 }
 
 // Gives the sends and devices of a copied track ids of their own, which its lanes follow.

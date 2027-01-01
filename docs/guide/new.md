@@ -11,9 +11,36 @@ takes the marks away.
 
 ## January 2027
 
+- **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
+  **S+** stays audible alongside soloed tracks unless you mute it.
+- **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,
+  a trumpet plays the trumpet part and a flute plays the flute part. If a note is out of reach, Bloodline picks
+  a sound that can play the whole part. Songs you already saved keep their sounds. See [Import MIDI](import.md).
+- **Make a recorded move easier to edit.** Right-click an [automation lane](automation.md) or a stretch of it and choose
+  **Fewer points…**. Compare the two lines and see the largest difference before you apply the change.
+- **Find a sound by ear.** Hold **Alt** and drag along the numbers on the ruler to hear short pieces of your
+  recordings. Release to leave the start marker there. See [The arrangement](arrangement.md).
+- **Choose how new devices start.** Set the controls once and choose **Start with these settings from now on**.
+  See [Choose starting settings](sounds.md).
+
+- **Play a jazz quartet or a small orchestra.** Choose either [template](templates.md) for sixteen bars of original music to change. The first time, connect to the internet to get the instruments of blood-sound.
+
+- **Put all slices of a loop on drum pads at once.** Select the clips and choose **Sound › Put on a drum pad…**, or click
+  **Put on drum pads…** in **Cut at hits…**. With **Play it as before** you also get a beat to change. See
+  [Sounds](sounds.md).
+
 - **See the instrument as soon as you open its panel.** Its drawing floats above the panel when there is room.
   Running plugins also open their own windows. For just the panel, turn off **Open instrument windows by themselves**
   in **Preferences › Appearance**. See [Each instrument](each-instrument.md).
+
+- **Read every instrument window on a small laptop.** A window no longer shrinks until its words are too small to read. Its
+  keys make way first, and without enough room it waits until you click **Window**. It also stays inside the page when the
+  page gets smaller. See [Each instrument](each-instrument.md).
+- **Try the same melody on different instruments.** In [Find a sound](sounds.md), choose **All instruments** and type **woodwinds**. You can hear a concert flute and a breathier version before you decide.
+
+- **Find notes a player cannot reach.** Open **Range** in the [note editor](notes.md) and choose **Next** to visit the first warning. **Move an octave** can bring the marked notes within reach.
+
+- **Play a brass section from one keyboard.** In [Horns and saxes](each-instrument.md), choose **Brass section** and play a chord. Notes you strike together go to different players.
 
 ## December 2026
 
@@ -62,6 +89,10 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
 
 ## Make beats, chords and melodies
 
+- **Play a beat with brushes, sticks or electronic drums.** Choose **Nine drum kits** and change **Style** to hear
+  the same notes with different players. See [Drums](drums.md).
+- **Make music from speech.** Give a spoken clip a drummer or a band. Listen first, then edit the notes.
+  [Music from speech…](app) See [Ideas](ideas.md).
 - **Let the drummer play in five, six, seven or twelve.** In 5/4, 6/8, 7/8 and 12/8 its styles have beats and fills of their own, and it
   changes along with the [time signature](words.md#time-signature). **Drum steps** has as many steps as the bar, marks groups such as 3+2+2 and lists the styles that fit first.
   [Drummer…](app) Read more in [Ideas, drummer and drum steps](ideas.md).
@@ -82,7 +113,8 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
 - **Start a song in five, six, seven or twelve.** Fifty new styles in 5/4, 6/8, 7/8 and 12/8, each with a quiet and a
   full version and its own fill. Those in the time signature of your song come first. [Ideas](app) See [Ideas, drummer
   and drum steps](ideas.md).
-- **Drag chords, bass lines and melodies into a song.** The Sounds list has 127 phrases as notes, by kind and mood.
+- **Drag chords, bass lines and melodies into a song.** The Sounds list has 167 phrases as notes, by kind and mood.
+  Forty suggest a player, from horn stabs and string runs to harp figures and [walking piano](sounds.md).
   Drag one to a track or the [launcher](words.md#launcher), and it fits the key of the song. [Phrases: chords, bass lines, melodies and
   drums](app) See [Ideas, drummer and drum steps](ideas.md).
 - **Beatbox a drum part.** Record "boom ts ka ts", right-click the clip and choose **Edit audio › Turn into drums…**. Listen to
@@ -483,6 +515,7 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
   keep sounds](sounds.md).
 - **Add sung voices without words.** Open **Sounds** for forty single notes and twenty phrases that follow the tempo
   and the key. See [Find and keep sounds](sounds.md).
+- **Make a beat out of typing.** Open **Everyday noises** in [Sounds](sounds.md) for key presses, typing loops, switches and whooshes.
 - **Put a place behind your song.** Open **Places** in the list of built-in sounds for rain, waves, birds, a train or
   a murmuring crowd, forty in all. See [Find and keep sounds](sounds.md).
 - **Play the synths on your desk.** A track can send its notes, bends and knob moves to a synthesizer or drum machine
@@ -730,6 +763,10 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
 
 ## Add effects
 
+- **Warm the mix with Tape machine.** Start with **Open mix**, then raise **Drive** to soften loud hits. See [Each effect in detail](each-effect.md).
+- **Put a track in a real room.** Choose a radio studio, council chamber or one of two churches in
+  the **Response** list of **Room**. See [Each effect in detail](each-effect.md).
+
 - **Make a voice break up like a phone call.** Try **Bad line** for missing syllables, two-way radio
   chatter or the watery sound of a tiny audio file. See [Mixing](mixing.md).
 
@@ -849,8 +886,10 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
   step has a level and can move the cutoff, the side, the pitch or an echo. See [Each effect in
   detail](each-effect.md).
 - **Climb without an end.** The new effect **Endless** lets a sound, a filter or a phaser rise or fall for as long as you
-  like, in time with the song or by hand. Find it under **Split, buses and more** in **Effects**. See [Each effect in
+  like, in time with the song or by hand. Find it under **Movement** in **Effects**. See [Each effect in
   detail](each-effect.md).
+- **Try a studio microphone.** Under **Colour**, choose **Microphone** to change the colour of a voice or instrument.
+  Move closer for more bass. See [Each effect in detail](each-effect.md).
 - **Turn one voice into a crowd.** The new effect **Crowd** makes a choir, a gang that shouts or a whole stadium of one
   voice, clap or stamp. Find it under **Split, buses and more** in **Effects**. See [Each effect in
   detail](each-effect.md).
@@ -1199,9 +1238,13 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
 
 ## Keep your songs safe
 
-- **Install Bloodline as a program.** It works without the internet and includes the companion for plugins.
-  Download it from the [release page](https://github.com/mkecasewire/bloodline-daw/releases/tag/app). See [Bloodline
-  on Windows](windows.md).
+- **Update the Linux program safely on a full disk.** If there is too little room for the new version, the old
+  one stays and Bloodline says how much to free. See [Bloodline on Linux](linux.md).
+- **Click a notice away only once in the Linux program.** If sound, MIDI or fast graphics are missing, Bloodline says so
+  once, and again only after they had worked. **Preferences › Files** still names them.
+- **Install Bloodline as a program.** It works without the internet and includes the companion for plugins. Download
+  it from the [release page](https://github.com/mkecasewire/bloodline-daw/releases/tag/app). The Linux program is an
+  early version. See [Bloodline on Windows](windows.md), [on a Mac](mac.md) or [on Linux](linux.md).
 - **Take songs from a browser to the installed program.** Open a backup from Downloads, check its parts and
   choose what to bring back. See [Saving and backups](storage.md).
 - **Find your songs in Documents.** The installed program keeps copies in the Bloodline folder. Choose **Show in folder**

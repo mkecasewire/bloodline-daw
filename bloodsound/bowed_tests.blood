@@ -1,0 +1,70 @@
+/// Sound and playing tests for the eight bowed instruments.
+namespace bloodsound
+
+test "bowed settings are finite at either end and each can change the sound" {
+    let (.Some(a), .Some(b)) = (Family.new(catalog.BS_BOWED, 24000.0), Family.new(catalog.BS_BOWED, 24000.0)) else { assert false; return }
+    let (al, ar, bl, br) = ([0.0f32; 1024], [0.0f32; 1024], [0.0f32; 1024], [0.0f32; 1024])
+    for k in 0..catalog.bloodsound_controls(catalog.BS_BOWED) {
+        let changed = false
+        let control = catalog.BS_CONTROLS + k.to_u32()
+        assert a.set(control, -1.0) && b.set(control, 1.0)
+        for j in 0..catalog.BS_BOWED_LIST.len() {
+            let key = catalog.BS_BOWED_LIST[j].home
+            assert a.set(catalog.BS_INSTRUMENT, j.to_f64()) && b.set(catalog.BS_INSTRUMENT, j.to_f64())
+            // Let the knobs settle before the bow touches the string.
+            for _ in 0..3 { assert a.render(mut al, mut ar) && b.render(mut bl, mut br) }
+            assert a.press(key, key.to_f64(), 0.8, false) && b.press(key, key.to_f64(), 0.8, false)
+            for block in 0..14 {
+                if block == 11 { a.note_off(key); b.note_off(key) }
+                assert a.render(mut al, mut ar) && b.render(mut bl, mut br)
+                for i in 0..1024u64 {
+                    let d = (al[i] - bl[i]).abs() + (ar[i] - br[i]).abs()
+                    assert d < 100.0
+                    if d > 0.0001 { changed = true }
+                }
+            }
+        }
+        assert changed
+        assert a.set(control, 0.0) && b.set(control, 0.0)
+    }
+}
+
+test "bowed home notes and chords have headroom and Stop silences them" {
+    let .Some(i) = Family.new(catalog.BS_BOWED, 48000.0) else { assert false; return }
+    for j in 0..catalog.BS_BOWED_LIST.len() {
+        assert i.set(catalog.BS_INSTRUMENT, j.to_f64())
+        for key in [0u32, 127u32] { assert i.press(key, key.to_f64(), 1.0, false) }
+        assert bs_loudest(mut i, 10) == 0.0
+        i.release_all()
+        let home = catalog.BS_BOWED_LIST[j].home
+        assert i.press(home, home.to_f64(), 0.8, false)
+        let peak = bs_loudest(mut i, 210)
+        assert peak > 0.035 && peak < 0.8
+        i.silence()
+        assert bs_loudest(mut i, 2) < 1.0 && !i.active()
+        for interval in [0u32, 4u32, 7u32, 12u32] {
+            let key = home + interval
+            assert i.press(key, key.to_f64(), 1.0, false)
+        }
+        let chord = bs_loudest(mut i, 300)
+        assert chord > 0.06 && chord < 1.0
+        i.silence()
+        assert bs_loudest(mut i, 2) < 1.0 && !i.active() && bs_loudest(mut i, 1) == 0.0
+    }
+}
+
+test "solo bows join overlapping notes, bow again after a gap and play chords" {
+    let .Some(i) = Family.new(catalog.BS_BOWED, 48000.0) else { assert false; return }
+    for j in 0..3u64 {
+        assert i.set(catalog.BS_INSTRUMENT, j.to_f64())
+        assert i.press(60, 60.0, 0.8, false)
+        let _ = bs_loudest(mut i, 20)
+        assert i.press(62, 62.0, 0.8, false)
+        assert i.player[0].patch[0].play.inner.active_voices() == 1
+        i.release_all()
+        let _ = bs_loudest(mut i, 5)
+        assert i.press(64, 64.0, 0.8, false) && i.press(67, 67.0, 0.8, false)
+        // Two fresh voices and the end of the preceding bow.
+        assert i.player[0].patch[0].play.inner.active_voices() == 3
+    }
+}

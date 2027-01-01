@@ -1,0 +1,255 @@
+/// Plucked and struck source that plays measured notes (`StruckSpec`, `StruckSource`).
+///
+/// The pitch picks the nearest measured note and velocity blends its dynamics. Two notes of one string
+/// overlap for a moment, as the finger lands before the next pluck. A released note is stopped by the
+/// finger, high partials first.
+///
+/// Two strokes are never equally strong: a player who tries to repeat one misses by about 1 dB, and some
+/// keys always speak louder than their neighbors.
+namespace bloodsound
+
+priv const KS_TEMPER: u64 = 0x57A6_93C1u64
+
+/// Declarative recipe of a measured plucked instrument (`Copy`).
+@derive(Copy, Eq, Show)
+pub struct StruckSpec {
+    pub model: StruckModel = .UprightBass
+    /// Time in which a released note falls 60 dB at 200 Hz.
+    pub release_ms: f32 = 170.0
+    /// Decay time ratio. Below 1 a palm rests on the strings.
+    pub ring: f32 = 1.0
+    /// Finger or pick noise and the thump of the body, dB from the measured level.
+    pub noise_db: f32 = 0.0
+    pub thump_db: f32 = 0.0
+    /// Tilt around 500 Hz, dB per octave.
+    pub tilt_db: f32 = 0.0
+    /// Loudness change over the full velocity range, dB.
+    pub loud_db: f32 = 26.0
+    /// Random differences between two strokes, dB per partial. The strength of the stroke follows.
+    pub loose_db: f32 = 2.0
+    /// How much duller strokes get below the softest measured one, dB per octave over the velocity range.
+    pub dark_db: f32 = 4.0
+    /// Vibrato of long notes.
+    pub vib_cents: f32 = 0.0
+    pub vib_hz: f32 = 5.0
+    pub vib_delay_ms: f32 = 350.0
+    /// How far a finger without a fret misses the pitch before it corrects itself, cents.
+    pub aim_cents: f32 = 0.0
+}
+
+/// Rate-aware, zero-allocation player for [[StruckTable]]s.
+pub struct StruckSource {
+    priv spec: StruckSpec
+    priv bank: HvBank = HvBank {}
+    priv tables: Vec<StruckTable> = []
+    /// The sounding note and the one it replaced.
+    priv voices: Vec<SkVoice> = []
+    priv now: u64 = 0
+    priv seed: u64 = 1
+    priv held: bool = false
+    /// Played pitch over the measured one, without vibrato.
+    priv ratio: f32 = 1.0
+    priv bend: f32 = 1.0
+    priv base_hz: f32 = 110.0
+    priv age: u32 = 0u32
+    priv phase: f32 = 0.0
+    priv depth: f32 = 1.0
+    priv bright: f32 = 0.0
+    priv palm: f32 = 0.0
+    /// Cents beside the pitch at the start of the note.
+    priv miss: f32 = 0.0
+}
+
+@inline
+priv fn ks_clean(spec: StruckSpec) -> StruckSpec {
+    let s = spec
+    s.release_ms = clamp_f32(s.release_ms, 20.0, 2000.0)
+    s.ring = clamp_f32(s.ring, 0.05, 3.0)
+    s
+}
+
+/// Creates a source from `spec`. Tables and buffers are loaded by `prepare`.
+pub fn StruckSource.new(spec: StruckSpec) -> StruckSource { StruckSource { spec: ks_clean(spec) } }
+
+/// Replaces the recipe; the model stays.
+pub fn StruckSource.set_spec(mut e: StruckSource, spec: StruckSpec) {
+    let m = e.spec.model
+    e.spec = ks_clean(spec)
+    e.spec.model = m
+}
+
+/// Table for a note: the nearest measured pitch.
+@inline
+priv fn ks_pick(tables: Vec<StruckTable>, midi: f32) -> u64 {
+    let best: u64 = 0
+    for i in 1..tables.len() { if (tables[i].key() - midi).abs() < (tables[best].key() - midi).abs() { best = i } }
+    best
+}
+
+/// Moves the sounding note to where the hand puts and rocks it.
+priv fn ks_waver(mut e: StruckSource) {
+    let dt = e.bank.rate.dt_f32()
+    let t = e.age.to_f32() * dt
+    let grown = clamp_f32((t - 0.001 * e.spec.vib_delay_ms) / 0.35, 0.0, 1.0)
+    let settling = e.miss != 0.0 && t < 0.5
+    if !settling && !(grown > 0.0 && e.spec.vib_cents > 0.0) { return }
+    e.phase += e.spec.vib_hz * SK_STEP.to_f32() * dt
+    e.phase -= std.f32.floor(e.phase)
+    // About a third of the error stays: the ear is satisfied before the finger is right.
+    let cents = e.miss * (0.35 + 0.65 * fast_exp(-std.num.min(0.5, t) / 0.09))
+        + e.spec.vib_cents * e.depth * grown * std.f64.sin(std.f64.TAU * e.phase.to_f64()).to_f32()
+    e.voices[e.now].ratio = e.ratio * e.bend * fast_exp2(cents / 1200.0)
+}
+
+impl Module for StruckSource {
+    fn prepare(mut e: Self, spec: StreamSpec) {
+        hv_prepare(mut e.bank, spec.rate)
+        e.tables = struck_tables(e.spec.model)
+        e.voices.clear()
+        for _ in 0..2 {
+            let v = SkVoice {}
+            sk_prepare(mut v)
+            e.voices.push(v)
+        }
+        e.reset(spec.seed)
+    }
+
+    fn reset(mut e: Self, seed: u64) {
+        e.seed = seed | 1u64
+        e.held = false
+        e.ratio = 1.0
+        e.bend = 1.0
+        e.age = 0u32
+        e.phase = 0.0
+        e.depth = 1.0
+        e.bright = 0.0
+        e.palm = 0.0
+        e.miss = 0.0
+        for i in 0..e.voices.len() { e.voices[i].live = false }
+    }
+
+    fn describe(e: Self, mut rows: Vec<ParamDesc>) {
+        let s = e.spec
+        rows.push(ParamDesc { key: "release_ms", label: "Release", lo: 20.0, hi: 2000.0, nominal: s.release_ms, unit: .Ms, scale: .Log })
+        rows.push(ParamDesc { key: "ring", label: "Ring", lo: 0.05, hi: 3.0, nominal: s.ring, scale: .Log })
+        rows.push(ParamDesc { key: "noise_db", label: "Finger noise", lo: -24.0, hi: 18.0, nominal: s.noise_db, unit: .Db, scale: .Db })
+        rows.push(ParamDesc { key: "thump_db", label: "Thump", lo: -24.0, hi: 12.0, nominal: s.thump_db, unit: .Db, scale: .Db })
+        rows.push(ParamDesc { key: "tilt_db", label: "Tilt", lo: -6.0, hi: 6.0, nominal: s.tilt_db, unit: .Db, scale: .Db })
+        rows.push(ParamDesc { key: "loud_db", label: "Loudness span", lo: 6.0, hi: 48.0, nominal: s.loud_db, unit: .Db, scale: .Db })
+        rows.push(ParamDesc { key: "loose_db", label: "Looseness", lo: 0.0, hi: 6.0, nominal: s.loose_db, unit: .Db, scale: .Db })
+        rows.push(ParamDesc { key: "dark_db", label: "Soft strokes", lo: 0.0, hi: 16.0, nominal: s.dark_db, unit: .Db, scale: .Db })
+        rows.push(ParamDesc { key: "vib_cents", label: "Vibrato depth", lo: 0.0, hi: 60.0, nominal: s.vib_cents, unit: .Cents })
+        rows.push(ParamDesc { key: "vib_hz", label: "Vibrato rate", lo: 3.0, hi: 8.0, nominal: s.vib_hz, unit: .Hz })
+        rows.push(ParamDesc { key: "aim_cents", label: "Finger aim", lo: 0.0, hi: 40.0, nominal: s.aim_cents, unit: .Cents })
+    }
+
+    fn configure(mut e: Self, v: [f32]) {
+        if v.len() < 11 { return }
+        let s = e.spec
+        s.release_ms = clamp_f32(v[0], 20.0, 2000.0)
+        s.ring = clamp_f32(v[1], 0.05, 3.0)
+        s.noise_db = clamp_f32(v[2], -24.0, 18.0)
+        s.thump_db = clamp_f32(v[3], -24.0, 12.0)
+        s.tilt_db = clamp_f32(v[4], -6.0, 6.0)
+        s.loud_db = clamp_f32(v[5], 6.0, 48.0)
+        s.loose_db = clamp_f32(v[6], 0.0, 6.0)
+        s.dark_db = clamp_f32(v[7], 0.0, 16.0)
+        s.vib_cents = clamp_f32(v[8], 0.0, 60.0)
+        s.vib_hz = clamp_f32(v[9], 3.0, 8.0)
+        s.aim_cents = clamp_f32(v[10], 0.0, 40.0)
+        e.spec = s
+    }
+}
+
+impl Exciter for StruckSource {
+    @budget(max_heap_allocs: 0)
+    fn note_on(mut e: Self, hz: f32, vel: f32) {
+        if e.tables.is_empty() || e.voices.is_empty() { return }
+        let f = clamp_f32(if std.f32.is_finite(hz) && hz > 10.0 { hz } else { 110.0 }, 16.0, 0.4 * e.bank.rate.hz().to_f32())
+        let asked = clamp_f32(if std.f32.is_finite(vel) { vel } else { 0.0 }, 0.0, 1.0)
+        // The finger lands on the string before it plucks again.
+        if e.voices[e.now].live { sk_stop(mut e.voices[e.now], e.bank, 0.045) }
+        e.held = asked > 0.0
+        if !e.held { return }
+        e.now = 1 - e.now
+        let midi = 69.0 + 12.0 * std.f32.log2(f / 440.0)
+        let pick = ks_pick(e.tables, midi)
+        let s = e.spec
+        let temper = hash_event_seed(KS_TEMPER, s.model.order(), std.f32.round(midi).to_u32())
+        let off_db = 0.7 * (rng_bipolar(mut e.seed) + rng_bipolar(mut e.seed)) + 0.6 * rng_bipolar(mut temper)
+        let v = clamp_f32(asked + s.loose_db * off_db / std.num.max(6.0, s.loud_db), 0.01, 1.0)
+        // Fingers land flat more often than sharp.
+        e.miss = s.aim_cents * (0.75 * rng_bipolar(mut e.seed) - 0.25)
+        e.palm = 0.0
+        e.bright = 0.0
+        let layers = e.tables[pick].hit.layers.view_of()
+        let below = if layers.is_empty() { 0.0 } else { std.num.max(0.0, layers[0].vel - v) }
+        sk_strike(mut e.voices[e.now], e.bank, e.tables[pick], SkStroke {
+            vel: v, seed: splitmix64_next(mut e.seed), hz: f, dyn_db: s.loud_db, thump_db: s.thump_db, noise_db: s.noise_db,
+            tilt: s.tilt_db - s.dark_db * below, ring: s.ring, loose: s.loose_db, fixed_hit: s.model.fixed_body_hit(),
+        })
+        e.base_hz = f
+        e.ratio = e.voices[e.now].ratio
+        e.bend = 1.0
+        e.age = 0u32
+        e.phase = 0.0
+    }
+
+    fn note_off(mut e: Self, _vel: f32) {
+        e.held = false
+    }
+
+    fn damp(mut e: Self, felt: f32) {
+        if e.held || e.voices.is_empty() { return }
+        sk_stop(mut e.voices[e.now], e.bank, if felt > 0.02 { 0.001 * e.spec.release_ms / felt } else { 0.0 })
+    }
+
+    fn tune(mut e: Self, hz: f32) {
+        if !std.f32.is_finite(hz) || !(hz > 10.0) || e.voices.is_empty() { return }
+        e.bend = clamp_f32(hz / e.base_hz, 0.25, 4.0)
+        e.voices[e.now].ratio = e.ratio * e.bend
+    }
+
+    fn touch(mut e: Self, axis: TouchAxis, to: f32) {
+        let u = clamp_f32(to, 0.0, 1.0)
+        match axis {
+            .Bright => {
+                e.bright = 2.0 * u - 1.0
+                if !e.voices.is_empty() && e.voices[e.now].live {
+                    let palm = e.palm
+                    let bright = e.bright
+                    sk_touch(mut e.voices[e.now], palm, bright)
+                }
+            }
+            .Place => { e.depth = 2.0 * u }
+            // The palm rests on the strings: short, dark strokes.
+            .Pressure => {
+                e.palm = u
+                if !e.voices.is_empty() && e.voices[e.now].live {
+                    let palm = e.palm
+                    let bright = e.bright
+                    sk_touch(mut e.voices[e.now], palm, bright)
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn place_hint(_e: Self) -> f32 { 0.5 }
+
+    fn resets_touch_on_note(_e: Self) -> bool { true }
+
+    @inline
+    fn force(mut e: Self, _p: Port) -> f32 {
+        if e.age % SK_STEP == 0u32 && e.held { ks_waver(mut e) }
+        e.age = e.age.wrapping_add(1u32)
+        let sum: f32 = 0.0
+        for i in 0..e.voices.len() { if e.voices[i].live { sum += sk_step(mut e.voices[i], e.bank) } }
+        sum
+    }
+
+    fn is_live(e: Self) -> bool {
+        for i in 0..e.voices.len() { if e.voices[i].live { return true } }
+        false
+    }
+}

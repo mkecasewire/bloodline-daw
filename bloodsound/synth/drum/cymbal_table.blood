@@ -1,0 +1,598 @@
+/// Persistent shared nonlinear cymbal plate engine (`CyPlate`) for jazz ride, flat ride, crash,
+/// sizzle, and continuous-pedal hi-hat.
+///
+/// Replaces stacked per-hit static sine clones (and 2 ms voice-steal fades) with one always-alive
+/// SIMD modal plate per cymbal (up to 512 modes = 128 `f32x4` quads with asymmetric beating
+/// doublets), a strictly passive energy-conserving upward modal cascade (Ducceschi & Touze 2015;
+/// Nguyen & Touze 2019; Poirot, Bilbao & Kronland-Martinet 2024), subtle bounded tension pitch
+/// glide, an 8-line dispersive `DplPlate` shimmer FDN, a power-accumulating 24-band x 14-knot
+/// (0..8.192 s) residual, optional bouncing sizzle rivets, and continuous hi-hat pedal damping
+/// with top/bottom edge chatter.
+namespace bloodsound
+
+/// Header words in a packed `CyPlateTable` `[u16]`.
+pub const CY_HEAD: u64 = 60
+/// Packed `u16` words per primary mode in a `CyPlateTable`.
+pub const CY_MODE_WORDS: u64 = 8
+/// Maximum velocity layers per `CyPlateTable`.
+pub const CY_MAX_LAYERS: u64 = 4
+/// Residual envelope time knots (`0` then `knot_us * 2^(k-1)`, covering ~0..8.2 s at 2 ms).
+pub const CY_KNOTS: u64 = 14
+/// Maximum SIMD quads (128 * 4 = 512 modes, primary + beating doublets).
+priv const CY_MAX_QUADS: u64 = 128
+/// Maximum primary fitted modes before doublet expansion.
+pub const CY_MAX_PRIMARY: u64 = 384
+
+priv const CY_SUBBANDS: u64 = 8
+priv const CY_CTRL: u32 = 16u32
+priv const CY_RIVETS: u64 = 6
+priv const CY_LN1000: f64 = 6.907755278982137
+priv const CY_ITD_CAP: u64 = 64
+priv const CY_RES_LEN: u64 = 336 // HIT_BANDS (24) * CY_KNOTS (14)
+
+/// Time in seconds of residual knot `k` for a table whose first positive knot is `knot_us`.
+pub fn cy_knot_s(knot_us: u16, k: u64) -> f64 {
+    if k == 0 { 0.0 } else { knot_us.to_f64() * 1.0e-6 * (1u64 << (k - 1)).to_f64() }
+}
+
+/// Decoded, shared-skeleton parametric table for one cymbal or articulation profile.
+pub struct CyPlateTable {
+    pub n_modes: u64 = 0
+    pub n_layers: u64 = 0
+    pub knot_us: u16 = 2000u16
+    pub vel: [f32; 4] = [0.5; 4]
+    pub loud_db: [f32; 4] = [-24.0; 4]
+    pub icc: [f32; 24] = [1.0; 24]
+    pub left: [f32; 24] = [1.0; 24]
+    pub right: [f32; 24] = [1.0; 24]
+    pub knot_s: [f32; 14] = [0.0; 14]
+    /// Per primary mode: Hz, T60 (s), right/left complex ratio (xr, xi), onset phase (turns).
+    pub hz: Vec<f32> = []
+    pub t60: Vec<f32> = []
+    pub xr: Vec<f32> = []
+    pub xi: Vec<f32> = []
+    pub ph: Vec<f32> = []
+    /// Linear left-channel amplitude, `m * 4 + layer`.
+    pub amp: Vec<f32> = []
+    /// Residual noise level in dB (`HvBank` scale), `layer * 336 + band * 14 + knot`.
+    pub noise: Vec<f32> = []
+}
+
+/// Empty cymbal plate table.
+pub fn CyPlateTable.empty() -> CyPlateTable { CyPlateTable {} }
+
+/// Whether `t` holds no usable layers or modes.
+pub fn CyPlateTable.is_empty(t: CyPlateTable) -> bool { t.n_layers == 0 || t.n_modes == 0 }
+
+/// Decodes a packed `[u16]` cymbal plate table written by `drum_fit`.
+pub fn CyPlateTable.decode(raw: [u16]) -> CyPlateTable {
+    let t = CyPlateTable {}
+    if raw.len() < CY_HEAD || raw[0] != 1u16 { return t }
+    let nm_raw = raw[1].to_u64()
+    let nl_raw = raw[2].to_u64()
+    if nm_raw == 0 || nl_raw == 0 || nl_raw > CY_MAX_LAYERS { return t }
+    let need = CY_HEAD + nm_raw * CY_MODE_WORDS + nl_raw * CY_RES_LEN
+    if raw.len() < need { return t }
+    let nm = std.num.min(nm_raw, CY_MAX_PRIMARY)
+    t.n_modes = nm
+    t.n_layers = nl_raw
+    t.knot_us = if raw[3] == 0u16 { 2000u16 } else { raw[3] }
+    for k in 0..CY_KNOTS { t.knot_s[k] = cy_knot_s(t.knot_us, k).to_f32() }
+    for l in 0..nl_raw {
+        t.vel[l] = clamp_f32(raw[4 + l].to_f32() * 0.001, 0.0, 1.0)
+        t.loud_db[l] = -0.1 * raw[8 + l].to_f32()
+    }
+    for b in 0..HIT_BANDS {
+        t.icc[b] = clamp_f32(raw[12 + b].to_f32() * 0.01 - 1.0, -1.0, 1.0)
+        let r = db_to_lin(0.2 * (raw[36 + b].to_f32() - 500.0))
+        t.left[b] = std.f32.sqrt(2.0 * r / (1.0 + r))
+        t.right[b] = std.f32.sqrt(2.0 / (1.0 + r))
+    }
+    t.hz = Vec.with_capacity(nm)
+    t.t60 = Vec.with_capacity(nm)
+    t.xr = Vec.with_capacity(nm)
+    t.xi = Vec.with_capacity(nm)
+    t.ph = Vec.with_capacity(nm)
+    t.amp = Vec.with_capacity(nm * 4)
+    for m in 0..nm {
+        let q = CY_HEAD + m * CY_MODE_WORDS
+        t.hz.push(hit_code_hz(raw[q]).to_f32())
+        t.t60.push(clamp_f32(raw[q + 1].to_f32() * 0.001, 0.004, 30.0))
+        for l in 0..4 {
+            let code = raw[q + 2 + l]
+            t.amp.push(if code >= 1400u16 { 0.0 } else { db_to_lin(-0.1 * code.to_f32()) })
+        }
+        let g = db_to_lin(0.1 * raw[q + 6].to_f32() - 50.0)
+        let rp = (raw[q + 7] & 0xFFu16).to_f64() / 256.0
+        let lp = ((raw[q + 7] >> 8) & 0xFFu16).to_f64() / 256.0
+        let (sn, cs) = std.f64.sin_cos(std.f64.TAU * rp)
+        t.xr.push(g * cs.to_f32())
+        t.xi.push(g * sn.to_f32())
+        t.ph.push(lp.to_f32())
+    }
+    let z = CY_HEAD + nm_raw * CY_MODE_WORDS
+    t.noise = Vec.with_capacity(nl_raw * CY_RES_LEN)
+    for i in 0..(nl_raw * CY_RES_LEN) {
+        t.noise.push(-0.5 * raw[z + i].to_f32())
+    }
+    t
+}
+
+/// Contact / excitation style for a cymbal strike.
+@derive(Copy, Eq, Show)
+priv enum CyStrikeKind {
+    WoodTip
+    Bell
+    Shank
+    Brush
+    Chick
+    Splash
+}
+
+/// Per-strike parameters sent to a persistent `CyPlate` (<= 64 B, `Copy`).
+@derive(Copy)
+priv struct CyStrike {
+    vel: f32 = 0.8
+    zone: f32 = 0.55
+    decay: f32 = 1.0
+    level_db: f32 = -24.0
+    dyn_db: f32 = 26.0
+    tilt: f32 = 0.0
+    body: f32 = 1.0
+    air: f32 = 1.0
+    snap: f32 = 1.0
+    pan: f32 = 0.0
+    room_send: f32 = 0.10
+    openness: f32 = 1.0
+    kind: CyStrikeKind = .WoodTip
+    seed: u64 = 1
+}
+
+/// Static voicing of one persistent `CyPlate` (ride, crash, or hi-hat).
+@derive(Copy)
+priv struct CyPlateConfig {
+    target_modes: u64 = 512
+    nl_cascade: f32 = 0.008
+    nl_glide: f32 = 0.0018
+    e_ref: f32 = 0.015
+    e_sat: f32 = 0.35
+    fdn_mix: f32 = 0.16
+    fdn_size: f32 = 1.05
+    fdn_t60_lo: f32 = 2.6
+    fdn_t60_hi: f32 = 1.4
+    fdn_damp_hz: f32 = 11500.0
+    fdn_hp_hz: f32 = 1800.0
+    sizzle: f32 = 0.0
+    is_hat: bool = false
+    is_crash: bool = false
+    base_pan: f32 = 0.0
+    itd_ms: f32 = 0.0
+}
+
+/// One persistent, always-alive shared nonlinear cymbal plate.
+priv struct CyPlate {
+    cfg: CyPlateConfig = CyPlateConfig {}
+    rate: SampleRate = SampleRate.studio()
+    awake: bool = false
+    loaded: bool = false
+    quads: u64 = 0
+    n_modes: u64 = 0
+    sample_cnt: u32 = 0u32
+    rng: u64 = 0xC7B4_1A92_5E3D_8011u64
+    // Modal state & coefficients (length CY_MAX_QUADS = 128, pre-allocated).
+    re: Vec<simd<f32, 4>> = []
+    im: Vec<simd<f32, 4>> = []
+    rc: Vec<simd<f32, 4>> = []
+    rs: Vec<simd<f32, 4>> = []
+    xr: Vec<simd<f32, 4>> = []
+    xi: Vec<simd<f32, 4>> = []
+    xr0: Vec<simd<f32, 4>> = []
+    xi0: Vec<simd<f32, 4>> = []
+    // Exact zero-step onset mask (subtracted from re/im and exponentially decayed while mask_rem > 0).
+    mask_re: Vec<simd<f32, 4>> = []
+    mask_im: Vec<simd<f32, 4>> = []
+    mask_dec: f32 = 0.9
+    mask_rem: u32 = 0u32
+    // Per-slot metadata (length 512): base frequency (Hz), base T60 (s), source primary idx,
+    // doublet split weight, angular order, and whether this slot is the sine partner.
+    m_hz: Vec<f32> = []
+    m_t60: Vec<f32> = []
+    m_rad0: Vec<f32> = []
+    m_w0: Vec<f32> = []
+    m_src: Vec<u16> = []
+    m_wt: Vec<f32> = []
+    m_tskew: Vec<f32> = []
+    m_ang: Vec<u8> = []
+    m_sin: Vec<u8> = []
+    band_lo: [u64; 8] = [0u64; 8]
+    band_hi: [u64; 8] = [0u64; 8]
+    // Nonlinear tracking & continuous hi-hat damping.
+    last_shift: f32 = 0.0
+    // Bloodline: the tuning of the last strike, its pitch with the wheel, and who played it. Then how loud the plate is, and
+    // the fade that ends it: `fade_step` is taken off `fade` at each frame, and a new strike turns it round.
+    tuning: f32 = 1.0
+    turn: f32 = 1.0
+    by_hand: bool = false
+    peak: f32 = 0.0
+    peak_dec: f32 = 0.9995
+    fade: f32 = 1.0
+    fade_step: f32 = 0.0
+    last_damp: f32 = 1.0
+    last_decay_s: f32 = 1.0
+    last_blend: f32 = 0.0
+    last_kind: CyStrikeKind = .WoodTip
+    xr_bell: bool = false
+    xr_blend: f32 = 0.0
+    env: f32 = 0.0
+    env_dec: f32 = 0.9995
+    lo_prev: f32 = 0.0
+    open_tgt: f32 = 1.0
+    open_cur: f32 = 1.0
+    open_a_close: f32 = 0.01
+    open_a_open: f32 = 0.005
+    hat_strike_open: f32 = 1.0 // openness of the currently loaded hat profile
+    hat_choke_t60: f32 = 0.0 // > 0 when pedal is closed below hat_strike_open
+    choke_l: Vec<f32> = [] // 6 ms smoothstep spill ring for click-free closed-hat strikes (hat only)
+    choke_r: Vec<f32> = []
+    choke_pos: u64 = 0
+    choke_rem: u64 = 0
+    // Power-accumulating 24-band residual (shared HvBank).
+    s1: [simd<f32, 4>; 24] = [std.simd.f32x4.splat(0.0); 24]
+    s2: [simd<f32, 4>; 24] = [std.simd.f32x4.splat(0.0); 24]
+    gain: [simd<f32, 4>; 6] = [std.simd.f32x4.splat(0.0); 6]
+    slope: [simd<f32, 4>; 6] = [std.simd.f32x4.splat(0.0); 6]
+    same: [simd<f32, 4>; 6] = [std.simd.f32x4.splat(1.0); 6]
+    own: [simd<f32, 4>; 6] = [std.simd.f32x4.splat(0.0); 6]
+    res_pow: [f32; 336] = [0.0; 336] // linear amplitude^2 (before bank.unit) at 14 knots
+    res_knot: [f32; 14] = [0.0; 14]
+    res_age_s: f32 = 100.0
+    res_seg: u64 = 0
+    res_tail_mul: f32 = 1.0
+    res_wide: bool = true
+    res_active: bool = false
+    // Dense dispersive 8-line shimmer FDN + nonlinear bloom filter.
+    fdn: DplPlate = DplPlate {}
+    fdn_hp: RatePole = RatePole.new()
+    fdn_lp: RatePole = RatePole.new()
+    fdn_hp_r: RatePole = RatePole.new()
+    fdn_lp_r: RatePole = RatePole.new()
+    fdn_env: f32 = 0.0
+    // Crisp Hertzian stick-tip / brush-fan contact transient.
+    ping_env: f32 = 0.0
+    ping_dec: f32 = 0.9
+    ping_atk: f32 = 1.0
+    ping_atk_inc: f32 = 0.06
+    ping_pulse_ph: f32 = 1.0
+    ping_pulse_inc: f32 = 0.0
+    ping_pulse_amp: f32 = 0.0
+    ping_noise_mix: f32 = 0.0
+    ping_lp: RatePole = RatePole.new()
+    ping_bp1: RateBiquad = RateBiquad.identity()
+    ping_bp2: RateBiquad = RateBiquad.identity()
+    ping_g1: f32 = 0.0
+    ping_g2: f32 = 0.0
+    ping_l: f32 = 0.707
+    ping_r: f32 = 0.707
+    brush_rem: u32 = 0u32
+    brush_dur: u32 = 1u32
+    brush_amp: f32 = 0.0
+    // Optional 6 bouncing sizzle rivets + hi-hat edge chatter.
+    riv_cd: [u32; 6] = [0u32; 6]
+    riv_bp: RateBiquad = RateBiquad.identity()
+    riv_hp: RateBiquad = RateBiquad.identity()
+    chat_bp: RateBiquad = RateBiquad.identity()
+    chat_lp: RatePole = RatePole.new()
+    // Output contour, pan, room send, and subtle stereo ITD.
+    out_gl: f32 = 1.0
+    out_gr: f32 = 1.0
+    room_send: f32 = 0.10
+    itd_buf: [f32; 64] = [0.0; 64]
+    itd_wr: u64 = 0
+    itd_samp: u64 = 0
+    itd_right: bool = true
+    hp_l: RateBiquad = RateBiquad.identity()
+    hp_r: RateBiquad = RateBiquad.identity()
+    lp_l: RateBiquad = RateBiquad.identity()
+    lp_r: RateBiquad = RateBiquad.identity()
+    // Per-mode active T60 override (used by hi-hat/bell profile strikes, pre-allocated).
+    m_cur_rad: Vec<f32> = []
+}
+
+priv fn cy_plate_new() -> CyPlate {
+    let z = std.simd.f32x4.splat(0.0)
+    let cap = CY_MAX_QUADS * 4
+    CyPlate {
+        re: Vec.filled(CY_MAX_QUADS, z),
+        im: Vec.filled(CY_MAX_QUADS, z),
+        rc: Vec.filled(CY_MAX_QUADS, z),
+        rs: Vec.filled(CY_MAX_QUADS, z),
+        xr: Vec.filled(CY_MAX_QUADS, z),
+        xi: Vec.filled(CY_MAX_QUADS, z),
+        xr0: Vec.filled(CY_MAX_QUADS, z),
+        xi0: Vec.filled(CY_MAX_QUADS, z),
+        mask_re: Vec.filled(CY_MAX_QUADS, z),
+        mask_im: Vec.filled(CY_MAX_QUADS, z),
+        m_hz: Vec.filled(cap, 0.0),
+        m_t60: Vec.filled(cap, 0.1),
+        m_rad0: Vec.filled(cap, 0.0),
+        m_w0: Vec.filled(cap, 0.0),
+        m_src: Vec.filled(cap, 0u16),
+        m_wt: Vec.filled(cap, 1.0),
+        m_tskew: Vec.filled(cap, 1.0),
+        m_ang: Vec.filled(cap, 1u8),
+        m_sin: Vec.filled(cap, 0u8),
+        m_cur_rad: Vec.filled(cap, 0.0),
+        fdn: dpl_plate_new(),
+    }
+}
+
+@derive(Copy)
+priv struct CySlot {
+    hz: f32, t60: f32, tskew: f32, xr: f32, xi: f32, src: u16, wt: f32, ang: u8, is_sin: u8
+}
+
+priv fn cy_cmp_slot(a: CySlot, b: CySlot) -> Ordering {
+    if a.hz < b.hz { .Less } else if a.hz > b.hz { .Greater } else { .Equal }
+}
+
+/// Loads `table` into `p`, expanding the strongest/longest modes into asymmetric beating doublets
+/// up to `cfg.target_modes` (capped at 512), sorted by frequency into 8 cascade sub-bands.
+priv fn cy_plate_prepare(mut p: CyPlate, table: CyPlateTable, cfg: CyPlateConfig, rate: SampleRate, tune: f32) {
+    p.cfg = cfg
+    p.rate = rate
+    p.loaded = false
+    p.awake = false
+    p.quads = 0
+    p.n_modes = 0
+    dpl_plate_prepare(mut p.fdn, rate)
+    let sr = rate.hz()
+    let max_hz = std.num.min(20500.0, 0.46 * sr)
+    let fhp = clamp_f32(cfg.fdn_hp_hz, 400.0, (0.40 * sr).to_f32())
+    let flp = clamp_f32(cfg.fdn_damp_hz, 1500.0, (0.45 * sr).to_f32())
+    p.fdn_hp.set_lp(rate, fhp); p.fdn_hp_r.set_lp(rate, fhp)
+    p.fdn_lp.set_lp(rate, flp); p.fdn_lp_r.set_lp(rate, flp)
+    p.ping_lp.set_lp(rate, clamp_f32(10000.0, 1500.0, (0.40 * sr).to_f32()))
+    p.chat_lp.set_lp(rate, clamp_f32(9000.0, 1500.0, (0.40 * sr).to_f32()))
+    p.env_dec = rate.radius(0.09)
+    p.open_a_close = rate.smooth_alpha(3.5, 1)
+    p.open_a_open = rate.smooth_alpha(7.0, 1)
+    p.ping_atk_inc = 1.0 / std.num.max(2u64, rate.frames_ms(0.50)).to_f32()
+    p.riv_bp = RateBiquad.bandpass(rate, clamp_f32(7200.0, 1000.0, (0.40 * sr).to_f32()), 1.1)
+    p.riv_hp = RateBiquad.highpass(rate, clamp_f32(3600.0, 500.0, (0.35 * sr).to_f32()), 0.7)
+    p.chat_bp = RateBiquad.bandpass(rate, clamp_f32(6800.0, 1000.0, (0.40 * sr).to_f32()), 0.9)
+    p.ping_bp1 = RateBiquad.bandpass(rate, clamp_f32(3800.0, 500.0, (0.40 * sr).to_f32()), 2.2)
+    p.ping_bp2 = RateBiquad.bandpass(rate, clamp_f32(10500.0, 1000.0, (0.43 * sr).to_f32()), 1.4)
+    p.hp_l = RateBiquad.identity()
+    p.hp_r = RateBiquad.identity()
+    let lp_f = clamp_f32(20200.0, 500.0, (0.465 * sr).to_f32())
+    p.lp_l = RateBiquad.lowpass(rate, lp_f, 0.707)
+    p.lp_r = RateBiquad.lowpass(rate, lp_f, 0.707)
+    let ch_len = if cfg.is_hat { std.num.max(4u64, rate.frames_ms(6.0)) } else { 0u64 }
+    if p.choke_l.len() != ch_len {
+        p.choke_l = Vec.filled(ch_len, 0.0)
+        p.choke_r = Vec.filled(ch_len, 0.0)
+    }
+    p.choke_pos = 0; p.choke_rem = 0
+    let itd_abs = cfg.itd_ms.abs().to_f64() * 0.001
+    p.itd_samp = std.num.min(CY_ITD_CAP - 1, rate.frames(itd_abs))
+    p.itd_right = cfg.itd_ms >= 0.0
+    cy_set_pan(mut p, cfg.base_pan)
+
+    if table.is_empty() { return }
+    let nm = table.n_modes
+    let cap = std.num.min(CY_MAX_QUADS * 4, std.num.max(nm, cfg.target_modes))
+    let extra = if cap > nm { cap - nm } else { 0u64 }
+
+    // Rank primary modes by integrated energy (amp^2 * t60) to choose doublet candidates.
+    let score: Vec<f64> = Vec.with_capacity(nm)
+    let order: Vec<u64> = Vec.with_capacity(nm)
+    let top_l = table.n_layers - 1
+    for m in 0..nm {
+        let a = table.amp[m * 4 + top_l].to_f64()
+        let f = table.hz[m].to_f64() * tune.to_f64()
+        let sc = if f > 80.0 && f < max_hz { a * a * std.num.min(8.0, table.t60[m].to_f64()) } else { 0.0 }
+        score.push(sc)
+        order.push(m)
+    }
+    // Simple insertion sort on <= 384 entries (runs only in prepare()).
+    for i in 1..nm {
+        let j = i
+        while j > 0 && score[order[j]] > score[order[j - 1]] { order.swap(j, j - 1); j -= 1 }
+    }
+    let is_dbl: Vec<bool> = Vec.filled(nm, false)
+    for i in 0..std.num.min(extra, nm) {
+        if score[order[i]] > 0.0 { is_dbl[order[i]] = true }
+    }
+
+    let slots: Vec<CySlot> = Vec.with_capacity(cap)
+    let sd: u64 = 0x9B37_4F11_2C85_E60Du64 ^ (nm * 0x10001u64)
+    for m in 0..nm {
+        let f = table.hz[m].to_f64() * tune.to_f64()
+        if !(f > 30.0 && f < max_hz) { continue }
+        let t60 = clamp_f32(table.t60[m], 0.004, 24.0)
+        let xr = table.xr[m]; let xi = table.xi[m]
+        let ang = (1u64 + (splitmix64_next(mut sd) % 7u64)).to_u8()
+        if is_dbl[m] && slots.len() + 2 <= cap {
+            // Asymmetric hammering/lathing split: 0.25..3.2 Hz beating (plus tiny f-proportional term).
+            let u = rng_u01(mut sd).to_f64()
+            let df = 0.22 + 1.45 * u + 0.00022 * f
+            let f_lo = std.num.max(30.0, f - 0.5 * df)
+            let f_hi = std.num.min(max_hz - 1.0, f + 0.5 * df)
+            let mix = 0.58 + 0.18 * rng_u01(mut sd) // cos/sin preserves exact energy
+            let w0 = std.f32.cos(mix)
+            let w1 = std.f32.sin(mix)
+            // Slight stereo radiation phase offset between orthogonal doublet lobes.
+            let dp = 0.22 * rng_bipolar(mut sd).to_f64()
+            let (ds, dc) = std.f64.sin_cos(dp)
+            let xr2 = (xr.to_f64() * dc - xi.to_f64() * ds).to_f32()
+            let xi2 = (xr.to_f64() * ds + xi.to_f64() * dc).to_f32()
+            let t_skew = 1.0 + 0.08 * rng_bipolar(mut sd)
+            slots.push(CySlot { hz: f_lo.to_f32(), t60: t60 * t_skew, tskew: t_skew, xr, xi, src: m.to_u16(), wt: w0, ang, is_sin: 0u8 })
+            slots.push(CySlot { hz: f_hi.to_f32(), t60: t60 / t_skew, tskew: 1.0 / t_skew, xr: xr2, xi: xi2, src: m.to_u16(), wt: w1, ang, is_sin: 1u8 })
+        } else if slots.len() < cap {
+            slots.push(CySlot { hz: f.to_f32(), t60, tskew: 1.0, xr, xi, src: m.to_u16(), wt: 1.0, ang, is_sin: 0u8 })
+        }
+    }
+    slots.sort_by(cy_cmp_slot)
+    let total = slots.len()
+    let nq = (total + 3) / 4
+    p.n_modes = total
+    p.quads = nq
+    let z = std.simd.f32x4.splat(0.0)
+    for q in 0..CY_MAX_QUADS {
+        p.re[q] = z; p.im[q] = z; p.rc[q] = z; p.rs[q] = z; p.xr[q] = z; p.xi[q] = z; p.xr0[q] = z; p.xi0[q] = z
+    }
+    for i in 0..(CY_MAX_QUADS * 4) {
+        p.m_hz[i] = 0.0; p.m_rad0[i] = 0.0; p.m_cur_rad[i] = 0.0; p.m_w0[i] = 0.0; p.m_wt[i] = 0.0; p.m_tskew[i] = 1.0
+    }
+    for q in 0..nq {
+        let rc: [f32; 4] = [0.0; 4]; let rs: [f32; 4] = [0.0; 4]
+        let xr: [f32; 4] = [0.0; 4]; let xi: [f32; 4] = [0.0; 4]
+        for l in 0..4 {
+            let idx = q * 4 + l
+            if idx >= total { continue }
+            let s = slots[idx]
+            let w = std.f64.TAU * s.hz.to_f64() / sr
+            let rad = std.num.min(std.f64.exp(-CY_LN1000 / (s.t60.to_f64() * sr)), 1.0 - 1.2e-7)
+            let (sn, cs) = std.f64.sin_cos(w)
+            rc[l] = (rad * cs).to_f32()
+            rs[l] = (rad * sn).to_f32()
+            xr[l] = s.xr; xi[l] = s.xi
+            p.m_hz[idx] = s.hz; p.m_t60[idx] = s.t60
+            p.m_rad0[idx] = rad.to_f32(); p.m_cur_rad[idx] = rad.to_f32()
+            p.m_w0[idx] = w.to_f32()
+            p.m_src[idx] = s.src; p.m_wt[idx] = s.wt; p.m_tskew[idx] = s.tskew
+            p.m_ang[idx] = s.ang; p.m_sin[idx] = s.is_sin
+        }
+        p.rc[q] = std.simd.f32x4.from_array(rc)
+        p.rs[q] = std.simd.f32x4.from_array(rs)
+        p.xr[q] = std.simd.f32x4.from_array(xr)
+        p.xi[q] = std.simd.f32x4.from_array(xi)
+        p.xr0[q] = p.xr[q]; p.xi0[q] = p.xi[q]
+    }
+    // Partition quads evenly into 8 ascending-frequency sub-bands for the nonlinear cascade.
+    for b in 0..CY_SUBBANDS {
+        p.band_lo[b] = (b * nq) / CY_SUBBANDS
+        p.band_hi[b] = ((b + 1) * nq) / CY_SUBBANDS
+    }
+    for k in 0..CY_KNOTS { p.res_knot[k] = table.knot_s[k] }
+    dpl_plate_config(mut p.fdn, rate, DplPlateConfig {
+        size: cfg.fdn_size, t60_lo: cfg.fdn_t60_lo, t60_hi: cfg.fdn_t60_hi,
+        damp_hz: cfg.fdn_damp_hz, hp_hz: cfg.fdn_hp_hz, nonlin: 0.45, shimmer: 0.55,
+    }, 0.23)
+    p.loaded = nq > 0
+    cy_plate_reset(mut p, 1u64)
+}
+
+@inline
+priv fn cy_set_pan(mut p: CyPlate, pan: f32) {
+    let c = clamp_f32(pan, -1.0, 1.0)
+    // Constant-power balance centered at (1, 1) when pan == 0 so measured stereo OH stays unity.
+    let ang = (c + 1.0).to_f64() * (0.25 * std.f64.PI)
+    let (sn, cs) = std.f64.sin_cos(ang)
+    p.out_gl = (cs * 1.41421356237).to_f32()
+    p.out_gr = (sn * 1.41421356237).to_f32()
+}
+
+/// Resets all ringing state with zero heap allocations.
+@budget(max_heap_allocs: 0)
+priv fn cy_plate_reset(mut p: CyPlate, seed: u64) {
+    let z = std.simd.f32x4.splat(0.0)
+    for q in 0..p.quads { p.re[q] = z; p.im[q] = z; p.mask_re[q] = z; p.mask_im[q] = z; p.xr[q] = p.xr0[q]; p.xi[q] = p.xi0[q] }
+    p.mask_dec = 0.9; p.mask_rem = 0u32
+    p.awake = false
+    p.sample_cnt = 0u32
+    p.tuning = 1.0; p.turn = 1.0; p.peak = 0.0; p.fade = 1.0; p.fade_step = 0.0
+    p.peak_dec = p.rate.radius(0.055)
+    p.rng = (seed ^ 0xC7B4_1A92_5E3D_8011u64) | 1u64
+    p.last_shift = 0.0
+    p.last_damp = 1.0
+    p.last_decay_s = 1.0
+    p.last_blend = 0.0
+    p.last_kind = .WoodTip
+    p.xr_bell = false
+    p.xr_blend = 0.0
+    p.env = 0.0
+    p.lo_prev = 0.0
+    p.open_tgt = 1.0
+    p.open_cur = 1.0
+    p.hat_strike_open = 1.0
+    p.hat_choke_t60 = 0.0
+    for i in 0..p.choke_l.len() { p.choke_l[i] = 0.0; p.choke_r[i] = 0.0 }
+    p.choke_pos = 0; p.choke_rem = 0
+    for i in 0..p.n_modes { p.m_cur_rad[i] = p.m_rad0[i] }
+    let one = std.simd.f32x4.splat(1.0)
+    for i in 0..24 { p.s1[i] = z; p.s2[i] = z }
+    for g in 0..6 { p.gain[g] = z; p.slope[g] = z; p.same[g] = one; p.own[g] = z }
+    for i in 0..CY_RES_LEN { p.res_pow[i] = 0.0 }
+    p.res_age_s = 100.0; p.res_seg = 0; p.res_tail_mul = 1.0; p.res_wide = true; p.res_active = false
+    dpl_plate_reset(mut p.fdn)
+    p.fdn_hp.reset(); p.fdn_lp.reset(); p.fdn_hp_r.reset(); p.fdn_lp_r.reset(); p.fdn_env = 0.0
+    p.ping_env = 0.0; p.ping_dec = 0.9; p.ping_atk = 1.0; p.ping_g1 = 0.0; p.ping_g2 = 0.0
+    p.ping_pulse_ph = 1.0; p.ping_pulse_inc = 0.0; p.ping_pulse_amp = 0.0; p.ping_noise_mix = 0.0
+    p.ping_lp.reset()
+    p.ping_l = 0.707; p.ping_r = 0.707
+    p.brush_rem = 0u32; p.brush_dur = 1u32; p.brush_amp = 0.0
+    p.ping_bp1.reset(); p.ping_bp2.reset()
+    for r in 0..CY_RIVETS { p.riv_cd[r] = (r * 37 + 11).to_u32() }
+    p.riv_bp.reset(); p.riv_hp.reset(); p.chat_bp.reset(); p.chat_lp.reset()
+    for i in 0..CY_ITD_CAP { p.itd_buf[i] = 0.0 }
+    p.itd_wr = 0
+    cy_set_pan(mut p, p.cfg.base_pan)
+    p.room_send = 0.10
+    p.hp_l.reset(); p.hp_r.reset(); p.lp_l.reset(); p.lp_r.reset()
+    if p.loaded { cy_rebuild_poles(mut p, 0.0, 1.0) }
+}
+
+/// Recomputes `(rc, rs)` from `(m_cur_rad, m_w0)` with bounded tension shift and damping multiplier.
+/// Strictly keeps every pole radius `< 1.0 - 1.2e-7`.
+@budget(max_heap_allocs: 0)
+priv fn cy_rebuild_poles(mut p: CyPlate, shift: f32, damp_mul: f32) {
+    let sh = 1.0 + clamp_f32(shift, -0.002, 0.0035).to_f64()
+    let dm = clamp_f32(damp_mul, 0.5, 1.0).to_f64()
+    for q in 0..p.quads {
+        let rc: [f32; 4] = [0.0; 4]; let rs: [f32; 4] = [0.0; 4]
+        for l in 0..4 {
+            let idx = q * 4 + l
+            if idx >= p.n_modes { continue }
+            let r0 = p.m_cur_rad[idx].to_f64()
+            if r0 <= 0.0 { continue }
+            let rad = std.num.min(r0 * dm, 1.0 - 1.2e-7)
+            let w = std.num.min(2.92, p.m_w0[idx].to_f64() * sh * p.turn.to_f64())
+            let (sn, cs) = std.f64.sin_cos(w)
+            rc[l] = (rad * cs).to_f32()
+            rs[l] = (rad * sn).to_f32()
+        }
+        p.rc[q] = std.simd.f32x4.from_array(rc)
+        p.rs[q] = std.simd.f32x4.from_array(rs)
+    }
+    p.last_shift = shift
+    p.last_damp = damp_mul
+}
+
+/// Continuous extra hi-hat damping T60 (seconds) when smoothed `open_cur` sits below the
+/// currently ringing strike's `strike_open`; returns `0.0` when no extra choke is active.
+@inline
+priv fn cy_hat_extra_t60(open_cur: f32, strike_open: f32) -> f32 {
+    let gap = strike_open - open_cur
+    if gap <= 0.015 { return 0.0 }
+    let o = clamp_f32(open_cur, 0.0, 1.0)
+    // 20 ms T60 clamped shut -> ~0.24 s half-open -> ~0.85 s 3/4-open, eased near the threshold.
+    let base_t60 = 0.020 * fast_exp(5.0 * o)
+    let u = clamp_f32((gap - 0.015) / 0.10, 0.0, 1.0)
+    if u <= 0.001 { 0.0 } else { base_t60 / u }
+}
+
+/// Sets the continuous hi-hat pedal openness target in `[0, 1]` (zero-alloc, smoothed).
+/// Damping is derived continuously from smoothed `open_cur` in `cy_control_step`, so arbitrarily
+/// small pedal increments choke cleanly and reopening relaxes damping back to the open decay.
+@budget(max_heap_allocs: 0)
+priv fn cy_set_openness(mut p: CyPlate, openness: f32) {
+    let o = if std.f32.is_finite(openness) { clamp_f32(openness, 0.0, 1.0) } else { 1.0 }
+    p.open_tgt = o
+    if !p.awake {
+        p.open_cur = o
+        p.hat_choke_t60 = 0.0
+    }
+}
+

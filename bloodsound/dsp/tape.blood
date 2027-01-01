@@ -1,0 +1,807 @@
+/// Rate-aware, zero-allocation analog tape machine (`TapeSpec`, `TapeMachine`) inspired by the
+/// 1959 Ampex 300 (15 ips) and 1961 Ampex 350 (`caps: []`).
+///
+/// Signal path (per channel, 4x oversampled at 44.1/48 kHz, 2x at 88.2/96 kHz, 1x at >= 176.4 kHz):
+///   1. Input trim + NAB-style gentle HF pre-emphasis (so hot HF hits hysteresis harder).
+///   2. Oversampled LF transformer warmth + stateful Jiles-Atherton (1986) magnetic hysteresis
+///      (RK4 in `f64`, exact small-`q` Taylor Langevin branch, adaptive substepping for spikes).
+///   3. Matching HF de-emphasis + speed-scaled gap-loss rolloff + DC blocker.
+///   4. Speed-scaled head bump (~46 Hz at 15 ips, ~92 Hz at 30 ips) + subtle secondary ripple + sub HPF.
+///   5. Subtle inter-channel crosstalk (LF/mid-weighted).
+///   6. Correlated L/R transport wow & flutter (skipped when both are `0.0`).
+///   7. Optional deterministic shaped tape-hiss floor (`noise_db <= -120.0` disables).
+namespace bloodsound
+
+priv const TM_ALPHA: f64 = 1.6e-3
+priv const TM_MS: f64 = 1.0
+priv const TM_MAX_H: f64 = 24.0
+priv const TM_WOW_CENTER_MS: f64 = 3.0
+priv const TM_WOW_MAX_S: f64 = 0.010
+priv const TM_HOST_SALT: u64 = 0x7A9E_0FF1_1959_0300u64
+
+/// Asymmetric splitmix64 seed combiner (never cancels when `host_seed == spec_seed`).
+priv fn tm_mix_seed(host_seed: u64, spec_seed: u64) -> u64 {
+    let a = spec_seed ^ 0xA300_1519_5900_7A9Eu64
+    let ma = splitmix64_next(mut a)
+    let b = host_seed ^ ma
+    splitmix64_next(mut b)
+}
+
+/// Analog tape machine configuration (64 bytes, `Copy`).
+@derive(Copy, Eq, Show)
+pub struct TapeSpec {
+    pub enabled: bool = true
+    /// Tape speed in inches per second (`7.5`, `15.0`, or `30.0`).
+    pub ips: f32 = 15.0
+    /// Keep the transport in circuit at zero modulation, for host delay compensation.
+    pub fixed_transport: bool = false
+    pub input_db: f32 = 0.0
+    pub output_db: f32 = 0.0
+    /// Unity-compensated extra headroom (dB) around the transformer & hysteresis stage (leaves hiss in dBFS).
+    pub headroom_db: f32 = 0.0
+    /// Operating level into the Jiles-Atherton hysteresis (`0.0..=1.5`).
+    pub drive: f32 = 0.36
+    /// Hysteresis coercivity / loop width (`0.0..=1.0`).
+    pub saturation: f32 = 0.30
+    /// AC bias / HF pre-emphasis self-erasure amount (`0.0..=1.0`).
+    pub bias: f32 = 0.55
+    /// Head-bump peak boost in dB around `46 * (ips / 15)` Hz.
+    pub head_bump_db: f32 = 1.65
+    /// Subtle input/output transformer LF 2nd/3rd harmonic warmth (`0.0..=1.0`).
+    pub xfmr_warmth: f32 = 0.14
+    /// Inter-channel crosstalk in dB (`<= -120.0` disables).
+    pub crosstalk_db: f32 = -52.0
+    /// Correlated capstan/reel wow in % RMS (`0.0` disables).
+    pub wow_pct: f32 = 0.035
+    /// Correlated flutter in % RMS (`0.0` disables).
+    pub flutter_pct: f32 = 0.018
+    /// Shaped tape hiss floor in dBFS RMS (`<= -120.0` disables).
+    pub noise_db: f32 = -86.0
+    pub seed: u32 = 1959u32
+    /// Optional sub-bass HPF override in Hz (`<= 0.0` uses speed-scaled `19 * min(ips/15, 1.4)`).
+    pub sub_hp_hz: f32 = 0.0
+}
+
+/// 1959 Ampex 300 at 15 ips: warm, open, gentle transient rounding.
+pub fn TapeSpec.ampex_300_15ips() -> TapeSpec {
+    TapeSpec {}
+}
+
+/// 1961 portable Ampex 350 at 15 ips: slightly more intimate, present, and driven.
+pub fn TapeSpec.ampex_350_15ips_club() -> TapeSpec {
+    TapeSpec {
+        ips: 15.0
+        drive: 0.44
+        saturation: 0.36
+        bias: 0.50
+        head_bump_db: 1.75
+        xfmr_warmth: 0.18
+        crosstalk_db: -48.0
+        wow_pct: 0.045
+        flutter_pct: 0.022
+        noise_db: -84.0
+        seed: 1961u32
+    }
+}
+
+/// Clean, wide-bandwidth 30 ips mastering tape with hiss disabled.
+pub fn TapeSpec.clean_30ips() -> TapeSpec {
+    TapeSpec {
+        ips: 30.0
+        drive: 0.24
+        saturation: 0.18
+        bias: 0.65
+        head_bump_db: 1.2
+        xfmr_warmth: 0.08
+        crosstalk_db: -62.0
+        wow_pct: 0.012
+        flutter_pct: 0.008
+        noise_db: -120.0
+        seed: 1965u32
+    }
+}
+
+/// Transparent bypass (still sanitizes NaN/Inf to `0.0`).
+pub fn TapeSpec.bypass() -> TapeSpec {
+    TapeSpec {
+        enabled: false
+        drive: 0.0
+        saturation: 0.0
+        head_bump_db: 0.0
+        xfmr_warmth: 0.0
+        crosstalk_db: -120.0
+        wow_pct: 0.0
+        flutter_pct: 0.0
+        noise_db: -120.0
+    }
+}
+
+@inline
+@budget(max_heap_allocs: 0)
+priv fn tm_clean(x: f32) -> f32 {
+    if std.f32.is_finite(x) { clamp_f32(x, -32.0, 32.0) } else { 0.0 }
+}
+
+/// Evaluates Langevin `(L(q), L'(q))` with exact Taylor branch near `0` and overflow-safe tail.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn tm_langevin(q: f64) -> (f64, f64) {
+    let aq = q.abs()
+    if aq < 1.0e-3 {
+        let q2 = q * q
+        return (q * (1.0 / 3.0 - q2 * (1.0 / 45.0)), 1.0 / 3.0 - q2 * (1.0 / 15.0))
+    }
+    if aq > 20.0 {
+        let inv = 1.0 / q
+        let sgn = if q > 0.0 { 1.0 } else { -1.0 }
+        return (sgn - inv, inv * inv)
+    }
+    let e2 = std.f64.exp(2.0 * q)
+    let coth = (e2 + 1.0) / (e2 - 1.0)
+    let inv = 1.0 / q
+    let l = coth - inv
+    let dl = inv * inv - (coth * coth - 1.0)
+    (l, if dl > 0.0 { dl } else { 0.0 })
+}
+
+/// Jiles-Atherton differential susceptibility `dM/dH` with Deane's non-negative guard.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn tm_ja_deriv(h: f64, m: f64, delta: f64, a: f64, k: f64, c: f64) -> f64 {
+    let q = (h + TM_ALPHA * m) / a
+    let (lq, dlq) = tm_langevin(q)
+    let m_an = TM_MS * lq
+    let dm_an = (TM_MS / a) * dlq
+    let diff = m_an - m
+    let irr = if (delta > 0.0 && diff > 0.0) || (delta < 0.0 && diff < 0.0) {
+        let den = k * delta - TM_ALPHA * diff
+        if den.abs() > 1.0e-6 { (1.0 - c) * diff / den } else { 0.0 }
+    } else {
+        0.0
+    }
+    let den_tot = 1.0 - c * TM_ALPHA * dm_an
+    let safe_den = if den_tot < 0.25 { 0.25 } else { den_tot }
+    let out = (irr + c * dm_an) / safe_den
+    if std.f64.is_finite(out) && out > 0.0 { clamp_f64(out, 0.0, 20.0) } else { 0.0 }
+}
+
+/// Stateful Jiles-Atherton hysteresis cell (16 bytes, `Copy`).
+@derive(Copy)
+priv struct TmJaState {
+    h_prev: f64 = 0.0
+    m_prev: f64 = 0.0
+}
+
+@inline
+@budget(max_heap_allocs: 0)
+priv fn tm_ja_step(mut st: TmJaState, h_in: f64, a: f64, k: f64, c: f64) -> f64 {
+    let h_tgt = if std.f64.is_finite(h_in) { clamp_f64(h_in, -TM_MAX_H, TM_MAX_H) } else { 0.0 }
+    let dh_tot = h_tgt - st.h_prev
+    let adh = dh_tot.abs()
+    if adh < 1.0e-15 {
+        return st.m_prev
+    }
+    // Substep steep transients (e.g. +24 dBFS spikes) so RK4 stays strictly stable.
+    let steps: u64 = if adh > 0.6 {
+        let want = (adh / 0.6).to_u64() + 1
+        if want > 80 { 80 } else { want }
+    } else {
+        1
+    }
+    let dh = dh_tot / steps.to_f64()
+    let delta = if dh >= 0.0 { 1.0 } else { -1.0 }
+    let h = st.h_prev
+    let m = st.m_prev
+    for _ in 0..steps {
+        let k1 = tm_ja_deriv(h, m, delta, a, k, c)
+        let k2 = tm_ja_deriv(h + 0.5 * dh, m + 0.5 * dh * k1, delta, a, k, c)
+        let k3 = tm_ja_deriv(h + 0.5 * dh, m + 0.5 * dh * k2, delta, a, k, c)
+        let k4 = tm_ja_deriv(h + dh, m + dh * k3, delta, a, k, c)
+        m = m + (dh * (1.0 / 6.0)) * (k1 + 2.0 * k2 + 2.0 * k3 + k4)
+        if !std.f64.is_finite(m) { m = 0.0 }
+        m = clamp_f64(m, -TM_MS, TM_MS)
+        h = h + dh
+    }
+    st.h_prev = h_tgt
+    st.m_prev = if m.abs() < 1.0e-24 { 0.0 } else { m }
+    st.m_prev
+}
+
+/// Per-channel tape signal-path state.
+priv struct TmChan {
+    pre: RateBiquad
+    de: RateBiquad
+    gap_lp: RateBiquad
+    sub_hp: RateBiquad
+    bump: RateBiquad
+    ripple: RateBiquad
+    dc: RateDc
+    xfmr_lp: RatePole
+    xt_lp: RatePole
+    hiss_lp: RatePole
+    hiss_hp: RatePole
+    hiss_pink: RatePole
+    up1: HalfbandPoly
+    up2: HalfbandPoly
+    dn1: HalfbandPoly
+    dn2: HalfbandPoly
+    ja: TmJaState
+    wow_dly: RateDelay
+    rng: u64
+}
+
+priv fn tm_chan_new(seed: u64) -> TmChan {
+    TmChan {
+        pre: RateBiquad.identity(),
+        de: RateBiquad.identity(),
+        gap_lp: RateBiquad.identity(),
+        sub_hp: RateBiquad.identity(),
+        bump: RateBiquad.identity(),
+        ripple: RateBiquad.identity(),
+        dc: RateDc.new(),
+        xfmr_lp: RatePole.new(),
+        xt_lp: RatePole.new(),
+        hiss_lp: RatePole.new(),
+        hiss_hp: RatePole.new(),
+        hiss_pink: RatePole.new(),
+        up1: HalfbandPoly.new(),
+        up2: HalfbandPoly.new(),
+        dn1: HalfbandPoly.new(),
+        dn2: HalfbandPoly.new(),
+        ja: TmJaState {},
+        wow_dly: RateDelay.new(),
+        rng: seed,
+    }
+}
+
+priv fn tm_chan_reset(mut ch: TmChan, seed: u64) {
+    ch.pre.reset()
+    ch.de.reset()
+    ch.gap_lp.reset()
+    ch.sub_hp.reset()
+    ch.bump.reset()
+    ch.ripple.reset()
+    ch.dc.reset()
+    ch.xfmr_lp.reset()
+    ch.xt_lp.reset()
+    ch.hiss_lp.reset()
+    ch.hiss_hp.reset()
+    ch.hiss_pink.reset()
+    ch.up1 = HalfbandPoly.new()
+    ch.up2 = HalfbandPoly.new()
+    ch.dn1 = HalfbandPoly.new()
+    ch.dn2 = HalfbandPoly.new()
+    ch.ja = TmJaState {}
+    ch.wow_dly.reset()
+    ch.rng = seed
+}
+
+@budget(max_heap_allocs: 0)
+priv fn tm_chan_flush(mut ch: TmChan) {
+    ch.pre.flush()
+    ch.de.flush()
+    ch.gap_lp.flush()
+    ch.sub_hp.flush()
+    ch.bump.flush()
+    ch.ripple.flush()
+    ch.dc.flush()
+    ch.xfmr_lp.flush()
+    ch.xt_lp.flush()
+    ch.hiss_lp.flush()
+    ch.hiss_hp.flush()
+    ch.hiss_pink.flush()
+}
+
+/// Stereo rate-aware, zero-allocation analog tape machine.
+pub struct TapeMachine {
+    priv spec: TapeSpec
+    priv rate: SampleRate
+    priv host_seed: u64
+    priv os_factor: u64
+    priv in_gain: f32
+    priv out_gain: f32
+    priv cal_out: f32
+    priv ja_a: f64
+    priv ja_k: f64
+    priv ja_c: f64
+    priv h_scale: f64
+    priv m_scale: f64
+    priv xfmr_amt: f32
+    priv xt_gain: f32
+    priv has_wow: bool
+    priv wow_center_s: f64
+    priv wow_amp1_s: f64
+    priv wow_amp2_s: f64
+    priv wow_ampn_s: f64
+    priv flt_amp1_s: f64
+    priv flt_amp2_s: f64
+    priv ph_w1: f64
+    priv ph_w2: f64
+    priv ph_f1: f64
+    priv ph_f2: f64
+    priv wow_noise_lp: RatePole
+    priv wow_rng: u64
+    priv hiss_gain: f32
+    priv ch_l: TmChan
+    priv ch_r: TmChan
+}
+
+pub fn TapeMachine.new(spec: TapeSpec) -> TapeMachine {
+    let t = TapeMachine {
+        spec,
+        rate: SampleRate.studio(),
+        host_seed: TM_HOST_SALT,
+        os_factor: 4,
+        in_gain: 1.0,
+        out_gain: 1.0,
+        cal_out: 1.0,
+        ja_a: 0.45,
+        ja_k: 0.12,
+        ja_c: 0.84,
+        h_scale: 0.8,
+        m_scale: 1.0,
+        xfmr_amt: 0.0,
+        xt_gain: 0.0,
+        has_wow: false,
+        wow_center_s: 0.003,
+        wow_amp1_s: 0.0,
+        wow_amp2_s: 0.0,
+        wow_ampn_s: 0.0,
+        flt_amp1_s: 0.0,
+        flt_amp2_s: 0.0,
+        ph_w1: 0.0,
+        ph_w2: 0.31,
+        ph_f1: 0.17,
+        ph_f2: 0.63,
+        wow_noise_lp: RatePole.new(),
+        wow_rng: 1,
+        hiss_gain: 0.0,
+        ch_l: tm_chan_new(11),
+        ch_r: tm_chan_new(23),
+    }
+    t.prepare(StreamSpec { rate: SampleRate.studio(), seed: TM_HOST_SALT })
+    t
+}
+
+priv fn tm_cap_hz(rate: SampleRate, hz: f32) -> f32 {
+    let ceil = (0.46 * rate.hz()).to_f32()
+    if hz > ceil { ceil } else { hz }
+}
+
+/// Recomputes filter, hysteresis, wow/flutter, and hiss coefficients without clearing running state.
+priv fn tm_recalc_coeffs(mut t: TapeMachine, rate: SampleRate) {
+    t.rate = rate
+    let s = t.spec
+    let ips = if std.f32.is_finite(s.ips) { clamp_f32(s.ips, 7.5, 30.0) } else { 15.0 }
+    let spd = ips / 15.0
+    let fac = rate.lift(176400u32)
+    t.os_factor = fac
+    let os_rate = rate.scaled(fac.to_u32()) ?? rate
+
+    let in_db = if std.f32.is_finite(s.input_db) { clamp_f32(s.input_db, -48.0, 24.0) } else { 0.0 }
+    let out_db = if std.f32.is_finite(s.output_db) { clamp_f32(s.output_db, -48.0, 24.0) } else { 0.0 }
+    let hr_db = if std.f32.is_finite(s.headroom_db) { clamp_f32(s.headroom_db, -18.0, 24.0) } else { 0.0 }
+    t.in_gain = db_to_lin(in_db - hr_db)
+    t.cal_out = db_to_lin(hr_db)
+    t.out_gain = db_to_lin(out_db)
+
+    // AC-biased Jiles-Atherton parameters: high reversibility `c` keeps quiet audio linear.
+    let drv = if std.f32.is_finite(s.drive) { clamp_f64(s.drive.to_f64(), 0.0, 1.5) } else { 0.36 }
+    let sat = if std.f32.is_finite(s.saturation) { clamp_f64(s.saturation.to_f64(), 0.0, 1.0) } else { 0.30 }
+    let bias = if std.f32.is_finite(s.bias) { clamp_f64(s.bias.to_f64(), 0.0, 1.0) } else { 0.55 }
+    t.ja_a = 0.48 - 0.10 * sat
+    t.ja_k = 0.05 + 0.22 * sat
+    t.ja_c = clamp_f64(0.90 - 0.18 * sat + 0.05 * (bias - 0.5), 0.68, 0.94)
+    t.h_scale = 0.20 + 1.45 * drv
+    // Small-signal susceptibility for unity-gain calibration at quiet levels.
+    let s0 = t.ja_c * TM_MS / (3.0 * t.ja_a)
+    let chi0 = s0 / (1.0 - TM_ALPHA * s0)
+    t.m_scale = 1.0 / (t.h_scale * chi0)
+    t.xfmr_amt = if std.f32.is_finite(s.xfmr_warmth) { clamp_f32(s.xfmr_warmth, 0.0, 1.0) * 0.22 } else { 0.0 }
+
+    // NAB-inspired gentle pre/de-emphasis around 3180 Hz (50 us) for dynamic HF self-erasure.
+    let emph_db = (2.0 + 3.8 * bias).to_f32()
+    let emph_hz = tm_cap_hz(rate, 3180.0 * (if spd > 1.5 { 1.25 } else { 1.0 }))
+    let pre = RateBiquad.high_shelf(rate, emph_hz, 0.68, emph_db)
+    let de = RateBiquad.high_shelf(rate, emph_hz, 0.68, -emph_db)
+
+    // Speed-scaled gap-loss rolloff (~16.5 kHz at 15 ips, ~21 kHz at 30 ips).
+    let gap_hz = tm_cap_hz(rate, 16500.0 * (0.65 + 0.35 * spd))
+    let gap_lp = RateBiquad.lowpass(rate, gap_hz, 0.62)
+
+    // Speed-scaled head bump (~46 Hz at 15 ips, ~92 Hz at 30 ips) + subtle secondary ripple.
+    let f_bump = clamp_f32(46.0 * spd, 24.0, 120.0)
+    let bump_db = if std.f32.is_finite(s.head_bump_db) { clamp_f32(s.head_bump_db, 0.0, 6.0) } else { 0.0 }
+    let bump = if bump_db > 0.01 { RateBiquad.peak(rate, f_bump, 1.35, bump_db) } else { RateBiquad.identity() }
+    let ripple = if bump_db > 0.01 { RateBiquad.peak(rate, f_bump * 1.9, 1.8, -0.18 * bump_db) } else { RateBiquad.identity() }
+    let hp_hz = if std.f32.is_finite(s.sub_hp_hz) && s.sub_hp_hz > 0.0 {
+        clamp_f32(s.sub_hp_hz, 8.0, 80.0)
+    } else {
+        clamp_f32(19.0 * std.f32.min(spd, 1.4), 12.0, 32.0)
+    }
+    let sub_hp = RateBiquad.highpass(rate, hp_hz, 0.65)
+
+    t.xt_gain = if std.f32.is_finite(s.crosstalk_db) && s.crosstalk_db > -120.0 {
+        db_to_lin(clamp_f32(s.crosstalk_db, -120.0, -18.0))
+    } else {
+        0.0
+    }
+
+    // Correlated wow & flutter: A_s = (pct * 0.01) / (2 * pi * f).
+    let wow = if std.f32.is_finite(s.wow_pct) { clamp_f64(s.wow_pct.to_f64(), 0.0, 0.5) * 0.01 } else { 0.0 }
+    let flt = if std.f32.is_finite(s.flutter_pct) { clamp_f64(s.flutter_pct.to_f64(), 0.0, 0.5) * 0.01 } else { 0.0 }
+    t.has_wow = s.fixed_transport || wow > 1.0e-7 || flt > 1.0e-7
+    t.wow_center_s = TM_WOW_CENTER_MS * 0.001
+    // Split RMS across two sines + slow drift; peak = sqrt(2) * rms.
+    let w_pk = wow * 1.41421356
+    t.wow_amp1_s = clamp_f64(0.62 * w_pk / (std.f64.TAU * 0.61), 0.0, 0.0012)
+    t.wow_amp2_s = clamp_f64(0.45 * w_pk / (std.f64.TAU * 1.37), 0.0, 0.0006)
+    t.wow_ampn_s = clamp_f64(0.35 * w_pk / (std.f64.TAU * 0.95), 0.0, 0.0005)
+    let f_pk = flt * 1.41421356
+    t.flt_amp1_s = clamp_f64(0.72 * f_pk / (std.f64.TAU * 7.3), 0.0, 0.0002)
+    t.flt_amp2_s = clamp_f64(0.68 * f_pk / (std.f64.TAU * 12.9), 0.0, 0.00015)
+    t.wow_noise_lp.set_lp(rate, 1.1)
+
+    t.hiss_gain = if std.f32.is_finite(s.noise_db) && s.noise_db > -120.0 {
+        // Bipolar uniform RMS is 1/sqrt(3); after gentle tape shaping (~0.52), compensate to match dBFS RMS.
+        db_to_lin(clamp_f32(s.noise_db, -120.0, -30.0)) * 2.4
+    } else {
+        0.0
+    }
+
+    t.ch_l.pre.set_coeffs(pre); t.ch_r.pre.set_coeffs(pre)
+    t.ch_l.de.set_coeffs(de); t.ch_r.de.set_coeffs(de)
+    t.ch_l.gap_lp.set_coeffs(gap_lp); t.ch_r.gap_lp.set_coeffs(gap_lp)
+    t.ch_l.sub_hp.set_coeffs(sub_hp); t.ch_r.sub_hp.set_coeffs(sub_hp)
+    t.ch_l.bump.set_coeffs(bump); t.ch_r.bump.set_coeffs(bump)
+    t.ch_l.ripple.set_coeffs(ripple); t.ch_r.ripple.set_coeffs(ripple)
+    t.ch_l.dc.prepare(rate, 6.0); t.ch_r.dc.prepare(rate, 6.0)
+    t.ch_l.xfmr_lp.set_lp(os_rate, 175.0); t.ch_r.xfmr_lp.set_lp(os_rate, 175.0)
+    t.ch_l.xt_lp.set_lp(rate, 2800.0); t.ch_r.xt_lp.set_lp(rate, 2800.0)
+    t.ch_l.hiss_lp.set_lp(rate, tm_cap_hz(rate, 13500.0)); t.ch_r.hiss_lp.set_lp(rate, tm_cap_hz(rate, 13500.0))
+    t.ch_l.hiss_hp.set_lp(rate, 90.0); t.ch_r.hiss_hp.set_lp(rate, 90.0)
+    t.ch_l.hiss_pink.set_lp(rate, 1400.0); t.ch_r.hiss_pink.set_lp(rate, 1400.0)
+}
+
+priv fn tm_configure(mut t: TapeMachine, rate: SampleRate, seed: u64) {
+    t.host_seed = seed
+    tm_recalc_coeffs(mut t, rate)
+    t.ch_l.wow_dly.prepare(rate, TM_WOW_MAX_S)
+    t.ch_r.wow_dly.prepare(rate, TM_WOW_MAX_S)
+    t.reset(seed)
+}
+
+/// Updates `TapeSpec` coefficients in place while preserving filter, Jiles-Atherton, wow/flutter,
+/// and host `StreamSpec.seed` state. Re-enabling wow/flutter from a fully disabled state clears
+/// the wow delay lines so stale pre-disable samples are never replayed.
+pub fn TapeMachine.set_spec(mut t: TapeMachine, spec: TapeSpec) {
+    let had_wow = t.has_wow
+    t.spec = spec
+    let r = t.rate
+    tm_recalc_coeffs(mut t, r)
+    if !had_wow && t.has_wow {
+        t.ch_l.wow_dly.reset()
+        t.ch_r.wow_dly.reset()
+    }
+}
+
+@inline
+pub fn TapeMachine.oversample_factor(t: TapeMachine) -> u64 { t.os_factor }
+
+@inline
+@budget(max_heap_allocs: 0)
+priv fn tm_nonlin(mut ch: TmChan, x: f32, xfmr_amt: f32, h_scale: f64, m_scale: f64, a: f64, k: f64, c: f64) -> f32 {
+    let lf = clamp_f32(ch.xfmr_lp.step_lp(x), -2.5, 2.5)
+    let u = x + xfmr_amt * (0.38 * lf * lf - 0.22 * lf * lf * lf)
+    let m = tm_ja_step(mut ch.ja, u.to_f64() * h_scale, a, k, c)
+    (m * m_scale).to_f32()
+}
+
+@inline
+@budget(max_heap_allocs: 0)
+priv fn tm_step_chan(mut ch: TmChan, x_in: f32, fac: u64, in_g: f32, xfmr: f32, hs: f64, ms: f64, a: f64, k: f64, c: f64) -> f32 {
+    let x = ch.pre.step(tm_clean(x_in) * in_g)
+    let y = if fac == 4 {
+        let (ua, ub) = ch.up1.upsample(x)
+        let (u0, u1) = ch.up2.upsample(ua)
+        let (u2, u3) = ch.up2.upsample(ub)
+        let s0 = tm_nonlin(mut ch, u0, xfmr, hs, ms, a, k, c)
+        let s1 = tm_nonlin(mut ch, u1, xfmr, hs, ms, a, k, c)
+        let s2 = tm_nonlin(mut ch, u2, xfmr, hs, ms, a, k, c)
+        let s3 = tm_nonlin(mut ch, u3, xfmr, hs, ms, a, k, c)
+        let da = ch.dn2.downsample(s0, s1)
+        let db = ch.dn2.downsample(s2, s3)
+        ch.dn1.downsample(da, db)
+    } else if fac == 2 {
+        let (u0, u1) = ch.up1.upsample(x)
+        let s0 = tm_nonlin(mut ch, u0, xfmr, hs, ms, a, k, c)
+        let s1 = tm_nonlin(mut ch, u1, xfmr, hs, ms, a, k, c)
+        ch.dn1.downsample(s0, s1)
+    } else {
+        tm_nonlin(mut ch, x, xfmr, hs, ms, a, k, c)
+    }
+    let d = ch.de.step(y)
+    let g = ch.gap_lp.step(d)
+    let b = ch.ripple.step(ch.bump.step(ch.sub_hp.step(g)))
+    ch.dc.step(b)
+}
+
+@inline
+@budget(max_heap_allocs: 0)
+priv fn tm_hiss_step(mut ch: TmChan, gain: f32) -> f32 {
+    let w = rng_bipolar(mut ch.rng)
+    let pk = ch.hiss_pink.step_lp(w)
+    let shaped = 0.55 * w + 0.65 * pk
+    let bp = ch.hiss_hp.step_hp(ch.hiss_lp.step_lp(shaped))
+    bp * gain
+}
+
+/// Processes one stereo frame through the tape machine (zero-alloc, NaN-safe).
+@budget(max_heap_allocs: 0)
+pub fn TapeMachine.step(mut t: TapeMachine, l_in: f32, r_in: f32) -> (f32, f32) {
+    t.blend(l_in, r_in, 0.0, 0.0, 1.0, 1.0)
+}
+
+/// Bloodline supplies the original pair delayed by the filter peak. Blend before the
+/// moving read head so there are no two different delays at partial Mix.
+@budget(max_heap_allocs: 0)
+pub fn TapeMachine.blend(mut t: TapeMachine, l_in: f32, r_in: f32, dry_l: f32, dry_r: f32, mix: f32, hiss: f32) -> (f32, f32) {
+    if !t.spec.enabled {
+        return (if std.f32.is_finite(l_in) { l_in } else { 0.0 }, if std.f32.is_finite(r_in) { r_in } else { 0.0 })
+    }
+    let fac = t.os_factor
+    let l = tm_step_chan(mut t.ch_l, l_in, fac, t.in_gain, t.xfmr_amt, t.h_scale, t.m_scale, t.ja_a, t.ja_k, t.ja_c) * t.cal_out
+    let r = tm_step_chan(mut t.ch_r, r_in, fac, t.in_gain, t.xfmr_amt, t.h_scale, t.m_scale, t.ja_a, t.ja_k, t.ja_c) * t.cal_out
+
+    if t.xt_gain > 0.0 {
+        let xl = t.ch_l.xt_lp.step_lp(l)
+        let xr = t.ch_r.xt_lp.step_lp(r)
+        l = l + t.xt_gain * xr
+        r = r + t.xt_gain * xl
+    }
+
+    l = dry_l * (1.0 - mix) + l * mix
+    r = dry_r * (1.0 - mix) + r * mix
+    if t.has_wow {
+        let dt = t.rate.dt()
+        let sr = t.rate.hz()
+        let n1 = t.ph_w1 + 0.61 * dt; t.ph_w1 = if n1 >= 1.0 { n1 - 1.0 } else { n1 }
+        let n2 = t.ph_w2 + 1.37 * dt; t.ph_w2 = if n2 >= 1.0 { n2 - 1.0 } else { n2 }
+        let n3 = t.ph_f1 + 7.30 * dt; t.ph_f1 = if n3 >= 1.0 { n3 - 1.0 } else { n3 }
+        let n4 = t.ph_f2 + 12.9 * dt; t.ph_f2 = if n4 >= 1.0 { n4 - 1.0 } else { n4 }
+        let drift = t.wow_noise_lp.step_lp(rng_bipolar(mut t.wow_rng)).to_f64() * 3.0
+        let mod_s = t.wow_amp1_s * fast_sin01(t.ph_w1.to_f32()).to_f64()
+            + t.wow_amp2_s * fast_sin01(t.ph_w2.to_f32()).to_f64()
+            + t.wow_ampn_s * clamp_f64(drift, -1.5, 1.5)
+            + t.flt_amp1_s * fast_sin01(t.ph_f1.to_f32()).to_f64()
+            + t.flt_amp2_s * fast_sin01(t.ph_f2.to_f32()).to_f64()
+        let center = if t.spec.fixed_transport { std.f64.round(t.wow_center_s * sr) } else { t.wow_center_s * sr }
+        let d_samp = clamp_f64(center + mod_s * sr * mix.to_f64(), 1.5, (TM_WOW_MAX_S - 0.0005) * sr)
+        t.ch_l.wow_dly.write(l)
+        t.ch_r.wow_dly.write(r)
+        l = t.ch_l.wow_dly.read_lagrange3(d_samp)
+        r = t.ch_r.wow_dly.read_lagrange3(d_samp)
+    }
+
+    if t.hiss_gain > 0.0 {
+        l = l + tm_hiss_step(mut t.ch_l, t.hiss_gain * hiss * mix)
+        r = r + tm_hiss_step(mut t.ch_r, t.hiss_gain * hiss * mix)
+    }
+
+    let ol = denorm_guard(l * t.out_gain)
+    let or = denorm_guard(r * t.out_gain)
+    (if std.f32.is_finite(ol) { ol } else { 0.0 }, if std.f32.is_finite(or) { or } else { 0.0 })
+}
+
+/// Processes a stereo [[AudioBuffer]] offline through the tape machine.
+pub fn TapeMachine.process_buffer(mut t: TapeMachine, input: AudioBuffer) -> AudioBuffer {
+    let frames = input.frames()
+    let out = AudioBuffer.silent(input.sample_rate, frames)
+    if frames == 0 { return out }
+    let rate = SampleRate.from_hz(input.sample_rate) ?? SampleRate.studio()
+    if rate.hz_u32() != t.rate.hz_u32() {
+        t.prepare(StreamSpec { rate, seed: TM_HOST_SALT })
+    } else {
+        t.reset(TM_HOST_SALT)
+    }
+    let io = StereoBlock {}
+    let key = StereoBlock {}
+    let m = Meter {}
+    let pos: u64 = 0
+    while pos < frames {
+        let take = if pos + QUANTUM <= frames { QUANTUM } else { frames - pos }
+        for i in 0..take {
+            io.l[i] = input.samples[(pos + i) * 2]
+            io.r[i] = input.samples[(pos + i) * 2 + 1]
+        }
+        t.process(ProcessContext { frame: pos, lo: 0, hi: take }, key, mut io, mut m)
+        for i in 0..take {
+            out.samples[(pos + i) * 2] = io.l[i]
+            out.samples[(pos + i) * 2 + 1] = io.r[i]
+        }
+        pos += take
+    }
+    out
+}
+
+impl Module for TapeMachine {
+    fn prepare(mut t: TapeMachine, spec: StreamSpec) {
+        tm_configure(mut t, spec.rate, spec.seed)
+    }
+
+    fn reset(mut t: TapeMachine, seed: u64) {
+        t.host_seed = seed
+        let base_seed = tm_mix_seed(seed, t.spec.seed.to_u64())
+        t.wow_rng = hash_event_seed(base_seed, 300u32, 0u32)
+        tm_chan_reset(mut t.ch_l, hash_event_seed(base_seed, 300u32, 1u32))
+        tm_chan_reset(mut t.ch_r, hash_event_seed(base_seed, 300u32, 2u32))
+        t.wow_noise_lp.reset()
+        t.ph_w1 = 0.0
+        t.ph_w2 = 0.31
+        t.ph_f1 = 0.17
+        t.ph_f2 = 0.63
+    }
+}
+
+impl Effect for TapeMachine {
+    @budget(max_heap_allocs: 0)
+    fn process(mut t: TapeMachine, ctx: ProcessContext, _key: StereoBlock, mut io: StereoBlock, mut _m: Meter) {
+        let lo = ctx.lo
+        let hi = if ctx.hi > QUANTUM { QUANTUM } else { ctx.hi }
+        if lo >= hi { return }
+        if lo == 0 {
+            tm_chan_flush(mut t.ch_l)
+            tm_chan_flush(mut t.ch_r)
+            t.wow_noise_lp.flush()
+        }
+        for i in lo..hi {
+            let (ol, or) = t.step(io.l[i], io.r[i])
+            io.l[i] = ol
+            io.r[i] = or
+        }
+    }
+
+    fn latency(t: TapeMachine) -> u32 {
+        if !t.spec.enabled || !t.has_wow { 0u32 } else { t.rate.frames(t.wow_center_s).to_u32() }
+    }
+}
+
+test "dsp.tape: set_spec preserves running filter, hysteresis, wow state, and host_seed" {
+    let sp = TapeSpec.ampex_300_15ips()
+    let host_seed: u64 = 0xCAFE_BABE_1234_5678u64
+    let a = TapeMachine.new(sp)
+    let b = TapeMachine.new(sp)
+    let ss = StreamSpec { rate: SampleRate.studio(), seed: host_seed }
+    a.prepare(ss)
+    b.prepare(ss)
+    for i in 0..400 {
+        let x = (0.4 * std.f64.sin(std.f64.TAU * 220.0 * i.to_f64() / 48000.0)).to_f32()
+        let _ = a.step(x, -x * 0.7)
+        let _ = b.step(x, -x * 0.7)
+    }
+    // Re-applying the same spec mid-stream must be bit-identical to uninterrupted processing.
+    a.set_spec(sp)
+    assert a.host_seed == host_seed
+    for i in 400..600 {
+        let x = (0.4 * std.f64.sin(std.f64.TAU * 220.0 * i.to_f64() / 48000.0)).to_f32()
+        let (al, ar) = a.step(x, -x * 0.7)
+        let (bl, br) = b.step(x, -x * 0.7)
+        assert std.f32.to_bits(al) == std.f32.to_bits(bl)
+        assert std.f32.to_bits(ar) == std.f32.to_bits(br)
+    }
+    // Changing output_db updates gain without wiping the wow delay line or host_seed.
+    let sp2 = sp
+    sp2.output_db = sp.output_db - 6.0
+    a.set_spec(sp2)
+    assert a.host_seed == host_seed
+    let x = (0.4 * std.f64.sin(std.f64.TAU * 220.0 * 600.0 / 48000.0)).to_f32()
+    let (al, _) = a.step(x, -x * 0.7)
+    let (bl, _) = b.step(x, -x * 0.7)
+    assert bl.abs() > 0.01 && (al / bl - db_to_lin(-6.0)).abs() < 1.0e-4
+}
+
+test "dsp.tape: re-enabling wow after bypassed silence does not replay stale delay samples" {
+    let on = TapeSpec.ampex_300_15ips()
+    on.noise_db = -140.0
+    on.wow_pct = 0.12
+    on.flutter_pct = 0.06
+    let off = on
+    off.wow_pct = 0.0
+    off.flutter_pct = 0.0
+    let tm = TapeMachine.new(on)
+    tm.prepare(StreamSpec { rate: SampleRate.studio(), seed: 7u64 })
+    // Feed a loud pulse into the ~3 ms wow delay line, then immediately disable wow/flutter.
+    for i in 0..64 {
+        let x: f32 = if i < 32 { 0.8 } else { -0.8 }
+        let _ = tm.step(x, -x)
+    }
+    tm.set_spec(off)
+    // Run 1 s of silence while wow is bypassed so all filters settle to zero.
+    for _ in 0..48000 {
+        let _ = tm.step(0.0, 0.0)
+    }
+    // Re-enable wow/flutter with hiss off: no stale pulse may emerge from the delay line.
+    tm.set_spec(on)
+    let pk: f32 = 0.0
+    for _ in 0..512 {
+        let (l, r) = tm.step(0.0, 0.0)
+        if l.abs() > pk { pk = l.abs() }
+        if r.abs() > pk { pk = r.abs() }
+    }
+    assert pk < 1.0e-6
+}
+
+test "dsp.tape: flutter-only reactivation at 44.1 and 96 kHz matches split vs contiguous" {
+    let r96 = SampleRate.from_hz(96000u32) catch { _ => { assert false; return } }
+    let rates: [SampleRate; 2] = [SampleRate.cd(), r96]
+    let on = TapeSpec.ampex_300_15ips()
+    on.noise_db = -140.0; on.wow_pct = 0.0; on.flutter_pct = 0.08
+    let off = on; off.flutter_pct = 0.0
+    let key = StereoBlock {}; let m = Meter {}
+    for rate in rates {
+        let ss = StreamSpec { rate, seed: 23u64 }
+        let tc = TapeMachine.new(on); tc.prepare(ss)
+        let ts = TapeMachine.new(on); ts.prepare(ss)
+        let td = TapeMachine.new(off); td.prepare(ss)
+        let frame: u64 = 0
+        // Feed a loud 64-frame pulse while flutter-only is active, then bypass for 1 s of silence.
+        let pc = StereoBlock {}; let ps = StereoBlock {}
+        for i in 0..QUANTUM {
+            let x: f32 = if i < 32 { 0.8 } else { -0.8 }
+            pc.l[i] = x; pc.r[i] = -x; ps.l[i] = x; ps.r[i] = -x
+        }
+        tc.process(ProcessContext { frame, lo: 0, hi: QUANTUM }, key, mut pc, mut m)
+        ts.process(ProcessContext { frame, lo: 0, hi: 19 }, key, mut ps, mut m)
+        ts.process(ProcessContext { frame, lo: 19, hi: QUANTUM }, key, mut ps, mut m)
+        frame += QUANTUM
+        tc.set_spec(off); ts.set_spec(off)
+        let sil_q = (rate.frames(1.0) + QUANTUM - 1) / QUANTUM
+        for _ in 0..sil_q {
+            let zc = StereoBlock {}; let zs = StereoBlock {}
+            tc.process(ProcessContext { frame, lo: 0, hi: QUANTUM }, key, mut zc, mut m)
+            ts.process(ProcessContext { frame, lo: 0, hi: 13 }, key, mut zs, mut m)
+            ts.process(ProcessContext { frame, lo: 13, hi: 37 }, key, mut zs, mut m)
+            ts.process(ProcessContext { frame, lo: 37, hi: QUANTUM }, key, mut zs, mut m)
+            frame += QUANTUM
+        }
+        // Reactivate flutter-only: 16 silent quantums must not replay the stale pulse and must match split.
+        tc.set_spec(on); ts.set_spec(on)
+        let pk: f32 = 0.0
+        for _ in 0..16 {
+            let zc = StereoBlock {}; let zs = StereoBlock {}
+            tc.process(ProcessContext { frame, lo: 0, hi: QUANTUM }, key, mut zc, mut m)
+            ts.process(ProcessContext { frame, lo: 0, hi: 13 }, key, mut zs, mut m)
+            ts.process(ProcessContext { frame, lo: 13, hi: 37 }, key, mut zs, mut m)
+            ts.process(ProcessContext { frame, lo: 37, hi: QUANTUM }, key, mut zs, mut m)
+            for i in 0..QUANTUM {
+                assert zc.l[i].to_bits() == zs.l[i].to_bits() && zc.r[i].to_bits() == zs.r[i].to_bits()
+                if zc.l[i].abs() > pk { pk = zc.l[i].abs() }
+                if zc.r[i].abs() > pk { pk = zc.r[i].abs() }
+            }
+            frame += QUANTUM
+        }
+        assert pk < 1.0e-6
+        // Follow with 8 quantums of a 440 Hz tone: split matches contiguous bit-for-bit and flutter is active.
+        let diff_pk: f32 = 0.0
+        for q in 0..8 {
+            let ic = StereoBlock {}; let isb = StereoBlock {}; let idry = StereoBlock {}
+            for i in 0..QUANTUM {
+                let t = (q * QUANTUM + i).to_f64() * rate.dt()
+                let x = (0.4 * std.f64.sin(std.f64.TAU * 440.0 * t)).to_f32()
+                ic.l[i] = x; ic.r[i] = -0.7 * x; isb.l[i] = x; isb.r[i] = -0.7 * x; idry.l[i] = x; idry.r[i] = -0.7 * x
+            }
+            tc.process(ProcessContext { frame, lo: 0, hi: QUANTUM }, key, mut ic, mut m)
+            ts.process(ProcessContext { frame, lo: 0, hi: 13 }, key, mut isb, mut m)
+            ts.process(ProcessContext { frame, lo: 13, hi: 37 }, key, mut isb, mut m)
+            ts.process(ProcessContext { frame, lo: 37, hi: QUANTUM }, key, mut isb, mut m)
+            td.process(ProcessContext { frame: q * QUANTUM, lo: 0, hi: QUANTUM }, key, mut idry, mut m)
+            for i in 0..QUANTUM {
+                assert ic.l[i].to_bits() == isb.l[i].to_bits() && ic.r[i].to_bits() == isb.r[i].to_bits()
+                let d = (ic.l[i] - idry.l[i]).abs()
+                if d > diff_pk { diff_pk = d }
+            }
+            frame += QUANTUM
+        }
+        assert diff_pk > 0.01
+    }
+}

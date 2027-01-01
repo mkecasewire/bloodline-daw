@@ -117,6 +117,7 @@ test "drum note off releases every overlapping hit even with a long decay" {
     for all in [true, false] {
         let i = pure(DRUMS)
         assert i.set(4, 8.0)
+        if !all { assert i.set(catalog.pad_stop_index(0), 1.0) }
         for k in 0..4 {
             assert i.note_on(36, 1.0)
             let _ = play(mut i, sample, 128)
@@ -282,4 +283,33 @@ test "layers in a blend keep their places, and a wide blend goes through the who
         assert (l2[1000] == 0.0 || r2[1000] == 0.0) == narrow
         sides[0] = 2.0
     }
+}
+
+test "a pad can stop with the key using its release while another plays to the end" {
+    let sample = Vec.filled(24000, 0.5f32)
+    // Default (0): plays to the end after note_off.
+    let free = pure(DRUMS)
+    assert free.set(4, 8.0) && free.note_on(36, 1.0)
+    let _ = play(mut free, sample, 128)
+    free.note_off(36)
+    let after_free = play(mut free, sample, 2400)
+    assert after_free[2300] > 0.2
+    // Stop with the key (1) with a short release (0.01 s).
+    let short_pad = pure(DRUMS)
+    assert short_pad.set(4, 8.0) && short_pad.set(catalog.pad_stop_index(0), 1.0) && short_pad.set(catalog.pad_release_index(0), 0.01)
+    assert short_pad.note_on(36, 1.0)
+    let before_short = play(mut short_pad, sample, 128)
+    short_pad.note_off(36)
+    let after_short = play(mut short_pad, sample, 2400)
+    assert (before_short[127] - after_short[0]).abs() < 0.01
+    assert largest_step(after_short) < 0.01
+    assert after_short[1000] < 0.01
+    // Longer release (0.2 s) stays louder after note_off.
+    let long_pad = pure(DRUMS)
+    assert long_pad.set(4, 8.0) && long_pad.set(catalog.pad_stop_index(0), 1.0) && long_pad.set(catalog.pad_release_index(0), 0.2)
+    assert long_pad.note_on(36, 1.0)
+    let _ = play(mut long_pad, sample, 128)
+    long_pad.note_off(36)
+    let after_long = play(mut long_pad, sample, 2400)
+    assert after_long[1000] > 0.1
 }

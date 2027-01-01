@@ -1,0 +1,10 @@
+/// The keyboards of the organs and accordion.
+namespace bloodsound
+
+// The organ treats pressure on one note as a move of the whole pedal. Let velocity move it only at the factory setting.
+priv fn tonewheel_send(mut s: Stream<Resampled<TonewheelOrgan>>, g: Gesture) {
+    if g is .Touch { note: .Some(_), axis: .Pressure, .. } && s.play.inner.table.find(ParamId.of("organ.swell")) is .Some(k) {
+        if s.play.inner.table.goal_at(k).raw() != s.play.inner.table.descs_view()[k].nominal { return }
+    }
+    s.play.send(g, s.frame())
+}

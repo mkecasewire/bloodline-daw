@@ -17,6 +17,10 @@ The short slider [pans](words.md#pan) the sound between speakers. **C** is centr
 - **M** [mutes](words.md#mute) a track. Click it again to bring the track back.
 - **S** [solos](words.md#solo) a track. Solo the bass and drums together to check their balance.
   **Clear solo** brings back the other tracks, leaving muted tracks muted.
+- To keep a guide track playing alongside every solo, **Ctrl+click S** on its header, mixer strip or launcher column.
+  You can also open the track menu and choose **Send and delay › Always heard with a solo**.
+  **S+** marks the track. Click it normally to solo it, or Ctrl+click again to remove the mark.
+  On a group the mark includes all its tracks. Muting a track or a group still silences it.
 - To lower just one audio [clip](words.md#clip), select its name strip. Click [**Gain**](words.md#gain) in the
   clip panel, type `-6` and press **Enter** to cut 6 [dB](words.md#db).
 

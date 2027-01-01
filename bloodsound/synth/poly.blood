@@ -1,0 +1,734 @@
+/// Zero-allocation polyphonic voice allocator `Poly<V>` supporting `.Keys(n)` with spare-voice
+/// steal crossfades, `.Legato(n)` slurred lines, `.Strings(StringSet)` legato routing, `.OneBody(n)` shared-body routing,
+/// continuous sustain/half-pedal, sostenuto, soft pedal, and pre-allocated `HitStamp` capture.
+namespace bloodsound
+
+priv const PO_DEFAULT_HIT_CAP: u64 = 2048
+priv const PO_PEDAL_EPS: f32 = 1.0e-4
+priv const PO_LN2: f64 = 0.6931471805599453
+priv const PO_SPARE_VOICES: u64 = 2
+/// A line is slurred when the last note ended at most this long ago.
+priv const PO_SLUR_GAP_MS: f32 = 15.0
+/// Notes struck closer together than this are a chord.
+priv const PO_CHORD_MS: f32 = 10.0
+/// Notes that start within this time on a stringed instrument are one strum.
+priv const PO_STRUM_MS: f32 = 70.0
+priv const PO_VAR_TRACK: u32 = 77u32
+priv const PO_NOTE_TRACK: u32 = 101u32
+priv const PO_RESET_TRACK: u32 = 31u32
+
+/// Explicit lifecycle state of one slot in `Poly<V>`.
+@derive(Copy, Eq, Show)
+pub enum VoiceState {
+    Idle
+    Held
+    Sustained
+    Ringing
+    Fading
+}
+
+@derive(Copy)
+priv struct PoSlot {
+    state: VoiceState = .Idle
+    note: NoteRef = NoteRef { key: 0u8, channel: 0u8 }
+    sost_latched: bool = false
+    has_pending_hit: bool = false
+    peak: f32 = 0.0
+    age: u64 = 0
+    fade_rem: u64 = 0
+    fade_inv: f32 = 0.0
+    pending_hit: u64 = 0
+    on_frame: u64 = 0
+    off_frame: u64 = 0
+}
+
+@inline
+priv fn po_is_live_nf(st: VoiceState) -> bool {
+    st is .Held || st is .Sustained || st is .Ringing
+}
+
+@inline
+priv fn po_is_released(st: VoiceState) -> bool {
+    st is .Sustained || st is .Ringing
+}
+
+/// Polyphonic voice allocator driving a caller-supplied pool of `V` voices into a `ZoneBus`.
+pub struct Poly<V> {
+    pub voices: Vec<V>
+    priv slots: Vec<PoSlot>
+    priv plan: VoicePlan
+    priv steal: Steal
+    priv rate: SampleRate
+    priv seed: u64
+    priv seq: u64
+    priv a4_hz: f32
+    priv var_cents: f32
+    priv var_gain_db: f32
+    priv undamped_from: u8
+    priv stem_id: u16
+    priv fade_ms: f32
+    priv fade_frames: u64
+    priv sustain: f32
+    priv sostenuto: f32
+    priv soft: f32
+    priv one_body_held: u64
+    priv ob_held_lo: u64
+    priv ob_held_hi: u64
+    priv hits: Vec<HitStamp>
+    priv hit_len: u64
+    priv scratch: ZoneBus
+    /// Frame of the next sample to render, so releases can be dated.
+    priv now: u64
+    /// When true (v4 horns only), `.Legato` re-tongues a live same-key voice within 25 ms of release.
+    priv retongue_same_key: bool
+    /// How long after release a new pitch can continue the previous voice.
+    pub slur_gap_ms: f32 = PO_SLUR_GAP_MS
+}
+
+/// Returns the recommended voice-pool size for `plan` (includes 2 fade spares for `.Keys`).
+pub fn Poly.needed_voices(plan: VoicePlan) -> u64 {
+    match plan {
+        .Keys(n) => std.num.max(1, n.to_u64()) + PO_SPARE_VOICES
+        .Legato(n) => std.num.max(1, n.to_u64()) + PO_SPARE_VOICES
+        .Strings(s) => std.num.max(1u64, std.num.min(8u64, s.count.to_u64()))
+        .OneBody(_) => 1
+    }
+}
+
+/// Constructs a `Poly<V>` over `voices` using `plan`.
+pub fn Poly.new<V>(plan: VoicePlan, move voices: Vec<V>) -> Poly<V> {
+    let n = voices.len()
+    let rate = SampleRate.studio()
+    let fade_ms: f32 = 4.0
+    Poly {
+        voices: move voices
+        slots: Vec.filled(n, PoSlot {})
+        plan
+        steal: .Quietest
+        rate
+        seed: 1
+        seq: 0
+        a4_hz: 440.0
+        var_cents: 0.0
+        var_gain_db: 0.0
+        undamped_from: 128u8
+        stem_id: 0u16
+        fade_ms
+        fade_frames: std.num.max(1, rate.frames_ms(fade_ms))
+        sustain: 0.0
+        sostenuto: 0.0
+        soft: 0.0
+        one_body_held: 0
+        ob_held_lo: 0
+        ob_held_hi: 0
+        hits: []
+        hit_len: 0
+        scratch: ZoneBus {}
+        now: 0
+        retongue_same_key: false
+    }
+}
+
+/// Enables continuous-air-column same-key re-tonguing in `.Legato` (default `false`; v4 horns only).
+pub fn Poly.set_retongue_same_key<V>(mut p: Poly<V>, on: bool) { p.retongue_same_key = on }
+
+/// Selects the voice-stealing policy used by `.Keys(n)` when all `n` slots are busy.
+pub fn Poly.set_steal<V>(mut p: Poly<V>, steal: Steal) {
+    p.steal = steal
+}
+
+/// Sets concert A4 tuning reference in Hz, clamped to `[400.0, 480.0]`.
+pub fn Poly.set_tuning_hz<V>(mut p: Poly<V>, a4_hz: f32) {
+    if std.f32.is_finite(a4_hz) {
+        p.a4_hz = clamp_f32(a4_hz, 400.0, 480.0)
+    }
+}
+
+/// Sets deterministic per-key pitch (cents) and velocity-gain (dB) variance.
+pub fn Poly.set_variance<V>(mut p: Poly<V>, cents: f32, gain_db: f32) {
+    p.var_cents = if std.f32.is_finite(cents) && cents > 0.0 { cents } else { 0.0 }
+    p.var_gain_db = if std.f32.is_finite(gain_db) && gain_db > 0.0 { gain_db } else { 0.0 }
+}
+
+/// Sets the lowest MIDI key without a damper (`128` damps all keys; piano typically uses `89`).
+pub fn Poly.set_undamped_from<V>(mut p: Poly<V>, midi: u8) {
+    p.undamped_from = midi
+}
+
+/// Sets the stem identifier stamped onto recorded `HitStamp` entries.
+pub fn Poly.set_stem_id<V>(mut p: Poly<V>, stem: u16) {
+    p.stem_id = stem
+}
+
+/// Sets the rate-aware steal fade-out duration in milliseconds (default `4.0`).
+pub fn Poly.set_fade_ms<V>(mut p: Poly<V>, ms: f32) {
+    let clean = if std.f32.is_finite(ms) && ms > 0.0 { ms } else { 0.0 }
+    p.fade_ms = clean
+    p.fade_frames = if clean > 0.0 { std.num.max(1, p.rate.frames_ms(clean)) } else { 0 }
+}
+
+/// Pre-allocates the fixed-capacity `HitStamp` buffer so `note_on` and `render` never allocate.
+pub fn Poly.prepare_hits<V>(mut p: Poly<V>, cap: u64) {
+    p.hits = Vec.filled(cap, HitStamp {})
+    p.hit_len = 0
+    for sl in mut p.slots {
+        sl.has_pending_hit = false
+    }
+}
+
+/// Prepares every voice for `spec`, updates the rate-aware fade length, and ensures hit capacity.
+pub fn Poly.prepare<V: Module>(mut p: Poly<V>, spec: StreamSpec) {
+    p.rate = spec.rate
+    p.seed = spec.seed
+    p.fade_frames = if p.fade_ms > 0.0 { std.num.max(1, spec.rate.frames_ms(p.fade_ms)) } else { 0 }
+    for v in mut p.voices {
+        v.prepare(spec)
+    }
+    if p.hits.len() < PO_DEFAULT_HIT_CAP {
+        p.prepare_hits(PO_DEFAULT_HIT_CAP)
+    } else {
+        p.hit_len = 0
+    }
+}
+
+/// Resets all voices, slot states, pedals, and recorded hits.
+pub fn Poly.reset<V: Module>(mut p: Poly<V>, seed: u64) {
+    p.seed = seed
+    p.seq = 0
+    p.sustain = 0.0
+    p.sostenuto = 0.0
+    p.soft = 0.0
+    p.one_body_held = 0
+    p.ob_held_lo = 0
+    p.ob_held_hi = 0
+    p.hit_len = 0
+    p.now = 0
+    for i in 0..p.voices.len() {
+        p.voices[i].reset(hash_event_seed(seed, PO_RESET_TRACK, i.to_u32()))
+        p.slots[i] = PoSlot {}
+    }
+    p.scratch.clear()
+}
+
+@inline
+priv fn po_slot_felt<V>(p: Poly<V>, idx: u64) -> f32 {
+    let sl = p.slots[idx]
+    if sl.note.key >= p.undamped_from { return 0.0 }
+    if sl.state is .Held || sl.sost_latched { return 0.0 }
+    clamp_f32(1.0 - p.sustain, 0.0, 1.0)
+}
+
+@inline
+priv fn po_begin_fade<V>(mut p: Poly<V>, idx: u64) {
+    if p.fade_frames == 0 {
+        p.slots[idx].state = .Idle
+        p.slots[idx].sost_latched = false
+        p.slots[idx].has_pending_hit = false
+        p.slots[idx].fade_rem = 0
+        p.slots[idx].fade_inv = 0.0
+        return
+    }
+    p.slots[idx].state = .Fading
+    p.slots[idx].sost_latched = false
+    p.slots[idx].fade_rem = p.fade_frames
+    p.slots[idx].fade_inv = 1.0 / (p.fade_frames + 1).to_f32()
+}
+
+priv fn po_pitch_and_vel<V>(p: Poly<V>, key: u8, vel: Norm) -> (f32, f32) {
+    let cents_off: f32 = 0.0
+    let gain_mul: f32 = 1.0
+    if p.var_cents > 0.0 || p.var_gain_db > 0.0 {
+        let rng = hash_event_seed(p.seed, PO_VAR_TRACK, key.to_u32())
+        let c_u = rng_bipolar(mut rng)
+        let g_u = rng_bipolar(mut rng)
+        cents_off = c_u * p.var_cents
+        gain_mul = db_to_lin(g_u * p.var_gain_db)
+    }
+    let semi = (key.to_f64() - 69.0) + cents_off.to_f64() * 0.01
+    let hz = (p.a4_hz.to_f64() * std.f64.exp((semi / 12.0) * PO_LN2)).to_f32()
+    let v_eff = clamp_f32(vel.raw() * (1.0 - 0.25 * p.soft) * gain_mul, 0.0, 1.0)
+    (hz, v_eff)
+}
+
+@inline
+priv fn po_record_hit<V>(mut p: Poly<V>, slot: u64, note: NoteRef, vel: Norm, frame: u64) {
+    if p.hit_len < p.hits.len() {
+        let hi = p.hit_len
+        p.hits[hi] = HitStamp {
+            asked: frame
+            contact: frame
+            stem: p.stem_id
+            key: note.key
+            vel: vel.raw()
+        }
+        p.hit_len = hi + 1
+        p.slots[slot].pending_hit = hi
+        p.slots[slot].has_pending_hit = true
+    } else {
+        p.slots[slot].has_pending_hit = false
+    }
+}
+
+@inline
+priv fn po_capture_contact<V: Voice>(mut p: Poly<V>, slot: u64) {
+    if !p.slots[slot].has_pending_hit { return }
+    let cf = p.voices[slot].take_contact_frame()
+    if cf is .Some(f) {
+        let hi = p.slots[slot].pending_hit
+        if hi < p.hit_len {
+            p.hits[hi].contact = f
+        }
+        p.slots[slot].has_pending_hit = false
+    }
+}
+
+priv fn po_pick_victim<V: Voice>(p: Poly<V>) -> Option<u64> {
+    if p.steal is .SameKeyOnly { return .None }
+    let nv = p.slots.len()
+    let found_rel = false
+    let best_rel: u64 = 0
+    let best_rel_e: f32 = 0.0
+    let best_rel_age: u64 = std.u64.MAX
+
+    let found_held = false
+    let best_held: u64 = 0
+    let best_held_e: f32 = 0.0
+    let best_held_age: u64 = std.u64.MAX
+
+    let by_quiet = p.steal is .Quietest
+    for i in 0..nv {
+        let sl = p.slots[i]
+        if po_is_released(sl.state) {
+            let e = if by_quiet { sl.peak } else { 0.0 }
+            let better = if !found_rel {
+                true
+            } else if by_quiet {
+                e < best_rel_e || (e == best_rel_e && sl.age < best_rel_age)
+            } else {
+                sl.age < best_rel_age
+            }
+            if better {
+                found_rel = true
+                best_rel = i
+                best_rel_e = e
+                best_rel_age = sl.age
+            }
+        } else if sl.state is .Held {
+            let e = if by_quiet { sl.peak } else { 0.0 }
+            let better = if !found_held {
+                true
+            } else if by_quiet {
+                e < best_held_e || (e == best_held_e && sl.age < best_held_age)
+            } else {
+                sl.age < best_held_age
+            }
+            if better {
+                found_held = true
+                best_held = i
+                best_held_e = e
+                best_held_age = sl.age
+            }
+        }
+    }
+    if found_rel {
+        .Some(best_rel)
+    } else if found_held {
+        .Some(best_held)
+    } else {
+        .None
+    }
+}
+
+// A burst can fill both spares while older notes are still fading. Only reuse a fading
+// note that started on this very frame and so has not made a sound yet.
+priv fn po_pick_spare<V>(p: Poly<V>, frame: u64) -> Option<u64> {
+    let fresh: Option<u64> = .None
+    for i in 0..p.slots.len() {
+        if p.slots[i].state is .Idle { return .Some(i) }
+        if fresh.is_none() && p.slots[i].state is .Fading && p.slots[i].on_frame == frame { fresh = .Some(i) }
+    }
+    fresh
+}
+
+priv fn po_start_slot<V: Voice>(
+    mut p: Poly<V>,
+    idx: u64,
+    note: NoteRef,
+    vel: Norm,
+    frame: u64,
+    fresh: bool,
+) {
+    let (hz, v_eff) = po_pitch_and_vel(p, note.key, vel)
+    let nseed = hash_event_seed(p.seed, PO_NOTE_TRACK, (p.seq & 0xFFFF_FFFFu64).to_u32())
+    p.voices[idx].start(NoteStart {
+        note
+        hz
+        vel: v_eff
+        fresh
+        seed: nseed
+        asked_frame: frame
+    })
+    p.voices[idx].damper(0.0)
+    p.slots[idx].state = .Held
+    p.slots[idx].note = note
+    p.slots[idx].sost_latched = false
+    p.slots[idx].peak = vel.raw()
+    p.slots[idx].age = p.seq
+    p.slots[idx].on_frame = frame
+    p.slots[idx].fade_rem = 0
+    p.slots[idx].fade_inv = 0.0
+    p.seq += 1
+    po_record_hit(mut p, idx, note, vel, frame)
+}
+
+/// Starts `note` on a fresh voice, fading a repeat of the same key and stealing past `n`.
+priv fn po_strike<V: Voice>(mut p: Poly<V>, n: u32, note: NoteRef, vel: Norm, frame: u64) {
+    let nv = p.voices.len()
+    let .Some(target) = po_pick_spare(p, frame) else { return }
+    let active_nf: u64 = 0
+    for i in 0..nv {
+        if !po_is_live_nf(p.slots[i].state) { continue }
+        if p.slots[i].note == note { po_begin_fade(mut p, i) } else { active_nf += 1 }
+    }
+    if active_nf >= std.num.max(1, n.to_u64()) {
+        let .Some(victim) = po_pick_victim(p) else { return }
+        po_begin_fade(mut p, victim)
+    }
+    po_start_slot(mut p, target, note, vel, frame, true)
+}
+
+/// The sounding voice that `note` continues, nearest in pitch, or `.None` when it must be struck.
+priv fn po_pick_slur<V>(p: Poly<V>, note: NoteRef, frame: u64) -> Option<u64> {
+    let gap = p.rate.frames_ms(p.slur_gap_ms)
+    let chord = p.rate.frames_ms(PO_CHORD_MS)
+    let best: Option<u64> = .None
+    let best_d: u64 = std.u64.MAX
+    for i in 0..p.slots.len() {
+        let s = p.slots[i]
+        if !po_is_live_nf(s.state) || s.note.channel != note.channel { continue }
+        if !(s.state is .Held) && frame > s.off_frame + gap { continue }
+        // Repeating a key is always a new tongued note.
+        if s.note.key == note.key { return .None }
+        if frame <= s.on_frame + chord { continue }
+        let d = if s.note.key > note.key { (s.note.key - note.key).to_u64() } else { (note.key - s.note.key).to_u64() }
+        if d < best_d { best_d = d; best = .Some(i) }
+    }
+    best
+}
+
+/// String for `note`: the highest open string below it. Within a strummed chord a string sounds only one
+/// note, so the next one moves to the nearest lower string that is still free.
+priv fn po_pick_string<V>(p: Poly<V>, set: StringSet, note: NoteRef, frame: u64) -> u64 {
+    let first = set.pick_string(note.key)
+    let window = p.rate.frames_ms(PO_STRUM_MS)
+    let best = first
+    let open: u8 = 0u8
+    let found = false
+    for i in 0..std.num.min(p.slots.len(), std.num.min(8u64, set.count.to_u64())) {
+        let s = p.slots[i]
+        let taken = s.state is .Held && s.note != note && frame <= s.on_frame + window
+        if taken || set.open[i] > note.key || (found && set.open[i] <= open) { continue }
+        best = i
+        open = set.open[i]
+        found = true
+    }
+    best
+}
+
+/// Live same-key slot (held or released `<= 25 ms` ago) for continuous-air-column re-tonguing.
+priv fn po_pick_retongue<V>(p: Poly<V>, note: NoteRef, frame: u64) -> Option<u64> {
+    let gap = p.rate.frames_ms(25.0)
+    for i in 0..p.slots.len() {
+        let s = p.slots[i]
+        if po_is_live_nf(s.state) && s.note == note && (s.state is .Held || frame <= s.off_frame + gap) {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+/// Allocates or re-triggers a voice for `note` at `frame` with zero heap allocations.
+pub fn Poly.note_on<V: Voice>(mut p: Poly<V>, note: NoteRef, vel: Norm, frame: u64) {
+    let nv = p.voices.len()
+    if nv == 0 { return }
+    match p.plan {
+        .Keys(n) => po_strike(mut p, n, note, vel, frame)
+        .Legato(n) => {
+            if po_pick_slur(p, note, frame) is .Some(i) {
+                po_start_slot(mut p, i, note, vel, frame, false)
+            } else if p.retongue_same_key && po_pick_retongue(p, note, frame) is .Some(i) {
+                po_start_slot(mut p, i, note, vel, frame, false)
+            } else {
+                po_strike(mut p, n, note, vel, frame)
+            }
+        }
+        .Strings(set) => {
+            let raw = po_pick_string(p, set, note, frame)
+            let idx = if raw < nv { raw } else { 0 }
+            let fresh = !po_is_live_nf(p.slots[idx].state)
+            po_start_slot(mut p, idx, note, vel, frame, fresh)
+        }
+        .OneBody(_) => {
+            let keep_sost = p.slots[0].sost_latched
+            po_start_slot(mut p, 0, note, vel, frame, false)
+            p.slots[0].sost_latched = keep_sost
+            let k = (note.key & 127u8).to_u64()
+            if k < 64 {
+                let bit = 1u64 << k
+                if (p.ob_held_lo & bit) == 0 { p.ob_held_lo = p.ob_held_lo | bit; p.one_body_held += 1 }
+            } else {
+                let bit = 1u64 << (k - 64)
+                if (p.ob_held_hi & bit) == 0 { p.ob_held_hi = p.ob_held_hi | bit; p.one_body_held += 1 }
+            }
+        }
+    }
+}
+
+/// Releases `note`, honoring continuous sustain and latched sostenuto pedals.
+pub fn Poly.note_off<V: Voice>(mut p: Poly<V>, note: NoteRef, vel: Norm) {
+    let nv = p.voices.len()
+    if nv == 0 { return }
+    if p.plan is .OneBody(_) {
+        p.voices[0].release_note(note, vel.raw())
+        let k = (note.key & 127u8).to_u64()
+        let was_held = if k < 64 {
+            let bit = 1u64 << k
+            let had = (p.ob_held_lo & bit) != 0
+            if had { p.ob_held_lo = p.ob_held_lo ^ bit }
+            had
+        } else {
+            let bit = 1u64 << (k - 64)
+            let had = (p.ob_held_hi & bit) != 0
+            if had { p.ob_held_hi = p.ob_held_hi ^ bit }
+            had
+        }
+        if was_held && p.one_body_held > 0 {
+            p.one_body_held -= 1
+        }
+        if was_held && p.one_body_held == 0 {
+            if p.slots[0].sost_latched || p.sustain > PO_PEDAL_EPS {
+                p.slots[0].state = .Sustained
+            } else {
+                p.slots[0].state = .Ringing
+            }
+            let undamped = p.undamped_from == 0u8 || note.key >= p.undamped_from
+            let felt = if undamped || p.slots[0].sost_latched { 0.0 } else { clamp_f32(1.0 - p.sustain, 0.0, 1.0) }
+            p.voices[0].damper(felt)
+        }
+        return
+    }
+    for i in 0..nv {
+        if p.slots[i].state is .Held && p.slots[i].note == note {
+            p.voices[i].release_note(note, vel.raw())
+            p.slots[i].off_frame = p.now
+            if p.slots[i].sost_latched || p.sustain > PO_PEDAL_EPS {
+                p.slots[i].state = .Sustained
+            } else {
+                p.slots[i].state = .Ringing
+            }
+            p.voices[i].damper(po_slot_felt(p, i))
+        }
+    }
+}
+
+/// Sends a continuous `TouchAxis` target to one matching note or all live non-fading voices.
+pub fn Poly.touch<V: Voice>(
+    mut p: Poly<V>,
+    note: Option<NoteRef>,
+    axis: TouchAxis,
+    to: Norm,
+    over_ms: f32,
+) {
+    let nv = p.voices.len()
+    if nv == 0 { return }
+    if p.plan is .OneBody(_) {
+        if po_is_live_nf(p.slots[0].state) {
+            p.voices[0].touch(axis, to, over_ms)
+        }
+        return
+    }
+    for i in 0..nv {
+        if !po_is_live_nf(p.slots[i].state) { continue }
+        let hit = match note {
+            .None => true
+            .Some(nr) => p.slots[i].note == nr
+        }
+        if hit {
+            p.voices[i].touch(axis, to, over_ms)
+        }
+    }
+}
+
+/// Sends a pitch-bend target (semitones) to one matching note or all live non-fading voices.
+pub fn Poly.bend<V: Voice>(
+    mut p: Poly<V>,
+    note: Option<NoteRef>,
+    semitones: f32,
+    over_ms: f32,
+) {
+    let nv = p.voices.len()
+    if nv == 0 { return }
+    if p.plan is .OneBody(_) {
+        if po_is_live_nf(p.slots[0].state) {
+            p.voices[0].bend(semitones, over_ms)
+        }
+        return
+    }
+    for i in 0..nv {
+        if !po_is_live_nf(p.slots[i].state) { continue }
+        let hit = match note {
+            .None => true
+            .Some(nr) => p.slots[i].note == nr
+        }
+        if hit {
+            p.voices[i].bend(semitones, over_ms)
+        }
+    }
+}
+
+priv fn po_refresh_released<V: Voice>(mut p: Poly<V>) {
+    for i in 0..p.voices.len() {
+        if !po_is_released(p.slots[i].state) { continue }
+        if p.slots[i].sost_latched || p.sustain > PO_PEDAL_EPS {
+            p.slots[i].state = .Sustained
+        } else {
+            p.slots[i].state = .Ringing
+        }
+        p.voices[i].damper(po_slot_felt(p, i))
+    }
+}
+
+/// Updates sustain (continuous half-pedal), sostenuto (latches held notes at `>= 0.5`), or soft pedal.
+pub fn Poly.pedal<V: Voice>(mut p: Poly<V>, kind: PedalKind, to: Norm) {
+    let val = to.raw()
+    match kind {
+        .Sustain => {
+            p.sustain = val
+            po_refresh_released(mut p)
+        }
+        .Sostenuto => {
+            let prev = p.sostenuto
+            p.sostenuto = val
+            if prev < 0.5 && val >= 0.5 {
+                for i in 0..p.slots.len() {
+                    if p.slots[i].state is .Held {
+                        p.slots[i].sost_latched = true
+                    }
+                }
+            } else if prev >= 0.5 && val < 0.5 {
+                for sl in mut p.slots {
+                    sl.sost_latched = false
+                }
+                po_refresh_released(mut p)
+            }
+        }
+        .Soft => {
+            p.soft = val
+        }
+    }
+}
+
+/// Releases and damps all held and sustained voices immediately (ignoring pedals).
+pub fn Poly.all_notes_off<V: Voice>(mut p: Poly<V>) {
+    let is_ob = p.plan is .OneBody(_)
+    for i in 0..p.voices.len() {
+        let st = p.slots[i].state
+        if st is .Held || st is .Sustained {
+            p.voices[i].release(0.5)
+            p.slots[i].sost_latched = false
+            p.slots[i].state = .Ringing
+            let felt = if !is_ob && p.slots[i].note.key >= p.undamped_from { 0.0 } else { 1.0 }
+            p.voices[i].damper(felt)
+        }
+    }
+    p.one_body_held = 0
+    p.ob_held_lo = 0
+    p.ob_held_hi = 0
+}
+
+/// Clears `bus[ctx.lo..ctx.hi]`, renders all active and fading voices, and updates contact stamps.
+pub fn Poly.render<V: Voice>(mut p: Poly<V>, ctx: ProcessContext, mut bus: ZoneBus) -> f32 {
+    let hi = if ctx.hi > QUANTUM { QUANTUM } else { ctx.hi }
+    bus.clear_range(ctx.lo, hi)
+    if ctx.lo >= hi { return 0.0 }
+    let peak: f32 = 0.0
+    for i in 0..p.voices.len() {
+        let st = p.slots[i].state
+        if st is .Idle { continue }
+        if st is .Fading {
+            p.scratch.clear_range(ctx.lo, hi)
+            let vp = p.voices[i].render(ctx, mut p.scratch)
+            po_capture_contact(mut p, i)
+            let rem = p.slots[i].fade_rem
+            let inv = p.slots[i].fade_inv
+            let g0 = rem.to_f32() * inv
+            for k in ctx.lo..hi {
+                if rem > 0 {
+                    let g = rem.to_f32() * inv
+                    bus.f[k] = std.simd.f32x4.fma(p.scratch.f[k], std.simd.f32x4.splat(g), bus.f[k])
+                    rem -= 1
+                }
+            }
+            let fp = vp * g0
+            if fp > peak { peak = fp }
+            p.slots[i].fade_rem = rem
+            if rem == 0 {
+                p.slots[i].state = .Idle
+                p.slots[i].has_pending_hit = false
+            }
+        } else {
+            let vp = p.voices[i].render(ctx, mut bus)
+            // Keep the loudest frame of each 64-frame quantum across split calls.
+            p.slots[i].peak = if ctx.lo == 0 { vp } else { std.num.max(vp, p.slots[i].peak) }
+            if vp > peak { peak = vp }
+            po_capture_contact(mut p, i)
+            if hi == QUANTUM && po_is_released(st) && !p.voices[i].is_active() {
+                p.slots[i].state = .Idle
+                p.slots[i].sost_latched = false
+                p.slots[i].has_pending_hit = false
+            }
+        }
+    }
+    p.now = ctx.frame + hi
+    peak
+}
+
+/// Appends all recorded `HitStamp`s to `out` and resets the internal hit cursor.
+pub fn Poly.drain_hits<V>(mut p: Poly<V>, mut out: Vec<HitStamp>) {
+    for i in 0..p.hit_len {
+        out.push(p.hits[i])
+    }
+    p.hit_len = 0
+    for sl in mut p.slots {
+        sl.has_pending_hit = false
+    }
+}
+
+/// Returns the number of non-idle slots (including currently fading voices).
+pub fn Poly.active_count<V>(p: Poly<V>) -> u64 {
+    let c: u64 = 0
+    for i in 0..p.slots.len() {
+        if !(p.slots[i].state is .Idle) {
+            c += 1
+        }
+    }
+    c
+}
+
+/// Returns the current continuous sustain-pedal value in `[0.0, 1.0]`.
+@inline
+pub fn Poly.sustain_value<V>(p: Poly<V>) -> f32 {
+    p.sustain
+}
+
+/// Returns how open (`0.0` damped .. `1.0` lifted) the damper is for MIDI `key`.
+pub fn Poly.key_open<V>(p: Poly<V>, key: u8) -> f32 {
+    if key >= p.undamped_from { return 1.0 }
+    for i in 0..p.slots.len() {
+        let sl = p.slots[i]
+        if sl.note.key == key && (sl.state is .Held || sl.sost_latched) {
+            return 1.0
+        }
+    }
+    clamp_f32(p.sustain, 0.0, 1.0)
+}

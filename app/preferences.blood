@@ -524,6 +524,7 @@ pub fn Model.set_companion(mut m: Model, state: u32, plugins: u32, text: str) ->
     if m.prefs.installed_plugins && companion is .Missing && m.prefs.companion is .Looking { m.notice = "Plugins are unavailable because Bloodline could not start the companion." }
     m.prefs.companion = companion
     m.prefs.plugins = plugins
+    m.check_open_plugins()
     m.prefs.refused = if asking { text.clone() } else { "" }
     m.prefs.failed = if asking || text.is_empty() { [] } else { [line.clone() for line in text.split("\n")] }
     m.stale = true

@@ -91,6 +91,10 @@ test "a render keeps the distance to what it follows, and one made before track 
     assert s.set_video("Film.mp4", 1000.0, 2.0) && key_mark(s.p, 1) == 7990116898074160
     let id = tone(mut s, 6.0)
     assert s.freeze([(1, id)]) && plays(s)
+    // The key can join the live mix without changing the sound fed to the compressor.
+    assert s.set_track_solo(1, true) && !s.p.audible(s.p.tracks[1])
+    assert s.set_solo_safe(2, true) && s.p.audible(s.p.tracks[1]) && plays(s)
+    assert s.set_solo_safe(2, false) && s.set_track_solo(1, false) && plays(s)
     // Moving both by as much changes nothing in the render, one alone does.
     assert s.set_track_delay(2, 0.02) && !plays(s) && s.set_track_delay(1, 0.02) && !plays(s)
     assert s.set_track_delay(3, 0.02) && plays(s)

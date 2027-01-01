@@ -1,0 +1,453 @@
+/// Rate-aware, zero-allocation metallic & spatial resonators for `DrumKit` v2:
+/// - `DplPlate`: 8-line Walsh-Hadamard nonlinear dispersive bronze-plate FDN with
+///   Jot frequency-dependent damping, 2-stage dispersive allpasses (energy + LFO
+///   modulated for von Karman shimmer), strictly passive feedback, and stereo OH taps.
+/// - `DplRoom`: shared stereo studio early reflections (10 taps/ch, 4..38 ms) +
+///   4-line damped Hadamard short overhead-room FDN.
+/// - `DplSympBuzz`: subtle sympathetic snare-wire buzz excited by kick and tom energy.
+namespace bloodsound
+
+priv const DPL_LINES: u64 = 8
+priv const DPL_INV_SQRT8: f32 = 0.35355339
+priv const DPL_MAX_PLATE_S: f64 = 0.020
+priv const DPL_BASE_MS: [f64; 8] = [1.73, 2.69, 3.89, 5.21, 6.83, 8.57, 10.79, 13.61]
+priv const DPL_AP1_BASE: [f32; 8] = [0.41, -0.47, 0.53, -0.37, 0.49, -0.43, 0.57, -0.39]
+
+priv const DPL_ER_MS_L: [f64; 10] = [4.3, 7.9, 11.7, 15.1, 19.3, 22.9, 26.7, 30.1, 33.9, 37.3]
+priv const DPL_ER_MS_R: [f64; 10] = [5.1, 8.7, 12.9, 16.3, 18.7, 24.1, 27.9, 31.3, 35.1, 38.7]
+priv const DPL_ER_G: [f32; 10] = [0.42, -0.34, 0.31, 0.26, -0.24, 0.21, -0.18, 0.16, -0.14, 0.12]
+priv const DPL_RM_MS: [f64; 4] = [21.1, 29.3, 37.7, 46.9]
+
+@inline
+priv fn dpl_next_pow2(n: u64) -> u64 {
+    let p: u64 = 64
+    while p < n { p = p << 1 }
+    p
+}
+
+/// Configuration passed when triggering a `DplPlate` (28 bytes, `Copy`).
+@derive(Copy)
+priv struct DplPlateConfig {
+    size: f32
+    t60_lo: f32
+    t60_hi: f32
+    damp_hz: f32
+    hp_hz: f32
+    nonlin: f32
+    shimmer: f32
+}
+
+/// 8-line nonlinear dispersive bronze-plate / metallic FDN (SIMD `2 x f32x4`, flat single-`Vec`).
+priv struct DplPlate {
+    buf: Vec<f32> = []
+    stride: u64 = 0
+    mask: u64 = 0
+    wr: u64 = 0
+    dirty: bool = false
+    del: [u64; 8] = [16u64; 8]
+    g_lo0: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    g_lo1: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    g_hi0: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    g_hi1: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    lp0: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    lp1: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    hp0: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    hp1: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    ap1_0: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    ap1_1: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    ap2_0: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    ap2_1: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    c1_0: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    c1_1: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    a_lp: f32 = 0.5
+    a_hp: f32 = 0.002
+    nl_k: f32 = 1.0
+    nl_inv: f32 = 1.0
+    shimmer: f32 = 0.0
+    env: f32 = 0.0
+    env_dec: f32 = 0.999
+    lfo_ph: f32 = 0.0
+    lfo_ph0: f32 = 0.0
+    lfo_inc16: f32 = 0.001
+}
+
+priv fn dpl_plate_new() -> DplPlate { DplPlate {} }
+
+/// Allocates delay storage for `rate` (only called in `DrumKit.prepare`).
+priv fn dpl_plate_prepare(mut p: DplPlate, rate: SampleRate) {
+    let need = rate.frames(DPL_MAX_PLATE_S) + 8
+    let stride = dpl_next_pow2(need)
+    if p.stride != stride {
+        p.buf = Vec.filled(stride * DPL_LINES, 0.0)
+        p.stride = stride
+        p.mask = stride - 1
+        p.dirty = false
+    } else {
+        dpl_plate_reset(mut p)
+    }
+    p.wr = 0
+}
+
+/// Clears a `DplPlate` in-place with zero allocations (no-op when already clean).
+@budget(max_heap_allocs: 0)
+priv fn dpl_plate_reset(mut p: DplPlate) {
+    if p.dirty {
+        let n = p.buf.len()
+        for i in 0..n { p.buf[i] = 0.0 }
+        p.dirty = false
+    }
+    let z = std.simd.f32x4.splat(0.0)
+    p.wr = 0; p.env = 0.0; p.lfo_ph = p.lfo_ph0
+    p.lp0 = z; p.lp1 = z; p.hp0 = z; p.hp1 = z
+    p.ap1_0 = z; p.ap1_1 = z; p.ap2_0 = z; p.ap2_1 = z
+    p.c1_0 = std.simd.f32x4.from_array([DPL_AP1_BASE[0], DPL_AP1_BASE[1], DPL_AP1_BASE[2], DPL_AP1_BASE[3]])
+    p.c1_1 = std.simd.f32x4.from_array([DPL_AP1_BASE[4], DPL_AP1_BASE[5], DPL_AP1_BASE[6], DPL_AP1_BASE[7]])
+}
+
+/// Resets and configures `p` for a new hit (strictly passive for any input).
+@budget(max_heap_allocs: 0)
+priv fn dpl_plate_config(mut p: DplPlate, rate: SampleRate, cfg: DplPlateConfig, seed_u: f32) {
+    dpl_plate_reset(mut p)
+    if p.stride == 0 { return }
+    let sr = rate.hz()
+    let sz = clamp_f64(cfg.size.to_f64(), 0.22, 1.38)
+    let t_lo = clamp_f64(cfg.t60_lo.to_f64(), 0.012, 8.5)
+    let t_hi = clamp_f64(cfg.t60_hi.to_f64(), 0.008, 8.5)
+    let max_d = p.stride - 2
+    let gl: [f32; 8] = [0.0; 8]; let gh: [f32; 8] = [0.0; 8]
+    for i in 0..DPL_LINES {
+        let d_s = DPL_BASE_MS[i] * 0.001 * sz
+        let d = std.num.clamp((d_s * sr + 0.5).to_u64(), 8u64, max_d)
+        p.del[i] = d
+        let actual_s = d.to_f64() / sr
+        gl[i] = clamp_f64(std.f64.exp(-6.90775527898 * actual_s / t_lo), 0.0, 0.9994).to_f32()
+        gh[i] = clamp_f64(std.f64.exp(-6.90775527898 * actual_s / t_hi), 0.0, 0.9994).to_f32()
+    }
+    p.g_lo0 = std.simd.f32x4.from_array([gl[0], gl[1], gl[2], gl[3]])
+    p.g_lo1 = std.simd.f32x4.from_array([gl[4], gl[5], gl[6], gl[7]])
+    p.g_hi0 = std.simd.f32x4.from_array([gh[0], gh[1], gh[2], gh[3]])
+    p.g_hi1 = std.simd.f32x4.from_array([gh[4], gh[5], gh[6], gh[7]])
+    p.c1_0 = std.simd.f32x4.from_array([DPL_AP1_BASE[0], DPL_AP1_BASE[1], DPL_AP1_BASE[2], DPL_AP1_BASE[3]])
+    p.c1_1 = std.simd.f32x4.from_array([DPL_AP1_BASE[4], DPL_AP1_BASE[5], DPL_AP1_BASE[6], DPL_AP1_BASE[7]])
+    let ceil = rate.ceiling().to_f32()
+    p.a_lp = rate.alpha(clamp_f32(cfg.damp_hz, 250.0, ceil))
+    // Keep in-loop HP strictly as gentle DC/sub blocking (12..40 Hz) so 200..1000 Hz T60 stays exact;
+    // the voice's post-FDN biquad HP shapes the actual low-end cutoff.
+    p.a_hp = rate.alpha(clamp_f32(cfg.hp_hz * 0.12, 12.0, 38.0))
+    let nl = clamp_f32(cfg.nonlin, 0.0, 1.0)
+    p.nl_k = 1.0 + nl * 0.28
+    p.nl_inv = 1.0 / p.nl_k
+    p.shimmer = clamp_f32(cfg.shimmer, 0.0, 1.0)
+    p.env_dec = rate.radius(0.09)
+    p.lfo_ph0 = wrap01(seed_u)
+    p.lfo_ph = p.lfo_ph0
+    p.lfo_inc16 = (1.7 + nl * 3.1) * 16.0 * rate.dt_f32()
+    p.dirty = true
+}
+
+/// Advances the 8-line SIMD bronze-plate FDN by one sample and returns decorrelated `(L, R)`.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn dpl_plate_step(mut p: DplPlate, exc_l: f32, exc_r: f32, choke_fb: f32) -> (f32, f32) {
+    if p.stride == 0 { return (0.0, 0.0) }
+    p.dirty = true
+    let mask = p.mask; let st = p.stride; let wr = p.wr
+    if (wr & 15) == 0 {
+        p.lfo_ph = wrap01(p.lfo_ph + p.lfo_inc16)
+        let lfo = fast_sin01(p.lfo_ph)
+        let m = clamp_f32(p.shimmer * (0.055 * lfo + 0.11 * clamp_f32(p.env, 0.0, 1.0)), -0.16, 0.16)
+        let lo = std.simd.f32x4.splat(-0.76); let hi = std.simd.f32x4.splat(0.76)
+        let b0 = std.simd.f32x4.from_array([DPL_AP1_BASE[0] + m, DPL_AP1_BASE[1] - m, DPL_AP1_BASE[2] + m, DPL_AP1_BASE[3] - m])
+        let b1 = std.simd.f32x4.from_array([DPL_AP1_BASE[4] + m, DPL_AP1_BASE[5] - m, DPL_AP1_BASE[6] + m, DPL_AP1_BASE[7] - m])
+        p.c1_0 = std.simd.f32x4.min(std.simd.f32x4.max(b0, lo), hi)
+        p.c1_1 = std.simd.f32x4.min(std.simd.f32x4.max(b1, lo), hi)
+    }
+
+    let x0 = std.simd.f32x4.from_array([
+        p.buf[(wr + st - p.del[0]) & mask],
+        p.buf[st + ((wr + st - p.del[1]) & mask)],
+        p.buf[2 * st + ((wr + st - p.del[2]) & mask)],
+        p.buf[3 * st + ((wr + st - p.del[3]) & mask)],
+    ])
+    let x1 = std.simd.f32x4.from_array([
+        p.buf[4 * st + ((wr + st - p.del[4]) & mask)],
+        p.buf[5 * st + ((wr + st - p.del[5]) & mask)],
+        p.buf[6 * st + ((wr + st - p.del[6]) & mask)],
+        p.buf[7 * st + ((wr + st - p.del[7]) & mask)],
+    ])
+    let bias = std.simd.f32x4.splat(DENORM_BIAS)
+    // 2-stage dispersive 1st-order allpass (2 x f32x4).
+    let y10 = p.ap1_0 - p.c1_0 * x0; p.ap1_0 = std.simd.f32x4.fma(p.c1_0, y10, x0 + bias)
+    let y11 = p.ap1_1 - p.c1_1 * x1; p.ap1_1 = std.simd.f32x4.fma(p.c1_1, y11, x1 + bias)
+    let c20 = std.simd.f32x4.from_array([-0.31, 0.36, -0.29, 0.44])
+    let c21 = std.simd.f32x4.from_array([-0.34, 0.27, -0.42, 0.33])
+    let y20 = p.ap2_0 - c20 * y10; p.ap2_0 = std.simd.f32x4.fma(c20, y20, y10 + bias)
+    let y21 = p.ap2_1 - c21 * y11; p.ap2_1 = std.simd.f32x4.fma(c21, y21, y11 + bias)
+
+    // Gentle DC-block HP + strictly passive Jot frequency-dependent absorptive shelf.
+    let ah = std.simd.f32x4.splat(p.a_hp); let al = std.simd.f32x4.splat(p.a_lp)
+    p.hp0 = std.simd.f32x4.fma(ah, y20 - p.hp0, p.hp0 + bias)
+    p.hp1 = std.simd.f32x4.fma(ah, y21 - p.hp1, p.hp1 + bias)
+    let xh0 = y20 - p.hp0; let xh1 = y21 - p.hp1
+    p.lp0 = std.simd.f32x4.fma(al, xh0 - p.lp0, p.lp0 + bias)
+    p.lp1 = std.simd.f32x4.fma(al, xh1 - p.lp1, p.lp1 + bias)
+    let cf = std.simd.f32x4.splat(choke_fb)
+    let d0 = std.simd.f32x4.fma(p.g_lo0, p.lp0, p.g_hi0 * (xh0 - p.lp0)) * cf
+    let d1 = std.simd.f32x4.fma(p.g_lo1, p.lp1, p.g_hi1 * (xh1 - p.lp1)) * cf
+
+    let lim_lo = std.simd.f32x4.splat(-4.0); let lim_hi = std.simd.f32x4.splat(4.0)
+    let w0 = if p.nl_k > 1.02 {
+        let k = std.simd.f32x4.splat(p.nl_k * 0.35); let ki = std.simd.f32x4.splat(p.nl_inv * (1.0 / 0.35))
+        tanh7_x4(std.simd.f32x4.min(std.simd.f32x4.max(d0 * k, lim_lo), lim_hi)) * ki
+    } else { std.simd.f32x4.min(std.simd.f32x4.max(d0, lim_lo), lim_hi) }
+    let w1 = if p.nl_k > 1.02 {
+        let k = std.simd.f32x4.splat(p.nl_k * 0.35); let ki = std.simd.f32x4.splat(p.nl_inv * (1.0 / 0.35))
+        tanh7_x4(std.simd.f32x4.min(std.simd.f32x4.max(d1 * k, lim_lo), lim_hi)) * ki
+    } else { std.simd.f32x4.min(std.simd.f32x4.max(d1, lim_lo), lim_hi) }
+
+    // 8x8 orthogonal Walsh-Hadamard mix + stereo excitation injection.
+    let s_add = w0 + w1; let s_sub = w0 - w1
+    let a = std.simd.f32x4.to_array(s_add); let b = std.simd.f32x4.to_array(s_sub)
+    let p0 = a[0] + a[1]; let p1 = a[0] - a[1]; let p2 = a[2] + a[3]; let p3 = a[2] - a[3]
+    let q0 = b[0] + b[1]; let q1 = b[0] - b[1]; let q2 = b[2] + b[3]; let q3 = b[2] - b[3]
+    let sc = DPL_INV_SQRT8
+    let el = if std.f32.is_finite(exc_l) { clamp_f32(exc_l, -4.0, 4.0) } else { 0.0 }
+    let er = if std.f32.is_finite(exc_r) { clamp_f32(exc_r, -4.0, 4.0) } else { 0.0 }
+    let em = 0.18 * (el + er); let es = 0.12 * (el - er)
+    let ep = em + es; let en = em - es
+    p.buf[wr] = (p0 + p2) * sc + ep * 1.0
+    p.buf[st + wr] = (p1 + p3) * sc - en * 0.87
+    p.buf[2 * st + wr] = (p0 - p2) * sc + ep * 0.93
+    p.buf[3 * st + wr] = (p1 - p3) * sc + en * 0.79
+    p.buf[4 * st + wr] = (q0 + q2) * sc - ep * 0.95
+    p.buf[5 * st + wr] = (q1 + q3) * sc + en * 0.83
+    p.buf[6 * st + wr] = (q0 - q2) * sc - ep * 0.91
+    p.buf[7 * st + wr] = (q1 - q3) * sc - en * 0.76
+    p.wr = (wr + 1) & mask
+
+    let mid = (p0 - p2) * 0.34
+    let side = (q1 - q3 + p1 * 0.35) * 0.30
+    let inst = (mid.abs() + side.abs()) * 0.5
+    p.env = if inst > p.env { p.env + 0.06 * (inst - p.env) } else { p.env * p.env_dec + DENORM_BIAS }
+    (mid + side, mid - side)
+}
+
+/// Shared stereo studio early-reflection + 4-line damped short overhead-room FDN.
+priv struct DplRoom {
+    er_l: Vec<f32> = []
+    er_r: Vec<f32> = []
+    er_mask: u64 = 0
+    er_wr: u64 = 0
+    tap_l: [u64; 10] = [1u64; 10]
+    tap_r: [u64; 10] = [1u64; 10]
+    fdn: Vec<f32> = []
+    fdn_stride: u64 = 0
+    fdn_mask: u64 = 0
+    fdn_wr: u64 = 0
+    fdn_del: [u64; 4] = [16u64; 4]
+    fdn_g: [f32; 4] = [0.0; 4]
+    fdn_lp: [f32; 4] = [0.0; 4]
+    a_damp: f32 = 0.4
+    hp_l: RatePole = RatePole {}
+    hp_r: RatePole = RatePole {}
+    er_lp_l: RatePole = RatePole {}
+    er_lp_r: RatePole = RatePole {}
+    wet: f32 = 0.0
+    dirty: bool = false
+}
+
+priv fn dpl_room_new() -> DplRoom { DplRoom {} }
+
+priv fn dpl_room_prepare(
+    mut r: DplRoom, rate: SampleRate,
+    t60_s: f32, size: f32, damp_hz: f32, hp_hz: f32, wet: f32,
+) {
+    let sr = rate.hz()
+    let sz = clamp_f64(size.to_f64(), 0.35, 1.35)
+    let er_len = dpl_next_pow2(rate.frames(0.056) + 8)
+    if r.er_l.len() != er_len {
+        r.er_l = Vec.filled(er_len, 0.0)
+        r.er_r = Vec.filled(er_len, 0.0)
+        r.er_mask = er_len - 1
+    }
+    let f_stride = dpl_next_pow2(rate.frames(0.070) + 8)
+    if r.fdn_stride != f_stride {
+        r.fdn = Vec.filled(f_stride * 4, 0.0)
+        r.fdn_stride = f_stride
+        r.fdn_mask = f_stride - 1
+    }
+    for i in 0..10 {
+        r.tap_l[i] = std.num.clamp((DPL_ER_MS_L[i] * 0.001 * sz * sr).to_u64(), 4u64, er_len - 2)
+        r.tap_r[i] = std.num.clamp((DPL_ER_MS_R[i] * 0.001 * sz * sr).to_u64(), 4u64, er_len - 2)
+    }
+    let t60 = clamp_f64(t60_s.to_f64(), 0.06, 2.8)
+    for i in 0..4 {
+        let d = std.num.clamp((DPL_RM_MS[i] * 0.001 * sz * sr).to_u64(), 16u64, f_stride - 2)
+        r.fdn_del[i] = d
+        let g = std.f64.exp(-6.90775527898 * (d.to_f64() / sr) / t60)
+        r.fdn_g[i] = clamp_f64(g, 0.0, 0.985).to_f32()
+    }
+    let ceil = rate.ceiling().to_f32()
+    r.a_damp = rate.alpha(clamp_f32(damp_hz, 800.0, ceil))
+    r.hp_l.set_lp(rate, clamp_f32(hp_hz, 40.0, 600.0))
+    r.hp_r.set_lp(rate, clamp_f32(hp_hz, 40.0, 600.0))
+    r.er_lp_l.set_lp(rate, clamp_f32(damp_hz * 1.4, 1500.0, ceil))
+    r.er_lp_r.set_lp(rate, clamp_f32(damp_hz * 1.4, 1500.0, ceil))
+    r.wet = clamp_f32(wet, 0.0, 1.0)
+    r.dirty = true
+    dpl_room_reset(mut r)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn dpl_room_reset(mut r: DplRoom) {
+    if r.dirty {
+        for i in 0..r.er_l.len() { r.er_l[i] = 0.0; r.er_r[i] = 0.0 }
+        for i in 0..r.fdn.len() { r.fdn[i] = 0.0 }
+        r.dirty = false
+    }
+    r.er_wr = 0
+    r.fdn_wr = 0
+    for i in 0..4 { r.fdn_lp[i] = 0.0 }
+    r.hp_l.reset(); r.hp_r.reset()
+    r.er_lp_l.reset(); r.er_lp_r.reset()
+}
+
+@budget(max_heap_allocs: 0)
+priv fn dpl_room_process_add(mut r: DplRoom, send: StereoBlock, lo: u64, hi: u64, mut out: StereoBlock) {
+    if r.wet <= 0.0005 || r.fdn_stride == 0 || lo >= hi { return }
+    r.dirty = true
+    let em = r.er_mask; let elen = em + 1
+    let fm = r.fdn_mask; let fs = r.fdn_stride
+    let wet = r.wet; let ad = r.a_damp
+    for i in lo..hi {
+        let il = r.hp_l.step_hp(send.l[i])
+        let ir = r.hp_r.step_hp(send.r[i])
+        let ew = r.er_wr
+        r.er_l[ew] = il
+        r.er_r[ew] = ir
+        let sl: f32 = 0.0; let sr_v: f32 = 0.0
+        for t in 0..10 {
+            let g = DPL_ER_G[t]
+            sl = sl + r.er_l[(ew + elen - r.tap_l[t]) & em] * g
+            sr_v = sr_v + r.er_r[(ew + elen - r.tap_r[t]) & em] * g
+        }
+        r.er_wr = (ew + 1) & em
+        let el = r.er_lp_l.step_lp(sl)
+        let er = r.er_lp_r.step_lp(sr_v)
+
+        let fw = r.fdn_wr
+        let x0 = r.fdn[(fw + fs - r.fdn_del[0]) & fm]
+        let x1 = r.fdn[fs + ((fw + fs - r.fdn_del[1]) & fm)]
+        let x2 = r.fdn[2 * fs + ((fw + fs - r.fdn_del[2]) & fm)]
+        let x3 = r.fdn[3 * fs + ((fw + fs - r.fdn_del[3]) & fm)]
+        r.fdn_lp[0] = r.fdn_lp[0] + ad * (x0 - r.fdn_lp[0]) + DENORM_BIAS
+        r.fdn_lp[1] = r.fdn_lp[1] + ad * (x1 - r.fdn_lp[1]) + DENORM_BIAS
+        r.fdn_lp[2] = r.fdn_lp[2] + ad * (x2 - r.fdn_lp[2]) + DENORM_BIAS
+        r.fdn_lp[3] = r.fdn_lp[3] + ad * (x3 - r.fdn_lp[3]) + DENORM_BIAS
+        let d0 = r.fdn_lp[0] * r.fdn_g[0]; let d1 = r.fdn_lp[1] * r.fdn_g[1]
+        let d2 = r.fdn_lp[2] * r.fdn_g[2]; let d3 = r.fdn_lp[3] * r.fdn_g[3]
+        // 4x4 orthogonal Hadamard (scale 0.5).
+        let a0 = d0 + d1; let a1 = d0 - d1; let a2 = d2 + d3; let a3 = d2 - d3
+        r.fdn[fw] = 0.5 * (a0 + a2) + el * 0.35
+        r.fdn[fs + fw] = 0.5 * (a1 + a3) - er * 0.35
+        r.fdn[2 * fs + fw] = 0.5 * (a0 - a2) + er * 0.30
+        r.fdn[3 * fs + fw] = 0.5 * (a1 - a3) - el * 0.30
+        r.fdn_wr = (fw + 1) & fm
+
+        let tl = (d0 - d2 + d1 * 0.4) * 0.48
+        let tr = (d1 - d3 + d0 * 0.4) * 0.48
+        out.l[i] = out.l[i] + (el * 0.55 + tl) * wet
+        out.r[i] = out.r[i] + (er * 0.55 + tr) * wet
+    }
+}
+
+/// Subtle sympathetic snare-wire buzz excited by kick and tom energy (off for `Electronic`).
+priv struct DplSympBuzz {
+    reso0: RateBiquad = RateBiquad.identity()
+    reso1: RateBiquad = RateBiquad.identity()
+    reso2: RateBiquad = RateBiquad.identity()
+    wire1: RateBiquad = RateBiquad.identity()
+    wire2: RateBiquad = RateBiquad.identity()
+    env: f32 = 0.0
+    atk_a: f32 = 0.05
+    rel_d: f32 = 0.999
+    gain: f32 = 0.0
+    rng: u64 = 0x51A2_E3B4_C5D6_7891u64
+}
+
+priv fn dpl_symp_new() -> DplSympBuzz { DplSympBuzz {} }
+
+priv fn dpl_symp_prepare(mut s: DplSympBuzz, rate: SampleRate, gain: f32) {
+    s.reso0 = RateBiquad.bandpass(rate, 112.0, 3.2)
+    s.reso1 = RateBiquad.bandpass(rate, 195.0, 4.5)
+    s.reso2 = RateBiquad.bandpass(rate, 380.0, 5.0)
+    s.wire1 = RateBiquad.bandpass(rate, 1450.0, 1.4)
+    s.wire2 = RateBiquad.bandpass(rate, 3600.0, 1.2)
+    s.atk_a = rate.smooth_alpha(2.5, 1)
+    s.rel_d = rate.radius(0.16)
+    s.gain = clamp_f32(gain, 0.0, 0.10)
+    s.env = 0.0
+}
+
+@budget(max_heap_allocs: 0)
+priv fn dpl_symp_reset(mut s: DplSympBuzz, seed: u64) {
+    s.reso0.reset(); s.reso1.reset(); s.reso2.reset()
+    s.wire1.reset(); s.wire2.reset()
+    s.env = 0.0
+    s.rng = seed ^ 0x51A2_E3B4_C5D6_7891u64
+}
+
+@budget(max_heap_allocs: 0)
+priv fn dpl_symp_process_add(mut s: DplSympBuzz, exc: [f32; 64], lo: u64, hi: u64, mut out: StereoBlock) {
+    if s.gain <= 1.0e-5 || lo >= hi { return }
+    let g = s.gain
+    for i in lo..hi {
+        let x = if std.f32.is_finite(exc[i]) { clamp_f32(exc[i], -8.0, 8.0) } else { 0.0 }
+        let r = 0.55 * s.reso0.step(x) + s.reso1.step(x) + 0.65 * s.reso2.step(x)
+        let lvl = r.abs()
+        s.env = if lvl > s.env { s.env + s.atk_a * (lvl - s.env) } else { s.env * s.rel_d + DENORM_BIAS }
+        if s.env > 1.0e-5 {
+            let n = rng_bipolar(mut s.rng)
+            // Subtle cycle-synchronous wire rattle (stronger on upward head excursions).
+            let mod_r = 0.65 + 0.70 * clamp_f32(lvl / (s.env + 1.0e-5), 0.0, 1.5)
+            let w = (s.wire1.step(n) * 0.65 + s.wire2.step(n) * 0.55) * s.env * mod_r * g
+            out.l[i] = out.l[i] + w
+            out.r[i] = out.r[i] + w * 0.94
+        }
+    }
+}
+
+test "synth.drum_plate: stability, zero-alloc, stereo decorrelation, and choke across rates" {
+    let rates: [SampleRate; 3] = [SampleRate.cd(), SampleRate.studio(), SampleRate.from_hz(96000u32) ?? SampleRate.studio()]
+    for ri in 0..3 {
+        let rt = rates[ri]
+        let p = dpl_plate_new()
+        dpl_plate_prepare(mut p, rt)
+        let cfg = DplPlateConfig { size: 1.35, t60_lo: 6.5, t60_hi: 4.0, damp_hz: 9000.0, hp_hz: 120.0, nonlin: 1.0, shimmer: 1.0 }
+        let a0 = std.perf.heap_allocs()
+        let c0 = std.perf.buffer_copies()
+        dpl_plate_config(mut p, rt, cfg, 0.37)
+        let e_l: f64 = 0.0; let e_r: f64 = 0.0; let e_diff: f64 = 0.0; let pk: f32 = 0.0
+        let n = rt.frames(0.15)
+        for i in 0..n {
+            let exc: f32 = if i < 24 { 1.0 - i.to_f32() / 24.0 } else { 0.0 }
+            let (l, r) = dpl_plate_step(mut p, exc, exc * 0.9, 1.0)
+            assert std.f32.is_finite(l) && std.f32.is_finite(r)
+            if l.abs() > pk { pk = l.abs() }
+            if r.abs() > pk { pk = r.abs() }
+            e_l += (l * l).to_f64(); e_r += (r * r).to_f64()
+            let d = (l - r).to_f64(); e_diff += d * d
+        }
+        assert std.perf.heap_allocs() == a0
+        assert std.perf.buffer_copies() == c0
+        assert pk > 0.01 && pk < 6.0
+        assert e_diff > 0.01 * (e_l + e_r)
+        // Choke drops energy rapidly.
+        let e_ch: f64 = 0.0
+        for _ in 0..rt.frames(0.08) {
+            let (l, r) = dpl_plate_step(mut p, 0.0, 0.0, 0.5)
+            e_ch = (l * l + r * r).to_f64()
+        }
+        assert e_ch < 1.0e-5
+    }
+}

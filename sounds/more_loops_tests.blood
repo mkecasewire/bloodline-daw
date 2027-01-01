@@ -52,6 +52,14 @@ test "ids stay as they are, in the same order" {
         "place-birds-dawn place-room-quiet place-hall-empty place-fan place-fridge place-vent place-train",
         "place-plane place-street-far place-street-wet place-crowd place-cafe place-applause place-machine-hall",
         "place-space",
+        "noise-button-click noise-dial-notch noise-switch-on noise-switch-off noise-lock-latch",
+        "noise-camera-shutter noise-bubble-burst noise-pop-in noise-pop-out noise-wood-tap noise-glass-tap",
+        "noise-metal-tap noise-soft-thud noise-paper-slide noise-low-drop noise-short-rise noise-hollow-knock",
+        "noise-tab-switch noise-air-rush noise-quick-swish noise-fast-zip noise-short-swipe",
+        "noise-reverse-rush noise-moving-air noise-silk-cloth noise-whip-snap noise-deep-pass",
+        "noise-glass-sweep noise-deep-key noise-smooth-key noise-bumpy-key noise-heavy-click-key",
+        "noise-soft-key noise-light-bump-key noise-light-key noise-crisp-click-key noise-studio-key",
+        "noise-laptop-key noise-typing-in-eighths noise-typing-in-triplets noise-typing-in-sixteenths",
     ]
     let at: u64 = 0
     for line in ids {

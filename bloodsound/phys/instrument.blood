@@ -1,0 +1,493 @@
+/// Shared zero-allocation `KeyedInstrument` contract, expressive `PhysKnobs`, sample-accurate
+/// `Performance` event renderer, fair A/B normalization, and `SineBaseline` reference model.
+namespace bloodsound
+
+/// Expressive physical-modeling knobs (16 x `f32` = 64 bytes, fits `Copy` canon budget).
+/// `PhysKnobs.nominal()` represents the exact fitted dry/close-mic instrument used during
+/// held-out evaluation and single-note A/B comparisons.
+@derive(Copy, Eq, Show)
+pub struct PhysKnobs {
+    pub hammer_hardness: f32 = 0.5
+    pub felt: f32 = 0.0
+    pub lid: f32 = 1.0
+    pub body: f32 = 0.5
+    pub unison_detune: f32 = 0.5
+    pub inharmonicity: f32 = 1.0
+    pub string_length: f32 = 1.0
+    pub age_wear: f32 = 0.0
+    pub mech_noise: f32 = 0.5
+    pub sympathetic: f32 = 0.5
+    pub stereo_width: f32 = 1.0
+    pub room_mix: f32 = 0.0
+    pub drive: f32 = 0.0
+    pub tremolo_depth: f32 = 0.0
+    pub tremolo_hz: f32 = 4.2
+    pub tuning_hz: f32 = 440.0
+}
+
+pub fn PhysKnobs.nominal() -> PhysKnobs {
+    PhysKnobs {}
+}
+
+/// Returns a copy with every field clamped to its canonical finite range (`NaN` maps to the lower
+/// bound, matching `clamp_f32`). Acoustic pianos further clamp `string_length` to `0.5..=4.0`, and
+/// electric pianos further clamp `stereo_width` to `0.0..=1.4`.
+@budget(max_heap_allocs: 0)
+pub fn PhysKnobs.clamped(k: PhysKnobs) -> PhysKnobs {
+    PhysKnobs {
+        hammer_hardness: clamp_f32(k.hammer_hardness, 0.0, 1.0)
+        felt: clamp_f32(k.felt, 0.0, 1.0)
+        lid: clamp_f32(k.lid, 0.0, 1.0)
+        body: clamp_f32(k.body, 0.0, 1.0)
+        unison_detune: clamp_f32(k.unison_detune, 0.0, 1.2)
+        inharmonicity: clamp_f32(k.inharmonicity, 0.0, 3.0)
+        string_length: clamp_f32(k.string_length, 0.3, 4.0)
+        age_wear: clamp_f32(k.age_wear, 0.0, 1.0)
+        mech_noise: clamp_f32(k.mech_noise, 0.0, 1.0)
+        sympathetic: clamp_f32(k.sympathetic, 0.0, 1.2)
+        stereo_width: clamp_f32(k.stereo_width, 0.0, 1.5)
+        room_mix: clamp_f32(k.room_mix, 0.0, 0.85)
+        drive: clamp_f32(k.drive, 0.0, 1.0)
+        tremolo_depth: clamp_f32(k.tremolo_depth, 0.0, 1.0)
+        tremolo_hz: clamp_f32(k.tremolo_hz, 0.2, 14.0)
+        tuning_hz: clamp_f32(k.tuning_hz, 300.0, 600.0)
+    }
+}
+
+pub fn PhysKnobs.concert() -> PhysKnobs {
+    PhysKnobs { room_mix: 0.16, sympathetic: 0.65, stereo_width: 1.05 }
+}
+
+/// A grand in a small wooden club: the microphones close by, the room only a breath behind them.
+pub fn PhysKnobs.jazz_club() -> PhysKnobs {
+    PhysKnobs { room_mix: 0.13, sympathetic: 0.60, mech_noise: 0.60 }
+}
+
+pub fn PhysKnobs.felt_intimate() -> PhysKnobs {
+    PhysKnobs {
+        hammer_hardness: 0.32
+        felt: 0.78
+        lid: 0.55
+        body: 0.70
+        unison_detune: 0.62
+        mech_noise: 0.72
+        sympathetic: 0.55
+        stereo_width: 1.15
+        room_mix: 0.16
+    }
+}
+
+pub fn PhysKnobs.felt_midnight() -> PhysKnobs {
+    PhysKnobs {
+        hammer_hardness: 0.18
+        felt: 0.96
+        lid: 0.35
+        body: 0.80
+        unison_detune: 0.68
+        age_wear: 0.25
+        mech_noise: 0.85
+        sympathetic: 0.60
+        stereo_width: 1.25
+        room_mix: 0.24
+    }
+}
+
+pub fn PhysKnobs.giant_20ft() -> PhysKnobs {
+    PhysKnobs {
+        hammer_hardness: 0.48
+        lid: 1.0
+        body: 0.85
+        unison_detune: 0.38
+        inharmonicity: 0.14
+        string_length: 2.6
+        mech_noise: 0.55
+        sympathetic: 0.90
+        stereo_width: 1.25
+        room_mix: 0.28
+    }
+}
+
+pub fn PhysKnobs.suitcase() -> PhysKnobs {
+    PhysKnobs {
+        drive: 0.22
+        tremolo_depth: 0.42
+        tremolo_hz: 3.6
+        stereo_width: 1.15
+        room_mix: 0.14
+    }
+}
+
+/// A stage piano for a small jazz room: soft tips, a warm preamp, slow shallow pan.
+pub fn PhysKnobs.jazz_rhodes() -> PhysKnobs {
+    PhysKnobs {
+        hammer_hardness: 0.42
+        lid: 0.90
+        drive: 0.14
+        tremolo_depth: 0.20
+        tremolo_hz: 4.4
+        stereo_width: 1.0
+        room_mix: 0.16
+    }
+}
+
+pub fn PhysKnobs.wurli_vibrato() -> PhysKnobs {
+    PhysKnobs {
+        drive: 0.28
+        tremolo_depth: 0.36
+        tremolo_hz: 5.4
+        stereo_width: 0.9
+        room_mix: 0.12
+    }
+}
+
+/// Metadata for one smooth, fittable physical constant exposed by a `KeyedInstrument`.
+pub struct ParamSpec {
+    pub name: str
+    pub nominal: f32
+    pub lo: f32
+    pub hi: f32
+}
+
+pub fn ParamSpec.new(name: str, nominal: f32, lo: f32, hi: f32) -> ParamSpec {
+    ParamSpec { name: name.clone(), nominal, lo, hi }
+}
+
+/// Zero-allocation 48 kHz stereo keyed physical-modeling instrument interface.
+/// `render_block` writes interleaved stereo `[L0, R0, ...]` for `frames` (`1..=64`) into `out`.
+/// Implementations must allocate zero heap bytes in `reset`, `set_knobs`, `note_on`, `note_off`,
+/// `set_sustain`, `set_una_corda`, and `render_block`.
+pub trait KeyedInstrument {
+    fn create() -> Self from {}
+    fn reset(mut inst: Self, seed: u64)
+    fn set_knobs(mut inst: Self, knobs: PhysKnobs)
+    fn note_on(mut inst: Self, midi: u8, vel: f32)
+    fn note_off(mut inst: Self, midi: u8, rel_vel: f32)
+    fn set_sustain(mut inst: Self, value: f32)
+    fn set_una_corda(mut inst: Self, value: f32)
+    fn render_block(mut inst: Self, frames: u64, mut out: [f32; 128])
+    fn param_count(inst: Self) -> u64
+    fn param_spec(inst: Self, idx: u64) -> ParamSpec
+    fn get_params(inst: Self, mut out: Vec<f32>)
+    fn set_params(mut inst: Self, vals: [f32])
+}
+
+@derive(Copy, Eq, Show)
+pub enum KeyEventKind {
+    NoteOff
+    Sustain
+    UnaCorda
+    NoteOn
+}
+
+/// Sample-accurate performance event (16 bytes, `Copy`).
+@derive(Copy, Eq, Show)
+pub struct KeyEvent {
+    pub frame: u64
+    pub value: f32
+    pub kind: KeyEventKind
+    pub midi: u8
+}
+
+priv fn key_event_rank(k: KeyEventKind) -> u8 {
+    match k {
+        .NoteOff => 0
+        .Sustain => 1
+        .UnaCorda => 2
+        .NoteOn => 3
+    }
+}
+
+/// Ordered sequence of sample-accurate MIDI-like events at `SR = 48000`.
+pub struct Performance {
+    pub events: Vec<KeyEvent>
+    pub total_frames: u64
+}
+
+pub fn Performance.new(duration_s: f64) -> Performance {
+    let tf = if duration_s > 0.0 { (duration_s * SR_F64 + 0.5).to_u64() } else { 0 }
+    Performance { events: [], total_frames: tf }
+}
+
+pub fn Performance.note(mut p: Performance, start_s: f64, dur_s: f64, midi: u8, vel: f32, rel_vel: f32) {
+    if start_s < 0.0 || dur_s <= 0.0 { return }
+    let f0 = (start_s * SR_F64 + 0.5).to_u64()
+    let f1 = ((start_s + dur_s) * SR_F64 + 0.5).to_u64()
+    if f0 >= p.total_frames { return }
+    p.events.push(KeyEvent { frame: f0, value: clamp_f32(vel, 0.001, 1.0), kind: .NoteOn, midi })
+    if f1 < p.total_frames {
+        p.events.push(KeyEvent { frame: f1, value: clamp_f32(rel_vel, 0.0, 1.0), kind: .NoteOff, midi })
+    }
+}
+
+pub fn Performance.sustain(mut p: Performance, at_s: f64, value: f32) {
+    if at_s < 0.0 { return }
+    let f = (at_s * SR_F64 + 0.5).to_u64()
+    if f < p.total_frames {
+        p.events.push(KeyEvent { frame: f, value: clamp_f32(value, 0.0, 1.0), kind: .Sustain, midi: 0 })
+    }
+}
+
+pub fn Performance.una_corda(mut p: Performance, at_s: f64, value: f32) {
+    if at_s < 0.0 { return }
+    let f = (at_s * SR_F64 + 0.5).to_u64()
+    if f < p.total_frames {
+        p.events.push(KeyEvent { frame: f, value: clamp_f32(value, 0.0, 1.0), kind: .UnaCorda, midi: 0 })
+    }
+}
+
+/// Sorts events by `(frame, NoteOff < Sustain < UnaCorda < NoteOn, midi)`.
+pub fn Performance.sort(mut p: Performance) {
+    p.events.sort_by { a, b =>
+        if a.frame < b.frame { .Less }
+        else if a.frame > b.frame { .Greater }
+        else {
+            let ra = key_event_rank(a.kind)
+            let rb = key_event_rank(b.kind)
+            if ra < rb { .Less }
+            else if ra > rb { .Greater }
+            else if a.midi < b.midi { .Less }
+            else if a.midi > b.midi { .Greater }
+            else { .Equal }
+        }
+    }
+}
+
+/// Renders a single held note into a preallocated interleaved stereo buffer `dst` (`len >= total_frames * 2`).
+/// Strictly zero heap allocations; used by the inner-loop fitting harness and zero-alloc tests.
+@budget(max_heap_allocs: 0)
+pub fn render_single_note_into<I: KeyedInstrument>(
+    mut inst: I,
+    midi: u8,
+    vel: f32,
+    hold_frames: u64,
+    total_frames: u64,
+    seed: u64,
+    mut dst: Vec<f32>,
+) {
+    let max_f = dst.len() / 2
+    let n = if total_frames > max_f { max_f } else { total_frames }
+    inst.reset(seed)
+    inst.note_on(midi, clamp_f32(vel, 0.001, 1.0))
+    let released = false
+    let blk: [f32; 128] = [0.0; 128]
+    let pos: u64 = 0
+    while pos < n {
+        if !released && pos >= hold_frames {
+            inst.note_off(midi, 0.4)
+            released = true
+        }
+        let rem = n - pos
+        let take = if rem > QUANTUM { QUANTUM } else { rem }
+        if !released && pos + take > hold_frames && hold_frames > pos {
+            take = hold_frames - pos
+        }
+        inst.render_block(take, mut blk)
+        let base = pos * 2
+        for i in 0..(take * 2) {
+            dst[base + i] = blk[i]
+        }
+        pos += take
+    }
+}
+
+/// Renders a sorted `Performance` sample-accurately into a preallocated `dst` (`len >= total_frames * 2`).
+@budget(max_heap_allocs: 0)
+pub fn render_performance_into<I: KeyedInstrument>(
+    mut inst: I,
+    perf: Performance,
+    seed: u64,
+    mut dst: Vec<f32>,
+) {
+    let max_f = dst.len() / 2
+    let n = if perf.total_frames > max_f { max_f } else { perf.total_frames }
+    inst.reset(seed)
+    let blk: [f32; 128] = [0.0; 128]
+    let ev_i: u64 = 0
+    let ev_n = perf.events.len()
+    let pos: u64 = 0
+    while pos < n {
+        while ev_i < ev_n && perf.events[ev_i].frame <= pos {
+            let ev = perf.events[ev_i]
+            match ev.kind {
+                .NoteOn => inst.note_on(ev.midi, ev.value)
+                .NoteOff => inst.note_off(ev.midi, ev.value)
+                .Sustain => inst.set_sustain(ev.value)
+                .UnaCorda => inst.set_una_corda(ev.value)
+            }
+            ev_i += 1
+        }
+        let rem = n - pos
+        let take = if rem > QUANTUM { QUANTUM } else { rem }
+        if ev_i < ev_n {
+            let next_f = perf.events[ev_i].frame
+            if next_f > pos && next_f - pos < take {
+                take = next_f - pos
+            }
+        }
+        inst.render_block(take, mut blk)
+        let base = pos * 2
+        for i in 0..(take * 2) {
+            dst[base + i] = blk[i]
+        }
+        pos += take
+    }
+}
+
+/// Allocates an `AudioBuffer` and renders `perf`. The caller must call `perf.sort()` first.
+pub fn render_performance<I: KeyedInstrument>(mut inst: I, perf: Performance, seed: u64) -> AudioBuffer {
+    let buf = AudioBuffer.silent(SR, perf.total_frames)
+    render_performance_into(mut inst, perf, seed, mut buf.samples)
+    buf
+}
+
+/// Applies a smooth cosine fade-out over the final `fade_ms` milliseconds of `buf`.
+pub fn apply_tail_fade(mut buf: AudioBuffer, fade_ms: f32) {
+    let frames = buf.frames()
+    let want = (clamp_f32(fade_ms, 0.0, 2000.0) * 0.001 * SR_F32).to_u64()
+    let fn_len = if want > frames { frames } else { want }
+    if fn_len == 0 { return }
+    let start = frames - fn_len
+    let inv = std.f64.PI / fn_len.to_f64()
+    for k in 0..fn_len {
+        let g = (0.5 + 0.5 * std.f64.cos(k.to_f64() * inv)).to_f32()
+        let idx = (start + k) * 2
+        buf.samples[idx] = buf.samples[idx] * g
+        buf.samples[idx + 1] = buf.samples[idx + 1] * g
+    }
+}
+
+/// Counts non-finite (`NaN` / `±inf`) samples in an interleaved buffer.
+pub fn count_non_finite(samples: [f32]) -> u64 {
+    let bad: u64 = 0
+    for x in samples {
+        if !std.f32.is_finite(x) { bad += 1 }
+    }
+    bad
+}
+
+/// Fair single-note A/B gain matching: scales `buf` to `target_rms_dbfs` (pure linear gain, no
+/// compression/coloring unless true peak would exceed `ceiling_dbtp`, in which case it runs the
+/// transparent 4x lookahead true-peak limiter).
+pub fn normalize_ab_rms(buf: AudioBuffer, target_rms_dbfs: f32, ceiling_dbtp: f32) -> AudioBuffer {
+    let n = buf.samples.len()
+    if n == 0 { return AudioBuffer.silent(SR, 0) }
+    let sq: f64 = 0.0
+    for x in buf.samples {
+        let d = x.to_f64()
+        sq = sq + d * d
+    }
+    let rms = std.f64.sqrt(sq / n.to_f64())
+    if !(rms > 1.0e-7) { return AudioBuffer.silent(buf.sample_rate, buf.frames()) }
+    let want = std.f64.pow(10.0, target_rms_dbfs.to_f64() / 20.0)
+    let mul = clamp_f64(want / rms, 0.001, 400.0)
+    let ceil_lin = clamp_f64(std.f64.pow(10.0, (ceiling_dbtp.to_f64() - 0.15) / 20.0), 0.05, 0.98)
+    let out = AudioBuffer.silent(buf.sample_rate, buf.frames())
+    apply_true_peak_limiter(buf.samples.view_of(), mut out.samples, buf.sample_rate, mul, ceil_lin)
+    out
+}
+
+/// Minimal decaying 8-harmonic sine baseline implementing `KeyedInstrument`.
+/// Used purely as a sanity floor for the evaluation harness and contract tests.
+pub struct SineBaseline {
+    priv bank: ModeBank
+    priv knobs: PhysKnobs
+    priv t60_s: f32
+    priv roll: f32
+    priv vel_bright: f32
+    priv sustain: f32
+    priv held: bool
+}
+
+pub fn SineBaseline.new() -> SineBaseline {
+    SineBaseline {
+        bank: ModeBank.new(16)
+        knobs: PhysKnobs.nominal()
+        t60_s: 3.0
+        roll: 1.5
+        vel_bright: 0.8
+        sustain: 0.0
+        held: false
+    }
+}
+
+impl KeyedInstrument for SineBaseline {
+    fn create() -> Self { SineBaseline.new() }
+    fn reset(mut inst: Self, _seed: u64) {
+        inst.bank.reset()
+        inst.sustain = 0.0
+        inst.held = false
+    }
+    fn set_knobs(mut inst: Self, knobs: PhysKnobs) {
+        inst.knobs = knobs.clamped()
+    }
+    fn note_on(mut inst: Self, midi: u8, vel: f32) {
+        let f0 = inst.knobs.tuning_hz.to_f64() * std.f64.pow(2.0, (midi.to_f64() - 69.0) / 12.0)
+        let v = clamp_f32(vel, 0.01, 1.0)
+        inst.bank.reset()
+        for k in 1..=8 {
+            let kf = k.to_f32()
+            let hz = f0 * k.to_f64()
+            let p = clamp_f32(inst.roll - inst.vel_bright * v * 0.5, 0.4, 4.0)
+            let amp = 0.25 * v / fast_pow_pos(kf, p)
+            let t60 = (inst.t60_s / (1.0 + 0.35 * (kf - 1.0))).to_f64()
+            inst.bank.set_mode(k - 1, hz, t60, 1.0, 0.0, amp, amp)
+            inst.bank.set_state_amp(k - 1, hz, 1.0, 0.0)
+        }
+        inst.held = true
+    }
+    fn note_off(mut inst: Self, _midi: u8, _rel_vel: f32) {
+        inst.held = false
+        if inst.sustain < 0.5 {
+            inst.bank.apply_damper_radius(t60_to_radius(0.18))
+        }
+    }
+    fn set_sustain(mut inst: Self, value: f32) {
+        inst.sustain = clamp_f32(value, 0.0, 1.0)
+        if !inst.held && inst.sustain < 0.5 {
+            inst.bank.apply_damper_radius(t60_to_radius(0.18))
+        }
+    }
+    fn set_una_corda(mut _inst: Self, _value: f32) {}
+    @budget(max_heap_allocs: 0)
+    fn render_block(mut inst: Self, frames: u64, mut out: [f32; 128]) {
+        let n = if frames > QUANTUM { QUANTUM } else { frames }
+        let al: [f32; 64] = [0.0; 64]
+        let ar: [f32; 64] = [0.0; 64]
+        inst.bank.add_block_free(n, mut al, mut ar)
+        for i in 0..n {
+            out[i * 2] = al[i]
+            out[i * 2 + 1] = ar[i]
+        }
+    }
+    fn param_count(_inst: Self) -> u64 { 3 }
+    fn param_spec(_inst: Self, idx: u64) -> ParamSpec {
+        match idx {
+            0 => ParamSpec.new("t60_s", 3.0, 0.2, 12.0)
+            1 => ParamSpec.new("roll", 1.5, 0.5, 4.0)
+            _ => ParamSpec.new("vel_bright", 0.8, 0.0, 2.5)
+        }
+    }
+    fn get_params(inst: Self, mut out: Vec<f32>) {
+        out.clear()
+        out.push(inst.t60_s)
+        out.push(inst.roll)
+        out.push(inst.vel_bright)
+    }
+    fn set_params(mut inst: Self, vals: [f32]) {
+        if vals.len() >= 1 { inst.t60_s = clamp_f32(vals[0], 0.2, 12.0) }
+        if vals.len() >= 2 { inst.roll = clamp_f32(vals[1], 0.5, 4.0) }
+        if vals.len() >= 3 { inst.vel_bright = clamp_f32(vals[2], 0.0, 2.5) }
+    }
+}
+
+test "phys.instrument: SineBaseline satisfies zero-alloc KeyedInstrument contract" {
+    let sb = SineBaseline.new()
+    let dst: Vec<f32> = Vec.filled(4800 * 2, 0.0)
+    render_single_note_into(mut sb, 60, 0.6, 2400, 4800, 42, mut dst)
+    let a0 = std.perf.heap_allocs()
+    let c0 = std.perf.buffer_copies()
+    render_single_note_into(mut sb, 60, 0.6, 2400, 4800, 42, mut dst)
+    assert std.perf.heap_allocs() - a0 == 0
+    assert std.perf.buffer_copies() - c0 == 0
+    assert count_non_finite(dst.view_of()) == 0
+}

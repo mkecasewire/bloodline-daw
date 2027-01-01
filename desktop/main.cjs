@@ -86,11 +86,17 @@ else {
     // Not while a file waits: the moved program would not get it.
     if (mac && !serveOpened.waiting() && mac.moveIn(require('electron'))) return
     const { defaultSession } = session
-    defaultSession.setPermissionRequestHandler(async (page, name, done, details) => {
+    // The page waits for the main program's answer before opening the audio helper.
+    // A Chromium permission check may read the answer, but must never ask again.
+    if (mac) answer('microphone', () => mac.mayRecord(require('electron'), window))
+    const micGranted = () => require('electron').systemPreferences.getMediaAccessStatus('microphone') === 'granted'
+    defaultSession.setPermissionRequestHandler((page, name, done, details) => {
       const allowed = ours(page?.getURL()) && ALLOWED.has(name)
-      done(allowed && (!mac || name !== 'media' || !details.mediaTypes?.includes('audio') || await mac.mayRecord(require('electron'), window)))
+      done(allowed && (!mac || name !== 'media' || !details.mediaTypes?.includes('audio') || micGranted()))
     })
-    defaultSession.setPermissionCheckHandler((page, name, origin) => ours(origin.replace(/\/$/, '')) && ALLOWED.has(name))
+    defaultSession.setPermissionCheckHandler((page, name, origin, details) =>
+      ours(origin.replace(/\/$/, '')) && ALLOWED.has(name) &&
+      (!mac || name !== 'media' || details?.mediaType !== 'audio' || micGranted()))
     answer('about', () => ({ version: app.getVersion(), system: process.platform, packaged: app.isPackaged,
       missing: linux ? linux.missing(app, process.env) : [] }))
     // Otherwise the window that asks where to save has the address of the data as its title.

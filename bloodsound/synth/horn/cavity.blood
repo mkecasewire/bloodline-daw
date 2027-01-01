@@ -1,0 +1,626 @@
+/// Physical multi-resonance Harmon ("Wow-Wow") mute cavity, cork-sealed Burgers harmonic
+/// cascade, and attack-residual leakage sanitizer for the v3 jazz horns (and Candidate 2
+/// waveguide arena).
+///
+/// Based on open academic brass/mute acoustics (Causse & Sluchin 1982; Fletcher & Rossing;
+/// Pyle; Blackstock/Fay nonlinear bore propagation; Avila et al. 2023). Zero raw PCM or IRs,
+/// strictly rate-aware (`SampleRate`), zero heap allocations in `update`/`step`/`flush`.
+/// Both [[HarmonCavity.update]] and [[hm3_gain_db]] read from the single [[hm3_params]] source
+/// of truth; modulated stages ramp smoothly per sample over 64 frames and never hard-switch
+/// to or from identity near Nyquist.
+namespace bloodsound
+
+priv const HM3_DENORM: f32 = 1.0e-18
+priv const HM3_RAMP: u32 = 64u32
+priv const HM3_INV_RAMP: f32 = 0.015625
+priv const HM3_LN10_OVER_10: f32 = 0.23025851
+priv const HM3_INV_LN10_10: f32 = 4.3429448
+
+/// Instantaneous physical state of the Harmon mute cavity.
+@derive(Copy, Eq, Show)
+pub struct HarmonCavityState {
+    /// Dynamic blowing mix in `[0, 1]` (from [[hm_dyn_mix]]).
+    pub dyn: f32 = 0.4
+    /// Stem position in `[0, 1]` (`0` = stem-out, `1` = stem-in extended tube).
+    pub stem: f32 = 0.0
+    /// Hand-over-orifice wah / cup in `[0, 1]` (`0` = open, `1` = tightly cupped).
+    pub cup: f32 = 0.0
+    /// Subtle formant shift from the `Bright` touch lane (`[-0.5, 0.5]`).
+    pub bright: f32 = 0.0
+}
+
+/// Single source of truth for all Harmon cavity filter parameters (shared by `update` and `hm3_gain_db`).
+priv struct Hm3Params {
+    hp_hz: f32, hp_q: f32,
+    helm_hz: f32, helm_q: f32, helm_db: f32,
+    n1_hz: f32, n1_q: f32, n1_db: f32,
+    n2_hz: f32, n2_q: f32, n2_db: f32,
+    f1_hz: f32, f1_q: f32, f1_db: f32,
+    f2_hz: f32, f2_q: f32, f2_db: f32,
+    f3_hz: f32, f3_q: f32, f3_db: f32,
+    sh_hz: f32, sh_q: f32, sh_db: f32,
+    cup_hz: f32, cup_q: f32,
+    makeup: f32,
+}
+
+@inline
+priv fn hm3_smooth01(x: f32) -> f32 {
+    let u = clamp_f32(x, 0.0, 1.0)
+    u * u * (3.0 - 2.0 * u)
+}
+
+@inline
+priv fn hm3_cup_params(stem: f32, cup: f32) -> (f32, f32) {
+    // Open stem-out extends cleanly to ~19.5 kHz; stem-in narrows to ~7.3 kHz;
+    // cupping the hand sweeps a resonant wah cutoff smoothly down to ~420 Hz.
+    let top_hz = 19500.0 * fast_exp2(-1.42 * stem)
+    let c = clamp_f32(cup, 0.0, 1.0)
+    let fc = top_hz * fast_exp2(c * std.f32.log2(420.0 / top_hz))
+    // Wah resonance peaks gently mid-sweep (cup ~ 0.55) and stays smooth at extremes.
+    let bell = 4.0 * c * (1.0 - c)
+    let q = 0.68 + 2.05 * bell + 0.35 * c
+    (fc, q)
+}
+
+/// Computes the exact physical Harmon cavity parameters for `st`.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn hm3_params(st: HarmonCavityState) -> Hm3Params {
+    let u = clamp_f32(st.dyn, 0.0, 1.0)
+    let sm = clamp_f32(st.stem, 0.0, 1.0)
+    let cp = clamp_f32(st.cup, 0.0, 1.0)
+    let br = clamp_f32(st.bright, -0.5, 0.5)
+    let shift = fast_exp2(br * 0.12)
+    let (cup_hz, cup_q) = hm3_cup_params(sm, cp)
+    Hm3Params {
+        hp_hz: 138.0, hp_q: 0.62,
+        // 1. Cork-sealed Helmholtz / close-mic low-cavity body resonance (warm Bb3..F4 core).
+        helm_hz: (265.0 - 25.0 * sm) * shift, helm_q: 0.88, helm_db: 6.8 - 1.0 * u - 1.2 * sm,
+        // 2. Deep coupled-cavity anti-resonance stopband (~650..1800 Hz, ~-25 dB core).
+        n1_hz: (840.0 - 90.0 * sm) * shift, n1_q: 0.78, n1_db: -(14.5 + 2.5 * u) - 1.5 * sm,
+        n2_hz: (1420.0 - 160.0 * sm) * shift, n2_q: 1.05, n2_db: -(17.5 + 2.5 * u) - 1.0 * sm,
+        // 3. Aluminum cavity / stem-out formant resonances (tighter f1_q avoids lifting 1.4..2 kHz).
+        f1_hz: (2680.0 - 680.0 * sm) * shift, f1_q: 1.75 + 1.00 * sm, f1_db: (7.2 - 2.0 * u) + 3.0 * sm,
+        f2_hz: (4950.0 - 1450.0 * sm) * shift, f2_q: 1.35 + 0.85 * sm, f2_db: (0.6 + 0.8 * u) - 1.2 * sm,
+        f3_hz: (8800.0 - 2600.0 * sm) * shift, f3_q: 1.15, f3_db: (1.5 + 2.2 * u) * (1.0 - 0.65 * sm),
+        // 4. Small-orifice monopole radiation high-shelf (calibrated so 6..18 kHz stays silvery, not hissy).
+        sh_hz: 2600.0 * shift, sh_q: 0.68, sh_db: clamp_f32((2.8 + 1.8 * u) - 8.0 * sm, -12.0, 14.0),
+        // 5. Ultrasonic radiation taper + stem-in darkening + hand-over-orifice resonant wah.
+        cup_hz, cup_q,
+        // Gentle RMS-balancing makeup so crossfading `mute_mix` or cupping keeps steady presence.
+        makeup: (1.08 + 0.14 * sm + 0.22 * cp) * (1.04 - 0.12 * u),
+    }
+}
+
+/// Differential Harmon cavity parameters for a dedicated measured stem-out Harmon table (or
+/// measured mute FIR IR): flat 0 dB at `stem = 0, cup = 0`, applying only stem-in and hand-cup wah.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn hm3_diff_params(st: HarmonCavityState) -> Hm3Params {
+    let sm = clamp_f32(st.stem, 0.0, 1.0)
+    let cp = clamp_f32(st.cup, 0.0, 1.0)
+    let br = clamp_f32(st.bright, -0.5, 0.5)
+    let shift = fast_exp2(br * 0.12)
+    let (cup_hz, cup_q) = hm3_cup_params(sm, cp)
+    Hm3Params {
+        hp_hz: 40.0, hp_q: 0.707,
+        helm_hz: 245.0 * shift, helm_q: 0.90, helm_db: -1.2 * sm,
+        n1_hz: 760.0 * shift, n1_q: 0.85, n1_db: -1.5 * sm,
+        n2_hz: 2680.0 * shift, n2_q: 1.65, n2_db: -4.2 * sm,
+        f1_hz: 2000.0 * shift, f1_q: 2.20, f1_db: 4.5 * sm,
+        f2_hz: 3500.0 * shift, f2_q: 1.80, f2_db: 1.4 * sm,
+        f3_hz: 8800.0 * shift, f3_q: 1.15, f3_db: -1.8 * sm,
+        sh_hz: 2600.0 * shift, sh_q: 0.68, sh_db: -5.5 * sm,
+        cup_hz, cup_q,
+        makeup: 1.0 + 0.10 * sm + 0.18 * cp,
+    }
+}
+
+/// DF2T biquad with per-sample linear coefficient ramping over `HM3_RAMP` samples.
+/// The 2nd-order stability triangle (`|a2| < 1`, `1 +- a1 + a2 > 0`) is convex, so every
+/// interpolated step between two stable RBJ biquads is strictly stable.
+@derive(Copy)
+priv struct Hm3Bq {
+    b0: f32 = 1.0, b1: f32 = 0.0, b2: f32 = 0.0, a1: f32 = 0.0, a2: f32 = 0.0,
+    db0: f32 = 0.0, db1: f32 = 0.0, db2: f32 = 0.0, da1: f32 = 0.0, da2: f32 = 0.0,
+    z1: f32 = 0.0, z2: f32 = 0.0,
+    left: u32 = 0u32,
+}
+
+@inline
+@budget(max_heap_allocs: 0)
+priv fn hm3_bq_aim(mut b: Hm3Bq, tgt: RateBiquad, snap: bool) {
+    if snap {
+        b.b0 = tgt.b0; b.b1 = tgt.b1; b.b2 = tgt.b2; b.a1 = tgt.a1; b.a2 = tgt.a2
+        b.db0 = 0.0; b.db1 = 0.0; b.db2 = 0.0; b.da1 = 0.0; b.da2 = 0.0
+        b.left = 0u32
+        return
+    }
+    b.db0 = (tgt.b0 - b.b0) * HM3_INV_RAMP
+    b.db1 = (tgt.b1 - b.b1) * HM3_INV_RAMP
+    b.db2 = (tgt.b2 - b.b2) * HM3_INV_RAMP
+    b.da1 = (tgt.a1 - b.a1) * HM3_INV_RAMP
+    b.da2 = (tgt.a2 - b.a2) * HM3_INV_RAMP
+    b.left = HM3_RAMP
+}
+
+@inline
+@budget(max_heap_allocs: 0)
+priv fn hm3_bq_step(mut b: Hm3Bq, x: f32) -> f32 {
+    if b.left > 0u32 {
+        b.b0 += b.db0; b.b1 += b.db1; b.b2 += b.db2; b.a1 += b.da1; b.a2 += b.da2
+        b.left -= 1u32
+    }
+    let y = b.b0 * x + b.z1
+    b.z1 = b.b1 * x - b.a1 * y + b.z2
+    b.z2 = b.b2 * x - b.a2 * y
+    y
+}
+
+@inline
+priv fn hm3_bq_reset(mut b: Hm3Bq) { b.z1 = 0.0; b.z2 = 0.0; b.left = 0u32 }
+
+@inline
+priv fn hm3_bq_flush(mut b: Hm3Bq) {
+    if b.z1.abs() < 1.0e-18 { b.z1 = 0.0 }
+    if b.z2.abs() < 1.0e-18 { b.z2 = 0.0 }
+}
+
+/// TPT SVF low-pass with per-sample linear `(g, k)` ramping for transient-free wah sweeps.
+/// Never switches to/from identity; cutoff is always smoothly clamped below `0.425 * sr`.
+@derive(Copy)
+priv struct Hm3SvfLp {
+    g: f32 = 1.0, k: f32 = 1.41421356,
+    dg: f32 = 0.0, dk: f32 = 0.0,
+    a1: f32 = 0.2928932, a2: f32 = 0.2928932, a3: f32 = 0.2928932,
+    ic1: f32 = 0.0, ic2: f32 = 0.0,
+    left: u32 = 0u32,
+}
+
+@inline
+@budget(max_heap_allocs: 0)
+priv fn hm3_svf_aim(mut s: Hm3SvfLp, rate: SampleRate, hz: f32, q: f32, snap: bool) {
+    let sr = rate.hz_f32()
+    let fc = clamp_f32(hz, 180.0, 0.425 * sr)
+    let tg = std.f32.tan(std.f32.PI * fc / sr)
+    let tk = 1.0 / clamp_f32(q, 0.35, 6.0)
+    if snap {
+        s.g = tg; s.k = tk; s.dg = 0.0; s.dk = 0.0; s.left = 0u32
+        let a1 = 1.0 / (1.0 + tg * (tg + tk))
+        s.a1 = a1; s.a2 = tg * a1; s.a3 = tg * s.a2
+        return
+    }
+    s.dg = (tg - s.g) * HM3_INV_RAMP
+    s.dk = (tk - s.k) * HM3_INV_RAMP
+    s.left = HM3_RAMP
+}
+
+@inline
+@budget(max_heap_allocs: 0)
+priv fn hm3_svf_step(mut s: Hm3SvfLp, x: f32) -> f32 {
+    if s.left > 0u32 {
+        s.g = std.num.max(1.0e-4, s.g + s.dg)
+        s.k = std.num.max(0.1, s.k + s.dk)
+        let a1 = 1.0 / (1.0 + s.g * (s.g + s.k))
+        s.a1 = a1; s.a2 = s.g * a1; s.a3 = s.g * s.a2
+        s.left -= 1u32
+    }
+    let v3 = x - s.ic2
+    let v1 = s.a1 * s.ic1 + s.a2 * v3
+    let v2 = s.ic2 + s.a2 * s.ic1 + s.a3 * v3
+    s.ic1 = 2.0 * v1 - s.ic1
+    s.ic2 = 2.0 * v2 - s.ic2
+    v2
+}
+
+@inline
+priv fn hm3_svf_reset(mut s: Hm3SvfLp) { s.ic1 = 0.0; s.ic2 = 0.0; s.left = 0u32 }
+
+@inline
+priv fn hm3_svf_flush(mut s: Hm3SvfLp) {
+    if s.ic1.abs() < 1.0e-18 { s.ic1 = 0.0 }
+    if s.ic2.abs() < 1.0e-18 { s.ic2 = 0.0 }
+}
+
+/// Rate-aware, zero-allocation coupled resonant Harmon mute cavity + hand-cup wah filter.
+/// Filters both tonal harmonics and breath residual through the same physical cavity so
+/// breath never jumps unnaturally above the tone.
+pub struct HarmonCavity {
+    priv rate: SampleRate = SampleRate.studio()
+    priv hp: RateBiquad = RateBiquad.identity()
+    priv helm: Hm3Bq = Hm3Bq {}
+    priv notch1: Hm3Bq = Hm3Bq {}
+    priv notch2: Hm3Bq = Hm3Bq {}
+    priv res1: Hm3Bq = Hm3Bq {}
+    priv res2: Hm3Bq = Hm3Bq {}
+    priv res3: Hm3Bq = Hm3Bq {}
+    priv shelf: Hm3Bq = Hm3Bq {}
+    priv cup_lp: Hm3SvfLp = Hm3SvfLp {}
+    priv open_cup_lp: Hm3SvfLp = Hm3SvfLp {}
+    priv ap1: RateAllpass2 = RateAllpass2.new()
+    priv ap2: RateAllpass2 = RateAllpass2.new()
+    priv ap3: RateAllpass2 = RateAllpass2.new()
+    priv makeup: f32 = 1.0
+    priv d_makeup: f32 = 0.0
+    priv mk_left: u32 = 0u32
+    priv last: HarmonCavityState = HarmonCavityState { dyn: -1.0 }
+    priv last_open_cup: f32 = -1.0
+    priv primed: bool = false
+    priv open_primed: bool = false
+    priv prepared: bool = false
+    priv diff_mode: bool = false
+}
+
+/// Constructs an unprepared [[HarmonCavity]] (zero heap allocations).
+pub fn HarmonCavity.new() -> HarmonCavity { HarmonCavity {} }
+
+/// Selects differential mode (stem-in / hand-cup wah only, flat 0 dB at `stem = 0, cup = 0`)
+/// for dedicated measured Harmon tables so the stem-out notch is never double-filtered.
+@budget(max_heap_allocs: 0)
+pub fn HarmonCavity.set_differential(mut c: HarmonCavity, on: bool) {
+    if c.diff_mode != on {
+        c.diff_mode = on
+        c.primed = false
+        c.last = HarmonCavityState { dyn: -1.0 }
+    }
+}
+
+@inline
+priv fn hm3_set_ap2(mut ap: RateAllpass2, rate: SampleRate, hz: f32, q: f32) {
+    let sr = rate.hz_f32()
+    let fc = clamp_f32(hz, 60.0, 0.42 * sr)
+    let w0 = std.f32.TAU * fc / sr
+    let bw = clamp_f32(w0 / std.num.max(0.45, q), 0.002, 2.4)
+    let t = std.f32.tan(0.5 * bw)
+    let a2 = (1.0 - t) / (1.0 + t)
+    let a1 = -(1.0 + a2) * std.f32.cos(w0)
+    ap.set(a1, a2)
+}
+
+/// Nyquist-safe peaking biquad: smoothly fades `db` to `0.0` over `0.36..0.425 * sr` and
+/// clamps `hz` to `0.425 * sr` so sweeping a formant across Nyquist never snaps to identity.
+@inline
+priv fn hm3_peak_safe(rate: SampleRate, hz: f32, q: f32, db: f32) -> RateBiquad {
+    let sr = rate.hz_f32()
+    let fade = 1.0 - hm3_smooth01((hz - 0.36 * sr) / (0.065 * sr))
+    let fc = clamp_f32(hz, 40.0, 0.425 * sr)
+    RateBiquad.peak(rate, fc, clamp_f32(q, 0.35, 8.0), clamp_f32(db * fade, -24.0, 18.0))
+}
+
+/// Nyquist-safe high-shelf biquad: smoothly fades `db` to `0.0` over `0.33..0.40 * sr`.
+@inline
+priv fn hm3_shelf_safe(rate: SampleRate, hz: f32, q: f32, db: f32) -> RateBiquad {
+    let sr = rate.hz_f32()
+    let fade = 1.0 - hm3_smooth01((hz - 0.33 * sr) / (0.07 * sr))
+    let fc = clamp_f32(hz, 40.0, 0.40 * sr)
+    RateBiquad.high_shelf(rate, fc, clamp_f32(q, 0.35, 4.0), clamp_f32(db * fade, -12.0, 14.0))
+}
+
+/// Prepares the cavity for `rate` and initializes nominal stem-out coefficients.
+pub fn HarmonCavity.prepare(mut c: HarmonCavity, rate: SampleRate) {
+    c.rate = rate
+    c.prepared = true
+    let sr = rate.hz_f32()
+    let p0 = hm3_params(HarmonCavityState {})
+    c.hp = RateBiquad.highpass(rate, clamp_f32(p0.hp_hz, 40.0, 0.25 * sr), p0.hp_q)
+    // Three gentle, low-Q coupled-cavity allpass stages model subtle aluminum-shell & orifice
+    // group-delay dispersion without metallic phaser ringing.
+    hm3_set_ap2(mut c.ap1, rate, 1500.0, 0.72)
+    hm3_set_ap2(mut c.ap2, rate, 3400.0, 0.80)
+    hm3_set_ap2(mut c.ap3, rate, 6200.0, 0.85)
+    c.reset()
+    c.update(HarmonCavityState {})
+    c.update_open_cup(0.0)
+    c.reset()
+}
+
+/// Clears only the wet cavity filter states (called when `mute_mix` re-engages from `0`).
+@budget(max_heap_allocs: 0)
+pub fn HarmonCavity.reset_wet(mut c: HarmonCavity) {
+    c.hp.reset()
+    hm3_bq_reset(mut c.helm)
+    hm3_bq_reset(mut c.notch1); hm3_bq_reset(mut c.notch2)
+    hm3_bq_reset(mut c.res1); hm3_bq_reset(mut c.res2); hm3_bq_reset(mut c.res3)
+    hm3_bq_reset(mut c.shelf)
+    hm3_svf_reset(mut c.cup_lp)
+    c.ap1.reset(); c.ap2.reset(); c.ap3.reset()
+    c.d_makeup = 0.0; c.mk_left = 0u32
+    c.last = HarmonCavityState { dyn: -1.0 }
+    c.primed = false
+}
+
+/// Clears only the open-bell hand-cup SVF state (called when `mute_cup` engages from `0`).
+@budget(max_heap_allocs: 0)
+pub fn HarmonCavity.reset_open_cup(mut c: HarmonCavity) {
+    hm3_svf_reset(mut c.open_cup_lp)
+    c.last_open_cup = -1.0
+    c.open_primed = false
+}
+
+/// Clears all filter delay states and marks the next `update` to snap cleanly (zero allocations).
+@budget(max_heap_allocs: 0)
+pub fn HarmonCavity.reset(mut c: HarmonCavity) {
+    c.reset_wet()
+    c.reset_open_cup()
+}
+
+/// Flushes sub-denormal filter states (call once per control quantum; zero allocations).
+@inline
+@budget(max_heap_allocs: 0)
+pub fn HarmonCavity.flush(mut c: HarmonCavity) {
+    c.hp.flush()
+    hm3_bq_flush(mut c.helm)
+    hm3_bq_flush(mut c.notch1); hm3_bq_flush(mut c.notch2)
+    hm3_bq_flush(mut c.res1); hm3_bq_flush(mut c.res2); hm3_bq_flush(mut c.res3)
+    hm3_bq_flush(mut c.shelf)
+    hm3_svf_flush(mut c.cup_lp); hm3_svf_flush(mut c.open_cup_lp)
+    c.ap1.flush(); c.ap2.flush(); c.ap3.flush()
+}
+
+/// Aims cavity filter coefficients toward `st` once per control quantum, ramping smoothly over
+/// 64 samples (or snapping on the first call after `prepare`/`reset`). Zero allocations.
+@budget(max_heap_allocs: 0)
+pub fn HarmonCavity.update(mut c: HarmonCavity, st: HarmonCavityState) {
+    if !c.prepared { return }
+    let u = clamp_f32(st.dyn, 0.0, 1.0)
+    let sm = clamp_f32(st.stem, 0.0, 1.0)
+    let cp = clamp_f32(st.cup, 0.0, 1.0)
+    let br = clamp_f32(st.bright, -0.5, 0.5)
+    let snap = !c.primed
+    if !snap && (u - c.last.dyn).abs() < 0.002 && (sm - c.last.stem).abs() < 0.001
+        && (cp - c.last.cup).abs() < 0.001 && (br - c.last.bright).abs() < 0.002 {
+        return
+    }
+    let cur = HarmonCavityState { dyn: u, stem: sm, cup: cp, bright: br }
+    c.last = cur
+    c.primed = true
+    let p = if c.diff_mode { hm3_diff_params(cur) } else { hm3_params(cur) }
+    let r = c.rate
+    hm3_bq_aim(mut c.helm, hm3_peak_safe(r, p.helm_hz, p.helm_q, p.helm_db), snap)
+    hm3_bq_aim(mut c.notch1, hm3_peak_safe(r, p.n1_hz, p.n1_q, p.n1_db), snap)
+    hm3_bq_aim(mut c.notch2, hm3_peak_safe(r, p.n2_hz, p.n2_q, p.n2_db), snap)
+    hm3_bq_aim(mut c.res1, hm3_peak_safe(r, p.f1_hz, p.f1_q, p.f1_db), snap)
+    hm3_bq_aim(mut c.res2, hm3_peak_safe(r, p.f2_hz, p.f2_q, p.f2_db), snap)
+    hm3_bq_aim(mut c.res3, hm3_peak_safe(r, p.f3_hz, p.f3_q, p.f3_db), snap)
+    hm3_bq_aim(mut c.shelf, hm3_shelf_safe(r, p.sh_hz, p.sh_q, p.sh_db), snap)
+    hm3_svf_aim(mut c.cup_lp, r, p.cup_hz, p.cup_q, snap)
+    if snap {
+        c.makeup = p.makeup; c.d_makeup = 0.0; c.mk_left = 0u32
+    } else {
+        c.d_makeup = (p.makeup - c.makeup) * HM3_INV_RAMP
+        c.mk_left = HM3_RAMP
+    }
+}
+
+/// Processes one sample through the physical Harmon cavity (zero allocations).
+@inline
+@budget(max_heap_allocs: 0)
+pub fn HarmonCavity.step(mut c: HarmonCavity, x: f32) -> f32 {
+    if c.mk_left > 0u32 { c.makeup += c.d_makeup; c.mk_left -= 1u32 }
+    let y = if c.diff_mode { x + HM3_DENORM } else { c.hp.step(x + HM3_DENORM) }
+    y = hm3_bq_step(mut c.helm, y)
+    y = hm3_bq_step(mut c.notch1, y)
+    y = hm3_bq_step(mut c.notch2, y)
+    y = hm3_bq_step(mut c.res1, y)
+    y = hm3_bq_step(mut c.res2, y)
+    y = hm3_bq_step(mut c.res3, y)
+    y = hm3_bq_step(mut c.shelf, y)
+    y = hm3_svf_step(mut c.cup_lp, y)
+    if !c.diff_mode {
+        y = c.ap1.step(y)
+        y = c.ap2.step(y)
+        y = c.ap3.step(y)
+    }
+    y * c.makeup
+}
+
+/// Aims the open-bell hand-cup (plunger-like) TPT SVF low-pass used when `mute_mix < 1`.
+/// Never switches to/from identity; callers keep it stepped and crossfade wet over `cup = 0..0.05`.
+@budget(max_heap_allocs: 0)
+pub fn HarmonCavity.update_open_cup(mut c: HarmonCavity, cup: f32) {
+    if !c.prepared { return }
+    let cp = clamp_f32(cup, 0.0, 1.0)
+    let snap = !c.open_primed
+    if !snap && (cp - c.last_open_cup).abs() < 0.001 { return }
+    c.last_open_cup = cp
+    c.open_primed = true
+    let (cf, cq) = hm3_cup_params(0.0, cp)
+    hm3_svf_aim(mut c.open_cup_lp, c.rate, std.num.max(220.0, cf), std.num.min(cq, 2.2), snap)
+}
+
+/// Processes one sample through the open-bell hand-cup TPT SVF low-pass (zero allocations).
+@inline
+@budget(max_heap_allocs: 0)
+pub fn HarmonCavity.step_open_cup(mut c: HarmonCavity, x: f32) -> f32 {
+    hm3_svf_step(mut c.open_cup_lp, x + HM3_DENORM)
+}
+
+/// Analog-prototype RBJ peaking-EQ magnitude in dB at `hz`.
+@inline
+priv fn hm3_ana_peak_db(hz: f64, f0: f64, q: f64, db: f64) -> f64 {
+    if db.abs() < 0.01 || f0 <= 1.0 { return 0.0 }
+    let a = std.f64.pow(10.0, db / 40.0)
+    let r = hz / f0
+    let d = r - 1.0 / std.num.max(1.0e-3, r)
+    let d2 = d * d
+    let n = a / q
+    let m = 1.0 / (a * q)
+    10.0 * std.f64.log10((d2 + n * n) / (d2 + m * m))
+}
+
+/// Analog-prototype RBJ 2nd-order high-shelf magnitude in dB at `hz`.
+@inline
+priv fn hm3_ana_hshelf_db(hz: f64, f0: f64, q: f64, db: f64) -> f64 {
+    if db.abs() < 0.01 || f0 <= 1.0 { return 0.0 }
+    let a = std.f64.pow(10.0, db / 40.0)
+    let r = hz / f0
+    let r2 = r * r
+    let mid = (a / (q * q)) * r2
+    let nr = 1.0 - a * r2
+    let dr = a - r2
+    10.0 * std.f64.log10(a * a * (nr * nr + mid) / std.num.max(1.0e-12, dr * dr + mid))
+}
+
+/// Analytical steady-state magnitude response (dB) of [[HarmonCavity.step]] at `hz`,
+/// **including** `makeup` gain, derived from the same [[hm3_params]] table (matches the
+/// digital filter closely away from bilinear Nyquist warping and the `0.36..0.425 * sr` fade).
+priv fn hm3_gain_db(hz: f64, st: HarmonCavityState) -> f32 {
+    let f = std.num.max(20.0, hz)
+    let p = hm3_params(st)
+    let rh = p.hp_hz.to_f64() / f
+    let hp_q = p.hp_q.to_f64()
+    let hp_d = (1.0 - rh * rh) * (1.0 - rh * rh) + (rh / hp_q) * (rh / hp_q)
+    let db = -10.0 * std.f64.log10(std.num.max(1.0e-9, hp_d))
+
+    db += hm3_ana_peak_db(f, p.helm_hz.to_f64(), p.helm_q.to_f64(), p.helm_db.to_f64())
+    db += hm3_ana_peak_db(f, p.n1_hz.to_f64(), p.n1_q.to_f64(), p.n1_db.to_f64())
+    db += hm3_ana_peak_db(f, p.n2_hz.to_f64(), p.n2_q.to_f64(), p.n2_db.to_f64())
+    db += hm3_ana_peak_db(f, p.f1_hz.to_f64(), p.f1_q.to_f64(), p.f1_db.to_f64())
+    db += hm3_ana_peak_db(f, p.f2_hz.to_f64(), p.f2_q.to_f64(), p.f2_db.to_f64())
+    db += hm3_ana_peak_db(f, p.f3_hz.to_f64(), p.f3_q.to_f64(), p.f3_db.to_f64())
+    db += hm3_ana_hshelf_db(f, p.sh_hz.to_f64(), p.sh_q.to_f64(), p.sh_db.to_f64())
+
+    let rl = f / p.cup_hz.to_f64()
+    let cq = p.cup_q.to_f64()
+    let lp_d = (1.0 - rl * rl) * (1.0 - rl * rl) + (rl / cq) * (rl / cq)
+    db -= 10.0 * std.f64.log10(std.num.max(1.0e-9, lp_d))
+    db += 20.0 * std.f64.log10(std.num.max(1.0e-6, p.makeup.to_f64()))
+    db.to_f32()
+}
+
+/// Smooth power-sum (in dB) of two dB levels: `10 * log10(10^(a/10) + 10^(b/10))`.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn hm3_db_add(a: f32, b: f32) -> f32 {
+    let hi = std.num.max(a, b)
+    let lo = std.num.min(a, b)
+    let d = lo - hi
+    if d < -30.0 { return hi }
+    hi + HM3_INV_LN10_10 * std.f32.ln(1.0 + fast_exp(d * HM3_LN10_OVER_10))
+}
+
+/// Continuous Fay/Blackstock Burgers-inspired nonlinear bore wave-steepening for a single
+/// tonal partial at `fk` Hz (fundamental `f0` Hz), returning the updated steady source+body
+/// level in dB. Models the higher internal acoustic pressure of a cork-sealed Harmon bore
+/// (where clean, phase-locked silvery harmonics bloom smoothly to 12..16 kHz on swells
+/// without inflating the breath-noise floor) plus live `brass_ctrl` (`0.5` = nominal).
+@inline
+@budget(max_heap_allocs: 0)
+priv fn hm3_burgers_partial_db(
+    fk: f32,
+    f0: f32,
+    base_db: f32,
+    press: f32,
+    brass_ctrl: f32,
+    mute_mix: f32,
+    is_reed: bool,
+) -> f32 {
+    if fk < 1800.0 || is_reed { return base_db }
+    let bc = clamp_f32(brass_ctrl, 0.0, 1.0)
+    let p = clamp_f32(press, 0.0, 1.05)
+    let mm = clamp_f32(mute_mix, 0.0, 1.0)
+    // Open-horn extra steepening only engages when the player pushes `brassiness > 0.5`.
+    let open_extra = std.num.max(0.0, (bc - 0.5) * 2.0) * clamp_f32((p - 0.25) / 0.75, 0.0, 1.0)
+    let drive = std.num.max(mm * (0.35 + 1.30 * bc), 0.55 * open_extra)
+    if drive < 0.01 { return base_db }
+
+    // Smooth entry above 1.8 kHz so low/mid measured partials stay untouched.
+    let oct = std.f32.log2(fk / 1800.0)
+    let gate = clamp_f32(oct / 0.85, 0.0, 1.0)
+    // Per-harmonic density (3 dB/oct) + harmonic-order Burgers scaling (higher f0 reaches 10 kHz
+    // at lower harmonic index k and higher blowing pressure, while C4/Eb4 stay silky and un-harsh).
+    let f0_c = clamp_f32(f0, 180.0, 1000.0)
+    let dens_db = 7.2 * std.f32.log2(f0_c / 420.0)
+    let f0_sc = clamp_f32(std.f32.sqrt(f0_c / 390.0), 0.72, 1.55)
+    // Effective shock-formation strength grows smoothly from mp (0.24) to ff (0.96) so soft
+    // muted notes stay velvety instead of inflating 6..18 kHz.
+    let pu = clamp_f32((p - 0.24) / 0.72, 0.0, 1.0)
+    let pu_s = pu * (0.45 + 0.55 * pu)
+    // Fay asymptotic solution: A_k ~ 1 / (k * exp(f / f_shock)) with viscothermal cutoff f_shock.
+    let f_shock = (2200.0 + 6200.0 * pu_s * (0.55 + 0.90 * bc)) * f0_sc
+    let ref_db = -40.5 + 14.5 * pu_s + 14.0 * (bc - 0.5) + dens_db
+    let slope_db = 5.4 - 2.0 * pu_s
+    let tail_db = ref_db - slope_db * oct - 8.68589 * ((fk - 1800.0) / f_shock)
+    let w = clamp_f32(drive * gate, 0.0, 1.5)
+    if w < 0.01 { return base_db }
+    let w_db = 20.0 * std.f32.log10(w)
+    hm3_db_add(base_db, tail_db + w_db)
+}
+
+@inline
+priv fn hm3_med5(a0: f32, a1: f32, a2: f32, a3: f32, a4: f32) -> f32 {
+    let v: [f32; 5] = [a0, a1, a2, a3, a4]
+    for i in 1..5 {
+        let key = v[i]
+        let j = i
+        while j > 0 && v[j - 1] > key { v[j] = v[j - 1]; j -= 1 }
+        v[j] = key
+    }
+    v[2]
+}
+
+/// Removes leaked pitched-harmonic spikes from a decoded legacy v2 [[HornV2Table]]'s sustain,
+/// attack, and release residual layers (`noise_db[0..96]`). Strips narrow `f0`/`k*f0` sustain
+/// leakage (e.g. Eb4 `-17 dB`), bounds attack-over-sustain lift to physical tongue-chiff, and
+/// caps release residuals (fixing legacy v2 release-sag leakage up to `+58 dB` / `-4.5 dB`).
+priv fn hm3_sanitize_atk_noise(mut t: HornV2Table, is_reed: bool) {
+    let nn = 3 * H2_NBANDS
+    let sus_raw: [f32; 32] = [0.0; 32]
+    let lift: [f32; 32] = [0.0; 32]
+    let sm: [f32; 32] = [0.0; 32]
+    let sus_cap = if is_reed { -25.0 } else { -28.0 }
+    let atk_cap = if is_reed { -20.0 } else { -27.0 }
+    let rel_lift_cap = if is_reed { 2.0 } else { 1.0 }
+    for r in 0..t.rows {
+        let base = r * nn
+        // 1. Sustain: strip narrow leaked harmonic spikes via 5-band local median + physical cap.
+        for b in 0..H2_NBANDS { sus_raw[b] = t.noise_db[base + H2_NBANDS + b] }
+        for b in 0..H2_NBANDS {
+            let i0 = if b >= 2 { b - 2 } else { 0 }
+            let i1 = if b >= 1 { b - 1 } else { 0 }
+            let i3 = std.num.min(H2_NBANDS - 1, b + 1)
+            let i4 = std.num.min(H2_NBANDS - 1, b + 2)
+            let med = hm3_med5(sus_raw[i0], sus_raw[i1], sus_raw[b], sus_raw[i3], sus_raw[i4])
+            let fc = h2_nband_hz(b).to_f32()
+            let spike_lim = if fc < 3500.0 { 5.5 } else { 8.0 }
+            let cleaned = std.num.min(sus_raw[b], med + spike_lim)
+            t.noise_db[base + H2_NBANDS + b] = clamp_f32(cleaned, -110.0, sus_cap)
+        }
+        // 2. Attack: clamp and 3-band smooth attack-over-sustain lift.
+        for b in 0..H2_NBANDS {
+            let na = t.noise_db[base + b]
+            let ns = t.noise_db[base + H2_NBANDS + b]
+            let fc = h2_nband_hz(b).to_f32()
+            let cap = if is_reed {
+                if fc < 1200.0 { 7.5 } else { 11.0 }
+            } else {
+                if fc < 1500.0 { 3.5 } else if fc < 3000.0 { 5.5 } else { 7.5 }
+            }
+            lift[b] = clamp_f32(na - ns, -12.0, cap)
+        }
+        for b in 0..H2_NBANDS {
+            let bl = if b > 0 { b - 1 } else { 0 }
+            let br = if b + 1 < H2_NBANDS { b + 1 } else { H2_NBANDS - 1 }
+            sm[b] = 0.25 * lift[bl] + 0.5 * lift[b] + 0.25 * lift[br]
+        }
+        for b in 0..H2_NBANDS {
+            let ns = t.noise_db[base + H2_NBANDS + b]
+            t.noise_db[base + b] = clamp_f32(ns + sm[b], -110.0, atk_cap)
+        }
+        // 3. Release: clamp and 3-band smooth release-over-sustain so release never jumps above sustain.
+        for b in 0..H2_NBANDS {
+            let nr = t.noise_db[base + 2 * H2_NBANDS + b]
+            let ns = t.noise_db[base + H2_NBANDS + b]
+            lift[b] = clamp_f32(nr - ns, -24.0, rel_lift_cap)
+        }
+        for b in 0..H2_NBANDS {
+            let bl = if b > 0 { b - 1 } else { 0 }
+            let br = if b + 1 < H2_NBANDS { b + 1 } else { H2_NBANDS - 1 }
+            sm[b] = 0.25 * lift[bl] + 0.5 * lift[b] + 0.25 * lift[br]
+        }
+        for b in 0..H2_NBANDS {
+            let ns = t.noise_db[base + H2_NBANDS + b]
+            t.noise_db[base + 2 * H2_NBANDS + b] = clamp_f32(ns + sm[b], -110.0, sus_cap)
+        }
+    }
+}

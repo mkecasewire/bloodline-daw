@@ -1,0 +1,55 @@
+/// Everyday noises use the same level and resampling as the rest of the library.
+namespace sounds
+
+priv fn render_noise(sound: Sound, index: u64, tempo: f64, rate: f64, make: fn(u64, u64) -> Vec<f32>) -> Option<Audio> {
+    let seconds = if sound.timing is .Some(t) { t.beats.to_f64() * 60.0 / tempo } else { 0.0 }
+    let frames = (seconds * RATE + 0.5).to_u64()
+    let data = make(index, frames)
+    if data.is_empty() || data.len() % 2 != 0 || (frames > 0 && data.len() != frames * 2) { return .None }
+    let b = Bus { frames: data.len() / 2, wrap: frames > 0, data: move data }
+    if b.wrap { b.level(loudness_of(.DrumLoop)) } else { b.finish(sound) }
+    // A dial tick can be shorter than the library's minimum one-shot.
+    while b.frames < 1440 {
+        b.data.push(0.0)
+        b.data.push(0.0)
+        b.frames += 1
+    }
+    let length = if b.wrap { seconds } else { b.frames.to_f64() / RATE }
+    let a = b.convert((length * rate + 0.5).to_u64(), rate, sound.stereo)
+    // Keep the attack of a single tap. At a loop join allow 2 ms for the last key to die away.
+    let fade = if b.wrap { (rate * 0.002).to_u64() } else { 8 }
+    let l = settle_noise(mut a.left, fade)
+    let r = settle_noise(mut a.right, fade)
+    let peak = std.num.max(l, r)
+    if peak > CEILING {
+        for x in mut a.left { x *= 0.99999 * CEILING / peak }
+        for x in mut a.right { x *= 0.99999 * CEILING / peak }
+    }
+    .Some(move a)
+}
+
+// Cutting a very short tap at zero can leave a measurable DC offset. Subtract its mean under
+// the same pair of linear ramps so both ends stay at zero. Each ramp loses (fade + 1) / 2 frames.
+priv fn settle_noise(mut side: [f32], requested: u64) -> f32 {
+    let n = side.len()
+    // Leave enough room for both ramps and at least one sample at full weight.
+    if n < 3 {
+        for x in mut side { x = 0.0 }
+        return 0.0
+    }
+    let fade = std.num.min(requested, (n - 1) / 2)
+    let sum: f64 = 0.0
+    for i in 0..n {
+        let edge = std.num.min(i, n - i - 1)
+        if edge < fade { side[i] *= edge.to_f32() / fade.to_f32() }
+        sum += side[i].to_f64()
+    }
+    let mean = (sum / (n - (if fade > 0 { fade + 1 } else { 0 })).to_f64()).to_f32()
+    let peak: f32 = 0.0
+    for i in 0..n {
+        let edge = std.num.min(i, n - i - 1)
+        side[i] -= if edge < fade { mean * edge.to_f32() / fade.to_f32() } else { mean }
+        peak = std.num.max(peak, side[i].abs())
+    }
+    peak
+}

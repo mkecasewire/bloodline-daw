@@ -126,6 +126,8 @@ pub const DEEP: u32 = catalog.DEEP
 pub const ENDLESS: u32 = catalog.ENDLESS
 /// Turns one voice or clap into many people.
 pub const CROWD: u32 = catalog.CROWD
+/// The colour of a microphone and preamp.
+pub const MICROPHONE: u32 = catalog.MICROPHONE
 /// Turns and delays the waves so that two recordings of one sound add up.
 pub const PHASEFIT: u32 = catalog.PHASEFIT
 /// Lets a note hold and grow into feedback.
@@ -133,7 +135,7 @@ pub const SINGBACK: u32 = catalog.SINGBACK
 /// Echo and room in one effect fed only by a held word or the end of a phrase.
 pub const THROW: u32 = catalog.THROW
 /// Every kind, in menu order.
-pub const KINDS: [u32; 63] = catalog.EFFECTS
+pub const KINDS: [u32; 65] = catalog.EFFECTS
 
 /// The name of an effect, or `.None` for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {
@@ -195,12 +197,14 @@ priv enum Unit {
     Stopper(Stopper)
     Endless(Endless)
     Crowd(Crowd)
+    Microphone(Microphone)
     Throw(Throw)
     Split(Split)
     Doubler(Doubler)
     MakeRoom(MakeRoom)
     Clipper(Clipper)
     BadLine(BadLine)
+    Tape(StudioTape)
     Worn(Worn)
     StepFx(StepFx)
     Warmth(Warmth)
@@ -311,6 +315,7 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
         catalog.MAKE_ROOM => .MakeRoom(new_make_room(hz))
         catalog.CLIPPER => .Clipper(new_clipper(hz))
         catalog.BADLINE => .BadLine(new_bad_line(hz))
+        catalog.TAPE_MACHINE => .Tape(new_tape(hz))
         catalog.WORN => .Worn(new_worn(hz))
         catalog.STEP_FX => .StepFx(new_step_fx(hz))
         catalog.WARMTH => .Warmth(new_warmth(hz))
@@ -324,6 +329,7 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
         catalog.STOPPER => .Stopper(new_stopper(hz))
         catalog.ENDLESS => .Endless(new_endless(hz))
         catalog.CROWD => .Crowd(new_crowd(hz))
+        catalog.MICROPHONE => .Microphone(new_microphone(hz))
         catalog.AMPCAP => .AmpCapture(new_amp_capture(hz))
         catalog.SINGBACK => .SingBack(new_sing_back(hz))
         catalog.DEEP => .DeepEnd(new_deep_end(hz))
@@ -531,6 +537,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
             endless_set(mut u, index, value, snap)
             d.unit = .Endless(move u)
         }
+        .Microphone(u) => {
+            microphone_set(mut u, index, value, snap)
+            d.unit = .Microphone(move u)
+        }
         .Crowd(u) => {
             crowd_set(mut u, index, value, snap)
             d.unit = .Crowd(move u)
@@ -567,6 +577,7 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
             bad_line_set(mut u, i, value, snap)
             d.unit = .BadLine(move u)
         }
+        .Tape(u) => { tape_set(mut u, i, value, snap); d.unit = .Tape(move u) }
         .Worn(u) => {
             worn_set(mut u, i, value, snap)
             d.unit = .Worn(move u)
@@ -938,6 +949,10 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
             endless_process(mut u, mut left, mut right, beat, bpm, fresh)
             d.unit = .Endless(move u)
         }
+        .Microphone(u) => {
+            microphone_process(mut u, mut left, mut right, fresh)
+            d.unit = .Microphone(move u)
+        }
         .Crowd(u) => {
             crowd_process(mut u, mut left, mut right, beat, bpm, fresh)
             d.unit = .Crowd(move u)
@@ -974,6 +989,7 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
             bad_line_process(mut u, mut left, mut right)
             d.unit = .BadLine(move u)
         }
+        .Tape(u) => { tape_process(mut u, mut left, mut right); d.unit = .Tape(move u) }
         .Worn(u) => {
             worn_process(mut u, mut left, mut right)
             d.unit = .Worn(move u)
@@ -1277,6 +1293,10 @@ pub fn Device.reset(mut d: Device) {
             endless_reset(mut u)
             d.unit = .Endless(move u)
         }
+        .Microphone(u) => {
+            microphone_reset(mut u)
+            d.unit = .Microphone(move u)
+        }
         .Crowd(u) => {
             crowd_reset(mut u)
             d.unit = .Crowd(move u)
@@ -1313,6 +1333,7 @@ pub fn Device.reset(mut d: Device) {
             bad_line_reset(mut u)
             d.unit = .BadLine(move u)
         }
+        .Tape(u) => { tape_reset(mut u); d.unit = .Tape(move u) }
         .Worn(u) => {
             worn_reset(mut u)
             d.unit = .Worn(move u)
@@ -1398,6 +1419,7 @@ pub fn Device.latency(d: Device) -> u32 {
         .Multiband(u) => u.latency()
         .LiveClean(u) => live_clean_latency(u)
         .Pitcher(u) => pitcher_latency(u)
+        .Tape(u) => catalog.delay_frames(catalog.TAPE_MACHINE, [], u.rate).to_u32()
         .Clipper(u) => clipper_latency(u)
         .Spectral(_) => SPECTRAL_DELAY.to_u32()
         .Soften(u) => soften_latency(u)

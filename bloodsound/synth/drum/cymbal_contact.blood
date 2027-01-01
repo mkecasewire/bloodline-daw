@@ -1,0 +1,286 @@
+/// Cymbal plate helpers: physical Hertzian stick-tip contact transient, continuous
+/// full-spectrum hi-hat damping, and per-profile stereo radiation matching for `CyPlate`.
+namespace bloodsound
+
+/// Full-spectrum T60 ceiling (seconds) for a hi-hat mode at `hz` given pedal `openness` in `[0, 1]`.
+/// Clamps low/mid modes (`<= 1800 Hz`) as well as high modes when the pair is closed or chicked,
+/// preventing hollow 1+ s low-end ring on tight hi-hat strikes.
+@inline
+priv fn cy3_hat_t60_cap(openness: f32, hz: f32, kind: CyStrikeKind, ring_s: f32) -> f64 {
+    if kind is .Splash { return 24.0 }
+    let o = clamp_f32(openness, 0.0, 1.0).to_f64()
+    let f = hz.to_f64()
+    let rs = clamp_f32(ring_s, 0.35, 2.0).to_f64()
+    if kind is .Chick {
+        let base = if f < 120.0 { 0.18 }
+            else if f < 480.0 { 0.44 }
+            else if f < 1800.0 { 0.32 }
+            else { 0.18 }
+        return clamp_f64(base * rs, 0.02, 0.85)
+    }
+    // Tightly clamped pair at o=0: damp runaway 1.19 s LF/MF modes while preserving metallic
+    // bronze overtones above 1.8 kHz (the old 0.14 s HF cap left bare white-noise residual).
+    let c0 = if f < 120.0 { 0.25 }
+        else if f < 480.0 { 0.58 }
+        else { 0.45 }
+    if f < 1050.0 {
+        // Partially open pair shares intermittent edge contact that tames hollow <1 kHz ring.
+        // Meet continuously at o=0.32, o=0.65, and o=0.75 with monotonic non-decreasing T60.
+        let c_mid = std.num.max(c0, 0.55)
+        if o < 0.32 {
+            let u = o / 0.32
+            let cap = c0 * std.f64.exp(std.f64.ln(c_mid / c0) * u * u) * rs
+            return clamp_f64(cap, 0.02, 24.0)
+        }
+        if o < 0.65 {
+            let u = (o - 0.32) / 0.33
+            let cap = (c_mid + (2.75 - c_mid) * u * u) * rs
+            return clamp_f64(cap, 0.02, 24.0)
+        }
+        if o < 0.75 {
+            let c65 = clamp_f64(2.75 * rs, 0.02, 24.0)
+            let v = (o - 0.65) / 0.10
+            return clamp_f64(c65 * std.f64.exp(std.f64.ln(24.0 / c65) * v * v), 0.02, 24.0)
+        }
+        return 24.0
+    }
+    if o < 0.32 {
+        let u = o / 0.32
+        let cap = c0 * std.f64.exp(1.8 * u * u) * rs
+        return clamp_f64(cap, 0.02, 24.0)
+    }
+    if o < 0.50 {
+        let c32 = clamp_f64(c0 * std.f64.exp(1.8) * rs, 0.02, 24.0)
+        let v = (o - 0.32) / 0.18
+        return clamp_f64(c32 * std.f64.exp(std.f64.ln(24.0 / c32) * v * v), 0.02, 24.0)
+    }
+    24.0
+}
+
+/// Openness-dependent residual power multiplier for closed/chick hi-hat strikes.
+/// Tightens late residual air smoothly to `1.0` at `openness = 0.22` without altering open hats.
+@inline
+priv fn cy3_hat_res_scale(openness: f32, kind: CyStrikeKind, knot_s: f32) -> f32 {
+    if kind is .Splash { return 1.0 }
+    let o = if kind is .Chick { 0.0 } else { clamp_f32(openness, 0.0, 1.0) }
+    if o >= 0.22 { return 1.0 }
+    let tight = 1.0 - o / 0.22
+    // Gentle openness-scaled late-tail guard (measured closed/pedal tables already carry OH decay).
+    let t_start: f32 = if kind is .Chick { 0.70 } else { 0.58 }
+    if knot_s > t_start {
+        let t60 = (if kind is .Chick { 0.95 } else { 0.75 }) + 1.2 * (1.0 - tight)
+        let guard = fast_exp(-2.0 * 6.907755 * (knot_s - t_start) / t60)
+        1.0 + tight * (guard - 1.0)
+    } else { 1.0 }
+}
+
+/// Smooth radial mode-shape weighting `phi_m(r)` separating bell, bow, and edge/shank.
+/// Crash tables are already measured at the edge (`0.85`), while ride/hat tables are at bow (`0.55`).
+@inline
+priv fn cy3_radial_weight(r: f32, hz: f32, kind: CyStrikeKind, is_crash: bool) -> f32 {
+    if kind is .Chick || kind is .Splash { return 1.0 }
+    let lf = clamp_f32(1.0 - hz / 1400.0, 0.0, 1.0)
+    let hf = clamp_f32((hz - 2000.0) / 8000.0, 0.0, 1.0)
+    let mf = 1.0 - lf - hf
+    if kind is .Bell {
+        // Nominal bell table is at r=0.12; apex (<0.12) focuses ping, shoulder (>0.12) opens wash.
+        let db = clamp_f32(r - 0.12, -0.10, 0.30)
+        return clamp_f32(1.0 + db * (0.45 * lf - 0.30 * mf + 0.25 * hf), 0.72, 1.28)
+    }
+    let nom: f32 = if is_crash { 0.85 } else { 0.55 }
+    let dr = r - nom
+    clamp_f32(1.0 + dr * (0.55 * lf - 0.25 * mf + 0.18 * hf), 0.55, 1.45)
+}
+
+/// Polar (magnitude, shortest-arc phase) blend of two complex R/L stereo ratios so opposite-phase
+/// modes across profiles (e.g. crash/sizzle, hh_closed/hh_half, ride/bell) do not cancel.
+@inline
+priv fn cy3_blend_xr(ar: f32, ai: f32, br: f32, bi: f32, wa: f32, wb: f32) -> (f32, f32) {
+    let ma = std.f64.sqrt((ar * ar + ai * ai).to_f64())
+    let mb = std.f64.sqrt((br * br + bi * bi).to_f64())
+    let m = wa.to_f64() * ma + wb.to_f64() * mb
+    if m < 1.0e-7 { return (0.0, 0.0) }
+    if ma < 1.0e-7 { let s = (m / mb).to_f32(); return (br * s, bi * s) }
+    if mb < 1.0e-7 { let s = (m / ma).to_f32(); return (ar * s, ai * s) }
+    let pa = std.f64.atan2(ai.to_f64(), ar.to_f64())
+    let pb = std.f64.atan2(bi.to_f64(), br.to_f64())
+    let dp = pb - pa
+    let dpw = if dp > std.f64.PI { dp - std.f64.TAU } else if dp < -std.f64.PI { dp + std.f64.TAU } else { dp }
+    let (sp, cp) = std.f64.sin_cos(pa + wb.to_f64() * dpw)
+    ((m * cp).to_f32(), (m * sp).to_f32())
+}
+
+/// Loads `prof`'s (optionally blended with `prof_b`) per-mode stereo R/L complex ratio `(xr, xi)`
+/// when the plate is silent or just spilled its previous modes, preserving doublet phase offsets.
+@budget(max_heap_allocs: 0)
+priv fn cy3_sync_stereo(
+    mut p: CyPlate, prof: CyPlateTable, prof_b: CyPlateTable, use_b: bool, wa: f32, wb: f32,
+) {
+    for q in 0..p.quads {
+        let xr: [f32; 4] = [0.0; 4]; let xi: [f32; 4] = [0.0; 4]
+        for l in 0..4 {
+            let idx = q * 4 + l
+            if idx >= p.n_modes { continue }
+            let src = p.m_src[idx].to_u64()
+            if src >= prof.n_modes { continue }
+            let ar = prof.xr[src]; let ai = prof.xi[src]
+            let (pr, pi) = if use_b {
+                cy3_blend_xr(ar, ai, prof_b.xr[src], prof_b.xi[src], wa, wb)
+            } else { (ar, ai) }
+            // Mono-recorded plates (xr ~ 1, xi ~ 0): mono-safe per-mode OH radiation phase spread.
+            // Capped at 1.25 rad so even with the +-0.126 rad doublet offset, |dphi| <= 1.377 rad < pi/2
+            // (every mode stays positively correlated, cos >= +0.19, worst-case centered mono fold -2.24 dB).
+            let (pr, pi) = if (pr - 1.0).abs() < 0.005 && pi.abs() < 0.005 && p.m_hz[idx] > 300.0 {
+                let h = ((src * 2654435761u64) & 255u64).to_f64() / 127.5 - 1.0
+                let depth = clamp_f64((p.m_hz[idx].to_f64() - 300.0) / 1600.0, 0.0, 1.0) * 1.25
+                let (sp, cp) = std.f64.sin_cos(h * depth)
+                (cp.to_f32(), sp.to_f32())
+            } else { (pr, pi) }
+            // Keep subtle orthogonal doublet radiation offset for sine partners.
+            if p.m_sin[idx] != 0u8 {
+                let dc = 0.992f32
+                let ds = if (idx & 1u64) == 0u64 { 0.126f32 } else { -0.126f32 }
+                xr[l] = pr * dc - pi * ds
+                xi[l] = pr * ds + pi * dc
+            } else {
+                xr[l] = pr; xi[l] = pi
+            }
+        }
+        p.xr[q] = std.simd.f32x4.from_array(xr)
+        p.xi[q] = std.simd.f32x4.from_array(xi)
+    }
+}
+
+/// Configures the physical Hertzian contact transient (smooth `sin^2` force pulse + rate-aware
+/// low-passed micro-grain noise) for a strike on `p`. Uses bands 20..21 (~10..13 kHz) for stereo
+/// placement to match the actual stick-ping band.
+@budget(max_heap_allocs: 0)
+priv fn cy3_setup_ping(
+    mut p: CyPlate, prof: CyPlateTable, st: CyStrike, vel: f32, loud_lin: f32, mut sd: u64,
+) {
+    let sr = p.rate.hz()
+    let sr_f = sr.to_f32()
+    // Match the 10..13 kHz contact band (bands 20 and 21) instead of ~4 kHz (band 16).
+    p.ping_l = 0.5 * (prof.left[20] + prof.left[21])
+    p.ping_r = 0.5 * (prof.right[20] + prof.right[21])
+    p.ping_pulse_ph = 1.0
+    p.ping_pulse_inc = 0.0
+    p.ping_pulse_amp = 0.0
+    p.ping_noise_mix = 0.0
+    match st.kind {
+        .WoodTip => {
+            let tau_ms = 0.95 - 0.35 * vel
+            p.ping_dec = p.rate.radius((tau_ms * 0.001 * 3.2).to_f64())
+            // Closed hat gets a crisp light bead tick; half/open hat is already rich in measured attack.
+            let o_hat = clamp_f32(st.openness, 0.0, 1.0)
+            let open_u = clamp_f32((o_hat - 0.75) / 0.25, 0.0, 1.0)
+            let sc: f32 = if p.cfg.is_hat { 0.95 + 0.30 * o_hat + 0.85 * open_u } else { 1.45 }
+            let base = std.num.min(0.85, loud_lin * (2.55 + 1.60 * vel) * sc)
+            p.ping_env = std.num.min(0.90, p.ping_env * 0.20 + base)
+            p.ping_atk = 0.0
+            let pw_ms = if p.cfg.is_hat { 0.36 - 0.10 * vel } else { 0.42 - 0.12 * vel }
+            p.ping_pulse_ph = 0.0
+            p.ping_pulse_inc = 1.0 / std.num.max(4.0, pw_ms * 0.001 * sr_f)
+            // Smooth Hertzian sin^2 pulse feeds bandpass filters (zero DC); scale in on fully open hats for real bead crest.
+            p.ping_pulse_amp = if p.cfg.is_hat { base * 1.95 * open_u } else { base * 2.75 }
+            p.ping_noise_mix = if p.cfg.is_hat { 0.85 } else { 0.42 }
+            let f1_b: f32 = if p.cfg.is_hat { 5600.0 + 1600.0 * vel } else { 3300.0 + 1400.0 * vel }
+            let f2_b: f32 = if p.cfg.is_hat { 11600.0 + 1800.0 * vel } else { 8400.0 + 2100.0 * vel }
+            let f1 = clamp_f32(f1_b + 380.0 * rng_bipolar(mut sd), 500.0, (0.38 * sr).to_f32())
+            let f2 = clamp_f32(f2_b + 600.0 * rng_bipolar(mut sd), 800.0, (0.40 * sr).to_f32())
+            p.ping_bp1 = RateBiquad.bandpass(p.rate, f1, if p.cfg.is_hat { 1.3 } else { 2.6 })
+            p.ping_bp2 = RateBiquad.bandpass(p.rate, f2, if p.cfg.is_hat { 1.1 } else { 2.0 })
+            p.ping_lp.set_lp(p.rate, clamp_f32(if p.cfg.is_hat { 14500.0 } else { 9600.0 }, 1500.0, (0.40 * sr).to_f32()))
+            p.ping_g1 = if p.cfg.is_hat { 0.85 } else { 1.05 }
+            p.ping_g2 = (if p.cfg.is_hat { 0.72 } else { 0.58 }) + 0.22 * vel
+        }
+        .Bell => {
+            // Pure, cutting woody-metallic bronze bell ping (high-Q resonant contact, minimal hiss).
+            p.ping_dec = p.rate.radius(0.0024)
+            let base = std.num.min(0.72, loud_lin * (1.35 + 0.95 * vel) * 1.25)
+            p.ping_env = std.num.min(0.76, p.ping_env * 0.20 + base)
+            p.ping_atk = 0.0
+            let pw_ms = 0.46 - 0.12 * vel
+            p.ping_pulse_ph = 0.0
+            p.ping_pulse_inc = 1.0 / std.num.max(4.0, pw_ms * 0.001 * sr_f)
+            p.ping_pulse_amp = base * 3.40
+            p.ping_noise_mix = 0.22
+            let z_off = clamp_f32(st.zone - 0.12, -0.10, 0.30)
+            let f1 = clamp_f32(3100.0 + 950.0 * vel - 1200.0 * z_off + 220.0 * rng_bipolar(mut sd), 1200.0, (0.36 * sr).to_f32())
+            let f2 = clamp_f32(7800.0 + 1600.0 * vel - 1800.0 * z_off + 360.0 * rng_bipolar(mut sd), 2200.0, (0.40 * sr).to_f32())
+            p.ping_bp1 = RateBiquad.bandpass(p.rate, f1, 4.2)
+            p.ping_bp2 = RateBiquad.bandpass(p.rate, f2, 3.2)
+            p.ping_lp.set_lp(p.rate, clamp_f32(9200.0, 1500.0, (0.39 * sr).to_f32()))
+            p.ping_g1 = 1.05; p.ping_g2 = 0.68
+        }
+        .Shank => {
+            p.ping_dec = p.rate.radius(0.0065)
+            let base = std.num.min(0.32, loud_lin * (0.36 + 0.34 * vel))
+            p.ping_env = std.num.min(0.36, p.ping_env * 0.30 + base)
+            p.ping_atk = 0.0
+            p.ping_pulse_ph = 0.0
+            p.ping_pulse_inc = 1.0 / std.num.max(4.0, (0.72 - 0.18 * vel) * 0.001 * sr_f)
+            p.ping_pulse_amp = base * 0.65
+            p.ping_noise_mix = 0.48
+            p.ping_bp1 = RateBiquad.bandpass(p.rate, clamp_f32(2300.0 + 950.0 * vel, 800.0, (0.36 * sr).to_f32()), 1.8)
+            p.ping_bp2 = RateBiquad.bandpass(p.rate, clamp_f32(8200.0 + 2200.0 * vel, 2000.0, (0.40 * sr).to_f32()), 1.4)
+            p.ping_lp.set_lp(p.rate, clamp_f32(11500.0, 1500.0, (0.41 * sr).to_f32()))
+            p.ping_g1 = 0.60; p.ping_g2 = 0.50
+        }
+        .Brush => {
+            // Silky staggered metallic wire-fan tap over 8..18 ms (longer/softer on quiet swells).
+            let dur_ms = 18.0 - 10.0 * vel
+            p.brush_dur = std.num.max(8u64, p.rate.frames_ms(dur_ms)).to_u32()
+            p.brush_rem = p.brush_dur
+            let soft_sc = clamp_f32(0.35 + 1.4 * vel, 0.35, 1.0)
+            p.brush_amp = loud_lin * (0.32 + 0.38 * vel) * soft_sc
+            p.ping_bp1 = RateBiquad.bandpass(p.rate, clamp_f32(4600.0 + 2000.0 * vel + 350.0 * rng_bipolar(mut sd), 1500.0, (0.40 * sr).to_f32()), 1.4)
+            p.ping_env = 0.0; p.ping_g1 = 0.45; p.ping_g2 = 0.0
+        }
+        .Chick => {
+            // Crisp, light clamped-pair edge kiss (measured HD_JAZZ_HAT_PEDAL carries the main chick).
+            p.ping_dec = p.rate.radius(0.0042)
+            let base = std.num.min(0.18, loud_lin * (0.14 + 0.14 * vel))
+            p.ping_env = base
+            p.ping_atk = 0.0
+            p.ping_pulse_ph = 0.0
+            p.ping_pulse_inc = 1.0 / std.num.max(4.0, 0.55 * 0.001 * sr_f)
+            p.ping_pulse_amp = base * 0.65
+            p.ping_noise_mix = 0.55
+            p.ping_bp1 = RateBiquad.bandpass(p.rate, clamp_f32(5800.0 + 1400.0 * vel, 1500.0, (0.38 * sr).to_f32()), 1.4)
+            p.ping_bp2 = RateBiquad.bandpass(p.rate, clamp_f32(10600.0, 2500.0, (0.40 * sr).to_f32()), 1.2)
+            p.ping_lp.set_lp(p.rate, clamp_f32(11000.0, 1500.0, (0.40 * sr).to_f32()))
+            p.ping_g1 = 0.70; p.ping_g2 = 0.55
+        }
+        .Splash => {
+            p.ping_env = 0.0; p.ping_g1 = 0.0; p.ping_g2 = 0.0
+        }
+    }
+    if p.ping_noise_mix > 0.0 && p.rate.hz_u32() != SampleRate.studio().hz_u32() {
+        // Keep discrete white-noise PSD constant across sample rates (exact 1.0 at 48 kHz).
+        p.ping_noise_mix = p.ping_noise_mix * std.f64.sqrt(sr / SampleRate.studio().hz()).to_f32()
+    }
+}
+
+/// Steps the Hertzian contact pulse + damped micro-grain noise by one sample (zero-alloc).
+@inline
+@budget(max_heap_allocs: 0)
+priv fn cy3_step_ping(mut p: CyPlate) -> f32 {
+    let fp: f32 = if p.ping_pulse_ph < 1.0 {
+        let s = std.f32.sin(p.ping_pulse_ph * 3.14159265)
+        p.ping_pulse_ph = std.num.min(1.0, p.ping_pulse_ph + p.ping_pulse_inc)
+        s * s * p.ping_pulse_amp
+    } else { 0.0 }
+    let a_p = p.ping_atk
+    let win = a_p * a_p * (3.0 - 2.0 * a_p)
+    let tri = 0.5 * (rng_bipolar(mut p.rng) + rng_bipolar(mut p.rng))
+    let dn = p.ping_lp.step_lp(tri) * p.ping_noise_mix * p.ping_env * win
+    let exc = fp + dn
+    let c = p.ping_bp1.step(exc) * p.ping_g1 + p.ping_bp2.step(exc) * p.ping_g2
+    if p.ping_atk < 1.0 {
+        p.ping_atk = std.num.min(1.0, p.ping_atk + p.ping_atk_inc)
+    } else {
+        p.ping_env = p.ping_env * p.ping_dec
+    }
+    c
+}

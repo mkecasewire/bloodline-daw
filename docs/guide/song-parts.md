@@ -25,6 +25,10 @@ You have eight good bars and no song? Drag across them on all the [tracks](words
 **Stretch › Make a song from this…**. It takes 4 to 32 bars. In the [clip launcher](launcher.md), right-click a cell and choose
 **Use elsewhere › Make a song from this…** to use its whole row.
 
+Muted tracks are left out. With two to four tracks and no lead or voice, the chorus or drop uses them all.
+If the verse would sound the same, it holds one track back, usually the chords. **Bass player** set to
+**With the kick** plays roots in parts without a kick, unless you already drew automation for its style.
+
 For a first try, press **Make the song** at once. You get a rough song of about two and a half minutes. To choose first:
 
 1. Three proposals stand at the top. **Grows slowly** holds the drums back and lets the bass in later, **Melody first** opens with

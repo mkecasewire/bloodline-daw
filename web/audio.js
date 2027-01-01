@@ -1,7 +1,8 @@
 // Audio output, decoding and export. Owns the AudioContext and the worklet that runs engine.wasm.
-import { sniffFormat } from './decode.js'
+import { LONG_SECONDS, sniffFormat } from './decode.js'
 import { Engine } from './engine.js'
 import { openDriverOutput } from './driver-output.js'
+import { familyTracks, usesFamilies, withFamilies, withoutFamilies } from './families.js'
 import { TABLE_RATE } from './own-table.js'
 import { createPreview } from './preview.js'
 import { evenPreviews, guardPreviews, prepareEars } from './to-ears.js'
@@ -40,15 +41,82 @@ const SONG_CHANNELS = 32
 const EDGE_S = 0.5
 const NO_ENGINE = { code: 1, frame: -1, beat: 0 }
 
-let engineBytes
-/** The bytes of engine.wasm, fetched once. */
-export function loadEngine() {
-  engineBytes ??= fetchPart(new URL('./engine.wasm', import.meta.url)).then((response) => {
-    if (!response.ok) throw Error(`The audio engine could not be loaded (HTTP ${response.status})`)
-    return response.arrayBuffer()
+// The name of a file to its bytes, fetched once.
+const modules = new Map()
+function loadModule(file, name) {
+  if (!modules.has(file)) {
+    const bytes = fetchPart(new URL(file, import.meta.url)).then((response) => {
+      if (!response.ok) throw Error(`${name} could not be loaded (HTTP ${response.status})`)
+      return response.arrayBuffer()
+    })
+    modules.set(file, bytes)
+    bytes.catch(() => modules.delete(file))
+  }
+  return modules.get(file)
+}
+
+class MissingFamilies extends Error {}
+
+export function loadFamilies() {
+  const first = !modules.has('./families.wasm')
+  const bytes = loadModule('./families.wasm', 'The instruments of blood-sound')
+  // On the first visit the page is older than what keeps its files for the time without a network. Asked again, that keeps this one.
+  const { serviceWorker } = globalThis.navigator ?? {}
+  if (first && serviceWorker && !serviceWorker.controller) {
+    bytes.then(() => serviceWorker.ready).then(() => fetch(new URL('./families.wasm', import.meta.url))).catch(() => {})
+  }
+  return bytes.catch((cause) => {
+    throw new MissingFamilies(`Reconnect to load the instruments of blood-sound. ${cause.message}`, { cause })
   })
-  engineBytes.catch(() => (engineBytes = undefined))
-  return engineBytes
+}
+
+/** A note import can still choose other sounds if the optional instruments cannot be fetched. */
+export async function familiesForNotes() {
+  try {
+    await loadFamilies()
+    return true
+  } catch {
+    return false // A later import retries through the same cache as playback.
+  }
+}
+
+// A partial update keeps the instruments of the last whole plan of the open song.
+let wanted = false
+let whole
+
+/** Notes what a plan of the page needs, and returns the plan. */
+export function needed(plan) {
+  if (wholePlan(plan)) wanted = usesFamilies(plan)
+  return plan
+}
+
+/**
+ * The bytes of engine.wasm with the instruments needed by this job. A saved plan can differ
+ * from the open song, so it decides for itself without changing what the page needs.
+ */
+export function loadEngine(plan) {
+  const engine = loadModule('./engine.wasm', 'The audio engine')
+  const needsFamilies = plan && wholePlan(plan) ? usesFamilies(plan) : wanted
+  if (!needsFamilies) return engine
+  whole ??= Promise.all([engine, loadFamilies()]).then((files) => withFamilies(...files))
+  whole.catch(() => (whole = undefined))
+  return whole
+}
+
+/** A freeze or an analysis still requires every instrument. Only an explicit choice can export without them. */
+export async function exportEngine(plan, allow) {
+  try {
+    return await loadEngine(plan)
+  } catch (error) {
+    if (!(error instanceof MissingFamilies)) throw error
+    if (!allow(familyTracks(plan))) throw new DOMException('Export stopped.', 'AbortError')
+    return withoutFamilies(await loadModule('./engine.wasm', 'The audio engine'))
+  }
+}
+
+/** Gives an engine that was made without knowing the `plan` what that needs. */
+export async function prepareEngine(engine, plan) {
+  if (usesFamilies(plan) && !engine.families) engine.join(await WebAssembly.compile(await loadFamilies()))
 }
 
 // Decoding workers that wait for the next file. Ending one takes the processor from the audio thread for about 20 ms,
@@ -59,26 +127,58 @@ const decoders = []
  * `job` is a `file` to decode or a `sample` to bring to another rate, or only `part` of it as `partAtRate` makes it. `take` gets the pieces of a
  * long file, each once it is done with the one before. If it fails, the worker ends.
  */
-async function decodeWithWorker(job, rate, take) {
+async function decodeWithWorker(job, rate, take, signal) {
   let worker = decoders.pop()
   const wasm = worker ? undefined : await loadEngine()
   worker ??= new Worker(new URL('./decode-worker.js', import.meta.url), { type: 'module' })
-  let result
+  let result, cancel, writing = false
   try {
+    signal?.throwIfAborted()
     result = await new Promise((resolve, reject) => {
+      // Let an outstanding takeIn finish so the caller can drop its staging key.
+      cancel = () => { if (!writing) reject(signal.reason) }
+      signal?.addEventListener('abort', cancel, { once: true })
       worker.onmessageerror = () => reject(Error('a background task failed'))
       worker.onerror = (event) => reject(Error(workerFault(event)))
       worker.onmessage = ({ data }) => {
-        if (data.piece) take(data.piece).then(() => worker.postMessage({ next: true }), reject)
-        else resolve(data)
+        if (!data.piece) return resolve(data)
+        writing = true
+        take(data.piece).then(() => {
+          writing = false
+          if (signal?.aborted) cancel()
+          else worker.postMessage({ next: true })
+        }, reject)
       }
       worker.postMessage({ ...job, wasm, rate })
     })
     return result
   } finally {
+    signal?.removeEventListener('abort', cancel)
     // One that failed may be broken.
     if (result?.ok && decoders.length < READERS) decoders.push(worker)
     else worker.terminate()
+  }
+}
+
+// Only the whole-file fallback needs this estimate. Read duration without starting playback.
+async function warnWhole(file, rate, status) {
+  const audio = new Audio()
+  const url = URL.createObjectURL(file)
+  try {
+    audio.preload = 'metadata'
+    await new Promise(resolve => {
+      const timer = setTimeout(resolve, 3000)
+      audio.onloadedmetadata = audio.onerror = () => { clearTimeout(timer); resolve() }
+      audio.src = url
+    })
+    if (Number.isFinite(audio.duration) && audio.duration > LONG_SECONDS) {
+      const mb = Math.ceil(audio.duration * rate * 2 * 4 / 1e6)
+      status(`Reading this file all at once. Stereo audio alone needs about ${mb} MB of memory.`)
+    }
+  } finally {
+    audio.removeAttribute('src')
+    audio.load()
+    URL.revokeObjectURL(url)
   }
 }
 
@@ -210,7 +310,7 @@ export function planSender(read, post, now = () => performance.now(), later = se
  * that `loading` may have changed. `onTooLoud(true)` hears that the sound was far too loud and has faded out until `goOn`, and
  * `onTooLoud(false)` that this engine is gone.
  */
-export function createAudio({ store, readPlan, onState, onSound, report, onPreview, onEngineError, processed = () => undefined, onMidiKey = () => {}, onLayerKey = () => {}, onPlayed = () => {}, onHits = () => {}, onLate = () => {}, onCells = () => {}, onRenew = () => {}, onLoading = () => {}, onTooLoud = () => {} }) {
+export function createAudio({ store, readPlan, onState, onSound, report, onPreview, onEngineError, processed = () => undefined, onMidiKey = () => {}, onLayerKey = () => {}, onPlayed = () => {}, onHits = () => {}, onLate = () => {}, onCells = () => {}, onRenew = () => {}, onLoading = () => {}, onMissingFamilies = () => {}, onTooLoud = () => {} }) {
   let context = null
   let driver = null, switchNumber = 0, bridge
   // Another sample rate than the output's own, if `renew` got one.
@@ -257,6 +357,10 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   // Whether the engine was started before any gesture asked for sound.
   let prepared = false
   let sender = null
+  // The last whole plan owns these ids. Failed downloads must not hold up Play or retry on every edit.
+  let families, retryTimer
+  let familyIds = []
+  let retryDelay = 2000
   let changed = false
   let seq = 0
   let position = 0
@@ -411,7 +515,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     const target = ensureContext()
     if (!driver && !target.audioWorklet) throw Error('Audio needs a secure address: use https or localhost')
     const parts = Promise.all([
-      loadEngine(),
+      // Without the instruments of blood-sound, which a plan asks for. Compiling them here would hold up the sound.
+      loadModule('./engine.wasm', 'The audio engine'),
       !driver && arrive(() => target.audioWorklet.addModule(new URL('./worklet.js', import.meta.url))),
     ])
     // Whatever becomes of an output that was replaced meanwhile, the new one counts.
@@ -439,6 +544,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     }
     node.connect(target.destination)
     port = node.port
+    if (families) clearRetry()
+    families = undefined
     engineNode = node
     if (!driver) input?.connect(node)
     if (songTo) node.connect(songTo, 1, 1)
@@ -483,6 +590,17 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     else if (message.type === 'late') onLate(message.device, message.times)
     else if (message.type === 'answer') waiting.shift()?.(message)
     else if (message.type === 'failed') fail(node, Error(message.message))
+    else if (message.type === 'families') {
+      if (message.error) {
+        modules.delete('./families.wasm')
+        whole = undefined
+        return noFamilies()
+      }
+      families = 'here'
+      clearRetry()
+      sender.whole()
+      onLoading()
+    }
     else if (message.type === 'count') {
       counts.get(message.seq)?.(message)
       counts.delete(message.seq)
@@ -612,7 +730,54 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     })
   }
 
+  /** Gives the engine the instruments of blood-sound, which play from the next plan on. */
+  async function sendFamilies() {
+    const target = port
+    // A background retry must not put Play on hold again.
+    families = families === 'missing' ? 'retrying' : 'coming'
+    if (families === 'coming') onLoading()
+    try {
+      const wasm = await loadFamilies()
+      if (port === target) target.postMessage({ type: 'families', wasm })
+    } catch {
+      if (port === target) noFamilies()
+    }
+  }
+
+  function clearRetry() {
+    clearTimeout(retryTimer)
+    globalThis.removeEventListener?.('online', retry)
+    retryDelay = 2000
+    onMissingFamilies([])
+  }
+
+  function retry() {
+    clearTimeout(retryTimer)
+    if (families === 'missing' && familyIds.length && port && globalThis.navigator?.onLine !== false) sendFamilies()
+  }
+
+  function noFamilies() {
+    families = familyIds.length ? 'missing' : undefined
+    onLoading()
+    if (!familyIds.length) return
+    onMissingFamilies(familyIds)
+    // Also recover from an interrupted transfer that did not change the browser's online state.
+    globalThis.addEventListener?.('online', retry)
+    if (globalThis.navigator?.onLine !== false) {
+      retryTimer = setTimeout(retry, retryDelay)
+      retryDelay = Math.min(60_000, retryDelay * 2)
+    }
+  }
+
   function sendPlan(plan, serial) {
+    if (wholePlan(plan) && families !== 'here') {
+      familyIds = familyTracks(plan)
+      if (!familyIds.length) {
+        if (families) clearRetry()
+        if (families === 'missing') families = undefined
+      } else if (!families) sendFamilies()
+      else if (families === 'missing' || families === 'retrying') onMissingFamilies(familyIds)
+    }
     // Read before it is sent, because sending may hand its memory over.
     loop = plan[4] ? { start: plan[5], end: plan[6] } : null
     const places = wholePlan(plan) && planPlaces(plan)
@@ -1012,7 +1177,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       startsAt = at
       uploads.advance()
       if (opening && !port) return [{ key: 'engine' }]
-      const list = []
+      const list = familyIds.length && families === 'coming' ? [{ key: 'families', name: 'the instruments' }] : []
       for (const { id, there } of uploads.missing(at)) list.push({ key: `sample ${id}`, steps: there })
       if (whole && sender?.waits()) list.push({ key: 'plan' })
       return list
@@ -1070,22 +1235,27 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
 
     /**
      * Decodes an audio file to the output's sample rate and at most two channels, or to the single channel `pick`, which is `picked` then.
-     * `pieces`, as `{ frames, take }`, gets a long WAV or AIFF file in pieces of so many frames, and the result has no `channels`; see
+     * `pieces`, as `{ frames, take }`, gets a long recording in pieces of so many frames, and the result has no `channels`; see
      * `decodeWaveBlob`. An error of `take` ends it.
      */
-    async decode(file, pick = -1, pieces) {
+    async decode(file, pick = -1, pieces, status) {
       // For an empty file WebKit never answers, and then decodes nothing after it either.
       if (!file.size) throw Error('it is empty')
-      const kind = await sniffFormat(file)
+      const kind = await sniffFormat(file, !!pieces)
+      const compressed = kind && kind !== 'wav' && kind !== 'aiff' ? kind : undefined
       if (kind && typeof Worker !== 'undefined') {
         const rate = ensureContext().sampleRate
         let refused
         const take = pieces && ((piece) => pieces.take(piece).catch((error) => { throw (refused = error) }))
-        const result = await decodeWithWorker({ file, pick, pieceFrames: pieces?.frames }, rate, take).catch((error) => ({ ok: false, fault: error.message }))
+        const job = { file, pick, compressed, pieceFrames: pieces?.frames }
+        const result = await decodeWithWorker(job, rate, take, pieces?.signal).catch((error) => ({ ok: false, error: error.message }))
+        pieces?.signal?.throwIfAborted()
         if (refused) throw refused
-        if (result?.ok) return result.sample
-        if (kind === 'aiff') throw Error(result.fault ?? 'it could not be read as AIFF')
+        if (result.ok) return result.sample
+        if (kind === 'aiff' || (compressed && result.error)) throw Error(result.error ?? 'it could not be read as AIFF')
       }
+      if (status && typeof Audio !== 'undefined') await warnWhole(file, ensureContext().sampleRate, status)
+      pieces?.signal?.throwIfAborted()
       const channels = []
       let rate
       for await (const part of monoFiles(await file.arrayBuffer())) {
@@ -1105,7 +1275,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     async bounce(words, span) {
       try {
         const rate = ensureContext().sampleRate
-        const engine = new Engine(await WebAssembly.compile(await loadEngine()), rate)
+        const engine = new Engine(await WebAssembly.compile(await loadEngine(words)), rate)
         let missing = 0
         for (const id of planSamples(mixPlan(words))) {
           const sample = await load(id, rate)

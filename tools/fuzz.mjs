@@ -17,17 +17,7 @@ const SMALLER_HANG_MS = 250
 const SMALLER_MS = 10_000
 
 /** Failures that have an issue. They are counted, but do not stop a run. Remove a line when its issue is closed. */
-export const KNOWN = [
-  { target: 'engine', failure: 'bl_demo_sample: takes more than', issue: 104 },
-  { target: 'devices', failure: 'Organ (106, 96000 Hz): peak', issue: 1152 },
-  { target: 'devices', failure: 'Six operators (126, 48000 Hz): peak', issue: 1152 },
-  { target: 'devices', failure: 'Saturator (6, 48000 Hz): peak', issue: 1152 },
-  { target: 'devices', failure: 'Equaliser 8 (38, 48000 Hz): peak', issue: 1152 },
-  { target: 'devices', failure: 'Kick maker (127, 48000 Hz): note hangs', issue: 1153 },
-  { target: 'devices', failure: 'Kick maker (127, 48000 Hz): tail never ends', issue: 1153 },
-  { target: 'devices', failure: 'Sibyl (141, 96000 Hz): note hangs', issue: 1153 },
-  { target: 'devices', failure: 'Note length (206, 48000 Hz): hanging notes', issue: 1153 },
-]
+export const KNOWN = []
 
 /** Case `index` of a run. */
 function make(target, name, seed, index) {

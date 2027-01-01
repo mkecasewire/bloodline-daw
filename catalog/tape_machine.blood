@@ -1,0 +1,48 @@
+/// Studio tape. Settings and sounds in saved order.
+namespace catalog
+
+priv fn tape_param(index: u32) -> Option<Param> {
+    match index {
+        0 => .Some(choice("Speed", 2.0, 1.0))
+        1 => .Some(knob("Drive", "%", 0.0, 150.0, 36.0))
+        2 => .Some(knob("Saturation", "%", 0.0, 100.0, 30.0))
+        3 => .Some(knob("Bias", "%", 0.0, 100.0, 55.0))
+        4 => .Some(knob("Bass bump", "dB", 0.0, 6.0, 1.65))
+        5 => .Some(knob("Crosstalk", "dB", -120.0, -18.0, -52.0))
+        6 => .Some(knob("Wow", "%", 0.0, 0.5, 0.035))
+        7 => .Some(knob("Flutter", "%", 0.0, 0.5, 0.018))
+        8 => .Some(knob("Hiss", "dB", -120.0, -30.0, -86.0))
+        9 => .Some(knob("Mix", "%", 0.0, 100.0, 100.0))
+        10 => .Some(knob("Level", "dB", -24.0, 6.0, 0.0))
+        _ => .None
+    }
+}
+
+priv const TAPE_TEXTS: [str; 11] = [
+    "How many inches of tape pass the head each second. Faster keeps more treble. Use this for warmth on a mix and Worn tape and vinyl for an old, broken sound.",
+    "How hard the sound hits the tape. Turn up to round off loud peaks.",
+    "How much the tape bends the sound as it gets louder.",
+    "Sets how strongly the treble drives the tape.",
+    "Raises the low notes. Faster tape lifts a higher note.",
+    "How much of each side leaks into the other. All the way down keeps them apart.",
+    "Makes the pitch sway slowly as the reels turn.",
+    "Adds a faster tremble to the pitch.",
+    "Adds soft noise while the sound plays. All the way down turns it off.",
+    "How much tape to hear beside the original sound.",
+    "Raises or lowers the result for a fair comparison."
+]
+
+priv struct TapeSound { name: str, values: [f64; 11] }
+// What a warm mix needs is where the effect starts, as Default.
+priv const TAPE_SOUNDS: [TapeSound; 5] = [
+    TapeSound { name: "Open mix", values: [2.0, 24.0, 18.0, 65.0, 1.2, -62.0, 0.012, 0.008, -120.0, 100.0, 0.0] }
+    TapeSound { name: "Soft piano", values: [0.0, 28.0, 22.0, 38.0, 1.0, -55.0, 0.06, 0.02, -80.0, 80.0, 0.0] }
+    TapeSound { name: "Round bass", values: [1.0, 65.0, 48.0, 45.0, 3.0, -120.0, 0.0, 0.0, -120.0, 85.0, -1.0] }
+    TapeSound { name: "Thick drums", values: [2.0, 115.0, 70.0, 60.0, 2.0, -45.0, 0.0, 0.01, -120.0, 60.0, 0.0] }
+    TapeSound { name: "Swaying chords", values: [0.0, 52.0, 40.0, 48.0, 2.2, -35.0, 0.22, 0.08, -68.0, 100.0, 0.0] }
+]
+
+/// Peak of an impulse through the oversampling filters and the playback head at 15 inches per second.
+pub fn tape_head_frames(rate: f64) -> u64 {
+    if rate >= 176400.0 { 2 } else if rate >= 88200.0 { 4 } else if rate >= 56000.0 { 5 } else { 4 }
+}

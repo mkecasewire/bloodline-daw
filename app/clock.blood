@@ -85,7 +85,20 @@ pub fn Model.tick(mut m: Model, now: u64) {
     m.check_changes()
     m.check_hint()
     m.turn_rotor(passed)
+    if !m.rotor.still && m.face.device != 0 && m.song.device(m.face.device) is .Some(wind) && wind.on && (wind.kind == catalog.BS_WOODWINDS || wind.kind == catalog.EKEYS || wind.kind == catalog.STRINGS_SECTION || wind.kind == catalog.MINNOW) {
+        for track in m.song.project().tracks {
+            if track.instrument is .Some(inst) && inst.id == wind.id && m.sounding_on(track.id).any({ on => on }) {
+                m.rotor.turns = true
+                m.stale = true
+            }
+        }
+    }
+    m.advance_bow(passed)
+    m.advance_strum()
     m.shake_strings(passed)
+    m.shake_bass_guitar(passed)
+    m.shake_mallets(passed)
+    m.advance_juniper(passed)
     tick_practice(mut m)
     m.check_ears()
     m.keep_late()
@@ -134,6 +147,10 @@ pub fn Model.meters(mut m: Model, peaks: [f32]) {
             if x > (m.looks.held.get_cloned(id) ?? 0.0) { m.looks.held.insert(id, x) }
         }
         m.levels.push(Level { now: std.f64.max(x, was.now * 0.8), peak: std.f64.max(x, was.peak * 0.97) })
+    }
+    // Active stereo reports wake the host, so release the scope at silence.
+    if !m.mix_view.open && m.face.device != 0 && m.song.device(m.face.device) is .Some(x) && x.kind == catalog.SIBYL {
+        m.check_mix_view()
     }
     m.ticked = true
 }

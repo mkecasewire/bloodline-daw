@@ -23,9 +23,10 @@ priv fn fitting_bends(move song: midi.Song) -> midi.Song {
 
 /// Imports a Guitar Pro file at a place on the lanes, or at the start marker for a negative one.
 @export("app_guitarpro_import")
-pub fn app_guitarpro_import(handle: u64, name: [u8], file: [u8], x: f32, y: f32) -> bool {
+pub fn app_guitarpro_import(handle: u64, name: [u8], file: [u8], x: f32, y: f32, unavailable: bool = false) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
     let text = try { std.text.from_utf8_slice(name)? } catch { std.Malformed => return false }
+    s.model.midi_families_unavailable = unavailable
     s.model.import_guitarpro(text, file, x.to_f64(), y.to_f64())
 }

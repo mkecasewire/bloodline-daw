@@ -1,0 +1,213 @@
+/// Fingertip or plectrum driving a spring against a moving contact.
+namespace bloodsound
+
+@derive(Copy, Eq, Show)
+pub struct PluckSpec {
+    pub place: f32 = 0.20
+    pub flesh: f32 = 0.50
+    pub pull_n: f32 = 5.0
+    pub noise: f32 = 0.12
+    pub damp_ms: f32 = 3.0
+}
+
+pub fn PluckSpec.finger() -> PluckSpec { PluckSpec {} }
+pub fn PluckSpec.bass_finger() -> PluckSpec { PluckSpec { place: 0.21, flesh: 0.82, pull_n: 9.0 } }
+pub fn PluckSpec.pick() -> PluckSpec { PluckSpec { place: 0.13, flesh: 0.06, pull_n: 3.5, noise: 0.24, damp_ms: 0.6 } }
+pub fn PluckSpec.nail() -> PluckSpec { PluckSpec { place: 0.17, flesh: 0.24, noise: 0.18 } }
+pub fn PluckSpec.thumb() -> PluckSpec { PluckSpec { place: 0.35, flesh: 0.38, pull_n: 2.5, noise: 0.06 } }
+
+pub struct Pluck {
+    priv spec: PluckSpec
+    priv rate: SampleRate = SampleRate.studio()
+    priv grain: RateBiquad = RateBiquad.identity()
+    priv seed: u64 = 1
+    priv pressure: f32 = 1.0
+    priv touch_place: f32 = -1.0
+    priv touch_flesh: f32 = -1.0
+    priv vel: f32 = 0.0
+    priv frames: u64 = 0
+    priv mute: u64 = 0
+    priv ramp: u64 = 0
+    priv tail: u64 = 0
+    priv left: u64 = 0
+    priv x: f32 = 0.0
+    priv last: f32 = 0.0
+}
+
+pub fn Pluck.new(spec: PluckSpec) -> Pluck { Pluck { spec } }
+pub fn Pluck.set_spec(mut p: Pluck, spec: PluckSpec) { p.spec = spec }
+
+impl Module for Pluck {
+    fn prepare(mut e: Self, spec: StreamSpec) {
+        e.rate = spec.rate
+        e.grain = RateBiquad.bandpass(spec.rate, 2500.0, 0.7)
+        e.reset(spec.seed)
+    }
+
+    fn reset(mut e: Self, seed: u64) {
+        e.seed = if seed == 0 { 1 } else { seed }
+        e.grain.reset()
+        e.pressure = 1.0
+        e.touch_place = -1.0
+        e.touch_flesh = -1.0
+        e.frames = 0
+        e.left = 0
+        e.last = 0.0
+    }
+
+    fn describe(e: Self, mut rows: Vec<ParamDesc>) {
+        let s = e.spec
+        rows.push(ParamDesc { key: "place", label: "Contact", lo: 0.03, hi: 0.48, nominal: s.place })
+        rows.push(ParamDesc { key: "flesh", label: "Flesh", lo: 0.0, hi: 1.0, nominal: s.flesh })
+        rows.push(ParamDesc { key: "pull_n", label: "Pull", lo: 0.1, hi: 25.0, nominal: s.pull_n, unit: .Newtons, scale: .Log, role: .Macro })
+        rows.push(ParamDesc { key: "noise", label: "Texture", lo: 0.0, hi: 1.0, nominal: s.noise })
+        rows.push(ParamDesc { key: "damp_ms", label: "Pre-damping", lo: 0.0, hi: 15.0, nominal: s.damp_ms, unit: .Ms, apply: .NextNote })
+    }
+
+    fn configure(mut e: Self, v: [f32]) {
+        if v.len() < 5 { return }
+        let s = e.spec
+        s.place = clamp_f32(v[0], 0.03, 0.48)
+        s.flesh = clamp_f32(v[1], 0.0, 1.0)
+        s.pull_n = clamp_f32(v[2], 0.1, 25.0)
+        s.noise = clamp_f32(v[3], 0.0, 1.0)
+        s.damp_ms = clamp_f32(v[4], 0.0, 15.0)
+        e.set_spec(s)
+    }
+}
+
+impl Exciter for Pluck {
+    fn note_on(mut e: Self, hz: f32, vel: f32) {
+        let v = clamp_f32(vel, 0.0, 1.0)
+        let pad0 = if e.touch_flesh >= 0.0 { e.touch_flesh } else { e.spec.flesh }
+        let pad = clamp_f32(pad0 * (1.18 - 0.62 * v), 0.0, 1.0)
+        let slow = clamp_f32(80.0 / hz, 0.16, 1.3)
+        let ms = (0.36 + pad * (0.80 + 2.1 * slow)) * (1.28 - 0.52 * v)
+        e.vel = v
+        e.mute = e.rate.frames_ms(e.spec.damp_ms)
+        e.ramp = 1 + e.rate.frames_ms(ms)
+        e.tail = 1 + e.rate.frames_ms(0.06 + 1.65 * pad * pad * (1.30 - 0.60 * v))
+        e.frames = if v > 0.0 { e.mute + e.ramp } else { 0 }
+        e.left = 0
+        e.last = 0.0
+    }
+
+    fn note_off(mut e: Self, _vel: f32) {
+        if e.frames > 0 { e.frames = 0; e.left = e.tail }
+    }
+
+    fn touch(mut e: Self, axis: TouchAxis, to: f32) {
+        let u = clamp_f32(to, 0.0, 1.0)
+        match axis {
+            .Place => { e.touch_place = u }
+            .Bright => { e.touch_flesh = 1.0 - u }
+            .Pressure => { e.pressure = 0.15 + 1.7 * u }
+            .Speed => {}
+        }
+    }
+
+    fn place_hint(e: Self) -> f32 { if e.touch_place >= 0.0 { e.touch_place } else { e.spec.place } }
+
+    fn is_live(e: Self) -> bool { e.frames > 0 || e.left > 0 }
+
+    fn force(mut e: Self, p: Port) -> f32 {
+        if e.left > 0 {
+            e.left -= 1
+            let u = e.left.to_f32() / e.tail.to_f32()
+            let a = 0.5 - 0.5 * std.f32.cos(std.f32.PI * u)
+            let n = e.grain.step(rng_bipolar(mut e.seed))
+            return e.last * a * (1.0 + 0.35 * (1.0 - a) * e.spec.noise * e.vel * n)
+        }
+        if e.frames == 0 { return 0.0 }
+        e.frames -= 1
+        if e.frames >= e.ramp {
+            let u = (e.frames - e.ramp).to_f32() / e.mute.to_f32()
+            let r = 24.0 * u * (1.0 - u)
+            return clamp_f32(-r * p.v / (1.0 + r * p.g), -50.0, 50.0)
+        }
+        if e.frames + 1 == e.ramp { e.x = p.y }
+        let dt = e.rate.dt_f32()
+        let target = clamp_f32(e.spec.pull_n * e.pressure * e.vel * (0.6 + 0.4 * e.vel), 0.0, 50.0)
+        // Finger travel includes both spring extension and string motion.
+        // The free-string estimate integrates a linear force ramp.
+        let flesh0 = if e.touch_flesh >= 0.0 { e.touch_flesh } else { e.spec.flesh }
+        let flesh = clamp_f32(flesh0 * (1.18 - 0.62 * e.vel), 0.0, 1.0)
+        let k = 16000.0 / (1.0 + 4.0 * flesh)
+        let speed = target * (1.0 / (k * dt * e.ramp.to_f32()) + 0.72 * p.g)
+        e.x += dt * speed
+        let f = k * (e.x - (p.y + dt * p.v)) / (1.0 + k * dt * p.g)
+        e.last = clamp_f32(f, 0.0, target)
+        if f >= target || e.frames == 0 {
+            e.frames = 0
+            e.left = e.tail
+        }
+        e.last
+    }
+}
+
+priv fn pl_measure(rate: SampleRate, hz: f32, flesh: f32, vel: f32) -> (f64, f64) {
+    let bass = hz < 80.0
+    let s = StiffString.new(if bass { StringSpec.bass() } else { StringSpec.guitar() })
+    let pick = if bass { PluckSpec.bass_finger() } else { PluckSpec.finger() }
+    pick.flesh = flesh
+    let e = Pluck.new(pick)
+    let spec = StreamSpec { rate }
+    s.prepare(spec)
+    e.prepare(spec)
+    s.tune(hz)
+    s.place(0, pick.place)
+    e.note_on(hz, vel)
+    let power: f64 = 0.0
+    let high: f64 = 0.0
+    let prev: f64 = 0.0
+    for _ in 0..rate.frames(0.2) {
+        let f = e.force(s.port(0))
+        assert f.abs() <= 50.0
+        s.apply(0, f)
+        let out = s.tick().to_f64()
+        high += (out - prev) * (out - prev)
+        power += out * out
+        prev = out
+    }
+    assert !e.is_live() && e.force(s.port(0)) == 0.0
+    (power, high / power)
+}
+
+test "synth.pluck: finger, nail and velocity spectra on bass and guitar" {
+    for rate in [SampleRate.cd(), SampleRate.studio(), SampleRate.studio().scaled(2u32) ?? SampleRate.cd()] {
+        for hz in [41.203f32, 55.0, 73.416, 82.407, 220.0] {
+            let (loud, finger) = pl_measure(rate, hz, 0.82, 1.0)
+            let (quiet, soft) = pl_measure(rate, hz, 0.82, 0.23)
+            let (_, nail) = pl_measure(rate, hz, 0.10, 1.0)
+            assert loud > 4.0 * quiet && quiet > 0.1
+            assert finger > soft && nail > 1.2 * finger
+        }
+    }
+}
+
+test "synth.pluck: re-pluck damping is passive and release is finite" {
+    let e = Pluck.new(PluckSpec.bass_finger())
+    let spec = StreamSpec {}
+    e.prepare(spec)
+    e.touch(.Pressure, 0.8)
+    e.touch(.Place, 0.14)
+    e.touch(.Bright, 0.1)
+    assert e.place_hint() == 0.14
+    for g in [0.0001f32, 0.1, 1.0, 5.0] {
+        e.note_on(55.0, 1.0)
+        let p = Port { v: -0.3, y: 0.0002, g }
+        for _ in 0..spec.rate.frames_ms(3.0) {
+            let f = e.force(p)
+            assert f * p.v <= 0.0 && p.v + g * f <= 0.0
+        }
+        let peak: f32 = 0.0
+        for _ in 0..spec.rate.frames_ms(12.0) {
+            let f = e.force(p)
+            assert f.abs() < 50.0
+            if f > peak { peak = f }
+            p.v = g * f
+            p.y += p.v * spec.rate.dt_f32()
+        }
+        assert peak > 0.1 && !e.is_live() && e.force(p) == 0.0
+    }
+}

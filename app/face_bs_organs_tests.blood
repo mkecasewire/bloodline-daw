@@ -1,0 +1,63 @@
+namespace app;
+
+test "bs_organs changes fronts, exposes only the right controls and edits the song" {
+    let r = keys_face_rig(catalog.BS_ORGANS)
+    let pictures = ["keys-horn-24", "keys-chrome-1", "jewel-4", "keys-bellows-12"]
+    for i in 0..catalog.BS_ORGANS_LIST.len() {
+        r.press_button(catalog.BS_ORGANS_LIST[i].name)
+        assert turned_to(r, catalog.BS_INSTRUMENT) == i.to_f64()
+        let text = painted_text(r)
+        for k in 0..pictures.len() { assert text.contains(pictures[k]) == (k == i) }
+        for j in 1..catalog.param_count(catalog.BS_ORGANS) {
+            let .Some(p) = catalog.param(catalog.BS_ORGANS, j) else { assert false; return }
+            let controls = r.controls(p.name)
+            assert !controls.is_empty() == catalog.bloodsound_organ_uses(i, j)
+            for (x, y, w, h) in controls { assert x >= 0.0 && y >= 0.0 && x + w <= r.m.w && y + h <= r.m.h }
+        }
+    }
+    let before = turned_to(r, 28)
+    let (x, y, w, _) = r.controls("Bellows")[0]
+    r.drag(0, (x + w / 2.0, y + 44.0), (x + w / 2.0, y + 8.0))
+    assert turned_to(r, 28) > before
+    assert r.m.song.undo() && turned_to(r, 28) == before
+}
+
+// A hidden control can leave its name in the text buffer. Count only the
+// picture runs the browser actually receives.
+priv fn check_drawbars(r: Rig) {
+    let bytes = Vec.filled(65536, 0u8)
+    let n = r.s.copy_text(mut bytes).to_u64()
+    assert n <= bytes.len()
+    let rods = 0u64
+    let caps = 0u64
+    for run in r.s.runs {
+        let from = run.byte_off.to_u64()
+        if run.byte_len == 0 || bytes[from] != 3 { continue }
+        let name = std.text.from_utf8_slice(bytes[from + 1..from + run.byte_len.to_u64()]) ?? ""
+        if name.starts_with("keys-rod-1 ") { rods += 1 }
+        if name.starts_with("keys-cap-3 ") { caps += 1 }
+    }
+    assert rods == 9 && caps == 9
+}
+
+test "bs_organs switches away from tonewheel at 4% and 8% speaker speed without reusing the wrong front" {
+    for (travel, target, expected, unexpected) in [
+        (0.04f64, 1u64, "keys-chrome-1", "keys-horn-24"),
+        (0.08f64, 2u64, "jewel-4", "keys-horn-24"),
+    ] {
+        let r = keys_face_rig(catalog.BS_ORGANS)
+        let id = edited(r)
+        let .Some(speed) = catalog.param(catalog.BS_ORGANS, 12) else { assert false; return }
+        r.m.song.set_device_param(id, 12, speed.min + (speed.max - speed.min) * travel)
+        r.m.song.set_device_param(id, catalog.BS_INSTRUMENT, 0.0)
+        r.redraw()
+        assert painted_text(r).contains("keys-horn-24")
+        check_drawbars(r)
+
+        r.m.song.set_device_param(id, catalog.BS_INSTRUMENT, target.to_f64())
+        r.redraw()
+        let switched = painted_text(r)
+        assert switched.contains(expected) && !switched.contains(unexpected)
+        check_reopened_face(mut r)
+    }
+}

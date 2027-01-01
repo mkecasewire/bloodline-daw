@@ -1,0 +1,279 @@
+/// Exciter recipes (`ExciterSpec`) and the wrapper that plays whichever one a patch picks (`AnyExciter`).
+namespace bloodsound
+
+/// Declarative exciter recipe (`<= 64` bytes, `Copy`).
+@derive(Copy, Eq, Show)
+pub enum ExciterSpec {
+    Pluck(PluckSpec)
+    Bow(BowSpec)
+    Mallet(MalletSpec)
+    Brush(BrushSpec)
+    Noise(NoiseSpec)
+    Wind(WindSpec)
+    Harmonic(HarmonicSpec)
+    Struck(StruckSpec)
+    Rub(RubSpec)
+    Wire(WireSpec)
+}
+
+/// Returns the canonical lowercase kind name of `s`.
+pub fn ExciterSpec.kind_name(s: ExciterSpec) -> str {
+    match s {
+        .Pluck(_) => "pluck"
+        .Bow(_) => "bow"
+        .Mallet(_) => "mallet"
+        .Brush(_) => "brush"
+        .Noise(_) => "noise"
+        .Wind(_) => "wind"
+        .Harmonic(_) => "harmonic"
+        .Struck(_) => "struck"
+        .Rub(_) => "rub"
+        .Wire(_) => "wire"
+    }
+}
+
+@derive(Copy, Eq)
+priv enum AxTag { Pluck, Bow, Mallet, Brush, Noise, Wind, Harmonic, Struck, Rub, Wire }
+
+/// Tagged union wrapper dispatching `Module` and `Exciter` solely to the active exciter.
+pub struct AnyExciter {
+    priv tag: AxTag
+    priv pluck: Pluck
+    priv bow: Bow
+    priv mallet: Mallet
+    priv brush: Brush
+    priv noise: NoiseSource
+    priv wind: Wind
+    priv harmonic: HarmonicSource
+    priv struck: StruckSource
+    priv rub: RubSource
+    priv wire: WireSource
+}
+
+/// Builds an `AnyExciter` from `spec`.
+pub fn AnyExciter.from_spec(spec: ExciterSpec) -> AnyExciter {
+    let tag = AxTag.Pluck
+    let pluck = Pluck.new(PluckSpec {})
+    let bow = Bow.new(BowSpec {})
+    let mallet = Mallet.new(MalletSpec {})
+    let brush = Brush.new(BrushSpec {})
+    let noise = NoiseSource.new(NoiseSpec {})
+    let wind = Wind.new(WindSpec {})
+    let harmonic = HarmonicSource.new(HarmonicSpec {})
+    let struck = StruckSource.new(StruckSpec {})
+    let rub = RubSource.new(RubSpec {})
+    let wire = WireSource.new(WireSpec {})
+    match spec {
+        .Pluck(s) => { tag = .Pluck; pluck = Pluck.new(s) }
+        .Bow(s) => { tag = .Bow; bow = Bow.new(s) }
+        .Mallet(s) => { tag = .Mallet; mallet = Mallet.new(s) }
+        .Brush(s) => { tag = .Brush; brush = Brush.new(s) }
+        .Noise(s) => { tag = .Noise; noise = NoiseSource.new(s) }
+        .Wind(s) => { tag = .Wind; wind = Wind.new(s) }
+        .Harmonic(s) => { tag = .Harmonic; harmonic = HarmonicSource.new(s) }
+        .Struck(s) => { tag = .Struck; struck = StruckSource.new(s) }
+        .Rub(s) => { tag = .Rub; rub = RubSource.new(s) }
+        .Wire(s) => { tag = .Wire; wire = WireSource.new(s) }
+    }
+    AnyExciter { tag, pluck, bow, mallet, brush, noise, wind, harmonic, struck, rub, wire }
+}
+
+impl Module for AnyExciter {
+    fn prepare(mut e: AnyExciter, spec: StreamSpec) {
+        match e.tag {
+            .Pluck => e.pluck.prepare(spec)
+            .Bow => e.bow.prepare(spec)
+            .Mallet => e.mallet.prepare(spec)
+            .Brush => e.brush.prepare(spec)
+            .Noise => e.noise.prepare(spec)
+            .Wind => e.wind.prepare(spec)
+            .Harmonic => e.harmonic.prepare(spec)
+            .Struck => e.struck.prepare(spec)
+            .Rub => e.rub.prepare(spec)
+            .Wire => e.wire.prepare(spec)
+        }
+    }
+
+    fn reset(mut e: AnyExciter, seed: u64) {
+        match e.tag {
+            .Pluck => e.pluck.reset(seed)
+            .Bow => e.bow.reset(seed)
+            .Mallet => e.mallet.reset(seed)
+            .Brush => e.brush.reset(seed)
+            .Noise => e.noise.reset(seed)
+            .Wind => e.wind.reset(seed)
+            .Harmonic => e.harmonic.reset(seed)
+            .Struck => e.struck.reset(seed)
+            .Rub => e.rub.reset(seed)
+            .Wire => e.wire.reset(seed)
+        }
+    }
+
+    fn describe(e: AnyExciter, mut rows: Vec<ParamDesc>) {
+        match e.tag {
+            .Pluck => e.pluck.describe(mut rows)
+            .Bow => e.bow.describe(mut rows)
+            .Mallet => e.mallet.describe(mut rows)
+            .Brush => e.brush.describe(mut rows)
+            .Noise => e.noise.describe(mut rows)
+            .Wind => e.wind.describe(mut rows)
+            .Harmonic => e.harmonic.describe(mut rows)
+            .Struck => e.struck.describe(mut rows)
+            .Rub => e.rub.describe(mut rows)
+            .Wire => e.wire.describe(mut rows)
+        }
+    }
+
+    fn configure(mut e: AnyExciter, v: [f32]) {
+        match e.tag {
+            .Pluck => e.pluck.configure(v)
+            .Bow => e.bow.configure(v)
+            .Mallet => e.mallet.configure(v)
+            .Brush => e.brush.configure(v)
+            .Noise => e.noise.configure(v)
+            .Wind => e.wind.configure(v)
+            .Harmonic => e.harmonic.configure(v)
+            .Struck => e.struck.configure(v)
+            .Rub => e.rub.configure(v)
+            .Wire => e.wire.configure(v)
+        }
+    }
+}
+
+impl Exciter for AnyExciter {
+    fn note_on(mut e: AnyExciter, hz: f32, vel: f32) {
+        match e.tag {
+            .Pluck => e.pluck.note_on(hz, vel)
+            .Bow => e.bow.note_on(hz, vel)
+            .Mallet => e.mallet.note_on(hz, vel)
+            .Brush => e.brush.note_on(hz, vel)
+            .Noise => e.noise.note_on(hz, vel)
+            .Wind => e.wind.note_on(hz, vel)
+            .Harmonic => e.harmonic.note_on(hz, vel)
+            .Struck => e.struck.note_on(hz, vel)
+            .Rub => e.rub.note_on(hz, vel)
+            .Wire => e.wire.note_on(hz, vel)
+        }
+    }
+
+    fn note_on_bent(mut e: AnyExciter, nom_hz: f32, tuned_hz: f32, vel: f32) {
+        match e.tag {
+            .Pluck => e.pluck.note_on_bent(nom_hz, tuned_hz, vel)
+            .Bow => e.bow.note_on_bent(nom_hz, tuned_hz, vel)
+            .Mallet => e.mallet.note_on_bent(nom_hz, tuned_hz, vel)
+            .Brush => e.brush.note_on_bent(nom_hz, tuned_hz, vel)
+            .Noise => e.noise.note_on_bent(nom_hz, tuned_hz, vel)
+            .Wind => e.wind.note_on_bent(nom_hz, tuned_hz, vel)
+            .Harmonic => e.harmonic.note_on_bent(nom_hz, tuned_hz, vel)
+            .Struck => e.struck.note_on_bent(nom_hz, tuned_hz, vel)
+            .Rub => e.rub.note_on_bent(nom_hz, tuned_hz, vel)
+            .Wire => e.wire.note_on_bent(nom_hz, tuned_hz, vel)
+        }
+    }
+
+    fn note_off(mut e: AnyExciter, vel: f32) {
+        match e.tag {
+            .Pluck => e.pluck.note_off(vel)
+            .Bow => e.bow.note_off(vel)
+            .Mallet => e.mallet.note_off(vel)
+            .Brush => e.brush.note_off(vel)
+            .Noise => e.noise.note_off(vel)
+            .Wind => e.wind.note_off(vel)
+            .Harmonic => e.harmonic.note_off(vel)
+            .Struck => e.struck.note_off(vel)
+            .Rub => e.rub.note_off(vel)
+            .Wire => e.wire.note_off(vel)
+        }
+    }
+
+    fn tune(mut e: AnyExciter, hz: f32) {
+        match e.tag {
+            .Pluck => e.pluck.tune(hz)
+            .Bow => e.bow.tune(hz)
+            .Mallet => e.mallet.tune(hz)
+            .Brush => e.brush.tune(hz)
+            .Noise => e.noise.tune(hz)
+            .Wind => e.wind.tune(hz)
+            .Harmonic => e.harmonic.tune(hz)
+            .Struck => e.struck.tune(hz)
+            .Rub => e.rub.tune(hz)
+            .Wire => e.wire.tune(hz)
+        }
+    }
+
+    fn touch(mut e: AnyExciter, axis: TouchAxis, to: f32) {
+        match e.tag {
+            .Pluck => e.pluck.touch(axis, to)
+            .Bow => e.bow.touch(axis, to)
+            .Mallet => e.mallet.touch(axis, to)
+            .Brush => e.brush.touch(axis, to)
+            .Noise => e.noise.touch(axis, to)
+            .Wind => e.wind.touch(axis, to)
+            .Harmonic => e.harmonic.touch(axis, to)
+            .Struck => e.struck.touch(axis, to)
+            .Rub => e.rub.touch(axis, to)
+            .Wire => e.wire.touch(axis, to)
+        }
+    }
+
+    fn place_hint(e: AnyExciter) -> f32 {
+        match e.tag {
+            .Pluck => e.pluck.place_hint()
+            .Bow => e.bow.place_hint()
+            .Mallet => e.mallet.place_hint()
+            .Brush => e.brush.place_hint()
+            .Noise => e.noise.place_hint()
+            .Wind => e.wind.place_hint()
+            .Harmonic => e.harmonic.place_hint()
+            .Struck => e.struck.place_hint()
+            .Rub => e.rub.place_hint()
+            .Wire => e.wire.place_hint()
+        }
+    }
+
+    fn resets_touch_on_note(e: AnyExciter) -> bool {
+        match e.tag {
+            .Struck => e.struck.resets_touch_on_note()
+            .Pluck | .Bow | .Mallet | .Brush | .Noise | .Wind | .Harmonic | .Rub | .Wire => false
+        }
+    }
+
+    fn damp(mut e: AnyExciter, felt: f32) {
+        match e.tag {
+            .Struck => e.struck.damp(felt)
+            .Rub => e.rub.damp(felt)
+            .Wire => e.wire.damp(felt)
+            .Pluck | .Bow | .Mallet | .Brush | .Noise | .Wind | .Harmonic => {}
+        }
+    }
+
+    fn force(mut e: AnyExciter, p: Port) -> f32 {
+        match e.tag {
+            .Pluck => e.pluck.force(p)
+            .Bow => e.bow.force(p)
+            .Mallet => e.mallet.force(p)
+            .Brush => e.brush.force(p)
+            .Noise => e.noise.force(p)
+            .Wind => e.wind.force(p)
+            .Harmonic => e.harmonic.force(p)
+            .Struck => e.struck.force(p)
+            .Rub => e.rub.force(p)
+            .Wire => e.wire.force(p)
+        }
+    }
+
+    fn is_live(e: AnyExciter) -> bool {
+        match e.tag {
+            .Pluck => e.pluck.is_live()
+            .Bow => e.bow.is_live()
+            .Mallet => e.mallet.is_live()
+            .Brush => e.brush.is_live()
+            .Noise => e.noise.is_live()
+            .Wind => e.wind.is_live()
+            .Harmonic => e.harmonic.is_live()
+            .Struck => e.struck.is_live()
+            .Rub => e.rub.is_live()
+            .Wire => e.wire.is_live()
+        }
+    }
+}

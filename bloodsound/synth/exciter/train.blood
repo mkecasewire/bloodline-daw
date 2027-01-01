@@ -1,0 +1,530 @@
+/// Deterministic, zero-allocation multi-strike micro-schedule exciter wrapper `Train<E>`
+/// for flams, double bounces, ratchets, and mechanical key-switch/stabilizer rattles.
+namespace bloodsound
+
+/// Maximum number of scheduled strikes in a single `Train<E>` trigger.
+pub const MAX_TRAIN_STRIKES: u64 = 16
+
+priv const TR_SPREAD_LO: f32 = 0.1
+priv const TR_SPREAD_HI: f32 = 4.0
+priv const TR_VJ_LO: f32 = 0.0
+priv const TR_VJ_HI: f32 = 0.5
+priv const TR_VEL_SCALE_HI: f32 = 2.0
+priv const TR_PITCH_LO: f32 = 0.125
+priv const TR_PITCH_HI: f32 = 8.0
+priv const TR_SEED_SALT: u64 = 0x5452_4149_4E5F_0001u64
+
+@inline
+priv fn tr_finite(x: f32, fb: f32) -> f32 {
+    if std.f32.is_finite(x) { x } else { fb }
+}
+
+@inline
+priv fn tr_clamp(x: f32, lo: f32, hi: f32, fb: f32) -> f32 {
+    clamp_f32(tr_finite(x, fb), lo, hi)
+}
+
+@inline
+priv fn tr_nonneg(x: f32) -> f32 {
+    if std.f32.is_finite(x) && x > 0.0 { x } else { 0.0 }
+}
+
+@inline
+priv fn tr_seed_rng(seed: u64) -> u64 {
+    let s = seed ^ TR_SEED_SALT
+    let w = splitmix64_next(mut s)
+    if w == 0 { 1 } else { w }
+}
+
+/// One scheduled micro-strike inside a `TrainSpec` (16 bytes, `Copy`).
+@derive(Copy, Eq, Show)
+pub struct Strike {
+    pub delay_ms: f32 = 0.0
+    pub vel_scale: f32 = 1.0
+    pub pitch_ratio: f32 = 1.0
+    pub jitter_ms: f32 = 0.0
+}
+
+/// Recipe describing a multi-strike micro-schedule for `Train<E>`.
+pub struct TrainSpec {
+    pub strikes: Vec<Strike> = []
+    pub spread: f32 = 1.0
+    pub vel_jitter: f32 = 0.0
+}
+
+/// Single immediate strike at unity velocity and pitch.
+pub fn TrainSpec.single() -> TrainSpec {
+    TrainSpec { strikes: [Strike {}] }
+}
+
+/// Builds a `TrainSpec` from up to `MAX_TRAIN_STRIKES` strikes.
+pub fn TrainSpec.from_strikes(s: [Strike]) -> TrainSpec {
+    let n = if s.len() > MAX_TRAIN_STRIKES { MAX_TRAIN_STRIKES } else { s.len() }
+    let out: Vec<Strike> = []
+    for i in 0..n {
+        out.push(s[i])
+    }
+    TrainSpec { strikes: out }
+}
+
+/// Two-strike flam: softer grace strike at `0 ms`, primary strike at `gap_ms`.
+pub fn TrainSpec.flam(gap_ms: f32, grace_vel: f32) -> TrainSpec {
+    TrainSpec {
+        strikes: [
+            Strike { delay_ms: 0.0, vel_scale: tr_clamp(grace_vel, 0.0, TR_VEL_SCALE_HI, 0.45) },
+            Strike { delay_ms: tr_nonneg(gap_ms), vel_scale: 1.0 },
+        ]
+    }
+}
+
+/// Two-strike rebound: primary strike at `0 ms`, decayed bounce at `gap_ms`.
+pub fn TrainSpec.double_bounce(gap_ms: f32, decay: f32) -> TrainSpec {
+    TrainSpec {
+        strikes: [
+            Strike { delay_ms: 0.0, vel_scale: 1.0 },
+            Strike { delay_ms: tr_nonneg(gap_ms), vel_scale: tr_clamp(decay, 0.0, TR_VEL_SCALE_HI, 0.55) },
+        ]
+    }
+}
+
+/// Evenly spaced `count`-hit ratchet spanning `0..=span_ms` with geometric velocity `decay`.
+pub fn TrainSpec.ratchet(count: u64, span_ms: f32, decay: f32) -> TrainSpec {
+    let n = if count > MAX_TRAIN_STRIKES { MAX_TRAIN_STRIKES } else { count }
+    if n == 0 { return TrainSpec {} }
+    let out: Vec<Strike> = []
+    let span = tr_nonneg(span_ms)
+    let step = if n > 1 { span / (n - 1).to_f32() } else { 0.0 }
+    let d = tr_clamp(decay, 0.0, TR_VEL_SCALE_HI, 0.8)
+    let amp: f32 = 1.0
+    for i in 0..n {
+        out.push(Strike { delay_ms: step * i.to_f32(), vel_scale: amp })
+        amp *= d
+    }
+    TrainSpec { strikes: out }
+}
+
+/// Three-stage mechanical key-switch and stabilizer micro-schedule (`0`, `1.8`, `4.6 ms`).
+pub fn TrainSpec.switch_rattle() -> TrainSpec {
+    TrainSpec {
+        strikes: [
+            Strike { delay_ms: 0.0, vel_scale: 1.0, pitch_ratio: 1.0, jitter_ms: 0.0 },
+            Strike { delay_ms: 1.8, vel_scale: 0.42, pitch_ratio: 1.18, jitter_ms: 0.15 },
+            Strike { delay_ms: 4.6, vel_scale: 0.22, pitch_ratio: 0.88, jitter_ms: 0.25 },
+        ]
+        vel_jitter: 0.06
+    }
+}
+
+/// Inline pre-allocated schedule state for `Train<E>` (non-`Copy`, zero heap storage).
+priv struct TrSched {
+    strikes: [Strike; 16] = [Strike {}; 16]
+    sched_frame: [u64; 16] = [0; 16]
+    sched_vel: [f32; 16] = [0.0; 16]
+    sched_hz: [f32; 16] = [0.0; 16]
+    count: u64 = 0
+    next: u64 = 0
+    pos: u64 = 0
+    seed: u64 = 1
+    rng: u64 = 1
+    spread: f32 = 1.0
+    vel_jitter: f32 = 0.0
+    rate: SampleRate = SampleRate.studio()
+    held: bool = false
+}
+
+priv fn tr_load_spec(mut s: TrSched, spec: TrainSpec) {
+    let n = if spec.strikes.len() > MAX_TRAIN_STRIKES { MAX_TRAIN_STRIKES } else { spec.strikes.len() }
+    for i in 0..n {
+        let raw = spec.strikes[i]
+        s.strikes[i] = Strike {
+            delay_ms: tr_nonneg(raw.delay_ms)
+            vel_scale: tr_clamp(raw.vel_scale, 0.0, TR_VEL_SCALE_HI, 1.0)
+            pitch_ratio: tr_clamp(raw.pitch_ratio, TR_PITCH_LO, TR_PITCH_HI, 1.0)
+            jitter_ms: tr_nonneg(raw.jitter_ms)
+        }
+    }
+    for i in n..MAX_TRAIN_STRIKES {
+        s.strikes[i] = Strike {}
+    }
+    s.count = n
+    s.next = n
+    s.pos = 0
+    s.spread = tr_clamp(spec.spread, TR_SPREAD_LO, TR_SPREAD_HI, 1.0)
+    s.vel_jitter = tr_clamp(spec.vel_jitter, TR_VJ_LO, TR_VJ_HI, 0.0)
+}
+
+priv fn tr_reset_sched(mut s: TrSched, seed: u64) {
+    s.seed = seed
+    s.rng = tr_seed_rng(seed)
+    s.next = s.count
+    s.pos = 0
+    s.held = false
+}
+
+@budget(max_heap_allocs: 0)
+priv fn tr_arm_sched(mut s: TrSched, hz: f32, vel: f32) {
+    let n = s.count
+    let sr = s.rate.hz()
+    let base_hz = if std.f32.is_finite(hz) && hz > 0.0 { hz } else { 0.0 }
+    let base_vel = tr_clamp(vel, 0.0, 1.0, 0.0)
+    let spread = s.spread.to_f64()
+    for i in 0..n {
+        let st = s.strikes[i]
+        let jit = if st.jitter_ms > 0.0 { rng_bipolar(mut s.rng) * st.jitter_ms } else { 0.0 }
+        let ms = st.delay_ms.to_f64() * spread + jit.to_f64()
+        let off = if !(ms > 0.0) || !std.f64.is_finite(ms) {
+            0
+        } else {
+            let x = ms * 0.001 * sr + 0.5
+            if x >= 1.8e19 { std.u64.MAX } else { x.to_u64() }
+        }
+        let vj = if s.vel_jitter > 0.0 { 1.0 + rng_bipolar(mut s.rng) * s.vel_jitter } else { 1.0 }
+        s.sched_frame[i] = off
+        s.sched_vel[i] = clamp_f32(base_vel * st.vel_scale * vj, 0.0, 1.0)
+        s.sched_hz[i] = base_hz * st.pitch_ratio
+    }
+    // Stable insertion sort by resolved frame offset (zero allocations, n <= 16).
+    for i in 1..n {
+        let kf = s.sched_frame[i]
+        let kv = s.sched_vel[i]
+        let kh = s.sched_hz[i]
+        let j = i
+        while j > 0 && s.sched_frame[j - 1] > kf {
+            s.sched_frame[j] = s.sched_frame[j - 1]
+            s.sched_vel[j] = s.sched_vel[j - 1]
+            s.sched_hz[j] = s.sched_hz[j - 1]
+            j -= 1
+        }
+        s.sched_frame[j] = kf
+        s.sched_vel[j] = kv
+        s.sched_hz[j] = kh
+    }
+    s.pos = 0
+    s.next = 0
+    s.held = true
+}
+
+/// Multi-strike exciter wrapper that re-triggers `inner` on a deterministic micro-schedule.
+pub struct Train<E> {
+    pub inner: E
+    priv sched: TrSched
+}
+
+/// Wraps `inner` with the strike schedule in `spec` (clamped to `MAX_TRAIN_STRIKES`).
+pub fn Train.new<E>(move inner: E, spec: TrainSpec) -> Train<E> {
+    let sched = TrSched {}
+    tr_load_spec(mut sched, spec)
+    sched.rng = tr_seed_rng(sched.seed)
+    Train { inner: move inner, sched: move sched }
+}
+
+/// Replaces the strike schedule and timing/velocity-jitter controls without allocating.
+pub fn Train.set_spec<E>(mut t: Train<E>, spec: TrainSpec) {
+    tr_load_spec(mut t.sched, spec)
+}
+
+/// Returns the number of configured strikes (`0..=MAX_TRAIN_STRIKES`).
+@inline
+pub fn Train.strike_count<E>(t: Train<E>) -> u64 {
+    t.sched.count
+}
+
+impl<E: Module> Module for Train<E> {
+    fn prepare(mut t: Train<E>, spec: StreamSpec) {
+        t.sched.rate = spec.rate
+        t.inner.prepare(spec)
+        tr_reset_sched(mut t.sched, spec.seed)
+    }
+
+    fn reset(mut t: Train<E>, seed: u64) {
+        tr_reset_sched(mut t.sched, seed)
+        t.inner.reset(seed)
+    }
+
+    fn describe(t: Train<E>, mut rows: Vec<ParamDesc>) {
+        rows.push(ParamDesc {
+            key: "spread"
+            label: "Spread"
+            lo: TR_SPREAD_LO
+            hi: TR_SPREAD_HI
+            nominal: t.sched.spread
+            unit: .Ratio
+            role: .Macro
+            apply: .NextNote
+        })
+        rows.push(ParamDesc {
+            key: "vel_jitter"
+            label: "Velocity jitter"
+            lo: TR_VJ_LO
+            hi: TR_VJ_HI
+            nominal: t.sched.vel_jitter
+            apply: .NextNote
+        })
+        t.inner.describe(mut rows)
+    }
+
+    fn configure(mut t: Train<E>, v: [f32]) {
+        if v.len() < 2 { return }
+        t.sched.spread = tr_clamp(v[0], TR_SPREAD_LO, TR_SPREAD_HI, 1.0)
+        t.sched.vel_jitter = tr_clamp(v[1], TR_VJ_LO, TR_VJ_HI, 0.0)
+        t.inner.configure(v[2..v.len()])
+    }
+}
+
+impl<E: Exciter> Exciter for Train<E> {
+    fn note_on(mut t: Train<E>, hz: f32, vel: f32) {
+        tr_arm_sched(mut t.sched, hz, vel)
+        let n = t.sched.count
+        while t.sched.next < n && t.sched.sched_frame[t.sched.next] == 0 {
+            let k = t.sched.next
+            t.sched.next = k + 1
+            t.inner.note_on(t.sched.sched_hz[k], t.sched.sched_vel[k])
+        }
+    }
+
+    fn note_off(mut t: Train<E>, vel: f32) {
+        t.sched.held = false
+        t.inner.note_off(vel)
+    }
+
+    fn touch(mut t: Train<E>, axis: TouchAxis, to: f32) {
+        t.inner.touch(axis, to)
+    }
+
+    fn place_hint(t: Train<E>) -> f32 {
+        t.inner.place_hint()
+    }
+
+    fn resets_touch_on_note(t: Train<E>) -> bool { t.inner.resets_touch_on_note() }
+
+    fn damp(mut t: Train<E>, felt: f32) {
+        t.inner.damp(felt)
+    }
+
+    fn force(mut t: Train<E>, p: Port) -> f32 {
+        let n = t.sched.count
+        let pos = t.sched.pos
+        while t.sched.next < n && t.sched.sched_frame[t.sched.next] <= pos {
+            let k = t.sched.next
+            t.sched.next = k + 1
+            t.inner.note_on(t.sched.sched_hz[k], t.sched.sched_vel[k])
+        }
+        t.sched.pos = pos.wrapping_add(1)
+        if t.inner.is_live() { t.inner.force(p) } else { 0.0 }
+    }
+
+    fn is_live(t: Train<E>) -> bool {
+        t.sched.next < t.sched.count || t.inner.is_live()
+    }
+}
+
+priv fn tr_test_rates() -> [SampleRate; 3] {
+    let st = SampleRate.studio()
+    let r96 = st.scaled(2u32) ?? st
+    [SampleRate.cd(), st, r96]
+}
+
+priv fn tr_collect_peaks(
+    rate: SampleRate,
+    spec: TrainSpec,
+    dur_s: f64,
+    release_ms: f32,
+) -> Vec<(f64, f32)> {
+    let body = ModalBody.new(ModeTable.bar(Material.wood(), 440.0, [1.0, 2.76, 5.40]))
+    let mallet = Mallet.new(MalletSpec {
+        place: 0.22
+        mass_kg: 0.002
+        f_1mm_n: 1800.0
+        exp: 1.5
+        damp: 0.05
+        speed_max: 3.5
+        noise: 0.0
+    })
+    let tr = Train.new(move mallet, spec)
+    let setup = StreamSpec { rate, seed: 42 }
+    body.prepare(setup)
+    tr.prepare(setup)
+    assert !tr.is_live()
+    body.tune(440.0)
+    body.place(0, tr.place_hint())
+    tr.note_on(440.0, 0.85)
+    let total = rate.frames(dur_s)
+    let rel_frame = if release_ms > 0.0 { rate.frames_ms(release_ms) } else { total + 1 }
+    let min_gap = rate.frames_ms(4.0)
+    let sr = rate.hz()
+    let peaks: Vec<(f64, f32)> = []
+    let in_burst = false
+    let cur_pk: f32 = 0.0
+    let cur_idx: u64 = 0
+    let quiet: u64 = 0
+    for i in 0..total {
+        if i == rel_frame { tr.note_off(0.5) }
+        let f = tr.force(body.port(0))
+        assert std.f32.is_finite(f) && f >= 0.0
+        body.apply(0, f)
+        let y = body.tick()
+        assert std.f32.is_finite(y)
+        if f > 0.05 {
+            if !in_burst {
+                in_burst = true
+                cur_pk = f
+                cur_idx = i
+            } else if f > cur_pk {
+                cur_pk = f
+                cur_idx = i
+            }
+            quiet = 0
+        } else if in_burst {
+            quiet += 1
+            if quiet >= min_gap {
+                peaks.push((cur_idx.to_f64() * 1000.0 / sr, cur_pk))
+                in_burst = false
+                cur_pk = 0.0
+                quiet = 0
+            }
+        }
+    }
+    if in_burst {
+        peaks.push((cur_idx.to_f64() * 1000.0 / sr, cur_pk))
+    }
+    peaks
+}
+
+@budget(max_heap_allocs: 0)
+priv fn tr_warm_step(mut tr: Train<Mallet>, mut body: ModalBody, frames: u64) -> f32 {
+    tr.note_on(440.0, 0.8)
+    let acc: f32 = 0.0
+    for i in 0..frames {
+        if i == frames / 2 { tr.note_off(0.4) }
+        let f = tr.force(body.port(0))
+        body.apply(0, f)
+        acc += body.tick()
+    }
+    acc
+}
+
+test "synth.ex_train: presets, Copy size, and flam/ratchet peak timing at 44.1/48/96 kHz" {
+    assert std.mem.size_of<Strike>() == 16
+    assert TrainSpec.single().strikes.len() == 1
+    assert TrainSpec.double_bounce(12.0, 0.5).strikes.len() == 2
+    let sw = TrainSpec.switch_rattle()
+    assert sw.strikes.len() == 3
+    assert sw.strikes[0].delay_ms == 0.0
+    assert (sw.strikes[1].delay_ms - 1.8).abs() < 1.0e-6
+    assert (sw.strikes[2].delay_ms - 4.6).abs() < 1.0e-6
+    let many: [Strike; 20] = [Strike {}; 20]
+    assert TrainSpec.from_strikes(many).strikes.len() == MAX_TRAIN_STRIKES
+    assert TrainSpec.ratchet(0, 50.0, 0.8).strikes.len() == 0
+
+    let rates = tr_test_rates()
+    for rate in rates {
+        // 18 ms flam, with early note_off at 5 ms so the scheduled main hit still fires.
+        let fp = tr_collect_peaks(rate, TrainSpec.flam(18.0, 0.45), 0.04, 5.0)
+        assert fp.len() == 2
+        assert (fp[0].0 - 0.0).abs() < 0.5
+        assert (fp[1].0 - 18.0).abs() < 0.5
+        assert fp[1].1 > fp[0].1
+
+        // 5-hit ratchet across 120 ms -> 0, 30, 60, 90, 120 ms.
+        let rp = tr_collect_peaks(rate, TrainSpec.ratchet(5, 120.0, 0.82), 0.16, 0.0)
+        assert rp.len() == 5
+        for k in 0..5 {
+            let want = k.to_f64() * 30.0
+            assert (rp[k].0 - want).abs() < 0.5
+        }
+        assert rp[0].1 > rp[4].1
+    }
+}
+
+test "synth.ex_train: determinism across reset(seed), unsorted input, and describe/configure" {
+    let rate = SampleRate.studio()
+    let spec = TrainSpec {
+        strikes: [
+            Strike { delay_ms: 9.0, vel_scale: 0.7, pitch_ratio: 1.1, jitter_ms: 1.2 },
+            Strike { delay_ms: 0.0, vel_scale: 1.0, pitch_ratio: 1.0, jitter_ms: 0.0 },
+            Strike { delay_ms: 4.0, vel_scale: 0.5, pitch_ratio: 0.9, jitter_ms: 0.8 },
+        ]
+        spread: 1.25
+        vel_jitter: 0.2
+    }
+    let tr = Train.new(Mallet.new(MalletSpec.wood()), spec)
+    assert tr.strike_count() == 3
+    tr.prepare(StreamSpec { rate, seed: 77 })
+
+    let n = rate.frames_ms(20.0)
+    let a: Vec<f32> = Vec.filled(n, 0.0)
+    let b: Vec<f32> = Vec.filled(n, 0.0)
+    let p = Port { v: 0.0, y: 0.0, g: rate.dt_f32() / 0.02 }
+
+    tr.reset(77)
+    tr.note_on(330.0, 0.8)
+    for i in 0..n { a[i] = tr.force(p) }
+
+    tr.reset(77)
+    tr.note_on(330.0, 0.8)
+    for i in 0..n { b[i] = tr.force(p) }
+
+    let nonzero = false
+    for i in 0..n {
+        assert std.f32.to_bits(a[i]) == std.f32.to_bits(b[i])
+        if a[i] > 0.0 { nonzero = true }
+    }
+    assert nonzero
+
+    // Different seed changes jittered schedule.
+    tr.reset(999)
+    tr.note_on(330.0, 0.8)
+    let differs = false
+    for i in 0..n {
+        if std.f32.to_bits(tr.force(p)) != std.f32.to_bits(a[i]) { differs = true }
+    }
+    assert differs
+
+    // describe / configure at lo, nominal, and hi.
+    let rows: Vec<ParamDesc> = []
+    tr.describe(mut rows)
+    let inner_rows: Vec<ParamDesc> = []
+    tr.inner.describe(mut inner_rows)
+    assert rows.len() == inner_rows.len() + 2
+    assert rows[0].key == "spread" && rows[0].lo == 0.1 && rows[0].hi == 4.0
+    assert rows[1].key == "vel_jitter" && rows[1].lo == 0.0 && rows[1].hi == 0.5
+
+    let vals: Vec<f32> = Vec.filled(rows.len(), 0.0)
+    for mode in 0..3 {
+        for i in 0..rows.len() {
+            let d = rows.view_of()[i]
+            vals[i] = if mode == 0 { d.lo } else if mode == 1 { d.nominal } else { d.hi }
+        }
+        tr.configure(vals.view_of())
+        tr.reset(11)
+        tr.note_on(220.0, 0.9)
+        for _ in 0..128 {
+            assert std.f32.is_finite(tr.force(p))
+        }
+    }
+
+    // set_spec updates count cleanly.
+    tr.set_spec(TrainSpec.switch_rattle())
+    assert tr.strike_count() == 3
+    assert !tr.is_live() || tr.inner.is_live()
+}
+
+test "synth.ex_train: zero heap allocs and zero buffer copies in warm loop" {
+    let rate = SampleRate.studio()
+    let body = ModalBody.new(ModeTable.bar(Material.wood(), 440.0, [1.0, 2.76, 5.40]))
+    let tr = Train.new(Mallet.new(MalletSpec.switch_strike()), TrainSpec.switch_rattle())
+    let setup = StreamSpec { rate, seed: 5 }
+    body.prepare(setup)
+    tr.prepare(setup)
+    body.tune(440.0)
+    body.place(0, tr.place_hint())
+
+    let frames = rate.frames_ms(8.0)
+    let _ = tr_warm_step(mut tr, mut body, frames)
+    let a0 = std.perf.heap_allocs()
+    let c0 = std.perf.buffer_copies()
+    let sum = tr_warm_step(mut tr, mut body, frames)
+    assert std.perf.heap_allocs() - a0 == 0
+    assert std.perf.buffer_copies() - c0 == 0
+    assert std.f32.is_finite(sum)
+}

@@ -1,0 +1,302 @@
+/// Two-way hyperbolic bow friction. Pressure is in newtons, speed in m/s.
+namespace bloodsound
+
+@derive(Copy, Eq, Show)
+pub struct BowSpec {
+    pub place: f32 = 0.09
+    pub force_n: f32 = 0.9
+    pub speed: f32 = 0.22
+    pub attack_ms: f32 = 45.0
+    pub release_ms: f32 = 70.0
+    pub rosin: f32 = 0.04
+    pub mu_stat: f32 = 0.80
+    pub mu_dyn: f32 = 0.30
+    pub v0: f32 = 0.05
+}
+
+pub fn BowSpec.cello() -> BowSpec { BowSpec {} }
+pub fn BowSpec.violin() -> BowSpec { BowSpec { place: 0.08, force_n: 0.62, speed: 0.31, attack_ms: 27.0 } }
+pub fn BowSpec.piano() -> BowSpec { BowSpec { place: 0.12, force_n: 2.4, speed: 0.10, attack_ms: 180.0 } }
+pub fn BowSpec.glass() -> BowSpec { BowSpec { place: 0.06, force_n: 0.4, speed: 0.09, rosin: 0.018 } }
+
+pub struct Bow {
+    priv spec: BowSpec
+    priv rate: SampleRate = SampleRate.studio()
+    priv grain: RateBiquad = RateBiquad.identity()
+    priv seed: u64 = 1
+    priv held: bool = false
+    priv sliding: bool = false
+    priv press: f32 = 0.0
+    priv speed: f32 = 0.0
+    priv pressure_scale: f32 = 1.0
+    priv speed_scale: f32 = 1.0
+    priv touch_place: f32 = -1.0
+    priv touch_rosin: f32 = -1.0
+    priv touch_v0: f32 = -1.0
+    priv level: f32 = 0.0
+    priv press_level: f32 = 0.0
+    priv v0_scale: f32 = 1.0
+    priv softness: f32 = 0.0
+    priv drag: f32 = 0.0
+    priv recover: f32 = 0.0
+    priv catch_alpha: f32 = 0.0
+    priv rise: f32 = 1.0
+    priv note_rise: f32 = 1.0
+    priv fall: f32 = 1.0
+}
+
+pub fn Bow.new(spec: BowSpec) -> Bow { Bow { spec } }
+
+pub fn Bow.set_spec(mut b: Bow, spec: BowSpec) {
+    b.spec = spec
+    b.rise = b.rate.smooth_alpha(spec.attack_ms * 0.25, 1)
+    b.note_rise = b.rise
+    b.fall = b.rate.smooth_alpha(spec.release_ms * 0.18, 1)
+}
+
+impl Module for Bow {
+    fn prepare(mut b: Self, spec: StreamSpec) {
+        b.rate = spec.rate
+        b.grain = RateBiquad.bandpass(spec.rate, 3100.0, 0.8)
+        let setup = b.spec
+        b.set_spec(setup)
+        b.reset(spec.seed)
+    }
+
+    fn reset(mut b: Self, seed: u64) {
+        b.seed = if seed == 0 { 1 } else { seed }
+        b.grain.reset()
+        b.held = false
+        b.sliding = false
+        b.press = 0.0
+        b.speed = 0.0
+        b.pressure_scale = 1.0
+        b.speed_scale = 1.0
+        b.touch_place = -1.0
+        b.touch_rosin = -1.0
+        b.touch_v0 = -1.0
+    }
+
+    fn describe(b: Self, mut rows: Vec<ParamDesc>) {
+        let s = b.spec
+        rows.push(ParamDesc { key: "place", label: "Contact", lo: 0.03, hi: 0.48, nominal: s.place })
+        rows.push(ParamDesc { key: "force_n", label: "Bow pressure", lo: 0.0, hi: 8.0, nominal: s.force_n, unit: .Newtons, role: .Macro })
+        rows.push(ParamDesc { key: "speed", label: "Bow speed", lo: 0.0, hi: 1.5, nominal: s.speed, unit: .MetersPerSec, role: .Macro })
+        rows.push(ParamDesc { key: "attack_ms", label: "Attack", lo: 0.5, hi: 500.0, nominal: s.attack_ms, unit: .Ms, scale: .Log })
+        rows.push(ParamDesc { key: "release_ms", label: "Release", lo: 1.0, hi: 500.0, nominal: s.release_ms, unit: .Ms, scale: .Log })
+        rows.push(ParamDesc { key: "rosin", label: "Rosin", lo: 0.0, hi: 0.5, nominal: s.rosin })
+        rows.push(ParamDesc { key: "mu_stat", label: "Static friction", lo: 0.1, hi: 1.5, nominal: s.mu_stat })
+        rows.push(ParamDesc { key: "mu_dyn", label: "Sliding friction", lo: 0.01, hi: 0.8, nominal: s.mu_dyn })
+        rows.push(ParamDesc { key: "v0", label: "Slip knee", lo: 0.005, hi: 0.5, nominal: s.v0, unit: .MetersPerSec, scale: .Log })
+    }
+
+    fn configure(mut b: Self, v: [f32]) {
+        if v.len() < 9 { return }
+        let s = b.spec
+        s.place = clamp_f32(v[0], 0.03, 0.48)
+        s.force_n = clamp_f32(v[1], 0.0, 8.0)
+        s.speed = clamp_f32(v[2], 0.0, 1.5)
+        s.attack_ms = clamp_f32(v[3], 0.5, 500.0)
+        s.release_ms = clamp_f32(v[4], 1.0, 500.0)
+        s.rosin = clamp_f32(v[5], 0.0, 0.5)
+        s.mu_stat = clamp_f32(v[6], 0.1, 1.5)
+        s.mu_dyn = clamp_f32(v[7], 0.01, 0.8)
+        s.v0 = clamp_f32(v[8], 0.005, 0.5)
+        b.set_spec(s)
+    }
+}
+
+impl Exciter for Bow {
+    fn note_on(mut b: Self, hz: f32, vel: f32) {
+        let v = clamp_f32(vel, 0.0, 1.0)
+        let dv = v - 0.75
+        let atk_mul = 1.0 - 0.80 * dv
+        b.note_rise = b.rate.smooth_alpha(b.spec.attack_ms * 0.25 * atk_mul, 1)
+        b.catch_alpha = b.rate.smooth_alpha((3300.0 / hz + 0.25 * b.spec.attack_ms) * atk_mul, 1)
+        b.softness = clamp_f32(900.0 / hz, 0.5, 5.0)
+        b.drag = 0.0
+        b.recover = b.rate.smooth_alpha(350.0 / hz, 1)
+        b.held = vel > 0.0
+        // Scale speed, pressure, and slip knee together (anchored at 1.0 for vel=0.75) to stay
+        // inside the Schelleng window across pp..ff and keep modal growth rate positive at ff.
+        let sp = 0.16 + 0.84 * std.f32.pow(v * (1.0 / 0.75), 1.30)
+        b.level = sp
+        b.press_level = sp * (1.0 + 0.12 * dv)
+        b.v0_scale = sp * (1.0 - 0.12 * dv)
+        b.sliding = false
+    }
+
+    fn note_off(mut b: Self, _vel: f32) { b.held = false }
+
+    fn touch(mut b: Self, axis: TouchAxis, to: f32) {
+        let u = clamp_f32(to, 0.0, 1.0)
+        match axis {
+            .Pressure => { b.pressure_scale = 0.15 + 1.65 * u }
+            .Speed => { b.speed_scale = 0.2 + 1.8 * u }
+            .Place => { b.touch_place = u }
+            .Bright => { b.touch_rosin = 0.01 + 0.08 * u; b.touch_v0 = 0.065 - 0.03 * u }
+        }
+    }
+
+    fn place_hint(b: Self) -> f32 { if b.touch_place >= 0.0 { b.touch_place } else { b.spec.place } }
+
+    fn is_live(b: Self) -> bool { b.held || b.press > 1.0e-7 }
+
+    fn force(mut b: Self, p: Port) -> f32 {
+        let s = b.spec
+        let sp_lvl = if b.held { b.level } else { 0.0 }
+        let pr_lvl = if b.held { b.press_level } else { 0.0 }
+        let alpha = if b.held { b.note_rise } else { b.fall }
+        b.press += alpha * (s.force_n * b.pressure_scale * pr_lvl - b.press)
+        b.speed += (if b.held { b.catch_alpha } else { alpha }) * (s.speed * b.speed_scale * sp_lvl - b.speed)
+        if b.press <= 1.0e-7 || p.g <= 1.0e-12 {
+            b.sliding = false
+            if !b.held { b.press = 0.0; b.speed = 0.0 }
+            return 0.0
+        }
+        // Modulate the curve under the static ceiling. The tiny velocity
+        // variation seeds motion even when the string initially sticks.
+        let rosin = if b.touch_rosin >= 0.0 { b.touch_rosin } else { s.rosin }
+        let v0_base = if b.touch_v0 >= 0.0 { b.touch_v0 } else { s.v0 }
+        let v0 = clamp_f32(v0_base * b.v0_scale, 0.001, 1.0)
+        let n = b.grain.step(rng_bipolar(mut b.seed)) * rosin
+        // A yielding string unloads the bow hair in slip; recovery takes
+        // a fraction of a period. A massive modal body barely deflects it.
+        let give = clamp_f32(10.0 * p.g, 0.0, 1.0)
+        let load = if b.sliding { 1.0 - give - (1.0 + give * (b.softness - 1.0)) * b.drag } else { 1.0 - b.drag }
+        b.drag = clamp_f32(b.drag + b.recover * load, 0.0, 1.0)
+        let d = b.speed * b.drag * (1.0 + 0.012 * n) - p.v
+        let a = d.abs()
+        let gn = p.g * b.press
+        let ms = s.mu_stat * clamp_f32(1.0 + 0.16 * n, 0.5, 1.0)
+        let md = clamp_f32(s.mu_dyn * (1.0 + n), 0.0, ms)
+        let k = v0 - a + gn * md
+        let c = v0 * (gn * ms - a)
+        let disc = k * k - 4.0 * c
+        let slip = if disc > 0.0 { 0.5 * (std.f32.sqrt(disc) - k) } else { 0.0 }
+        b.sliding = c < 0.0 || (b.sliding && slip > 1.0e-6)
+        let limit = s.mu_stat * b.press
+        if !b.sliding { return clamp_f32(d / p.g, -limit, limit) }
+        let mu = md + (ms - md) * v0 / (v0 + slip)
+        let f = clamp_f32(mu * b.press, 0.0, limit)
+        if d < 0.0 { -f } else { f }
+    }
+}
+
+test "synth.bow: sustained Helmholtz fundamental and harmonics" {
+    for rate in [SampleRate.cd(), SampleRate.studio(), SampleRate.cd().scaled(2u32) ?? SampleRate.cd(), SampleRate.studio().scaled(2u32) ?? SampleRate.cd()] {
+        let audio = Vec.filled<f32>(rate.frames(1.1), 0.0)
+        for hz in [65.406f32, 98.0, 146.83, 220.0, 293.66, 440.0, 110.0, 261.626] {
+            let piano = hz == 110.0 || hz == 261.626
+            let b = Bow.new(if piano { BowSpec.piano() } else { BowSpec.cello() })
+            let s = StiffString.new(if piano { StringSpec.piano() } else { StringSpec.cello() })
+            let spec = StreamSpec { rate }
+            b.prepare(spec)
+            s.prepare(spec)
+            s.tune(hz)
+            s.place(0, b.place_hint())
+            b.note_on(hz, 0.75)
+            let slips: u64 = 0
+            let power: f64 = 0.0
+            for i in 0..audio.len() {
+                let was = b.sliding
+                let force = b.force(s.port(0))
+                if i >= rate.frames(0.3) && b.sliding && !was { slips += 1 }
+                assert force.abs() <= b.spec.mu_stat * b.press
+                s.apply(0, force)
+                let out = s.tick()
+                audio[i] = out
+                if i >= rate.frames(0.3) { power += out.to_f64() * out.to_f64() }
+            }
+            let rms = std.f64.sqrt(power / (0.8 * rate.hz()))
+            let omega = std.f64.TAU * hz.to_f64() * rate.dt()
+            let start = rate.frames(0.3)
+            let len = rate.frames(0.35)
+            let (cents, mag, ratio) = ss_measure(audio.view_of(), start, len, rate.frames(0.35), omega)
+            let harmonics: f64 = 0.0
+            for k in 2..7 {
+                let (x, y) = ss_partial(audio.view_of(), start, len, omega * k.to_f64())
+                harmonics += x * x + y * y
+            }
+            let lag = rate.frames(1.0 / hz.to_f64())
+            let corr: f64 = 0.0
+            let energy: f64 = 0.0
+            for i in start..(start + len) {
+                corr += audio[i].to_f64() * audio[i + lag].to_f64()
+                energy += audio[i].to_f64() * audio[i].to_f64()
+            }
+            assert rms > 0.01 && mag > 0.15 * rms && cents.abs() < 5.0
+            assert ratio > 0.35 && ratio < 2.5 && harmonics > 0.0001
+            assert corr > 0.90 * energy && slips > 0
+            b.note_off(0.5)
+            let before = s.energy()
+            for i in 0..rate.frames(0.8) {
+                if i == rate.frames(0.2) { s.damp(1.0) }
+                s.apply(0, b.force(s.port(0)))
+                assert s.tick().abs() < 20.0
+            }
+            assert !b.is_live() && b.force(s.port(0)) == 0.0
+            assert s.energy() < 0.001 * before
+        }
+    }
+}
+
+test "synth.bow: vibrato and moving contact keep the string in motion" {
+    let b = Bow.new(BowSpec.cello())
+    let s = StiffString.new(StringSpec.cello())
+    let spec = StreamSpec { rate: SampleRate.cd() }
+    s.prepare(spec)
+    b.prepare(spec)
+    s.place(0, b.place_hint())
+    s.tune(146.83)
+    b.note_on(146.83, 0.75)
+    let last: f32 = 0.0
+    let energy: f32 = 0.0
+    for i in 0..spec.rate.frames(1.0) {
+        if i >= spec.rate.frames(0.3) && i % 64 == 0 {
+            let t = i.to_f32() * spec.rate.dt_f32()
+            s.tune(146.83 * (1.0 + 0.005 * std.f32.sin(std.f32.TAU * 5.0 * t)))
+            b.touch(.Place, 0.09 + 0.03 * std.f32.sin(std.f32.TAU * t))
+            s.place(0, b.place_hint())
+        }
+        s.apply(0, b.force(s.port(0)))
+        let sample = s.tick()
+        if i >= spec.rate.frames(0.3) {
+            assert (sample - last).abs() < 2.5
+            energy += sample * sample
+        }
+        last = sample
+    }
+    assert energy * spec.rate.dt_f32() > 0.01
+}
+
+test "synth.bow: velocity extremes speak and stop under the static limit" {
+    for vel in [0.12f32, 1.0] {
+        let spec = StreamSpec { rate: SampleRate.studio() }
+        let b = Bow.new(BowSpec.cello())
+        let s = StiffString.new(StringSpec.cello())
+        b.prepare(spec)
+        s.prepare(spec)
+        s.tune(98.0)
+        s.place(0, b.place_hint())
+        b.note_on(98.0, vel)
+        let early: f32 = 0.0
+        let late: f32 = 0.0
+        for i in 0..spec.rate.frames(0.6) {
+            if i == spec.rate.frames(0.25) {
+                b.touch(.Pressure, 0.54)
+                b.touch(.Speed, 0.46)
+                b.touch(.Bright, 0.5)
+            }
+            let f = b.force(s.port(0))
+            assert f.abs() <= b.press * b.spec.mu_stat
+            s.apply(0, f)
+            let v = s.tick()
+            assert v.abs() < 10.0
+            if i < spec.rate.frames(0.12) { early += v * v }
+            if i > spec.rate.frames(0.35) { late += v * v }
+        }
+        assert early > 1.0 && late > 1.0
+        assert b.force(Port { g: 0.0 }) == 0.0 && !b.sliding
+    }
+}

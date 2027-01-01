@@ -8,6 +8,11 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
     let i = index.to_u64()
     // Asked for each knob of a picture, so it does not count all settings.
     if param(kind, index) is .None { return .None }
+    if bloodsound_count(kind) > 0 {
+        if index == BS_INSTRUMENT { return .Some("Choose the instrument that plays these notes. This keeps the other settings.") }
+        if index == BS_LEVEL { return .Some("How loud the instrument plays. Start in the middle and adjust to fit the song.") }
+        return .Some(bloodsound_control(kind, index)?.text)
+    }
     match kind {
         EQUALISER => pick(BAND_TEXTS, i % BAND_PARAMS)
         LARGE_EQ => if i < LARGE_SLOPE { pick(BAND_TEXTS, i % BAND_PARAMS) } else { pick(LARGE_EQ_TEXTS, if i < LARGE_CHANNEL { 0 } else if index < LARGE_MIX { 1 } else { i - LARGE_MIX.to_u64() + 2 }) }
@@ -28,6 +33,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         LOOPER => pick(LOOPER_TEXTS, i)
         STOPPER => pick(STOPPER_TEXTS, i)
         ENDLESS => pick(ENDLESS_TEXTS, i)
+        MICROPHONE => pick(MIC_TEXTS, i)
         CROWD => pick(CROWD_TEXTS, i)
         THROW => pick(THROW_TEXTS, i)
         GLITCH => pick(GLITCH_TEXTS, i)
@@ -45,6 +51,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         SHIFTER => pick(SHIFTER_TEXTS, i)
         RESONATORS => if i < RESON_FIRST { pick(RESONATORS_TEXTS, i) } else { pick(RESONATOR_TEXTS, (i - RESON_FIRST) % RESON_EACH) }
         BADLINE => pick(LINE_TEXTS, i)
+        TAPE_MACHINE => pick(TAPE_TEXTS, i)
         WORN => pick(WORN_TEXTS, i)
         STEP_FX => pick(STEP_FX_TEXTS, if index < STEP_LEVELS { i } else if index < STEP_WAYS { 14 } else if index < STEP_TIES { 15 } else { 16 })
         ECHO => pick(ECHO_TEXTS, i)
@@ -96,7 +103,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         DRUM_SYNTH => pick(SYNTH_PAD_TEXTS, i % SYNTH_PAD_PARAMS.to_u64())
         SYNTH => pick(SYNTH_TEXTS, i)
         SAMPLER => pick(SAMPLER_TEXTS, i)
-        DRUMS => pick(DRUM_TEXTS, i % PAD_PARAMS.to_u64())
+        DRUMS => if index < PAD_STOP_BASE { pick(DRUM_TEXTS, i % PAD_PARAMS.to_u64()) } else { pick(DRUM_STOP_TEXTS, (i - PAD_STOP_BASE.to_u64()) % PAD_STOP_PARAMS.to_u64()) }
         FM => explain_fm(i)
         WAVETABLE => explain_wavetable(i)
         ORGAN => pick(ORGAN_TEXTS, i)
@@ -105,6 +112,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         STRUCK => pick(STRUCK_TEXTS, i)
         ADDITIVE => pick(ADDITIVE_TEXTS, if index < ADDITIVE_BRIGHT_B { i } else { i - 5 })
         CHIP => explain_chip(index)
+        BS_DRUMS => pick(BS_DRUM_TEXTS, i)
         ACOUSTIC_KIT => pick(ACOUSTIC_KIT_TEXTS, if index < AK_PIECES { i } else { AK_PIECES.to_u64() + (index - AK_PIECES).to_u64() % 3 })
         TRANSITIONS => pick(TRANSITIONS_TEXTS, i)
         DRONE => pick(DRONE_TEXTS, i)
@@ -214,6 +222,7 @@ pub fn search_words(kind: u32) -> str {
         RESONATORS => "ring strings chord metallic tuned"
         TREMOLO => "wobble pulse left right autopan panning"
         BADLINE => "phone call radio digital lofi codec static dropout"
+        TAPE_MACHINE => "studio tape warmth saturation reels hiss flutter"
         WORN => "old lo-fi lofi cassette crackle hiss wow flutter record"
         STEP_FX => "rhythm chop trance gate pattern stutter"
         WARMTH => "deeper low highs brighter exciter warm sub"
@@ -276,6 +285,7 @@ pub fn search_words(kind: u32) -> str {
         WINDS => "flute saxophone trumpet clarinet trombone horn"
         ADDITIVE => "additive overtones pad glassy evolving"
         CHIP => "8-bit game nintendo retro arcade chiptune"
+        BS_DRUMS => "drum kit percussion jazz brushes funk hats cymbals snare kick"
         ACOUSTIC_KIT => "real drums kit kick snare cymbals tom rock"
         TRANSITIONS => "riser impact whoosh build-up drop sweep noise fx"
         STRUCK => "bells marimba vibraphone xylophone kalimba bowl glass metal mallets"
@@ -288,6 +298,13 @@ pub fn search_words(kind: u32) -> str {
         JUNIPER => "synthin jupiter 8 analog polysynth pad brass strings arpeggio 80s"
         MINNOW => "synthin minimoog moog model d analog fat bass lead mono"
         SIBYL => "synthin prophet 5 analog polysynth sync brass lead bells 80s"
+        BS_PIANOS => "blood-sound piano grand felt upright jazz concert electric tine reed keys"
+        BS_PLUCKED => "blood-sound plucked strings bass guitar harp nylon steel mandolin harpsichord pizzicato psaltery"
+        BS_BOWED => "blood-sound bowed strings violin viola cello chamber glass vibraphone mug"
+        BS_HORNS => "blood-sound brass horns trumpet trombone tuba saxophones alto tenor baritone"
+        BS_WOODWINDS => "blood-sound winds flute piccolo oboe clarinet bassoon recorder ocarina harmonica"
+        BS_MALLETS => "blood-sound percussion bells vibraphone marimba xylophone glockenspiel celesta music box kalimba chimes timpani mugs"
+        BS_ORGANS => "blood-sound keys organ tonewheel pipe barrel musette accordion"
         SIX => "dx7 fm syx sysex 80s electric piano bells yamaha synthin"
         BLOODSYNTH => "piano harpsichord strings real orchestra guitar brass keys"
         DRIP => "chiptune 8-bit retro presets arpeggio bass lead pad pluck bells drums"
@@ -299,6 +316,7 @@ pub fn search_words(kind: u32) -> str {
         PATCHWORK => "modular eurorack patch cables semi-modular wires boxes learn"
         VECTOR => "vector morph joystick square corners blend pad"
         ENDLESS => "shepard risset barberpole barber pole riser tension climb build up infinite illusion"
+        MICROPHONE => "microphone mic studio ribbon tube condenser proximity preamp colour"
         CROWD => "choir gang vocals unison stadium football chant many voices people group clap audience shout backing"
         STOPPER => "tape stop record vinyl turntable brake spin back rewind slow down"
         SINGBACK => "feedback sustain sustainer infinite guitar hold howl squeal overtone"
@@ -881,6 +899,11 @@ priv const DRUM_TEXTS: [str; 13] = [
     "On, a new hit ends the last one of this pad. Turn it on if fast hits pile up.",
     "How many recordings the pad has. Fill them all, from soft to hard, and it picks one by how hard you play.",
     "On, the pad takes its recordings in turn, so that repeated hits do not sound like a machine.",
+]
+
+priv const DRUM_STOP_TEXTS: [str; 2] = [
+    "Off plays the hit to the end; on stops it when the key is let go.",
+    "How long the hit fades out when the key is let go, so it does not click.",
 ]
 
 priv const FM_TEXTS: [str; 6] = [

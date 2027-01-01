@@ -1,0 +1,18 @@
+/// The woodwinds of blood-sound: the settings after `BS_INSTRUMENT` and `BS_LEVEL`.
+///
+/// Keep their order and add new ones at the end: their numbers are saved in songs.
+namespace catalog
+
+/// The settings in saved order.
+pub const BS_WOODWINDS_CONTROLS: [BloodsoundControl; 10] = [
+    BloodsoundControl { key: "exc.vib_cents", name: "Vibrato", text: "How far the pitch sways on held notes." }
+    BloodsoundControl { key: "exc.vib_hz", name: "Vibrato speed", text: "How fast the pitch of a held note sways." }
+    BloodsoundControl { key: "exc.attack_ms", name: "Attack", text: "How long a new note takes to reach full strength." }
+    BloodsoundControl { key: "exc.release_ms", name: "Release", text: "How long the sound lasts after you let go." }
+    BloodsoundControl { key: "exc.tongue", name: "Tongue", text: "How sharply the player starts a separate note." }
+    BloodsoundControl { key: "exc.breath_db", name: "Breath noise", text: "How much air you hear alongside the note." }
+    BloodsoundControl { key: "exc.scoop_cents", name: "Scoop", text: "Start below or above the note and slide into tune." }
+    BloodsoundControl { key: "exc.tilt_db", name: "Brightness", text: "Bring out the low or high parts of the sound." }
+    BloodsoundControl { key: "exc.drift", name: "Drift", text: "How much the pitch wanders as you hold a note." }
+    BloodsoundControl { key: "exc.growl", name: "Growl", text: "Add a rough buzz as if the player were singing into the instrument." }
+]

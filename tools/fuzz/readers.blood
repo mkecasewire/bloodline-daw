@@ -588,7 +588,8 @@ priv struct CatParam {
     default: f64
     whole: bool
     gaps: bool
-    sets_delay: bool
+    // It changes how late the sound is, or which instrument of a family plays, so it needs a whole plan.
+    needs_whole: bool
 }
 
 @derive(std.Json)
@@ -627,7 +628,7 @@ priv fn push_kind(mut list: Vec<CatKind>, kind: u32, role: str) {
                 default: p.default,
                 whole: p.whole,
                 gaps: p.gaps,
-                sets_delay: catalog.sets_delay(kind, i),
+                needs_whole: catalog.sets_delay(kind, i) || catalog.picks_bloodsound(kind, i),
             })
         }
     }

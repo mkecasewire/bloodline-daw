@@ -1,0 +1,177 @@
+/// Limits, overload and the transition to silence.
+namespace bloodsound
+
+test "blood-sound plays twenty simultaneous keys within the instrument's limit and sheds voices without allocating" {
+    for kind in [catalog.BS_PIANOS, catalog.BS_HORNS, catalog.BS_ORGANS] {
+        let .Some(i) = Family.new(kind, 48000.0) else { assert false; return }
+        let before = std.perf.heap_allocs()
+        for k in 50..70u32 { assert i.press(k, k.to_f64(), 0.6, false) }
+        let limit = if kind == catalog.BS_PIANOS { 12u64 } else if kind == catalog.BS_HORNS { 6u64 } else { 16u64 }
+        assert i.voices() == limit
+        assert bs_loudest(mut i, 10) > 0.001
+        i.fade_voice(std.u64.MAX)
+        assert i.voices() == limit
+        for n in 0..limit {
+            let .Some((slot, level)) = i.quietest() else { assert false; return }
+            assert level >= 0.0
+            i.fade_voice(slot)
+            assert i.voices() == limit - n - 1
+        }
+        assert i.quietest().is_none()
+        assert bs_loudest(mut i, 2) > 0.0 && !i.active()
+        assert std.perf.heap_allocs() == before
+    }
+}
+
+test "blood-sound sheds the quietest key and breaks ties by age" {
+    let .Some(i) = Family.new(catalog.BS_ORGANS, 48000.0) else { assert false; return }
+    assert i.press(65, 65.0, 0.5, false)
+    assert i.press(60, 60.0, 0.5, false)
+    assert i.press(61, 61.0, 0.1, true)
+    let .Some((first, _)) = i.quietest() else { assert false; return }
+    assert first == 61
+    i.fade_voice(first)
+    let .Some((next, _)) = i.quietest() else { assert false; return }
+    assert next == 65
+}
+
+test "blood-sound a stolen voice fades from its next sample without a jump" {
+    let (.Some(a), .Some(b)) = (Family.new(catalog.BS_HORNS, 48000.0), Family.new(catalog.BS_HORNS, 48000.0)) else { assert false; return }
+    for k in 58..64u32 {
+        assert a.press(k, k.to_f64(), 0.7, false)
+        assert b.press(k, k.to_f64(), 0.7, false)
+    }
+    assert bs_loudest(mut a, 32) == bs_loudest(mut b, 32)
+    // Use the other channel so the player cannot slur into the new notes.
+    for k in 65..85u32 { assert b.press(k, k.to_f64(), 0.7, true) }
+    let (al, ar, bl, br) = ([0.0f32; 256], [0.0f32; 256], [0.0f32; 256], [0.0f32; 256])
+    assert a.render(mut al, mut ar) && b.render(mut bl, mut br)
+    assert (al[0] - bl[0]).abs() < 0.005 && (ar[0] - br[0]).abs() < 0.005
+    assert b.voices() == 6 && al != bl
+}
+
+test "blood-sound export and live blocks agree through release and rest at normal and double rate" {
+    for hz in [48000.0f32, 96000.0f32] {
+        let (.Some(a), .Some(b), .Some(c)) = (Family.new(catalog.BS_HORNS, hz), Family.new(catalog.BS_HORNS, hz), Family.new(catalog.BS_HORNS, hz)) else { assert false; return }
+        assert a.press(60, 60.0, 0.7, false) && b.press(60, 60.0, 0.7, false) && c.press(60, 60.0, 0.7, false)
+        let (al, ar) = ([0.0f32; 4096], [0.0f32; 4096])
+        let (bl, br) = ([0.0f32; 128], [0.0f32; 128])
+        let (cl, cr) = ([0.0f32; 64], [0.0f32; 64])
+        let heard = false
+        for block in 0..32 {
+            if block == 2 { a.release_all(); b.release_all(); c.release_all() }
+            assert a.render(mut al, mut ar)
+            for k in 0..4096u64 {
+                if k % 128 == 0 { assert b.render(mut bl, mut br) }
+                if k % 64 == 0 { assert c.render(mut cl, mut cr) }
+                assert (al[k] - bl[k % 128]).abs() <= 0.000001 && (ar[k] - br[k % 128]).abs() <= 0.000001
+                assert (al[k] - cl[k % 64]).abs() <= 0.000001 && (ar[k] - cr[k % 64]).abs() <= 0.000001
+                if al[k].abs() > 0.001 { heard = true }
+            }
+            if !a.active() { break }
+        }
+        assert heard && !a.active() && !b.active() && !c.active()
+        assert bs_loudest(mut a, 1) == 0.0
+    }
+}
+
+// Notes that the player itself still works on, read past everything that Family says. Fading ones count too.
+priv fn bs_playing(i: Family) -> u64 {
+    let n: u64 = 0
+    for p in i.player {
+        for s in p.patch { return s.play.inner.poly.active_count() }
+        for s in p.jazz { for v in s.play.inner.inst.core.voices { if v.active { n += 1 } } }
+        for s in p.felt { for v in s.play.inner.inst.core.voices { if v.active { n += 1 } } }
+        for s in p.modal { for v in s.play.inner.inst.core.voices { if v.active { n += 1 } } }
+        for s in p.waveguide { for v in s.play.inner.inst.core.voices { if v.active { n += 1 } } }
+        for s in p.rhodes { for k in s.play.inner.inst.core.keys { if k.live { n += 1 } } }
+        for s in p.wurli { for k in s.play.inner.inst.core.keys { if k.live { n += 1 } } }
+        for s in p.bass { for v in s.play.inner.voices { if v.live { n += 1 } } }
+        for s in p.harpsichord { for v in s.play.inner.voices { if v.live { n += 1 } } }
+        for s in p.mandolin { for k in 0..s.play.inner.slots.len() { if mnd_slot_live(s.play.inner, k) { n += 1 } } }
+        for s in p.accordion { for v in s.play.inner.voices { if v.active { n += 1 } } }
+        for s in p.barrel { for v in s.play.inner.voices { if v.active { n += 1 } } }
+        for s in p.pipes { for v in s.play.inner.voices { if v.active { n += 1 } } }
+        for s in p.music_box { for v in s.play.inner.voices { if v.live { n += 1 } } }
+        for s in p.organ { for d in s.play.inner.down { if d > 0u8 { n += 1 } } }
+        for s in p.section {
+            for c in 0..s.seats.len() {
+                let again = s.seats[c].voice.play.active_voices() == 0
+                for d in 0..c { if s.seats[d].source.note == s.seats[c].source.note { again = true } }
+                if !again { n += 1 }
+            }
+        }
+        // Several chairs may share a note.
+        for s in p.chamber {
+            for c in 0..s.play.inner.voices.len() {
+                if !s.play.inner.voices[c].is_live() { continue }
+                let again = false
+                for d in 0..c { if s.play.inner.voices[d].is_live() && s.play.inner.slots[d].note == s.play.inner.slots[c].note { again = true } }
+                if !again { n += 1 }
+            }
+        }
+    }
+    n
+}
+
+@timeout(ms: 90000)
+test "blood-sound counts what really sounds where a player has voices of its own or no dampers, and what it fades really ends" {
+    let wrong = ""
+    let tried: u64 = 0
+    for kind in FAMILIES {
+        for n in 0..catalog.bloodsound_count(kind) {
+            let (.Some(entry), .Some(i)) = (catalog.bloodsound_at(kind, n), Family.new(kind, 48000.0)) else { assert false; return }
+            assert i.set(catalog.BS_INSTRUMENT, n.to_f64())
+            // `Poly` and its dampers are the same for all the others.
+            if i.player.any({ p => p.patch.any({ s => s.play.inner.poly.undamped_from > 0 }) }) { continue }
+            tried += 1
+            let rings = i.player.any({ p => !p.patch.is_empty() || !p.music_box.is_empty() })
+            for k in entry.home - 10..entry.home + 10 { assert i.press(k, k.to_f64(), 0.7, false) }
+            assert bs_loudest(mut i, 20) > 0.001
+            let full = i.voices()
+            for left in 0..3u64 {
+                if i.quietest() is .Some(q) && full > 3 {
+                    i.fade_voice(q.0)
+                    if i.voices() != full - left - 1 { wrong = "$wrong ${entry.id}:fade" }
+                }
+            }
+            let _ = bs_loudest(mut i, 130)
+            let (said, real) = (i.voices(), bs_playing(i))
+            i.release_all()
+            // Only what has no dampers goes on counting after the keys.
+            let after = i.voices()
+            if full == 0 || full > 16 || said != real || (rings && after != said) { wrong = "$wrong ${entry.id}:$full,$said,$real,$after" }
+        }
+    }
+    assert wrong == "" && tried > 15
+}
+
+test "the tines of the blood-sound music box ring on after the key, up to the limit, and one that is shed stops" {
+    let (.Some(a), .Some(b)) = (Family.new(catalog.BS_MALLETS, 48000.0), Family.new(catalog.BS_MALLETS, 48000.0)) else { assert false; return }
+    assert a.set(catalog.BS_INSTRUMENT, 5.0) && b.set(catalog.BS_INSTRUMENT, 5.0)
+    for k in [72u32, 79u32] { assert a.press(k, k.to_f64(), 0.7, false) && b.press(k, k.to_f64(), 0.7, false) }
+    assert bs_loudest(mut a, 10) == bs_loudest(mut b, 10)
+    a.release_all()
+    b.release_all()
+    assert a.voices() == 2 && b.voices() == 2
+    let .Some((slot, _)) = b.quietest() else { assert false; return }
+    b.fade_voice(slot)
+    assert b.voices() == 1
+    let _ = bs_loudest(mut b, 10)
+    let _ = bs_loudest(mut a, 10)
+    assert bs_playing(a) == 2 && bs_playing(b) == 1
+    let (al, ar, bl, br) = ([0.0f32; 4096], [0.0f32; 4096], [0.0f32; 4096], [0.0f32; 4096])
+    assert a.render(mut al, mut ar) && b.render(mut bl, mut br)
+    let (left, apart) = (0.0f32, 0.0f32)
+    for k in 0..4096u64 { left = std.f32.max(left, bl[k].abs()); apart = std.f32.max(apart, (al[k] - bl[k]).abs()) }
+    assert left > 0.01 && apart > 0.01
+    // Short notes pile up although no key is held.
+    for k in 55..95u32 {
+        assert b.press(k, k.to_f64(), 0.7, false)
+        let _ = bs_loudest(mut b, 1)
+        b.note_off(k)
+        assert b.voices() <= 16
+    }
+    let _ = bs_loudest(mut b, 10)
+    assert bs_playing(b) == b.voices() && b.voices() > 8
+}

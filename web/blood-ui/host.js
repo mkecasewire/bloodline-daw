@@ -772,9 +772,34 @@ export function semantics(
       if (pointerFocus) setClass('pointer-focus', true)
       else if (getPointerMode || frame.pointerFocus === false || frame.ring || !frame.focus) setClass('pointer-focus', false)
       const live = new Set()
+      for (const c of frame.controls) live.add(c.id)
+      // Remove gone nodes before moving live ones so one removed clip does not shift every sibling behind it.
+      for (const [id, b] of nodes) {
+        if (live.has(id)) continue
+        if (isInputElement(b) && frame.focus === id && frame.focusValue === null) {
+          if (!b.readOnly) b.readOnly = true
+          b.cancelComposition?.(false)
+        }
+        const composing = !!b.isComposing?.()
+        if (isEditableTarget(b) && (composing || (document.activeElement === b && frame.focus === id))) {
+          pendingMoves.delete(id)
+          if (!parked.has(id)) {
+            parked.add(id)
+            parkNode(b)
+          }
+          if (frame.focus === id && frame.focusValue !== undefined && frame.focusValue !== null) {
+            if (b.readOnly) b.readOnly = false
+            b.syncEditor({ value: frame.focusValue }, frame)
+          }
+          continue
+        }
+        if (parked.has(id) && !composing && frame.focus === id && !inAccess(document.activeElement)) {
+          clearedParkedFocus = true
+        }
+        dropNode(id, b)
+      }
       let baseIx = 0, ovIx = 0
       for (const c of frame.controls) {
-        live.add(c.id)
         const isOverlay = !!(c.flags & CTRL_OVERLAY)
         const host = (isOverlay && accessOverlay) ? accessOverlay : access
         const idx = host === accessOverlay ? ovIx++ : baseIx++
@@ -799,14 +824,24 @@ export function semantics(
             continue
           }
         }
+        const prevRect = !input ? b.control?.rect : null
         if (!input) {
           b.control = c
           b.clipTab = clipTab
         }
         const [x, y, w, h] = c.rect
-        b.style.transform = `translate3d(${x}px,${y}px,0)`
-        b.style.width = `${w}px`
-        b.style.height = `${h}px`
+        if (!prevRect || prevRect[0] !== x || prevRect[1] !== y) {
+          const transform = `translate3d(${x}px,${y}px,0)`
+          if (b.style.transform !== transform) b.style.transform = transform
+        }
+        if (!prevRect || prevRect[2] !== w) {
+          const width = `${w}px`
+          if (b.style.width !== width) b.style.width = width
+        }
+        if (!prevRect || prevRect[3] !== h) {
+          const height = `${h}px`
+          if (b.style.height !== height) b.style.height = height
+        }
         const disabled = !!(c.flags & A11Y_FLAG.disabled)
         if (b.disabled !== disabled) b.disabled = disabled
         const readOnly = !!(c.flags & A11Y_FLAG.readOnly)
@@ -818,15 +853,13 @@ export function semantics(
         b.hasList = fieldHasList(c)
         if (input) b.syncEditor(c, frame)
         const isPlainButton = !input && c.role !== ROLE.switch
-        if (isPlainButton && (c.flags & A11Y_FLAG.selectable)) b.ariaPressed = String(!!(c.flags & A11Y_FLAG.selected))
-        else b.removeAttribute('aria-pressed')
+        setAttr(b, 'aria-pressed', isPlainButton && (c.flags & A11Y_FLAG.selectable) ? String(!!(c.flags & A11Y_FLAG.selected)) : undefined)
         // Only emit aria-expanded="true" on plain buttons: the 6-bit A11Y_FLAG ABI has no EXPANDABLE
         // bit, and ARIA 1.2 disallows aria-expanded on textbox/switch (and aria-posinset/aria-setsize
         // on button/switch/checkbox/textbox; posInSet/setSize stay decoded for Phase 1 set roles).
-        if (isPlainButton && (c.flags & A11Y_FLAG.expanded)) b.setAttribute('aria-expanded', 'true')
-        else b.removeAttribute('aria-expanded')
-        b.removeAttribute('aria-posinset')
-        b.removeAttribute('aria-setsize')
+        setAttr(b, 'aria-expanded', isPlainButton && (c.flags & A11Y_FLAG.expanded) ? 'true' : undefined)
+        setAttr(b, 'aria-posinset', undefined)
+        setAttr(b, 'aria-setsize', undefined)
         const isMixedSwitch = c.role === ROLE.switch && c.value === 'mixed'
         if (c.role === ROLE.switch) {
           const wantRole = isMixedSwitch ? 'checkbox' : 'switch'
@@ -841,7 +874,7 @@ export function semantics(
         // reach the others.
         const special = isPlainButton ? controlRole(c.value) : { value: c.value }
         const isSlider = special.kind === 'slider', aClip = special.kind === 'clip'
-        if (isSlider) b.role = 'slider'
+        if (isSlider && b.role !== 'slider') b.role = 'slider'
         if (isPlainButton) {
           setAttr(b, 'aria-valuemin', isSlider ? '0' : undefined)
           setAttr(b, 'aria-valuemax', isSlider ? '100' : undefined)
@@ -852,8 +885,7 @@ export function semantics(
         }
         const value = special.kind ? special.about : c.value
         const desc = !input && value && value !== c.name && !isMixedSwitch ? value : ''
-        if (desc) b.setAttribute('aria-description', desc)
-        else b.removeAttribute('aria-description')
+        setAttr(b, 'aria-description', desc || undefined)
         const ref = host.children[idx] ?? null
         if (b.parentNode === host && (ref === b || b.nextSibling === ref)) {
           pendingMoves.delete(c.id)
@@ -871,30 +903,6 @@ export function semantics(
           pendingMoves.delete(c.id)
           insertPreservingFocus(b, host, ref === b ? b.nextSibling : ref, pointerFocus)
         }
-      }
-      for (const [id, b] of nodes) {
-        if (live.has(id)) continue
-        if (isInputElement(b) && frame.focus === id && frame.focusValue === null) {
-          if (!b.readOnly) b.readOnly = true
-          b.cancelComposition?.(false)
-        }
-        const composing = !!b.isComposing?.()
-        if (isEditableTarget(b) && (composing || (document.activeElement === b && frame.focus === id))) {
-          pendingMoves.delete(id)
-          if (!parked.has(id)) {
-            parked.add(id)
-            parkNode(b)
-          }
-          if (frame.focus === id && frame.focusValue !== undefined && frame.focusValue !== null) {
-            if (b.readOnly) b.readOnly = false
-            b.syncEditor({ value: frame.focusValue }, frame)
-          }
-          continue
-        }
-        if (parked.has(id) && !composing && frame.focus === id && !inAccess(document.activeElement)) {
-          clearedParkedFocus = true
-        }
-        dropNode(id, b)
       }
       const activeStillComposing = !!(activeWasInAccess && active.isComposing?.())
       const wantModal = !!(frame.modal && accessOverlay)
@@ -1341,8 +1349,11 @@ export async function start(opts = {}) {
     height = nextH
     scale = nextS
     for (const canvas of surface.querySelectorAll('canvas:not([data-own-size])')) {
-      canvas.width = Math.round(scale === pixels ? width * scale : box.width * pixels)
-      canvas.height = Math.round(scale === pixels ? height * scale : box.height * pixels)
+      // Bloodline: assigning the same width/height still resets and clears the canvas backing store.
+      const cw = Math.round(scale === pixels ? width * scale : box.width * pixels)
+      const ch = Math.round(scale === pixels ? height * scale : box.height * pixels)
+      if (canvas.width !== cw) canvas.width = cw
+      if (canvas.height !== ch) canvas.height = ch
     }
     send(ev.resize, 0, Math.round(width * 16), Math.round(height * 16))
   }
@@ -1665,11 +1676,16 @@ export async function start(opts = {}) {
       if (tornDown || ui.dead || e.defaultPrevented || e.isComposing) return
       const inside = inSurface(e.target)
       const code = shortcutCode(e, shortcuts)
-      if (!inside && !isRootTarget(e.target) && shortcuts.get(`${modBits(e)}:${code}`) !== 2) return
-      if (!code || (isTextTarget(e.target) && !(e.target.hasList && e.key === 'ArrowDown' && !modBits(e)) && !worksWhileTyping(code, modBits(e), accessOverlay.contains(e.target), shortcuts))) return
+      if (!code) return
+      const mods = modBits(e)
+      const reach = shortcuts.get(`${mods}:${code}`)
+      // Bloodline: even a page-wide command can be lost when the old song is replaced.
+      if (reach !== undefined && opts.deferShortcut?.(e, () => send(ev.key, mods, code))) return
+      if (!inside && !isRootTarget(e.target) && reach !== 2) return
+      if (isTextTarget(e.target) && !(e.target.hasList && e.key === 'ArrowDown' && !mods) && !worksWhileTyping(code, mods, accessOverlay.contains(e.target), shortcuts)) return
       e.preventDefault()
       e.stopPropagation()
-      if (!e.repeat || (e.key !== ' ' && !shortcuts.has(`${modBits(e)}:${code}`)) || REPEATS.has(code)) send(ev.key, modBits(e), code)
+      if (!e.repeat || (e.key !== ' ' && reach === undefined) || REPEATS.has(code)) send(ev.key, mods, code)
     }, { capture: true })
     // Firefox would still click a focused button when Space is released.
     listen(window, 'keyup', e => {

@@ -1,0 +1,668 @@
+/// Rate-aware stochastic exciters: granular metallic wire `Brush` (with passive implicit
+/// velocity drag against `Port.v`) and `NoiseSource` (white, pink, brown, band, and impulse).
+namespace bloodsound
+
+priv const NS_DRAG_SCALE: f32 = 1.6
+priv const NS_IMPULSE_REF_S: f32 = 0.00005
+priv const NS_REF_BW_HZ: f32 = 20000.0
+priv const NS_IDLE_EPS: f32 = 1.0e-5
+priv const NS_GRAINS: u64 = 4
+
+@inline
+priv fn ns_finite(x: f32, fb: f32) -> f32 { if std.f32.is_finite(x) { x } else { fb } }
+@inline
+priv fn ns_clamp(x: f32, lo: f32, hi: f32, fb: f32) -> f32 { clamp_f32(ns_finite(x, fb), lo, hi) }
+
+/// Parameters for a granular metallic wire-brush exciter (36 bytes, `Copy`).
+@derive(Copy, Eq, Show)
+pub struct BrushSpec {
+    pub place: f32 = 0.35
+    pub wires: u32 = 48u32
+    pub drag: f32 = 0.55
+    pub grain_hz: f32 = 900.0
+    pub force_n: f32 = 0.35
+    pub attack_ms: f32 = 25.0
+    pub release_ms: f32 = 80.0
+    pub bright: f32 = 0.60
+    pub swirl_hz: f32 = 0.0
+}
+
+/// Standard medium-spread metallic wire brush.
+pub fn BrushSpec.wire() -> BrushSpec { BrushSpec {} }
+
+/// Lush, slow circular brush swirl with soft attack and dense fine wires.
+pub fn BrushSpec.soft_swirl() -> BrushSpec {
+    BrushSpec {
+        place: 0.40, wires: 64u32, drag: 0.42, grain_hz: 1250.0, force_n: 0.24,
+        attack_ms: 90.0, release_ms: 180.0, bright: 0.45, swirl_hz: 1.6,
+    }
+}
+
+/// Stiff, bright, sparse-wire metallic scrape with strong damping drag.
+pub fn BrushSpec.scrape() -> BrushSpec {
+    BrushSpec {
+        place: 0.28, wires: 24u32, drag: 0.78, grain_hz: 420.0, force_n: 0.65,
+        attack_ms: 8.0, release_ms: 45.0, bright: 0.82, swirl_hz: 0.0,
+    }
+}
+
+/// Stochastic Poisson wire-bristle brush exciter with passive implicit velocity drag.
+pub struct Brush {
+    priv spec: BrushSpec, priv rate: SampleRate, priv dt: f32, priv rng: u64,
+    priv held: bool, priv live: bool, priv vel: f32, priv env: f32,
+    priv atk_a: f32, priv rel_a: f32, priv flick: f32, priv flick_dec: f32,
+    priv swirl_ph: f32, priv t_press: f32, priv t_speed: f32, priv t_place: f32,
+    priv t_bright: f32, priv wire_scale: f32, priv inv_q: f32,
+    priv g_amp: [f32; 4], priv g_dec: [f32; 4], priv g_ph: [f32; 4], priv g_inc: [f32; 4],
+    priv g_idx: u64, priv svf: RateSvf,
+}
+
+priv fn ns_brush_update_filter(mut b: Brush) {
+    let br = ns_clamp(b.t_bright, 0.0, 1.0, 0.6)
+    let ceil_hz = (0.42 * b.rate.hz()).to_f32()
+    let fc = clamp_f32(1200.0 + 6800.0 * br * std.f32.sqrt(br + 0.01), 180.0, ceil_hz)
+    let q = 1.1 + 1.4 * br
+    b.inv_q = 1.0 / q
+    b.svf.set(b.rate, fc, q)
+}
+
+priv fn ns_brush_update_coeffs(mut b: Brush) {
+    b.dt = b.rate.dt_f32()
+    let atk = ns_clamp(b.spec.attack_ms, 0.0, 5000.0, 25.0)
+    let rel = ns_clamp(b.spec.release_ms, 0.5, 10000.0, 80.0)
+    b.atk_a = b.rate.smooth_alpha(atk, 1)
+    b.rel_a = b.rate.smooth_alpha(rel, 1)
+    b.flick_dec = b.rate.radius(0.036)
+    let w = if b.spec.wires == 0u32 { 1.0 } else { b.spec.wires.to_f32() }
+    b.wire_scale = std.f32.sqrt(clamp_f32(w, 1.0, 256.0) / 48.0)
+    ns_brush_update_filter(mut b)
+}
+
+/// Creates a `Brush` prepared at `SampleRate.studio()`.
+pub fn Brush.new(spec: BrushSpec) -> Brush {
+    let rate = SampleRate.studio()
+    let b = Brush {
+        spec, rate, dt: rate.dt_f32(), rng: 0x9E37_79B9_7F4A_7C15u64,
+        held: false, live: false, vel: 0.0, env: 0.0, atk_a: 1.0, rel_a: 0.01,
+        flick: 0.0, flick_dec: 0.99, swirl_ph: 0.0, t_press: 1.0, t_speed: 0.5,
+        t_place: ns_clamp(spec.place, 0.0, 1.0, 0.35), t_bright: ns_clamp(spec.bright, 0.0, 1.0, 0.60),
+        wire_scale: 1.0, inv_q: 0.5, g_amp: [0.0; 4], g_dec: [0.0; 4],
+        g_ph: [0.0; 4], g_inc: [0.0; 4], g_idx: 0, svf: RateSvf.new(),
+    }
+    ns_brush_update_coeffs(mut b)
+    b
+}
+
+/// Replaces the brush specification and refreshes rate-dependent coefficients.
+pub fn Brush.set_spec(mut b: Brush, spec: BrushSpec) {
+    b.spec = spec
+    b.t_place = ns_clamp(spec.place, 0.0, 1.0, 0.35)
+    b.t_bright = ns_clamp(spec.bright, 0.0, 1.0, 0.60)
+    ns_brush_update_coeffs(mut b)
+}
+
+impl Module for Brush {
+    fn prepare(mut b: Self, spec: StreamSpec) {
+        b.rate = spec.rate
+        ns_brush_update_coeffs(mut b)
+        b.reset(spec.seed)
+    }
+
+    fn reset(mut b: Self, seed: u64) {
+        let st = seed ^ 0xA5A5_5A5A_3C6E_F372u64
+        let _ = splitmix64_next(mut st)
+        b.rng = st
+        b.held = false
+        b.live = false
+        b.vel = 0.0
+        b.env = 0.0
+        b.flick = 0.0
+        b.swirl_ph = 0.0
+        b.t_press = 1.0
+        b.t_speed = 0.5
+        b.t_place = ns_clamp(b.spec.place, 0.0, 1.0, 0.35)
+        b.t_bright = ns_clamp(b.spec.bright, 0.0, 1.0, 0.60)
+        b.g_amp = [0.0; 4]
+        b.g_dec = [0.0; 4]
+        b.g_ph = [0.0; 4]
+        b.g_inc = [0.0; 4]
+        b.g_idx = 0
+        b.svf.reset()
+        ns_brush_update_filter(mut b)
+    }
+
+    fn describe(b: Self, mut rows: Vec<ParamDesc>) {
+        rows.push(ParamDesc { key: "place", label: "Place", lo: 0.0, hi: 1.0, nominal: b.spec.place })
+        rows.push(ParamDesc { key: "wires", label: "Wires", lo: 4.0, hi: 128.0, nominal: b.spec.wires.to_f32(), scale: .Int })
+        rows.push(ParamDesc { key: "drag", label: "Drag", lo: 0.0, hi: 2.0, nominal: b.spec.drag })
+        rows.push(ParamDesc { key: "grain_hz", label: "Grain Rate", lo: 20.0, hi: 8000.0, nominal: b.spec.grain_hz, scale: .Log, unit: .Hz })
+        rows.push(ParamDesc { key: "force_n", label: "Force", lo: 0.0, hi: 10.0, nominal: ns_clamp(b.spec.force_n, 0.0, 10.0, 0.35), unit: .Newtons })
+        rows.push(ParamDesc { key: "attack_ms", label: "Attack", lo: 0.0, hi: 1000.0, nominal: b.spec.attack_ms, unit: .Ms })
+        rows.push(ParamDesc { key: "release_ms", label: "Release", lo: 1.0, hi: 2000.0, nominal: b.spec.release_ms, unit: .Ms })
+        rows.push(ParamDesc { key: "bright", label: "Brightness", lo: 0.0, hi: 1.0, nominal: b.spec.bright })
+        rows.push(ParamDesc { key: "swirl_hz", label: "Swirl", lo: 0.0, hi: 12.0, nominal: b.spec.swirl_hz, unit: .Hz })
+    }
+
+    fn configure(mut b: Self, v: [f32]) {
+        if v.len() < 9 { return }
+        b.spec.place = ns_clamp(v[0], 0.0, 1.0, 0.35)
+        b.spec.wires = std.f32.round(ns_clamp(v[1], 1.0, 256.0, 48.0)).to_u32()
+        b.spec.drag = ns_clamp(v[2], 0.0, 4.0, 0.55)
+        b.spec.grain_hz = ns_clamp(v[3], 1.0, 16000.0, 900.0)
+        b.spec.force_n = ns_clamp(v[4], 0.0, 10.0, 0.35)
+        b.spec.attack_ms = ns_clamp(v[5], 0.0, 5000.0, 25.0)
+        b.spec.release_ms = ns_clamp(v[6], 0.5, 10000.0, 80.0)
+        b.spec.bright = ns_clamp(v[7], 0.0, 1.0, 0.60)
+        b.spec.swirl_hz = ns_clamp(v[8], 0.0, 20.0, 0.0)
+        b.t_place = b.spec.place
+        b.t_bright = b.spec.bright
+        ns_brush_update_coeffs(mut b)
+    }
+}
+
+@inline
+priv fn ns_brush_spawn(mut b: Brush, density_boost: f32) {
+    let slot = b.g_idx & 3
+    b.g_idx = (slot + 1) & 3
+    let u_dur = rng_u01(mut b.rng)
+    let dur_s = 0.0002 + 0.0010 * u_dur
+    let tau = 0.32 * dur_s
+    b.g_dec[slot] = fast_exp(-b.dt / tau)
+    let u_amp = rng_u01(mut b.rng)
+    let sgn = if rng_u01(mut b.rng) < 0.5 { -1.0 } else { 1.0 }
+    b.g_amp[slot] = sgn * (0.30 + 0.70 * u_amp * u_amp) * density_boost
+    let u_f = rng_u01(mut b.rng)
+    let max_f = (0.40 * b.rate.hz()).to_f32()
+    let f_hz = clamp_f32(1800.0 + (2600.0 + 5400.0 * b.t_bright) * u_f, 400.0, max_f)
+    b.g_ph[slot] = rng_u01(mut b.rng)
+    b.g_inc[slot] = f_hz * b.dt
+}
+
+impl Exciter for Brush {
+    fn note_on(mut b: Self, _hz: f32, vel: f32) {
+        let v = ns_clamp(vel, 0.0, 1.5, 0.7)
+        b.vel = v
+        b.held = true
+        b.live = true
+        b.t_press = 1.0
+        b.t_speed = 0.5
+        b.t_place = ns_clamp(b.spec.place, 0.0, 1.0, 0.35)
+        b.t_bright = ns_clamp(b.spec.bright, 0.0, 1.0, 0.60)
+        b.flick = 0.35 + 0.65 * clamp_f32(v, 0.0, 1.0)
+        ns_brush_update_filter(mut b)
+        if b.spec.force_n > 0.0 {
+            ns_brush_spawn(mut b, 1.15)
+        }
+    }
+
+    fn note_off(mut b: Self, _vel: f32) { b.held = false }
+
+    fn touch(mut b: Self, axis: TouchAxis, to: f32) {
+        let u = ns_clamp(to, 0.0, 1.0, 0.5)
+        match axis {
+            .Pressure => { b.t_press = u * 1.5 }
+            .Speed => { b.t_speed = u }
+            .Place => { b.t_place = u }
+            .Bright => {
+                b.t_bright = u
+                ns_brush_update_filter(mut b)
+            }
+        }
+    }
+
+    fn place_hint(b: Self) -> f32 { b.t_place }
+
+    fn force(mut b: Self, p: Port) -> f32 {
+        if !b.live { return 0.0 }
+        let goal = if b.held { 1.0 } else { 0.0 }
+        let coeff = if b.held { b.atk_a } else { b.rel_a }
+        b.env = b.env + coeff * (goal - b.env)
+        b.flick = b.flick * b.flick_dec
+        if !b.held && b.env < NS_IDLE_EPS && b.flick < NS_IDLE_EPS {
+            b.env = 0.0
+            b.flick = 0.0
+            b.live = false
+            b.g_amp = [0.0; 4]
+            b.svf.reset()
+            return 0.0
+        }
+
+        let swirl_hz = ns_clamp(b.spec.swirl_hz, 0.0, 20.0, 0.0)
+        let swirl_mod = if swirl_hz > 0.0 {
+            b.swirl_ph = wrap01(b.swirl_ph + swirl_hz * b.dt)
+            0.72 + 0.28 * fast_sin01(b.swirl_ph)
+        } else {
+            1.0
+        }
+
+        let fn_base = ns_clamp(b.spec.force_n, 0.0, 10.0, 0.35)
+        let f_grain = if fn_base > 0.0 && b.vel > 0.0 {
+            let spd = 0.4 + 1.2 * b.t_speed
+            let ghz = ns_clamp(b.spec.grain_hz, 0.0, 16000.0, 900.0)
+            let rate_hz = ghz * spd * b.wire_scale * swirl_mod * (1.0 + 2.2 * b.flick)
+            let lam = clamp_f32(rate_hz * b.dt, 0.0, 16.0)
+            let prob = 1.0 - fast_exp(-lam)
+            let boost = if lam > 1.0 { std.f32.sqrt(lam) } else { 1.0 }
+            if rng_u01(mut b.rng) < prob {
+                ns_brush_spawn(mut b, boost)
+            }
+            let sum: f32 = 0.0
+            for i in 0..NS_GRAINS {
+                let a = b.g_amp[i]
+                if a.abs() > 1.0e-7 {
+                    let ph = wrap01(b.g_ph[i] + b.g_inc[i])
+                    b.g_ph[i] = ph
+                    // Combine crisp impulse body with metallic bristle ring.
+                    sum = sum + a * (0.45 + 0.55 * fast_sin01(ph))
+                    b.g_amp[i] = a * b.g_dec[i]
+                } else {
+                    b.g_amp[i] = 0.0
+                }
+            }
+            let (lp, bp_raw, hp) = b.svf.step(sum + DENORM_BIAS)
+            let bp = bp_raw * b.inv_q
+            let shaped = 0.14 * lp + 0.62 * bp + (0.20 + 0.48 * b.t_bright) * hp
+            let amp_env = b.env * (0.55 + 0.90 * b.t_speed) * swirl_mod + 0.45 * b.flick
+            shaped * fn_base * b.vel * b.t_press * amp_env
+        } else {
+            0.0
+        }
+
+        // Passive implicit velocity drag: v_new = v / (1 + c_d * g), strictly |v_new| <= |v|.
+        let drag = ns_clamp(b.spec.drag, 0.0, 4.0, 0.55)
+        let c_d = drag * NS_DRAG_SCALE * b.env * b.t_press
+        let pv = ns_finite(p.v, 0.0)
+        let pg = if p.g > 0.0 && std.f32.is_finite(p.g) { p.g } else { 0.0 }
+        let f_drag = if c_d > 0.0 { -c_d * pv / (1.0 + c_d * pg) } else { 0.0 }
+        let out = f_grain + f_drag
+        if std.f32.is_finite(out) { out } else { 0.0 }
+    }
+
+    fn is_live(b: Self) -> bool { b.live }
+}
+
+/// Spectral color for `NoiseSource`.
+@derive(Copy, Eq, Show)
+pub enum NoiseColor { White, Pink, Brown, Band }
+
+/// Parameters for `NoiseSource` (32 bytes, `Copy`).
+@derive(Copy, Eq, Show)
+pub struct NoiseSpec {
+    pub place: f32 = 0.25
+    pub color: NoiseColor = .Pink
+    pub force_n: f32 = 0.5
+    pub dur_ms: f32 = 12.0
+    pub attack_ms: f32 = 0.5
+    pub center_hz: f32 = 1800.0
+    pub q: f32 = 1.2
+    pub sustain: bool = false
+}
+
+/// Exact single-sample rate-normalized impulse (`0.05 ms` reference momentum width).
+pub fn NoiseSpec.impulse() -> NoiseSpec {
+    NoiseSpec { color: .White, force_n: 1.0, dur_ms: 0.0, attack_ms: 0.0, q: 1.0 }
+}
+
+/// Short bandpass-shaped noise burst.
+pub fn NoiseSpec.burst(dur_ms: f32, hz: f32) -> NoiseSpec {
+    NoiseSpec { color: .Band, force_n: 0.55, dur_ms, attack_ms: 0.4, center_hz: hz, q: 1.4 }
+}
+
+/// Sustained focused air-jet noise for flutes, edges, and resonators.
+pub fn NoiseSpec.air_jet() -> NoiseSpec {
+    NoiseSpec { place: 0.18, color: .Band, force_n: 0.22, dur_ms: 60.0, attack_ms: 8.0, center_hz: 2600.0, q: 1.8, sustain: true }
+}
+
+/// Soft sustained pink breath noise.
+pub fn NoiseSpec.breath() -> NoiseSpec {
+    NoiseSpec { place: 0.22, color: .Pink, force_n: 0.18, dur_ms: 120.0, attack_ms: 25.0, center_hz: 1100.0, q: 0.8, sustain: true }
+}
+
+/// Deterministic, rate-aware one-way noise and impulse exciter.
+pub struct NoiseSource {
+    priv spec: NoiseSpec, priv rate: SampleRate, priv dt: f32, priv rng: u64,
+    priv held: bool, priv live: bool, priv impulse_pending: bool, priv vel: f32,
+    priv env: f32, priv atk_a: f32, priv rel_a: f32, priv rem_frames: u64,
+    priv t_press: f32, priv t_place: f32, priv t_bright: f32,
+    priv psd_scale: f32, priv brown_scale: f32, priv inv_q: f32,
+    priv p0: RatePole, priv p1: RatePole, priv p2: RatePole, priv p3: RatePole,
+    priv brown: RatePole, priv dc: RateDc, priv svf: RateSvf,
+}
+
+priv fn ns_noise_update_filter(mut s: NoiseSource) {
+    let shift = 0.5 + s.t_bright
+    let ceil_hz = (0.45 * s.rate.hz()).to_f32()
+    let fc = clamp_f32(ns_clamp(s.spec.center_hz, 20.0, 20000.0, 1800.0) * shift, 20.0, ceil_hz)
+    let q = ns_clamp(s.spec.q, 0.1, 40.0, 1.2)
+    s.inv_q = 1.0 / q
+    s.svf.set(s.rate, fc, q)
+}
+
+priv fn ns_noise_update_coeffs(mut s: NoiseSource) {
+    s.dt = s.rate.dt_f32()
+    let sr = s.rate.hz_f32()
+    s.atk_a = s.rate.smooth_alpha(ns_clamp(s.spec.attack_ms, 0.0, 5000.0, 0.5), 1)
+    let rel_ms = if s.spec.sustain {
+        ns_clamp(s.spec.dur_ms, 1.0, 5000.0, 60.0)
+    } else {
+        ns_clamp(s.spec.dur_ms * 0.35, 0.2, 5000.0, 4.0)
+    }
+    s.rel_a = s.rate.smooth_alpha(rel_ms, 1)
+    s.psd_scale = std.f32.sqrt(clamp_f32(sr / NS_REF_BW_HZ, 0.25, 40.0))
+    s.brown_scale = std.f32.sqrt(clamp_f32(sr / (PI_F32 * 35.0), 1.0, 20000.0)) * 0.35
+    s.p0.set_lp(s.rate, 28.0)
+    s.p1.set_lp(s.rate, 160.0)
+    s.p2.set_lp(s.rate, 900.0)
+    s.p3.set_lp(s.rate, 5200.0)
+    s.brown.set_lp(s.rate, 35.0)
+    s.dc.prepare(s.rate, 12.0)
+    ns_noise_update_filter(mut s)
+}
+
+/// Creates a `NoiseSource` prepared at `SampleRate.studio()`.
+pub fn NoiseSource.new(spec: NoiseSpec) -> NoiseSource {
+    let rate = SampleRate.studio()
+    let s = NoiseSource {
+        spec, rate, dt: rate.dt_f32(), rng: 0xD1B5_4A32_D192_ED03u64,
+        held: false, live: false, impulse_pending: false, vel: 0.0, env: 0.0,
+        atk_a: 1.0, rel_a: 0.1, rem_frames: 0, t_press: 1.0,
+        t_place: ns_clamp(spec.place, 0.0, 1.0, 0.25), t_bright: 0.5,
+        psd_scale: 1.0, brown_scale: 1.0, inv_q: 0.8333333,
+        p0: RatePole.new(), p1: RatePole.new(), p2: RatePole.new(), p3: RatePole.new(),
+        brown: RatePole.new(), dc: RateDc.new(), svf: RateSvf.new(),
+    }
+    ns_noise_update_coeffs(mut s)
+    s
+}
+
+/// Replaces the noise specification and refreshes rate-dependent coefficients.
+pub fn NoiseSource.set_spec(mut s: NoiseSource, spec: NoiseSpec) {
+    s.spec = spec
+    s.t_place = ns_clamp(spec.place, 0.0, 1.0, 0.25)
+    ns_noise_update_coeffs(mut s)
+}
+
+priv fn ns_color_to_f32(c: NoiseColor) -> f32 {
+    match c {
+        .White => 0.0
+        .Pink => 1.0
+        .Brown => 2.0
+        .Band => 3.0
+    }
+}
+
+priv fn ns_f32_to_color(v: f32) -> NoiseColor {
+    let k = std.f32.round(ns_clamp(v, 0.0, 3.0, 1.0)).to_u32()
+    match k {
+        0u32 => .White
+        1u32 => .Pink
+        2u32 => .Brown
+        _ => .Band
+    }
+}
+
+impl Module for NoiseSource {
+    fn prepare(mut s: Self, spec: StreamSpec) {
+        s.rate = spec.rate
+        ns_noise_update_coeffs(mut s)
+        s.reset(spec.seed)
+    }
+
+    fn reset(mut s: Self, seed: u64) {
+        let st = seed ^ 0x94D0_49BB_1331_11EBu64
+        let _ = splitmix64_next(mut st)
+        s.rng = st
+        s.held = false
+        s.live = false
+        s.impulse_pending = false
+        s.vel = 0.0
+        s.env = 0.0
+        s.rem_frames = 0
+        s.t_press = 1.0
+        s.t_place = ns_clamp(s.spec.place, 0.0, 1.0, 0.25)
+        s.t_bright = 0.5
+        s.p0.reset()
+        s.p1.reset()
+        s.p2.reset()
+        s.p3.reset()
+        s.brown.reset()
+        s.dc.reset()
+        s.svf.reset()
+        ns_noise_update_filter(mut s)
+    }
+
+    fn describe(s: Self, mut rows: Vec<ParamDesc>) {
+        rows.push(ParamDesc { key: "place", label: "Place", lo: 0.0, hi: 1.0, nominal: s.spec.place })
+        rows.push(ParamDesc { key: "color", label: "Color", lo: 0.0, hi: 3.0, nominal: ns_color_to_f32(s.spec.color), scale: .Choice, choices: "White|Pink|Brown|Band" })
+        rows.push(ParamDesc { key: "force_n", label: "Force", lo: 0.0, hi: 10.0, nominal: s.spec.force_n, unit: .Newtons })
+        rows.push(ParamDesc { key: "dur_ms", label: "Duration", lo: 0.0, hi: 2000.0, nominal: s.spec.dur_ms, unit: .Ms })
+        rows.push(ParamDesc { key: "attack_ms", label: "Attack", lo: 0.0, hi: 1000.0, nominal: s.spec.attack_ms, unit: .Ms })
+        rows.push(ParamDesc { key: "center_hz", label: "Center", lo: 40.0, hi: 16000.0, nominal: s.spec.center_hz, scale: .Log, unit: .Hz })
+        rows.push(ParamDesc { key: "q", label: "Q", lo: 0.2, hi: 24.0, nominal: s.spec.q, scale: .Log })
+        rows.push(ParamDesc { key: "sustain", label: "Sustain", lo: 0.0, hi: 1.0, nominal: if s.spec.sustain { 1.0 } else { 0.0 }, scale: .Bool })
+    }
+
+    fn configure(mut s: Self, v: [f32]) {
+        if v.len() < 8 { return }
+        s.spec.place = ns_clamp(v[0], 0.0, 1.0, 0.25)
+        s.spec.color = ns_f32_to_color(v[1])
+        s.spec.force_n = ns_clamp(v[2], 0.0, 10.0, 0.5)
+        s.spec.dur_ms = ns_clamp(v[3], 0.0, 5000.0, 12.0)
+        s.spec.attack_ms = ns_clamp(v[4], 0.0, 5000.0, 0.5)
+        s.spec.center_hz = ns_clamp(v[5], 20.0, 20000.0, 1800.0)
+        s.spec.q = ns_clamp(v[6], 0.1, 40.0, 1.2)
+        s.spec.sustain = ns_finite(v[7], 0.0) >= 0.5
+        s.t_place = s.spec.place
+        ns_noise_update_coeffs(mut s)
+    }
+}
+
+impl Exciter for NoiseSource {
+    fn note_on(mut s: Self, _hz: f32, vel: f32) {
+        s.vel = ns_clamp(vel, 0.0, 1.5, 0.7)
+        s.t_press = 1.0
+        s.t_place = ns_clamp(s.spec.place, 0.0, 1.0, 0.25)
+        s.t_bright = 0.5
+        ns_noise_update_filter(mut s)
+        let dur = ns_clamp(s.spec.dur_ms, 0.0, 5000.0, 12.0)
+        if !s.spec.sustain && !(dur > 0.0) {
+            s.impulse_pending = true
+            s.held = false
+            s.live = true
+            s.env = 0.0
+            s.rem_frames = 0
+            return
+        }
+        s.impulse_pending = false
+        s.held = true
+        s.live = true
+        s.rem_frames = if s.spec.sustain { 0 } else { s.rate.frames_ms(dur) }
+        if !s.spec.sustain && s.rem_frames == 0 { s.rem_frames = 1 }
+    }
+
+    fn note_off(mut s: Self, _vel: f32) { if s.spec.sustain { s.held = false } }
+
+    fn touch(mut s: Self, axis: TouchAxis, to: f32) {
+        let u = ns_clamp(to, 0.0, 1.0, 0.5)
+        match axis {
+            .Pressure => { s.t_press = u * 1.5 }
+            .Speed => { s.t_press = 0.25 + 1.25 * u }
+            .Place => { s.t_place = u }
+            .Bright => {
+                s.t_bright = u
+                ns_noise_update_filter(mut s)
+            }
+        }
+    }
+
+    fn place_hint(s: Self) -> f32 { s.t_place }
+
+    fn force(mut s: Self, _p: Port) -> f32 {
+        if !s.live { return 0.0 }
+        let fn_base = ns_clamp(s.spec.force_n, 0.0, 10.0, 0.5)
+        if s.impulse_pending {
+            s.impulse_pending = false
+            s.live = false
+            let scale = clamp_f32(NS_IMPULSE_REF_S / s.dt, 0.01, 64.0)
+            return fn_base * s.vel * s.t_press * scale
+        }
+        if !s.spec.sustain && s.held {
+            if s.rem_frames > 0 {
+                s.rem_frames -= 1
+            } else {
+                s.held = false
+            }
+        }
+        let goal = if s.held { 1.0 } else { 0.0 }
+        let coeff = if s.held { s.atk_a } else { s.rel_a }
+        s.env = s.env + coeff * (goal - s.env)
+        if !s.held && s.env < NS_IDLE_EPS {
+            s.env = 0.0
+            s.live = false
+            s.p0.flush()
+            s.p1.flush()
+            s.p2.flush()
+            s.p3.flush()
+            s.brown.flush()
+            s.dc.flush()
+            s.svf.flush()
+            return 0.0
+        }
+        let w = rng_bipolar(mut s.rng)
+        let sample = match s.spec.color {
+            .White => w
+            .Pink => {
+                let y = 0.42 * s.p0.step_lp(w) + 0.30 * s.p1.step_lp(w) + 0.22 * s.p2.step_lp(w) + 0.16 * s.p3.step_lp(w) + 0.08 * w
+                s.dc.step(y * s.psd_scale * 1.15)
+            }
+            .Brown => s.dc.step(s.brown.step_lp(w) * s.brown_scale)
+            .Band => s.svf.step_bp(w) * s.inv_q * s.psd_scale * 0.85
+        }
+        let out = sample * fn_base * s.vel * s.t_press * s.env
+        if std.f32.is_finite(out) { out } else { 0.0 }
+    }
+
+    fn is_live(s: Self) -> bool { s.live }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn ns_step_zero_alloc(mut b: Brush, mut n: NoiseSource, p: Port) -> f32 {
+    let acc: f32 = 0.0
+    for _ in 0..64 {
+        acc = acc + b.force(p) + n.force(p)
+    }
+    acc
+}
+
+test "synth.ex_noise: Brush and NoiseSource determinism, impulse, drag, params, zero-alloc" {
+    assert std.mem.size_of<BrushSpec>() <= 64
+    assert std.mem.size_of<NoiseColor>() <= 64
+    assert std.mem.size_of<NoiseSpec>() <= 64
+
+    let st = SampleRate.studio()
+    let hi = st.scaled(2u32) ?? st
+
+    // Rate-normalized single-sample impulse transfers equal momentum (f * dt).
+    let i1 = NoiseSource.new(NoiseSpec.impulse())
+    let i2 = NoiseSource.new(NoiseSpec.impulse())
+    i1.prepare(StreamSpec { rate: st, seed: 7 })
+    i2.prepare(StreamSpec { rate: hi, seed: 7 })
+    i1.note_on(440.0, 0.8)
+    i2.note_on(440.0, 0.8)
+    let m1 = i1.force(Port {}) * st.dt_f32()
+    let m2 = i2.force(Port {}) * hi.dt_f32()
+    assert !i1.is_live() && !i2.is_live()
+    assert ((m1 - m2) / m1).abs() < 1.0e-5
+
+    // Deterministic reset and all 4 noise colors finite and non-silent.
+    let colors: [NoiseColor; 4] = [.White, .Pink, .Brown, .Band]
+    for c in 0..4 {
+        let na = NoiseSource.new(NoiseSpec { color: colors[c], dur_ms: 20.0 })
+        let nb = NoiseSource.new(NoiseSpec { color: colors[c], dur_ms: 20.0 })
+        na.prepare(StreamSpec { rate: st, seed: 99 })
+        nb.prepare(StreamSpec { rate: st, seed: 99 })
+        na.note_on(220.0, 0.9)
+        nb.note_on(220.0, 0.9)
+        let e: f64 = 0.0
+        for _ in 0..256 {
+            let xa = na.force(Port {})
+            let xb = nb.force(Port {})
+            assert xa == xb && std.f32.is_finite(xa)
+            e = e + (xa * xa).to_f64()
+        }
+        assert e > 1.0e-4
+    }
+
+    // Brush passive drag strictly opposes velocity and never flips sign at any g.
+    let bd = Brush.new(BrushSpec { force_n: 0.0, drag: 1.5, attack_ms: 0.0 })
+    bd.prepare(StreamSpec { rate: st, seed: 3 })
+    bd.note_on(110.0, 1.0)
+    let gs: [f32; 4] = [1.0e-5, 1.0e-2, 1.0, 1000.0]
+    for k in 0..4 {
+        let p = Port { v: 0.75, y: 0.0, g: gs[k] }
+        let f = bd.force(p)
+        let vn = p.v + p.g * f
+        assert f < 0.0 && vn >= 0.0 && vn < p.v
+    }
+
+    // Presets and touch axes.
+    let bw = Brush.new(BrushSpec.soft_swirl())
+    let _ = BrushSpec.wire()
+    let _ = BrushSpec.scrape()
+    let _ = NoiseSpec.burst(8.0, 1500.0)
+    let _ = NoiseSpec.air_jet()
+    let _ = NoiseSpec.breath()
+    bw.prepare(StreamSpec { rate: st, seed: 11 })
+    bw.note_on(220.0, 0.8)
+    bw.touch(.Pressure, 0.9)
+    bw.touch(.Speed, 0.8)
+    bw.touch(.Place, 0.62)
+    bw.touch(.Bright, 0.85)
+    assert (bw.place_hint() - 0.62).abs() < 1.0e-6
+
+    // describe/configure at lo, nominal, hi all finite.
+    let brows: Vec<ParamDesc> = []
+    bw.describe(mut brows)
+    let bvals: Vec<f32> = Vec.filled(brows.len(), 0.0)
+    for mode in 0..3 {
+        for i in 0..brows.len() {
+            let d = brows.view_of()[i]
+            bvals[i] = if mode == 0 { d.lo } else if mode == 1 { d.nominal } else { d.hi }
+        }
+        bw.configure(bvals.view_of())
+        bw.note_on(220.0, 0.9)
+        for _ in 0..32 {
+            assert std.f32.is_finite(bw.force(Port { v: 0.1, y: 0.0, g: 0.01 }))
+        }
+    }
+
+    let nw = NoiseSource.new(NoiseSpec.air_jet())
+    nw.prepare(StreamSpec { rate: st, seed: 13 })
+    let nrows: Vec<ParamDesc> = []
+    nw.describe(mut nrows)
+    let nvals: Vec<f32> = Vec.filled(nrows.len(), 0.0)
+    for mode in 0..3 {
+        for i in 0..nrows.len() {
+            let d = nrows.view_of()[i]
+            nvals[i] = if mode == 0 { d.lo } else if mode == 1 { d.nominal } else { d.hi }
+        }
+        nw.configure(nvals.view_of())
+        nw.note_on(220.0, 0.9)
+        for _ in 0..32 {
+            assert std.f32.is_finite(nw.force(Port {}))
+        }
+    }
+
+    // Zero heap allocs and zero buffer copies after warm-up.
+    bw.set_spec(BrushSpec.wire())
+    nw.set_spec(NoiseSpec.breath())
+    bw.note_on(110.0, 0.8)
+    nw.note_on(110.0, 0.8)
+    let _ = ns_step_zero_alloc(mut bw, mut nw, Port { v: 0.05, y: 0.0, g: 0.002 })
+    let a0 = std.perf.heap_allocs()
+    let c0 = std.perf.buffer_copies()
+    let sum = ns_step_zero_alloc(mut bw, mut nw, Port { v: 0.05, y: 0.0, g: 0.002 })
+    assert std.perf.heap_allocs() - a0 == 0
+    assert std.perf.buffer_copies() - c0 == 0
+    assert std.f32.is_finite(sum)
+}

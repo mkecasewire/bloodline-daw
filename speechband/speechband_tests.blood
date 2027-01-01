@@ -1,0 +1,38 @@
+namespace speechband
+
+test "speech parts follow each voiced syllable and repeat exactly" {
+    let x: Vec<f32> = []
+    for i in 0..16000 {
+        let j = (i % 4000).to_f64()
+        let env = if j < 2600.0 { std.f64.sin(j * 3.14159265 / 2600.0) } else { 0.0 }
+        x.push((0.55 * env * std.f64.sin(j * 0.07854)).to_f32())
+    }
+    let rate = bloodsound.SampleRate.from_hz(16000) catch { bloodsound.RateError { .. } => return }
+    let pm = bloodsound.extract_prosody(x, rate, bloodsound.track_pitch(x, rate, bloodsound.PitchSpec { hop_ms: 10.0 }), bloodsound.ProsodySpec {})
+    let rows = arrange(pm)
+    assert pm.syllables.len() >= 3 && !rows.is_empty()
+    let out: Vec<f64> = [0.0f64 for _ in 0..rows.len()]
+    assert speech_notes(x, mut out).to_u64() == rows.len() && out == rows
+    for s in pm.syllables {
+        let found = false
+        for i in 0..rows.len() / 6 {
+            if rows[6*i] == 0.0 && (rows[6*i+2] - s.p_center_s).abs() < 0.03 { found = true }
+        }
+        assert found
+    }
+}
+
+test "boundary speech pitches outside MIDI fall back to the key" {
+    let m = bloodsound.ProsodyMap.empty()
+    m.dur_s = 1.0
+    for i in 0..2u32 {
+        let t = i.to_f64() * 0.7
+        m.syllables.push(bloodsound.Syllable { idx: i, onset_s: t, p_center_s: t, peak_s: t, end_s: t + 0.1, f0_mid_hz: 220.0 })
+    }
+    let fallback = arrange(m)
+    assert !fallback.is_empty()
+    for bad in [std.f32.INFINITY, std.f32.NAN, 130.0] {
+        m.syllables[0].midi = bad
+        assert arrange(m) == fallback
+    }
+}

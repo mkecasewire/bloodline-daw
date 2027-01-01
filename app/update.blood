@@ -53,12 +53,13 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         if !(asked is .Toggle) { m.on_explain(asked); return cmds }
     }
     // People mute their own instrument while they practise, so that does not close the panel.
-    let beside = m.practice.open && m.song.practising() && msg is .ToggleMute { .. } | .ToggleSolo { .. }
-    if !beside && (m.end_clash(msg) || m.end_fill(msg) || m.end_trial(msg) || m.end_voices(msg) || m.end_swells(msg) || m.end_two_songs(msg) || m.end_swap(msg) || m.end_words(msg) || m.end_order(msg) || m.end_song_trial(msg) || m.end_fit(msg) || m.end_pauses(msg) || m.end_groove(msg) || m.end_chord_trial(msg) || m.end_mix(msg) || m.end_versions(msg) || m.end_sounds(msg) || m.end_similar(msg) || m.end_practice(msg) || m.end_ears(msg) || m.end_other_key(msg) || m.end_levels(msg) || m.end_alike(msg) || m.end_drums(msg) || m.end_blend(msg)) { return cmds }
+    let beside = m.practice.open && m.song.practising() && msg is .ToggleMute { .. } | .ToggleSolo { .. } | .ToggleSoloSafe { .. }
+    if !beside && (m.end_clash(msg) || m.end_fill(msg) || m.end_trial(msg) || m.end_voices(msg) || m.end_swells(msg) || m.end_two_songs(msg) || m.end_swap(msg) || m.end_words(msg) || m.end_order(msg) || m.end_speech_trial(msg) || m.end_song_trial(msg) || m.end_fit(msg) || m.end_pauses(msg) || m.end_groove(msg) || m.end_chord_trial(msg) || m.end_mix(msg) || m.end_versions(msg) || m.end_sounds(msg) || m.end_similar(msg) || m.end_practice(msg) || m.end_ears(msg) || m.end_other_key(msg) || m.end_levels(msg) || m.end_alike(msg) || m.end_drums(msg) || m.end_blend(msg)) { return cmds }
     let exporting = m.menu is .Export
     let explained = m.explained_now()
     let detail = m.detail_h()
     let outdated = m.song.outdated()
+    let picture = m.picture_marker()
     let _ = m.song.take_refusal()
     let _ = m.song.take_held()
     // The keys of the page paste whatever was copied last.
@@ -155,6 +156,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Speakers { msg: act } => on_speakers(mut m, act)
         .Support { msg: act } => on_support(mut m, act)
         .Similar { msg: asked } => if m.drag.is_none() { m.on_similar(asked, mut cmds) }
+        .SpeechMusic { msg: act } => on_speech(mut m, act)
         .Beatbox { msg: act } => on_beatbox(mut m, act)
         .MidiIn { msg: act } => if m.drag.is_none() { on_midi_in(mut m, act) }
         .OwnTable { msg: act } => on_own_table(mut m, act)
@@ -330,6 +332,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         // Everything else waits for a drag to end.
         .ToggleMute { id } if beside => m.switch_tracks(id, false)
         .ToggleSolo { id } if beside => m.switch_tracks(id, true)
+        .ToggleSoloSafe { id } if beside => m.toggle_solo_safe(id)
         other => if m.drag.is_none() {
             m.notice = ""
             m.finish_edit()
@@ -372,6 +375,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     m.forget_explained(explained)
     m.note_change()
     m.chain_heard()
+    m.restore_picture(picture)
     m.explain_frozen(outdated)
     m.keep_late()
     check_tool(mut m)
@@ -393,6 +397,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     m.check_swap()
     m.check_order()
     m.check_song_trial()
+    check_speech(mut m)
     m.check_fit()
     m.check_groove()
     m.check_tour()
@@ -554,6 +559,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Context { area, x, y } => context(mut m, area, x, y)
         .MenuKey => menu_key(mut m)
         .PickClip { id } => m.pick_clip_element(id)
+        .ScrubStep { later } => m.scrub_step(later)
         .Walk { direction, add } => m.walk(direction, add)
         .TrimStep { right, later } => trim_step(mut m, right, later)
         .FadeStep { right, longer } => fade_step(mut m, right, longer)
@@ -680,6 +686,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         }
         .ToggleMute { id } => m.switch_tracks(id, false)
         .ToggleSolo { id } => m.switch_tracks(id, true)
+        .ToggleSoloSafe { id } => m.toggle_solo_safe(id)
         .ClearSolo => {
             m.song.begin()
             for id in [t.id for t in m.song.project().tracks] { m.song.set_track_solo(id, false) }

@@ -1,0 +1,467 @@
+/// Rate-aware resonator transducers implementing `Module + Pickup`:
+/// `Bridge` (with optional piezo bite), `Air`, `Tube` (quarter-wave bar resonator),
+/// and `Coil` (nonlinear electromagnetic `dPhi/dt` pickup).
+namespace bloodsound
+
+@inline
+priv fn pk_finite(x: f32, fallback: f32) -> f32 {
+    if std.f32.is_finite(x) { x } else { fallback }
+}
+
+@inline
+priv fn pk_clamp(x: f32, lo: f32, hi: f32, fallback: f32) -> f32 {
+    clamp_f32(pk_finite(x, fallback), lo, hi)
+}
+
+/// Parameters for `Bridge` pickup (12 bytes, `Copy`).
+@derive(Copy, Eq, Show)
+pub struct BridgeSpec {
+    pub place: f32 = 0.05
+    pub gain: f32 = 1.0
+    pub piezo: f32 = 0.0
+}
+
+/// Direct bridge-force transducer with optional high-passed piezo accent (24 bytes, `Copy`).
+/// Supports both `Bridge {}` and `Bridge.new(spec)`.
+@derive(Copy)
+pub struct Bridge {
+    pub spec: BridgeSpec = BridgeSpec {}
+    priv rate: SampleRate = SampleRate.studio()
+    priv hp: RatePole = RatePole {}
+}
+
+/// Creates a `Bridge` pickup from `spec`.
+pub fn Bridge.new(spec: BridgeSpec) -> Bridge {
+    let k = Bridge { spec }
+    k.hp.set_lp(k.rate, 1800.0)
+    k
+}
+
+impl Module for Bridge {
+    fn prepare(mut k: Self, spec: StreamSpec) {
+        k.rate = spec.rate
+        k.hp.set_lp(k.rate, 1800.0)
+        k.hp.reset()
+    }
+
+    fn reset(mut k: Self, _seed: u64) {
+        k.hp.reset()
+    }
+
+    fn describe(k: Self, mut rows: Vec<ParamDesc>) {
+        rows.push(ParamDesc { key: "place", label: "Place", lo: 0.0, hi: 1.0, nominal: k.spec.place })
+        rows.push(ParamDesc { key: "gain", label: "Gain", lo: 0.0, hi: 4.0, nominal: k.spec.gain, role: .Mix })
+        rows.push(ParamDesc { key: "piezo", label: "Piezo", lo: 0.0, hi: 1.0, nominal: k.spec.piezo })
+    }
+
+    fn configure(mut k: Self, v: [f32]) {
+        if v.len() < 3 { return }
+        k.spec.place = pk_clamp(v[0], 0.0, 1.0, 0.05)
+        k.spec.gain = pk_clamp(v[1], 0.0, 8.0, 1.0)
+        k.spec.piezo = pk_clamp(v[2], 0.0, 2.0, 0.0)
+    }
+}
+
+impl Pickup for Bridge {
+    fn place_hint(k: Self) -> f32 {
+        pk_clamp(k.spec.place, 0.0, 1.0, 0.05)
+    }
+
+    @inline
+    fn read(mut k: Self, at: Port, bridge: f32) -> f32 {
+        let br = pk_finite(bridge, 0.0)
+        let pz = pk_clamp(k.spec.piezo, 0.0, 2.0, 0.0)
+        let raw = if pz > 0.0 {
+            let bite = k.hp.step_hp(br)
+            br + pz * (0.45 * bite + 0.15 * pk_finite(at.v, 0.0))
+        } else {
+            br
+        }
+        raw * pk_clamp(k.spec.gain, 0.0, 8.0, 1.0)
+    }
+}
+
+/// Parameters for `Air` acoustic pickup (20 bytes, `Copy`).
+@derive(Copy, Eq, Show)
+pub struct AirSpec {
+    pub place: f32 = 0.28
+    pub gain: f32 = 1.0
+    pub hp_hz: f32 = 35.0
+    pub lp_hz: f32 = 16000.0
+    pub bridge_mix: f32 = 0.55
+}
+
+/// Open-air acoustic transducer blending site velocity and bridge radiation (44 bytes, `Copy`).
+@derive(Copy)
+pub struct Air {
+    pub spec: AirSpec = AirSpec {}
+    priv rate: SampleRate = SampleRate.studio()
+    priv dc: RateDc = RateDc {}
+    priv lp: RatePole = RatePole {}
+}
+
+priv fn pk_air_update(mut k: Air) {
+    let hp = pk_clamp(k.spec.hp_hz, 5.0, 2000.0, 35.0)
+    let ceil_hz = (0.48 * k.rate.hz()).to_f32()
+    let lp = clamp_f32(pk_clamp(k.spec.lp_hz, 200.0, 40000.0, 16000.0), 100.0, ceil_hz)
+    k.dc.prepare(k.rate, hp)
+    k.lp.set_lp(k.rate, lp)
+}
+
+/// Creates an `Air` pickup from `spec`.
+pub fn Air.new(spec: AirSpec) -> Air {
+    let k = Air { spec }
+    pk_air_update(mut k)
+    k
+}
+
+impl Module for Air {
+    fn prepare(mut k: Self, spec: StreamSpec) {
+        k.rate = spec.rate
+        pk_air_update(mut k)
+        k.dc.reset()
+        k.lp.reset()
+    }
+
+    fn reset(mut k: Self, _seed: u64) {
+        k.dc.reset()
+        k.lp.reset()
+    }
+
+    fn describe(k: Self, mut rows: Vec<ParamDesc>) {
+        rows.push(ParamDesc { key: "place", label: "Place", lo: 0.0, hi: 1.0, nominal: k.spec.place })
+        rows.push(ParamDesc { key: "gain", label: "Gain", lo: 0.0, hi: 4.0, nominal: k.spec.gain, role: .Mix })
+        rows.push(ParamDesc { key: "hp_hz", label: "Highpass", lo: 10.0, hi: 400.0, nominal: k.spec.hp_hz, scale: .Log, unit: .Hz })
+        rows.push(ParamDesc { key: "lp_hz", label: "Air LP", lo: 1000.0, hi: 20000.0, nominal: k.spec.lp_hz, scale: .Log, unit: .Hz })
+        rows.push(ParamDesc { key: "bridge_mix", label: "Bridge Mix", lo: 0.0, hi: 1.0, nominal: k.spec.bridge_mix, role: .Mix })
+    }
+
+    fn configure(mut k: Self, v: [f32]) {
+        if v.len() < 5 { return }
+        k.spec.place = pk_clamp(v[0], 0.0, 1.0, 0.28)
+        k.spec.gain = pk_clamp(v[1], 0.0, 8.0, 1.0)
+        k.spec.hp_hz = pk_clamp(v[2], 5.0, 2000.0, 35.0)
+        k.spec.lp_hz = pk_clamp(v[3], 200.0, 40000.0, 16000.0)
+        k.spec.bridge_mix = pk_clamp(v[4], 0.0, 1.0, 0.55)
+        pk_air_update(mut k)
+    }
+}
+
+impl Pickup for Air {
+    fn place_hint(k: Self) -> f32 {
+        pk_clamp(k.spec.place, 0.0, 1.0, 0.28)
+    }
+
+    @inline
+    fn read(mut k: Self, at: Port, bridge: f32) -> f32 {
+        let mix = pk_clamp(k.spec.bridge_mix, 0.0, 1.0, 0.55)
+        let x = (1.0 - mix) * pk_finite(at.v, 0.0) + mix * pk_finite(bridge, 0.0)
+        k.lp.step_lp(k.dc.step(x)) * pk_clamp(k.spec.gain, 0.0, 8.0, 1.0)
+    }
+}
+
+/// Parameters for a quarter-wave open-closed `Tube` resonator pickup (16 bytes, `Copy`).
+@derive(Copy, Eq, Show)
+pub struct TubeSpec {
+    pub gain_db: f32 = 7.0
+    pub q: f32 = 18.0
+    pub detune_cents: f32 = 0.0
+    pub third_db: f32 = -10.0
+}
+
+/// Quarter-wave open-closed tube resonator (`f0` and subtle `3*f0`) summed with the direct bar.
+pub struct Tube {
+    priv spec: TubeSpec
+    priv rate: SampleRate
+    priv f0: f32
+    priv g1: f32
+    priv g3: f32
+    priv svf1: RateSvf
+    priv svf3: RateSvf
+}
+
+priv fn pk_tube_update(mut k: Tube) {
+    let ceil_hz = k.rate.ceiling()
+    let cents = pk_clamp(k.spec.detune_cents, -200.0, 200.0, 0.0).to_f64()
+    let f1 = pk_clamp(k.f0, 20.0, 20000.0, 440.0).to_f64() * std.f64.pow(2.0, cents / 1200.0)
+    let q1 = pk_clamp(k.spec.q, 0.5, 80.0, 18.0)
+    let gdb = pk_clamp(k.spec.gain_db, -18.0, 24.0, 7.0)
+    // Cytomic SVF `step_bp` has peak gain Q at resonance; divide by Q for exact dB scaling.
+    if f1 < ceil_hz {
+        k.svf1.set(k.rate, f1.to_f32(), q1)
+        k.g1 = (db_to_lin(gdb) - 1.0) / q1
+    } else {
+        k.g1 = 0.0
+    }
+    let f3 = 3.0 * f1
+    let q3 = clamp_f32(q1 * 0.75, 0.5, 80.0)
+    let tdb = pk_clamp(k.spec.third_db, -60.0, 12.0, -10.0)
+    if f3 < ceil_hz && tdb > -59.5 {
+        k.svf3.set(k.rate, f3.to_f32(), q3)
+        k.g3 = db_to_lin(tdb) / q3
+    } else {
+        k.g3 = 0.0
+    }
+}
+
+/// Creates a `Tube` pickup from `spec`.
+pub fn Tube.new(spec: TubeSpec) -> Tube {
+    let k = Tube {
+        spec
+        rate: SampleRate.studio()
+        f0: 220.0
+        g1: 0.0
+        g3: 0.0
+        svf1: RateSvf.new()
+        svf3: RateSvf.new()
+    }
+    pk_tube_update(mut k)
+    k
+}
+
+impl Module for Tube {
+    fn prepare(mut k: Self, spec: StreamSpec) {
+        k.rate = spec.rate
+        pk_tube_update(mut k)
+        k.svf1.reset()
+        k.svf3.reset()
+    }
+
+    fn reset(mut k: Self, _seed: u64) {
+        k.svf1.reset()
+        k.svf3.reset()
+    }
+
+    fn describe(k: Self, mut rows: Vec<ParamDesc>) {
+        rows.push(ParamDesc { key: "gain_db", label: "Tube Gain", lo: -12.0, hi: 18.0, nominal: k.spec.gain_db, scale: .Db, unit: .Db })
+        rows.push(ParamDesc { key: "q", label: "Tube Q", lo: 1.0, hi: 60.0, nominal: k.spec.q, scale: .Log })
+        rows.push(ParamDesc { key: "detune_cents", label: "Detune", lo: -100.0, hi: 100.0, nominal: k.spec.detune_cents, unit: .Cents })
+        rows.push(ParamDesc { key: "third_db", label: "3rd Mode", lo: -60.0, hi: 6.0, nominal: k.spec.third_db, scale: .Db, unit: .Db })
+    }
+
+    fn configure(mut k: Self, v: [f32]) {
+        if v.len() < 4 { return }
+        k.spec.gain_db = pk_clamp(v[0], -18.0, 24.0, 7.0)
+        k.spec.q = pk_clamp(v[1], 0.5, 80.0, 18.0)
+        k.spec.detune_cents = pk_clamp(v[2], -200.0, 200.0, 0.0)
+        k.spec.third_db = pk_clamp(v[3], -60.0, 12.0, -10.0)
+        pk_tube_update(mut k)
+    }
+}
+
+impl Pickup for Tube {
+    fn tune(mut k: Self, hz: f32) {
+        if std.f32.is_finite(hz) && hz > 0.0 {
+            k.f0 = hz
+            pk_tube_update(mut k)
+        }
+    }
+
+    fn place_hint(_k: Self) -> f32 { 0.50 }
+
+    @inline
+    fn read(mut k: Self, _at: Port, bridge: f32) -> f32 {
+        let x = pk_finite(bridge, 0.0)
+        let b1 = if k.g1 != 0.0 { k.g1 * k.svf1.step_bp(x) } else { 0.0 }
+        let b3 = if k.g3 != 0.0 { k.g3 * k.svf3.step_bp(x) } else { 0.0 }
+        x + b1 + b3
+    }
+}
+
+/// Parameters for an electromagnetic `dPhi/dt` `Coil` pickup (20 bytes, `Copy`).
+@derive(Copy, Eq, Show)
+pub struct CoilSpec {
+    pub place: f32 = 0.16
+    pub drive: f32 = 1.0
+    pub alpha: f32 = 1.2
+    pub asym: f32 = 0.12
+    pub tone_hz: f32 = 5500.0
+}
+
+/// Nonlinear electromagnetic `dPhi/dt` pickup reading `at.y` and `at.v` (44 bytes, `Copy`).
+@derive(Copy)
+pub struct Coil {
+    pub spec: CoilSpec = CoilSpec {}
+    priv rate: SampleRate = SampleRate.studio()
+    priv dc: RateDc = RateDc {}
+    priv lp: RatePole = RatePole {}
+}
+
+priv fn pk_coil_update(mut k: Coil) {
+    let ceil_hz = (0.48 * k.rate.hz()).to_f32()
+    let fc = clamp_f32(pk_clamp(k.spec.tone_hz, 300.0, 24000.0, 5500.0), 100.0, ceil_hz)
+    k.dc.prepare(k.rate, 18.0)
+    k.lp.set_lp(k.rate, fc)
+}
+
+/// Creates a `Coil` pickup from `spec`.
+pub fn Coil.new(spec: CoilSpec) -> Coil {
+    let k = Coil { spec }
+    pk_coil_update(mut k)
+    k
+}
+
+impl Module for Coil {
+    fn prepare(mut k: Self, spec: StreamSpec) {
+        k.rate = spec.rate
+        pk_coil_update(mut k)
+        k.dc.reset()
+        k.lp.reset()
+    }
+
+    fn reset(mut k: Self, _seed: u64) {
+        k.dc.reset()
+        k.lp.reset()
+    }
+
+    fn describe(k: Self, mut rows: Vec<ParamDesc>) {
+        rows.push(ParamDesc { key: "place", label: "Place", lo: 0.0, hi: 1.0, nominal: k.spec.place })
+        rows.push(ParamDesc { key: "drive", label: "Drive", lo: 0.1, hi: 8.0, nominal: k.spec.drive, scale: .Log })
+        rows.push(ParamDesc { key: "alpha", label: "Field Curve", lo: 0.0, hi: 6.0, nominal: k.spec.alpha })
+        rows.push(ParamDesc { key: "asym", label: "Asymmetry", lo: -0.8, hi: 0.8, nominal: k.spec.asym })
+        rows.push(ParamDesc { key: "tone_hz", label: "Tone", lo: 500.0, hi: 16000.0, nominal: k.spec.tone_hz, scale: .Log, unit: .Hz })
+    }
+
+    fn configure(mut k: Self, v: [f32]) {
+        if v.len() < 5 { return }
+        k.spec.place = pk_clamp(v[0], 0.0, 1.0, 0.16)
+        k.spec.drive = pk_clamp(v[1], 0.05, 16.0, 1.0)
+        k.spec.alpha = pk_clamp(v[2], 0.0, 12.0, 1.2)
+        k.spec.asym = pk_clamp(v[3], -1.0, 1.0, 0.12)
+        k.spec.tone_hz = pk_clamp(v[4], 300.0, 24000.0, 5500.0)
+        pk_coil_update(mut k)
+    }
+}
+
+impl Pickup for Coil {
+    fn place_hint(k: Self) -> f32 {
+        pk_clamp(k.spec.place, 0.0, 1.0, 0.16)
+    }
+
+    @inline
+    fn read(mut k: Self, at: Port, _bridge: f32) -> f32 {
+        let drv = pk_clamp(k.spec.drive, 0.05, 16.0, 1.0)
+        let alpha = pk_clamp(k.spec.alpha, 0.0, 12.0, 1.2)
+        let asym = pk_clamp(k.spec.asym, -1.0, 1.0, 0.12)
+        // Exact dPhi/dt for Phi(u) = u / sqrt(1 + alpha * u^2), with u scaled for mm-scale motion.
+        let u = clamp_f32(pk_finite(at.y, 0.0) * 500.0 * drv + asym, -6.0, 6.0)
+        let d = 1.0 + alpha * u * u
+        let dphi = 1.0 / (d * std.f32.sqrt(d))
+        let emf = tanh7(0.25 * pk_finite(at.v, 0.0) * drv * dphi)
+        k.lp.step_lp(k.dc.step(emf))
+    }
+}
+
+priv fn pk_tube_gain_db(rate: SampleRate, tune_hz: f32, probe_hz: f64) -> f64 {
+    let tb = Tube.new(TubeSpec { gain_db: 7.0, q: 18.0, third_db: -60.0 })
+    tb.prepare(StreamSpec { rate })
+    tb.tune(tune_hz)
+    let n = rate.frames(0.35)
+    let skip = rate.frames(0.20)
+    let w = std.f64.TAU * probe_hz / rate.hz()
+    let sum: f64 = 0.0
+    let cnt: u64 = 0
+    for i in 0..n {
+        let x = std.f64.sin(w * i.to_f64()).to_f32()
+        let y = tb.read(Port {}, x)
+        if i >= skip {
+            sum = sum + (y * y).to_f64()
+            cnt += 1
+        }
+    }
+    10.0 * std.f64.log10((sum / cnt.to_f64()) / 0.5)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn pk_step_zero_alloc(mut br: Bridge, mut air: Air, mut tb: Tube, mut cl: Coil) -> f32 {
+    let acc: f32 = 0.0
+    let p = Port { v: 0.25, y: 0.0005, g: 0.001 }
+    for _ in 0..64 {
+        acc = acc + br.read(p, 0.2) + air.read(p, 0.2) + tb.read(p, 0.2) + cl.read(p, 0.2)
+    }
+    acc
+}
+
+test "synth.pickups: Bridge{}, Air, Tube f0 boost at 44.1/48/96 kHz, Coil, params, zero-alloc" {
+    assert std.mem.size_of<BridgeSpec>() <= 64
+    assert std.mem.size_of<Bridge>() <= 64
+    assert std.mem.size_of<AirSpec>() <= 64
+    assert std.mem.size_of<Air>() <= 64
+    assert std.mem.size_of<TubeSpec>() <= 64
+    assert std.mem.size_of<CoilSpec>() <= 64
+    assert std.mem.size_of<Coil>() <= 64
+
+    // Showroom default literal `Bridge {}`.
+    let b0 = Bridge {}
+    assert (b0.read(Port { v: 0.1, y: 0.0, g: 1.0 }, 0.42) - 0.42).abs() < 1.0e-6
+
+    // Tube boosts f0 by ~7 dB and stays near 0 dB off-resonance across 44.1, 48, and 96 kHz.
+    let st = SampleRate.studio()
+    let rates: [SampleRate; 3] = [SampleRate.cd(), st, st.scaled(2u32) ?? st]
+    for i in 0..3 {
+        let on_db = pk_tube_gain_db(rates[i], 440.0, 440.0)
+        let off_db = pk_tube_gain_db(rates[i], 440.0, 880.0)
+        assert (on_db - 7.0).abs() < 0.25
+        assert off_db.abs() < 0.6
+    }
+
+    // describe/configure at lo, nominal, hi all finite for all 4 pickups.
+    let br = Bridge.new(BridgeSpec { piezo: 0.5 })
+    let air = Air.new(AirSpec {})
+    let tb = Tube.new(TubeSpec { gain_db: 7.0 })
+    let cl = Coil.new(CoilSpec {})
+    let sp = StreamSpec { rate: st }
+    br.prepare(sp)
+    air.prepare(sp)
+    tb.prepare(sp)
+    cl.prepare(sp)
+    tb.tune(330.0)
+
+    let r1: Vec<ParamDesc> = []
+    let r2: Vec<ParamDesc> = []
+    let r3: Vec<ParamDesc> = []
+    let r4: Vec<ParamDesc> = []
+    br.describe(mut r1)
+    air.describe(mut r2)
+    tb.describe(mut r3)
+    cl.describe(mut r4)
+    let p = Port { v: 0.4, y: 0.001, g: 0.01 }
+    for mode in 0..3 {
+        let v1: Vec<f32> = []
+        for i in 0..r1.len() {
+            let d = r1.view_of()[i]
+            v1.push(if mode == 0 { d.lo } else if mode == 1 { d.nominal } else { d.hi })
+        }
+        let v2: Vec<f32> = []
+        for i in 0..r2.len() {
+            let d = r2.view_of()[i]
+            v2.push(if mode == 0 { d.lo } else if mode == 1 { d.nominal } else { d.hi })
+        }
+        let v3: Vec<f32> = []
+        for i in 0..r3.len() {
+            let d = r3.view_of()[i]
+            v3.push(if mode == 0 { d.lo } else if mode == 1 { d.nominal } else { d.hi })
+        }
+        let v4: Vec<f32> = []
+        for i in 0..r4.len() {
+            let d = r4.view_of()[i]
+            v4.push(if mode == 0 { d.lo } else if mode == 1 { d.nominal } else { d.hi })
+        }
+        br.configure(v1.view_of())
+        air.configure(v2.view_of())
+        tb.configure(v3.view_of())
+        cl.configure(v4.view_of())
+        assert std.f32.is_finite(br.read(p, 0.3))
+        assert std.f32.is_finite(air.read(p, 0.3))
+        assert std.f32.is_finite(tb.read(p, 0.3))
+        assert std.f32.is_finite(cl.read(p, 0.3))
+    }
+
+    let _ = pk_step_zero_alloc(mut br, mut air, mut tb, mut cl)
+    let a0 = std.perf.heap_allocs()
+    let c0 = std.perf.buffer_copies()
+    let s = pk_step_zero_alloc(mut br, mut air, mut tb, mut cl)
+    assert std.perf.heap_allocs() - a0 == 0
+    assert std.perf.buffer_copies() - c0 == 0
+    assert std.f32.is_finite(s)
+}

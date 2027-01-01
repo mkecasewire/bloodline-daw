@@ -23,6 +23,7 @@ pub struct LateEffect {
 pub fn delay_frames(kind: u32, settings: [f64], rate: f64) -> u64 {
     match kind {
         SATURATOR | DISTORTION => 19
+        TAPE_MACHINE => std.f64.round(0.003 * rate).to_u64() + tape_head_frames(rate)
         CLIPPER => 27
         AMPCAP => amp_capture_delay(rate)
         LIMITER => std.f64.round(0.002 * rate).to_u64()

@@ -50,7 +50,10 @@ jobs:
             sudo mkswap /more-memory
             sudo swapon /more-memory
           fi
-      - run: |
+      # Four jobs at once need more memory than GitHub's computer for a private repository has.
+      - env:
+          BLOOD_JOBS: 2
+        run: |
           blood pkg fetch
           node tools/build.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -132,7 +135,7 @@ jobs:
           }
           $install = Start-Process $setup.FullName -ArgumentList '/S' -Wait -PassThru
           if ($install.ExitCode) { throw 'Installation failed' }
-          foreach ($file in 'app.asar', 'site\index.html', 'site\app.wasm', 'site\engine.wasm', 'companion\BloodlineCompanion.exe') {
+          foreach ($file in 'app.asar', 'site\index.html', 'site\app.wasm', 'site\engine.wasm', 'site\families.wasm', 'companion\BloodlineCompanion.exe') {
             if (!(Test-Path "$folder\resources\$file")) { throw "Missing $file" }
           }
           Assert-FileTypes $true

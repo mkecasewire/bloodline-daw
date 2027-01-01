@@ -1,0 +1,634 @@
+/// Shared zero-allocation spectral, SIMD additive, ramp, voice-steal, and catalog helpers for the
+/// standalone free-reed and pipe-organ `Playable`s (`accordion`, `barrel_organ`, `pipe_organ`).
+namespace bloodsound
+
+/// Maximum harmonics per voice rank in the reed/organ engines (16 `f32x4` SIMD groups).
+priv const RD_MAX_H: u64 = 64
+priv const RD_GROUPS: u64 = 16
+/// Number of shared SIMD residual-noise macro-bands (2 `f32x4` groups, 4 `H2_NBANDS` each).
+priv const RD_NB: u64 = 8
+priv const RD_DENORM: f32 = 1.0e-18
+priv const RD_L2_DB: f32 = 0.16609640474436813
+priv const RD_L2_DB_PWR: f32 = 0.33219280948873625
+
+/// Frame-counted linear per-sample ramp for `.Bend.over_ms` and `.Touch` lanes (sub-block bit-identical,
+/// exact endpoint, and immune to f32 ULP stagnation on tiny nonzero-start ramps at high sample rates).
+@derive(Copy)
+priv struct RdRamp {
+    val: f32 = 0.0
+    from: f32 = 0.0
+    to: f32 = 0.0
+    rem: u64 = 0
+    inv_len: f64 = 0.0
+}
+
+/// Zero-allocation ~4 ms exponential anti-click residual for stolen and retriggered voices.
+@derive(Copy)
+priv struct RdSpill {
+    l: f32 = 0.0
+    r: f32 = 0.0
+    env: f32 = 0.0
+    fall: f32 = 0.99
+}
+
+/// Snaps an [[RdRamp]] to `v` with zero remaining frames.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn rd_ramp_set(mut r: RdRamp, v: f32) {
+    r.val = v; r.from = v; r.to = v; r.rem = 0; r.inv_len = 0.0
+}
+
+/// Aims an [[RdRamp]] at `to` over `over_ms` milliseconds at `sr` Hz (instant when `over_ms <= 0`).
+@inline
+@budget(max_heap_allocs: 0)
+priv fn rd_ramp_aim(mut r: RdRamp, to: f32, over_ms: f32, sr: f32) {
+    if !std.f32.is_finite(to) { return }
+    if !std.f32.is_finite(over_ms) || over_ms <= 0.0 || !std.f32.is_finite(sr) || sr <= 0.0 || to == r.val {
+        rd_ramp_set(mut r, to)
+        return
+    }
+    let raw = over_ms.to_f64() * 0.001 * sr.to_f64()
+    let nf = std.f64.round(std.num.max(1.0, std.num.min(1.0e9, raw))).to_u64()
+    r.from = r.val; r.to = to; r.rem = nf; r.inv_len = 1.0 / nf.to_f64()
+}
+
+/// Advances an [[RdRamp]] by one sample and returns the new value.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn rd_ramp_step(mut r: RdRamp) -> f32 {
+    if r.rem > 0 {
+        r.rem -= 1
+        if r.rem == 0 {
+            r.val = r.to
+        } else {
+            let t = r.rem.to_f64() * r.inv_len
+            let td = r.to.to_f64()
+            r.val = (td + (r.from.to_f64() - td) * t).to_f32()
+        }
+    }
+    r.val
+}
+
+/// Advances an [[RdRamp]] by `n` frames (for example `QUANTUM`) and returns the new value.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn rd_ramp_step_n(mut r: RdRamp, n: u64) -> f32 {
+    if r.rem > 0 && n > 0 {
+        if n >= r.rem {
+            r.rem = 0
+            r.val = r.to
+        } else {
+            r.rem -= n
+            let t = r.rem.to_f64() * r.inv_len
+            let td = r.to.to_f64()
+            r.val = (td + (r.from.to_f64() - td) * t).to_f32()
+        }
+    }
+    r.val
+}
+
+/// Returns `true` while an [[RdRamp]] still has remaining frames.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn rd_ramp_active(r: RdRamp) -> bool {
+    r.rem > 0
+}
+
+/// Prepares an [[RdSpill]] with a ~3 ms time constant (~4 ms to -12 dB, ~20 ms to -60 dB).
+@inline
+priv fn rd_spill_prepare(mut s: RdSpill, rate: SampleRate) {
+    s.fall = fast_exp((-1.0 / (0.003 * rate.hz())).to_f32())
+    s.l = 0.0; s.r = 0.0; s.env = 0.0
+}
+
+/// Clears an [[RdSpill]] immediately (used on `reset`).
+@inline
+@budget(max_heap_allocs: 0)
+priv fn rd_spill_reset(mut s: RdSpill) {
+    s.l = 0.0; s.r = 0.0; s.env = 0.0
+}
+
+/// Accumulates a stolen or retriggered voice's last stereo sample and envelope weight.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn rd_spill_add(mut s: RdSpill, last_l: f32, last_r: f32, env: f32) {
+    if std.f32.is_finite(last_l) { s.l += last_l }
+    if std.f32.is_finite(last_r) { s.r += last_r }
+    if std.f32.is_finite(env) && env > 0.0 { s.env += env }
+}
+
+/// Steps an [[RdSpill]] by one sample and returns `(l, r, env)` with denormal flushing.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn rd_spill_step(mut s: RdSpill) -> (f32, f32, f32) {
+    if s.l == 0.0 && s.r == 0.0 && s.env == 0.0 { return (0.0, 0.0, 0.0) }
+    s.l *= s.fall
+    s.r *= s.fall
+    s.env *= s.fall
+    if s.l.abs() < RD_DENORM { s.l = 0.0 }
+    if s.r.abs() < RD_DENORM { s.r = 0.0 }
+    if s.env < RD_DENORM { s.env = 0.0 }
+    (s.l, s.r, s.env)
+}
+
+/// Streaming zero-allocation voice-steal selector shared by `Accordion`, `BarrelOrgan`, and `PipeOrgan`.
+/// Priority: (1) active voice matching `(key, ch)`, (2) first inactive slot, (3) best victim by
+/// [[rd_victim_tier]] and [[rd_victim_better]].
+@derive(Copy)
+priv struct RdVoicePick {
+    key: u8
+    ch: u8
+    has_match: bool = false
+    match_idx: u64 = 0
+    has_free: bool = false
+    free_idx: u64 = 0
+    has_victim: bool = false
+    best: u64 = 0
+    bt: u8 = 0u8
+    be: f32 = 0.0
+    ba: u64 = 0
+}
+
+@inline
+@budget(max_heap_allocs: 0)
+priv fn rd_pick_step(
+    mut pk: RdVoicePick, i: u64, active: bool, held: bool, sustained: bool,
+    key: u8, ch: u8, env: f32, age_seq: u64,
+) {
+    if pk.has_match { return }
+    if active && key == pk.key && ch == pk.ch {
+        pk.has_match = true; pk.match_idx = i; return
+    }
+    if !active {
+        if !pk.has_free { pk.has_free = true; pk.free_idx = i }
+        return
+    }
+    let t = rd_victim_tier(held, sustained)
+    if !pk.has_victim || rd_victim_better(t, env, age_seq, pk.bt, pk.be, pk.ba) {
+        pk.has_victim = true; pk.best = i; pk.bt = t; pk.be = env; pk.ba = age_seq
+    }
+}
+
+@inline
+@budget(max_heap_allocs: 0)
+priv fn rd_pick_finish(pk: RdVoicePick) -> u64 {
+    if pk.has_match { pk.match_idx } else if pk.has_free { pk.free_idx } else { pk.best }
+}
+
+/// Voice-steal priority tier: 0 = releasing, 1 = pedal-sustained, 2 = held.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn rd_victim_tier(held: bool, sustained: bool) -> u8 {
+    if held { 2u8 } else if sustained { 1u8 } else { 0u8 }
+}
+
+/// Returns true when candidate `(tier, env, age)` should be stolen before `(bt, benv, bage)`.
+/// Releasing voices pick quietest (oldest on tie); sustained and held voices always pick oldest
+/// so a just-struck held note is never stolen before an older held note.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn rd_victim_better(tier: u8, env: f32, age: u64, bt: u8, benv: f32, bage: u64) -> bool {
+    if tier != bt { return tier < bt }
+    if tier == 0u8 && (env - benv).abs() > 1.0e-4 { return env < benv }
+    age < bage
+}
+
+/// Resets a touched [[ParamTable]] back to its nominal values and returns the reset count.
+priv fn rd_reset_params(mut table: ParamTable, cap: u64) -> u64 {
+    let n = std.num.min(cap, table.len())
+    for i in 0..n {
+        let nm = table.descs_view()[i].to_norm(table.descs_view()[i].nominal)
+        table.snap_idx(i, nm)
+    }
+    table.clear_dirty()
+    n
+}
+
+/// Safe harmonic ceiling strictly below `0.45 * sr` and `rate.ceiling()`.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn rd_ceil_hz(rate: SampleRate) -> f32 {
+    std.num.min(rate.ceiling().to_f32(), 0.449 * rate.hz_f32())
+}
+
+/// Largest harmonic count `k <= max_h` with `k * hz < ceil_hz` (0 when `hz <= 10` or `hz >= ceil_hz`).
+@inline
+@budget(max_heap_allocs: 0)
+priv fn rd_safe_h(hz: f32, ceil_hz: f32, max_h: u64) -> u64 {
+    if max_h == 0 || !std.f32.is_finite(hz) || hz <= 10.0 || hz >= ceil_hz { return 0 }
+    let lim = std.f32.floor(ceil_hz / hz).to_u64()
+    let k = std.num.min(max_h, lim)
+    if k > 0 && k.to_f32() * hz >= ceil_hz { k - 1 } else { k }
+}
+
+/// Catalog metadata for the standalone free-reed and pipe-organ instruments.
+pub fn reeds_organ_entries() -> Vec<CatalogEntry> {
+    [
+        CatalogEntry {
+            id: "accordion", label: "Accordion", family: "Keys", cell: "3-Rank Free Reed", flip_shift: 0,
+            blurb: "Measured 3-rank musette accordion with shared bellows pressure, Stradella bass on ch 1, reed-startup lag and felt pallet clicks.",
+            is_core: true, is_legacy: false,
+        },
+        CatalogEntry {
+            id: "barrel_organ", label: "Barrel Organ", family: "Keys", cell: "Cranked Wood Pipes", flip_shift: 0,
+            blurb: "Hand-cranked wooden street organ with stopped 8', open 4' and nasal reed ranks, vintage pipe drift, bellows wobble, wind-steal sag and valve ticks.",
+            is_core: true, is_legacy: false,
+        },
+        CatalogEntry {
+            id: "pipe_organ", label: "Pipe Organ", family: "Keys", cell: "Multi-Rank Pipes", flip_shift: 0,
+            blurb: "Three-division cathedral pipe organ (Great ch 0, Swell ch 1, 16'+8' Pedal ch 2) with 16'-to-mixture stops, speech chiff and swell box.",
+            is_core: true, is_legacy: false,
+        },
+    ]
+}
+
+/// Deterministic per-pipe / per-reed tuning offset in `[-max_cents, +max_cents]`.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn rd_detune_cents(salt: u64, key: u8, rank: u32, max_cents: f32) -> f32 {
+    if max_cents <= 0.0 { return 0.0 }
+    let s = hash_event_seed(salt, rank, key.to_u32())
+    // Sum of two uniforms for a natural bell-like tuning distribution (few extreme outliers).
+    0.5 * (rng_bipolar(mut s) + rng_bipolar(mut s)) * max_cents
+}
+
+/// Equal-power stereo pan gains `(gl, gr)` for a pipe/reed key, preserving strong mono correlation.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn rd_key_pan(key: u8, spread: f32, divided: bool) -> (f32, f32) {
+    let p = if divided {
+        // Classic C / C# divided organ wind-chest: alternating sides, wider for lower pipes.
+        let side: f32 = if (key & 1u8) == 0u8 { -1.0 } else { 1.0 }
+        let reg = clamp_f32(1.0 - (key.to_f32() - 36.0) / 72.0, 0.25, 1.0)
+        side * spread * reg
+    } else {
+        clamp_f32((key.to_f32() - 60.0) / 30.0, -1.0, 1.0) * spread
+    }
+    let ang = (clamp_f32(p, -0.85, 0.85) + 1.0) * 0.25 * std.f32.PI
+    // Scale by sqrt(2) so center-panned mono sums to unity (1.0, 1.0).
+    (std.f32.cos(ang) * 1.41421356, std.f32.sin(ang) * 1.41421356)
+}
+
+/// Smooths `rise_ms` and trims sub-f0 room hum from a decoded [[HornV2Table]] at `prepare()` time.
+priv fn rd_polish_table(mut t: HornV2Table, min_rise_ms: f32, max_rise_ms: f32) {
+    for i in 0..t.rows {
+        t.rise_ms[i] = clamp_f32(t.rise_ms[i], min_rise_ms, max_rise_ms)
+    }
+    let nn = 3 * H2_NBANDS
+    for r in 0..t.rows {
+        let f0 = 440.0 * std.f64.pow(2.0, (t.midi[r].to_f64() - 69.0) / 12.0)
+        let fc = 0.72 * f0
+        for b in 0..H2_NBANDS {
+            let hz = h2_nband_hz(b)
+            if hz < fc {
+                let d = clamp_f32((-18.0 * std.f64.log2(fc / hz)).to_f32(), -36.0, 0.0)
+                let base = r * nn + b
+                t.noise_db[base] += d
+                t.noise_db[base + H2_NBANDS] += d
+                t.noise_db[base + 2 * H2_NBANDS] += d
+            }
+        }
+    }
+}
+
+/// Finds `(l0, l1, mix)` bracketing `vel` in `t.layer_vel`.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn rd_layer_mix(t: HornV2Table, vel: f32) -> (u64, u64, f32) {
+    let nl = t.layers()
+    if nl <= 1 { return (0, 0, 0.0) }
+    if vel <= t.layer_vel[0] { return (0, 0, 0.0) }
+    for i in 0..(nl - 1) {
+        let v0 = t.layer_vel[i]; let v1 = t.layer_vel[i + 1]
+        if vel <= v1 {
+            let d = v1 - v0
+            return (i, i + 1, if d > 1.0e-4 { clamp_f32((vel - v0) / d, 0.0, 1.0) } else { 0.0 })
+        }
+    }
+    (nl - 1, nl - 1, 0.0)
+}
+
+/// Samples a normalized `RD_MAX_H` harmonic spectrum (linear amplitudes + natural phases) from a
+/// decoded [[HornV2Table]] at `(midi, vel)`, applying an optional spectral tilt (`tilt_db` per 3 oct
+/// above 400 Hz) and odd/even harmonic weighting (`even_mul`). Returns `(max_harmonic, rise_ms)`.
+@budget(max_heap_allocs: 0)
+priv fn rd_sample_spectrum(
+    t: HornV2Table,
+    midi: f32,
+    f0_hz: f32,
+    vel: f32,
+    ceil_hz: f32,
+    tilt_db: f32,
+    even_mul: f32,
+    phase_salt: u64,
+    mut out_ar: [simd<f32, 4>],
+    mut out_ai: [simd<f32, 4>],
+) -> (u64, f32) {
+    let z = std.simd.f32x4.splat(0.0)
+    for g in 0..RD_GROUPS { out_ar[g] = z; out_ai[g] = z }
+    if t.layers() == 0 || f0_hz <= 10.0 || f0_hz >= ceil_hz {
+        return (0, 24.0)
+    }
+    let (l0, l1, lm) = rd_layer_mix(t, vel)
+    let (lo0, hi0, u0) = t.bracket(l0, midi)
+    let (lo1, hi1, u1) = if l1 == l0 { (lo0, hi0, u0) } else { t.bracket(l1, midi) }
+    let amps: [f32; 64] = [0.0; 64]
+    let e_sum: f32 = 0.0
+    let max_k: u64 = 0
+    for k in 0..RD_MAX_H {
+        let kf = (k + 1).to_f32()
+        let fk = f0_hz * kf
+        if fk >= ceil_hz { break }
+        let a0 = t.row_src_at(lo0, kf)
+        let b0 = if hi0 == lo0 { a0 } else { t.row_src_at(hi0, kf) }
+        let s0 = a0 + u0 * (b0 - a0)
+        let sd = if l1 == l0 {
+            s0
+        } else {
+            let a1 = t.row_src_at(lo1, kf)
+            let b1 = if hi1 == lo1 { a1 } else { t.row_src_at(hi1, kf) }
+            let s1 = a1 + u1 * (b1 - a1)
+            s0 + lm * (s1 - s0)
+        }
+        let w_tilt = clamp_f32(std.f32.log2(std.num.max(80.0, fk) / 400.0) / 3.0, -0.5, 1.4)
+        let db = clamp_f32(sd + t.body_at_hz(fk) + tilt_db * w_tilt, -100.0, 24.0)
+        if db <= -84.0 { continue }
+        let lin = fast_exp2(db * RD_L2_DB)
+        if (k & 1) == 1 { lin *= even_mul }
+        // Gentle roll-off in the last 10% below Nyquist ceiling to keep high notes silky.
+        if fk > 0.90 * ceil_hz {
+            lin *= clamp_f32((ceil_hz - fk) / (0.10 * ceil_hz), 0.0, 1.0)
+        }
+        amps[k] = lin
+        e_sum += lin * lin
+        if lin > 1.0e-5 { max_k = k + 1 }
+    }
+    if e_sum <= 1.0e-12 || max_k == 0 {
+        amps[0] = 1.0
+        e_sum = 1.0
+        max_k = 1
+    }
+    let norm = 1.0 / std.f32.sqrt(e_sum)
+    let use_ph = t.is_v4 && t.has_phase[lo0] && t.has_phase[hi0]
+    let ps = hash_event_seed(phase_salt, 17u32, std.f32.round(clamp_f32(midi, 0.0, 127.0)).to_u32())
+    let groups = (max_k + 3) / 4
+    for g in 0..groups {
+        let cr: [f32; 4] = [0.0; 4]
+        let ci: [f32; 4] = [0.0; 4]
+        for l in 0..4 {
+            let k = g * 4 + l
+            let a = amps[k] * norm
+            if a <= 1.0e-6 { continue }
+            let ph = if k == 0 {
+                0.0
+            } else if use_ph && k < H4_PH_N {
+                let p0 = t.rel_ph[lo0 * H4_PH_N + k]
+                let p1 = t.rel_ph[hi0 * H4_PH_N + k]
+                let c0 = t.ph_coh[lo0 * H4_PH_N + k]
+                let c1 = t.ph_coh[hi0 * H4_PH_N + k]
+                let coh = clamp_f32(c0 + u0 * (c1 - c0), 0.0, 1.0)
+                let cx = (1.0 - u0) * std.f32.cos(p0) + u0 * std.f32.cos(p1)
+                let sx = (1.0 - u0) * std.f32.sin(p0) + u0 * std.f32.sin(p1)
+                std.f32.atan2(sx, cx) + (1.0 - coh) * 0.9 * rng_bipolar(mut ps)
+            } else {
+                // Schroeder quadratic dispersion keeps 20+ partials from stacking into a sharp spike.
+                let jf = k.to_f32()
+                0.075 * jf * jf + 0.55 * std.f32.sin(jf * 1.618034) + 0.35 * rng_bipolar(mut ps)
+            }
+            cr[l] = a * std.f32.cos(ph)
+            ci[l] = a * std.f32.sin(ph)
+        }
+        out_ar[g] = std.simd.f32x4.from_array(cr)
+        out_ai[g] = std.simd.f32x4.from_array(ci)
+    }
+    let r0 = t.rise_ms[lo0] + u0 * (t.rise_ms[hi0] - t.rise_ms[lo0])
+    let r1 = if l1 == l0 { r0 } else { t.rise_ms[lo1] + u1 * (t.rise_ms[hi1] - t.rise_ms[lo1]) }
+    (max_k, r0 + lm * (r1 - r0))
+}
+
+/// Evaluates up to `max_h` phase-locked harmonics (exact per-harmonic cutoff, masking the partial
+/// top `f32x4` group when `max_h` is not a multiple of 4) at unit phasor `(zr, zi)` via SIMD Horner.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn rd_eval_x4_h(zr: f32, zi: f32, ar: [simd<f32, 4>], ai: [simd<f32, 4>], max_h: u64) -> f32 {
+    let mh = std.num.min(max_h, RD_MAX_H)
+    if mh == 0 { return 0.0 }
+    let r2 = zr * zr - zi * zi
+    let i2 = 2.0 * zr * zi
+    let r3 = r2 * zr - i2 * zi
+    let i3 = r2 * zi + i2 * zr
+    let r4 = r2 * r2 - i2 * i2
+    let i4 = 2.0 * r2 * i2
+    let vr = std.simd.f32x4.splat(r4)
+    let vi = std.simd.f32x4.splat(i4)
+    let g = (mh + 3) / 4
+    let rem = mh & 3
+    let hrr = std.simd.f32x4.splat(0.0)
+    let hii = std.simd.f32x4.splat(0.0)
+    if rem != 0 {
+        g -= 1
+        let m = std.simd.f32x4.from_array([
+            1.0,
+            if rem >= 2 { 1.0 } else { 0.0 },
+            if rem >= 3 { 1.0 } else { 0.0 },
+            0.0,
+        ])
+        hrr = ar[g] * m
+        hii = ai[g] * m
+    }
+    while g > 0 {
+        g -= 1
+        let nr = bs_madd(hrr, vr, ar[g]) - hii * vi
+        hii = bs_madd(hrr, vi, ai[g]) + hii * vr
+        hrr = nr
+    }
+    let pr = std.simd.f32x4.from_array([zr, r2, r3, r4])
+    let pi = std.simd.f32x4.from_array([zi, i2, i3, i4])
+    std.simd.f32x4.reduce_add(hrr * pr - hii * pi)
+}
+
+/// Shared 8-band (2 x `f32x4` SIMD) RMS-calibrated SVF residual-noise bank driven by measured
+/// `HornV2Table.noise_db` sustain profiles. Strictly zero (and skips RNG) in silence.
+priv struct RdNoiseBank {
+    a1: [simd<f32, 4>; 2] = [std.simd.f32x4.splat(0.0); 2]
+    a2: [simd<f32, 4>; 2] = [std.simd.f32x4.splat(0.0); 2]
+    a3: [simd<f32, 4>; 2] = [std.simd.f32x4.splat(0.0); 2]
+    ic1: [simd<f32, 4>; 2] = [std.simd.f32x4.splat(0.0); 2]
+    ic2: [simd<f32, 4>; 2] = [std.simd.f32x4.splat(0.0); 2]
+    cur: [simd<f32, 4>; 2] = [std.simd.f32x4.splat(0.0); 2]
+    step: [simd<f32, 4>; 2] = [std.simd.f32x4.splat(0.0); 2]
+    cal: [f32; 8] = [0.0; 8]
+    active: bool = false
+}
+
+/// Computes rate-aware bilinear-warped SVF coefficients and unity-RMS gains for [[RdNoiseBank]].
+priv fn rd_noise_prepare(mut nb: RdNoiseBank, rate: SampleRate) {
+    let sr = rate.hz_f32()
+    let q: f32 = 1.25
+    let k: f32 = 1.0 / q
+    let density = 2.0 / (3.0 * sr)
+    for g in 0..2 {
+        let c1: [f32; 4] = [0.0; 4]; let c2: [f32; 4] = [0.0; 4]; let c3: [f32; 4] = [0.0; 4]
+        for l in 0..4 {
+            let m = g * 4 + l
+            let f_lo = h2_nband_hz(m * 4)
+            let f_hi = h2_nband_hz(m * 4 + 3)
+            let fc = std.f64.sqrt(f_lo * f_hi).to_f32()
+            let t = std.f32.tan(std.f32.PI * std.num.min(0.43, fc / sr))
+            let d = 1.0 / (1.0 + t * (t + k))
+            c1[l] = d; c2[l] = t * d; c3[l] = t * t * d
+            let warp = std.num.max(0.25, std.f32.cos(std.f32.PI * std.num.min(0.43, fc / sr)))
+            let pwr = density * 0.5 * std.f32.PI * fc * warp / q
+            nb.cal[m] = if fc < 0.43 * sr && pwr > 1.0e-12 { k / std.f32.sqrt(pwr) } else { 0.0 }
+        }
+        nb.a1[g] = std.simd.f32x4.from_array(c1)
+        nb.a2[g] = std.simd.f32x4.from_array(c2)
+        nb.a3[g] = std.simd.f32x4.from_array(c3)
+    }
+    rd_noise_reset(mut nb)
+}
+
+/// Clears all filter states and band gains on [[RdNoiseBank]].
+@budget(max_heap_allocs: 0)
+priv fn rd_noise_reset(mut nb: RdNoiseBank) {
+    let z = std.simd.f32x4.splat(0.0)
+    for g in 0..2 { nb.ic1[g] = z; nb.ic2[g] = z; nb.cur[g] = z; nb.step[g] = z }
+    nb.active = false
+}
+
+/// Samples an 8-band linear RMS sustain residual profile (relative to harmonic RMS) from
+/// `t.noise_db` at `(midi, vel)`, capping each of the 32 source bands at `cap_db`.
+@budget(max_heap_allocs: 0)
+priv fn rd_sample_noise(t: HornV2Table, midi: f32, vel: f32, cap_db: f32) -> [f32; 8] {
+    let out: [f32; 8] = [0.0; 8]
+    if t.layers() == 0 || t.noise_db.is_empty() { return out }
+    let (l0, l1, lm) = rd_layer_mix(t, vel)
+    let (lo0, hi0, u0) = t.bracket(l0, midi)
+    let (lo1, hi1, u1) = if l1 == l0 { (lo0, hi0, u0) } else { t.bracket(l1, midi) }
+    let nn = 3 * H2_NBANDS
+    for m in 0..RD_NB {
+        let pwr: f32 = 0.0
+        for j in 0..4 {
+            let b = H2_NBANDS + m * 4 + j
+            let a0 = t.noise_db[lo0 * nn + b]
+            let b0 = if hi0 == lo0 { a0 } else { t.noise_db[hi0 * nn + b] }
+            let s0 = a0 + u0 * (b0 - a0)
+            let db = if l1 == l0 {
+                s0
+            } else {
+                let a1 = t.noise_db[lo1 * nn + b]
+                let b1 = if hi1 == lo1 { a1 } else { t.noise_db[hi1 * nn + b] }
+                s0 + lm * (a1 + u1 * (b1 - a1) - s0)
+            }
+            let cd = clamp_f32(db, -110.0, cap_db)
+            if cd > -96.0 { pwr += fast_exp2(cd * RD_L2_DB_PWR) }
+        }
+        out[m] = if pwr > 1.0e-12 { std.f32.sqrt(pwr) } else { 0.0 }
+    }
+    out
+}
+
+/// Aims [[RdNoiseBank]] at target per-band linear RMS `tgt` over one `QUANTUM` (call at `ctx.lo == 0`).
+@budget(max_heap_allocs: 0)
+priv fn rd_noise_aim(mut nb: RdNoiseBank, tgt: [f32; 8]) {
+    let inv_q = std.simd.f32x4.splat(1.0 / QUANTUM.to_f32())
+    let any = false
+    for g in 0..2 {
+        let ta: [f32; 4] = [0.0; 4]
+        for l in 0..4 {
+            let m = g * 4 + l
+            let v = tgt[m] * nb.cal[m]
+            ta[l] = v
+            if v > 1.0e-7 { any = true }
+        }
+        let tv = std.simd.f32x4.from_array(ta)
+        let cv = nb.cur[g]
+        if std.simd.f32x4.reduce_add(cv * cv) > 1.0e-14 { any = true }
+        nb.step[g] = (tv - cv) * inv_q
+    }
+    if !any {
+        rd_noise_reset(mut nb)
+    } else {
+        nb.active = true
+    }
+}
+
+/// Steps [[RdNoiseBank]] by one sample using `seed` and returns the summed residual noise.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn rd_noise_step(mut nb: RdNoiseBank, mut seed: u64) -> f32 {
+    if !nb.active { return 0.0 }
+    let w0 = rng_bipolar(mut seed); let w1 = rng_bipolar(mut seed)
+    let x = std.simd.f32x4.from_array([w0, w1, w0, w1])
+    let two = std.simd.f32x4.splat(2.0)
+    let den = std.simd.f32x4.splat(RD_DENORM)
+    let acc = std.simd.f32x4.splat(0.0)
+    for g in 0..2 {
+        let c = nb.cur[g] + nb.step[g]
+        nb.cur[g] = c
+        let i1 = nb.ic1[g]; let i2 = nb.ic2[g]
+        let v3 = x - i2
+        let v1 = nb.a1[g] * i1 + nb.a2[g] * v3
+        let v2 = i2 + nb.a2[g] * i1 + nb.a3[g] * v3
+        nb.ic1[g] = two * v1 - i1 + den
+        nb.ic2[g] = two * v2 - i2 + den
+        acc = bs_madd(v1, c, acc)
+    }
+    std.simd.f32x4.reduce_add(acc)
+}
+
+/// Computes per-sample unit-phasor rotation `(cos(2pi f / sr), sin(2pi f / sr))`.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn rd_rot(hz: f32, dt: f64) -> (f32, f32) {
+    let w = std.f64.TAU * clamp_f64(hz.to_f64() * dt, 0.0, 0.48)
+    let (sn, cs) = std.f64.sin_cos(w)
+    (cs.to_f32(), sn.to_f32())
+}
+
+/// Advances a unit phasor `(zr, zi)` by rotation `(cr, ci)` and returns the new `(zr, zi)`.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn rd_step_phasor(zr: f32, zi: f32, cr: f32, ci: f32) -> (f32, f32) {
+    (zr * cr - zi * ci, zr * ci + zi * cr)
+}
+
+/// Renormalizes a unit phasor `(zr, zi)` (called once per quantum at `ctx.lo == 0`).
+@inline
+@budget(max_heap_allocs: 0)
+priv fn rd_renorm(mut zr: f32, mut zi: f32) {
+    let n2 = zr * zr + zi * zi
+    if n2 > 1.0e-6 && std.f32.is_finite(n2) {
+        let inv = 1.0 / std.f32.sqrt(n2)
+        zr *= inv
+        zi *= inv
+    } else {
+        zr = 1.0
+        zi = 0.0
+    }
+}
+
+/// Soft-knee transparent peak guard (linear below ~-6 dBFS, gently rounds huge chords).
+@inline
+@budget(max_heap_allocs: 0)
+priv fn rd_soft_guard(x: f32) -> f32 {
+    let ax = x.abs()
+    if ax <= 0.55 { return x }
+    let s = if x < 0.0 { -1.0 } else { 1.0 }
+    let u = (ax - 0.55) / 0.42
+    s * (0.55 + 0.42 * tanh7(u))
+}
+
+/// Shared offline bounce for standalone reed/organ `Playable`s.
+priv fn rd_bounce<P: Playable>(move p: P, tl: Timeline, dur_s: f64, spec: CatalogRenderSpec) -> AudioBuffer fails { SoundError } {
+    let clean_dur = if std.f64.is_finite(dur_s) && dur_s > 0.0 { dur_s } else { 0.0 }
+    let total = spec.rate.frames(clean_dur)
+    if total == 0 || total > 0x1FFF_FFFFu64 {
+        return AudioBuffer.silent(spec.rate.hz_u32(), 0)
+    }
+    let stream = Stream.open(move p, StreamSpec { rate: spec.rate, taps: .Off, seed: spec.seed, trace_s: 0.0 }) catch {
+        RateError { hz } => fail sound_err("unsupported sample rate: $hz")
+    }
+    stream.set_bpm(spec.bpm)
+    stream.bounce(tl, clean_dur).audio
+}

@@ -2,7 +2,7 @@ namespace convolve
 
 test "calculated responses have stable names and distinct playable channels" {
     let counts = [1u64, 2, 4]
-    assert RESPONSE_COUNT == 24
+    assert RESPONSE_COUNT == 28
     for i in 0..catalog.ROOM_RECORDING {
         let .Some(name) = preset_name(i) else { assert false; return }
         assert !name.is_empty()
@@ -34,7 +34,7 @@ test "unknown response and invalid rates are refused" {
     }
 }
 
-test "the twenty spaces have comparable energy and hold up in mono" {
+test "the built-in spaces have comparable energy and hold up in mono" {
     assert preset_name(3).is_none() && preset(3, 48000.0).is_none()
     assert preset_name(0) == .Some("Paper Baffle") && preset_name(1) == .Some("Wide Slaps") && preset_name(2) == .Some("Velvet Tail")
     let quiet = 2.0f64
@@ -59,7 +59,7 @@ test "the twenty spaces have comparable energy and hold up in mono" {
 }
 
 test "low middle and high tails follow their planned decay before gating or reversing" {
-    for index in 4..RESPONSE_COUNT {
+    for index in 4..catalog.ROOM_MEASURED {
         let s = SPACES[index.to_u64() - 4]
         let room = reflections(index, 48000.0, 0)
         // Measure the three envelopes after 20 ms, inside even the shortest response.
@@ -69,6 +69,35 @@ test "low middle and high tails follow their planned decay before gating or reve
             let change = 20.0 * std.f64.ln(room.bands[k].gain / start[k]) / std.f64.ln(10.0)
             let want = (if s.colour == .Reverse { 60.0 } else { -60.0 }) * 0.020 / s.seconds[k]
             assert (change - want).abs() < 0.001
+        }
+    }
+}
+
+test "measured rooms keep their stereo decay, level and credit at different rates" {
+    assert preset_name(23) == .Some("Glass Atrium") && catalog.room_credit(23).is_none()
+    for (index, name, seconds) in [(24u32, "Radio studio", 0.5f64), (25, "Council chamber", 0.9), (26, "Stone church", 1.4), (27, "Modern church", 1.6)] {
+        assert preset_name(index) == .Some(name.clone())
+        let .Some(credit) = catalog.room_credit(index) else { assert false; return }
+        assert credit[2].contains(if index == 24 { "CC BY 3.0" } else { "CC BY 4.0" })
+        for rate in [44100.0f32, 96000.0] {
+            let .Some(ir) = move preset(index, rate) else { assert false; return }
+            assert ir.len() == 2 && ir[0].len() == ir[1].len() && ir[0] != ir[1]
+            // Twice the time for the remaining energy to fall from -5 to -35 dB.
+            let power: Vec<f64> = []
+            for i in 0..ir[0].len() {
+                let (l, r) = (ir[0][i].to_f64(), ir[1][i].to_f64())
+                power.push((l * l + r * r) * 0.5)
+            }
+            let total = 0.0f64
+            for x in power { total += x }
+            assert total > 0.4 && total < 0.95
+            let left = total
+            let frames = 0u64
+            for x in power {
+                if left < total * 0.31622777 && left > total * 0.00031622777 { frames += 1 }
+                left -= x
+            }
+            assert (2.0 * frames.to_f64() / rate.to_f64() - seconds).abs() < 0.12
         }
     }
 }

@@ -150,10 +150,10 @@ export function checks() {
       if (name === SAMPLED) await dropSampled()
       else {
         await command(`Use instrument: ${name}`)
-        await between()
+        await quiet(100)
         // It asks this when a knob of the one before was turned.
         const sure = document.querySelector('button[aria-label="Replace instrument"]')
-        if (sure) for (const type of ['pointermove', 'pointerdown', 'pointerup']) fire(window, sure, type, ...middle(sure))
+        sure?.click()
       }
       await quiet(100)
       const { x } = window.faceApp
@@ -273,7 +273,9 @@ function cut({ width, rgba }, [x, y, w, h]) {
 /** The build in `dist`, with the probe in both pages. */
 export function serveProbed(dist) {
   const app = serve(dist)
-  const script = `(${probe})()\nif (location.pathname === '/') { const SAMPLED = ${JSON.stringify(SAMPLED)}; (${checks})() }\nelse window.watchTextLater = ${watchText}`
+  // A window that opens by itself is there before it is measured.
+  const settings = "localStorage.setItem('bloodline-settings', JSON.stringify({ ...JSON.parse(localStorage.getItem('bloodline-settings')), autoWindows: false }))"
+  const script = `(${probe})()\nif (location.pathname === '/') { ${settings}; const SAMPLED = ${JSON.stringify(SAMPLED)}; (${checks})() }\nelse window.watchTextLater = ${watchText}`
   return createServer((request, response) => {
     const path = request.url.split('?')[0]
     if (path === '/face-probe.js') return response.writeHead(200, { 'content-type': 'text/javascript' }).end(script)

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { createHold } from './hold.js'
+import { chooseProject, createHold } from './hold.js'
 
 const element = (tag) => ({
   tag, textContent: '', hidden: false, open: false, children: [], attributes: {},
@@ -43,6 +43,60 @@ test('nothing is taken from the moment another song is asked for until it is the
   await at.jobs
   assert.ok(!at.hold.active() && at.edit('Mine'))
   assert.deepEqual(at.song, { tracks: ['Drums', 'Mine'], undo: [['Drums']] })
+})
+
+test('Ctrl+O waits for the outer hold and acts only on the new song', async () => {
+  const at = make()
+  const old = at.song
+  const opened = []
+  const key = { key: 'o', ctrlKey: true, preventDefault() {}, stopImmediatePropagation() {} }
+  at.hold.replace('Making a new song…', () => {
+    const end = at.hold.start('Opening the song…')
+    key.target = { closest: () => element('dialog') }
+    assert.equal(at.hold.shortcut(key, () => opened.push('other dialog')), false)
+    key.target = element('canvas')
+    assert.ok(at.hold.shortcut(key, () => opened.push(at.song)))
+    at.song = { tracks: [], undo: [] }
+    at.hold.changed()
+    end()
+    assert.deepEqual(opened, [])
+  })
+  await at.jobs
+  assert.deepEqual(opened, [at.song])
+  assert.deepEqual(old.tracks, ['A'])
+  at.hold.replace('Opening a template…', () => {})
+  key.target = at.card()
+  assert.ok(at.hold.shortcut(key, () => opened.push(at.song)))
+  at.button().onclick()
+  await at.jobs
+  assert.equal(opened.length, 1)
+})
+
+test('Ctrl+O offers a fresh click when a long save outlasts user activation', () => {
+  const at = make()
+  const activation = { isActive: true }
+  const end = at.hold.start('Saving the song…')
+  const key = { key: 'o', ctrlKey: true, preventDefault() {}, stopImmediatePropagation() {} }
+  const button = element('button')
+  let opens = 0
+  const picker = { click() { opens++ } }
+  const offer = (label, act) => { button.textContent = label; button.onclick = act }
+  assert.ok(at.hold.shortcut(key, () => chooseProject(picker, offer, activation)))
+  activation.isActive = false
+  at.hold.changed()
+  end()
+  assert.equal(opens, 0)
+  assert.equal(button.textContent, 'Choose file…')
+  activation.isActive = true
+  button.onclick()
+  assert.equal(opens, 1)
+  chooseProject(picker, assert.fail, activation)
+  assert.equal(opens, 2)
+  picker.showPicker = () => { throw new DOMException('Permission expired', 'NotAllowedError') }
+  button.onclick = null
+  chooseProject(picker, offer, activation)
+  button.onclick()
+  assert.equal(opens, 3)
 })
 
 test('Cancel frees the song at once, and what is done then stays', async () => {

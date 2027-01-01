@@ -9,6 +9,8 @@ Your notes go through the selected [track](words.md#track)'s instrument, [effect
 
 1. Click the piano button near the top right. On a narrow screen, open the project menu
    and choose **Play and write › Play an instrument**.
+   If an instrument window covers the keyboard panel, press **Esc** once to close the window.
+   The panel stays open and you can still play the instrument.
 2. Click a track name or one of its [clips](words.md#clip). The panel shows which track you're playing.
 3. If the track has no instrument, click **Choose one** and [pick a sound](instruments.md).
    In an empty song, click **Add a synth** to make a track.
@@ -23,7 +25,9 @@ This skips those effects across the song while the piano panel is open or **Hear
 
 ## Use the computer keyboard
 
-Click outside any text field. At first, **A** plays middle C (C4) at 80% loudness.
+Click outside any text field. **A** normally plays middle C (C4) at 80% loudness. When you choose an instrument
+with a smaller range, the computer keys start where the most notes sound. For example, **A** plays C5 on Piccolo.
+Your **Z** or **X** choice lasts until you choose another instrument. A MIDI keyboard always plays the notes you send.
 The piano picture shows which keys are down. Clicking it doesn't play a note, but
 the surface below does.
 
@@ -37,7 +41,7 @@ the surface below does.
 | C and V | Play the next notes softer or louder. |
 
 The letters show the positions on a QWERTY keyboard. The same positions work on
-other layouts. For the drum machine, press **Z** twice from C4. Its pads use
+other layouts. On the drum machine, **A** starts on the first pad. The pads use
 [MIDI](words.md#midi) notes 36 to 51, starting at C2.
 
 While the panel is open, these keys play the instrument or change how you play.

@@ -1,0 +1,27 @@
+/// `ModalGrand`: a nine-foot concert grand as a measured modal model. Every measured key is a set of
+/// decaying complex modes: two or three per string partial (prompt sound, aftersound, unison beating
+/// and stereo image in one) plus the board and hammer knock. Touch, tuning, dampers, sympathetic
+/// strings and room are played live by the shared `PianoCore`.
+namespace bloodsound
+
+pub struct ModalGrand {
+    priv core: PianoCore
+}
+
+pub fn ModalGrand.new() -> ModalGrand { ModalGrand { core: pg_new(PianoBook.concert(), pg_concert_base(-3.0), false) } }
+
+impl KeyedInstrument for ModalGrand {
+    fn create() -> Self { ModalGrand.new() }
+    fn reset(mut inst: Self, seed: u64) { pg_reset(mut inst.core, seed) }
+    fn set_knobs(mut inst: Self, knobs: PhysKnobs) { inst.core.knobs = knobs; pg_configure(mut inst.core) }
+    fn note_on(mut inst: Self, midi: u8, vel: f32) { pg_note_on(mut inst.core, midi, vel) }
+    fn note_off(mut inst: Self, midi: u8, rel_vel: f32) { pg_note_off(mut inst.core, midi, rel_vel) }
+    fn set_sustain(mut inst: Self, value: f32) { pg_set_sustain(mut inst.core, value) }
+    fn set_una_corda(mut inst: Self, value: f32) { inst.core.una_corda = clamp_f32(value, 0.0, 1.0) }
+    @budget(max_heap_allocs: 0)
+    fn render_block(mut inst: Self, frames: u64, mut out: [f32; 128]) { pg_render(mut inst.core, frames, mut out) }
+    fn param_count(_inst: Self) -> u64 { PG_PARAMS }
+    fn param_spec(inst: Self, idx: u64) -> ParamSpec { pg_spec_of(inst.core, idx) }
+    fn get_params(inst: Self, mut out: Vec<f32>) { pg_get(inst.core, mut out) }
+    fn set_params(mut inst: Self, vals: [f32]) { pg_set(mut inst.core, vals) }
+}

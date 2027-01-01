@@ -34,7 +34,7 @@ node art/strip.mjs ~/bloodshot knobs knob-metal 64 160 --set look=1
 Add `--whole` and a size such as `900x500` for a case or another picture that is not round.
 
 It renders `art/knobs.blood`, cuts the pictures out round, and writes `web/art/knob-metal-64.webp`. The number says how many
-pictures it has. Then `picture_knob(…, "knob-metal-64", …)` in a face uses it. Look at the strip before you commit it, and keep it below 200 KB. All pictures together may have 1 MiB: large ones have WebP quality 44 with lossless transparency (`-alpha_q 100`), which is much smaller than a rounded one.
+pictures it has. Then `picture_knob(…, "knob-metal-64", …)` in a face uses it. Look at the strip before you commit it, and keep it below 200 KB. All pictures together may have 1 MiB, and that is nearly used up. New ones begin with `face-` and the name of the instrument, such as `face-minnow-case-1.webp`: each instrument has 250 KB of its own for them. About the size: large ones have WebP quality 44 with lossless transparency (`-alpha_q 100`), which is much smaller than a rounded one.
 A strip is drawn at 40 to 80 pixels, so 160 is sharp on any screen.
 
 ## What is there
@@ -83,3 +83,19 @@ node art/strip.mjs ~/bloodshot keys keys-bellows 12 560x210 --whole --set piece=
 node art/strip.mjs ~/bloodshot keys keys-felt 1 1640x26 --whole --set piece=8
 node art/strip.mjs ~/bloodshot keys keys-horn 24 200 --set piece=9
 ```
+
+## Woodwinds
+
+Run `node art/bs-woodwinds.mjs` with Chromium installed. It draws eight original bodies with Canvas shapes and writes
+`web/art/bs-woodwinds-body-8.webp` in catalog order. Each frame is 1440 × 366 pixels. The 960 × 244 drawing coordinates
+match the holes and mouthpieces in `app/face_bs_woodwinds.blood`, which draws the moving parts separately.
+
+## Bowed strings and objects
+
+Run `python3 art/bs-bowed.py` with CairoSVG and Pillow installed. The scene uses original vector shapes.
+The eight frames of `bs-bowed-stage-8` are in instrument order at 1480 × 560. The separate `bs-bowed-stick-1`
+and `bs-bowed-chair-1` let the window move the bow and spread the players without redrawing the bodies.
+
+## Nine drum kits
+
+Run `node art/bs-drums.mjs` with ffmpeg and its librsvg decoder. The four views from the stool and the hit ring are drawn from shapes once. The centres and radii in the scene match `BS_SKINS` in `app/face_bs_drums.blood`.

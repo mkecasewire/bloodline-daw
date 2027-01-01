@@ -1,0 +1,58 @@
+/// Damping and headroom for mallets and bells.
+namespace bloodsound
+
+priv struct Mallets {
+    // The point where a peak starts to bend, before Family applies the trim.
+    knee: f32 = 0.0
+    ring_base: f32 = 1.0
+    lift: f32 = 0.0
+    pedal: f32 = 0.0
+}
+
+priv fn prepare_mallets(mut p: Player, id: str) {
+    for entry in catalog.BS_MALLETS_LIST {
+        if entry.id == id { p.mallets = Mallets { knee: 0.72 * std.f32.pow(10.0, -entry.trim / 20.0) } }
+    }
+    if id == "vibraphone" || id == "celesta" || id == "tubular_bells" || id == "brushed_piano" {
+        for s in p.patch {
+            if s.play.inner.table.find(ParamId.of("exc.ring")) is .Some(k) { p.mallets.ring_base = s.play.inner.table.norm_at(k).raw() }
+        }
+    }
+}
+
+// Above the original Ring setting, gradually lift the damper as well as
+// lengthening the stroke. Let a real sustain pedal lift it further.
+priv fn mallet_pedal(mut p: Player) {
+    let to = Norm.of(std.f32.max(p.mallets.lift, p.mallets.pedal))
+    for s in mut p.patch { s.play.send(.Pedal { kind: .Sustain, to }, s.frame()) }
+}
+
+priv fn mallet_send(mut p: Player, g: Gesture) -> bool {
+    if p.mallets.ring_base < 1.0 {
+        if g is .SetParam { id, to } && id == ParamId.of("exc.ring") {
+            let base = p.mallets.ring_base
+            p.mallets.lift = std.f32.max(0.0, (to.raw() - base) / (1.0 - base))
+            mallet_pedal(mut p)
+        }
+        if g is .Pedal { kind: .Sustain, to } {
+            p.mallets.pedal = to.raw()
+            mallet_pedal(mut p)
+            return false
+        }
+    }
+    true
+}
+
+// The fronts of simultaneous strikes can add up even when their notes are
+// quiet. Round just those peaks, keeping both channels in proportion. At
+// normal Level the gain tends to 0.96 / peak, so even eight mugs fit.
+priv fn mallet_peaks(m: Mallets, mut left: [f32], mut right: [f32]) {
+    for k in 0..left.len() {
+        let peak = std.f32.max(left[k].abs(), right[k].abs())
+        if peak <= m.knee { continue }
+        let over = peak - m.knee
+        let gain = (m.knee + over / (1.0 + 3.0 * over / m.knee)) / peak
+        left[k] *= gain
+        right[k] *= gain
+    }
+}

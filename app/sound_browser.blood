@@ -38,7 +38,7 @@ pub enum SoundOf { Factory { kind: u32, index: u32 }, Own { id: u32 }, File { in
 pub struct ListedSound { pub of: SoundOf, pub name: str, pub kind: u32, pub group: u64, pub low: str, pub name_end: u64, favourite: bool = false }
 
 @derive(std.Json)
-priv struct SoundMarks { stars: Vec<u64>, used: Vec<u64> }
+priv struct SoundMarks { stars: Vec<u64>, used: Vec<u64>, starts: Vec<str> = [] }
 
 /// The panel. The search, the group and the instruments stay for Previous and Next once it is closed.
 pub struct SoundBrowser {
@@ -79,6 +79,7 @@ pub struct SoundBrowser {
     pub bank: Vec<catalog.Preset> = []
     pub bank_name: str = ""
     pub from_bank: bool = false
+    starts: Vec<DeviceStart> = []
     stars: Vec<u64> = []
     // Keep the old finder marks separate until a stored library confirms their migration.
     legacy: Vec<u64> = []
@@ -653,8 +654,16 @@ priv fn Model.phrase_clip(m: Model, track: u32) -> Option<session.Clip> {
 pub fn Model.sound_phrase(m: Model) -> Vec<f64> {
     if m.trying_blend() { return m.phrase_on(m.blend.track, READY_S, trial_phrase(m.blend.group)) }
     if !m.trying_sound() { return m.bloodsynth_note() }
-    let phrase = trial_phrase(if m.browse.picked is .Some(.Factory { kind, index }) { catalog.sound_group(kind, index) } else { "Keys" })
+    let group = if m.browse.picked is .Some(.Factory { kind, index }) { catalog.sound_group(kind, index) } else { "Keys" }
+    let phrase = trial_phrase(group)
     if m.browse.picked is .Some(.Factory { kind, index }) && kind == catalog.DRIP { phrase = drip_phrase(index, phrase) }
+    if m.browse.picked is .Some(.Factory { kind, index }) && catalog.bloodsound_preset(kind, index) is .Some(entry) && !phrase.is_empty() {
+        // Centre the wide pad chord on the home key. Anchoring its bass there puts
+        // the top note of the bowed vibraphone above its last bar.
+        let anchor = if group == "Pad" { (phrase[0].2 + phrase[phrase.len() - 1].2) / 2.0 } else { phrase[0].2 }
+        let by = 12.0 * std.f64.round((entry.home.to_f64() - anchor) / 12.0)
+        phrase = [(start, length, pitch + by, velocity) for (start, length, pitch, velocity) in phrase]
+    }
     m.phrase_on(m.browse.dock.track, m.browse.delay, phrase)
 }
 
@@ -724,7 +733,7 @@ pub fn Model.forget_sound(mut m: Model, id: u32) {
 
 /// Takes back what `app_sound_marks` wrote. False, and no change, if it is damaged.
 pub fn Model.load_sound_marks(mut m: Model, json: [u8]) -> bool {
-    if json.len() > 65536 { return false }
+    if json.len() > 1048576 { return false }
     let x = std.json.decode_bytes<SoundMarks>(json) catch { std.json.Bad { .. } => return false }
     let built = [code for code in x.stars if code < OWN_CODE]
     let legacy = [code for code in x.stars if code >= OWN_CODE]
@@ -732,6 +741,7 @@ pub fn Model.load_sound_marks(mut m: Model, json: [u8]) -> bool {
     m.browse.stars = built
     m.browse.legacy = legacy
     m.browse.used = x.used.clone()
+    m.browse.starts = read_starts(x.starts)
     m.read_old_stars()
     m.stale = true
     true
@@ -894,7 +904,7 @@ pub fn app_sound_phrase(handle: u64, mut out: [f64]) -> u32 {
 fn SoundBrowser.marks(b: SoundBrowser) -> SoundMarks {
     let stars = b.stars.clone()
     for code in b.legacy { stars.push(code) }
-    SoundMarks { stars, used: b.used.clone() }
+    SoundMarks { stars, used: b.used.clone(), starts: [std.json.encode(s) for s in b.starts] }
 }
 
 /// Writes the favourites and the sounds used last as JSON if `out` is long enough; returns the bytes it needs.

@@ -33,6 +33,9 @@ pub struct RememberedChoice {
 
 /// The state of the list and of the choices.
 pub struct Stands {
+    /// Wait for the companion's final list before reporting a newly opened song.
+    pub checking: bool = false
+    pub missing: u64 = 0
     pub remembered: Vec<RememberedChoice> = []
     pub page: u64 = 0
     /// Whether a choice counts for every place of the plugin.
@@ -60,6 +63,7 @@ pub struct Lost {
 
 /// What the list of missing plugins asks for.
 pub enum StandMsg {
+    Dismiss
     List
     Turn { forward: bool }
     /// Asks what is to stand in for the plugin of a device, for all its places or only this one.
@@ -122,6 +126,24 @@ priv fn Model.count_lost(m: Model, d: session.Device, plays: bool, mut all: Vec<
     if !all[i].stands.contains(name) { all[i].stands.push(name) }
 }
 
+// The host sends the list before the companion state, including on the final scan.
+fn Model.check_open_plugins(mut m: Model) {
+    if !m.vst.stands.checking && m.vst.stands.missing == 0 { return }
+    if m.prefs.companion is .Looking | .Scanning { return }
+    m.vst.stands.checking = false
+    let missing = 0u64
+    for x in m.lost_plugins() { if !x.back && !x.open.is_empty() { missing += 1 } }
+    m.vst.stands.missing = missing
+}
+
+fn Model.offers_missing_plugins(m: Model) -> bool {
+    m.vst.stands.missing > 0 && !(m.prefs.companion is .Looking | .Scanning) && m.notice.is_empty() && !m.taking() && m.drag.is_none()
+}
+
+fn missing_plugin_buttons(mut v: ui.View<Msg>, m: Model) {
+    offer_buttons(mut v, m, "Missing plugins…", "Dismiss missing plugins", Msg.Plugin { msg: .Stand { msg: .List } }, Msg.Plugin { msg: .Stand { msg: .Dismiss } })
+}
+
 /// Whether a device is a plugin that is not on this computer.
 pub fn Model.is_lost(m: Model, d: session.Device) -> bool {
     d.original.is_none() && d.plugin is .Some(x) && !x.instrument && !m.vst.has_plugin(x, m.plays(d.id))
@@ -146,7 +168,10 @@ priv fn Model.remembered_for(m: Model, x: Lost) -> Option<StandChoice> {
 /// Handles a message of the list.
 pub fn Model.on_stand(mut m: Model, move msg: StandMsg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
+        .Dismiss => m.vst.stands.missing = 0
         .List => {
+            m.vst.stands.checking = false
+            m.vst.stands.missing = 0
             m.menu = .StandIns
             m.vst.stands.page = 0
             m.ask(FIND_COMPANION, 0.0)
@@ -336,7 +361,7 @@ pub fn draw_stand_ins(mut v: ui.View<Msg>, m: Model) {
     let all = m.lost_plugins()
     let pages = std.num.max(1, (all.len() + LOST_ROWS - 1) / LOST_ROWS)
     let page = std.num.min(m.vst.stands.page, pages - 1)
-    let connected = !m.vst.known.is_empty()
+    let connected = m.companion_here()
     let note = if all.is_empty() { "Every plugin of this song is on this computer." }
         else if !connected { "The companion is not connected, so these are all plugins of the song. Our own effects can stand in already." }
         else { "The original stays in the song with its settings and automation. A stand-in starts with its usual settings." }
@@ -413,7 +438,7 @@ pub fn draw_stand_in(mut v: ui.View<Msg>, m: Model, device: u32) {
                 button(mut v, "back", "Back", if page > 0 { .Plain } else { .Off }, 54.0, 24.0, false, Msg.Plugin { msg: .Turn { forward: false } })
                 button(mut v, "more", "More", if page + 1 < pages { .Plain } else { .Off }, 54.0, 24.0, false, Msg.Plugin { msg: .Turn { forward: true } })
                 v.space()
-                if m.vst.known.is_empty() { button(mut v, "connect", "Connect", .Plain, 74.0, 24.0, false, Msg.Preferences { page: .Plugins }) }
+                if !m.companion_here() { button(mut v, "connect", "Connect", .Plain, 74.0, 24.0, false, Msg.Preferences { page: .Plugins }) }
                 if !m.vst.stands.listed { button(mut v, "list", "All missing plugins", .Plain, 124.0, 24.0, false, Msg.Plugin { msg: .Stand { msg: .List } }) }
                 button(mut v, "close", "Cancel", .Plain, 64.0, 24.0, false, Msg.Escape)
             }

@@ -1,0 +1,612 @@
+/// One spruce plate, case and microphone pair per instrument, downstream of the voice sum.
+/// See `bridge_weights` for driving the short bass bridge and the three long-bridge regions.
+namespace bloodsound
+
+/// Setup-time parameters. Distances in meters, decay times in ms, EQ in dB. `size` scales both
+/// dimensions; `ribs`, `crown`, `lid`, `body`, `early` and `diffuse` are normalized controls.
+@derive(Copy, Eq, Show)
+pub struct SoundboardConfig {
+    pub is_upright: bool = false
+    pub swap_mics: bool = false
+    pub size: f32 = 1.0
+    pub ribs: f32 = 0.60
+    pub crown: f32 = 0.55
+    pub low_ms: f32 = 260.0
+    pub high_ms: f32 = 25.0
+    pub body: f32 = 0.65
+    pub lid: f32 = 0.90
+    pub mic_width: f32 = 1.0
+    pub mic_dist: f32 = 0.62
+    pub early: f32 = 0.54
+    pub diffuse: f32 = 0.32
+    pub hp_hz: f32 = 38.0
+    pub shelf_db: f32 = -1.0
+    pub warmth_db: f32 = 1.8
+    pub presence_db: f32 = 1.1
+}
+
+pub fn SoundboardConfig.grand() -> SoundboardConfig { SoundboardConfig {} }
+
+pub fn SoundboardConfig.upright() -> SoundboardConfig {
+    SoundboardConfig {
+        is_upright: true, ribs: 0.46, crown: 0.39, low_ms: 180.0, high_ms: 21.0
+        lid: 0.35, mic_width: 0.84, mic_dist: 0.45, early: 0.67, diffuse: 0.26
+        hp_hz: 54.0, warmth_db: 2.7, presence_db: -0.5
+    }
+}
+
+/// C1, constant-sum interpolation along the bridge. Compute once per note; distribute the same
+/// bridge force to adjacent zones so crossing a boundary changes position without a gain jump.
+@inline
+pub fn Soundboard2D.bridge_weights(midi: u8) -> [f32; 4] {
+    let k = midi.to_f32()
+    let a = smoothstep_f32(30.0, 47.0, k)
+    let b = smoothstep_f32(47.0, 65.0, k)
+    let c = smoothstep_f32(65.0, 92.0, k)
+    [1.0 - a, a - b, b - c, c]
+}
+
+priv struct SbModes {
+    priv a: [simd<f32, 4>; 36] = [std.simd.f32x4.splat(0.0); 36]
+    priv b: [simd<f32, 4>; 36] = [std.simd.f32x4.splat(0.0); 36]
+    priv bass: [simd<f32, 4>; 36] = [std.simd.f32x4.splat(0.0); 36]
+    priv tenor: [simd<f32, 4>; 36] = [std.simd.f32x4.splat(0.0); 36]
+    priv mid: [simd<f32, 4>; 36] = [std.simd.f32x4.splat(0.0); 36]
+    priv treble: [simd<f32, 4>; 36] = [std.simd.f32x4.splat(0.0); 36]
+    priv left: [simd<f32, 4>; 36] = [std.simd.f32x4.splat(0.0); 36]
+    priv right: [simd<f32, 4>; 36] = [std.simd.f32x4.splat(0.0); 36]
+    priv y1: [simd<f32, 4>; 36] = [std.simd.f32x4.splat(0.0); 36]
+    priv y2: [simd<f32, 4>; 36] = [std.simd.f32x4.splat(0.0); 36]
+}
+
+@derive(Copy)
+priv struct SbPath {
+    priv dl: u64 = 0
+    priv dr: u64 = 0
+    priv gl: f32 = 0.0
+    priv gr: f32 = 0.0
+    priv pole: f32 = 0.0
+    priv l: f32 = 0.0
+    priv r: f32 = 0.0
+}
+
+priv struct SbTail {
+    priv ring: [simd<f32, 4>; 256] = [std.simd.f32x4.splat(0.0); 256]
+    priv offset: [u64; 4] = [0; 4]
+    priv feedback: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    priv pole: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    priv loss: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    priv ap: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    priv lp: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    priv mix: f32 = 0.0
+    priv width: f32 = 1.0
+}
+
+/// Fixed storage: one bank of 9 longitudinal x 16 transverse modes, independent of polyphony.
+pub struct Soundboard2D {
+    priv modes: SbModes = SbModes {}
+    priv head: u64 = 0
+    priv raw: [simd<f32, 4>; 64] = [std.simd.f32x4.splat(0.0); 64]
+    priv half: [simd<f32, 4>; 64] = [std.simd.f32x4.splat(0.0); 64]
+    priv plate: [simd<f32, 4>; 64] = [std.simd.f32x4.splat(0.0); 64]
+    priv up: [simd<f32, 4>; 64] = [std.simd.f32x4.splat(0.0); 64]
+    priv itd: [u64; 4] = [0; 4]
+    priv near: [f32; 4] = [0.0; 4]
+    priv far: [f32; 4] = [0.0; 4]
+    priv history: [f32; 2048] = [0.0; 2048]
+    priv paths: [SbPath; 8] = [SbPath {}; 8]
+    priv tail: SbTail = SbTail {}
+    priv eq_l: [Biquad; 4] = [Biquad {}; 4]
+    priv eq_r: [Biquad; 4] = [Biquad {}; 4]
+    priv swap: bool = false
+}
+
+// Effective orthotropic plate (SI). A 9 mm spruce core, E_long ~11.5 GPa, E_cross ~0.9 GPa,
+// G ~0.77 GPa. Dxy here means D12 + 2 D66. Transverse ribs carry extra mass and stiffness;
+// the rim shifts the low wavenumbers toward clamped edges. Crown adds membrane restoring force.
+priv fn sb_frequency(c: SoundboardConfig, m: f64, n: f64) -> f64 {
+    let size = clamp_f64(c.size.to_f64(), 0.92, 1.18)
+    let lx = size * (if c.is_upright { 1.20 } else { 1.65 })
+    let ly = size * (if c.is_upright { 0.99 } else { 1.32 })
+    let ribs = clamp_f64(c.ribs.to_f64(), 0.0, 1.0)
+    let rim = 0.43 + 0.055 * std.f64.sin(2.37 * m + 1.83 * n)
+    let kx = std.f64.PI * (m + rim) / lx
+    let ky = std.f64.PI * (n + rim) / ly
+    let x = kx * kx
+    let y = ky * ky
+    let dy = 55.0 + ribs * (235.0 + 22.0 * std.f64.cos(0.91 * n - 1.27 * m))
+    let bending = 700.0 * x * x + 2.0 * 112.0 * x * y + dy * y * y
+    let tension = 9000.0 + 16500.0 * clamp_f64(c.crown.to_f64(), 0.0, 1.0)
+    let mass = 4.09 + 0.88 * ribs
+    std.f64.sqrt((bending + tension * (x + y)) / mass) / std.f64.TAU
+}
+
+// Structural and air losses add as inverse lifetimes. The crossover approaches the rib-bay
+// regime near 1.6 kHz; transverse modes lose a little more energy in the ribs.
+priv fn sb_decay(c: SoundboardConfig, hz: f64, m: f64, n: f64) -> f64 {
+    let low = clamp_f64(c.low_ms.to_f64(), 80.0, 400.0)
+    let high = clamp_f64(c.high_ms.to_f64(), 15.0, 40.0)
+    let x = clamp_f64((hz - 95.0) / 1505.0, 0.0, 1.0)
+    let loss = x * (0.21 + 0.79 * x)
+    let grain = 1.0 + 0.09 * (m - n) / (m + n)
+    let ms = grain / ((1.0 - loss) / low + loss / high)
+    0.001 * clamp_f64(ms, 80.0 - 65.0 * x, 400.0 - 360.0 * x)
+}
+
+@inline
+priv fn sb_shape(m: f64, n: f64, x: f64, y: f64) -> f32 {
+    (std.f64.sin(std.f64.PI * m * x) * std.f64.sin(std.f64.PI * n * y)).to_f32()
+}
+
+priv fn sb_design_modes(mut modes: SbModes, c: SoundboardConfig, spread: f64, gain: f32) {
+    let body = gain * clamp_f32(c.body, 0.0, 1.0)
+    let bass_x: f64 = if c.is_upright { 0.81 } else { 0.73 }
+    for q in 0..36 {
+        let a: [f32; 4] = [0.0; 4]
+        let b: [f32; 4] = [0.0; 4]
+        let bass: [f32; 4] = [0.0; 4]
+        let tenor: [f32; 4] = [0.0; 4]
+        let mid: [f32; 4] = [0.0; 4]
+        let treble: [f32; 4] = [0.0; 4]
+        let l: [f32; 4] = [0.0; 4]
+        let r: [f32; 4] = [0.0; 4]
+        for i in 0..4 {
+            let m = (1 + q / 4).to_f64()
+            let n = (1 + (q & 3) * 4 + i).to_f64()
+            let f = sb_frequency(c, m, n)
+            let w = std.f64.TAU * f * 4.0 / SR_F64
+            let radius = fast_exp((-4.0 * LN_1000_F64 / (SR_F64 * sb_decay(c, f, m, n))).to_f32())
+            a[i] = 2.0 * radius * std.f64.cos(w).to_f32()
+            b[i] = -radius * radius
+            bass[i] = sb_shape(m, n, bass_x, 0.236)
+            tenor[i] = sb_shape(m, n, 0.613, 0.401)
+            mid[i] = sb_shape(m, n, 0.414, 0.597)
+            treble[i] = sb_shape(m, n, 0.221, 0.794)
+            // Unit peak pressure per mode (approximately independent of Q). Spatial averaging
+            // at the capsule suppresses small high-order lobes as the diffuse field takes over.
+            let aperture = 1.0 / (1.0 + f * f / 6900000.0)
+            let weight = body * 2.0 * (1.0 - radius) * (std.f64.sin(w) * aperture).to_f32()
+            l[i] = weight * sb_shape(m, n, 0.512 + 0.128 * spread, 0.483 - 0.169 * spread)
+            r[i] = weight * sb_shape(m, n, 0.512 - 0.128 * spread, 0.483 + 0.169 * spread)
+        }
+        modes.a[q] = std.simd.f32x4.from_array(a)
+        modes.b[q] = std.simd.f32x4.from_array(b)
+        modes.bass[q] = std.simd.f32x4.from_array(bass)
+        modes.tenor[q] = std.simd.f32x4.from_array(tenor)
+        modes.mid[q] = std.simd.f32x4.from_array(mid)
+        modes.treble[q] = std.simd.f32x4.from_array(treble)
+        modes.left[q] = std.simd.f32x4.from_array(l)
+        modes.right[q] = std.simd.f32x4.from_array(r)
+    }
+}
+
+// Relative arrival times for two cardioids. Strip the common flight time, keeping each zone's
+// near-side attack sample accurate. The outer zones sit ~0.5 m either side of the keyboard.
+priv fn sb_design_direct(mut b: Soundboard2D, width: f32, dist: f32, gain: f32) {
+    let lateral: [f32; 4] = [0.51, 0.17, 0.16, 0.49]
+    let offset = 0.115 * width
+    for z in 0..4 {
+        let x = lateral[z]
+        let close = std.f32.sqrt(dist * dist + (x - offset) * (x - offset))
+        let far = std.f32.sqrt(dist * dist + (x + offset) * (x + offset))
+        let delay = (far - close) * (SR_F32 / 343.0)
+        b.itd[z] = 64 - (delay + 0.5).to_u64()
+        let pan = (far - close) / (far + close) + 0.48 * width * x / (far + close) * 2.0
+        let (gn, gf) = equal_power_pan(-clamp_f32(pan, 0.0, 0.82))
+        b.near[z] = gain * gn
+        b.far[z] = gain * gf
+    }
+}
+
+// Two lid paths, bass and treble rims, keybed, floor, rear case, floor-to-lid return.
+// Each image has its own path length, signed reflection, arrival angle and wood/air loss.
+priv fn sb_design_paths(mut paths: [SbPath; 8], c: SoundboardConfig, width: f32, dist: f32, lid: f32) {
+    let ms: [f32; 8] = [1.45, 2.63, 3.82, 5.17, 6.92, 8.81, 12.73, 18.54]
+    let az: [f32; 8] = [0.34, -0.55, -0.91, 0.85, 0.18, -0.24, 0.66, -0.63]
+    let level: [f32; 8] = [0.24, -0.16, 0.14, 0.12, -0.105, 0.13, -0.081, 0.069]
+    let mix = clamp_f32(c.early, 0.0, 1.0) * (0.80 + 0.35 * dist)
+    for i in 0..8 {
+        let is_lid = i < 2
+        let travel = if c.is_upright { 0.85 } else { 1.0 }
+        let t = ms[i] * travel + 0.63 * dist + (if is_lid { 0.82 * lid } else { 0.0 })
+        let half_itd = 0.29 * width * az[i]
+        let color = if is_lid { 0.50 + lid * 0.50 } else { 0.79 + 0.21 * lid }
+        let cutoff = 12400.0 * color / (1.0 + 0.105 * t + 0.18 * dist)
+        let pole = fast_exp(-TAU_F32 * cutoff / SR_F32)
+        let g = level[i] * mix * (1.0 - pole) * (if is_lid { 1.16 - 0.40 * lid } else { 1.0 })
+        let pan = 0.43 * width * az[i]
+        paths[i].dl = 2048 - (clamp_f32(t + half_itd, 1.0, 22.0) * 48.0 + 0.5).to_u64()
+        paths[i].dr = 2048 - (clamp_f32(t - half_itd, 1.0, 22.0) * 48.0 + 0.5).to_u64()
+        paths[i].gl = g * (1.0 - pan)
+        paths[i].gr = g * (1.0 + pan)
+        paths[i].pole = pole
+    }
+}
+
+priv fn sb_design_tail(mut tail: SbTail, c: SoundboardConfig, width: f32) {
+    let lengths: [u64; 4] = if c.is_upright { [47, 79, 113, 157] } else { [67, 101, 149, 191] }
+    let t = 0.001 * clamp_f32(c.high_ms, 15.0, 40.0)
+    let g: [f32; 4] = [0.0; 4]
+    let p: [f32; 4] = [0.0; 4]
+    for i in 0..4 {
+        tail.offset[i] = 256 - lengths[i]
+        let decay = -6.907755 * lengths[i].to_f32() / (SR_F32 * t)
+        g[i] = fast_exp(decay * 0.60)
+        let ratio = fast_exp(decay * 0.78)
+        p[i] = (1.0 - ratio) / (1.0 + ratio)
+    }
+    tail.feedback = std.simd.f32x4.from_array(g)
+    tail.pole = std.simd.f32x4.from_array(p)
+    tail.mix = clamp_f32(c.diffuse, 0.0, 1.0) * 0.44
+    tail.width = width
+}
+
+@budget(max_heap_allocs: 0)
+pub fn Soundboard2D.new(c: SoundboardConfig) -> Soundboard2D {
+    let b = Soundboard2D {}
+    b.set_config(c)
+    b
+}
+
+/// Rebuilds coefficients and image paths without clearing history. Change geometry between
+/// takes: delay taps move discretely. Width 0 is mono and `swap_mics` reverses the whole field.
+@budget(max_heap_allocs: 0)
+pub fn Soundboard2D.set_config(mut b: Soundboard2D, c: SoundboardConfig) {
+    let dist = clamp_f32(c.mic_dist, 0.15, 2.5)
+    let width = clamp_f32(c.mic_width, 0.0, 1.5)
+    let lid = clamp_f32(c.lid, 0.0, 1.0)
+    let gain = 1.0 / (0.92 + 0.37 * dist)
+    let spread = width / (0.85 + 0.25 * dist)
+    b.swap = c.swap_mics
+    sb_design_modes(mut b.modes, c, spread.to_f64(), gain)
+    sb_design_direct(mut b, width, dist, gain)
+    sb_design_paths(mut b.paths, c, width, dist, lid)
+    sb_design_tail(mut b.tail, c, spread)
+    b.eq_l[0].set_hp(clamp_f32(c.hp_hz, 16.0, 150.0), 0.71)
+    let low: f32 = if c.is_upright { 286.0 } else { 208.0 }
+    let high: f32 = if c.is_upright { 1680.0 } else { 2340.0 }
+    b.eq_l[1].set_peak(low, 0.91, clamp_f32(c.warmth_db, -9.0, 9.0))
+    b.eq_l[2].set_peak(high, 0.76, clamp_f32(c.presence_db, -9.0, 9.0))
+    b.eq_l[3].set_high_shelf(3400.0, clamp_f32(c.shelf_db, -12.0, 9.0) - 7.0 * (1.0 - lid) - 0.6 * dist)
+    for i in 0..4 {
+        let z1 = b.eq_r[i].z1
+        let z2 = b.eq_r[i].z2
+        b.eq_r[i] = b.eq_l[i]
+        b.eq_r[i].z1 = z1
+        b.eq_r[i].z2 = z2
+    }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn Soundboard2D.reset(mut b: Soundboard2D) {
+    let zero = std.simd.f32x4.splat(0.0)
+    for q in 0..36 { b.modes.y1[q] = zero; b.modes.y2[q] = zero }
+    for p in mut b.paths { p.l = 0.0; p.r = 0.0 }
+    for i in 0..64 { b.raw[i] = zero; b.half[i] = zero; b.plate[i] = zero; b.up[i] = zero }
+    for v in mut b.history { v = 0.0 }
+    for v in mut b.tail.ring { v = zero }
+    b.tail.lp = zero
+    b.tail.ap = zero
+    b.tail.loss = zero
+    for i in 0..4 { b.eq_l[i].reset(); b.eq_r[i].reset() }
+    b.head = 0
+}
+
+// Matched 15-tap maximally flat halfbands, 48 -> 24 -> 12 kHz and back. The odd branch
+// is a pure delay. Combined plate flight time: 2 * (7 + 14) frames. Direct, images and the
+// high-frequency rib-bay field always run at the full rate.
+@inline
+priv fn sb_predict(ring: [simd<f32, 4>; 64], h: u64, step: u64) -> simd<f32, 4> {
+    let t = h + 64
+    let a = ring[t & 63] + ring[(t - step * 7) & 63]
+    let b = ring[(t - step) & 63] + ring[(t - step * 6) & 63]
+    let c = ring[(t - step * 2) & 63] + ring[(t - step * 5) & 63]
+    let d = ring[(t - step * 3) & 63] + ring[(t - step * 4) & 63]
+    let x = std.simd.f32x4.fma(a, std.simd.f32x4.splat(-5.0 / 2048.0), b * std.simd.f32x4.splat(49.0 / 2048.0))
+    let y = std.simd.f32x4.fma(c, std.simd.f32x4.splat(-245.0 / 2048.0), d * std.simd.f32x4.splat(1225.0 / 2048.0))
+    x + y
+}
+
+@inline
+priv fn sb_down(ring: [simd<f32, 4>; 64], h: u64) -> simd<f32, 4> {
+    (sb_predict(ring, h, 2) + ring[(h + 57) & 63]) * std.simd.f32x4.splat(0.5)
+}
+
+@inline
+priv fn sb_up(ring: [simd<f32, 4>; 64], h: u64) -> simd<f32, 4> {
+    if (h & 1) == 0 { sb_predict(ring, h >> 1, 1) } else { ring[((h >> 1) + 61) & 63] }
+}
+
+@inline
+priv fn sb_plate(mut m: SbModes, drive: simd<f32, 4>) -> simd<f32, 4> {
+    let x = std.simd.f32x4.to_array(drive)
+    let bass = std.simd.f32x4.splat(x[0])
+    let tenor = std.simd.f32x4.splat(x[1])
+    let mid = std.simd.f32x4.splat(x[2])
+    let treble = std.simd.f32x4.splat(x[3])
+    let l = std.simd.f32x4.splat(0.0)
+    let r = std.simd.f32x4.splat(0.0)
+    for q in 0..36 {
+        let low = std.simd.f32x4.fma(m.bass[q], bass, m.tenor[q] * tenor)
+        let high = std.simd.f32x4.fma(m.mid[q], mid, m.treble[q] * treble)
+        let y = std.simd.f32x4.fma(m.a[q], m.y1[q], std.simd.f32x4.fma(m.b[q], m.y2[q], low + high))
+        m.y2[q] = m.y1[q]
+        m.y1[q] = y
+        l = std.simd.f32x4.fma(y, m.left[q], l)
+        r = std.simd.f32x4.fma(y, m.right[q], r)
+    }
+    std.simd.f32x4.from_array([std.simd.f32x4.reduce_add(l), std.simd.f32x4.reduce_add(r), 0.0, 0.0])
+}
+
+@inline
+priv fn sb_direct(b: Soundboard2D, h: u64, x: simd<f32, 4>) -> (f32, f32) {
+    let d0 = std.simd.f32x4.lane(b.raw[(h + b.itd[0]) & 63], 0)
+    let d1 = std.simd.f32x4.lane(b.raw[(h + b.itd[1]) & 63], 1)
+    let d2 = std.simd.f32x4.lane(b.raw[(h + b.itd[2]) & 63], 2)
+    let d3 = std.simd.f32x4.lane(b.raw[(h + b.itd[3]) & 63], 3)
+    let z = std.simd.f32x4.to_array(x)
+    let l = z[0] * b.near[0] + z[1] * b.near[1] + d2 * b.far[2] + d3 * b.far[3]
+    let r = d0 * b.far[0] + d1 * b.far[1] + z[2] * b.near[2] + z[3] * b.near[3]
+    (l, r)
+}
+
+@inline
+priv fn sb_images(mut paths: [SbPath; 8], history: [f32; 2048], h: u64) -> (f32, f32) {
+    let l: f32 = 0.0
+    let r: f32 = 0.0
+    for p in mut paths {
+        p.l = p.pole * p.l + p.gl * history[(h + p.dl) & 2047]
+        p.r = p.pole * p.r + p.gr * history[(h + p.dr) & 2047]
+        l += p.l
+        r += p.r
+    }
+    (l, r)
+}
+
+// Four incommensurate lines: HP injection above 1.5 kHz, first-order dispersive allpasses,
+// unequal one-pole absorption and an orthogonal Householder scatter. Every loop is contractive.
+@inline
+priv fn sb_diffuse(mut t: SbTail, h: u64, l: f32, r: f32) -> (f32, f32) {
+    let x = std.simd.f32x4.from_array([l, r, r, -l])
+    t.lp = std.simd.f32x4.fma(x - t.lp, std.simd.f32x4.splat(0.178275), t.lp)
+    let d = std.simd.f32x4.from_array([
+        std.simd.f32x4.lane(t.ring[(h + t.offset[0]) & 255], 0),
+        std.simd.f32x4.lane(t.ring[(h + t.offset[1]) & 255], 1),
+        std.simd.f32x4.lane(t.ring[(h + t.offset[2]) & 255], 2),
+        std.simd.f32x4.lane(t.ring[(h + t.offset[3]) & 255], 3),
+    ])
+    let a = std.simd.f32x4.from_array([-0.63, 0.37, -0.48, 0.21])
+    let dispersive = std.simd.f32x4.fma(a, d, t.ap)
+    t.ap = d - a * dispersive
+    let y = std.simd.f32x4.fma(t.loss - dispersive, t.pole, dispersive)
+    t.loss = y
+    let reflected = y * t.feedback
+    let mean2 = std.simd.f32x4.splat(0.5 * std.simd.f32x4.reduce_add(reflected))
+    t.ring[h & 255] = (x - t.lp) + (reflected - mean2)
+    let v = std.simd.f32x4.to_array(y)
+    let a_l = v[0] - v[3]
+    let a_r = v[1] + v[2]
+    let center = 0.25 * t.mix * (a_l + a_r)
+    let side = 0.25 * t.mix * t.width * (a_l - a_r)
+    (center + side, center - side)
+}
+
+/// Process the summed bass, tenor, mid and treble bridge forces once per quantum. Overwrites
+/// the first min(frames, 64) samples in each output; supports arbitrary event splits and zero
+/// input blocks for ring-out. Inputs and stereo outputs are planar, linear, nominally ±1.
+@budget(max_heap_allocs: 0)
+pub fn Soundboard2D.process_block(
+    mut b: Soundboard2D, frames: u64,
+    bass: [f32; 64], tenor: [f32; 64], mid: [f32; 64], treble: [f32; 64],
+    mut out_l: [f32; 64], mut out_r: [f32; 64],
+) {
+    let count = if frames < 64 { frames } else { 64 }
+    let h = b.head
+    let zero = std.simd.f32x4.splat(0.0)
+    for i in 0..count {
+        let input = std.simd.f32x4.from_array([bass[i], tenor[i], mid[i], treble[i]])
+        // A non-finite voice must not poison the long-lived shared resonators. Leave generous
+        // headroom for unnormalized summed forces while keeping even the modal states in range.
+        let valid = std.simd.f32x4.abs(input) < std.simd.f32x4.splat(1.0e24)
+        let x = std.simd.f32x4.select(valid, input, zero)
+        b.raw[h & 63] = x
+        if (h & 1) == 0 {
+            b.half[(h >> 1) & 63] = sb_down(b.raw, h)
+            if (h & 3) == 0 {
+                let drive = sb_down(b.half, h >> 1)
+                if (h & 63) == 0 {
+                    let bias = denorm_bias4()
+                    drive = drive + bias
+                    b.tail.loss = b.tail.loss + bias
+                    b.tail.lp = b.tail.lp + bias
+                    b.tail.ap = b.tail.ap + bias
+                    for p in mut b.paths { p.l = denorm_guard(p.l); p.r = denorm_guard(p.r) }
+                    for k in 0..4 { b.eq_l[k].flush_denorm(); b.eq_r[k].flush_denorm() }
+                }
+                b.plate[(h >> 2) & 63] = sb_plate(mut b.modes, drive)
+            }
+            b.up[(h >> 1) & 63] = sb_up(b.plate, h >> 1)
+        }
+        let wet = sb_up(b.up, h)
+        let (direct_l, direct_r) = sb_direct(b, h, x)
+        let l = direct_l + std.simd.f32x4.lane(wet, 0)
+        let r = direct_r + std.simd.f32x4.lane(wet, 1)
+        b.history[h] = 0.5 * (l + r)
+        let (el, er) = sb_images(mut b.paths, b.history, h)
+        let (dl, dr) = sb_diffuse(mut b.tail, h, l, r)
+        l += el + dl
+        r += er + dr
+        for k in 0..4 {
+            l = b.eq_l[k].step(l)
+            r = b.eq_r[k].step(r)
+        }
+        out_l[i] = if b.swap { r } else { l }
+        out_r[i] = if b.swap { l } else { r }
+        h = (h + 1) & 2047
+    }
+    b.head = h
+}
+
+test "soundboard: continuous bridge motion, plate frequencies and wood loss" {
+    let prev = Soundboard2D.bridge_weights(21)
+    for k in 21..109 {
+        let v = Soundboard2D.bridge_weights(k.to_u8())
+        assert (v[0] + v[1] + v[2] + v[3] - 1.0).abs() < 1.0e-6
+        for j in 0..4 {
+            assert v[j] >= 0.0 && (v[j] - prev[j]).abs() < 0.09
+        }
+        prev = v
+    }
+    let anchors: [u8; 4] = [30, 47, 65, 92]
+    for i in 0..4 { assert Soundboard2D.bridge_weights(anchors[i])[i] == 1.0 }
+    for c in [SoundboardConfig.grand(), SoundboardConfig.upright()] {
+        let first = sb_frequency(c, 1.0, 1.0)
+        let last = sb_frequency(c, 9.0, 16.0)
+        assert first > 40.0 && first < 105.0
+        assert last > 1550.0 && last < 4800.0
+        let lo = sb_decay(c, first, 1.0, 1.0)
+        let hi = sb_decay(c, last, 9.0, 16.0)
+        assert lo >= 0.080 && lo <= 0.400
+        assert hi >= 0.015 && hi <= 0.040
+    }
+}
+
+test "soundboard: bass and treble separate, stereo impulse decorrelates and dies away" {
+    for c in [SoundboardConfig.grand(), SoundboardConfig.upright()] {
+        let b = Soundboard2D.new(c)
+        let zone: [[f32; 64]; 4] = [[0.0; 64]; 4]
+        let l: [f32; 64] = [0.0; 64]
+        let r: [f32; 64] = [0.0; 64]
+        for z in 0..4 {
+            b.reset()
+            zone[z][0] = 1.0
+            let ll: f64 = 0.0
+            let rr: f64 = 0.0
+            let lr: f64 = 0.0
+            let body: f64 = 0.0
+            let late: f64 = 0.0
+            for block in 0..300 {
+                b.process_block(64, zone[0], zone[1], zone[2], zone[3], mut l, mut r)
+                zone[z][0] = 0.0
+                if block == 0 && z == 0 { assert l[0].abs() > 0.25 && r[0].abs() < 0.001 }
+                if block == 0 && z == 3 { assert r[0].abs() > 0.25 && l[0].abs() < 0.001 }
+                for i in 0..64 {
+                    let x = l[i].to_f64()
+                    let y = r[i].to_f64()
+                    ll += x * x
+                    rr += y * y
+                    lr += x * y
+                    if block >= 18 && block < 60 { body += x * x + y * y }
+                    if block >= 150 { late += x * x + y * y }
+                }
+            }
+            assert std.f64.is_finite(ll + rr) && ll + rr < 6.0
+            assert body > 1.0e-9 && late < 0.001 * body
+            assert lr.abs() < 0.85 * std.f64.sqrt(ll * rr)
+            if z == 0 { assert ll > 1.8 * rr }
+            if z == 3 { assert rr > 1.8 * ll }
+        }
+    }
+}
+
+test "soundboard: distinct plate, discrete images and diffuse returns" {
+    let dry = SoundboardConfig { body: 0.0, early: 0.0, diffuse: 0.0 }
+    let b = Soundboard2D.new(dry)
+    let x: [f32; 64] = [0.0; 64]
+    let z: [f32; 64] = [0.0; 64]
+    let dl: [f32; 64] = [0.0; 64]
+    let dr: [f32; 64] = [0.0; 64]
+    let l: [f32; 64] = [0.0; 64]
+    let r: [f32; 64] = [0.0; 64]
+    for k in 0..3 {
+        let c = dry
+        if k == 0 { c.body = 1.0 }
+        if k == 1 { c.early = 1.0 }
+        if k == 2 { c.diffuse = 1.0 }
+        let wet = Soundboard2D.new(c)
+        b.reset()
+        x[0] = 1.0
+        let early: f32 = 0.0
+        let late: f32 = 0.0
+        for block in 0..75 {
+            b.process_block(64, z, x, z, z, mut dl, mut dr)
+            wet.process_block(64, z, x, z, z, mut l, mut r)
+            x[0] = 0.0
+            for i in 0..64 {
+                let a = l[i] - dl[i]
+                let d = r[i] - dr[i]
+                if block < 17 { early += a * a + d * d }
+                if block >= 30 { late += a * a + d * d }
+            }
+        }
+        assert early > 0.0001
+        if k == 0 { assert late > 0.000001 }
+        if k == 1 { assert late < 0.000001 }
+    }
+}
+
+test "soundboard: event splits, reset, mono and microphone swap are sample exact" {
+    let b = Soundboard2D.new(SoundboardConfig.grand())
+    let rev = Soundboard2D.new(SoundboardConfig { swap_mics: true })
+    let mono = Soundboard2D.new(SoundboardConfig { mic_width: 0.0 })
+    let x: [f32; 64] = [0.0; 64]
+    let chunk: [f32; 64] = [0.0; 64]
+    let full_l: [f32; 64] = [0.0; 64]
+    let full_r: [f32; 64] = [0.0; 64]
+    let l: [f32; 64] = [0.0; 64]
+    let r: [f32; 64] = [0.0; 64]
+    let seed: u64 = 481
+    for block in 0..48 {
+        if block == 22 {
+            b.reset()
+            rev = Soundboard2D.new(SoundboardConfig { swap_mics: true })
+        }
+        for i in 0..64 { x[i] = rng_bipolar(mut seed) }
+        b.process_block(64, x, x, x, x, mut full_l, mut full_r)
+        let split = 1 + block
+        let start: u64 = 0
+        for n in [split, 64 - split] {
+            for j in 0..n { chunk[j] = x[start + j] }
+            rev.process_block(n, chunk, chunk, chunk, chunk, mut l, mut r)
+            for j in 0..n { assert l[j] == full_r[start + j] && r[j] == full_l[start + j] }
+            start += n
+        }
+        mono.process_block(64, x, x, x, x, mut l, mut r)
+        for i in 0..64 { assert l[i] == r[i] }
+    }
+}
+
+test "soundboard: worst-case feedback stays bounded and allocation free" {
+    let b = Soundboard2D.new(SoundboardConfig.grand())
+    let c = SoundboardConfig {
+        is_upright: true, size: 0.92, ribs: 1.0, crown: 1.0, low_ms: 400.0, high_ms: 40.0
+        lid: 1.0, body: 1.0, mic_width: 1.5, mic_dist: 0.15, early: 1.0, diffuse: 1.0
+        hp_hz: 16.0, shelf_db: 9.0, warmth_db: 9.0, presence_db: 9.0
+    }
+    let x: [f32; 64] = [0.0; 64]
+    let z: [f32; 64] = [0.0; 64]
+    let l: [f32; 64] = [0.0; 64]
+    let r: [f32; 64] = [0.0; 64]
+    let seed: u64 = 1784
+    b.process_block(64, x, x, x, x, mut l, mut r)
+    let allocs = std.perf.heap_allocs()
+    let copies = std.perf.buffer_copies()
+    b.reset()
+    b.set_config(c)
+    for block in 0..900 {
+        if block < 450 {
+            for i in 0..64 { x[i] = 0.2 * rng_bipolar(mut seed) }
+            if block == 1 { x[0] = std.f32.from_bits(0x7FC00000); x[2] = std.f32.from_bits(0x7F800000) }
+            b.process_block(64, x, x, x, x, mut l, mut r)
+        } else {
+            b.process_block(64, z, z, z, z, mut l, mut r)
+        }
+        for i in 0..64 {
+            assert std.f32.is_finite(l[i]) && std.f32.is_finite(r[i])
+            let peak = l[i].abs() + r[i].abs()
+            assert peak < 12.0
+            if block > 880 { assert peak < 0.0001 }
+        }
+    }
+    assert std.perf.heap_allocs() == allocs && std.perf.buffer_copies() == copies
+}

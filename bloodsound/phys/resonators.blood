@@ -1,0 +1,560 @@
+/// Zero-allocation SIMD modal resonator bank, nonlinear Hunt-Crossley/Stulov contact exciter,
+/// shaped-noise exciter, and stereo `BodyResonator` (`namespace sounds`, `caps: []`).
+namespace bloodsound
+
+/// Arbitrary-size `simd<f32, 4>` damped magic-circle modal resonator bank.
+/// Uses `eps = 2 * sin(pi * f / SR)` (`det == 1` rotation) and `f64`-computed per-sample decay
+/// radii so 27.5 Hz A0 modes keep sub-0.01-cent tuning and accurate 20+ s T60 with zero drift.
+/// Injecting `exc` scales by `cos(w/2)` so output `-x` has exact impulse amplitude `weight * exc`.
+pub struct ModeBank {
+    priv cap_quads: u64
+    priv active_quads: u64
+    priv x: Vec<simd<f32, 4>>
+    priv y: Vec<simd<f32, 4>>
+    priv eps: Vec<simd<f32, 4>>
+    priv r_cur: Vec<simd<f32, 4>>
+    priv r_open: Vec<simd<f32, 4>>
+    priv in_g: Vec<simd<f32, 4>>
+    priv disp_g: Vec<simd<f32, 4>>
+    priv out_l: Vec<simd<f32, 4>>
+    priv out_r: Vec<simd<f32, 4>>
+}
+
+pub fn ModeBank.new(max_modes: u64) -> ModeBank {
+    let quads = if max_modes == 0 { 1 } else { (max_modes + 3) / 4 }
+    let z = std.simd.f32x4.splat(0.0)
+    ModeBank {
+        cap_quads: quads
+        active_quads: 0
+        x: Vec.filled(quads, z)
+        y: Vec.filled(quads, z)
+        eps: Vec.filled(quads, z)
+        r_cur: Vec.filled(quads, z)
+        r_open: Vec.filled(quads, z)
+        in_g: Vec.filled(quads, z)
+        disp_g: Vec.filled(quads, z)
+        out_l: Vec.filled(quads, z)
+        out_r: Vec.filled(quads, z)
+    }
+}
+
+@inline
+pub fn ModeBank.max_modes(b: ModeBank) -> u64 { b.cap_quads * 4 }
+
+@inline
+pub fn ModeBank.active_quads(b: ModeBank) -> u64 { b.active_quads }
+
+/// Clears oscillator states while keeping configured mode coefficients.
+pub fn ModeBank.clear_state(mut b: ModeBank) {
+    let z = std.simd.f32x4.splat(0.0)
+    for v in mut b.x { v = z }
+    for v in mut b.y { v = z }
+}
+
+/// Resets and disables all modes.
+pub fn ModeBank.reset(mut b: ModeBank) {
+    let z = std.simd.f32x4.splat(0.0)
+    for v in mut b.x { v = z }
+    for v in mut b.y { v = z }
+    for v in mut b.eps { v = z }
+    for v in mut b.r_cur { v = z }
+    for v in mut b.r_open { v = z }
+    for v in mut b.in_g { v = z }
+    for v in mut b.disp_g { v = z }
+    for v in mut b.out_l { v = z }
+    for v in mut b.out_r { v = z }
+    b.active_quads = 0
+}
+
+/// Sets the active quad count (clamped to capacity) after configuring modes via `set_mode`.
+pub fn ModeBank.set_active_modes(mut b: ModeBank, count: u64) {
+    let q = (count + 3) / 4
+    b.active_quads = if q > b.cap_quads { b.cap_quads } else { q }
+}
+
+/// Configures one mode slot `idx` (0-alloc). `hz` outside `(5, PHYS_NYQ_LIMIT)` disables the lane.
+/// `in_weight` drives `y` (velocity); `disp_weight` sums `-x` in `step_excited_disp`;
+/// `gain_l`/`gain_r` sum `-x` to stereo output.
+pub fn ModeBank.set_mode(
+    mut b: ModeBank,
+    idx: u64,
+    hz: f64,
+    t60_s: f64,
+    in_weight: f32,
+    disp_weight: f32,
+    gain_l: f32,
+    gain_r: f32,
+) {
+    let q = idx >> 2
+    if q >= b.cap_quads { return }
+    let lane = idx & 3
+    let ea = std.simd.f32x4.to_array(b.eps[q])
+    let ra = std.simd.f32x4.to_array(b.r_open[q])
+    let ia = std.simd.f32x4.to_array(b.in_g[q])
+    let da = std.simd.f32x4.to_array(b.disp_g[q])
+    let la = std.simd.f32x4.to_array(b.out_l[q])
+    let rra = std.simd.f32x4.to_array(b.out_r[q])
+    if hz > 5.0 && hz < PHYS_NYQ_LIMIT.to_f64() && t60_s > 0.0002 {
+        let hw = std.f64.PI * hz / SR_F64
+        let ep = (2.0 * std.f64.sin(hw)).to_f32()
+        let ch = std.f64.cos(hw).to_f32()
+        let rad = t60_to_radius(t60_s)
+        ea[lane] = ep
+        ra[lane] = rad
+        ia[lane] = in_weight * ch
+        da[lane] = -disp_weight
+        la[lane] = -gain_l
+        rra[lane] = -gain_r
+    } else {
+        ea[lane] = 0.0
+        ra[lane] = 0.0
+        ia[lane] = 0.0
+        da[lane] = 0.0
+        la[lane] = 0.0
+        rra[lane] = 0.0
+    }
+    b.eps[q] = std.simd.f32x4.from_array(ea)
+    let rv = std.simd.f32x4.from_array(ra)
+    b.r_open[q] = rv
+    b.r_cur[q] = rv
+    b.in_g[q] = std.simd.f32x4.from_array(ia)
+    b.disp_g[q] = std.simd.f32x4.from_array(da)
+    b.out_l[q] = std.simd.f32x4.from_array(la)
+    b.out_r[q] = std.simd.f32x4.from_array(rra)
+    if q + 1 > b.active_quads { b.active_quads = q + 1 }
+}
+
+/// Sets the initial velocity/amplitude of mode `idx` directly (so `-x` swings with peak `amp`).
+pub fn ModeBank.set_state_amp(mut b: ModeBank, idx: u64, hz: f64, amp: f32, phase_rad: f64) {
+    let q = idx >> 2
+    if q >= b.cap_quads { return }
+    let lane = idx & 3
+    let xa = std.simd.f32x4.to_array(b.x[q])
+    let ya = std.simd.f32x4.to_array(b.y[q])
+    let hw = std.f64.PI * hz / SR_F64
+    xa[lane] = (-amp.to_f64() * std.f64.sin(phase_rad)).to_f32()
+    ya[lane] = (amp.to_f64() * std.f64.cos(phase_rad + hw)).to_f32()
+    b.x[q] = std.simd.f32x4.from_array(xa)
+    b.y[q] = std.simd.f32x4.from_array(ya)
+}
+
+/// Multiplies every active mode's open-string decay radius by `extra_radius` (`1.0` = undamped,
+/// `< 1.0` = damper applied or half-pedaled). Restoring `1.0` cleanly re-opens the string.
+pub fn ModeBank.apply_damper_radius(mut b: ModeBank, extra_radius: f32) {
+    let er = std.simd.f32x4.splat(clamp_f32(extra_radius, 0.0, 1.0))
+    for q in 0..b.active_quads {
+        b.r_cur[q] = b.r_open[q] * er
+    }
+}
+
+/// Applies frequency-tilted damper damping (`extra_lo` at quad 0, `extra_hi` at highest active quad).
+pub fn ModeBank.apply_damper_tilt(mut b: ModeBank, r_lo: f32, r_hi: f32) {
+    let nq = b.active_quads
+    if nq == 0 { return }
+    let denom = if nq > 1 { (nq - 1).to_f32() } else { 1.0 }
+    for q in 0..nq {
+        let t = q.to_f32() / denom
+        let er = std.simd.f32x4.splat(clamp_f32(lerp_f32(r_lo, r_hi, t), 0.0, 1.0))
+        b.r_cur[q] = b.r_open[q] * er
+    }
+}
+
+/// Returns weighted string displacement `sum(disp_weight * (-x))` without advancing.
+@inline
+pub fn ModeBank.displacement(b: ModeBank) -> f32 {
+    let acc = std.simd.f32x4.splat(0.0)
+    for q in 0..b.active_quads {
+        acc = std.simd.f32x4.fma(b.x[q], b.disp_g[q], acc)
+    }
+    std.simd.f32x4.reduce_add(acc)
+}
+
+/// Advances one sample with scalar excitation `exc`, returning `(out_l, out_r, disp)`.
+@inline
+pub fn ModeBank.step_excited_disp(mut b: ModeBank, exc: f32, inject_denorm: bool) -> (f32, f32, f32) {
+    let ev = std.simd.f32x4.splat(exc)
+    let bias = if inject_denorm { denorm_bias4() } else { std.simd.f32x4.splat(0.0) }
+    let zero = std.simd.f32x4.splat(0.0)
+    let sl = zero
+    let sr = zero
+    let sd = zero
+    for q in 0..b.active_quads {
+        let ep = b.eps[q]
+        let r = b.r_cur[q]
+        let x0 = b.x[q]
+        let y0 = std.simd.f32x4.fma(b.in_g[q], ev, b.y[q]) + bias
+        let rx = std.simd.f32x4.fma(zero - ep, y0, x0)
+        let ry = std.simd.f32x4.fma(ep, rx, y0)
+        let x1 = rx * r
+        let y1 = ry * r
+        b.x[q] = x1
+        b.y[q] = y1
+        sl = std.simd.f32x4.fma(x1, b.out_l[q], sl)
+        sr = std.simd.f32x4.fma(x1, b.out_r[q], sr)
+        sd = std.simd.f32x4.fma(x1, b.disp_g[q], sd)
+    }
+    (std.simd.f32x4.reduce_add(sl), std.simd.f32x4.reduce_add(sr), std.simd.f32x4.reduce_add(sd))
+}
+
+/// Advances one sample with scalar excitation `exc`, returning `(out_l, out_r)`.
+@inline
+pub fn ModeBank.step_excited(mut b: ModeBank, exc: f32, inject_denorm: bool) -> (f32, f32) {
+    let (l, r, _) = b.step_excited_disp(exc, inject_denorm)
+    (l, r)
+}
+
+/// Register-resident free-decay block step: accumulates `frames` (`<= 64`) of stereo output into
+/// `acc_l[0..frames]` and `acc_r[0..frames]` with zero per-sample heap/Vec coefficient reloads.
+@budget(max_heap_allocs: 0)
+pub fn ModeBank.add_block_free(mut b: ModeBank, frames: u64, mut acc_l: [f32; 64], mut acc_r: [f32; 64]) {
+    let n = if frames > 64 { 64 } else { frames }
+    let zero = std.simd.f32x4.splat(0.0)
+    let bias = denorm_bias4()
+    for q in 0..b.active_quads {
+        let ep = b.eps[q]
+        let neg_ep = zero - ep
+        let r = b.r_cur[q]
+        let gl = b.out_l[q]
+        let gr = b.out_r[q]
+        let x = b.x[q] + bias
+        let y = b.y[q]
+        for i in 0..n {
+            let rx = std.simd.f32x4.fma(neg_ep, y, x)
+            let ry = std.simd.f32x4.fma(ep, rx, y)
+            x = rx * r
+            y = ry * r
+            acc_l[i] = acc_l[i] + std.simd.f32x4.reduce_add(x * gl)
+            acc_r[i] = acc_r[i] + std.simd.f32x4.reduce_add(x * gr)
+        }
+        b.x[q] = x
+        b.y[q] = y
+    }
+}
+
+/// Scales all oscillator states (used for smooth voice-steal fade or emergency clamp).
+pub fn ModeBank.scale_state(mut b: ModeBank, factor: f32) {
+    let fv = std.simd.f32x4.splat(factor)
+    for q in 0..b.active_quads {
+        b.x[q] = b.x[q] * fv
+        b.y[q] = b.y[q] * fv
+    }
+}
+
+/// Approximate peak energy (`max |x| + |y|` weighted by output gain) for voice stealing / sleep.
+pub fn ModeBank.energy_hint(b: ModeBank) -> f32 {
+    let zero = std.simd.f32x4.splat(0.0)
+    let acc = zero
+    for q in 0..b.active_quads {
+        let x = b.x[q]
+        let y = b.y[q]
+        let gl = b.out_l[q]
+        let gr = b.out_r[q]
+        let g2 = gl * gl + gr * gr
+        acc = std.simd.f32x4.fma(x * x + y * y, g2, acc)
+    }
+    std.simd.f32x4.reduce_add(acc)
+}
+
+/// Nonlinear Hunt-Crossley + Stulov viscoelastic hysteresis impact exciter (56 bytes, `Copy`).
+/// Models piano felt hammers, felt strips, Rhodes neoprene tips, and keyboard stem bottom-outs.
+@derive(Copy, Eq, Show)
+pub struct ContactExciter {
+    pub pos: f64 = 0.0
+    pub vel: f64 = 0.0
+    pub prev_comp: f64 = 0.0
+    pub hyst: f32 = 0.0
+    pub inv_mass: f32 = 100.0
+    pub stiff: f32 = 1.0e8
+    pub exp_p: f32 = 2.5
+    pub damp_mu: f32 = 0.0
+    pub hyst_eps: f32 = 0.0
+    pub hyst_decay: f32 = 0.9
+    pub active: bool = false
+    pub touched: bool = false
+}
+
+pub fn ContactExciter.strike(
+    mut c: ContactExciter,
+    v0: f32,
+    mass_kg: f32,
+    stiff: f32,
+    exp_p: f32,
+    damp_mu: f32,
+    hyst_eps: f32,
+    hyst_tau_s: f32,
+    substeps: u32,
+) {
+    let ss = if substeps == 0u32 { 1u32 } else { substeps }
+    let dt = 1.0 / (SR_F32 * ss.to_f32())
+    c.pos = 0.0
+    c.vel = clamp_f32(v0, 0.0, 20.0).to_f64()
+    c.prev_comp = 0.0
+    c.hyst = 0.0
+    c.inv_mass = 1.0 / clamp_f32(mass_kg, 1.0e-5, 1.0)
+    c.stiff = clamp_f32(stiff, 1.0, 1.0e14)
+    c.exp_p = clamp_f32(exp_p, 1.0, 5.0)
+    c.damp_mu = clamp_f32(damp_mu, 0.0, 500.0)
+    c.hyst_eps = clamp_f32(hyst_eps, 0.0, 0.98)
+    let tau = clamp_f32(hyst_tau_s, 1.0e-5, 0.05)
+    c.hyst_decay = fast_exp(-dt / tau)
+    c.active = v0 > 0.0
+    c.touched = false
+}
+
+/// Steps the hammer one audio sample (with `substeps` symplectic Euler sub-iterations) against
+/// target displacement `target_y` (meters). Returns average contact force (Newtons, `>= 0`).
+@inline
+pub fn ContactExciter.step(mut c: ContactExciter, target_y: f64, substeps: u32) -> f32 {
+    if !c.active { return 0.0 }
+    let ss = if substeps == 0u32 { 1u32 } else { substeps }
+    let dt = 1.0 / (SR_F64 * ss.to_f64())
+    let inv_dt = SR_F64 * ss.to_f64()
+    let f_sum: f64 = 0.0
+    let inv_m = c.inv_mass.to_f64()
+    let k = c.stiff.to_f64()
+    let p = c.exp_p.to_f64()
+    let mu = c.damp_mu.to_f64()
+    let he = c.hyst_eps.to_f64()
+    let hd = c.hyst_decay.to_f64()
+    let h = c.hyst.to_f64()
+    for _ in 0..ss.to_u64() {
+        c.pos = c.pos + c.vel * dt
+        let comp = c.pos - target_y
+        let force: f64 = if comp > 0.0 {
+            c.touched = true
+            let dcomp = (comp - c.prev_comp) * inv_dt
+            let base = k * std.f64.pow(clamp_f64(comp, 0.0, 0.02), p)
+            // Stulov hereditary felt memory + Hunt-Crossley velocity damping.
+            h = hd * h + (1.0 - hd) * base
+            let stulov = base - he * h
+            let hc = 1.0 + mu * dcomp
+            let raw = stulov * clamp_f64(hc, 0.0, 4.0)
+            if raw > 0.0 { clamp_f64(raw, 0.0, 5000.0) } else { 0.0 }
+        } else {
+            h = hd * h
+            0.0
+        }
+        c.prev_comp = if comp > 0.0 { comp } else { 0.0 }
+        c.vel = c.vel - force * inv_m * dt
+        f_sum = f_sum + force
+    }
+    c.hyst = h.to_f32()
+    if c.touched && c.vel < 0.0 && c.pos < target_y - 0.002 {
+        c.active = false
+    }
+    (f_sum / ss.to_f64()).to_f32()
+}
+
+/// Deterministic shaped-noise exciter (white/pink blend + `CytomicSvf` + asymmetric attack/decay).
+/// Powers felt brush, damper lift/drop, pedal whoosh, keyboard micro-transients, and swishes.
+pub struct NoiseExciter {
+    priv rng: u64
+    priv p0: f32
+    priv p1: f32
+    priv p2: f32
+    priv env: f32
+    priv atk_rem: u32
+    priv atk_step: f32
+    priv dec_mul: f32
+    priv gain: f32
+    priv pink_mix: f32
+    priv mode: SvfMode
+    priv svf: CytomicSvf
+}
+
+pub fn NoiseExciter.new(seed: u64) -> NoiseExciter {
+    NoiseExciter {
+        rng: if seed == 0 { 0x9E37_79B9_7F4A_7C15 } else { seed }
+        p0: 0.0, p1: 0.0, p2: 0.0
+        env: 0.0, atk_rem: 0u32, atk_step: 0.0, dec_mul: 0.99
+        gain: 0.0, pink_mix: 0.5, mode: .BandPass
+        svf: CytomicSvf.new(1000.0, 1.0)
+    }
+}
+
+pub fn NoiseExciter.reset(mut n: NoiseExciter, seed: u64) {
+    n.rng = if seed == 0 { 0x9E37_79B9_7F4A_7C15 } else { seed }
+    n.p0 = 0.0; n.p1 = 0.0; n.p2 = 0.0
+    n.env = 0.0; n.atk_rem = 0u32; n.gain = 0.0
+    n.svf.ic1eq = 0.0; n.svf.ic2eq = 0.0
+}
+
+pub fn NoiseExciter.trigger(
+    mut n: NoiseExciter,
+    gain: f32,
+    attack_ms: f32,
+    decay_ms: f32,
+    cutoff_hz: f32,
+    q: f32,
+    pink_mix: f32,
+    mode: SvfMode,
+) {
+    let atk_n = (clamp_f32(attack_ms, 0.05, 500.0) * 0.001 * SR_F32).to_u32()
+    let an = if atk_n == 0u32 { 1u32 } else { atk_n }
+    n.atk_rem = an
+    n.atk_step = (1.0 - n.env) / an.to_f32()
+    let dec_s = clamp_f32(decay_ms, 0.3, 4000.0) * 0.001
+    n.dec_mul = t60_to_radius(dec_s.to_f64())
+    n.gain = clamp_f32(gain, 0.0, 4.0)
+    n.pink_mix = clamp_f32(pink_mix, 0.0, 1.0)
+    n.mode = mode
+    n.svf.set_params(cutoff_hz, q)
+}
+
+@inline
+pub fn NoiseExciter.set_filter(mut n: NoiseExciter, cutoff_hz: f32, q: f32) {
+    n.svf.set_params(cutoff_hz, q)
+}
+
+@inline
+pub fn NoiseExciter.step(mut n: NoiseExciter) -> f32 {
+    if n.gain <= 0.0 || (n.atk_rem == 0u32 && n.env < 1.0e-5) {
+        n.env = 0.0
+        return 0.0
+    }
+    if n.atk_rem > 0u32 {
+        n.env = clamp_f32(n.env + n.atk_step, 0.0, 1.0)
+        n.atk_rem -= 1u32
+    } else {
+        n.env = n.env * n.dec_mul
+    }
+    let w = rng_bipolar(mut n.rng)
+    // Compact 3-state Paul Kellet pink approximation.
+    n.p0 = 0.997 * n.p0 + w * 0.029
+    n.p1 = 0.985 * n.p1 + w * 0.032
+    n.p2 = 0.950 * n.p2 + w * 0.048
+    let pink = (n.p0 + n.p1 + n.p2 + w * 0.1848) * 1.8
+    let src = lerp_f32(w, pink, n.pink_mix)
+    n.svf.step(n.mode, src) * n.env * n.gain
+}
+
+/// Compact stereo 4-line Hadamard early-body diffuser + modal bank for soundboards, cabinets,
+/// and resonant enclosures (e.g. piano rim, upright back-post, aluminum/plastic keyboard case).
+pub struct BodyResonator {
+    pub modes: ModeBank
+    priv d0: DelayLine
+    priv d1: DelayLine
+    priv d2: DelayLine
+    priv d3: DelayLine
+    priv lp: [OnePole; 4]
+    priv lens: [u64; 4]
+    priv fb: f32
+    priv diff_mix: f32
+}
+
+pub fn BodyResonator.new(max_modes: u64, lens: [u64; 4], fb: f32, damp_hz: f32, diff_mix: f32) -> BodyResonator {
+    let l0 = OnePole {}; l0.set_lp(damp_hz)
+    let l1 = OnePole {}; l1.set_lp(damp_hz)
+    let l2 = OnePole {}; l2.set_lp(damp_hz)
+    let l3 = OnePole {}; l3.set_lp(damp_hz)
+    BodyResonator {
+        modes: ModeBank.new(max_modes)
+        d0: DelayLine.new(lens[0] + 16)
+        d1: DelayLine.new(lens[1] + 16)
+        d2: DelayLine.new(lens[2] + 16)
+        d3: DelayLine.new(lens[3] + 16)
+        lp: [l0, l1, l2, l3]
+        lens
+        fb: clamp_f32(fb, 0.0, 0.96)
+        diff_mix: clamp_f32(diff_mix, 0.0, 1.0)
+    }
+}
+
+pub fn BodyResonator.set_diffuser(mut b: BodyResonator, fb: f32, damp_hz: f32, diff_mix: f32) {
+    b.fb = clamp_f32(fb, 0.0, 0.96)
+    b.diff_mix = clamp_f32(diff_mix, 0.0, 1.0)
+    for f in mut b.lp { f.set_lp(damp_hz) }
+}
+
+pub fn BodyResonator.reset(mut b: BodyResonator) {
+    b.modes.clear_state()
+    b.d0.reset(); b.d1.reset(); b.d2.reset(); b.d3.reset()
+    for f in mut b.lp { f.reset() }
+}
+
+@inline
+pub fn BodyResonator.step(mut b: BodyResonator, in_l: f32, in_r: f32, inject_denorm: bool) -> (f32, f32) {
+    let mono = 0.5 * (in_l + in_r)
+    let (ml, mr) = b.modes.step_excited(mono, inject_denorm)
+    if b.diff_mix <= 0.0001 { return (ml, mr) }
+    let r0 = b.lp[0].step(b.d0.read_int(b.lens[0]))
+    let r1 = b.lp[1].step(b.d1.read_int(b.lens[1]))
+    let r2 = b.lp[2].step(b.d2.read_int(b.lens[2]))
+    let r3 = b.lp[3].step(b.d3.read_int(b.lens[3]))
+    // Orthogonal 4x4 Hadamard (scaled by 0.5).
+    let s0 = 0.5 * (r0 + r1 + r2 + r3)
+    let s1 = 0.5 * (r0 - r1 + r2 - r3)
+    let s2 = 0.5 * (r0 + r1 - r2 - r3)
+    let s3 = 0.5 * (r0 - r1 - r2 + r3)
+    let bias = if inject_denorm { DENORM_BIAS } else { 0.0 }
+    b.d0.push(in_l + b.fb * s0 + bias)
+    b.d1.push(in_r + b.fb * s1)
+    b.d2.push(in_l * 0.7 - in_r * 0.3 + b.fb * s2)
+    b.d3.push(in_r * 0.7 - in_l * 0.3 + b.fb * s3)
+    let dl = 0.5 * (s0 + s2) * b.diff_mix
+    let dr = 0.5 * (s1 + s3) * b.diff_mix
+    (ml + dl, mr + dr)
+}
+
+test "phys.primitives: ModeBank magic-circle accuracy at 27.5 Hz..18 kHz and 20 s T60" {
+    let mb = ModeBank.new(8)
+    mb.set_mode(0, 27.5, 20.0, 1.0, 1.0, 1.0, 1.0)
+    mb.set_mode(1, 18000.0, 0.05, 1.0, 0.0, 0.0, 1.0)
+    // Unit impulse at frame 0.
+    let (l0, r0, _) = mb.step_excited_disp(1.0, false)
+    assert std.f32.is_finite(l0) && std.f32.is_finite(r0)
+    let pk_early: f32 = l0.abs()
+    let pk_18k: f32 = (r0 - l0).abs()
+    let al: [f32; 64] = [0.0; 64]
+    let ar: [f32; 64] = [0.0; 64]
+    let pk_late: f32 = 0.0
+    // Run 2.0 s = 1500 blocks of 64 frames; 20 s T60 drops by 6.0 dB (factor 0.5012) in 2.0 s.
+    for blk in 0..1500 {
+        for i in 0..64 { al[i] = 0.0; ar[i] = 0.0 }
+        mb.add_block_free(64, mut al, mut ar)
+        for i in 0..64 {
+            let a = al[i].abs()
+            if blk < 30 && a > pk_early { pk_early = a }
+            if blk >= 1470 && a > pk_late { pk_late = a }
+            if blk < 2 {
+                let h = (ar[i] - al[i]).abs()
+                if h > pk_18k { pk_18k = h }
+            }
+        }
+    }
+    assert (pk_early - 1.0).abs() < 0.02
+    assert (pk_18k - 1.0).abs() < 0.05
+    let ratio = pk_late / pk_early
+    // Expected 10^(-3 * 2 / 20) = 0.5012 (allow +-0.02 for f32 rounding & window center).
+    assert (ratio - 0.5012).abs() < 0.025
+}
+
+test "phys.primitives: ContactExciter velocity-dependent contact time & DelayLine Lagrange3" {
+    let soft = ContactExciter {}
+    let hard = ContactExciter {}
+    soft.strike(0.5, 0.008, 1.0e9, 2.5, 0.2, 0.25, 0.0002, 4u32)
+    hard.strike(4.0, 0.008, 1.0e9, 2.5, 0.2, 0.25, 0.0002, 4u32)
+    let c_soft: u64 = 0
+    let c_hard: u64 = 0
+    let p_soft: f32 = 0.0
+    let p_hard: f32 = 0.0
+    for _ in 0..400 {
+        let fs = soft.step(0.0, 4u32)
+        let fh = hard.step(0.0, 4u32)
+        if fs > 0.001 { c_soft += 1 }
+        if fh > 0.001 { c_hard += 1 }
+        if fs > p_soft { p_soft = fs }
+        if fh > p_hard { p_hard = fh }
+    }
+    // Nonlinear felt: harder strike produces shorter contact time and much higher peak force.
+    assert c_hard > 2 && c_hard < c_soft
+    assert p_hard > p_soft * 8.0
+
+    let dl = DelayLine.new(64)
+    for i in 0..40 {
+        dl.push(std.f64.sin(i.to_f64() * 0.1).to_f32())
+    }
+    let got = dl.read_lagrange3(5.5)
+    let want = std.f64.sin(33.5 * 0.1).to_f32()
+    assert (got - want).abs() < 1.0e-4
+}

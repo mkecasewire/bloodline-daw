@@ -1,0 +1,667 @@
+/// Compact base64-packed time-varying H+N+T v2/v4 spectral/residual tables for the four jazz horns
+/// (`trumpet`, `muted_trumpet`, `tenor_sax`, `alto_sax`). Shared grid and codec between `synth/`
+/// (runtime decoder, zero-alloc after `prepare`) and `verify/horn_fit{,_v4,_ir}.blood` (offline fitters).
+/// Strictly parametric/spectral note tables (zero raw PCM note samples); optional short FIR transfer IRs live in `horn_v4_ir.blood`.
+namespace bloodsound
+
+/// Maximum synthesized harmonics in the v2 horn engine (48 SIMD `f32x4` groups).
+pub const H2_MAX_H: u64 = 192
+/// Number of `f32x4` SIMD groups for `H2_MAX_H`.
+priv const H2_GROUPS: u64 = 48
+/// Steady harmonic envelope grid points per row (1..24 linear, 25..56 log to 192).
+pub const H2_GRID: u64 = 56
+/// Non-uniform attack/sustain trajectory keyframes per row.
+pub const H2_FRAMES: u64 = 8
+/// Harmonic-band count for time-varying trajectory deltas and release slopes.
+pub const H2_TBANDS: u64 = 16
+/// Log-spaced residual noise bands spanning 60 Hz to 19 kHz (8 SIMD `f32x4` groups).
+pub const H2_NBANDS: u64 = 32
+/// Number of `f32x4` SIMD groups for `H2_NBANDS`.
+pub const H2_NGROUPS: u64 = 8
+/// Fixed-frequency bore/bell formant curve points (60 Hz to 20 kHz, log-spaced).
+pub const H2_BODY_N: u64 = 96
+/// Harmon mute transfer-function curve points (60 Hz to 20 kHz, log-spaced).
+pub const H2_MUTE_N: u64 = 64
+/// Packed binary byte length of one `(midi, vel)` row before base64 encoding.
+pub const H2_ROW_BYTES: u64 = 304
+/// Maximum dynamic layers cached per voice.
+pub const H2_MAX_LAYERS: u64 = 4
+
+/// Magic byte `raw[0]` identifying a v4 packed row (v2 stores MIDI `0..=127` in `raw[0]`).
+pub const H4_MAGIC: u8 = 0xF4u8
+/// v4 steady harmonic envelope grid points per row (1..32 exact, 33..64 log to 192).
+pub const H4_GRID: u64 = 64
+/// v4 non-uniform attack/bloom/sustain trajectory keyframes per row (2..2200 ms).
+pub const H4_FRAMES: u64 = 16
+/// v4 harmonic-band count for time-varying trajectory deltas and release slopes (exact 1..8, log to 192).
+pub const H4_TBANDS: u64 = 20
+/// v4 Fitz-Haken bandwidth-enhancement noisiness band count (uses `H2_TBANDS` centers, atk + sus).
+pub const H4_BETA_N: u64 = 16
+/// v4 measured pitch-synchronous relative harmonic phase & coherence count (`k = 1..24`).
+pub const H4_PH_N: u64 = 24
+/// Packed binary byte length of one v4 `(midi, vel)` row before base64 encoding (808 base64 chars).
+/// Layout: 16 hdr + 64 src + 320 traj + 20 rel + 96 noise + 32 beta + 24 ph + 24 coh + 8 psync_ph.
+pub const H4_ROW_BYTES: u64 = 604
+/// v4 header flag bits (`raw[15]`).
+pub const H4_FLAG_PHASE: u8 = 1u8
+pub const H4_FLAG_BETA: u8 = 2u8
+pub const H4_FLAG_LIFE: u8 = 4u8
+pub const H4_FLAG_VIB: u8 = 8u8
+
+/// Keyframe times in milliseconds from note onset (dense across 0..80 ms).
+priv const HT2_FRAME_MS: [f32; 8] = [4.0, 12.0, 24.0, 45.0, 80.0, 150.0, 350.0, 900.0]
+/// v4 keyframe times in milliseconds from note onset (2..2200 ms, uncompressed).
+priv const HT2_V4_FRAME_MS: [f32; 16] = [
+    2.0, 5.0, 10.0, 18.0, 30.0, 48.0, 75.0, 115.0,
+    175.0, 260.0, 380.0, 550.0, 800.0, 1150.0, 1600.0, 2200.0,
+]
+/// Center harmonic numbers for the 16 trajectory/release bands (exact 1..6, then log to 192).
+priv const HT2_TBAND_H: [f32; 16] = [
+    1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 11.0,
+    15.0, 21.0, 30.0, 42.0, 60.0, 85.0, 124.0, 192.0,
+]
+/// Center harmonic numbers for the 20 v4 trajectory/release bands (exact 1..8, then log to 192).
+priv const HT2_V4_TBAND_H: [f32; 20] = [
+    1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 10.0, 13.0,
+    17.0, 22.0, 29.0, 38.0, 50.0, 66.0, 87.0, 114.0, 148.0, 192.0,
+]
+priv const HT2_B64: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+priv const HT2_N_LO: f64 = 60.0
+priv const HT2_N_HI: f64 = 19000.0
+priv const HT2_B_LO: f64 = 60.0
+priv const HT2_B_HI: f64 = 20000.0
+
+/// Harmonic number at steady-envelope grid index `g` (`0..H2_GRID`).
+pub fn h2_grid_h(g: u64) -> f64 {
+    if g < 24 { return (g + 1).to_f64() }
+    24.0 * std.f64.pow(8.0, (g - 23).to_f64() / 32.0)
+}
+
+/// Fractional steady-envelope grid coordinate for harmonic number `h >= 1.0`.
+@inline
+priv fn h2_grid_pos(h: f32) -> f32 {
+    if h <= 24.0 { return std.num.max(0.0, h - 1.0) }
+    // 32 / log2(8) = 32 / 3 = 10.6666667
+    clamp_f32(23.0 + std.f32.log2(h / 24.0) * 10.666667, 23.0, (H2_GRID - 1).to_f32())
+}
+
+/// Keyframe time in seconds for index `fi` (`0..H2_FRAMES`).
+@inline
+pub fn h2_frame_s(fi: u64) -> f32 {
+    HT2_FRAME_MS[std.num.min(fi, H2_FRAMES - 1)] * 0.001
+}
+
+/// Center harmonic number for trajectory band `tb` (`0..H2_TBANDS`).
+@inline
+pub fn h2_tband_h(tb: u64) -> f32 {
+    HT2_TBAND_H[std.num.min(tb, H2_TBANDS - 1)]
+}
+
+/// Fractional trajectory-band coordinate in `[0, H2_TBANDS - 1]` for harmonic `k` (1-based).
+@inline
+pub fn h2_tband_pos(k: f32) -> f32 {
+    if k <= 1.0 { return 0.0 }
+    if k <= 6.0 { return k - 1.0 }
+    for b in 5..(H2_TBANDS - 1) {
+        let lo = HT2_TBAND_H[b]
+        let hi = HT2_TBAND_H[b + 1]
+        if k <= hi {
+            let u = std.f32.log2(k / lo) / std.f32.log2(hi / lo)
+            return b.to_f32() + clamp_f32(u, 0.0, 1.0)
+        }
+    }
+    (H2_TBANDS - 1).to_f32()
+}
+
+/// Harmonic number at v4 steady-envelope grid index `g` (`0..H4_GRID`).
+pub fn h4_grid_h(g: u64) -> f64 {
+    if g < 32 { return (g + 1).to_f64() }
+    32.0 * std.f64.pow(6.0, (g - 31).to_f64() / 32.0)
+}
+
+/// Fractional v4 steady-envelope grid coordinate for harmonic number `h >= 1.0`.
+@inline
+priv fn h4_grid_pos(h: f32) -> f32 {
+    if h <= 32.0 { return std.num.max(0.0, h - 1.0) }
+    // 32 / log2(6) = 32 / 2.5849625 = 12.3792898
+    clamp_f32(31.0 + std.f32.log2(h / 32.0) * 12.37929, 31.0, (H4_GRID - 1).to_f32())
+}
+
+/// v4 keyframe time in seconds for index `fi` (`0..H4_FRAMES`).
+@inline
+pub fn h4_frame_s(fi: u64) -> f32 {
+    HT2_V4_FRAME_MS[std.num.min(fi, H4_FRAMES - 1)] * 0.001
+}
+
+/// Center harmonic number for v4 trajectory band `tb` (`0..H4_TBANDS`).
+@inline
+pub fn h4_tband_h(tb: u64) -> f32 {
+    HT2_V4_TBAND_H[std.num.min(tb, H4_TBANDS - 1)]
+}
+
+/// Fractional v4 trajectory-band coordinate in `[0, H4_TBANDS - 1]` for harmonic `k` (1-based).
+@inline
+priv fn h4_tband_pos(k: f32) -> f32 {
+    if k <= 1.0 { return 0.0 }
+    if k <= 8.0 { return k - 1.0 }
+    for b in 7..(H4_TBANDS - 1) {
+        let lo = HT2_V4_TBAND_H[b]
+        let hi = HT2_V4_TBAND_H[b + 1]
+        if k <= hi {
+            let u = std.f32.log2(k / lo) / std.f32.log2(hi / lo)
+            return b.to_f32() + clamp_f32(u, 0.0, 1.0)
+        }
+    }
+    (H4_TBANDS - 1).to_f32()
+}
+
+/// Quantizes Fitz-Haken noisiness `beta in [0, 0.95]` with quadratic precision near zero.
+@inline
+pub fn h4_encode_beta(beta: f32) -> u8 {
+    let u = std.f32.sqrt(clamp_f32(beta, 0.0, 0.95) / 0.95)
+    clamp_f32(std.f32.round(u * 255.0), 0.0, 255.0).to_u8()
+}
+
+/// Dequantizes a byte from [[h4_encode_beta]] back to `beta in [0, 0.95]`.
+@inline
+priv fn h4_decode_beta(q: u8) -> f32 {
+    let u = q.to_f32() / 255.0
+    u * u * 0.95
+}
+
+/// Quantizes a wrapped phase in `[-pi, pi]` into `0..=255`.
+@inline
+pub fn h4_encode_phase(rad: f32) -> u8 {
+    let u = wrap01((rad + std.f32.PI) / std.f32.TAU)
+    (std.f32.floor(u * 256.0).to_u64() & 255u64).to_u8()
+}
+
+/// Dequantizes a byte from [[h4_encode_phase]] back to `[-pi, pi)`.
+@inline
+priv fn h4_decode_phase(q: u8) -> f32 {
+    (q.to_f32() / 256.0) * std.f32.TAU - std.f32.PI
+}
+
+/// Center frequency in Hz of residual noise band `b` (`0..H2_NBANDS`).
+pub fn h2_nband_hz(b: u64) -> f64 {
+    HT2_N_LO * std.f64.pow(HT2_N_HI / HT2_N_LO, b.to_f64() / (H2_NBANDS - 1).to_f64())
+}
+
+/// Octave spacing between adjacent residual noise bands.
+priv fn h2_nband_step_oct() -> f64 {
+    std.f64.log2(HT2_N_HI / HT2_N_LO) / (H2_NBANDS - 1).to_f64()
+}
+
+/// Lower and upper edge frequencies in Hz of residual noise band `b` (`0..H2_NBANDS`).
+pub fn h2_nband_edges(b: u64) -> (f64, f64) {
+    let fc = h2_nband_hz(b)
+    let half = std.f64.pow(2.0, 0.5 * h2_nband_step_oct())
+    (fc / half, fc * half)
+}
+
+/// Frequency in Hz of fixed-frequency body/formant point `i` (`0..H2_BODY_N`).
+pub fn h2_body_hz(i: u64) -> f64 {
+    HT2_B_LO * std.f64.pow(HT2_B_HI / HT2_B_LO, i.to_f64() / (H2_BODY_N - 1).to_f64())
+}
+
+/// Frequency in Hz of Harmon mute transfer-function point `i` (`0..H2_MUTE_N`).
+priv fn h2_mute_hz(i: u64) -> f64 {
+    HT2_B_LO * std.f64.pow(HT2_B_HI / HT2_B_LO, i.to_f64() / (H2_MUTE_N - 1).to_f64())
+}
+
+/// Encodes raw bytes to standard ASCII base64 (used by offline table fitters).
+pub fn h2_b64_encode(data: [u8]) -> str {
+    let n = data.len()
+    let out = std.bytes.Bytes.with_capacity(((n + 2) / 3) * 4)
+    let i: u64 = 0
+    while i < n {
+        let b0 = data[i].to_u32()
+        let b1 = if i + 1 < n { data[i + 1].to_u32() } else { 0u32 }
+        let b2 = if i + 2 < n { data[i + 2].to_u32() } else { 0u32 }
+        let v = (b0 << 16u32) | (b1 << 8u32) | b2
+        out.push_byte(HT2_B64.byte(((v >> 18u32) & 63u32).to_u64()))
+        out.push_byte(HT2_B64.byte(((v >> 12u32) & 63u32).to_u64()))
+        out.push_byte(if i + 1 < n { HT2_B64.byte(((v >> 6u32) & 63u32).to_u64()) } else { '=' })
+        out.push_byte(if i + 2 < n { HT2_B64.byte((v & 63u32).to_u64()) } else { '=' })
+        i += 3
+    }
+    out.to_str() ?? ""
+}
+
+@inline
+priv fn ht2_b64_val(c: u8) -> u32 {
+    if c >= 'A' && c <= 'Z' { return (c - 'A').to_u32() }
+    if c >= 'a' && c <= 'z' { return (c - 'a' + 26u8).to_u32() }
+    if c >= '0' && c <= '9' { return (c - '0' + 52u8).to_u32() }
+    if c == '+' { return 62u32 }
+    if c == '/' { return 63u32 }
+    0u32
+}
+
+/// Decodes standard ASCII base64 into `out` (stops at `out.len()`).
+priv fn h2_b64_decode_into(s: str, mut out: [u8]) -> u64 {
+    let n = s.len()
+    let cap = out.len()
+    let i: u64 = 0
+    let o: u64 = 0
+    while i + 3 < n && o < cap {
+        let c0 = s.byte(i)
+        let c1 = s.byte(i + 1)
+        let c2 = s.byte(i + 2)
+        let c3 = s.byte(i + 3)
+        let v = (ht2_b64_val(c0) << 18u32) | (ht2_b64_val(c1) << 12u32) | (ht2_b64_val(c2) << 6u32) | ht2_b64_val(c3)
+        out[o] = ((v >> 16u32) & 255u32).to_u8()
+        o += 1
+        if c2 != '=' && o < cap {
+            out[o] = ((v >> 8u32) & 255u32).to_u8()
+            o += 1
+        }
+        if c3 != '=' && o < cap {
+            out[o] = (v & 255u32).to_u8()
+            o += 1
+        }
+        i += 4
+    }
+    o
+}
+
+/// Computes minimum-phase response (radians) of a log-spaced dB curve via Bode's relation.
+priv fn h2_bode_phase(db: [f32], lo_hz: f64, hi_hz: f64) -> Vec<f32> {
+    let n = db.len()
+    let out: Vec<f32> = Vec.with_capacity(n)
+    if n < 2 {
+        for _ in 0..n { out.push(0.0) }
+        return out
+    }
+    let du = std.f64.ln(hi_hz / lo_hz) / (n - 1).to_f64()
+    for i in 0..n {
+        let s: f64 = 0.0
+        for j in 0..(n - 1) {
+            let far = (j.to_f64() + 0.5 - i.to_f64()).abs()
+            let u = 0.5 * far * du
+            let w = if far < 1.0 { 1.0 + std.f64.ln(2.0 / du) } else { -std.f64.ln(std.f64.tanh(u)) }
+            s += (db[j + 1] - db[j]).to_f64() * 0.115129255 * w
+        }
+        out.push((s / std.f64.PI).to_f32())
+    }
+    out
+}
+
+/// Parametric 4-mode mechanical key/valve click plus 32-band noise envelope (zero raw PCM).
+@derive(Copy, Eq, Show)
+pub struct HornClickSpec {
+    pub hz: [f32; 4] = [280.0, 620.0, 1450.0, 3100.0]
+    pub decay_ms: [f32; 4] = [9.0, 6.5, 4.0, 2.5]
+    pub amp: [f32; 4] = [0.0; 4]
+    pub noise_db: f32 = -42.0
+    pub noise_decay_ms: f32 = 7.0
+}
+
+/// Per-instrument acoustic & behavioral constants paired with a [[HornV2Table]].
+@derive(Eq, Show)
+pub struct HornV2Profile {
+    pub is_reed: bool = false
+    pub is_muted: bool = false
+    /// Phase-dispersion coefficient (tone-hole / bell / mute cavity smear).
+    pub smear: f32 = 0.25
+    /// Upper-partial random phase spread (radians, scaled by `drift`) to match real crest/kurtosis.
+    pub phase_rand: f32 = 0.35
+    /// Per-period lip timing jitter (radians of f0) and corner frequency Hz.
+    pub jitter_rad: f32 = 0.0
+    pub jitter_hz: f32 = 600.0
+    /// Pitch-synchronous residual modulation depth at f0 and 2*f0 (HF bands).
+    pub psync1: f32 = 0.30
+    pub psync2: f32 = 0.10
+    /// Nonlinear brassiness wave-steepening strength above `press = 0.65` (dB at top).
+    pub brassiness_db: f32 = 0.0
+    /// Subtone warmth below `press = 0.38` (dB HF rolloff, dB breath lift).
+    pub subtone_dark_db: f32 = 0.0
+    pub subtone_air_db: f32 = 0.0
+    /// Concert MIDI pitch just above the saxophone register break (0 for brass).
+    pub break_midi: f32 = 0.0
+    /// Global residual trim (dB) and attack-residual trim (dB).
+    pub res_trim_db: f32 = 0.0
+    pub atk_res_trim_db: f32 = 0.0
+    /// Fast (8-35 Hz) upper-partial shimmer depth in dB at `drift = 1.0`.
+    pub shimmer_db: f32 = 0.8
+    /// Slow (1-3 Hz) per-partial drift depth in dB at `drift = 1.0`.
+    pub slow_drift_db: f32 = 0.9
+    /// Slow pitch wander in cents at `drift = 1.0`.
+    pub waver_cents: f32 = 2.6
+    /// Vibrato loudness coupling (dB per cent).
+    pub vib_db: f32 = 0.065
+    /// Optional blowing-pressure pitch coupling (cents per unit pressure around 0.65; 0 = off).
+    pub pressure_pitch_cents: f32 = 0.0
+    /// Enables the `< 0.75 * f0` low-residual rolloff on `is_reed` profiles (e.g. flute/ocarina).
+    pub sub_f0_cut: bool = false
+    /// Parametric key/valve click.
+    pub click: HornClickSpec = HornClickSpec {}
+}
+
+/// Decoded runtime H+N+T v2 table for one acoustic horn (sorted by dynamic layer, then MIDI pitch).
+pub struct HornV2Table {
+    pub rows: u64 = 0
+    pub midi: Vec<f32> = []
+    pub rise_ms: Vec<f32> = []
+    pub psync1: Vec<f32> = []
+    pub psync2: Vec<f32> = []
+    pub layer_at: Vec<u64> = []
+    pub layer_vel: Vec<f32> = []
+    /// Steady source harmonic envelope (`rows * H2_GRID`), dB (with `body_db` subtracted).
+    pub src_db: Vec<f32> = []
+    /// Time-varying trajectory deltas (`rows * H2_FRAMES * H2_TBANDS`), dB vs steady.
+    pub traj_db: Vec<f32> = []
+    /// Release decay-rate multiplier (`rows * H2_TBANDS`).
+    pub rel_mult: Vec<f32> = []
+    /// 32-band residual noise (`rows * 3 * H2_NBANDS`: atk, sus, rel), dB vs steady total RMS.
+    pub noise_db: Vec<f32> = []
+    /// Fixed-frequency bore/bell formant curve (`H2_BODY_N`), dB, and Bode phase (rad).
+    pub body_db: Vec<f32> = []
+    pub body_ph: Vec<f32> = []
+    /// Optional staccato early-attack delta (`4 * H2_TBANDS`), dB.
+    pub stac_db: Vec<f32> = []
+    /// Optional 32-band key-click and breath-puff spectral shapes (dB, normalized peak ~0).
+    pub click_env: [f32; 32] = [-20.0; 32]
+    pub breath_env: [f32; 32] = [-20.0; 32]
+    /// Precomputed `log2` scale for `body_db` lookup.
+    pub body_scale: f32 = 11.335
+    /// True when decoded from 604-byte v4 rows (64-pt grid, 16x20 traj, beta, phases, life stats).
+    pub is_v4: bool = false
+    /// True when this table was fitted directly from muted (e.g. Harmon) recordings.
+    pub is_dedicated_mute: bool = false
+    /// Optional register-break MIDI pitch mirrored from [[HornV2Profile]] for [[steady_level]].
+    pub break_midi: f32 = 0.0
+    /// Optional base64-packed short measured bell/mute FIR IR ([[h4_fir_encode]]).
+    pub ir_b64: str = ""
+    /// Role of `ir_b64` when non-empty (defaults to `.Bell`).
+    pub ir_kind: HornIrKind = .Bell
+    /// Optional loud-layer mute FIR IR paired with `ir_b64` when `ir_kind is .Mute`.
+    pub mute_ir_loud_b64: str = ""
+    /// Signed measured onset scoop in cents (decoded for both v2 and v4 rows).
+    pub scoop_cents: Vec<f32> = []
+    /// Signed measured release pitch sag in cents (v4; 0 for v2).
+    pub rel_sag_cents: Vec<f32> = []
+    /// Measured steady crest factor in dB (decoded for both v2 and v4 rows).
+    pub crest_db: Vec<f32> = []
+    /// Per-group (8) pitch-synchronous residual phase offsets in radians (`rows * H2_NGROUPS`).
+    pub psync_ph: Vec<f32> = []
+    /// Measured per-row sustain-life RMS statistics (v4).
+    pub life_drift: Vec<f32> = []
+    pub life_shim: Vec<f32> = []
+    pub life_wander: Vec<f32> = []
+    pub life_swell: Vec<f32> = []
+    pub has_phase: Vec<bool> = []
+    pub has_beta: Vec<bool> = []
+    pub has_life: Vec<bool> = []
+    /// v4 64-point steady source harmonic envelope (`rows * H4_GRID`, dB).
+    pub src4_db: Vec<f32> = []
+    /// v4 16x20 trajectory deltas (`rows * H4_FRAMES * H4_TBANDS`, dB).
+    pub traj4_db: Vec<f32> = []
+    /// v4 20-band release decay-rate multiplier (`rows * H4_TBANDS`).
+    pub rel4_mult: Vec<f32> = []
+    /// v4 Fitz-Haken noisiness (`rows * 2 * H4_BETA_N`: atk, sus).
+    pub beta: Vec<f32> = []
+    /// v4 pitch-synchronous relative harmonic phases (`rows * H4_PH_N`, rad) & coherence (`0..1`).
+    pub rel_ph: Vec<f32> = []
+    pub ph_coh: Vec<f32> = []
+}
+
+/// Base64-packed per-instrument metadata strings passed to [[HornV2Table.decode]].
+pub struct HornV2Meta {
+    pub body: str = ""
+    pub stac: str = ""
+    pub click: str = ""
+    pub breath: str = ""
+    pub ir_b64: str = ""
+    pub ir_kind: HornIrKind = .Bell
+    pub mute_ir_loud_b64: str = ""
+    pub is_dedicated_mute: bool = false
+}
+
+/// Decodes a `HornV2Table` from base64-packed v2 (304 B) or v4 (604 B) row strings and [[HornV2Meta]].
+pub fn HornV2Table.decode(row_strs: [str], meta: HornV2Meta) -> HornV2Table {
+    let body_b64 = meta.body
+    let stac_b64 = meta.stac
+    let click_b64 = meta.click
+    let breath_b64 = meta.breath
+    let n = row_strs.len()
+    let raw: Vec<u8> = Vec.filled(H4_ROW_BYTES, 0u8)
+    let is_v4 = false
+    if n > 0 {
+        let g0 = h2_b64_decode_into(row_strs[0], mut raw.items.slice_mut(0, H4_ROW_BYTES))
+        is_v4 = g0 >= H4_ROW_BYTES && raw[0] == H4_MAGIC
+    }
+    let midi: Vec<f32> = Vec.filled(n, 60.0)
+    let rise_ms: Vec<f32> = Vec.filled(n, 24.0)
+    let psync1: Vec<f32> = Vec.filled(n, 0.3)
+    let psync2: Vec<f32> = Vec.filled(n, 0.1)
+    let scoop_cents: Vec<f32> = Vec.filled(n, 0.0)
+    let rel_sag_cents: Vec<f32> = Vec.filled(n, 0.0)
+    let crest_db: Vec<f32> = Vec.filled(n, 10.0)
+    let psync_ph: Vec<f32> = Vec.filled(if is_v4 { n * H2_NGROUPS } else { 0 }, 0.0)
+    let life_drift: Vec<f32> = Vec.filled(if is_v4 { n } else { 0 }, 0.0)
+    let life_shim: Vec<f32> = Vec.filled(if is_v4 { n } else { 0 }, 0.0)
+    let life_wander: Vec<f32> = Vec.filled(if is_v4 { n } else { 0 }, 0.0)
+    let life_swell: Vec<f32> = Vec.filled(if is_v4 { n } else { 0 }, 0.0)
+    let has_phase: Vec<bool> = Vec.filled(if is_v4 { n } else { 0 }, false)
+    let has_beta: Vec<bool> = Vec.filled(if is_v4 { n } else { 0 }, false)
+    let has_life: Vec<bool> = Vec.filled(if is_v4 { n } else { 0 }, false)
+    let layer_at: Vec<u64> = []
+    let layer_vel: Vec<f32> = []
+    let src_db: Vec<f32> = Vec.filled(if is_v4 { 0 } else { n * H2_GRID }, -110.0)
+    let traj_db: Vec<f32> = Vec.filled(if is_v4 { 0 } else { n * H2_FRAMES * H2_TBANDS }, 0.0)
+    let rel_mult: Vec<f32> = Vec.filled(if is_v4 { 0 } else { n * H2_TBANDS }, 1.0)
+    let src4_db: Vec<f32> = Vec.filled(if is_v4 { n * H4_GRID } else { 0 }, -110.0)
+    let traj4_db: Vec<f32> = Vec.filled(if is_v4 { n * H4_FRAMES * H4_TBANDS } else { 0 }, 0.0)
+    let rel4_mult: Vec<f32> = Vec.filled(if is_v4 { n * H4_TBANDS } else { 0 }, 1.0)
+    let beta: Vec<f32> = Vec.filled(if is_v4 { n * 2 * H4_BETA_N } else { 0 }, 0.0)
+    let rel_ph: Vec<f32> = Vec.filled(if is_v4 { n * H4_PH_N } else { 0 }, 0.0)
+    let ph_coh: Vec<f32> = Vec.filled(if is_v4 { n * H4_PH_N } else { 0 }, 0.0)
+    let noise_db: Vec<f32> = Vec.filled(n * 3 * H2_NBANDS, -110.0)
+    let last_v: u8 = 255u8
+    let nn = 3 * H2_NBANDS
+    for i in 0..n {
+        let got = h2_b64_decode_into(row_strs[i], mut raw.items.slice_mut(0, H4_ROW_BYTES))
+        if is_v4 {
+            if got < H4_ROW_BYTES || raw[0] != H4_MAGIC { continue }
+            midi[i] = raw[1].to_f32()
+            let vp = raw[2]
+            if vp != last_v && layer_vel.len() < H2_MAX_LAYERS {
+                last_v = vp; layer_at.push(i); layer_vel.push(vp.to_f32() * 0.01)
+            }
+            rise_ms[i] = std.num.max(2.0, raw[4].to_f32())
+            scoop_cents[i] = raw[5].to_f32() - 128.0
+            rel_sag_cents[i] = 0.5 * (raw[6].to_f32() - 128.0)
+            crest_db[i] = 0.1 * raw[7].to_f32()
+            psync1[i] = raw[8].to_f32() / 250.0
+            psync2[i] = raw[9].to_f32() / 250.0
+            life_drift[i] = raw[11].to_f32() * 0.02
+            life_shim[i] = raw[12].to_f32() * 0.02
+            life_wander[i] = raw[13].to_f32() * 0.05
+            life_swell[i] = raw[14].to_f32() * 0.02
+            let fl = raw[15]
+            has_phase[i] = (fl & H4_FLAG_PHASE) != 0u8
+            has_beta[i] = (fl & H4_FLAG_BETA) != 0u8
+            has_life[i] = (fl & H4_FLAG_LIFE) != 0u8
+            for g in 0..H4_GRID { src4_db[i * H4_GRID + g] = 0.5 * (raw[16 + g].to_f32() - 220.0) }
+            let tn4 = H4_FRAMES * H4_TBANDS
+            for j in 0..tn4 { traj4_db[i * tn4 + j] = 0.5 * (raw[80 + j].to_f32() - 200.0) }
+            for tb in 0..H4_TBANDS { rel4_mult[i * H4_TBANDS + tb] = 0.25 + 0.02 * raw[400 + tb].to_f32() }
+            for j in 0..nn { noise_db[i * nn + j] = -0.5 * raw[420 + j].to_f32() }
+            for j in 0..(2 * H4_BETA_N) { beta[i * 2 * H4_BETA_N + j] = h4_decode_beta(raw[516 + j]) }
+            for k in 0..H4_PH_N {
+                rel_ph[i * H4_PH_N + k] = h4_decode_phase(raw[548 + k])
+                ph_coh[i * H4_PH_N + k] = raw[572 + k].to_f32() / 255.0
+            }
+            for g in 0..H2_NGROUPS { psync_ph[i * H2_NGROUPS + g] = (raw[596 + g].to_f32() / 256.0) * std.f32.TAU }
+            continue
+        }
+        if got < H2_ROW_BYTES { continue }
+        midi[i] = raw[0].to_f32()
+        let vp = raw[1]
+        if vp != last_v && layer_vel.len() < H2_MAX_LAYERS {
+            last_v = vp
+            layer_at.push(i)
+            layer_vel.push(vp.to_f32() * 0.01)
+        }
+        rise_ms[i] = std.num.max(2.0, raw[3].to_f32())
+        scoop_cents[i] = raw[4].to_f32() - 128.0
+        psync1[i] = raw[5].to_f32() / 250.0
+        psync2[i] = raw[6].to_f32() / 250.0
+        crest_db[i] = 0.1 * raw[7].to_f32()
+        for g in 0..H2_GRID {
+            src_db[i * H2_GRID + g] = 0.5 * (raw[8 + g].to_f32() - 220.0)
+        }
+        let tn = H2_FRAMES * H2_TBANDS
+        for j in 0..tn {
+            traj_db[i * tn + j] = 0.5 * (raw[64 + j].to_f32() - 200.0)
+        }
+        for tb in 0..H2_TBANDS {
+            rel_mult[i * H2_TBANDS + tb] = 0.25 + 0.02 * raw[192 + tb].to_f32()
+        }
+        for j in 0..nn {
+            noise_db[i * nn + j] = -0.5 * raw[208 + j].to_f32()
+        }
+    }
+    layer_at.push(n)
+
+    let body_db: Vec<f32> = Vec.filled(H2_BODY_N, 0.0)
+    if !body_b64.is_empty() {
+        let br: Vec<u8> = Vec.filled(H2_BODY_N, 128u8)
+        let got = h2_b64_decode_into(body_b64, mut br.items.slice_mut(0, H2_BODY_N))
+        for i in 0..got { body_db[i] = 0.25 * (br[i].to_f32() - 128.0) }
+    }
+    let body_ph = h2_bode_phase(body_db.view_of(), HT2_B_LO, HT2_B_HI)
+
+    let stac_db: Vec<f32> = Vec.filled(4 * H2_TBANDS, 0.0)
+    if !stac_b64.is_empty() {
+        let sr: Vec<u8> = Vec.filled(4 * H2_TBANDS, 128u8)
+        let got = h2_b64_decode_into(stac_b64, mut sr.items.slice_mut(0, 4 * H2_TBANDS))
+        for i in 0..got { stac_db[i] = 0.25 * (sr[i].to_f32() - 128.0) }
+    }
+
+    let click_env: [f32; 32] = [-24.0; 32]
+    if !click_b64.is_empty() {
+        let cr: Vec<u8> = Vec.filled(32, 48u8)
+        let got = h2_b64_decode_into(click_b64, mut cr.items.slice_mut(0, 32))
+        for i in 0..got { click_env[i] = -0.5 * cr[i].to_f32() }
+    }
+    let breath_env: [f32; 32] = [-24.0; 32]
+    if !breath_b64.is_empty() {
+        let er: Vec<u8> = Vec.filled(32, 48u8)
+        let got = h2_b64_decode_into(breath_b64, mut er.items.slice_mut(0, 32))
+        for i in 0..got { breath_env[i] = -0.5 * er[i].to_f32() }
+    }
+    let body_scale = ((H2_BODY_N - 1).to_f64() / std.f64.log2(HT2_B_HI / HT2_B_LO)).to_f32()
+    HornV2Table {
+        rows: n, midi, rise_ms, psync1, psync2, layer_at, layer_vel,
+        src_db, traj_db, rel_mult, noise_db, body_db, body_ph, stac_db,
+        click_env, breath_env, body_scale,
+        is_v4, is_dedicated_mute: meta.is_dedicated_mute,
+        ir_b64: meta.ir_b64.clone(), ir_kind: meta.ir_kind, mute_ir_loud_b64: meta.mute_ir_loud_b64.clone(),
+        scoop_cents, rel_sag_cents, crest_db, psync_ph,
+        life_drift, life_shim, life_wander, life_swell,
+        has_phase, has_beta, has_life,
+        src4_db, traj4_db, rel4_mult, beta, rel_ph, ph_coh,
+    }
+}
+
+/// Number of dynamic layers in `t`.
+@inline
+pub fn HornV2Table.layers(t: HornV2Table) -> u64 { t.layer_vel.len() }
+
+/// Finds `(lo_row, hi_row, frac)` bracketing `midi` inside dynamic layer `layer`.
+@inline
+@budget(max_heap_allocs: 0)
+pub fn HornV2Table.bracket(t: HornV2Table, layer: u64, midi: f32) -> (u64, u64, f32) {
+    let a = t.layer_at[layer]
+    let b = t.layer_at[layer + 1]
+    if b <= a + 1 { return (a, a, 0.0) }
+    let hi = a
+    while hi + 1 < b && t.midi[hi] < midi { hi += 1 }
+    let lo = if hi > a && t.midi[hi] >= midi { hi - 1 } else { hi }
+    let ml = t.midi[lo]
+    let mh = t.midi[hi]
+    if hi == lo || !(mh > ml) { return (lo, lo, 0.0) }
+    (lo, hi, clamp_f32((midi - ml) / (mh - ml), 0.0, 1.0))
+}
+
+/// Source harmonic level (dB, excluding `body_db`) of row `row` at harmonic number `h`.
+@inline
+@budget(max_heap_allocs: 0)
+pub fn HornV2Table.row_src_at(t: HornV2Table, row: u64, h: f32) -> f32 {
+    if t.is_v4 {
+        let x = h4_grid_pos(h)
+        let i = std.num.min(H4_GRID - 2, x.to_u64())
+        let u = x - i.to_f32()
+        let base = row * H4_GRID + i
+        return t.src4_db[base] + u * (t.src4_db[base + 1] - t.src4_db[base])
+    }
+    let x = h2_grid_pos(h)
+    let i = std.num.min(H2_GRID - 2, x.to_u64())
+    let u = x - i.to_f32()
+    let base = row * H2_GRID + i
+    t.src_db[base] + u * (t.src_db[base + 1] - t.src_db[base])
+}
+
+/// Fixed-frequency body/formant gain in dB at `hz`.
+@inline
+@budget(max_heap_allocs: 0)
+pub fn HornV2Table.body_at_hz(t: HornV2Table, hz: f32) -> f32 {
+    if t.body_db.len() < 2 { return 0.0 }
+    let x = clamp_f32(std.f32.log2(std.num.max(60.0, hz) / 60.0) * t.body_scale, 0.0, (H2_BODY_N - 1).to_f32() - 0.001)
+    let i = x.to_u64()
+    t.body_db[i] + (x - i.to_f32()) * (t.body_db[i + 1] - t.body_db[i])
+}
+
+/// Fixed-frequency body/formant gain in dB at precomputed `log2(hz / 60) * body_scale`.
+@inline
+@budget(max_heap_allocs: 0)
+pub fn HornV2Table.body_at_pos(t: HornV2Table, pos: f32) -> f32 {
+    if t.body_db.len() < 2 { return 0.0 }
+    let x = clamp_f32(pos, 0.0, (H2_BODY_N - 1).to_f32() - 0.001)
+    let i = x.to_u64()
+    t.body_db[i] + (x - i.to_f32()) * (t.body_db[i + 1] - t.body_db[i])
+}
+
+/// Fixed-frequency body/formant Bode phase (radians) at `hz`.
+@inline
+@budget(max_heap_allocs: 0)
+pub fn HornV2Table.body_phase_hz(t: HornV2Table, hz: f32) -> f32 {
+    if t.body_ph.len() < 2 { return 0.0 }
+    let x = clamp_f32(std.f32.log2(std.num.max(60.0, hz) / 60.0) * t.body_scale, 0.0, (H2_BODY_N - 1).to_f32() - 0.001)
+    let i = x.to_u64()
+    t.body_ph[i] + (x - i.to_f32()) * (t.body_ph[i + 1] - t.body_ph[i])
+}
+
+/// Total steady harmonic level (dB, `src + body`) of harmonic `k` (1-based) at `(layer, midi)`.
+pub fn HornV2Table.steady_level(t: HornV2Table, layer: u64, midi: f32, k: u64) -> f32 {
+    if t.layers() == 0 { return -110.0 }
+    let (lo, hi, u) = h5_bracket_break(t, layer, midi, t.break_midi)
+    let kf = k.to_f32()
+    let r_lo = clamp_f32(fast_exp2((midi - t.midi[lo]) / 12.0), 0.5, 2.0)
+    let r_hi = if hi == lo { r_lo } else { clamp_f32(fast_exp2((midi - t.midi[hi]) / 12.0), 0.5, 2.0) }
+    let d_lo = clamp_f32(3.01 * (midi - t.midi[lo]) / 12.0, -3.0, 3.0)
+    let d_hi = if hi == lo { d_lo } else { clamp_f32(3.01 * (midi - t.midi[hi]) / 12.0, -3.0, 3.0) }
+    let s0 = h5_row_src_fp(t, lo, kf, r_lo, d_lo)
+    let s1 = if hi == lo { s0 } else { h5_row_src_fp(t, hi, kf, r_hi, d_hi) }
+    let hz = midi_to_hz(midi) * kf
+    s0 + u * (s1 - s0) + t.body_at_hz(hz)
+}
+
+test "synth.horn_table: grid, base64 round-trip, and band spacing" {
+    assert (h2_grid_h(0) - 1.0).abs() < 1.0e-9
+    assert (h2_grid_h(23) - 24.0).abs() < 1.0e-9
+    assert (h2_grid_h(H2_GRID - 1) - 192.0).abs() < 1.0e-9
+    assert (h2_grid_pos(192.0) - 55.0).abs() < 1.0e-3
+    assert (h2_nband_hz(0) - 60.0).abs() < 1.0e-6
+    assert (h2_nband_hz(H2_NBANDS - 1) - 19000.0).abs() < 1.0e-3
+    let raw: Vec<u8> = Vec.filled(H2_ROW_BYTES, 0u8)
+    for i in 0..H2_ROW_BYTES { raw[i] = ((i * 37 + 11) & 255).to_u8() }
+    let enc = h2_b64_encode(raw.view_of())
+    assert enc.len() == 408
+    let dec: Vec<u8> = Vec.filled(H2_ROW_BYTES, 0u8)
+    let got = h2_b64_decode_into(enc, mut dec.items.slice_mut(0, H2_ROW_BYTES))
+    assert got == H2_ROW_BYTES
+    for i in 0..H2_ROW_BYTES { assert dec[i] == raw[i] }
+}

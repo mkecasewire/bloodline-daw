@@ -1,0 +1,516 @@
+/// Shared zero-allocation `FoleyModel` contract, `SfxCue` / `SfxTimeline` sample-accurate
+/// renderer, linear peak-capped A/B normalization, and `NaiveFoleyBaseline` sanity-floor model.
+namespace bloodsound
+
+/// Acoustic category of a procedural foley / SFX cue, guiding alignment and metric scales.
+@derive(Copy, Eq, Show)
+pub enum SfxKind {
+    Transient
+    Whoosh
+    Impact
+}
+
+/// Sample-accurate procedural foley cue (48 bytes, `<= 64` byte `Copy` budget).
+@derive(Copy, Eq, Show)
+pub struct SfxCue {
+    pub frame: u64 = 0
+    pub vel: f32 = 0.7
+    pub dur_s: f32 = 0.0
+    pub peak_pos: f32 = 0.5
+    pub size: f32 = 0.5
+    pub pan_from: f32 = 0.0
+    pub pan_to: f32 = 0.0
+    pub seed_tag: u32 = 0
+    pub variant: u16 = 0
+    pub sub_id: u16 = 0
+    pub is_release: bool = false
+}
+
+/// Zero-allocation 48 kHz stereo procedural foley / SFX synthesizer interface.
+/// `render_block` writes interleaved stereo `[L0, R0, ...]` for `frames` (`1..=64`) into `out`.
+/// `set_variant` selects which preset's parameters `param_count` / `param_spec` / `get_params` /
+/// `set_params` expose so one model can fit each preset independently.
+pub trait FoleyModel {
+    fn create() -> Self from {}
+    fn reset(mut m: Self, seed: u64)
+    fn set_variant(mut m: Self, variant: u16)
+    fn trigger(mut m: Self, cue: SfxCue)
+    fn render_block(mut m: Self, frames: u64, mut out: [f32; 128])
+    fn param_count(m: Self) -> u64
+    fn param_spec(m: Self, idx: u64) -> ParamSpec
+    fn get_params(m: Self, mut out: Vec<f32>)
+    fn set_params(mut m: Self, vals: [f32])
+}
+
+/// Ordered sequence of sample-accurate `SfxCue` events at `SR = 48000`.
+pub struct SfxTimeline {
+    pub cues: Vec<SfxCue>
+    pub total_frames: u64
+}
+
+pub fn SfxTimeline.new(dur_s: f64) -> SfxTimeline {
+    let tf = if dur_s > 0.0 { (dur_s * SR_F64 + 0.5).to_u64() } else { 0 }
+    SfxTimeline { cues: [], total_frames: tf }
+}
+
+/// Appends `cue` if `cue.frame < tl.total_frames`, returning `false` when dropped past the end.
+pub fn SfxTimeline.try_push(mut tl: SfxTimeline, cue: SfxCue) -> bool {
+    if cue.frame < tl.total_frames {
+        tl.cues.push(cue)
+        true
+    } else {
+        false
+    }
+}
+
+/// Appends `cue` if `cue.frame < tl.total_frames`; cues at or past the end are silently ignored.
+/// Prefer [[SfxTimeline.try_push]] when you need to detect a dropped cue.
+pub fn SfxTimeline.push(mut tl: SfxTimeline, cue: SfxCue) {
+    let _ = tl.try_push(cue)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn sx_cue_cmp(a: SfxCue, b: SfxCue) -> std.Ordering {
+    if a.frame < b.frame { .Less }
+    else if a.frame > b.frame { .Greater }
+    else {
+        let ra: u8 = if a.is_release { 0 } else { 1 }
+        let rb: u8 = if b.is_release { 0 } else { 1 }
+        if ra < rb { .Less }
+        else if ra > rb { .Greater }
+        else if a.variant < b.variant { .Less }
+        else if a.variant > b.variant { .Greater }
+        else if a.sub_id < b.sub_id { .Less }
+        else if a.sub_id > b.sub_id { .Greater }
+        else if a.seed_tag < b.seed_tag { .Less }
+        else if a.seed_tag > b.seed_tag { .Greater }
+        else { .Equal }
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn sx_is_sorted(cues: [SfxCue]) -> bool {
+    let n = cues.len()
+    for i in 1..n {
+        if sx_cue_cmp(cues[i - 1], cues[i]) is .Greater {
+            return false
+        }
+    }
+    true
+}
+
+/// Returns the index of the next cue in stable `sx_cue_cmp` order strictly after `prev`
+/// (or the minimum cue when `!has_prev`), or `cues.len()` once all cues have been visited.
+@budget(max_heap_allocs: 0)
+priv fn sx_next_cue(cues: [SfxCue], has_prev: bool, prev: u64) -> u64 {
+    let n = cues.len()
+    let best = n
+    for i in 0..n {
+        if has_prev {
+            let cp = sx_cue_cmp(cues[i], cues[prev])
+            if cp is .Less || (cp is .Equal && i <= prev) { continue }
+        }
+        if best == n {
+            best = i
+        } else {
+            let cb = sx_cue_cmp(cues[i], cues[best])
+            if cb is .Less || (cb is .Equal && i < best) { best = i }
+        }
+    }
+    best
+}
+
+/// Sorts cues by `(frame, release before press, variant, sub_id, seed_tag)`.
+pub fn SfxTimeline.sort(mut tl: SfxTimeline) {
+    tl.cues.sort_by { a, b => sx_cue_cmp(a, b) }
+}
+
+/// Renders a single `SfxCue` sample-accurately into a preallocated interleaved stereo `dst`
+/// (`len >= total_frames * 2`). Strictly zero heap allocations.
+@budget(max_heap_allocs: 0)
+pub fn render_sfx_cue_into<M: FoleyModel>(
+    mut m: M,
+    cue: SfxCue,
+    total_frames: u64,
+    seed: u64,
+    mut dst: Vec<f32>,
+) {
+    let max_f = dst.len() / 2
+    let n = if total_frames > max_f { max_f } else { total_frames }
+    m.reset(seed)
+    let fired = false
+    let blk: [f32; 128] = [0.0; 128]
+    let pos: u64 = 0
+    while pos < n {
+        if !fired && pos >= cue.frame {
+            m.trigger(cue)
+            fired = true
+        }
+        let rem = n - pos
+        let take = if rem > QUANTUM { QUANTUM } else { rem }
+        if !fired && cue.frame > pos && cue.frame - pos < take {
+            take = cue.frame - pos
+        }
+        m.render_block(take, mut blk)
+        let base = pos * 2
+        for i in 0..(take * 2) {
+            dst[base + i] = blk[i]
+        }
+        pos += take
+    }
+}
+
+/// Renders an `SfxTimeline` sample-accurately into a preallocated interleaved stereo `dst`
+/// (`len >= tl.total_frames * 2`). Strictly zero heap allocations; unsorted timelines are
+/// traversed in [[SfxTimeline.sort]] order without allocating (call `sort()` first for large lists).
+@budget(max_heap_allocs: 0)
+pub fn render_sfx_timeline_into<M: FoleyModel>(
+    mut m: M,
+    tl: SfxTimeline,
+    seed: u64,
+    mut dst: Vec<f32>,
+) {
+    let max_f = dst.len() / 2
+    let n = if tl.total_frames > max_f { max_f } else { tl.total_frames }
+    m.reset(seed)
+    let blk: [f32; 128] = [0.0; 128]
+    let cv = tl.cues.view_of()
+    let cn = cv.len()
+    let sorted = sx_is_sorted(cv)
+    let ci: u64 = if sorted { 0 } else { sx_next_cue(cv, false, 0) }
+    let pos: u64 = 0
+    while pos < n {
+        while ci < cn && cv[ci].frame <= pos {
+            m.trigger(cv[ci])
+            ci = if sorted { ci + 1 } else { sx_next_cue(cv, true, ci) }
+        }
+        let rem = n - pos
+        let take = if rem > QUANTUM { QUANTUM } else { rem }
+        if ci < cn {
+            let next_f = cv[ci].frame
+            if next_f > pos && next_f - pos < take {
+                take = next_f - pos
+            }
+        }
+        m.render_block(take, mut blk)
+        let base = pos * 2
+        for i in 0..(take * 2) {
+            dst[base + i] = blk[i]
+        }
+        pos += take
+    }
+}
+
+/// Allocates an `AudioBuffer` and renders an `SfxTimeline`, sorting a local copy if needed.
+pub fn render_sfx_timeline<M: FoleyModel>(mut m: M, tl: SfxTimeline, seed: u64) -> AudioBuffer {
+    let buf = AudioBuffer.silent(SR, tl.total_frames)
+    if sx_is_sorted(tl.cues.view_of()) {
+        render_sfx_timeline_into(mut m, tl, seed, mut buf.samples)
+    } else {
+        let ordered = SfxTimeline { cues: tl.cues.clone(), total_frames: tl.total_frames }
+        ordered.sort()
+        render_sfx_timeline_into(mut m, ordered, seed, mut buf.samples)
+    }
+    buf
+}
+
+/// Fair sparse-foley A/B normalization: measures active RMS over frames at or above `-40 dB` of
+/// sample peak, then applies pure linear gain toward `target_rms_dbfs` capped strictly so peak
+/// stays at or below `ceiling_dbtp` (no limiter, so crisp short transients are never squashed).
+pub fn normalize_sfx_peak_rms(buf: AudioBuffer, target_rms_dbfs: f32, ceiling_dbtp: f32) -> AudioBuffer {
+    let frames = buf.frames()
+    if frames == 0 { return AudioBuffer.silent(buf.sample_rate, 0) }
+    let peak: f64 = 0.0
+    for x in buf.samples {
+        let ax = std.f64.abs(x.to_f64())
+        if ax > peak { peak = ax }
+    }
+    if !(peak > 1.0e-7) { return AudioBuffer.silent(buf.sample_rate, frames) }
+    let thr = peak * 0.01 // -40 dB relative to peak
+    let act_sq: f64 = 0.0
+    let act_n: u64 = 0
+    let all_sq: f64 = 0.0
+    for i in 0..frames {
+        let l = buf.samples[i * 2].to_f64()
+        let r = buf.samples[i * 2 + 1].to_f64()
+        let s = l * l + r * r
+        all_sq += s
+        let fm = if std.f64.abs(l) > std.f64.abs(r) { std.f64.abs(l) } else { std.f64.abs(r) }
+        if fm >= thr {
+            act_sq += s
+            act_n += 2
+        }
+    }
+    let rms = if act_n > 0 {
+        std.f64.sqrt(act_sq / act_n.to_f64())
+    } else {
+        std.f64.sqrt(all_sq / (frames * 2).to_f64())
+    }
+    if !(rms > 1.0e-7) { return AudioBuffer.silent(buf.sample_rate, frames) }
+    let want = std.f64.pow(10.0, target_rms_dbfs.to_f64() / 20.0)
+    let ceil_lin = clamp_f64(std.f64.pow(10.0, (ceiling_dbtp.to_f64() - 0.15) / 20.0), 0.01, 0.99)
+    let gain_rms = clamp_f64(want / rms, 0.001, 400.0)
+    let gain_cap = ceil_lin / peak
+    let gain = (if gain_rms < gain_cap { gain_rms } else { gain_cap }).to_f32()
+    let out = AudioBuffer.silent(buf.sample_rate, frames)
+    for i in 0..buf.samples.len() {
+        out.samples[i] = buf.samples[i] * gain
+    }
+    out
+}
+
+/// Naive hollow ringing sine sanity-floor baseline implementing `FoleyModel`.
+/// - Variant 0 (default): 2-sine hollow ping (520 Hz + 1180 Hz, Q~40, ~80 ms decay, zero noise).
+/// - Variant 1: flat static bandpass white noise (for whoosh baseline comparisons).
+pub struct NaiveFoleyBaseline {
+    priv bank: ModeBank
+    priv svf: CytomicSvf
+    priv variant: u16
+    priv base_seed: u64
+    priv rng: u64
+    priv f1_hz: f32
+    priv f2_hz: f32
+    priv decay_ms: f32
+    priv bp_hz: f32
+    priv bp_q: f32
+    priv bp_gain: f32
+    priv noise_active: bool
+    priv noise_pos: u64
+    priv noise_len: u64
+    priv noise_amp: f32
+    priv pan_from: f32
+    priv pan_to: f32
+}
+
+pub fn NaiveFoleyBaseline.new() -> NaiveFoleyBaseline {
+    NaiveFoleyBaseline {
+        bank: ModeBank.new(4)
+        svf: CytomicSvf.new(1200.0, 1.2)
+        variant: 0
+        base_seed: 1
+        rng: 1
+        f1_hz: 520.0
+        f2_hz: 1180.0
+        decay_ms: 80.0
+        bp_hz: 1200.0
+        bp_q: 1.2
+        bp_gain: 0.35
+        noise_active: false
+        noise_pos: 0
+        noise_len: 0
+        noise_amp: 0.0
+        pan_from: 0.0
+        pan_to: 0.0
+    }
+}
+
+priv fn sx_noise_env(pos: u64, total: u64) -> f32 {
+    if total == 0 || pos >= total { return 0.0 }
+    let fade: u64 = if total > 960 { 240 } else { total / 4 }
+    if fade == 0 { return 1.0 }
+    if pos < fade {
+        pos.to_f32() / fade.to_f32()
+    } else if total - pos <= fade {
+        (total - pos).to_f32() / fade.to_f32()
+    } else {
+        1.0
+    }
+}
+
+impl FoleyModel for NaiveFoleyBaseline {
+    fn create() -> Self { NaiveFoleyBaseline.new() }
+
+    fn reset(mut m: Self, seed: u64) {
+        m.bank.reset()
+        m.svf = CytomicSvf.new(m.bp_hz, m.bp_q)
+        m.base_seed = if seed == 0 { 1 } else { seed }
+        m.rng = m.base_seed
+        m.noise_active = false
+        m.noise_pos = 0
+        m.noise_len = 0
+        m.noise_amp = 0.0
+    }
+
+    fn set_variant(mut m: Self, variant: u16) {
+        m.variant = variant
+    }
+
+    fn trigger(mut m: Self, cue: SfxCue) {
+        let v = clamp_f32(cue.vel, 0.01, 1.0)
+        if cue.variant == 1 {
+            let dur = if cue.dur_s > 0.01 { clamp_f32(cue.dur_s, 0.01, 8.0) } else { 0.40 }
+            m.noise_len = (dur.to_f64() * SR_F64 + 0.5).to_u64()
+            m.noise_pos = 0
+            m.noise_amp = m.bp_gain * v
+            m.noise_active = true
+            m.pan_from = clamp_f32(cue.pan_from, -1.0, 1.0)
+            m.pan_to = clamp_f32(cue.pan_to, -1.0, 1.0)
+            m.rng = hash_event_seed(m.base_seed, cue.variant.to_u32(), cue.seed_tag)
+            m.svf.set_params(m.bp_hz, m.bp_q)
+            return
+        }
+        // Classic 2-sine hollow ping: tau = decay_ms / 3 -> Q ~ 43 at 520 Hz, T60 ~ 184 ms.
+        let scale = clamp_f32(1.25 - 0.5 * clamp_f32(cue.size, 0.0, 1.0), 0.6, 1.6)
+        let f1 = clamp_f32(m.f1_hz * scale, 80.0, 8000.0).to_f64()
+        let f2 = clamp_f32(m.f2_hz * scale, 120.0, 12000.0).to_f64()
+        let t60_1 = (m.decay_ms * 0.001 * 2.3).to_f64()
+        let t60_2 = t60_1 * 0.65
+        let (gl, gr) = equal_power_pan(clamp_f32(cue.pan_from, -1.0, 1.0))
+        let a1 = 0.45 * v
+        let a2 = 0.28 * v
+        m.bank.reset()
+        m.bank.set_mode(0, f1, t60_1, 1.0, 0.0, a1 * gl, a1 * gr)
+        m.bank.set_state_amp(0, f1, 1.0, 0.0)
+        m.bank.set_mode(1, f2, t60_2, 1.0, 0.0, a2 * gl, a2 * gr)
+        m.bank.set_state_amp(1, f2, 1.0, 0.0)
+    }
+
+    @budget(max_heap_allocs: 0)
+    fn render_block(mut m: Self, frames: u64, mut out: [f32; 128]) {
+        let n = if frames > QUANTUM { QUANTUM } else { frames }
+        let al: [f32; 64] = [0.0; 64]
+        let ar: [f32; 64] = [0.0; 64]
+        m.bank.add_block_free(n, mut al, mut ar)
+        if m.noise_active {
+            let inv_len = if m.noise_len > 1 { 1.0 / (m.noise_len - 1).to_f32() } else { 0.0 }
+            for i in 0..n {
+                if m.noise_pos < m.noise_len {
+                    let w = rng_bipolar(mut m.rng)
+                    let y = m.svf.step(.BandPass, w) * m.noise_amp * sx_noise_env(m.noise_pos, m.noise_len)
+                    let t = m.noise_pos.to_f32() * inv_len
+                    let (gl, gr) = equal_power_pan(lerp_f32(m.pan_from, m.pan_to, t))
+                    al[i] = al[i] + y * gl
+                    ar[i] = ar[i] + y * gr
+                    m.noise_pos += 1
+                } else {
+                    m.noise_active = false
+                }
+            }
+            m.svf.flush_denorm()
+        }
+        for i in 0..n {
+            out[i * 2] = al[i]
+            out[i * 2 + 1] = ar[i]
+        }
+    }
+
+    fn param_count(_m: Self) -> u64 { 3 }
+
+    fn param_spec(m: Self, idx: u64) -> ParamSpec {
+        if m.variant == 1 {
+            match idx {
+                0 => ParamSpec.new("bp_hz", 1200.0, 120.0, 8000.0)
+                1 => ParamSpec.new("bp_q", 1.2, 0.3, 8.0)
+                _ => ParamSpec.new("bp_gain", 0.35, 0.05, 1.0)
+            }
+        } else {
+            match idx {
+                0 => ParamSpec.new("f1_hz", 520.0, 100.0, 4000.0)
+                1 => ParamSpec.new("f2_hz", 1180.0, 200.0, 8000.0)
+                _ => ParamSpec.new("decay_ms", 80.0, 10.0, 400.0)
+            }
+        }
+    }
+
+    fn get_params(m: Self, mut out: Vec<f32>) {
+        out.clear()
+        if m.variant == 1 {
+            out.push(m.bp_hz)
+            out.push(m.bp_q)
+            out.push(m.bp_gain)
+        } else {
+            out.push(m.f1_hz)
+            out.push(m.f2_hz)
+            out.push(m.decay_ms)
+        }
+    }
+
+    fn set_params(mut m: Self, vals: [f32]) {
+        if m.variant == 1 {
+            if vals.len() >= 1 { m.bp_hz = clamp_f32(vals[0], 120.0, 8000.0) }
+            if vals.len() >= 2 { m.bp_q = clamp_f32(vals[1], 0.3, 8.0) }
+            if vals.len() >= 3 { m.bp_gain = clamp_f32(vals[2], 0.05, 1.0) }
+            m.svf.set_params(m.bp_hz, m.bp_q)
+        } else {
+            if vals.len() >= 1 { m.f1_hz = clamp_f32(vals[0], 100.0, 4000.0) }
+            if vals.len() >= 2 { m.f2_hz = clamp_f32(vals[1], 200.0, 8000.0) }
+            if vals.len() >= 3 { m.decay_ms = clamp_f32(vals[2], 10.0, 400.0) }
+        }
+    }
+}
+
+test "phys.sfx: NaiveFoleyBaseline zero-alloc, sample-accurate timeline, and determinism" {
+    assert std.mem.size_of<SfxCue>() <= 64
+    let m = NaiveFoleyBaseline.new()
+    let dst_a: Vec<f32> = Vec.filled(4800 * 2, 0.0)
+    let dst_b: Vec<f32> = Vec.filled(4800 * 2, 0.0)
+    let cue0 = SfxCue { frame: 0, variant: 0, vel: 0.8 }
+    let cue1 = SfxCue { frame: 0, variant: 1, vel: 0.7, dur_s: 0.08, seed_tag: 3 }
+    render_sfx_cue_into(mut m, cue0, 4800, 99, mut dst_a)
+    let a0 = std.perf.heap_allocs()
+    let c0 = std.perf.buffer_copies()
+    render_sfx_cue_into(mut m, cue0, 4800, 99, mut dst_b)
+    render_sfx_cue_into(mut m, cue1, 4800, 99, mut dst_a)
+    assert std.perf.heap_allocs() - a0 == 0
+    assert std.perf.buffer_copies() - c0 == 0
+    assert count_non_finite(dst_a.view_of()) == 0
+    assert count_non_finite(dst_b.view_of()) == 0
+
+    // Sample-accurate timeline: cue starts strictly at frame 100 (mid-quantum).
+    let tl = SfxTimeline.new(0.1)
+    tl.push(SfxCue { frame: 100, variant: 0, vel: 0.9, seed_tag: 1 })
+    tl.push(SfxCue { frame: 1200, variant: 1, vel: 0.6, dur_s: 0.05, seed_tag: 2 })
+    tl.sort()
+    render_sfx_timeline_into(mut m, tl, 77, mut dst_a)
+    let ta0 = std.perf.heap_allocs()
+    render_sfx_timeline_into(mut m, tl, 77, mut dst_b)
+    assert std.perf.heap_allocs() - ta0 == 0
+    for i in 0..100 {
+        assert dst_a[i * 2] == 0.0 && dst_a[i * 2 + 1] == 0.0
+    }
+    let post_pk: f32 = 0.0
+    for i in 100..200 {
+        let ax = std.f32.abs(dst_a[i * 2])
+        if ax > post_pk { post_pk = ax }
+    }
+    assert post_pk > 0.05
+    for i in 0..dst_a.len() {
+        assert dst_a[i] == dst_b[i]
+    }
+
+    // Distinct seed_tag produces distinct noise in variant 1.
+    render_sfx_cue_into(mut m, SfxCue { variant: 1, dur_s: 0.05, seed_tag: 10 }, 2400, 7, mut dst_a)
+    render_sfx_cue_into(mut m, SfxCue { variant: 1, dur_s: 0.05, seed_tag: 11 }, 2400, 7, mut dst_b)
+    let diff: f32 = 0.0
+    for i in 0..2400 { diff += std.f32.abs(dst_a[i] - dst_b[i]) }
+    assert diff > 1.0
+
+    // Linear peak-capped normalization never exceeds ceiling_dbtp.
+    let raw = render_sfx_timeline(mut m, tl, 77)
+    let norm = normalize_sfx_peak_rms(raw, -6.0, -3.0)
+    let npk: f32 = 0.0
+    for x in norm.samples {
+        let ax = std.f32.abs(x)
+        if ax > npk { npk = ax }
+    }
+    assert npk <= 0.71 && npk > 0.1
+
+    // try_push reports late cues; unsorted timelines render bit-identically to sorted ones.
+    let uns = SfxTimeline.new(0.1)
+    assert uns.try_push(SfxCue { frame: 1200, variant: 1, vel: 0.6, dur_s: 0.05, seed_tag: 2 })
+    assert uns.try_push(SfxCue { frame: 100, variant: 0, vel: 0.9, seed_tag: 1, is_release: false })
+    assert uns.try_push(SfxCue { frame: 100, variant: 0, vel: 0.5, seed_tag: 3, is_release: true })
+    assert uns.try_push(SfxCue { frame: 100, variant: 0, vel: 0.7, seed_tag: 1, is_release: false })
+    assert !uns.try_push(SfxCue { frame: uns.total_frames, variant: 0, vel: 0.5, seed_tag: 9 })
+    assert !uns.try_push(SfxCue { frame: uns.total_frames + 50, variant: 0, vel: 0.5, seed_tag: 10 })
+    let srt = SfxTimeline { cues: uns.cues.clone(), total_frames: uns.total_frames }
+    srt.sort()
+    let r_uns = render_sfx_timeline(mut m, uns, 77)
+    let r_srt = render_sfx_timeline(mut m, srt, 77)
+    assert r_uns.samples.len() == r_srt.samples.len()
+    for i in 0..r_uns.samples.len() { assert r_uns.samples[i].to_bits() == r_srt.samples[i].to_bits() }
+    let ua0 = std.perf.heap_allocs()
+    render_sfx_timeline_into(mut m, uns, 77, mut dst_a)
+    assert std.perf.heap_allocs() - ua0 == 0
+    for i in 0..r_srt.samples.len() { assert dst_a[i].to_bits() == r_srt.samples[i].to_bits() }
+}

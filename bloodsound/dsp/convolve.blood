@@ -1,0 +1,624 @@
+/// Zero-latency, zero-allocation partitioned FFT convolution (`Convolver`, `StereoConvolver`,
+/// and offline `convolve_buffer`) built on `core/fft.blood`'s `FftPlan` (`caps: []`).
+///
+/// Uses a causal 3-tier split for exact zero-latency, sub-block bit-identical streaming:
+///   - Tier 0: direct-form SIMD FIR head `h[0..min(L, H)]` (`H = min(B, 64)`).
+///   - Tier 1: uniform overlap-save FFT (`B1 = 64`) covering `h[64..min(L, B)]` when `B > 64`.
+///   - Tier 2: uniform overlap-save FFT (`B2 = B`) covering `h[B..L]`.
+/// Because every FFT tier only depends on samples at least one block old, it is triggered
+/// on exact block boundaries and read out during the following block with zero added latency.
+namespace bloodsound
+
+priv const CN_HEAD_MAX: u64 = 64
+priv const CN_MIN_BLOCK: u64 = 16
+priv const CN_MAX_BLOCK: u64 = 4096
+
+/// Configuration for preparing a [[Convolver]] or [[StereoConvolver]] (24 bytes, `Copy`).
+@derive(Copy, Eq, Show)
+pub struct ConvolveSpec {
+    /// Tail FFT partition size (rounded to a power of two in `16..=4096`).
+    pub block_size: u64 = 1024
+    /// When true, scales the IR to unit RMS energy (`1 / sqrt(sum(h^2))`).
+    pub normalize: bool = false
+    /// Trims trailing samples below `trim_db` relative to peak (`<= -160.0` disables).
+    pub trim_db: f32 = -120.0
+}
+
+@inline
+@budget(max_heap_allocs: 0)
+priv fn cn_clean(x: f32) -> f32 {
+    if std.f32.is_finite(x) { x } else { 0.0 }
+}
+
+priv fn cn_clamp_block(b: u64) -> u64 {
+    let raw = if b < CN_MIN_BLOCK { CN_MIN_BLOCK } else if b > CN_MAX_BLOCK { CN_MAX_BLOCK } else { b }
+    let p = fft_next_pow2(raw)
+    if p > CN_MAX_BLOCK { CN_MAX_BLOCK } else { p }
+}
+
+priv fn cn_trim_len(ir: [f32], trim_db: f32) -> u64 {
+    let n = ir.len()
+    if n == 0 { return 0 }
+    let pk: f64 = 0.0
+    for i in 0..n {
+        let v = cn_clean(ir[i]).abs().to_f64()
+        if v > pk { pk = v }
+    }
+    if !(pk > 0.0) { return 0 }
+    if !std.f32.is_finite(trim_db) || trim_db <= -160.0 { return n }
+    let thr = pk * std.f64.pow(10.0, clamp_f64(trim_db.to_f64(), -160.0, -6.0) / 20.0)
+    let end = n
+    while end > 0 {
+        if cn_clean(ir[end - 1]).abs().to_f64() >= thr { break }
+        end -= 1
+    }
+    end
+}
+
+priv fn cn_energy_scale(ir: [f32], len: u64, normalize: bool) -> f32 {
+    if !normalize || len == 0 { return 1.0 }
+    let e: f64 = 0.0
+    for i in 0..len {
+        let v = cn_clean(ir[i]).to_f64()
+        e += v * v
+    }
+    if !(e > 1.0e-24) { 0.0 } else { (1.0 / std.f64.sqrt(e)).to_f32() }
+}
+
+/// Uniform partitioned overlap-save FFT engine storing only non-redundant bins `0..=B`.
+priv struct CnPartEngine {
+    block: u64
+    bins: u64
+    parts: u64
+    fdl_pos: u64
+    plan: FftPlan
+    ir_re: Vec<f32>
+    ir_im: Vec<f32>
+    fdl_re: Vec<f32>
+    fdl_im: Vec<f32>
+    in_buf: Vec<f32>
+    fft_re: Vec<f32>
+    fft_im: Vec<f32>
+    acc_re: Vec<f32>
+    acc_im: Vec<f32>
+    out_buf: Vec<f32>
+    pend: Vec<f32>
+    pos: u64
+}
+
+priv fn cn_part_empty() -> CnPartEngine {
+    CnPartEngine {
+        block: 0, bins: 0, parts: 0, fdl_pos: 0,
+        plan: FftPlan.new(2),
+        ir_re: [], ir_im: [], fdl_re: [], fdl_im: [],
+        in_buf: [], fft_re: [], fft_im: [], acc_re: [], acc_im: [],
+        out_buf: [], pend: [], pos: 0,
+    }
+}
+
+priv fn cn_part_prepare(mut e: CnPartEngine, ir: [f32], start: u64, end: u64, scale: f32, block: u64) {
+    if end <= start || block < CN_MIN_BLOCK || scale == 0.0 {
+        e = cn_part_empty()
+        return
+    }
+    let len = end - start
+    let n = block * 2
+    let bins = block + 1
+    let parts = (len + block - 1) / block
+    let plan = FftPlan.new(n)
+    let ir_re: Vec<f32> = Vec.filled(parts * bins, 0.0)
+    let ir_im: Vec<f32> = Vec.filled(parts * bins, 0.0)
+    let tr: Vec<f32> = Vec.filled(n, 0.0)
+    let ti: Vec<f32> = Vec.filled(n, 0.0)
+    for p in 0..parts {
+        let off = p * block
+        for i in 0..n {
+            tr[i] = 0.0
+            ti[i] = 0.0
+        }
+        let take = if off + block <= len { block } else { len - off }
+        for i in 0..take {
+            tr[i] = cn_clean(ir[start + off + i]) * scale
+        }
+        plan.exec(mut tr, mut ti)
+        let dst = p * bins
+        for k in 0..bins {
+            ir_re[dst + k] = tr[k]
+            ir_im[dst + k] = ti[k]
+        }
+    }
+    e.block = block
+    e.bins = bins
+    e.parts = parts
+    e.fdl_pos = 0
+    e.plan = plan
+    e.ir_re = ir_re
+    e.ir_im = ir_im
+    e.fdl_re = Vec.filled(parts * bins, 0.0)
+    e.fdl_im = Vec.filled(parts * bins, 0.0)
+    e.in_buf = Vec.filled(n, 0.0)
+    e.fft_re = Vec.filled(n, 0.0)
+    e.fft_im = Vec.filled(n, 0.0)
+    e.acc_re = Vec.filled(bins, 0.0)
+    e.acc_im = Vec.filled(bins, 0.0)
+    e.out_buf = Vec.filled(block, 0.0)
+    e.pend = Vec.filled(block, 0.0)
+    e.pos = 0
+}
+
+@budget(max_heap_allocs: 0)
+priv fn cn_part_reset(mut e: CnPartEngine) {
+    for x in mut e.fdl_re { x = 0.0 }
+    for x in mut e.fdl_im { x = 0.0 }
+    for x in mut e.in_buf { x = 0.0 }
+    for x in mut e.fft_re { x = 0.0 }
+    for x in mut e.fft_im { x = 0.0 }
+    for x in mut e.acc_re { x = 0.0 }
+    for x in mut e.acc_im { x = 0.0 }
+    for x in mut e.out_buf { x = 0.0 }
+    for x in mut e.pend { x = 0.0 }
+    e.fdl_pos = 0
+    e.pos = 0
+}
+
+/// Runs one overlap-save FFT block using `e.pend[0..B]` and stores the next `B` outputs in `e.out_buf`.
+@budget(max_heap_allocs: 0)
+priv fn cn_part_fire(mut e: CnPartEngine) {
+    let b = e.block
+    let n = b * 2
+    let bins = e.bins
+    let parts = e.parts
+    // Overlap-save: previous B samples in [0..B], new B samples in [B..2B].
+    for i in 0..b {
+        let prev = e.in_buf[b + i]
+        let cur = e.pend[i]
+        e.in_buf[i] = prev
+        e.in_buf[b + i] = cur
+        e.fft_re[i] = prev
+        e.fft_re[b + i] = cur
+        e.fft_im[i] = 0.0
+        e.fft_im[b + i] = 0.0
+    }
+    e.plan.exec(mut e.fft_re, mut e.fft_im)
+
+    let slot0 = e.fdl_pos
+    let dst0 = slot0 * bins
+    for k in 0..bins {
+        e.fdl_re[dst0 + k] = e.fft_re[k]
+        e.fdl_im[dst0 + k] = e.fft_im[k]
+        e.acc_re[k] = 0.0
+        e.acc_im[k] = 0.0
+    }
+
+    // SIMD 4-wide complex multiply-accumulate over bins [0..B), plus scalar Nyquist bin B.
+    let quads = b >> 2
+    for p in 0..parts {
+        let slot = if slot0 >= p { slot0 - p } else { slot0 + parts - p }
+        let fo = slot * bins
+        let ho = p * bins
+        for q in 0..quads {
+            let k = q << 2
+            let xr = std.simd.f32x4.from_array([e.fdl_re[fo + k], e.fdl_re[fo + k + 1], e.fdl_re[fo + k + 2], e.fdl_re[fo + k + 3]])
+            let xi = std.simd.f32x4.from_array([e.fdl_im[fo + k], e.fdl_im[fo + k + 1], e.fdl_im[fo + k + 2], e.fdl_im[fo + k + 3]])
+            let hr = std.simd.f32x4.from_array([e.ir_re[ho + k], e.ir_re[ho + k + 1], e.ir_re[ho + k + 2], e.ir_re[ho + k + 3]])
+            let hi = std.simd.f32x4.from_array([e.ir_im[ho + k], e.ir_im[ho + k + 1], e.ir_im[ho + k + 2], e.ir_im[ho + k + 3]])
+            let ar = std.simd.f32x4.from_array([e.acc_re[k], e.acc_re[k + 1], e.acc_re[k + 2], e.acc_re[k + 3]])
+            let ai = std.simd.f32x4.from_array([e.acc_im[k], e.acc_im[k + 1], e.acc_im[k + 2], e.acc_im[k + 3]])
+            let nr = std.simd.f32x4.fma(xr, hr, ar - xi * hi)
+            let ni = std.simd.f32x4.fma(xr, hi, std.simd.f32x4.fma(xi, hr, ai))
+            let ra = std.simd.f32x4.to_array(nr)
+            let ia = std.simd.f32x4.to_array(ni)
+            e.acc_re[k] = ra[0]; e.acc_re[k + 1] = ra[1]; e.acc_re[k + 2] = ra[2]; e.acc_re[k + 3] = ra[3]
+            e.acc_im[k] = ia[0]; e.acc_im[k + 1] = ia[1]; e.acc_im[k + 2] = ia[2]; e.acc_im[k + 3] = ia[3]
+        }
+        let xr_b = e.fdl_re[fo + b]
+        let xi_b = e.fdl_im[fo + b]
+        let hr_b = e.ir_re[ho + b]
+        let hi_b = e.ir_im[ho + b]
+        e.acc_re[b] += xr_b * hr_b - xi_b * hi_b
+        e.acc_im[b] += xr_b * hi_b + xi_b * hr_b
+    }
+
+    // Reconstruct Hermitian-symmetric full spectrum for real inverse FFT.
+    e.fft_re[0] = e.acc_re[0]
+    e.fft_im[0] = 0.0
+    e.fft_re[b] = e.acc_re[b]
+    e.fft_im[b] = 0.0
+    for k in 1..b {
+        let ar = e.acc_re[k]
+        let ai = e.acc_im[k]
+        e.fft_re[k] = ar
+        e.fft_im[k] = ai
+        e.fft_re[n - k] = ar
+        e.fft_im[n - k] = -ai
+    }
+    e.plan.exec_inv(mut e.fft_re, mut e.fft_im)
+    for i in 0..b {
+        e.out_buf[i] = denorm_guard(e.fft_re[b + i])
+    }
+    e.fdl_pos = if slot0 + 1 >= parts { 0 } else { slot0 + 1 }
+}
+
+/// Feeds one sample into a delayed (`>= B`) partition engine and returns the output due now.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn cn_part_step(mut e: CnPartEngine, x: f32) -> f32 {
+    if e.parts == 0 { return 0.0 }
+    let p = e.pos
+    let y = e.out_buf[p]
+    e.pend[p] = x
+    let np = p + 1
+    if np >= e.block {
+        cn_part_fire(mut e)
+        e.pos = 0
+    } else {
+        e.pos = np
+    }
+    y
+}
+
+/// Exact zero-latency mono partitioned FFT convolver (zero-alloc on warm `step`/`process_*`).
+pub struct Convolver {
+    priv ir_len: u64
+    priv block_size: u64
+    priv head_len: u64
+    priv head_quads: u64
+    priv head_ir: [f32; 64]
+    /// Mirrored double-length ring so `hist[h_pos..h_pos + 64]` is always contiguous newest-first.
+    priv hist: [f32; 128]
+    priv h_pos: u64
+    priv mid: CnPartEngine
+    priv tail: CnPartEngine
+}
+
+/// Creates an empty (silent) [[Convolver]].
+pub fn Convolver.new() -> Convolver {
+    Convolver {
+        ir_len: 0, block_size: 1024, head_len: 0, head_quads: 0,
+        head_ir: [0.0; 64], hist: [0.0; 128], h_pos: 0,
+        mid: cn_part_empty(), tail: cn_part_empty(),
+    }
+}
+
+/// Prepares `c` for `ir` with default options and the requested tail `block_size`.
+pub fn Convolver.prepare(mut c: Convolver, ir: [f32], block_size: u64) {
+    c.prepare_with(ir, ConvolveSpec { block_size })
+}
+
+priv fn cn_sum_sq(ir: [f32], trim_db: f32) -> f64 {
+    let len = cn_trim_len(ir, trim_db)
+    let e: f64 = 0.0
+    for i in 0..len { let v = cn_clean(ir[i]).to_f64(); e += v * v }
+    e
+}
+
+priv fn cn_prepare_scaled(mut c: Convolver, ir: [f32], block_size: u64, trim_db: f32, scale: f32) {
+    let b = cn_clamp_block(block_size)
+    let len = cn_trim_len(ir, trim_db)
+    c.block_size = b
+    c.ir_len = if scale == 0.0 { 0 } else { len }
+    c.head_ir = [0.0; 64]
+    c.hist = [0.0; 128]
+    c.h_pos = 0
+    if c.ir_len == 0 {
+        c.head_len = 0
+        c.head_quads = 0
+        c.mid = cn_part_empty()
+        c.tail = cn_part_empty()
+        return
+    }
+    let h_cap = if b < CN_HEAD_MAX { b } else { CN_HEAD_MAX }
+    let h_len = if len < h_cap { len } else { h_cap }
+    c.head_len = h_len
+    c.head_quads = (h_len + 3) >> 2
+    for i in 0..h_len {
+        c.head_ir[i] = cn_clean(ir[i]) * scale
+    }
+    if b > CN_HEAD_MAX && len > CN_HEAD_MAX {
+        let mid_end = if len < b { len } else { b }
+        cn_part_prepare(mut c.mid, ir, CN_HEAD_MAX, mid_end, scale, CN_HEAD_MAX)
+    } else {
+        c.mid = cn_part_empty()
+    }
+    let tail_start = if b > CN_HEAD_MAX { b } else { h_cap }
+    if len > tail_start {
+        cn_part_prepare(mut c.tail, ir, tail_start, len, scale, b)
+    } else {
+        c.tail = cn_part_empty()
+    }
+}
+
+/// Prepares `c` for `ir` using `spec` (optional energy normalization and tail-silence trimming).
+pub fn Convolver.prepare_with(mut c: Convolver, ir: [f32], spec: ConvolveSpec) {
+    let len = cn_trim_len(ir, spec.trim_db)
+    let scale = cn_energy_scale(ir, len, spec.normalize)
+    cn_prepare_scaled(mut c, ir, spec.block_size, spec.trim_db, scale)
+}
+
+/// Clears all convolution history without reallocating or losing the prepared IR.
+@budget(max_heap_allocs: 0)
+pub fn Convolver.reset(mut c: Convolver) {
+    c.hist = [0.0; 128]
+    c.h_pos = 0
+    cn_part_reset(mut c.mid)
+    cn_part_reset(mut c.tail)
+}
+
+/// Active (post-trim) impulse-response length in samples.
+@inline
+pub fn Convolver.ir_len(c: Convolver) -> u64 { c.ir_len }
+
+/// Configured tail partition size in samples.
+@inline
+pub fn Convolver.block_size(c: Convolver) -> u64 { c.block_size }
+
+/// Processes a single mono sample with exact zero latency and zero heap allocations.
+@budget(max_heap_allocs: 0)
+pub fn Convolver.step(mut c: Convolver, x_in: f32) -> f32 {
+    if c.ir_len == 0 { return 0.0 }
+    let x = cn_clean(x_in)
+    // Decrement write cursor so hist[p + k] == x[n - k] for k in 0..64.
+    let p = if c.h_pos == 0 { CN_HEAD_MAX - 1 } else { c.h_pos - 1 }
+    c.h_pos = p
+    c.hist[p] = x
+    c.hist[p + CN_HEAD_MAX] = x
+
+    let acc = std.simd.f32x4.splat(0.0)
+    let hq = c.head_quads
+    for q in 0..hq {
+        let k = q << 2
+        let hv = std.simd.f32x4.from_array([c.head_ir[k], c.head_ir[k + 1], c.head_ir[k + 2], c.head_ir[k + 3]])
+        let xv = std.simd.f32x4.from_array([c.hist[p + k], c.hist[p + k + 1], c.hist[p + k + 2], c.hist[p + k + 3]])
+        acc = std.simd.f32x4.fma(hv, xv, acc)
+    }
+    let y0 = std.simd.f32x4.reduce_add(acc)
+    let y1 = cn_part_step(mut c.mid, x)
+    let y2 = cn_part_step(mut c.tail, x)
+    denorm_guard(y0 + y1 + y2)
+}
+
+/// Processes `len` samples from `input[0..len]` into `output[0..len]` (clamped to slice/vec lengths).
+@budget(max_heap_allocs: 0)
+pub fn Convolver.process_block(mut c: Convolver, input: [f32], mut output: Vec<f32>, len: u64) {
+    let n0 = if len < input.len() { len } else { input.len() }
+    let n = if n0 < output.len() { n0 } else { output.len() }
+    if c.ir_len == 0 {
+        for i in 0..n { output[i] = 0.0 }
+        return
+    }
+    for i in 0..n {
+        output[i] = c.step(input[i])
+    }
+}
+
+/// Processes `buf[lo..hi]` in place inside a 64-frame quantum (sub-block bit-identical).
+@budget(max_heap_allocs: 0)
+pub fn Convolver.process_quantum(mut c: Convolver, mut buf: [f32; 64], lo: u64, hi: u64) {
+    let end = if hi > QUANTUM { QUANTUM } else { hi }
+    if lo >= end { return }
+    if c.ir_len == 0 {
+        for i in lo..end { buf[i] = 0.0 }
+        return
+    }
+    for i in lo..end {
+        buf[i] = c.step(buf[i])
+    }
+}
+
+/// Routing mode for [[StereoConvolver]].
+@derive(Copy, Eq, Show)
+pub enum StereoConvMode {
+    Silent
+    MonoToStereo
+    ParallelStereo
+    TrueStereo
+}
+
+/// Zero-latency stereo partitioned FFT convolver supporting mono-to-stereo, parallel stereo,
+/// and 4-channel true-stereo (`LL/LR/RL/RR`) impulse responses.
+pub struct StereoConvolver {
+    priv mode: StereoConvMode
+    priv rate: SampleRate
+    priv ll: Convolver
+    priv lr: Convolver
+    priv rl: Convolver
+    priv rr: Convolver
+}
+
+pub fn StereoConvolver.new() -> StereoConvolver {
+    StereoConvolver {
+        mode: .Silent,
+        rate: SampleRate.studio(),
+        ll: Convolver.new(),
+        lr: Convolver.new(),
+        rl: Convolver.new(),
+        rr: Convolver.new(),
+    }
+}
+
+priv fn cn_shared_gain(mean_e: f64, normalize: bool) -> f32 {
+    if !normalize { 1.0 } else if mean_e > 1.0e-24 { (1.0 / std.f64.sqrt(mean_e)).to_f32() } else { 0.0 }
+}
+
+/// Prepares mono-to-stereo convolution (shared-energy normalization preserves L/R balance).
+pub fn StereoConvolver.prepare_mono_to_stereo(mut sc: StereoConvolver, ir_l: [f32], ir_r: [f32], spec: ConvolveSpec) {
+    let g = cn_shared_gain(0.5 * (cn_sum_sq(ir_l, spec.trim_db) + cn_sum_sq(ir_r, spec.trim_db)), spec.normalize)
+    cn_prepare_scaled(mut sc.ll, ir_l, spec.block_size, spec.trim_db, g)
+    cn_prepare_scaled(mut sc.rr, ir_r, spec.block_size, spec.trim_db, g)
+    sc.lr = Convolver.new(); sc.rl = Convolver.new()
+    sc.mode = if sc.ll.ir_len() == 0 && sc.rr.ir_len() == 0 { .Silent } else { .MonoToStereo }
+}
+
+/// Prepares parallel stereo convolution (shared-energy normalization preserves L/R balance).
+pub fn StereoConvolver.prepare_stereo(mut sc: StereoConvolver, ir_l: [f32], ir_r: [f32], spec: ConvolveSpec) {
+    let g = cn_shared_gain(0.5 * (cn_sum_sq(ir_l, spec.trim_db) + cn_sum_sq(ir_r, spec.trim_db)), spec.normalize)
+    cn_prepare_scaled(mut sc.ll, ir_l, spec.block_size, spec.trim_db, g)
+    cn_prepare_scaled(mut sc.rr, ir_r, spec.block_size, spec.trim_db, g)
+    sc.lr = Convolver.new(); sc.rl = Convolver.new()
+    sc.mode = if sc.ll.ir_len() == 0 && sc.rr.ir_len() == 0 { .Silent } else { .ParallelStereo }
+}
+
+/// Prepares 4-channel true-stereo convolution (shared-energy normalization preserves crossfeed ratios).
+pub fn StereoConvolver.prepare_true_stereo(
+    mut sc: StereoConvolver, ir_ll: [f32], ir_lr: [f32], ir_rl: [f32], ir_rr: [f32], spec: ConvolveSpec,
+) {
+    let e = 0.5 * (cn_sum_sq(ir_ll, spec.trim_db) + cn_sum_sq(ir_lr, spec.trim_db)
+        + cn_sum_sq(ir_rl, spec.trim_db) + cn_sum_sq(ir_rr, spec.trim_db))
+    let g = cn_shared_gain(e, spec.normalize)
+    cn_prepare_scaled(mut sc.ll, ir_ll, spec.block_size, spec.trim_db, g)
+    cn_prepare_scaled(mut sc.lr, ir_lr, spec.block_size, spec.trim_db, g)
+    cn_prepare_scaled(mut sc.rl, ir_rl, spec.block_size, spec.trim_db, g)
+    cn_prepare_scaled(mut sc.rr, ir_rr, spec.block_size, spec.trim_db, g)
+    let any = sc.ll.ir_len() > 0 || sc.lr.ir_len() > 0 || sc.rl.ir_len() > 0 || sc.rr.ir_len() > 0
+    sc.mode = if any { .TrueStereo } else { .Silent }
+}
+
+/// Prepares parallel stereo convolution from an interleaved stereo [[AudioBuffer]] IR.
+pub fn StereoConvolver.prepare_buffer(mut sc: StereoConvolver, ir: AudioBuffer, spec: ConvolveSpec) {
+    let frames = ir.frames()
+    let l: Vec<f32> = Vec.filled(frames, 0.0)
+    let r: Vec<f32> = Vec.filled(frames, 0.0)
+    for i in 0..frames { l[i] = ir.samples[i * 2]; r[i] = ir.samples[i * 2 + 1] }
+    sc.prepare_stereo(l.view_of(), r.view_of(), spec)
+}
+
+@inline
+pub fn StereoConvolver.mode(sc: StereoConvolver) -> StereoConvMode { sc.mode }
+
+/// Longest active (post-trim) channel IR length in frames.
+pub fn StereoConvolver.ir_len(sc: StereoConvolver) -> u64 {
+    let a = std.num.max(sc.ll.ir_len(), sc.rr.ir_len())
+    let b = std.num.max(sc.lr.ir_len(), sc.rl.ir_len())
+    std.num.max(a, b)
+}
+
+/// Clears all channel histories without reallocating.
+@budget(max_heap_allocs: 0)
+pub fn StereoConvolver.clear(mut sc: StereoConvolver) {
+    sc.ll.reset()
+    sc.lr.reset()
+    sc.rl.reset()
+    sc.rr.reset()
+}
+
+/// Processes one stereo frame with zero latency and zero heap allocations.
+@budget(max_heap_allocs: 0)
+pub fn StereoConvolver.step(mut sc: StereoConvolver, l: f32, r: f32) -> (f32, f32) {
+    match sc.mode {
+        .Silent => (0.0, 0.0)
+        .MonoToStereo => {
+            let m = 0.5 * (cn_clean(l) + cn_clean(r))
+            (sc.ll.step(m), sc.rr.step(m))
+        }
+        .ParallelStereo => (sc.ll.step(l), sc.rr.step(r))
+        .TrueStereo => {
+            let ol = sc.ll.step(l) + sc.rl.step(r)
+            let or = sc.lr.step(l) + sc.rr.step(r)
+            (ol, or)
+        }
+    }
+}
+
+/// Processes `io` over `ctx.lo..ctx.hi` in place (zero-alloc, sub-block bit-identical).
+@budget(max_heap_allocs: 0)
+pub fn StereoConvolver.process_block(mut sc: StereoConvolver, ctx: ProcessContext, mut io: StereoBlock) {
+    let lo = ctx.lo
+    let hi = if ctx.hi > QUANTUM { QUANTUM } else { ctx.hi }
+    if lo >= hi { return }
+    match sc.mode {
+        .Silent => io.clear_range(lo, hi)
+        .MonoToStereo => {
+            for i in lo..hi {
+                let m = 0.5 * (cn_clean(io.l[i]) + cn_clean(io.r[i]))
+                io.l[i] = sc.ll.step(m)
+                io.r[i] = sc.rr.step(m)
+            }
+        }
+        .ParallelStereo => {
+            for i in lo..hi {
+                io.l[i] = sc.ll.step(io.l[i])
+                io.r[i] = sc.rr.step(io.r[i])
+            }
+        }
+        .TrueStereo => {
+            for i in lo..hi {
+                let l = io.l[i]
+                let r = io.r[i]
+                io.l[i] = sc.ll.step(l) + sc.rl.step(r)
+                io.r[i] = sc.lr.step(l) + sc.rr.step(r)
+            }
+        }
+    }
+}
+
+/// Convolves an entire stereo [[AudioBuffer]] offline using the already-prepared IR.
+pub fn StereoConvolver.process_buffer(mut sc: StereoConvolver, input: AudioBuffer, include_tail: bool) -> AudioBuffer {
+    let in_f = input.frames()
+    let ir_f = sc.ir_len()
+    if in_f == 0 || ir_f == 0 {
+        return AudioBuffer.silent(input.sample_rate, if include_tail { 0 } else { in_f })
+    }
+    let out_f = if include_tail { in_f + ir_f - 1 } else { in_f }
+    let out = AudioBuffer.silent(input.sample_rate, out_f)
+    sc.clear()
+    for i in 0..out_f {
+        let il = if i < in_f { input.samples[i * 2] } else { 0.0 }
+        let ir_s = if i < in_f { input.samples[i * 2 + 1] } else { 0.0 }
+        let (ol, or) = sc.step(il, ir_s)
+        out.samples[i * 2] = ol
+        out.samples[i * 2 + 1] = or
+    }
+    out
+}
+
+impl Module for StereoConvolver {
+    fn prepare(mut sc: StereoConvolver, spec: StreamSpec) {
+        sc.rate = spec.rate
+        sc.clear()
+    }
+    fn reset(mut sc: StereoConvolver, _seed: u64) {
+        sc.clear()
+    }
+}
+
+impl Effect for StereoConvolver {
+    @budget(max_heap_allocs: 0)
+    fn process(mut sc: StereoConvolver, ctx: ProcessContext, _key: StereoBlock, mut io: StereoBlock, mut _m: Meter) {
+        sc.process_block(ctx, mut io)
+    }
+    fn tail_s(sc: StereoConvolver) -> f32 {
+        (sc.ir_len().to_f64() / sc.rate.hz()).to_f32()
+    }
+}
+
+/// Offline parallel-stereo convolution that fails with [[SoundError]] on mismatched sample rates.
+pub fn convolve_buffer_checked(input: AudioBuffer, ir: AudioBuffer) -> AudioBuffer fails { SoundError } {
+    if input.sample_rate != 0u32 && ir.sample_rate != 0u32 && input.sample_rate != ir.sample_rate {
+        fail sound_err("convolve_buffer: sample rate mismatch (${input.sample_rate} vs ${ir.sample_rate})")
+    }
+    let in_f = input.frames()
+    let ir_f = ir.frames()
+    if in_f == 0 || ir_f == 0 {
+        return AudioBuffer.silent(input.sample_rate, 0)
+    }
+    let b: u64 = if ir_f <= 256 { 64 } else if ir_f <= 2048 { 256 } else { 1024 }
+    let sc = StereoConvolver.new()
+    sc.prepare_buffer(ir, ConvolveSpec { block_size: b, normalize: false, trim_db: -200.0 })
+    let out_f = in_f + ir_f - 1
+    let out = AudioBuffer.silent(input.sample_rate, out_f)
+    for i in 0..out_f {
+        let il = if i < in_f { input.samples[i * 2] } else { 0.0 }
+        let ir_s = if i < in_f { input.samples[i * 2 + 1] } else { 0.0 }
+        let (ol, or) = sc.step(il, ir_s)
+        out.samples[i * 2] = ol
+        out.samples[i * 2 + 1] = or
+    }
+    out
+}
+
+/// Offline parallel-stereo convolution returning `input.frames() + ir.frames() - 1` frames
+/// (no trimming or normalization; returns an empty buffer if either is empty or sample rates differ;
+/// use [[convolve_buffer_checked]] for an explicit [[SoundError]] on rate mismatch).
+pub fn convolve_buffer(input: AudioBuffer, ir: AudioBuffer) -> AudioBuffer {
+    convolve_buffer_checked(input, ir) ?? AudioBuffer.silent(input.sample_rate, 0)
+}

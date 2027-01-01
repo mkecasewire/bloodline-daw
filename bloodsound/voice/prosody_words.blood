@@ -1,0 +1,489 @@
+/// English syllable counting, function/content-word classification, MIDI note naming,
+/// and monotonic DP alignment of timed ASR words or plain transcripts onto [[ProsodyMap]]
+/// (`namespace sounds`, `caps: []`).
+namespace bloodsound
+
+priv const PW_INF: f64 = 1.0e15
+priv const PW_MAX_SPAN: u64 = 6
+
+@inline
+priv fn pw_is_ws(b: u8) -> bool { b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 }
+@inline
+priv fn pw_is_alpha(b: u8) -> bool { (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) }
+@inline
+priv fn pw_lower(b: u8) -> u8 { if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b } }
+@inline
+priv fn pw_is_vowel(b: u8) -> bool {
+    b == 97u8 || b == 101u8 || b == 105u8 || b == 111u8 || b == 117u8 || b == 121u8
+}
+@inline
+priv fn pw_is_quote_open(b: u8) -> bool { b == 34u8 || b == 39u8 || b == 40u8 || b == 91u8 }
+@inline
+priv fn pw_is_quote_close(b: u8) -> bool { b == 34u8 || b == 41u8 || b == 93u8 }
+@inline
+priv fn pw_is_trail_punct(b: u8) -> bool {
+    b == 46u8 || b == 44u8 || b == 63u8 || b == 33u8 || b == 59u8 || b == 58u8
+}
+
+priv fn pw_slice_str(bs: [u8], lo: u64, hi: u64) -> str {
+    if hi <= lo || lo >= bs.len() { return "" }
+    let end = if hi < bs.len() { hi } else { bs.len() }
+    let out: Vec<u8> = Vec.with_capacity(end - lo)
+    for i in lo..end { out.push(bs[i]) }
+    std.text.from_utf8(out) ?? ""
+}
+
+priv fn pw_norm_lower(word: str) -> str {
+    let bs = std.bytes.of_str(word)
+    let out: Vec<u8> = Vec.with_capacity(bs.len())
+    for i in 0..bs.len() {
+        let b = bs[i]
+        if pw_is_alpha(b) { out.push(pw_lower(b)) }
+        else if b == 39u8 && out.len() > 0 && i + 1 < bs.len() { out.push(b) }
+    }
+    std.text.from_utf8(out) ?? ""
+}
+
+/// Formats a MIDI note number as e.g. `"F#2"` or `"A3"`, returning `"--"` when `midi <= 0` or non-finite.
+pub fn midi_note_name(midi: f32) -> str {
+    if !std.f32.is_finite(midi) || !(midi > 0.0) { return "--" }
+    let m = std.f64.round(midi.to_f64()).to_i64()
+    if m <= 0 { return "--" }
+    let pc = (((m % 12) + 12) % 12).to_u8()
+    let oct = m / 12 - 1
+    "${pitch_class_name(pc)}${oct}"
+}
+
+/// Splits a raw token into `(clean_word, trailing_punct)`, e.g. `"salt," -> ("salt", ",")`.
+pub fn split_word_punct(raw: str) -> (str, str) {
+    let bs = std.bytes.of_str(raw)
+    let n = bs.len()
+    let lo: u64 = 0
+    while lo < n && (pw_is_ws(bs[lo]) || pw_is_quote_open(bs[lo])) { lo += 1 }
+    let hi = n
+    while hi > lo && (pw_is_ws(bs[hi - 1]) || pw_is_quote_close(bs[hi - 1])) { hi -= 1 }
+    let p_end = hi
+    while hi > lo && pw_is_trail_punct(bs[hi - 1]) { hi -= 1 }
+    let w = pw_slice_str(bs.view_of(), lo, hi)
+    let p = pw_slice_str(bs.view_of(), hi, p_end)
+    if p.is_empty() { return (w, "") }
+    // Normalize stacked punctuation to the primary mark while preserving "...".
+    let pb = std.bytes.of_str(p)
+    let has_q = false; let has_e = false; let has_d = false; let has_c = false
+    for i in 0..pb.len() {
+        if pb[i] == 63u8 { has_q = true }
+        else if pb[i] == 33u8 { has_e = true }
+        else if pb[i] == 46u8 { has_d = true }
+        else if pb[i] == 44u8 || pb[i] == 59u8 || pb[i] == 58u8 { has_c = true }
+    }
+    let norm_p = if has_q { "?" } else if has_e { "!" } else if has_d { "." } else if has_c { "," } else { "" }
+    (w, norm_p)
+}
+
+priv fn pw_syl_override(w: str) -> u32 {
+    if w == "every" || w == "something" || w == "someone" || w == "somewhere" || w == "sometimes" { return 2u32 }
+    if w == "evening" || w == "business" || w == "people" || w == "little" || w == "image" { return 2u32 }
+    if w == "create" || w == "being" || w == "doing" || w == "going" || w == "seeing" { return 2u32 }
+    if w == "science" || w == "quiet" || w == "really" || w == "maybe" || w == "minute" || w == "minutes" { return 2u32 }
+    if w == "isn't" || w == "wasn't" || w == "doesn't" || w == "didn't" || w == "couldn't" || w == "wouldn't" || w == "shouldn't" { return 2u32 }
+    if w == "everything" || w == "everyone" || w == "everywhere" || w == "video" || w == "videos" { return 3u32 }
+    if w == "audio" || w == "area" || w == "idea" || w == "created" || w == "images" || w == "actually" { return 3u32 }
+    if w == "different" || w == "somebody" || w == "however" || w == "camera" { return 3u32 }
+    if w == "real" || w == "hour" || w == "our" || w == "fire" || w == "the" || w == "whole" || w == "once" { return 1u32 }
+    if w == "he" || w == "she" || w == "we" || w == "me" || w == "be" || w == "are" || w == "were" || w == "one" { return 1u32 }
+    0u32
+}
+
+/// Estimates the spoken English syllable count of `word` (always `>= 1`).
+pub fn count_word_syllables(word: str) -> u32 {
+    let norm = pw_norm_lower(word)
+    if norm.is_empty() { return 1u32 }
+    let ov = pw_syl_override(norm)
+    if ov > 0u32 { return ov }
+    let raw = std.bytes.of_str(norm)
+    let bs: Vec<u8> = Vec.with_capacity(raw.len())
+    for i in 0..raw.len() { if pw_is_alpha(raw[i]) { bs.push(raw[i]) } }
+    let n = bs.len()
+    if n <= 3 { return 1u32 }
+    let cnt: i32 = 0i32
+    let in_v = false
+    for i in 0..n {
+        let v = pw_is_vowel(bs[i])
+        if v && !in_v { cnt += 1i32 }
+        in_v = v
+    }
+    // Hiatus splits: ia, io (except tion/sion/cion/gion), eo, ua (except qua/gua), iu.
+    for i in 0..(n - 1) {
+        let a = bs[i]; let b = bs[i + 1]
+        let prev = if i > 0 { bs[i - 1] } else { 0u8 }
+        let next = if i + 2 < n { bs[i + 2] } else { 0u8 }
+        if a == 105u8 && b == 97u8 { // ia
+            if prev != 99u8 && prev != 115u8 && prev != 116u8 && prev != 103u8 { cnt += 1i32 }
+        } else if a == 105u8 && b == 111u8 { // io
+            let is_ion = next == 110u8 && (prev == 116u8 || prev == 115u8 || prev == 99u8 || prev == 103u8 || prev == 120u8)
+            if !is_ion { cnt += 1i32 }
+        } else if a == 101u8 && b == 111u8 { // eo
+            cnt += 1i32
+        } else if a == 117u8 && b == 97u8 { // ua
+            if prev != 113u8 && prev != 103u8 { cnt += 1i32 }
+        } else if a == 105u8 && b == 117u8 { // iu
+            cnt += 1i32
+        }
+    }
+    // Silent trailing -e (keep consonant + -le like "table").
+    if bs[n - 1] == 101u8 && !pw_is_vowel(bs[n - 2]) {
+        let cons_le = n >= 3 && bs[n - 2] == 108u8 && !pw_is_vowel(bs[n - 3])
+        if !cons_le { cnt -= 1i32 }
+    } else if n >= 4 && bs[n - 2] == 101u8 && bs[n - 1] == 115u8 {
+        // Silent -es unless after sibilant (s, x, z, c, g, sh, ch) or consonant + l.
+        let p = bs[n - 3]; let p2 = bs[n - 4]
+        let sib = p == 115u8 || p == 120u8 || p == 122u8 || p == 99u8 || p == 103u8
+            || (p == 104u8 && (p2 == 115u8 || p2 == 99u8))
+        let cons_l = p == 108u8 && !pw_is_vowel(p2)
+        if !pw_is_vowel(p) && !sib && !cons_l { cnt -= 1i32 }
+    } else if n >= 4 && bs[n - 2] == 101u8 && bs[n - 1] == 100u8 {
+        // Silent -ed unless after t, d, or consonant + l.
+        let p = bs[n - 3]; let p2 = bs[n - 4]
+        let cons_l = p == 108u8 && !pw_is_vowel(p2)
+        if !pw_is_vowel(p) && p != 116u8 && p != 100u8 && !cons_l { cnt -= 1i32 }
+    }
+    if cnt < 1i32 { 1u32 } else { cnt.to_u32() }
+}
+
+/// Returns `true` when `word` is an English content word (not a closed-class function word).
+pub fn is_content_word(word: str) -> bool {
+    let w = pw_norm_lower(word)
+    if w.is_empty() { return false }
+    if w == "a" || w == "an" || w == "the" || w == "and" || w == "or" || w == "but" || w == "so" || w == "if" || w == "nor" || w == "yet" { return false }
+    if w == "in" || w == "on" || w == "at" || w == "to" || w == "for" || w == "of" || w == "with" || w == "by" || w == "from" || w == "as" { return false }
+    if w == "into" || w == "onto" || w == "than" || w == "that" || w == "this" || w == "these" || w == "those" || w == "while" || w == "when" || w == "where" { return false }
+    if w == "i" || w == "me" || w == "my" || w == "you" || w == "your" || w == "he" || w == "him" || w == "his" || w == "she" || w == "her" { return false }
+    if w == "it" || w == "its" || w == "it's" || w == "we" || w == "us" || w == "our" || w == "they" || w == "them" || w == "their" { return false }
+    if w == "who" || w == "whom" || w == "which" || w == "what" || w == "what's" || w == "there" || w == "here" || w == "then" || w == "just" { return false }
+    if w == "am" || w == "is" || w == "are" || w == "was" || w == "were" || w == "be" || w == "been" || w == "being" { return false }
+    if w == "have" || w == "has" || w == "had" || w == "do" || w == "does" || w == "did" || w == "will" || w == "would" { return false }
+    if w == "shall" || w == "should" || w == "can" || w == "could" || w == "may" || w == "might" || w == "must" { return false }
+    if w == "i'm" || w == "you're" || w == "we're" || w == "they're" || w == "he's" || w == "she's" || w == "that's" || w == "there's" || w == "here's" { return false }
+    if w == "don't" || w == "doesn't" || w == "didn't" || w == "isn't" || w == "aren't" || w == "can't" || w == "won't" || w == "not" || w == "some" || w == "any" { return false }
+    true
+}
+
+priv fn pw_span_cost(syls: [Syllable], a: u64, k: u64, w: TimedWord, time_wt: f64) -> f64 {
+    let est = if w.syllables_est == 0u32 { 1.0 } else { w.syllables_est.to_f64() }
+    let dk = (k.to_f64() - est).abs()
+    let cnt_cost = 2.6 * dk + 0.7 * dk * dk
+    let pause_cost: f64 = 0.0
+    for i in (a + 1)..(a + k) {
+        if syls[i].phrase_idx != syls[i - 1].phrase_idx { pause_cost += 45.0 }
+    }
+    let s0 = syls[a].onset_s; let s1 = syls[a + k - 1].end_s
+    let pc_mid = 0.5 * (syls[a].p_center_s + syls[a + k - 1].p_center_s)
+    let time_cost = if w.anchor_s >= 0.0 && std.f64.is_finite(w.anchor_s) {
+        let anc = w.anchor_s
+        let d_in = if anc < s0 { s0 - anc } else if anc > s1 + 0.04 { anc - (s1 + 0.04) } else { 0.0 }
+        let ref_t = 0.45 * pc_mid + 0.55 * s1
+        let d_ref = (ref_t - anc).abs()
+        let extra = if d_in > 0.35 { 14.0 * (d_in - 0.35) } else { 0.0 }
+        14.0 * d_in + 3.2 * d_ref + extra
+    } else {
+        let lo = w.start_s - 0.12; let hi = (if w.end_s >= w.start_s { w.end_s } else { w.start_s }) + 0.12
+        let out_sum: f64 = 0.0
+        for i in a..(a + k) {
+            let pc = syls[i].p_center_s
+            if pc < lo { out_sum += lo - pc } else if pc > hi { out_sum += pc - hi }
+        }
+        let w_mid = 0.5 * (w.start_s + (if w.end_s >= w.start_s { w.end_s } else { w.start_s }))
+        (9.5 * (out_sum / k.to_f64()) + 1.8 * (pc_mid - w_mid).abs()) * time_wt
+    }
+    let is_end = syls[a + k - 1].is_phrase_end
+    let punct_adj = if w.punct == "." || w.punct == "?" || w.punct == "!" {
+        if is_end { -3.0 } else { 0.9 }
+    } else if w.punct == "," {
+        if is_end { -2.2 } else { 0.3 }
+    } else { 0.0 }
+    cnt_cost + pause_cost + time_cost + punct_adj
+}
+
+/// Recomputes `stress_tier` (`0..=3`) and each phrase's `nuclear_syl` from `Syllable.stress`.
+priv fn pw_recompute_tiers(mut pm: ProsodyMap) {
+    for i in 0..pm.syllables.len() {
+        let s = clamp_f32(pm.syllables[i].stress, 0.0, 1.0); pm.syllables[i].stress = s
+        pm.syllables[i].stress_tier = if s >= 0.85 { 3u8 } else if s >= 0.58 { 2u8 } else if s >= 0.36 { 1u8 } else { 0u8 }
+    }
+    for p in 0..pm.phrases.len() {
+        let f = pm.phrases[p].first_syl.to_u64(); let cnt = pm.phrases[p].syl_count.to_u64()
+        if cnt == 0 || f + cnt > pm.syllables.len() { continue }
+        let best = f; let best_s = pm.syllables[f].stress
+        for i in (f + 1)..(f + cnt) { if pm.syllables[i].stress > best_s { best_s = pm.syllables[i].stress; best = i } }
+        pm.phrases[p].nuclear_syl = best.to_u32()
+        if pm.syllables[best].stress_tier >= 2u8 { pm.syllables[best].stress_tier = 3u8 }
+    }
+}
+
+priv fn pw_rebuild_transcript(words: [TimedWord]) -> str {
+    let out = ""
+    for i in 0..words.len() {
+        if i > 0 { out.push(" ") }
+        out.push(words[i].word)
+        if !words[i].punct.is_empty() { out.push(words[i].punct) }
+    }
+    out
+}
+
+priv fn pw_align_inner(mut pm: ProsodyMap, words: [TimedWord], source: str, time_wt: f64) {
+    let nw = words.len(); let ns = pm.syllables.len()
+    for i in 0..ns {
+        pm.syllables[i].word = ""
+        pm.syllables[i].word_idx = -1i32
+        pm.syllables[i].syl_in_word = 0u8
+        pm.syllables[i].is_word_start = false
+    }
+    let out_w: Vec<TimedWord> = Vec.with_capacity(nw)
+    for i in 0..nw {
+        let w = words[i]
+        let est = if w.syllables_est == 0u32 { count_word_syllables(w.word) } else { w.syllables_est }
+        out_w.push(TimedWord {
+            word: w.word.clone(), punct: w.punct.clone(),
+            start_s: w.start_s, end_s: w.end_s, anchor_s: w.anchor_s,
+            conf: w.conf, syllables_est: est, is_content: w.is_content,
+        })
+    }
+    pm.words_source = source.clone()
+    if nw == 0 || ns == 0 {
+        pm.transcript = pw_rebuild_transcript(out_w.view_of())
+        pm.words = out_w
+        return
+    }
+    let cols = ns + 1
+    let dp: Vec<f64> = Vec.filled((nw + 1) * cols, PW_INF)
+    // back: 0..=6 = word consumed k syllables; 255 = skipped 1 acoustic syllable.
+    let back: Vec<u8> = Vec.filled((nw + 1) * cols, 0u8)
+    dp[0] = 0.0
+    for s in 1..=ns { dp[s] = s.to_f64() * 2.4; back[s] = 255u8 }
+    let zero_pen = if ns < nw { 6.0 } else { 9.5 }
+    for wi in 1..=nw {
+        let w = out_w[wi - 1]
+        let row = wi * cols; let prow = (wi - 1) * cols
+        let skip_pen = if wi == nw { 2.4 } else { 4.8 }
+        for s in 0..=ns {
+            let best = dp[prow + s] + zero_pen
+            let bk: u8 = 0u8
+            if s > 0 {
+                let sk = dp[row + s - 1] + skip_pen
+                if sk < best { best = sk; bk = 255u8 }
+            }
+            let kmax = if s < PW_MAX_SPAN { s } else { PW_MAX_SPAN }
+            for k in 1..=kmax {
+                let prev = dp[prow + s - k]
+                if prev >= PW_INF * 0.5 { continue }
+                let c = prev + pw_span_cost(pm.syllables.view_of(), s - k, k, w, time_wt)
+                if c < best { best = c; bk = k.to_u8() }
+            }
+            dp[row + s] = best; back[row + s] = bk
+        }
+    }
+    let span_a: Vec<u64> = Vec.filled(nw, 0)
+    let span_k: Vec<u64> = Vec.filled(nw, 0)
+    let cw = nw; let cs = ns
+    while cw > 0 {
+        let bk = back[cw * cols + cs]
+        if bk == 255u8 {
+            if cs > 0 { cs -= 1 } else { break }
+        } else {
+            let k = bk.to_u64()
+            cw -= 1
+            span_a[cw] = cs - k; span_k[cw] = k
+            cs -= k
+        }
+    }
+    for wi in 0..nw {
+        let k = span_k[wi]; let a = span_a[wi]
+        if k > 0 {
+            out_w[wi].start_s = pm.syllables[a].onset_s
+            out_w[wi].end_s = pm.syllables[a + k - 1].end_s
+            let best_i = a; let best_s = pm.syllables[a].stress
+            for j in 0..k {
+                let si = a + j
+                pm.syllables[si].word = out_w[wi].word.clone()
+                pm.syllables[si].word_idx = wi.to_i32()
+                pm.syllables[si].syl_in_word = j.to_u8()
+                pm.syllables[si].is_word_start = j == 0
+                if pm.syllables[si].stress > best_s { best_s = pm.syllables[si].stress; best_i = si }
+            }
+            if out_w[wi].is_content {
+                pm.syllables[best_i].stress = clamp_f32(pm.syllables[best_i].stress + 0.06, 0.0, 1.0)
+            } else if k == 1 {
+                pm.syllables[a].stress = clamp_f32(pm.syllables[a].stress - 0.08, 0.0, 1.0)
+            }
+        } else {
+            let t_prev = if wi > 0 { out_w[wi - 1].end_s } else { pm.syllables[0].onset_s }
+            let t_next = if a < ns { pm.syllables[a].onset_s } else { t_prev }
+            let anc = out_w[wi].anchor_s
+            let t = if anc >= 0.0 && (anc - t_next).abs() < (anc - t_prev).abs() { t_next } else { t_prev }
+            out_w[wi].start_s = t; out_w[wi].end_s = t
+        }
+    }
+    pw_recompute_tiers(mut pm)
+    // Refine phrase contours from trailing punctuation of the last matched word in each phrase.
+    for p in 0..pm.phrases.len() {
+        let f = pm.phrases[p].first_syl.to_u64(); let cnt = pm.phrases[p].syl_count.to_u64()
+        let last_wi: i32 = -1i32
+        for i in f..(f + cnt) {
+            if pm.syllables[i].word_idx >= 0i32 { last_wi = pm.syllables[i].word_idx }
+        }
+        if last_wi >= 0i32 {
+            let pt = out_w[last_wi.to_u64()].punct
+            if pt == "?" { pm.phrases[p].contour = .Question }
+            else if pt == "!" { pm.phrases[p].contour = .Exclamation }
+            else if pt == "," { pm.phrases[p].contour = .Continuation }
+            else if pt == "." { pm.phrases[p].contour = .Statement }
+        }
+    }
+    pm.transcript = pw_rebuild_transcript(out_w.view_of())
+    pm.words = out_w
+}
+
+/// Aligns timed ASR or user words onto `pm.syllables` using monotonic DP (respecting DTW
+/// `anchor_s` when `>= 0`, syllable-count estimates, pauses, and trailing punctuation),
+/// snaps word bounds to acoustic syllables, nudges stress, and rebuilds `pm.transcript`.
+pub fn align_timed_words(mut pm: ProsodyMap, words: [TimedWord], source: str) {
+    pw_align_inner(mut pm, words, source, 1.0)
+}
+
+priv fn pw_assign_range(mut words: Vec<TimedWord>, w0: u64, w1: u64, syls: [Syllable], s0: u64, s1: u64) {
+    if w1 <= w0 || s1 <= s0 { return }
+    let tot: u64 = 0
+    for i in w0..w1 { tot += words[i].syllables_est.to_u64() }
+    if tot == 0 { return }
+    let ns = (s1 - s0).to_f64()
+    let cur: u64 = 0
+    for i in w0..w1 {
+        let est = words[i].syllables_est.to_u64()
+        let i0 = s0 + std.f64.floor(cur.to_f64() * ns / tot.to_f64()).to_u64()
+        let i1_raw = s0 + std.f64.ceil((cur + est).to_f64() * ns / tot.to_f64()).to_u64()
+        let a = if i0 < s1 { i0 } else { s1 - 1 }
+        let b = if i1_raw > a + 1 { (if i1_raw <= s1 { i1_raw - 1 } else { s1 - 1 }) } else { a }
+        words[i].start_s = syls[a].onset_s
+        words[i].end_s = syls[b].end_s
+        cur += est
+    }
+}
+
+/// Tokenizes plain edited transcript `text`, estimates phrase-aware proportional timings,
+/// and snaps words onto `pm.syllables` via monotonic DP with `words_source = "user"`.
+pub fn align_transcript_text(mut pm: ProsodyMap, text: str) {
+    let bs = std.bytes.of_str(text)
+    let n = bs.len()
+    let words: Vec<TimedWord> = []
+    let i: u64 = 0
+    while i < n {
+        while i < n && pw_is_ws(bs[i]) { i += 1 }
+        let j = i
+        while j < n && !pw_is_ws(bs[j]) { j += 1 }
+        if j > i {
+            let tok = pw_slice_str(bs.view_of(), i, j)
+            let (w, p) = split_word_punct(tok)
+            if !w.is_empty() {
+                words.push(TimedWord {
+                    word: w.clone(), punct: p, anchor_s: -1.0, conf: 1.0,
+                    syllables_est: count_word_syllables(w), is_content: is_content_word(w),
+                })
+            } else if !p.is_empty() && words.len() > 0 {
+                let last = words.len() - 1
+                words[last].punct = p
+            }
+        }
+        i = j
+    }
+    let ns = pm.syllables.len(); let nw = words.len()
+    if ns > 0 && nw > 0 {
+        // Count punctuation-delimited clauses; if equal to phrase count, map 1:1.
+        let clause_ends: Vec<u64> = []
+        for wi in 0..nw {
+            if !words[wi].punct.is_empty() || wi + 1 == nw { clause_ends.push(wi + 1) }
+        }
+        if clause_ends.len() == pm.phrases.len() && pm.phrases.len() > 1 {
+            let cw0: u64 = 0
+            for p in 0..pm.phrases.len() {
+                let cw1 = clause_ends[p]
+                let f = pm.phrases[p].first_syl.to_u64()
+                let e = f + pm.phrases[p].syl_count.to_u64()
+                pw_assign_range(mut words, cw0, cw1, pm.syllables.view_of(), f, e)
+                cw0 = cw1
+            }
+        } else {
+            pw_assign_range(mut words, 0, nw, pm.syllables.view_of(), 0, ns)
+        }
+    }
+    pw_align_inner(mut pm, words.view_of(), "user", 0.35)
+}
+
+test "voice.prosody_words: syllable counts, content words, punct split, and MIDI names" {
+    let ws: [str; 22] = [
+        "video", "function", "salt", "lands", "code", "screen", "image", "picture",
+        "table", "walked", "wanted", "create", "every", "something", "whole", "launch",
+        "time", "audio", "watches", "makes", "needed", "simple",
+    ]
+    let ex: [u32; 22] = [
+        3u32, 2u32, 1u32, 1u32, 1u32, 1u32, 2u32, 2u32,
+        2u32, 1u32, 2u32, 2u32, 2u32, 2u32, 1u32, 1u32,
+        1u32, 3u32, 2u32, 1u32, 2u32, 2u32,
+    ]
+    for i in 0..22 { assert count_word_syllables(ws[i]) == ex[i] }
+    assert is_content_word("salt") && is_content_word("lands") && is_content_word("video")
+    assert !is_content_word("the") && !is_content_word("and") && !is_content_word("what's") && !is_content_word("I")
+    let (w1, p1) = split_word_punct("  salt, ")
+    assert w1 == "salt" && p1 == ","
+    let (w2, p2) = split_word_punct("what's")
+    assert w2 == "what's" && p2 == ""
+    let (w3, p3) = split_word_punct("\"lands?!\"")
+    assert w3 == "lands" && p3 == "?"
+    assert midi_note_name(42.0) == "F#2"
+    assert midi_note_name(57.0) == "A3"
+    assert midi_note_name(0.0) == "--" && midi_note_name(-5.0) == "--"
+}
+
+priv fn pw_make_test_map() -> ProsodyMap {
+    let pm = ProsodyMap.empty(); pm.dur_s = 3.0
+    let ons: [f64; 5] = [0.20, 0.45, 1.30, 1.50, 1.80]
+    let ends: [f64; 5] = [0.40, 0.70, 1.45, 1.72, 2.10]
+    let phs: [u32; 5] = [0u32, 0u32, 1u32, 1u32, 1u32]
+    let strs: [f32; 5] = [0.55, 0.72, 0.60, 0.70, 0.76]
+    for i in 0..5 {
+        pm.syllables.push(Syllable {
+            idx: i.to_u32(), onset_s: ons[i], p_center_s: ons[i] + 0.03,
+            peak_s: ons[i] + 0.08, end_s: ends[i], stress: strs[i],
+            phrase_idx: phs[i], is_phrase_start: i == 0 || i == 2, is_phrase_end: i == 1 || i == 4,
+        })
+    }
+    pm.phrases.push(ProsodyPhrase { start_s: 0.20, end_s: 0.70, idx: 0u32, first_syl: 0u32, syl_count: 2u32, nuclear_syl: 1u32 })
+    pm.phrases.push(ProsodyPhrase { start_s: 1.30, end_s: 2.10, idx: 1u32, first_syl: 2u32, syl_count: 3u32, nuclear_syl: 4u32 })
+    pm.pauses.push(SpeechPause { start_s: 0.70, end_s: 1.30, dur_s: 0.60, after_phrase: 0u32 })
+    pm
+}
+
+test "voice.prosody_words: align_timed_words (DTW + sloppy offsets) and align_transcript_text" {
+    let pm1 = pw_make_test_map()
+    let dtw_words: [TimedWord; 5] = [
+        TimedWord { word: "say", start_s: 0.1, end_s: 0.4, anchor_s: 0.36, is_content: true },
+        TimedWord { word: "salt", punct: ",", start_s: 0.4, end_s: 0.8, anchor_s: 0.65, is_content: true },
+        // Sloppy offset sits right inside the [0.70, 1.30] pause, DTW says 1.40!
+        TimedWord { word: "the", start_s: 0.82, end_s: 1.05, anchor_s: 1.40, is_content: false },
+        TimedWord { word: "salt", start_s: 1.05, end_s: 1.25, anchor_s: 1.66, is_content: true },
+        TimedWord { word: "lands", punct: ".", start_s: 1.25, end_s: 1.60, anchor_s: 2.02, is_content: true },
+    ]
+    align_timed_words(mut pm1, dtw_words, "asr")
+    assert pm1.words_source == "asr"
+    assert (pm1.words[2].start_s - 1.30).abs() < 1.0e-6 && (pm1.words[2].end_s - 1.45).abs() < 1.0e-6
+    assert pm1.syllables[2].word == "the" && pm1.syllables[2].stress < 0.58
+    assert pm1.syllables[4].word == "lands" && pm1.syllables[4].stress_tier == 3u8
+    assert pm1.phrases[0].contour == .Continuation && pm1.phrases[1].contour == .Statement
+    assert pm1.transcript == "say salt, the salt lands."
+
+    // Plain text with comma and question mark.
+    let pm2 = pw_make_test_map()
+    align_transcript_text(mut pm2, "say salt, the salt lands?")
+    assert pm2.words_source == "user"
+    assert pm2.syllables[1].word == "salt" && pm2.syllables[2].word == "the" && pm2.syllables[4].word == "lands"
+    assert pm2.phrases[0].contour == .Continuation && pm2.phrases[1].contour == .Question
+}

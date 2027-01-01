@@ -1,0 +1,210 @@
+/// Seating map, slot/event/ramp state, parameter descriptors, and chair-allocation helpers for
+/// [[ChamberStrings]] (split from `chamber_strings.blood` to keep both files well inside the
+/// 750-line budget). All cross-file helpers are free `priv fn`s under the `chs_` prefix.
+namespace bloodsound
+
+priv const CHS_CHAIRS: u64 = 8
+priv const CHS_QUEUE: u64 = 256
+priv const CHS_PARAMS: u64 = 11
+priv const CHS_SALT: u64 = 0xC4A3_B3E5u64
+priv const CHS_DENORM: f32 = 1.0e-18
+
+@derive(Copy)
+priv struct ChsSeat {
+    model: HarmonicModel
+    pan: f32
+    detune_c: f32
+    lag_frac: f32
+    jit_frac: f32
+    vib_hz: f32
+    vib_cents: f32
+    vib_delay_ms: u16
+    tilt_db: f32
+    gain: f32
+    lo: u8
+    hi: u8
+}
+
+priv fn chs_seat(c: u64) -> ChsSeat {
+    match c {
+        0 => ChsSeat { model: .SoloViolin, pan: -0.64, detune_c: -4.2, lag_frac: 0.00, jit_frac: 0.35, vib_hz: 5.55, vib_cents: 12.5, vib_delay_ms: 330u16, tilt_db: 0.3, gain: 0.54, lo: 55u8, hi: 103u8 }
+        1 => ChsSeat { model: .SoloViolin, pan: -0.40, detune_c: 5.4, lag_frac: 0.55, jit_frac: 0.45, vib_hz: 5.95, vib_cents: 11.0, vib_delay_ms: 410u16, tilt_db: -0.6, gain: 0.50, lo: 55u8, hi: 103u8 }
+        2 => ChsSeat { model: .SoloViolin, pan: -0.18, detune_c: -2.6, lag_frac: 0.85, jit_frac: 0.50, vib_hz: 5.22, vib_cents: 11.5, vib_delay_ms: 380u16, tilt_db: -1.4, gain: 0.48, lo: 55u8, hi: 98u8 }
+        3 => ChsSeat { model: .Viola, pan: 0.08, detune_c: 3.8, lag_frac: 0.42, jit_frac: 0.48, vib_hz: 5.05, vib_cents: 12.0, vib_delay_ms: 350u16, tilt_db: 0.0, gain: 0.52, lo: 48u8, hi: 88u8 }
+        4 => ChsSeat { model: .Viola, pan: 0.28, detune_c: -5.2, lag_frac: 0.92, jit_frac: 0.48, vib_hz: 5.42, vib_cents: 10.8, vib_delay_ms: 440u16, tilt_db: -1.0, gain: 0.48, lo: 48u8, hi: 86u8 }
+        5 => ChsSeat { model: .SoloCello, pan: 0.48, detune_c: 3.4, lag_frac: 0.48, jit_frac: 0.46, vib_hz: 4.88, vib_cents: 13.0, vib_delay_ms: 370u16, tilt_db: 0.1, gain: 0.54, lo: 36u8, hi: 76u8 }
+        6 => ChsSeat { model: .SoloCello, pan: 0.66, detune_c: -5.8, lag_frac: 0.98, jit_frac: 0.42, vib_hz: 5.28, vib_cents: 11.2, vib_delay_ms: 455u16, tilt_db: -0.9, gain: 0.50, lo: 36u8, hi: 74u8 }
+        _ => ChsSeat { model: .SoloCello, pan: 0.34, detune_c: 5.8, lag_frac: 0.72, jit_frac: 0.50, vib_hz: 4.62, vib_cents: 8.5, vib_delay_ms: 480u16, tilt_db: -2.4, gain: 0.44, lo: 24u8, hi: 64u8 }
+    }
+}
+
+@inline
+@budget(max_heap_allocs: 0)
+priv fn chs_ramp_at(v: f32) -> RdRamp {
+    RdRamp { val: v, from: v, to: v, rem: 0, inv_len: 0.0 }
+}
+
+/// Aims `r` toward `to` over `over_ms` ms at `sr` Hz (snapping `<= 0.05 ms` or nonfinite).
+/// Returns `true` when it snapped immediately (`rem == 0`).
+@inline
+@budget(max_heap_allocs: 0)
+priv fn chs_ramp_aim(mut r: RdRamp, to: f32, over_ms: f32, sr: f32) -> bool {
+    let ms = if !std.f32.is_finite(over_ms) || over_ms <= 0.05 { 0.0 } else { over_ms }
+    rd_ramp_aim(mut r, to, ms, sr)
+    r.rem == 0
+}
+
+/// Aims `r` toward `to` across exactly one `QUANTUM` (64 frames) for parameter smoothing.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn chs_ramp_aim_quantum(mut r: RdRamp, to: f32) {
+    if !std.f32.is_finite(to) { return }
+    if to == r.val { rd_ramp_set(mut r, to); return }
+    r.from = r.val; r.to = to; r.rem = QUANTUM; r.inv_len = 1.0 / QUANTUM.to_f64()
+}
+
+/// Advances `r` by one sample. Returns `true` on the exact sample the ramp finishes.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn chs_ramp_tick(mut r: RdRamp) -> bool {
+    if r.rem == 0 { return false }
+    let _ = rd_ramp_step(mut r)
+    r.rem == 0
+}
+
+@derive(Copy)
+priv struct ChsEv {
+    frame: u64 = 0
+    chair: u8 = 0u8
+    /// 0 = note_on, 1 = note_off
+    kind: u8 = 0u8
+    epoch: u32 = 0u32
+    hz: f32 = 220.0
+    vel: f32 = 0.0
+}
+
+priv struct ChsSlot {
+    held: bool = false
+    sustained: bool = false
+    is_oct: bool = false
+    /// True once the staggered `NoteOn` for `epoch` has fired into `voices[c]`.
+    fired: bool = false
+    /// True when a staggered `NoteOn` was suppressed for `f0 <= 10 Hz` and awaits bend recovery.
+    muted_sub: bool = false
+    note: NoteRef = NoteRef { key: 0u8 }
+    base_hz: f32 = 220.0
+    pend_vel: f32 = 0.0
+    bend: RdRamp = RdRamp {}
+    has_bend: bool = false
+    press: RdRamp = RdRamp { val: 0.70, from: 0.70, to: 0.70 }
+    has_press: bool = false
+    press_own: bool = false
+    bright: RdRamp = RdRamp { val: 0.50, from: 0.50, to: 0.50 }
+    bright_own: bool = false
+    place: RdRamp = RdRamp { val: 0.50, from: 0.50, to: 0.50 }
+    place_own: bool = false
+    epoch: u32 = 0u32
+    started: u64 = 0
+    /// Scheduled frame of this chair's staggered `NoteOn`.
+    on_frame: u64 = 0
+}
+
+/// Returns the MIDI pitch for chair 7's bass doubling. Never clamps below E1 (28): keys below 40
+/// double in unison so C2-Eb2 (36-39) and sub-bass keys never stack a wrong E1 underneath.
+@inline
+priv fn chs_oct_midi(key: u8) -> f32 {
+    if key >= 40u8 { (key - 12u8).to_f32() } else { key.to_f32() }
+}
+
+priv fn chs_param_descs_for(s: ChamberStringsSpec) -> Vec<ParamDesc> {
+    [
+        ParamDesc { key: "strings.width", label: "Stereo Width", lo: 0.0, hi: 1.0, nominal: s.width, role: .Mix, smooth_ms: 15.0 },
+        ParamDesc { key: "strings.detune", label: "Ensemble Detune", lo: 0.0, hi: 2.0, nominal: s.detune, role: .Macro, smooth_ms: 15.0 },
+        ParamDesc { key: "strings.stagger_ms", label: "Bow Stagger", lo: 0.0, hi: 40.0, nominal: s.stagger_ms, unit: .Ms, role: .Macro },
+        ParamDesc { key: "strings.swell", label: "Ensemble Swell", lo: 0.0, hi: 1.0, nominal: s.swell, role: .Macro, smooth_ms: 15.0 },
+        ParamDesc { key: "strings.bright", label: "Warmth / Air", lo: 0.0, hi: 1.0, nominal: s.bright, role: .Macro, smooth_ms: 15.0 },
+        ParamDesc { key: "strings.vibrato", label: "Vibrato Depth", lo: 0.0, hi: 2.0, nominal: s.vibrato, role: .Macro, smooth_ms: 15.0 },
+        ParamDesc { key: "strings.attack_ms", label: "Bow Attack", lo: 12.0, hi: 220.0, nominal: s.attack_ms, unit: .Ms, scale: .Log },
+        ParamDesc { key: "strings.release_ms", label: "Bow Release", lo: 40.0, hi: 600.0, nominal: s.release_ms, unit: .Ms, scale: .Log },
+        ParamDesc { key: "strings.bass_oct", label: "Bass Octave", lo: 0.0, hi: 1.0, nominal: s.bass_oct, role: .Macro },
+        ParamDesc { key: "strings.hall_mix", label: "Hall Mix", lo: 0.0, hi: 0.6, nominal: s.hall_mix, role: .Mix, smooth_ms: 20.0 },
+        ParamDesc { key: "strings.gain_db", label: "Output Gain", lo: -24.0, hi: 12.0, nominal: s.gain_db, unit: .Db, scale: .Db, role: .Mix, smooth_ms: 15.0 },
+    ]
+}
+
+priv fn chs_chair_spec(c: u64, s: ChamberStringsSpec) -> HarmonicSpec {
+    let seat = chs_seat(c)
+    let hs = bw_spec(seat.model)
+    hs.attack_ms = clamp_f32(s.attack_ms * (0.90 + 0.04 * (c % 4).to_f32()), 10.0, 240.0)
+    hs.release_ms = clamp_f32(s.release_ms * (0.92 + 0.05 * (c % 3).to_f32()), 30.0, 600.0)
+    hs.vib_hz = seat.vib_hz
+    hs.vib_cents = clamp_f32(seat.vib_cents * s.vibrato, 0.0, 40.0)
+    hs.vib_delay_ms = seat.vib_delay_ms
+    hs.tilt_db = clamp_f32(hs.tilt_db + seat.tilt_db, -18.0, 18.0)
+    hs.drift = clamp_f32(0.85 + 0.08 * (c % 3).to_f32(), 0.2, 2.0)
+    hs.scoop_cents = hs.scoop_cents * 0.75
+    hs
+}
+
+@inline
+priv fn chs_fit_cost(c: u64, key: u8) -> i32 {
+    let seat = chs_seat(c)
+    let k = key.to_i32()
+    let lo = seat.lo.to_i32(); let hi = seat.hi.to_i32()
+    let out = if k < lo { (lo - k) * 4 } else if k > hi { (k - hi) * 4 } else { 0 }
+    // Prefer natural section: violins >= 64, violas 52..65, cellos <= 54.
+    let pref = if c <= 2 {
+        if k >= 64 { 0 } else { 64 - k }
+    } else if c <= 4 {
+        if k >= 52 && k <= 65 { 0 } else if k < 52 { 52 - k } else { k - 65 }
+    } else if c <= 6 {
+        if k <= 54 { 0 } else { k - 54 }
+    } else {
+        if k <= 46 { 2 } else { 12 + (k - 46) }
+    }
+    out + pref
+}
+
+/// Purges superseded-epoch events in-place while preserving sorted order (at most 8 live on/off pairs remain).
+@budget(max_heap_allocs: 0)
+priv fn chs_purge_stale(mut queue: Vec<ChsEv>, slots: [ChsSlot]) {
+    let w: u64 = 0
+    let ns = slots.len()
+    for i in 0..queue.len() {
+        let c = queue[i].chair.to_u64()
+        if c < ns && slots[c].epoch == queue[i].epoch {
+            if w != i { queue[w] = queue[i] }
+            w += 1
+        }
+    }
+    queue.truncate(w)
+}
+
+/// True when `a` must be popped (fired) strictly before `b`: earlier frame first, and on equal
+/// frames `NoteOn` (`kind == 0`) always precedes `NoteOff` (`kind == 1`).
+@inline
+priv fn chs_ev_earlier(a: ChsEv, b: ChsEv) -> bool {
+    a.frame < b.frame || (a.frame == b.frame && a.kind < b.kind)
+}
+
+@inline
+priv fn chs_note_count(slots: [ChsSlot], note: NoteRef) -> u64 {
+    let cnt: u64 = 0
+    for c in 0..slots.len() {
+        if slots[c].held && !slots[c].is_oct && slots[c].note == note { cnt += 1 }
+    }
+    cnt
+}
+
+@inline
+priv fn chs_distinct_held(slots: [ChsSlot]) -> u64 {
+    let cnt: u64 = 0
+    for c in 0..slots.len() {
+        if !slots[c].held || slots[c].is_oct { continue }
+        let seen = for j in 0..c {
+            if slots[j].held && !slots[j].is_oct && slots[j].note == slots[c].note { break true }
+        } else { false }
+        if !seen { cnt += 1 }
+    }
+    cnt
+}

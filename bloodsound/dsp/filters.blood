@@ -1,0 +1,496 @@
+/// Zero-Delay-Feedback filters (`@budget(max_heap_allocs: 0)`): Cytomic TPT/ZDF State-Variable
+/// Filter (LP/BP/HP/Notch), 4-pole nonlinear ZDF Ladder filter with per-sample zipper-free cutoff &
+/// resonance ramps, and an energy-compensated 8th-order (48 dB/oct) Linkwitz-Riley mono-bass crossover
+/// (`MonoBassCrossover`).
+namespace bloodsound
+
+@derive(Copy, Eq, Show)
+pub enum SvfMode {
+    LowPass
+    BandPass
+    HighPass
+    Notch
+}
+
+/// Fast `tan(pi * fc / SR)` approximation accurate across `10 Hz .. 18 kHz` with zero `libm`.
+@budget(max_heap_allocs: 0)
+priv fn fast_svf_g(cutoff_hz: f32, sr: f32) -> f32 {
+    let fc = clamp_f32(cutoff_hz, 12.0, sr * 0.42)
+    let w = PI_F32 * fc / sr
+    let w2 = w * w
+    // 2-term Pade of tan(w): w * (15 - w^2) / (15 - 6*w^2), < 0.15% error up to 16 kHz.
+    w * (15.0 - w2) / (15.0 - 6.0 * w2)
+}
+
+/// Andrew Simper's Cytomic TPT/ZDF State-Variable Filter (unconditionally stable under modulation).
+@derive(Copy)
+pub struct CytomicSvf {
+    ic1eq: f32 = 0.0
+    ic2eq: f32 = 0.0
+    g: f32 = 0.1
+    k: f32 = 1.4142
+    a1: f32 = 0.0
+    a2: f32 = 0.0
+    a3: f32 = 0.0
+}
+
+pub fn CytomicSvf.new(cutoff_hz: f32, q: f32) -> CytomicSvf {
+    let f = CytomicSvf {}
+    f.set_params(cutoff_hz, q)
+    f
+}
+
+@budget(max_heap_allocs: 0)
+pub fn CytomicSvf.set_params(mut f: CytomicSvf, cutoff_hz: f32, q: f32) {
+    let g = fast_svf_g(cutoff_hz, SR_F32)
+    let k = 1.0 / clamp_f32(q, 0.5, 18.0)
+    let a1 = 1.0 / (1.0 + g * (g + k))
+    let a2 = g * a1
+    let a3 = g * a2
+    f.g = g
+    f.k = k
+    f.a1 = a1
+    f.a2 = a2
+    f.a3 = a3
+}
+
+/// Clears integrator state while keeping the current filter coefficients.
+@budget(max_heap_allocs: 0)
+pub fn CytomicSvf.reset(mut f: CytomicSvf) {
+    f.ic1eq = 0.0
+    f.ic2eq = 0.0
+}
+
+@budget(max_heap_allocs: 0)
+pub fn CytomicSvf.flush_denorm(mut f: CytomicSvf) {
+    f.ic1eq = denorm_guard(f.ic1eq)
+    f.ic2eq = denorm_guard(f.ic2eq)
+}
+
+/// Steps once and returns the low-pass and high-pass outputs of the same state `(lp, hp)`.
+@budget(max_heap_allocs: 0)
+pub fn CytomicSvf.step_lp_hp(mut f: CytomicSvf, v0: f32) -> (f32, f32) {
+    let v3 = v0 - f.ic2eq
+    let v1 = f.a1 * f.ic1eq + f.a2 * v3
+    let v2 = f.ic2eq + f.a2 * f.ic1eq + f.a3 * v3
+    f.ic1eq = 2.0 * v1 - f.ic1eq
+    f.ic2eq = 2.0 * v2 - f.ic2eq
+    (v2, v0 - f.k * v1 - v2)
+}
+
+@budget(max_heap_allocs: 0)
+pub fn CytomicSvf.step(mut f: CytomicSvf, mode: SvfMode, v0: f32) -> f32 {
+    let v3 = v0 - f.ic2eq
+    let v1 = f.a1 * f.ic1eq + f.a2 * v3
+    let v2 = f.ic2eq + f.a2 * f.ic1eq + f.a3 * v3
+    f.ic1eq = 2.0 * v1 - f.ic1eq
+    f.ic2eq = 2.0 * v2 - f.ic2eq
+    match mode {
+        .LowPass => v2
+        .BandPass => v1
+        .HighPass => v0 - f.k * v1 - v2
+        .Notch => v0 - f.k * v1
+    }
+}
+
+/// 4-pole ZDF nonlinear transistor Ladder filter with bass-compensated resonance.
+@derive(Copy)
+pub struct LadderFilter {
+    s0: f32 = 0.0
+    s1: f32 = 0.0
+    s2: f32 = 0.0
+    s3: f32 = 0.0
+    g: f32 = 0.1
+    res_k: f32 = 0.0
+    drive: f32 = 1.0
+    g_step: f32 = 0.0
+    res_step: f32 = 0.0
+    ramp_left: u32 = 0u32
+}
+
+pub fn LadderFilter.new(cutoff_hz: f32, resonance: f32, drive: f32) -> LadderFilter {
+    let lf = LadderFilter {}
+    lf.set_params(cutoff_hz, resonance, drive)
+    lf
+}
+
+@budget(max_heap_allocs: 0)
+pub fn LadderFilter.set_params(mut lf: LadderFilter, cutoff_hz: f32, resonance: f32, drive: f32) {
+    lf.g = fast_svf_g(cutoff_hz, SR_F32)
+    lf.res_k = clamp_f32(resonance, 0.0, 0.95) * 3.85
+    lf.drive = clamp_f32(drive, 0.5, 4.0)
+    lf.ramp_left = 0u32
+}
+
+/// Glides cutoff and resonance linearly in the `g` domain across `frames` samples (one control
+/// quantum), so a 64-frame control rate sweeps without zipper noise or resonance steps.
+@budget(max_heap_allocs: 0)
+pub fn LadderFilter.set_params_smooth(mut lf: LadderFilter, cutoff_hz: f32, resonance: f32, drive: f32, frames: u32) {
+    let n = if frames == 0u32 { 1u32 } else { frames }
+    let inv = 1.0 / n.to_f32()
+    let g_t = fast_svf_g(cutoff_hz, SR_F32)
+    let k_t = clamp_f32(resonance, 0.0, 0.95) * 3.85
+    lf.g_step = (g_t - lf.g) * inv
+    lf.res_step = (k_t - lf.res_k) * inv
+    lf.ramp_left = n
+    lf.drive = clamp_f32(drive, 0.5, 4.0)
+}
+
+/// Clears all four stage states and any in-flight parameter ramp while keeping current coefficients.
+@budget(max_heap_allocs: 0)
+pub fn LadderFilter.reset(mut lf: LadderFilter) {
+    lf.s0 = 0.0; lf.s1 = 0.0; lf.s2 = 0.0; lf.s3 = 0.0
+    lf.g_step = 0.0; lf.res_step = 0.0; lf.ramp_left = 0u32
+}
+
+@budget(max_heap_allocs: 0)
+pub fn LadderFilter.flush_denorm(mut lf: LadderFilter) {
+    lf.s0 = denorm_guard(lf.s0)
+    lf.s1 = denorm_guard(lf.s1)
+    lf.s2 = denorm_guard(lf.s2)
+    lf.s3 = denorm_guard(lf.s3)
+}
+
+@budget(max_heap_allocs: 0)
+pub fn LadderFilter.step(mut lf: LadderFilter, x: f32) -> f32 {
+    if lf.ramp_left > 0u32 {
+        lf.g = lf.g + lf.g_step
+        lf.res_k = lf.res_k + lf.res_step
+        lf.ramp_left -= 1u32
+    }
+    let g = lf.g
+    let gp1 = 1.0 + g
+    let inv_gp1 = 1.0 / gp1
+    let g1 = g * inv_gp1
+    let g2 = g1 * g1
+    let g3 = g2 * g1
+    let g4 = g2 * g2
+
+    // Instantaneous ZDF feedback estimate across all 4 trapezoidal integrators.
+    let s_est = (g3 * lf.s0 + g2 * lf.s1 + g1 * lf.s2 + lf.s3) * inv_gp1
+    let x_in = tanh7(x * lf.drive)
+    let u = (x_in - lf.res_k * tanh7(s_est)) / (1.0 + lf.res_k * g4)
+
+    let v0 = (u - lf.s0) * g1
+    let y0 = v0 + lf.s0
+    lf.s0 = y0 + v0
+
+    let v1 = (tanh7(y0) - lf.s1) * g1
+    let y1 = v1 + lf.s1
+    lf.s1 = y1 + v1
+
+    let v2 = (y1 - lf.s2) * g1
+    let y2 = v2 + lf.s2
+    lf.s2 = y2 + v2
+
+    let v3 = (y2 - lf.s3) * g1
+    let y3 = v3 + lf.s3
+    lf.s3 = y3 + v3
+
+    // Passband bass compensation (`1 + 0.42 * k`) keeps sub fundamental solid under resonance.
+    y3 * (1.0 + 0.42 * lf.res_k) / clamp_f32(lf.drive, 1.0, 2.5)
+}
+
+/// Small-signal phase (cycles) of the Ladder at `hz` with its current `g` and resonance:
+/// `G^4 / (1 + k G^4)` of four TPT one-poles `G(z) = g (1 + z^-1) / ((1 + g) - (1 - g) z^-1)`.
+@budget(max_heap_allocs: 0)
+pub fn LadderFilter.phase_at(lf: LadderFilter, hz: f32) -> f64 {
+    let w = std.f64.TAU * clamp_f64(hz.to_f64(), 0.0, 20000.0) / SR_F64
+    let zr = std.f64.cos(w)
+    let zi = -std.f64.sin(w)
+    let g = lf.g.to_f64()
+    let one_pole = cdiv_f64((g * (1.0 + zr), g * zi), ((1.0 + g) - (1.0 - g) * zr, -(1.0 - g) * zi))
+    let g2 = cmul_f64(one_pole, one_pole)
+    let (g4r, g4i) = cmul_f64(g2, g2)
+    let k = lf.res_k.to_f64()
+    let (hr, hi) = cdiv_f64((g4r, g4i), (1.0 + k * g4r, k * g4i))
+    std.f64.atan2(hi, hr) / std.f64.TAU
+}
+
+/// One 48 dB/oct Linkwitz-Riley split (Butterworth-4 squared: sections `Q = 0.541, 1.307`, twice).
+/// `lp + hp` is an exact allpass, so the two bands always sum flat with one shared phase.
+pub struct Lr8Split {
+    a1: CytomicSvf
+    lp_b1: CytomicSvf
+    lp_a2: CytomicSvf
+    lp_b2: CytomicSvf
+    hp_b1: CytomicSvf
+    hp_a2: CytomicSvf
+    hp_b2: CytomicSvf
+}
+
+pub fn Lr8Split.new(fc: f32) -> Lr8Split {
+    Lr8Split {
+        a1: CytomicSvf.new(fc, 0.541196)
+        lp_b1: CytomicSvf.new(fc, 1.306563)
+        lp_a2: CytomicSvf.new(fc, 0.541196)
+        lp_b2: CytomicSvf.new(fc, 1.306563)
+        hp_b1: CytomicSvf.new(fc, 1.306563)
+        hp_a2: CytomicSvf.new(fc, 0.541196)
+        hp_b2: CytomicSvf.new(fc, 1.306563)
+    }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn Lr8Split.step(mut s: Lr8Split, x: f32) -> (f32, f32) {
+    let (lp1, hp1) = s.a1.step_lp_hp(x)
+    let lp = s.lp_b2.step(.LowPass, s.lp_a2.step(.LowPass, s.lp_b1.step(.LowPass, lp1)))
+    let hp = s.hp_b2.step(.HighPass, s.hp_a2.step(.HighPass, s.hp_b1.step(.HighPass, hp1)))
+    (lp, hp)
+}
+
+/// Clears all section integrator states while keeping the configured crossover frequency.
+@budget(max_heap_allocs: 0)
+pub fn Lr8Split.reset(mut s: Lr8Split) {
+    s.a1.reset()
+    s.lp_b1.reset(); s.lp_a2.reset(); s.lp_b2.reset()
+    s.hp_b1.reset(); s.hp_a2.reset(); s.hp_b2.reset()
+}
+
+@budget(max_heap_allocs: 0)
+pub fn Lr8Split.flush_denorm(mut s: Lr8Split) {
+    s.a1.flush_denorm()
+    s.lp_b1.flush_denorm()
+    s.lp_a2.flush_denorm()
+    s.lp_b2.flush_denorm()
+    s.hp_b1.flush_denorm()
+    s.hp_a2.flush_denorm()
+    s.hp_b2.flush_denorm()
+}
+
+/// 4th-order (24 dB/oct) Butterworth high-pass: two cascaded Cytomic sections (`Q` 0.541, 1.307).
+@derive(Copy)
+pub struct Hp4 {
+    a: CytomicSvf = CytomicSvf {}
+    b: CytomicSvf = CytomicSvf {}
+}
+
+pub fn Hp4.new(cutoff_hz: f32) -> Hp4 {
+    Hp4 { a: CytomicSvf.new(cutoff_hz, 0.541196), b: CytomicSvf.new(cutoff_hz, 1.306563) }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn Hp4.step(mut h: Hp4, x: f32) -> f32 {
+    h.b.step(.HighPass, h.a.step(.HighPass, x))
+}
+
+@budget(max_heap_allocs: 0)
+pub fn Hp4.flush_denorm(mut h: Hp4) {
+    h.a.flush_denorm()
+    h.b.flush_denorm()
+}
+
+/// Mid/Side 4th-order low cut ahead of a nonlinear stereo stage: Mid high-passed at `mid_hz` and Side
+/// at `side_hz`, so the sub stays mono while the growl lives above it.
+pub struct MidSideLowCut {
+    mid: Hp4 = Hp4 {}
+    side: Hp4 = Hp4 {}
+}
+
+pub fn MidSideLowCut.new(mid_hz: f32, side_hz: f32) -> MidSideLowCut {
+    MidSideLowCut { mid: Hp4.new(mid_hz), side: Hp4.new(side_hz) }
+}
+
+/// Splits one stereo sample into its low-cut Mid and Side bands.
+@budget(max_heap_allocs: 0)
+pub fn MidSideLowCut.step(mut c: MidSideLowCut, l: f32, r: f32) -> (f32, f32) {
+    (c.mid.step(0.5 * (l + r)), c.side.step(0.5 * (l - r)))
+}
+
+@budget(max_heap_allocs: 0)
+pub fn MidSideLowCut.flush_denorm(mut c: MidSideLowCut) {
+    c.mid.flush_denorm()
+    c.side.flush_denorm()
+}
+
+/// Mastering-grade mono-bass crossover: Mid (`0.5*(L+R)`) and Side (`0.5*(L-R)`) each pass through
+/// the same 48 dB/oct Linkwitz-Riley split. Above the cutoff L/R are rebuilt untouched (the bands sum
+/// to one allpass shared by both channels, so nothing smears); below it the Side band is dropped and
+/// the mono low band is lifted by `sqrt(1 + P_side / P_mid)` (150 ms power followers, capped at
+/// +3 dB), so a hard-panned or decorrelated sub keeps its energy instead of losing 6 dB per side.
+pub struct MonoBassCrossover {
+    mid: Lr8Split
+    side: Lr8Split
+    p_mid: f32 = 0.0
+    p_side: f32 = 0.0
+}
+
+priv const XOVER_POW_C: f32 = 0.000138882
+
+pub fn MonoBassCrossover.new(cutoff_hz: f32) -> MonoBassCrossover {
+    let fc = clamp_f32(cutoff_hz, 40.0, 250.0)
+    MonoBassCrossover { mid: Lr8Split.new(fc), side: Lr8Split.new(fc) }
+}
+
+/// Clears crossover filter states and power followers while keeping the configured cutoff.
+@budget(max_heap_allocs: 0)
+pub fn MonoBassCrossover.reset(mut xover: MonoBassCrossover) {
+    xover.mid.reset()
+    xover.side.reset()
+    xover.p_mid = 0.0
+    xover.p_side = 0.0
+}
+
+@budget(max_heap_allocs: 0)
+pub fn MonoBassCrossover.flush_denorm(mut xover: MonoBassCrossover) {
+    xover.mid.flush_denorm()
+    xover.side.flush_denorm()
+    xover.p_mid = denorm_guard(xover.p_mid)
+    xover.p_side = denorm_guard(xover.p_side)
+}
+
+@budget(max_heap_allocs: 0)
+pub fn MonoBassCrossover.step(mut xover: MonoBassCrossover, l: f32, r: f32) -> (f32, f32) {
+    let (m_lo, m_hi) = xover.mid.step(0.5 * (l + r))
+    let (s_lo, s_hi) = xover.side.step(0.5 * (l - r))
+    xover.p_mid = xover.p_mid + XOVER_POW_C * (m_lo * m_lo - xover.p_mid)
+    xover.p_side = xover.p_side + XOVER_POW_C * (s_lo * s_lo - xover.p_side)
+    let ratio = clamp_f32(xover.p_side / (xover.p_mid + 1.0e-12), 0.0, 1.0)
+    let lo = m_lo * std.f32.sqrt(1.0 + ratio)
+    let m = lo + m_hi
+    (m + s_hi, m - s_hi)
+}
+
+test "dsp.filters: CytomicSvf, nonlinear 4-pole Ladder, and 120 Hz MonoBassCrossover" {
+    let lp = CytomicSvf.new(300.0, 0.707)
+    let low_rms: f32 = 0.0
+    let hi_rms: f32 = 0.0
+    for i in 0..4800 {
+        let s_lo = lp.step(.LowPass, fast_sin01(i.to_f32() * 60.0 / SR_F32))
+        if i > 1000 { low_rms = low_rms + s_lo * s_lo }
+    }
+    let lp2 = CytomicSvf.new(300.0, 0.707)
+    for i in 0..4800 {
+        let s_hi = lp2.step(.LowPass, fast_sin01(i.to_f32() * 6000.0 / SR_F32))
+        if i > 1000 { hi_rms = hi_rms + s_hi * s_hi }
+    }
+    assert low_rms > hi_rms * 200.0
+
+    // Hard-panned 50 Hz sub bass collapses strictly to mono (< -35 dB side) while 2 kHz stays wide!
+    let xover = MonoBassCrossover.new(120.0)
+    let sub_side_e: f32 = 0.0
+    let sub_mid_e: f32 = 0.0
+    for i in 0..9600 {
+        let s = fast_sin01(i.to_f32() * 50.0 / SR_F32)
+        let (ol, or_s) = xover.step(s, 0.0)
+        if i > 2400 {
+            let m = 0.5 * (ol + or_s)
+            let sd = 0.5 * (ol - or_s)
+            sub_mid_e = sub_mid_e + m * m
+            sub_side_e = sub_side_e + sd * sd
+        }
+    }
+    assert sub_side_e < sub_mid_e * 0.001
+
+    let lad = LadderFilter.new(400.0, 0.55, 1.5)
+    let lad_pk: f32 = 0.0
+    for i in 0..2400 {
+        let y = lad.step(fast_sin01(i.to_f32() * 110.0 / SR_F32))
+        if y.abs() > lad_pk { lad_pk = y.abs() }
+    }
+    assert lad_pk > 0.3 && lad_pk < 1.6
+}
+
+test "dsp.filters: LR8 mono-bass crossover keeps a panned sub's energy, sums flat, and stays wide up top" {
+    // Hard-left 45 Hz sub: the old Mid-only path left 0.5 in each channel (-6 dB per side, -3 dB of
+    // energy). Energy compensation keeps the total within 0.5 dB, now mono.
+    let xo = MonoBassCrossover.new(120.0)
+    let in_e: f32 = 0.0
+    let out_e: f32 = 0.0
+    let side_e: f32 = 0.0
+    for i in 0..96000 {
+        let s = fast_sin01(i.to_f32() * 45.0 / SR_F32) * 0.5
+        let (ol, orr) = xo.step(s, 0.0)
+        if i >= 48000 {
+            in_e = in_e + s * s
+            out_e = out_e + ol * ol + orr * orr
+            side_e = side_e + (ol - orr) * (ol - orr)
+        }
+    }
+    let db = 10.0 * std.f64.log10((out_e / in_e).to_f64())
+    assert db.abs() < 0.5
+    assert side_e < out_e * 0.0001
+
+    // Centered material is untouched in level at every band (an allpass): 60 Hz, 120 Hz, 1 kHz.
+    let freqs: [f32; 3] = [60.0, 120.0, 1000.0]
+    for fi in 0..3 {
+        let x2 = MonoBassCrossover.new(120.0)
+        let a: f32 = 0.0
+        let b: f32 = 0.0
+        for i in 0..48000 {
+            let s = fast_sin01(i.to_f32() * freqs[fi] / SR_F32) * 0.5
+            let (ol, orr) = x2.step(s, s)
+            if i >= 24000 {
+                a = a + s * s
+                b = b + 0.5 * (ol * ol + orr * orr)
+            }
+        }
+        let gdb = 10.0 * std.f64.log10((b / a).to_f64())
+        assert gdb.abs() < 0.1
+    }
+
+    // A hard-left 2 kHz partial stays hard left (> 40 dB channel separation).
+    let x3 = MonoBassCrossover.new(120.0)
+    let le: f32 = 0.0
+    let re: f32 = 0.0
+    for i in 0..19200 {
+        let s = fast_sin01(i.to_f32() * 2000.0 / SR_F32) * 0.5
+        let (ol, orr) = x3.step(s, 0.0)
+        if i >= 9600 {
+            le = le + ol * ol
+            re = re + orr * orr
+        }
+    }
+    assert re < le * 0.0001
+}
+
+test "dsp.filters: 48 dB/oct mono-bass side cut and zipper-free Ladder cutoff ramps" {
+    // A wide 70 Hz Reese partial keeps ~-37 dB of its side (a 4-pole cut would keep ~-19 dB).
+    let xover = MonoBassCrossover.new(120.0)
+    let side_e: f32 = 0.0
+    let mid_e: f32 = 0.0
+    for i in 0..19200 {
+        let s = fast_sin01(i.to_f32() * 70.0 / SR_F32)
+        let (ol, or_s) = xover.step(s, -s * 0.2)
+        if i > 4800 {
+            let m = 0.5 * (ol + or_s)
+            let sd = 0.5 * (ol - or_s)
+            mid_e = mid_e + m * m
+            side_e = side_e + sd * sd
+        }
+    }
+    assert side_e < mid_e * 0.001
+
+    // Sweeping 120 Hz -> 3 kHz across quanta: an instant `g` jump puts a kink (2nd difference spike) in
+    // the output at every quantum boundary; the per-sample ramp spreads it into a smooth glide.
+    let smooth = LadderFilter.new(120.0, 0.6, 1.2)
+    let jumpy = LadderFilter.new(120.0, 0.6, 1.2)
+    let kink_s: f32 = 0.0
+    let kink_j: f32 = 0.0
+    let s1: f32 = 0.0
+    let s2: f32 = 0.0
+    let j1: f32 = 0.0
+    let j2: f32 = 0.0
+    for q in 0..60 {
+        let fc = 120.0 * fast_exp2(q.to_f32() * 0.08)
+        smooth.set_params_smooth(fc, 0.6, 1.2, 64u32)
+        jumpy.set_params(fc, 0.6, 1.2)
+        for k in 0..64 {
+            let i = q * 64 + k
+            let x = fast_sin01(i.to_f32() * 55.0 / SR_F32) * 0.7
+            let ys = smooth.step(x)
+            let yj = jumpy.step(x)
+            if i > 256 {
+                let ks = (ys - 2.0 * s1 + s2).abs()
+                let kj = (yj - 2.0 * j1 + j2).abs()
+                if ks > kink_s { kink_s = ks }
+                if kj > kink_j { kink_j = kj }
+            }
+            s2 = s1
+            s1 = ys
+            j2 = j1
+            j1 = yj
+        }
+    }
+    assert kink_s < kink_j * 0.5
+}

@@ -1,0 +1,248 @@
+/// Bowed string catalog on the time-varying H+N+T v4 engine ([[HarmonicSource]] / [[HornV2]]):
+/// `solo_violin`, `viola`, and the upgraded `SoloCello` model backing `bowed_cello`.
+///
+/// Each instrument pairs fitted 604-byte v4 harmonic/trajectory/beta/phase/rosin-noise rows
+/// (strictly from `train` splits, zero raw PCM) with a fixed-frequency spruce-body formant curve
+/// and Bode minimum phase, so vibrato shimmers naturally across the wood resonances (`vib_db = 0`).
+/// Touch lanes: `Pressure` = bow weight/loudness, `Place` = vibrato depth, `Bright` = sul tasto
+/// to sul ponticello tilt.
+namespace bloodsound
+
+/// True when `model` is an H+N+T v4 bowed string owned by this module.
+@inline
+priv fn bw_supports(model: HarmonicModel) -> bool {
+    match model {
+        .SoloViolin | .Viola | .SoloCello => true
+        .TenorSax | .AltoSax | .AltoSaxLegacy | .BariSax | .Trumpet | .HarmonTrumpet | .Trombone | .FrenchHorn | .Tuba | .Cello | .ConcertFlute | .Piccolo | .Ocarina | .Recorder | .Oboe | .Clarinet | .Bassoon | .Harmonica => false
+    }
+}
+
+/// Acoustic and behavioral profile for a v4 bowed string. Uses `is_reed: true` with `break_midi: 0`
+/// and silent key-clicks so `HornV2` skips brass Burgers wave-steepening and lip-slur jumps while
+/// keeping smooth legato transitions and `vib_db: 0.0` (formant-driven vibrato shimmer).
+priv fn bw_profile(model: HarmonicModel) -> HornV2Profile {
+    let silent_click = HornClickSpec {
+        hz: [280.0, 620.0, 1450.0, 3100.0],
+        decay_ms: [4.0, 3.0, 2.0, 1.5],
+        amp: [0.0, 0.0, 0.0, 0.0],
+        noise_db: -96.0,
+        noise_decay_ms: 2.0,
+    }
+    match model {
+        .SoloViolin => HornV2Profile {
+            is_reed: true, is_muted: false,
+            smear: 0.72, phase_rand: 0.58, jitter_rad: 0.0, jitter_hz: 1000.0,
+            psync1: 0.18, psync2: 0.07, brassiness_db: 0.0,
+            subtone_dark_db: 2.5, subtone_air_db: 2.0, break_midi: 0.0,
+            res_trim_db: 2.2, atk_res_trim_db: 0.5,
+            shimmer_db: 0.52, slow_drift_db: 0.65, waver_cents: 2.4, vib_db: 0.0,
+            click: silent_click,
+        }
+        .Viola => HornV2Profile {
+            is_reed: true, is_muted: false,
+            smear: 0.78, phase_rand: 0.60, jitter_rad: 0.0, jitter_hz: 1000.0,
+            psync1: 0.18, psync2: 0.07, brassiness_db: 0.0,
+            subtone_dark_db: 2.8, subtone_air_db: 2.2, break_midi: 0.0,
+            res_trim_db: 0.0, atk_res_trim_db: 0.5,
+            shimmer_db: 0.50, slow_drift_db: 0.65, waver_cents: 2.4, vib_db: 0.0,
+            click: silent_click,
+        }
+        .SoloCello => HornV2Profile {
+            is_reed: true, is_muted: false,
+            smear: 0.85, phase_rand: 0.62, jitter_rad: 0.0, jitter_hz: 1000.0,
+            psync1: 0.20, psync2: 0.08, brassiness_db: 0.0,
+            subtone_dark_db: 2.5, subtone_air_db: 2.0, break_midi: 0.0,
+            res_trim_db: 1.2, atk_res_trim_db: 0.5,
+            shimmer_db: 0.55, slow_drift_db: 0.70, waver_cents: 2.4, vib_db: 0.0,
+            click: silent_click,
+        }
+        .TenorSax | .AltoSax | .AltoSaxLegacy | .BariSax | .Trumpet | .HarmonTrumpet | .Trombone | .FrenchHorn | .Tuba | .Cello | .ConcertFlute | .Piccolo | .Ocarina | .Recorder | .Oboe | .Clarinet | .Bassoon | .Harmonica => HornV2Profile {}
+    }
+}
+
+priv fn bw_peak_db(hz: f64, fc: f64, q: f64, db: f64) -> f64 {
+    if db.abs() < 1.0e-5 { return 0.0 }
+    let u = hz / fc
+    let d = 1.0 - u * u
+    let a = std.f64.pow(10.0, db / 40.0)
+    let n = u * a / q
+    let m = u / (a * q)
+    10.0 * std.f64.log10((d * d + n * n) / (d * d + m * m))
+}
+
+priv fn bw_shelf_db(hz: f64, fc: f64, db: f64, high: bool) -> f64 {
+    if db.abs() < 1.0e-5 { return 0.0 }
+    let u = hz / fc
+    let u4 = u * u * u * u
+    let a2 = std.f64.pow(10.0, db / 20.0)
+    let num = if high { 1.0 + a2 * u4 } else { a2 + u4 }
+    let den = if high { a2 + u4 } else { 1.0 + a2 * u4 }
+    10.0 * std.f64.log10(a2 * num / den)
+}
+
+/// Rate-independent analog voicing curve (dB) folded into `body_db` and `noise_db` so `dry: true`
+/// stays mono-exact and adds zero per-sample biquad cost.
+priv fn bw_voicing_db(model: HarmonicModel, hz: f64) -> f32 {
+    let (hp, lp, d): (f64, f64, f64) = match model {
+        .SoloViolin => (
+            120.0, 17000.0,
+            bw_peak_db(hz, 5200.0, 0.9, -1.6) + bw_shelf_db(hz, 4000.0, -2.4, true),
+        )
+        .Viola => (85.0, 17000.0, 0.0)
+        .SoloCello => (
+            42.0, 16500.0,
+            bw_peak_db(hz, 210.0, 1.2, 0.7) + bw_peak_db(hz, 2800.0, 0.7, -1.8)
+                + bw_shelf_db(hz, 5200.0, -1.2, true),
+        )
+        .TenorSax | .AltoSax | .AltoSaxLegacy | .BariSax | .Trumpet | .HarmonTrumpet | .Trombone | .FrenchHorn | .Tuba | .Cello | .ConcertFlute | .Piccolo | .Ocarina | .Recorder | .Oboe | .Clarinet | .Bassoon | .Harmonica => (30.0, 18000.0, 0.0)
+    }
+    let uh = hz / hp; let uh4 = uh * uh * uh * uh
+    let ul = hz / lp; let ul4 = ul * ul * ul * ul
+    (10.0 * std.f64.log10(uh4 / (1.0 + uh4)) - 10.0 * std.f64.log10(1.0 + ul4) + d).to_f32()
+}
+
+/// Smooths adjacent-key `rise_ms` outliers, suppresses sub-f0 room rumble/hum in the 32-band rosin
+/// residual (preserving `rel - sus`), caps spurious attack-noise spikes, and folds the fixed-body
+/// voicing curve into `body_db` + Bode minimum phase.
+priv fn bw_polish_v4(mut t: HornV2Table, model: HarmonicModel) {
+    let (r_lo, r_hi): (f32, f32) = match model {
+        .SoloViolin => (10.0, 120.0)
+        .Viola => (12.0, 130.0)
+        .SoloCello | .TenorSax | .AltoSax | .AltoSaxLegacy | .BariSax | .Trumpet | .HarmonTrumpet | .Trombone | .FrenchHorn | .Tuba | .Cello | .ConcertFlute | .Piccolo | .Ocarina | .Recorder | .Oboe | .Clarinet | .Bassoon | .Harmonica => (14.0, 145.0)
+    }
+    wp_smooth_rise(mut t, r_lo, r_hi, 2.0)
+    // Clamp extreme high-register pitch-tracker scoop/sag outliers from isolated takes.
+    wp_clamp_pitch_edges(mut t, -26.0, 10.0, -8.0, 5.0)
+    // `is_reed: true` skips the brass H1/H2 beta gate in `horn/dsp`; trim H1/H2 beta on violin and
+    // cello to cut the sub-f0 and H1-H2 valley noise skirt while `res_trim_db` restores rosin air.
+    // Viola stays unscaled because trimming H1/H2 beta did not clear its 3-seed ear/phrase gate.
+    if model is .SoloViolin || model is .SoloCello {
+        wp_scale_low_beta(mut t, 0.0, 0.12)
+    }
+    for i in 0..t.body_db.len() {
+        t.body_db[i] += bw_voicing_db(model, h2_body_hz(i))
+    }
+    t.body_ph = h2_bode_phase(t.body_db.view_of(), 60.0, 20000.0)
+    // Guard against leaked harmonic spikes in the early bow-bite and release frames while keeping rosin.
+    wp_adjust_residual(mut t, WpResidualSpec {
+        sub_f0_ratio: 0.72, hum_min_f0_hz: 0.0, hum_cap_hi_db: -66.0,
+        sub_min_db: -24.0, lf_min_db: -30.0,
+        hum_hz: if model is .SoloCello { 58.0 } else { 135.0 },
+        hum_cap_lo_db: -78.0,
+        atk_cap_db: -18.0, atk_over_sus_db: 10.0,
+        cap_attack: true, cap_after_lf: true,
+        cap_release: true, rel_over_sus_db: 2.0,
+    })
+    let nn = 3 * H2_NBANDS
+    for b in 0..H2_NBANDS {
+        let d = bw_voicing_db(model, h2_nband_hz(b))
+        for r in 0..t.rows {
+            let base = r * nn + b
+            t.noise_db[base] += d
+            t.noise_db[base + H2_NBANDS] += d
+            t.noise_db[base + 2 * H2_NBANDS] += d
+        }
+    }
+}
+
+/// Decodes and polishes the fitted H+N+T v4 table for a bowed string model.
+priv fn bw_table(model: HarmonicModel) -> HornV2Table {
+    let t = match model {
+        .SoloViolin => HornV2Table.decode(BWD_VLN_ROWS, HornV2Meta {
+            body: BWD_VLN_BODY, click: BWD_VLN_CLICK, breath: BWD_VLN_BREATH,
+            ir_b64: BWD_VLN_IR, ir_kind: BWD_VLN_IR_KIND, is_dedicated_mute: BWD_VLN_DEDICATED_MUTE,
+        })
+        .Viola => HornV2Table.decode(BWD_VLA_ROWS, HornV2Meta {
+            body: BWD_VLA_BODY, click: BWD_VLA_CLICK, breath: BWD_VLA_BREATH,
+            ir_b64: BWD_VLA_IR, ir_kind: BWD_VLA_IR_KIND, is_dedicated_mute: BWD_VLA_DEDICATED_MUTE,
+        })
+        .SoloCello => HornV2Table.decode(BWD_VCL_ROWS, HornV2Meta {
+            body: BWD_VCL_BODY, click: BWD_VCL_CLICK, breath: BWD_VCL_BREATH,
+            ir_b64: BWD_VCL_IR, ir_kind: BWD_VCL_IR_KIND, is_dedicated_mute: BWD_VCL_DEDICATED_MUTE,
+        })
+        .TenorSax | .AltoSax | .AltoSaxLegacy | .BariSax | .Trumpet | .HarmonTrumpet | .Trombone | .FrenchHorn | .Tuba | .Cello | .ConcertFlute | .Piccolo | .Ocarina | .Recorder | .Oboe | .Clarinet | .Bassoon | .Harmonica => return HornV2Table {}
+    }
+    if t.is_v4 { h5_fix_body_edges(mut t) }
+    bw_polish_v4(mut t, model)
+    t
+}
+
+/// Default `HarmonicSpec` for each bowed string (shared with [[ChamberStrings]] chairs).
+priv fn bw_spec(model: HarmonicModel) -> HarmonicSpec {
+    match model {
+        .SoloViolin => HarmonicSpec {
+            model: .SoloViolin, glide_ms: 34u8, vib_delay_ms: 280u16,
+            attack_ms: 34.0, release_ms: 135.0, accent_db: -1.0, tongue: 0.08,
+            breath_db: 0.0, loud_db: 26.0, bright_db: 14.0, tilt_db: 0.0,
+            scoop_cents: -12.0, vib_cents: 13.0, vib_hz: 5.7, drift: 0.50, bloom_db: 0.5,
+        }
+        .Viola => HarmonicSpec {
+            model: .Viola, glide_ms: 40u8, vib_delay_ms: 300u16,
+            attack_ms: 38.0, release_ms: 145.0, accent_db: -1.2, tongue: 0.08,
+            breath_db: 0.0, loud_db: 26.0, bright_db: 14.0, tilt_db: 0.0,
+            scoop_cents: -14.0, vib_cents: 13.5, vib_hz: 5.3, drift: 0.75, bloom_db: 0.8,
+        }
+        .SoloCello | .TenorSax | .AltoSax | .AltoSaxLegacy | .BariSax | .Trumpet | .HarmonTrumpet | .Trombone | .FrenchHorn | .Tuba | .Cello | .ConcertFlute | .Piccolo | .Ocarina | .Recorder | .Oboe | .Clarinet | .Bassoon | .Harmonica => HarmonicSpec {
+            model: .SoloCello, glide_ms: 46u8, vib_delay_ms: 280u16,
+            attack_ms: 42.0, release_ms: 160.0, accent_db: -1.5, tongue: 0.06,
+            breath_db: 0.0, loud_db: 26.0, bright_db: 14.0, tilt_db: 0.0,
+            scoop_cents: -16.0, vib_cents: 15.0, vib_hz: 5.2, drift: 0.78, bloom_db: 1.0,
+        }
+    }
+}
+
+priv fn bw_solo_patch(name: str, key: str, spec: HarmonicSpec, hall: HallSpec, wet: f32, gain_db: f32) -> Patch {
+    let chain = ChainSpec.new()
+    // Keep fx.0 = Comp and fx.1 = Hall so `bowed_cello` preserves `cello_presets()` keys and
+    // `CatalogRenderSpec.dry` strips only the trailing `.Hall`.
+    chain.then(.Comp(CompSpec { thresh_db: -10.0, ratio: 1.6, attack_ms: 28.0, release_ms: 220.0, knee_db: 8.0, hp_hz: 30.0 }))
+    chain.blend(.Hall(hall), wet, .DryUnity)
+    Patch {
+        name: name.clone()
+        class_key: key.clone()
+        exciter: .Harmonic(spec)
+        resonator: .Free
+        plan: .Legato(4u32)
+        chain
+        gain_db
+        lift_hz: 1u32
+    }
+}
+
+priv fn bw_solo_violin() -> Patch {
+    bw_solo_patch(
+        "Solo Violin", "sounds.showroom.solo_violin", bw_spec(.SoloViolin),
+        HallSpec { t60_s: 1.75, damp: 0.52, hp_hz: 140.0 }, 0.20, -3.0,
+    )
+}
+
+priv fn bw_viola() -> Patch {
+    bw_solo_patch(
+        "Viola", "sounds.showroom.viola", bw_spec(.Viola),
+        HallSpec { t60_s: 1.80, damp: 0.54, hp_hz: 110.0 }, 0.20, -1.5,
+    )
+}
+
+/// Upgraded H+N+T v4 `bowed_cello` patch keeping `fx.0.comp.*`, `fx.1.hall.*`, and all 14 base
+/// `exc.*` parameter keys intact for `cello_presets()`.
+priv fn bw_bowed_cello() -> Patch {
+    bw_solo_patch(
+        "Bowed Cello", "sounds.showroom.bowed_cello", bw_spec(.SoloCello),
+        HallSpec { t60_s: 1.90, damp: 0.52, hp_hz: 90.0 }, 0.20, -2.5,
+    )
+}
+
+/// Catalog entries for the new solo bowed strings (`bowed_cello` remains in `string_patch_entries`).
+pub fn bowed_patch_entries() -> Vec<CatalogEntry> {
+    [
+        CatalogEntry { id: "solo_violin", label: "Solo Violin", family: "Strings", cell: "H+N+T v4 + Body", flip_shift: 12, blurb: "Singing, woody solo violin with fixed spruce-body formants, delicate rosin hair, and smooth legato slurs.", is_core: true, is_legacy: false },
+        CatalogEntry { id: "viola", label: "Viola", family: "Strings", cell: "H+N+T v4 + Body", flip_shift: 0, blurb: "Dark, smoky, velvety solo viola spanning C3 to E6 with expressive bow weight and formant-shimmer vibrato.", is_core: false, is_legacy: false },
+    ]
+}
+
+/// Returns the solo bowed-string `Patch` for `id`, or `.None`.
+pub fn bowed_patch(id: str) -> Option<Patch> {
+    if id == "solo_violin" { return .Some(bw_solo_violin()) }
+    if id == "viola" { return .Some(bw_viola()) }
+    .None
+}

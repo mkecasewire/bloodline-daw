@@ -11,6 +11,8 @@ pub struct VideoStrip {
     /// Keep the paused playhead until the user moves the start marker.
     pub paused_from: Option<f64> = .None
     pub cuts: Vec<f64> = []
+    /// Seconds in the file, just beyond the current frame. Only a reply to this search may advance the marker.
+    pub seeking: Option<f64> = .None
     pub file: str = ""
     pub size: f64 = 0.0
 }
@@ -29,7 +31,7 @@ fn Model.picture_time(m: Model) -> f64 {
 }
 
 /// The first 8 numbers alone, without a rectangle, while the strip is hidden: the video still follows the marker.
-/// Surface rectangle, rate, marker in song seconds, x of the file start, then file seconds at each tile boundary.
+/// Surface rectangle, rate, marker in song seconds, x of the file start, cut search start (−1 when idle), then file seconds at each tile boundary.
 @export("app_video_strip")
 pub fn app_video_strip(handle: u64, mut out: [f64]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
@@ -46,7 +48,7 @@ pub fn app_video_strip(handle: u64, mut out: [f64]) -> u32 {
         return 8
     }
     let n = std.f64.ceil(w / VIDEO_PICTURE_W).to_u64()
-    if out.len() >= 8 + n {
+    if out.len() >= 9 + n {
         out[0] = m.timeline_x()
         out[1] = LANES_Y
         out[2] = w
@@ -54,11 +56,12 @@ pub fn app_video_strip(handle: u64, mut out: [f64]) -> u32 {
         out[4] = m.strip.fps
         out[5] = m.picture_time()
         out[6] = m.x_of(film.start)
+        out[7] = if m.strip.file == film.name && m.strip.size == film.size { m.strip.seeking ?? -1.0 } else { -1.0 }
         for i in 0..(n + 1) {
-            out[7 + i] = m.bpm().between(film.start, m.left + i.to_f64() * VIDEO_PICTURE_W / m.zoom)
+            out[8 + i] = m.bpm().between(film.start, m.left + i.to_f64() * VIDEO_PICTURE_W / m.zoom)
         }
     }
-    (8 + n).to_u32()
+    (9 + n).to_u32()
 }
 
 /// Sets the frame rate that the page has kept for this video. False for a rate that the button does not offer.
@@ -76,21 +79,39 @@ pub fn app_video_rate(handle: u64, fps: f64) -> bool {
 }
 
 /// Accepts a bounded, sorted list of seconds in the current video.
+/// When the page has searched from a requested second to the next cut or end it prefixes −1 minus that second.
 @export("app_video_cuts")
 pub fn app_video_cuts(handle: u64, cuts: [f64]) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
     let .Some(film) = s.model.song.project().video.clone() else { return false }
-    if cuts.len() > 8192 { return false }
+    let reply = !cuts.is_empty() && cuts[0] <= -1.0 && cuts[0] >= -86401.0
+    let times = cuts[if reply { 1 } else { 0 }..]
+    if times.len() > 8192 { return false }
     let prev = 0.0
-    for sec in cuts {
+    for sec in times {
         if !(sec > prev && sec <= 86400.0) { return false }
         prev = sec
     }
-    s.model.strip.cuts = [sec for sec in cuts]
-    s.model.song.set_film_cuts(cuts)
+    if times.is_empty() || s.model.strip.file != film.name || s.model.strip.size != film.size { s.model.strip.seeking = .None }
+    s.model.strip.cuts = [sec for sec in times]
+    s.model.song.set_film_cuts(times)
     s.model.strip.file = film.name
     s.model.strip.size = film.size
+    if reply && s.model.strip.seeking is .Some(from) && cuts[0] == -1.0 - from {
+        s.model.strip.seeking = .None
+        let at = s.model.picture_time() - session.beats_to_seconds(film.start, s.model.bpm()) + 0.5 / s.model.strip.fps
+        if from == std.f64.max(0.0, at) && !s.model.taking() && s.model.drag.is_none() {
+            for cut in times {
+                if cut > from {
+                    let beat = s.model.bpm().after(film.start, cut)
+                    s.model.notice = ""
+                    s.model.jump_to(beat)
+                    break
+                }
+            }
+        }
+    }
     s.model.stale = true
     true
 }
@@ -186,6 +207,7 @@ pub fn draw_video_head(mut v: ui.View<Msg>, m: Model) {
 pub fn Model.on_picture(mut m: Model, action: Picture) {
     let .Some(film) = m.song.project().video.clone() else { m.notice = "Open a video first."; return }
     if m.taking() || m.drag.is_some() { m.notice = stop_first("change the video"); return }
+    m.strip.seeking = .None
     let fps = m.strip.fps
     let start = session.beats_to_seconds(film.start, m.bpm())
     let frame = std.f64.round((m.picture_time() - start) * fps)
@@ -207,7 +229,10 @@ pub fn Model.on_picture(mut m: Model, action: Picture) {
                 else if cut < now - near { found = .Some(cut) }
             }
             let of_film = m.strip.size == film.size && m.strip.file == film.name
-            if of_film && found is .Some(cut) { m.jump_to(session.seconds_to_beats(start + cut, m.bpm())) }
+            if of_film && action is .LaterCut && m.strip_h() > 0.0 && found is .Some(end) && end == m.strip.cuts[m.strip.cuts.len() - 1] {
+                m.strip.seeking = .Some(std.f64.max(0.0, now + near))
+                m.notice = "Still looking for the next cut in the video…"
+            } else if of_film && found is .Some(cut) { m.jump_to(session.seconds_to_beats(start + cut, m.bpm())) }
             else { m.notice = "No other cut is known in this direction. Cuts are looked for only in the part that you see." }
         }
         .Mark => {
