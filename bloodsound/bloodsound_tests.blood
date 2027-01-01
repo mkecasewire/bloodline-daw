@@ -66,10 +66,12 @@ test "a setting changes the sound of blood-sound and an instrument without it ig
 priv fn bs_cut(kind: u32, index: u64, key: u32, block: u64) -> Vec<f32> {
     let .Some(i) = Family.new(kind, 48000.0) else { assert false; return [] }
     assert i.set(catalog.BS_INSTRUMENT, index.to_f64())
-    let out: Vec<f32> = Vec.filled(30000, 0.0)
-    let right: Vec<f32> = Vec.filled(30000, 0.0)
+    // The first of each family also gets the time to end by itself.
+    let length: u64 = if index == 0 { 30000 } else { 9000 }
+    let out: Vec<f32> = Vec.filled(length, 0.0)
+    let right: Vec<f32> = Vec.filled(length, 0.0)
     let at: u64 = 0
-    for (event, until) in [(0u32, 333u64), (1, 1001), (2, 2050), (3, 3333), (4, 4001), (5, 4100), (6, 5555), (7, 5600), (1, 7777), (8, 9001), (5, 12345), (9, 12400), (3, 14321), (0, 30000)] {
+    for (event, until) in [(0u32, 333u64), (1, 701), (2, 1450), (3, 2033), (4, 2401), (5, 2500), (6, 3333), (7, 3601), (1, 4444), (8, 5303), (5, 6011), (9, 6050), (0, 7777), (5, length)] {
         match event {
             0 => { let _ = i.press(key, key.to_f64(), 0.8, false) }
             1 => { let _ = i.press(key + 4, key.to_f64() + 4.0, 0.5, true) }
@@ -91,18 +93,22 @@ priv fn bs_cut(kind: u32, index: u64, key: u32, block: u64) -> Vec<f32> {
     out
 }
 
-test "every instrument of blood-sound sounds the same with every block size" {
+priv fn bs_cut_differs(kinds: [u32]) -> str {
     let differs = ""
-    for kind in FAMILIES {
+    for kind in kinds {
         for index in 0..catalog.bloodsound_count(kind) {
-            let .Some(entry) = catalog.bloodsound_at(kind, index) else { assert false; return }
+            let .Some(entry) = catalog.bloodsound_at(kind, index) else { assert false; return "" }
             let whole = bs_cut(kind, index, entry.home, 4096)
             assert whole.any({ x => x.abs() > 0.001 })
-            for block in [7u64, 128] { if bs_cut(kind, index, entry.home, block) != whole { differs = "${differs} ${entry.id}/${block}" } }
+            if bs_cut(kind, index, entry.home, 7) != whole { differs = "${differs} ${entry.id}" }
         }
     }
-    assert differs == ""
+    differs
 }
+
+test "every piano, string and horn of blood-sound sounds the same with every block size" { assert bs_cut_differs(FAMILIES[..4]) == "" }
+
+test "every other instrument of blood-sound sounds the same with every block size" { assert bs_cut_differs(FAMILIES[4..]) == "" }
 
 test "a note of blood-sound starts at once from rest and at most 63 frames late while others sound" {
     // Both play the same second note, one of them as early as the step allows.

@@ -668,6 +668,8 @@ tempo and uses a session trial for Listen. Neither the worker nor the editor wri
 - **The app never depends on the package `bloodsound`**, only on `catalog`: the tables take megabytes.
 - **Windows.** Each family has its front in `app/face_bs_<family>.blood`. `app/face_bloodsound.blood` has the buttons of the instruments, and `bs_knobs`
   for all settings that a front has not placed itself. Their pictures in `web/art/` begin with `bs-<family>-`, at most 250 KB for a family.
+- **Steps.** `Family` always asks its player for 64 frames and hands them out, so the sound does not depend on the block size. A note or
+  setting counts from the next step, at most 63 frames later; a note from rest starts at once.
 - **Building** an instrument takes up to a quarter of a second, and up to 12 MB for a harp. It must never happen while a block is made.
 
 ### Effects on notes
