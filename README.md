@@ -523,6 +523,9 @@ checks to run for a change.
 
 [MIT](LICENSE)
 
+The 63 instruments of [blood-sound](https://github.com/anomalyco/blood-sound) by Anomaly use the [MIT licence](bloodsound/LICENSE).
+The [credits for the recordings](bloodsound/THIRD-PARTY-NOTICES.md) travel with the instruments.
+
 Sounds from [Bloodsynth](https://github.com/LordEmonad/bloodsynth) by The Emonad Foundation, under the [MIT licence](bloodsynth/LICENSE).
 
 Drip Synth by Dotan J. Nahum: [Drip Synth](https://github.com/jondot/dripsynth), under the [MIT licence](drip/LICENSE), with a part under the

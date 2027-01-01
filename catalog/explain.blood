@@ -8,6 +8,11 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
     let i = index.to_u64()
     // Asked for each knob of a picture, so it does not count all settings.
     if param(kind, index) is .None { return .None }
+    if bloodsound_count(kind) > 0 {
+        if index == BS_INSTRUMENT { return .Some("Choose the instrument that plays these notes. This keeps the other settings.") }
+        if index == BS_LEVEL { return .Some("How loud the instrument plays. Start in the middle and adjust to fit the song.") }
+        return .Some(bloodsound_control(kind, index)?.text)
+    }
     match kind {
         EQUALISER => pick(BAND_TEXTS, i % BAND_PARAMS)
         LARGE_EQ => if i < LARGE_SLOPE { pick(BAND_TEXTS, i % BAND_PARAMS) } else { pick(LARGE_EQ_TEXTS, if i < LARGE_CHANNEL { 0 } else if index < LARGE_MIX { 1 } else { i - LARGE_MIX.to_u64() + 2 }) }
@@ -288,6 +293,13 @@ pub fn search_words(kind: u32) -> str {
         JUNIPER => "synthin jupiter 8 analog polysynth pad brass strings arpeggio 80s"
         MINNOW => "synthin minimoog moog model d analog fat bass lead mono"
         SIBYL => "synthin prophet 5 analog polysynth sync brass lead bells 80s"
+        BS_PIANOS => "blood-sound piano grand felt upright jazz concert electric tine reed keys"
+        BS_PLUCKED => "blood-sound plucked strings bass guitar harp nylon steel mandolin harpsichord pizzicato psaltery"
+        BS_BOWED => "blood-sound bowed strings violin viola cello chamber glass vibraphone mug"
+        BS_HORNS => "blood-sound brass horns trumpet trombone tuba saxophones alto tenor baritone"
+        BS_WOODWINDS => "blood-sound winds flute piccolo oboe clarinet bassoon recorder ocarina harmonica"
+        BS_MALLETS => "blood-sound percussion bells vibraphone marimba xylophone glockenspiel celesta music box kalimba chimes timpani mugs"
+        BS_ORGANS => "blood-sound keys organ tonewheel pipe barrel musette accordion"
         SIX => "dx7 fm syx sysex 80s electric piano bells yamaha synthin"
         BLOODSYNTH => "piano harpsichord strings real orchestra guitar brass keys"
         DRIP => "chiptune 8-bit retro presets arpeggio bass lead pad pluck bells drums"
