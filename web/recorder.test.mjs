@@ -668,6 +668,7 @@ test('after a stall Firefox on Linux gets its input opened again, but never duri
     late += 60
     render(RATE)
     assert.equal(inputs(), 1)
+    assert.match(problems[0][0], opened > 1 ? /What follows can be up to 0.2 seconds late/ : /What follows is in time/)
     track = { ...track, stop() {} }
     assertSame((await recorder.stop()).channels[0], signal(context.frame - RATE * 2, RATE * 2))
     render(RATE)

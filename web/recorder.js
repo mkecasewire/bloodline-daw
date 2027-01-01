@@ -659,9 +659,11 @@ export function createRecorder({ context: browser, driver = null, onLevel, onPro
     if (frames <= take.longest) return
     take.longest = frames
     const length = `about ${seconds(frames / rate)}`
+    // See `KEEPS_LAG`.
+    const rest = input?.slip ? 'What follows can be up to 0.2 seconds late.' : 'What follows is in time.'
     const text = silent
       ? `The input went completely silent for ${length}, ${place}. If that was not you, the computer was too busy.`
-      : `The computer was too busy and lost ${length} of sound ${place}. What follows is in time.`
+      : `The computer was too busy and lost ${length} of sound ${place}. ${rest}`
     take.losses.push(text)
     onProblem(text, false)
   }

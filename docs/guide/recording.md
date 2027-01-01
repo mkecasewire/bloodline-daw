@@ -107,6 +107,13 @@ longer gaps. **Undo** restores the original recording and its marks.
 If the browser crashes or the page is reloaded while you record sound, the recording comes
 back when you open Bloodline again, each input on a new track. The last few seconds can be missing.
 
+If the input is unplugged while you record, the recording ends and what you have stays. If the input falls silent but is
+not reported as gone, a message tells you after two seconds, and the recording goes on.
+
+While a recording runs and is being stored, it needs its space in the browser twice. If there is not enough, a message says so.
+Keep the window open, choose **Make space…**, and the recording is stored with the song at the next change. Until then it comes back
+each time you open the song, even if you record something else meanwhile. What came after the browser was full is gone when you close the window.
+
 ## Record hands-free
 
 Alone with an instrument? Let Bloodline listen and begin by itself. This is for sound that need not go with the song, which
@@ -327,6 +334,10 @@ near a speaker so it can hear the short test sound. Bloodline uses the measured 
 to move future recordings earlier. It remembers the measurement for that input in this
 browser. If it cannot hear the test, try again in a quiet room. Without a measurement
 Bloodline uses the browser's estimate.
+
+In Firefox on Linux that estimate leaves out most of the way through the computer, so measure once. If the computer is too busy
+for a moment while you record there, what follows can land up to 0.2 seconds late: split the clip at the red mark and move the rest,
+or record again. Your next recording is in time.
 
 ## Tune before recording
 
