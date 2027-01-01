@@ -1,5 +1,16 @@
 // While another song takes the place of the open one, nothing can be changed: it would be missing in the song that comes.
 
+// Replaying Ctrl+O after a long save can outlive the key's permission to open a picker.
+// click() fails silently in that case. showPicker() reports the refusal where available.
+export function chooseProject(picker, offer, activation = globalThis.navigator?.userActivation) {
+  if (activation?.isActive !== false) {
+    if (!picker.showPicker) return picker.click()
+    try { return picker.showPicker() }
+    catch (error) { if (error.name !== 'NotAllowedError') throw error }
+  }
+  offer('Choose file…', () => picker.click())
+}
+
 /** `enqueue` runs jobs one after another, `page` is the document, and `leave` asks before something is lost: false keeps the open song. */
 export function createHold({ enqueue, page = globalThis.document, leave = () => true }) {
   // The last one with a title is the one that shows.

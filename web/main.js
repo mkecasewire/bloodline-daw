@@ -54,7 +54,7 @@ import { convertPluginSettings, decodeSetFile, findOnComputer, unpackSet } from 
 import { canCopy, COPIES, createCopyReminder, createFolderCopies } from './folder-copies.js'
 import { createLiveSets, indexOf, listed, walk } from './live-sets.js'
 import { createHandStyles } from './hand-styles.js'
-import { createHold } from './hold.js'
+import { chooseProject, createHold } from './hold.js'
 import { createLoading } from './loading.js'
 import { apart as layersApart } from './loop-layers.js'
 import { createSongLoading } from './song-loading.js'
@@ -2617,8 +2617,14 @@ function perform(effect, argument) {
       return saveCopy()
     case EFFECT.catchIdea:
       return argument === 3 ? saveCopy(shareFile) : argument === 1 ? enqueue(() => catchIdea(argument)) : hold.replace('Making a new song…', () => catchIdea(argument), () => tellCaught(''))
-    case EFFECT.chooseFile:
-      return projectPicker.click()
+    case EFFECT.chooseFile: {
+      const text = 'The browser needs another click to open a file.'
+      takeBack(text)
+      return chooseProject(projectPicker, (label, act) => {
+        offers.set(text, [label, act])
+        show(text)
+      })
+    }
     case EFFECT.openFile: {
       cancelDemo()
       const file = projectFile
