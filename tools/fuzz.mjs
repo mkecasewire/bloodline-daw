@@ -29,11 +29,6 @@ export const KNOWN = [
   { target: 'devices', failure: 'Distortion (34, 44100 Hz): peak', issue: 1152 },
   { target: 'devices', failure: 'Distortion (34, 96000 Hz): peak', issue: 1152 },
   { target: 'devices', failure: 'Transitions (119, 48000 Hz): peak', issue: 1152 },
-  { target: 'devices', failure: 'Kick maker (127, 48000 Hz): note hangs', issue: 1153 },
-  { target: 'devices', failure: 'Kick maker (127, 48000 Hz): tail never ends', issue: 1153 },
-  { target: 'devices', failure: 'synth-80 (137, 96000 Hz): tail never ends', issue: 1153 },
-  { target: 'devices', failure: 'Sibyl (141, 96000 Hz): note hangs', issue: 1153 },
-  { target: 'devices', failure: 'Note length (206, 48000 Hz): hanging notes', issue: 1153 },
 ]
 
 /** Case `index` of a run. */
