@@ -31,6 +31,6 @@ priv const BASS_PARAMS: [Param; 8] = [
     Param { name: "Chords too", unit: "", min: 0.0, max: 1.0, default: 0.0, whole: true }
     Param { name: "Busy", unit: "", min: 0.0, max: 1.0, default: 0.5 }
     Param { name: "Strict", unit: "", min: 0.0, max: 1.0, default: 0.7 }
-    Param { name: "Source", unit: "", min: 0.0, max: 1.0, default: 0.0, whole: true }
+    Param { name: "Only held keys", unit: "", min: 0.0, max: 1.0, default: 0.0, whole: true }
     Param { name: "Level", unit: "", min: 0.0, max: 1.0, default: 0.85 }
 ]
