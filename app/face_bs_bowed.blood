@@ -10,7 +10,10 @@ pub fn draw_bs_bowed_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let which = std.f64.clamp(m.value_now(x, catalog.BS_INSTRUMENT), 0.0, 7.0).to_u32()
     let id = x.id
     let level = if x.on { m.wood_level() } else { 0.0 }
-    let held = x.on && m.dock is .Some(d) && m.lit_keys(d.track).contains(true)
+    let held = false
+    if x.on && m.dock is .Some(d) {
+        for lit in m.lit_keys(d.track) { if lit { held = true; break } }
+    }
     let stroke = if held || level > 0.01 { 28.0 * std.f64.sin(m.wood_time() * (3.0 + 6.0 * level)) } else { 0.0 }
     block(mut v, 0.0, 0.0, 1060.0, 454.0, rgb(0x151b21))
     block(mut v, 16.0, 54.0, 1028.0, 280.0, rgb(0x263038))
@@ -41,7 +44,7 @@ pub fn draw_bs_bowed_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         }
     }
     // Fingerboard to the left, bow to the right. Grip is the pressure control on bowed objects.
-    for (index, name, left, top) in [(2u32, "Vibrato", 28.0, 66.0), (BOW_WIDTH, "Width", 28.0, 206.0),
+    for (index, name, left, top) in [(2u32, "Vibrato", 28.0f64, 66.0f64), (BOW_WIDTH, "Width", 28.0, 206.0),
         (3u32, "Attack", 912.0, 66.0), (14u32, "Grip", 912.0, 206.0)] {
         at_place(mut v, 100 + index.to_u64(), left, top) { mut v =>
             picture_knob(mut v, m, x, index, name, "knob-cream-64", 80.0, 120.0, 0xffedd0)
