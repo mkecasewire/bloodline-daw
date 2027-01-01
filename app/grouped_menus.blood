@@ -261,7 +261,6 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Track, "Sound and layers", "Copy the instrument", "Copy the instrument")
     (.Track, "Sound and layers", "Add a layer", "Add a layer")
     (.Track, "Sound and layers", "Notes from…", "Notes from…")
-    (.Track, "Sound and layers", "Where the keyboard divides…", "Move where the keyboard divides…")
     (.Track, "Sound and layers", "Tune to the song…", "Tune the drums to the song…")
     (.Track, "Sound and layers", "Sing along…", "Sing along…")
     (.Track, "Sound and layers", "Split all drums", "Split all drums")

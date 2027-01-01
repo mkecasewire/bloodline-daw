@@ -286,8 +286,8 @@ stay. So does a layer on which you put clips, effects or automation: the line at
 changed the settings or the [fader](words.md#fader) of a layer, Bloodline asks before they are lost. An ordinary sound changes only the instrument that is open.
 
 **Ten of them divide the keyboard,** for example with an upright bass on the left and a piano on the right. The notes then stand on a track
-without an instrument of its own, and each side has its track. To move the place, right-click the track with the notes, choose
-**Sound and layers › Where the keyboard divides…**, and use the steps beside **Divide at**. Both sides move together.
+without an instrument of its own, and each side has its track. To move the place, choose the track with the notes, press Ctrl+K, type
+"keyboard divides" and press Enter. Then use the steps beside **Divide at**. Both sides move together.
 
 Effects on the track with the notes do not reach the other instruments. Put effects on the group to have them on all.
 
