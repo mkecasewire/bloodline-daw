@@ -33,25 +33,36 @@ async function startFace() {
     document.documentElement.style.setProperty('--size', scale)
   }
 
-  let lit = 0n
-  const notes = new Map()
-  for (let pitch = 36, white = 0; pitch <= 84; pitch++) {
-    const black = [1, 3, 6, 8, 10].includes(pitch % 12)
+  let lit, layout
+  const notes = []
+  for (let i = 0, white = 0; i < 49; i++) {
+    const black = [1, 3, 6, 8, 10].includes(i % 12)
     const key = document.createElement('button')
-    const name = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'][pitch % 12] + (Math.floor(pitch / 12) - 1)
-    key.setAttribute('aria-label', name)
-    key.dataset.pitch = pitch
     key.style.left = (white - (black ? 0.32 : 0)) * 100 / 29 + '%'
     key.style.width = (black ? 0.64 : 1) * 100 / 29 + '%'
     if (black) key.className = 'black'
     else white++
-    if (pitch % 12 === 0) key.textContent = name
     key.onkeydown = e => {
-      if ([' ', 'Enter'].includes(e.key) && !e.repeat) { e.preventDefault(); link.play(pitch) }
+      if ([' ', 'Enter'].includes(e.key) && !e.repeat) { e.preventDefault(); link.play(Number(key.dataset.pitch)) }
     }
     key.onkeyup = key.onblur = () => link.play(null)
-    notes.set(pitch, key)
+    notes.push(key)
     keys.append(key)
+  }
+  // Keep the buttons and their focus when only the instrument or computer octave changes.
+  function placeKeys(map) {
+    const first = Number((map >> 49n) & 127n), base = Number(BigInt.asUintN(64, map) >> 56n)
+    notes.forEach((key, i) => {
+      const pitch = first + i
+      const name = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'][pitch % 12] + (Math.floor(pitch / 12) - 1)
+      const silent = !(map & (1n << BigInt(i)))
+      if (Number(key.dataset.pitch) !== pitch) key.classList.remove('down')
+      key.dataset.pitch = pitch
+      key.setAttribute('aria-label', silent ? name + ', silent' : name)
+      if (pitch % 12 === 0) key.textContent = name
+      key.style.backgroundColor = silent ? (key.classList.contains('black') ? '#555960' : '#a1a4a8') : ''
+      key.style.boxShadow = pitch >= base && pitch < base + 18 ? 'inset 0 -4px #3382c4' : ''
+    })
   }
   keys.onpointerdown = event => {
     if (event.button || !event.isPrimary) return
@@ -133,12 +144,16 @@ async function startFace() {
       find('#sounds').textContent = sound
       fit()
     },
-    keys(bits) {
+    keys(bits, map) {
+      if (layout !== map) {
+        layout = map
+        placeKeys(map)
+      }
       if (lit === bits) return
       lit = bits
-      for (const [pitch, key] of notes) key.classList.toggle('lit', !!(bits & (1n << BigInt(pitch - 36))))
+      notes.forEach((key, i) => key.classList.toggle('lit', !!(bits & (1n << BigInt(i)))))
     },
-    note(pitch, on) { notes.get(pitch)?.classList.toggle('down', on) },
+    note(pitch, on) { notes[pitch - Number(notes[0].dataset.pitch)]?.classList.toggle('down', on) },
     stopped,
   })
   if (!floating) {
