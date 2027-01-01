@@ -425,6 +425,22 @@ function createQuadPainter(ctx, frame, data, fbClipCount, field, pointerFocus, s
   // Bloodline: waveforms are thousands of plain rectangles, so square, unshadowed quads skip save, clip and roundRect.
   let lastInk = null
   const inks = new Map()
+  const clipCache = new Array(fbClipCount)
+  const getClip = slot => {
+    let c = clipCache[slot]
+    if (!c) {
+      const raw = readClipSlot(frame.clips, fbClipCount, slot)
+      const [cx, cy, cw, ch] = raw.rect
+      const plain = (!raw.radii || !raw.radii.some(r => r > 0))
+        && Number.isFinite(cx) && Number.isFinite(cy) && Number.isFinite(cw) && Number.isFinite(ch)
+      const none = cx === 0 && cy === 0 && cw === 0 && ch === 0
+      c = clipCache[slot] = {
+        rect: raw.rect, radii: raw.radii, plain,
+        l: none ? -5e8 : cx, t: none ? -5e8 : cy, r: none ? 5e8 : cx + cw, b: none ? 5e8 : cy + ch,
+      }
+    }
+    return c
+  }
   const ink = p => {
     const key = data.getBigUint64(p, true)
     let css = inks.get(key)
@@ -434,21 +450,24 @@ function createQuadPainter(ctx, frame, data, fbClipCount, field, pointerFocus, s
   const drawPlain = (p, flags, x, y, w, h) => {
     if (data.getUint32(p + QUAD.kind, true) !== QUAD_KIND.rect || data.getBigUint64(p + QUAD.radii, true) !== 0n) return false
     if (half(p + QUAD.shadow) !== 0) return false
-    let cx, cy, cw, ch
+    let cl, ct, cr, cb
     if (flags & QUAD_CLIP_INDEX) {
-      const c = readClipSlot(frame.clips, fbClipCount, flags >>> 16)
-      if (c.radii && c.radii.some(r => r > 0)) return false
-      ;[cx, cy, cw, ch] = c.rect
+      const c = getClip(flags >>> 16)
+      if (!c.plain) return false
+      cl = c.l; ct = c.t; cr = c.r; cb = c.b
     } else {
-      cx = data.getFloat32(p + QUAD.clip, true)
-      cy = data.getFloat32(p + QUAD.clip + 4, true)
-      cw = data.getFloat32(p + QUAD.clip + 8, true)
-      ch = data.getFloat32(p + QUAD.clip + 12, true)
+      const cx = data.getFloat32(p + QUAD.clip, true)
+      const cy = data.getFloat32(p + QUAD.clip + 4, true)
+      const cw = data.getFloat32(p + QUAD.clip + 8, true)
+      const ch = data.getFloat32(p + QUAD.clip + 12, true)
+      if (!Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(cw) || !Number.isFinite(ch)) return false
+      if (cx === 0 && cy === 0 && cw === 0 && ch === 0) { cl = ct = -5e8; cr = cb = 5e8 }
+      else { cl = cx; ct = cy; cr = cx + cw; cb = cy + ch }
     }
-    if (![cx, cy, cw, ch].every(Number.isFinite)) return false
-    if (cx === 0 && cy === 0 && cw === 0 && ch === 0) cx = cy = -(cw = ch = 1e9) / 2 // no clip
+    // Bloodline: skip plain quads clipped entirely out before decoding colours or changing fillStyle.
+    if (x >= cr || x + w <= cl || y >= cb || y + h <= ct) return true
     const fill = (l, t, r, b) => {
-      l = Math.max(l, cx); t = Math.max(t, cy); r = Math.min(r, cx + cw); b = Math.min(b, cy + ch)
+      l = l > cl ? l : cl; t = t > ct ? t : ct; r = r < cr ? r : cr; b = b < cb ? b : cb
       if (r > l && b > t) ctx.fillRect(l, t, r - l, b - t)
     }
     const css = ink(p + QUAD.fill)
@@ -457,11 +476,14 @@ function createQuadPainter(ctx, frame, data, fbClipCount, field, pointerFocus, s
     fill(x, y, x + w, y + h)
     const edge = Math.min(finiteNonNeg(half(p + QUAD.border)), w / 2, h / 2)
     if (edge > 0) {
-      ctx.fillStyle = lastInk = ink(p + QUAD.secondInk)
-      fill(x, y, x + w, y + edge)
-      fill(x, y + h - edge, x + w, y + h)
-      fill(x, y + edge, x + edge, y + h - edge)
-      fill(x + w - edge, y + edge, x + w, y + h - edge)
+      const edgeCss = ink(p + QUAD.secondInk)
+      if (edgeCss !== 'transparent') {
+        if (edgeCss !== lastInk) ctx.fillStyle = lastInk = edgeCss
+        fill(x, y, x + w, y + edge)
+        fill(x, y + h - edge, x + w, y + h)
+        fill(x, y + edge, x + edge, y + h - edge)
+        fill(x + w - edge, y + edge, x + w, y + h - edge)
+      }
     }
     return true
   }
@@ -488,7 +510,7 @@ function createQuadPainter(ctx, frame, data, fbClipCount, field, pointerFocus, s
     try {
       reset2dPaintState(ctx)
       if (flags & QUAD_CLIP_INDEX) {
-        const c = readClipSlot(frame.clips, fbClipCount, flags >>> 16)
+        const c = getClip(flags >>> 16)
         clip(ctx, c.rect, c.radii)
       } else {
         clip(ctx, [
@@ -582,12 +604,14 @@ export function drawQuads2d(ctx, frame, width, height, scale, layer = 'all', cle
   const passes = layer === 'base' ? [false] : layer === 'overlay' ? [true] : [false, true]
   if (wantBand >= 0) {
     for (const wantOverlay of passes) {
+      let drew = false
       for (let i = 0; i < count; i++) {
         const p = STRIDE.quad * i
         const flags = data.getUint32(p + QUAD.flags, true)
         if (((flags & QUAD_OVERLAY) !== 0) !== wantOverlay) continue
         if (flagBand(flags) !== wantBand || !instClipOk(flags, fbClipCount)) continue
-        drawOne(p, flags)
+        drawOne(p, flags, drew)
+        drew = true
       }
     }
     return
@@ -602,15 +626,17 @@ export function drawQuads2d(ctx, frame, width, height, scale, layer = 'all', cle
       const start = wantOverlay ? part.baseCount : 0
       for (let i = 0; i < layerCount; i++) {
         const p = order[start + i]
-        drawOne(p, data.getUint32(p + QUAD.flags, true))
+        drawOne(p, data.getUint32(p + QUAD.flags, true), i > 0)
       }
     } else {
+      let drew = false
       for (let i = 0; i < count; i++) {
         const p = STRIDE.quad * i
         const flags = data.getUint32(p + QUAD.flags, true)
         if (((flags & QUAD_OVERLAY) !== 0) !== wantOverlay) continue
         if (!instClipOk(flags, fbClipCount) || ((field || pointerFocus) && isSuppressedQuad(data, p, field, pointerFocus))) continue
-        drawOne(p, flags)
+        drawOne(p, flags, drew)
+        drew = true
       }
     }
   }
@@ -725,7 +751,14 @@ function fillSector(ctx, x, y, r, a0, a1, ccw) {
 //   semicircles separately, which can leave a sub-pixel AA seam on translucent ink or overlap on
 //   degenerate, tight-curvature (e.g. hw > r), or self-overlapping curves.
 function createStrokePainter(ctx, frame, data, fbClipCount, scale) {
-  return function drawOne(p) {
+  // Bloodline: reuse stroke state across consecutive plain lines.
+  let lastStroke = null, lastWidth = -1, lastCap = null
+  return function drawOne(p, goesOn = false) {
+    if (!goesOn) {
+      lastStroke = null
+      lastWidth = -1
+      lastCap = null
+    }
     const clipIx = data.getUint32(p + STROKE.meta, true)
     if (!strokeClipOk(clipIx, fbClipCount)) return
     const kind = data.getUint32(p + STROKE.meta + 12, true)
@@ -819,9 +852,11 @@ function createStrokePainter(ctx, frame, data, fbClipCount, scale) {
       const [x, y, w, h] = c ? c.rect : [0, 0, 0, 0], room = hw + 1 / scale
       const within = Math.min(x0, x1) - room >= x && Math.max(x0, x1) + room <= x + w && Math.min(y0, y1) - room >= y && Math.max(y0, y1) + room <= y + h
       if (within && !c?.radii || w === 0 && h === 0 && x === 0 && y === 0) {
-        ctx.strokeStyle = col
-        ctx.lineWidth = hw * 2
-        ctx.lineCap = 'butt'
+        // Bloodline: reuse stroke state across consecutive plain lines.
+        if (col !== lastStroke) ctx.strokeStyle = lastStroke = col
+        const lw = hw * 2
+        if (lw !== lastWidth) ctx.lineWidth = lastWidth = lw
+        if (lastCap !== 'butt') ctx.lineCap = lastCap = 'butt'
         ctx.beginPath()
         ctx.moveTo(x0, y0)
         ctx.lineTo(x1, y1)
@@ -829,6 +864,9 @@ function createStrokePainter(ctx, frame, data, fbClipCount, scale) {
         return
       }
     }
+    lastStroke = null
+    lastWidth = -1
+    lastCap = null
     ctx.save()
     try {
       reset2dPaintState(ctx)
@@ -1220,7 +1258,7 @@ export async function renderer(back, fail, overlay = null, problems) { // Bloodl
       }
       const emitStrokes = (sOrder, start, n) => {
         for (let k = 0; k < n; k++) {
-          drawStroke(sOrder ? sOrder[start + k] : (start + k) * STRIDE.stroke)
+          drawStroke(sOrder ? sOrder[start + k] : (start + k) * STRIDE.stroke, k > 0)
         }
       }
       if (!sTotal && !hasRuns) {
@@ -1358,7 +1396,11 @@ export async function renderer(back, fail, overlay = null, problems) { // Bloodl
       [ctx, !targets?.baseInk || !whole.baseInterleave], [targets?.baseInk, true],
       [ovCtx, hasOv && !whole.ovInterleave], [targets?.overlayInk, whole.ovInterleave || scanRuns(frame.runs, true).count > 0],
     ])
-    if (ovCtx) for (const ink of inks) if (ink.canvas.style) ink.canvas.style.display = used.get(ink) ? '' : 'none'
+    // Bloodline: avoid restyling unchanged canvas display values every frame.
+    if (ovCtx) for (const ink of inks) if (ink.canvas.style) {
+      const next = used.get(ink) ? '' : 'none'
+      if (ink.canvas.style.display !== next) ink.canvas.style.display = next
+    }
     if (!ovCtx) return paintFrame(frame, w, h, scale, targets, whole)
     // The focus belongs to one of the layers, and opening a menu leaves the page as it was.
     const keyOf = (overlay, used, interleave) => JSON.stringify([
@@ -1433,9 +1475,21 @@ function fitsIn(ink, font, text, tx, ty, room, narrow, { align, x, y, w, h, boun
   return (cx === 0 && cy === 0 && cw === 0 && ch === 0) || (left >= cx && top >= cy && right <= cx + cw && bottom <= cy + ch)
 }
 
+// Bloodline: reuse text state and alignment lookup across consecutive runs.
+const ALIGNS = ['left', 'center', 'right']
+function resetTextState(state) {
+  state.font = null
+  state.align = null
+  state.baseline = null
+  state.fill = null
+}
+function isTransparentInk(fill) {
+  return fill === 'transparent' || (typeof fill === 'string' && fill.endsWith(',0)'))
+}
+
 // Bloodline: of a text with this mark, only what stands before it is drawn, where it stands in the whole text.
 const PART = '\u0002'
-function paintPart(ink, r, scale) {
+function paintPart(ink, r, scale, state = null) {
   const text = r.text.replace(PART, '')
   const font = ink.font = (FACES[r.face] ?? FACES[0]).replace('{s}', String(r.size))
   const narrow = narrowing(ink, font, r.size)
@@ -1447,27 +1501,73 @@ function paintPart(ink, r, scale) {
   // Arabic and Hebrew begin at the right.
   ink.rect(/[\u0590-\u08ff]/.test(text) ? left + whole - part : left, r.y, part, r.h)
   ink.clip()
-  paintRun(ink, { ...r, text }, scale)
+  paintRun(ink, { ...r, text }, scale, null)
   ink.restore()
+  if (state) resetTextState(state)
+}
+
+// Bloodline: cache formatted CSS font strings by exact face and size so repeated text runs do not allocate them.
+const fontCache = new Map()
+function fontOf(face, size) {
+  const key = `${face}|${size}`
+  let font = fontCache.get(key)
+  if (font === undefined) {
+    if (fontCache.size > 256) fontCache.clear()
+    fontCache.set(key, font = (FACES[face] ?? FACES[0]).replace('{s}', String(size)))
+  }
+  return font
 }
 
 // The canvas is in the state of `reset2dPaintState`.
-function paintRun(ink, r, scale) {
+function paintRun(ink, r, scale, state = null) {
   if (!hasRunBox(r)) return
-  if (r.text.charCodeAt(0) === 3) return paintPicture(ink, r) // Bloodline
-  if (r.text.includes(PART)) return paintPart(ink, r, scale)
+  // Bloodline: skip empty text runs.
+  if (r.text.length === 0) return
+  if (r.text.charCodeAt(0) === 3) {
+    if (state) resetTextState(state)
+    return paintPicture(ink, r) // Bloodline
+  }
+  if (r.text.includes(PART)) return paintPart(ink, r, scale, state)
   const { text, face, size, scaleY = 1, align, ink: fill, x, y, w, h, bounds, radii } = r
-  const font = (FACES[face] ?? FACES[0]).replace('{s}', String(size))
-  ink.font = font
-  ink.textAlign = ['left', 'center', 'right'][align] ?? 'left'
-  ink.textBaseline = 'alphabetic'
-  ink.fillStyle = fill
+  // Bloodline: skip zero-alpha text runs and runs clipped wholly out before changing font or measuring.
+  if (isTransparentInk(fill)) return
+  const [cx, cy0, cw, ch] = bounds
+  if (!(cx === 0 && cy0 === 0 && cw === 0 && ch === 0)) {
+    if (!Number.isFinite(cx) || !Number.isFinite(cy0) || !(cw > 0 && ch > 0)) return
+    if (x >= cx + cw || x + w <= cx || y >= cy0 + ch || y + h <= cy0) return
+  }
+  const font = fontOf(face, size)
+  const alignName = ALIGNS[align] ?? 'left'
+  if (!state || state.font !== font) {
+    ink.font = font
+    if (state) state.font = font
+  }
+  if (!state || state.align !== alignName) {
+    ink.textAlign = alignName
+    if (state) state.align = alignName
+  }
+  if (!state || state.baseline !== 'alphabetic') {
+    ink.textBaseline = 'alphabetic'
+    if (state) state.baseline = 'alphabetic'
+  }
+  if (!state || state.fill !== fill) {
+    ink.fillStyle = fill
+    if (state) state.fill = fill
+  }
   const tx = x + (align & 3) * w / 2
   const cy = Math.floor((y + h / 2 + baseline(ink, font)) * scale + 0.01) / scale
   // Bloodline: a clip costs more than the text, so only a text that does not fit gets one.
   const narrow = narrowing(ink, font, size)
   const fits = scaleY === 1 && !sanitizeRadii(radii) && fitsIn(ink, font, text, tx, cy, 1 / scale, narrow, r)
-  if (fits && narrow === 1) return ink.fillText(text, tx, cy)
+  if (fits) {
+    if (narrow === 1) return ink.fillText(text, tx, cy)
+    ink.save()
+    ink.translate(tx, cy)
+    ink.scale(narrow, 1)
+    ink.fillText(text, 0, 0)
+    ink.restore()
+    return
+  }
   ink.save()
   try {
     const clipState = clip(ink, bounds, radii)
@@ -1499,7 +1599,8 @@ function paintRunBand(ink, list, scale) {
   if (!list || !list.length) return
   ink.setTransform(scale, 0, 0, scale, 0, 0)
   reset2dPaintState(ink)
-  for (const r of list) paintRun(ink, r, scale)
+  const state = { font: null, align: null, baseline: null, fill: null }
+  for (const r of list) paintRun(ink, r, scale, state)
 }
 
 // Paints decoded text runs. `layer` selects `'all'` (base then overlay), `'base'`, or `'overlay'`.
@@ -1513,8 +1614,9 @@ export function labels(ink, runs, width, height, scale, layer = 'all', clear = t
   const wantBand = parseBandFilter(band)
   if (wantBand === -2 || !runs || !runs.length) return
   reset2dPaintState(ink)
+  const state = { font: null, align: null, baseline: null, fill: null }
   const passes = layer === 'base' ? [false] : layer === 'overlay' ? [true] : [false, true]
-  const paint = r => paintRun(ink, r, scale)
+  const paint = r => paintRun(ink, r, scale, state)
   for (const wantOverlay of passes) {
     if (wantBand >= 0) {
       for (const r of runs) {
@@ -1545,29 +1647,46 @@ export function readRuns(buffer, r, nr, text, nt, clips = null, clipCount = 0) {
   if (!nr || !r) return []
   const validClips = validCount(clips, clipCount, STRIDE.clip)
   const data = new DataView(buffer)
+  const clipCache = new Array(validClips) // Bloodline: cache decoded clip slots across runs.
+  const inks = new Map()
+  const emptyBounds = [0, 0, 0, 0]
   const runs = []
   for (let i = 0; i < nr; i++) {
     const p = r + i * STRIDE.run
-    const [x, y, w, h] = new Float32Array(buffer, p + RUN.rect, 4)
+    const x = data.getFloat32(p + RUN.rect, true)
+    const y = data.getFloat32(p + RUN.rect + 4, true)
+    const w = data.getFloat32(p + RUN.rect + 8, true)
+    const h = data.getFloat32(p + RUN.rect + 12, true)
     const start = data.getUint32(p + RUN.byteOff, true), length = data.getUint32(p + RUN.byteLen, true)
     if (start + length > nt) throw Error('Invalid text range')
     const sizeMilli = data.getUint16(p + RUN.sizeMilli, true)
     if (sizeMilli === 0) continue
-    const [red, green, blue, alpha] = new Uint8Array(buffer, p + RUN.rgba, 4)
+    const rgba = data.getUint32(p + RUN.rgba, true)
+    let ink = inks.get(rgba)
+    if (ink === undefined) {
+      ink = `rgba(${rgba & 255},${(rgba >>> 8) & 255},${(rgba >>> 16) & 255},${(rgba >>> 24) / 255})`
+      inks.set(rgba, ink)
+    }
     const rawAlign = data.getUint8(p + RUN.align)
     const banded = (rawAlign & (RUN_BANDED | RUN_CLIP_INDEX)) === (RUN_BANDED | RUN_CLIP_INDEX)
     let bounds, radii = null
     if (rawAlign & RUN_CLIP_INDEX) {
       const slot = data.getUint32(p + RUN.clip, true)
       if (banded && slot === NO_CLIP) {
-        bounds = new Float32Array(4)
+        bounds = emptyBounds
       } else {
-        const c = readClipSlot(clips, validClips, slot)
+        let c = clipCache[slot]
+        if (!c) c = clipCache[slot] = readClipSlot(clips, validClips, slot)
         bounds = c.rect
         radii = c.radii
       }
     } else {
-      bounds = new Float32Array(buffer, p + RUN.clip, 4).slice()
+      bounds = [
+        data.getFloat32(p + RUN.clip, true),
+        data.getFloat32(p + RUN.clip + 4, true),
+        data.getFloat32(p + RUN.clip + 8, true),
+        data.getFloat32(p + RUN.clip + 12, true),
+      ]
     }
     const band = banded ? (data.getUint32(p + RUN.clip + 4, true) & 0xff) : 0
     // Matches `ui_run_scale` / `ui_run_scale_y` in pkg/ui/ui_clips.h: lane 2 is X/uniform scale
@@ -1586,7 +1705,7 @@ export function readRuns(buffer, r, nr, text, nt, clips = null, clipCount = 0) {
       weight: face === 1 ? 500 : face === 2 ? 600 : face === 3 ? 700 : face === 5 ? 300 : 400,
       align: rawAlign & 3,
       overlay: (rawAlign & RUN_OVERLAY) !== 0,
-      ink: `rgba(${red},${green},${blue},${alpha / 255})`,
+      ink,
       text: decoder.decode(new Uint8Array(buffer, text + start, length)),
     })
   }
