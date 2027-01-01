@@ -1000,6 +1000,8 @@ pub struct Model {
     aaf_opening: Option<AafOpening> = .None
     pub lmms: Option<LmmsImport> = .None
     pub hydrogen: Option<HydrogenImport> = .None
+    /// The host could not load the optional instruments for this note import.
+    pub midi_families_unavailable: bool = false
     pub score: Option<ScoreImport> = .None
     pub vital: Option<VitalImport> = .None
     pub abc: Option<AbcImport> = .None

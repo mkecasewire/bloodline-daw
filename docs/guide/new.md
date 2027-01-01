@@ -11,6 +11,9 @@ takes the marks away.
 
 ## January 2027
 
+- **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,
+  a trumpet plays the trumpet part and a flute plays the flute part. If a note is out of reach, Bloodline picks
+  a sound that can play the whole part. Songs you already saved keep their sounds. See [Import MIDI](import.md).
 - **Play a jazz quartet or a small orchestra.** Choose either [template](templates.md) for sixteen bars of original music to change. The first time, connect to the internet to get the instruments of blood-sound.
 
 - **See the instrument as soon as you open its panel.** Its drawing floats above the panel when there is room.
