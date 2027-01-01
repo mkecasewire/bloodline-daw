@@ -443,7 +443,10 @@ priv fn clip_entry(m: Model, mut e: Entry) {
         "Web effect…" => if e.why.is_empty() && !can_web(m) { e.why = "Stop recording first." }
         "Colour…" => if m.menu is .Lane { x, y } { e.msg = .Open { menu: .ClipColour { x, y } } }
         "Split at every…" | "Place clips…" => if m.menu is .Lane { x, y } { e.msg = .Open { menu: .ClipLayout { cut: e.label == "Split at every…", x, y } } }
-        "Put on a drum pad…" => if m.menu is .Lane { x, y } { e.msg = .ClipSound { msg: .Pads { x, y } } }
+        "Put on a drum pad…" => {
+            if picked_audio_clips(m).len() > 1 { e.label = "Put on drum pads…" }
+            if m.menu is .Lane { x, y } { e.msg = .ClipSound { msg: .Pads { x, y } } }
+        }
         _ => ()
     }
 }
