@@ -261,7 +261,7 @@ priv fn effect_panel(mut v: ui.View<Msg>, m: Model) {
         .Choices { index } => if catalog.param(e.kind, index) is .Some(p) { rows_of(p.max.to_u64() + 1, 2).to_f64() * ITEM_H } else { 0.0 }
     }
     let paged = e.list is .Closed && pages > 1
-    let credit = if e.kind == catalog.ROOM && e.list is .Closed { catalog.room_credit(e.values[catalog.ROOM_SOURCE.to_u64()].to_u32()) } else { .None }
+    let credit: Option<[str; 3]> = if e.kind == catalog.ROOM && e.list is .Closed { catalog.room_credit(e.values[catalog.ROOM_SOURCE.to_u64()].to_u32()) } else { .None }
     let extra = if credit.is_some() { 51.0f64 } else { 0.0 }
     tool_panel(mut v, m, "Effect", 54.0 + rows + extra + if paged { 31.0 } else { 0.0 }) { mut v =>
         v.row("which", ui.Box { h: px(30.0), gap: 8.0, align: .Center }) { mut v =>
