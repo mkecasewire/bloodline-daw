@@ -93,7 +93,7 @@ For a soft start and a bright finish, try a bend of 0.1 on step one and 1 on ste
 
 ## Six operators, and .syx files
 
-Choose **Six operators** and start with one of its 22 sounds, such as **Lantern piano**, **Iron string bass** or **Winter choir**.
+Choose **Six operators** and start with one of its 54 sounds, such as **Lantern piano**, **Iron string bass** or **Winter choir**.
 Each sound has six sine waves, called operators. Some are heard. The others change the tone of the ones below them.
 
 - **Open a .syx file…** takes voices for the Yamaha DX7 and keyboards that share its format, one at a time or 32 in a bank. The voices
@@ -107,6 +107,11 @@ Each sound has six sine waves, called operators. Some are heard. The others chan
   moves it in between, for bells. With **Fixed pitch** on, the operator keeps one pitch on all keys.
 - [**Feedback**](words.md#feedback) lets one operator change itself, for a rougher sound.
 - **Rate** and **Level** 1 to 4 under **Envelope** shape each note. A higher rate is faster. The note stays at level 3 until you let go.
+
+32 of the sounds come from Dexter, a synth of [Synthin](https://github.com/binpas/synthin) by binpas, with permission. Click the name of the
+sound and choose the group **From Synthin** to see them together, such as **Tine time**, **Koto logic** or **Metal rain**. Dexter plays
+them with a chorus, echo, reverb or drive of its own. Here they are dry, so add those as [effects](effects.md) if you like. **Notice** in
+the panel says how they may be used.
 
 The song keeps the numbers of the voice, so it plays without the file. The name is not kept: choose **Save sound…** to have
 the voice under its name in other songs. A voice may sound a little different here than on the old keyboards.

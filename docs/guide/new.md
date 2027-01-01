@@ -324,6 +324,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Start from 32 new sounds and chains.** Fourteen sounds for **Six operators**, ten for **Four sounds**, and eight chains for voice,
   drums and bass that work on a part of the sound with **Split**. [Ready chains of effects…](app) Read more in
   [Each instrument in detail](each-instrument.md) and [Effects](effects.md).
+- **Try 32 more sounds on Six operators.** Electric pianos, bells, basses, pads and a few odd ones, from Synthin by binpas. Click the
+  name of the sound and choose **From Synthin**. [Instrument of the track](app) Read more in
+  [Each instrument in detail](each-instrument.md).
 - **Play Junebug, a warm synth with a wide chorus.** It has 64 sounds, from strings and brass to basses and wind. It comes from Synthin by
   binpas. [Instrument of the track](app) Read more in [Each instrument in detail](each-instrument.md).
 - **Play synth-80, a big synth for brass and slow pads.** Each key plays two layers, and it has 16 sounds. It comes from Synthin

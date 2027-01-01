@@ -36,6 +36,7 @@ const CHORDS = 'a chord of its many voices reaches full level long before one li
 const ONE_HIT = 'one hard hit, which reaches full level on a chord long before the whole is loud'
 const DAMPED = 'short damped notes, which reach full level on a chord long before one line is loud'
 const PLUCKED = 'the hard start of each note, which adds up on a chord to full level long before a line is loud'
+const STRUCK = 'hard short strokes, which reach full level on a chord long before one line is loud'
 export const ACCEPTED = {
   'Transitions: Steel gate': { least: -25.5, why: ONE_HIT },
   'Transitions: Back draft': { least: -25.5, why: ONE_HIT },
@@ -62,6 +63,11 @@ export const ACCEPTED = {
   'Drip Synth: Bamboo rain': { least: -21.9, why: CHORDS },
   'Drip Synth: Data rain': { least: -21.9, why: CHORDS },
   'Drip Synth: Vinyl noise': { least: -26.1, why: CHORDS },
+  'Six operators: Mallet mind': { least: -23, why: STRUCK },
+  'Six operators: Steel pan alley': { least: -22.4, why: STRUCK },
+  'Six operators: Timpani alley': { least: -24.2, why: STRUCK },
+  'Six operators: Metal rain': { least: -24.5, why: 'short hits, already at the top of its level control' },
+  'Six operators: Insect modem': { least: -22.7, why: 'already at the top of its level control' },
   'Strummed guitar: Hand on the bridge': { least: -22, why: 'damped strings end so soon that a chord reaches full level first' },
   'Chain: Echoes in the gaps of a voice': { least: -21.6, why: 'its quiet echoes after the phrase count as well; the phrase itself is 0.7 dB softer' },
 }

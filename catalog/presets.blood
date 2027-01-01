@@ -261,7 +261,7 @@ pub fn preset_count(kind: u32) -> u32 {
         STRINGS_SECTION => SECTION_SOUNDS.len().to_u32()
         BLOODSYNTH => BLOODSYNTH_SOUNDS.len().to_u32()
         DRIP => DRIP_SOUNDS.len().to_u32()
-        SIX => (SIX_SOUNDS.len() + SIX_MORE.len()).to_u32()
+        SIX => (SIX_SOUNDS.len() + SIX_MORE.len() + SIX_SYNTHIN.len()).to_u32()
         VECTOR => VECTOR_SOUNDS
         EKEYS => EKEYS_SOUNDS.len().to_u32()
         PATCHWORK => PATCH_SOUNDS
