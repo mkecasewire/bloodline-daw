@@ -146,6 +146,7 @@ test('tablature keeps the melody and gives a sustained upward bend its own sign'
   const run = fixture([signal(duration, t => 0.6 * sine(220 + slope * t / 2, t))], 3)
   assert.equal(await run.start(), true)
   assert.equal(run.placed[0].length, 5)
-  assert.equal(run.placed[0][2], 58)
+  // A3, where the bend begins.
+  assert.equal(run.placed[0][2], 57)
   assert.equal(run.placed[0][4], 1)
 })
