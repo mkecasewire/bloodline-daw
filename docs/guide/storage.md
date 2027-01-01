@@ -94,8 +94,8 @@ changes, Bloodline reminds you when it starts. You can switch that off in the ba
 ## Move songs to the installed program
 
 1. Open the project menu in the browser where you made the songs. Under **Other programs**, choose **Move to the Bloodline app…**
-   and **Back up**. This takes earlier versions and available plugin sound along. If there is no download link yet,
-   use **Project › Back up all songs…** and tick both choices as described above. Your songs stay in the browser.
+   and **Back up**. This takes earlier versions and available plugin sound along. The same window has the link to the
+   download and names the computers it is for. Your songs stay in the browser.
 2. In the installed program choose **Bring songs from your browser…** on the empty screen or under **Other programs**
    in the project menu. Backups in Downloads appear newest first. Open one to take all its parts together.
    If you saved it elsewhere, choose all its files together. Check for missing files before going on.

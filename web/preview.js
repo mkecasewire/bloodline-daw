@@ -1,9 +1,10 @@
 // File previews have their own route to the speakers, independent of the song.
 import { earsReady, toEars } from './to-ears.js'
+import { LONG_SECONDS } from './uploads.js'
 
 const FADE = 0.005
 
-/** Reads at most one file at a time, retaining only the selected file. Zero clears the selection. A sample with `loop` repeats, and
+/** Reads at most one file at a time, retaining only the selected file, and a long one only once it is played. Zero clears the selection. A sample with `loop` repeats, and
  * its `phase()`, if it has one, says at which second of it to begin. */
 export function createPreview({ context, store, report, onState }) {
   let selected = 0
@@ -93,6 +94,10 @@ export function createPreview({ context, store, report, onState }) {
       while (selected) {
         const id = selected
         try {
+          // An hour takes over 1 GB. Most files are selected and never played.
+          const info = !wanted && store.sampleInfo ? await store.sampleInfo(id) : undefined
+          if (id !== selected) continue
+          if (!wanted && info && info.frames > LONG_SECONDS * info.rate) break
           const sample = await store.sample(id)
           if (id !== selected) continue
           if (!sample) throw Error('the file is missing from storage')

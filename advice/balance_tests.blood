@@ -61,6 +61,10 @@ test "each kind of track is known from its sound, or from its name when the soun
     }
     // Part of a word is no name, and then the instrument says more than the sound.
     assert guess(v, "Padua", .None) == .Other && guess(v, "Trapped", .Some(.Keys)) == .Keys
+    // A melody that begins as hard as a snare.
+    for (name, part) in [("Melody", Part.Other), ("Chords", .Keys), ("Broken chord", .Keys), ("Bass", .Bass), ("Lead guitar", .Guitar)] { assert guess(s, name, .None) == part }
+    for h in [k, s.clone(), kit] { assert !(guess_notes(h, "Track 3", .None) is .Kick | .Snare | .Drums) }
+    assert guess_notes(s, "Snare", .None) == .Snare
 }
 
 priv fn stand(at: u64, part: Part) -> Stand { Stand { at, part, gain: 1.0, pan: 0.0 } }
