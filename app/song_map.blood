@@ -4,6 +4,8 @@ namespace app;
 // The box stays wide enough to take hold of.
 priv const MIN_BOX: f64 = 10.0
 priv const PITCH: f64 = 3.0
+// The loudness shows through the clips.
+priv const CLIP_ALPHA: f32 = 0.65
 
 /// Beats across the whole map.
 pub fn Model.map_beats(m: Model) -> f64 {
@@ -126,7 +128,7 @@ priv fn paint_map(mut v: ui.View<Msg>, m: Model) {
                 if taken[x] { x += 1; continue }
                 let start = x
                 while x < end && !taken[x] { taken[x] = true; x += 1 }
-                block(mut v, start.to_f64(), y, (x - start).to_f64(), if pitch < 2.0 { 1.0 } else { 2.0 }, ink)
+                block(mut v, start.to_f64(), y, (x - start).to_f64(), if pitch < 2.0 { 1.0 } else { 2.0 }, ui.Color { a: CLIP_ALPHA, ..ink })
             }
         }
     }

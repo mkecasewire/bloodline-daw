@@ -24,7 +24,7 @@ test "on the song map a loud chorus is higher than the verse, for recordings and
     let n = Rig.empty()
     let t = n.m.song.add_track("Keys") ?? 0
     let played = [notes.Note { start: i.to_f64(), length: 1.0, pitch: 60, velocity: if i < 8 { 0.3 } else { 1.0 } } for i in 0..16]
-    assert n.m.song.add_note_clip(t, "Song", 0.0, 8.0, played).is_some()
+    assert n.m.song.add_note_clip(t, "Song", 0.0, 16.0, played).is_some()
     n.redraw()
     let zs = n.m.map_loudness(121)
     assert loud_at(n, zs, 12.0) > 0.99 && loud_at(n, zs, 4.0) > 0.0 && loud_at(n, zs, 4.0) < 0.5
@@ -61,4 +61,18 @@ test "playing and scrolling do not paint the song on the map again, and a change
     r.redraw()
     assert r.m.map_box() != box && r.m.map_stamp() == stamp
     assert r.m.song.set_clip_gain(r.m.song.project().clips[0].id, 0.5) && r.m.map_stamp() != stamp
+}
+
+test "the area under the line of the song map is repainted for the dark theme" {
+    let r = Rig.new()
+    let .Some(p) = Repaint.of(.Dark, false) else { assert false
+ return }
+    let tris = [x for x in r.s.shell.core.fb.tris]
+    // It fades to nothing at the bottom, so look where it can be seen.
+    let i = tris.find_index({ t => std.simd.f16x4.to_array(t.ink_a)[3] > 0.0 }) ?? tris.len()
+    assert i < tris.len()
+    let old = std.simd.f16x4.to_array(tris[i].ink_a)
+    p.tris(mut tris[0..tris.len()])
+    let new = std.simd.f16x4.to_array(tris[i].ink_a)
+    assert new[0] != old[0] && new[3] == old[3]
 }

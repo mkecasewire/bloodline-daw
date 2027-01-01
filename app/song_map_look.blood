@@ -15,8 +15,6 @@ priv const LOUD_EDGE: f64 = 2.0
 priv const NOTE_PEAK: f64 = 0.25
 // A drum hit sounds longer than its note is.
 priv const NOTE_MIN_BEATS: f64 = 0.25
-// What is twice as loud to the ear has about three times the level.
-priv const EAR: f64 = 0.6
 
 /// Changes when the song on the map has to be painted again: not with the playhead, and not with the view.
 pub fn Model.map_stamp(m: Model) -> u64 { mix(mix(1, m.song.revision()), m.w.to_bits()) }
@@ -54,7 +52,7 @@ pub fn Model.map_loudness(m: Model, n: u64) -> Vec<f64> {
     let most: f64 = 0.0
     for x in power { most = std.f64.max(most, x) }
     if !(most > 0.0) || !most.is_finite() { return Vec.filled(n, 0.0) }
-    [std.f64.pow(x / most, EAR / 2.0) for x in power]
+    [std.f64.sqrt(x / most) for x in power]
 }
 
 // The faders from a track to the main track at a beat, with their automation.
@@ -128,7 +126,7 @@ pub fn draw_map_loudness(mut v: ui.View<Msg>, m: Model) {
     v.stack("loudness", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 0.0, top, right: 0.0, bottom: 1.0 } }) { mut v =>
         v.decorative()
         poraui.sparkline(mut v, "line", "", data, pora_theme(m), poraui.Sparkline {
-            width: m.w.to_f32(), height: MAP_TALL.to_f32() - top, fill: false, endpoint: false, animate: false
+            width: m.w.to_f32(), height: MAP_TALL.to_f32() - top, endpoint: false, animate: false
         })
     }
 }
