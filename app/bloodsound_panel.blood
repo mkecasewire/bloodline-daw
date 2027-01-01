@@ -1,0 +1,13 @@
+/// The plain panel draws the named Instrument menu and the controls from the catalog.
+namespace app
+
+// The notice includes the licence and the credits for the recordings, also offline.
+priv fn bloodsound_credit(mut v: ui.View<Msg>, m: Model) {
+    v.col("credit", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.xy(8.0, 8.0) }) { mut v =>
+        v.stack("text", ui.Box { w: px(FILES_W - 16.0), h: px(16.0) }) { mut v =>
+            write(mut v, "From blood-sound by Anomaly", 0.0, 1.0, FILES_W - 16.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+        }
+        button(mut v, "notice", "Notice", .Plain, 58.0, 21.0, false, Msg.Instrument { msg: .Source { page: 8 } })
+        teach(mut v, m, .Credit, 0, "")
+    }
+}

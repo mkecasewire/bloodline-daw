@@ -39,6 +39,12 @@ priv const IN_DRIP: [str; 12] = ["Bass", "Lead", "Pad", "Keys", "Pluck", "String
 /// function that groups them, such as `synth_group(index)`, calls it here instead of using a list.
 pub fn sound_group(kind: u32, index: u32) -> str {
     let group = match kind {
+        BS_PIANOS | BS_ORGANS => "Keys"
+        BS_PLUCKED => if index < 3 { "Bass" } else { "Pluck" }
+        BS_BOWED => if index < 4 { "Strings" } else { "Bells" }
+        BS_HORNS => if index < 5 { "Brass" } else { "Winds" }
+        BS_WOODWINDS => "Winds"
+        BS_MALLETS => if index == 9 { "Drums" } else { "Bells" }
         SYNTH => synth_group(index)
         FM => fm_group(index) ?? ""
         ACID => if index < preset_count(ACID) { "Bass" } else { "" }
