@@ -36,7 +36,7 @@ test "every instrument of blood-sound sounds at its home key and ends with Stop"
 }
 
 test "blood-sound refuses what does not exist" {
-    assert Family.new(catalog.BS_DRUMS, 48000.0).is_none() && Family.new(catalog.BS_PIANOS, 100.0).is_none()
+    assert Family.new(catalog.SYNTH, 48000.0).is_none() && Family.new(catalog.BS_PIANOS, 100.0).is_none()
     let .Some(i) = Family.new(catalog.BS_ORGANS, 44100.0) else { assert false; return }
     assert !i.press(128, 60.0, 0.5, false) && !i.press(60, 60.0, 2.0, false) && !i.set(99, 0.0) && !i.set(catalog.BS_INSTRUMENT, 0.5)
 }
@@ -106,7 +106,13 @@ priv fn bs_cut_differs(kinds: [u32]) -> str {
     differs
 }
 
-test "every piano, string and horn of blood-sound sounds the same with every block size" { assert bs_cut_differs(FAMILIES[..4]) == "" }
+test "every piano of blood-sound sounds the same with every block size" { assert bs_cut_differs(FAMILIES[0..1]) == "" }
+
+test "every plucked string of blood-sound sounds the same with every block size" { assert bs_cut_differs(FAMILIES[1..2]) == "" }
+
+test "every bowed string of blood-sound sounds the same with every block size" { assert bs_cut_differs(FAMILIES[2..3]) == "" }
+
+test "every horn of blood-sound sounds the same with every block size" { assert bs_cut_differs(FAMILIES[3..4]) == "" }
 
 test "every other instrument of blood-sound sounds the same with every block size" { assert bs_cut_differs(FAMILIES[4..]) == "" }
 
