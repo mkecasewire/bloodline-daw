@@ -33,7 +33,7 @@ function stage(root) {
     writeFileSync(join(tools, 'original', name), text)
     return text
   }
-  const sign = original('windows_sign.ps1', '525fdcbe05fcd43034396b4886685873dd5f73ffe8c65e9b1ce9efd7a0ffbca4')
+  const sign = original('windows_sign.ps1', '9f93e2b3213063df60f1c9a0f20d185bb5ab5f9903a63516b469de9f57a331a0')
   const verify = original('windows_signature.ps1', '76ceed9a75f9c06c55cd6f647a4edbd3a8f4d7c44442e0eaac355da6c5e69168')
   const preflight = original('windows_signing_tools.ps1', '5f74b3d07acb8590ce31baf8c17c655864609b213fb00c704046cd8f24e0ca62')
 

@@ -2,6 +2,8 @@
 # It installs nothing, and stops if windows_signing_tools.ps1 -Install has not run before.
 param([Parameter(Mandatory)][string]$File)
 $ErrorActionPreference = 'Stop'
+# sign.cjs reads the output as UTF-8. Windows would write accented letters in a path in an older encoding.
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $setting = @{}
 foreach ($name in 'ENDPOINT', 'ACCOUNT', 'PROFILE', 'PUBLISHER') {
     $setting[$name] = [Environment]::GetEnvironmentVariable("WINDOWS_SIGNING_$name")
