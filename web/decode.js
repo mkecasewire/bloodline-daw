@@ -107,7 +107,25 @@ async function openWaveHandle(x, blob) {
   return { handle: 0n, info: null }
 }
 
-function mixChunk(channels, left, right, count) {
+function mixChunk(channels, left, right, count, speakers) {
+  // Match the Web Audio speaker downmix used by audio.js for whole compressed files.
+  // WAV and AIFF retain their existing channel mix.
+  if (speakers && channels.length === 4) {
+    const [l, r, sl, sr] = channels
+    for (let i = 0; i < count; i++) {
+      left[i] = (l[i] + sl[i]) * 0.5
+      right[i] = (r[i] + sr[i]) * 0.5
+    }
+    return
+  }
+  if (speakers && channels.length === 6) {
+    const [l, r, center, , sl, sr] = channels
+    for (let i = 0; i < count; i++) {
+      left[i] = l[i] + Math.SQRT1_2 * (center[i] + sl[i])
+      right[i] = r[i] + Math.SQRT1_2 * (center[i] + sr[i])
+    }
+    return
+  }
   if (channels.length === 1) {
     left.set(channels[0].subarray(0, count))
     return
@@ -244,7 +262,7 @@ export async function convertPieces(x, info, targetRate, read, {
       while (pos < frames) {
         const got = await decodeFramesAt(pos, Math.min(step, left(pos)))
         if (got <= 0) return null
-        mixChunk(pick >= 0 ? [chanBufs[pick]] : chanBufs, out[0].subarray(pos - base), out[1]?.subarray(pos - base), got)
+        mixChunk(pick >= 0 ? [chanBufs[pick]] : chanBufs, out[0].subarray(pos - base), out[1]?.subarray(pos - base), got, info.speakers)
         pos += got
         await advance(pos)
       }
@@ -291,7 +309,7 @@ export async function convertPieces(x, info, targetRate, read, {
       if (atFrame >= bufStart && atFrame < bufStart + bufLen) return true
       const got = await decodeFramesAt(atFrame, Math.min(step, frames - atFrame))
       if (got <= 0) return false
-      mixChunk(pick >= 0 ? [chanBufs[pick]] : chanBufs, srcL, srcR, got)
+      mixChunk(pick >= 0 ? [chanBufs[pick]] : chanBufs, srcL, srcR, got, info.speakers)
       bufStart = atFrame
       bufLen = got
       return true

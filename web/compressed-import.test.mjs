@@ -64,3 +64,18 @@ test('full storage, cancellation and late damage drop staged compressed audio wi
     assert.equal(dropped, 1)
   }
 })
+
+test('quad and 5.1 compressed blocks keep each surround on its own side', async () => {
+  const g = Math.fround(Math.SQRT1_2)
+  for (const [count, expected] of [
+    [4, [[0.5, 0, 0.5, 0], [0, 0.5, 0, 0.5]]],
+    [6, [[1, 0, g, 0, g, 0], [0, 1, g, 0, 0, g]]],
+  ]) {
+    // Each speaker plays once, in file order. The 5.1 subwoofer stays silent in stereo.
+    async function* blocks() {
+      yield Array.from({ length: count }, (_, ch) => Float32Array.from({ length: count }, (_, i) => +(i === ch)))
+    }
+    const result = await storeBlocks(null, { rate: 48000, frames: count, count, blocks }, 48000, { step: 2 })
+    assert.deepEqual(result.channels.map(channel => [...channel]), expected)
+  }
+})

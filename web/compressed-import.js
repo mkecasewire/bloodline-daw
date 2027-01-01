@@ -79,7 +79,7 @@ export async function storeBlocks(x, { rate, frames, count, blocks }, targetRate
     return copied
   }
   try {
-    const result = await convertPieces(x, { rate, channels: count, frames, recorded: -1 }, targetRate, read, options)
+    const result = await convertPieces(x, { rate, channels: count, frames, recorded: -1, speakers: true }, targetRate, read, options)
     if (!result) throw Error('The recording could not be converted.')
     // Finish checksum, frame-count and padding checks before committing the staged pieces.
     if (position !== frames || offset !== block[0].length || !(await source.next()).done) throw Error('Incorrect recording length.')
