@@ -6,6 +6,7 @@ const { join, resolve, sep } = require('node:path')
 const { pathToFileURL } = require('node:url')
 
 const linux = process.platform === 'linux' && require('./linux.cjs')
+if (linux && linux.startOnX11()) process.exit()
 const mac = process.platform === 'darwin' && require('./mac.cjs')
 const ORIGIN = 'bloodline://app'
 // Packed, the site lies beside the program. Otherwise it is the build of this checkout.

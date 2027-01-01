@@ -28,6 +28,7 @@ priv struct BadLine {
     right: LineChannel = LineChannel {}
     packet: Vec<(f64, f64)>
     pos: u64 = 0
+    drop_pos: u64 = 0
     missing: u64 = 0
     fade: f64 = 0.0
     level: f64 = 0.0
@@ -67,6 +68,7 @@ priv fn bad_line_reset(mut u: BadLine) {
     u.right = LineChannel {}
     for pair in mut u.packet { pair = (0.0, 0.0) }
     u.pos = 0
+    u.drop_pos = 0
     u.missing = 0
     u.fade = 0.0
     u.level = 0.0
@@ -84,19 +86,22 @@ priv fn tiny_file(mut c: LineChannel, poles: [f64], x: f64, amount: f64, level: 
     for j in 0..7u64 {
         let g = poles[j]
         let b = c.bands[j]
-        let width = 0.72 - 0.59 * amount
+        let width = 0.72 - 0.44 * amount
         let mid = (b.high + g * (x - b.low)) / (1.0 + g * (g + width))
         let low = b.low + g * mid
         b.low = 2.0 * low - b.low
         b.high = 2.0 * mid - b.high
         let band = width * mid
         b.level = std.f64.max(band.abs(), b.level * release)
-        let mask = amount * amount * level * (0.03 + 0.28 * worn_unit(bits >> (j * 5)) + 0.015 * j.to_f64())
-        b.gain += (if b.level > mask { 1.0 - b.gain } else { -b.gain }) * (1.0 - release) * 15.0
-        sum += b.gain * std.f64.round(band / step) * step
+        let mask = amount * amount * level * (0.02 + 0.16 * worn_unit(bits >> (j * 5)) + 0.01 * j.to_f64())
+        // The level of a band goes in coarse steps, not its wave: steps in the wave are clicks.
+        let kept = if b.level > mask { std.f64.round(b.level / step) * step / b.level } else { 0.0 }
+        b.gain += (kept - b.gain) * (1.0 - release) * 15.0
+        sum += b.gain * band
         c.bands[j] = b
     }
-    x + amount * (sum - x)
+    let made_up = sum * (1.0 + 0.85 * amount)
+    x + amount * (made_up - x)
 }
 
 priv fn line_voice(mut c: LineChannel, x: f64, hp: f64, lp: f64) -> f64 {
@@ -126,12 +131,14 @@ priv fn bad_line_process(mut u: BadLine, mut left: [f32], mut right: [f32]) {
         let bits = worn_scatter(u.random)
         if u.missing == 0 && u.fade == 0.0 && worn_unit(bits) < chance {
             u.missing = frames_in(0.001 * duration, u.rate)
+            u.drop_pos = u.pos
         }
         let a = line_voice(mut u.left, l, u.hp, u.lp)
         let b = line_voice(mut u.right, r, u.hp, u.lp)
         let gain = 1.0 + amount * 2.0 / (0.25 + u.level)
-        let call_l = line_drive(a * gain)
-        let call_r = line_drive(b * gain)
+        // The drive lifts soft words, so all of it comes down a little.
+        let call_l = line_drive(a * gain) * (1.0 - 0.25 * amount)
+        let call_r = line_drive(b * gain) * (1.0 - 0.25 * amount)
         let (prev_l, prev_r) = u.packet[u.pos]
         let ramp = 1000.0 / u.rate
         if u.missing > 0 {
@@ -141,9 +148,18 @@ priv fn bad_line_process(mut u: BadLine, mut left: [f32], mut right: [f32]) {
             u.fade = std.f64.max(0.0, u.fade - ramp)
             u.packet[u.pos] = (call_l, call_r)
         }
-        u.pos = (u.pos + 1) % u.packet.len()
-        let x = call_l + (prev_l * repeat - call_l) * u.fade
-        let y = call_r + (prev_r * repeat - call_r) * u.fade
+        let p_len = u.packet.len()
+        let edge_n = std.num.max(1u64, p_len / 10)
+        let fwd = if u.pos >= u.drop_pos { u.pos - u.drop_pos } else { u.pos + p_len - u.drop_pos }
+        let dist = std.num.min(fwd, p_len - fwd)
+        let wrap_g = if u.fade > 0.0 && dist < edge_n {
+            dist.to_f64() / edge_n.to_f64()
+        } else {
+            1.0
+        }
+        u.pos = (u.pos + 1) % p_len
+        let x = call_l + (prev_l * repeat * wrap_g - call_l) * u.fade
+        let y = call_r + (prev_r * repeat * wrap_g - call_r) * u.fade
         if mode < 1.0 {
             let mask = worn_scatter(u.random.wrapping_sub(u.pos.wrapping_mul(0x9e3779b97f4a7c15)))
             let tiny_l = tiny_file(mut u.left, u.poles, l, amount, u.level, u.release, mask)

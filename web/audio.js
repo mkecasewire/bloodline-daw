@@ -4,7 +4,7 @@ import { Engine } from './engine.js'
 import { openDriverOutput } from './driver-output.js'
 import { TABLE_RATE } from './own-table.js'
 import { createPreview } from './preview.js'
-import { evenPreviews } from './to-ears.js'
+import { evenPreviews, guardPreviews, prepareEars } from './to-ears.js'
 import { createUploads } from './uploads.js'
 import { breathe, CHUNK, chunks, mixPlan, planMaterial, planPlaces, planSamples, wholePlan } from './wasm.js'
 import { encodeWav, framesAtRate, monoFiles, partNeeded, partsAtRate, renderMix } from './wav.js'
@@ -318,6 +318,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     if (context) return context
     const made = (context = new AudioContext({ latencyHint: 'interactive', sampleRate: rate }))
     if (driver && bridge) bridge.openBeside(made, driver).catch(error => report(error.message))
+    // After that, which puts the way to the driver in place of the speakers.
+    prepareEars(made)
     made.addEventListener('statechange', () => {
       if (made !== context) return
       // The page never closes it, so this was the browser or the system.
@@ -973,6 +975,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     /** Whether a sound that is far too loud fades out on its way to the speakers. Off also brings back one that did. */
     guard(on) {
       guarded = on
+      guardPreviews(on, () => report('This preview was far too loud, so it was faded out.'),
+        () => report('Previews are silent, because the guard against loud noise could not be loaded. Load the page again, or switch off “Loud noise fades out” in Preferences, Audio.'))
       port?.postMessage({ type: 'guard', on })
     },
     /** Brings the sound back after `onTooLoud`. */

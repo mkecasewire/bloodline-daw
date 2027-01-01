@@ -123,6 +123,7 @@ Under **Split, buses and more**:
 | **Phase fit** | Bring two recordings of one sound together, such as a bass from its cable and from its amp, so that they do not cancel. |
 | **Endless** | Let a sound, a filter or a phaser rise or fall without ever arriving. |
 | **Crowd** | Turn one voice, a clap or a stamp into up to 32 people: a choir, a gang that shouts, or a stadium. |
+| **Throw** | Send one word or the end of a phrase into an echo and a room. See [Mixing](mixing.md). |
 | **Stop and start** | Let a track or the whole song run down like a tape, a record or a machine, and up again. |
 | **Looper** | Choose **Hear input**, press **Record**, play, and press again: it goes round. The next press adds more on top, and one more stops it, or plays on if **Then play on** is on. **Undo** takes away what you added last, up to eight layers, and **Redo** brings it back. With **Wait for the bar** it starts and ends in time with the song. A [loop](words.md#loop) lasts up to 60 seconds and is gone when you close the song: **Keep as a clip** puts it on a new track. Exports do not have the loop. See [Each effect in detail](each-effect.md). For a key, search **Looper** in [Shortcuts](shortcuts.md); for a [MIDI](words.md#midi) pedal, put the first switch on a macro. A [mute](words.md#mute), or stopping the song, stops the loop and keeps it. |
 | **Sing back** | Let a guitar note hold by itself and climb to its overtone, as in front of a loud amp. |
@@ -232,13 +233,13 @@ goes back to its own sound, and the line at the bottom says so.
 
 ## Play an effect with notes
 
-**Resonators**, **Filter**, **Pitch and harmony** and **Stop and start** can take notes from another track, or the chords of the song.
+**Resonators**, **Filter**, **Pitch and harmony**, **Stop and start** and **Throw** can take notes from another track, or the chords of the song.
 
 1. Select the effect and click the field beside **Notes from**, at the top right of the panel. Choose a track, or **Chords of the song**.
 2. Draw notes on that track, or arm it and play. It needs no instrument, and it can be muted. A chord there tunes
    the resonators, and how hard each note is played sets how loud it rings. On the filter, the newest note moves **Cutoff**: at middle C (C4)
    it stays where it is set, and an octave higher it doubles. In **Pitch and harmony**, two notes choose the two voices, for one singer or lead at a time.
-   **Stop and start** stops the sound while a note is held.
+   **Stop and start** stops the sound while a note is held, and **Throw** throws it into its echo.
 3. Without notes the effect does what its settings say. Turn on **Hold last notes** to keep the last ones until others come.
 
 This also works in the launcher, for [frozen](words.md#freeze) tracks and in exports. A track cannot take notes from one that already gets its

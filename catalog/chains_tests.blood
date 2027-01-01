@@ -42,3 +42,36 @@ test "the jobs stand in their groups, at most eight in each" {
         assert count >= 2 && count <= 8
     }
 }
+
+// No dry copy may bury the amp or the effects, and no gate may cut a fading note. Their levels are tested in engine/chains_tests.blood.
+test "guitar and piano chains stay serial with amp gates off and Floating pad keeps its phaser" {
+    for i in 21u32..26u32 {
+        let .Some(c) = chain(i) else { fail NotFound {} }
+        for e in c.effects {
+            assert e.kind != SPLIT && e.branch == 0
+            if e.kind == AMP { assert e.values[AMP_GATE] == 0.0 }
+        }
+    }
+    let .Some(pad) = chain(25) else { fail NotFound {} }
+    assert pad.effects.view_of().any({ e => e.kind == PHASER })
+}
+
+test "voice compressors keep a strong syllable within three decibels" {
+    for i in 0u32..8 {
+        let .Some(c) = chain(i) else { assert false; return }
+        let .Some(k) = c.effects.find_index({ e => e.kind == COMPRESSOR }) else { assert false; return }
+        let v = c.effects[k].values
+        // At -10 dBFS the syllable sits above the knee, so the steady gain follows the ratio.
+        let cut = (-10.0 - v[COMP_THRESHOLD]) * (1.0 - 1.0 / v[COMP_RATIO])
+        assert std.f64.abs(v[COMP_MAKEUP] - cut) <= 3.0
+    }
+}
+
+test "voice gates open on a quiet consonant and stay open across a short pause" {
+    for i in [57u32, 59] {
+        let .Some(c) = chain(i) else { assert false; return }
+        let .Some(k) = c.effects.find_index({ e => e.kind == GATE }) else { assert false; return }
+        let v = c.effects[k].values
+        assert v[GATE_THRESHOLD] < -45.0 && v[GATE_ATTACK] <= 0.5 && v[GATE_HOLD] >= 200.0
+    }
+}

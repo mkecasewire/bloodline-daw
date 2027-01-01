@@ -30,7 +30,7 @@ pub fn Session.next_step(s: Session, back: bool) -> Option<Step> {
 
 /// All steps, the oldest first: those that can be taken back, then those that can be repeated. Commits an open gesture.
 pub fn Session.steps(mut s: Session) -> Vec<Step> {
-    if s.take.is_none() { s.commit() }
+    if s.take.is_none() { s.commit_all() }
     let out: Vec<Step> = []
     for u in s.undos { out.push(u.step.clone()) }
     let m = s.redos.len()
@@ -42,7 +42,7 @@ pub fn Session.steps(mut s: Session) -> Vec<Step> {
 /// open gesture first. False, changing nothing else, when there are not that many, and during a take.
 pub fn Session.go_to_step(mut s: Session, done: u64) -> bool {
     if s.take.is_some() { return false }
-    s.commit()
+    s.commit_all()
     if done > s.undos.len() + s.redos.len() { return false }
     if done == s.undos.len() { return true }
     let any_mat = false

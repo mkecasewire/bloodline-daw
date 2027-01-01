@@ -101,6 +101,7 @@ test('one channel comes out of a packed file of three', async (t) => {
     sampleRate = 48000
     state = 'running'
     audioWorklet = { addModule: async () => {} }
+    createGain() { return { connect() {}, disconnect() {} } }
     decodeAudioData = async () => ({ sampleRate: 48000, numberOfChannels: 3, getChannelData: (i) => new Float32Array([i, i]) })
   }
   const audio = createAudio({ store: {}, readPlan: () => new Float64Array(), report() {}, onState() {} })

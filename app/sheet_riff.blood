@@ -120,9 +120,9 @@ priv fn draw_riff(mut v: ui.View<Msg>, m: Model) {
                 for i in 0..SHEET_TUNINGS.len { v.col_ix(i, ui.Box {}) { mut v =>
                     button(mut v, "tuning", SHEET_TUNINGS[i], if r.open == score.tuning(i) { .On } else { .Plain }, 79.0, 24.0, false, riff_msg(.Tuning { which: i }))
                 } }
-                v.space()
+                v.spacer("gap", px(44.0), px(24.0))
                 letter_button(mut v, "less", "Lower capo", "−", .Plain, 26.0, 24.0, riff_msg(.Capo { by: -1 }))
-                line(mut v, "capo", "Capo ${r.capo}", 12.0, 0, TEXT)
+                v.col("capo", ui.Box { w: px(50.0) }) { mut v => whole_line(mut v, "text", "Capo ${r.capo}", 12.0, 0, TEXT) }
                 letter_button(mut v, "more", "Raise capo", "+", .Plain, 26.0, 24.0, riff_msg(.Capo { by: 1 }))
             }
             whole_line(mut v, "help", "Click a fret to change its string. The other notes adapt. Changing tuning or capo clears fixed strings.", 11.0, 0, DIM_TEXT)

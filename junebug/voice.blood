@@ -1,0 +1,117 @@
+/// Eight voices of one oscillator each, whose clock also makes the tone an octave below, and a low-pass of
+/// four poles. Lane `i` of every vector belongs to key `i`.
+/// Adapted from Synthin, https://github.com/binpas/synthin at commit 4644f23. See ../NOTICE.
+namespace junebug
+
+/// What moves the voices during the next tick, lane by lane.
+@derive(Copy) struct Aim {
+    pitch: [f32; 8] = [60.0; 8]
+    /// Octaves that the filter opens beyond its slider.
+    bright: [f32; 8] = [0.0; 8]
+    gain: [f32; 8] = [0.0; 8]
+    gate: [bool; 8] = [false; 8]
+    /// The LFO as it is, and as the delay lets it in.
+    lfo: f32 = 0.0, late: f32 = 0.0
+}
+
+/// The clocks of the oscillators are digital and agree, but no two filters and envelopes are quite the same.
+/// How far each one is off, from -1 to 1.
+priv const OFF_FILTER: [f32; 8] = [-0.35, 0.80, -0.95, 0.25, 0.55, -0.60, 1.00, -0.10]
+priv const OFF_TIME: [f32; 8] = [0.60, -0.25, 0.90, -0.80, 0.15, -1.00, 0.40, -0.50]
+priv const OFF_GAIN: [f32; 8] = [0.20, -0.70, 0.50, 1.00, -0.40, -0.90, 0.75, -0.15]
+
+@derive(Copy) struct Bank {
+    /// Where each voice is in the tone of the sub oscillator: two turns of the main one.
+    priv phase: simd<f32, 8>, priv step: synthkit.Ramp, priv width: synthkit.Ramp
+    priv saw: synthkit.Ramp, priv pulse: synthkit.Ramp, priv sub: synthkit.Ramp, priv noise: synthkit.Ramp
+    priv low: synthkit.Ramp, priv peak: synthkit.Ramp, priv gain: synthkit.Ramp, priv poles: synthkit.Poles
+    /// The envelope, and the one that only follows the key.
+    env: synthkit.Env = synthkit.Env {}, gate: synthkit.Env = synthkit.Env {}, loud: [f32; 8] = [0.0; 8]
+}
+fn Bank.new() -> Bank {
+    let r = synthkit.Ramp.new(0.0)
+    Bank {
+        phase: std.simd.f32x8.from_array([0.03, 0.41, 0.77, 0.19, 0.58, 0.93, 0.31, 0.66]), step: synthkit.Ramp.new(0.001), width: synthkit.Ramp.new(0.5)
+        saw: r, pulse: r, sub: r, noise: r, low: synthkit.Ramp.new(0.05), peak: r, gain: r, poles: synthkit.Poles.new()
+    }
+}
+fn Bank.strike(mut y: Bank, lane: u64) { y.env.rising[lane] = true; y.gate.rising[lane] = true }
+/// Ends a voice at once.
+fn Bank.quench(mut y: Bank, lane: u64) { y.env.level[lane] = 0.0; y.gate.level[lane] = 0.0; y.loud[lane] = 0.0 }
+fn Bank.alive(y: Bank, lane: u64) -> bool { y.loud[lane] > 0.00008 }
+fn lit(v: f32) -> bool { v > 0.5 }
+
+/// Moves the envelopes and aims every ramp. `v` holds all controls in their units.
+fn Bank.aim(mut y: Bank, v: [f32], a: Aim, rate: f32) {
+    let fine = rate * 2.0
+    let dt = synthkit.TICK.to_f32() / rate
+    let age = v[AGE]
+    let quick: [f32; 8] = [1.0; 8]
+    for i in 0..8u64 { quick[i] = 1.0 + 0.25 * age * OFF_TIME[i] }
+    y.env.step(v[ATTACK], v[DECAY], v[SUSTAIN], v[RELEASE], quick, true, a.gate, dt)
+    y.gate.step(0.002, 0.01, 1.0, 0.012, quick, false, a.gate, dt)
+    y.loud = if lit(v[VCA_BY]) { y.gate.level } else { y.env.level }
+    let shift = (v[RANGE] - 1.0) * 12.0 + a.late * v[DCO_LFO] * v[DCO_LFO] * 4.0
+    // From a square to a pulse of a twentieth, which is almost silent.
+    let wide = 0.5 + 0.45 * v[PWM] * (if lit(v[PWM_BY]) { 1.0 } else { 0.5 + 0.5 * a.lfo })
+    let sweep = v[ENV] * (if lit(v[POLARITY]) { -10.0 } else { 10.0 })
+    let sway = a.late * v[VCF_LFO] * v[VCF_LFO] * 4.0
+    // The slider goes from -5 to 5, two decibels for each step.
+    let level = synthkit.pow2(v[LEVEL] * 0.33219)
+    let step: [f32; 8] = [0.001; 8]
+    let low: [f32; 8] = [0.05; 8]
+    let gain: [f32; 8] = [0.0; 8]
+    for i in 0..8u64 {
+        // The step of the sub oscillator: half that of the note.
+        step[i] = std.f32.clamp(220.0 * synthkit.pow2((a.pitch[i] + shift - 69.0) / 12.0) / fine, 1.0e-6, 0.12)
+        low[i] = synthkit.warp(v[CUTOFF] * synthkit.pow2(a.bright[i] + v[KEYS] * (a.pitch[i] - 60.0) / 12.0 + y.env.level[i] * sweep + sway + OFF_FILTER[i] * age * 0.20), fine)
+        gain[i] = y.loud[i] * a.gain[i] * level * (1.0 + 0.10 * age * OFF_GAIN[i])
+    }
+    y.step.aim(std.simd.f32x8.from_array(step))
+    y.low.aim(std.simd.f32x8.from_array(low))
+    y.gain.aim(std.simd.f32x8.from_array(gain))
+    y.width.aim(synthkit.all8(wide))
+    y.saw.aim(synthkit.all8(if lit(v[SAW]) { 0.5 } else { 0.0 }))
+    y.pulse.aim(synthkit.all8(if lit(v[PULSE]) { 0.5 } else { 0.0 }))
+    y.sub.aim(synthkit.all8(v[SUB] * v[SUB] * 0.65))
+    // White noise spreads over all that the rate has room for, so at a higher one it needs more to be as loud.
+    y.noise.aim(synthkit.all8(v[NOISE] * v[NOISE] * 0.8 * (rate / 48000.0).sqrt()))
+    y.peak.aim(synthkit.all8(v[RES] * 4.5))
+}
+
+/// Adds one tick to the two channels. `hiss` is white noise with room for every lane.
+fn Bank.play(mut state: Bank, hiss: [f32], from: u64, side: simd<f32, 8>, mut left: [f32; 32], mut right: [f32; 32]) {
+    // Work on a copy: it stays in registers during the loop.
+    let y = state
+    let one = synthkit.all8(1.0)
+    let two = synthkit.all8(2.0)
+    let half = synthkit.all8(0.5)
+    let less = synthkit.all8(-1.0)
+    let near = one - side
+    let rough = synthkit.all8(0.5)
+    let round = one
+    let fill = synthkit.all8(0.30)
+    for n in 0..synthkit.FINE {
+        let slow = y.step.next()
+        y.phase = synthkit.wrap(y.phase + slow)
+        // One clock drives all waves, so they stay together for ever.
+        let ph = synthkit.wrap(y.phase * two)
+        let step = slow * two
+        let per = one / step
+        let width = y.width.next()
+        let start = synthkit.edge(ph, step, per)
+        let saw = ph * two - one - start
+        let pulse = synthkit.pick(ph < width, one, less) + start - synthkit.edge(synthkit.wrap(ph + one - width), step, per) - (width * two - one)
+        let per2 = one / slow
+        let sub = synthkit.pick(y.phase < half, one, less) + synthkit.edge(y.phase, slow, per2) - synthkit.edge(synthkit.wrap(y.phase + half), slow, per2)
+        // A trace of noise wakes the filter when it whistles by itself.
+        let raw = std.simd.f32x8.load_slice(hiss, from + n * 8)
+        let sum = saw * y.saw.next() + pulse * y.pulse.next() + sub * y.sub.next() + raw * (y.noise.next() + synthkit.all8(0.00001))
+        let peak = y.peak.next()
+        // What the resonance takes from the bass comes back in part.
+        let heard = y.poles.next(sum * (one + peak * fill), y.low.next(), peak, rough, round) * y.gain.next()
+        left[n] += std.simd.f32x8.reduce_add(heard * near)
+        right[n] += std.simd.f32x8.reduce_add(heard * side)
+    }
+    state = y
+}

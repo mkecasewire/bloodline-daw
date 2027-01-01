@@ -109,6 +109,17 @@ test "controller snapshot and transport buttons" {
     assert !saved.contains("CC 7") && !saved.contains("IMidi")
 }
 
+test "controller ports of a desk are chosen and paired without opening Preferences again" {
+    let r = Rig.new()
+    assert r.m.set_controllers(1, "ILeft\nIRight\nOLeft\nORight\nP0 0\nB0\nN1 1")
+    r.m.menu = .Preferences { page: .Controllers }
+    r.redraw()
+    r.click_on(0, "Left")
+    assert r.m.menu is .Preferences { page: .Controllers } && r.m.controllers.draft_in == 2
+    r.press_button("Pair")
+    assert r.m.menu is .Preferences { page: .Controllers }
+}
+
 test "controller desk suggestions, hidden strips and a send sweep with undo" {
     let m = Model.new(1280.0, 800.0)
     assert m.set_controllers(1, "ILeft\nIRight\nOLeft\nORight\nP1 1\nB1\nN2 2")

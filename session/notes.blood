@@ -264,6 +264,8 @@ priv fn sweep(mut s: Session) {
     for u in s.undos { mark_step_lists(s.lists, u, mut used) }
     for u in s.redos { mark_step_lists(s.lists, u, mut used) }
     if s.base is .Some(b) { mark_lists(s.lists, b, mut used) }
+    if s.outer is .Some(b) { mark_lists(s.lists, b, mut used) }
+    if s.aside is .Some(b) { mark_lists(s.lists, b, mut used) }
     let k: u64 = 0
     s.lists.retain { _ =>
         k += 1

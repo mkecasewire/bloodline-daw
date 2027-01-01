@@ -1,0 +1,5 @@
+/// Reads and writes playing style lists (.expressionmap, Logic .plist, REAPER .reabank, and plain text).
+Package {
+    name: "stylefiles"
+    caps: []
+}
