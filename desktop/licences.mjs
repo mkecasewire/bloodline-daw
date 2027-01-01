@@ -1,6 +1,6 @@
 // electron-builder afterPack. Keep the notices in the site, so About needs no access to the file system.
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, normalize } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const project = fileURLToPath(new URL('../', import.meta.url))
@@ -84,12 +84,16 @@ export function licences(out, packages, root = project) {
   return list
 }
 
+/** The files of an archive, all named with `/`. On Windows `extractFile` finds a file only by its name with the separators of the system. */
+export const archived = (archive, { listPackage, extractFile }, native = normalize) => ({
+  files: listPackage(archive, { isPack: false }).map(path => path.replaceAll('\\', '/').replace(/^\//, '')),
+  read: file => extractFile(archive, native(file)),
+})
+
 export default async function afterPack({ appOutDir }) {
   const app = join(resourcesOf(appOutDir), 'app')
   if (existsSync(app + '.asar')) {
-    const { listPackage, extractFile } = await import('@electron/asar')
-    const files = listPackage(app + '.asar', { isPack: false }).map(path => path.replaceAll('\\', '/').replace(/^\//, ''))
-    licences(appOutDir, { files, read: file => extractFile(app + '.asar', file) })
+    licences(appOutDir, archived(app + '.asar', await import('@electron/asar')))
   } else {
     const files = readdirSync(app, { recursive: true }).map(path => path.replaceAll('\\', '/'))
     licences(appOutDir, { files, read: file => readFileSync(join(app, file)) })

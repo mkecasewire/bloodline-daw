@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, win32 } from 'node:path'
 import { test } from 'node:test'
-import afterPack from './licences.mjs'
+import afterPack, { archived } from './licences.mjs'
 
 test('About includes every packed notice and packing fails if any licence is missing', async t => {
   const appOutDir = mkdtempSync(join(tmpdir(), 'bloodline-pack-'))
@@ -57,4 +57,17 @@ test('on a Mac the notices lie within the program, with those of the companion',
   assert.match(lazy, /A Maker[^]*Permission is hereby granted/)
   assert.ok(!lazy.includes('Copyright (c)'), 'names nobody else as its maker')
   for (const name of ['Electron', 'Chromium', 'Companion · LICENSE-clap.txt', 'Companion · LICENSE-vst3sdk.txt']) assert.ok(names.includes(name), name)
+})
+
+test('an archive on Windows gives a file by the name that Windows uses', () => {
+  const windows = {
+    listPackage: () => ['\\node_modules', '\\node_modules\\adm-zip\\package.json'],
+    extractFile: (_, file) => {
+      if (file !== 'node_modules\\adm-zip\\package.json') throw Error(`"${file}" was not found in this archive`)
+      return 'found'
+    },
+  }
+  const { files, read } = archived('app.asar', windows, win32.normalize)
+  assert.deepEqual(files, ['node_modules', 'node_modules/adm-zip/package.json'])
+  assert.equal(read(files[1]), 'found')
 })
