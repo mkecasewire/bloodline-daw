@@ -90,6 +90,8 @@ async function play(page) {
 async function record(page) {
   await press(page, 'Add audio track')
   await press(page, 'Record')
+  // The panel of the recording moves the track buttons.
+  await control(page, 'Start recording').waitFor({ state: 'attached' })
   await page.getByRole('button', { name: /^Arm .* for recording$/ }).first().click({ force: true })
   await expect.poll(() => page.evaluate(() => seen.mics.length)).toBe(1)
   await page.waitForTimeout(300)
