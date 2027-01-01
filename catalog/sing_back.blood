@@ -46,9 +46,9 @@ priv struct SingBackSound { name: str, values: [f64; 8] }
 
 priv const SING_BACK_SOUNDS: [SingBackSound; 6] = [
     //                                                     hold, soon, overtone, wild, fade, only pedal, pedal, mix
-    SingBackSound { name: "Long notes in a solo", values: [100.0, 1.5, 1.0, 20.0, 0.6, 0.0, 0.0, 80.0] }
-    SingBackSound { name: "Hold a note with the pedal", values: [100.0, 10.0, 0.0, 5.0, 0.8, 1.0, 0.0, 90.0] }
-    SingBackSound { name: "Squeal with the pedal", values: [100.0, 0.3, 2.0, 35.0, 0.3, 1.0, 0.0, 100.0] }
+    SingBackSound { name: "Long notes in a solo", values: [100.0, 1.5, 1.0, 20.0, 0.6, 0.0, 0.0, 50.0] }
+    SingBackSound { name: "Hold a note with the pedal", values: [100.0, 10.0, 0.0, 5.0, 0.8, 1.0, 0.0, 55.0] }
+    SingBackSound { name: "Squeal with the pedal", values: [100.0, 0.3, 2.0, 35.0, 0.3, 1.0, 0.0, 65.0] }
     SingBackSound { name: "Clean notes that fade slowly", values: [75.0, 4.0, 0.0, 0.0, 1.5, 0.0, 0.0, 60.0] }
     SingBackSound { name: "Soft layer behind a melody", values: [90.0, 0.8, 1.0, 10.0, 3.0, 0.0, 0.0, 35.0] }
     SingBackSound { name: "Too close to the amp", values: [100.0, 0.5, 3.0, 90.0, 1.0, 0.0, 0.0, 100.0] }

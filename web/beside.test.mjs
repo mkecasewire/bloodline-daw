@@ -101,6 +101,8 @@ test('preview and direct routes reach only the sender, with or without a silent 
       const preview = createPreview({ context, store: { sample: () => ({ channels: pair, rate }) }, report: assert.fail, onState() {} })
       await preview.select(1)
       preview.play()
+      // It begins once its guard is there.
+      await new Promise(resolve => setTimeout(resolve))
       preview.stop()
       createChordSound(context)(69)
       playHats(ctx, [{ beat: 0, strength: 1 }])
