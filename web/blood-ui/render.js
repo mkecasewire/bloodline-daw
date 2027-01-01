@@ -425,6 +425,22 @@ function createQuadPainter(ctx, frame, data, fbClipCount, field, pointerFocus, s
   // Bloodline: waveforms are thousands of plain rectangles, so square, unshadowed quads skip save, clip and roundRect.
   let lastInk = null
   const inks = new Map()
+  const clipCache = new Array(fbClipCount)
+  const getClip = slot => {
+    let c = clipCache[slot]
+    if (!c) {
+      const raw = readClipSlot(frame.clips, fbClipCount, slot)
+      const [cx, cy, cw, ch] = raw.rect
+      const plain = (!raw.radii || !raw.radii.some(r => r > 0))
+        && Number.isFinite(cx) && Number.isFinite(cy) && Number.isFinite(cw) && Number.isFinite(ch)
+      const none = cx === 0 && cy === 0 && cw === 0 && ch === 0
+      c = clipCache[slot] = {
+        rect: raw.rect, radii: raw.radii, plain,
+        l: none ? -5e8 : cx, t: none ? -5e8 : cy, r: none ? 5e8 : cx + cw, b: none ? 5e8 : cy + ch,
+      }
+    }
+    return c
+  }
   const ink = p => {
     const key = data.getBigUint64(p, true)
     let css = inks.get(key)
@@ -434,23 +450,24 @@ function createQuadPainter(ctx, frame, data, fbClipCount, field, pointerFocus, s
   const drawPlain = (p, flags, x, y, w, h) => {
     if (data.getUint32(p + QUAD.kind, true) !== QUAD_KIND.rect || data.getBigUint64(p + QUAD.radii, true) !== 0n) return false
     if (half(p + QUAD.shadow) !== 0) return false
-    let cx, cy, cw, ch
+    let cl, ct, cr, cb
     if (flags & QUAD_CLIP_INDEX) {
-      const c = readClipSlot(frame.clips, fbClipCount, flags >>> 16)
-      if (c.radii && c.radii.some(r => r > 0)) return false
-      ;[cx, cy, cw, ch] = c.rect
+      const c = getClip(flags >>> 16)
+      if (!c.plain) return false
+      cl = c.l; ct = c.t; cr = c.r; cb = c.b
     } else {
-      cx = data.getFloat32(p + QUAD.clip, true)
-      cy = data.getFloat32(p + QUAD.clip + 4, true)
-      cw = data.getFloat32(p + QUAD.clip + 8, true)
-      ch = data.getFloat32(p + QUAD.clip + 12, true)
+      const cx = data.getFloat32(p + QUAD.clip, true)
+      const cy = data.getFloat32(p + QUAD.clip + 4, true)
+      const cw = data.getFloat32(p + QUAD.clip + 8, true)
+      const ch = data.getFloat32(p + QUAD.clip + 12, true)
+      if (!Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(cw) || !Number.isFinite(ch)) return false
+      if (cx === 0 && cy === 0 && cw === 0 && ch === 0) { cl = ct = -5e8; cr = cb = 5e8 }
+      else { cl = cx; ct = cy; cr = cx + cw; cb = cy + ch }
     }
-    if (![cx, cy, cw, ch].every(Number.isFinite)) return false
-    if (cx === 0 && cy === 0 && cw === 0 && ch === 0) cx = cy = -(cw = ch = 1e9) / 2 // no clip
     // Bloodline: skip plain quads clipped entirely out before decoding colours or changing fillStyle.
-    if (x >= cx + cw || x + w <= cx || y >= cy + ch || y + h <= cy) return true
+    if (x >= cr || x + w <= cl || y >= cb || y + h <= ct) return true
     const fill = (l, t, r, b) => {
-      l = Math.max(l, cx); t = Math.max(t, cy); r = Math.min(r, cx + cw); b = Math.min(b, cy + ch)
+      l = l > cl ? l : cl; t = t > ct ? t : ct; r = r < cr ? r : cr; b = b < cb ? b : cb
       if (r > l && b > t) ctx.fillRect(l, t, r - l, b - t)
     }
     const css = ink(p + QUAD.fill)
@@ -493,7 +510,7 @@ function createQuadPainter(ctx, frame, data, fbClipCount, field, pointerFocus, s
     try {
       reset2dPaintState(ctx)
       if (flags & QUAD_CLIP_INDEX) {
-        const c = readClipSlot(frame.clips, fbClipCount, flags >>> 16)
+        const c = getClip(flags >>> 16)
         clip(ctx, c.rect, c.radii)
       } else {
         clip(ctx, [
@@ -1489,6 +1506,18 @@ function paintPart(ink, r, scale, state = null) {
   if (state) resetTextState(state)
 }
 
+// Bloodline: cache formatted CSS font strings by exact face and size so repeated text runs do not allocate them.
+const fontCache = new Map()
+function fontOf(face, size) {
+  const key = `${face}|${size}`
+  let font = fontCache.get(key)
+  if (font === undefined) {
+    if (fontCache.size > 256) fontCache.clear()
+    fontCache.set(key, font = (FACES[face] ?? FACES[0]).replace('{s}', String(size)))
+  }
+  return font
+}
+
 // The canvas is in the state of `reset2dPaintState`.
 function paintRun(ink, r, scale, state = null) {
   if (!hasRunBox(r)) return
@@ -1507,7 +1536,7 @@ function paintRun(ink, r, scale, state = null) {
     if (!Number.isFinite(cx) || !Number.isFinite(cy0) || !(cw > 0 && ch > 0)) return
     if (x >= cx + cw || x + w <= cx || y >= cy0 + ch || y + h <= cy0) return
   }
-  const font = (FACES[face] ?? FACES[0]).replace('{s}', String(size))
+  const font = fontOf(face, size)
   const alignName = ALIGNS[align] ?? 'left'
   if (!state || state.font !== font) {
     ink.font = font
@@ -1530,7 +1559,15 @@ function paintRun(ink, r, scale, state = null) {
   // Bloodline: a clip costs more than the text, so only a text that does not fit gets one.
   const narrow = narrowing(ink, font, size)
   const fits = scaleY === 1 && !sanitizeRadii(radii) && fitsIn(ink, font, text, tx, cy, 1 / scale, narrow, r)
-  if (fits && narrow === 1) return ink.fillText(text, tx, cy)
+  if (fits) {
+    if (narrow === 1) return ink.fillText(text, tx, cy)
+    ink.save()
+    ink.translate(tx, cy)
+    ink.scale(narrow, 1)
+    ink.fillText(text, 0, 0)
+    ink.restore()
+    return
+  }
   ink.save()
   try {
     const clipState = clip(ink, bounds, radii)
@@ -1610,29 +1647,46 @@ export function readRuns(buffer, r, nr, text, nt, clips = null, clipCount = 0) {
   if (!nr || !r) return []
   const validClips = validCount(clips, clipCount, STRIDE.clip)
   const data = new DataView(buffer)
+  const clipCache = new Array(validClips) // Bloodline: cache decoded clip slots across runs.
+  const inks = new Map()
+  const emptyBounds = [0, 0, 0, 0]
   const runs = []
   for (let i = 0; i < nr; i++) {
     const p = r + i * STRIDE.run
-    const [x, y, w, h] = new Float32Array(buffer, p + RUN.rect, 4)
+    const x = data.getFloat32(p + RUN.rect, true)
+    const y = data.getFloat32(p + RUN.rect + 4, true)
+    const w = data.getFloat32(p + RUN.rect + 8, true)
+    const h = data.getFloat32(p + RUN.rect + 12, true)
     const start = data.getUint32(p + RUN.byteOff, true), length = data.getUint32(p + RUN.byteLen, true)
     if (start + length > nt) throw Error('Invalid text range')
     const sizeMilli = data.getUint16(p + RUN.sizeMilli, true)
     if (sizeMilli === 0) continue
-    const [red, green, blue, alpha] = new Uint8Array(buffer, p + RUN.rgba, 4)
+    const rgba = data.getUint32(p + RUN.rgba, true)
+    let ink = inks.get(rgba)
+    if (ink === undefined) {
+      ink = `rgba(${rgba & 255},${(rgba >>> 8) & 255},${(rgba >>> 16) & 255},${(rgba >>> 24) / 255})`
+      inks.set(rgba, ink)
+    }
     const rawAlign = data.getUint8(p + RUN.align)
     const banded = (rawAlign & (RUN_BANDED | RUN_CLIP_INDEX)) === (RUN_BANDED | RUN_CLIP_INDEX)
     let bounds, radii = null
     if (rawAlign & RUN_CLIP_INDEX) {
       const slot = data.getUint32(p + RUN.clip, true)
       if (banded && slot === NO_CLIP) {
-        bounds = new Float32Array(4)
+        bounds = emptyBounds
       } else {
-        const c = readClipSlot(clips, validClips, slot)
+        let c = clipCache[slot]
+        if (!c) c = clipCache[slot] = readClipSlot(clips, validClips, slot)
         bounds = c.rect
         radii = c.radii
       }
     } else {
-      bounds = new Float32Array(buffer, p + RUN.clip, 4).slice()
+      bounds = [
+        data.getFloat32(p + RUN.clip, true),
+        data.getFloat32(p + RUN.clip + 4, true),
+        data.getFloat32(p + RUN.clip + 8, true),
+        data.getFloat32(p + RUN.clip + 12, true),
+      ]
     }
     const band = banded ? (data.getUint32(p + RUN.clip + 4, true) & 0xff) : 0
     // Matches `ui_run_scale` / `ui_run_scale_y` in pkg/ui/ui_clips.h: lane 2 is X/uniform scale
@@ -1651,7 +1705,7 @@ export function readRuns(buffer, r, nr, text, nt, clips = null, clipCount = 0) {
       weight: face === 1 ? 500 : face === 2 ? 600 : face === 3 ? 700 : face === 5 ? 300 : 400,
       align: rawAlign & 3,
       overlay: (rawAlign & RUN_OVERLAY) !== 0,
-      ink: `rgba(${red},${green},${blue},${alpha / 255})`,
+      ink,
       text: decoder.decode(new Uint8Array(buffer, text + start, length)),
     })
   }

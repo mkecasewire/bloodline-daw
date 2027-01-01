@@ -219,3 +219,37 @@ test('consecutive plain line strokes reuse strokeStyle, lineWidth and lineCap', 
   assert.equal(back.sets.lineWidth, 1)
   assert.equal(back.sets.lineCap, 1)
 })
+
+test('font cache distinguishes closely spaced sizes in both orders', () => {
+  const fonts = (sizes) => {
+    const seen = []
+    const target = {
+      canvas: { style: {} },
+      measureText: (text) => ({
+        width: 5 * text.length,
+        actualBoundingBoxLeft: -1, actualBoundingBoxAscent: 8, actualBoundingBoxRight: 5 * text.length, actualBoundingBoxDescent: 2,
+        fontBoundingBoxAscent: 10, fontBoundingBoxDescent: 3,
+      }),
+    }
+    const ctx = new Proxy(target, {
+      get: (own, name) => own[name] ?? (() => {}),
+      set: (own, name, value) => {
+        if (name === 'font') seen.push(value)
+        own[name] = value
+        return true
+      },
+    })
+    for (const size of sizes) labels(ctx, [run('A', 60, { size })], 500, 500, 1)
+    return seen
+  }
+  const small = 12
+  const slightlyLarger = 12 * 1.0005
+  assert.deepEqual(fonts([small, slightlyLarger]), [
+    '400 12px system-ui,sans-serif',
+    `400 ${slightlyLarger}px system-ui,sans-serif`,
+  ])
+  assert.deepEqual(fonts([slightlyLarger, small]), [
+    `400 ${slightlyLarger}px system-ui,sans-serif`,
+    '400 12px system-ui,sans-serif',
+  ])
+})
