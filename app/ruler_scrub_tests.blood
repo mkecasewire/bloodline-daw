@@ -1,0 +1,47 @@
+namespace app;
+
+test "Alt on the ruler listens without changing the song and releases exactly under the pointer" {
+    let r = Rig.new()
+    let before = r.m.song.project().to_owned()
+    let id = before.clips[0].id
+    r.m.picked = [id]
+    r.m.zoom = 40.0
+    r.m.left = 0.0
+    r.m.effects.clear()
+    let t = Touch { phase: .Down, x: r.m.timeline_x() + 32.0, y: RULER_Y + 22.0, alt: true, shift: true }
+    r.m.touch(.Ruler, t)
+    assert r.m.effects.contains((SCRUB_BEGIN, before.clips[0].track.to_f64()))
+    assert r.m.effects.view_of().any({ e => e.0 == SCRUB_FROM })
+    r.m.touch(.Ruler, Touch { phase: .Move, x: t.x + 35.0, ..t })
+    assert r.m.effects.contains((SCRUB_AT, session.beats_to_seconds(1.675, r.m.bpm())))
+    r.m.touch(.Ruler, Touch { phase: .Up, x: t.x - 7.0, alt: false, ..t })
+    assert r.m.marker == 0.625 && r.m.effects[r.m.effects.len() - 1].0 == SCRUB_STOP
+    assert r.m.song.project() == before && !r.m.song.in_gesture()
+    let start = session.beats_to_seconds(r.m.marker, r.m.bpm())
+    r.m.scrub_step(true)
+    assert (session.beats_to_seconds(r.m.marker, r.m.bpm()) - start - 0.05).abs() < 1.0e-6
+    assert r.m.effects[r.m.effects.len() - 1].0 == SCRUB_STEP
+    r.m.effects.clear()
+    r.m.rec.stage = .CountIn
+    r.m.touch(.Ruler, t)
+    r.m.scrub_step(false)
+    assert r.m.effects.is_empty() && r.m.drag.is_none()
+}
+
+test "Shift scrubbing includes the selected recording's half of a crossfade" {
+    let r = Rig.new()
+    let left = r.m.song.project().clips[1].id
+    let right = r.m.song.split(left, 10.0) ?? 0
+    assert r.m.song.crossfade(left, right, 0.1) == .Done
+    let edge = session.beats_to_seconds(10.0, r.m.bpm())
+    for id in [left, right] {
+        r.m.picked = [id]
+        r.m.effects.clear()
+        let t = Touch { phase: .Down, x: r.m.timeline_x() + 32.0, y: RULER_Y + 22.0, alt: true, shift: true }
+        r.m.touch(.Ruler, t)
+        let bound = if id == left { SCRUB_UNTIL } else { SCRUB_FROM }
+        let time = if id == left { edge + 0.05 } else { edge - 0.05 }
+        assert r.m.effects.view_of().any({ e => e.0 == bound && (e.1 - time).abs() < 1.0e-6 })
+        r.m.touch(.Ruler, Touch { phase: .Up, ..t })
+    }
+}

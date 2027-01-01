@@ -6,12 +6,12 @@ import { fetchPart } from '../late.js'
 
 const MAX_BYTES = 64 * 1024 * 1024
 const waiting = new Set()
-// Each window owns its requests. A discarded frame may never finish its decode,
-// so only completed strips can be shared with the next window.
+// Each window owns its requests. A discarded frame may never finish its decode, so windows share only completed strips
+// and those that the song page, which outlives them, is warming.
 const pending = new Set()
 
 export function createPictureStore(maxBytes = MAX_BYTES) {
-  return { strips: new Map(), bytes: 0, maxBytes }
+  return { strips: new Map(), warming: new Map(), bytes: 0, maxBytes }
 }
 
 const localStore = createPictureStore()
@@ -72,8 +72,18 @@ async function startLoad(store, name, { loader = fetchPart, decode = (blob) => c
 
 // Start in the song page while the window loads its scripts. A failed prefetch
 // must not prevent a window from requesting its own copy at paint time.
-export async function warmPicture(store, name, options) {
-  if (!store.strips.has(name)) await startLoad(store, name, options).catch(() => {})
+export function warmPicture(store, name, options) {
+  if (store.strips.has(name)) return
+  if (!store.warming.has(name)) {
+    store.warming.set(name, startLoad(store, name, options).catch(() => {}).finally(() => store.warming.delete(name)))
+  }
+  return store.warming.get(name)
+}
+
+/** Waits for the song page if it is warming this strip already, and loads it here if that did not bring it. */
+async function load(store, name, options) {
+  if (store.warming.has(name)) await store.warming.get(name)
+  if (!store.strips.has(name)) await startLoad(store, name, options)
 }
 
 /** Draws a text run that names a picture, in the space of the page. */
@@ -91,7 +101,7 @@ export function paintPicture(ink, { text, x, y, w, h }, options) {
   if (!pending.has(name)) {
     pending.add(name)
     let loaded = false
-    startLoad(store, name, options)
+    load(store, name, options)
       .then(() => { loaded = true })
       .catch((error) => console.warn(error.message))
       .finally(() => finish(name, loaded))

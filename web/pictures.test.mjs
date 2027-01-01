@@ -160,3 +160,33 @@ test('a warmed knob is available on the first paint without another request', as
   assert.deepEqual(drawn, [{ name: 'cream', sy: 64, sh: 32, x: 0, y: 0, w: 32, h: 32 }])
   assert.equal(requests, 1)
 })
+
+test('a window waits for a knob that the song page is still warming, and loads it itself if that fails', async (t) => {
+  for (const fails of [false, true]) {
+    const store = createPictureStore()
+    const gate = deferred()
+    let requests = 0
+    const options = {
+      store,
+      async loader() {
+        if (++requests === 1) await gate.promise
+        return { ok: true, arrayBuffer: async () => new ArrayBuffer(0) }
+      },
+      decode: async () => ({ name: 'steel', width: 32, height: 2048 }),
+    }
+    const knob = { text: '\u0003knob-steel-64 0', x: 0, y: 0, w: 32, h: 32 }
+    const drawn = []
+    let repaints = 0
+    t.after(onPicture(() => { repaints++ }))
+    warmPicture(store, 'knob-steel-64', options)
+    warmPicture(store, 'knob-steel-64', options)
+    paintPicture(ink(drawn), knob, options)
+    await new Promise(setImmediate)
+    assert.deepEqual([requests, repaints], [1, 0])
+    if (fails) gate.reject(Error('offline'))
+    else gate.resolve()
+    await new Promise(setImmediate)
+    paintPicture(ink(drawn), knob, options)
+    assert.deepEqual([requests, repaints, drawn.length], [fails ? 2 : 1, 1, 1])
+  }
+})

@@ -1,0 +1,203 @@
+/// Two-bar parts for the acoustic instruments. The gaps between notes leave
+/// space for a breath, a change of bow or the next stroke of a mallet.
+namespace phrases
+
+priv const HORN_STABS_AT_NOON: Phrase = Phrase {
+    name: "Horn stabs at noon", player: "Brass section", kind: .Chords, mood: .Funky,
+    grid: 0.5, gate: 0.46, score: "- 0,2,4! -:2 1,3,5? - 0,2,4:2! | -:3 2,4,6! 1,3,5 -:2 -1,1,4?"
+}
+
+priv const HORN_STABS_ON_THE_TURN: Phrase = Phrase {
+    name: "Horn stabs on the turn", player: "Brass section", kind: .Chords, mood: .Driving,
+    grid: 0.5, gate: 0.56, score: "0,2,5:2! - -1,2,4? -:3 0,3,5 | - - 1,4,6! - 0,3,5 - 0,2,4! -"
+}
+
+priv const TRUMPET_FALL_OVER_THE_CROWD: Phrase = Phrase {
+    name: "Trumpet fall over the crowd", player: "Trumpet", kind: .Melody, mood: .Happy,
+    grid: 0.5, gate: 0.83, score: "-:2 3! 5? 4:2! 3 1? | 0:2 -:2 2! 1 -1? -"
+}
+
+priv const MUTED_TRUMPET_ASIDE: Phrase = Phrase {
+    name: "Muted trumpet aside", player: "Muted trumpet", kind: .Melody, mood: .Sad, minor: true,
+    grid: 0.5, gate: 0.79, score: "-:3 0? 4:2 2? - | 3 5! 4 2 1:2? -:2"
+}
+
+priv const HORN_CALL_IN_THE_PASS: Phrase = Phrase {
+    name: "Horn call in the pass", player: "French horn", kind: .Chords, mood: .Calm,
+    grid: 0.5, gate: 0.91, score: "-3:3? 0 3:3! - | 2:2 0:3? -:2 -3?"
+}
+
+priv const TROMBONE_STAIR_FALL: Phrase = Phrase {
+    name: "Trombone stair fall", player: "Trombone", kind: .Arpeggio, mood: .Dark, minor: true,
+    grid: 0.5, gate: 0.84, score: "2:2! - 3! 2 0 -1 -3? | -:2 1:2 0? -2 -4! -"
+}
+
+priv const HELD_STRINGS_BEFORE_DAWN: Phrase = Phrase {
+    name: "Held strings before dawn", player: "Chamber strings", kind: .Chords, mood: .Calm,
+    grid: 0.5, gate: 0.97, score: "-5,0,4:6? -4,0,3:2 | -3,1,4:5! -3,0,4:3?"
+}
+
+priv const HELD_STRINGS_CROSSING: Phrase = Phrase {
+    name: "Held strings crossing", player: "Chamber strings", kind: .Chords, mood: .Sad, minor: true,
+    grid: 0.5, gate: 0.96, score: "-4,0,5:4 -4,2,6:3! - | -2,1,5:6 -3,1,4:2?"
+}
+
+priv const STRINGS_WITH_SHORT_BOWS: Phrase = Phrase {
+    name: "Strings with short bows", player: "Chamber strings", kind: .Chords, mood: .Driving,
+    grid: 0.5, gate: 0.42, score: "0,4! 0,4? - 1,5 0,4! - 2,6? 1,5 | - 2,6 - 3,7! 1,5 - 0,4? -"
+}
+
+priv const STRINGS_AT_THE_CROSSING: Phrase = Phrase {
+    name: "Strings at the crossing", player: "Chamber strings", kind: .Chords, mood: .Happy,
+    grid: 0.5, gate: 0.65, score: "- 0,2,5:2! 1,3,5? - 0,2,4:2 - | -1,1,4! -:2 0,2,4 - 0,3,5? -:2"
+}
+
+priv const VIOLIN_RUN_TO_THE_BALCONY: Phrase = Phrase {
+    name: "Violin run to the balcony", player: "Solo violin", kind: .Melody, mood: .Driving,
+    grid: 0.25, gate: 0.91, score: "-:2 -1 0? 1 2 4 3 5! 6 7:3 -:3 | 8:2! 6 4 5 3? 2 1 0:4 -:4"
+}
+
+priv const VIOLIN_TURN_AND_RUN: Phrase = Phrase {
+    name: "Violin turn and run", player: "Solo violin", kind: .Melody, mood: .Happy,
+    grid: 0.25, gate: 0.82, score: "4:3! 6 5 4? 3 1 2 4 5:2 -:4 | -:3 2? 4 3 2 1 -1 0:5! -:2"
+}
+
+priv const CELLO_LONG_BOWS: Phrase = Phrase {
+    name: "Cello long bows", player: "Cello", kind: .Chords, mood: .Dark, minor: true,
+    grid: 0.5, gate: 0.94, score: "-6:4! -4:3 - | -2:2? -3:3 -5:3?"
+}
+
+priv const VIOLA_BOW_CHANGE: Phrase = Phrase {
+    name: "Viola bow change", player: "Viola", kind: .Arpeggio, mood: .Sad, minor: true,
+    grid: 0.5, gate: 0.93, score: "1:3? -2 0:3! - | 4:2 2? - 1:3 -1?"
+}
+
+priv const PIZZICATO_RAINDROPS: Phrase = Phrase {
+    name: "Pizzicato raindrops", player: "Pizzicato strings", kind: .Arpeggio, mood: .Happy,
+    grid: 0.5, gate: 0.36, score: "- 0! 4? - 2 5 3? - | 1! - 3 -:2 6? 4 -"
+}
+
+priv const PIZZICATO_TIPTOE: Phrase = Phrase {
+    name: "Pizzicato tiptoe", player: "Pizzicato strings", kind: .Chords, mood: .Funky,
+    grid: 0.5, gate: 0.41, score: "-3,2! - 0? 3 -:2 -1,4 - | - 2,5 - 0,4? - 1! -2? -"
+}
+
+priv const PIZZICATO_CHASE: Phrase = Phrase {
+    name: "Pizzicato chase", player: "Pizzicato strings", kind: .Arpeggio, mood: .Driving,
+    grid: 0.5, gate: 0.48, score: "0! 4 - 5? 2 - 1 3! | 6? 2 - 4! - 1 0? -"
+}
+
+priv const PIANO_COMP_AFTER_HOURS: Phrase = Phrase {
+    name: "Piano comp after hours", player: "Jazz grand", kind: .Chords, mood: .Funky,
+    grid: 0.5, gate: 0.73, score: "- 0,2,6:2! - 1,3,5,7? -:3 | -:2 -1,1,4,6 0,2,4,7:2! - 0,2,5? -"
+}
+
+priv const PIANO_COMP_IN_THREE_POCKETS: Phrase = Phrase {
+    name: "Piano comp in three pockets", player: "Jazz grand", kind: .Chords, mood: .Driving,
+    grid: 0.5, gate: 0.61, score: "-:2 -2,1,3,6! - -1,2,4,7 - 0,2,5? - | 1,3,5,8:2 -:3 0,3,4,7! - 0,2,4?"
+}
+
+priv const PIANO_COMP_AND_A_WINK: Phrase = Phrase {
+    name: "Piano comp and a wink", player: "Jazz grand", kind: .Chords, mood: .Happy,
+    grid: 0.5, gate: 0.8, score: "-5,0,2,6! - -1,2,5:2 -:3 4? | -3,1,4,6:3 - -2,1,3,5? -:2 2!"
+}
+
+priv const WALKING_PIANO_AT_CLOSING: Phrase = Phrase {
+    name: "Walking piano at closing", player: "Jazz grand", kind: .Chords, mood: .Calm,
+    grid: 0.5, gate: 0.77, score: "-7! 0,2,6? -5 - -4 0,3,5 -3 - | -2! 1,3,6? -3 4 -4 - -7,0,2,4:2"
+}
+
+priv const WALKING_PIANO_SIDESTEP: Phrase = Phrase {
+    name: "Walking piano sidestep", player: "Jazz grand", kind: .Chords, mood: .Driving,
+    grid: 0.5, gate: 0.85, score: "-6:2! -4 0,3,5 -3 -1,2,4? -2:2 | -3 1,4,6! -4:2 -5 0,2,5? -7:2"
+}
+
+priv const BALLAD_PIANO_IN_THE_DOORWAY: Phrase = Phrase {
+    name: "Ballad piano in the doorway", player: "Felt grand", kind: .Chords, mood: .Sad, minor: true,
+    grid: 0.5, gate: 0.96, score: "-7,0,4:5? -4,0,3,5:3 | -3,-1,4,6:4! -7,0,2,4:4?"
+}
+
+priv const BALLAD_PIANO_AT_FIRST_LIGHT: Phrase = Phrase {
+    name: "Ballad piano at first light", player: "Concert grand", kind: .Chords, mood: .Calm,
+    grid: 0.5, gate: 0.95, score: "-5:2? 0,2,5,8:6 | -4,0,3,7:3! -3,1,4:3 2,4,7:2?"
+}
+
+priv const BALLAD_PIANO_KEEPSAKE: Phrase = Phrase {
+    name: "Ballad piano keepsake", player: "Felt upright", kind: .Chords, mood: .Sad, minor: true,
+    grid: 0.5, gate: 0.94, score: "-7,-3,2:3 4,7:2? -3,1,4,6:3 | -4,0,2,5:6! 1,3,5:2?"
+}
+
+priv const GUITAR_PICKING_ON_THE_PORCH: Phrase = Phrase {
+    name: "Guitar picking on the porch", player: "Nylon guitar", kind: .Arpeggio, mood: .Calm,
+    grid: 0.5, gate: 0.87, score: "-4! 0 4? 2 -1 3 5 1? | -3 1 4 6? 2 0 3:2"
+}
+
+priv const GUITAR_PICKING_BACKBEAT: Phrase = Phrase {
+    name: "Guitar picking backbeat", player: "Steel guitar", kind: .Arpeggio, mood: .Funky,
+    grid: 0.5, gate: 0.66, score: "-5! - 2,4? 0 -3 - 1,4! - | -4 0? 3 - 2,5 1 - -3?"
+}
+
+priv const GUITAR_PICKING_OFF_CENTRE: Phrase = Phrase {
+    name: "Guitar picking off centre", player: "Jazz guitar", kind: .Arpeggio, mood: .Sad, minor: true,
+    grid: 0.5, gate: 0.78, score: "-:2 0 3? 6:2 4 1 | -2! 2 5 - 3,6:2? 1 -"
+}
+
+priv const GUITAR_PICKING_TWO_TRAILS: Phrase = Phrase {
+    name: "Guitar picking two trails", player: "Steel guitar", kind: .Arpeggio, mood: .Driving,
+    grid: 0.5, gate: 0.81, score: "-6! 1 -3 4? -2 2 0 5 | -5 0 4? - -3 3! 1 -"
+}
+
+priv const HARP_FIGURE_ON_THE_WATER: Phrase = Phrase {
+    name: "Harp figure on the water", player: "Concert harp", kind: .Arpeggio, mood: .Calm,
+    grid: 0.25, gate: 0.92, score: "-7? -3 0 2 4 7 9 11! 8:2 6 4? -:4 | -4 0 2 5 7! 10 8 6 3:3 1:3? -:2"
+}
+
+priv const HARP_CROSSING_HANDS: Phrase = Phrase {
+    name: "Harp crossing hands", player: "Folk harp", kind: .Arpeggio, mood: .Happy,
+    grid: 0.5, gate: 0.9, score: "-4! 3 0? 6 2 7? 4 8 | -3 4 1 7! 3 5? 0 -"
+}
+
+priv const HARP_DESCENDING_DROPS: Phrase = Phrase {
+    name: "Harp descending drops", player: "Concert harp", kind: .Arpeggio, mood: .Sad, minor: true,
+    grid: 0.5, gate: 0.86, score: "10! 7 5 2 - 4? 1 -2 | 8 6? 3 0 - 2 -3:2?"
+}
+
+priv const HARP_FIGURE_IN_FIFTHS: Phrase = Phrase {
+    name: "Harp figure in fifths", player: "Folk harp", kind: .Arpeggio, mood: .Driving,
+    grid: 0.5, gate: 0.72, score: "0,4! - 2 6 1,5 - 0 4? | 3,7:2! 2 1 -1,3? - 0:2"
+}
+
+priv const FLUTE_ANSWER_ABOVE: Phrase = Phrase {
+    name: "Flute answer above", player: "Concert flute", kind: .Melody, mood: .Happy,
+    grid: 0.5, gate: 0.85, score: "-:3 3? 4:2! 6 5 | 4 1:2 0? -:4"
+}
+
+priv const OBOE_ANSWER_ACROSS_THE_HALL: Phrase = Phrase {
+    name: "Oboe answer across the hall", player: "Oboe", kind: .Melody, mood: .Sad, minor: true,
+    grid: 0.5, gate: 0.91, score: "-:2 1? 4:3 2 3 | 0:3! - 2 1? -:2"
+}
+
+priv const CLARINET_ANSWER_IN_SHADOW: Phrase = Phrase {
+    name: "Clarinet answer in shadow", player: "Clarinet", kind: .Melody, mood: .Dark, minor: true,
+    grid: 0.5, gate: 0.89, score: "-:4 -2 0? 1 4! | 2:2 3? 1 -1:2 -:2"
+}
+
+priv const BASSOON_ANSWER_BELOW: Phrase = Phrase {
+    name: "Bassoon answer below", player: "Bassoon", kind: .Arpeggio, mood: .Funky,
+    grid: 0.5, gate: 0.71, score: "-:2 -4! -2 0 - -1? - | -3:2! 0 -2? - -5:2 -"
+}
+
+priv const FLUTE_ANSWER_WITH_A_TURN: Phrase = Phrase {
+    name: "Flute answer with a turn", player: "Concert flute", kind: .Melody, mood: .Calm,
+    grid: 0.25, gate: 0.91, score: "-:6 1 3? 5 4 3 4 6:4! | 5:3 2? 3 1 0:4 -:6"
+}
+
+priv const TIMPANI_ROLL_INTO_THE_DOWNBEAT: Phrase = Phrase {
+    name: "Timpani roll into the downbeat", player: "Timpani", kind: .Bass, mood: .Driving,
+    grid: 0.25, gate: 0.68, score: "-:8 4? 4? 4 4? 4 4 4! 4 | 7:4! -:6 4:2 7:2! -:2"
+}
+
+priv const TIMPANI_ROLL_AND_REPLY: Phrase = Phrase {
+    name: "Timpani roll and reply", player: "Timpani", kind: .Bass, mood: .Dark, minor: true,
+    grid: 0.25, gate: 0.63, score: "7:2! -:4 4 4? 4 4 4! 4 -:4 | -:2 7? 7 7? 7 7 7! 7:4! -:4"
+}
