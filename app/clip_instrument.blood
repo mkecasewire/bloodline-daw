@@ -244,26 +244,36 @@ fn sound_on_pad(mut m: Model, sample: u32, id: u32, pad: u32, pitch: f64, start:
 
 priv fn is_drums(t: session.Track) -> bool { t.instrument is .Some(d) && d.kind == catalog.DRUMS }
 
-// The first pad without a recording whose drum no note on the track plays.
+// The first free pad.
 priv fn next_pad(m: Model, track: u32) -> Option<u32> {
     let pads = free_pads(m, track)
     if pads.is_empty() { .None } else { .Some(pads[0]) }
 }
 
+// The pads that hold no recording in any layer and whose drum no note plays: of the song, of the launcher, or of a track that this one layers.
 priv fn free_pads(m: Model, track: u32) -> Vec<u32> {
     if track == 0 { return [pad for pad in 0..catalog.DRUM_PADS] }
     let .Some(t) = m.song.track(track) else { return [] }
     let .Some(d) = t.instrument else { return [] }
     if d.kind != catalog.DRUMS { return [] }
-    let used = [d.params[(pad * catalog.PAD_PARAMS).to_u64()] == catalog.PAD_SAMPLE.to_f64() for pad in 0..catalog.DRUM_PADS]
-    let ids = [c.id for c in m.song.project().clips if c.track == track]
-    for cell in m.song.project().cells {
-        if cell.track == track && cell.clip is .Some(c) { ids.push(c.id) }
+    let layers = catalog.PAD_LAYERS.to_u64()
+    let used = [d.samples[pad * layers..(pad + 1) * layers].any({ x => x != 0 }) for pad in 0..catalog.DRUM_PADS.to_u64()]
+    let from: Vec<(u32, i32)> = [(track, 0)]
+    let above = t.layer
+    while above is .Some(l) && from.len() <= m.song.project().tracks.len() {
+        from.push((l.of, from[from.len() - 1].1 + l.transpose))
+        above = if m.song.track(l.of) is .Some(x) { x.layer } else { .None }
     }
-    for id in ids {
-        for n in m.song.clip_notes(id) ?? [] {
-            let pad = n.pitch - catalog.DRUM_FIRST.to_i32()
-            if pad >= 0 && pad < catalog.DRUM_PADS.to_i32() { used[pad.to_u64()] = true }
+    for (source, higher) in from {
+        let ids = [c.id for c in m.song.project().clips if c.track == source]
+        for cell in m.song.project().cells {
+            if cell.track == source && cell.clip is .Some(c) { ids.push(c.id) }
+        }
+        for id in ids {
+            for n in m.song.clip_notes(id) ?? [] {
+                let pad = n.pitch + higher - catalog.DRUM_FIRST.to_i32()
+                if pad >= 0 && pad < catalog.DRUM_PADS.to_i32() { used[pad.to_u64()] = true }
+            }
         }
     }
     [pad for pad in 0..catalog.DRUM_PADS if !used[pad.to_u64()]]

@@ -188,8 +188,13 @@ time order on the free pads from there on. If the machine fills up, the message 
 are left.
 
 Turn on **Play it as before** before choosing the first pad to make a note clip with the same timing.
-The clips on the pads fall silent in the song. The others keep playing. The drum machine shapes the
-start and end of each hit, so the sound may change a little. **Undo** takes the whole change back.
+The clips on the pads fall silent in the song. The others keep playing. A new drum machine gets the
+volume, pan, effects, sends and automation of the track of the first clip. The message at the bottom says so if another track
+sounds different.
+
+A pad cannot fade, follow a [level line](arrangement.md) that moves, or stretch. Clips that need this go on
+playing as they were, and the message counts them. The drum machine shapes the start and end of each hit, and a hit
+longer than about a second gets quieter towards its end. **Undo** takes the whole change back.
 
 ## Turn a loop into a new beat
 
