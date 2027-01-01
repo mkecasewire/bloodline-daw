@@ -27,6 +27,8 @@ pub struct PanelKeys {
     pub on: bool = false
     /// Octaves up or down from where the keys of an instrument begin.
     pub shift: i32 = 0
+    panel: KeyChoice = KeyChoice {}
+    computer: KeyChoice = KeyChoice {}
     /// What the host was last asked to play.
     pub sent: f64 = -1.0
 }
@@ -51,6 +53,11 @@ pub fn Model.on_panel_keys(mut m: Model, msg: PanelKeysMsg) {
             m.clamp_view()
         }
         .Octave { up } => {
+            if m.panel_track() is .Some(t) && t.instrument is .Some(x) {
+                let choice = key_choice(x)
+                if m.panel_keys.panel != choice { m.panel_keys.shift = 0 }
+                m.panel_keys.panel = choice
+            }
             let by: i32 = if up { 1 } else { -1 }
             let first = m.first_key()
             m.panel_keys.shift += by
@@ -66,20 +73,51 @@ pub fn Model.panel_track(m: Model) -> Option<view session.Track> {
     if d.instrument { m.song.track(d.track) } else { .None }
 }
 
-// The lowest key: C3, or where the drums or the recordings of a file are.
-priv fn Model.first_key(m: Model) -> i32 {
-    let first: i32 = 48
-    if m.panel_track() is .Some(t) && t.instrument is .Some(x) {
-        if catalog.is_drums(x.kind) { first = 36 }
-        if x.kind == catalog.SAMPLED && zone_ends(x) is .Some((low, high)) && (high < 48 || low > 72) { first = low / 12 * 12 }
-    }
-    std.num.clamp(first + 12 * m.panel_keys.shift, 0, 96)
+// The instrument within a family can change without replacing the device.
+@derive(Copy, Eq)
+struct KeyChoice { device: u32 = 0, kind: u32 = 0, voice: u32 = 0 }
+
+priv fn key_choice(x: session.Device) -> KeyChoice {
+    let voice = if catalog.bloodsound_count(x.kind) > 0 { x.params[catalog.BS_INSTRUMENT.to_u64()].to_u32() } else { 0u32 }
+    KeyChoice { device: x.id, kind: x.kind, voice }
 }
 
-// Which keys make a sound. All do, except on drums and on a file that leaves some out.
+// Maximise the number of usable keys, keeping the normal C whenever possible.
+priv fn best_c(has: [bool; 128], count: u64, normal: u64) -> u64 {
+    let best = normal
+    let most = 0u64
+    for octave in 0..11u64 {
+        let first = octave * 12
+        if first + count > 128 { break }
+        let n = 0u64
+        for i in first..first + count { if has[i] { n += 1 } }
+        if n > most || n == most && (first.to_f64() - normal.to_f64()).abs() < (best.to_f64() - normal.to_f64()).abs() {
+            most = n
+            best = first
+        }
+    }
+    best
+}
+
+priv fn Model.first_key(m: Model) -> i32 {
+    if m.panel_track() is .Some(t) && t.instrument is .Some(x) {
+        let first = best_c(sounds(x), 25, 48).to_i32()
+        let shift = if m.panel_keys.panel == key_choice(x) { m.panel_keys.shift } else { 0 }
+        return std.num.clamp(first + 12 * shift, 0, 96)
+    }
+    48
+}
+
 priv fn sounds(x: session.Device) -> [bool; 128] {
-    let out = [!catalog.is_drums(x.kind) && x.kind != catalog.SAMPLED; 128]
-    if catalog.is_drums(x.kind) { for i in 36..52u64 { out[i] = true } }
+    let out = [false; 128]
+    if x.kind != catalog.SAMPLED {
+        let (low, high) = catalog.playable_range(x.kind, key_choice(x).voice)
+        for i in low..high + 1 {
+            out[i.to_u64()] = if x.kind == catalog.ACOUSTIC_KIT { i <= 53 || i == 55 || i == 57 || i == 59 }
+                else if x.kind == catalog.BS_DRUMS { !catalog.BS_DRUM_NAMES[(i - low).to_u64()].is_empty() }
+                else { true }
+        }
+    }
     if x.kind == catalog.SAMPLED {
         for z in zone_boxes(x) { for i in z.0..z.1 + 1 { out[i.to_u64()] = true } }
         // These choose how the others play.
@@ -122,6 +160,9 @@ pub fn Model.panel_key(m: Model) -> Option<i32> {
 
 /// Asks the host for the key that is held, once for each change.
 pub fn Model.sound_panel_key(mut m: Model) {
+    if !m.face.front && m.panel_keys.shift != 0 {
+        if !(m.panel_track() is .Some(t) && t.instrument is .Some(x) && key_choice(x) == m.panel_keys.panel) { m.panel_keys.shift = 0 }
+    }
     // A take of notes from another track has the say.
     let here = m.dock is .Some(d) && d.track == m.live_track()
     let now = if here && m.panel_key() is .Some(pitch) { pitch.to_f64() * 128.0 + std.f64.max(1.0, std.f64.round(m.live_play.velocity * 127.0)) } else { -1.0 }
@@ -190,19 +231,20 @@ priv fn draw_panel_keys(mut v: ui.View<Msg>, m: Model) {
         v.stack("piano", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.decorative()
             block(mut v, 0.0, 0.0, m.w - FILES_W, 1.0, rgb(SOFT_RULE))
-            draw_two_octaves(mut v, m.prefs.notes, first, m.white_wide(), sounds(x), m.sounding_keys())
+            draw_two_octaves(mut v, m.prefs.notes, first, m.white_wide(), sounds(x), m.sounding_keys(), if t.id == m.live_track() { 12 * (m.live_play.octave + 1) } else { -128 })
         }
         v.on_input(|move e| { pointer(m, e, .Key) })
     }
 }
 
-priv fn draw_two_octaves(mut v: ui.View<Msg>, names: NoteNames, first: i32, w: f64, has: [bool; 128], on: [bool; 128]) {
+priv fn draw_two_octaves(mut v: ui.View<Msg>, names: NoteNames, first: i32, w: f64, has: [bool; 128], on: [bool; 128], base: i32) {
     block(mut v, 12.0, KEYS_TOP, w * WHITE_COUNT + 1.0, WHITE_H, rgb(BUTTON_EDGE))
     for i in 0..WHITE_COUNT.to_u64() {
         let pitch = first + (i / 7).to_i32() * 12 + WHITE_STEPS[i % 7]
         let at = 12.0 + w * i.to_f64()
         let held = on[pitch.to_u64()]
         block(mut v, at + 1.0, KEYS_TOP + 1.0, w - 1.0, WHITE_H - 2.0, rgb(if held { LINK } else if has[pitch.to_u64()] { IVORY } else { BASE }))
+        if pitch >= base && pitch < base + 18 { block(mut v, at + 2.0, KEYS_TOP + WHITE_H - 4.0, w - 3.0, 3.0, rgb(LINK)) }
         if i % 7 == 0 { write(mut v, names.pitch(pitch), at, KEYS_TOP + WHITE_H - 17.0, w, 14.0, if held { ON_LINK } else { DIM_TEXT }, ui.Font.aligned(11.0, 0, .Center)) }
     }
     let wide = black_w(w)
@@ -212,6 +254,7 @@ priv fn draw_two_octaves(mut v: ui.View<Msg>, names: NoteNames, first: i32, w: f
             let at = 12.0 + std.f64.round(w * (after + 7.0 * octave.to_f64()) - wide / 2.0)
             block(mut v, at, KEYS_TOP, wide, BLACK_H, rgb(BUTTON_EDGE))
             block(mut v, at + 1.0, KEYS_TOP, wide - 2.0, BLACK_H - 1.0, rgb(if on[pitch] { KEY_DOWN } else if has[pitch] { EBONY } else { SOFT_RULE }))
+            if pitch.to_i32() >= base && pitch.to_i32() < base + 18 { block(mut v, at + 1.0, KEYS_TOP + BLACK_H - 4.0, wide - 2.0, 3.0, rgb(LINK)) }
         }
     }
 }

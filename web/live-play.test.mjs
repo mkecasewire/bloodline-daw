@@ -334,3 +334,24 @@ test('the hardware pedal follows all channels and lifts on blur', async (t) => {
   window.dispatchEvent(new Event('blur'))
   assert.deepEqual(seen.pedals, [[3, true], [3, false]])
 })
+
+test('starting octave follows the instrument and preserves Z and X between changes', (t) => {
+  const { live, key, take } = rig(t)
+  live.setTrack(3, false, 5)
+  live.useKeys(true)
+  const play = pitch => {
+    live.setTrack(3, false, -2)
+    key('keydown', 'KeyA')
+    key('keyup', 'KeyA')
+    assert.equal(take()[0], `3 ${pitch} 0.8 true`)
+  }
+  play(72)
+  key('keydown', 'KeyZ')
+  key('keyup', 'KeyZ')
+  play(60)
+  key('keydown', 'KeyX')
+  key('keyup', 'KeyX')
+  play(72)
+  live.setTrack(3, false, 4)
+  play(60)
+})

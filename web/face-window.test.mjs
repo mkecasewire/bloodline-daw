@@ -20,7 +20,7 @@ test('each call of the window puts it in front and the song back, also after a f
 })
 
 test('every surface call gives the page back after an exception, and retired surfaces cannot act', () => {
-  const methods = ['step_surface', 'edit_surface', 'read_surface_controls', 'app_cursor', 'app_pointer', 'app_held', 'app_face_info', 'app_face_keys', 'app_face_action', 'app_face_waits']
+  const methods = ['step_surface', 'edit_surface', 'read_surface_controls', 'app_cursor', 'app_pointer', 'app_held', 'app_face_info', 'app_face_keys', 'app_face_layout', 'app_face_action', 'app_face_waits']
   let front = false, closed = 0
   const own = facing({
     ...Object.fromEntries(methods.map(name => [name, () => { assert.ok(front); throw Error(name) }])),
@@ -82,7 +82,7 @@ test('open, detach, return, detach, close and reopen, with no hidden-page frame 
     app_face_open: () => true, app_face_close() { retired++ },
     app_face_size: () => (800 << 16) + 400, app_face_selected: () => 1, app_shortcuts: () => 0,
     app_page_waits: () => false,
-    app_face_waits: () => !!front, app_face_keys: () => 5n,
+    app_face_waits: () => !!front, app_face_keys: () => 5n, app_face_layout: () => 27n,
     app_face_info(h, ptr) {
       const data = new TextEncoder().encode('1 5 3\nKick maker\nBright')
       new Uint8Array(x.memory.buffer, ptr, data.length).set(data)
@@ -96,7 +96,7 @@ test('open, detach, return, detach, close and reopen, with no hidden-page frame 
     window.faceLink.listen(pages)
     window.faceLink.ready({ listenFor() {}, close: app.close_surface }, {
       title(name, sound) { assert.deepEqual([name, sound], ['Kick maker', 'Bright']) },
-      stopped() { stops++ }, keys(bits) { assert.equal(bits, 5n) },
+      stopped() { stops++ }, keys(bits, layout) { assert.equal(bits, 5n); assert.equal(layout, 27n) },
     })
   }
   let listening = 0
