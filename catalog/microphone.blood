@@ -1,0 +1,55 @@
+/// Microphone colours, in the order saved in songs.
+namespace catalog
+
+pub const MIC_MODEL: u32 = 0
+pub const MIC_DIRECTION: u32 = 1
+pub const MIC_DISTANCE: u32 = 2
+pub const MIC_ANGLE: u32 = 3
+pub const MIC_DRIVE: u32 = 4
+pub const MIC_MIX: u32 = 5
+pub const MIC_LEVEL: u32 = 6
+
+priv const MIC_MODELS: [str; 6] = ["Flat", "Large tube condenser", "Warm tube condenser", "Dark ribbon", "Open ribbon", "Small condenser"]
+priv const MIC_PATTERNS: [str; 5] = ["All around", "Wide front", "Front", "Narrow front", "Front and back"]
+
+pub fn microphone_choices(index: u32) -> Vec<str> {
+    match index {
+        MIC_MODEL => [x.clone() for x in MIC_MODELS]
+        MIC_DIRECTION => [x.clone() for x in MIC_PATTERNS]
+        _ => []
+    }
+}
+
+priv fn microphone_param(index: u32) -> Option<Param> {
+    match index {
+        MIC_MODEL => .Some(choice("Microphone", 5.0, 1.0))
+        MIC_DIRECTION => .Some(choice("Direction", 4.0, 2.0))
+        MIC_DISTANCE => .Some(knob("Distance", "cm", 4.0, 90.0, 35.0))
+        MIC_ANGLE => .Some(knob("Angle", "°", 0.0, 90.0, 0.0))
+        MIC_DRIVE => .Some(knob("Drive", "%", 0.0, 100.0, 30.0))
+        MIC_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 100.0))
+        MIC_LEVEL => .Some(knob("Level", "dB", -24.0, 12.0, 0.0))
+        _ => .None
+    }
+}
+
+priv const MIC_TEXTS: [str; 7] = [
+    "Try a ribbon to soften a sharp voice or a small condenser to hear each string."
+    "Choose where sound comes from. All around keeps the same bass even up close."
+    "Move closer for more bass, without turning up the whole sound."
+    "Turn to the side to soften the high notes. Start at zero for a clear sound."
+    "Turn up for more warmth on loud notes. Flat stays clean."
+    "Blend the new colour with the original. At zero you hear only the original."
+    "Turn the result up or down to match the sound you started with."
+]
+
+priv struct MicSound { name: str, values: [f64; 7] }
+
+priv const MIC_SOUNDS: [MicSound; 6] = [
+    MicSound { name: "Close voice", values: [1.0, 2.0, 12.0, 5.0, 45.0, 100.0, -1.0] }
+    MicSound { name: "Soft spoken voice", values: [2.0, 1.0, 22.0, 25.0, 25.0, 100.0, 0.0] }
+    MicSound { name: "Acoustic guitar", values: [5.0, 2.0, 40.0, 15.0, 10.0, 100.0, 0.0] }
+    MicSound { name: "Guitar cabinet", values: [3.0, 4.0, 18.0, 30.0, 60.0, 100.0, -1.0] }
+    MicSound { name: "Above the drums", values: [4.0, 4.0, 90.0, 20.0, 40.0, 100.0, 0.0] }
+    MicSound { name: "Clear piano", values: [5.0, 0.0, 75.0, 0.0, 0.0, 100.0, 0.0] }
+]

@@ -76,7 +76,7 @@ Under **Colour**:
 | **Bitcrusher** | Lower **Bits** or [**Sample rate**](words.md#sample-rate) for a rougher digital sound. |
 | **Amp** | Play a guitar or bass through an amplifier and a speaker. |
 | [**Filter**](words.md#filter) | Sweep, wobble or morph the tone with an [LFO](words.md#lfo), [envelope](words.md#envelope) follower and drive. |
-| **Shifter** | Move all frequencies by the same number of Hertz for swirls, tunnels and metal, or switch on **Ring** for robots and bells. |
+| **Microphone** | Give a voice or instrument the colour of a studio microphone. Move closer for bass or turn to the side to soften high notes. |
 | **Resonators** | Let drums or noise ring in a [chord](words.md#chord), like strings, tubes, plates or bars. |
 | **Worn tape and vinyl** | Make a clean sound old, like a tape, a record, a radio or an early [sampler](words.md#sampler), and stop it like a record. |
 | **Bass and air** | Add overtones that the sound does not have yet, so that a deep bass is heard on a phone and a dull recording opens up. |
@@ -90,6 +90,7 @@ Under **Movement**:
 | Effect | What to try |
 | --- | --- |
 | [**Chorus**](words.md#chorus) | Thicken a part with moving copies. Try a slow **Rate** and a little **Depth**. |
+| **Shifter** | Move all frequencies by the same number of Hertz for swirls, tunnels and metal, or switch on **Ring** for robots and bells. |
 | [**Flanger**](words.md#flanger) | Add a sweeping, hollow sound. **Feedback** makes the sweep more pronounced. |
 | **Phaser** | Sweep narrow dips through the sound. **Stages** changes how many dips you hear. |
 | **Duck to the beat** | Turn a track down on every [beat](words.md#beat). |

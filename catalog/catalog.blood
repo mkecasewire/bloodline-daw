@@ -128,8 +128,10 @@ pub const BADLINE: u32 = 60
 pub const THROW: u32 = 63
 /// Studio tape for tracks and the main mix.
 pub const TAPE_MACHINE: u32 = 64
+/// Colours a recording with a microphone and its preamp.
+pub const MICROPHONE: u32 = 65
 /// Every effect, in menu order.
-pub const EFFECTS: [u32; 64] = [
+pub const EFFECTS: [u32; 65] = [
     EQUALISER, COMPRESSOR, DELAY, REVERB, LIMITER,
     SATURATOR, CHORUS, FLANGER, PHASER, BITCRUSHER,
     GATE, DE_ESSER, STEREO_TOOL, TRANSIENT_SHAPER, GLITCH, DYNAMIC_EQ,
@@ -138,7 +140,7 @@ pub const EFFECTS: [u32; 64] = [
     WARMTH, DRUM_BUS, GRAINS, DISTORTION, LIVE_TUNE, ROTARY, SPECTRAL,
     LARGE_EQ, BUS_GLUE, MAKE_ROOM, LIVE_CLEAN, DOUBLER, VOWEL, CLIPPER, SOFTEN, SURROUND_WIDTH, VOLUME_SHAPE, BODY,
     LEVELLER,
-    STRIP, AROUND, TAPS, PHASEFIT, LOOPER, SPLIT, AMPCAP, STOPPER, SINGBACK, DEEP, BADLINE, ENDLESS, CROWD, THROW, TAPE_MACHINE,
+    STRIP, AROUND, TAPS, PHASEFIT, LOOPER, SPLIT, AMPCAP, STOPPER, SINGBACK, DEEP, BADLINE, ENDLESS, CROWD, THROW, TAPE_MACHINE, MICROPHONE,
 ]
 
 /// Two oscillators and noise through a resonant low-pass filter, 16 voices.
@@ -323,6 +325,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         ENDLESS => .Some("Endless")
         CROWD => .Some("Crowd")
         THROW => .Some("Throw")
+        MICROPHONE => .Some("Microphone")
         NOTE_ARPEGGIATOR => .Some("Arpeggiator")
         NOTE_CHORD => .Some("Chord")
         NOTE_SCALE => .Some("Scale")
@@ -453,6 +456,7 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         ENDLESS => endless_param(index)
         CROWD => crowd_param(index)
         THROW => throw_param(index)
+        MICROPHONE => microphone_param(index)
         NOTE_ARPEGGIATOR | NOTE_CHORD | NOTE_SCALE | NOTE_ECHO | NOTE_VELOCITY | NOTE_LENGTH | NOTE_PITCH | NOTE_RANDOM | NOTE_PASS | NOTE_HUMAN | NOTE_PATTERN | NOTE_RHYTHM | NOTE_FOLLOW_CHORDS | NOTE_CANON | NOTE_HOLD | NOTE_ORNAMENTS | NOTE_SMOOTH | NOTE_BASSPLAYER => note_effect_param(kind, index)
         ORGAN | PIANO => keys_param(kind, index)
         SYNTH => if index.to_u64() < SYNTH_PARAMS.len() { .Some(SYNTH_PARAMS[index.to_u64()].clone()) } else { .None }
