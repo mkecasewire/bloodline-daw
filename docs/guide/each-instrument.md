@@ -396,6 +396,17 @@ Turn **Beating** up for a faster shimmer. It sets the distance between the middl
 - **Wheel** chooses between vibrato, pushing the bellows, opening the hands and bending down.
   The pitch wheel bends either way as usual.
 
+## Woodwinds from blood-sound
+
+Choose **Woodwinds** for a solo with automatic slurs or a harmonica chord, and **Winds** for a whole section or control over the shape of the tube.
+
+Choose a concert flute, piccolo, oboe, clarinet, bassoon, recorder, ocarina or harmonica.
+Hold one key until you play the next to join the notes in one breath. Leave a short gap for a fresh attack.
+It works the same way when you draw the notes. Strike several keys together for a chord.
+
+Turn **Tongue** up for crisp starts and **Breath noise** up to hear more air. Try **Scoop** to slide into the pitch
+and **Vibrato** for a sway on long notes. At zero each setting follows the instrument you chose.
+
 ## Voices: let them sing
 
 Choose **Voices** in the list of kinds. It sings vowels, not words, and needs no recording.
