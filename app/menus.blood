@@ -132,6 +132,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Support => support_panel(mut v, m)
         .Similar => similar_panel(mut v, m)
         .Sound { index, x, y } => sound_menu(mut v, m, index, x, y)
+        .SpeechMusic => speech_panel(mut v, m)
         .Beatbox => beatbox_panel(mut v, m)
         .OwnTable => own_table_panel(mut v, m)
         .NoteTones => draw_note_tones(mut v, m)

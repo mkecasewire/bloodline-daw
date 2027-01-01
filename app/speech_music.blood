@@ -1,0 +1,200 @@
+/// Music from speech. Only the worker loads the analysis package.
+namespace app
+
+@derive(Copy)
+pub enum SpeechMsg { Open, Mood { index: u64 }, Follow { amount: u64 }, Hear, Add }
+
+pub struct SpeechMusic {
+    clip: Option<session.Clip> = .None
+    rows: Vec<f64> = []
+    mood: u64 = 0
+    follow: u64 = 100
+    trial: bool = false
+}
+
+priv const MOODS_OF_SPEECH: [(str, str); 5] = [
+    ("Drums", "A drummer follows every syllable and leans into accents.")
+    ("Chords", "Electric piano and bass follow the pitch of the voice over soft hats.")
+    ("Funk", "Short chords and a tight bass line answer the stressed words.")
+    ("Electronic", "Bright plucked notes flash above a bass pulse.")
+    ("Horns", "Brass marks accents and holds the last sound of a phrase.")
+]
+
+fn quiet_speech(mut m: Model) {
+    if !m.speech.trial { return }
+    m.speech.trial = false
+    if m.song.in_trial() { m.song.cancel() }
+    if m.clock.playing { stop(mut m, session.beats_to_seconds(m.marker, m.bpm())) }
+    m.stale = true
+}
+
+fn Model.end_speech_trial(mut m: Model, msg: Msg) -> bool {
+    if !m.speech.trial || msg is .SpeechMusic { .. } | .Hover { .. } { return false }
+    quiet_speech(mut m)
+    msg is .PlayStop | .Continue | .Stop
+}
+
+fn close_speech(mut m: Model) {
+    if m.speech.clip.is_none() { return }
+    quiet_speech(mut m)
+    m.ask(476, 0.0)
+    m.speech = SpeechMusic {}
+    if m.menu is .SpeechMusic { m.menu = .None }
+    m.stale = true
+}
+
+fn check_speech(mut m: Model) {
+    let .Some(c) = m.speech.clip else { return }
+    let same = m.menu is .SpeechMusic && !m.taking() && m.song.clip(c.id) is .Some(x) && c == x
+    if !same { close_speech(mut m) }
+    else if m.speech.trial && !m.song.in_trial() { quiet_speech(mut m) }
+}
+
+fn on_speech(mut m: Model, msg: SpeechMsg) {
+    if msg is .Open {
+        if m.drag.is_some() { return }
+        m.finish_edit()
+        close_speech(mut m)
+        m.menu = .None
+        if m.taking() { m.notice = stop_first("make music from speech"); return }
+        if !one_recording(m) { m.notice = "Select one audio clip first."; return }
+        let .Some(c) = m.song.clip(m.picked[0]) else { return }
+        if c.dur > 120.0 { m.notice = "Choose a spoken clip of two minutes or less."; return }
+        m.speech = SpeechMusic { clip: .Some(c.to_owned()) }
+        m.menu = .SpeechMusic
+        m.ask(475, m.picked[0].to_f64())
+        m.stale = true
+        return
+    }
+    check_speech(mut m)
+    if !(m.menu is .SpeechMusic) { return }
+    let playing = m.speech.trial
+    quiet_speech(mut m)
+    match msg {
+        .Mood { index } => if index < 5 { m.speech.mood = index }
+        .Follow { amount } => if amount <= 100 { m.speech.follow = amount }
+        .Hear | .Add => {
+            if (playing && msg is .Hear) || m.speech.rows.is_empty() || m.song.in_gesture() { return }
+            let .Some(source) = m.speech.clip else { return }
+            let c = source.clone()
+            if msg is .Hear { m.song.begin_trial() } else { m.song.begin() }
+            if !place_speech(mut m, c) {
+                m.song.cancel()
+                m.notice = "Could not fit the parts. Try a shorter clip or make room for more tracks."
+                return
+            }
+            if msg is .Hear {
+                m.speech.trial = true
+                play(mut m, session.beats_to_seconds(c.start, m.bpm()))
+            } else {
+                m.song.commit()
+                close_speech(mut m)
+                m.notice = "Added the speech parts. Undo removes them together."
+            }
+        }
+        .Open => ()
+    }
+    m.stale = true
+}
+
+// Rows are grouped by event in increasing time. Clip.beat_at also handles a stretched recording.
+priv fn place_speech(mut m: Model, c: session.Clip) -> bool {
+    let mood = m.speech.mood
+    let voice = if mood == 4 { catalog.WINDS } else if mood == 3 { catalog.FM } else { catalog.EKEYS }
+    let kinds = [catalog.DRUMS, catalog.BASSGUITAR, voice]
+    let names = ["Speech drums", "Speech bass", MOODS_OF_SPEECH[mood].0]
+    let track = c.track
+    let length = c.end(m.bpm()) - c.start
+    let follow = m.speech.follow.to_f64() / 100.0
+    for part in 0..(if mood == 0 { 1u64 } else { 3u64 }) {
+        let xs: Vec<notes.Note> = []
+        for i in 0..m.speech.rows.len() / 6 {
+            let row = m.speech.rows[6*i..6*i+6]
+            if row[0] != mood.to_f64() || row[1] != part.to_f64() { continue }
+            let said = c.beat_at(row[2], m.bpm()) - c.start
+            let grid = std.f64.round((said + c.start) * 4.0) / 4.0 - c.start
+            let start = std.f64.max(0.0, said + (grid - said) * (1.0 - follow))
+            let dur = std.f64.min(length - start, c.beat_at(row[2] + row[3], m.bpm()) - c.start - said)
+            if dur < notes.MIN_LENGTH { continue }
+            let pitch = row[4].to_i32()
+            let duplicate = false
+            let j = xs.len()
+            while j > 0 {
+                j -= 1
+                if xs[j].pitch != pitch { continue }
+                let gap = start - xs[j].start
+                if gap < notes.MIN_LENGTH { duplicate = true }
+                else { xs[j].length = std.f64.min(xs[j].length, gap) }
+                break
+            }
+            if !duplicate { xs.push(notes.Note { start, length: dur, pitch, velocity: row[5] }) }
+        }
+        if xs.is_empty() { return false }
+        track = track_under(mut m, track, names[part]) ?? return false
+        let device = m.song.set_instrument(track, kinds[part]) ?? return false
+        if kinds[part] == catalog.WINDS {
+            let _ = m.song.set_device_param(device, catalog.WINDS_MODEL, 2.0)
+            let _ = m.song.set_device_param(device, catalog.WINDS_VOICES, 4.0)
+        }
+        if m.song.add_note_clip(track, names[part], c.start, length, xs).is_none() { return false }
+    }
+    true
+}
+
+fn take_speech(mut m: Model, id: u32, rows: [f64]) -> bool {
+    check_speech(mut m)
+    let .Some(c) = m.speech.clip else { return false }
+    if c.id != id || !m.speech.rows.is_empty() { return false }
+    if rows.is_empty() {
+        close_speech(mut m)
+        m.notice = "No clear spoken syllables found. Try a short, dry voice recording."
+        return false
+    }
+    if rows.len() > 189000 || rows.len() % 6 != 0 { return false }
+    for x in rows { if !x.is_finite() || x < 0.0 { return false } }
+    for i in 0..rows.len()/6 {
+        let a = i*6
+        if rows[a] > 4.0 || rows[a+1] > 2.0 || rows[a+2] > 120.0 || rows[a+3] > 2.0 || rows[a+4] > 127.0 || rows[a+5] > 1.0 { return false }
+    }
+    m.speech.rows = rows.to_vec()
+    m.stale = true
+    true
+}
+
+/// Receives the worker's editable notes.
+@export("app_speech_notes")
+pub fn app_speech_notes(handle: u64, clip: u32, rows: [f64]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    take_speech(mut s.model, clip, rows)
+}
+
+fn speech_panel(mut v: ui.View<Msg>, m: Model) {
+    let x: view SpeechMusic = m.speech
+    let ready = !x.rows.is_empty()
+    panel(mut v, m, (m.w - 640.0)/2.0, (m.h - 346.0)/2.0, 640.0, 346.0) { mut v =>
+        v.col("speech", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(14.0), gap: 8.0 }) { mut v =>
+            line(mut v, "title", "Music from speech", 14.0, ui.FACE_SEMIBOLD, TEXT)
+            for i in 0..5 {
+                v.row("mood $i", ui.Box { h: px(28.0), gap: 10.0, align: .Center }) { mut v =>
+                    button(mut v, "choose", MOODS_OF_SPEECH[i].0, if x.mood == i { .On } else { .Plain }, 110.0, 26.0, false, Msg.SpeechMusic { msg: .Mood { index: i } })
+                    line(mut v, "about", MOODS_OF_SPEECH[i].1, 11.0, 0, TEXT)
+                }
+            }
+            v.row("timing", ui.Box { h: px(26.0), gap: 6.0, align: .Center }) { mut v =>
+                line(mut v, "label", "Follow speech", 12.0, 0, TEXT)
+                for n in [0u64, 25, 50, 75, 100] {
+                    button(mut v, "follow $n", if n == 0 { "Grid" } else { "$n%" }, if x.follow == n { .On } else { .Plain }, 68.0, 24.0, false, Msg.SpeechMusic { msg: .Follow { amount: n } })
+                }
+            }
+            line(mut v, "state", if ready { "100% keeps the spoken timing. Grid moves notes to sixteenths." } else { "Listening for syllables…" }, 11.0, 0, DIM_TEXT)
+            v.space()
+            v.row("actions", ui.Box { h: px(30.0), gap: 8.0 }) { mut v =>
+                button(mut v, "listen", if x.trial { "Stop" } else { "Listen" }, if ready { .Plain } else { .Off }, 100.0, 28.0, false, Msg.SpeechMusic { msg: .Hear })
+                v.space()
+                button(mut v, "cancel", "Cancel", .Plain, 80.0, 28.0, false, Msg.Escape)
+                button(mut v, "add", "Add to the song", if ready { .On } else { .Off }, 140.0, 28.0, false, Msg.SpeechMusic { msg: .Add })
+            }
+        }
+    }
+}

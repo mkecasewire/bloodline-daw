@@ -7,7 +7,7 @@ import { delimiter, join, posix, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { buildKey, keepBuild, takeBuild } from './saved_builds.mjs'
 
-export const PACKAGES = ['engine', 'app', 'lab', 'listen', 'edits', 'master', 'play', 'process', 'repair', 'spectro', 'advice', 'stretch', 'tune', 'beats', 'reference', 'align', 'ride', 'voice', 'mp3', 'sections', 'alike', 'unmix']
+export const PACKAGES = ['engine', 'app', 'lab', 'listen', 'edits', 'master', 'play', 'process', 'repair', 'spectro', 'advice', 'stretch', 'tune', 'beats', 'reference', 'align', 'ride', 'voice', 'mp3', 'sections', 'alike', 'unmix', 'speechband']
 const root = fileURLToPath(new URL('..', import.meta.url))
 
 function stop(message) {
@@ -224,6 +224,12 @@ export function collectSite(folder) {
   }
 
   // The licence goes wherever the sounds go. `.txt` has browsers show it.
+  if (existsSync(join(folder, 'speechband'))) {
+    for (const path of ['bloodsound/LICENSE', 'bloodsound/NOTICE', 'bloodsound/THIRD-PARTY-NOTICES.md', 'speechband/NOTICE']) {
+      cpSync(join(folder, path), join(dist, path + '.txt'))
+      paths.push(path + '.txt')
+    }
+  }
   if (existsSync(join(folder, 'bloodsynth'))) {
     cpSync(join(folder, 'bloodsynth', 'LICENSE'), join(dist, 'bloodsynth', 'LICENSE.txt'))
     paths.push('bloodsynth/LICENSE.txt')

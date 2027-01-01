@@ -47,6 +47,9 @@ export function licences(out, packages, root = project) {
   const beside = existsSync(join(resources, 'LICENSES.chromium.html')) ? resources : out
   add('Electron', join(beside, existsSync(join(beside, 'LICENSE.electron.txt')) ? 'LICENSE.electron.txt' : 'LICENSE'))
   add('Chromium', join(beside, 'LICENSES.chromium.html'))
+  if (existsSync(join(site, 'speechband.wasm'))) {
+    for (const path of ['bloodsound/LICENSE', 'bloodsound/NOTICE', 'bloodsound/THIRD-PARTY-NOTICES.md', 'speechband/NOTICE']) add(path, join(site, path + '.txt'))
+  }
   add('Bloodsynth', join(site, 'bloodsynth/LICENSE.txt'))
   add('Drip', join(site, 'drip/LICENSE.txt'))
   add('Drip notices', join(site, 'drip/NOTICE.txt'))

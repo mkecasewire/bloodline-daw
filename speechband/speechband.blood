@@ -1,0 +1,73 @@
+/// Editable speech parts, adapted from Anomaly's blood-sound score/speech. See NOTICE.
+namespace speechband
+
+// The bass takes the nearest octave in its register, starting near E2.
+priv fn bass(root: i32, previous: i32) -> i32 {
+    let best = 36 + root
+    for n in 28i32..53i32 {
+        if n % 12 == root && (n - previous).abs() < (best - previous).abs() { best = n }
+    }
+    best
+}
+
+priv fn note(mut out: Vec<f64>, mood: i32, part: i32, at: f64, dur: f64, key: i32, strength: f64) {
+    for x in [mood.to_f64(), part.to_f64(), at, dur, key.to_f64(), strength] { out.push(x) }
+}
+
+// One pass through the syllables. Switching mood or changing timing requires no more analysis.
+priv fn arrange(map: bloodsound.ProsodyMap) -> Vec<f64> {
+    let out: Vec<f64> = []
+    if map.syllables.len() < 2 || map.syllables.len() > 1500 || !map.syllables.view_of().any({ s => s.f0_mid_hz > 0.0 }) { return out }
+    let low = 40i32
+    let previous = -2.0f64
+    let root = map.key.root_pc.to_i32()
+    let scale = if map.key.scale == .Major { [0i32, 2, 4, 5, 7, 9, 11] } else { [0i32, 2, 3, 5, 7, 8, 10] }
+    for i in 0..map.syllables.len() {
+        let s = map.syllables[i]
+        let t = s.p_center_s
+        if !t.is_finite() || t < 0.0 || t >= map.dur_s { continue }
+        let v = 0.4 + 0.5 * std.f64.clamp(s.stress.to_f64(), 0.0, 1.0)
+        let accent = i == 0 || s.is_phrase_start || s.stress_tier >= 2 || t - previous >= 0.6
+        let kick = s.is_phrase_start || i == 0 || (s.f0_mid_hz > 0.0 && s.f0_mid_hz < map.f0_median_hz)
+        let drum = if accent { if kick { 36i32 } else { 38 } } else if s.stress_tier == 1 { 45 } else { 42 }
+        for mood in 0i32..5i32 {
+            let piece = if mood == 0 { drum } else if mood == 1 || !accent { 42 } else if kick { 36 } else { 38 }
+            note(mut out, mood, 0, t, 0.075, piece, if mood == 1 { v * 0.4 } else { v })
+        }
+        if !accent { continue }
+        previous = t
+        // Choose a diatonic triad close to the vowel. A phrase can begin with an unvoiced consonant.
+        let pc = if s.midi > 0.0 { std.f64.round(s.midi.to_f64()).to_i32() % 12 } else { root }
+        let degree = 0u64
+        let distance = 13i32
+        for k in 0..7 {
+            let d = ((root + scale[k] - pc + 18) % 12 - 6).abs()
+            if d < distance { degree = k; distance = d }
+        }
+        let base = (root + scale[degree]) % 12
+        low = bass(base, low)
+        let span = std.f64.clamp(s.end_s - t + 0.18, 0.12, 0.65)
+        for mood in 1i32..5i32 {
+            note(mut out, mood, 1, t, if mood == 2 { 0.14 } else { span }, low, v * 0.8)
+            for step in [0u64, 2, 4] {
+                let k = degree + step
+                let pitch = 55 + (base + 5) % 12 + scale[k % 7] + 12 * (k / 7).to_i32() - scale[degree]
+                let length = if mood == 1 || (mood == 4 && s.is_phrase_end) { span } else if mood == 3 { 0.09 } else { 0.14 }
+                note(mut out, mood, 2, t, length, pitch, v * 0.65)
+            }
+        }
+    }
+    out
+}
+
+/// Input is 16 kHz mono. Rows hold mood, part, seconds, duration, MIDI key and velocity.
+@export("speech_notes")
+pub fn speech_notes(input: [f32], mut out: [f64]) -> u32 {
+    if input.len() > 16000 * 120 || input.len() < 3200 { return 0 }
+    let rate = bloodsound.SampleRate.from_hz(16000) catch { bloodsound.RateError { .. } => return 0 }
+    let pitch = bloodsound.track_pitch(input, rate, bloodsound.PitchSpec { hop_ms: 10.0 })
+    let map = bloodsound.extract_prosody(input, rate, pitch, bloodsound.ProsodySpec {})
+    let words = arrange(map)
+    if out.len() >= words.len() { for i in 0..words.len() { out[i] = words[i] } }
+    words.len().to_u32()
+}

@@ -199,6 +199,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "Notes", "Check the notes…", "Check the notes…")
     (.Clip, "Notes", "Keep chords as text", "Keep these chords as a line of text")
     (.Clip, "Notes", "Find the chords", "Find the chords")
+    (.Clip, "Notes", "Music from speech…", "Music from speech…")
     (.Clip, "Notes", "Add a fill…", "Add a fill…")
     (.Clip, "Notes", "Move notes to the chords…", "Move notes to the chords…")
     (.Clip, "Notes", "Remove bends and modulation", "Remove bends, modulation and pressure")
@@ -362,6 +363,7 @@ pub fn entries(m: Model) -> Vec<Entry> {
     if kind is .Project && m.move_songs != .Off { places.push((.Project, "Other programs", m.move_songs.label(), m.move_songs.label())) }
     for (of, group, label, name) in places {
         if of != kind || (kind is .Cell && !m.cell_takes(group, label)) { continue }
+        if of is .Clip && ((name == "Add a fill…" && one_recording(m)) || (name == "Music from speech…" && !one_recording(m))) { continue }
         // One line in Notes is for editing a note clip or writing a recording as tablature.
         if of is .Clip && ((name == "Edit notes" && one_recording(m)) || (name == "Write as tablature…" && !one_recording(m))) { continue }
         for c in all {
