@@ -120,3 +120,27 @@ test "every preset of bad line leaves a voice and a mix within 3 dB of their lev
         }
     }
 }
+
+test "bad line radio presets keep their dirt within 1 LU of input and output changes level" {
+    let (l, r) = bad_line_sounds(["coral-hook"], 104.0)
+    for index in [4u32, 5u32] {
+        let .Some(p) = catalog.preset(BADLINE, index) else { assert false; return }
+        assert p.values[1] >= 45.0
+        let d = device(BADLINE, RATE, [])
+        for k in 0..p.values.len() { assert d.set(k.to_u32(), p.values[k]) }
+        d.reset()
+        let a = l.clone()
+        let b = r.clone()
+        play(mut d, mut a, mut b, 512)
+        let delta = lufs(a, b) + 18.0
+        assert std.f64.abs(delta) <= 1.0
+    }
+    let d_loud = device(BADLINE, RATE, [(0, 2.0), (1, 50.0), (2, 100.0), (7, 0.0)])
+    let d_quiet = device(BADLINE, RATE, [(0, 2.0), (1, 50.0), (2, 100.0), (7, -6.0)])
+    let (la, ra) = (l.clone(), r.clone())
+    let (lq, rq) = (l.clone(), r.clone())
+    play(mut d_loud, mut la, mut ra, 512)
+    play(mut d_quiet, mut lq, mut rq, 512)
+    let drop = lufs(la, ra) - lufs(lq, rq)
+    assert drop > 5.0 && drop < 7.0
+}

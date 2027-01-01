@@ -15,17 +15,18 @@ priv fn bad_line_param(index: u32) -> Option<Param> {
         4 => .Some(knob("Length", "ms", 10.0, 240.0, 80.0))
         5 => .Some(choice("Fill", 1.0, 1.0))
         6 => .Some(knob("Static", "%", 0.0, 100.0, 30.0))
+        7 => .Some(knob("Output", "dB", -24.0, 12.0, 0.0))
         _ => .None
     }
 }
 
-// Damage also drives a call and a radio, and so makes them louder. These add less than 3 dB to speech and to a mix from -24 to -14 LUFS.
-priv struct LineSound { name: str, values: [f64; 7] }
+// Damage also drives a call and a radio, and so makes them louder. Output trims the radio sounds back to input loudness.
+priv struct LineSound { name: str, values: [f64; 8] }
 priv const LINE_SOUNDS: [LineSound; 6] = [
-    LineSound { name: "Swirling cymbals", values: [0.0, 60.0, 65.0, 0.0, 40.0, 0.0, 0.0] }
-    LineSound { name: "Tiny voice message", values: [0.0, 70.0, 100.0, 0.0, 40.0, 0.0, 0.0] }
-    LineSound { name: "Stuttering call", values: [1.0, 25.0, 100.0, 2.5, 120.0, 1.0, 0.0] }
-    LineSound { name: "Missing syllables", values: [1.0, 35.0, 100.0, 1.8, 90.0, 0.0, 0.0] }
-    LineSound { name: "Taxi dispatch", values: [2.0, 8.0, 100.0, 0.0, 60.0, 0.0, 55.0] }
-    LineSound { name: "Distant station", values: [2.0, 8.0, 80.0, 0.0, 60.0, 0.0, 90.0] }
+    LineSound { name: "Swirling cymbals", values: [0.0, 60.0, 65.0, 0.0, 40.0, 0.0, 0.0, 0.0] }
+    LineSound { name: "Tiny voice message", values: [0.0, 70.0, 100.0, 0.0, 40.0, 0.0, 0.0, 0.0] }
+    LineSound { name: "Stuttering call", values: [1.0, 25.0, 100.0, 2.5, 120.0, 1.0, 0.0, 0.0] }
+    LineSound { name: "Missing syllables", values: [1.0, 35.0, 100.0, 1.8, 90.0, 0.0, 0.0, 0.0] }
+    LineSound { name: "Taxi dispatch", values: [2.0, 86.0, 100.0, 0.0, 60.0, 0.0, 55.0, -12.6] }
+    LineSound { name: "Distant station", values: [2.0, 45.0, 80.0, 0.0, 60.0, 0.0, 90.0, -9.0] }
 ]

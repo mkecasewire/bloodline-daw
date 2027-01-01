@@ -4,7 +4,15 @@ test "bad line presets cover all three kinds and each control has help" {
     assert BADLINE == 60 && is_effect(BADLINE) && preset_count(BADLINE) == 6
     for i in 0..6u32 {
         let .Some(p) = preset(BADLINE, i) else { assert false; return }
-        assert p.values.len() == 7 && p.values[0] == (i / 2).to_f64()
-        for k in 0..7u32 { assert explain(BADLINE, k).is_some() }
+        assert p.values.len() == 8 && p.values[0] == (i / 2).to_f64()
+        for k in 0..8u32 { assert explain(BADLINE, k).is_some() }
     }
+    assert waits(BADLINE, 3).len() == 1
+    assert waits(BADLINE, 4).len() == 2
+    assert waits(BADLINE, 5).len() == 2
+    assert waits(BADLINE, 6).len() == 1
+    assert waits(BADLINE, 7).is_empty()
+    assert waits(THROW, THROW_PAUSE).len() == 1
+    assert waits(THROW, THROW_WAIT).len() == 1
+    assert waits(THROW, THROW_THRESHOLD).len() == 1
 }
