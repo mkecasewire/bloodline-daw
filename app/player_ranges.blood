@@ -1,0 +1,167 @@
+/// A player's range belongs to the open editor. It never changes the instrument or filters playback.
+namespace app;
+
+@derive(Copy, Eq)
+pub enum PlayerChoice { Auto, Off, Named { ix: u64 } }
+
+@derive(Copy, Eq)
+pub enum PlayerAction { Choose { choice: PlayerChoice }, Next, Octave }
+
+@derive(Copy, Eq)
+priv enum PlayerMark { Clear, Outside, Silent }
+
+/// The instrument a track suggests, and the keys the built-in sound can actually play.
+@derive(Copy)
+pub struct PlayerRange {
+    track: u32 = 0
+    choice: PlayerChoice = .Auto
+    found: Option<u64> = .None
+    low: i32 = 0
+    high: i32 = 127
+}
+
+fn Model.player_range(m: Model, track: u32, r: Roll) -> PlayerRange {
+    let p = PlayerRange { track, choice: if track == r.player.track { r.player.choice } else { .Auto } }
+    let .Some(t) = m.song.track(track) else { return p }
+    if !r.drums.is_empty() { return p }
+    if t.instrument is .Some(x) {
+        if catalog.is_drums(x.kind) || x.kind == catalog.KICK { return p }
+        if catalog.bloodsound_count(x.kind) > 0 && !x.params.is_empty() && catalog.bloodsound_at(x.kind, x.params[catalog.BS_INSTRUMENT.to_u64()].to_u64()) is .Some(s) {
+            p.low = s.low.to_i32()
+            p.high = s.high.to_i32()
+            p.found = notes.player_range(if x.kind == catalog.BS_PIANOS { "Piano" } else if s.id == "fuzz_bass" { "Bass guitar" } else { s.name })
+        } else {
+            let name = match x.kind {
+                catalog.PIANOFORTE | catalog.PIANO | catalog.EKEYS => "Piano"
+                catalog.BASSGUITAR => "Bass guitar"
+                catalog.ORGAN | catalog.PIPES => "Organ"
+                catalog.WINDS if !x.params.is_empty() && x.params[catalog.WINDS_MODEL.to_u64()] == 0.0 => "Flute"
+                _ => ""
+            }
+            if !name.is_empty() { p.found = notes.player_range(name) }
+        }
+    }
+    if p.found.is_none() { p.found = notes.player_range(t.name) }
+    p
+}
+
+priv fn PlayerRange.index(p: PlayerRange) -> Option<u64> {
+    match p.choice { .Auto => p.found, .Off => .None, .Named { ix } => .Some(ix) }
+}
+
+fn PlayerRange.mark(p: PlayerRange, pitch: i32) -> PlayerMark {
+    if p.choice is .Off { return .Clear }
+    if pitch < p.low || pitch > p.high { return .Silent }
+    if p.index() is .Some(i) {
+        let span = notes.PLAYER_RANGES[i]
+        if pitch < span.1 || pitch > span.4 { return .Outside }
+    }
+    .Clear
+}
+
+priv fn player_message(move action: PlayerAction) -> Msg { Msg.Roll { msg: .Player { action } } }
+
+priv fn player_button(mut v: ui.View<Msg>, r: Roll) {
+    let count = r.list.count({ n => r.player.mark(n.pitch) != .Clear })
+    value_button(mut v, "player", "Player range", if count > 0 { "Range $count" } else { "Range" }, if count > 0 { .On } else { .Plain },
+        KEYS_W - 1.0, ROLL_RULER_H - 1.0, ui.Font.aligned(10.5, 0, .Center), Msg.Roll { msg: .Open { menu: .Player { first: 0 } } })
+}
+
+priv fn draw_player_menu(mut v: ui.View<Msg>, r: Roll, first: u64) {
+    let cols = std.num.clamp(std.f64.floor((r.w - 12.0) / 136.0).to_u64(), 2, 5)
+    let rows = std.num.clamp(std.f64.floor(std.f64.max(1.0, (r.h - 8.0) / ITEM_H - 2.0)).to_u64(), 1, (notes.PLAYER_RANGES.len() + cols - 1) / cols)
+    let end = std.num.min(notes.PLAYER_RANGES.len(), first + cols * rows)
+    let w = cols.to_f64() * 136.0
+    let x = std.f64.min(0.0, r.w - FILES_W - w - 8.0)
+    let y = std.f64.clamp(r.h - (rows + 2).to_f64() * ITEM_H - 8.0, 0.0, ROLL_TOOLS_H + ROLL_RULER_H)
+    let silent = r.list.count({ n => r.player.mark(n.pitch) == .Silent })
+    let outside = r.list.count({ n => r.player.mark(n.pitch) == .Outside })
+    let title = if r.player.index() is .Some(i) {
+        let (name, low, from, to, high) = notes.PLAYER_RANGES[i]
+        "$name  ${r.note_names.pitch(low)}–${r.note_names.pitch(high)}   Easy ${r.note_names.pitch(from)}–${r.note_names.pitch(to)}"
+    } else if r.player.choice is .Off { "Player range off" } else { "Choose a player" }
+    roll_menu(mut v, x, y, w, rows + 2) { mut v =>
+        v.row("range", ui.Box { h: px(ITEM_H), align: .Center }) { mut v =>
+            roll_choice(mut v, 0, "Automatic", 92.0, r.player.choice is .Auto, player_message(.Choose { choice: .Auto }))
+            roll_choice(mut v, 1, "Off", 46.0, r.player.choice is .Off, player_message(.Choose { choice: .Off }))
+            write(mut v, title, 145.0, 4.0, w - 145.0, 16.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+        }
+        v.row("warnings", ui.Box { h: px(ITEM_H), align: .Center }) { mut v =>
+            let tally = if silent > 0 { "$silent silent, $outside outside" } else { "$outside outside range" }
+            write(mut v, tally, 6.0, 4.0, 134.0, 16.0, TEXT, ui.Font.sized(11.0, 0))
+            v.col("counts", ui.Box { w: px(140.0) }) { _ => () }
+            if silent + outside > 0 {
+                button(mut v, "next", "Next", .Plain, 50.0, 22.0, false, player_message(.Next))
+                button(mut v, "octave", "Move an octave", .Plain, 108.0, 22.0, false, player_message(.Octave))
+            }
+            if first > 0 || end < notes.PLAYER_RANGES.len() {
+                v.space()
+                let page = if end < notes.PLAYER_RANGES.len() { end } else { 0 }
+                button(mut v, "more", "More", .Plain, 58.0, 22.0, false, Msg.Roll { msg: .Open { menu: .Player { first: page } } })
+            }
+        }
+        for row in 0..rows { v.row_ix(row, ui.Box { h: px(ITEM_H) }) { mut v =>
+            let start = first + row * cols
+            for i in start..std.num.min(start + cols, end) {
+                let choice = PlayerChoice.Named { ix: i }
+                roll_choice(mut v, i, notes.PLAYER_RANGES[i].0, 136.0, r.player.choice == choice, player_message(.Choose { choice }))
+            }
+        } }
+    }
+}
+
+// At the trailing edge, away from the playing-style mark. A cross for silence, a bar with a dot otherwise.
+priv fn player_edge(mut v: ui.View<Msg>, mark: PlayerMark, right: f64, y: f64) {
+    if mark is .Clear { return }
+    block(mut v, right - 9.0, y + 1.0, 9.0, PITCH_H - 3.0, rgb(WHITE))
+    write(mut v, if mark is .Silent { "×" } else { "!" }, right - 9.0, y, 9.0, PITCH_H, if mark is .Silent { RED } else { TEXT }, ui.Font.aligned(12.0, ui.FACE_BOLD, .Center))
+}
+
+priv fn player_words(mark: PlayerMark) -> str {
+    match mark { .Silent => ", silent on this instrument", .Outside => ", outside player range", .Clear => "" }
+}
+
+fn Roll.player_action(mut r: Roll, action: PlayerAction) {
+    match action {
+        .Choose { choice } => r.player.choice = choice
+        .Next => {
+            // Visit all silent keys first, then the other warnings, then wrap.
+            let order: Vec<u64> = []
+            for mark in [PlayerMark.Silent, PlayerMark.Outside] {
+                for i in 0..r.list.len() { if r.player.mark(r.list[i].pitch) == mark { order.push(i) } }
+            }
+            if order.is_empty() { return }
+            let at = if order.find_index({ i => r.picked[i] }) is .Some(k) { (k + 1) % order.len() } else { 0 }
+            let n = r.list[order[at]]
+            r.pick_none()
+            r.go_to(n.start, n.pitch)
+            r.notice = if r.player.mark(n.pitch) is .Silent { "Silent on this instrument." } else { "Outside the player's range." }
+        }
+        .Octave => {
+            let before = r.list.clone()
+            let picked = r.picked.clone()
+            let changed: Vec<(notes.Note, bool)> = []
+            for n in before {
+                let pitch = n.pitch
+                if r.player.mark(pitch) != .Clear {
+                    for step in [12i32, -12] {
+                        let to = pitch + step
+                        if to >= 0 && to < PITCHES && r.player.mark(to) == .Clear && !r.is_silent(to) { pitch = to; break }
+                    }
+                }
+                changed.push((notes.Note { pitch, ..n }, pitch != n.pitch))
+            }
+            // Refuse the whole edit if the usual settlement would shorten or remove another note.
+            let safe = r.preview(move changed)
+            if safe { for i in 0..before.len() { if r.list[i].length != before[i].length { safe = false } } }
+            if !safe {
+                r.list = before
+                r.picked = picked
+                r.notice = "Moving an octave would overlap other notes."
+            } else if r.list == before {
+                r.picked = picked
+                r.notice = "No notes can reach the range in one octave."
+            } else { r.finish(before) }
+        }
+    }
+}

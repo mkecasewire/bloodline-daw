@@ -6,6 +6,8 @@ namespace app;
 pub enum SheetMsg {
     Open { id: u32 }
     Style { which: u64 }
+    Pitch { pitch: session.SheetPitch }
+    Concert
     Tuning { which: u64 }
     String { at: u64, by: i32 }
     Chords
@@ -14,6 +16,60 @@ pub enum SheetMsg {
 
 priv const STAFF_KINDS: [(str, session.SheetStaff); 4] = [("Notes", .Notes), ("Tablature", .Tab), ("Both", .Both), ("Drums", .Drums)]
 priv const SHEET_TUNINGS: [str; 5] = ["Guitar 6", "Drop D", "Guitar 7", "Bass 4", "Bass 5"]
+
+priv const SHEET_PITCHES: [(str, session.SheetPitch); 6] = [
+    ("Sounds as written", .Written), ("In B flat", .BFlat), ("In E flat", .EFlat)
+    ("In F", .F), ("Octave lower", .Lower), ("Octave higher", .Higher)
+]
+
+// A definite instrument first, then a name such as "French horn" on a MIDI or sampler track.
+priv fn sheet_program(m: Model, id: u32) -> Option<u8> {
+    let .Some(track) = m.song.track(id) else { return .None }
+    let name = track.name.clone()
+    if track.instrument is .Some(d) {
+        match d.kind {
+            catalog.PIANO | catalog.PIANOFORTE | catalog.EKEYS | catalog.BS_PIANOS => return .Some(0)
+            catalog.ORGAN | catalog.PIPES | catalog.BS_ORGANS => return .Some(16)
+            catalog.BASSGUITAR => return .Some(33)
+            catalog.STRUMMED => return .Some(25)
+            catalog.WINDS | catalog.STRINGS | catalog.FM | catalog.SAMPLED => name = "$name ${m.sound_label(d)}"
+            _ => if catalog.bloodsound_count(d.kind) > 0 && catalog.bloodsound_at(d.kind, d.params[0].to_u64()) is .Some(sound) {
+                name = sound.name.clone()
+            }
+        }
+    }
+    let lower = std.text.lower(name)
+    if lower.contains("piano") { return .Some(0) }
+    if lower.contains("organ") { return .Some(16) }
+    if lower.contains("harp") && !lower.contains("sharp") { return .Some(46) }
+    if lower.contains("clarinet") { return .Some(71) }
+    if lower.contains("trumpet") { return .Some(56) }
+    if lower.contains("alto sax") { return .Some(65) }
+    if lower.contains("horn") { return .Some(60) }
+    if lower.contains("bass") && !lower.contains("bassoon") { return .Some(33) }
+    if lower.contains("guitar") { return .Some(25) }
+    if lower.contains("piccolo") { return .Some(72) }
+    .None
+}
+
+priv fn sheet_pitch(p: session.SheetPart, program: Option<u8>) -> session.SheetPitch {
+    if p.pitch is .Some(x) { return x }
+    if p.staff is .Tab | .Both { return .Lower }
+    match program ?? 255 {
+        56 | 71 => .BFlat, 65 => .EFlat, 60 => .F, 25 | 33 => .Lower, 72 => .Higher, _ => .Written
+    }
+}
+
+priv fn sheet_interval(pitch: session.SheetPitch) -> score.Transpose {
+    match pitch {
+        .Written => score.Transpose {}
+        .BFlat => score.Transpose { chromatic: -2, diatonic: -1 }
+        .EFlat => score.Transpose { chromatic: -9, diatonic: -5 }
+        .F => score.Transpose { chromatic: -7, diatonic: -4 }
+        .Lower => score.Transpose { chromatic: -12, diatonic: -7 }
+        .Higher => score.Transpose { chromatic: 12, diatonic: 7 }
+    }
+}
 
 priv fn sheet_part(m: Model, id: u32) -> session.SheetPart {
     for p in m.song.project().sheet_choices().parts { if p.track == id { return p.clone() } }
@@ -36,6 +92,8 @@ pub fn on_sheet(mut m: Model, msg: SheetMsg) {
         .String { at, by } => if at < p.open.len() && (by == -1 || by == 1) {
             p.open[at] = std.num.clamp(p.open[at].to_i32() + by, 12, 103).to_u8()
         }
+        .Pitch { pitch } => p.pitch = .Some(pitch)
+        .Concert => sheet.concert = !sheet.concert
         .Chords => sheet.chords = !sheet.chords
         .Lyrics => sheet.singer = if sheet.singer == id { 0 } else { id }
         .Open { .. } => return
@@ -53,7 +111,7 @@ pub fn draw_sheet(mut v: ui.View<Msg>, m: Model, id: u32) {
     let p = sheet_part(m, id)
     let sheet = m.song.project().sheet_choices()
     let tab = p.staff is .Tab | .Both
-    let (w, h) = (456.0f64, if tab { 336.0f64 } else { 182.0f64 })
+    let (w, h) = (456.0f64, if tab { 440.0f64 } else { 286.0f64 })
     panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
         v.col("sheet", ui.Box { w: .Fill, h: .Fill, gap: 9.0, pad: ui.Insets.all(15.0) }) { mut v =>
             line(mut v, "title", "Sheet music for this track", 14.0, ui.FACE_SEMIBOLD, TEXT)
@@ -61,6 +119,18 @@ pub fn draw_sheet(mut v: ui.View<Msg>, m: Model, id: u32) {
                 for i in 0..STAFF_KINDS.len { v.col_ix(i, ui.Box {}) { mut v =>
                     button(mut v, "style", STAFF_KINDS[i].0, if p.staff == STAFF_KINDS[i].1 { .On } else { .Plain }, 102.0, 26.0, false, Msg.Sheet { msg: .Style { which: i } })
                 } }
+            }
+            if p.staff != .Drums {
+                let pitch = sheet_pitch(p, sheet_program(m, id))
+                for row in 0..2u64 {
+                    v.row_ix(20 + row, ui.Box { h: px(24.0), gap: 6.0 }) { mut v =>
+                        for i in 0..3u64 { v.col_ix(i, ui.Box {}) { mut v =>
+                            let (label, choice) = SHEET_PITCHES[row * 3 + i]
+                            button(mut v, "pitch", label, if pitch == choice { .On } else { .Plain }, 138.0, 24.0, false, Msg.Sheet { msg: .Pitch { pitch: choice } })
+                        } }
+                    }
+                }
+                button(mut v, "concert", "Concert pitch for all tracks", if sheet.concert { .On } else { .Plain }, 426.0, 24.0, false, Msg.Sheet { msg: .Concert })
             }
             if tab {
                 line(mut v, "tuning", "Choose a tuning or change each open string by a semitone.", 11.0, 0, TEXT)
@@ -96,16 +166,34 @@ pub fn draw_sheet(mut v: ui.View<Msg>, m: Model, id: u32) {
     }
 }
 
-// Choose a single guitar or bass staff before the score builder splits wide keyboard parts between the hands.
-priv fn prepare_sheet(m: Model, ids: [u32], mut song: midi.Song) {
+// Screen, print and MusicXML use the same parts and the same start beat.
+priv fn prepare_sheet(m: Model, ids: [u32], scope: MidiScope, from: f64, mut song: midi.Song) -> score.Options {
+    let options = score.Options {
+        title: m.song.project().name.clone(), first: m.first_of_sheet(scope, from)
+        sounding: m.song.project().sheet_choices().concert
+    }
+    for mark in m.song.project().markers {
+        if mark.beat >= from { song.markers.push(midi.Text { beat: mark.beat - from, text: mark.name.clone() }) }
+    }
+    if m.song.song_key() is .Some(k) {
+        // Relative major for each of the scales in session.SONG_SCALES.
+        let major = (k.tonic + [0u32, 3, 3, 3, 10, 8, 7, 5, 1, 0, 3, 3][k.scale.to_u64()]) % 12
+        let sharps = [0i8, -5, 2, -3, 4, -1, 6, 1, -4, 3, -2, 5][major.to_u64()]
+        song.keys.push(midi.Key { beat: 0.0, sharps, minor: (k.scale >= 1 && k.scale <= 3) || k.scale >= 10 })
+    }
     for i in 0..ids.len {
         let p = sheet_part(m, ids[i])
+        let program = sheet_program(m, ids[i])
+        options.intervals.push(sheet_interval(sheet_pitch(p, program)))
         if p.staff == .Drums { song.tracks[i].channel = DRUM_CHANNEL; continue }
         if song.tracks[i].channel == DRUM_CHANNEL { song.tracks[i].channel = 0 }
         if p.staff is .Tab | .Both {
             song.tracks[i].program = .Some(midi.Program { beat: 0.0, number: if p.open.len() < 6 { 33 } else { 25 } })
+        } else if program is .Some(number) {
+            song.tracks[i].program = .Some(midi.Program { beat: 0.0, number })
         }
     }
+    options
 }
 
 // The project keeps lyrics and other notes together, without times. Only include them when asked.
