@@ -15,7 +15,7 @@ pub fn draw_bs_bowed_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         for lit in m.lit_keys(d.track) { if lit { held = true; break } }
     }
     let stroke = if held || level > 0.01 { 28.0 * std.f64.sin(m.wood_time() * (3.0 + 6.0 * level)) } else { 0.0 }
-    block(mut v, 0.0, 0.0, 1060.0, 454.0, rgb(0x151b21))
+    block(mut v, 0.0, 0.0, 1060.0, 340.0, rgb(0x151b21))
     block(mut v, 16.0, 54.0, 1028.0, 280.0, rgb(0x263038))
     bs_names(mut v, m, x, 16.0, 14.0, 1028.0, 8)
     at_place(mut v, 11, 160.0, 54.0) { mut v =>
