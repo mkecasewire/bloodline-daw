@@ -2,9 +2,9 @@
 import { PACK_FOLDER, crcUpdate, deleteOldPacks, writeArchive } from './bundle.js'
 import { Engine } from './engine.js'
 import { createPool } from './stem-pool.js'
-import { breathe, changesAt, chunks, followedRow, followsChords, isPlayed, mixPlan, planBpm, planLanesEnd, planSamples, planSeconds, roleFor, wholePlan } from './wasm.js'
+import { alloc, breathe, changesAt, chunks, followedRow, followsChords, isPlayed, mixPlan, planBpm, planLanesEnd, planSamples, planSeconds, roleFor, wholePlan } from './wasm.js'
 import { broadcast, toFrame, wavHead, wavPlace } from './wav-place.js'
-import { MAX_EXPORT_FRAMES, convertChannels, encodeFile, exportFilename, holdsFloats } from './wav.js'
+import { MAX_EXPORT_FRAMES, convertChannels, encodeFile, exportFilename, holdsFloats, partsAtRate } from './wav.js'
 
 const BLOCK = 4096
 // Blocks between pauses, and in one piece of a file: a few milliseconds of work.
@@ -47,6 +47,7 @@ const encoder = new TextEncoder()
  * of equal length.
  *
  * - `module` is the compiled engine.wasm and `rate` the sample rate of the files.
+ * - `projectRate` is the rate at which the song plays. Like the mix, the stems are calculated at it and then converted, so that they add up.
  * - `saved` is the parsed JSON of `app_save`, for the names.
  * - `sample(id)` resolves to `{ rate, channels }`, or to nothing if the sample is missing. Workers keep the channels.
  * - `format` is that of `encodeFile`, and `rate` one that it can have. `bitrate` is for MP3, Opus and AAC. Files that are not WAV are
@@ -70,7 +71,7 @@ const encoder = new TextEncoder()
  */
 export async function exportStems(
   {
-    module, rate, plan, saved, sample, format = 'wav', bits: wanted = 24, bitrate = 192000, range = 'song', clipsEnd = 0, tracks = 'heard', effects = true, groups = false, place = null,
+    module, rate, projectRate = rate, plan, saved, sample, format = 'wav', bits: wanted = 24, bitrate = 192000, range = 'song', clipsEnd = 0, tracks = 'heard', effects = true, groups = false, place = null,
     room = () => 1, budget = 0, start, scratch, workerTimeoutMs = WORKER_TIMEOUT_MS,
   },
   onProgress = () => {},
@@ -85,7 +86,11 @@ export async function exportStems(
   const base = Math.round(to * rate) - Math.round(from * rate)
   if (!(base > 0)) throw Error('There is nothing to export yet')
   // Where playback stops, and only what still rings goes on.
-  const stop = range === 'song' ? Math.max(base, Math.round(Math.min(planLanesEnd(plan), to + LANES_TAIL_SECONDS) * rate)) : base
+  const stopAt = (rate, base) => range === 'song' ? Math.max(base, Math.round(Math.min(planLanesEnd(plan), to + LANES_TAIL_SECONDS) * rate)) : base
+  const stop = stopAt(rate, base)
+  const ownRate = projectRate !== rate && partsAtRate(projectRate, rate) ? projectRate : rate
+  const ownBase = ownRate === rate ? base : Math.round((to - from) * ownRate)
+  const own = { rate: ownRate, base: ownBase, stop: stopAt(ownRate, ownBase) }
   const song = readSong(plan, saved.project.tracks)
   if (tracks === 'all') for (const track of song.tracks) track.row[3] = 1
   if (!effects) {
@@ -102,7 +107,7 @@ export async function exportStems(
       track.sends = track.sends.filter((send) => send === one || !song.routes.has(send.to))
     }
   }
-  const stems = listStems(song, lateTracks(song, () => new Engine(module, rate)), { effects, groups, extension: exportFilename('', format).split('.').pop() })
+  const stems = listStems(song, lateTracks(song, () => new Engine(module, ownRate)), { effects, groups, extension: exportFilename('', format).split('.').pop() })
   if (!stems.length) throw Error('No track can be heard, so there are no stems to export')
   const uneven = unevenGroups(song, stems)
   const bare = song.tracks.filter((track) => track.row[4] === GROUP && track.row[3] && track.clips.length).map(({ name }) => name)
@@ -141,9 +146,9 @@ export async function exportStems(
     if (now > reported) onProgress((reported = now))
   }
 
-  const shape = { module, rate, bits, from, base, stop, rings: range === 'song' }
+  const shape = { module, rate, bits, from, base, stop, own, rings: range === 'song' }
   const pool = createPool({ song: shape, here: createRenderer({ ...shape, sample, signal }), sample, room, budget, start, timeoutMs: workerTimeoutMs })
-  const weigh = weights(saved, rate, stop)
+  const weigh = weights(saved, own.rate, own.stop)
 
   /** One pass over a stem, for which it holds `more` bytes than its recordings. `work` gets a renderer, the stem and a function for its progress. */
   async function pass(i, first, work, getExtra, more = 0) {
@@ -384,13 +389,16 @@ function weights(saved, rate, frames) {
 
 /**
  * Renders stems from second `from` for `base` frames, one at a time. If the song `rings` it is stopped after `stop` frames and may
- * go on for a while. `sample(id)` resolves to `{ rate, channels }`, or to nothing if the sample is missing. With `lean`, memory
+ * go on for a while. `own` has the same three numbers at the rate at which the engine plays, if that is another. `sample(id)` resolves to `{ rate, channels }`, or to nothing if the sample is missing. With `lean`, memory
  * that a large stem needed is let go afterwards.
  *
  * A stem is `{ track, words }`, its name and its plan. Both ways resolve to an object with the ids of `missing` samples.
  */
-export function createRenderer({ module, rate, bits, from, base, stop, rings, sample, signal, lean = false }) {
-  let engine = new Engine(module, rate)
+export function createRenderer({ module, rate, bits, from, base, stop, own = { rate, base, stop }, rings, sample, signal, lean = false }) {
+  const longest = rings ? base + MAX_TAIL_SECONDS * rate : base
+  let engine = new Engine(module, own.rate)
+  // Brings what the engine plays to the rate of the file.
+  let down = null
   let missing = []
 
   async function pause() {
@@ -401,10 +409,12 @@ export function createRenderer({ module, rate, bits, from, base, stop, rings, sa
   /** Leaves the engine playing one stem from the start of the range, holding only that stem's samples. */
   async function prepare({ track, words }) {
     missing = []
+    down?.close()
+    down = null
     // A new handle forgets the samples and the position of the stem before.
     engine.x.bl_close(engine.handle)
-    if (lean && engine.x.memory.buffer.byteLength > LEAN_BYTES) engine = new Engine(module, rate)
-    else engine.handle = engine.x.bl_open(rate)
+    if (lean && engine.x.memory.buffer.byteLength > LEAN_BYTES) engine = new Engine(module, own.rate)
+    else engine.handle = engine.x.bl_open(own.rate)
     for (const id of planSamples(words)) {
       const found = await sample(id)
       signal?.throwIfAborted()
@@ -412,7 +422,7 @@ export function createRenderer({ module, rate, bits, from, base, stop, rings, sa
         missing.push(id)
         continue
       }
-      const channels = await convertChannels(engine.x, found.channels, found.rate, rate, signal)
+      const channels = await convertChannels(engine.x, found.channels, found.rate, own.rate, signal)
       if (!engine.begin(id, channels.length, channels[0].length)) throw Error(`"${track}" holds too much audio to export`)
       for (const { at, parts } of chunks(channels)) {
         engine.write(id, at, parts)
@@ -424,12 +434,18 @@ export function createRenderer({ module, rate, bits, from, base, stop, rings, sa
     if (!engine.x.bl_play(engine.handle, from)) throw Error('The engine refused the range')
     // Effects may work a little behind the timeline. Leaving that out keeps the files together.
     for (let early = engine.x.bl_latency(engine.handle); early > 0; early -= BLOCK) engine.render(Math.min(BLOCK, early))
+    if (own.rate !== rate) down = openDown(engine, { rate, longest, own, rings })
   }
 
   /** Renders up to `limit` and calls `use(left, right, at)` for each block. Returns the frames rendered. */
   function renderSlice(at, limit, use) {
     const end = Math.min(limit, at + BLOCK * BLOCKS_PER_SLICE)
-    for (let i = at; i < end;) {
+    for (let i = at; down && i < end; i += BLOCK) {
+      const size = Math.min(BLOCK, end - i)
+      down.read(size)
+      use(down.left, down.right, i)
+    }
+    for (let i = at; !down && i < end;) {
       const size = Math.min(BLOCK, (i < stop ? Math.min(end, stop) : end) - i)
       engine.render(size)
       use(engine.left, engine.right, i)
@@ -443,7 +459,6 @@ export function createRenderer({ module, rate, bits, from, base, stop, rings, sa
   return {
     /** Finds the highest `peak`, and how many `frames` it takes to the last sound. */
     async scan(stem, report) {
-      const longest = rings ? base + MAX_TAIL_SECONDS * rate : base
       let peak = 0
       let frames = 0
       let cachedFrames = 0
@@ -455,7 +470,7 @@ export function createRenderer({ module, rate, bits, from, base, stop, rings, sa
       const inter = writer ? new Float32Array(BLOCK * BLOCKS_PER_SLICE * 2) : null
       await prepare(stem)
       try {
-        for (let at = 0; at < stop || (at < longest && engine.x.bl_ringing(engine.handle));) {
+        for (let at = 0; at < stop || (at < longest && (down ? down.rings(at) : engine.x.bl_ringing(engine.handle)));) {
           let packed = 0
           at += renderSlice(at, at < stop ? stop : longest, (left, right, start) => {
             for (let i = 0; i < left.length; i++) {
@@ -564,6 +579,60 @@ export function createRenderer({ module, rate, bits, from, base, stop, rings, sa
       while (kept < frames) keep(...[0, 1].map(() => new Float32Array(Math.min(BLOCK, frames - kept))))
       const { parts, mime } = await encodeFile(engine.x, { blocks, frames, peak: 1 / gain }, rate, { ...as, bits }, (part) => report(0.5 + part / 2), signal)
       return { blob: new Blob(parts, { type: mime }), missing }
+    },
+  }
+}
+
+/**
+ * Converts what an engine plays from `own.rate` to `rate` while it plays, with the filter that the mix goes through. Like the mix, a
+ * range is silent outside. `left` and `right` hold what `read` made.
+ */
+function openDown(engine, { rate, longest, own, rings }) {
+  const { x } = engine
+  const total = rings ? Math.ceil((longest * own.rate) / rate) + 1 : own.base
+  const handle = x.bl_resample_open(own.rate, rate, BigInt(total), 2, 0)
+  if (!handle) throw Error(`Sound cannot go from ${own.rate} to ${rate} Hz`)
+  const out = [alloc(x, BLOCK * 4), alloc(x, BLOCK * 4)]
+  // The frames that the engine has played, how many of its last block are still to convert, and where the last sound ended.
+  let played = 0
+  let left = 0
+  let sounded = 0
+
+  /** Hands over the next frames. False at the end. */
+  function feed() {
+    if (!left) {
+      left = Math.min(BLOCK, (played < own.stop ? own.stop : total) - played)
+      if (!left) return false
+      if (rings && x.bl_ringing(engine.handle)) sounded = played + left
+      engine.render(left)
+      played += left
+      // A whole song stops where the mix does, and rings on.
+      if (rings && played === own.stop) x.bl_stop(engine.handle)
+    }
+    const at = 4 * (engine.left.length - left)
+    const fed = Number(x.bl_resample_feed(handle, engine.leftPtr + at, left, engine.rightPtr + at, left))
+    left -= fed
+    return fed > 0
+  }
+
+  return {
+    left: null,
+    right: null,
+    read(count) {
+      let done = 0
+      for (let got = 1; done < count && (got || feed()); done += got) {
+        got = Number(x.bl_resample_read(handle, out[0] + 4 * done, count - done, out[1] + 4 * done, count - done))
+      }
+      ;[this.left, this.right] = out.map((ptr) => new Float32Array(x.memory.buffer, ptr, count))
+      // Rounding can leave the last frame silent.
+      this.left.fill(0, done)
+      this.right.fill(0, done)
+    },
+    /** Whether there is sound from frame `at` of the file on. The engine is a little ahead. */
+    rings: (at) => !!x.bl_ringing(engine.handle) || (at * own.rate) / rate < sounded,
+    close() {
+      for (const ptr of out) x.blood_free(ptr, BLOCK * 4)
+      x.bl_resample_close(handle)
     },
   }
 }

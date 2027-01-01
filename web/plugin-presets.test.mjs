@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { acceptedState, presetPlugin, readPreset, writePreset } from './plugin-presets.js'
+import { acceptedState, presetPlugin, readPreset, soundOf, writePreset } from './plugin-presets.js'
 
 const plugin = { id: '56535441424344' + '01'.repeat(9), name: 'Organ' }
 const state = Uint8Array.of(0, 255, 10, 42)
@@ -60,4 +60,30 @@ test('wrong and ambiguous plugins never open, damaged sizes never yield state', 
     bytes[bank ? 159 : 59]++
     assert.throws(() => readPreset(bytes, bank ? 'Bad.fxb' : 'Bad.fxp'), /damaged/)
   }
+})
+
+test('messages name the plugin of a sound and never show its code', () => {
+  const saved = writePreset(plugin.id, state)
+  const info = Buffer.from('<?xml version="1.0"?><MetaInfo><Attr id="PlugInName" value="Keys &amp; Pipes" type="string"></Attr></MetaInfo>')
+  const list = 52
+  const bytes = new Uint8Array(saved.length + info.length + 20)
+  bytes.set(saved.subarray(0, list))
+  bytes.set(info, list)
+  bytes.set(saved.subarray(list), list + info.length)
+  const view = new DataView(bytes.buffer)
+  view.setBigUint64(40, BigInt(list + info.length), true)
+  view.setUint32(list + info.length + 4, 2, true)
+  const row = saved.length + info.length
+  bytes.set(Buffer.from('Info'), row)
+  view.setBigUint64(row + 4, BigInt(list), true)
+  view.setBigUint64(row + 12, BigInt(info.length), true)
+
+  const preset = readPreset(bytes, 'Bright.vstpreset')
+  assert.equal(soundOf(preset), '“Bright” from the plugin Keys & Pipes')
+  const old2 = readPreset(old(false), 'One.fxp')
+  assert.equal(soundOf(old2, [plugin]), '“Swells” from the plugin Organ')
+  assert.equal(soundOf(old2), '“Swells”')
+  assert.throws(() => presetPlugin(preset.id, [], soundOf(preset)), { message: 'Missing VST3 plugin for “Bright” from the plugin Keys & Pipes. Install it and scan again in Preferences.' })
+  const twin = { id: plugin.id.slice(0, -1) + '3', name: 'Organ 2' }
+  assert.throws(() => presetPlugin(old2.id, [plugin, twin], soundOf(old2)), { message: 'Several plugins match “Swells”: Organ, Organ 2. Use a .vstpreset for the exact plugin.' })
 })

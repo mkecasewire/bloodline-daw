@@ -27,10 +27,59 @@ pub fn Session.set_video(mut s: Session, name: str, size: f64, start: f64) -> bo
     finish(mut s, move before)
 }
 
-/// Moves the video. False without one, or for a place off the timeline.
+/// Moves the video, and with it its sound as long as that lies whole where the video began, in one undo step. Sound that was moved or
+/// cut stays, and so does what a frozen track, a lock or another clip in the way holds; see `film_sound_left`. False without a
+/// video, or for a place off the timeline.
 pub fn Session.move_video(mut s: Session, start: f64) -> bool {
     let .Some(v) = s.p.video.clone() else { return false }
-    s.set_video(v.name, v.size, start)
+    let along = [c.id for c in s.p.clips if (c.start - v.start).abs() <= TOUCH && whole_film_sound(s, v, c)]
+    s.begin()
+    if !s.set_video(v.name, v.size, start) { s.cancel(); return false }
+    for id in along {
+        if s.room_for(id, start) && !s.set_clip_starts([(id, start)]) {
+            // It stays, which is no refusal of the whole step.
+            s.refused = false
+            s.stopped_by = .None
+        }
+    }
+    s.commit()
+    true
+}
+
+/// Whether sound that may belong to the video lies away from its picture.
+pub fn Session.film_sound_left(s: Session) -> bool {
+    let .Some(v) = s.p.video.clone() else { return false }
+    s.p.clips.view_of().any({ c => possible_film_sound(s, v, c) && (s.p.bpm.between(v.start, c.start) - c.offset).abs() > FILM_SLACK })
+}
+
+// The name that the sound of a video gets: that of the file without its ending.
+priv fn film_sound_name(v: Video) -> str {
+    let end = v.name.rfind(".") ?? 0
+    if end == 0 { v.name.clone() } else { v.name[0..end].clone() }
+}
+
+// A matching name is enough for a warning after reopening, never for moving music.
+priv fn possible_film_sound(s: Session, v: Video, c: Clip) -> bool {
+    if is_film_sound(s, v, c) { return true }
+    c.tempo != NOTE_TEMPO && s.track(c.track) is .Some(t) && t.name == v.name
+}
+
+priv fn is_film_sound(s: Session, v: Video, c: Clip) -> bool {
+    s.film_sounds.view_of().any({ x => x.0 == c.id && x.1 == c.track && x.2 == c.sample && x.3 == v.name && x.4 == v.size })
+}
+
+priv fn whole_film_sound(s: Session, v: Video, c: Clip) -> bool {
+    if c.offset != 0.0 || !is_film_sound(s, v, c) { return false }
+    let .Some(length) = source_length(s.samples, s.lists, c.sample) else { return false }
+    c.dur >= length - MIN_CLIP_S
+}
+
+// Whether a clip can begin at a beat without covering another on its track.
+priv fn Session.room_for(s: Session, id: u32, start: f64) -> bool {
+    let .Some(c) = s.clip(id).cloned() else { return false }
+    let moved = Clip { start, ..c }
+    let end = moved.end(s.p.bpm)
+    !s.p.clips.view_of().any({ x => x.id != id && x.track == moved.track && x.start < end - TOUCH && x.end(s.p.bpm) > start + TOUCH })
 }
 
 /// Has the time that is shown for the video begin elsewhere, such as at 36000 for 10:00:00:00. False without a video, and for a time
@@ -60,7 +109,13 @@ pub fn Session.add_video_sound(mut s: Session, sample: u32) -> Option<u32> {
     let .Some(v) = s.p.video.clone() else { return .None }
     s.begin()
     let made: Option<u32> = if s.add_track(v.name) is .Some(track) { s.add_clip(track, sample, v.start) } else { .None }
-    if made.is_some() { s.commit() } else { s.cancel() }
+    // The recording may have been in the song before, under another name.
+    if made is .Some(id) && clip_index(s.p, id) is .Some(i) { s.p.clips[i].name = film_sound_name(v) }
+    if made is .Some(id) && s.clip(id) is .Some(c) {
+        let track = c.track
+        s.commit()
+        s.film_sounds.push((id, track, sample, v.name.clone(), v.size))
+    } else { s.cancel() }
     made
 }
 

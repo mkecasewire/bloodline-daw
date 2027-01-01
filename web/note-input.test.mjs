@@ -579,6 +579,36 @@ test('computer keyboard is off by default and maps two physical rows across keyb
   assert.equal(active.size, 0)
 })
 
+test('the keys go on playing in the window of an instrument, in time, until it closes', () => {
+  const { input, notes, active } = setup()
+  const page = Object.assign(new EventTarget(), { performance: { timeOrigin: performance.timeOrigin + 400 } })
+  const stop = input.listen(page)
+  const press = (type, code, timeStamp) => {
+    const event = makeKeyEvent(type, { code, timeStamp })
+    page.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+  assert.equal(press('keydown', 'KeyA', 600), false)
+  input.setKeyboardEnabled(true)
+  // That page began 400 ms later, so its 600 ms are the 1000 ms of the song's page.
+  assert.equal(press('keydown', 'KeyA', 600), true)
+  press('keyup', 'KeyA', 700)
+  assert.deepEqual(notes.map((n) => [n.type, n.pitch, n.time]), [['on', 60, 10], ['off', 60, 10.1]])
+
+  press('keydown', 'KeyS', 800)
+  page.dispatchEvent(makeTimedEvent('blur', 900))
+  assert.equal(active.size, 0)
+  press('keydown', 'KeyD', 1000)
+  assert.equal(active.size, 1)
+  stop()
+  assert.equal(active.size, 0)
+  press('keydown', 'KeyA', 1100)
+  assert.equal(active.size, 0)
+  // The song's own page plays as before.
+  win.dispatchEvent(makeKeyEvent('keydown', { code: 'KeyA', timeStamp: 1600 }))
+  assert.equal(active.size, 1)
+})
+
 test('R and Shift+R reach the app, but not the browser shortcuts with Ctrl', () => {
   const code = (more) => shortcutCode({ code: 'KeyR', key: 'r', ...more }, readShortcuts('0 114 0\n2 114 0'))
   assert.deepEqual([code(), code({ key: 'R', shiftKey: true }), code({ ctrlKey: true }), code({ key: 'R', ctrlKey: true, shiftKey: true })], [114, 114, 0, 0])

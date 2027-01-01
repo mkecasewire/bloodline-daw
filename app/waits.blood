@@ -21,7 +21,7 @@ priv fn waited_name(name: str) -> str {
 }
 
 priv fn waited_value(names: NoteNames, x: session.Device, index: u32, p: catalog.Param, value: f64) -> str {
-    if p.whole && p.max == 1.0 { return if value == 0.0 { "off" } else { "on" } }
+    if p.whole && p.max == 1.0 && !names_two(p) { return if value == 0.0 { "off" } else { "on" } }
     if !is_chosen(p) { return setting_text(names, p, value) }
     let word = note_choice(names, x, index, value) ?? choice_text(names, x.kind, index, value)
     if word == "Off" { "off" } else { word }

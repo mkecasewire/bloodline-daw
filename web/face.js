@@ -83,6 +83,8 @@ async function startFace() {
     event.stopImmediatePropagation()
     if (!event.repeat) link.action(3)
   }, true)
+  // Before the app's own keys, so that a key that is a note never becomes a shortcut.
+  link.listen(window)
   if (floating) {
     find('header').onpointerdown = e => {
       if (!e.button && !e.target.closest('button')) link.move(e.currentTarget, e)
