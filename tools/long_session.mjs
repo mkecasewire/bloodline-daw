@@ -77,7 +77,7 @@ export async function sessionServer(dist) {
   await instrument('wasm.js', 'x.__wasm_call_ctors()', '  globalThis.rememberModule?.(x)')
   files.set('/wasm.js', `(${watchModules})();\n` + files.get('/wasm.js'))
   // Word 4 is loop_on in both plan versions. Recording runs with the loop off.
-  await instrument('worklet.js', 'const code = this.engine.plan(message.words)', `
+  await instrument('worklet.js', 'const code = this.engine.plan(message.words, true)', `
         if (!code) this.loopOn = message.words[4] === 1`)
   await instrument('worklet.js', 'right.set(this.engine.right)', '      countLoop(this, left, right)')
   await instrument('worklet.js', "const state = { type: 'state',", `
