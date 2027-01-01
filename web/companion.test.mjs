@@ -91,13 +91,13 @@ test('a second input crosses behind the first, and only stereo comes back', asyn
   const companion = await connectCompanion({
     Socket: fake((message, reply) => {
       const [re, word] = typeof message === 'string' ? message.split(' ') : []
-      if (word === 'hello') return reply(JSON.stringify({ re: Number(re), version: 1, paired: true, sides: true }))
+      if (word === 'hello') return reply(JSON.stringify({ re: Number(re), version: 1, paired: true, sides: true, shortBars: true }))
       if (word) return sent.push(message.slice(re.length + 1)), reply(JSON.stringify({ re: Number(re), side: true }))
       sent.push(new DataView(message.slice(0)))
       reply(message.slice(0, 48 + 16))
     }),
   })
-  assert.equal(companion.sides, true)
+  assert.deepEqual([companion.sides, companion.shortBars, companion.hands], [true, true, false])
   await companion.listen(3, true)
   const side = [new Float32Array([5, 6]), new Float32Array([7, 8])]
   const out = await companion.process(3, { left: new Float32Array([1, 2]), right: new Float32Array([3, 4]), side, at: 0, bpm: 120, beatsPerBar: 4, moves: [{ at: 1, setting: 9, value: 0.5 }] })
