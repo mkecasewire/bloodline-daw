@@ -454,11 +454,7 @@ priv fn draw_strip_still(mut v: ui.View<Msg>, m: Model, ix: u64, w: f64) {
             letter_button_with(mut v, "mute", "Mute ${t.name}", if sends || narrow { "M" } else { "Mute" }, if t.mute { .Muted } else { .Plain }, if sends || !narrow { half } else { w - 7.0 }, 23.0, Msg.ToggleMute { id }) { mut v =>
                 teach(mut v, m, .Mute, if t.mute { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
             }
-            if sends {
-                letter_button_with(mut v, "solo", "Solo ${t.name}", "S", if t.solo { .On } else { .Plain }, half, 23.0, Msg.ToggleSolo { id }) { mut v =>
-                    teach(mut v, m, .Solo, if t.solo { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
-                }
-            }
+            if sends { solo_button(mut v, m, t, half, 23.0) }
             if !narrow { side_button(mut v, m, id, t.name, half, 23.0) }
         }
     }

@@ -6,6 +6,9 @@ import { pull } from './wasm.js'
 // Keep at most one set for reopening. Switching instruments releases it.
 let previousPictures
 const PLACE = 'bloodline-face'
+// The smallest texts of a front are 11 pixels high. Below this size they cannot be read.
+const READABLE = 0.7
+const TOOLBAR = 36, KEYS = 64
 const FRONT = /^(step_surface|edit_surface|read_surface_\w+|app_cursor|app_pointer|app_held|app_face_(info|action|waits|keys|layout|bar|drip\w*))$/
 
 /** Restore the song even when the window's read, edit or step fails. A retired page must never close a newer surface. */
@@ -65,21 +68,24 @@ export function drag(node, event, move, end) {
 }
 
 /** Opens a face or brings the existing one to the front. */
-export function openFace(ui, device, { reduced = false, onAppError, update, press, listen, automatic = false } = {}) {
+export function openFace(ui, device, { reduced = false, onAppError, update, press, listen, say, automatic = false } = {}) {
   if (window.faceLink) {
     if (automatic && window.faceLink.pinned) return
     return window.faceLink.show(device, !automatic)
   }
   const { exports: x, handle } = ui
-  // Leave the transport, track heads and the panel accessible on the first opening.
-  const space = automatic && x.app_face_space(handle)
-  const top = Math.floor(space / 2 ** 32)
-  const wide = (space >>> 16) - 8, tall = (space & 65535) - 8
-  if (automatic) {
-    const size = x.app_face_size(handle, device)
-    const width = size >>> 16, height = size & 65535
-    if (!width || wide < 360 || tall < 100 + Math.ceil(360 * height / width)) return
+  function fitsAutomatically(size) {
+    if (!size) return false
+    if (besidePanel(size >>> 16, size & 65535, TOOLBAR) >= READABLE) return true
+    // The first notice can be covered by the message about keeping songs.
+    const places = saved(), told = places.told ?? 0
+    if (told < 2) {
+      say?.('There is too little room for the instrument to open its window by itself. Click Window to open it.')
+      store({ ...places, told: told + 1 })
+    }
+    return false
   }
+  if (automatic && !fitsAutomatically(x.app_face_size(handle, device))) return
   let opener = document.activeElement, enter = !automatic
   const frame = document.createElement('iframe')
   frame.id = 'face'
@@ -155,7 +161,7 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
       ui.wake()
     },
     keys() {
-      link.hidden = !link.hidden
+      link.hidden = place.hidden = !link.hidden
       if (!link.hidden) ui.wake()
       if (!popped) fit()
       keep()
@@ -164,7 +170,7 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
       if (popped) return
       put(resize ? resized(bounds, 'se', dx, dy, link.size, chrome(), limit())
         : { ...bounds, left: bounds.left + dx, top: bounds.top + dy })
-      keep()
+      keep(true)
     },
     move(node, event, corner) {
       const start = bounds
@@ -172,7 +178,7 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
         const dx = e.screenX - event.screenX, dy = e.screenY - event.screenY
         put(corner ? resized(start, corner, dx, dy, link.size, chrome(), limit())
           : { ...start, left: start.left + dx, top: start.top + dy })
-      }, keep)
+      }, () => keep(bounds !== start))
     },
     detach() {
       enter = true
@@ -201,6 +207,7 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
       if (window.faceLink !== link) return
       window.faceLink = undefined
       window.removeEventListener?.('keydown', escape, { capture: true })
+      window.removeEventListener?.('resize', resize)
       clearInterval(watch)
       const page = child
       const returning = document.activeElement === frame || popped
@@ -212,6 +219,16 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
       if (!reason) ui.wake()
       if (returning && !reason) link.song()
     },
+  }
+
+  // The transport, the track heads and the panel stay free of a window that opened by itself.
+  function space() {
+    const packed = x.app_face_space(handle)
+    return { top: Math.floor(packed / 2 ** 32), wide: (packed >>> 16) - 8, tall: (packed & 65535) - 8 }
+  }
+  function besidePanel(width, height, above) {
+    const { wide, tall } = space()
+    return Math.min(1, wide / width, (tall - above) / height)
   }
 
   // The song paints its questions in the canvas. Keep the same browsing context, keys and
@@ -254,7 +271,6 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
     const [id, kind, track] = ids.split(' ').map(Number)
     if (kind !== info?.kind) {
       place = saved()[kind] ?? {}
-      link.hidden = !!place.hidden
       const size = x.app_face_size(handle, id)
       link.size = { width: size >>> 16, height: size & 65535 }
       if (!popped) fit()
@@ -264,7 +280,7 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
     frame.title = name + ' instrument window'
     child.title(name, sound.join(' '))
   }
-  function chrome() { return link.hidden ? 36 : 100 }
+  function chrome() { return link.hidden ? TOOLBAR : TOOLBAR + KEYS }
   function limit() { return Math.min((innerWidth - 8) / link.size.width, (innerHeight - chrome() - 8) / link.size.height) }
   function put(box) {
     const left = Math.max(0, Math.min(innerWidth - box.width, box.left))
@@ -273,28 +289,40 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
     for (const [name, value] of Object.entries(bounds)) frame.style[name] = value + 'px'
   }
   function fit() {
+    const { width: w, height: h } = link.size
     const first = automatic && place?.scale == null
-    const scale = first
-      ? Math.min(1, wide / link.size.width, (tall - chrome()) / link.size.height)
-      : Math.max(0.1, Math.min(place?.scale || 1, limit()))
-    const width = Math.round(link.size.width * scale), height = Math.round(link.size.height * scale) + chrome()
-    put({
-      left: place?.left ?? ((first ? wide + 8 : innerWidth) - width) / 2,
-      top: place?.top ?? (first ? top + 4 : 60),
-      width, height,
-    })
+    const room = () => first ? besidePanel(w, h, chrome()) : Math.min(1, limit())
+    // The keys of the window make way before its texts get too small, unless the person chose.
+    link.hidden = place?.hidden ?? false
+    if (place?.hidden == null) link.hidden = room() < READABLE
+    const scale = Math.max(0.1, Math.min(place?.scale || Math.max(READABLE, room()), limit()))
+    const width = Math.round(w * scale), height = Math.round(h * scale) + chrome()
+    const { top, wide } = first ? space() : { top: 56, wide: innerWidth - 8 }
+    put({ left: place?.left ?? (wide + 8 - width) / 2, top: place?.top ?? top + 4, width, height })
   }
-  function keep() {
+  // The window comes back inside a smaller page, and returns to where it was put in a larger one.
+  function resize() {
+    if (popped || !bounds) return
+    fit()
+    ui.wake()
+  }
+  function store(places) {
+    try { localStorage.setItem(PLACE, JSON.stringify(places)) } catch { /* Storage can be unavailable. */ }
+  }
+  // Only what the person chose is kept. Otherwise a window that was small for want of room would stay small.
+  function keep(moved = false) {
     if (!place || !info) return
-    place.hidden = link.hidden
     if (popped && !popped.closed) {
       const { screenX: left, screenY: top, innerWidth: width, innerHeight: height } = popped
       if (place.popup && left === place.popup.left && top === place.popup.top && width === place.popup.width && height === place.popup.height) {
-        if (saved()[info.kind]?.hidden === link.hidden) return
+        if (saved()[info.kind]?.hidden === place.hidden) return
       }
       place.popup = { left, top, width, height }
-    } else if (!popped) Object.assign(place, { left: bounds.left, top: bounds.top, scale: bounds.width / link.size.width })
-    try { localStorage.setItem(PLACE, JSON.stringify({ ...saved(), [info.kind]: place })) } catch { /* Storage can be unavailable. */ }
+    } else if (moved) {
+      Object.assign(place, { left: bounds.left, top: bounds.top, scale: bounds.width / link.size.width })
+      if (link.hidden) place.hidden = true
+    }
+    store({ ...saved(), [info.kind]: place })
   }
   function release() {
     keep()
@@ -325,6 +353,9 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
     }
     const size = x.app_face_size(handle, id)
     if (!size) return link.close()
+    // Following a different track can need much more room than the first front.
+    if (!popped && link.size && !focus && !fitsAutomatically(size)) return link.close()
+    automatic = !focus
     release()
     device = id
     selected = x.app_face_selected(handle)
@@ -339,6 +370,7 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
     if (focus) popped?.focus()
   }
   window.addEventListener?.('keydown', escape, { capture: true })
+  window.addEventListener?.('resize', resize)
   show(device, !automatic)
 }
 
