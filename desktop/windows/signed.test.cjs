@@ -5,7 +5,7 @@ const { tmpdir } = require('node:os')
 const { join } = require('node:path')
 const unsigned = require('../builder.json')
 const { sign, signWith } = require('./sign.cjs')
-const { signed } = require('./signed.cjs')
+const { ADOPTED, signed } = require('./signed.cjs')
 
 const env = {
   WINDOWS_SIGNING_ENDPOINT: 'https://endpoint.invalid',
@@ -20,9 +20,19 @@ test('only the release build signs, and otherwise it is the same build', () => {
   const { forceCodeSigning, publish, win: { signExts, signtoolOptions, ...win }, ...rest } = signed(env)
   assert.equal(forceCodeSigning, true)
   assert.equal(publish.provider, 'generic')
-  assert.deepEqual(signExts, ['!elevate.exe'])
+  assert.deepEqual(signExts, ADOPTED)
   assert.deepEqual(signtoolOptions, { sign, signingHashAlgorithms: ['sha256'], publisherName: 'CN=A Publisher' })
   assert.deepEqual({ ...rest, win: { ...win, signExecutable: false } }, unsigned)
+})
+
+test('files of others are signed by whole name, and the check after installing expects the same ones', () => {
+  assert.ok(ADOPTED.every(name => /^[\w-]+\.(exe|dll)$/.test(name)))
+  for (const name of ['d3dcompiler_47.dll', 'onnxruntime.dll', 'DirectML.dll', 'msvcp140.dll', 'vcruntime140.dll']) {
+    assert.ok(!ADOPTED.some(one => name.endsWith(one)), name)
+  }
+  const workflow = readFileSync(join(__dirname, '../../.github/workflows/windows-release.yml'), 'utf8')
+  const list = workflow.match(/\$adopted = (.*) \|/)[1]
+  assert.deepEqual([...list.matchAll(/'(?:resources\\)?([^']+)'/g)].map(found => found[1]), ADOPTED)
 })
 
 test('a release build without its settings stops and names them', () => {

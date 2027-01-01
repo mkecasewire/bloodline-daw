@@ -24,7 +24,7 @@ function stage(root) {
   copyFileSync(join(repo, 'desktop/builder.json'), join(desktop, 'builder.json'))
   for (const [file, digest] of [
     ['sign.cjs', '22ad8e72d1d1a04785f0bb4ea84a07d6fe7e471c5cb69f1f611a953fe0d3750f'],
-    ['signed.cjs', '6b4ad82c57e4b40ae29a4866f1a8686cf3b93c46ceb45f4f88880296f8c8352b']
+    ['signed.cjs', '182de86380089fbae17ba07bb7da8aa77ca4a5e5b5701437db58abc3ec642e68']
   ]) {
     writeFileSync(join(desktop, 'windows', file), reviewed('desktop/windows/' + file, digest))
   }
@@ -60,7 +60,7 @@ function run(root) {
     LOCALAPPDATA: root, APPDATA: root, TEMP: root, TMP: root, POWERSHELL_TELEMETRY_OPTOUT: '1'
   }
   // The omitted test starts the original signing script. Cover that failure in the mirror below.
-  reviewed('desktop/windows/signed.test.cjs', 'c6c2ce06208fbc61a39d2929b50c5eca7a247926e9d704e1b760dc21ccbe79da')
+  reviewed('desktop/windows/signed.test.cjs', 'c38749c62abba3eafeddc0721cf9c8720d3d4ff47305a422afd1edaea1a5747f')
   execFileSync(process.execPath, ['--test', '--test-skip-pattern=the hook refuses when PowerShell cannot sign',
     'desktop/windows/signed.test.cjs', 'desktop/windows/check.test.cjs'], { cwd: repo, env, stdio: 'inherit' })
 
