@@ -34,7 +34,10 @@ test "automatic windows can be switched off without losing double click or Windo
     assert !r.m.prefs.auto_windows
     r.m.menu = .None
     r.redraw()
-    r.click_on(0, "Instrument of A")
+    // Rig.click_on waits a second after releasing the button. Release directly for a double click.
+    let (x, y, w, h) = r.control("Instrument of A")
+    r.press(0, x + w / 2.0, y + h / 2.0)
+    r.send(5, 0, x + w / 2.0, y + h / 2.0)
     assert edited(r) == id && face_requests(r.m).is_empty()
     r.click_on(0, "Instrument of A")
     assert face_requests(r.m) == [id.to_f64()]
