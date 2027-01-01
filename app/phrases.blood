@@ -206,8 +206,12 @@ priv fn Model.phrase_in_song(mut m: Model, index: u64, track: Option<u32>, beat:
     let clip = if lane is .Some(id) { m.song.add_note_clip(id, p.name, beat, p.beats(), m.phrase_notes(p)) } else { Option<u32>.None }
     let .Some(made) = clip else { m.song.cancel(); return false }
     // The chord lane has absolute beat positions, unlike a repeating launcher cell.
-    if !p.player.is_empty() && !m.song.chords().is_empty() && m.song.notes_to_chords(made, false) is .Some(xs) {
-        let _ = m.song.set_clip_notes(made, xs)
+    if !p.player.is_empty() && !m.song.chords().is_empty() {
+        let (_, _, kind, index) = part_for(p)
+        if catalog.bloodsound_at(kind, index.to_u64()) is .Some(player) &&
+            m.song.notes_to_chords_in(made, false, player.low.to_i32(), player.high.to_i32()) is .Some(xs) {
+            let _ = m.song.set_clip_notes(made, xs)
+        }
     }
     m.song.commit()
     m.picked = [made]
