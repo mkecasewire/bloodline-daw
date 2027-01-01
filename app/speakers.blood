@@ -96,6 +96,8 @@ pub struct SpeakerRow {
 pub struct SpeakerPlan {
     pub rows: Vec<SpeakerRow> = []
     pub clips: Vec<SpeakerClipPlan> = []
+    /// Whether a clip keeps its bleed because its fades leave no room for the cuts.
+    pub fades_in_way: bool = false
 }
 
 /// State held while the "Even out the speakers…" panel is open.
@@ -207,23 +209,32 @@ priv fn settle_dips(mut dips: Vec<bool>, own: [bool]) {
 }
 
 // Where to cut a clip so that no piece has more points than it may, in seconds from its left edge: in the middle of the longest
-// even part that is late enough.
-priv fn line_cuts(line: [(f64, f64)], dur: f64) -> Vec<f64> {
+// even part that is late enough. None if that takes a cut through one of its fades, which a cut would shorten.
+priv fn line_cuts(c: session.Clip, line: [(f64, f64)], bpm: session.Tempo) -> Option<Vec<f64>> {
     let most = session.MAX_LEVEL_POINTS
+    let pace = c.speed(bpm)
+    let lo = std.f64.max(c.fade_in, c.cross_in * pace)
+    let hi = c.dur - std.f64.max(c.fade_out, c.cross_out * pace)
     let out: Vec<f64> = []
     let at = 0.0f64
-    while ride.line_within(line, at, dur).len() > most {
-        let ahead = [x for x in line if x.0 > at + SPK_APART_S && x.0 < dur - SPK_APART_S]
-        if ahead.len() < most - 1 { break }
-        let (best, widest) = (ahead[most - 3].0, 0.0f64)
-        for i in most / 2..most - 2 {
-            let (a, b) = (ahead[i], ahead[i + 1])
-            if a.1 == b.1 && b.0 - a.0 > widest { best = (a.0 + b.0) / 2.0; widest = b.0 - a.0 }
+    while ride.line_within(line, at, c.dur).len() > most {
+        let ahead = [x for x in line if x.0 > at + SPK_APART_S && x.0 < c.dur - SPK_APART_S]
+        if ahead.len() < most - 1 { return .None }
+        let (best, widest, late) = (at, 0.0f64, false)
+        for i in 0..most - 2 {
+            let (a, b) = (std.f64.max(ahead[i].0, lo), std.f64.min(ahead[i + 1].0, hi))
+            // Before the middle only where a fade leaves nothing later.
+            let later = i >= most / 2
+            if ahead[i].1 != ahead[i + 1].1 || b - a <= 2.0 * SPK_APART_S || later == late && b - a <= widest { continue }
+            best = (a + b) / 2.0
+            widest = b - a
+            late = later
         }
+        if best == at { return .None }
         out.push(best)
         at = best
     }
-    out
+    .Some(out)
 }
 
 // Turns a per-block target linear multiplier array into level points in recording coordinates.
@@ -391,6 +402,7 @@ pub fn compute_speaker_plan(
     // Build per-clip plans with gentle bleed ducking where another speaker is clearly louder.
     let clip_plans: Vec<SpeakerClipPlan> = []
     let track_bleed_counts: Vec<u64> = Vec.filled(track_ids.len(), 0)
+    let fades_in_way = false
     for k in 0..data.len() {
         let c: view session.Clip = data[k].clip
         if !clip_speech[k] {
@@ -421,6 +433,11 @@ pub fn compute_speaker_plan(
             for i in 0..n { if dips[i] { block_mult[i] = ducked_lin; bleed_count += 1 } }
         }
         let line = stepped_line(c.offset, c.dur, block_mult)
+        if line_cuts(c, [(p.at - c.offset, p.level) for p in line], bpm).is_none() {
+            line = stepped_line(c.offset, c.dur, Vec.filled(n, base_lin))
+            bleed_count = 0
+            fades_in_way = true
+        }
         if track_ids.find_index({ id => id == c.track }) is .Some(ti) {
             track_bleed_counts[ti] += bleed_count
         }
@@ -451,7 +468,7 @@ pub fn compute_speaker_plan(
             bleed_blocks: track_bleed_counts[ti],
         })
     }
-    SpeakerPlan { rows, clips: clip_plans }
+    SpeakerPlan { rows, clips: clip_plans, fades_in_way }
 }
 
 // --- App wiring ---
@@ -553,7 +570,7 @@ priv fn place_speaker_line(mut song: session.Session, cp: SpeakerClipPlan) -> bo
     if cp.line.len() <= session.MAX_LEVEL_POINTS { return song.set_level_line(c.id, cp.line) }
     let line = [(p.at - c.offset, p.level) for p in cp.line]
     // None if the line fits without its needless points.
-    let cuts = line_cuts(line, c.dur)
+    let cuts = line_cuts(c, line, song.project().bpm) ?? return false
     let id = c.id
     let from = 0.0f64
     for k in 0..=cuts.len() {
@@ -613,7 +630,8 @@ priv fn speakers_panel(mut v: ui.View<Msg>, m: Model) {
     let goals = speaker_goals()
     let row_count = if x.plan is .Some(p) { p.rows.len() } else { 0 }
     let edited = x.of.view_of().any({ c => !c.line.is_empty() })
-    let h = (if edited { 234.0 } else { 212.0 }) + (std.num.min(row_count, 8)).to_f64() * 20.0
+    let fades = x.plan is .Some(p) && p.fades_in_way
+    let h = 212.0 + (if edited { 22.0 } else { 0.0 }) + (if fades { 22.0 } else { 0.0 }) + (std.num.min(row_count, 8)).to_f64() * 20.0
     let y = std.f64.max(BAR_H + 6.0, (m.h - h) / 2.0)
     panel(mut v, m, (m.w - SPEAKERS_W) / 2.0, y, SPEAKERS_W, h) { mut v =>
         v.col("speakers", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(14.0), gap: 6.0 }) { mut v =>
@@ -655,6 +673,7 @@ priv fn speakers_panel(mut v: ui.View<Msg>, m: Model) {
                         write_cell(mut v, note, 80.0, DIM_TEXT)
                     }
                 }
+                if fades { whole_line(mut v, "fades", "A clip keeps its bleed, because its long fades leave no room for the cuts.", 11.0, 0, DIM_TEXT) }
             }
             v.space()
             v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>

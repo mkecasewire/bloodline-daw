@@ -44,6 +44,7 @@ You should hear the jingle after the last sentence.
    bleed gently where another speaker is louder without silencing the room.
 3. Click **Apply**. Bloodline writes visible level lines you can drag to adjust, and one **Ctrl+Z** takes them all back.
    In a long talk it cuts a clip in two where one line has no room for more points. You do not hear these cuts.
+   It never cuts through a fade. If long fades leave no room, that clip keeps its bleed, and the panel says so.
 
 ## Save the episode
 

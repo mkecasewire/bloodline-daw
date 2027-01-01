@@ -198,3 +198,35 @@ test "speakers who take turns many times keep all their own words at one level, 
         assert r.m.song.undo() && r.m.song.project() == before
     }
 }
+
+test "evening out speakers never cuts through a fade, and says when bleed stays because of it" {
+    // Seconds of the host's fades in and out, and whether there is room for the cuts beside them.
+    for (fade_in, fade_out, fits) in [(20.0f64, 0.0f64, true), (0.0, 20.0, true), (0.0, 0.0, true), (75.0, 0.0, false), (0.0, 75.0, false)] {
+        let r = Rig.empty()
+        let audio = sample(mut r.m, "Episode", 120.0)
+        let t1 = r.m.song.add_track("Host") ?? 0
+        let t2 = r.m.song.add_track("Guest") ?? 0
+        let c1 = r.m.song.add_clip(t1, audio, 0.0) ?? 0
+        let c2 = r.m.song.add_clip(t2, audio, 0.0) ?? 0
+        assert r.m.song.set_fade_in(c1, fade_in) && r.m.song.set_fade_out(c1, fade_out)
+        let host: Vec<(u64, f32, f32)> = []
+        let guest: Vec<(u64, f32, f32)> = []
+        for k in 0..60u64 {
+            host.push((100, if k % 2 == 0 { -20.0 } else { -40.0 }, 0.9))
+            guest.push((100, if k % 2 == 0 { -40.0 } else { -20.0 }, 0.9))
+        }
+        let (l1, s1) = speakers_blocks(host)
+        let (l2, s2) = speakers_blocks(guest)
+        speakers_ask(mut r, .Open)
+        assert take_speakers_levels(mut r.m, c1, l1, s1) && take_speakers_levels(mut r.m, c2, l2, s2)
+        assert r.m.speakers.plan is .Some(plan) && plan.fades_in_way == !fits
+        r.redraw()
+        assert painted_text(r).contains("A clip keeps its bleed, because its long fades leave no room for the cuts.") == !fits
+        speakers_ask(mut r, .Apply)
+        let pieces = [c.clone() for c in r.m.song.project().clips if c.track == t1]
+        pieces.sort_by_key({ c => c.offset })
+        assert if fits { pieces.len() > 1 } else { pieces.len() == 1 }
+        assert pieces[0].fade_in == fade_in && pieces[pieces.len() - 1].fade_out == fade_out
+        for c in pieces { assert !c.line.is_empty() }
+    }
+}
