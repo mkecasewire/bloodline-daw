@@ -701,6 +701,53 @@ test('played notes are kept in order beside the sound of a take, or alone', asyn
   assert.equal(await s.rescue.read(), undefined)
 })
 
+test('a recording that found no room keeps its copy on the disk during the next one, until it is stored', async () => {
+  const env = browser()
+  let s = await env.open()
+  const copy = async () => (await s.rescue.read())?.at
+  await s.saveProject(song('one'))
+  await s.rescue.begin({ rate: 48000, played: 0, at: 7 })
+  await s.rescue.piece(0, [Float32Array.of(1, 2)])
+  env.quota = 9
+  await s.putSample(1, audio(1))
+  assert.equal(await s.saveProject(song('two', [{ id: 1 }])), false)
+  await s.rescue.hold([1])
+
+  // The next one is stopped in its count-in, and one after that goes on.
+  await s.rescue.begin({ rate: 48000, played: 0, at: 8 })
+  assert.match(env.messages.at(-1), /last recording is not stored.*a crash would lose it/)
+  await s.rescue.end()
+  await s.rescue.begin({ rate: 48000, played: 0, at: 9 })
+  await s.rescue.piece(5, [Float32Array.of(3)])
+  assert.equal(await copy(), 7)
+  s = await env.open()
+  assert.deepEqual([await copy(), ...(await s.rescue.sound(0))], [7, 1, 2])
+
+  // Brought back, and now there is room.
+  await s.putSample(2, audio(1))
+  await s.rescue.hold([2])
+  assert.equal(await copy(), 7)
+  env.quota = 0
+  assert.equal(await s.saveProject(song('three', [{ id: 2 }])), true)
+  assert.equal(await copy(), undefined)
+  await s.rescue.begin({ rate: 48000, played: 0, at: 10 })
+  await s.rescue.piece(0, [Float32Array.of(1)])
+  assert.equal(await copy(), 10)
+
+  // Without ids only the next page can try again. While pieces still come, those after the stored ones stay.
+  await s.rescue.hold()
+  await s.saveProject(song('four', [{ id: 2 }]))
+  await s.rescue.end()
+  assert.equal(await copy(), 10)
+  s = await env.open()
+  await s.putSample(3, audio(1))
+  await s.rescue.hold([3], false)
+  await s.saveProject(song('five', [{ id: 3 }]))
+  assert.equal(await copy(), 10)
+  await s.rescue.end()
+  assert.equal(await copy(), undefined)
+})
+
 test('no room for the copy of a recording is told once, and the project is still saved', async () => {
   const env = browser()
   const s = await env.open()
