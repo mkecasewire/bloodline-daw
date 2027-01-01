@@ -1,5 +1,6 @@
 // The whole app with fingers, at the sizes of a tablet both ways round and of a phone.
 import { expect, test } from '@playwright/test'
+import { panelsOnly } from './page.mjs'
 
 test.setTimeout(90_000)
 test.skip(({ browserName }) => browserName !== 'chromium', 'Only Chromium lets a test move several fingers')
@@ -33,6 +34,7 @@ test.beforeEach(async ({ page }) => {
   errors.length = 0
   page.on('pageerror', (error) => errors.push(error))
   cdp = await page.context().newCDPSession(page)
+  await page.addInitScript(panelsOnly)
   await page.goto('/')
   await tap(page, page.getByRole('button', { name: 'Load the demo song' }))
   await expect(page.getByRole('button', { name: 'Mute Drums' })).toBeAttached({ timeout: 40_000 })

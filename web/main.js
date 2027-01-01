@@ -2033,7 +2033,11 @@ try {
   const kits = saved && store.writable() ? await makeUnfinished(store.song(), { samples: samplesOf(saved), has: store.has, make: makeRequested, keep: store.putSample }) : []
   const coming = saved && store.writable() ? unfinishedSounds(store.song()) : null
   const reading = saved && store.steps()
-  const opened = await start({ wasmModule: appModule, onFrame, problems, onAppError })
+  const opened = await start({
+    wasmModule: appModule, onFrame, problems, onAppError,
+    // The button for the companion depends on the system, and the whole bar moves with it. The keys of another program are not the same on a Mac.
+    beforeFirst: ({ exports, handle }) => exports.app_system(handle, detectSystem()),
+  })
   const steps = await reading
   if (appFailed) throw Error('The editor stopped during startup.')
   document.getElementById('opening')?.remove()
@@ -2089,12 +2093,11 @@ try {
   const instrumentHeight = settings.get('instrumentHeight')
   if (Number.isFinite(instrumentHeight)) opened.exports.app_instrument_height(opened.handle, instrumentHeight)
   opened.exports.app_panel_keys(opened.handle, settings.get('panelKeys') === false ? 0 : 1)
+  opened.exports.app_auto_windows(opened.handle, settings.get('autoWindows') === false ? 0 : 1)
   const ruler = settings.get('ruler')
   if (ruler === 0 || ruler === 1 || ruler === 2) opened.exports.app_ruler_mode(opened.handle, ruler)
   const tours = settings.get('tours')
   if (Number.isInteger(tours) && tours >= 0) opened.exports.app_tours(opened.handle, tours)
-  // The keys of another program are not the same on a Mac.
-  opened.exports.app_system(opened.handle, detectSystem())
   opened.exports.app_move_songs(opened.handle, desktop ? 2 : appDownload ? 1 : 0)
   if (/\bFirefox\//.test(navigator.userAgent)) opened.exports.app_firefox(opened.handle)
   const ears = settings.get('ears')
@@ -2689,7 +2692,7 @@ function perform(effect, argument) {
     case EFFECT.groove: return grooves(ui, argument)
     case EFFECT.keyNames: return settle(openKeyNames(ui, download, () => runCommand('Playing styles…')))
     case EFFECT.playingStyles: return settle(openPlayingStyles(ui, (on) => settings.set('stylesPlayed', on)))
-    case EFFECT.face: return settle(openFace(ui, argument, {
+    case EFFECT.face: return settle(openFace(ui, Math.abs(argument), { automatic: argument < 0,
       onAppError, update: () => update(true), listen: livePlay.listen,
       press(pitch) {
         if (appFailed) return
@@ -3656,6 +3659,7 @@ function keepChoices() {
   settings.set('notesHeight', exports.app_notes_height(handle, -1))
   settings.set('instrumentHeight', exports.app_instrument_height(handle, -1))
   settings.set('panelKeys', !!exports.app_panel_keys(handle, 2))
+  settings.set('autoWindows', !!exports.app_auto_windows(handle, 2))
   settings.set('ruler', exports.app_ruler_mode(handle, 3))
   settings.set('tours', exports.app_tours(handle, 32))
 }
@@ -6818,6 +6822,7 @@ async function switchSong(enter, title = 'Opening the song…') {
     clearTimeout(saveTimer)
     saveTimer = 0
     revision = ui.exports.app_revision(ui.handle)
+    film.changed()
     // Unless `enter` saved something, which has told the app how that went.
     if (saveState === SAVE.saving) sendHostState(store.writable() ? SAVE.saved : SAVE.failed)
     if (saveState !== SAVE.failed) storedRevision = revision

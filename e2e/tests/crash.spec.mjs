@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { serve } from '../../tools/serve.mjs'
+import { panelsOnly } from './page.mjs'
 
 const dist = process.env.CRASH_DIST ?? fileURLToPath(new URL('../../dist', import.meta.url))
 const RATE = 48000
@@ -84,6 +85,7 @@ async function open(browserName) {
   const begun = []
   await context.exposeBinding('noteBegin', (_, save) => begun.push(save))
   await context.exposeBinding('noteSave', (_, save) => saves.push(save))
+  await context.addInitScript(panelsOnly)
   await context.addInitScript(() => {
     // Reports each stored project, once it is stored, with the time its contents are from.
     const { put } = IDBObjectStore.prototype

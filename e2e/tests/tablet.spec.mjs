@@ -1,5 +1,6 @@
 // A song on a tablet of 1,180 by 820 pixels with fingers alone. Each test is one thing that a finger could not do before.
 import { expect, test } from '@playwright/test'
+import { panelsOnly } from './page.mjs'
 
 test.setTimeout(90_000)
 test.skip(({ browserName }) => browserName !== 'chromium', 'Only Chromium lets a test move several fingers')
@@ -42,6 +43,7 @@ test.beforeEach(async ({ page }) => {
   errors.length = 0
   page.on('pageerror', (error) => errors.push(error))
   cdp = await page.context().newCDPSession(page)
+  await page.addInitScript(panelsOnly)
   await page.goto('/')
 })
 test.afterEach(() => expect(errors).toEqual([]))

@@ -1,5 +1,6 @@
 // The whole app while devices go and return. What the browser would report is made up: no real device is unplugged here.
 import { expect, test } from '@playwright/test'
+import { panelsOnly } from './page.mjs'
 
 // Some cases wait until the app gives up on an output.
 test.setTimeout(45_000)
@@ -75,6 +76,7 @@ const moves = async (page) => {
 test.beforeEach(async ({ page }) => {
   page.on('pageerror', (error) => { throw error })
   await page.addInitScript(standIns)
+  await page.addInitScript(panelsOnly)
   await page.goto('/')
   await control(page, 'Play (Space)').waitFor({ state: 'attached' })
 })
@@ -88,6 +90,8 @@ async function play(page) {
 async function record(page) {
   await press(page, 'Add audio track')
   await press(page, 'Record')
+  // The panel of the recording moves the track buttons.
+  await control(page, 'Start recording').waitFor({ state: 'attached' })
   await page.getByRole('button', { name: /^Arm .* for recording$/ }).first().click({ force: true })
   await expect.poll(() => page.evaluate(() => seen.mics.length)).toBe(1)
   await page.waitForTimeout(300)
