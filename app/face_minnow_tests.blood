@@ -2,7 +2,7 @@ namespace app;
 
 test "Minnow window exposes all settings and moves Cutoff with undo" {
     let r = keys_face_rig(catalog.MINNOW)
-    let seen = [false; 61]
+    let seen = Vec.filled(catalog.MINNOW_CONTROLS.len(), false)
     for tab in ["Sound", "Playing", "Effects"] {
         r.press_button(tab)
         for i in 0..catalog.MINNOW_CONTROLS.len() {
