@@ -705,6 +705,11 @@ settled when the key goes down, from the key of the song and, for `CANON_FIT`, t
 Follow the chords does (`catalog.hears_song`). A line begins with the first key and after two beats without any; the mirror and the half
 tempo count from there. `Engine.stop` ends the voices also while nothing plays, through `Effect.let_go`.
 
+Bass player (218, `notefx/bass_player.blood`) gets the chords the same way, and two lanes of its own: `notefx.SONG_KICK` with the beats of the
+kicks, and `notefx.SONG_BARS` with the time signatures, each from its beat on, if the song is not 4/4 throughout. A cell counts bars of the
+first signature from its own beginning. While the song stands still, bars count from the chord. A change of the signatures makes a new plan where a
+track has this effect, and has such a track that is frozen play live again.
+
 Ornaments (216, `notefx/ornaments.blood`) plays what the package `ornaments` calculates for printed ones. `ornament_shapes` asks it once,
 in `Effect.new`, because playing allocates nothing. How long a key will be down is unknown under a hand, so nothing depends on it in a clip
 either: an ornament begins with its key, or `ORNAMENT_LONG` beats later, and its last note or its trill goes on until the key goes up. All
