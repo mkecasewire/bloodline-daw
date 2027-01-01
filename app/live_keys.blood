@@ -524,7 +524,7 @@ pub fn app_live_octave(handle: u64) -> i32 {
     best_c(sounds(x), 18, 60).to_i32() / 12 - 1
 }
 
-priv fn Model.explain_silent_key(mut m: Model, pitch: u32) {
+fn Model.explain_silent_key(mut m: Model, pitch: u32) {
     let .Some(t) = m.song.track(m.live_track()) else { return }
     let .Some(x) = t.instrument else { return }
     let has = sounds(x)

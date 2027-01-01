@@ -99,7 +99,7 @@ priv fn best_c(has: [bool; 128], count: u64, normal: u64) -> u64 {
     best
 }
 
-priv fn Model.first_key(m: Model) -> i32 {
+fn Model.first_key(m: Model) -> i32 {
     if m.panel_track() is .Some(t) && t.instrument is .Some(x) {
         let first = best_c(sounds(x), 25, 48).to_i32()
         let shift = if m.panel_keys.panel == key_choice(x) { m.panel_keys.shift } else { 0 }
