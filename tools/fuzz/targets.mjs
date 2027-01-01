@@ -1194,6 +1194,7 @@ const CALLS = {
     app_rescue: ['h', 'ids', 'time', 'time', 'time', 'channels', 'channel', 'id'],
     app_idea_track: ['h'],
     app_cursor: ['h'],
+    app_page_waits: ['h'],
     app_face_info: ['h'],
     app_face_keys: ['h'],
     app_face_key: ['h', 'channel'],
