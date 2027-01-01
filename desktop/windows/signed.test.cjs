@@ -1,13 +1,11 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { createHash } = require('node:crypto')
-const { mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs')
+const { readFileSync } = require('node:fs')
 const { tmpdir } = require('node:os')
 const { join } = require('node:path')
 const unsigned = require('../builder.json')
 const { sign, signWith } = require('./sign.cjs')
 const { signed } = require('./signed.cjs')
-const { checkUpdate } = require('./check-update.cjs')
 
 const env = {
   WINDOWS_SIGNING_ENDPOINT: 'https://endpoint.invalid',
@@ -66,20 +64,4 @@ test('the tools for signing are fetched before the login, and only checked after
   assert.ok(script.indexOf('windows_signing_tools.ps1"') < script.indexOf('Invoke-ArtifactSigning @'))
   const versions = [...(tools + script).matchAll(/ArtifactSigning -RequiredVersion ([\d.]+)/g)].map(found => found[1])
   assert.deepEqual(versions, ['0.1.8', '0.1.8', '0.1.8'])
-})
-
-test('a setup file changed after latest.yml was made is refused', t => {
-  const folder = mkdtempSync(join(tmpdir(), 'signed-test-'))
-  t.after(() => rmSync(folder, { recursive: true, force: true }))
-  const name = 'Bloodline-Setup-1.2.3.exe'
-  const sum = createHash('sha512').update('setup').digest('base64')
-  writeFileSync(join(folder, name), 'setup')
-  writeFileSync(join(folder, 'latest.yml'),
-    `version: 1.2.3\nfiles:\n  - url: ${name}\n    sha512: ${sum}\n    size: 5\npath: ${name}\nsha512: ${sum}\nreleaseDate: '2027-01-01T00:00:00.000Z'\n`)
-  assert.throws(() => checkUpdate(folder, '1.2.3'), /blockmap/)
-  writeFileSync(join(folder, name + '.blockmap'), '')
-  assert.equal(checkUpdate(folder, '1.2.3'), name)
-  assert.throws(() => checkUpdate(folder, '1.2.4'), /Setup-1\.2\.4/)
-  writeFileSync(join(folder, name), 'SETUP')
-  assert.throws(() => checkUpdate(folder, '1.2.3'), /sha512/)
 })

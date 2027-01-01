@@ -14,7 +14,8 @@ sign nothing and cannot reach Azure.
 | `Bloodline.exe`, the companion inside, `Uninstall Bloodline.exe`, `Bloodline-Setup-<version>.exe` | electron-builder, while it packs, through `desktop/windows/sign.cjs` and the same script |
 
 electron-builder signs the setup before it makes the `.blockmap` and the SHA-512 in `latest.yml`. **Never sign the setup afterwards**: every
-installed copy would refuse it. `desktop/windows/check-update.cjs` compares them.
+installed copy would refuse it. `desktop/windows/check-update.cjs` compares the setup with the hash and with every block of the `.blockmap`.
+After a trial installation, `check-publisher.cjs` beside it makes sure that the program takes updates only from `WINDOWS_SIGNING_PUBLISHER`.
 
 Files of others stay as they came: electron-builder's `elevate.exe`, and Electron's DLLs, of which `d3dcompiler_47.dll` has Microsoft's
 signature. Never put a plain `.dll` in `signExts`, since that would sign over it.

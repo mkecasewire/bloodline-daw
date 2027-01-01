@@ -318,7 +318,9 @@ jobs:
         with:
           name: Bloodline-Setup-signed
           path: out/desktop
-      - name: Compare the updater's hash with the signed setup
+      - run: npm ci --ignore-scripts
+        working-directory: desktop
+      - name: Compare the updater's hash and the blockmap with the signed setup
         run: node desktop/windows/check-update.cjs out/desktop
       # Updating and uninstalling over an open window are tried in desktop.yml, unsigned.
       - name: Install and check who signed what
@@ -337,8 +339,9 @@ jobs:
             $signature = Get-AuthenticodeSignature $file.FullName
             if ($file.FullName -notin $ours -and $signature.SignerCertificate.Subject -eq $maker) { throw "Signed a file that is not ours: $file" }
           }
-          # Without this line an installed copy would take an update from anybody.
-          if (!(Select-String -Quiet '^publisherName:' "$folder\resources\app-update.yml")) { throw 'The updater does not know the publisher' }
+          # Without a name an installed copy would take an update from anybody, and with another name it would refuse ours.
+          node desktop/windows/check-publisher.cjs "$folder\resources\app-update.yml"
+          if ($LASTEXITCODE) { throw 'The updater has the wrong publisher' }
           $app = Start-Process "$folder\Bloodline.exe" -PassThru
           $until = (Get-Date).AddMinutes(1)
           while (!$app.HasExited -and $app.MainWindowHandle -eq [IntPtr]::Zero -and (Get-Date) -lt $until) {
