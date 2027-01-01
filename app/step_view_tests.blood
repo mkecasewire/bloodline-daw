@@ -277,3 +277,12 @@ test "steps show the groups of the time signature, and another version comes fro
     // Both bars begin with a kick, the second at 3.5.
     assert kicks.view_of().any({ n => n.start == 0.0 }) && kicks.view_of().any({ n => n.start == 3.5 })
 }
+
+test "beat edits steps copy the swing of eighths on a sixteenth grid" {
+    let (r, clip) = stepping([drum_hit(i.to_f64() + 0.6, HAT, 0.8) for i in 0..4u64], 4.0)
+    for at in [1u64, 2] {
+        let p = step_spot(r, SNARE, at)
+        r.click(0, p.0, p.1)
+    }
+    assert pad_row(r, clip, SNARE) == "0.25:0.8 0.6:0.8"
+}

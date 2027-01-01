@@ -182,6 +182,9 @@ priv fn empty_track(m: Model) -> Option<u32> {
 pub fn Model.load(mut m: Model, json: str) -> bool {
     try { m.song.load(json)? } catch { session.LoadError { .. } => return false }
     m.reset_view()
+    for t in m.song.project().tracks {
+        if t.instrument.is_some() && t.frozen.is_none() && m.song.project().audible(t) { m.track = .Some(t.id); break }
+    }
     m.fit()
     let names = m.song.emptied_patches()
     if !names.is_empty() { m.notice = "The patch of ${std.text.join(names, ", ")} was damaged, so it opens empty. The rest of the song is whole." }
