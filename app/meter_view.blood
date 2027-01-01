@@ -1,5 +1,5 @@
 /// The Meters panel: the stereo picture, a large spectrum of Main or a track with a second one over it, the strongest tone
-/// and the loudness of the last minutes. The engine measures only while it is open. And listening in mono, to one side or as on other speakers.
+/// and the loudness of the last minutes. Sibyl also borrows the stereo picture when the panel is closed. And listening in mono, to one side or as on other speakers.
 namespace app;
 
 /// Request to the host: measure what `app_view_sources` says, 1 from nothing.
@@ -113,7 +113,11 @@ pub struct MixView {
 
 /// What the panel measures now: 0 for Main or a track, then the track beside it.
 fn Model.view_sources(m: Model) -> Vec<u32> {
-    if !m.mix_view.open { return [] }
+    if !m.mix_view.open {
+        let id = m.face.device
+        if id != 0 && m.song.device(id) is .Some(x) && x.kind == catalog.SIBYL { return [m.track_of(id)] }
+        return []
+    }
     let first = if m.mix_view.chosen && m.track is .Some(id) && m.song.track(id).is_some() { id } else { 0u32 }
     let other = m.mix_view.other
     if other != 0 && other != first && m.song.track(other).is_some() { [first, other] } else { [first] }
@@ -208,6 +212,15 @@ pub fn Model.viewed(mut m: Model, number: u32, values: [f32]) -> bool {
     let i = number.to_u64()
     if i >= m.mix_view.seen.len() || values.len() != VIEWED || values[0] != m.mix_view.seen[i].source.to_f32() { return false }
     for x in values { if !(x.abs() <= 1.0e8) { return false } }
+    // The scope alone needs no spectrum history. Do not wake the face on identical samples.
+    if !m.mix_view.open {
+        let prev = m.mix_view.seen[i].values
+        if prev.is_empty() || prev[V_POINTS..] != values[V_POINTS..] {
+            m.mix_view.seen[i].values = values.to_vec()
+            m.stale = true
+        }
+        return true
+    }
     let fine = values[V_FINE..V_POINTS]
     if m.mix_view.seen[i].slow.is_empty() {
         m.mix_view.seen[i].slow = fine.to_vec()
