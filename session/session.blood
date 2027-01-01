@@ -293,8 +293,6 @@ pub struct Session {
     // Where the cuts of the video are; see `set_film_cuts`.
     priv cuts_of: Option<(str, f64)> = .None
     priv cuts: Vec<f64> = []
-    // Clip, track, sample and source video of each Sound on a track in this session.
-    priv film_sounds: Vec<(u32, u32, u32, str, f64)> = []
     // What stays of each recording in a copy that is given away; see `give_away.blood`.
     priv given: Vec<(u32, Vec<(u64, u64)>)> = []
     // An edit was refused for the sake of a frozen track; see `take_refusal`.
@@ -373,7 +371,6 @@ priv fn replace_project(mut s: Session, move p: Project) {
     changed(mut s, p)
     s.p = p
     clear_history(mut s)
-    s.film_sounds.clear()
     s.texts.clear()
     store_texts(mut s)
     s.base = .None
@@ -654,6 +651,7 @@ priv fn finish(mut s: Session, move before: Project) -> bool {
     prune_macros(mut s.p)
     prune_links(mut s.p)
     prune_lanes(mut s.p)
+    prune_film_sounds(mut s.p)
     prune_others(mut s.p)
     obey_macros(mut s.p)
     keep_blends(mut s, before)
@@ -723,8 +721,6 @@ priv fn record(mut s: Session, move before: Project) {
 
 priv fn record_with(mut s: Session, move before: Project, mat: bool) {
     s.wrote = 0
-    // After undo, a new edit can reuse the ids in the discarded redo steps.
-    if !s.redos.is_empty() { s.film_sounds.retain { x => x.0 < before.next_id } }
     s.redos.clear()
     let step = compare_songs(s.lists, before, s.p)
     let delta = diff_projects(before, s.p)

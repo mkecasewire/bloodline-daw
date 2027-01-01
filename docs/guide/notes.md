@@ -55,6 +55,21 @@ reaches the clip boundary or another note of the same [pitch](words.md#pitch).
 You hear a note while you draw, hold or drag it. Switch off **Hear** to write in silence. The
 piano keys on the left always play, and you can slide along them.
 
+## Write for a player
+
+Open **Range** above the piano keys to see the usual and easy spans in sounding pitches.
+**Automatic** tries the built-in instrument, then the track name. If neither gives a match,
+choose a player yourself. Drum parts get no automatic marks. **Off** hides the marks.
+The choice stays in the editor while you work on that track.
+
+The number beside **Range** counts warnings in the current clip. Pale keys and **!** on a note
+show pitches outside the usual span. A **×** means the built-in sound is silent on that key.
+Choose **Next** to visit the marked notes, silent ones first.
+
+**Move an octave** moves each marked note up or down one octave if that brings it into range.
+If two notes would overlap on the same key, the whole edit waits. Undo takes back the move.
+The marks alone leave the music unchanged.
+
 ## Set the timing and key
 
 Open the grid menu beside **Draw**. Choose quarters, eighths, sixteenths or
