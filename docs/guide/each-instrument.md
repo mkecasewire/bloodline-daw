@@ -333,6 +333,20 @@ Choose **Strummed guitar** and hold a chord. It takes the grip that a guitarist 
 - **Capo** holds the chords higher up the neck, so that more open strings ring.
 - **Finger noise** is the squeak when the chord changes. At 0 there is none.
 
+## Bowed strings, bars and glass
+
+Hold a note on **Solo violin**, **Viola** or **Cello**. Press the next key before you let go and the player changes pitch in one bow.
+Leave a gap longer than 15 milliseconds to start a fresh bow. Notes within 10 milliseconds of each other sound together as a chord.
+Use **Scoop** to slide into a note and **Vibrato** to widen the sway once it settles.
+
+On **Chamber strings**, turn up **Width** to spread the players across the speakers. Add **Stagger** to hear their bows start a little
+apart, **Detune** for small differences in pitch and **Swell** to bring out the middle of a long note.
+
+Give **Bowed vibraphone** and **Bowed piano** time to sing. Shorten **Attack** for quicker notes, or raise **Grip** for more bite.
+On **Bowed glass** and **Bowed mug**, raise **Split** to hear two pitches and **Circling** to move faster between them.
+
+Zero keeps each instrument's own sound. A setting only affects instruments that use it. Keys outside the playing range stay silent.
+
 ## Winds and brass
 
 Click the name of the sound for flutes, a clarinet, saxophones, a trumpet, a trombone and more. **Woodwind section**, **Brass section** and **Flute choir** are whole groups.

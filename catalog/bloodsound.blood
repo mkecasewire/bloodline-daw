@@ -30,6 +30,10 @@ pub struct Bloodsound {
     pub home: u32
     /// Decibels that bring it to the level of the others.
     pub trim: f32 = 0.0
+    /// Lowest and highest sounding keys, inclusive.
+    pub low: u32 = 0
+    /// Keys above this are silent.
+    pub high: u32 = 127
 }
 
 /// Which instrument of the family plays, for every kind here.
@@ -82,14 +86,14 @@ pub const BS_PLUCKED_LIST: [Bloodsound; 13] = [
 
 /// The instruments of `BS_BOWED`, in saved order.
 pub const BS_BOWED_LIST: [Bloodsound; 8] = [
-    Bloodsound { id: "solo_violin", name: "Solo violin", home: 67 }
-    Bloodsound { id: "viola", name: "Viola", home: 57 }
-    Bloodsound { id: "bowed_cello", name: "Cello", home: 50 }
-    Bloodsound { id: "chamber_strings", name: "Chamber strings", home: 60 }
-    Bloodsound { id: "bowed_vibes", name: "Bowed vibraphone", home: 72 }
-    Bloodsound { id: "bowed_piano", name: "Bowed piano", home: 60 }
-    Bloodsound { id: "bowed_glass", name: "Bowed glass", home: 72 }
-    Bloodsound { id: "mug_bowed", name: "Bowed mug", home: 72 }
+    Bloodsound { id: "solo_violin", name: "Solo violin", home: 67, trim: -5.8, low: 55, high: 100 }
+    Bloodsound { id: "viola", name: "Viola", home: 57, trim: -5.5, low: 48, high: 88 }
+    Bloodsound { id: "bowed_cello", name: "Cello", home: 50, trim: -4.0, low: 36, high: 81 }
+    Bloodsound { id: "chamber_strings", name: "Chamber strings", home: 60, trim: 0.0, low: 28, high: 100 }
+    Bloodsound { id: "bowed_vibes", name: "Bowed vibraphone", home: 72, trim: 1.1, low: 53, high: 89 }
+    Bloodsound { id: "bowed_piano", name: "Bowed piano", home: 60, trim: 0.1, low: 21, high: 108 }
+    Bloodsound { id: "bowed_glass", name: "Bowed glass", home: 72, trim: -0.3, low: 48, high: 96 }
+    Bloodsound { id: "mug_bowed", name: "Bowed mug", home: 72, trim: -2.4, low: 48, high: 96 }
 ]
 
 /// The instruments of `BS_HORNS`, in saved order.
