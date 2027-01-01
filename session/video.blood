@@ -1,8 +1,16 @@
-/// The video that the song is written for. The project keeps only its name and place; the host has the pictures.
+/// The video that the song is written for. The project keeps its name, place and sound; the host has the pictures.
 namespace session
 
 // The largest whole number that JavaScript counts without gaps.
 priv const MAX_VIDEO_BYTES: f64 = 9007199254740991.0
+
+/// Which clip was made by Sound on a track. A recording or a track name alone can belong to music too.
+@derive(Copy, Eq, std.Json)
+pub struct FilmSound {
+    pub clip: u32
+    pub track: u32
+    pub sample: u32
+}
 
 /// The name and the size in bytes tell whether a file is the right one.
 @derive(Eq, std.Json)
@@ -14,12 +22,16 @@ pub struct Video {
     /// The time that is shown at the beginning of the song, in seconds of timecode, if that is not 0.
     @std.Json(omit_empty)
     pub clock: Option<f64> = .None
+    /// Since version 145. Earlier songs have no reliable way of identifying the sound.
+    @std.Json(omit_empty)
+    pub sounds: Vec<FilmSound> = []
 }
 
 /// Gives the song a video, in place of the one it has. False, changing nothing, for a blank name or a place off the timeline.
 pub fn Session.set_video(mut s: Session, name: str, size: f64, start: f64) -> bool {
     let .Some(clean) = clean_name(name) else { return false }
     let v = Video { name: clean, size, start, clock: if s.p.video is .Some(x) { x.clock } else { .None } }
+    if s.p.video is .Some(old) && old.name == v.name && old.size == size { v.sounds = old.sounds.clone() }
     if !valid_video(v) { return false }
     let before = s.p.clone()
     if s.p.video != .Some(v.clone()) { for m in mut s.p.markers { m.film = .None } }
@@ -28,10 +40,11 @@ pub fn Session.set_video(mut s: Session, name: str, size: f64, start: f64) -> bo
 }
 
 /// Moves the video, and with it its sound as long as that lies whole where the video began, in one undo step. Sound that was moved or
-/// cut stays, and so does what a frozen track, a lock or another clip in the way holds; see `film_sound_left`. False without a
-/// video, or for a place off the timeline.
+/// cut stays, and so does what a lock or another clip in the way holds; see `film_sound_left`. False without a
+/// video, for a frozen sound track or for a place off the timeline.
 pub fn Session.move_video(mut s: Session, start: f64) -> bool {
     let .Some(v) = s.p.video.clone() else { return false }
+    if v.start != start && s.frozen_film_sound() { s.refused = true; return false }
     let along = [c.id for c in s.p.clips if (c.start - v.start).abs() <= TOUCH && whole_film_sound(s, v, c)]
     s.begin()
     if !s.set_video(v.name, v.size, start) { s.cancel(); return false }
@@ -60,16 +73,40 @@ priv fn film_sound_name(v: Video) -> str {
 
 // A matching name is enough for a warning after reopening, never for moving music.
 priv fn possible_film_sound(s: Session, v: Video, c: Clip) -> bool {
-    if is_film_sound(s, v, c) { return true }
+    if is_film_sound(v, c) { return true }
     c.tempo != NOTE_TEMPO && s.track(c.track) is .Some(t) && t.name == v.name
 }
 
-priv fn is_film_sound(s: Session, v: Video, c: Clip) -> bool {
-    s.film_sounds.view_of().any({ x => x.0 == c.id && x.1 == c.track && x.2 == c.sample && x.3 == v.name && x.4 == v.size })
+priv fn is_film_sound(v: Video, c: Clip) -> bool {
+    v.sounds.view_of().any({ x => x.clip == c.id && x.track == c.track && x.sample == c.sample })
+}
+
+priv fn has_film_sound(p: Project, sound: FilmSound) -> bool {
+    clip_index(p, sound.clip) is .Some(i) && p.clips[i].track == sound.track && p.clips[i].sample == sound.sample && p.clips[i].tempo != NOTE_TEMPO
+}
+
+priv fn valid_film_sounds(p: Project, v: Video) -> bool {
+    if v.sounds.len() > p.tracks.len() { return false }
+    for i in 0..v.sounds.len() {
+        if !has_film_sound(p, v.sounds[i]) || v.sounds[0..i].any({ x => x.track == v.sounds[i].track }) { return false }
+    }
+    true
+}
+
+priv fn prune_film_sounds(mut p: Project) {
+    let .Some(v) = p.video.clone() else { return }
+    v.sounds.retain { x => has_film_sound(p, x) }
+    p.video = .Some(move v)
+}
+
+/// A frozen recording cannot be moved to follow its pictures.
+pub fn Session.frozen_film_sound(s: Session) -> bool {
+    let .Some(v) = s.p.video.clone() else { return false }
+    v.sounds.view_of().any({ x => s.track(x.track) is .Some(t) && t.frozen.is_some() })
 }
 
 priv fn whole_film_sound(s: Session, v: Video, c: Clip) -> bool {
-    if c.offset != 0.0 || !is_film_sound(s, v, c) { return false }
+    if c.offset != 0.0 || !is_film_sound(v, c) { return false }
     let .Some(length) = source_length(s.samples, s.lists, c.sample) else { return false }
     c.dur >= length - MIN_CLIP_S
 }
@@ -113,8 +150,9 @@ pub fn Session.add_video_sound(mut s: Session, sample: u32) -> Option<u32> {
     if made is .Some(id) && clip_index(s.p, id) is .Some(i) { s.p.clips[i].name = film_sound_name(v) }
     if made is .Some(id) && s.clip(id) is .Some(c) {
         let track = c.track
+        v.sounds.push(FilmSound { clip: id, track, sample })
+        s.p.video = .Some(move v)
         s.commit()
-        s.film_sounds.push((id, track, sample, v.name.clone(), v.size))
     } else { s.cancel() }
     made
 }
@@ -138,6 +176,13 @@ priv fn keep_with_film(mut s: Session, before: Project) {
     let .Some(film) = before.video.clone() else { return }
     if s.p.bpm == before.bpm { return }
     let (old, now) = (before.bpm.clone(), s.p.bpm.clone())
+    for sound in film.sounds {
+        let .Some(i) = track_index(before, sound.track) else { continue }
+        for lane in mut s.p.tracks[i].lanes {
+            let id = Control { track: sound.track, target: lane.target, param: lane.param }
+            if limits_of(before, id) is .Some(r) { lane.points = film_points(lane.points, r, film.start, old, now) }
+        }
+    }
     // Undo can restore a different film before the host reports its cuts.
     let current = s.cuts_of is .Some((name, size)) && name == film.name && size == film.size
     for i in 0..s.p.markers.len() {
@@ -173,6 +218,34 @@ priv fn keep_with_film(mut s: Session, before: Project) {
         let next = film_beat(film.start, c.start, old, now)
         if within(next, 0.0, MAX_BEATS) { s.p.clips[i].start = next }
     }
+}
+
+// A straight line straddling a change of speed needs a point at the change in either map.
+// Split a bend in the same proportions as the original line, and keep jumps on one beat.
+priv fn film_points(xs: [Point], r: ControlRange, start: f64, old: Tempo, now: Tempo) -> Vec<Point> {
+    let stops = [x.beat for x in old.points()]
+    for x in now.points() { stops.push(old.after(start, now.between(start, x.beat))) }
+    stops.sort()
+    let k: u64 = 0
+    let out: Vec<Point> = []
+    for i in 0..xs.len() {
+        let a = xs[i]
+        out.push(Point { beat: film_beat(start, a.beat, old, now), ..a })
+        if i + 1 == xs.len() { break }
+        let b = xs[i + 1]
+        let from = a.beat
+        while k < stops.len() && stops[k] < b.beat - TOUCH {
+            let at = stops[k]
+            k += 1
+            if at <= from + TOUCH || a.value == b.value { continue }
+            let last = out.len() - 1
+            out[last].bend = a.bend * ((at - from) / (b.beat - a.beat))
+            let bend = a.bend * ((b.beat - at) / (b.beat - a.beat))
+            out.push(Point { beat: film_beat(start, at, old, now), value: a.towards(b, at), bend })
+            from = at
+        }
+    }
+    tidy_points(r, out)
 }
 
 // The beat that a picture on `beat` has with another tempo. Rounding must not keep it off a beat that the tempo was fitted to.
