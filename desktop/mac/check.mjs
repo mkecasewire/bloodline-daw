@@ -44,9 +44,10 @@ function tell(good, name) {
 }
 
 // The looks of check.cjs, which itself is not packed. What only holds for a development build is left out.
+// So is the model: check.cjs puts a tiny one in its place, and the packed program would fetch the real one of 890 MB.
 const source = readFileSync(new URL('../check.cjs', import.meta.url), 'utf8')
 const looks = Function(`return ${source.match(/^const looks = (\{[\s\S]*?^\})/m)[1]}`)()
-for (const [name, code] of Object.entries(looks)) if (!name.includes('development')) tell(await run(code), name)
+for (const [name, code] of Object.entries(looks)) if (!/development|model/.test(name)) tell(await run(code), name)
 tell(await run(`fetch('./licences/index.json').then((x) => x.json()).then((x) => x.some(({ name }) => name.startsWith('Companion')))`), 'names the licences of the companion')
 tell(await run(`(async () => {
   const inner = await bloodlineDesktop.ask('companion')
@@ -61,10 +62,15 @@ await until(async () => await run(shown('Load the demo song')) === true, 'the em
 execFileSync('open', [song])
 tell(await until(async () => await run(shown(', audio clip on ')) === true, 'the song').catch((error) => error.message), `opens ${basename(song)} with a double click`)
 
-// While the song is still being stored, closing would ask a question. This asks the page the same and closes nothing.
-await until(async () => await run(`dispatchEvent(new Event('beforeunload', { cancelable: true }))`) === true, 'the song to be stored')
+// While something is still being done, closing would ask a question. This asks the page the same and closes nothing.
+// Pieces of work follow each other, above all on a slow Mac, so the page has to be at rest for two seconds.
+let calm = 0
+await until(async () => {
+  calm = await run(`dispatchEvent(new Event('beforeunload', { cancelable: true }))`) === true ? calm + 1 : 0
+  return calm > 4
+}, 'the song to be stored')
 // Closing the window like a person does also ends the program and the companion.
 send('Page.close')
-tell(await until(() => !running(), 'the end', 60).catch(() => `still running: ${running()}`), 'ends with its window, and the companion with it')
+tell(await until(() => !running(), 'the end', 60).catch(async () => `still running: ${running()}, at rest: ${await run(`dispatchEvent(new Event('beforeunload', { cancelable: true }))`, 5)}`), 'ends with its window, and the companion with it')
 if (failed) process.exitCode = 1
 process.exit()
