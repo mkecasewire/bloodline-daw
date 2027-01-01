@@ -270,15 +270,31 @@ fn Effect.first_bass_step(e: Effect, frame: u64) -> f64 {
     let line = e.next_bass_line(frame)
     let .Some(c) = e.course(catalog.BASS_STYLE) else { return line }
     let now = e.clock + frame.to_f64() * e.speed
-    if e.value_of(c, now) != e.value(catalog.BASS_STYLE) { return now }
-    let xs = e.courses[c].points.view_of()
+    // After a jump or for a new course. `value_of` sees a jump of the course a little early, so that alone is none.
+    let old = e.value(catalog.BASS_STYLE)
+    if e.value_of(c, now) != old && e.value_of(c, now - NEAR) != old { return now }
+    std.f64.min(line, e.next_bass_style(c, now - ROUNDING))
+}
+
+/// The first time at or after `from` when the course of the styles may come to another one: at a point, or between two of them, where a
+/// line is nearer to the next style.
+priv fn Effect.next_bass_style(e: Effect, course: u64, from: f64) -> f64 {
+    let xs = e.courses[course].points.view_of()
     let lo: u64 = 0
     let hi = xs.len()
     while lo < hi {
         let mid = (lo + hi) / 2
-        if xs[mid].0 - e.origin < now - ROUNDING { lo = mid + 1 } else { hi = mid }
+        if xs[mid].0 - e.origin < from { lo = mid + 1 } else { hi = mid }
     }
-    if lo < xs.len() { std.f64.min(line, xs[lo].0 - e.origin) } else { line }
+    if lo == xs.len() { return std.f64.INFINITY }
+    let point = xs[lo].0 - e.origin
+    if lo == 0 || xs[lo - 1].1 == xs[lo].1 { return point }
+    let (a, b) = (xs[lo - 1], xs[lo])
+    let steep = (b.1 - a.1) / (b.0 - a.0)
+    // A little behind the middle, where rounding is sure.
+    let value = a.1 + steep * std.f64.max(0.0, from - BASS_TOUCH + e.origin - a.0)
+    let middle = if steep > 0.0 { std.f64.floor(value + 0.5) + 0.5 } else { std.f64.ceil(value - 0.5) - 0.5 }
+    std.f64.min(point, a.0 - e.origin + (middle - a.1) / steep + BASS_TOUCH)
 }
 
 /// Plays the step of the bass line at a time on the clock.
