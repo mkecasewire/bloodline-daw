@@ -261,6 +261,7 @@ export const PANELS = [
   panel('songs', 'Songs…'),
   panel('space', 'Space: what the songs take…'),
   panel('backup', 'Back up all songs…'),
+  panel('move to the app', 'Move to the Bloodline app…'),
   panel('live sets', 'Look through Ableton sets…'),
   panel('earlier versions', 'Earlier versions…'),
   panel('variants', 'Try a variant…'),
