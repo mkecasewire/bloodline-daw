@@ -1120,6 +1120,8 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
       const changed = !sameBytes(current, json)
       const first = !current
       let arrived = []
+      // How many files that are only in memory found no room. The song and everything else in it are still saved.
+      let left = 0
       if (changed || history.staged.size || unsaved.size) {
         let room = true
         const change = (next, versions, projects, samples) => {
@@ -1129,7 +1131,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
           for (const id of listed) {
             const waiting = held.get(id)
             let key
-            if (unsaved.has(id)) stagedKeys.push(stage(next, samples, id, unsaved.get(id)))
+            if (!left && unsaved.has(id)) stagedKeys.push(stage(next, samples, id, unsaved.get(id)))
             else if (waiting && !(waiting.kept && next.links.has(id))) {
               key = audioKey(next, id)
               arrived.push([key, waiting])
@@ -1161,20 +1163,26 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
           put(0)
           return stagedKeys.concat(arrived.map(([key]) => key))
         }
+        const withoutSteps = () => write(change, undefined, json, saved).catch((error) => {
+          if (error?.name !== 'QuotaExceededError' || !unsaved.size) throw error
+          left = unsaved.size
+          report(`${left === 1 ? 'An audio file' : `${left} audio files`} could not be saved with the song: ${explain(error)}. Keep this window open, or export your mix.`, error)
+          return write(change, undefined, json, saved)
+        })
         // They are worth less than anything else: without room for them, the song is saved alone.
         const added = steps?.length
           ? await pastFull(() => commitOnce(change, json, saved)).catch((error) => {
               if (error?.name !== 'QuotaExceededError') throw error
               room = false
-              return write(change, undefined, json, saved)
+              return withoutSteps()
             })
-          : await write(change, undefined, json, saved)
+          : await withoutSteps()
         taken = steps
         current = json
-        unsaved.clear()
+        if (!left) unsaved.clear()
         for (const [, waiting] of arrived) waiting.kept = true
         if (added.length) converter?.schedule(added)
-        if (changed && song === FIRST) await dropBackup().catch((error) => console.warn('The copy from before the update stays', error))
+        if (changed && !left && song === FIRST) await dropBackup().catch((error) => console.warn('The copy from before the update stays', error))
       }
       if (owed && !owes()) {
         if (owedOver) await dropRescue()
@@ -1183,8 +1191,8 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
       dropLeft(song)
       // Saving the live project must still succeed if there is no room for a copy.
       if (first) last = now()
-      if (now() - last >= INTERVAL && !history.snapshot) await checkpoint('')
-      return true
+      if (!left && now() - last >= INTERVAL && !history.snapshot) await checkpoint('')
+      return !left
     } catch (error) {
       report(`Your last changes could not be saved: ${explain(error)}. Keep this window open, or export your mix.`, error)
       return false

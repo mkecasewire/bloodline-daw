@@ -754,6 +754,26 @@ test('a recording that found no room keeps its copy on the disk during the next 
   assert.equal(await copy(), undefined)
 })
 
+test('a file that finds no room holds up neither the song nor the files that do, and is saved later', async () => {
+  const env = browser()
+  env.firefox = true
+  let s = await env.open()
+  await s.saveProject(song('one'))
+  env.quota = 1
+  await s.putSample(1, audio(1))
+  await s.putSample(2, audio(2))
+  env.quota = 1
+  assert.equal(await s.saveProject(song('two', [{ id: 1 }, { id: 2 }])), false)
+  assert.match(env.messages.at(-1), /^An audio file could not be saved with the song: the browser has no storage space left/)
+  assert.deepEqual(await s.sample(1), audio(1))
+  const { project, samples } = env.stored()
+  const { links } = project.get('history')
+  assert.deepEqual([project.get('current'), links.has(1), samples.get(links.get(2))], [song('two', [{ id: 1 }, { id: 2 }]), false, audio(2)])
+  assert.equal(await s.saveProject(song('two', [{ id: 1 }, { id: 2 }])), true)
+  s = await env.open()
+  assert.deepEqual(await s.sample(1), audio(1))
+})
+
 test('in Firefox a save without room for the undo steps still saves the song, and says the true reason if it cannot', async () => {
   const env = browser()
   env.firefox = true
