@@ -123,6 +123,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Write and change notes
 
+- **Say for each note how it is played: long, short, plucked.** Give the notes for an orchestra library a style by dragging under them,
+  and the key switches are sent for you. Key switches that you wrote by hand can become styles. Open the notes of a clip first. [Playing styles…](app) See
+  [Writing notes](notes.md).
 - **Get tablature from a recording.** Choose a tuning and capo, then click a fret to move a note to another string.
   [Write as tablature…](app) See [Sheet music](sheet-music.md).
 - **Call the notes as you learned them.** Choose C D E, the same with H and B, or do re mi, and whether middle C is C3, C4 or

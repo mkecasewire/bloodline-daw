@@ -132,6 +132,7 @@ const { openListening } = late(() => import('./listening-page.js'))
 const { openMixSheet } = late(() => import('./mix-sheet.js'))
 const { openSongSheet } = late(() => import('./song-sheet.js'))
 const { openKeyNames } = late(() => import('./key-names.js'))
+const { openPlayingStyles } = late(() => import('./playing-styles.js'))
 const { openFace } = late(() => import('./face-window.js'))
 const { savePack } = late(() => import('./loop-pack.js'))
 const { backupSongs, fitVariant, openVariants, readBackupSong } = late(() => import('./song-variants.js'))
@@ -326,6 +327,7 @@ const EFFECT = {
   midiIn: 332,
   groove: 279,
   keyNames: 306,
+  playingStyles: 473,
   face: 470,
   keepLoop: 354,
   usePads: 294,
@@ -2076,6 +2078,7 @@ try {
   if (clicks) opened.exports.app_use_clicks(opened.handle, clicks.level, clicks.sound, clicks.parts, clicks.time)
   const notesHeight = settings.get('notesHeight')
   if (Number.isFinite(notesHeight)) opened.exports.app_notes_height(opened.handle, notesHeight)
+  if (settings.get('stylesPlayed') === true) opened.exports.app_styles_played(opened.handle, true)
   const instrumentHeight = settings.get('instrumentHeight')
   if (Number.isFinite(instrumentHeight)) opened.exports.app_instrument_height(opened.handle, instrumentHeight)
   opened.exports.app_panel_keys(opened.handle, settings.get('panelKeys') === false ? 0 : 1)
@@ -2677,7 +2680,8 @@ function perform(effect, argument) {
       return livePlay.press(argument < 0 ? null : argument >> 7, (argument & 127) / 127)
     case EFFECT.repeat: return livePlay.repeat(argument)
     case EFFECT.groove: return grooves(ui, argument)
-    case EFFECT.keyNames: return settle(openKeyNames(ui, download))
+    case EFFECT.keyNames: return settle(openKeyNames(ui, download, () => runCommand('Playing styles…')))
+    case EFFECT.playingStyles: return settle(openPlayingStyles(ui, (on) => settings.set('stylesPlayed', on)))
     case EFFECT.face: return settle(openFace(ui, argument, {
       onAppError, update: () => update(true),
       press(pitch) {

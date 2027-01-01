@@ -19,6 +19,8 @@ priv struct CellHand {
     /// Where the notes go, and the clip there: 0 until there is one.
     at: Place
     clip: u32 = 0
+    /// The playing style that the hand had before.
+    style: u32 = 0
     /// The notes are added to those that the cell already had.
     adds: bool = false
     base: Vec<notes.Note> = []
@@ -83,10 +85,10 @@ pub fn Model.record_cell(mut m: Model, row: u64) {
         let old = m.clip_at(.Some(Place { row: here, track })) ?? 0
         if m.song.clip_notes(old) is .Some(xs) && m.song.cell(here, track) is .Some(c) && c.clip is .Some(x) {
             // Notes outside the window stay as they are; the new ones count from its beginning.
-            take.hands.push(CellHand { at: Place { row: here, track }, clip: old, adds: true, base: xs.to_vec(), dur: x.dur, offset: x.offset })
+            take.hands.push(CellHand { at: Place { row: here, track }, clip: old, adds: true, base: xs.to_vec(), dur: x.dur, offset: x.offset, style: m.song.chosen_hand_style(track) })
         } else {
             let .Some(id) = m.free_row(track, row) else { return }
-            take.hands.push(CellHand { at: Place { row: id, track } })
+            take.hands.push(CellHand { at: Place { row: id, track }, style: m.song.chosen_hand_style(track) })
         }
     }
     if m.song.project().rows.len() != known { m.launch.shown = .None }
@@ -221,7 +223,9 @@ priv fn taken_notes(m: Model, t: CellHand, dur: f64, held: bool) -> Vec<notes.No
     let bpm = m.cell_take.bpm
     let step = if m.rec.on_grid { m.played_lines().step(0.0) } else { 0.0 }
     let out = t.base.clone()
-    for p in t.played {
+    let (played, styles) = m.played_in_styles(t.at.track, t.style, t.played)
+    for i in 0..played.len() {
+        let p = played[i]
         if p.to.is_none() && !held { continue }
         let to = p.to ?? LONGEST_TAKE
         let from = p.from * bpm / 60.0
@@ -237,7 +241,7 @@ priv fn taken_notes(m: Model, t: CellHand, dur: f64, held: bool) -> Vec<notes.No
         if step > 0.0 && !p.repeats { at = std.f64.round(at / step) * step }
         if at >= dur { at = if t.adds { 0.0 } else { std.f64.max(0.0, dur - std.f64.max(step, notes.MIN_LENGTH)) } }
         let start = at + if t.adds { t.offset } else { 0.0 }
-        out.push(notes.Note { start, length: std.f64.max(notes.MIN_LENGTH, std.f64.min(long, dur - at)), pitch: p.pitch, velocity: p.velocity })
+        out.push(notes.Note { start, length: std.f64.max(notes.MIN_LENGTH, std.f64.min(long, dur - at)), pitch: p.pitch, velocity: p.velocity, style: styles[i] })
     }
     out
 }

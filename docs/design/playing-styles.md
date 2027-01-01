@@ -20,10 +20,11 @@ move. But they are still written by hand, in front of each note. Now a note itse
 - Two notes at the same moment with different styles are possible only where styles have their own channels. Otherwise the lower note decides, and the note editor marks the other.
 - Nobody sees these switches as notes: not in the editor, the sheet, exports of notes for other programs excepted, where they are written out.
 - Programs and channels go only to synths outside the computer, because the companion cannot pass them on to a plugin yet.
-- A key pressed by hand has the first style, or the one that was chosen for the hand.
+- A key pressed by hand has the first style, or the one that was chosen for the hand: by its name in the note editor, or by a key switch that was played.
 - It works for VST3 and CLAP plugins, SFZ files with their own playing styles, and synths outside the computer. An instrument of ours without styles has no list.
 - A song without styles renders the same samples as before.
 
 ## Where a list comes from
 
-Key switches that are named already, the playing styles of an SFZ file, or a file from another program. Written notes on key switches can be turned into styles, and back.
+Key switches that are named already, the playing styles of an SFZ file, or a file from another program. Written notes on key switches can be turned into styles, and back. The styles of an SFZ file show by themselves; the song
+keeps them once a note is given one, or the list is applied, so that a song that uses none sounds as before.
