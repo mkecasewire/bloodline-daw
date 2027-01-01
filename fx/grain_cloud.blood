@@ -96,15 +96,22 @@ priv fn grain_cloud_reset(mut u: GrainCloud) {
 /// The beat of the next frame, and the tempo.
 priv fn grain_cloud_place(u: GrainCloud) -> (f64, f64) { (u.beat, u.bpm) }
 
+/// What chance decides about the grain with this number: its pitch in semitones, its place from -1 for left to 1 for right, and
+/// whether it plays backwards. The picture of the effect asks for the same.
+pub fn grain_traits(values: [f64], number: u64) -> (f64, f64, bool) {
+    let wide = values[catalog.GRAINS_PITCH_SPREAD] * catalog.chance(GRAIN_SEED, number)
+    let semitones = catalog.grains_pitch(values[catalog.GRAINS_PITCH] + wide, values[catalog.GRAINS_SCALE].to_u32())
+    // `chance` never reaches 1.
+    let turned = 50.0 * (catalog.chance(GRAIN_SEED + 1, number) + 1.0) < values[catalog.GRAINS_REVERSE]
+    (std.f64.clamp(semitones, -24.0, 24.0), values[catalog.GRAINS_PAN] / 100.0 * catalog.chance(GRAIN_SEED + 3, number), turned)
+}
+
 priv fn GrainCloud.launch(mut u: GrainCloud, key: f64) {
     if u.grains.len() == catalog.GRAINS_MOST { return }
     let number = std.f64.clamp(key, 0.0, 1.0e15).to_u64()
     let frames = std.f64.round(u.values[catalog.GRAINS_LENGTH] * u.rate / 1000.0)
-    let wide = u.values[catalog.GRAINS_PITCH_SPREAD] * catalog.chance(GRAIN_SEED, number)
-    let semitones = catalog.grains_pitch(u.values[catalog.GRAINS_PITCH] + wide, u.values[catalog.GRAINS_SCALE].to_u32())
-    let speed = std.f64.exp2(std.f64.clamp(semitones, -24.0, 24.0) / 12.0)
-    // `chance` never reaches 1.
-    let turned = 50.0 * (catalog.chance(GRAIN_SEED + 1, number) + 1.0) < u.values[catalog.GRAINS_REVERSE]
+    let (semitones, pan, turned) = grain_traits(u.values, number)
+    let speed = std.f64.exp2(semitones / 12.0)
     let step = if turned { -speed } else { speed }
     let further = u.values[catalog.GRAINS_SPREAD] * 0.5 * (catalog.chance(GRAIN_SEED + 2, number) + 1.0)
     let back = std.f64.round((u.values[catalog.GRAINS_POSITION] + further) * u.rate)
@@ -112,7 +119,6 @@ priv fn GrainCloud.launch(mut u: GrainCloud, key: f64) {
     let grows = frames * (if u.recording.target == 0.0 { -step } else { 1.0 - step })
     let most = std.f64.floor(catalog.GRAINS_MEMORY * u.rate - std.f64.max(0.0, grows))
     let least = std.f64.ceil(4.0 + std.f64.max(0.0, -grows))
-    let pan = u.values[catalog.GRAINS_PAN] / 100.0 * catalog.chance(GRAIN_SEED + 3, number)
     u.grains.push(CloudGrain {
         pos: u.written.to_f64() - std.f64.max(least, std.f64.min(back, most)), step, frames: frames.to_u64()
         inv_frames: 2.0 / frames.to_f32()

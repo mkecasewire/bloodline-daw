@@ -1,0 +1,77 @@
+/// The sparks of Grain cloud, from the reports that the host gives.
+namespace app;
+
+priv fn grain_rig(settings: [(u64, f64)]) -> (Rig, u32) {
+    let (r, id) = metered("Grain cloud")
+    assert r.m.song.set_device_param(id, catalog.GRAINS_TIMING.to_u32(), 0.0)
+    for (index, value) in settings { assert r.m.song.set_device_param(id, index.to_u32(), value) }
+    (move r, id)
+}
+
+priv fn grain_sparks(r: Rig) -> Vec<GrainSpark> { r.m.effect_meters.grains.sparks.clone() }
+priv fn grain_sound(level: f64) -> Vec<f32> { report_of(0.0, level, level, level) }
+
+test "twice the density gives twice the sparks" {
+    let counts: Vec<u64> = []
+    for density in [20.0f64, 40.0] {
+        let (r, id) = grain_rig([(catalog.GRAINS_DENSITY, density)])
+        hear_reports(mut r, id, grain_sound(-12.0), 90)
+        counts.push(grain_sparks(r).len())
+    }
+    assert counts[0] >= 39 && counts[0] <= 41 && counts[1] >= 79 && counts[1] <= 81
+}
+
+test "grains an octave up lie above the middle, those an octave down below it, and backwards ones come from the right" {
+    for (pitch, reverse) in [(12.0f64, 0.0f64), (-12.0, 100.0)] {
+        let (r, id) = grain_rig([(catalog.GRAINS_PITCH, pitch), (catalog.GRAINS_REVERSE, reverse), (catalog.GRAINS_PAN, 0.0)])
+        hear_reports(mut r, id, grain_sound(-12.0), 30)
+        let all = grain_sparks(r)
+        assert all.len() > 20
+        let (x0, y0, _) = grain_spot(all[0], 300.0, 200.0, false)
+        let (x1, _, _) = grain_spot(all[all.len() - 1], 300.0, 200.0, false)
+        let middle = (200.0 - GRAIN_FOOT) / 2.0
+        assert if pitch > 0.0 { y0 < middle - 10.0 && x0 > x1 } else { y0 > middle + 10.0 && x0 < x1 }
+    }
+}
+
+test "silence empties the picture, loud sound is brighter, and a stop clears it at once" {
+    let (r, id) = grain_rig([])
+    hear_reports(mut r, id, grain_sound(-40.0), 10)
+    let pale = grain_sparks(r)
+    hear_reports(mut r, id, grain_sound(-6.0), 10)
+    let all = grain_sparks(r)
+    assert all[all.len() - 1].bright > pale[0].bright + 0.3
+    hear_reports(mut r, id, grain_sound(-120.0), 60)
+    assert grain_sparks(r).is_empty()
+    hear_reports(mut r, id, grain_sound(-6.0), 10)
+    assert !grain_sparks(r).is_empty() && r.m.measured_effect(0, []) && grain_sparks(r).is_empty()
+}
+
+test "a freeze stops new grains and holds those that are there" {
+    let (r, id) = grain_rig([])
+    hear_reports(mut r, id, grain_sound(-6.0), 20)
+    assert r.m.song.set_device_param(id, catalog.GRAINS_FREEZE.to_u32(), 1.0)
+    let held = grain_sparks(r)
+    hear_reports(mut r, id, grain_sound(-6.0), 90)
+    let after = grain_sparks(r)
+    assert !held.is_empty() && after.len() == held.len() && after[0].age == held[0].age
+}
+
+test "in time with the song there is one spark for each step, with the pitch of the grain that sounds" {
+    let g = GrainShow {}
+    let p = defaults(catalog.GRAINS)
+    p[catalog.GRAINS_IN_TIME] = 2.0
+    p[catalog.GRAINS_PITCH_SPREAD] = 12.0
+    for i in 0..41 { g.pass(p, -6.0, .Some(3.9 + i.to_f64() * 0.05)) }
+    assert g.sparks.len() == 4
+    for i in 0..4u64 { assert g.sparks[i].semitones == fx.grain_traits(p, 8 + i).0 }
+}
+
+test "with less motion the spark of a grain keeps its place" {
+    let (r, id) = grain_rig([(catalog.GRAINS_PITCH, 7.0)])
+    hear_reports(mut r, id, grain_sound(-6.0), 3)
+    let first = grain_sparks(r)[0]
+    hear_reports(mut r, id, grain_sound(-6.0), 20)
+    let later = grain_sparks(r)[0]
+    assert later.age > first.age && grain_spot(first, 300.0, 200.0, true) == grain_spot(later, 300.0, 200.0, true)
+}
