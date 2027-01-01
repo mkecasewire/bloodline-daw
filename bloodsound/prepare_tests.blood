@@ -33,3 +33,33 @@ test "a waiting player copies prepared tables and sounds exactly like a direct c
         }
     }
 }
+
+test "one warm step at a time for the harp and felt piano" {
+    for (kind, index) in [(catalog.BS_PLUCKED, 8u64), (catalog.BS_PIANOS, 4), (catalog.BS_PIANOS, 3)] {
+        let tables = Tables.new(kind, index, 48000)
+        let w = Waiting.new()
+        let times: Vec<u64> = []
+        let longest = 0u64
+        for j in 0..256u64 {
+            let start = std.perf.now_ns()
+            let more = w.step(mut tables)
+            let ns = std.perf.now_ns() - start
+            times.push(ns)
+            if ns > times[longest] { longest = j }
+            if !more { break }
+        }
+        let _ = dbg("$kind/$index max step $longest of ${times.len()} = ${times[longest]} ns")
+        for j in 0..times.len() { if times[j] > 888888 { let _ = dbg("step $j = ${times[j]} ns") } }
+        let players: Vec<Family> = []
+        assert w.exchange(mut players) && players[0].chosen() == index
+        let .Some(direct) = Family.new(kind, 48000.0) else { assert false; return }
+        assert direct.set(catalog.BS_INSTRUMENT, index.to_f64())
+        let (l, r, a, b) = ([0.0f32; 512], [0.0f32; 512], [0.0f32; 512], [0.0f32; 512])
+        for key in [60u32, 67] {
+            assert players[0].press(key, key.to_f64(), 0.8, false)
+            assert direct.press(key, key.to_f64(), 0.8, false)
+        }
+        assert players[0].render(mut l, mut r) && direct.render(mut a, mut b)
+        assert l == a && r == b
+    }
+}

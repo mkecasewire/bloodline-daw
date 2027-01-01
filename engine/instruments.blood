@@ -44,6 +44,8 @@ struct Player {
     /// The keys held by hand, and how many.
     live: [bool; 128] = [false; 128]
     live_keys: u32 = 0
+    // The new piano has to strike each held key again, at its original strength.
+    piano_velocity: [f32; 128] = [0.0; 128]
     /// The finger on each key of a keyboard that tells them apart.
     hand: [synth.Finger; 128] = [synth.Finger {}; 128]
     /// For each written note that is held, its curves as in `Note.own` and the frame where it began. `bent` if any has some.
@@ -179,7 +181,10 @@ priv fn apply_players(mut m: Mix, mut players: Vec<Player>, pool: [Sample], mut 
         if catalog.bloodsound_count(d.kind) > 0 {
             for job in mut families.jobs {
                 if job.id != d.id { continue }
-                players[slot].silence()
+                if d.kind == catalog.BS_PIANOS && players[slot].live_keys > 0 {
+                    // Keep the keyboard, finger expression and pedal through the prepared swap.
+                    players[slot].release_all(false)
+                } else { players[slot].silence() }
                 changed = players[slot].instrument.install_family(mut job.waiting)
                 break
             }
@@ -201,6 +206,9 @@ priv fn apply_players(mut m: Mix, mut players: Vec<Player>, pool: [Sample], mut 
                 let _ = players[slot].instrument.set(i.to_u32(), value)
             }
         }
+        if changed && d.kind == catalog.BS_PIANOS && players[slot].live_keys > 0 {
+            players[slot].restrike_piano()
+        }
         if d.kind == catalog.DRUMS {
             let own = m.plan.pad_borders.find_index({ x => x.0 == row })
             if own is .Some(k) { players[slot].instrument.set_pad_borders(m.plan.pad_borders[k].1) } else { players[slot].instrument.set_pad_borders([]) }
@@ -212,6 +220,12 @@ priv fn apply_players(mut m: Mix, mut players: Vec<Player>, pool: [Sample], mut 
         // A note may not go on in another recording. The track has dipped.
         players[slot].silence()
         players[slot].stale = true
+    }
+}
+
+priv fn Player.restrike_piano(mut p: Player) {
+    for key in 0..128u64 {
+        if p.live[key] { let _ = p.instrument.touch_on(key.to_u32(), p.piano_velocity[key].to_f64(), true, p.hand[key]) }
     }
 }
 

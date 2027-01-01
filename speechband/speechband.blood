@@ -17,7 +17,7 @@ priv fn note(mut out: Vec<f64>, mood: i32, part: i32, at: f64, dur: f64, key: i3
 // One pass through the syllables. Switching mood or changing timing requires no more analysis.
 priv fn arrange(map: bloodsound.ProsodyMap) -> Vec<f64> {
     let out: Vec<f64> = []
-    if map.syllables.len() < 2 || map.syllables.len() > 1500 || !map.syllables.view_of().any({ s => s.f0_mid_hz > 0.0 }) { return out }
+    if map.syllables.len() < 2 || map.syllables.len() > 1500 || !map.syllables.view_of().any({ s => s.f0_mid_hz > 0.0 && s.f0_mid_hz.is_finite() }) { return out }
     let low = 40i32
     let previous = -2.0f64
     let root = map.key.root_pc.to_i32()
@@ -37,7 +37,7 @@ priv fn arrange(map: bloodsound.ProsodyMap) -> Vec<f64> {
         if !accent { continue }
         previous = t
         // Choose a diatonic triad close to the vowel. A phrase can begin with an unvoiced consonant.
-        let pc = if s.midi > 0.0 { std.f64.round(s.midi.to_f64()).to_i32() % 12 } else { root }
+        let pc = if s.midi > 0.0 && s.midi <= 127.0 { std.f64.round(s.midi.to_f64()).to_i32() % 12 } else { root }
         let degree = 0u64
         let distance = 13i32
         for k in 0..7 {
