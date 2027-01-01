@@ -194,7 +194,7 @@ pub fn Model.levels_heard(mut m: Model, progress: f64, data: [u8]) -> bool {
     for h in rows {
         if h.id == 0 { continue }
         let .Some(t) = m.song.track(h.id) else { continue }
-        let part = advice.guess(h, t.name, part_of(t))
+        let part = m.guess_part(h, t)
         let was = old.find_index({ x => x.id == h.id })
         let leave = if was is .Some(i) { old[i].leave } else { false }
         let chosen = if was is .Some(i) { old[i].chosen } else { false }
@@ -225,8 +225,15 @@ priv fn part_of(t: session.Track) -> Option<advice.Part> {
         catalog.DRUMS => .Some(.Drums)
         catalog.ORGAN | catalog.PIANO => .Some(.Keys)
         catalog.STRINGS => .Some(.Guitar)
+        catalog.KICK => .Some(.Kick)
         _ => .None
     }
+}
+
+// What a track most likely is. The notes of an instrument without drums on its keys are no drums, however they sound.
+priv fn Model.guess_part(m: Model, h: advice.Heard, t: session.Track) -> advice.Part {
+    if t.instrument is .Some(d) && m.drum_names(d).1.is_empty() { return advice.guess_notes(h, t.name, part_of(t)) }
+    advice.guess(h, t.name, part_of(t))
 }
 
 // Whether a slider moves by itself: by automation, a motion or a macro.
