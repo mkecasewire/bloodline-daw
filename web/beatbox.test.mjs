@@ -9,13 +9,16 @@ const x = await instantiate(new WebAssembly.Module(await readFile(new URL('../di
 const RATE = 44100
 
 // "Boom ts boom ts": a low tone and a short hiss every quarter of a second.
+// The hiss is the same in every run.
 function take() {
   const out = new Float32Array(3 * RATE)
+  let seed = 1
+  const noise = () => (seed = (seed * 16807) % 2147483647) / 2147483647 - 0.5
   for (let k = 0; k < 10; k++) {
     const from = Math.round((0.1 + k / 4) * RATE)
     for (let i = 0; i < RATE / 5; i++) {
       const t = i / RATE
-      out[from + i] = k % 2 ? 0.3 * (Math.random() - 0.5) * Math.exp(-60 * t) : 0.6 * Math.sin(2 * Math.PI * 80 * t) * Math.exp(-20 * t)
+      out[from + i] = k % 2 ? 0.3 * noise() * Math.exp(-60 * t) : 0.6 * Math.sin(2 * Math.PI * 80 * t) * Math.exp(-20 * t)
     }
   }
   return { rate: RATE, channels: [out] }
