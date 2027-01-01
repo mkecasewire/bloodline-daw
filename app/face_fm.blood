@@ -24,7 +24,7 @@ pub fn draw_fm_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     steel_case(mut v, FM_FACE, "Four operators")
     at_place(mut v, 1, 16.0, 52.0) { mut v => fm_face_wiring(mut v, m, now, op) }
     at_place(mut v, 2, 652.0, 52.0) { mut v => order_choices(mut v, m, now, 150.0) }
-    at_place(mut v, 3, 800.0, 52.0) { mut v => fm_face_tone(mut v, now) }
+    at_place(mut v, 3, 800.0, 52.0) { mut v => fm_face_tone(mut v, m, now) }
     let large: [(u32, str)] = [(catalog.FM_FEEDBACK, "Feedback"), (catalog.FM_VELOCITY, "Velocity"), (catalog.FM_RELEASE, "Release"), (catalog.FM_LEVEL, "Level")]
     for i in 0..large.len() {
         let (index, name) = large[i]
@@ -89,12 +89,12 @@ priv fn fm_face_wiring(mut v: ui.View<Msg>, m: Model, x: session.Device, chosen:
                     write(mut v, "${op + 1}", 9.0, 7.0, 20.0, 20.0, FM_WORDS, ui.Font.sized(16.0, ui.FACE_SEMIBOLD))
                     write(mut v, ratio, 30.0, 8.0, FM_BOX_W - 39.0, 16.0, FM_WORDS, ui.Font.aligned(13.0, 0, .Right))
                     write(mut v, short_number(level, 2), 30.0, 41.0, FM_BOX_W - 39.0, 14.0, FM_WORDS, ui.Font.aligned(11.0, 0, .Right))
-                    let (line, _) = m.envelope_line(x, op_envelope(op), 220.0, 120.0)
-                    let small = [(9.0 + (across - 10.0) / 200.0 * 66.0, 31.0 + (down - 10.0) / 100.0 * 24.0) for (across, down) in envelope_curve(line, false)]
                     let ink = if level > 0.0 { FM_GLOW } else { FM_DIM }
                     let stamp = ink.to_u64()
-                    for (across, down) in small { stamp = mix(mix(stamp, across.to_bits()), down.to_bits()) }
+                    for i in 2..6u32 { stamp = mix(stamp, x.params[op_setting(op, i).to_u64()].to_bits()) }
                     if v.begin_memo("envelope", stamp) is .Some(memo) {
+                        let (line, _) = m.envelope_line(x, op_envelope(op), 220.0, 120.0)
+                        let small = [(9.0 + (across - 10.0) / 200.0 * 66.0, 31.0 + (down - 10.0) / 100.0 * 24.0) for (across, down) in envelope_curve(line, false)]
                         v.canvas_static("line", ui.Size { w: FM_BOX_W.to_f32(), h: FM_BOX_H.to_f32() }, |mut c| {
                             for i in 1..small.len() { stretch(mut c, small[i - 1], small[i], 1.5, ink) }
                         })
@@ -143,9 +143,20 @@ priv fn fm_face_sounds(m: Model) -> bool {
 }
 
 // The wave of the operators and its overtones. It is worked out only when what it depends on changes.
-priv fn fm_face_tone(mut v: ui.View<Msg>, x: session.Device) {
+priv fn fm_face_frames(m: Model, id: u32) -> u64 {
+    if m.face_turning(id) && m.drag is .Some(d) && d.grab is .Handle { up: .Some(index), .. } {
+        if index == catalog.FM_FEEDBACK || (index >= catalog.FM_OP && index < catalog.FM_UNISON && (index - catalog.FM_OP) % 6 < 2) {
+            return 2 * TONE_CYCLE
+        }
+    }
+    TONE_FRAMES
+}
+
+priv fn fm_face_tone(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let (w, h) = (164.0f64, 150.0f64)
-    let stamp: u64 = 7
+    // Rebuild at full resolution on release even when the value stays put.
+    let frames = fm_face_frames(m, x.id)
+    let stamp = mix(7, frames)
     for i in [catalog.FM_ROUTE, catalog.FM_FEEDBACK] { stamp = mix(stamp, x.params[i.to_u64()].to_bits()) }
     for op in 0..4u32 { for i in 0..2u32 { stamp = mix(stamp, x.params[op_setting(op, i).to_u64()].to_bits()) } }
     v.stack("tone", ui.Box { w: px(w), h: px(h) }) { mut v =>
@@ -153,7 +164,7 @@ priv fn fm_face_tone(mut v: ui.View<Msg>, x: session.Device) {
         if v.begin_memo("tone", stamp) is .Some(memo) {
             v.stack("still", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 steel_glass(mut v, w, h)
-                let tone = fm_tone(x.params)
+                let tone = fm_tone_frames(x.params, frames)
                 write(mut v, "Wave", 8.0, 6.0, 80.0, 14.0, FM_WORDS, ui.Font.sized(11.0, 0))
                 write(mut v, "Overtones", 8.0, 78.0, 120.0, 14.0, FM_WORDS, ui.Font.sized(11.0, 0))
                 for i in 0..tone.overtones.len() {

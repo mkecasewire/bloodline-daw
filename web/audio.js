@@ -2,6 +2,7 @@
 import { sniffFormat } from './decode.js'
 import { Engine } from './engine.js'
 import { openDriverOutput } from './driver-output.js'
+import { usesFamilies, withFamilies } from './families.js'
 import { TABLE_RATE } from './own-table.js'
 import { createPreview } from './preview.js'
 import { evenPreviews, guardPreviews, prepareEars } from './to-ears.js'
@@ -40,15 +41,57 @@ const SONG_CHANNELS = 32
 const EDGE_S = 0.5
 const NO_ENGINE = { code: 1, frame: -1, beat: 0 }
 
-let engineBytes
-/** The bytes of engine.wasm, fetched once. */
-export function loadEngine() {
-  engineBytes ??= fetchPart(new URL('./engine.wasm', import.meta.url)).then((response) => {
-    if (!response.ok) throw Error(`The audio engine could not be loaded (HTTP ${response.status})`)
-    return response.arrayBuffer()
-  })
-  engineBytes.catch(() => (engineBytes = undefined))
-  return engineBytes
+// The name of a file to its bytes, fetched once.
+const modules = new Map()
+function loadModule(file, name) {
+  if (!modules.has(file)) {
+    const bytes = fetchPart(new URL(file, import.meta.url)).then((response) => {
+      if (!response.ok) throw Error(`${name} could not be loaded (HTTP ${response.status})`)
+      return response.arrayBuffer()
+    })
+    modules.set(file, bytes)
+    bytes.catch(() => modules.delete(file))
+  }
+  return modules.get(file)
+}
+
+function loadFamilies() {
+  const first = !modules.has('./families.wasm')
+  const bytes = loadModule('./families.wasm', 'The instruments of blood-sound')
+  // On the first visit the page is older than what keeps its files for the time without a network. Asked again, that keeps this one.
+  const { serviceWorker } = globalThis.navigator ?? {}
+  if (first && serviceWorker && !serviceWorker.controller) {
+    bytes.then(() => serviceWorker.ready).then(() => fetch(new URL('./families.wasm', import.meta.url))).catch(() => {})
+  }
+  return bytes
+}
+
+// Whether something that this page played or read uses them.
+let wanted = false
+let whole
+
+/** Notes what a plan of the page needs, and returns the plan. */
+export function needed(plan) {
+  wanted ||= wholePlan(plan) && usesFamilies(plan)
+  return plan
+}
+
+/**
+ * The bytes of engine.wasm. From the first plan on that has instruments of blood-sound they have those too; see `withFamilies`. Give
+ * it the `plan` of anything but the open song.
+ */
+export function loadEngine(plan) {
+  const engine = loadModule('./engine.wasm', 'The audio engine')
+  if (plan) needed(plan)
+  if (!wanted) return engine
+  whole ??= Promise.all([engine, loadFamilies()]).then((files) => withFamilies(...files))
+  whole.catch(() => (whole = undefined))
+  return whole
+}
+
+/** Gives an engine that was made without knowing the `plan` what that needs. */
+export async function prepareEngine(engine, plan) {
+  if (usesFamilies(plan) && !engine.families) engine.join(await WebAssembly.compile(await loadFamilies()))
 }
 
 // Decoding workers that wait for the next file. Ending one takes the processor from the audio thread for about 20 ms,
@@ -257,6 +300,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   // Whether the engine was started before any gesture asked for sound.
   let prepared = false
   let sender = null
+  // Whether the engine has the instruments of blood-sound: undefined, 'coming' or 'here'.
+  let families
   let changed = false
   let seq = 0
   let position = 0
@@ -411,7 +456,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     const target = ensureContext()
     if (!driver && !target.audioWorklet) throw Error('Audio needs a secure address: use https or localhost')
     const parts = Promise.all([
-      loadEngine(),
+      // Without the instruments of blood-sound, which a plan asks for. Compiling them here would hold up the sound.
+      loadModule('./engine.wasm', 'The audio engine'),
       !driver && arrive(() => target.audioWorklet.addModule(new URL('./worklet.js', import.meta.url))),
     ])
     // Whatever becomes of an output that was replaced meanwhile, the new one counts.
@@ -439,6 +485,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     }
     node.connect(target.destination)
     port = node.port
+    families = undefined
     engineNode = node
     if (!driver) input?.connect(node)
     if (songTo) node.connect(songTo, 1, 1)
@@ -483,6 +530,11 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     else if (message.type === 'late') onLate(message.device, message.times)
     else if (message.type === 'answer') waiting.shift()?.(message)
     else if (message.type === 'failed') fail(node, Error(message.message))
+    else if (message.type === 'families') {
+      if (message.error) return noFamilies(Error(message.error))
+      families = 'here'
+      sender.whole()
+    }
     else if (message.type === 'count') {
       counts.get(message.seq)?.(message)
       counts.delete(message.seq)
@@ -612,7 +664,27 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     })
   }
 
+  /** Gives the engine the instruments of blood-sound, which play from the next plan on. */
+  async function sendFamilies() {
+    const target = port
+    families = 'coming'
+    onLoading()
+    try {
+      const wasm = await loadFamilies()
+      if (port === target) target.postMessage({ type: 'families', wasm })
+    } catch (error) {
+      if (port === target) noFamilies(error)
+    }
+  }
+
+  // The next plan tries again.
+  function noFamilies(error) {
+    families = undefined
+    report(`The instruments of blood-sound are silent, because they could not be loaded: ${error.message}`)
+  }
+
   function sendPlan(plan, serial) {
+    if (!families && wholePlan(plan) && usesFamilies(plan)) sendFamilies()
     // Read before it is sent, because sending may hand its memory over.
     loop = plan[4] ? { start: plan[5], end: plan[6] } : null
     const places = wholePlan(plan) && planPlaces(plan)
@@ -1012,7 +1084,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       startsAt = at
       uploads.advance()
       if (opening && !port) return [{ key: 'engine' }]
-      const list = []
+      const list = families === 'coming' ? [{ key: 'families', name: 'the instruments' }] : []
       for (const { id, there } of uploads.missing(at)) list.push({ key: `sample ${id}`, steps: there })
       if (whole && sender?.waits()) list.push({ key: 'plan' })
       return list
@@ -1105,7 +1177,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     async bounce(words, span) {
       try {
         const rate = ensureContext().sampleRate
-        const engine = new Engine(await WebAssembly.compile(await loadEngine()), rate)
+        const engine = new Engine(await WebAssembly.compile(await loadEngine(words)), rate)
         let missing = 0
         for (const id of planSamples(mixPlan(words))) {
           const sample = await load(id, rate)

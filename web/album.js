@@ -1,4 +1,5 @@
 // The album refers to saved songs. It never loads one into the open editor.
+import { prepareEngine } from './audio.js'
 import { exportMix, showOmissions } from './listen-first.js'
 import { findClicks, withoutClicks } from './click-track.js'
 import { readCover } from './cover.js'
@@ -66,6 +67,7 @@ export async function readTrack(track, host, engine, signal, include = false) {
       span: songSpan(settings),
     }
   })
+  await prepareEngine(engine, plan)
   for (const id of planSamples(plan)) {
     const sample = song.samples.get(id)
     if (!sample) throw Error('A recording is missing. Try exporting the song as a WAV first.')

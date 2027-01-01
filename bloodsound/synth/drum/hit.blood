@@ -173,6 +173,7 @@ priv struct HvStrike {
 
 /// Noise bands at one sample rate, shared by all voices of a kit.
 priv struct HvBank {
+    prepared: bool = false
     rate: SampleRate = SampleRate.studio()
     c1: [simd<f32, 4>; 6] = [std.simd.f32x4.splat(0.0); 6]
     c2: [simd<f32, 4>; 6] = [std.simd.f32x4.splat(0.0); 6]
@@ -248,6 +249,21 @@ priv fn hv_contour(seed: u64, hz: f32) -> f32 {
 
 /// Sets up the noise bands for `rate`.
 priv fn hv_prepare(mut v: HvBank, rate: SampleRate) {
+    if v.prepared && v.rate.hz_u32() == rate.hz_u32() { return }
+    let work = HvWarm {}
+    while hv_prepare_step(mut v, rate, mut work) {}
+}
+
+// The noise filters settle over 350 ms of simulated sound. Keep their state between preparation steps.
+priv struct HvWarm {
+    at: u64 = 0
+    seed: u64 = 0x5EED_0F_B0A7u64
+    x1: [simd<f32, 4>; 12] = [std.simd.f32x4.splat(0.0); 12]
+    x2: [simd<f32, 4>; 12] = [std.simd.f32x4.splat(0.0); 12]
+    acc: [simd<f32, 4>; 12] = [std.simd.f32x4.splat(0.0); 12]
+}
+
+priv fn hv_coefficients(mut v: HvBank, rate: SampleRate) {
     v.rate = rate
     let sr = rate.hz()
     for g in 0..HV_NOISE {
@@ -271,36 +287,40 @@ priv fn hv_prepare(mut v: HvBank, rate: SampleRate) {
         v.c2[g] = std.simd.f32x4.from_array(a2)
         v.c3[g] = std.simd.f32x4.from_array(a3)
     }
-    // Let both stages run once to learn how far their states swing, so a strike can start settled.
-    let seed: u64 = 0x5EED_0F_B0A7u64
-    let x1: [simd<f32, 4>; 12] = [std.simd.f32x4.splat(0.0); 12]
-    let x2: [simd<f32, 4>; 12] = [std.simd.f32x4.splat(0.0); 12]
-    let acc: [simd<f32, 4>; 12] = [std.simd.f32x4.splat(0.0); 12]
+}
+
+priv fn hv_prepare_step(mut v: HvBank, rate: SampleRate, mut w: HvWarm) -> bool {
+    if w.at == 0 { hv_coefficients(mut v, rate) }
     let two = std.simd.f32x4.splat(2.0)
     let runs = rate.frames(0.35)
     let skip = rate.frames(0.05)
-    for i in 0..runs {
-        let x = hv_noise4(mut seed)
+    let end = std.num.min(w.at + 1024, runs)
+    for i in w.at..end {
+        let x = hv_noise4(mut w.seed)
         for g in 0..HV_NOISE {
             let y = x
             for q in 0..2 {
                 let j = q * 6 + g
-                let v3 = y - x2[j]
-                let v1 = std.simd.f32x4.fma(v.c1[g], x1[j], v.c2[g] * v3)
-                let v2 = x2[j] + std.simd.f32x4.fma(v.c2[g], x1[j], v.c3[g] * v3)
-                x1[j] = two * v1 - x1[j]
-                x2[j] = two * v2 - x2[j]
+                let v3 = y - w.x2[j]
+                let v1 = std.simd.f32x4.fma(v.c1[g], w.x1[j], v.c2[g] * v3)
+                let v2 = w.x2[j] + std.simd.f32x4.fma(v.c2[g], w.x1[j], v.c3[g] * v3)
+                w.x1[j] = two * v1 - w.x1[j]
+                w.x2[j] = two * v2 - w.x2[j]
                 y = v1
-                if i >= skip { acc[j] = std.simd.f32x4.fma(x1[j], x1[j], acc[j]) }
+                if i >= skip { w.acc[j] = std.simd.f32x4.fma(w.x1[j], w.x1[j], w.acc[j]) }
             }
         }
     }
+    w.at = end
+    if end < runs { return true }
     let inv = 1.0 / (runs - skip).to_f32()
     for j in 0..12 {
-        let a = std.simd.f32x4.to_array(acc[j])
+        let a = std.simd.f32x4.to_array(w.acc[j])
         for l in 0..4 { a[l] = std.f32.sqrt(a[l] * inv) }
         v.warm[j] = std.simd.f32x4.from_array(a)
     }
+    v.prepared = true
+    false
 }
 
 /// Noise level of band `b` at knot `k` for a velocity between two layers.

@@ -20,12 +20,17 @@ The tables in the data/ folders were fitted to recordings of others, some under 
 rooms under those licences. THIRD-PARTY-NOTICES.md names them. It has to go along wherever these tables go: with the code, the site and
 every download.
 
-player.blood, bloodsound.blood and the tests beside them were written for Bloodline.
+player.blood, bloodsound.blood, ask.blood, prepare.blood and the tests beside them were written for Bloodline.
 
 Bloodline changes in the copied files:
 - synth/poly.blood allows a patch to set the gap between notes that still counts as a slur.
 - synth/engine.blood sets that gap to zero for woodwinds, so a rest gives a new attack.
-- synth/resample.blood lets the player pull a full model quantum to keep note timing consistent across output rates.
+- synth/resample.blood lets the player pull a full model quantum to keep note timing consistent across output rates,
+  and prepares its own part apart from the wrapped player.
+- synth/drum/hit.blood keeps the state of the noise filters between preparation steps and reuses it at the same rate.
+- synth/struck_table.blood works out the spacing of the knots once per pitch instead of once per partial.
+- phys/piano/engine.blood, phys/piano/jazz_engine.blood and phys/electric/core.blood separate construction from voicing the keys in groups.
+- synth/chamber_strings.blood prepares the chairs of the ensemble one at a time.
 
 synth/drum/kit.blood: scale the round-robin pitch, decay, tone and hand differences for the Variation setting in drums.blood.
 

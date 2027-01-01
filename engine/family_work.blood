@@ -1,0 +1,81 @@
+/// Prepare the choices of a waiting plan, including several tracks that want the same tables.
+namespace engine
+
+priv struct FamilyJob {
+    id: u64
+    kind: u32
+    index: u64
+    waiting: synth.FamilyWait = synth.FamilyWait.new()
+}
+
+priv struct FamilyWork {
+    tables: Vec<synth.FamilyTables> = []
+    jobs: Vec<FamilyJob> = []
+    at: u64 = 0
+}
+
+priv fn family_busy(w: FamilyWork) -> bool { w.at < w.jobs.len() }
+
+priv fn family_step(mut w: FamilyWork) {
+    let job = w.at
+    for t in mut w.tables {
+        if t.kind == w.jobs[job].kind && t.index == w.jobs[job].index {
+            if !w.jobs[job].waiting.step(mut t) { w.at += 1 }
+            return
+        }
+    }
+}
+
+priv fn uses_tables(plan: Plan, t: synth.FamilyTables) -> bool {
+    plan.devices.any({ d => d.kind == t.kind && plan.params[d.first + catalog.BS_INSTRUMENT.to_u64()] == t.index.to_f64() })
+}
+
+priv fn release_families(mut w: FamilyWork) {
+    for t in mut w.tables { t.let_go() }
+    for job in mut w.jobs { job.waiting.let_go() }
+}
+
+priv fn queue_families(mut e: Engine) {
+    // Keep a template until both plans have let it go. As with Drip, reclaim the previous player's memory on
+    // the next plan, outside render. A newer edit to a waiting plan keeps any work already done.
+    let work = FamilyWork {}
+    let kept = std.mem.take(mut e.families.tables)
+    for t in move kept {
+        if uses_tables(e.current.plan, t) || uses_tables(e.next.plan, t) { work.tables.push(move t) } else { t.let_go() }
+    }
+    for d in e.next.plan.devices {
+        if !d.instrument || catalog.bloodsound_count(d.kind) == 0 { continue }
+        let slot = if e.next.plan.whole { e.next.players[d.owner] } else { e.current.players[d.owner] }
+        if slot == NO_UNIT { continue }
+        let index = e.next.plan.params[d.first + catalog.BS_INSTRUMENT.to_u64()].to_u64()
+        if e.players[slot].instrument.family_choice() == .Some(index) { continue }
+        if !work.tables.any({ t => t.kind == d.kind && t.index == index }) {
+            work.tables.push(synth.FamilyTables.new(d.kind, index, e.rate.to_u32()))
+        }
+        let job = FamilyJob { id: d.id, kind: d.kind, index }
+        if e.pending && family_busy(e.families) {
+            for old in mut e.families.jobs {
+                if old.id == job.id && old.kind == job.kind && old.index == job.index {
+                    std.mem.swap(mut job.waiting, mut old.waiting)
+                    break
+                }
+            }
+        }
+        work.jobs.push(move job)
+    }
+    release_families(mut e.families)
+    e.families = move work
+    if !family_busy(e.families) { return }
+    // Export and freeze never call warm_step. At rest finish the same steps before the first frame.
+    if !e.live() && !e.live_held() && e.jump.is_none() {
+        while family_busy(e.families) { family_step(mut e.families) }
+        return
+    }
+    // If this replaces an edit that had already started dipping, let the sounding side recover.
+    if e.dip_left > 0 {
+        let frames = e.swap_frames().to_u32()
+        e.dip_left = 0
+        for s in mut e.current.strips { ramp_to(mut s.gate, 1.0, frames) }
+        ramp_to(mut e.current.main_dip, 1.0, frames)
+    }
+}

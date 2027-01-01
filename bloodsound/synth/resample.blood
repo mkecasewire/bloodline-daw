@@ -130,26 +130,27 @@ pub fn Resampled.into_inner<P>(move r: Resampled<P>) -> P {
     r.inner
 }
 
-impl<P: Playable> Playable for Resampled<P> {
-    fn prepare(mut r: Resampled<P>, spec: StreamSpec) {
-        r.st.host_rate = spec.rate
-        r.st.passthrough = spec.rate.hz_u32() == r.st.inner_rate.hz_u32()
-        if r.st.passthrough {
-            r.st.ratio = 1.0
-            r.inner.prepare(spec)
-        } else {
-            r.st.ratio = r.st.inner_rate.hz() / spec.rate.hz()
-            rs_build_table(mut r.st.table, r.st.ratio)
-            let inner_spec = StreamSpec {
-                rate: r.st.inner_rate
-                taps: spec.taps
-                seed: spec.seed
-                trace_s: spec.trace_s
-            }
-            r.inner.prepare(inner_spec)
-        }
-        rs_clear_state(mut r.st)
+// Everything but the wrapped player, whose spec it returns. Bloodline prepares some players in steps of their own.
+fn Resampled.prepare_rate<P>(mut r: Resampled<P>, spec: StreamSpec) -> StreamSpec {
+    r.st.host_rate = spec.rate
+    r.st.passthrough = spec.rate.hz_u32() == r.st.inner_rate.hz_u32()
+    rs_clear_state(mut r.st)
+    if r.st.passthrough {
+        r.st.ratio = 1.0
+        return spec
     }
+    r.st.ratio = r.st.inner_rate.hz() / spec.rate.hz()
+    rs_build_table(mut r.st.table, r.st.ratio)
+    StreamSpec {
+        rate: r.st.inner_rate
+        taps: spec.taps
+        seed: spec.seed
+        trace_s: spec.trace_s
+    }
+}
+
+impl<P: Playable> Playable for Resampled<P> {
+    fn prepare(mut r: Resampled<P>, spec: StreamSpec) { let inner = r.prepare_rate(spec); r.inner.prepare(inner) }
 
     fn reset(mut r: Resampled<P>, seed: u64) {
         rs_clear_state(mut r.st)

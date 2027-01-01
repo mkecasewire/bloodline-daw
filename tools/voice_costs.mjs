@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs'
 import { cpus, platform, release, arch } from 'node:os'
 import { parseArgs } from 'node:util'
 import { Engine } from '../web/engine.js'
+import { wholeEngine } from './whole_engine.mjs'
 
 const RATE = 48000
 const BLOCK = 128
@@ -380,7 +381,7 @@ function formatTable(results, entries) {
 
 const { values } = parseArgs({
   options: {
-    wasm: { type: 'string', default: 'dist/engine.wasm' },
+    wasm: { type: 'string' },
     compare: { type: 'string' },
     'sound-diff': { type: 'string' },
     rounds: { type: 'string', default: '3' },
@@ -392,8 +393,8 @@ printMachine()
 
 if (values['sound-diff']) {
   const baseMod = new WebAssembly.Module(readFileSync(values['sound-diff']))
-  const curMod = new WebAssembly.Module(readFileSync(values.wasm))
-  console.log(`\nSound diff: ${values.wasm} vs ${values['sound-diff']} (${DIFF_BLOCKS} blocks, 8 notes)`)
+  const curMod = new WebAssembly.Module(values.wasm ? readFileSync(values.wasm) : wholeEngine('dist'))
+  console.log(`\nSound diff: ${values.wasm ?? 'dist/engine.wasm'} vs ${values['sound-diff']} (${DIFF_BLOCKS} blocks, 8 notes)`)
   console.log('Instrument     Preset  MaxDiff(dBFS)  RmsDiff(dBFS)')
   console.log('-------------  ------  -------------  -------------')
   let maxAll = 0
@@ -425,14 +426,14 @@ if (values['sound-diff']) {
 } else if (values.compare) {
   const rounds = Math.max(1, Number(values.rounds))
   const baseMod = new WebAssembly.Module(readFileSync(values.compare))
-  const curMod = new WebAssembly.Module(readFileSync(values.wasm))
+  const curMod = new WebAssembly.Module(values.wasm ? readFileSync(values.wasm) : wholeEngine('dist'))
   const baseRuns = []
   const curRuns = []
   for (let i = 0; i < rounds; i++) {
     baseRuns.push(measureAll(baseMod, entries))
     curRuns.push(measureAll(curMod, entries))
   }
-  console.log(`\nAlternating comparison (${rounds} rounds): ${values.wasm} vs ${values.compare}`)
+  console.log(`\nAlternating comparison (${rounds} rounds): ${values.wasm ?? 'dist/engine.wasm'} vs ${values.compare}`)
   console.log('Instrument     Preset  Notes  Base(us)  Cur(us)  Change%  StartBase  StartCur  Start%')
   console.log('-------------  ------  -----  --------  -------  -------  ---------  --------  ------')
   for (const entry of entries) {
@@ -456,7 +457,7 @@ if (values['sound-diff']) {
     }
   }
 } else {
-  const mod = new WebAssembly.Module(readFileSync(values.wasm))
+  const mod = new WebAssembly.Module(values.wasm ? readFileSync(values.wasm) : wholeEngine('dist'))
   const results = measureAll(mod, entries)
   formatTable(results, entries)
 }

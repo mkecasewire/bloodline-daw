@@ -10,7 +10,7 @@ import { readScore } from './score.js'
 import { available, encode } from './encode.js'
 import { createAtRest } from './at-rest.js'
 import { pluginCopies } from './plugin-sounds.js'
-import { convert, createAudio, LAUNCH_GRIDS, LAUNCHES, loadEngine, SHED } from './audio.js'
+import { convert, createAudio, LAUNCH_GRIDS, LAUNCHES, loadEngine, needed, SHED } from './audio.js'
 import { createGapLog } from './load.js'
 import { createComparison } from './load-worker.js'
 import { connectBeats } from './beats.js'
@@ -1205,7 +1205,9 @@ async function startRide(whole) {
   }
   try {
     const [track, ...clips] = pull(x, Float64Array, (ptr, n) => x.app_ride_clips(handle, ptr, n))
-    const [plan, wasm] = whole ? await Promise.all([finishedPlan(), loadEngine()]) : []
+    // One after the other, because the plan tells what the engine needs.
+    const plan = whole ? await finishedPlan() : undefined
+    const wasm = plan && await loadEngine()
     if (ride !== mine) return
     const worker = new Worker(new URL('./ride-worker.js', import.meta.url), { type: 'module' })
     mine.worker = worker
@@ -3462,7 +3464,9 @@ function createCheck(answer, calls) {
       update(-1, new TextEncoder().encode(error.message?.slice(0, 512) || 'The mix check failed.'))
     }
     try {
-      const [plan, wasm] = await Promise.all([finishedPlan(), loadEngine()])
+      // One after the other, because the plan tells what the engine needs.
+      const plan = await finishedPlan()
+      const wasm = await loadEngine()
       if (running !== check) return
       const worker = new Worker(new URL('./advice-worker.js', import.meta.url), { type: 'module' })
       check.worker = worker
@@ -3578,7 +3582,7 @@ function readPlan(material = 0, name = 'app_plan') {
   if (appFailed) return new Float64Array(0)
   const { exports, handle } = ui
   try {
-    return pull(exports, Float64Array, (ptr, length) => exports[name](handle, material, ptr, length))
+    return needed(pull(exports, Float64Array, (ptr, length) => exports[name](handle, material, ptr, length)))
   } catch (error) {
     if (error instanceof WebAssembly.RuntimeError) onAppError(error)
     throw error
@@ -5785,7 +5789,7 @@ async function findTempo({ rate, channels, frames = channels[0].length, read }) 
 
 /** Starts a worker for one question and returns its answer. */
 async function renderPart(job, transfer) {
-  return ask(new URL('./render-worker.js', import.meta.url), { ...job, wasm: await loadEngine() }, transfer)
+  return ask(new URL('./render-worker.js', import.meta.url), { ...job, wasm: await loadEngine(job.plan) }, transfer)
 }
 
 function giveSounds(name, json) {
@@ -6825,6 +6829,7 @@ async function switchSong(enter, title = 'Opening the song…') {
     clearTimeout(saveTimer)
     saveTimer = 0
     revision = ui.exports.app_revision(ui.handle)
+    film.changed()
     // Unless `enter` saved something, which has told the app how that went.
     if (saveState === SAVE.saving) sendHostState(store.writable() ? SAVE.saved : SAVE.failed)
     if (saveState !== SAVE.failed) storedRevision = revision

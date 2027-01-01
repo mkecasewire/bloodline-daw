@@ -1551,6 +1551,8 @@ export async function start(opts = {}) {
     listen(surface, 'contextmenu', e => {
       if (!isTextTarget(e.target)) e.preventDefault()
     })
+    // Bloodline: no mouse or finger reaches these buttons, which let the pointer through.
+    const inSyncButton = node => node?.tagName === 'BUTTON' && (access.contains(node) || accessOverlay.contains(node))
     // Bloodline: Tab after a press on a place without a control; see from-here.js.
     const pressed = pressPlace()
     for (const el of [access, accessOverlay]) listen(el, 'focusin', pressed.forget)
@@ -1574,6 +1576,8 @@ export async function start(opts = {}) {
     }, { capture: true })
     listen(surface, 'pointerdown', e => {
       if (tornDown) return
+      // Bloodline: a press by VoiceOver or Narrator on Chromium. The click that follows does it.
+      if (inSyncButton(e.target)) return
       pressed.press(e) // Bloodline
       lastInputWasPointer = true
       blurredSinceInput = false

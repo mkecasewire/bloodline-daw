@@ -19,6 +19,7 @@ import { availableParallelism } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { isDeepStrictEqual, parseArgs } from 'node:util'
+import { wholeEngine } from './whole_engine.mjs'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const FOLDER = join(ROOT, 'tools/old_songs')
@@ -37,7 +38,7 @@ async function openBuild(root) {
   const web = (name) => import(pathToFileURL(join(root, 'web', name)).href)
   const compile = async (name) => new WebAssembly.Module(await readFile(join(root, 'dist', name)))
   const [app, engine, wasm, { Engine }, wav, bundle] = await Promise.all([
-    compile('app.wasm'), compile('engine.wasm'), web('wasm.js'), web('engine.js'), web('wav.js'), web('bundle.js'),
+    compile('app.wasm'), WebAssembly.compile(wholeEngine(join(root, 'dist'))), web('wasm.js'), web('engine.js'), web('wav.js'), web('bundle.js'),
   ])
   // Since version 22 a cell can repeat stretched audio. Before that, all of a recording was stretched.
   const loop = await web('stretch-loop.js').catch(() => null)

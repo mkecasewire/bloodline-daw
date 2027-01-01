@@ -34,12 +34,19 @@ priv struct PianoCore {
 
 /// `strung` pianos sound through traveling-wave loops, the others through sustained modes.
 priv fn pg_new(move book: PianoBook, base: [f32; 26], strung: bool) -> PianoCore {
-    let voices: Vec<PvVoice> = Vec.with_capacity(PG_VOICES)
-    for _ in 0..PG_VOICES { voices.push(pv_new(strung)) }
+    let core = pg_unvoiced(move book, base, strung)
+    core.voices.reserve(PG_VOICES)
+    for _ in 1..PG_VOICES { core.voices.push(pv_new(strung)) }
+    pg_configure(mut core)
+    core
+}
+
+priv fn pg_unvoiced(move book: PianoBook, base: [f32; 26], strung: bool) -> PianoCore {
+    let voices: Vec<PvVoice> = [pv_new(strung)]
     let laws: Vec<WgLaw> = if strung { wg_laws(WG_LOOPS_CONCERT, book) } else { [] }
     let strings: Vec<WgKey> = Vec.with_capacity(if strung { 88 } else { 0 })
     if strung { for _ in 0..88 { strings.push(WgKey {}) } }
-    let core = PianoCore {
+    PianoCore {
         book: move book, laws, strings, voices, bank: SympatheticBank.new(), room: HouseholderFdnReverb.new(1.1, 9.0, 0.55)
         action: pj_new()
         dc_l: DcBlocker.new(8.0), dc_r: DcBlocker.new(8.0)
@@ -48,8 +55,6 @@ priv fn pg_new(move book: PianoBook, base: [f32; 26], strung: bool) -> PianoCore
         sustain: 0.0, una_corda: 0.0, pedal_latch: 0.0, drop_heat: 0.0, room_used: false
         ratio: 1.0, seed: PG_SEED_DEFAULT, strikes: 0, blocks: 0
     }
-    pg_configure(mut core)
-    core
 }
 
 /// Neutral trims with `gain_db` set: the usual voicing of a freshly measured table.
@@ -71,19 +76,24 @@ priv fn pg_concert_base(gain_db: f32) -> [f32; 26] {
 
 // Knobs and trims become one color record; per-strike values are filled in by `pg_note_on`.
 priv fn pg_configure(mut p: PianoCore) {
+    pg_configure_keys(mut p, 0, 88)
+}
+
+// A waiting player works out only these keys. The last group balances them against each other.
+priv fn pg_configure_keys(mut p: PianoCore, first: u64, end: u64) {
     let k = p.knobs.clamped()
     p.knobs = k
     p.ratio = pg_tuning_ratio(k.tuning_hz)
     let (color, oct) = pg_color_from(k, p.trim, 1.2, 9.0)
     p.color = color
-    let level: [[f32; 3]; 88] = [[0.0; 3]; 88]
-    for i in 0..88 { level[i] = pv_loudness(p.book, (21 + i).to_u8(), p.color) }
-    p.even = pg_regulate_curve(level)
-    for i in 0..p.strings.len() {
+    for i in first..end { p.even[i] = pv_loudness(p.book, (21 + i).to_u8(), p.color) }
+    for i in first..std.num.min(end, p.strings.len()) {
         let midi = (21 + i).to_u8()
         let ratio = pg_key_pitch(p.ratio, k.age_wear, midi)
         wg_design(mut p.strings[i], p.laws, p.book, midi, p.color, ratio)
     }
+    if end < 88 { return }
+    p.even = pg_regulate_curve(p.even)
     let hz: [f64; 88] = [0.0; 88]
     for i in 0..88 { hz[i] = p.book.key_hz((21 + i).to_u8()) * p.ratio }
     p.bank.set_frequencies(hz)

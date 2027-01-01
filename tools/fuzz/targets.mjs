@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { alloc, instantiate } from '../../web/wasm.js'
+import { wholeEngine } from '../whole_engine.mjs'
 import { decodeTrap } from '../../web/blood-ui/trap.js'
 import { damageBytes, damageJson, damageLines, damageXml, HOSTILE_FLOATS, HOSTILE_INTS, randomFlac, randomMidi, randomSampled, randomWave } from './damage.mjs'
 import { SOUNDS } from './sounds.mjs'
@@ -1616,7 +1617,7 @@ function reader(name, modules, extension, random, units = letters) {
 
 /** Loads the modules a target needs. `files` replaces some of them, for a test with faults built in. */
 export function open(target, files = {}) {
-  const modules = Object.fromEntries(MODULES[target].map((name) => [name, new WebAssembly.Module(readFileSync(files[name] ?? moduleFile(name)))]))
+  const modules = Object.fromEntries(MODULES[target].map((name) => [name, new WebAssembly.Module(name === 'engine' && !files[name] ? wholeEngine(join(root, 'dist')) : readFileSync(files[name] ?? moduleFile(name)))]))
   if (target === 'flac') return { ...reader('flac', modules, 'flac', randomFlac), modules }
   if (target === 'midi') return { ...reader('midi', modules, 'mid', randomMidi), modules }
   if (target === 'sampled') return { ...reader('sampled', modules, 'sfz', randomSampled), modules }

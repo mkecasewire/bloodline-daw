@@ -49,15 +49,17 @@ pub fn play_choose(h: u64, kind: u32, preset: u32) -> bool {
     let .Some(p) = std.hot.try_box_take<Player>(h) else { return false }
     defer { std.hot.box_put<Player>(h, move p) }
     let .Some(sound) = synth.Instrument.new(kind, p.rate) else { return false }
+    if sound.missing() { return false }
     if preset != std.u32.MAX && !(kind == synth.DRUMS && preset == 0) {
-        let .Some(patch) = catalog.preset(kind, preset) else { return false }
+        let .Some(patch) = catalog.preset(kind, preset) else { sound.let_go(); return false }
         for k in 0..patch.values.len() {
-            if !sound.set(k.to_u32(), patch.values[k]) { return false }
+            if !sound.set(k.to_u32(), patch.values[k]) { sound.let_go(); return false }
         }
     }
     sound.prepare()
     p.forget()
     p.kind = kind
+    p.sound.let_go()
     p.sound = move sound
     true
 }
