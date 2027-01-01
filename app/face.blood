@@ -54,6 +54,7 @@ priv fn face_dimensions(kind: u32, plain: (f64, f64)) -> (f64, f64) {
     match kind {
         catalog.PATCHWORK => PATCHWORK_FACE
         catalog.KICK => KICK_FACE
+        catalog.JUNEBUG => JUNEBUG_FACE
         catalog.DRIP => DRIP_FACE
         catalog.BLOODSYNTH => BLOODSYNTH_FACE
         catalog.SYNTH => SYNTH_FACE
@@ -126,6 +127,7 @@ pub fn draw_face(m: Model, mut v: ui.View<Msg>) {
             match x.kind {
                 catalog.PATCHWORK => draw_patchwork_face(mut v, m, x)
                 catalog.KICK => draw_kick_face(mut v, m, x)
+                catalog.JUNEBUG => draw_junebug_face(mut v, m, x)
                 catalog.DRIP => draw_drip_face(mut v, m, x)
                 catalog.BLOODSYNTH => draw_bloodsynth_face(mut v, m, x)
                 catalog.SYNTH => draw_synth_face(mut v, m, x)
