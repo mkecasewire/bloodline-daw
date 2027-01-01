@@ -345,7 +345,7 @@ export function collectSettings({ settings, storage, controls }) {
     language: settings.get('language') ?? 0,
     notes: settings.get('notes') ?? 1,
     trackHues: settings.get('trackHues'),
-    sounds: marks?.stars.length || marks?.used.length ? marks : undefined,
+    sounds: marks?.stars.length || marks?.used.length || marks?.starts?.length ? marks : undefined,
     pluginTags: settings.get('pluginTags')?.entries?.length ? settings.get('pluginTags') : undefined,
     controllers: controls.takeAlong(),
     midiFingers: settings.get('midiFingers') || undefined,
