@@ -256,9 +256,12 @@ priv fn free_pads(m: Model, track: u32) -> Vec<u32> {
     let .Some(d) = t.instrument else { return [] }
     if d.kind != catalog.DRUMS { return [] }
     let used = [d.params[(pad * catalog.PAD_PARAMS).to_u64()] == catalog.PAD_SAMPLE.to_f64() for pad in 0..catalog.DRUM_PADS]
-    for c in m.song.project().clips {
-        if c.track != track { continue }
-        for n in m.song.clip_notes(c.id) ?? [] {
+    let ids = [c.id for c in m.song.project().clips if c.track == track]
+    for cell in m.song.project().cells {
+        if cell.track == track && cell.clip is .Some(c) { ids.push(c.id) }
+    }
+    for id in ids {
+        for n in m.song.clip_notes(id) ?? [] {
             let pad = n.pitch - catalog.DRUM_FIRST.to_i32()
             if pad >= 0 && pad < catalog.DRUM_PADS.to_i32() { used[pad.to_u64()] = true }
         }
