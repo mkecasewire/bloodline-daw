@@ -17,7 +17,7 @@ priv fn open_layered(mut r: Rig) {
     r.press_button("Group Layered sounds")
 }
 
-// The tracks with their instruments and what they take, such as "Slow strings:Slow curtain 0-127 -5.0".
+// The tracks with their instruments and what they take, such as "Slow strings:Slow curtain 0-127 -2".
 priv fn layered_text(m: Model) -> Vec<str> {
     [if t.kind == session.GROUP { "[${t.name}]" } else {
         let sound = if t.instrument is .Some(x) { m.sound_label(x) } else { "none" }
@@ -37,7 +37,7 @@ test "a click makes the tracks of a layered sound, Escape takes them back, and o
     let root = r.m.song.project().tracks[0].id
     assert r.m.browse.counts[LAYERED_SOUNDS] == catalog.LAYERED_COUNT.to_u64() && shown_names(r.m).len() == catalog.LAYERED_COUNT.to_u64()
     r.press_button("Piano with strings")
-    let made = ["[Piano with strings]", "Piano:Concert grand", "Slow strings:Slow curtain 0-127 -5"]
+    let made = ["[Piano with strings]", "Piano:Concert grand", "Slow strings:Slow curtain 0-127 -2"]
     assert layered_text(r.m) == made && r.m.trying_sound() && r.m.live_track() == root
     assert r.m.layer_words()[0] == track_by_name(r.m, "Slow strings").to_f64() && r.m.sound_phrase()[0] == root.to_f64()
     // Trying another leaves nothing of the first.
@@ -131,7 +131,7 @@ test "a track with a name, a fader and a layer made by hand keeps all three" {
     assert r.m.song.track(root) is .Some(t) && t.name == "My tune" && t.gain == 0.5
     assert r.m.song.track(mine) is .Some(t) && t.instrument is .Some(x) && x.kind == catalog.FM
     // The strings are as much quieter as the piano.
-    assert r.m.song.track(track_by_name(r.m, "Slow strings")) is .Some(t) && (t.gain - 0.5 * from_db(-5.0)).abs() < 0.0001
+    assert r.m.song.track(track_by_name(r.m, "Slow strings")) is .Some(t) && (t.gain - 0.5 * from_db(-2.0)).abs() < 0.0001
 }
 
 test "a layered sound comes on tracks of its own where no instrument is chosen" {
@@ -161,7 +161,7 @@ test "one step moves the place where the keyboard divides for all sides" {
     r.redraw()
     assert r.m.menu is .Layers
     r.press_button("Divide at +12")
-    assert layered_text(r.m)[2..] == ["Upright bass:Upright bass 0-65 0", "Piano:Concert grand 66-127 0", "Slow strings:Slow curtain 66-127 -6"]
+    assert layered_text(r.m)[2..] == ["Upright bass:Upright bass 0-65 0", "Piano:Concert grand 66-127 0", "Slow strings:Slow curtain 66-127 -3"]
     let _ = r.m.song.undo()
     assert layered_text(r.m)[2] == "Upright bass:Upright bass 0-53 0"
     for _ in 0..12 { r.press_button("Divide at −12") }
