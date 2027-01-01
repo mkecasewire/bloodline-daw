@@ -134,3 +134,11 @@ test "a note of blood-sound starts at once from rest and at most 63 frames late 
         assert out[0] == out[1]
     }
 }
+
+test "the playable range follows the instrument within a family" {
+    assert catalog.playable_range(catalog.BS_WOODWINDS, 1) == (72u32, 108u32)
+    assert catalog.playable_range(catalog.BS_HORNS, 4) == (24u32, 65u32)
+    assert catalog.playable_range(catalog.BS_MALLETS, 9) == (33u32, 61u32)
+    assert catalog.playable_range(catalog.BS_PIANOS, 6) == (33u32, 96u32)
+    assert catalog.playable_range(catalog.BS_ORGANS, 1) == (24u32, 96u32)
+}
