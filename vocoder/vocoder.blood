@@ -128,6 +128,20 @@ pub fn Device.reset(mut d: Device) {
 /// No block delay or lookahead.
 pub fn Device.latency(_d: Device) -> u32 { 0 }
 
+/// How many numbers `watch` raises: 32 bands of the shape that the voice gives, then 32 of the sound that gets it.
+pub const SHOWN: u64 = 64
+
+/// Raises each number in `out` to the level that its band has now. Bands beyond those in use stay as they are.
+pub fn Device.watch(d: Device, mut out: [f32]) {
+    if out.len() < SHOWN { return }
+    let (whole, blend, rest) = shift_params(d.banks[d.cur], d.glide[3].value.to_f32())
+    for i in 0..d.banks[d.cur].count {
+        let j = i.to_i64() - whole
+        out[i] = std.num.max(out[i], amplitude(d.banks[d.cur], j) * rest + amplitude(d.banks[d.cur], j - 1) * blend)
+        out[32 + i] = std.num.max(out[32 + i], carried(d.banks[d.cur], i))
+    }
+}
+
 @inline
 priv fn Device.saws(mut d: Device) -> f32 {
     let sum: f32 = 0.0
