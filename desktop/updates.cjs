@@ -35,7 +35,7 @@ function lacking(size, room) {
   return bavail * bsize >= needed ? 0 : Math.ceil(needed / 1e6)
 }
 
-// electron-updater deletes the old AppImage and only then moves the new one there. On a full disk both would be gone.
+// electron-updater deletes the old AppImage and only then moves the new one there. A full disk leaves a broken half of it.
 // Every way to install comes through doInstall, also the one on quitting. So the last look is here, right before it.
 function keepOld(updater, room) {
   const install = updater.doInstall.bind(updater)
