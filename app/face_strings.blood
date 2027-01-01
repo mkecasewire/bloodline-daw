@@ -106,11 +106,12 @@ priv fn strings_swing(mut c: ui.canvas.Ctx, m: Model, x: session.Device, look: W
 // Parts for both faces
 
 /// How loud the track of the open instrument is, from 0 to 1.
-fn Model.wood_level(m: Model) -> f64 {
-    let .Some(d) = m.dock else { return 0.0 }
+fn Model.wood_level(m: Model) -> f64 { if m.dock is .Some(d) { m.track_level(d.track) } else { 0.0 } }
+
+fn Model.track_level(m: Model, track: u32) -> f64 {
     let tracks = m.song.project().tracks.view_of()
     for i in 0..tracks.len() {
-        if tracks[i].id != d.track { continue }
+        if tracks[i].id != track { continue }
         let at = 2 + 2 * i
         if at + 1 >= m.levels.len() { return 0.0 }
         return std.f64.min(1.0, std.f64.sqrt(std.f64.max(m.levels[at].now, m.levels[at + 1].now)))

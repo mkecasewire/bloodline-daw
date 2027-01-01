@@ -67,12 +67,15 @@ pub fn step_surface(
     let zoom_wake: Option<ui.Wakeup> = if s.model.face.front { .None } else { s.model.pace_zoom(now_ns) }
     let lift_wake: Option<ui.Wakeup> = if s.model.face.front { .None } else { s.model.tell_lifted(now_ns) }
     if s.model.stale || s.model.ticked {
-        if s.model.stale { s.model.still = s.model.still.wrapping_add(1) }
+        let stale = s.model.stale
+        if stale { s.model.still = s.model.still.wrapping_add(1) }
         s.model.stale = false
         s.model.ticked = false
         s.surface.win.invalidate()
-        s.tell_other()
+        // The playhead moves on every frame, but not in the window of an instrument.
+        if stale || s.model.face.front || s.face_differs() { s.tell_other() }
     }
+    if !s.model.face.front && std.mem.replace(mut s.model.face.moved, false) { s.tell_other() }
     let done = s.model.face.done
     let h = step_app(mut s.model, mut s.surface, now_ns, kind, mods, a, b)
     if s.model.face.done != done { s.tell_other() }

@@ -1,0 +1,73 @@
+namespace app;
+
+// One short note on the second beat of a song, on an instrument of this kind.
+priv fn still_song(mut m: Model, kind: u32) -> u32 {
+    let track = m.song.add_track("Strings") ?? 0
+    let id = m.song.set_instrument(track, kind) ?? 0
+    let _ = m.song.add_note_clip(track, "Note", 0.0, 64.0, [notes.Note { start: 1.0, length: 0.25, pitch: 60 }])
+    id
+}
+
+test "the window of strings and bars is drawn while a note moves it, and rests while only the song goes on" {
+    let none = ui.engine.StrokeInst { ctrl: std.simd.f32x4.splat(0.0), end_w: std.simd.f32x4.splat(0.0), arc: std.simd.f16x4.splat(0.0), ink: std.simd.f16x4.splat(0.0), meta: std.simd.u32x4.splat(0) }
+    let empty = ui.engine.QuadInst {
+        rect: std.simd.f32x4.splat(0.0), clip: std.simd.f32x4.splat(0.0), kind: 0, flags: 0, radii: std.simd.f16x4.splat(0.0), border: std.simd.f16x4.splat(0.0)
+        fill: std.simd.f16x4.splat(0.0), second_ink: std.simd.f16x4.splat(0.0), shadow: std.simd.f16x4.splat(0.0)
+    }
+    let header = [0u32; 32]
+    for kind in [catalog.BS_PLUCKED, catalog.BS_BOWED, catalog.BS_MALLETS] {
+        let h = open_surface(1280.0, 720.0, false)
+        let .Some(s) = std.hot.try_box_take<State>(h) else { assert false; return }
+        let id = still_song(mut s.model, kind)
+        std.hot.box_put<State>(h, move s)
+        let (w, t) = face_size(kind)
+        assert app_face_open(h, id, w.to_f32(), t.to_f32(), false)
+        let now = 1u64
+        let _ = step_surface(h, now, 0, 0, 0, 0, mut header)
+        app_transport(h, 0.48, true)
+        let pictures: Vec<(Vec<[f32; 4]>, Vec<u8>)> = []
+        // The note begins after two frames. Its movement ends, the song goes on, and then automation turns a knob.
+        for _ in 0..3 {
+            now += 16666667
+            let _ = step_surface(h, now, 0, 0, 0, 0, mut header)
+        }
+        for (stage, frames) in [(0u64, 5u64), (1, 120), (2, 30), (3, 10)] {
+            let .Some(s) = std.hot.try_box_take<State>(h) else { assert false; return }
+            let still = s.model.still
+            if stage == 3 { assert s.model.song.set_lane_points(session.Control { track: s.model.track_of(id), target: id, param: 1 }, [session.Point { beat: 0.0, value: 0.1 }, session.Point { beat: 64.0, value: 0.9 }]) }
+            std.hot.box_put<State>(h, move s)
+            let drawn = 0u64
+            for _ in 0..frames {
+                now += 16666667
+                let _ = step_surface(h, now, 0, 0, 0, 0, mut header)
+                if app_face_waits(h) { drawn += 1 }
+            }
+            if stage != 1 { assert drawn == if stage == 2 { 0 } else { frames } }
+            // What moves in the window leaves the still parts of the page as they are.
+            let .Some(after) = std.hot.try_box_take<State>(h) else { assert false; return }
+            if stage != 3 { assert after.model.still == still }
+            std.hot.box_put<State>(h, move after)
+            if stage == 1 || stage == 2 {
+                // Drawn anew, because the size was told again.
+                assert app_face_front(h, 1)
+                let _ = step_surface(h, now, RESIZE, 0, (w * 16.0).to_i32(), (t * 16.0).to_i32(), mut header)
+                let strokes = Vec.filled<ui.engine.StrokeInst>(4096, none)
+                let text = Vec.filled<u8>(16384, 0)
+                let quads = Vec.filled<ui.engine.QuadInst>(4096, empty)
+                let (n, q) = (read_surface_strokes(h, mut strokes), read_surface_quads(h, mut quads))
+                let _ = read_surface_text(h, mut text)
+                assert q > 0 && q <= 4096 && n <= 4096 && app_face_front(h, 0)
+                let shapes: Vec<[f32; 4]> = []
+                for s in strokes[0..n.to_u64()] { shapes.push(std.simd.f32x4.to_array(s.ctrl)); shapes.push(std.simd.f32x4.to_array(s.end_w)) }
+                for s in quads[0..q.to_u64()] { shapes.push(std.simd.f32x4.to_array(s.rect)) }
+                pictures.push((shapes, text))
+                now += 16666667
+                let _ = step_surface(h, now, 0, 0, 0, 0, mut header)
+                let _ = app_face_waits(h)
+            }
+        }
+        // What was left out would have looked the same.
+        assert pictures[0] == pictures[1]
+        assert close_surface(h)
+    }
+}

@@ -10,16 +10,16 @@ const FRONT = /^(step_surface|edit_surface|read_surface_\w+|app_cursor|app_point
 
 /** Restore the song even when the window's read, edit or step fails. A retired page must never close a newer surface. */
 export function facing(exports, handle, device, reduced) {
-  let closed = false, held = false
+  let closed = false, held = false, stays = false
   const front = (call) => (...args) => {
-    if (closed || !exports.app_face_front(handle, 1)) return 0
+    if (closed || !stays && !exports.app_face_front(handle, 1)) return 0
     if (call === exports.step_surface) {
       const kind = args[2]
       if (kind === EV.down) held = true
       if (kind === EV.up || kind === EV.blur) held = false
       own.dragging = held && kind === EV.move
     }
-    try { return call(...args) } finally { exports.app_face_front(handle, 0) }
+    try { return call(...args) } finally { if (!stays) exports.app_face_front(handle, 0) }
   }
   const own = {
     memory: exports.memory, blood_alloc: exports.blood_alloc, blood_free: exports.blood_free,
@@ -28,6 +28,15 @@ export function facing(exports, handle, device, reduced) {
       if (closed) return
       closed = true
       exports.app_face_close(handle)
+    },
+    // Leaves the window in front for all calls of `run`, because each change of sides costs as much as a call. `run` must not call the page.
+    together(run) {
+      if (closed || stays || !exports.app_face_front(handle, 1)) return run()
+      stays = true
+      try { return run() } finally {
+        stays = false
+        exports.app_face_front(handle, 0)
+      }
     },
   }
   for (const [name, call] of Object.entries(exports)) if (FRONT.test(name)) own[name] = front(call)
@@ -95,7 +104,7 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
       const next = x.app_face_selected(handle)
       if (next !== selected && next && !link.pinned) return show(next, false)
       selected = next
-      if (face && !link.hidden) child.keys(link.app.app_face_keys(handle), link.app.app_face_layout(handle))
+      if (face && !link.hidden) child.keys(...link.app.together(() => [link.app.app_face_keys(handle), link.app.app_face_layout(handle)]))
       if (face && x.app_face_waits(handle)) {
         changed = true
         face.wake()
