@@ -292,7 +292,7 @@ priv fn sk_step(mut v: SkVoice, bank: HvBank) -> f32 {
     for q in 0..v.quads {
         let a = v.zr[q]
         let b = v.zi[q]
-        sum = bs_madd(v.amp[q], a, sum)
+        sum = std.simd.f32x4.fma(v.amp[q], a, sum)
         v.amp[q] = v.amp[q] + v.inc[q]
         v.zr[q] = a * v.cr[q] - b * v.ci[q]
         v.zi[q] = std.simd.f32x4.fma(a, v.ci[q], b * v.cr[q])
