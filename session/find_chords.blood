@@ -288,6 +288,11 @@ priv fn best_chord(b: Sounding) -> Option<SongChord> {
 /// The notes of a clip with those that do not suit the chord they sound with on the nearest note that does. With `keep_key`
 /// notes of the key stay as well. Notes without a chord stay. `.None` for a clip without notes and for drums.
 pub fn Session.notes_to_chords(s: Session, id: u32, keep_key: bool) -> Option<Vec<notes.Note>> {
+    s.notes_to_chords_in(id, keep_key, 0, 127)
+}
+
+/// For an instrument part, search only sounding keys when choosing a replacement chord tone.
+pub fn Session.notes_to_chords_in(s: Session, id: u32, keep_key: bool, low: i32, high: i32) -> Option<Vec<notes.Note>> {
     let .Some(i) = clip_index(s.p, id) else { return .None }
     let c: view Clip = s.p.clips[i]
     if has(drum_tracks(s.p), c.track) { return .None }
@@ -313,7 +318,7 @@ pub fn Session.notes_to_chords(s: Session, id: u32, keep_key: bool) -> Option<Ve
         for step in 1..24i32 {
             let by = if step % 2 == 1 { -(step + 1) / 2 } else { step / 2 }
             let pitch = xs[i].pitch + by
-            if pitch < 0 || pitch > 127 || (suits[i] >> (pitch % 12).to_u32()) & 1 == 0 || switches.contains(pitch) { continue }
+            if pitch < low || pitch > high || pitch < 0 || pitch > 127 || (suits[i] >> (pitch % 12).to_u32()) & 1 == 0 || switches.contains(pitch) { continue }
             // Two notes of one chord do not end on the same key.
             let taken = false
             let at = group

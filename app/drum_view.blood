@@ -577,17 +577,22 @@ priv fn drum_sound_box(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device
     let first = d.pad * catalog.PAD_PARAMS
     let (w, h) = (picture_w(m), picture_h(m))
     let id = x.samples[layer_slot(d)]
+    let left = m.column_w() + 12.0 + SECTION_PAD
     v.row("source", ui.Box { w: px(w), h: px(23.0), gap: 6.0 }) { mut v =>
-        let left = m.column_w() + 12.0 + SECTION_PAD
         drum_choice(mut v, m, x, first, "", 84.0, 84.0, left, 23.0)
         button(mut v, "choose", if id == 0 { "Choose file" } else { "Replace" }, .Plain, 84.0, 23.0, false, Msg.Open { menu: .Instrument { menu: .Samples { page: 0 } } })
         teach(mut v, m, .ChooseFile, 0, "Recording of layer ${d.layer + 1}")
         if id != 0 { button(mut v, "reveal", "Reveal file", .Plain, 84.0, 23.0, false, Msg.Instrument { msg: .Reveal }) }
     }
     drum_picture(mut v, m, x, d, w, h)
+    // Keep the length and key release together under the waveform, even in the low dock.
+    let mode = 126.0f64
+    let each = std.f64.min(90.0, std.f64.floor((w - mode) / 3.0) - 4.0)
     v.row("part", ui.Box { w: px(w), h: px(NUMBERED_H), justify: .SpaceBetween }) { mut v =>
-        readout(mut v, m, x, first + DRUM_PAD_START, "Start", 90.0)
-        readout(mut v, m, x, first + DRUM_PAD_LENGTH, "Length", 90.0)
+        drum_choice(mut v, m, x, catalog.pad_stop_index(d.pad), "", mode, mode, left, m.section_room() - NUMBERED_H + CHOICE_H)
+        readout(mut v, m, x, first + DRUM_PAD_START, "Start", each)
+        readout(mut v, m, x, first + DRUM_PAD_LENGTH, "Length", each)
+        readout(mut v, m, x, catalog.pad_release_index(d.pad), "Release", each)
     }
 }
 

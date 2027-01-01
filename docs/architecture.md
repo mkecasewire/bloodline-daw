@@ -1195,7 +1195,7 @@ bl_skip_late(h, on: bool) -> bool                whole plans from now on leave o
 bl_latency(h) -> u32                             frames from timeline to output, for the newest plan
 bl_meters(h, mut out: [f32]) -> u32              peaks since the last call: master L, R, then L, R per plan track
 bl_measure(h, on: bool) -> bool                  measures the main track, from nothing if it already did, or stops
-bl_watch(h, device: u32) -> bool                 measures what one effect does, or where a Sampler or Granular plays, from nothing, or none for 0
+bl_watch(h, device: u32) -> bool                 measures what one effect does, sample heads or Patchwork boxes, from nothing, or none for 0
 bl_watched(h, mut out: [f32]) -> u32             what it did since the last call; 0 when not watching
 bl_view(h, sources: [u32]) -> bool               measures up to two tracks after their level, 0 for Main, and no others; one that stays goes on
 bl_viewed(h, number: u32, mut out: [f32]) -> u32  what one of them sounds like, 645 numbers; 0 without it
@@ -1733,6 +1733,9 @@ track, and the real and imaginary part of the two together. `app/phase_fit.blood
 finds the settings with the most low end from them, without any audio in the app.
 For a Sampler or Granular whose panel is open, `bl_watched` writes instead where each voice or grain is in the recording, from 0 to 1.
 Nothing is written while it is silent.
+For an open Patchwork it returns 16 linear levels in box order, or nothing at rest. Each audio box gives its largest absolute
+sample across voices since the previous full read, including unconnected outputs. Envelopes, slow waves, steps and chance
+give the highest current value across sounding voices, with bipolar controls mapped to 0 through 1.
 
 `bl_viewed` writes for the Meters panel: the track, 0 for Main; the seconds measured; loudness now, over three seconds and
 since the start of the song, and its range; true peak; correlation; level left and right; the strongest tone in Hz, 0 without

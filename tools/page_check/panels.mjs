@@ -502,6 +502,7 @@ export const PANELS = [
 
 /** Commands with a panel that are left out, and why. */
 export const LEFT_OUT = {
+  'Automation: Fewer points…': 'asks for a click in an automation lane with three points, which no step here can make; app/fewer_tests.blood opens it',
   'Export in finer quality…': 'the panel of the export, with one line more',
   'Even out the track…': 'the panel of "Even out…"',
   'Other takes…': 'the command search with the takes of the clip',
