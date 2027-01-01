@@ -1540,8 +1540,8 @@ take does not start and the app says so. Eight channels for ten minutes are 922 
 the engine. The recorder lets go of its blocks channel by channel while it joins them, so there is never a second copy.
 
 Firefox on Linux keeps what came from an input while the computer was too busy, and from then on all of it arrives later: measured
-up to 180 ms, against which a measured delay does not help. So after a stall of more than 10 ms `freshen` in `web/recorder.js` opens the device again, which takes
-about 15 ms and asks nobody. A recording under way is left alone, and what follows the stall in it is late.
+up to 180 ms, against which a measured delay does not help. So after a stall of more than 10 ms `freshen` in `web/recorder.js` closes the device and opens it again
+half a second later, which asks nobody. Opened at once it kept the lag. A recording under way is left alone, and what follows the stall in it is late.
 
 Request `271` opens the microphone check for the armed track named by its argument, or shows how to arm one for 0.
 It uses the same input and test sweeps as delay measurement. The ten seconds stay in memory for one playback and

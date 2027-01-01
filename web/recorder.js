@@ -37,6 +37,8 @@ const SLIPS_PER_SECOND = 2
 // that much later, until the input is opened again. This much of a stall is worth it.
 const KEEPS_LAG = /Linux.*Firefox\//
 const STALL_MS = 10
+// Opened sooner than this after it was closed, it is still the old one with its lag.
+const CLOSING_MS = 500
 
 // The latency test: sweeps at uneven distances, so that no echo, rhythm or late sweep fits all of them.
 const SWEEP_SECONDS = 0.15
@@ -555,6 +557,8 @@ export function createRecorder({ context: browser, driver = null, onLevel, onPro
     unplug(opened)
     let stream
     try {
+      await new Promise((resolve) => setTimeout(resolve, CLOSING_MS))
+      if (opened !== input) return
       stream = await ask(opened.deviceId)
       if (opened === input) return plug(opened, stream.getAudioTracks()[0], context.createMediaStreamSource(stream))
     } catch (error) {

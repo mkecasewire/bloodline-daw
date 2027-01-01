@@ -657,6 +657,12 @@ test('after a stall Firefox on Linux gets its input opened again, but never duri
   const inputs = () => nodes.filter((node) => node.source).length
   context.createMediaStreamSource = () => Object.assign(new FakeNode(), { source: true })
   let late = 0
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  // Opened at once, Firefox gives the old input with its lag.
+  const wait = async (ms) => {
+    t.mock.timers.tick(ms)
+    await new Promise(setImmediate)
+  }
   followClock(t, { slow: () => late })
   for (const [agent, opened] of [['(X11; Linux x86_64; rv:162.0) Gecko/20100101 Firefox/162.0', 2], ['(Windows NT 10.0; rv:162.0) Gecko/20100101 Firefox/162.0', 1]]) {
     Object.assign(navigator, { userAgent: agent })
@@ -672,16 +678,17 @@ test('after a stall Firefox on Linux gets its input opened again, but never duri
     track = { ...track, stop() {} }
     assertSame((await recorder.stop()).channels[0], signal(context.frame - RATE * 2, RATE * 2))
     render(RATE)
-    await new Promise(setImmediate)
+    await wait(400)
+    assert.deepEqual([inputs(), first.stopped], [1, opened > 1])
+    await wait(100)
     assert.equal(inputs(), opened)
-    assert.equal(first.stopped, opened > 1)
     if (opened > 1) assert.deepEqual(track.asked.deviceId, { exact: 'a' })
     // The next recording goes through the new one, and an old track that ends says nothing.
     recorder.start()
     render(RATE)
     assertSame((await recorder.stop()).channels[0], signal(context.frame - RATE, RATE))
     render(RATE * 3)
-    await new Promise(setImmediate)
+    await wait(500)
     assert.equal(inputs(), opened)
     assert.ok(recorder.opened())
     recorder.close()
@@ -694,7 +701,7 @@ test('after a stall Firefox on Linux gets its input opened again, but never duri
   refuse = new DOMException('', 'NotReadableError')
   late += 60
   render(RATE)
-  await new Promise(setImmediate)
+  await wait(500)
   assert.equal(recorder.opened(), false)
   assert.match(problems[0][0], /Another program may be using it/)
 })
