@@ -450,7 +450,7 @@ Each start from the same place in the song sounds the same, and so does an expor
 Add **Microphone** under **Colour** to a recording or a synth. It adds the colour of a studio microphone and its preamp.
 It cannot undo the microphone that made a recording.
 
-1. Start with **Close voice**, **Acoustic guitar** or **Above the drums**. Compare a warm tube condenser with a dark ribbon
+1. Start with **Close voice**, **Acoustic guitar** or **Above the drums**. Compare **Warm tube** with **Dark ribbon**
    or a clear small condenser. Choose **Flat** for the original tone.
 2. With **Direction** set to **Front**, turn **Distance** down to bring out the bass. The whole sound does not fade as you
    move away. **All around** keeps the same bass at every distance.
