@@ -363,6 +363,32 @@ pub fn app_face_size(handle: u64, device: u32) -> u32 {
     w.to_u32() * 65536 + h.to_u32()
 }
 
+/// Whether the song page needs the space under its floating window. Unlike the redraw flag this
+/// stays true until the page closes the menu or finishes the edit, whichever surface is in front.
+@export("app_page_waits")
+pub fn app_page_waits(handle: u64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let m = s.model
+    if m.face.front {
+        if s.face is .Some(f) && (!(f.view().menu is .None) || f.view().edit.is_some()) { return true }
+    } else if !(m.menu is .None) || m.edit.is_some() { return true }
+
+    // The page draws these prompts outside draw_menu.
+    if m.notes is .Some(n) && m.notes_h() > 0.0 {
+        if n.roll.busy() && n.roll.drag.is_none() { return true }
+        if n.roll.on_curve() && (n.roll.curve.has_menu() || n.roll.curve.asking || n.roll.curve.typing.is_some()) { return true }
+    }
+    if m.loading.waits.is_some() && m.shows_loading() { return true }
+    if m.tours.tour.is_some() || m.idea.asking { return true }
+    if !m.mixer && !m.launch.open {
+        for o in m.autos.open {
+            if m.autos.visible(o) && (o.auto.has_menu() || o.auto.asking || o.auto.typing.is_some()) { return true }
+        }
+    }
+    false
+}
+
 /// Whether the surface that is not in front has to be stepped, because something changed through this one.
 @export("app_face_waits")
 pub fn app_face_waits(handle: u64) -> bool {
