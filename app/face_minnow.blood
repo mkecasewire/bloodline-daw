@@ -63,22 +63,18 @@ priv fn minnow_screen(mut v: ui.View<Msg>, m: Model, x: session.Device) {
             // Draw two cycles. A single low pass indicates the rounding of the filter.
             let points: Vec<(f64, f64)> = []
             let low = 0.0
-            let pass = 1.0 - std.f64.exp(-std.f64.TAU * p[28] / (60.0 * base))
+            let pass = 1.0 - std.f64.exp(-std.f64.TAU * p[28] / (40.0 * base))
             let offset = [std.f64.rem_euclid((hz[i] - base) * time, 1.0) for i in 0..3u64]
-            for j in 0..121u64 {
-                let t = j.to_f64() / 60.0
+            for j in 0..81u64 {
+                let t = j.to_f64() / 40.0
                 let y = if p[20] > 0.5 { p[21] * p[21] * std.f64.sin(t * 8671.0 + time * 39.0) } else { 0.0 }
                 for i in 0..3u64 {
                     y += volume[i] * minnow_shape(p[5 + 3 * i].to_u64(), offset[i] + t * hz[i] / base, i == 2)
                 }
                 low += pass * (y - low)
-                points.push((8.0 + j.to_f64() * 2.7, 67.0 - 40.0 * std.f64.clamp(low * std.f64.sqrt(p[60]), -1.0, 1.0)))
+                points.push((8.0 + j.to_f64() * 4.05, 67.0 - 40.0 * std.f64.clamp(low * std.f64.sqrt(p[60]), -1.0, 1.0)))
             }
             v.canvas_static("trace", ui.Size { w: 340.0, h: 118.0 }, |mut c| {
-                for i in 1..points.len() {
-                    let ((a, b), (r, s)) = (points[i - 1], points[i])
-                    c.line(ui.canvas.Pt.new(a.to_f32(), b.to_f32()), ui.canvas.Pt.new(r.to_f32(), s.to_f32()), ui.canvas.StrokeStyle { width: 6.0, ink: rgb(0x195a4d) })
-                }
                 join(mut c, points, MINNOW_MINT)
             })
             v.end_memo(move memo)
@@ -109,8 +105,12 @@ priv fn minnow_section(mut v: ui.View<Msg>, x: f64, w: f64, name: str) {
 
 priv fn minnow_dial(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, name: str, a: f64, b: f64, w: f64, size: f64) {
     at_place(mut v, 100 + index.to_u64(), a, b) { mut v =>
-        let c = catalog.MINNOW_CONTROLS[index.to_u64()]
-        if c.choices == "Off|On" {
+        // The two-position switches on the Sound and Playing pages.
+        let toggle = match index {
+            2 | 12 | 13 | 14 | 16 | 18 | 20 | 22 | 23 | 25 | 26 | 27 | 37 | 39 | 40 => true
+            _ => false
+        }
+        if toggle {
             picture_switch(mut v, m, x, index, name, w, size + 36.0, MINNOW_INK)
         } else {
             picture_knob(mut v, m, x, index, name, if size > 64.0 { "knob-brass-64" } else { "knob-cream-64" }, size, w, MINNOW_INK)
@@ -185,7 +185,10 @@ priv fn minnow_space(mut v: ui.View<Msg>, m: Model, x: session.Device) {
 /// A wooden case with the voice and main filter settings visible on every page.
 pub fn draw_minnow_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let page = if m.dock is .Some(d) { std.num.min(d.page, 2).to_u64() } else { 0u64 }
-    minnow_case(mut v)
+    if v.begin_memo("case", 1) is .Some(memo) {
+        minnow_case(mut v)
+        v.end_memo(move memo)
+    }
     let tabs = ["Sound", "Playing", "Effects"]
     for i in 0..tabs.len() {
         let on = page == i
