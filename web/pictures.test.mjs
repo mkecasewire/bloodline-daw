@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createPictureStore, onPicture, paintPicture } from './blood-ui/pictures.js'
+import { createPictureStore, onPicture, paintPicture, warmPicture } from './blood-ui/pictures.js'
 
 const ink = (drawn) => ({
   drawImage(image, sx, sy, sw, sh, x, y, w, h) {
@@ -141,4 +141,22 @@ test('does not repaint when the only missing picture fails to load', async () =>
     console.warn = origWarn
     stop()
   }
+})
+
+test('a warmed knob is available on the first paint without another request', async () => {
+  const store = createPictureStore()
+  const drawn = []
+  let requests = 0
+  const options = {
+    store,
+    async loader() {
+      requests++
+      return { ok: true, arrayBuffer: async () => new ArrayBuffer(0) }
+    },
+    decode: async () => ({ name: 'cream', width: 32, height: 2048 }),
+  }
+  await warmPicture(store, 'knob-cream-64', options)
+  paintPicture(ink(drawn), { text: '\u0003knob-cream-64 2', x: 0, y: 0, w: 32, h: 32 }, options)
+  assert.deepEqual(drawn, [{ name: 'cream', sy: 64, sh: 32, x: 0, y: 0, w: 32, h: 32 }])
+  assert.equal(requests, 1)
 })

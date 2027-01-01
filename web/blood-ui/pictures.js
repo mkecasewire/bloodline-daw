@@ -70,6 +70,12 @@ async function startLoad(store, name, { loader = fetchPart, decode = (blob) => c
   store.bytes += bytes
 }
 
+// Start in the song page while the window loads its scripts. A failed prefetch
+// must not prevent a window from requesting its own copy at paint time.
+export async function warmPicture(store, name, options) {
+  if (!store.strips.has(name)) await startLoad(store, name, options).catch(() => {})
+}
+
 /** Draws a text run that names a picture, in the space of the page. */
 export function paintPicture(ink, { text, x, y, w, h }, options) {
   const store = options?.store ?? getStore()
