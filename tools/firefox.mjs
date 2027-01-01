@@ -123,6 +123,12 @@ export async function open(url, _switches = [], more = {}) {
     await ask('POST', '/url', { url })
     const [w, h] = await run('[outerWidth - innerWidth, outerHeight - innerHeight]')
     await ask('POST', '/window/rect', { width: 1440 + w, height: 900 + h })
+    // Firefox answers before the page has its new size and the app has drawn with it.
+    await run(`new Promise(done => {
+      const drawn = () => requestAnimationFrame(() => requestAnimationFrame(done))
+      const look = () => innerWidth === 1440 ? drawn() : setTimeout(look, 10)
+      look()
+    })`)
     const drag = (x, y, endX, endY) => act('pointer', [to(x, y), DOWN, to(endX, endY), UP])
     return {
       profile, log, errors, run, close, drag,
