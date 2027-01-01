@@ -12,24 +12,7 @@ priv const PLUCK_FINISH: [u32; 13] = [
 pub fn draw_bs_plucked_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let model = std.f64.clamp(m.value_now(x, catalog.BS_INSTRUMENT), 0.0, 12.0).to_u64()
     let keys = model == 10
-    let course = match model {
-        0 | 1 | 2 | 11 => "FOUR STRINGS"
-        7 => "PAIRED COURSES"
-        8 | 9 => "HARP STRINGS"
-        10 => "TWO COUPLERS"
-        12 => "PSALTERY"
-        _ => "SIX STRINGS"
-    }
-    wood_sheet(mut v, 16.0, 81.0, 948.0, 368.0) { mut v =>
-        fp_plate(mut v, 0.0, 0.0, 948.0, 368.0, 0x232c2c, 12.0, 1.0, 0x48524f)
-        fp_plate(mut v, 6.0, 6.0, 936.0, 236.0, 0x101a1b, 9.0, 1.0, 0x53635e)
-        write(mut v, course, 702.0, 19.0, 218.0, 17.0, 0xf2d6a2, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Right))
-        if model == 8 || model == 9 || keys || model == 12 {
-            pluck_frame(mut v, model)
-        } else {
-            pluck_body(mut v, model)
-        }
-    }
+    let _ = pluck_stage(mut v, model)
     at_place(mut v, 720, 16.0, 81.0) { mut v =>
         v.canvas_static("courses", ui.Size { w: 948.0, h: 242.0 }, |mut c| {
             pluck_courses(mut c, m, x, model)
@@ -61,6 +44,31 @@ pub fn draw_bs_plucked_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         }
     }
     bs_knobs(mut v, m, x, if keys { 112.0 } else { 28.0 }, 468.0, 924.0, placed)
+}
+
+// Only the selected instrument changes the wood and course label. Return true on a fresh drawing.
+priv fn pluck_stage(mut v: ui.View<Msg>, model: u64) -> bool {
+    let .Some(memo) = v.begin_memo("plucked-stage", model) else { return false }
+    let course = match model {
+        0 | 1 | 2 | 11 => "FOUR STRINGS"
+        7 => "PAIRED COURSES"
+        8 | 9 => "HARP STRINGS"
+        10 => "TWO COUPLERS"
+        12 => "PSALTERY"
+        _ => "SIX STRINGS"
+    }
+    wood_sheet(mut v, 16.0, 81.0, 948.0, 368.0) { mut v =>
+        fp_plate(mut v, 0.0, 0.0, 948.0, 368.0, 0x232c2c, 12.0, 1.0, 0x48524f)
+        fp_plate(mut v, 6.0, 6.0, 936.0, 236.0, 0x101a1b, 9.0, 1.0, 0x53635e)
+        write(mut v, course, 702.0, 19.0, 218.0, 17.0, 0xf2d6a2, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Right))
+        if model == 8 || model == 9 || model == 10 || model == 12 {
+            pluck_frame(mut v, model)
+        } else {
+            pluck_body(mut v, model)
+        }
+    }
+    v.end_memo(move memo)
+    true
 }
 
 // Two bouts with a waist. Overlaid bindings, a neck, a tailpiece and tuning buttons sit under the sounding strings.

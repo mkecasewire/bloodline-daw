@@ -17,3 +17,16 @@ test "bs_basses bs_plucked reaches all settings, turns a dial and swaps the bass
     assert text.contains("TWO COUPLERS") && !text.contains("FOUR STRINGS")
     for name in ["Unison", "Octave"] { assert r.control(name).1 < 300.0 }
 }
+
+test "bs_plucked reuses the stationary drawing until the instrument changes" {
+    let v = ui.View.new<Msg>(64, 980.0, 560.0)
+    // Both basses have four strings but different bodies. The harpsichord has a frame instead.
+    for model in [0u64, 1, 10] {
+        v.begin()
+        assert pluck_stage(mut v, model)
+        v.finish_build()
+        v.begin()
+        assert !pluck_stage(mut v, model)
+        v.finish_build()
+    }
+}
