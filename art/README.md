@@ -83,3 +83,9 @@ node art/strip.mjs ~/bloodshot keys keys-bellows 12 560x210 --whole --set piece=
 node art/strip.mjs ~/bloodshot keys keys-felt 1 1640x26 --whole --set piece=8
 node art/strip.mjs ~/bloodshot keys keys-horn 24 200 --set piece=9
 ```
+
+## Bowed strings and objects
+
+Run `python3 art/bs-bowed.py` with CairoSVG and Pillow installed. The scene uses original vector shapes.
+The eight frames of `bs-bowed-stage-8` are in instrument order at 1480 × 560. The separate `bs-bowed-stick-1`
+and `bs-bowed-chair-1` let the window move the bow and spread the players without redrawing the bodies.
