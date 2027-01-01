@@ -335,7 +335,7 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
 - Deleting takes: `take_cut` says which parts of the recording stay, `web/takes-worker.js` writes them one after the other through the clip tools, and
   `drop_takes` moves the clips there. The old recording stays while the history uses it. On tracks edited together `takes_together` names a clip of
   each recording. The worker makes one after the other, and `drop_takes_together` moves all clips after the last, as one undo step.
-- Saved files have version 144, and versions 1 to 143 still open. The number must rise with every new stored field, because
+- Saved files have version 146, and versions 1 to 145 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - Since version 131 a sample may have `covers`: the recording it was made from, where it begins in that one, and the places that are covered; see
   `session/covers.blood`. They belong to the audio, so undo leaves them alone and brings back the recording that has none. An original stays while a
@@ -4153,8 +4153,8 @@ moves with the bars when the tempo changes; undo covers it, and inserted or remo
 `app_video_put(name, size)` adds or replaces the video at the same place, and removes it with an empty name.
 `app_video_start(place)` moves it, to the start marker with an empty text, and `app_video_sound(sample)` puts its sound on a
 new track. The session remembers the clip, track, recording and video file together. While the clip is whole and lies where the
-video began, `move_video` takes it along in the same undo step. The association ends on reopening. A matching track name can
-then trigger a warning but never moves music. Effect `80` (the command Video) shows or hides the window, or asks for a file if the song has none.
+video began, `move_video` takes it along in the same undo step. Since version 145, `video.sounds` saves those IDs.
+Earlier files can trigger a warning by track name, but a name alone never moves music. Effect `80` (the command Video) shows or hides the window, or asks for a file if the song has none.
 While `app_video_covers` is true, the preferences are open and the window waits. The guide lies over it.
 
 A single loose video, dropped or chosen, becomes the video of the song if the browser can show it; otherwise only its sound
@@ -4165,15 +4165,17 @@ window asks for it by name. A closed window and its place are settings of the br
 For WebM, `film` is "opus". `web/webm.js` indexes picture blocks by their places in the file, even in open-ended clusters,
 and writes them beside the Opus packets from `web/encode.js`, keeping the encoder delay and trimming the last packet.
 
-For the arrangement, `app_video_strip` gives the rectangle, frame rate, current time, file start x and file seconds
+For the arrangement, `app_video_strip` gives the rectangle, frame rate, current time, file start x, the start of a requested cut search (−1 when idle) and file seconds
 at each 72-pixel boundary. A second video element reads thumbnails on idle callbacks. The page returns up to 8192 sorted
-cut times in file seconds, and the end of the film as the last, through `app_video_cuts`. While the strip is hidden the export gives only 8 numbers, with a width of 0, so that the video
+cut times in file seconds, and the end of the film as the last, through `app_video_cuts`. A completed search includes a prefix of −1 minus
+the requested second so the app can distinguish a reply from a partial list. While the strip is hidden the export gives only 8 numbers, with a width of 0, so that the video
 still follows the marker. The app maps them through the current
 tempo and video start when drawing or snapping. Neither pictures nor cut times are saved in the song.
 `web/film.js` keeps the frame rate of each video in this browser and brings it back with `app_video_rate`.
 
 After another tempo the video begins on the same beat, and what belongs to a picture stays with it (`keep_with_film` in
 `session/video.blood`): a name on a cut or between two sixteenths, and audio at its own speed whose recording began with the video.
+Automation of an identified video sound track follows the pictures too. A line is split at the tempo changes in both maps.
 When a tempo edit puts such a marker on a sixteenth, its optional `film` flag keeps it with the picture on the next edit,
 even after a reload. Moving the marker by hand or changing the video clears the flag.
 

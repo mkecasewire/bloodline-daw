@@ -74,8 +74,8 @@ function drawRests(marks, positions, width, boxes, bottom) {
   return body
 }
 
-function chord(heads) {
-  const notes = new Set(heads.map((h) => h.pitch % 12))
+function chord(heads, chromatic = 0) {
+  const notes = new Set(heads.map((h) => (h.pitch - chromatic + 24) % 12))
   if (notes.size < 3) return ''
   for (const root of notes) {
     const has = (d) => notes.has((d + root) % 12)
@@ -107,7 +107,7 @@ function columns(staves, index) {
 
 // Frets stand on the lines of their strings. The rhythm stands below them, or above for the first of two voices, unless a
 // staff of notes above has it already. `boxes` and `signs` are as in drawMeasure.
-function drawFrets(staff, index, positions, width, boxes, signs, rhythm) {
+function drawFrets(staff, index, positions, width, boxes, signs, rhythm, chromatic) {
   const marks = staff.bars[index], bottom = depth(staff)
   const poly = marks.some((m) => m.voice)
   let body = '', before, named = -1
@@ -121,7 +121,7 @@ function drawFrets(staff, index, positions, width, boxes, signs, rhythm) {
       boxes.push({ left: x - room / 2, right: x + room / 2, top: h.y * 4 - 4, bottom: h.y * 4 + 4 })
     }
     if (!rhythm) continue
-    const name = chord(m.heads)
+    const name = chord(m.heads, chromatic)
     if (name && named !== m.at) {
       signs.push({ x, y: -36, size: 13, text: name, attrs: center + ' font-family="sans-serif" font-weight="600"' })
       named = m.at
@@ -162,7 +162,7 @@ function place(boxes, x, width, y, size, down) {
 }
 
 // The notes of a bar. `boxes` gets the space they take, and `signs` what has to find a place around them.
-function drawMeasure(staff, index, positions, width, boxes, signs) {
+function drawMeasure(staff, index, positions, width, boxes, signs, chromatic) {
   const marks = staff.bars[index]
   const poly = marks.some((m) => m.voice)
   let body = '', lastChord = -1
@@ -189,7 +189,7 @@ function drawMeasure(staff, index, positions, width, boxes, signs) {
     const top = (heads[0]?.y ?? 4) * 4, bottom = (heads.at(-1)?.y ?? 4) * 4
     const up = poly || staff.clef === 'drums' ? !m.voice : m.beams.length ? true : top + bottom > 32
     const dir = up ? -1 : 1
-    const name = staff.clef === 'drums' ? '' : chord(heads)
+    const name = staff.clef === 'drums' ? '' : chord(heads, chromatic)
     if (name && lastChord !== m.at) {
       signs.push({ x, y: -36, size: 13, text: name, attrs: center + ' font-family="sans-serif" font-weight="600"' })
       lastChord = m.at
@@ -252,7 +252,7 @@ const counted = (x, y, dots) => group(x + 4, y - 2, '<ellipse rx="3.6" ry="2.5" 
   + Array.from({ length: dots }, (_, i) => `<circle cx="${x + 11 + i * 4}" cy="${y - 2}" r="1.3"/>`).join('')
 
 // One staff of a row, and how far it reaches above and below its top line. Lyrics share a baseline under all else.
-function drawStaff({ p, staff, first }, { bars, tempos = [] }, row, extra, scale, number) {
+function drawStaff({ p, staff, first }, { bars, tempos = [], rehearsals = [] }, row, extra, scale, number) {
   const bottom = depth(staff)
   const boxes = [{ left: 0, right: 0, top: -12, bottom: bottom + 12 }]
   const drawn = []
@@ -263,7 +263,7 @@ function drawStaff({ p, staff, first }, { bars, tempos = [] }, row, extra, scale
     const positions = new Map([...c.col.places].map(([at, off]) => [at, off * width / c.col.width]))
     const own = [], signs = []
     let marks = signature(staff, bars[c.i], c.key ? p.keys[c.i] : 0, c.first, c.meter)
-      + group(c.margin, 0, staff.clef === 'tab' ? drawFrets(staff, c.i, positions, width, own, signs, first) : drawMeasure(staff, c.i, positions, width, own, signs))
+      + group(c.margin, 0, staff.clef === 'tab' ? drawFrets(staff, c.i, positions, width, own, signs, first, p.chromatic) : drawMeasure(staff, c.i, positions, width, own, signs, p.chromatic))
       + line(0, 0, 0, bottom)
     if (c.first) own.push({ left: -c.margin, right: -c.margin + 30, top: -12, bottom: bottom + 12 })
     if (first) for (const d of p.dynamics) if (d.bar === c.i) {
@@ -275,6 +275,13 @@ function drawStaff({ p, staff, first }, { bars, tempos = [] }, row, extra, scale
       const said = `= ${t.bpm}`, room = 14 + 4 * t.dots + said.length * 7.2
       signs.push({ x: positions.get(column) - 6 + room / 2, y: -38, size: 12, text: said, attrs: 'font-weight="bold"', room, dots: t.dots })
     }
+    if (number !== null) for (const r of rehearsals) if (r.bar === c.i) {
+      const column = Math.max(...[...positions.keys()].filter((at) => at <= r.at))
+      const label = [...r.text].slice(0, 36).join('')
+      const room = label.length * 8 + 12
+      const left = Math.min(positions.get(column) - 6, SPACE / scale - x - c.margin - room)
+      signs.push({ x: left + room / 2, y: -56, size: 20, text: label, room, boxed: true })
+    }
     // Last, so that it is the number that gives way to a chord name.
     if (number !== null) signs.push({ x: 6 - c.margin, y: -37, size: 10, text: c.i + number, attrs: center + ' font-family="sans-serif"' })
     const bar = { x, c, width, marks }
@@ -283,7 +290,11 @@ function drawStaff({ p, staff, first }, { bars, tempos = [] }, row, extra, scale
     for (const s of signs) {
       if (s.lyric) { words.push({ bar, s }); continue }
       const y = place(boxes, x + c.margin + s.x, s.room ?? String(s.text).length * s.size * 0.6, s.y, s.size, s.down)
-      if (s.room) bar.marks += counted(c.margin + s.x - s.room / 2, y, s.dots) + text(c.margin + s.x - s.room / 2 + 13 + 4 * s.dots, y, s.text, s.size, s.attrs)
+      if (s.boxed) {
+        const mid = c.margin + s.x
+        bar.marks += `<rect x="${mid - s.room / 2}" y="${y - 14}" width="${s.room}" height="18" fill="none" stroke="${ink}"/>`
+          + text(mid, y, s.text, 13, center + ' font-weight="bold"')
+      } else if (s.room) bar.marks += counted(c.margin + s.x - s.room / 2, y, s.dots) + text(c.margin + s.x - s.room / 2 + 13 + 4 * s.dots, y, s.text, s.size, s.attrs)
       else bar.marks += text(c.margin + s.x, y, s.text, s.size, s.attrs)
     }
     drawn.push(bar)
@@ -298,6 +309,13 @@ function drawStaff({ p, staff, first }, { bars, tempos = [] }, row, extra, scale
   const above = Math.max(...boxes.map((b) => -b.top))
   const draw = (base) => drawn.map(({ x, c, width, marks }) => `<g transform="translate(${LEFT + x * scale} ${base}) scale(${scale} 1)"><rect data-bar="${c.i}" y="${-above}" width="${width + c.margin}" height="${above + below}" fill="transparent"/>${marks}</g>`).join('')
   return { p, first, above, bottom, height: above + below, draw }
+}
+
+// Stretch a curly brace from the first line of the treble staff to the last of the bass.
+function brace(y, height) {
+  const curve = path('M0 0C-18 19 3 39 -12 50C3 61 -18 81 0 100C-12 81 9 61 -10 50C9 39 -12 19 0 0')
+  return `<g class="brace" transform="translate(${LEFT - 3} ${y}) scale(1 ${height / 100})">${curve}</g>`
+    + line(LEFT, y, LEFT, y + height)
 }
 
 /** Reflow the selected parts. Keep all staves on the same tick grid, even across a page break. */
@@ -333,20 +351,27 @@ export function sheetPages(song, paper = 'A4', part = -1) {
     const extra = Math.max(0, SPACE - used) / row.length
     const scale = Math.min(1, SPACE / used)
     for (let start = 0; start < staves.length;) {
-      // As many staves as fit on one page stay together.
+      // Make the page break before a player, never between their two staves.
       const batch = []
       let tall = 0
       while (start < staves.length) {
-        const drawn = drawStaff(staves[start], song, row, extra, scale, batch.length ? null : song.first ?? 1)
-        if (batch.length && tall + drawn.height + STAFF_GAP > height - 118) break
-        batch.push(drawn)
-        tall += drawn.height + STAFF_GAP
-        start++
+        const count = staves[start].p.staves.length
+        const pair = staves.slice(start, start + count).map((s, i) =>
+          drawStaff(s, song, row, extra, scale, batch.length || i ? null : song.first ?? 1))
+        const needed = pair.reduce((sum, d) => sum + d.height + STAFF_GAP, 0)
+        if (batch.length && tall + needed > height - 118) break
+        batch.push(...pair)
+        tall += needed
+        start += count
       }
       if (!body || y + tall > height - 38) { finish(); y = 80 }
+      let top = y
       for (const { p, first, above, bottom, height, draw } of batch) {
         const base = y + above
-        if (first) body += text(LEFT - 10, base + 20, p.name.slice(0, 16), 11, 'text-anchor="end" font-family="sans-serif"')
+        const piano = p.staves.length === 2 && p.staves[1].clef === 'bass'
+        if (first) top = base
+        if (piano && !first) body += brace(top, base + bottom - top)
+        if (piano ? !first : first) body += text(LEFT - (piano ? 20 : 10), (top + base + bottom) / 2 + 4, p.name.slice(0, 16), 11, 'text-anchor="end" font-family="sans-serif"')
         for (let k = 0; k <= bottom; k += 8) body += line(LEFT, base + k, RIGHT, base + k, 0.75)
         body += draw(base) + line(RIGHT, base, RIGHT, base + bottom, 1.5)
         y += height + STAFF_GAP
