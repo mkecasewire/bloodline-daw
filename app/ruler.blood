@@ -151,7 +151,7 @@ priv fn Model.can_scrub(mut m: Model) -> bool {
     true
 }
 
-priv fn Model.begin_scrub(mut m: Model, x: f64, alone: bool) -> bool {
+fn Model.begin_scrub(mut m: Model, x: f64, alone: bool) -> bool {
     if !m.can_scrub() { return false }
     if alone && m.sole_clip() is .Some(id) && m.song.clip(id) is .Some(c) {
         let track = c.track
@@ -168,12 +168,12 @@ priv fn Model.begin_scrub(mut m: Model, x: f64, alone: bool) -> bool {
     true
 }
 
-priv fn Model.scrub_to(mut m: Model, x: f64) {
+fn Model.scrub_to(mut m: Model, x: f64) {
     m.mark(std.f64.clamp(m.beat_at(x), 0.0, session.MAX_BEATS))
     m.ask(SCRUB_AT, session.beats_to_seconds(m.marker, m.bpm()))
 }
 
-priv fn Model.scrub_step(mut m: Model, later: bool) {
+fn Model.scrub_step(mut m: Model, later: bool) {
     if m.drag.is_some() || !m.can_scrub() { return }
     let at = session.beats_to_seconds(m.marker, m.bpm()) + if later { 0.05 } else { -0.05 }
     m.jump_to(session.seconds_to_beats(std.f64.max(0.0, at), m.bpm()))
