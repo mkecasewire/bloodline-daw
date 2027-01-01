@@ -1,0 +1,147 @@
+/// A side view of the action. The copper coil moves in both axes.
+namespace app;
+
+/// Native size of the Electric keys window.
+pub const EKEYS_FACE: (f64, f64) = (920.0, 480.0)
+priv const EK_PAPER: u32 = 0xf6eada
+priv const EK_COPPER: u32 = 0xffb478
+priv const EK_MINT: u32 = 0x93e9d6
+priv const EK_EDGE: u32 = 0x3d5457
+
+priv fn ek_line(mut c: ui.canvas.Ctx, a: f64, b: f64, x: f64, y: f64, width: f64, ink: u32) {
+    c.line(ui.canvas.Pt.new(a.to_f32(), b.to_f32()), ui.canvas.Pt.new(x.to_f32(), y.to_f32()), ui.canvas.StrokeStyle { width: width.to_f32(), ink: rgb(ink) })
+}
+
+// A fork and a reed are fixed at one end. A string has a bridge at both ends.
+priv fn ek_bend(model: u32, at: f64) -> f64 {
+    if model == 2 { std.f64.sin(std.f64.PI * at) } else { at * at * (1.5 - at * 0.5) }
+}
+
+priv fn ek_action(mut v: ui.View<Msg>, m: Model, x: session.Device, key: Option<i32>, time: f64) {
+    let id = x.id
+    let model = m.value_now(x, catalog.EK_MODEL).to_u32()
+    let gap = 342.0 + 98.0 * m.travel_now(x, catalog.EK_GAP)
+    let height = 116.0 + 112.0 * (0.5 - m.travel_now(x, catalog.EK_HEIGHT))
+    let hardness = m.travel_now(x, catalog.EK_HAMMER)
+    let stroke = if key.is_some() { 1.0 } else { 0.0 }
+    // Slow the vibration to a visible rate. The stereo level follows the decay.
+    let level = if m.rotor.still { 0.0 } else { m.air_level() }
+    let swing = 34.0 * level * std.f64.sin(std.f64.TAU * time * 3.0)
+    let note = if key is .Some(pitch) { m.pitch_text(pitch) } else { "—" }
+    face_screen(mut v, 0, 536.0, 252.0, EK_EDGE, 0x0b191d, 0x537175) { mut v =>
+        write(mut v, "KEY    $note", 20.0, 14.0, 155.0, 17.0, EK_MINT, ui.Font.sized(12.0, ui.FACE_BOLD))
+        write(mut v, "Drag the pickup", 344.0, 14.0, 168.0, 17.0, EK_COPPER, ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Right))
+        write(mut v, "Hammer", 103.0, 219.0, 108.0, 16.0, EK_PAPER, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center))
+        write(mut v, "Pickup", 363.0, 219.0, 94.0, 16.0, EK_COPPER, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center))
+        let size = ui.Size { w: 536.0, h: 252.0 }
+        v.canvas_static("rail", size, |mut c| {
+            for i in 0..11u64 {
+                let y = 56.0 + i.to_f64() * 12.0
+                ek_line(mut c, 23.0, y, 508.0, y, 1.0, if i == 5 { 0x395255 } else { 0x182b30 })
+            }
+            for i in 0..15u64 {
+                let a = 342.0 + 7.0 * i.to_f64()
+                ek_line(mut c, a, 203.0, a, if i % 7 == 0 { 193.0 } else { 199.0 }, 1.5, 0x967453)
+            }
+            ek_line(mut c, 46.0, 81.0, 46.0, 141.0, 27.0, 0x35474b)
+            ek_line(mut c, 40.0, 80.0, 40.0, 143.0, 3.0, 0x829692)
+            for y in [81.0f64, 140.0] {
+                ek_line(mut c, 46.0, y, 47.0, y, 10.0, 0x131e22)
+                ek_line(mut c, 44.0, y, 49.0, y, 1.5, 0xadbec0)
+            }
+            if model == 0 {
+                ek_line(mut c, 59.0, 81.0, 263.0, 81.0, 16.0, 0x718689)
+                ek_line(mut c, 58.0, 76.0, 262.0, 76.0, 3.0, 0xd0dcd5)
+            }
+            if model == 2 { ek_line(mut c, 316.0, 105.0, 316.0, 129.0, 9.0, 0xadb7ae) }
+        })
+        v.canvas_static("strike", size, |mut c| {
+            let y = 168.0 - 34.0 * stroke
+            let radius = 21.0 - 12.0 * hardness
+            ek_line(mut c, 66.0, 201.0, 157.0, y + 12.0, 10.0, 0x946040)
+            ek_line(mut c, 66.0, 198.0, 157.0, y + 9.0, 3.0, EK_COPPER)
+            ek_line(mut c, 157.0 - radius, y, 157.0 + radius, y, 19.0, 0x946044)
+            ek_line(mut c, 157.0 - radius, y - 5.0, 157.0 + radius, y - 5.0, 12.0, EK_PAPER)
+            let last = 116.0
+            for i in 1..33u64 {
+                let t = i.to_f64() / 32.0
+                let end = 116.0 + swing * ek_bend(model, t)
+                let a = 60.0 + 256.0 * t
+                let thick = if model == 0 { 4.0 } else if model == 1 { 11.0 - t * 8.0 } else { 2.0 }
+                ek_line(mut c, a - 8.0, last, a, end, thick, EK_MINT)
+                last = end
+            }
+            if model == 0 { ek_line(mut c, 297.0, 116.0 + swing * ek_bend(model, 237.0 / 256.0), 308.0, 116.0 + swing * ek_bend(model, 248.0 / 256.0), 11.0, 0xd7ece7) }
+        })
+        v.canvas_static("coil", size, |mut c| {
+            ek_line(mut c, gap, height, 504.0, height, 13.0, 0x677c80)
+            ek_line(mut c, gap, height - 3.0, 504.0, height - 3.0, 2.0, 0xc8d4d4)
+            for i in 0..10u64 {
+                let a = gap + 14.0 + 4.0 * i.to_f64()
+                ek_line(mut c, a, height - 16.0, a, height + 16.0, 4.0, 0xaa532c)
+                ek_line(mut c, a, height - 16.0, a, height + 13.0, 1.5, EK_COPPER)
+            }
+            for a in [gap + 9.0, gap + 55.0] { ek_line(mut c, a, height - 18.0, a, height + 18.0, 6.0, EK_COPPER) }
+        })
+        at_place(mut v, 1, gap - 6.0, height - 22.0) { mut v =>
+            v.rect("pickup", ui.Box { w: px(68.0), h: px(44.0) })
+            v.on_input(|move e| {
+                e.rect.w = 98.0
+                e.rect.h = 112.0
+                pointer(m, e, .Handle { id, across: .Some(catalog.EK_GAP), up: .Some(catalog.EK_HEIGHT) })
+            })
+        }
+    }
+}
+
+/// Draws the action, pickup controls and five large dials of Electric keys.
+pub fn draw_electric_keys_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let (w, h) = EKEYS_FACE
+    block(mut v, 0.0, 0.0, w, h, rgb(0x182d32))
+    block(mut v, 0.0, 0.0, w, 4.0, rgb(EK_COPPER))
+    block(mut v, 0.0, 332.0, w, 148.0, rgb(0x102227))
+    block(mut v, 0.0, 332.0, w, 2.0, rgb(EK_EDGE))
+    write(mut v, "Electric keys", 24.0, 15.0, 200.0, 34.0, EK_PAPER, ui.Font.sized(24.0, ui.FACE_BOLD))
+    let time = m.clock.now.to_f64() / 1000000000.0
+    let down = m.grand_keys_down(x)
+    let key: Option<i32> = .None
+    for i in 0..128u64 { if down[i] { key = .Some(i.to_i32()) } }
+    let on = m.value_now(x, catalog.EK_TREMOLO) > 0.5
+    let pulse = key.is_some() && !m.rotor.still && m.value_now(x, catalog.EK_DEPTH) > 0.0
+    let lit = on && (!pulse || std.f64.sin(std.f64.TAU * time * m.value_now(x, catalog.EK_RATE)) >= 0.0)
+    for (title, y) in [("PICKUP  /  TOUCH", 19.0f64), ("DECAY  /  OUTPUT", 122.0), ("TREMOLO  /  AMP", 225.0)] {
+        write(mut v, title, 582.0, y, 200.0, 15.0, EK_COPPER, ui.Font.sized(11.0, ui.FACE_BOLD))
+        block(mut v, 720.0, y + 7.0, 172.0, 1.0, rgb(EK_EDGE))
+    }
+    for (i, name) in [(0u64, "Tine"), (1, "Reed"), (2, "String")] {
+        at_place(mut v, i, 278.0 + i.to_f64() * 94.0, 19.0) { mut v =>
+            let selected = m.value_now(x, catalog.EK_MODEL).to_u64() == i
+            let style = v.style(ui.Style {
+                bg: .Some(rgb(if selected { EK_MINT } else { 0x0b191d })), corners: .Sharp, pad: ui.Insets.zero()
+                color: .Some(rgb(if selected { 0x0b191d } else { EK_PAPER })), font: ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center)
+            })
+            v.button_box("model", name, px(90.0), px(28.0), style, Msg.Device { msg: .Set { index: catalog.EK_MODEL, value: i.to_f64() } })
+            v.describe(if selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Sound")
+        }
+    }
+    at_place(mut v, 3, 22.0, 62.0) { mut v => ek_action(mut v, m, x, key, time) }
+    at_place(mut v, 4, 499.0, 354.0) { mut v => lamp(mut v, 0, "lamp-4", lit, .Amber, 16.0) }
+    let large = [catalog.EK_HAMMER, catalog.EK_RING, catalog.EK_TREMOLO, catalog.EK_DRIVE, catalog.EK_SPEAKER]
+    for i in 0..large.len() {
+        let index = large[i]
+        at_place(mut v, 10 + i, 30.0 + 180.0 * i.to_f64(), 354.0) { mut v =>
+            picture_knob(mut v, m, x, index, catalog.EKEYS_PARAMS[index.to_u64()].name, "knob-cream-64", 82.0, 140.0, EK_PAPER)
+        }
+    }
+    let small = [catalog.EK_GAP, catalog.EK_HEIGHT, catalog.EK_NOISE, catalog.EK_VELOCITY,
+                 catalog.EK_DAMP, catalog.EK_WEAR, catalog.EK_LEVEL, catalog.EK_RATE, catalog.EK_DEPTH, catalog.EK_GRIT]
+    for i in 0..small.len() {
+        let index = small[i]
+        let width = if i < 4 { 82.0f64 } else { 108.0 }
+        let row = if i < 4 { 0u64 } else if i < 7 { 1 } else { 2 }
+        let col = if i < 4 { i } else { (i - 4) % 3 }
+        at_place(mut v, 20 + i, 575.0 + width * col.to_f64(), 40.0 + 103.0 * row.to_f64()) { mut v =>
+            picture_knob(mut v, m, x, index, catalog.EKEYS_PARAMS[index.to_u64()].name, "knob-metal-64", 37.0, width, EK_PAPER)
+        }
+    }
+}
