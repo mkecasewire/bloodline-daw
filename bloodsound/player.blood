@@ -8,6 +8,7 @@ pub const PLAYER_BLOCK: u64 = 4096
 pub struct Player {
     priv rate: SampleRate
     priv gain: f32
+    priv piano_limit: f32
     priv patch: Vec<Stream<Engine>> = []
     priv bass: Vec<Stream<UprightBass>> = []
     priv harpsichord: Vec<Stream<Harpsichord>> = []
@@ -46,7 +47,7 @@ priv fn player_piano<T: KeyedInstrument>(move inst: T, base: PhysKnobs, rate: Sa
 /// needs the whole song in advance, and for the ten synths of `Score`. It allocates: never call it while a block is being made.
 pub fn Player.new(id: str, hz: u32) -> Option<Player> {
     let rate = SampleRate.from_hz(hz) catch { RateError { .. } => return .None }
-    let p = Player { rate, gain: if id == "jazz_grand" { 0.6 } else if id == "waveguide_grand" { 0.776 } else { 1.0 } }
+    let p = Player { rate, piano_limit: piano_limit(id), gain: if id == "jazz_grand" { 0.6 } else if id == "waveguide_grand" { 0.776 } else { 1.0 } }
     let ok = match id {
         "upright_bass" => player_open(UprightBass.new(UprightBassSpec { dry: true }), rate, mut p.bass)
         "harpsichord" => player_open(Harpsichord.new(HarpsichordSpec { dry: true }), rate, mut p.harpsichord)
@@ -74,7 +75,9 @@ pub fn Player.new(id: str, hz: u32) -> Option<Player> {
 
 /// Gives the instrument a gesture, which takes effect at the next frame.
 pub fn Player.send(mut p: Player, g: Gesture) {
-    for s in mut p.patch { s.play.send(g, s.frame()) }
+    for s in mut p.patch {
+        if p.piano_limit > 0.0 { send_piano(mut s, g, 21, 108) } else { s.play.send(g, s.frame()) }
+    }
     for s in mut p.bass { s.play.send(g, s.frame()) }
     for s in mut p.harpsichord { s.play.send(g, s.frame()) }
     for s in mut p.organ { s.play.send(g, s.frame()) }
@@ -84,12 +87,12 @@ pub fn Player.send(mut p: Player, g: Gesture) {
     for s in mut p.pipes { s.play.send(g, s.frame()) }
     for s in mut p.music_box { s.play.send(g, s.frame()) }
     for s in mut p.mandolin { s.play.send(g, s.frame()) }
-    for s in mut p.jazz { s.play.send(g, s.frame()) }
-    for s in mut p.felt { s.play.send(g, s.frame()) }
-    for s in mut p.modal { s.play.send(g, s.frame()) }
-    for s in mut p.waveguide { s.play.send(g, s.frame()) }
-    for s in mut p.rhodes { s.play.send(g, s.frame()) }
-    for s in mut p.wurli { s.play.send(g, s.frame()) }
+    for s in mut p.jazz { send_piano(mut s, g, 21, 108) }
+    for s in mut p.felt { send_piano(mut s, g, 21, 108) }
+    for s in mut p.modal { send_piano(mut s, g, 21, 108) }
+    for s in mut p.waveguide { send_piano(mut s, g, 21, 108) }
+    for s in mut p.rhodes { send_piano(mut s, g, 28, 100) }
+    for s in mut p.wurli { send_piano(mut s, g, 33, 96) }
 }
 
 /// Writes the next frames over `left` and `right`. False for buffers of different or too great length.
@@ -113,10 +116,11 @@ pub fn Player.render(mut p: Player, mut left: [f32], mut right: [f32]) -> bool {
     for s in mut p.rhodes { s.process(none, mut left, mut right) }
     for s in mut p.wurli { s.process(none, mut left, mut right) }
     if p.gain != 1.0 { for k in 0..left.len() { left[k] *= p.gain; right[k] *= p.gain } }
+    if p.piano_limit > 0.0 { piano_peaks(mut left, mut right, p.piano_limit) }
     true
 }
 
-/// Silences it at once and puts it back to how it was built.
+/// Silences it at once, keeping the piano settings for the next strike.
 pub fn Player.reset(mut p: Player) {
     for s in mut p.patch { s.reset(1) }
     for s in mut p.bass { s.reset(1) }
@@ -128,10 +132,10 @@ pub fn Player.reset(mut p: Player) {
     for s in mut p.pipes { s.reset(1) }
     for s in mut p.music_box { s.reset(1) }
     for s in mut p.mandolin { s.reset(1) }
-    for s in mut p.jazz { s.reset(1) }
-    for s in mut p.felt { s.reset(1) }
-    for s in mut p.modal { s.reset(1) }
-    for s in mut p.waveguide { s.reset(1) }
-    for s in mut p.rhodes { s.reset(1) }
-    for s in mut p.wurli { s.reset(1) }
+    for s in mut p.jazz { reset_piano(mut s) }
+    for s in mut p.felt { reset_piano(mut s) }
+    for s in mut p.modal { reset_piano(mut s) }
+    for s in mut p.waveguide { reset_piano(mut s) }
+    for s in mut p.rhodes { reset_piano(mut s) }
+    for s in mut p.wurli { reset_piano(mut s) }
 }

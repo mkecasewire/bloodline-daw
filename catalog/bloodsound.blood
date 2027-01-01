@@ -54,13 +54,13 @@ pub struct BloodsoundControl {
 
 /// The instruments of `BS_PIANOS`, in saved order.
 pub const BS_PIANOS_LIST: [Bloodsound; 7] = [
-    Bloodsound { id: "jazz_grand", name: "Jazz grand", home: 60 }
-    Bloodsound { id: "modal_grand", name: "Concert grand", home: 60 }
-    Bloodsound { id: "waveguide_grand", name: "Waveguide grand", home: 60 }
-    Bloodsound { id: "felt_upright", name: "Felt upright", home: 60 }
-    Bloodsound { id: "felt_grand", name: "Felt grand", home: 60 }
-    Bloodsound { id: "rhodes_mk1", name: "Tine piano", home: 60 }
-    Bloodsound { id: "wurlitzer_200", name: "Reed piano", home: 60 }
+    Bloodsound { id: "jazz_grand", name: "Jazz grand", home: 60, trim: -0.5 }
+    Bloodsound { id: "modal_grand", name: "Concert grand", home: 60, trim: 0.5 }
+    Bloodsound { id: "waveguide_grand", name: "Waveguide grand", home: 60, trim: -1.4 }
+    Bloodsound { id: "felt_upright", name: "Felt upright", home: 60, trim: -5.1 }
+    Bloodsound { id: "felt_grand", name: "Felt grand", home: 60, trim: -1.8 }
+    Bloodsound { id: "rhodes_mk1", name: "Tine piano", home: 60, trim: -8.3 }
+    Bloodsound { id: "wurlitzer_200", name: "Reed piano", home: 60, trim: -13.0 }
 ]
 
 /// The instruments of `BS_PLUCKED`, in saved order.
