@@ -8,7 +8,7 @@ drawing it yourself, see [Ideas, drummer and drum steps](ideas.md).
 
 ## Nine drum kits
 
-Try the same beat with **Studio**, **Funk** and **Jazz brushes**. Choose **Style** before playback. It stays in the song
+Choose **Nine drum kits** as the instrument, then change **Style** to hear the same beat with **Studio**, **Funk** or **Jazz brushes** before you start playback. The style stays in the song
 and cannot be automated. With **Jazz brushes**, play the snare on key 38 for a tap and 40 for a sweep. Key 46 lets the
 open hat ring until you close it with 42 or the pedal on 44.
 
@@ -81,7 +81,7 @@ rise in even steps from the quietest to the loudest. With **Round robin** on, it
 Changing the number of layers shares evenly as well. Turn on **Round robin** to cycle
 through the layers instead. Give two pads the same **Choke group** to let
 one hit cut off the other, as with a closed and open hi-hat. Pads of a group show its number in the same colour.
-**Cut previous** stops an earlier hit on the same pad.
+**Cut previous** stops an earlier hit on the same pad. Choose **Stops with the key** instead of **Plays to the end** to stop a pad when you let go of the note or key, and set **Release** to fade it out without a click.
 
 Press **All pads** to set the level and [pan](words.md#pan) of all of them side by side.
 

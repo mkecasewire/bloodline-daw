@@ -7,7 +7,7 @@ namespace phrases
 priv const TRIPLET: f64 = 1.0 / 3.0
 
 /// Every phrase.
-pub const PHRASES: [Phrase; 127] = [
+pub const PHRASES: [Phrase; 167] = [
     Phrase { name: "Open window", kind: .Chords, mood: .Calm, grid: 0.5, score: "-7,0,2,4:8 | -4,0,3,5:8 | -7,0,2,4:8 | -3,-1,1,4:8" },
     Phrase { name: "Slow tide", kind: .Chords, mood: .Calm, grid: 0.5, score: "0,2,4:8 | -1,2,4:4 -1,1,4:4 | 0,3,5:8 | 1,3,5:4 1,3,4:4" },
     Phrase { name: "Sunday sevenths", kind: .Chords, mood: .Calm, grid: 0.5, score: "-7,-1,2,4:8 | -2,0,2,4:8 | -6,0,3,5:8 | -3,-1,1,3:8" },
@@ -135,4 +135,14 @@ pub const PHRASES: [Phrase; 127] = [
     Phrase { name: "Bounce", kind: .Drums, mood: .Funky, grid: 0.25, score: "k X..x...x..x.....|X..x...x.x....x. ; c ....X.......X... ; s ......o..o.....o ; h X.oxX.oxX.oxX.ox" },
     Phrase { name: "Corner shop", kind: .Drums, mood: .Funky, grid: 0.25, score: "k X.x...x...x..x..|X.x...x..x....x. ; s ....X..x.o..X... ; o ......x.......x. ; h xx.xx...xx.xx..." },
     Phrase { name: "Lazy swing", kind: .Drums, mood: .Funky, grid: TRIPLET, score: "k X.....x..x..|X....x...x.. ; s ...X..o..X..|...X.....X.o ; r X..x.xX..x.x" },
+    HORN_STABS_AT_NOON, HORN_STABS_ON_THE_TURN, TRUMPET_FALL_OVER_THE_CROWD, MUTED_TRUMPET_ASIDE,
+    HORN_CALL_IN_THE_PASS, TROMBONE_STAIR_FALL, HELD_STRINGS_BEFORE_DAWN, HELD_STRINGS_CROSSING,
+    STRINGS_WITH_SHORT_BOWS, STRINGS_AT_THE_CROSSING, VIOLIN_RUN_TO_THE_BALCONY, VIOLIN_TURN_AND_RUN,
+    CELLO_LONG_BOWS, VIOLA_BOW_CHANGE, PIZZICATO_RAINDROPS, PIZZICATO_TIPTOE,
+    PIZZICATO_CHASE, PIANO_COMP_AFTER_HOURS, PIANO_COMP_IN_THREE_POCKETS, PIANO_COMP_AND_A_WINK,
+    WALKING_PIANO_AT_CLOSING, WALKING_PIANO_SIDESTEP, BALLAD_PIANO_IN_THE_DOORWAY, BALLAD_PIANO_AT_FIRST_LIGHT,
+    BALLAD_PIANO_KEEPSAKE, GUITAR_PICKING_ON_THE_PORCH, GUITAR_PICKING_BACKBEAT, GUITAR_PICKING_OFF_CENTRE,
+    GUITAR_PICKING_TWO_TRAILS, HARP_FIGURE_ON_THE_WATER, HARP_CROSSING_HANDS, HARP_DESCENDING_DROPS,
+    HARP_FIGURE_IN_FIFTHS, FLUTE_ANSWER_ABOVE, OBOE_ANSWER_ACROSS_THE_HALL, CLARINET_ANSWER_IN_SHADOW,
+    BASSOON_ANSWER_BELOW, FLUTE_ANSWER_WITH_A_TURN, TIMPANI_ROLL_INTO_THE_DOWNBEAT, TIMPANI_ROLL_AND_REPLY,
 ]

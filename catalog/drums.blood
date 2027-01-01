@@ -107,7 +107,24 @@ priv const KIT: [[f64; 5]; 16] = [
     [5.0, 9.0, 0.6, -0.35, 0.22],   // Ride
 ]
 
+/// First setting for whether each pad stops with the key and its release time, placed after all pads' main settings so old indices stay intact.
+pub const PAD_STOP_BASE: u32 = DRUM_PADS * PAD_PARAMS
+/// Number of stop and release settings per pad.
+pub const PAD_STOP_PARAMS: u32 = 2
+
+/// Setting index for whether a pad stops when the key is let go (0 plays to the end, 1 stops with the key).
+pub fn pad_stop_index(pad: u32) -> u32 { PAD_STOP_BASE + pad * PAD_STOP_PARAMS }
+/// Setting index for a pad's release time in seconds when it stops with the key.
+pub fn pad_release_index(pad: u32) -> u32 { PAD_STOP_BASE + pad * PAD_STOP_PARAMS + 1 }
+
 priv fn pad_param(index: u32) -> Param {
+    if index >= PAD_STOP_BASE {
+        return if (index - PAD_STOP_BASE) % PAD_STOP_PARAMS == 0 {
+            Param { name: "Stop with the key", unit: "on/off", min: 0.0, max: 1.0, default: 0.0, whole: true }
+        } else {
+            Param { name: "Release", unit: "s", min: 0.001, max: 8.0, default: 0.04 }
+        }
+    }
     let pad = KIT[(index / PAD_PARAMS).to_u64()]
     let control = index % PAD_PARAMS
     let p = PAD_SETTINGS[control.to_u64()].clone()

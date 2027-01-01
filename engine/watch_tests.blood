@@ -95,3 +95,34 @@ test "every effect that turns down says how much, and nothing after a stop" {
     assert render_without_heap(mut e, 40) == 5120
     assert e.read_cuts(mut out) == 2 && out[1] == 0.0
 }
+
+test "Patchwork lamps measure disconnected boxes without changing the sound" {
+    let words = with_devices(with_notes(plan([1.0], []), [note(0, 7000, 60)]), [(9.0, 0.0, catalog.PATCHWORK)])
+    let at = settings_at(1)
+    // Pull the cable between the first oscillator and its output. Another
+    // oscillator still plays through its own output, beside an unpatched LFO.
+    words[at + catalog.box_setting(1, catalog.PATCH_FROM).to_u64()] = 0.0
+    for (box, kind) in [(2u32, catalog.BOX_OSCILLATOR), (3, catalog.BOX_OUTPUT), (4, catalog.BOX_SLOW)] {
+        words[at + catalog.box_setting(box, 0).to_u64()] = kind.to_f64()
+        for k in 0..6u32 { words[at + catalog.box_setting(box, k + 1).to_u64()] = catalog.new_knob(kind, k) }
+    }
+    words[at + catalog.box_setting(3, catalog.PATCH_FROM).to_u64()] = 3.0
+    let e = open()
+    let plain = open()
+    e.set_watch(9)
+    assert e.set_plan(words) == PLAN_OK && plain.set_plan(words) == PLAN_OK
+    assert e.play(0.0) && plain.play(0.0)
+    let sound = render(mut e, 1000, 128)
+    assert loudest(sound.0) > 0.01 && sound == render(mut plain, 1000, 128)
+    let small = [9.0f32]
+    let out = [0.0f32; 16]
+    assert e.read_watch(mut small) == 16 && small[0] == 9.0
+    assert e.read_watch(mut out) == 16 && out[0] > 0.5 && out[1] == 0.0 && out[3] > 0.2
+    assert out[4] > 0.9 && out[5..].all({ y => y == 0.0 })
+    assert e.read_watch(mut out) == 16 && out[0] == 0.0
+    assert render(mut e, 2000, 128) == render(mut plain, 2000, 128)
+    assert e.read_watch(mut out) == 16 && out[4] < 0.1
+    assert render_without_heap(mut e, 1) == 128
+    e.set_watch(0)
+    assert e.read_watch(mut out) == 0
+}

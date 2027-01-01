@@ -455,3 +455,20 @@ test('an unavailable instrument does not block a plain export after switching so
   assert.equal(await loadEngine(), core)
   assert.deepEqual(files, ['engine.wasm', 'families.wasm', 'families.wasm'])
 })
+
+test('note imports fall back offline, retry and share the downloaded instruments', async (t) => {
+  const files = []
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    files.push(url.pathname.split('/').pop())
+    if (files.length === 1) throw TypeError('offline')
+    if (files.length === 2) return new Response(null, { status: 503 })
+    return new Response(Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0))
+  })
+  const { familiesForNotes } = await import('./audio.js?note-import')
+  assert.deepEqual(files, [])
+  assert.equal(await familiesForNotes(), false)
+  assert.equal(await familiesForNotes(), false)
+  assert.equal(await familiesForNotes(), true)
+  assert.equal(await familiesForNotes(), true)
+  assert.deepEqual(files, ['families.wasm', 'families.wasm', 'families.wasm'])
+})

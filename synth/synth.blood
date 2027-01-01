@@ -715,6 +715,7 @@ pub fn Instrument.note_off(mut i: Instrument, pitch: u32) {
     for g in mut i.grains_inst { g.note_off(pitch); return }
     for s in mut i.sampled { s.lift(pitch, mut i.values) }
     if i.kind == KICK { kick_let_go(mut i.notes, pitch, i.values.target(catalog.KICK_STOP) == 1.0); return }
+    if i.kind == DRUMS { drum_let_go(mut i.notes, pitch, i.values); return }
     if catalog.is_drums(i.kind) {
         for n in mut i.notes.slots { if n.used && n.pitch == pitch { n.release() } }
     } else {
