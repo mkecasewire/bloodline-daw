@@ -12,19 +12,43 @@ pub fn room_frames(index: u32) -> u64 {
     }
 }
 
-/// Decode one channel of a 128-frame block, as in rir_decode_blocks.
-pub fn room_block(index: u32, block: u64, channel: u64, mut out: [f32; 128]) {
-    out = [0.0; 128]
-    if channel > 1 || block >= room_frames(index) / 128 { return }
+// The site build replaces this function with memory.init from a passive data
+// segment. Keep the offset and the destination distinct in its Wasm signature.
+// Unlinked Wasm has no such block and keeps the silent marker.
+priv struct RoomBlock { bytes: [u8; 513] }
+
+@inline(never)
+priv fn read_passive_room(mut raw: [u8; 513], offset: u64) {
+    let .Some(row) = std.hot.try_box_take<RoomBlock>(offset) else { return }
+    raw = row.bytes
+    std.hot.box_put<RoomBlock>(offset, move row)
+}
+
+priv fn read_room(mut raw: [u8; 513], index: u32, block: u64) {
+    if std.os.target() is .Wasm {
+        let first = 0u64
+        for i in 24u32..index { first += room_frames(i) / 128 }
+        read_passive_room(mut raw, (first + block) * 513)
+        return
+    }
     let row = match index {
         24 => RIR_MV5_BLOCKS[block]
         25 => RIR_GUILD_BLOCKS[block]
         26 => RIR_STMARG_BLOCKS[block]
         _ => RIR_HESL_BLOCKS[block]
     }
-    let raw = [0u8; 513]
     let got = std.enc.base64_decode_into(std.bytes.of_str(row), .Standard, mut raw) catch { std.Malformed { .. } => 0 }
-    if got != 513 || raw[0] == 255 { return }
+    if got != 513 { raw[0] = 255 }
+}
+
+/// Decode one channel of a 128-frame block, as in rir_decode_blocks.
+pub fn room_block(index: u32, block: u64, channel: u64, mut out: [f32; 128]) {
+    out = [0.0; 128]
+    if channel > 1 || block >= room_frames(index) / 128 { return }
+    let raw = [0u8; 513]
+    raw[0] = 255
+    read_room(mut raw, index, block)
+    if raw[0] == 255 { return }
     let scale = std.f64.pow(0.5, raw[0].to_f64()) / 32767.0
     for i in 0..128u64 {
         let at = 1 + 4 * i + 2 * channel

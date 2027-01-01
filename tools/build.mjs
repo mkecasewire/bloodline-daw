@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto'
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { delimiter, join, posix, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { linkRooms } from '../convolve/room_data.mjs'
 import { buildKey, keepBuild, takeBuild } from './saved_builds.mjs'
 
 export const PACKAGES = ['engine', 'app', 'lab', 'listen', 'edits', 'master', 'play', 'process', 'repair', 'spectro', 'advice', 'stretch', 'tune', 'beats', 'reference', 'align', 'ride', 'voice', 'mp3', 'sections', 'alike', 'unmix']
@@ -301,11 +302,14 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     }
     // `--opt s` makes the app a fifth smaller, but 20 to 40% slower at drawing: see docs/speed.md.
     const opt = name === 'app' || name === 'engine' ? ['--release', '--opt', '2'] : []
+    const rooms = name === 'engine' || name === 'process'
+    if (rooms) opt.push('--symbols')
     const args = ['build', name, '--cdylib', '--target', 'wasm32-unknown-unknown', ...opt, '-o', out]
     const { error, status } = spawnSync('blood', args, { cwd: root, env, stdio: 'inherit' })
     if (error?.code === 'ENOENT') stop('blood was not found on PATH. Install Blood 0.0.28.')
     if (error) stop(`blood could not be started: ${error.message}`)
     if (status !== 0) stop(`Building ${name} failed.`)
+    if (rooms) writeFileSync(join(root, out), linkRooms(readFileSync(join(root, out))))
     console.log(`${out}: ${Math.round(statSync(join(root, out)).size / 1024)} KB`)
     // Not if somebody changed the code meanwhile.
     if (key) attempt(() => { if (buildKey(root, name, compilers(env)) === key) keepBuild(saved, name, key, readFileSync(join(root, out))) })
