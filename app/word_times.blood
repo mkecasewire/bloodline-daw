@@ -392,7 +392,7 @@ priv fn Model.voice_end(m: Model, track: u32) -> Option<f64> {
 
 priv fn Model.guess_words(mut m: Model, all: bool) {
     let track = m.voice_track()
-    let voice_end = if track is .Some(id) { m.voice_end(id) } else { .None }
+    let voice_end: Option<f64> = if track is .Some(id) { m.voice_end(id) } else { .None }
     let lines = [x.clone() for x in m.song.lyrics()]
     let past_voice = false
     let (done, heard, untimed) = (0u64, 0u64, 0u64)

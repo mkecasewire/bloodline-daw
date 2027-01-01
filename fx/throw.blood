@@ -163,7 +163,7 @@ priv fn throw_set(mut u: Throw, index: u64, value: f64, snap: bool) {
         catalog.THROW_ROOM => glide_to(mut u.room, std.num.clamp(value / 100.0, 0.0, 1.0), n)
         catalog.THROW_DECAY => {
             // The combs take about 35 ms for a round.
-            glide_to(mut u.ring, std.num.clamp(std.f64.pow(0.001, (1700.0 / 48000.0) / std.num.clamp(value, 0.2, 8.0)), 0.1, 0.975), n)
+            glide_to(mut u.ring, std.num.clamp(std.f64.pow(0.001, (1700.0 / 48000.0) / std.num.clamp(value, 0.2, 8.0)), 0.1, 0.96), n)
         }
         catalog.THROW_TONE => {
             let hz = std.num.clamp(value, 500.0, 0.45 * u.rate)
