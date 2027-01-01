@@ -535,6 +535,8 @@ priv fn clip_commands(unmix: bool) -> Vec<Command> {
         Command { name: "Rename clip", keys: "F2", msg: .Rename, lanes: true },
         Command { name: "Select all clips", keys: "Ctrl+A", msg: .SelectAll, lanes: true },
         Command { name: "Loop selection", keys: "Ctrl+L", msg: .LoopSelection, lanes: true },
+        Command { name: "Listen a little earlier", keys: "Alt+[", msg: .ScrubStep { later: false }, lanes: true },
+        Command { name: "Listen a little later", keys: "Alt+]", msg: .ScrubStep { later: true }, lanes: true },
         Command { name: "Go to the previous clip", keys: "Left", msg: .Walk { direction: .Left, add: false }, lanes: true },
         Command { name: "Go to the next clip", keys: "Right", msg: .Walk { direction: .Right, add: false }, lanes: true },
         Command { name: "Go to the clip or track above", keys: "Up", msg: .Walk { direction: .Up, add: false }, lanes: true },

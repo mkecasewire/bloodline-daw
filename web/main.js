@@ -1,5 +1,6 @@
 // Connects app.wasm to the browser. See "Host glue" in docs/architecture.md.
 import { acceptFiles, besideProject, coverOverlays, desktop, desktopCopies, desktopUpdates, download as appDownload, followMenu, followWindow, inputProblem, pathOf, safeForUpdate, windowProgress, windowSong, wording, desktopGuide, desktopNews } from './desktop.js'
+import { createScrub } from './scrub.js'
 import { appModule } from './app-module.js'
 import { copyChapters, copyDetails } from './chapters.js'
 import { openAlbum } from './album.js'
@@ -1029,6 +1030,11 @@ const audio = createAudio({
   },
   onTooLoud,
 })
+const scrub = createScrub({
+  context: audio.context, readPlan, store, load: audio.load, report: show,
+  recording: () => !!take || cellTake.active() || liveTake.active() || !!recorder?.recording(),
+})
+addEventListener('blur', scrub.stop)
 arriving = audio.arriving
 audio.guard(settings.get('loudGuard') !== false)
 const harmonies = tool(show, async () => (await import('./harmonies.js')).createHarmonies({
@@ -2305,6 +2311,8 @@ function changeNotes(track) {
 }
 
 function perform(effect, argument) {
+  if (effect >= 13690 && effect <= 13695) return scrub.request(effect, argument)
+  if ([EFFECT.play, EFFECT.stop, EFFECT.record, EFFECT.cellTake, EFFECT.preview, EFFECT.newProject].includes(effect)) scrub.stop()
   // Both lists wait for an answer, also after Cancel.
   if (effect === SONGS.open) return hold.replace('Opening the song…', (wanted) => songs(effect, argument, wanted), () => enqueue(() => songs(SONGS.list)))
   if (Object.values(SONGS).includes(effect)) return enqueue(() => songs(effect, argument))
@@ -6809,6 +6817,7 @@ function enginePlan(material) {
 async function switchSong(enter, title = 'Opening the song…') {
   if (take || cellTake.active()) throw Error('Stop recording before you open another project.')
   window.faceLink?.close()
+  scrub.stop()
   restoring = true
   // Also when nobody asked for it through `hold`. What is changed after this save would be in no song.
   const end = hold.start(title)
