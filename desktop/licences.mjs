@@ -48,6 +48,7 @@ export function licences(out, packages, root = project) {
   add('Electron', join(beside, existsSync(join(beside, 'LICENSE.electron.txt')) ? 'LICENSE.electron.txt' : 'LICENSE'))
   add('Chromium', join(beside, 'LICENSES.chromium.html'))
   add('Bloodsynth', join(site, 'bloodsynth/LICENSE.txt'))
+  add('blood-sound', join(site, 'bloodsound/NOTICE.txt'))
   add('Drip', join(site, 'drip/LICENSE.txt'))
   add('Drip notices', join(site, 'drip/NOTICE.txt'))
   add('Apache 2.0', join(site, 'drip/LICENSE-Apache-2.0.txt'))
