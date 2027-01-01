@@ -45,6 +45,30 @@ test('nothing is taken from the moment another song is asked for until it is the
   assert.deepEqual(at.song, { tracks: ['Drums', 'Mine'], undo: [['Drums']] })
 })
 
+test('Ctrl+O waits for the outer hold and acts only on the new song', async () => {
+  const at = make()
+  const old = at.song
+  const opened = []
+  const key = { key: 'o', ctrlKey: true, preventDefault() {}, stopImmediatePropagation() {} }
+  at.hold.replace('Making a new song…', () => {
+    const end = at.hold.start('Opening the song…')
+    key.target = at.card()
+    assert.ok(at.hold.shortcut(key, () => opened.push(at.song)))
+    at.song = { tracks: [], undo: [] }
+    at.hold.changed()
+    end()
+    assert.deepEqual(opened, [])
+  })
+  await at.jobs
+  assert.deepEqual(opened, [at.song])
+  assert.deepEqual(old.tracks, ['A'])
+  at.hold.replace('Opening a template…', () => {})
+  assert.ok(at.hold.shortcut(key, () => opened.push(at.song)))
+  at.button().onclick()
+  await at.jobs
+  assert.equal(opened.length, 1)
+})
+
 test('Cancel frees the song at once, and what is done then stays', async () => {
   for (const begun of [false, true]) {
     const at = make()
