@@ -60,6 +60,8 @@ Bloodline checks when it starts and once a day. You can turn off the checks in *
 - **AppImage** — choose whether to download the update. Bloodline replaces the file when you
   close the program. The new file has the new version in its name. If you made a shortcut to it,
   first rename the file to `Bloodline.AppImage`: a name without a version stays the same.
+  If its folder has too little room for the new file, Bloodline keeps the old one and says how
+  much to free.
 
 In the guide, open **Pages** and choose **About** to see the version and licences.
 
