@@ -1,0 +1,31 @@
+namespace app;
+
+test "Bass guitar window reaches all twelve settings and drags the pickup and tone" {
+    let r = keys_face_rig(catalog.BASSGUITAR)
+    for (name, index, target) in [("5 strings", catalog.BG_STRINGS, 1.0f64), ("Pick", catalog.BG_PLAY, 1.0), ("Flatwound", catalog.BG_WINDING, 0.0), ("Slide", catalog.BG_OVERLAP, 1.0)] {
+        r.press_button(name)
+        assert turned_to(r, index) == target
+    }
+    for i in [catalog.BG_PICKUP, catalog.BG_TONE, catalog.BG_AGE, catalog.BG_MUTE, catalog.BG_SLIDE_MS, catalog.BG_NOISE, catalog.BG_SUSTAIN, catalog.BG_LEVEL] {
+        let assert .Some(p) = catalog.param(catalog.BASSGUITAR, i)
+        assert r.controls(p.name).len() == 1
+    }
+    let tone = turned_to(r, catalog.BG_TONE)
+    r.drag(0, (70.0, 388.0), (70.0, 354.0))
+    assert turned_to(r, catalog.BG_TONE) > tone
+    r.drag(0, (178.0, 156.0), (300.0, 156.0))
+    assert turned_to(r, catalog.BG_PICKUP) == 50.0
+}
+
+test "Bass guitar finger follows an overlapping slide and settles after release" {
+    let hand = BassHand {}
+    let keys = [false; 128]
+    keys[30] = true
+    assert hand.play_bass(keys, 0.1, 2.0, 0.01) && hand.fret[1] == 2.0
+    keys[32] = true
+    assert hand.play_bass(keys, 0.1, 2.0, 0.05) && hand.fret[1] == 3.0
+    keys[30] = false
+    assert hand.play_bass(keys, 0.1, 2.0, 0.05) && hand.fret[1] == 4.0
+    keys[32] = false
+    assert !hand.play_bass(keys, 0.1, 2.0, 0.1) && hand.ring[1] == 0.0
+}

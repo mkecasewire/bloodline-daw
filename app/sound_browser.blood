@@ -653,10 +653,14 @@ priv fn Model.phrase_clip(m: Model, track: u32) -> Option<session.Clip> {
 pub fn Model.sound_phrase(m: Model) -> Vec<f64> {
     if m.trying_blend() { return m.phrase_on(m.blend.track, READY_S, trial_phrase(m.blend.group)) }
     if !m.trying_sound() { return m.bloodsynth_note() }
-    let phrase = trial_phrase(if m.browse.picked is .Some(.Factory { kind, index }) { catalog.sound_group(kind, index) } else { "Keys" })
+    let group = if m.browse.picked is .Some(.Factory { kind, index }) { catalog.sound_group(kind, index) } else { "Keys" }
+    let phrase = trial_phrase(group)
     if m.browse.picked is .Some(.Factory { kind, index }) && kind == catalog.DRIP { phrase = drip_phrase(index, phrase) }
-    if m.browse.picked is .Some(.Factory { kind, index }) && catalog.bloodsound_at(kind, index.to_u64()) is .Some(entry) && !phrase.is_empty() {
-        let by = 12.0 * std.f64.round((entry.home.to_f64() - phrase[0].2) / 12.0)
+    if m.browse.picked is .Some(.Factory { kind, index }) && catalog.bloodsound_preset(kind, index) is .Some(entry) && !phrase.is_empty() {
+        // Centre the wide pad chord on the home key. Anchoring its bass there puts
+        // the top note of the bowed vibraphone above its last bar.
+        let anchor = if group == "Pad" { (phrase[0].2 + phrase[phrase.len() - 1].2) / 2.0 } else { phrase[0].2 }
+        let by = 12.0 * std.f64.round((entry.home.to_f64() - anchor) / 12.0)
         phrase = [(start, length, pitch + by, velocity) for (start, length, pitch, velocity) in phrase]
     }
     m.phrase_on(m.browse.dock.track, m.browse.delay, phrase)
