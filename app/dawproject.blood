@@ -94,7 +94,7 @@ priv fn dawproject_command(mut m: Model, msg: DawprojectMsg) {
             .Page { page } => x.page = page
             .Build => {
                 if m.taking() { m.notice = stop_first("import a project"); m.dawproject = .Some(x); return }
-                stop(mut m, 0.0)
+                m.stop_for_song()
                 x.importing = true
                 m.ask(EFF_DAWPROJECT_BUILD, 0.0)
             }

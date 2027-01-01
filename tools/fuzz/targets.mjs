@@ -1153,7 +1153,7 @@ const CALLS = {
     app_listening_jump: ['h', 'time'],
     app_listening_notes: ['h', 'json'],
     app_export_settings: ['h', 'out8'],
-    app_export_picture: ['h', 'text'],
+    app_export_picture: ['h', 'text', 'channel'],
     app_export_film: ['h', 'time', 'text'],
     app_export_state: ['h', 'channel', 'time', 'time', 'time', 'frames', 'text'],
     app_inputs: ['h', 'text', 'channel'],

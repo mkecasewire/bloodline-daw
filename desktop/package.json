@@ -14,6 +14,7 @@
     "check:companion": "node -e \"const exe = '../out/companion/Release/BloodlineCompanion.exe'; if (!require('node:fs').statSync(exe, { throwIfNoEntry: false })?.isFile()) { console.error('Build the Windows companion first. Missing ' + exe); process.exit(1) }\"",
     "pack:win": "npm run check:companion && electron-builder --config builder.json --win --x64 --dir --publish never",
     "setup:win": "npm run check:companion && powershell.exe -NoProfile -File wizard.ps1 && electron-builder --config builder.json --win nsis --x64 --publish never",
+    "setup:win:signed": "npm run check:companion && powershell.exe -NoProfile -File wizard.ps1 && electron-builder --config windows/signed.cjs --win nsis --x64 --publish never",
     "pack:mac": "node mac/icon.mjs ../out/desktop-mac/icon.png && electron-builder --config builder.mac.json --mac --dir --publish never",
     "setup:mac": "mac/package.sh",
     "setup:linux": "bash linux/package.sh"

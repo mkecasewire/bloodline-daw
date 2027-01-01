@@ -152,6 +152,8 @@ export async function connectCompanion({ key, url = COMPANION_URL, onEvent = () 
     hands: !!hello.hands,
     /** Whether it takes sound for a second input of a plugin, and tempo changes. Earlier versions do not. */
     sides: !!hello.sides,
+    /** Whether it takes bars shorter than a beat, such as 3/16. Earlier versions refuse them. */
+    shortBars: !!hello.shortBars,
     /** Whether it reads the audio files that a song names. Earlier versions do not. */
     files: !!hello.files,
     /** Whether it lists the Live sets of this computer. Earlier versions do not. */
