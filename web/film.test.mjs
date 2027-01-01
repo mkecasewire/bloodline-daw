@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
-import { fitWindow, rememberRate } from './film.js'
+import { fitWindow, importSound, rememberRate } from './film.js'
 import { hasRoom } from './video-store.js'
 import { createVideo } from './video.js'
+import { instantiate, lend, pull } from './wasm.js'
 
 test('a video is kept only if as much room is left for the songs', () => {
   assert.equal(hasRoom(100, { usage: 50, quota: 250 }), true)
@@ -73,4 +75,33 @@ test('a video has its frame rate again after a reload, and another video its own
   show('', fps)
   show('a/1', fps)
   assert.equal(fps, 25)
+})
+
+test('the sound of a video that is put on a track twice is one recording', async () => {
+  const x = instantiate(new WebAssembly.Module(await readFile(new URL('../dist/app.wasm', import.meta.url))))
+  const handle = x.open_surface(1440, 900, 0)
+  const text = (value) => new TextEncoder().encode(value)
+  const sound = { rate: 48000, channels: [Float32Array.from({ length: 48000 }, (_, i) => Math.sin(i / 20) / 2)] }
+  const kept = []
+  const song = {
+    async add(name, { rate, channels: [side] }) {
+      const id = lend(x, [text(name)], (ptr, n) => x.app_import_begin(handle, ptr, n, rate, 1, side.length))
+      assert(lend(x, [side, side], (...slices) => x.app_import_feed(handle, id, ...slices)))
+      return id
+    },
+    twin: async (id) => x.app_sampled_twin(handle, id, 0) || undefined,
+    drop: (id) => assert(x.app_import_cancel(handle, id)),
+    keep: async (id) => { kept.push(id) },
+  }
+  const place = (id) => !!x.app_video_sound(handle, id)
+  const saved = () => JSON.parse(new TextDecoder().decode(pull(x, Uint8Array, (ptr, n) => x.app_save(handle, ptr, n))))
+  // Without a video there is no place, and nothing stays behind.
+  await assert.rejects(importSound(song, 'Film', sound, place), /no room/)
+  assert.equal(saved().samples.length, 0)
+  assert(lend(x, [text('Film.mp4')], (ptr, n) => x.app_video_put(handle, ptr, n, 1000)))
+  assert.equal(await importSound(song, 'Film', sound, place), false)
+  assert.equal(await importSound(song, 'Film', sound, place), true)
+  const { samples, project } = saved()
+  assert.deepEqual(samples.map(({ id }) => id), kept)
+  assert.deepEqual(project.clips.map(({ sample }) => sample), [kept[0], kept[0]])
 })

@@ -1,5 +1,6 @@
 // Dropped or chosen files and folders: a flat list, what each file is, and the sound in it.
 import { wording } from './desktop.js'
+import { listener, PIECE } from './long-import.js'
 import { isScore } from './score.js'
 import { readTags } from './tags.js'
 
@@ -206,9 +207,6 @@ export async function kindOf(file) {
   return NAMES.find(([, name]) => name.test(file.name))?.[0] ?? 'other'
 }
 
-/** Whether nothing in it is louder than -80 dB, such as the track of an instrument that never plays. */
-const isSilent = ({ channels }) => channels.every((data) => data.every((v) => Math.abs(v) < 1e-4))
-
 /** Decodes one file and reads its tags. Every Error it throws has a message for the user. */
 export async function readSound({ file, kind }, decode) {
   if (!file.size) throw Error('the file is empty')
@@ -222,23 +220,25 @@ export async function readSound({ file, kind }, decode) {
     if (kind === 'video') throw Error('it has no sound, or Bloodline cannot read the sound of this kind of video')
     throw Error(wording('it is damaged, or the browser cannot read this kind of file', 'it is damaged, or Bloodline cannot read this kind of file'))
   }
-  if (!sample.channels[0]?.length) throw Error('there is no sound in it')
-  return { sample, silent: isSilent(sample), tags: await readTags(file, { seconds: sample.channels[0].length / sample.rate }), print: await fingerprint(sample) }
-}
-
-/** Equal for equal sound, whatever the file's name, tags or lossless format. */
-async function fingerprint({ rate, channels }) {
-  let print = `${rate}`
-  for (const channel of channels) {
-    print += `/${new Uint8Array(await crypto.subtle.digest('SHA-256', channel)).join()}`
+  const frames = sample.channels ? sample.channels[0]?.length : sample.frames
+  if (!frames) throw Error('there is no sound in it')
+  try {
+    const tags = await readTags(file, { seconds: frames / sample.rate })
+    if (!sample.channels) return { sample, silent: sample.silent, tags, print: sample.print }
+    const heard = listener(sample.rate)
+    for (let at = 0; at < frames; at += PIECE) await heard.hear(sample.channels.map((data) => data.subarray(at, at + PIECE)))
+    return { sample, silent: heard.silent(), tags, print: await heard.print() }
+  } catch (error) {
+    await sample.drop?.()
+    throw error
   }
-  return print
 }
 
 /**
  * Decodes the audio and video files of `gather`, at most two at a time, so that any number of them fits in memory.
  *
- * `decode(file)` returns `{ rate, channels }`, like `decode` in `audio.js`. `each({ index, file, path, kind, tags, sample,
+ * `decode(file, signal)` returns `{ rate, channels }`, like `decode` in `audio.js`, or a long one like `decodeToStore`, which is dropped after
+ * its turn unless the song has it. `each({ index, file, path, kind, tags, sample,
  * silent, sameAs })` gets the results in the order of `files`, and the next files wait for it. `sameAs` is the index of an earlier
  * file with the same sound and playback tags. An Error from `each` counts as that file's, so its message must suit the user.
  * `progress({ index, path, state, finished, total })` has the state 'reading', 'done' or 'failed'.
@@ -264,7 +264,7 @@ export async function decodeAll(files, { decode, each, progress = () => {}, sign
       report('reading')
       let sound, failure
       try {
-        sound = await readSound(files[index], decode)
+        sound = await readSound(files[index], (file) => decode(file, signal))
       } catch (error) {
         failure = error
       }
@@ -286,6 +286,7 @@ export async function decodeAll(files, { decode, each, progress = () => {}, sign
         }
         report(failure ? 'failed' : 'done')
       }
+      await sound?.sample.drop?.()
       leave()
     }
   }

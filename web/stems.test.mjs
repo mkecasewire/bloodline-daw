@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import { Engine } from './engine.js'
 import { exportStems } from './stems.js'
 import { chunks, mixPlan, planSamples, planSeconds, withoutTracks } from './wasm.js'
-import { renderMix } from './wav.js'
+import { exportMix, renderMix } from './wav.js'
 
 const RATE = 48000
 const module = await WebAssembly.compile(await readFile(new URL('../dist/engine.wasm', import.meta.url)))
@@ -587,6 +587,25 @@ test('a frozen track is named when effects are to stay out, and automation after
   const length = Math.min(frames, stems[0][0].length)
   const cut = (channels) => channels.map((data) => data.subarray(0, length))
   assert.ok(difference(stems.map(cut), cut(expected)) < 1e-4)
+})
+
+test('at another rate than that of the song the stems still add up to the mix', async (t) => {
+  // With limiters, a compressor, a synth and a reverb, which sound a little different at every rate.
+  const plan = beforeMain([EFFECT.equaliser])
+  const samples = new Map([...SAMPLES].map(([id, channels]) => [id, { rate: RATE, channels }]))
+  for (const projectRate of [44100, 96000]) {
+    for (const [range, settings] of [['song', {}], [[0.3, 0.9], { range: 'selection', start_s: 0.3, end_s: 0.9 }]]) {
+      const file = await exportMix({ module, plan, samples, projectRate, settings: { format: 'wav', bits: 32, rate: RATE, ...settings } })
+      const expected = readWav(Buffer.concat(file.parts))
+      const { stems } = await run({ plan, saved: BAND, projectRate, range, bits: 32 })
+      const length = Math.min(expected[0].length, stems[0][0].length)
+      assert.ok(Math.max(expected[0].length, stems[0][0].length) - length < RATE / 10, `${expected[0].length} and ${stems[0][0].length}`)
+      const cut = (channels) => channels.map((data) => data.subarray(0, length))
+      const off = difference(stems.map(cut), cut(expected))
+      t.diagnostic(`${projectRate} ${range}: ${off}`)
+      assert.ok(off < 1e-4, `${projectRate} ${range}: ${off}`)
+    }
+  }
 })
 
 test('what a motion follows plays in every file that needs it, unheard', async () => {
