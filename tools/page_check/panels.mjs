@@ -463,6 +463,8 @@ export const PANELS = [
   { name: 'effect Hold', open: [notes, 'Add effect on notes: Hold'], after: [undo] },
   { name: 'effect Ornaments', open: [notes, 'Add effect on notes: Ornaments'], after: [undo] },
   { name: 'effect Bass player', open: [notes, 'Add effect on notes: Bass player'], after: [undo] },
+  { name: 'effect Bass player without a kick', open: [notes, 'Add effect on notes: Bass player', { click: 'Style' }, { click: 'With the kick' }], after: [undo, undo] },
+  { name: 'effect Bass player, its sources', open: [notes, 'Add effect on notes: Bass player', { click: 'Source' }], after: [{ press: 'Escape' }, undo] },
   { name: 'effect Smooth chords', open: [notes, 'Add effect on notes: Smooth chords'], after: [undo] },
   morePages('FM synth'),
   { name: 'instrument Chip, drawn wave and own list', open: [...instrument('Chip').open, { click: 'Wave' }, { click: 'Drawn' }, { click: 'List' }, { click: 'Own' }], after: [undo, undo] },
