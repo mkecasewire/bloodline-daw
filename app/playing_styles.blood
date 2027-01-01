@@ -11,8 +11,6 @@ priv const STYLE_ITEM_W: f64 = 150.0
 priv const FILE_STYLE: u32 = 1000
 // Notes that start this close together, in beats, are played at once.
 priv const STYLES_TOGETHER: f64 = 0.002
-// Key switches pressed within this many seconds are one.
-priv const PRESSED_TOGETHER: f64 = 0.05
 priv const NO_STYLE_ID: u32 = 0
 
 /// The styles of the instrument of the open notes.
@@ -456,13 +454,14 @@ fn Model.played_in_styles(m: Model, track: u32, hand: u32, played: [Played]) -> 
     let out: Vec<Played> = []
     let styles: Vec<u32> = []
     let now = hand
-    let last: Vec<(f64, u32)> = []
+    // The key switches that are down, as in `press_style`, and when each goes up.
+    let down: Vec<(Option<f64>, u32)> = []
     for p in played {
         let key = p.pitch.to_u32()
         if list.view_of().any({ x => style_keys_of(x).contains(key) }) {
-            last.retain { x => p.from - x.0 <= PRESSED_TOGETHER && x.1 != key }
-            last.push((p.from, key))
-            if m.styles_played { now = style_pressed(list, [x.1 for x in last]) ?? now; continue }
+            down.retain { x => x.1 != key && (if x.0 is .Some(up) { up > p.from } else { true }) }
+            down.push((p.to, key))
+            if m.styles_played { now = style_pressed(list, [x.1 for x in down]) ?? now; continue }
             // It is written, and has the say from here on.
             now = 0
             styles.push(0)
