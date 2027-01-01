@@ -55,7 +55,7 @@ export function drag(node, event, move, end) {
 }
 
 /** Opens a face or brings the existing one to the front. */
-export function openFace(ui, device, { reduced = false, onAppError, update, press, automatic = false } = {}) {
+export function openFace(ui, device, { reduced = false, onAppError, update, press, listen, automatic = false } = {}) {
   if (window.faceLink) {
     if (automatic && window.faceLink.pinned) return
     return window.faceLink.show(device, !automatic)
@@ -75,7 +75,7 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
   frame.id = 'face'
   frame.title = 'Instrument'
   frame.style.cssText = 'position:fixed;z-index:5;border:0;box-shadow:0 12px 40px #0007'
-  let popped, face, child, watch, info, place, pressed, selected, bounds, changed
+  let popped, face, child, unlisten, watch, info, place, pressed, selected, bounds, changed
   const link = window.faceLink = {
     onAppError, drag, pinned: false,
     wake() {
@@ -98,6 +98,8 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
       // A covered song may never get its scheduled frame. Drain edits from the visible window instead.
       if (popped) update()
     },
+    // The computer keys go to the page that was clicked last, and still play the instrument there.
+    listen(page) { unlisten = listen?.(page) },
     ready(own, page) {
       face = own
       child = page
@@ -232,8 +234,9 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
   function release() {
     keep()
     link.play(null)
+    unlisten?.()
     face?.close()
-    face = child = undefined
+    face = child = unlisten = undefined
   }
   function mount() {
     link.app = facing(x, handle, device, reduced)

@@ -92,18 +92,26 @@ test('open, detach, return, detach, close and reopen, with no hidden-page frame 
   function ready() {
     const { app } = window.faceLink
     assert.equal(app.open_surface(800, 400), 2n)
+    window.faceLink.listen(pages)
     window.faceLink.ready({ listenFor() {}, close: app.close_surface }, {
       title(name, sound) { assert.deepEqual([name, sound], ['Kick maker', 'Bright']) },
       stopped() { stops++ }, keys(bits) { assert.equal(bits, 5n) },
     })
   }
-  openFace(ui, 1, { update() { edits++ } })
+  let listening = 0
+  const listen = (page) => {
+    assert.equal(page, pages)
+    listening++
+    return () => listening--
+  }
+  openFace(ui, 1, { update() { edits++ }, listen })
   ready()
   assert.ok(attached)
   window.faceLink.wake()
   window.faceLink.detach()
   ready()
   assert.ok(!attached)
+  assert.equal(listening, 1)
   window.faceLink.onFrame()
   assert.equal(edits, 1)
   openFace(ui, 1)
@@ -117,6 +125,7 @@ test('open, detach, return, detach, close and reopen, with no hidden-page frame 
   poll()
   assert.equal(window.faceLink, undefined)
   assert.equal(retired, 4)
+  assert.equal(listening, 0)
   openFace(ui, 1)
   ready()
   window.faceLink.close('The song stopped')
