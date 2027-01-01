@@ -136,6 +136,7 @@ priv fn nl_text(key: str) -> Option<str> {
         "menu.group.loudness" => .Some("Luidheid en toon")
         "menu.group.colour" => .Some("Kleur")
         "menu.group.movement" => .Some("Beweging")
+        "menu.group.delay_tape" => .Some("Echo en band")
         "menu.group.space_voice" => .Some("Ruimte en stem")
         "menu.group.more" => .Some("Split, bussen en meer")
         "menu.track_count_one" => .Some("{0} track")

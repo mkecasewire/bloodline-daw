@@ -27,3 +27,6 @@ Bloodline changes in the copied files:
 - synth/engine.blood sets that gap to zero for woodwinds, so a rest gives a new attack.
 
 synth/drum/kit.blood: scale the round-robin pitch, decay, tone and hand differences for the Variation setting in drums.blood.
+
+dsp/tape.blood: Bloodline adds an option to keep the transport at a whole-frame centre delay even without
+wow or flutter, a blend before the moving head, and a gain for fading the hiss as the input falls silent.

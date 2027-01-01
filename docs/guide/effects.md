@@ -36,14 +36,20 @@ In the mixer, the strip itself lists the effects:
 The tables follow the groups of the **+ Add** menu. Effects on notes, such as an [arpeggiator](words.md#arpeggiator), stand there too, on a track with an
 instrument: see [Effects on notes](note-effects.md).
 
-These four stand at the top of the menu:
+These three stand at the top of the menu:
 
 | Effect | What to try |
 | --- | --- |
 | **Equaliser** | Select one of four bands. Drag a point sideways for [frequency](words.md#frequency) or vertically for [gain](words.md#gain). **Band on** toggles the band. **Reset** restores that band. |
 | **Compressor** | Turn down loud moments. Lower [**Threshold**](words.md#threshold) to catch more of them. Raise [**Ratio**](words.md#ratio) for a stronger change. **Makeup** restores level. |
-| [**Delay**](words.md#delay) | Add echoes. **Time** sets the gap. [**Feedback**](words.md#feedback) adds repeats. **Ping-pong** bounces them between speakers. |
 | [**Reverb**](words.md#reverb) | Add a sense of space. **Size** changes the room. **Decay** changes how long it rings. |
+
+Under **Delay and tape**:
+
+| Effect | What to try |
+| --- | --- |
+| [**Delay**](words.md#delay) | Add echoes. **Time** sets the gap. [**Feedback**](words.md#feedback) adds repeats. **Ping-pong** bounces them between speakers. |
+| **Tape machine** | Warm a track or a finished mix. Use 30 inches per second for clear highs or 7.5 for softer highs. For a broken sound use **Worn tape and vinyl**. |
 
 Under **Loudness and tone**:
 

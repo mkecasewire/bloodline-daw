@@ -45,6 +45,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         SHIFTER => pick(SHIFTER_TEXTS, i)
         RESONATORS => if i < RESON_FIRST { pick(RESONATORS_TEXTS, i) } else { pick(RESONATOR_TEXTS, (i - RESON_FIRST) % RESON_EACH) }
         BADLINE => pick(LINE_TEXTS, i)
+        TAPE_MACHINE => pick(TAPE_TEXTS, i)
         WORN => pick(WORN_TEXTS, i)
         STEP_FX => pick(STEP_FX_TEXTS, if index < STEP_LEVELS { i } else if index < STEP_WAYS { 14 } else if index < STEP_TIES { 15 } else { 16 })
         ECHO => pick(ECHO_TEXTS, i)
@@ -215,6 +216,7 @@ pub fn search_words(kind: u32) -> str {
         RESONATORS => "ring strings chord metallic tuned"
         TREMOLO => "wobble pulse left right autopan panning"
         BADLINE => "phone call radio digital lofi codec static dropout"
+        TAPE_MACHINE => "studio tape warmth saturation reels hiss flutter"
         WORN => "old lo-fi lofi cassette crackle hiss wow flutter record"
         STEP_FX => "rhythm chop trance gate pattern stutter"
         WARMTH => "deeper low highs brighter exciter warm sub"
