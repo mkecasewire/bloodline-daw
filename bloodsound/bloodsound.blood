@@ -3,14 +3,24 @@
 /// This is the common start. What is rough in it says which pull request makes it whole.
 namespace bloodsound
 
-/// Below this a finished note counts as silent.
-const PLAYED_OUT: f32 = 0.00001
+// Peak limits after trim. Give exposed harp strings the lowest threshold of the long tails.
+// A full quiet interval and a five millisecond fade protect the ends of beating notes.
+priv fn bs_played_out(id: str) -> f32 {
+    match id {
+        "brushed_bronze" => 0.000032  // -90 dBFS
+        "bowed_glass" | "hand_chimes" => 0.000025  // -92 dBFS
+        "concert_harp" | "folk_harp" => 0.000016  // -96 dBFS
+        _ => 0.00001
+    }
+}
 
 // A held key: the note that it started. Written notes and those by hand have channels of their own.
 @derive(Copy)
 priv struct Held {
     on: bool = false
     live: bool = false
+    velocity: f32 = 0.0
+    order: u64 = 0
     note: NoteRef = NoteRef { key: 0u8 }
 }
 
@@ -36,6 +46,9 @@ pub struct Family {
     // What plays now of the level, which follows it without a step.
     priv now: f32 = 0.5
     priv knobs: Vec<Knob> = []
+    priv order: u64 = 0
+    priv key_limit: u64 = 0
+    priv threshold: f32 = 0.0
     priv held: [Held; 128] = [Held {}; 128]
     // What is left while everything fades, or 1.
     priv fade: f32 = 1.0
@@ -63,6 +76,10 @@ priv fn Family.choose(mut i: Family, index: u64) -> bool {
     let .Some(player) = Player.new(entry.id, i.hz) else { return false }
     let params = catalog_params_for(entry.id, true) catch { SoundError { .. } => return false }
     i.breath = catalog_needs_pressure(entry.id)
+    // The patch and acoustic piano allocators count ringing notes as well as held ones.
+    i.key_limit = if player.patch.is_empty() && player.jazz.is_empty() && player.modal.is_empty()
+        && player.felt.is_empty() && player.waveguide.is_empty() { bs_key_limit(entry.id) } else { 0 }
+    i.threshold = bs_played_out(entry.id)
     i.player = [move player]
     i.chosen = index
     i.trim = std.f32.pow(10.0, entry.trim / 20.0)
@@ -116,6 +133,10 @@ pub fn Family.press(mut i: Family, pitch: u32, place: f64, velocity: f64, live: 
     let key = std.f64.round(place)
     if velocity == 0.0 || key < 0.0 || key > 127.0 { return true }
     if i.fade < 1.0 { i.clear() }
+    if i.key_limit > 0 {
+        let down = bs_down(i)
+        if down.count >= i.key_limit { i.note_off(down.slot.to_u32()) }
+    }
     // On the tonewheel organ every channel but 0 is the lower manual.
     let channel = if live && i.kind != catalog.BS_ORGANS { 1u8 } else { 0u8 }
     let note = NoteRef { key: key.to_u8(), channel }
@@ -125,7 +146,8 @@ pub fn Family.press(mut i: Family, pitch: u32, place: f64, velocity: f64, live: 
         if i.breath { p.send(.Touch { note: .Some(note), axis: .Pressure, to: Norm.of(0.35 + 0.65 * velocity.to_f32()), over_ms: 0.0 }) }
         if place != key { p.send(.Bend { note: .Some(note), semitones: (place - key).to_f32(), over_ms: 0.0 }) }
     }
-    i.held[pitch.to_u64()] = Held { on: true, live, note }
+    i.order = i.order.wrapping_add(1)
+    i.held[pitch.to_u64()] = Held { on: true, live, note, order: i.order, velocity: velocity.to_f32() }
     i.quiet = 0
     i.asleep = false
     true
@@ -175,7 +197,8 @@ pub fn Family.render(mut i: Family, mut left: [f32], mut right: [f32]) -> bool {
     for p in mut i.player { let _ = p.render(mut left, mut right) }
     let rate = i.hz.to_f32()
     let (follow, fall) = (1.0 / (0.005 * rate), 1.0 / (0.005 * rate))
-    let loudest: f32 = 0.0
+    let released = !i.held.any({ h => h.on })
+    let wait = (i.hz / 8).to_u64()
     for k in 0..n {
         i.now += (i.level - i.now) * follow
         if i.fade < 1.0 { i.fade = std.f32.max(i.fade - fall, 0.0) }
@@ -183,10 +206,12 @@ pub fn Family.render(mut i: Family, mut left: [f32], mut right: [f32]) -> bool {
         let gain = 2.0 * i.trim * i.now * i.fade
         left[k] *= gain
         right[k] *= gain
-        loudest = std.f32.max(loudest, std.f32.max(left[k].abs(), right[k].abs()))
+        // Count individual frames, so a large export block ends at the same sample as a live block.
+        if released && i.fade == 1.0 {
+            i.quiet = if std.f32.max(left[k].abs(), right[k].abs()) < i.threshold { i.quiet + 1 } else { 0 }
+            if i.quiet >= wait { i.fade = 0.999 }
+        }
     }
-    if i.fade == 0.0 { i.clear(); return true }
-    i.quiet = if loudest < PLAYED_OUT && !i.held.any({ h => h.on }) { i.quiet + n } else { 0 }
-    if i.quiet.to_f32() > 0.25 * rate { i.clear() }
+    if i.fade == 0.0 { i.clear() }
     true
 }

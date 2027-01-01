@@ -264,12 +264,12 @@ priv fn sy_process_slice(
         for i in 0..n {
             // Magic circle: two unit-determinant shears followed by scalar
             // decay. Its angle is 2 asin(eps/2), including at A0.
-            let v = std.simd.f32x4.fma(gain, std.simd.f32x4.splat(drive[i]), y)
-            let u = std.simd.f32x4.fma(eps, v, x)
-            y = std.simd.f32x4.fma(neg, u, v) * r
+            let v = bs_madd(gain, std.simd.f32x4.splat(drive[i]), y)
+            let u = bs_madd(eps, v, x)
+            y = bs_madd(neg, u, v) * r
             x = u * r
             mid[i] = mid[i] + x
-            side[i] = std.simd.f32x4.fma(pan, x, side[i])
+            side[i] = bs_madd(pan, x, side[i])
         }
         if hi_end {
             let ringing = std.simd.f32x4.reduce_add(x * x + y * y) > 1.0e-24

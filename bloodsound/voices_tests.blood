@@ -1,0 +1,76 @@
+/// Limits, overload and the transition to silence.
+namespace bloodsound
+
+test "blood-sound plays twenty simultaneous keys within the instrument's limit and sheds voices without allocating" {
+    for kind in [catalog.BS_PIANOS, catalog.BS_HORNS, catalog.BS_ORGANS] {
+        let .Some(i) = Family.new(kind, 48000.0) else { assert false; return }
+        let before = std.perf.heap_allocs()
+        for k in 50..70u32 { assert i.press(k, k.to_f64(), 0.6, false) }
+        let limit = if kind == catalog.BS_PIANOS { 12u64 } else if kind == catalog.BS_HORNS { 6u64 } else { 16u64 }
+        assert i.voices() == limit
+        assert bs_loudest(mut i, 10) > 0.001
+        i.fade_voice(std.u64.MAX)
+        assert i.voices() == limit
+        for n in 0..limit {
+            let .Some((slot, level)) = i.quietest() else { assert false; return }
+            assert level >= 0.0
+            i.fade_voice(slot)
+            assert i.voices() == limit - n - 1
+        }
+        assert i.quietest().is_none()
+        assert bs_loudest(mut i, 2) > 0.0 && !i.active()
+        assert std.perf.heap_allocs() == before
+    }
+}
+
+test "blood-sound sheds the quietest key and breaks ties by age" {
+    let .Some(i) = Family.new(catalog.BS_ORGANS, 48000.0) else { assert false; return }
+    assert i.press(65, 65.0, 0.5, false)
+    assert i.press(60, 60.0, 0.5, false)
+    assert i.press(61, 61.0, 0.1, true)
+    let .Some((first, _)) = i.quietest() else { assert false; return }
+    assert first == 61
+    i.fade_voice(first)
+    let .Some((next, _)) = i.quietest() else { assert false; return }
+    assert next == 65
+}
+
+test "blood-sound a stolen voice fades from its next sample without a jump" {
+    let (.Some(a), .Some(b)) = (Family.new(catalog.BS_HORNS, 48000.0), Family.new(catalog.BS_HORNS, 48000.0)) else { assert false; return }
+    for k in 58..64u32 {
+        assert a.press(k, k.to_f64(), 0.7, false)
+        assert b.press(k, k.to_f64(), 0.7, false)
+    }
+    assert bs_loudest(mut a, 32) == bs_loudest(mut b, 32)
+    // Use the other channel so the player cannot slur into the new notes.
+    for k in 65..85u32 { assert b.press(k, k.to_f64(), 0.7, true) }
+    let (al, ar, bl, br) = ([0.0f32; 256], [0.0f32; 256], [0.0f32; 256], [0.0f32; 256])
+    assert a.render(mut al, mut ar) && b.render(mut bl, mut br)
+    assert (al[0] - bl[0]).abs() < 0.005 && (ar[0] - br[0]).abs() < 0.005
+    assert b.voices() == 6 && al != bl
+}
+
+test "blood-sound export and live blocks agree through release and rest at normal and double rate" {
+    for hz in [48000.0f32, 96000.0f32] {
+        let (.Some(a), .Some(b), .Some(c)) = (Family.new(catalog.BS_HORNS, hz), Family.new(catalog.BS_HORNS, hz), Family.new(catalog.BS_HORNS, hz)) else { assert false; return }
+        assert a.press(60, 60.0, 0.7, false) && b.press(60, 60.0, 0.7, false) && c.press(60, 60.0, 0.7, false)
+        let (al, ar) = ([0.0f32; 4096], [0.0f32; 4096])
+        let (bl, br) = ([0.0f32; 128], [0.0f32; 128])
+        let (cl, cr) = ([0.0f32; 64], [0.0f32; 64])
+        let heard = false
+        for block in 0..32 {
+            if block == 2 { a.release_all(); b.release_all(); c.release_all() }
+            assert a.render(mut al, mut ar)
+            for k in 0..4096u64 {
+                if k % 128 == 0 { assert b.render(mut bl, mut br) }
+                if k % 64 == 0 { assert c.render(mut cl, mut cr) }
+                assert (al[k] - bl[k % 128]).abs() <= 0.000001 && (ar[k] - br[k % 128]).abs() <= 0.000001
+                assert (al[k] - cl[k % 64]).abs() <= 0.000001 && (ar[k] - cr[k % 64]).abs() <= 0.000001
+                if al[k].abs() > 0.001 { heard = true }
+            }
+            if !a.active() { break }
+        }
+        assert heard && !a.active() && !b.active() && !c.active()
+        assert bs_loudest(mut a, 1) == 0.0
+    }
+}

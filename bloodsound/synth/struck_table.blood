@@ -272,7 +272,7 @@ priv fn sk_aim(mut v: SkVoice, rate: SampleRate) {
             v.ci[q] = std.simd.f32x4.from_array(s)
         }
         // Keeps the phasors on the unit circle.
-        let m = std.simd.f32x4.fma(v.zr[q], v.zr[q], v.zi[q] * v.zi[q])
+        let m = bs_madd(v.zr[q], v.zr[q], v.zi[q] * v.zi[q])
         let g = std.simd.f32x4.splat(1.5) - std.simd.f32x4.splat(0.5) * m
         v.zr[q] = v.zr[q] * g
         v.zi[q] = v.zi[q] * g
@@ -292,10 +292,10 @@ priv fn sk_step(mut v: SkVoice, bank: HvBank) -> f32 {
     for q in 0..v.quads {
         let a = v.zr[q]
         let b = v.zi[q]
-        sum = std.simd.f32x4.fma(v.amp[q], a, sum)
+        sum = bs_madd(v.amp[q], a, sum)
         v.amp[q] = v.amp[q] + v.inc[q]
         v.zr[q] = a * v.cr[q] - b * v.ci[q]
-        v.zi[q] = std.simd.f32x4.fma(a, v.ci[q], b * v.cr[q])
+        v.zi[q] = bs_madd(a, v.ci[q], b * v.cr[q])
     }
     v.n = v.n.wrapping_add(1u32)
     let (h, _r) = hv_step(mut v.hit, bank)

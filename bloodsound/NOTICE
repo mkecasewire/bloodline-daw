@@ -15,3 +15,9 @@ rooms under those licences. THIRD-PARTY-NOTICES.md names them. It has to go alon
 every download.
 
 player.blood, bloodsound.blood and the tests beside them were written for Bloodline.
+
+Changes for Bloodline:
+- synth/horn/dsp.blood, synth/struck_table.blood, phys/piano/jazz_voice.blood, phys/piano/voice.blood and
+  phys/sympathetic.blood use separate SIMD multiplies and adds in the audio loops for WebAssembly.
+- synth/poly.blood measures peaks for stealing and protects notes already fading during a burst.
+- phys/piano/jazz_engine.blood and phys/piano/engine.blood limit the pool to 12 and 16 voices respectively.

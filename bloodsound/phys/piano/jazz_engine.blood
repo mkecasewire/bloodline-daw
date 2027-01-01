@@ -1,11 +1,11 @@
-/// `JazzGrand` v2 engine: 64 voices, wired 4-zone stereo `Soundboard2D`, stereo mid/side
+/// `JazzGrand` v2 engine: 12 voices, wired 4-zone stereo `Soundboard2D`, stereo mid/side
 /// `SympatheticBank` pair, un-gated parametric `JazzAction` (strike/release/pedal), click-free
 /// same-key retrigger and 4 ms cosine-faded voice stealing, and clean `room_mix == 0` dry mode.
 /// Shares calibration, voicing, regulation, pedal, tail-ring, and output-stage math with
 /// `PianoCore` via `piano/shared.blood` and `sy_process_slice` in `sympathetic.blood`.
 namespace bloodsound
 
-priv const PS2_VOICES: u64 = 64
+priv const PS2_VOICES: u64 = 12
 priv const PS2_PARAMS: u64 = 30
 
 priv struct JazzGrandCore {

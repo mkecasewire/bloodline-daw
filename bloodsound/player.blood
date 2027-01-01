@@ -8,11 +8,11 @@ pub const PLAYER_BLOCK: u64 = 4096
 pub struct Player {
     priv rate: SampleRate
     priv gain: f32
-    priv patch: Vec<Stream<Engine>> = []
+    priv patch: Vec<Stream<Resampled<Engine>>> = []
     priv bass: Vec<Stream<UprightBass>> = []
     priv harpsichord: Vec<Stream<Harpsichord>> = []
     priv organ: Vec<Stream<TonewheelOrgan>> = []
-    priv chamber: Vec<Stream<ChamberStrings>> = []
+    priv chamber: Vec<Stream<Resampled<ChamberStrings>>> = []
     priv accordion: Vec<Stream<Accordion>> = []
     priv barrel: Vec<Stream<BarrelOrgan>> = []
     priv pipes: Vec<Stream<PipeOrgan>> = []
@@ -47,11 +47,13 @@ priv fn player_piano<T: KeyedInstrument>(move inst: T, base: PhysKnobs, rate: Sa
 pub fn Player.new(id: str, hz: u32) -> Option<Player> {
     let rate = SampleRate.from_hz(hz) catch { RateError { .. } => return .None }
     let p = Player { rate, gain: if id == "jazz_grand" { 0.6 } else if id == "waveguide_grand" { 0.776 } else { 1.0 } }
+    // Keep the busiest instruments near their studio rate. The piano players already do this.
+    let inner = if hz >= 88200 { SampleRate.from_hz(hz / 2) catch { RateError { .. } => return .None } } else { rate }
     let ok = match id {
         "upright_bass" => player_open(UprightBass.new(UprightBassSpec { dry: true }), rate, mut p.bass)
         "harpsichord" => player_open(Harpsichord.new(HarpsichordSpec { dry: true }), rate, mut p.harpsichord)
         "tonewheel_organ" => player_open(TonewheelOrgan.new(OrganSpec { dry: true }), rate, mut p.organ)
-        "chamber_strings" => player_open(ChamberStrings.new(ChamberStringsSpec { dry: true }), rate, mut p.chamber)
+        "chamber_strings" => player_open(Resampled.new(ChamberStrings.new(ChamberStringsSpec { dry: true }), inner), rate, mut p.chamber)
         "accordion" => player_open(Accordion.new(AccordionSpec { dry: true }), rate, mut p.accordion)
         "barrel_organ" => player_open(BarrelOrgan.new(BarrelOrganSpec { dry: true }), rate, mut p.barrel)
         "pipe_organ" => player_open(PipeOrgan.new(PipeOrganSpec { dry: true }), rate, mut p.pipes)
@@ -66,7 +68,8 @@ pub fn Player.new(id: str, hz: u32) -> Option<Player> {
         _ => {
             let patch = catalog_patch(id) catch { SoundError { .. } => return .None }
             patch.chain = cat_strip_reverb(patch.chain)
-            player_open(Engine.new(move patch), rate, mut p.patch)
+            if patch.plan is .Keys(n) { patch.plan = .Keys(std.num.min(16u32, n)) }
+            player_open(Resampled.new(Engine.new(move patch), inner), rate, mut p.patch)
         }
     }
     if ok { .Some(p) } else { .None }

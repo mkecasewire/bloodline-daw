@@ -442,19 +442,19 @@ priv fn h2_step(mut v: HornV2) {
         let g = groups
         while g > 0 {
             g -= 1
-            let ax = std.simd.f32x4.fma(v.dr[g], t, v.ar[g])
-            let bx = std.simd.f32x4.fma(v.di[g], t, v.ai[g])
+            let ax = bs_madd(v.dr[g], t, v.ar[g])
+            let bx = bs_madd(v.di[g], t, v.ai[g])
             if bw_on {
-                let bcc = std.simd.f32x4.fma(v.bw_dc[g], t, v.bw_c[g])
-                let bss0 = std.simd.f32x4.fma(v.bw_ds[g], t, v.bw_s[g])
+                let bcc = bs_madd(v.bw_dc[g], t, v.bw_c[g])
+                let bss0 = bs_madd(v.bw_ds[g], t, v.bw_s[g])
                 let bss = if g >= 1 { bss0 * std.simd.f32x4.splat(fh_gs[g & 3u64]) } else { bss0 }
                 let bi = if g < 16 { g } else { (g * 5 + 3) & 15u64 }
                 let bn_v = if (g & 16u64) == 0u64 { v.life.bw_cur[bi] } else { std.simd.f32x4.splat(0.0) - v.life.bw_cur[bi] }
-                let sc = std.simd.f32x4.fma(bss, bn_v, bcc)
+                let sc = bs_madd(bss, bn_v, bcc)
                 ax = ax * sc; bx = bx * sc
             }
-            let nr = std.simd.f32x4.fma(hrr, vr, ax) - hii * vi
-            hii = std.simd.f32x4.fma(hrr, vi, bx) + hii * vr
+            let nr = bs_madd(hrr, vr, ax) - hii * vi
+            hii = bs_madd(hrr, vi, bx) + hii * vr
             hrr = nr
         }
         let pr = std.simd.f32x4.from_array([qr, r2, r3, r4])
@@ -468,13 +468,13 @@ priv fn h2_step(mut v: HornV2) {
             for q in 0..2 {
                 let i = j * 2 + q
                 let v3 = y - v.ns2[i]
-                let v1 = std.simd.f32x4.fma(v.nc1[j], v.ns1[i], v.nc2[j] * v3)
-                let v2 = v.ns2[i] + std.simd.f32x4.fma(v.nc2[j], v.ns1[i], v.nc3[j] * v3)
+                let v1 = bs_madd(v.nc1[j], v.ns1[i], v.nc2[j] * v3)
+                let v2 = v.ns2[i] + bs_madd(v.nc2[j], v.ns1[i], v.nc3[j] * v3)
                 v.ns1[i] = two * v1 - v.ns1[i] + den
                 v.ns2[i] = two * v2 - v.ns2[i] + den
                 y = v1
             }
-            let gb = std.simd.f32x4.reduce_add(y * std.simd.f32x4.fma(air_d[j], t, v.n_air[j]))
+            let gb = std.simd.f32x4.reduce_add(y * bs_madd(air_d[j], t, v.n_air[j]))
             hiss += gb * h5_psync_gate(zr, zi, z2r, z2i, v.note_ps_cr[j], v.note_ps_ci[j], ps1_g[j], ps2_g[j], pn_g[j])
         }
         // 4-mode damped external mechanical key/valve click (stays outside mute/bell FIR).
@@ -502,14 +502,14 @@ priv fn h2_step(mut v: HornV2) {
     let vstep = std.simd.f32x4.splat(H2_STEP.to_f32())
     let z0 = std.simd.f32x4.splat(0.0)
     for g in 0..groups {
-        v.bw_c[g] = std.simd.f32x4.fma(v.bw_dc[g], vstep, v.bw_c[g])
-        v.bw_s[g] = std.simd.f32x4.fma(v.bw_ds[g], vstep, v.bw_s[g])
+        v.bw_c[g] = bs_madd(v.bw_dc[g], vstep, v.bw_c[g])
+        v.bw_s[g] = bs_madd(v.bw_ds[g], vstep, v.bw_s[g])
         let base_k = g * 4
         if base_k >= new_h_live {
             v.ar[g] = z0; v.ai[g] = z0
         } else {
-            let nr = std.simd.f32x4.fma(v.dr[g], vstep, v.ar[g])
-            let ni = std.simd.f32x4.fma(v.di[g], vstep, v.ai[g])
+            let nr = bs_madd(v.dr[g], vstep, v.ar[g])
+            let ni = bs_madd(v.di[g], vstep, v.ai[g])
             if base_k + 4 <= new_h_live {
                 v.ar[g] = nr; v.ai[g] = ni
             } else {
@@ -524,7 +524,7 @@ priv fn h2_step(mut v: HornV2) {
         }
     }
     v.h_live = new_h_live
-    for j in 0..H2_NGROUPS { v.n_air[j] = std.simd.f32x4.fma(air_d[j], vstep, v.n_air[j]) }
+    for j in 0..H2_NGROUPS { v.n_air[j] = bs_madd(air_d[j], vstep, v.n_air[j]) }
     v.mm_cur = mm; v.cup_wet_cur = cw1; v.life.mu_cur = mu
     v.cavity.flush()
     v.ir.flush()
