@@ -406,7 +406,8 @@ pub fn Roll.go_to(mut r: Roll, start: f64, pitch: i32) {
 
 /// Puts the notes in the middle between the top and the bottom.
 pub fn Roll.centre(mut r: Roll) {
-    let (low, high) = if r.list.is_empty() && !r.drums.is_empty() { (r.first_key, r.first_key + 9) } else if r.list.is_empty() { (66i32, 66i32) } else { reach(r.list) }
+    let heard = r.heard(r.list)
+    let (low, high) = if r.list.is_empty() && !r.drums.is_empty() { (r.first_key, r.first_key + 9) } else if r.list.is_empty() { (66i32, 66i32) } else if heard.is_empty() { reach(r.list) } else { reach(heard) }
     r.top += (r.y_of(low) + r.y_of(high)) / 2.0 - (r.grid_h() - PITCH_H) / 2.0
     // Folded rows that all fit are in the middle themselves.
     if !(r.fold is .Off) && !r.scrolls() { r.top = std.f64.round((r.rows_h() - r.grid_h()) / 2.0) }
@@ -1443,10 +1444,12 @@ priv fn command_roll(mut r: Roll, move msg: RollMsg) {
         .Nudge { later } => {
             let by = r.within_all(mine, r.chosen_beside(), if later { r.some_unit() } else { -r.some_unit() })
             r.change_each(false) { _, _, them => shifted(them, by) }
+            r.reveal()
         }
         .Shift { up } => {
             let made = r.moved_all(mine, r.chosen_beside(), if up { 1 } else { -1 })
             r.change_each(false) { _, k, _ => made[k].clone() }
+            r.reveal()
         }
         .Stretch { longer } => {
             let unit = r.some_unit()

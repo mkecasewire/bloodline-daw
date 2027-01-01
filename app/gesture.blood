@@ -606,7 +606,9 @@ priv fn select_range(mut m: Model, d: Drag, t: Touch) {
     let b = std.f64.min(session.MAX_BEATS, m.snapped_to_part(m.beat_at(t.x), t.alt))
     let row = m.row_at(t.y)
     let tracks = m.song.project().tracks.view_of()
-    let from = std.num.max(0, std.num.min(d.row, row)).to_u64()
+    // A drag wholly below the tracks selects time across the arrangement.
+    let first = std.num.max(0, std.num.min(d.row, row)).to_u64()
+    let from = if first >= tracks.len() { 0 } else { first }
     let to = std.num.clamp(std.num.max(d.row, row) + 1, 0, tracks.len().to_i64()).to_u64()
     m.picked.clear()
     m.on_track = false

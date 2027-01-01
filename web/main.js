@@ -83,7 +83,7 @@ import { createListenFirst, exportMix } from './listen-first.js'
 import { heardPosition, outputDelay } from './output-time.js'
 import { openPluginList } from './plugin-list.js'
 import { talkControls } from './talkback.js'
-import { COMPANION_PAGE, createPlugins, detectSystem, startCompanion } from './plugins.js'
+import { COMPANION, COMPANION_PAGE, createPlugins, detectSystem, startCompanion } from './plugins.js'
 import { createSoundDriver } from './sound-driver.js'
 import { acceptedState, presetPlugin, readPreset, soundOf, writePreset } from './plugin-presets.js'
 import { createPluginTracks, fromBase64, toBase64 } from './plugin-tracks.js'
@@ -2050,6 +2050,8 @@ try {
   if (appFailed) throw Error('The editor stopped during startup.')
   document.getElementById('opening')?.remove()
   ui = opened
+  // An unpaired browser does not start a search, so there is no list to wait for.
+  if (!plugins.known()) sendCompanion({ state: COMPANION.missing })
   settle(unmix.start())
   // After the interface has its listeners, so that it sees what a key did.
   createThrowKey({
