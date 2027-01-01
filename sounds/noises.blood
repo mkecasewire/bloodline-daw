@@ -30,15 +30,21 @@ priv fn render_noise(sound: Sound, index: u64, tempo: f64, rate: f64, make: fn(u
 
 // Cutting a very short tap at zero can leave a measurable DC offset. Subtract its mean under
 // the same pair of linear ramps so both ends stay at zero. Each ramp loses (fade + 1) / 2 frames.
-priv fn settle_noise(mut side: [f32], fade: u64) -> f32 {
+priv fn settle_noise(mut side: [f32], requested: u64) -> f32 {
     let n = side.len()
+    // Leave enough room for both ramps and at least one sample at full weight.
+    if n < 3 {
+        for x in mut side { x = 0.0 }
+        return 0.0
+    }
+    let fade = std.num.min(requested, (n - 1) / 2)
     let sum: f64 = 0.0
     for i in 0..n {
         let edge = std.num.min(i, n - i - 1)
         if edge < fade { side[i] *= edge.to_f32() / fade.to_f32() }
         sum += side[i].to_f64()
     }
-    let mean = (sum / (n - fade - 1).to_f64()).to_f32()
+    let mean = (sum / (n - (if fade > 0 { fade + 1 } else { 0 })).to_f64()).to_f32()
     let peak: f32 = 0.0
     for i in 0..n {
         let edge = std.num.min(i, n - i - 1)

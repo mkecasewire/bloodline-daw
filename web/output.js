@@ -1,3 +1,5 @@
+import { openMicrophone } from './desktop.js'
+
 // Which device the sound goes to. The choice is a setting of this browser.
 
 // The numbers of `app_outputs`.
@@ -87,7 +89,7 @@ export function createOutput({ media, context, settings, onChange, report, missi
     /** Asks for permission to see the devices. Browsers tie their names to the permission for the microphone. */
     async allow() {
       try {
-        const stream = await media.getUserMedia({ audio: true })
+        const stream = await openMicrophone(media, { audio: true })
         for (const track of stream.getTracks()) track.stop()
       } catch (error) {
         const why = error?.name === 'NotFoundError' ? 'it found no microphone, which it needs for this' : 'permission was not given'

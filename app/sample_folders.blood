@@ -174,9 +174,14 @@ pub fn Model.sound_beats(m: Model, index: u64) -> f64 {
 /// The tempo that a file names, if it is a loop of whole beats; otherwise 0. The host hears it at the tempo of the song.
 pub fn Model.loop_tempo(m: Model, index: u64) -> f64 {
     let .Some(f) = m.sample_file(index) else { return 0.0 }
-    let beats = f.seconds * f.bpm / 60.0
+    likely_loop_tempo(f.seconds, f.bpm)
+}
+
+// Only stretch short recordings whose length agrees with the measured tempo.
+fn likely_loop_tempo(seconds: f64, bpm: f64) -> f64 {
+    let beats = seconds * bpm / 60.0
     let whole = std.f64.round(beats)
-    if whole >= 1.0 && whole <= 256.0 && f.seconds <= 60.0 && std.f64.abs(beats - whole) <= 0.05 { f.bpm } else { 0.0 }
+    if whole >= 1.0 && whole <= 256.0 && seconds <= 60.0 && std.f64.abs(beats - whole) <= 0.05 { bpm } else { 0.0 }
 }
 
 /// What the player and a screen reader say about a file.

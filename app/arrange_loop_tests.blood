@@ -294,3 +294,39 @@ test "a bass with the kick plays the roots in the parts of the song that have no
     r.key(CTRL, 122.0)
     assert r.m.song.lane(style).is_none() && to > from
 }
+
+test "a small backing loop saves the chords for the chorus and plays bass through the ending" {
+    let r = loop_rig(1)
+    let bass = r.m.song.add_track("Bass") ?? 0
+    let chords = r.m.song.add_track("Chords") ?? 0
+    let lead = r.m.song.add_track("Lead") ?? 0
+    for track in [bass, chords, lead] {
+        r.m.song.set_instrument(track, catalog.SYNTH)
+        let keys = [notes.Note { start: 0.0, length: 32.0, pitch, velocity: 0.8 } for pitch in [48i32, 52, 55]]
+        assert r.m.song.add_note_clip(track, "Keys", 0.0, 32.0, keys).is_some()
+    }
+    let id = r.m.song.add_effect(bass, catalog.NOTE_BASSPLAYER, 0) ?? 0
+    assert r.m.song.set_device_param(id, catalog.BASS_STYLE, 5.0)
+    assert r.m.song.set_track_mute(lead, true)
+    pick_loop(mut r)
+    r.m.loop_song.plan = 2
+    r.m.loop_song.changes = false
+    r.m.loop_song.extras = [false; 4]
+    command(mut r.m, Msg.LoopSong { msg: .Open })
+    r.redraw()
+    assert r.m.loop_song.tracks.len() == 3
+    assert r.m.loop_song.tracks.view_of().all({ t => t.plays[2] && t.plays[4] })
+    assert !r.m.loop_song.tracks[2].plays[1] && !r.m.loop_song.tracks[2].plays[3]
+    write_it(mut r)
+    assert r.m.notice.contains("Muted tracks") && song_clips(r.m, lead, 32.0).is_empty()
+    check_song(r.m, 32.0)
+    let out = Vec.filled(20000, 0.0f64)
+    let len = r.m.song.render_input(session.Part.Track { id: bass }, mut out)
+    assert len <= out.len() && out[16] > 0.0
+    let tempo = r.m.bpm()
+    let count = out[16].to_u64()
+    let beats = [session.seconds_to_beats(out[len - 4 * count + 4 * i], tempo) for i in 0..count]
+    for c in song_clips(r.m, bass, 32.0) {
+        assert beats.view_of().any({ b => b >= c.start - 0.001 && b < c.end(tempo) - 0.001 })
+    }
+}

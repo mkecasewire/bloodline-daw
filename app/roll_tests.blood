@@ -458,3 +458,19 @@ test "the view stays while a note is in it, and where somebody has scrolled to a
     on_roll(mut s.d.roll, .Delete, ui.Cmds.new())
     assert s.d.roll.top == top && !row_in_view(s, 98) && !row_in_view(s, 34)
 }
+
+test "beat edits arrows follow the selected note even with another note still visible" {
+    let r = high_and_low()
+    r.d.roll.pick_none()
+    r.d.roll.picked[1] = true
+    for _ in 0..24 { on_roll(mut r.d.roll, .Shift { up: true }, ui.Cmds.new()) }
+    assert r.d.roll.list[1].pitch == 122 && row_in_view(r, 122)
+}
+
+test "beat edits opening a trimmed clip centres only on the notes still heard" {
+    let r = high_and_low()
+    r.d.roll.forget_view()
+    let xs = r.d.roll.list.clone()
+    assert r.d.roll.show(xs, 2.0, 2.0, 2.0)
+    assert row_in_view(r, 30) && row_in_view(r, 34)
+}
