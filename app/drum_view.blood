@@ -732,6 +732,10 @@ priv fn drum_layers(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
         drum_choice(mut v, m, x, first + DRUM_PAD_CHOKE, "Choke group", each, 52.0, left, LAYERS_H + BORDERS_H + 87.0)
         pad_switch(mut v, m, x, first + DRUM_PAD_CUT, each)
     }
+    v.row("stop", ui.Box { h: px(NUMBERED_H), gap: next.to_f32() }) { mut v =>
+        drum_choice(mut v, m, x, catalog.pad_stop_index(d.pad), "", each, each, left, LAYERS_H + BORDERS_H + 116.0)
+        readout(mut v, m, x, catalog.pad_release_index(d.pad), "Release", each)
+    }
 }
 
 // Where a strength begins in the picture.

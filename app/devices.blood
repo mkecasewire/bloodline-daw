@@ -543,6 +543,7 @@ priv fn choice_text(notes: NoteNames, kind: u32, index: u32, value: f64) -> str 
         else if kind == catalog.DRONE && index == catalog.DRONE_WHEEL { ["Vibrato", "Brightness", "Threat"] }
         else if kind == catalog.KICK && index == catalog.KICK_CLICK_KIND { [x.clone() for x in catalog.KICK_CLICKS] }
         else if kind == catalog.SAMPLER { ["Off", "Low pass", "Band pass", "High pass", "Notch"] }
+        else if kind == catalog.DRUMS && index >= catalog.PAD_STOP_BASE && (index - catalog.PAD_STOP_BASE) % catalog.PAD_STOP_PARAMS == 0 { ["Plays to the end", "Stops with the key"] }
         else if kind == catalog.DRUMS && index % catalog.PAD_PARAMS == 0 { ["Kick", "Snare", "Hat", "Clap", "Tom", "Cymbal", "Sample"] }
         else if kind == catalog.DRUMS && index % catalog.PAD_PARAMS == 9 { ["None"] }
         else if kind == catalog.DRUM_SYNTH && index % catalog.SYNTH_PAD_PARAMS == catalog.PAD_MODEL { [x.clone() for x in catalog.DRUM_MODELS] }
