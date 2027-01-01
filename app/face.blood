@@ -75,6 +75,7 @@ priv fn face_dimensions(kind: u32, plain: (f64, f64)) -> (f64, f64) {
         catalog.REEDBOX => REED_FACE
         catalog.PIANOFORTE => PIANO_FACE
         catalog.STRINGS => STRINGS_FACE
+        catalog.STRINGS_SECTION => SECTION_FACE
         catalog.STRUCK => STRUCK_FACE
         catalog.STRUMMED => STRUMMED_FACE
         catalog.CHOIR => CHOIR_FACE
@@ -151,6 +152,7 @@ pub fn draw_face(m: Model, mut v: ui.View<Msg>) {
                 catalog.REEDBOX => draw_reed_face(mut v, m, x)
                 catalog.PIANOFORTE => draw_piano_face(mut v, m, x)
                 catalog.STRINGS => draw_strings_face(mut v, m, x)
+                catalog.STRINGS_SECTION => draw_section_face(mut v, m, x)
                 catalog.STRUCK => draw_struck_face(mut v, m, x)
                 catalog.STRUMMED => draw_strummed_face(mut v, m, x)
                 catalog.CHOIR => draw_choir_face(mut v, m, x)
