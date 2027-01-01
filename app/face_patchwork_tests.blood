@@ -1,0 +1,32 @@
+namespace app;
+
+test "Patchwork face exposes the patch settings and edits knobs and cables in the song" {
+    let r = keys_face_rig(catalog.PATCHWORK)
+    let id = edited(r)
+    let before = turned_to(r, catalog.PATCH_LEVEL)
+    r.drag(0, (175.0, 48.0), (175.0, 15.0))
+    assert turned_to(r, catalog.PATCH_LEVEL) > before
+    let source = catalog.box_setting(1, catalog.PATCH_FROM)
+    let input = r.m.patch_socket(PATCH_TAKES + 3)
+    r.click(0, input.0, input.1)
+    assert turned_to(r, source) == 0.0
+    let output = r.m.patch_socket(1)
+    r.drag(0, output, input)
+    assert turned_to(r, source) == 1.0
+    // This starting patch has twelve occupied boxes, including the six-knob step row.
+    instrument_command(mut r.m, .Apply { kind: catalog.PATCHWORK, index: 7 })
+    assert turned_to(r, catalog.box_setting(11, 0)) == catalog.BOX_OUTPUT.to_f64()
+    for b in 0..catalog.PATCH_COUNT {
+        instrument_command(mut r.m, .Pad { pad: b })
+        r.redraw()
+        let .Some(dev) = r.m.song.device(id) else { assert false; return }
+        let x = dev.to_owned()
+        for i in 0..catalog.PATCH_SETTINGS {
+            if (i < catalog.PATCH_BOXES || catalog.box_of(i) is .Some((at, _)) && at == b) && !setting_idle(x, i) {
+                let assert .Some((p, _)) = r.m.setting(id, i)
+                let assert .Some(plain) = catalog.param(x.kind, i)
+                assert !r.controls(p.name).is_empty() || !r.controls(plain.name).is_empty()
+            }
+        }
+    }
+}
