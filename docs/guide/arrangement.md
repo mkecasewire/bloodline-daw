@@ -39,6 +39,14 @@ to zoom out. Right-click the ruler to show **Bars**, **Time** (minutes and secon
 or **Both**. Press **Z** to see the selection up close, or the [loop](words.md#loop) if nothing
 is selected. **Shift+Z** goes back to the previous view.
 
+Hold **Alt** and drag across the numbers on the ruler to find a breath or the start of a hit by ear.
+Move either way. Hold still to repeat a short piece softly. Let go to stop and leave the start marker there.
+Hold **Shift** too when you start to hear just the selected clip or track. Press **Alt** with the left or right square bracket
+to step back or forward by 50 milliseconds and hear one piece.
+
+Listening stops normal playback. It uses the recordings and their faders, leaving out instruments, effects,
+sends and automation. You cannot do it while recording.
+
 ## Cut, copy and join
 
 Right-click a clip or inside your selection. The entries keep their places, and those that do not suit the

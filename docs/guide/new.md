@@ -11,6 +11,9 @@ takes the marks away.
 
 ## January 2027
 
+- **Find a sound by ear.** Hold **Alt** and drag along the numbers on the ruler to hear short pieces of your
+  recordings. Release to leave the start marker there. See [The arrangement](arrangement.md).
+
 - **Play a jazz quartet or a small orchestra.** Choose either [template](templates.md) for sixteen bars of original music to change. The first time, connect to the internet to get the instruments of blood-sound.
 
 - **See the instrument as soon as you open its panel.** Its drawing floats above the panel when there is room.
