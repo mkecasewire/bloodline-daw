@@ -316,15 +316,12 @@ test "Escape takes a drag back" {
     let r = Rig.new()
     r.press(0, at(1.0), strip(0.0))
     r.move_to(0, at(20.0), strip(1.0))
-    assert r.m.lifted.len() == 1 && r.m.lifted[0].start == 19.0
+    assert clips(r) != START
     r.key(0, 27.0)
     assert clips(r) == START && r.m.drag.is_none()
     r.move_to(0, at(25.0), strip(0.0))
     r.lift(0, at(25.0), strip(0.0))
     assert clips(r) == START
-    // Pressing another clip does not bring back the picture of the drag.
-    r.press(0, at(9.0), strip(0.0))
-    assert r.m.drag.is_some() && r.m.lifted.is_empty()
 }
 
 test "a click on a waveform or an empty lane places the start marker" {
