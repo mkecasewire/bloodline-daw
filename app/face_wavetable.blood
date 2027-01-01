@@ -28,23 +28,27 @@ priv fn wt_dial(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, na
 
 // The farther end is higher, narrower and shifted to the right. The pitch
 // of the perspective stays linear in the vertical drag distance.
-priv fn wt_trace(mut v: ui.View<Msg>, key: u64, ys: [f64], depth: f64, ink: u32, bright: bool) {
+priv fn wt_trace(mut c: ui.canvas.Ctx, ys: [f64], depth: f64, ink: u32, bright: bool) {
     if ys.len() < 2 { return }
     let left = 12.0 + 84.0 * depth
     let wide = WT_SCREEN_W - 24.0 - 114.0 * depth
     let centre = WT_SCREEN_H - 41.0 - WT_RISE * depth
     let height = 37.0 - 9.0 * depth
     let step = wide / (ys.len() - 1).to_f64()
+    for k in 1..ys.len() {
+        let end = left + step * k.to_f64()
+        let a = ui.canvas.Pt.new((end - step).to_f32(), (centre - height * ys[k - 1]).to_f32())
+        let b = ui.canvas.Pt.new(end.to_f32(), (centre - height * ys[k]).to_f32())
+        if bright { c.line(a, b, ui.canvas.StrokeStyle { width: 6.0, ink: rgb(WT_GLASS) }) }
+        c.line(a, b, ui.canvas.StrokeStyle { width: if bright { 2.6 } else { 1.0 }, ink: rgb(ink) })
+    }
+}
+
+priv fn wt_canvas(mut v: ui.View<Msg>, key: u64, draw: |mut ui.canvas.Ctx| -> ()) {
     v.col_ix(key, ui.Box { w: px(WT_SCREEN_W), h: px(WT_SCREEN_H) }) { mut v =>
         v.decorative()
         v.canvas_static("cycle", ui.Size { w: WT_SCREEN_W.to_f32(), h: WT_SCREEN_H.to_f32() }, |mut c| {
-            for k in 1..ys.len() {
-                let end = left + step * k.to_f64()
-                let a = ui.canvas.Pt.new((end - step).to_f32(), (centre - height * ys[k - 1]).to_f32())
-                let b = ui.canvas.Pt.new(end.to_f32(), (centre - height * ys[k]).to_f32())
-                if bright { c.line(a, b, ui.canvas.StrokeStyle { width: 6.0, ink: rgb(WT_GLASS) }) }
-                c.line(a, b, ui.canvas.StrokeStyle { width: if bright { 2.6 } else { 1.0 }, ink: rgb(ink) })
-            }
+            draw(mut c)
         })
     }
 }
@@ -58,7 +62,7 @@ priv fn wt_landscape(mut v: ui.View<Msg>, m: Model, x: session.Device, side: u64
     let position = if m.swing(m.setting_control(id, index), set) is .Some(s) { s.now ?? set } else { set }
     let bend = m.value_now(x, base + 2)
     let warp = if m.swing(m.setting_control(id, base + 2), bend) is .Some(s) { s.now ?? bend } else { bend }
-    let stamp = mix(table.to_u64(), side)
+    let stamp = mix(mix(0, table.to_u64()), side)
     if table == catalog.WT_RECORDING { stamp = mix(mix(stamp, m.table.drawn), x.samples[side].to_u64()) }
     v.stack("glass", ui.Box { w: px(WT_SCREEN_W), h: px(WT_SCREEN_H) }) { mut v =>
         v.decorative()
@@ -74,17 +78,30 @@ priv fn wt_landscape(mut v: ui.View<Msg>, m: Model, x: session.Device, side: u64
                     write(mut v, "Choose a recording with Own table…", 60.0, 80.0, 386.0, 16.0, WT_INK, ui.Font.aligned(12.0, 0, .Center))
                 }
                 let shades: [u32] = if side == 0 { [0x1c474f, 0x225962, 0x2b7073, 0x378883] } else { [0x49343b, 0x644345, 0x805448, 0x9d6a50] }
-                for i in 0..16u64 {
-                    let depth = 1.0 - i.to_f64() / 15.0
-                    wt_trace(mut v, i, stack_cycle(table, own, depth, 0.0), depth, shades[i / 4], false)
+                // Four 64-segment traces fill one canvas. Keep all four layers across turns.
+                for layer in 0..4u64 {
+                    wt_canvas(mut v, layer) { mut c =>
+                        for i in layer * 4..layer * 4 + 4 {
+                            let depth = 1.0 - i.to_f64() / 15.0
+                            wt_trace(mut c, stack_cycle(table, own, depth, 0.0), depth, shades[layer], false)
+                        }
+                    }
                 }
             }
             v.end_memo(move memo)
         }
-        let live = mix(mix(mix(stamp, position.to_bits()), warp.to_bits()), if x.on { 1 } else { 0 })
+        // Leave the other oscillator alone. On release the step count restores the full curve.
+        let steps = WAVE_STEPS
+        if m.face_turning(x.id) && m.drag is .Some(d) && d.grab is .Handle { up: .Some(k), .. } && (k == index || k == base + 2) {
+            steps = WAVE_STEPS / 2
+        }
+        let live = mix(mix(mix(mix(stamp, position.to_bits()), warp.to_bits()), if x.on { 1 } else { 0 }), steps)
         if v.begin_memo("playing", live) is .Some(memo) {
             let own = if table == catalog.WT_RECORDING { table_points_of(m, x, side) } else { [] }
-            wt_trace(mut v, 16, stack_cycle(table, own, position, warp), position, if x.on { accent } else { 0x8194a4 }, true)
+            let line = stack_cycle_steps(table, own, position, warp, steps)
+            wt_canvas(mut v, 16) { mut c =>
+                wt_trace(mut c, line, position, if x.on { accent } else { 0x8194a4 }, true)
+            }
             v.end_memo(move memo)
         }
     }
@@ -134,7 +151,10 @@ pub fn draw_wavetable_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     for i in 0..3u32 {
         let left = 750.0 + 82.0 * i.to_f64()
         let index = catalog.WT_RATE + 2 * i
-        write(mut v, rate_words(wave_value(x, index), wave_value(x, index + 1)), left - 2.0, 505.0, 86.0, 16.0, WT_INK, ui.Font.aligned(11.0, 0, .Center))
+        let hz = wave_value(x, index)
+        let sync = wave_value(x, index + 1)
+        let label = if sync < 0.5 && hz >= 0.995 { "${short_number(hz, 1)} Hz" } else { rate_words(hz, sync) }
+        write(mut v, label, left - 2.0, 505.0, 86.0, 16.0, WT_INK, ui.Font.aligned(11.0, 0, .Center))
     }
     for i in 0..3u64 {
         let left = 16.0 + i.to_f64() * 274.0

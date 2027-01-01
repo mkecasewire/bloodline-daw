@@ -443,8 +443,16 @@ priv fn wave_cycle(harmonics: [f64; 16], steps: u64) -> Vec<f64> {
 
 // One cycle of a table, or of a person's own by its points. None without a picture.
 priv fn stack_cycle(table: u32, own: [f32], at: f64, warp: f64) -> Vec<f64> {
-    if table == catalog.WT_RECORDING { return table_line(own, at, warp) }
-    if catalog.wave_harmonics(table, at, warp) is .Some(h) { wave_cycle(h, WAVE_STEPS) } else { [] }
+    stack_cycle_steps(table, own, at, warp, WAVE_STEPS)
+}
+
+priv fn stack_cycle_steps(table: u32, own: [f32], at: f64, warp: f64, steps: u64) -> Vec<f64> {
+    if table == catalog.WT_RECORDING {
+        let line = table_line(own, at, warp)
+        if line.is_empty() || steps == WAVE_STEPS { return line }
+        return [line[k * WAVE_STEPS / steps] for k in 0..steps + 1]
+    }
+    if catalog.wave_harmonics(table, at, warp) is .Some(h) { wave_cycle(h, steps) } else { [] }
 }
 
 // The highest point of a table, so that quiet ones fill their picture too.
