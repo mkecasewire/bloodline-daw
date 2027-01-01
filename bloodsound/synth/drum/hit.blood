@@ -193,6 +193,9 @@ priv struct HvVoice {
     im: [simd<f32, 4>; 64] = [std.simd.f32x4.splat(0.0); 64]
     rc: [simd<f32, 4>; 64] = [std.simd.f32x4.splat(0.0); 64]
     rs: [simd<f32, 4>; 64] = [std.simd.f32x4.splat(0.0); 64]
+    /// Bloodline: half the angle and the radius of each pole as struck, for `hv_turn`.
+    half: [simd<f32, 4>; 64] = [std.simd.f32x4.splat(0.0); 64]
+    rad: [simd<f32, 4>; 64] = [std.simd.f32x4.splat(0.0); 64]
     /// Right channel over the left, as a complex ratio.
     xr: [simd<f32, 4>; 64] = [std.simd.f32x4.splat(0.0); 64]
     xi: [simd<f32, 4>; 64] = [std.simd.f32x4.splat(0.0); 64]
@@ -346,6 +349,8 @@ priv fn hv_strike(mut v: HvVoice, bank: HvBank, t: HitTable, strike: HvStrike) {
         let im: [f32; 4] = [0.0; 4]
         let rc: [f32; 4] = [0.0; 4]
         let rs: [f32; 4] = [0.0; 4]
+        let half: [f32; 4] = [0.0; 4]
+        let radius: [f32; 4] = [0.0; 4]
         let xr: [f32; 4] = [0.0; 4]
         let xi: [f32; 4] = [0.0; 4]
         let end: u32 = 0u32
@@ -376,6 +381,8 @@ priv fn hv_strike(mut v: HvVoice, bank: HvBank, t: HitTable, strike: HvStrike) {
             im[l] = amp * s0.to_f32()
             rc[l] = (rad * cs).to_f32()
             rs[l] = (rad * sn).to_f32()
+            half[l] = (std.f64.PI * f / sr).to_f32()
+            radius[l] = rad.to_f32()
             xr[l] = t.mode[i + 4]
             xi[l] = t.mode[i + 5]
             // Down to -90 dBFS in the louder channel.
@@ -387,6 +394,8 @@ priv fn hv_strike(mut v: HvVoice, bank: HvBank, t: HitTable, strike: HvStrike) {
         v.im[q] = std.simd.f32x4.from_array(im)
         v.rc[q] = std.simd.f32x4.from_array(rc)
         v.rs[q] = std.simd.f32x4.from_array(rs)
+        v.half[q] = std.simd.f32x4.from_array(half)
+        v.rad[q] = std.simd.f32x4.from_array(radius)
         v.xr[q] = std.simd.f32x4.from_array(xr)
         v.xi[q] = std.simd.f32x4.from_array(xi)
         v.ends[q] = end
@@ -481,7 +490,29 @@ priv fn hv_stop(mut v: HvVoice, bank: HvBank, t60: f32) {
     for q in 0..v.quads {
         v.rc[q] = v.rc[q] * g
         v.rs[q] = v.rs[q] * g
+        v.rad[q] = v.rad[q] * g
         v.ends[q] = std.num.min(v.ends[q], end)
+    }
+}
+
+/// Bloodline: the pole of a mode whose frequency is multiplied by `turn`. With t = tan(w / 2), (1 - t²) / (1 + t²) and
+/// 2t / (1 + t²) lie on a circle however rough t is, so a mode never grows.
+@inline
+priv fn hv_pole(half: simd<f32, 4>, rad: simd<f32, 4>, turn: f32) -> (simd<f32, 4>, simd<f32, 4>) {
+    let one = std.simd.f32x4.splat(1.0)
+    let x = std.simd.f32x4.min(half * std.simd.f32x4.splat(turn), std.simd.f32x4.splat(1.45))
+    let y = x * x
+    let t = x * (std.simd.f32x4.splat(15.0) - y) / (std.simd.f32x4.splat(15.0) - std.simd.f32x4.splat(6.0) * y)
+    let u = rad / (one + t * t)
+    ((one - t * t) * u, std.simd.f32x4.splat(2.0) * t * u)
+}
+
+/// Bloodline: bends the modes that still ring to `turn` times the pitch of the strike. The noise stays.
+@budget(max_heap_allocs: 0)
+priv fn hv_turn(mut v: HvVoice, turn: f32) {
+    for q in 0..v.quads {
+        let (c, s) = hv_pole(v.half[q], v.rad[q], turn)
+        v.rc[q] = c; v.rs[q] = s
     }
 }
 

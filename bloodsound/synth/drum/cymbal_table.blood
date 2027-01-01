@@ -208,6 +208,14 @@ priv struct CyPlate {
     band_hi: [u64; 8] = [0u64; 8]
     // Nonlinear tracking & continuous hi-hat damping.
     last_shift: f32 = 0.0
+    // Bloodline: the pitch as a factor and whether a hand played the last strike. Then how loud the plate is, and
+    // the fade that ends it: `fade_step` is taken off `fade` at each frame, and a new strike turns it round.
+    turn: f32 = 1.0
+    by_hand: bool = false
+    peak: f32 = 0.0
+    peak_dec: f32 = 0.9995
+    fade: f32 = 1.0
+    fade_step: f32 = 0.0
     last_damp: f32 = 1.0
     last_decay_s: f32 = 1.0
     last_blend: f32 = 0.0
@@ -493,6 +501,8 @@ priv fn cy_plate_reset(mut p: CyPlate, seed: u64) {
     p.mask_dec = 0.9; p.mask_rem = 0u32
     p.awake = false
     p.sample_cnt = 0u32
+    p.turn = 1.0; p.peak = 0.0; p.fade = 1.0; p.fade_step = 0.0
+    p.peak_dec = p.rate.radius(0.055)
     p.rng = (seed ^ 0xC7B4_1A92_5E3D_8011u64) | 1u64
     p.last_shift = 0.0
     p.last_damp = 1.0
@@ -547,7 +557,7 @@ priv fn cy_rebuild_poles(mut p: CyPlate, shift: f32, damp_mul: f32) {
             let r0 = p.m_cur_rad[idx].to_f64()
             if r0 <= 0.0 { continue }
             let rad = std.num.min(r0 * dm, 1.0 - 1.2e-7)
-            let w = std.num.min(2.92, p.m_w0[idx].to_f64() * sh)
+            let w = std.num.min(2.92, p.m_w0[idx].to_f64() * sh * p.turn.to_f64())
             let (sn, cs) = std.f64.sin_cos(w)
             rc[l] = (rad * cs).to_f32()
             rs[l] = (rad * sn).to_f32()

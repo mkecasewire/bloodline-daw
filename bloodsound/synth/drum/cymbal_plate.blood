@@ -353,6 +353,8 @@ priv fn cy_plate_strike(
     cy_set_pan(mut p, st.pan)
     p.room_send = st.room_send
     p.awake = true
+    p.peak = std.num.max(p.peak, vel)
+    if p.fade_step > 0.0 { p.fade_step = -p.fade_step }
 }
 
 @inline
@@ -680,6 +682,14 @@ priv fn cy_render_add(
             let d = p.itd_buf[rd]; p.itd_buf[p.itd_wr] = sr_v; p.itd_wr = (p.itd_wr + 1) & (CY_ITD_CAP - 1); d
         } else { sr_v }
 
+        if p.fade_step != 0.0 {
+            p.fade -= p.fade_step
+            if p.fade >= 1.0 { p.fade = 1.0; p.fade_step = 0.0 }
+            if p.fade <= 0.0 { cy_plate_reset(mut p, p.rng); break }
+            ol *= p.fade
+            or_v *= p.fade
+        }
+        p.peak = std.num.max(std.num.max(ol.abs(), or_v.abs()), p.peak * p.peak_dec)
         out.l[i] = out.l[i] + ol
         out.r[i] = out.r[i] + or_v
         if p.room_send > 0.001 {

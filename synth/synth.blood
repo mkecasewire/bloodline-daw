@@ -512,7 +512,7 @@ fn Instrument.start_note(mut i: Instrument, pitch: u32, velocity: f64, live: boo
         }
     }
     let hit = if pitch <= 127 && velocity > 0.0 && velocity <= 1.0 { i.remember(pitch, velocity) } else { NoteFacts {} }
-    for d in mut i.bs_drums { return d.press(pitch, velocity) }
+    for d in mut i.bs_drums { return d.press(pitch, velocity, live) }
     if !i.fingers.keys.is_empty() {
         if !i.press_own(pitch, place, velocity, live) { return false }
         i.fingers.keys[pitch.to_u64()] = touched(i.incoming)
@@ -785,11 +785,7 @@ priv fn loudness_of(kind: u32, values: Values) -> (f64, f64) {
 /// sampled instrument for every zone unless you call `render_voices`.
 /// The synths ignore both. Call `silence` and let it end before passing another recording.
 pub fn Instrument.render(mut i: Instrument, mut left: [f32], mut right: [f32], sample_l: [f32], sample_r: [f32]) -> bool {
-    for d in mut i.bs_drums {
-        if sample_r.len() != 0 && sample_l.len() != sample_r.len() { return false }
-        return d.render(mut left, mut right)
-    }
-    if !i.fingers.keys.is_empty() { return i.render_own(mut left, mut right, sample_l, sample_r) }
+    if !i.fingers.keys.is_empty() || !i.bs_drums.is_empty() { return i.render_own(mut left, mut right, sample_l, sample_r) }
     render_block(mut i, mut left, mut right, sample_l, sample_r, [])
 }
 
@@ -807,6 +803,10 @@ priv fn Instrument.render_own(mut i: Instrument, mut left: [f32], mut right: [f3
         let (live, written) = (i.values.wheels, i.values.written)
         let moving = live.moving() || written.moving() || i.fingers.left > 0
         let end = if moving { std.num.min(left.len(), done + TICK - i.at) } else { left.len() }
+        for d in mut i.bs_drums {
+            d.tune(written.offset, live.offset)
+            let _ = d.render(mut left[done..end], mut right[done..end])
+        }
         for k in mut i.keys {
             k.tune_live(live.offset)
             k.tune_written(written.offset)
@@ -1028,6 +1028,7 @@ pub fn Instrument.heads(i: Instrument, frames: u64, mut out: [f32]) -> u64 {
 
 /// How many voices sound and are not on their way out.
 pub fn Instrument.voices(i: Instrument) -> u64 {
+    for d in i.bs_drums { return d.voices() }
     for k in i.keys { return k.voices() }
     for s in i.sampled { return s.sounding() }
     for s in i.strings_inst { return s.voices() }
@@ -1047,6 +1048,7 @@ pub fn Instrument.voices(i: Instrument) -> u64 {
 /// The quietest of those voices, for `fade_voice`, and how loud it is. A held note that still rises counts as loud as it
 /// will be. Of equal ones it is the oldest.
 pub fn Instrument.quietest(i: Instrument) -> Option<(u64, f64)> {
+    for d in i.bs_drums { return d.quietest() }
     for k in i.keys { return k.quietest() }
     for s in i.sampled { return s.quietest() }
     for s in i.strings_inst { return s.quietest() }
@@ -1093,6 +1095,7 @@ priv fn Instrument.voice_level(i: Instrument, n: Note) -> f64 {
 
 /// Fades one voice out in 5 ms (3 ms for the keyboards).
 pub fn Instrument.fade_voice(mut i: Instrument, voice: u64) {
+    for d in mut i.bs_drums { d.fade_voice(voice) }
     for k in mut i.keys { k.fade_voice(voice) }
     for s in mut i.sampled { s.fade_voice(voice) }
     for s in mut i.strings_inst { s.fade_voice(voice) }

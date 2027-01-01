@@ -30,6 +30,11 @@ priv struct DvVoice {
     im: [simd<f32, 4>; 12] = [std.simd.f32x4.splat(0.0); 12]
     rc: [simd<f32, 4>; 12] = [std.simd.f32x4.splat(0.0); 12]
     rs: [simd<f32, 4>; 12] = [std.simd.f32x4.splat(0.0); 12]
+    // Bloodline: half the angle and the radius of each pole as struck, for `dv_turn`.
+    half: [simd<f32, 4>; 12] = [std.simd.f32x4.splat(0.0); 12]
+    rad: [simd<f32, 4>; 12] = [std.simd.f32x4.splat(0.0); 12]
+    // Bloodline: the pitch as a factor of the strike, whether a hand plays it, and whether the engine ended it.
+    turn: f32 = 1.0, by_hand: bool = false, ended: bool = false
     mgl: [simd<f32, 4>; 12] = [std.simd.f32x4.splat(0.0); 12]
     mgr: [simd<f32, 4>; 12] = [std.simd.f32x4.splat(0.0); 12]
     g_hz: [f32; 8] = [0.0; 8], g_rad: [f32; 8] = [0.0; 8]
@@ -199,6 +204,7 @@ priv fn dv_set_bank(
     let rc: [f32; 4] = [0.0; 4]; let rs: [f32; 4] = [0.0; 4]
     let gl: [f32; 4] = [0.0; 4]; let gr: [f32; 4] = [0.0; 4]
     let ire: [f32; 4] = [0.0; 4]
+    let half: [f32; 4] = [0.0; 4]; let radius: [f32; 4] = [0.0; 4]
     for i in 0..4 {
         let f = hz[i].to_f64()
         let a = amp[i]
@@ -207,6 +213,8 @@ priv fn dv_set_bank(
             let (sn, cs) = std.f64.sin_cos(std.f64.TAU * f / sr)
             rc[i] = (rad * cs).to_f32()
             rs[i] = (rad * sn).to_f32()
+            half[i] = (std.f64.PI * f / sr).to_f32()
+            radius[i] = rad.to_f32()
             let sgn: f32 = if ((i + bank) & 1) == 0 { 1.0 } else { -1.0 }
             gl[i] = a * (1.0 + sgn * spread)
             gr[i] = a * (1.0 - sgn * spread)
@@ -224,6 +232,8 @@ priv fn dv_set_bank(
     v.im[bank] = std.simd.f32x4.splat(0.0)
     v.rc[bank] = std.simd.f32x4.from_array(rc)
     v.rs[bank] = std.simd.f32x4.from_array(rs)
+    v.half[bank] = std.simd.f32x4.from_array(half)
+    v.rad[bank] = std.simd.f32x4.from_array(radius)
     v.mgl[bank] = std.simd.f32x4.from_array(gl)
     v.mgr[bank] = std.simd.f32x4.from_array(gr)
     let need = (bank + 1).to_u8()
@@ -445,6 +455,19 @@ priv fn dv_update_glide_banks(mut v: DvVoice, mult: f32) {
     }
 }
 
+/// Bloodline: bends a sounding voice to `turn` times the pitch of its strike. Noise and the metal delay lines stay.
+@budget(max_heap_allocs: 0)
+priv fn dv_turn(mut v: DvVoice, mut hit: HvVoice, turn: f32) {
+    if turn == v.turn { return }
+    v.turn = turn
+    if v.mode is .Measured { hv_turn(mut hit, turn); return }
+    let glide = 1.0 + v.gl_amt * v.gl_mode_scale * v.gl_env
+    for b in 0..v.n_banks.to_u64() {
+        let (c, s) = hv_pole(v.half[b], v.rad[b], if b < v.glide_banks.to_u64() { turn * glide } else { turn })
+        v.rc[b] = c; v.rs[b] = s
+    }
+}
+
 /// Output stage shared by all voices: choke, image, sends and retirement. Returns `false` when done.
 @inline
 priv fn dv_emit(
@@ -520,11 +543,12 @@ priv fn dv_render_add(
     let has_clk = v.clk_gain > 0.0 || v.hz_gain > 0.0
     let has_drv = v.drive > 1.02
     let use_pl = v.use_plate
+    let turn4 = std.simd.f32x4.splat(v.turn)
 
     for i in lo..hi {
         if v.age >= v.max_age { v.active = false; break }
         if v.glide_banks > 0u8 && v.gl_env > 0.002 && (v.age % v.glide_step) == 0u32 {
-            dv_update_glide_banks(mut v, 1.0 + v.gl_amt * v.gl_mode_scale * v.gl_env)
+            dv_update_glide_banks(mut v, (1.0 + v.gl_amt * v.gl_mode_scale * v.gl_env) * v.turn)
         }
         let two = v.tail_mix + (1.0 - v.tail_mix) * v.p_env
         v.p_env = v.p_env * v.p_dec + DENORM_BIAS
@@ -538,7 +562,7 @@ priv fn dv_render_add(
         // Dual pitch-swept fundamental + coupled resonant-head oscillator.
         let body: f32 = 0.0; let y_reso: f32 = 0.0
         if has_osc {
-            let inc = v.osc_f0 * (1.0 + v.gl_amt * v.gl_env) * v.dt
+            let inc = v.osc_f0 * v.turn * (1.0 + v.gl_amt * v.gl_env) * v.dt
             v.osc_ph1 = wrap01(v.osc_ph1 + inc)
             v.osc_ph2 = wrap01(v.osc_ph2 + inc * v.osc_r2)
             let o1 = fast_sin01(v.osc_ph1) * (v.osc_a1 * v.osc_e1)
@@ -580,8 +604,8 @@ priv fn dv_render_add(
         // Optional 6-square-wave TR-808/909 metallic bank.
         let sq: f32 = 0.0
         if has_sq {
-            v.sq_ph0 = wrap01_x4(v.sq_ph0 + v.sq_inc0)
-            v.sq_ph1 = wrap01_x4(v.sq_ph1 + v.sq_inc1)
+            v.sq_ph0 = wrap01_x4(v.sq_ph0 + v.sq_inc0 * turn4)
+            v.sq_ph1 = wrap01_x4(v.sq_ph1 + v.sq_inc1 * turn4)
             let s0 = tanh7_x4(fast_sin01_x4(v.sq_ph0) * six)
             let s1 = tanh7_x4(fast_sin01_x4(v.sq_ph1) * six)
             sq = std.simd.f32x4.reduce_add(s0 * v.sq_w0) + std.simd.f32x4.reduce_add(s1 * v.sq_w1)
