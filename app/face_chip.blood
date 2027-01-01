@@ -71,11 +71,6 @@ priv fn pocket_key(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32,
 pub fn draw_chip_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     block(mut v, 0.0, 0.0, 960.0, 520.0, rgb(0x353449))
     block(mut v, 0.0, 510.0, 960.0, 10.0, rgb(0x252538))
-    // The metal carries the labels only. Pictures over the dials would hide their motion arcs.
-    for i in 0..3 {
-        picture(mut v, "case-hammered-1", 0, 12.0 + 180.0 * i.to_f64(), 249.0, 180.0, 15.0)
-        picture(mut v, "case-hammered-1", 0, 12.0 + 180.0 * i.to_f64(), 363.0, 180.0, 15.0)
-    }
     let switches: [(u32, str)] = [(catalog.CHIP_CLOCK, "60 Hz clock"), (catalog.CHIP_NOISE, "Short noise"), (catalog.CHIP_ONE_VOICE, "One voice")]
     for i in 0..switches.len() {
         let on = m.value_now(x, switches[i].0) != 0.0
