@@ -1,0 +1,124 @@
+/// Small things that voices are made of. Lane `i` of every vector belongs to key `i`, so the
+/// processor computes eight notes at once.
+/// Adapted from Synthin, https://github.com/binpas/synthin at commit 4644f23. See ../NOTICE.
+namespace synthkit
+
+/// Samples between two looks at the controls. The sound itself runs at twice the sample rate.
+pub const TICK: u64 = 16
+pub const FINE: u64 = 32
+priv const FINE_STEP: f32 = 0.03125
+
+@inline pub fn all8(x: f32) -> simd<f32, 8> { std.simd.f32x8.splat(x) }
+@inline pub fn pick(m: simd<bool, 8>, a: simd<f32, 8>, b: simd<f32, 8>) -> simd<f32, 8> { std.simd.f32x8.select(m, a, b) }
+@inline pub fn wrap(p: simd<f32, 8>) -> simd<f32, 8> { pick(p >= all8(1.0), p - all8(1.0), p) }
+
+/// Two to the power `x`, right to a hundredth of a cent.
+@inline pub fn pow2(x: f32) -> f32 {
+    let c = std.f32.clamp(x, -60.0, 60.0)
+    let i = std.f32.floor(c)
+    let f = c - i
+    let m = 1.0 + f * (0.693147181 + f * (0.240226507 + f * (0.0555041087 + f * (0.00961812911 + f * (0.00133335581 + f * 0.000154035304)))))
+    std.f32.from_bits((i.to_i32() + 127).to_u32() << 23) * m
+}
+/// Bends loud signals like a transistor.
+@inline pub fn soften(x: simd<f32, 8>) -> simd<f32, 8> {
+    let c = std.simd.f32x8.clamp(x, -3.0, 3.0)
+    let q = c * c
+    c * (all8(27.0) + q) / (all8(27.0) + all8(9.0) * q)
+}
+@inline pub fn soften1(x: f32) -> f32 {
+    let c = std.f32.clamp(x, -3.0, 3.0)
+    c * (27.0 + c * c) / (27.0 + 9.0 * c * c)
+}
+/// Rounds the edge of a waveform over two samples, which removes most of the aliasing.
+@inline pub fn edge(p: simd<f32, 8>, step: simd<f32, 8>, per_step: simd<f32, 8>) -> simd<f32, 8> {
+    let one = all8(1.0)
+    let a = p * per_step
+    let b = (p - one) * per_step
+    pick(p < step, a + a - a * a - one, pick(p > one - step, b * b + b + b + one, all8(0.0)))
+}
+/// Sine of a phase from 0 to 1.
+@inline pub fn round_wave(p: simd<f32, 8>) -> simd<f32, 8> {
+    // Fold to a quarter wave each side of zero, where a short polynomial is exact enough.
+    let x = pick(p > all8(0.75), p - all8(1.0), pick(p > all8(0.25), all8(0.5) - p, p)) * all8(std.f32.TAU)
+    let q = x * x
+    x * (all8(1.0) + q * (all8(-0.16666667) + q * (all8(0.0083333310) + q * all8(-0.00019840874))))
+}
+/// The warp a filter needs so that its corner lands on `hz`.
+@inline pub fn warp(hz: f32, rate: f32) -> f32 {
+    let x = std.f32.PI * std.f32.clamp(hz, 8.0, rate * 0.225) / rate
+    let q = x * x
+    x * (1.0 + q * (0.33333333 + q * (0.13333333 + q * 0.053968254)))
+}
+
+/// Values that move in a straight line during a tick.
+@derive(Copy) pub struct Ramp { now: simd<f32, 8>, step: simd<f32, 8> }
+pub fn Ramp.new(x: f32) -> Ramp { Ramp { now: all8(x), step: all8(0.0) } }
+@inline pub fn Ramp.aim(mut r: Ramp, to: simd<f32, 8>) { r.step = (to - r.now) * all8(FINE_STEP) }
+@inline pub fn Ramp.next(mut r: Ramp) -> simd<f32, 8> { r.now = r.now + r.step; r.now }
+
+/// How much of the way to its goal something goes in one tick.
+pub fn pace(seconds: f32, tick_time: f32) -> f32 { 1.0 - std.f32.exp(0.0 - tick_time / seconds) }
+
+/// Two to the power `x` for a few octaves each way, close enough for modulation at the speed of sound.
+@inline pub fn lift(x: simd<f32, 8>) -> simd<f32, 8> {
+    let a = all8(1.0) + x * all8(0.0108304)
+    let b = a * a
+    let c = b * b
+    let d = c * c
+    let e = d * d
+    let f = e * e
+    f * f
+}
+/// How much a pair of transistors lets through of a voltage `x`: the slope from zero to its tanh.
+@inline pub fn slope(x: simd<f32, 8>) -> simd<f32, 8> {
+    let q = x * x
+    ((q + all8(105.0)) * q + all8(945.0)) / ((q * all8(15.0) + all8(420.0)) * q + all8(945.0))
+}
+
+/// An envelope for each lane: attack, decay, sustain and release.
+@derive(Copy) pub struct Env { level: [f32; 8] = [0.0; 8], rising: [bool; 8] = [false; 8] }
+pub fn Env.step(mut e: Env, a: f32, d: f32, s: f32, r: f32, quick: [f32; 8], follow: bool, gate: [bool; 8], dt: f32) {
+    let attack = pace(a * 0.62, dt)
+    let decay = pace(d * 0.33, dt)
+    let release = pace(r * 0.25, dt)
+    for i in 0..8u64 {
+        let k = if follow { quick[i] } else { 1.0 }
+        if !gate[i] { e.rising[i] = false; e.level[i] -= e.level[i] * std.f32.min(release * k, 1.0) }
+        else if e.rising[i] {
+            // It aims above the peak and stops there: the curve of a charging capacitor.
+            e.level[i] += (1.25 - e.level[i]) * std.f32.min(attack * k, 1.0)
+            if e.level[i] >= 1.0 { e.level[i] = 1.0; e.rising[i] = false }
+        } else { e.level[i] += (s - e.level[i]) * std.f32.min(decay * k, 1.0) }
+    }
+}
+
+/// A low-pass of four equal poles. Each of them is an amplifier that bends what is loud, and a capacitor.
+@derive(Copy) pub struct Poles { priv pole: [simd<f32, 8>; 4] }
+pub fn Poles.new() -> Poles { Poles { pole: [all8(0.0); 4] } }
+/// The next sample. `g` is the warp of the corner and `peak` the feedback, which whistles from 4 on. `rough` says
+/// how much the poles bend, and `round` how much the feedback does.
+@inline pub fn Poles.next(mut f: Poles, sum: simd<f32, 8>, g: simd<f32, 8>, most: simd<f32, 8>, rough: simd<f32, 8>, round: simd<f32, 8>) -> simd<f32, 8> {
+    let one = all8(1.0)
+    let two = all8(2.0)
+    // How far each pole bends is taken from the charges that are there; with that, the filter and its
+    // feedback are solved at once for this very sample.
+    let peak = most * slope(f.pole[3] * round)
+    let g0 = g * slope((sum - peak * f.pole[3] - f.pole[0]) * rough)
+    let g1 = g * slope((f.pole[0] - f.pole[1]) * rough)
+    let g2 = g * slope((f.pole[1] - f.pole[2]) * rough)
+    let g3 = g * slope((f.pole[2] - f.pole[3]) * rough)
+    let (d0, d1, d2, d3) = (one / (one + g0), one / (one + g1), one / (one + g2), one / (one + g3))
+    // The last pole as `rest + pass * input`.
+    let rest = ((f.pole[0] * d0 * g1 + f.pole[1]) * d1 * g2 + f.pole[2]) * d2 * g3 * d3 + f.pole[3] * d3
+    let pass = g0 * d0 * g1 * d1 * g2 * d2 * g3 * d3
+    let out = (rest + pass * sum) / (one + peak * pass)
+    let q0 = (f.pole[0] + g0 * (sum - peak * out)) * d0
+    let q1 = (f.pole[1] + g1 * q0) * d1
+    let q2 = (f.pole[2] + g2 * q1) * d2
+    f.pole[0] = q0 * two - f.pole[0]
+    f.pole[1] = q1 * two - f.pole[1]
+    f.pole[2] = q2 * two - f.pole[2]
+    f.pole[3] = out * two - f.pole[3]
+    out
+}

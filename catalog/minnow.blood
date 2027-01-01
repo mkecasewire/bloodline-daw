@@ -1,0 +1,108 @@
+/// Minnow: three oscillators, a filter that growls, and one note at a time or eight. Eight voices.
+/// The settings and the 24 sounds are those of Synthin, https://github.com/binpas/synthin at commit 4644f23. See synthin/NOTICE.
+///
+/// Keep the order of the settings and of the sounds: they are saved in songs.
+namespace catalog
+
+/// Output level.
+pub const MINNOW_LEVEL: u32 = 60
+
+/// The settings in saved order.
+pub const MINNOW_CONTROLS: [SynthinControl; 61] = [
+    SynthinControl { key: "tune", name: "Tune", unit: "cents", min: -200.0, max: 200.0, default: 0.0, choices: "", text: "Raises or lowers all notes a little, in hundredths of a semitone." }
+    SynthinControl { key: "glide", name: "Glide time", unit: "s", min: 0.001, max: 6.0, default: 0.08, choices: "", text: "How long the pitch slides from one note to the next." }
+    SynthinControl { key: "glide_on", name: "Glide", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "Off|On", text: "Each note slides from the one before." }
+    SynthinControl { key: "mod_mix", name: "Modulation mix", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "What the wheel lets in: the third oscillator, noise, or some of both." }
+    SynthinControl { key: "range1", name: "Range 1", unit: "", min: 0.0, max: 5.0, default: 3.0, choices: "Low|32'|16'|8'|4'|2'", text: "Which octave the first oscillator plays in, in feet as on an organ. Low is too low to hear." }
+    SynthinControl { key: "wave1", name: "Wave 1", unit: "", min: 0.0, max: 5.0, default: 2.0, choices: "Triangle|Shark fin|Saw|Square|Wide pulse|Narrow pulse", text: "The shape of the first wave, from round and soft to thin and sharp." }
+    SynthinControl { key: "range2", name: "Range 2", unit: "", min: 0.0, max: 5.0, default: 3.0, choices: "Low|32'|16'|8'|4'|2'", text: "Which octave the second oscillator plays in, in feet as on an organ. Low is too low to hear." }
+    SynthinControl { key: "freq2", name: "Tune 2", unit: "cents", min: -750.0, max: 750.0, default: 5.0, choices: "", text: "How far the second wave is from the notes. A few cents make the sound wide, hundreds make an interval." }
+    SynthinControl { key: "wave2", name: "Wave 2", unit: "", min: 0.0, max: 5.0, default: 2.0, choices: "Triangle|Shark fin|Saw|Square|Wide pulse|Narrow pulse", text: "The shape of the second wave, from round and soft to thin and sharp." }
+    SynthinControl { key: "range3", name: "Range 3", unit: "", min: 0.0, max: 5.0, default: 3.0, choices: "Low|32'|16'|8'|4'|2'", text: "Which octave the third oscillator plays in, in feet as on an organ. Low makes it a slow wave that moves the others." }
+    SynthinControl { key: "freq3", name: "Tune 3", unit: "cents", min: -750.0, max: 750.0, default: -6.0, choices: "", text: "How far the third wave is from the notes. When it does not follow the keys, this is its speed." }
+    SynthinControl { key: "wave3", name: "Wave 3", unit: "", min: 0.0, max: 5.0, default: 2.0, choices: "Triangle|Falling saw|Saw|Square|Wide pulse|Narrow pulse", text: "The shape of the third wave, which can also move pitch and filter." }
+    SynthinControl { key: "osc_mod", name: "Pitch modulation", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "Off|On", text: "The wheel and pressed keys move the pitch with the third wave or with noise." }
+    SynthinControl { key: "osc3_keys", name: "Wave 3 follows keys", unit: "", min: 0.0, max: 1.0, default: 1.0, choices: "Off|On", text: "The third wave plays the notes. Off, it stays where it is, to move the others." }
+    SynthinControl { key: "on1", name: "Oscillator 1", unit: "", min: 0.0, max: 1.0, default: 1.0, choices: "Off|On", text: "Whether the first wave is heard." }
+    SynthinControl { key: "level1", name: "Level 1", unit: "", min: 0.0, max: 1.0, default: 0.7, choices: "", text: "How loud the first wave goes into the filter. Loud waves bend there and get rougher." }
+    SynthinControl { key: "on2", name: "Oscillator 2", unit: "", min: 0.0, max: 1.0, default: 1.0, choices: "Off|On", text: "Whether the second wave is heard." }
+    SynthinControl { key: "level2", name: "Level 2", unit: "", min: 0.0, max: 1.0, default: 0.7, choices: "", text: "How loud the second wave goes into the filter. Loud waves bend there and get rougher." }
+    SynthinControl { key: "on3", name: "Oscillator 3", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "Off|On", text: "Whether the third wave is heard. It can move the others while it is silent." }
+    SynthinControl { key: "level3", name: "Level 3", unit: "", min: 0.0, max: 1.0, default: 0.7, choices: "", text: "How loud the third wave goes into the filter. Loud waves bend there and get rougher." }
+    SynthinControl { key: "noise_on", name: "Noise", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "Off|On", text: "Hiss, for breath, wind and drums." }
+    SynthinControl { key: "noise", name: "Noise level", unit: "", min: 0.0, max: 1.0, default: 0.4, choices: "", text: "How loud the hiss goes into the filter." }
+    SynthinControl { key: "noise_kind", name: "White noise", unit: "", min: 0.0, max: 1.0, default: 1.0, choices: "Off|On", text: "White noise is bright like steam. Without it the noise is pink, which is dark like surf." }
+    SynthinControl { key: "loop_on", name: "Feedback", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "Off|On", text: "Sends the finished sound through the filter once more, for growl." }
+    SynthinControl { key: "loop", name: "Feedback level", unit: "", min: 0.0, max: 1.0, default: 0.4, choices: "", text: "How much of the finished sound goes through the filter once more." }
+    SynthinControl { key: "filter_mod", name: "Filter modulation", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "Off|On", text: "The wheel and pressed keys move the filter with the third wave or with noise." }
+    SynthinControl { key: "keys1", name: "Key follow 1", unit: "", min: 0.0, max: 1.0, default: 1.0, choices: "Off|On", text: "Higher notes open the filter by a third of their distance. With both switches it follows the keys exactly." }
+    SynthinControl { key: "keys2", name: "Key follow 2", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "Off|On", text: "Higher notes open the filter by two thirds of their distance. With both switches it follows the keys exactly." }
+    SynthinControl { key: "cutoff", name: "Cutoff", unit: "Hz", min: 20.0, max: 20480.0, default: 640.0, choices: "", text: "Where the filter begins to take away the high part." }
+    SynthinControl { key: "emphasis", name: "Resonance", unit: "", min: 0.0, max: 1.0, default: 0.2, choices: "", text: "Ringing at the cutoff. At the top the filter whistles by itself." }
+    SynthinControl { key: "amount", name: "Filter envelope", unit: "", min: 0.0, max: 1.0, default: 0.4, choices: "", text: "How far each note opens the filter." }
+    SynthinControl { key: "f_attack", name: "Filter attack", unit: "s", min: 0.001, max: 10.0, default: 0.003, choices: "", text: "How long the filter takes to open with each note." }
+    SynthinControl { key: "f_decay", name: "Filter decay", unit: "s", min: 0.004, max: 35.0, default: 0.6, choices: "", text: "How long the filter takes to close again to its held place." }
+    SynthinControl { key: "f_sustain", name: "Filter sustain", unit: "", min: 0.0, max: 1.0, default: 0.3, choices: "", text: "How far the filter stays open while the key is held." }
+    SynthinControl { key: "attack", name: "Attack", unit: "s", min: 0.001, max: 10.0, default: 0.002, choices: "", text: "How long the note takes to rise." }
+    SynthinControl { key: "decay", name: "Decay", unit: "s", min: 0.004, max: 35.0, default: 0.6, choices: "", text: "How long it falls to the held level." }
+    SynthinControl { key: "sustain", name: "Sustain", unit: "", min: 0.0, max: 1.0, default: 0.8, choices: "", text: "The level while the key is held." }
+    SynthinControl { key: "decay_on", name: "Let ring", unit: "", min: 0.0, max: 1.0, default: 1.0, choices: "Off|On", text: "After the key the sound fades as slowly as Decay says. Off, it ends at once." }
+    SynthinControl { key: "assign", name: "Voices", unit: "", min: 0.0, max: 2.0, default: 0.0, choices: "One|Unison|Chords", text: "One note at a time, or all eight voices on one note, or chords." }
+    SynthinControl { key: "priority", name: "Lowest key wins", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "Off|On", text: "When several keys are down and only one can sound, the lowest does. Without it the last one does." }
+    SynthinControl { key: "trigger", name: "Strike again", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "Off|On", text: "Each new key starts attack and decay from the beginning. Off, notes that overlap flow into each other." }
+    SynthinControl { key: "arp_mode", name: "Arpeggio", unit: "", min: 0.0, max: 4.0, default: 0.0, choices: "Off|Up|Down|Up and down|Random", text: "Plays the held keys one after the other." }
+    SynthinControl { key: "arp_range", name: "Arpeggio range", unit: "", min: 0.0, max: 3.0, default: 0.0, choices: "1 octave|2 octaves|3 octaves|4 octaves", text: "Over how many octaves the arpeggio goes." }
+    SynthinControl { key: "arp_rate", name: "Arpeggio speed", unit: "Hz", min: 1.0, max: 20.0, default: 8.0, choices: "", text: "How many notes the arpeggio plays in a second." }
+    SynthinControl { key: "vel_filter", name: "Velocity filter", unit: "", min: 0.0, max: 1.0, default: 0.2, choices: "", text: "How much a stronger note opens the filter." }
+    SynthinControl { key: "vel_level", name: "Velocity level", unit: "", min: 0.0, max: 1.0, default: 0.2, choices: "", text: "How much louder a stronger note is." }
+    SynthinControl { key: "touch_filter", name: "Pressure filter", unit: "", min: 0.0, max: 1.0, default: 0.3, choices: "", text: "How far a pressed key opens the filter." }
+    SynthinControl { key: "touch_mod", name: "Pressure modulation", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "How far a pressed key lets in the third wave or noise, as the wheel does." }
+    SynthinControl { key: "drift", name: "Drift", unit: "", min: 0.0, max: 1.0, default: 0.3, choices: "", text: "How much the pitch of each voice wanders, as in old synths." }
+    SynthinControl { key: "spread", name: "Width", unit: "", min: 0.0, max: 1.0, default: 0.3, choices: "", text: "How far the voices stand to the left and right." }
+    SynthinControl { key: "chorus", name: "Chorus", unit: "", min: 0.0, max: 3.0, default: 0.0, choices: "Off|Chorus|Ensemble|Tremolo", text: "Makes the sound wide and moving. Ensemble is thicker, and tremolo sways it from side to side." }
+    SynthinControl { key: "chorus_speed", name: "Chorus speed", unit: "Hz", min: 0.05, max: 10.0, default: 0.6, choices: "", text: "How fast the chorus sways to and fro." }
+    SynthinControl { key: "chorus_depth", name: "Chorus depth", unit: "", min: 0.0, max: 1.0, default: 0.4, choices: "", text: "How far the chorus moves the pitch." }
+    SynthinControl { key: "drive", name: "Drive", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "Bends the whole sound: warm, then rough." }
+    SynthinControl { key: "delay_time", name: "Echo time", unit: "s", min: 0.02, max: 1.6, default: 0.36, choices: "", text: "The time from one echo to the next." }
+    SynthinControl { key: "delay_feed", name: "Echo repeats", unit: "", min: 0.0, max: 1.0, default: 0.35, choices: "", text: "How much of each echo comes back once more." }
+    SynthinControl { key: "delay_mix", name: "Echo", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "How loud the echoes are beside the notes." }
+    SynthinControl { key: "reverb_time", name: "Reverb time", unit: "s", min: 0.3, max: 30.0, default: 2.0, choices: "", text: "How long the room rings after a note." }
+    SynthinControl { key: "reverb_damp", name: "Reverb damping", unit: "", min: 0.0, max: 1.0, default: 0.4, choices: "", text: "How quickly the room loses the high part." }
+    SynthinControl { key: "reverb_mix", name: "Reverb", unit: "", min: 0.0, max: 1.0, default: 0.08, choices: "", text: "How much of the room is heard." }
+    SynthinControl { key: "volume", name: "Level", unit: "", min: 0.0, max: 1.0, default: 0.49, choices: "", text: "How loud the whole instrument is." }
+]
+
+/// The sounds in saved order.
+pub const MINNOW_SOUNDS: [SynthinSound; 24] = [
+    SynthinSound { name: "Deep end", text: "range1 2;range2 2;freq2 6;on3 1;range3 1;freq3 -5;wave3 3;level1 .75;level2 .7;level3 .6;cutoff 130;emphasis .25;amount .42;f_attack .001;f_decay .45;f_sustain .15;attack .001;decay .6;sustain .8;decay_on 0;reverb_mix .03;volume .68" }
+    SynthinSound { name: "Big fish lead", text: "range1 3;range2 3;freq2 7;on3 1;range3 2;freq3 -6;level1 .8;level2 .75;level3 .6;cutoff 900;emphasis .3;amount .4;f_attack .01;f_decay 1.2;f_sustain .5;attack .004;sustain 1;decay .35;glide_on 1;glide .07;delay_mix .2;delay_time .38;reverb_mix .18;touch_filter .4;volume .47" }
+    SynthinSound { name: "Small pond funk", text: "range1 2;wave1 4;range2 3;wave2 2;freq2 -4;level2 .5;cutoff 210;emphasis .52;amount .48;f_attack .001;f_decay .22;f_sustain .05;attack .001;decay .3;sustain .55;decay_on 0;trigger 1;vel_filter .45;vel_level .35;drive .15;reverb_mix .03;volume .84" }
+    SynthinSound { name: "Whistle while", text: "on1 0;on2 0;on3 0;emphasis 1;cutoff 523;keys1 1;keys2 1;amount 0;attack .04;decay .25;sustain 1;glide_on 1;glide .12;osc3_keys 0;range3 0;freq3 120;wave3 0;filter_mod 1;vel_filter 0;touch_filter 0;delay_mix .22;reverb_mix .35;reverb_time 4;volume .63" }
+    SynthinSound { name: "School of brass", text: "assign 2;range1 3;range2 3;freq2 8;on3 1;range3 2;freq3 -7;level3 .55;cutoff 300;emphasis .12;amount .46;f_attack .07;f_decay .9;f_sustain .55;attack .03;decay .3;sustain .9;chorus 1;chorus_depth .3;reverb_mix .2;spread .6;vel_filter .4;touch_filter .5;volume .53" }
+    SynthinSound { name: "Rubber boots", text: "range1 2;wave1 0;range2 3;wave2 1;freq2 0;level1 .9;level2 .55;cutoff 170;emphasis .35;amount .3;f_attack .001;f_decay .28;f_sustain .1;attack .001;decay .4;sustain .7;decay_on 0;glide_on 1;glide .035;drive .2;reverb_mix .02;volume .75" }
+    SynthinSound { name: "Shark fin", text: "range1 2;wave1 1;range2 2;wave2 1;freq2 700;on3 1;range3 1;wave3 2;freq3 0;cutoff 380;emphasis .55;amount .5;f_attack .001;f_decay .7;f_sustain .2;attack .001;decay .5;sustain .85;loop_on 1;loop .38;drive .25;reverb_mix .08;volume .7" }
+    SynthinSound { name: "Tidal sweep", text: "assign 2;range1 2;range2 2;freq2 9;on3 1;range3 3;freq3 -8;cutoff 90;emphasis .45;amount .75;f_attack 3.2;f_decay 6;f_sustain .3;attack .4;decay 2.4;sustain 1;chorus 2;chorus_depth .5;delay_mix .2;reverb_mix .5;reverb_time 9;spread .9;volume .79" }
+    SynthinSound { name: "Fluke flute", text: "range1 4;wave1 0;on2 0;noise_on 1;noise .18;noise_kind 1;cutoff 1100;emphasis .15;amount .12;f_attack .04;f_decay .3;f_sustain .4;attack .05;decay .16;sustain .85;osc_mod 1;range3 0;osc3_keys 0;freq3 100;wave3 0;touch_mod .3;reverb_mix .32;reverb_time 3.5;delay_mix .1;volume .58" }
+    SynthinSound { name: "Submarine", text: "range1 2;wave1 0;range2 2;wave2 3;freq2 0;level2 .35;level1 1;cutoff 90;emphasis .1;amount .16;f_decay .5;f_sustain .3;attack .003;decay .3;sustain 1;reverb_mix 0;drive .3;volume .55" }
+    SynthinSound { name: "Perch arp", text: "range1 3;wave1 4;range2 4;wave2 2;freq2 5;level2 .45;cutoff 420;emphasis .5;amount .42;f_attack .001;f_decay .16;f_sustain .08;attack .001;decay .22;sustain .4;trigger 1;arp_mode 1;arp_range 1;arp_rate 8;delay_mix .32;delay_time .375;delay_feed .45;reverb_mix .22;volume .68" }
+    SynthinSound { name: "Cod piece", text: "range1 3;wave1 3;range2 3;wave2 3;level2 .6;freq2 700;cutoff 650;emphasis .28;amount .35;f_decay .25;f_sustain .2;attack .001;decay .25;sustain .6;glide_on 1;glide .05;vel_filter .4;delay_mix .15;reverb_mix .14;volume .55" }
+    SynthinSound { name: "Trout mask organ", text: "assign 2;range1 3;wave1 3;range2 4;wave2 0;freq2 0;on3 1;range3 2;wave3 0;freq3 0;level1 .5;level2 .6;level3 .8;cutoff 2400;emphasis .05;amount .1;f_decay .1;f_sustain 0;attack .002;decay .06;sustain 1;chorus 2;chorus_speed 5.8;chorus_depth .25;reverb_mix .18;vel_level 0;vel_filter 0;drift .15;volume .44" }
+    SynthinSound { name: "String ray", text: "assign 2;range1 3;range2 3;freq2 10;on3 1;range3 4;freq3 -9;level3 .4;cutoff 1500;emphasis .1;amount .15;f_attack .4;f_sustain .7;attack .35;decay 1.1;sustain 1;chorus 2;chorus_depth .6;reverb_mix .38;reverb_time 5;spread 1;volume .63" }
+    SynthinSound { name: "Angler wah", text: "range1 2;range2 2;freq2 6;cutoff 260;emphasis .62;amount .2;f_decay .3;f_sustain .2;attack .002;decay .3;sustain 1;filter_mod 1;osc3_keys 0;range3 0;freq3 180;wave3 0;touch_mod .8;drive .2;delay_mix .15;reverb_mix .12;volume .68" }
+    SynthinSound { name: "Electric eel", text: "range1 3;range2 4;freq2 -240;level2 .6;cutoff 1400;emphasis .5;amount .3;f_attack .002;f_decay .8;f_sustain .4;attack .002;decay .3;sustain 1;loop_on 1;loop .55;osc_mod 1;filter_mod 1;range3 4;wave3 3;osc3_keys 1;freq3 300;drive .4;glide_on 1;glide .06;delay_mix .25;reverb_mix .15;volume .42" }
+    SynthinSound { name: "Kettle of fish", text: "range1 2;wave1 0;range2 3;wave2 0;freq2 420;level2 .5;noise_on 1;noise .3;noise_kind 0;cutoff 320;emphasis .4;amount .45;f_attack .001;f_decay .12;f_sustain 0;attack .001;decay 1.4;sustain 0;trigger 1;vel_level .6;reverb_mix .3;reverb_time 2.5;volume 1" }
+    SynthinSound { name: "Ocean waves", text: "on1 0;on2 0;noise_on 1;noise .8;noise_kind 0;cutoff 500;emphasis .15;amount .3;f_attack 2.5;f_decay 5;f_sustain .2;attack 1.6;decay 6;sustain .7;keys1 0;filter_mod 1;mod_mix 0;osc3_keys 0;range3 0;freq3 -400;wave3 0;chorus 2;chorus_depth .7;reverb_mix .45;reverb_time 8;spread 1;volume .87" }
+    SynthinSound { name: "Sonar", text: "on1 0;on2 0;emphasis .93;cutoff 1046;keys1 1;keys2 1;amount .06;f_attack .001;f_decay .05;f_sustain 0;range1 4;on1 1;wave1 0;level1 .3;attack .001;decay 1.6;sustain 0;trigger 1;delay_time .72;delay_feed .62;delay_mix .5;reverb_time 14;reverb_mix .6;vel_filter 0;volume .98" }
+    SynthinSound { name: "Herring aid", text: "range1 3;wave1 5;range2 3;wave2 5;freq2 11;cutoff 3200;emphasis .2;amount .3;f_decay .5;f_sustain .4;attack .002;decay .4;sustain .8;glide_on 1;glide .04;osc_mod 1;osc3_keys 0;range3 0;freq3 140;wave3 0;chorus 1;chorus_depth .35;delay_mix .18;reverb_mix .2;volume .48" }
+    SynthinSound { name: "Unison of salmon", text: "assign 1;range1 2;range2 3;freq2 7;on3 1;range3 1;freq3 -7;level3 .55;cutoff 340;emphasis .3;amount .48;f_attack .002;f_decay .9;f_sustain .3;attack .002;decay .5;sustain .9;drift .6;spread .9;drive .2;reverb_mix .15;volume .64" }
+    SynthinSound { name: "Barracuda bite", text: "range1 2;wave1 2;range2 2;wave2 3;freq2 1;on3 1;range3 3;wave3 2;freq3 500;level3 .5;cutoff 320;emphasis .7;amount .55;f_attack .001;f_decay .12;f_sustain .1;attack .001;decay .2;sustain .7;decay_on 0;trigger 1;vel_filter .5;drive .45;reverb_mix .05;volume .64" }
+    SynthinSound { name: "Slow current", text: "assign 2;range1 2;wave1 1;range2 3;wave2 4;freq2 6;level2 .5;on3 1;range3 3;wave3 0;freq3 700;level3 .45;cutoff 420;emphasis .22;amount .2;f_attack 1.4;f_decay 4;f_sustain .5;attack .9;decay 2.8;sustain 1;chorus 1;chorus_speed .25;chorus_depth .6;delay_mix .22;delay_time .6;reverb_mix .5;reverb_time 11;spread .9;drift .5;volume .68" }
+    SynthinSound { name: "Flying fish", text: "range1 0;wave1 2;on1 0;range2 3;wave2 2;on2 1;freq2 0;cutoff 2000;emphasis .65;amount .3;f_attack 1.2;f_decay 3;f_sustain .3;attack .2;decay 1.5;sustain 1;osc_mod 1;filter_mod 1;osc3_keys 0;range3 0;freq3 420;wave3 5;mod_mix .15;touch_mod 1;delay_mix .4;delay_feed .55;delay_time .27;reverb_mix .4;reverb_time 6;volume .81" }
+]
+
+// The group of each sound for the browser.
+priv const IN_MINNOW: [str; 24] = [
+    "Bass", "Lead", "Bass", "Lead", "Brass", "Bass", "Bass", "Pad",
+    "Winds", "Bass", "Moving", "Lead", "Keys", "Strings", "Moving", "Lead",
+    "Drums", "Effect", "Bells", "Lead", "Bass", "Bass", "Pad", "Moving",
+]

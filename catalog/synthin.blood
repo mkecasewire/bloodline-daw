@@ -1,0 +1,109 @@
+/// The synths of Synthin by binpas, https://github.com/binpas/synthin: what their lists of settings and sounds have in common.
+/// Used with the permission of their creator, see synthin/NOTICE.
+///
+/// Another synth needs a file like `junebug.blood`, its code in the lists of `catalog.blood`, and a line in each function here.
+namespace catalog
+
+/// A setting of one of the synths.
+pub struct SynthinControl {
+    /// Its name in the lists of sounds.
+    pub key: str
+    pub name: str
+    pub unit: str
+    pub min: f64
+    pub max: f64
+    pub default: f64
+    /// The names of its positions, as in `Off|On`, or nothing for a setting that moves evenly.
+    pub choices: str
+    /// What it does, in a sentence.
+    pub text: str
+    /// Only whole numbers, for a setting without names.
+    pub whole: bool = false
+}
+/// A sound: its name, and the settings that differ from the defaults, as in `cutoff 900;res .2`.
+pub struct SynthinSound { pub name: str, pub text: str }
+
+/// Whether an instrument is one of the synths of Synthin.
+pub fn is_synthin(kind: u32) -> bool { synthin_control(kind, 0).is_some() }
+
+/// A setting by its place in the saved order.
+pub fn synthin_control(kind: u32, index: u32) -> Option<SynthinControl> {
+    let i = index.to_u64()
+    match kind {
+        JUNEBUG => if i < JUNEBUG_CONTROLS.len() { .Some(JUNEBUG_CONTROLS[i].clone()) } else { .None }
+        SYNTH80 => if i < SYNTH80_CONTROLS.len() { .Some(SYNTH80_CONTROLS[i].clone()) } else { .None }
+        JUNIPER => if i < JUNIPER_CONTROLS.len() { .Some(JUNIPER_CONTROLS[i].clone()) } else { .None }
+        MINNOW => if i < MINNOW_CONTROLS.len() { .Some(MINNOW_CONTROLS[i].clone()) } else { .None }
+        SIBYL => if i < SIBYL_CONTROLS.len() { .Some(SIBYL_CONTROLS[i].clone()) } else { .None }
+        _ => .None
+    }
+}
+
+priv fn synthin_count(kind: u32) -> u32 {
+    match kind {
+        JUNEBUG => JUNEBUG_SOUNDS.len().to_u32()
+        SYNTH80 => SYNTH80_SOUNDS.len().to_u32()
+        JUNIPER => JUNIPER_SOUNDS.len().to_u32()
+        MINNOW => MINNOW_SOUNDS.len().to_u32()
+        SIBYL => SIBYL_SOUNDS.len().to_u32()
+        _ => 0
+    }
+}
+
+priv fn synthin_sound(kind: u32, index: u32) -> Option<SynthinSound> {
+    if index >= synthin_count(kind) { return .None }
+    let i = index.to_u64()
+    match kind {
+        JUNEBUG => .Some(JUNEBUG_SOUNDS[i].clone())
+        SYNTH80 => .Some(SYNTH80_SOUNDS[i].clone())
+        JUNIPER => .Some(JUNIPER_SOUNDS[i].clone())
+        MINNOW => .Some(MINNOW_SOUNDS[i].clone())
+        SIBYL => .Some(SIBYL_SOUNDS[i].clone())
+        _ => .None
+    }
+}
+
+priv fn synthin_group(kind: u32, index: u32) -> str {
+    match kind {
+        JUNEBUG => placed(IN_JUNEBUG, index)
+        SYNTH80 => placed(IN_SYNTH80, index)
+        JUNIPER => placed(IN_JUNIPER, index)
+        MINNOW => placed(IN_MINNOW, index)
+        SIBYL => placed(IN_SIBYL, index)
+        _ => ""
+    }
+}
+
+priv fn synthin_param(kind: u32, index: u32) -> Option<Param> {
+    let c = synthin_control(kind, index)?
+    .Some(Param { name: c.name, unit: c.unit, min: c.min, max: c.max, default: c.default, whole: c.whole || !c.choices.is_empty() })
+}
+
+/// The names of the positions of a setting, empty for one that moves evenly.
+pub fn synthin_choices(kind: u32, index: u32) -> Vec<str> {
+    let .Some(c) = synthin_control(kind, index) else { return [] }
+    if c.choices.is_empty() { [] } else { [x.clone() for x in c.choices.split("|")] }
+}
+
+priv fn synthin_preset(kind: u32, index: u32) -> Option<Preset> {
+    let s = synthin_sound(kind, index)?
+    // Read once, because panels ask for the sounds in every frame.
+    let said: Vec<(str, f64)> = []
+    for item in s.text.split(";") {
+        let words = item.split(" ")
+        if words.len() != 2 { continue }
+        let value = std.num.parse_f64(words[1]) catch { std.Malformed { .. } => continue }
+        said.push((words[0].clone(), value))
+    }
+    let values: Vec<f64> = []
+    let i = 0u32
+    while synthin_control(kind, i) is .Some(c) {
+        let value = c.default
+        for x in said { if x.0 == c.key { value = x.1 } }
+        // Their volume counts by its square.
+        if c.key == "volume" && s.text.contains("volume ") { value *= value }
+        values.push(std.f64.clamp(value, c.min, c.max))
+        i += 1
+    }
+    .Some(Preset { name: s.name, values })
+}
