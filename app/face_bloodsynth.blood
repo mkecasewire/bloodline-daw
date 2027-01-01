@@ -117,7 +117,7 @@ pub fn draw_bloodsynth_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
             v.describe(if i == tab.to_u64() { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "What the curve shows")
         } }
     } }
-    at_place(mut v, 4, FORGE_X, 136.0) { mut v => forge_curve(mut v, now, sound, tab) }
+    at_place(mut v, 4, FORGE_X, 136.0) { mut v => forge_curve(mut v, now, sound, tab, m.face_turning(x.id)) }
     let large: [(u32, str)] = [(catalog.BLOODSYNTH_BRIGHT, "Bright"), (catalog.BLOODSYNTH_WARM, "Warm"), (catalog.BLOODSYNTH_TIGHT, "Tight"), (catalog.BLOODSYNTH_GRIT, "Grit"), (catalog.BLOODSYNTH_PUNCH, "Punch")]
     for i in 0..large.len() {
         let (index, name) = large[i]
@@ -259,8 +259,8 @@ priv fn forge_slider(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
 // The curve
 
 /// The beginning of a note of the instrument as it is set, struck at the home key of its sound. Empty if it does not sound.
-priv fn forge_note(p: [f64], key: u32, frames: u64) -> Vec<f32> {
-    let .Some(i) = bloodsynth.Instrument.new(FORGE_RATE.to_f32()) else { return [] }
+priv fn forge_note(p: [f64], key: u32, frames: u64, rate: f64) -> Vec<f32> {
+    let .Some(i) = bloodsynth.Instrument.new(rate.to_f32()) else { return [] }
     for k in 0..p.len() { let _ = i.set(k.to_u32(), if catalog.BLOODSYNTH_PARAMS[k].whole { std.f64.round(p[k]) } else { p[k] }) }
     let _ = i.set(catalog.BLOODSYNTH_LEVEL, 1.0)
     if !i.press(key, key.to_f64(), 0.8, false) { return [] }
@@ -277,33 +277,38 @@ priv fn forge_note(p: [f64], key: u32, frames: u64) -> Vec<f32> {
 }
 
 /// What the curve shows as heights from -1 to 1: three cycles of the wave (0), how the note comes and goes (1), or its overtones from low to high (2).
-priv fn forge_heights(p: [f64], key: u32, what: u32) -> Vec<f64> {
-    let frames = FORGE_FRAMES[what.to_u64()]
-    let note = forge_note(p, key, frames)
-    let out = Vec.filled<f64>(FORGE_COLUMNS, 0.0)
+priv fn forge_heights(p: [f64], key: u32, what: u32, quick: bool) -> Vec<f64> {
+    // Keep the volume time span. The overtone view needs the full rate even for its shorter FFT.
+    let rate = if quick && what != 2 { 8000.0 } else { FORGE_RATE }
+    let columns: u64 = if quick { 60 } else { FORGE_COLUMNS }
+    let frames = if quick { [1920u64, 8192, 2304][what.to_u64()] } else { FORGE_FRAMES[what.to_u64()] }
+    let note = forge_note(p, key, frames, rate)
+    let out = Vec.filled<f64>(columns, 0.0)
     if note.is_empty() { return out }
     if what == 0 {
-        let cycle = FORGE_RATE / (440.0 * std.f64.exp2((key.to_f64() - 69.0) / 12.0))
+        let cycle = rate / (440.0 * std.f64.exp2((key.to_f64() - 69.0) / 12.0))
         // Past the attack, where the wave comes up through zero.
-        let first: u64 = 3600
-        for i in 3600..6000u64 { if note[i - 1] < 0.0 && note[i] >= 0.0 { first = i; break } }
-        for k in 0..FORGE_COLUMNS {
-            let at = first.to_f64() + 3.0 * cycle * k.to_f64() / (FORGE_COLUMNS - 1).to_f64()
+        let first: u64 = if quick { 800 } else { 3600 }
+        let last: u64 = if quick { 1400 } else { 6000 }
+        for i in first..last { if note[i - 1] < 0.0 && note[i] >= 0.0 { first = i; break } }
+        for k in 0..columns {
+            let at = first.to_f64() + 3.0 * cycle * k.to_f64() / (columns - 1).to_f64()
             let i = std.num.min(frames - 2, at.to_u64())
             let part = std.f64.clamp(at - i.to_f64(), 0.0, 1.0)
             out[k] = note[i].to_f64() * (1.0 - part) + note[i + 1].to_f64() * part
         }
     } else if what == 1 {
-        let each = frames / FORGE_COLUMNS
-        for k in 0..FORGE_COLUMNS { for i in k * each..(k + 1) * each { out[k] = std.f64.max(out[k], note[i].to_f64().abs()) } }
+        let each = frames / columns
+        for k in 0..columns { for i in k * each..(k + 1) * each { out[k] = std.f64.max(out[k], note[i].to_f64().abs()) } }
     } else {
-        let size: u64 = 8192
-        let re = [(note[2400 + i].to_f64() * (0.5 - 0.5 * std.f64.cos(std.f64.TAU * i.to_f64() / size.to_f64()))).to_f32() for i in 0..size]
+        let size: u64 = if quick { 1024 } else { 8192 }
+        let offset: u64 = if quick { 1200 } else { 2400 }
+        let re = [(note[offset + i].to_f64() * (0.5 - 0.5 * std.f64.cos(std.f64.TAU * i.to_f64() / size.to_f64()))).to_f32() for i in 0..size]
         let im = Vec.filled<f32>(size, 0.0)
         audio.fft_radix2_inplace(mut re, mut im, size)
         // From 40 Hz to 11 kHz, each octave as wide as the next.
-        let bins = [(40.0 * std.f64.pow(11000.0 / 40.0, k.to_f64() / FORGE_COLUMNS.to_f64()) / FORGE_RATE * size.to_f64()).to_u64() for k in 0..FORGE_COLUMNS + 1]
-        for k in 0..FORGE_COLUMNS {
+        let bins = [(40.0 * std.f64.pow(11000.0 / 40.0, k.to_f64() / columns.to_f64()) / rate * size.to_f64()).to_u64() for k in 0..columns + 1]
+        for k in 0..columns {
             for i in bins[k]..std.num.max(bins[k] + 1, bins[k + 1]) { out[k] = std.f64.max(out[k], std.f64.sqrt(re[i].to_f64() * re[i].to_f64() + im[i].to_f64() * im[i].to_f64())) }
         }
     }
@@ -314,11 +319,12 @@ priv fn forge_heights(p: [f64], key: u32, what: u32) -> Vec<f64> {
 }
 
 // It is worked out again only when the sound or something that shapes it changes.
-priv fn forge_curve(mut v: ui.View<Msg>, x: session.Device, sound: u32, what: u32) {
+priv fn forge_curve(mut v: ui.View<Msg>, x: session.Device, sound: u32, what: u32, quick: bool) {
     let (w, h) = (FORGE_W, FORGE_CURVE_H)
     let p = x.params.clone()
     p[catalog.BLOODSYNTH_SOUND.to_u64()] = sound.to_f64()
     let stamp = mix(mix(3, what.to_u64()), if x.on { 1 } else { 0 })
+    stamp = mix(stamp, if quick { 1 } else { 0 })
     for i in 0..catalog.BLOODSYNTH_LEVEL { stamp = mix(stamp, p[i.to_u64()].to_bits()) }
     v.stack("curve", ui.Box { w: px(w), h: px(h) }) { mut v =>
         v.decorative()
@@ -327,10 +333,10 @@ priv fn forge_curve(mut v: ui.View<Msg>, x: session.Device, sound: u32, what: u3
                 block(mut v, 0.0, 0.0, w, h, rgb(FORGE_PANEL))
                 for i in 0..9 { block(mut v, 12.0 + 88.0 * i.to_f64(), 10.0, 1.0, h - 20.0, rgb(FORGE_GRID)) }
                 for i in 0..5 { block(mut v, 12.0, 10.0 + std.f64.round((h - 21.0) / 4.0 * i.to_f64()), w - 24.0, 1.0, rgb(FORGE_GRID)) }
-                let heights = forge_heights(p, catalog.BLOODSYNTH_SOUNDS[sound.to_u64()].key, what)
+                let heights = forge_heights(p, catalog.BLOODSYNTH_SOUNDS[sound.to_u64()].key, what, quick)
                 let foot = if what == 0 { h / 2.0 } else { h - 12.0 }
                 let high = if what == 0 { h / 2.0 - 16.0 } else { h - 30.0 }
-                let points = [(14.0 + (w - 28.0) * k.to_f64() / (FORGE_COLUMNS - 1).to_f64(), foot - high * tame(heights[k], -1.0)) for k in 0..FORGE_COLUMNS]
+                let points = [(14.0 + (w - 28.0) * k.to_f64() / (heights.len() - 1).to_f64(), foot - high * tame(heights[k], -1.0)) for k in 0..heights.len()]
                 for (across, y) in points { block(mut v, across - 1.0, std.f64.min(y, foot), 2.0, std.f64.max(1.0, (y - foot).abs()), rgb(FORGE_SHADE)) }
                 v.canvas_static("line", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut c| { join(mut c, points, if x.on { FORGE_SALMON } else { FORGE_DIM }) })
             }
