@@ -54,6 +54,17 @@ away, crickets, birds, rooms, a train, streets, voices, applause, machines and s
 track to play the notes with that instrument. Other sounds become files in **Project audio**. If you change the tempo later, drag the
 loop in again to get it at the new tempo.
 
+## Find a part for an instrument
+
+In **Sounds**, search for **horn stabs**, **walking piano**, **guitar picking** or **timpani roll**.
+Forty two-bar phrases name a suggested instrument. Try **Pizzicato strings** for short plucks
+or **Chamber strings** for changes of bow.
+
+Drag a phrase onto an empty track to get its suggested instrument. A track that already
+has an instrument keeps it. Preview uses the selected instrument when it fits, or a synth
+to sketch the part. The notes follow the song key. In the arrangement they also follow
+the chords at the drop position. You can edit the notes or undo placement in one step.
+
 ## Playable loops
 
 Click **Sounds** beside **Project audio**, then **Playable loops**. Or press **Ctrl+K** and type **Playable loops**.
@@ -67,6 +78,14 @@ Try typing `house` in **Find sounds** for a bass, chords, an arpeggio and drums 
   replaces what it covers. **Undo** takes back the whole drop.
 - You can also drop it into an empty cell of the [launcher](launcher.md). To keep a loop as audio instead of
   notes, [bounce it in place](mixing.md).
+
+## Find a sound to play on the keys
+
+To compare instruments on a part you have written, select its note clip. Press **Ctrl+K**, choose **Find a sound…** and click **All instruments**. Type **woodwinds**. The name on the right tells you which instrument plays each sound.
+
+![Find a sound with All instruments selected and Breathy flute in the Woodwinds results.](flute-sounds.png)
+
+Click **Breathy flute** to hear the part with a softer start. Try **Concert flute** on the same notes. Press **Enter** to keep your choice or **Escape** to go back. For a drum hit or loop to drag into the song, use **Sounds** beside **Project audio** instead.
 
 ## Find a sound by typing
 
@@ -132,6 +151,19 @@ the fewest [semitones](words.md#semitone) and keep their length. A major loop in
 - Files that you drop on the tracks or take from **Project audio** follow as well, if their name has a key. If that key
   has a question mark, the clip stays as it is and shows the key. Click **Fit key** beside it to move the clip.
 - When you change the key of the song, **Move the loops too…** in the same window takes them along.
+
+## Choose starting settings
+
+Set up a built-in instrument, effect or effect on notes. Open its menu and choose **Start with these settings from now on**.
+You can also press **Ctrl+K** and type the command. A dot beside the device name means you have chosen how new copies start.
+For example, set the attack of a compressor once and every compressor you add by hand starts there.
+
+**My sounds…** lists your starting settings by device name. Choose **Start as at first again** there or in the device
+menu to remove one. **Reset settings** still gives just the open device its built-in values.
+
+Only the controls are remembered. To keep recordings as well, save a sound. Existing devices, imports, templates,
+ready sounds, chains and devices you copy or drag keep their own settings. Use **Save my settings…** to take your
+starting settings to another browser with your favourite sounds.
 
 ## Save your own sounds
 

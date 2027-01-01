@@ -1,5 +1,5 @@
-// The instruments of blood-sound. They are in `families.wasm`, a module of their own beside engine.wasm, which only songs that use
-// them load. See "Loaded when a song uses them" in docs/architecture.md.
+// The instruments of blood-sound. They are in `families.wasm`, a module of their own beside engine.wasm, which can also be kept
+// for offline use. See "Loaded when a song uses them" in docs/architecture.md.
 
 // The kinds from `BS_PIANOS` to `BS_DRUMS` in catalog/bloodsound.blood.
 const FIRST = 142
@@ -9,12 +9,26 @@ const DEVICE_WORDS = 6
 
 /** Whether an instrument of a whole plan is one of them. */
 export function usesFamilies(plan) {
+  return findFamilies(plan)
+}
+
+function findFamilies(plan, tracks) {
   const first = 20 + plan[8] * TRACK_WORDS
   for (let i = 0; i < plan[9]; i++) {
-    const kind = plan[first + i * DEVICE_WORDS + 3]
-    if (kind >= FIRST && kind <= LAST) return true
+    const at = first + i * DEVICE_WORDS
+    const kind = plan[at + 3]
+    if (!(kind >= FIRST && kind <= LAST)) continue
+    if (!tracks) return true
+    tracks.add(plan[20 + plan[at + 1] * TRACK_WORDS])
   }
-  return false
+  return !!tracks?.size
+}
+
+/** The ids in the song, before the audio thread takes ownership of the plan. */
+export function familyTracks(plan) {
+  const tracks = new Set()
+  findFamilies(plan, tracks)
+  return [...tracks]
 }
 
 /**
@@ -22,18 +36,27 @@ export function usesFamilies(plan) {
  * engine, like the workers for exports, has both, and `familiesIn` finds the second.
  */
 export function withFamilies(engine, families) {
-  const name = new TextEncoder().encode('families')
-  let rest = 1 + name.length + families.byteLength
+  return section(engine, 'families', families)
+}
+
+// The choice travels only with this export, including its stem workers. Never put these bytes in the shared cache.
+export function withoutFamilies(engine) {
+  return section(engine, 'omit-families', new ArrayBuffer(0))
+}
+
+function section(engine, key, data) {
+  const name = new TextEncoder().encode(key)
+  let rest = 1 + name.length + data.byteLength
   const size = []
   do {
     size.push((rest & 127) | (rest > 127 ? 128 : 0))
     rest >>>= 7
   } while (rest)
   const head = [0, ...size, name.length, ...name]
-  const all = new Uint8Array(engine.byteLength + head.length + families.byteLength)
+  const all = new Uint8Array(engine.byteLength + head.length + data.byteLength)
   all.set(new Uint8Array(engine))
   all.set(head, engine.byteLength)
-  all.set(new Uint8Array(families), engine.byteLength + head.length)
+  all.set(new Uint8Array(data), engine.byteLength + head.length)
   return all.buffer
 }
 

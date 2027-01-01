@@ -1,5 +1,5 @@
 /** Offer update(canReload). Check again just before reloading, since activating a worker takes time. */
-export async function startOffline(onUpdate, report) {
+export async function startOffline(onUpdate, report, preload) {
   try {
     const workers = navigator.serviceWorker
     if (!workers) return
@@ -54,7 +54,19 @@ export async function startOffline(onUpdate, report) {
     }
     registration.addEventListener('updatefound', watch)
     watch()
+    // Let the installed worker keep the instruments for a later trip. Demand loading still works on any network.
+    if (preload && globalThis.requestIdleCallback) {
+      await workers.ready
+      requestIdleCallback(() => {
+        if (workers.controller && canPreload(navigator)) preload().catch(() => {})
+      })
+    }
   } catch {
     // Storage or service workers may be disabled. The page can still run online.
   }
+}
+
+export function canPreload({ onLine, connection }) {
+  return onLine !== false && !connection?.saveData && !connection?.metered && connection?.type !== 'cellular'
+    && !['slow-2g', '2g'].includes(connection?.effectiveType)
 }
