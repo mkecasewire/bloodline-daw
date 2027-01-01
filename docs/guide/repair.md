@@ -275,6 +275,11 @@ In the installed program, **Drums, bass, voice, rest with AI** uses Stem Fission
 The first time, check the free space and approve the one-time download of about 850 MB from Hugging Face.
 The audio stays on your computer. You can remove the model in **Preferences › Files**.
 
+Bloodline checks the graphics card before using it. On an RTX 4070 Super, splitting four minutes of music
+took 3 min 36 s and used about 9 GB of graphics memory. A card with 8 GB may run out of room.
+If the card cannot do the job, the processor takes over. On a fast processor, allow about 30 minutes for the
+same song, an estimate from four short pieces. A slower computer can take an hour or more.
+
 Keep working while the bottom line shows progress and the estimated time left. Click **Stop split** to discard
 the current result or **Hear parts** when it is ready. If you change or delete the source clip, start again.
 Select several audio clips to work through them one at a time. Each **Use four tracks** adds one group with its own undo.

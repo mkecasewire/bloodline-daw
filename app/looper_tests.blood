@@ -137,3 +137,16 @@ test "a foot switch that stays down presses a looper on every step, and one that
     r.m.on_looper(.Press { device: id, index: catalog.LOOP_PEDAL })
     assert asked(mut r).contains(press) && pedals(r, id)[0] == 0.0
 }
+
+test "the song and a loop that would be lost play on until the host has asked" {
+    let (r, id) = metered("Looper")
+    r.m.transport(1.0, true)
+    assert r.m.set_loops([id.to_f64(), 2.0, 2.0, 0.5, 0.0, 0.0])
+    let _ = asked(mut r)
+    r.m.use_template(.Beat)
+    assert r.m.clock.playing && !asked(mut r).contains("2:0")
+    // Nothing would be lost.
+    assert r.m.set_loops([])
+    r.m.use_template(.Beat)
+    assert !r.m.clock.playing && asked(mut r).contains("2:0")
+}

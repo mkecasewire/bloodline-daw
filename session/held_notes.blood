@@ -5,14 +5,18 @@ namespace session
 // A rest shorter than this, in beats, is a note that reaches a little over the line, and not one that should be heard again.
 priv const HELD_REST: f64 = 0.25
 
-// Gives the rest of each held note to the new clips that begin inside a clip of `before`. A linked clip keeps the notes it shares, and
-// a note that plays by chance stays whole. Nothing changes if the project has no room for more notes.
-priv fn hold_over(mut s: Session, before: Project) {
+// Gives the rest of each held note to the parts that begin inside a clip of `before`. A note that plays by chance stays whole.
+// Linked clips share one list, in which the note must stay whole, so a linked part that gets a rest becomes independent.
+// True if that took it away from other copies. Nothing changes if the project has no room for more notes.
+priv fn hold_over(mut s: Session, before: Project) -> bool {
     let known = clip_places(before)
     let cut = s.p.clone()
+    let shared = before.links()
+    let freed = false
     for i in 0..s.p.clips.len() {
         let c = s.p.clips[i].clone()
-        if known.contains(c.id) || c.link.is_some() { continue }
+        // Of a clip that is cut at the end of a range from its start on, the part after the cut keeps the id.
+        if known.get_cloned(c.id) is .Some(b) && before.clips[b].start == c.start { continue }
         let .Some(k) = list_index(s.lists, c.sample) else { continue }
         let .Some(j) = before.clips.view_of().find_index({ b => b.track == c.track && b.sample == c.sample && b.start < c.start
             && c.offset < b.offset + b.dur && (c.start - b.start - (c.offset - b.offset)).abs() < TOUCH }) else { continue }
@@ -32,9 +36,17 @@ priv fn hold_over(mut s: Session, before: Project) {
         xs.append_move(rests)
         let .Some(clean) = tidy(xs) else { continue }
         s.p.clips[i].sample = add_list(mut s, move clean, s.lists[k].wheels.clone())
+        if c.link is .Some(link) {
+            s.p.clips[i].link = .None
+            freed = freed || shared.contains(link)
+        }
     }
-    if !notes_fit(s.lists, s.p) || !curves_fit(s.curves, s.lists, s.p) { s.p = cut }
+    if !notes_fit(s.lists, s.p) || !curves_fit(s.curves, s.lists, s.p) { s.p = cut; return false }
+    freed
 }
+
+/// Says once whether a linked clip was cut inside a held note, so that the part after the cut is now independent of the other copies.
+pub fn Session.take_cut_free(mut s: Session) -> bool { std.mem.replace(mut s.cut_free, false) }
 
 // Whether a note that is heard in a clip from `first` on is still held at `at`.
 priv fn holds_over(n: notes.Note, first: f64, at: f64) -> bool {

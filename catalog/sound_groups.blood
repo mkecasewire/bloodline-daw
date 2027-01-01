@@ -2,7 +2,7 @@
 namespace catalog
 
 /// The groups in the order of the browser. The last is for sounds that nobody has put into a group.
-pub const SOUND_GROUPS: [str; 14] = ["Bass", "Lead", "Keys", "Pluck", "Pad", "Strings", "Winds", "Brass", "Bells", "Voice", "Moving", "Effect", "Drums", "More"]
+pub const SOUND_GROUPS: [str; 15] = ["Bass", "Lead", "Keys", "Pluck", "Pad", "Strings", "Winds", "Brass", "Bells", "Voice", "Moving", "Effect", "Drums", "From Synthin", "More"]
 
 // One group for each place in the list of `preset`.
 priv const IN_CHOIR: [str; 28] = [
@@ -57,7 +57,7 @@ pub fn sound_group(kind: u32, index: u32) -> str {
         DRONE => if index < preset_count(DRONE) { "Moving" } else { "" }
         BLOODSYNTH => bloodsynth_group(index)
         DRIP => if index < preset_count(DRIP) { placed(IN_DRIP, DRIP_SOUNDS[index.to_u64()].family) } else { "" }
-        SIX => if index.to_u64() < IN_SIX.len() { placed(IN_SIX, index) } else { placed(IN_SIX_MORE, index - IN_SIX.len().to_u32()) }
+        SIX => six_group(index)
         VECTOR => if index.to_u64() < IN_VECTOR.len() { placed(IN_VECTOR, index) } else { placed(IN_VECTOR_MORE, index - IN_VECTOR.len().to_u32()) }
         EKEYS => if index < preset_count(EKEYS) { "Keys" } else { "" }
         PATCHWORK => placed(IN_PATCHWORK, index)
@@ -73,6 +73,19 @@ pub fn sound_group(kind: u32, index: u32) -> str {
     }
     for g in SOUND_GROUPS { if g == group { return group } }
     "More"
+}
+
+/// The group in which the browser lists a factory sound. Those that Six operators has from Synthin stand together there, which also
+/// says whose they are.
+pub fn listed_group(kind: u32, index: u32) -> str {
+    let own = (SIX_SOUNDS.len() + SIX_MORE.len()).to_u32()
+    if kind == SIX && index >= own && index < preset_count(SIX) { "From Synthin" } else { sound_group(kind, index) }
+}
+
+priv fn six_group(index: u32) -> str {
+    let i = index.to_u64()
+    let own = IN_SIX.len() + IN_SIX_MORE.len()
+    if i < IN_SIX.len() { placed(IN_SIX, index) } else if i < own { placed(IN_SIX_MORE, index - IN_SIX.len().to_u32()) } else { placed(IN_SIX_SYNTHIN, index - own.to_u32()) }
 }
 
 priv fn kick_group(index: u32) -> str { match index { 3 => "Bass", 12 | 14 | 17 => "Effect", _ => "Drums" } }

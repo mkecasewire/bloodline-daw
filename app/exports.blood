@@ -781,12 +781,12 @@ pub fn app_export_settings(handle: u64, mut out: [u8]) -> u32 {
     need.to_u32()
 }
 
-/// Names the picture that the host puts into exported files, or says with no text that it has none.
+/// Names the picture that the host puts into exported files and says whether it is square. No text means that there is none.
 @export("app_export_picture")
-pub fn app_export_picture(handle: u64, name: [u8]) {
+pub fn app_export_picture(handle: u64, name: [u8], square: bool) {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
     defer { std.hot.box_put<State>(handle, move s) }
-    s.model.set_export_picture(try { std.text.from_utf8_slice(name)? } catch { std.Malformed => return })
+    s.model.set_export_picture(try { std.text.from_utf8_slice(name)? } catch { std.Malformed => return }, square)
 }
 
 /// Tells how long the song's video is in seconds, or with 0 why it cannot be exported.

@@ -50,3 +50,17 @@ test "a linked copy in the launcher changes with the song until its cell is made
     r.run("Launcher: Make the cell independent")
     assert !r.m.has_link([cell]) && r.m.song.set_clip_notes(cell, [notes.Note { start: 0.0, length: 1.0, pitch: 40 }]) && notes_at(r, id) == 0
 }
+
+test "a split inside a held note says that the part after it is independent" {
+    let (r, id) = one_riff()
+    r.run("Duplicate linked")
+    let copy = r.m.picked[0]
+    r.m.marker = 4.5
+    r.run("Split clips")
+    assert r.m.notice.contains("no longer changes with its linked copies") && r.m.picked.len() == 2
+    assert !r.m.has_link([r.m.picked[1]]) && r.m.has_link([id]) && r.m.has_link([copy])
+    assert r.m.song.undo()
+    r.m.marker = 6.0
+    r.run("Split clips")
+    assert r.m.notice.is_empty() && r.m.has_link([r.m.picked[1]])
+}

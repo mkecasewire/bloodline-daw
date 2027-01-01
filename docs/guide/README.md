@@ -158,7 +158,7 @@ A striped edge marks a missing recording.
 
 | I want to… | Read |
 | --- | --- |
-| Read about the installed program, which is not out yet | [Bloodline on Windows](windows.md) |
+| Install, update or remove the program | [Bloodline on Windows](windows.md) |
 | Read about the installed program, which is not out yet | [Bloodline on a Mac](mac.md) |
 | Read about the installed program, which is not out yet | [Bloodline on Linux](linux.md) |
 | See what the last updates added | [What is new](new.md) |

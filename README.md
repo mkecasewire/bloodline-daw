@@ -6,6 +6,8 @@ song. Your songs and recordings stay on your computer: nothing is uploaded.
 
 **[Try Bloodline in your browser](https://mkecasewire.github.io/bloodline-daw/)** · nothing to install, no account
 
+**[Download it for Windows](https://github.com/mkecasewire/bloodline-daw/releases/tag/app)** · works without the internet, with the companion for VST3 plugins
+
 ![The demo song in the arrangement. Files are on the left, clips in the middle and the tracks with their volume on the right.](docs/images/arrangement.png)
 
 Bloodline is in early development. [Save a copy](#save-your-work) of every song you care about.
@@ -334,7 +336,7 @@ Click **FX** on a track, a group, a return or **Main**, then **+ Add**. Sound ru
 | **Colour** | Saturator, Bitcrusher, Glitch, Amp, Filter, Shifter, Resonators, Worn tape and vinyl, Bass and air, Distortion, Vowels, Wooden body |
 | **Movement** | Chorus, Flanger, Phaser, Tremolo and pan, Step effect, Rotating speaker, Doubler, Volume shape, Duck to the beat |
 | **Space and voice** | De-esser, Stereo tool, Room, Vocoder, Echo, Space, Pitch and harmony, Grain cloud, Live tuning, Freeze and blur, Noise remover, Width |
-| **More** | Channel strip, Around the head, Drawn echoes, Amp capture, Stop and start, Sing back, Endless, Crowd |
+| **More** | Channel strip, Around the head, Drawn echoes, Amp capture, Stop and start, Sing back, Endless, Crowd, Throw |
 | **Notes** | Arpeggiator, Chord, Scale, Note echo, Step pattern, Human touch, Which notes, Rhythm, Follow the chords, Canon, Hold, Ornaments, Smooth chords. **Single notes** has Velocity, Note length, Pitch, Random. These change notes before the instrument plays them. |
 
 - **On** switches an effect off for a moment, so you can compare. **A** and **B** hold two versions of its settings.
@@ -530,8 +532,8 @@ The sound engine of Six operators comes from Music Synthesizer for Android and [
 [Apache License 2.0](drip/LICENSE-Apache-2.0.txt), by way of [Drip Synth](https://github.com/jondot/dripsynth), under the [MIT licence](drip/LICENSE). See
 [the notice](drip/NOTICE).
 
-Junebug, synth-80, Juniper, Minnow and Sibyl come from [Synthin](https://github.com/binpas/synthin) by binpas, with the permission of its creator.
-Synthin has no licence of its own, so the MIT licence does not cover them. See [the notice](synthin/NOTICE).
+Junebug, synth-80, Juniper, Minnow, Sibyl and 32 of the sounds of Six operators come from [Synthin](https://github.com/binpas/synthin) by binpas,
+with the permission of its creator. Synthin has no licence of its own, so the MIT licence does not cover them. See [the notice](synthin/NOTICE).
 
 ASIO is a trademark of Steinberg Media Technologies GmbH.
 

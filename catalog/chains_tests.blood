@@ -43,6 +43,19 @@ test "the jobs stand in their groups, at most eight in each" {
     }
 }
 
+// No dry copy may bury the amp or the effects, and no gate may cut a fading note. Their levels are tested in engine/chains_tests.blood.
+test "guitar and piano chains stay serial with amp gates off and Floating pad keeps its phaser" {
+    for i in 21u32..26u32 {
+        let .Some(c) = chain(i) else { fail NotFound {} }
+        for e in c.effects {
+            assert e.kind != SPLIT && e.branch == 0
+            if e.kind == AMP { assert e.values[AMP_GATE] == 0.0 }
+        }
+    }
+    let .Some(pad) = chain(25) else { fail NotFound {} }
+    assert pad.effects.view_of().any({ e => e.kind == PHASER })
+}
+
 test "voice compressors keep a strong syllable within three decibels" {
     for i in 0u32..8 {
         let .Some(c) = chain(i) else { assert false; return }

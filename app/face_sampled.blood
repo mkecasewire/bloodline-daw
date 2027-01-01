@@ -1,7 +1,117 @@
-/// The face of Sampled instruments in its window. See `face.blood`.
+/// The face of the instruments from SF2, SFZ and other files: a keyboard with the zones of the file above it, and what the file lets one turn.
+/// See `face.blood` and `face_sampler.blood`.
 namespace app;
 
 /// The width and height that it is drawn for.
-pub const SAMPLED_FACE: (f64, f64) = (860.0, 480.0)
+pub const SAMPLED_FACE: (f64, f64) = (1000.0, 700.0)
 
-pub fn draw_sampled_face(mut v: ui.View<Msg>, m: Model, x: session.Device) { draw_plain_face(mut v, m, x) }
+priv const FIELDS_W: f64 = 968.0
+priv const FIELDS_H: f64 = 180.0
+priv const FIELD_KEYS_H: f64 = 62.0
+priv const FIELD_INKS: [u32; 6] = [0xE0A45C, 0x8FBF8A, 0x7FB2D6, 0xD98C8C, 0xB7A0D8, 0xD9C766]
+priv const FACE_STYLE_W: f64 = 146.0
+
+pub fn draw_sampled_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let now = m.heard(x)
+    let name = sampled_name(m, x)
+    studio_case(mut v, SAMPLED_FACE, if name.is_empty() { "Sampled instrument" } else { name })
+    at_place(mut v, 1, 16.0, 50.0) { mut v => v.row("files", ui.Box { h: px(24.0), gap: 8.0 }) { mut v =>
+        button(mut v, "file", "SF2 or SFZ file…", .Plain, 130.0, 24.0, false, Msg.Sampled { msg: .Open })
+        button(mut v, "zones", "Edit zones…", .Plain, 100.0, 24.0, false, Msg.Zones { msg: .Open })
+        button(mut v, "sfz", "Save as SFZ…", .Plain, 110.0, 24.0, false, Msg.SaveSfz { msg: .Open })
+    } }
+    at_place(mut v, 2, 16.0, 84.0) { mut v => sampled_fields(mut v, m, now) }
+    at_place(mut v, 3, 8.0, 352.0) { mut v => v.stack("about", ui.Box { w: px(FILES_W), h: px(330.0) }) { mut v => sampled_strip(mut v, m, x) } }
+    at_place(mut v, 4, 236.0, 352.0) { mut v => studio_knobs(mut v, m, x, [(catalog.SAMPLED_LEVEL, "Level"), (catalog.SAMPLED_VELOCITY, "Velocity"), (catalog.SAMPLED_RELEASE, "Release length"), (catalog.SAMPLED_TUNE, "Tune")]) }
+    let sliders = multisample.choices_of(x.zones()).sliders.len()
+    let styles = style_keys(x)
+    if sliders == 0 && styles.is_empty() {
+        at_place(mut v, 7, 236.0, 486.0) { mut v => sampler_heading(mut v, "The file has no sliders or playing styles of its own.", 500.0) }
+        return
+    }
+    let page = if m.dock is .Some(d) && d.page == 1 && !styles.is_empty() || sliders == 0 { 1u32 } else { 0 }
+    if sliders > 0 && !styles.is_empty() { at_place(mut v, 5, 236.0, 478.0) { mut v => studio_pages(mut v, ["Sliders of the file", "Playing styles"], page) } }
+    else { at_place(mut v, 7, 236.0, 484.0) { mut v => sampler_heading(mut v, if sliders > 0 { "Sliders of the file" } else { "Playing styles" }, 300.0) } }
+    at_place(mut v, 8 + page.to_u64(), 236.0, 510.0) { mut v => if page == 0 { sampled_face_sliders(mut v, m, now, sliders) } else { sampled_face_styles(mut v, m, now, styles) } }
+}
+
+// Smaller ones without the picture where a file has more than two rows of them.
+priv fn sampled_face_sliders(mut v: ui.View<Msg>, m: Model, x: session.Device, count: u64) {
+    let small = count > 18
+    v.col("sliders", ui.Box { gap: 8.0 }) { mut v =>
+        for row in 0..rows_of(count, 9) { v.row_ix(row, ui.Box { h: px(if small { NUMBERED_H } else { KNOB_H }) }) { mut v =>
+            for k in row * 9..std.num.min(count, row * 9 + 9) {
+                let index = catalog.SAMPLED_SLIDER + k.to_u32()
+                let name = slider_name(x, index) ?? "Slider ${k + 1}"
+                if small { readout(mut v, m, x, index, name, 82.0) } else { knob(mut v, m, x, index, name, 82.0) }
+            }
+        } }
+    }
+}
+
+// The first styles as buttons. All others are in the menu.
+priv fn sampled_face_styles(mut v: ui.View<Msg>, m: Model, x: session.Device, all: [(i32, str)]) {
+    let id = x.id
+    let shown = std.num.min(all.len(), 30)
+    let now = value_shown(m, x, catalog.SAMPLED_STYLE)
+    v.col("styles", ui.Box { gap: 4.0 }) { mut v =>
+        for row in 0..rows_of(shown, 5) { v.row_ix(row, ui.Box { h: px(24.0), gap: 4.0 }) { mut v =>
+            for i in row * 5..std.num.min(shown, row * 5 + 5) { v.col_ix(i, ui.Box {}) { mut v =>
+                let on = now == i.to_f64()
+                if i == 29 && all.len() > 30 { button(mut v, "all", "More styles…", .Plain, FACE_STYLE_W, 24.0, false, Msg.Open { menu: .Instrument { menu: .Styles { first: 24 } } }) }
+                else {
+                    button(mut v, "style", all[i].1, if on { .On } else { .Plain }, FACE_STYLE_W, 24.0, false, Msg.Device { msg: .Set { index: catalog.SAMPLED_STYLE, value: i.to_f64() } })
+                    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Playing style, also with the key ${m.pitch_text(all[i].0)}")
+                    v.on_input(|move e| { heed(m, e, .Setting { id, index: catalog.SAMPLED_STYLE }) })
+                }
+            } }
+        } }
+    }
+}
+
+// The zones as coloured fields over the keys that play them: sideways their keys, upwards how hard they are struck.
+priv fn sampled_fields(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let (low, high) = zone_ends(x) ?? (48, 72)
+    let first = low / 12 * 12
+    let last = std.num.min(128, std.num.max(high / 12 * 12 + 12, first + 24))
+    let each = (FIELDS_W - 2.0) / (last - first).to_f64()
+    let end = FIELDS_H + FIELD_KEYS_H
+    v.stack("fields", ui.Box { w: px(FIELDS_W), h: px(end + 18.0) }) { mut v =>
+        v.decorative()
+        if v.begin_memo("still", mix(mix(1, m.song.revision()), x.id.to_u64())) is .Some(memo) {
+            v.stack("still", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                paper(mut v, FIELDS_W, end)
+                let boxes = zone_boxes(x)
+                // Large ones first, so that none hides a smaller one.
+                boxes.sort_by { a, b => (((b.1 - b.0).to_f64() + 1.0) * (b.3 - b.2 + 1.0)).cmp(((a.1 - a.0).to_f64() + 1.0) * (a.3 - a.2 + 1.0)) }
+                for i in 0..std.num.min(MOST_BOXES, boxes.len()) {
+                    let z = boxes[i]
+                    let (from, to) = (zone_x(first, each, z.0), zone_x(first, each, z.1 + 1))
+                    let (top, under) = (1.0 + std.f64.round((FIELDS_H - 2.0) * (1.0 - (z.3 + 1.0) / 128.0)), 1.0 + std.f64.round((FIELDS_H - 2.0) * (1.0 - z.2 / 128.0)))
+                    block(mut v, from, top, to - from, under - top, rgb(TEXT))
+                    block(mut v, from + 1.0, top + 1.0, to - from - 1.0, under - top - 1.0, rgb(FIELD_INKS[i % 6]))
+                }
+                sampled_keys(mut v, first, last, each)
+                for pitch in first..last { if pitch % 12 == 0 { write(mut v, m.pitch_text(pitch), zone_x(first, each, pitch), end + 3.0, 30.0, 14.0, TEXT, ui.Font.sized(11.0, 0)) } }
+            }
+            v.end_memo(move memo)
+        }
+        let on = m.sounding_keys()
+        for pitch in first..last { if on[pitch.to_u64()] {
+            let left = zone_x(first, each, pitch)
+            block(mut v, left, FIELDS_H + 1.0, zone_x(first, each, pitch + 1) - left, FIELD_KEYS_H - 2.0, rgb(KEY_DOWN))
+        } }
+    }
+}
+
+priv fn sampled_keys(mut v: ui.View<Msg>, first: i32, last: i32, each: f64) {
+    block(mut v, 1.0, FIELDS_H, FIELDS_W - 2.0, 1.0, rgb(TEXT))
+    block(mut v, 1.0, FIELDS_H + 1.0, FIELDS_W - 2.0, FIELD_KEYS_H - 2.0, rgb(IVORY))
+    for pitch in first..last {
+        let (left, right) = (zone_x(first, each, pitch), zone_x(first, each, pitch + 1))
+        if pitch % 12 is 1 | 3 | 6 | 8 | 10 {
+            block(mut v, left, FIELDS_H + 1.0, right - left, FIELD_KEYS_H * 0.6, rgb(EBONY))
+            block(mut v, std.f64.floor((left + right) / 2.0), FIELDS_H + 1.0, 1.0, FIELD_KEYS_H - 2.0, rgb(EBONY))
+        } else if pitch % 12 is 0 | 5 && pitch > first { block(mut v, left, FIELDS_H + 1.0, 1.0, FIELD_KEYS_H - 2.0, rgb(BUTTON_EDGE)) }
+    }
+}

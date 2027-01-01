@@ -305,7 +305,7 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
   calls `own_boxes`, so that copies get a box of their own. In the app, `with_twins` adds the clips of a closed box to a selection.
 - Clips and cells with the same `link` share their contents (`session/linked.blood`). An edit changes one clip as ever; `finish`
   compares the song with the one before and gives the other copies the same source, gain, level line, pitch and tempo. Code that
-  copies a clip sets `link: .None`; `use_recordings` frees several chosen clips from copies that were not chosen; only pieces of a split clip keep it. An edit that moves the window of a clip together with
+  copies a clip sets `link: .None`; `use_recordings` frees several chosen clips from copies that were not chosen; only pieces of a split clip keep it, except one that goes on with a held note. An edit that moves the window of a clip together with
   its notes must do so for all copies, as `make_room` does. A file whose links are wrong opens with independent clips.
 - `session/takes.blood` builds one take from several. Pieces belong together if they touch and have the same takes, so
   nothing more is saved. `play_take(track, take, from, to)` cuts, joins equal neighbours and sets crossfades of `TAKE_FADE_S`;
@@ -497,7 +497,7 @@ without new project fields or a new plan version.
 | 123 | Accordion | Register, beating, bellows, brightness, shake, per beat, hands open, bend down, wheel, key click, air, attack, release, velocity, level |
 | 124 | Bloodsynth | Sound (one of 90, saved by its number), tight, bright, warm, grit, punch, articulation, dynamics, round robin, level |
 | 125 | Drip Synth | Sound (one of 377, saved by its number; see [Drip Synth](#drip-synth)), tone, resonance, morph, attack, decay, sustain, release, vibrato, glide, octave, playing, chord, arpeggio, effects, drive, crush, chorus, wobble, echo, space, level |
-| 126 | Six operators | The 145 numbers of a voice in the order and ranges of the published file format (21 for each operator, the sixth first, then pitch, algorithm, feedback, starts, vibrato and transpose), then level; see `catalog/six.blood` |
+| 126 | Six operators | The 145 numbers of a voice in the order and ranges of the published file format (21 for each operator, the sixth first, then pitch, algorithm, feedback, starts, vibrato and transpose), then level; see `catalog/six.blood`. The last 32 sounds come from Synthin: `catalog/six_synthin.blood` |
 | 127 | Kick maker | Tail note, fine tuning, follow the keys, length, fall from, fall time, drive, click with its sound, pitch and length, brightness, place and height of the two points of the pitch and its curve, the same for the level, stop with the key, velocity, level |
 | 128 | Four sounds | The point across and up, waves A to D (numbers of the Wavetable's tables; 20 is a sine), cutoff, resonance, filter envelope, chorus and its speed, path, its length, seconds and points, attack, decay, sustain, release, the same for the filter, colours, tunes and levels of A to D, velocity, pressure, level, then the place across and up of each of the eight points |
 | 129 | Piano | Size, hammer, felt, lid, distance, width, out of tune, pedal, soft pedal, ring along, key noise, soundboard, strike at, ring, dampers, stretch, velocity, level |
@@ -518,7 +518,7 @@ without new project fields or a new plan version.
 
 Room uses the shared controls in `catalog/room.blood`. Responses 0 to 2 and 4 to 23 are generated.
 Response 3 uses the single sample slot. With no usable recording the signal passes through.
-A chain containing Room, Drawn echoes, Stop and start or Throw allows up to 12.25 seconds of silence before resting, to retain late taps and the slowest echo.
+A chain containing Room, Drawn echoes or Stop and start allows up to 12.25 seconds of silence before resting, to retain late taps, and one with Throw 14.8 seconds, for its pause and the slowest echo.
 
 A plan or sample change schedules work for `bl_room_step`. The worklet calls it once before each
 render. Offline rendering calls it until it returns false before rendering the first frame.
@@ -773,7 +773,8 @@ the recording without it, `replace_audio` keeps it, and previews apply it (`shap
   beats from the start of the list. A list never changes: an edit makes a new one, and copies share theirs until then.
 - A note is heard if it starts inside the clip's window. It ends at its own end or the clip's. On one key a later note cuts
   the earlier, also a muted one. If a clip is split inside a held note, `hold_over` gives the part after the cut a list in which the
-  note is two; the part before keeps the whole one. Linked clips, muted notes and those that play by chance are left as they are.
+  note is two; the part before keeps the whole one. A linked part that gets such a list becomes independent, since the other copies
+  need the note whole, and `take_cut_free` says so once. Muted notes and those that play by chance are left as they are.
 - A list goes away when neither the project, its undo history nor an open gesture uses it. The history drops its oldest
   steps while all lists hold more than a million notes. A project holds up to 200,000 notes, both in its lists and as
   placed in clips.
@@ -831,6 +832,9 @@ In a file, a list of notes has `styles`: the place of a note and its style by tu
   Exports of notes call `with_switches`; a sheet does not.
 - `web/hand-styles.js` asks `app_hand_style` before each key that is pressed by hand and sends the style if the instrument may have another one by then.
   `choose_hand_style` says which; without it that is the first.
+- `app/playing_styles.blood` has the strip in the note editor, the list of a right click, the names on notes and the marks on notes that lose their style.
+  Host request `473` opens the list of an instrument (`web/playing-styles.js`). The styles of an SFZ file show there and in the strip by themselves; the song
+  gets them with the first note that is given one, in the same undo step. A key switch played by hand chooses the hand's style (`press_style`).
 
 ## Notes to oneself in `session`
 
@@ -1826,6 +1830,9 @@ app_groove_open(h, json: [u8]) -> bool           try a saved groove in the open 
 app_key_names(h, mut out: [u8]) -> u32         the names of the keys being named as JSON, bytes needed; 0 if their instrument is gone
 app_key_list(text: [u8], mut out: [u8]) -> u32  a list such as "36 Kick" read as JSON, with the number of lines left out
 app_key_names_set(h, text: [u8]) -> bool         names the keys as in a list, one undo step
+app_playing_styles(h, mut out: [u8]) -> u32    the playing styles being written as JSON, bytes needed; 0 if their instrument is gone
+app_playing_styles_set(h, text: [u8], turn: u32) -> u32 takes such a list as one undo step, and with `turn` 1 written key switches become styles, with 2 the other way; 0 refused, 2 nothing to turn
+app_styles_played(h, on: bool) -> bool         whether key switches choose a style while recording, as the person's settings have it
 app_support_clips(h, mut out: [f64]) -> u32      ids of the clips that "Support with a sound…" wants listened to, in this order
 app_support_hits(h, clip: u32, rows: [f64]) -> bool     rows of seconds in the clip, kind and peak, for the next of them
 app_support_fit(h, sample: u32, words: [f64]) -> bool   what `fitSound` found for the chosen sound and the hits of all clips; none if it is unusable
@@ -2040,6 +2047,7 @@ app_held(h) -> u32                               the keys that the buttons for f
 app_cursor(h) -> u32                             the mouse cursor for where the pointer is or what it drags
 app_sampled_open(h, kind, name: [u8], file: [u8], frames) -> bool  sounds of an SF2 file without its recordings (0) or of SFZ, Decent Sampler and MPC texts as JSON (1); with an MPC program among them, audio files are listed with an empty text
 app_tuning_file(h, name: [u8], scl: [u8], kbm: [u8]) -> bool  tunes the song to a Scala file, with an empty `kbm` if it has no keyboard map
+app_sampled_place(h) -> u32                      the instrument that a file opened now would replace, or 0; the host asks when a file is chosen and once it is read
 app_sampled_needs(h, mut out: [u8]) -> u32       recordings of the sound being loaded as JSON, with `bytes` for one of an SF3 file (Ogg Vorbis); bytes needed, 0 once cancelled
 app_sampled_twin(h, id, after) -> u32            the next sample above `after` that looks like this one, or 0
 app_sampled_add(h, ids: [u32], about: [f64]) -> bool  makes the instrument; rate and loop of each recording's own file in `about`

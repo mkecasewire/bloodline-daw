@@ -120,9 +120,12 @@ export function openSinging({ ui, store, track, input, context, current, transpo
   panel.setAttribute('aria-label', 'Sing along')
   panel.innerHTML = `
     <style>
-      #sing-along { position:fixed; inset:80px 12px auto auto; margin:0; z-index:20; padding:14px;
-        width:min(520px,88vw); max-height:75vh; overflow:auto; background:var(--field); color:var(--text);
+      /* Left of the track headers, whose width is heads_w in app/fingers.blood. */
+      #sing-along { --heads:calc(248px * var(--size,1) + 12px); position:fixed; inset:80px var(--heads) auto auto; margin:0; z-index:20; padding:14px;
+        box-sizing:border-box; width:min(520px,100vw - var(--heads) - 12px); max-height:75vh; overflow:auto; background:var(--field); color:var(--text);
         font:13px/1.5 system-ui,sans-serif; border:1px solid var(--detail-rule); border-radius:10px; box-shadow:0 8px 26px #0006; }
+      @media (max-width:767px) { #sing-along { --heads:calc(190px * var(--size,1) + 12px) } }
+      @media (max-width:480px) { #sing-along { --heads:calc(152px * var(--size,1) + 12px) } }
       #sing-along button, #sing-along select { font:inherit; color:inherit; background:var(--button); border:1px solid var(--button-edge); cursor:pointer; padding:5px; max-width:74%; margin:2px; }
       #sing-along canvas { display:block; width:100%; margin:8px 0; border-radius:6px; }
       #sing-along output { display:block; min-height:1.6em; }

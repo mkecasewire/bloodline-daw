@@ -13,6 +13,7 @@ npm ci
 npm run setup:win
 ```
 
+`setup:win` also copies five files of the C++ runtime from Visual Studio for ONNX Runtime.
 The unsigned setup file goes to `out/desktop/Bloodline-Setup-<version>.exe`.
 Set the version in `desktop/package.json`. The wizard artwork comes from
 `web/icons/bloodline-512.png`. Neither packaging command publishes a release.

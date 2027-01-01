@@ -126,3 +126,18 @@ test "keys alone choose, set and apply a change, for the selected notes only" {
     r.key(CTRL, 122.0)
     assert r.m.notes is .Some(n) && n.roll.changing.is_none() && notes_of(r, first) == "C5:1+1 E4:1.5+1"
 }
+
+test "Enter on a slider keeps the new notes, and does not set the slider back" {
+    let (r, first, _) = two_clips()
+    for dragged in [true, false] {
+        r.pick("Change notes…")
+        r.pick("Range and transpose")
+        let (x, y, w, h) = r.control("Transpose")
+        if dragged { r.drag(0, (x + w / 2.0, y + h / 2.0), (x + w, y + h / 2.0)) } else { r.tab_to("Transpose"); r.key(0, 63232.0) }
+        r.key(0, ENTER)
+        assert r.m.notes is .Some(n) && n.roll.changing.is_none()
+        assert notes_of(r, first) == if dragged { "C8:1+1 E8:1.5+1" } else { "C#4:1+1 F4:1.5+1" }
+        assert r.m.song.undo()
+        r.redraw()
+    }
+}

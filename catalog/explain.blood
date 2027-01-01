@@ -288,7 +288,7 @@ pub fn search_words(kind: u32) -> str {
         JUNIPER => "synthin jupiter 8 analog polysynth pad brass strings arpeggio 80s"
         MINNOW => "synthin minimoog moog model d analog fat bass lead mono"
         SIBYL => "synthin prophet 5 analog polysynth sync brass lead bells 80s"
-        SIX => "dx7 fm syx sysex 80s electric piano bells yamaha"
+        SIX => "dx7 fm syx sysex 80s electric piano bells yamaha synthin"
         BLOODSYNTH => "piano harpsichord strings real orchestra guitar brass keys"
         DRIP => "chiptune 8-bit retro presets arpeggio bass lead pad pluck bells drums"
         EKEYS => "electric piano keyboard tine reed plucked string pickup tremolo"
@@ -1512,7 +1512,7 @@ priv const BASSPLAYER_TEXTS: [str; 8] = [
     "On lets the held chord notes pass through too; off leaves only the bass line.",
     "How busy the bass line is: lower leaves more space, higher plays more beats.",
     "How strictly the line sticks to chord roots and tones instead of passing steps.",
-    "Song chords when available follows the song's harmony; Held keys follows only what you hold.",
+    "On takes the root from the keys you hold only; off follows the chords of the song where it has some.",
     "How hard the bass notes play relative to your held chord.",
 ]
 

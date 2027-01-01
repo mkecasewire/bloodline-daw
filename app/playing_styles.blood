@@ -1,0 +1,570 @@
+/// Playing styles in the note editor: the strip with a row for each style of the instrument, the list to choose from, the names on
+/// notes, and the list in which the styles are written, which `web/playing-styles.js` shows. See docs/design/playing-styles.md.
+namespace app
+
+priv const PLAYING_STYLES_HOST: u32 = 473
+priv const STYLE_ROW_H: f64 = 16.0
+/// The button and the sentence over the rows.
+priv const STYLE_HEAD_H: f64 = 25.0
+priv const STYLE_ITEM_W: f64 = 150.0
+/// The styles of a sampled instrument's own file have this and their key as numbers until the song keeps them.
+priv const FILE_STYLE: u32 = 1000
+// Notes that start this close together, in beats, are played at once.
+priv const STYLES_TOGETHER: f64 = 0.002
+priv const NO_STYLE_ID: u32 = 0
+
+/// The styles of the instrument of the open notes.
+@derive(Eq)
+pub struct RollStyles {
+    pub list: Vec<session.Style> = []
+    /// The instrument, or 0 for one that takes no styles.
+    pub device: u32 = 0
+    /// They come from the file of a sampled instrument, and the song does not have them yet.
+    unkept: bool = false
+    /// The instrument is outside the computer, where styles can have channels of their own.
+    outside: bool = false
+    /// The style that keys pressed by hand have.
+    hand: u32 = 0
+    // The first row that shows.
+    top: u64 = 0
+}
+
+// The styles
+
+priv fn style_keys_of(x: session.Style) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for y in x.sends { if y is .Key { key } { out.push(key) } }
+    out
+}
+
+/// The playing styles of an instrument's own file, the chosen one first, because notes that name none get that.
+fn styles_of_file(x: session.Device) -> Vec<session.Style> {
+    if x.kind != catalog.SAMPLED { return [] }
+    let all = style_keys(x)
+    let chosen = x.params[catalog.SAMPLED_STYLE.to_u64()].to_u64()
+    let out: Vec<session.Style> = []
+    for first in [true, false] { for i in 0..all.len() {
+        if (i == chosen) != first || out.len() >= session.MAX_STYLES { continue }
+        let key = all[i].0.to_u32()
+        out.push(session.Style { id: FILE_STYLE + key, name: all[i].1.clone(), sends: [session.StyleSend.Key { key }] })
+    } }
+    out
+}
+
+/// The styles of an instrument: its list, or while that is empty those of its file.
+priv fn styles_on(x: session.Device) -> Vec<session.Style> { if x.styles.is_empty() { styles_of_file(x) } else { x.styles.clone() } }
+
+/// Shows the styles of a track.
+fn Model.lay_styles(m: Model, mut r: Roll, track: u32) {
+    let now = RollStyles { top: r.play.top }
+    if m.song.track(track) is .Some(t) && t.instrument is .Some(x) && session.takes_styles(x.kind) {
+        now.list = styles_on(x)
+        now.device = x.id
+        now.unkept = x.styles.is_empty() && !now.list.is_empty()
+        now.outside = x.kind == catalog.HARDWARE
+        now.hand = m.song.chosen_hand_style(track)
+    }
+    if r.play == now { return }
+    r.play = now
+    r.scroll_styles(0)
+    r.revision += 1
+}
+
+// The place of the style of a note: the first for one without, and for a number that is not in the list.
+priv fn Roll.style_place(r: Roll, style: u32) -> u64 { r.play.list.view_of().find_index({ x => x.id == style }) ?? 0 }
+
+/// Whether a key is one that a style sends, so that a note there is a written switch.
+fn Roll.sends_style(r: Roll, pitch: i32) -> bool { r.is_switch(pitch) || r.play.list.view_of().any({ x => style_keys_of(x).contains(pitch.to_u32()) }) }
+
+/// A name in a few letters: the beginning of one word, or the first letters of several.
+fn short_style(name: str) -> str {
+    let words = [w.clone() for w in name.split(" ") if !w.is_empty()]
+    let out = ""
+    let left = 4u64
+    for w in words {
+        let taken = 0u64
+        for c in w.chars() {
+            if left == 0 || (words.len() > 1 && taken > 0 && !(c >= '0' && c <= '9')) { break }
+            out.push_char(c)
+            taken += 1
+            left -= 1
+        }
+    }
+    out
+}
+
+priv fn letter_count(text: str) -> u64 { [c for c in text.chars()].len() }
+
+/// What to write on a note about its style: the name if there is room, or else a short form, or nothing.
+fn Roll.style_on(r: Roll, n: notes.Note, room: f64) -> str {
+    if n.style == NO_STYLE_ID || r.sends_style(n.pitch) { return "" }
+    let .Some(i) = r.play.list.view_of().find_index({ x => x.id == n.style }) else { return "" }
+    for text in [r.play.list[i].name.clone(), short_style(r.play.list[i].name)] {
+        if room >= letter_count(text).to_f64() * 6.0 + 2.0 { return text.clone() }
+    }
+    ""
+}
+
+/// The notes that begin together with a lower one of another style on the same channel, by their places. They get the style of that.
+fn Roll.style_clashes(r: Roll) -> Vec<bool> {
+    let out = Vec.filled(r.list.len(), false)
+    if r.play.list.len() < 2 { return out }
+    let channels = [if r.play.outside { style_channel(x) } else { 0u32 } for x in r.play.list]
+    // A written switch has the say over the notes behind it that name no style.
+    let written = false
+    let i: u64 = 0
+    while i < r.list.len() {
+        let next = i + 1
+        while next < r.list.len() && r.list[next].start - r.list[i].start < STYLES_TOGETHER { next += 1 }
+        let mine: Vec<(u64, u64)> = []
+        for k in i..next {
+            if r.list[k].mute { continue }
+            if r.play.list.view_of().any({ x => style_keys_of(x).contains(r.list[k].pitch.to_u32()) }) { written = true; continue }
+            let place = r.style_place(r.list[k].style)
+            if written && r.play.list[place].id != r.list[k].style { continue }
+            mine.push((k, place))
+        }
+        for (k, place) in mine {
+            // The lowest on its channel decides.
+            let low = (k, place)
+            for x in mine { if channels[x.1] == channels[place] && r.list[x.0].pitch < r.list[low.0].pitch { low = x } }
+            out[k] = low.1 != place
+        }
+        i = next
+    }
+    out
+}
+
+priv fn style_channel(x: session.Style) -> u32 {
+    for y in x.sends { if y is .Channel { number } { return number } }
+    0
+}
+
+/// What is wrong with the marked notes, or nothing.
+fn clash_text(clashes: [bool]) -> str {
+    let n = [on for on in clashes if on].len()
+    if n == 0 { "" } else if n == 1 { "The marked note starts with a lower one of another style, and gets that style." } else { "The $n marked notes start with lower ones of another style, and get that style." }
+}
+
+/// The sentence for a marked note that is selected or under the pointer.
+fn Roll.clash_hint(r: Roll) -> str {
+    let ix: Option<u64> = if r.drag.is_some() { .None } else if r.hover is .Note { ix } { .Some(ix) } else { r.picked.view_of().find_index({ on => on }) }
+    let .Some(i) = ix else { return "" }
+    let all = r.style_clashes()
+    if i < all.len() && all[i] { "This note starts with a lower one of another style, and gets that style." } else { "" }
+}
+
+// Giving notes a style
+
+/// The clips that play the same instrument as the active one.
+priv fn Roll.same_track(r: Roll) -> Vec<u32> {
+    let out = [c.id for c in r.row()]
+    if out.is_empty() { out.push(r.clip) }
+    out
+}
+
+/// Gives the selected notes the style at a place of the list, or takes theirs away.
+fn Roll.give_style(mut r: Roll, at: Option<u64>) {
+    if r.play.device == 0 { r.notice = NO_STYLES_HERE; return }
+    if at is .Some(i) && i >= r.play.list.len() { r.notice = "The instrument has no playing style ${i + 1}. Playing styles… adds one."; return }
+    let id = if at is .Some(i) { r.play.list[i].id } else { NO_STYLE_ID }
+    if r.chosen_all().is_empty() { r.notice = "Select the notes first."; return }
+    let mine = r.same_track()
+    r.change_each(false) { c, _, them => [if mine.contains(c.clip) && !c.sends_style(n.pitch) { notes.Note { style: id, ..n } } else { n } for n in them] }
+}
+
+priv const NO_STYLES_HERE: str = "Playing styles are for plugins, sampled instruments and synths outside the computer."
+
+/// Gives the notes over a stroke along a row its style, in all clips of the track: only the selected ones if there are several.
+fn Roll.draw_style(mut r: Roll, row: u64, picked: [bool], a: f64, b: f64) {
+    if row >= r.play.list.len() { return }
+    let id = r.play.list[row].id
+    let (from, to) = (std.f64.min(a, b), std.f64.max(a, b))
+    let mine = r.same_track()
+    let home = r.clips.find_index({ c => c.id == r.clip })
+    let link = if home is .Some(h) { r.clips[h].link } else { 0 }
+    let others = [k for k in 0..r.clips.len() if r.clips[k].id != r.clip && mine.contains(r.clips[k].id) && (link == 0 || r.clips[k].link != link)]
+    let count = [on for on in picked if on].len()
+    for k in others { count += [on for on in r.clips[k].picked if on].len() }
+    r.style_between(id, picked, count < 2, from, to)
+    for k in others {
+        let own = r.clips[k].picked.clone()
+        r.in_clip(k) { mut c => c.style_between(id, own, count < 2, from, to) }
+    }
+}
+
+priv fn Roll.style_between(mut r: Roll, id: u32, picked: [bool], all: bool, from: f64, to: f64) {
+    for i in 0..r.list.len() {
+        let n = r.list[i]
+        let start = n.start + r.origin
+        // As wide as it is drawn.
+        let end = start + std.f64.max(n.length, 3.0 / r.zoom)
+        if !(all || (i < picked.len && picked[i])) || r.sends_style(n.pitch) || start >= r.to || start < r.from || start > to || end <= from { continue }
+        r.list[i].style = id
+    }
+}
+
+/// The pitch to hear a style with: that of the selected note, or of the last one.
+fn Roll.last_pitch(r: Roll) -> i32 {
+    if r.lead() is .Some(n) && !r.sends_style(n.pitch) { return n.pitch }
+    let out = if r.drums.is_empty() { 60i32 } else { r.first_key }
+    for n in r.list { if !r.sends_style(n.pitch) { out = n.pitch } }
+    out
+}
+
+/// Opens the list of styles for the notes at a place of the grid, or for those selected.
+fn Roll.open_style_menu(mut r: Roll, x: f64, y: f64) {
+    if r.play.device == 0 { return }
+    let held: Option<u64> = match roll_hit(r, .Grid, x, y) { .Note { ix } => .Some(ix), .End { ix } => .Some(ix), .Line { ix } => .Some(ix), _ => .None }
+    if held is .Some(ix) && !r.picked[ix] {
+        r.pick_none()
+        r.picked[ix] = true
+    }
+    if r.chosen_all().is_empty() { r.notice = "Select the notes first."; return }
+    r.menu = .Styles { x: std.f64.clamp(x, 0.0, r.grid_w()), y: std.f64.clamp(y, 0.0, r.grid_h()) }
+}
+
+// The strip
+
+/// How many rows the strip has.
+fn Roll.style_rows(r: Roll) -> u64 {
+    let room = std.f64.clamp(std.f64.floor((r.h * 0.4 - STYLE_HEAD_H) / STYLE_ROW_H), 2.0, 8.0).to_u64()
+    std.num.clamp(r.play.list.len(), 2, room)
+}
+
+/// The height of the strip.
+fn Roll.styles_h(r: Roll) -> f64 { STYLE_HEAD_H + r.style_rows().to_f64() * STYLE_ROW_H }
+
+/// Scrolls the rows, as far as there are some.
+fn Roll.scroll_styles(mut r: Roll, by: i64) {
+    let most = std.u64.saturating_sub(r.play.list.len(), r.style_rows()).to_i64()
+    r.play.top = std.num.clamp(r.play.top.to_i64() + by, 0, most).to_u64()
+}
+
+/// Goes on to the styles that do not show, and from the last to the first.
+fn Roll.turn_styles(mut r: Roll) {
+    let before = r.play.top
+    r.scroll_styles(r.style_rows().to_i64())
+    if r.play.top == before { r.play.top = 0 }
+}
+
+/// What a press on the rows takes hold of; `y` counts from the first.
+fn Roll.style_under(r: Roll, y: f64) -> RollGrab {
+    let row = std.f64.floor(y / STYLE_ROW_H)
+    if !(row >= 0.0 && row < r.style_rows().to_f64()) { return .None }
+    let at = r.play.top + row.to_u64()
+    if at < r.play.list.len() { .Style { row: at } } else { .None }
+}
+
+/// The names beside the rows. A press lets the last note be heard in that style, which keys pressed by hand then have too.
+priv fn draw_style_names(mut v: ui.View<Msg>, r: Roll) {
+    let hand = r.style_place(r.play.hand)
+    let w = KEYS_W - 7.0
+    for i in 0..std.num.min(r.style_rows(), r.play.list.len() - r.play.top) {
+        let at = r.play.top + i
+        let name = r.play.list[at].name.clone()
+        let look = if at == hand { FIELD } else { PANEL }
+        v.stack_ix(at, ui.Box { h: px(STYLE_ROW_H) }) { mut v =>
+            block(mut v, 0.0, 0.0, w, STYLE_ROW_H - 1.0, rgb(look))
+            if at == hand { block(mut v, 0.0, 0.0, 2.0, STYLE_ROW_H - 1.0, rgb(LINK)) }
+            let font = ui.Font.sized(10.5, if at == hand { ui.FACE_SEMIBOLD } else { 0 })
+            write(mut v, if letter_count(name) <= 9 { name } else { style_row_name(name) }, 5.0, 1.0, w - 5.0, 13.0, TEXT, font)
+            let clear = invisible(mut v)
+            v.button_box("hear", "Hear $name", .Fill, .Fill, clear, Msg.Roll { msg: .HearStyle { at, on: false } })
+            v.describe(if at == hand { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Plays the last note in this style. Keys pressed by hand have it from then on")
+            v.on_input(|move e| {
+                match e.kind {
+                    .Down { button: .Left, .. } => .Send(Msg.Roll { msg: .HearStyle { at, on: true } })
+                    .Up { .. } | .Cancel => .Send(Msg.Roll { msg: .HearStyle { at, on: false } })
+                    _ => .Pass
+                }
+            })
+        }
+    }
+}
+
+// The first letters of a name that is too long for the names beside the rows.
+priv fn style_row_name(name: str) -> str {
+    let out = ""
+    for c in name.chars() { if letter_count(out) < 8 { out.push_char(c) } }
+    "${out.trim()}…"
+}
+
+/// Draws the button and the sentence, and under them the rows with the notes in their styles.
+priv fn draw_style_rows(mut v: ui.View<Msg>, r: Roll) {
+    let bg = v.style(ui.Style { bg: .Some(rgb(PANEL)), clip_children: true })
+    v.col("styles", ui.Box { w: .Fill, h: .Fill, style: bg }) { mut v =>
+        block(mut v, 0.0, 0.0, r.grid_w(), 1.0, rgb(RULE))
+        v.row("head", ui.Box { w: .Fill, h: px(STYLE_HEAD_H), gap: 8.0, align: .Center, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
+            button(mut v, "list", "Playing styles…", if r.play.device == 0 { .Off } else { .Plain }, 104.0, 20.0, false, Msg.PlayingStyles)
+            if r.play.list.len() > r.style_rows() { button(mut v, "more", "More rows", .Plain, 72.0, 20.0, false, Msg.Roll { msg: .MoreStyles }) }
+            let wrong = clash_text(r.style_clashes())
+            let text = if r.play.device == 0 { NO_STYLES_HERE } else if r.play.list.is_empty() { "Give this instrument a list of styles first, or take its key switches." } else { wrong }
+            let style = v.style(ui.Style { font: ui.Font.sized(11.0, if wrong.is_empty() { 0 } else { ui.FACE_SEMIBOLD }), color: .Some(rgb(TEXT)) })
+            if !text.is_empty() { v.text("about", text, style) }
+        }
+        let clip = v.style(ui.Style { clip_children: true })
+        v.stack("rows", ui.Box { w: .Fill, h: .Fill, style: clip }) { mut v =>
+            if v.begin_memo("notes", r.revision) is .Some(memo) {
+                v.stack("notes", ui.Box { w: .Fill, h: .Fill }) { mut v => paint_style_rows(mut v, r) }
+                v.end_memo(move memo)
+            }
+            v.stack("over", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.decorative()
+                paint_playhead(mut v, r, r.styles_h())
+            }
+            let clear = invisible(mut v)
+            v.button_box("press", "Styles of the notes", .Fill, .Fill, clear, Msg.Roll { msg: .StyleMenu { x: -1.0, y: -1.0 } })
+            roll_keys(mut v, r)
+            v.on_input(|move e| { roll_pointer(r, e, .Styles) })
+        }
+    }
+}
+
+priv fn paint_style_rows(mut v: ui.View<Msg>, r: Roll) {
+    let w = r.grid_w()
+    let h = r.styles_h()
+    let rows = std.num.min(r.style_rows(), r.play.list.len() - r.play.top)
+    for i in 0..rows { block(mut v, 0.0, i.to_f64() * STYLE_ROW_H, w, STYLE_ROW_H - 1.0, rgb(if i % 2 == 0 { PAPER } else { PAPER_DARK })) }
+    paint_lines(mut v, r, h)
+    if r.play.list.is_empty() { return }
+    let clashes = r.style_clashes()
+    let hue = track_colour(r.colour)
+    let edge = ClipInks.of(hue, false).edge
+    for front in [false, true] {
+        for i in 0..r.list.len() {
+            let n = r.list[i]
+            if r.picked[i] != front || r.sends_style(n.pitch) { continue }
+            let place = r.style_place(n.style)
+            if place < r.play.top || place >= r.play.top + rows { continue }
+            let x0 = std.f64.floor(r.x_of(n.start + r.origin))
+            let x1 = std.f64.max(x0 + 3.0, std.f64.floor(r.x_of(n.start + n.length + r.origin)))
+            if x1 <= 0.0 || x0 >= w { continue }
+            let y = (place - r.play.top).to_f64() * STYLE_ROW_H + 2.0
+            // One that names no style is paler: it goes along when another style comes first.
+            let own = r.play.list[place].id == n.style
+            let _ = v.paint_rect(ui.PaintRect {
+                at: ui.Rect.new(x0.to_f32(), y.to_f32(), (x1 - x0).to_f32(), (STYLE_ROW_H - 5.0).to_f32())
+                fill: if front { rgb(ON) } else { hue.with_alpha(if own { 1.0 } else { 0.45 }) }, border_w: 1.0, border_color: if front { rgb(ON_EDGE) } else { edge }
+            })
+            if clashes[i] { paint_clash(mut v, x0, y, STYLE_ROW_H - 5.0) }
+        }
+    }
+}
+
+/// The mark on a note whose style cannot be heard.
+priv fn paint_clash(mut v: ui.View<Msg>, x: f64, y: f64, h: f64) {
+    block(mut v, x, y, 5.0, h, rgb(WHITE))
+    block(mut v, x + 1.0, y, 3.0, h, rgb(RED))
+}
+
+/// Draws the list of styles to choose from, in as many columns as it needs.
+priv fn draw_style_menu(mut v: ui.View<Msg>, r: Roll, x: f64, y: f64) {
+    let entries: Vec<(str, bool, Msg)> = []
+    let chosen = [n.style for n in r.chosen_all() if !r.sends_style(n.pitch)]
+    for i in 0..r.play.list.len() {
+        let id = r.play.list[i].id
+        entries.push((r.play.list[i].name.clone(), !chosen.is_empty() && chosen.all({ s => s == id }), Msg.Roll { msg: .GiveStyle { at: .Some(i) } }))
+    }
+    if !entries.is_empty() { entries.push(("None of its own", !chosen.is_empty() && chosen.all({ s => s == 0 }), Msg.Roll { msg: .GiveStyle { at: .None } })) }
+    entries.push(("Playing styles…", false, Msg.PlayingStyles))
+    let tall = std.f64.max(4.0, std.f64.floor((r.h - 14.0) / MENU_ITEM_H)).to_u64()
+    let rows = std.num.min(tall, entries.len())
+    let columns = (entries.len() + rows - 1) / rows
+    // Where there is no room for all, the search and the strip have the rest.
+    let fit = std.f64.max(1.0, std.f64.floor((r.w - FILES_W - 8.0) / STYLE_ITEM_W)).to_u64()
+    if columns > fit {
+        let tail = entries[entries.len() - 2..].to_vec()
+        entries.truncate(fit * rows - 2)
+        entries.append_move(tail)
+        columns = fit
+    }
+    let w = columns.to_f64() * STYLE_ITEM_W
+    let left = std.f64.clamp(x + KEYS_W, 0.0, std.f64.max(0.0, r.w - FILES_W - w - 6.0))
+    let top = std.f64.clamp(y + ROLL_TOOLS_H + ROLL_RULER_H, 2.0, std.f64.max(2.0, r.h - rows.to_f64() * MENU_ITEM_H - 8.0))
+    roll_menu(mut v, left, top, w, rows) { mut v =>
+        v.row("columns", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            for c in 0..columns { v.col_ix(c, ui.Box { w: px(STYLE_ITEM_W) }) { mut v =>
+                for i in c * rows..std.num.min(entries.len(), (c + 1) * rows) { roll_choice(mut v, i, entries[i].0, STYLE_ITEM_W, entries[i].1, entries[i].2.clone()) }
+            } }
+        }
+    }
+}
+
+// The song
+
+// The track of the open notes.
+fn Model.styled_track(m: Model, clip: u32) -> u32 { if m.song.clip(clip) is .Some(c) { c.track } else if m.song.cell_of(clip) is .Some(c) { c.track } else { 0 } }
+
+/// Whether new lists of notes have styles of a file that the song does not hold yet.
+fn Roll.brings_styles(r: Roll, made: [(u32, Vec<notes.Note>)]) -> bool {
+    if !r.play.unkept { return false }
+    let mine = r.same_track()
+    made.any({ x => mine.contains(x.0) && x.1.view_of().any({ n => n.style != 0 && r.play.list.view_of().any({ s => s.id == n.style }) }) })
+}
+
+/// Puts the styles of the file into the song.
+fn Model.keep_styles(mut m: Model, r: Roll) -> bool { m.song.set_styles(r.play.device, r.play.list, session.STYLE_LEAD_MS) }
+
+/// Chooses the style at a place of the list for the keys pressed by hand on the track of the open notes.
+fn Model.choose_style(mut m: Model, mut r: Roll, clip: u32, at: u64) {
+    if at >= r.play.list.len() { return }
+    if r.play.unkept && !m.keep_styles(r) { return }
+    m.song.choose_hand_style(m.styled_track(clip), r.play.list[at].id)
+    r.play.hand = r.play.list[at].id
+}
+
+// The style that keys pressed together stand for: the one with just these, or else the first with the last of them.
+priv fn style_pressed(list: [session.Style], keys: [u32]) -> Option<u32> {
+    if keys.len == 0 { return .None }
+    for x in list {
+        let own = style_keys_of(x)
+        if own.len() == keys.len && own.view_of().all({ k => keys.any({ y => y == k }) }) { return .Some(x.id) }
+    }
+    for x in list { if style_keys_of(x).contains(keys[keys.len - 1]) { return .Some(x.id) } }
+    .None
+}
+
+/// A key that somebody plays: a key switch chooses the style of the next ones, which would otherwise bring back the one before.
+fn Model.press_style(mut m: Model, pitch: u32) {
+    let track = m.live_track()
+    let list = if m.song.track(track) is .Some(t) && t.instrument is .Some(x) { x.styles.clone() } else { return }
+    if !list.view_of().any({ x => style_keys_of(x).contains(pitch) }) { return }
+    let keys = [k for k in 0..128u32 if k != pitch && m.live_play.held[k.to_u64()] && list.view_of().any({ x => style_keys_of(x).contains(k) })]
+    keys.push(pitch)
+    if style_pressed(list, keys) is .Some(id) { m.song.choose_hand_style(track, id); m.stale = true }
+}
+
+/// The style chosen in the panel of a sampled instrument is that of the keys pressed by hand too.
+fn Model.hand_follows(mut m: Model, device: u32, index: u32, value: f64) {
+    let .Some(x) = m.song.device(device) else { return }
+    if index != catalog.SAMPLED_STYLE || x.kind != catalog.SAMPLED || x.styles.is_empty() || !(value >= 0.0 && value < 128.0) { return }
+    let all = style_keys(x)
+    let at = value.to_u64()
+    let list = x.styles.clone()
+    let .Some(track) = m.song.project().tracks.find_index({ t => t.instrument is .Some(d) && d.id == device }) else { return }
+    if at < all.len() && style_pressed(list, [all[at].0.to_u32()]) is .Some(id) { m.song.choose_hand_style(m.song.project().tracks[track].id, id) }
+}
+
+/// The notes that were played, with the style of each. A style that was chosen for the hand before goes on until a key switch; with
+/// "key switches choose" those are left out and the notes behind them get their style.
+fn Model.played_in_styles(m: Model, track: u32, hand: u32, played: [Played]) -> (Vec<Played>, Vec<u32>) {
+    let list: Vec<session.Style> = if m.song.track(track) is .Some(t) && t.instrument is .Some(x) { x.styles.clone() } else { [] }
+    if list.is_empty() { return (played.to_vec(), Vec.filled(played.len, 0)) }
+    let out: Vec<Played> = []
+    let styles: Vec<u32> = []
+    let now = hand
+    // The key switches that are down, as in `press_style`, and when each goes up.
+    let down: Vec<(Option<f64>, u32)> = []
+    for p in played {
+        let key = p.pitch.to_u32()
+        if list.view_of().any({ x => style_keys_of(x).contains(key) }) {
+            down.retain { x => x.1 != key && (if x.0 is .Some(up) { up > p.from } else { true }) }
+            down.push((p.to, key))
+            if m.styles_played { now = style_pressed(list, [x.1 for x in down]) ?? now; continue }
+            // It is written, and has the say from here on.
+            now = 0
+            styles.push(0)
+        } else { styles.push(now) }
+        out.push(p)
+    }
+    (out, styles)
+}
+
+/// The commands that give notes a style: by its place, for keys of one's own, and by name while notes are open.
+fn style_commands(m: Model) -> Vec<Command> {
+    let all: Vec<Command> = []
+    for i in 0..9u64 { all.push(Command { name: "Give the notes playing style ${i + 1}", msg: .Roll { msg: .GiveStyle { at: .Some(i) } }, needs: .Notes, lanes: true, words: "articulation" }) }
+    let .Some(n) = m.notes else { return all }
+    for i in 0..n.roll.play.list.len() {
+        let name = "Playing style: ${n.roll.play.list[i].name}"
+        // Two can have one name, but each command needs its own.
+        if all.view_of().any({ c => c.name == name }) { name = "$name (${i + 1})" }
+        all.push(Command { name, msg: .Roll { msg: .GiveStyle { at: .Some(i) } }, needs: .Notes, lanes: true, words: "articulation" })
+    }
+    all
+}
+
+// The list that the page shows
+
+/// Asks the page to show the list of styles of the instrument of the open notes.
+pub fn Model.open_playing_styles(mut m: Model) {
+    let .Some(n) = m.notes else { m.notice = "Open some notes first."; return }
+    let track = m.styled_track(n.clip)
+    let device = if m.song.track(track) is .Some(t) && t.instrument is .Some(d) && session.takes_styles(d.kind) { d.id } else { 0 }
+    m.with_notes { mut n => n.roll.menu = .None }
+    if device == 0 { m.notice = NO_STYLES_HERE; return }
+    m.styling = device
+    m.ask(PLAYING_STYLES_HOST, 0.0)
+}
+
+@derive(std.Json)
+priv struct StylesView {
+    styles: Vec<session.Style>
+    lead: f64
+    /// Whether they come from the file of the instrument and are not in the song yet.
+    from_file: bool
+    /// Those of the keys that are marked as key switches.
+    marked: Vec<session.Style>
+    keys: Vec<str>
+    /// Whether the instrument takes programs and channels.
+    outside: bool
+    /// Whether key switches choose the style while recording.
+    played: bool
+}
+
+@derive(std.Json)
+priv struct StylesGiven { styles: Vec<session.Style>, lead: f64, played: bool }
+
+fn Model.playing_styles_text(m: Model) -> str {
+    let .Some(d) = m.song.device(m.styling) else { return "" }
+    let marked = m.song.styles_from_keys(m.styling)
+    if marked.is_empty() { marked = [session.Style { id: 0, ..x.clone() } for x in styles_of_file(d)] }
+    std.json.encode(StylesView {
+        styles: styles_on(d), lead: d.style_lead ?? session.STYLE_LEAD_MS, from_file: d.styles.is_empty(), marked
+        keys: [m.pitch_text(p) for p in 0..PITCHES], outside: d.kind == catalog.HARDWARE, played: m.styles_played
+    })
+}
+
+/// Writes the styles being changed as JSON. Returns the bytes needed, or 0 if their instrument is gone.
+@export("app_playing_styles")
+pub fn app_playing_styles(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    give(s.model.playing_styles_text(), mut out)
+}
+
+/// Gives the instrument the list in `text`, and then turns the written key switches of its track into styles with `turn` 1, or the
+/// styles into written key switches with 2, all as one undo step. Returns 1, or 2 if there was nothing to turn, or 0, changing
+/// nothing, for a list that is not right or an instrument that is gone or frozen.
+fn Model.take_styles(mut m: Model, text: [u8], turn: u32) -> u32 {
+    let given = std.json.decode_bytes<StylesGiven>(text) catch { std.json.Bad { .. } => return 0 }
+    if turn > 2 || !given.lead.is_finite() || m.song.in_gesture() { return 0 }
+    let .Some(at) = m.song.project().tracks.find_index({ t => t.instrument is .Some(d) && d.id == m.styling }) else { return 0 }
+    let track = m.song.project().tracks[at].id
+    m.song.begin()
+    if !m.song.set_styles(m.styling, given.styles, given.lead) { m.song.cancel(); return 0 }
+    let turned = match turn { 1 => m.song.switches_to_styles(track), 2 => m.song.styles_to_switches(track), _ => true }
+    m.song.commit()
+    m.styles_played = given.played
+    m.stale = true
+    m.sync_notes()
+    if turned { 1 } else { 2 }
+}
+
+/// Takes the list of styles that a person made; see `Model.take_styles`.
+@export("app_playing_styles_set")
+pub fn app_playing_styles_set(handle: u64, text: [u8], turn: u32) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.take_styles(text, turn)
+}
+
+/// Whether key switches that are played choose a style while recording. The host keeps it with the person's settings.
+@export("app_styles_played")
+pub fn app_styles_played(handle: u64, on: bool) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.styles_played = on
+    true
+}

@@ -1,5 +1,5 @@
 // Linux desktop integration. Keep packaging details out of the renderer.
-const { existsSync, mkdirSync, writeFileSync } = require('node:fs')
+const { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } = require('node:fs')
 const { dirname, isAbsolute, join } = require('node:path')
 const { pathToFileURL } = require('node:url')
 const { execFile, spawn } = require('node:child_process')
@@ -92,27 +92,51 @@ async function reveal(file, shell, run = promisify(execFile)) {
   }
 }
 
+// As Preferences names them, and as the notice does.
+const NEEDS = {
+  'sound server': 'a PulseAudio or PipeWire sound server',
+  'MIDI sequencer': 'the ALSA MIDI sequencer',
+  'accelerated graphics': 'accelerated graphics',
+}
+
+/** The names in NEEDS of what this computer lacks. */
 function missing(app, env, exists = existsSync) {
   const runtime = env.XDG_RUNTIME_DIR || '/run/user/' + process.getuid()
   const absent = []
   if (!env.PULSE_SERVER && !env.PIPEWIRE_REMOTE && !exists(join(runtime, 'pulse/native')) && !exists(join(runtime, 'pipewire-0'))) {
-    absent.push('a PulseAudio or PipeWire sound server')
+    absent.push('sound server')
   }
-  if (!exists('/dev/snd/seq')) absent.push('the ALSA MIDI sequencer')
+  if (!exists('/dev/snd/seq')) absent.push('MIDI sequencer')
   const gpu = app.getGPUFeatureStatus()
   if (gpu.gpu_compositing?.startsWith('disabled') || gpu.gpu_compositing?.includes('software')) absent.push('accelerated graphics')
-  return absent.length ? 'Bloodline started without detecting ' + absent.join(', ') + '.' : ''
+  return absent
 }
 
-function startupNotice(app, window, dialog) {
+// Each is told once. What works again is taken off the list, so that it is told when it is missing anew.
+async function startupNotice(app, window, dialog, absent = missing(app, process.env)) {
   const marker = join(app.getPath('userData'), 'appimage-sandbox-notice')
   const warn = process.env.APPIMAGE && app.commandLine.hasSwitch('no-sandbox') && !existsSync(marker)
-  const message = missing(app, process.env)
-  if (!message && !warn) return
+  const list = join(app.getPath('userData'), 'missing-notices.json')
+  let told = []
+  // Without a list, or with a damaged one, all is told once more.
+  try { told = [JSON.parse(readFileSync(list, 'utf8'))].flat() } catch {}
+  // Written whole beside the old list: a full disk or a crash leaves the old one.
+  const keep = names => {
+    try {
+      writeFileSync(list + '.new', JSON.stringify(names))
+      renameSync(list + '.new', list)
+    } catch (error) { console.warn('Notices:', error.message) }
+  }
+  const fresh = absent.filter(name => !told.includes(name))
+  if (told.some(name => !absent.includes(name))) keep(absent.filter(name => told.includes(name)))
+  if (!fresh.length && !warn) return
+  const message = fresh.length ? 'Bloodline started without detecting ' + fresh.map(name => NEEDS[name]).join(', ') + '.' : ''
   const safer = 'This AppImage is running without a sandbox, so the .deb package is safer on this system.'
-  dialog.showMessageBox(window, { type: warn ? 'warning' : 'info', message: warn ? safer : message, detail: warn ? message : '' })
-    .then(() => { if (warn) writeFileSync(marker, 'shown') })
-    .catch(error => console.warn(error.message))
+  try {
+    await dialog.showMessageBox(window, { type: warn ? 'warning' : 'info', message: warn ? safer : message, detail: warn ? message : '' })
+    if (fresh.length) keep(absent)
+    if (warn) writeFileSync(marker, 'shown')
+  } catch (error) { console.warn(error.message) }
 }
 
 module.exports = { startOnX11, startupNotice, dataFolder, prepare, systemEnv, companionEnv, watchShutdown, reveal, missing }

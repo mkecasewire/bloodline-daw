@@ -123,6 +123,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Write and change notes
 
+- **Say for each note how it is played: long, short, plucked.** Give the notes for an orchestra library a style by dragging under them,
+  and the key switches are sent for you. Key switches that you wrote by hand can become styles. Open the notes of a clip first. [Playing styles…](app) See
+  [Writing notes](notes.md).
 - **Get tablature from a recording.** Choose a tuning and capo, then click a fret to move a note to another string.
   [Write as tablature…](app) See [Sheet music](sheet-music.md).
 - **Call the notes as you learned them.** Choose C D E, the same with H and B, or do re mi, and whether middle C is C3, C4 or
@@ -324,6 +327,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Start from 32 new sounds and chains.** Fourteen sounds for **Six operators**, ten for **Four sounds**, and eight chains for voice,
   drums and bass that work on a part of the sound with **Split**. [Ready chains of effects…](app) Read more in
   [Each instrument in detail](each-instrument.md) and [Effects](effects.md).
+- **Try 32 more sounds on Six operators.** Electric pianos, bells, basses, pads and a few odd ones, from Synthin by binpas. Click the
+  name of the sound and choose **From Synthin**. [Instrument of the track](app) Read more in
+  [Each instrument in detail](each-instrument.md).
 - **Play Junebug, a warm synth with a wide chorus.** It has 64 sounds, from strings and brass to basses and wind. It comes from Synthin by
   binpas. [Instrument of the track](app) Read more in [Each instrument in detail](each-instrument.md).
 - **Play synth-80, a big synth for brass and slow pads.** Each key plays two layers, and it has 16 sounds. It comes from Synthin
@@ -496,6 +502,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Arrange clips and parts
 
+- **Split a linked clip inside a held note.** The note now goes on after the cut. That piece then changes on its own, the line at the
+  bottom says so, and the other copies stay as they are. See [The arrangement](arrangement.md).
 - **Change all selected clips or tracks without a panel.** Press **Ctrl+K** for louder, quieter, fades, pitch, reverse, colours and
   more, or do what **Clean up**, **Correct pitch** and **Even out** did last once more. See
   [Keyboard and mouse shortcuts](shortcuts.md).
@@ -611,6 +619,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Repair a click by drawing the wave.** See single [samples](words.md#sample) as dots, draw them anew with the **Pencil**, or select up
   to 20 ms and let **Smooth** calculate them from both sides. [Draw the wave…](app) See [Change and repair
   recordings](repair.md).
+- **Separate a recording with AI in the installed program.** Choose [Split into parts…](app) and listen to the
+  drums, bass, voice and rest before adding four tracks. See [Change and repair recordings](repair.md).
 - **Clean up a recording.** Take out noise, hum or clicks, and hear what was removed. [Clean up the clip…](app) See
   [Change and repair recordings](repair.md).
 - **Bring a sung line in tune.** Select a recording of one voice, choose a key and listen before you keep it. [Correct
@@ -1179,6 +1189,15 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Keep your songs safe
 
+- **Install Bloodline as a program.** It works without the internet and includes the companion for plugins.
+  Download it from the [release page](https://github.com/mkecasewire/bloodline-daw/releases/tag/app). See [Bloodline
+  on Windows](windows.md).
+- **Take songs from a browser to the installed program.** Open a backup from Downloads, check its parts and
+  choose what to bring back. See [Saving and backups](storage.md).
+- **Find your songs in Documents.** The installed program keeps copies in the Bloodline folder. Choose **Show in folder**
+  in the project menu or beside a song in **Songs…**. [Preferences: Files](app) See [Keeping copies](storage.md).
+- **Find your songs in the Windows program.** Learn how to bring them over, find copies and go back to the website.
+  See [Bloodline on Windows](windows.md).
 - **Take your settings to another computer.** One file has your shortcuts, colours, controllers, own sounds and
   templates, and you tick what to bring in. [Save my settings…](app) See [Saving and backups](storage.md).
 - **Go back after bringing in settings.** Bloodline keeps your own settings before a file changes them, and the list

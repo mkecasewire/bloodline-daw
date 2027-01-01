@@ -1,0 +1,111 @@
+namespace app;
+
+// All rectangles of the page, left, top, width and height.
+fn page_blocks(r: Rig) -> Vec<[f32; 4]> { [std.simd.f32x4.to_array(q.rect) for q in r.s.shell.core.fb.quads] }
+
+test "a drag changes the song once, when the clips are dropped" {
+    let r = Rig.new()
+    let ids = [c.id for c in r.m.song.project().clips]
+    let y = LANES_Y + 7.0
+    r.click(0, TIMELINE_X + 24.0, y)
+    r.click(SHIFT, TIMELINE_X + 24.0 * 9.0, y)
+    let before = r.m.song.revision()
+    r.press(0, TIMELINE_X + 24.0, y)
+    for beat in [3u64, 9, 17, 13] {
+        r.move_to(0, TIMELINE_X + 24.0 * beat.to_f64(), y)
+        assert r.m.song.revision() == before
+        assert [c.start for c in r.m.lifted] == [beat.to_f64() - 1.0, beat.to_f64() + 7.0]
+    }
+    r.lift(0, TIMELINE_X + 24.0 * 13.0, y)
+    assert r.m.lifted.is_empty() && r.m.song.revision() != before
+    assert [c.start for c in r.m.song.project().clips if c.id == ids[0] || c.id == ids[1]] == [12.0, 20.0]
+}
+
+test "while clips are dragged the lanes keep all but those, and at rest nothing differs" {
+    let (r, want) = (Rig.new(), Rig.new())
+    let y = LANES_Y + 7.0
+    r.click(0, TIMELINE_X + 24.0, y)
+    want.click(0, TIMELINE_X + 24.0, y)
+    let id = r.m.picked[0]
+    r.press(0, TIMELINE_X + 24.0, y)
+    r.move_to(0, TIMELINE_X + 24.0 * 15.0, y)
+    let first = page_blocks(r).len()
+    r.move_to(0, TIMELINE_X + 24.0 * 17.0, y)
+    // The clip shows once, where it would land.
+    let border = [q for q in page_blocks(r) if q[2] == 98.0 && q[3] == (ROW_H + 1.0).to_f32()]
+    assert page_blocks(r).len() == first && border.len() == 1 && border[0][0] == (TIMELINE_X + 24.0 * 16.0 - 1.0).to_f32()
+    r.lift(0, TIMELINE_X + 24.0 * 17.0, y)
+    assert want.m.song.move_clips([id], 16.0, 0)
+    want.move_to(0, TIMELINE_X + 24.0 * 17.0, y)
+    want.redraw()
+    r.redraw()
+    assert page_blocks(r) == page_blocks(want)
+}
+
+test "clips that the first beat stops are drawn where the drop puts them, however fast the song is there" {
+    let r = Rig.empty()
+    let track = r.m.song.add_track("Voice") ?? 0
+    let (own, follows) = (sample(mut r.m, "own", 1.0), sample(mut r.m, "follows", 1.0))
+    assert r.m.song.set_bpm(300.0) && r.m.song.set_tempo(4.0, 60.0, false)
+    let (first, second) = (r.m.song.add_clip(track, own, 8.0) ?? 0, r.m.song.add_clip(track, follows, 16.0) ?? 0)
+    assert r.m.song.set_clip_tempo(second, 60.0)
+    r.m.zoom = 24.0
+    r.redraw()
+    let y = LANES_Y + 7.0
+    r.click(0, TIMELINE_X + 24.0 * 8.3, y)
+    r.click(SHIFT, TIMELINE_X + 24.0 * 16.3, y)
+    r.press(0, TIMELINE_X + 24.0 * 16.3, y)
+    // The pointer is on beat 0, where the second would have to play five times as fast. But it stops at beat 8.
+    r.move_to(0, TIMELINE_X + 24.0 * 0.3, y)
+    assert [c.start for c in r.m.lifted] == [0.0, 8.0] && r.m.notice != OUT_OF_REACH
+    r.lift(0, TIMELINE_X + 24.0 * 0.3, y)
+    assert r.m.song.clip(first) is .Some(a) && a.start == 0.0 && r.m.song.clip(second) is .Some(b) && b.start == 8.0
+}
+
+// Lets time pass as the page does, without an event.
+fn rest_lifted(mut r: Rig, ns: u64) -> Option<ui.Wakeup> {
+    r.t += ns
+    r.m.tick(r.t)
+    r.m.tell_lifted(r.t)
+}
+
+test "the song learns the place of a dragged clip when the hand rests and once a second, in one undo step" {
+    let r = Rig.new()
+    let (start, steps, y) = (clips(r), r.m.song.step_counts().0, LANES_Y + 7.0)
+    let id = r.m.song.project().clips[0].id
+    r.press(0, TIMELINE_X + 24.0, y)
+    r.move_to(0, TIMELINE_X + 24.0 * 3.0, y)
+    // The page is asked to come back, and the song is told once the hand has rested.
+    assert rest_lifted(mut r, 1000000) is .Some(.At { .. }) && clips(r) == start
+    assert rest_lifted(mut r, 250000000).is_none() && r.m.song.clip(id) is .Some(c) && c.start == 2.0 && r.m.lifted.len() == 1
+    let told = r.m.song.revision()
+    assert rest_lifted(mut r, 2000000000).is_none() && r.m.song.revision() == told
+    // A hand that never rests cannot keep it waiting for more than a second.
+    let most: u64 = 0
+    let since: u64 = 0
+    for i in 0..150u64 {
+        r.move_to(0, TIMELINE_X + 24.0 * (4.0 + (i % 9).to_f64()), y)
+        let _ = rest_lifted(mut r, 16000000)
+        since = if r.m.song.revision() == told { since + 1 } else { 0 }
+        told = r.m.song.revision()
+        most = std.num.max(most, since)
+    }
+    assert most * 32 > 800 && most * 32 <= 1100
+    // Each move counts from where the clip was at the press, and the drop is the only step.
+    r.move_to(0, TIMELINE_X + 24.0 * 6.0, y)
+    assert r.m.lifted[0].start == 5.0
+    r.lift(0, TIMELINE_X + 24.0 * 6.0, y)
+    assert r.m.song.clip(id) is .Some(c) && c.start == 5.0 && r.m.song.step_counts().0 == steps + 1
+    assert r.m.song.undo() && clips(r) == start
+}
+
+test "Escape takes back a place that the song was told during the drag" {
+    let r = Rig.new()
+    let (start, steps, y) = (clips(r), r.m.song.step_counts().0, LANES_Y + 7.0)
+    r.press(0, TIMELINE_X + 24.0, y)
+    r.move_to(0, TIMELINE_X + 24.0 * 3.0, y)
+    let _ = rest_lifted(mut r, 250000000)
+    assert clips(r) != start
+    r.key(0, 27.0)
+    assert clips(r) == start && r.m.song.step_counts().0 == steps && r.m.lifted.is_empty()
+}

@@ -29,6 +29,8 @@ pub struct Turned { pub at: f64, pub bend: f64, pub modulation: f64, pub pressur
 /// What was played on one track during a take.
 pub struct Hand {
     pub track: u32
+    /// The playing style that the hand had before.
+    style: u32 = 0
     /// The keys, the wheels, and the fingers on a keyboard that tells them apart.
     played: Vec<Played> = []
     turned: Vec<Turned> = []
@@ -113,8 +115,8 @@ fn Model.settle_players(mut m: Model) {
 
 /// Tells the host about the notes of a take that begins.
 pub fn Model.ask_notes(mut m: Model) {
-    m.rec.hands = if m.rec.keys is .Some(track) { [Hand { track }] } else { [] }
-    for track in m.rec.more { m.rec.hands.push(Hand { track }) }
+    m.rec.hands = if m.rec.keys is .Some(track) { [Hand { track, style: m.song.chosen_hand_style(track) }] } else { [] }
+    for track in m.rec.more { m.rec.hands.push(Hand { track, style: m.song.chosen_hand_style(track) }) }
     m.clear_erased()
     m.rec.notes = .None
     m.rec.other_notes.clear()
@@ -257,7 +259,9 @@ priv fn kept_rounds(m: Model, h: Hand, whole: f64, how: Rounds) -> (session.Play
     let xs: Vec<(u64, notes.Note, bool)> = []
     let keys: Vec<Vec<Touched>> = if how.bent && !h.touched.is_empty() { h.touches() } else { [] }
     let curves: Vec<session.NoteCurves> = []
-    for p in h.played {
+    let (played, styles) = m.played_in_styles(h.track, h.style, h.played)
+    for i in 0..played.len() {
+        let p = played[i]
         if p.to.is_none() && !how.held { continue }
         let from = beats_in(m, p.from)
         let start = from
@@ -277,7 +281,7 @@ priv fn kept_rounds(m: Model, h: Hand, whole: f64, how: Rounds) -> (session.Play
         // Between marks, what was played along in the lead-in does not count.
         if beat < lo - (if p.repeats { REPEAT_SLACK } else { EARLY_ROUND }) || beat >= hi { continue }
         beat = std.f64.max(0.0, beat - lo)
-        let n = notes.Note { start: beat, length: std.f64.max(notes.MIN_LENGTH, to - from), pitch: p.pitch, velocity: p.velocity }
+        let n = notes.Note { start: beat, length: std.f64.max(notes.MIN_LENGTH, to - from), pitch: p.pitch, velocity: p.velocity, style: styles[i] }
         if !keys.is_empty() && !p.repeats {
             let c = m.finger_of(keys[p.pitch.to_u64()], p.from, p.to ?? LONGEST_TAKE, start, n.length)
             if !c.is_empty() { curves.push(move c); n.curve = curves.len().to_u32() }
@@ -383,7 +387,10 @@ priv fn draw_hand(mut v: ui.View<Msg>, m: Model, h: Hand) {
 }
 
 /// Whether the recording panel is about the notes of an instrument track.
-pub fn Model.shows_keys(m: Model) -> bool { m.rec.keys.is_some() && (m.rec.armed.is_empty() || m.track == m.rec.keys) }
+pub fn Model.shows_keys(m: Model) -> bool { m.rec.keys.is_some() && (m.rec.armed.is_empty() || m.shown_keys() == m.track) }
+
+/// The instrument track that the panel is about: the chosen one if it is armed for notes, or else the first that is.
+pub fn Model.shown_keys(m: Model) -> Option<u32> { if m.track is .Some(id) && m.arms_notes(id) { m.track } else { m.rec.keys } }
 
 /// Draws the choices for notes in the place of the input.
 priv fn draw_key_choices(mut v: ui.View<Msg>, m: Model, w: f64) {

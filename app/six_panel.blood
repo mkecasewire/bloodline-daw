@@ -285,6 +285,7 @@ priv fn six_strip(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         v.describe(0, "One voice or a bank of 32, as the DX7 and its relatives keep them")
         if !m.browse.bank.is_empty() { button(mut v, "bank", "Sounds of ${m.browse.bank_name}", .Plain, w, 23.0, false, Msg.Browse { msg: .Bank }) }
         named_choice(mut v, m, x, catalog.SIX_SYNC, "Same start for all notes", w)
+        synthin_links(mut v, m, "32 sounds from Synthin by binpas")
     }
 }
 

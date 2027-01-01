@@ -125,6 +125,7 @@ pub fn commands_on(m: Model, id: u32) -> Vec<Command> {
         all.push(Command { name: "Grid: 1 second", msg: .SetSnapSeconds })
     }
     // Last, so that what people know stays where it is in the search.
+    all.append_move(style_commands(m))
     all.append_move(quick_commands(id))
     all
 }
@@ -468,6 +469,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Show pitch bend under the notes", msg: .Roll { msg: .Lane { lane: .Bend } }, needs: .Notes, lanes: true },
         Command { name: "Show modulation under the notes", msg: .Roll { msg: .Lane { lane: .Modulation } }, needs: .Notes, lanes: true },
         Command { name: "Show pressure under the notes", msg: .Roll { msg: .Lane { lane: .Pressure } }, needs: .Notes, lanes: true },
+        Command { name: "Show playing styles under the notes", msg: .Roll { msg: .Lane { lane: .Styles } }, needs: .Notes, lanes: true },
         Command { name: "Fold: only the keys that are used, on or off", msg: .Roll { msg: .Fold { to: .Used } }, needs: .Notes, lanes: true },
         Command { name: "Fold: only the drums of this kit, on or off", msg: .Roll { msg: .Fold { to: .Used } }, needs: .Notes, lanes: true },
         Command { name: "Fold: only the keys of the scale, on or off", msg: .Roll { msg: .Fold { to: .Scale } }, needs: .Notes, lanes: true },
@@ -565,6 +567,7 @@ priv fn clip_commands(unmix: bool) -> Vec<Command> {
         Command { name: "New note clip", msg: .NewNotes { track: 0 }, lanes: true },
         Command { name: "Edit notes", keys: "Enter", msg: .EditNotes { clip: 0 }, needs: .NoteClip, lanes: true },
         Command { name: "Name the keys…", msg: .NameKeys { key: .None }, needs: .Notes, lanes: true },
+        Command { name: "Playing styles…", msg: .PlayingStyles, needs: .Notes, lanes: true, words: "articulation key switches expression map" },
         Command { name: "Keep these chords as a line of text", msg: .KeepChords, needs: .Chords, lanes: true },
         Command { name: "Remove bends, modulation and pressure", msg: .DropWheels, needs: .Wheels, lanes: true },
         Command { name: "Bounce in place", msg: .Render { msg: .Bounce }, needs: .Selected },

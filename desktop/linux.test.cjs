@@ -1,7 +1,10 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const { EventEmitter } = require('node:events')
-const { startOnX11, dataFolder, systemEnv, watchShutdown, reveal, missing } = require('./linux.cjs')
+const { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } = require('node:fs')
+const { tmpdir } = require('node:os')
+const { join } = require('node:path')
+const { startOnX11, startupNotice, dataFolder, systemEnv, watchShutdown, reveal, missing } = require('./linux.cjs')
 
 test('only an absolute XDG_DATA_HOME can move the song folder', () => {
   for (const base of [undefined, '', 'relative']) {
@@ -38,9 +41,36 @@ test('a file manager without ShowItems opens the song folder', async () => {
   assert.equal(opened, '/songs')
 })
 
-test('a system without sound, MIDI or graphics gets one notice', () => {
-  const app = { getGPUFeatureStatus: () => ({ gpu_compositing: 'disabled_software' }) }
-  assert.match(missing(app, {}, () => false), /PulseAudio.*MIDI.*graphics\.$/)
+test('a system without sound, MIDI or graphics gets one notice, and another only after it had worked', async t => {
+  const folder = mkdtempSync(join(tmpdir(), 'bloodline-notices-'))
+  t.after(() => rmSync(folder, { recursive: true, force: true }))
+  const app = { getPath: () => folder, commandLine: { hasSwitch: () => false }, getGPUFeatureStatus: () => ({ gpu_compositing: 'disabled_software' }) }
+  const all = missing(app, {}, () => false)
+  const start = async absent => {
+    const said = []
+    await startupNotice(app, undefined, { showMessageBox: async (_, { message }) => { said.push(message) } }, absent)
+    return said.join()
+  }
+  assert.match(await start(all), /PulseAudio.*MIDI.*graphics\.$/)
+  assert.equal(await start(all), '')
+  // Sound works once, and then is missing again.
+  assert.equal(await start(all.slice(1)), '')
+  assert.match(await start(all), /detecting a PulseAudio or PipeWire sound server\.$/)
+  assert.equal(await start(all), '')
+  // A damaged list tells once more and is whole afterwards.
+  const [list] = readdirSync(folder)
+  for (const damage of ['', '["sound', 'null', '{"a":1}', '7']) {
+    writeFileSync(join(folder, list), damage)
+    assert.match(await start(all), /PulseAudio.*MIDI.*graphics\.$/, damage)
+    assert.equal(await start(all), '', damage)
+  }
+  rmSync(join(folder, list))
+  assert.match(await start(all), /MIDI/)
+  // One that cannot be written does not stop the program.
+  rmSync(join(folder, list))
+  mkdirSync(join(folder, list))
+  t.mock.method(console, 'warn', () => {})
+  assert.match(await start(all), /MIDI/)
 })
 
 test('the desktop knows the files of other programs by their ending, so a double click offers Bloodline', () => {

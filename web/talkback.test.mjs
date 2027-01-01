@@ -16,7 +16,7 @@ function rig() {
         return { getAudioTracks: () => [r.track] }
       },
     },
-    second: { available: () => true, talk() { r.events.push('send'); return () => r.events.push('restore') } },
+    second: { available: () => true, refusesTalk: () => r.refusal, talk() { r.events.push('send'); return () => r.events.push('restore') } },
     input: () => r.input, recording: () => r.recording,
     light: on => r.events.push(on), report: text => r.problem = text,
   })
@@ -55,4 +55,11 @@ test('releasing during permission discards the stream, and a held press ends aft
   assert.equal(r.events.at(-1), true)
   t.mock.timers.tick(1)
   assert.deepEqual(r.events.slice(-3), ['restore', 'stop', false])
+})
+
+test('where the driver offers no Talk, nobody is asked for the microphone', async () => {
+  const r = rig()
+  r.refusal = 'Talking does not work through an ASIO driver yet.'
+  await r.talk.start(device, true)
+  assert.deepEqual([r.requests, r.problem, r.events], [0, r.refusal, []])
 })

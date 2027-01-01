@@ -87,7 +87,8 @@ a note in one and it changes in all, in one step for **Undo**. For audio that is
 [tempo](words.md#tempo), whether they are muted, and the fades of copies that show the same part. Linked clips have a mark of two squares beside the name. Select one and
 the others get a faint outline.
 
-- Each copy keeps its own place, length, name and colour. If you split one, both pieces stay linked.
+- Each copy keeps its own place, length, name and colour. If you split one, both pieces stay linked. Only if a held
+  note is cut does the piece after the cut change on its own from then on, so that it can play the rest of the note.
 - **Edit › Make independent** lets the selected copies change on their own again. The others stay linked.
 - **Edit › Copy linked to launcher** does the same with a cell of the [clip launcher](launcher.md).
 - **Duplicate**, **Copy** and **Repeat…** make independent copies, as before.

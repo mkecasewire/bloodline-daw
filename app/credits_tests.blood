@@ -30,3 +30,15 @@ test "an export takes the composer and the code from the credits, and a part of 
     r.m.open_export()
     assert r.m.export_ui.artist.value == "Remembered"
 }
+
+test "the copyright line of the credits goes into the files, unless Details has one" {
+    let r = dialog()
+    assert r.m.song.set_credits(session.Credits { copyright: "2026 Zoë" })
+    r.redraw()
+    r.click_on(0, "Export\u{2026}")
+    for line in ["2026 Zoë", "2025 Bo"] {
+        let said = "\"copyright\":\"$line\""
+        assert r.m.export_settings_json().contains(said) && r.m.finished_file_json().contains(said) && r.m.details_text().contains("Copyright: $line")
+        r.m.export_ui.copyright.set("2025 Bo")
+    }
+}

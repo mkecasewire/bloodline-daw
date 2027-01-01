@@ -2,7 +2,7 @@
 import { rememberFailures } from './plugin-list.js'
 import { portablePlan } from './plugin-sounds.js'
 import { BEND, MODULATION, PEDAL, PRESSURE, movesIn, styleBefore } from './played-stream.js'
-import { clockIn, clockOf, toldBeats } from './plugin-clock.js'
+import { clockIn, clockOf, hasShortBars, toldBeats } from './plugin-clock.js'
 import { breathe, chunks, firstMovedClip, firstNotes, planActiveAt, planNotes, planSamples, renameClips } from './wasm.js'
 
 // The numbers of `app_plugin_status`.
@@ -583,6 +583,8 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, song =
 
   /** Whether the companion is too old for the lanes or the wheels of a plugin, and for its second input or tempo changes. */
   const leavesOut = (stage) => (stage.moves.length > 0 && !companion?.settings) || (stage.moves.some(isWheel) && !companion?.wheels)
+  /** Whether plugins heard longer bars than the song has when `made` was made, and the companion can tell them the right ones now. */
+  const heardLongBars = (stages, words, made) => !!companion?.shortBars && !made?.shortBars && stages.every((stage) => installed.has(stage.plugin)) && hasShortBars(words)
   const leavesOutSong = (stage) => !!(stage.side || stage.clock) && !companion?.sides
 
   /**
@@ -708,6 +710,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, song =
     if (track.routes) return false
     const key = await keyOf(track)
     let found = key && (await kept.get(key, ownerOf(track)))
+    if (found && heardLongBars(track.stages, track.stages[0].words, found)) found = undefined
     track.removed = !!key && !found && !!kept.wasRemoved?.(key)
     if (portable && (!companion || track.stages.some((stage) => (tried ? !usable(stage) : !installed.has(stage.plugin))))) {
       const records = await portable.read()
@@ -743,7 +746,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, song =
     const key = await keyOf(track)
     if (!key || key === track.key || track.gone || track.dirty || track.behind || batch.includes(track)) return
     const frames = Math.ceil(sound.seconds * sound.rate)
-    const fits = await kept.put(key, { rate: sound.rate, seconds: sound.seconds, channels: sound.channels.map((data) => data.slice(0, frames)), missing: track.stages.filter((stage) => !usable(stage)).map((stage) => stage.plugin) }, ownerOf(track))
+    const fits = await kept.put(key, { rate: sound.rate, seconds: sound.seconds, shortBars: !!companion?.shortBars, channels: sound.channels.map((data) => data.slice(0, frames)), missing: track.stages.filter((stage) => !usable(stage)).map((stage) => stage.plugin) }, ownerOf(track))
     track.loose = fits === false
     tellLacking()
     if (track.loose) return
@@ -787,7 +790,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, song =
       stage.wheeled ??= new Set()
       // Process this cycle with its own side engine. Never advance the song renderer.
       const side = stage.side && { words: stage.side.words, sounds: stage.side.sounds, loaded: new Set(), room: 0 }
-      const own = { words: cell.words[place], moves: stage.instrument ? cell.moves : [], written: new Map(), side, clock: clockOf(cell.words[place]), sounds: [], loaded: new Set(), room: 0, engine: undefined, planned: undefined }
+      const own = { words: cell.words[place], moves: stage.instrument ? cell.moves : [], written: new Map(), side, clock: clockOf(cell.words[place], companion?.shortBars), sounds: [], loaded: new Set(), room: 0, engine: undefined, planned: undefined }
       return Object.assign(Object.create(stage), own, wet ? {} : { number: undefined })
     })
   }
@@ -868,10 +871,11 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, song =
         const key = await cellKey(cell)
         // A turn of a knob that is not in the project yet is not in the key either.
         const found = key && !chainOf(cell).some((stage) => stage.edited || stage.crashed) ? await kept.get(key, ownerOf({ id: cell.track })) : undefined
-        const fits = found?.channels[0].length === cycleOf(cell)
+        const fits = found?.channels[0].length === cycleOf(cell) && !heardLongBars(chainOf(cell), words[0], found)
         const channels = fits ? found.channels : await cycle(cell, false)
         if (!channels || !same()) return
         cell.key = fits ? key : undefined
+        cell.shortBars = fits && found.shortBars
         cell.dirty = !fits && !!using
         return await setCell(cell, channels, fits)
       }
@@ -886,6 +890,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, song =
       const channels = await cycle(cell, true)
       if (!same()) return
       if (!channels) return void (cell.dirty = true)
+      cell.shortBars = !!using.shortBars
       await setCell(cell, channels, chain.every(usable))
       clearTimeout(cell.timer)
       cell.timer = later(() => settle(storeCell(cell)), STORE_MS)
@@ -906,7 +911,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, song =
     if (!fine()) return
     const key = await cellKey(cell)
     if (!key || key === cell.key || !fine()) return
-    await kept.put(key, { rate: cell.sound.rate, seconds: cell.sound.seconds, channels: cell.sound.channels.map((data) => data.slice()) }, ownerOf({ id: cell.track }))
+    await kept.put(key, { rate: cell.sound.rate, seconds: cell.sound.seconds, shortBars: !!cell.shortBars, channels: cell.sound.channels.map((data) => data.slice()) }, ownerOf({ id: cell.track }))
     // A copy of the cell may still use the older one.
     if (cell.key && ![...cells.values()].some((other) => other !== cell && other.key === cell.key)) await kept.drop(cell.key)
     cell.key = key
@@ -1503,7 +1508,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, song =
   /** Processes one track up to a frame. */
   async function advance(part, goal) {
     const { track, sound, chain, to } = part
-    const bpm = chain[0].words[1], beatsPerBar = toldBeats(chain[0].words[2])
+    const bpm = chain[0].words[1], beatsPerBar = toldBeats(chain[0].words[2], companion?.shortBars)
     while (part.done < Math.min(goal, to)) {
       let at = part.fed
       const step = Math.min(LAST_STEP, Math.max(LEAST_STEP, goal + part.late - part.fed))
@@ -1592,7 +1597,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, song =
     track.live = true
     track.byHand = id
     if (busy && batch.includes(track)) again = track.dirty = true
-    const bpm = stage.words[1], beatsPerBar = toldBeats(stage.words[2])
+    const bpm = stage.words[1], beatsPerBar = toldBeats(stage.words[2], companion.shortBars)
     const held = [...(stage.held ?? [])]
     stage.held = undefined
     const chain = track.stages.filter(usable)
@@ -1719,7 +1724,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, song =
         await companion.reset(stage.number)
       }
       if (track.lent !== lent) return
-      const bpm = track.stages[0].words[1], beatsPerBar = toldBeats(track.stages[0].words[2])
+      const bpm = track.stages[0].words[1], beatsPerBar = toldBeats(track.stages[0].words[2], companion.shortBars)
       for (const chain of places) {
         const { device } = chain.at(-1)
         lent.devices.push(device)
@@ -1878,7 +1883,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, song =
           else changed = true
           stage.words = words
           stage.sounds = samples.filter((sample) => sample > FIRST_RENDER)
-          stage.clock = clockOf(words)
+          stage.clock = clockOf(words, companion?.shortBars)
         }
         if ((stage.input?.track ?? 0) !== row.key || (row.key && stage.input.before !== !!row.before)) {
           routed = true
@@ -2011,6 +2016,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, song =
       companion = next
       for (const stage of stages.values()) {
         if (other) {
+          if (stage.words) stage.clock = clockOf(stage.words, companion?.shortBars)
           stage.number = stage.settings = stage.worded = stage.opening = undefined
           stage.told = stage.toldSide = stage.shown = stage.listening = false
           stage.refused = stage.edited = false
@@ -2026,8 +2032,15 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, song =
         if (track.sound?.portable && track.stages.every((stage) => installed.has(stage.plugin))) forget(track)
         // A result recalled offline may have been made without a now available plugin.
         if (track.sound?.missing?.some((plugin) => installed.has(plugin))) track.fits = false
+        // Made with an older companion. Its name stays the same, so forgetting that lets the new one take its place.
+        if (track.sound && heardLongBars(track.stages, track.stages[0].words, track.sound)) Object.assign(track, { fits: false, key: undefined })
         wake(track)
-        for (const cell of cells.values()) if (tracks.get(cell.track) === track && !cell.sound?.ready) cell.dirty = true
+        for (const cell of cells.values()) {
+          if (tracks.get(cell.track) !== track) continue
+          const old = cell.words && heardLongBars(track.stages, cell.words[0], cell)
+          if (old) cell.key = undefined
+          if (old || !cell.sound?.ready) cell.dirty = true
+        }
       }
     },
 

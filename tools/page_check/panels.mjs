@@ -36,6 +36,12 @@ const midiBox = `(() => {
   }
   window.turnBox = (n) => { for (let v = 60; v < 66; v++) for (const port of ports) port.onmidimessage?.({ data: Uint8Array.of(0xb0, n, v) }) }
 })()`
+// Fails if the panel of Sing along lies over the buttons of a track header.
+const besideHeads = { run: `(() => {
+  const places = [...document.querySelectorAll('button')].filter((e) => /^Mute ./.test(e.ariaLabel)).map((e) => e.getBoundingClientRect())
+  if (!places.length) throw Error('No track header shows')
+  if (places.some((r) => document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('#sing-along'))) throw Error('Sing along covers the track headers')
+})()` }
 // Two keyboards of one name. Each access has ports of its own, as in a browser.
 const twoPlayers = `navigator.requestMIDIAccess = async () => {
   const port = (id) => [id, { id, name: 'Big keys', state: 'connected', connection: 'open', onmidimessage: null, close: async () => {} }]
@@ -245,7 +251,7 @@ export const PANELS = [
   panel('set list', 'Set list…'),
   panel('stage', 'Large view for the stage'),
   panel('tuner', 'Tuner'),
-  { name: 'singing along', open: [notes, 'Sing along…'], after: [{ click: 'Close' }] },
+  { name: 'singing along', open: [notes, 'Sing along…', besideHeads], after: [{ click: 'Close' }] },
   panel('what is heavy', 'What is heavy?'),
   panel('microphone check', 'Check microphone'),
   panel('room check', 'Check your room…'),
@@ -255,6 +261,7 @@ export const PANELS = [
   panel('songs', 'Songs…'),
   panel('space', 'Space: what the songs take…'),
   panel('backup', 'Back up all songs…'),
+  panel('move to the app', 'Move to the Bloodline app…'),
   panel('live sets', 'Look through Ableton sets…'),
   panel('earlier versions', 'Earlier versions…'),
   panel('variants', 'Try a variant…'),
@@ -356,6 +363,8 @@ export const PANELS = [
   panel('groove', notes, 'Groove…'),
   { name: 'drum fill', open: [notes, 'Use instrument: Drum machine', 'Add a fill…'], after: [undo] },
   { name: 'names of keys', open: [notes, 'Edit notes', 'Name the keys…'], after: [] },
+  { name: 'playing styles strip', open: [notes, 'Use instrument: Hardware synth', 'Edit notes', 'Show playing styles under the notes'], after: ['Show velocity under the notes', undo] },
+  { name: 'playing styles', open: [notes, 'Use instrument: Hardware synth', 'Edit notes', 'Playing styles…', { click: 'Add a style' }], after: [undo] },
   { name: 'chord', open: chord, after: [undo, 'Show or hide the chord track'] },
   { name: 'chord track', open: [...chord, { press: 'Escape' }], after: [undo, 'Show or hide the chord track'] },
   { name: 'move notes to the chords', open: [...chord, { press: 'Escape' }, notes, 'Move notes to the chords…'], after: [undo, 'Show or hide the chord track'] },
@@ -380,6 +389,8 @@ export const PANELS = [
   panel('web effect', audio, 'Web effect…'),
   panel('beats', audio, 'Beats…'),
   panel('turn into notes', audio, 'Turn into notes…'),
+  { name: 'finished tablature', open: [{ recordings: ['Hum.wav'] }, shows('Hum'), 'Write as tablature…', shows('View and print')], after: [undo] },
+  { name: 'finished tablature, closing', open: [{ recordings: ['Hum.wav'] }, shows('Hum'), 'Write as tablature…', shows('View and print'), { click: 'Bass 4' }, { click: 'Move note 1 from string 3' }, { press: 'Escape' }], after: [{ press: 'Escape' }, undo] },
   panel('turn into drums', audio, 'Turn into drums…'),
   { name: 'support with a sound', open: [audio, 'Support with a sound…', { click: 'Punch Kick' }] },
   panel('drum pad', audio, 'Put on a drum pad…'),
@@ -459,6 +470,7 @@ export const PANELS = [
   { name: 'effect Canon', open: [notes, 'Add effect on notes: Canon'], after: [undo] },
   { name: 'effect Hold', open: [notes, 'Add effect on notes: Hold'], after: [undo] },
   { name: 'effect Ornaments', open: [notes, 'Add effect on notes: Ornaments'], after: [undo] },
+  { name: 'effect Bass player', open: [notes, 'Add effect on notes: Bass player'], after: [undo] },
   { name: 'effect Smooth chords', open: [notes, 'Add effect on notes: Smooth chords'], after: [undo] },
   morePages('FM synth'),
   { name: 'instrument Chip, drawn wave and own list', open: [...instrument('Chip').open, { click: 'Wave' }, { click: 'Drawn' }, { click: 'List' }, { click: 'Own' }], after: [undo, undo] },
@@ -519,6 +531,7 @@ export const LEFT_OUT = {
   'Curve of the fade or crossfade at the end…': 'the panel of the one at the start',
   'Add tracks from a file…': 'the file dialog of the browser',
   'Add a folder of sounds…': 'the file dialog of the browser',
+  'Time at the start of the video…': 'a field in the menu of the ruler, only with a video, which this check cannot make',
   'Export the video with the music…': 'needs a Chrome-decodable video file (ffmpeg is not available here to generate one)',
   'Launcher: Details of the cell…': 'the panel of "Start and length of the cell…"',
   'Launcher: What follows the cell…': 'a menu',
@@ -553,7 +566,7 @@ export const ACCEPTED = [
   [/^practice( with many tracks)?: Cut off: "1:10"$/, 'the times above the tracks end at the edge of a small window'],
   [/^preferences Sync with timecode: Cut off: "01:00:\d\d;\d\d"$/, 'the last time above the tracks ends at the edge of a small window'],
   [/Cut off: "(Drums|Bass|Chords|Lead|Melody|Loop 8 bars)"$/, 'names in the song end where their clip or part does'],
-  [/^instrument of its tones: Cut off: "Hum"$/, 'the name of a short clip ends where the clip does'],
+  [/^(instrument of its tones|finished tablature|finished tablature, closing): Cut off: "Hum"$/, 'the name of a short clip ends where the clip does'],
   [/^sound like this one: Cut off: "Drums, matched"$/, 'the name of the new track ends where its header does'],
   [/^notes from: Cut off: "(Instrument \d|Melody layers)"$/, 'the names of tracks in a group end where their header does'],
   [/^phrases: Controls overlap: "Slow tide" .* and "Give this sound a star"/, 'the star of a chosen sound lies on its row'],

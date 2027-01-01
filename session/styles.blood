@@ -399,6 +399,12 @@ pub fn Session.hand_style(s: Session, track: u32) -> str {
     std.json.encode(HandStyle { channel: if outside { x.channel() } else { 0 }, keys: x.keys(), held: x.held, moves })
 }
 
+/// The style that was chosen for the keys pressed by hand on a track, 0 for none.
+pub fn Session.chosen_hand_style(s: Session, track: u32) -> u32 {
+    for (t, style) in s.hand_styles { if t == track { return style } }
+    0
+}
+
 /// Chooses the style of the keys that are pressed by hand on a track, 0 for the first one. It is neither saved nor undone.
 pub fn Session.choose_hand_style(mut s: Session, track: u32, style: u32) {
     s.hand_styles.retain { x => x.0 != track }

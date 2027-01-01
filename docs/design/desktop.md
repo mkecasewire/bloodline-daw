@@ -18,7 +18,7 @@ This is the contract between the parts. Where the code turns out to need somethi
 Tried on 31 December 2026 on Linux with Electron 45.8.3: today's site starts unchanged, keeps files, plays sound and closes. The program for Windows was packed there too,
 but **nothing ran on Windows yet**.
 
-JavaScript in `web/` still has no dependencies. `desktop/` has its own `package.json`, with tools for building and the one for updates and nothing else.
+JavaScript in `web/` still has no dependencies. `desktop/` has its own `package.json`, with tools for building, the one for updates and ONNX Runtime for [splitting songs](ai-stems.md).
 
 ## Parts
 
@@ -96,7 +96,7 @@ A release has the installer, its `.blockmap` and `latest.yml`, which is uploaded
 
 The first installer is not signed. Windows then says "Windows protected your PC", and the person has to click **More info** and **Run anyway**. Windows 11 with **Smart App Control** switched on refuses it entirely.
 Signing would show a name, and lets trust grow from one version to the next, but the warning can still come at first, whatever the certificate costs.
-So nothing may depend on being signed, and everything must be ready for it: one place in `desktop/builder.json`.
+So nothing may depend on being signed, and everything must be ready for it: [Signing the Windows programs](windows-signing.md), which is not set up yet.
 
 ## Who builds what
 

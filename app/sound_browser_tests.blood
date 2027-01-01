@@ -22,7 +22,7 @@ priv fn listed_in(group: str) -> u64 {
     let n: u64 = 0
     for kind in catalog.INSTRUMENTS {
         if kind == catalog.SAMPLER || kind == catalog.GRANULAR { continue }
-        for i in 0..sound_count(kind) { if sound(kind, i).is_some() && catalog.sound_group(kind, i) == group { n += 1 } }
+        for i in 0..sound_count(kind) { if sound(kind, i).is_some() && catalog.listed_group(kind, i) == group { n += 1 } }
     }
     n
 }
@@ -105,7 +105,7 @@ test "ten sounds are tried and Escape leaves the song and its undo steps as they
         r.key(0, DOWN)
         assert r.m.trying_sound() && r.m.browse.at == .Some(i) && r.m.saved() == before
     }
-    r.m.browse.group = GROUP_COUNT - 2
+    r.m.browse.group = FIRST_GROUPS.len() + (catalog.SOUND_GROUPS.find_index({ g => g == "Drums" }) ?? 0)
     r.m.find_sounds()
     r.redraw()
     r.press_button("Tight kit")

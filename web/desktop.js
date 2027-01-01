@@ -52,8 +52,8 @@ export async function besideProject(project, companion, wanted) {
   }))
 }
 
-// Set this to the HTTPS release page when the installer is available.
-export const download = null
+// The release page, the same as in desktop/updates.cjs. So far it has the program for Windows only.
+export const download = 'https://github.com/mkecasewire/bloodline-daw/releases/tag/app'
 
 export const desktopCopies = desktop && (async (action, data) => {
   const { value, error } = await desktop.ask('copies', action, data)
@@ -67,16 +67,17 @@ const MAC_STEPS = 'Download the new one and close Bloodline. Drag it into Applic
 /** The notice and news use the same places as website updates. No reload or restart button. */
 export function desktopUpdates({ settings, preferences, offer, withdraw, inform }) {
   let automatic = settings.get('lookForUpdates') !== false
-  let version, busy, notice
+  let version, missing, busy, notice
 
   function clear() {
     if (notice) withdraw(notice)
     notice = undefined
   }
 
-  function announce(next, page) {
+  function announce(next, page, full) {
     notice = 'Bloodline ' + next + ' is available.'
     if (page === 'readOnly') notice += ' This AppImage cannot be replaced here.'
+    if (full) notice += ' There is too little room for it beside the program. Make ' + full + ' MB free there first. Until then this version stays.'
     if (page === 'mac') notice += ' ' + MAC_STEPS
     offer(notice, page ? 'Open release page' : 'Download', () => download(next, page))
   }
@@ -92,6 +93,7 @@ export function desktopUpdates({ settings, preferences, offer, withdraw, inform 
       // The steps are still needed after the browser has come to the front.
       if (result?.page === 'mac') return announce(next, page)
       if (result?.page) return
+      if (result?.full) return announce(next, page, result.full)
       inform('Bloodline ' + next + ' is ready. It will install when you close the program with playback stopped and work saved.')
     } catch {
       if (page) return inform('Could not open the release page. Check your browser settings.')
@@ -110,7 +112,7 @@ export function desktopUpdates({ settings, preferences, offer, withdraw, inform 
       if (!manual && !automatic) return
       clear()
       if (result.version) {
-        announce(result.version, result.page)
+        announce(result.version, result.page, result.full)
       } else if (manual) {
         if (result.ready) inform('Bloodline ' + result.ready + ' is ready to install when you close the program.')
         else if (result.downloading) inform('The update is downloading.')
@@ -127,7 +129,8 @@ export function desktopUpdates({ settings, preferences, offer, withdraw, inform 
   desktop.ask('about').then(about => {
     if (about.packaged === false) return
     version = about.version
-    preferences(version, automatic)
+    missing = about.missing?.join(', ') ?? ''
+    preferences(version, automatic, missing)
     void check()
     setInterval(() => check(), 24 * 60 * 60 * 1000)
   })
@@ -136,7 +139,7 @@ export function desktopUpdates({ settings, preferences, offer, withdraw, inform 
     toggle() {
       automatic = !automatic
       settings.set('lookForUpdates', automatic)
-      preferences(version, automatic)
+      preferences(version, automatic, missing)
       if (automatic) void check()
       else clear()
     },
