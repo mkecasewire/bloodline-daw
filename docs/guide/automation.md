@@ -74,6 +74,21 @@ Several selected points count as a stretch too.
 You can paste into any other lane. If that lane has another unit, the curve keeps its height: what was at the top of one lane is
 at the top of the other.
 
+## Use fewer points
+
+A recorded fade can have hundreds of points. **Fewer points…** lets you keep the shape with fewer points to move.
+
+1. Hold **Shift** and drag across the part you want to change, then right-click the selection. For the whole lane,
+   right-click an empty part of it.
+2. Choose **Fewer points…**. You can also press **Ctrl+K** and search for **Automation: Fewer points…**.
+3. Move the slider from **Exactly the same** towards **Only the shape**. The old line stays behind the preview.
+   Watch the point count and the largest difference. On a volume lane, for example, **0.4 dB** means the preview
+   stays within 0.4 dB of the original.
+4. Choose **Apply** to make the change in one step for **Undo**, or **Cancel** to keep the original.
+
+Jumps stay in place. The first and last values of a selection stay the same. You can also use **Fewer points…**
+on **Pitch bend** and **Modulation** under the notes. Recording a move never applies this command by itself.
+
 ## Copy a lane to another control or track
 
 1. Right-click the control, for example a volume, and choose **Copy automation**. To copy only a stretch, select it in the lane and
