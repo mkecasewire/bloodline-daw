@@ -9,7 +9,7 @@ const { join, resolve } = require('node:path')
 const repo = resolve(__dirname, '..')
 const read = name => readFileSync(join(repo, name), 'utf8').replaceAll('\r\n', '\n')
 
-// Revisit the substitutions whenever the production scripts change from PR #1159 at 2e01c32d.
+// Review the substitutions whenever a pinned source file changes.
 function reviewed(name, expected) {
   const text = read(name)
   assert.equal(createHash('sha256').update(text).digest('hex'), expected, 'Review changes to ' + name)
@@ -21,10 +21,10 @@ function stage(root) {
   const desktop = join(root, 'desktop')
   mkdirSync(join(tools, 'original'), { recursive: true })
   mkdirSync(join(desktop, 'windows'), { recursive: true })
-  copyFileSync(join(repo, 'desktop/builder.json'), join(desktop, 'builder.json'))
+  for (const file of ['builder.json', 'package.json']) copyFileSync(join(repo, 'desktop', file), join(desktop, file))
   for (const [file, digest] of [
-    ['sign.cjs', '22ad8e72d1d1a04785f0bb4ea84a07d6fe7e471c5cb69f1f611a953fe0d3750f'],
-    ['signed.cjs', '182de86380089fbae17ba07bb7da8aa77ca4a5e5b5701437db58abc3ec642e68']
+    ['sign.cjs', '7b5868a36e935c8376cb6db36c800a2abfc0cc621ba2e339455fd106710bb7ea'],
+    ['signed.cjs', 'a95044f63998161d41f9696ab09b52b5602d5f53fedf7388f6e859e9eedae9ed']
   ]) {
     writeFileSync(join(desktop, 'windows', file), reviewed('desktop/windows/' + file, digest))
   }
@@ -59,12 +59,12 @@ function run(root) {
     SystemRoot: process.env.SystemRoot, Path: process.env.Path, USERPROFILE: root,
     LOCALAPPDATA: root, APPDATA: root, TEMP: root, TMP: root, POWERSHELL_TELEMETRY_OPTOUT: '1'
   }
-  // The omitted test starts the original signing script. Cover that failure in the mirror below.
-  reviewed('desktop/windows/signed.test.cjs', 'c38749c62abba3eafeddc0721cf9c8720d3d4ff47305a422afd1edaea1a5747f')
-  execFileSync(process.execPath, ['--test', '--test-skip-pattern=the hook refuses when PowerShell cannot sign',
-    'desktop/windows/signed.test.cjs', 'desktop/windows/check.test.cjs'], { cwd: repo, env, stdio: 'inherit' })
+  reviewed('desktop/windows/signed.test.cjs', '01889036d8e3baf95fa3453bff694be3f6de6f478653ff33996d4dbedeef6338')
+  execFileSync(process.execPath, ['--test', 'desktop/windows/signed.test.cjs', 'desktop/windows/check.test.cjs'], { cwd: repo, env, stdio: 'inherit' })
 
-  const file = join(root, 'Paper étude 01.txt')
+  const folder = join(root, 'out/desktop/win-unpacked')
+  mkdirSync(folder, { recursive: true })
+  const file = join(folder, 'Bloodline.exe')
   writeFileSync(file, 'untouched fixture')
   // Run the actual configured callback from a clean Node process in the mirror.
   execFileSync(process.execPath, [__filename, 'fixtures'], {
@@ -75,7 +75,7 @@ function run(root) {
 // Only entered by the isolated child. Never accept an executable or signing script as an input.
 async function fixtures() {
   const root = process.cwd()
-  const path = join(root, 'Paper étude 01.txt')
+  const path = join(root, 'out/desktop/win-unpacked/Bloodline.exe')
   assert.equal(process.env.DRY_FILE, path)
   assert.equal(readFileSync(join(root, 'tools/windows_sign.ps1'), 'utf8'), readFileSync(join(__dirname, 'windows_sign_mock.ps1'), 'utf8'))
   const { signed } = require(join(root, 'desktop/windows/signed.cjs'))
@@ -127,6 +127,6 @@ if (process.platform !== 'win32') throw Error('Requires Windows with PowerShell 
 if (process.argv[2] === 'fixtures') {
   fixtures().catch(error => { console.error(error); process.exitCode = 1 })
 } else {
-  const root = mkdtempSync(join(tmpdir(), 'bloodline dry run-'))
+  const root = mkdtempSync(join(tmpdir(), 'bloodline étude-'))
   try { run(root) } finally { rmSync(root, { recursive: true, force: true, maxRetries: 3 }) }
 }

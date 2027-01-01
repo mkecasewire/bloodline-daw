@@ -13,7 +13,7 @@ Use a fresh checkout on Windows with Node.js 24 and PowerShell 7. From the repos
 `node tools/windows-dry-run.cjs`. No signing account, certificate or signing tools are needed.
 
 The harness checks the updater metadata and runs the hook against temporary copies of the scripts.
-It substitutes local fixtures for signing and certificate lookup. The accented filename checks that
+It substitutes local fixtures for signing and certificate lookup. The accented folder name checks that
 PowerShell and Node agree on the path. If a source checksum changes, review the substitutions before
 updating the expected checksum in the harness.
 
@@ -23,7 +23,7 @@ updating the expected checksum in the harness.
 |---|---|
 | `BloodlineCompanion.exe`, the download | `tools/windows_sign.ps1`, after the build and before the checks and the SHA-256 |
 | `Bloodline.exe`, the companion inside, `Uninstall Bloodline.exe`, `Bloodline-Setup-<version>.exe` | electron-builder, while it packs, through `desktop/windows/sign.cjs` and the same script |
-| electron-builder's `elevate.exe` and Electron's `dxcompiler.dll`, `electron_wer.dll`, `ffmpeg.dll`, `vk_swiftshader.dll`, `vulkan-1.dll` | the same way, named one by one in `desktop/windows/signed.cjs` |
+| electron-builder's `elevate.exe` and Electron's `dxcompiler.dll`, `electron_wer.dll`, `ffmpeg.dll`, `vk_swiftshader.dll`, `vulkan-1.dll` | the same way, listed in `desktop/windows/sign.cjs` |
 
 electron-builder signs the setup before it makes the `.blockmap` and the SHA-512 in `latest.yml`. **Never sign the setup afterwards**: every
 installed copy would refuse it. `desktop/windows/check-update.cjs` compares the setup with the hash and with every block of the `.blockmap`.
@@ -31,8 +31,9 @@ After a trial installation, `check-publisher.cjs` beside it makes sure that the 
 
 The last six are not ours, but come without a signature, and Smart App Control may refuse such files. Our signature on them says that we
 pass them on, not that we made them. Everything else has Microsoft's signature and keeps it: `d3dcompiler_47.dll`, ONNX Runtime, DirectML and
-the C++ runtime. Never put a plain `.dll` in `signExts`, since that would sign over them. After a trial installation the workflow stops at any
-program file that is neither on our list nor signed by Microsoft. So look at the list with every new version of Electron.
+the C++ runtime. Electron-builder chooses candidates by suffix. Before PowerShell starts, the hook checks each full path, including
+the separate temporary directory where NSIS stages `resources/elevate.exe`. After a trial installation the workflow checks every
+`.exe`, `.dll` and `.node`, including hidden files, and stops if it cannot read a directory. Review the paths when updating Electron or electron-builder.
 
 `windows_sign.ps1` signs one file with Microsoft's PowerShell module `ArtifactSigning` 0.1.8 and then checks its signature, timestamp and
 publisher. If anything is missing or wrong, the build stops. electron-builder's own `azureSignOptions` is not used, because it installs the
