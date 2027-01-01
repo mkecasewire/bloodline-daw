@@ -117,6 +117,7 @@ export function desktopUpdates({ settings, preferences, offer, withdraw, inform 
         if (result.ready) inform('Bloodline ' + result.ready + ' is ready to install when you close the program.')
         else if (result.downloading) inform('The update is downloading.')
         else if (result.unavailable) inform('Updates are available in the installed program.')
+        else if (result.unpublished) inform('No newer version of Bloodline has been published yet.')
         else inform('You have the latest version of Bloodline.')
       }
     } catch {

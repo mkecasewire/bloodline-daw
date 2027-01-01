@@ -99,7 +99,7 @@ test('too little room for an update is said with what to free, and the button tr
 })
 
 test('a Mac is told what to do with the new version, and a broken release only on request', async t => {
-  let release = {}, daily, button
+  let release = { unpublished: true }, daily, button
   const messages = [], asked = []
   globalThis.bloodlineDesktop = {
     async ask(name, version) {
@@ -112,11 +112,15 @@ test('a Mac is told what to do with the new version, and a broken release only o
   t.after(() => { delete globalThis.bloodlineDesktop })
   t.mock.method(globalThis, 'setInterval', work => { daily = work })
   const { desktopUpdates } = await import('./desktop.js?mac')
-  desktopUpdates({
+  const actions = desktopUpdates({
     settings: new Map(), preferences() {}, withdraw() {}, inform: text => messages.push(text),
     offer(text, label, act) { button = { text, label, act } },
   })
   await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(messages, [])
+  await actions.check()
+  assert.match(messages.at(-1), /No newer version.*published/)
+  messages.length = 0
   release = null
   await daily()
   assert.equal(button, undefined)
