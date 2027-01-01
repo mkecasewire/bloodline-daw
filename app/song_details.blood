@@ -72,6 +72,7 @@ fn typed_or(typed: str, other: str) -> str {
 }
 fn Model.detail_artist(m: Model) -> str { typed_or(m.export_ui.artist.value, m.song.credits().artist) }
 fn Model.detail_composer(m: Model) -> str { typed_or(m.export_ui.composer.value, m.song.credits().composer()) }
+fn Model.detail_copyright(m: Model) -> str { typed_or(m.export_ui.copyright.value, m.song.credits().copyright) }
 fn Model.detail_isrc(m: Model) -> str { session.isrc_of(m.export_ui.isrc.value) ?? m.song.credits().isrc_code() }
 
 // What the files take from the credits, because the fields do not have it.
@@ -81,6 +82,7 @@ priv fn Model.from_credits(m: Model) -> Vec<str> {
     let out: Vec<str> = []
     if e.artist.value.trim().is_empty() && !c.artist.is_empty() { out.push("From Credits: Artist ${c.artist}") }
     if e.composer.value.trim().is_empty() && !c.composer().is_empty() { out.push("From Credits: Composer ${c.composer()}") }
+    if e.copyright.value.trim().is_empty() && !c.copyright.is_empty() { out.push("From Credits: Copyright ${c.copyright}") }
     if session.isrc_of(e.isrc.value).is_none() && !m.export_isrc().is_empty() { out.push("From Credits: ISRC ${m.export_isrc()}") }
     out
 }
@@ -184,7 +186,7 @@ pub fn Model.details_text(m: Model) -> str {
         ("Album", session.detail_words(e.album.value)), ("Track number", if number == 0 { "" } else { "$number" })
         ("Composer", m.detail_composer()), ("Lyricist", session.detail_words(e.lyricist.value))
         ("Year", export_year(e)), ("Genre", session.detail_words(e.genre.value))
-        ("Language", if code.is_empty() { "" } else { session.detail_words(e.language.value) }), ("Copyright", session.detail_words(e.copyright.value))
+        ("Language", if code.is_empty() { "" } else { session.detail_words(e.language.value) }), ("Copyright", m.detail_copyright())
         ("ISRC", m.detail_isrc()), ("Explicit", explicit_word(e.explicit)), ("Length", length)
         ("Tempo", if low == high { "${short_number(low, 2)} BPM" } else { "${short_number(low, 2)} to ${short_number(high, 2)} BPM" })
         ("Key", if typed.is_empty() { m.song_key_text() } else { typed }),
@@ -232,6 +234,9 @@ priv fn detail_field(mut v: ui.View<Msg>, e: ExportState, name: str, detail: Exp
     }
 }
 
+/// What to know about a picture that is not square.
+fn cover_note(e: ExportState) -> str { if e.picture.is_empty() || e.picture_square { "" } else { "Shops want a square picture, usually 3000 × 3000." } }
+
 /// Draws the panel.
 pub fn draw_details(mut v: ui.View<Msg>, m: Model) {
     let e = m.export_ui
@@ -239,7 +244,8 @@ pub fn draw_details(mut v: ui.View<Msg>, m: Model) {
     let lost = m.details_left_out()
     let has_words = !m.song.lyrics().is_empty()
     let credited = m.from_credits()
-    let h = 430.0 + 22.0 * credited.len().to_f64() + if speech { 68.0 } else { 0.0 } + if has_words { 34.0 } else { 0.0 } + 22.0 * lost.len().to_f64()
+    let cover = cover_note(e)
+    let h = 430.0 + if cover.is_empty() { 0.0 } else { 22.0 } + 22.0 * credited.len().to_f64() + if speech { 68.0 } else { 0.0 } + if has_words { 34.0 } else { 0.0 } + 22.0 * lost.len().to_f64()
     panel(mut v, m, (m.w - EXPORT_W) / 2.0, std.f64.max(40.0, (m.h - h) / 2.0), EXPORT_W, h) { mut v =>
         let pad = ui.Insets { left: 16.0, top: 14.0, right: 16.0, bottom: 14.0 }
         v.stack("dialog", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -290,6 +296,7 @@ pub fn draw_details(mut v: ui.View<Msg>, m: Model) {
                     v.text_box("name", e.picture, .Fill, px(16.0), label_style)
                 }
             }
+            if !cover.is_empty() { v.col("square", ui.Box { h: px(14.0) }) { mut v => line(mut v, "why", cover, 11.0, 0, TEXT) } }
             if has_words {
                 v.row("words", ui.Box { h: px(26.0), align: .Center, gap: 8.0 }) { mut v =>
                     v.text_box("label", "Lyrics", px(LABEL_W), px(16.0), label_style)

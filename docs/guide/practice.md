@@ -11,7 +11,7 @@ Pick a track with notes or a clip with a clear melody. Wear headphones, allow th
 **Record**. The white bars move to the left. Your voice appears over them as ▼ below, ● on pitch or ▲ above.
 A hint appears after half a second. The display uses your measured microphone delay if available and leaves the recording alone.
 
-Stop and choose **Practise…** beside one of the three places furthest off. A four-beat loop opens around it.
+Stop and choose **Practise…** beside one of the three places furthest off. A loop of four or five beats opens around it.
 
 ## Set your loop and speed
 

@@ -10,7 +10,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { connect } from 'node:net'
 import { dirname, join } from 'node:path'
 import { connectCompanion } from '../web/companion.js'
-import { clockIn, clockOf } from '../web/plugin-clock.js'
+import { CLOCK, clockIn, clockOf } from '../web/plugin-clock.js'
 import { checkDriver } from './test/driver.mjs'
 import { codesOf, inTime } from './test/waiting.mjs'
 
@@ -594,8 +594,33 @@ if (clock) {
   }
   assert.ok(worst < 0.0005, `${worst} beats`)
   await assert.rejects(companion.process(number, { left: blank, right: blank, at: 0, ...place, moves: clockIn(song, 0, 100, 48000).slice(1) }), /not right/)
-  await companion.close(number)
   step(`the tempo, the beat and the bar are right on every frame, to ${worst.toFixed(6)} beats`)
+
+  // Bars of 3/16 and 1/16, as the one signature of the song and as one that begins at beat 3.
+  assert.ok(companion.shortBars)
+  const short = (bar, at, moves = []) => companion.process(number, { left: blank, right: blank, at, bpm: 120, beatsPerBar: bar, moves })
+  for (const count of [3, 1]) {
+    const beats = count / 4
+    const change = clockOf(Float64Array.from([...Object.assign(Array(20).fill(0), { 1: 120, 2: 4, 14: 5 }), 0, 1, 3, count + 256 * 16]), true)
+    for (const [moves, from, bar] of [[[], 0, beats], [clockIn(change, 0, blank.length, 48000), 3, 4]]) {
+      const { right } = await short(bar, 0, moves)
+      for (let i = 0; i < blank.length; i++) {
+        const beat = i / 24000
+        const inBar = beat < from ? beat : (beat - from) % beats
+        const off = Math.abs(right[i] * 100 - inBar)
+        // The test plugin counts on within a piece of 512 frames, so a bar line in one shows with the next.
+        assert.ok(off < 1e-5 || Math.abs(off - beats) < 1e-5 && inBar * 24000 < 512, `${count}/16, frame ${i}: ${right[i] * 100}, not ${inBar}`)
+      }
+    }
+  }
+  const row = (value) => [120, 0, 0, value].map((x, i) => ({ at: 0, setting: CLOCK + i, value: x }))
+  await short(4, 0, row(0.25))
+  for (const wrong of [0, NaN, 0.2, 65]) {
+    await assert.rejects(short(wrong, 0), /not right/)
+    await assert.rejects(short(4, 0, row(wrong)), /not right/)
+  }
+  await companion.close(number)
+  step('bars of 3/16 and 1/16 begin where they should, and bars of no length are refused')
 }
 
 await companion.close(second.plugin)

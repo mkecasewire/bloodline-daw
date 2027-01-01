@@ -387,7 +387,10 @@ priv fn draw_hand(mut v: ui.View<Msg>, m: Model, h: Hand) {
 }
 
 /// Whether the recording panel is about the notes of an instrument track.
-pub fn Model.shows_keys(m: Model) -> bool { m.rec.keys.is_some() && (m.rec.armed.is_empty() || m.track == m.rec.keys) }
+pub fn Model.shows_keys(m: Model) -> bool { m.rec.keys.is_some() && (m.rec.armed.is_empty() || m.shown_keys() == m.track) }
+
+/// The instrument track that the panel is about: the chosen one if it is armed for notes, or else the first that is.
+pub fn Model.shown_keys(m: Model) -> Option<u32> { if m.track is .Some(id) && m.arms_notes(id) { m.track } else { m.rec.keys } }
 
 /// Draws the choices for notes in the place of the input.
 priv fn draw_key_choices(mut v: ui.View<Msg>, m: Model, w: f64) {

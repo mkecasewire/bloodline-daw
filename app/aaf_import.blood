@@ -40,7 +40,7 @@ priv fn aaf_command(mut m: Model, msg: AafMsg) {
         }
         if msg is .Build {
             if m.taking() { m.notice = stop_first("import a session") } else {
-                stop(mut m, 0.0)
+                m.stop_for_song()
                 x.importing = true
                 m.ask(AAF_FILE, 2.0)
             }

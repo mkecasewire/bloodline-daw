@@ -23,6 +23,7 @@ Bloodline choose again. Changing tuning or capo also clears fixed strings. A cro
 A bend (b), slide (`/` or `\`) or pull-off (p) is a guess from pitch movement and the strength of neighbouring notes.
 
 Choose **View and print** or **Save MusicXML** before closing. This leaves your recording and song unchanged.
+If you chose strings by hand, **Esc** and **Close** ask once before they drop them.
 When some notes cannot fit, the sheet keeps the ordinary notes above the tablature.
 
 ## Save notes as sheet music

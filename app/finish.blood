@@ -214,7 +214,7 @@ pub fn Model.finished_file_json(m: Model) -> str {
         parts: if same { m.timed_parts() } else { [] }
         title: e.title.value.clone(), artist: m.detail_artist(), album: e.album.value.clone(), year: export_year(e), key: export_key(e)
         episode: episode_number(e), number: song_number(e), composer: m.detail_composer(), lyricist: session.detail_words(e.lyricist.value)
-        genre: session.detail_words(e.genre.value), language: language_code(e.language.value), copyright: session.detail_words(e.copyright.value)
+        genre: session.detail_words(e.genre.value), language: language_code(e.language.value), copyright: m.detail_copyright()
         isrc: m.detail_isrc(), explicit: explicit_word(e.explicit).lower(), lyrics: m.export_words()
         bpm: if same { steady_bpm(m, 0.0, m.song.project().length()) } else { 0.0 }
     })

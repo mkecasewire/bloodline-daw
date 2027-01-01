@@ -32,7 +32,7 @@ priv fn audacity_command(mut m: Model, msg: AudacityMsg) {
         if msg is .Folder { m.ask(AUDACITY_FILE, 1.0) }
         if msg is .Build {
             if m.taking() { m.notice = stop_first("import a project") } else {
-                stop(mut m, 0.0)
+                m.stop_for_song()
                 x.importing = true
                 m.ask(AUDACITY_FILE, 2.0)
             }

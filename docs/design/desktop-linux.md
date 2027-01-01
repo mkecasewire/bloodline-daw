@@ -49,7 +49,8 @@ double click where no other program claims them. It writes no default for any of
 
 ## Updates
 
-- **AppImage:** as on Windows. electron-updater replaces the file when the program closes.
+- **AppImage:** as on Windows. electron-updater replaces the file when the program closes. It deletes the old file before it moves the new one there, so `updates.cjs` looks right before that whether the folder has room
+  for the new file and 32 MiB more. If not, the old one stays, and the page says how much to free.
 - **`.deb`:** the program says that there is a new version and opens the page with the download. Installing needs the password of an administrator, and a program that asks for one by itself is not to be trusted.
 
 `latest-linux.yml` lies in the same release as `latest.yml`.

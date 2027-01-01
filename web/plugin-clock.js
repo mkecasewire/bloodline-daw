@@ -10,22 +10,28 @@ export function signatureOf(word) {
   return { count, value, beats: (count * 4) / value }
 }
 
-/** Beats in a bar as plugins hear them. The companion takes no bar below one beat, so several of 3/16 count as one. */
-export function toldBeats(word) {
+/**
+ * Beats in a bar as plugins hear them. A companion without `shortBars` takes no bar below one beat, so for it several of 3/16
+ * count as one.
+ */
+export function toldBeats(word, shortBars = false) {
   const { beats } = signatureOf(word)
-  return beats * Math.ceil(1 / beats)
+  return shortBars ? beats : beats * Math.ceil(1 / beats)
 }
+
+/** Whether a plan has a bar shorter than a beat anywhere. */
+export const hasShortBars = (plan) => toldBeats(plan[2], true) < 1 || !!clockOf(plan, true)?.bars.some(({ beats }) => beats < 1)
 
 // While the tempo glides, plugins hear of it this often.
 const STEP = 512
 
-/** The tempo changes and signatures of a plan, or undefined if it has none. The first ones then say it all. */
-export function clockOf(plan) {
+/** The tempo changes and signatures of a plan, or undefined if it has none. The first ones then say it all. `shortBars` is as for `toldBeats`. */
+export function clockOf(plan, shortBars) {
   // A tuning may still follow where the changes would begin.
   if (plan[14] <= 1) return
   const at = changesAt(plan)
   const paces = [{ beat: 0, second: 0, bpm: plan[1], rise: 0 }]
-  const bars = [{ beat: 0, second: 0, beats: toldBeats(plan[2]) }]
+  const bars = [{ beat: 0, second: 0, beats: toldBeats(plan[2], shortBars) }]
   const [tempos, signatures] = plan.subarray(at, at + 2)
   for (let i = 0; i < tempos; i++) {
     const [beat, bpm, ramp] = plan.subarray(at + 2 + i * 3)
@@ -35,7 +41,7 @@ export function clockOf(plan) {
   }
   for (let i = 0; i < signatures; i++) {
     const [beat, sign] = plan.subarray(at + 2 + tempos * 3 + i * 2)
-    bars.push({ beat, second: secondOf(paces.findLast((pace) => pace.beat <= beat), beat), beats: toldBeats(sign) })
+    bars.push({ beat, second: secondOf(paces.findLast((pace) => pace.beat <= beat), beat), beats: toldBeats(sign, shortBars) })
   }
   return { paces, bars }
 }

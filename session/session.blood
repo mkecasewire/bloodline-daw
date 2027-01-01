@@ -331,6 +331,8 @@ pub struct Session {
     // See `carries` and `take_left_behind`.
     priv lanes_stay: bool = false
     priv left_behind: bool = false
+    // See `take_cut_free`.
+    priv cut_free: bool = false
     // Plain-text song notepad; saved with the project, not part of song undo.
     priv notepad: str = ""
 }

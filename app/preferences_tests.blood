@@ -34,3 +34,14 @@ test "preferences appearance paints all headings and notes" {
     assert de.contains(tr(.De, "prefs.appearance.unreviewed"))
     assert de.contains(tr(.De, "prefs.appearance.note"))
 }
+
+test "the page Files names what the installed program did not find, and nothing when all is there" {
+    let r = Rig.new()
+    r.m.menu = .Preferences { page: .Files }
+    r.m.desktop_updates = DesktopUpdates { version: "0.1.0", missing: "sound server, MIDI sequencer" }
+    r.redraw()
+    assert painted_text(r).contains("Not found: sound server, MIDI sequencer")
+    r.m.desktop_updates.missing = ""
+    r.redraw()
+    assert !painted_text(r).contains("Not found")
+}

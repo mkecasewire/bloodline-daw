@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
-import { albumFiles, assemble, readTrack } from './album.js'
+import { albumFiles, assemble, coverNote, readTrack } from './album.js'
 import { Engine } from './engine.js'
 import { instantiate, lend, pull } from './wasm.js'
-import { convertChannels } from './wav.js'
+import { convertChannels, tagsOf } from './wav.js'
 
 const module = await WebAssembly.compile(await readFile(process.env.ALBUM_ENGINE || new URL('../dist/engine.wasm', import.meta.url)))
 const rate = 48000
@@ -179,4 +179,30 @@ test('MP3 files are numbered, and a player finds their exact length', async (t) 
   assert.ok(info > 0 && file.subarray(0, info).includes('TRCK'))
   const cut = file.readUIntBE(info + 141, 3)
   assert.equal(file.readUInt32BE(info + 8) * 1152 - (cut >> 12) - (cut & 4095), rate)
+})
+
+test('a WAV, FLAC and MP3 hold the copyright line of Credits, or that of Details if there is one', async () => {
+  const x = instantiate(new WebAssembly.Module(await readFile(new URL('../dist/app.wasm', import.meta.url))))
+  const h = x.open_surface(800, 600, 0)
+  const json = JSON.parse(new TextDecoder().decode(pull(x, Uint8Array, (ptr, n) => x.app_save(h, ptr, n))))
+  const stop = new AbortController().signal
+  const credits = { artist: '', people: [], isrc: '', iswc: '', copyright: '2026 Zoe', samples: [], in_copies: true }
+  for (const [details, line, other] of [[undefined, '2026 Zoe', '2025 Bo'], [{ copyright: '2025 Bo' }, '2025 Bo', '2026 Zoe']]) {
+    const song = new TextEncoder().encode(JSON.stringify({ ...json, project: { ...json.project, credits, details } }))
+    assert.ok(lend(x, [song], (ptr, n) => x.app_load(h, ptr, n)))
+    const tags = tagsOf(JSON.parse(new TextDecoder().decode(pull(x, Uint8Array, (ptr, n) => x.app_export_settings(h, ptr, n)))))
+    for (const format of ['wav', 'flac', 'mp3']) {
+      const album = { name: 'Test', artist: '', tracks: [track('One')], format }
+      const files = albumFiles(album, stop)
+      await assemble(album, module, stop, () => ({ ...signal(4096, () => 0.1), tags }), row => files.add(row))
+      // ID3 has two bytes for each character.
+      const text = Buffer.from(await files.finish()[0].blob.arrayBuffer()).toString('latin1').replaceAll('\0', '')
+      assert.ok(text.includes(line) && !text.includes(other), format)
+    }
+  }
+})
+
+test('a cover that is not square is explained', () => {
+  assert.match(coverNote({ width: 1000, height: 600 }), /square picture, usually 3000 × 3000/)
+  assert.equal(coverNote({ width: 1000, height: 1000 }) + coverNote(), '')
 })

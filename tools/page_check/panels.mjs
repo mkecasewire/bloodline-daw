@@ -36,6 +36,12 @@ const midiBox = `(() => {
   }
   window.turnBox = (n) => { for (let v = 60; v < 66; v++) for (const port of ports) port.onmidimessage?.({ data: Uint8Array.of(0xb0, n, v) }) }
 })()`
+// Fails if the panel of Sing along lies over the buttons of a track header.
+const besideHeads = { run: `(() => {
+  const places = [...document.querySelectorAll('button')].filter((e) => /^Mute ./.test(e.ariaLabel)).map((e) => e.getBoundingClientRect())
+  if (!places.length) throw Error('No track header shows')
+  if (places.some((r) => document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('#sing-along'))) throw Error('Sing along covers the track headers')
+})()` }
 // Two keyboards of one name. Each access has ports of its own, as in a browser.
 const twoPlayers = `navigator.requestMIDIAccess = async () => {
   const port = (id) => [id, { id, name: 'Big keys', state: 'connected', connection: 'open', onmidimessage: null, close: async () => {} }]
@@ -245,7 +251,7 @@ export const PANELS = [
   panel('set list', 'Set list…'),
   panel('stage', 'Large view for the stage'),
   panel('tuner', 'Tuner'),
-  { name: 'singing along', open: [notes, 'Sing along…'], after: [{ click: 'Close' }] },
+  { name: 'singing along', open: [notes, 'Sing along…', besideHeads], after: [{ click: 'Close' }] },
   panel('what is heavy', 'What is heavy?'),
   panel('microphone check', 'Check microphone'),
   panel('room check', 'Check your room…'),
@@ -384,6 +390,7 @@ export const PANELS = [
   panel('beats', audio, 'Beats…'),
   panel('turn into notes', audio, 'Turn into notes…'),
   { name: 'finished tablature', open: [{ recordings: ['Hum.wav'] }, shows('Hum'), 'Write as tablature…', shows('View and print')], after: [undo] },
+  { name: 'finished tablature, closing', open: [{ recordings: ['Hum.wav'] }, shows('Hum'), 'Write as tablature…', shows('View and print'), { click: 'Bass 4' }, { click: 'Move note 1 from string 3' }, { press: 'Escape' }], after: [{ press: 'Escape' }, undo] },
   panel('turn into drums', audio, 'Turn into drums…'),
   { name: 'support with a sound', open: [audio, 'Support with a sound…', { click: 'Punch Kick' }] },
   panel('drum pad', audio, 'Put on a drum pad…'),
@@ -559,7 +566,7 @@ export const ACCEPTED = [
   [/^practice( with many tracks)?: Cut off: "1:10"$/, 'the times above the tracks end at the edge of a small window'],
   [/^preferences Sync with timecode: Cut off: "01:00:\d\d;\d\d"$/, 'the last time above the tracks ends at the edge of a small window'],
   [/Cut off: "(Drums|Bass|Chords|Lead|Melody|Loop 8 bars)"$/, 'names in the song end where their clip or part does'],
-  [/^(instrument of its tones|finished tablature): Cut off: "Hum"$/, 'the name of a short clip ends where the clip does'],
+  [/^(instrument of its tones|finished tablature|finished tablature, closing): Cut off: "Hum"$/, 'the name of a short clip ends where the clip does'],
   [/^sound like this one: Cut off: "Drums, matched"$/, 'the name of the new track ends where its header does'],
   [/^notes from: Cut off: "(Instrument \d|Melody layers)"$/, 'the names of tracks in a group end where their header does'],
   [/^phrases: Controls overlap: "Slow tide" .* and "Give this sound a star"/, 'the star of a chosen sound lies on its row'],
