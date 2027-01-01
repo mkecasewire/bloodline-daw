@@ -22,7 +22,10 @@ export const KNOWN = [
   { target: 'devices', failure: 'Organ (106, 96000 Hz): peak', issue: 1152 },
   { target: 'devices', failure: 'Six operators (126, 48000 Hz): peak', issue: 1152 },
   { target: 'devices', failure: 'Saturator (6, 48000 Hz): peak', issue: 1152 },
+  { target: 'devices', failure: 'Equaliser 8 (38, 48000 Hz): peak', issue: 1152 },
   { target: 'devices', failure: 'Kick maker (127, 48000 Hz): note hangs', issue: 1153 },
+  { target: 'devices', failure: 'Kick maker (127, 48000 Hz): tail never ends', issue: 1153 },
+  { target: 'devices', failure: 'Sibyl (141, 96000 Hz): note hangs', issue: 1153 },
   { target: 'devices', failure: 'Note length (206, 48000 Hz): hanging notes', issue: 1153 },
 ]
 
