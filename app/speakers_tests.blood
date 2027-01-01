@@ -153,3 +153,122 @@ test "Even out the speakers is in command search and goal defaults to -16 LUFS" 
     let found = [c.name.clone() for c in commands(r.m) if c.name == "Even out the speakers…"]
     assert found[..] == ["Even out the speakers…"]
 }
+
+test "speakers who take turns many times keep all their own words at one level, and bleed falls in every turn" {
+    // With 17 the line has two points more than it may, both needless.
+    for many in [17u64, 60] {
+        let r = Rig.empty()
+        let audio = sample(mut r.m, "Episode", 120.0)
+        let t1 = r.m.song.add_track("Host") ?? 0
+        let t2 = r.m.song.add_track("Guest") ?? 0
+        let c1 = r.m.song.add_clip(t1, audio, 0.0) ?? 0
+        let c2 = r.m.song.add_clip(t2, audio, 0.0) ?? 0
+        // Turns of 1.5 to 2.4 s with a syllable missing in each. Every microphone hears the other person 20 dB softer.
+        let host: Vec<(u64, f32, f32)> = []
+        let guest: Vec<(u64, f32, f32)> = []
+        let blocks: u64 = 0
+        let turns: Vec<(u64, u64)> = []
+        for k in 0..many {
+            let n = 75 + k * 7 % 46
+            turns.push((blocks, blocks + n))
+            for (len, db) in [(40u64, -20.0f32), (3, -72.0), (n - 43, -20.0)] {
+                if k % 2 == 0 { host.push((len, db, 0.9)); guest.push((len, db - 20.0, 0.8)) } else { guest.push((len, db, 0.9)); host.push((len, db - 20.0, 0.8)) }
+            }
+            blocks += n
+        }
+        let end = blocks.to_f64() * SPK_BLOCK_S
+        assert end < 120.0 && r.m.song.trim_end(c1, end * 2.0) && r.m.song.trim_end(c2, end * 2.0)
+        let (l1, s1) = speakers_blocks(host)
+        let (l2, s2) = speakers_blocks(guest)
+        let before = r.m.song.project().to_owned()
+        speakers_ask(mut r, .Open)
+        assert take_speakers_levels(mut r.m, c1, l1, s1) && take_speakers_levels(mut r.m, c2, l2, s2)
+        speakers_ask(mut r, .Apply)
+        let full = std.f64.pow(10.0, 4.0 / 20.0)
+        for k in 0..turns.len() { for i in turns[k].0 + 3..turns[k].1 - 3 {
+            let at = (i.to_f64() + 0.5) * SPK_BLOCK_S
+            for (t, own) in [(t1, k % 2 == 0), (t2, k % 2 == 1)] {
+                let clips: view Vec<session.Clip> = r.m.song.project().clips
+                let .Some(here) = clips.find_index({ c => c.track == t && c.offset <= at && c.offset + c.dur > at }) else { fail NotFound {} }
+                let x: view session.Clip = clips[here]
+                let drop = 20.0 * std.f64.log10(full / (x.gain * x.level_at(at)))
+                assert if own { std.f64.abs(drop) < 0.5 } else { drop > 8.0 }
+            }
+        } }
+        assert r.m.song.undo() && r.m.song.project() == before
+    }
+}
+
+test "evening out speakers never cuts through a fade, and says when bleed stays because of it" {
+    // Seconds of the host's fades in and out, and whether there is room for the cuts beside them.
+    for (fade_in, fade_out, fits) in [(20.0f64, 0.0f64, true), (0.0, 20.0, true), (0.0, 0.0, true), (75.0, 0.0, false), (0.0, 75.0, false)] {
+        let r = Rig.empty()
+        let audio = sample(mut r.m, "Episode", 120.0)
+        let t1 = r.m.song.add_track("Host") ?? 0
+        let t2 = r.m.song.add_track("Guest") ?? 0
+        let c1 = r.m.song.add_clip(t1, audio, 0.0) ?? 0
+        let c2 = r.m.song.add_clip(t2, audio, 0.0) ?? 0
+        assert r.m.song.set_fade_in(c1, fade_in) && r.m.song.set_fade_out(c1, fade_out)
+        let host: Vec<(u64, f32, f32)> = []
+        let guest: Vec<(u64, f32, f32)> = []
+        for k in 0..60u64 {
+            host.push((100, if k % 2 == 0 { -20.0 } else { -40.0 }, 0.9))
+            guest.push((100, if k % 2 == 0 { -40.0 } else { -20.0 }, 0.9))
+        }
+        let (l1, s1) = speakers_blocks(host)
+        let (l2, s2) = speakers_blocks(guest)
+        speakers_ask(mut r, .Open)
+        assert take_speakers_levels(mut r.m, c1, l1, s1) && take_speakers_levels(mut r.m, c2, l2, s2)
+        assert r.m.speakers.plan is .Some(plan) && plan.fades_in_way == !fits
+        r.redraw()
+        assert painted_text(r).contains("A clip keeps its bleed, because its long fades leave no room for the cuts.") == !fits
+        speakers_ask(mut r, .Apply)
+        let pieces = [c.clone() for c in r.m.song.project().clips if c.track == t1]
+        pieces.sort_by_key({ c => c.offset })
+        assert if fits { pieces.len() > 1 } else { pieces.len() == 1 }
+        assert pieces[0].fade_in == fade_in && pieces[pieces.len() - 1].fade_out == fade_out
+        for c in pieces { assert !c.line.is_empty() }
+    }
+}
+
+test "evening out speakers leaves a crossfade as long as it was where the tempo changes under the clip" {
+    // At the start of the host's clip, and at its end. Its first or last half goes twice as fast as its recording, for 30 seconds.
+    // 20 seconds of the song are then 40 of the recording, which leave no room for the cuts, and 14 are 28.
+    for (at_end, long, fits) in [(false, 20.0f64, false), (true, 20.0, false), (false, 14.0, true), (true, 14.0, true)] {
+        let r = Rig.empty()
+        let audio = sample(mut r.m, "Episode", 120.0)
+        let t1 = r.m.song.add_track("Host") ?? 0
+        let t2 = r.m.song.add_track("Guest") ?? 0
+        let (first, second): (f64, f64) = if at_end { (40.0, 120.0) } else { (120.0, 40.0) }
+        assert r.m.song.set_bpm(first) && r.m.song.set_tempo(200.0, second, false)
+        // The neighbour has enough of its recording beyond the edge where they meet.
+        let other = r.m.song.add_clip(t1, audio, if at_end { 300.0 } else { 100.0 }) ?? 0
+        assert if at_end { r.m.song.trim_start(other, 340.0) && r.m.song.move_clips([other], -80.0, 0) } else { r.m.song.trim_end(other, 140.0) }
+        let both: Vec<u32> = []
+        for t in [t1, t2] {
+            let c = r.m.song.add_clip(t, audio, 140.0) ?? 0
+            assert r.m.song.set_clip_tempo(c, 60.0)
+            both.push(c)
+        }
+        let (left, right) = if at_end { (both[0], other) } else { (other, both[0]) }
+        assert r.m.song.crossfade(left, right, long) == .Done
+        let blend = r.m.song.crossfades()[0]
+        assert std.f64.abs(blend.before + blend.after - long) < 0.001
+        let host: Vec<(u64, f32, f32)> = []
+        let guest: Vec<(u64, f32, f32)> = []
+        for k in 0..60u64 {
+            host.push((100, if k % 2 == 0 { -20.0 } else { -40.0 }, 0.9))
+            guest.push((100, if k % 2 == 0 { -40.0 } else { -20.0 }, 0.9))
+        }
+        let (l1, s1) = speakers_blocks(host)
+        let (l2, s2) = speakers_blocks(guest)
+        speakers_ask(mut r, .Open)
+        for c in r.m.speakers.of.clone() { assert take_speakers_levels(mut r.m, c.id, if c.track == t2 { l2 } else { l1 }, if c.track == t2 { s2 } else { s1 }) }
+        assert r.m.speakers.plan is .Some(plan) && plan.fades_in_way == !fits
+        speakers_ask(mut r, .Apply)
+        let pieces = [c.clone() for c in r.m.song.project().clips if c.track == t1 && c.id != other]
+        assert (pieces.len() > 1) == fits
+        let now = r.m.song.crossfades()
+        assert now.len() == 1 && std.f64.abs(now[0].before - blend.before) < 0.001 && std.f64.abs(now[0].after - blend.after) < 0.001
+    }
+}
