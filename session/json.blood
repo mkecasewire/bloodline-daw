@@ -2,7 +2,7 @@
 namespace session
 
 // Rises with every new stored field, because decoding skips unknown ones without a word.
-priv const VERSION: u64 = 144
+priv const VERSION: u64 = 146
 /// Largest project file, in bytes.
 pub const MAX_FILE: u64 = 117440512
 // Added to the version of a song without its long settings, so that nothing opens it as if it were whole.
@@ -108,7 +108,7 @@ pub fn Session.load(mut s: Session, json: [u8]) fails { LoadError } {
     if f.imported is .Some(x) && f.project.imports.is_empty() { f.project.imports = [x.clone()] }
     if version < 9 { add_key_settings(mut f.project) }
     // Sampled instruments got more sliders without a new version.
-    for t in mut f.project.tracks { if version < 53 || t.instrument is .Some(d) && d.kind == catalog.SAMPLED { if t.instrument is .Some(d) { t.instrument = .Some(fill_instrument(d.clone())) } } }
+    for t in mut f.project.tracks { if version < 53 || t.instrument is .Some(d) && (d.kind == catalog.SAMPLED || d.kind == catalog.DRUMS) { if t.instrument is .Some(d) { t.instrument = .Some(fill_instrument(d.clone())) } } }
     if version < 40 { for t in mut f.project.tracks { for d in mut t.effects { extend_arpeggiator(mut d) } } }
     if version < 82 { stretch_table_macros(mut f.project) }
     // The wavetable got places for two tables of one's own.
@@ -186,8 +186,8 @@ priv fn settings_before(kind: u32) -> u64 {
 pub fn fill_instrument(move d: Device) -> Device {
     if d.kind == catalog.WAVETABLE && d.samples.is_empty() { d.samples = Vec.filled<u32>(catalog.sample_count(d.kind).to_u64(), 0) }
     let had = settings_before(d.kind)
-    // The synths got Pressure as their last setting after that.
-    let last = catalog.pressure_setting(d.kind) == .Some(d.params.len().to_u32())
+    // The synths got Pressure as their last setting after that, and drums got stop/release after all pads.
+    let last = catalog.pressure_setting(d.kind) == .Some(d.params.len().to_u32()) || (d.kind == catalog.DRUMS && d.params.len() == catalog.PAD_STOP_BASE.to_u64())
     if last || (had > 0 && d.params.len() == had) { for x in catalog.params(d.kind)[d.params.len()..] { d.params.push(x.default) } }
     let own = d.params.len() % multisample.ZONE_WORDS
     if d.kind == catalog.SAMPLED && (own == 4 || own == 13) {
@@ -405,5 +405,5 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
     check(p.sheet is .None || p.sheet is .Some(x) && valid_sheet(x), "invalid choices for printed notes")?
     check(p.tuning is .None || p.tuning is .Some(t) && t.is_valid(), "invalid tuning")?
     check_mixes(p, samples)?
-    if p.video is .Some(v) { check(valid_video(v), "invalid video")? }
+    if p.video is .Some(v) { check(valid_video(v) && valid_film_sounds(p, v), "invalid video")? }
 }

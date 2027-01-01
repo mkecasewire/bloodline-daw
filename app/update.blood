@@ -59,6 +59,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     let explained = m.explained_now()
     let detail = m.detail_h()
     let outdated = m.song.outdated()
+    let picture = m.picture_marker()
     let _ = m.song.take_refusal()
     let _ = m.song.take_held()
     // The keys of the page paste whatever was copied last.
@@ -373,6 +374,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     m.forget_explained(explained)
     m.note_change()
     m.chain_heard()
+    m.restore_picture(picture)
     m.explain_frozen(outdated)
     m.keep_late()
     check_tool(mut m)
@@ -556,6 +558,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Context { area, x, y } => context(mut m, area, x, y)
         .MenuKey => menu_key(mut m)
         .PickClip { id } => m.pick_clip_element(id)
+        .ScrubStep { later } => m.scrub_step(later)
         .Walk { direction, add } => m.walk(direction, add)
         .TrimStep { right, later } => trim_step(mut m, right, later)
         .FadeStep { right, longer } => fade_step(mut m, right, longer)

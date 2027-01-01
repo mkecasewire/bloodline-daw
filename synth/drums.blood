@@ -103,6 +103,16 @@ priv fn drum_choke(d: Drums, mut notes: Notes, key: u32, v: Values) {
     }
 }
 
+// A key is let go: the hit plays to the end unless the pad is set to stop with the key.
+priv fn drum_let_go(mut notes: Notes, key: u32, v: Values) {
+    if key < DRUM_FIRST || key >= DRUM_FIRST + catalog.DRUM_PADS { return }
+    let stops = v.target(catalog.pad_stop_index(key - DRUM_FIRST)) == 1.0
+    for n in mut notes.slots {
+        if !n.used || n.pitch != key { continue }
+        if stops { n.release() } else { n.held = false }
+    }
+}
+
 priv fn drum_start(mut d: Drums, slot: u64, n: Note, v: Values) {
     let pad = n.pitch - DRUM_FIRST
     let base = pad * PAD_PARAMS
@@ -116,6 +126,7 @@ priv fn drum_start(mut d: Drums, slot: u64, n: Note, v: Values) {
         layer_for(d.borders[first..first + 8], layers, n.velocity)
     }
     let start = v.target(base + 2)
+    let release = v.target(catalog.pad_release_index(pad))
     d.hits[slot] = Hit {
         source: v.target(base).to_u32()
         group: v.target(base + 9).to_u32()
@@ -129,7 +140,7 @@ priv fn drum_start(mut d: Drums, slot: u64, n: Note, v: Values) {
         pos: start
         end: std.num.min(1.0, start + v.target(base + 3))
         noise: n.order
-        rates: Rates.new(0.001, v.target(base + 4), 0.04, d.rate)
+        rates: Rates.new(0.001, v.target(base + 4), release, d.rate)
     }
 }
 

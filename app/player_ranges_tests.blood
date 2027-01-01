@@ -1,0 +1,48 @@
+namespace app;
+
+test "player ranges mark two low flute notes and move them up in one edit" {
+    let r = Rig.new()
+    let track = r.m.song.add_track("Cello") ?? 0
+    assert r.m.song.set_instrument(track, catalog.BS_WOODWINDS).is_some()
+    let clip = r.m.song.add_note_clip(track, "Tune", 0.0, 4.0, [
+        notes.Note { start: 0.0, length: 0.5, pitch: 59 },
+        notes.Note { start: 1.0, length: 0.5, pitch: 55 },
+        notes.Note { start: 2.0, length: 0.5, pitch: 60 },
+    ]) ?? 0
+    r.m.open_notes(clip)
+    r.redraw()
+    assert r.m.notes is .Some(n) && n.roll.player.mark(59) == .Outside && n.roll.player.mark(55) == .Silent && n.roll.player.mark(60) == .Clear
+    r.press_button("Player range")
+    r.redraw()
+    r.press_button("Next")
+    r.redraw()
+    assert r.m.notes is .Some(n) && n.roll.lead() is .Some(x) && x.pitch == 55
+    r.press_button("Player range")
+    r.redraw()
+    r.press_button("Move an octave")
+    r.redraw()
+    assert r.m.song.clip_notes(clip) is .Some(xs) && xs.len() == 3 && xs[0].pitch == 71 && xs[1].pitch == 67 && xs[2].pitch == 60
+    assert r.m.notes is .Some(n) && n.roll.list.all({ x => n.roll.player.mark(x.pitch) == .Clear })
+}
+
+test "player ranges ignore drums even when named after a player" {
+    let r = Rig.new()
+    let track = r.m.song.add_track("Flute") ?? 0
+    assert r.m.song.set_instrument(track, catalog.DRUMS).is_some()
+    let clip = r.m.song.add_note_clip(track, "Beat", 0.0, 4.0, [notes.Note { start: 0.0, length: 0.5, pitch: 36 }]) ?? 0
+    r.m.open_notes(clip)
+    r.redraw()
+    assert r.m.notes is .Some(n) && n.roll.player.mark(36) == .Clear
+}
+
+test "review follow-up: the player uses the selected voice's playable limits" {
+    let r = Rig.empty()
+    let track = r.m.song.add_track("Wind") ?? 0
+    let x = r.m.song.set_instrument(track, catalog.BS_WOODWINDS) ?? 0
+    assert r.m.song.set_device_param(x, catalog.BS_INSTRUMENT, 1.0)
+    let clip = r.m.song.add_note_clip(track, "Tune", 0.0, 4.0, [notes.Note { start: 0.0, length: 0.5, pitch: 60 }]) ?? 0
+    r.m.open_notes(clip)
+    r.redraw()
+    let (low, high) = catalog.playable_range(catalog.BS_WOODWINDS, 1)
+    assert r.m.notes is .Some(n) && n.roll.player.low == low.to_i32() && n.roll.player.high == high.to_i32()
+}

@@ -41,10 +41,12 @@ pub struct EffectMeters {
     pub steady: u64 = 0
 }
 
-/// Asks the host to measure the effect that is open now, or to say where an open Sampler or Granular plays.
+priv fn watch_instrument(kind: u32) -> bool { kind == catalog.PATCHWORK || has_sample_view(kind) }
+
+/// Asks the host for the open effect, sample heads or Patchwork lamps.
 pub fn Model.check_watch(mut m: Model) {
-    let open = if m.ears.device != 0 { m.ears.device } else if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.on && (if d.instrument { has_sample_view(x.kind) } else { catalog.is_effect(x.kind) }) { x.id }
-        else if m.song.device(m.face.device) is .Some(x) && x.on && has_sample_view(x.kind) { x.id } else { 0u32 }
+    let open = if m.ears.device != 0 { m.ears.device } else if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.on && (if d.instrument { watch_instrument(x.kind) } else { catalog.is_effect(x.kind) }) { x.id }
+        else if m.song.device(m.face.device) is .Some(x) && x.on && watch_instrument(x.kind) { x.id } else { 0u32 }
     if open == m.effect_meters.device { return }
     m.effect_meters = EffectMeters { device: open }
     m.learning = NoiseLearning {}
@@ -73,8 +75,15 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
         }
         return true
     }
-    if device == 0 || device != m.effect_meters.device || values.len() < WATCHED { return false }
+    if device == 0 || device != m.effect_meters.device { return false }
     let .Some(found) = m.song.device(device) else { return false }
+    if found.kind == catalog.PATCHWORK {
+        if values.len() != catalog.PATCH_COUNT.to_u64() || !values.all({ y => y >= 0.0 && y <= 4.0 }) { return false }
+        m.effect_meters.values = values.to_vec()
+        m.stale = true
+        return true
+    }
+    if values.len() < WATCHED { return false }
     let x = found.to_owned()
     // What Phase fit heard comes behind the others.
     if values.len() != WATCHED && !(x.kind == catalog.PHASEFIT && values.len() == WATCHED + fx.PHASE_HEARD) { return false }

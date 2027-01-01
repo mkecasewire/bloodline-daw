@@ -79,7 +79,7 @@ test('a song that plays goes on while its first instrument of blood-sound loads,
   assert.ok(still.every((x) => Math.abs(x - level) < 1e-6), 'the other track has no gap')
 })
 
-test('an export never leaves them out, and is the same each time', async () => {
+test('an ordinary export requires the instruments and is the same each time', async () => {
   const silent = new Engine(new WebAssembly.Module(files['engine.wasm']), RATE)
   assert.throws(() => silent.plan(song(ORGAN)), /not been loaded/)
   assert.equal(silent.plan(song()), 0)
@@ -94,6 +94,25 @@ test('an export never leaves them out, and is the same each time', async () => {
   assert.deepEqual(mixes[0], mixes[1])
 })
 
+test('an export can leave a missing instrument silent only with permission for that job', async (t) => {
+  const { exportEngine, loadEngine } = await import('./audio.js?no-network')
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    if (url.pathname.endsWith('families.wasm')) throw Error('offline')
+    return new Response(files['engine.wasm'])
+  })
+  const plan = song(ORGAN)
+  await assert.rejects(exportEngine(plan, () => false), { name: 'AbortError' })
+  const wasm = await exportEngine(plan, ids => {
+    assert.deepEqual(ids, [1])
+    return true
+  })
+  const engine = new Engine(await WebAssembly.compile(wasm), RATE)
+  assert.equal(engine.plan(plan), 0)
+  await assert.rejects(loadEngine(plan), /Reconnect/)
+  const core = new Engine(await WebAssembly.compile(await loadEngine(song())), RATE)
+  assert.throws(() => core.plan(plan), /not been loaded/)
+})
+
 test('the drum kits come in the same file', async () => {
   // The electronic kit, whose drum on key 60 is a bongo.
   const kit = [3, 0.5, 0.8, 0, 0.8, 0, 0.8, 0, 0.8, 0, 0.8, 0, 0, 0.5, 1, 1]
@@ -105,17 +124,28 @@ test('the drum kits come in the same file', async () => {
   assert.ok(Math.max(...blocks.map(([left]) => loudest(left))) > 0.01)
 })
 
-test('only a song with one of them asks for their file, and until it is there the page says that it loads', async (t) => {
+test('an interrupted instrument download releases Play and resumes without an edit on reconnect', async (t) => {
   const asked = []
   const sent = []
+  const notices = []
+  const events = new EventTarget()
+  let interrupted = false
   let arrive
   let port
   const stubs = {
+    addEventListener: events.addEventListener.bind(events),
+    removeEventListener: events.removeEventListener.bind(events),
     document: { hidden: false },
     fetch: async (url) => {
       const name = new URL(url).pathname.split('/').pop()
       asked.push(name)
-      if (name === 'families.wasm') await new Promise((resolve) => (arrive = resolve))
+      if (name === 'families.wasm') {
+        await new Promise((resolve) => (arrive = resolve))
+        if (!interrupted) {
+          interrupted = true
+          throw Error('connection lost')
+        }
+      }
       return { ok: true, arrayBuffer: async () => bytes(files[name]) }
     },
     AudioContext: class extends EventTarget {
@@ -146,7 +176,7 @@ test('only a song with one of them asks for their file, and until it is there th
   let plan = song()
   const audio = createAudio({
     store: { sample: async () => ({ rate: RATE, channels: [sample] }) }, readPlan: () => plan.slice(),
-    onState() {}, onSound() {}, onPreview() {}, onLoading() {}, onEngineError: assert.fail, report: assert.fail,
+    onState() {}, onSound() {}, onPreview() {}, onLoading() {}, onMissingFamilies: ids => notices.push(ids), onEngineError: assert.fail, report: assert.fail,
   })
   const named = () => audio.loading(0).filter(({ key }) => key === 'families')
   audio.planChanged()
@@ -159,6 +189,13 @@ test('only a song with one of them asks for their file, and until it is there th
   audio.planChanged()
   await settle(() => arrive)
   assert.equal(named().length, 1)
+  arrive()
+  await settle(() => notices.length)
+  assert.deepEqual(notices, [[1]])
+  assert.equal(named().length, 0)
+  arrive = undefined
+  events.dispatchEvent(new Event('online'))
+  await settle(() => arrive)
   let whole
   const render = loadEngine(plan).then((got) => (whole = got))
   await new Promise((resolve) => setTimeout(resolve, 20))
@@ -166,13 +203,14 @@ test('only a song with one of them asks for their file, and until it is there th
   const plans = sent.filter((type) => type === 'plan').length
   arrive()
   await settle(() => sent.includes('families'))
-  assert.equal(named().length, 1)
+  assert.equal(named().length, 0, 'a retry does not block Play')
   port.onmessage({ data: { type: 'families' } })
   await settle(() => sent.filter((type) => type === 'plan').length > plans)
   assert.equal(named().length, 0)
   await render
   assert.ok(new Engine(await WebAssembly.compile(whole), RATE).families)
-  assert.deepEqual(asked, ['engine.wasm', 'families.wasm'])
+  assert.deepEqual(notices, [[1], []])
+  assert.deepEqual(asked, ['engine.wasm', 'families.wasm', 'families.wasm'])
 })
 
 test('the other module answers anything that is asked, and a removed instrument gives its memory back', () => {
