@@ -1,5 +1,5 @@
 // Audio output, decoding and export. Owns the AudioContext and the worklet that runs engine.wasm.
-import { sniffFormat } from './decode.js'
+import { LONG_SECONDS, sniffFormat } from './decode.js'
 import { Engine } from './engine.js'
 import { openDriverOutput } from './driver-output.js'
 import { usesFamilies, withFamilies } from './families.js'
@@ -102,26 +102,58 @@ const decoders = []
  * `job` is a `file` to decode or a `sample` to bring to another rate, or only `part` of it as `partAtRate` makes it. `take` gets the pieces of a
  * long file, each once it is done with the one before. If it fails, the worker ends.
  */
-async function decodeWithWorker(job, rate, take) {
+async function decodeWithWorker(job, rate, take, signal) {
   let worker = decoders.pop()
   const wasm = worker ? undefined : await loadEngine()
   worker ??= new Worker(new URL('./decode-worker.js', import.meta.url), { type: 'module' })
-  let result
+  let result, cancel, writing = false
   try {
+    signal?.throwIfAborted()
     result = await new Promise((resolve, reject) => {
+      // Let an outstanding takeIn finish so the caller can drop its staging key.
+      cancel = () => { if (!writing) reject(signal.reason) }
+      signal?.addEventListener('abort', cancel, { once: true })
       worker.onmessageerror = () => reject(Error('a background task failed'))
       worker.onerror = (event) => reject(Error(workerFault(event)))
       worker.onmessage = ({ data }) => {
-        if (data.piece) take(data.piece).then(() => worker.postMessage({ next: true }), reject)
-        else resolve(data)
+        if (!data.piece) return resolve(data)
+        writing = true
+        take(data.piece).then(() => {
+          writing = false
+          if (signal?.aborted) cancel()
+          else worker.postMessage({ next: true })
+        }, reject)
       }
       worker.postMessage({ ...job, wasm, rate })
     })
     return result
   } finally {
+    signal?.removeEventListener('abort', cancel)
     // One that failed may be broken.
     if (result?.ok && decoders.length < READERS) decoders.push(worker)
     else worker.terminate()
+  }
+}
+
+// Only the whole-file fallback needs this estimate. Read duration without starting playback.
+async function warnWhole(file, rate, status) {
+  const audio = new Audio()
+  const url = URL.createObjectURL(file)
+  try {
+    audio.preload = 'metadata'
+    await new Promise(resolve => {
+      const timer = setTimeout(resolve, 3000)
+      audio.onloadedmetadata = audio.onerror = () => { clearTimeout(timer); resolve() }
+      audio.src = url
+    })
+    if (Number.isFinite(audio.duration) && audio.duration > LONG_SECONDS) {
+      const mb = Math.ceil(audio.duration * rate * 2 * 4 / 1e6)
+      status(`Reading this file all at once. Stereo audio alone needs about ${mb} MB of memory.`)
+    }
+  } finally {
+    audio.removeAttribute('src')
+    audio.load()
+    URL.revokeObjectURL(url)
   }
 }
 
@@ -1142,22 +1174,27 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
 
     /**
      * Decodes an audio file to the output's sample rate and at most two channels, or to the single channel `pick`, which is `picked` then.
-     * `pieces`, as `{ frames, take }`, gets a long WAV or AIFF file in pieces of so many frames, and the result has no `channels`; see
+     * `pieces`, as `{ frames, take }`, gets a long recording in pieces of so many frames, and the result has no `channels`; see
      * `decodeWaveBlob`. An error of `take` ends it.
      */
-    async decode(file, pick = -1, pieces) {
+    async decode(file, pick = -1, pieces, status) {
       // For an empty file WebKit never answers, and then decodes nothing after it either.
       if (!file.size) throw Error('it is empty')
-      const kind = await sniffFormat(file)
+      const kind = await sniffFormat(file, !!pieces)
+      const compressed = kind && kind !== 'wav' && kind !== 'aiff' ? kind : undefined
       if (kind && typeof Worker !== 'undefined') {
         const rate = ensureContext().sampleRate
         let refused
         const take = pieces && ((piece) => pieces.take(piece).catch((error) => { throw (refused = error) }))
-        const result = await decodeWithWorker({ file, pick, pieceFrames: pieces?.frames }, rate, take).catch((error) => ({ ok: false, fault: error.message }))
+        const job = { file, pick, compressed, pieceFrames: pieces?.frames }
+        const result = await decodeWithWorker(job, rate, take, pieces?.signal).catch((error) => ({ ok: false, error: error.message }))
+        pieces?.signal?.throwIfAborted()
         if (refused) throw refused
-        if (result?.ok) return result.sample
-        if (kind === 'aiff') throw Error(result.fault ?? 'it could not be read as AIFF')
+        if (result.ok) return result.sample
+        if (kind === 'aiff' || (compressed && result.error)) throw Error(result.error ?? 'it could not be read as AIFF')
       }
+      if (status && typeof Audio !== 'undefined') await warnWhole(file, ensureContext().sampleRate, status)
+      pieces?.signal?.throwIfAborted()
       const channels = []
       let rate
       for await (const part of monoFiles(await file.arrayBuffer())) {

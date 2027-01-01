@@ -9,7 +9,7 @@ const MIN_RATE = 8000
 const MAX_RATE = 192000
 const INFO_WORDS = 9
 /** Recordings longer than this many seconds are imported in pieces, like the ones the player reads in pieces. */
-const LONG_SECONDS = 300
+export const LONG_SECONDS = 300
 
 const fourCC = (bytes, at) => String.fromCharCode(bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3])
 
@@ -33,11 +33,16 @@ export function isWaveOrAiff(header) {
 }
 
 /** Checks that a file signature matches WAV/AIFF using only a 12-byte slice. */
-export async function sniffFormat(blob) {
+export async function sniffFormat(blob, compressed = false) {
   if (!blob || blob.size < 12) return null
   const head = new Uint8Array(await blob.slice(0, 12).arrayBuffer())
   if (isWave(head)) return 'wav'
   if (isAiff(head)) return 'aiff'
+  if (compressed) {
+    if (fourCC(head, 0) === 'fLaC') return 'flac'
+    if (fourCC(head, 4) === 'ftyp') return 'm4a'
+    if (fourCC(head, 0).startsWith('ID3') || (head[0] === 255 && (head[1] & 0xe6) === 0xe2)) return 'mp3'
+  }
   return null
 }
 
@@ -137,19 +142,12 @@ export async function decodeWaveBlob(x, blob, wantedRate, { chunkFrames = CHUNK,
   const { handle, info } = await openWaveHandle(x, blob)
   if (!handle || !info) return null
 
-  let resampler = 0n
   let rawPtr = 0
   let rawCap = 0
   let decPtr = 0
   let decCap = 0
-  let fedLPtr = 0
-  let fedRPtr = 0
-  let outLPtr = 0
-  let outRPtr = 0
-  let ioCap = 0
-
   try {
-    const { rate: rawRate, channels, bits, offset, frames, tempo, container, recovered, recorded } = info
+    const { rate: rawRate, channels, bits, offset, frames } = info
     const srcRate = Math.round(rawRate)
     const targetRate = wantedRate || srcRate
     if (
@@ -167,7 +165,6 @@ export async function decodeWaveBlob(x, blob, wantedRate, { chunkFrames = CHUNK,
       return null
     }
     const stride = channels * (bits / 8)
-    const outChannels = channels === 1 || pick >= 0 ? 1 : 2
     const step = Math.max(256, chunkFrames)
     const sameRate = srcRate === targetRate && Math.abs(rawRate - srcRate) < 1e-6
 
@@ -176,9 +173,8 @@ export async function decodeWaveBlob(x, blob, wantedRate, { chunkFrames = CHUNK,
     rawPtr = alloc(x, rawCap)
     decCap = step * 4
     decPtr = alloc(x, decCap)
-    const chanBufs = Array.from({ length: channels }, () => new Float32Array(step))
 
-    const decodeFramesAt = async (startFrame, count) => {
+    const decodeFramesAt = async (startFrame, count, chanBufs) => {
       const n = Math.min(count, frames - startFrame)
       if (n <= 0) return 0
       const byteStart = offset + startFrame * stride
@@ -196,6 +192,32 @@ export async function decodeWaveBlob(x, blob, wantedRate, { chunkFrames = CHUNK,
       return availFrames
     }
 
+    return await convertPieces(x, info, targetRate, decodeFramesAt, { step, sameRate, quality, pick, take, pieceFrames })
+  } finally {
+    if (handle) x.bl_wave_close(handle)
+    if (rawPtr) x.blood_free(rawPtr, rawCap)
+    if (decPtr) x.blood_free(decPtr, decCap)
+  }
+}
+
+/** WAV, AIFF and compressed imports use the same continuous resampler and output boundaries.
+ * read fills the channel buffers, starting at the requested frame, in ascending order. */
+export async function convertPieces(x, info, targetRate, read, {
+  step = CHUNK, sameRate = info.rate === targetRate, quality = 0, pick = -1, take, pieceFrames,
+}) {
+  const { rate: rawRate, channels, frames, tempo, container, bits, recorded, recovered } = info
+  const srcRate = Math.round(rawRate)
+  const outChannels = channels === 1 || pick >= 0 ? 1 : 2
+  const chanBufs = Array.from({ length: channels }, () => new Float32Array(step))
+  const decodeFramesAt = (at, count) => read(at, count, chanBufs)
+  let resampler = 0n
+  let fedLPtr = 0
+  let fedRPtr = 0
+  let outLPtr = 0
+  let outRPtr = 0
+  let ioCap = 0
+
+  try {
     // What was decoded last, from frame `base` on: all of it, or the next piece of a long one.
     let out, base = 0, total = 0, length = 0
     const room = (at) => {
@@ -329,9 +351,6 @@ export async function decodeWaveBlob(x, blob, wantedRate, { chunkFrames = CHUNK,
     }
   } finally {
     if (resampler) x.bl_resample_close(resampler)
-    if (handle) x.bl_wave_close(handle)
-    if (rawPtr) x.blood_free(rawPtr, rawCap)
-    if (decPtr) x.blood_free(decPtr, decCap)
     if (fedLPtr) x.blood_free(fedLPtr, ioCap)
     if (fedRPtr) x.blood_free(fedRPtr, ioCap)
     if (outLPtr) x.blood_free(outLPtr, ioCap)
