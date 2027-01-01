@@ -1326,7 +1326,7 @@ const WHOLE = ['bits', 'beats', 'id', 'channels', 'channel', 'frames', 'at', 'mo
 function argument(r, kind) {
   // Now and then a handle that is not one, or one of something else.
   if (HANDLES.has(kind)) return r.chance(0.95) ? (kind === 'h' ? 'h' : r.pick(['new', 'new', 'new', 'old'])) : String(r.pick([0, 1, 2, 4294967296, 2 ** 53, 'h', 'old']))
-  if (kind === 'sound' || kind.startsWith('inout')) return `${r.pick([...LENGTHS, 48000])}*${r.chance(0.7) ? r.pick(Object.keys(SHAPES)) : r.pick(HOSTILE_FLOATS)}`
+  if (kind === 'sound' || kind.startsWith('inout')) return `${r.pick([...LENGTHS, 48000])}*${r.chance(0.7) ? r.pick(ANY_SOUND) : r.pick(HOSTILE_FLOATS)}`
   if (kind === 'numbers') return r.pick(['[]', '[0]', '[1,2,3]', '[0,0,1,1]', '[0,0,0.5,1,1,1.5]', '[1,1,0,0]', '[-1,1e308,NaN,2]', `${r.pick([9, 20, 1000])}*${r.pick(HOSTILE_FLOATS)}`])
   // A whole song at once may take long.
   if (kind === 'piece') return String(r.pick(SANE.piece))
@@ -1399,7 +1399,11 @@ const SHAPES = {
   hits: (i, x) => (0.6 * x + Math.sin(i / 90)) * Math.exp(-(i % 12000) / 900),
   loud: (i, x) => 1e6 * x,
   huge: (i, x) => 3e38 * x,
+  // Four voiced syllables a second at 16 kHz.
+  speech: (i) => (i % 4000 < 2600 ? 0.55 * Math.sin((Math.PI * (i % 4000)) / 2600) * Math.sin((i % 4000) * 0.07854) : 0),
 }
+// `speech` is only for what listens to it.
+const ANY_SOUND = ['noise', 'tone', 'hits', 'loud', 'huge']
 
 // Whether a kind is an array; the others are numbers and handles.
 const isSlice = (kind) => /^(f32|i32|out|inout|sound|side|numbers|text|file|audio|header|bytes|levels|lines|scala|xml|score|vital|said|abc|lmms|hydrogen|module|midi|audacity|aaf|ardour|guitar|voices|lyrics|map|json|names|cuts|plan|ids|words|fit)/.test(kind)

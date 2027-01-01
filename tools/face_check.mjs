@@ -273,7 +273,9 @@ function cut({ width, rgba }, [x, y, w, h]) {
 /** The build in `dist`, with the probe in both pages. */
 export function serveProbed(dist) {
   const app = serve(dist)
-  const script = `(${probe})()\nif (location.pathname === '/') { const SAMPLED = ${JSON.stringify(SAMPLED)}; (${checks})() }\nelse window.watchTextLater = ${watchText}`
+  // A window that opens by itself is there before it is measured.
+  const settings = "localStorage.setItem('bloodline-settings', JSON.stringify({ ...JSON.parse(localStorage.getItem('bloodline-settings')), autoWindows: false }))"
+  const script = `(${probe})()\nif (location.pathname === '/') { ${settings}; const SAMPLED = ${JSON.stringify(SAMPLED)}; (${checks})() }\nelse window.watchTextLater = ${watchText}`
   return createServer((request, response) => {
     const path = request.url.split('?')[0]
     if (path === '/face-probe.js') return response.writeHead(200, { 'content-type': 'text/javascript' }).end(script)

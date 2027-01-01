@@ -447,15 +447,15 @@ export function runDeviceCase(bytes, beat, { modules, catalog, Instance, Failure
       case 'set_all': {
         if (!Array.isArray(op.p) || op.p.length !== spec.params.length) break
         const next = op.p.map((v, i) => sanitizeParamValue(spec.params[i], v, catalog.drip_runs))
-        const delayChanged = !isNoteFx && next.some((v, i) => spec.params[i].sets_delay && v !== lastParams[i])
+        const needsWhole = !isNoteFx && next.some((v, i) => spec.params[i].needs_whole && v !== lastParams[i])
         lastParams = next
         if (isNoteFx) {
           const ncode = engine.call('bl_note_effects', h, buildNoteEffectWords(spec.kind, next), noteOut) >>> 0
           check(ncode !== 0xffffffff, `${label}: bl_note_effects refused valid params`)
         } else {
-          if (delayChanged) planMaterial++
-          const code = engine.call('bl_plan', h, buildPlanWords(fullSpec, next, { whole: delayChanged ? 1 : 0, bpm, material: planMaterial }))
-          check(code === 0, `${label}: bl_plan(whole=${delayChanged ? 1 : 0}) refused valid params with code ${code}`)
+          if (needsWhole) planMaterial++
+          const code = engine.call('bl_plan', h, buildPlanWords(fullSpec, next, { whole: needsWhole ? 1 : 0, bpm, material: planMaterial }))
+          check(code === 0, `${label}: bl_plan(whole=${needsWhole ? 1 : 0}) refused valid params with code ${code}`)
         }
         break
       }

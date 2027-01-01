@@ -53,7 +53,7 @@ priv fn bs_strike(mut v: ui.View<Msg>, m: Model, key: u32, box: (f64, f64, f64, 
     }
 }
 
-/// Playable pieces, the five shared level/tuning pairs and the four kit controls.
+/// Playable pieces, the five shared level/tuning pairs and the five kit controls.
 pub fn draw_bs_drums_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let .Some(d) = m.dock else { return }
     let style = m.value_now(x, catalog.BS_INSTRUMENT).to_u32()
@@ -114,10 +114,10 @@ pub fn draw_bs_drums_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
             picture_knob(mut v, m, x, 2 + i, if i % 2 == 0 { "Level" } else { "Tuning" }, "knob-metal-64", 36.0, 114.0, ink)
         }
     }
-    for (index, col) in [(1u32, 0.0f64), (12, 1.0), (13, 2.0), (14, 3.0)] {
-        at_place(mut v, 500 + index.to_u64(), 620.0 + 110.0 * col, 501.0) { mut v =>
-            picture_knob(mut v, m, x, index, catalog.BS_DRUM_PARAMS[index.to_u64()].name, "knob-cream-64", 78.0, 110.0, ink)
+    for (index, col) in [(1u32, 0.0f64), (12, 1.0), (13, 2.0), (14, 3.0), (15, 4.0)] {
+        at_place(mut v, 500 + index.to_u64(), 620.0 + 88.0 * col, 501.0) { mut v =>
+            picture_knob(mut v, m, x, index, catalog.BS_DRUM_PARAMS[index.to_u64()].name, "knob-cream-64", 72.0, 88.0, ink)
         }
     }
-    bs_knobs(mut v, m, x, 16.0, 650.0, 1048.0, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14])
+    bs_knobs(mut v, m, x, 16.0, 650.0, 1048.0, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15])
 }
