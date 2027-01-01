@@ -68,3 +68,70 @@ test "join preserves expression edits on a continuation and a note starting at t
         assert s.join_clips(id, right).is_none() && (s.clip_notes(right) ?? []).to_vec() == changed
     }
 }
+
+test "the first part of a clip is cut off by a range, and the held note goes on in the rest" {
+    let (s, id) = held_rig()
+    let first = s.split_range([2], 0.0, 2.0)
+    assert held_heard(s, first[0]) == "0.0+2.0:48 0.0+2.0:60" && held_heard(s, id) == REST
+}
+
+// What is heard from beat 2 on.
+priv const REST: str = "2.0+4.0:64 2.0+2.1:48 2.0+6.0:60 4.0+4.0:50"
+
+// The held notes, with two linked copies: one at beat 8, and the half from beat 4 on at beat 20.
+priv fn linked_rig() -> (Session, u32, u32, u32) {
+    let (s, id) = held_rig()
+    let copy = s.duplicate_linked([id])[0]
+    let late = s.duplicate_linked([copy])[0]
+    assert s.trim_start(late, 20.0)
+    (s, id, copy, late)
+}
+
+priv fn linked_to(s: Session, a: u32, b: u32) -> bool { s.link_of(a) is .Some(x) && x.is_some() && s.link_of(b) == .Some(x) }
+
+test "a linked clip split in a held note plays all of it, and the other copies stay as they were" {
+    let (s, id, copy, late) = linked_rig()
+    let before = s.project().to_owned()
+    let others = [c.clone() for c in before.clips if c.id != copy]
+    let right = s.split(copy, 12.0) ?? 0
+    assert held_heard(s, copy) == "8.0+4.0:48 8.0+4.0:60 10.0+2.0:64" && held_heard(s, right) == "12.0+4.0:50 12.0+4.0:60"
+    assert s.take_cut_free() && !s.take_cut_free()
+    assert [c.clone() for c in s.project().clips if c.id == id || c.id == late] == others && held_heard(s, id) == "0.0+4.1:48 0.0+8.0:60 2.0+4.0:64 4.0+4.0:50"
+    // Only the part with the rest of the note is independent.
+    assert linked_to(s, id, copy) && linked_to(s, id, late) && s.link_of(right) == .Some(.None)
+    assert s.set_clip_notes(right, []) && s.clip_notes(id) is .Some(xs) && xs.len() == 4
+    assert s.undo() && s.join_clips(copy, right) == .Some(copy) && s.project().clips == before.clips && s.undo()
+    assert s.undo() && s.project() == before
+}
+
+test "a linked clip stays linked where no heard note is cut" {
+    let (s, id, copy, late) = linked_rig()
+    // The long note begins before the part that this copy shows, and the other one ends with it.
+    let right = s.split(late, 22.0) ?? 0
+    assert held_heard(s, late) == "20.0+2.0:50" && held_heard(s, right) == "22.0+2.0:50" && s.link_of(right) == .Some(.None) && s.undo()
+    assert s.take_cut_free() && s.set_clip_notes(id, [notes.Note { start: 0.0, length: 8.0, pitch: 60 }, notes.Note { start: 4.0, length: 2.1, pitch: 50 }])
+    let tail = s.split(late, 22.0) ?? 0
+    assert linked_to(s, tail, id) && linked_to(s, late, id) && !s.take_cut_free() && linked_to(s, copy, id)
+}
+
+test "several linked clips are split at once, in every way, as one step" {
+    let (s, id, copy, late) = linked_rig()
+    let before = s.project().to_owned()
+    let whole = held_heard(s, copy)
+    let made = s.split_at([id, late], [2.0, 6.0, 22.0])
+    assert [held_heard(s, x) for x in made] == [
+        "0.0+2.0:48 0.0+2.0:60", "2.0+4.0:64 2.0+2.1:48 2.0+4.0:60 4.0+2.0:50", "6.0+2.0:60 6.0+2.0:50", "20.0+2.0:50", "22.0+2.0:50"
+    ]
+    assert [linked_to(s, x, copy) for x in made] == [true, false, false, true, false] && held_heard(s, copy) == whole
+    assert s.take_cut_free() && s.undo() && s.project() == before
+    // On two tracks at one beat.
+    assert s.move_clips([copy], -8.0, -1)
+    let moved = s.project().to_owned()
+    let halves = s.split_clips([id, copy], 2.0)
+    assert [held_heard(s, x) for x in halves] == [REST, REST]
+    assert s.take_cut_free() && s.undo() && s.project() == moved
+    // A range that begins with the clip leaves its id to the part after the cut.
+    let first = s.split_range([2], 0.0, 2.0)
+    assert linked_to(s, first[0], copy) && s.link_of(id) == .Some(.None) && held_heard(s, id) == REST
+    assert held_heard(s, copy) == "0.0+4.1:48 0.0+8.0:60 2.0+4.0:64 4.0+4.0:50" && s.undo() && s.project() == moved
+}

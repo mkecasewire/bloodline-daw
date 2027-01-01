@@ -304,6 +304,7 @@ pub fn Roll.show(mut r: Roll, xs: [notes.Note], start: f64, offset: f64, dur: f6
         return false
     }
     let .Some((list, picked, _)) = settled([(n, false) for n in xs]) else { return false }
+    let seen = r.zoom > 0.0 && r.sees(r.list)
     let moved = start - offset - r.origin
     let right = r.beat_at(r.grid_w())
     let grown = std.f64.abs(dur - (r.to - r.from)) > 0.000001 && r.left <= r.from + 0.000001 && right >= r.to - 0.000001
@@ -329,6 +330,7 @@ pub fn Roll.show(mut r: Roll, xs: [notes.Note], start: f64, offset: f64, dur: f6
             r.fit_time(if alone { r.from } else { std.f64.min(r.left, r.from) }, if alone { r.to } else { std.f64.max(right + moved, r.to) })
         }
         r.refit()
+        r.follow_notes(seen)
     } else {
         r.zoom = r.grid_w() / dur
         r.left = start
@@ -347,6 +349,25 @@ pub fn Roll.show_new(mut r: Roll, old: [notes.Note]) {
     let (low, high) = reach(new)
     r.top += (r.y_of(low) + r.y_of(high)) / 2.0 - (r.grid_h() - PITCH_H) / 2.0
     r.clamp()
+}
+
+// Whether a note that is heard can be seen, in the clip being edited or another one, wherever it is in time.
+priv fn Roll.sees(r: Roll, xs: [notes.Note]) -> bool {
+    r.heard(xs).any({ n => r.row_shows(n.pitch) })
+        || r.clips.view_of().any({ c => c.id != r.clip && c.list.any({ n => n.start + c.origin >= c.from && n.start + c.origin < c.to && r.row_shows(n.pitch) }) })
+}
+
+priv fn Roll.row_shows(r: Roll, pitch: i32) -> bool { r.y_of(pitch) > -PITCH_H && r.y_of(pitch) < r.grid_h() }
+
+priv fn Roll.heard(r: Roll, xs: [notes.Note]) -> Vec<notes.Note> { [n for n in xs if n.start + r.origin >= r.from - 0.000001 && n.start + r.origin < r.to] }
+
+// Scrolls up or down to the nearest note if the notes were in view before a change and none is now.
+priv fn Roll.follow_notes(mut r: Roll, seen: bool) {
+    if !seen || r.sees(r.list) { return }
+    let middle = (r.grid_h() - PITCH_H) / 2.0
+    let by = std.f64.INFINITY
+    for n in r.heard(r.list) { if (r.y_of(n.pitch) - middle).abs() < by.abs() { by = r.y_of(n.pitch) - middle } }
+    if by.is_finite() { r.top += by; r.clamp() }
 }
 
 /// The next list to show is another one, so it is shown whole.
@@ -808,6 +829,7 @@ fn Roll.preview(mut r: Roll, move xs: Vec<(notes.Note, bool)>) -> bool {
 fn Roll.finish(mut r: Roll, before: Vec<notes.Note>) {
     let stretched = std.mem.replace(mut r.stretched, [])
     if r.list == before { return }
+    r.follow_notes(r.sees(before))
     if r.made_clip != r.clip && r.made.is_some() { r.made_rest = r.take_rest() }
     r.made = .Some(r.list.clone())
     r.made_clip = r.clip

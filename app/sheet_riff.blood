@@ -9,6 +9,8 @@ pub struct RiffSheet {
     capo: u8 = 0
     first: u64 = 0
     message: str = ""
+    // Escape has asked whether the chosen strings may go.
+    asked: bool = false
 }
 
 /// Controls in Write as tablature.
@@ -87,8 +89,18 @@ priv fn print_riff(mut m: Model, save: bool) {
 
 priv fn on_riff(mut m: Model, msg: RiffMsg) {
     if m.riff_sheet.notes.is_empty() { return }
+    if std.mem.replace(mut m.riff_sheet.asked, false) { m.riff_sheet.message = "" }
     if msg is .Print | .Save { print_riff(mut m, msg is .Save); return }
     edit_riff(mut m.riff_sheet, msg)
+}
+
+// Asks once before the panel closes and the strings chosen by hand are gone. False if it may close.
+priv fn ask_strings(mut m: Model) -> bool {
+    if !(m.menu is .HearNotes) || m.riff_sheet.asked || !(m.riff_sheet.notes.any({ n => n.pin > 0 })) { return false }
+    m.riff_sheet.asked = true
+    m.riff_sheet.message = "Closing drops the strings that you chose. Press Escape or Close again, or save first."
+    m.stale = true
+    true
 }
 
 priv fn edit_riff(mut r: RiffSheet, msg: RiffMsg) {

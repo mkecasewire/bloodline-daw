@@ -427,6 +427,8 @@ priv fn draw_change_setting(mut v: ui.View<Msg>, names: NoteNames, c: Changing, 
             v.on_key(.Left, ui.Mods {}, ask_change(.Step { index: i, up: false }))
             v.on_key(.Down, ui.Mods {}, ask_change(.Step { index: i, up: false }))
             if switch { return }
+            // As the line at the bottom says. A double click sets the slider back.
+            v.on_key(.Enter, ui.Mods {}, Msg.Roll { msg: .Apply })
             v.on_input(|move e| {
                 let at = e.x.to_f64() / CHANGE_BAR_W
                 match e.kind {

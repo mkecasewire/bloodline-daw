@@ -4576,9 +4576,12 @@ let instrument = null
 
 function chooseInstrument(folder) {
   const input = Object.assign(document.createElement('input'), { type: 'file', multiple: true, webkitdirectory: folder })
+  // Meanwhile another instrument can be opened, in the page or in a window, which this file is not for.
+  const place = () => ui.exports.app_sampled_place(ui.handle)
+  const wanted = place()
   input.onchange = () => {
     const files = [...input.files]
-    if (files.length) enqueue(async () => openInstrument(await openZip(files)))
+    if (files.length) enqueue(async () => openInstrument(await openZip(files), () => place() === wanted))
   }
   input.click()
 }
@@ -4627,11 +4630,12 @@ async function openTuning(files) {
   ui.wake()
 }
 
-async function openInstrument(files) {
+async function openInstrument(files, stillWanted = () => true) {
   status('Reading the instrument…')
   try {
     const { name, kind, data, frames, source } = await readInstrument(files)
     const { exports, handle } = ui
+    if (!stillWanted()) throw new Error('Another instrument was opened while the file was read. Choose the file again.')
     if (lend(exports, [new TextEncoder().encode(name), data], (...slices) => exports.app_sampled_open(handle, kind, ...slices, frames))) {
       instrument = source
     }

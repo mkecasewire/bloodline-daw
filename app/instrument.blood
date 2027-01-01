@@ -79,7 +79,7 @@ priv fn instrument_command(mut m: Model, msg: InstrumentMsg) {
     match msg {
         .Open { .. } | .SixFile { .. } => {}
         .Choose { kind } => {
-            if kind == catalog.SAMPLED { m.menu = .Sampled; return }
+            if kind == catalog.SAMPLED { sampled_command(mut m, .Open); return }
             if d.device == 0 { apply_sound(mut m, d, kind, first_offered(kind)) }
             else if m.song.device(d.device) is .Some(x) && x.kind != kind { replace_instrument(mut m, d, kind, first_offered(kind)) }
         }
@@ -604,8 +604,8 @@ priv fn sample_menu(mut v: ui.View<Msg>, m: Model, page: u64) {
     let rows = end - first + (if first > 0 { 1 } else { 0 }) + (if end < m.files.len() { 1 } else { 0 }) + 1
     let w = 260.0
     let h = rows.to_f64() * ITEM_H
-    // An instrument has its files at the left edge, the room effect a button above its settings.
-    let (left, top): (f64, f64) = if d.instrument { (8.0, m.dock_top() + m.editor_h() - 34.0 - h) } else { (m.w - 150.0 - w, std.f64.max(8.0, m.dock_top() + TABS_H - h)) }
+    // A window has its button on top, an instrument has its files at the left edge, the room effect a button above its settings.
+    let (left, top): (f64, f64) = if m.face.front { (SAMPLE_FACE_X, SAMPLE_FACE_Y - 4.0) } else if d.instrument { (8.0, m.dock_top() + m.editor_h() - 34.0 - h) } else { (m.w - 150.0 - w, std.f64.max(8.0, m.dock_top() + TABS_H - h)) }
     panel(mut v, m, left, top, w, h) { mut v =>
         if first > 0 { item(mut v, "prev", "Previous files", w, false, Msg.Open { menu: .Instrument { menu: .Samples { page: page - 1 } } }) }
         for i in first..end {

@@ -1,7 +1,8 @@
 // The Windows build for a release: builder.json, but signed with Azure Artifact Signing and with files for the updater.
 // Only .github/workflows/windows-release.yml uses it. Everything else keeps builder.json, which signs nothing.
+const { basename } = require('node:path')
 const unsigned = require('../builder.json')
-const { sign } = require('./sign.cjs')
+const { ADOPTED, sign } = require('./sign.cjs')
 
 // tools/windows_sign.ps1 reads them too.
 const SETTINGS = ['WINDOWS_SIGNING_ENDPOINT', 'WINDOWS_SIGNING_ACCOUNT', 'WINDOWS_SIGNING_PROFILE', 'WINDOWS_SIGNING_PUBLISHER']
@@ -18,8 +19,8 @@ function signed(env) {
     publish: { provider: 'generic', url: 'https://github.com/mkecasewire/bloodline-daw/releases/download/app/' },
     win: {
       ...win,
-      // Only .exe files are signed. This one is electron-builder's, not ours.
-      signExts: ['!elevate.exe'],
+      // These suffixes and every .exe are candidates. The hook checks the full path.
+      signExts: ADOPTED.map(file => basename(file)),
       // Not azureSignOptions: that installs the newest TrustedSigning module during the build, whatever it is.
       signtoolOptions: {
         sign,
@@ -33,3 +34,4 @@ function signed(env) {
 
 module.exports = () => signed(process.env)
 module.exports.signed = signed
+module.exports.ADOPTED = ADOPTED

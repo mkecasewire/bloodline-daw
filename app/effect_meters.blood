@@ -43,7 +43,8 @@ pub struct EffectMeters {
 
 /// Asks the host to measure the effect that is open now, or to say where an open Sampler or Granular plays.
 pub fn Model.check_watch(mut m: Model) {
-    let open = if m.ears.device != 0 { m.ears.device } else if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.on && (if d.instrument { has_sample_view(x.kind) } else { catalog.is_effect(x.kind) }) { x.id } else { 0u32 }
+    let open = if m.ears.device != 0 { m.ears.device } else if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.on && (if d.instrument { has_sample_view(x.kind) } else { catalog.is_effect(x.kind) }) { x.id }
+        else if m.song.device(m.face.device) is .Some(x) && x.on && has_sample_view(x.kind) { x.id } else { 0u32 }
     if open == m.effect_meters.device { return }
     m.effect_meters = EffectMeters { device: open }
     m.learning = NoiseLearning {}

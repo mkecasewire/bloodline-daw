@@ -898,6 +898,7 @@ const CALLS = {
     app_tuning_file: ['h', 'text', 'scala', 'scala'],
     app_sampled_needs: ['h', 'out8'],
     app_sampled_twin: ['h', 'id', 'id'],
+    app_sampled_place: ['h'],
     app_sampled_add: ['h', 'ids', 'out64'],
     app_recordings_wanted: ['h'],
     app_recordings_open: ['h', 'text'],
