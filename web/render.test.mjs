@@ -97,6 +97,125 @@ test('an empty canvas is taken off the page and comes back with something to sho
   assert.deepEqual(shown(false), [false, true, false, false])
   over.calls.length = 0
   assert.deepEqual(shown(true), [false, true, true, true])
-  assert(over.calls.some(([name]) => name === 'fillRect'), 'the menu is painted')
+  assert.equal(over.calls.some(([name]) => name === 'fillRect'), true, 'the menu is painted')
   assert.deepEqual(shown(false), [false, true, false, false])
+})
+
+/** A canvas context that records property writes as well as method calls. */
+function trackingInk(letter = 5) {
+  const calls = []
+  const sets = {}
+  const target = {
+    canvas: { style: {} }, calls, sets,
+    measureText: (text) => ({
+      width: letter * text.length,
+      actualBoundingBoxLeft: -1, actualBoundingBoxAscent: 8, actualBoundingBoxRight: letter * text.length, actualBoundingBoxDescent: 2,
+      fontBoundingBoxAscent: 10, fontBoundingBoxDescent: 3,
+    }),
+  }
+  return new Proxy(target, {
+    get: (own, name) => own[name] ?? ((...args) => { calls.push([name, ...args]) }),
+    set: (own, name, value) => {
+      sets[name] = (sets[name] ?? 0) + 1
+      own[name] = value
+      return true
+    },
+  })
+}
+
+function encodeHalf(value) {
+  const f32 = new Float32Array([value])
+  const u32 = new Uint32Array(f32.buffer)[0]
+  const sign = (u32 >>> 16) & 0x8000
+  const exp = ((u32 >>> 23) & 0xff) - 127 + 15
+  const frac = (u32 >>> 13) & 0x03ff
+  if (value === 0) return sign
+  if (exp <= 0) return sign
+  if (exp >= 31) return sign | 0x7c00
+  return sign | (exp << 10) | frac
+}
+
+function makeQuad({ x = 0, y = 0, w = 20, h = 10, clip = [0, 0, 0, 0], fill = [1, 0, 0, 1], border = 0, borderInk = [1, 0, 0, 1] }) {
+  const buf = new ArrayBuffer(STRIDE.quad)
+  const d = new DataView(buf)
+  ;[x, y, w, h].forEach((v, k) => d.setFloat32(QUAD.rect + 4 * k, v, true))
+  ;[0, 1, 2, 3].forEach((k) => d.setFloat32(QUAD.clip + 4 * k, clip[k], true))
+  ;[0, 1, 2, 3].forEach((k) => d.setUint16(QUAD.fill + 2 * k, encodeHalf(fill[k]), true))
+  ;[0, 1, 2, 3].forEach((k) => d.setUint16(QUAD.secondInk + 2 * k, encodeHalf(borderInk[k]), true))
+  d.setUint16(QUAD.border, encodeHalf(border), true)
+  return new Uint8Array(buf)
+}
+
+test('consecutive text runs reuse font, alignment, baseline and fillStyle', () => {
+  const target = trackingInk()
+  labels(target, [
+    run('One', 60, { y: 10 }),
+    run('Two', 60, { y: 30 }),
+    run('Three', 60, { y: 50 }),
+    run('Four', 60, { y: 70, ink: 'rgba(255,0,0,1)' }),
+  ], 500, 500, 1)
+  assert.equal(target.calls.filter(([name]) => name === 'fillText').length, 4)
+  assert.equal(target.sets.font, 1)
+  assert.equal(target.sets.textAlign, 1)
+  assert.equal(target.sets.textBaseline, 1)
+  assert.equal(target.sets.fillStyle, 2)
+})
+
+test('empty, transparent and clipped-out text runs are skipped without changing state', () => {
+  const target = trackingInk()
+  labels(target, [
+    run('', 60),
+    run('Hidden', 60, { ink: 'rgba(0,0,0,0)' }),
+    run('Clear', 60, { ink: 'transparent' }),
+    run('Outside', 60, { x: 200, bounds: [0, 0, 50, 50] }),
+    run('Visible', 60, { x: 10, bounds: [0, 0, 50, 50] }),
+  ], 500, 500, 1)
+  const drawn = target.calls.filter(([name]) => name === 'fillText').map(([, text]) => text)
+  assert.deepEqual(drawn, ['Visible'])
+  assert.equal(target.sets.font, 1)
+  assert.equal(target.sets.fillStyle, 1)
+})
+
+test('plain quads skip clipped-out draws and transparent borders and reuse identical fillStyle', async (t) => {
+  set(t, 'location', { search: '' })
+  const back = trackingInk()
+  const canvas = { getContext: () => back, cloneNode: () => canvas, replaceWith() {} }
+  const [, draw] = await renderer(canvas, () => {})
+  const parts = [
+    makeQuad({ x: 200, y: 0, w: 10, h: 10, clip: [0, 0, 50, 50], fill: [1, 0, 0, 1] }),
+    makeQuad({ x: 0, y: 0, w: 10, h: 10, fill: [1, 0, 0, 1], border: 1, borderInk: [1, 0, 0, 1] }),
+    makeQuad({ x: 12, y: 0, w: 10, h: 10, fill: [1, 0, 0, 1], border: 1, borderInk: [0, 0, 0, 0] }),
+  ]
+  const quads = new Uint8Array(parts.length * STRIDE.quad)
+  parts.forEach((p, i) => quads.set(p, i * STRIDE.quad))
+  draw({ quads, count: parts.length, clips: new Uint8Array(0), clipCount: 0, strokes: new Uint8Array(0), strokeCount: 0, runs: [] }, 500, 500, 1)
+  assert.equal(back.sets.fillStyle, 1)
+  assert.equal(back.calls.filter(([name]) => name === 'fillRect').length, 6)
+})
+
+test('consecutive plain line strokes reuse strokeStyle, lineWidth and lineCap', async (t) => {
+  set(t, 'location', { search: '' })
+  const { NO_CLIP, STROKE, STROKE_KIND } = await import('./blood-ui/abi.js')
+  const back = trackingInk()
+  const canvas = { getContext: () => back, cloneNode: () => canvas, replaceWith() {} }
+  const [, draw] = await renderer(canvas, () => {})
+  const strokes = new Uint8Array(3 * STRIDE.stroke)
+  const d = new DataView(strokes.buffer)
+  for (let i = 0; i < 3; i++) {
+    const p = i * STRIDE.stroke
+    d.setUint32(p + STROKE.meta, NO_CLIP, true)
+    d.setUint32(p + STROKE.meta + 12, STROKE_KIND.line, true)
+    d.setFloat32(p + STROKE.ctrl, 10, true)
+    d.setFloat32(p + STROKE.ctrl + 4, 10 + i * 10, true)
+    d.setFloat32(p + STROKE.endW, 50, true)
+    d.setFloat32(p + STROKE.endW + 4, 10 + i * 10, true)
+    d.setFloat32(p + STROKE.endW + 8, 1, true)
+    d.setUint16(p + STROKE.arc + 2, encodeHalf(1), true)
+    ;[1, 0, 0, 1].forEach((v, k) => d.setUint16(p + STROKE.ink + 2 * k, encodeHalf(v), true))
+  }
+  draw({ quads: new Uint8Array(0), count: 0, clips: new Uint8Array(0), clipCount: 0, strokes, strokeCount: 3, runs: [] }, 500, 500, 1)
+  assert.equal(back.calls.filter(([name]) => name === 'stroke').length, 3)
+  assert.equal(back.sets.strokeStyle, 1)
+  assert.equal(back.sets.lineWidth, 1)
+  assert.equal(back.sets.lineCap, 1)
 })

@@ -447,6 +447,8 @@ function createQuadPainter(ctx, frame, data, fbClipCount, field, pointerFocus, s
     }
     if (![cx, cy, cw, ch].every(Number.isFinite)) return false
     if (cx === 0 && cy === 0 && cw === 0 && ch === 0) cx = cy = -(cw = ch = 1e9) / 2 // no clip
+    // Bloodline: skip plain quads clipped entirely out before decoding colours or changing fillStyle.
+    if (x >= cx + cw || x + w <= cx || y >= cy + ch || y + h <= cy) return true
     const fill = (l, t, r, b) => {
       l = Math.max(l, cx); t = Math.max(t, cy); r = Math.min(r, cx + cw); b = Math.min(b, cy + ch)
       if (r > l && b > t) ctx.fillRect(l, t, r - l, b - t)
@@ -457,11 +459,14 @@ function createQuadPainter(ctx, frame, data, fbClipCount, field, pointerFocus, s
     fill(x, y, x + w, y + h)
     const edge = Math.min(finiteNonNeg(half(p + QUAD.border)), w / 2, h / 2)
     if (edge > 0) {
-      ctx.fillStyle = lastInk = ink(p + QUAD.secondInk)
-      fill(x, y, x + w, y + edge)
-      fill(x, y + h - edge, x + w, y + h)
-      fill(x, y + edge, x + edge, y + h - edge)
-      fill(x + w - edge, y + edge, x + w, y + h - edge)
+      const edgeCss = ink(p + QUAD.secondInk)
+      if (edgeCss !== 'transparent') {
+        if (edgeCss !== lastInk) ctx.fillStyle = lastInk = edgeCss
+        fill(x, y, x + w, y + edge)
+        fill(x, y + h - edge, x + w, y + h)
+        fill(x, y + edge, x + edge, y + h - edge)
+        fill(x + w - edge, y + edge, x + w, y + h - edge)
+      }
     }
     return true
   }
@@ -582,12 +587,14 @@ export function drawQuads2d(ctx, frame, width, height, scale, layer = 'all', cle
   const passes = layer === 'base' ? [false] : layer === 'overlay' ? [true] : [false, true]
   if (wantBand >= 0) {
     for (const wantOverlay of passes) {
+      let drew = false
       for (let i = 0; i < count; i++) {
         const p = STRIDE.quad * i
         const flags = data.getUint32(p + QUAD.flags, true)
         if (((flags & QUAD_OVERLAY) !== 0) !== wantOverlay) continue
         if (flagBand(flags) !== wantBand || !instClipOk(flags, fbClipCount)) continue
-        drawOne(p, flags)
+        drawOne(p, flags, drew)
+        drew = true
       }
     }
     return
@@ -602,15 +609,17 @@ export function drawQuads2d(ctx, frame, width, height, scale, layer = 'all', cle
       const start = wantOverlay ? part.baseCount : 0
       for (let i = 0; i < layerCount; i++) {
         const p = order[start + i]
-        drawOne(p, data.getUint32(p + QUAD.flags, true))
+        drawOne(p, data.getUint32(p + QUAD.flags, true), i > 0)
       }
     } else {
+      let drew = false
       for (let i = 0; i < count; i++) {
         const p = STRIDE.quad * i
         const flags = data.getUint32(p + QUAD.flags, true)
         if (((flags & QUAD_OVERLAY) !== 0) !== wantOverlay) continue
         if (!instClipOk(flags, fbClipCount) || ((field || pointerFocus) && isSuppressedQuad(data, p, field, pointerFocus))) continue
-        drawOne(p, flags)
+        drawOne(p, flags, drew)
+        drew = true
       }
     }
   }
@@ -725,7 +734,14 @@ function fillSector(ctx, x, y, r, a0, a1, ccw) {
 //   semicircles separately, which can leave a sub-pixel AA seam on translucent ink or overlap on
 //   degenerate, tight-curvature (e.g. hw > r), or self-overlapping curves.
 function createStrokePainter(ctx, frame, data, fbClipCount, scale) {
-  return function drawOne(p) {
+  // Bloodline: reuse stroke state across consecutive plain lines.
+  let lastStroke = null, lastWidth = -1, lastCap = null
+  return function drawOne(p, goesOn = false) {
+    if (!goesOn) {
+      lastStroke = null
+      lastWidth = -1
+      lastCap = null
+    }
     const clipIx = data.getUint32(p + STROKE.meta, true)
     if (!strokeClipOk(clipIx, fbClipCount)) return
     const kind = data.getUint32(p + STROKE.meta + 12, true)
@@ -819,9 +835,11 @@ function createStrokePainter(ctx, frame, data, fbClipCount, scale) {
       const [x, y, w, h] = c ? c.rect : [0, 0, 0, 0], room = hw + 1 / scale
       const within = Math.min(x0, x1) - room >= x && Math.max(x0, x1) + room <= x + w && Math.min(y0, y1) - room >= y && Math.max(y0, y1) + room <= y + h
       if (within && !c?.radii || w === 0 && h === 0 && x === 0 && y === 0) {
-        ctx.strokeStyle = col
-        ctx.lineWidth = hw * 2
-        ctx.lineCap = 'butt'
+        // Bloodline: reuse stroke state across consecutive plain lines.
+        if (col !== lastStroke) ctx.strokeStyle = lastStroke = col
+        const lw = hw * 2
+        if (lw !== lastWidth) ctx.lineWidth = lastWidth = lw
+        if (lastCap !== 'butt') ctx.lineCap = lastCap = 'butt'
         ctx.beginPath()
         ctx.moveTo(x0, y0)
         ctx.lineTo(x1, y1)
@@ -829,6 +847,9 @@ function createStrokePainter(ctx, frame, data, fbClipCount, scale) {
         return
       }
     }
+    lastStroke = null
+    lastWidth = -1
+    lastCap = null
     ctx.save()
     try {
       reset2dPaintState(ctx)
@@ -1220,7 +1241,7 @@ export async function renderer(back, fail, overlay = null, problems) { // Bloodl
       }
       const emitStrokes = (sOrder, start, n) => {
         for (let k = 0; k < n; k++) {
-          drawStroke(sOrder ? sOrder[start + k] : (start + k) * STRIDE.stroke)
+          drawStroke(sOrder ? sOrder[start + k] : (start + k) * STRIDE.stroke, k > 0)
         }
       }
       if (!sTotal && !hasRuns) {
@@ -1358,7 +1379,11 @@ export async function renderer(back, fail, overlay = null, problems) { // Bloodl
       [ctx, !targets?.baseInk || !whole.baseInterleave], [targets?.baseInk, true],
       [ovCtx, hasOv && !whole.ovInterleave], [targets?.overlayInk, whole.ovInterleave || scanRuns(frame.runs, true).count > 0],
     ])
-    if (ovCtx) for (const ink of inks) if (ink.canvas.style) ink.canvas.style.display = used.get(ink) ? '' : 'none'
+    // Bloodline: avoid restyling unchanged canvas display values every frame.
+    if (ovCtx) for (const ink of inks) if (ink.canvas.style) {
+      const next = used.get(ink) ? '' : 'none'
+      if (ink.canvas.style.display !== next) ink.canvas.style.display = next
+    }
     if (!ovCtx) return paintFrame(frame, w, h, scale, targets, whole)
     // The focus belongs to one of the layers, and opening a menu leaves the page as it was.
     const keyOf = (overlay, used, interleave) => JSON.stringify([
@@ -1433,9 +1458,21 @@ function fitsIn(ink, font, text, tx, ty, room, narrow, { align, x, y, w, h, boun
   return (cx === 0 && cy === 0 && cw === 0 && ch === 0) || (left >= cx && top >= cy && right <= cx + cw && bottom <= cy + ch)
 }
 
+// Bloodline: reuse text state and alignment lookup across consecutive runs.
+const ALIGNS = ['left', 'center', 'right']
+function resetTextState(state) {
+  state.font = null
+  state.align = null
+  state.baseline = null
+  state.fill = null
+}
+function isTransparentInk(fill) {
+  return fill === 'transparent' || (typeof fill === 'string' && fill.endsWith(',0)'))
+}
+
 // Bloodline: of a text with this mark, only what stands before it is drawn, where it stands in the whole text.
 const PART = '\u0002'
-function paintPart(ink, r, scale) {
+function paintPart(ink, r, scale, state = null) {
   const text = r.text.replace(PART, '')
   const font = ink.font = (FACES[r.face] ?? FACES[0]).replace('{s}', String(r.size))
   const narrow = narrowing(ink, font, r.size)
@@ -1447,21 +1484,47 @@ function paintPart(ink, r, scale) {
   // Arabic and Hebrew begin at the right.
   ink.rect(/[\u0590-\u08ff]/.test(text) ? left + whole - part : left, r.y, part, r.h)
   ink.clip()
-  paintRun(ink, { ...r, text }, scale)
+  paintRun(ink, { ...r, text }, scale, null)
   ink.restore()
+  if (state) resetTextState(state)
 }
 
 // The canvas is in the state of `reset2dPaintState`.
-function paintRun(ink, r, scale) {
+function paintRun(ink, r, scale, state = null) {
   if (!hasRunBox(r)) return
-  if (r.text.charCodeAt(0) === 3) return paintPicture(ink, r) // Bloodline
-  if (r.text.includes(PART)) return paintPart(ink, r, scale)
+  // Bloodline: skip empty text runs.
+  if (r.text.length === 0) return
+  if (r.text.charCodeAt(0) === 3) {
+    if (state) resetTextState(state)
+    return paintPicture(ink, r) // Bloodline
+  }
+  if (r.text.includes(PART)) return paintPart(ink, r, scale, state)
   const { text, face, size, scaleY = 1, align, ink: fill, x, y, w, h, bounds, radii } = r
+  // Bloodline: skip zero-alpha text runs and runs clipped wholly out before changing font or measuring.
+  if (isTransparentInk(fill)) return
+  const [cx, cy0, cw, ch] = bounds
+  if (!(cx === 0 && cy0 === 0 && cw === 0 && ch === 0)) {
+    if (!Number.isFinite(cx) || !Number.isFinite(cy0) || !(cw > 0 && ch > 0)) return
+    if (x >= cx + cw || x + w <= cx || y >= cy0 + ch || y + h <= cy0) return
+  }
   const font = (FACES[face] ?? FACES[0]).replace('{s}', String(size))
-  ink.font = font
-  ink.textAlign = ['left', 'center', 'right'][align] ?? 'left'
-  ink.textBaseline = 'alphabetic'
-  ink.fillStyle = fill
+  const alignName = ALIGNS[align] ?? 'left'
+  if (!state || state.font !== font) {
+    ink.font = font
+    if (state) state.font = font
+  }
+  if (!state || state.align !== alignName) {
+    ink.textAlign = alignName
+    if (state) state.align = alignName
+  }
+  if (!state || state.baseline !== 'alphabetic') {
+    ink.textBaseline = 'alphabetic'
+    if (state) state.baseline = 'alphabetic'
+  }
+  if (!state || state.fill !== fill) {
+    ink.fillStyle = fill
+    if (state) state.fill = fill
+  }
   const tx = x + (align & 3) * w / 2
   const cy = Math.floor((y + h / 2 + baseline(ink, font)) * scale + 0.01) / scale
   // Bloodline: a clip costs more than the text, so only a text that does not fit gets one.
@@ -1499,7 +1562,8 @@ function paintRunBand(ink, list, scale) {
   if (!list || !list.length) return
   ink.setTransform(scale, 0, 0, scale, 0, 0)
   reset2dPaintState(ink)
-  for (const r of list) paintRun(ink, r, scale)
+  const state = { font: null, align: null, baseline: null, fill: null }
+  for (const r of list) paintRun(ink, r, scale, state)
 }
 
 // Paints decoded text runs. `layer` selects `'all'` (base then overlay), `'base'`, or `'overlay'`.
@@ -1513,8 +1577,9 @@ export function labels(ink, runs, width, height, scale, layer = 'all', clear = t
   const wantBand = parseBandFilter(band)
   if (wantBand === -2 || !runs || !runs.length) return
   reset2dPaintState(ink)
+  const state = { font: null, align: null, baseline: null, fill: null }
   const passes = layer === 'base' ? [false] : layer === 'overlay' ? [true] : [false, true]
-  const paint = r => paintRun(ink, r, scale)
+  const paint = r => paintRun(ink, r, scale, state)
   for (const wantOverlay of passes) {
     if (wantBand >= 0) {
       for (const r of runs) {

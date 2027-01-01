@@ -1341,8 +1341,11 @@ export async function start(opts = {}) {
     height = nextH
     scale = nextS
     for (const canvas of surface.querySelectorAll('canvas:not([data-own-size])')) {
-      canvas.width = Math.round(scale === pixels ? width * scale : box.width * pixels)
-      canvas.height = Math.round(scale === pixels ? height * scale : box.height * pixels)
+      // Bloodline: assigning the same width/height still resets and clears the canvas backing store.
+      const cw = Math.round(scale === pixels ? width * scale : box.width * pixels)
+      const ch = Math.round(scale === pixels ? height * scale : box.height * pixels)
+      if (canvas.width !== cw) canvas.width = cw
+      if (canvas.height !== ch) canvas.height = ch
     }
     send(ev.resize, 0, Math.round(width * 16), Math.round(height * 16))
   }
