@@ -10,9 +10,14 @@
 | Licence | MIT, for the code and for the weights. The weights of its audio encoder come from PupuM2D, also MIT. Selling and passing on are allowed; both notices must come along. What it was trained on is not said |
 | Small model | 444 million numbers: about 850 MB with 16 bits each |
 | Large model | 4 GB. On an M5 Max a song of three and a half minutes takes an hour. **Not offered** |
-| Small model, speed | on an M5 Max about a minute a song (somebody's MLX version), on four processor cores without a graphics card about 22 minutes for four minutes of music (one report) |
-| Memory | about 4 GB of graphics memory at 16 bits by its authors; 5.3 GB was seen on the Mac |
-| Our own numbers | on four busy processor cores on Linux, in Electron: 45 to 100 seconds for each piece, so most of an hour or more for a song of four minutes, and up to 7 GB of memory. No graphics card was tried |
+| Windows 11, RTX 4070 Super | Four minutes of music took 3 min 36 s. Graphics memory use rose from 1.6 to 10.6 GB, about 9 GB for the model. A card with 8 GB may run out, in which case the processor takes over |
+| Windows 11, Ryzen 7 7800X3D | About 28 seconds a piece. That puts a four-minute song at about 30 minutes on a fast processor, estimated from four pieces |
+| Linux, four busy processor cores in Electron | 45 to 100 seconds a piece and up to 7 GB of memory. A four-minute song can take an hour or more |
+
+The [Windows measurements](https://github.com/mkecasewire/bloodline/pull/1112#issuecomment-8270338499) also show why the parts need checking separately.
+The four parts added up to the song even when most of the drums went into the bass and the rest.
+With DirectML, disabling graph optimisation for `separator.onnx` brought the drum score from −2.9 dB to 15.9 dB,
+matching the processor on the same 12 seconds. The encoder keeps its usual settings.
 
 ## Parts
 
@@ -65,8 +70,20 @@ In a browser, in an older program, on a Mac with an Intel processor and before m
   `stem-fission/` in the folder of the data. A file is called `.part` until its sum is right. Each start of the program reads the sums once more before the first piece.
 - The files are two networks. The encoder takes `mel` `[1, 1, 800, 128]` and gives `features` `[1, 800, 25, 1024]`. The separator takes these and `spec_in`
   `[1, 4, 801, 1025]` and gives `masks` `[1, 16, 801, 1025]`, all with 16 bits.
-- `desktop/unmix-worker.cjs` calculates in one way: `dml` on Windows, `coreml` on a Mac, `webgpu` on Linux. If that fails, a new process tries `cpu`.
-  What worked is kept in `way.txt` beside the model; deleting the model forgets it. After a minute without a piece the process ends.
+- `desktop/unmix-worker.cjs` uses `dml` on Windows, `coreml` on a Mac and `webgpu` on Linux. Before trusting a graphics card,
+  the program gives it a fixed test piece and compares values from all four parts with the processor's answers.
+  If the answers are too far off, the card fails or a piece takes more than two minutes on the card, a new process tries `cpu`.
+  After a minute without a piece the process ends. A build with no reference uses only the processor.
+- `desktop/unmix-probe.cjs` analyses eight seconds of generated hits, bass and chords with the same `unmix.wasm` as the page.
+  It checks 64 times and four frequency bins in each of 16 planes. A mean absolute error above 0.025 in any plane rejects
+  the card. Check this tolerance on real hardware before release.
+- To prepare a release, use Node 24, run `npm ci` in `desktop/` and `node tools/build.mjs unmix` at the root.
+  With the four downloaded model files in one folder, run `node desktop/unmix-reference.mjs <model-folder> --write`.
+  This verifies the files and writes 4,096 processor values to `desktop/unmix-expected.cjs`. Include that file in the build.
+  Check the card with `node desktop/unmix-reference.mjs <model-folder> dml` on Windows, substituting `coreml` on macOS
+  or `webgpu` on Linux.
+- `way.txt` beside the model remembers the choice with the ONNX Runtime version, model checksum and settings version.
+  A change to any of these or an old file with only the choice calls for a fresh check. Deleting the model forgets the choice.
 - **ONNX Runtime reports to Microsoft** in its official builds. `ORT_DISABLE_TELEMETRY=1` stops that and must stay.
 - On the processor two things were needed, explained in the worker: without the sizes of the inputs a piece takes 7 GB and not over 12, and on Linux
   the library must not get its memory from Electron, which refuses blocks above 1 GiB.

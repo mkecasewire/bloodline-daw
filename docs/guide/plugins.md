@@ -14,7 +14,7 @@ Windows, Mac and Linux. The installed Bloodline program includes the companion a
    is narrow). The page **Plugins** of the **Preferences** opens too. The first time, click
    **Download…** there, save the file from the page that opens and open it.
    After that, the button opens it, and says **Companion on** once it is connected. If you move the file, open it
-   once yourself again. Your computer may warn that it doesn’t know the program, because it isn’t signed.
+   once yourself again. Your computer may warn that it doesn’t know the program yet.
    On a Mac and on Linux the first start takes a step more: see **On a Mac** and **On Linux** below.
 2. If the browser asks, allow Bloodline to open the companion and to reach apps on
    this computer. If it stays missing, check that it’s running and click **Look again**.
