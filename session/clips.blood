@@ -153,11 +153,12 @@ priv fn shift(p: Project, mut group: Vec<Clip>, beats: f64, tracks: i64) -> bool
 }
 
 /// The clips as `move_clips` would leave them, in the order of the song, which stays as it is. Empty for bad numbers, and where
-/// a lock or a frozen track could refuse the move.
+/// a lock or a frozen track could refuse the move. An open gesture may have moved them already: this counts from where it began.
 pub fn Session.landing(s: Session, ids: [u32], beats: f64, tracks: i64) -> Vec<Clip> {
     if !beats.is_finite() || s.p.clips.view_of().any({ c => c.locked.is_some() }) || s.p.tracks.view_of().any({ t => t.frozen.is_some() || lock_over(s.p, t.id) != 0 }) { return [] }
-    let group = picked(s.p, ids)
-    if !group.is_empty() { let _ = shift(s.p, mut group, beats, tracks) }
+    let from: view Project = if s.base is .Some(b) { b } else { s.p }
+    let group = picked(from, ids)
+    if !group.is_empty() { let _ = shift(from, mut group, beats, tracks) }
     group
 }
 

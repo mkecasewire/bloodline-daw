@@ -367,20 +367,27 @@ priv fn drag_to(mut m: Model, t: Touch) {
     d.moved = true
     if reached && d.grab is .Header { .. } | .Cell { .. } { m.carry_over() }
     // Something else ended the gesture, so there is nothing left to drag.
+    let lifting = d.grab is .Header { .. } && !m.lifted.is_empty()
     m.lifted.clear()
-    if !m.song.restart() { return }
+    // The place that the song was told last stays meanwhile; see `tell_lifted`.
+    if !(if lifting { m.song.in_gesture() } else { m.song.restart() }) { return }
+    if !lifting { m.lift_pace.told = m.clock.now }
+    m.lift_pace.moved = m.clock.now
     if !m.is_writing() { m.follow_paused = true }
     apply(mut m, d, t)
     m.drag = .Some(move d)
 }
 
-// The project is as it was at the press. Moves it to where the pointer is now.
+// The project is as it was at the press, or has the place that `tell_lifted` gave clips. Moves it to where the pointer is now.
 priv fn apply(mut m: Model, d: Drag, t: Touch) {
     let by = m.beat_at(t.x) - d.beat
     match d.grab {
         .Detail { clip } => if m.beat_marks { m.drag_mark(clip, d, t) }
         .ChordPad { .. } => if !m.over_pads(t.x, t.y) { m.lift_chord_pad() }
-        .Header { clip } => if m.launch.open { m.picked = d.picked.clone() } else if !clip_to_sampler(m, d, t) { move_clips(mut m, d, clip, t, false) }
+        .Header { clip } => if m.launch.open || clip_to_sampler(m, d, t) {
+            let _ = m.song.restart()
+            if m.launch.open { m.picked = d.picked.clone() }
+        } else { move_clips(mut m, d, clip, t, false) }
         .Cell { row, track } => m.drag_cell(d, row, track, t)
         .Edge { clip, right } => {
             let .Some(c) = clip_of(d, clip) else { return }
@@ -634,7 +641,8 @@ priv fn move_clips(mut m: Model, d: Drag, clip: u32, t: Touch, drop: bool) {
         let made = m.song.copy_clips(ids, to - c.start, rows)
         m.picked = if made.is_empty() { ids } else { made }
     } else {
-        // The song changes when they are dropped. Until then only the clips in the hand are drawn anew.
+        // The song changes when they are dropped, and now and then before; see `tell_lifted`. Until then only the clips in the hand
+        // are drawn anew.
         if !drop && !m.launch.open {
             let there = m.song.landing(ids, to - c.start, rows)
             if !there.is_empty() {
@@ -646,10 +654,42 @@ priv fn move_clips(mut m: Model, d: Drag, clip: u32, t: Touch, drop: bool) {
                 return
             }
         }
+        let _ = m.song.restart()
         if !m.song.move_clips(ids, to - c.start, rows) && out_of_reach(m, ids, to - c.start, rows) { m.notice = OUT_OF_REACH }
         m.picked = ids
     }
     if m.song.clip(m.picked[0]) is .Some(x) { m.track = Option.Some(x.track) }
+}
+
+// How long the hand must rest before the song learns where the clips in it are, and how long a moving hand can keep it from that.
+priv const LIFT_REST_NS: u64 = 200000000
+priv const LIFT_TOLD_NS: u64 = 1000000000
+
+/// When a drag of clips moved last, and when the song was told last where they are.
+pub struct LiftPace {
+    pub moved: u64 = 0
+    pub told: u64 = 0
+}
+
+// Whether the song has the clips in the hand where they would land.
+priv fn Model.knows_lifted(m: Model) -> bool {
+    m.lifted.view_of().all({ x => m.song.clip(x.id) is .Some(c) && c.start == x.start && c.track == x.track })
+}
+
+/// Tells the song where the clips in the hand would land, when the hand rests and once a second while it moves. So a browser that
+/// stops loses little, screen readers know the place, and it can be heard. Not on every move, because that is slow in a large
+/// song. Gives when to look again.
+pub fn Model.tell_lifted(mut m: Model, now: u64) -> Option<ui.Wakeup> {
+    if m.lifted.is_empty() || !m.song.in_gesture() || m.knows_lifted() { return .None }
+    let due = std.num.min(m.lift_pace.moved + LIFT_REST_NS, m.lift_pace.told + LIFT_TOLD_NS)
+    if now < due { return .Some(.At { deadline_ns: due }) }
+    let held = std.mem.replace(mut m.drag, .None)
+    let .Some(d) = move held else { return .None }
+    if d.grab is .Header { clip } { move_clips(mut m, d, clip, d.at, true) }
+    m.drag = .Some(move d)
+    m.lift_pace.told = now
+    m.stale = true
+    .None
 }
 
 // Whether one of the clips follows the tempo and could not do so where `move_clips` would put it. The first beat can stop them on the way.
@@ -744,7 +784,11 @@ priv fn release(mut m: Model, t: Touch) {
         if d.grab is .Device { id } { m.drop_effects(id, t.cmd) }
         if d.grab is .Source { from } { m.drop_source(from, t.x, t.y) }
         if d.grab is .StripEffect { track, id } { m.drop_strip_effect(track, id, t.cmd) }
-        if d.grab is .Header { clip } && !m.lifted.is_empty() { m.lifted.clear(); move_clips(mut m, d, clip, d.at, true) }
+        if d.grab is .Header { clip } && !m.lifted.is_empty() {
+            let told = m.knows_lifted()
+            m.lifted.clear()
+            if !told { move_clips(mut m, d, clip, d.at, true) }
+        }
         m.song.commit()
         if d.repeat && d.grab is .Edge { clip, .. } { m.stay_on(clip) }
         if !t.alt {
