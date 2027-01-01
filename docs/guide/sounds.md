@@ -133,6 +133,19 @@ the fewest [semitones](words.md#semitone) and keep their length. A major loop in
   has a question mark, the clip stays as it is and shows the key. Click **Fit key** beside it to move the clip.
 - When you change the key of the song, **Move the loops too…** in the same window takes them along.
 
+## Choose starting settings
+
+Set up a built-in instrument, effect or effect on notes. Open its menu and choose **Start with these settings from now on**.
+You can also press **Ctrl+K** and type the command. A dot beside the device name means you have chosen how new copies start.
+For example, set the attack of a compressor once and every compressor you add by hand starts there.
+
+**My sounds…** lists your starting settings by device name. Choose **Start as at first again** there or in the device
+menu to remove one. **Reset settings** still gives just the open device its built-in values.
+
+Only the controls are remembered. To keep recordings as well, save a sound. Existing devices, imports, templates,
+ready sounds, chains and devices you copy or drag keep their own settings. Use **Save my settings…** to take your
+starting settings to another browser with your favourite sounds.
+
 ## Save your own sounds
 
 Turn the knobs of an instrument or effect and its sound is called **Modified**. To use it in

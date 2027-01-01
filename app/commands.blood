@@ -751,6 +751,8 @@ priv fn track_commands(id: u32) -> Vec<Command> {
         Command { name: "Duplicate the track without clips", msg: .Chain { msg: .Twice { track: id, what: .Sound } }, needs: .Plain, track: true },
         Command { name: "Switch between settings A and B", msg: .Chain { msg: .Switch }, needs: .Device },
         Command { name: "Find a loop for the Sampler", msg: .FindLoop, needs: .Device },
+        Command { name: "Start with these settings from now on", msg: .MySound { msg: .KeepStart }, needs: .Device },
+        Command { name: "Start as at first again", msg: .MySound { msg: .FactoryStart { kind: 0 } }, needs: .Device },
         Command { name: "Reset settings of the effect or instrument", msg: .Chain { msg: .Reset }, needs: .Device },
         Command { name: "Effects of the track", msg: .ShowEffects { track: id }, track: true },
         Command { name: "Ready chains of effects…", msg: .MySound { msg: .Ready { msg: .Open { track: id } } }, track: true },

@@ -11,6 +11,9 @@ takes the marks away.
 
 ## January 2027
 
+- **Choose how new devices start.** Set the controls once and choose **Start with these settings from now on**.
+  See [Choose starting settings](sounds.md#choose-starting-settings).
+
 - **Play a jazz quartet or a small orchestra.** Choose either [template](templates.md) for sixteen bars of original music to change. The first time, connect to the internet to get the instruments of blood-sound.
 
 - **See the instrument as soon as you open its panel.** Its drawing floats above the panel when there is room.
