@@ -1,0 +1,21 @@
+namespace app;
+
+test "Minnow window exposes all settings and moves Cutoff with undo" {
+    let r = keys_face_rig(catalog.MINNOW)
+    let seen = [false; 61]
+    for tab in ["Sound", "Playing", "Effects"] {
+        r.press_button(tab)
+        for i in 0..catalog.MINNOW_CONTROLS.len() {
+            let controls = r.controls(catalog.MINNOW_CONTROLS[i].name)
+            for (x, y, w, h) in controls {
+                assert x >= 0.0 && y >= 0.0 && x + w <= r.m.w && y + h <= r.m.h
+                seen[i] = true
+            }
+        }
+    }
+    assert seen.all({ on => on })
+    let before = turned_to(r, 28)
+    r.drag(0, (579.0, 81.0), (579.0, 45.0))
+    assert turned_to(r, 28) > before
+    assert r.m.song.undo() && turned_to(r, 28) == before
+}
