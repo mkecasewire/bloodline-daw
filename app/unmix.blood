@@ -101,17 +101,3 @@ priv fn draw_unmix_progress(mut v: ui.View<Msg>, m: Model) {
         button(mut v, "stop", "Stop split", .Plain, 86.0, 20.0, false, Msg.Listen { action: .StopAI })
     }
 }
-
-priv fn unmix_preferences(mut v: ui.View<Msg>, m: Model, x: f64) {
-    let u = m.unmix
-    if !u.available { return }
-    let top = if m.prefs.settings_kept { 383.0 } else { 351.0 }
-    placed(mut v, "unmix", x, top) { mut v =>
-        v.row("row", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
-            line(mut v, "space", "Stem Fission · ${size_text(u.have)} on disk", 11.0, 0, TEXT)
-            if u.have > 0.0 && m.listening.action != .AI {
-                button(mut v, "remove", "Delete model", .Plain, 105.0, 24.0, false, Msg.Listen { action: .RemoveAI })
-            }
-        }
-    }
-}

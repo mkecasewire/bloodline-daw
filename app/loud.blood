@@ -4,8 +4,6 @@ namespace app;
 
 /// Request to the host: 1 lets such a sound fade out, 0 does not.
 pub const LOUD_GUARD: u32 = 933
-/// Stands above the switch.
-pub const LOUD_GUARD_NOTE: str = "Fades out a sudden sound over +12 dB, for your ears. Never in exports."
 // +12 dBFS.
 priv const FAR_TOO_LOUD: f64 = 4.0
 
@@ -16,15 +14,6 @@ pub fn Model.switch_loud_guard(mut m: Model) {
     m.prefs.loud_guard = !m.prefs.loud_guard
     m.ask(LOUD_GUARD, if m.prefs.loud_guard { 1.0 } else { 0.0 })
     m.stale = true
-}
-
-/// Draws the switch in the preferences.
-pub fn loud_guard_button(mut v: ui.View<Msg>, p: Prefs, x: f64, y: f64) {
-    let on = p.loud_guard
-    placed(mut v, "loud", x, y) { mut v =>
-        button(mut v, "press", if on { "Loud noise fades out" } else { "Loud noise is let through" }, if on { .On } else { .Plain }, 170.0, 24.0, false, Msg.LoudGuard)
-        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, LOUD_GUARD_NOTE)
-    }
 }
 
 /// The name of the track that is far too loud by its meter: the loudest one, or else the loudest group or return. None if it

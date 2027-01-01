@@ -47,6 +47,8 @@ priv fn faint(r: Rig, theme: Theme, need: f64) -> Vec<str> {
         let was = words[i].rgba
         let old = (was[0].to_u32() << 16) | (was[1].to_u32() << 8) | was[2].to_u32()
         if at[2] <= 0.0 { continue }
+        // PoraUI has names for screen readers that nobody sees.
+        if c[3] == 0 { continue }
         let ink = (c[0].to_u32() << 16) | (c[1].to_u32() << 8) | c[2].to_u32()
         let side = runs[i].align & 3
         let best = 0.0f64
@@ -111,7 +113,8 @@ test "the appearance page asks for a theme and a size, and neither is a change o
     r.click_on(0, "Open preferences")
     r.click_on(0, "Appearance")
     r.click_on(0, "High contrast")
-    r.click_on(0, "150%")
+    let (x, y, w, h) = r.control("Size of the interface")
+    r.click(0, x + w - 4.0, y + h / 2.0)
     assert r.m.menu == (Menu.Preferences { page: .Appearance })
     assert [e for e in r.m.effects if e.0 == 88 || e.0 == 89] == [(88, 2.0), (89, 150.0)]
     assert r.m.set_appearance(2, 150) && r.m.prefs.theme == 2 && r.m.prefs.size == 150

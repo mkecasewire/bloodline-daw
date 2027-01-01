@@ -23,19 +23,6 @@ pub fn Model.add_offered(mut m: Model) -> f64 {
     if added { count.to_f64() } else { -1.0 }
 }
 
-/// Draws the buttons in the preferences. The one to go back is there while the host has something to go back to.
-pub fn settings_file_buttons(mut v: ui.View<Msg>, x: f64, y: f64, kept: bool) {
-    placed(mut v, "settings", x, y) { mut v =>
-        v.row("row", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
-            button(mut v, "save", "Save my settings…", .Plain, 140.0, 26.0, false, Msg.SettingsFile { bring: false })
-            button(mut v, "bring", "Bring in settings…", .Plain, 140.0, 26.0, false, Msg.SettingsFile { bring: true })
-        }
-    }
-    if kept {
-        placed(mut v, "settings-back", x, y + 32.0) { mut v => button(mut v, "press", "Go back to how it was…", .Plain, 170.0, 26.0, false, Msg.SettingsBack) }
-    }
-}
-
 /// Writes which lines of such text as `app_key_changes` gives cannot be used here, by the name of their command and one to a line, if
 /// `out` is long enough. Returns the bytes it needs. Nothing changes.
 @export("app_settings_keys")

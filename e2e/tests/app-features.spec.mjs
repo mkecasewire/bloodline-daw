@@ -265,7 +265,9 @@ test('a cell of notes in the launcher is written and launched', async ({ page })
 test('the theme and the size are there again after a reload', async ({ page }) => {
   await command(page, 'Preferences: Appearance')
   await press(page, 'Dark')
-  await press(page, '120%')
+  await control(page, 'Size of the interface').focus()
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('ArrowRight')
   const looks = () => page.evaluate(() => [getComputedStyle(document.body).backgroundColor, document.querySelector('[aria-label="Import audio"]').getBoundingClientRect().height])
   await page.keyboard.press('Escape')
   await page.waitForTimeout(300)
@@ -275,7 +277,6 @@ test('the theme and the size are there again after a reload', async ({ page }) =
   await expect.poll(looks).toEqual(before)
   await command(page, 'Preferences: Appearance')
   await expect(control(page, 'Dark')).toHaveAttribute('aria-pressed', 'true')
-  await expect(control(page, '120%')).toHaveAttribute('aria-pressed', 'true')
 })
 
 test('a project file is saved, and opens as the same song', async ({ page }) => {

@@ -11,10 +11,6 @@ priv const DRIVER_TONE: u32 = 463
 priv const MOST_DRIVERS: u64 = 16
 priv const MOST_DRIVER_CHOICES: u64 = 9
 priv const MOST_PAIRS: u64 = 16
-priv const PAIRS_IN_ROW: u64 = 6
-priv const DRIVER_ROWS_Y: f64 = 36.0
-priv const DRIVER_LINE: f64 = 16.0
-priv const DRIVER_LABEL_W: f64 = 64.0
 
 /// What the host said last of the drivers of this computer.
 pub struct SoundDriver {
@@ -71,17 +67,6 @@ pub fn Model.on_sound_driver(mut m: Model, msg: DriverMsg) {
     }
 }
 
-/// How far the list of the browser's outputs moves down.
-pub fn driver_list_h(d: SoundDriver) -> f64 { if d.names.is_empty() { 0.0 } else { ITEM_H * (d.names.len() + 1).to_f64() + 30.0 } }
-
-/// How high the page Audio is, if it is `browser_h` high without drivers.
-pub fn audio_page_h(d: SoundDriver, browser_h: f64) -> f64 {
-    let .Some(r) = d.running else { return browser_h + driver_list_h(d) }
-    driver_list_h(d) + 274.0 + 26.0 * pair_rows(r).to_f64()
-}
-
-priv fn pair_rows(r: RunningDriver) -> u64 { (r.pairs.len() + PAIRS_IN_ROW - 1) / PAIRS_IN_ROW }
-
 /// A delay in frames as text, such as "12 ms".
 priv fn driver_delay(frames: u64, rate: u32) -> str { "${(frames.to_f64() * 1000.0 / rate.to_f64()).round().to_u64()} ms" }
 
@@ -91,84 +76,16 @@ priv fn rate_text(rate: u32) -> str {
     if tenths % 10 == 0 { "${tenths / 10}" } else { "${tenths / 10}.${tenths % 10}" }
 }
 
-/// The part of the page above the browser's outputs, or in their place while a driver is chosen. `h` is the height of the page.
-pub fn draw_sound_driver(mut v: ui.View<Msg>, d: SoundDriver, playing: bool, x: f64, w: f64, h: f64) {
-    let small = ui.Font.sized(11.0, 0)
-    if d.names.is_empty() {
-        if !d.words.is_empty() { write(mut v, d.words, x, h - 62.0, w, 14.0, DIM_TEXT, small) }
-        return
-    }
-    let top = DRIVER_ROWS_Y + driver_list_h(d) - 18.0
-    if playing { write(mut v, "The song stops when you change the output or a setting of the driver.", x, h - 62.0, w, 14.0, TEXT, small) }
-    if d.chosen == 0 { write(mut v, "The browser plays through", x, top - 6.0, w, 14.0, DIM_TEXT, small) }
-    else if d.running is .Some(r) { driver_texts(mut v, r, x, top, w) }
-    else {
-        let y = top
-        for line in d.words.split("\n") {
-            write(mut v, line, x, y, w, 14.0, TEXT, small)
-            y += DRIVER_LINE
-        }
-    }
-    placed(mut v, "drivers", x - 14.0, DRIVER_ROWS_Y) { mut v =>
-        choice(mut v, "browser", "The browser’s output", w + 14.0, d.chosen == 0, FIELD, Msg.SoundDriver { msg: .Use { place: 0 } })
-        for i in 0..d.names.len() { v.col_ix(i, ui.Box { h: px(ITEM_H) }) { mut v =>
-            let place = i.to_u32() + 1
-            choice(mut v, "driver", "ASIO driver: ${d.names[i]}", w + 14.0, d.chosen == place, FIELD, Msg.SoundDriver { msg: .Use { place } })
-        } }
-    }
-    placed(mut v, "driver_tone", x, h - 38.0) { mut v =>
-        v.row("row", ui.Box { w: .Hug, h: px(24.0), gap: 8.0 }) { mut v =>
-            button(mut v, "tone", "Play a test tone", .Plain, 120.0, 24.0, false, Msg.SoundDriver { msg: .Tone })
-            if d.running is .Some(r) && r.has_window { button(mut v, "window", "Driver’s window…", .Plain, 120.0, 24.0, false, Msg.SoundDriver { msg: .Window }) }
-        }
-    }
-    if d.chosen == 0 { return }
-    let .Some(r) = d.running else { return }
-    let rates: Vec<str> = [rate_text(one) for one in r.rates]
-    let buffers: Vec<str> = ["$one" for one in r.buffers]
-    driver_choices(mut v, "driver_rates", rates, driver_place(r.rates, r.rate), "Rate of the driver in kHz", x, top) { i => .Rate { place: i } }
-    driver_choices(mut v, "driver_buffers", buffers, driver_place(r.buffers, r.buffer), "Buffer of the driver in frames", x, top + 32.0) { i => .Buffer { place: i } }
-    for row in 0..pair_rows(r) { v.col_ix(row, ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        let from = row * PAIRS_IN_ROW
-        let names: Vec<str> = ["${2 * i + 1} + ${2 * i + 2}" for i in from..std.num.min(from + PAIRS_IN_ROW, r.pairs.len())]
-        let on = r.pair.to_u64()
-        let here: Option<u64> = if on >= from && on < from + names.len() { .Some(on - from) } else { .None }
-        driver_choices(mut v, "driver_pairs", names, here, "Outputs of the driver", x, top + 64.0 + 26.0 * row.to_f64()) { i => .Pair { place: from.to_u32() + i } }
-    } }
-}
-
-priv fn driver_place(all: [u32], one: u32) -> Option<u64> {
-    for i in 0..all.len() { if all[i] == one { return .Some(i) } }
-    .None
-}
-
-// Written before the controls, because text after them is not painted.
-priv fn driver_texts(mut v: ui.View<Msg>, r: RunningDriver, x: f64, top: f64, w: f64) {
-    let small = ui.Font.sized(11.0, 0)
-    write(mut v, "Rate, kHz", x, top + 6.0, DRIVER_LABEL_W, 14.0, DIM_TEXT, small)
-    write(mut v, "Buffer", x, top + 38.0, DRIVER_LABEL_W, 14.0, DIM_TEXT, small)
-    write(mut v, "Outputs", x, top + 70.0, DRIVER_LABEL_W, 14.0, DIM_TEXT, small)
-    let y = top + 66.0 + 26.0 * pair_rows(r).to_f64()
-    if r.pair.to_u64() < r.pairs.len() { write(mut v, r.pairs[r.pair.to_u64()], x + DRIVER_LABEL_W, y, w - DRIVER_LABEL_W, 14.0, DIM_TEXT, small) }
+/// What the page says of a driver that plays.
+pub fn driver_says(r: RunningDriver) -> Vec<str> {
     let ear = r.out.to_u64() + r.margin.to_u64()
-    write(mut v, "From a key to your ear: about ${driver_delay(ear, r.rate)}", x, y + 24.0, w, 14.0, TEXT, small)
-    let heard = if r.listening { "From an input to your ear: about ${driver_delay(ear + r.into.to_u64(), r.rate)}" } else { "Without inputs: allow them in the window of the companion." }
-    write(mut v, heard, x, y + 24.0 + DRIVER_LINE, w, 14.0, TEXT, small)
-    if r.late == 0 { return }
+    let out: Vec<str> = ["From a key to your ear: about ${driver_delay(ear, r.rate)}"]
+    out.push(if r.listening { "From an input to your ear: about ${driver_delay(ear + r.into.to_u64(), r.rate)}" } else { "Without inputs: allow them in the window of the companion." })
+    if r.late == 0 { return out }
     let blocks = if r.late == 1 { "1 block of sound" } else { "${r.late} blocks of sound" }
-    write(mut v, "$blocks came late. The margin is now ${driver_delay(r.margin.to_u64(), r.rate)}.", x, y + 60.0, w, 14.0, TEXT, small)
-    write(mut v, "A larger buffer helps, and so does freezing heavy tracks.", x, y + 60.0 + DRIVER_LINE, w, 14.0, DIM_TEXT, small)
-}
-
-priv fn driver_choices(mut v: ui.View<Msg>, key: str, names: [str], chosen: Option<u64>, about: str, x: f64, y: f64, msg_of: |u32| -> DriverMsg) {
-    placed(mut v, key, x + DRIVER_LABEL_W, y) { mut v => group(mut v, "box") { mut v =>
-        let wide = std.f64.min(50.0, 304.0 / std.num.max(names.len(), 1).to_f64() - 1.0)
-        for i in 0..names.len() { v.col_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v =>
-            let on = chosen == .Some(i)
-            button(mut v, "press", names[i], if on { .On } else { .Plain }, wide, 24.0, true, Msg.SoundDriver { msg: msg_of(i.to_u32()) })
-            v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, about)
-        } }
-    } }
+    out.push("$blocks came late. The margin is now ${driver_delay(r.margin.to_u64(), r.rate)}.")
+    out.push("A larger buffer helps, and so does freezing heavy tracks.")
+    out
 }
 
 /// Lists the drivers, one name on each line, with the chosen place from 1 or 0 for the browser's output. `words` say what is needed for

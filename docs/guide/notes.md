@@ -125,7 +125,7 @@ Typing a length or velocity gives them all that value.
 
 ## Call the notes as you learned them
 
-Open **Preferences › Appearance**. Under the languages, choose one of three ways:
+Open **Preferences › Appearance**. Beside **Names of notes**, choose one of three ways:
 
 - **C D E** is the usual one, with B below C.
 - **C D E, with H and B** is for Germany and its neighbours: H is the note below C, and B lies a half tone lower.
