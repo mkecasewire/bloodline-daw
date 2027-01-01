@@ -304,6 +304,7 @@ pub fn draw_range_menu(mut v: ui.View<Msg>, l: AutoLane, x: f64, y: f64, w: f64,
                 item(mut v, "smaller", "Smaller", RANGE_W, false, l.ask(.Range { act: .Smaller }))
                 item(mut v, "flip", "Turn upside down", RANGE_W, false, l.ask(.Range { act: .Flip }))
                 item(mut v, "reverse", "Turn backwards", RANGE_W, false, l.ask(.Range { act: .Reverse }))
+                item(mut v, "fewer", "Fewer points…", RANGE_W, false, l.ask(.Fewer))
             }
             v.col("shapes", ui.Box { w: px(RANGE_W) }) { mut v =>
                 for (name, shape) in LANE_SHAPES { item(mut v, name, name, RANGE_W, false, l.ask(.Range { act: .Shape { shape } })) }

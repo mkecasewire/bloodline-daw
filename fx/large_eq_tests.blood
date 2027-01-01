@@ -118,3 +118,37 @@ test "Equaliser 8 time per block beside reverb with eight steep cuts" {
         assert std.f32.is_finite(peak(a))
     }
 }
+
+test "Equaliser 8 does not multiply the ringing when eight extreme tilts move to Side" {
+    for rate in [44_100.0f64, 48_000.0] {
+        let e = new_large_eq(rate)
+        for b in 0..8u64 {
+            let i = b * 5
+            large_eq_set(mut e, i, 0.0, true)
+            large_eq_set(mut e, i + 1, 6.0, true)
+            large_eq_set(mut e, i + 2, 20_000.0, true)
+            large_eq_set(mut e, i + 3, 24.0, true)
+            large_eq_set(mut e, i + 4, 18.0, true)
+            large_eq_set(mut e, 48 + b, 0.0, true)
+        }
+        large_eq_set(mut e, 56, 100.0, true)
+        large_eq_set(mut e, 57, 0.0, true)
+        large_eq_set(mut e, 58, 1.0, true)
+        for b in 0..8u64 {
+            large_eq_set(mut e, b * 5, 1.0, false)
+            large_eq_set(mut e, 48 + b, 4.0, false)
+        }
+        large_eq_set(mut e, 57, 8.0, false)
+        // A little Side energy excites the shared pole as the channels move.
+        let l = Vec.filled<f32>(4096, 0.0)
+        let r = Vec.filled<f32>(4096, 0.0)
+        l[750] = 0.25
+        r[750] = 0.24999
+        large_eq_process(mut e, mut l, mut r)
+        assert peak(l) < 63.4 && peak(r) < 63.4
+
+        // The isolated high-Q tilt gets its original coefficients back.
+        for b in 1..8u64 { large_eq_set(mut e, b * 5, 0.0, false) }
+        assert e.bands[0].sections[0].target.k == 1.0f64 / 18.0
+    }
+}
