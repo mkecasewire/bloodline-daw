@@ -16,7 +16,7 @@ pub const BS_BOWED_CONTROLS: [BloodsoundControl; 15] = [
     BloodsoundControl { key: "strings.width", name: "Width", text: "How far apart the players sit from left to right." }
     BloodsoundControl { key: "strings.detune", name: "Detune", text: "How far apart the players tune their strings." }
     BloodsoundControl { key: "strings.swell", name: "Swell", text: "How much the players lean into a held note." }
-    BloodsoundControl { key: "strings.stagger_ms", name: "Stagger", text: "How far apart the bows start." }
+    BloodsoundControl { key: "strings.stagger_ms", name: "Stagger", text: "How far apart the bows of a group start." }
     BloodsoundControl { key: "exc.grip_db", name: "Grip", text: "How firmly the bow catches the surface." }
     BloodsoundControl { key: "exc.circle_hz", name: "Circling", text: "How fast the contact moves around the rim." }
     BloodsoundControl { key: "exc.split_cents", name: "Split", text: "How far apart the two pitches of the rim lie." }

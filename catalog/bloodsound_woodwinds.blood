@@ -6,7 +6,7 @@ namespace catalog
 /// The settings in saved order.
 pub const BS_WOODWINDS_CONTROLS: [BloodsoundControl; 10] = [
     BloodsoundControl { key: "exc.vib_cents", name: "Vibrato", text: "How far the pitch sways on held notes." }
-    BloodsoundControl { key: "exc.vib_hz", name: "Vibrato speed", text: "How fast the pitch sways." }
+    BloodsoundControl { key: "exc.vib_hz", name: "Vibrato speed", text: "How fast the pitch of a held note sways." }
     BloodsoundControl { key: "exc.attack_ms", name: "Attack", text: "How long a new note takes to reach full strength." }
     BloodsoundControl { key: "exc.release_ms", name: "Release", text: "How long the sound lasts after you let go." }
     BloodsoundControl { key: "exc.tongue", name: "Tongue", text: "How sharply the player starts a separate note." }

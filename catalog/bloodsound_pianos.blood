@@ -5,7 +5,7 @@ namespace catalog
 
 /// The Felt grand uses the struck sound engine, which calls its settings `exc.…`.
 pub const BS_PIANOS_CONTROLS: [BloodsoundControl; 14] = [
-    BloodsoundControl { key: "piano.hammer_hardness|exc.tilt_db", name: "Hammer", text: "Harder hammers give a brighter attack." }
+    BloodsoundControl { key: "piano.hammer_hardness|exc.tilt_db", name: "Hammer", text: "Harder hammers give a brighter start to each note." }
     BloodsoundControl { key: "piano.felt|exc.dark_db", name: "Felt", text: "More felt takes the edge off the strings, especially on soft notes." }
     BloodsoundControl { key: "piano.lid", name: "Lid", text: "Open the lid to let more of the high notes through." }
     BloodsoundControl { key: "piano.body|exc.thump_db", name: "Body", text: "Bring out the wood under each note." }

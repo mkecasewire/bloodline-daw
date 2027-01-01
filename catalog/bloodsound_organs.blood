@@ -20,7 +20,7 @@ pub const BS_ORGANS_CONTROLS: [BloodsoundControl; 29] = [
     BloodsoundControl { key: "organ.db_8", name: "1'", text: "Turn percussion off to hear this voice three octaves up." }
     BloodsoundControl { key: "organ.rotary_speed", name: "Speaker speed", text: "Turn the rotating speaker from slow to fast." }
     BloodsoundControl { key: "organ.click|barrel.tick|accordion.click", name: "Key click", text: "Bring out the click as a key goes down." }
-    BloodsoundControl { key: "organ.perc", name: "Percussion", text: "Start a phrase with a short high note at the second or third harmonic." }
+    BloodsoundControl { key: "organ.perc", name: "Percussion", text: "Start a phrase with a short note an octave or more above the key." }
     BloodsoundControl { key: "organ.chorus", name: "Chorus", text: "Choose vibrato alone or mix it with the steady note for chorus." }
     BloodsoundControl { key: "organ.swell", name: "Swell", text: "Open up the sound as you play." }
     BloodsoundControl { key: "pipe.mixture", name: "Mixture", text: "Bring in four high pipes together for a brilliant top." }
@@ -30,7 +30,7 @@ pub const BS_ORGANS_CONTROLS: [BloodsoundControl; 29] = [
     BloodsoundControl { key: "barrel.wear", name: "Wear", text: "Let the pipes drift out of tune with one another." }
     BloodsoundControl { key: "barrel.crank_hz", name: "Crank speed", text: "Change how fast the handle turns." }
     BloodsoundControl { key: "barrel.wobble", name: "Wobble", text: "Make the pitch waver with each turn of the handle." }
-    BloodsoundControl { key: "barrel.reed", name: "Reed", text: "Mix in a high, nasal voice." }
+    BloodsoundControl { key: "barrel.reed", name: "Reed", text: "Mix in a second voice that is high and nasal." }
     BloodsoundControl { key: "barrel.air_db|accordion.air_db", name: "Air", text: "Bring out the hiss of the bellows." }
     BloodsoundControl { key: "accordion.musette_cents", name: "Beating", text: "Spread the middle reeds further apart in pitch for a faster shimmer." }
     BloodsoundControl { key: "accordion.musette_mix", name: "Musette", text: "Blend the extra middle reeds into the tune." }
