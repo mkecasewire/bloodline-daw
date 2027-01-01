@@ -923,6 +923,8 @@ export function startFlacConversion({ flac, checked, isLive, canWrite, readRaw, 
         return
       }
       await swapToFlac(key, encoded)
+      // Without room for the swap, the recording is still as it was.
+      if (head) await long.drop(key)
     } finally {
       running = false
       kick()
