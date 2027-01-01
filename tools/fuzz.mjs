@@ -18,7 +18,6 @@ const SMALLER_MS = 10_000
 
 /** Failures that have an issue. They are counted, but do not stop a run. Remove a line when its issue is closed. */
 export const KNOWN = [
-  { target: 'engine', failure: 'bl_demo_sample: takes more than', issue: 104 },
   { target: 'devices', failure: 'Amp (17, 48000 Hz): peak', issue: 1152 },
   { target: 'devices', failure: 'Organ (106, 96000 Hz): peak', issue: 1152 },
   { target: 'devices', failure: 'Six operators (126, 48000 Hz): peak', issue: 1152 },

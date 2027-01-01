@@ -46,7 +46,7 @@ priv fn render_demo(index: u32, slow: f32, mut left: [f32], mut right: [f32]) {
     } else {
         lead(mut song)
     }
-    let raw = song.bounce_raw(audio.KitBank.empty())
+    let raw = if index == 2 { bounce_chords(song, grid) } else { song.bounce_raw(audio.KitBank.empty()) }
     let n = audio.ns_to_frame(grid.bars_ns(bars), audio.SR)
     fold(raw.samples, n, times, slow == DEMO_BPM, mut left, mut right)
     level(mut left, mut right)
