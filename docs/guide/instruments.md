@@ -147,6 +147,8 @@ and [Drums](drums.md) about the drum machine, the drum [synth](words.md#synthesi
 - **Pianos**, **Plucked strings**, **Bowed strings**, **Horns and saxes**, **Woodwinds**, **Mallets and bells** and **Organs and accordion**
   offer 63 instruments from blood-sound by Anomaly. Choose one under **Instrument** or find it by name in **Sounds**. Try **Jazz grand**
   and turn **Hammer** down for a softer note. At 0% each setting has its original sound. **Level** starts at 50%.
+  In **Sounds**, the 63 instruments come with 40 variations. Search for **Pizzicato beat** for short plucks, **Breathy flute**
+  for a soft entrance or **Bowed vibraphone pad** for a chord that swells. Choose the plain instrument again to start over.
   You can automate Level and the settings, but the instrument stays the same for the whole track. **Notice** opens the licences and credits.
 - **Six operators** makes sounds from six sine waves that change each other, and opens `.syx` files.
 - **Four sounds** puts a sound in each corner of a square and lets a point wander between them.

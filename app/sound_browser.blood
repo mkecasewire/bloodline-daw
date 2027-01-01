@@ -655,7 +655,7 @@ pub fn Model.sound_phrase(m: Model) -> Vec<f64> {
     if !m.trying_sound() { return m.bloodsynth_note() }
     let phrase = trial_phrase(if m.browse.picked is .Some(.Factory { kind, index }) { catalog.sound_group(kind, index) } else { "Keys" })
     if m.browse.picked is .Some(.Factory { kind, index }) && kind == catalog.DRIP { phrase = drip_phrase(index, phrase) }
-    if m.browse.picked is .Some(.Factory { kind, index }) && catalog.bloodsound_at(kind, index.to_u64()) is .Some(entry) && !phrase.is_empty() {
+    if m.browse.picked is .Some(.Factory { kind, index }) && catalog.bloodsound_preset(kind, index) is .Some(entry) && !phrase.is_empty() {
         let by = 12.0 * std.f64.round((entry.home.to_f64() - phrase[0].2) / 12.0)
         phrase = [(start, length, pitch + by, velocity) for (start, length, pitch, velocity) in phrase]
     }
