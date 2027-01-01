@@ -30,6 +30,10 @@ pub struct Bloodsound {
     pub home: u32
     /// Decibels that bring it to the level of the others.
     pub trim: f32 = 0.0
+    /// Lowest and highest sounding keys, inclusive.
+    pub low: u32 = 0
+    /// Keys above this are silent.
+    pub high: u32 = 127
 }
 
 /// Which instrument of the family plays, for every kind here.
@@ -65,19 +69,19 @@ pub const BS_PIANOS_LIST: [Bloodsound; 7] = [
 
 /// The instruments of `BS_PLUCKED`, in saved order.
 pub const BS_PLUCKED_LIST: [Bloodsound; 13] = [
-    Bloodsound { id: "upright_bass", name: "Upright bass", home: 43 }
-    Bloodsound { id: "electric_bass", name: "Electric bass", home: 43 }
-    Bloodsound { id: "fuzz_bass", name: "Fuzz bass", home: 43 }
-    Bloodsound { id: "acoustic_guitar", name: "Steel guitar", home: 60 }
-    Bloodsound { id: "nylon_guitar", name: "Nylon guitar", home: 60 }
-    Bloodsound { id: "jazz_guitar", name: "Jazz guitar", home: 60 }
-    Bloodsound { id: "coil_guitar", name: "Warm coil guitar", home: 60 }
-    Bloodsound { id: "mandolin", name: "Mandolin", home: 67 }
-    Bloodsound { id: "concert_harp", name: "Concert harp", home: 60 }
-    Bloodsound { id: "folk_harp", name: "Folk harp", home: 60 }
-    Bloodsound { id: "harpsichord", name: "Harpsichord", home: 60 }
-    Bloodsound { id: "pizzicato_strings", name: "Pizzicato strings", home: 60 }
-    Bloodsound { id: "psaltery", name: "Psaltery", home: 74 }
+    Bloodsound { id: "upright_bass", name: "Upright bass", home: 43, low: 24, high: 67, trim: 7.9 }
+    Bloodsound { id: "electric_bass", name: "Electric bass", home: 43, low: 24, high: 67, trim: 3.1 }
+    Bloodsound { id: "fuzz_bass", name: "Fuzz bass", home: 43, low: 24, high: 67, trim: -2.7 }
+    Bloodsound { id: "acoustic_guitar", name: "Steel guitar", home: 60, low: 36, high: 88, trim: 5.2 }
+    Bloodsound { id: "nylon_guitar", name: "Nylon guitar", home: 60, low: 36, high: 88, trim: 7.8 }
+    Bloodsound { id: "jazz_guitar", name: "Jazz guitar", home: 60, low: 36, high: 88, trim: 4.1 }
+    Bloodsound { id: "coil_guitar", name: "Warm coil guitar", home: 60, low: 36, high: 88, trim: 2.9 }
+    Bloodsound { id: "mandolin", name: "Mandolin", home: 67, low: 55, high: 100, trim: 6.7 }
+    Bloodsound { id: "concert_harp", name: "Concert harp", home: 60, low: 31, high: 101, trim: 6.1 }
+    Bloodsound { id: "folk_harp", name: "Folk harp", home: 60, low: 36, high: 96, trim: 8.9 }
+    Bloodsound { id: "harpsichord", name: "Harpsichord", home: 60, low: 36, high: 96, trim: 4.3 }
+    Bloodsound { id: "pizzicato_strings", name: "Pizzicato strings", home: 60, low: 36, high: 96, trim: 5.5 }
+    Bloodsound { id: "psaltery", name: "Psaltery", home: 74, low: 48, high: 100, trim: 2.0 }
 ]
 
 /// The instruments of `BS_BOWED`, in saved order.
