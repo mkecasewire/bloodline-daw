@@ -103,13 +103,18 @@ priv fn juniper_curve(mut v: ui.View<Msg>, m: Model, x: session.Device, first: u
     at_place(mut v, 300 + first.to_u64(), left + 11.0, 375.0) { mut v =>
         v.stack("curve", ui.Box { w: px(476.0), h: px(78.0) }) { mut v =>
             block(mut v, 0.0, 0.0, 476.0, 78.0, rgb(0x0b181f))
-            v.canvas_static("trace", ui.Size { w: 476.0, h: 78.0 }, |mut c| {
-                for i in 1..8u64 {
-                    let a = 10.0 + 57.0 * i.to_f64()
-                    stretch(mut c, (a, 8.0), (a, 70.0), 1.0, JUNIPER_LOOK.panel)
-                }
-                join(mut c, envelope_curve(line, false), ink)
-            })
+            let stamp = ink.to_u64()
+            for (a, b) in line { stamp = mix(mix(stamp, a.to_bits()), b.to_bits()) }
+            if v.begin_memo("envelope", stamp) is .Some(memo) {
+                v.canvas_static("trace", ui.Size { w: 476.0, h: 78.0 }, |mut c| {
+                    for i in 1..8u64 {
+                        let a = 10.0 + 57.0 * i.to_f64()
+                        stretch(mut c, (a, 8.0), (a, 70.0), 1.0, JUNIPER_LOOK.panel)
+                    }
+                    join(mut c, envelope_curve(line, false), ink)
+                })
+                v.end_memo(move memo)
+            }
             picture_handle(mut v, m, x.id, 0, line[4].0, line[4].1, e.release, .None, each, 58.0)
             picture_handle(mut v, m, x.id, 1, line[2].0, line[2].1, e.decay, e.sustain, each, 58.0)
             picture_handle(mut v, m, x.id, 2, line[1].0, line[1].1, e.attack, .None, each, 58.0)
@@ -147,7 +152,7 @@ pub fn draw_juniper_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     for i in 0..lead.len() {
         let (index, label) = lead[i]
         at_place(mut v, 20 + i, 396.0 + 124.0 * i.to_f64(), 84.0) { mut v =>
-            picture_knob(mut v, m, x, index, label, if i < 2 { "knob-cream-64" } else { "knob-steel-64" }, 72.0, 124.0, look.ink)
+            picture_knob(mut v, m, x, index, label, "knob-black-64", 72.0, 124.0, look.ink)
         }
     }
     wood_knobs(mut v, m, x, look, [(76, "Keyboard"), (77, "Split at"), (80, "Voices"), (81, "Arpeggio"), (82, "Octaves"), (83, "Steps per second"), (94, "Chorus")], 16.0, 213.0, 144.0, 46.0)
