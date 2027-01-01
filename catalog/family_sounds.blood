@@ -1,0 +1,117 @@
+/// Variations follow each family's original instruments. Changes use the saved parameter numbers.
+namespace catalog
+
+priv struct FamilySound {
+    name: str
+    group: str
+    instrument: u64
+    changes: [(u32, f64); 3]
+}
+
+priv const MORE_PIANOS: [FamilySound; 6] = [
+    FamilySound { name: "Felt piano with a long ring", group: "Keys", instrument: 3, changes: [(2, -0.65), (3, 0.6), (11, 0.85)] } // Hammer, Felt, Ring along
+    FamilySound { name: "Bright open grand", group: "Keys", instrument: 1, changes: [(2, 0.75), (4, 0.8), (12, 0.65)] } // Hammer, Lid, Width
+    FamilySound { name: "Worn jazz piano", group: "Keys", instrument: 0, changes: [(6, 0.65), (9, 0.8), (10, 0.7)] } // Unison, Age, Key noise
+    FamilySound { name: "Intimate grand piano", group: "Keys", instrument: 1, changes: [(2, -0.65), (4, -0.6), (12, -0.8)] } // Hammer, Lid, Width
+    FamilySound { name: "Slow tremolo tines", group: "Moving", instrument: 5, changes: [(13, 0.35), (14, 0.9), (15, -0.6)] } // Drive, Tremolo, Tremolo speed
+    FamilySound { name: "Gritty reed piano", group: "Keys", instrument: 6, changes: [(2, 0.6), (13, 0.8), (14, 0.45)] } // Hammer, Drive, Tremolo
+]
+
+priv const MORE_PLUCKED: [FamilySound; 6] = [
+    FamilySound { name: "Thumping upright bass", group: "Bass", instrument: 0, changes: [(2, -0.7), (12, 0.45), (6, 0.8)] } // Ring, Buzz, Thump
+    FamilySound { name: "Picked electric bass", group: "Bass", instrument: 1, changes: [(2, -0.6), (4, 0.8), (5, 0.65)] } // Ring, Brightness, Pluck noise
+    FamilySound { name: "Bright steel guitar", group: "Pluck", instrument: 3, changes: [(2, 0.5), (4, 0.8), (5, 0.7)] } // Ring, Brightness, Pluck noise
+    FamilySound { name: "Soft nylon guitar", group: "Pluck", instrument: 4, changes: [(2, -0.5), (4, -0.75), (5, -0.6)] } // Ring, Brightness, Pluck noise
+    FamilySound { name: "Dark ringing harp", group: "Pluck", instrument: 8, changes: [(2, 0.75), (4, -0.6), (10, 0.65)] } // Ring, Brightness, Body
+    FamilySound { name: "Pizzicato beat", group: "Pluck", instrument: 11, changes: [(2, -0.75), (4, 0.6), (6, 0.8)] } // Ring, Brightness, Thump
+]
+
+priv const MORE_BOWED: [FamilySound; 6] = [
+    FamilySound { name: "Fast violin vibrato", group: "Strings", instrument: 0, changes: [(2, 0.85), (3, -0.55), (7, 0.55)] } // Vibrato, Attack, Vibrato speed
+    FamilySound { name: "Grainy viola", group: "Strings", instrument: 1, changes: [(2, -0.8), (5, -0.55), (6, 0.8)] } // Vibrato, Brightness, Bow noise
+    FamilySound { name: "Sliding cello", group: "Strings", instrument: 2, changes: [(2, 0.5), (3, 0.45), (8, -0.75)] } // Vibrato, Attack, Scoop
+    FamilySound { name: "Wide swelling strings", group: "Strings", instrument: 3, changes: [(10, 0.9), (12, 0.8), (13, 0.8)] } // Width, Swell, Stagger
+    FamilySound { name: "Bowed vibraphone pad", group: "Pad", instrument: 4, changes: [(3, 0.9), (4, 0.75), (5, -0.4)] } // Attack, Release, Brightness
+    FamilySound { name: "Circling bowed glass", group: "Pad", instrument: 6, changes: [(3, 0.6), (14, 0.65), (15, 0.75)] } // Attack, Grip, Circling
+]
+
+priv const MORE_HORNS: [FamilySound; 6] = [
+    FamilySound { name: "Close muted trumpet", group: "Brass", instrument: 1, changes: [(3, -0.6), (7, 0.7), (12, 0.75)] } // Attack, Breath noise, Mute
+    FamilySound { name: "Bright trumpet stab", group: "Brass", instrument: 0, changes: [(5, 0.75), (6, 0.7), (15, 0.55)] } // Accent, Tongue, Brightness
+    FamilySound { name: "Soft French horn", group: "Brass", instrument: 3, changes: [(2, -0.55), (3, 0.75), (5, -0.6)] } // Vibrato, Attack, Accent
+    FamilySound { name: "Scooping alto sax", group: "Winds", instrument: 5, changes: [(2, 0.65), (8, -0.75), (10, 0.5)] } // Vibrato, Scoop, Growl
+    FamilySound { name: "Punchy tenor sax", group: "Winds", instrument: 6, changes: [(5, 0.75), (7, 0.75), (15, 0.45)] } // Accent, Breath noise, Brightness
+    FamilySound { name: "Growling baritone sax", group: "Winds", instrument: 7, changes: [(6, 0.6), (10, 0.85), (15, 0.5)] } // Tongue, Growl, Brightness
+]
+
+priv const MORE_WOODWINDS: [FamilySound; 5] = [
+    FamilySound { name: "Breathy flute", group: "Winds", instrument: 0, changes: [(4, 0.45), (6, -0.6), (7, 0.9)] } // Attack, Tongue, Breath noise
+    FamilySound { name: "Trilling piccolo", group: "Winds", instrument: 1, changes: [(2, 0.7), (3, 0.65), (6, 0.65)] } // Vibrato, Vibrato speed, Tongue
+    FamilySound { name: "Short tongued oboe", group: "Winds", instrument: 2, changes: [(2, -0.75), (4, -0.65), (6, 0.75)] } // Vibrato, Attack, Tongue
+    FamilySound { name: "Crisp clarinet", group: "Winds", instrument: 3, changes: [(2, 0.55), (4, -0.55), (6, 0.75)] } // Vibrato, Attack, Tongue
+    FamilySound { name: "Bent harmonica", group: "Winds", instrument: 7, changes: [(2, 0.7), (8, -0.8), (11, 0.65)] } // Vibrato, Scoop, Growl
+]
+
+priv const MORE_MALLETS: [FamilySound; 6] = [
+    FamilySound { name: "Hanging vibraphone", group: "Bells", instrument: 0, changes: [(2, -0.5), (3, 0.75), (4, 0.65)] } // Brightness, Ring, Release
+    FamilySound { name: "Ringing marimba", group: "Bells", instrument: 1, changes: [(2, -0.3), (3, 0.65), (5, -0.65)] } // Brightness, Ring, Tap
+    FamilySound { name: "Tiny glockenspiel", group: "Bells", instrument: 3, changes: [(2, 0.8), (3, -0.5), (5, 0.65)] } // Brightness, Ring, Tap
+    FamilySound { name: "Broken music box", group: "Bells", instrument: 5, changes: [(13, -0.85), (11, -0.65), (12, 0.95)] } // Shimmer, Lid, Pin click
+    FamilySound { name: "Deep tubular bells", group: "Bells", instrument: 7, changes: [(2, -0.65), (3, 0.65), (4, 0.8)] } // Brightness, Ring, Release
+    FamilySound { name: "Swirling bronze brush", group: "Effect", instrument: 12, changes: [(14, 0.7), (15, 0.8), (17, 0.6)] } // Brush speed, Swirl, Hiss
+]
+
+priv const MORE_ORGANS: [FamilySound; 5] = [
+    FamilySound { name: "Fast rotary organ", group: "Keys", instrument: 0, changes: [(2, 0.7), (6, 0.8), (12, 0.95)] } // Drive, 4', Speaker speed
+    FamilySound { name: "Thin flute organ", group: "Keys", instrument: 0, changes: [(3, -0.9), (4, -0.85), (14, -1.0)] } // 16', 5 1/3', Percussion
+    FamilySound { name: "Trembling pipe organ", group: "Keys", instrument: 1, changes: [(3, 0.7), (17, -0.8), (20, 0.75)] } // 16', Mixture, Tremulant
+    FamilySound { name: "Wobbly barrel organ", group: "Keys", instrument: 2, changes: [(21, 0.85), (22, -0.6), (23, 0.8)] } // Wear, Crank speed, Wobble
+    FamilySound { name: "Wide musette accordion", group: "Keys", instrument: 3, changes: [(26, 0.85), (27, 0.8), (30, 0.6)] } // Beating, Musette, Tremolo
+]
+
+priv fn family_extras(kind: u32) -> u64 {
+    match kind {
+        BS_PIANOS => MORE_PIANOS.len()
+        BS_PLUCKED => MORE_PLUCKED.len()
+        BS_BOWED => MORE_BOWED.len()
+        BS_HORNS => MORE_HORNS.len()
+        BS_WOODWINDS => MORE_WOODWINDS.len()
+        BS_MALLETS => MORE_MALLETS.len()
+        BS_ORGANS => MORE_ORGANS.len()
+        _ => 0
+    }
+}
+
+priv fn family_extra(kind: u32, index: u32) -> Option<FamilySound> {
+    let base = bloodsound_count(kind)
+    if index.to_u64() < base || index.to_u64() >= base + family_extras(kind) { return .None }
+    let i = index.to_u64() - base
+    match kind {
+        BS_PIANOS => .Some(MORE_PIANOS[i].clone())
+        BS_PLUCKED => .Some(MORE_PLUCKED[i].clone())
+        BS_BOWED => .Some(MORE_BOWED[i].clone())
+        BS_HORNS => .Some(MORE_HORNS[i].clone())
+        BS_WOODWINDS => .Some(MORE_WOODWINDS[i].clone())
+        BS_MALLETS => .Some(MORE_MALLETS[i].clone())
+        BS_ORGANS => .Some(MORE_ORGANS[i].clone())
+        _ => .None
+    }
+}
+
+/// Which instrument plays a factory sound, including the variations, for previewing near its home key.
+pub fn bloodsound_preset(kind: u32, index: u32) -> Option<Bloodsound> {
+    let i = if family_extra(kind, index) is .Some(extra) { extra.instrument } else { index.to_u64() }
+    bloodsound_at(kind, i)
+}
+
+priv fn family_preset(kind: u32, index: u32) -> Option<Preset> {
+    let values = [p.default for p in params(kind)]
+    if family_extra(kind, index) is .Some(extra) {
+        values[BS_INSTRUMENT.to_u64()] = extra.instrument.to_f64()
+        for (i, value) in extra.changes { values[i.to_u64()] = value }
+        return .Some(Preset { name: extra.name, values })
+    }
+    let .Some(entry) = bloodsound_at(kind, index.to_u64()) else { return .None }
+    values[BS_INSTRUMENT.to_u64()] = index.to_f64()
+    .Some(Preset { name: entry.name, values })
+}

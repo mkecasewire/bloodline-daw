@@ -11,6 +11,8 @@ takes the marks away.
 
 ## January 2027
 
+- **Play a jazz quartet or a small orchestra.** Choose either [template](templates.md) for sixteen bars of original music to change. The first time, connect to the internet to get the instruments of blood-sound.
+
 - **See the instrument as soon as you open its panel.** Its drawing floats above the panel when there is room.
   Running plugins also open their own windows. For just the panel, turn off **Open instrument windows by themselves**
   in **Preferences › Appearance**. See [Each instrument](each-instrument.md).
@@ -1214,9 +1216,9 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
   one stays and Bloodline says how much to free. See [Bloodline on Linux](linux.md).
 - **Click a notice away only once in the Linux program.** If sound, MIDI or fast graphics are missing, Bloodline says so
   once, and again only after they had worked. **Preferences › Files** still names them.
-- **Install Bloodline as a program on Windows, a Mac or Linux.** It works without the internet and includes the companion
-  for plugins. Download it from the [release page](https://github.com/mkecasewire/bloodline-daw/releases/tag/app). The Linux
-  program is an early version. See [Bloodline on Windows](windows.md), [on a Mac](mac.md) or [on Linux](linux.md).
+- **Install Bloodline as a program.** It works without the internet and includes the companion for plugins. Download
+  it from the [release page](https://github.com/mkecasewire/bloodline-daw/releases/tag/app). The Linux program is an
+  early version. See [Bloodline on Windows](windows.md), [on a Mac](mac.md) or [on Linux](linux.md).
 - **Take songs from a browser to the installed program.** Open a backup from Downloads, check its parts and
   choose what to bring back. See [Saving and backups](storage.md).
 - **Find your songs in Documents.** The installed program keeps copies in the Bloodline folder. Choose **Show in folder**

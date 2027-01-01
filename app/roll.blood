@@ -44,7 +44,7 @@ pub enum RollPart { Grid, Velocity, Styles }
 pub enum RollGrab { None, Empty, Note { ix: u64 }, End { ix: u64 }, Velocity { ix: u64 }, Ramp, Line { ix: u64 }, Shape { tool: ShapeTool }, Style { row: u64 }, ZoomButton }
 
 @derive(Copy, Eq)
-pub enum RollMenu { None, Grid, Scale, Parts, Change, Lane, More, Styles { x: f64, y: f64 } }
+pub enum RollMenu { None, Grid, Player { first: u64 }, Scale, Parts, Change, Lane, More, Styles { x: f64, y: f64 } }
 
 /// A value of the selected notes that can be typed.
 @derive(Copy, Eq)
@@ -59,6 +59,7 @@ pub enum RollMsg {
     Hover { grab: RollGrab }
     Tool { drawing: bool }
     Open { menu: RollMenu }
+    Player { action: PlayerAction }
     Step { ix: u64 }
     Tonic { tonic: i32 }
     Scale { ix: u64 }
@@ -188,6 +189,7 @@ pub struct Roll {
     pub lock: bool = false
     /// What each key of a drum machine or a sampled kit plays, from `first_key` up; empty for other instruments.
     pub drums: Vec<str> = []
+    pub player: PlayerRange = PlayerRange {}
     pub first_key: i32 = 0
     /// The names that somebody gave the keys, with the key switches, and whether they have just changed.
     pub names: Vec<session.KeyName> = []
@@ -404,7 +406,8 @@ pub fn Roll.go_to(mut r: Roll, start: f64, pitch: i32) {
 
 /// Puts the notes in the middle between the top and the bottom.
 pub fn Roll.centre(mut r: Roll) {
-    let (low, high) = if r.list.is_empty() && !r.drums.is_empty() { (r.first_key, r.first_key + 9) } else if r.list.is_empty() { (66i32, 66i32) } else { reach(r.list) }
+    let heard = r.heard(r.list)
+    let (low, high) = if r.list.is_empty() && !r.drums.is_empty() { (r.first_key, r.first_key + 9) } else if r.list.is_empty() { (66i32, 66i32) } else if heard.is_empty() { reach(r.list) } else { reach(heard) }
     r.top += (r.y_of(low) + r.y_of(high)) / 2.0 - (r.grid_h() - PITCH_H) / 2.0
     // Folded rows that all fit are in the middle themselves.
     if !(r.fold is .Off) && !r.scrolls() { r.top = std.f64.round((r.rows_h() - r.grid_h()) / 2.0) }
@@ -1441,10 +1444,12 @@ priv fn command_roll(mut r: Roll, move msg: RollMsg) {
         .Nudge { later } => {
             let by = r.within_all(mine, r.chosen_beside(), if later { r.some_unit() } else { -r.some_unit() })
             r.change_each(false) { _, _, them => shifted(them, by) }
+            r.reveal()
         }
         .Shift { up } => {
             let made = r.moved_all(mine, r.chosen_beside(), if up { 1 } else { -1 })
             r.change_each(false) { _, k, _ => made[k].clone() }
+            r.reveal()
         }
         .Stretch { longer } => {
             let unit = r.some_unit()
@@ -1452,6 +1457,7 @@ priv fn command_roll(mut r: Roll, move msg: RollMsg) {
             r.change_each(false) { c, _, them => [if longer { c.stretched([n], unit)[0] } else if n.length - unit < notes.MIN_LENGTH { n } else { c.stretched([n], -unit)[0] } for n in them] }
         }
         .Place => place_note(mut r)
+        .Player { action } => r.player_action(action)
         .Pick { later } => pick_note(mut r, later)
         .Louder { up } => r.change_each(false) { c, _, them => [c.levelled(n, c.level(n) + if up { 0.05 } else { -0.05 }) for n in them] }
         .Delete => r.change_each(false) { _, _, _ => [] }

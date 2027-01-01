@@ -32,6 +32,7 @@ pub struct FaceNow {
     /// The window is what is being stepped and drawn now, not the page.
     pub front: bool = false
     pub bow_phase: f64 = 0.0
+    pub strumming: StrumMotion = StrumMotion {}
     /// Counts what was done, except for moves of the pointer.
     pub done: u64 = 0
     pub waits: bool = false
@@ -39,6 +40,7 @@ pub struct FaceNow {
     pub playing: u32 = 0
     pub last_head: u32 = 0
     pub last_press: u64 = 0
+    pub juniper_phase: f64 = 0.0
 }
 
 /// Whether an instrument has a face of its own. Others show their settings as knobs.
@@ -52,31 +54,41 @@ pub fn face_size(kind: u32) -> (f64, f64) {
 // Only a drawn front supplies its own dimensions. Plain knobs are available on request.
 priv fn face_dimensions(kind: u32, plain: (f64, f64)) -> (f64, f64) {
     match kind {
+        catalog.PATCHWORK => PATCHWORK_FACE
         catalog.KICK => KICK_FACE
+        catalog.JUNEBUG => JUNEBUG_FACE
         catalog.DRIP => DRIP_FACE
         catalog.BLOODSYNTH => BLOODSYNTH_FACE
         catalog.SYNTH => SYNTH_FACE
         catalog.WAVETABLE => WAVETABLE_FACE
         catalog.FM => FM_FACE
+        catalog.MINNOW => MINNOW_FACE
         catalog.SIX => SIX_FACE
+        catalog.SIBYL => SIBYL_FACE
         catalog.SAMPLER => SAMPLER_FACE
         catalog.GRANULAR => GRANULAR_FACE
         catalog.SAMPLED => SAMPLED_FACE
         catalog.DRUMS => DRUMS_FACE
         catalog.DRUM_SYNTH => DRUM_SYNTH_FACE
         catalog.ACID => BASS_FACE
+        catalog.BASSGUITAR => BASS_GUITAR_FACE
         catalog.ORGAN => ORGAN_FACE
+        catalog.PIPES => PIPE_ORGAN_FACE
         catalog.PIANO => ELECTRIC_FACE
+        catalog.EKEYS => EKEYS_FACE
         catalog.REEDBOX => REED_FACE
         catalog.PIANOFORTE => PIANO_FACE
         catalog.STRINGS => STRINGS_FACE
+        catalog.STRINGS_SECTION => SECTION_FACE
         catalog.STRUCK => STRUCK_FACE
+        catalog.STRUMMED => STRUMMED_FACE
         catalog.CHOIR => CHOIR_FACE
         catalog.WINDS => WINDS_FACE
         catalog.CHIP => CHIP_FACE
         catalog.PHASEBEND => PHASE_FACE
         catalog.ADDITIVE => HARMONICS_FACE
         catalog.VECTOR => VECTOR_FACE
+        catalog.JUNIPER => JUNIPER_FACE
         catalog.DRONE => DRONE_FACE
         catalog.TRANSITIONS => TRANSITIONS_FACE
         catalog.ACOUSTIC_KIT => KIT_FACE
@@ -123,31 +135,41 @@ pub fn draw_face(m: Model, mut v: ui.View<Msg>) {
             let x = m.heard(dev.to_owned())
             // One line for each face, in a file of its own.
             match x.kind {
+                catalog.PATCHWORK => draw_patchwork_face(mut v, m, x)
                 catalog.KICK => draw_kick_face(mut v, m, x)
+                catalog.JUNEBUG => draw_junebug_face(mut v, m, x)
                 catalog.DRIP => draw_drip_face(mut v, m, x)
                 catalog.BLOODSYNTH => draw_bloodsynth_face(mut v, m, x)
                 catalog.SYNTH => draw_synth_face(mut v, m, x)
                 catalog.WAVETABLE => draw_wavetable_face(mut v, m, x)
                 catalog.FM => draw_fm_face(mut v, m, x)
+                catalog.MINNOW => draw_minnow_face(mut v, m, x)
                 catalog.SIX => draw_six_face(mut v, m, x)
+                catalog.SIBYL => draw_sibyl_face(mut v, m, x, d)
                 catalog.SAMPLER => draw_sampler_face(mut v, m, x)
                 catalog.GRANULAR => draw_granular_face(mut v, m, x)
                 catalog.SAMPLED => draw_sampled_face(mut v, m, x)
                 catalog.DRUMS => draw_drums_face(mut v, m, x)
                 catalog.DRUM_SYNTH => draw_drum_synth_face(mut v, m, x)
                 catalog.ACID => draw_bass_face(mut v, m, x)
+                catalog.BASSGUITAR => draw_bass_guitar_face(mut v, m, x)
                 catalog.ORGAN => draw_organ_face(mut v, m, x)
+                catalog.PIPES => draw_pipe_organ_face(mut v, m, x)
                 catalog.PIANO => draw_electric_face(mut v, m, x)
+                catalog.EKEYS => draw_electric_keys_face(mut v, m, x)
                 catalog.REEDBOX => draw_reed_face(mut v, m, x)
                 catalog.PIANOFORTE => draw_piano_face(mut v, m, x)
                 catalog.STRINGS => draw_strings_face(mut v, m, x)
+                catalog.STRINGS_SECTION => draw_section_face(mut v, m, x)
                 catalog.STRUCK => draw_struck_face(mut v, m, x)
+                catalog.STRUMMED => draw_strummed_face(mut v, m, x)
                 catalog.CHOIR => draw_choir_face(mut v, m, x)
                 catalog.WINDS => draw_winds_face(mut v, m, x)
                 catalog.CHIP => draw_chip_face(mut v, m, x)
                 catalog.PHASEBEND => draw_phase_face(mut v, m, x)
                 catalog.ADDITIVE => draw_harmonics_face(mut v, m, x)
                 catalog.VECTOR => draw_vector_face(mut v, m, x)
+                catalog.JUNIPER => draw_juniper_face(mut v, m, x)
                 catalog.DRONE => draw_drone_face(mut v, m, x)
                 catalog.TRANSITIONS => draw_transitions_face(mut v, m, x)
                 catalog.ACOUSTIC_KIT => draw_kit_face(mut v, m, x)
@@ -309,7 +331,10 @@ pub fn app_face_open(handle: u64, device: u32, width: f32, height: f32, reduced:
     s.face = .Some(std.Box.new(Face { surface: face_surface(width, height, reduced), w: size(width), h: size(height), dock: .Some(dock) }))
     s.model.face.playing = 0
     s.model.face.device = device
+    s.model.check_mix_view()
     s.model.face.bow_phase = 0.0
+    s.model.face.strumming = StrumMotion {}
+    s.model.face.juniper_phase = 0.0
     true
 }
 
@@ -329,6 +354,7 @@ pub fn app_face_close(handle: u64) -> bool {
     s.in_front(false)
     s.model.face.playing = 0
     s.model.face.device = 0
+    s.model.check_mix_view()
     std.mem.replace(mut s.face, .None).is_some()
 }
 
@@ -467,15 +493,36 @@ pub fn app_face_action(handle: u64, action: u32) -> bool {
     true
 }
 
-/// Keys C2 through C6 of the open instrument, including notes in the arrangement. The low bit is C2.
+// Low 49 bits mark playable keys. Next seven give the first pitch, then the computer A pitch (128 if elsewhere).
+priv fn Model.face_layout(m: Model) -> u64 {
+    let .Some(t) = m.panel_track() else { return 0 }
+    let .Some(x) = t.instrument else { return 0 }
+    let has = sounds(x)
+    let first = best_c(has, 49, 36)
+    let computer = if m.live_track() == t.id { (12 * (m.live_play.octave + 1)).to_u64() } else { 128u64 }
+    let bits = 0u64
+    for i in 0..49u64 { bits = bits * 2 + if has[first + 48 - i] { 1 } else { 0 } }
+    bits | (first << 49) | (computer << 56)
+}
+
+/// The four octaves in the window and the keys that sound on this instrument.
+@export("app_face_layout")
+pub fn app_face_layout(handle: u64) -> u64 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if s.model.face.front { s.model.face_layout() } else { 0 }
+}
+
+/// The low bit is the first visible key. Include notes in the arrangement.
 @export("app_face_keys")
 pub fn app_face_keys(handle: u64) -> u64 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move s) }
     if !s.model.face.front { return 0 }
+    let first = (s.model.face_layout() >> 49) & 127
     let keys = s.model.sounding_keys()
     let bits = 0u64
-    for i in 0..49u64 { bits = bits * 2 + if keys[84 - i] { 1 } else { 0 } }
+    for i in 0..49u64 { bits = bits * 2 + if keys[first + 48 - i] { 1 } else { 0 } }
     bits
 }
 

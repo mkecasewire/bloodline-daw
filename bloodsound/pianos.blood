@@ -12,10 +12,7 @@ priv fn reset_piano<T: KeyedInstrument>(mut s: Stream<Resampled<LegacyKeyed<T>>>
 
 // Before the first note there is nothing to glide from. In particular, the hammer and string
 // settings of a strike are read on NoteOn and cannot catch up once the note has begun.
-priv fn send_piano<P: Playable>(mut s: Stream<P>, g: Gesture, low: u8, high: u8) {
-    // The Felt grand could otherwise transpose to any pitch, and the electrics extrapolate past their keyboards.
-    if g is .NoteOn { note, .. } && (note.key < low || note.key > high) { return }
-    if g is .NoteOff { note, .. } && (note.key < low || note.key > high) { return }
+priv fn send_piano<P: Playable>(mut s: Stream<P>, g: Gesture) {
     if s.frame() == 0 && g is .SetParam { id, to } {
         s.play.send(.RampParam { id, to, over_ms: 0.0 }, 0)
     } else { s.play.send(g, s.frame()) }
@@ -32,9 +29,15 @@ priv fn piano_limit(id: str) -> f32 {
 // The first few frames of a hard chord can be much louder than the held notes.
 // Round just the peaks above 80% of full scale, keeping the two sides together.
 priv fn piano_peaks(mut left: [f32], mut right: [f32], limit: f32) {
+    if !limit.is_finite() || limit <= 0.0 { return }
     let knee = 0.8 * limit
     let room = limit - knee
     for k in 0..left.len() {
+        if !left[k].is_finite() || !right[k].is_finite() {
+            left[k] = 0.0
+            right[k] = 0.0
+            continue
+        }
         let peak = std.f32.max(left[k].abs(), right[k].abs())
         if peak <= knee { continue }
         let over = peak - knee

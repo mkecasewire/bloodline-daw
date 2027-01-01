@@ -9,7 +9,7 @@ pub struct Player {
     priv rate: SampleRate
     priv gain: f32
     priv piano_limit: f32
-    priv horn: Option<HornRange> = .None
+    priv horn: Option<HornControls> = .None
     priv section: Vec<LiveSection> = []
     priv patch: Vec<Stream<Resampled<Engine>>> = []
     priv bass: Vec<Stream<Resampled<UprightBass>>> = []
@@ -68,7 +68,7 @@ priv fn model_rate(id: str, rate: SampleRate) -> SampleRate {
 
 /// Builds the instrument `id` of `catalog_entries`, without its room. `.None` for an unknown name or rate, and for the ten synths of `Score`. It allocates: never call it while a block is being made.
 pub fn Player.new(id: str, hz: u32) -> Option<Player> {
-    let .Some(p) = unprepared_player(id, hz) else { return .None }
+    let .Some(p) = unprepared_player(id, hz, false) else { return .None }
     prepare_player(mut p)
     .Some(move p)
 }
@@ -99,11 +99,11 @@ priv fn prepare_player(mut p: Player) {
 
 priv fn player_gain(id: str) -> f32 { if id == "jazz_grand" { 0.6 } else if id == "waveguide_grand" { 0.776 } else { 1.0 } }
 
-priv fn unprepared_player(id: str, hz: u32) -> Option<Player> {
+priv fn unprepared_player(id: str, hz: u32, template: bool) -> Option<Player> {
     let rate = SampleRate.from_hz(hz) catch { RateError { .. } => return .None }
     let p = Player { rate, piano_limit: piano_limit(id), gain: player_gain(id) }
     let clock = model_rate(id, rate)
-    p.horn = horn_range(id)
+    p.horn = horn_controls(id)
     let ok = match id {
         "brass_section" => open_section(rate, mut p.section)
         "upright_bass" => player_open(Resampled.buffered(UprightBass.new(UprightBassSpec { dry: true }), clock), rate, mut p.bass)
@@ -125,7 +125,10 @@ priv fn unprepared_player(id: str, hz: u32) -> Option<Player> {
             let patch = catalog_patch(id) catch { SoundError { .. } => return .None }
             patch.chain = cat_strip_reverb(patch.chain)
             if patch.plan is .Keys(n) { patch.plan = .Keys(std.num.min(16u32, n)) }
-            player_open(Resampled.buffered(Engine.new(move patch), clock), rate, mut p.patch)
+            let err = ""
+            let engine = en_build(move patch, mut err, template)
+            if !err.is_empty() { return .None }
+            player_open(Resampled.buffered(move engine, clock), rate, mut p.patch)
         }
     }
     if !ok { return .None }
@@ -139,23 +142,23 @@ pub fn Player.send(mut p: Player, g: Gesture) {
     if p.mallets.knee > 0.0 && !mallet_send(mut p, g) { return }
     for s in mut p.section { s.gesture(g) }
     for s in mut p.patch {
-        if p.piano_limit > 0.0 { send_piano(mut s, g, 21, 108) } else { s.play.send(g, s.frame()) }
+        if p.piano_limit > 0.0 { send_piano(mut s, g) } else { s.play.send(g, s.frame()) }
     }
     for s in mut p.bass { s.play.send(g, s.frame()) }
     for s in mut p.harpsichord { s.play.send(g, s.frame()) }
     for s in mut p.organ { tonewheel_send(mut s, g) }
     for s in mut p.chamber { s.play.send(g, s.frame()) }
-    for s in mut p.accordion { organ_send(mut s, g, 36u8) }
-    for s in mut p.barrel { organ_send(mut s, g, 36u8) }
-    for s in mut p.pipes { organ_send(mut s, g, 24u8) }
+    for s in mut p.accordion { s.play.send(g, s.frame()) }
+    for s in mut p.barrel { s.play.send(g, s.frame()) }
+    for s in mut p.pipes { s.play.send(g, s.frame()) }
     for s in mut p.music_box { s.play.send(g, s.frame()) }
     for s in mut p.mandolin { s.play.send(g, s.frame()) }
-    for s in mut p.jazz { send_piano(mut s, g, 21, 108) }
-    for s in mut p.felt { send_piano(mut s, g, 21, 108) }
-    for s in mut p.modal { send_piano(mut s, g, 21, 108) }
-    for s in mut p.waveguide { send_piano(mut s, g, 21, 108) }
-    for s in mut p.rhodes { send_piano(mut s, g, 28, 100) }
-    for s in mut p.wurli { send_piano(mut s, g, 33, 96) }
+    for s in mut p.jazz { send_piano(mut s, g) }
+    for s in mut p.felt { send_piano(mut s, g) }
+    for s in mut p.modal { send_piano(mut s, g) }
+    for s in mut p.waveguide { send_piano(mut s, g) }
+    for s in mut p.rhodes { send_piano(mut s, g) }
+    for s in mut p.wurli { send_piano(mut s, g) }
 }
 
 /// Writes the next frames over `left` and `right`. False for buffers of different or too great length.

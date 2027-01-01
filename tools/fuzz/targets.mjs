@@ -1088,6 +1088,7 @@ const CALLS = {
     app_copy_progress: ['h', 'channel', 'time'],
     app_copy_done: ['h', 'ids', 'map'],
     app_live_track: ['h'],
+    app_live_octave: ['h'],
     app_plugin_outputs: ['h', 'id', 'names'],
     app_video: ['h', 'out8'],
     app_sing_guides: ['h', 'out8'],
@@ -1197,6 +1198,7 @@ const CALLS = {
     app_page_waits: ['h'],
     app_face_info: ['h'],
     app_face_keys: ['h'],
+    app_face_layout: ['h'],
     app_face_key: ['h', 'channel'],
     app_face_selected: ['h'],
     app_face_action: ['h', 'id'],
@@ -1263,6 +1265,8 @@ const panel = (name) => ['step_surface h 7 1 107 0', `edit_surface h 1 0 end "${
 const CHAINS = {
   engine: [
     ['bl_flac_open ? ? ?', 'bl_flac_write @ ?', 'bl_flac_take @ ?', 'bl_flac_write @ ?', 'bl_flac_finish @', 'bl_flac_header @ ?', 'bl_flac_take_sizes @ ?', 'bl_flac_take @ ?', 'bl_flac_close @'],
+    // A valid frame after finish should be refused because the encoder has gone.
+    ['bl_flac_open 48000 2 16', 'bl_flac_write @ 2*0', 'bl_flac_finish @', 'bl_flac_write @ 2*0', 'bl_flac_close @'],
     // Encodes, and reads that again in both ways.
     ['bl_flac_open 48000 2 16', 'bl_flac_write @ 30000*noise', 'bl_flac_finish @', 'bl_flac_header @ 42*0', 'bl_flac_take_sizes @ 9*0', 'bl_flac_take @ 200000*0', 'bl_flac_close @',
       'bl_flac_fdec_open header', ...Array(4).fill('bl_flac_fdec_frame_f32 @ frame ? 100000*0'), 'bl_flac_fdec_close @',

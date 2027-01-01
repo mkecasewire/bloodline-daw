@@ -25,6 +25,10 @@ const SPLIT_KIND = 55
 const DRUMS_KIND = 103
 const GRANULAR_KIND = 109
 const DRONE_KIND = 121
+const KICK_MAKER = 127
+const SYNTH80 = 137
+const SIBYL = 141
+const NOTE_LENGTH = 206
 const WAVETABLE_KIND = 105
 const PLUS_12_DB = 10 ** (12 / 20) // ~3.981
 const MIN_PEAK_CEIL = 4.0 // +12 dBFS floor so quiet defaults do not false-positive
@@ -37,6 +41,50 @@ const HAND_WORDS = 2048
 
 // Parameter names that intentionally hold notes or reverb tails forever when active.
 const FREEZE_KINDS = new Set([23, 24, 33, 37, 54]) // Echo freeze, Space freeze, Grains freeze, Spectral freeze, Looper
+
+// Count explicit boosts only on the wet path. Do not count
+// drive into a nonlinear stage, resonance or the number of simultaneous notes.
+export function outputBoost(kind, p, defaults) {
+  const wet = (db, mix) => 1 + (10 ** (Math.max(0, db) / 20) - 1) * mix / 100
+  switch (kind) {
+    case 106: { // Organ sums nine partials. Compare their combined power
+      // with the single full drawbar of the default registration.
+      const partials = Math.hypot(...p.slice(0, 9)) / Math.hypot(...defaults.slice(0, 9))
+      return Math.max(1, partials * p[15] / defaults[15])
+    }
+    case 119: return Math.max(1, p[8] / defaults[8]) // Transitions
+    case 126: return Math.max(1, p[145] / defaults[145]) // Six operators
+    case 6: return wet(p[3], p[4]) // Saturator, positive Output only
+    case 17: return 10 ** (Math.max(0, p[11]) / 20) // Amp
+    case 34: { // Distortion bands are parallel, then Output is in series.
+      // A bypassed band passes unity. If all bands attenuate, their
+      // least attenuation still offsets Output before the unity floor.
+      let loudest = -Infinity
+      for (const i of [10, 18, 23].slice(0, p[0] + 1)) {
+        loudest = Math.max(loudest, p[i + 1] ? p[i] : 0)
+      }
+      return wet(p[8] + loudest, p[9])
+    }
+    case 38: { // Equaliser 8. Only stack boosts with the same shape,
+      // centre and channel. Bound the allowance at one full +24 dB
+      // control range so eight extreme bands cannot hide a runaway filter.
+      const stacks = new Map()
+      let db = 0
+      for (let i = 0; i < 40; i += 5) {
+        if (!p[i]) continue
+        const shape = p[i + 1], gain = p[i + 3]
+        if (shape > 2 && shape !== 6) continue // cuts and notch
+        // A tilt uses opposed half-gain shelves. Keep the largest intermediate boost.
+        const key = [shape, p[i + 2], p[48 + i / 5]].join('/')
+        const sum = (stacks.get(key) ?? 0) + gain
+        stacks.set(key, sum)
+        db = Math.max(db, shape === 6 ? Math.abs(sum) / 2 : sum)
+      }
+      return wet(Math.min(24, db), p[56])
+    }
+    default: return 1
+  }
+}
 
 /** Reads the catalogue JSON from the compiled readers module. */
 export function loadCatalog(Instance, readersModule) {
@@ -288,6 +336,39 @@ export function makeDeviceCase(r, catalog, kindEntry, rate) {
   return new TextEncoder().encode(lines.join('\n') + '\n')
 }
 
+// The synthkit voices lose about 8.7 dB in a quarter of Release, and the room
+// loses 60 dB in Reverb time. Echo crosses both delay lines before it repeats.
+// Choose a window long enough to see a clear drop even at maximum feedback.
+function synthWindow(kind, p) {
+  if (kind !== SIBYL && kind !== SYNTH80) return 1
+  // sibyl/params.blood and synth80/params.blood, including both Synth-80 layers.
+  const release = kind === SIBYL ? (p[48] ? p[47] : 0.03) : Math.max(p[21], p[48])
+  const [delay, repeats, mix, room, , wet] = p.slice(kind === SIBYL ? 62 : 84)
+  const feed = repeats * 0.96
+  const roundTrip = feed * (0.35 + 0.65 * feed)
+  const cycles = Math.max(1, Math.ceil(Math.log(0.6) / Math.log(roundTrip)))
+  return Math.ceil(Math.max(1, release / 4, wet ? room / 10 : 0, mix ? 2 * delay * cycles : 0))
+}
+
+function checkTail(kind, params, longestKick, measure, check, label) {
+  // Keep the usual four-second check cheap. Extend only suspicious tails.
+  let levels = Array.from({ length: 4 }, () => measure(1))
+  function failure([r0, r1, r2, r3]) {
+    if (r3 > HANG_RMS && r3 >= r2 * 0.9 && r2 >= r1 * 0.9) return 'note hangs'
+    if (r3 > TAIL_RMS && r3 >= r2 * 0.71 && r2 >= r1 * 0.71 && r0 > TAIL_RMS) return 'tail never ends'
+  }
+  if (!failure(levels)) return
+  if (kind === KICK_MAKER && longestKick + 0.01 > 3) {
+    // Even a flat four-second kick ends after Length plus KICK_AFTER.
+    levels = [...levels.slice(1), measure(1)]
+  } else {
+    const seconds = synthWindow(kind, params)
+    if (seconds > 1) levels = Array.from({ length: 4 }, () => measure(seconds))
+  }
+  const problem = failure(levels)
+  check(!problem, `${label}: ${problem} after release (RMS ${levels.slice(1).map(x => x.toFixed(4)).join(' -> ')})`)
+}
+
 /** Runs one NDJSON case against engine.wasm and throws Failure on any violation. */
 export function runDeviceCase(bytes, beat, { modules, catalog, Instance, Failure, check }) {
   const text = new TextDecoder().decode(bytes)
@@ -342,7 +423,7 @@ export function runDeviceCase(bytes, beat, { modules, catalog, Instance, Failure
   }
 
   // Helper to render and check finiteness.
-  const renderBlock = (n) => {
+  const renderBlock = (n, limit = Infinity) => {
     const left = new Float32Array(n)
     const right = new Float32Array(n)
     const t0 = performance.now()
@@ -356,6 +437,14 @@ export function runDeviceCase(bytes, beat, { modules, catalog, Instance, Failure
       check(Number.isFinite(l) && Number.isFinite(ri), `${label}: non-finite sample at block size ${n}`)
       const al = Math.abs(l)
       const ar = Math.abs(ri)
+      if (al > limit || ar > limit) {
+        let allowance = boost
+        for (const old of fading) if (i < old.left) allowance = Math.max(allowance, old.gain)
+        const value = Math.max(al, ar)
+        if (value > limit * allowance) {
+          check(false, `${label}: peak ${value.toFixed(2)} exceeds +12 dB over baseline ${basePeak.toFixed(2)} (output x${allowance.toFixed(2)}, limit ${(limit * allowance).toFixed(2)})`)
+        }
+      }
       if (al > peak) peak = al
       if (ar > peak) peak = ar
       sq += l * l + ri * ri
@@ -379,13 +468,27 @@ export function runDeviceCase(bytes, beat, { modules, catalog, Instance, Failure
     // Drain briefly with a fresh plan so baseline state doesn't bleed into the attack.
     engine.call('bl_plan', h, buildPlanWords(fullSpec, defaults, { whole: 1, bpm, material: 2 }))
   }
-  const peakLimit = Math.max(basePeak * PLUS_12_DB, MIN_PEAK_CEIL)
+  const baselineLimit = Math.max(basePeak * PLUS_12_DB, MIN_PEAK_CEIL)
+  // Keep the old target during downward glides (10 ms in Organ and Transitions,
+  // up to 20 ms for the effects and Six). A single block may outlast the glide.
+  const glide = Math.ceil(rate * ([106, 119].includes(spec.kind) ? 0.01 : 0.02))
+  // Expire each boost in rendered frames, even with many short blocks.
+  const fading = []
+  let boost = 1
 
   // 2. Execute the fuzz sequence.
   const perFrameTimes = []
   const blockRecords = []
   const heldKeys = new Set()
   let lastParams = defaults.slice()
+  // Both settings are captured on attack. Later edits do not shorten existing notes.
+  let longestKick = 0
+  let longestBeats = 0
+  function rememberLength(p) {
+    if (spec.kind === KICK_MAKER) longestKick = Math.max(longestKick, p[3])
+    if (spec.kind === NOTE_LENGTH) longestBeats = Math.max(longestBeats, p[0])
+  }
+  rememberLength(defaults)
   let maxPeak = 0
 
   let planMaterial = 2
@@ -448,7 +551,11 @@ export function runDeviceCase(bytes, beat, { modules, catalog, Instance, Failure
         if (!Array.isArray(op.p) || op.p.length !== spec.params.length) break
         const next = op.p.map((v, i) => sanitizeParamValue(spec.params[i], v, catalog.drip_runs))
         const needsWhole = !isNoteFx && next.some((v, i) => spec.params[i].needs_whole && v !== lastParams[i])
+        const gain = outputBoost(spec.kind, next, defaults)
+        if (gain < boost) fading.push({ gain: boost, left: glide })
+        boost = gain
         lastParams = next
+        rememberLength(next)
         if (isNoteFx) {
           const ncode = engine.call('bl_note_effects', h, buildNoteEffectWords(spec.kind, next), noteOut) >>> 0
           check(ncode !== 0xffffffff, `${label}: bl_note_effects refused valid params`)
@@ -469,12 +576,11 @@ export function runDeviceCase(bytes, beat, { modules, catalog, Instance, Failure
           if (count > 0) sawNoteEvent = true
           trackNoteEvents(count)
         }
-        const { peak, ms } = renderBlock(n)
+        const { peak, ms } = renderBlock(n, isNoteFx ? Infinity : baselineLimit)
         const totalMs = ms + noteMs
         if (peak > maxPeak) maxPeak = peak
-        if (!isNoteFx) {
-          check(peak <= peakLimit, `${label}: peak ${peak.toFixed(2)} exceeds +12 dB over baseline ${basePeak.toFixed(2)} (limit ${peakLimit.toFixed(2)})`)
-        }
+        for (const old of fading) old.left -= n
+        while (fading[0]?.left <= 0) fading.shift()
         if (n >= 64) {
           perFrameTimes.push(totalMs / n)
           blockRecords.push({ n, ms: totalMs })
@@ -498,12 +604,12 @@ export function runDeviceCase(bytes, beat, { modules, catalog, Instance, Failure
 
   // 4. Release all notes, stop transport, check for hanging notes & endless tail.
   if (isNoteFx) {
-    // Release all keys, stop transport, and step note effect forward 6 s so long echoes can finish.
+    // Release all keys, stop transport, and allow at least 6 s for echoes and one block past any fixed end.
     for (const key of heldKeys) engine.call('bl_note_key', h, key, 0, false)
     engine.call('bl_stop', h)
     // Turn off latch/hold-like params by restoring defaults when checking hang.
     engine.call('bl_note_effects', h, buildNoteEffectWords(spec.kind, defaults), noteOut)
-    const total = Math.floor(rate * 6)
+    const total = Math.max(rate * 6, Math.ceil(rate * longestBeats * 60 / bpm) + 512)
     for (let done = 0; done < total; done += 512) {
       const count = engine.call('bl_note_keys', h, Math.min(512, total - done), noteOut)
       trackNoteEvents(count)
@@ -519,25 +625,18 @@ export function runDeviceCase(bytes, beat, { modules, catalog, Instance, Failure
     if (FREEZE_KINDS.has(spec.kind) || spec.kind === DRONE_KIND) {
       engine.call('bl_plan', h, buildPlanWords(fullSpec, defaults, { whole: 0, bpm, material: 2 }))
     }
-    // Render 4 seconds in 1024-frame blocks, tracking RMS each second.
-    const rmsBySec = []
-    for (let sec = 0; sec < 4; sec++) {
+    checkTail(spec.kind, lastParams, longestKick, (seconds) => {
       let sumSq = 0
       let frames = 0
-      const step = Math.floor(rate * 1)
+      const step = rate * seconds
       for (let done = 0; done < step; done += 1024) {
         const n = Math.min(1024, step - done)
         const { rms } = renderBlock(n)
         sumSq += rms * rms * n
         frames += n
       }
-      rmsBySec.push(Math.sqrt(sumSq / frames))
-    }
-    const [r0, r1, r2, r3] = rmsBySec
-    // Hanging note: still loud after 4 s with virtually no decay.
-    check(!(r3 > HANG_RMS && r3 >= r2 * 0.9 && r2 >= r1 * 0.9), `${label}: note hangs after release (RMS ${r1.toFixed(4)} -> ${r2.toFixed(4)} -> ${r3.toFixed(4)})`)
-    // Endless tail: still audible above -60 dBFS after 4 s with less than 3 dB decay in the last second.
-    check(!(r3 > TAIL_RMS && r3 >= r2 * 0.71 && r2 >= r1 * 0.71 && r0 > TAIL_RMS), `${label}: tail never ends after release (RMS ${r2.toFixed(4)} -> ${r3.toFixed(4)})`)
+      return Math.sqrt(sumSq / frames)
+    }, check, label)
   }
 
   engine.call('bl_close', h)

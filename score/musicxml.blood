@@ -98,6 +98,9 @@ priv fn put_attributes(mut out: std.bytes.Bytes, score: Score, part: Part, b: u6
     if new_time { out.push_str("<time><beats>${bar.numerator}</beats><beat-type>${bar.denominator}</beat-type></time>\n") }
     if first {
         if part.staves.len() > 1 { out.push_str("<staves>${part.staves.len()}</staves>\n") }
+        if part.staves.len() == 2 && part.staves[1].tuning.is_empty() {
+            out.push_str("<part-symbol>brace</part-symbol>\n")
+        }
         for s in 0..part.staves.len() {
             if !part.staves[s].tuning.is_empty() {
                 out.push_str("<clef number=\"${s + 1}\"><sign>TAB</sign><line>${(part.staves[s].tuning.len() + 1) / 2}</line></clef>\n")
@@ -157,7 +160,10 @@ priv fn put_marks(mut out: std.bytes.Bytes, mut m: Marks, score: Score, p: u64, 
     let start = score.bars[bar].start
     while p == 0 && m.symbol < score.symbols.len() && score.symbols[m.symbol].tick < start + std.num.min(until, score.bars[bar].length) {
         let c = score.symbols[m.symbol]
-        put_symbol(mut out, c, score.bars[bar].sharps, c.tick.to_i64() - (start + at).to_i64())
+        let part = score.parts[p]
+        let up = (24 - part.transpose.chromatic.to_i64()).to_u32()
+        let written = ChordSymbol { root: (c.root % 12 + up) % 12, bass: (c.bass % 12 + up) % 12, suffix: c.suffix.clone(), tick: c.tick }
+        put_symbol(mut out, written, part.sharps(score.bars[bar]), c.tick.to_i64() - (start + at).to_i64())
         m.symbol += 1
     }
     let marks = score.parts[p].dynamics

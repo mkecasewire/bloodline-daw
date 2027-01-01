@@ -74,8 +74,10 @@ function behave({ app, Menu, dialog }, window, openFile) {
       { role: 'quit', label: 'Quit Bloodline' },
     ] },
     { label: 'File', submenu: [
+      item('New project', 'Cmd+N', () => command('New project')),
       item('Open…', 'Cmd+O', choose),
       { role: 'recentDocuments', label: 'Open Recent', submenu: [{ role: 'clearRecentDocuments' }] }, line,
+      item('Save a copy…', 'Cmd+S', () => command('Save a copy')), line,
       { role: 'close' },
     ] },
     { label: 'Edit', submenu: [
@@ -83,7 +85,10 @@ function behave({ app, Menu, dialog }, window, openFile) {
       item('Cut', 'Cmd+X', () => edit('Cut', 'cut:')), item('Copy', 'Cmd+C', () => edit('Copy', 'copy:')),
       item('Paste', 'Cmd+V', () => edit('Paste', 'paste:')), item('Select All', 'Cmd+A', () => edit('Select all clips', 'selectAll:')),
     ] },
-    { label: 'View', submenu: [{ role: 'togglefullscreen' }] },
+    // macOS inserts its own full-screen command into the View menu.
+    { label: 'View', submenu: [
+      item('Find a command…', 'Cmd+K', () => command('Find a command, track, clip or audio file')),
+    ] },
     { role: 'windowMenu' },
     { role: 'help', submenu: [item('Bloodline Guide', undefined, () => command('Guide'))] },
   ]))
@@ -95,10 +100,17 @@ function behave({ app, Menu, dialog }, window, openFile) {
   window.on('closed', () => { app.off('activate', show); app.off('open-file', show) })
 }
 
-let telling = false
-/** Asks macOS when the page first wants the microphone. After a no, says where to change it. */
-async function mayRecord({ systemPreferences, dialog, shell }, window) {
-  if (await systemPreferences.askForMediaAccess('microphone')) return true
+let asking, telling = false
+/** Share one system question even when two inputs are requested while it is open. */
+function mayRecord(electron, window) {
+  asking ??= askMicrophone(electron, window).finally(() => { asking = undefined })
+  return asking
+}
+
+async function askMicrophone({ systemPreferences, dialog, shell }, window) {
+  const status = systemPreferences.getMediaAccessStatus('microphone')
+  if (status === 'granted') return true
+  if (status === 'not-determined' && await systemPreferences.askForMediaAccess('microphone')) return true
   if (!telling) {
     telling = true
     // Not awaited: the page learns the no at once.

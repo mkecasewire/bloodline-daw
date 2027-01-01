@@ -1341,8 +1341,11 @@ export async function start(opts = {}) {
     height = nextH
     scale = nextS
     for (const canvas of surface.querySelectorAll('canvas:not([data-own-size])')) {
-      canvas.width = Math.round(scale === pixels ? width * scale : box.width * pixels)
-      canvas.height = Math.round(scale === pixels ? height * scale : box.height * pixels)
+      // Bloodline: assigning the same width/height still resets and clears the canvas backing store.
+      const cw = Math.round(scale === pixels ? width * scale : box.width * pixels)
+      const ch = Math.round(scale === pixels ? height * scale : box.height * pixels)
+      if (canvas.width !== cw) canvas.width = cw
+      if (canvas.height !== ch) canvas.height = ch
     }
     send(ev.resize, 0, Math.round(width * 16), Math.round(height * 16))
   }
@@ -1665,11 +1668,16 @@ export async function start(opts = {}) {
       if (tornDown || ui.dead || e.defaultPrevented || e.isComposing) return
       const inside = inSurface(e.target)
       const code = shortcutCode(e, shortcuts)
-      if (!inside && !isRootTarget(e.target) && shortcuts.get(`${modBits(e)}:${code}`) !== 2) return
-      if (!code || (isTextTarget(e.target) && !(e.target.hasList && e.key === 'ArrowDown' && !modBits(e)) && !worksWhileTyping(code, modBits(e), accessOverlay.contains(e.target), shortcuts))) return
+      if (!code) return
+      const mods = modBits(e)
+      const reach = shortcuts.get(`${mods}:${code}`)
+      // Bloodline: even a page-wide command can be lost when the old song is replaced.
+      if (reach !== undefined && opts.deferShortcut?.(e, () => send(ev.key, mods, code))) return
+      if (!inside && !isRootTarget(e.target) && reach !== 2) return
+      if (isTextTarget(e.target) && !(e.target.hasList && e.key === 'ArrowDown' && !mods) && !worksWhileTyping(code, mods, accessOverlay.contains(e.target), shortcuts)) return
       e.preventDefault()
       e.stopPropagation()
-      if (!e.repeat || (e.key !== ' ' && !shortcuts.has(`${modBits(e)}:${code}`)) || REPEATS.has(code)) send(ev.key, modBits(e), code)
+      if (!e.repeat || (e.key !== ' ' && reach === undefined) || REPEATS.has(code)) send(ev.key, mods, code)
     }, { capture: true })
     // Firefox would still click a focused button when Space is released.
     listen(window, 'keyup', e => {

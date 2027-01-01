@@ -220,6 +220,7 @@ pub fn Model.name_keys(m: Model, mut r: Roll, track: u32) {
         r.first_key = first
         r.drums = names
     }
+    r.player = m.player_range(track, r)
     r.take_names(named)
     let had: Option<Folded> = m.folds.get_cloned(track)
     let to: Fold = if had is .Some(f) { f.fold } else if machine { .Used } else { .Off }
