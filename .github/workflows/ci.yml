@@ -192,9 +192,12 @@ jobs:
       matrix:
         include:
           # All tests of the app at once need more memory than the machine has.
-          - { part: app 1, pick: "-xE app", files: 1/3 }
-          - { part: app 2, pick: "-xE app", files: 2/3 }
-          - { part: app 3, pick: "-xE app", files: 3/3 }
+          - { part: app 1, pick: "-xE app", files: 1/6 }
+          - { part: app 2, pick: "-xE app", files: 2/6 }
+          - { part: app 3, pick: "-xE app", files: 3/6 }
+          - { part: app 4, pick: "-xE app", files: 4/6 }
+          - { part: app 5, pick: "-xE app", files: 5/6 }
+          - { part: app 6, pick: "-xE app", files: 6/6 }
           - { part: engine, pick: "-xE engine" }
           - { part: session, pick: "-xE session|synth" }
           - { part: rest, pick: "-vxE app|engine|session|synth" }
@@ -231,10 +234,10 @@ jobs:
           chosen=$(node tools/affected.mjs tests)
           packages=$(tr ' ' '\n' <<< "$chosen" | grep $PICK || true)
           if [[ -n "$packages" && -n "$FILES" ]]; then
-            packages=$(ls app/*_tests.blood | split -n l/$FILES)
+            # Sixteen files at a time: a whole part at once still ran out of memory.
             export BLOOD_JOBS=2
-          fi
-          if [[ -n "$packages" ]]; then
+            ls app/*_tests.blood | split -n l/$FILES | xargs -n 16 blood test
+          elif [[ -n "$packages" ]]; then
             blood test $packages
           fi
 
