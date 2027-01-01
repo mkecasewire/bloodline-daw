@@ -1293,7 +1293,8 @@ const CHAINS = {
 
 /** Modules of the site that no target opens, so that new ones are noticed. */
 export function unattacked(folder = join(root, 'dist')) {
-  const opened = new Set(TARGETS.flatMap((target) => MODULES[target]))
+  // Every engine here has families.wasm in it.
+  const opened = new Set(['families', ...TARGETS.flatMap((target) => MODULES[target])])
   return readdirSync(folder).filter((file) => file.endsWith('.wasm') && !opened.has(file.slice(0, -5)))
 }
 /** Exports of the module that no table names, so that new ones are noticed. */

@@ -11,6 +11,7 @@ struct Family {
     choice: u64 = 0
 }
 
+@derive(Copy)
 priv struct Nobody { asked: f64 }
 
 /// The way to the other module. Blood can call one only from an exported function, which would have to hand the right to everything

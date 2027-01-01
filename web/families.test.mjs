@@ -162,3 +162,34 @@ test('only a song with one of them asks for their file, and until it is there th
   assert.ok(new Engine(await WebAssembly.compile(whole), RATE).families)
   assert.deepEqual(asked, ['engine.wasm', 'families.wasm'])
 })
+
+test('the other module answers anything that is asked, and a removed instrument gives its memory back', () => {
+  const other = new WebAssembly.Instance(new WebAssembly.Module(files['families.wasm']), {}).exports
+  other.__wasm_call_ctors()
+  const handle = (kind, rate) => new BigInt64Array(Float64Array.of(other.family_ask(0n, 100, kind, rate, 0)).buffer)[0]
+  const hostile = [0, 1, -1, 0.5, 60, 142, 148, 4096, 4097, 65536, 2 ** 32, 1e9, 1e308, -1e308, 5e-324, NaN, Infinity, -Infinity]
+  for (const kind of hostile) for (const rate of hostile) other.family_ask(handle(kind, rate), 101, 0, 0, 0)
+  const organ = handle(ORGANS, RATE)
+  assert.notEqual(organ, 0n)
+  for (const from of [0n, -1n, 1n, organ]) {
+    for (const what of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 102, 103, 104, 2 ** 32 - 1]) {
+      for (const a of hostile) for (const b of hostile) other.family_ask(from, what, a, b, b)
+    }
+  }
+  assert.equal(other.family_ask(organ, 101, 0, 0, 0), 1)
+  assert.equal(other.family_ask(organ, 101, 0, 0, 0), 0)
+
+  const engine = new Engine(new WebAssembly.Module(files['engine.wasm']), RATE)
+  engine.x.families.set(engine.x.families.length - 1, other.family_ask)
+  engine.families = true
+  const turn = () => {
+    for (const words of [song(ORGAN), song()]) {
+      assert.equal(engine.plan(words), 0)
+      for (let i = 0; i < 100; i++) engine.render(BLOCK)
+    }
+  }
+  for (let i = 0; i < 5; i++) turn()
+  const room = other.memory.buffer.byteLength
+  for (let i = 0; i < 200; i++) turn()
+  assert.equal(other.memory.buffer.byteLength, room)
+})
