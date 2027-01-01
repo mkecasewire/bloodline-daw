@@ -479,3 +479,14 @@ test "the chosen sounds of Drip Synth stand first among its sounds, under their 
         assert rows[k].of == .Factory { kind: catalog.DRIP, index: place.to_u32() } && rows[k].name == catalog.DRIP_SOUNDS[place].name
     }
 }
+
+test "bowed vibraphone pad preview keeps the whole chord within the bars" {
+    let r = browser_rig()
+    r.press_button("All instruments")
+    let at = shown_names(r.m).find_index({ name => name == "Bowed vibraphone pad" })
+    assert at.is_some()
+    r.m.try_sound(at ?? 0)
+    let words = r.m.sound_phrase()
+    assert words.len() == 18
+    assert [words[4 + 4 * i] for i in 0..4u64] == [60.0f64, 72.0, 75.0, 79.0]
+}

@@ -9,7 +9,7 @@ import { lend } from './wasm.js'
 test('a long knob turn sends each edit and leaves the song panel current on release', async t => {
   const setup = {
     window: {}, innerWidth: 1440, innerHeight: 900,
-    document: { createElement: () => ({ style: {}, remove() {} }), body: { append() {} } },
+    document: { createElement: () => ({ style: {}, contentWindow: { focus() {} }, remove() {} }), body: { append() {} } },
   }
   Object.assign(globalThis, setup)
   const page = await openWindow(await readFile(new URL('../dist/app.wasm', import.meta.url)), 1440, 900, false)

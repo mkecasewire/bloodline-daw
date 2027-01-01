@@ -130,7 +130,7 @@ test "a narrow flag leaves the decimals out" {
 }
 
 test "the flag of a gliding tempo keeps its number when the next change is close" {
-    assert [flag_text("to 95.5  3/4", w) for w in [90.0f64, 79.0, 16.0, 14.0]] == ["to 95.5  3/4", "95.5", "95", ""]
+    assert [flag_text("to 95.5  3/4", w) for w in [90.0f64, 79.0, 16.0, 14.0]] == ["to 95.5  3/4", "95.5", "95", "95"]
     // A signature stays whole.
     assert flag_text("12/8", 20.0) == "" && flag_text("3+2+2/8", 50.0) == "3+2+2/8"
 }

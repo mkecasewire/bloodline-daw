@@ -82,7 +82,7 @@ priv fn draw_patch_starts(mut v: ui.View<Msg>, m: Model, x: session.Device) {
             } }
         } }
         let lines = in_lines(if now is .Some(i) { catalog.PATCH_HINTS[i.to_u64()].clone() } else { "Press one of these to see how a patch works. It takes the place of the boxes you have; Undo brings them back." }, PATCH_START_W)
-        v.stack("hint", ui.Box { w: px(PATCH_START_W), h: px(42.0) }) { mut v => for i in 0..lines.len() { write(mut v, lines[i], 0.0, 1.0 + 13.0 * i.to_f64(), PATCH_START_W, 13.0, TEXT, ui.Font.sized(11.0, 0)) } }
+        v.stack("hint", ui.Box { w: px(PATCH_START_W), h: px(42.0) }) { mut v => for i in 0..lines.len() { write(mut v, lines[i], 0.0, 1.0 + 13.0 * i.to_f64(), PATCH_START_W, 13.0, if m.face.front { RACK_INK } else { TEXT }, ui.Font.sized(11.0, 0)) } }
     }
 }
 
@@ -105,6 +105,9 @@ fn Model.patch_box_at(m: Model, b: u32) -> (f64, f64) { (PATCH_EDGE + (b % 8).to
 
 // The middle of a socket in the picture.
 fn Model.patch_socket(m: Model, socket: u32) -> (f64, f64) {
+    if m.face.front && m.dock is .Some(d) && m.song.device(d.device) is .Some(x) {
+        return rack_socket(rack_layout(x), socket)
+    }
     let h = m.patch_box_h()
     if socket >= PATCH_TAKES {
         let (x, y) = m.patch_box_at((socket - PATCH_TAKES) / 3)
@@ -117,6 +120,7 @@ fn Model.patch_socket(m: Model, socket: u32) -> (f64, f64) {
 
 // The box under a point or a little beside it.
 fn Model.patch_box_under(m: Model, x: session.Device, at: (f64, f64)) -> Option<u32> {
+    if m.face.front { return rack_under(x, at) }
     for b in 0..catalog.PATCH_COUNT {
         let (left, top) = m.patch_box_at(b)
         if box_kind(x, b) != catalog.BOX_EMPTY && at.0 >= left - PATCH_EDGE && at.0 < left + PATCH_BOX_W + PATCH_EDGE && at.1 >= top - 5.0 && at.1 < top + m.patch_box_h() + 5.0 { return .Some(b) }
@@ -189,6 +193,9 @@ pub fn Model.drag_cable(mut m: Model, id: u32, socket: u32, t: Touch) {
 
 /// Chooses the box of a socket that was clicked.
 pub fn Model.click_socket(mut m: Model, socket: u32) {
+    if m.face.front && socket >= PATCH_TAKES && m.dock is .Some(d) {
+        let _ = write_setting(mut m, d.device, cable_setting(socket), 0.0)
+    }
     let b = if socket >= PATCH_TAKES { (socket - PATCH_TAKES) / 3 } else { socket - 1 }
     if b < catalog.PATCH_COUNT { select_pad(mut m, b) }
 }
@@ -274,7 +281,8 @@ priv fn name_box(mut v: ui.View<Msg>, m: Model, x: session.Device, b: u32, h: f6
 }
 
 // A clicked box has the keyboard, so that Delete takes the box and not the track.
-fn patch_box_id(b: u32) -> ui.Id {
+fn patch_box_id(b: u32, face: bool) -> ui.Id {
+    if face { return ui.Id.root().child("root").child("box").index(b.to_u64()).child("press") }
     let picture = ui.Id.root().child("root").child("page").child("effects").child("parts").child("editor").child("body").child("section").index(0).child("inside").child("patch")
     picture.child("box").index(b.to_u64()).child("press")
 }
