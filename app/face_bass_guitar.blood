@@ -104,7 +104,7 @@ priv fn bg_wood(mut c: ui.canvas.Ctx) {
         bg_line(mut c, 128.0, 154.0, 266.0, 154.0, 151.0 + rim, colour)
         bg_line(mut c, 234.0, 126.0, 270.0, 110.0, 108.0 + rim, colour)
         bg_line(mut c, 268.0, 102.0, 353.0, 76.0, 42.0 + rim, colour)
-        bg_line(mut c, 239.0, 194.0, 285.0, 232.0, 45.0 + rim, colour)
+        bg_line(mut c, 229.0, 194.0, 266.0, 232.0, 45.0 + rim, colour)
     }
     bg_line(mut c, 119.0, 135.0, 119.0, 173.0, 145.0, 0xd07835)
     bg_line(mut c, 126.0, 155.0, 235.0, 155.0, 128.0, 0xd07835)
