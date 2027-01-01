@@ -1,0 +1,69 @@
+/// The eight woodwinds through the same keys and knobs as the app.
+namespace bloodsound
+
+test "woodwind settings change the sound and stay finite at both ends" {
+    let (.Some(a), .Some(b)) = (Family.new(catalog.BS_WOODWINDS, 48000.0), Family.new(catalog.BS_WOODWINDS, 48000.0)) else { assert false; return }
+    let (al, ar, bl, br) = ([0.0f32; 1024], [0.0f32; 1024], [0.0f32; 1024], [0.0f32; 1024])
+    for index in 0..catalog.bloodsound_controls(catalog.BS_WOODWINDS) {
+        let control = catalog.BS_CONTROLS + index.to_u32()
+        let different = false
+        for j in 0..catalog.BS_WOODWINDS_LIST.len() {
+            let home = catalog.BS_WOODWINDS_LIST[j].home
+            assert a.set(catalog.BS_INSTRUMENT, j.to_f64()) && b.set(catalog.BS_INSTRUMENT, j.to_f64())
+            assert a.set(control, -1.0) && b.set(control, 1.0)
+            for _ in 0..5 { assert a.render(mut al, mut ar) && b.render(mut bl, mut br) }
+            assert a.press(home, home.to_f64(), 0.8, false) && b.press(home, home.to_f64(), 0.8, false)
+            // The flute's vibrato starts after 300 ms. Once we see a difference, a short note suffices.
+            let hold: u64 = if different { 3 } else { 20 }
+            for block in 0..(hold + 2) {
+                if block == hold { a.note_off(home); b.note_off(home) }
+                assert a.render(mut al, mut ar) && b.render(mut bl, mut br)
+                for k in 0..1024u64 {
+                    let delta = (al[k] - bl[k]).abs() + (ar[k] - br[k]).abs()
+                    assert std.f32.is_finite(delta)
+                    if delta > 0.00001 { different = true }
+                }
+            }
+        }
+        assert different
+        assert a.set(control, 0.0) && b.set(control, 0.0)
+    }
+}
+
+test "written and live woodwinds slur across overlaps and start a new voice after a gap" {
+    for live in [false, true] {
+        let .Some(i) = Family.new(catalog.BS_WOODWINDS, 48000.0) else { assert false; return }
+        assert i.press(69, 69.0, 0.8, live)
+        let _ = bs_loudest(mut i, 8)
+        assert i.press(71, 71.0, 0.8, live)
+        assert i.player[0].patch[0].play.active_voices() == 1
+        i.note_off(69)
+        let _ = bs_loudest(mut i, 8)
+        i.note_off(71)
+        // Even a short written rest should give the next note its own attack.
+        let _ = bs_loudest(mut i, 1)
+        assert i.press(72, 72.0, 0.8, live)
+        assert i.player[0].patch[0].play.active_voices() == 2
+    }
+}
+
+test "woodwind home notes, chords, remote keys and Stop" {
+    let .Some(i) = Family.new(catalog.BS_WOODWINDS, 48000.0) else { assert false; return }
+    for j in 0..catalog.BS_WOODWINDS_LIST.len() {
+        let home = catalog.BS_WOODWINDS_LIST[j].home
+        assert i.set(catalog.BS_INSTRUMENT, j.to_f64())
+        assert i.press(0, 0.0, 1.0, true) && i.press(127, 127.0, 1.0, false) && !i.active()
+        assert i.press(home, home.to_f64(), 0.8, false)
+        let peak = bs_loudest(mut i, 40)
+        assert peak > 0.05 && peak < 0.8
+        i.silence()
+        let _ = bs_loudest(mut i, 1)
+        for key in [home, home - 12, home + 4, home + 7] { assert i.press(key, key.to_f64(), 1.0, true) }
+        assert i.player[0].patch[0].play.active_voices() == 4
+        let chord = bs_loudest(mut i, 48)
+        assert chord > 0.1 && chord < 1.0
+        i.silence()
+        let _ = bs_loudest(mut i, 1)
+        assert !i.active() && bs_loudest(mut i, 1) == 0.0
+    }
+}

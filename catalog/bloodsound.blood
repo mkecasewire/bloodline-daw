@@ -30,6 +30,10 @@ pub struct Bloodsound {
     pub home: u32
     /// Decibels that bring it to the level of the others.
     pub trim: f32 = 0.0
+    /// Lowest and highest sounding keys, inclusive.
+    pub low: u32 = 0
+    /// Keys above this are silent.
+    pub high: u32 = 127
 }
 
 /// Which instrument of the family plays, for every kind here.
@@ -107,14 +111,14 @@ pub const BS_HORNS_LIST: [Bloodsound; 9] = [
 
 /// The instruments of `BS_WOODWINDS`, in saved order.
 pub const BS_WOODWINDS_LIST: [Bloodsound; 8] = [
-    Bloodsound { id: "concert_flute", name: "Concert flute", home: 69 }
-    Bloodsound { id: "piccolo", name: "Piccolo", home: 84 }
-    Bloodsound { id: "oboe", name: "Oboe", home: 67 }
-    Bloodsound { id: "clarinet", name: "Clarinet", home: 57 }
-    Bloodsound { id: "bassoon", name: "Bassoon", home: 45 }
-    Bloodsound { id: "recorder", name: "Recorder", home: 69 }
-    Bloodsound { id: "ocarina", name: "Ocarina", home: 76 }
-    Bloodsound { id: "harmonica", name: "Harmonica", home: 69 }
+    Bloodsound { id: "concert_flute", name: "Concert flute", home: 69, low: 57, high: 98, trim: -6.7 }
+    Bloodsound { id: "piccolo", name: "Piccolo", home: 84, low: 72, high: 108, trim: -4.9 }
+    Bloodsound { id: "oboe", name: "Oboe", home: 67, low: 55, high: 93, trim: -7.2 }
+    Bloodsound { id: "clarinet", name: "Clarinet", home: 57, low: 45, high: 96, trim: -7.9 }
+    Bloodsound { id: "bassoon", name: "Bassoon", home: 45, low: 33, high: 79, trim: -5.7 }
+    Bloodsound { id: "recorder", name: "Recorder", home: 69, low: 53, high: 96, trim: -4.3 }
+    Bloodsound { id: "ocarina", name: "Ocarina", home: 76, low: 60, high: 91, trim: -2.5 }
+    Bloodsound { id: "harmonica", name: "Harmonica", home: 69, low: 55, high: 96, trim: -7.0 }
 ]
 
 /// The instruments of `BS_MALLETS`, in saved order.
