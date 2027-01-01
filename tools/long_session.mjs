@@ -79,6 +79,8 @@ export async function sessionServer(dist) {
   // Word 4 is loop_on in both plan versions. Recording runs with the loop off.
   await instrument('worklet.js', 'const code = this.engine.plan(message.words, true)', `
         if (!code) this.loopOn = message.words[4] === 1`)
+  // What the engine holds, for who wants to look into it.
+  await instrument('worklet.js', 'receive(message) {', "    if (message.type === 'copy') return this.port.postMessage({ copy: this.engine.x.memory.buffer.slice() })")
   await instrument('worklet.js', 'right.set(this.engine.right)', '      countLoop(this, left, right)')
   await instrument('worklet.js', "const state = { type: 'state',", `
       session: {
@@ -93,7 +95,9 @@ export async function sessionServer(dist) {
   globalThis.familyBytes = (x) => own.get(x)?.buffer.byteLength ?? 0
   globalThis.rememberModule?.(other)`)
   files.set('/worklet.js', countLoop + '\n' + files.get('/worklet.js'))
-  await instrument('audio.js', 'node.port.onmessage = ({ data }) => {', '      countReport(window, node, port, data.session)')
+  await instrument('audio.js', 'node.port.onmessage = ({ data }) => {', `      if (data.copy) return window.sessionCopy?.(data.copy)
+      countReport(window, node, port, data.session)
+      window.sessionPort = node.port`)
   files.set('/audio.js', countReport + '\n' + files.get('/audio.js'))
 
   const app = serve(dist)

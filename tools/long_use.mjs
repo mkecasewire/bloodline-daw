@@ -332,6 +332,22 @@ const entries = () => page.run(`(async () => {
   return found
 })()`)
 
+/** How much of its memory a module uses, in MB, which its size does not tell: it only ever grows, in steps of half of it. A second
+ *  instance gets a copy of the memory, and what can be had there before it grows was free. */
+const usedBy = (wasm, memory) => page.run(`(async () => {
+  const bytes = await ${memory}
+  longUse['${wasm}'] ??= await WebAssembly.compileStreaming(fetch('./${wasm}'))
+  const { app } = robot
+  const { exports: x } = await WebAssembly.instantiate(longUse['${wasm}'], {})
+  // The probe takes every new one for that of the page.
+  robot.app = app
+  x.memory.grow((bytes.byteLength - x.memory.buffer.byteLength) / 65536)
+  new Uint8Array(x.memory.buffer).set(new Uint8Array(bytes))
+  let free = 0
+  while (x.blood_alloc(65536, 16) && x.memory.buffer.byteLength === bytes.byteLength) free += 65536
+  return bytes.byteLength - free
+})()`).then(MB)
+
 const started = performance.now()
 let rounds = 0
 async function measure() {
@@ -364,6 +380,8 @@ async function measure() {
     nodes: metric('Nodes'), allListeners: metric('JSEventListeners'), ...counted, urlBytes: MB(counted.urlBytes),
     picture, block, largePicture: large?.picture ?? null, largeBlock: large?.block ?? null,
     stored: MB(await page.run('navigator.storage.estimate().then(({ usage }) => usage)')), entries: await entries(), clips: (await song()).clips.length,
+    appUsed: await usedBy('app.wasm', 'robot.app.memory.buffer'),
+    engineUsed: await usedBy('engine.wasm', "new Promise((done) => { window.sessionCopy = done; sessionPort.postMessage({ type: 'copy' }) })"),
   }
   console.log(JSON.stringify(row))
   return row
