@@ -141,10 +141,10 @@ pub const BS_MALLETS_LIST: [Bloodsound; 14] = [
 
 /// The instruments of `BS_ORGANS`, in saved order.
 pub const BS_ORGANS_LIST: [Bloodsound; 4] = [
-    Bloodsound { id: "tonewheel_organ", name: "Tonewheel organ", home: 60 }
-    Bloodsound { id: "pipe_organ", name: "Small pipe organ", home: 60 }
-    Bloodsound { id: "barrel_organ", name: "Barrel organ", home: 60 }
-    Bloodsound { id: "accordion", name: "Musette accordion", home: 60 }
+    Bloodsound { id: "tonewheel_organ", name: "Tonewheel organ", home: 60, trim: 0.6 }
+    Bloodsound { id: "pipe_organ", name: "Small pipe organ", home: 60, trim: -2.2 }
+    Bloodsound { id: "barrel_organ", name: "Barrel organ", home: 60, trim: -2.1 }
+    Bloodsound { id: "accordion", name: "Musette accordion", home: 60, trim: 1.6 }
 ]
 
 /// How many instruments a family has. None for the drums, which are another sort, and for other kinds.

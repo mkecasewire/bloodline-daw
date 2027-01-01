@@ -446,6 +446,23 @@ Choose **Pipe organ** for a church organ with twelve stops, from **Subbass 16'**
 - Press harder to raise the level. The recorded wheel moves the same shutters as the live one.
 - The starting sounds add **Room** as a separate effect unless the track already has one.
 
+## Organs and accordion from blood-sound
+
+Choose **Organ** to type a drawbar setting or **Pipe organ** to split the keyboard, and try these four for a
+percussive lead, a small group of pipes, a hand crank or the shimmer of several reeds.
+
+- **Tonewheel organ** plays the upper keyboard only. Hold a chord and raise **Speaker speed** to hear the
+  speaker speed up. Lift all the keys to hear **Percussion** again on the next note. Turn it off to use the
+  highest drawbar, **1'**. **Chorus** offers three depths of vibrato alone, then three mixed with the steady note.
+- On **Small pipe organ**, start with **8'** alone. Add **4'** for an octave above and **Mixture** for a bright
+  edge. Raise **Wind sag** to hear the pipes dip in pitch as you add notes.
+- On **Barrel organ**, raise **Wobble** to hear each turn of the handle. **Crank speed** changes how fast it
+  turns and **Wear** lets the pipes drift apart in pitch.
+- On **Musette accordion**, raise **Musette** to bring in the extra reeds and **Beating** to make them shimmer
+  faster. Move **Bellows** to shape a long note.
+
+The keys run from C2 to C7, with one more octave below on **Small pipe organ**.
+
 ## Accordion, harmonica and melodica
 
 Choose **Accordion**. Try **Village dance** for two reeds that beat against each other.
