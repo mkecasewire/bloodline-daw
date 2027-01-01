@@ -234,6 +234,9 @@ priv fn detail_field(mut v: ui.View<Msg>, e: ExportState, name: str, detail: Exp
     }
 }
 
+/// What to know about a picture that is not square.
+fn cover_note(e: ExportState) -> str { if e.picture.is_empty() || e.picture_square { "" } else { "Shops want a square picture, usually 3000 × 3000." } }
+
 /// Draws the panel.
 pub fn draw_details(mut v: ui.View<Msg>, m: Model) {
     let e = m.export_ui
@@ -241,8 +244,8 @@ pub fn draw_details(mut v: ui.View<Msg>, m: Model) {
     let lost = m.details_left_out()
     let has_words = !m.song.lyrics().is_empty()
     let credited = m.from_credits()
-    let odd_cover = !e.picture.is_empty() && !e.picture_square
-    let h = 430.0 + if odd_cover { 22.0 } else { 0.0 } + 22.0 * credited.len().to_f64() + if speech { 68.0 } else { 0.0 } + if has_words { 34.0 } else { 0.0 } + 22.0 * lost.len().to_f64()
+    let cover = cover_note(e)
+    let h = 430.0 + if cover.is_empty() { 0.0 } else { 22.0 } + 22.0 * credited.len().to_f64() + if speech { 68.0 } else { 0.0 } + if has_words { 34.0 } else { 0.0 } + 22.0 * lost.len().to_f64()
     panel(mut v, m, (m.w - EXPORT_W) / 2.0, std.f64.max(40.0, (m.h - h) / 2.0), EXPORT_W, h) { mut v =>
         let pad = ui.Insets { left: 16.0, top: 14.0, right: 16.0, bottom: 14.0 }
         v.stack("dialog", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -293,7 +296,7 @@ pub fn draw_details(mut v: ui.View<Msg>, m: Model) {
                     v.text_box("name", e.picture, .Fill, px(16.0), label_style)
                 }
             }
-            if odd_cover { v.col("square", ui.Box { h: px(14.0) }) { mut v => line(mut v, "why", "Shops want a square picture, usually 3000 × 3000.", 11.0, 0, TEXT) } }
+            if !cover.is_empty() { v.col("square", ui.Box { h: px(14.0) }) { mut v => line(mut v, "why", cover, 11.0, 0, TEXT) } }
             if has_words {
                 v.row("words", ui.Box { h: px(26.0), align: .Center, gap: 8.0 }) { mut v =>
                     v.text_box("label", "Lyrics", px(LABEL_W), px(16.0), label_style)

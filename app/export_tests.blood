@@ -381,11 +381,8 @@ test "the Export button keeps its place when the format changes, and a cover tha
     let place = r.control("Export")
     r.click_on(0, "Also MP3")
     assert r.control("Export") == place
-    let about = "Shops want a square picture, usually 3000 × 3000."
-    r.click_on(0, "Details\u{2026}")
-    for (square, lines) in [(true, 0u64), (false, 1)] {
+    for (square, note) in [(true, ""), (false, "Shops want a square picture, usually 3000 × 3000.")] {
         r.m.set_export_picture("front.png", square)
-        r.redraw()
-        assert r.controls(about).len() == lines
+        assert cover_note(r.m.export_ui) == note
     }
 }
