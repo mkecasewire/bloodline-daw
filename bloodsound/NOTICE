@@ -17,3 +17,9 @@ every download.
 player.blood, bloodsound.blood and the tests beside them were written for Bloodline.
 
 synth/drum/kit.blood: scale the round-robin pitch, decay, tone and hand differences for the Variation setting in drums.blood.
+synth/drum/kit.blood: a hit may ring up to eight times as long, not three, for the Ring setting. Each hit, and each strike of a shared
+cymbal, notes whether a hand or the song plays it, and the kit holds the bend of both for turn_voices in drums.blood.
+synth/drum/hit.blood, synth/drum/voices.blood: each mode keeps the angle and radius of its pole; hv_pole, hv_turn and dv_turn bend a
+sounding hit with them, and its oscillators follow the same factor. A voice notes that it was ended early.
+synth/drum/cymbal_table.blood, synth/drum/cymbal_plate.blood: a shared cymbal has a bend, a measure of its loudness and a fade of 5 ms
+that ends it or that a new strike turns back. At a bend of 0 and a ring of 1 all of them sound as in the original.

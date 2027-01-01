@@ -13,9 +13,9 @@ and cannot be automated. With **Jazz brushes**, play the snare on key 38 for a t
 open hat ring until you close it with 42 or the pedal on 44.
 
 Change the level and tuning of the kick, snare, toms, hats and cymbals separately. Turn **Damping** up for shorter hits,
-or turn **Variation** down to make repeated hits more alike. Turn **Width** down to centre the kit. Look in the note editor for percussion beyond the usual
+or turn **Ring** up for long ones, such as a deep electronic kick. Turn **Variation** down to make repeated hits more alike. Turn **Width** down to centre the kit. Look in the note editor for percussion beyond the usual
 sixteen keys. Keys 85 to 95 add ghost snare, half-open hat, brush tap and sweep, frame drum, tambourine shake, bell tree,
-finger cymbal, anvil, concert bass drum and rope snare.
+finger cymbal, anvil, concert bass drum and rope snare. The pitch wheel bends the drums that still ring.
 
 ## Drum machine: build a kit
 

@@ -124,6 +124,9 @@ priv fn DrumKit.end_voice(mut k: DrumKit, voice: u64) {
     }
 }
 
+// Brings each style to the loudness of the other drums of Bloodline, as `tools/sound_levels.mjs` measures it.
+priv const KIT_GAINS: [f32; 9] = [1.74, 5.51, 5.64, 1.59, 1.45, 1.63, 1.63, 2.09, 1.82]
+
 /// All styles are prepared at construction. Only one runs, even while changing settings.
 pub struct DrumSet {
     priv streams: Vec<Stream<Resampled<LiveKit>>> = []
@@ -202,7 +205,7 @@ pub fn DrumSet.quietest(d: DrumSet) -> Option<(u64, f64)> {
         best = .Some((v, level, age))
     }
     let (voice, level, _) = best ?? return .None
-    .Some((voice, (level * 2.0 * d.gain * d.streams[d.chosen].play.inner.kit.bus_trim).to_f64()))
+    .Some((voice, (level * KIT_GAINS[d.chosen] * d.gain * d.streams[d.chosen].play.inner.kit.bus_trim).to_f64()))
 }
 
 /// Fades one of them out in 5 ms, except the brush, which takes longer to lift.
@@ -259,7 +262,7 @@ pub fn DrumSet.render(mut d: DrumSet, mut left: [f32], mut right: [f32]) -> bool
             if d.remaining <= d.hz / 200 && d.fade == 1.0 { d.fade = 0.999 }
             if d.fade < 1.0 { d.fade = std.f32.max(0.0, d.fade - step) }
             if l[k].abs() + r[k].abs() < 0.00001 { d.quiet += 1 } else { d.quiet = 0 }
-            let gain = 2.0 * d.gain * d.fade
+            let gain = KIT_GAINS[d.chosen] * d.gain * d.fade
             let mid = (l[k] + r[k]) * 0.5
             let side = (l[k] - r[k]) * 0.5 * d.settings[14]
             left[at + k] += (mid + side) * gain
