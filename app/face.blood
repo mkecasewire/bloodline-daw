@@ -52,6 +52,7 @@ pub fn face_size(kind: u32) -> (f64, f64) {
 // Only a drawn front supplies its own dimensions. Plain knobs are available on request.
 priv fn face_dimensions(kind: u32, plain: (f64, f64)) -> (f64, f64) {
     match kind {
+        catalog.PATCHWORK => PATCHWORK_FACE
         catalog.KICK => KICK_FACE
         catalog.DRIP => DRIP_FACE
         catalog.BLOODSYNTH => BLOODSYNTH_FACE
@@ -123,6 +124,7 @@ pub fn draw_face(m: Model, mut v: ui.View<Msg>) {
             let x = m.heard(dev.to_owned())
             // One line for each face, in a file of its own.
             match x.kind {
+                catalog.PATCHWORK => draw_patchwork_face(mut v, m, x)
                 catalog.KICK => draw_kick_face(mut v, m, x)
                 catalog.DRIP => draw_drip_face(mut v, m, x)
                 catalog.BLOODSYNTH => draw_bloodsynth_face(mut v, m, x)
