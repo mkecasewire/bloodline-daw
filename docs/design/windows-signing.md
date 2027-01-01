@@ -1,10 +1,21 @@
 # Signing the Windows programs
 
-**Not set up and never run.** This page is the plan and the list of what is missing. Signing uses Azure Artifact Signing.
+**The Windows dry run passed with mock signatures.** The release workflow and real signing remain unverified.
 
 Only `.github/workflows/windows-release.yml` signs. A person starts it by hand on `main` and chooses the companion or the installed
 app. It publishes nothing: the signed files lie in its artifacts for a week. `companion.yml`, `desktop.yml` and `npm run setup:win`
 sign nothing and cannot reach Azure.
+
+## Check the hook without signing
+
+Use a fresh checkout on Windows with Node.js 24 and PowerShell 7. From the repository root, run
+`npm ci --prefix desktop --ignore-scripts --no-audit --no-fund` for the locked dependencies, then
+`node tools/windows-dry-run.cjs`. No signing account, certificate or signing tools are needed.
+
+The harness checks the updater metadata and runs the hook against temporary copies of the scripts.
+It substitutes local fixtures for signing and certificate lookup. The accented filename checks that
+PowerShell and Node agree on the path. If a source checksum changes, review the substitutions before
+updating the expected checksum in the harness.
 
 ## What is signed
 
