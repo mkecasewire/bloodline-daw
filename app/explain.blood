@@ -224,7 +224,7 @@ priv fn control_text(topic: Topic) -> str {
         .Macro => "Moves all the settings that are tied to it at once. Click its name to see which ones, and how far they go."
         .Arm => "Makes the track ready: the next recording goes here and to no other track. Ctrl+click records on several at once."
         .Mute => "Silences the track until you press it again. Use it to hear what the song is like without it."
-        .Solo => "Plays only this track, and others with it pressed. Use it to listen closely, then turn it off to judge the mix."
+        .Solo => "Plays this track with other solos and tracks marked S+. Ctrl+click to keep a track with solos."
         .Route => "Where the sound of the track goes: straight to the main track, or into a group that you can turn up and down as one."
         .Delay => "The track is heard this much earlier or later than the others. A few milliseconds change the feel; 0 is normal."
         .SendLevel => "How much of the track goes to this return. Click it to turn it on, to type a number or to take it away."

@@ -449,6 +449,7 @@ pub enum Msg {
     /// For the browser of sounds; see `on_browse`.
     Browse { msg: BrowseMsg }
     ToggleSolo { id: u32 }
+    ToggleSoloSafe { id: u32 }
     ClearSolo
     Nudge { knob: Knob, up: bool }
     ResetKnob { knob: Knob }
