@@ -150,10 +150,10 @@ export function checks() {
       if (name === SAMPLED) await dropSampled()
       else {
         await command(`Use instrument: ${name}`)
-        await between()
+        await quiet(100)
         // It asks this when a knob of the one before was turned.
         const sure = document.querySelector('button[aria-label="Replace instrument"]')
-        if (sure) for (const type of ['pointermove', 'pointerdown', 'pointerup']) fire(window, sure, type, ...middle(sure))
+        sure?.click()
       }
       await quiet(100)
       const { x } = window.faceApp
