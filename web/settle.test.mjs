@@ -79,3 +79,21 @@ test('controls that go to different places are shown at once', () => {
   const page = (by) => Array.from({ length: 12 }, (_, i) => ({ ...button, id: BigInt(i), rect: [i * by, 0, 9, 9] }))
   for (let by = 1; by < 6; by++) assert.equal(settled(page(by), 0n)[3].rect[0], 3 * by, String(time += 16))
 })
+
+test('nothing waits when the window or a panel beside the song changes the size, also if it all moved one way', () => {
+  let time = 0
+  const settled = settling(() => assert.fail('nothing waits'), () => time)
+  const page = (x) => [...Array.from({ length: 12 }, (_, i) => ({ ...button, id: BigInt(20 + i), rect: [x, 20 * i, 9, 9] })), clip(2, x), clip(3, x + 60)]
+  for (let x = 0; x < 6; x++) {
+    const shown = settled(page(x), 0n, `${1000 + 2 * x} 900`)
+    assert.deepEqual([shown[0].rect[0], shown[12].rect[0]], [x, x], String(time += 16))
+  }
+})
+
+test('a new size is shown at once though the clips were moving before', () => {
+  let time = 1000
+  const settled = settling(() => {}, () => time)
+  settled([button, clip(2, 0)], 0n, '1000 900')
+  for (let x = 5; x < 30; x += 5) settled([button, clip(2, x)], 0n, '1000 900', time += 200)
+  assert.equal(settled([button, clip(2, 90)], 0n, '700 900')[1].rect[0], 90)
+})
