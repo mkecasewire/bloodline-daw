@@ -110,6 +110,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         STRUCK => pick(STRUCK_TEXTS, i)
         ADDITIVE => pick(ADDITIVE_TEXTS, if index < ADDITIVE_BRIGHT_B { i } else { i - 5 })
         CHIP => explain_chip(index)
+        BS_DRUMS => pick(BS_DRUM_TEXTS, i)
         ACOUSTIC_KIT => pick(ACOUSTIC_KIT_TEXTS, if index < AK_PIECES { i } else { AK_PIECES.to_u64() + (index - AK_PIECES).to_u64() % 3 })
         TRANSITIONS => pick(TRANSITIONS_TEXTS, i)
         DRONE => pick(DRONE_TEXTS, i)
@@ -281,6 +282,7 @@ pub fn search_words(kind: u32) -> str {
         WINDS => "flute saxophone trumpet clarinet trombone horn"
         ADDITIVE => "additive overtones pad glassy evolving"
         CHIP => "8-bit game nintendo retro arcade chiptune"
+        BS_DRUMS => "drum kit percussion jazz brushes funk hats cymbals snare kick"
         ACOUSTIC_KIT => "real drums kit kick snare cymbals tom rock"
         TRANSITIONS => "riser impact whoosh build-up drop sweep noise fx"
         STRUCK => "bells marimba vibraphone xylophone kalimba bowl glass metal mallets"

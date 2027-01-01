@@ -15,3 +15,5 @@ rooms under those licences. THIRD-PARTY-NOTICES.md names them. It has to go alon
 every download.
 
 player.blood, bloodsound.blood and the tests beside them were written for Bloodline.
+
+synth/drum/kit.blood: scale the round-robin pitch, decay, tone and hand differences for the Variation setting in drums.blood.

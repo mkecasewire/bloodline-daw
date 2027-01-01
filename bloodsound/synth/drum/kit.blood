@@ -20,6 +20,8 @@ pub struct DrumKit {
     priv hits: Vec<HvVoice>
     priv bank: HvBank = HvBank {}
     priv tables: Vec<HitTable>
+    // 1 keeps the original round robin, 0 repeats the same strike.
+    priv variation: f32 = 1.0
     priv piece_count: Vec<u32>
     priv aux: DbpAuxTables
     priv voice_stem: [u8; 24] = [2u8; 24]
@@ -327,22 +329,22 @@ pub fn DrumKit.trigger(mut k: DrumKit, hit: DrumHit) {
         }
     }
     let p_idx = dp_piece_index(hit.piece)
-    let cnt = k.piece_count[p_idx.to_u64()]
+    let cnt = if k.variation == 0.0 { 0u32 } else { k.piece_count[p_idx.to_u64()] }
     k.piece_count[p_idx.to_u64()] = cnt + 1u32
 
     let rng = hash_event_seed(k.seed ^ DK_SEED_SALT, p_idx, cnt)
     let steady = k.spec.style is .Electronic || hit.piece is .KickSub || k.params[p_idx.to_u64()].mode is .Measured
     let is_jazz = k.jazz.enabled
     let p_jit: f32 = if is_jazz { 0.0045 } else if steady { 0.003 } else { 0.012 }
-    let rr_pitch = 1.0 + rng_bipolar(mut rng) * p_jit
-    let rr_decay = 1.0 + rng_bipolar(mut rng) * (if is_jazz { 0.075 } else { 0.045 })
-    let rr_cut = 1.0 + rng_bipolar(mut rng) * (if is_jazz { 0.11 } else { 0.06 })
+    let rr_pitch = 1.0 + rng_bipolar(mut rng) * k.variation * p_jit
+    let rr_decay = 1.0 + rng_bipolar(mut rng) * k.variation * (if is_jazz { 0.075 } else { 0.045 })
+    let rr_cut = 1.0 + rng_bipolar(mut rng) * k.variation * (if is_jazz { 0.11 } else { 0.06 })
 
     let alt_hand = match hit.piece {
         .Snare | .SnareGhost | .RopeSnare | .HatClosed | .HatHalf | .Ride | .BrushTap | .Darbuka | .Conga | .Bongo | .Shaker => true
         _ => false
     }
-    let hand: f32 = if alt_hand { if (cnt & 1u32) == 0u32 { -1.0 } else { 1.0 } } else { 0.0 }
+    let hand: f32 = k.variation * if alt_hand { if (cnt & 1u32) == 0u32 { -1.0 } else { 1.0 } } else { 0.0 }
     let cut = rr_cut * (1.0 + hand * 0.025)
 
     let raw_vel = if std.f32.is_finite(hit.vel) { hit.vel } else { 0.8 }

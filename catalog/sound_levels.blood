@@ -17,6 +17,7 @@ pub fn level_setting(kind: u32) -> Option<u32> {
         WINDS => WINDS_LEVEL
         ADDITIVE => ADDITIVE_LEVEL
         CHIP => CHIP_LEVEL
+        BS_DRUMS => BS_LEVEL
         ACOUSTIC_KIT => AK_LEVEL
         TRANSITIONS => TRANSITION_LEVEL
         STRUCK => STRK_LEVEL

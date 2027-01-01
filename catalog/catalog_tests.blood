@@ -1,7 +1,7 @@
 namespace catalog
 
 test "instrument names and recording slots follow the saved codes" {
-    assert INSTRUMENTS == [101u32, 102, 103, 104, 105, 106, 107, 108, 109, 110, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 140, 141, 142, 143, 144, 145, 146, 147, 148]
+    assert INSTRUMENTS == [101u32, 102, 103, 104, 105, 106, 107, 108, 109, 110, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149]
     assert JUNEBUG == 136 && kind_name(JUNEBUG) == .Some("Junebug") && sample_count(JUNEBUG) == 0
     assert param_count(JUNEBUG) == 48 && preset_count(JUNEBUG) == 64
     assert SYNTH80 == 137 && kind_name(SYNTH80) == .Some("synth-80") && param_count(SYNTH80) == 91 && preset_count(SYNTH80) == 16
@@ -77,7 +77,7 @@ test "the pads of the drum synth start as its first kit, with hats that cut each
         }
         for other in 0..index { assert preset(DRUM_SYNTH, other) is .Some(y) && y.name != x.name && y.values != x.values }
     }
-    for kind in INSTRUMENTS { assert is_drums(kind) == (kind == DRUMS || kind == DRUM_SYNTH || kind == ACOUSTIC_KIT) && has_pads(kind) == (kind == DRUMS || kind == DRUM_SYNTH) }
+    for kind in INSTRUMENTS { assert is_drums(kind) == (kind == DRUMS || kind == DRUM_SYNTH || kind == ACOUSTIC_KIT || kind == BS_DRUMS) && has_pads(kind) == (kind == DRUMS || kind == DRUM_SYNTH) }
 }
 
 test "factory patches have one accepted value per setting" {
