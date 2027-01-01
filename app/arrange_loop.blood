@@ -54,6 +54,8 @@ pub struct LoopSong {
     bpm: f64 = 120.0
     plan: u32 = patterns.FIRST_SKETCH
     tracks: Vec<LoopTrack> = []
+    skipped_muted: bool = false
+    edited_squares: bool = false
     parts: Vec<LoopPart> = []
     top: u64 = 0
     extras: [bool; 4] = [true, true, true, true]
@@ -104,6 +106,7 @@ pub fn Model.on_loop_song(mut m: Model, msg: LoopSongMsg) {
     match msg {
         .Plan { index } => { m.loop_song.plan = index % patterns.SONG_PLAN_COUNT; plan_loop(mut m) }
         .Square { track, part } => if track < m.loop_song.tracks.len() && part < m.loop_song.parts.len() {
+            m.loop_song.edited_squares = true
             m.loop_song.tracks[track].plays[part] = !m.loop_song.tracks[track].plays[part]
         }
         .Role { track } => if track < m.loop_song.tracks.len() {
@@ -111,7 +114,10 @@ pub fn Model.on_loop_song(mut m: Model, msg: LoopSongMsg) {
             let at = patterns.ROLES.find_index({ r => r == old }) ?? 0
             let new = patterns.ROLES[(at + 1) % patterns.ROLES.len()]
             m.loop_song.tracks[track].role = new
-            plan_roles(mut m, [old, new])
+            // Recompute the lift when a guessed melody is corrected, without
+            // replacing decisions on unrelated tracks made in the grid.
+            if m.loop_song.edited_squares { plan_roles(mut m, [old, new]) }
+            else { plan_loop(mut m) }
         }
         .Extra { extra } => m.loop_song.extras[extra_at(extra)] = !m.loop_song.extras[extra_at(extra)]
         .Changes => m.loop_song.changes = !m.loop_song.changes
@@ -174,10 +180,11 @@ priv fn open_row(mut m: Model) -> str {
     for t in m.song.project().tracks {
         let .Some(cell) = m.song.cell(p.row, t.id) else { continue }
         let .Some(x) = cell.clip else { continue }
+        found.push((t.id, [x.id]))
+        if t.mute { continue }
         let beats = x.beats(session.Tempo.steady(bpm))
         if beats > 32.001 * bar { return "“${x.name}” is longer than 32 bars." }
         bars = std.num.max(bars, std.f64.ceil(beats / bar - 0.001).to_u32())
-        found.push((t.id, [x.id]))
     }
     // Short loops play several times until there are four bars.
     let long = bars * ((3 + bars) / bars)
@@ -187,13 +194,16 @@ priv fn open_row(mut m: Model) -> str {
 priv fn take_loop(mut m: Model, source: LoopSource, long: u32, sign: session.Signature, bpm: f64, found: Vec<(u32, Vec<u32>)>) -> str {
     if found.is_empty() { return "There are no clips to make a song from." }
     let tracks: Vec<LoopTrack> = []
+    let skipped_muted = false
     for (id, clips) in found {
         let .Some(t) = m.song.track(id) else { continue }
+        if t.mute { skipped_muted = true; continue }
         if t.frozen.is_some() { return "Unfreeze “${t.name}” first. The clips of a frozen track are locked." }
         tracks.push(know_track(m, t, clips))
     }
+    if tracks.is_empty() { return "All the tracks with clips are muted. Unmute one first." }
     let old = m.loop_song.sounds.clone()
-    m.loop_song = LoopSong { source, long, bar: sign.long(), sign, bpm, tracks, plan: m.loop_song.plan, extras: m.loop_song.extras, changes: m.loop_song.changes, here: m.loop_song.here }
+    m.loop_song = LoopSong { source, long, bar: sign.long(), sign, bpm, tracks, skipped_muted, plan: m.loop_song.plan, extras: m.loop_song.extras, changes: m.loop_song.changes, here: m.loop_song.here }
     forget_song_sounds(mut m, old)
     ""
 }
@@ -222,10 +232,26 @@ priv fn know_track(m: Model, t: session.Track, clips: Vec<u32>) -> LoopTrack {
 // Lays the chosen plan out for the loop, and forgets what was clicked in the last one.
 priv fn plan_loop(mut m: Model) {
     let .Some(p) = patterns.song_plan(m.loop_song.plan) else { return }
+    m.loop_song.edited_squares = false
     let lengths = p.lengths(m.loop_song.bar * 60.0 / m.loop_song.bpm)
     m.loop_song.parts = [LoopPart { name: p.parts[i].name.clone(), bars: lengths[i], build: p.parts[i].build, hit: p.parts[i].hit } for i in 0..lengths.len()]
     for t in mut m.loop_song.tracks { t.plays = [false for _ in lengths] }
     plan_roles(mut m, patterns.ROLES[0..])
+    // Half of a single track rounds up to the whole track. Give a small
+    // backing group a lift only where the plan would use everyone in a verse.
+    lift_chorus(mut m.loop_song)
+}
+
+priv fn lift_chorus(mut x: LoopSong) {
+    if x.tracks.len() < 2 || x.tracks.len() > 4 || x.tracks.view_of().any({ t => t.role is .Lead | .Voice }) { return }
+    let spare = x.tracks.find_index({ t => t.role == .Chords }) ?? x.tracks.find_index({ t => t.role == .Other }) ?? (x.tracks.len() - 1)
+    for i in 0..x.parts.len() {
+        if x.parts[i].name == "Chorus" || x.parts[i].name == "Drop" {
+            for t in mut x.tracks { t.plays[i] = true }
+        } else if x.parts[i].name == "Verse" && x.tracks.view_of().all({ t => t.plays[i] }) {
+            x.tracks[spare].plays[i] = false
+        }
+    }
 }
 
 // Says for the tracks with these roles where they play. No part stays silent: with few tracks, the one that carries most plays.
@@ -350,7 +376,7 @@ priv fn make_song(mut m: Model, silent: bool) {
     m.fit()
     m.stale = true
     let time = clock_text(m.bpm().between(at, at + song_beats(m.loop_song)), 0)
-    m.notice = "A song of $bars bars, $time, begins at bar $from_bar. Undo takes all of it back.${if silent { " A riser or crash could not be made." } else { "" }}"
+    m.notice = "A song of $bars bars, $time, begins at bar $from_bar. Undo takes all of it back.${if m.loop_song.skipped_muted { " Muted tracks were left out." } else { "" }}${if silent { " A riser or crash could not be made." } else { "" }}"
 }
 
 // Writes everything into the open gesture. False if the clips do not fit.
@@ -601,7 +627,8 @@ priv fn loop_song_panel(mut v: ui.View<Msg>, m: Model) {
                     let bars = song_bars(x)
                     let first = m.bars().number(std.f64.round(m.bars().bars(at)).to_u64())
                     let time = clock_text(song_beats(x) * 60.0 / x.bpm, 0)
-                    let text = if making { "Making the riser and the crash…" } else if why.is_empty() { "$bars bars, $time, from bar $first. Nothing in the song is replaced." } else { why.clone() }
+                    let note = if x.skipped_muted { "Muted tracks are left out." } else { "Nothing in the song is replaced." }
+                    let text = if making { "Making the riser and the crash…" } else if why.is_empty() { "$bars bars, $time, from bar $first. $note" } else { why.clone() }
                     line(mut v, "text", text, 11.0, 0, if why.is_empty() { TEXT } else { DIM_TEXT })
                     v.space()
                     button(mut v, "cancel", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { desktop, followWindow, inputProblem } from './desktop.js'
+import { coverOverlays, desktop, followWindow, inputProblem, openMicrophone } from './desktop.js'
 
 test('daily checks respect the saved preference and only a manual check reports a network failure', async t => {
   const calls = [], messages = [], prefs = []
@@ -151,4 +151,33 @@ test('on a Mac the menu bar runs commands of the page, and a refused microphone 
   assert.deepEqual(run, ['Undo'])
   assert.equal(mac.inputProblem({ message: 'Browser advice', cause: { name: 'NotAllowedError' } }), 'macOS does not let Bloodline use the microphone.')
   assert.equal(mac.inputProblem({ message: 'No input' }), 'No input')
+})
+
+test('an open song panel keeps its buttons clear of both the message and video, then restores them', () => {
+  const message = { hidden: false, textContent: 'Song needs attention' }
+  const video = { covers(value) { this.hidden = value } }
+  coverOverlays(true, message, video)
+  assert.ok(message.hidden && video.hidden)
+  coverOverlays(false, message, video)
+  assert.ok(!message.hidden && !video.hidden)
+  assert.equal(message.textContent, 'Song needs attention')
+})
+
+test('on Mac capture waits for the main program and never starts on refusal', async () => {
+  const seen = []
+  let answer
+  const host = { system: 'darwin', ask(name) {
+    assert.equal(name, 'microphone')
+    return new Promise(resolve => { answer = resolve })
+  } }
+  const media = { getUserMedia(settings) { seen.push(settings); return 'stream' } }
+  const first = openMicrophone(media, { audio: true }, host)
+  assert.deepEqual(seen, [])
+  answer(false)
+  await assert.rejects(first, { name: 'NotAllowedError' })
+  const next = openMicrophone(media, { audio: { channelCount: 2 } }, host)
+  assert.deepEqual(seen, [])
+  answer(true)
+  assert.equal(await next, 'stream')
+  assert.deepEqual(seen, [{ audio: { channelCount: 2 } }])
 })

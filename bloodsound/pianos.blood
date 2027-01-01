@@ -29,9 +29,15 @@ priv fn piano_limit(id: str) -> f32 {
 // The first few frames of a hard chord can be much louder than the held notes.
 // Round just the peaks above 80% of full scale, keeping the two sides together.
 priv fn piano_peaks(mut left: [f32], mut right: [f32], limit: f32) {
+    if !limit.is_finite() || limit <= 0.0 { return }
     let knee = 0.8 * limit
     let room = limit - knee
     for k in 0..left.len() {
+        if !left[k].is_finite() || !right[k].is_finite() {
+            left[k] = 0.0
+            right[k] = 0.0
+            continue
+        }
         let peak = std.f32.max(left[k].abs(), right[k].abs())
         if peak <= knee { continue }
         let over = peak - knee

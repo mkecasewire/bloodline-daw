@@ -1,7 +1,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const { EventEmitter } = require('node:events')
-const { mkdtempSync, rmSync } = require('node:fs')
+const { mkdtempSync, readFileSync, rmSync } = require('node:fs')
 const { tmpdir } = require('node:os')
 const { join } = require('node:path')
 const { behave, macKey, mayRecord, moveIn } = require('./mac.cjs')
@@ -135,7 +135,7 @@ test('a window over the left edge of the second screen stays there', () => {
 
 test('a no for the microphone names the place, and the button opens it', async () => {
   const opened = [], boxes = []
-  const electron = answer => ({ systemPreferences: { askForMediaAccess: async () => answer }, shell: { openExternal: async x => opened.push(x) },
+  const electron = answer => ({ systemPreferences: { getMediaAccessStatus: () => 'not-determined', askForMediaAccess: async () => answer }, shell: { openExternal: async x => opened.push(x) },
     dialog: { showMessageBox: async (_, box) => { boxes.push(box); return { response: 0 } } } })
   assert.equal(await mayRecord(electron(true)), true)
   assert.equal(boxes.length, 0)
@@ -160,4 +160,47 @@ test('moving into Applications is offered once, only from a place that does not 
   answer = 0
   assert.equal(moveIn(electron, '/private/var/folders/x/AppTranslocation/y/d' + inside), true)
   assert.deepEqual([asked, moved], [2, 1])
+})
+
+test('Mac menu commands appear once and use the page keys, with New and Preferences supplied by the Mac', async t => {
+  const m = mac(folderOf(t))
+  const table = readFileSync(join(__dirname, '../app/commands.blood'), 'utf8')
+  const entries = m.menu().flatMap(group => group.submenu ?? [])
+  const keys = entries.map(item => item.accelerator).filter(Boolean)
+  assert.equal(keys.length, new Set(keys).size)
+  assert.ok(!entries.some(item => item.role === 'togglefullscreen'))
+  for (const [label, name, macOnly] of [
+    ['New project', 'New project', 'Cmd+N'], ['Open…', 'Open file'], ['Save a copy…', 'Save a copy'],
+    ['Preferences…', 'Preferences: Audio', 'Cmd+,'], ['Find a command…', 'Find a command, track, clip or audio file'],
+    ['Undo', 'Undo'], ['Redo', 'Redo'], ['Cut', 'Cut'], ['Copy', 'Copy'], ['Paste', 'Paste'],
+    ['Select All', 'Select all clips'], ['Bloodline Guide', 'Guide'],
+  ]) {
+    const items = entries.filter(item => item.label === label)
+    assert.equal(items.length, 1, label)
+    const command = table.split('\n').find(line => line.includes(`Command { name: "${name}",`))
+    assert.ok(command, name)
+    const shortcut = /keys: "([^"]+)"/.exec(command)?.[1].replace('Ctrl+', 'Cmd+')
+    assert.equal(items[0].accelerator, macOnly ?? shortcut, label)
+    await items[0].click()
+    if (name === 'Open file') assert.deepEqual(m.opened, ['/Songs/One.bloodline'])
+    else assert.deepEqual(m.sent.splice(0), ['menu ' + name])
+  }
+})
+
+test('simultaneous microphone requests wait on one macOS question and a grant needs no new question', async () => {
+  let calls = 0, resolve, state = 'not-determined'
+  const electron = { systemPreferences: {
+    getMediaAccessStatus: () => state,
+    askForMediaAccess: name => {
+      assert.equal(name, 'microphone')
+      calls++
+      return new Promise(done => { resolve = done })
+    },
+  } }
+  const answers = [mayRecord(electron), mayRecord(electron)]
+  state = 'granted'
+  resolve(true)
+  assert.deepEqual(await Promise.all(answers), [true, true])
+  assert.equal(await mayRecord(electron), true)
+  assert.equal(calls, 1)
 })

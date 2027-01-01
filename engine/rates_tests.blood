@@ -239,3 +239,25 @@ test "the cello, seed shaker and ride cymbal of Bloodsynth sound the same at twi
     for a in apart { let _ = dbg(a.clone()) }
     assert found == 3 && apart == []
 }
+
+// These nine sounds fall between the regular PRESET_STEP checks. Favourites keep their indices.
+@timeout(ms: 60000)
+test "Six operators sounds with strong feedback keep their octave levels at twice the rate" {
+    let low = rate_tones(48_000)
+    let high = rate_tones(96_000)
+    let apart: Vec<str> = []
+    for (index, name) in [
+        (11u32, "Willow whistle"), (13, "Iron string bass"), (14, "Paper cut lead"),
+        (18, "Falling sparks"), (19, "Breathing machine"), (31, "String theory"),
+        (34, "Clav command"), (38, "Breath of air"), (51, "Feedback lead")
+    ] {
+        let .Some(p) = catalog.preset(catalog.SIX, index) else { assert false; return }
+        assert p.name == name
+        let a = rate_instrument(catalog.SIX, p.values, 48_000, low)
+        let b = rate_instrument(catalog.SIX, p.values, 96_000, high)
+        let (d, k) = worst_octave(a, b)
+        if d.abs() > 1.0 { apart.push("$name: $d dB at ${40.0 * std.f64.exp2(k.to_f64())} Hz") }
+    }
+    for a in apart { let _ = dbg(a.clone()) }
+    assert apart == []
+}

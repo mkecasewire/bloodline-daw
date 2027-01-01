@@ -2,7 +2,7 @@
 namespace app;
 
 @derive(Copy, Eq)
-pub enum Template { Beat, Song, Voice, Loops, House, Techno, Trap, DrumAndBass, LoFi, Ambient, Band, Podcast, Film, SynthPop, Session, Rainy, LiveTechno, Interview }
+pub enum Template { Beat, Song, Voice, Loops, House, Techno, Trap, DrumAndBass, LoFi, Ambient, Band, Podcast, Film, SynthPop, Session, Rainy, LiveTechno, Interview, Quartet, Orchestra }
 
 @derive(Copy, Eq)
 pub enum TemplateMsg {
@@ -17,9 +17,9 @@ pub enum TemplateMsg {
 }
 
 // The host asks for a template by its place here, counted from 1.
-priv const TEMPLATES: [Template; 18] = [
+priv const TEMPLATES: [Template; 20] = [
     .Beat, .Song, .Voice, .Loops, .House, .Techno, .Trap, .DrumAndBass, .LoFi, .Ambient, .Band, .Podcast
-    .Film, .SynthPop, .Session, .Rainy, .LiveTechno, .Interview,
+    .Film, .SynthPop, .Session, .Rainy, .LiveTechno, .Interview, .Quartet, .Orchestra,
 ]
 
 // The name, the tempo and what is in it.
@@ -42,6 +42,8 @@ priv fn about(t: Template) -> (str, f64, str) {
         .Session => ("Band session", 100.0, "Six tracks ready to record, and a guide to play to")
         .Rainy => ("Rainy lo-fi", 82.0, "Piano, vibraphone and trumpet on a worn record")
         .LiveTechno => ("Live techno", 130.0, "Five rows of the clip launcher, ready to play")
+        .Quartet => ("Jazz quartet", 116.0, "Sax, piano, walking bass and brushes")
+        .Orchestra => ("Small orchestra", 89.0, "Strings, oboe, horn, harp and timpani")
         .Interview => ("Interview", 100.0, "Three voices at one level, and a short theme")
     }
 }
@@ -126,6 +128,8 @@ pub fn Model.make_template(mut m: Model, which: Template) {
         .Rainy => rainy_song(mut m)
         .LiveTechno => live_techno_song(mut m)
         .Interview => interview_song(mut m)
+        .Quartet => quartet_song(mut m)
+        .Orchestra => orchestra_song(mut m)
     }
     m.song.commit()
     if m.template_folded { m.fold_new() }
