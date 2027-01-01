@@ -324,10 +324,10 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
         catalog.STOPPER => .Stopper(new_stopper(hz))
         catalog.ENDLESS => .Endless(new_endless(hz))
         catalog.CROWD => .Crowd(new_crowd(hz))
-        catalog.THROW => .Throw(new_throw(hz))
         catalog.AMPCAP => .AmpCapture(new_amp_capture(hz))
         catalog.SINGBACK => .SingBack(new_sing_back(hz))
         catalog.DEEP => .DeepEnd(new_deep_end(hz))
+        catalog.THROW => .Throw(new_throw(hz))
         _ => { return .None }
     }
     let d = Device { kind, unit: move unit, fresh: true }
