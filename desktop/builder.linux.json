@@ -2,7 +2,8 @@
   "appId": "io.github.mkecasewire.bloodline",
   "directories": { "output": "../out/desktop", "buildResources": "linux" },
   "extraMetadata": { "desktopName": "bloodline.desktop" },
-  "files": ["*.cjs", "!check.cjs", "!*.test.cjs", "!*.spec.cjs", "package.json", "!**/*.{map,ts,tsx,pem,key,pfx,p12}", "!**/{test,tests,__tests__}/**"],
+  "files": ["*.cjs", "!check.cjs", "!*.test.cjs", "!*.spec.cjs", "package.json", "!**/*.{map,ts,tsx,pem,key,pfx,p12}", "!**/{test,tests,__tests__}/**", "!**/*.{test,spec}.*", "!node_modules/onnxruntime-node/bin/napi-v6/{darwin,win32}/**", "!node_modules/onnxruntime-node/bin/napi-v6/linux/arm64/**"],
+  "asarUnpack": ["node_modules/onnxruntime-node/bin/napi-v6/**"],
   "extraResources": [
     {
       "from": "../dist",
