@@ -9,7 +9,7 @@ need a [clip](words.md#clip) or a [track](words.md#track) first, and the line at
 Entries marked **New** came since you last read this page to its end. **Only these** hides the others, and **Mark all as seen**
 takes the marks away.
 
-## In the next release
+## January 2027
 
 - **See the instrument as soon as you open its panel.** Its drawing floats above the panel when there is room.
   Running plugins also open their own windows. For just the panel, turn off **Open instrument windows by themselves**
