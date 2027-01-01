@@ -343,7 +343,7 @@ priv fn po_pick_spare<V>(p: Poly<V>, frame: u64) -> Option<u64> {
     let fresh: Option<u64> = .None
     for i in 0..p.slots.len() {
         if p.slots[i].state is .Idle { return .Some(i) }
-        if p.slots[i].state is .Fading && p.slots[i].on_frame == frame { fresh = .Some(i) }
+        if fresh.is_none() && p.slots[i].state is .Fading && p.slots[i].on_frame == frame { fresh = .Some(i) }
     }
     fresh
 }
