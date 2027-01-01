@@ -140,3 +140,63 @@ test "controller desk suggestions, hidden strips and a send sweep with undo" {
     assert !m.control_gesture(0, 34, to, 0.0)
     assert !m.control_gesture(0, 35, id, 0.0)
 }
+
+test "a desk fader with Write on writes from touch to release, beside another and over the stop, as one step" {
+    let r = Rig.new()
+    let (a, b) = (r.m.song.project().tracks[0].id, r.m.song.project().tracks[1].id)
+    let of = volume_of(a)
+    assert r.m.song.set_lane_points(of, [session.Point { beat: 0.0, value: 0.5 }, session.Point { beat: 60.0, value: 0.5 }])
+    let before = r.m.song.save()
+    r.write_from(4.0)
+    assert r.m.control_gesture(0, 1, a, 1.0) && r.m.control_gesture(0, 1, b, 1.0)
+    assert r.m.control_gesture(1, 1, a, 0.3) && r.m.control_gesture(1, 1, b, 0.2)
+    let (low, other) = (gain_from_norm(0.3), gain_from_norm(0.2))
+    // Longer than a key is held, and a click with the pointer lets go of neither.
+    r.wait(50)
+    r.m.let_go()
+    assert r.m.knob(.Volume { id: a }) == low && r.m.song.save() == before
+    let to = r.m.playhead()
+    assert r.m.control_gesture(2, 1, a, 0.0) && r.m.is_writing()
+    assert std.f64.abs(value(r, of, to - 0.5) - low) < 0.001 && std.f64.abs(value(r, of, 3.9) - 0.5) < 0.001
+    assert std.f64.abs(value(r, of, to + 1.0) - 0.5) < 0.001 && r.m.song.control_value(of) == .Some(1.0)
+    // The song stops under the second finger. Going on moves nothing.
+    r.wait(10)
+    r.halt()
+    assert r.m.control_gesture(1, 1, b, 0.9)
+    r.redraw()
+    assert r.m.song.control_value(volume_of(b)) == .Some(1.0)
+    assert r.m.control_gesture(2, 1, b, 0.0) && !r.m.is_writing()
+    assert std.f64.abs(value(r, volume_of(b), to) - other) < 0.001 && r.m.song.control_value(volume_of(b)) == .Some(1.0)
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "a desk knob writes too, and a desk with Write off or the song stopped sets the song" {
+    let r = Rig.new()
+    let a = r.m.song.project().tracks[0].id
+    let pan = session.Control { track: a, target: 0, param: session.PAN }
+    r.write_from(4.0)
+    assert r.m.control_gesture(0, 2, a, 0.0) && r.m.control_gesture(1, 2, a, 0.75) && r.m.control_gesture(2, 2, a, 0.0)
+    r.wait(50)
+    assert std.f64.abs(value(r, pan, 4.2) - 0.5) < 0.001 && value(r, pan, 3.0) == 0.0 && r.m.song.control_value(pan) == .Some(0.0)
+    r.halt()
+    let of = volume_of(a)
+    for writes in [true, false] {
+        r.m.moves.on = writes
+        r.m.place(1.0, !writes)
+        assert r.m.control_gesture(0, 1, a, 1.0) && r.m.control_gesture(1, 1, a, 0.4) && r.m.control_gesture(1, 1, a, 0.3) && r.m.control_gesture(2, 1, a, 0.0)
+        assert r.m.song.lane(of).is_none() && r.m.song.control_value(of) == .Some(gain_from_norm(0.3))
+        assert r.m.song.undo() && r.m.song.control_value(of) == .Some(1.0)
+    }
+}
+
+test "a paired port is not offered for the second desk" {
+    let m = Model.new(1280.0, 800.0)
+    assert m.set_controllers(1, "IKeys\nILeft\nIRight\nOLeft\nORight\nP2 1\nB1\nN3 2")
+    for want in [1u32, 3, 1] { m.on_controllers(.PickIn); assert m.controllers.draft_in == want }
+    m.on_controllers(.PickOut)
+    assert m.controllers.draft_out == 2
+    assert m.set_controllers(1, "ILeft\nOLeft\nP1 1\nB1")
+    m.on_controllers(.PickIn)
+    assert m.controllers.draft_in == 0
+}

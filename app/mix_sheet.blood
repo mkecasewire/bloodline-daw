@@ -30,14 +30,15 @@ priv fn mix_sheet_name(name: str, fallback: str) -> str {
     text
 }
 
-// Imported tracks can inherit a recording name with the extension stripped.
+// A track without a name of its own goes by its place in the song. Imported tracks can inherit a recording name with the extension stripped.
 priv fn Model.mix_route(m: Model, id: u32) -> str {
     let name = track_name(m, id)
+    let place = if m.song.project().tracks.find_index({ t => t.id == id }) is .Some(i) { "Track ${i + 1}" } else { "a deleted track" }
     for sample in m.song.samples() {
         let file = last_part(sample.name.replace("\\", "/"))
-        if name == file || name == without_ending(file) { return "Track $id" }
+        if name == file || name == without_ending(file) { return place }
     }
-    mix_sheet_name(name, "Track $id")
+    mix_sheet_name(name, place)
 }
 
 priv fn Model.mix_plugin(m: Model, p: session.Plugin, mut strip: MixStrip) -> str {

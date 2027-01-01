@@ -83,7 +83,7 @@ import { openPluginList } from './plugin-list.js'
 import { talkControls } from './talkback.js'
 import { COMPANION_PAGE, createPlugins, detectSystem, startCompanion } from './plugins.js'
 import { createSoundDriver } from './sound-driver.js'
-import { acceptedState, presetPlugin, readPreset, writePreset } from './plugin-presets.js'
+import { acceptedState, presetPlugin, readPreset, soundOf, writePreset } from './plugin-presets.js'
 import { createPluginTracks, fromBase64, toBase64 } from './plugin-tracks.js'
 import { handOver, ideaName } from './idea.js'
 import { SONG, createRecorder, findTakes, gapsText, startTake } from './recorder.js'
@@ -3121,11 +3121,12 @@ async function openPluginPreset(file, track, song) {
   if (track === 0xffffffff) throw Error('Drop a plugin sound on a track.')
   if (file.size > 32 * 1024 * 1024) throw Error('This preset file is larger than 32 MB.')
   const preset = readPreset(new Uint8Array(await file.arrayBuffer()), file.name)
-  const companion = liveCompanion
-  if (!companion) throw Error('Start Bloodline Companion to load the sound for plugin ' + preset.id + '.')
-  const plugin = presetPlugin(preset.id, pickerNames(livePlugins))
-  const { id, name } = plugin
   const app = pluginCalls()
+  const sound = soundOf(preset, app.list().map(({ plugin, name }) => ({ id: plugin, name })))
+  const companion = liveCompanion
+  if (!companion) throw Error('Start Bloodline Companion to load the sound ' + sound + '.')
+  const plugin = presetPlugin(preset.id, pickerNames(livePlugins), sound)
+  const { id, name } = plugin
   const existing = app.list().find(row => row.track === track && row.plugin === id)
   const revision = ui.exports.app_revision(ui.handle)
   if (song !== store.song()) throw Error('The song changed. Drop the file again.')
