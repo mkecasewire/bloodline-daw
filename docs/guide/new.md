@@ -17,6 +17,12 @@ takes the marks away.
   Running plugins also open their own windows. For just the panel, turn off **Open instrument windows by themselves**
   in **Preferences › Appearance**. See [Each instrument](each-instrument.md).
 
+- **Try the same melody on different instruments.** In [Find a sound](sounds.md), choose **All instruments** and type **woodwinds**. You can hear a concert flute and a breathier version before you decide.
+
+- **Find notes a player cannot reach.** Open **Range** in the [note editor](notes.md) and choose **Next** to visit the first warning. **Move an octave** can bring the marked notes within reach.
+
+- **Play a brass section from one keyboard.** In [Horns and saxes](each-instrument.md), choose **Brass section** and play a chord. Notes you strike together go to different players.
+
 ## December 2026
 
 The following changes came between 29 and 31 December 2026. They are sorted by what you may want to do, with the newest or most useful first.
