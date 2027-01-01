@@ -1166,7 +1166,8 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
         const withoutSteps = () => write(change, undefined, json, saved).catch((error) => {
           if (error?.name !== 'QuotaExceededError' || !unsaved.size) throw error
           left = unsaved.size
-          report(`${left === 1 ? 'An audio file' : `${left} audio files`} could not be saved with the song: ${explain(error)}. Keep this window open, or export your mix.`, error)
+          // Without the error, which opens a dialog: that came when the file did not fit, and must not cover the next recording.
+          report(`${left === 1 ? 'An audio file' : `${left} audio files`} could not be saved with the song: ${explain(error)}. Keep this window open, or export your mix.`)
           return write(change, undefined, json, saved)
         })
         // They are worth less than anything else: without room for them, the song is saved alone.
