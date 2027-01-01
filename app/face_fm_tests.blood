@@ -92,17 +92,9 @@ priv fn face_stroke_words(strokes: [ui.engine.StrokeInst]) -> Vec<u32> {
 }
 
 priv fn fm_face_strokes(h: u64) -> Vec<u32> {
-    let z = ui.engine.StrokeInst {
-        ctrl: std.simd.f32x4.splat(0.0),
-        end_w: std.simd.f32x4.splat(0.0),
-        arc: std.simd.f16x4.splat(0.0),
-        ink: std.simd.f16x4.splat(0.0),
-        meta: std.simd.u32x4.splat(0),
-    }
-    let out = Vec.filled<ui.engine.StrokeInst>(4096, z)
-    let count = read_surface_strokes(h, mut out).to_u64()
-    assert count <= out.len()
-    face_stroke_words(out[..count])
+    let assert .Some(s) = std.hot.try_box_take<State>(h)
+    defer { std.hot.box_put<State>(h, move s) }
+    face_stroke_words(s.surface.shell.core.fb.strokes.view_of())
 }
 
 test "the FM synth face after turning a knob matches a freshly opened face" {
