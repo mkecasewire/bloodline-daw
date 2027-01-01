@@ -3,6 +3,10 @@
 const unsigned = require('../builder.json')
 const { sign } = require('./sign.cjs')
 
+// Files of others that came without a signature. Windows may refuse those with Smart App Control, so they get ours. By whole name only:
+// a plain .dll would also sign over Microsoft's files.
+const ADOPTED = ['elevate.exe', 'dxcompiler.dll', 'electron_wer.dll', 'ffmpeg.dll', 'vk_swiftshader.dll', 'vulkan-1.dll']
+
 // tools/windows_sign.ps1 reads them too.
 const SETTINGS = ['WINDOWS_SIGNING_ENDPOINT', 'WINDOWS_SIGNING_ACCOUNT', 'WINDOWS_SIGNING_PROFILE', 'WINDOWS_SIGNING_PUBLISHER']
 
@@ -18,8 +22,8 @@ function signed(env) {
     publish: { provider: 'generic', url: 'https://github.com/mkecasewire/bloodline-daw/releases/download/app/' },
     win: {
       ...win,
-      // Only .exe files are signed. This one is electron-builder's, not ours.
-      signExts: ['!elevate.exe'],
+      // electron-builder signs every .exe by itself, and these.
+      signExts: ADOPTED,
       // Not azureSignOptions: that installs the newest TrustedSigning module during the build, whatever it is.
       signtoolOptions: {
         sign,
@@ -33,3 +37,4 @@ function signed(env) {
 
 module.exports = () => signed(process.env)
 module.exports.signed = signed
+module.exports.ADOPTED = ADOPTED

@@ -23,13 +23,16 @@ updating the expected checksum in the harness.
 |---|---|
 | `BloodlineCompanion.exe`, the download | `tools/windows_sign.ps1`, after the build and before the checks and the SHA-256 |
 | `Bloodline.exe`, the companion inside, `Uninstall Bloodline.exe`, `Bloodline-Setup-<version>.exe` | electron-builder, while it packs, through `desktop/windows/sign.cjs` and the same script |
+| electron-builder's `elevate.exe` and Electron's `dxcompiler.dll`, `electron_wer.dll`, `ffmpeg.dll`, `vk_swiftshader.dll`, `vulkan-1.dll` | the same way, named one by one in `desktop/windows/signed.cjs` |
 
 electron-builder signs the setup before it makes the `.blockmap` and the SHA-512 in `latest.yml`. **Never sign the setup afterwards**: every
 installed copy would refuse it. `desktop/windows/check-update.cjs` compares the setup with the hash and with every block of the `.blockmap`.
 After a trial installation, `check-publisher.cjs` beside it makes sure that the program takes updates only from `WINDOWS_SIGNING_PUBLISHER`.
 
-Files of others stay as they came: electron-builder's `elevate.exe`, and Electron's DLLs, of which `d3dcompiler_47.dll` has Microsoft's
-signature. Never put a plain `.dll` in `signExts`, since that would sign over it.
+The last six are not ours, but come without a signature, and Smart App Control may refuse such files. Our signature on them says that we
+pass them on, not that we made them. Everything else has Microsoft's signature and keeps it: `d3dcompiler_47.dll`, ONNX Runtime, DirectML and
+the C++ runtime. Never put a plain `.dll` in `signExts`, since that would sign over them. After a trial installation the workflow stops at any
+program file that is neither on our list nor signed by Microsoft. So look at the list with every new version of Electron.
 
 `windows_sign.ps1` signs one file with Microsoft's PowerShell module `ArtifactSigning` 0.1.8 and then checks its signature, timestamp and
 publisher. If anything is missing or wrong, the build stops. electron-builder's own `azureSignOptions` is not used, because it installs the
@@ -45,7 +48,10 @@ change the version, the folders and the sums together.
 
 ## Set up
 
-In the repository that runs it, a GitHub environment under a name of your choice, limited to the branch `main`. In a public repository add a
+The private repository `mkecasewire/bloodline` signs, because the logs of its runs are not public. The public copy of this workflow stops at
+once, as long as nobody sets its variables there.
+
+In that repository, a GitHub environment under a name of your choice, limited to the branch `main`. In a public repository add a
 required reviewer; for a private one GitHub Pro has no such setting, so there everybody who may start workflows can sign.
 
 | Variable | Where | Placeholder |
