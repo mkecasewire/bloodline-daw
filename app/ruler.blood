@@ -157,6 +157,14 @@ fn Model.begin_scrub(mut m: Model, x: f64, alone: bool) -> bool {
         let track = c.track
         let first = session.beats_to_seconds(c.start, m.bpm())
         let last = session.beats_to_seconds(c.end(m.bpm()), m.bpm())
+        // The playback plan extends the selected recording at either join.
+        // Use the actual handles, which can be unequal or shorter than requested.
+        if c.cross_in > 0.0 || c.cross_out > 0.0 {
+            for xfade in m.song.crossfades() {
+                if xfade.right == id { first = std.f64.max(0.0, first - xfade.before) }
+                if xfade.left == id { last += xfade.after }
+            }
+        }
         m.ask(SCRUB_BEGIN, track.to_f64())
         m.ask(SCRUB_FROM, first)
         m.ask(SCRUB_UNTIL, last)

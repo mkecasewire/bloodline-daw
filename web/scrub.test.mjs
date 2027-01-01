@@ -39,7 +39,7 @@ function setup() {
     },
   }
   const player = createScrub({ context: () => ctx, readPlan: () => plan, store, recording: () => ctx.recording, report: assert.fail })
-  return { ctx, sounds, reads, store, request: player.request }
+  return { ctx, sounds, reads, store, plan, request: player.request }
 }
 
 test('both directions give the same piece, respecting the clip, track, group and main gains', async () => {
@@ -91,4 +91,21 @@ test('releasing while storage is still reading cannot restart the loop', async (
   finish({ rate: 8000, channels: [new Float32Array(802).fill(1)] })
   await moving
   assert.equal(sounds.length, 0)
+})
+
+test('Shift hears only the chosen crossfade row both at its middle and at the join', async () => {
+  const { plan, request, reads } = setup()
+  plan.set([
+    1, 31, 1, 2, 1.05, 1, 0, -0.1, 1,
+    1, 32, 1.95, 0, 1.05, 1, -0.1, 0, 1,
+  ], plan.length - 18)
+  for (const [start, end, middle, id] of [[1, 2.05, 1.5, 31], [1.95, 3, 2.5, 32]]) {
+    request(13690, 8)
+    request(13694, start)
+    request(13695, end)
+    await request(13691, middle)
+    await request(13691, 2)
+    request(13692)
+    assert.deepEqual(reads.splice(0).map(row => row[0]), [id, id])
+  }
 })

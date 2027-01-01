@@ -27,3 +27,21 @@ test "Alt on the ruler listens without changing the song and releases exactly un
     r.m.scrub_step(false)
     assert r.m.effects.is_empty() && r.m.drag.is_none()
 }
+
+test "Shift scrubbing includes the selected recording's half of a crossfade" {
+    let r = Rig.new()
+    let left = r.m.song.project().clips[1].id
+    let right = r.m.song.split(left, 10.0) ?? 0
+    assert r.m.song.crossfade(left, right, 0.1) == .Done
+    let edge = session.beats_to_seconds(10.0, r.m.bpm())
+    for id in [left, right] {
+        r.m.picked = [id]
+        r.m.effects.clear()
+        let t = Touch { phase: .Down, x: r.m.timeline_x() + 32.0, y: RULER_Y + 22.0, alt: true, shift: true }
+        r.m.touch(.Ruler, t)
+        let bound = if id == left { SCRUB_UNTIL } else { SCRUB_FROM }
+        let time = if id == left { edge + 0.05 } else { edge - 0.05 }
+        assert r.m.effects.view_of().any({ e => e.0 == bound && (e.1 - time).abs() < 1.0e-6 })
+        r.m.touch(.Ruler, Touch { phase: .Up, ..t })
+    }
+}
