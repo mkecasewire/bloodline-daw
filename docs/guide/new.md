@@ -1187,16 +1187,6 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Keep your songs safe
 
-- **Update the Linux program safely on a full disk.** If there is too little room for the new version, the old
-  one stays and Bloodline says how much to free. See [Bloodline on Linux](linux.md).
-- **Click a notice away only once in the Linux program.** If sound, MIDI or fast graphics are missing, Bloodline says so
-  once, and again only after they had worked. **Preferences › Files** still names them.
-- **Take songs from a browser to the installed program.** Open a backup from Downloads, check its parts and
-  choose what to bring back. See [Saving and backups](storage.md).
-- **Find your songs in Documents.** The installed program keeps copies in the Bloodline folder. Choose **Show in folder**
-  in the project menu or beside a song in **Songs…**. [Preferences: Files](app) See [Keeping copies](storage.md).
-- **Find your songs in the Windows program.** Learn how to bring them over, find copies and go back to the website.
-  See [Bloodline on Windows](windows.md).
 - **Take your settings to another computer.** One file has your shortcuts, colours, controllers, own sounds and
   templates, and you tick what to bring in. [Save my settings…](app) See [Saving and backups](storage.md).
 - **Go back after bringing in settings.** Bloodline keeps your own settings before a file changes them, and the list
