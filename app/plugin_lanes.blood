@@ -38,7 +38,7 @@ pub struct PluginLanes {
 fn Model.listed(m: Model, device: u32) -> Vec<PluginSetting> { m.vst.lanes.listed.get_cloned(device) ?? [] }
 
 /// The device's track, 0 for the main track.
-priv fn Model.track_of(m: Model, device: u32) -> u32 {
+fn Model.track_of(m: Model, device: u32) -> u32 {
     for t in m.song.project().tracks {
         if t.effects.view_of().any({ d => d.id == device }) || (t.instrument is .Some(d) && d.id == device) { return t.id }
     }

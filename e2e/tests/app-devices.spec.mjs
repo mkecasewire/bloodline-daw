@@ -1,5 +1,6 @@
 // The whole app while devices go and return. What the browser would report is made up: no real device is unplugged here.
 import { expect, test } from '@playwright/test'
+import { panelsOnly } from './page.mjs'
 
 // Some cases wait until the app gives up on an output.
 test.setTimeout(45_000)
@@ -75,6 +76,7 @@ const moves = async (page) => {
 test.beforeEach(async ({ page }) => {
   page.on('pageerror', (error) => { throw error })
   await page.addInitScript(standIns)
+  await page.addInitScript(panelsOnly)
   await page.goto('/')
   await control(page, 'Play (Space)').waitFor({ state: 'attached' })
 })

@@ -594,6 +594,7 @@ pub enum Msg {
     SettingsFile { bring: bool }
     SettingsBack
     /// Lets a sound that is far too loud fade out, or not.
+    AutoWindows
     LoudGuard
     CheckUpdate, AutoUpdate
     /// Starts the companion app, which has told Windows where it is.

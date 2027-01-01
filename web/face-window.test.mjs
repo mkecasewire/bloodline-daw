@@ -159,3 +159,49 @@ test('pinned face key switches the shared live route to A and restores selected 
   assert.deepEqual(played, [[60, a], [62, a], [null, b], [64, a], [null, b]])
   assert.equal(route, b)
 })
+
+test('automatic windows fit above the panel, respect Pin and leave the keyboard in the song', t => {
+  const song = new EventTarget()
+  let focused = 0, attached = false, available = 250
+  const frame = { style: {}, remove() { attached = false }, contentWindow: { focus() { focused++ } } }
+  const setup = {
+    window: song, innerWidth: 1280, innerHeight: 720,
+    document: { createElement: () => frame, body: { append() { attached = true } } },
+  }
+  Object.assign(globalThis, setup)
+  t.after(() => { for (const key of Object.keys(setup)) delete globalThis[key] })
+  const x = {
+    memory: { buffer: new ArrayBuffer(512) }, blood_alloc: () => 8, blood_free() {},
+    app_face_space: () => 40 * 2 ** 32 + 1032 * 65536 + available,
+    app_face_size: () => (1152 << 16) + 700, app_face_selected: () => 1,
+    app_face_front: () => true, app_shortcuts: () => 0,
+    app_face_info(h, ptr) {
+      const data = new TextEncoder().encode('1 1 1\nSynth\nSound')
+      new Uint8Array(x.memory.buffer, ptr, data.length).set(data)
+      return data.length
+    },
+  }
+  const ui = { handle: 2n, exports: x, wake() {} }
+  openFace(ui, 1, { automatic: true })
+  assert.equal(song.faceLink, undefined)
+  available = 348
+  openFace(ui, 1, { automatic: true })
+  assert.ok(attached)
+  const link = song.faceLink
+  link.ready({ listenFor() {}, close() {} }, { title() {} })
+  const { left, top, width, height } = frame.style
+  assert.ok(parseFloat(width) >= 360 && parseFloat(left) + parseFloat(width) < 1032)
+  assert.ok(parseFloat(top) > 40 && parseFloat(top) + parseFloat(height) < 388)
+  openFace(ui, 1, { automatic: true })
+  link.pin()
+  openFace(ui, 2, { automatic: true })
+  assert.equal(focused, 0)
+  for (const key of [' ', 'a']) assert.ok(song.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key })))
+  assert.ok(attached)
+  openFace(ui, 1)
+  assert.equal(focused, 1)
+  const escape = () => song.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: 'Escape' }))
+  assert.equal(escape(), false)
+  assert.ok(!attached && !song.faceLink)
+  assert.equal(escape(), true)
+})

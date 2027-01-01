@@ -4,7 +4,7 @@
 /// Every knob there writes the same settings as the panel below the song, so undo, automation, macros and saving come along.
 namespace app;
 
-/// Opens the window. The argument is the instrument.
+/// Opens the window. The argument is the device id, negative for a floating window opened automatically.
 pub const FACE_HOST: u32 = 470
 
 /// What each surface has of its own. `in_front` puts the one that is stepped into the model.
@@ -45,6 +45,11 @@ pub fn has_face(kind: u32) -> bool { kind != catalog.HARDWARE && kind != session
 
 /// The size that the face of an instrument is drawn for. The page scales the whole of it.
 pub fn face_size(kind: u32) -> (f64, f64) {
+    face_dimensions(kind, (760.0, 440.0))
+}
+
+// Only a drawn front supplies its own dimensions. Plain knobs are available on request.
+priv fn face_dimensions(kind: u32, plain: (f64, f64)) -> (f64, f64) {
     match kind {
         catalog.KICK => KICK_FACE
         catalog.DRIP => DRIP_FACE
@@ -82,7 +87,20 @@ pub fn face_size(kind: u32) -> (f64, f64) {
         catalog.BS_MALLETS => BS_MALLETS_FACE
         catalog.BS_ORGANS => BS_ORGANS_FACE
         catalog.BS_DRUMS => BS_DRUMS_FACE
-        _ => (760.0, 440.0)
+        _ => plain
+    }
+}
+
+priv fn has_drawn_face(kind: u32) -> bool { face_dimensions(kind, (0.0, 0.0)).0 > 0.0 }
+
+// Only at the end of a deliberate panel choice. Restoring or following a track never calls this.
+fn Model.auto_window(mut m: Model) {
+    if !m.prefs.auto_windows || m.tours.tour.is_some() || m.face.front { return }
+    let .Some(d) = m.dock else { return }
+    let .Some(x) = m.song.device(d.device) else { return }
+    if x.kind == session.PLUGIN { m.auto_plugin(d); return }
+    if m.face.device == 0 && has_drawn_face(x.kind) {
+        m.ask(FACE_HOST, -d.device.to_f64())
     }
 }
 
@@ -283,11 +301,10 @@ pub fn app_face_open(handle: u64, device: u32, width: f32, height: f32, reduced:
     defer { std.hot.box_put<State>(handle, move s) }
     let .Some(x) = s.model.song.device(device) else { return false }
     if !has_face(x.kind) { return false }
-    let track = 0u32
-    for t in s.model.song.project().tracks { if t.instrument is .Some(own) && own.id == device { track = t.id } }
-    if track == 0 { return false }
+    let instrument = s.model.plays(device)
+    if !instrument && !has_drawn_face(x.kind) { return false }
+    let dock = Dock { track: s.model.track_of(device), device, instrument }
     s.in_front(false)
-    let dock = Dock { track, device, instrument: true }
     s.face = .Some(std.Box.new(Face { surface: face_surface(width, height, reduced), w: size(width), h: size(height), dock: .Some(dock) }))
     s.model.face.playing = 0
     s.model.face.device = device
@@ -319,6 +336,18 @@ pub fn app_face_front(handle: u64, on: u32) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
     s.in_front(on == 1)
+}
+
+/// Space in the song above the panel, in page pixels. Packs top, width and height in three 16-bit fields.
+@export("app_face_space")
+pub fn app_face_space(handle: u64) -> f64 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0.0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let scale = s.model.prefs.size.to_f64() / 100.0
+    let top = std.f64.floor(std.f64.clamp(BAR_H * scale, 0.0, 65535.0))
+    let w = std.f64.floor(std.f64.clamp((s.model.w - s.model.heads_w()) * scale, 0.0, 65535.0))
+    let h = std.f64.floor(std.f64.clamp((s.model.dock_top() - BAR_H) * scale, 0.0, 65535.0))
+    top * 4294967296.0 + w * 65536.0 + h
 }
 
 /// The width and height that a face is drawn for, as 65536 * width + height, or 0.
@@ -367,6 +396,7 @@ pub fn Model.face_press(mut m: Model, track: u32) {
     } else {
         m.face.last_head = track
         m.face.last_press = m.clock.now
+        if m.dock is .Some(d) && d.instrument && d.track == track { m.auto_window() }
     }
 }
 

@@ -561,6 +561,7 @@ priv fn Model.enter_sound(mut m: Model) {
         if !m.browse.named && m.browse.rows.find_index({ r => r.of == of }) is .Some(i) { name_after(mut m, m.browse.dock.track, m.browse.rows[i].name.clone()) }
         m.song.keep_trial()
         if m.browse.adds { m.show_new_track(m.browse.dock.track) }
+        if m.browse.adds || (m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.kind != m.browse.kind) { m.auto_window() }
     }
     m.check_dock()
     m.forget_tries()
