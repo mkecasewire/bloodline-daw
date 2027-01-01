@@ -10,6 +10,12 @@ core/, dsp/, phys/, synth/ and voice/ are copies of the folders of the same name
 
 Whoever changes one of these files for Bloodline names the file and the change here, so that a newer version can be taken later.
 
+For per-note tuning and touch, Bloodline changes:
+- phys/piano/voice.blood and phys/piano/jazz_voice.blood keep a playback position for each strike.
+- phys/piano/engine.blood and phys/piano/jazz_engine.blood change the speed of each string before mixing.
+- phys/electric/core.blood changes the speed of each tine or reed.
+- synth/organ.blood lets an expressive upper-manual key turn its own wheels.
+
 The tables in the data/ folders were fitted to recordings of others, some under CC BY 3.0 or 4.0, and dsp/data/ holds four measured
 rooms under those licences. THIRD-PARTY-NOTICES.md names them. It has to go along wherever these tables go: with the code, the site and
 every download.

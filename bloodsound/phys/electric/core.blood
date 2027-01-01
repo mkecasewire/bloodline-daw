@@ -54,6 +54,7 @@ priv const EC_RAIL: [f32; 48] = [
 
 /// One key's motion and its fixed physics.
 priv struct EcKey {
+    priv speed: f32 = 1.0
     priv up: f32 = 0.0           // displacement, pole distances
     priv go: f32 = 0.0           // velocity over the pitch: a quarter turn ahead of `up`
     priv bell_up: f32 = 0.0
@@ -499,6 +500,7 @@ priv fn ec_note_on(mut p: ElectricCore, midi: u8, vel: f32) {
         p.frame_y[q] = p.frame_y[q] + std.simd.f32x4.from_array(g)
     }
     p.frame_live = true
+    p.keys[i].speed = 1.0
     p.keys[i].live = true
     p.keys[i].held = true
     // The damper is off the metal before the hammer arrives.
@@ -547,8 +549,10 @@ priv fn ec_ring(mut k: EcKey, flux: Vec<f32>, base: u64, n: u64, mut out: [f32; 
     let bend = k.glide * std.num.min(ratio * ratio, 8.0) * k.turn
     // Bending the turn also stretches it. Take that out, or a wide swing would feed itself for ever.
     let keep = fast_exp(-k.loss * (1.0 + k.drag * a) - k.damp) / std.f32.sqrt(1.0 + bend * bend)
-    let c = (k.turn_c - bend * k.turn_s) * keep
-    let s = (k.turn_s + bend * k.turn_c) * keep
+    let tc = if k.speed == 1.0 { k.turn_c } else { std.f32.cos(k.turn * k.speed) }
+    let ts = if k.speed == 1.0 { k.turn_s } else { std.f32.sin(k.turn * k.speed) }
+    let c = (tc - bend * ts) * keep
+    let s = (ts + bend * tc) * keep
     let up = k.up; let go = k.go
     let bu = k.bell_up; let bg = k.bell_go
     let su = k.sway_up; let sg = k.sway_go

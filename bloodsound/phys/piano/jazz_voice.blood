@@ -109,6 +109,7 @@ priv struct PnVoice {
     priv quads: u64 = 0
     priv age: u64 = 0
     priv ramp_end: u64 = 0
+    priv speed: BsSpeed = BsSpeed {}
     priv midi: u8 = 0
     priv active: bool = false
     priv held: bool = false
@@ -448,6 +449,7 @@ priv fn pn_strike(
     v.n_width = clamp_f32(q.width, 0.0, 1.3)
     v.n_rng = state | 1
     v.bw = Soundboard2D.bridge_weights(midi)
+    v.speed = BsSpeed {}
     v.midi = midi
     v.active = v.quads > 0 || v.n_on
     v.held = true

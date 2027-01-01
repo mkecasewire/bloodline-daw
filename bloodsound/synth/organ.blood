@@ -82,6 +82,7 @@ pub struct TonewheelOrgan {
     // Keys
     priv closed: Vec<bool> = []
     priv closed_leak: Vec<f32> = []
+    priv separate: Vec<BsOrganKey> = []
     priv down: Vec<u8> = []
     priv epoch: Vec<u32> = []
     priv held: [u32; 2] = [0u32; 2]
@@ -323,7 +324,7 @@ priv fn og_touch(mut o: TonewheelOrgan, c: OgContact, at: u64) {
     let s = c.stop.to_u64()
     let w = organ_wheel(c.key, s)
     let by: f32 = if c.close { 1.0 } else { -1.0 }
-    og_feed(mut o, m, s, w, by, at)
+    if m != 0 || !o.separate.any({ b => b.key == c.key }) { og_feed(mut o, m, s, w, by, at) }
     // Wheels share compartments four octaves apart and their wires run next to each other.
     // Store the exact leak added on close so automating organ.leakage mid-note never sticks wheels.
     let leak_mag = if c.close {
@@ -405,6 +406,7 @@ priv fn og_lift(mut o: TonewheelOrgan, note: NoteRef, frame: u64) {
 
 priv fn og_silence(mut o: TonewheelOrgan) {
     o.queue.clear()
+    o.separate.clear()
     for i in 0..o.closed.len() { o.closed[i] = false }
     for i in 0..o.closed_leak.len() { o.closed_leak[i] = 0.0 }
     for i in 0..o.down.len() { o.down[i] = 0u8 }
@@ -468,6 +470,7 @@ impl Playable for TonewheelOrgan {
         o.down = Vec.filled(2 * OG_KEYS, 0u8)
         o.epoch = Vec.filled(2 * OG_KEYS, 0u32)
         o.queue = Vec.with_capacity(OG_QUEUE + 1)
+        o.separate = Vec.with_capacity(OG_KEYS)
         for w in 0..ORGAN_WHEELS {
             let st = organ_wheel_hz(w) * o.pitch * o.rate.dt()
             o.step[w] = if st < 0.45 { st } else { 0.0 }
@@ -613,6 +616,7 @@ impl Playable for TonewheelOrgan {
                 og_touch(mut o, c, if now > 0 { now - 1 } else { 0 })
             }
             let (up, low, tap) = og_wheels(mut o)
+            if !o.separate.is_empty() { bs_organ_wheels(mut o, mut up, mut tap) }
             // More keys share one amplifier input, so each gets a little quieter.
             let keys = (o.held[0] + o.held[1]).to_f32()
             o.rob += o.rob_a * (1.0 / std.f32.sqrt(1.0 + 0.10 * std.num.max(0.0, keys - 1.0)) - o.rob)

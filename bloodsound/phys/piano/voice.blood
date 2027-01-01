@@ -52,6 +52,7 @@ priv struct PvVoice {
     priv quads: u64 = 0
     priv age: u64 = 0                // frames since the strike
     priv ramp_end: u64 = 0
+    priv speed: BsSpeed = BsSpeed {}
     priv midi: u8 = 0
     priv active: bool = false
     priv held: bool = false
@@ -379,6 +380,7 @@ priv fn pv_strike(mut v: PvVoice, b: PianoBook, strings: Vec<WgKey>, midi: u8, v
         pv_store(mut v, a, g, rise, damp)
     }
     if strung { wg_launch(mut v, strings[i88], tones, heard, ramps) }
+    v.speed = BsSpeed {}
     v.midi = midi
     v.active = v.quads > 0 || v.wave.on
     v.held = true
