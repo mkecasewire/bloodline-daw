@@ -404,9 +404,10 @@ test('an empty Untitled does not hide a real Untitled, same backup twice doubles
   assert.equal(alreadyHere(afterFirst, realUntitled)?.id, 2)
   assert.equal(alreadyHere(afterFirst, secondUntitled)?.id, 3)
 
-  // A song with the same name but a different length or date is not treated as already here.
-  assert.equal(alreadyHere(afterFirst, { name: 'Untitled', seconds: 45, changed: 1000 }), undefined)
+  // The date survives a move even if the app recalculates the length.
+  assert.equal(alreadyHere(afterFirst, { name: 'Untitled', seconds: 45, changed: 1000 })?.id, 2)
   assert.equal(alreadyHere(afterFirst, { name: 'Untitled', seconds: 42, changed: 9999 }), undefined)
+  assert.equal(alreadyHere(afterFirst, { name: 'Other', seconds: 42, changed: 1000 }), undefined)
 
   const local = [{ id: 2, ...realUntitled }]
   const backup = [realUntitled, { ...realUntitled }, { ...realUntitled, changed: 1500 }, { ...realUntitled, seconds: 42.005 }]
@@ -417,6 +418,17 @@ test('an empty Untitled does not hide a real Untitled, same backup twice doubles
   assert.deepEqual(selected(), backup.slice(1))
   local.push(...selected().map((song, i) => ({ id: i + 3, ...song })))
   assert.deepEqual(selected(), [])
+})
+
+test('undated songs still need a matching length, and each local copy counts once', () => {
+  const empty = { name: 'Untitled', changed: 0, seconds: 0 }
+  const backup = [42, 80].map(seconds => ({ ...empty, seconds }))
+  const matched = new Set()
+  assert.deepEqual(backup.filter(song => !alreadyHere([empty], song, matched)), backup)
+  const local = [{ ...backup[0] }]
+  assert.equal(alreadyHere(local, backup[1], matched), undefined)
+  assert.equal(alreadyHere(local, backup[0], matched), local[0])
+  assert.equal(alreadyHere(local, backup[0], matched), undefined)
 })
 
 test('the restore summary names unchecked songs and those never reached after an error', () => {

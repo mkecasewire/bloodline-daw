@@ -70,7 +70,7 @@ priv fn next_unmix(mut m: Model) {
 
 priv fn unmix_choice(mut v: ui.View<Msg>, u: Unmix) {
     button(mut v, "unmix", AI_PARTS, .Plain, 240.0, 24.0, false, Msg.Listen { action: .AI })
-    line(mut v, "credit", if u.ready { "Stem Fission by Meta · runs on this computer" } else { "Stem Fission by Meta · one download of about 850 MB" }, 11.0, 0, DIM_TEXT)
+    line(mut v, "credit", if u.ready { "Stem Fission by Meta · splitting takes longer on the processor" } else { "Stem Fission by Meta · one download of about 850 MB" }, 11.0, 0, DIM_TEXT)
 }
 
 priv fn unmix_consent(mut v: ui.View<Msg>, u: Unmix) {
@@ -78,6 +78,7 @@ priv fn unmix_consent(mut v: ui.View<Msg>, u: Unmix) {
     line(mut v, "size", "Download about 850 MB once from Hugging Face?", 12.0, 0, TEXT)
     line(mut v, "room", "${size_text(u.have)} of ${size_text(u.bytes)} on disk · ${size_text(u.room)} free", 11.0, 0, DIM_TEXT)
     line(mut v, "local", "No audio leaves this computer. You can keep working.", 11.0, 0, DIM_TEXT)
+    line(mut v, "memory", "Allow about 9 GB of graphics memory. The processor is slower.", 11.0, 0, DIM_TEXT)
     if u.fits() {
         button(mut v, "consent", if u.have > 0.0 { "Yes, resume download" } else { "Yes, download" }, .On, 168.0, 24.0, false, Msg.Listen { action: .DownloadAI })
     } else { line(mut v, "space", "Free some disk space before downloading.", 12.0, 0, TEXT) }
