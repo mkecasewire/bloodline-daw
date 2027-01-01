@@ -3845,7 +3845,7 @@ function addSteps({ steps, bars, meter, swing, grid }) {
 const media = connectFolders({
   picker: document.getElementById('import-folder'),
   enqueue: (job) => enqueue(() => { problems.step('import'); return job() }),
-  show, status, decode: (file, signal) => decodeToStore(file, signal, { decode: audio.decode, store }), loading: trackCard, openOurFile, openLiveSet, openPresets, openFmBanks, openVital, openTracker, openVideo: (file) => film.open(file), openTuning, importMidi, importScore, importGuitarPro, importLyrics, importFile,
+  show, status, decode: (file, signal) => decodeToStore(file, signal, { decode: audio.decode, store, status }), loading: trackCard, openOurFile, openLiveSet, openPresets, openFmBanks, openVital, openTracker, openVideo: (file) => film.open(file), openTuning, importMidi, importScore, importGuitarPro, importLyrics, importFile,
   offerSong(files) {
     lend(ui.exports, [new TextEncoder().encode(JSON.stringify(files))], (ptr, length) => ui.exports.app_song_files(ui.handle, ptr, length))
     ui.wake()

@@ -279,7 +279,7 @@ async function mp3(read, at, end, out) {
 
 // QuickTime File Format (movie, media, edit list and metadata atoms), iTunes
 // ilst and iTunSMPB. Walk only known container paths, never mdat or cover art.
-async function* boxes(read, at, end) {
+export async function* boxes(read, at, end) {
   while (at + 8 <= end) {
     const header = await read(at, 8, end)
     let length = u32(header) || end - at

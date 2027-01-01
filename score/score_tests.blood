@@ -177,6 +177,8 @@ priv fn cases() -> Vec<Case> {
             want: "E2:q G2:q A2:h" }
         Case { program: 0, notes: "72 1, 74 1, 76 2 / 48+55 2, 43+59 2",
             want: "C5:q D5:q E5:h || C3+G3:h G2+B3:h" }
+        Case { program: 0, notes: "62 1, 60 1, 59 1, 57 1",
+            want: "D4:q C4:q B3:q A3:q || r:bar" }
         // Drums
         Case { channel: 9, notes: "42 1/2, 42 1/2, 42 1/2, 42 1/2, 42 1/2, 42 1/2, 42 1/2, 46 1/2 / 36 1, 38 1, 36 1, 38 1",
             want: "G5x:8 G5x:8 C5+G5x:8 G5x:8 G5x:8 G5x:8 C5+G5x:8 G5x:8 / F4:q r:q F4:q r:q" }
