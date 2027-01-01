@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto'
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { delimiter, join, posix, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { linkRooms } from '../convolve/room_data.mjs'
 import { buildKey, keepBuild, takeBuild } from './saved_builds.mjs'
 
 export const PACKAGES = ['engine', 'app', 'lab', 'listen', 'edits', 'master', 'play', 'process', 'repair', 'spectro', 'advice', 'stretch', 'tune', 'beats', 'reference', 'align', 'ride', 'voice', 'mp3', 'sections', 'alike', 'unmix', 'speechband', 'families']
@@ -234,6 +235,13 @@ export function collectSite(folder) {
     cpSync(join(folder, 'bloodsynth', 'LICENSE'), join(dist, 'bloodsynth', 'LICENSE.txt'))
     paths.push('bloodsynth/LICENSE.txt')
   }
+  if (existsSync(join(folder, 'bloodsound'))) {
+    for (const file of ['LICENSE', 'NOTICE', 'THIRD-PARTY-NOTICES.md']) {
+      const to = 'bloodsound/' + file.replace(/\.md$/, '') + '.txt'
+      cpSync(join(folder, 'bloodsound', file), join(dist, to))
+      paths.push(to)
+    }
+  }
   if (existsSync(join(folder, 'drip'))) {
     for (const [from, to] of [['LICENSE', 'LICENSE.txt'], ['LICENSE-Apache-2.0.txt', 'LICENSE-Apache-2.0.txt'], ['NOTICE', 'NOTICE.txt']]) {
       cpSync(join(folder, 'drip', from), join(dist, 'drip', to))
@@ -251,6 +259,10 @@ export function collectSite(folder) {
   if (existsSync(join(folder, 'synthin'))) {
     cpSync(join(folder, 'synthin', 'NOTICE'), join(dist, 'synthin', 'NOTICE.txt'))
     paths.push('synthin/NOTICE.txt')
+  }
+  if (existsSync(join(folder, 'convolve', 'NOTICE'))) {
+    cpSync(join(folder, 'convolve', 'NOTICE'), join(dist, 'convolve', 'NOTICE.txt'))
+    paths.push('convolve/NOTICE.txt')
   }
   if (existsSync(join(folder, 'multisample', 'NOTICE'))) {
     for (const [from, to] of [['LICENSE-Apache-2.0.txt', 'LICENSE-Apache-2.0.txt'], ['NOTICE', 'NOTICE.txt']]) {
@@ -383,13 +395,15 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     }
     // `--opt s` makes the app a fifth smaller, but 20 to 40% slower at drawing: see docs/speed.md.
     const opt = name === 'app' || name === 'engine' || name === 'families' ? ['--release', '--opt', '2'] : []
-    // openDoor finds its function by name and then drops the names.
-    if (name === 'engine') opt.push('--symbols')
+    const rooms = name === 'engine' || name === 'process'
+    // linkRooms and openDoor find their functions by name. The last of them drops the names.
+    if (rooms) opt.push('--symbols')
     const args = ['build', name, '--cdylib', '--target', 'wasm32-unknown-unknown', ...opt, '-o', out]
     const { error, status } = spawnSync('blood', args, { cwd: root, env, stdio: 'inherit' })
     if (error?.code === 'ENOENT') stop('blood was not found on PATH. Install Blood 0.0.28.')
     if (error) stop(`blood could not be started: ${error.message}`)
     if (status !== 0) stop(`Building ${name} failed.`)
+    if (rooms) writeFileSync(join(root, out), linkRooms(readFileSync(join(root, out)), { keepNames: name === 'engine' }))
     if (name === 'engine') writeFileSync(join(root, out), openDoor(readFileSync(join(root, out))))
     console.log(`${out}: ${Math.round(statSync(join(root, out)).size / 1024)} KB`)
     // Not if somebody changed the code meanwhile.

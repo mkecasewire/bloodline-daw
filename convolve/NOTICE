@@ -1,0 +1,24 @@
+Measured stereo responses for Room
+
+The recordings below were shortened and converted by blood-sound (Anomaly,
+MIT) to stereo impulse responses at 48 kHz with the direct sound removed.
+Bloodline adjusts their level and converts them to the song rate. See also
+bloodsound/THIRD-PARTY-NOTICES.md for the original sources and processing.
+
+Radio studio
+Kearney et al. (2022), BBC Maida Vale IR Dataset (MV5, Zenodo 10020866), University of York & BBC R&D, CC BY 3.0
+https://zenodo.org/records/10020866
+https://creativecommons.org/licenses/by/3.0/
+
+Council chamber
+OpenAIR (openairlib.net), AudioLab, University of York (York Guildhall Council Chamber, page_id=790), CC BY 4.0
+
+Stone church
+OpenAIR (openairlib.net), AudioLab, University of York; Jack Hallybone (St. Margaret's Church NCEM, page_id=702), CC BY 4.0
+
+Modern church
+OpenAIR (openairlib.net), AudioLab, University of York; M. Ciufo Green, M. Lovedee-Turner, Y. Gong (Heslington Church, page_id=508), CC BY 4.0
+
+All three OpenAIR recordings
+https://webfiles.york.ac.uk/OPENAIR/IRs/
+https://creativecommons.org/licenses/by/4.0/

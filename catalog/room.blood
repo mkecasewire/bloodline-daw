@@ -13,13 +13,17 @@ pub const ROOM_RECORDING: u32 = 3
 /// Warn about the cost of running more than this many rooms together.
 pub const ROOM_LIMIT: u64 = 8
 
+/// First measured stereo response. The earlier indices keep their saved meanings.
+pub const ROOM_MEASURED: u32 = 24
+
 /// Response names in saved order, including the recording at 3.
-pub const ROOM_NAMES: [str; 24] = [
+pub const ROOM_NAMES: [str; 28] = [
     "Paper Baffle", "Wide Slaps", "Velvet Tail", "Recording",
     "Wood Cabin", "Tile Bath", "Curtain Booth", "Stairway", "Church",
     "Small Hall", "Middle Hall", "Grand Hall", "Pine Forest", "Rail Tunnel",
     "Bright Plate", "Dark Plate", "Short Spring", "Long Spring", "Gated Kit",
     "Reverse", "Table Radio", "Telephone", "Brick Cellar", "Glass Atrium",
+    "Radio studio", "Council chamber", "Stone church", "Modern church",
 ]
 
 /// The name beside the Response control.
@@ -41,6 +45,25 @@ priv fn room_param(index: u32) -> Option<Param> {
         6 => .Some(knob("Dry", "%", 0.0, 100.0, 100.0))
         7 => .Some(knob("Wet", "%", 0.0, 100.0, 25.0))
         ROOM_SOURCE => .Some(choice("Response", ROOM_NAMES.len().to_f64() - 1.0, 0.0))
+        _ => .None
+    }
+}
+
+/// Three short lines also fit the clip effect panel.
+pub fn room_credit(index: u32) -> Option<[str; 3]> {
+    match index {
+        24 => .Some(["BBC Maida Vale IR Dataset, MV5 (Zenodo 10020866)",
+            "Kearney et al. (2022), University of York & BBC R&D",
+            "CC BY 3.0 · Shortened and converted"])
+        25 => .Some(["York Guildhall Council Chamber · OpenAIR (page 790)",
+            "AudioLab, University of York · openairlib.net",
+            "CC BY 4.0 · Shortened and converted"])
+        26 => .Some(["St. Margaret's Church NCEM · OpenAIR (page 702)",
+            "Jack Hallybone, AudioLab, University of York",
+            "openairlib.net · CC BY 4.0 · Shortened and converted"])
+        27 => .Some(["Heslington Church · OpenAIR (openairlib.net, page 508)",
+            "M. Ciufo Green, M. Lovedee-Turner, Y. Gong",
+            "AudioLab, University of York · CC BY 4.0 · Shortened and converted"])
         _ => .None
     }
 }

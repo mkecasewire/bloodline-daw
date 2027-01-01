@@ -123,7 +123,12 @@ export function meter(bytes) {
       done++
       if (op === 0xfc) {
         const sub = u32()
-        if (sub === 10 || sub === 11) {
+        if (sub === 8) {
+          // memory.init copies one 513-byte measured Room block.
+          u32()
+          u32()
+          done += 513 >> 4
+        } else if (sub === 10 || sub === 11) {
           line.push(bytes.subarray(from, before), [0x10, ...leb(sub === 10 ? copy : fill)])
           at += sub === 10 ? 2 : 1
           from = at

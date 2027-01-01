@@ -261,7 +261,9 @@ priv fn effect_panel(mut v: ui.View<Msg>, m: Model) {
         .Choices { index } => if catalog.param(e.kind, index) is .Some(p) { rows_of(p.max.to_u64() + 1, 2).to_f64() * ITEM_H } else { 0.0 }
     }
     let paged = e.list is .Closed && pages > 1
-    tool_panel(mut v, m, "Effect", 54.0 + rows + if paged { 31.0 } else { 0.0 }) { mut v =>
+    let credit: Option<[str; 3]> = if e.kind == catalog.ROOM && e.list is .Closed { catalog.room_credit(e.values[catalog.ROOM_SOURCE.to_u64()].to_u32()) } else { .None }
+    let extra = if credit.is_some() { 51.0f64 } else { 0.0 }
+    tool_panel(mut v, m, "Effect", 54.0 + rows + extra + if paged { 31.0 } else { 0.0 }) { mut v =>
         v.row("which", ui.Box { h: px(30.0), gap: 8.0, align: .Center }) { mut v =>
             opener(mut v, e, "Choose effect", catalog.kind_name(e.kind) ?? "", .Effects)
             if catalog.preset_count(e.kind) > 0 { opener(mut v, e, "Choose sound", effect_sound_name(e, bpm), .Sounds) }
@@ -282,6 +284,7 @@ priv fn effect_panel(mut v: ui.View<Msg>, m: Model) {
                 list_of(mut v, names, |i| Msg.ClipEffect { msg: .Set { index, value: values[i] } })
             }
         }
+        if credit is .Some(lines) { room_credit_lines(mut v, lines) }
         if e.problem.is_empty() { line(mut v, "hint", effect_hint(m), 11.0, 0, DIM_TEXT) }
         else { line(mut v, "problem", e.problem, 11.0, ui.FACE_SEMIBOLD, RED) }
     }
