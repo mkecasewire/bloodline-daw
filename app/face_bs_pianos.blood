@@ -29,17 +29,44 @@ pub fn draw_bs_pianos_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     bs_names(mut v, m, x, 16.0, 10.0, 948.0, 7)
     at_place(mut v, 1, 60.0, 47.0) { mut v =>
         v.stack("cabinet", ui.Box { w: px(860.0), h: px(320.0) }) { mut v =>
-            if grand { picture(mut v, "piano-grand-5", step.to_u32(), 0.0, 0.0, 860.0, 250.0) }
-            draw_grand_keys(mut v, lit)
+            let keys = mix(1, 5 * model + step.to_u64())
+            let sounding = false
+            for k in 21..109u64 {
+                if lit[k] { keys = mix(keys, k); sounding = true }
+            }
+            if v.begin_memo("keys", keys) is .Some(memo) {
+                if grand { picture(mut v, "piano-grand-5", step.to_u32(), 0.0, 0.0, 860.0, 250.0) }
+                draw_grand_keys(mut v, lit)
+                v.end_memo(move memo)
+            }
             let over = v.style(ui.Style { overlay: true, blocks_input: false })
             v.stack("action", ui.Box { style: over, w: .Fill, h: .Fill }) { mut v =>
-                let swing = if m.rotor.still || !m.clock.playing { 0.0 } else { 3.0 * std.f64.sin(std.f64.TAU * 9.0 * m.position()) }
-                // Keep each bank below the canvas command limit, even with all pickups visible.
-                for bank in 0..4u64 {
+                let swing = if !sounding || m.rotor.still || !m.clock.playing { 0.0 } else { 3.0 * std.f64.sin(std.f64.TAU * 9.0 * m.position()) }
+                let edge = if grand { std.f64.clamp(grand_lid_edge(step), 22.0, 838.0) } else { 22.0 }
+                // A turn of Hammer changes only the tips. Keep the rest of the action between frames.
+                if v.begin_memo("mechanism", mix(mix(keys, felt.to_bits()), swing.to_bits())) is .Some(memo) {
+                    // Even all 88 strings and hammers fit on one grand canvas. Pickups need smaller banks.
+                    let banks = if grand { 1u64 } else { 4u64 }
+                    for bank in 0..banks {
+                        v.decorative()
+                        v.canvas_static("mechanism$bank", ui.Size { w: 860.0, h: 250.0 }, |mut c| {
+                            bp_action(mut c, model, edge, felt, lit, swing, trim, bank)
+                        })
+                    }
+                    v.end_memo(move memo)
+                }
+                if v.begin_memo("tips", mix(keys, hard.to_bits())) is .Some(memo) {
                     v.decorative()
-                    v.canvas_static("mechanism$bank", ui.Size { w: 860.0, h: 250.0 }, |mut c| {
-                        bp_action(mut c, model, step, hard, felt, lit, swing, trim, bank)
+                    v.canvas_static("hammer-tips", ui.Size { w: 860.0, h: 250.0 }, |mut c| {
+                        for k in 0..88u64 {
+                            let (at, _) = grand_string(k)
+                            if at < edge { continue }
+                            let hit = lit[21 + k]
+                            let y = bp_hammer(electric, k, hit)
+                            bp_bar(mut c, at, y, at, y + 10.0 - 7.0 * hard, 7.0, if hit { 0xffedab } else { 0xe9dac1 })
+                        }
                     })
+                    v.end_memo(move memo)
                 }
                 if grand { picture_handle(mut v, m, x.id, 0, 24.0 + 812.0 * (1.0 - lid), 24.0, .Some(BP_LID), .None, -812.0, 1.0) }
                 if !electric { picture_handle(mut v, m, x.id, 1, 838.0, 176.0 - 37.0 * felt, .None, .Some(BP_FELT), 1.0, 37.0) }
@@ -66,10 +93,13 @@ priv fn bp_bar(mut c: ui.canvas.Ctx, x: f64, y: f64, end: f64, bottom: f64, widt
     c.line(ui.canvas.Pt.new(x.to_f32(), y.to_f32()), ui.canvas.Pt.new(end.to_f32(), bottom.to_f32()), ui.canvas.StrokeStyle { width: width.to_f32(), ink: rgb(colour) })
 }
 
-priv fn bp_action(mut c: ui.canvas.Ctx, model: u64, step: f64, hard: f64, felt: f64, lit: [bool; 128], swing: f64, trim: u32, bank: u64) {
+priv fn bp_hammer(electric: bool, k: u64, hit: bool) -> f64 {
+    if electric { 160.0 - k.to_f64() * 0.88 + (if hit { 0.0 } else { 20.0 }) } else if hit { 161.0 } else { 181.0 }
+}
+
+priv fn bp_action(mut c: ui.canvas.Ctx, model: u64, edge: f64, felt: f64, lit: [bool; 128], swing: f64, trim: u32, bank: u64) {
     let electric = model >= 5
     let grand = model != 3 && !electric
-    let edge = if grand { std.f64.clamp(grand_lid_edge(step), 22.0, 838.0) } else { 22.0 }
     if bank == 0 && !grand {
         for (y, width, colour) in [(125.0f64, 220.0f64, if electric { 0x233238u32 } else { 0x673c27u32 }), (38.0, 35.0, 0x181617), (36.0, 24.0, trim), (214.0, 26.0, 0x211913), (204.0, 3.0, trim)] {
             bp_bar(mut c, 18.0, y, 842.0, y, width, colour)
@@ -80,7 +110,8 @@ priv fn bp_action(mut c: ui.canvas.Ctx, model: u64, step: f64, hard: f64, felt: 
         bp_bar(mut c, edge, y, 838.0, y, 4.0 + 9.0 * felt, 0xa03d49)
         bp_bar(mut c, edge, y - 2.0 - 4.5 * felt, 838.0, y - 2.0 - 4.5 * felt, 1.0, 0xf19792)
     }
-    for k in (22 * bank)..(22 * bank + 22) {
+    let count = if grand { 88u64 } else { 22u64 }
+    for k in (count * bank)..(count * bank + count) {
         let (x, top) = grand_string(k)
         if x < edge { continue }
         let hit = lit[21 + k]
@@ -99,9 +130,8 @@ priv fn bp_action(mut c: ui.canvas.Ctx, model: u64, step: f64, hard: f64, felt: 
         } else if hit {
             bp_bar(mut c, x, top, x + bend, 176.0, 2.0, metal)
         }
-        let at = if electric { 160.0 - k.to_f64() * 0.88 + (if hit { 0.0 } else { 20.0 }) } else if hit { 161.0 } else { 181.0 }
+        let at = bp_hammer(electric, k, hit)
         if !grand { bp_bar(mut c, x, at, x, 208.0, 3.0, 0xc69766) }
         bp_bar(mut c, x, at, x, at + 13.0, 7.0, if hit { 0xffbf52 } else { 0x916341 })
-        bp_bar(mut c, x, at, x, at + 10.0 - 7.0 * hard, 7.0, if hit { 0xffedab } else { 0xe9dac1 })
     }
 }
