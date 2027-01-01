@@ -1551,9 +1551,9 @@ export async function start(opts = {}) {
     listen(surface, 'contextmenu', e => {
       if (!isTextTarget(e.target)) e.preventDefault()
     })
-    // Bloodline: Tab after a press on a place without a control; see from-here.js.
     // Bloodline: no mouse or finger reaches these buttons, which let the pointer through.
     const inSyncButton = node => node?.tagName === 'BUTTON' && (access.contains(node) || accessOverlay.contains(node))
+    // Bloodline: Tab after a press on a place without a control; see from-here.js.
     const pressed = pressPlace()
     for (const el of [access, accessOverlay]) listen(el, 'focusin', pressed.forget)
     const tabFromHere = e => {
