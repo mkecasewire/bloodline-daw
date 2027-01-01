@@ -377,3 +377,17 @@ test "an own Distortion from before its level counted stays as loud as it was" {
     // Its macro stays and holds the level at 0 dB.
     assert kept.macros[0].moves[0].low == kept.macros[0].moves[0].high && kept.macros[0].moves[1] == sound.macros[0].moves[1]
 }
+
+test "recalling a kit restores As recorded and older kits clear it" {
+    let r = Rig.empty()
+    let track = r.m.song.add_track("Drums") ?? 0
+    let id = r.m.song.set_instrument(track, catalog.DRUMS) ?? 0
+    let assert .Some(d) = r.m.song.device(id)
+    let old = d.to_owned()
+    let saved = old.clone()
+    saved.set_as_recorded(3, true)
+    assert fill_device(mut r.m, track, id, saved, [])
+    assert r.m.song.device(id) is .Some(a) && a.as_recorded(3) && !a.as_recorded(2)
+    assert fill_device(mut r.m, track, id, old, [])
+    assert r.m.song.device(id) is .Some(b) && !b.as_recorded(3)
+}
