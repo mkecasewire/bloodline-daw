@@ -376,6 +376,7 @@ priv fn write_song(mut m: Model, at: f64) -> bool {
     if m.loop_song.extras[extra_at(.Fills)] { write_fills(mut m, starts) }
     write_turn_fills(mut m, at)
     write_filters(mut m, starts, at)
+    root_basses(mut m, starts, end)
     write_sounds(mut m, starts, at, end)
 }
 
@@ -452,6 +453,30 @@ priv fn write_fill(mut m: Model, end: f64, part: u64, idea: Option<u32>) {
     for id in ids { m.song.set_fade_out(id, 0.005) }
     let .Some(again) = m.song.copy_range(audio, from, from + 0.5) else { return }
     for k in 1..(beats * 2.0).to_u64() { m.song.paste(again, .Some(audio[0]), from + 0.5 * k.to_f64()) }
+}
+
+// A bass player that follows the kick plays the roots of the chords in the parts that have no kick.
+priv fn root_basses(mut m: Model, starts: [f64], end: f64) {
+    for t in 0..m.loop_song.tracks.len() {
+        let id = m.loop_song.tracks[t].id
+        let effects = if m.song.track(id) is .Some(track) { track.effects.clone() } else { continue }
+        for d in effects {
+            if d.kind != catalog.NOTE_BASSPLAYER || !d.on || d.params[catalog.BASS_STYLE.to_u64()] != 5.0 { continue }
+            let style = session.Control { track: id, target: d.id, param: catalog.BASS_STYLE }
+            // Somebody has drawn the styles.
+            if m.song.lane(style).is_some() { continue }
+            let points: Vec<session.Point> = []
+            let now: f64 = 5.0
+            for i in 0..starts.len() {
+                let to = if i + 1 < starts.len() { starts[i + 1] } else { end }
+                let next = if m.song.has_kick(id, starts[i], to) { 5.0 } else { 0.0 }
+                if next != now { for value in [now, next] { points.push(session.Point { beat: starts[i], value }) } }
+                now = next
+            }
+            if now != 5.0 { for value in [now, 5.0] { points.push(session.Point { beat: end, value }) } }
+            if !points.is_empty() { m.song.set_lane_points(style, points) }
+        }
+    }
 }
 
 // A high cut on the tracks with harmony or melody that opens through each part that leads up to the next one, and more mildly through the four
