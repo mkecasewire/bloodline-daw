@@ -17,13 +17,13 @@ trust it, go on like this:
 2. Open **System Settings**, then **Privacy & Security**, and scroll down to **Security**.
 3. Click **Open Anyway** and enter your password. macOS offers this for about an hour after you tried to open Bloodline.
 
-This is needed once for each version. If in doubt, leave it closed and use the website.
+This is needed once for each download, also of the same version. If in doubt, leave it closed and use the website.
 
 ## Bring your songs over
 
-In the browser where you made the songs, choose **Move to the Bloodline app…**. Keep all the
-files of the backup together. In the program choose **Bring songs from your browser…** and
-check the songs before you put the backup away. The website keeps its own songs.
+In the browser where you made the songs, open the project menu, then **Other programs**, and choose
+**Move to the Bloodline app…**. Keep all the files of the backup together. In the program choose
+**Bring songs from your browser…** in the same place and check the songs before you put the backup away. The website keeps its own songs.
 Later changes in one place do not appear in the other.
 
 ## Find your songs and copies
@@ -32,7 +32,7 @@ Open [Songs…](app) to see your work. Bloodline keeps your songs, recordings an
 `~/Library/Application Support/Bloodline`. The `~` stands for your home folder. Leave that folder to the program.
 
 By default you also get a song file ending in `.bloodline` in the **Bloodline** folder inside **Documents**.
-macOS asks once whether Bloodline may write there. If you say no, everything but these copies goes on working.
+macOS may ask whether Bloodline may write there. If you say no, everything but these copies goes on working.
 Choose **Show in folder** to find a copy. Double-click a song file to open it.
 Use [Back up all songs…](app) to keep a copy on a different disk.
 
