@@ -12,6 +12,10 @@ priv struct Held {
     on: bool = false
     live: bool = false
     note: NoteRef = NoteRef { key: 0u8 }
+    tuning: f32 = 0.0
+    attack: f32 = 0.0
+    finger: BsTouch = BsTouch {}
+    sent: BsTouch = BsTouch {}
 }
 
 // A setting of the family as the chosen instrument has it. `base` is where it was made, from 0 to 1.
@@ -31,6 +35,9 @@ pub struct Family {
     // None only when one could not be built.
     priv player: Vec<Player> = []
     priv breath: bool = false
+    priv written: BsTouch = BsTouch {}
+    priv live: BsTouch = BsTouch {}
+    priv sustain: f32 = 0.0
     priv trim: f32 = 1.0
     priv low: f64 = 0.0
     priv high: f64 = 127.0
@@ -69,6 +76,7 @@ priv fn Family.choose(mut i: Family, index: u64) -> bool {
     i.chosen = index
     i.low = entry.low.to_f64()
     i.high = entry.high.to_f64()
+    i.restore_pedal()
     i.trim = std.f32.pow(10.0, entry.trim / 20.0)
     i.held = [Held {}; 128]
     i.asleep = true
@@ -113,7 +121,6 @@ pub fn Family.set(mut i: Family, index: u32, value: f64) -> bool {
 }
 
 /// Start a key that sounds at `place`, in semitones with 440 Hz at 69. Velocity 0 releases it. `live` says whose wheels it follows.
-/// Rough: the pianos round `place` to a whole key.
 pub fn Family.press(mut i: Family, pitch: u32, place: f64, velocity: f64, live: bool) -> bool {
     if pitch > 127 || !(velocity >= 0.0 && velocity <= 1.0) || !(place >= -100.0 && place <= 200.0) { return false }
     i.note_off(pitch)
@@ -121,18 +128,25 @@ pub fn Family.press(mut i: Family, pitch: u32, place: f64, velocity: f64, live: 
     if velocity == 0.0 || key < i.low || key > i.high { return true }
     if i.fade < 1.0 { i.clear() }
     // On the tonewheel organ every channel but 0 is the lower manual.
-    let channel = if live && i.kind != catalog.BS_ORGANS { 1u8 } else { 0u8 }
-    let note = NoteRef { key: key.to_u8(), channel }
+    let channel = if live && !i.player.any({ p => !p.organ.is_empty() }) { 1u8 } else { 0u8 }
+    let note = i.free_note(key.to_u8(), channel)
     for p in mut i.player {
         p.send(.NoteOn { note, vel: Norm.of(velocity.to_f32()) })
-        // Blown, bowed and pumped ones are silent without it.
-        if i.breath { p.send(.Touch { note: .Some(note), axis: .Pressure, to: Norm.of(0.35 + 0.65 * velocity.to_f32()), over_ms: 0.0 }) }
-        if place != key { p.send(.Bend { note: .Some(note), semitones: (place - key).to_f32(), over_ms: 0.0 }) }
     }
-    i.held[pitch.to_u64()] = Held { on: true, live, note }
+    i.held[pitch.to_u64()] = Held { on: true, live, note, tuning: (place - note.key.to_f64()).to_f32(), attack: velocity.to_f32() }
+    i.refresh(pitch)
     i.quiet = 0
     i.asleep = false
     true
+}
+
+/// A held note changes hands between live playing and the song.
+pub fn Family.hold_as(mut i: Family, pitch: u32, live: bool) {
+    if i.holds(pitch, !live) {
+        i.held[pitch.to_u64()].live = live
+        i.held[pitch.to_u64()].finger = BsTouch {}
+        i.refresh(pitch)
+    }
 }
 
 /// Release the held note on a key.
@@ -149,6 +163,7 @@ pub fn Family.release_all(mut i: Family) { for k in 0..128u32 { i.note_off(k) } 
 /// Fade everything to silence in five milliseconds.
 pub fn Family.silence(mut i: Family) {
     i.held = [Held {}; 128]
+    let _ = i.pedal(0.0)
     if i.asleep { return }
     if i.fade == 1.0 { i.fade = 0.999 }
 }
@@ -160,6 +175,7 @@ priv fn Family.clear(mut i: Family) {
     if i.kind == catalog.BS_ORGANS {
         for k in 0..i.knobs.len() { if i.knobs[k].value != 0.0 { i.turn(k) } }
     }
+    i.restore_pedal()
     i.asleep = true
     i.fade = 1.0
 }

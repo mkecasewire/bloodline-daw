@@ -1,0 +1,99 @@
+/// Pitch and expression measured at the stereo output of the family player.
+namespace bloodsound
+
+// Follow the phase of the fundamental in two adjacent Hann windows, after the attack.
+priv fn bs_touch_error(mut family: Family, place: f64) -> f64 {
+    let (l, r) = ([0.0f32; 4096], [0.0f32; 4096])
+    let hz = 440.0 * std.f64.exp2((place - 69.0) / 12.0)
+    let omega = std.f64.TAU * hz / 48000.0
+    let drift = 0.0f64
+    for half in 0..2u64 {
+        let (re, im) = (0.0f64, 0.0f64)
+        for block in 0..2u64 {
+            assert family.render(mut l, mut r)
+            for k in 0..4096u64 {
+                let at = (block * 4096 + k).to_f64()
+                let phase = (half.to_f64() * 8192.0 + at) * omega
+                let sample = (l[k] + r[k]).to_f64() * (1.0 - std.f64.cos(std.f64.TAU * at / 8192.0))
+                re += sample * std.f64.cos(phase)
+                im -= sample * std.f64.sin(phase)
+            }
+        }
+        if re * re + im * im < 0.01 { return 1000.0 }
+        drift = std.f64.atan2(im, re) - drift
+    }
+    drift -= std.f64.TAU * std.f64.round(drift / std.f64.TAU)
+    1200.0 * std.f64.log2(1.0 + drift / (omega * 8192.0))
+}
+
+test "blood-sound wheels add two semitones to a tuning in every family" {
+    let errors = ""
+    for kind in FAMILIES {
+        let .Some(i) = Family.new(kind, 48000.0) else { assert false; return }
+        // Check all three physical engines as well as the patch piano. The oboe has a steady A4.
+        let count = if kind == catalog.BS_PIANOS { catalog.bloodsound_count(kind) } else { 1u64 }
+        for index in 0..count {
+            let choice = if kind == catalog.BS_WOODWINDS { 2.0 } else { index.to_f64() }
+            assert i.set(catalog.BS_INSTRUMENT, choice)
+            let before = std.perf.heap_allocs()
+            assert i.wheels(false, 0.0, 0.0, 0.0)
+            assert i.press(69, 69.31, 0.8, false)
+            let _ = bs_loudest(mut i, 32)
+            let a = bs_touch_error(mut i, 69.31)
+            assert i.wheels(false, 2.0, 0.0, 0.0)
+            let _ = bs_loudest(mut i, 12)
+            let b = bs_touch_error(mut i, 71.31)
+            assert std.perf.heap_allocs() == before
+            if a.abs() >= 2.0 || b.abs() >= 2.0 { errors = "${errors} ${kind}.${index}: ${a}/${b}" }
+        }
+    }
+    assert errors == ""
+}
+
+test "blood-sound live wheels leave written notes alone, even on the same organ manual" {
+    for kind in [catalog.BS_ORGANS, catalog.BS_HORNS] {
+        let (.Some(a), .Some(b)) = (Family.new(kind, 48000.0), Family.new(kind, 48000.0)) else { assert false; return }
+        let (al, ar, bl, br) = ([0.0f32; 1024], [0.0f32; 1024], [0.0f32; 1024], [0.0f32; 1024])
+        assert a.press(60, 60.0, 0.7, false) && b.press(60, 60.0, 0.7, false)
+        assert a.wheels(true, 2.0, 0.6, 0.9) && !a.touch(60, true, 1.0, 0.0, 0.0)
+        assert a.render(mut al, mut ar) && b.render(mut bl, mut br)
+        assert al == bl && ar == br
+        assert a.wheels(false, 0.0, 0.0, 0.9)
+        assert a.render(mut al, mut ar) && b.render(mut bl, mut br)
+        assert al != bl
+    }
+}
+
+test "blood-sound finger adds to one key while its neighbour follows only the wheel" {
+    let .Some(i) = Family.new(catalog.BS_PIANOS, 48000.0) else { assert false; return }
+    assert i.set(catalog.BS_INSTRUMENT, 1.0)
+    assert i.wheels(true, 0.5, 0.0, 0.0)
+    assert i.press(69, 69.0, 0.7, true) && i.press(61, 61.0, 0.7, true)
+    assert i.touch(69, true, 1.5, 0.0, 0.0)
+    let _ = bs_loudest(mut i, 32)
+    assert bs_touch_error(mut i, 71.0).abs() < 2.0
+    assert bs_touch_error(mut i, 61.5).abs() < 2.0
+    assert !i.touch(128, true, 1.0, 0.0, 0.0) && !i.wheels(false, 200.0, 0.0, 0.0)
+}
+
+test "blood-sound sustain holds a released tine until the pedal lifts" {
+    let .Some(i) = Family.new(catalog.BS_PIANOS, 48000.0) else { assert false; return }
+    assert i.set(catalog.BS_INSTRUMENT, 5.0)
+    assert i.press(60, 60.0, 0.7, true) && i.pedal(1.0) && !i.pedal(-1.0)
+    let _ = bs_loudest(mut i, 30)
+    i.note_off(60)
+    let _ = bs_loudest(mut i, 100)
+    let held = bs_loudest(mut i, 5)
+    assert held > 0.001 && i.pedal(0.0)
+    let _ = bs_loudest(mut i, 100)
+    assert bs_loudest(mut i, 5) < held * 0.01
+}
+
+test "blood-sound keeps two piano notes that round to the same key independent" {
+    let .Some(i) = Family.new(catalog.BS_PIANOS, 48000.0) else { assert false; return }
+    assert i.set(catalog.BS_INSTRUMENT, 1.0)
+    assert i.press(60, 68.75, 0.7, true) && i.press(61, 69.25, 0.7, false)
+    i.note_off(60)
+    let _ = bs_loudest(mut i, 100)
+    assert bs_touch_error(mut i, 69.25).abs() < 2.0
+}
