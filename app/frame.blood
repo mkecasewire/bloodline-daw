@@ -75,6 +75,7 @@ pub fn step_surface(
     let done = s.model.face.done
     let h = step_app(mut s.model, mut s.surface, now_ns, kind, mods, a, b)
     if s.model.face.done != done { s.tell_other() }
+    s.one_picker()
     if s.model.face.front { return ui.web.write_header(h, mut header) }
     if zoom_wake is .Some(soon) { h.wakeup = sooner(h.wakeup, soon) }
     // The playhead moves on every frame, and so does the view while a drag scrolls it.
@@ -91,6 +92,7 @@ pub fn edit_surface(
     defer { std.hot.box_put<State>(handle, move s) }
     let ok = s.surface.edit_with(mut s.model, id, time_ns, basis, command, anchor, caret, data, draw_either, on)
     s.tell_other()
+    s.one_picker()
     ok
 }
 

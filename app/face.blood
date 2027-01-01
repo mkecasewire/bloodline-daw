@@ -189,6 +189,7 @@ pub fn picture_knob(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32
 
 fn State.in_front(mut s: State, on: bool) -> bool {
     if s.model.face.front == on { return true }
+    s.one_picker()
     let .Some(kept) = std.mem.replace(mut s.face, .None) else { return false }
     let f = std.Box.into_inner(move kept)
     std.mem.swap(mut s.model.face.waits, mut f.waits)
@@ -204,6 +205,24 @@ fn State.in_front(mut s: State, on: bool) -> bool {
     s.face = .Some(std.Box.new(move f))
     s.model.face.front = on
     true
+}
+
+/// Closes the list for SF2 and SFZ files in the surface behind when it has just been opened in the one in front, with all that was
+/// chosen there and is not loaded yet, so that a file never goes into the instrument of the other surface.
+fn State.one_picker(mut s: State) {
+    if !(s.model.menu is .Sampled) { return }
+    let .Some(kept) = std.mem.replace(mut s.face, .None) else { return }
+    let f = std.Box.into_inner(move kept)
+    if f.menu is .Sampled {
+        f.menu = .None
+        f.waits = true
+        f.surface.win.invalidate()
+        s.model.sampled.loading = .None
+        s.model.sampled.mpc = .None
+        s.model.gathering = .None
+        if s.model.sampled.target is .Some((_, device)) && f.dock is .Some(d) && d.device == device { s.model.sampled.target = .None }
+    }
+    s.face = .Some(std.Box.new(move f))
 }
 
 /// Puts the window in front if the list for SF2 and SFZ files is open there and not in the page, because what the host brings belongs to

@@ -616,6 +616,17 @@ pub fn app_sampled_open(handle: u64, kind: u32, name: [u8], file: [u8], frames: 
     done
 }
 
+/// The instrument that a file opened now would replace, or 0. The host asks when a file is chosen and again once it is read.
+@export("app_sampled_place")
+pub fn app_sampled_place(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let moved = s.to_picker()
+    let device = if sampled_target(s.model) is .Some((_, id)) { id } else { 0 }
+    if moved { s.in_front(false) }
+    device
+}
+
 /// Writes what the sound being loaded needs as JSON if `out` is long enough; returns the bytes it needs, 0 once cancelled.
 @export("app_sampled_needs")
 pub fn app_sampled_needs(handle: u64, mut out: [u8]) -> u32 {
