@@ -589,7 +589,8 @@ try {
   const panels = "if (window === top) localStorage.setItem('bloodline-settings', JSON.stringify({ ...JSON.parse(localStorage.getItem('bloodline-settings')), autoWindows: false }))"
   if (firefox) {
     await page.run(`(() => { ${panels} })()`)
-    await page.run(`(() => { location.href = ${JSON.stringify(url)} })()`)
+    // Not by a script: one that leaves its page gets no answer now and then.
+    await page.go(url)
   } else {
     await page.send('Page.addScriptToEvaluateOnNewDocument', { source: panels })
     if (!slow) await page.send('Page.navigate', { url })
