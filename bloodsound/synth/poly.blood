@@ -80,6 +80,8 @@ pub struct Poly<V> {
     priv now: u64
     /// When true (v4 horns only), `.Legato` re-tongues a live same-key voice within 25 ms of release.
     priv retongue_same_key: bool
+    /// How long after release a new pitch can continue the previous voice.
+    pub slur_gap_ms: f32 = PO_SLUR_GAP_MS
 }
 
 /// Returns the recommended voice-pool size for `plan` (includes 2 fade spares for `.Keys`).
@@ -407,7 +409,7 @@ priv fn po_strike<V: Voice>(mut p: Poly<V>, n: u32, note: NoteRef, vel: Norm, fr
 
 /// The sounding voice that `note` continues, nearest in pitch, or `.None` when it must be struck.
 priv fn po_pick_slur<V>(p: Poly<V>, note: NoteRef, frame: u64) -> Option<u64> {
-    let gap = p.rate.frames_ms(PO_SLUR_GAP_MS)
+    let gap = p.rate.frames_ms(p.slur_gap_ms)
     let chord = p.rate.frames_ms(PO_CHORD_MS)
     let best: Option<u64> = .None
     let best_d: u64 = std.u64.MAX

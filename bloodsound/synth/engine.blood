@@ -296,7 +296,10 @@ priv fn en_build(move patch: Patch, mut err: str) -> Engine {
     poly.set_tuning_hz(p.tuning_hz)
     poly.set_variance(p.var_cents, p.var_db)
     poly.set_undamped_from(p.undamped_from)
-    if p.exciter is .Harmonic(hs) { poly.set_retongue_same_key(h2_supports(hs.model)) }
+    if p.exciter is .Harmonic(hs) {
+        poly.set_retongue_same_key(h2_supports(hs.model))
+        if ww_supports(hs.model) { poly.slur_gap_ms = 0.0 }
+    }
 
     let table = ParamTable.new()
     let exc_rows: Vec<ParamDesc> = []

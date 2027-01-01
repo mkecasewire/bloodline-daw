@@ -15,3 +15,7 @@ rooms under those licences. THIRD-PARTY-NOTICES.md names them. It has to go alon
 every download.
 
 player.blood, bloodsound.blood and the tests beside them were written for Bloodline.
+
+Bloodline changes in the copied files:
+- synth/poly.blood allows a patch to set the gap between notes that still counts as a slur.
+- synth/engine.blood sets that gap to zero for woodwinds, so a rest gives a new attack.
