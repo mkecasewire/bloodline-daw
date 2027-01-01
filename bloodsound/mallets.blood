@@ -1,9 +1,7 @@
-/// Playing ranges, damping and headroom for mallets and bells.
+/// Damping and headroom for mallets and bells.
 namespace bloodsound
 
 priv struct Mallets {
-    low: u8 = 0u8
-    high: u8 = 127u8
     // The point where a peak starts to bend, before Family applies the trim.
     knee: f32 = 0.0
     ring_base: f32 = 1.0
@@ -11,26 +9,9 @@ priv struct Mallets {
     pedal: f32 = 0.0
 }
 
-// Leave a little room to transpose beyond the measured strokes. On one mug and
-// the bronze plate, keys select places to strike or brush instead of pitches.
 priv fn prepare_mallets(mut p: Player, id: str) {
-    let (low, high) = match id {
-        "vibraphone" => (48u8, 96u8)
-        "marimba" => (36u8, 96u8)
-        "xylophone" => (60u8, 108u8)
-        "glockenspiel" => (72u8, 108u8)
-        "celesta" => (60u8, 108u8)
-        "music_box" => (52u8, 100u8)
-        "kalimba" => (48u8, 96u8)
-        "tubular_bells" => (48u8, 84u8)
-        "hand_chimes" => (60u8, 96u8)
-        "timpani" => (33u8, 61u8)
-        "mug_struck" | "mug_kit" | "brushed_bronze" => (36u8, 96u8)
-        "brushed_piano" => (21u8, 108u8)
-        _ => return
-    }
     for entry in catalog.BS_MALLETS_LIST {
-        if entry.id == id { p.mallets = Mallets { low, high, knee: 0.72 * std.f32.pow(10.0, -entry.trim / 20.0) } }
+        if entry.id == id { p.mallets = Mallets { knee: 0.72 * std.f32.pow(10.0, -entry.trim / 20.0) } }
     }
     if id == "vibraphone" || id == "celesta" || id == "tubular_bells" || id == "brushed_piano" {
         for s in p.patch {
@@ -47,7 +28,6 @@ priv fn mallet_pedal(mut p: Player) {
 }
 
 priv fn mallet_send(mut p: Player, g: Gesture) -> bool {
-    if g is .NoteOn { note, .. } { return note.key >= p.mallets.low && note.key <= p.mallets.high }
     if p.mallets.ring_base < 1.0 {
         if g is .SetParam { id, to } && id == ParamId.of("exc.ring") {
             let base = p.mallets.ring_base

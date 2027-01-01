@@ -1,14 +1,21 @@
 // A second surface of the same app. Keep its lifetime in the song page, including when the window moves between screens.
+import { EV } from './blood-ui/abi.js'
 import { pull } from './wasm.js'
 
 const PLACE = 'bloodline-face'
-const FRONT = /^(step_surface|edit_surface|read_surface_\w+|app_cursor|app_pointer|app_held|app_face_(info|action|waits|keys|bar|drip\w*))$/
+const FRONT = /^(step_surface|edit_surface|read_surface_\w+|app_cursor|app_pointer|app_held|app_face_(info|action|waits|keys|layout|bar|drip\w*))$/
 
 /** Restore the song even when the window's read, edit or step fails. A retired page must never close a newer surface. */
 export function facing(exports, handle, device, reduced) {
-  let closed = false
+  let closed = false, held = false
   const front = (call) => (...args) => {
     if (closed || !exports.app_face_front(handle, 1)) return 0
+    if (call === exports.step_surface) {
+      const kind = args[2]
+      if (kind === EV.down) held = true
+      if (kind === EV.up || kind === EV.blur) held = false
+      own.dragging = held && kind === EV.move
+    }
     try { return call(...args) } finally { exports.app_face_front(handle, 0) }
   }
   const own = {
@@ -77,6 +84,7 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
   // Appended after the song at level zero, below the guide, loading controls and notices.
   frame.style.cssText = 'position:fixed;z-index:0;border:0;box-shadow:0 12px 40px #0007'
   let popped, face, child, unlisten, watch, info, place, pressed, selected, bounds, changed
+  let deferred = false
   const link = window.faceLink = {
     onAppError, drag, pinned: false,
     wake() {
@@ -84,7 +92,7 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
       const next = x.app_face_selected(handle)
       if (next !== selected && next && !link.pinned) return show(next, false)
       selected = next
-      if (face && !link.hidden) child.keys(link.app.app_face_keys(handle))
+      if (face && !link.hidden) child.keys(link.app.app_face_keys(handle), link.app.app_face_layout(handle))
       if (face && x.app_face_waits(handle)) {
         changed = true
         face.wake()
@@ -93,9 +101,18 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
     onFrame() {
       if (!face || window.faceLink !== link) return
       const edited = link.app.app_face_waits(handle)
-      if (changed || edited) refresh()
+      // A wake still reads and paints the song surface even if Blood kept its panel.
+      // Drain every move here and let the first frame after the drag catch the page up.
+      if (edited && link.app.dragging && update) {
+        deferred = true
+        update()
+        return
+      }
+      const catchUp = deferred && !link.app.dragging
+      if (changed || edited || catchUp) refresh()
       changed = false
-      if (!edited) return
+      if (!edited && !catchUp) return
+      deferred = false
       ui.wake()
       // A covered song may never get its scheduled frame. Drain edits from the visible window instead.
       if (popped) update()
@@ -128,6 +145,7 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
     },
     keys() {
       link.hidden = !link.hidden
+      if (!link.hidden) ui.wake()
       if (!popped) fit()
       keep()
     },

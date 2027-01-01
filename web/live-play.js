@@ -260,7 +260,9 @@ export function createLivePlay({ context, play, repeat, wheels, pedal = () => {}
 
   return {
     /** Chooses the track that sounds, 0 for none, and whether its instrument bends `each` note on its own. The notes on the one before it end. */
-    setTrack(id, each = false) {
+    setTrack(id, each = false, octave = -2) {
+      // The app supplies a starting octave once per instrument, including a new voice on the same track.
+      if (octave >= -1) input.setOctave(octave)
       if (id === track && each === separate) return
       pads.releaseAll()
       hands?.releaseAll()
