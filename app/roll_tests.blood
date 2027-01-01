@@ -429,6 +429,7 @@ priv fn row_in_view(r: RollRig, pitch: i32) -> bool { r.d.roll.y_of(pitch) >= 0.
 test "the view goes to the nearest note when a change leaves none in it" {
     let r = high_and_low()
     assert row_in_view(r, 96) && !row_in_view(r, 34)
+    r.d.roll.pick_none()
     on_roll(mut r.d.roll, .Change { msg: .Pick { ix: 16 } }, ui.Cmds.new())
     on_roll(mut r.d.roll, .Change { msg: .Slide { index: 2, at: 60.0 / 127.0, phase: .Down } }, ui.Cmds.new())
     on_roll(mut r.d.roll, .Apply, ui.Cmds.new())
