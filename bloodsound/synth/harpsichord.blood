@@ -438,7 +438,7 @@ impl Playable for Harpsichord {
         h.steal_dec = spec.rate.radius(0.0035)
         h.env_dec = spec.rate.radius(0.030)
         hv_prepare(mut h.bank, spec.rate)
-        h.tables = struck_tables(.Harpsichord)
+        while struck_tables_step(.Harpsichord, mut h.tables) {}
         h.voices.clear()
         h.slots.clear()
         for _ in 0..PLK_HS_VOICES {

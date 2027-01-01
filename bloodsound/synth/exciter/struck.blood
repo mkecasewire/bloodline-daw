@@ -104,7 +104,7 @@ priv fn ks_waver(mut e: StruckSource) {
 impl Module for StruckSource {
     fn prepare(mut e: Self, spec: StreamSpec) {
         hv_prepare(mut e.bank, spec.rate)
-        e.tables = struck_tables(e.spec.model)
+        while struck_tables_step(e.spec.model, mut e.tables) {}
         e.voices.clear()
         for _ in 0..2 {
             let v = SkVoice {}

@@ -94,47 +94,44 @@ priv fn lb_polish_v4(mut t: HornV2Table, move cfg: WpPolishSpec) {
 }
 
 /// Decodes and polishes the fitted H+N+T v4 [[HornV2Table]] for a low-brass or baritone-sax model.
-priv fn lb_table(model: HarmonicModel) -> HornV2Table {
+priv fn lb_table_step(model: HarmonicModel, mut w: HornWarm) -> bool {
     match model {
         .FrenchHorn => {
-            let t = HornV2Table.decode(LBD_FH_ROWS, HornV2Meta { body: LBD_FH_BODY, click: LBD_FH_CLICK, breath: LBD_FH_BREATH })
-            lb_polish_v4(mut t, WpPolishSpec {
+            if h2_decode_step(LBD_FH_ROWS, HornV2Meta { body: LBD_FH_BODY, click: LBD_FH_CLICK, breath: LBD_FH_BREATH }, mut w) { return true }
+            lb_polish_v4(mut w.table, WpPolishSpec {
                 min_rise_ms: 8.0, max_rise_ms: 220.0, atk_cap_db: -26.0, atk_over_sus_db: 8.0,
                 warm_comp: 0.0, hf_noise_hz: 6000.0, hf_noise_db: -0.6,
                 // Warm fundamental body at 150-200 Hz + gentle 3.4 kHz bell tame for a noble golden horn.
                 eq: EqSpec { hp_hz: 24.0, low_hz: 185.0, low_db: 1.6, mid1_hz: 170.0, mid1_q: 1.3, mid1_db: 2.4, mid2_hz: 3400.0, mid2_q: 0.65, mid2_db: -1.4, high_hz: 9000.0, high_db: 0.0, lp_hz: 18500.0 },
             })
-            t
         }
         .Trombone => {
-            let t = HornV2Table.decode(LBD_TB_ROWS, HornV2Meta { body: LBD_TB_BODY, click: LBD_TB_CLICK, breath: LBD_TB_BREATH })
-            lb_polish_v4(mut t, WpPolishSpec {
+            if h2_decode_step(LBD_TB_ROWS, HornV2Meta { body: LBD_TB_BODY, click: LBD_TB_CLICK, breath: LBD_TB_BREATH }, mut w) { return true }
+            lb_polish_v4(mut w.table, WpPolishSpec {
                 min_rise_ms: 8.0, max_rise_ms: 180.0, atk_cap_db: -26.0, atk_over_sus_db: 8.0,
                 warm_comp: 0.40, hf_noise_hz: 7000.0, hf_noise_db: 0.2,
                 eq: EqSpec { hp_hz: 22.0, low_hz: 120.0, low_db: 1.0, mid1_hz: 1800.0, mid1_q: 0.70, mid1_db: -1.2, mid2_hz: 4200.0, mid2_q: 0.9, mid2_db: 0.0, high_hz: 9000.0, high_db: 0.4, lp_hz: 18500.0 },
             })
-            t
         }
         .Tuba => {
-            let t = HornV2Table.decode(LBD_TU_ROWS, HornV2Meta { body: LBD_TU_BODY, click: LBD_TU_CLICK, breath: LBD_TU_BREATH })
-            lb_polish_v4(mut t, WpPolishSpec {
+            if h2_decode_step(LBD_TU_ROWS, HornV2Meta { body: LBD_TU_BODY, click: LBD_TU_CLICK, breath: LBD_TU_BREATH }, mut w) { return true }
+            lb_polish_v4(mut w.table, WpPolishSpec {
                 min_rise_ms: 8.0, max_rise_ms: 180.0, atk_cap_db: -26.0, atk_over_sus_db: 8.0,
                 warm_comp: 0.0, hf_noise_hz: 5500.0, hf_noise_db: 1.0,
                 eq: EqSpec { hp_hz: 18.0, low_hz: 125.0, low_db: 1.4, mid1_hz: 380.0, mid1_q: 0.9, mid1_db: -0.2, mid2_hz: 1350.0, mid2_q: 0.75, mid2_db: -0.6, high_hz: 7500.0, high_db: 0.0, lp_hz: 18000.0 },
             })
-            t
         }
         .BariSax => {
-            let t = HornV2Table.decode(LBD_BS_ROWS, HornV2Meta { body: LBD_BS_BODY, click: LBD_BS_CLICK, breath: LBD_BS_BREATH })
-            lb_polish_v4(mut t, WpPolishSpec {
+            if h2_decode_step(LBD_BS_ROWS, HornV2Meta { body: LBD_BS_BODY, click: LBD_BS_CLICK, breath: LBD_BS_BREATH }, mut w) { return true }
+            lb_polish_v4(mut w.table, WpPolishSpec {
                 min_rise_ms: 8.0, max_rise_ms: 120.0, atk_cap_db: -22.0, atk_over_sus_db: 9.0,
                 warm_comp: 0.0, hf_noise_hz: 5500.0, hf_noise_db: 0.0,
                 eq: EqSpec { hp_hz: 28.0, low_hz: 200.0, low_db: 1.0, mid1_hz: 720.0, mid1_q: 0.9, mid1_db: -0.6, mid2_hz: 5200.0, mid2_q: 0.8, mid2_db: 1.0, high_hz: 9000.0, high_db: 0.0, lp_hz: 18500.0 },
             })
-            t
         }
-        .TenorSax | .AltoSax | .AltoSaxLegacy | .Trumpet | .HarmonTrumpet | .Cello | .ConcertFlute | .Piccolo | .Ocarina | .Recorder | .Oboe | .Clarinet | .Bassoon | .Harmonica | .SoloViolin | .Viola | .SoloCello => HornV2Table {}
+        .TenorSax | .AltoSax | .AltoSaxLegacy | .Trumpet | .HarmonTrumpet | .Cello | .ConcertFlute | .Piccolo | .Ocarina | .Recorder | .Oboe | .Clarinet | .Bassoon | .Harmonica | .SoloViolin | .Viola | .SoloCello => {}
     }
+    false
 }
 
 /// Transparent slow-attack safety leveler + natural room (`dry: true` strips `.Room`).

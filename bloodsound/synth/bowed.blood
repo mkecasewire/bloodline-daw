@@ -146,25 +146,25 @@ priv fn bw_polish_v4(mut t: HornV2Table, model: HarmonicModel) {
 }
 
 /// Decodes and polishes the fitted H+N+T v4 table for a bowed string model.
-priv fn bw_table(model: HarmonicModel) -> HornV2Table {
-    let t = match model {
-        .SoloViolin => HornV2Table.decode(BWD_VLN_ROWS, HornV2Meta {
+priv fn bw_table_step(model: HarmonicModel, mut w: HornWarm) -> bool {
+    match model {
+        .SoloViolin => if h2_decode_step(BWD_VLN_ROWS, HornV2Meta {
             body: BWD_VLN_BODY, click: BWD_VLN_CLICK, breath: BWD_VLN_BREATH,
             ir_b64: BWD_VLN_IR, ir_kind: BWD_VLN_IR_KIND, is_dedicated_mute: BWD_VLN_DEDICATED_MUTE,
-        })
-        .Viola => HornV2Table.decode(BWD_VLA_ROWS, HornV2Meta {
+        }, mut w) { return true }
+        .Viola => if h2_decode_step(BWD_VLA_ROWS, HornV2Meta {
             body: BWD_VLA_BODY, click: BWD_VLA_CLICK, breath: BWD_VLA_BREATH,
             ir_b64: BWD_VLA_IR, ir_kind: BWD_VLA_IR_KIND, is_dedicated_mute: BWD_VLA_DEDICATED_MUTE,
-        })
-        .SoloCello => HornV2Table.decode(BWD_VCL_ROWS, HornV2Meta {
+        }, mut w) { return true }
+        .SoloCello => if h2_decode_step(BWD_VCL_ROWS, HornV2Meta {
             body: BWD_VCL_BODY, click: BWD_VCL_CLICK, breath: BWD_VCL_BREATH,
             ir_b64: BWD_VCL_IR, ir_kind: BWD_VCL_IR_KIND, is_dedicated_mute: BWD_VCL_DEDICATED_MUTE,
-        })
-        .TenorSax | .AltoSax | .AltoSaxLegacy | .BariSax | .Trumpet | .HarmonTrumpet | .Trombone | .FrenchHorn | .Tuba | .Cello | .ConcertFlute | .Piccolo | .Ocarina | .Recorder | .Oboe | .Clarinet | .Bassoon | .Harmonica => return HornV2Table {}
+        }, mut w) { return true }
+        .TenorSax | .AltoSax | .AltoSaxLegacy | .BariSax | .Trumpet | .HarmonTrumpet | .Trombone | .FrenchHorn | .Tuba | .Cello | .ConcertFlute | .Piccolo | .Ocarina | .Recorder | .Oboe | .Clarinet | .Bassoon | .Harmonica => return false
     }
-    if t.is_v4 { h5_fix_body_edges(mut t) }
-    bw_polish_v4(mut t, model)
-    t
+    if w.table.is_v4 { h5_fix_body_edges(mut w.table) }
+    bw_polish_v4(mut w.table, model)
+    false
 }
 
 /// Default `HarmonicSpec` for each bowed string (shared with [[ChamberStrings]] chairs).

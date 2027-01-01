@@ -496,14 +496,15 @@ priv fn chs_send_touch(mut e: ChamberStrings, note: Option<NoteRef>, axis: Touch
     }
 }
 
-// During a live change each chair prepares its own tables in a separate block.
-priv fn chs_prepare_step(mut e: ChamberStrings, spec: StreamSpec) -> bool {
-    let c = e.voices.len()
+// During a live change the tables of one chair after the other are made in parts.
+priv fn chs_prepare_step(mut e: ChamberStrings, spec: StreamSpec, mut w: HornWarm) -> bool {
+    let c = e.slots.len()
     if c < CHS_CHAIRS {
-        let src = HarmonicSource.new(chs_chair_spec(c, e.spec))
+        if e.voices.len() == c { e.voices.push(HarmonicSource.new(chs_chair_spec(c, e.spec))) }
         let cs = hash_event_seed(spec.seed ^ CHS_SALT, c.to_u32(), 0x51u32)
-        src.prepare(StreamSpec { rate: spec.rate, taps: .Off, seed: cs, trace_s: 0.0 })
-        e.voices.push(src)
+        let chair = StreamSpec { rate: spec.rate, taps: .Off, seed: cs, trace_s: 0.0 }
+        if e.voices[c].warm_step(chair, mut w) { return true }
+        e.voices[c].prepare(chair)
         e.slots.push(ChsSlot { bright: chs_ramp_at(e.spec.bright) })
         return true
     }
@@ -522,7 +523,8 @@ impl Playable for ChamberStrings {
     fn prepare(mut e: Self, spec: StreamSpec) {
         e.voices.clear()
         e.slots.clear()
-        while chs_prepare_step(mut e, spec) {}
+        let w = HornWarm {}
+        while chs_prepare_step(mut e, spec, mut w) {}
     }
 
     fn reset(mut e: Self, seed: u64) {

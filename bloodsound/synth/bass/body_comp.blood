@@ -73,6 +73,17 @@ priv fn ub4_bank_mag_db_pre(hz: f64, sr: f64, body_mix: f64, tan_fc: [f64]) -> f
 
 /// Builds the 224-bin compensated body curve (dB) and its Bode minimum-phase curve (radians).
 priv fn ub4_build_body_tables(rate: SampleRate, nom_mix: f64) -> (Vec<f32>, Vec<f32>) {
+    (ub4_build_body_curve(rate, nom_mix), ub4_build_body_phase())
+}
+
+priv fn ub4_build_body_phase() -> Vec<f32> {
+    let raw: Vec<f32> = Vec.with_capacity(UBD_BODY_BINS)
+    for i in 0..UBD_BODY_BINS { raw.push((UBD_BODY_DB[i].to_f32() - 128.0) * 0.25) }
+    let hi_hz = UBD_BODY_LO_HZ.to_f64() * std.f64.pow(2.0, (UBD_BODY_BINS - 1).to_f64() / UBD_BODY_BPO.to_f64())
+    h2_bode_phase(raw.view_of(), UBD_BODY_LO_HZ.to_f64(), hi_hz)
+}
+
+priv fn ub4_build_body_curve(rate: SampleRate, nom_mix: f64) -> Vec<f32> {
     let sr = rate.hz()
     let tan_fc: Vec<f64> = Vec.with_capacity(UB3_BODY_MODES_N)
     for m in 0..UB3_BODY_MODES_N {
@@ -80,12 +91,10 @@ priv fn ub4_build_body_tables(rate: SampleRate, nom_mix: f64) -> (Vec<f32>, Vec<
         let qv = UB3_BODY_MODES[m][1].to_f64()
         tan_fc.push(if fc > 10.0 && fc < 0.45 * sr && qv > 0.1 { std.f64.tan(std.f64.PI * fc / sr) } else { 0.0 })
     }
-    let raw: Vec<f32> = Vec.with_capacity(UBD_BODY_BINS)
     let comp: Vec<f32> = Vec.with_capacity(UBD_BODY_BINS)
     for i in 0..UBD_BODY_BINS {
         let hz = UBD_BODY_LO_HZ.to_f64() * std.f64.pow(2.0, i.to_f64() / UBD_BODY_BPO.to_f64())
         let bd = (UBD_BODY_DB[i].to_f32() - 128.0) * 0.25
-        raw.push(bd)
         // Average 3 sub-bin points across each 1/24-oct bin so narrow high-Q modes don't spike.
         let m0 = ub4_bank_mag_db_pre(hz * 0.9904, sr, nom_mix, tan_fc.view_of())
         let m1 = ub4_bank_mag_db_pre(hz, sr, nom_mix, tan_fc.view_of())
@@ -93,9 +102,7 @@ priv fn ub4_build_body_tables(rate: SampleRate, nom_mix: f64) -> (Vec<f32>, Vec<
         let sub = (0.25 * m0 + 0.50 * m1 + 0.25 * m2).to_f32()
         comp.push(bd - sub)
     }
-    let hi_hz = UBD_BODY_LO_HZ.to_f64() * std.f64.pow(2.0, (UBD_BODY_BINS - 1).to_f64() / UBD_BODY_BPO.to_f64())
-    let ph = h2_bode_phase(raw.view_of(), UBD_BODY_LO_HZ.to_f64(), hi_hz)
-    (comp, ph)
+    comp
 }
 
 /// Linearly samples a 224-bin log-spaced LUT (24 bins/oct from 28 Hz).

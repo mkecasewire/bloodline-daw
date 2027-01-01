@@ -378,15 +378,17 @@ priv fn ppo_silence(mut p: PipeOrgan) {
     p.droop = 0.0; rd_noise_reset(mut p.nb)
 }
 
+// Makes a part of the measured tables. True if it had something to do.
+fn PipeOrgan.table_step(mut p: PipeOrgan, mut w: HornWarm) -> bool {
+    rd_table_step(RD_PO_MAN_ROWS, HornV2Meta { body: RD_PO_MAN_BODY }, 10.0, 72.0, mut p.man, mut w)
+        || rd_table_step(RD_PO_PED_ROWS, HornV2Meta { body: RD_PO_PED_BODY }, 18.0, 92.0, mut p.ped, mut w)
+}
+
 impl Playable for PipeOrgan {
     fn prepare(mut p: Self, spec: StreamSpec) {
         p.rate = spec.rate
-        let tm = HornV2Table.decode(RD_PO_MAN_ROWS, HornV2Meta { body: RD_PO_MAN_BODY })
-        rd_polish_table(mut tm, 10.0, 72.0)
-        p.man = move tm
-        let tp = HornV2Table.decode(RD_PO_PED_ROWS, HornV2Meta { body: RD_PO_PED_BODY })
-        rd_polish_table(mut tp, 18.0, 92.0)
-        p.ped = move tp
+        let w = HornWarm {}
+        while p.table_step(mut w) {}
         p.voices = []
         for _ in 0..PPO_VOICES { p.voices.push(PpoVoice {}) }
         let z = std.simd.f32x4.splat(0.0)

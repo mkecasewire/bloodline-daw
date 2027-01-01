@@ -34,14 +34,14 @@ pub enum HornIrKind {
     Mute,
 }
 
-/// Returns the fitted `HarmonTrumpet` v4 dedicated-mute table (`data/horn_harmon.blood`,
+/// Decodes a part of the fitted `HarmonTrumpet` v4 dedicated-mute table (`data/horn_harmon.blood`,
 /// `is_dedicated_mute: true`, fitted directly on train-split Harmon-muted takes). When either a
 /// `.Mute` FIR is installed or `t.is_dedicated_mute` is true, [[HornV2]] switches [[HarmonCavity]]
 /// into differential mode (stem/cup wah only, zero double-filtering).
-priv fn h4_harmon_table_opt() -> Option<HornV2Table> {
-    .Some(HornV2Table.decode(HT4_HRM_ROWS, HornV2Meta {
+priv fn h4_harmon_table_step(mut w: HornWarm) -> bool {
+    h2_decode_step(HT4_HRM_ROWS, HornV2Meta {
         body: HT4_HRM_BODY, stac: "", click: HT4_HRM_CLICK, breath: HT4_HRM_BREATH, is_dedicated_mute: true,
-    }))
+    }, mut w)
 }
 
 /// Optional hook for a per-model short measured bell or mute FIR IR (`(kind, b64)` from

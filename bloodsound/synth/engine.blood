@@ -564,6 +564,16 @@ pub fn Engine.rebuild(mut e: Engine, spec: StreamSpec) {
     e.table.clear_rebuild()
 }
 
+// Does a part of `prepare` for a measured horn, wind or bowed string. False when nothing is left but that call.
+fn Engine.warm_step(mut e: Engine, spec: StreamSpec, mut w: HornWarm) -> bool {
+    for v in mut e.poly.voices {
+        for c in mut v.contacts {
+            if c.tag is .Harmonic && c.harmonic.warm_step(spec, mut w) { return true }
+        }
+    }
+    false
+}
+
 impl Playable for Engine {
     fn prepare(mut e: Engine, spec: StreamSpec) {
         e.table.prepare(spec.rate)

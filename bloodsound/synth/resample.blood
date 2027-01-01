@@ -7,6 +7,7 @@ priv const RS_HALF: u64 = 16
 priv const RS_TAPS: u64 = 32
 priv const RS_PHASES: u64 = 256
 priv const RS_ROWS: u64 = 257
+priv const RS_ROWS_STEP: u64 = 86
 priv const RS_RING: u64 = 256
 priv const RS_RING_MASK: u64 = 255
 priv const RS_STEP: u64 = 8
@@ -24,6 +25,11 @@ priv fn rs_build_table(mut table: Vec<f32>, ratio: f64) {
     if table.len() != total {
         table = Vec.filled(total, 0.0)
     }
+    rs_build_rows(mut table, ratio, 0, RS_ROWS)
+}
+
+// The rows from `from` up to `to` of that table.
+priv fn rs_build_rows(mut table: Vec<f32>, ratio: f64, from: u64, to: u64) {
     let cutoff = if ratio > 1.0 { 0.43 / ratio } else { 0.45 }
     let two_fc = 2.0 * cutoff
     let pi = std.f64.TAU * 0.5
@@ -31,7 +37,7 @@ priv fn rs_build_table(mut table: Vec<f32>, ratio: f64) {
     let inv_span = 1.0 / (2.0 * half)
     let center = (RS_HALF - 1).to_f64()
     let row: [f64; 32] = [0.0; 32]
-    for p in 0..RS_ROWS {
+    for p in from..to {
         let frac = p.to_f64() / RS_PHASES.to_f64()
         let sum: f64 = 0.0
         for j in 0..RS_TAPS {
@@ -64,6 +70,8 @@ priv struct RsState {
     ring_r: [f32; 256] = [0.0; 256]
     inner_out: StereoBlock = StereoBlock {}
     table: Vec<f32> = []
+    // So many rows of the table are ready for `ratio`.
+    rows: u64 = 0
 }
 
 priv fn rs_clear_state(mut st: RsState) {
@@ -130,6 +138,19 @@ pub fn Resampled.into_inner<P>(move r: Resampled<P>) -> P {
     r.inner
 }
 
+// Makes a part of the filter for this rate. False when it is complete or none is needed.
+fn Resampled.table_step<P>(mut r: Resampled<P>, rate: SampleRate) -> bool {
+    if rate.hz_u32() == r.st.inner_rate.hz_u32() { return false }
+    let ratio = r.st.inner_rate.hz() / rate.hz()
+    if r.st.ratio != ratio { r.st.ratio = ratio; r.st.rows = 0 }
+    if r.st.rows == RS_ROWS { return false }
+    if r.st.table.is_empty() { r.st.table = Vec.filled(RS_ROWS * RS_TAPS, 0.0) }
+    let to = std.num.min(r.st.rows + RS_ROWS_STEP, RS_ROWS)
+    rs_build_rows(mut r.st.table, ratio, r.st.rows, to)
+    r.st.rows = to
+    true
+}
+
 // Everything but the wrapped player, whose spec it returns. Bloodline prepares some players in steps of their own.
 fn Resampled.prepare_rate<P>(mut r: Resampled<P>, spec: StreamSpec) -> StreamSpec {
     r.st.host_rate = spec.rate
@@ -139,8 +160,7 @@ fn Resampled.prepare_rate<P>(mut r: Resampled<P>, spec: StreamSpec) -> StreamSpe
         r.st.ratio = 1.0
         return spec
     }
-    r.st.ratio = r.st.inner_rate.hz() / spec.rate.hz()
-    rs_build_table(mut r.st.table, r.st.ratio)
+    while r.table_step(spec.rate) {}
     StreamSpec {
         rate: r.st.inner_rate
         taps: spec.taps
