@@ -9,15 +9,15 @@ pub struct Player {
     priv rate: SampleRate
     priv gain: f32
     priv patch: Vec<Stream<Resampled<Engine>>> = []
-    priv bass: Vec<Stream<UprightBass>> = []
-    priv harpsichord: Vec<Stream<Harpsichord>> = []
-    priv organ: Vec<Stream<TonewheelOrgan>> = []
+    priv bass: Vec<Stream<Resampled<UprightBass>>> = []
+    priv harpsichord: Vec<Stream<Resampled<Harpsichord>>> = []
+    priv organ: Vec<Stream<Resampled<TonewheelOrgan>>> = []
     priv chamber: Vec<Stream<Resampled<ChamberStrings>>> = []
-    priv accordion: Vec<Stream<Accordion>> = []
-    priv barrel: Vec<Stream<BarrelOrgan>> = []
-    priv pipes: Vec<Stream<PipeOrgan>> = []
-    priv music_box: Vec<Stream<MusicBox>> = []
-    priv mandolin: Vec<Stream<Mandolin>> = []
+    priv accordion: Vec<Stream<Resampled<Accordion>>> = []
+    priv barrel: Vec<Stream<Resampled<BarrelOrgan>>> = []
+    priv pipes: Vec<Stream<Resampled<PipeOrgan>>> = []
+    priv music_box: Vec<Stream<Resampled<MusicBox>>> = []
+    priv mandolin: Vec<Stream<Resampled<Mandolin>>> = []
     priv jazz: Vec<Stream<Resampled<LegacyKeyed<JazzGrand>>>> = []
     priv felt: Vec<Stream<Resampled<LegacyKeyed<FeltUpright>>>> = []
     priv modal: Vec<Stream<Resampled<LegacyKeyed<ModalGrand>>>> = []
@@ -47,18 +47,18 @@ priv fn player_piano<T: KeyedInstrument>(move inst: T, base: PhysKnobs, rate: Sa
 pub fn Player.new(id: str, hz: u32) -> Option<Player> {
     let rate = SampleRate.from_hz(hz) catch { RateError { .. } => return .None }
     let p = Player { rate, gain: if id == "jazz_grand" { 0.6 } else if id == "waveguide_grand" { 0.776 } else { 1.0 } }
-    // Keep the busiest instruments near their studio rate. The piano players already do this.
+    // Keep every instrument near its studio rate, or it would cost twice as much. The piano players already do this.
     let inner = if hz >= 88200 { SampleRate.from_hz(hz / 2) catch { RateError { .. } => return .None } } else { rate }
     let ok = match id {
-        "upright_bass" => player_open(UprightBass.new(UprightBassSpec { dry: true }), rate, mut p.bass)
-        "harpsichord" => player_open(Harpsichord.new(HarpsichordSpec { dry: true }), rate, mut p.harpsichord)
-        "tonewheel_organ" => player_open(TonewheelOrgan.new(OrganSpec { dry: true }), rate, mut p.organ)
+        "upright_bass" => player_open(Resampled.new(UprightBass.new(UprightBassSpec { dry: true }), inner), rate, mut p.bass)
+        "harpsichord" => player_open(Resampled.new(Harpsichord.new(HarpsichordSpec { dry: true }), inner), rate, mut p.harpsichord)
+        "tonewheel_organ" => player_open(Resampled.new(TonewheelOrgan.new(OrganSpec { dry: true }), inner), rate, mut p.organ)
         "chamber_strings" => player_open(Resampled.new(ChamberStrings.new(ChamberStringsSpec { dry: true }), inner), rate, mut p.chamber)
-        "accordion" => player_open(Accordion.new(AccordionSpec { dry: true }), rate, mut p.accordion)
-        "barrel_organ" => player_open(BarrelOrgan.new(BarrelOrganSpec { dry: true }), rate, mut p.barrel)
-        "pipe_organ" => player_open(PipeOrgan.new(PipeOrganSpec { dry: true }), rate, mut p.pipes)
-        "music_box" => player_open(MusicBox.new(MusicBoxSpec { dry: true }), rate, mut p.music_box)
-        "mandolin" => player_open(Mandolin.new(MandolinSpec { dry: true }), rate, mut p.mandolin)
+        "accordion" => player_open(Resampled.new(Accordion.new(AccordionSpec { dry: true }), inner), rate, mut p.accordion)
+        "barrel_organ" => player_open(Resampled.new(BarrelOrgan.new(BarrelOrganSpec { dry: true }), inner), rate, mut p.barrel)
+        "pipe_organ" => player_open(Resampled.new(PipeOrgan.new(PipeOrganSpec { dry: true }), inner), rate, mut p.pipes)
+        "music_box" => player_open(Resampled.new(MusicBox.new(MusicBoxSpec { dry: true }), inner), rate, mut p.music_box)
+        "mandolin" => player_open(Resampled.new(Mandolin.new(MandolinSpec { dry: true }), inner), rate, mut p.mandolin)
         "jazz_grand" => player_piano(JazzGrand.new(), PhysKnobs.jazz_club(), rate, mut p.jazz)
         "felt_upright" => { let i = FeltUpright.new(); let k = i.core.knobs; player_piano(move i, k, rate, mut p.felt) }
         "modal_grand" => { let i = ModalGrand.new(); let k = i.core.knobs; player_piano(move i, k, rate, mut p.modal) }

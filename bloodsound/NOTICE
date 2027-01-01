@@ -14,10 +14,10 @@ The tables in the data/ folders were fitted to recordings of others, some under 
 rooms under those licences. THIRD-PARTY-NOTICES.md names them. It has to go along wherever these tables go: with the code, the site and
 every download.
 
-player.blood, bloodsound.blood and the tests beside them were written for Bloodline.
+player.blood, bloodsound.blood, voices.blood and the tests beside them were written for Bloodline.
 
 Changes for Bloodline:
-- synth/horn/dsp.blood, phys/piano/jazz_voice.blood, phys/piano/voice.blood and
+- synth/horn/dsp.blood, synth/reeds/reeds_organ.blood, phys/piano/jazz_voice.blood, phys/piano/voice.blood and
   phys/sympathetic.blood use separate SIMD multiplies and adds in the audio loops for WebAssembly.
 - synth/poly.blood measures peaks for stealing and protects notes already fading during a burst.
 - phys/piano/jazz_engine.blood and phys/piano/engine.blood limit the pool to 12 and 16 voices respectively.

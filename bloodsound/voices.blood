@@ -38,36 +38,36 @@ priv fn BsVoices.add(mut pool: BsVoices, slot: u64, age: u64, level: f32) {
 priv fn bs_speaks(p: Player, note: NoteRef, struck: f32) -> Option<f32> {
     let found: Option<f32> = .None
     for s in p.bass {
-        for v in s.play.voices {
-            if v.live && v.held && v.note == note { found = .Some(if v.n == 0u32 { struck } else { 2.0 * v.energy_est * db_to_lin(s.play.spec.gain_db) }) }
+        for v in s.play.inner.voices {
+            if v.live && v.held && v.note == note { found = .Some(if v.n == 0u32 { struck } else { 2.0 * v.energy_est * db_to_lin(s.play.inner.spec.gain_db) }) }
         }
         return found
     }
     for s in p.harpsichord {
-        for ev in s.play.queue { if ev.note == note { return .Some(struck) } }
+        for ev in s.play.inner.queue { if ev.note == note { return .Some(struck) } }
         let level: f32 = 0.0
-        for k in 0..s.play.voices.len() {
-            if s.play.voices[k].live && !s.play.voices[k].released && s.play.slots[k].note == note {
-                level += if s.play.voices[k].n == 0u32 { struck } else { s.play.slots[k].env * db_to_lin(s.play.spec.gain_db) }
+        for k in 0..s.play.inner.voices.len() {
+            if s.play.inner.voices[k].live && !s.play.inner.voices[k].released && s.play.inner.slots[k].note == note {
+                level += if s.play.inner.voices[k].n == 0u32 { struck } else { s.play.inner.slots[k].env * db_to_lin(s.play.inner.spec.gain_db) }
                 found = .Some(level)
             }
         }
         return found
     }
     for s in p.mandolin {
-        for k in 0..s.play.slots.len() {
-            if !s.play.slots[k].held || s.play.slots[k].note != note { continue }
+        for k in 0..s.play.inner.slots.len() {
+            if !s.play.inner.slots[k].held || s.play.inner.slots[k].note != note { continue }
             // Both strings of the pair, each with a spare voice for repeated strokes.
             let power: f32 = 0.0
-            let fresh = s.play.slots[k].wait_b > 0u32
+            let fresh = s.play.inner.slots[k].wait_b > 0u32
             let live = fresh
             for j in 4 * k..4 * k + 4 {
-                if !s.play.voices[j].live { continue }
+                if !s.play.inner.voices[j].live { continue }
                 live = true
-                if s.play.voices[j].n == 0u32 { fresh = true }
-                for q in 0..s.play.voices[j].quads { power += std.simd.f32x4.reduce_add(s.play.voices[j].amp[q] * s.play.voices[j].amp[q]) }
+                if s.play.inner.voices[j].n == 0u32 { fresh = true }
+                for q in 0..s.play.inner.voices[j].quads { power += std.simd.f32x4.reduce_add(s.play.inner.voices[j].amp[q] * s.play.inner.voices[j].amp[q]) }
             }
-            if live { return .Some(if fresh { struck } else { std.f32.sqrt(power) * db_to_lin(s.play.spec.gain_db) }) }
+            if live { return .Some(if fresh { struck } else { std.f32.sqrt(power) * db_to_lin(s.play.inner.spec.gain_db) }) }
         }
         return .None
     }
@@ -76,15 +76,15 @@ priv fn bs_speaks(p: Player, note: NoteRef, struck: f32) -> Option<f32> {
         return .None
     }
     for s in p.accordion {
-        for v in s.play.voices { if v.active && v.held && v.key == note.key && v.ch == note.channel { return .Some(0.2 * struck) } }
+        for v in s.play.inner.voices { if v.active && v.held && v.key == note.key && v.ch == note.channel { return .Some(0.2 * struck) } }
         return .None
     }
     for s in p.barrel {
-        for v in s.play.voices { if v.active && v.held && v.key == note.key && v.ch == note.channel { return .Some(0.2 * struck) } }
+        for v in s.play.inner.voices { if v.active && v.held && v.key == note.key && v.ch == note.channel { return .Some(0.2 * struck) } }
         return .None
     }
     for s in p.pipes {
-        for v in s.play.voices { if v.active && v.held && v.key == note.key && v.ch == note.channel { return .Some(0.2 * struck) } }
+        for v in s.play.inner.voices { if v.active && v.held && v.key == note.key && v.ch == note.channel { return .Some(0.2 * struck) } }
         return .None
     }
     for s in p.rhodes { return bs_tine(s.play.inner.inst.core, note.key, struck) }
@@ -168,7 +168,7 @@ priv fn bs_pool(i: Family) -> BsVoices {
         for s in p.felt { return bs_piano_pool(s.play.inner.inst.core) }
         for s in p.modal { return bs_piano_pool(s.play.inner.inst.core) }
         for s in p.waveguide { return bs_piano_pool(s.play.inner.inst.core) }
-        for s in p.music_box { return mbx_pool(s.play, .None) }
+        for s in p.music_box { return mbx_pool(s.play.inner, .None) }
         return bs_down(i, p)
     }
     pool
@@ -206,7 +206,7 @@ pub fn Family.fade_voice(mut i: Family, voice: u64) {
         for s in mut p.felt { bs_piano_leave(mut s.play.inner.inst.core, voice); return }
         for s in mut p.modal { bs_piano_leave(mut s.play.inner.inst.core, voice); return }
         for s in mut p.waveguide { bs_piano_leave(mut s.play.inner.inst.core, voice); return }
-        for s in mut p.music_box { mbx_leave(mut s.play, voice); return }
+        for s in mut p.music_box { mbx_leave(mut s.play.inner, voice); return }
     }
     if voice < 128 { i.note_off(voice.to_u32()) }
 }

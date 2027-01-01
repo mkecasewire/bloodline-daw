@@ -438,8 +438,8 @@ priv fn rd_eval_x4_h(zr: f32, zi: f32, ar: [simd<f32, 4>], ai: [simd<f32, 4>], m
     }
     while g > 0 {
         g -= 1
-        let nr = std.simd.f32x4.fma(hrr, vr, ar[g]) - hii * vi
-        hii = std.simd.f32x4.fma(hrr, vi, ai[g]) + hii * vr
+        let nr = bs_madd(hrr, vr, ar[g]) - hii * vi
+        hii = bs_madd(hrr, vi, ai[g]) + hii * vr
         hrr = nr
     }
     let pr = std.simd.f32x4.from_array([zr, r2, r3, r4])
@@ -572,7 +572,7 @@ priv fn rd_noise_step(mut nb: RdNoiseBank, mut seed: u64) -> f32 {
         let v2 = i2 + nb.a2[g] * i1 + nb.a3[g] * v3
         nb.ic1[g] = two * v1 - i1 + den
         nb.ic2[g] = two * v2 - i2 + den
-        acc = std.simd.f32x4.fma(v1, c, acc)
+        acc = bs_madd(v1, c, acc)
     }
     std.simd.f32x4.reduce_add(acc)
 }

@@ -136,8 +136,8 @@ pub fn Family.press(mut i: Family, pitch: u32, place: f64, velocity: f64, live: 
     if i.key_limit > 0 {
         for p in mut i.player {
             for s in mut p.music_box {
-                let ringing = mbx_pool(s.play, .Some(key.to_u8()))
-                if ringing.count >= i.key_limit { mbx_leave(mut s.play, ringing.slot) }
+                let ringing = mbx_pool(s.play.inner, .Some(key.to_u8()))
+                if ringing.count >= i.key_limit { mbx_leave(mut s.play.inner, ringing.slot) }
             }
         }
         if !i.player.any({ p => !p.music_box.is_empty() }) {
