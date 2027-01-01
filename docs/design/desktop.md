@@ -18,7 +18,7 @@ This is the contract between the parts. Where the code turns out to need somethi
 Tried on 31 December 2026 on Linux with Electron 45.8.3: today's site starts unchanged, keeps files, plays sound and closes. The program for Windows was packed there too,
 but **nothing ran on Windows yet**.
 
-JavaScript in `web/` still has no dependencies. `desktop/` has its own `package.json`, with tools for building and the one for updates and nothing else.
+JavaScript in `web/` still has no dependencies. `desktop/` has its own `package.json`, with tools for building, the one for updates and ONNX Runtime for [splitting songs](ai-stems.md).
 
 ## Parts
 

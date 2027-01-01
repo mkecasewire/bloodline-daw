@@ -23,7 +23,7 @@ const SHAPES = ['0a0208010a0208040a0308a1060a03088108', '0a0208010a0308a0060a020
 
 /**
  * The file of a network without the sizes of these inputs. On the processor ONNX Runtime plans which memory serves twice, by equal sizes, and keeps so
- * much of it that a piece takes over 12 GB. Without the sizes it plans nothing and takes 6. The byte 78 instead of 08 hides a number.
+ * much of it that a piece takes over 12 GB. Without the sizes it plans nothing and takes 7. The byte 78 instead of 08 hides a number.
  */
 function unplanned(path) {
   const model = readFileSync(path)

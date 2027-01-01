@@ -255,7 +255,8 @@ function createUnmix({ folder, model = MODEL, get, launch, tell, ways = WAYS[pro
 }
 
 function unmix(app, answer, page) {
-  // There is no ONNX Runtime for Macs with an Intel processor. The page then shows nothing of all this.
+  // ONNX Runtime needs macOS 14 and a Mac with a processor by Apple. Elsewhere the page shows nothing of all this.
+  if (process.platform === 'darwin' && parseInt(process.getSystemVersion()) < 14) return
   const native = join(__dirname, 'node_modules/onnxruntime-node/bin/napi-v6', process.platform, process.arch, 'onnxruntime_binding.node')
   if (!existsSync(native)) return
   const { net, utilityProcess } = require('electron')

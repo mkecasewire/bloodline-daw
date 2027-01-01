@@ -61,6 +61,18 @@ test('consent starts the download, stop cancels it and a resumed download waits 
   assert.deepEqual(requests, ['unmixState', 'unmixFetch', 'unmixStop', 'unmixFetch', 'unmixRemove'])
 })
 
+test('a download that fails says why and can be started again', async () => {
+  const { desktop } = installed(none)
+  const { ask } = desktop
+  let answer = { error: 'The disk is full.' }
+  desktop.ask = (name) => (name === 'unmixFetch' ? Promise.resolve(answer) : ask(name))
+  const bridge = createUnmix({ desktop })
+  await bridge.start()
+  await assert.rejects(bridge.fetch(), { message: 'The disk is full.' })
+  answer = ready
+  assert.deepEqual(await bridge.fetch(), ready)
+})
+
 test('only spectral data goes to the installed program and the worker returns drums, bass, voice and rest', async () => {
   const mel = Float32Array.of(1)
   const spectrum = Float32Array.of(2)
