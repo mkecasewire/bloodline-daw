@@ -517,6 +517,8 @@ without new project fields or a new plan version.
 | 121 | Drone | Brightness, threat, wander, tones, breath, rumble, sparks, fade in, fade out, width, wheel, velocity, level |
 
 Room uses the shared controls in `catalog/room.blood`. Responses 0 to 2 and 4 to 23 are generated.
+Responses 24 to 27 read measured stereo blocks from `bloodsound/room_blocks.blood` in the audio modules only.
+`convolve/measured.blood` converts each channel from 48 kHz in steps. The app uses only the names and credits in catalog.
 Response 3 uses the single sample slot. With no usable recording the signal passes through.
 A chain containing Room, Drawn echoes or Stop and start allows up to 12.25 seconds of silence before resting, to retain late taps, and one with Throw 14.8 seconds, for its pause and the slowest echo.
 

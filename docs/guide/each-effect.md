@@ -498,6 +498,16 @@ the tracks to it.
 - **Brick Cellar** makes a bass drum rumble under a band.
 - **Glass Atrium** makes bells sparkle high overhead.
 
+## Room recordings
+
+The last four choices under **Response** use measured echoes. The recordings were shortened and converted to stereo at 48 kHz.
+The decay times below are approximate. **Length** lets you shorten them further.
+
+- **Radio studio** (0.5 s) · Kearney et al. (2022), BBC Maida Vale IR Dataset (MV5, Zenodo 10020866), University of York & BBC R&D, CC BY 3.0.
+- **Council chamber** (0.9 s) · OpenAIR (openairlib.net), AudioLab, University of York (York Guildhall Council Chamber, page 790), CC BY 4.0.
+- **Stone church** (1.4 s) · OpenAIR (openairlib.net), AudioLab, University of York, Jack Hallybone (St. Margaret's Church NCEM, page 702), CC BY 4.0.
+- **Modern church** (1.6 s) · OpenAIR (openairlib.net), AudioLab, University of York, M. Ciufo Green, M. Lovedee-Turner, Y. Gong (Heslington Church, page 508), CC BY 4.0.
+
 ## Space: put a sound in a huge space
 
 **Space** is a reverb for ambient music, film and big ends of a phrase. Open **FX**, click **+ Add**, pick **Space** under

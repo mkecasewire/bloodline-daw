@@ -1,0 +1,40 @@
+/// Measured stereo rooms. See NOTICE for sources and licences.
+namespace convolve
+
+priv fn measured_settings(index: u32, rate: f32) -> convert.Settings {
+    convert.Settings { input_rate: 48000, output_rate: std.f32.round(rate).to_u32(), frames: bloodsound.room_frames(index), quality: .Preview }
+}
+
+priv struct Measured {
+    index: u32
+    channel: u64
+    scale: f32
+    stream: convert.Resampler
+    samples: [f32; 512] = [0.0; 512]
+    at: u64 = 0
+    count: u64 = 0
+}
+
+priv fn measured(index: u32, rate: f32, channel: u64) -> Generator {
+    let .Some(stream) = move convert.Resampler.new(measured_settings(index, rate)) else { return Generator {} }
+    // One scale for both channels. At 48 kHz these gains give mean energy 0.64,
+    // like the calculated spaces. Account for the change in samples per second.
+    let gain = [0.20385786f32, 0.05404814, 0.13630706, 0.06549383]
+    let scale = gain[(index - catalog.ROOM_MEASURED).to_u64()] * (48000.0 / rate).sqrt()
+    Generator { index, measured: [Measured { index, channel, scale, stream: move stream }] }
+}
+
+priv fn measured_tap(mut m: Measured) -> f32 {
+    while m.at == m.count {
+        let empty: Vec<f32> = []
+        m.at = 0
+        m.count = m.stream.read(mut m.samples, mut empty)
+        if m.count > 0 { break }
+        let .Some(frame) = m.stream.next_frame() else { return 0.0 }
+        let block = [0.0f32; 128]
+        bloodsound.room_block(m.index, frame / 128, m.channel, mut block)
+        let _ = m.stream.feed(block, [])
+    }
+    m.at += 1
+    m.samples[m.at - 1] * m.scale
+}

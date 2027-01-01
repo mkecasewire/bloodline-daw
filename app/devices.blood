@@ -58,6 +58,8 @@ pub fn Model.dock_h(m: Model) -> f64 { m.editor_h() + m.panel_keys_h() + m.macro
 
 /// Its height without what is below.
 pub fn Model.editor_h(m: Model) -> f64 {
+    if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.kind == catalog.ROOM
+        && x.params[catalog.ROOM_SOURCE.to_u64()] >= catalog.ROOM_MEASURED.to_f64() { return m.normal_dock() + 45.0 }
     // Keep the controls for each frequency band in one column.
     if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.kind == catalog.MULTIBAND {
         return 1.0 + TABS_H + TITLE_H + catalog.MULTIBAND_BAND_PARAMS.to_f64() * band_height(m)
@@ -910,6 +912,14 @@ priv fn room_warning(m: Model) -> str {
     if n > catalog.ROOM_LIMIT { "$n active Room effects may cause dropouts." } else { "" }
 }
 
+fn room_credit_lines(mut v: ui.View<Msg>, credit: [str; 3]) {
+    v.col("room-credit", ui.Box { w: .Fill, h: px(45.0) }) { mut v =>
+        whole_line(mut v, "place", credit[0], 11.0, 0, DIM_TEXT)
+        whole_line(mut v, "source", credit[1], 11.0, 0, DIM_TEXT)
+        whole_line(mut v, "licence", credit[2], 11.0, 0, DIM_TEXT)
+    }
+}
+
 priv fn room_title(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let sample = x.samples[0]
     let detail = if x.params[catalog.ROOM_SOURCE.to_u64()] != catalog.ROOM_RECORDING.to_f64() {
@@ -997,6 +1007,9 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
     }
     if x.kind == session.PLUGIN { draw_plugin(mut v, m, x); return }
     if x.kind == catalog.AMPCAP { capture_line(mut v, m, x) }
+    if x.kind == catalog.ROOM && catalog.room_credit(x.params[catalog.ROOM_SOURCE.to_u64()].to_u32()) is .Some(credit) {
+        room_credit_lines(mut v, credit)
+    }
     draw_fields(mut v, m, d, x)
     if x.kind == catalog.ROOM && x.on {
         let warning = room_warning(m)
