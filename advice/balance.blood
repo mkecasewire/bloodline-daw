@@ -235,8 +235,14 @@ pub fn Heard.silent(h: Heard) -> bool { h.lufs <= SILENT }
 /// Guesses the part: from the name, or else from the instrument, or else from the sound.
 pub fn guess(h: Heard, name: str, instrument: Option<Part>) -> Part { from_name(name) ?? instrument ?? from_sound(h) }
 
+/// The same for an instrument that plays notes and is no drum: however hard its notes begin, the sound never makes it one.
+pub fn guess_notes(h: Heard, name: str, instrument: Option<Part>) -> Part { guess(Heard { punch: std.f64.min(h.punch, HIT - 0.1), ..h.clone() }, name, instrument) }
+
+// From this `punch` on, a sound is made of hits.
+priv const HIT: f64 = 5.0
+
 // Longer names first where one is inside another: a bass drum is no bass, and a bass guitar no guitar.
-priv const NAMES: [(str, Part); 73] = [
+priv const NAMES: [(str, Part); 77] = [
     ("bass drum", .Kick), ("bassdrum", .Kick), ("kick", .Kick), ("kik", .Kick), ("bd", .Kick), ("bombo", .Kick)
     ("snare", .Snare), ("snr", .Snare), ("sd", .Snare), ("clap", .Snare), ("claps", .Snare), ("rim", .Snare), ("rimshot", .Snare), ("caja", .Snare)
     ("bass", .Bass), ("basses", .Bass), ("sub", .Bass), ("808", .Bass), ("bajo", .Bass), ("basslinie", .Bass), ("bassline", .Bass)
@@ -247,6 +253,8 @@ priv const NAMES: [(str, Part); 73] = [
     ("pad", .Pad), ("pads", .Pad), ("strings", .Pad), ("atmo", .Pad), ("drone", .Pad), ("streicher", .Pad)
     ("piano", .Keys), ("keys", .Keys), ("rhodes", .Keys), ("organ", .Keys), ("wurli", .Keys), ("klavier", .Keys), ("chords", .Keys)
     ("guitar", .Guitar), ("guitars", .Guitar), ("gtr", .Guitar), ("gitarre", .Guitar), ("guitarra", .Guitar)
+    // Last, because "Lead vox" is a voice and "Melody guitar" a guitar.
+    ("chord", .Keys), ("melody", .Other), ("lead", .Other), ("arp", .Other)
 ]
 
 // Compares whole words, so that "Padua" is no pad. Digits end a word: "Kick2" is a kick, while "808" stays one.
@@ -269,7 +277,7 @@ priv fn from_name(name: str) -> Option<Part> {
 
 // Only what the sound says clearly. A voice, a guitar and keys are too much alike to be told apart by these few numbers.
 priv fn from_sound(h: Heard) -> Part {
-    let hits = h.punch >= 5.0
+    let hits = h.punch >= HIT
     // Most of the power of a kit is its bass drum, but a bass drum has next to nothing up high.
     if h.lows >= 0.6 { return if !hits { .Bass } else if h.highs >= 0.015 { .Drums } else { .Kick } }
     // A drum can have a tone, but it is over at once.
