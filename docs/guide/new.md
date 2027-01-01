@@ -13,7 +13,7 @@ takes the marks away.
 
 - **Play a jazz quartet or a small orchestra.** Choose either [template](templates.md) for sixteen bars of original music to change. The first time, connect to the internet to get the instruments of blood-sound.
 
-- **Put all slices of a loop on drum pads at once.** Select the clips and choose **Sound › Put on drum pads…**, or click
+- **Put all slices of a loop on drum pads at once.** Select the clips and choose **Sound › Put on a drum pad…**, or click
   **Put on drum pads…** in **Cut at hits…**. With **Play it as before** you also get a beat to change. See
   [Sounds](sounds.md).
 
