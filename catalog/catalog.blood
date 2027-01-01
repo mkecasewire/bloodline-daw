@@ -224,13 +224,14 @@ pub const SIBYL: u32 = 141
 /// Sweeps that fit between two notes or parts.
 pub const TRANSITIONS: u32 = 119
 /// Every kind of instrument that the engine runs.
-pub const INSTRUMENTS: [u32; 40] = [
+pub const INSTRUMENTS: [u32; 47] = [
     SYNTH, SAMPLER, DRUMS, FM, WAVETABLE, ORGAN, PIANO,
     STRINGS, GRANULAR, SAMPLED, ACID, CHOIR, DRUM_SYNTH, WINDS,
     ADDITIVE, CHIP, ACOUSTIC_KIT, TRANSITIONS, STRUCK, DRONE, PHASEBEND,
     REEDBOX, BLOODSYNTH, DRIP, SIX, KICK, VECTOR, PIANOFORTE,
     STRUMMED, STRINGS_SECTION, BASSGUITAR, PATCHWORK, EKEYS, PIPES, JUNEBUG,
-    SYNTH80, JUNIPER, MINNOW, SIBYL, BS_DRUMS,
+    SYNTH80, JUNIPER, MINNOW, SIBYL,
+    BS_PIANOS, BS_PLUCKED, BS_BOWED, BS_HORNS, BS_WOODWINDS, BS_MALLETS, BS_ORGANS, BS_DRUMS,
 ]
 
 /// One parameter of a kind. Its index is its position in `params`, and never changes.
@@ -385,12 +386,25 @@ pub fn kind_name(kind: u32) -> Option<str> {
         JUNIPER => .Some("Juniper")
         MINNOW => .Some("Minnow")
         SIBYL => .Some("Sibyl")
+        BS_PIANOS => .Some("Pianos")
+        BS_PLUCKED => .Some("Plucked strings")
+        BS_BOWED => .Some("Bowed strings")
+        BS_HORNS => .Some("Horns and saxes")
+        BS_WOODWINDS => .Some("Woodwinds")
+        BS_MALLETS => .Some("Mallets and bells")
+        BS_ORGANS => .Some("Organs and accordion")
         _ => .None
     }
 }
 
 /// Describes one parameter, or `.None` if the kind or the index is unknown.
 pub fn param(kind: u32, index: u32) -> Option<Param> {
+    if bloodsound_count(kind) > 0 {
+        if index == BS_INSTRUMENT { return .Some(choice("Instrument", bloodsound_count(kind).to_f64() - 1.0, 0.0)) }
+        if index == BS_LEVEL { return .Some(knob("Level", "fraction", 0.0, 1.0, 0.5)) }
+        let control = bloodsound_control(kind, index)?
+        return .Some(knob(control.name, "fraction", -1.0, 1.0, 0.0))
+    }
     match kind {
         EQUALISER => equaliser_param(index)
         COMPRESSOR => compressor_param(index)

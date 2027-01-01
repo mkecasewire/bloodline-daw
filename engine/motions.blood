@@ -80,6 +80,7 @@ priv fn read_motions(mut p: Plan, words: [f64]) -> u32 {
         let base = 0.0f64
         if what == 1 {
             if index >= p.devices.len() || param >= p.devices[index].count { return PLAN_AUTOMATION }
+            if catalog.picks_bloodsound(p.devices[index].kind, param.to_u32()) { return PLAN_AUTOMATION }
             let .Some(x) = catalog.param(p.devices[index].kind, param.to_u32()) else { return PLAN_AUTOMATION }
             slider = x.slider()
             if way == 3 {

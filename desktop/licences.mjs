@@ -44,16 +44,12 @@ export function licences(out, packages, root = project) {
   }
   add('Bloodline', join(root, 'LICENSE'))
   add('Bloodline notices', join(root, 'NOTICE'))
-  add('blood-sound', join(root, 'bloodsound/LICENSE'))
-  add('blood-sound notices', join(root, 'bloodsound/NOTICE'))
-  add('blood-sound credits', join(root, 'bloodsound/THIRD-PARTY-NOTICES.md'))
   const beside = existsSync(join(resources, 'LICENSES.chromium.html')) ? resources : out
   add('Electron', join(beside, existsSync(join(beside, 'LICENSE.electron.txt')) ? 'LICENSE.electron.txt' : 'LICENSE'))
   add('Chromium', join(beside, 'LICENSES.chromium.html'))
-  if (existsSync(join(site, 'speechband.wasm'))) {
-    for (const path of ['bloodsound/LICENSE', 'bloodsound/NOTICE', 'bloodsound/THIRD-PARTY-NOTICES.md', 'speechband/NOTICE']) add(path, join(site, path + '.txt'))
-  }
+  if (existsSync(join(site, 'speechband.wasm'))) add('Music from speech', join(site, 'speechband/NOTICE.txt'))
   add('Bloodsynth', join(site, 'bloodsynth/LICENSE.txt'))
+  add('blood-sound', join(site, 'bloodsound/NOTICE.txt'))
   add('Drip', join(site, 'drip/LICENSE.txt'))
   add('Drip notices', join(site, 'drip/NOTICE.txt'))
   add('Apache 2.0', join(site, 'drip/LICENSE-Apache-2.0.txt'))

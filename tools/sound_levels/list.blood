@@ -4,7 +4,7 @@ namespace listing;
 
 /// A sound of an instrument. `level` is the place of its output level among the values, or -1 if each pad has its own, and `top` the most
 /// it can be. A kit of the
-/// drum machine names the recording of each pad. `home` is the key where a sound of Drip Synth is at home, and 0 for all others.
+/// drum machine names the recording of each pad. `home` is the home key of a Drip Synth or blood-sound instrument, and 0 for all others.
 @derive(std.Json)
 priv struct ListedPlayer { kind: u32, index: u32, instrument: str, name: str, group: str, level: i64, top: f64, trim: f64, values: Vec<f64>, pads: Vec<str>, slots: u32, home: u32 }
 
@@ -23,6 +23,7 @@ priv struct ListedAll { sounds: Vec<ListedPlayer>, chains: Vec<ListedChain>, sta
 
 // Not for the kits, which have a drum on every key.
 priv fn home_of(kind: u32, values: [f64]) -> u32 {
+    if catalog.bloodsound_count(kind) > 0 && catalog.bloodsound_at(kind, values[catalog.BS_INSTRUMENT.to_u64()].to_u64()) is .Some(entry) { return entry.home }
     let sound = values[catalog.DRIP_SOUND.to_u64()]
     if kind == catalog.DRIP && !catalog.is_drip_kit(sound) { drip.home_key(sound.to_u32()) } else { 0 }
 }

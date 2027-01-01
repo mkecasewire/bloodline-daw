@@ -5,6 +5,7 @@ namespace catalog
 
 /// The setting that holds the output level of an instrument. `.None` for drum machines, whose pads each have one.
 pub fn level_setting(kind: u32) -> Option<u32> {
+    if bloodsound_count(kind) > 0 { return .Some(BS_LEVEL) }
     .Some(match kind {
         SYNTH => SYNTH_LEVEL
         FM => FM_LEVEL

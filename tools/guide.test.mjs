@@ -211,17 +211,14 @@ test('the site brings the licences and the credit of the six operators', (t) => 
   assert.ok(readFileSync(join(root, 'dist/sw.js'), 'utf8').includes('"drip/LICENSE-Apache-2.0.txt"'))
 })
 
-test('the site ships the licence and table credits of blood-sound offline', (t) => {
+test('the offline blood-sound notice includes the licence and every recording credit', t => {
   const { root, guide, build } = site(t)
   writeFileSync(join(guide, 'README.md'), '# Guide\n')
   mkdirSync(join(root, 'bloodsound'))
-  const names = ['LICENSE', 'THIRD-PARTY-NOTICES.md', 'NOTICE']
+  const names = ['NOTICE', 'LICENSE', 'THIRD-PARTY-NOTICES.md']
   for (const name of names) cpSync(new URL('../bloodsound/' + name, import.meta.url), join(root, 'bloodsound', name))
   build()
-  const sw = readFileSync(join(root, 'dist/sw.js'), 'utf8')
-  for (const name of names) {
-    const file = 'bloodsound/' + (name.endsWith('.md') ? name : name + '.txt')
-    assert.deepEqual(readFileSync(join(root, 'dist', file)), readFileSync(join(root, 'bloodsound', name)))
-    assert.ok(sw.includes(JSON.stringify(file)))
-  }
+  const notice = readFileSync(join(root, 'dist/bloodsound/NOTICE.txt'), 'utf8')
+  for (const name of names) assert.ok(notice.includes(readFileSync(join(root, 'bloodsound', name), 'utf8')))
+  assert.ok(readFileSync(join(root, 'dist/sw.js'), 'utf8').includes('"bloodsound/NOTICE.txt"'))
 })

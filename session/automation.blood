@@ -102,6 +102,7 @@ priv fn range_in(chain: Vec<Device>, id: Control) -> Option<ControlRange> {
 
 priv fn setting_range(kind: u32, index: u32) -> Option<ControlRange> {
     if kind == catalog.BS_DRUMS && index == catalog.BS_INSTRUMENT { return .None }
+    if catalog.picks_bloodsound(kind, index) { return .None }
     if kind == catalog.ROOM && !catalog.room_moves(index) { return .None }
     if catalog.sets_delay(kind, index) { return .None }
     if kind == catalog.HARDWARE && !catalog.picks_program(kind, index) && (index < catalog.HARDWARE_VALUES || index >= catalog.HARDWARE_NUMBERS) { return .None }

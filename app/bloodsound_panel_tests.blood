@@ -1,0 +1,24 @@
+namespace app
+
+test "each blood-sound panel offers its instrument by name, the notice and its own window" {
+    for kind in catalog.BS_PIANOS..catalog.BS_ORGANS + 1 {
+        assert catalog.is_instrument(kind)
+        let .Some(first) = catalog.bloodsound_at(kind, 0) else { assert false; return }
+        let r = instrument_rig(kind)
+        let id = edited(r)
+        assert choice_text(NoteNames {}, kind, catalog.BS_INSTRUMENT, 0.0) == first.name
+        assert r.controls("Notice").len() == 1 && r.controls("Window").len() == 1
+        r.press_button("Notice")
+        assert r.m.effects.contains((CREDIT_PAGE, 8.0))
+        r.press_button("Window")
+        assert r.m.effects.contains((FACE_HOST, id.to_f64()))
+    }
+}
+
+test "a family knob shows and accepts a signed percentage" {
+    let .Some(p) = catalog.param(catalog.BS_PIANOS, catalog.BS_CONTROLS) else { assert false; return }
+    let names = NoteNames {}
+    assert setting_text(names, p, 0.0) == "0%" && setting_text(names, p, 0.5) == "+50%"
+    assert parse_setting(names, p, "−25%") == .Some(-0.25)
+    assert parse_setting(names, p, "125%") == .None
+}

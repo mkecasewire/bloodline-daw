@@ -3,6 +3,9 @@
 /// Keep the order of the instruments and of the settings, and add new ones at the end: their numbers are saved in songs.
 namespace catalog
 
+/// Choosing another instrument builds new tables and must never happen in automation.
+pub fn picks_bloodsound(kind: u32, index: u32) -> bool { index == BS_INSTRUMENT && bloodsound_count(kind) > 0 }
+
 /// Five grand and upright pianos and two electric ones.
 pub const BS_PIANOS: u32 = 142
 /// Basses, guitars, harps and other plucked strings.

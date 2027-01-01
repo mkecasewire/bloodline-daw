@@ -224,29 +224,13 @@ export function collectSite(folder) {
   }
 
   // The licence goes wherever the sounds go. `.txt` has browsers show it.
-  if (existsSync(join(folder, 'bloodsound'))) {
-    for (const name of ['LICENSE', 'THIRD-PARTY-NOTICES.md', 'NOTICE']) {
-      const path = 'bloodsound/' + (name.endsWith('.md') ? name : name + '.txt')
-      cpSync(join(folder, 'bloodsound', name), join(dist, path))
-      paths.push(path)
-    }
-  }
   if (existsSync(join(folder, 'speechband'))) {
-    for (const path of ['bloodsound/LICENSE', 'bloodsound/NOTICE', 'bloodsound/THIRD-PARTY-NOTICES.md', 'speechband/NOTICE']) {
-      cpSync(join(folder, path), join(dist, path + '.txt'))
-      paths.push(path + '.txt')
-    }
+    cpSync(join(folder, 'speechband', 'NOTICE'), join(dist, 'speechband', 'NOTICE.txt'))
+    paths.push('speechband/NOTICE.txt')
   }
   if (existsSync(join(folder, 'bloodsynth'))) {
     cpSync(join(folder, 'bloodsynth', 'LICENSE'), join(dist, 'bloodsynth', 'LICENSE.txt'))
     paths.push('bloodsynth/LICENSE.txt')
-  }
-  if (existsSync(join(folder, 'bloodsound'))) {
-    for (const file of ['LICENSE', 'NOTICE', 'THIRD-PARTY-NOTICES.md']) {
-      const to = 'bloodsound/' + file.replace(/\.md$/, '') + '.txt'
-      cpSync(join(folder, 'bloodsound', file), join(dist, to))
-      paths.push(to)
-    }
   }
   if (existsSync(join(folder, 'drip'))) {
     for (const [from, to] of [['LICENSE', 'LICENSE.txt'], ['LICENSE-Apache-2.0.txt', 'LICENSE-Apache-2.0.txt'], ['NOTICE', 'NOTICE.txt']]) {
@@ -255,6 +239,13 @@ export function collectSite(folder) {
     }
   }
 
+  if (existsSync(join(folder, 'bloodsound'))) {
+    const files = ['NOTICE', 'LICENSE', 'THIRD-PARTY-NOTICES.md']
+    const notice = files.map(file => readFileSync(join(folder, 'bloodsound', file), 'utf8')).join('\n\n')
+    mkdirSync(join(dist, 'bloodsound'), { recursive: true })
+    writeFileSync(join(dist, 'bloodsound/NOTICE.txt'), notice)
+    paths.push('bloodsound/NOTICE.txt')
+  }
   if (existsSync(join(folder, 'synthin'))) {
     cpSync(join(folder, 'synthin', 'NOTICE'), join(dist, 'synthin', 'NOTICE.txt'))
     paths.push('synthin/NOTICE.txt')
