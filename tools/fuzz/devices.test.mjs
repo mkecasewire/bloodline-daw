@@ -126,3 +126,29 @@ test('devices fuzzer carries note-on state from playback into drain and stops be
   assert.equal(runDeviceCase(bytes, () => {}, { modules: { engine: {} }, catalog, Instance: ok.FakeInstance, Failure, check }), true)
 })
 
+
+// A held key followed by the fuzzer's pedal-up and release. These all outlast
+// the old check of six seconds for notes and four for audio.
+for (const [name, kind, settings] of [
+  ['Note length', 206, { 0: 16 }],
+  ['Kick maker', 127, { 3: 4, 18: 1, 19: 1, 20: 1, 22: 0 }],
+  ['Sibyl', 141, { 47: 20, 48: 1, 62: 0.4, 63: 0.8, 64: 0.6 }],
+  ['Synth-80', 137, { 21: 20, 48: 20 }],
+]) {
+  test(`long release of ${name} ends without a hang`, () => {
+    const target = open('devices')
+    const catalog = loadCatalog(Instance, target.modules.readers)
+    const defaults = catalog.kinds.find(k => k.kind === kind).params.map(p => p.default)
+    const steps = [
+      { kind, rate: 48000, bpm: 120 },
+      { op: 'play' },
+      { op: 'set_all', p: Object.assign(defaults.slice(), settings) },
+      { op: 'pedal', val: 1 },
+      { op: 'note', key: 60, on: true, vel: 0.8 },
+      { op: 'render', n: 4096 },
+      { op: 'render', n: 4096 },
+    ]
+    if (kind === 206 || kind === 127) steps.push({ op: 'set_all', p: defaults })
+    assert.equal(target.run(Buffer.from(steps.map(x => JSON.stringify(x)).join('\n')), () => {}), true)
+  })
+}
