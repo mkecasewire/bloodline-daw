@@ -53,9 +53,9 @@ test "instrument names and recording slots follow the saved codes" {
     assert param_count(DRUM_SYNTH) == 192 && param(DRUM_SYNTH, 192) is .None && preset_count(DRUM_SYNTH) == 16
     assert sample_count(DRUMS) == 128 && sample_count(FM) == 0
     assert sample_count(STRINGS) == 0 && sample_count(GRANULAR) == 1
-    assert param_count(DRUMS) == 208 && param_count(FM) == 60
+    assert param_count(DRUMS) == 240 && param_count(FM) == 60
     assert param_count(STRINGS) == 11 && param_count(GRANULAR) == 23
-    assert param(DRUMS, 208) is .None && param(FM, 60) is .None
+    assert param(DRUMS, 240) is .None && param(FM, 60) is .None
     assert param(STRINGS, 11) is .None && param(GRANULAR, 23) is .None
     assert param(DRUMS, std.u32.MAX) is .None
     assert preset_count(DRUMS) == 0 && preset_count(FM) == 51
@@ -182,9 +182,9 @@ test "human touch keeps its number and the order of its settings" {
 
 test "the sounds of blood-sound choose the listed instruments with their own settings unchanged" {
     for kind in BS_PIANOS..BS_ORGANS + 1 {
-        assert preset_count(kind).to_u64() == bloodsound_count(kind)
+        let original = bloodsound_count(kind).to_u32()
         assert param_count(kind) == BS_CONTROLS + bloodsound_controls(kind).to_u32()
-        for index in 0..preset_count(kind) {
+        for index in 0..original {
             let .Some(entry) = bloodsound_at(kind, index.to_u64()) else { assert false; return }
             let .Some(sound) = preset(kind, index) else { assert false; return }
             assert sound.name == entry.name && sound_group(kind, index) != "More"
@@ -194,4 +194,30 @@ test "the sounds of blood-sound choose the listed instruments with their own set
             for i in BS_CONTROLS..param_count(kind) { assert sound.values[i.to_u64()] == 0.0 }
         }
     }
+}
+
+test "the forty blood-sound variations load with valid settings and preview their own instrument" {
+    let total = 0u32
+    for kind in BS_PIANOS..BS_ORGANS + 1 {
+        let base = bloodsound_count(kind).to_u32()
+        let count = preset_count(kind)
+        assert count == base + 5 || count == base + 6
+        let controls = params(kind)
+        for i in base..count {
+            let assert .Some(sound) = preset(kind, i)
+            let assert .Some(entry) = bloodsound_preset(kind, i)
+            let source = sound.values[BS_INSTRUMENT.to_u64()].to_u32()
+            let assert .Some(plain) = preset(kind, source)
+            assert source < base && entry.name == plain.name && sound.name != plain.name
+            assert sound_group(kind, i) != "More" && controls.len() == sound.values.len()
+            let changed = false
+            for k in 0..controls.len() {
+                assert controls[k].accepts(sound.values[k])
+                if k >= BS_CONTROLS.to_u64() && sound.values[k] != plain.values[k] { changed = true }
+            }
+            assert changed
+            total += 1
+        }
+    }
+    assert total == 40
 }

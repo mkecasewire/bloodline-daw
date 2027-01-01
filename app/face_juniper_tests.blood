@@ -1,0 +1,23 @@
+namespace app;
+
+test "Juniper face exposes all 105 settings and edits the selected layer" {
+    let r = instrument_rig(catalog.JUNIPER)
+    let (w, h) = JUNIPER_FACE
+    r.m.face.device = edited(r)
+    r.m.face.front = true
+    r.m.w = w
+    r.m.h = h
+    r.s = face_surface(w.to_f32(), h.to_f32(), false)
+    r.redraw()
+    let upper = turned_to(r, 18)
+    let lower = turned_to(r, 56)
+    r.press_button("Lower")
+    let (x, y, width, _) = r.control("Lower cutoff")
+    r.drag(0, (x + width / 2.0, y + 51.0), (x + width / 2.0, y + 15.0))
+    assert turned_to(r, 56) > lower && turned_to(r, 18) == upper
+    let found = Vec.filled(catalog.param_count(catalog.JUNIPER).to_u64(), false)
+    air_found(mut r, [], 6, mut found)
+    assert found.len() == 105 && found.all({ on => on })
+    assert juniper_position(0, 0.0) == juniper_position(1, 0.0)
+    assert juniper_position(0, 1.0) < 180.0 && juniper_position(1, 1.0) > 180.0
+}

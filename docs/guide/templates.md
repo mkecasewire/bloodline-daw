@@ -9,7 +9,7 @@ could not save that one, Bloodline asks first.
 
 The first time you choose **Jazz quartet** or **Small orchestra**, Bloodline downloads the instruments of blood-sound. If you are offline and they are not on this computer yet, choose another template.
 
-Click **Listen** beside a template to hear its main part before you choose. Your own song stops for that and does not change.
+Click **Listen** beside a template to hear its main part before you choose. Your own song stops for that and does not change. Click **Stop** to end the preview. To try the [instruments](instruments.md) from blood-sound, start with **Jazz quartet** for a walking bass or **Small orchestra** for bowed strings.
 
 ![Choose New from template in the Project submenu below Back up all songs.](templates.png)
 

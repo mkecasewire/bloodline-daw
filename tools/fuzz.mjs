@@ -17,10 +17,7 @@ const SMALLER_HANG_MS = 250
 const SMALLER_MS = 10_000
 
 /** Failures that have an issue. They are counted, but do not stop a run. Remove a line when its issue is closed. */
-export const KNOWN = [
-  { target: 'devices', failure: 'Equaliser 8 (38, 44100 Hz): peak', issue: 1152 },
-  { target: 'devices', failure: 'Equaliser 8 (38, 48000 Hz): peak', issue: 1152 },
-]
+export const KNOWN = []
 
 /** Case `index` of a run. */
 function make(target, name, seed, index) {

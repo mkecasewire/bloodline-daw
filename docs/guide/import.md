@@ -12,6 +12,16 @@ If the tempo measured from the sound differs by more than 3%, select the clip an
 to try that tempo, or close the offer to keep the file tempo. WAV loops and loop packs exported from
 Bloodline carry the ACID tempo too.
 
+## Long recordings
+
+With local storage available, Bloodline reads WAV, AIFF and FLAC recordings longer than five minutes
+in pieces. It can also do this for MP3 and ordinary single-track AAC-LC files in M4A when the
+browser supports their WebCodecs decoder. Leave enough storage for the decoded audio. An hour
+of stereo at 48 kHz needs about 1.4 GB.
+
+If the browser needs to decode a file all at once, Bloodline estimates the memory needed for
+stereo audio when it can read the duration. If memory is tight, convert the recording to FLAC first.
+
 ## Import MIDI
 
 Choose **Import › Import MIDI** or drop a `.mid`, `.midi` or `.kar` file on the [arrangement](words.md#arrangement). Each part
@@ -23,6 +33,12 @@ Each part gets the instrument of ours that is nearest to the one the file names,
 without a name is called after it. Channel 10 plays the drum machine, where notes without a
 matching pad can be silent. A part without an instrument in the file starts with a [synth](words.md#synthesiser). If the
 instrument changes within a track, the notes from there get a track of their own.
+
+For MIDI files, sheet music and Guitar Pro songs, Bloodline checks the lowest and highest notes of each part.
+If a flute part goes below the range of the concert flute, for example, the whole part plays on another sound.
+Bloodline downloads the instruments of blood-sound once. If it cannot get them, it uses built-in sounds
+and tells you in the status bar. Import again when you are online to get the other sounds.
+When the parts bring your song to 16 tracks or more, Bloodline uses lighter built-in sounds to keep up with playback.
 
 Volume and [pan](words.md#pan) set the [mixer](words.md#mixer), and become [automation](automation.md) where they move. The sustain
 pedal, modulation, pressure (aftertouch) and [pitch](words.md#pitch) bends carry over. A file can say how far the pitch wheel bends, up to 24 [semitones](words.md#semitone);

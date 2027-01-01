@@ -179,3 +179,18 @@ test "notes move to the nearest one that suits the chord" {
     assert chord_heights(s, stack, false) == [60, 64, 67, 55]
     assert s.notes_to_chords(999, false).is_none()
 }
+
+test "the trumpet fall in F sharp stays playable after fitting the clip to Csus4" {
+    let s = with_chords([("Csus4", 0.0, 4.0)])
+    let track = s.add_track("Trumpet") ?? 0
+    assert s.set_instrument(track, catalog.BS_HORNS).is_some()
+    let trumpet = catalog.BS_HORNS_LIST[0]
+    let id = s.add_note_clip(track, "Trumpet fall over the crowd", 0.0, 8.0, [
+        notes.Note { start: 1.0, length: 0.415, pitch: 83, velocity: 0.95 },
+        notes.Note { start: 1.5, length: 0.415, pitch: 87, velocity: 0.5 }
+    ]) ?? 0
+    let fitted = s.notes_to_chords_in(id, false, trumpet.low.to_i32(), trumpet.high.to_i32()) ?? []
+    assert s.set_clip_notes(id, fitted)
+    let saved = s.clip_notes(id) ?? []
+    assert saved.len() == 2 && saved[1].pitch == 84 && saved[1].start == 1.5
+}

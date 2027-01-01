@@ -312,8 +312,7 @@ pub fn Session.set_tempo(mut s: Session, beat: f64, bpm: f64, ramp: bool) -> boo
     if !tempo.is_valid() { return false }
     let before = s.p.clone()
     s.p.bpm = move tempo
-    keep_with_film(mut s, before)
-    finish(mut s, move before)
+    finish_tempo(mut s, move before)
 }
 
 /// Takes away the tempo change on a beat, so that the one before goes on. False if there is none, for beat 0 and as in
@@ -323,8 +322,7 @@ pub fn Session.delete_tempo(mut s: Session, beat: f64) -> bool {
     if s.take.is_some() || p.beat == 0.0 || (p.beat - beat).abs() > TOUCH { return false }
     let before = s.p.clone()
     s.p.bpm = Tempo.of([x for x in s.p.bpm.points if x.beat != p.beat])
-    keep_with_film(mut s, before)
-    finish(mut s, move before)
+    finish_tempo(mut s, move before)
 }
 
 /// Replaces all tempos and time signatures as one edit. Both lists are in order, the first on beat 0 and in bar 0. False for
@@ -336,6 +334,15 @@ pub fn Session.set_time(mut s: Session, move tempos: Vec<TempoPoint>, move signa
     let before = s.p.clone()
     s.p.bpm = tempo
     s.p.beats_per_bar = move meter
+    finish_tempo(mut s, move before)
+}
+
+priv fn finish_tempo(mut s: Session, move before: Project) -> bool {
+    if s.p.bpm != before.bpm && s.frozen_film_sound() {
+        s.p = before
+        s.refused = true
+        return false
+    }
     keep_with_film(mut s, before)
     finish(mut s, move before)
 }

@@ -286,3 +286,14 @@ test "beat edits steps copy the swing of eighths on a sixteenth grid" {
     }
     assert pad_row(r, clip, SNARE) == "0.25:0.8 0.6:0.8"
 }
+
+test "review follow-up strong eighth swing stays on the eighth and new hits follow it" {
+    let g = StepRule { from: 0.0, to: 4.0, w: 0.25 }
+    let xs = [drum_hit(i.to_f64() + 2.0 / 3.0, HAT, 0.8) for i in 0..4u64]
+    assert [c.at for c in step_cells(xs, g, HAT)] == [2u64, 6, 10, 14]
+    let feel = step_feel(xs, g)
+    let .Some(out) = change_step(xs, g, SNARE, 2, .Level { to: 0.8 }, feel.0, feel.1) else { assert false; return }
+    let cells = step_cells(out, g, SNARE)
+    assert cells.len() == 1 && cells[0].at == 2 && std.f64.abs(out[cells[0].hits[0]].start - 2.0 / 3.0) < 0.000001
+    assert step_cells([drum_hit(0.75, HAT, 0.8)], g, HAT)[0].at == 3
+}
