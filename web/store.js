@@ -1716,7 +1716,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
      */
     rescue: {
       begin: (info) => enqueue(async () => {
-        if (owes()) {
+        if (writable && owes()) {
           keeping = false
           return report('Your last recording is not stored in the song yet, so its copy stays. The new one goes on without a copy: a crash would lose it.')
         }
