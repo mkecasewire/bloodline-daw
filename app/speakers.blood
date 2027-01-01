@@ -212,9 +212,9 @@ priv fn settle_dips(mut dips: Vec<bool>, own: [bool]) {
 // even part that is late enough. None if that takes a cut through one of its fades, which a cut would shorten.
 priv fn line_cuts(c: session.Clip, line: [(f64, f64)], bpm: session.Tempo) -> Option<Vec<f64>> {
     let most = session.MAX_LEVEL_POINTS
-    let pace = c.speed(bpm)
-    let lo = std.f64.max(c.fade_in, c.cross_in * pace)
-    let hi = c.dur - std.f64.max(c.fade_out, c.cross_out * pace)
+    // Under another tempo, the same seconds of a crossfade are more or less of the recording.
+    let lo = std.f64.max(c.fade_in, c.played_in(0.0, c.cross_in, false, bpm))
+    let hi = c.dur - std.f64.max(c.fade_out, c.played_in(c.dur, c.cross_out, true, bpm))
     let out: Vec<f64> = []
     let at = 0.0f64
     while ride.line_within(line, at, c.dur).len() > most {
