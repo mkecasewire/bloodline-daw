@@ -15,3 +15,6 @@ rooms under those licences. THIRD-PARTY-NOTICES.md names them. It has to go alon
 every download.
 
 player.blood, bloodsound.blood and the tests beside them were written for Bloodline.
+
+dsp/tape.blood: Bloodline adds an option to keep the transport at a whole-frame centre delay even without
+wow or flutter, a blend before the moving head, and a gain for fading the hiss as the input falls silent.

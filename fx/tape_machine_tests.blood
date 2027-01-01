@@ -1,0 +1,66 @@
+namespace fx
+
+// An exact number of cycles, well after the start of the sound.
+priv fn tape_tone(xs: [f32], multiple: u64) -> f64 {
+    let x = 0.0
+    let y = 0.0
+    for i in 0..xs.len() {
+        let angle = TAU * (i * multiple).to_f64() / 48.0
+        x += xs[i].to_f64() * angle.sin()
+        y += xs[i].to_f64() * angle.cos()
+    }
+    2.0 * (x * x + y * y).sqrt() / xs.len().to_f64()
+}
+
+test "tape machine keeps a quiet sine and bends a loud one" {
+    let d = device(catalog.TAPE_MACHINE, RATE, [(1, 110.0), (6, 0.0), (7, 0.0), (8, -120.0)])
+    let (low, _) = both(mut d, sine(9600, 1000.0, 0.01, 48000.0))
+    let (high, _) = both(mut d, sine(9600, 1000.0, 1.0, 48000.0))
+    let quiet = low[4800..]
+    let loud = high[4800..]
+    assert (tape_tone(quiet, 1) - 0.01).abs() < 0.001
+    assert tape_tone(quiet, 3) < 0.0001 && tape_tone(loud, 3) > 0.02
+    assert peak(loud) < 2.0
+}
+
+test "tape machine aligns the original and tape at each rate" {
+    for rate in [44100.0f32, 48000.0, 96000.0, 192000.0] {
+        for mix in [0.0f64, 50.0, 100.0] {
+            let d = device(catalog.TAPE_MACHINE, rate, [(6, 0.0), (7, 0.0), (8, -120.0), (9, mix)])
+            let late = d.latency().to_u64()
+            let x = silence(1024)
+            x[0] = 0.01
+            let (a, _) = both(mut d, x)
+            assert late == catalog.delay_frames(catalog.TAPE_MACHINE, [], rate.to_f64())
+            assert a[late].abs() == peak(a) && peak(a) > 0.002
+            if mix == 0.0 { assert a[late] == 0.01 }
+            if mix == 50.0 { assert a[late] > 0.005 }
+        }
+    }
+}
+
+test "tape machine bounds peaks and rests even with full hiss" {
+    let d = device(catalog.TAPE_MACHINE, RATE, [(1, 150.0), (8, -30.0)])
+    let input = silence(25000)
+    for i in 0..32u64 { input[i] = if i % 2 == 0 { 100.0 } else { -100.0 } }
+    let (l, r) = both(mut d, input)
+    assert peak(l) < 4.0 && peak(r) < 4.0 && peak(l[2400..4800]) > 0.001
+    assert peak(l[24064..]) == 0.0 && peak(r[24064..]) == 0.0
+}
+
+test "tape machine cost per stereo block" {
+    let d = device(catalog.TAPE_MACHINE, RATE, [])
+    let x = sine(128, 375.0, 0.35, 48000.0)
+    let a = x.clone()
+    let b = x.clone()
+    d.process(mut a, mut b)
+    let before = std.perf.heap_allocs()
+    let start = std.perf.now_ns()
+    for _ in 0..100 {
+        for i in 0..128u64 { a[i] = x[i]; b[i] = x[i] }
+        d.process(mut a, mut b)
+    }
+    let ns = (std.perf.now_ns() - start) / 100
+    assert std.perf.heap_allocs() == before && peak(a) > 0.1
+    let _ = dbg("Tape machine at 48 kHz took $ns ns per 128 frames")
+}

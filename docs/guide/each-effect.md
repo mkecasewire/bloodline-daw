@@ -318,6 +318,16 @@ It follows the phase of the sound to reinforce the lows. They can dip briefly as
 **Meters** open and compare the left end of the spectrum with the effect on and off. See [Check your mix](check-mix.md). The level beside the
 effect shows how much it adds. Use **Bass and air** if the bass must be heard on small speakers.
 
+## Tape machine
+
+Use **Tape machine** under **Delay and tape** for warmth on a track or the main mix. For an old, broken sound use **Worn tape and vinyl**.
+
+1. Choose **Open mix**. Set **Speed** in inches per second. At 30 the highs stay clear. At 7.5 they soften.
+2. Raise **Drive** and **Saturation** until loud hits round off. **Bias** changes how much the highs bend.
+3. Try **Bass bump** for weight and **Crosstalk** to let a little of each side into the other.
+4. **Wow** sways slowly and **Flutter** trembles faster. **Hiss** adds noise that fades away when the music stops.
+5. Turn down **Mix** to bring back the original. Set **Level** so you can compare at the same loudness.
+
 ## Worn tape and vinyl: make it sound old
 
 1. Add **Worn tape and vinyl** and click **Choose sound**. **Lo-fi chords** suits keys and guitars, **Sampled from a record** a whole [loop](words.md#loop).

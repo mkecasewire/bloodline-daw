@@ -33,6 +33,8 @@ pub struct TapeSpec {
     pub enabled: bool = true
     /// Tape speed in inches per second (`7.5`, `15.0`, or `30.0`).
     pub ips: f32 = 15.0
+    /// Keep the transport in circuit at zero modulation, for host delay compensation.
+    pub fixed_transport: bool = false
     pub input_db: f32 = 0.0
     pub output_db: f32 = 0.0
     /// Unity-compensated extra headroom (dB) around the transformer & hysteresis stage (leaves hiss in dBFS).
@@ -428,7 +430,7 @@ priv fn tm_recalc_coeffs(mut t: TapeMachine, rate: SampleRate) {
     // Correlated wow & flutter: A_s = (pct * 0.01) / (2 * pi * f).
     let wow = if std.f32.is_finite(s.wow_pct) { clamp_f64(s.wow_pct.to_f64(), 0.0, 0.5) * 0.01 } else { 0.0 }
     let flt = if std.f32.is_finite(s.flutter_pct) { clamp_f64(s.flutter_pct.to_f64(), 0.0, 0.5) * 0.01 } else { 0.0 }
-    t.has_wow = wow > 1.0e-7 || flt > 1.0e-7
+    t.has_wow = s.fixed_transport || wow > 1.0e-7 || flt > 1.0e-7
     t.wow_center_s = TM_WOW_CENTER_MS * 0.001
     // Split RMS across two sines + slow drift; peak = sqrt(2) * rms.
     let w_pk = wow * 1.41421356
@@ -537,6 +539,13 @@ priv fn tm_hiss_step(mut ch: TmChan, gain: f32) -> f32 {
 /// Processes one stereo frame through the tape machine (zero-alloc, NaN-safe).
 @budget(max_heap_allocs: 0)
 pub fn TapeMachine.step(mut t: TapeMachine, l_in: f32, r_in: f32) -> (f32, f32) {
+    t.blend(l_in, r_in, 0.0, 0.0, 1.0, 1.0)
+}
+
+/// Bloodline supplies the original pair delayed by the filter peak. Blend before the
+/// moving read head so there are no two different delays at partial Mix.
+@budget(max_heap_allocs: 0)
+pub fn TapeMachine.blend(mut t: TapeMachine, l_in: f32, r_in: f32, dry_l: f32, dry_r: f32, mix: f32, hiss: f32) -> (f32, f32) {
     if !t.spec.enabled {
         return (if std.f32.is_finite(l_in) { l_in } else { 0.0 }, if std.f32.is_finite(r_in) { r_in } else { 0.0 })
     }
@@ -551,6 +560,8 @@ pub fn TapeMachine.step(mut t: TapeMachine, l_in: f32, r_in: f32) -> (f32, f32) 
         r = r + t.xt_gain * xl
     }
 
+    l = dry_l * (1.0 - mix) + l * mix
+    r = dry_r * (1.0 - mix) + r * mix
     if t.has_wow {
         let dt = t.rate.dt()
         let sr = t.rate.hz()
@@ -564,7 +575,8 @@ pub fn TapeMachine.step(mut t: TapeMachine, l_in: f32, r_in: f32) -> (f32, f32) 
             + t.wow_ampn_s * clamp_f64(drift, -1.5, 1.5)
             + t.flt_amp1_s * fast_sin01(t.ph_f1.to_f32()).to_f64()
             + t.flt_amp2_s * fast_sin01(t.ph_f2.to_f32()).to_f64()
-        let d_samp = clamp_f64((t.wow_center_s + mod_s) * sr, 1.5, (TM_WOW_MAX_S - 0.0005) * sr)
+        let center = if t.spec.fixed_transport { std.f64.round(t.wow_center_s * sr) } else { t.wow_center_s * sr }
+        let d_samp = clamp_f64(center + mod_s * sr * mix.to_f64(), 1.5, (TM_WOW_MAX_S - 0.0005) * sr)
         t.ch_l.wow_dly.write(l)
         t.ch_r.wow_dly.write(r)
         l = t.ch_l.wow_dly.read_lagrange3(d_samp)
@@ -572,8 +584,8 @@ pub fn TapeMachine.step(mut t: TapeMachine, l_in: f32, r_in: f32) -> (f32, f32) 
     }
 
     if t.hiss_gain > 0.0 {
-        l = l + tm_hiss_step(mut t.ch_l, t.hiss_gain)
-        r = r + tm_hiss_step(mut t.ch_r, t.hiss_gain)
+        l = l + tm_hiss_step(mut t.ch_l, t.hiss_gain * hiss * mix)
+        r = r + tm_hiss_step(mut t.ch_r, t.hiss_gain * hiss * mix)
     }
 
     let ol = denorm_guard(l * t.out_gain)

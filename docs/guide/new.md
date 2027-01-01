@@ -722,6 +722,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Add effects
 
+- **Warm the mix with Tape machine.** Start with **Open mix**, then raise **Drive** to soften loud hits. See [Each effect in detail](each-effect.md).
+
 - **Make a voice break up like a phone call.** Try **Bad line** for missing syllables, two-way radio
   chatter or the watery sound of a tiny audio file. See [Mixing](mixing.md).
 

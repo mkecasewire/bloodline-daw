@@ -484,6 +484,7 @@ without new project fields or a new plan version.
 | 59 | Deep end | Made for (bass an octave lower, bass at its pitch, kicks), deep tone, fall, note a kick ends on, from, to, only above, listen, mix |
 | 61 | Endless | What moves, direction, one turn in beats, turn time, copies, move by hand, semitones apart, middle, sharpness, mix |
 | 62 | Crowd | People, how well they keep together, men, women or both, metres away, movement, width, low cut, mix |
+| 64 | Tape machine | Speed, drive, saturation, bias, bass bump, crosstalk, wow, flutter, hiss, mix, level |
 | 63 | Throw | Throw, echo time, free time, repeats, room, room decay, duck, mix, by itself, pause, wait, threshold, tone, ping-pong |
 | 42 | Doubler | Copies, delay, spread, detune, width, wander, high cut, mix, low cut, uneven, speed |
 | 53 | Phase fit | Upside down, delay, turn (off, half, full), turn at, sharpness, mix |

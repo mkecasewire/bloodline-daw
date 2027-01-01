@@ -44,6 +44,9 @@ export function licences(out, packages, root = project) {
   }
   add('Bloodline', join(root, 'LICENSE'))
   add('Bloodline notices', join(root, 'NOTICE'))
+  add('blood-sound', join(root, 'bloodsound/LICENSE'))
+  add('blood-sound notices', join(root, 'bloodsound/NOTICE'))
+  add('blood-sound credits', join(root, 'bloodsound/THIRD-PARTY-NOTICES.md'))
   const beside = existsSync(join(resources, 'LICENSES.chromium.html')) ? resources : out
   add('Electron', join(beside, existsSync(join(beside, 'LICENSE.electron.txt')) ? 'LICENSE.electron.txt' : 'LICENSE'))
   add('Chromium', join(beside, 'LICENSES.chromium.html'))

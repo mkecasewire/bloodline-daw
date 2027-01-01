@@ -118,6 +118,7 @@ priv fn lively(kind: u32) -> Vec<(u64, f64)> {
         catalog.DUCKER => [(catalog.DUCK_EVERY, 0.0), (catalog.DUCK_DEPTH, 90.0), (catalog.DUCK_RECOVER, 80.0), (catalog.DUCK_SHAPE, 40.0)]
         catalog.PITCHER => [(catalog.PITCHER_VOICE_1, 5.0), (catalog.PITCHER_LEVEL_2, 60.0), (catalog.PITCHER_DOUBLE, 50.0), (catalog.PITCHER_MIX, 60.0)]
         catalog.DRUM_BUS => [(0, 1.0), (1, 60.0), (2, 40.0), (3, 50.0), (4, 60.0), (7, 9000.0), (8, 50.0), (9, 80.0)]
+        catalog.TAPE_MACHINE => [(1, 90.0), (2, 70.0), (9, 75.0)]
         catalog.WORN => [(WORN_KIND, 0.0), (WORN_WOW, 10.0), (WORN_FLUTTER, 5.0), (WORN_SATURATION, 50.0), (WORN_CRACKLE, 30.0), (WORN_DROPOUTS, 20.0), (WORN_MIX, 90.0)]
         catalog.STEP_FX => [(catalog.STEP_MOVES.to_u64(), 3.0), (catalog.STEP_LENGTH.to_u64(), 0.0), (catalog.STEP_WAYS.to_u64(), 60.0), (catalog.STEP_LEVELS.to_u64() + 1, 80.0), (catalog.STEP_TIES.to_u64() + 1, 1.0), (catalog.STEP_MIX.to_u64(), 80.0)]
         catalog.VOCODER => [(0, 24.0), (3, 2.5), (5, 1.0), (9, 80.0)]
@@ -249,6 +250,7 @@ test "the kinds and their parameters keep their numbers" {
         "61 Endless: What moves, Direction, One turn, Turn time s, Copies, Move by hand turns, Apart st, Middle Hz, Sharpness %, Mix %",
         "62 Crowd: How many, How together %, Men or women, How far away m, Movement %, Width %, Low cut Hz, Mix %",
         "63 Throw: Throw, Echo time, Free time ms, Repeats %, Room %, Room decay s, Duck %, Mix %, By itself, Pause s, Wait s, Threshold dB, Tone Hz, Ping-pong",
+        "64 Tape machine: Speed, Drive %, Saturation %, Bias %, Bass bump dB, Crosstalk dB, Wow %, Flutter %, Hiss dB, Mix %, Level dB",
     ]
     assert KINDS.len() == want.len()
     for i in 0..KINDS.len() {
@@ -265,7 +267,7 @@ test "the kinds and their parameters keep their numbers" {
         assert param(kind, parts.len().to_u32()) is .None
         assert device(kind, RATE, []).kind() == kind
     }
-    for unknown in [0u32, 64, std.u32.MAX] {
+    for unknown in [0u32, 100, std.u32.MAX] {
         assert kind_name(unknown) is .None
         assert param(unknown, 0) is .None
         assert params(unknown).is_empty()
@@ -494,6 +496,8 @@ test "neutral settings return the input unchanged" {
             assert d.latency() == 767
         } else if kind == PITCHER {
             assert d.latency() == 528
+        } else if kind == catalog.TAPE_MACHINE {
+            assert d.latency() == 148
         } else if kind == CLIPPER {
             assert d.latency() == 27
         } else if kind == SPECTRAL {

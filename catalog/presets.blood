@@ -238,6 +238,7 @@ pub fn preset_count(kind: u32) -> u32 {
         SURROUND_WIDTH => WIDTH_SOUNDS.len().to_u32()
         SOFTEN => SOFTEN_SOUNDS.len().to_u32()
         BADLINE => LINE_SOUNDS.len().to_u32()
+        TAPE_MACHINE => TAPE_SOUNDS.len().to_u32()
         WORN => WORN_SOUNDS.len().to_u32()
         STEP_FX => STEP_SOUNDS.len().to_u32()
         WARMTH => WARMTH_SOUNDS.len().to_u32()
@@ -448,6 +449,7 @@ pub fn first_preset(kind: u32, index: u32) -> Option<Preset> {
         let p = LINE_SOUNDS[i]
         return .Some(filled(BADLINE, p.name, p.values, []))
     }
+    if kind == TAPE_MACHINE { let p = TAPE_SOUNDS[i]; return .Some(filled(TAPE_MACHINE, p.name, p.values, [])) }
     if kind == WORN {
         let p = WORN_SOUNDS[i]
         return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
