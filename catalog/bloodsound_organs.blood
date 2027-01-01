@@ -22,7 +22,7 @@ pub const BS_ORGANS_CONTROLS: [BloodsoundControl; 29] = [
     BloodsoundControl { key: "organ.click|barrel.tick|accordion.click", name: "Key click", text: "Bring out the click as a key goes down." }
     BloodsoundControl { key: "organ.perc", name: "Percussion", text: "Start a phrase with a short high note at the second or third harmonic." }
     BloodsoundControl { key: "organ.chorus", name: "Chorus", text: "Choose vibrato alone or mix it with the steady note for chorus." }
-    BloodsoundControl { key: "organ.swell|pipe.swell", name: "Swell", text: "Open up the sound as you play." }
+    BloodsoundControl { key: "organ.swell", name: "Swell", text: "Open up the sound as you play." }
     BloodsoundControl { key: "pipe.mixture", name: "Mixture", text: "Bring in four high pipes together for a brilliant top." }
     BloodsoundControl { key: "pipe.chiff|barrel.chiff", name: "Chiff", text: "Add a puff of air at the start of a note." }
     BloodsoundControl { key: "pipe.wind_sag|barrel.sag", name: "Wind sag", text: "Let the pitch dip as more pipes draw air." }

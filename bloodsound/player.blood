@@ -77,7 +77,7 @@ pub fn Player.send(mut p: Player, g: Gesture) {
     for s in mut p.patch { s.play.send(g, s.frame()) }
     for s in mut p.bass { s.play.send(g, s.frame()) }
     for s in mut p.harpsichord { s.play.send(g, s.frame()) }
-    for s in mut p.organ { organ_send(mut s, g, 36u8) }
+    for s in mut p.organ { tonewheel_send(mut s, g) }
     for s in mut p.chamber { s.play.send(g, s.frame()) }
     for s in mut p.accordion { organ_send(mut s, g, 36u8) }
     for s in mut p.barrel { organ_send(mut s, g, 36u8) }

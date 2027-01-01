@@ -11,3 +11,11 @@ priv fn organ_send<P: Playable>(mut s: Stream<P>, g: Gesture, low: u8) {
     }
     s.play.send(g, s.frame())
 }
+
+// The organ treats pressure on one note as a move of the whole pedal. Let velocity move it only at the factory setting.
+priv fn tonewheel_send(mut s: Stream<TonewheelOrgan>, g: Gesture) {
+    if g is .Touch { note: .Some(_), axis: .Pressure, .. } && s.play.table.find(ParamId.of("organ.swell")) is .Some(k) {
+        if s.play.table.goal_at(k).raw() != s.play.table.descs_view()[k].nominal { return }
+    }
+    organ_send(mut s, g, 36u8)
+}

@@ -57,7 +57,11 @@ test "organs and accordion give finite sound at both ends of every control and c
             if index == 11 { assert a.set(14, -1.0) && b.set(14, -1.0) }
             assert a.set(index, -1.0) && b.set(index, 1.0)
             let (al, ar, bl, br) = ([0.0f32; 1024], [0.0f32; 1024], [0.0f32; 1024], [0.0f32; 1024])
-            // Let the settings glide into place before the keys go down.
+            // Stop must clear notes without losing the registration. The settings glide back in before we listen.
+            assert a.press(60, 60.0, 0.8, false) && b.press(60, 60.0, 0.8, false)
+            a.silence()
+            b.silence()
+            assert a.render(mut al, mut ar) && b.render(mut bl, mut br) && !a.active() && !b.active()
             for _ in 0..5 { assert a.render(mut al, mut ar) && b.render(mut bl, mut br) }
             for key in [60u32, 64, 67] {
                 assert a.press(key, key.to_f64(), 0.8, false) && b.press(key, key.to_f64(), 0.8, false)
