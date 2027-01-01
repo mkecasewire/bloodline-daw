@@ -81,8 +81,11 @@ priv fn fill_slice_pads(mut m: Model, device: u32, track: u32, clips: [session.C
         let pad = pads[i]
         if !fill_pad(mut m, c.id, device, pad) { return false }
         if !play { continue }
-        // A note at full velocity should play at the clip's gain, up to the pad's maximum.
-        if !m.song.set_device_param(device, pad * catalog.PAD_PARAMS + 6, c.gain) { return false }
+        // Pad Level stops at unity. Give the recording any boost above that in dB.
+        let level = std.f64.min(c.gain, 1.0)
+        if !m.song.set_device_param(device, pad * catalog.PAD_PARAMS + DRUM_PAD_LEVEL, level) { return false }
+        let mix = session.LayerMix { level: ratio_db(c.gain, level) }
+        if !m.song.set_layer_mixes(device, pad, [mix]) { return false }
         let length = std.f64.max(notes.MIN_LENGTH, c.end(m.bpm()) - c.start)
         end = std.f64.max(end, c.start + length)
         hits.push(notes.Note { start: c.start - start, length, pitch: (catalog.DRUM_FIRST + pad).to_i32(), velocity: 1.0, mute: c.mute.is_some() })

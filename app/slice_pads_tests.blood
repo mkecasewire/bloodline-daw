@@ -78,3 +78,43 @@ test "slice pads skip a drum played only by a launcher beat" {
     let d = player(r, 2)
     assert d.samples[0] == 1 && d.samples[8] == 0 && d.samples[16] == 1
 }
+
+test "slice pads replay a boosted hit twice as loud as the same hit at unity" {
+    let r = Rig.new()
+    let source = r.m.song.project().tracks[0].id
+    let ids = [c.id for c in r.m.song.project().clips if c.track == source]
+    assert ids.len() == 2 && r.m.song.set_clip_gain(ids[0], 2.0)
+    let before = r.m.song.save()
+    r.m.picked = ids
+    r.m.menu = .Lane { x: 400.0, y: 200.0 }
+    r.redraw()
+    r.press_button("Put on drum pads…")
+    r.press_button("New drum machine")
+    r.press_button("Play it as before")
+    r.press_button("Pad 1")
+    let track = r.m.song.project().tracks[1].id
+    let d = player(r, 1)
+    let beats = [c.id for c in r.m.song.project().clips if c.track == track]
+    assert beats.len() == 1
+    let hits = r.m.song.clip_notes(beats[0]) ?? []
+    assert hits.len() == 2
+    assert heard_at(d, catalog.PAD_PARAMS + DRUM_PAD_LEVEL) == 1.0 && session.layer_mixes(d, 1)[0].level == 0.0
+
+    // Play the generated notes through the real pads with the same quiet input.
+    let sample = [0.125f32; 1024]
+    let bank = [synth.DrumSample { left: sample, right: [] }; 128]
+    let levels = [0.0f64; 2]
+    for k in 0..2u64 {
+        let .Some(i) = synth.Instrument.new(catalog.DRUMS, 48000.0) else { assert false; return }
+        for p in 0..d.params.len() { assert i.set(p.to_u32(), d.params[p]) }
+        i.set_pad_borders(d.pad_borders)
+        assert i.note_on(hits[k].pitch.to_u32(), hits[k].velocity)
+        let l = [0.0f32; 128]
+        let right = [0.0f32; 128]
+        assert i.render_bank(mut l, mut right, bank)
+        levels[k] = l[100].to_f64()
+    }
+    assert levels[1] > 0.0 && close(levels[0], 2.0 * levels[1])
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
