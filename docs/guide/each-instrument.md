@@ -317,6 +317,20 @@ down as the song plays. **Closed**, **Half** and **Open** move the lid.
 - **Dampers** sets how fast a note ends after the key, and **Ring** how long it lasts while you hold it. The highest keys have no dampers, as in a
   real piano, and ring on by themselves.
 
+## Pianos from blood-sound
+
+Choose **Piano** to move the microphones, **Electric keys** to set the pickup distance, or the pianos from **blood-sound** to
+compare seven keyboards with the same passage. Start on middle C. Each control starts at zero, the sound of the instrument as made.
+
+- Try **Jazz grand** for a close sound, **Concert grand** for ringing chords or **Waveguide grand** for a lively bass.
+  Raise **Unison** to hear the strings of one key beat against each other. **Stretch** lifts the upper overtones.
+- For a quiet verse, try **Felt upright** with **Felt** turned up, or **Felt grand** for a softer attack and a long tail.
+  Turn up **Key noise** to hear the action. A control only changes an instrument with that part.
+- Play **Tine piano** or **Reed piano** harder for a sharper edge. Raise **Drive** to push the amplifier.
+  **Tremolo** moves the tines between the speakers and makes the reeds pulse. Then set **Tremolo speed**.
+- Hold the sustain pedal and play the same key again to hear a fresh attack over the ringing note.
+  Try the soft pedal before striking a chord for a gentler start.
+
 ## Strummed guitar: chords as on a guitar
 
 Choose **Strummed guitar** and hold a chord. It takes the grip that a guitarist would take, the same one that

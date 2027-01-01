@@ -1,0 +1,101 @@
+/// Sound, touch and levels of the pianos.
+namespace bloodsound
+
+// The same strike at either end of one setting. Start afresh so earlier turns and strikes cannot explain a difference.
+priv fn piano_strike(index: u64, control: u32, value: f64) -> Vec<f32> {
+    let .Some(i) = Family.new(catalog.BS_PIANOS, 48000.0) else { assert false; return [] }
+    assert i.set(catalog.BS_INSTRUMENT, index.to_f64())
+    // Tremolo speed only matters when the tremolo is on.
+    if catalog.BS_PIANOS_CONTROLS[control.to_u64()].key == "piano.tremolo_hz" {
+        assert i.set(catalog.BS_CONTROLS + control - 1, 0.6)
+    }
+    assert i.set(catalog.BS_CONTROLS + control, value)
+    assert i.press(60, 60.0, 0.7, false)
+    let (l, r) = ([0.0f32; 4096], [0.0f32; 4096])
+    assert i.render(mut l, mut r)
+    let sound: Vec<f32> = []
+    for k in 0..4096u64 {
+        assert std.f32.is_finite(l[k]) && std.f32.is_finite(r[k])
+        sound.push(l[k]); sound.push(r[k])
+    }
+    sound
+}
+
+test "blood-sound pianos stay finite at both ends of each setting and every setting can be heard" {
+    for k in 0..catalog.BS_PIANOS_CONTROLS.len() {
+        let different = false
+        for index in 0..catalog.BS_PIANOS_LIST.len() {
+            let a = piano_strike(index, k.to_u32(), -1.0)
+            let b = piano_strike(index, k.to_u32(), 1.0)
+            for n in 0..a.len() {
+                if (a[n] - b[n]).abs() > 0.0001 { different = true; break }
+            }
+        }
+        if !different { dbg(k) }
+        assert different
+    }
+}
+
+// Compare the soft pedal with an ordinary strike. Then strike the ringing key again with sustain down.
+test "blood-sound pianos honour the keyboard limits, both pedals, another strike and Stop" {
+    let .Some(i) = Family.new(catalog.BS_PIANOS, 48000.0) else { assert false; return }
+    for index in 0..catalog.BS_PIANOS_LIST.len() {
+        assert i.set(catalog.BS_INSTRUMENT, index.to_f64())
+        for key in [0u32, 127] { assert i.press(key, key.to_f64(), 1.0, false) }
+        // An idle filter may still produce a tiny signal to avoid denormal numbers.
+        assert bs_loudest(mut i, 2) < PLAYED_OUT
+        i.release_all()
+        let key = catalog.BS_PIANOS_LIST[index].home
+        i.player[0].send(.Pedal { kind: .Soft, to: Norm.of(1.0) })
+        assert i.press(key, key.to_f64(), 0.8, false)
+        let soft = bs_loudest(mut i, 18)
+        i.silence()
+        let _ = bs_loudest(mut i, 2)
+        assert i.press(key, key.to_f64(), 0.8, false)
+        let firm = bs_loudest(mut i, 18)
+        if soft >= firm { dbg((index, soft, firm)) }
+        assert soft > 0.0 && soft < firm
+        i.player[0].send(.Pedal { kind: .Sustain, to: Norm.of(1.0) })
+        i.note_off(key)
+        assert i.press(key, key.to_f64(), 0.8, false)
+        assert bs_loudest(mut i, 18) > 0.01
+        i.note_off(key)
+        let _ = bs_loudest(mut i, 64)
+        assert bs_loudest(mut i, 12) > 0.001
+        i.silence()
+        let _ = bs_loudest(mut i, 2)
+        assert !i.active() && bs_loudest(mut i, 2) == 0.0
+    }
+}
+
+// The home note and chord of tools/sound_levels.mjs, held for two seconds at strength 100.
+priv fn piano_level(mut i: Family, keys: [u32]) -> f32 {
+    for k in keys { assert i.press(k, k.to_f64(), 100.0 / 127.0, false) }
+    let (l, r) = ([0.0f32; 2400], [0.0f32; 2400])
+    let samples: Vec<f32> = []
+    for n in 0..60 {
+        if n == 40 { i.release_all() }
+        assert i.render(mut l, mut r)
+        for j in 0..2400u64 { samples.push(l[j]); samples.push(r[j]) }
+    }
+    let stats = measure_lufs(samples, 48000)
+    assert stats.clipped_samples == 0
+    i.silence()
+    let _ = bs_loudest(mut i, 2)
+    stats.integrated_lufs
+}
+
+test "blood-sound pianos play at comparable levels with headroom for a hard chord" {
+    let .Some(i) = Family.new(catalog.BS_PIANOS, 48000.0) else { assert false; return }
+    let chord = [48u32, 60, 64, 67]
+    for index in 0..catalog.BS_PIANOS_LIST.len() {
+        assert i.set(catalog.BS_INSTRUMENT, index.to_f64())
+        let one = piano_level(mut i, [catalog.BS_PIANOS_LIST[index].home])
+        let four = piano_level(mut i, chord)
+        if !(one > -28.0 && one < -24.0 && four > -21.0 && four < -17.0) { dbg((index, one, four)) }
+        assert one > -28.0 && one < -24.0
+        assert four > -21.0 && four < -17.0
+        for key in chord { assert i.press(key, key.to_f64(), 1.0, false) }
+        assert bs_loudest(mut i, 64) < 1.0
+    }
+}
