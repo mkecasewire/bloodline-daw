@@ -104,7 +104,7 @@ test "details go into the files, and only artist and album are remembered" {
     r.redraw()
     r.click_on(0, "Choose picture\u{2026}")
     assert r.m.effects == [(226, 0.0)]
-    r.m.set_export_picture("front.png")
+    r.m.set_export_picture("front.png", true)
     r.redraw()
     r.click_on(0, "Remove picture")
     assert r.m.effects == [(226, 0.0), (226, 1.0)]
@@ -116,8 +116,8 @@ test "details go into the files, and only artist and album are remembered" {
     let other = dialog()
     assert other.m.load_export_prefs(std.bytes.of_str(json))
     assert other.m.export_ui.artist.value == "Ada" && other.m.export_ui.album.value == "First" && other.m.export_ui.title.value.is_empty()
-    app_export_picture(0, [0xff])
-    app_export_picture(0, [])
+    app_export_picture(0, [0xff], true)
+    app_export_picture(0, [], true)
 }
 
 test "a song with a video can be exported with its picture" {
@@ -367,4 +367,25 @@ test "export omissions name marked, muted and soloed tracks and muted clips with
     r.m.on_finish(.IncludeMarked)
     assert r.m.export_settings_json().contains("\"finish_marked\":true")
     assert r.m.song.revision() == rev && r.m.second.marks == [cue]
+}
+
+test "the Export button keeps its place when the format changes, and a cover that is not square is explained" {
+    let r = dialog()
+    r.click_on(0, "Export\u{2026}")
+    for tracks in ["Whole mix", "Every track on its own"] {
+        r.click_on(0, tracks)
+        let place = r.control("Export")
+        for format in ["AIFF", "FLAC", "MP3", "Opus", "AAC", "WAV"] { r.click_on(0, format); assert r.control("Export") == place }
+    }
+    r.click_on(0, "Whole mix")
+    let place = r.control("Export")
+    r.click_on(0, "Also MP3")
+    assert r.control("Export") == place
+    let about = "Shops want a square picture, usually 3000 × 3000."
+    r.click_on(0, "Details\u{2026}")
+    for (square, lines) in [(true, 0u64), (false, 1)] {
+        r.m.set_export_picture("front.png", square)
+        r.redraw()
+        assert r.controls(about).len() == lines
+    }
 }

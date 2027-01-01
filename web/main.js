@@ -5816,7 +5816,8 @@ function sendExportState(state, progress, peakDb, lufs, bytes, note = '') {
 let exportPicture = null
 function setExportPicture(picture, name = '') {
   exportPicture = picture
-  lend(ui.exports, [new TextEncoder().encode(name)], (ptr, length) => ui.exports.app_export_picture(ui.handle, ptr, length))
+  lend(ui.exports, [new TextEncoder().encode(name)], (ptr, length) =>
+    ui.exports.app_export_picture(ui.handle, ptr, length, !picture || picture.width === picture.height))
   ui.wake()
 }
 
