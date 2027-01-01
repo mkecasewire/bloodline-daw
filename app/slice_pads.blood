@@ -1,0 +1,155 @@
+/// A selection or the cuts from “Cut at hits…” on a drum machine.
+namespace app
+
+/// Keep the cuts until the last click so cancelling a menu leaves the loop alone.
+pub struct PadChoices {
+    source: Option<session.Clip> = .None
+    cuts: Vec<session.Slice> = []
+    track: Option<u32> = .None
+    play: bool = false
+}
+
+priv const FIRST_PAD_W: f64 = 280.0
+
+priv fn choose_first_pad(mut m: Model) {
+    let .Some(track) = m.clip_sound.pads.track else { return }
+    if free_pads(m, track).is_empty() {
+        m.notice = "All pads of this drum machine are in use. Choose another one."
+        return
+    }
+    m.menu = .Pads { x: (m.w - FIRST_PAD_W) / 2.0, y: m.h / 3.0 }
+}
+
+priv fn first_pad_panel(mut v: ui.View<Msg>, m: Model, track: u32, x: f64, y: f64) {
+    let free = free_pads(m, track)
+    panel(mut v, m, x, y, FIRST_PAD_W, 6.0 * ITEM_H) { mut v =>
+        item(mut v, "play", "Play it as before", FIRST_PAD_W, m.clip_sound.pads.play, Msg.ClipSound { msg: .Replay })
+        v.row("first", ui.Box { h: px(ITEM_H), align: .Center }) { mut v =>
+            line(mut v, "title", "Choose the first pad", 12.0, ui.FACE_SEMIBOLD, TEXT)
+        }
+        for row in 0..4u64 { v.row_ix(row, ui.Box { h: px(ITEM_H) }) { mut v =>
+            for col in 0..4u64 {
+                let first = (row * 4 + col).to_u32()
+                let open = free.contains(first)
+                button(mut v, "pad$first", "Pad ${first + 1}", if open { .Plain } else { .Off }, FIRST_PAD_W / 4.0, ITEM_H, false, Msg.ClipSound { msg: .Fill { first } })
+                if !open { v.describe(ui.DISABLED, "In use") }
+            }
+        } }
+    }
+}
+
+/// Longest fade, in seconds of the song, that the edge of a pad stands in for: that of a cut or between two takes.
+priv const PAD_EDGE_S: f64 = session.TAKE_FADE_S
+/// From this length on the decay of a pad takes more than 6 dB from the end of a hit.
+priv const PAD_LONG_S: f64 = 0.8
+
+// A pad can change speed like Tape, but cannot follow a moving tempo or use a cached stretch as its recording. Nor has it fades or a
+// level that moves.
+priv fn pad_can_replay(c: session.Clip, bpm: session.Tempo) -> bool {
+    let speed = c.speed(bpm)
+    let fade = std.f64.max(std.f64.max(c.fade_in, c.fade_out) / speed, std.f64.max(c.cross_in, c.cross_out))
+    !c.bends(bpm) && (c.stretch_mode == session.STRETCH_TAPE || (speed == 1.0 && c.pitch == 0.0))
+        && fade <= PAD_EDGE_S + 0.000001 && steady_gain(c).is_some()
+}
+
+// The gain of a clip with its level line, if that stays the same, within -60 dB, over all that the clip plays.
+priv fn steady_gain(c: session.Clip) -> Option<f64> {
+    let (from, to) = (c.offset, c.offset + c.dur)
+    let level = c.level_at(from)
+    let others = [x.level for x in c.line if x.at > from && x.at < to]
+    others.push(c.level_at(to))
+    if others.view_of().all({ x => std.f64.abs(x - level) <= 0.001 * level }) { .Some(c.gain * level) } else { .None }
+}
+
+// Whether the same sound would be heard otherwise on another track, as far as can be said without comparing effects.
+priv fn mixes_differ(m: Model, one: u32, other: u32) -> bool {
+    if one == other { return false }
+    let .Some(a) = m.song.track(one) else { return true }
+    let .Some(b) = m.song.track(other) else { return true }
+    let links = m.song.project().links
+    a.gain != b.gain || a.pan != b.pan || a.delay != b.delay || a.mute != b.mute || a.solo != b.solo || a.side != b.side || a.group != b.group
+        || links.view_of().any({ l => l.tracks.contains(one) != l.tracks.contains(other) }) || !plain_mix(a) || !plain_mix(b)
+}
+
+priv fn plain_mix(t: session.Track) -> bool {
+    let own = if t.instrument is .Some(d) { d.id } else { 0 }
+    t.effects.is_empty() && t.sends.is_empty() && t.motions.is_empty() && !t.lanes.view_of().any({ l => l.target == 0 || l.target != own })
+        && !(t.instrument is .Some(d) && !d.on)
+}
+
+priv fn put_on_pads(mut m: Model, first: u32) {
+    let x = std.mem.replace(mut m.clip_sound.pads, PadChoices {})
+    let .Some(to) = x.track else { return }
+    let pads = [p for p in free_pads(m, to) if p >= first]
+    if pads.is_empty() || pads[0] != first { return }
+    m.song.begin()
+    let ids = if x.source is .Some(c) {
+        if m.song.clip(c.id) is .Some(now) && now == c { m.song.slice_clip(c.id, x.cuts) } else { [] }
+    } else { picked_audio_clips(m) }
+    let clips = [c.clone() for c in m.song.project().clips if ids.contains(c.id)]
+    let selected = clips.len()
+    if x.play { clips.retain { c => pad_can_replay(c, m.bpm()) } }
+    let skipped = selected - clips.len()
+    clips.sort_by({ a, b => a.start.cmp(b.start) })
+    let count = std.num.min(clips.len(), pads.len())
+    if count == 0 {
+        m.song.cancel()
+        m.notice = if skipped > 0 { "Pads cannot replay the stretching, fades or level lines of these clips. The clips are unchanged." } else { "Could not put these clips on the pads." }
+        return
+    }
+    // The beat runs through a copy of what the clips ran through.
+    let track = if to != 0 { to } else if x.play { m.song.add_track_beside(clips[0].track, "Drums") ?? 0 } else { track_below(mut m, clips[0], "Drums") ?? 0 }
+    let device = if to == 0 { m.song.set_instrument(track, catalog.DRUMS) ?? 0 }
+        else if m.song.track(to) is .Some(t) && t.instrument is .Some(d) { d.id } else { 0 }
+    if device == 0 || !fill_slice_pads(mut m, device, track, clips[0..count], pads, x.play) {
+        m.song.cancel()
+        m.notice = "Could not put these clips on the pads. Check the recordings and make room on the drum track."
+        return
+    }
+    m.song.commit()
+    if to == 0 { m.row_added(track) }
+    show_instrument(mut m, track)
+    if m.dock is .Some(d) { m.dock = .Some(Dock { pad: first, layer: 0, ..d }) }
+    let left = clips.len() - count
+    m.notice = if count == 1 { "1 clip on pad ${first + 1}." } else { "$count clips on drum pads." }
+    if left > 0 { m.notice = "${m.notice} $left left without a pad." }
+    if skipped > 0 { m.notice = "${m.notice} Skipped $skipped with stretching, fades or a level line that pads cannot replay." }
+    if !x.play { return }
+    let like = if to == 0 { clips[0].track } else { to }
+    if clips[0..count].any({ c => mixes_differ(m, c.track, like) }) { m.notice = "${m.notice} The drum track has other levels or effects, so they may sound different." }
+    if clips[0..count].any({ c => c.dur / c.speed(m.bpm()) > PAD_LONG_S }) { m.notice = "${m.notice} Long ones get quieter towards their end." }
+}
+
+priv fn fill_slice_pads(mut m: Model, device: u32, track: u32, clips: [session.Clip], pads: [u32], play: bool) -> bool {
+    let start = clips[0].start
+    let end = start
+    let hits: Vec<notes.Note> = []
+    for i in 0..clips.len() {
+        let c = clips[i]
+        let pad = pads[i]
+        // What moved the drum that was there must not move the clip.
+        if !m.song.clear_pad(device, pad) || !fill_pad(mut m, c.id, device, pad) { return false }
+        if !play { continue }
+        // Tape ignores the saved pitch. Its playback speed sets both pitch and duration.
+        if c.stretch_mode == session.STRETCH_TAPE {
+            let pitch = 12.0 * std.f64.log2(c.speed(m.bpm()))
+            if !m.song.set_device_param(device, pad * catalog.PAD_PARAMS + DRUM_PAD_PITCH, pitch) { return false }
+        }
+        // Pad Level stops at unity. Give the recording any boost above that in dB.
+        let gain = steady_gain(c) ?? return false
+        let level = std.f64.min(gain, 1.0)
+        if !m.song.set_device_param(device, pad * catalog.PAD_PARAMS + DRUM_PAD_LEVEL, level) { return false }
+        let mix = session.LayerMix { level: ratio_db(gain, level) }
+        if !m.song.set_layer_mixes(device, pad, [mix]) { return false }
+        let length = std.f64.max(notes.MIN_LENGTH, c.end(m.bpm()) - c.start)
+        end = std.f64.max(end, c.start + length)
+        hits.push(notes.Note { start: c.start - start, length, pitch: (catalog.DRUM_FIRST + pad).to_i32(), velocity: 1.0, mute: c.mute.is_some() })
+    }
+    if !play { return true }
+    // Placing a note clip over an existing beat would trim it.
+    for c in m.song.project().clips { if c.track == track && c.start < end && c.end(m.bpm()) > start { return false } }
+    let ids = [c.id for c in clips]
+    // Linked copies are muted together. Those that have no pad must go on sounding.
+    let _ = m.song.unlink_clips(ids)
+    m.song.add_note_clip(track, "Beat", start, end - start, hits).is_some() && m.song.set_clip_mute(ids, true)
+}

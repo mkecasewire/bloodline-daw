@@ -53,7 +53,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         if !(asked is .Toggle) { m.on_explain(asked); return cmds }
     }
     // People mute their own instrument while they practise, so that does not close the panel.
-    let beside = m.practice.open && m.song.practising() && msg is .ToggleMute { .. } | .ToggleSolo { .. }
+    let beside = m.practice.open && m.song.practising() && msg is .ToggleMute { .. } | .ToggleSolo { .. } | .ToggleSoloSafe { .. }
     if !beside && (m.end_clash(msg) || m.end_fill(msg) || m.end_trial(msg) || m.end_voices(msg) || m.end_swells(msg) || m.end_two_songs(msg) || m.end_swap(msg) || m.end_words(msg) || m.end_order(msg) || m.end_speech_trial(msg) || m.end_song_trial(msg) || m.end_fit(msg) || m.end_pauses(msg) || m.end_groove(msg) || m.end_chord_trial(msg) || m.end_mix(msg) || m.end_versions(msg) || m.end_sounds(msg) || m.end_similar(msg) || m.end_practice(msg) || m.end_ears(msg) || m.end_other_key(msg) || m.end_levels(msg) || m.end_alike(msg) || m.end_drums(msg) || m.end_blend(msg)) { return cmds }
     let exporting = m.menu is .Export
     let explained = m.explained_now()
@@ -333,6 +333,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         // Everything else waits for a drag to end.
         .ToggleMute { id } if beside => m.switch_tracks(id, false)
         .ToggleSolo { id } if beside => m.switch_tracks(id, true)
+        .ToggleSoloSafe { id } if beside => m.toggle_solo_safe(id)
         other => if m.drag.is_none() {
             m.notice = ""
             m.finish_edit()
@@ -686,6 +687,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         }
         .ToggleMute { id } => m.switch_tracks(id, false)
         .ToggleSolo { id } => m.switch_tracks(id, true)
+        .ToggleSoloSafe { id } => m.toggle_solo_safe(id)
         .ClearSolo => {
             m.song.begin()
             for id in [t.id for t in m.song.project().tracks] { m.song.set_track_solo(id, false) }
