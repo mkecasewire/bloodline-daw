@@ -85,6 +85,15 @@ function seconds(value) {
   return `${value < 10 ? value.toFixed(1) : Math.round(value)} seconds`
 }
 
+/** One sentence about the sound that is missing in a recording, `{ at, frames }` each, with the places if they are few. */
+export function gapsText(gaps, rate) {
+  const total = seconds(gaps.reduce((sum, { frames }) => sum + frames, 0) / rate)
+  const places = [...new Set(gaps.map(({ at }) => (at < rate / 10 ? 'at the start' : `after ${seconds(at / rate)}`)))]
+  const where = gaps.length > 3 ? '' : ` (${places.join(', ').replace(/, ([^,]*)$/, ' and $1')})`
+  const what = gaps.length === 1 ? `a gap of about ${total}` : `${gaps.length} gaps, about ${total} in all`
+  return `This recording has ${what}${where}; try Freeze on tracks with heavy effects before you record again.`
+}
+
 /** One recording: puts chunks in place by their frame numbers and notices lost sound. */
 export class Take {
   /** `song` says of each channel whether it is of the song, which can be silent at any time. */
@@ -582,12 +591,11 @@ export function createRecorder({ context: browser, driver = null, onLevel, onPro
     if (frames <= take.longest) return
     take.longest = frames
     const length = `about ${seconds(frames / rate)}`
-    onProblem(
-      silent
-        ? `The input went completely silent for ${length}, ${place}. If that was not you, the computer was too busy.`
-        : `The computer was too busy and lost ${length} of sound ${place}. What follows is in time.`,
-      false,
-    )
+    const text = silent
+      ? `The input went completely silent for ${length}, ${place}. If that was not you, the computer was too busy.`
+      : `The computer was too busy and lost ${length} of sound ${place}. What follows is in time.`
+    take.losses.push(text)
+    onProblem(text, false)
   }
 
   function begin(from, onPiece, use = Array.from({ length: input.channels }, (_, i) => i), { sound = false, wait = null, onBegin = null, onEnd = null } = {}) {
@@ -605,6 +613,8 @@ export function createRecorder({ context: browser, driver = null, onLevel, onPro
       interrupted: false,
       over: false,
       gaps: [],
+      // What was said about them while it ran.
+      losses: [],
       late: driver?.info.late ?? 0,
       longest: 0,
       opening: false,
@@ -677,8 +687,9 @@ export function createRecorder({ context: browser, driver = null, onLevel, onPro
     try {
       const channels = await mine.audio.join()
       if (mine.gaps.length > 1) {
-        const total = seconds(mine.gaps.reduce((sum, { frames }) => sum + frames, 0) / rate)
-        onProblem(`This recording has ${mine.gaps.length} gaps, about ${total} in all.`, false)
+        // One sentence takes the place of those.
+        for (const text of mine.losses) onSolved(text)
+        onProblem(gapsText(mine.gaps, rate), false)
       }
       // One that waited for sound can have been followed by the next.
       if (take === mine) take = null

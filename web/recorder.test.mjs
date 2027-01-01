@@ -557,8 +557,23 @@ test('gaps stay silent and in place, and are reported without flooding the user'
   assert.deepEqual(problems, [
     [`The computer was too busy and lost about 16 milliseconds of sound ${place}`, false],
     [`The computer was too busy and lost about 1.0 seconds of sound ${place}`, false],
-    ['This recording has 3 gaps, about 2.0 seconds in all.', false],
+    ['This recording has 3 gaps, about 2.0 seconds in all (at the start and after 1.1 seconds); try Freeze on tracks with heavy effects before you record again.', false],
   ])
+})
+
+test('one sentence is left after a recording with five gaps', async () => {
+  const shown = new Set()
+  recorder = createRecorder({ context, onLevel() {}, onProblem: (text) => shown.add(text), onSolved: (text) => shown.delete(text) })
+  await recorder.open()
+  recorder.start(0)
+  for (const gap of [6, 40, 75, 75, 120]) {
+    render(BLOCK * 100)
+    render(BLOCK * gap, () => [])
+  }
+  render(BLOCK * 10)
+  assert.ok(shown.size > 1)
+  await recorder.stop()
+  assert.deepEqual([...shown], ['This recording has 5 gaps, about 0.8 seconds in all; try Freeze on tracks with heavy effects before you record again.'])
 })
 
 test('a silence that may be intended is reported as such', async () => {

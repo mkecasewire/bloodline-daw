@@ -245,7 +245,8 @@ export const PANELS = [
   panel('set list', 'Set list…'),
   panel('stage', 'Large view for the stage'),
   panel('tuner', 'Tuner'),
-  { name: 'singing along', open: [notes, 'Sing along…'], after: [{ click: 'Close' }] },
+  // The track headers stay free beside it: the track can be armed, which opens the recording panel.
+  { name: 'singing along', open: [notes, 'Sing along…', { click: 'Arm Melody for recording' }, { click: 'Close panel' }, { click: 'Arm Melody for recording' }], after: [{ click: 'Close' }] },
   panel('what is heavy', 'What is heavy?'),
   panel('microphone check', 'Check microphone'),
   panel('room check', 'Check your room…'),

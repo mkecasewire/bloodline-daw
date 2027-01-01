@@ -86,7 +86,7 @@ import { createSoundDriver } from './sound-driver.js'
 import { acceptedState, presetPlugin, readPreset, writePreset } from './plugin-presets.js'
 import { createPluginTracks, fromBase64, toBase64 } from './plugin-tracks.js'
 import { handOver, ideaName } from './idea.js'
-import { SONG, createRecorder, findTakes, startTake } from './recorder.js'
+import { SONG, createRecorder, findTakes, gapsText, startTake } from './recorder.js'
 import { openRenders, openSongs } from './render-store.js'
 import { clearExportFiles, exportFilesSize } from './export-files.js'
 import { library } from './references.js'
@@ -503,7 +503,15 @@ const notice = document.getElementById('error')
 // Whatever ends in another song goes through it.
 const hold = createHold({
   enqueue,
-  leave: () => appFailed || !ui?.exports.app_loop_at_risk(ui.handle) || confirm('The loop of the Looper is not in the song and will be lost. Go on without it?'),
+  leave() {
+    if (appFailed || !ui?.exports.app_loop_at_risk(ui.handle)) return true
+    if (!confirm('The loop of the Looper is not in the song and will be lost. Go on without it?')) return false
+    // The app left that to the answer, so that the song and the loop go on after a no.
+    perform(EFFECT.stop)
+    ui.exports.app_transport(ui.handle, 0, false)
+    ui.wake()
+    return true
+  },
 })
 const trackCard = createLoading(document.getElementById('loading'), document.getElementById('loading-detail'), document.getElementById('loading-cancel'))
 const picker = document.getElementById('files')
@@ -4189,12 +4197,11 @@ async function keepTake() {
   }
 }
 
-/** Remembers where sound is missing in new recordings, and has their clips show it. */
+/** Remembers where sound is missing in new recordings, and has their clips show it. The recorder has said how much is missing. */
 function keepGaps(ids, { rate, gaps }) {
   if (!gaps.length) return
   const rows = ids.flatMap((id) => gaps.flatMap(({ at, frames }) => [id, at / rate, frames / rate]))
   if (!lend(ui.exports, [Float64Array.from(rows)], (ptr, length) => ui.exports.app_use_gaps(ui.handle, ptr, length))) return
-  show(`${gaps.length} recording gap${gaps.length === 1 ? '' : 's'} marked — try Freeze on tracks with heavy effects before recording again.`)
   status('Sound is missing where the clip is marked red. “Next gap in the recording” in the clip menu, under Takes, goes from one to the next.')
   ui.wake()
 }
@@ -4355,6 +4362,7 @@ async function recover(starting = false) {
         throw Error('there is no room for it in the project')
       }
       keepGaps(made.map(([id]) => id), { rate, gaps })
+      if (gaps.length) show(gapsText(gaps, rate))
       back.push(`${Math.round((last - Math.max(from, played)) / rate)} seconds of sound${made.length > 1 ? ` from ${made.length} tracks` : ''}`)
     }
     if (notes.length) {
