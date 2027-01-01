@@ -65,6 +65,7 @@ priv fn answer(ok: bool) -> f64 { if ok { 1.0 } else { 0.0 } }
 
 /// Calls the function `what`, one of the `ASK_` numbers. Unknown numbers and bad values do nothing and answer 0.
 pub fn Family.ask(mut i: Family, what: u32, a: f64, b: f64, c: f64) -> f64 {
+    for d in mut i.drums { return d.ask(what, a, b, c) }
     match what {
         ASK_SET => return answer(a >= 0.0 && a <= 65535.0 && i.set(a.to_u32(), b))
         ASK_PRESS => return answer(i.press(asked_key(a), b, c, false))
@@ -84,12 +85,35 @@ pub fn Family.ask(mut i: Family, what: u32, a: f64, b: f64, c: f64) -> f64 {
         ASK_HOLDS => return answer(i.holds(asked_key(a), b == 1.0))
         ASK_PEDAL => return answer(i.pedal(a))
         ASK_VOICES => return i.voices().to_f64()
-        ASK_QUIETEST => {
-            let .Some((voice, level)) = i.quietest() else { return 0.0 }
-            return std.f64.from_bits((voice + 1) | (level.to_f32().to_bits().to_u64() << 32))
-        }
+        ASK_QUIETEST => return said_quietest(i.quietest())
         ASK_FADE_VOICE => if a >= 0.0 && a <= 65535.0 { i.fade_voice(a.to_u64()) }
         _ => return 0.0
     }
     1.0
+}
+
+// The same for the drum kits, which have no fingers, pedal or release.
+priv fn DrumSet.ask(mut d: DrumSet, what: u32, a: f64, b: f64, c: f64) -> f64 {
+    match what {
+        ASK_SET => return answer(a >= 0.0 && a <= 65535.0 && d.set(a.to_u32(), b))
+        ASK_PRESS => return answer(d.press(asked_key(a), c, false))
+        ASK_PRESS_LIVE => return answer(d.press(asked_key(a), c, true))
+        ASK_SILENCE => d.silence()
+        ASK_ACTIVE => return answer(d.active())
+        ASK_WHEELS | ASK_WHEELS_LIVE => {
+            if !(a >= -128.0 && a <= 128.0) { return 0.0 }
+            if what == ASK_WHEELS { d.tune(a, d.bends[1]) } else { d.tune(d.bends[0], a) }
+        }
+        ASK_VOICES => return d.voices().to_f64()
+        ASK_QUIETEST => return said_quietest(d.quietest())
+        ASK_FADE_VOICE => if a >= 0.0 && a <= 65535.0 { d.fade_voice(a.to_u64()) }
+        ASK_HOLD_AS | ASK_NOTE_OFF | ASK_RELEASE_ALL | ASK_PASS | ASK_PEDAL => {}
+        _ => return 0.0
+    }
+    1.0
+}
+
+priv fn said_quietest(found: Option<(u64, f64)>) -> f64 {
+    let .Some((voice, level)) = found else { return 0.0 }
+    std.f64.from_bits((voice + 1) | (level.to_f32().to_bits().to_u64() << 32))
 }

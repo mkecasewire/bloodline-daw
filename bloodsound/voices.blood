@@ -179,10 +179,14 @@ priv fn bs_pool(i: Family) -> BsVoices {
 }
 
 /// Number of sounding voices, excluding those already fading.
-pub fn Family.voices(i: Family) -> u64 { bs_pool(i).count }
+pub fn Family.voices(i: Family) -> u64 {
+    for d in i.drums { return d.voices() }
+    bs_pool(i).count
+}
 
 /// Voice to shed first and its estimated peak after the instrument level.
 pub fn Family.quietest(i: Family) -> Option<(u64, f64)> {
+    for d in i.drums { return d.quietest() }
     let pool = bs_pool(i)
     if pool.count == 0 { return .None }
     .Some((pool.slot, (pool.level * 2.0 * i.trim * i.now).to_f64()))
@@ -190,6 +194,7 @@ pub fn Family.quietest(i: Family) -> Option<(u64, f64)> {
 
 /// Fade a voice returned by quietest. A shared instrument lets its own key mechanism release it.
 pub fn Family.fade_voice(mut i: Family, voice: u64) {
+    for d in mut i.drums { d.fade_voice(voice); return }
     if i.asleep || i.fade < 1.0 { return }
     // When the last voice goes, also release shared resonances and forget any keys that were stolen.
     let pool = bs_pool(i)

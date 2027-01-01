@@ -69,10 +69,16 @@ pub struct Family {
     // `at` is the next frame of this step to hand out; at its end the next step is made.
     priv step: StereoBlock = StereoBlock {}
     priv at: u64 = QUANTUM
+    // The nine kits, for `BS_DRUMS`. They answer everything themselves, in drums.blood.
+    priv drums: Vec<DrumSet> = []
 }
 
 /// A family of `catalog` at 8000 to 192000 Hz, with its first instrument. It allocates and takes up to a quarter of a second.
 pub fn Family.new(kind: u32, rate: f32) -> Option<Family> {
+    if kind == catalog.BS_DRUMS {
+        let .Some(d) = DrumSet.new(rate) else { return .None }
+        return .Some(Family { kind, hz: rate.to_u32(), drums: [move d] })
+    }
     if catalog.bloodsound_count(kind) == 0 || !(rate >= 8000.0 && rate <= 192000.0) { return .None }
     let i = blank_family(kind, rate.to_u32())
     if !i.choose(0) { return .None }
@@ -267,6 +273,10 @@ pub fn Family.pass(mut i: Family, frames: u64) {
 pub fn Family.render(mut i: Family, mut left: [f32], mut right: [f32]) -> bool {
     let n = left.len()
     if n != right.len() || n > PLAYER_BLOCK { return false }
+    for d in mut i.drums {
+        for k in 0..n { left[k] = 0.0; right[k] = 0.0 }
+        return d.render(mut left, mut right)
+    }
     let holding = i.held.any({ h => h.on })
     let rate = i.hz.to_f32()
     let (follow, fall) = (1.0 / (0.005 * rate), 1.0 / (0.005 * rate))

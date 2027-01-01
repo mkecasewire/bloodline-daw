@@ -188,7 +188,9 @@ test "the sounds of blood-sound choose the listed instruments with their own set
             let .Some(entry) = bloodsound_at(kind, index.to_u64()) else { assert false; return }
             let .Some(sound) = preset(kind, index) else { assert false; return }
             assert sound.name == entry.name && sound_group(kind, index) != "More"
-            assert sound.values[0] == index.to_f64() && sound.values[1] == 0.5
+            // Only the level moves, to what tools/sound_levels.mjs measured.
+            let .Some(made) = first_preset(kind, index) else { assert false; return }
+            assert sound.values[0] == index.to_f64() && made.values[1] == 0.5 && sound.values[1] > 0.0
             for i in BS_CONTROLS..param_count(kind) { assert sound.values[i.to_u64()] == 0.0 }
         }
     }
