@@ -1,0 +1,21 @@
+namespace app;
+
+test "bs_pianos exposes every control, edits the song and changes the action" {
+    let (r, id) = drawn_sound(catalog.BS_PIANOS)
+    for entry in catalog.BS_PIANOS_LIST { assert !r.controls(entry.name).is_empty() }
+    for i in 1u32..catalog.param_count(catalog.BS_PIANOS) {
+        assert catalog.param(catalog.BS_PIANOS, i) is .Some(p) && !r.controls(p.name).is_empty()
+    }
+    let before = r.m.song.save()
+    let (x, y, w, h) = r.control("Hammer")
+    r.drag(0, (x + w / 2.0, y + h / 2.0), (x + w / 2.0, y - 8.0))
+    assert r.m.song.device(id) is .Some(d) && d.params[BP_HAMMER.to_u64()] > 0.0
+    assert r.m.song.undo() && r.m.song.save() == before
+    r.redraw()
+    assert painted_text(r).contains("piano-grand-5")
+    let drive = r.control("Drive")
+    r.press_button("Tine piano")
+    assert r.m.song.device(id) is .Some(t) && t.params[0] == 5.0
+    assert r.control("Drive").0 < drive.0
+    assert !painted_text(r).contains("piano-grand-5")
+}
