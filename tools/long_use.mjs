@@ -1,6 +1,6 @@
 // Hours of use by a script: instrument windows, sounds, undo and redo, playing, launching, freezing, short exports and other songs.
 // node tools/long_use.mjs [--dist dist] [--minutes 120] [--limit 6000] [--only windows,sounds] > use.jsonl
-// With BLOODLINE_BROWSER=firefox it takes Firefox, and needs geckodriver. Prints a line of JSON after every round, each with the
+// With BLOODLINE_BROWSER=firefox it takes Firefox, and needs geckodriver, and for the sound PulseAudio with an output. Prints a line of JSON after every round, each with the
 // same work and looked at in the same place: the first song, at rest, with nothing open and after a forced garbage collection.
 // So a number that grows from line to line is a leak, and one that stays is not. Bytes are in MB and times in ms. Times mean little on a
 // busy computer. `block` is the part of its time that a block of sound needs, in percent. It ends when the browser takes more than
@@ -30,8 +30,11 @@ if (!(minutes > 0 && Number.isFinite(minutes))) throw Error('Give --minutes abov
 const only = values.only?.split(',') ?? PARTS
 if (only.some((part) => !PARTS.includes(part))) throw Error('Choose --only from ' + PARTS)
 const wanted = (part) => only.includes(part)
+// The list of songs begins with the one that was changed last. So each has to change for all to take turns.
+if (wanted('songs') && !wanted('windows') && !wanted('sounds')) throw Error('songs needs windows or sounds')
 
 const MB = (bytes) => (bytes == null ? null : Math.round(bytes / 2 ** 20 * 10) / 10)
+const mean = (list) => (list.length ? list.reduce((a, b) => a + b, 0) / list.length : null)
 const median = (list) => (list.length ? [...list].sort((a, b) => a - b)[list.length >> 1] : null)
 const round = (value) => (value == null ? null : Math.round(value * 100) / 100)
 
@@ -270,7 +273,7 @@ async function other() {
 /** The times of pictures and sound since the last call. */
 const times = async () => {
   const { pictures, blocks } = await page.run('({ pictures: longUse.pictures.splice(0), blocks: longUse.blocks.splice(0) })')
-  return { picture: round(median(pictures)), block: round(median(blocks) * 100) }
+  return { picture: round(median(pictures)), block: blocks.length ? round(mean(blocks) * 100) : null }
 }
 /** The same for a while of playing with the pointer on the move. */
 async function pace() {
