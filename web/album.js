@@ -307,6 +307,9 @@ export function panelStyle(name) {
   ${panel} output { flex:1 }`
 }
 
+/** What to know about a cover that is not square. */
+export const coverNote = (picture) => !picture || picture.width === picture.height ? '' : 'Shops want a square picture, usually 3000 × 3000.'
+
 export async function openAlbum(host) {
   if (document.getElementById('album-panel')) return
   const panel = document.createElement('dialog')
@@ -320,7 +323,7 @@ export async function openAlbum(host) {
         <label>Album <input id="name" size="18"></label><label>Artist <input id="artist" size="16"></label>
         <label>Year <input id="year" size="4" maxlength="4" inputmode="numeric"></label>
         <label>Cover <input type="file" id="picture" accept="image/*"></label>
-        <span id="cover"></span><button id="remove-cover">Remove cover</button>
+        <span id="cover"></span><button id="remove-cover">Remove cover</button><span id="cover-note"></span>
       </div>
       <div class="row">
         <select id="songs" aria-label="Saved song"></select><button id="add">Add song</button>
@@ -409,6 +412,7 @@ export async function openAlbum(host) {
 
   function draw() {
     find('cover').textContent = album.cover || ''
+    find('cover-note').textContent = coverNote(album.picture)
     find('remove-cover').hidden = !album.picture
     find('measure').disabled = find('album-save').disabled = !tracks.length
     for (const [track, { row }] of rows) {
