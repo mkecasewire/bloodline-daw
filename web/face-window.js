@@ -74,17 +74,18 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
     return window.faceLink.show(device, !automatic)
   }
   const { exports: x, handle } = ui
-  if (automatic) {
-    const size = x.app_face_size(handle, device)
-    if (!size) return
-    if (besidePanel(size >>> 16, size & 65535, TOOLBAR) < READABLE) {
-      // Twice, because the first track of all also brings the word about keeping songs, in the same place.
-      const places = saved(), told = places.told ?? 0
-      if (told > 1) return
+  function fitsAutomatically(size) {
+    if (!size) return false
+    if (besidePanel(size >>> 16, size & 65535, TOOLBAR) >= READABLE) return true
+    // The first notice can be covered by the message about keeping songs.
+    const places = saved(), told = places.told ?? 0
+    if (told < 2) {
       say?.('There is too little room for the instrument to open its window by itself. Click Window to open it.')
-      return store({ ...places, told: told + 1 })
+      store({ ...places, told: told + 1 })
     }
+    return false
   }
+  if (automatic && !fitsAutomatically(x.app_face_size(handle, device))) return
   let opener = document.activeElement, enter = !automatic
   const frame = document.createElement('iframe')
   frame.id = 'face'
@@ -352,6 +353,9 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
     }
     const size = x.app_face_size(handle, id)
     if (!size) return link.close()
+    // Following a different track can need much more room than the first front.
+    if (!popped && link.size && !focus && !fitsAutomatically(size)) return link.close()
+    automatic = !focus
     release()
     device = id
     selected = x.app_face_selected(handle)

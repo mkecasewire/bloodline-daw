@@ -170,7 +170,7 @@ test('automatic windows fit above the panel, respect Pin and leave the keyboard 
   const song = new EventTarget()
   const announces = []
   const track = { isConnected: true, focus() { document.activeElement = this } }
-  let focused = 0, attached = false, available = 250
+  let focused = 0, attached = false, available = 250, selected = 1
   const frame = { style: {}, remove() { attached = false }, contentWindow: { focus() { focused++ } } }
   const setup = {
     window: song, innerWidth: 1280, innerHeight: 900, localStorage: storage(),
@@ -182,7 +182,7 @@ test('automatic windows fit above the panel, respect Pin and leave the keyboard 
     memory: { buffer: new ArrayBuffer(512) }, blood_alloc: () => 8, blood_free() {},
     app_face_space: () => 40 * 2 ** 32 + 1032 * 65536 + available,
     app_page_waits: () => false,
-    app_face_size: () => (1152 << 16) + 700, app_face_selected: () => 1,
+    app_face_size: (_, id) => id === 2 ? (1000 << 16) + 446 : (1152 << 16) + 700, app_face_selected: () => selected,
     app_face_front: () => true, app_shortcuts: () => 0,
     app_face_info(h, ptr) {
       const data = new TextEncoder().encode('1 1 1\nSynth\nSound')
@@ -226,6 +226,17 @@ test('automatic windows fit above the panel, respect Pin and leave the keyboard 
   assert.ok(!attached && !song.faceLink)
   assert.equal(document.activeElement, track)
   assert.equal(escape(), true)
+
+  available = 450
+  selected = 2
+  openFace(ui, 2, { automatic: true })
+  assert.ok(attached)
+  selected = 1
+  song.faceLink.wake()
+  assert.ok(!attached && !song.faceLink, 'following the taller instrument leaves the panel accessible')
+  openFace(ui, 1)
+  assert.ok(attached, 'Window can still open the taller instrument explicitly')
+  song.faceLink.close()
 })
 
 test('a page question gets focus and Escape without retiring or moving the floating instrument', t => {
