@@ -36,6 +36,12 @@ const midiBox = `(() => {
   }
   window.turnBox = (n) => { for (let v = 60; v < 66; v++) for (const port of ports) port.onmidimessage?.({ data: Uint8Array.of(0xb0, n, v) }) }
 })()`
+// Fails if the panel of Sing along lies over the buttons of a track header.
+const besideHeads = { run: `(() => {
+  const places = [...document.querySelectorAll('button')].filter((e) => /^Mute ./.test(e.ariaLabel)).map((e) => e.getBoundingClientRect())
+  if (!places.length) throw Error('No track header shows')
+  if (places.some((r) => document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('#sing-along'))) throw Error('Sing along covers the track headers')
+})()` }
 // Two keyboards of one name. Each access has ports of its own, as in a browser.
 const twoPlayers = `navigator.requestMIDIAccess = async () => {
   const port = (id) => [id, { id, name: 'Big keys', state: 'connected', connection: 'open', onmidimessage: null, close: async () => {} }]
@@ -245,7 +251,7 @@ export const PANELS = [
   panel('set list', 'Set list…'),
   panel('stage', 'Large view for the stage'),
   panel('tuner', 'Tuner'),
-  { name: 'singing along', open: [notes, 'Sing along…'], after: [{ click: 'Close' }] },
+  { name: 'singing along', open: [notes, 'Sing along…', besideHeads], after: [{ click: 'Close' }] },
   panel('what is heavy', 'What is heavy?'),
   panel('microphone check', 'Check microphone'),
   panel('room check', 'Check your room…'),

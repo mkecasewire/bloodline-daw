@@ -36,7 +36,7 @@ priv fn tracker_command(mut m: Model, msg: TrackerMsg) {
         if msg is .Page { page } { x.page = page }
         if msg is .Build {
             if m.taking() { m.notice = stop_first("import a module") } else {
-                stop(mut m, 0.0)
+                m.stop_for_song()
                 x.importing = true
                 m.ask(TRACKER_FILE, 1.0)
             }

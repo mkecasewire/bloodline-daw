@@ -13,6 +13,8 @@ export function createTalkback({ media, second, recording, input, light, report 
   }
 
   function reason(device, allow) {
+    const refusal = second.refusesTalk?.()
+    if (refusal) return refusal
     if (!second.available()) return 'Choose an available second output before talking.'
     const armed = input()
     // A browser may call the recording input "default" and also give it a different, concrete id.
@@ -106,8 +108,11 @@ export function talkControls({ media, second, recording, input, report, allowDev
     mics = (await media.enumerateDevices()).filter(d => d.kind === 'audioinput' && d.deviceId && !['default', 'communications'].includes(d.deviceId))
     choice.replaceChildren(new Option('Off', ''), ...mics.map((d, i) => new Option(d.label || `Input ${i + 1}`, d.deviceId)))
     if (mics.some(d => d.deviceId === selected)) choice.value = selected
-    devices.hidden = !!mics.length
-    button.disabled = !mic()
+    const refusal = second.refusesTalk?.()
+    choice.disabled = !!refusal
+    devices.hidden = !!refusal || !!mics.length
+    button.disabled = !!refusal || !mic()
+    if (refusal) status.textContent = refusal
   }
 
   const start = source => {

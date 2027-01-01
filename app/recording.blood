@@ -518,7 +518,7 @@ priv fn armed_name(m: Model) -> str {
 
 // The track the panel is about: the selected one if that can be armed, or else the first armed one.
 priv fn target(m: Model) -> Option<session.Track> {
-    let .Some(id) = if m.shows_keys() { m.rec.keys } else if m.track is .Some(x) && m.song.track(x) is .Some(t) && t.kind == session.TRACK || m.rec.armed.is_empty() { m.track } else { Option.Some(m.rec.armed[0].track) } else { return .None }
+    let .Some(id) = if m.shows_keys() { m.shown_keys() } else if m.track is .Some(x) && m.song.track(x) is .Some(t) && t.kind == session.TRACK || m.rec.armed.is_empty() { m.track } else { Option.Some(m.rec.armed[0].track) } else { return .None }
     if m.song.track(id) is .Some(t) && t.kind == session.TRACK { .Some(t.to_owned()) } else { .None }
 }
 
