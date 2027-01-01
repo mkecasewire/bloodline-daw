@@ -331,6 +331,9 @@ export function createLivePlay({ context, play, repeat, wheels, pedal = () => {}
     /** Turns the computer keys into notes, or back into shortcuts. */
     useKeys: (on) => input.setKeyboardEnabled(on),
 
+    /** Takes the computer keys of another page too, as `listen` in note-input.js. */
+    listen: input.listen,
+
     /** Asks the browser for MIDI keyboards. Resolves to whether it allowed them. */
     useMidi: () => input.connectMidi(),
 

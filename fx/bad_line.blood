@@ -24,6 +24,8 @@ priv struct BadLine {
     hp: f64
     lp: f64
     release: f64
+    // White noise spreads over more frequencies at a higher rate, so it must be louder there to sound the same.
+    noise: f64
     left: LineChannel = LineChannel {}
     right: LineChannel = LineChannel {}
     packet: Vec<(f64, f64)>
@@ -42,7 +44,7 @@ priv struct BadLine {
 priv fn new_bad_line(rate: f64) -> BadLine {
     let u = BadLine {
         rate, hp: 1.0 - std.f64.exp(-1900.0 / rate), lp: 1.0 - std.f64.exp(-17500.0 / rate)
-        release: decay_of(55.0, rate)
+        release: decay_of(55.0, rate), noise: std.f64.sqrt(rate / 48_000.0)
         packet: Vec.filled(frames_in(0.02, rate), (0.0, 0.0))
     }
     let hz = 125.0f64
@@ -175,7 +177,7 @@ priv fn bad_line_process(mut u: BadLine, mut left: [f32], mut right: [f32]) {
         if u.hold == 0 { u.air = std.f64.max(0.0, u.air - 3.0 / u.rate) }
         if mode > 1.0 {
             let drive = 1.0 + 11.0 * amount
-            let noise = (2.0 * worn_unit(bits >> 32) - 1.0) * hiss * (u.click + u.air * std.f64.min(0.06, 0.002 / (0.01 + u.level)))
+            let noise = (2.0 * worn_unit(bits >> 32) - 1.0) * u.noise * hiss * (u.click + u.air * std.f64.min(0.06, 0.002 / (0.01 + u.level)))
             let radio = line_drive((a + b) * 0.5 * drive) + noise
             x += (radio - x) * (mode - 1.0)
             y += (radio - y) * (mode - 1.0)
