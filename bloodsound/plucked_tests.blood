@@ -83,3 +83,37 @@ test "plucked home notes, chord headroom, outer keys and Stop" {
         }
     }
 }
+
+test "boundary broken peaks do not leak into the next stereo pair" {
+    let l = [std.f32.NAN, 0.5, 0.25]
+    let r = [0.5f32, std.f32.INFINITY, -0.25]
+    for k in 0..2u64 { assert plucked_trim(1.0, l[k], r[k]) == 0.0 }
+    piano_peaks(mut l, mut r, 1.0)
+    assert l == [0.0, 0.0, 0.25] && r == [0.0, 0.0, -0.25]
+}
+
+test "boundary harp chords stay close to a single pluck" {
+    let .Some(i) = Family.new(catalog.BS_PLUCKED, 48000.0) else { assert false; return }
+    for index in [8.0f64, 9.0] {
+        assert i.set(catalog.BS_INSTRUMENT, index)
+        let levels = [0.0f32; 2]
+        for n in 0..2u64 {
+            assert i.press(60, 60.0, 0.8, false)
+            if n == 1 { for key in [48u32, 64, 67] { assert i.press(key, key.to_f64(), 0.8, false) } }
+            let samples = Vec.filled(57600, 0.0f32)
+            let (l, r) = ([0.0f32; 480], [0.0f32; 480])
+            for j in 0..60u64 {
+                assert i.render(mut l, mut r)
+                for k in 0..480u64 {
+                    samples[j * 960 + 2 * k] = l[k]
+                    samples[j * 960 + 2 * k + 1] = r[k]
+                }
+            }
+            levels[n] = measure_lufs(samples.view_of(), 48000).integrated_lufs
+            i.silence()
+            assert i.render(mut l, mut r)
+        }
+        let _ = dbg("Harp $index single ${levels[0]} chord ${levels[1]}")
+        assert (levels[1] - levels[0]).abs() <= 2.0
+    }
+}

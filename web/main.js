@@ -1,5 +1,5 @@
 // Connects app.wasm to the browser. See "Host glue" in docs/architecture.md.
-import { acceptFiles, besideProject, desktop, desktopCopies, desktopUpdates, download as appDownload, followMenu, followWindow, inputProblem, pathOf, safeForUpdate, windowProgress, windowSong, wording, desktopGuide, desktopNews } from './desktop.js'
+import { acceptFiles, besideProject, coverOverlays, desktop, desktopCopies, desktopUpdates, download as appDownload, followMenu, followWindow, inputProblem, pathOf, safeForUpdate, windowProgress, windowSong, wording, desktopGuide, desktopNews } from './desktop.js'
 import { appModule } from './app-module.js'
 import { copyChapters, copyDetails } from './chapters.js'
 import { openAlbum } from './album.js'
@@ -10,7 +10,7 @@ import { readScore } from './score.js'
 import { available, encode } from './encode.js'
 import { createAtRest } from './at-rest.js'
 import { pluginCopies } from './plugin-sounds.js'
-import { convert, createAudio, LAUNCH_GRIDS, LAUNCHES, loadEngine, needed, SHED } from './audio.js'
+import { convert, createAudio, LAUNCH_GRIDS, LAUNCHES, loadEngine, loadFamilies, needed, SHED } from './audio.js'
 import { createGapLog } from './load.js'
 import { createComparison } from './load-worker.js'
 import { connectBeats } from './beats.js'
@@ -83,7 +83,7 @@ import { createListenFirst, exportMix } from './listen-first.js'
 import { heardPosition, outputDelay } from './output-time.js'
 import { openPluginList } from './plugin-list.js'
 import { talkControls } from './talkback.js'
-import { COMPANION_PAGE, createPlugins, detectSystem, startCompanion } from './plugins.js'
+import { COMPANION, COMPANION_PAGE, createPlugins, detectSystem, startCompanion } from './plugins.js'
 import { createSoundDriver } from './sound-driver.js'
 import { acceptedState, presetPlugin, readPreset, soundOf, writePreset } from './plugin-presets.js'
 import { createPluginTracks, fromBase64, toBase64 } from './plugin-tracks.js'
@@ -742,7 +742,8 @@ function tellNews(returning) {
 }
 /** Runs a command of the app that the guide names. */
 function runCommand(name) {
-  if (!ui || appFailed || hold.active()) return
+  if (!ui || appFailed) return
+  if (hold.active()) return void hold.defer(() => runCommand(name))
   lend(ui.exports, [new TextEncoder().encode(name)], (ptr, length) => ui.exports.app_run(ui.handle, ptr, length))
   ui.wake()
 }
@@ -1122,6 +1123,7 @@ function disableApp() {
 
 function onAppError(error) {
   faults.error(error)
+  notice.parentElement.hidden = false
   disableApp()
   problems.notice('app', error)
 }
@@ -2040,7 +2042,7 @@ try {
   const coming = saved && store.writable() ? unfinishedSounds(store.song()) : null
   const reading = saved && store.steps()
   const opened = await start({
-    wasmModule: appModule, onFrame, problems, onAppError,
+    wasmModule: appModule, onFrame, problems, onAppError, deferShortcut: hold.shortcut,
     // The button for the companion depends on the system, and the whole bar moves with it. The keys of another program are not the same on a Mac.
     beforeFirst: ({ exports, handle }) => exports.app_system(handle, detectSystem()),
   })
@@ -2048,6 +2050,8 @@ try {
   if (appFailed) throw Error('The editor stopped during startup.')
   document.getElementById('opening')?.remove()
   ui = opened
+  // An unpaired browser does not start a search, so there is no list to wait for.
+  if (!plugins.known()) sendCompanion({ state: COMPANION.missing })
   settle(unmix.start())
   // After the interface has its listeners, so that it sees what a key did.
   createThrowKey({
@@ -2238,7 +2242,7 @@ function update(fromWindow = false) {
   spectrum(ui)
   painting(ui)
   for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
-  film.covers(!!ui.exports.app_video_covers(ui.handle))
+  coverOverlays(!!ui.exports.app_page_waits(ui.handle), notice.parentElement, film)
   const now = aimKeys()
   if (now === revision) return
   problems.step('edit')
@@ -6838,6 +6842,7 @@ async function switchSong(enter, title = 'Opening the song…') {
     if (saveState === SAVE.saving) sendHostState(store.writable() ? SAVE.saved : SAVE.failed)
     if (saveState !== SAVE.failed) storedRevision = revision
     if (desktop) windowSong(projectJson(ui.handle))
+    if (done !== false) hold.changed()
     return done
   } finally {
     tab.song = store.song()
@@ -6952,6 +6957,16 @@ async function restore(id, wanted) {
 
 /** A new song: from a template, numbered from 1, or else from the one that a person wants for every new song. */
 async function newSong(template, wanted) {
+  // Jazz quartet and Small orchestra in app/templates.blood. Keep the old song until the instruments arrive.
+  if (template === 19 || template === 20) {
+    hold.tell('Loading the instruments of blood-sound…')
+    try { await loadFamilies() } catch {
+      if (!wanted()) return
+      lend(ui.exports, [new TextEncoder().encode('New from template…')], (p, n) => ui.exports.app_run(ui.handle, p, n))
+      say('The instruments could not be loaded. Choose another template or reconnect and try again.')
+      return
+    }
+  }
   const own = template ? null : await ownTemplates.forNewSong()
   if (!wanted()) return
   return own ? openTemplate(own.name, own.checked) : emptySong(template)
@@ -7458,7 +7473,7 @@ async function bringBack({ songs, all, templates, sounds, settings: values }, pr
         // Its audio is let go of before the versions come.
         const stored = await readSong(song).then((unpacked) => {
           const { json, samples, plugins } = checkProject(song.name, unpacked)
-          return store.openProject(json, samples, undefined, undefined, plugins)
+          return store.openProject(json, samples, undefined, undefined, plugins, { restored: true })
         })
         // openProject can succeed in memory alone. The list row is committed with the song and its audio.
         let saved = false

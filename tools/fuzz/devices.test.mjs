@@ -6,8 +6,53 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { Random } from './damage.mjs'
-import { loadCatalog, makeDeviceCase, runDeviceCase } from './devices.mjs'
+import { loadCatalog, makeDeviceCase, outputBoost, runDeviceCase } from './devices.mjs'
 import { buildCopy, check, Failure, Instance, open } from './targets.mjs'
+
+test('peak allowance follows requested output, not drive, resonance or dry effects', () => {
+  const { modules } = open('devices')
+  const catalog = loadCatalog(Instance, modules.readers)
+  function boost(kind, changes) {
+    const defaults = catalog.kinds.find(k => k.kind === kind).params.map(p => p.default)
+    assert.equal(outputBoost(kind, defaults, defaults), 1)
+    return outputBoost(kind, Object.assign([...defaults], changes), defaults)
+  }
+  for (const [kind, level, initial] of [[106, 15, 0.3], [119, 8, 0.11], [126, 145, 0.3]]) {
+    assert.equal(boost(kind, { [level]: initial * 2 }), 2)
+  }
+  for (const [kind, output] of [[6, 3], [17, 11], [34, 8]]) {
+    assert.equal(boost(kind, { [output]: 12 }), 10 ** (12 / 20))
+  }
+  assert.equal(boost(6, { 1: 36, 3: 12, 4: 0 }), 1)
+  assert.equal(boost(34, { 2: 48 }), 1)
+  assert.equal(boost(38, { 3: 12, 4: 18 }), 10 ** (12 / 20))
+  assert.equal(boost(38, { 0: 0, 3: 24, 9: 18 }), 1)
+  assert.equal(boost(38, { 1: 6, 3: -24 }), 10 ** (12 / 20))
+})
+
+test('Distortion offsets Output with active band cuts and passes bypassed bands at unity', () => {
+  const p = Object.assign(Array(25).fill(0), { 8: 24, 9: 100, 10: -24, 11: 1 })
+  assert.equal(outputBoost(34, p), 1)
+  p[0] = 1
+  p[18] = -12
+  p[19] = 1
+  assert.equal(outputBoost(34, p), 10 ** (12 / 20))
+  p[19] = 0
+  assert.equal(outputBoost(34, p), 10 ** (24 / 20))
+})
+
+test('drawbars add power, parallel distortion bands share Output, and stacked EQ stays bounded', () => {
+  const defaults = Array(16).fill(0)
+  defaults[2] = 8
+  defaults[15] = 0.3
+  assert.equal(outputBoost(106, Object.assign([...defaults], { 1: 8 }), defaults), Math.SQRT2)
+  const bands = Object.assign(Array(25).fill(0), { 0: 1, 8: 12, 9: 100, 10: 8, 11: 1, 18: 6, 19: 1, 23: 12, 24: 1 })
+  assert.equal(outputBoost(34, bands), 10)
+  const eq = Array(59).fill(0)
+  eq[56] = 100
+  for (let i = 0; i < 40; i += 5) eq.splice(i, 5, 1, 6, 20000, 24, 18)
+  assert.equal(outputBoost(38, eq), 10 ** (24 / 20))
+})
 
 test('loadCatalog returns instruments, effects and note effects', () => {
   const { modules } = open('devices')

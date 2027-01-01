@@ -1284,9 +1284,9 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
     if (release !== before.release) before.release()
   }
 
-  /** The next project gets a song of its own, unless the open one has nothing in it. */
+  /** Only reuse an empty workspace. A restored song keeps its place even without tracks or audio. */
   async function startSong() {
-    if (writable && isBlank(current) && !history.versions.length && !history.staged.size && !unsaved.size) return
+    if (writable && !history.restored && isBlank(current) && !history.versions.length && !history.staged.size && !unsaved.size) return
     await loadBlank()
   }
 
@@ -2248,7 +2248,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
      * song before as it is once the audio is stored, so that it keeps what was changed meanwhile. In a page that cannot
      * save, it all stays in memory.
      */
-    openProject: (json, samples, progress = () => {}, latest = () => null, plugins) => swap(async () => {
+    openProject: (json, samples, progress = () => {}, latest = () => null, plugins, { restored = false } = {}) => swap(async () => {
       if (!db) {
         history = blankHistory()
         unsaved.clear()
@@ -2265,6 +2265,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
             return
           }
           await write((next, versions, projects, stored) => {
+            if (restored) next.restored = true
             next.staged.clear()
             next.snapshot = undefined
             next.links = new Map(audio.map(([id]) => [id, audioKey(next, id)]))

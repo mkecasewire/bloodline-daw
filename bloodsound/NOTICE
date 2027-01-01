@@ -25,9 +25,11 @@ player.blood, bloodsound.blood, ask.blood, prepare.blood, voices.blood and the t
 Bloodline changes in the copied files:
 - synth/poly.blood allows a patch to set the gap between notes that still counts as a slur.
 - synth/engine.blood sets that gap to zero for woodwinds, so a rest gives a new attack.
+  A waiting track builds one template voice and allocates the other voices on later steps.
 - synth/resample.blood lets the player pull a full model quantum to keep note timing consistent across output rates,
   and prepares its own part apart from the wrapped player.
 - synth/drum/hit.blood keeps the state of the noise filters between preparation steps and reuses it at the same rate.
+  The size of each noise step can be reduced for the harps and felt grand.
 - synth/struck_table.blood works out the spacing of the knots once per pitch instead of once per partial.
 - phys/piano/engine.blood, phys/piano/jazz_engine.blood and phys/electric/core.blood separate construction from voicing the keys in groups.
 - synth/chamber_strings.blood prepares the chairs of the ensemble one at a time.
