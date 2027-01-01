@@ -81,7 +81,7 @@ priv fn DrumKit.turn_voices(mut k: DrumKit) {
 }
 
 priv fn cy_turn(mut p: CyPlate, turns: [f32; 2]) {
-    let turn = turns[if p.by_hand { 1 } else { 0 }]
+    let turn = p.tuning * turns[if p.by_hand { 1 } else { 0 }]
     if !p.awake || p.turn == turn { return }
     p.turn = turn
     cy_rebuild_poles(mut p, p.last_shift, p.last_damp)

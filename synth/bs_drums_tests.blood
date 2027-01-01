@@ -148,3 +148,23 @@ test "the voices of blood-sound kits are counted, and the quietest end in five m
         assert i.voices() == 1
     }
 }
+
+test "the shared jazz plates follow their own Hats or Cymbals tuning" {
+    for style in [1.0f64, 2.0] {
+        for key in [46u32, 51, 49] {
+            let runs: Vec<Vec<f32>> = []
+            // Compare the same strike with each control raised in turn.
+            for (hats, cymbals) in [(0.0f64, 0.0f64), (12.0, 0.0), (0.0, 12.0)] {
+                let i = make(catalog.BS_DRUMS, 48_000.0)
+                assert i.set(0, style) && i.set(13, 0.0) && i.set(9, hats) && i.set(11, cymbals)
+                assert i.note_on(key, 0.9)
+                let (l, r) = (Vec.filled(1024, 0.0f32), Vec.filled(1024, 0.0f32))
+                assert i.render(mut l, mut r, [], [])
+                assert l.all({ x => std.f32.is_finite(x) }) && l.any({ x => x.abs() > 0.0001 })
+                runs.push(move l)
+            }
+            if key == 46 { assert runs[0] != runs[1] && runs[0] == runs[2] }
+            else { assert runs[0] == runs[1] && runs[0] != runs[2] }
+        }
+    }
+}

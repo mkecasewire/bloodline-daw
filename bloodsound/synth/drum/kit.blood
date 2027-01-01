@@ -375,11 +375,13 @@ pub fn DrumKit.trigger(mut k: DrumKit, hit: DrumHit) {
         k.params[dp_piece_index(.HatOpen).to_u64()].out_gain,
     ]
     if sw_rig_try_trigger(mut k.jazz, k.bank, hit, k.params[p_idx.to_u64()], hat_gains, vel, decay, pan_exp, pan, rng) {
+        // sw_rig_prepare already tuned these plates to the kit. Only the last hit's own tuning goes on top.
+        let tuning = std.f64.exp2(h_st.to_f64() / 12.0).to_f32()
         match hit.piece {
-            .Ride | .RideBell => { k.jazz.ride.by_hand = k.by_hand }
-            .Crash => { k.jazz.crash.by_hand = k.by_hand }
+            .Ride | .RideBell => { k.jazz.ride.by_hand = k.by_hand; k.jazz.ride.tuning = tuning }
+            .Crash => { k.jazz.crash.by_hand = k.by_hand; k.jazz.crash.tuning = tuning }
             .BrushSweep => {}
-            _ => { k.jazz.hat.by_hand = k.by_hand }
+            _ => { k.jazz.hat.by_hand = k.by_hand; k.jazz.hat.tuning = tuning }
         }
         return
     }

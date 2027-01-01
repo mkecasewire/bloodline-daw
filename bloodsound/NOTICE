@@ -22,4 +22,5 @@ cymbal, notes whether a hand or the song plays it, and the kit holds the bend of
 synth/drum/hit.blood, synth/drum/voices.blood: each mode keeps the angle and radius of its pole; hv_pole, hv_turn and dv_turn bend a
 sounding hit with them, and its oscillators follow the same factor. A voice notes that it was ended early.
 synth/drum/cymbal_table.blood, synth/drum/cymbal_plate.blood: a shared cymbal has a bend, a measure of its loudness and a fade of 5 ms
-that ends it or that a new strike turns back. At a bend of 0 and a ring of 1 all of them sound as in the original.
+that ends it or that a new strike turns back. In synth/drum/kit.blood and synth/drum/cymbal_table.blood, each shared
+plate also remembers the Hats or Cymbals tuning of the last strike to apply alongside the wheel.

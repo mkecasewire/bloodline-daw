@@ -208,8 +208,9 @@ priv struct CyPlate {
     band_hi: [u64; 8] = [0u64; 8]
     // Nonlinear tracking & continuous hi-hat damping.
     last_shift: f32 = 0.0
-    // Bloodline: the pitch as a factor and whether a hand played the last strike. Then how loud the plate is, and
+    // Bloodline: the tuning of the last strike, its pitch with the wheel, and who played it. Then how loud the plate is, and
     // the fade that ends it: `fade_step` is taken off `fade` at each frame, and a new strike turns it round.
+    tuning: f32 = 1.0
     turn: f32 = 1.0
     by_hand: bool = false
     peak: f32 = 0.0
@@ -501,7 +502,7 @@ priv fn cy_plate_reset(mut p: CyPlate, seed: u64) {
     p.mask_dec = 0.9; p.mask_rem = 0u32
     p.awake = false
     p.sample_cnt = 0u32
-    p.turn = 1.0; p.peak = 0.0; p.fade = 1.0; p.fade_step = 0.0
+    p.tuning = 1.0; p.turn = 1.0; p.peak = 0.0; p.fade = 1.0; p.fade_step = 0.0
     p.peak_dec = p.rate.radius(0.055)
     p.rng = (seed ^ 0xC7B4_1A92_5E3D_8011u64) | 1u64
     p.last_shift = 0.0
