@@ -34,6 +34,8 @@ export function isWaveOrAiff(header) {
 
 /** Checks that a file signature matches WAV/AIFF using only a 12-byte slice. */
 export async function sniffFormat(blob, compressed = false) {
+  const named = compressed && /\.(?:mp3|m4a|flac)$/i.test(blob?.name)
+  if (named && blob.size < 12) throw Error('The audio file is incomplete.')
   if (!blob || blob.size < 12) return null
   const head = new Uint8Array(await blob.slice(0, 12).arrayBuffer())
   if (isWave(head)) return 'wav'
@@ -42,6 +44,10 @@ export async function sniffFormat(blob, compressed = false) {
     if (fourCC(head, 0) === 'fLaC') return 'flac'
     if (fourCC(head, 4) === 'ftyp') return 'm4a'
     if (fourCC(head, 0).startsWith('ID3') || (head[0] === 255 && (head[1] & 0xe6) === 0xe2)) return 'mp3'
+    // A mislabeled text file can be arbitrarily large. Avoid a whole-file copy.
+    if (named && fourCC(head, 0) !== 'OggS' && head.every(b => b >= 32 && b <= 126)) {
+      throw Error('This file has no recognizable audio header.')
+    }
   }
   return null
 }

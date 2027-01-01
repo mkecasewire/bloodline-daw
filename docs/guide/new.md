@@ -14,6 +14,9 @@ takes the marks away.
 - **Play a piano with strings, or a bass on the left and a piano on the right.** Thirty ready sounds put two to four instruments on your
   notes, and ten of them divide the keyboard. Choose **Layered sounds** at the left. You can keep your own, too. [Find a
   sound…](app) See [Choose an instrument](instruments.md).
+- **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,
+  a trumpet plays the trumpet part and a flute plays the flute part. If a note is out of reach, Bloodline picks
+  a sound that can play the whole part. Songs you already saved keep their sounds. See [Import MIDI](import.md).
 - **Make a recorded move easier to edit.** Right-click an [automation lane](automation.md) or a stretch of it and choose
   **Fewer points…**. Compare the two lines and see the largest difference before you apply the change.
 - **Find a sound by ear.** Hold **Alt** and drag along the numbers on the ruler to hear short pieces of your
