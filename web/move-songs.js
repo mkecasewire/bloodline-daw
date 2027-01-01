@@ -64,11 +64,11 @@ export async function downloaded(desktop, files, signal) {
   return out
 }
 
-// Each local copy accounts for at most one row of this backup. Zero seconds can mean
-// all the music is in launcher cells, so the last change must match even then.
+// Each local copy accounts for at most one row. Older backups can give a different
+// length for the same notes, so compare lengths only when there is no date.
 export function alreadyHere(rows, song, matched = new Set()) {
   const here = rows.find(row => !matched.has(row) && row.name === song.name &&
-    row.seconds === song.seconds && row.changed === song.changed)
+    row.changed === song.changed && (song.changed > 0 || row.seconds === song.seconds))
   if (here) matched.add(here)
   return here
 }

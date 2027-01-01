@@ -183,11 +183,14 @@ priv fn changes(m: Model) -> Vec<(f64, str)> {
     out
 }
 
-// As much of a flag's text as fits in `wide` without being cut: all, the tempo without its decimals, or nothing.
+// As much of a flag's text as fits in `wide` without being cut: all, the number of the tempo, that without its decimals, or nothing.
 priv fn flag_text(text: str, wide: f64) -> str {
-    let whole = text[0..text.find(".") ?? text.len()]
-    if text.len().to_f64() * CHAR_W + 2.0 <= wide { text.clone() } else if whole.len().to_f64() * CHAR_W + 2.0 <= wide && !whole.contains(" ") { whole.clone() } else { "" }
+    let tempo = text[if text.starts_with("to ") { 3 } else { 0 }..text.find("  ") ?? text.len()]
+    let whole = tempo[0..tempo.find(".") ?? tempo.len()]
+    if flag_fits(text, wide) { text.clone() } else if flag_fits(tempo, wide) { tempo.clone() } else if flag_fits(whole, wide) { whole.clone() } else { "" }
 }
+
+priv fn flag_fits(text: str, wide: f64) -> bool { text.len().to_f64() * CHAR_W + 2.0 <= wide }
 
 /// Draws a flag for each change in view, up to the next one.
 pub fn draw_changes(mut v: ui.View<Msg>, m: Model) {

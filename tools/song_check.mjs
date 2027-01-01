@@ -13,6 +13,12 @@ import { parseArgs } from 'node:util'
 import { writeLiveSong } from './live_song.mjs'
 import { serve } from './serve.mjs'
 
+/** Chrome's made-up microphone is silent for half a second after each beep. Sound that got lost has other lengths. */
+function betweenBeeps(notice) {
+  const [, gaps, total] = /^This recording has (\d+) gaps, about ([\d.]+) seconds in all/.exec(notice) ?? []
+  return !!gaps && Math.abs(total / gaps - 0.49) < 0.03
+}
+
 const SONGS = ['first', 'second', 'third']
 const { values: { song }, positionals: [site = 'dist'] } = parseArgs({ allowPositionals: true, options: { song: { type: 'string' } } })
 if (song && !SONGS.includes(song)) throw Error('Expected --song first, second or third')
@@ -61,7 +67,7 @@ async function until(expected, probe) {
       // The test microphone is silent between its beeps, and the app rightly mentions it. So it does if the computer that
       // runs this has no sound output, which Chrome plays on without.
       // The plugins of the imported set do not exist, and it says so too.
-      if (notice && !/completely silent|has no sound output|Lantern Synth, Tape Room/.test(notice)) throw Error('The app reported: ' + notice)
+      if (notice && !/completely silent|has no sound output|Lantern Synth, Tape Room/.test(notice) && !betweenBeeps(notice)) throw Error('The app reported: ' + notice)
       if (page.errors.length) throw Error('The page reported: ' + page.errors[0])
       const value = await probe()
       if (value) return value

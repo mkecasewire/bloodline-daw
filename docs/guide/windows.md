@@ -4,9 +4,12 @@
 
 ## Install Bloodline
 
-Open the setup file from the Bloodline release. The first version has no signature, so Windows
-may say **Windows protected your PC**. Check where the file came from. Only if you trust it,
-choose **More info** and then **Run anyway**. If in doubt, close the warning and use the website.
+Download the setup file from the [Bloodline release](https://github.com/mkecasewire/bloodline-daw/releases/tag/app)
+and open it. You need 64-bit Windows 10 or 11.
+
+The file is signed. Windows may still say **Windows protected your PC**, because it does not know
+a new program yet. Check where the file came from. Only if you trust it, choose **More info**
+and then **Run anyway**. If in doubt, close the warning and use the website.
 
 On Windows 11, **Smart App Control** may block the file altogether. Leave that protection on
 and use the website if Windows gives you no way to continue.

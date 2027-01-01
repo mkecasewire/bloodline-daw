@@ -333,15 +333,23 @@ jobs:
           if ($install.ExitCode) { throw 'Installation failed' }
           $folder = "$env:LOCALAPPDATA\Programs\Bloodline"
           $ours = 'Bloodline.exe', 'Uninstall Bloodline.exe', 'resources\companion\BloodlineCompanion.exe' | ForEach-Object { "$folder\$_" }
-          tools/windows_signature.ps1 -Publisher $env:PUBLISHER -Files $ours
-          $maker = (Get-AuthenticodeSignature $ours[0]).SignerCertificate.Subject
-          foreach ($file in Get-ChildItem $folder -Recurse -Include *.exe, *.dll) {
-            $signature = Get-AuthenticodeSignature $file.FullName
-            if ($file.FullName -notin $ours -and $signature.SignerCertificate.Subject -eq $maker) { throw "Signed a file that is not ours: $file" }
+          # Files of others that came without a signature, as in desktop/windows/sign.cjs.
+          $adopted = 'resources\elevate.exe', 'dxcompiler.dll', 'electron_wer.dll', 'ffmpeg.dll', 'vk_swiftshader.dll', 'vulkan-1.dll' | ForEach-Object { "$folder\$_" }
+          tools/windows_signature.ps1 -Publisher $env:PUBLISHER -Files ($ours + $adopted)
+          # Everything else is Microsoft's and keeps its signature. A new file without one stops here, until somebody decides about it.
+          foreach ($file in Get-ChildItem -LiteralPath $folder -Recurse -File -Force -ErrorAction Stop) {
+            if ($file.Extension -notin '.exe', '.dll', '.node') { continue }
+            if ($file.FullName -in ($ours + $adopted)) { continue }
+            $signature = Get-AuthenticodeSignature -LiteralPath $file.FullName
+            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '(^|, )O=Microsoft Corporation(,|$)') {
+              throw "Not signed by Microsoft: $file ($($signature.Status), $($signature.SignerCertificate.Subject))"
+            }
           }
           # Without a name an installed copy would take an update from anybody, and with another name it would refuse ours.
           node desktop/windows/check-publisher.cjs "$folder\resources\app-update.yml"
           if ($LASTEXITCODE) { throw 'The updater has the wrong publisher' }
+          node desktop/windows/check-contents.cjs "$folder\resources"
+          if ($LASTEXITCODE) { throw 'Something is missing in the installed program' }
           $app = Start-Process "$folder\Bloodline.exe" -PassThru
           $until = (Get-Date).AddMinutes(1)
           while (!$app.HasExited -and $app.MainWindowHandle -eq [IntPtr]::Zero -and (Get-Date) -lt $until) {

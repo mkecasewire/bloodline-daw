@@ -2,10 +2,15 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const { readFileSync } = require('node:fs')
 const { tmpdir } = require('node:os')
-const { join } = require('node:path')
+const { basename, join, resolve } = require('node:path')
 const unsigned = require('../builder.json')
 const { sign, signWith } = require('./sign.cjs')
-const { signed } = require('./signed.cjs')
+const { ADOPTED, signed } = require('./signed.cjs')
+
+const output = resolve(__dirname, '..', unsigned.directories.output)
+const app = join(output, 'win-unpacked')
+const helper = 'resources/elevate.exe'
+const dlls = ['dxcompiler.dll', 'electron_wer.dll', 'ffmpeg.dll', 'vk_swiftshader.dll', 'vulkan-1.dll']
 
 const env = {
   WINDOWS_SIGNING_ENDPOINT: 'https://endpoint.invalid',
@@ -20,9 +25,46 @@ test('only the release build signs, and otherwise it is the same build', () => {
   const { forceCodeSigning, publish, win: { signExts, signtoolOptions, ...win }, ...rest } = signed(env)
   assert.equal(forceCodeSigning, true)
   assert.equal(publish.provider, 'generic')
-  assert.deepEqual(signExts, ['!elevate.exe'])
+  assert.deepEqual(signExts, [basename(helper), ...dlls])
   assert.deepEqual(signtoolOptions, { sign, signingHashAlgorithms: ['sha256'], publisherName: 'CN=A Publisher' })
   assert.deepEqual({ ...rest, win: { ...win, signExecutable: false } }, unsigned)
+})
+
+test('the installed paths agree, including the directory of the helper', () => {
+  assert.deepEqual(ADOPTED, [helper, ...dlls])
+  const workflow = readFileSync(join(__dirname, '../../.github/workflows/windows-release.yml'), 'utf8')
+  const list = workflow.match(/\$adopted = (.*) \|/)[1]
+  assert.deepEqual([...list.matchAll(/'([^']+)'/g)].map(found => found[1].replaceAll('\\', '/')), ADOPTED)
+  const scan = workflow.match(/foreach \(\$file in Get-ChildItem [^\n]+/)[0]
+  for (const flag of ['-Recurse', '-File', '-Force', '-ErrorAction Stop']) assert.ok(scan.includes(flag), flag)
+  assert.match(workflow, /\$file\.Extension -notin '\.exe', '\.dll', '\.node'/)
+})
+
+test('only known build paths can reach PowerShell, even when a suffix matches', async () => {
+  const root = join(tmpdir(), 'fake-builder-root')
+  const packager = { info: { tempDirManager: { rootTempDir: Promise.resolve(root) } } }
+  const stage = join(root, 'elevate-staging-a1')
+  const requested = []
+  const mock = async (_, args) => {
+    requested.push(args.at(-1))
+    return { stdout: `signed and checked: ${args.at(-1)}` }
+  }
+  const attempt = path => signWith(mock, { path, hash: 'sha256', isNest: false }, packager)
+  const version = require('../package.json').version
+  const expected = [
+    ...dlls.map(name => join(app, name)), join(stage, helper),
+    join(app, 'Bloodline.exe'), join(app, 'resources/companion/BloodlineCompanion.exe'),
+    join(output, `Bloodline-Setup-${version}.exe`), join(output, `Bloodline-Setup-${version}.__uninstaller.exe`)
+  ]
+  for (const path of expected) await attempt(path)
+  for (const path of [
+    join(app, 'custom-ffmpeg.dll'), join(app, 'nested/ffmpeg.dll'), join(app, 'other.exe'),
+    join(app, 'resources/app.asar.unpacked/onnxruntime-node/dxcompiler.dll'),
+    join(app, helper), join(stage, 'elevate.exe'), join(root, 'other', helper),
+    join(tmpdir(), 'elevate-staging-a1', helper), join(output, 'Bloodline-Setup-other.exe'),
+    ...['d3dcompiler_47.dll', 'onnxruntime.dll', 'DirectML.dll', 'msvcp140.dll', 'vcruntime140.dll'].map(name => join(app, name))
+  ]) await assert.rejects(attempt(path), /Cannot sign/)
+  assert.deepEqual(requested, expected)
 })
 
 test('a release build without its settings stops and names them', () => {
@@ -31,7 +73,7 @@ test('a release build without its settings stops and names them', () => {
 })
 
 test('a file counts as signed only when the script says so for this file', async () => {
-  const path = join(tmpdir(), 'Bloodline.exe')
+  const path = join(app, 'Bloodline.exe')
   const file = { path, hash: 'sha256', isNest: false }
   const asked = []
   const says = text => async (program, args) => { asked.push([program, args.at(-1)]); return { stdout: text } }
@@ -44,8 +86,9 @@ test('a file counts as signed only when the script says so for this file', async
   await assert.rejects(signWith(says(''), { ...file, path: path + ',other.exe' }), /Cannot sign/)
 })
 
-test('the hook refuses when PowerShell cannot sign, also with the second argument of electron-builder', async () => {
-  await assert.rejects(sign({ path: join(tmpdir(), 'does-not-exist.exe'), hash: 'sha256', isNest: false }, {}), /was not signed/)
+test('the hook refuses the helper without the staging root from electron-builder', async () => {
+  const path = join(tmpdir(), 'elevate-staging-0', helper)
+  await assert.rejects(signWith(() => assert.fail('unexpected launch'), { path, hash: 'sha256', isNest: false }, {}), /Cannot sign/)
 })
 
 test('the tools for signing are fetched before the login, and only checked after it', () => {
