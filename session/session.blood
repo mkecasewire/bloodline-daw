@@ -610,6 +610,7 @@ priv fn project_material_changed(p: Project, other: Project) -> bool {
     } else { true }
     !same_tracks || ((has_macro_motion(p) || has_macro_motion(other)) && p != other) || !same_bars || p.bpm != other.bpm || p.tuning != other.tuning || p.throws != other.throws || !same_clips || !same_cells || cell_bases_changed(p, other) || !same_rows(p.rows, other.rows) || !same_fades(p, other)
         || ((p.key != other.key || p.chords != other.chords) && (chords_play(p.main_effects) || p.tracks.view_of().any({ t => follows_chords(t) })))
+        || (p.beats_per_bar.list != other.beats_per_bar.list && p.tracks.view_of().any({ t => counts_bars(t) }))
 }
 
 priv fn same_clip_sound(a: Clip, b: Clip) -> bool {

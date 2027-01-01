@@ -9,7 +9,7 @@ priv const MATCH_CONTROL: u32 = 167
 
 /// What the buttons of the panel ask for.
 @derive(Copy)
-pub enum MatchAction { Ignore, Open, Goal { index: u32 }, ChooseFile, Amount { percent: u32 }, Start, Stop, Before, After, Quiet, Add, Again }
+pub enum MatchAction { Ignore, Open, Goal { index: u32 }, ChooseFile, Amount { percent: u32 }, Start, Replace, Keep, Stop, Before, After, Quiet, Add, Again }
 
 /// How far the matching job has come. `Mixing` renders the song, `Working` measures and fits the settings.
 @derive(Copy, Eq)
@@ -51,6 +51,14 @@ pub struct MatchSong {
     pub main_db: f64 = 0.0
     /// Device IDs of the last [equaliser, compressor, limiter] added by Match on Main.
     pub added: [u32; 3] = [0; 3]
+    /// Those three as Match left them, to see whether a person has changed them since.
+    made: Vec<session.Device> = []
+    /// What this match takes off Main, as it was when the match began.
+    replacing: Vec<session.Device> = []
+    /// Whether the panel asks if the effects on Main are to be replaced.
+    asking: bool = false
+    /// Whether the effects of this match were added.
+    placed: bool = false
     /// Plain-English reason why the last run failed or was refused.
     pub problem: str = ""
 }
@@ -67,6 +75,7 @@ priv const MATCH_GOALS: [(str, str); 5] = [
 pub fn Model.on_match(mut m: Model, action: MatchAction) {
     m.menu = .Match
     let stage = m.match_song.stage
+    if action is .Open { m.match_song.asking = false }
     match action {
         .Open => if m.song.project().clips.is_empty() && stage is .Settings {
             m.menu = .None
@@ -84,12 +93,17 @@ pub fn Model.on_match(mut m: Model, action: MatchAction) {
         .Amount { percent } => if stage is .Settings && percent >= 1 && percent <= 100 {
             m.match_song.percent = percent
         }
-        .Start if stage is .Settings => {
+        .Start | .Replace | .Keep if stage is .Settings => {
             if m.taking() { m.match_song.problem = stop_first("match the song"); return }
             if m.match_song.goal == 4 && m.match_song.file_name.is_empty() {
                 m.match_song.problem = "Choose a song file first, or pick a built-in goal."
                 return
             }
+            let (ids, sure) = m.match_earlier()
+            if !sure && action is .Start { m.match_song.asking = true; m.match_song.problem = ""; return }
+            m.match_song.asking = false
+            m.match_song.replacing = if action is .Keep { [] } else { [d.clone() for d in m.song.project().main_effects if ids.contains(d.id)] }
+            m.match_song.placed = false
             m.match_song.stage = .Mixing
             m.match_song.progress = 0.0
             m.match_song.report = []
@@ -121,12 +135,13 @@ pub fn Model.on_match(mut m: Model, action: MatchAction) {
 /// Stops any running match job or discards the preview while keeping chosen goal and added device IDs.
 pub fn Model.drop_match(mut m: Model) {
     let added = m.match_song.added
+    let made = m.match_song.made.clone()
     let goal = m.match_song.goal
     let percent = m.match_song.percent
     let file_name = m.match_song.file_name.clone()
     let was_active = !(m.match_song.stage is .Settings)
     if was_active || m.match_song.heard != 0 { m.ask(MATCH_CONTROL, 0.0) }
-    m.match_song = MatchSong { goal, percent, file_name, added }
+    m.match_song = MatchSong { goal, percent, file_name, added, made }
 }
 
 /// Stops A/B comparison playback once the panel is closed.
@@ -142,9 +157,37 @@ priv fn Model.matched_before(m: Model) -> Vec<u32> {
     [m.match_song.added[i] for i in 0..3u64 if m.song.project().main_effects.view_of().any({ d => d.id == m.match_song.added[i] && d.kind == kinds[i] })]
 }
 
+// The effects that the next match should replace, and whether that is certain. Those of this session are, unless a person has changed
+// them. A saved song does not say who added an equaliser, a compressor and a limiter in a row, so the panel asks.
+priv fn Model.match_earlier(m: Model) -> (Vec<u32>, bool) {
+    let p = m.song.project()
+    let own = m.matched_before()
+    if !own.is_empty() {
+        let sure = p.main_effects.view_of().all({ d => !own.contains(d.id) || m.match_song.made.contains(d) })
+            && !p.main_lanes.view_of().any({ x => own.contains(x.target) })
+            && !p.main_macros.view_of().any({ x => x.moves.any({ y => own.contains(y.target) }) })
+        return (own, sure)
+    }
+    let chain = p.main_effects.view_of()
+    for k in 3..chain.len() + 1 {
+        let at = chain.len() - k
+        if chain[at].kind == catalog.EQUALISER && chain[at + 1].kind == catalog.COMPRESSOR && chain[at + 2].kind == catalog.LIMITER
+            && chain[at..at + 3].all({ d => d.branch == 0 }) { return ([d.id for d in chain[at..at + 3]], false) }
+    }
+    ([], true)
+}
+
+// Those of `replacing` that are still on Main.
+priv fn Model.match_replaced(m: Model) -> Vec<u32> {
+    [d.id for d in m.song.project().main_effects if m.match_song.replacing.any({ x => x.id == d.id && x.kind == d.kind })]
+}
+
+/// Whether the effects of this match are on Main, so that there is nothing left to add.
+fn Model.match_placed(m: Model) -> bool { m.match_song.placed && m.matched_before().len() == 3 }
+
 /// The plan of what the new effects will hear: Main in front of its fader, without the effects that they replace.
 pub fn Model.match_plan(mut m: Model, posted: f64, mut out: [f64]) -> u64 {
-    m.song.plan_without(m.matched_before(), m.main_free(), posted, mut out)
+    m.song.plan_without(m.match_replaced(), m.main_free(), posted, mut out)
 }
 
 // The volume in dB that Main must get for the suggested level, if it is not there yet and no automation moves it.
@@ -158,14 +201,19 @@ fn Model.match_main(m: Model) -> Option<f64> {
 }
 
 /// Adds or replaces the three matched effects (EQ, compressor, limiter) at the end of Main as one undo step.
-/// Only replaces device IDs previously added by this panel, leaving all other effects on Main untouched.
+/// Only replaces the effects that were agreed on when the match began, leaving all others on Main untouched.
 pub fn Model.apply_match(mut m: Model) {
-    if !(m.match_song.stage is .Ready) || m.match_song.report.len() != MATCH_REPORT { return }
+    if !(m.match_song.stage is .Ready) || m.match_song.report.len() != MATCH_REPORT || m.match_placed() { return }
+    let gone = m.match_replaced()
+    if m.song.project().main_effects.view_of().any({ d => gone.contains(d.id) && !m.match_song.replacing.contains(d) }) {
+        m.match_song.problem = "The effects to replace were changed since. Choose Change settings and start again."
+        return
+    }
     let r = m.match_song.report
     let enabled = r[M_ENABLED] != 0.0
     let main = m.match_main()
     m.song.begin()
-    for id in m.matched_before() { let _ = m.song.remove_device(id) }
+    for id in gone { let _ = m.song.remove_device(id) }
     let at = m.song.project().main_effects.len()
     let .Some(eq_id) = m.song.add_effect(0, catalog.EQUALISER, at) else { m.song.commit(); return }
     let .Some(comp_id) = m.song.add_effect(0, catalog.COMPRESSOR, at + 1) else { m.song.commit(); return }
@@ -186,6 +234,11 @@ pub fn Model.apply_match(mut m: Model) {
     if main is .Some(db) { let _ = m.song.set_master_gain(std.f64.pow(10.0, db / 20.0)) }
     m.song.commit()
     m.match_song.added = [eq_id, comp_id, limit_id]
+    m.match_song.made = [d.clone() for d in m.song.project().main_effects if m.match_song.added.any({ x => x == d.id })]
+    // Undo brings the old ones back, and then the same match can be added again in their place.
+    for d in m.match_song.made.clone() { m.match_song.replacing.push(d.clone()) }
+    m.match_song.placed = true
+    m.match_song.problem = ""
     m.match_song.revision = m.song.revision()
     m.notice = if !enabled {
         "Added three bypassed effects to Main (no change was needed)."
@@ -219,7 +272,7 @@ pub fn Model.match_report(mut m: Model, state: u32, values: [f64], text: str) ->
     match state {
         0 => m.match_song = MatchSong {
             goal: m.match_song.goal, percent: m.match_song.percent
-            file_name: m.match_song.file_name.clone(), added: m.match_song.added
+            file_name: m.match_song.file_name.clone(), added: m.match_song.added, made: m.match_song.made.clone()
             problem: text.clone()
         }
         1 | 2 => {
@@ -342,14 +395,14 @@ pub fn draw_match(mut v: ui.View<Msg>, m: Model) {
                 write(mut v, "Match a song", 16.0, 14.0, MATCH_INNER, 18.0, TEXT, ui.Font.sized(14.0, ui.FACE_SEMIBOLD))
                 write(mut v, "Brings your mix closer to a goal or a song file. Nothing from the file is saved.", 16.0, 36.0, MATCH_INNER, 15.0, DIM_TEXT, ui.Font.sized(11.0, 0))
                 match m.match_song.stage {
-                    .Settings => match_settings(mut v, m.match_song)
+                    .Settings => match_settings(mut v, m)
                     .Mixing | .Working => match_progress(mut v, m.match_song)
                     .Ready => match_result(mut v, m)
                 }
             }
             v.col("buttons", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0) }) { mut v =>
                 v.space()
-                v.row("row", ui.Box { w: .Fill, h: px(26.0), gap: 8.0 }) { mut v => match_buttons(mut v, m.match_song.stage) }
+                v.row("row", ui.Box { w: .Fill, h: px(26.0), gap: 8.0 }) { mut v => match_buttons(mut v, m.match_song, m.match_placed()) }
             }
         }
     }
@@ -360,19 +413,27 @@ priv fn match_btn(mut v: ui.View<Msg>, label: str, look: Look, w: f64, action: M
     if look is .On { v.describe(ui.SELECTABLE | ui.SELECTED, "") }
 }
 
-priv fn match_buttons(mut v: ui.View<Msg>, stage: MatchStage) {
+priv fn match_buttons(mut v: ui.View<Msg>, ms: MatchSong, placed: bool) {
+    let stage = ms.stage
     if stage is .Ready { match_btn(mut v, "Change settings", .Plain, 112.0, .Again) }
     v.space()
     button(mut v, "close", "Close", .Plain, 74.0, 26.0, false, Msg.Escape)
+    if ms.asking {
+        match_btn(mut v, "Keep them", .Plain, 96.0, .Keep)
+        match_btn(mut v, "Replace them", .Plain, 104.0, .Replace)
+        return
+    }
     let (label, action): (str, MatchAction) = match stage {
         .Settings => ("Start", .Start)
         .Mixing | .Working => ("Stop", .Stop)
         .Ready => ("Add to Main", .Add)
     }
-    button(mut v, "main", label, if stage is .Settings | .Ready { .On } else { .Plain }, 96.0, 26.0, false, Msg.Match { action })
+    button(mut v, "main", label, if placed { .Off } else if stage is .Settings | .Ready { .On } else { .Plain }, 96.0, 26.0, false, Msg.Match { action })
+    if placed { v.describe(ui.DISABLED, "") }
 }
 
-priv fn match_settings(mut v: ui.View<Msg>, ms: MatchSong) {
+priv fn match_settings(mut v: ui.View<Msg>, m: Model) {
+    let ms = m.match_song
     let small = ui.Font.sized(11.0, 0)
     write(mut v, "Goal", 16.0, 74.0, 70.0, 15.0, TEXT, small)
     let desc = if ms.goal == 4 && !ms.file_name.is_empty() {
@@ -384,6 +445,11 @@ priv fn match_settings(mut v: ui.View<Msg>, ms: MatchSong) {
     write(mut v, "Amount", 16.0, 140.0, 70.0, 15.0, TEXT, small)
     let how = if ms.percent == 100 { "Applies the full suggestion." } else { "Moves ${ms.percent}% of the way toward the goal." }
     write(mut v, how, 86.0, 166.0, MATCH_INNER - 70.0, 15.0, DIM_TEXT, small)
+    if ms.asking {
+        let found = if m.matched_before().is_empty() { "Main already has an equaliser, a compressor and a limiter in a row." } else { "You have changed the effects that the last match put on Main." }
+        let ask = [found, "Replace them, if they come from an earlier match and you need them no more.", "Keep them, if they are your own. The new ones then go behind them."]
+        for i in 0..3u64 { write(mut v, ask[i], 16.0, 200.0 + i.to_f64() * 17.0, MATCH_INNER, 15.0, TEXT, small) }
+    }
     let lines = ms.problem.split("\n")
     for i in 0..std.num.min(3, lines.len()) {
         write(mut v, lines[i], 16.0, 200.0 + i.to_f64() * 15.0, MATCH_INNER, 15.0, RED, small)
@@ -424,7 +490,11 @@ priv fn match_result(mut v: ui.View<Msg>, m: Model) {
         write(mut v, lines[i], 16.0, 88.0 + i.to_f64() * 17.0, MATCH_INNER, 15.0, DIM_TEXT, small)
     }
     write(mut v, "Both play at the same loudness so you hear the change in sound.", 16.0, 274.0, MATCH_INNER, 15.0, DIM_TEXT, small)
-    if ms.revision != m.song.revision() {
+    if m.match_placed() {
+        write(mut v, "Done. The three effects are on Main. Undo takes them off again.", 16.0, 292.0, MATCH_INNER, 15.0, TEXT, small)
+    } else if !ms.problem.is_empty() {
+        write(mut v, ms.problem, 16.0, 292.0, MATCH_INNER, 15.0, RED, small)
+    } else if ms.revision != m.song.revision() {
         write(mut v, "The song has changed since this was measured.", 16.0, 292.0, MATCH_INNER, 15.0, RED, small)
     }
     placed(mut v, "listen", 16.0, 240.0) { mut v => v.row("row", ui.Box { gap: 6.0 }) { mut v =>

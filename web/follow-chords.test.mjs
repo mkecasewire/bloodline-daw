@@ -14,12 +14,13 @@ const [appModule, engineModule] = await Promise.all([compile('app'), compile('en
 // 120 beats per minute up to beat 4, then 90.
 const seconds = (beat) => (beat < 4 ? beat / 2 : 2 + ((beat - 4) * 60) / 90)
 
-function songWith(kind, params, notes) {
+function songWith(kind, params, notes, bars) {
   const x = instantiate(appModule)
   const handle = x.open_surface(1440, 900, 0)
   const read = (name, Type, ...args) => pull(x, Type, (ptr, length) => x[name](handle, ...args, ptr, length))
   const song = JSON.parse(new TextDecoder().decode(read('app_save', Uint8Array)))
   song.project.bpm = [{ beat: 0, bpm: 120, ramp: false }, { beat: 4, bpm: 90, ramp: false }]
+  song.project.beats_per_bar = bars
   song.notes = [{ id: 1, notes: notes.flat() }]
   song.project.tracks = [{
     id: 1, name: 'Keys', colour: 0, gain: 1, pan: 0, mute: false, solo: false, kind: 0, group: 0, sends: [], lanes: [],
@@ -73,6 +74,7 @@ const RULES = {
   'a turn on long notes, free of the tempo': [1, 1, 2, 0, 1, 0.3, 0.8, 36, 0, 100, 0, ORNAMENTS],
   'a bass that walks under the chords of the song': [3, 28, 52, 0, 0.5, 0.7, 0, 0.85, BASS],
   'a bass in octaves under the held keys': [2, 28, 52, 1, 1, 0.7, 1, 0.85, BASS],
+  'a bass that walks in 3/4, then in 6/8': [3, 28, 52, 0, 0.5, 0.7, 0, 0.85, BASS],
   'a held bass under the chords of the song': [6, 28, 52, 0, 0.5, 0.7, 0, 0.85, BASS],
 }
 
@@ -83,7 +85,7 @@ for (const [name, rule] of Object.entries(RULES)) {
   const all = { [CANON]: LINE, [ORNAMENTS]: LINE, [SMOOTH]: SMOOTHED, [BASS]: SMOOTHED, 213: NOTES }[kind]
   // Smooth chords also from the middle, behind the pause.
   for (const from of kind === SMOOTH ? [0, 8] : [0]) test(`${name}: a hand and a clip play the same${from ? ' from the middle' : ''}`, () => {
-    const { plan, words } = songWith(kind, params, all)
+    const { plan, words } = songWith(kind, params, all, name.includes('3/4') ? [{ bar: 0, beats: 3 }, { bar: 2, beats: 6, value: 8 }] : 4)
     const played = all.filter(([start]) => start >= from)
     // The voices of a canon go on behind the clip, where the hand has pressed Stop.
     const want = planNotes(plan).filter(([start]) => start >= seconds(from) && start < seconds(LENGTH)).map(([start, stop, ...rest]) => [start, Math.min(stop, seconds(LENGTH)), ...rest])

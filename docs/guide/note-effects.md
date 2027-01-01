@@ -185,8 +185,9 @@ a bass line in its own range (**Low key** to **High key**).
 - **Style** chooses **Roots**, **Root and fifth**, **Octaves**, **Walking** (which steps toward the next chord's root when the song
   has chords), **Off the beat**, **With the kick** or **Held**.
 - **Chords too** lets the held chord notes pass through alongside the bass; without it only the bass plays, ready for its own track.
-- **Busy** sets how many beats play, **Strict** keeps closer to chord roots and tones, and **Only held keys** leaves the chords of
-  the song out.
+- **Busy** sets how many beats play, **Strict** keeps closer to chord roots and tones, and **Source** chooses between the
+  **Chords of the song**, where it has some, and the **Held keys** alone.
+- The line counts the bars of the song, also in 3/4 or 6/8. **With the kick** needs a kick: where none plays, the panel says so.
 
 It plays the same notes live, in the arrangement, in the launcher, frozen and exported, and stops cleanly when you let go.
 
