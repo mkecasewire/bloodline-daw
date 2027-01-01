@@ -106,14 +106,20 @@ test "clips go to the next free pad of a chosen drum machine until all are in us
     let track = r.m.song.project().tracks[1].id
     let d = player(r, 1)
     assert d.kind == catalog.DRUMS && d.samples[0] == 1 && d.samples[1] == 0
-    assert d.params[0] == catalog.PAD_SAMPLE.to_f64() && d.params[2] == 0.25 && d.params[3] == 0.5 && d.params[4] == 8.0 && close(d.params[6], 0.35)
+    assert d.params[0] == catalog.PAD_SAMPLE.to_f64() && d.params[2] == 0.25 && d.params[3] == 0.5 && d.params[4] == 8.0
+    assert d.as_recorded(0) && heard_at(d, DRUM_PAD_LEVEL) == 0.5
     assert r.m.dock is .Some(x) && x.track == track && x.pad == 0
     // The second pad has a note, so its drum stays.
     assert r.m.song.add_note_clip(track, "Beat", 0.0, 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 37, velocity: 1.0 }]).is_some()
+    let clip = second(r)
+    assert r.m.song.set_clip_gain(clip, 2.0)
+    assert r.m.song.set_layer_mixes(d.id, 2, [session.LayerMix { level: -6.0 }])
     let before = r.m.song.save()
     r.from_menu("Put on a drum pad…")
     r.press_button("Drums")
     let next = player(r, 1)
+    assert next.as_recorded(2) && heard_at(next, 2 * catalog.PAD_PARAMS + DRUM_PAD_LEVEL) == 2.0
+    assert session.layer_mixes(next, 2)[0].level == 0.0 && !next.as_recorded(1)
     assert next.samples[8] == 0 && next.samples[16] == 1 && r.m.notice.contains("pad 3, key D2")
     r.key(CTRL, 122.0)
     assert r.m.song.save() == before
