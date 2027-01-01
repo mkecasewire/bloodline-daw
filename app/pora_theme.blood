@@ -1,0 +1,24 @@
+/// The theme of Bloodline for the parts of PoraUI.
+namespace app
+
+/// A colour of app/theme.blood for PoraUI.
+pub fn pora_colour(c: u32) -> poraui.core.RgbaColor {
+    let x = rgb(c)
+    poraui.core.RgbaColor { r: x.r, g: x.g, b: x.b }
+}
+
+/// The colours and sizes of Bloodline. They are always the light ones, because every frame is repainted for the theme that is on; see
+/// app/themes.blood.
+pub fn pora_theme(_m: Model) -> poraui.theme.Theme {
+    poraui.theme.ThemeDocument {
+        background: .Some(pora_colour(BASE)), foreground: .Some(pora_colour(TEXT)), muted: .Some(pora_colour(DIM_TEXT))
+        surface: .Some(pora_colour(PANEL)), surface_secondary: .Some(pora_colour(BUTTON)), surface_tertiary: .Some(pora_colour(FIELD))
+        overlay: .Some(pora_colour(PANEL)), segment: .Some(pora_colour(FIELD)), default: .Some(pora_colour(BUTTON))
+        accent: .Some(pora_colour(ON)), accent_foreground: .Some(pora_colour(CHALK))
+        danger: .Some(pora_colour(RED)), danger_foreground: .Some(pora_colour(CHALK))
+        field: .Some(pora_colour(FIELD)), field_placeholder: .Some(pora_colour(OFF_TEXT)), field_border: .Some(pora_colour(BUTTON_EDGE))
+        border: .Some(pora_colour(BUTTON_EDGE)), separator: .Some(pora_colour(SOFT_RULE)), focus: .Some(pora_colour(LINK)), link: .Some(pora_colour(LINK))
+        radius: .Some(3.0), field_border_width: .Some(1.0)
+        font_xs: .Some(10.5), font_sm: .Some(11.0), font_md: .Some(12.0), font_lg: .Some(14.0), font_xl: .Some(18.0)
+    }.resolve()
+}
