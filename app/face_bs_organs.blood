@@ -152,7 +152,7 @@ pub fn draw_bs_organs_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         1 => {
             bso_pipes(mut v, 88.0, 31, 262.0, level, false)
             picture(mut v, "keys-chrome-1", 0, 72.0, 250.0, 836.0, 13.0)
-            for x0 in [74.0, 342.0, 626.0, 894.0] { picture(mut v, "keys-cheek-1", 0, x0, 98.0, 12.0, 161.0) }
+            for x0 in [74.0f64, 342.0, 626.0, 894.0] { picture(mut v, "keys-cheek-1", 0, x0, 98.0, 12.0, 161.0) }
             let stops = [3u32, 5, 6, 7, 8, 17]
             for i in 0..stops.len() {
                 at_place(mut v, 120 + i, 111.0 + 130.0 * i.to_f64(), 268.0) { mut v => bso_pull(mut v, m, x, stops[i], true) }
@@ -165,7 +165,7 @@ pub fn draw_bs_organs_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
             fp_plate(mut v, 116.0, 118.0, 484.0, 184.0, 0x551823, 12.0, 2.0, BSO_GOLD)
             bso_pipes(mut v, 128.0, 21, 298.0, level, true)
             for col in 0..5u64 { bso_rosette(mut v, 134.0 + 112.0 * col.to_f64(), 327.0) }
-            for side in [92.0, 624.0] { for y in [160.0, 222.0, 284.0] { bso_rosette(mut v, side, y) } }
+            for side in [92.0f64, 624.0] { for y in [160.0f64, 222.0, 284.0] { bso_rosette(mut v, side, y) } }
             picture(mut v, "jewel-4", if level > 0.01 { 2 } else { 0 }, 344.0, 313.0, 28.0, 28.0)
             at_place(mut v, 130, 666.0, 108.0) { mut v => bso_crank(mut v, m, x, time) }
             placed.push(22)
