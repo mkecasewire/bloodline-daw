@@ -108,6 +108,14 @@ Clips that follow the tempo go along with every change, also a gradual one. They
 have every beat in its place, as do [loops](words.md#loop) in the [clip launcher](launcher.md). Clips that an older version cut where the tempo changes stay
 as they are and sound the same.
 
+When the [video](files.md) strip shows, changing the tempo keeps the start marker at the same picture.
+The lines you draw on the track made by **Sound on a track** also keep their place in the film.
+Automation on other tracks keeps its beats. Unfreeze the video sound track first if it is frozen.
+
+**Starts at** moves the whole sound with the video even after you reopen the song. In older songs, the link
+was lost when you closed the song. **Next cut in the video** waits while Bloodline looks beyond the pictures
+in view and goes to the next cut as soon as it finds it.
+
 ## Begin with another bar than bar 1
 
 If a pickup, a count or the sound of a film comes first, the music may begin in bar 3 while everybody else calls it bar 1. Right-click

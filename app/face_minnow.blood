@@ -1,0 +1,215 @@
+/// Minnow. The top deck stays put while the lower panel changes.
+namespace app;
+
+/// Drawing size above the optional keyboard.
+pub const MINNOW_FACE: (f64, f64) = (1024.0, 524.0)
+
+priv const MINNOW_INK: u32 = 0xffebcb
+priv const MINNOW_LAMP: u32 = 0xffba62
+priv const MINNOW_MINT: u32 = 0x87f5cf
+priv const MINNOW_WELL: u32 = 0x151819
+
+// A voice preview like the one in Synth. Ranges and shapes follow minnow/voice.blood.
+// Keep the first audible wave steady, so the others roll past at their beat frequencies.
+priv fn minnow_pitch(p: [f64], key: f64, i: u64) -> f64 {
+    let index = [4u64, 6, 9][i]
+    let range = p[index].to_u64()
+    let feet = [-84.0f64, -24.0, -12.0, 0.0, 12.0, 24.0][std.num.min(range, 5)]
+    let tune = if i == 0 { 0.0 } else { p[4 + 3 * i] / 100.0 }
+    let note = if i == 2 && p[13] < 0.5 { 60.0 + 5.0 * tune } else { key + p[0] / 100.0 + tune }
+    440.0 * std.f64.exp2((note + feet - 69.0) / 12.0)
+}
+
+priv fn minnow_shape(kind: u64, phase: f64, third: bool) -> f64 {
+    let t = std.f64.fract(phase)
+    let saw = 2.0 * t - 1.0
+    let triangle = 1.0 - 2.0 * saw.abs()
+    match kind {
+        0 => triangle
+        1 => if third { -saw } else { 0.62 * (saw + triangle) }
+        2 => saw
+        _ => {
+            let width = if kind == 3 { 0.5 } else if kind == 4 { 0.3 } else { 0.15 }
+            2.0 * ((if t < width { 1.0 } else { 0.0 }) - width)
+        }
+    }
+}
+
+priv fn minnow_screen(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let p = x.params.view_of()
+    let down = m.sounding_keys()
+    let note = down.find_index({ down => down })
+    let active = x.on && note.is_some()
+    let time = if active { m.wood_time() } else { 0.0 }
+    let key = (note ?? 60).to_f64()
+    let hz = [minnow_pitch(p, key, i) for i in 0..3u64]
+    let volume = [if p[14 + 2 * i] > 0.5 { p[15 + 2 * i] * p[15 + 2 * i] } else { 0.0 } for i in 0..3u64]
+    let first = volume.find_index({ y => y > 0.0 }) ?? 0
+    let base = hz[first]
+    let stamp = sf_stamp([key, time, p[0], p[4], p[5], p[6], p[7], p[8], p[9], p[10], p[11], p[13], volume[0], volume[1], volume[2], p[20], p[21], p[28], p[60]])
+    v.stack("glass", ui.Box { w: px(340.0), h: px(118.0) }) { mut v =>
+        v.decorative()
+        sf_glass(mut v, 340.0, 118.0)
+        write(mut v, "VOICE PREVIEW", 12.0, 8.0, 148.0, 15.0, MINNOW_MINT, ui.Font.sized(11.0, ui.FACE_BOLD))
+        let beat = ""
+        for k in first + 1..3u64 {
+            if volume[k] > 0.0 && (hz[k] - base).abs() < 25.0 {
+                beat = "Beat   ${short_number((hz[k] - base).abs(), 2)} Hz"
+                break
+            }
+        }
+        write(mut v, beat, 175.0, 8.0, 151.0, 15.0, MINNOW_INK, ui.Font.aligned(11.0, 0, .Right))
+        if v.begin_memo("mixed", stamp) is .Some(memo) {
+            // Draw two cycles. A single low pass indicates the rounding of the filter.
+            let points: Vec<(f64, f64)> = []
+            let low = 0.0
+            let pass = 1.0 - std.f64.exp(-std.f64.TAU * p[28] / (40.0 * base))
+            let offset = [std.f64.rem_euclid((hz[i] - base) * time, 1.0) for i in 0..3u64]
+            for j in 0..81u64 {
+                let t = j.to_f64() / 40.0
+                let y = if p[20] > 0.5 { p[21] * p[21] * std.f64.sin(t * 8671.0 + time * 39.0) } else { 0.0 }
+                for i in 0..3u64 {
+                    y += volume[i] * minnow_shape(p[5 + 3 * i].to_u64(), offset[i] + t * hz[i] / base, i == 2)
+                }
+                low += pass * (y - low)
+                points.push((8.0 + j.to_f64() * 4.05, 67.0 - 40.0 * std.f64.clamp(low * std.f64.sqrt(p[60]), -1.0, 1.0)))
+            }
+            v.canvas_static("trace", ui.Size { w: 340.0, h: 118.0 }, |mut c| {
+                join(mut c, points, MINNOW_MINT)
+            })
+            v.end_memo(move memo)
+        }
+    }
+}
+
+priv fn minnow_case(mut v: ui.View<Msg>) {
+    block(mut v, 0.0, 0.0, 1024.0, 524.0, rgb(0x603316))
+    block(mut v, 3.0, 2.0, 1018.0, 518.0, rgb(0xb97740))
+    for side in [4.0f64, 1005.0] {
+        for i in 0..5u64 {
+            block(mut v, side + i.to_f64() * 3.0, 4.0, 1.0, 512.0, rgb(if i % 2 == 0 { 0x985631 } else { 0xce8f56 }))
+        }
+    }
+    block(mut v, 19.0, 7.0, 986.0, 507.0, rgb(0x362820))
+    block(mut v, 22.0, 10.0, 980.0, 501.0, rgb(MINNOW_WELL))
+    write(mut v, "MINNOW", 38.0, 21.0, 132.0, 26.0, MINNOW_LAMP, ui.Font.sized(21.0, ui.FACE_BOLD))
+    write(mut v, "Synthin by binpas   ·   https://github.com/binpas/synthin", 35.0, 488.0, 620.0, 16.0, MINNOW_INK, ui.Font.sized(11.0, 0))
+    write(mut v, "THREE OSCILLATORS    /    EIGHT VOICES", 656.0, 488.0, 330.0, 16.0, MINNOW_LAMP, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Right))
+}
+
+priv fn minnow_section(mut v: ui.View<Msg>, x: f64, w: f64, name: str) {
+    block(mut v, x, 157.0, w, 322.0, rgb(0x242628))
+    block(mut v, x, 157.0, w, 2.0, rgb(0x655344))
+    write(mut v, name, x + 14.0, 166.0, w - 28.0, 16.0, MINNOW_LAMP, ui.Font.sized(12.0, ui.FACE_BOLD))
+}
+
+priv fn minnow_dial(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, name: str, a: f64, b: f64, w: f64, size: f64) {
+    at_place(mut v, 100 + index.to_u64(), a, b) { mut v =>
+        // The two-position switches on the Sound and Playing pages.
+        let toggle = match index {
+            2 | 12 | 13 | 14 | 16 | 18 | 20 | 22 | 23 | 25 | 26 | 27 | 37 | 39 | 40 => true
+            _ => false
+        }
+        if toggle {
+            picture_switch(mut v, m, x, index, name, w, size + 36.0, MINNOW_INK)
+        } else {
+            picture_knob(mut v, m, x, index, name, if size > 64.0 { "knob-brass-64" } else { "knob-cream-64" }, size, w, MINNOW_INK)
+        }
+    }
+}
+
+priv fn minnow_row(mut v: ui.View<Msg>, m: Model, x: session.Device, left: f64, top: f64, controls: [(u32, str)]) {
+    let step = 300.0 / controls.len().to_f64()
+    for i in 0..controls.len() {
+        let (index, name) = controls[i]
+        minnow_dial(mut v, m, x, index, name, left + i.to_f64() * step, top, step, 48.0)
+    }
+}
+
+priv fn minnow_mix(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    minnow_section(mut v, 32.0, 312.0, "OSCILLATORS")
+    minnow_section(mut v, 356.0, 312.0, "MIXER")
+    minnow_section(mut v, 680.0, 312.0, "FILTER  /  AMPLITUDE")
+    minnow_row(mut v, m, x, 38.0, 193.0, [(4, "Range 1"), (5, "Wave 1"), (0, "Global tune")])
+    minnow_row(mut v, m, x, 38.0, 288.0, [(6, "Range 2"), (8, "Wave 2"), (7, "Tune 2")])
+    minnow_row(mut v, m, x, 38.0, 383.0, [(9, "Range 3"), (11, "Wave 3"), (10, "Tune 3")])
+    let sources = [(14u32, "Osc 1"), (16, "Osc 2"), (18, "Osc 3"), (20, "Noise"), (23, "Return")]
+    for i in 0..sources.len() {
+        let (index, name) = sources[i]
+        let left = 362.0 + i.to_f64() * 60.0
+        let on = x.params[index.to_u64()] > 0.5
+        let ink = if on { MINNOW_MINT } else { 0xb3b5b6u32 }
+        at_place(mut v, 40 + i, left, 193.0) { mut v =>
+            picture_fader(mut v, m, x, index + 1, name, "fader-cream-1", 60.0, 171.0, ink, 0x07090b)
+        }
+        let height = if on { 120.0 * m.travel_now(x, index + 1) } else { 0.0 }
+        block(mut v, left + 48.0, 217.0, 4.0, 120.0, rgb(0x080a0c))
+        if height > 0.0 { block(mut v, left + 48.0, 337.0 - height, 4.0, height, rgb(MINNOW_MINT)) }
+        minnow_dial(mut v, m, x, index, name, left, 383.0, 60.0, 45.0)
+    }
+    minnow_row(mut v, m, x, 686.0, 193.0, [(31, "Filter attack"), (32, "Filter decay"), (33, "Filter sustain")])
+    minnow_row(mut v, m, x, 686.0, 288.0, [(34, "Attack"), (35, "Decay"), (36, "Sustain")])
+    minnow_row(mut v, m, x, 686.0, 383.0, [(26, "Follow 1/3"), (27, "Follow 2/3"), (37, "Let ring")])
+}
+
+priv fn minnow_playing(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    minnow_section(mut v, 32.0, 312.0, "VOICES  /  GLIDE")
+    minnow_section(mut v, 356.0, 312.0, "MODULATION")
+    minnow_section(mut v, 680.0, 312.0, "TOUCH  /  ARPEGGIO")
+    minnow_row(mut v, m, x, 38.0, 193.0, [(38, "Voices"), (39, "Low priority"), (40, "Strike again")])
+    minnow_row(mut v, m, x, 38.0, 288.0, [(2, "Glide"), (1, "Glide time")])
+    minnow_row(mut v, m, x, 38.0, 383.0, [(48, "Drift"), (49, "Width")])
+    minnow_row(mut v, m, x, 362.0, 193.0, [(12, "Pitch mod"), (25, "Filter mod")])
+    minnow_row(mut v, m, x, 362.0, 288.0, [(3, "Modulation mix"), (47, "Pressure mod")])
+    minnow_row(mut v, m, x, 362.0, 383.0, [(13, "Osc 3 follows keys"), (22, "White noise")])
+    minnow_row(mut v, m, x, 686.0, 193.0, [(44, "Velocity filter"), (45, "Velocity level")])
+    minnow_row(mut v, m, x, 686.0, 288.0, [(46, "Pressure filter"), (41, "Arpeggio")])
+    minnow_row(mut v, m, x, 686.0, 383.0, [(42, "Arpeggio range"), (43, "Arpeggio speed")])
+}
+
+priv fn minnow_space(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let names = ["CHORUS", "ECHO", "REVERB"]
+    let controls = [(50u32, "Chorus", 51u32, "Speed", 52u32, "Depth"), (56, "Echo", 54, "Time", 55, "Repeats"), (59, "Reverb", 57, "Time", 58, "Damping")]
+    for i in 0..3u64 {
+        let left = 32.0 + i.to_f64() * 324.0
+        let (main, label, a, first, b, second) = controls[i].clone()
+        minnow_section(mut v, left, 312.0, names[i])
+        minnow_dial(mut v, m, x, main, label, left + 66.0, 190.0, 180.0, 82.0)
+        minnow_row(mut v, m, x, left + 6.0, 321.0, [(a, first), (b, second)])
+    }
+    // Drive comes before all three effects.
+    minnow_dial(mut v, m, x, 53, "Drive", 44.0, 408.0, 88.0, 30.0)
+    write(mut v, "Before the effects", 150.0, 432.0, 172.0, 18.0, MINNOW_INK, ui.Font.sized(12.0, 0))
+}
+
+/// A wooden case with the voice and main filter settings visible on every page.
+pub fn draw_minnow_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let page = if m.dock is .Some(d) { std.num.min(d.page, 2).to_u64() } else { 0u64 }
+    if v.begin_memo("case", 1) is .Some(memo) {
+        minnow_case(mut v)
+        v.end_memo(move memo)
+    }
+    let tabs = ["Sound", "Playing", "Effects"]
+    for i in 0..tabs.len() {
+        let on = page == i
+        let style = v.style(ui.Style {
+            bg: .Some(rgb(if on { MINNOW_LAMP } else { 0x353331 })), corners: .Sharp, pad: ui.Insets.zero()
+            color: .Some(rgb(if on { MINNOW_WELL } else { MINNOW_INK })), font: ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center)
+        })
+        at_place(mut v, 10 + i, 38.0, 53.0 + i.to_f64() * 31.0) { mut v =>
+            v.button_box("tab", tabs[i], px(108.0), px(26.0), style, Msg.Instrument { msg: .Page { page: i } })
+            v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Page")
+        }
+    }
+    at_place(mut v, 1, 166.0, 25.0) { mut v => minnow_screen(mut v, m, x) }
+    let controls = [(28u32, "Cutoff"), (29, "Resonance"), (30, "Filter envelope"), (catalog.MINNOW_LEVEL, "Level")]
+    for i in 0..controls.len() {
+        let (index, name) = controls[i]
+        minnow_dial(mut v, m, x, index, name, 520.0 + i.to_f64() * 118.0, 25.0, 118.0, 82.0)
+    }
+    v.stack_at("deck", page, ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        if page == 0 { minnow_mix(mut v, m, x) }
+        else if page == 1 { minnow_playing(mut v, m, x) }
+        else { minnow_space(mut v, m, x) }
+    }
+}

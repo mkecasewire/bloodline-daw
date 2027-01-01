@@ -397,6 +397,23 @@ priv fn note_grip(neck: [i32], capo: u32, pitch: i32) -> [i32; 6] {
     out
 }
 
+/// Sounding pitches for the picture of the strings, using the same fingering as the player.
+/// A held note supplies the bass and lets the player infer the root. A song chord supplies both.
+pub fn strum_pitches(small: bool, capo: u32, tones: u32, lowest: Option<u32>, root: u32, bass: u32) -> [i32; 6] {
+    let neck = if small { harmony.UKULELE_STRINGS.to_vec() } else { harmony.GUITAR_STRINGS.to_vec() }
+    if capo > harmony.MAX_CAPO || tones > 4095 || root >= 12 || bass >= 12 { return [NO_PITCH; 6] }
+    if tones == 0 {
+        let out = [NO_PITCH; 6]
+        for i in 0..neck.len() { out[i] = neck[i] + capo.to_i32() }
+        return out
+    }
+    if lowest is .Some(key) && key < 128 {
+        if tones & (tones - 1) == 0 { return note_grip(neck, capo, key.to_i32()) }
+        return grip_for(neck, capo, likely_root(tones, key % 12), tones, key % 12)
+    }
+    grip_for(neck, capo, root, tones, bass)
+}
+
 priv fn Strummed.wanted_grip(s: Strummed) -> [i32; 6] {
     let (strings_of, many) = s.neck()
     let neck = strings_of[0..many]
