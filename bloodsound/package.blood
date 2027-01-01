@@ -1,0 +1,5 @@
+/// The instruments of blood-sound by Anomaly, played live. See NOTICE.
+Package {
+    name: "bloodsound"
+    deps: [Dep { name: "catalog", caps: [] }]
+}

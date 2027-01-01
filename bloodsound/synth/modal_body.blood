@@ -1,0 +1,683 @@
+/// Exact 2-port SIMD `ModalBody` resonator (`Module + Resonator`) using exact damped
+/// harmonic-oscillator rotation `r * [cos(w*dt), sin(w*dt)]` on `(q = omega*y, v)`.
+///
+/// Note: the spec struct is named `ModalBodySpec` (not `ModalSpec`) because
+/// `score/specs.blood` already owns `sounds.ModalSpec` in the flat `sounds` namespace.
+namespace bloodsound
+
+priv const MB_SLEEP_EPS: f32 = 1.0e-11
+priv const MB_MIN_G: f32 = 1.0e-9
+priv const MB_MAX_R_NORM: f64 = 0.9999999
+
+@inline
+priv fn mb_finite(x: f32, fallback: f32) -> f32 {
+    if std.f32.is_finite(x) { x } else { fallback }
+}
+
+@inline
+priv fn mb_clamp(x: f32, lo: f32, hi: f32, fallback: f32) -> f32 {
+    clamp_f32(mb_finite(x, fallback), lo, hi)
+}
+
+/// Tuning and damping options for `ModalBody` (28 bytes, `Copy`).
+@derive(Copy, Eq, Show)
+pub struct ModalBodySpec {
+    pub t60_scale: f32 = 1.0
+    pub bright: f32 = 0.5
+    pub mass_kg: f32 = 0.025
+    pub stretch: f32 = 1.0
+    pub detune_cents: f32 = 0.0
+    pub damp_t60_s: f32 = 0.14
+    pub fixed_pitch: bool = false
+}
+
+// Four-mode SIMD cell keeping state and coefficients together (non-Copy, > 64 B).
+priv struct MbCell {
+    priv q: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    priv v: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    priv inv_omega: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    priv c_cos: simd<f32, 4> = std.simd.f32x4.splat(1.0)
+    priv c_sin: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    priv r_free: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    priv r_cur: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    priv inv_m: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    priv out_g: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    priv s0: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    priv s1: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    priv s2: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    priv s3: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    priv active: bool = false
+    priv awake: bool = false
+}
+
+@derive(Copy)
+priv struct MbSite {
+    priv x: f32 = 0.25
+    priv w: [f32; 4] = [0.25, 0.75, 0.0, 0.0]
+    priv g: f32 = 1.0e-3
+}
+
+/// Smooth C1 non-negative partition of unity mapping `x` in `[0, 1]` onto the 4 mode zones.
+@inline
+priv fn mb_site_weights(x: f32) -> [f32; 4] {
+    let xc = mb_clamp(x, 0.0, 1.0, 0.25)
+    let a = smoothstep_f32(0.0, 0.33333334, xc)
+    let b = smoothstep_f32(0.33333334, 0.6666667, xc)
+    let c = smoothstep_f32(0.6666667, 1.0, xc)
+    [1.0 - a, a - b, b - c, c]
+}
+
+@inline
+priv fn mb_phi(c: MbCell, w0: simd<f32, 4>, w1: simd<f32, 4>, w2: simd<f32, 4>, w3: simd<f32, 4>) -> simd<f32, 4> {
+    let a = std.simd.f32x4.fma(c.s0, w0, c.s1 * w1)
+    let b = std.simd.f32x4.fma(c.s2, w2, c.s3 * w3)
+    a + b
+}
+
+/// Exact 2-port SIMD modal resonator backed by a `ModeTable` (1..=144 modes, up to 36 quads).
+pub struct ModalBody {
+    priv table: ModeTable
+    priv spec: ModalBodySpec
+    priv rate: SampleRate
+    priv dt: f32
+    priv cur_hz: f32
+    priv felt: f32
+    priv mass_kg: f32
+    priv cells: Vec<MbCell>
+    priv sites: [MbSite; 17]
+}
+
+priv fn mb_recompute_site_g(mut m: ModalBody, idx: u64) {
+    let st = m.sites[idx]
+    let w0 = std.simd.f32x4.splat(st.w[0])
+    let w1 = std.simd.f32x4.splat(st.w[1])
+    let w2 = std.simd.f32x4.splat(st.w[2])
+    let w3 = std.simd.f32x4.splat(st.w[3])
+    let acc = std.simd.f32x4.splat(0.0)
+    for c in m.cells {
+        if !c.active { continue }
+        let phi = mb_phi(c, w0, w1, w2, w3)
+        acc = std.simd.f32x4.fma(phi * phi, c.inv_m, acc)
+    }
+    let g = m.dt * std.simd.f32x4.reduce_add(acc)
+    st.g = if std.f32.is_finite(g) && g > MB_MIN_G { g } else { MB_MIN_G }
+    m.sites[idx] = st
+}
+
+priv fn mb_recompute_all_sites(mut m: ModalBody) {
+    for i in 0..MAX_SITES {
+        mb_recompute_site_g(mut m, i)
+    }
+}
+
+priv fn mb_apply_damp(mut m: ModalBody) {
+    let f = mb_clamp(m.felt, 0.0, 1.0, 0.0)
+    if !(f > 0.0) {
+        for c in mut m.cells {
+            c.r_cur = c.r_free
+        }
+        return
+    }
+    let dt60 = mb_clamp(m.spec.damp_t60_s, 0.002, 30.0, 0.14).to_f64() / f.to_f64()
+    let rd = std.simd.f32x4.splat(m.rate.radius(dt60))
+    for c in mut m.cells {
+        c.r_cur = c.r_free * rd
+    }
+}
+
+priv fn mb_ensure_cells(mut m: ModalBody) {
+    let need = (m.table.len() + 3) / 4
+    if m.cells.len() != need {
+        let out: Vec<MbCell> = Vec.with_capacity(need)
+        for _ in 0..need { out.push(MbCell {}) }
+        m.cells = out
+    }
+}
+
+// Rebuilds per-mode f32 rotation and damping coefficients from f64; preserves (q, v) state.
+priv fn mb_rebuild_coeffs(mut m: ModalBody) {
+    let sr = m.rate.hz()
+    let ceil_hz = m.rate.ceiling()
+    m.dt = m.rate.dt_f32()
+    let mass = mb_clamp(m.spec.mass_kg, 1.0e-5, 100.0, 0.025)
+    m.mass_kg = mass
+    let inv_m_val = 1.0 / mass
+    let t60_sc = mb_clamp(m.spec.t60_scale, 0.01, 20.0, 1.0).to_f64()
+    let bright = mb_clamp(m.spec.bright, 0.0, 1.0, 0.5).to_f64()
+    let stretch = mb_clamp(m.spec.stretch, 0.5, 2.0, 1.0).to_f64()
+    let det = std.f64.pow(2.0, mb_clamp(m.spec.detune_cents, -2400.0, 2400.0, 0.0).to_f64() / 1200.0)
+    let f0 = mb_clamp(m.cur_hz, 1.0, 40000.0, m.table.base_hz()).to_f64() * det
+    let tilt_exp = (bright - 0.5) * 1.4
+
+    let modes = m.table.modes_view()
+    let n = modes.len()
+    let g2: f64 = 0.0
+    for i in 0..n {
+        let g = modes[i].gain.to_f64()
+        g2 = g2 + g * g
+    }
+    let g_norm = if g2 > 1.0e-12 { 1.0 / std.f64.sqrt(g2) } else { 0.0 }
+
+    let q_idx: u64 = 0
+    for c in mut m.cells {
+        let io: [f32; 4] = [0.0; 4]
+        let cs: [f32; 4] = [1.0; 4]
+        let sn: [f32; 4] = [0.0; 4]
+        let rf: [f32; 4] = [0.0; 4]
+        let im: [f32; 4] = [0.0; 4]
+        let og: [f32; 4] = [0.0; 4]
+        let a0: [f32; 4] = [0.0; 4]
+        let a1: [f32; 4] = [0.0; 4]
+        let a2: [f32; 4] = [0.0; 4]
+        let a3: [f32; 4] = [0.0; 4]
+        let any_active = false
+        for lane in 0..4 {
+            let k = q_idx * 4 + lane
+            if k >= n { continue }
+            let md = modes[k]
+            let r_raw = md.ratio.to_f64()
+            let r_st = if stretch == 1.0 { r_raw } else { std.f64.pow(r_raw, stretch) }
+            let fk = f0 * r_st
+            if !std.f64.is_finite(fk) || !(fk > 0.0) || fk >= ceil_hz { continue }
+            let omega = std.f64.TAU * fk
+            let wdt = omega / sr
+            let (s64, c64) = std.f64.sin_cos(wdt)
+            let cf = c64.to_f32()
+            let sf = s64.to_f32()
+            // Cancel f32 rounding of cos^2 + sin^2 so rotation is strictly passive and T60-exact.
+            let rot_norm = std.f64.sqrt(cf.to_f64() * cf.to_f64() + sf.to_f64() * sf.to_f64())
+            let base_t60 = m.table.t60_at(k, f0.to_f32()).to_f64()
+            let t60 = clamp_f64(base_t60 * t60_sc, 0.001, 120.0)
+            let r64 = m.rate.radius_f64(t60) / rot_norm
+            let r_safe = if r64 * rot_norm >= MB_MAX_R_NORM { MB_MAX_R_NORM / rot_norm } else { r64 }
+            let r32 = clamp_f32(r_safe.to_f32(), 0.0, 0.99999994)
+            let r_final = if r32.to_f64() * rot_norm >= 1.0 { (0.9999998 / rot_norm).to_f32() } else { r32 }
+            let tilt = if tilt_exp == 0.0 { 1.0 } else { clamp_f64(std.f64.pow(r_raw, tilt_exp), 0.05, 8.0) }
+            io[lane] = (1.0 / omega).to_f32()
+            cs[lane] = cf
+            sn[lane] = sf
+            rf[lane] = r_final
+            im[lane] = inv_m_val
+            og[lane] = (md.gain.to_f64() * tilt * g_norm).to_f32()
+            a0[lane] = md.shape[0]
+            a1[lane] = md.shape[1]
+            a2[lane] = md.shape[2]
+            a3[lane] = md.shape[3]
+            any_active = true
+        }
+        c.inv_omega = std.simd.f32x4.from_array(io)
+        c.c_cos = std.simd.f32x4.from_array(cs)
+        c.c_sin = std.simd.f32x4.from_array(sn)
+        c.r_free = std.simd.f32x4.from_array(rf)
+        c.inv_m = std.simd.f32x4.from_array(im)
+        c.out_g = std.simd.f32x4.from_array(og)
+        c.s0 = std.simd.f32x4.from_array(a0)
+        c.s1 = std.simd.f32x4.from_array(a1)
+        c.s2 = std.simd.f32x4.from_array(a2)
+        c.s3 = std.simd.f32x4.from_array(a3)
+        c.active = any_active
+        if !any_active {
+            c.q = std.simd.f32x4.splat(0.0)
+            c.v = std.simd.f32x4.splat(0.0)
+            c.awake = false
+        }
+        q_idx += 1
+    }
+    mb_apply_damp(mut m)
+    mb_recompute_all_sites(mut m)
+}
+
+priv fn mb_default_sites() -> [MbSite; 17] {
+    let w = mb_site_weights(0.25)
+    [MbSite { x: 0.25, w, g: 1.0e-3 }; 17]
+}
+
+/// Creates a `ModalBody` using `table.mass_kg()` and default `ModalBodySpec` settings.
+pub fn ModalBody.new(move table: ModeTable) -> ModalBody {
+    let mass = table.mass_kg()
+    ModalBody.with_spec(move table, ModalBodySpec { mass_kg: mass })
+}
+
+/// Creates a `ModalBody` with an explicit `ModalBodySpec`.
+pub fn ModalBody.with_spec(move table: ModeTable, spec: ModalBodySpec) -> ModalBody {
+    let rate = SampleRate.studio()
+    let f0 = table.base_hz()
+    let m = ModalBody {
+        table
+        spec
+        rate
+        dt: rate.dt_f32()
+        cur_hz: f0
+        felt: 0.0
+        mass_kg: mb_clamp(spec.mass_kg, 1.0e-5, 100.0, 0.025)
+        cells: []
+        sites: mb_default_sites()
+    }
+    mb_ensure_cells(mut m)
+    mb_rebuild_coeffs(mut m)
+    m
+}
+
+/// Replaces the backing `ModeTable` (allocates only if quad count changes; call before render).
+pub fn ModalBody.set_table(mut m: ModalBody, move table: ModeTable) {
+    m.cur_hz = table.base_hz()
+    m.table = table
+    mb_ensure_cells(mut m)
+    let z = std.simd.f32x4.splat(0.0)
+    for c in mut m.cells {
+        c.q = z
+        c.v = z
+        c.awake = false
+    }
+    mb_rebuild_coeffs(mut m)
+}
+
+/// Returns the backing `ModeTable`'s nominal `base_hz`.
+@inline
+pub fn ModalBody.base_hz(m: ModalBody) -> f32 { m.table.base_hz() }
+
+/// Returns the backing `ModeTable`'s mode count.
+@inline
+pub fn ModalBody.mode_count(m: ModalBody) -> u64 { m.table.len() }
+
+/// Advances one sample and returns 4-zone velocity-weighted radiation (for stereo `SharedBody`).
+@inline
+pub fn ModalBody.tick_zones(mut m: ModalBody) -> simd<f32, 4> {
+    let zero = std.simd.f32x4.splat(0.0)
+    let z0 = zero
+    let z1 = zero
+    let z2 = zero
+    let z3 = zero
+    for c in mut m.cells {
+        if !c.awake { continue }
+        let q0 = c.q
+        let v0 = c.v
+        let r = c.r_cur
+        let q1 = r * std.simd.f32x4.fma(c.c_cos, q0, c.c_sin * v0)
+        let v1 = r * std.simd.f32x4.fma(c.c_cos, v0, zero - c.c_sin * q0)
+        c.q = q1
+        c.v = v1
+        let ov = c.out_g * v1
+        z0 = std.simd.f32x4.fma(ov, c.s0, z0)
+        z1 = std.simd.f32x4.fma(ov, c.s1, z1)
+        z2 = std.simd.f32x4.fma(ov, c.s2, z2)
+        z3 = std.simd.f32x4.fma(ov, c.s3, z3)
+    }
+    std.simd.f32x4.from_array([
+        std.simd.f32x4.reduce_add(z0),
+        std.simd.f32x4.reduce_add(z1),
+        std.simd.f32x4.reduce_add(z2),
+        std.simd.f32x4.reduce_add(z3),
+    ])
+}
+
+impl Module for ModalBody {
+    fn prepare(mut m: Self, spec: StreamSpec) {
+        m.rate = spec.rate
+        mb_ensure_cells(mut m)
+        mb_rebuild_coeffs(mut m)
+        m.reset(spec.seed)
+    }
+
+    fn reset(mut m: Self, _seed: u64) {
+        let z = std.simd.f32x4.splat(0.0)
+        for c in mut m.cells {
+            c.q = z
+            c.v = z
+            c.awake = false
+        }
+        m.felt = 0.0
+        mb_apply_damp(mut m)
+    }
+
+    fn describe(m: Self, mut rows: Vec<ParamDesc>) {
+        rows.push(ParamDesc { key: "t60_scale", label: "Decay Scale", lo: 0.05, hi: 8.0, nominal: m.spec.t60_scale, scale: .Log, unit: .Ratio })
+        rows.push(ParamDesc { key: "bright", label: "Brightness", lo: 0.0, hi: 1.0, nominal: m.spec.bright })
+        rows.push(ParamDesc { key: "mass_kg", label: "Modal Mass", lo: 0.0005, hi: 1.0, nominal: m.spec.mass_kg, scale: .Log, unit: .Kg })
+        rows.push(ParamDesc { key: "stretch", label: "Stretch", lo: 0.75, hi: 1.35, nominal: m.spec.stretch, unit: .Ratio })
+        rows.push(ParamDesc { key: "detune_cents", label: "Detune", lo: -100.0, hi: 100.0, nominal: mb_clamp(m.spec.detune_cents, -100.0, 100.0, 0.0), unit: .Cents })
+        rows.push(ParamDesc { key: "damp_t60_s", label: "Damper T60", lo: 0.01, hi: 2.0, nominal: m.spec.damp_t60_s, scale: .Log, unit: .Sec })
+        rows.push(ParamDesc { key: "fixed_pitch", label: "Fixed Pitch", lo: 0.0, hi: 1.0, nominal: if m.spec.fixed_pitch { 1.0 } else { 0.0 }, scale: .Bool })
+    }
+
+    fn configure(mut m: Self, v: [f32]) {
+        if v.len() < 7 { return }
+        m.spec.t60_scale = mb_clamp(v[0], 0.01, 20.0, 1.0)
+        m.spec.bright = mb_clamp(v[1], 0.0, 1.0, 0.5)
+        m.spec.mass_kg = mb_clamp(v[2], 1.0e-5, 100.0, 0.025)
+        m.spec.stretch = mb_clamp(v[3], 0.5, 2.0, 1.0)
+        m.spec.detune_cents = mb_clamp(v[4], -2400.0, 2400.0, 0.0)
+        m.spec.damp_t60_s = mb_clamp(v[5], 0.002, 30.0, 0.14)
+        m.spec.fixed_pitch = mb_finite(v[6], 0.0) >= 0.5
+        mb_rebuild_coeffs(mut m)
+    }
+}
+
+impl Resonator for ModalBody {
+    fn tune(mut m: Self, hz: f32) {
+        if m.spec.fixed_pitch { return }
+        if !std.f32.is_finite(hz) || !(hz > 0.0) { return }
+        m.cur_hz = clamp_f32(hz, 1.0, 40000.0)
+        mb_rebuild_coeffs(mut m)
+    }
+
+    fn place(mut m: Self, site: u64, x: f32) {
+        if site >= MAX_SITES { return }
+        let xc = mb_clamp(x, 0.0, 1.0, 0.25)
+        let st = m.sites[site]
+        if (st.x - xc).abs() < 1.0e-7 { return }
+        st.x = xc
+        st.w = mb_site_weights(xc)
+        m.sites[site] = st
+        mb_recompute_site_g(mut m, site)
+    }
+
+    @inline
+    fn port(m: Self, site: u64) -> Port {
+        if site >= MAX_SITES { return Port { v: 0.0, y: 0.0, g: MB_MIN_G } }
+        let st = m.sites[site]
+        let w0 = std.simd.f32x4.splat(st.w[0])
+        let w1 = std.simd.f32x4.splat(st.w[1])
+        let w2 = std.simd.f32x4.splat(st.w[2])
+        let w3 = std.simd.f32x4.splat(st.w[3])
+        let sv = std.simd.f32x4.splat(0.0)
+        let sy = std.simd.f32x4.splat(0.0)
+        for c in m.cells {
+            if !c.awake { continue }
+            let phi = mb_phi(c, w0, w1, w2, w3)
+            sv = std.simd.f32x4.fma(phi, c.v, sv)
+            sy = std.simd.f32x4.fma(phi, c.q * c.inv_omega, sy)
+        }
+        Port { v: std.simd.f32x4.reduce_add(sv), y: std.simd.f32x4.reduce_add(sy), g: st.g }
+    }
+
+    @inline
+    fn apply(mut m: Self, site: u64, force: f32) {
+        if force == 0.0 || !std.f32.is_finite(force) || site >= MAX_SITES { return }
+        let st = m.sites[site]
+        let w0 = std.simd.f32x4.splat(st.w[0])
+        let w1 = std.simd.f32x4.splat(st.w[1])
+        let w2 = std.simd.f32x4.splat(st.w[2])
+        let w3 = std.simd.f32x4.splat(st.w[3])
+        let imp = std.simd.f32x4.splat(m.dt * force)
+        for c in mut m.cells {
+            if !c.active { continue }
+            let phi = mb_phi(c, w0, w1, w2, w3)
+            c.v = std.simd.f32x4.fma(phi, c.inv_m * imp, c.v)
+            c.awake = true
+        }
+    }
+
+    @inline
+    fn tick(mut m: Self) -> f32 {
+        let zero = std.simd.f32x4.splat(0.0)
+        let acc = zero
+        for c in mut m.cells {
+            if !c.awake { continue }
+            let q0 = c.q
+            let v0 = c.v
+            let r = c.r_cur
+            let q1 = r * std.simd.f32x4.fma(c.c_cos, q0, c.c_sin * v0)
+            let v1 = r * std.simd.f32x4.fma(c.c_cos, v0, zero - c.c_sin * q0)
+            c.q = q1
+            c.v = v1
+            acc = std.simd.f32x4.fma(c.out_g, v1, acc)
+        }
+        std.simd.f32x4.reduce_add(acc)
+    }
+
+    fn damp(mut m: Self, felt: f32) {
+        let fc = mb_clamp(felt, 0.0, 1.0, 0.0)
+        if (fc - m.felt).abs() < 1.0e-6 { return }
+        m.felt = fc
+        mb_apply_damp(mut m)
+    }
+
+    fn energy(m: Self) -> f32 {
+        let acc = std.simd.f32x4.splat(0.0)
+        for c in m.cells {
+            if !c.awake { continue }
+            acc = std.simd.f32x4.fma(c.q, c.q, acc)
+            acc = std.simd.f32x4.fma(c.v, c.v, acc)
+        }
+        0.5 * m.mass_kg * std.simd.f32x4.reduce_add(acc)
+    }
+
+    fn flush_denorm(mut m: Self) {
+        let zero = std.simd.f32x4.splat(0.0)
+        let bias = denorm_bias4()
+        for c in mut m.cells {
+            if !c.awake { continue }
+            let aq = std.simd.f32x4.reduce_max(std.simd.f32x4.abs(c.q))
+            let av = std.simd.f32x4.reduce_max(std.simd.f32x4.abs(c.v))
+            let pk = if aq > av { aq } else { av }
+            if !std.f32.is_finite(pk) || pk < MB_SLEEP_EPS {
+                c.q = zero
+                c.v = zero
+                c.awake = false
+            } else {
+                c.q = (c.q + bias) - bias
+                c.v = (c.v + bias) - bias
+            }
+        }
+    }
+
+    fn zone_weights(_m: Self, hz: f32) -> simd<f32, 4> {
+        let f = mb_clamp(hz, 20.0, 20000.0, 440.0).to_f64()
+        let midi = clamp_f64(69.0 + 12.0 * std.f64.log2(f / 440.0), 0.0, 127.0).to_u8()
+        std.simd.f32x4.from_array(Soundboard2D.bridge_weights(midi))
+    }
+}
+
+// Exact 12-line quadratic stick-slip bow from DESIGN.md §3.3 for unit-testing bowed modes.
+priv fn mb_test_bow_force(p: Port, speed: f32, press: f32, mut sliding: bool) -> f32 {
+    let v0: f32 = 0.08
+    let mu_dyn: f32 = 0.30
+    let mu_stat: f32 = 0.80
+    let d0 = speed - p.v
+    let a = d0.abs()
+    let gn = p.g * press
+    let b = v0 - a + gn * mu_dyn
+    let c = v0 * (gn * mu_stat - a)
+    let disc = b * b - 4.0 * c
+    let slip = if disc > 0.0 { 0.5 * (std.f32.sqrt(disc) - b) } else { 0.0 }
+    sliding = c < 0.0 || (sliding && slip > 1.0e-6)
+    if !sliding { return d0 / p.g }
+    let mu = mu_dyn + (mu_stat - mu_dyn) * v0 / (v0 + slip)
+    if d0 < 0.0 { -mu * press } else { mu * press }
+}
+
+priv fn mb_test_bow_rms(move tbl: ModeTable, site_x: f32, speed: f32, press: f32, rate: SampleRate) -> f64 {
+    let mb = ModalBody.new(move tbl)
+    mb.prepare(StreamSpec { rate })
+    mb.place(0, site_x)
+    let sliding = true
+    let n = rate.frames(0.8)
+    let skip = rate.frames(0.45)
+    let sum: f64 = 0.0
+    let cnt: u64 = 0
+    for i in 0..n {
+        let p = mb.port(0)
+        let f = mb_test_bow_force(p, speed, press, mut sliding)
+        mb.apply(0, f)
+        let y = mb.tick()
+        assert std.f32.is_finite(y)
+        if i >= skip {
+            sum = sum + (y * y).to_f64()
+            cnt += 1
+        }
+    }
+    std.f64.sqrt(sum / cnt.to_f64())
+}
+
+@budget(max_heap_allocs: 0)
+priv fn mb_step_zero_alloc(mut m: ModalBody) -> f32 {
+    let acc: f32 = 0.0
+    for _ in 0..64 {
+        let p = m.port(0)
+        m.apply(0, 0.05 - 0.1 * p.v)
+        acc = acc + m.tick()
+    }
+    m.flush_denorm()
+    acc
+}
+
+test "synth.modal_body: 2-port identity, pitch/T60 44.1/48/96k, passivity, sleep, bow, brush, zero-alloc" {
+    assert std.mem.size_of<ModalBodySpec>() <= 64
+    let st = SampleRate.studio()
+    let rates: [SampleRate; 3] = [SampleRate.cd(), st, st.scaled(2u32) ?? st]
+
+    // Exact 2-port identity: port(site).v after apply(site, f) == v_before + g * f.
+    let plt = ModalBody.new(ModeTable.plate(Material.bronze(), 110.0, 1.37, 96))
+    plt.prepare(StreamSpec { rate: st })
+    plt.place(0, 0.17)
+    plt.place(1, 0.42)
+    plt.place(2, 0.68)
+    plt.place(3, 0.89)
+    let p0 = plt.port(0)
+    plt.apply(0, 1.75)
+    let p1 = plt.port(0)
+    assert ((p1.v - p0.v) - p0.g * 1.75).abs() < 1.0e-5 * (p0.g * 1.75).abs() + 1.0e-9
+    // 4-contact .OneBody coupling: pushing site 0 moves sites 1..3 and stays finite.
+    assert plt.port(1).v != 0.0 || plt.port(2).v != 0.0
+    for s in 1..4 {
+        let ps = plt.port(s)
+        plt.apply(s, -0.4 * s.to_f32())
+        let pn = plt.port(s)
+        assert ((pn.v - ps.v) - ps.g * (-0.4 * s.to_f32())).abs() < 1.0e-4
+    }
+    let zv = plt.tick_zones()
+    assert std.f32.is_finite(std.simd.f32x4.reduce_add(zv))
+
+    // Pitch < 1 cent and T60 within 3% at 44.1, 48, and 96 kHz.
+    let target_hz: f64 = 440.0
+    let target_t60: f64 = 1.5
+    for ri in 0..3 {
+        let r = rates[ri]
+        let one = ModeTable.from_modes(440.0, Material.aluminum(), [
+            Mode { ratio: 1.0, t60_s: target_t60.to_f32(), gain: 1.0, shape: [1.0, 1.0, 1.0, 1.0] },
+        ]) ?? ModeTable.empty_unit()
+        let mb = ModalBody.new(move one)
+        mb.prepare(StreamSpec { rate: r })
+        mb.apply(0, 100.0)
+        let e0 = mb.energy().to_f64()
+        let n = r.frames(0.5)
+        let prev: f32 = 0.0
+        let first_zc: f64 = -1.0
+        let last_zc: f64 = -1.0
+        let zc_cnt: u64 = 0
+        for i in 0..n {
+            let y = mb.tick()
+            if i > 0 && prev <= 0.0 && y > 0.0 {
+                let frac = (-prev.to_f64()) / (y.to_f64() - prev.to_f64())
+                let t = (i - 1).to_f64() + frac
+                if first_zc < 0.0 { first_zc = t }
+                last_zc = t
+                zc_cnt += 1
+            }
+            prev = y
+        }
+        let e1 = mb.energy().to_f64()
+        let meas_hz = (zc_cnt - 1).to_f64() * r.hz() / (last_zc - first_zc)
+        let cents = 1200.0 * std.f64.log2(meas_hz / target_hz)
+        assert cents.abs() < 1.0
+        // Energy decays as exp(-2 * ln(1000) * t / T60).
+        let elapsed = n.to_f64() / r.hz()
+        let meas_t60 = -2.0 * 6.907755278982137 * elapsed / std.f64.ln(e1 / e0)
+        assert ((meas_t60 - target_t60) / target_t60).abs() < 0.03
+    }
+
+    // Passivity across 24..192 kHz.
+    let prates: [SampleRate; 4] = [
+        SampleRate.from_hz(24000u32) ?? st,
+        SampleRate.cd(),
+        st.scaled(2u32) ?? st,
+        st.scaled(4u32) ?? st,
+    ]
+    for ri in 0..4 {
+        let mb = ModalBody.new(ModeTable.bar(Material.aluminum(), 220.0, [1.0, 3.98, 10.6, 18.9]))
+        mb.prepare(StreamSpec { rate: prates[ri] })
+        mb.apply(0, 50.0)
+        let e_start = mb.energy()
+        for _ in 0..2048 { let _ = mb.tick() }
+        let e_end = mb.energy()
+        assert std.f32.is_finite(e_end) && e_end <= e_start
+    }
+
+    // Dead-quad sleeping and waking on a new hit.
+    let sl = ModalBody.new(ModeTable.from_modes(440.0, Material.wood(), [
+        Mode { ratio: 1.0, t60_s: 0.01, gain: 1.0, shape: [1.0, 1.0, 1.0, 1.0] },
+    ]) ?? ModeTable.empty_unit())
+    sl.prepare(StreamSpec { rate: st })
+    sl.apply(0, 10.0)
+    for _ in 0..st.frames(0.08) { let _ = sl.tick() }
+    sl.flush_denorm()
+    assert sl.energy() == 0.0
+    sl.apply(0, 10.0)
+    assert sl.energy() > 0.0
+
+    // Bowed-mode singing test: aluminum bar & ceramic mug both sustain cleanly!
+    let bar_rms = mb_test_bow_rms(ModeTable.bar(Material.aluminum(), 220.0, [1.0, 3.98, 10.6, 18.9]), 0.05, 0.15, 0.8, st)
+    assert bar_rms > 0.005
+    let mug_rms = mb_test_bow_rms(ModeTable.ceramic_mug(), 0.05, 0.12, 0.6, st)
+    assert mug_rms > 0.005
+
+    // Brush + bronze plate: rich finite excitation + passive drag damps faster when force_n = 0.
+    let bp_free = ModalBody.new(ModeTable.plate(Material.bronze(), 110.0, 1.37, 48))
+    let bp_drag = ModalBody.new(ModeTable.plate(Material.bronze(), 110.0, 1.37, 48))
+    bp_free.prepare(StreamSpec { rate: st })
+    bp_drag.prepare(StreamSpec { rate: st })
+    bp_free.place(0, 0.35)
+    bp_drag.place(0, 0.35)
+    bp_free.apply(0, 200.0)
+    bp_drag.apply(0, 200.0)
+    let br_d = Brush.new(BrushSpec { force_n: 0.0, drag: 1.5, attack_ms: 0.0 })
+    br_d.prepare(StreamSpec { rate: st, seed: 5 })
+    br_d.note_on(110.0, 1.0)
+    for _ in 0..st.frames(0.15) {
+        let _ = bp_free.tick()
+        let p = bp_drag.port(0)
+        bp_drag.apply(0, br_d.force(p))
+        let _ = bp_drag.tick()
+    }
+    assert bp_drag.energy() < bp_free.energy() * 0.5
+
+    let bp_play = ModalBody.new(ModeTable.plate(Material.bronze(), 110.0, 1.37, 48))
+    bp_play.prepare(StreamSpec { rate: st })
+    bp_play.place(0, 0.35)
+    let br_p = Brush.new(BrushSpec { wires: 48u32, drag: 0.55, grain_hz: 900.0 })
+    br_p.prepare(StreamSpec { rate: st, seed: 17 })
+    br_p.note_on(110.0, 0.9)
+    let play_e: f64 = 0.0
+    for _ in 0..st.frames(0.1) {
+        let p = bp_play.port(0)
+        bp_play.apply(0, br_p.force(p))
+        let y = bp_play.tick()
+        assert std.f32.is_finite(y)
+        play_e = play_e + (y * y).to_f64()
+    }
+    assert play_e > 1.0e-6
+
+    // describe/configure at lo, nominal, hi all finite.
+    let rows: Vec<ParamDesc> = []
+    bp_play.describe(mut rows)
+    let vals: Vec<f32> = Vec.filled(rows.len(), 0.0)
+    for mode in 0..3 {
+        for i in 0..rows.len() {
+            let d = rows.view_of()[i]
+            vals[i] = if mode == 0 { d.lo } else if mode == 1 { d.nominal } else { d.hi }
+        }
+        bp_play.configure(vals.view_of())
+        bp_play.apply(0, 1.0)
+        assert std.f32.is_finite(bp_play.tick())
+    }
+
+    // Zero heap allocs and zero buffer copies in warm loop.
+    let _ = mb_step_zero_alloc(mut plt)
+    let a0 = std.perf.heap_allocs()
+    let c0 = std.perf.buffer_copies()
+    let s = mb_step_zero_alloc(mut plt)
+    assert std.perf.heap_allocs() - a0 == 0
+    assert std.perf.buffer_copies() - c0 == 0
+    assert std.f32.is_finite(s)
+}

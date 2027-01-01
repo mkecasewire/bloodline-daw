@@ -1,0 +1,109 @@
+/// Action noise of the measured pianos: keys, hammers and dampers coming back to rest, and the pedal
+/// lever. Each knock is a handful of damped case modes. Color, level and rhythm follow 88 recorded
+/// key releases: a dull double thump between 80 and 320 Hz that is gone in a tenth of a second.
+namespace bloodsound
+
+priv const PJ_SLOTS: u64 = 10
+priv const PJ_HZ: [f32; 12] = [78.0, 96.0, 117.0, 143.0, 176.0, 214.0, 262.0, 330.0, 430.0, 590.0, 820.0, 1250.0]
+priv const PJ_DB: [f32; 12] = [-9.0, -4.0, -2.0, 0.0, -1.0, -3.0, -6.0, -11.0, -16.0, -21.0, -27.0, -34.0]
+priv const PJ_T60: [f32; 12] = [0.22, 0.20, 0.18, 0.16, 0.14, 0.12, 0.10, 0.08, 0.06, 0.045, 0.035, 0.025]
+
+/// Ten knocks in flight, each three quads of case modes: state, rotation and the two ears.
+priv struct PianoAction {
+    priv x: [[simd<f32, 4>; 3]; 10]
+    priv y: [[simd<f32, 4>; 3]; 10]
+    priv c: [[simd<f32, 4>; 3]; 10]
+    priv s: [[simd<f32, 4>; 3]; 10]
+    priv l: [[simd<f32, 4>; 3]; 10]
+    priv r: [[simd<f32, 4>; 3]; 10]
+    priv wait: [u64; 10] = [0; 10]   // frames until the knock starts
+    priv left: [u64; 10] = [0; 10]   // frames it still sounds
+    priv age: [u64; 10] = [0; 10]
+    priv next: u64 = 0
+    priv state: u64 = 1
+}
+
+priv fn pj_new() -> PianoAction {
+    let z = [[std.simd.f32x4.splat(0.0); 3]; 10]
+    PianoAction { x: z, y: z, c: z, s: z, l: z, r: z }
+}
+
+priv fn pj_reset(mut a: PianoAction, seed: u64) {
+    let z = std.simd.f32x4.splat(0.0)
+    for i in 0..PJ_SLOTS {
+        a.left[i] = 0; a.wait[i] = 0; a.age[i] = 0
+        for q in 0..3 { a.x[i][q] = z; a.y[i][q] = z }
+    }
+    a.next = 0
+    a.state = seed | 1
+}
+
+/// Level of the action for a `mech_noise` knob: one at its neutral 0.5, silent at (or without) zero.
+@inline
+priv fn pj_gain(mech_noise: f32) -> f32 { if mech_noise > 0.01 { 2.0 * clamp_f32(mech_noise, 0.0, 1.0) } else { 0.0 } }
+
+/// Starts one knock after `delay` frames. `amp` is its peak, `hard` lifts the upper modes (dB per
+/// octave above 200 Hz), `size` scales the pitch of the wood, `width` its spread.
+priv fn pj_knock(mut a: PianoAction, amp: f32, hard: f32, size: f32, width: f32, delay: u64) {
+    if !(amp >= 1.0e-6) { return }
+    let at = a.next
+    for q in 0..3 {
+        let x: [f32; 4] = [0.0; 4]; let y: [f32; 4] = [0.0; 4]
+        let c: [f32; 4] = [0.0; 4]; let s: [f32; 4] = [0.0; 4]
+        let l: [f32; 4] = [0.0; 4]; let r: [f32; 4] = [0.0; 4]
+        for j in 0..4 {
+            let i = 4 * q + j
+            let hz = PJ_HZ[i] * size * (0.92 + 0.16 * pv_unit(mut a.state))
+            let db = PJ_DB[i] + hard * std.num.max(fast_log2_pos(hz / 200.0), 0.0) + 6.0 * (pv_unit(mut a.state) - 0.5)
+            let turn = std.f64.TAU * pv_unit(mut a.state).to_f64()
+            let w = std.f64.TAU * hz.to_f64() / SR_F64
+            let rad = std.f64.exp(-6.907755 / (PJ_T60[i].to_f64() * SR_F64))
+            let g = 0.55 * amp * pv_db(db)
+            x[j] = std.f64.cos(turn).to_f32() * g
+            y[j] = std.f64.sin(turn).to_f32() * g
+            c[j] = (rad * std.f64.cos(w)).to_f32()
+            s[j] = (rad * std.f64.sin(w)).to_f32()
+            let pan = (pv_unit(mut a.state) - 0.5) * width
+            l[j] = 1.0 - pan
+            r[j] = 1.0 + pan
+        }
+        a.x[at][q] = std.simd.f32x4.from_array(x); a.y[at][q] = std.simd.f32x4.from_array(y)
+        a.c[at][q] = std.simd.f32x4.from_array(c); a.s[at][q] = std.simd.f32x4.from_array(s)
+        a.l[at][q] = std.simd.f32x4.from_array(l); a.r[at][q] = std.simd.f32x4.from_array(r)
+    }
+    a.wait[at] = delay
+    a.left[at] = 12000
+    a.age[at] = 0
+    a.next = (at + 1) % PJ_SLOTS
+}
+
+@budget(max_heap_allocs: 0)
+priv fn pj_render(mut a: PianoAction, frames: u64, mut l: [f32; 64], mut r: [f32; 64]) {
+    for z in 0..PJ_SLOTS {
+        if a.left[z] == 0 { continue }
+        if a.wait[z] >= frames { a.wait[z] -= frames; continue }
+        let from = a.wait[z]
+        a.wait[z] = 0
+        let x = a.x[z]; let y = a.y[z]
+        let c = a.c[z]; let s = a.s[z]
+        let near = a.l[z]; let far = a.r[z]
+        let age = a.age[z]
+        for i in from..frames {
+            // Felt and wood never start with an edge: a 3 ms rounded onset.
+            let t = std.num.min(age.to_f32() / 144.0, 1.0)
+            let e = std.simd.f32x4.splat(t * t * (3.0 - 2.0 * t))
+            for q in 0..3 {
+                let o = x[q] * e
+                l[i] = l[i] + std.simd.f32x4.reduce_add(o * near[q])
+                r[i] = r[i] + std.simd.f32x4.reduce_add(o * far[q])
+                let nx = std.simd.f32x4.fma(x[q], c[q], std.simd.f32x4.splat(0.0) - y[q] * s[q])
+                y[q] = std.simd.f32x4.fma(x[q], s[q], y[q] * c[q])
+                x[q] = nx
+            }
+            age += 1
+        }
+        for q in 0..3 { a.x[z][q] = pv_flush4(x[q]); a.y[z][q] = pv_flush4(y[q]) }
+        a.age[z] = age
+        a.left[z] = if a.left[z] > frames - from { a.left[z] - (frames - from) } else { 0 }
+    }
+}

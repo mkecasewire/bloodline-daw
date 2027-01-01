@@ -1,0 +1,498 @@
+/// Unified, fittable physical-modeling parameter record (`DrumPieceParams`) and
+/// normalized `[0, 1]` codec for `DrumKit` v2 and `labs/drum_harness.blood`.
+namespace bloodsound
+
+/// Physical synthesis family used to interpret a [[DrumPieceParams]] record.
+@derive(Copy, Eq, Show)
+pub enum DrumVoiceMode {
+    Shell
+    Snare
+    Cymbal
+    Perc
+    Analog
+    /// Plays the measured table of `DrumPieceParams.hit`.
+    Measured
+}
+
+/// Canonical snake_case identifier for `m`.
+pub fn DrumVoiceMode.name(m: DrumVoiceMode) -> str {
+    match m {
+        .Shell => "shell"
+        .Snare => "snare"
+        .Cymbal => "cymbal"
+        .Perc => "perc"
+        .Analog => "analog"
+        .Measured => "measured"
+    }
+}
+
+/// Parses a `DrumVoiceMode` name, falling back to `fallback` on unknown text.
+pub fn drum_voice_mode_parse(s: str, fallback: DrumVoiceMode) -> DrumVoiceMode {
+    let t = s.trim()
+    if t == "shell" || t == "Shell" { .Shell }
+    else if t == "snare" || t == "Snare" { .Snare }
+    else if t == "cymbal" || t == "Cymbal" { .Cymbal }
+    else if t == "perc" || t == "Perc" { .Perc }
+    else if t == "analog" || t == "Analog" { .Analog }
+    else if t == "measured" || t == "Measured" { .Measured }
+    else { fallback }
+}
+
+/// Number of scalar `f32` axes exposed by the normalized `DrumPieceParams` codec.
+pub const DRUM_PARAM_COUNT: u64 = 41
+
+/// Unified 41-axis physical-modeling recipe for one `DrumPiece` (non-`Copy`, > 64 B).
+@derive(Show)
+pub struct DrumPieceParams {
+    pub mode: DrumVoiceMode = .Shell
+    /// Table played by the `.Measured` mode, chosen when a kit is built.
+    pub hit: HitModel = .None
+    // Resonator / modal structure (0..8)
+    pub f0_hz: f32 = 100.0
+    pub reso_ratio: f32 = 1.5
+    pub mode_stretch: f32 = 1.0
+    pub mode_detune: f32 = 0.008
+    pub mode_gain: f32 = 0.6
+    pub mode_tilt: f32 = -0.6
+    pub shell_hz: f32 = 360.0
+    pub shell_gain: f32 = 0.35
+    pub shell_t60: f32 = 0.25
+    // Two-stage decay & tension-modulation pitch glide (9..14)
+    pub t60_prompt: f32 = 0.16
+    pub t60_tail: f32 = 0.55
+    pub tail_mix: f32 = 0.35
+    pub t60_hi_ratio: f32 = 0.45
+    pub glide_amt: f32 = 0.35
+    pub glide_ms: f32 = 18.0
+    // Hertzian beater / stick-tip / contact excitation (15..19)
+    pub atk_ms: f32 = 0.8
+    pub atk_hz: f32 = 1800.0
+    pub atk_lp_hz: f32 = 5500.0
+    pub atk_gain: f32 = 0.45
+    pub atk_decay_ms: f32 = 8.0
+    // Broadband air-puff / snare-wire / shimmer / granular noise (20..25)
+    pub noise_gain: f32 = 0.25
+    pub noise_hz: f32 = 1200.0
+    pub noise_q: f32 = 0.9
+    pub noise_t60: f32 = 0.12
+    pub noise_tail_mix: f32 = 0.25
+    pub bloom_ms: f32 = 1.0
+    // Dispersive metallic plate FDN / wire-comb / 808 metal & nonlinearity (26..29)
+    pub plate_mix: f32 = 0.0
+    pub plate_size: f32 = 0.75
+    pub plate_damp_hz: f32 = 6000.0
+    pub nonlin: f32 = 0.2
+    // Per-voice 4-stage mic/body contour EQ (30..35)
+    pub hp_hz: f32 = 30.0
+    pub lp_hz: f32 = 14000.0
+    pub eq1_hz: f32 = 280.0
+    pub eq1_db: f32 = 0.0
+    pub eq2_hz: f32 = 3200.0
+    pub eq2_db: f32 = 0.0
+    // Space, velocity morphing, and calibrated mix gain (36..40)
+    pub room_send: f32 = 0.25
+    pub stereo_width: f32 = 0.2
+    pub vel_bright: f32 = 0.55
+    pub vel_dyn_db: f32 = 18.0
+    pub out_gain: f32 = 0.65
+}
+
+
+/// Neutral recipe that plays `hit` as recorded. In this mode `mode_stretch` tunes, `mode_gain` and
+/// `noise_gain` balance ring against noise, `t60_tail` and `noise_t60` scale their decay, `atk_gain`
+/// is the stick and `mode_tilt` tilts around 1 kHz in dB per octave. `vel_dyn_db` is the loudness range
+/// over all velocities, and `out_gain` 1.0 puts a strong hit at -24 dBFS over its first 100 ms.
+pub fn DrumPieceParams.measured(hit: HitModel) -> DrumPieceParams {
+    DrumPieceParams {
+        mode: .Measured, hit, mode_stretch: 1.0, mode_gain: 1.0, mode_tilt: 0.0, t60_tail: 1.0, atk_gain: 1.0,
+        noise_gain: 1.0, noise_t60: 1.0, hp_hz: 20.0, lp_hz: 20000.0, eq1_db: 0.0, eq2_db: 0.0,
+        room_send: 0.0, stereo_width: 1.0, vel_dyn_db: 26.0, out_gain: 1.0,
+    }
+}
+
+/// Returns the number of scalar parameters in [[DrumPieceParams]] (`41`).
+pub fn drum_param_count() -> u64 { DRUM_PARAM_COUNT }
+
+@derive(Copy)
+priv struct DpmAxis { lo: f64, hi: f64, log: bool }
+
+priv fn dpm_axis(i: u64) -> DpmAxis {
+    match i {
+        0 => DpmAxis { lo: 28.0, hi: 1800.0, log: true }
+        1 => DpmAxis { lo: 0.85, hi: 3.4, log: true }
+        2 => DpmAxis { lo: 0.72, hi: 1.40, log: false }
+        3 => DpmAxis { lo: 0.0, hi: 0.06, log: false }
+        4 => DpmAxis { lo: 0.0, hi: 2.5, log: false }
+        5 => DpmAxis { lo: -2.8, hi: 1.6, log: false }
+        6 => DpmAxis { lo: 80.0, hi: 6000.0, log: true }
+        7 => DpmAxis { lo: 0.0, hi: 2.5, log: false }
+        8 => DpmAxis { lo: 0.01, hi: 5.0, log: true }
+        9 => DpmAxis { lo: 0.01, hi: 3.0, log: true }
+        10 => DpmAxis { lo: 0.025, hi: 7.0, log: true }
+        11 => DpmAxis { lo: 0.0, hi: 1.0, log: false }
+        12 => DpmAxis { lo: 0.05, hi: 1.8, log: true }
+        13 => DpmAxis { lo: 0.0, hi: 3.8, log: false }
+        14 => DpmAxis { lo: 2.0, hi: 120.0, log: true }
+        15 => DpmAxis { lo: 0.15, hi: 60.0, log: true }
+        16 => DpmAxis { lo: 100.0, hi: 12000.0, log: true }
+        17 => DpmAxis { lo: 350.0, hi: 19000.0, log: true }
+        18 => DpmAxis { lo: 0.0, hi: 3.0, log: false }
+        19 => DpmAxis { lo: 0.8, hi: 100.0, log: true }
+        20 => DpmAxis { lo: 0.0, hi: 3.0, log: false }
+        21 => DpmAxis { lo: 90.0, hi: 11000.0, log: true }
+        22 => DpmAxis { lo: 0.25, hi: 6.5, log: true }
+        23 => DpmAxis { lo: 0.01, hi: 3.5, log: true }
+        24 => DpmAxis { lo: 0.0, hi: 1.0, log: false }
+        25 => DpmAxis { lo: 0.0, hi: 110.0, log: false }
+        26 => DpmAxis { lo: 0.0, hi: 3.0, log: false }
+        27 => DpmAxis { lo: 0.28, hi: 1.35, log: false }
+        28 => DpmAxis { lo: 500.0, hi: 17000.0, log: true }
+        29 => DpmAxis { lo: 0.0, hi: 1.0, log: false }
+        30 => DpmAxis { lo: 20.0, hi: 2800.0, log: true }
+        31 => DpmAxis { lo: 700.0, hi: 20000.0, log: true }
+        32 => DpmAxis { lo: 55.0, hi: 1800.0, log: true }
+        33 => DpmAxis { lo: -14.0, hi: 14.0, log: false }
+        34 => DpmAxis { lo: 600.0, hi: 13000.0, log: true }
+        35 => DpmAxis { lo: -14.0, hi: 14.0, log: false }
+        36 => DpmAxis { lo: 0.0, hi: 1.0, log: false }
+        37 => DpmAxis { lo: 0.0, hi: 1.0, log: false }
+        38 => DpmAxis { lo: 0.0, hi: 1.0, log: false }
+        39 => DpmAxis { lo: 4.0, hi: 28.0, log: false }
+        _ => DpmAxis { lo: 0.01, hi: 8.0, log: true }
+    }
+}
+
+/// Canonical field name for parameter index `i` (`0..DRUM_PARAM_COUNT`).
+pub fn drum_param_name(i: u64) -> str {
+    match i {
+        0 => "f0_hz"
+        1 => "reso_ratio"
+        2 => "mode_stretch"
+        3 => "mode_detune"
+        4 => "mode_gain"
+        5 => "mode_tilt"
+        6 => "shell_hz"
+        7 => "shell_gain"
+        8 => "shell_t60"
+        9 => "t60_prompt"
+        10 => "t60_tail"
+        11 => "tail_mix"
+        12 => "t60_hi_ratio"
+        13 => "glide_amt"
+        14 => "glide_ms"
+        15 => "atk_ms"
+        16 => "atk_hz"
+        17 => "atk_lp_hz"
+        18 => "atk_gain"
+        19 => "atk_decay_ms"
+        20 => "noise_gain"
+        21 => "noise_hz"
+        22 => "noise_q"
+        23 => "noise_t60"
+        24 => "noise_tail_mix"
+        25 => "bloom_ms"
+        26 => "plate_mix"
+        27 => "plate_size"
+        28 => "plate_damp_hz"
+        29 => "nonlin"
+        30 => "hp_hz"
+        31 => "lp_hz"
+        32 => "eq1_hz"
+        33 => "eq1_db"
+        34 => "eq2_hz"
+        35 => "eq2_db"
+        36 => "room_send"
+        37 => "stereo_width"
+        38 => "vel_bright"
+        39 => "vel_dyn_db"
+        _ => "out_gain"
+    }
+}
+
+priv fn dpm_get(p: DrumPieceParams, i: u64) -> f32 {
+    match i {
+        0 => p.f0_hz
+        1 => p.reso_ratio
+        2 => p.mode_stretch
+        3 => p.mode_detune
+        4 => p.mode_gain
+        5 => p.mode_tilt
+        6 => p.shell_hz
+        7 => p.shell_gain
+        8 => p.shell_t60
+        9 => p.t60_prompt
+        10 => p.t60_tail
+        11 => p.tail_mix
+        12 => p.t60_hi_ratio
+        13 => p.glide_amt
+        14 => p.glide_ms
+        15 => p.atk_ms
+        16 => p.atk_hz
+        17 => p.atk_lp_hz
+        18 => p.atk_gain
+        19 => p.atk_decay_ms
+        20 => p.noise_gain
+        21 => p.noise_hz
+        22 => p.noise_q
+        23 => p.noise_t60
+        24 => p.noise_tail_mix
+        25 => p.bloom_ms
+        26 => p.plate_mix
+        27 => p.plate_size
+        28 => p.plate_damp_hz
+        29 => p.nonlin
+        30 => p.hp_hz
+        31 => p.lp_hz
+        32 => p.eq1_hz
+        33 => p.eq1_db
+        34 => p.eq2_hz
+        35 => p.eq2_db
+        36 => p.room_send
+        37 => p.stereo_width
+        38 => p.vel_bright
+        39 => p.vel_dyn_db
+        _ => p.out_gain
+    }
+}
+
+priv fn dpm_set(mut p: DrumPieceParams, i: u64, v: f32) {
+    match i {
+        0 => { p.f0_hz = v }
+        1 => { p.reso_ratio = v }
+        2 => { p.mode_stretch = v }
+        3 => { p.mode_detune = v }
+        4 => { p.mode_gain = v }
+        5 => { p.mode_tilt = v }
+        6 => { p.shell_hz = v }
+        7 => { p.shell_gain = v }
+        8 => { p.shell_t60 = v }
+        9 => { p.t60_prompt = v }
+        10 => { p.t60_tail = v }
+        11 => { p.tail_mix = v }
+        12 => { p.t60_hi_ratio = v }
+        13 => { p.glide_amt = v }
+        14 => { p.glide_ms = v }
+        15 => { p.atk_ms = v }
+        16 => { p.atk_hz = v }
+        17 => { p.atk_lp_hz = v }
+        18 => { p.atk_gain = v }
+        19 => { p.atk_decay_ms = v }
+        20 => { p.noise_gain = v }
+        21 => { p.noise_hz = v }
+        22 => { p.noise_q = v }
+        23 => { p.noise_t60 = v }
+        24 => { p.noise_tail_mix = v }
+        25 => { p.bloom_ms = v }
+        26 => { p.plate_mix = v }
+        27 => { p.plate_size = v }
+        28 => { p.plate_damp_hz = v }
+        29 => { p.nonlin = v }
+        30 => { p.hp_hz = v }
+        31 => { p.lp_hz = v }
+        32 => { p.eq1_hz = v }
+        33 => { p.eq1_db = v }
+        34 => { p.eq2_hz = v }
+        35 => { p.eq2_db = v }
+        36 => { p.room_send = v }
+        37 => { p.stereo_width = v }
+        38 => { p.vel_bright = v }
+        39 => { p.vel_dyn_db = v }
+        _ => { p.out_gain = v }
+    }
+}
+
+@inline
+priv fn dpm_encode(ax: DpmAxis, val: f32) -> f32 {
+    let x = if std.f32.is_finite(val) { clamp_f64(val.to_f64(), ax.lo, ax.hi) } else { ax.lo }
+    let u = if ax.log {
+        std.f64.ln(x / ax.lo) / std.f64.ln(ax.hi / ax.lo)
+    } else {
+        (x - ax.lo) / (ax.hi - ax.lo)
+    }
+    clamp_f64(u, 0.0, 1.0).to_f32()
+}
+
+@inline
+priv fn dpm_decode(ax: DpmAxis, u_raw: f32) -> f32 {
+    let u = if std.f32.is_finite(u_raw) { clamp_f64(u_raw.to_f64(), 0.0, 1.0) } else { 0.5 }
+    let x = if ax.log {
+        ax.lo * std.f64.exp(u * std.f64.ln(ax.hi / ax.lo))
+    } else {
+        ax.lo + u * (ax.hi - ax.lo)
+    }
+    clamp_f64(x, ax.lo, ax.hi).to_f32()
+}
+
+/// Encodes `p` into a `DRUM_PARAM_COUNT`-element normalized `[0, 1]` vector.
+pub fn drum_params_to_norm(p: DrumPieceParams) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(DRUM_PARAM_COUNT)
+    for i in 0..DRUM_PARAM_COUNT {
+        out.push(dpm_encode(dpm_axis(i), dpm_get(p, i)))
+    }
+    out
+}
+
+/// Decodes a normalized `[0, 1]` slice into a clamped, finite [[DrumPieceParams]].
+pub fn drum_params_from_norm(mode: DrumVoiceMode, norm: [f32]) -> DrumPieceParams {
+    let p = DrumPieceParams { mode }
+    for i in 0..DRUM_PARAM_COUNT {
+        let u = if i < norm.len() { norm[i] } else { dpm_encode(dpm_axis(i), dpm_get(p, i)) }
+        dpm_set(mut p, i, dpm_decode(dpm_axis(i), u))
+    }
+    p
+}
+
+/// Interpolates smoothly between `a` and `b` in normalized (log-frequency/time) space.
+pub fn drum_params_lerp(a: DrumPieceParams, b: DrumPieceParams, t: f32) -> DrumPieceParams {
+    let u = clamp_f32(t, 0.0, 1.0)
+    let na = drum_params_to_norm(a)
+    let nb = drum_params_to_norm(b)
+    let out: Vec<f32> = Vec.with_capacity(DRUM_PARAM_COUNT)
+    for i in 0..DRUM_PARAM_COUNT {
+        out.push(na[i] + (nb[i] - na[i]) * u)
+    }
+    let p = drum_params_from_norm(a.mode, out.view_of())
+    p.hit = a.hit
+    p
+}
+
+/// Serializes `p` as `key=value` lines for `drum_harness` `.params` files.
+pub fn drum_params_to_text(p: DrumPieceParams) -> str {
+    let out = "mode=${p.mode.name()}\nhit=${p.hit.name()}\n"
+    for i in 0..DRUM_PARAM_COUNT {
+        out.push("${drum_param_name(i)}=${fmt_fixed(dpm_get(p, i), 5u32)}\n")
+    }
+    out
+}
+
+/// Parses `key=value` lines produced by [[drum_params_to_text]] on top of `fallback`.
+pub fn drum_params_from_text(text: str, fallback: DrumPieceParams) -> DrumPieceParams {
+    let p = fallback.clone()
+    let lines = text.split("\n")
+    for li in 0..lines.len() {
+        let ln = lines[li].trim()
+        if ln.is_empty() || ln.starts_with("#") { continue }
+        let eq = ln.find("=") catch { NotFound { .. } => continue }
+        let k = ln[0..eq].trim()
+        let v = ln[(eq + 1)..ln.len()].trim()
+        if k == "mode" {
+            p.mode = drum_voice_mode_parse(v, p.mode)
+            continue
+        }
+        if k == "hit" {
+            if v == "none" || v == "None" {
+                p.hit = .None
+            } else {
+                let m = hit_model(v)
+                if m != .None { p.hit = m }
+            }
+            continue
+        }
+        let num = std.num.parse_f64(v) catch { std.Malformed { .. } => continue }
+        if !std.f64.is_finite(num) { continue }
+        for i in 0..DRUM_PARAM_COUNT {
+            if drum_param_name(i) == k {
+                let ax = dpm_axis(i)
+                dpm_set(mut p, i, clamp_f64(num, ax.lo, ax.hi).to_f32())
+                break
+            }
+        }
+    }
+    p
+}
+
+priv fn dpm_mode_lit(m: DrumVoiceMode) -> str {
+    match m {
+        .Shell => ".Shell"
+        .Snare => ".Snare"
+        .Cymbal => ".Cymbal"
+        .Perc => ".Perc"
+        .Analog => ".Analog"
+        .Measured => ".Measured"
+    }
+}
+
+priv fn dpm_fmt_val(i: u64, v: f32) -> str {
+    let d: u32 = if v.abs() >= 100.0 { 2u32 } else if i == 3 || v.abs() < 1.0 { 4u32 } else { 3u32 }
+    fmt_fixed(v, d)
+}
+
+/// Emits a compact, readable Blood `DrumPieceParams { ... }` struct literal.
+pub fn drum_params_to_blood_literal(p: DrumPieceParams) -> str {
+    let out = "DrumPieceParams {\n    mode: ${dpm_mode_lit(p.mode)},\n"
+    if p.hit != .None { out.push("    hit: hit_model(\"${p.hit.name()}\"),\n") }
+    let i: u64 = 0
+    while i < DRUM_PARAM_COUNT {
+        out.push("    ")
+        let end = std.num.min(i + 5, DRUM_PARAM_COUNT)
+        for j in i..end {
+            out.push("${drum_param_name(j)}: ${dpm_fmt_val(j, dpm_get(p, j))},")
+            if j + 1 < end { out.push(" ") }
+        }
+        out.push("\n")
+        i = end
+    }
+    out.push("}")
+    out
+}
+
+/// Returns the baked [[DrumPieceParams]] for `(style, piece)`.
+pub fn drum_piece_params(style: DrumKitStyle, piece: DrumPiece) -> DrumPieceParams {
+    match style {
+        .StudioTight => dbk_studio_tight(piece)
+        .JazzBrush => dbk_jazz_brush(piece)
+        .JazzStick => dbk_jazz_stick(piece)
+        .Cinematic => dbk_cinematic(piece)
+        .PunchyFunk => dbk_punchy_funk(piece)
+        .Electronic => dba_electronic(piece)
+        .HyperTight => dbk_hyper_tight(piece)
+        .Orchestral => dbp_orchestral(piece)
+        .ChamberFolk => dbp_chamber_folk(piece)
+    }
+}
+
+/// Sanitizes any user-supplied `DrumPieceParams` into valid finite bounds (zero-alloc).
+@budget(max_heap_allocs: 0)
+priv fn dpm_sanitize(p: DrumPieceParams) -> DrumPieceParams {
+    let out = p.clone()
+    for i in 0..DRUM_PARAM_COUNT {
+        let ax = dpm_axis(i)
+        let v = dpm_get(out, i)
+        let c = if std.f32.is_finite(v) { clamp_f64(v.to_f64(), ax.lo, ax.hi) } else { ax.lo }
+        dpm_set(mut out, i, c.to_f32())
+    }
+    out
+}
+
+test "synth.drum_params: norm and text round-trip across all 9 styles and 41 pieces" {
+    assert drum_param_count() == 41
+    let styles = drum_kit_styles_all()
+    let pieces = drum_pieces_all()
+    for si in 0..styles.len() {
+        for pi in 0..pieces.len() {
+            let p = drum_piece_params(styles[si], pieces[pi])
+            let n = drum_params_to_norm(p)
+            assert n.len() == DRUM_PARAM_COUNT
+            for k in 0..DRUM_PARAM_COUNT {
+                assert n[k] >= 0.0 && n[k] <= 1.0
+            }
+            let rt = drum_params_from_norm(p.mode, n.view_of())
+            let n2 = drum_params_to_norm(rt)
+            for k in 0..DRUM_PARAM_COUNT {
+                assert (n[k] - n2[k]).abs() < 1.0e-5
+            }
+        }
+    }
+    let sample = drum_piece_params(.StudioTight, .Snare)
+    let txt = drum_params_to_text(sample)
+    let back = drum_params_from_text(txt, DrumPieceParams {})
+    assert back.mode == sample.mode
+    assert (back.f0_hz - sample.f0_hz).abs() < 0.01
+    assert (back.eq1_db - sample.eq1_db).abs() < 0.001
+    assert drum_voice_mode_parse("Measured", .Shell) == .Measured
+    assert drum_params_from_text("hit=no_such_model\n", sample).hit == sample.hit
+    assert drum_params_from_text("hit=none\n", sample).hit == .None
+    assert drum_params_from_text("hit=None\n", sample).hit == .None
+    let lit = drum_params_to_blood_literal(sample)
+    assert lit.starts_with("DrumPieceParams {") && lit.contains("out_gain:")
+}

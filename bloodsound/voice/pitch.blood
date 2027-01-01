@@ -1,0 +1,700 @@
+/// Rate-aware pitch tracking (FFT-accelerated YIN + CMNDF, Viterbi DP, odd/even harmonic
+/// octave check, and original-rate parabolic refinement) and glottal pitch-mark placement
+/// (`namespace sounds`, `caps: []`).
+namespace bloodsound
+
+priv const VP_MAX_DIPS: u64 = 5
+priv const VP_STATES: u64 = 6
+priv const VP_INF: f64 = 1.0e12
+priv const VP_OCT_BIAS: f64 = 0.02
+priv const VP_JUMP_COST: f64 = 0.35
+priv const VP_SWITCH_COST: f64 = 0.14
+priv const VP_ABS_GATE_DB: f32 = -75.0
+
+/// Configuration for `track_pitch` (16 bytes, `Copy`).
+@derive(Copy, Eq, Show)
+pub struct PitchSpec {
+    pub min_hz: f32 = 60.0
+    pub max_hz: f32 = 1100.0
+    pub hop_ms: f32 = 5.0
+    pub voiced_max: f32 = 0.45
+}
+
+@inline
+priv fn vp_sample_at(x: [f32], idx: i64) -> f32 {
+    if idx < 0 || idx >= x.len().to_i64() { 0.0 } else { x[idx.to_u64()] }
+}
+
+priv fn vp_decimate(x: [f32], sr: SampleRate) -> (Vec<f32>, u64) {
+    let hz = sr.hz()
+    let dec: u64 = if hz >= 160000.0 { 8 }
+        else if hz >= 80000.0 { 4 }
+        else if hz >= 40000.0 { 2 }
+        else { 1 }
+    if dec == 1 {
+        let out: Vec<f32> = Vec.filled(x.len(), 0.0)
+        for i in 0..x.len() { out[i] = x[i] }
+        return (out, 1)
+    }
+    let dec_sr = hz / dec.to_f64()
+    let lp = filtfilt_lp(x, sr, (0.42 * dec_sr).to_f32(), 4u32)
+    let m = (lp.len() + dec - 1) / dec
+    let out: Vec<f32> = Vec.filled(m, 0.0)
+    for i in 0..m { out[i] = lp[i * dec] }
+    (out, dec)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn vp_yin_cmndf(
+    xd: [f32],
+    t0: i64,
+    w: u64,
+    max_lag_p1: u64,
+    plan: FftPlan,
+    mut are: Vec<f32>,
+    mut aim: Vec<f32>,
+    mut bre: Vec<f32>,
+    mut bim: Vec<f32>,
+    mut psq: Vec<f64>,
+    mut cmndf: Vec<f32>,
+) -> f32 {
+    let nf = plan.n
+    let span = w + max_lag_p1
+    psq[0] = 0.0
+    for j in 0..span {
+        let s = vp_sample_at(xd, t0 + j.to_i64())
+        bre[j] = s
+        bim[j] = 0.0
+        are[j] = if j < w { s } else { 0.0 }
+        aim[j] = 0.0
+        let sd = s.to_f64()
+        psq[j + 1] = psq[j] + sd * sd
+    }
+    for j in span..nf {
+        are[j] = 0.0; aim[j] = 0.0; bre[j] = 0.0; bim[j] = 0.0
+    }
+    let ea = psq[w]
+    let mean_sq = ea / w.to_f64()
+    let lvl_db = if mean_sq > 1.0e-12 { (10.0 * std.f64.log10(mean_sq)).to_f32() } else { -120.0 }
+    if !(ea > 1.0e-16) {
+        for tau in 0..=max_lag_p1 { cmndf[tau] = 1.0 }
+        return lvl_db
+    }
+    plan.exec(mut are, mut aim)
+    plan.exec(mut bre, mut bim)
+    // Cross-correlation r[tau] = IFFT(conj(A) * B)[tau] = sum_{j=0}^{w-1} a[j] * b[j+tau].
+    for k in 0..nf {
+        let ar = are[k]; let ai = aim[k]
+        let br = bre[k]; let bi = bim[k]
+        are[k] = ar * br + ai * bi
+        aim[k] = ar * bi - ai * br
+    }
+    plan.exec_inv(mut are, mut aim)
+    cmndf[0] = 1.0
+    let run: f64 = 0.0
+    for tau in 1..=max_lag_p1 {
+        let eb = psq[tau + w] - psq[tau]
+        let raw = ea + eb - 2.0 * are[tau].to_f64()
+        let d = if raw > 0.0 { raw } else { 0.0 }
+        run += d
+        let c = if run > 1.0e-18 { d * tau.to_f64() / run } else { 1.0 }
+        cmndf[tau] = clamp_f64(c, 0.0, 2.0).to_f32()
+    }
+    lvl_db
+}
+
+@budget(max_heap_allocs: 0)
+priv fn vp_pick_dips(
+    cmndf: [f32],
+    min_lag: u64,
+    max_lag: u64,
+    dec_sr: f64,
+    row: u64,
+    mut cand_hz: Vec<f32>,
+    mut cand_dip: Vec<f32>,
+) -> f32 {
+    let scores: [f64; 5] = [VP_INF, VP_INF, VP_INF, VP_INF, VP_INF]
+    let best_dip: f32 = 1.0
+    let min_lf = min_lag.to_f64()
+    for tau in min_lag..=max_lag {
+        let y0 = cmndf[tau - 1].to_f64()
+        let y1 = cmndf[tau].to_f64()
+        let y2 = cmndf[tau + 1].to_f64()
+        if y1 <= y0 && y1 <= y2 && (y1 < y0 || y1 < y2) {
+            let denom = y0 - 2.0 * y1 + y2
+            let delta = if denom > 1.0e-12 { clamp_f64(0.5 * (y0 - y2) / denom, -0.5, 0.5) } else { 0.0 }
+            let tref = tau.to_f64() + delta
+            let vref = clamp_f64(y1 - 0.25 * (y0 - y2) * delta, 0.0, 1.0)
+            let vf = vref.to_f32()
+            if vf < best_dip { best_dip = vf }
+            // Bias slightly toward shorter lags so the true period is never evicted by 5 multiples.
+            let sc = vref + VP_OCT_BIAS * std.f64.log2(tref / min_lf)
+            if sc < scores[VP_MAX_DIPS - 1] {
+                let pos = VP_MAX_DIPS - 1
+                while pos > 0 && sc < scores[pos - 1] {
+                    scores[pos] = scores[pos - 1]
+                    cand_hz[row + pos] = cand_hz[row + pos - 1]
+                    cand_dip[row + pos] = cand_dip[row + pos - 1]
+                    pos -= 1
+                }
+                scores[pos] = sc
+                cand_hz[row + pos] = (dec_sr / tref).to_f32()
+                cand_dip[row + pos] = vf
+            }
+        }
+    }
+    best_dip
+}
+
+priv fn vp_viterbi(
+    n_frames: u64,
+    cand_hz: [f32],
+    cand_dip: [f32],
+    best_dips: [f32],
+    level_db: [f32],
+    gate_db: f32,
+    min_hz: f64,
+    max_hz: f64,
+    hop_ms: f64,
+    voiced_max: f32,
+    mut out_hz: Vec<f32>,
+    mut out_dip: Vec<f32>,
+) {
+    let jump_w = VP_JUMP_COST * clamp_f64(10.0 / hop_ms, 0.25, 4.0)
+    let span_oct = std.f64.log2(max_hz / min_hz)
+    let uv_emit_base = voiced_max.to_f64() + VP_OCT_BIAS * span_oct
+    let back: Vec<u8> = Vec.filled(n_frames * VP_STATES, 5u8)
+    let prev_cost: [f64; 6] = [VP_INF, VP_INF, VP_INF, VP_INF, VP_INF, 0.0]
+    let cur_cost: [f64; 6] = [VP_INF, VP_INF, VP_INF, VP_INF, VP_INF, VP_INF]
+    let prev_log: [f64; 5] = [0.0, 0.0, 0.0, 0.0, 0.0]
+    let cur_log: [f64; 5] = [0.0, 0.0, 0.0, 0.0, 0.0]
+    let log_max = std.f64.log2(max_hz)
+
+    for f in 0..n_frames {
+        let row = f * VP_MAX_DIPS
+        let brow = f * VP_STATES
+        let gated = level_db[f] < gate_db || best_dips[f] > voiced_max
+        let emit: [f64; 6] = [VP_INF, VP_INF, VP_INF, VP_INF, VP_INF, 0.0]
+        let any_v = false
+        if !gated {
+            for c in 0..VP_MAX_DIPS {
+                let hz = cand_hz[row + c]
+                let dip = cand_dip[row + c]
+                if hz > 0.0 && dip <= voiced_max {
+                    let lh = std.f64.log2(hz.to_f64())
+                    cur_log[c] = lh
+                    let down_oct = if log_max > lh { log_max - lh } else { 0.0 }
+                    emit[c] = dip.to_f64() + VP_OCT_BIAS * down_oct
+                    any_v = true
+                }
+            }
+        }
+        emit[VP_MAX_DIPS] = if any_v { uv_emit_base } else { 0.0 }
+
+        if f == 0 {
+            for s in 0..VP_STATES { cur_cost[s] = emit[s]; back[s] = 5u8 }
+        } else {
+            for s1 in 0..VP_STATES {
+                let e1 = emit[s1]
+                if e1 >= VP_INF * 0.5 {
+                    cur_cost[s1] = VP_INF
+                    back[brow + s1] = 5u8
+                } else {
+                    let best = VP_INF
+                    let best_s: u8 = 5u8
+                    for s0 in 0..VP_STATES {
+                        let pc = prev_cost[s0]
+                        if pc < VP_INF * 0.5 {
+                            let tr = if s0 == VP_MAX_DIPS && s1 == VP_MAX_DIPS { 0.0 }
+                                else if s0 == VP_MAX_DIPS || s1 == VP_MAX_DIPS { VP_SWITCH_COST }
+                                else { jump_w * (cur_log[s1] - prev_log[s0]).abs() }
+                            let tot = pc + tr
+                            if tot < best { best = tot; best_s = s0.to_u8() }
+                        }
+                    }
+                    cur_cost[s1] = best + e1
+                    back[brow + s1] = best_s
+                }
+            }
+        }
+        for s in 0..VP_STATES { prev_cost[s] = cur_cost[s] }
+        for c in 0..VP_MAX_DIPS { prev_log[c] = cur_log[c] }
+    }
+
+    let state: u64 = VP_MAX_DIPS
+    let best_end = VP_INF
+    for s in 0..VP_STATES {
+        if prev_cost[s] < best_end { best_end = prev_cost[s]; state = s }
+    }
+    let idx = n_frames
+    while idx > 0 {
+        idx -= 1
+        if state < VP_MAX_DIPS {
+            let row = idx * VP_MAX_DIPS
+            out_hz[idx] = cand_hz[row + state]
+            out_dip[idx] = cand_dip[row + state]
+        } else {
+            out_hz[idx] = 0.0
+            out_dip[idx] = best_dips[idx]
+        }
+        state = back[idx * VP_STATES + state].to_u64()
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn vp_harmonic_power(x: [f32], center: i64, w: u64, freq_hz: f64, sr_hz: f64) -> f64 {
+    let t0 = center - (w / 2).to_i64()
+    let wf = w.to_f64()
+    let omega = std.f64.TAU * freq_hz / sr_hz
+    let win_step = std.f64.TAU / wf
+    let re: f64 = 0.0
+    let im: f64 = 0.0
+    for j in 0..w {
+        let s = vp_sample_at(x, t0 + j.to_i64()).to_f64()
+        let jf = j.to_f64()
+        let hn = 0.5 - 0.5 * std.f64.cos(jf * win_step)
+        let (sn, cs) = std.f64.sin_cos(jf * omega)
+        let sw = s * hn
+        re += sw * cs
+        im -= sw * sn
+    }
+    let inv = 2.0 / wf
+    (re * re + im * im) * inv * inv
+}
+
+priv fn vp_octave_check(x: [f32], sr_hz: f64, hop: u64, max_hz: f64, mut f0_hz: Vec<f32>) {
+    let nf = f0_hz.len()
+    let nyq = 0.45 * sr_hz
+    let f: u64 = 0
+    while f < nf {
+        if !(f0_hz[f] > 0.0) { f += 1; continue }
+        let r0 = f
+        while f < nf && f0_hz[f] > 0.0 { f += 1 }
+        let r1 = f
+        let rlen = r1 - r0
+        let probes: u64 = if rlen < 12 { rlen } else { 12 }
+        let odd_sum: f64 = 0.0
+        let even_sum: f64 = 0.0
+        let odd_cnt: u64 = 0
+        let even_cnt: u64 = 0
+        for p in 0..probes {
+            let fi = r0 + (p * rlen + rlen / 2) / probes
+            let idx = if fi < r1 { fi } else { r1 - 1 }
+            let f0 = f0_hz[idx].to_f64()
+            if !(f0 > 0.0) || 2.0 * f0 > max_hz { continue }
+            let w_raw = std.f64.round(4.0 * sr_hz / f0).to_u64()
+            let w = if w_raw < 256 { 256 } else if w_raw > 4096 { 4096 } else { w_raw }
+            let center = (idx * hop).to_i64()
+            for h in 1..=6 {
+                let fh = f0 * h.to_f64()
+                if fh < nyq {
+                    let pw = vp_harmonic_power(x, center, w, fh, sr_hz)
+                    if (h & 1) == 1 { odd_sum += pw; odd_cnt += 1 }
+                    else { even_sum += pw; even_cnt += 1 }
+                }
+            }
+        }
+        if odd_cnt > 0 && even_cnt > 0 {
+            let odd_avg = odd_sum / odd_cnt.to_f64()
+            let even_avg = even_sum / even_cnt.to_f64()
+            if even_avg > 1.0e-12 {
+                let ratio_db = 10.0 * std.f64.log10((if odd_avg > 1.0e-24 { odd_avg } else { 1.0e-24 }) / even_avg)
+                if ratio_db < -20.0 {
+                    for i in r0..r1 {
+                        let dbl = f0_hz[i].to_f64() * 2.0
+                        if dbl <= max_hz { f0_hz[i] = dbl.to_f32() }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn vp_nsdf_diff(x: [f32], center: i64, w: u64, tau: u64) -> f64 {
+    let t0 = center - ((w + tau) / 2).to_i64()
+    let n = x.len().to_i64()
+    let ti = tau.to_i64()
+    let j0 = if t0 < 0 { -t0 } else { 0 }
+    let j1_raw = w.to_i64()
+    let j1_cap = n - t0 - ti
+    let j1 = if j1_cap < j1_raw { j1_cap } else { j1_raw }
+    if j1 <= j0 + 4 { return 1.0 }
+    let diff: f64 = 0.0
+    let energy: f64 = 0.0
+    let j = j0
+    while j < j1 {
+        let a = x[(t0 + j).to_u64()].to_f64()
+        let b = x[(t0 + j + ti).to_u64()].to_f64()
+        let d = a - b
+        diff += d * d
+        energy += a * a + b * b
+        j += 1
+    }
+    if energy > 1.0e-18 { diff / energy } else { 1.0 }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn vp_refine_frame(x: [f32], center: i64, f0: f32, sr_hz: f64, min_hz: f64, max_hz: f64) -> f32 {
+    let tau0 = sr_hz / f0.to_f64()
+    let lo_f = tau0 * 0.97
+    let hi_f = tau0 * 1.03
+    let lo_i = std.f64.floor(lo_f).to_i64() - 1
+    let lo: u64 = if lo_i < 2 { 2 } else { lo_i.to_u64() }
+    let hi: u64 = std.f64.ceil(hi_f).to_u64() + 1
+    if hi <= lo + 2 { return f0 }
+    let w_min = std.f64.round(0.006 * sr_hz).to_u64()
+    let w_max = std.f64.round(0.024 * sr_hz).to_u64()
+    let w_raw = std.f64.round(3.0 * tau0).to_u64()
+    let w0 = if w_raw < w_min { w_min } else if w_raw > w_max { w_max } else { w_raw }
+    let w = if w0 < 32 { 32 } else { w0 }
+
+    let best_tau = lo + 1
+    let best_val = VP_INF
+    let prev2 = vp_nsdf_diff(x, center, w, lo)
+    let prev1 = vp_nsdf_diff(x, center, w, lo + 1)
+    let best_y0 = prev2
+    let best_y2 = 1.0
+    for tau in (lo + 2)..=hi {
+        let cur = vp_nsdf_diff(x, center, w, tau)
+        let mid = tau - 1
+        if prev1 < best_val {
+            best_val = prev1
+            best_tau = mid
+            best_y0 = prev2
+            best_y2 = cur
+        }
+        prev2 = prev1
+        prev1 = cur
+    }
+    let denom = best_y0 - 2.0 * best_val + best_y2
+    let delta = if denom > 1.0e-12 && best_val <= best_y0 && best_val <= best_y2 {
+        clamp_f64(0.5 * (best_y0 - best_y2) / denom, -0.5, 0.5)
+    } else {
+        0.0
+    }
+    let tref = clamp_f64(best_tau.to_f64() + delta, lo_f, hi_f)
+    clamp_f64(sr_hz / tref, min_hz, max_hz).to_f32()
+}
+
+/// Tracks fundamental frequency, voicing confidence, and frame RMS level (dBFS) on mono `x`.
+///
+/// Frame `i` is centered at sample `i * hop` (matching `PitchTrack.hz_at`). Unvoiced frames
+/// carry `f0_hz == 0.0`; `f0_hz`, `conf`, and `level_db` always have identical length.
+pub fn track_pitch(x: [f32], sr: SampleRate, spec: PitchSpec) -> PitchTrack {
+    let sr_hz = sr.hz()
+    let hop_ms_in = if std.f32.is_finite(spec.hop_ms) { spec.hop_ms } else { 5.0 }
+    let hop_ms = clamp_f32(hop_ms_in, 1.0, 50.0).to_f64()
+    let hop_raw = std.f64.round(sr_hz * hop_ms * 0.001).to_u64()
+    let hop: u64 = if hop_raw < 1 { 1 } else { hop_raw }
+    let sr_u32 = sr.hz_u32()
+    if x.len() == 0 { return PitchTrack.empty(sr_u32, hop.to_u32()) }
+
+    let min_in = if std.f32.is_finite(spec.min_hz) { spec.min_hz.to_f64() } else { 60.0 }
+    let max_in = if std.f32.is_finite(spec.max_hz) { spec.max_hz.to_f64() } else { 1100.0 }
+    let min_hz = clamp_f64(min_in, 30.0, 0.25 * sr_hz)
+    let max_hz = clamp_f64(max_in, min_hz + 10.0, 0.40 * sr_hz)
+    let vm_in = if std.f32.is_finite(spec.voiced_max) { spec.voiced_max } else { 0.45 }
+    let voiced_max = clamp_f32(vm_in, 0.05, 0.95)
+
+    let clean = sanitize_mono(x)
+    let n = clean.len()
+    let n_frames = (n - 1) / hop + 1
+    let (xd, dec) = vp_decimate(clean.view_of(), sr)
+    let dec_sr = sr_hz / dec.to_f64()
+
+    let min_lag_raw = std.f64.floor(dec_sr / max_hz).to_u64()
+    let min_lag: u64 = if min_lag_raw < 2 { 2 } else { min_lag_raw }
+    let max_lag_raw = std.f64.ceil(dec_sr / min_hz).to_u64()
+    let max_lag: u64 = if max_lag_raw < min_lag + 2 { min_lag + 2 } else { max_lag_raw }
+    let max_lag_p1 = max_lag + 1
+    // ~1024-sample total analysis span at ~24 kHz (w >= max_lag, w + max_lag >= 2 * max_lag).
+    let w_base: u64 = if max_lag < 512 { 624 } else { max_lag }
+    let w: u64 = if w_base < max_lag { max_lag } else { w_base }
+    let n_fft = fft_next_pow2(if w + max_lag_p1 < 2048 { 2048 } else { w + max_lag_p1 + 1 })
+
+    let plan = FftPlan.new(n_fft)
+    let are: Vec<f32> = Vec.filled(n_fft, 0.0)
+    let aim: Vec<f32> = Vec.filled(n_fft, 0.0)
+    let bre: Vec<f32> = Vec.filled(n_fft, 0.0)
+    let bim: Vec<f32> = Vec.filled(n_fft, 0.0)
+    let psq: Vec<f64> = Vec.filled(w + max_lag_p1 + 1, 0.0)
+    let cmndf: Vec<f32> = Vec.filled(max_lag_p1 + 1, 1.0)
+
+    let cand_hz: Vec<f32> = Vec.filled(n_frames * VP_MAX_DIPS, 0.0)
+    let cand_dip: Vec<f32> = Vec.filled(n_frames * VP_MAX_DIPS, 1.0)
+    let best_dips: Vec<f32> = Vec.filled(n_frames, 1.0)
+    let level_db: Vec<f32> = Vec.filled(n_frames, -120.0)
+
+    let half_w = (w / 2).to_i64()
+    let max_db: f32 = -120.0
+    for f in 0..n_frames {
+        let center_d = ((f * hop) / dec).to_i64()
+        let lvl = vp_yin_cmndf(
+            xd.view_of(), center_d - half_w, w, max_lag_p1, plan,
+            mut are, mut aim, mut bre, mut bim, mut psq, mut cmndf,
+        )
+        level_db[f] = lvl
+        if lvl > max_db { max_db = lvl }
+        best_dips[f] = vp_pick_dips(
+            cmndf.view_of(), min_lag, max_lag, dec_sr, f * VP_MAX_DIPS, mut cand_hz, mut cand_dip,
+        )
+    }
+
+    // Cap noise floor at max_db - 30 so continuous tones without silence are never gated out.
+    let p10 = percentile_f32(level_db.view_of(), 10.0)
+    let noise_floor = if p10 < max_db - 30.0 { p10 } else { max_db - 30.0 }
+    let gate_raw = noise_floor + 6.0
+    let gate_db = if gate_raw > VP_ABS_GATE_DB { gate_raw } else { VP_ABS_GATE_DB }
+
+    let f0_hz: Vec<f32> = Vec.filled(n_frames, 0.0)
+    let dips: Vec<f32> = Vec.filled(n_frames, 1.0)
+    let eff_hop_ms = hop.to_f64() * 1000.0 / sr_hz
+    vp_viterbi(
+        n_frames, cand_hz.view_of(), cand_dip.view_of(), best_dips.view_of(),
+        level_db.view_of(), gate_db, min_hz, max_hz, eff_hop_ms, voiced_max,
+        mut f0_hz, mut dips,
+    )
+
+    vp_octave_check(clean.view_of(), sr_hz, hop, max_hz, mut f0_hz)
+
+    let conf: Vec<f32> = Vec.filled(n_frames, 0.0)
+    let uv_cap = clamp_f32(1.0 - voiced_max, 0.0, 1.0)
+    for f in 0..n_frames {
+        if f0_hz[f] > 0.0 {
+            f0_hz[f] = vp_refine_frame(clean.view_of(), (f * hop).to_i64(), f0_hz[f], sr_hz, min_hz, max_hz)
+            conf[f] = clamp_f32(1.0 - dips[f], 0.0, 1.0)
+        } else if level_db[f] < gate_db {
+            conf[f] = 0.0
+        } else {
+            let c = clamp_f32(1.0 - dips[f], 0.0, 1.0)
+            conf[f] = if c < uv_cap { c } else { uv_cap }
+        }
+    }
+
+    PitchTrack { sample_rate: sr_u32, hop: hop.to_u32(), f0_hz, conf, level_db }
+}
+
+/// Places glottal/peak pitch marks (sample indices) on the `80..900 Hz` band-passed signal,
+/// spaced `0.7..1.3` predicted periods with consistent polarity inside each voiced run.
+///
+/// Unvoiced gaps are left empty so TD-PSOLA callers can copy unvoiced spans directly.
+/// Returned indices are strictly increasing and strictly less than `x.len()`.
+/// Fails with `VoiceError.BadRate` when `track.sample_rate` is outside `SampleRate`'s valid range.
+pub fn pitch_marks(x: [f32], track: PitchTrack) -> Vec<u32> fails { VoiceError } {
+    let sr = SampleRate.from_hz(track.sample_rate) catch { _ => fail .BadRate }
+    vp_pitch_marks_at(x, sr, track)
+}
+
+priv fn vp_pitch_marks_at(x: [f32], sr: SampleRate, track: PitchTrack) -> Vec<u32> {
+    let marks: Vec<u32> = []
+    let n = x.len()
+    let nf = track.len()
+    if n < 8 || nf == 0 || track.hop == 0u32 { return marks }
+    let sr_hz = sr.hz()
+    let hop = track.hop.to_u64()
+    let clean = sanitize_mono(x)
+    let hi_hz = if 900.0 < 0.42 * sr.hz_f32() { 900.0 } else { 0.42 * sr.hz_f32() }
+    let bp = filtfilt_bp(clean.view_of(), sr, 80.0, hi_hz, 2u32)
+
+    let f: u64 = 0
+    while f < nf {
+        if !(track.f0_hz[f] > 0.0) { f += 1; continue }
+        let r0 = f
+        while f < nf && track.f0_hz[f] > 0.0 { f += 1 }
+        let r1 = f
+        let s0 = r0 * hop
+        if s0 >= n { break }
+        let s1_raw = r1 * hop
+        let s1 = if s1_raw < n { s1_raw } else { n }
+        if s1 <= s0 + 4 { continue }
+
+        let max_pos: f32 = 0.0
+        let max_neg: f32 = 0.0
+        for i in s0..s1 {
+            let v = bp[i]
+            if v > max_pos { max_pos = v }
+            if -v > max_neg { max_neg = -v }
+        }
+        let pol: f32 = if max_pos >= max_neg { 1.0 } else { -1.0 }
+        let run_amp = if max_pos >= max_neg { max_pos } else { max_neg }
+        if !(run_amp > 1.0e-7) { continue }
+
+        let last_f0 = track.f0_hz[r0].to_f64()
+        let p0 = clamp_f64(sr_hz / last_f0, 8.0, 0.05 * sr_hz)
+        let first_hi_raw = s0 + std.f64.ceil(1.3 * p0).to_u64()
+        let first_hi = if first_hi_raw < s1 { first_hi_raw } else { s1 }
+        let cur = s0
+        let best_v: f32 = -1.0e30
+        for i in s0..first_hi {
+            let v = pol * bp[i]
+            if v > best_v { best_v = v; cur = i }
+        }
+        if marks.len() == 0 || cur > marks[marks.len() - 1].to_u64() {
+            marks.push(cur.to_u32())
+        }
+
+        while cur + 1 < s1 {
+            let hz_q = track.hz_at(cur.to_f64() / sr_hz).to_f64()
+            if hz_q > 0.0 { last_f0 = hz_q }
+            let p = clamp_f64(sr_hz / last_f0, 8.0, 0.05 * sr_hz)
+            let lo_step = std.f64.ceil(0.7 * p).to_u64()
+            let hi_step = std.f64.floor(1.3 * p).to_u64()
+            let lo = cur + (if lo_step < 1 { 1 } else { lo_step })
+            if lo >= s1 { break }
+            let hi_raw = cur + (if hi_step < lo_step { lo_step } else { hi_step })
+            let hi = if hi_raw < s1 - 1 { hi_raw } else { s1 - 1 }
+            let local_amp: f32 = 1.0e-7
+            for i in lo..=hi {
+                let av = bp[i].abs()
+                if av > local_amp { local_amp = av }
+            }
+            let pred = cur.to_f64() + p
+            let next_i = lo
+            let best_sc: f64 = -1.0e30
+            for i in lo..=hi {
+                let dist = (i.to_f64() - pred).abs() / p
+                let sc = (pol * bp[i]).to_f64() - 0.15 * dist * local_amp.to_f64()
+                if sc > best_sc { best_sc = sc; next_i = i }
+            }
+            if next_i <= cur { break }
+            cur = next_i
+            marks.push(cur.to_u32())
+        }
+    }
+    marks
+}
+
+// ── Tests ───────────────────────────────────────────────────────────────────
+
+priv fn vp_test_sweep_f0(t: f64, dur: f64) -> f64 {
+    let base = 80.0 * std.f64.pow(900.0 / 80.0, t / dur)
+    let vib_cents = 80.0 * std.f64.sin(std.f64.TAU * 5.5 * t)
+    base * std.f64.exp2(vib_cents / 1200.0)
+}
+
+priv fn vp_check_sweep(sr: SampleRate) -> (f32, u64) {
+    let dur = 1.6
+    let n = sr.frames(dur)
+    let sr_hz = sr.hz()
+    let x: Vec<f32> = Vec.filled(n, 0.0)
+    let phase: f64 = 0.0
+    for i in 0..n {
+        let t = i.to_f64() / sr_hz
+        let f0 = vp_test_sweep_f0(t, dur)
+        phase += std.f64.TAU * f0 / sr_hz
+        // Harmonic-rich synthetic vowel-like waveform (6 harmonics, soft roll-off).
+        let s = 0.45 * std.f64.sin(phase)
+            + 0.30 * std.f64.sin(2.0 * phase + 0.3)
+            + 0.22 * std.f64.sin(3.0 * phase + 0.7)
+            + 0.14 * std.f64.sin(4.0 * phase + 1.1)
+            + 0.09 * std.f64.sin(5.0 * phase)
+            + 0.05 * std.f64.sin(6.0 * phase + 0.5)
+        x[i] = (s * 0.4).to_f32()
+    }
+    let tr = track_pitch(x.view_of(), sr, PitchSpec {})
+    assert tr.f0_hz.len() == tr.conf.len() && tr.conf.len() == tr.level_db.len()
+    let errs: Vec<f32> = []
+    let oct_errs: u64 = 0
+    let hs = tr.hop_s()
+    for f in 0..tr.len() {
+        let t = f.to_f64() * hs
+        if t < 0.05 || t > dur - 0.05 { continue }
+        let want = vp_test_sweep_f0(t, dur)
+        let got = tr.f0_hz[f].to_f64()
+        assert got > 0.0
+        let cents = (1200.0 * std.f64.log2(got / want)).abs()
+        if cents > 600.0 { oct_errs += 1 }
+        errs.push(cents.to_f32())
+    }
+    let med = percentile_f32(errs.view_of(), 50.0)
+    (med, oct_errs)
+}
+
+test "voice.pitch: 80..900 Hz sweep with +-80c vibrato at studio and CD rates" {
+    assert std.mem.size_of<PitchSpec>() == 16
+    let (med_st, oct_st) = vp_check_sweep(SampleRate.studio())
+    let (med_cd, oct_cd) = vp_check_sweep(SampleRate.cd())
+    assert med_st <= 5.0
+    assert oct_st == 0
+    assert med_cd <= 5.0
+    assert oct_cd == 0
+}
+
+test "voice.pitch: silence, noise, continuous sine, missing fundamental, strong 2nd, pitch_marks" {
+    let sr = SampleRate.studio()
+    let sr_hz = sr.hz()
+    let n = sr.frames(0.5)
+
+    // Empty & silence -> unvoiced.
+    let empty: [f32; 0] = []
+    assert track_pitch(empty, sr, PitchSpec {}).len() == 0
+    let sil: Vec<f32> = Vec.filled(n, 0.0)
+    let tr_sil = track_pitch(sil.view_of(), sr, PitchSpec {})
+    for f in 0..tr_sil.len() { assert tr_sil.f0_hz[f] == 0.0 }
+
+    // White noise -> unvoiced.
+    let nz: Vec<f32> = Vec.filled(n, 0.0)
+    let st: u64 = 0x1234_5678_9ABC_DEF0u64
+    for i in 0..n { nz[i] = 0.2 * rng_bipolar(mut st) }
+    let tr_nz = track_pitch(nz.view_of(), sr, PitchSpec {})
+    let nz_voiced: u64 = 0
+    for f in 0..tr_nz.len() { if tr_nz.f0_hz[f] > 0.0 { nz_voiced += 1 } }
+    assert nz_voiced == 0
+
+    // Continuous sine with NO silence must NOT be gated out as noise.
+    let sn: Vec<f32> = Vec.filled(n, 0.0)
+    for i in 0..n { sn[i] = (0.3 * std.f64.sin(std.f64.TAU * 220.0 * i.to_f64() / sr_hz)).to_f32() }
+    let tr_sn = track_pitch(sn.view_of(), sr, PitchSpec {})
+    assert (1200.0 * std.f64.log2(tr_sn.median_hz().to_f64() / 220.0)).abs() < 2.0
+
+    // Missing fundamental (150 Hz: harmonics 2, 3, 4, 5, 6 only) -> stays at 150 Hz.
+    let mf: Vec<f32> = Vec.filled(n, 0.0)
+    for i in 0..n {
+        let ph = std.f64.TAU * 150.0 * i.to_f64() / sr_hz
+        let s = 0.35 * std.f64.sin(2.0 * ph) + 0.30 * std.f64.sin(3.0 * ph)
+            + 0.25 * std.f64.sin(4.0 * ph) + 0.20 * std.f64.sin(5.0 * ph)
+            + 0.15 * std.f64.sin(6.0 * ph)
+        mf[i] = (0.4 * s).to_f32()
+    }
+    let tr_mf = track_pitch(mf.view_of(), sr, PitchSpec {})
+    assert (1200.0 * std.f64.log2(tr_mf.median_hz().to_f64() / 150.0)).abs() < 5.0
+
+    // Strong 2nd harmonic (180 Hz with h2 10 dB louder than h1, plus h3/h4) -> stays at 180 Hz.
+    let s2: Vec<f32> = Vec.filled(n, 0.0)
+    for i in 0..n {
+        let ph = std.f64.TAU * 180.0 * i.to_f64() / sr_hz
+        let s = 0.20 * std.f64.sin(ph) + 0.65 * std.f64.sin(2.0 * ph)
+            + 0.18 * std.f64.sin(3.0 * ph) + 0.25 * std.f64.sin(4.0 * ph)
+        s2[i] = (0.4 * s).to_f32()
+    }
+    let tr_s2 = track_pitch(s2.view_of(), sr, PitchSpec {})
+    assert (1200.0 * std.f64.log2(tr_s2.median_hz().to_f64() / 180.0)).abs() < 5.0
+
+    // Even-only harmonics (odd > 20 dB below even) -> octave check doubles 150 -> 300 Hz.
+    let ev: Vec<f32> = Vec.filled(n, 0.0)
+    for i in 0..n {
+        let ph = std.f64.TAU * 150.0 * i.to_f64() / sr_hz
+        let s = 0.01 * std.f64.sin(ph) + 0.50 * std.f64.sin(2.0 * ph)
+            + 0.01 * std.f64.sin(3.0 * ph) + 0.30 * std.f64.sin(4.0 * ph)
+        ev[i] = (0.5 * s).to_f32()
+    }
+    let tr_ev = track_pitch(ev.view_of(), sr, PitchSpec {})
+    assert (1200.0 * std.f64.log2(tr_ev.median_hz().to_f64() / 300.0)).abs() < 5.0
+
+    // pitch_marks: strictly increasing, < n, spaced 0.7..1.3 periods on steady 220 Hz tone.
+    let mk = pitch_marks(sn.view_of(), tr_sn) catch { _ => { assert false; return } }
+    assert mk.len() > 80
+    let p_nom = sr_hz / 220.0
+    for i in 0..mk.len() {
+        assert mk[i].to_u64() < n
+        if i > 0 {
+            let d = (mk[i] - mk[i - 1]).to_f64()
+            assert d > 0.0
+            assert d >= 0.68 * p_nom && d <= 1.32 * p_nom
+        }
+    }
+    let bad0 = try { let _ = pitch_marks(sn.view_of(), PitchTrack.empty(0u32, 240u32))?; false } catch { VoiceError.BadRate => true, e => fail e }
+    let bad_lo = try { let _ = pitch_marks(sn.view_of(), PitchTrack.empty(100u32, 240u32))?; false } catch { VoiceError.BadRate => true, e => fail e }
+    assert bad0 && bad_lo
+}

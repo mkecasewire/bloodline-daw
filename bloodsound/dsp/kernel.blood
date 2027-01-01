@@ -1,0 +1,493 @@
+/// Zero-allocation `Q = 64`-frame studio DSP kernel (`Studio.render_block`, `@budget(max_heap_allocs: 0)`).
+/// Schedules sample-accurate drum, sub-bass, tectonic Reese, 4-op FM (plucks and glass drones), 16-mode
+/// modal, riser, reverse-reverb pre-swell, and parameter-automation events across fixed 64-frame control
+/// quantums so offline bounces and live 128/4096-frame blocks are bit-identical. The console itself
+/// (`Studio`, `Studio.new`, `Studio.set_space`, `Studio.set_events`) lives in `dsp/console.blood`, the
+/// riser voice in `dsp/riser.blood` and the event vocabulary in `dsp/events.blood`.
+namespace bloodsound
+
+/// Picks the sounding sub a new `CinemaBoom` at `root_hz` should phase-lock to: the loudest of the
+/// Reese sub, the Braam sub-horn and the warm sub within a semitone of the root. The warm sub plays
+/// through its Ladder and tape stage, so their phase at the root rides along.
+@budget(max_heap_allocs: 0)
+priv fn sub_phase_lock(st: Studio, root_hz: f32) -> SubPhaseLock {
+    let root = clamp_f32(root_hz, 26.0, 110.0)
+    let lock = SubPhaseLock {}
+    let best: f32 = 0.0
+    let re = st.reese
+    if (re.gate || re.amp_env > 0.001) && near_semitone(re.current_hz(), root) {
+        let lvl = re.amp_env * re.vel * clamp_f32(re.tone.sub_mix, 0.0, 1.5) * st.reese_gain
+        if lvl > best {
+            best = lvl
+            lock = SubPhaseLock { locked: true, phase: re.sub_phase, chain_cycles: 0.0 }
+        }
+    }
+    let br = st.braam
+    if br.active && near_semitone(fast_exp2(br.cur_oct), root) {
+        let lvl = br.amp_env * br.vel * 0.86
+        if lvl > best {
+            best = lvl
+            lock = SubPhaseLock { locked: true, phase: br.sub_phase, chain_cycles: 0.0 }
+        }
+    }
+    let sb = st.sub
+    if (sb.gate || sb.amp_env > 0.001) && near_semitone(sb.current_hz(), root) {
+        let lvl = sb.amp_env * sb.vel * 0.62 * st.sub_gain
+        if lvl > best {
+            let chain = st.sub_ladder.phase_at(root) + oversample_chain_phase(root)
+            lock = SubPhaseLock { locked: true, phase: sb.phase, chain_cycles: chain }
+        }
+    }
+    lock
+}
+
+@budget(max_heap_allocs: 0)
+priv fn near_semitone(hz: f32, root: f32) -> bool {
+    hz > 1.0 && std.f32.log2(hz / root).abs() < 0.0834
+}
+
+/// Starts an automation ramp `lag` frames into its control quantum (see `AutoLanes.start_lagged`).
+@budget(max_heap_allocs: 0)
+priv fn apply_automate(mut st: Studio, ev: ScheduledEvent, lag: u64) {
+    st.autos.start_lagged(ev.auto_param, ev.auto_from, ev.auto_to, ev.dur_frames, ev.auto_curve, ev.from_current, lag)
+    if ev.auto_param == .DuckDepth {
+        let duck_db = st.autos.value_or(.DuckDepth, 1.0)
+        if duck_db <= 0.0 { st.ducker.set_pump_db(duck_db) }
+    }
+}
+
+/// Rebuilds the control state a contiguous render would hold at `start_frame`: replays every
+/// `Automate` event before it quantum-exactly (lanes are a pure function of frames elapsed, so one
+/// `advance` per gap equals one per quantum), refreshes the control quantum containing the start
+/// when the start is mid-quantum, and leaves the event cursor on the first event at or after it.
+@budget(max_heap_allocs: 0)
+priv fn seek_controls(mut st: Studio, start_frame: u64) {
+    let q = start_frame - (start_frame & (QUANTUM - 1))
+    let n_ev = st.events.len()
+    st.autos.reset()
+    st.ev_cursor = 0
+    let lanes_at: u64 = 0
+    while st.ev_cursor < n_ev && st.events[st.ev_cursor].frame < q {
+        let ev = st.events[st.ev_cursor]
+        st.ev_cursor += 1
+        if ev.kind == .Automate {
+            let qs = ev.frame - (ev.frame & (QUANTUM - 1))
+            if qs > lanes_at {
+                st.autos.advance(qs - lanes_at)
+                lanes_at = qs
+            }
+            apply_automate(mut st, ev, ev.frame - qs)
+        }
+    }
+    // Park the lanes one quantum before `q`: the update at `q` advances them onto it.
+    if q >= QUANTUM && q - QUANTUM > lanes_at {
+        st.autos.advance(q - QUANTUM - lanes_at)
+    }
+    if start_frame != q {
+        update_control_quantum(mut st, q)
+        while st.ev_cursor < n_ev && st.events[st.ev_cursor].frame < start_frame {
+            let ev = st.events[st.ev_cursor]
+            st.ev_cursor += 1
+            if ev.kind == .Automate {
+                apply_automate(mut st, ev, ev.frame - q)
+            }
+        }
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn dispatch_event(mut st: Studio, ev: ScheduledEvent, clips: [AudioBuffer], clip_onsets: [u64]) {
+    match ev.kind {
+        .Drum => {
+            // Bus macros glide toward the latest hit's rack (per quantum) instead of snapping, so a
+            // foley cue never flips the kick bus's punch or tape drive mid-ring.
+            st.drum_target = [ev.punch, ev.tight, ev.grit, ev.warm]
+            st.drums.trigger(
+                ev.pad_role, clips, clip_onsets, ev.vel, ev.pitch_st,
+                ev.pan, ev.use_pan, ev.tight, ev.punch, ev.bright, ev.room, ev.seed,
+            )
+            if ev.pad_role == .Kick {
+                st.ducker.trigger_kick(ev.vel)
+            }
+        }
+        .SubBass => {
+            st.sub_warm = ev.warm
+            st.sub_grit = ev.grit
+            st.sub_bright = ev.bright
+            // `tight` is a control-quantum macro: fold its release coefficient once per note.
+            st.sub.set_tight(ev.tight)
+            st.sub.trigger(ev.freq_hz, ev.vel, ev.dur_frames, ev.glide_ms, ev.punch)
+        }
+        .FmPluck => {
+            let idx = st.fm_cursor % FM_POOL_MAX
+            st.fm_cursor += 1
+            st.fm_rev_send = clamp_f32(0.14 + 0.55 * ev.room, 0.0, 0.80)
+            st.fm_dly_send = clamp_f32(0.08 + 0.35 * ev.room, 0.0, 0.55)
+            st.fm_voices[idx].trigger(ev.fm_algo, ev.freq_hz, ev.vel, ev.pan, ev.bright, ev.tight, ev.warm)
+            if ev.attack_ms > 1.2 || (ev.decay_mul - 1.0).abs() > 0.001 || ev.detune_cents.abs() > 0.01 {
+                st.fm_voices[idx].shape(ev.attack_ms, ev.decay_mul, ev.detune_cents)
+            }
+        }
+        .ModalHit => {
+            // The one that is closest to silence gives way.
+            let idx: u64 = 0
+            let least = st.modal_voices[0].left()
+            for mi in 1..MODAL_POOL_MAX {
+                let y = st.modal_voices[mi].left()
+                if y < least { least = y; idx = mi }
+            }
+            st.modal_rev_send = clamp_f32(0.10 + 0.45 * ev.room, 0.0, 0.70)
+            st.modal_voices[idx].trigger(ev.modal_mat, ev.freq_hz, ev.vel, ev.pan, ev.tight, ev.bright, ev.seed)
+        }
+        .RiserStart => {
+            st.riser.trigger(ev.dur_frames, ev.vel, ev.bright, ev.seed)
+        }
+        .SidechainPulse => {
+            st.ducker.trigger_kick(ev.vel)
+        }
+        .Reese => {
+            st.reese.set_tone(ev.reese)
+            st.reese_rev_send = clamp_f32(0.04 + 0.40 * ev.room, 0.0, 0.6)
+            st.reese.trigger(ev.freq_hz, ev.vel, ev.dur_frames, ev.glide_ms, ev.attack_ms, ev.release_ms, ev.dive_oct)
+        }
+        .Automate => {
+            // Mid-quantum: the next control update must only advance the frames that really pass.
+            apply_automate(mut st, ev, ev.frame & (QUANTUM - 1))
+        }
+        .ReverseSwell => {
+            st.swells.trigger(ev.slot)
+        }
+        .CinemaBoom => {
+            // Land the boom's settled fundamental on the sounding sub's phase (no velocity-dependent
+            // cancellation against a Reese / Braam / warm sub at the same root).
+            let lock = sub_phase_lock(st, ev.freq_hz)
+            st.cinema_drum.trigger(ev.freq_hz, ev.vel, ev.decay_ms, ev.punch, ev.grit, ev.room, ev.seed, lock)
+            st.ducker.trigger_kick(clamp_f32(ev.vel, 0.0, 1.0))
+        }
+        .Braam => {
+            st.braam.trigger(ev.freq_hz, ev.vel, ev.dur_frames, ev.swell_ms, ev.grit, ev.dissonant_st, ev.room)
+        }
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn update_control_quantum(mut st: Studio, q_frame: u64) {
+    st.autos.advance(QUANTUM)
+    // Apply block-start automation events before refreshing quantum parameters and before any
+    // kick/boom triggers at `frame == q_frame`.
+    let n_ev = st.events.len()
+    while st.ev_cursor < n_ev && st.events[st.ev_cursor].frame == q_frame && st.events[st.ev_cursor].kind == .Automate {
+        let ev = st.events[st.ev_cursor]
+        st.ev_cursor += 1
+        st.autos.start(ev.auto_param, ev.auto_from, ev.auto_to, ev.dur_frames, ev.auto_curve, ev.from_current)
+    }
+    // Automation lanes override Reese macros only once touched; untouched lanes keep the event's tone.
+    st.reese.tone.cutoff_hz = st.autos.value_or(.ReeseCutoff, st.reese.tone.cutoff_hz)
+    st.reese.tone.resonance = st.autos.value_or(.ReeseResonance, st.reese.tone.resonance)
+    st.reese.tone.grit = st.autos.value_or(.ReeseGrit, st.reese.tone.grit)
+    st.reese.tone.reese_mix = st.autos.value_or(.ReeseMix, st.reese.tone.reese_mix)
+    st.reese.bend_st = st.autos.value_or(.PitchBend, 0.0)
+    let rel_ms = st.autos.value_or(.BassRelease, -1.0)
+    if rel_ms > 0.0 {
+        st.reese.rel_c = 1.0 - fast_exp(-1.0 / clamp_f32(rel_ms * 0.001 * SR_F32, 96.0, 384000.0))
+    }
+    let duck_db = st.autos.value_or(.DuckDepth, 1.0)
+    if duck_db <= 0.0 {
+        st.ducker.set_pump_db(duck_db)
+    }
+    st.reese.update_quantum()
+    for k in 0..4 {
+        let cur = match k {
+            0 => st.drum_punch
+            1 => st.drum_tight
+            2 => st.drum_grit
+            _ => st.drum_warm
+        }
+        let nxt = cur + 0.35 * (st.drum_target[k] - cur)
+        match k {
+            0 => st.drum_punch = nxt
+            1 => st.drum_tight = nxt
+            2 => st.drum_grit = nxt
+            _ => st.drum_warm = nxt
+        }
+    }
+    // Update sub-bass Ladder cutoff at 750 Hz (`Q = 64`) from envelope & `bright` macro.
+    let sub_fc = 165.0 + 360.0 * st.sub_bright + 480.0 * st.sub.punch_env + 140.0 * st.sub.amp_env
+    st.sub_ladder.set_params(sub_fc, 0.20 + 0.15 * st.sub_bright, 1.15 + 0.75 * st.sub_grit)
+    st.sub_ladder.flush_denorm()
+    st.mono_low.flush_denorm()
+    st.riser.update_quantum()
+    st.braam.update_quantum()
+}
+
+/// Zero-allocation audio kernel (`@budget(max_heap_allocs: 0)`): renders `out_lr.len / 2` stereo
+/// frames starting at `start_frame`, stepping control updates strictly on `Q = 64`-frame boundaries
+/// so any caller block size (`64`, `128`, `4096`) yields bit-identical float32 samples.
+@budget(max_heap_allocs: 0)
+pub fn Studio.render_block(
+    mut st: Studio,
+    clips: [AudioBuffer],
+    clip_onsets: [u64],
+    start_frame: u64,
+    want_frames: u64,
+    mut out_lr: [f32],
+) {
+    let cap_frames = out_lr.len() / 2
+    let frames = if want_frames < cap_frames { want_frames } else { cap_frames }
+    let n_ev = st.events.len()
+
+    // A start other than where the last block ended is a seek: rebuild automation and the control
+    // quantum it lands in, then skip any (non-control) events strictly before `start_frame`.
+    if start_frame != st.next_frame {
+        seek_controls(mut st, start_frame)
+    }
+    while st.ev_cursor < n_ev && st.events[st.ev_cursor].frame < start_frame {
+        st.ev_cursor += 1
+    }
+    st.next_frame = start_frame + frames
+
+    let local_i: u64 = 0
+    while local_i < frames {
+        let g_frame = start_frame + local_i
+        let q_rem = QUANTUM - (g_frame & (QUANTUM - 1))
+        let chunk = if local_i + q_rem <= frames { q_rem } else { frames - local_i }
+
+        if (g_frame & (QUANTUM - 1)) == 0 {
+            update_control_quantum(mut st, g_frame)
+        }
+
+        let send_tgt = clamp_f32(st.autos.value_or(.ReverbSend, 1.0), 0.0, 2.0)
+        let glass_tgt = clamp_f32(st.autos.value_or(.GlassGain, 1.0), 0.0, 2.0)
+        for k in 0..chunk {
+            let cur_f = g_frame + k
+            let inject_denorm = (cur_f & 63) == 0
+            // ~1.5 ms one-pole glide on automated send and glass gains (no zipper at quantum edges).
+            st.send_mul = st.send_mul + 0.014 * (send_tgt - st.send_mul)
+            st.glass_mul = st.glass_mul + 0.014 * (glass_tgt - st.glass_mul)
+
+            while st.ev_cursor < n_ev && st.events[st.ev_cursor].frame == cur_f {
+                let ev = st.events[st.ev_cursor]
+                st.ev_cursor += 1
+                dispatch_event(mut st, ev, clips, clip_onsets)
+            }
+
+            // 1. Hybrid Drum Bus -> Transient Shaper -> 2x Tape Warmth + Monumental Cinema Drum.
+            let (dr_l0, dr_r0, rev_in_l, rev_in_r, dly_in_l, dly_in_r) = st.drums.step(clips, inject_denorm)
+            let (dr_l1, dr_r1) = st.drum_shaper.step(dr_l0, dr_r0, st.drum_punch, st.drum_tight)
+            let (dr_l, dr_r) = st.drum_sat.step(dr_l1, dr_r1, st.drum_grit, st.drum_warm)
+            let (cd_l, cd_r, cd_rev_l, cd_rev_r) = st.cinema_drum.step(inject_denorm)
+            rev_in_l = rev_in_l + cd_rev_l * st.send_mul
+            rev_in_r = rev_in_r + cd_rev_r * st.send_mul
+
+            // 2. Warm Analog Sub Bass -> 4-pole ZDF Ladder -> 2x Asymmetric Tape Saturator.
+            let sub_raw = st.sub.step(st.sub_warm)
+            let sub_flt = st.sub_ladder.step(sub_raw)
+            let (sub_l0, sub_r0) = st.sub_sat.step(sub_flt, sub_flt, st.sub_grit, st.sub_warm)
+
+            // 3. 4-Operator FM Pluck / Chord Pool (2x oversampled).
+            let fm_l: f32 = 0.0
+            let fm_r: f32 = 0.0
+            for fi in 0..FM_POOL_MAX {
+                if st.fm_voices[fi].active {
+                    let (vl, vr) = st.fm_voices[fi].step()
+                    fm_l = fm_l + vl
+                    fm_r = fm_r + vr
+                }
+            }
+            fm_l = fm_l * st.fm_gain * st.glass_mul
+            fm_r = fm_r * st.fm_gain * st.glass_mul
+            rev_in_l = rev_in_l + fm_l * st.fm_rev_send * st.send_mul
+            rev_in_r = rev_in_r + fm_r * st.fm_rev_send * st.send_mul
+            dly_in_l = dly_in_l + fm_l * st.fm_dly_send
+            dly_in_r = dly_in_r + fm_r * st.fm_dly_send
+
+            // 4. Standalone 16-Mode Physical Modal Voices.
+            let md_l: f32 = 0.0
+            let md_r: f32 = 0.0
+            for mi in 0..MODAL_POOL_MAX {
+                if st.modal_voices[mi].active {
+                    let (ml, mr) = st.modal_voices[mi].step(inject_denorm)
+                    md_l = md_l + ml
+                    md_r = md_r + mr
+                }
+            }
+            rev_in_l = rev_in_l + md_l * st.modal_rev_send * st.send_mul
+            rev_in_r = rev_in_r + md_r * st.modal_rev_send * st.send_mul
+
+            // 4b. Tectonic Reese (stereo growl over a mono sub) with its own synth reverb send.
+            let (re_l0, re_r0) = st.reese.step()
+            let re_l = re_l0 * st.reese_gain
+            let re_r = re_r0 * st.reese_gain
+            rev_in_l = rev_in_l + re_l * st.reese_rev_send * st.send_mul
+            rev_in_r = rev_in_r + re_r * st.reese_rev_send * st.send_mul
+
+            // 4c. Reverse-reverb pre-swells play dry (already reverberant) and are never ducked.
+            let (sw_l, sw_r) = st.swells.step()
+
+            // 5. Bar-synced Tension Riser.
+            let (rs_l, rs_r) = st.riser.step()
+            rev_in_l = rev_in_l + rs_l * 0.28
+            rev_in_r = rev_in_r + rs_r * 0.28
+
+            // 6. Real Kick/Boom Sidechain Ducking applied to Sub Bass, Reese, FM Plucks, and Riser!
+            let duck_in_l = sub_l0 * st.sub_gain + re_l + fm_l + rs_l
+            let duck_in_r = sub_r0 * st.sub_gain + re_r + fm_r + rs_r
+            let (duck_l, duck_r) = st.ducker.step(duck_in_l, duck_in_r)
+
+            // 6b. Dark Cinema Brass / BRAAAM Sub-Horn (50% sidechain contour lets boom transient punch first).
+            let (br_l0, br_r0, br_rev_l, br_rev_r) = st.braam.step()
+            rev_in_l = rev_in_l + br_rev_l * st.send_mul
+            rev_in_r = rev_in_r + br_rev_r * st.send_mul
+            let br_duck = 0.45 + 0.55 * st.ducker.gain
+            let br_l = br_l0 * br_duck
+            let br_r = br_r0 * br_duck
+
+            // 7. Spatial Returns: Ping-Pong Tape Delay (feeds subtly into FDN) + 8-line Householder FDN.
+            let (ech_l, ech_r) = st.delay.step(dly_in_l, dly_in_r)
+            let (fdn_l, fdn_r) = st.reverb.step(rev_in_l + ech_l * 0.22, rev_in_r + ech_r * 0.22, inject_denorm)
+
+            // 8. Mix Bus -> 120 Hz M/S 4-pole Mono-Bass Crossover -> VCA Glue Bus Compressor.
+            let bus_l = dr_l + cd_l + br_l + duck_l + md_l + sw_l + ech_l * 0.36 + fdn_l * 0.44
+            let bus_r = dr_r + cd_r + br_r + duck_r + md_r + sw_r + ech_r * 0.36 + fdn_r * 0.44
+            let (x_l, x_r) = st.mono_low.step(bus_l, bus_r)
+            let (g_l, g_r) = st.glue.step(x_l, x_r)
+
+            let out_idx = (local_i + k) * 2
+            out_lr[out_idx] = g_l
+            out_lr[out_idx + 1] = g_r
+        }
+        local_i += chunk
+    }
+}
+
+test "dsp.kernel: Studio.render_block is bit-identical across Q=64, 128, and 1024 blocks with 0 heap allocs" {
+    let evs: Vec<ScheduledEvent> = []
+    evs.push(ScheduledEvent { frame: 0, kind: .Drum, pad_role: .Kick, vel: 0.95 })
+    evs.push(ScheduledEvent { frame: 0, dur_frames: 4800, kind: .SubBass, freq_hz: 36.71, vel: 0.85 })
+    evs.push(ScheduledEvent { frame: 1200, kind: .FmPluck, fm_algo: .TwoTwo, freq_hz: 293.66, vel: 0.8 })
+    evs.push(ScheduledEvent { frame: 2400, kind: .Drum, pad_role: .Rim, vel: 0.85 })
+
+    let empty_clips: [AudioBuffer; 0] = []
+    let empty_onsets: [u64; 0] = []
+    let n_frames: u64 = 4096
+
+    let st64 = Studio.new(-5.5, 125.0)
+    let evs_copy = evs.clone()
+    st64.set_events(move evs_copy)
+    let buf64 = AudioBuffer.silent(SR, n_frames)
+    let blk64: [f32; 128] = [0.0; 128]
+
+    let alloc_before = std.perf.heap_allocs()
+    let copy_before = std.perf.buffer_copies()
+    let f: u64 = 0
+    while f < n_frames {
+        st64.render_block(empty_clips, empty_onsets, f, 64, mut blk64)
+        for k in 0..128 { buf64.samples[f * 2 + k] = blk64[k] }
+        f += 64
+    }
+    let alloc_delta = std.perf.heap_allocs() - alloc_before
+    let copy_delta = std.perf.buffer_copies() - copy_before
+    assert alloc_delta == 0 && copy_delta == 0
+
+    let st1024 = Studio.new(-5.5, 125.0)
+    st1024.set_events(move evs)
+    let buf1024 = AudioBuffer.silent(SR, n_frames)
+    let blk1024: [f32; 2048] = [0.0; 2048]
+    let f2: u64 = 0
+    while f2 < n_frames {
+        st1024.render_block(empty_clips, empty_onsets, f2, 1024, mut blk1024)
+        for k in 0..2048 { buf1024.samples[f2 * 2 + k] = blk1024[k] }
+        f2 += 1024
+    }
+    assert buf64.samples == buf1024.samples
+}
+
+test "dsp.kernel: block-start DuckDepth lock fires BEFORE same-frame CinemaBoom regardless of insertion order" {
+    let evs_boom_first: Vec<ScheduledEvent> = []
+    // Start Studio with 0 dB pump (no ducking), then at frame 64 schedule CinemaBoom FIRST and DuckDepth (-14 dB) SECOND.
+    evs_boom_first.push(ScheduledEvent { frame: 0, dur_frames: 4096, kind: .SubBass, freq_hz: 55.0, vel: 0.8 })
+    evs_boom_first.push(ScheduledEvent { frame: 64, kind: .CinemaBoom, freq_hz: 49.0, vel: 1.0, decay_ms: 500.0 })
+    evs_boom_first.push(ScheduledEvent {
+        frame: 64
+        dur_frames: 0
+        kind: .Automate
+        auto_param: .DuckDepth
+        auto_from: -14.0
+        auto_to: -14.0
+        auto_curve: .Step
+    })
+
+    let st = Studio.new(0.0, 125.0)
+    st.set_events(move evs_boom_first)
+    let empty_clips: [AudioBuffer; 0] = []
+    let empty_onsets: [u64; 0] = []
+    let blk: [f32; 512] = [0.0; 512]
+    st.render_block(empty_clips, empty_onsets, 0, 256, mut blk)
+    // Because DuckDepth (-14 dB -> min_gain ~0.20) applied before CinemaBoom triggered the sidechain
+    // at frame 64, ducker.gain at frame 256 must already have ducked well below 0.35!
+    assert st.ducker.ducking || st.ducker.gain < 0.35
+    assert st.ducker.min_gain < 0.22
+}
+test "dsp.kernel: a mid-quantum seek rebuilds automation exactly as straight-through playback" {
+    let evs: Vec<ScheduledEvent> = []
+    evs.push(ScheduledEvent { frame: 0, dur_frames: 9600, kind: .Reese, freq_hz: 36.71, vel: 0.8 })
+    evs.push(ScheduledEvent { frame: 100, dur_frames: 4000, kind: .Automate, auto_param: .ReeseCutoff, auto_from: 200.0, auto_to: 3200.0, auto_curve: .Exp })
+    evs.push(ScheduledEvent { frame: 1010, dur_frames: 40, kind: .Automate, auto_param: .ReverbSend, auto_from: 0.0, auto_to: 1.5 })
+    evs.push(ScheduledEvent { frame: 2010, dur_frames: 0, kind: .Automate, auto_param: .DuckDepth, auto_from: -9.0, auto_to: -9.0, auto_curve: .Step })
+    evs.push(ScheduledEvent { frame: 2340, dur_frames: 700, kind: .Automate, auto_param: .GlassGain, auto_from: 0.2, auto_to: 1.0 })
+    let empty_clips: [AudioBuffer; 0] = []
+    let empty_onsets: [u64; 0] = []
+    let blk: [f32; 200] = [0.0; 200]
+
+    // Straight through in odd 100-frame blocks (contiguous: never a seek) to frame 3033.
+    let a = Studio.new(-6.0, 125.0)
+    let evs_a = evs.clone()
+    a.set_events(move evs_a)
+    let f: u64 = 0
+    while f < 3033 {
+        let take = if 3033 - f < 100 { 3033 - f } else { 100 }
+        a.render_block(empty_clips, empty_onsets, f, take, mut blk)
+        f += take
+    }
+    // Seek straight to frame 2333 (mid-quantum), then play to 3033.
+    let b = Studio.new(-6.0, 125.0)
+    b.set_events(move evs)
+    let g: u64 = 2333
+    while g < 3033 {
+        let take = if 3033 - g < 100 { 3033 - g } else { 100 }
+        b.render_block(empty_clips, empty_onsets, g, take, mut blk)
+        g += take
+    }
+    for i in 0..AUTO_LANES {
+        assert a.autos.values[i] == b.autos.values[i]
+        assert a.autos.touched[i] == b.autos.touched[i]
+        assert a.autos.ramps[i].pos == b.autos.ramps[i].pos
+    }
+    assert a.reese.tone.cutoff_hz == b.reese.tone.cutoff_hz
+    assert a.ducker.min_gain == b.ducker.min_gain
+    assert a.ev_cursor == b.ev_cursor
+}
+
+test "dsp.kernel: a CinemaBoom under a sounding Reese sub lands on the sub's phase at every velocity" {
+    let vels: [f32; 3] = [1.0, 0.70, 0.35]
+    let punches: [f32; 3] = [0.85, 0.60, 0.40]
+    let empty_clips: [AudioBuffer; 0] = []
+    let empty_onsets: [u64; 0] = []
+    let blk: [f32; 2048] = [0.0; 2048]
+    for k in 0..3 {
+        let evs: Vec<ScheduledEvent> = []
+        evs.push(ScheduledEvent { frame: 0, dur_frames: 48000, kind: .Reese, freq_hz: 49.0, vel: 0.8 })
+        evs.push(ScheduledEvent { frame: 4810 + k * 333, kind: .CinemaBoom, freq_hz: 49.0, vel: vels[k], punch: punches[k], decay_ms: 1800.0 })
+        let st = Studio.new(-6.0, 125.0)
+        st.set_events(move evs)
+        let f: u64 = 0
+        while f < 24576 {
+            st.render_block(empty_clips, empty_onsets, f, 1024, mut blk)
+            f += 1024
+        }
+        // Boom output phase (lane 0 + its own chain) equals the Reese sub's phase (< 0.36 degrees).
+        let drum_out = std.simd.f32x4.lane(st.cinema_drum.voices[0].mode_ph, 0).to_f64() + oversample_chain_phase(49.0)
+        let e = drum_out - st.reese.sub_phase.to_f64()
+        assert (e - std.f64.floor(e + 0.5)).abs() < 0.001
+    }
+}

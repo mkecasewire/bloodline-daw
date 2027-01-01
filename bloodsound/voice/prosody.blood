@@ -1,0 +1,733 @@
+/// Pure-Blood speech prosody, syllable P-center, multi-band transient, phrase/pause,
+/// and emergent pulse extractor (`namespace sounds`, `caps: []`).
+namespace bloodsound
+
+priv const PY_MIN_SIG_DB: f32 = -60.0
+priv const PY_FLOOR_DB: f32 = -120.0
+priv const PY_LN2_INV: f64 = 1.4426950408889634
+
+/// Acoustic class of a detected speech consonant, vowel-onset, or breath transient.
+@derive(Copy, Eq, Show)
+pub enum TransientKind { Plosive, Affricate, Sibilant, Fricative, VowelOnset, Breath }
+
+/// Returns the `snake_case` name of `k`.
+pub fn TransientKind.name(k: TransientKind) -> str {
+    match k { .Plosive => "plosive", .Affricate => "affricate", .Sibilant => "sibilant", .Fricative => "fricative", .VowelOnset => "vowel_onset", .Breath => "breath" }
+}
+
+/// Parses a `TransientKind` from its `snake_case` name.
+pub fn parse_transient_kind(s: str) -> Option<TransientKind> {
+    if s == "plosive" { .Some(.Plosive) } else if s == "affricate" { .Some(.Affricate) } else if s == "sibilant" { .Some(.Sibilant) }
+    else if s == "fricative" { .Some(.Fricative) } else if s == "vowel_onset" { .Some(.VowelOnset) } else if s == "breath" { .Some(.Breath) } else { .None }
+}
+
+/// Within-syllable fundamental-frequency shape.
+@derive(Copy, Eq, Show)
+pub enum PitchContour { Flat, Rise, Fall, RiseFall, FallRise, Unvoiced }
+
+/// Returns the `snake_case` name of `c`.
+pub fn PitchContour.name(c: PitchContour) -> str {
+    match c { .Flat => "flat", .Rise => "rise", .Fall => "fall", .RiseFall => "rise_fall", .FallRise => "fall_rise", .Unvoiced => "unvoiced" }
+}
+
+/// Parses a `PitchContour` from its `snake_case` name, defaulting to `.Unvoiced`.
+pub fn parse_pitch_contour(s: str) -> PitchContour {
+    if s == "flat" { .Flat } else if s == "rise" { .Rise } else if s == "fall" { .Fall }
+    else if s == "rise_fall" { .RiseFall } else if s == "fall_rise" { .FallRise } else { .Unvoiced }
+}
+
+/// Phrase-level intonation contour category.
+@derive(Copy, Eq, Show)
+pub enum PhraseContour { Statement, Question, Exclamation, Continuation }
+
+/// Returns the `snake_case` name of `c`.
+pub fn PhraseContour.name(c: PhraseContour) -> str {
+    match c { .Statement => "statement", .Question => "question", .Exclamation => "exclamation", .Continuation => "continuation" }
+}
+
+/// Parses a `PhraseContour` from its `snake_case` name, defaulting to `.Statement`.
+pub fn parse_phrase_contour(s: str) -> PhraseContour {
+    if s == "question" { .Question } else if s == "exclamation" { .Exclamation }
+    else if s == "continuation" { .Continuation } else { .Statement }
+}
+
+/// One detected speech transient snapped to the steepest 1 ms rise in its active band.
+@derive(Copy, Eq, Show)
+pub struct SpeechTransient {
+    pub at_s: f64, pub dur_ms: f32 = 0.0, pub strength: f32 = 0.0,
+    pub centroid_hz: f32 = 0.0, pub sharpness: f32 = 0.0, pub kind: TransientKind = .Plosive,
+}
+
+/// One timed transcript word, optionally carrying a DTW cross-attention anchor in seconds.
+pub struct TimedWord {
+    pub word: str, pub punct: str = "", pub start_s: f64 = 0.0, pub end_s: f64 = 0.0,
+    pub anchor_s: f64 = -1.0, pub conf: f32 = 1.0, pub syllables_est: u32 = 1u32, pub is_content: bool = true,
+}
+
+/// One extracted acoustic syllable with exact P-center, pitch contour, and stress tier.
+pub struct Syllable {
+    pub idx: u32, pub onset_s: f64, pub p_center_s: f64, pub peak_s: f64, pub end_s: f64,
+    pub f0_start_hz: f32 = 0.0, pub f0_mid_hz: f32 = 0.0, pub f0_end_hz: f32 = 0.0, pub f0_peak_hz: f32 = 0.0,
+    pub midi: f32 = 0.0, pub cents: f32 = 0.0, pub slope_st: f32 = 0.0,
+    pub rms_db: f32 = -120.0, pub peak_db: f32 = -120.0, pub brightness: f32 = 0.0,
+    pub stress: f32 = 0.0, pub stress_tier: u8 = 0u8, pub phrase_idx: u32 = 0u32,
+    pub word_idx: i32 = -1i32, pub syl_in_word: u8 = 0u8,
+    pub is_phrase_start: bool = false, pub is_phrase_end: bool = false, pub is_word_start: bool = false,
+    pub contour: PitchContour = .Unvoiced, pub lead_transient: Option<TransientKind> = .None,
+    pub lead_transient_s: f64 = -1.0, pub word: str = "",
+}
+
+/// One pause-delimited spoken phrase (56 bytes, `Copy`).
+@derive(Copy, Eq, Show)
+pub struct ProsodyPhrase {
+    pub start_s: f64, pub end_s: f64, pub idx: u32, pub first_syl: u32, pub syl_count: u32, pub nuclear_syl: u32,
+    pub local_bpm: f32 = 0.0, pub rate_sps: f32 = 0.0, pub f0_mean_hz: f32 = 0.0,
+    pub f0_span_st: f32 = 0.0, pub final_slope_st: f32 = 0.0, pub contour: PhraseContour = .Statement,
+}
+
+/// Silent or breath-bearing gap between two consecutive [[ProsodyPhrase]]s.
+@derive(Copy, Eq, Show)
+pub struct SpeechPause {
+    pub start_s: f64, pub end_s: f64, pub dur_s: f64, pub after_phrase: u32 = 0u32, pub has_breath: bool = false,
+}
+
+/// Tuning knobs for [[extract_prosody]].
+@derive(Copy, Eq, Show)
+pub struct ProsodySpec {
+    pub min_syl_gap_ms: f32 = 85.0, pub min_dip_db: f32 = 2.0, pub pause_min_ms: f32 = 200.0,
+    pub min_bpm: f32 = 68.0, pub max_bpm: f32 = 165.0, pub known_bpm: f32 = 0.0,
+}
+
+/// Full extracted prosody map for a spoken or sung take.
+pub struct ProsodyMap {
+    pub dur_s: f64 = 0.0, pub sample_rate: u32 = 0u32, pub key: Key, pub key_conf: f32 = 0.0,
+    pub tuning_cents: f32 = 0.0, pub f0_median_hz: f32 = 0.0, pub f0_lo_hz: f32 = 0.0, pub f0_hi_hz: f32 = 0.0,
+    pub bpm: f32 = 0.0, pub bpm_conf: f32 = 0.0, pub downbeat_s: f64 = 0.0,
+    pub isochrony: f32 = 0.0, pub mean_sps: f32 = 0.0, pub transcript: str = "", pub words_source: str = "",
+    pub syllables: Vec<Syllable> = [], pub transients: Vec<SpeechTransient> = [],
+    pub phrases: Vec<ProsodyPhrase> = [], pub pauses: Vec<SpeechPause> = [], pub words: Vec<TimedWord> = [],
+}
+
+/// Returns an empty `ProsodyMap` defaulting to A minor (`Key.minor(9)`).
+pub fn ProsodyMap.empty() -> ProsodyMap { ProsodyMap { key: Key.minor(9u8) } }
+
+@derive(Copy)
+priv struct PyPulse { bpm: f32, conf: f32, downbeat_s: f64 }
+@derive(Copy)
+priv struct PyBandConfig { sr_hz: f64, e_hop: u64, t_hop: u64, s_hop: u64, n: u64 }
+
+@inline priv fn py_max_u64(a: u64, b: u64) -> u64 { if a > b { a } else { b } }
+@inline priv fn py_min_u64(a: u64, b: u64) -> u64 { if a < b { a } else { b } }
+@inline priv fn py_max_f32(a: f32, b: f32) -> f32 { if a > b { a } else { b } }
+@inline priv fn py_min_f32(a: f32, b: f32) -> f32 { if a < b { a } else { b } }
+@inline priv fn py_blk_t(idx: u64, hop: u64, sr_hz: f64) -> f64 { (idx * hop + hop / 2).to_f64() / sr_hz }
+@inline priv fn py_st(a_hz: f32, b_hz: f32) -> f32 { if !(a_hz > 0.0) || !(b_hz > 0.0) { 0.0 } else { (12.0 * std.f64.ln((a_hz / b_hz).to_f64()) * PY_LN2_INV).to_f32() } }
+@inline priv fn py_db_from_e(e: f64) -> f32 { if e <= 1.0e-12 { PY_FLOOR_DB } else { py_max_f32((10.0 * std.f64.log10(e)).to_f32(), PY_FLOOR_DB) } }
+@inline priv fn py_e_from_db(db: f32) -> f64 { if db <= -119.0 { 0.0 } else { std.f64.pow(10.0, db.to_f64() * 0.1) } }
+@inline priv fn py_is_consonant(k: TransientKind) -> bool { k == .Plosive || k == .Affricate || k == .Sibilant || k == .Fricative }
+
+priv fn py_block_rms_lin(x: [f32], hop: u64, sigma: f32) -> Vec<f32> {
+    let n = x.len(); if n == 0 { return [] }
+    let hp = py_max_u64(1, hop); let nb = (n + hp - 1) / hp; let out: Vec<f32> = Vec.filled(nb, 0.0)
+    for b in 0..nb {
+        let s0 = b * hp; let s1 = py_min_u64(s0 + hp, n); let acc: f64 = 0.0
+        for i in s0..s1 { let v = x[i].to_f64(); acc += v * v }
+        out[b] = std.f64.sqrt(acc / (s1 - s0).to_f64()).to_f32()
+    }
+    if sigma > 0.0 { gaussian_1d(out.view_of(), sigma) } else { out }
+}
+
+priv fn py_win_rms_db(x: [f32], s0: u64, s1: u64) -> (f32, f32) {
+    let a = py_min_u64(s0, x.len()); let b = py_min_u64(s1, x.len())
+    if b <= a { return (PY_FLOOR_DB, PY_FLOOR_DB) }
+    let acc: f64 = 0.0; let pk: f64 = 0.0
+    for i in a..b { let v = x[i].to_f64(); let e = v * v; acc += e; if e > pk { pk = e } }
+    (py_db_from_e(acc / (b - a).to_f64()), py_db_from_e(pk))
+}
+
+priv fn py_snap_1ms(band: [f32], center_t: u64, cfg: PyBandConfig) -> f64 {
+    let cs = center_t * cfg.t_hop
+    let back = py_max_u64(cfg.e_hop * 10, cfg.t_hop * 4); let fwd = py_max_u64(cfg.e_hop * 5, cfg.t_hop * 2)
+    let e0 = (if cs > back { cs - back } else { 0 }) / cfg.e_hop; let e1 = py_min_u64(cs + fwd, cfg.n) / cfg.e_hop
+    if e1 <= e0 + 1 { return py_blk_t(center_t, cfg.t_hop, cfg.sr_hz) }
+    let best_e = e0 + 1; let best_d: f64 = -1.0; let prev: f64 = 0.0
+    for e in e0..=e1 {
+        let s0 = e * cfg.e_hop; let s1 = py_min_u64(s0 + cfg.e_hop, cfg.n); let acc: f64 = 0.0
+        for i in s0..s1 { let v = band[i].to_f64(); acc += v * v }
+        let rms = if s1 > s0 { std.f64.sqrt(acc / (s1 - s0).to_f64()) } else { 0.0 }
+        if e > e0 && rms - prev > best_d { best_d = rms - prev; best_e = e }
+        prev = rms
+    }
+    (best_e * cfg.e_hop).to_f64() / cfg.sr_hz
+}
+
+priv fn py_band_dur_ms(db: [f32], start: u64, pk_db: f32, step_ms: f32, max_f: u64) -> f32 {
+    let lim = py_min_u64(db.len(), start + max_f); let gate = pk_db - 10.0
+    let s = start; let s_lim = py_min_u64(lim, start + 12)
+    while s < s_lim && db[s] < gate { s += 1 }
+    let k = s; let dips: u64 = 0
+    while k < lim { if db[k] >= gate { dips = 0 } else { dips += 1; if dips > 2 { break } }; k += 1 }
+    (if k > s + dips { k - s - dips } else { 0 }).to_f32() * step_ms
+}
+
+priv fn py_detect_transients(
+    lo: [f32], mid: [f32], hi: [f32], lo_db: [f32], mid_db: [f32], hi_db: [f32],
+    pt: PitchTrack, cfg: PyBandConfig,
+) -> (Vec<SpeechTransient>, f32, f32) {
+    let nb = lo_db.len(); if nb < 8 { return ([], PY_FLOOR_DB, PY_FLOOR_DB) }
+    let tot_db: Vec<f32> = Vec.filled(nb, PY_FLOOR_DB)
+    for i in 0..nb { tot_db[i] = py_db_from_e(py_e_from_db(lo_db[i]) + py_e_from_db(mid_db[i]) + py_e_from_db(hi_db[i])) }
+    let tot_p99 = percentile_f32(tot_db.view_of(), 99.0)
+    let tot_fl = py_min_f32(percentile_f32(tot_db.view_of(), 10.0), tot_p99 - 38.0)
+    let mid_fl = py_min_f32(percentile_f32(mid_db, 10.0), tot_p99 - 40.0)
+    let hi_fl = py_min_f32(percentile_f32(hi_db, 10.0), tot_p99 - 44.0)
+    let tot_gate = py_max_f32(tot_fl + 10.0, tot_p99 - 36.0)
+    let hi_gate = py_max_f32(hi_fl + 11.0, tot_p99 - 38.0)
+    let mid_gate = py_max_f32(mid_fl + 10.0, tot_p99 - 34.0)
+    let score: Vec<f32> = Vec.filled(nb, 0.0); let fast: Vec<f32> = Vec.filled(nb, 0.0); let mrise: Vec<f32> = Vec.filled(nb, 0.0)
+    for i in 4..nb {
+        let b0 = if i > 11 { i - 11 } else { 0 }; let b1 = i - 3; let inv = 1.0 / (b1 - b0).to_f32()
+        let st_b: f32 = 0.0; let sm_b: f32 = 0.0; let sh_b: f32 = 0.0
+        for k in b0..b1 { st_b += tot_db[k]; sm_b += mid_db[k]; sh_b += hi_db[k] }
+        let bt = st_b * inv; let bm = sm_b * inv; let bh = sh_b * inv
+        let rt = if tot_db[i] > tot_gate { tot_db[i] - bt } else { 0.0 }
+        let rm = if mid_db[i] > mid_gate { mid_db[i] - bm } else { 0.0 }
+        let rh = if hi_db[i] > hi_gate { hi_db[i] - bh } else { 0.0 }
+        score[i] = py_max_f32(rt, py_max_f32(0.95 * rh, 0.90 * rm)); mrise[i] = rm
+        fast[i] = py_max_f32(0.0, py_max_f32(tot_db[i] - tot_db[i - 2], py_max_f32(hi_db[i] - hi_db[i - 2], mid_db[i] - mid_db[i - 2])))
+    }
+    let step_ms = (cfg.t_hop.to_f64() * 1000.0 / cfg.sr_hz).to_f32()
+    let min_gap = py_max_u64(1, (28.0 / step_ms.to_f64() + 0.5).to_u64())
+    let picks: Vec<u64> = []
+    for i in 4..(nb - 1) {
+        if score[i] < 8.5 || score[i] < score[i - 1] || score[i] < score[i + 1] { continue }
+        if picks.len() > 0 && i - picks[picks.len() - 1] < min_gap {
+            let last = picks.len() - 1; if score[i] > score[picks[last]] { picks[last] = i }
+        } else { picks.push(i) }
+    }
+    let out: Vec<SpeechTransient> = []
+    for pi in 0..picks.len() {
+        let i = picks[pi]; let w1 = py_min_u64(nb, i + 6)
+        let lo_pk = lo_db[i]; let mid_pk = mid_db[i]; let hi_pk = hi_db[i]; let tot_pk = tot_db[i]; let pk_idx = i
+        let e_lo: f64 = 0.0; let e_mid: f64 = 0.0; let e_hi: f64 = 0.0
+        for k in i..w1 {
+            if lo_db[k] > lo_pk { lo_pk = lo_db[k] }; if mid_db[k] > mid_pk { mid_pk = mid_db[k] }
+            if hi_db[k] > hi_pk { hi_pk = hi_db[k] }; if tot_db[k] > tot_pk { tot_pk = tot_db[k]; pk_idx = k }
+            if k < i + 6 { e_lo += py_e_from_db(lo_db[k]); e_mid += py_e_from_db(mid_db[k]); e_hi += py_e_from_db(hi_db[k]) }
+        }
+        let esum = e_lo + e_mid + e_hi
+        let cent = if esum > 1.0e-18 { ((280.0 * e_lo + 1550.0 * e_mid + 6400.0 * e_hi) / esum).to_f32() } else { 1000.0 }
+        let active_hi = hi_pk > mid_pk + 1.5 && hi_pk > lo_pk
+        let r_start = i; let ref_db = if active_hi { hi_pk } else { tot_pk }
+        while r_start > 0 && i - r_start < 12 {
+            let v = if active_hi { hi_db[r_start] } else { tot_db[r_start] }
+            if v < ref_db - 10.0 { break }; r_start -= 1
+        }
+        let rise_ms = py_max_f32(step_ms, (pk_idx - r_start).to_f32() * step_ms)
+        let hi_dur = py_band_dur_ms(hi_db, i, hi_pk, step_ms, 110)
+        let mid_dur = py_band_dur_ms(mid_db, i, mid_pk, step_ms, 110)
+        let tot_dur = py_band_dur_ms(tot_db.view_of(), i, tot_pk, step_ms, 110)
+        let burst_dur = if active_hi { hi_dur } else { py_min_f32(mid_dur, tot_dur) }
+        let sharp = clamp_f32(0.55 * (fast[i] / 18.0) + 0.45 * (1.0 - clamp_f32((rise_ms - 2.0) / 18.0, 0.0, 1.0)), 0.0, 1.0)
+        let t_s = py_blk_t(i, cfg.t_hop, cfg.sr_hz)
+        let cf0 = pt.conf_at(t_s + 0.004); let cf1 = pt.conf_at(t_s + 0.016)
+        let kind: TransientKind =
+            if rise_ms < 15.0 && hi_dur >= 40.0 && hi_dur <= 130.0 && cent > 3500.0 && mrise[i] >= 8.0 && sharp >= 0.72 && cf1 < 0.50 { .Affricate }
+            else if cent > 4000.0 && hi_pk - mid_pk > 2.0 && hi_dur >= 35.0 && (cf1 < 0.55 || hi_pk - lo_pk > 8.0) { .Sibilant }
+            else if rise_ms < 14.0 && (burst_dur < 38.0 || (hi_dur < 30.0 && sharp >= 0.62)) && cf0 < 0.65 && (mid_pk > mid_gate || hi_pk > hi_gate || lo_pk > tot_gate) { .Plosive }
+            else if cf1 >= 0.45 && cent < 2200.0 { .VowelOnset }
+            else if cf1 < 0.45 && py_max_f32(hi_dur, mid_dur) >= 30.0 && cent >= 1400.0 { .Fricative }
+            else if rise_ms < 16.0 && burst_dur < 42.0 { .Plosive }
+            else if cf1 >= 0.35 && cent < 2800.0 { .VowelOnset } else { .Fricative }
+        let prev_db = if i >= 6 { tot_db[i - 6] } else { tot_fl }
+        if kind == .VowelOnset && pt.conf_at(t_s - 0.014) >= 0.40 && tot_pk - prev_db < 10.0 { continue }
+        let at_s = if active_hi { py_snap_1ms(hi, i, cfg) } else if mid_pk >= lo_pk { py_snap_1ms(mid, i, cfg) } else { py_snap_1ms(lo, i, cfg) }
+        let dur_ms = if kind == .Sibilant || kind == .Affricate { hi_dur } else if kind == .Plosive { burst_dur } else { tot_dur }
+        let lvl_n = clamp_f32((py_max_f32(tot_pk, hi_pk) - (tot_p99 - 34.0)) / 30.0, 0.0, 1.0)
+        let strength = clamp_f32(0.55 * lvl_n + 0.45 * clamp_f32(score[i] / 22.0, 0.0, 1.0), 0.05, 1.0)
+        out.push(SpeechTransient { at_s, dur_ms, strength, centroid_hz: cent, sharpness: sharp, kind })
+    }
+    (out, tot_p99, mid_fl)
+}
+
+priv fn py_has_cons_between(trs: [SpeechTransient], t0: f64, t1: f64) -> bool {
+    for i in 0..trs.len() { if trs[i].at_s > t0 && trs[i].at_s < t1 && py_is_consonant(trs[i].kind) { return true } }
+    false
+}
+
+priv fn py_pick_nuclei(
+    v_db: [f32], hi_db: [f32], pt: PitchTrack, trs: [SpeechTransient],
+    cfg: PyBandConfig, spec: ProsodySpec, p99: f32, thresh: f32,
+) -> Vec<u64> {
+    let nb = v_db.len(); let cands: Vec<u64> = []; let i: u64 = 1
+    while i + 1 < nb {
+        if v_db[i] >= thresh && v_db[i] >= v_db[i - 1] && v_db[i] >= v_db[i + 1] {
+            let j = i; while j + 1 < nb && v_db[j + 1] == v_db[i] { j += 1 }
+            if v_db[i] > v_db[i - 1] || (j + 1 < nb && v_db[i] > v_db[j + 1]) {
+                let mid = (i + j) / 2; let tp = py_blk_t(mid, cfg.s_hop, cfg.sr_hz)
+                let cf = py_max_f32(pt.conf_at(tp), py_max_f32(pt.conf_at(tp - 0.015), pt.conf_at(tp + 0.015)))
+                let h = if mid < hi_db.len() { hi_db[mid] } else { PY_FLOOR_DB }
+                if (cf >= 0.30 && v_db[mid] - h >= 3.0 && (cf >= 0.50 || v_db[mid] >= p99 - 22.0)) || (v_db[mid] - h >= 6.0 && v_db[mid] >= p99 - 20.0) { cands.push(mid) }
+            }
+            i = j + 1
+        } else { i += 1 }
+    }
+    let min_gap_s = clamp_f32(spec.min_syl_gap_ms, 40.0, 400.0).to_f64() * 0.001
+    let min_dip = clamp_f32(spec.min_dip_db, 0.5, 12.0); let soft_dip = py_min_f32(min_dip, 1.5)
+    let changed = true
+    while changed && cands.len() > 1 {
+        changed = false; let drop_idx = cands.len(); let worst_db: f32 = 1.0e9
+        for k in 0..(cands.len() - 1) {
+            let a = cands[k]; let b = cands[k + 1]
+            let ta = py_blk_t(a, cfg.s_hop, cfg.sr_hz); let tb = py_blk_t(b, cfg.s_hop, cfg.sr_hz)
+            let vmin = v_db[a]; for m in a..=b { if v_db[m] < vmin { vmin = v_db[m] } }
+            let dip = py_min_f32(v_db[a], v_db[b]) - vmin
+            let f_step = py_st(pt.hz_at(tb), pt.hz_at(ta)).abs()
+            let need = if f_step >= 2.0 || py_has_cons_between(trs, ta + 0.015, tb - 0.010) { soft_dip } else { min_dip }
+            if tb - ta < min_gap_s || dip < need {
+                let d = if v_db[a] <= v_db[b] { k } else { k + 1 }
+                if v_db[cands[d]] < worst_db { worst_db = v_db[cands[d]]; drop_idx = d }
+            }
+        }
+        if drop_idx < cands.len() {
+            let next: Vec<u64> = Vec.with_capacity(cands.len() - 1)
+            for k in 0..cands.len() { if k != drop_idx { next.push(cands[k]) } }
+            cands = next; changed = true
+        }
+    }
+    cands
+}
+
+priv fn py_cross_back(env: [f32], e_lo: u64, e_hi: u64, target: f32, cfg: PyBandConfig) -> f64 {
+    let k = e_hi; while k > e_lo && env[k] > target { k -= 1 }
+    if k < e_hi && env[k + 1] > env[k] {
+        let frac = clamp_f64(((target - env[k]) / (env[k + 1] - env[k])).to_f64(), 0.0, 1.0)
+        ((k.to_f64() + frac + 0.5) * cfg.e_hop.to_f64()) / cfg.sr_hz
+    } else { py_blk_t(k, cfg.e_hop, cfg.sr_hz) }
+}
+
+priv fn py_sample_pitch(pt: PitchTrack, t0: f64, t1: f64, f0_med: f32) -> (f32, f32, f32, f32, f32, PitchContour) {
+    if pt.len() == 0 || !(t1 > t0) { return (0.0, 0.0, 0.0, 0.0, 0.0, .Unvoiced) }
+    let hs = pt.hop_s(); let step = if hs > 0.001 && hs < 0.015 { hs } else { 0.005 }
+    let vals: Vec<f32> = []; let t = t0
+    while t <= t1 + 1.0e-6 {
+        let hz = pt.hz_at(t)
+        let ok_r = !(f0_med > 0.0) || (hz >= f0_med * 0.42 && hz <= f0_med * 2.4)
+        if hz > 0.0 && ok_r && pt.conf_at(t) >= 0.30 { vals.push(hz) }
+        t += step
+    }
+    let m = vals.len(); if m == 0 { return (0.0, 0.0, 0.0, 0.0, 0.0, .Unvoiced) }
+    let q1 = py_max_u64(1, m / 4); let m0 = if m >= 4 { m / 4 } else { 0 }
+    let m1 = if m >= 4 { py_max_u64(m0 + 1, m - m / 4) } else { m }
+    let a: Vec<f32> = []; let b: Vec<f32> = []; let c: Vec<f32> = []
+    for i in 0..q1 { a.push(vals[i]) }; for i in m0..m1 { b.push(vals[i]) }; for i in (m - q1)..m { c.push(vals[i]) }
+    let fs = percentile_f32(a.view_of(), 50.0); let fm = percentile_f32(b.view_of(), 50.0)
+    let fe = percentile_f32(c.view_of(), 50.0); let fp = percentile_f32(vals.view_of(), 90.0)
+    let slope = py_st(fe, fs); let up_s = py_st(fm, fs); let up_e = py_st(fm, fe)
+    let ct: PitchContour = if up_s > 1.5 && up_e > 1.5 { .RiseFall } else if up_s < -1.5 && up_e < -1.5 { .FallRise }
+        else if slope > 1.5 { .Rise } else if slope < -1.5 { .Fall } else { .Flat }
+    (fs, fm, fe, fp, slope, ct)
+}
+
+priv fn py_estimate_pulse(syls: [Syllable], a: u64, b: u64, lo_bpm: f32, hi_bpm: f32, prior_bpm: f32, known_bpm: f32) -> PyPulse {
+    if b <= a + 1 { return PyPulse { bpm: 0.0, conf: 0.0, downbeat_s: if b > a { syls[a].p_center_s } else { 0.0 } } }
+    let wsum: f64 = 0.0
+    for i in a..b { let s = syls[i].stress.to_f64(); wsum += 0.25 + 0.75 * s * s }
+    if !(wsum > 0.0) { return PyPulse { bpm: 0.0, conf: 0.0, downbeat_s: syls[a].p_center_s } }
+    let inv_2s2 = 0.5 / (0.028 * 0.028); let t_ref = syls[a].p_center_s
+    let b_lo = if known_bpm > 0.0 { known_bpm } else { clamp_f32(lo_bpm, 40.0, 240.0) }
+    let b_hi = if known_bpm > 0.0 { known_bpm } else { py_max_f32(b_lo, clamp_f32(hi_bpm, 40.0, 240.0)) }
+    let steps = if known_bpm > 0.0 { 1u64 } else { ((b_hi - b_lo) * 4.0 + 1.5).to_u64() }
+    let best_sc: f64 = -1.0; let best_raw: f64 = 0.0; let best_bpm = b_lo; let best_ph: f64 = 0.0; let sum_raw: f64 = 0.0
+    for si in 0..steps {
+        let bpm = if known_bpm > 0.0 { known_bpm } else { b_lo + si.to_f32() * 0.25 }
+        let per = 60.0 / bpm.to_f64(); let half = 0.5 * per; let top_p: f64 = -1.0; let top_off: f64 = 0.0
+        for pi in 0u64..20u64 {
+            let off = per * (pi.to_f64() * 0.05); let acc: f64 = 0.0
+            for i in a..b {
+                let dt = syls[i].p_center_s - (t_ref + off)
+                let q = dt - per * std.f64.round(dt / per); let q8 = (dt - half) - per * std.f64.round((dt - half) / per)
+                let k1 = std.f64.exp(-q * q * inv_2s2); let k2 = 0.45 * std.f64.exp(-q8 * q8 * inv_2s2)
+                let st = syls[i].stress.to_f64()
+                acc += (0.25 + 0.75 * st * st) * (if k1 > k2 { k1 } else { k2 })
+            }
+            if acc > top_p { top_p = acc; top_off = off }
+        }
+        let raw = top_p / wsum; sum_raw += raw
+        let lrat = std.f64.ln((bpm / prior_bpm).to_f64()) * PY_LN2_INV
+        let prior = if known_bpm > 0.0 { 1.0 } else { std.f64.exp(-0.5 * (lrat / 0.58) * (lrat / 0.58)) }
+        let sc = raw * (0.65 + 0.35 * prior)
+        if sc > best_sc { best_sc = sc; best_raw = raw; best_bpm = bpm; best_ph = top_off }
+    }
+    let mean_raw = sum_raw / steps.to_f64()
+    let conf = if known_bpm > 0.0 { clamp_f32(best_raw.to_f32(), 0.0, 1.0) }
+        else { clamp_f32(((best_raw - mean_raw) / clamp_f64(1.0 - mean_raw, 0.15, 1.0) * 1.4).to_f32(), 0.0, 1.0) }
+    let db_s = t_ref + best_ph
+    PyPulse { bpm: best_bpm, conf, downbeat_s: if db_s < 0.0 { 0.0 } else { db_s } }
+}
+
+priv fn py_sort_transients(mut trs: Vec<SpeechTransient>) {
+    for i in 1..trs.len() {
+        let cur = trs[i]; let j = i
+        while j > 0 && trs[j - 1].at_s > cur.at_s { trs[j] = trs[j - 1]; j -= 1 }
+        trs[j] = cur
+    }
+}
+
+priv fn py_scan_breath(
+    mut trs: Vec<SpeechTransient>, mid_db: [f32], hi_db: [f32], pt: PitchTrack,
+    cfg: PyBandConfig, gs: f64, ge: f64, tot_p99: f32, mid_fl: f32,
+) -> bool {
+    if ge - gs < 0.12 || mid_db.len() == 0 { return false }
+    let i0 = py_min_u64(((gs + 0.02) * cfg.sr_hz).to_u64() / cfg.t_hop, mid_db.len() - 1)
+    let i1 = py_min_u64(((ge - 0.02) * cfg.sr_hz).to_u64() / cfg.t_hop, mid_db.len())
+    let lo_g = py_max_f32(mid_fl + 4.5, tot_p99 - 46.0); let hi_g = tot_p99 - 16.0
+    let step_ms = (cfg.t_hop.to_f64() * 1000.0 / cfg.sr_hz).to_f32()
+    let run_s = i0; let run_n: u64 = 0; let best_s = i0; let best_n: u64 = 0
+    for i in i0..i1 {
+        let lvl = py_max_f32(mid_db[i], hi_db[i])
+        if lvl >= lo_g && lvl <= hi_g && pt.conf_at(py_blk_t(i, cfg.t_hop, cfg.sr_hz)) < 0.25 {
+            if run_n == 0 { run_s = i }; run_n += 1
+            if run_n > best_n { best_n = run_n; best_s = run_s }
+        } else { run_n = 0 }
+    }
+    let dur_ms = best_n.to_f32() * step_ms
+    if dur_ms >= 100.0 {
+        trs.push(SpeechTransient { at_s: py_blk_t(best_s, cfg.t_hop, cfg.sr_hz), dur_ms, strength: 0.25, centroid_hz: 2400.0, sharpness: 0.15, kind: .Breath })
+        true
+    } else { false }
+}
+
+priv fn py_extract_with_track(mono: [f32], sr: SampleRate, pt: PitchTrack, spec: ProsodySpec) -> ProsodyMap {
+    let n = mono.len(); let sr_hz = sr.hz(); let dur_s = n.to_f64() / sr_hz
+    let pm = ProsodyMap { dur_s, sample_rate: sr.hz_u32(), key: Key.minor(9u8) }
+    let nyq = 0.45 * sr.hz_f32()
+    let vowel = filtfilt_bp(mono, sr, 220.0, py_min_f32(2500.0, nyq), 2u32)
+    let lo = filtfilt_bp(mono, sr, 80.0, py_min_f32(600.0, nyq * 0.5), 2u32)
+    let mid = filtfilt_bp(mono, sr, 600.0, py_min_f32(3200.0, nyq * 0.88), 2u32)
+    let hi = if nyq > 3400.0 { filtfilt_bp(mono, sr, 3200.0, py_min_f32(12000.0, nyq), 2u32) } else { Vec.filled(n, 0.0) }
+    let cfg = PyBandConfig { sr_hz, e_hop: py_max_u64(1, sr.frames_ms(1.0)), t_hop: py_max_u64(1, sr.frames_ms(2.0)), s_hop: py_max_u64(1, sr.frames_ms(5.0)), n }
+    let lo_db = block_rms_db(lo.view_of(), cfg.t_hop, 1.5); let mid_db = block_rms_db(mid.view_of(), cfg.t_hop, 1.5); let hi_db = block_rms_db(hi.view_of(), cfg.t_hop, 1.2)
+    let (trs, tot_p99, mid_fl) = py_detect_transients(lo.view_of(), mid.view_of(), hi.view_of(), lo_db.view_of(), mid_db.view_of(), hi_db.view_of(), pt, cfg)
+    let v_db = block_rms_db(vowel.view_of(), cfg.s_hop, 2.0); let hi_5 = block_rms_db(hi.view_of(), cfg.s_hop, 2.0); let v_amp = py_block_rms_lin(vowel.view_of(), cfg.e_hop, 2.4); let f0_med = pt.median_hz()
+    let p99 = percentile_f32(v_db.view_of(), 99.0)
+    if p99 < PY_MIN_SIG_DB || v_db.len() < 3 { pm.transients = trs; return pm }
+    let floor_db = py_min_f32(percentile_f32(v_db.view_of(), 10.0), p99 - 32.0)
+    let thresh = py_max_f32(floor_db + 8.0, p99 - 26.0)
+    let peaks = py_pick_nuclei(v_db.view_of(), hi_5.view_of(), pt, trs.view_of(), cfg, spec, p99, thresh)
+    let sil_gate = py_max_f32(floor_db + 5.0, p99 - 31.0)
+    let syls: Vec<Syllable> = Vec.with_capacity(peaks.len()); let nb = v_db.len(); let ne = v_amp.len()
+    for k in 0..peaks.len() {
+        let pk = peaks[k]
+        let left_lim = if k == 0 { 0u64 } else { let mv = peaks[k - 1]; for m in peaks[k - 1]..=pk { if v_db[m] < v_db[mv] { mv = m } }; mv }
+        let right_lim = if k + 1 == peaks.len() { nb - 1 } else { let mv = pk; for m in pk..=peaks[k + 1] { if v_db[m] < v_db[mv] { mv = m } }; mv }
+        let rise_gate = py_min_f32(py_max_f32(sil_gate, v_db[pk] - 20.0), v_db[pk] - 6.0)
+        let vl = pk; while vl > left_lim && v_db[vl] > rise_gate { vl -= 1 }
+        let end_gate = py_min_f32(py_max_f32(sil_gate, v_db[pk] - 22.0), v_db[pk] - 8.0)
+        let er = pk; while er < right_lim && v_db[er] > end_gate { er += 1 }
+        let e_vl = py_min_u64((vl * cfg.s_hop) / cfg.e_hop, ne - 1)
+        let e_pk0 = py_min_u64((pk * cfg.s_hop) / cfg.e_hop, ne - 1)
+        let e_lo_s = if e_pk0 > e_vl + 10 { e_pk0 - 10 } else { e_vl }; let e_hi = py_min_u64(e_pk0 + 10, ne - 1)
+        let e_pk = e_pk0; for e in e_lo_s..=e_hi { if v_amp[e] > v_amp[e_pk] { e_pk = e } }
+        let e_min = e_vl; for e in e_vl..=e_pk { if v_amp[e] < v_amp[e_min] { e_min = e } }
+        let span_a = py_max_f32(0.0, v_amp[e_pk] - v_amp[e_min])
+        let t_v50 = py_cross_back(v_amp.view_of(), e_min, e_pk, v_amp[e_min] + 0.50 * span_a, cfg)
+        let t_v10 = py_cross_back(v_amp.view_of(), e_min, e_pk, v_amp[e_min] + 0.10 * span_a, cfg)
+        let prev_pk_s = if k > 0 { syls[k - 1].peak_s } else { -1.0 }
+        let prev_end_s = if k > 0 { syls[k - 1].end_s } else { -1.0 }
+        let min_tr_s = if prev_pk_s + 0.030 > prev_end_s - 0.025 { prev_pk_s + 0.030 } else { prev_end_s - 0.025 }
+        let lead_k: Option<TransientKind> = .None; let lead_s: f64 = -1.0
+        for ti in 0..trs.len() {
+            let tr = trs[ti]
+            let reach = if tr.kind == .Sibilant && tr.at_s > prev_end_s + 0.04 { 0.240 } else if tr.kind == .Sibilant || tr.kind == .Fricative { 0.180 } else { 0.120 }
+            if py_is_consonant(tr.kind) && tr.at_s >= t_v50 - reach && tr.at_s <= t_v50 - 0.005 && tr.at_s > min_tr_s {
+                if lead_s < 0.0 || tr.at_s < lead_s { lead_s = tr.at_s; lead_k = .Some(tr.kind) }
+            }
+        }
+        let peak_s = py_blk_t(e_pk, cfg.e_hop, sr_hz)
+        let onset_s = if lead_s >= 0.0 { lead_s } else { t_v10 }
+        if k > 0 && onset_s < syls[k - 1].end_s {
+            syls[k - 1].end_s = if onset_s > syls[k - 1].peak_s { onset_s } else { syls[k - 1].peak_s }
+        }
+        let end_s = clamp_f64(py_blk_t(er, cfg.s_hop, sr_hz), peak_s + 0.005, dur_s)
+        let on_c = clamp_f64(onset_s, 0.0, peak_s)
+        let p_center_s = clamp_f64(t_v50 - 0.12 * clamp_f64(t_v50 - on_c, 0.0, 0.10), on_c, peak_s)
+        let s0 = sr.frames(p_center_s); let s1 = py_max_u64(s0 + 1, sr.frames(end_s))
+        let (rms_db, peak_db) = py_win_rms_db(mono, s0, s1)
+        let (lo_r, _) = py_win_rms_db(lo.view_of(), s0, s1); let (mid_r, _) = py_win_rms_db(mid.view_of(), s0, s1); let (hi_r, _) = py_win_rms_db(hi.view_of(), s0, s1)
+        let hf = py_e_from_db(mid_r) + 1.5 * py_e_from_db(hi_r); let lf = py_e_from_db(lo_r) + hf
+        let bright = if lf > 1.0e-18 { clamp_f32((hf / lf).to_f32(), 0.0, 1.0) } else { 0.0 }
+        let (fs, fm, fe, fp, slope, ct) = py_sample_pitch(pt, clamp_f64(p_center_s - 0.01, 0.0, dur_s), end_s, f0_med)
+        syls.push(Syllable {
+            idx: k.to_u32(), onset_s: on_c, p_center_s, peak_s, end_s,
+            f0_start_hz: fs, f0_mid_hz: fm, f0_end_hz: fe, f0_peak_hz: fp,
+            slope_st: slope, rms_db, peak_db, brightness: bright, contour: ct,
+            lead_transient: lead_k, lead_transient_s: lead_s,
+        })
+    }
+    pm.syllables = syls; pm.transients = trs
+    py_finalize_map(mut pm, mid_db.view_of(), hi_db.view_of(), pt, cfg, spec, tot_p99, mid_fl)
+    pm
+}
+
+priv fn py_finalize_map(
+    mut pm: ProsodyMap, mid_db: [f32], hi_db: [f32], pt: PitchTrack,
+    cfg: PyBandConfig, spec: ProsodySpec, tot_p99: f32, mid_fl: f32,
+) {
+    let ns = pm.syllables.len(); let all_f0: Vec<f32> = []
+    for i in 0..pt.f0_hz.len() {
+        let v = pt.f0_hz[i]
+        if std.f32.is_finite(v) && v > 0.0 && (i >= pt.conf.len() || pt.conf[i] >= 0.30) { all_f0.push(v) }
+    }
+    if all_f0.len() > 0 {
+        pm.f0_median_hz = percentile_f32(all_f0.view_of(), 50.0)
+        pm.f0_lo_hz = percentile_f32(all_f0.view_of(), 10.0); pm.f0_hi_hz = percentile_f32(all_f0.view_of(), 90.0)
+    }
+    if ns == 0 { return }
+    let s_sin: f64 = 0.0; let s_cos: f64 = 0.0
+    for i in 0..ns {
+        let fm = pm.syllables[i].f0_mid_hz
+        if fm > 0.0 {
+            let mf = hz_to_midi(fm).to_f64(); let frac = mf - std.f64.round(mf)
+            let w = clamp_f64(pm.syllables[i].end_s - pm.syllables[i].p_center_s, 0.03, 0.5)
+            s_sin += w * std.f64.sin(std.f64.TAU * frac); s_cos += w * std.f64.cos(std.f64.TAU * frac)
+        }
+    }
+    let tuning = if s_sin * s_sin + s_cos * s_cos > 1.0e-12 { (std.f64.atan2(s_sin, s_cos) * 100.0 / std.f64.TAU).to_f32() } else { 0.0 }
+    pm.tuning_cents = tuning
+    let notes: Vec<SungNote> = []; let rms_v: Vec<f32> = Vec.with_capacity(ns); let dur_v: Vec<f32> = Vec.with_capacity(ns)
+    for i in 0..ns {
+        rms_v.push(pm.syllables[i].rms_db)
+        dur_v.push(clamp_f64(pm.syllables[i].end_s - pm.syllables[i].onset_s, 0.02, 0.38).to_f32())
+        let fm = pm.syllables[i].f0_mid_hz
+        if fm > 0.0 {
+            let adj = hz_to_midi(fm) - tuning * 0.01; let mr = std.f64.round(adj.to_f64()).to_f32()
+            pm.syllables[i].midi = mr; pm.syllables[i].cents = clamp_f32((adj - mr) * 100.0, -50.0, 50.0)
+            notes.push(SungNote { at_s: pm.syllables[i].p_center_s, dur_s: clamp_f64(pm.syllables[i].end_s - pm.syllables[i].p_center_s, 0.04, 0.6), midi: mr, cents: pm.syllables[i].cents, vel: 0.8, conf: 0.9 })
+        }
+    }
+    let kg = estimate_key(notes.view_of()); pm.key = kg.key; pm.key_conf = kg.conf
+    let pause_min_s = clamp_f32(spec.pause_min_ms, 80.0, 2000.0).to_f64() * 0.001
+    let p_start: u64 = 0; let p_idx: u32 = 0u32
+    for i in 0..ns {
+        let is_end = i + 1 == ns || pm.syllables[i + 1].onset_s - pm.syllables[i].end_s >= pause_min_s
+        pm.syllables[i].phrase_idx = p_idx; pm.syllables[i].is_phrase_start = i == p_start; pm.syllables[i].is_phrase_end = is_end
+        if is_end {
+            let ps = pm.syllables[p_start].onset_s; let pe = pm.syllables[i].end_s; let cnt = (i - p_start + 1).to_u32()
+            let pdur = if pe > ps + 0.02 { pe - ps } else { 0.02 }
+            pm.phrases.push(ProsodyPhrase { start_s: ps, end_s: pe, idx: p_idx, first_syl: p_start.to_u32(), syl_count: cnt, nuclear_syl: p_start.to_u32(), rate_sps: (cnt.to_f64() / pdur).to_f32() })
+            if i + 1 < ns {
+                let ge = pm.syllables[i + 1].onset_s
+                let hb = py_scan_breath(mut pm.transients, mid_db, hi_db, pt, cfg, pe, ge, tot_p99, mid_fl)
+                pm.pauses.push(SpeechPause { start_s: pe, end_s: ge, dur_s: ge - pe, after_phrase: p_idx, has_breath: hb })
+            }
+            p_start = i + 1; p_idx += 1u32
+        }
+    }
+    py_sort_transients(mut pm.transients)
+    let r15 = percentile_f32(rms_v.view_of(), 15.0); let rspan = py_max_f32(4.0, percentile_f32(rms_v.view_of(), 95.0) - r15)
+    let dmed = py_max_f32(0.06, percentile_f32(dur_v.view_of(), 50.0)); let active_s: f64 = 0.0
+    for p in 0..pm.phrases.len() {
+        let f = pm.phrases[p].first_syl.to_u64(); let cnt = pm.phrases[p].syl_count.to_u64()
+        active_s += clamp_f64(pm.phrases[p].end_s - pm.phrases[p].start_s, 0.02, 1.0e6)
+        let fsum: f64 = 0.0; let fcnt: u64 = 0; let flo: f32 = 1.0e9; let fhi: f32 = 0.0
+        let last_v = f + cnt; let prev_v = f + cnt
+        for i in f..(f + cnt) {
+            let fm = pm.syllables[i].f0_mid_hz
+            if fm > 0.0 {
+                fsum += fm.to_f64(); fcnt += 1; if fm < flo { flo = fm }
+                if pm.syllables[i].f0_peak_hz > fhi { fhi = pm.syllables[i].f0_peak_hz }
+                prev_v = last_v; last_v = i
+            }
+        }
+        let fmean = if fcnt > 0 { (fsum / fcnt.to_f64()).to_f32() } else { 0.0 }
+        pm.phrases[p].f0_mean_hz = fmean
+        pm.phrases[p].f0_span_st = if fcnt > 0 && flo > 0.0 && fhi > flo { py_st(fhi, flo) } else { 0.0 }
+        for i in f..(f + cnt) {
+            let u = if cnt > 1 { (i - f).to_f32() / (cnt - 1).to_f32() } else { 0.5 }
+            let rn = clamp_f32((pm.syllables[i].rms_db - r15) / rspan, 0.0, 1.0)
+            let dn = clamp_f32(dur_v[i] / (dmed * 1.65), 0.0, 1.0)
+            let fn_ = if fmean > 0.0 && pm.syllables[i].f0_peak_hz > 0.0 {
+                let ex = py_st(pm.syllables[i].f0_peak_hz, fmean * (1.06 - 0.14 * u))
+                clamp_f32((if ex >= 0.0 { ex } else { 0.55 * (-ex) }) / 6.0, 0.0, 1.0)
+            } else { 0.15 }
+            let sh = if pm.syllables[i].lead_transient is .Some(tk) { if tk == .Plosive || tk == .Affricate { 0.85 } else { 0.55 } } else { 0.25 }
+            pm.syllables[i].stress = clamp_f32(0.40 * rn + 0.25 * dn + 0.25 * fn_ + 0.10 * clamp_f32(0.6 * pm.syllables[i].brightness + 0.4 * sh, 0.0, 1.0), 0.0, 1.0)
+        }
+        pm.phrases[p].final_slope_st = if last_v < f + cnt {
+            let ls = pm.syllables[last_v].slope_st
+            if ls.abs() >= 1.5 || prev_v >= f + cnt { ls } else { py_st(pm.syllables[last_v].f0_end_hz, pm.syllables[prev_v].f0_mid_hz) }
+        } else { 0.0 }
+    }
+    pw_recompute_tiers(mut pm)
+    for p in 0..pm.phrases.len() {
+        let ph = pm.phrases[p]; let nuc_s = pm.syllables[ph.nuclear_syl.to_u64()].stress
+        let last_f0 = pm.syllables[(ph.first_syl + ph.syl_count - 1u32).to_u64()].f0_end_hz
+        pm.phrases[p].contour = if ph.final_slope_st > 2.5 { .Question }
+            else if ph.f0_span_st > 9.0 && nuc_s > 0.80 { .Exclamation }
+            else if ph.final_slope_st >= -1.0 && ph.final_slope_st <= 2.5 && ph.f0_mean_hz > 0.0 && last_f0 >= ph.f0_mean_hz * 0.96 { .Continuation }
+            else { .Statement }
+    }
+    pm.mean_sps = if active_s > 0.0 { (ns.to_f64() / active_s).to_f32() } else { 0.0 }
+    let gp = py_estimate_pulse(pm.syllables.view_of(), 0, ns, spec.min_bpm, spec.max_bpm, 102.0, spec.known_bpm)
+    pm.bpm = gp.bpm; pm.bpm_conf = gp.conf; pm.downbeat_s = gp.downbeat_s
+    let prior_l = if gp.bpm > 0.0 { gp.bpm } else { 102.0 }
+    let iois: Vec<f64> = []
+    for p in 0..pm.phrases.len() {
+        let f = pm.phrases[p].first_syl.to_u64(); let cnt = pm.phrases[p].syl_count.to_u64()
+        pm.phrases[p].local_bpm = if cnt >= 4 { py_estimate_pulse(pm.syllables.view_of(), f, f + cnt, spec.min_bpm, spec.max_bpm, prior_l, 0.0).bpm } else { gp.bpm }
+        let prev: f64 = -1.0
+        for i in f..(f + cnt) {
+            if pm.syllables[i].stress_tier >= 2u8 {
+                if prev >= 0.0 { iois.push(pm.syllables[i].p_center_s - prev) }
+                prev = pm.syllables[i].p_center_s
+            }
+        }
+    }
+    if iois.len() >= 2 {
+        let sm: f64 = 0.0; for i in 0..iois.len() { sm += iois[i] }
+        let mu = sm / iois.len().to_f64(); let vr: f64 = 0.0
+        for i in 0..iois.len() { let d = iois[i] - mu; vr += d * d }
+        let cv = if mu > 1.0e-6 { std.f64.sqrt(vr / iois.len().to_f64()) / mu } else { 1.0 }
+        pm.isochrony = (1.0 - clamp_f64(cv, 0.0, 1.0)).to_f32()
+    }
+}
+
+/// Extracts syllables (with exact P-centers), multi-band transients, phrases, pauses,
+/// intonation, stress tiers, key/tuning, and emergent pulse from mono audio `x`.
+/// Runs [[track_pitch]] automatically when `track.len() == 0`.
+pub fn extract_prosody(x: [f32], sr: SampleRate, track: PitchTrack, spec: ProsodySpec) -> ProsodyMap {
+    let dur_s = x.len().to_f64() / sr.hz()
+    if x.len() < sr.frames_ms(30.0) { return ProsodyMap { dur_s, sample_rate: sr.hz_u32(), key: Key.minor(9u8) } }
+    let mono = sanitize_mono(x)
+    let (rms_db, pk_db) = py_win_rms_db(mono.view_of(), 0, mono.len())
+    if rms_db < PY_MIN_SIG_DB && pk_db < -50.0 { return ProsodyMap { dur_s, sample_rate: sr.hz_u32(), key: Key.minor(9u8) } }
+    if track.len() == 0 {
+        let owned = track_pitch(mono.view_of(), sr, PitchSpec {})
+        py_extract_with_track(mono.view_of(), sr, owned, spec)
+    } else { py_extract_with_track(mono.view_of(), sr, track, spec) }
+}
+
+/// Shifts every timestamp in `pm` by `offset_s` (positive or negative), clamping `dur_s >= 0`.
+pub fn shift_prosody(mut pm: ProsodyMap, offset_s: f64) {
+    if !std.f64.is_finite(offset_s) || offset_s == 0.0 { return }
+    pm.dur_s = if pm.dur_s + offset_s > 0.0 { pm.dur_s + offset_s } else { 0.0 }
+    pm.downbeat_s += offset_s
+    for i in 0..pm.syllables.len() {
+        pm.syllables[i].onset_s += offset_s; pm.syllables[i].p_center_s += offset_s
+        pm.syllables[i].peak_s += offset_s; pm.syllables[i].end_s += offset_s
+        if pm.syllables[i].lead_transient_s >= 0.0 { pm.syllables[i].lead_transient_s += offset_s }
+    }
+    for i in 0..pm.transients.len() { pm.transients[i].at_s += offset_s }
+    for i in 0..pm.phrases.len() { pm.phrases[i].start_s += offset_s; pm.phrases[i].end_s += offset_s }
+    for i in 0..pm.pauses.len() { pm.pauses[i].start_s += offset_s; pm.pauses[i].end_s += offset_s }
+    for i in 0..pm.words.len() {
+        pm.words[i].start_s += offset_s; pm.words[i].end_s += offset_s
+        if pm.words[i].anchor_s >= 0.0 { pm.words[i].anchor_s += offset_s }
+    }
+}
+
+/// Formats a compact, human-readable prosody summary table (header, phrases, and syllables).
+pub fn prosody_summary_table(pm: ProsodyMap) -> str {
+    let kname = "${pitch_class_name(pm.key.root_pc)} ${scale_kind_name(pm.key.scale)}"
+    let s = "prosody: dur=${fmt_fixed(pm.dur_s.to_f32(), 2u32)}s sr=${pm.sample_rate} key=${kname} (conf=${fmt_fixed(pm.key_conf, 2u32)} tune=${fmt_fixed(pm.tuning_cents, 1u32)}c) bpm=${fmt_fixed(pm.bpm, 1u32)} (conf=${fmt_fixed(pm.bpm_conf, 2u32)}) iso=${fmt_fixed(pm.isochrony, 2u32)} sps=${fmt_fixed(pm.mean_sps, 2u32)} syls=${pm.syllables.len()} trs=${pm.transients.len()} phrases=${pm.phrases.len()} words=${pm.words.len()}\n"
+    for p in 0..pm.phrases.len() {
+        let ph = pm.phrases[p]
+        s.push("  P${ph.idx} [${fmt_fixed(ph.start_s.to_f32(), 3u32)}..${fmt_fixed(ph.end_s.to_f32(), 3u32)}] n=${ph.syl_count} nuc=#${ph.nuclear_syl} ${ph.contour.name()} slope=${fmt_fixed(ph.final_slope_st, 1u32)}st bpm=${fmt_fixed(ph.local_bpm, 1u32)} sps=${fmt_fixed(ph.rate_sps, 1u32)}\n")
+    }
+    s.push("  idx  ph  onset   p_ctr   end     note  f0    slope  rms    str  T  lead      word\n")
+    for i in 0..pm.syllables.len() {
+        let sy = pm.syllables[i]
+        let lt = match sy.lead_transient { .Some(k) => k.name(), .None => "-" }
+        let wd = if sy.word.is_empty() { "-" } else { "${sy.word}[${sy.syl_in_word}]" }
+        s.push("  ${sy.idx}  P${sy.phrase_idx}  ${fmt_fixed(sy.onset_s.to_f32(), 3u32)}  ${fmt_fixed(sy.p_center_s.to_f32(), 3u32)}  ${fmt_fixed(sy.end_s.to_f32(), 3u32)}  ${midi_note_name(sy.midi)}  ${fmt_fixed(sy.f0_mid_hz, 0u32)}  ${fmt_fixed(sy.slope_st, 1u32)}  ${fmt_fixed(sy.rms_db, 1u32)}  ${fmt_fixed(sy.stress, 2u32)}  ${sy.stress_tier}  ${lt}  ${wd}\n")
+    }
+    s
+}
+
+test "voice.prosody: sizes, enum round-trips, empty/silence, and shift_prosody" {
+    assert std.mem.size_of<SpeechTransient>() <= 32 && std.mem.size_of<ProsodyPhrase>() <= 64
+    assert std.mem.size_of<SpeechPause>() <= 32 && std.mem.size_of<ProsodySpec>() == 24
+    assert parse_transient_kind(TransientKind.Affricate.name()) == .Some(.Affricate) && parse_transient_kind("nope") == .None
+    assert parse_pitch_contour(PitchContour.RiseFall.name()) == .RiseFall
+    assert parse_phrase_contour(PhraseContour.Question.name()) == .Question
+    let sr = SampleRate.studio(); let empty_pt = PitchTrack.empty(sr.hz_u32(), 240u32)
+    assert extract_prosody([], sr, empty_pt, ProsodySpec {}).syllables.len() == 0
+    let tiny: [f32; 16] = [0.0; 16]; assert extract_prosody(tiny, sr, empty_pt, ProsodySpec {}).syllables.len() == 0
+    let sil: Vec<f32> = Vec.filled(sr.frames(0.5), 0.0)
+    assert extract_prosody(sil.view_of(), sr, empty_pt, ProsodySpec {}).syllables.len() == 0
+    let pm = ProsodyMap.empty(); pm.dur_s = 2.0; pm.downbeat_s = 0.5
+    pm.syllables.push(Syllable { idx: 0u32, onset_s: 0.4, p_center_s: 0.42, peak_s: 0.45, end_s: 0.55, lead_transient_s: 0.4 })
+    pm.transients.push(SpeechTransient { at_s: 0.4 })
+    pm.words.push(TimedWord { word: "salt", start_s: 0.4, end_s: 0.55, anchor_s: 0.5 })
+    shift_prosody(mut pm, 1.25)
+    assert (pm.syllables[0].p_center_s - 1.67).abs() < 1.0e-9 && (pm.words[0].anchor_s - 1.75).abs() < 1.0e-9
+    shift_prosody(mut pm, -1.25)
+    assert (pm.syllables[0].p_center_s - 0.42).abs() < 1.0e-9 && (pm.dur_s - 2.0).abs() < 1.0e-9
+}
+
+test "voice.prosody: 8-syllable phrase at 48k, 44.1k (+10s drift check), and 96k" {
+    let sr96 = SampleRate.from_hz(96000u32) catch { RateError { .. } => { assert false; return } }
+    let rates: [SampleRate; 3] = [SampleRate.studio(), SampleRate.cd(), sr96]
+    let pads: [f64; 3] = [0.0, 9.6, 0.0]
+    let base_on: [f64; 8] = [0.15, 0.37, 0.60, 0.84, 1.48, 1.72, 1.96, 2.22]
+    let durs: [f64; 8] = [0.14, 0.13, 0.15, 0.16, 0.14, 0.13, 0.14, 0.20]
+    let amps: [f64; 8] = [0.42, 0.16, 0.45, 0.20, 0.44, 0.16, 0.22, 0.48]
+    let f0s: [f64; 8] = [145.0, 132.0, 155.0, 128.0, 150.0, 135.0, 140.0, 130.0]
+    for ri in 0..3 {
+        let sr = rates[ri]; let hz = sr.hz(); let pad = pads[ri]
+        let n = sr.frames(pad + 2.65); let x: Vec<f32> = Vec.filled(n, 0.0)
+        let rng: u64 = 123456789u64; let exp_pc: [f64; 8] = [0.0; 8]
+        for k in 0..8 {
+            let t0 = pad + base_on[k]; let dur = durs[k]; exp_pc[k] = t0 + 0.012
+            if k == 0 || k == 4 {
+                let bs0 = sr.frames(t0 - 0.022); let bs1 = sr.frames(t0 - 0.012)
+                for i in bs0..py_min_u64(bs1, n) {
+                    rng = (rng * 1103515245u64 + 12345u64) & 0x7FFFFFFFu64
+                    let w = (rng.to_f64() / 1073741824.0) - 1.0
+                    let u = (i - bs0).to_f64() / py_max_u64(1, bs1 - bs0).to_f64()
+                    x[i] += (w * 0.45 * std.f64.exp(-u * 4.5)).to_f32()
+                }
+            }
+            if k == 2 {
+                let ss0 = sr.frames(t0 - 0.075); let ss1 = sr.frames(t0 - 0.005); let prev_w: f64 = 0.0
+                for i in ss0..py_min_u64(ss1, n) {
+                    rng = (rng * 1103515245u64 + 12345u64) & 0x7FFFFFFFu64
+                    let w = (rng.to_f64() / 1073741824.0) - 1.0; let hp = w - prev_w; prev_w = w
+                    let u = (i - ss0).to_f64() / py_max_u64(1, ss1 - ss0).to_f64()
+                    let env = if u < 0.2 { u / 0.2 } else if u > 0.85 { (1.0 - u) / 0.15 } else { 1.0 }
+                    let car = std.f64.sin(std.f64.TAU * 6200.0 * (i.to_f64() / hz))
+                    x[i] += ((0.18 * hp + 0.16 * car * (0.5 + 0.5 * w)) * env).to_f32()
+                }
+                exp_pc[k] = t0 + 0.012 - 0.12 * 0.085
+            }
+            let s0 = sr.frames(t0); let s1 = py_min_u64(sr.frames(t0 + dur), n); let ph: f64 = 0.0
+            for i in s0..s1 {
+                let u = (i - s0).to_f64() / py_max_u64(1, s1 - s0).to_f64(); let tr = (i - s0).to_f64() / hz
+                let env = if tr < 0.024 { tr / 0.024 } else if tr > dur - 0.030 { (dur - tr) / 0.030 } else { 1.0 }
+                let fi = if k == 7 { f0s[k] * std.f64.pow(2.0, (if ri == 0 { 7.0 } else { -5.0 }) * u / 12.0) } else { f0s[k] }
+                ph += std.f64.TAU * fi / hz
+                let v = 0.55 * std.f64.sin(ph) + 0.45 * std.f64.sin(2.0 * ph) + 0.35 * std.f64.sin(3.0 * ph) + 0.25 * std.f64.sin(5.0 * ph) + 0.15 * std.f64.sin(8.0 * ph)
+                x[i] += (amps[k] * env * v * 0.55).to_f32()
+            }
+        }
+        let pm = extract_prosody(x.view_of(), sr, PitchTrack.empty(0u32, 0u32), ProsodySpec {})
+        assert pm.syllables.len() == 8
+        for k in 0..8 {
+            assert (pm.syllables[k].p_center_s - exp_pc[k]).abs() * 1000.0 < 15.0
+            assert pm.syllables[k].onset_s <= pm.syllables[k].p_center_s && pm.syllables[k].p_center_s <= pm.syllables[k].peak_s
+            assert pm.syllables[k].peak_s <= pm.syllables[k].end_s
+        }
+        assert pm.phrases.len() == 2 && pm.pauses.len() == 1
+        assert pm.pauses[0].dur_s > 0.35 && pm.pauses[0].dur_s < 0.60
+        assert pm.syllables[0].stress > pm.syllables[1].stress
+        let has_pl = false; let has_sib = false
+        for ti in 0..pm.transients.len() {
+            if pm.transients[ti].kind == .Plosive { has_pl = true }
+            if pm.transients[ti].kind == .Sibilant || pm.transients[ti].kind == .Affricate { has_sib = true }
+        }
+        assert has_pl && has_sib
+        assert pm.phrases[1].contour == (if ri == 0 { .Question } else { .Statement })
+        assert !prosody_summary_table(pm).is_empty()
+    }
+}

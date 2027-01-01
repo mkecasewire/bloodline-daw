@@ -1,0 +1,594 @@
+/// Shared voice-analysis, transcription, beat-reading, and key-snapping types and helpers
+/// (`namespace sounds`, `caps: []`).
+namespace bloodsound
+
+priv const VY_SIX_DB_LIN: f64 = 1.9952623149688795
+priv const VY_MIN_MIC_RMS: f64 = 1.0e-6
+
+/// Typed error returned by voice analysis, parsing, and preset lookup routines.
+@derive(Copy, Eq, Show)
+pub enum VoiceError {
+    Empty
+    TooShort
+    TooLong
+    BadRate
+    NoSignal
+    NoVoice
+    LengthMismatch
+    UnknownPreset
+}
+
+/// Returns a clear human-readable description of `e`.
+pub fn VoiceError.text(e: VoiceError) -> str {
+    match e {
+        .Empty => "input audio is empty"
+        .TooShort => "input audio is too short to analyze"
+        .TooLong => "input audio exceeds the maximum supported length"
+        .BadRate => "sample rate is invalid or unsupported"
+        .NoSignal => "input audio contains no usable signal"
+        .NoVoice => "no voiced speech or singing was detected"
+        .LengthMismatch => "input buffer lengths do not match"
+        .UnknownPreset => "unknown preset or mode name"
+    }
+}
+
+/// Returns the stable `snake_case` identifier for `e`.
+pub fn VoiceError.code(e: VoiceError) -> str {
+    match e {
+        .Empty => "empty"
+        .TooShort => "too_short"
+        .TooLong => "too_long"
+        .BadRate => "bad_rate"
+        .NoSignal => "no_signal"
+        .NoVoice => "no_voice"
+        .LengthMismatch => "length_mismatch"
+        .UnknownPreset => "unknown_preset"
+    }
+}
+
+/// Kind of recorded source take fed into the voice pipeline.
+@derive(Copy, Eq, Show)
+pub enum TakeKind {
+    Vocal
+    Hum
+    Beatbox
+    Object
+}
+
+/// Returns the lowercase name of `k`.
+pub fn TakeKind.name(k: TakeKind) -> str {
+    match k {
+        .Vocal => "vocal"
+        .Hum => "hum"
+        .Beatbox => "beatbox"
+        .Object => "object"
+    }
+}
+
+/// Parses a `TakeKind` from its lowercase name, failing with `VoiceError.UnknownPreset`.
+pub fn parse_take_kind(s: str) -> TakeKind fails { VoiceError } {
+    if s == "vocal" { .Vocal }
+    else if s == "hum" { .Hum }
+    else if s == "beatbox" { .Beatbox }
+    else if s == "object" { .Object }
+    else { fail .UnknownPreset }
+}
+
+/// Musical arrangement role assigned to a rendered or recorded track.
+@derive(Copy, Eq, Show)
+pub enum TrackRole {
+    Vocal
+    Melody
+    Chords
+    Bass
+    Drums
+    Texture
+}
+
+/// Returns the lowercase name of `r`.
+pub fn TrackRole.name(r: TrackRole) -> str {
+    match r {
+        .Vocal => "vocal"
+        .Melody => "melody"
+        .Chords => "chords"
+        .Bass => "bass"
+        .Drums => "drums"
+        .Texture => "texture"
+    }
+}
+
+/// Parses a `TrackRole` from its lowercase name, failing with `VoiceError.UnknownPreset`.
+pub fn parse_track_role(s: str) -> TrackRole fails { VoiceError } {
+    if s == "vocal" { .Vocal }
+    else if s == "melody" { .Melody }
+    else if s == "chords" { .Chords }
+    else if s == "bass" { .Bass }
+    else if s == "drums" { .Drums }
+    else if s == "texture" { .Texture }
+    else { fail .UnknownPreset }
+}
+
+/// Percussion role classified from a beatbox or rhythmic take.
+@derive(Copy, Eq, Show)
+pub enum BeatRole {
+    Kick
+    Snare
+    ClosedHat
+    OpenHat
+    Rim
+    Clap
+    Perc
+}
+
+/// Returns the `snake_case` name of `r`.
+pub fn BeatRole.name(r: BeatRole) -> str {
+    match r {
+        .Kick => "kick"
+        .Snare => "snare"
+        .ClosedHat => "closed_hat"
+        .OpenHat => "open_hat"
+        .Rim => "rim"
+        .Clap => "clap"
+        .Perc => "perc"
+    }
+}
+
+/// Parses a `BeatRole` from its `snake_case` name, failing with `VoiceError.UnknownPreset`.
+pub fn parse_beat_role(s: str) -> BeatRole fails { VoiceError } {
+    if s == "kick" { .Kick }
+    else if s == "snare" { .Snare }
+    else if s == "closed_hat" { .ClosedHat }
+    else if s == "open_hat" { .OpenHat }
+    else if s == "rim" { .Rim }
+    else if s == "clap" { .Clap }
+    else if s == "perc" { .Perc }
+    else { fail .UnknownPreset }
+}
+
+/// Maps a `BeatRole` onto the closest `HybridDrumRack` `PadRole`.
+pub fn BeatRole.to_pad(r: BeatRole) -> PadRole {
+    match r {
+        .Kick => .Kick
+        .Snare => .Clap
+        .ClosedHat => .ClosedHat
+        .OpenHat => .OpenHat
+        .Rim => .Rim
+        .Clap => .Clap
+        .Perc => .FoleyThock
+    }
+}
+
+/// Returns the `snake_case` name of a `ScaleKind`.
+pub fn scale_kind_name(s: ScaleKind) -> str {
+    match s {
+        .Minor => "minor"
+        .Major => "major"
+        .Dorian => "dorian"
+        .Pentatonic => "pentatonic"
+        .Phrygian => "phrygian"
+        .Locrian => "locrian"
+        .HarmonicMinor => "harmonic_minor"
+        .Diminished => "diminished"
+    }
+}
+
+/// Parses a `ScaleKind` from its `snake_case` name, failing with `VoiceError.UnknownPreset`.
+pub fn parse_scale_kind(s: str) -> ScaleKind fails { VoiceError } {
+    if s == "minor" { .Minor }
+    else if s == "major" { .Major }
+    else if s == "dorian" { .Dorian }
+    else if s == "pentatonic" { .Pentatonic }
+    else if s == "phrygian" { .Phrygian }
+    else if s == "locrian" { .Locrian }
+    else if s == "harmonic_minor" { .HarmonicMinor }
+    else if s == "diminished" { .Diminished }
+    else { fail .UnknownPreset }
+}
+
+/// Returns the canonical display spelling for pitch class `pc % 12`.
+pub fn pitch_class_name(pc: u8) -> str {
+    match pc % 12u8 {
+        0u8 => "C"
+        1u8 => "C#"
+        2u8 => "D"
+        3u8 => "Eb"
+        4u8 => "E"
+        5u8 => "F"
+        6u8 => "F#"
+        7u8 => "G"
+        8u8 => "Ab"
+        9u8 => "A"
+        10u8 => "Bb"
+        _ => "B"
+    }
+}
+
+/// One segmented sung or hummed note in seconds and MIDI pitch.
+@derive(Copy, Eq, Show)
+pub struct SungNote {
+    pub at_s: f64
+    pub dur_s: f64
+    pub midi: f32
+    pub cents: f32 = 0.0
+    pub vel: f32 = 0.8
+    pub conf: f32 = 1.0
+}
+
+/// One detected percussive hit in seconds with velocity, confidence, and role.
+@derive(Copy, Eq, Show)
+pub struct BeatHit {
+    pub at_s: f64
+    pub vel: f32 = 0.8
+    pub conf: f32 = 1.0
+    pub role: BeatRole = .Kick
+}
+
+/// Half-open time interval `[start_s, end_s)` in seconds marking a voiced phrase or region.
+@derive(Copy, Eq, Show)
+pub struct VoiceSpan {
+    pub start_s: f64
+    pub end_s: f64
+}
+
+/// Frame-synchronous fundamental-frequency, voicing-confidence, and level contour.
+pub struct PitchTrack {
+    pub sample_rate: u32
+    pub hop: u32
+    pub f0_hz: Vec<f32>
+    pub conf: Vec<f32>
+    pub level_db: Vec<f32>
+}
+
+/// Creates an empty `PitchTrack` with the given `sample_rate` and `hop` in samples.
+pub fn PitchTrack.empty(sample_rate: u32, hop: u32) -> PitchTrack {
+    PitchTrack { sample_rate, hop, f0_hz: [], conf: [], level_db: [] }
+}
+
+/// Returns the number of pitch frames in `t`.
+@inline
+pub fn PitchTrack.len(t: PitchTrack) -> u64 {
+    t.f0_hz.len()
+}
+
+/// Returns the frame hop duration in seconds (`0.0` when `sample_rate` or `hop` is zero).
+@inline
+pub fn PitchTrack.hop_s(t: PitchTrack) -> f64 {
+    if t.sample_rate == 0u32 || t.hop == 0u32 {
+        0.0
+    } else {
+        t.hop.to_f64() / t.sample_rate.to_f64()
+    }
+}
+
+@inline
+priv fn vy_voiced_hz(x: f32) -> f32 {
+    if std.f32.is_finite(x) && x > 0.0 { x } else { 0.0 }
+}
+
+@inline
+priv fn vy_finite_f32(x: f32) -> f32 {
+    if std.f32.is_finite(x) { x } else { 0.0 }
+}
+
+/// Samples `f0_hz` at `time_s`: linearly interpolates between adjacent voiced frames,
+/// otherwise returns the nearest frame if voiced, else `0.0`.
+pub fn PitchTrack.hz_at(t: PitchTrack, time_s: f64) -> f32 {
+    let n = t.f0_hz.len()
+    if n == 0 || !std.f64.is_finite(time_s) { return 0.0 }
+    let hs = t.hop_s()
+    if !(hs > 0.0) || time_s <= 0.0 { return vy_voiced_hz(t.f0_hz[0]) }
+    let pos = time_s / hs
+    let last = n - 1
+    if pos >= last.to_f64() { return vy_voiced_hz(t.f0_hz[last]) }
+    let i0 = std.f64.floor(pos).to_u64()
+    let i1 = if i0 + 1 < n { i0 + 1 } else { last }
+    let frac = (pos - i0.to_f64()).to_f32()
+    let v0 = vy_voiced_hz(t.f0_hz[i0])
+    let v1 = vy_voiced_hz(t.f0_hz[i1])
+    if v0 > 0.0 && v1 > 0.0 {
+        v0 + (v1 - v0) * frac
+    } else if frac < 0.5 {
+        v0
+    } else {
+        v1
+    }
+}
+
+/// Linearly interpolates voicing confidence at `time_s`, clamped to track bounds (`0.0` if empty).
+pub fn PitchTrack.conf_at(t: PitchTrack, time_s: f64) -> f32 {
+    let n = t.conf.len()
+    if n == 0 || !std.f64.is_finite(time_s) { return 0.0 }
+    let hs = t.hop_s()
+    if !(hs > 0.0) || time_s <= 0.0 { return vy_finite_f32(t.conf[0]) }
+    let pos = time_s / hs
+    let last = n - 1
+    if pos >= last.to_f64() { return vy_finite_f32(t.conf[last]) }
+    let i0 = std.f64.floor(pos).to_u64()
+    let i1 = if i0 + 1 < n { i0 + 1 } else { last }
+    let frac = (pos - i0.to_f64()).to_f32()
+    let c0 = vy_finite_f32(t.conf[i0])
+    let c1 = vy_finite_f32(t.conf[i1])
+    c0 + (c1 - c0) * frac
+}
+
+/// Returns the median of finite voiced (`f0_hz > 0.0`) frames, or `0.0` if none exist.
+pub fn PitchTrack.median_hz(t: PitchTrack) -> f32 {
+    let voiced: Vec<f32> = []
+    for i in 0..t.f0_hz.len() {
+        let v = t.f0_hz[i]
+        if std.f32.is_finite(v) && v > 0.0 { voiced.push(v) }
+    }
+    if voiced.len() == 0 { 0.0 } else { percentile_f32(voiced.view_of(), 50.0) }
+}
+
+/// Transcribed melody with segmented notes, phrase spans, estimated key, and tuning offset.
+pub struct SungMelody {
+    pub notes: Vec<SungNote>
+    pub phrases: Vec<VoiceSpan>
+    pub key: Key
+    pub key_conf: f32 = 0.0
+    pub tuning_cents: f32 = 0.0
+    pub voiced_pct: f32 = 0.0
+}
+
+/// Returns an empty `SungMelody` defaulting to A minor (`Key.minor(9)`).
+pub fn SungMelody.empty() -> SungMelody {
+    SungMelody { notes: [], phrases: [], key: Key.minor(9u8) }
+}
+
+/// Transcribed rhythmic hits with estimated tempo, downbeat, meter, and swing.
+pub struct BeatRead {
+    pub hits: Vec<BeatHit>
+    pub bpm: f32 = 0.0
+    pub bpm_conf: f32 = 0.0
+    pub downbeat_s: f64 = 0.0
+    pub beats_per_bar: u32 = 4u32
+    pub swing_pct: f32 = 50.0
+    pub swing_unit: u32 = 8u32
+}
+
+/// Returns an empty `BeatRead` with default 4/4 straight-eighth metadata.
+pub fn BeatRead.empty() -> BeatRead {
+    BeatRead { hits: [] }
+}
+
+/// Copies `x` while replacing any NaN or infinite sample with `0.0`.
+pub fn sanitize_mono(x: [f32]) -> Vec<f32> {
+    let out: Vec<f32> = Vec.filled(x.len(), 0.0)
+    for i in 0..x.len() {
+        out[i] = vy_finite_f32(x[i])
+    }
+    out
+}
+
+/// Extracts a sanitized mono voice signal from `buf`. When left and right RMS differ by more than
+/// `6.0 dB` and the louder channel exceeds `1e-6`, returns the louder channel alone (handling
+/// single-channel mic recordings on stereo interfaces); otherwise returns `0.5 * (L + R)`.
+pub fn voice_mono_input(buf: AudioBuffer) -> Vec<f32> {
+    let n = buf.frames()
+    if n == 0 { return [] }
+    let sum_l: f64 = 0.0
+    let sum_r: f64 = 0.0
+    for i in 0..n {
+        let l = vy_finite_f32(buf.samples[i * 2]).to_f64()
+        let r = vy_finite_f32(buf.samples[i * 2 + 1]).to_f64()
+        sum_l += l * l
+        sum_r += r * r
+    }
+    let inv_n = 1.0 / n.to_f64()
+    let rms_l = std.f64.sqrt(sum_l * inv_n)
+    let rms_r = std.f64.sqrt(sum_r * inv_n)
+    let out: Vec<f32> = Vec.filled(n, 0.0)
+    if rms_l > VY_MIN_MIC_RMS && rms_l > rms_r * VY_SIX_DB_LIN {
+        for i in 0..n { out[i] = vy_finite_f32(buf.samples[i * 2]) }
+    } else if rms_r > VY_MIN_MIC_RMS && rms_r > rms_l * VY_SIX_DB_LIN {
+        for i in 0..n { out[i] = vy_finite_f32(buf.samples[i * 2 + 1]) }
+    } else {
+        for i in 0..n {
+            let l = vy_finite_f32(buf.samples[i * 2])
+            let r = vy_finite_f32(buf.samples[i * 2 + 1])
+            out[i] = 0.5 * (l + r)
+        }
+    }
+    out
+}
+
+/// Converts frequency in Hz to fractional MIDI note (`440.0 -> 69.0`), returning `0.0` when
+/// `hz <= 0.0` or non-finite.
+pub fn hz_to_midi(hz: f32) -> f32 {
+    if !std.f32.is_finite(hz) || !(hz > 0.0) { return 0.0 }
+    (69.0 + 12.0 * std.f64.log2(hz.to_f64() / 440.0)).to_f32()
+}
+
+/// Returns `true` when pitch class `pc % 12` belongs to `key`, reusing `Key.degree_midi`.
+pub fn key_has_pc(key: Key, pc: u8) -> bool {
+    let want = pc % 12u8
+    let norm = Key { root_pc: key.root_pc % 12u8, scale: key.scale }
+    let count = scale_len(norm.scale)
+    let d: i32 = 1i32
+    while d <= count {
+        if norm.degree_midi(d, 4i32) % 12u8 == want { return true }
+        d += 1i32
+    }
+    false
+}
+
+/// Returns the nearest MIDI note in `0..=127` belonging to `key` (ties pick the lower note).
+pub fn key_nearest_midi(key: Key, midi: f32) -> u8 {
+    let target = if std.f32.is_finite(midi) { clamp_f64(midi.to_f64(), 0.0, 127.0) } else { 0.0 }
+    let best: u8 = 0u8
+    let best_d: f64 = 1.0e9
+    for n in 0..128 {
+        let nu = n.to_u8()
+        if key_has_pc(key, nu) {
+            let d = (n.to_f64() - target).abs()
+            if d < best_d {
+                best_d = d
+                best = nu
+            }
+        }
+    }
+    best
+}
+
+/// Steps `degrees` diatonic scale degrees up or down from `key_nearest_midi(key, midi)`,
+/// clamped to in-key MIDI notes within `0..=127`.
+pub fn key_step_midi(key: Key, midi: u8, degrees: i32) -> u8 {
+    let cur = key_nearest_midi(key, midi.to_f32()).to_i64()
+    if degrees == 0i32 { return cur.to_u8() }
+    let deg = degrees.to_i64()
+    let dir: i64 = if deg > 0 { 1 } else { -1 }
+    let rem: i64 = if deg > 0 { deg } else { -deg }
+    let probe = cur + dir
+    while rem > 0 && probe >= 0 && probe <= 127 {
+        if key_has_pc(key, probe.to_u8()) {
+            cur = probe
+            rem -= 1
+        }
+        probe += dir
+    }
+    cur.to_u8()
+}
+
+test "voice.types: enum round-trips, sizes, and error codes" {
+    assert std.mem.size_of<SungNote>() <= 32
+    assert std.mem.size_of<BeatHit>() <= 24
+    assert std.mem.size_of<VoiceSpan>() <= 16
+
+    let errs: [VoiceError; 8] = [
+        .Empty, .TooShort, .TooLong, .BadRate, .NoSignal, .NoVoice, .LengthMismatch, .UnknownPreset,
+    ]
+    let codes: [str; 8] = [
+        "empty", "too_short", "too_long", "bad_rate", "no_signal", "no_voice", "length_mismatch", "unknown_preset",
+    ]
+    for i in 0..8 {
+        assert errs[i].code() == codes[i]
+        assert !errs[i].text().is_empty()
+    }
+
+    let takes: [TakeKind; 4] = [.Vocal, .Hum, .Beatbox, .Object]
+    for i in 0..4 {
+        let got = parse_take_kind(takes[i].name()) catch { _ => { assert false; return } }
+        assert got == takes[i]
+    }
+    let bad_take = try { let _ = parse_take_kind("nope")?; false } catch { VoiceError.UnknownPreset => true, e => fail e }
+    assert bad_take
+
+    let roles: [TrackRole; 6] = [.Vocal, .Melody, .Chords, .Bass, .Drums, .Texture]
+    for i in 0..6 {
+        let got = parse_track_role(roles[i].name()) catch { _ => { assert false; return } }
+        assert got == roles[i]
+    }
+    let bad_role = try { let _ = parse_track_role("nope")?; false } catch { VoiceError.UnknownPreset => true, e => fail e }
+    assert bad_role
+
+    let beats: [BeatRole; 7] = [.Kick, .Snare, .ClosedHat, .OpenHat, .Rim, .Clap, .Perc]
+    for i in 0..7 {
+        let got = parse_beat_role(beats[i].name()) catch { _ => { assert false; return } }
+        assert got == beats[i]
+    }
+    assert BeatRole.Kick.to_pad() == .Kick
+    assert BeatRole.Snare.to_pad() == .Clap
+    assert BeatRole.ClosedHat.to_pad() == .ClosedHat
+    assert BeatRole.OpenHat.to_pad() == .OpenHat
+    assert BeatRole.Rim.to_pad() == .Rim
+    assert BeatRole.Clap.to_pad() == .Clap
+    assert BeatRole.Perc.to_pad() == .FoleyThock
+    let bad_beat = try { let _ = parse_beat_role("nope")?; false } catch { VoiceError.UnknownPreset => true, e => fail e }
+    assert bad_beat
+
+    let scales: [ScaleKind; 8] = [
+        .Minor, .Major, .Dorian, .Pentatonic, .Phrygian, .Locrian, .HarmonicMinor, .Diminished,
+    ]
+    for i in 0..8 {
+        let got = parse_scale_kind(scale_kind_name(scales[i])) catch { _ => { assert false; return } }
+        assert got == scales[i]
+    }
+    let bad_scale = try { let _ = parse_scale_kind("lydian")?; false } catch { VoiceError.UnknownPreset => true, e => fail e }
+    assert bad_scale
+
+    assert pitch_class_name(0u8) == "C"
+    assert pitch_class_name(3u8) == "Eb"
+    assert pitch_class_name(10u8) == "Bb"
+    assert pitch_class_name(11u8) == "B"
+    assert pitch_class_name(12u8) == "C"
+}
+
+test "voice.types: voice_mono_input, sanitize_mono, PitchTrack, hz_to_midi, and key helpers" {
+    let sr = SampleRate.studio().hz_u32()
+    let nan = std.f32.from_bits(0x7FC0_0000u32)
+    let inf = std.f32.from_bits(0x7F80_0000u32)
+
+    let raw: [f32; 4] = [0.25, nan, -0.5, inf]
+    let clean = sanitize_mono(raw)
+    assert clean[0] == 0.25 && clean[1] == 0.0 && clean[2] == -0.5 && clean[3] == 0.0
+
+    // One-sided mic on L (R silent + NaN) -> selects L without halving.
+    let left_only = AudioBuffer { sample_rate: sr, samples: [0.4, 0.0, -0.4, nan, 0.4, 0.0, -0.4, 0.0] }
+    let ml = voice_mono_input(left_only)
+    assert ml.len() == 4
+    assert (ml[0] - 0.4).abs() < 1.0e-6 && (ml[1] + 0.4).abs() < 1.0e-6
+
+    // One-sided mic on R -> selects R.
+    let right_only = AudioBuffer { sample_rate: sr, samples: [0.01, 0.5, -0.01, -0.5] }
+    let mr = voice_mono_input(right_only)
+    assert (mr[0] - 0.5).abs() < 1.0e-6 && (mr[1] + 0.5).abs() < 1.0e-6
+
+    // Balanced stereo (within 6 dB) + Inf -> averages sanitized channels.
+    let bal = AudioBuffer { sample_rate: sr, samples: [0.4, 0.2, inf, 0.2, 0.4, 0.2] }
+    let mb = voice_mono_input(bal)
+    assert (mb[0] - 0.3).abs() < 1.0e-6 && (mb[1] - 0.1).abs() < 1.0e-6
+
+    // PitchTrack interpolation and median.
+    let empty_pt = PitchTrack.empty(1000u32, 10u32)
+    assert empty_pt.len() == 0 && empty_pt.hz_at(0.0) == 0.0 && empty_pt.median_hz() == 0.0
+    assert (empty_pt.hop_s() - 0.01).abs() < 1.0e-12
+    let pt = PitchTrack {
+        sample_rate: 1000u32
+        hop: 10u32
+        f0_hz: [200.0, 300.0, 0.0, 400.0, 100.0]
+        conf: [0.8, 1.0, 0.0, 0.9, 0.7]
+        level_db: [-12.0, -10.0, -60.0, -11.0, -14.0]
+    }
+    assert (pt.hz_at(0.005) - 250.0).abs() < 1.0e-4
+    assert (pt.hz_at(0.012) - 300.0).abs() < 1.0e-4
+    assert pt.hz_at(0.018) == 0.0
+    assert (pt.hz_at(0.028) - 400.0).abs() < 1.0e-4
+    assert (pt.hz_at(9.0) - 100.0).abs() < 1.0e-4
+    assert (pt.conf_at(0.005) - 0.9).abs() < 1.0e-4
+    assert (pt.median_hz() - 250.0).abs() < 1.0e-4
+
+    let mel = SungMelody.empty()
+    assert mel.key == Key.minor(9u8) && mel.notes.len() == 0
+    let br = BeatRead.empty()
+    assert br.beats_per_bar == 4u32 && br.swing_pct == 50.0 && br.swing_unit == 8u32
+
+    // hz_to_midi
+    assert (hz_to_midi(440.0) - 69.0).abs() < 1.0e-5
+    assert (hz_to_midi(220.0) - 57.0).abs() < 1.0e-5
+    assert hz_to_midi(0.0) == 0.0 && hz_to_midi(-10.0) == 0.0 && hz_to_midi(nan) == 0.0
+
+    // Key helpers: C major, A minor pentatonic (5-note), D diminished (8-note).
+    let cmaj = Key.major(0u8)
+    assert key_has_pc(cmaj, 0u8) && key_has_pc(cmaj, 4u8) && !key_has_pc(cmaj, 1u8)
+    assert key_nearest_midi(cmaj, 61.2) == 62u8
+    assert key_nearest_midi(cmaj, 60.4) == 60u8
+    assert key_step_midi(cmaj, 60u8, 2i32) == 64u8
+    assert key_step_midi(cmaj, 60u8, -1i32) == 59u8
+    assert key_step_midi(cmaj, 60u8, 7i32) == 72u8
+    assert key_step_midi(cmaj, 127u8, 5i32) == 127u8
+    assert key_step_midi(cmaj, 0u8, -5i32) == 0u8
+
+    let apent = Key.pentatonic(9u8) // A C D E G -> 9, 0, 2, 4, 7
+    assert key_has_pc(apent, 9u8) && key_has_pc(apent, 0u8) && !key_has_pc(apent, 11u8) && !key_has_pc(apent, 5u8)
+    assert key_step_midi(apent, 69u8, 1i32) == 72u8
+    assert key_step_midi(apent, 69u8, 5i32) == 81u8
+    assert key_step_midi(apent, 69u8, -1i32) == 67u8
+
+    let ddim = Key.diminished(2u8) // D Eb F F# Ab A B C -> 2,3,5,6,8,9,11,0
+    assert key_has_pc(ddim, 2u8) && key_has_pc(ddim, 3u8) && key_has_pc(ddim, 6u8) && !key_has_pc(ddim, 4u8) && !key_has_pc(ddim, 7u8)
+    assert key_step_midi(ddim, 62u8, 1i32) == 63u8
+    assert key_step_midi(ddim, 62u8, 2i32) == 65u8
+    assert key_step_midi(ddim, 62u8, 8i32) == 74u8
+    assert key_step_midi(ddim, 62u8, -1i32) == 60u8
+}

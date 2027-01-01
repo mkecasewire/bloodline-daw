@@ -1,0 +1,666 @@
+/// Rate-aware ERB-spaced channel vocoder, band-limited PolyBLEP saw+pulse stereo carriers,
+/// LPC whisper resynthesis, and zero-phase telephone voice effect (`namespace sounds`, `caps: []`).
+namespace bloodsound
+
+priv const VO_NOISE_SEED_L: u64 = 0x9E37_79B9_7F4A_7C15u64
+priv const VO_NOISE_SEED_R: u64 = 0xBF58_476D_1CE4_E5B9u64
+priv const VO_WHISPER_SEED: u64 = 0x94D0_49BB_1331_11EBu64
+priv const VO_SQRT3: f32 = 1.7320508
+
+/// Configuration for `vocode` (28 bytes, `Copy`).
+@derive(Copy, Eq, Show)
+pub struct VocoderSpec {
+    pub bands: u32 = 24u32
+    pub lo_hz: f32 = 90.0
+    pub hi_hz: f32 = 11000.0
+    pub attack_ms: f32 = 3.0
+    pub release_ms: f32 = 25.0
+    pub consonant_db: f32 = -6.0
+    pub noise_db: f32 = -3.0
+}
+
+@inline
+priv fn vo_erb(hz: f64) -> f64 {
+    21.4 * std.f64.log10(1.0 + 0.00437 * hz)
+}
+
+@inline
+priv fn vo_inv_erb(e: f64) -> f64 {
+    (std.f64.pow(10.0, e / 21.4) - 1.0) / 0.00437
+}
+
+@inline
+priv fn vo_polyblep(t: f64, dt: f64) -> f64 {
+    if t < dt {
+        let u = t / dt
+        u + u - u * u - 1.0
+    } else if t > 1.0 - dt {
+        let u = (t - 1.0) / dt
+        u * u + u + u + 1.0
+    } else {
+        0.0
+    }
+}
+
+@inline
+priv fn vo_wrap01(t: f64) -> f64 {
+    let r = t - std.f64.floor(t)
+    if r < 0.0 { r + 1.0 } else { r }
+}
+
+@inline
+priv fn vo_saw(t: f64, dt: f64) -> f64 {
+    2.0 * t - 1.0 - vo_polyblep(t, dt)
+}
+
+@inline
+priv fn vo_pulse(t: f64, dt: f64, pw: f64) -> f64 {
+    let base = if t < pw { 1.0 } else { -1.0 }
+    base + vo_polyblep(t, dt) - vo_polyblep(vo_wrap01(t + 1.0 - pw), dt)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn vo_add_osc_span(
+    mut out_l: Vec<f32>,
+    mut out_r: Vec<f32>,
+    start: u64,
+    end: u64,
+    hz: f64,
+    sr_hz: f64,
+    gain: f64,
+    atk_s: u64,
+    rel_s: u64,
+    phase0: f64,
+) {
+    if end <= start || !(hz > 15.0) || hz >= 0.45 * sr_hz { return }
+    let dt_l = clamp_f64(hz * std.f64.exp2(-7.0 / 1200.0) / sr_hz, 1.0e-6, 0.45)
+    let dt_r = clamp_f64(hz * std.f64.exp2(7.0 / 1200.0) / sr_hz, 1.0e-6, 0.45)
+    let dt_p = clamp_f64(hz * std.f64.exp2(2.5 / 1200.0) / sr_hz, 1.0e-6, 0.45)
+    let dt_u = clamp_f64(hz * 2.0 / sr_hz, 1.0e-6, 0.45)
+    let has_up = hz * 2.0 < 0.42 * sr_hz
+    let pl = vo_wrap01(phase0)
+    let pr = vo_wrap01(phase0 + 0.37)
+    let pp = vo_wrap01(phase0 + 0.71)
+    let pu = vo_wrap01(phase0 + 0.19)
+    let len = end - start
+    for k in 0..len {
+        let env: f64 = 1.0
+        if atk_s > 0 && k < atk_s {
+            env = (k + 1).to_f64() / atk_s.to_f64()
+        }
+        let rem = len - 1 - k
+        if rel_s > 0 && rem < rel_s {
+            let er = (rem + 1).to_f64() / rel_s.to_f64()
+            if er < env { env = er }
+        }
+        let sl = vo_saw(pl, dt_l)
+        let sr_v = vo_saw(pr, dt_r)
+        let sp = vo_pulse(pp, dt_p, 0.35)
+        let su = if has_up { 0.22 * vo_saw(pu, dt_u) } else { 0.0 }
+        let g = gain * env
+        let idx = start + k
+        out_l[idx] += ((0.55 * sl + 0.15 * sr_v + 0.35 * sp + su) * g).to_f32()
+        out_r[idx] += ((0.15 * sl + 0.55 * sr_v + 0.35 * sp + su) * g).to_f32()
+        pl += dt_l; if pl >= 1.0 { pl -= 1.0 }
+        pr += dt_r; if pr >= 1.0 { pr -= 1.0 }
+        pp += dt_p; if pp >= 1.0 { pp -= 1.0 }
+        pu += dt_u; if pu >= 1.0 { pu -= 1.0 }
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn vo_norm_stereo(mut l: Vec<f32>, mut r: Vec<f32>, target_peak: f32) {
+    let pk: f32 = 0.0
+    for i in 0..l.len() {
+        let al = l[i].abs(); let ar = r[i].abs()
+        if al > pk { pk = al }
+        if ar > pk { pk = ar }
+    }
+    if pk > 1.0e-6 {
+        let g = target_peak / pk
+        for i in 0..l.len() { l[i] *= g; r[i] *= g }
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn vo_rms_mono(x: [f32]) -> f64 {
+    if x.len() == 0 { return 0.0 }
+    let s: f64 = 0.0
+    for i in 0..x.len() { let v = x[i].to_f64(); s += v * v }
+    std.f64.sqrt(s / x.len().to_f64())
+}
+
+/// Synthesizes a warm, stereo, band-limited PolyBLEP saw+pulse open chord carrier rooted in
+/// `key` near `root_hz` (defaults to `220 Hz` when invalid or non-positive).
+pub fn carrier_from_key(key: Key, root_hz: f32, frames: u64, sr: SampleRate) -> AudioBuffer {
+    if frames == 0 { return AudioBuffer.silent(sr.hz_u32(), 0) }
+    let rh = if std.f32.is_finite(root_hz) && root_hz > 20.0 {
+        clamp_f32(root_hz, 110.0, 330.0)
+    } else {
+        220.0
+    }
+    let want_m = hz_to_midi(rh).to_f64()
+    let pc = (key.root_pc % 12u8).to_i64()
+    let best_m: i64 = 57
+    let best_d: f64 = 1.0e9
+    for oct in 2..=6 {
+        let m = oct.to_i64() * 12 + pc
+        let d = (m.to_f64() - want_m).abs()
+        if d < best_d { best_d = d; best_m = m }
+    }
+    let root = clamp_f64(best_m.to_f64(), 40.0, 69.0).to_u8()
+    let low_root: u8 = if root >= 12u8 { root - 12u8 } else { root }
+    let fifth = key_step_midi(key, low_root, 4i32)
+    let third = key_step_midi(key, root, 2i32)
+    let chord: [u8; 4] = [low_root, fifth, root, third]
+    let gains: [f64; 4] = [0.30, 0.25, 0.28, 0.24]
+
+    let out_l: Vec<f32> = Vec.filled(frames, 0.0)
+    let out_r: Vec<f32> = Vec.filled(frames, 0.0)
+    let sr_hz = sr.hz()
+    let fade = sr.frames_ms(4.0)
+    for v in 0..4 {
+        let hz = midi_to_hz(chord[v].to_f32()).to_f64()
+        vo_add_osc_span(mut out_l, mut out_r, 0, frames, hz, sr_hz, gains[v], fade, fade, v.to_f64() * 0.23)
+    }
+    vo_norm_stereo(mut out_l, mut out_r, 0.5)
+    buf_from_lr(sr.hz_u32(), out_l.view_of(), out_r.view_of())
+}
+
+/// Synthesizes a rich stereo PolyBLEP saw+pulse carrier following `notes` with subtle detune
+/// and gentle fifth/sub-octave enrichment. Falls back to an A-minor chord at `220 Hz` when
+/// `notes` is empty.
+pub fn carrier_from_notes(notes: [SungNote], frames: u64, sr: SampleRate) -> AudioBuffer {
+    if frames == 0 { return AudioBuffer.silent(sr.hz_u32(), 0) }
+    if notes.len() == 0 { return carrier_from_key(Key.minor(9u8), 220.0, frames, sr) }
+    let out_l: Vec<f32> = Vec.filled(frames, 0.0)
+    let out_r: Vec<f32> = Vec.filled(frames, 0.0)
+    let sr_hz = sr.hz()
+    let atk = sr.frames_ms(8.0)
+    let rel = sr.frames_ms(45.0)
+    let any = false
+    for i in 0..notes.len() {
+        let nt = notes[i]
+        if !std.f64.is_finite(nt.at_s) || !std.f64.is_finite(nt.dur_s) || !(nt.dur_s > 0.0) { continue }
+        let s0_f = std.f64.round(nt.at_s * sr_hz)
+        let s0: u64 = if s0_f <= 0.0 { 0 } else { s0_f.to_u64() }
+        if s0 >= frames { continue }
+        let s1_f = std.f64.round((nt.at_s + nt.dur_s) * sr_hz) + rel.to_f64()
+        let s1_raw: u64 = if s1_f <= 0.0 { 0 } else { s1_f.to_u64() }
+        let s1 = if s1_raw < frames { s1_raw } else { frames }
+        if s1 <= s0 { continue }
+        let m = clamp_f32(nt.midi + nt.cents * 0.01, 24.0, 96.0)
+        let vel = clamp_f32(if std.f32.is_finite(nt.vel) { nt.vel } else { 0.8 }, 0.2, 1.0).to_f64()
+        let hz = midi_to_hz(m).to_f64()
+        let ph = (i % 7).to_f64() * 0.14
+        vo_add_osc_span(mut out_l, mut out_r, s0, s1, hz, sr_hz, 0.45 * vel, atk, rel, ph)
+        vo_add_osc_span(mut out_l, mut out_r, s0, s1, hz * 0.5, sr_hz, 0.22 * vel, atk, rel, ph + 0.31)
+        vo_add_osc_span(mut out_l, mut out_r, s0, s1, hz * 1.498307, sr_hz, 0.18 * vel, atk, rel, ph + 0.61)
+        any = true
+    }
+    if !any { return carrier_from_key(Key.minor(9u8), 220.0, frames, sr) }
+    vo_norm_stereo(mut out_l, mut out_r, 0.5)
+    buf_from_lr(sr.hz_u32(), out_l.view_of(), out_r.view_of())
+}
+
+/// Computes a smooth per-sample unvoiced weight in `[0, 1]` (`1` where `voicing < 0.4`).
+priv fn vo_unvoiced_mask(v: [f32], sr: SampleRate) -> Vec<f32> {
+    let n = v.len()
+    let sr_hz = sr.hz()
+    let split_hz = if 2500.0 < 0.40 * sr.hz_f32() { 2500.0 } else { 0.40 * sr.hz_f32() }
+    let v_lo = filtfilt_lp(v, sr, split_hz, 2u32)
+    let hop_raw = sr.frames_ms(5.0)
+    let hop: u64 = if hop_raw < 16 { 16 } else { hop_raw }
+    let half = hop
+    let nf = (n + hop - 1) / hop
+    let f_uv: Vec<f32> = Vec.filled(nf, 0.0)
+    for f in 0..nf {
+        let c = f * hop + hop / 2
+        let lo = if c > half { c - half } else { 0 }
+        let hi = if c + half < n { c + half } else { n }
+        let len = hi - lo
+        if len < 4 { continue }
+        let lo_e: f64 = 0.0
+        let hi_e: f64 = 0.0
+        let r0: f64 = 0.0
+        let r1: f64 = 0.0
+        let zc: u64 = 0
+        let prev = v[lo]
+        for i in lo..hi {
+            let s = v[i]
+            let sl = v_lo[i].to_f64()
+            let sh = s.to_f64() - sl
+            lo_e += sl * sl
+            hi_e += sh * sh
+            let sd = s.to_f64()
+            r0 += sd * sd
+            if i > lo {
+                r1 += sd * prev.to_f64()
+                if (s >= 0.0 && prev < 0.0) || (s < 0.0 && prev >= 0.0) { zc += 1 }
+            }
+            prev = s
+        }
+        let lo_frac = (lo_e / (lo_e + hi_e + 1.0e-12)).to_f32()
+        let r1_n = if r0 > 1.0e-12 { (r1 / r0).to_f32() } else { 0.0 }
+        let r1_sc = clamp_f32((r1_n + 0.1) / 0.8, 0.0, 1.0)
+        let zcr_hz = (zc.to_f64() * sr_hz / (len - 1).to_f64()).to_f32()
+        let zcr_sc = 1.0 - smooth_gate(zcr_hz, 2200.0, 5000.0)
+        let voicing = 0.45 * lo_frac + 0.35 * r1_sc + 0.20 * zcr_sc
+        f_uv[f] = 1.0 - smooth_gate(voicing, 0.30, 0.50)
+    }
+    let out: Vec<f32> = Vec.filled(n, 0.0)
+    let hf = hop.to_f64()
+    for i in 0..n {
+        let pos = (i.to_f64() + 0.5) / hf - 0.5
+        if pos <= 0.0 {
+            out[i] = f_uv[0]
+        } else if pos >= (nf - 1).to_f64() {
+            out[i] = f_uv[nf - 1]
+        } else {
+            let i0 = std.f64.floor(pos).to_u64()
+            let fr = (pos - i0.to_f64()).to_f32()
+            out[i] = f_uv[i0] + (f_uv[i0 + 1] - f_uv[i0]) * fr
+        }
+    }
+    out
+}
+
+@budget(max_heap_allocs: 0)
+priv fn vo_process_band(
+    v: [f32],
+    car_samples: [f32],
+    uv: [f32],
+    nl: [f32],
+    nr: [f32],
+    sr: SampleRate,
+    fc: f32,
+    q: f32,
+    atk_a: f32,
+    rel_a: f32,
+    car_a: f32,
+    noise_gain: f32,
+    noise_band_rms: f32,
+    mut out_l: Vec<f32>,
+    mut out_r: Vec<f32>,
+) {
+    let mv1 = RateSvf.new(); mv1.set(sr, fc, q)
+    let mv2 = RateSvf.new(); mv2.set(sr, fc, q)
+    let cl1 = RateSvf.new(); cl1.set(sr, fc, q)
+    let cl2 = RateSvf.new(); cl2.set(sr, fc, q)
+    let cr1 = RateSvf.new(); cr1.set(sr, fc, q)
+    let cr2 = RateSvf.new(); cr2.set(sr, fc, q)
+    let nl1 = RateSvf.new(); nl1.set(sr, fc, q)
+    let nl2 = RateSvf.new(); nl2.set(sr, fc, q)
+    let nr1 = RateSvf.new(); nr1.set(sr, fc, q)
+    let nr2 = RateSvf.new(); nr2.set(sr, fc, q)
+    // Each RateSvf.step_bp peaks at Q, so two in series scale by 1 / (Q * Q).
+    let inv_q2 = 1.0 / (q * q)
+    let use_noise = fc >= 2500.0
+    let inv_nrms = if noise_band_rms > 1.0e-4 { noise_gain / noise_band_rms } else { 0.0 }
+    let v_pow: f32 = 0.0
+    let c_pow_l: f32 = 1.0e-4
+    let c_pow_r: f32 = 1.0e-4
+    let n = v.len()
+    for i in 0..n {
+        let vb = mv2.step_bp(mv1.step_bp(v[i])) * inv_q2
+        let vp = vb * vb + DENORM_BIAS
+        let va = if vp > v_pow { atk_a } else { rel_a }
+        v_pow += va * (vp - v_pow)
+        let v_env = std.f32.sqrt(v_pow)
+
+        let raw_l = car_samples[i * 2]
+        let raw_r = car_samples[i * 2 + 1]
+        let sl = if std.f32.is_finite(raw_l) { raw_l } else { 0.0 }
+        let sr_s = if std.f32.is_finite(raw_r) { raw_r } else { 0.0 }
+        let cbl = cl2.step_bp(cl1.step_bp(sl)) * inv_q2
+        let cbr = cr2.step_bp(cr1.step_bp(sr_s)) * inv_q2
+        c_pow_l += car_a * (cbl * cbl - c_pow_l)
+        c_pow_r += car_a * (cbr * cbr - c_pow_r)
+        let rms_l = std.f32.sqrt(if c_pow_l > 1.0e-6 { c_pow_l } else { 1.0e-6 })
+        let rms_r = std.f32.sqrt(if c_pow_r > 1.0e-6 { c_pow_r } else { 1.0e-6 })
+        let dl = clamp_f32(cbl / rms_l, -6.0, 6.0)
+        let dr = clamp_f32(cbr / rms_r, -6.0, 6.0)
+
+        if use_noise {
+            let u = uv[i]
+            let nbl = nl2.step_bp(nl1.step_bp(nl[i])) * inv_q2 * inv_nrms
+            let nbr = nr2.step_bp(nr1.step_bp(nr[i])) * inv_q2 * inv_nrms
+            let w_c = 1.0 - u
+            out_l[i] += v_env * (dl * w_c + clamp_f32(nbl, -6.0, 6.0) * u)
+            out_r[i] += v_env * (dr * w_c + clamp_f32(nbr, -6.0, 6.0) * u)
+        } else {
+            out_l[i] += v_env * dl
+            out_r[i] += v_env * dr
+        }
+    }
+}
+
+/// Vocodes mono `voice` through stereo `carrier` using ERB-spaced 4th-order `RateSvf`
+/// band-pass pairs, 200 ms per-band carrier RMS normalization, and unvoiced noise/consonant
+/// injection for intelligibility.
+pub fn vocode(voice: [f32], carrier: AudioBuffer, spec: VocoderSpec) -> AudioBuffer fails { VoiceError } {
+    if voice.len() == 0 { fail .Empty }
+    if carrier.frames() < voice.len() { fail .LengthMismatch }
+    let sr = voice_rate(carrier)
+    let sr_hz = sr.hz()
+    let n = voice.len()
+    let v = sanitize_mono(voice)
+    let in_rms = vo_rms_mono(v.view_of())
+    if !(in_rms > 1.0e-8) { return AudioBuffer.silent(sr.hz_u32(), n) }
+
+    let nb: u64 = if spec.bands < 4u32 { 4 } else if spec.bands > 48u32 { 48 } else { spec.bands.to_u64() }
+    let lo_in = if std.f32.is_finite(spec.lo_hz) { spec.lo_hz.to_f64() } else { 90.0 }
+    let hi_in = if std.f32.is_finite(spec.hi_hz) { spec.hi_hz.to_f64() } else { 11000.0 }
+    let lo = clamp_f64(lo_in, 40.0, 0.30 * sr_hz)
+    let hi = clamp_f64(hi_in, lo * 1.5, 0.45 * sr_hz)
+    let e_lo = vo_erb(lo)
+    let e_hi = vo_erb(hi)
+
+    let atk_ms = clamp_f64(if std.f32.is_finite(spec.attack_ms) { spec.attack_ms.to_f64() } else { 3.0 }, 0.2, 100.0)
+    let rel_ms = clamp_f64(if std.f32.is_finite(spec.release_ms) { spec.release_ms.to_f64() } else { 25.0 }, 1.0, 500.0)
+    let atk_a = (1.0 - std.f64.exp(-1.0 / (atk_ms * 0.001 * sr_hz))).to_f32()
+    let rel_a = (1.0 - std.f64.exp(-1.0 / (rel_ms * 0.001 * sr_hz))).to_f32()
+    let car_a = (1.0 - std.f64.exp(-1.0 / (0.200 * sr_hz))).to_f32()
+    let noise_g = db_to_lin(clamp_f32(if std.f32.is_finite(spec.noise_db) { spec.noise_db } else { -3.0 }, -48.0, 12.0))
+    let cons_g = db_to_lin(clamp_f32(if std.f32.is_finite(spec.consonant_db) { spec.consonant_db } else { -6.0 }, -48.0, 12.0))
+
+    let uv = vo_unvoiced_mask(v.view_of(), sr)
+    let nl: Vec<f32> = Vec.filled(n, 0.0)
+    let nr: Vec<f32> = Vec.filled(n, 0.0)
+    let sl = VO_NOISE_SEED_L
+    let sr_st = VO_NOISE_SEED_R
+    for i in 0..n {
+        nl[i] = rng_bipolar(mut sl) * VO_SQRT3
+        nr[i] = rng_bipolar(mut sr_st) * VO_SQRT3
+    }
+
+    let out_l: Vec<f32> = Vec.filled(n, 0.0)
+    let out_r: Vec<f32> = Vec.filled(n, 0.0)
+    for b in 0..nb {
+        let f0 = vo_inv_erb(e_lo + (e_hi - e_lo) * b.to_f64() / nb.to_f64())
+        let f1 = vo_inv_erb(e_lo + (e_hi - e_lo) * (b + 1).to_f64() / nb.to_f64())
+        let fc = std.f64.sqrt(f0 * f1)
+        let bw = if f1 - f0 > 20.0 { f1 - f0 } else { 20.0 }
+        let q = clamp_f64(fc / bw, 1.2, 24.0)
+        // Equivalent noise bandwidth of two cascaded 2nd-order BP filters is (pi/4) * (fc/Q).
+        let enbw = 0.785398 * (fc / q)
+        let nrms = std.f64.sqrt(clamp_f64(enbw / (0.5 * sr_hz), 1.0e-6, 1.0)).to_f32()
+        vo_process_band(
+            v.view_of(), carrier.samples.view_of(), uv.view_of(), nl.view_of(), nr.view_of(),
+            sr, fc.to_f32(), q.to_f32(), atk_a, rel_a, car_a, noise_g, nrms,
+            mut out_l, mut out_r,
+        )
+    }
+
+    // Add original voice above 4.5 kHz on unvoiced frames for crisp consonants.
+    if 4500.0 < 0.45 * sr_hz {
+        let v_hp = filtfilt_hp(v.view_of(), sr, 4500.0, 2u32)
+        for i in 0..n {
+            let c = v_hp[i] * uv[i] * cons_g
+            out_l[i] += c
+            out_r[i] += c
+        }
+    }
+
+    // Softly match overall RMS to input voice RMS, with peak safety below 0.96.
+    let out_rms = 0.5 * (vo_rms_mono(out_l.view_of()) + vo_rms_mono(out_r.view_of()))
+    let g = if out_rms > 1.0e-7 { clamp_f64(in_rms / out_rms, 0.25, 4.0).to_f32() } else { 1.0 }
+    let pk: f32 = 0.0
+    for i in 0..n {
+        let al = (out_l[i] * g).abs()
+        let ar = (out_r[i] * g).abs()
+        if al > pk { pk = al }
+        if ar > pk { pk = ar }
+    }
+    let final_g = if pk > 0.96 { g * (0.96 / pk) } else { g }
+    for i in 0..n {
+        let l = out_l[i] * final_g
+        let r = out_r[i] * final_g
+        out_l[i] = if std.f32.is_finite(l) { l } else { 0.0 }
+        out_r[i] = if std.f32.is_finite(r) { r } else { 0.0 }
+    }
+    buf_from_lr(sr.hz_u32(), out_l.view_of(), out_r.view_of())
+}
+
+@budget(max_heap_allocs: 0)
+priv fn vo_lpc_synth_noise(
+    a: [f64],
+    order: u64,
+    gain: f64,
+    cap: f64,
+    mut rng: u64,
+    mut y: Vec<f64>,
+) -> f64 {
+    let n = y.len()
+    let sum_sq: f64 = 0.0
+    for i in 0..n {
+        let s = (rng_bipolar(mut rng) * VO_SQRT3).to_f64() * gain
+        let kmax = if i < order { i } else { order }
+        for k in 1..=kmax {
+            s -= a[k] * y[i - k]
+        }
+        if !std.f64.is_finite(s) { s = 0.0 }
+        else if s > cap { s = cap }
+        else if s < -cap { s = -cap }
+        y[i] = s
+        sum_sq += s * s
+    }
+    sum_sq
+}
+
+/// Resynthesizes `x` as a whisper using overlapping 25 ms Hann frames, LPC order
+/// `clamp(2 + sr / 1000, 12, 50)`, and deterministic seeded white-noise excitation scaled
+/// to match each frame's residual energy. Returns exact `x.len` samples.
+pub fn voice_whisper(x: [f32], sr: SampleRate) -> Vec<f32> {
+    let n = x.len()
+    if n == 0 { return [] }
+    let clean = sanitize_mono(x)
+    let in_rms = vo_rms_mono(clean.view_of())
+    if !(in_rms > 1.0e-8) { return Vec.filled(n, 0.0) }
+
+    let w_raw = sr.frames_ms(25.0)
+    let win_len: u64 = if w_raw < 64 { 64 } else if w_raw > 8192 { 8192 } else { w_raw }
+    let hop = win_len / 2
+    let ord_raw = (2u32 + sr.hz_u32() / 1000u32).to_u64()
+    let ord0: u64 = if ord_raw < 12 { 12 } else if ord_raw > 50 { 50 } else { ord_raw }
+    let order: u64 = if ord0 >= win_len / 2 { win_len / 2 - 1 } else { ord0 }
+
+    let win: Vec<f32> = Vec.filled(win_len, 0.0)
+    let wstep = std.f64.TAU / win_len.to_f64()
+    for k in 0..win_len { win[k] = (0.5 - 0.5 * std.f64.cos(k.to_f64() * wstep)).to_f32() }
+
+    let acc: Vec<f32> = Vec.filled(n, 0.0)
+    let wsum: Vec<f32> = Vec.filled(n, 0.0)
+    let frame: Vec<f32> = Vec.filled(win_len, 0.0)
+    let y: Vec<f64> = Vec.filled(win_len, 0.0)
+    let rng = VO_WHISPER_SEED
+    let half_i = hop.to_i64()
+    let n_i = n.to_i64()
+    let n_frames = (n + hop - 1) / hop + 1
+
+    for f in 0..n_frames {
+        let base = (f * hop).to_i64() - half_i
+        let f_sq: f64 = 0.0
+        let f_pk: f64 = 0.0
+        for k in 0..win_len {
+            let idx = base + k.to_i64()
+            let s = if idx >= 0 && idx < n_i { clean[idx.to_u64()] } else { 0.0 }
+            let sw = s * win[k]
+            frame[k] = sw
+            let sd = sw.to_f64()
+            f_sq += sd * sd
+            let av = sd.abs()
+            if av > f_pk { f_pk = av }
+        }
+        if f_sq > 1.0e-16 {
+            let (a, err) = lpc_levinson(frame.view_of(), order)
+            // Gentle bandwidth expansion guarantees all-pole stability on sharp harmonics.
+            let g_pow: f64 = 1.0
+            for k in 1..=order { g_pow *= 0.994; a[k] *= g_pow }
+            let res_gain = std.f64.sqrt((if err > 0.0 { err } else { 0.0 }) / win_len.to_f64())
+            let cap = 4.0 * f_pk + 1.0e-4
+            let y_sq = vo_lpc_synth_noise(a.view_of(), order, res_gain, cap, mut rng, mut y)
+            let scale = if y_sq > 1.0e-18 { clamp_f64(std.f64.sqrt(f_sq / y_sq), 0.1, 4.0) } else { 0.0 }
+            for k in 0..win_len {
+                let idx = base + k.to_i64()
+                if idx >= 0 && idx < n_i {
+                    let u = idx.to_u64()
+                    let wk = win[k]
+                    acc[u] += (y[k] * scale).to_f32() * wk
+                    wsum[u] += wk * wk
+                }
+            }
+        } else {
+            for k in 0..win_len {
+                let idx = base + k.to_i64()
+                if idx >= 0 && idx < n_i {
+                    let wk = win[k]
+                    wsum[idx.to_u64()] += wk * wk
+                }
+            }
+        }
+    }
+
+    let out: Vec<f32> = Vec.filled(n, 0.0)
+    for i in 0..n {
+        let ws = if wsum[i] > 1.0e-4 { wsum[i] } else { 1.0e-4 }
+        out[i] = acc[i] / ws
+    }
+    let out_rms = vo_rms_mono(out.view_of())
+    let g = if out_rms > 1.0e-7 { clamp_f64(in_rms / out_rms, 0.1, 4.0).to_f32() } else { 0.0 }
+    let pk: f32 = 0.0
+    for i in 0..n { let a = (out[i] * g).abs(); if a > pk { pk = a } }
+    let fg = if pk > 0.96 { g * (0.96 / pk) } else { g }
+    for i in 0..n { out[i] *= fg }
+    out
+}
+
+/// Applies a zero-phase `300..3400 Hz` telephone bandpass, subtle `1.8 kHz` presence bump,
+/// and gentle `tanh` drive, level-matched to `x`. Returns exact `x.len` samples.
+pub fn voice_phone(x: [f32], sr: SampleRate) -> Vec<f32> {
+    let n = x.len()
+    if n == 0 { return [] }
+    let clean = sanitize_mono(x)
+    let in_rms = vo_rms_mono(clean.view_of())
+    if !(in_rms > 1.0e-8) { return Vec.filled(n, 0.0) }
+
+    let hi = if 3400.0 < 0.44 * sr.hz_f32() { 3400.0 } else { 0.44 * sr.hz_f32() }
+    let bp = filtfilt_bp(clean.view_of(), sr, 300.0, hi, 4u32)
+    let pres = filtfilt_biquad(bp.view_of(), RateBiquad.peak(sr, 1800.0, 1.2, 1.5))
+    let drv: Vec<f32> = Vec.filled(n, 0.0)
+    let inv_t = 1.0 / std.f64.tanh(2.0)
+    for i in 0..n {
+        drv[i] = (std.f64.tanh(2.0 * pres[i].to_f64()) * inv_t).to_f32()
+    }
+    // Trim distortion harmonics generated outside the telephone band.
+    let out = filtfilt_bp(drv.view_of(), sr, 300.0, hi, 2u32)
+    let out_rms = vo_rms_mono(out.view_of())
+    let g = if out_rms > 1.0e-7 { clamp_f64(in_rms / out_rms, 0.25, 2.0).to_f32() } else { 0.0 }
+    let pk: f32 = 0.0
+    for i in 0..n { let a = (out[i] * g).abs(); if a > pk { pk = a } }
+    let fg = if pk > 0.96 { g * (0.96 / pk) } else { g }
+    for i in 0..n { out[i] *= fg }
+    out
+}
+
+// ── Tests ───────────────────────────────────────────────────────────────────
+
+priv fn vo_band_db(x: [f32], sr: SampleRate, lo: f32, hi: f32) -> f64 {
+    let bp = filtfilt_bp(x, sr, lo, hi, 3u32)
+    let rms = vo_rms_mono(bp.view_of())
+    20.0 * std.f64.log10(if rms > 1.0e-12 { rms } else { 1.0e-12 })
+}
+
+test "voice.vocoder: /s/ and /t/ 4-10 kHz energy, voiced vowel, carriers, and errors" {
+    assert std.mem.size_of<VocoderSpec>() == 28
+    let sr = SampleRate.studio()
+    let sr_hz = sr.hz()
+    let n = sr.frames(0.4)
+    let car = carrier_from_notes([], n, sr)
+    assert car.frames() == n && !buf_is_mono(car)
+
+    // Error paths.
+    let empty: [f32; 0] = []
+    let got_empty = try { let _ = vocode(empty, car, VocoderSpec {})?; false } catch { VoiceError.Empty => true, e => fail e }
+    assert got_empty
+    let short_car = AudioBuffer.silent(sr.hz_u32(), n / 2)
+    let dummy: Vec<f32> = Vec.filled(n, 0.1)
+    let got_mm = try { let _ = vocode(dummy.view_of(), short_car, VocoderSpec {})?; false } catch { VoiceError.LengthMismatch => true, e => fail e }
+    assert got_mm
+
+    // Synthetic /s/: 4.5..9.5 kHz band-limited noise.
+    let raw_n: Vec<f32> = Vec.filled(n, 0.0)
+    let st: u64 = 0xCAFE_BABE_1234_5678u64
+    for i in 0..n { raw_n[i] = 0.4 * rng_bipolar(mut st) }
+    let s_sig = filtfilt_bp(raw_n.view_of(), sr, 4500.0, 9500.0, 3u32)
+    let s_out = vocode(s_sig.view_of(), car, VocoderSpec {}) catch { _ => { assert false; return } }
+    let s_mono = mono_from_buf(s_out)
+    let s_diff = (vo_band_db(s_mono.view_of(), sr, 4000.0, 10000.0) - vo_band_db(s_sig.view_of(), sr, 4000.0, 10000.0)).abs()
+
+    // Synthetic /t/: short 25 ms high-frequency burst inside 0.4 s.
+    let t_sig: Vec<f32> = Vec.filled(n, 0.0)
+    let t0 = sr.frames(0.15)
+    let t1 = sr.frames(0.175)
+    for i in t0..t1 {
+        let u = (i - t0).to_f64() / (t1 - t0).to_f64()
+        let env = std.f64.exp(-3.0 * u)
+        t_sig[i] = (s_sig[i].to_f64() * env * 1.5).to_f32()
+    }
+    let t_out = vocode(t_sig.view_of(), car, VocoderSpec {}) catch { _ => { assert false; return } }
+    let t_mono = mono_from_buf(t_out)
+    let t_diff = (vo_band_db(t_mono.view_of(), sr, 4000.0, 10000.0) - vo_band_db(t_sig.view_of(), sr, 4000.0, 10000.0)).abs()
+
+    assert s_diff <= 6.0
+    assert t_diff <= 6.0
+
+    // Voiced vowel with note-driven carrier -> finite, non-silent, exact length.
+    let vw: Vec<f32> = Vec.filled(n, 0.0)
+    for i in 0..n {
+        let ph = std.f64.TAU * 160.0 * i.to_f64() / sr_hz
+        vw[i] = (0.25 * std.f64.sin(ph) + 0.20 * std.f64.sin(3.0 * ph) + 0.15 * std.f64.sin(5.0 * ph)).to_f32()
+    }
+    let notes: [SungNote; 1] = [SungNote { at_s: 0.0, dur_s: 0.4, midi: 57.0 }]
+    let ncar = carrier_from_notes(notes, n, sr)
+    let v_out = vocode(vw.view_of(), ncar, VocoderSpec {}) catch { _ => { assert false; return } }
+    assert v_out.frames() == n
+    let v_mono = mono_from_buf(v_out)
+    assert vo_rms_mono(v_mono.view_of()) > 0.05
+    for i in 0..v_out.samples.len() { assert std.f32.is_finite(v_out.samples[i]) }
+}
+
+test "voice.vocoder: whisper removes periodicity and phone attenuates out-of-band > 20 dB" {
+    let sr = SampleRate.studio()
+    let sr_hz = sr.hz()
+    let n = sr.frames(0.4)
+    let vw: Vec<f32> = Vec.filled(n, 0.0)
+    for i in 0..n {
+        let ph = std.f64.TAU * 160.0 * i.to_f64() / sr_hz
+        vw[i] = (0.25 * std.f64.sin(ph) + 0.22 * std.f64.sin(4.0 * ph) + 0.18 * std.f64.sin(5.0 * ph) + 0.12 * std.f64.sin(8.0 * ph)).to_f32()
+    }
+    let wh = voice_whisper(vw.view_of(), sr)
+    assert wh.len() == n
+    assert vo_rms_mono(wh.view_of()) > 0.05
+    // Normalized autocorrelation at the 160 Hz period must drop sharply vs the periodic input.
+    let lag = std.f64.round(sr_hz / 160.0).to_u64()
+    let r0: f64 = 0.0; let rl: f64 = 0.0
+    for i in lag..n { let a = wh[i].to_f64(); r0 += a * a; rl += a * wh[i - lag].to_f64() }
+    assert (rl / r0).abs() < 0.35
+    // Formant band (500..1500 Hz) remains dominant over > 6 kHz.
+    assert vo_band_db(wh.view_of(), sr, 500.0, 1500.0) > vo_band_db(wh.view_of(), sr, 6000.0, 12000.0) + 10.0
+
+    // Phone: 100 Hz + 1 kHz + 6 kHz equal-amplitude multi-tone.
+    let mt: Vec<f32> = Vec.filled(n, 0.0)
+    for i in 0..n {
+        let t = i.to_f64() / sr_hz
+        mt[i] = (0.25 * (std.f64.sin(std.f64.TAU * 100.0 * t)
+            + std.f64.sin(std.f64.TAU * 1000.0 * t)
+            + std.f64.sin(std.f64.TAU * 6000.0 * t))).to_f32()
+    }
+    let ph_out = voice_phone(mt.view_of(), sr)
+    assert ph_out.len() == n
+    let mid_db = vo_band_db(ph_out.view_of(), sr, 800.0, 1200.0)
+    let lo_db = vo_band_db(ph_out.view_of(), sr, 60.0, 150.0)
+    let hi_db = vo_band_db(ph_out.view_of(), sr, 5000.0, 8000.0)
+    assert mid_db - lo_db > 20.0
+    assert mid_db - hi_db > 20.0
+}

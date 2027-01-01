@@ -1,0 +1,692 @@
+/// Polyphonic 3-rank free-reed accordion (`accordion`), fitted from TinySOL `Acc` `train`-split
+/// recordings (zero raw PCM). Models a center 8' reed plus tunable sharp/flat musette 8' reeds,
+/// optional 16' bassoon and 4' piccolo couplers, a shared bellows reservoir (`Pressure` drives
+/// all held notes together with subtle free-reed pitch flattening and reversal air-rush), realistic
+/// pitch-dependent reed-startup attack, and soft felt pallet/key clicks on note-on and note-off.
+///
+/// Channel 0 plays the treble manual; any other channel plays the warm Stradella-style bass/chord
+/// register. `Touch` with `note: .None` (`touch_all`) moves the shared instrument axes: `Pressure`
+/// (bellows, latching explicit-pressure mode until `AllNotesOff` or `reset`), `Bright` (register
+/// coupler darker 16' / brighter 4' + tilt), and `Place` (bellows tremolo). Per-note `Touch`
+/// (`note: .Some(nr)`) smoothly overrides `Pressure` or `Bright` on the matching voice only
+/// without moving other voices or latching `press_explicit`; per-note `Place`/`Speed` are ignored.
+/// Speaks expressively from `NoteOn.vel` alone when no `Pressure` lane is sent.
+namespace bloodsound
+
+priv const ACC_VOICES: u64 = 16
+priv const ACC_PARAMS: u64 = 10
+priv const ACC_SALT: u64 = 0xACC0_4D10u64
+
+@derive(Copy, Eq, Show)
+pub struct AccordionSpec {
+    /// Musette detuning in cents (`0` = dry concert, `10.0` = warm French/folk, `18` = wide Parisian).
+    pub musette_cents: f32 = 10.0
+    /// Level of the detuned musette 8' reeds relative to the center 8' reed (`0..1`).
+    pub musette_mix: f32 = 0.72
+    /// 16' bassoon reed level on the treble manual (`0..1`).
+    pub bassoon: f32 = 0.0
+    /// 4' piccolo reed level on the treble manual (`0..1`).
+    pub piccolo: f32 = 0.0
+    /// Nominal bellows pressure (`0..1`) when driven via parameter automation.
+    pub bellows: f32 = 0.78
+    /// Reed-breath and bellows air-rush level in dB (`-60..-12`).
+    pub air_db: f32 = -31.0
+    /// Felt pallet/key click amount (`0..1`).
+    pub click: f32 = 0.28
+    /// Register brightness / coupler tilt (`0..1`, `0.5` = neutral).
+    pub bright: f32 = 0.50
+    /// Gentle bellows tremolo depth (`0..1`).
+    pub tremolo: f32 = 0.0
+    /// Output gain in dB.
+    pub gain_db: f32 = -4.0
+    /// When true, omits the internal room reverb while keeping the wooden grille EQ.
+    pub dry: bool = false
+}
+
+priv struct AccVoice {
+    active: bool = false
+    held: bool = false
+    sustained: bool = false
+    is_bass: bool = false
+    key: u8 = 0u8
+    ch: u8 = 0u8
+    age_seq: u64 = 0
+    base_hz: f32 = 220.0
+    vel: f32 = 0.7
+    env: f32 = 0.0
+    atk_a: f32 = 0.002
+    rel_a: f32 = 0.001
+    // Slight upper-harmonic startup lag (0 -> 1)
+    bloom: f32 = 0.0
+    bloom_a: f32 = 0.002
+    // 3 phasors: 0 = center 8', 1 = sharp 8' (or 4' on bass chord), 2 = flat 8' (or 16' on bass)
+    zr: [f32; 3] = [1.0, 1.0, 1.0]
+    zi: [f32; 3] = [0.0, 0.0, 0.0]
+    cr: [f32; 3] = [1.0, 1.0, 1.0]
+    ci: [f32; 3] = [0.0, 0.0, 0.0]
+    det_c: [f32; 3] = [0.0, 0.0, 0.0]
+    // 4th lightweight phasor for optional 16' coupler on treble
+    zr_sub: f32 = 1.0
+    zi_sub: f32 = 0.0
+    cr_sub: f32 = 1.0
+    ci_sub: f32 = 0.0
+    max_h: u64 = 0
+    sub_max_h: u64 = 0
+    lim_h: u64 = 0
+    lim_sub_h: u64 = 0
+    lim_4_h: u64 = 0
+    gl: f32 = 1.0
+    gr: f32 = 1.0
+    last_l: f32 = 0.0
+    last_r: f32 = 0.0
+    bend: RdRamp = RdRamp {}
+    has_p_touch: bool = false
+    p_touch: RdRamp = RdRamp {}
+    has_br_touch: bool = false
+    br_touch: RdRamp = RdRamp {}
+    exp_mix: f32 = 0.0
+    n_sus: [f32; 8] = [0.0; 8]
+    lp: RatePole = RatePole.new()
+}
+
+pub struct Accordion {
+    priv spec: AccordionSpec
+    priv init_spec: AccordionSpec
+    priv rate: SampleRate = SampleRate.studio()
+    priv pitch: f64 = 1.0
+    priv seed: u64 = 1
+    priv seq: u64 = 0
+    priv data: HornV2Table = HornV2Table {}
+    priv voices: Vec<AccVoice> = []
+    // Flat SIMD harmonic storage: ACC_VOICES * RD_GROUPS (main 8' and sub/coupler)
+    priv ar: Vec<simd<f32, 4>> = []
+    priv ai: Vec<simd<f32, 4>> = []
+    priv sub_ar: Vec<simd<f32, 4>> = []
+    priv sub_ai: Vec<simd<f32, 4>> = []
+    priv spill: RdSpill = RdSpill {}
+    // Shared bellows state
+    priv press: RdRamp = RdRamp { val: 0.78, to: 0.78 }
+    priv press_prev: f32 = 0.78
+    priv press_explicit: bool = false
+    priv exp_a: f32 = 0.002
+    priv rush_env: f32 = 0.0
+    priv rush_fall: f32 = 0.999
+    priv nb: RdNoiseBank = RdNoiseBank {}
+    // Bellows tremolo & bright touch
+    priv trem_ph: f64 = 0.0
+    priv trem: RdRamp = RdRamp {}
+    priv bright: RdRamp = RdRamp { val: 0.50, to: 0.50 }
+    priv sustain: bool = false
+    // Soft felt pallet/key click (2 damped modes + soft noise)
+    priv ck_r0: f32 = 0.0
+    priv ck_i0: f32 = 0.0
+    priv ck_cr0: f32 = 0.0
+    priv ck_ci0: f32 = 0.0
+    priv ck_r1: f32 = 0.0
+    priv ck_i1: f32 = 0.0
+    priv ck_cr1: f32 = 0.0
+    priv ck_ci1: f32 = 0.0
+    priv ck_n: f32 = 0.0
+    priv ck_n_fall: f32 = 0.99
+    priv ck_lp: RatePole = RatePole.new()
+    priv dc_l: RateDc = RateDc.new()
+    priv dc_r: RateDc = RateDc.new()
+    priv body: Chain
+    priv room: Chain
+    priv table: ParamTable
+    priv last_phys: [f32; 10] = [0.0; 10]
+    priv touched: bool = false
+    priv pending_sync: bool = false
+}
+
+priv fn acc_param_descs_for(s: AccordionSpec) -> Vec<ParamDesc> {
+    [
+        ParamDesc { key: "accordion.musette_cents", label: "Musette Detune", lo: 0.0, hi: 24.0, nominal: s.musette_cents, unit: .Cents, role: .Macro, smooth_ms: 15.0 },
+        ParamDesc { key: "accordion.musette_mix", label: "Musette Mix", lo: 0.0, hi: 1.0, nominal: s.musette_mix, role: .Macro, smooth_ms: 15.0 },
+        ParamDesc { key: "accordion.bassoon", label: "16' Bassoon", lo: 0.0, hi: 1.0, nominal: s.bassoon, role: .Macro, smooth_ms: 15.0 },
+        ParamDesc { key: "accordion.piccolo", label: "4' Piccolo", lo: 0.0, hi: 1.0, nominal: s.piccolo, role: .Macro, smooth_ms: 15.0 },
+        ParamDesc { key: "accordion.bellows", label: "Bellows Pressure", lo: 0.0, hi: 1.0, nominal: s.bellows, role: .Macro, smooth_ms: 12.0 },
+        ParamDesc { key: "accordion.air_db", label: "Bellows Air", lo: -60.0, hi: -12.0, nominal: s.air_db, scale: .Db, unit: .Db },
+        ParamDesc { key: "accordion.click", label: "Pallet Click", lo: 0.0, hi: 1.0, nominal: s.click },
+        ParamDesc { key: "accordion.bright", label: "Register Bright", lo: 0.0, hi: 1.0, nominal: s.bright, role: .Macro, smooth_ms: 15.0 },
+        ParamDesc { key: "accordion.tremolo", label: "Bellows Tremolo", lo: 0.0, hi: 1.0, nominal: s.tremolo, smooth_ms: 20.0 },
+        ParamDesc { key: "accordion.gain_db", label: "Output Gain", lo: -36.0, hi: 12.0, nominal: s.gain_db, scale: .Db, unit: .Db, role: .Mix, smooth_ms: 15.0 },
+    ]
+}
+
+/// Returns the 10 automatable `accordion.*` parameter descriptors for [[Accordion]].
+pub fn accordion_param_descs() -> Vec<ParamDesc> {
+    acc_param_descs_for(AccordionSpec {})
+}
+
+pub fn Accordion.new(spec: AccordionSpec) -> Accordion {
+    let body = ChainSpec.new()
+    // Subtle wooden grille / cassotto warmth without dulling measured free-reed sparkle.
+    body.then(.Eq(EqSpec {
+        hp_hz: 34.0, low_hz: 190.0, low_db: 1.5,
+        mid1_hz: 1850.0, mid1_q: 0.85, mid1_db: 1.4,
+        mid2_hz: 4200.0, mid2_q: 0.9, mid2_db: -1.0,
+        high_hz: 9000.0, high_db: -1.2, lp_hz: 18000.0,
+    }))
+    let room = ChainSpec.new()
+    if !spec.dry {
+        room.blend(.Room(RoomSpec { t60_s: 0.95, predelay_ms: 10.0, damp: 0.49, size: 0.78, width: 0.95, hp_hz: 105.0 }), 0.20, .DryUnity)
+    }
+    let table = ParamTable.new()
+    let rows = acc_param_descs_for(spec)
+    let _ = table.mount("", rows.view_of()) catch { DuplicateParam { .. } => ParamGroup {} }
+    let last_phys: [f32; 10] = [0.0; 10]
+    let n = std.num.min(ACC_PARAMS, table.len())
+    for i in 0..n { last_phys[i] = table.physical_at(i) }
+    table.clear_dirty()
+    Accordion {
+        spec, init_spec: spec,
+        press: RdRamp { val: spec.bellows, to: spec.bellows },
+        press_prev: spec.bellows,
+        bright: RdRamp { val: spec.bright, to: spec.bright },
+        trem: RdRamp { val: spec.tremolo, to: spec.tremolo },
+        body: Chain.from_spec(body), room: Chain.from_spec(room),
+        table, last_phys,
+    }
+}
+
+/// Retunes the accordion by `ratio` (e.g. `2^(cents / 1200)`). Takes effect on `prepare` / next note.
+pub fn Accordion.set_pitch(mut a: Accordion, ratio: f64) { a.pitch = clamp_f64(ratio, 0.5, 2.0) }
+
+@budget(max_heap_allocs: 0)
+priv fn acc_update_rot(mut v: AccVoice, rate: SampleRate, mc: f32, press_cents: f32) {
+    let dt = rate.dt()
+    let ceil = rd_ceil_hz(rate)
+    let hz0 = v.base_hz * fast_exp2((v.bend.val * 100.0 + press_cents) / 1200.0)
+    let d0 = v.det_c[0]
+    let f0 = hz0 * fast_exp2(d0 / 1200.0)
+    let (c0, s0) = rd_rot(f0, dt)
+    v.cr[0] = c0; v.ci[0] = s0
+    if v.is_bass {
+        // Stradella bass/chord: dry-tuned 8' + 4' (or 16' for low bass buttons).
+        let f1 = hz0 * 2.0 * fast_exp2(v.det_c[1] / 1200.0)
+        let r2 = if v.key < 52u8 { 0.5 } else { 1.0 }
+        let f2 = hz0 * r2 * fast_exp2(v.det_c[2] / 1200.0)
+        let (c1, s1) = rd_rot(f1, dt); let (c2, s2) = rd_rot(f2, dt)
+        v.cr[1] = c1; v.ci[1] = s1; v.cr[2] = c2; v.ci[2] = s2
+        let f_main = if v.key < 52u8 { f0 } else { std.num.max(f0, f2) }
+        v.lim_h = rd_safe_h(f_main, ceil, v.max_h)
+        v.lim_4_h = rd_safe_h(f1, ceil, std.num.min(v.max_h, 16u64))
+        v.lim_sub_h = if v.key < 52u8 { rd_safe_h(f2, ceil, v.sub_max_h) } else { 0 }
+    } else {
+        // Treble 3-rank musette: center 8', sharp +mc, slightly asymmetric flat -0.91*mc.
+        let f1 = hz0 * fast_exp2((mc + v.det_c[1]) / 1200.0)
+        let f2 = hz0 * fast_exp2((-0.91 * mc + v.det_c[2]) / 1200.0)
+        let fs = hz0 * 0.5 * fast_exp2(-d0 / 1200.0)
+        let (c1, s1) = rd_rot(f1, dt); let (c2, s2) = rd_rot(f2, dt); let (cs, ss) = rd_rot(fs, dt)
+        v.cr[1] = c1; v.ci[1] = s1; v.cr[2] = c2; v.ci[2] = s2; v.cr_sub = cs; v.ci_sub = ss
+        let f_top = std.num.max(f0, std.num.max(f1, f2))
+        v.lim_h = rd_safe_h(f_top, ceil, v.max_h)
+        v.lim_4_h = rd_safe_h(f0 * 2.0, ceil, std.num.min(v.max_h, 12u64))
+        v.lim_sub_h = rd_safe_h(fs, ceil, v.sub_max_h)
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn acc_sync_params(mut a: Accordion) {
+    a.pending_sync = false
+    let n = std.num.min(ACC_PARAMS, a.table.len())
+    let q_ms = QUANTUM.to_f32() * 1000.0 / a.rate.hz_f32()
+    let sr = a.rate.hz_f32()
+    let retune = false
+    for i in 0..n {
+        let v = a.table.physical_at(i)
+        if v == a.last_phys[i] { continue }
+        a.last_phys[i] = v
+        match i {
+            0 => { a.spec.musette_cents = clamp_f32(v, 0.0, 24.0); retune = true }
+            1 => a.spec.musette_mix = clamp_f32(v, 0.0, 1.0)
+            2 => a.spec.bassoon = clamp_f32(v, 0.0, 1.0)
+            3 => a.spec.piccolo = clamp_f32(v, 0.0, 1.0)
+            4 => { a.spec.bellows = clamp_f32(v, 0.0, 1.0); a.press_explicit = true; rd_ramp_aim(mut a.press, a.spec.bellows, q_ms, sr) }
+            5 => a.spec.air_db = clamp_f32(v, -60.0, -12.0)
+            6 => a.spec.click = clamp_f32(v, 0.0, 1.0)
+            7 => { a.spec.bright = clamp_f32(v, 0.0, 1.0); rd_ramp_aim(mut a.bright, a.spec.bright, q_ms, sr) }
+            8 => { a.spec.tremolo = clamp_f32(v, 0.0, 1.0); rd_ramp_aim(mut a.trem, a.spec.tremolo, q_ms, sr) }
+            9 => a.spec.gain_db = clamp_f32(v, -36.0, 12.0)
+            _ => {}
+        }
+    }
+    a.table.clear_dirty()
+    if retune {
+        for vi in 0..a.voices.len() {
+            if a.voices[vi].active {
+                let pv = if a.voices[vi].has_p_touch { a.voices[vi].p_touch.val } else { a.press.val }
+                acc_update_rot(mut a.voices[vi], a.rate, a.spec.musette_cents, -3.0 * (pv - 0.6))
+            }
+        }
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn acc_trigger_click(mut a: Accordion, strength: f32) {
+    let amt = a.spec.click * strength
+    if amt <= 0.001 { return }
+    let s = amt * (0.75 + 0.5 * rng_u01(mut a.seed))
+    // Soft felt pallet thump (kept well below QaReport click threshold).
+    a.ck_r0 += 0.0045 * s * (if rng_u01(mut a.seed) > 0.5 { 1.0 } else { -1.0 })
+    a.ck_r1 += 0.0022 * s * rng_bipolar(mut a.seed)
+    a.ck_n = std.num.min(0.012, a.ck_n + 0.0055 * s)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn acc_alloc_voice(a: Accordion, key: u8, ch: u8) -> u64 {
+    let pk = RdVoicePick { key, ch }
+    for i in 0..a.voices.len() {
+        let v = a.voices[i]
+        rd_pick_step(mut pk, i, v.active, v.held, v.sustained, v.key, v.ch, v.env, v.age_seq)
+    }
+    rd_pick_finish(pk)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn acc_note_on(mut a: Accordion, note: NoteRef, vel_raw: f32) {
+    let vel = clamp_f32(if std.f32.is_finite(vel_raw) { vel_raw } else { 0.0 }, 0.0, 1.0)
+    if vel <= 0.0 { acc_note_off(mut a, note); return }
+    let mf = note.key.to_f32()
+    let hz = (midi_to_hz(mf).to_f64() * a.pitch).to_f32()
+    let ceil = rd_ceil_hz(a.rate)
+    // Sub-audible keys (MIDI 0-3, f0 <= 10 Hz) or above-ceiling keys stay cleanly silent.
+    if hz <= 10.0 || hz >= ceil { return }
+    let vi = acc_alloc_voice(a, note.key, note.channel)
+    let is_bass = note.channel != 0u8
+    let any_active = a.spill.env > 1.0e-5
+    if !any_active {
+        for i in 0..a.voices.len() { if a.voices[i].active { any_active = true; break } }
+    }
+    // Spill any stolen or same-key-retriggered voice into the ~4 ms anti-click residual.
+    if a.voices[vi].active {
+        rd_spill_add(mut a.spill, a.voices[vi].last_l, a.voices[vi].last_r, a.voices[vi].env)
+    }
+    let eff_v = if a.press_explicit { clamp_f32(0.55 * a.press.val + 0.45 * vel, 0.05, 1.0) } else { vel }
+    if !a.press_explicit {
+        // Snap bellows only when no voice (including releasing tails) is sounding; otherwise ramp.
+        let goal = clamp_f32(0.18 + 0.82 * vel, 0.15, 1.0)
+        if !any_active { rd_ramp_set(mut a.press, goal); a.press_prev = goal }
+        else { rd_ramp_aim(mut a.press, goal, 25.0, a.rate.hz_f32()) }
+    }
+    let tilt = (a.bright.val - 0.5) * 10.0 + (eff_v - 0.60) * 5.0 + (if is_bass { -4.5 } else { 0.0 })
+    let off = vi * RD_GROUPS
+    // Clamp table lookup to >= 31 to skip the low-SNR (3 dB) m=29/30 fit rows while keeping exact pitch.
+    let (mh, meas_rise) = rd_sample_spectrum(a.data, std.num.max(31.0, mf), hz, eff_v, ceil, tilt, 1.0, ACC_SALT ^ note.channel.to_u64(),
+        mut a.ar.items.slice_mut(off, off + RD_GROUPS), mut a.ai.items.slice_mut(off, off + RD_GROUPS))
+    let (smh, _) = rd_sample_spectrum(a.data, std.num.max(31.0, mf - 12.0), hz * 0.5, eff_v, ceil, tilt - 3.5, 1.0, ACC_SALT ^ 0x55u64,
+        mut a.sub_ar.items.slice_mut(off, off + RD_GROUPS), mut a.sub_ai.items.slice_mut(off, off + RD_GROUPS))
+    // Lower free reeds speak noticeably slower than high reeds; harder bellows speeds startup.
+    let phys_rise = clamp_f32(36.0 - 0.45 * (mf - 36.0), 8.0, 42.0)
+    let rise_ms = clamp_f32((0.40 * meas_rise + 0.60 * phys_rise) * (1.18 - 0.36 * eff_v), 7.0, 50.0)
+    let rel_ms = if is_bass { 34.0 } else { clamp_f32(38.0 - 0.25 * (mf - 48.0), 18.0, 44.0) }
+    a.seq += 1
+    a.voices[vi].active = true; a.voices[vi].held = true; a.voices[vi].sustained = false
+    a.voices[vi].is_bass = is_bass; a.voices[vi].key = note.key; a.voices[vi].ch = note.channel
+    a.voices[vi].age_seq = a.seq; a.voices[vi].base_hz = hz; a.voices[vi].vel = vel
+    a.voices[vi].env = 0.0; a.voices[vi].bloom = 0.0; a.voices[vi].last_l = 0.0; a.voices[vi].last_r = 0.0
+    let ph0 = rng_u01(mut a.seed) * std.f32.TAU
+    for r in 0..3 {
+        let ph = if r == 0 { ph0 } else { ph0 + 0.75 * rng_bipolar(mut a.seed) }
+        a.voices[vi].zr[r] = std.f32.cos(ph); a.voices[vi].zi[r] = std.f32.sin(ph)
+    }
+    a.voices[vi].zr_sub = 1.0; a.voices[vi].zi_sub = 0.0
+    a.voices[vi].lp.reset()
+    a.voices[vi].atk_a = a.rate.smooth_alpha(rise_ms * 0.45, 1)
+    a.voices[vi].rel_a = a.rate.smooth_alpha(rel_ms * 0.55, 1)
+    a.voices[vi].bloom_a = a.rate.smooth_alpha(rise_ms * 1.15, 1)
+    a.voices[vi].det_c[0] = rd_detune_cents(ACC_SALT, note.key, 0u32, 1.1)
+    a.voices[vi].det_c[1] = rd_detune_cents(ACC_SALT, note.key, 1u32, 1.4)
+    a.voices[vi].det_c[2] = rd_detune_cents(ACC_SALT, note.key, 2u32, 1.4)
+    a.voices[vi].max_h = mh; a.voices[vi].sub_max_h = smh
+    a.voices[vi].n_sus = rd_sample_noise(a.data, std.num.max(31.0, mf), eff_v, -30.0)
+    let (gl, gr) = if is_bass { rd_key_pan(note.key, 0.22, false) } else { rd_key_pan(note.key, 0.18, false) }
+    a.voices[vi].gl = if is_bass { gl * 1.06 } else { gl }; a.voices[vi].gr = if is_bass { gr * 0.94 } else { gr }
+    a.voices[vi].bend = RdRamp {}
+    a.voices[vi].has_p_touch = false; a.voices[vi].p_touch = RdRamp { val: a.press.val, to: a.press.val }
+    a.voices[vi].has_br_touch = false; a.voices[vi].br_touch = RdRamp { val: a.bright.val, to: a.bright.val }
+    a.voices[vi].exp_mix = if a.press_explicit { 1.0 } else { 0.0 }
+    a.voices[vi].lp.set_lp(a.rate, clamp_f32(hz * 6.0 + 1800.0, 1200.0, 16000.0))
+    acc_update_rot(mut a.voices[vi], a.rate, a.spec.musette_cents, -3.0 * (a.press.val - 0.6))
+    acc_trigger_click(mut a, 0.45 + 0.55 * vel)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn acc_note_off(mut a: Accordion, note: NoteRef) {
+    for i in 0..a.voices.len() {
+        if a.voices[i].active && a.voices[i].held && a.voices[i].key == note.key && a.voices[i].ch == note.channel {
+            a.voices[i].held = false
+            // Latch sustain only when the pedal is already down at key-up (never revive dying tails).
+            a.voices[i].sustained = a.sustain
+            acc_trigger_click(mut a, 0.28)
+        }
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn acc_all_notes_off(mut a: Accordion) {
+    // Smooth ~14 ms (-60 dB, tau = 2 ms) fade-out with no instant-zero click.
+    let fast_rel = a.rate.smooth_alpha(2.0, 1)
+    for i in 0..a.voices.len() {
+        a.voices[i].held = false; a.voices[i].sustained = false
+        if a.voices[i].active { a.voices[i].rel_a = fast_rel }
+    }
+    a.sustain = false; a.press_explicit = false
+}
+
+@budget(max_heap_allocs: 0)
+priv fn acc_silence(mut a: Accordion) {
+    for i in 0..a.voices.len() {
+        a.voices[i].active = false; a.voices[i].held = false; a.voices[i].sustained = false
+        a.voices[i].env = 0.0; a.voices[i].last_l = 0.0; a.voices[i].last_r = 0.0
+    }
+    rd_spill_reset(mut a.spill)
+    rd_noise_reset(mut a.nb); a.rush_env = 0.0
+    a.ck_r0 = 0.0; a.ck_i0 = 0.0; a.ck_r1 = 0.0; a.ck_i1 = 0.0; a.ck_n = 0.0
+}
+
+impl Playable for Accordion {
+    fn prepare(mut a: Self, spec: StreamSpec) {
+        a.rate = spec.rate
+        let t = HornV2Table.decode(RD_ACC_ROWS, HornV2Meta { body: RD_ACC_BODY })
+        rd_polish_table(mut t, 8.0, 68.0)
+        a.data = move t
+        a.voices = []
+        for _ in 0..ACC_VOICES { a.voices.push(AccVoice {}) }
+        let z = std.simd.f32x4.splat(0.0)
+        a.ar = Vec.filled(ACC_VOICES * RD_GROUPS, z); a.ai = Vec.filled(ACC_VOICES * RD_GROUPS, z)
+        a.sub_ar = Vec.filled(ACC_VOICES * RD_GROUPS, z); a.sub_ai = Vec.filled(ACC_VOICES * RD_GROUPS, z)
+        rd_spill_prepare(mut a.spill, a.rate)
+        let sr = a.rate.hz()
+        a.exp_a = a.rate.smooth_alpha(12.0, 1)
+        a.rush_fall = a.rate.radius(0.18)
+        rd_noise_prepare(mut a.nb, a.rate)
+        let r0 = fast_exp((-1.0 / (0.0045 * sr)).to_f32())
+        let (s0, c0) = std.f64.sin_cos(std.f64.TAU * 240.0 / sr)
+        a.ck_cr0 = r0 * c0.to_f32(); a.ck_ci0 = r0 * s0.to_f32()
+        let r1 = fast_exp((-1.0 / (0.0022 * sr)).to_f32())
+        let (s1, c1) = std.f64.sin_cos(std.f64.TAU * 780.0 / sr)
+        a.ck_cr1 = r1 * c1.to_f32(); a.ck_ci1 = r1 * s1.to_f32()
+        a.ck_n_fall = a.rate.radius(0.018)
+        a.ck_lp.set_lp(a.rate, 2200.0)
+        a.dc_l.prepare(a.rate, 16.0); a.dc_r.prepare(a.rate, 16.0)
+        a.table.prepare(a.rate); a.body.prepare(spec); a.room.prepare(spec)
+        a.reset(spec.seed)
+    }
+
+    fn reset(mut a: Self, seed: u64) {
+        if a.touched {
+            a.spec = a.init_spec
+            let n = rd_reset_params(mut a.table, ACC_PARAMS); for i in 0..n { a.last_phys[i] = a.table.physical_at(i) }
+            a.touched = false; a.pending_sync = false
+        }
+        a.seed = if seed == 0 { 1 } else { seed }
+        a.seq = 0
+        acc_silence(mut a)
+        rd_ramp_set(mut a.press, a.spec.bellows)
+        a.press_prev = a.spec.bellows; a.press_explicit = false
+        a.trem_ph = 0.0; rd_ramp_set(mut a.trem, a.spec.tremolo); rd_ramp_set(mut a.bright, a.spec.bright)
+        a.sustain = false
+        rd_noise_reset(mut a.nb); a.ck_lp.reset()
+        a.dc_l.reset(); a.dc_r.reset()
+        a.body.reset(seed); a.room.reset(seed)
+    }
+
+    fn send(mut a: Self, g: Gesture, _frame: u64) {
+        let sr = a.rate.hz_f32()
+        match g {
+            .NoteOn { note, vel } => {
+                if a.touched && a.pending_sync { acc_sync_params(mut a) }
+                acc_note_on(mut a, note, vel.raw())
+            }
+            .NoteOff { note, .. } => acc_note_off(mut a, note)
+            .Pedal { kind, to } => {
+                if kind is .Sustain {
+                    let down = to.raw() >= 0.5
+                    a.sustain = down
+                    if !down {
+                        for i in 0..a.voices.len() { a.voices[i].sustained = false }
+                    }
+                }
+            }
+            .Bend { note, semitones, over_ms } => {
+                let st = clamp_f32(if std.f32.is_finite(semitones) { semitones } else { 0.0 }, -12.0, 12.0)
+                for i in 0..a.voices.len() {
+                    if !a.voices[i].active { continue }
+                    let hit = match note { .Some(nr) => a.voices[i].key == nr.key && a.voices[i].ch == nr.channel, .None => true }
+                    if hit {
+                        let br = a.voices[i].bend
+                        rd_ramp_aim(mut br, st, over_ms, sr)
+                        a.voices[i].bend = br
+                        if br.rem == 0 {
+                            let pv = if a.voices[i].has_p_touch { a.voices[i].p_touch.val } else { a.press.val }
+                            acc_update_rot(mut a.voices[i], a.rate, a.spec.musette_cents, -3.0 * (pv - 0.6))
+                        }
+                    }
+                }
+            }
+            .Touch { note, axis, to, over_ms } => {
+                let tv = clamp_f32(to.raw(), 0.0, 1.0)
+                match note {
+                    .None => match axis {
+                        .Pressure => { a.press_explicit = true; rd_ramp_aim(mut a.press, tv, over_ms, sr) }
+                        .Bright => rd_ramp_aim(mut a.bright, tv, over_ms, sr)
+                        .Place => rd_ramp_aim(mut a.trem, tv, over_ms, sr)
+                        .Speed => {}
+                    }
+                    .Some(nr) => {
+                        for i in 0..a.voices.len() {
+                            if !a.voices[i].active || a.voices[i].key != nr.key || a.voices[i].ch != nr.channel { continue }
+                            let ms = if a.voices[i].env > 1.0e-4 && over_ms < 4.0 { 4.0 } else { over_ms }
+                            match axis {
+                                .Pressure => {
+                                    let pr = a.voices[i].p_touch
+                                    if !a.voices[i].has_p_touch { rd_ramp_set(mut pr, a.press.val); a.voices[i].has_p_touch = true }
+                                    rd_ramp_aim(mut pr, tv, ms, sr)
+                                    a.voices[i].p_touch = pr
+                                    if a.voices[i].env <= 1.0e-4 { a.voices[i].exp_mix = 1.0 }
+                                }
+                                .Bright => {
+                                    let br = a.voices[i].br_touch
+                                    if !a.voices[i].has_br_touch { rd_ramp_set(mut br, a.bright.val); a.voices[i].has_br_touch = true }
+                                    rd_ramp_aim(mut br, tv, ms, sr)
+                                    a.voices[i].br_touch = br
+                                }
+                                .Place | .Speed => {}
+                            }
+                        }
+                    }
+                }
+            }
+            .SetParam { id, to } => { if a.table.aim(id, to) { a.touched = true; a.pending_sync = true } }
+            .RampParam { id, to, over_ms } => { if a.table.aim_over(id, to, over_ms) { a.touched = true; a.pending_sync = true } }
+            .AllNotesOff => acc_all_notes_off(mut a)
+            _ => {}
+        }
+    }
+
+    @budget(max_heap_allocs: 0)
+    fn run(mut a: Self, ctx: ProcessContext, mut out: StereoBlock) {
+        let hi = std.num.min(ctx.hi, QUANTUM)
+        if ctx.lo >= hi { return }
+        if ctx.lo == 0 {
+            if a.touched {
+                let changed = a.table.step_quantum()
+                if changed || a.pending_sync { acc_sync_params(mut a) }
+            }
+            // Detect bellows reversal / rapid swell for subtle air-rush (rate-aware 3.0/s threshold).
+            let dp = (a.press.val - a.press_prev).abs()
+            a.press_prev = a.press.val
+            let q_s = QUANTUM.to_f32() / a.rate.hz_f32()
+            if dp > 3.0 * q_s { a.rush_env = std.num.min(1.0, a.rush_env + dp * 8.0) }
+            let pc = -3.0 * (a.press.val - 0.6)
+            let np2: [f32; 8] = [0.0; 8]
+            for vi in 0..a.voices.len() {
+                if !a.voices[vi].active { continue }
+                for r in 0..3 {
+                    let zr = a.voices[vi].zr[r]; let zi = a.voices[vi].zi[r]
+                    rd_renorm(mut zr, mut zi)
+                    a.voices[vi].zr[r] = zr; a.voices[vi].zi[r] = zi
+                }
+                let zs = a.voices[vi].zr_sub; let zsi = a.voices[vi].zi_sub
+                rd_renorm(mut zs, mut zsi)
+                a.voices[vi].zr_sub = zs; a.voices[vi].zi_sub = zsi
+                let pv_c = if a.voices[vi].has_p_touch { -3.0 * (a.voices[vi].p_touch.val - 0.6) } else { pc }
+                acc_update_rot(mut a.voices[vi], a.rate, a.spec.musette_cents, pv_c)
+                let bv = if a.voices[vi].has_br_touch { a.voices[vi].br_touch.val } else { a.bright.val }
+                let br_hz = 3600.0 + 15200.0 * clamp_f32(bv * 1.4, 0.0, 1.0)
+                let fc = if a.voices[vi].is_bass { std.num.min(br_hz * 0.48, 5600.0) } else { br_hz }
+                let bloom_fc = clamp_f32(fc * (0.38 + 0.62 * a.voices[vi].bloom), 450.0, 18800.0)
+                a.voices[vi].lp.set_lp(a.rate, bloom_fc)
+                a.voices[vi].lp.flush()
+                let pv_n = if a.voices[vi].has_p_touch { a.voices[vi].p_touch.val } else { a.press.val }
+                let pg_n = pv_n * (0.22 + 0.78 * pv_n)
+                let vs_n = (0.35 + 0.65 * a.voices[vi].vel) + a.voices[vi].exp_mix * 0.37 * (1.0 - a.voices[vi].vel)
+                let wn_v = a.voices[vi].env * vs_n * pg_n
+                for m in 0..RD_NB { let x = wn_v * a.voices[vi].n_sus[m]; np2[m] += x * x }
+            }
+            let air_trim = if a.spec.air_db <= -59.5 { 0.0 } else { db_to_lin(a.spec.air_db + 31.0) * 0.70710678 }
+            let nt: [f32; 8] = [0.0; 8]
+            let rush_k = 1.0 + 0.85 * a.rush_env
+            for m in 0..RD_NB {
+                if np2[m] > 1.0e-14 {
+                    let bk = if m >= 6 { 0.40 } else if m == 5 { 0.78 * rush_k } else if m >= 2 { rush_k } else { 1.0 }
+                    nt[m] = std.f32.sqrt(np2[m]) * air_trim * bk
+                }
+            }
+            rd_noise_aim(mut a.nb, nt)
+            a.ck_lp.flush()
+            a.dc_l.flush(); a.dc_r.flush()
+            if a.rush_env < RD_DENORM { a.rush_env = 0.0 }
+            if a.ck_r0.abs() < RD_DENORM && a.ck_i0.abs() < RD_DENORM { a.ck_r0 = 0.0; a.ck_i0 = 0.0 }
+            if a.ck_r1.abs() < RD_DENORM && a.ck_i1.abs() < RD_DENORM { a.ck_r1 = 0.0; a.ck_i1 = 0.0 }
+            if a.ck_n < RD_DENORM { a.ck_n = 0.0 }
+        }
+        let dt = a.rate.dt()
+        let mm = a.spec.musette_mix; let mc = a.spec.musette_cents
+        let w_m0 = 1.0 / (1.0 + 0.72 * mm); let w_mp = 0.48 * mm * w_m0; let w_mm = 0.36 * mm * w_m0
+        let ar_v = a.ar.view_of(); let ai_v = a.ai.view_of()
+        let sar_v = a.sub_ar.view_of(); let sai_v = a.sub_ai.view_of()
+        for i in ctx.lo..hi {
+            let p_eff = clamp_f32(rd_ramp_step(mut a.press), 0.0, 1.0)
+            let br_g = clamp_f32(rd_ramp_step(mut a.bright), 0.0, 1.0)
+            let tr_d = rd_ramp_step(mut a.trem)
+            a.trem_ph += 5.25 * dt
+            if a.trem_ph >= 1.0 { a.trem_ph -= 1.0 }
+            let tw = std.f32.cos((a.trem_ph * std.f64.TAU).to_f32())
+            // Subtle organic bellows hand-liveness even when tremolo == 0.
+            let trem = 1.0 - (0.014 + 0.16 * tr_d) * (0.5 - 0.5 * tw)
+            let p_gain_g = p_eff * (0.22 + 0.78 * p_eff) * trem
+            let sl: f32 = 0.0; let sr_s: f32 = 0.0; let env_sum: f32 = 0.0
+            for vi in 0..ACC_VOICES {
+                if !a.voices[vi].active { continue }
+                let e = a.voices[vi].env
+                if a.voices[vi].held || a.voices[vi].sustained {
+                    e += a.voices[vi].atk_a * (1.0 - e)
+                    a.voices[vi].bloom += a.voices[vi].bloom_a * (1.0 - a.voices[vi].bloom)
+                } else {
+                    e -= a.voices[vi].rel_a * e
+                    if e < 1.0e-5 {
+                        a.voices[vi].active = false; a.voices[vi].env = 0.0
+                        a.voices[vi].last_l = 0.0; a.voices[vi].last_r = 0.0
+                        continue
+                    }
+                }
+                a.voices[vi].env = e
+                let pv = if a.voices[vi].has_p_touch {
+                    let pr = a.voices[vi].p_touch; let x = rd_ramp_step(mut pr); a.voices[vi].p_touch = pr
+                    clamp_f32(x, 0.0, 1.0)
+                } else { p_eff }
+                let bv = if a.voices[vi].has_br_touch {
+                    let br = a.voices[vi].br_touch; let x = rd_ramp_step(mut br); a.voices[vi].br_touch = br
+                    clamp_f32(x, 0.0, 1.0)
+                } else { br_g }
+                if a.voices[vi].bend.rem > 0 {
+                    let bd = a.voices[vi].bend; let _ = rd_ramp_step(mut bd); a.voices[vi].bend = bd
+                    if (i & 7) == 0 || bd.rem == 0 {
+                        acc_update_rot(mut a.voices[vi], a.rate, mc, -3.0 * (pv - 0.6))
+                    }
+                }
+                env_sum += e
+                let off = vi * RD_GROUPS; let lh = a.voices[vi].lim_h; let l4 = a.voices[vi].lim_4_h
+                let ar_s = ar_v[off..(off + RD_GROUPS)]; let ai_s = ai_v[off..(off + RD_GROUPS)]
+                let (n0r, n0i) = rd_step_phasor(a.voices[vi].zr[0], a.voices[vi].zi[0], a.voices[vi].cr[0], a.voices[vi].ci[0])
+                let (n1r, n1i) = rd_step_phasor(a.voices[vi].zr[1], a.voices[vi].zi[1], a.voices[vi].cr[1], a.voices[vi].ci[1])
+                let (n2r, n2i) = rd_step_phasor(a.voices[vi].zr[2], a.voices[vi].zi[2], a.voices[vi].cr[2], a.voices[vi].ci[2])
+                a.voices[vi].zr = [n0r, n1r, n2r]; a.voices[vi].zi = [n0i, n1i, n2i]
+                let y0 = rd_eval_x4_h(n0r, n0i, ar_s, ai_s, lh)
+
+                let y = if a.voices[vi].is_bass {
+                    let y1 = rd_eval_x4_h(n1r, n1i, ar_s, ai_s, l4)
+                    let y2 = if a.voices[vi].key < 52u8 {
+                        rd_eval_x4_h(n2r, n2i, sar_v[off..(off + RD_GROUPS)], sai_v[off..(off + RD_GROUPS)], a.voices[vi].lim_sub_h) * 0.40
+                    } else {
+                        rd_eval_x4_h(n2r, n2i, ar_s, ai_s, lh) * 0.28
+                    }
+                    (0.80 * y0 + 0.18 * y1 + y2) * 0.64
+                } else {
+                    let bass_c = clamp_f32(a.spec.bassoon + std.num.max(0.0, (0.35 - bv) * 1.4), 0.0, 1.0) * 0.45
+                    let picc_c = clamp_f32(a.spec.piccolo + std.num.max(0.0, (bv - 0.68) * 1.3), 0.0, 1.0) * 0.28
+                    let y1 = if w_mp > 0.001 { rd_eval_x4_h(n1r, n1i, ar_s, ai_s, lh) } else { 0.0 }
+                    let y2 = if w_mm > 0.001 { rd_eval_x4_h(n2r, n2i, ar_s, ai_s, lh) } else { 0.0 }
+                    let ys = if bass_c > 0.001 {
+                        let (nsr, nsi) = rd_step_phasor(a.voices[vi].zr_sub, a.voices[vi].zi_sub, a.voices[vi].cr_sub, a.voices[vi].ci_sub)
+                        a.voices[vi].zr_sub = nsr; a.voices[vi].zi_sub = nsi
+                        rd_eval_x4_h(nsr, nsi, sar_v[off..(off + RD_GROUPS)], sai_v[off..(off + RD_GROUPS)], a.voices[vi].lim_sub_h) * bass_c
+                    } else { 0.0 }
+                    let yp = if picc_c > 0.001 && l4 > 0 {
+                        let p2r = n0r * n0r - n0i * n0i; let p2i = 2.0 * n0r * n0i
+                        rd_eval_x4_h(p2r, p2i, ar_s, ai_s, l4) * picc_c
+                    } else { 0.0 }
+                    w_m0 * y0 + w_mp * y1 + w_mm * y2 + ys + yp
+                }
+                let exp_goal = if a.press_explicit || a.voices[vi].has_p_touch { 1.0 } else { 0.0 }
+                let em = a.voices[vi].exp_mix + a.exp_a * (exp_goal - a.voices[vi].exp_mix)
+                a.voices[vi].exp_mix = em
+                let vel = a.voices[vi].vel
+                let v_scale = (0.35 + 0.65 * vel) + em * 0.37 * (1.0 - vel)
+                let pg = if a.voices[vi].has_p_touch { pv * (0.22 + 0.78 * pv) * trem } else { p_gain_g }
+                let yf = a.voices[vi].lp.step_lp(y) * e * v_scale * pg
+                let vl = yf * a.voices[vi].gl; let vr = yf * a.voices[vi].gr
+                a.voices[vi].last_l = vl; a.voices[vi].last_r = vr
+                sl += vl; sr_s += vr
+            }
+            let (sp_l, sp_r, sp_e) = rd_spill_step(mut a.spill)
+            a.rush_env *= a.rush_fall
+            if a.rush_env < RD_DENORM { a.rush_env = 0.0 }
+            let air_s = rd_noise_step(mut a.nb, mut a.seed) * trem
+            // Felt pallet/key click.
+            let (nr0, ni0) = rd_step_phasor(a.ck_r0, a.ck_i0, a.ck_cr0, a.ck_ci0)
+            a.ck_r0 = nr0; a.ck_i0 = ni0
+            let (nr1, ni1) = rd_step_phasor(a.ck_r1, a.ck_i1, a.ck_cr1, a.ck_ci1)
+            a.ck_r1 = nr1; a.ck_i1 = ni1
+            let clk = nr0 + nr1
+            if a.ck_n > 1.0e-6 {
+                clk += a.ck_lp.step_lp(rng_bipolar(mut a.seed)) * a.ck_n
+                a.ck_n *= a.ck_n_fall
+            }
+            let poly_norm = 1.0 / std.f32.sqrt(1.0 + 0.22 * std.num.max(0.0, env_sum + sp_e - 1.0))
+            let scale = 0.30 * poly_norm
+            out.l[i] = a.dc_l.step((sl + sp_l + air_s) * scale + clk)
+            out.r[i] = a.dc_r.step((sr_s + sp_r + air_s) * scale + clk)
+        }
+        let quiet = StereoBlock {}
+        a.body.process(ctx, quiet, mut out); a.room.process(ctx, quiet, mut out)
+        let gain = db_to_lin(a.spec.gain_db)
+        for i in ctx.lo..hi {
+            out.l[i] = rd_soft_guard(out.l[i] * gain); out.r[i] = rd_soft_guard(out.r[i] * gain)
+        }
+    }
+
+    fn latency(a: Self) -> u32 { a.body.latency() + a.room.latency() }
+    fn tail_s(a: Self) -> f32 { a.room.tail_s() + 0.30 }
+}
+
+/// Renders the `accordion` offline across `dur_s` seconds at `spec.rate` and `cents` tuning offset.
+pub fn render_accordion(tl: Timeline, dur_s: f64, spec: CatalogRenderSpec, cents: f64) -> AudioBuffer fails { SoundError } {
+    let inst = Accordion.new(AccordionSpec { dry: spec.dry })
+    let tc = if std.f64.is_finite(cents) { cents } else { 0.0 }
+    inst.set_pitch(std.f64.pow(2.0, tc / 1200.0))
+    rd_bounce(move inst, tl, dur_s, spec)?
+}

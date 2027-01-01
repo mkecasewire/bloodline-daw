@@ -1,0 +1,531 @@
+/// Dynamic-recipe part specs (`ResonatorSpec`, `PickupSpec`; exciters have a file of their own), tagged
+/// zero-overhead dispatch wrappers (`AnyResonator`, `AnyPickup`), and `Patch`.
+namespace bloodsound
+
+/// Declarative resonator recipe (non-`Copy` because `ModeTable` owns its mode vector).
+pub enum ResonatorSpec {
+    String(StringSpec)
+    Modes(ModeTable)
+    ModesWith(ModeTable, ModalBodySpec)
+    Bore(BoreSpec)
+    /// No resonator: the exciter radiates directly.
+    Free
+    /// Like `.Free`, with the notes side by side as on a keyboard, low ones to the left.
+    Row
+}
+
+priv fn pt_clone_table(t: ModeTable) -> ModeTable {
+    let built = ModeTable.from_modes(t.base_hz(), t.material(), t.modes_view()) catch {
+        ModeError { .. } => ModeTable.empty_unit()
+    }
+    built.with_mass(t.mass_kg())
+}
+
+/// Returns the canonical lowercase kind name of `s`.
+pub fn ResonatorSpec.kind_name(s: ResonatorSpec) -> str {
+    match s {
+        .String(_) => "string"
+        .Modes(_) => "modes"
+        .ModesWith(_, _) => "modes"
+        .Bore(_) => "bore"
+        .Free => "free"
+        .Row => "row"
+    }
+}
+
+/// Returns the modal table's base frequency in Hz, or `0.0` for `.String`.
+pub fn ResonatorSpec.base_hz(s: ResonatorSpec) -> f32 {
+    match s {
+        .String(_) => 0.0
+        .Modes(t) => t.base_hz()
+        .ModesWith(t, _) => t.base_hz()
+        .Bore(_) => 0.0
+        .Free | .Row => 0.0
+    }
+}
+
+/// Deep-clones a `ResonatorSpec` (preserving `ModeTable` material and `mass_kg`).
+pub fn ResonatorSpec.clone_spec(s: ResonatorSpec) -> ResonatorSpec {
+    match s {
+        .String(sp) => .String(sp)
+        .Modes(t) => .Modes(pt_clone_table(t))
+        .ModesWith(t, sp) => .ModesWith(pt_clone_table(t), sp)
+        .Bore(sp) => .Bore(sp.clone_spec())
+        .Free => .Free
+        .Row => .Row
+    }
+}
+
+/// Declarative pickup/transducer recipe (`<= 64` bytes, `Copy`).
+@derive(Copy, Eq, Show)
+pub enum PickupSpec {
+    Bridge
+    BridgeWith(BridgeSpec)
+    Air
+    AirWith(AirSpec)
+    Tube(TubeSpec)
+    Coil(CoilSpec)
+}
+
+/// Returns the canonical lowercase kind name of `s`.
+pub fn PickupSpec.kind_name(s: PickupSpec) -> str {
+    match s {
+        .Bridge => "bridge"
+        .BridgeWith(_) => "bridge"
+        .Air => "air"
+        .AirWith(_) => "air"
+        .Tube(_) => "tube"
+        .Coil(_) => "coil"
+    }
+}
+
+@derive(Copy, Eq)
+priv enum PtResTag { String, Modes, Bore, Free }
+
+/// Tagged union wrapper dispatching `Module` and `Resonator` solely to the active resonator.
+/// Inactive `StiffString` and `HornBore` delay buffers stay empty (never prepared).
+pub struct AnyResonator {
+    priv tag: PtResTag
+    priv string: StiffString
+    priv modes: ModalBody
+    priv bore: HornBore
+    /// Force passed straight to the pickup by `.Free`, and its short-term peak.
+    priv free: f32
+    priv free_peak: f32
+    priv row: bool = false
+}
+
+/// Builds an `AnyResonator` from `spec` (cloning any `ModeTable`).
+pub fn AnyResonator.from_spec(spec: ResonatorSpec) -> AnyResonator {
+    match spec {
+        .String(s) => AnyResonator {
+            tag: .String, string: StiffString.new(s),
+            modes: ModalBody.new(ModeTable.empty_unit()), bore: HornBore.new(BoreSpec {}),
+            free: 0.0, free_peak: 0.0,
+        }
+        .Modes(t) => AnyResonator {
+            tag: .Modes, string: StiffString.new(StringSpec {}),
+            modes: ModalBody.new(pt_clone_table(t)), bore: HornBore.new(BoreSpec {}),
+            free: 0.0, free_peak: 0.0,
+        }
+        .ModesWith(t, sp) => AnyResonator {
+            tag: .Modes, string: StiffString.new(StringSpec {}),
+            modes: ModalBody.with_spec(pt_clone_table(t), sp), bore: HornBore.new(BoreSpec {}),
+            free: 0.0, free_peak: 0.0,
+        }
+        .Bore(sp) => AnyResonator {
+            tag: .Bore, string: StiffString.new(StringSpec {}),
+            modes: ModalBody.new(ModeTable.empty_unit()), bore: HornBore.new(sp.clone_spec()),
+            free: 0.0, free_peak: 0.0,
+        }
+        .Free => AnyResonator {
+            tag: .Free, string: StiffString.new(StringSpec {}),
+            modes: ModalBody.new(ModeTable.empty_unit()), bore: HornBore.new(BoreSpec {}),
+            free: 0.0, free_peak: 0.0,
+        }
+        .Row => {
+            let r = AnyResonator.from_spec(.Free)
+            r.row = true
+            r
+        }
+    }
+}
+
+/// Returns the active modal resonator's base frequency in Hz, or `0.0` for `StiffString`.
+pub fn AnyResonator.base_hz(r: AnyResonator) -> f32 {
+    match r.tag {
+        .String => 0.0
+        .Modes => r.modes.base_hz()
+        .Bore => 0.0
+        .Free => 0.0
+    }
+}
+
+impl Module for AnyResonator {
+    fn prepare(mut r: AnyResonator, spec: StreamSpec) {
+        match r.tag {
+            .String => r.string.prepare(spec)
+            .Modes => r.modes.prepare(spec)
+            .Bore => r.bore.prepare(spec)
+            .Free => { r.free = 0.0; r.free_peak = 0.0 }
+        }
+    }
+
+    fn reset(mut r: AnyResonator, seed: u64) {
+        match r.tag {
+            .String => r.string.reset(seed)
+            .Modes => r.modes.reset(seed)
+            .Bore => r.bore.reset(seed)
+            .Free => { r.free = 0.0; r.free_peak = 0.0 }
+        }
+    }
+
+    fn describe(r: AnyResonator, mut rows: Vec<ParamDesc>) {
+        match r.tag {
+            .String => r.string.describe(mut rows)
+            .Modes => r.modes.describe(mut rows)
+            .Bore => r.bore.describe(mut rows)
+            .Free => {}
+        }
+    }
+
+    fn configure(mut r: AnyResonator, v: [f32]) {
+        match r.tag {
+            .String => r.string.configure(v)
+            .Modes => r.modes.configure(v)
+            .Bore => r.bore.configure(v)
+            .Free => {}
+        }
+    }
+}
+
+impl Resonator for AnyResonator {
+    fn tune(mut r: AnyResonator, hz: f32) {
+        match r.tag {
+            .String => r.string.tune(hz)
+            .Modes => r.modes.tune(hz)
+            .Bore => r.bore.tune(hz)
+            .Free => {}
+        }
+    }
+
+    fn place(mut r: AnyResonator, site: u64, x: f32) {
+        match r.tag {
+            .String => r.string.place(site, x)
+            .Modes => r.modes.place(site, x)
+            .Bore => r.bore.place(site, x)
+            .Free => {}
+        }
+    }
+
+    fn port(r: AnyResonator, site: u64) -> Port {
+        match r.tag {
+            .String => r.string.port(site)
+            .Modes => r.modes.port(site)
+            .Bore => r.bore.port(site)
+            .Free => Port {}
+        }
+    }
+
+    fn apply(mut r: AnyResonator, site: u64, force: f32) {
+        match r.tag {
+            .String => r.string.apply(site, force)
+            .Modes => r.modes.apply(site, force)
+            .Bore => r.bore.apply(site, force)
+            .Free => { r.free += force }
+        }
+    }
+
+    fn tick(mut r: AnyResonator) -> f32 {
+        match r.tag {
+            .String => r.string.tick()
+            .Modes => r.modes.tick()
+            .Bore => r.bore.tick()
+            .Free => {
+                let y = r.free
+                r.free = 0.0
+                r.free_peak = std.num.max(y.abs(), r.free_peak * 0.9995)
+                y
+            }
+        }
+    }
+
+    fn damp(mut r: AnyResonator, felt: f32) {
+        match r.tag {
+            .String => r.string.damp(felt)
+            .Modes => r.modes.damp(felt)
+            .Bore => r.bore.damp(felt)
+            .Free => {}
+        }
+    }
+
+    fn energy(r: AnyResonator) -> f32 {
+        match r.tag {
+            .String => r.string.energy()
+            .Modes => r.modes.energy()
+            .Bore => r.bore.energy()
+            .Free => r.free_peak * r.free_peak
+        }
+    }
+
+    fn flush_denorm(mut r: AnyResonator) {
+        match r.tag {
+            .String => r.string.flush_denorm()
+            .Modes => r.modes.flush_denorm()
+            .Bore => r.bore.flush_denorm()
+            .Free => {}
+        }
+    }
+
+    fn zone_weights(r: AnyResonator, hz: f32) -> simd<f32, 4> {
+        match r.tag {
+            .String => r.string.zone_weights(hz)
+            .Modes => r.modes.zone_weights(hz)
+            .Bore => r.bore.zone_weights(hz)
+            .Free => {
+                if !r.row { return std.simd.f32x4.splat(0.25) }
+                let midi = clamp_f32(69.0 + 12.0 * std.f32.log2(std.num.max(8.0, hz) / 440.0), 0.0, 127.0)
+                std.simd.f32x4.from_array(Soundboard2D.bridge_weights(midi.to_u8()))
+            }
+        }
+    }
+}
+
+@derive(Copy, Eq)
+priv enum PtPickTag { Bridge, Air, Tube, Coil }
+
+/// Tagged union wrapper dispatching `Module` and `Pickup` solely to the active pickup.
+pub struct AnyPickup {
+    priv tag: PtPickTag
+    priv bridge: Bridge
+    priv air: Air
+    priv tube: Tube
+    priv coil: Coil
+}
+
+/// Builds an `AnyPickup` from `spec`.
+pub fn AnyPickup.from_spec(spec: PickupSpec) -> AnyPickup {
+    let tag = PtPickTag.Bridge
+    let bridge = Bridge.new(BridgeSpec {})
+    let air = Air.new(AirSpec {})
+    let tube = Tube.new(TubeSpec {})
+    let coil = Coil.new(CoilSpec {})
+    match spec {
+        .Bridge => { tag = .Bridge }
+        .BridgeWith(s) => { tag = .Bridge; bridge = Bridge.new(s) }
+        .Air => { tag = .Air }
+        .AirWith(s) => { tag = .Air; air = Air.new(s) }
+        .Tube(s) => { tag = .Tube; tube = Tube.new(s) }
+        .Coil(s) => { tag = .Coil; coil = Coil.new(s) }
+    }
+    AnyPickup { tag, bridge, air, tube, coil }
+}
+
+impl Module for AnyPickup {
+    fn prepare(mut k: AnyPickup, spec: StreamSpec) {
+        match k.tag {
+            .Bridge => k.bridge.prepare(spec)
+            .Air => k.air.prepare(spec)
+            .Tube => k.tube.prepare(spec)
+            .Coil => k.coil.prepare(spec)
+        }
+    }
+
+    fn reset(mut k: AnyPickup, seed: u64) {
+        match k.tag {
+            .Bridge => k.bridge.reset(seed)
+            .Air => k.air.reset(seed)
+            .Tube => k.tube.reset(seed)
+            .Coil => k.coil.reset(seed)
+        }
+    }
+
+    fn describe(k: AnyPickup, mut rows: Vec<ParamDesc>) {
+        match k.tag {
+            .Bridge => k.bridge.describe(mut rows)
+            .Air => k.air.describe(mut rows)
+            .Tube => k.tube.describe(mut rows)
+            .Coil => k.coil.describe(mut rows)
+        }
+    }
+
+    fn configure(mut k: AnyPickup, v: [f32]) {
+        match k.tag {
+            .Bridge => k.bridge.configure(v)
+            .Air => k.air.configure(v)
+            .Tube => k.tube.configure(v)
+            .Coil => k.coil.configure(v)
+        }
+    }
+}
+
+impl Pickup for AnyPickup {
+    fn tune(mut k: AnyPickup, hz: f32) {
+        match k.tag {
+            .Bridge => k.bridge.tune(hz)
+            .Air => k.air.tune(hz)
+            .Tube => k.tube.tune(hz)
+            .Coil => k.coil.tune(hz)
+        }
+    }
+
+    fn place_hint(k: AnyPickup) -> f32 {
+        match k.tag {
+            .Bridge => k.bridge.place_hint()
+            .Air => k.air.place_hint()
+            .Tube => k.tube.place_hint()
+            .Coil => k.coil.place_hint()
+        }
+    }
+
+    fn read(mut k: AnyPickup, at: Port, bridge: f32) -> f32 {
+        match k.tag {
+            .Bridge => k.bridge.read(at, bridge)
+            .Air => k.air.read(at, bridge)
+            .Tube => k.tube.read(at, bridge)
+            .Coil => k.coil.read(at, bridge)
+        }
+    }
+}
+
+/// Complete declarative recipe for a playable physical-modeling instrument (`Engine`).
+/// `lift_hz == 0` picks `88200` automatically for `.Bow(_)` and `1x` otherwise;
+/// `lift_hz == 1` explicitly forces `1x`; any other value passes straight to `Coupled.set_lift_hz`.
+pub struct Patch {
+    pub name: str
+    pub class_key: str = ""
+    pub exciter: ExciterSpec
+    pub resonator: ResonatorSpec
+    pub pickup: PickupSpec = .Bridge
+    pub body: BodySpec = BodySpec.none()
+    pub plan: VoicePlan = .Keys(8u32)
+    pub steal: Steal = .Quietest
+    pub chain: ChainSpec = ChainSpec.new()
+    pub gain_db: f32 = 0.0
+    pub tuning_hz: f32 = 440.0
+    pub var_cents: f32 = 0.0
+    pub var_db: f32 = 0.0
+    pub undamped_from: u8 = 128u8
+    pub lift_hz: u32 = 0u32
+    pub routes: Vec<ModRoute> = []
+}
+
+/// Returns `ModuleMeta` for `p`, deriving `class_key` as `"sounds.patch.${p.name}"` when empty.
+pub fn Patch.meta(p: Patch) -> ModuleMeta {
+    let ck = if p.class_key.is_empty() {
+        "sounds.patch.${p.name}"
+    } else {
+        p.class_key.clone()
+    }
+    ModuleMeta { class_key: ck, name: p.name.clone(), version: 1u32, layout: .StereoOut }
+}
+
+/// Returns `true` when `p` uses a `StiffString` resonator.
+@inline
+pub fn Patch.uses_string(p: Patch) -> bool {
+    p.resonator is .String(_)
+}
+
+/// Returns `true` when `p` uses a `ModalBody` resonator.
+@inline
+pub fn Patch.uses_modes(p: Patch) -> bool {
+    p.resonator is .Modes(_) || p.resonator is .ModesWith(_, _)
+}
+
+/// Returns `true` when `p` uses a `HornBore` resonator.
+@inline
+pub fn Patch.uses_bore(p: Patch) -> bool { p.resonator is .Bore(_) }
+
+/// Returns `true` when `p` uses a `Bow` exciter.
+@inline
+pub fn Patch.uses_bow(p: Patch) -> bool {
+    p.exciter is .Bow(_)
+}
+
+/// Returns `true` when `p` uses a `Wind` exciter.
+@inline
+pub fn Patch.uses_wind(p: Patch) -> bool { p.exciter is .Wind(_) }
+
+priv fn pt_fx_kind(fx: Fx) -> str {
+    match fx {
+        .Eq(_) => "fx:eq"
+        .Comp(_) => "fx:comp"
+        .Drive(_) => "fx:drive"
+        .Room(_) => "fx:room"
+        .Hall(_) => "fx:hall"
+        .Echo(_) => "fx:echo"
+        .Tremolo(_) => "fx:tremolo"
+        .Crusher(_) => "fx:crusher"
+        .Rotary(_) => "fx:rotary"
+        .Pass(_) => "fx:pass"
+        .Limit(_) => "fx:limit"
+    }
+}
+
+priv fn pt_push_unique(mut out: Vec<str>, item: str) {
+    let vs = out.view_of()
+    for i in 0..vs.len() {
+        if vs[i] == item { return }
+    }
+    out.push(item.clone())
+}
+
+/// Returns ordered, deduplicated component dependency tags used by `p`.
+pub fn Patch.deps(p: Patch) -> Vec<str> {
+    let out: Vec<str> = []
+    out.push("exc:${p.exciter.kind_name()}")
+    out.push("res:${p.resonator.kind_name()}")
+    out.push("pickup:${p.pickup.kind_name()}")
+    if p.body.enabled {
+        out.push("body:shared")
+        if p.body.strings > 0.0 {
+            out.push("body:sympathetic")
+        }
+    }
+    let stages = p.chain.stages.view_of()
+    for i in 0..stages.len() {
+        pt_push_unique(mut out, pt_fx_kind(stages[i].fx))
+    }
+    if !p.routes.is_empty() {
+        out.push("mod:matrix")
+    }
+    out
+}
+
+/// Returns a concise one-line human-readable summary of `p`.
+pub fn Patch.summary(p: Patch) -> str {
+    let plan_s = match p.plan {
+        .Keys(n) => "keys(${n})"
+        .Legato(n) => "legato(${n})"
+        .Strings(s) => "strings(${s.count})"
+        .OneBody(n) => "one_body(${n})"
+    }
+    let body_s = if p.body.enabled {
+        if p.body.strings > 0.0 { "body+symp" } else { "body" }
+    } else {
+        "dry"
+    }
+    let fx_n = p.chain.len()
+    "${p.name}: ${p.exciter.kind_name()} -> ${p.resonator.kind_name()} -> ${p.pickup.kind_name()} | ${body_s} | ${plan_s} | fx=${fx_n}"
+}
+
+test "synth.parts: Copy sizes, clone_spec, active-only prepare, and Patch metadata" {
+    assert std.mem.size_of<ExciterSpec>() <= 64
+    assert std.mem.size_of<PickupSpec>() <= 64
+
+    let mug = ModeTable.ceramic_mug().with_mass(0.011)
+    let rs = ResonatorSpec.Modes(move mug)
+    assert rs.kind_name() == "modes"
+    assert rs.base_hz() > 100.0
+    let rs2 = rs.clone_spec()
+    assert (rs2.base_hz() - rs.base_hz()).abs() < 1.0e-5
+    let ar = AnyResonator.from_spec(rs2)
+    assert (ar.base_hz() - rs.base_hz()).abs() < 1.0e-5
+    let a0 = std.perf.heap_allocs()
+    ar.prepare(StreamSpec { rate: SampleRate.studio() })
+    // ModalBody already sized its cells in from_spec; inactive StiffString must not allocate.
+    assert std.perf.heap_allocs() - a0 == 0
+
+    let ch = ChainSpec.new()
+    ch.then(.Comp(CompSpec {}))
+    ch.then(.Room(RoomSpec {}))
+    let p = Patch {
+        name: "demo"
+        exciter: .Bow(BowSpec.cello())
+        resonator: .String(StringSpec.cello())
+        pickup: .Air
+        body: BodySpec.hollow(Material.spruce(), 100.0, 220.0)
+        chain: move ch
+    }
+    assert p.uses_bow() && p.uses_string() && !p.uses_modes()
+    assert p.meta().class_key == "sounds.patch.demo"
+    let deps = p.deps()
+    assert deps.len() == 6
+    assert deps.view_of()[0] == "exc:bow"
+    assert deps.view_of()[1] == "res:string"
+    assert deps.view_of()[2] == "pickup:air"
+    assert deps.view_of()[3] == "body:shared"
+    assert deps.view_of()[4] == "fx:comp"
+    assert deps.view_of()[5] == "fx:room"
+    assert p.summary().contains("bow -> string -> air")
+}

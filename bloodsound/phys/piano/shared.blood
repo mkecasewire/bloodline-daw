@@ -1,0 +1,285 @@
+/// Shared calibration, voicing, pedal, voice-stealing, tail-ring, and output-stage primitives for
+/// `PianoCore` and `JazzGrandCore` (with selected constants and helpers reused by `ElectricCore`).
+/// Keeps both acoustic engines on one exact contract while leaving genuinely distinct physics
+/// (32-voice modal/waveguide vs 64-voice STN/Soundboard2D/dual-M/S-sympathetic) separate.
+namespace bloodsound
+
+priv const PG_FIRST_MIDI: u8 = 21
+priv const PG_LAST_MIDI: u8 = 108
+priv const PG_UNDAMPED_FROM: u8 = 89
+priv const PG_TAIL: u64 = 192
+priv const PG_PARAMS: u64 = 26
+priv const PG_SEED_DEFAULT: u64 = 20261225
+priv const PG_SEED_ZERO: u64 = 0x9E37_79B9_7F4A_7C15u64
+priv const PG_ACTION_SALT: u64 = 0xDA11_9E20u64
+priv const PG_STRIKE_MUL: u64 = 0xBF58_476D_1CE4_E5B9u64
+priv const PG_RELEASE_MUL: u64 = 0x94D0_49BB_1331_11EBu64
+priv const PG_WEAR_SALT: u64 = 0xA6E0_0000u64
+
+/// `(name, neutral, lo, hi)` of each smooth voicing trim shared by the acoustic pianos.
+/// Indices `0..26` serve `PianoCore`; `JazzGrandCore` appends `26..30`.
+priv fn pg_spec(i: u64) -> ParamSpec {
+    match i {
+        0 => ParamSpec.new("gain_db", 0.0, -24.0, 30.0)
+        1 => ParamSpec.new("tilt_db_oct", 0.0, -4.0, 4.0)
+        2 => ParamSpec.new("tilt_soft", 0.0, -5.0, 5.0)
+        3 => ParamSpec.new("tilt_hard", 0.0, -5.0, 5.0)
+        4 => ParamSpec.new("air_db", 0.0, -8.0, 8.0)
+        5 => ParamSpec.new("body_db", 0.0, -8.0, 8.0)
+        6 => ParamSpec.new("knock_db", 0.0, -14.0, 14.0)
+        7 => ParamSpec.new("knock_soft", 0.0, -10.0, 10.0)
+        8 => ParamSpec.new("knock_hard", 0.0, -10.0, 10.0)
+        9 => ParamSpec.new("decay_oct", 0.0, -1.0, 1.0)
+        10 => ParamSpec.new("rise_oct", 0.0, -3.0, 2.0)
+        11 => ParamSpec.new("detune", 1.0, 0.0, 3.0)
+        12 => ParamSpec.new("width", 1.0, 0.0, 1.6)
+        13 => ParamSpec.new("jitter_db", 0.35, 0.0, 1.5)
+        14 => ParamSpec.new("regulate", 0.6, 0.0, 1.0)
+        15 => ParamSpec.new("soft_db", 0.0, -10.0, 10.0)
+        16 => ParamSpec.new("hard_db", 0.0, -10.0, 10.0)
+        17 => ParamSpec.new("halo_open_db", -9.0, -40.0, 6.0)
+        18 => ParamSpec.new("halo_shut_db", -22.0, -60.0, 6.0)
+        19 => ParamSpec.new("action_db", 0.0, -24.0, 18.0)
+        20 => ParamSpec.new("width_low", 1.0, 0.0, 1.5)
+        21 => ParamSpec.new("damper_oct", 0.0, -2.0, 2.0)
+        22 => ParamSpec.new("room_s", 1.1, 0.3, 3.0)
+        23 => ParamSpec.new("room_size", 0.9, 0.5, 1.4)
+        24 => ParamSpec.new("room_dark", 0.55, 0.2, 0.9)
+        25 => ParamSpec.new("hammer", 0.0, -0.3, 0.3)
+        26 => ParamSpec.new("board_mix", 0.14, 0.0, 0.6)
+        27 => ParamSpec.new("noise_db", 0.0, -24.0, 18.0)
+        28 => ParamSpec.new("longit_db", 0.0, -40.0, 12.0)
+        _ => ParamSpec.new("duplex_db", 0.0, -40.0, 12.0)
+    }
+}
+
+priv fn pg_spec_with_base(i: u64, base: [f32], count: u64) -> ParamSpec {
+    let idx = std.num.min(i, count - 1)
+    let s = pg_spec(idx)
+    s.nominal = base[idx]
+    s
+}
+
+priv fn pg_copy_params(trim: [f32], count: u64, mut out: Vec<f32>) {
+    out.clear()
+    for i in 0..count { out.push(trim[i]) }
+}
+
+/// Concert-pitch ratio over A4 = 440 Hz, clamped to `300..=600` Hz.
+@inline
+priv fn pg_tuning_ratio(tuning_hz: f32) -> f64 {
+    clamp_f64(tuning_hz.to_f64(), 300.0, 600.0) / 440.0
+}
+
+/// Concert pitch over A4 = 440 Hz for one key, deterministic worn tuning included.
+priv fn pg_key_pitch(ratio: f64, age_wear: f32, midi: u8) -> f64 {
+    let wear = clamp_f32(age_wear, 0.0, 1.0)
+    if wear <= 0.001 { return ratio }
+    let state = PG_WEAR_SALT + midi.to_u64()
+    ratio * std.f64.pow(2.0, ((pv_unit(mut state) - 0.5) * 15.0 * wear).to_f64() / 1200.0)
+}
+
+/// Sounding fundamental of a piano key at A4 = 440 Hz, including measured Railsback stretch.
+@inline
+priv fn pg_key_hz(f1_cents: [f32; 88], midi: u8) -> f64 {
+    let m = std.num.clamp(midi, PG_FIRST_MIDI, PG_LAST_MIDI)
+    let i = m.to_u64() - 21
+    440.0 * std.f64.pow(2.0, (m.to_f64() - 69.0) / 12.0 + f1_cents[i].to_f64() / 1200.0)
+}
+
+/// Stiff-string inharmonicity coefficient `B` of a piano key from `log10(B)`.
+@inline
+priv fn pg_key_b(log_b: [f32; 88], midi: u8) -> f64 {
+    let i = std.num.clamp(midi, PG_FIRST_MIDI, PG_LAST_MIDI).to_u64() - 21
+    std.f64.pow(10.0, log_b[i].to_f64())
+}
+
+/// Maps clamped `PhysKnobs` and the 26 shared voicing trims into `(color, length_oct)`.
+/// `lid_body` and `body_knock` capture the small voicing-slope difference between the engines.
+priv fn pg_color_from(k: PhysKnobs, t: [f32], lid_body: f32, body_knock: f32) -> (PvColor, f32) {
+    let length = clamp_f32(k.string_length, 0.5, 4.0)
+    let oct = fast_log2_pos(length)
+    let wear = clamp_f32(k.age_wear, 0.0, 1.0)
+    let wide = clamp_f32(k.stereo_width, 0.0, 1.5)
+    let lid = clamp_f32(k.lid, 0.0, 1.0)
+    let body = clamp_f32(k.body, 0.0, 1.0)
+    let c = PvColor {
+        gain_db: t[0]
+        timbre_vel: (clamp_f32(k.hammer_hardness, 0.0, 1.0) - 0.5) * 0.62 + t[25]
+        tilt_db: t[1]
+        air_db: t[4] - 7.5 * (1.0 - lid)
+        body_db: t[5] + 4.0 * (body - 0.5) + 1.2 * oct + lid_body * (1.0 - lid)
+        knock_db: t[6] + body_knock * (body - 0.5)
+        felt: clamp_f32(k.felt, 0.0, 1.0)
+        decay_mul: std.f64.pow(2.0, (t[9] - 0.42 * oct).to_f64()).to_f32()
+        ramp_mul: std.f64.pow(2.0, t[10].to_f64()).to_f32()
+        detune: t[11] * 2.0 * clamp_f32(k.unison_detune, 0.0, 1.2) + 1.6 * wear
+        width: t[12] * (if wide <= 1.0 { wide } else { 1.0 + (wide - 1.0) * 0.5 })
+        width_low: t[20]
+        damper: std.f64.pow(2.0, t[21].to_f64()).to_f32()
+        jitter_db: t[13] + 1.4 * wear
+        stiff: clamp_f32(k.inharmonicity, 0.0, 3.0) / (length * length)
+        symp: clamp_f32(k.sympathetic, 0.0, 1.2)
+    }
+    (c, oct)
+}
+
+/// Applies per-strike touch and una-corda offsets to a copy of the configured voicing color.
+@inline
+priv fn pg_strike_color(base: PvColor, t: [f32], soft: f32, hard: f32, una_corda: f32, uc_db: f32) -> PvColor {
+    let q = base
+    q.gain_db += t[15] * soft + t[16] * hard - uc_db * una_corda
+    q.tilt_db += t[2] * soft + t[3] * hard
+    q.knock_db += t[7] * soft + t[8] * hard
+    q.una_corda = una_corda
+    q
+}
+
+/// Configures the built-in FDN room when `room_mix > 0.0001`.
+priv fn pg_configure_room(
+    mut room: HouseholderFdnReverb, k: PhysKnobs, t: [f32], oct: f32,
+    predelay_slope: f32, dark_hi: f32,
+) {
+    let mix = clamp_f32(k.room_mix, 0.0, 0.85)
+    if mix > 0.0001 {
+        let lid = clamp_f32(k.lid, 0.0, 1.0)
+        room.set_params(
+            clamp_f32(t[22] * (0.85 + 1.1 * mix) + 0.35 * oct, 0.3, 3.6),
+            7.0 + predelay_slope * mix,
+            clamp_f32(t[24] + 0.08 * (1.0 - lid), 0.2, dark_hi),
+        )
+        room.set_size(clamp_f32(t[23] + 0.35 * mix + 0.10 * oct, 0.5, 1.4))
+    }
+}
+
+/// Technician regulation pass: Gaussian-weighted (`sigma = 7` keys) local linear regression
+/// returning the dB offset that brings each key and touch knot onto a smooth neighbor curve.
+priv fn pg_regulate_curve(level: [[f32; 3]; 88]) -> [[f32; 3]; 88] {
+    let even: [[f32; 3]; 88] = [[0.0; 3]; 88]
+    for k in 0..88 {
+        for z in 0..3 {
+            let sw: f32 = 0.0; let sx: f32 = 0.0; let sy: f32 = 0.0; let sxx: f32 = 0.0; let sxy: f32 = 0.0
+            for j in 0..88 {
+                let x = j.to_f32() - k.to_f32()
+                let w = fast_exp(-0.5 * (x / 7.0) * (x / 7.0))
+                sw += w; sx += w * x; sy += w * level[j][z]; sxx += w * x * x; sxy += w * x * level[j][z]
+            }
+            even[k][z] = (sxx * sy - sx * sxy) / (sw * sxx - sx * sx) - level[k][z]
+        }
+    }
+    even
+}
+
+/// The sustain pedal has free play at both ends; between them the felt rides on the strings.
+@inline
+priv fn pg_contact(sustain: f32) -> f32 { clamp_f32((0.74 - sustain) / 0.62, 0.0, 1.0) }
+
+/// Sympathetic-bank send gain interpolated between shut and open damper trims.
+@inline
+priv fn pg_halo_gain(sympathetic: f32, shut_db: f32, open_db: f32, sustain: f32) -> f32 {
+    let open = 1.0 - pg_contact(sustain)
+    2.0 * clamp_f32(sympathetic, 0.0, 1.2) * lerp_f32(pv_db(shut_db), pv_db(open_db), open)
+}
+
+@inline
+priv fn pg_seed(seed: u64) -> u64 { if seed == 0 { PG_SEED_ZERO } else { seed } }
+
+@inline
+priv fn pg_strike_seed(seed: u64, strikes: u64) -> u64 {
+    seed ^ strikes.wrapping_mul(PG_STRIKE_MUL)
+}
+
+@inline
+priv fn pg_release_seed(seed: u64, strikes: u64, midi: u8) -> u64 {
+    seed ^ strikes.wrapping_mul(PG_RELEASE_MUL) ^ midi.to_u64()
+}
+
+/// Voice-steal priority: prefer quiet voices whose key is up; spare the freshest strike.
+@inline
+priv fn pg_steal_score(level: f32, held: bool, age: u64) -> f32 {
+    level * (if held { 40.0 } else { 1.0 }) * (if age < 4800 { 40.0 } else { 1.0 })
+}
+
+/// Increments the overlapping-strike refcount for a key in `21..=108` and returns its `0..88` index.
+@inline
+priv fn pg_key_down(mut keys: [u8; 88], midi: u8) -> u64 {
+    let ki = midi.to_u64() - 21
+    if keys[ki] < 255 { keys[ki] += 1 }
+    ki
+}
+
+/// Decrements the overlapping-strike refcount; returns `true` when the key is now fully up.
+@inline
+priv fn pg_key_up(mut keys: [u8; 88], midi: u8) -> bool {
+    let ki = midi.to_u64() - 21
+    if keys[ki] > 0 { keys[ki] -= 1 }
+    keys[ki] == 0
+}
+
+/// 4 ms (192-frame) cosine-faded stereo ring buffer holding the remains of stolen voices.
+priv struct PgTail {
+    priv l: [f32; 192] = [0.0; 192]
+    priv r: [f32; 192] = [0.0; 192]
+    priv pos: u64 = 0
+    priv left: u64 = 0
+}
+
+priv fn pg_tail_reset(mut tail: PgTail) {
+    tail.l = [0.0; 192]
+    tail.r = [0.0; 192]
+    tail.pos = 0
+    tail.left = 0
+}
+
+@inline
+priv fn pg_tail_push(mut tail: PgTail, t: u64, sl: f32, sr: f32) {
+    let g = (0.5 + 0.5 * std.f64.cos(std.f64.PI * t.to_f64() / PG_TAIL.to_f64())).to_f32()
+    let at = (tail.pos + t) % PG_TAIL
+    tail.l[at] = tail.l[at] + sl * g
+    tail.r[at] = tail.r[at] + sr * g
+}
+
+@budget(max_heap_allocs: 0)
+priv fn pg_tail_drain(mut tail: PgTail, n: u64, mut l: [f32; 64], mut r: [f32; 64]) {
+    if tail.left == 0 { return }
+    let take = std.num.min(n, tail.left)
+    for i in 0..take {
+        let at = (tail.pos + i) % PG_TAIL
+        l[i] = l[i] + tail.l[at]
+        r[i] = r[i] + tail.r[at]
+        tail.l[at] = 0.0
+        tail.r[at] = 0.0
+    }
+    tail.pos = (tail.pos + take) % PG_TAIL
+    tail.left -= take
+}
+
+/// Shared acoustic-piano output stage: soft drive, optional FDN room send, and stereo DC blockers.
+@budget(max_heap_allocs: 0)
+priv fn pg_finish_block(
+    n: u64, lo_zero: bool, out_off: u64, k: PhysKnobs,
+    l: [f32; 64], r: [f32; 64],
+    mut room: HouseholderFdnReverb, mut room_used: bool,
+    mut dc_l: DcBlocker, mut dc_r: DcBlocker,
+    mut out: [f32; 128],
+) {
+    let drive = clamp_f32(k.drive, 0.0, 1.0)
+    let mix = clamp_f32(k.room_mix, 0.0, 0.85)
+    if mix > 0.0001 { room_used = true }
+    let dg = 1.0 + 2.5 * drive
+    for i in 0..n {
+        let a = l[i]
+        let b = r[i]
+        if drive > 0.001 {
+            a = tanh7(a * dg) / dg
+            b = tanh7(b * dg) / dg
+        }
+        if mix > 0.0001 {
+            let (wl, wr) = room.step(a, b, lo_zero && i == 0)
+            a = a * (1.0 - 0.35 * mix) + wl * mix
+            b = b * (1.0 - 0.35 * mix) + wr * mix
+        }
+        out[2 * (out_off + i)] = dc_l.step(a)
+        out[2 * (out_off + i) + 1] = dc_r.step(b)
+    }
+}

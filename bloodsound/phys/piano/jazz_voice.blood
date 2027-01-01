@@ -1,0 +1,647 @@
+/// One sounding key of `JazzGrand` v2 (pure Blood, zero-alloc, SIMD `f32x4`).
+///
+/// Combines:
+/// - Up to 384 damped complex stereo modes (`PN_QUADS = 96`) covering fitted partials to 20 kHz
+///   plus knock/wood modes, sorted longest-lived first so dying voices shrink from the tail.
+/// - Weinreich (1977) 1/2/3-string coupled-unison splitting (monochord A0-E1, bichord F1-E2,
+///   trichord F2-C8) for single-mode low partials, plus `detune` scaling strictly on `split`
+///   (never distorting the partial's inharmonicity `center`).
+/// - Bank/Zambon/Fontana (2010) & Chabassier/Chaigne/Joly (2013) quadratic-velocity
+///   longitudinal / phantom partials on bass & lower-tenor keys (`midi <= 58`).
+/// - Duplex-scale / aliquot shimmer on upper-mid & treble keys (`midi >= 60`).
+/// - 16-band stereo broadband STN residual (4 SIMD quads of unconditionally stable Cytomic SVF
+///   bandpass filters, 55 Hz - 20.5 kHz, dual fast+slow `fast_exp` envelopes, auto-sleeping).
+/// - Crisp measured 0.3-7 ms hammer-contact onset curves and deterministic per-strike variation.
+namespace bloodsound
+
+priv const PN_QUADS: u64 = 96
+priv const PN_LANES: u64 = 384
+// Gentle mono-safety caps: preserve the real spaced-mic Steinway B image (corr ~0.05..0.30)
+// without letting any single key collapse to L = -R when summed to mono.
+priv const PN_SIDE_LO: f32 = 0.46
+priv const PN_SIDE_HI: f32 = 0.62
+
+/// Precomputed 16-band Cytomic SVF coefficients (4 SIMD quads, 48 kHz, unity-RMS normalized).
+priv struct PnNoiseConfig {
+    priv a1: [simd<f32, 4>; 4]
+    priv a2: [simd<f32, 4>; 4]
+    priv a3: [simd<f32, 4>; 4]
+    priv norm: [simd<f32, 4>; 4]
+    priv lp_a: [simd<f32, 4>; 4]
+    priv corr: [simd<f32, 4>; 4]
+    priv csin: [simd<f32, 4>; 4]
+}
+
+priv fn pn_noise_config() -> PnNoiseConfig {
+    let z = std.simd.f32x4.splat(0.0)
+    let cfg = PnNoiseConfig { a1: [z; 4], a2: [z; 4], a3: [z; 4], norm: [z; 4], lp_a: [z; 4], corr: [z; 4], csin: [z; 4] }
+    for q in 0..4 {
+        let a1: [f32; 4] = [0.0; 4]; let a2: [f32; 4] = [0.0; 4]
+        let a3: [f32; 4] = [0.0; 4]; let nm: [f32; 4] = [0.0; 4]; let la: [f32; 4] = [0.0; 4]
+        let cr: [f32; 4] = [0.0; 4]; let cs: [f32; 4] = [0.0; 4]
+        for j in 0..4 {
+            let b = q * 4 + j
+            let lo = PB_EDGES[b].to_f64(); let hi = PB_EDGES[b + 1].to_f64()
+            let fc = std.f64.sqrt(lo * hi)
+            let bw = hi - lo
+            let qv = clamp_f64(fc / bw, 1.2, 8.0)
+            let k = 1.0 / qv
+            let g = std.f64.tan(std.f64.PI * clamp_f64(fc, 30.0, 21500.0) / SR_F64)
+            let c1 = 1.0 / (1.0 + g * (g + k))
+            let c2 = g * c1; let c3 = g * c2
+            // Cascaded 4-pole BP (two identical 2-pole SVFs): ENBW = (pi/4)*bw, -12 dB/oct both sides,
+            // plus a 1-pole LP at 1.3*hi for -18 dB/oct upper-skirt isolation (zero mid->HF bleed!).
+            let enbw = std.num.min(0.25 * std.f64.PI * bw, 0.40 * SR_F64)
+            let rms = std.f64.sqrt((1.0 / 3.0) * enbw / (0.5 * SR_F64))
+            // Compensate bilinear bandwidth cramping near Nyquist + 1-pole LP passband droop.
+            let cw = clamp_f64(std.f64.cos(std.f64.PI * fc / SR_F64), 0.35, 1.0)
+            let warp = 1.25 / std.f64.sqrt(cw)
+            a1[j] = c1.to_f32(); a2[j] = c2.to_f32(); a3[j] = c3.to_f32()
+            nm[j] = (k * k * warp / std.num.max(rms, 1.0e-4)).to_f32()
+            let f_lp = clamp_f64(hi * 1.30, 120.0, 22000.0)
+            la[j] = (1.0 - std.f64.exp(-std.f64.TAU * f_lp / SR_F64)).to_f32()
+            let c_val = clamp_f32(0.28 - 0.015 * b.to_f32(), 0.05, 0.28)
+            cr[j] = c_val
+            cs[j] = std.f32.sqrt(1.0 - c_val * c_val)
+        }
+        cfg.a1[q] = std.simd.f32x4.from_array(a1); cfg.a2[q] = std.simd.f32x4.from_array(a2)
+        cfg.a3[q] = std.simd.f32x4.from_array(a3); cfg.norm[q] = std.simd.f32x4.from_array(nm); cfg.lp_a[q] = std.simd.f32x4.from_array(la)
+        cfg.corr[q] = std.simd.f32x4.from_array(cr); cfg.csin[q] = std.simd.f32x4.from_array(cs)
+    }
+    cfg
+}
+
+
+priv struct PnVoice {
+    priv x: [simd<f32, 4>; 96]
+    priv y: [simd<f32, 4>; 96]
+    priv c: [simd<f32, 4>; 96]
+    priv s: [simd<f32, 4>; 96]
+    priv free_c: [simd<f32, 4>; 96]
+    priv free_s: [simd<f32, 4>; 96]
+    priv lx: [simd<f32, 4>; 96]
+    priv ly: [simd<f32, 4>; 96]
+    priv rx: [simd<f32, 4>; 96]
+    priv ry: [simd<f32, 4>; 96]
+    priv rise: [simd<f32, 4>; 96]
+    priv damp: [[f32; 4]; 96]
+    // 16-band stereo STN residual state (4 SIMD quads).
+    priv n_ic1l: [simd<f32, 4>; 4]
+    priv n_ic2l: [simd<f32, 4>; 4]
+    priv n_ic1r: [simd<f32, 4>; 4]
+    priv n_ic2r: [simd<f32, 4>; 4]
+    priv n_jc1l: [simd<f32, 4>; 4]
+    priv n_jc2l: [simd<f32, 4>; 4]
+    priv n_jc1r: [simd<f32, 4>; 4]
+    priv n_jc2r: [simd<f32, 4>; 4]
+    priv n_lpl: [simd<f32, 4>; 4]
+    priv n_lpr: [simd<f32, 4>; 4]
+    priv n_ef: [simd<f32, 4>; 4]
+    priv n_df: [simd<f32, 4>; 4]
+    priv n_es: [simd<f32, 4>; 4]
+    priv n_ds: [simd<f32, 4>; 4]
+    priv n_rng: u64 = 1
+    priv n_width: f32 = 1.0
+    priv n_mask: u8 = 0
+    priv n_on: bool = false
+    priv bw: [f32; 4] = [0.0; 4]     // Soundboard2D 4-zone bridge weights
+    priv drain: f32 = 1.0
+    priv quads: u64 = 0
+    priv age: u64 = 0
+    priv ramp_end: u64 = 0
+    priv midi: u8 = 0
+    priv active: bool = false
+    priv held: bool = false
+    priv contact: f32 = 0.0
+    priv settle: u64 = 0
+    priv fade: f32 = 1.0
+    priv fade_to: f32 = 1.0
+    priv fade_step: f32 = 0.0
+    priv level: f32 = 0.0
+    priv order: u64 = 0
+}
+
+priv fn pn_new() -> PnVoice {
+    let z = std.simd.f32x4.splat(0.0)
+    PnVoice {
+        x: [z; 96], y: [z; 96], c: [z; 96], s: [z; 96], free_c: [z; 96], free_s: [z; 96],
+        lx: [z; 96], ly: [z; 96], rx: [z; 96], ry: [z; 96], rise: [z; 96], damp: [[0.0; 4]; 96],
+        n_ic1l: [z; 4], n_ic2l: [z; 4], n_ic1r: [z; 4], n_ic2r: [z; 4], n_jc1l: [z; 4], n_jc2l: [z; 4], n_jc1r: [z; 4], n_jc2r: [z; 4], n_lpl: [z; 4], n_lpr: [z; 4],
+        n_ef: [z; 4], n_df: [z; 4], n_es: [z; 4], n_ds: [z; 4],
+    }
+}
+
+priv fn pn_clear(mut v: PnVoice) {
+    let z = std.simd.f32x4.splat(0.0)
+    v.quads = 0; v.active = false; v.held = false; v.age = 0; v.ramp_end = 0
+    v.drain = 1.0; v.contact = 0.0; v.settle = 0
+    v.fade = 1.0; v.fade_to = 1.0; v.fade_step = 0.0; v.level = 0.0
+    v.n_mask = 0u8; v.n_on = false
+    for q in 0..4 {
+        v.n_ic1l[q] = z; v.n_ic2l[q] = z; v.n_ic1r[q] = z; v.n_ic2r[q] = z; v.n_jc1l[q] = z; v.n_jc2l[q] = z; v.n_jc1r[q] = z; v.n_jc2r[q] = z; v.n_lpl[q] = z; v.n_lpr[q] = z
+        v.n_ef[q] = z; v.n_es[q] = z
+    }
+}
+
+/// Steinway B unison string count: A0-E1 monochord, F1-E2 bichord, F2-C8 trichord.
+@inline
+priv fn pn_strings_of(midi: u8) -> u64 {
+    if midi <= 28 { 1 } else if midi <= 40 { 2 } else { 3 }
+}
+
+@inline
+priv fn pn_color_db(q: PvColor, hz: f32, string: bool) -> f32 {
+    pv_color_shelf_db(q, hz, string, 2600.0, 240.0, 4.5, 1.2, 1.6, 3.5)
+}
+
+/// Formant-preserving + partial-index neighbor blend for unmeasured keys.
+priv fn pn_lean(b: JazzBook, ki: u64, ai: u64, n: u64, hz_old: f32, hz_new: f32, mix: f32) -> ([f32; 3], f32) {
+    let (by, d_dec) = pv_partial_lean(b.partials[ki * PB_PARTIALS + n], b.partials[ai * PB_PARTIALS + n], mix, -28.0, 22.0)
+    // Keep fixed-frequency soundboard/bridge formants anchored in Hz.
+    let e_old = pb_env_at(b.keys[ki].env_db, hz_old)
+    let e_new = (1.0 - mix) * pb_env_at(b.keys[ki].env_db, hz_new) + mix * pb_env_at(b.keys[ai].env_db, hz_new)
+    if e_old > -130.0 && e_new > -130.0 {
+        let fmt = clamp_f32(0.35 * (e_new - e_old), -5.0, 5.0)
+        for z in 0..3 { by[z] += fmt }
+    }
+    (by, d_dec)
+}
+
+/// Ear-weighted 0.5 s loudness (dB) of a key at the 3 touch knots for technician regulation.
+priv fn pn_loudness(b: JazzBook, midi: u8, q: PvColor) -> [f32; 3] {
+    let i88 = midi.to_u64() - 21
+    let ki = b.near[i88].to_u64(); let ai = b.across[i88].to_u64()
+    let key = b.keys[ki]
+    let mix = b.blend[i88]
+    let shift = fast_exp2((midi.to_f32() - key.midi) / 12.0)
+    let speed = fast_exp2((midi.to_f32() - key.midi) * 0.55 / 12.0) * q.decay_mul
+    let f1 = 440.0 * fast_exp2((midi.to_f32() - 69.0) / 12.0)
+    let sum: [f32; 3] = [1.0e-20; 3]
+    for i in key.first.to_u64()..(key.first + key.count).to_u64() {
+        let m = b.modes[i]
+        let string = m.n > 0u16
+        let hz = if string { f1 * m.n.to_f32() } else if pv_is_board_thump(m.center, f1) { m.center } else { m.center * shift }
+        let w = pv_width_at(q, hz)
+        let lift: [f32; 3] = [0.0; 3]
+        let decay = m.decay
+        if string {
+            decay *= speed
+            let n = m.n.to_u64()
+            if mix > 0.0 && n < PB_PARTIALS {
+                let (by, dq) = pn_lean(b, ki, ai, n, hz / shift, hz, mix)
+                lift = by; decay *= fast_exp2(dq)
+            }
+        }
+        let e = pv_ear_energy(m.l_re, m.l_im, m.r_re, m.r_im, w, m.share, hz, decay)
+        let db = pn_color_db(q, hz, string) + (if string { 0.0 } else { q.knock_db })
+        sum[0] += e * fast_exp(0.2302585 * (db + lift[0] + m.soft))
+        sum[1] += e * fast_exp(0.2302585 * (db + lift[1]))
+        sum[2] += e * fast_exp(0.2302585 * (db + lift[2] + m.hard))
+    }
+    for z in 0..3 { sum[z] = 3.01029996 * fast_log2_pos(sum[z]) }
+    sum
+}
+
+priv fn pn_loudest(b: JazzBook, key: PbKey, ut: f32) -> f32 {
+    let top: f32 = -200.0
+    for i in key.first.to_u64()..(key.first + key.count).to_u64() {
+        let m = b.modes[i]
+        if m.n == 0u16 { continue }
+        let p = pq_mode_power(m.l_re, m.l_im, m.r_re, m.r_im)
+        top = std.num.max(top, 3.01029996 * fast_log2_pos(p + 1.0e-16) + pb_touch_u(m.soft, m.hard, ut))
+    }
+    top
+}
+
+priv struct PnPack {
+    priv a: PvLane4 = PvLane4 {}
+    priv g: PvGain4 = PvGain4 {}
+    priv rise: [f32; 4] = [1.0; 4]
+    priv damp: [f32; 4] = [0.0; 4]
+    priv lane: u64 = 0
+}
+
+priv fn pn_push_lane(
+    mut v: PnVoice, mut pk: PnPack,
+    hz: f64, decay: f32, amp: f32, ph: f64,
+    lx: f32, ly: f32, rx: f32, ry: f32, ramp_fr: f32, damp_db: f32,
+) {
+    if v.quads >= PN_QUADS || hz <= 18.0 || hz > 20800.0 { return }
+    let j = pk.lane
+    let rad = fast_exp(-decay * 0.11512925 / SR_F32).to_f64()
+    let w = std.f64.TAU * hz / SR_F64
+    pk.a.x[j] = std.f64.cos(ph).to_f32() * amp
+    pk.a.y[j] = std.f64.sin(ph).to_f32() * amp
+    pk.a.c[j] = (rad * std.f64.cos(w)).to_f32()
+    pk.a.s[j] = (rad * std.f64.sin(w)).to_f32()
+    pk.g.lx[j] = lx; pk.g.ly[j] = ly; pk.g.rx[j] = rx; pk.g.ry[j] = ry
+    let rf = std.num.max(ramp_fr, 6.0)
+    pk.rise[j] = 1.0 / rf
+    pk.damp[j] = damp_db
+    v.ramp_end = std.num.max(v.ramp_end, rf.to_u64() + 1)
+    pk.lane = j + 1
+    if pk.lane == 4 { pn_flush_pack(mut v, mut pk) }
+}
+
+priv fn pn_flush_pack(mut v: PnVoice, mut pk: PnPack) {
+    if pk.lane == 0 || v.quads >= PN_QUADS { return }
+    for k in pk.lane..4 {
+        pk.a.x[k] = 0.0; pk.a.y[k] = 0.0; pk.a.c[k] = 0.0; pk.a.s[k] = 0.0
+        pk.g.lx[k] = 0.0; pk.g.ly[k] = 0.0; pk.g.rx[k] = 0.0; pk.g.ry[k] = 0.0
+        pk.rise[k] = 1.0; pk.damp[k] = 0.0
+    }
+    let q = v.quads
+    let z = std.simd.f32x4.splat(0.0)
+    v.x[q] = std.simd.f32x4.from_array(pk.a.x); v.y[q] = std.simd.f32x4.from_array(pk.a.y)
+    v.c[q] = std.simd.f32x4.from_array(pk.a.c); v.s[q] = std.simd.f32x4.from_array(pk.a.s)
+    v.free_c[q] = v.c[q]; v.free_s[q] = v.s[q]
+    v.lx[q] = std.simd.f32x4.from_array(pk.g.lx); v.ly[q] = z - std.simd.f32x4.from_array(pk.g.ly)
+    v.rx[q] = std.simd.f32x4.from_array(pk.g.rx); v.ry[q] = z - std.simd.f32x4.from_array(pk.g.ry)
+    v.rise[q] = std.simd.f32x4.from_array(pk.rise)
+    v.damp[q] = pk.damp
+    v.quads = q + 1
+    pk.lane = 0
+}
+
+/// Adds Bank/Chabassier quadratic-velocity longitudinal & phantom partials on bass/lower-tenor keys.
+priv fn pn_add_longitudinal(
+    mut v: PnVoice, mut pk: PnPack, midi: u8, f0: f64, kb: f64, vel: f32,
+    peak_amp: f32, q: PvColor, mut state: u64,
+) {
+    if midi > 58 || vel < 0.24 || q.longit_db <= -36.0 { return }
+    let mf = midi.to_f32()
+    let u = clamp_f32((mf - 21.0) / 37.0, 0.0, 1.0)
+    let drive = clamp_f32((vel - 0.20) / 0.72, 0.0, 1.2)
+    let quad_g = drive * drive * (1.0 - 0.65 * u) * peak_amp * pv_db(q.longit_db - 36.0) * (1.0 - 0.5 * q.felt)
+    if quad_g < 1.0e-6 { return }
+    // Steinway B longitudinal fundamental rises from ~1.15 kHz (A0 wound) to ~2.85 kHz (Bb3).
+    let f_l = 1150.0 * std.f64.pow(2.48, u.to_f64())
+    let f1 = inharmonic_hz(f0, 1, kb); let f2 = inharmonic_hz(f0, 2, kb)
+    let f3 = inharmonic_hz(f0, 3, kb); let f4 = inharmonic_hz(f0, 4, kb)
+    // Phantom sum tones (f_i + f_j) + first 3 free longitudinal string modes.
+    let hzs: [f64; 6] = [f1 + f2, 2.0 * f2, f2 + f3, f3 + f4, f_l, 2.0 * f_l]
+    let wts: [f32; 6] = [0.42, 0.36, 0.34, 0.28, 0.55, 0.30]
+    let decs: [f32; 6] = [18.0, 24.0, 30.0, 38.0, 85.0, 130.0]
+    for i in 0..6 {
+        let hz = hzs[i] * (1.0 + (pv_unit(mut state) - 0.5).to_f64() * 0.0015)
+        if hz > 12000.0 || hz < 80.0 { continue }
+        let res = if i < 4 {
+            let d = (hz - f_l) / (0.45 * f_l)
+            (0.45 + 1.1 / (1.0 + d * d)).to_f32()
+        } else { 1.0 }
+        let a = quad_g * wts[i] * res * pv_db(pn_color_db(q, hz.to_f32(), true) * 0.5)
+        let ph = std.f64.TAU * pv_unit(mut state).to_f64()
+        let pan = (pv_unit(mut state) - 0.5) * 0.7 * q.width
+        let dmp = pv_damper_loss(mf, hz.to_f32(), 0.5) * q.damper * 1.15
+        pn_push_lane(mut v, mut pk, hz, decs[i] * q.decay_mul, a, ph, 1.0 - pan, 0.0, 1.0 + pan, 0.0, 72.0, dmp)
+    }
+}
+
+/// Adds subtle Steinway duplex-scale / aliquot shimmer on upper-mid and treble keys.
+priv fn pn_add_duplex(
+    mut v: PnVoice, mut pk: PnPack, midi: u8, f1: f64, vel: f32,
+    peak_amp: f32, q: PvColor, mut state: u64,
+) {
+    if midi < 60 || q.duplex_db <= -36.0 || q.symp <= 0.01 { return }
+    let u = clamp_f32((midi.to_f32() - 60.0) / 48.0, 0.0, 1.0)
+    let g = peak_amp * pv_db(q.duplex_db - 52.0 + 4.0 * u) * (0.08 + 0.92 * vel * vel) * clamp_f32(2.0 * q.symp, 0.0, 1.5) * (1.0 - 0.7 * q.felt)
+    if g < 1.0e-6 { return }
+    let mults: [f64; 3] = [2.0035, 3.0052, 4.0090]
+    let wts: [f32; 3] = [0.55, 0.40, 0.26]
+    for i in 0..3 {
+        let hz = f1 * mults[i] * (if f1 < 700.0 { 2.0 } else { 1.0 })
+        if hz < 2000.0 || hz > 19200.0 { continue }
+        let det = 1.0 + (pv_unit(mut state) - 0.5).to_f64() * 0.004 * q.detune.to_f64()
+        let ph = std.f64.TAU * pv_unit(mut state).to_f64()
+        let side = (if i == 1 { -0.55 } else { 0.55 }) * q.width
+        let dec = (110.0 + 90.0 * i.to_f32() + 60.0 * u) * q.decay_mul
+        // Duplex lengths sit beyond the bridge/agraffe and are undamped, dying naturally in 0.2-0.55 s.
+        pn_push_lane(mut v, mut pk, hz * det, dec, g * wts[i], ph, 1.0 - side, 0.25 * side, 1.0 + side, -0.25 * side, 56.0, 0.0)
+    }
+}
+
+/// Loads one strike into `v`. Strictly zero heap allocations.
+priv fn pn_strike(
+    mut v: PnVoice, b: JazzBook, midi: u8, vel: f32, q: PvColor, trim_db: f32, ratio: f64, seed: u64,
+) {
+    pn_clear(mut v)
+    let i88 = midi.to_u64() - 21
+    let ki = b.near[i88].to_u64(); let ai = b.across[i88].to_u64()
+    let key = b.keys[ki]; let okey = b.keys[ai]
+    let mix = b.blend[i88]
+    let mf = midi.to_f32()
+    let f1 = b.key_hz(midi) * ratio
+    let kb = b.key_b(midi) * q.stiff.to_f64()
+    let f0 = f1 / std.f64.sqrt(1.0 + kb)
+    let state = seed ^ 0x5EED_9A1D_71C3_0F27u64
+    // Subtle deterministic per-strike human/felt variation (anti-machine-gun).
+    let v_jit = (pv_unit(mut state) * 2.0 - 1.0) * 0.012 * q.jitter_db
+    let ul = pb_loud_u(clamp_f32(vel + v_jit, 0.005, 1.0))
+    let vt = clamp_f32(vel + v_jit + q.timbre_vel * (0.35 + 0.65 * vel), 0.005, 1.12)
+    let ut = pb_timbre_u(vt)
+    let level = q.gain_db + trim_db + (pb_key_level_u(b, key, ul) - pb_key_level_u(b, key, ut))
+    let shift = std.f64.pow(2.0, (mf - key.midi).to_f64() / 12.0)
+    let speed = std.f64.pow(shift, 0.55).to_f32() * q.decay_mul
+    let n_str = pn_strings_of(midi)
+    let loudest = pn_loudest(b, key, ut) + level
+    let floor = std.num.max(-116.0, loudest - 96.0)
+    let r_jit = 1.0 + (pv_unit(mut state) * 2.0 - 1.0) * 0.08 * q.jitter_db
+    let ramps: [f32; 3] = [0.0; 3]
+    for c in 0..3 {
+        let mid = lerp_f32(key.ramps[c * 3 + 1], okey.ramps[c * 3 + 1], mix)
+        let sft = lerp_f32(key.ramps[c * 3], okey.ramps[c * 3], mix) - mid
+        let hrd = lerp_f32(key.ramps[c * 3 + 2], okey.ramps[c * 3 + 2], mix) - mid
+        let r = mid + pb_touch_u(sft, hrd, clamp_f32(ut, -1.2, 1.2))
+        ramps[c] = clamp_f32(std.f64.pow(2.0, r.to_f64()).to_f32() * q.ramp_mul * r_jit * (1.0 + 1.4 * q.felt), 10.0, 480.0)
+    }
+    let pk = PnPack {}
+    let max_m = std.num.min(key.count.to_u64(), PN_LANES - 24)
+    for i in 0..max_m {
+        if v.quads + 2 >= PN_QUADS { break }
+        let m = b.modes[key.first.to_u64() + i]
+        let string = m.n > 0u16
+        let r0 = pv_unit(mut state); let r1 = pv_unit(mut state); let r2 = pv_unit(mut state)
+        let hz: f64 = if string {
+            let jit_c = (r1 * 2.0 - 1.0) * 0.18 * q.jitter_db
+            let c = m.center + m.split * q.detune + jit_c
+            inharmonic_hz(f0, m.n.to_u64(), kb) * std.f64.pow(2.0, c.to_f64() / 1200.0)
+        } else if pv_is_board_thump(m.center, f1.to_f32()) {
+            m.center.to_f64()
+        } else {
+            m.center.to_f64() * shift * ratio
+        }
+        let hf = hz.to_f32()
+        if hf > 20500.0 { continue }
+        let lift: f32 = 0.0; let quicker: f32 = 1.0
+        let n = m.n.to_u64()
+        if mix > 0.0 && string && n < PB_PARTIALS {
+            let (by, dq) = pn_lean(b, ki, ai, n, hf / shift.to_f32(), hf, mix)
+            lift = by[1] + pb_touch_u(by[0] - by[1], by[2] - by[1], ut)
+            quicker = fast_exp2(dq)
+        }
+        let db = level + lift + pb_touch_u(m.soft, m.hard, ut) + pn_color_db(q, hf, string)
+            + (r0 * 2.0 - 1.0) * q.jitter_db + (if string { 0.0 } else { q.knock_db })
+        let mp = pq_mode_power(m.l_re, m.l_im, m.r_re, m.r_im)
+        if db + 3.01029996 * fast_log2_pos(mp + 1.0e-16) < floor { continue }
+        let amp = pv_db(clamp_f32(db, -130.0, 90.0))
+        let ph = ((r1 * 2.0 - 1.0) * q.jitter_db * 0.14).to_f64()
+        let cap = if string && n <= 2 && hf < 900.0 { PN_SIDE_LO } else { PN_SIDE_HI }
+        let (lx, ly, rx, ry) = pv_ms_cap(m.l_re, m.l_im, m.r_re, m.r_im, pv_width_at(q, hf), cap, 1.0e-24)
+        let decay = m.decay * (if string { speed * quicker } else { 1.0 })
+        let min_cyc = clamp_f32(0.45 * SR_F32 / std.num.max(hf, 100.0), 18.0, 140.0)
+        let ramp = if string { std.num.max(ramps[pv_ramp_class(hf)], min_cyc) } else { std.num.max(clamp_f32(0.60 * SR_F32 / std.num.max(hf, 140.0), 24.0, 120.0), 28.0 + 56.0 * q.felt) }
+        let dmp = if midi >= PG_UNDAMPED_FROM { 0.0 } else { pv_damper_loss(mf, hf, r2) * q.damper }
+        // Weinreich (1977) coupled-unison split when a low bichord/trichord partial has only 1 fitted mode.
+        if string && m.pcount == 1u8 && n <= 10 && n_str >= 2 && v.quads + 4 < PN_QUADS && q.detune > 0.05 {
+            let uc_p = 1.0 - 0.18 * q.una_corda
+            let dc = (0.45 + 0.08 * n.to_f32()) * q.detune
+            let r_up = std.f64.pow(2.0, dc.to_f64() / 1200.0)
+            if n_str == 2 {
+                pn_push_lane(mut v, mut pk, hz, decay * 1.32, amp * 0.84 * uc_p, ph, lx, ly, rx, ry, ramp, dmp)
+                pn_push_lane(mut v, mut pk, hz * r_up, decay * 0.52, amp * 0.54, ph + 0.22, lx, ly, rx, ry, ramp * 1.15, dmp * 0.9)
+            } else {
+                pn_push_lane(mut v, mut pk, hz, decay * 1.38, amp * 0.80 * uc_p, ph, lx, ly, rx, ry, ramp, dmp)
+                pn_push_lane(mut v, mut pk, hz * r_up, decay * 0.50, amp * 0.43, ph + 0.18, lx, ly, rx, ry, ramp * 1.1, dmp * 0.92)
+                pn_push_lane(mut v, mut pk, hz / r_up, decay * 0.62, amp * 0.41, ph - 0.18, lx, ly, rx, ry, ramp * 1.1, dmp * 0.92)
+            }
+        } else {
+            // Una corda shifts hammer off one string of a trichord: gentle prompt-mode softening.
+            let uc_g = if string && n_str == 3 && decay > 8.0 { 1.0 - 0.14 * q.una_corda } else { 1.0 }
+            pn_push_lane(mut v, mut pk, hz, decay, amp * uc_g, ph, lx, ly, rx, ry, ramp, dmp)
+        }
+    }
+    let peak_amp = pv_db(clamp_f32(loudest, -100.0, 6.0))
+    pn_add_longitudinal(mut v, mut pk, midi, f0, kb, vel, peak_amp, q, mut state)
+    pn_add_duplex(mut v, mut pk, midi, f1, vel, peak_amp, q, mut state)
+    pn_flush_pack(mut v, mut pk)
+
+    // Load 16-band stereo STN broadband residual (interpolated for unseen keys).
+    let n_mask: u8 = 0u8
+    for q4 in 0..4 {
+        let ef: [f32; 4] = [0.0; 4]; let df: [f32; 4] = [0.0; 4]
+        let es: [f32; 4] = [0.0; 4]; let ds: [f32; 4] = [0.0; 4]
+        for j in 0..4 {
+            let bi = q4 * 4 + j
+            let n0 = key.noise[bi]; let n1 = okey.noise[bi]
+            let fdb = lerp_f32(n0.fast_db, n1.fast_db, mix)
+            let sdb = lerp_f32(n0.slow_db, n1.slow_db, mix)
+            let ft = lerp_f32(n0.fast_t60_s, n1.fast_t60_s, mix)
+            let st = lerp_f32(n0.slow_t60_s, n1.slow_t60_s, mix)
+            let sft = lerp_f32(n0.soft, n1.soft, mix)
+            let hrd = lerp_f32(n0.hard, n1.hard, mix)
+            let fc = std.f32.sqrt(PB_EDGES[bi] * PB_EDGES[bi + 1])
+            let hf_n: f32 = if bi >= 10 { 3.5 } else if bi >= 8 { 1.5 } else { -2.0 }
+            let col = pn_color_db(q, fc, false) + q.noise_db + hf_n + (pv_unit(mut state) * 2.0 - 1.0) * 0.9 * q.jitter_db
+            let td = pb_touch_u(sft, hrd, ut)
+            let af_db = fdb + level + td + col
+            let as_db = sdb + level + td + col
+            if fdb > -136.0 && af_db > -118.0 { ef[j] = pv_db(clamp_f32(af_db, -120.0, -6.0)) }
+            if sdb > -136.0 && as_db > -118.0 { es[j] = pv_db(clamp_f32(as_db, -120.0, -6.0)) }
+            df[j] = fast_exp(-6.907755 / (std.num.max(ft, 0.004) * SR_F32))
+            ds[j] = fast_exp(-6.907755 / (std.num.max(st, 0.030) * SR_F32))
+        }
+        v.n_ef[q4] = std.simd.f32x4.from_array(ef); v.n_df[q4] = std.simd.f32x4.from_array(df)
+        v.n_es[q4] = std.simd.f32x4.from_array(es); v.n_ds[q4] = std.simd.f32x4.from_array(ds)
+        if std.simd.f32x4.reduce_max(v.n_ef[q4] + v.n_es[q4]) >= 1.0e-6 { n_mask = n_mask | PN_NBIT[q4] }
+    }
+    v.n_mask = n_mask; v.n_on = n_mask != 0u8
+    v.n_width = clamp_f32(q.width, 0.0, 1.3)
+    v.n_rng = state | 1
+    v.bw = Soundboard2D.bridge_weights(midi)
+    v.midi = midi
+    v.active = v.quads > 0 || v.n_on
+    v.held = true
+    v.level = PV_FRESH
+}
+
+priv const PN_NBIT: [u8; 4] = [1, 2, 4, 8]
+
+priv fn pn_damp(mut v: PnVoice, contact: f32) {
+    if (contact - v.contact).abs() < 0.004 && !(contact == 0.0 && v.contact != 0.0) { return }
+    v.contact = contact
+    v.drain = 1.0
+    v.settle = if contact > 0.5 {
+        std.num.max(1u64, (pv_damper_settle_frames(v.midi, contact) + 0.5).to_u64())
+    } else { 0u64 }
+    pn_press(mut v)
+}
+
+priv fn pn_press(mut v: PnVoice) {
+    let press = pv_damper_press(v.drain, v.contact)
+    for q in 0..v.quads {
+        let m = pv_press_quad(v.damp[q], press)
+        v.c[q] = v.free_c[q] * m
+        v.s[q] = v.free_s[q] * m
+    }
+}
+
+priv fn pn_choke(mut v: PnVoice, gain: f32, frames: f32) {
+    v.fade_to = gain
+    v.fade_step = (gain - v.fade) / std.num.max(frames, 1.0)
+}
+
+@inline
+@budget(max_heap_allocs: 0)
+priv fn pn_render_noise(
+    mut v: PnVoice, cfg: PnNoiseConfig, pos: u64, frames: u64, flush: bool,
+    gain: [f32; 64], mut ol: [f32; 64], mut or_: [f32; 64],
+) {
+    let two = std.simd.f32x4.splat(2.0)
+    let a0 = v.age
+    let side_g = 0.5 * v.n_width
+    let damp_n = if v.contact > 0.05 && v.midi < PG_UNDAMPED_FROM {
+        std.simd.f32x4.splat(fast_exp(-18.0 * v.contact * v.contact / SR_F32))
+    } else { std.simd.f32x4.splat(1.0) }
+    let w0: [f32; 64] = [0.0; 64]; let w1: [f32; 64] = [0.0; 64]
+    let st = v.n_rng
+    for i in 0..frames {
+        w0[i] = pv_unit(mut st) * 2.0 - 1.0
+        w1[i] = pv_unit(mut st) * 2.0 - 1.0
+    }
+    v.n_rng = st
+    let mask = v.n_mask
+    for q in 0..4 {
+        let bit = PN_NBIT[q]
+        if (mask & bit) == 0u8 { continue }
+        let ef = v.n_ef[q]; let es = v.n_es[q]
+        let df = v.n_df[q]; let ds = v.n_ds[q] * damp_n
+        let a1 = cfg.a1[q]; let a2 = cfg.a2[q]; let a3 = cfg.a3[q]; let nm = cfg.norm[q]; let la = cfg.lp_a[q]
+        let cr = cfg.corr[q]; let cs = cfg.csin[q]
+        let ic1l = v.n_ic1l[q]; let ic2l = v.n_ic2l[q]; let ic1r = v.n_ic1r[q]; let ic2r = v.n_ic2r[q]
+        let jc1l = v.n_jc1l[q]; let jc2l = v.n_jc2l[q]; let jc1r = v.n_jc1r[q]; let jc2r = v.n_jc2r[q]
+        let lpl = v.n_lpl[q]; let lpr = v.n_lpr[q]
+        for i in 0..frames {
+            let ta = std.num.min((a0 + i).to_f32() * (1.0 / 28.0), 1.0)
+            let atk = ta * ta * (3.0 - 2.0 * ta) * gain[i]
+            let xl = std.simd.f32x4.splat(w0[i])
+            let xr = std.simd.f32x4.fma(cr, xl, cs * std.simd.f32x4.splat(w1[i]))
+            let v3l = xl - ic2l; let v1l = std.simd.f32x4.fma(a1, ic1l, a2 * v3l)
+            let v2l = ic2l + std.simd.f32x4.fma(a2, ic1l, a3 * v3l)
+            ic1l = two * v1l - ic1l; ic2l = two * v2l - ic2l
+            let u3l = v1l - jc2l; let u1l = std.simd.f32x4.fma(a1, jc1l, a2 * u3l)
+            let u2l = jc2l + std.simd.f32x4.fma(a2, jc1l, a3 * u3l)
+            jc1l = two * u1l - jc1l; jc2l = two * u2l - jc2l
+            lpl = std.simd.f32x4.fma(la, u1l - lpl, lpl)
+            let v3r = xr - ic2r; let v1r = std.simd.f32x4.fma(a1, ic1r, a2 * v3r)
+            let v2r = ic2r + std.simd.f32x4.fma(a2, ic1r, a3 * v3r)
+            ic1r = two * v1r - ic1r; ic2r = two * v2r - ic2r
+            let u3r = v1r - jc2r; let u1r = std.simd.f32x4.fma(a1, jc1r, a2 * u3r)
+            let u2r = jc2r + std.simd.f32x4.fma(a2, jc1r, a3 * u3r)
+            jc1r = two * u1r - jc1r; jc2r = two * u2r - jc2r
+            lpr = std.simd.f32x4.fma(la, u1r - lpr, lpr)
+            let g = (ef + es) * nm * std.simd.f32x4.splat(atk)
+            let sl = std.simd.f32x4.reduce_add(lpl * g)
+            let sr = std.simd.f32x4.reduce_add(lpr * g)
+            let mid = 0.5 * (sl + sr); let sd = side_g * (sl - sr)
+            ol[pos + i] += mid + sd; or_[pos + i] += mid - sd
+            ef = ef * df; es = es * ds
+        }
+        if flush {
+            v.n_ic1l[q] = pv_flush4(ic1l); v.n_ic2l[q] = pv_flush4(ic2l)
+            v.n_ic1r[q] = pv_flush4(ic1r); v.n_ic2r[q] = pv_flush4(ic2r)
+            v.n_jc1l[q] = pv_flush4(jc1l); v.n_jc2l[q] = pv_flush4(jc2l)
+            v.n_jc1r[q] = pv_flush4(jc1r); v.n_jc2r[q] = pv_flush4(jc2r)
+            v.n_lpl[q] = pv_flush4(lpl); v.n_lpr[q] = pv_flush4(lpr)
+            ef = pv_flush4(ef); es = pv_flush4(es)
+            if std.simd.f32x4.reduce_max(ef + es) < 1.0e-6 {
+                let z = std.simd.f32x4.splat(0.0)
+                ef = z; es = z; mask = mask & (15u8 ^ bit)
+            }
+        } else {
+            v.n_ic1l[q] = ic1l; v.n_ic2l[q] = ic2l; v.n_ic1r[q] = ic1r; v.n_ic2r[q] = ic2r
+            v.n_jc1l[q] = jc1l; v.n_jc2l[q] = jc2l; v.n_jc1r[q] = jc1r; v.n_jc2r[q] = jc2r
+            v.n_lpl[q] = lpl; v.n_lpr[q] = lpr
+        }
+        v.n_ef[q] = ef; v.n_es[q] = es
+    }
+    v.n_mask = mask; v.n_on = mask != 0u8
+}
+
+@budget(max_heap_allocs: 0)
+priv fn pn_render_seg(
+    mut v: PnVoice, cfg: PnNoiseConfig, pos: u64, frames: u64, flush: bool,
+    mut ol: [f32; 64], mut or_: [f32; 64],
+) {
+    let zero = std.simd.f32x4.splat(0.0)
+    let al: [simd<f32, 4>; 64] = [zero; 64]
+    let ar: [simd<f32, 4>; 64] = [zero; 64]
+    let need_gain = v.fade != 1.0 || v.fade_to != 1.0
+    let gain: [f32; 64] = [v.fade; 64]
+    if v.fade != v.fade_to { pv_step_fade(mut v.fade, v.fade_to, v.fade_step, frames, mut gain) }
+    let shaped = v.age < v.ramp_end || need_gain
+    let one = std.simd.f32x4.splat(1.0); let six = std.simd.f32x4.splat(6.0)
+    let fifteen = std.simd.f32x4.splat(15.0); let ten = std.simd.f32x4.splat(10.0)
+    let a0 = v.age
+    for q in 0..v.quads {
+        let x = v.x[q]; let y = v.y[q]
+        let c = v.c[q]; let s = v.s[q]; let ns = zero - s
+        let lx = v.lx[q]; let ly = v.ly[q]; let rx = v.rx[q]; let ry = v.ry[q]
+        if shaped {
+            let rise = v.rise[q]
+            for i in 0..frames {
+                // C^2 quintic smootherstep (6p^5 - 15p^4 + 10p^3): crisp 1-4 ms attack, 1/f^4 zero-splatter.
+                let p = std.simd.f32x4.min(one, rise * std.simd.f32x4.splat((a0 + i).to_f32()))
+                let p3 = p * p * p
+                let e = p3 * (p * (p * six - fifteen) + ten) * std.simd.f32x4.splat(gain[i])
+                let l = std.simd.f32x4.fma(x, lx, y * ly)
+                let r = std.simd.f32x4.fma(x, rx, y * ry)
+                al[i] = std.simd.f32x4.fma(l, e, al[i]); ar[i] = std.simd.f32x4.fma(r, e, ar[i])
+                let nx = std.simd.f32x4.fma(x, c, y * ns); y = std.simd.f32x4.fma(x, s, y * c); x = nx
+            }
+        } else {
+            for i in 0..frames {
+                al[i] = std.simd.f32x4.fma(x, lx, std.simd.f32x4.fma(y, ly, al[i]))
+                ar[i] = std.simd.f32x4.fma(x, rx, std.simd.f32x4.fma(y, ry, ar[i]))
+                let nx = std.simd.f32x4.fma(x, c, y * ns); y = std.simd.f32x4.fma(x, s, y * c); x = nx
+            }
+        }
+        if flush { v.x[q] = pv_flush4(x); v.y[q] = pv_flush4(y) } else { v.x[q] = x; v.y[q] = y }
+    }
+    for i in 0..frames {
+        ol[pos + i] = std.simd.f32x4.reduce_add(al[i])
+        or_[pos + i] = std.simd.f32x4.reduce_add(ar[i])
+    }
+    if v.n_on { pn_render_noise(mut v, cfg, pos, frames, flush, gain, mut ol, mut or_) }
+    if flush && v.fade == v.fade_to && v.fade != 1.0 {
+        let g = std.simd.f32x4.splat(v.fade)
+        for q in 0..v.quads { v.x[q] = pv_flush4(v.x[q] * g); v.y[q] = pv_flush4(v.y[q] * g) }
+        for q in 0..4 { v.n_ef[q] = pv_flush4(v.n_ef[q] * g); v.n_es[q] = pv_flush4(v.n_es[q] * g) }
+        if v.fade < 1.0e-4 { v.quads = 0; v.n_mask = 0u8; v.n_on = false; v.active = false }
+        v.fade = 1.0; v.fade_to = 1.0
+    }
+    v.age += frames
+}
+
+/// Renders one voice into `ol, or_` (splitting on exact damper-settle and `ramp_end` frames so
+/// output is bitwise identical across arbitrary sub-block splits; `hi_end` marks an absolute
+/// 64-frame quantum boundary).
+@budget(max_heap_allocs: 0)
+priv fn pn_render(mut v: PnVoice, cfg: PnNoiseConfig, frames: u64, hi_end: bool, mut ol: [f32; 64], mut or_: [f32; 64]) {
+    let pos: u64 = 0
+    while pos < frames {
+        let step = frames - pos
+        if v.settle > 0 && v.settle < step { step = v.settle }
+        if v.age < v.ramp_end && v.ramp_end - v.age < step { step = v.ramp_end - v.age }
+        let flush = hi_end && pos + step == frames
+        pn_render_seg(mut v, cfg, pos, step, flush, mut ol, mut or_)
+        if v.settle > 0 {
+            v.settle -= step
+            if v.settle == 0 { v.drain = pv_damper_t60(v.midi.to_f32()) / 2.2; pn_press(mut v) }
+        }
+        pos += step
+    }
+}
+priv fn pn_rest(mut v: PnVoice) {
+    let peak: f32 = 0.0
+    let last: u64 = 0
+    // -120 dBFS, or 90 dB under the note's own strongest mode (keeps delicate HF shimmer alive).
+    let quiet = if v.level >= PV_FRESH { 1.0e-12 } else { std.num.max(1.0e-12, 1.0e-9 * v.level) }
+    for q in 0..v.quads {
+        let e = pv_quad_energy(v.x[q], v.y[q], v.lx[q], v.ly[q], v.rx[q], v.ry[q])
+        if e > quiet || v.age < v.ramp_end { last = q + 1 }
+        peak = std.num.max(peak, e)
+    }
+    v.quads = last
+    v.level = peak
+    if last == 0 && !v.n_on { v.active = false }
+}

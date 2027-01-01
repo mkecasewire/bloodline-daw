@@ -1,0 +1,299 @@
+/// Pitch/periodicity guards, glottal-fry guard, and band-selective AR gap repair helpers
+/// for `mouth_declick` (`namespace sounds`, `caps: []`).
+namespace bloodsound
+
+priv const VK_AR_ORDER: u64 = 36
+priv const VK_RES_NOISE_SCALE: f32 = 0.35
+
+priv struct VkPitch {
+    voicing: Vec<f32>
+    period_steps: Vec<u64>
+    hop: u64
+}
+
+/// Prefix sum of squared samples (length `x.len + 1`) for `O(1)` windowed RMS queries.
+priv fn vk_sq_prefix(x: [f32]) -> Vec<f64> {
+    let n = x.len()
+    let p: Vec<f64> = Vec.filled(n + 1, 0.0)
+    for i in 0..n {
+        let v = x[i].to_f64()
+        p[i + 1] = p[i] + v * v
+    }
+    p
+}
+
+@inline
+@budget(max_heap_allocs: 0)
+priv fn vk_range_db(pref: [f64], a: u64, b: u64) -> f32 {
+    if b <= a { return -120.0 }
+    let ms = (pref[b] - pref[a]) / (b - a).to_f64()
+    if ms > 1.0e-12 { (10.0 * std.f64.log10(ms)).to_f32() } else { -120.0 }
+}
+
+/// Centered windowed RMS envelope in dBFS sampled every `step` frames.
+priv fn vk_env_db(pref: [f64], n: u64, step: u64, win: u64, n_steps: u64) -> Vec<f32> {
+    let out: Vec<f32> = Vec.filled(n_steps, -120.0)
+    let half = win / 2
+    for t in 0..n_steps {
+        let c = t * step
+        let a = if c > half { c - half } else { 0 }
+        let b = if c + half + 1 < n { c + half + 1 } else { n }
+        out[t] = vk_range_db(pref, a, b)
+    }
+    out
+}
+
+/// Quantile (`pct` in `0..=100`) of `env[a..b]` using reusable scratch `buf`.
+priv fn vk_slice_pct(env: [f32], a: u64, b: u64, pct: u64, mut buf: Vec<f32>) -> f32 {
+    if b <= a { return -120.0 }
+    buf.clear()
+    for i in a..b { buf.push(env[i]) }
+    vs_sort_f32(mut buf)
+    let idx = ((buf.len() - 1) * pct) / 100
+    buf[idx]
+}
+
+@inline
+@budget(max_heap_allocs: 0)
+priv fn vk_slice_max(env: [f32], a: u64, b: u64) -> f32 {
+    let hi = if b > env.len() { env.len() } else { b }
+    let mx: f32 = -120.0
+    for i in a..hi { if env[i] > mx { mx = env[i] } }
+    mx
+}
+
+/// Tight flanking floor `(side_med, side_p80)` over `[g_lo, g_hi)` steps on each side of `t`.
+/// Uses the closer half-window when a loud fricative sits slightly further away so a click
+/// 4..10 ms from an `/s/` is not masked, while still rejecting step-function `/s/` onsets.
+priv fn vk_flank_floor(env: [f32], t: u64, g_lo: u64, g_hi: u64, mut buf: Vec<f32>) -> (f32, f32) {
+    let ns = env.len()
+    let g_mid = g_lo + (g_hi - g_lo) / 2
+    let b0 = if t > g_hi { t - g_hi } else { 0 }
+    let bm = if t > g_mid { t - g_mid } else { 0 }
+    let b1 = if t > g_lo { t - g_lo } else { 0 }
+    let a0 = if t + g_lo < ns { t + g_lo } else { ns }
+    let am = if t + g_mid < ns { t + g_mid } else { ns }
+    let a1 = if t + g_hi < ns { t + g_hi } else { ns }
+    let mb_all = vk_slice_pct(env, b0, b1, 50, mut buf)
+    let mb_near = vk_slice_pct(env, bm, b1, 50, mut buf)
+    let ma_all = vk_slice_pct(env, a0, a1, 50, mut buf)
+    let ma_near = vk_slice_pct(env, a0, am, 50, mut buf)
+    let mb = if b1 > bm && mb_near < mb_all { mb_near } else { mb_all }
+    let ma = if am > a0 && ma_near < ma_all { ma_near } else { ma_all }
+    let side = if mb > ma { mb } else { ma }
+    let pb_all = vk_slice_pct(env, b0, b1, 80, mut buf)
+    let pb_near = vk_slice_pct(env, bm, b1, 80, mut buf)
+    let pa_all = vk_slice_pct(env, a0, a1, 80, mut buf)
+    let pa_near = vk_slice_pct(env, a0, am, 80, mut buf)
+    let pb = if b1 > bm && pb_near < pb_all { pb_near } else { pb_all }
+    let pa = if am > a0 && pa_near < pa_all { pa_near } else { pa_all }
+    let p80 = if pb > pa { pb } else { pa }
+    (side, p80)
+}
+
+/// Coarse 10 ms voicing score and fundamental pitch period (in `step` units) from 100..900 Hz.
+/// Prefers the shortest autocorrelation peak within 12% of the global max to avoid octave doubling.
+priv fn vk_track_pitch(low: [f32], sr_hz: f64, step: u64) -> VkPitch {
+    let n = low.len()
+    let hop = std.num.max(1u64, std.f64.round(0.010 * sr_hz).to_u64())
+    let nf = std.num.max(1u64, (n + hop - 1) / hop)
+    let dec = std.num.max(1u64, (sr_hz / 4000.0).to_u64())
+    let dec_sr = sr_hz / dec.to_f64()
+    let dec_n = (n + dec - 1) / dec
+    let dx: Vec<f32> = Vec.filled(dec_n, 0.0)
+    for i in 0..dec_n { dx[i] = low[i * dec] }
+    let d_win = std.num.max(16u64, std.f64.round(0.032 * dec_sr).to_u64())
+    let lmin = std.num.max(2u64, std.f64.floor(dec_sr / 420.0).to_u64())
+    let lmax = std.num.max(lmin + 1, std.f64.ceil(dec_sr / 55.0).to_u64())
+    let v: Vec<f32> = Vec.filled(nf, 0.0)
+    let per: Vec<u64> = Vec.filled(nf, 0)
+    let rs: Vec<f64> = Vec.filled(lmax + 1, 0.0)
+    let step_f = step.to_f64()
+    let dec_f = dec.to_f64()
+    for f in 0..nf {
+        let s0 = (f * hop) / dec
+        if s0 >= dec_n { continue }
+        let avail = if s0 + d_win <= dec_n { d_win } else { dec_n - s0 }
+        let lm = if lmax + 4 < avail { lmax } else if avail > 4 { avail - 4 } else { 0 }
+        if lm < lmin { continue }
+        let best_r: f64 = 0.0; let best_tau: u64 = lmin
+        for tau in lmin..=lm {
+            let cnt = avail - tau
+            let num: f64 = 0.0; let e0: f64 = 0.0; let e1: f64 = 0.0
+            for i in 0..cnt {
+                let a = dx[s0 + i].to_f64(); let b = dx[s0 + i + tau].to_f64()
+                num += a * b; e0 += a * a; e1 += b * b
+            }
+            let den = std.f64.sqrt(e0 * e1)
+            let r = if den > 1.0e-12 { num / den } else { 0.0 }
+            rs[tau] = r
+            if r > best_r { best_r = r; best_tau = tau }
+        }
+        if best_r >= 0.45 && lm > lmin + 2 {
+            let bar = best_r * 0.88
+            for tau in (lmin + 1)..lm {
+                if rs[tau] >= bar && rs[tau] >= rs[tau - 1] && rs[tau] >= rs[tau + 1] {
+                    best_tau = tau
+                    break
+                }
+            }
+        }
+        v[f] = clamp_f32(best_r.to_f32(), 0.0, 1.0)
+        per[f] = std.f64.round(best_tau.to_f64() * dec_f / step_f).to_u64()
+    }
+    VkPitch { voicing: v, period_steps: per, hop }
+}
+
+/// Returns true if `env[tp]` is explained by a repeating voiced glottal pulse at `tp ± T0`.
+/// Checks symmetric `(tp - T0, tp + T0)` plus 2-step onset/offset trains `(tp + T0, tp + 2*T0)`
+/// and `(tp - T0, tp - 2*T0)` so vowel-edge glottal pulses are protected while a 2-click pair
+/// spaced near `T0` is still caught.
+@budget(max_heap_allocs: 0)
+priv fn vk_is_periodic_band(env: [f32], tp: u64, t0: u64, margin_db: f32) -> bool {
+    if t0 < 8 { return false }
+    let ns = env.len()
+    let tol = std.num.max(4u64, t0 / 7)
+    let pk = env[tp]
+    let l1 = if tp > t0 + tol { vk_slice_max(env, tp - t0 - tol, tp - t0 + tol + 1) } else { -120.0 }
+    let r1 = if tp + t0 + tol < ns { vk_slice_max(env, tp + t0 - tol, tp + t0 + tol + 1) } else { -120.0 }
+    let t2 = t0 * 2
+    let tol2 = tol + 2
+    let l2 = if tp > t2 + tol2 { vk_slice_max(env, tp - t2 - tol2, tp - t2 + tol2 + 1) } else { -120.0 }
+    let r2 = if tp + t2 + tol2 < ns { vk_slice_max(env, tp + t2 - tol2, tp + t2 + tol2 + 1) } else { -120.0 }
+    let mid = 0.5 * (l1 + r1)
+    let onset = if r1 < r2 { r1 } else { r2 }
+    let offset = if l1 < l2 { l1 } else { l2 }
+    let ref_pk = if onset > mid { onset } else { mid }
+    let best = if offset > ref_pk { offset } else { ref_pk }
+    pk - best < margin_db
+}
+
+/// Detects low-rate glottal fry (20..65 Hz, `T0` = 14..48 ms): a sharp low-band pulse at `tp`
+/// accompanied by `>= 2` equally spaced pulses in BOTH `low_env` and `band_env`.
+priv fn vk_is_glottal_fry(low_env: [f32], band_env: [f32], tp: u64, step_ms: f32,
+    mut buf: Vec<f32>) -> bool {
+    let ns = low_env.len()
+    let r_here = std.num.max(2u64, std.f64.round(1.0 / step_ms.to_f64()).to_u64())
+    let lh = vk_slice_max(low_env, if tp > r_here { tp - r_here } else { 0 }, tp + r_here + 1)
+    let bh = band_env[tp]
+    if lh < -55.0 || lh < bh - 12.0 { return false }
+    let g_lo = std.num.max(4u64, std.f64.round(3.0 / step_ms.to_f64()).to_u64())
+    let g_hi = std.num.max(g_lo + 4, std.f64.round(12.0 / step_ms.to_f64()).to_u64())
+    let (l_fl, _) = vk_flank_floor(low_env, tp, g_lo, g_hi, mut buf)
+    if lh - l_fl < 8.0 { return false }
+    let lag_min = std.num.max(20u64, std.f64.round(14.0 / step_ms.to_f64()).to_u64())
+    let lag_max = std.num.max(lag_min + 4, std.f64.round(48.0 / step_ms.to_f64()).to_u64())
+    let l_bar = lh - 8.0
+    let b_bar = bh - 8.0
+    let lag = lag_min
+    while lag <= lag_max {
+        let tol = std.num.max(4u64, lag / 10)
+        let hits: u64 = 0
+        let mults: [i64; 4] = [-2, -1, 1, 2]
+        for mi in 0..4 {
+            let off = mults[mi] * lag.to_i64()
+            let c = tp.to_i64() + off
+            if c < tol.to_i64() || c + tol.to_i64() >= ns.to_i64() { continue }
+            let cu = c.to_u64()
+            let lm = vk_slice_max(low_env, cu - tol, cu + tol + 1)
+            let bm = vk_slice_max(band_env, cu - tol, cu + tol + 1)
+            if lm >= l_bar && bm >= b_bar { hits += 1 }
+        }
+        if hits >= 2 { return true }
+        lag += 4
+    }
+    false
+}
+
+/// Robust local floor RMS on one side `[a, b)` using the 35th-percentile 0.5 ms sub-block
+/// so a neighboring click or `/s/` cannot inflate injected residual noise.
+priv fn vk_side_floor_rms(hp: [f32], a: u64, b: u64, blk: u64) -> f32 {
+    if b <= a || b - a < blk { return -1.0 }
+    let vals: Vec<f32> = []
+    let p = a
+    while p + blk <= b {
+        let acc: f64 = 0.0
+        for i in p..(p + blk) { let v = hp[i].to_f64(); acc += v * v }
+        vals.push(std.f64.sqrt(acc / blk.to_f64()).to_f32())
+        p += blk
+    }
+    if vals.len() == 0 { return -1.0 }
+    vs_sort_f32(mut vals)
+    vals[(vals.len() - 1) * 35 / 100]
+}
+
+/// Repairs one span `[s0, s1)` on `out` using only the high-passed band `hp` (`from_hz` upward).
+/// Every sample outside `[s0, s1)` stays bit-identical.
+priv fn vk_repair_span(mut out: Vec<f32>, hp: [f32], s0: u64, s1: u64,
+    from_hz: f32, sr: SampleRate) {
+    let n = out.len()
+    if s1 <= s0 || s1 > n { return }
+    let sr_hz = sr.hz()
+    let ctx = std.num.max(64u64, std.f64.round(0.008 * sr_hz).to_u64())
+    let fade = std.num.max(2u64, std.f64.round(0.00025 * sr_hz).to_u64())
+    let blk = std.num.max(8u64, std.f64.round(0.0005 * sr_hz).to_u64())
+    let c0 = if s0 > ctx { s0 - ctx } else { 0 }
+    let c1 = if s1 + ctx < n { s1 + ctx } else { n }
+    let local_len = c1 - c0
+    let buf: Vec<f32> = Vec.filled(local_len, 0.0)
+    for i in 0..local_len { buf[i] = hp[c0 + i] }
+    let g_start = s0 - c0
+    let g_len = s1 - s0
+
+    let fl_w = std.num.max(blk, std.f64.round(0.004 * sr_hz).to_u64())
+    let l_rms = vk_side_floor_rms(hp, if s0 > fl_w { s0 - fl_w } else { 0 }, s0, blk)
+    let r_rms = vk_side_floor_rms(hp, s1, if s1 + fl_w < n { s1 + fl_w } else { n }, blk)
+    let floor_rms = if l_rms >= 0.0 && r_rms >= 0.0 {
+        if l_rms < r_rms { l_rms } else { r_rms }
+    } else if l_rms >= 0.0 { l_rms } else if r_rms >= 0.0 { r_rms } else { 0.0 }
+
+    ar_interp_gap(mut buf, g_start, g_len, VK_AR_ORDER)
+
+    // Seeded high-passed residual noise scaled by the clean flanking floor (sum of 3 uniforms, RMS = 1).
+    let rng = 0x9E3779B97F4A7C15u64 ^ s0.wrapping_mul(0xBF58476D1CE4E5B9u64) ^ g_len
+    let nz_amp = floor_rms * VK_RES_NOISE_SCALE
+    let hp_a = sr.pole(from_hz)
+    let prev_x: f32 = 0.0; let prev_y: f32 = 0.0
+    let fd = if fade * 2 > g_len { std.num.max(1u64, g_len / 2) } else { fade }
+    for i in 0..g_len {
+        let u = rng_bipolar(mut rng) + rng_bipolar(mut rng) + rng_bipolar(mut rng)
+        let yn = hp_a * (prev_y + u - prev_x)
+        prev_x = u; prev_y = yn
+        let wi = if i < fd { 0.5 - 0.5 * std.f64.cos(std.f64.PI * (i + 1).to_f64() / (fd + 1).to_f64()) } else { 1.0 }
+        let rem = g_len - 1 - i
+        let wo = if rem < fd { 0.5 - 0.5 * std.f64.cos(std.f64.PI * (rem + 1).to_f64() / (fd + 1).to_f64()) } else { 1.0 }
+        let w = (if wi < wo { wi } else { wo }).to_f32()
+        let rep = buf[g_start + i] + yn * nz_amp
+        let idx = s0 + i
+        out[idx] = out[idx] + w * (rep - hp[idx])
+    }
+}
+
+/// Sorts and merges overlapping `ClickFix` spans produced across iterative passes.
+priv fn vk_merge_fixes(mut raw: Vec<ClickFix>) -> Vec<ClickFix> {
+    let n = raw.len()
+    if n <= 1 { return raw.clone() }
+    for i in 1..n {
+        let key = raw[i]; let j = i
+        while j > 0 && raw[j - 1].at_frame > key.at_frame { raw[j] = raw[j - 1]; j -= 1 }
+        raw[j] = key
+    }
+    let out: Vec<ClickFix> = [raw[0]]
+    for i in 1..n {
+        let cur = raw[i]
+        let li = out.len() - 1
+        let prev = out[li]
+        let p_end = prev.at_frame + prev.frames.to_u64()
+        let c_end = cur.at_frame + cur.frames.to_u64()
+        if cur.at_frame <= p_end {
+            let ne = if c_end > p_end { c_end } else { p_end }
+            out[li] = ClickFix {
+                at_frame: prev.at_frame,
+                frames: (ne - prev.at_frame).to_u32(),
+                from_hz: if cur.from_hz < prev.from_hz { cur.from_hz } else { prev.from_hz },
+                excess_db: if cur.excess_db > prev.excess_db { cur.excess_db } else { prev.excess_db },
+            }
+        } else { out.push(cur) }
+    }
+    out
+}

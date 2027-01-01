@@ -1,0 +1,170 @@
+/// Live automatable physical controls (`exc.*` indices `14..29`) for the v3 jazz horns
+/// (`trumpet`, `muted_trumpet`, `tenor_sax`, `alto_sax`).
+///
+/// Kept separate from [[HarmonicSpec]] so `HarmonicSpec` stays `<= 60` bytes (`Copy`),
+/// indices `0..14` remain unchanged, and all 15 controls carry `role: .Macro` so static
+/// patch-fitting stays focused on recipe parameters. Zero heap allocations after `describe`.
+namespace bloodsound
+
+
+/// Live physical-control state for one v3 jazz horn voice (60 bytes, `Copy`).
+@derive(Copy, Eq, Show)
+pub struct HornControl {
+    /// 14: Breath/air residual offset in dB (`[-18, 12]`).
+    pub breath_air: f32 = 0.0
+    /// 15: Lip/reed embouchure tension (`[-1, 1]`, loose/warm -> tight/focused).
+    pub embouchure: f32 = 0.0
+    /// 16: Tongue articulation hardness (`[0, 1]`, 0 = soft "doo", 0.5 = nominal, 1 = crisp "tu").
+    pub tongue_hard: f32 = 0.5
+    /// 17: Oral-cavity / vocal-tract formant vowel (`[-1, 1]`, "oo" dark -> "ee/ah" forward).
+    pub vocal_tract: f32 = 0.0
+    /// 18: Nonlinear bore wave-steepening / cuivrage (`[0, 1]`, 0.5 = nominal).
+    pub brassiness: f32 = 0.5
+    /// 19: Half-valve smear (brass) / choked squeeze (reed) (`[0, 1]`).
+    pub half_valve: f32 = 0.0
+    /// 20: Harmon mute stem position (`[0, 1]`, 0 = stem-out, 1 = stem-in).
+    pub mute_stem: f32 = 0.0
+    /// 21: Hand-over-orifice wah / bell cup (`[0, 1]`, 0 = open, 1 = cupped).
+    pub mute_cup: f32 = 0.0
+    /// 22: Physical Harmon mute cavity blend (`[0, 1]`, 1 for `.HarmonTrumpet`, else 0).
+    pub mute_mix: f32 = 0.0
+    /// 23: Vibrato rate multiplier (`[0.5, 1.8]`).
+    pub vib_rate_mul: f32 = 1.0
+    /// 24: Vibrato depth multiplier (`[0.0, 2.5]`).
+    pub vib_depth_mul: f32 = 1.0
+    /// 25: Organic vibrato irregularity (`[0.0, 1.0]`, nominal `0.45`).
+    pub vib_irreg: f32 = 0.45
+    /// 26: Flutter-tongue rolled-R depth (`[0.0, 1.0]`).
+    pub flutter: f32 = 0.0
+    /// 27: Warm breathy subtone blend (`[0.0, 1.0]`).
+    pub subtone: f32 = 0.0
+    /// 28: Live lip-bend pitch offset in cents (`[-100, 100]`).
+    pub lip_bend_cents: f32 = 0.0
+}
+
+/// Returns the nominal [[HornControl]] for `model`.
+@inline
+priv fn hc_nominal(model: HarmonicModel) -> HornControl {
+    HornControl { mute_mix: if model is .HarmonTrumpet { 1.0 } else { 0.0 } }
+}
+
+@inline
+priv fn hc_desc(key: str, label: str, lo: f32, hi: f32, nominal: f32, unit: ParamUnit) -> ParamDesc {
+    ParamDesc {
+        key: key.clone(), label: label.clone(), lo, hi, nominal,
+        scale: .Linear, unit, role: .Macro, apply: .Live, smooth_ms: 8.0,
+    }
+}
+
+/// Appends the 15 live physical-control descriptors (indices `14..29`) for a v3 horn.
+priv fn hc_describe(model: HarmonicModel, mut rows: Vec<ParamDesc>) {
+    let mm = if model is .HarmonTrumpet { 1.0 } else { 0.0 }
+    rows.push(hc_desc("breath_air", "Breath air", -18.0, 12.0, 0.0, .Db))
+    rows.push(hc_desc("embouchure", "Embouchure", -1.0, 1.0, 0.0, .Plain))
+    rows.push(hc_desc("tongue_hard", "Tongue hardness", 0.0, 1.0, 0.5, .Plain))
+    rows.push(hc_desc("vocal_tract", "Vocal tract", -1.0, 1.0, 0.0, .Plain))
+    rows.push(hc_desc("brassiness", "Brassiness", 0.0, 1.0, 0.5, .Plain))
+    rows.push(hc_desc("half_valve", "Half valve", 0.0, 1.0, 0.0, .Plain))
+    rows.push(hc_desc("mute_stem", "Mute stem", 0.0, 1.0, 0.0, .Plain))
+    rows.push(hc_desc("mute_cup", "Mute cup", 0.0, 1.0, 0.0, .Plain))
+    rows.push(hc_desc("mute_mix", "Mute mix", 0.0, 1.0, mm, .Plain))
+    rows.push(hc_desc("vib_rate_mul", "Vibrato rate x", 0.5, 1.8, 1.0, .Ratio))
+    rows.push(hc_desc("vib_depth_mul", "Vibrato depth x", 0.0, 2.5, 1.0, .Ratio))
+    rows.push(hc_desc("vib_irreg", "Vibrato irregularity", 0.0, 1.0, 0.45, .Plain))
+    rows.push(hc_desc("flutter", "Flutter tongue", 0.0, 1.0, 0.0, .Plain))
+    rows.push(hc_desc("subtone", "Subtone", 0.0, 1.0, 0.0, .Plain))
+    rows.push(hc_desc("lip_bend_cents", "Lip bend", -100.0, 100.0, 0.0, .Cents))
+}
+
+@inline
+priv fn hc_fin(x: f32, lo: f32, hi: f32, fb: f32) -> f32 {
+    if std.f32.is_finite(x) { clamp_f32(x, lo, hi) } else { fb }
+}
+
+/// Merges any present indices `14..min(v.len(), 29)` of `v` onto `base` (zero allocations),
+/// so partial `14..28` slices never silently drop live-control updates.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn hc_merge_slice(base: HornControl, model: HarmonicModel, v: [f32]) -> HornControl {
+    let n = v.len()
+    if n <= 14 { return base }
+    let mm_fb = if model is .HarmonTrumpet { 1.0 } else { 0.0 }
+    let c = base
+    if n > 14 { c.breath_air = hc_fin(v[14], -18.0, 12.0, 0.0) }
+    if n > 15 { c.embouchure = hc_fin(v[15], -1.0, 1.0, 0.0) }
+    if n > 16 { c.tongue_hard = hc_fin(v[16], 0.0, 1.0, 0.5) }
+    if n > 17 { c.vocal_tract = hc_fin(v[17], -1.0, 1.0, 0.0) }
+    if n > 18 { c.brassiness = hc_fin(v[18], 0.0, 1.0, 0.5) }
+    if n > 19 { c.half_valve = hc_fin(v[19], 0.0, 1.0, 0.0) }
+    if n > 20 { c.mute_stem = hc_fin(v[20], 0.0, 1.0, 0.0) }
+    if n > 21 { c.mute_cup = hc_fin(v[21], 0.0, 1.0, 0.0) }
+    if n > 22 { c.mute_mix = hc_fin(v[22], 0.0, 1.0, mm_fb) }
+    if n > 23 { c.vib_rate_mul = hc_fin(v[23], 0.5, 1.8, 1.0) }
+    if n > 24 { c.vib_depth_mul = hc_fin(v[24], 0.0, 2.5, 1.0) }
+    if n > 25 { c.vib_irreg = hc_fin(v[25], 0.0, 1.0, 0.45) }
+    if n > 26 { c.flutter = hc_fin(v[26], 0.0, 1.0, 0.0) }
+    if n > 27 { c.subtone = hc_fin(v[27], 0.0, 1.0, 0.0) }
+    if n > 28 { c.lip_bend_cents = hc_fin(v[28], -100.0, 100.0, 0.0) }
+    c
+}
+
+/// One-pole smooths `cur` toward `tgt` with step factor `a` in `[0, 1]`.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn hc_smooth(mut cur: HornControl, tgt: HornControl, a: f32) {
+    cur.breath_air += a * (tgt.breath_air - cur.breath_air)
+    cur.embouchure += a * (tgt.embouchure - cur.embouchure)
+    cur.tongue_hard = tgt.tongue_hard
+    cur.vocal_tract += a * (tgt.vocal_tract - cur.vocal_tract)
+    cur.brassiness += a * (tgt.brassiness - cur.brassiness)
+    cur.half_valve += a * (tgt.half_valve - cur.half_valve)
+    cur.mute_stem += a * (tgt.mute_stem - cur.mute_stem)
+    cur.mute_cup += a * (tgt.mute_cup - cur.mute_cup)
+    cur.mute_mix += a * (tgt.mute_mix - cur.mute_mix)
+    cur.vib_rate_mul += a * (tgt.vib_rate_mul - cur.vib_rate_mul)
+    cur.vib_depth_mul += a * (tgt.vib_depth_mul - cur.vib_depth_mul)
+    cur.vib_irreg += a * (tgt.vib_irreg - cur.vib_irreg)
+    cur.flutter += a * (tgt.flutter - cur.flutter)
+    cur.subtone += a * (tgt.subtone - cur.subtone)
+    cur.lip_bend_cents += a * (tgt.lip_bend_cents - cur.lip_bend_cents)
+}
+
+/// Smooth Gaussian-like log-frequency bell `1 / (1 + ((l2 - c) / bw)^2)`.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn hc_bell(l2: f32, center_l2: f32, inv_bw: f32) -> f32 {
+    let d = (l2 - center_l2) * inv_bw
+    1.0 / (1.0 + d * d)
+}
+
+/// Oral-cavity / vocal-tract formant offset in dB at `l2 = log2(hz / 60)`.
+/// `vt = -1` shapes an open/dark "oo" cavity (~460 Hz lift, ~2.2 kHz scoop);
+/// `vt = +1` shapes a forward "ee/ah" cavity (~1.9 kHz & ~3.3 kHz lift, ~480 Hz trim).
+@inline
+@budget(max_heap_allocs: 0)
+priv fn hc_vocal_tract_db(l2: f32, vt: f32) -> f32 {
+    if vt.abs() < 1.0e-4 { return 0.0 }
+    // log2(460/60)=2.94, log2(1900/60)=4.98, log2(3300/60)=5.78
+    let lo = hc_bell(l2, 2.94, 1.45)
+    let mid = hc_bell(l2, 4.98, 1.65)
+    let hi = hc_bell(l2, 5.78, 1.50)
+    if vt > 0.0 {
+        vt * (-2.8 * lo + 5.2 * mid + 3.4 * hi)
+    } else {
+        let u = -vt
+        u * (4.6 * lo - 5.5 * mid - 4.0 * hi)
+    }
+}
+
+/// Half-valve bore-leakage spectral shaping in dB at `l2 = log2(hz / 60)`.
+/// Creates the hollow, muffled, constricted resistance of a partially depressed piston valve.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn hc_half_valve_db(l2: f32, hv: f32) -> f32 {
+    if hv < 1.0e-4 { return 0.0 }
+    // log2(920/60)=3.94 hollow notch, log2(1650/60)=4.78 constricted nasal peak, plus HF damping.
+    let notch = -8.5 * hc_bell(l2, 3.94, 2.1)
+    let bump = 1.8 * hc_bell(l2, 4.78, 2.4)
+    let hf = -6.5 * std.num.max(0.0, l2 - 3.2)
+    hv * (notch + bump + hf)
+}

@@ -1,0 +1,475 @@
+/// Rate-aware dynamics effects: stereo-linked soft-knee feedforward `Comp` with sidechain HPF,
+/// and exact-latency brickwall lookahead `Limit` (monotonic-deque min + boxcar smoother).
+namespace bloodsound
+
+priv const FC_HP_Q: f32 = 0.70710678
+priv const FC_MAX_LOOKAHEAD_MS: f32 = 20.0
+
+/// Sidechain detector source for [[Comp]].
+@derive(Copy, Eq, Show)
+pub enum KeySource {
+    Internal
+    External
+}
+
+/// Configuration for [[Comp]] (32 bytes, `Copy`).
+@derive(Copy, Eq, Show)
+pub struct CompSpec {
+    pub thresh_db: f32 = -18.0
+    pub ratio: f32 = 3.0
+    pub attack_ms: f32 = 15.0
+    pub release_ms: f32 = 120.0
+    pub knee_db: f32 = 4.0
+    pub makeup_db: f32 = 0.0
+    pub hp_hz: f32 = 60.0
+    pub key: KeySource = .Internal
+}
+
+/// Rate-aware stereo-linked soft-knee feedforward compressor.
+pub struct Comp {
+    priv spec: CompSpec
+    priv rate: SampleRate
+    priv hp_l: RateBiquad
+    priv hp_r: RateBiquad
+    priv use_hp: bool
+    priv att_a: f32
+    priv rel_a: f32
+    priv slope: f32
+    priv env_gr: f32
+}
+
+priv fn fc_comp_recalc(mut c: Comp) {
+    let ratio = clamp_f32(c.spec.ratio, 1.0, 100.0)
+    c.slope = 1.0 - 1.0 / ratio
+    c.att_a = c.rate.smooth_alpha(clamp_f32(c.spec.attack_ms, 0.0, 500.0), 1)
+    c.rel_a = c.rate.smooth_alpha(clamp_f32(c.spec.release_ms, 1.0, 5000.0), 1)
+    if c.spec.hp_hz > 10.0 && std.f32.is_finite(c.spec.hp_hz) {
+        let hp = RateBiquad.highpass(c.rate, clamp_f32(c.spec.hp_hz, 10.0, 4000.0), FC_HP_Q)
+        c.hp_l.set_coeffs(hp)
+        c.hp_r.set_coeffs(hp)
+        c.use_hp = true
+    } else {
+        c.hp_l.reset()
+        c.hp_r.reset()
+        c.use_hp = false
+    }
+}
+
+pub fn Comp.new(spec: CompSpec) -> Comp {
+    let c = Comp {
+        spec
+        rate: SampleRate.studio()
+        hp_l: RateBiquad.identity()
+        hp_r: RateBiquad.identity()
+        use_hp: false
+        att_a: 0.01
+        rel_a: 0.001
+        slope: 0.0
+        env_gr: 0.0
+    }
+    fc_comp_recalc(mut c)
+    c
+}
+
+pub fn Comp.set_spec(mut c: Comp, spec: CompSpec) {
+    c.spec = spec
+    fc_comp_recalc(mut c)
+}
+
+@inline
+priv fn fc_knee_gr(in_db: f32, thresh_db: f32, knee_db: f32, slope: f32) -> f32 {
+    let over = in_db - thresh_db
+    let w = if knee_db > 0.0 && std.f32.is_finite(knee_db) { knee_db } else { 0.0 }
+    let half = 0.5 * w
+    if w > 0.0 && over > -half && over < half {
+        let t = over + half
+        slope * (t * t) / (2.0 * w)
+    } else if over >= half {
+        slope * over
+    } else {
+        0.0
+    }
+}
+
+impl Module for Comp {
+    fn prepare(mut c: Comp, spec: StreamSpec) {
+        c.rate = spec.rate
+        c.hp_l.reset()
+        c.hp_r.reset()
+        c.env_gr = 0.0
+        fc_comp_recalc(mut c)
+    }
+
+    fn reset(mut c: Comp, _seed: u64) {
+        c.hp_l.reset()
+        c.hp_r.reset()
+        c.env_gr = 0.0
+    }
+
+    fn describe(c: Comp, mut rows: Vec<ParamDesc>) {
+        rows.push(ParamDesc { key: "thresh_db", label: "Threshold", lo: -60.0, hi: 0.0, nominal: c.spec.thresh_db, scale: .Db, unit: .Db, role: .Mix })
+        rows.push(ParamDesc { key: "ratio", label: "Ratio", lo: 1.0, hi: 20.0, nominal: c.spec.ratio, scale: .Log, unit: .Ratio, role: .Mix })
+        rows.push(ParamDesc { key: "attack_ms", label: "Attack", lo: 0.1, hi: 200.0, nominal: c.spec.attack_ms, scale: .Log, unit: .Ms, role: .Mix })
+        rows.push(ParamDesc { key: "release_ms", label: "Release", lo: 10.0, hi: 2000.0, nominal: c.spec.release_ms, scale: .Log, unit: .Ms, role: .Mix })
+        rows.push(ParamDesc { key: "knee_db", label: "Knee", lo: 0.0, hi: 24.0, nominal: c.spec.knee_db, scale: .Db, unit: .Db, role: .Mix })
+        rows.push(ParamDesc { key: "makeup_db", label: "Makeup", lo: -12.0, hi: 24.0, nominal: c.spec.makeup_db, scale: .Db, unit: .Db, role: .Mix })
+        rows.push(ParamDesc { key: "hp_hz", label: "SC HPF", lo: 10.0, hi: 1000.0, nominal: c.spec.hp_hz, scale: .Log, unit: .Hz, role: .Mix })
+        let kv = if c.spec.key is .External { 1.0 } else { 0.0 }
+        rows.push(ParamDesc { key: "key", label: "Key", lo: 0.0, hi: 1.0, nominal: kv, scale: .Choice, role: .Mix, choices: "Internal|External" })
+    }
+
+    fn configure(mut c: Comp, v: [f32]) {
+        if v.len() < 8 { return }
+        let ks = if v[7] >= 0.5 { KeySource.External } else { KeySource.Internal }
+        c.set_spec(CompSpec {
+            thresh_db: v[0], ratio: v[1], attack_ms: v[2], release_ms: v[3],
+            knee_db: v[4], makeup_db: v[5], hp_hz: v[6], key: ks,
+        })
+    }
+}
+
+impl Effect for Comp {
+    @budget(max_heap_allocs: 0)
+    fn process(mut c: Comp, ctx: ProcessContext, key: StereoBlock, mut io: StereoBlock, mut m: Meter) {
+        let lo = ctx.lo
+        let hi = if ctx.hi > QUANTUM { QUANTUM } else { ctx.hi }
+        if lo >= hi { return }
+        if lo == 0 {
+            c.hp_l.flush()
+            c.hp_r.flush()
+        }
+        let ext = c.spec.key is .External
+        let thresh = clamp_f32(c.spec.thresh_db, -96.0, 24.0)
+        let knee = clamp_f32(c.spec.knee_db, 0.0, 36.0)
+        let makeup = clamp_f32(c.spec.makeup_db, -48.0, 48.0)
+        for i in lo..hi {
+            let sl = if ext { key.l[i] } else { io.l[i] }
+            let sr = if ext { key.r[i] } else { io.r[i] }
+            let hl = if c.use_hp { c.hp_l.step(sl) } else { sl }
+            let hr = if c.use_hp { c.hp_r.step(sr) } else { sr }
+            let pk = std.f32.max(hl.abs(), hr.abs())
+            let in_db = lin_to_db(pk.to_f64())
+            let target = fc_knee_gr(in_db, thresh, knee, c.slope)
+            let a = if target > c.env_gr { c.att_a } else { c.rel_a }
+            c.env_gr = c.env_gr + a * (target - c.env_gr)
+            if c.env_gr < 1.0e-6 { c.env_gr = 0.0 }
+            m.record(i, c.env_gr)
+            let g = db_to_lin(makeup - c.env_gr)
+            io.l[i] *= g
+            io.r[i] *= g
+        }
+    }
+}
+
+/// Configuration for [[Limit]] (16 bytes, `Copy`).
+@derive(Copy, Eq, Show)
+pub struct LimitSpec {
+    pub ceiling_db: f32 = -1.0
+    pub lookahead_ms: f32 = 2.0
+    pub release_ms: f32 = 60.0
+    pub drive_db: f32 = 0.0
+}
+
+/// Rate-aware stereo lookahead brickwall limiter reporting exact `latency() = rate.frames_ms(lookahead_ms)`.
+/// Uses a sliding-window minimum of width `L + 1` followed by a length-`L + 1` boxcar smoother,
+/// guaranteeing smooth gain attack and `g_out <= req_g` when each delayed peak exits.
+pub struct Limit {
+    priv spec: LimitSpec
+    priv rate: SampleRate
+    priv lat: u64
+    priv dl: RateDelay
+    priv dr: RateDelay
+    priv dq_idx: Vec<u64>
+    priv dq_val: Vec<f32>
+    priv dq_mask: u64
+    priv dq_head: u64
+    priv dq_tail: u64
+    priv ma_buf: Vec<f32>
+    priv ma_pos: u64
+    priv ma_sum: f64
+    priv seq: u64
+    priv env_g: f32
+    priv ceil_lin: f32
+    priv drive_lin: f32
+    priv rel_a: f32
+}
+
+priv fn fc_limit_recalc(mut l: Limit) {
+    l.ceil_lin = db_to_lin(clamp_f32(l.spec.ceiling_db, -60.0, 0.0))
+    l.drive_lin = db_to_lin(clamp_f32(l.spec.drive_db, -24.0, 36.0))
+    l.rel_a = l.rate.smooth_alpha(clamp_f32(l.spec.release_ms, 1.0, 2000.0), 1)
+}
+
+pub fn Limit.new(spec: LimitSpec) -> Limit {
+    let l = Limit {
+        spec
+        rate: SampleRate.studio()
+        lat: 0
+        dl: RateDelay.new()
+        dr: RateDelay.new()
+        dq_idx: []
+        dq_val: []
+        dq_mask: 0
+        dq_head: 0
+        dq_tail: 0
+        ma_buf: []
+        ma_pos: 0
+        ma_sum: 1.0
+        seq: 0
+        env_g: 1.0
+        ceil_lin: 1.0
+        drive_lin: 1.0
+        rel_a: 0.001
+    }
+    fc_limit_recalc(mut l)
+    l
+}
+
+/// Updates live limiter parameters without reallocating; `lookahead_ms` takes effect on `prepare`.
+pub fn Limit.set_spec(mut l: Limit, spec: LimitSpec) {
+    l.spec = spec
+    fc_limit_recalc(mut l)
+}
+
+impl Module for Limit {
+    fn prepare(mut l: Limit, spec: StreamSpec) {
+        l.rate = spec.rate
+        let la_ms = clamp_f32(l.spec.lookahead_ms, 0.0, FC_MAX_LOOKAHEAD_MS)
+        l.lat = spec.rate.frames_ms(la_ms)
+        let win = l.lat + 1
+        if l.lat > 0 {
+            l.dl.prepare_samples(l.lat)
+            l.dr.prepare_samples(l.lat)
+            let cap: u64 = 4
+            while cap < win + 2 { cap = cap << 1 }
+            l.dq_idx = Vec.filled(cap, 0)
+            l.dq_val = Vec.filled(cap, 1.0)
+            l.dq_mask = cap - 1
+            l.ma_buf = Vec.filled(win, 1.0)
+            l.ma_sum = win.to_f64()
+        } else {
+            l.dl.reset()
+            l.dr.reset()
+            l.dq_idx = []
+            l.dq_val = []
+            l.dq_mask = 0
+            l.ma_buf = []
+            l.ma_sum = 1.0
+        }
+        l.dq_head = 0
+        l.dq_tail = 0
+        l.ma_pos = 0
+        l.seq = 0
+        l.env_g = 1.0
+        fc_limit_recalc(mut l)
+    }
+
+    fn reset(mut l: Limit, _seed: u64) {
+        if l.lat > 0 {
+            l.dl.reset()
+            l.dr.reset()
+            for elem in mut l.ma_buf { elem = 1.0 }
+            l.ma_sum = (l.lat + 1).to_f64()
+        } else {
+            l.ma_sum = 1.0
+        }
+        l.dq_head = 0
+        l.dq_tail = 0
+        l.ma_pos = 0
+        l.seq = 0
+        l.env_g = 1.0
+    }
+
+    fn describe(l: Limit, mut rows: Vec<ParamDesc>) {
+        rows.push(ParamDesc { key: "ceiling_db", label: "Ceiling", lo: -24.0, hi: 0.0, nominal: l.spec.ceiling_db, scale: .Db, unit: .Db, role: .Mix })
+        rows.push(ParamDesc { key: "lookahead_ms", label: "Lookahead", lo: 0.0, hi: FC_MAX_LOOKAHEAD_MS, nominal: l.spec.lookahead_ms, scale: .Linear, unit: .Ms, role: .Mix, apply: .Rebuild })
+        rows.push(ParamDesc { key: "release_ms", label: "Release", lo: 5.0, hi: 1000.0, nominal: l.spec.release_ms, scale: .Log, unit: .Ms, role: .Mix })
+        rows.push(ParamDesc { key: "drive_db", label: "Drive", lo: 0.0, hi: 24.0, nominal: l.spec.drive_db, scale: .Db, unit: .Db, role: .Mix })
+    }
+
+    fn configure(mut l: Limit, v: [f32]) {
+        if v.len() < 4 { return }
+        l.set_spec(LimitSpec { ceiling_db: v[0], lookahead_ms: v[1], release_ms: v[2], drive_db: v[3] })
+    }
+}
+
+@inline
+@overflow(wrap)
+priv fn fc_limit_step_gain(mut l: Limit, req_g: f32) -> f32 {
+    let win = l.lat + 1
+    let idx = l.seq
+    l.seq = idx + 1
+    let mask = l.dq_mask
+    // Pop expired front elements outside [idx - lat, idx].
+    while l.dq_head != l.dq_tail {
+        let fi = l.dq_idx[l.dq_head]
+        if idx - fi >= win {
+            l.dq_head = (l.dq_head + 1) & mask
+        } else {
+            break
+        }
+    }
+    // Maintain monotonically non-decreasing values from head to tail.
+    while l.dq_head != l.dq_tail {
+        let back = (l.dq_tail - 1) & mask
+        if l.dq_val[back] >= req_g {
+            l.dq_tail = back
+        } else {
+            break
+        }
+    }
+    l.dq_idx[l.dq_tail] = idx
+    l.dq_val[l.dq_tail] = req_g
+    l.dq_tail = (l.dq_tail + 1) & mask
+    let min_g = l.dq_val[l.dq_head]
+    // Boxcar average over `win` samples of `min_g`.
+    let old = l.ma_buf[l.ma_pos]
+    l.ma_buf[l.ma_pos] = min_g
+    l.ma_sum = l.ma_sum + min_g.to_f64() - old.to_f64()
+    l.ma_pos = if l.ma_pos + 1 >= win { 0 } else { l.ma_pos + 1 }
+    clamp_f32((l.ma_sum / win.to_f64()).to_f32(), 0.0, 1.0)
+}
+
+impl Effect for Limit {
+    @budget(max_heap_allocs: 0)
+    fn process(mut l: Limit, ctx: ProcessContext, _key: StereoBlock, mut io: StereoBlock, mut m: Meter) {
+        let lo = ctx.lo
+        let hi = if ctx.hi > QUANTUM { QUANTUM } else { ctx.hi }
+        if lo >= hi { return }
+        let ceil = l.ceil_lin
+        let drv = l.drive_lin
+        let has_la = l.lat > 0
+        for i in lo..hi {
+            let xl = io.l[i] * drv
+            let xr = io.r[i] * drv
+            let pk = std.f32.max(xl.abs(), xr.abs())
+            let req_g = if pk > ceil && pk > 0.0 { ceil / pk } else { 1.0 }
+            let (yl, yr, target_g) = if has_la {
+                l.dl.write(xl)
+                l.dr.write(xr)
+                let tg = fc_limit_step_gain(mut l, req_g)
+                (l.dl.read_int(l.lat), l.dr.read_int(l.lat), tg)
+            } else {
+                (xl, xr, req_g)
+            }
+            if target_g < l.env_g {
+                l.env_g = target_g
+            } else {
+                l.env_g = l.env_g + l.rel_a * (target_g - l.env_g)
+                if l.env_g > 0.999999 { l.env_g = 1.0 }
+            }
+            let g = l.env_g
+            let out_pk = std.f32.max(yl.abs(), yr.abs()) * g
+            let gf = if out_pk > ceil && out_pk > 0.0 { g * (ceil / out_pk) } else { g }
+            let gr_db = if gf < 0.999999 { -lin_to_db(gf.to_f64()) } else { 0.0 }
+            m.record(i, gr_db)
+            io.l[i] = yl * gf
+            io.r[i] = yr * gf
+        }
+    }
+
+    fn latency(l: Limit) -> u32 { l.lat.to_u32() }
+}
+
+
+test "dsp.fx_dynamics: Comp and Limit GrTrace transient capture, release, ceiling, and latency" {
+    assert std.mem.size_of<CompSpec>() <= 64
+    assert std.mem.size_of<LimitSpec>() <= 64
+
+    let rate = SampleRate.studio()
+    let spec = StreamSpec { rate, taps: .Meter, trace_s: 1.0 }
+    let comp = Slot.new(Comp.new(CompSpec {
+        thresh_db: -18.0, ratio: 6.0, attack_ms: 0.5, release_ms: 35.0, knee_db: 2.0, hp_hz: 40.0,
+    }))
+    comp.prepare(spec)
+    let lim = Slot.new(Limit.new(LimitSpec {
+        ceiling_db: -3.0, lookahead_ms: 2.0, release_ms: 30.0, drive_db: 9.0,
+    }))
+    lim.prepare(spec)
+    assert lim.latency() == rate.frames_ms(2.0).to_u32()
+
+    let key = StereoBlock {}
+    let io_c = StereoBlock {}
+    let io_l = StereoBlock {}
+    let m = Meter {}
+    let hit_frame = rate.frames_ms(20.0)
+    let burst_len = rate.frames_ms(4.0)
+    let total_q = rate.frames_ms(300.0) / 64
+    let lim_peak: f32 = 0.0
+    let w = std.f64.TAU * 1000.0 / rate.hz()
+    for q in 0..total_q {
+        let frame = q * 64
+        for i in 0..64 {
+            let f = frame + i
+            let amp = if f >= hit_frame && f < hit_frame + burst_len { 0.95 } else { 0.0 }
+            let s = (amp * std.f64.sin(w * f.to_f64())).to_f32()
+            io_c.l[i] = s
+            io_c.r[i] = s
+            io_l.l[i] = s
+            io_l.r[i] = s
+        }
+        let ctx = ProcessContext { frame, lo: 0, hi: 64 }
+        comp.process(ctx, key, mut io_c, mut m)
+        lim.process(ctx, key, mut io_l, mut m)
+        for i in 0..64 {
+            let p = std.f32.max(io_l.l[i].abs(), io_l.r[i].abs())
+            if p > lim_peak { lim_peak = p }
+        }
+    }
+    let hit = HitStamp { asked: hit_frame, contact: hit_frame, key: 60u8, vel: 1.0 }
+    let rc = comp.report("comp")
+    let c_hit = rc.gr.over(hit, 0.0, 5.0)
+    let c_rel = rc.gr.over(hit, 150.0, 250.0)
+    assert c_hit > 6.0
+    assert c_rel < 0.5
+
+    let rl = lim.report("lim")
+    let l_hit = rl.gr.over(hit, 0.0, 5.0)
+    let l_rel = rl.gr.over(hit, 150.0, 250.0)
+    assert l_hit > 8.0
+    assert l_rel < 0.5
+    assert lin_to_db(lim_peak.to_f64()) <= -3.0 + 0.1
+
+    // Verify Slot aligns dry latency of Limit in LevelMatched bypass!
+    let lim_bp = Slot.new(Limit.new(LimitSpec { ceiling_db: -1.0, lookahead_ms: 2.0 }))
+    lim_bp.set_bypass(.LevelMatched)
+    lim_bp.prepare(StreamSpec { rate })
+    let lat = lim_bp.latency().to_u64()
+    let found: u64 = 999999
+    for q in 0..4 {
+        let frame = q * 64
+        io_l.clear()
+        if q == 0 { io_l.l[0] = 0.5; io_l.r[0] = 0.5 }
+        lim_bp.process(ProcessContext { frame, lo: 0, hi: 64 }, key, mut io_l, mut m)
+        for i in 0..64 {
+            if io_l.l[i] > 0.25 && found == 999999 { found = frame + i }
+        }
+    }
+    assert found == lat
+}
+
+test "dsp.fx_dynamics: Comp clears sidechain HPF state when hp_hz drops to <= 10 Hz" {
+    let rate = SampleRate.studio()
+    let sp_on = CompSpec { thresh_db: -30.0, ratio: 8.0, attack_ms: 0.1, release_ms: 5.0, hp_hz: 120.0 }
+    let sp_off = CompSpec { thresh_db: -30.0, ratio: 8.0, attack_ms: 0.1, release_ms: 5.0, hp_hz: 0.0 }
+    let c = Comp.new(sp_on)
+    c.prepare(StreamSpec { rate })
+    let key = StereoBlock {}; let m = Meter {}; let io = StereoBlock {}
+    // Charge the sidechain HPF with a steady +0.9 DC offset.
+    for q in 0..16 {
+        for i in 0..64 { io.l[i] = 0.9; io.r[i] = 0.9 }
+        c.process(ProcessContext { frame: q * 64, lo: 0, hi: 64 }, key, mut io, mut m)
+    }
+    // Disable HPF and let envelope settle on silence.
+    c.set_spec(sp_off)
+    for q in 0..64 {
+        for i in 0..64 { io.l[i] = 0.0; io.r[i] = 0.0 }
+        c.process(ProcessContext { frame: (16 + q) * 64, lo: 0, hi: 64 }, key, mut io, mut m)
+    }
+    // Re-enable HPF and process silence: stale HPF state must not trigger gain reduction.
+    c.set_spec(sp_on)
+    m.clear()
+    for i in 0..64 { io.l[i] = 0.0; io.r[i] = 0.0 }
+    c.process(ProcessContext { frame: 80 * 64, lo: 0, hi: 64 }, key, mut io, mut m)
+    for sb in 0..4 { assert m.gr_db[sb] < 1.0e-4 }
+}

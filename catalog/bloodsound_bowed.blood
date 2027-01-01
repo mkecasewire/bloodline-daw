@@ -1,0 +1,9 @@
+/// The bowed instruments of blood-sound: the settings after `BS_INSTRUMENT` and `BS_LEVEL`.
+///
+/// Keep their order and add new ones at the end: their numbers are saved in songs.
+namespace catalog
+
+/// The settings in saved order.
+pub const BS_BOWED_CONTROLS: [BloodsoundControl; 1] = [
+    BloodsoundControl { key: "exc.vib_cents", name: "Vibrato", text: "How far the pitch sways on held notes." }
+]

@@ -1,0 +1,9 @@
+/// The plucked instruments of blood-sound: the settings after `BS_INSTRUMENT` and `BS_LEVEL`.
+///
+/// Keep their order and add new ones at the end: their numbers are saved in songs.
+namespace catalog
+
+/// The settings in saved order.
+pub const BS_PLUCKED_CONTROLS: [BloodsoundControl; 1] = [
+    BloodsoundControl { key: "exc.release_ms|bass.release_ms|mandolin.release_ms", name: "Ring", text: "How long a string goes on after the key is let go." }
+]

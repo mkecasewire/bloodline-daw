@@ -1,0 +1,742 @@
+/// `WhooshSynth`: 8-voice zero-sample, zero-allocation procedural aeroacoustic synthesizer
+/// for Doppler-swept whooshes, swishes, whips, zips, swipes, and reverse-whooshes.
+///
+/// Signal chain per voice (stereo-decorrelated L/R, 16-sample / 3 kHz control sub-blocks):
+///   white + Paul-Kellet pink + leaky brown noise (`simd<f32, 4>`, mid/side decorrelated, mono-safe)
+///   -> speed-coupled vortex-shedding flutter (15-180 Hz AM) + fine cloth/granular roughness
+///   -> 4 parallel Strouhal-scaled `CytomicSvf` formants in `simd<f32, 4>` (sub-air, F1, F2, hi-air)
+///      + broadband direct air layer + optional velocity-swept quadrature tonal body
+///   -> 2-pole `CytomicSvf` HPF + speed-swept 2-pole `CytomicSvf` LPF + 3D `OnePole` air absorption
+///   -> smooth C1 asymmetric envelope + peak-centered vortex snap + 2-4 ms click-free edge fade
+///   -> 3D pass-by equal-power ILD + 0..0.46 ms fractional-sample ITD (`DelayLine`) + `DcBlocker`.
+namespace bloodsound
+
+priv const WH_VOICES: u64 = 8
+priv const WH_CTRL_STEP: u64 = 16
+priv const WH_ITD_MAX_SAMPLES: f32 = 22.0
+priv const WH_INV_SR: f32 = 1.0 / SR_F32
+priv const WH_U24_TO_F32: f32 = 1.0 / 8388608.0
+
+/// Extracts two independent bipolar `[-1, 1)` floats from one `splitmix64` step.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn wh_rng_pair(mut state: u64) -> (f32, f32) {
+    let r = splitmix64_next(mut state)
+    let lo = ((r >> 8) & 0xFFFFFF).to_f32() * WH_U24_TO_F32 - 1.0
+    let hi = ((r >> 40) & 0xFFFFFF).to_f32() * WH_U24_TO_F32 - 1.0
+    (lo, hi)
+}
+
+@inline
+@budget(max_heap_allocs: 0)
+priv fn wh_flush4(x: simd<f32, 4>) -> simd<f32, 4> {
+    let b = denorm_bias4()
+    (x + b) - b
+}
+
+@inline
+@budget(max_heap_allocs: 0)
+priv fn wh_svf_copy_coeff(src: CytomicSvf, mut dst: CytomicSvf) {
+    dst.g = src.g; dst.k = src.k
+    dst.a1 = src.a1; dst.a2 = src.a2; dst.a3 = src.a3
+}
+
+/// Computes Cytomic TPT/ZDF SVF `(a1, a2, a3)` coefficients via `fast_svf_g`.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn wh_svf_coeffs(cutoff_hz: f32, k: f32) -> (f32, f32, f32) {
+    let g = fast_svf_g(cutoff_hz, SR_F32)
+    let a1 = 1.0 / (1.0 + g * (g + k))
+    let a2 = g * a1
+    (a1, a2, g * a2)
+}
+
+@inline
+@budget(max_heap_allocs: 0)
+priv fn wh_safe_pow(x: f32, p: f32) -> f32 {
+    if x <= 1.0e-7 { 0.0 } else { fast_pow_pos(x, p) }
+}
+
+/// Evaluates `(amp_env, core_speed, traj_s)` for normalized time `t` in `[0, 1]`.
+/// Strictly C1 at `t = pp` with `amp_env(pp) == 1.0` and `core_speed(pp) == 1.0`.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn wh_eval_curve(
+    p: WhooshParams,
+    t: f32,
+    pp: f32,
+    fall_exp_eff: f32,
+    snap_eff: f32,
+    dur_s: f32,
+) -> (f32, f32, f32) {
+    let tc = clamp_f32(t, 0.0, 1.0)
+    if tc <= pp {
+        let u = tc / pp
+        let sr = clamp_f32(fast_sin01(0.25 * u), 0.0, 1.0)
+        let om = 1.0 - u
+        let core = wh_safe_pow(sr, p.rise_pow) * fast_exp(-p.rise_exp * om * om)
+        let dt_s = (pp - tc) * dur_s
+        let snap = if snap_eff > 1.0e-4 { snap_eff * fast_exp(-dt_s * dt_s * 18000.0) } else { 0.0 }
+        let env = (core + snap) / (1.0 + snap_eff)
+        (env, core, u - 1.0)
+    } else {
+        let u = (tc - pp) / (1.0 - pp)
+        let sf = clamp_f32(fast_sin01(0.25 * (1.0 - u)), 0.0, 1.0)
+        // Smooth C1 ramp: ~0 with zero slope at u=0, ~u for u >> 0.02.
+        let us = (u * u) / (u + 0.02)
+        let fast_part = wh_safe_pow(sf, p.fall_pow) * fast_exp(-fall_exp_eff * us)
+        let tail_part = wh_safe_pow(sf, p.tail_pow)
+        let core = (1.0 - p.tail_mix) * fast_part + p.tail_mix * tail_part
+        let dt_s = (tc - pp) * dur_s
+        let snap = if snap_eff > 1.0e-4 { snap_eff * fast_exp(-dt_s * dt_s * 18000.0) } else { 0.0 }
+        let env = (core + snap) / (1.0 + snap_eff)
+        (env, core, u)
+    }
+}
+
+/// Smooth raised-cosine edge fade (1.5-4 ms) guaranteeing zero click and zero bleed past `total`.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn wh_edge_fade(pos: u64, total: u64, fi: u64, fo: u64) -> f32 {
+    if pos >= total { return 0.0 }
+    let g: f32 = 1.0
+    if fi > 0 && pos < fi {
+        let u = pos.to_f32() / fi.to_f32()
+        let s = fast_sin01(0.25 * u)
+        g = s * s
+    }
+    let rem = total - 1 - pos
+    if fo > 0 && rem < fo {
+        let u = rem.to_f32() / fo.to_f32()
+        let s = fast_sin01(0.25 * u)
+        let go = s * s
+        if go < g { g = go }
+    }
+    g
+}
+
+/// One stereo aeroacoustic voice (preallocated, zero heap activity after construction).
+priv struct WhVoice {
+    priv active: bool
+    priv has_pan: bool
+    priv start_age: u64
+    priv pos: u64
+    priv total: u64
+    priv fade_in: u64
+    priv fade_out: u64
+    priv dur_s: f32
+    priv inv_len: f32
+    priv pp: f32
+    priv vel: f32
+    priv vel_gain: f32
+    priv size_shift: f32
+    priv vel_shift: f32
+    priv fall_exp_eff: f32
+    priv snap_eff: f32
+    priv tone_gain_eff: f32
+    priv pan_from: f32
+    priv pan_to: f32
+    priv mid_c: f32
+    priv side_s: f32
+    priv gw_eff: f32
+    priv pk_w: simd<f32, 4>
+    priv rng: u64
+    priv p: WhooshParams
+    // Paul-Kellet 3-pole pink `[b0, b1, b2]` + leaky brown `[b3]` per channel.
+    priv ns_l: simd<f32, 4>
+    priv ns_r: simd<f32, 4>
+    // 4 parallel Cytomic SVF formants `[sub, f1, f2, hi]` per channel (lane 0 of L is mono sub).
+    priv f_ic1_l: simd<f32, 4>
+    priv f_ic2_l: simd<f32, 4>
+    priv f_ic1_r: simd<f32, 4>
+    priv f_ic2_r: simd<f32, 4>
+    priv f_a1: simd<f32, 4>
+    priv f_a2: simd<f32, 4>
+    priv f_a3: simd<f32, 4>
+    priv f_bp_g: simd<f32, 4>
+    priv f1_k: f32
+    priv f2_k: f32
+    priv hi_k: f32
+    priv f1_q_norm: f32
+    priv f2_q_norm: f32
+    priv hi_q_norm: f32
+    // 3 kHz control-rate vortex-shedding flutter & fine roughness states.
+    priv flt_z1: f32
+    priv flt_z2: f32
+    priv rgh_z: f32
+    // Master 2-pole HPF, speed-swept 2-pole LPF, 3D air-absorption 1-pole, ITD, DC blocker.
+    priv hp_l: CytomicSvf
+    priv hp_r: CytomicSvf
+    priv lp_l: CytomicSvf
+    priv lp_r: CytomicSvf
+    priv air_l: OnePole
+    priv air_r: OnePole
+    priv itd_l: DelayLine
+    priv itd_r: DelayLine
+    priv dc_l: DcBlocker
+    priv dc_r: DcBlocker
+    // Quadrature oscillator for optional velocity-swept tonal body (sine + 2nd harmonic).
+    priv tone_s: f32
+    priv tone_c: f32
+    priv rot_s: f32
+    priv rot_c: f32
+    // Control-rate smoothed values (updated every `WH_CTRL_STEP` samples).
+    priv cur_env: f32
+    priv cur_am: f32
+    priv cur_gl: f32
+    priv cur_gr: f32
+    priv cur_dl: f32
+    priv cur_dr: f32
+    priv cur_sub_g: f32
+    priv cur_dir_g: f32
+    priv cur_tone_g: f32
+}
+
+priv fn wh_voice_new() -> WhVoice {
+    let z = std.simd.f32x4.splat(0.0)
+    WhVoice {
+        active: false, has_pan: false, start_age: 0, pos: 0, total: 0, fade_in: 96, fade_out: 144
+        dur_s: 0.4, inv_len: 0.0, pp: 0.5, vel: 0.7, vel_gain: 0.5
+        size_shift: 0.0, vel_shift: 0.0, fall_exp_eff: 1.5, snap_eff: 0.0, tone_gain_eff: 0.0
+        pan_from: 0.0, pan_to: 0.0, mid_c: 0.88, side_s: 0.47, gw_eff: 0.3, pk_w: z
+        rng: 1, p: WhooshParams {}
+        ns_l: z, ns_r: z
+        f_ic1_l: z, f_ic2_l: z, f_ic1_r: z, f_ic2_r: z
+        f_a1: z, f_a2: z, f_a3: z, f_bp_g: z
+        f1_k: 0.8, f2_k: 0.6, hi_k: 1.0
+        f1_q_norm: 1.0, f2_q_norm: 1.0, hi_q_norm: 1.0
+        flt_z1: 0.0, flt_z2: 0.0, rgh_z: 0.0
+        hp_l: CytomicSvf.new(40.0, 0.707), hp_r: CytomicSvf.new(40.0, 0.707)
+        lp_l: CytomicSvf.new(8000.0, 0.707), lp_r: CytomicSvf.new(8000.0, 0.707)
+        air_l: OnePole {}, air_r: OnePole {}
+        itd_l: DelayLine.new(64), itd_r: DelayLine.new(64)
+        dc_l: DcBlocker.new(18.0), dc_r: DcBlocker.new(18.0)
+        tone_s: 0.0, tone_c: 1.0, rot_s: 0.0, rot_c: 1.0
+        cur_env: 0.0, cur_am: 1.0, cur_gl: 0.70710678, cur_gr: 0.70710678, cur_dl: 0.0, cur_dr: 0.0
+        cur_sub_g: 0.0, cur_dir_g: 0.0, cur_tone_g: 0.0
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn wh_voice_reset(mut v: WhVoice) {
+    let z = std.simd.f32x4.splat(0.0)
+    v.active = false
+    v.pos = 0
+    v.total = 0
+    v.ns_l = z; v.ns_r = z
+    v.f_ic1_l = z; v.f_ic2_l = z; v.f_ic1_r = z; v.f_ic2_r = z
+    v.flt_z1 = 0.0; v.flt_z2 = 0.0; v.rgh_z = 0.0
+    v.hp_l = CytomicSvf {}; v.hp_r = CytomicSvf {}
+    v.lp_l = CytomicSvf {}; v.lp_r = CytomicSvf {}
+    v.air_l.reset(); v.air_r.reset()
+    v.itd_l.reset(); v.itd_r.reset()
+    v.dc_l.reset(); v.dc_r.reset()
+    v.tone_s = 0.0; v.tone_c = 1.0
+    v.cur_env = 0.0; v.cur_am = 1.0
+}
+
+/// Computes target control-rate parameters and updates SVF/OnePole coefficients at `at_pos`.
+/// Returns `(tgt_env, tgt_am, tgt_gl, tgt_gr, tgt_dl, tgt_dr)`.
+@budget(max_heap_allocs: 0)
+priv fn wh_voice_update_ctrl(mut v: WhVoice, at_pos: u64, step: u64) -> (f32, f32, f32, f32, f32, f32) {
+    let t = at_pos.to_f32() * v.inv_len
+    let (env, core, s) = wh_eval_curve(v.p, t, v.pp, v.fall_exp_eff, v.snap_eff, v.dur_s)
+    let spd = wh_safe_pow(core, v.p.sweep_pow)
+
+    // 3D pass-by geometry: closest approach `d_min` at `s = 0` (`t = peak_pos`).
+    let dm = clamp_f32(v.p.d_min, 0.2, 2.0)
+    let dist = std.f32.sqrt(s * s + dm * dm)
+    let v_rad = clamp_f32(v.p.doppler_amt * (s / dist) * (0.35 + 0.65 * core), -0.45, 0.45)
+    let doppler = 1.0 / (1.0 + v_rad)
+    let dist_norm = dm / dist
+
+    let shift = v.size_shift + v.vel_shift
+    let sub_hz = clamp_f32(fast_exp2(v.p.sub_log2 + 0.65 * v.size_shift + 0.25 * spd), 30.0, 420.0)
+    let f1_hz = clamp_f32(fast_exp2(v.p.f1_log2 + v.p.f1_sweep_oct * spd + shift) * doppler, 45.0, 16000.0)
+    let f2_hz = clamp_f32(f1_hz * fast_exp2(v.p.f2_ratio_oct), 80.0, 18500.0)
+    let hi_hz = clamp_f32(fast_exp2(v.p.hi_log2 + 0.45 * spd + 0.40 * shift) * (0.5 + 0.5 * doppler), 1200.0, 19000.0)
+    let lp_log = lerp_f32(v.p.lp_lo_log2, v.p.lp_hi_log2, spd) + v.vel_shift + 0.70 * v.size_shift
+    let lp_hz = clamp_f32(fast_exp2(lp_log), 100.0, 19800.0)
+    let air_hz = clamp_f32(lp_hz * (0.60 + 0.40 * dist_norm), 160.0, 20000.0)
+
+    let (sa1, sa2, sa3) = wh_svf_coeffs(sub_hz, 1.28205) // Q = 0.78
+    let (a11, a12, a13) = wh_svf_coeffs(f1_hz, v.f1_k)
+    let (a21, a22, a23) = wh_svf_coeffs(f2_hz, v.f2_k)
+    let (ha1, ha2, ha3) = wh_svf_coeffs(hi_hz, v.hi_k)
+    v.f_a1 = std.simd.f32x4.from_array([sa1, a11, a21, ha1])
+    v.f_a2 = std.simd.f32x4.from_array([sa2, a12, a22, ha2])
+    v.f_a3 = std.simd.f32x4.from_array([sa3, a13, a23, ha3])
+
+    let hi_gate = if v.p.hi_vel_pow > 0.01 { wh_safe_pow(core, v.p.hi_vel_pow) } else { 1.0 }
+    v.f_bp_g = std.simd.f32x4.from_array([
+        0.0,
+        v.p.f1_gain * v.f1_q_norm,
+        v.p.f2_gain * v.f2_q_norm,
+        v.p.hi_gain * v.hi_q_norm * hi_gate,
+    ])
+    v.cur_sub_g = v.p.sub_gain * (0.65 + 0.35 * v.vel)
+    v.cur_dir_g = v.p.direct_gain
+
+    v.lp_l.set_params(lp_hz, 0.707); wh_svf_copy_coeff(v.lp_l, mut v.lp_r)
+    v.air_l.set_lp(air_hz)
+    v.air_r.b0 = v.air_l.b0; v.air_r.a1 = v.air_l.a1
+
+    // Speed-coupled vortex-shedding flutter (15-180 Hz) & fine cloth roughness (3 kHz rate).
+    let dt = step.to_f32() * WH_INV_SR
+    let flt_fc = clamp_f32(v.p.flutter_hz * (0.45 + 0.95 * spd), 12.0, 320.0)
+    let af1 = 1.0 - fast_exp(-TAU_F32 * flt_fc * dt)
+    let af2 = 1.0 - fast_exp(-TAU_F32 * flt_fc * 0.25 * dt)
+    let ar = 1.0 - fast_exp(-TAU_F32 * clamp_f32(220.0 + 680.0 * spd, 180.0, 1100.0) * dt)
+    let (wf, wr) = wh_rng_pair(mut v.rng)
+    v.flt_z1 += af1 * (wf - v.flt_z1)
+    v.flt_z2 += af2 * (v.flt_z1 - v.flt_z2)
+    v.rgh_z += ar * (wr - v.rgh_z)
+    let flt_d = v.p.flutter_depth * (0.25 + 0.75 * core)
+    let rgh_d = v.p.rough_amt * (0.20 + 0.80 * core)
+    let tgt_am = clamp_f32(1.0 + flt_d * (v.flt_z1 - v.flt_z2) * 2.8 + rgh_d * v.rgh_z * 1.4, 0.12, 2.2)
+
+    if v.tone_gain_eff > 1.0e-4 {
+        let thz = clamp_f32(
+            fast_exp2(v.p.tone_log2 + v.p.tone_sweep_oct * spd + 0.5 * shift) * doppler,
+            28.0, 12000.0,
+        )
+        let ph = thz * WH_INV_SR
+        v.rot_s = fast_sin01(ph)
+        v.rot_c = fast_sin01(ph + 0.25)
+        // Renormalize quadrature oscillator once per control sub-block (zero amplitude drift).
+        let mag2 = v.tone_s * v.tone_s + v.tone_c * v.tone_c
+        let inv_m = 0.5 * (3.0 - mag2)
+        v.tone_s *= inv_m; v.tone_c *= inv_m
+        v.cur_tone_g = v.tone_gain_eff * (0.35 + 0.65 * core)
+    } else {
+        v.cur_tone_g = 0.0
+    }
+
+    if v.has_pan {
+        let pu = 0.5 * (s + 1.0)
+        let pan = clamp_f32(lerp_f32(v.pan_from, v.pan_to, pu), -1.0, 1.0)
+        let (gl, gr) = equal_power_pan(pan)
+        let dl = if pan > 0.0 { pan * WH_ITD_MAX_SAMPLES } else { 0.0 }
+        let dr = if pan < 0.0 { -pan * WH_ITD_MAX_SAMPLES } else { 0.0 }
+        (env * v.vel_gain, tgt_am, gl, gr, dl, dr)
+    } else {
+        (env * v.vel_gain, tgt_am, 0.70710678, 0.70710678, 0.0, 0.0)
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn wh_voice_start(mut v: WhVoice, move params: WhooshParams, cue: SfxCue, base_seed: u64, age: u64) {
+    wh_voice_reset(mut v)
+    let dur = if cue.dur_s > 0.015 { clamp_f32(cue.dur_s, 0.015, 8.0) } else { 0.40 }
+    let total = std.num.max(64u64, (dur.to_f64() * SR_F64 + 0.5).to_u64())
+    let pp = clamp_f32(cue.peak_pos, 0.03, 0.97)
+    let vel = clamp_f32(cue.vel, 0.02, 1.2)
+    let sz = clamp_f32(cue.size, 0.0, 1.0)
+
+    let pk_f = (total.to_f32() * pp).to_u64()
+    let tail_f = if total > pk_f { total - pk_f } else { 1 }
+    let fi = std.num.min(120u64, std.num.max(24u64, pk_f / 3))
+    let fo = std.num.min(192u64, std.num.max(24u64, tail_f / 3))
+
+    v.p = params
+    v.active = true
+    v.start_age = age
+    v.pos = 0
+    v.total = total
+    v.fade_in = std.num.min(fi, total / 2)
+    v.fade_out = std.num.min(fo, total / 2)
+    v.dur_s = dur
+    v.inv_len = if total > 1 { 1.0 / (total - 1).to_f32() } else { 0.0 }
+    v.pp = pp
+    v.vel = vel
+    v.vel_gain = v.p.out_gain * wh_safe_pow(clamp_f32(vel, 0.02, 1.0), 1.1)
+    v.size_shift = -v.p.size_oct * (sz - 0.5)
+    v.vel_shift = v.p.vel_oct * (clamp_f32(vel, 0.05, 1.0) - 0.65)
+    let is_sub = cue.sub_id >= 1
+    v.fall_exp_eff = if is_sub { clamp_f32(v.p.fall_exp * v.p.sub_fall_mul, 0.0, 44.0) } else { v.p.fall_exp }
+    v.snap_eff = v.p.snap_amt * wh_safe_pow(clamp_f32(vel, 0.05, 1.0), 1.35)
+    v.tone_gain_eff = if is_sub { v.p.tone_gain + v.p.sub_tone_add } else { v.p.tone_gain }
+    v.pan_from = clamp_f32(cue.pan_from, -1.0, 1.0)
+    v.pan_to = clamp_f32(cue.pan_to, -1.0, 1.0)
+    v.has_pan = std.f32.abs(v.pan_from) > 1.0e-4 || std.f32.abs(v.pan_to) > 1.0e-4
+
+    // Static per-voice HPF & constant-noise-power Q normalizers (`1 / sqrt(Q)`).
+    let hp_hz = clamp_f32(fast_exp2(v.p.hp_log2 + 0.45 * v.size_shift), 18.0, 3600.0)
+    v.hp_l.set_params(hp_hz, 0.707); wh_svf_copy_coeff(v.hp_l, mut v.hp_r)
+    v.f1_k = 1.0 / clamp_f32(v.p.f1_q, 0.5, 18.0)
+    v.f2_k = 1.0 / clamp_f32(v.p.f2_q, 0.5, 18.0)
+    v.hi_k = 1.0 / clamp_f32(v.p.hi_q, 0.5, 18.0)
+    v.f1_q_norm = std.f32.sqrt(v.f1_k)
+    v.f2_q_norm = std.f32.sqrt(v.f2_k)
+    v.hi_q_norm = std.f32.sqrt(v.hi_k)
+
+    // Mono-safe mid/side decorrelation: corr(L, R) = 1 - w_amt >= 0.28 when centered.
+    let w_amt = clamp_f32(v.p.stereo_width, 0.0, 0.72)
+    v.mid_c = std.f32.sqrt(1.0 - 0.5 * w_amt)
+    v.side_s = std.f32.sqrt(0.5 * w_amt)
+
+    // 3-simplex noise color weights (white + Paul-Kellet 3-pole pink + leaky brown = 1).
+    let cp = clamp_f32(v.p.noise_pink, 0.0, 1.0)
+    let cb = clamp_f32(v.p.noise_brown, 0.0, 1.0)
+    let gw = (1.0 - cp) * (1.0 - cb)
+    let gp = cp * (1.0 - cb) * 0.14
+    v.gw_eff = gw + gp * 0.1848
+    v.pk_w = std.simd.f32x4.from_array([gp, gp, gp, cb])
+
+    let tag = (cue.variant.to_u32() << 16) | cue.sub_id.to_u32()
+    v.rng = hash_event_seed(base_seed, tag, cue.seed_tag)
+    let (e0, am0, gl0, gr0, dl0, dr0) = wh_voice_update_ctrl(mut v, 0, WH_CTRL_STEP)
+    v.cur_env = e0; v.cur_am = am0; v.cur_gl = gl0; v.cur_gr = gr0; v.cur_dl = dl0; v.cur_dr = dr0
+}
+
+@budget(max_heap_allocs: 0)
+priv fn wh_voice_flush(mut v: WhVoice) {
+    v.ns_l = wh_flush4(v.ns_l); v.ns_r = wh_flush4(v.ns_r)
+    v.f_ic1_l = wh_flush4(v.f_ic1_l); v.f_ic2_l = wh_flush4(v.f_ic2_l)
+    v.f_ic1_r = wh_flush4(v.f_ic1_r); v.f_ic2_r = wh_flush4(v.f_ic2_r)
+    v.hp_l.flush_denorm(); v.hp_r.flush_denorm()
+    v.lp_l.flush_denorm(); v.lp_r.flush_denorm()
+    v.air_l.z1 = denorm_guard(v.air_l.z1); v.air_r.z1 = denorm_guard(v.air_r.z1)
+    v.flt_z1 = denorm_guard(v.flt_z1); v.flt_z2 = denorm_guard(v.flt_z2)
+    v.rgh_z = denorm_guard(v.rgh_z)
+    v.dc_l.x1 = denorm_guard(v.dc_l.x1); v.dc_l.y1 = denorm_guard(v.dc_l.y1)
+    v.dc_r.x1 = denorm_guard(v.dc_r.x1); v.dc_r.y1 = denorm_guard(v.dc_r.y1)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn wh_voice_render(mut v: WhVoice, frames: u64, mut al: [f32; 64], mut ar: [f32; 64]) {
+    if !v.active { return }
+    // Paul-Kellet 3-pole economy pink (+/-0.5 dB) + leaky brown poles/gains.
+    let pk_a = std.simd.f32x4.from_array([0.99765, 0.96300, 0.57000, 0.99100])
+    let pk_b = std.simd.f32x4.from_array([0.0990460, 0.2965164, 1.0526913, 0.1100000])
+    let pk_w = v.pk_w
+    let gw_eff = v.gw_eff
+    let mc = v.mid_c; let ss = v.side_s
+    let has_pan = v.has_pan
+    let hp_a1 = v.hp_l.a1; let hp_a2 = v.hp_l.a2; let hp_a3 = v.hp_l.a3; let hp_k = v.hp_l.k
+    let dc_r_c = v.dc_l.r
+
+    let i: u64 = 0
+    while i < frames && v.pos < v.total {
+        let rem_blk = frames - i
+        let rem_v = v.total - v.pos
+        let step = std.num.min(WH_CTRL_STEP, std.num.min(rem_blk, rem_v))
+        let (te, tam, tgl, tgr, tdl, tdr) = wh_voice_update_ctrl(mut v, v.pos + step - 1, step)
+        let inv_s = 1.0 / step.to_f32()
+        let de = (te - v.cur_env) * inv_s
+        let dam = (tam - v.cur_am) * inv_s
+        let dgl = (tgl - v.cur_gl) * inv_s
+        let dgr = (tgr - v.cur_gr) * inv_s
+        let ddl = (tdl - v.cur_dl) * inv_s
+        let ddr = (tdr - v.cur_dr) * inv_s
+        let in_edge = v.pos < v.fade_in || (v.total - v.pos) <= (v.fade_out + step)
+
+        // Hoist hot filter states into locals for register allocation.
+        let rng = v.rng
+        let ns_l = v.ns_l; let ns_r = v.ns_r
+        let ic1_l = v.f_ic1_l; let ic2_l = v.f_ic2_l
+        let ic1_r = v.f_ic1_r; let ic2_r = v.f_ic2_r
+        let fa1 = v.f_a1; let fa2 = v.f_a2; let fa3 = v.f_a3; let fbg = v.f_bp_g
+        let dir_g = v.cur_dir_g; let sub_g = v.cur_sub_g
+        let h1l = v.hp_l.ic1eq; let h2l = v.hp_l.ic2eq
+        let h1r = v.hp_r.ic1eq; let h2r = v.hp_r.ic2eq
+        let l1l = v.lp_l.ic1eq; let l2l = v.lp_l.ic2eq
+        let l1r = v.lp_r.ic1eq; let l2r = v.lp_r.ic2eq
+        let lp_a1 = v.lp_l.a1; let lp_a2 = v.lp_l.a2; let lp_a3 = v.lp_l.a3
+        let ab0 = v.air_l.b0; let aa1 = v.air_l.a1
+        let azl = v.air_l.z1; let azr = v.air_r.z1
+        let dx_l = v.dc_l.x1; let dy_l = v.dc_l.y1
+        let dx_r = v.dc_r.x1; let dy_r = v.dc_r.y1
+        let env = v.cur_env; let am = v.cur_am
+        let tg = v.cur_tone_g; let has_tone = tg > 1.0e-4
+        let ts = v.tone_s; let tc = v.tone_c; let rs = v.rot_s; let rc = v.rot_c
+        let pos = v.pos
+
+        for k in 0..step {
+            let (wm, ws) = wh_rng_pair(mut rng)
+            am += dam
+            let wl = mc * wm + ss * ws
+            let wr = mc * wm - ss * ws
+            ns_l = std.simd.f32x4.fma(ns_l, pk_a, std.simd.f32x4.splat(wl) * pk_b)
+            ns_r = std.simd.f32x4.fma(ns_r, pk_a, std.simd.f32x4.splat(wr) * pk_b)
+            let xl = (wl * gw_eff + std.simd.f32x4.reduce_add(ns_l * pk_w)) * am
+            let xr = (wr * gw_eff + std.simd.f32x4.reduce_add(ns_r * pk_w)) * am
+
+            // 4-wide SIMD Cytomic SVF formants: [sub(mono), f1, f2, hi].
+            let v0l = std.simd.f32x4.from_array([0.5 * (xl + xr), xl, xl, xl])
+            let v3l = v0l - ic2_l
+            let v1l = std.simd.f32x4.fma(fa1, ic1_l, fa2 * v3l)
+            let v2l = ic2_l + std.simd.f32x4.fma(fa2, ic1_l, fa3 * v3l)
+            ic1_l = v1l + v1l - ic1_l
+            ic2_l = v2l + v2l - ic2_l
+
+            let v3r = std.simd.f32x4.splat(xr) - ic2_r
+            let v1r = std.simd.f32x4.fma(fa1, ic1_r, fa2 * v3r)
+            let v2r = ic2_r + std.simd.f32x4.fma(fa2, ic1_r, fa3 * v3r)
+            ic1_r = v1r + v1r - ic1_r
+            ic2_r = v2r + v2r - ic2_r
+
+            let sub_y = sub_g * std.simd.f32x4.lane(v2l, 0)
+            let yl = dir_g * xl + sub_y + std.simd.f32x4.reduce_add(v1l * fbg)
+            let yr = dir_g * xr + sub_y + std.simd.f32x4.reduce_add(v1r * fbg)
+
+            // 2-pole HPF -> 2-pole LPF -> 1-pole 3D air absorption.
+            let hv3l = yl - h2l; let hv1l = hp_a1 * h1l + hp_a2 * hv3l; let hv2l = h2l + hp_a2 * h1l + hp_a3 * hv3l
+            h1l = hv1l + hv1l - h1l; h2l = hv2l + hv2l - h2l
+            let hpl = yl - hp_k * hv1l - hv2l
+
+            let hv3r = yr - h2r; let hv1r = hp_a1 * h1r + hp_a2 * hv3r; let hv2r = h2r + hp_a2 * h1r + hp_a3 * hv3r
+            h1r = hv1r + hv1r - h1r; h2r = hv2r + hv2r - h2r
+            let hpr = yr - hp_k * hv1r - hv2r
+
+            let lv3l = hpl - l2l; let lv1l = lp_a1 * l1l + lp_a2 * lv3l; let lv2l = l2l + lp_a2 * l1l + lp_a3 * lv3l
+            l1l = lv1l + lv1l - l1l; l2l = lv2l + lv2l - l2l
+            azl = ab0 * lv2l + aa1 * azl
+
+            let lv3r = hpr - l2r; let lv1r = lp_a1 * l1r + lp_a2 * lv3r; let lv2r = l2r + lp_a2 * l1r + lp_a3 * lv3r
+            l1r = lv1r + lv1r - l1r; l2r = lv2r + lv2r - l2r
+            azr = ab0 * lv2r + aa1 * azr
+
+            let ol = azl; let or_ = azr
+            if has_tone {
+                let tv = (ts + 0.36 * ts * tc) * tg
+                let ns = ts * rc + tc * rs
+                tc = tc * rc - ts * rs
+                ts = ns
+                ol += tv; or_ += tv
+            }
+
+            // DC blocker + envelope + ILD/ITD.
+            dy_l = ol - dx_l + dc_r_c * dy_l; dx_l = ol
+            dy_r = or_ - dx_r + dc_r_c * dy_r; dx_r = or_
+
+            env += de
+            let eg = if in_edge { env * wh_edge_fade(pos, v.total, v.fade_in, v.fade_out) } else { env }
+            let idx = i + k
+            if has_pan {
+                v.cur_gl += dgl; v.cur_gr += dgr
+                v.cur_dl += ddl; v.cur_dr += ddr
+                v.itd_l.push(dy_l * eg * v.cur_gl)
+                v.itd_r.push(dy_r * eg * v.cur_gr)
+                al[idx] += v.itd_l.read_linear(v.cur_dl)
+                ar[idx] += v.itd_r.read_linear(v.cur_dr)
+            } else {
+                let g = eg * 0.70710678
+                al[idx] += dy_l * g
+                ar[idx] += dy_r * g
+            }
+            pos += 1
+        }
+
+        v.rng = rng
+        v.ns_l = ns_l; v.ns_r = ns_r
+        v.f_ic1_l = ic1_l; v.f_ic2_l = ic2_l
+        v.f_ic1_r = ic1_r; v.f_ic2_r = ic2_r
+        v.hp_l.ic1eq = h1l; v.hp_l.ic2eq = h2l
+        v.hp_r.ic1eq = h1r; v.hp_r.ic2eq = h2r
+        v.lp_l.ic1eq = l1l; v.lp_l.ic2eq = l2l
+        v.lp_r.ic1eq = l1r; v.lp_r.ic2eq = l2r
+        v.air_l.z1 = azl; v.air_r.z1 = azr
+        v.dc_l.x1 = dx_l; v.dc_l.y1 = dy_l
+        v.dc_r.x1 = dx_r; v.dc_r.y1 = dy_r
+        v.cur_env = env; v.cur_am = am
+        v.tone_s = ts; v.tone_c = tc
+        v.pos = pos
+        i += step
+    }
+    wh_voice_flush(mut v)
+    if v.pos >= v.total {
+        v.active = false
+    }
+}
+
+/// 8-voice polyphonic procedural whoosh & motion-synced aeroacoustic synthesizer.
+pub struct WhooshSynth {
+    priv presets: Vec<WhooshParams>
+    priv voices: Vec<WhVoice>
+    priv active_variant: u16
+    priv base_seed: u64
+    priv age_counter: u64
+}
+
+pub fn WhooshSynth.new() -> WhooshSynth {
+    let presets: Vec<WhooshParams> = Vec.with_capacity(WH_PRESET_COUNT)
+    for i in 0..WH_PRESET_COUNT {
+        presets.push(wh_default_preset(i))
+    }
+    let voices: Vec<WhVoice> = Vec.with_capacity(WH_VOICES)
+    for _i in 0..WH_VOICES {
+        voices.push(wh_voice_new())
+    }
+    WhooshSynth {
+        presets, voices, active_variant: 0, base_seed: 1, age_counter: 0
+    }
+}
+
+/// Builds an `SfxCue` whose acoustic RMS peak lands at `peak_s` seconds.
+/// If `peak_s < dur_s * peak_pos`, clamps `frame` to 0 and adjusts `dur_s`/`peak_pos` so the
+/// peak still lands on `peak_s`.
+pub fn WhooshSynth.cue_at_peak(
+    peak_s: f32,
+    dur_s: f32,
+    peak_pos: f32,
+    variant: u16,
+    vel: f32,
+    size: f32,
+    pan_from: f32,
+    pan_to: f32,
+    seed_tag: u32,
+) -> SfxCue {
+    let d = clamp_f32(dur_s, 0.02, 8.0)
+    let pp = clamp_f32(peak_pos, 0.03, 0.97)
+    let pk = if peak_s > 0.0 { peak_s } else { 0.0 }
+    let start_s = pk - d * pp
+    if start_s >= 0.0 {
+        let frame = (start_s.to_f64() * SR_F64 + 0.5).to_u64()
+        SfxCue {
+            frame, vel: clamp_f32(vel, 0.02, 1.0), dur_s: d, peak_pos: pp
+            size: clamp_f32(size, 0.0, 1.0), pan_from, pan_to, seed_tag, variant
+        }
+    } else {
+        let tail = d * (1.0 - pp)
+        let nd = clamp_f32(pk + tail, 0.02, 8.0)
+        let npp = clamp_f32(pk / nd, 0.03, 0.97)
+        SfxCue {
+            frame: 0, vel: clamp_f32(vel, 0.02, 1.0), dur_s: nd, peak_pos: npp
+            size: clamp_f32(size, 0.0, 1.0), pan_from, pan_to, seed_tag, variant
+        }
+    }
+}
+
+/// Analytically computes the exact peak-velocity time `t_peak` and 2% settle duration of a
+/// damped harmonic oscillator (`m x'' + c x' + k x = 0`, released from rest at offset `distance`)
+/// and returns a motion-synced `SfxCue` starting at `start_s`.
+pub fn WhooshSynth.from_spring(
+    start_s: f32,
+    stiffness: f32,
+    damping: f32,
+    mass: f32,
+    distance: f32,
+    variant: u16,
+    pan_from: f32,
+    pan_to: f32,
+    seed_tag: u32,
+) -> SfxCue {
+    let m = std.num.max(mass.to_f64(), 1.0e-4)
+    let k = std.num.max(stiffness.to_f64(), 1.0e-2)
+    let c = std.num.max(damping.to_f64(), 0.0)
+    let dist = std.num.max(std.f64.abs(distance.to_f64()), 1.0e-4)
+    let w0 = std.f64.sqrt(k / m)
+    let zeta = c / (2.0 * std.f64.sqrt(k * m))
+    let gamma = zeta * w0
+    let ln50: f64 = 3.912023005428146
+    let (t_peak, t_settle, v_peak) = if zeta < 0.999 {
+        let wd = w0 * std.f64.sqrt(1.0 - zeta * zeta)
+        let tp = std.f64.atan2(wd, gamma) / wd
+        let vp = dist * w0 * std.f64.exp(-gamma * tp)
+        let ts_raw = if gamma > 1.0e-4 { ln50 / gamma } else { 4.0 * std.f64.PI / w0 }
+        let ts = std.num.min(ts_raw, 4.0 * std.f64.PI / w0)
+        (tp, ts, vp)
+    } else if zeta <= 1.001 {
+        let tp = 1.0 / w0
+        let vp = dist * w0 * std.f64.exp(-1.0)
+        (tp, 5.8335 / w0, vp)
+    } else {
+        let sd = w0 * std.f64.sqrt(zeta * zeta - 1.0)
+        let r1 = std.num.max(gamma - sd, 1.0e-4)
+        let r2 = gamma + sd
+        let tp = std.f64.ln(r2 / r1) / (r2 - r1)
+        let vp = dist * (w0 * w0 / (2.0 * sd)) * (std.f64.exp(-r1 * tp) - std.f64.exp(-r2 * tp))
+        (tp, ln50 / r1, vp)
+    }
+    let dur = clamp_f64(std.num.max(t_settle, t_peak * 1.15), 0.06, 4.0)
+    let pp = clamp_f64(t_peak / dur, 0.05, 0.90)
+    let vel = clamp_f64(0.20 + 0.80 * (v_peak / (v_peak + 6.0)), 0.15, 1.0)
+    let size = clamp_f64(0.22 + 0.24 * std.f64.ln(1.0 + m) + 0.35 * dur, 0.10, 0.95)
+    let frame = if start_s > 0.0 { (start_s.to_f64() * SR_F64 + 0.5).to_u64() } else { 0 }
+    SfxCue {
+        frame, vel: vel.to_f32(), dur_s: dur.to_f32(), peak_pos: pp.to_f32()
+        size: size.to_f32(), pan_from, pan_to, seed_tag, variant
+    }
+}
+
+@inline
+priv fn wh_preset_idx(variant: u16) -> u64 {
+    let u = variant.to_u64()
+    if u < WH_PRESET_COUNT { u } else { 0 }
+}
+
+impl FoleyModel for WhooshSynth {
+    fn create() -> Self { WhooshSynth.new() }
+
+    @budget(max_heap_allocs: 0)
+    fn reset(mut m: Self, seed: u64) {
+        m.base_seed = if seed == 0 { 1 } else { seed }
+        m.age_counter = 0
+        for v in mut m.voices {
+            wh_voice_reset(mut v)
+        }
+    }
+
+    @budget(max_heap_allocs: 0)
+    fn set_variant(mut m: Self, variant: u16) {
+        m.active_variant = wh_preset_idx(variant).to_u16()
+    }
+
+    @budget(max_heap_allocs: 0)
+    fn trigger(mut m: Self, cue: SfxCue) {
+        let vi = wh_preset_idx(cue.variant)
+        let params = m.presets[vi].clone()
+        let pick: u64 = 0
+        let best_prog: f32 = -1.0
+        let best_age: u64 = std.u64.MAX
+        for i in 0..m.voices.len() {
+            if !m.voices[i].active {
+                pick = i
+                break
+            }
+            let prog = m.voices[i].pos.to_f32() * m.voices[i].inv_len
+            if prog > best_prog || (prog == best_prog && m.voices[i].start_age < best_age) {
+                best_prog = prog
+                best_age = m.voices[i].start_age
+                pick = i
+            }
+        }
+        m.age_counter += 1
+        let age = m.age_counter
+        let seed = m.base_seed
+        wh_voice_start(mut m.voices[pick], move params, cue, seed, age)
+    }
+
+    @budget(max_heap_allocs: 0)
+    fn render_block(mut m: Self, frames: u64, mut out: [f32; 128]) {
+        let n = if frames > QUANTUM { QUANTUM } else { frames }
+        let al: [f32; 64] = [0.0; 64]
+        let ar: [f32; 64] = [0.0; 64]
+        for v in mut m.voices {
+            if v.active {
+                wh_voice_render(mut v, n, mut al, mut ar)
+            }
+        }
+        for i in 0..n {
+            out[i * 2] = al[i]
+            out[i * 2 + 1] = ar[i]
+        }
+    }
+
+    fn param_count(_m: Self) -> u64 { WH_PARAM_COUNT }
+
+    fn param_spec(m: Self, idx: u64) -> ParamSpec {
+        wh_param_spec(m.presets[wh_preset_idx(m.active_variant)], idx)
+    }
+
+    fn get_params(m: Self, mut out: Vec<f32>) {
+        wh_get_params(m.presets[wh_preset_idx(m.active_variant)], mut out)
+    }
+
+    @budget(max_heap_allocs: 0)
+    fn set_params(mut m: Self, vals: [f32]) {
+        let vi = wh_preset_idx(m.active_variant)
+        wh_set_params(mut m.presets[vi], vals)
+    }
+}

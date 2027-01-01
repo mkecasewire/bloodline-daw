@@ -1,0 +1,439 @@
+/// Embedded measured CC-BY stereo room & echo-chamber impulse responses (`MeasuredIr`),
+/// 128-frame block-floating-point `i16` base64 codec, DSP-layer rate-aware 32-tap Blackman-Harris
+/// windowed-sinc resampler, off-axis mic rotation helper, and `Room3d` / `EchoChamber` IR setters.
+/// Strictly `caps: []` and inside the `dsp` batch (no imports from `phys`/`synth`/`voice`/`verify`).
+namespace bloodsound
+
+priv const RIR_NATIVE_SR: u32 = 48000u32
+priv const RIR_BLK_FRAMES: u64 = 128
+priv const RIR_BLK_BYTES: u64 = 513
+priv const RIR_BLK_B64: u64 = 684
+priv const RIR_SINC_HALF: i64 = 16
+priv const RIR_DEFAULT_ER_SCALE: f32 = 0.55
+
+/// Embedded, direct-sound-stripped, CC-BY measured stereo impulse responses (native 48 kHz).
+@derive(Copy, Eq, Show)
+pub enum MeasuredIr {
+    /// BBC Maida Vale Studio MV5 live room (0.60 s, T30 ~0.50 s, CC BY 3.0).
+    MaidaVale5
+    /// St. Margaret's Church (NCEM), York, native stereo Rode NT1 pair (1.56 s, T30 ~1.40 s, CC BY 4.0).
+    StMargarets
+    /// York Guildhall Council Chamber (1.08 s, T30 ~0.90 s, CC BY 4.0).
+    Guildhall
+    /// Heslington Church, York, VAA Group 2 (1.60 s, T30 ~1.59 s, CC BY 4.0).
+    Heslington
+}
+
+/// All embedded measured IRs in canonical order.
+pub fn MeasuredIr.all() -> [MeasuredIr; 4] {
+    [.MaidaVale5, .StMargarets, .Guildhall, .Heslington]
+}
+
+/// Canonical CLI/config identifier for `m`.
+pub fn MeasuredIr.id(m: MeasuredIr) -> str {
+    match m {
+        .MaidaVale5 => "maida_vale_5"
+        .StMargarets => "st_margarets"
+        .Guildhall => "guildhall"
+        .Heslington => "heslington"
+    }
+}
+
+/// Parses a canonical identifier into a [[MeasuredIr]].
+pub fn MeasuredIr.from_id(s: str) -> Option<MeasuredIr> {
+    match s {
+        "maida_vale_5" => .Some(.MaidaVale5)
+        "st_margarets" => .Some(.StMargarets)
+        "guildhall" => .Some(.Guildhall)
+        "heslington" => .Some(.Heslington)
+        _ => .None
+    }
+}
+
+/// Nominal broadband T30 decay time in seconds of the prepared embedded IR.
+pub fn MeasuredIr.nominal_rt60_s(m: MeasuredIr) -> f32 {
+    match m {
+        .MaidaVale5 => 0.50
+        .StMargarets => 1.40
+        .Guildhall => 0.90
+        .Heslington => 1.59
+    }
+}
+
+/// SPDX-style license identifier for `m`.
+pub fn MeasuredIr.license(m: MeasuredIr) -> str {
+    match m {
+        .MaidaVale5 => "CC-BY-3.0"
+        .StMargarets | .Guildhall | .Heslington => "CC-BY-4.0"
+    }
+}
+
+/// Required attribution string for `m`.
+pub fn MeasuredIr.attribution(m: MeasuredIr) -> str {
+    match m {
+        .MaidaVale5 => "Kearney et al. (2022), BBC Maida Vale IR Dataset (MV5, Zenodo 10020866), University of York & BBC R&D, CC BY 3.0"
+        .StMargarets => "OpenAIR (openairlib.net), AudioLab, University of York; Jack Hallybone (St. Margaret's Church NCEM, page_id=702), CC BY 4.0"
+        .Guildhall => "OpenAIR (openairlib.net), AudioLab, University of York (York Guildhall Council Chamber, page_id=790), CC BY 4.0"
+        .Heslington => "OpenAIR (openairlib.net), AudioLab, University of York; M. Ciufo Green, M. Lovedee-Turner, Y. Gong (Heslington Church, page_id=508), CC BY 4.0"
+    }
+}
+
+/// Calibrated gain trim (dB) matching `Room3d` `StereoConvolver(normalize: true)` wet energy to the
+/// procedural 32-line `Room3dFdn` so `mix = 0` and `mix = 1` share wet-to-dry balance.
+pub fn MeasuredIr.room_gain_db(m: MeasuredIr) -> f32 {
+    match m {
+        .MaidaVale5 => -10.5
+        .StMargarets => -15.4
+        .Guildhall => -15.5
+        .Heslington => -15.4
+    }
+}
+
+/// Calibrated gain trim (dB) matching `EchoChamber` `StereoConvolver(normalize: true)` wet energy to
+/// the procedural `EchoChamber` FDN so `mix = 0` and `mix = 1` share return loudness.
+pub fn MeasuredIr.chamber_gain_db(m: MeasuredIr) -> f32 {
+    match m {
+        .MaidaVale5 => -7.4
+        .StMargarets => -11.0
+        .Guildhall => -12.0
+        .Heslington => -11.9
+    }
+}
+
+/// Intimate BBC Maida Vale MV5-inspired live studio room spec (paired with [[MeasuredIr.MaidaVale5]]).
+pub fn Room3dSpec.maida_vale() -> Room3dSpec {
+    Room3dSpec {
+        preset: .Custom
+        width_m: 10.5, depth_m: 8.2, height_m: 4.2
+        floor: SurfaceAbs { low: 0.18, mid: 0.22, high: 0.30 }, ceiling: SurfaceAbs { low: 0.20, mid: 0.28, high: 0.36 },
+        wall_left: SurfaceAbs { low: 0.22, mid: 0.30, high: 0.38 }, wall_right: SurfaceAbs { low: 0.24, mid: 0.32, high: 0.40 },
+        wall_front: SurfaceAbs { low: 0.26, mid: 0.34, high: 0.44 }, wall_back: SurfaceAbs { low: 0.22, mid: 0.28, high: 0.36 },
+        t60_low_s: 0.50, t60_mid_s: 0.42, t60_high_s: 0.34
+        diffusion: 0.88, air_absorption: 1.0, speed_of_sound: 343.0
+        er_order: 3u32, er_jitter_m: 0.18, er_gain: 0.46, late_gain: 0.78
+        late_predelay_ms: 4.0, scatter: 0.42, fdn_size: 0.58
+        chamber: .None, seed: 1962, chamber_post_mic: true, tight_hf_beam: true
+    }
+}
+
+/// Rotates a normalized source `aim` vector by horizontal `yaw_deg` and vertical `tilt_deg`
+/// for off-axis close-mic placement. Returns `aim` verbatim when both angles are `0.0`.
+pub fn rotate_off_axis(aim: Vec3, yaw_deg: f32, tilt_deg: f32) -> Vec3 {
+    let y = if std.f32.is_finite(yaw_deg) { clamp_f32(yaw_deg, -180.0, 180.0) } else { 0.0 }
+    let t = if std.f32.is_finite(tilt_deg) { clamp_f32(tilt_deg, -89.0, 89.0) } else { 0.0 }
+    if y == 0.0 && t == 0.0 { return aim }
+    let a = aim.norm()
+    let ax = a.x.to_f64(); let ay = a.y.to_f64(); let az = a.z.to_f64()
+    // World up = (0, 0, 1), fallback (1, 0, 0) for nearly vertical sources.
+    let (ux, uy, uz): (f64, f64, f64) = if az.abs() > 0.99 { (1.0, 0.0, 0.0) } else { (0.0, 0.0, 1.0) }
+    let rx0 = ay * uz - az * uy; let ry0 = az * ux - ax * uz; let rz0 = ax * uy - ay * ux
+    let rl = std.f64.sqrt(rx0 * rx0 + ry0 * ry0 + rz0 * rz0)
+    let rx = rx0 / rl; let ry = ry0 / rl; let rz = rz0 / rl
+    let vx = ry * az - rz * ay; let vy = rz * ax - rx * az; let vz = rx * ay - ry * ax
+    let yr = y.to_f64() * (std.f64.PI / 180.0)
+    let tr = t.to_f64() * (std.f64.PI / 180.0)
+    let cy = std.f64.cos(yr); let sy = std.f64.sin(yr)
+    let ct = std.f64.cos(tr); let st = std.f64.sin(tr)
+    let hx = ax * cy + rx * sy; let hy = ay * cy + ry * sy; let hz = az * cy + rz * sy
+    Vec3.new((hx * ct + vx * st).to_f32(), (hy * ct + vy * st).to_f32(), (hz * ct + vz * st).to_f32()).norm()
+}
+
+/// Encodes one 128-frame interleaved stereo block (`samples[frame_off*2 ..]`) as a 684-char base64
+/// block-floating-point `i16` string (`u8` exponent `e` with `scale = 2^-e`, `255` = silence).
+priv fn rir_encode_block(samples: [f32], frame_off: u64) -> str {
+    let raw: [u8; 513] = [0u8; 513]
+    let n = samples.len()
+    let pk: f64 = 0.0
+    for i in 0..RIR_BLK_FRAMES {
+        let base = (frame_off + i) * 2
+        let lv = if base < n && std.f32.is_finite(samples[base]) { samples[base].to_f64().abs() } else { 0.0 }
+        let rv = if base + 1 < n && std.f32.is_finite(samples[base + 1]) { samples[base + 1].to_f64().abs() } else { 0.0 }
+        let m = std.f64.max(lv, rv)
+        if m > pk { pk = m }
+    }
+    if pk < 1.0e-18 {
+        raw[0] = 255u8
+        return std.enc.base64_str(raw, .Standard)
+    }
+    let e: u8 = 0u8
+    let scale: f64 = 1.0
+    while e < 60u8 && pk <= scale * 0.5 {
+        scale *= 0.5
+        e += 1u8
+    }
+    raw[0] = e
+    let inv = 32767.0 / scale
+    for i in 0..RIR_BLK_FRAMES {
+        let base = (frame_off + i) * 2
+        let lv = if base < n && std.f32.is_finite(samples[base]) { clamp_f64(samples[base].to_f64(), -1.0, 1.0) } else { 0.0 }
+        let rv = if base + 1 < n && std.f32.is_finite(samples[base + 1]) { clamp_f64(samples[base + 1].to_f64(), -1.0, 1.0) } else { 0.0 }
+        let sl = clamp_f64(std.f64.round(lv * inv), -32767.0, 32767.0).to_i32()
+        let sr = clamp_f64(std.f64.round(rv * inv), -32767.0, 32767.0).to_i32()
+        let ul: u32 = if sl < 0 { (sl + 65536).to_u32() } else { sl.to_u32() }
+        let ur: u32 = if sr < 0 { (sr + 65536).to_u32() } else { sr.to_u32() }
+        let o = 1 + i * 4
+        raw[o] = (ul & 255u32).to_u8()
+        raw[o + 1] = ((ul >> 8u32) & 255u32).to_u8()
+        raw[o + 2] = (ur & 255u32).to_u8()
+        raw[o + 3] = ((ur >> 8u32) & 255u32).to_u8()
+    }
+    std.enc.base64_str(raw, .Standard)
+}
+
+@inline
+priv fn rir_i16_le(lo: u8, hi: u8) -> f64 {
+    let u = lo.to_u32() | (hi.to_u32() << 8u32)
+    let s: i32 = if u >= 32768u32 { u.to_i32() - 65536 } else { u.to_i32() }
+    s.to_f64()
+}
+
+/// Decodes 128-frame block-floating-point `i16` base64 rows into a native 48 kHz stereo [[AudioBuffer]].
+priv fn rir_decode_blocks(blocks: [str], frames: u64) -> AudioBuffer {
+    let out = AudioBuffer.silent(RIR_NATIVE_SR, frames)
+    let in_b: [u8; 684] = [0u8; 684]
+    let raw: [u8; 513] = [0u8; 513]
+    for bi in 0..blocks.len() {
+        let f0 = bi * RIR_BLK_FRAMES
+        if f0 >= frames { break }
+        let s = blocks[bi]
+        if s.len() != RIR_BLK_B64 { continue }
+        for k in 0..RIR_BLK_B64 { in_b[k] = s.byte(k) }
+        let got = std.enc.base64_decode_into(in_b, .Standard, mut raw) catch { std.Malformed { .. } => 0 }
+        if got < RIR_BLK_BYTES { continue }
+        let e = raw[0]
+        if e == 255u8 { continue }
+        let rec = std.f64.pow(0.5, e.to_f64()) / 32767.0
+        let cnt = std.num.min(RIR_BLK_FRAMES, frames - f0)
+        for i in 0..cnt {
+            let o = 1 + i * 4
+            let dst = (f0 + i) * 2
+            out.samples[dst] = (rir_i16_le(raw[o], raw[o + 1]) * rec).to_f32()
+            out.samples[dst + 1] = (rir_i16_le(raw[o + 2], raw[o + 3]) * rec).to_f32()
+        }
+    }
+    out
+}
+
+/// 4-term Blackman-Harris window (-92 dB sidelobes) for `u` in `[-1, 1]`.
+@inline
+priv fn rir_bh4(u: f64) -> f64 {
+    let p = std.f64.PI * (u + 1.0)
+    0.35875 - 0.48829 * std.f64.cos(p) + 0.14128 * std.f64.cos(2.0 * p) - 0.01168 * std.f64.cos(3.0 * p)
+}
+
+/// Offline 32-tap Blackman-Harris windowed-sinc stereo resampler for impulse responses.
+/// Returns `src` unchanged when `src.sample_rate == dst_rate.hz_u32()`.
+priv fn rir_resample_sinc32(move src: AudioBuffer, dst_rate: SampleRate) -> AudioBuffer {
+    let dst_sr_u = dst_rate.hz_u32()
+    if src.sample_rate == dst_sr_u || src.frames() == 0 { return src }
+    let src_sr = src.sample_rate.to_f64()
+    let dst_sr = dst_rate.hz()
+    let in_f = src.frames()
+    let out_f = std.num.max(1u64, std.f64.round(in_f.to_f64() * dst_sr / src_sr).to_u64())
+    let out = AudioBuffer.silent(dst_sr_u, out_f)
+    let ratio = src_sr / dst_sr
+    let cutoff = if dst_sr < src_sr { 0.94 * (dst_sr / src_sr) } else { 0.96 }
+    let half_f = RIR_SINC_HALF.to_f64()
+    let in_i = in_f.to_i64()
+    for oi in 0..out_f {
+        let pos = oi.to_f64() * ratio
+        let center = std.f64.floor(pos).to_i64()
+        let frac = pos - center.to_f64()
+        let acc_l: f64 = 0.0; let acc_r: f64 = 0.0; let wsum: f64 = 0.0
+        let k = -RIR_SINC_HALF + 1
+        while k <= RIR_SINC_HALF {
+            let d = k.to_f64() - frac
+            let u = d / half_f
+            if u > -1.0 && u < 1.0 {
+                let x = d * cutoff
+                let sc = if x.abs() < 1.0e-9 { 1.0 } else {
+                    let px = std.f64.PI * x
+                    std.f64.sin(px) / px
+                }
+                let w = sc * rir_bh4(u)
+                wsum += w
+                let si = center + k
+                if si >= 0 && si < in_i {
+                    let su = si.to_u64() * 2
+                    acc_l += src.samples[su].to_f64() * w
+                    acc_r += src.samples[su + 1].to_f64() * w
+                }
+            }
+            k += 1
+        }
+        if wsum.abs() > 1.0e-12 {
+            let inv = 1.0 / wsum
+            out.samples[oi * 2] = (acc_l * inv).to_f32()
+            out.samples[oi * 2 + 1] = (acc_r * inv).to_f32()
+        }
+    }
+    // Pin the final few frames smoothly to exact 0.0 so sinc skirts never leave a tail step.
+    let guard = std.num.min(16u64, out_f)
+    for i in 0..guard {
+        let idx = out_f - guard + i
+        let c = std.f64.cos(0.5 * std.f64.PI * (i + 1).to_f64() / guard.to_f64())
+        let g = (c * c).to_f32()
+        out.samples[idx * 2] *= g
+        out.samples[idx * 2 + 1] *= g
+    }
+    out.samples[(out_f - 1) * 2] = 0.0
+    out.samples[(out_f - 1) * 2 + 1] = 0.0
+    out
+}
+
+/// Decodes embedded measured IR `id` and resamples it to `rate` via a 32-tap Blackman-Harris sinc.
+pub fn load_measured_ir(id: MeasuredIr, rate: SampleRate) -> AudioBuffer {
+    let raw = match id {
+        .MaidaVale5 => rir_decode_blocks(RIR_MV5_BLOCKS, RIR_MV5_FRAMES)
+        .StMargarets => rir_decode_blocks(RIR_STMARG_BLOCKS, RIR_STMARG_FRAMES)
+        .Guildhall => rir_decode_blocks(RIR_GUILD_BLOCKS, RIR_GUILD_FRAMES)
+        .Heslington => rir_decode_blocks(RIR_HESL_BLOCKS, RIR_HESL_FRAMES)
+    }
+    rir_resample_sinc32(move raw, rate)
+}
+
+priv fn rir_apply_ext_ir(mut r: Room3d, ir: AudioBuffer, mix: f32, gain_db: f32, skip_predelay: bool, er_scale: f32) -> bool {
+    let m = if std.f32.is_finite(mix) { clamp_f32(mix, 0.0, 1.0) } else { 0.0 }
+    let was_full = r.has_ext_ir && r.ext_ir_mix >= 1.0
+    if m <= 0.0 || ir.frames() == 0 {
+        if was_full { r.fdn.reset(r.spec.seed) }
+        r.has_ext_ir = false; r.ext_ir_mix = 0.0; r.ext_ir_gain = 1.0
+        r.ext_skip_pre = false; r.ext_er_scale = 1.0; r.ext_conv = StereoConvolver.new()
+        r3_sync_causal_delays(mut r); return true
+    }
+    if ir.sample_rate != r.rate.hz_u32() { return false }
+    if was_full && m < 1.0 { r.fdn.reset(r.spec.seed) }
+    r.ext_conv.prepare_buffer(ir, ConvolveSpec { block_size: 1024, normalize: true, trim_db: -110.0 })
+    let gdb = if std.f32.is_finite(gain_db) { clamp_f32(gain_db, -60.0, 24.0) } else { 0.0 }
+    let es = if std.f32.is_finite(er_scale) { clamp_f32(er_scale, 0.0, 1.5) } else { 1.0 }
+    r.ext_ir_mix = m; r.ext_ir_gain = db_to_lin(gdb); r.ext_skip_pre = skip_predelay
+    r.ext_er_scale = 1.0 - m * (1.0 - es); r.has_ext_ir = true
+    r3_sync_causal_delays(mut r); true
+}
+
+/// Blends (`mix` in `0..=1`) a runtime-supplied stereo IR in place of the FDN late field.
+/// Empty (0-frame) IR or `mix <= 0` disables it; a nonempty silent IR stays active and outputs silence.
+/// Fails with [[SoundError]] when a nonempty IR with `mix > 0` differs from the room's sample rate.
+pub fn Room3d.set_external_ir_checked(mut r: Room3d, ir: AudioBuffer, mix: f32) fails { SoundError } {
+    r.set_external_ir_options(ir, mix, 0.0, false, 1.0)?
+}
+
+/// Like [[Room3d.set_external_ir_checked]], with an output `gain_db` trim on the normalized IR.
+pub fn Room3d.set_external_ir_with(mut r: Room3d, ir: AudioBuffer, mix: f32, gain_db: f32) fails { SoundError } {
+    r.set_external_ir_options(ir, mix, gain_db, false, 1.0)?
+}
+
+/// Full-control external room IR setter: `skip_predelay` avoids double-predelay on IRs that already
+/// begin right after the direct arrival, and `er_scale` scales synthetic ER/scatter at `mix = 1`.
+pub fn Room3d.set_external_ir_options(mut r: Room3d, ir: AudioBuffer, mix: f32, gain_db: f32, skip_predelay: bool, er_scale: f32) fails { SoundError } {
+    if !rir_apply_ext_ir(mut r, ir, mix, gain_db, skip_predelay, er_scale) {
+        fail sound_err("external IR sample rate ${ir.sample_rate} Hz != room rate ${r.rate.hz_u32()} Hz")
+    }
+}
+
+/// Non-failing wrapper for [[Room3d.set_external_ir_checked]]; ignores a mismatched-rate IR without altering state.
+pub fn Room3d.set_external_ir(mut r: Room3d, ir: AudioBuffer, mix: f32) {
+    let _ = rir_apply_ext_ir(mut r, ir, mix, 0.0, false, 1.0)
+}
+
+/// Matches `Room3dFdn`'s 52 Hz rumble HPF and <160 Hz LF stereo coherence (elliptical side HPF)
+/// so spaced-pair measured IRs (such as St. Margaret's NT1) never bloat sub-120 Hz side energy.
+priv fn rir_condition_room_ir(mut ir: AudioBuffer, rate: SampleRate) {
+    let n = ir.frames()
+    if n == 0 { return }
+    let hp_m = RateBiquad.highpass(rate, 52.0, 0.707)
+    let hp_s = RateBiquad.highpass(rate, 160.0, 0.707)
+    for i in 0..n {
+        let l = ir.samples[i * 2]; let rr = ir.samples[i * 2 + 1]
+        let m = hp_m.step(0.5 * (l + rr))
+        let s = hp_s.step(0.5 * (l - rr))
+        ir.samples[i * 2] = m + s
+        ir.samples[i * 2 + 1] = m - s
+    }
+    let guard = std.num.min(rate.frames_ms(8.0), n)
+    if guard > 0 {
+        for i in 0..guard {
+            let idx = n - guard + i
+            let c = std.f64.cos(0.5 * std.f64.PI * (i + 1).to_f64() / guard.to_f64())
+            let g = (c * c).to_f32()
+            ir.samples[idx * 2] *= g; ir.samples[idx * 2 + 1] *= g
+        }
+        ir.samples[(n - 1) * 2] = 0.0; ir.samples[(n - 1) * 2 + 1] = 0.0
+    }
+}
+
+/// Compensates `StereoConvolver(normalize: true)`'s `1 / sqrt(sum(h^2))` scaling so a resampled
+/// measured IR keeps constant continuous-time in-band wet gain across sample rates (`0.0 dB` exact
+/// at 48 kHz, `+0.37 dB` at 44.1 kHz, `-3.01 dB` at 96 kHz).
+@inline
+priv fn rir_rate_comp_db(rate: SampleRate) -> f32 {
+    if rate.hz_u32() == RIR_NATIVE_SR { return 0.0 }
+    (10.0 * std.f64.log10(RIR_NATIVE_SR.to_f64() / rate.hz())).to_f32()
+}
+
+/// Loads embedded [[MeasuredIr]] `id` at the room's current sample rate with LF-coherence
+/// conditioning, rate-compensated calibrated energy matching (`id.room_gain_db() + trim_db`),
+/// no duplicate predelay, and balanced synthetic ER.
+pub fn Room3d.set_measured_ir(mut r: Room3d, id: MeasuredIr, mix: f32, trim_db: f32) {
+    let ir = load_measured_ir(id, r.rate)
+    rir_condition_room_ir(mut ir, r.rate)
+    let gdb = id.room_gain_db() + trim_db + rir_rate_comp_db(r.rate)
+    let _ = rir_apply_ext_ir(mut r, ir, mix, gdb, true, RIR_DEFAULT_ER_SCALE)
+}
+
+priv fn rir_apply_chamber_ir(mut c: EchoChamber, ir: AudioBuffer, mix: f32, gain_db: f32, skip_predelay: bool) -> bool {
+    let m = if std.f32.is_finite(mix) { clamp_f32(mix, 0.0, 1.0) } else { 0.0 }
+    let was_full = c.has_ir && c.ir_mix >= 1.0
+    if m <= 0.0 || ir.frames() == 0 {
+        if was_full { c.fdn.reset(c.spec.seed.to_u64()) }
+        c.has_ir = false; c.ir_mix = 0.0; c.ir_gain = 1.0; c.ir_skip_pre = false
+        c.ir_conv = StereoConvolver.new(); return true
+    }
+    if ir.sample_rate != c.rate.hz_u32() { return false }
+    if was_full && m < 1.0 { c.fdn.reset(c.spec.seed.to_u64()) }
+    c.ir_conv.prepare_buffer(ir, ConvolveSpec { block_size: 1024, normalize: true, trim_db: -110.0 })
+    let gdb = if std.f32.is_finite(gain_db) { clamp_f32(gain_db, -60.0, 24.0) } else { 0.0 }
+    c.ir_mix = m; c.ir_gain = db_to_lin(gdb); c.ir_skip_pre = skip_predelay; c.has_ir = true
+    true
+}
+
+/// Blends (`mix` in `0..=1`) a stereo IR in place of [[EchoChamber]]'s internal 32-line FDN,
+/// feeding the speaker-conditioned signal and blending before the pickup mic EQ and `return_db`.
+pub fn EchoChamber.set_ir_with(mut c: EchoChamber, ir: AudioBuffer, mix: f32, gain_db: f32, skip_predelay: bool) fails { SoundError } {
+    if !rir_apply_chamber_ir(mut c, ir, mix, gain_db, skip_predelay) {
+        fail sound_err("chamber IR sample rate ${ir.sample_rate} Hz != chamber rate ${c.rate.hz_u32()} Hz")
+    }
+}
+
+/// Convenience wrapper for [[EchoChamber.set_ir_with]] with `0 dB` trim and chamber predelay kept.
+pub fn EchoChamber.set_ir_checked(mut c: EchoChamber, ir: AudioBuffer, mix: f32) fails { SoundError } {
+    c.set_ir_with(ir, mix, 0.0, false)?
+}
+
+/// Sets a measured stereo IR on [[Room3d]]'s [[EchoChamber]] with `gain_db` and `skip_predelay`.
+pub fn Room3d.set_chamber_ir_with(mut r: Room3d, ir: AudioBuffer, mix: f32, gain_db: f32, skip_predelay: bool) fails { SoundError } {
+    let m = if std.f32.is_finite(mix) { clamp_f32(mix, 0.0, 1.0) } else { 0.0 }
+    if m > 0.0 && ir.frames() > 0 && ir.sample_rate != r.rate.hz_u32() {
+        fail sound_err("chamber IR sample rate ${ir.sample_rate} Hz != room rate ${r.rate.hz_u32()} Hz")
+    }
+    if !r.has_chamber {
+        if m > 0.0 && ir.frames() > 0 { fail sound_err("room has no echo chamber configured") }
+        return
+    }
+    r.chamber.set_ir_with(ir, m, gain_db, skip_predelay)?
+}
+
+/// Sets a measured stereo IR on [[Room3d]]'s [[EchoChamber]] (`0 dB` trim, chamber predelay kept).
+pub fn Room3d.set_chamber_ir_checked(mut r: Room3d, ir: AudioBuffer, mix: f32) fails { SoundError } {
+    r.set_chamber_ir_with(ir, mix, 0.0, false)?
+}
+
+/// Loads embedded [[MeasuredIr]] `id` into [[Room3d]]'s [[EchoChamber]] at the room's sample rate
+/// with rate-compensated calibrated energy matching (`id.chamber_gain_db() + trim_db`). No-op if
+/// the room has no chamber.
+pub fn Room3d.set_measured_chamber_ir(mut r: Room3d, id: MeasuredIr, mix: f32, trim_db: f32) {
+    if !r.has_chamber { return }
+    let ir = load_measured_ir(id, r.rate)
+    let gdb = id.chamber_gain_db() + trim_db + rir_rate_comp_db(r.rate)
+    let _ = rir_apply_chamber_ir(mut r.chamber, ir, mix, gdb, false)
+}

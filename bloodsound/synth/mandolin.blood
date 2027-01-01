@@ -1,0 +1,625 @@
+/// Double-course acoustic mandolin (`MandolinSpec`, `Mandolin`, `render_mandolin`).
+///
+/// Each played note strikes a unison pair of measured [[StruckModel.Mandolin]] strings detuned by
+/// 3-7 cents (default 3.8 c) and staggered by ~1.9-4.0 ms at default 2.8 ms as the plectrum crosses the course, alternating
+/// down- and up-stroke order. Touch lanes follow the plucked-string contract: `Bright` is tilt,
+/// `Pressure` is palm mute, and `Speed > 0.15` engages an alternating-pick tremolo (6-14 Hz) while
+/// the note is held.
+namespace bloodsound
+
+priv const MND_SLOTS: u64 = 8
+priv const MND_PARAMS: u64 = 6
+priv const MND_TREM_GATE: f32 = 0.15
+
+/// Declarative recipe for [[Mandolin]] (`Copy`).
+@derive(Copy, Eq, Show)
+pub struct MandolinSpec {
+    /// Unison-pair detuning in cents across the two strings of a course (clamped to `0..15`).
+    pub detune_cents: f32 = 3.8
+    /// Nominal pick stagger between the two strings of a course in ms (clamped to `0..12`).
+    pub stagger_ms: f32 = 2.8
+    /// Time in which a released note falls 60 dB at 200 Hz.
+    pub release_ms: f32 = 135.0
+    /// Spectral tilt around 500 Hz, dB per octave.
+    pub tilt_db: f32 = 0.0
+    /// Pick and body noise offset, dB.
+    pub noise_db: f32 = 0.0
+    /// Output gain, dB.
+    pub gain_db: f32 = 7.5
+    /// Omit the built-in studio room when rendering dry stems for 3D capture.
+    pub dry: bool = false
+}
+
+/// One sounding double-course slot: two paired strings plus a fast-damped overlap pair for restrikes.
+priv struct MndSlot {
+    active: bool = false
+    held: bool = false
+    sustained: bool = false
+    note: NoteRef = NoteRef { key: 0u8 }
+    base_hz: f32 = 440.0
+    vel: f32 = 0.8
+    bend: RdRamp = RdRamp {}
+    bend_ratio: f32 = 1.0
+    ratio_a: f32 = 1.0
+    ratio_b: f32 = 1.0
+    detune_a: f32 = 1.0
+    detune_b: f32 = 1.0
+    palm: RdRamp = RdRamp {}
+    bright: RdRamp = RdRamp {}
+    speed: RdRamp = RdRamp {}
+    up_stroke: bool = false
+    /// Countdown (in samples) until the second string of the course is struck; `0` means already struck.
+    wait_b: u32 = 0u32
+    pend_vel: f32 = 0.0
+    pend_pick: u64 = 0
+    pend_hz_b: f32 = 440.0
+    pend_seed: u64 = 1
+    /// Countdown (in samples) until the next tremolo restrike while `held && speed > MND_TREM_GATE`.
+    trem_wait: u32 = 0u32
+    stamp: u64 = 0
+    /// Two alternating indices (0/1) inside `Mandolin.voices[slot * 4 + ...]` for click-free restrikes.
+    cur_a: u64 = 0
+    cur_b: u64 = 0
+}
+
+/// Rate-aware, zero-allocation double-course mandolin [[Playable]].
+pub struct Mandolin {
+    priv spec: MandolinSpec
+    priv init_spec: MandolinSpec
+    priv rate: SampleRate = SampleRate.studio()
+    priv pitch: f64 = 1.0
+    priv seed: u64 = 1
+    priv clock: u64 = 0
+    priv sustain: bool = false
+    priv bank: HvBank = HvBank {}
+    priv tables: Vec<StruckTable> = []
+    priv slots: Vec<MndSlot> = []
+    /// 4 `SkVoice`s per slot: `[a0, a1, b0, b1]`.
+    priv voices: Vec<SkVoice> = []
+    priv tone: Chain
+    priv room: Chain
+    priv table: ParamTable
+    priv last_phys: [f32; 6] = [0.0; 6]
+    priv touched: bool = false
+    priv pending_sync: bool = false
+}
+
+priv fn mnd_param_descs_for(s: MandolinSpec) -> Vec<ParamDesc> {
+    [
+        ParamDesc { key: "mandolin.detune_cents", label: "Course Detune", lo: 0.0, hi: 15.0, nominal: s.detune_cents, unit: .Cents, role: .Macro },
+        ParamDesc { key: "mandolin.stagger_ms", label: "Pick Stagger", lo: 0.0, hi: 12.0, nominal: s.stagger_ms, unit: .Ms, role: .Macro },
+        ParamDesc { key: "mandolin.release_ms", label: "Release", lo: 30.0, hi: 1000.0, nominal: s.release_ms, unit: .Ms, scale: .Log },
+        ParamDesc { key: "mandolin.tilt_db", label: "Tilt", lo: -6.0, hi: 6.0, nominal: s.tilt_db, unit: .Db, scale: .Db, role: .Macro },
+        ParamDesc { key: "mandolin.noise_db", label: "Pick Noise", lo: -24.0, hi: 12.0, nominal: s.noise_db, unit: .Db, scale: .Db },
+        ParamDesc { key: "mandolin.gain_db", label: "Output Gain", lo: -36.0, hi: 12.0, nominal: s.gain_db, unit: .Db, scale: .Db, role: .Mix, smooth_ms: 15.0 },
+    ]
+}
+
+/// Returns the 6 automatable `mandolin.*` parameter descriptors for [[Mandolin]].
+pub fn mandolin_param_descs() -> Vec<ParamDesc> {
+    mnd_param_descs_for(MandolinSpec {})
+}
+
+/// Builds a new [[Mandolin]] from `spec`. Buffers are allocated by `prepare`.
+pub fn Mandolin.new(spec: MandolinSpec) -> Mandolin {
+    let tone = ChainSpec.new()
+    // Gentle body voicing: keep low G3 (196 Hz) clear, ease small-box nasal peak, leave pick snap open.
+    tone.then(.Eq(EqSpec {
+        hp_hz: 85.0, low_hz: 260.0, low_db: 1.2,
+        mid1_hz: 680.0, mid1_q: 1.0, mid1_db: -0.6,
+        mid2_hz: 2800.0, mid2_q: 0.65, mid2_db: 2.8,
+        high_hz: 6500.0, high_db: 3.0, lp_hz: 18500.0,
+    }))
+    tone.then(.Comp(CompSpec { thresh_db: -13.0, ratio: 2.0, attack_ms: 11.0, release_ms: 110.0, knee_db: 8.0, hp_hz: 120.0 }))
+    let room = ChainSpec.new()
+    if !spec.dry {
+        room.blend(.Room(RoomSpec { t60_s: 0.95, damp: 0.48, size: 0.58, predelay_ms: 5.0 }), 0.20, .DryUnity)
+    }
+    let table = ParamTable.new()
+    let rows = mnd_param_descs_for(spec)
+    let _ = table.mount("", rows.view_of()) catch { DuplicateParam { .. } => { assert false; ParamGroup {} } }
+    let last_phys: [f32; 6] = [0.0; 6]
+    let n = std.num.min(MND_PARAMS, table.len())
+    for i in 0..n { last_phys[i] = table.physical_at(i) }
+    table.clear_dirty()
+    Mandolin {
+        spec, init_spec: spec,
+        tone: Chain.from_spec(tone),
+        room: Chain.from_spec(room),
+        table, last_phys,
+    }
+}
+
+/// Retunes the mandolin by `ratio` (e.g. `2^(cents / 1200)`).
+pub fn Mandolin.set_pitch(mut m: Mandolin, ratio: f64) {
+    m.pitch = clamp_f64(ratio, 0.5, 2.0)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn mnd_sync_params(mut m: Mandolin) {
+    m.pending_sync = false
+    let n = std.num.min(MND_PARAMS, m.table.len())
+    for i in 0..n {
+        let v = m.table.physical_at(i)
+        if v == m.last_phys[i] { continue }
+        m.last_phys[i] = v
+        match i {
+            0 => m.spec.detune_cents = clamp_f32(v, 0.0, 15.0)
+            1 => m.spec.stagger_ms = clamp_f32(v, 0.0, 12.0)
+            2 => m.spec.release_ms = clamp_f32(v, 30.0, 1000.0)
+            3 => m.spec.tilt_db = clamp_f32(v, -6.0, 6.0)
+            4 => m.spec.noise_db = clamp_f32(v, -24.0, 12.0)
+            5 => m.spec.gain_db = clamp_f32(v, -36.0, 12.0)
+            _ => {}
+        }
+    }
+    m.table.clear_dirty()
+}
+
+@inline
+priv fn mnd_slot_live(m: Mandolin, si: u64) -> bool {
+    if m.slots[si].held || m.slots[si].wait_b > 0u32 { return true }
+    let base = si * 4
+    m.voices[base].live || m.voices[base + 1].live || m.voices[base + 2].live || m.voices[base + 3].live
+}
+
+@inline
+priv fn mnd_trem_frames(rate: SampleRate, speed: f32, mut seed: u64) -> u32 {
+    let u = clamp_f32((speed - MND_TREM_GATE) / (1.0 - MND_TREM_GATE), 0.0, 1.0)
+    let hz = 6.0 + 8.0 * u
+    let jit = 1.0 + 0.07 * rng_bipolar(mut seed)
+    let f = (rate.hz().to_f32() * jit / hz).to_u32()
+    if f < 64u32 { 64u32 } else { f }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn mnd_fire_pair(mut m: Mandolin, si: u64, vel_in: f32, is_trem: bool) {
+    if m.tables.is_empty() { return }
+    let base = si * 4
+    let hz = m.slots[si].base_hz
+    let midi = 69.0 + 12.0 * std.f32.log2(hz / 440.0)
+    let pick = ks_pick(m.tables, midi)
+    let up = m.slots[si].up_stroke
+    let cur_a = m.slots[si].cur_a
+    let bend_ratio = m.slots[si].bend_ratio
+    let palm = m.slots[si].palm.val
+    let bright = m.slots[si].bright.val
+    // Subtle per-key and per-stroke detune centered in 3-7 c at default spec.
+    let key_seed = hash_event_seed(0x4D4E_4431u64, 1u32, m.slots[si].note.key.to_u32())
+    let spread = clamp_f32(m.spec.detune_cents * (0.85 + 0.30 * rng_u01(mut key_seed)), 0.0, 15.0)
+    let half = 0.5 * spread
+    let d_lo = fast_exp2(-half / 1200.0)
+    let d_hi = fast_exp2(half / 1200.0)
+    let da = if up { d_hi } else { d_lo }
+    let db = if up { d_lo } else { d_hi }
+
+    let v_jit = 0.04 * rng_bipolar(mut m.seed) - (if up && is_trem { 0.05 } else { 0.0 })
+    let v_a = clamp_f32(vel_in + v_jit, 0.02, 1.0)
+    let v_b = clamp_f32(v_a * (0.90 + 0.08 * rng_u01(mut m.seed)), 0.02, 1.0)
+    let below = std.num.max(0.0, 0.80 - v_a)
+    let above = std.num.max(0.0, v_a - 0.80)
+    let tilt = m.spec.tilt_db - 5.5 * below + 4.5 * above + (if up { 0.45 } else { -0.15 })
+
+    // Fast-damp the previous string A before striking the alternate voice.
+    let prev_a = base + cur_a
+    if m.voices[prev_a].live { sk_stop(mut m.voices[prev_a], m.bank, if is_trem { 0.055 } else { 0.040 }) }
+    let next_a = 1 - cur_a
+    let va_idx = base + next_a
+    let seed_a = splitmix64_next(mut m.seed)
+    sk_strike(mut m.voices[va_idx], m.bank, m.tables[pick], SkStroke {
+        vel: v_a, seed: seed_a, hz: hz * da * bend_ratio,
+        level_db: -22.5, dyn_db: 22.0, thump_db: 0.0, noise_db: m.spec.noise_db - 0.8,
+        tilt, ring: 1.12, loose: 1.6, fixed_hit: StruckModel.Mandolin.fixed_body_hit(),
+    })
+    let ratio_a = m.voices[va_idx].ratio / bend_ratio
+    sk_touch(mut m.voices[va_idx], palm, bright)
+
+    // Pick stagger: ~1.9-4.0 ms at default 2.8 ms (1.904 ms floor at v=1.0), tighter on harder strokes.
+    let stag_ms = clamp_f32(m.spec.stagger_ms * (1.25 - 0.45 * v_a) * (0.85 + 0.30 * rng_u01(mut m.seed)), 0.0, 12.0)
+    let wait = (stag_ms * 0.001 * m.rate.hz().to_f32() + 0.5).to_u32()
+    let seed_b = splitmix64_next(mut m.seed)
+
+    m.slots[si].cur_a = next_a
+    m.slots[si].detune_a = da
+    m.slots[si].detune_b = db
+    m.slots[si].ratio_a = ratio_a
+    m.slots[si].up_stroke = !up
+    m.slots[si].pend_vel = v_b
+    m.slots[si].pend_pick = pick
+    m.slots[si].pend_hz_b = hz * db
+    m.slots[si].pend_seed = seed_b
+    if wait == 0u32 {
+        m.slots[si].wait_b = 0u32
+        mnd_fire_second(mut m, si)
+    } else {
+        m.slots[si].wait_b = wait
+    }
+    if m.slots[si].speed.val > MND_TREM_GATE {
+        m.slots[si].trem_wait = mnd_trem_frames(m.rate, m.slots[si].speed.val, mut m.seed)
+    } else {
+        m.slots[si].trem_wait = 0u32
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn mnd_fire_second(mut m: Mandolin, si: u64) {
+    if m.tables.is_empty() { return }
+    let base = si * 4
+    let cur_b = m.slots[si].cur_b
+    let pend_vel = m.slots[si].pend_vel
+    let pend_pick = m.slots[si].pend_pick
+    let pend_hz_b = m.slots[si].pend_hz_b
+    let pend_seed = m.slots[si].pend_seed
+    let bend_ratio = m.slots[si].bend_ratio
+    let palm = m.slots[si].palm.val
+    let bright = m.slots[si].bright.val
+    let prev_b = base + 2 + cur_b
+    if m.voices[prev_b].live { sk_stop(mut m.voices[prev_b], m.bank, 0.045) }
+    let next_b = 1 - cur_b
+    let vb_idx = base + 2 + next_b
+    let below = std.num.max(0.0, 0.80 - pend_vel)
+    let above = std.num.max(0.0, pend_vel - 0.80)
+    let tilt = m.spec.tilt_db - 5.5 * below + 4.5 * above
+    sk_strike(mut m.voices[vb_idx], m.bank, m.tables[pend_pick], SkStroke {
+        vel: pend_vel, seed: pend_seed, hz: pend_hz_b * bend_ratio,
+        level_db: -23.5, dyn_db: 22.0, thump_db: -2.0, noise_db: m.spec.noise_db - 2.2,
+        tilt, ring: 1.12, loose: 1.6, fixed_hit: StruckModel.Mandolin.fixed_body_hit(),
+    })
+    m.slots[si].ratio_b = m.voices[vb_idx].ratio / bend_ratio
+    m.slots[si].cur_b = next_b
+    sk_touch(mut m.voices[vb_idx], palm, bright)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn mnd_release_slot(mut m: Mandolin, si: u64) {
+    let base = si * 4
+    let t60 = 0.001 * clamp_f32(m.spec.release_ms, 30.0, 1000.0)
+    m.slots[si].wait_b = 0u32
+    m.slots[si].trem_wait = 0u32
+    for j in 0..4 {
+        if m.voices[base + j].live { sk_stop(mut m.voices[base + j], m.bank, t60) }
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn mnd_alloc_slot(m: Mandolin, note: NoteRef) -> u64 {
+    // Reuse a slot already playing the same key+channel.
+    for i in 0..MND_SLOTS {
+        if m.slots[i].active && m.slots[i].note.key == note.key && m.slots[i].note.channel == note.channel {
+            return i
+        }
+    }
+    // Otherwise pick the first silent slot.
+    for i in 0..MND_SLOTS {
+        if !mnd_slot_live(m, i) { return i }
+    }
+    // Otherwise steal the oldest released slot, falling back to the oldest overall.
+    let best: u64 = 0
+    let best_rel = false
+    for i in 0..MND_SLOTS {
+        let rel = !m.slots[i].held
+        if (rel && !best_rel) || (rel == best_rel && m.slots[i].stamp < m.slots[best].stamp) {
+            best = i
+            best_rel = rel
+        }
+    }
+    best
+}
+
+@budget(max_heap_allocs: 0)
+priv fn mnd_note_on(mut m: Mandolin, note: NoteRef, vel: f32) {
+    if m.slots.len() < MND_SLOTS || m.tables.is_empty() { return }
+    let v = clamp_f32(if std.f32.is_finite(vel) { vel } else { 0.0 }, 0.0, 1.0)
+    if v <= 0.0 { return }
+    let si = mnd_alloc_slot(m, note)
+    let hz = clamp_f32((midi_to_hz(note.key.to_f32()).to_f64() * m.pitch).to_f32(), 40.0, 0.4 * m.rate.hz().to_f32())
+    m.clock = m.clock.wrapping_add(1u64)
+    m.slots[si].active = true
+    m.slots[si].held = true
+    m.slots[si].sustained = false
+    m.slots[si].note = note
+    m.slots[si].base_hz = hz
+    m.slots[si].vel = v
+    rd_ramp_set(mut m.slots[si].bend, 0.0)
+    m.slots[si].bend_ratio = 1.0
+    rd_ramp_set(mut m.slots[si].palm, 0.0)
+    rd_ramp_set(mut m.slots[si].bright, 0.0)
+    rd_ramp_set(mut m.slots[si].speed, 0.0)
+    m.slots[si].stamp = m.clock
+    mnd_fire_pair(mut m, si, v, false)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn mnd_note_off(mut m: Mandolin, note: NoteRef) {
+    for i in 0..m.slots.len() {
+        if m.slots[i].held && m.slots[i].note.key == note.key && m.slots[i].note.channel == note.channel {
+            m.slots[i].held = false
+            m.slots[i].trem_wait = 0u32
+            if m.sustain {
+                m.slots[i].sustained = true
+            } else {
+                mnd_release_slot(mut m, i)
+            }
+        }
+    }
+}
+
+@inline
+@budget(max_heap_allocs: 0)
+priv fn mnd_ramp_aim(mut r: RdRamp, to: f32, over_ms: f32, sr: f32) -> bool {
+    let ms = if !std.f32.is_finite(over_ms) || over_ms <= 0.05 { 0.0 } else { over_ms }
+    rd_ramp_aim(mut r, to, ms, sr)
+    r.rem == 0
+}
+
+@inline
+@budget(max_heap_allocs: 0)
+priv fn mnd_ramp_step(mut r: RdRamp) -> bool {
+    if r.rem == 0 { return false }
+    let _ = rd_ramp_step_n(mut r, QUANTUM)
+    true
+}
+
+@inline
+priv fn mnd_push_touch(mut m: Mandolin, si: u64) {
+    let base = si * 4
+    let p = m.slots[si].palm.val; let b = m.slots[si].bright.val
+    for j in 0..4 { if m.voices[base + j].live { sk_touch(mut m.voices[base + j], p, b) } }
+}
+
+@inline
+priv fn mnd_set_speed(mut m: Mandolin, si: u64, was: f32, u: f32) {
+    if m.slots[si].held && u > MND_TREM_GATE && was <= MND_TREM_GATE {
+        m.slots[si].trem_wait = mnd_trem_frames(m.rate, u, mut m.seed)
+    } else if u <= MND_TREM_GATE {
+        m.slots[si].trem_wait = 0u32
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn mnd_set_bend(mut m: Mandolin, si: u64, st: f32) {
+    let br = clamp_f32(fast_exp2(st / 12.0), 0.25, 4.0)
+    m.slots[si].bend_ratio = br
+    let base = si * 4
+    let ca = base + m.slots[si].cur_a
+    let cb = base + 2 + m.slots[si].cur_b
+    if m.voices[ca].live { m.voices[ca].ratio = m.slots[si].ratio_a * br }
+    if m.voices[cb].live { m.voices[cb].ratio = m.slots[si].ratio_b * br }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn mnd_apply_touch(mut m: Mandolin, si: u64, axis: TouchAxis, u: f32, over_ms: f32) {
+    let sr = m.rate.hz_f32()
+    match axis {
+        .Bright => {
+            if mnd_ramp_aim(mut m.slots[si].bright, 2.0 * u - 1.0, over_ms, sr) {
+                mnd_push_touch(mut m, si)
+            }
+        }
+        .Pressure => {
+            if mnd_ramp_aim(mut m.slots[si].palm, u, over_ms, sr) {
+                mnd_push_touch(mut m, si)
+            }
+        }
+        .Speed => {
+            let was = m.slots[si].speed.val
+            if mnd_ramp_aim(mut m.slots[si].speed, u, over_ms, sr) {
+                mnd_set_speed(mut m, si, was, u)
+            }
+        }
+        .Place => {}
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn mnd_apply_bend(mut m: Mandolin, si: u64, semitones: f32, over_ms: f32) {
+    if !std.f32.is_finite(semitones) { return }
+    let tgt = clamp_f32(semitones, -24.0, 24.0)
+    if mnd_ramp_aim(mut m.slots[si].bend, tgt, over_ms, m.rate.hz_f32()) {
+        mnd_set_bend(mut m, si, tgt)
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn mnd_step_ramps(mut m: Mandolin) {
+    for si in 0..m.slots.len() {
+        if !m.slots[si].active { continue }
+        if mnd_ramp_step(mut m.slots[si].bend) {
+            let b = m.slots[si].bend.val
+            mnd_set_bend(mut m, si, b)
+        }
+        let dp = mnd_ramp_step(mut m.slots[si].palm)
+        let db = mnd_ramp_step(mut m.slots[si].bright)
+        if dp || db { mnd_push_touch(mut m, si) }
+        let was_sp = m.slots[si].speed.val
+        if mnd_ramp_step(mut m.slots[si].speed) {
+            let sp = m.slots[si].speed.val
+            mnd_set_speed(mut m, si, was_sp, sp)
+        }
+    }
+}
+
+@inline
+priv fn mnd_matches(m: Mandolin, si: u64, target: Option<NoteRef>) -> bool {
+    if !m.slots[si].active { return false }
+    match target {
+        .None => mnd_slot_live(m, si)
+        .Some(nr) => m.slots[si].note.key == nr.key && m.slots[si].note.channel == nr.channel
+    }
+}
+
+impl Playable for Mandolin {
+    fn prepare(mut m: Self, spec: StreamSpec) {
+        m.rate = spec.rate
+        hv_prepare(mut m.bank, spec.rate)
+        m.tables = struck_tables(.Mandolin)
+        m.slots.clear()
+        m.voices.clear()
+        for _ in 0..MND_SLOTS {
+            m.slots.push(MndSlot {})
+            for _ in 0..4 {
+                let v = SkVoice {}
+                sk_prepare(mut v)
+                m.voices.push(v)
+            }
+        }
+        m.table.prepare(spec.rate)
+        m.tone.prepare(spec)
+        m.room.prepare(spec)
+        m.reset(spec.seed)
+    }
+
+    fn reset(mut m: Self, seed: u64) {
+        if m.touched {
+            m.spec = m.init_spec
+            let n = std.num.min(MND_PARAMS, m.table.len())
+            for i in 0..n {
+                let nm = m.table.descs_view()[i].to_norm(m.table.descs_view()[i].nominal)
+                m.table.snap_idx(i, nm)
+                m.last_phys[i] = m.table.physical_at(i)
+            }
+            m.table.clear_dirty()
+            m.touched = false
+            m.pending_sync = false
+        }
+        m.seed = if seed == 0 { 1 } else { seed }
+        m.clock = 0
+        m.sustain = false
+        for i in 0..m.slots.len() { m.slots[i] = MndSlot {} }
+        for i in 0..m.voices.len() { m.voices[i].live = false }
+        m.tone.reset(seed)
+        m.room.reset(seed)
+    }
+
+    fn send(mut m: Self, g: Gesture, _frame: u64) {
+        match g {
+            .NoteOn { note, vel } => {
+                if m.touched && m.pending_sync { mnd_sync_params(mut m) }
+                mnd_note_on(mut m, note, vel.raw())
+            }
+            .NoteOff { note, .. } => mnd_note_off(mut m, note)
+            .Pedal { kind, to } => {
+                if kind is .Sustain {
+                    let down = to.raw() >= 0.5
+                    if m.sustain && !down {
+                        for i in 0..m.slots.len() {
+                            if m.slots[i].sustained && !m.slots[i].held {
+                                m.slots[i].sustained = false
+                                mnd_release_slot(mut m, i)
+                            }
+                        }
+                    }
+                    m.sustain = down
+                }
+            }
+            .Touch { note, axis, to, over_ms } => {
+                let u = clamp_f32(to.raw(), 0.0, 1.0)
+                for i in 0..m.slots.len() {
+                    if mnd_matches(m, i, note) { mnd_apply_touch(mut m, i, axis, u, over_ms) }
+                }
+            }
+            .Bend { note, semitones, over_ms } => {
+                for i in 0..m.slots.len() {
+                    if mnd_matches(m, i, note) { mnd_apply_bend(mut m, i, semitones, over_ms) }
+                }
+            }
+            .SetParam { id, to } => {
+                if m.table.aim(id, to) { m.touched = true; m.pending_sync = true }
+            }
+            .RampParam { id, to, over_ms } => {
+                if m.table.aim_over(id, to, over_ms) { m.touched = true; m.pending_sync = true }
+            }
+            .AllNotesOff => {
+                m.sustain = false
+                for i in 0..m.slots.len() {
+                    m.slots[i].held = false
+                    m.slots[i].sustained = false
+                    mnd_release_slot(mut m, i)
+                }
+            }
+            _ => {}
+        }
+    }
+
+    @budget(max_heap_allocs: 0)
+    fn run(mut m: Self, ctx: ProcessContext, mut out: StereoBlock) {
+        let hi = std.num.min(ctx.hi, QUANTUM)
+        if ctx.lo >= hi { return }
+        if ctx.lo == 0 {
+            if m.touched {
+                let changed = m.table.step_quantum()
+                if changed || m.pending_sync { mnd_sync_params(mut m) }
+            }
+            mnd_step_ramps(mut m)
+        }
+        let nslots = m.slots.len()
+        for i in ctx.lo..hi {
+            let sum_l: f32 = 0.0
+            let sum_r: f32 = 0.0
+            for si in 0..nslots {
+                if !m.slots[si].active { continue }
+                if m.slots[si].wait_b > 0u32 {
+                    m.slots[si].wait_b -= 1u32
+                    if m.slots[si].wait_b == 0u32 { mnd_fire_second(mut m, si) }
+                }
+                if m.slots[si].held && m.slots[si].trem_wait > 0u32 {
+                    m.slots[si].trem_wait -= 1u32
+                    if m.slots[si].trem_wait == 0u32 {
+                        let v = m.slots[si].vel
+                        mnd_fire_pair(mut m, si, v, true)
+                    }
+                }
+                let base = si * 4
+                let a: f32 = (if m.voices[base].live { sk_step(mut m.voices[base], m.bank) } else { 0.0 })
+                    + (if m.voices[base + 1].live { sk_step(mut m.voices[base + 1], m.bank) } else { 0.0 })
+                let b: f32 = (if m.voices[base + 2].live { sk_step(mut m.voices[base + 2], m.bank) } else { 0.0 })
+                    + (if m.voices[base + 3].live { sk_step(mut m.voices[base + 3], m.bank) } else { 0.0 })
+                // Very tight natural stereo separation of the paired strings (mono-safe).
+                sum_l += 0.56 * a + 0.44 * b
+                sum_r += 0.44 * a + 0.56 * b
+            }
+            out.l[i] = sum_l
+            out.r[i] = sum_r
+        }
+        let quiet = StereoBlock {}
+        m.tone.process(ctx, quiet, mut out)
+        m.room.process(ctx, quiet, mut out)
+        let gain = db_to_lin(m.spec.gain_db)
+        for i in ctx.lo..hi {
+            out.l[i] = out.l[i] * gain
+            out.r[i] = out.r[i] * gain
+        }
+    }
+
+    fn latency(m: Self) -> u32 { m.tone.latency() + m.room.latency() }
+    fn tail_s(m: Self) -> f32 { m.room.tail_s() + 0.001 * m.spec.release_ms + 0.05 }
+}
+
+/// Catalog metadata of the double-course mandolin.
+pub fn mandolin_entries() -> Vec<CatalogEntry> {
+    [
+        CatalogEntry {
+            id: "mandolin", label: "Mandolin", family: "Strings", cell: "Double-Course Struck",
+            flip_shift: 12,
+            blurb: "Four-course acoustic mandolin with detuned unison pairs, staggered pick attack, and Speed-driven tremolo.",
+            is_core: false, is_legacy: false,
+        },
+    ]
+}
+
+/// Renders the double-course mandolin offline across `dur_s` seconds at `spec.rate`.
+pub fn render_mandolin(tl: Timeline, dur_s: f64, spec: CatalogRenderSpec, cents: f64) -> AudioBuffer fails { SoundError } {
+    let clean_dur = if std.f64.is_finite(dur_s) && dur_s > 0.0 { dur_s } else { 0.0 }
+    let total = spec.rate.frames(clean_dur)
+    if total == 0 || total > 0x1FFF_FFFFu64 {
+        return AudioBuffer.silent(spec.rate.hz_u32(), 0)
+    }
+    let inst = Mandolin.new(MandolinSpec { dry: spec.dry })
+    let tc = if std.f64.is_finite(cents) { cents } else { 0.0 }
+    inst.set_pitch(std.f64.pow(2.0, tc / 1200.0))
+    let stream = Stream.open(move inst, StreamSpec { rate: spec.rate, taps: .Off, seed: spec.seed, trace_s: 0.0 }) catch {
+        RateError { hz } => fail sound_err("unsupported sample rate: $hz")
+    }
+    stream.set_bpm(spec.bpm)
+    stream.bounce(tl, clean_dur).audio
+}

@@ -1,0 +1,408 @@
+/// General-purpose, zero-allocation physical-modeling primitives (`namespace sounds`, `caps: []`).
+/// Shared by procedural instruments (acoustic/electric pianos) and procedural foley / motion-graphics
+/// SFX (mechanical keyboard switches, impacts, turbulent whooshes, resonant enclosures).
+namespace bloodsound
+
+priv const LN_1000_F64: f64 = 6.907755278982137
+priv const PHYS_NYQ_LIMIT: f32 = 21120.0
+
+/// Fast linear interpolation between `a` and `b`.
+@inline
+pub fn lerp_f32(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+/// Cubic Hermite smoothstep on `[edge0, edge1]`.
+@inline
+pub fn smoothstep_f32(edge0: f32, edge1: f32, x: f32) -> f32 {
+    let span = edge1 - edge0
+    if span.abs() < 1.0e-9 { return if x < edge0 { 0.0 } else { 1.0 } }
+    let t = clamp_f32((x - edge0) / span, 0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Fast zero-alloc `log2(x)` for positive `x` (returns `-60.0` for `x <= 0`).
+@inline
+pub fn fast_log2_pos(x: f32) -> f32 {
+    if !(x > 1.0e-18) { return -60.0 }
+    let bits = std.f32.to_bits(x)
+    let exp_i = ((bits >> 23u32) & 0xFFu32).to_i32() - 127i32
+    let m = std.f32.from_bits((bits & 0x007F_FFFFu32) | 0x3F80_0000u32)
+    // Minimax-ish cubic on [1, 2): exact at 1 and 2, < 0.0015 abs error.
+    let t = m - 1.0
+    let frac = t * (1.44254494 + t * (-0.67162544 + t * (0.29972688 - t * 0.07064638)))
+    exp_i.to_f32() + frac
+}
+
+/// Fast zero-alloc `x^p` for `x >= 0` (returns `0.0` for `x <= 0`).
+@inline
+pub fn fast_pow_pos(x: f32, p: f32) -> f32 {
+    if !(x > 1.0e-18) { return 0.0 }
+    fast_exp2(p * fast_log2_pos(x))
+}
+
+/// Normalized 88-key piano position `u = (midi - 21) / 87` clamped to `[0, 1]`.
+@inline
+pub fn midi_norm(midi: u8) -> f32 {
+    clamp_f32((midi.to_f32() - 21.0) / 87.0, 0.0, 1.0)
+}
+
+/// Equal-temperament frequency with a smooth Railsback stretch-tuning curve.
+/// `bass_cents` is typically negative (e.g. `-15` at A0), `treble_cents` positive (e.g. `+35` at C8).
+pub fn midi_to_hz_stretched(
+    midi: u8,
+    a4_hz: f32,
+    offset_cents: f32,
+    bass_cents: f32,
+    treble_cents: f32,
+    bass_pow: f32,
+    treble_pow: f32,
+) -> f64 {
+    let m = midi.to_f64()
+    let stretch: f64 = if m < 69.0 {
+        let d = clamp_f64((69.0 - m) / 48.0, 0.0, 1.2)
+        bass_cents.to_f64() * std.f64.pow(d, clamp_f64(bass_pow.to_f64(), 0.5, 6.0))
+    } else {
+        let d = clamp_f64((m - 69.0) / 39.0, 0.0, 1.2)
+        treble_cents.to_f64() * std.f64.pow(d, clamp_f64(treble_pow.to_f64(), 0.5, 6.0))
+    }
+    let cents = offset_cents.to_f64() + stretch
+    let base = clamp_f64(a4_hz.to_f64(), 400.0, 480.0)
+    base * std.f64.pow(2.0, (m - 69.0 + cents / 100.0) / 12.0)
+}
+
+/// Exact stiff-string partial frequency `n * f0 * sqrt(1 + B * n^2)`.
+@inline
+pub fn inharmonic_hz(f0: f64, n: u64, b: f64) -> f64 {
+    let nf = n.to_f64()
+    nf * f0 * std.f64.sqrt(1.0 + b * nf * nf)
+}
+
+/// Exact per-sample amplitude decay radius for `t60_s` seconds at `SR = 48000`.
+@inline
+pub fn t60_to_radius(t60_s: f64) -> f32 {
+    if !(t60_s > 0.0002) { return 0.0 }
+    let r = std.f64.exp(-LN_1000_F64 / (t60_s * SR_F64))
+    clamp_f64(r, 0.0, 0.9999999).to_f32()
+}
+
+/// Smooth cubic curve over `u in [0, 1]` plus one smooth sigmoid transition (e.g. wound-to-plain
+/// bass break), keeping fitted physical models low-dimensional instead of per-note lookup tables.
+@derive(Copy, Eq, Show)
+pub struct SmoothCurve {
+    pub c0: f32 = 0.0
+    pub c1: f32 = 0.0
+    pub c2: f32 = 0.0
+    pub c3: f32 = 0.0
+    pub break_u: f32 = 0.24
+    pub break_step: f32 = 0.0
+    pub break_width: f32 = 0.04
+}
+
+@inline
+pub fn SmoothCurve.eval(c: SmoothCurve, u: f32) -> f32 {
+    let x = clamp_f32(u, 0.0, 1.0)
+    let poly = c.c0 + x * (c.c1 + x * (c.c2 + x * c.c3))
+    if c.break_step == 0.0 { return poly }
+    let w = if c.break_width > 0.005 { c.break_width } else { 0.005 }
+    let z = clamp_f32((x - c.break_u) / w, -12.0, 12.0)
+    let sig = 1.0 / (1.0 + fast_exp(-z))
+    poly + c.break_step * sig
+}
+
+/// First-order DC blocker (`y[n] = x[n] - x[n-1] + r * y[n-1]`).
+@derive(Copy, Eq, Show)
+pub struct DcBlocker {
+    pub x1: f32 = 0.0
+    pub y1: f32 = 0.0
+    pub r: f32 = 0.9980
+}
+
+pub fn DcBlocker.new(cutoff_hz: f32) -> DcBlocker {
+    let fc = clamp_f32(cutoff_hz, 2.0, 120.0)
+    DcBlocker { x1: 0.0, y1: 0.0, r: fast_exp(-TAU_F32 * fc / SR_F32) }
+}
+
+@inline
+pub fn DcBlocker.reset(mut d: DcBlocker) {
+    d.x1 = 0.0
+    d.y1 = 0.0
+}
+
+@inline
+pub fn DcBlocker.step(mut d: DcBlocker, x: f32) -> f32 {
+    let y = x - d.x1 + d.r * d.y1
+    d.x1 = x
+    d.y1 = denorm_guard(y)
+    y
+}
+
+/// First-order one-pole low-pass / string-loss filter (`y = b0 * x + a1 * y1`).
+@derive(Copy, Eq, Show)
+pub struct OnePole {
+    pub b0: f32 = 1.0
+    pub a1: f32 = 0.0
+    pub z1: f32 = 0.0
+}
+
+@inline
+pub fn OnePole.set_lp(mut f: OnePole, cutoff_hz: f32) {
+    let fc = clamp_f32(cutoff_hz, 5.0, SR_F32 * 0.48)
+    let a = fast_exp(-TAU_F32 * fc / SR_F32)
+    f.a1 = a
+    f.b0 = 1.0 - a
+}
+
+@inline
+pub fn OnePole.set_loss(mut f: OnePole, gain_dc: f32, pole: f32) {
+    let p = clamp_f32(pole, 0.0, 0.98)
+    f.a1 = p
+    f.b0 = gain_dc * (1.0 - p)
+}
+
+@inline
+pub fn OnePole.reset(mut f: OnePole) {
+    f.z1 = 0.0
+}
+
+@inline
+pub fn OnePole.step(mut f: OnePole, x: f32) -> f32 {
+    let y = f.b0 * x + f.a1 * f.z1
+    f.z1 = y
+    y
+}
+
+/// Transposed Direct Form II RBJ biquad (peaking EQ, shelves, LP/HP/BP) for soundboards,
+/// cabinets, and preamp tone stacks.
+@derive(Copy, Eq, Show)
+pub struct Biquad {
+    pub b0: f32 = 1.0
+    pub b1: f32 = 0.0
+    pub b2: f32 = 0.0
+    pub a1: f32 = 0.0
+    pub a2: f32 = 0.0
+    pub z1: f32 = 0.0
+    pub z2: f32 = 0.0
+}
+
+@inline
+pub fn Biquad.reset(mut q: Biquad) {
+    q.z1 = 0.0
+    q.z2 = 0.0
+}
+
+@inline
+pub fn Biquad.flush_denorm(mut q: Biquad) {
+    q.z1 = denorm_guard(q.z1)
+    q.z2 = denorm_guard(q.z2)
+}
+
+pub fn Biquad.set_peak(mut f: Biquad, hz: f32, q_val: f32, gain_db: f32) {
+    let fc = clamp_f64(hz.to_f64(), 20.0, 20000.0)
+    let q = clamp_f64(q_val.to_f64(), 0.2, 20.0)
+    let a = std.f64.pow(10.0, clamp_f64(gain_db.to_f64(), -24.0, 24.0) / 40.0)
+    let w0 = std.f64.TAU * fc / SR_F64
+    let cw = std.f64.cos(w0)
+    let alpha = std.f64.sin(w0) / (2.0 * q)
+    let inv_a0 = 1.0 / (1.0 + alpha / a)
+    f.b0 = ((1.0 + alpha * a) * inv_a0).to_f32()
+    f.b1 = ((-2.0 * cw) * inv_a0).to_f32()
+    f.b2 = ((1.0 - alpha * a) * inv_a0).to_f32()
+    f.a1 = ((-2.0 * cw) * inv_a0).to_f32()
+    f.a2 = ((1.0 - alpha / a) * inv_a0).to_f32()
+}
+
+pub fn Biquad.set_low_shelf(mut f: Biquad, hz: f32, gain_db: f32) {
+    let fc = clamp_f64(hz.to_f64(), 20.0, 16000.0)
+    let a = std.f64.pow(10.0, clamp_f64(gain_db.to_f64(), -24.0, 24.0) / 40.0)
+    let w0 = std.f64.TAU * fc / SR_F64
+    let cw = std.f64.cos(w0)
+    let sw = std.f64.sin(w0)
+    let beta = std.f64.sqrt(a) * sw * 1.4142135623730951
+    let ap = a + 1.0
+    let am = a - 1.0
+    let inv_a0 = 1.0 / (ap + am * cw + beta)
+    f.b0 = (a * (ap - am * cw + beta) * inv_a0).to_f32()
+    f.b1 = (2.0 * a * (am - ap * cw) * inv_a0).to_f32()
+    f.b2 = (a * (ap - am * cw - beta) * inv_a0).to_f32()
+    f.a1 = (-2.0 * (am + ap * cw) * inv_a0).to_f32()
+    f.a2 = ((ap + am * cw - beta) * inv_a0).to_f32()
+}
+
+pub fn Biquad.set_high_shelf(mut f: Biquad, hz: f32, gain_db: f32) {
+    let fc = clamp_f64(hz.to_f64(), 40.0, 20000.0)
+    let a = std.f64.pow(10.0, clamp_f64(gain_db.to_f64(), -24.0, 24.0) / 40.0)
+    let w0 = std.f64.TAU * fc / SR_F64
+    let cw = std.f64.cos(w0)
+    let sw = std.f64.sin(w0)
+    let beta = std.f64.sqrt(a) * sw * 1.4142135623730951
+    let ap = a + 1.0
+    let am = a - 1.0
+    let inv_a0 = 1.0 / (ap - am * cw + beta)
+    f.b0 = (a * (ap + am * cw + beta) * inv_a0).to_f32()
+    f.b1 = (-2.0 * a * (am + ap * cw) * inv_a0).to_f32()
+    f.b2 = (a * (ap + am * cw - beta) * inv_a0).to_f32()
+    f.a1 = (2.0 * (am - ap * cw) * inv_a0).to_f32()
+    f.a2 = ((ap - am * cw - beta) * inv_a0).to_f32()
+}
+
+pub fn Biquad.set_lp(mut f: Biquad, hz: f32, q_val: f32) {
+    let fc = clamp_f64(hz.to_f64(), 20.0, 21000.0)
+    let q = clamp_f64(q_val.to_f64(), 0.3, 18.0)
+    let w0 = std.f64.TAU * fc / SR_F64
+    let cw = std.f64.cos(w0)
+    let alpha = std.f64.sin(w0) / (2.0 * q)
+    let inv_a0 = 1.0 / (1.0 + alpha)
+    let half = 0.5 * (1.0 - cw)
+    f.b0 = (half * inv_a0).to_f32()
+    f.b1 = ((1.0 - cw) * inv_a0).to_f32()
+    f.b2 = f.b0
+    f.a1 = ((-2.0 * cw) * inv_a0).to_f32()
+    f.a2 = ((1.0 - alpha) * inv_a0).to_f32()
+}
+
+pub fn Biquad.set_hp(mut f: Biquad, hz: f32, q_val: f32) {
+    let fc = clamp_f64(hz.to_f64(), 10.0, 20000.0)
+    let q = clamp_f64(q_val.to_f64(), 0.3, 18.0)
+    let w0 = std.f64.TAU * fc / SR_F64
+    let cw = std.f64.cos(w0)
+    let alpha = std.f64.sin(w0) / (2.0 * q)
+    let inv_a0 = 1.0 / (1.0 + alpha)
+    let half = 0.5 * (1.0 + cw)
+    f.b0 = (half * inv_a0).to_f32()
+    f.b1 = (-(1.0 + cw) * inv_a0).to_f32()
+    f.b2 = f.b0
+    f.a1 = ((-2.0 * cw) * inv_a0).to_f32()
+    f.a2 = ((1.0 - alpha) * inv_a0).to_f32()
+}
+
+@inline
+pub fn Biquad.step(mut f: Biquad, x: f32) -> f32 {
+    let y = f.b0 * x + f.z1
+    f.z1 = f.b1 * x - f.a1 * y + f.z2
+    f.z2 = f.b2 * x - f.a2 * y
+    y
+}
+
+/// First-order allpass (`H(z) = (a + z^-1) / (1 + a z^-1)`), used for Thiran fractional-delay tuning.
+@derive(Copy, Eq, Show)
+pub struct Allpass1 {
+    pub a: f32 = 0.0
+    pub z1: f32 = 0.0
+}
+
+@inline
+pub fn Allpass1.set_delay(mut ap: Allpass1, frac_samples: f32) {
+    // Optimal stability for frac in [0.1, 1.5]; exact DC delay = (1 - a) / (1 + a).
+    let d = clamp_f32(frac_samples, 0.05, 1.9)
+    ap.a = clamp_f32((1.0 - d) / (1.0 + d), -0.92, 0.92)
+}
+
+/// Exact phase delay (in samples) of `Allpass1` at `hz`.
+pub fn Allpass1.phase_delay(ap: Allpass1, hz: f64) -> f64 {
+    let w = std.f64.TAU * hz / SR_F64
+    let a = ap.a.to_f64()
+    if w < 1.0e-7 { return (1.0 - a) / (1.0 + a) }
+    let ph = w + 2.0 * std.f64.atan2(-a * std.f64.sin(w), 1.0 + a * std.f64.cos(w))
+    ph / w
+}
+
+@inline
+pub fn Allpass1.reset(mut ap: Allpass1) {
+    ap.z1 = 0.0
+}
+
+@inline
+pub fn Allpass1.step(mut ap: Allpass1, x: f32) -> f32 {
+    let y = ap.a * x + ap.z1
+    ap.z1 = x - ap.a * y
+    y
+}
+
+/// Second-order allpass (`H(z) = (a2 + a1 z^-1 + z^-2) / (1 + a1 z^-1 + a2 z^-2)`) for
+/// Rauhala-Valimaki stiff-string dispersion and phase diffusion.
+@derive(Copy, Eq, Show)
+pub struct Allpass2 {
+    pub a1: f32 = 0.0
+    pub a2: f32 = 0.0
+    pub z1: f32 = 0.0
+    pub z2: f32 = 0.0
+}
+
+@inline
+pub fn Allpass2.reset(mut ap: Allpass2) {
+    ap.z1 = 0.0
+    ap.z2 = 0.0
+}
+
+@inline
+pub fn Allpass2.step(mut ap: Allpass2, x: f32) -> f32 {
+    let y = ap.a2 * x + ap.z1
+    ap.z1 = ap.a1 * (x - y) + ap.z2
+    ap.z2 = x - ap.a2 * y
+    y
+}
+
+/// Preallocated power-of-two circular delay line with integer, linear, Lagrange-3, and Hermite reads.
+pub struct DelayLine {
+    priv buf: Vec<f32>
+    priv mask: u64
+    priv head: u64
+}
+
+pub fn DelayLine.new(min_cap: u64) -> DelayLine {
+    let cap: u64 = 16
+    while cap < min_cap { cap = cap << 1 }
+    DelayLine { buf: Vec.filled(cap, 0.0), mask: cap - 1, head: 0 }
+}
+
+pub fn DelayLine.capacity(d: DelayLine) -> u64 {
+    d.mask + 1
+}
+
+pub fn DelayLine.reset(mut d: DelayLine) {
+    for x in mut d.buf { x = 0.0 }
+    d.head = 0
+}
+
+@inline
+pub fn DelayLine.push(mut d: DelayLine, x: f32) {
+    d.head = (d.head + 1) & d.mask
+    d.buf[d.head] = x
+}
+
+/// Reads the sample written `delay` pushes ago (`0` = most recent `push`).
+@inline
+pub fn DelayLine.read_int(d: DelayLine, delay: u64) -> f32 {
+    d.buf[(d.head + d.mask + 1 - (delay & d.mask)) & d.mask]
+}
+
+@inline
+pub fn DelayLine.read_linear(d: DelayLine, delay: f32) -> f32 {
+    let dl = clamp_f32(delay, 0.0, (d.mask - 2).to_f32())
+    let i = dl.to_u64()
+    let f = dl - i.to_f32()
+    let y0 = d.read_int(i)
+    let y1 = d.read_int(i + 1)
+    y0 + (y1 - y0) * f
+}
+
+/// 4-point cubic Lagrange fractional-delay read (`delay >= 1.0`).
+@inline
+pub fn DelayLine.read_lagrange3(d: DelayLine, delay: f32) -> f32 {
+    let dl = clamp_f32(delay, 1.0, (d.mask - 3).to_f32())
+    let i = dl.to_u64()
+    let f = dl - i.to_f32()
+    let ym1 = d.read_int(i - 1)
+    let y0 = d.read_int(i)
+    let y1 = d.read_int(i + 1)
+    let y2 = d.read_int(i + 2)
+    let fm1 = f - 1.0
+    let fm2 = f - 2.0
+    let fp1 = f + 1.0
+    let c0 = -f * fm1 * fm2 * (1.0 / 6.0)
+    let c1 = fp1 * fm1 * fm2 * 0.5
+    let c2 = -fp1 * f * fm2 * 0.5
+    let c3 = fp1 * f * fm1 * (1.0 / 6.0)
+    c0 * ym1 + c1 * y0 + c2 * y1 + c3 * y2
+}

@@ -1,0 +1,599 @@
+/// Public vocabulary, style bus/room profiles, zero-latency bus chain builder, roll helper,
+/// and curated ~8 s showcase groove for the procedural `DrumKit` v2.
+namespace bloodsound
+
+/// One of 41 acoustic, electronic, orchestral, and chamber-folk drum and percussion pieces.
+@derive(Copy, Eq, Show)
+pub enum DrumPiece {
+    Kick
+    KickSub
+    Snare
+    SnareGhost
+    Rimshot
+    CrossStick
+    TomHigh
+    TomMid
+    TomLow
+    HatClosed
+    HatPedal
+    HatOpen
+    Ride
+    RideBell
+    Crash
+    Splash
+    Clap
+    Shaker
+    Cowbell
+    /// Hats resting half open.
+    HatHalf
+    /// A tap with a wire brush on the snare, and one circular sweep across its head.
+    BrushTap
+    BrushSweep
+    // Orchestral & chamber-folk percussion (indices 22..40).
+    FrameDrum
+    Darbuka
+    Conga
+    Bongo
+    Tambourine
+    TambourineShake
+    TriangleOpen
+    TriangleMuted
+    Woodblock
+    Claves
+    SleighBells
+    Ratchet
+    MarkTree
+    BellTree
+    FingerCymbal
+    Gong
+    Anvil
+    ConcertBass
+    RopeSnare
+}
+
+/// Returns all 41 `DrumPiece` variants in canonical order.
+pub fn drum_pieces_all() -> Vec<DrumPiece> {
+    [
+        .Kick, .KickSub,
+        .Snare, .SnareGhost, .Rimshot, .CrossStick,
+        .TomHigh, .TomMid, .TomLow,
+        .HatClosed, .HatPedal, .HatOpen,
+        .Ride, .RideBell,
+        .Crash, .Splash,
+        .Clap, .Shaker, .Cowbell,
+        .HatHalf, .BrushTap, .BrushSweep,
+        .FrameDrum, .Darbuka, .Conga, .Bongo,
+        .Tambourine, .TambourineShake, .TriangleOpen, .TriangleMuted,
+        .Woodblock, .Claves, .SleighBells, .Ratchet,
+        .MarkTree, .BellTree, .FingerCymbal, .Gong, .Anvil,
+        .ConcertBass, .RopeSnare,
+    ]
+}
+
+/// Parses a snake_case piece name or common alias into a `DrumPiece`.
+pub fn drum_piece(name: str) -> DrumPiece fails { SoundError } {
+    if name == "kick" { .Kick }
+    else if name == "kick_sub" { .KickSub }
+    else if name == "snare" { .Snare }
+    else if name == "snare_ghost" || name == "ghost" { .SnareGhost }
+    else if name == "rimshot" { .Rimshot }
+    else if name == "cross_stick" || name == "rim" { .CrossStick }
+    else if name == "tom_high" { .TomHigh }
+    else if name == "tom_mid" { .TomMid }
+    else if name == "tom_low" { .TomLow }
+    else if name == "hat_closed" || name == "closed_hat" || name == "hat" { .HatClosed }
+    else if name == "hat_pedal" { .HatPedal }
+    else if name == "hat_open" || name == "open_hat" { .HatOpen }
+    else if name == "ride" { .Ride }
+    else if name == "ride_bell" { .RideBell }
+    else if name == "crash" { .Crash }
+    else if name == "splash" { .Splash }
+    else if name == "clap" { .Clap }
+    else if name == "shaker" { .Shaker }
+    else if name == "cowbell" || name == "perc" { .Cowbell }
+    else if name == "hat_half" || name == "half_open_hat" { .HatHalf }
+    else if name == "brush_tap" { .BrushTap }
+    else if name == "brush_sweep" { .BrushSweep }
+    else if name == "frame_drum" || name == "bodhran" { .FrameDrum }
+    else if name == "darbuka" || name == "doumbek" { .Darbuka }
+    else if name == "conga" { .Conga }
+    else if name == "bongo" { .Bongo }
+    else if name == "tambourine" { .Tambourine }
+    else if name == "tambourine_shake" { .TambourineShake }
+    else if name == "triangle_open" || name == "triangle" { .TriangleOpen }
+    else if name == "triangle_muted" { .TriangleMuted }
+    else if name == "woodblock" { .Woodblock }
+    else if name == "claves" { .Claves }
+    else if name == "sleigh_bells" { .SleighBells }
+    else if name == "ratchet" { .Ratchet }
+    else if name == "mark_tree" || name == "wind_chimes" { .MarkTree }
+    else if name == "bell_tree" { .BellTree }
+    else if name == "finger_cymbal" { .FingerCymbal }
+    else if name == "gong" || name == "tam_tam" { .Gong }
+    else if name == "anvil" { .Anvil }
+    else if name == "concert_bass" || name == "concert_bass_drum" { .ConcertBass }
+    else if name == "rope_snare" { .RopeSnare }
+    else { fail sound_err("unknown drum piece: $name") }
+}
+
+priv struct DpPieceMeta {
+    name: str
+    label: str
+    gm_midi: u8
+    lane: u8
+    pan: f32
+}
+
+@inline
+priv fn dp_piece_meta(p: DrumPiece) -> DpPieceMeta {
+    match p {
+        .Kick => DpPieceMeta { name: "kick", label: "Kick", gm_midi: 36u8, lane: 0u8, pan: 0.0 }
+        .KickSub => DpPieceMeta { name: "kick_sub", label: "Sub kick", gm_midi: 35u8, lane: 0u8, pan: 0.0 }
+        .Snare => DpPieceMeta { name: "snare", label: "Snare", gm_midi: 38u8, lane: 1u8, pan: 0.0 }
+        .SnareGhost => DpPieceMeta { name: "snare_ghost", label: "Snare ghost", gm_midi: 38u8, lane: 1u8, pan: 0.0 }
+        .Rimshot => DpPieceMeta { name: "rimshot", label: "Rimshot", gm_midi: 40u8, lane: 1u8, pan: 0.0 }
+        .CrossStick => DpPieceMeta { name: "cross_stick", label: "Cross-stick", gm_midi: 37u8, lane: 1u8, pan: 0.0 }
+        .TomHigh => DpPieceMeta { name: "tom_high", label: "High tom", gm_midi: 50u8, lane: 2u8, pan: -0.28 }
+        .TomMid => DpPieceMeta { name: "tom_mid", label: "Mid tom", gm_midi: 47u8, lane: 2u8, pan: 0.08 }
+        .TomLow => DpPieceMeta { name: "tom_low", label: "Low tom", gm_midi: 41u8, lane: 2u8, pan: 0.36 }
+        .HatClosed => DpPieceMeta { name: "hat_closed", label: "Closed hat", gm_midi: 42u8, lane: 3u8, pan: -0.32 }
+        .HatPedal => DpPieceMeta { name: "hat_pedal", label: "Pedal hat", gm_midi: 44u8, lane: 3u8, pan: -0.32 }
+        .HatOpen => DpPieceMeta { name: "hat_open", label: "Open hat", gm_midi: 46u8, lane: 3u8, pan: -0.32 }
+        .Ride => DpPieceMeta { name: "ride", label: "Ride", gm_midi: 51u8, lane: 4u8, pan: 0.38 }
+        .RideBell => DpPieceMeta { name: "ride_bell", label: "Ride bell", gm_midi: 53u8, lane: 4u8, pan: 0.38 }
+        .Crash => DpPieceMeta { name: "crash", label: "Crash", gm_midi: 49u8, lane: 4u8, pan: -0.45 }
+        .Splash => DpPieceMeta { name: "splash", label: "Splash", gm_midi: 55u8, lane: 4u8, pan: 0.22 }
+        .Clap => DpPieceMeta { name: "clap", label: "Clap", gm_midi: 39u8, lane: 1u8, pan: 0.06 }
+        .Shaker => DpPieceMeta { name: "shaker", label: "Shaker", gm_midi: 70u8, lane: 3u8, pan: 0.28 }
+        .Cowbell => DpPieceMeta { name: "cowbell", label: "Cowbell", gm_midi: 56u8, lane: 4u8, pan: -0.18 }
+        .HatHalf => DpPieceMeta { name: "hat_half", label: "Half-open hat", gm_midi: 46u8, lane: 3u8, pan: -0.32 }
+        .BrushTap => DpPieceMeta { name: "brush_tap", label: "Brush tap", gm_midi: 38u8, lane: 1u8, pan: 0.0 }
+        .BrushSweep => DpPieceMeta { name: "brush_sweep", label: "Brush sweep", gm_midi: 40u8, lane: 1u8, pan: 0.0 }
+        .FrameDrum => DpPieceMeta { name: "frame_drum", label: "Frame drum", gm_midi: 41u8, lane: 2u8, pan: -0.18 }
+        .Darbuka => DpPieceMeta { name: "darbuka", label: "Darbuka", gm_midi: 64u8, lane: 2u8, pan: 0.16 }
+        .Conga => DpPieceMeta { name: "conga", label: "Conga", gm_midi: 63u8, lane: 2u8, pan: -0.26 }
+        .Bongo => DpPieceMeta { name: "bongo", label: "Bongo", gm_midi: 60u8, lane: 2u8, pan: 0.26 }
+        .Tambourine => DpPieceMeta { name: "tambourine", label: "Tambourine", gm_midi: 54u8, lane: 3u8, pan: 0.34 }
+        .TambourineShake => DpPieceMeta { name: "tambourine_shake", label: "Tambourine shake", gm_midi: 54u8, lane: 3u8, pan: 0.34 }
+        .TriangleOpen => DpPieceMeta { name: "triangle_open", label: "Open triangle", gm_midi: 81u8, lane: 4u8, pan: -0.36 }
+        .TriangleMuted => DpPieceMeta { name: "triangle_muted", label: "Muted triangle", gm_midi: 80u8, lane: 4u8, pan: -0.36 }
+        .Woodblock => DpPieceMeta { name: "woodblock", label: "Woodblock", gm_midi: 76u8, lane: 3u8, pan: -0.22 }
+        .Claves => DpPieceMeta { name: "claves", label: "Claves", gm_midi: 75u8, lane: 3u8, pan: 0.24 }
+        .SleighBells => DpPieceMeta { name: "sleigh_bells", label: "Sleigh bells", gm_midi: 83u8, lane: 3u8, pan: 0.40 }
+        .Ratchet => DpPieceMeta { name: "ratchet", label: "Ratchet", gm_midi: 73u8, lane: 3u8, pan: -0.30 }
+        .MarkTree => DpPieceMeta { name: "mark_tree", label: "Mark tree", gm_midi: 84u8, lane: 4u8, pan: 0.0 }
+        .BellTree => DpPieceMeta { name: "bell_tree", label: "Bell tree", gm_midi: 84u8, lane: 4u8, pan: 0.18 }
+        .FingerCymbal => DpPieceMeta { name: "finger_cymbal", label: "Finger cymbal", gm_midi: 55u8, lane: 4u8, pan: 0.32 }
+        .Gong => DpPieceMeta { name: "gong", label: "Gong", gm_midi: 52u8, lane: 4u8, pan: 0.0 }
+        .Anvil => DpPieceMeta { name: "anvil", label: "Anvil", gm_midi: 56u8, lane: 4u8, pan: -0.28 }
+        .ConcertBass => DpPieceMeta { name: "concert_bass", label: "Concert bass drum", gm_midi: 35u8, lane: 0u8, pan: 0.0 }
+        .RopeSnare => DpPieceMeta { name: "rope_snare", label: "Rope snare", gm_midi: 38u8, lane: 1u8, pan: -0.08 }
+    }
+}
+
+/// Canonical snake_case identifier for `p`.
+pub fn DrumPiece.name(p: DrumPiece) -> str { dp_piece_meta(p).name }
+
+/// Human-readable display label for `p`.
+pub fn DrumPiece.label(p: DrumPiece) -> str { dp_piece_meta(p).label }
+
+/// General MIDI percussion note number for `p`.
+pub fn DrumPiece.gm_midi(p: DrumPiece) -> u8 { dp_piece_meta(p).gm_midi }
+
+/// Compact 5-lane display group (`0` kick, `1` snare/rim/clap, `2` tom, `3` hat/shaker, `4` cymbal/cowbell).
+pub fn DrumPiece.lane(p: DrumPiece) -> u8 { dp_piece_meta(p).lane }
+
+/// Default stereo pan in `[-1, 1]` for a balanced studio kit image.
+pub fn DrumPiece.default_pan(p: DrumPiece) -> f32 { dp_piece_meta(p).pan }
+
+@inline
+priv fn dp_piece_index(p: DrumPiece) -> u32 {
+    match p {
+        .Kick => 0u32
+        .KickSub => 1u32
+        .Snare => 2u32
+        .SnareGhost => 3u32
+        .Rimshot => 4u32
+        .CrossStick => 5u32
+        .TomHigh => 6u32
+        .TomMid => 7u32
+        .TomLow => 8u32
+        .HatClosed => 9u32
+        .HatPedal => 10u32
+        .HatOpen => 11u32
+        .Ride => 12u32
+        .RideBell => 13u32
+        .Crash => 14u32
+        .Splash => 15u32
+        .Clap => 16u32
+        .Shaker => 17u32
+        .Cowbell => 18u32
+        .HatHalf => 19u32
+        .BrushTap => 20u32
+        .BrushSweep => 21u32
+        .FrameDrum => 22u32
+        .Darbuka => 23u32
+        .Conga => 24u32
+        .Bongo => 25u32
+        .Tambourine => 26u32
+        .TambourineShake => 27u32
+        .TriangleOpen => 28u32
+        .TriangleMuted => 29u32
+        .Woodblock => 30u32
+        .Claves => 31u32
+        .SleighBells => 32u32
+        .Ratchet => 33u32
+        .MarkTree => 34u32
+        .BellTree => 35u32
+        .FingerCymbal => 36u32
+        .Gong => 37u32
+        .Anvil => 38u32
+        .ConcertBass => 39u32
+        .RopeSnare => 40u32
+    }
+}
+
+/// Curated kit voicing and drum-bus character.
+@derive(Copy, Eq, Show)
+pub enum DrumKitStyle {
+    StudioTight
+    JazzBrush
+    JazzStick
+    PunchyFunk
+    Electronic
+    Cinematic
+    HyperTight
+    Orchestral
+    ChamberFolk
+}
+
+/// Returns all 9 `DrumKitStyle` variants in canonical order.
+pub fn drum_kit_styles_all() -> Vec<DrumKitStyle> {
+    [.StudioTight, .JazzBrush, .JazzStick, .PunchyFunk, .Electronic, .Cinematic, .HyperTight, .Orchestral, .ChamberFolk]
+}
+
+/// Parses a snake_case style name into a `DrumKitStyle`.
+pub fn drum_kit_style(name: str) -> DrumKitStyle fails { SoundError } {
+    if name == "studio_tight" { .StudioTight }
+    else if name == "jazz_brush" { .JazzBrush }
+    else if name == "jazz_stick" { .JazzStick }
+    else if name == "punchy_funk" { .PunchyFunk }
+    else if name == "electronic" { .Electronic }
+    else if name == "hyper_tight" { .HyperTight }
+    else if name == "cinematic" { .Cinematic }
+    else if name == "orchestral" { .Orchestral }
+    else if name == "chamber_folk" { .ChamberFolk }
+    else { fail sound_err("unknown drum kit style: $name") }
+}
+
+/// Canonical snake_case identifier for `s`.
+pub fn DrumKitStyle.name(s: DrumKitStyle) -> str {
+    match s {
+        .StudioTight => "studio_tight"
+        .JazzBrush => "jazz_brush"
+        .JazzStick => "jazz_stick"
+        .PunchyFunk => "punchy_funk"
+        .Electronic => "electronic"
+        .HyperTight => "hyper_tight"
+        .Cinematic => "cinematic"
+        .Orchestral => "orchestral"
+        .ChamberFolk => "chamber_folk"
+    }
+}
+
+/// Human-readable display label for `s`.
+pub fn DrumKitStyle.label(s: DrumKitStyle) -> str {
+    match s {
+        .StudioTight => "Studio tight"
+        .JazzBrush => "Jazz brush"
+        .JazzStick => "Jazz stick"
+        .PunchyFunk => "Punchy funk"
+        .Electronic => "Electronic"
+        .HyperTight => "Hyper tight"
+        .Cinematic => "Cinematic"
+        .Orchestral => "Orchestral"
+        .ChamberFolk => "Chamber folk"
+    }
+}
+
+/// One-line description of the kit's sonic character.
+pub fn DrumKitStyle.blurb(s: DrumKitStyle) -> str {
+    match s {
+        .StudioTight => "Close-miked studio kit: 20-inch kick, 14-inch snare, crisp hats, short room."
+        .JazzBrush => "Open bop kit with wire brushes: continuous coated-head swirls, brushed ride, feathered kick."
+        .JazzStick => "Open bop kit with wood-tip sticks: living nonlinear ride, resonant snare, crisp hats."
+        .PunchyFunk => "Cranked 13-inch snare, tight hats and a dry, pushy kick."
+        .Electronic => "Crisp 808/909-inspired punch, deep tunable sub, and bright metallic hats."
+        .HyperTight => "Dry high snare, hard beater and short bronze tails for fast double kicks and rolls."
+        .Cinematic => "Undamped 24-inch kick, mallet toms, wide bronze and a long scoring room."
+        .Orchestral => "Concert-hall percussion: concert bass drum, rope snare, triangle, gong, anvil, and chimes."
+        .ChamberFolk => "Intimate folk percussion: frame drum, darbuka, conga, bongo, tambourine, shaker, and ratchet."
+    }
+}
+
+/// One scheduled drum hit. `pan` outside `[-1, 1]` (default `2.0`) leaves the drum where the overhead
+/// pair heard it, or at `piece.default_pan()` in synthetic kits.
+/// `decay` multiplies the piece's natural decay (clamped `0.2..3.0`, default `1.0`).
+/// `flam_ms > 0` adds a quiet grace note `flam_ms` (clamped `4..60`) before `at_s` (clamped `>= 0`).
+@derive(Copy, Eq, Show)
+pub struct DrumHit {
+    pub at_s: f64
+    pub piece: DrumPiece = .Kick
+    pub vel: f32 = 0.8
+    pub pitch_st: f32 = 0.0
+    pub pan: f32 = 2.0
+    pub decay: f32 = 1.0
+    pub flam_ms: f32 = 0.0
+    /// Continuous hi-hat openness override in `[0, 1]` (`< 0` uses piece default or live pedal).
+    /// On `HatPedal`, values `>= 0.65` trigger a foot splash.
+    pub openness: f32 = -1.0
+    /// Strike zone / radius in `[0, 1]` (`0` bell/center, `0.55` bow, `1` edge/shank; `< 0` default).
+    pub zone: f32 = -1.0
+}
+
+/// Kit-wide voicing and bus settings. `room`/`glue`/`drive`/`sizzle` `< 0` (default `-1.0`) use the style default.
+@derive(Copy, Eq, Show)
+pub struct DrumKitSpec {
+    pub style: DrumKitStyle = .StudioTight
+    pub tune_st: f32 = 0.0
+    pub room: f32 = -1.0
+    pub glue: f32 = -1.0
+    pub drive: f32 = -1.0
+    pub seed: u64 = 1
+    /// Optional bouncing sizzle-rivet amount in `[0, 1]` on jazz ride/crash plates (`< 0` = off).
+    pub sizzle: f32 = -1.0
+    /// Snare-wire throw-off / sympathetic buzz amount in `[0, 1]` (`0` = snares off, `1` = on).
+    pub snare_wires: f32 = 1.0
+    /// When `true`, swaps the jazz ride plate for a dry, airy flat ride (no bell).
+    pub flat_ride: bool = false
+}
+
+/// Specification for an evenly spaced crescendo, decrescendo, or flat drum roll/drag.
+@derive(Copy, Eq, Show)
+pub struct DrumRollSpec {
+    pub start_s: f64
+    pub piece: DrumPiece = .Snare
+    pub count: u32 = 4u32
+    pub span_s: f64 = 0.2
+    pub vel_start: f32 = 0.25
+    pub vel_end: f32 = 0.85
+}
+
+/// Appends `spec.count` evenly spaced `DrumHit`s spanning `[start_s, start_s + span_s]`.
+pub fn push_drum_roll(mut out: Vec<DrumHit>, spec: DrumRollSpec) {
+    if spec.count == 0u32 { return }
+    let n = spec.count.to_u64()
+    let start = if std.f64.is_finite(spec.start_s) && spec.start_s > 0.0 { spec.start_s } else { 0.0 }
+    let span = if std.f64.is_finite(spec.span_s) && spec.span_s > 0.0 { spec.span_s } else { 0.0 }
+    let v0 = if std.f32.is_finite(spec.vel_start) { spec.vel_start } else { 0.25 }
+    let v1 = if std.f32.is_finite(spec.vel_end) { spec.vel_end } else { 0.85 }
+    for i in 0..n {
+        let t = if n == 1 { 0.0 } else { i.to_f64() / (n - 1).to_f64() }
+        let vel = clamp_f32(v0 + (v1 - v0) * t.to_f32(), 0.02, 1.0)
+        out.push(DrumHit { at_s: start + t * span, piece: spec.piece, vel })
+    }
+}
+
+/// Per-style shared room, sympathetic snare-buzz, and bus defaults (32 bytes, `Copy`).
+@derive(Copy)
+priv struct DpStyleConfig {
+    def_room: f32
+    def_glue: f32
+    def_drive: f32
+    room_t60: f32
+    room_size: f32
+    room_damp_hz: f32
+    room_hp_hz: f32
+    symp_buzz: f32
+}
+
+priv fn dp_style_cfg(s: DrumKitStyle) -> DpStyleConfig {
+    match s {
+        .StudioTight => DpStyleConfig {
+            def_room: 0.24, def_glue: 0.30, def_drive: 0.20,
+            room_t60: 0.34, room_size: 0.62, room_damp_hz: 6200.0, room_hp_hz: 130.0,
+            symp_buzz: 0.024,
+        }
+        .JazzBrush => DpStyleConfig {
+            def_room: 0.22, def_glue: 0.0, def_drive: 0.0,
+            room_t60: 0.48, room_size: 0.76, room_damp_hz: 6800.0, room_hp_hz: 120.0,
+            symp_buzz: 0.010,
+        }
+        .JazzStick => DpStyleConfig {
+            def_room: 0.22, def_glue: 0.0, def_drive: 0.0,
+            room_t60: 0.50, room_size: 0.78, room_damp_hz: 8200.0, room_hp_hz: 120.0,
+            symp_buzz: 0.012,
+        }
+        .PunchyFunk => DpStyleConfig {
+            def_room: 0.18, def_glue: 0.44, def_drive: 0.34,
+            room_t60: 0.24, room_size: 0.50, room_damp_hz: 5800.0, room_hp_hz: 150.0,
+            symp_buzz: 0.022,
+        }
+        .Electronic => DpStyleConfig {
+            def_room: 0.12, def_glue: 0.34, def_drive: 0.26,
+            room_t60: 0.20, room_size: 0.44, room_damp_hz: 7200.0, room_hp_hz: 180.0,
+            symp_buzz: 0.0,
+        }
+        .HyperTight => DpStyleConfig {
+            def_room: 0.035, def_glue: 0.14, def_drive: 0.24,
+            room_t60: 0.15, room_size: 0.32, room_damp_hz: 6800.0, room_hp_hz: 190.0,
+            symp_buzz: 0.006,
+        }
+        .Cinematic => DpStyleConfig {
+            def_room: 0.38, def_glue: 0.32, def_drive: 0.22,
+            room_t60: 1.15, room_size: 1.18, room_damp_hz: 4800.0, room_hp_hz: 110.0,
+            symp_buzz: 0.018,
+        }
+        .Orchestral => DpStyleConfig {
+            def_room: 0.42, def_glue: 0.14, def_drive: 0.0,
+            room_t60: 1.65, room_size: 1.38, room_damp_hz: 5400.0, room_hp_hz: 90.0,
+            symp_buzz: 0.008,
+        }
+        .ChamberFolk => DpStyleConfig {
+            def_room: 0.26, def_glue: 0.30, def_drive: 0.14,
+            room_t60: 0.65, room_size: 0.86, room_damp_hz: 6600.0, room_hp_hz: 110.0,
+            symp_buzz: 0.006,
+        }
+    }
+}
+
+@inline
+priv fn dp_resolve_knob(val: f32, fallback: f32) -> f32 {
+    if !std.f32.is_finite(val) || val < 0.0 { fallback } else { clamp_f32(val, 0.0, 1.0) }
+}
+
+/// Builds the transparent, zero-latency drum bus (`Eq -> glue Comp -> warm Drive`) and returns `(chain, trim)`.
+/// Early reflections and overhead room are handled per-piece by `DplRoom` before the bus.
+priv fn dp_build_bus(spec: DrumKitSpec, cfg: DpStyleConfig) -> (Chain, f32) {
+    let glue = dp_resolve_knob(spec.glue, cfg.def_glue)
+    let drive = dp_resolve_knob(spec.drive, cfg.def_drive)
+    let cs = ChainSpec.new()
+
+    // Gentle, non-scoopy contour so fitted per-piece timbres stay intact.
+    let eq = match spec.style {
+        .StudioTight => EqSpec {
+            hp_hz: 24.0, low_hz: 90.0, low_db: 0.0,
+            mid1_hz: 380.0, mid1_q: 1.0, mid1_db: 0.0,
+            mid2_hz: 3200.0, mid2_q: 1.0, mid2_db: 0.0,
+            high_hz: 10000.0, high_db: 0.0, lp_hz: 19800.0,
+        }
+        .JazzBrush | .JazzStick => EqSpec {
+            hp_hz: 18.0, low_hz: 100.0, low_db: 0.0,
+            mid1_hz: 400.0, mid1_q: 1.0, mid1_db: 0.0,
+            mid2_hz: 2800.0, mid2_q: 1.0, mid2_db: 0.0,
+            high_hz: 10000.0, high_db: 0.0, lp_hz: 20500.0,
+        }
+        .PunchyFunk => EqSpec {
+            hp_hz: 26.0, low_hz: 105.0, low_db: 1.0,
+            mid1_hz: 340.0, mid1_q: 1.2, mid1_db: -0.8,
+            mid2_hz: 3400.0, mid2_q: 1.0, mid2_db: 0.8,
+            high_hz: 10000.0, high_db: 0.3, lp_hz: 19500.0,
+        }
+        .Electronic => EqSpec {
+            hp_hz: 22.0, low_hz: 80.0, low_db: 0.8,
+            mid1_hz: 360.0, mid1_q: 1.1, mid1_db: -0.6,
+            mid2_hz: 4000.0, mid2_q: 1.0, mid2_db: 0.6,
+            high_hz: 10500.0, high_db: 0.5, lp_hz: 20000.0,
+        }
+        .HyperTight => EqSpec {
+            hp_hz: 32.0, low_hz: 78.0, low_db: 0.5,
+            mid1_hz: 380.0, mid1_q: 1.1, mid1_db: -1.0,
+            mid2_hz: 3400.0, mid2_q: 0.9, mid2_db: 1.2,
+            high_hz: 9500.0, high_db: -0.4, lp_hz: 18100.0,
+        }
+        .Cinematic => EqSpec {
+            hp_hz: 20.0, low_hz: 80.0, low_db: 0.6,
+            mid1_hz: 320.0, mid1_q: 1.0, mid1_db: 0.0,
+            mid2_hz: 2800.0, mid2_q: 1.0, mid2_db: 0.2,
+            high_hz: 9500.0, high_db: 0.0, lp_hz: 19200.0,
+        }
+        .Orchestral => EqSpec {
+            hp_hz: 18.0, low_hz: 90.0, low_db: 0.0,
+            mid1_hz: 360.0, mid1_q: 1.0, mid1_db: 0.0,
+            mid2_hz: 3000.0, mid2_q: 1.0, mid2_db: 0.0,
+            high_hz: 10000.0, high_db: 0.0, lp_hz: 20500.0,
+        }
+        .ChamberFolk => EqSpec {
+            hp_hz: 20.0, low_hz: 95.0, low_db: 0.0,
+            mid1_hz: 380.0, mid1_q: 1.0, mid1_db: 0.0,
+            mid2_hz: 3000.0, mid2_q: 1.0, mid2_db: 0.0,
+            high_hz: 10000.0, high_db: 0.0, lp_hz: 20200.0,
+        }
+    }
+    cs.then(.Eq(eq))
+
+    // Serial gentle bus-glue compressor catches stacked transients for a punchy 13..17 dB crest.
+    if glue > 0.001 {
+        let comp = CompSpec {
+            thresh_db: -14.0 - glue * 8.0,
+            ratio: 2.2 + glue * 2.8,
+            attack_ms: 2.5,
+            release_ms: 85.0,
+            knee_db: 5.0,
+            makeup_db: 1.2 + glue * 2.8,
+            hp_hz: 75.0,
+            key: .Internal,
+        }
+        cs.then(.Comp(comp))
+    }
+
+    // Subtle serial tape/tube saturation rounds peak needles without dulling cymbals.
+    if drive > 0.001 {
+        let kind = if spec.style is .Electronic { DriveKind.Tube } else { DriveKind.Tape }
+        cs.then(.Drive(DriveSpec {
+            kind,
+            drive_db: 0.8 + drive * 5.5,
+            tone_hz: 19500.0,
+            hysteresis: 0.06 * drive,
+            out_db: -(0.4 + drive * 3.0),
+            asym: 0.05 * drive,
+        }))
+    }
+
+    // Measured drums keep their full dynamics, so they need more gain to sit where the circuits do.
+    let lift: f32 = match spec.style {
+        .Electronic => 1.15
+        .JazzBrush | .JazzStick => 0.62
+        .Orchestral => 1.55
+        .ChamberFolk => 1.80
+        _ => 1.52
+    }
+    (Chain.from_spec(cs), lift / (1.0 + glue * 0.14))
+}
+
+test "synth.drum_presets: piece and style lookup, names, GM MIDI, and demo hits" {
+    let pieces = drum_pieces_all()
+    assert pieces.len() == 41
+    for i in 0..pieces.len() {
+        let p = pieces[i]
+        let parsed = drum_piece(p.name()) ?? .Kick
+        assert parsed == p
+        assert !p.label().is_empty()
+        assert p.gm_midi() >= 35u8 && p.gm_midi() <= 84u8
+        assert p.lane() <= 4u8
+        assert p.default_pan() >= -1.0 && p.default_pan() <= 1.0
+    }
+    let styles = drum_kit_styles_all()
+    assert styles.len() == 9
+    for i in 0..styles.len() {
+        let s = styles[i]
+        let parsed = drum_kit_style(s.name()) ?? .StudioTight
+        assert parsed == s
+        assert !s.label().is_empty() && !s.blurb().is_empty()
+        let hits = drum_demo_hits(s)
+        assert hits.len() > 40
+        assert drum_hits_len(hits.view_of()) > 8.0 && drum_hits_len(hits.view_of()) < 14.0
+    }
+    let bad = [
+        DrumHit { at_s: 1.5, piece: .Kick, vel: 0.8 },
+        DrumHit { at_s: std.f32.INFINITY.to_f64(), piece: .Snare, vel: 0.8 },
+        DrumHit { at_s: std.f32.NAN.to_f64(), piece: .HatClosed, vel: 0.8 },
+    ]
+    assert drum_hits_len(bad) == 3.5
+}
+
+test "synth.drum_kit: render_one_shot honors flam_ms matching render_drum_kit" {
+    let rate = SampleRate.studio()
+    let spec = DrumKitSpec { style: .StudioTight, seed: 42 }
+    let dur = 0.12
+    let total = rate.frames(dur)
+    let h_flam = DrumHit { at_s: 0.05, piece: .Snare, vel: 0.85, flam_ms: 20.0 }
+    let h_plain = DrumHit { at_s: 0.05, piece: .Snare, vel: 0.85, flam_ms: 0.0 }
+    let k = DrumKit.new(spec)
+    let o_flam = AudioBuffer.silent(rate.hz_u32(), total)
+    let o_plain = AudioBuffer.silent(rate.hz_u32(), total)
+    let a0 = std.perf.heap_allocs()
+    k.render_one_shot(h_flam, spec.seed, mut o_flam)
+    k.render_one_shot(h_plain, spec.seed, mut o_plain)
+    assert std.perf.heap_allocs() == a0
+    let ref_flam = render_drum_kit([h_flam], dur, rate, spec)
+    assert o_flam.samples.len() == ref_flam.samples.len()
+    for i in 0..o_flam.samples.len() { assert o_flam.samples[i] == ref_flam.samples[i] }
+    let g0 = rate.frames(0.030); let g1 = rate.frames(0.049)
+    let pk_f: f32 = 0.0; let pk_p: f32 = 0.0
+    for i in g0..g1 {
+        pk_f = std.num.max(pk_f, o_flam.samples[i * 2].abs())
+        pk_p = std.num.max(pk_p, o_plain.samples[i * 2].abs())
+    }
+    assert pk_f > 1.0e-3 && pk_p < 1.0e-12
+}
