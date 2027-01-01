@@ -239,9 +239,9 @@ pub fn Session.drop_sample(mut s: Session, id: u32) -> bool {
 }
 
 /// Remembers that the app made a sample for the step it has just done, and not a person.
-pub fn Session.note_made(mut s: Session, id: u32) { s.made.push(id) }
+pub fn Session.note_made(mut s: Session, id: u32) { if !has(s.made, id) { s.made.push(id) } }
 
-/// The samples of `note_made` that only steps hold which were taken back. Those that are gone are forgotten.
+/// The samples of `note_made` that nothing holds any more but steps that were taken back. Those that are gone are forgotten.
 pub fn Session.made_undone(mut s: Session) -> Vec<u32> {
     let there = [x.id for x in s.samples]
     s.made.retain { id => has(there, id) }

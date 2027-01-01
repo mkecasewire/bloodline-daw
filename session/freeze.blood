@@ -268,19 +268,24 @@ pub fn Session.freeze(mut s: Session, renders: [(u32, u32)]) -> bool {
         let key = key_mark(s.p, track)
         if track_index(s.p, track) is .Some(i) { s.p.tracks[i].frozen = .Some(Frozen { sample, seconds, bpm, key }) }
     }
+    // Each freeze makes a new one. Without this they would fill the disk, and the song up to `MAX_SAMPLES`.
+    for (_, sample) in renders { s.note_made(sample) }
     finish(mut s, move before)
 }
 
 /// Brings back the clips and devices of frozen tracks, as they were. False if none of them is frozen.
 pub fn Session.unfreeze(mut s: Session, tracks: [u32]) -> bool {
     let before = s.p.clone()
-    let any = false
+    let renders: Vec<u32> = []
     for t in mut s.p.tracks {
-        if !has(tracks, t.id) || t.frozen.is_none() { continue }
-        t.frozen = .None
-        any = true
+        if !has(tracks, t.id) { continue }
+        let .Some(f) = std.mem.replace(mut t.frozen, .None) else { continue }
+        renders.push(f.sample)
     }
-    any && finish(mut s, move before)
+    if renders.is_empty() { return false }
+    // Those of a song that came without its steps are not known yet.
+    for sample in renders { s.note_made(sample) }
+    finish(mut s, move before)
 }
 
 /// Replaces the clips and devices of a frozen track with its render, as one clip from where the first one began. If the track
@@ -305,6 +310,8 @@ pub fn Session.flatten(mut s: Session, track: u32) -> bool {
         s.p.tracks[i].instrument = .None
         s.p.tracks[i].effects = []
     }
+    // From now on it stands for the track, like a recording.
+    s.made.retain { x => x != f.sample }
     let id = new_id(mut s.p)
     s.p.clips.push(Clip { id, track: to, sample: f.sample, name, start, offset, dur: f.seconds - offset, gain: 1.0, fade_in: 0.0, fade_out: 0.0 })
     finish(mut s, move before)
