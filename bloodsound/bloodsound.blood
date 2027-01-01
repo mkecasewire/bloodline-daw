@@ -76,7 +76,7 @@ priv fn Family.choose(mut i: Family, index: u64) -> bool {
     let .Some(player) = Player.new(entry.id, i.hz) else { return false }
     let params = catalog_params_for(entry.id, true) catch { SoundError { .. } => return false }
     i.breath = catalog_needs_pressure(entry.id)
-    // The patch and acoustic piano allocators count ringing notes as well as held ones.
+    // The patch and acoustic piano allocators keep their own limit.
     i.key_limit = if player.patch.is_empty() && player.jazz.is_empty() && player.modal.is_empty()
         && player.felt.is_empty() && player.waveguide.is_empty() { bs_key_limit(entry.id) } else { 0 }
     i.threshold = bs_played_out(entry.id)
@@ -134,8 +134,16 @@ pub fn Family.press(mut i: Family, pitch: u32, place: f64, velocity: f64, live: 
     if velocity == 0.0 || key < 0.0 || key > 127.0 { return true }
     if i.fade < 1.0 { i.clear() }
     if i.key_limit > 0 {
-        let down = bs_down(i)
-        if down.count >= i.key_limit { i.note_off(down.slot.to_u32()) }
+        for p in mut i.player {
+            for s in mut p.music_box {
+                let ringing = mbx_pool(s.play, .Some(key.to_u8()))
+                if ringing.count >= i.key_limit { mbx_leave(mut s.play, ringing.slot) }
+            }
+        }
+        if !i.player.any({ p => !p.music_box.is_empty() }) {
+            let down = bs_pool(i)
+            if down.count >= i.key_limit { i.note_off(down.slot.to_u32()) }
+        }
     }
     // On the tonewheel organ every channel but 0 is the lower manual.
     let channel = if live && i.kind != catalog.BS_ORGANS { 1u8 } else { 0u8 }

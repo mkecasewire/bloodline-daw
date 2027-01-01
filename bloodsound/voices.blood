@@ -32,11 +32,82 @@ priv fn BsVoices.add(mut pool: BsVoices, slot: u64, age: u64, level: f32) {
     pool.count += 1
 }
 
-priv fn bs_down(i: Family) -> BsVoices {
+// The level of a held note in a player with a mechanism of its own, or None when it no longer sounds: another note may have
+// taken its string or chair, it may have died away, or the key may lie outside the range. `struck` is the strength of its stroke,
+// which also stands for a note that waits for its first sample. What sounds evenly while it is held peaks at about a fifth of it.
+priv fn bs_speaks(p: Player, note: NoteRef, struck: f32) -> Option<f32> {
+    let found: Option<f32> = .None
+    for s in p.bass {
+        for v in s.play.voices {
+            if v.live && v.held && v.note == note { found = .Some(if v.n == 0u32 { struck } else { 2.0 * v.energy_est * db_to_lin(s.play.spec.gain_db) }) }
+        }
+        return found
+    }
+    for s in p.harpsichord {
+        for ev in s.play.queue { if ev.note == note { return .Some(struck) } }
+        let level: f32 = 0.0
+        for k in 0..s.play.voices.len() {
+            if s.play.voices[k].live && !s.play.voices[k].released && s.play.slots[k].note == note {
+                level += if s.play.voices[k].n == 0u32 { struck } else { s.play.slots[k].env * db_to_lin(s.play.spec.gain_db) }
+                found = .Some(level)
+            }
+        }
+        return found
+    }
+    for s in p.mandolin {
+        for k in 0..s.play.slots.len() {
+            if !s.play.slots[k].held || s.play.slots[k].note != note { continue }
+            // Both strings of the pair, each with a spare voice for repeated strokes.
+            let power: f32 = 0.0
+            let fresh = s.play.slots[k].wait_b > 0u32
+            let live = fresh
+            for j in 4 * k..4 * k + 4 {
+                if !s.play.voices[j].live { continue }
+                live = true
+                if s.play.voices[j].n == 0u32 { fresh = true }
+                for q in 0..s.play.voices[j].quads { power += std.simd.f32x4.reduce_add(s.play.voices[j].amp[q] * s.play.voices[j].amp[q]) }
+            }
+            if live { return .Some(if fresh { struck } else { std.f32.sqrt(power) * db_to_lin(s.play.spec.gain_db) }) }
+        }
+        return .None
+    }
+    for s in p.chamber {
+        for k in s.play.inner.slots { if k.held && k.note == note { return .Some(0.2 * struck) } }
+        return .None
+    }
+    for s in p.accordion {
+        for v in s.play.voices { if v.active && v.held && v.key == note.key && v.ch == note.channel { return .Some(0.2 * struck) } }
+        return .None
+    }
+    for s in p.barrel {
+        for v in s.play.voices { if v.active && v.held && v.key == note.key && v.ch == note.channel { return .Some(0.2 * struck) } }
+        return .None
+    }
+    for s in p.pipes {
+        for v in s.play.voices { if v.active && v.held && v.key == note.key && v.ch == note.channel { return .Some(0.2 * struck) } }
+        return .None
+    }
+    for s in p.rhodes { return bs_tine(s.play.inner.inst.core, note.key, struck) }
+    for s in p.wurli { return bs_tine(s.play.inner.inst.core, note.key, struck) }
+    // The wheels of the organ turn for as long as a key is down.
+    .Some(0.2 * struck)
+}
+
+priv fn bs_tine(p: ElectricCore, key: u8, struck: f32) -> Option<f32> {
+    if key < 21 || key > 108 { return .None }
+    let k = key.to_u64() - 21
+    if !p.keys[k].live || !p.keys[k].held { return .None }
+    if p.keys[k].push_at < p.keys[k].push_len { return .Some(struck) }
+    .Some(0.35 * std.f32.sqrt(p.keys[k].up * p.keys[k].up + p.keys[k].go * p.keys[k].go) / p.keys[k].swing)
+}
+
+// The held keys that sound. These players damp a note as soon as its key goes up, so what they let go is already fading.
+priv fn bs_down(i: Family, p: Player) -> BsVoices {
     let pool = BsVoices {}
     for k in 0..128u64 {
         let h = i.held[k]
-        if h.on { pool.add(k, h.order, h.velocity) }
+        if !h.on { continue }
+        if bs_speaks(p, h.note, h.velocity) is .Some(level) { pool.add(k, h.order, level) }
     }
     pool
 }
@@ -55,7 +126,27 @@ priv fn bs_piano_leave(mut p: PianoCore, slot: u64) {
     if slot < p.voices.len() && p.voices[slot].active { pv_choke(mut p.voices[slot], 0.0, 192.0) }
 }
 
-priv fn Family.pool(i: Family) -> BsVoices {
+// A music box has no dampers: a tine rings until it has died away, whether its key is held or not. The tine of `but` is left out,
+// because its next stroke stops it anyway.
+priv fn mbx_pool(m: MusicBox, but: Option<u8>) -> BsVoices {
+    let pool = BsVoices {}
+    for k in 0..m.voices.len() {
+        if !m.voices[k].live || m.voices[k].damp_mul < 1.0 { continue }
+        if but is .Some(key) && m.voices[k].key == key { continue }
+        pool.add(k, m.voices[k].age, m.voices[k].energy)
+    }
+    pool
+}
+
+// Stops one tine as quickly as the pin does that plucks it again.
+priv fn mbx_leave(mut m: MusicBox, slot: u64) {
+    if slot >= m.voices.len() || !m.voices[slot].live || m.voices[slot].damp_mul < 1.0 { return }
+    // Nothing is heard yet of one that was plucked on this very frame.
+    if m.voices[slot].atk == 0.0 && m.voices[slot].delay_rem == 0u32 { m.voices[slot].live = false; return }
+    m.voices[slot].damp_mul = m.rate.radius(0.012)
+}
+
+priv fn bs_pool(i: Family) -> BsVoices {
     let pool = BsVoices {}
     if i.asleep || i.fade < 1.0 { return pool }
     for p in i.player {
@@ -77,16 +168,18 @@ priv fn Family.pool(i: Family) -> BsVoices {
         for s in p.felt { return bs_piano_pool(s.play.inner.inst.core) }
         for s in p.modal { return bs_piano_pool(s.play.inner.inst.core) }
         for s in p.waveguide { return bs_piano_pool(s.play.inner.inst.core) }
+        for s in p.music_box { return mbx_pool(s.play, .None) }
+        return bs_down(i, p)
     }
-    bs_down(i)
+    pool
 }
 
 /// Number of sounding voices, excluding those already fading.
-pub fn Family.voices(i: Family) -> u64 { i.pool().count }
+pub fn Family.voices(i: Family) -> u64 { bs_pool(i).count }
 
 /// Voice to shed first and its estimated peak after the instrument level.
 pub fn Family.quietest(i: Family) -> Option<(u64, f64)> {
-    let pool = i.pool()
+    let pool = bs_pool(i)
     if pool.count == 0 { return .None }
     .Some((pool.slot, (pool.level * 2.0 * i.trim * i.now).to_f64()))
 }
@@ -95,7 +188,7 @@ pub fn Family.quietest(i: Family) -> Option<(u64, f64)> {
 pub fn Family.fade_voice(mut i: Family, voice: u64) {
     if i.asleep || i.fade < 1.0 { return }
     // When the last voice goes, also release shared resonances and forget any keys that were stolen.
-    let pool = i.pool()
+    let pool = bs_pool(i)
     if pool.count == 1 && pool.slot == voice { i.silence(); return }
     for p in mut i.player {
         for s in mut p.patch {
@@ -113,6 +206,7 @@ pub fn Family.fade_voice(mut i: Family, voice: u64) {
         for s in mut p.felt { bs_piano_leave(mut s.play.inner.inst.core, voice); return }
         for s in mut p.modal { bs_piano_leave(mut s.play.inner.inst.core, voice); return }
         for s in mut p.waveguide { bs_piano_leave(mut s.play.inner.inst.core, voice); return }
+        for s in mut p.music_box { mbx_leave(mut s.play, voice); return }
     }
     if voice < 128 { i.note_off(voice.to_u32()) }
 }
