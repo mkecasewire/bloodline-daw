@@ -449,6 +449,7 @@ pub enum Msg {
     /// For the browser of sounds; see `on_browse`.
     Browse { msg: BrowseMsg }
     ToggleSolo { id: u32 }
+    ToggleSoloSafe { id: u32 }
     ClearSolo
     Nudge { knob: Knob, up: bool }
     ResetKnob { knob: Knob }
@@ -1002,6 +1003,8 @@ pub struct Model {
     aaf_opening: Option<AafOpening> = .None
     pub lmms: Option<LmmsImport> = .None
     pub hydrogen: Option<HydrogenImport> = .None
+    /// The host could not load the optional instruments for this note import.
+    pub midi_families_unavailable: bool = false
     pub score: Option<ScoreImport> = .None
     pub vital: Option<VitalImport> = .None
     pub abc: Option<AbcImport> = .None

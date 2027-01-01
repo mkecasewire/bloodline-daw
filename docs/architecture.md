@@ -168,7 +168,7 @@ or the changes; `web/wasm.js` leaves it out where it counts from the end. `synth
 looks up its place when it starts, so a held note keeps its pitch. Places go from 0 to 128. Drums do not use it, and zones,
 key ranges and velocity still go by the key.
 
-`gain` is linear. `audible` combines mute and solo, also through groups. The length must match the counts exactly.
+`gain` is linear. `audible` combines mute and solo, also through groups. Since version 147, a track with `solo_safe` stays open alongside a solo, unless muted. Missing means false. The length must match the counts exactly.
 `material` is a positive integer local to a session. The session compares tempo, clips, cells, automation, and the ids, order, kinds and
 routes of tracks and sends, and the devices in use across edits, undo, redo, gesture restarts, resets and loads. A difference advances the
 number, and so do the beginning and end of a take.
@@ -335,7 +335,7 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
 - Deleting takes: `take_cut` says which parts of the recording stay, `web/takes-worker.js` writes them one after the other through the clip tools, and
   `drop_takes` moves the clips there. The old recording stays while the history uses it. On tracks edited together `takes_together` names a clip of
   each recording. The worker makes one after the other, and `drop_takes_together` moves all clips after the last, as one undo step.
-- Saved files have version 146, and versions 1 to 145 still open. The number must rise with every new stored field, because
+- Saved files have version 147, and versions 1 to 146 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - Since version 131 a sample may have `covers`: the recording it was made from, where it begins in that one, and the places that are covered; see
   `session/covers.blood`. They belong to the audio, so undo leaves them alone and brings back the recording that has none. An original stays while a
@@ -4772,7 +4772,8 @@ Kept pictures of texts were measured and left out: they were no faster than draw
 While the timeline scrolls or zooms, too much changes for that. Then the page is compared in squares of 32 pixels, and what stands
 beside the view is not painted. When it is still again, all of it is painted once more, because canvas rounds smooth edges a
 little differently in a part. The hidden elements for the keyboard and screen readers follow when the view rests
-(`web/blood-ui/settle.js`), except what has the focus, text fields and menus. Copying the part that slid along was tried: without a
+(`web/blood-ui/settle.js`), except what has the focus, text fields and menus. Values that go on changing, as while
+the song plays, follow four times a second. Copying the part that slid along was tried: without a
 graphics card, the copy costs as much as painting it. Two costs matter then. The browser
 copies every canvas on the page for each frame, also an empty one, so `web/blood-ui/render.js` hides those with nothing to show. And
 a clip costs more than a short text or line, so only what reaches out of its box gets one.

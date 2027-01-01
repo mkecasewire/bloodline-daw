@@ -59,7 +59,7 @@ export async function mp3Source(blob, signal) {
     start += first.size
   }
 
-  async function* packets() {
+  async function* packets(scan = false) {
     let block = new Uint8Array(), from = start, seen = 0
     for (let at = start; at < end;) {
       // Re-read just the frame crossing a block boundary, never split it between decoder calls.
@@ -72,19 +72,17 @@ export async function mp3Source(blob, signal) {
       if (!frame || frame.rate !== rate || frame.channels !== channels || offset + frame.size > block.length) {
         throw Error('Damaged or incomplete MP3 frame')
       }
-      yield block.subarray(offset, offset + frame.size)
+      if (!scan) yield block.subarray(offset, offset + frame.size)
       seen++
       at += frame.size
     }
     if (count && seen !== count) throw Error('Wrong number of MP3 frames')
+    if (scan) count = seen
   }
 
-  // Without a Xing count, walk the headers once. Rounding a constant bitrate loses the alternating padding bytes.
-  if (!count) {
-    let found = 0
-    for await (const frame of packets()) found++
-    count = found
-  }
+  // A wrong Xing count can send even a long track to the whole-file fallback.
+  // Check the headers in bounded pages before decoding or reserving storage.
+  await packets(true).next()
   const frames = count * samples - trim
   if (frames <= 0 || count * 24 > end - start) throw Error('Invalid MP3 length')
   const config = { codec: 'mp3', sampleRate: rate, numberOfChannels: channels }

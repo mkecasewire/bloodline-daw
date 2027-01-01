@@ -11,7 +11,7 @@ import { readScore } from './score.js'
 import { available, encode } from './encode.js'
 import { createAtRest } from './at-rest.js'
 import { pluginCopies } from './plugin-sounds.js'
-import { convert, createAudio, exportEngine, LAUNCH_GRIDS, LAUNCHES, loadEngine, loadFamilies, needed, SHED } from './audio.js'
+import { convert, createAudio, exportEngine, familiesForNotes, LAUNCH_GRIDS, LAUNCHES, loadEngine, loadFamilies, needed, SHED } from './audio.js'
 import { createGapLog } from './load.js'
 import { createComparison } from './load-worker.js'
 import { connectBeats } from './beats.js'
@@ -2039,7 +2039,7 @@ addEventListener('keydown', (event) => {
   ui.wake()
 }, { capture: true })
 
-listenForTunes(() => (ui && !appFailed ? ui : null))
+listenForTunes(() => (ui && !appFailed ? ui : null), globalThis, familiesForNotes)
 
 problems.step('open')
 const saved = await store.project().catch((error) => {
@@ -2722,7 +2722,7 @@ function perform(effect, argument) {
     case EFFECT.keyNames: return settle(openKeyNames(ui, download, () => runCommand('Playing styles…')))
     case EFFECT.playingStyles: return settle(openPlayingStyles(ui, (on) => settings.set('stylesPlayed', on)))
     case EFFECT.face: return settle(openFace(ui, Math.abs(argument), { automatic: argument < 0,
-      onAppError, update: () => update(true), listen: livePlay.listen,
+      onAppError, say, update: () => update(true), listen: livePlay.listen,
       press(pitch) {
         if (appFailed) return
         if (pitch !== null) { audio.gesture(); aimKeys() }
@@ -4430,31 +4430,29 @@ async function recover(starting = false) {
 /** Hands a MIDI file to the app, which says in the status bar what came of it. */
 async function importMidi(file, x, y) {
   if (file.size > MAX_MIDI_BYTES) throw Error('it is too large')
-  importNotes('app_midi_import', file, new Uint8Array(await file.arrayBuffer()), x, y)
+  await importNotes('app_midi_import', file, new Uint8Array(await file.arrayBuffer()), x, y)
 }
 
 /** Does the same with a Guitar Pro file. */
 async function importGuitarPro(file, x, y) {
-  importNotes('app_guitarpro_import', file, await readGuitarPro(file), x, y)
+  await importNotes('app_guitarpro_import', file, await readGuitarPro(file), x, y)
 }
 
-function importNotes(call, file, bytes, x, y) {
+async function importNotes(call, file, bytes, x, y) {
   const { exports, handle } = ui
+  const available = await familiesForNotes()
+  if (handle !== ui.handle) return
   const name = new TextEncoder().encode(file.name.replace(/\.[^.]+$/, '') || file.name)
   status('')
-  lend(exports, [name, bytes], (...slices) => exports[call](handle, ...slices, x, y))
+  lend(exports, [name, bytes], (...slices) => exports[call](handle, ...slices, x, y, !available))
   ui.wake()
 }
 
 /** Hands sheet music to the app, which shows what is in it, or says in the status bar why it cannot. */
 async function importScore(file, x, y) {
-  const { exports, handle } = ui
   const bytes = await readScore(file)
   await sayFirst(`Reading ${file.name}…`)
-  const name = new TextEncoder().encode(file.name.replace(/\.[^.]+$/, '') || file.name)
-  status('')
-  lend(exports, [name, bytes], (...slices) => exports[/\.abc$/i.test(file.name) ? 'app_abc_open' : 'app_score_open'](handle, ...slices, x, y))
-  ui.wake()
+  await importNotes(/\.abc$/i.test(file.name) ? 'app_abc_open' : 'app_score_open', file, bytes, x, y)
 }
 
 /** Has a worker read sounds made for Vital. The app then shows what comes in and what does not. */

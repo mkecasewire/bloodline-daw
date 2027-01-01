@@ -20,6 +20,7 @@ priv fn full_track(n: u32) -> Track {
         pan: x / 9.0
         mute: n == 1
         solo: n == 1
+        solo_safe: n == 1
         kind: n
         group: n
         sends: [Send { id: n, to: 9, gain: 0.5 }]
@@ -92,7 +93,7 @@ priv fn bare_project() -> Project {
 // something in `full_track`, and its lines in `TrackPatch`.
 priv fn each_track_field(t: Track, other: Track) -> Vec<(str, Track)> {
     let Track {
-        id, name, colour, gain, pan, mute, solo, kind, group, sends, instrument, effects, lanes, motions, macros, delay, frozen, side, layer
+        id, name, colour, gain, pan, mute, solo, solo_safe, kind, group, sends, instrument, effects, lanes, motions, macros, delay, frozen, side, layer
         output, bend_range, joined, locked
     } = other.clone()
     [
@@ -103,6 +104,7 @@ priv fn each_track_field(t: Track, other: Track) -> Vec<(str, Track)> {
         ("pan", Track { pan, ..t.clone() })
         ("mute", Track { mute, ..t.clone() })
         ("solo", Track { solo, ..t.clone() })
+        ("solo_safe", Track { solo_safe, ..t.clone() })
         ("kind", Track { kind, ..t.clone() })
         ("group", Track { group, ..t.clone() })
         ("sends", Track { sends, ..t.clone() })
