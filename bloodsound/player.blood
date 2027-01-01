@@ -68,7 +68,7 @@ priv fn model_rate(id: str, rate: SampleRate) -> SampleRate {
 
 /// Builds the instrument `id` of `catalog_entries`, without its room. `.None` for an unknown name or rate, and for the ten synths of `Score`. It allocates: never call it while a block is being made.
 pub fn Player.new(id: str, hz: u32) -> Option<Player> {
-    let .Some(p) = unprepared_player(id, hz) else { return .None }
+    let .Some(p) = unprepared_player(id, hz, false) else { return .None }
     prepare_player(mut p)
     .Some(move p)
 }
@@ -99,7 +99,7 @@ priv fn prepare_player(mut p: Player) {
 
 priv fn player_gain(id: str) -> f32 { if id == "jazz_grand" { 0.6 } else if id == "waveguide_grand" { 0.776 } else { 1.0 } }
 
-priv fn unprepared_player(id: str, hz: u32) -> Option<Player> {
+priv fn unprepared_player(id: str, hz: u32, template: bool) -> Option<Player> {
     let rate = SampleRate.from_hz(hz) catch { RateError { .. } => return .None }
     let p = Player { rate, piano_limit: piano_limit(id), gain: player_gain(id) }
     let clock = model_rate(id, rate)
@@ -125,7 +125,10 @@ priv fn unprepared_player(id: str, hz: u32) -> Option<Player> {
             let patch = catalog_patch(id) catch { SoundError { .. } => return .None }
             patch.chain = cat_strip_reverb(patch.chain)
             if patch.plan is .Keys(n) { patch.plan = .Keys(std.num.min(16u32, n)) }
-            player_open(Resampled.buffered(Engine.new(move patch), clock), rate, mut p.patch)
+            let err = ""
+            let engine = en_build(move patch, mut err, template)
+            if !err.is_empty() { return .None }
+            player_open(Resampled.buffered(move engine, clock), rate, mut p.patch)
         }
     }
     if !ok { return .None }
