@@ -280,6 +280,33 @@ test('a knob turns a macro, which has its own name, until it is deleted', async 
   controls.close()
 })
 
+test('a pad goes to a position of macros, which has its own name, until it is deleted', async () => {
+  const midi = fakeMidi()
+  const box = midi.addInput('p1', 'Pads')
+  const pressed = []
+  const reports = []
+  let names = '\nP\t2\t3\tDark\nP\t0\t1\tWide'
+  const app = fakeApp()
+  const controls = createControls({
+    settings: openSettings(() => memoryStorage()), readSnapshot: () => app.snapshot() + names,
+    gesture: (...args) => { pressed.push(args); return true }, navigator: midi.navigator, clock: fakeClock(),
+    report: (state, text) => reports.push(text),
+  })
+  await controls.learn('pad.position.2.3')
+  box.send([0x90, 36, 100])
+  box.send([0x80, 36, 0])
+  pressed.length = 0
+  box.send([0x90, 36, 100])
+  box.send([0x80, 36, 0])
+  assert.deepEqual(pressed, [[4, 18, 2, 3]])
+  assert.match(reports.at(-1), /Bass Dark/)
+  names = ''
+  controls.sync()
+  controls.refresh()
+  assert.match(reports.at(-1), /Bass deleted position/)
+  controls.close()
+})
+
 test('a knob moves the crossfader in one step, only while a track is on a side', async () => {
   const midi = fakeMidi()
   const knob = midi.addInput('k1', 'Knobs')

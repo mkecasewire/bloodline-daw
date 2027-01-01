@@ -63,7 +63,7 @@ const PRESS = {
 }
 
 /** The kinds of a press on the clip launcher; see `app_control_gesture`. */
-const PADS = { cell: 0, row: 1, stop: 2, stopAll: 3, backAll: 4, capture: 5, up: 6, down: 7, left: 8, right: 9, repeat: 11, slower: 12, faster: 13, throw: 15 }
+const PADS = { cell: 0, row: 1, stop: 2, stopAll: 3, backAll: 4, capture: 5, up: 6, down: 7, left: 8, right: 9, repeat: 11, slower: 12, faster: 13, throw: 15, position: 18 }
 /** The two buttons that go to other settings for the knobs. */
 const PAGES = { knobsBack: 0, knobsOn: 1 }
 const PAD_NAMES = {
@@ -96,6 +96,8 @@ function parseSnapshot(text) {
     tracks: [],
     returns: [],
     macros: new Map(),
+    // The names of the positions of macros, by their pads.
+    positions: new Map(),
     // From 0 for side A to 1 for side B, or null while no track is on either.
     crossfader: null,
     links: new Map(),
@@ -146,6 +148,8 @@ function parseSnapshot(text) {
       snap.links.set(`link.id.${cols[1]}`, { trackId: Number(cols[1]), value: Number(cols[2]), name: cols.slice(3).join('\t') })
     } else if (cols[0] === 'F' && cols.length >= 4) {
       snap.knobs.push({ id: cols[1], value: Number(cols[2]), choices: Number(cols[3]) })
+    } else if (cols[0] === 'P' && cols.length >= 4) {
+      snap.positions.set(`pad.position.${cols[1]}.${cols[2]}`, cols.slice(3).join('\t'))
     } else if (cols[0] === 'K' && cols.length >= 5) {
       snap.macros.set(`track.id.${cols[1]}.macro.${cols[2]}`, { trackId: Number(cols[1]), slot: Number(cols[2]), value: Number(cols[3]), name: cols.slice(4).join('\t') })
     }
@@ -196,7 +200,7 @@ function resolveTarget(snap, key) {
   return null
 }
 
-/** The parts of `pad.cell.0.1`, or null for another parameter. */
+/** The parts of `pad.cell.0.1`, or null for another parameter. A position has the id of its track and its number there. */
 function padOf(key) {
   const [head, name, row, col] = key.split('.')
   return head === 'pad' ? { name, row: Number(row ?? 0), col: Number(col ?? 0) } : null
@@ -226,6 +230,10 @@ function formatPad({ name, row, col }) {
 
 function formatTarget(snap, parameter) {
   const pad = padOf(parameter)
+  if (pad?.name === 'position') {
+    const track = pad.row === 0 ? 'Main' : snap.byId.get(pad.row)?.name ?? 'Deleted track'
+    return `${track} ${snap.positions.get(parameter) ?? 'deleted position'}`
+  }
   if (pad) return formatPad(pad)
   if (parameter === 'master.gain') return 'Main volume'
   if (parameter === 'crossfader') return 'Crossfader'

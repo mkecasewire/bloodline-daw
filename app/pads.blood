@@ -74,6 +74,7 @@ pub fn transport_button(mut v: ui.View<Msg>, m: Model, which: BarButton, key: st
 
 /// Does what a pad asks for, by its number in `web/controls.js`. False changes nothing.
 pub fn Model.press_pad(mut m: Model, kind: u32, row: u32, col: f64) -> bool {
+    if kind == POSITION_PAD { return col >= 1.0 && col <= session.MAX_POSITIONS.to_f64() && m.use_position(row, col.to_u32()) }
     if !(col >= 0.0 && col < PAD_REACH.to_f64()) || row.to_u64() >= PAD_REACH { return false }
     if repeat_pad(kind) is .Some(msg) { m.on_repeat(msg); return true }
     let input = 2 + row.to_u64() * PAD_REACH + col.to_u64()

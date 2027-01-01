@@ -21,6 +21,8 @@ pub enum MacroMsg {
     Turn { of: session.Control }
     Curve { of: session.Control, curve: u32 }
     Delete { of: session.Control }
+    /// About the positions of all macros of a track.
+    Position { msg: PositionMsg }
 }
 
 /// The macro at a place of a track, or of the main track for 0.
@@ -57,6 +59,7 @@ pub fn Model.on_macro(mut m: Model, msg: MacroMsg) {
             if m.song.mover(of) is .Some(x) { m.show_macro(x) }
         }
         .Delete { of } => { let _ = m.song.delete_macro(of) }
+        .Position { msg: asked } => m.on_positions(asked)
     }
 }
 
@@ -131,7 +134,10 @@ pub fn draw_macros(mut v: ui.View<Msg>, m: Model, track: u32) {
     let bg = fill(mut v, BASE)
     v.row("macros", ui.Box { h: px(MACROS_H), style: bg }) { mut v =>
         block(mut v, 0.0, 0.0, m.w, 1.0, rgb(RULE))
-        v.stack("title", ui.Box { w: px(FILES_W + 8.0), h: .Fill }) { mut v => write(mut v, "Macros", 10.0, 17.0, 100.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD)) }
+        v.stack("title", ui.Box { w: px(FILES_W + 8.0), h: .Fill }) { mut v => 
+            write(mut v, "Macros", 10.0, 6.0, 100.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+            positions_button(mut v, m)
+        }
         for x in all { v.stack_at("cell", x.slot.to_u64(), ui.Box { w: px(macro_w(m)), h: .Fill }) { mut v =>
             let of = macro_control(track, x.slot)
             let w = macro_w(m) - 14.0

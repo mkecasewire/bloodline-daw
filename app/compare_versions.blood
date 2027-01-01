@@ -34,6 +34,7 @@ pub fn differences(names: NoteNames, then: session.Session, now: session.Session
     if a.master_gain != b.master_gain { out.push(was("The main volume", gain_text(a.master_gain), gain_text(b.master_gain))) }
     tell_devices(mut out, a.main_effects, b.main_effects, "the main track")
     tell_moves(mut out, "The main track", a.main_lanes, b.main_lanes, a.main_effects, b.main_effects, a.main_motions, b.main_motions, a.main_macros, b.main_macros)
+    if a.main_positions != b.main_positions { out.push("The main track has other positions of its macros.") }
     tell_settings(mut out, then, now)
     out.list
 }
@@ -122,6 +123,7 @@ priv fn tell_lanes_of(mut out: Telling, x: session.Track, y: session.Track) {
     if x.instrument is .Some(d) { old.push(d.clone()) }
     if y.instrument is .Some(d) { new.push(d.clone()) }
     tell_moves(mut out, "“${y.name}”", x.lanes, y.lanes, old, new, x.motions, y.motions, x.macros, y.macros)
+    if x.positions != y.positions { out.push("“${y.name}” has other positions of its macros.") }
 }
 
 priv fn tell_sends(mut out: Telling, a: session.Project, b: session.Project, x: session.Track, y: session.Track) {

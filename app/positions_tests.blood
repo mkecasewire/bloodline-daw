@@ -1,0 +1,146 @@
+/// Drives the positions of macros with real events.
+namespace app;
+
+// A track with two macros, over its volume and its pan, and the panel of its positions. "Dark" has 0.2 and 0.4, "Bright" 0.9 and 0.1.
+priv fn places_rig() -> Rig {
+    let r = effects_rig()
+    let track = r.m.song.project().tracks[0].id
+    for param in [session.VOLUME, session.PAN] { assert r.m.song.move_by(session.Control { track, target: 0, param }, .None, .None).is_some() }
+    r.redraw()
+    press_on(mut r, "Positions", 0)
+    for (name, a, b) in [("Dark", 0.2f64, 0.4f64), ("Bright", 0.9, 0.1)] {
+        assert r.m.song.set_macro(macro_control(track, 0), a) && r.m.song.set_macro(macro_control(track, 1), b)
+        r.redraw()
+        press_on(mut r, "Keep this position", 0)
+        let typed = ui.TextField {}
+        typed.set(name)
+        if r.m.edit is .Some(e) { r.m.edit = .Some(Edit { what: e.what, field: move typed, focused: true }) } else { assert false }
+        r.redraw()
+        r.key(0, 13.0)
+    }
+    r
+}
+
+priv fn stand_at(r: Rig) -> (f64, f64) {
+    let track = r.m.song.project().tracks[0].id
+    (r.m.knob(.Macro { track, slot: 0 }), r.m.knob(.Macro { track, slot: 1 }))
+}
+
+priv fn seconds_on(mut r: Rig, seconds: f64) {
+    let now = r.m.clock.now
+    r.m.tick(now + (seconds * 1000000000.0).to_u64())
+}
+
+test "a click on a position turns the macros at once or within some beats, and ends exactly there" {
+    let r = places_rig()
+    assert stand_at(r) == (0.9, 0.1)
+    let before = r.m.song.save()
+    r.press_button("Go to the position Dark")
+    assert stand_at(r) == (0.2, 0.4) && r.m.positions.open
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before && stand_at(r) == (0.9, 0.1)
+    // Two beats are a second. The song stands still meanwhile, and has the new values already.
+    r.press_button("Get there within 2 beats")
+    r.press_button("Go to the position Dark")
+    let volume = session.Control { track: r.m.song.project().tracks[0].id, target: 0, param: session.VOLUME }
+    let end = r.m.song.control_value(volume) ?? 0.0
+    seconds_on(mut r, 0.01)
+    let first = stand_at(r)
+    seconds_on(mut r, 0.5)
+    let (a, b) = stand_at(r)
+    assert first.0 > 0.85 && std.f64.abs(a - 0.55) < 0.02 && std.f64.abs(b - 0.25) < 0.02 && (r.m.led(volume) ?? end) > end
+    r.m.transport(5.0, true)
+    seconds_on(mut r, 0.3)
+    r.m.transport(1.0, false)
+    seconds_on(mut r, 0.3)
+    assert stand_at(r) == (0.2, 0.4) && r.m.positions.ways.is_empty() && r.m.led(volume).is_none()
+}
+
+test "an undo and a hand take over a macro that is on its way" {
+    let r = places_rig()
+    let track = r.m.song.project().tracks[0].id
+    r.m.positions.glide = 8.0
+    assert r.m.use_position(track, 1)
+    seconds_on(mut r, 0.01)
+    seconds_on(mut r, 1.0)
+    assert stand_at(r).0 < 0.8 && stand_at(r).0 > 0.3
+    assert r.m.song.undo()
+    seconds_on(mut r, 0.01)
+    assert stand_at(r) == (0.9, 0.1) && r.m.positions.ways.is_empty()
+    assert r.m.use_position(track, 1)
+    seconds_on(mut r, 0.01)
+    assert r.m.song.set_macro(macro_control(track, 0), 0.5)
+    seconds_on(mut r, 0.5)
+    assert stand_at(r).0 == 0.5 && r.m.positions.ways.len() == 1
+    // A deleted track takes its macros along.
+    r.m.song.delete_track(track)
+    seconds_on(mut r, 0.5)
+    assert r.m.positions.ways.is_empty()
+}
+
+test "positions put into the song are played back by the lanes of the macros" {
+    let r = places_rig()
+    let track = r.m.song.project().tracks[0].id
+    let of = macro_control(track, 0)
+    r.m.positions.glide = 2.0
+    for (seconds, name) in [(4.0f64, "Dark"), (8.0, "Bright")] {
+        r.m.place(seconds, false)
+        r.redraw()
+        r.press_button("In the song: $name")
+    }
+    for (beat, value) in [(0.0f64, 0.9f64), (8.0, 0.9), (9.0, 0.55), (10.0, 0.2), (16.0, 0.2), (18.0, 0.9), (40.0, 0.9)] {
+        r.m.place(session.beats_to_seconds(beat, r.m.bpm()), false)
+        assert std.f64.abs((r.m.led(of) ?? -1.0) - value) < 0.000001
+    }
+    // Now they follow lanes, so a position turns nothing, and the panel says so.
+    let song = r.m.song.save()
+    r.press_button("Go to the position Dark")
+    assert r.m.song.save() == song && r.m.notice.contains("lanes") && r.m.positions.ways.is_empty()
+}
+
+test "with Write on a position goes into the lanes while the song plays, also where there are some" {
+    let r = places_rig()
+    let track = r.m.song.project().tracks[0].id
+    let of = macro_control(track, 1)
+    r.m.positions.glide = 1.0
+    r.m.moves.on = true
+    for (seconds, number) in [(2.0f64, 1u32), (4.0, 2)] {
+        r.m.transport(seconds, true)
+        assert r.m.control_gesture(4, 18, track, number.to_f64())
+        r.m.transport(seconds, false)
+    }
+    let points = if r.m.song.lane(of) is .Some(l) { [(x.beat, x.value) for x in l.points] } else { [] }
+    assert points == [(4.0, 0.1), (5.0, 0.4), (8.0, 0.4), (9.0, 0.1)] && r.m.positions.ways.is_empty()
+}
+
+test "a pad and a command go to a position" {
+    let r = places_rig()
+    let track = r.m.song.project().tracks[0].id
+    assert r.m.position_pad(track, 2) is .Some((key, label)) && key == "pad.position.$track.2" && label == "A Bright"
+    assert r.m.control_snapshot().contains("\nP\t$track\t1\tDark")
+    assert r.m.control_gesture(4, 18, track, 1.0) && stand_at(r) == (0.2, 0.4)
+    for (row, number) in [(track, 0.0f64), (track, 3.0), (track, 17.0), (track, -1.0), (99u32, 1.0)] { assert !r.m.control_gesture(4, 18, row, number) }
+    r.run("Macros: Go to position 2")
+    assert stand_at(r) == (0.9, 0.1)
+}
+
+test "a saved chain keeps the positions of its macros" {
+    let r = effects_rig()
+    add_named(mut r, "Delay")
+    let track = r.m.song.project().tracks[0].id
+    let mix = r.m.setting_control(edited(r), catalog.DELAY_MIX.to_u32())
+    assert r.m.song.move_by(session.Control { track, target: 0, param: session.VOLUME }, .None, .None).is_some()
+    let of = r.m.song.move_by(mix, .None, .None) ?? mix
+    assert r.m.song.set_macro(of, 0.25) && r.m.song.keep_position(track, "Dark", []).is_some()
+    press_on(mut r, "Chains", 0)
+    press_on(mut r, "Save chain…", 0)
+    r.key(0, 13.0)
+    press_on(mut r, "Effects of Main", 0)
+    press_on(mut r, "Chains", 0)
+    press_on(mut r, "My chain", 0)
+    // The macro of the volume stays behind, so the other one has the first place here.
+    let made = r.m.song.positions(0)
+    assert made.len() == 1 && made[0].name == "Dark" && made[0].values == [session.PositionValue { slot: 0, value: 0.25 }]
+    let book = r.m.own.book.clone()
+    assert r.m.load_sounds(std.bytes.of_str(std.json.encode(book)))
+}

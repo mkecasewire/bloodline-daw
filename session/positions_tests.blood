@@ -1,0 +1,113 @@
+/// Tests for the positions of macros.
+namespace session
+
+// A track with two macros, over its volume and its pan, and two positions: 1 at 0.2 and 0.4, 2 at 0.9 and 0.1.
+priv struct Places { s: Session, track: u32, volume: Control, pan: Control }
+
+priv fn two_positions() -> Places {
+    let s = Session.new()
+    let track = s.add_track("Bass") ?? 0
+    let volume = s.move_by(Control { track, target: 0, param: VOLUME }, .None, .None) ?? Control { track, target: 0, param: VOLUME }
+    let pan = s.move_by(Control { track, target: 0, param: PAN }, .None, .None) ?? volume
+    for (name, a, b) in [("Dark", 0.2f64, 0.4f64), ("Bright", 0.9, 0.1)] {
+        assert s.set_macro(volume, a) && s.set_macro(pan, b) && s.keep_position(track, name, []).is_some()
+    }
+    Places { s, track, volume, pan }
+}
+
+priv fn place_values(r: Places, number: u32) -> Vec<PositionValue> {
+    for x in r.s.positions(r.track) { if x.number == number { return x.values.clone() } }
+    []
+}
+
+priv fn use_place(mut r: Places, number: u32) -> bool {
+    let values = place_values(r, number)
+    r.s.turn_macros(r.track, values)
+}
+
+priv fn lay_place(mut r: Places, number: u32, beat: f64, glide: f64) -> bool {
+    let values = place_values(r, number)
+    r.s.lay_macros(r.track, values, beat, glide)
+}
+
+priv fn macro_places(r: Places) -> (f64, f64) { (r.s.control_value(r.volume) ?? -1.0, r.s.control_value(r.pan) ?? -1.0) }
+
+priv fn points_at(r: Places, id: Control) -> Vec<(f64, f64)> { if r.s.lane(id) is .Some(l) { [(x.beat, x.value) for x in l.points] } else { [] } }
+
+test "a position turns all macros as one step, which has its name" {
+    let r = two_positions()
+    assert [x.name.clone() for x in r.s.positions(r.track)] == ["Dark", "Bright"] && macro_places(r) == (0.9, 0.1)
+    assert use_place(mut r, 1) && macro_places(r) == (0.2, 0.4)
+    assert r.s.next_step(true) is .Some(x) && x.name.contains("“Dark”")
+    assert r.s.undo() && macro_places(r) == (0.9, 0.1) && r.s.redo() && macro_places(r) == (0.2, 0.4)
+    assert !use_place(mut r, 3) && !r.s.turn_macros(99, [PositionValue { slot: 0, value: 0.5 }]) && !r.s.turn_macros(r.track, [PositionValue { slot: 0, value: std.f64.NAN }])
+}
+
+test "a macro with a lane keeps following it" {
+    let r = two_positions()
+    assert r.s.add_point(r.pan, 0.0, 0.7)
+    assert use_place(mut r, 1) && macro_places(r) == (0.2, 0.1) && points_at(r, r.pan) == [(0.0, 0.7)]
+    assert r.s.add_point(r.volume, 0.0, 0.5) && !use_place(mut r, 2)
+}
+
+test "positions in the song glide to their values, in any order, and are one step" {
+    let r = two_positions()
+    // The later one first. Each holds until the next begins.
+    assert lay_place(mut r, 2, 16.0, 4.0) && lay_place(mut r, 1, 4.0, 2.0)
+    assert points_at(r, r.volume) == [(4.0, 0.9), (6.0, 0.2), (16.0, 0.2), (20.0, 0.9)]
+    assert points_at(r, r.pan) == [(4.0, 0.1), (6.0, 0.4), (16.0, 0.4), (20.0, 0.1)]
+    assert r.s.undo() && points_at(r, r.pan) == [(16.0, 0.1), (20.0, 0.1)]
+    assert r.s.undo() && points_at(r, r.volume).is_empty() && points_at(r, r.pan).is_empty()
+    // At once, and again at the same place. A jump just behind it stays.
+    assert lay_place(mut r, 1, 8.0, 0.0) && lay_place(mut r, 2, 8.0, 0.0) && lay_place(mut r, 1, 8.0, 0.0)
+    assert points_at(r, r.volume) == [(8.0, 0.9), (8.0, 0.2)]
+    assert lay_place(mut r, 2, 4.0, 4.0)
+    assert points_at(r, r.volume) == [(4.0, 0.9), (8.0, 0.9), (8.0, 0.2)]
+    for (beat, glide) in [(-1.0f64, 0.0f64), (0.0, -1.0), (std.f64.NAN, 1.0), (1.0, std.f64.INFINITY), (MAX_BEATS + 1.0, 0.0)] { assert !lay_place(mut r, 1, beat, glide) }
+    assert lay_place(mut r, 1, MAX_BEATS, 8.0)
+}
+
+test "a position by chance leaves locked macros alone and depends on its number" {
+    let r = two_positions()
+    assert r.s.lock_macro(r.pan, true) && r.s.turn_macros(r.track, r.s.chance_position(r.track, 5))
+    let first = macro_places(r)
+    assert first.0 != 0.9 && first.0 >= 0.0 && first.0 <= 1.0 && first.1 == 0.1
+    assert r.s.undo() && macro_places(r) == (0.9, 0.1) && r.s.turn_macros(r.track, r.s.chance_position(r.track, 5)) && macro_places(r) == first
+    assert r.s.lock_macro(r.volume, true) && !r.s.turn_macros(r.track, r.s.chance_position(r.track, 6))
+    assert r.s.lock_macro(r.pan, false) && r.s.turn_macros(r.track, r.s.chance_position(r.track, 6)) && macro_places(r).0 == first.0
+}
+
+test "a new macro does not take over the positions of the one that was in its place" {
+    let r = two_positions()
+    assert r.s.delete_macro(r.pan) && use_place(mut r, 1) && r.s.control_value(r.volume) == .Some(0.2)
+    assert r.s.undo() && r.s.undo() && r.s.positions(r.track)[0].values.len() == 2
+    assert r.s.delete_macro(r.pan) && r.s.move_by(Control { track: r.track, target: 0, param: PAN }, .None, .None) == .Some(r.pan)
+    assert r.s.positions(r.track)[0].values == [PositionValue { slot: 0, value: 0.2 }]
+}
+
+test "positions are kept up to a limit, come along with a copy and can be renamed and deleted" {
+    let r = two_positions()
+    let copy = r.s.duplicate_track(r.track) ?? 0
+    assert r.s.positions(copy) == r.s.positions(r.track) && r.s.delete_position(copy, 1) && r.s.positions(r.track).len() == 2
+    assert !r.s.rename_position(r.track, 1, " ") && r.s.rename_position(r.track, 1, " Low ") && r.s.positions(r.track)[0].name == "Low"
+    // The lowest free number is taken again.
+    assert r.s.keep_position(copy, "New", [PositionValue { slot: 1, value: 0.5 }]) == .Some(1) && r.s.positions(copy)[0].values[1].value == 0.5
+    for i in 2..MAX_POSITIONS { assert r.s.keep_position(copy, "More", []) == .Some(i + 1) }
+    assert r.s.keep_position(copy, "Too many", []).is_none() && r.s.keep_position(r.track, "", []).is_none() && r.s.keep_position(0, "Main", []).is_none()
+    assert r.s.add_positions(copy, r.s.positions(r.track), [(0, 0)]) == 2
+}
+
+test "positions are saved, and a file with damaged ones is refused" {
+    let r = two_positions()
+    assert r.s.lock_macro(r.pan, true)
+    let good = r.s.save()
+    let other = Session.new()
+    other.load(std.bytes.of_str(good)) catch { LoadError { .. } => assert false }
+    assert other.project() == r.s.project()
+    for (from, to) in [("{\"number\":2", "{\"number\":1"), ("{\"number\":2", "{\"number\":17"), ("\"name\":\"Dark\"", "\"name\":\"\""), ("{\"slot\":1,\"value\":0.4}", "{\"slot\":0,\"value\":0.4}"), ("{\"slot\":1,\"value\":0.4}", "{\"slot\":8,\"value\":0.4}"), ("\"value\":0.4}", "\"value\":1.4}")] {
+        assert good.contains(from)
+        let refused = false
+        other.load(std.bytes.of_str(good.replace(from, to))) catch { LoadError { .. } => refused = true }
+        assert refused
+    }
+}
