@@ -1738,7 +1738,8 @@ time (`lateTracks`, `only`). So delays and automation are the same in every file
 silent or not, and leaving the others out saves most of the time. A track is heard through its groups while all returns are silent. For a return, the
 tracks that reach it play into a silent group and only their sends are heard. The volume, automation and effects of the main
 track are left out. Tracks and returns then add up to the mix, unless a group with several tracks has an effect that treats a sum
-differently from its parts. `ADDITIVE` lists the effects that do not; a new effect belongs in it only if that was measured.
+differently from its parts. For files of another rate the stems are calculated at the rate of the song and converted, as the mix is
+(`openDown`). `ADDITIVE` lists the effects that do not; a new effect belongs in it only if that was measured.
 A track that an effect follows plays in the file too, unheard. A clip on a group or return stands in for what reaches it,
 so it is used in the file of that group or return, and tracks are heard without it. The clip on the main track is left out.
 Any new way for one track to steer another must also be added to `readSong` and `followed`.
@@ -4069,7 +4070,9 @@ moves with the bars when the tempo changes; undo covers it, and inserted or remo
 `{name, size, at, place}` as JSON, with `at` in seconds, and `web/film.js` reads it after every change of the project.
 `app_video_put(name, size)` adds or replaces the video at the same place, and removes it with an empty name.
 `app_video_start(place)` moves it, to the start marker with an empty text, and `app_video_sound(sample)` puts its sound on a
-new track. Effect `80` (the command Video) shows or hides the window, or asks for a file if the song has none.
+new track. The session remembers the clip, track, recording and video file together. While the clip is whole and lies where the
+video began, `move_video` takes it along in the same undo step. The association ends on reopening. A matching track name can
+then trigger a warning but never moves music. Effect `80` (the command Video) shows or hides the window, or asks for a file if the song has none.
 While `app_video_covers` is true, the preferences are open and the window waits. The guide lies over it.
 
 A single loose video, dropped or chosen, becomes the video of the song if the browser can show it; otherwise only its sound

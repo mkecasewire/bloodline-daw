@@ -117,3 +117,60 @@ test "film timing ignores another video's cuts after undo" {
     assert s.undo() && s.set_bpm(120.0)
     assert s.marker(verse) is .Some(m) && m.beat == 4.0
 }
+
+test "the sound of a video moves with its start in one step" {
+    let s = fixture()
+    assert s.set_video("Film.mp4", 1000.0, 4.0)
+    let sound = s.add_video_sound(1) ?? 0
+    let music = s.add_clip(1, 1, 4.0) ?? 0
+    // The name that tells it from music goes with it when the recording has another.
+    assert s.clip(sound) is .Some(a) && a.name == "Film"
+    // Another tempo leaves both where they are.
+    assert s.set_bpm(90.0) && s.move_video(10.0) && !s.film_sound_left()
+    assert s.clip(sound) is .Some(b) && b.start == 10.0 && s.clip(music) is .Some(m) && m.start == 4.0
+    assert s.undo() && s.project().video is .Some(v) && v.start == 4.0 && s.clip(sound) is .Some(c) && c.start == 4.0
+    assert s.redo() && s.clip(sound) is .Some(d) && d.start == 10.0
+    assert !s.move_video(-1.0) && s.clip(sound) is .Some(e) && e.start == 10.0
+    assert s.delete_clips([sound]) && s.move_video(2.0) && !s.film_sound_left()
+}
+
+test "the sound of a video stays if it was moved, cut, frozen or locked, or covers another clip" {
+    for what in 0..6 {
+        let s = fixture()
+        assert s.set_video("Film.mp4", 1000.0, 4.0)
+        let id = s.add_video_sound(1) ?? 0
+        let track = if s.clip(id) is .Some(c) { c.track } else { 0 }
+        let done = match what {
+            0 => s.move_clips([id], 1.0, 0)
+            1 => s.split(id, 7.0).is_some()
+            2 => s.trim_end(id, 7.0)
+            3 => s.set_clips_locked([id], true)
+            4 => s.add_effect(track, catalog.REVERB, 0).is_some() && s.freeze([(track, 1)])
+            _ => s.add_clip(track, 1, 30.0).is_some()
+        }
+        assert done
+        let clips = s.project().clips.clone()
+        assert s.move_video(28.0) && s.film_sound_left() && !s.take_refusal()
+        assert s.project().video is .Some(v) && v.start == 28.0 && s.project().clips == clips
+    }
+}
+
+test "film score collision never moves music with the same name and recording" {
+    let s = fixture()
+    let score = s.add_clip(1, 1, 0.0) ?? 0
+    assert s.clip(score) is .Some(a) && a.name == "tone"
+    assert s.set_video("tone.mp4", 1000.0, 0.0)
+    assert s.move_video(8.0) && !s.film_sound_left()
+    assert s.clip(score) is .Some(b) && b.start == 0.0
+    assert s.move_video(0.0)
+    let first = s.add_video_sound(1) ?? 0
+    let second = s.add_video_sound(1) ?? 0
+    assert s.move_video(8.0) && !s.film_sound_left()
+    assert s.clip(score) is .Some(c) && c.start == 0.0
+    assert s.clip(first) is .Some(d) && d.start == 8.0
+    assert s.clip(second) is .Some(e) && e.start == 8.0
+    assert s.undo() && s.redo()
+    s.load(std.bytes.of_str(s.save()))?
+    assert s.move_video(12.0) && s.film_sound_left()
+    assert s.clip(first) is .Some(f) && f.start == 8.0
+}
