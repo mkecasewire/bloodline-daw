@@ -1,0 +1,681 @@
+/// Zero-sample, 100% procedural 12-voice polyphonic mechanical keyboard & laptop scissor-switch
+/// synthesizer (`MechKeyboard`), implementing `FoleyModel` (`namespace sounds`, `caps: []`).
+///
+/// Avoids hollow ringing sine artifacts via sample-accurate multi-stage micro-events (pre-touch,
+/// tactile bump / click-bar double-snap, asymmetric stem impact, 4-band shaped broadband noise,
+/// stabilizer tap, and a two-stage diffuse case/desk tail) driving a dense, heavily damped,
+/// inharmonic 20-mode SIMD `ModeBank` (`Q <= 9.5`) plus a shared 1-3.4 ms `BodyResonator`.
+namespace bloodsound
+
+priv const KB_VOICES: u64 = 12
+priv const KB_MODES: u64 = 20
+priv const KB_MAX_LIFE: u32 = (SR / 1000u32) * 124u32     // 124 ms at studio rate
+priv const KB_FADE_START: u32 = (SR / 1000u32) * 112u32   // 112 ms (12 ms smooth tail fade -> exact 0.0)
+priv const KB_SCISSOR_LIFE: u32 = (SR / 1000u32) * 24u32  // 24 ms tight laptop scissor cap
+priv const KB_SCISSOR_FADE: u32 = (SR / 1000u32) * 16u32  // 16 ms fade start
+priv const KB_IDLE_DRAIN: u32 = (SR / 1000u32) * 12u32    // 12 ms diffuser drain before exact-zero sleep
+
+priv const KB_DESK_RATIOS: [f32; 4] = [1.00, 1.47, 2.19, 2.89]
+priv const KB_CAV_RATIOS: [f32; 8] = [1.00, 1.19, 1.41, 1.67, 1.98, 2.36, 2.81, 3.37]
+priv const KB_PLT_RATIOS: [f32; 8] = [1.00, 1.17, 1.38, 1.63, 1.93, 2.29, 2.71, 3.23]
+
+@inline
+priv fn kb_t60_mul(t60_ms: f32) -> f32 {
+    let s = clamp_f32(t60_ms, 0.25, 400.0) * 0.001
+    fast_exp(-6.9077553 / (s * SR_F32))
+}
+
+@inline
+priv fn kb_q_clamped_t60(hz: f32, want_t60_ms: f32, max_q: f32, min_ms: f32, max_ms: f32) -> f64 {
+    // Q = pi * f * T60 / ln(1000) = 0.45479 * f * T60  =>  T60_max = Q / (0.45479 * f)
+    let q_cap = clamp_f32(max_q, 1.2, 9.5)
+    let t_q_ms = (q_cap / (0.45479 * clamp_f32(hz, 40.0, 20000.0))) * 1000.0
+    let t_ms = clamp_f32(std.num.min(want_t60_ms, t_q_ms), min_ms, max_ms)
+    (t_ms * 0.001).to_f64()
+}
+
+/// One polyphonic keystroke voice (downstroke or upstroke).
+priv struct KbVoice {
+    priv active: bool
+    priv age: u32
+    priv fade_start: u32
+    priv max_life: u32
+    priv rng: u64
+    priv pan_l: f32
+    priv pan_r: f32
+    priv master: f32
+    // Scheduled micro-event frames (relative to voice start).
+    priv click_f: u32
+    priv click2_f: u32
+    priv main_f: u32
+    priv stab_f: u32
+    priv has_click: bool
+    priv has_click2: bool
+    priv has_stab: bool
+    // Scheduled amplitudes.
+    priv imp_amp: f32
+    priv imp_direct: f32
+    priv mode_noise: f32
+    priv click_amp: f32
+    priv click2_amp: f32
+    priv stab_amp: f32
+    priv stab_wire_amp: f32
+    priv n_lo_amp: f32
+    priv n_mid_amp: f32
+    priv n_hi_amp: f32
+    priv n_air_amp: f32
+    priv tail_lo_amp: f32
+    priv tail_hi_amp: f32
+    // Running envelopes & per-sample decay multipliers.
+    priv pre_env: f32
+    priv pre_mul: f32
+    priv imp_env: f32
+    priv imp_mul: f32
+    priv clk_env: f32
+    priv clk_mul: f32
+    priv n_lo_env: f32
+    priv n_lo_mul: f32
+    priv n_mid_env: f32
+    priv n_mid_mul: f32
+    priv n_hi_env: f32
+    priv n_hi_mul: f32
+    priv n_air_env: f32
+    priv n_air_mul: f32
+    priv t_lo_env: f32
+    priv t_lo_mul: f32
+    priv t_hi_env: f32
+    priv t_hi_mul: f32
+    priv t_atk: f32
+    // Compact pink-noise state for warm diffuse tail.
+    priv p0: f32
+    priv p1: f32
+    priv p2: f32
+    // Per-voice filters & 20-mode SIMD resonator bank.
+    priv imp_lp: OnePole
+    priv svf_lo: CytomicSvf
+    priv svf_mid: CytomicSvf
+    priv svf_hi: CytomicSvf
+    priv svf_air: CytomicSvf
+    priv svf_clk: CytomicSvf
+    priv tail_lp: Biquad
+    priv tail_split: OnePole
+    priv out_hp: Biquad
+    priv out_lp: Biquad
+    priv out_eq: Biquad
+    priv out_eq2: Biquad
+    priv modes: ModeBank
+}
+
+priv fn kb_voice_new() -> KbVoice {
+    KbVoice {
+        active: false, age: 0u32, fade_start: KB_FADE_START, max_life: KB_MAX_LIFE
+        rng: 1, pan_l: 0.7071, pan_r: 0.7071, master: 0.0
+        click_f: 0u32, click2_f: 0u32, main_f: 0u32, stab_f: 0u32
+        has_click: false, has_click2: false, has_stab: false
+        imp_amp: 0.0, imp_direct: 0.0, mode_noise: 0.0
+        click_amp: 0.0, click2_amp: 0.0, stab_amp: 0.0, stab_wire_amp: 0.0
+        n_lo_amp: 0.0, n_mid_amp: 0.0, n_hi_amp: 0.0, n_air_amp: 0.0
+        tail_lo_amp: 0.0, tail_hi_amp: 0.0
+        pre_env: 0.0, pre_mul: 0.9, imp_env: 0.0, imp_mul: 0.5
+        clk_env: 0.0, clk_mul: 0.9
+        n_lo_env: 0.0, n_lo_mul: 0.95, n_mid_env: 0.0, n_mid_mul: 0.95
+        n_hi_env: 0.0, n_hi_mul: 0.92, n_air_env: 0.0, n_air_mul: 0.88
+        t_lo_env: 0.0, t_lo_mul: 0.99, t_hi_env: 0.0, t_hi_mul: 0.99, t_atk: 0.0
+        p0: 0.0, p1: 0.0, p2: 0.0
+        imp_lp: OnePole {}
+        svf_lo: CytomicSvf.new(400.0, 0.7)
+        svf_mid: CytomicSvf.new(1600.0, 0.85)
+        svf_hi: CytomicSvf.new(5200.0, 0.8)
+        svf_air: CytomicSvf.new(8500.0, 0.7)
+        svf_clk: CytomicSvf.new(3800.0, 1.1)
+        tail_lp: Biquad {}
+        tail_split: OnePole {}
+        out_hp: Biquad {}
+        out_lp: Biquad {}
+        out_eq: Biquad {}
+        out_eq2: Biquad {}
+        modes: ModeBank.new(KB_MODES)
+    }
+}
+
+priv fn kb_voice_reset(mut v: KbVoice) {
+    v.active = false
+    v.age = 0u32
+    v.pre_env = 0.0; v.imp_env = 0.0; v.clk_env = 0.0
+    v.n_lo_env = 0.0; v.n_mid_env = 0.0; v.n_hi_env = 0.0; v.n_air_env = 0.0
+    v.t_lo_env = 0.0; v.t_hi_env = 0.0; v.t_atk = 0.0
+    v.p0 = 0.0; v.p1 = 0.0; v.p2 = 0.0
+    v.imp_lp.reset()
+    v.svf_lo.ic1eq = 0.0; v.svf_lo.ic2eq = 0.0
+    v.svf_mid.ic1eq = 0.0; v.svf_mid.ic2eq = 0.0
+    v.svf_hi.ic1eq = 0.0; v.svf_hi.ic2eq = 0.0
+    v.svf_air.ic1eq = 0.0; v.svf_air.ic2eq = 0.0
+    v.svf_clk.ic1eq = 0.0; v.svf_clk.ic2eq = 0.0
+    v.tail_lp.reset(); v.tail_split.reset()
+    v.out_hp.reset(); v.out_lp.reset(); v.out_eq.reset(); v.out_eq2.reset()
+    v.modes.clear_state()
+}
+
+@inline
+priv fn kb_voice_energy(v: KbVoice) -> f32 {
+    if !v.active { return 0.0 }
+    if v.age <= v.main_f + 64u32 { return 10.0 + v.master }
+    let e = v.n_lo_env + v.n_mid_env + v.n_hi_env + v.t_lo_env + v.t_hi_env + v.clk_env
+    (e + v.modes.energy_hint()) * v.master
+}
+
+@inline
+priv fn kb_p(presets: [f32], base: u64, idx: u64) -> f32 {
+    presets[base + idx]
+}
+
+priv fn kb_voice_trigger(
+    mut v: KbVoice,
+    presets: [f32],
+    var_idx: u16,
+    base_seed: u64,
+    cue: SfxCue,
+) {
+    kb_voice_reset(mut v)
+    let base = var_idx.to_u64() * KB_PARAM_COUNT
+    let is_rel = cue.is_release
+    // .Mod (sub_id 4) shares the Enter (1) stabilized-keycap voicing and RNG tag.
+    let sub: u16 = if cue.sub_id == 4 { 1 } else { cue.sub_id }
+    let rel_bit: u32 = if is_rel { 1u32 } else { 0u32 }
+    let tag_mix = (sub.to_u32() << 1u32) | rel_bit | (var_idx.to_u32() << 8u32)
+    let rng = hash_event_seed(base_seed, tag_mix, cue.seed_tag)
+    if rng == 0 { rng = 0x9E37_79B9_7F4A_7C15 }
+
+    let vel = clamp_f32(cue.vel, 0.02, 1.0)
+    let vel_amp = fast_pow_pos(vel, 1.12)
+    let vb = kb_p(presets, base, KB_VEL_BRIGHT)
+    // Centered at vel=0.70 so nominal 0.70 clips sit right on preset values.
+    let v_delta = vel - 0.70
+    let v_bright = clamp_f32(fast_exp(v_delta * vb * 1.45), 0.25, 2.2)
+    let v_lp = clamp_f32(fast_exp(v_delta * vb * 1.10), 0.35, 1.8)
+    let v_desk = clamp_f32(0.78 + 0.32 * vel, 0.5, 1.2)
+
+    // Keycap-size & stabilizer scaling (0=alpha, 1=enter/mod, 2=backspace, 3=spacebar; 4=mod mapped to 1 above).
+    let sp_sc = kb_p(presets, base, KB_SPACE_SCALE)
+    let (cap_scale, cap_dec, cap_body, stab_w, stab_ms, wire_w): (f32, f32, f32, f32, f32, f32) = match sub {
+        1 => (lerp_f32(1.0, sp_sc, 0.44), 1.08, 1.10, 0.55, 2.2, 0.22)
+        2 => (lerp_f32(1.0, sp_sc, 0.50), 1.10, 1.08, 0.58, 2.6, 0.25)
+        3 => (sp_sc, 1.20, 1.38, 1.00, 3.4, 0.45)
+        _ => (1.0, 1.0, 1.0, 0.0, 0.0, 0.0)
+    }
+    let key_gain = if sub == 3 { kb_preset_space_gain(var_idx) } else if sub == 1 || sub == 2 { 1.08 } else { 1.0 }
+
+    // Upstroke vs downstroke physical modifiers.
+    let up_pitch = if is_rel { kb_p(presets, base, KB_UP_PITCH) } else { 1.0 }
+    let up_bright = if is_rel { kb_p(presets, base, KB_UP_BRIGHT) } else { 1.0 }
+    let up_dec = if is_rel { kb_p(presets, base, KB_UP_DECAY) } else { 1.0 }
+    let up_desk = if is_rel { kb_p(presets, base, KB_UP_DESK) } else { 1.0 }
+    let up_gain = if is_rel { kb_preset_up_gain(var_idx) } else { 1.0 }
+
+    // Subtle organic per-press jitter (+-1.2 dB balance, +-3.5% pitch, +-0.35 ms timing).
+    let j_pitch = 1.0 + 0.035 * rng_bipolar(mut rng)
+    let j_imp = 1.0 + 0.12 * rng_bipolar(mut rng)
+    let j_noise = 1.0 + 0.11 * rng_bipolar(mut rng)
+    let j_body = 1.0 + 0.10 * rng_bipolar(mut rng)
+    let j_time_ms = 0.30 * rng_bipolar(mut rng)
+
+    let f_cav_mul = cap_scale * up_pitch * j_pitch
+    let f_plt_mul = lerp_f32(1.0, cap_scale, 0.40) * lerp_f32(1.0, up_pitch, 0.65) * j_pitch
+    let dec_mul = cap_dec * up_dec
+
+    // Schedule micro-events sample-accurately.
+    let clk_g = kb_p(presets, base, KB_CLICK_GAIN) * (if is_rel { 0.55 } else { 1.0 })
+    let clk_gap_raw = kb_p(presets, base, KB_CLICK_GAP) * (if is_rel { 0.60 } else { 1.0 })
+    let has_clk = clk_g > 0.015 && clk_gap_raw > 0.15
+    let clk_gap_ms = if has_clk { clamp_f32(clk_gap_raw + j_time_ms, 0.15, 18.5) } else { 0.0 }
+    let clk2_g = kb_p(presets, base, KB_CLICK2_GAIN) * (if is_rel { 0.45 } else { 1.0 })
+    let has_clk2 = clk2_g > 0.015
+    let main_f = (clk_gap_ms * 48.0 + 0.5).to_u32()
+    let clk2_off_ms = clamp_f32(1.35 + 0.25 * rng_bipolar(mut rng), 0.5, 2.8)
+    let clk2_f = if has_clk {
+        std.num.min((clk2_off_ms * 48.0 + 0.5).to_u32(), main_f + 96u32)
+    } else {
+        main_f + (clk2_off_ms * 48.0 + 0.5).to_u32()
+    }
+    let stab_g = kb_p(presets, base, KB_STAB_GAIN) * stab_w * (if is_rel { 0.65 } else { 1.0 })
+    let has_stab = stab_g > 0.015
+    let stab_off_ms = clamp_f32(stab_ms + 0.45 * rng_bipolar(mut rng), 0.9, 6.0)
+    let stab_f = main_f + (stab_off_ms * 48.0 + 0.5).to_u32()
+
+    // Configure 20-mode SIMD bank (4 desk + 8 cavity + 8 plate), Q strictly <= 9.5.
+    let desk_g = kb_p(presets, base, KB_DESK_GAIN) * up_desk * v_desk * cap_body * j_body
+    let desk_f0 = kb_p(presets, base, KB_DESK_F0) * lerp_f32(1.0, cap_scale, 0.25) * j_pitch
+    let desk_t60 = kb_p(presets, base, KB_DESK_T60) * dec_mul
+    for i in 0..4 {
+        let mj = 1.0 + 0.04 * rng_bipolar(mut rng)
+        let hz = clamp_f32(desk_f0 * KB_DESK_RATIOS[i] * mj, 42.0, 900.0)
+        let t60 = kb_q_clamped_t60(hz, desk_t60 * (1.0 - 0.14 * i.to_f32()), 6.0, 2.5, 85.0)
+        let w = desk_g * (0.42 / (1.0 + 0.55 * i.to_f32())) * (1.0 + 0.10 * rng_bipolar(mut rng))
+        let sgn: f32 = if (i & 1) == 0 { 1.0 } else { -0.85 }
+        v.modes.set_mode(i, hz.to_f64(), t60, 1.0, 0.0, w * sgn, w * sgn)
+    }
+
+    let cav_g = kb_p(presets, base, KB_CAV_GAIN) * cap_body * j_body
+    let cav_f0 = kb_p(presets, base, KB_CAV_F0) * f_cav_mul
+    let cav_sp = kb_p(presets, base, KB_CAV_SPREAD)
+    let cav_q = kb_p(presets, base, KB_CAV_Q)
+    let cav_t60 = 35.0 * clamp_f32(dec_mul, 0.25, 1.0)
+    for i in 0..8 {
+        let mj = 1.0 + 0.045 * rng_bipolar(mut rng)
+        let ratio = fast_pow_pos(KB_CAV_RATIOS[i], cav_sp)
+        let hz = clamp_f32(cav_f0 * ratio * mj, 140.0, 14000.0)
+        let t60 = kb_q_clamped_t60(hz, cav_t60 * (1.0 - 0.06 * i.to_f32()), cav_q, 0.8, 35.0)
+        let env_w = 1.0 / (1.0 + 0.18 * i.to_f32())
+        let w = cav_g * 0.20 * env_w * (1.0 + 0.14 * rng_bipolar(mut rng))
+        let sgn: f32 = if (i & 1) == 0 { 1.0 } else { -1.0 }
+        v.modes.set_mode(4 + i, hz.to_f64(), t60, 1.0, 0.0, w * sgn, w * sgn)
+    }
+
+    let plt_g = kb_p(presets, base, KB_PLT_GAIN) * lerp_f32(1.0, up_bright, 0.55) * lerp_f32(1.0, v_bright, 0.5) * j_body
+    let plt_f0 = kb_p(presets, base, KB_PLT_F0) * f_plt_mul
+    let plt_q = kb_p(presets, base, KB_PLT_Q)
+    let plt_t60 = 20.0 * clamp_f32(dec_mul, 0.25, 1.0)
+    for i in 0..8 {
+        let mj = 1.0 + 0.045 * rng_bipolar(mut rng)
+        let hz = clamp_f32(plt_f0 * KB_PLT_RATIOS[i] * mj, 500.0, 18500.0)
+        let t60 = kb_q_clamped_t60(hz, plt_t60 * (1.0 - 0.07 * i.to_f32()), plt_q, 0.5, 20.0)
+        let env_w = 1.0 / (1.0 + 0.22 * i.to_f32())
+        let w = plt_g * 0.16 * env_w * (1.0 + 0.14 * rng_bipolar(mut rng))
+        let sgn: f32 = if (i & 1) == 0 { 1.0 } else { -1.0 }
+        v.modes.set_mode(12 + i, hz.to_f64(), t60, 1.0, 0.0, w * sgn, w * sgn)
+    }
+    v.modes.set_active_modes(KB_MODES)
+
+    // Configure shaped noise & output EQ filters.
+    let imp_lp_hz = clamp_f32(kb_p(presets, base, KB_IMP_LP_HZ) * v_lp * lerp_f32(1.0, up_bright, 0.4), 250.0, 17500.0)
+    v.imp_lp.set_lp(imp_lp_hz)
+
+    let n_lo_hz = clamp_f32(kb_p(presets, base, KB_NLO_HZ) * lerp_f32(1.0, f_cav_mul, 0.65), 100.0, 2600.0)
+    let n_mid_hz = clamp_f32(kb_p(presets, base, KB_NMID_HZ) * lerp_f32(1.0, f_cav_mul, 0.45), 350.0, 8000.0)
+    let n_mid_q = clamp_f32(kb_p(presets, base, KB_NMID_Q), 0.35, 2.8)
+    let n_hi_hz = clamp_f32(kb_p(presets, base, KB_NHI_HZ) * lerp_f32(1.0, cap_scale, 0.32) * lerp_f32(1.0, up_pitch, 0.35) * j_pitch, 1200.0, 16500.0)
+    let clk_hz = clamp_f32(kb_p(presets, base, KB_CLICK_HZ) * j_pitch * (if is_rel { 1.12 } else { 1.0 }), 500.0, 15000.0)
+    v.svf_lo.set_params(n_lo_hz, 0.72)
+    v.svf_mid.set_params(n_mid_hz, n_mid_q)
+    v.svf_hi.set_params(n_hi_hz, 0.85)
+    v.svf_air.set_params(clamp_f32(n_hi_hz * 1.45, 5500.0, 16000.0), 0.65)
+    v.svf_clk.set_params(clk_hz, 1.15)
+
+    let tail_lp_hz = clamp_f32(kb_p(presets, base, KB_TAIL_LP_HZ) * lerp_f32(1.0, cap_scale, 0.35) * v_lp * lerp_f32(1.0, up_bright, 0.4), 280.0, 19000.0)
+    v.tail_lp.set_lp(tail_lp_hz, 0.707)
+    v.tail_split.set_lp(clamp_f32(1100.0 * lerp_f32(1.0, cap_scale, 0.4), 450.0, 2200.0))
+
+    let hp_hz = clamp_f32(kb_p(presets, base, KB_OUT_HP_HZ) * lerp_f32(1.0, cap_scale, 0.25) * (if is_rel { 1.15 } else { 1.0 }), 24.0, 1000.0)
+    let lp_hz = clamp_f32(kb_p(presets, base, KB_OUT_LP_HZ) * lerp_f32(1.0, cap_scale, 0.20) * v_lp * lerp_f32(1.0, up_bright, 0.35), 950.0, 19800.0)
+    let eq_hz = clamp_f32(kb_p(presets, base, KB_EQ_HZ) * lerp_f32(1.0, f_cav_mul, 0.35), 150.0, 9000.0)
+    let eq_db = clamp_f32(kb_p(presets, base, KB_EQ_DB), -16.0, 16.0)
+    let eq2_hz = clamp_f32(kb_p(presets, base, KB_EQ2_HZ) * lerp_f32(1.0, f_plt_mul, 0.25), 400.0, 14000.0)
+    let eq2_db = clamp_f32(kb_p(presets, base, KB_EQ2_DB), -16.0, 16.0)
+    v.out_hp.set_hp(hp_hz, 0.707)
+    v.out_lp.set_lp(lp_hz, 0.707)
+    v.out_eq.set_peak(eq_hz, 1.15, eq_db)
+    v.out_eq2.set_peak(eq2_hz, 1.25, eq2_db)
+
+    // Store amplitudes & per-sample decay multipliers.
+    let (gl, gr) = equal_power_pan(clamp_f32(cue.pan_from, -1.0, 1.0))
+    v.pan_l = gl
+    v.pan_r = gr
+    let eq_boost = std.num.max(eq_db, 0.0) + std.num.max(eq2_db, 0.0)
+    let eq_comp = db_to_lin(-0.55 * eq_boost)
+    v.master = 0.24 * eq_comp * vel_amp * up_gain * key_gain
+    v.click_f = 0u32
+    v.click2_f = clk2_f
+    v.main_f = main_f
+    v.stab_f = stab_f
+    v.has_click = has_clk
+    v.has_click2 = has_clk2
+    v.has_stab = has_stab
+
+    v.imp_amp = kb_p(presets, base, KB_IMP_GAIN) * j_imp
+    v.imp_direct = kb_p(presets, base, KB_IMP_DIRECT) * j_imp * lerp_f32(1.0, v_bright, 0.35)
+    v.mode_noise = kb_p(presets, base, KB_MODE_NOISE)
+    // Click-bar/jacket is less velocity-sensitive than bottom-out on real clicky switches.
+    let clk_v = clamp_f32(0.75 + 0.25 / std.num.max(vel, 0.25), 0.75, 1.55)
+    v.click_amp = clk_g * clk_v * (1.0 + 0.12 * rng_bipolar(mut rng))
+    v.click2_amp = clk2_g * clk_v * (1.0 + 0.12 * rng_bipolar(mut rng))
+    v.stab_amp = stab_g * (1.0 + 0.15 * rng_bipolar(mut rng))
+    v.stab_wire_amp = stab_g * wire_w
+
+    v.n_lo_amp = kb_p(presets, base, KB_NLO_GAIN) * cap_body * lerp_f32(1.0, up_desk, 0.45) * j_noise
+    v.n_mid_amp = kb_p(presets, base, KB_NMID_GAIN) * j_noise
+    v.n_hi_amp = kb_p(presets, base, KB_NHI_GAIN) * up_bright * v_bright * j_noise
+    v.n_air_amp = kb_p(presets, base, KB_NAIR_GAIN) * up_bright * v_bright * j_noise
+
+    let tg = kb_p(presets, base, KB_TAIL_GAIN) * j_noise
+    let tt = clamp_f32(kb_p(presets, base, KB_TAIL_TILT), 0.0, 1.0)
+    v.tail_lo_amp = tg * (0.04 + 1.40 * tt) * lerp_f32(1.0, up_desk, 0.30)
+    v.tail_hi_amp = tg * (0.04 + 1.40 * (1.0 - tt)) * lerp_f32(1.0, up_bright, 0.55) * lerp_f32(1.0, v_bright, 0.5)
+
+    // Faint organic slider/finger-pad pre-touch on downstroke (stays < 2% of peak).
+    v.pre_env = if !is_rel && !has_clk { 0.012 } else { 0.0 }
+    v.pre_mul = kb_t60_mul(1.8)
+    v.imp_mul = kb_t60_mul(0.85)
+    v.clk_mul = kb_t60_mul(2.4)
+    v.n_lo_mul = kb_t60_mul(kb_p(presets, base, KB_NLO_T60) * dec_mul)
+    v.n_mid_mul = kb_t60_mul(kb_p(presets, base, KB_NMID_T60) * dec_mul)
+    v.n_hi_mul = kb_t60_mul(kb_p(presets, base, KB_NHI_T60) * dec_mul)
+    v.n_air_mul = kb_t60_mul(std.num.max(0.45, kb_p(presets, base, KB_NHI_T60) * 0.55 * dec_mul))
+    v.t_lo_mul = kb_t60_mul(kb_p(presets, base, KB_TAIL_LO_T60) * dec_mul)
+    v.t_hi_mul = kb_t60_mul(kb_p(presets, base, KB_TAIL_HI_T60) * dec_mul)
+
+    if var_idx == 9 {
+        v.fade_start = KB_SCISSOR_FADE
+        v.max_life = KB_SCISSOR_LIFE
+    } else {
+        v.fade_start = KB_FADE_START
+        v.max_life = KB_MAX_LIFE
+    }
+    v.rng = rng
+    v.age = 0u32
+    v.active = true
+}
+
+@budget(max_heap_allocs: 0)
+priv fn kb_voice_add_block(mut v: KbVoice, n: u64, mut acc_l: [f32; 64], mut acc_r: [f32; 64]) {
+    if !v.active { return }
+    let fade_span = (v.max_life - v.fade_start).to_f32()
+    let inv_fade = if fade_span > 1.0 { 1.0 / fade_span } else { 1.0 }
+    for i in 0..n {
+        let a = v.age
+        if a >= v.max_life {
+            v.active = false
+            break
+        }
+        let exc_imp: f32 = 0.0
+        if v.has_click && a == v.click_f {
+            v.clk_env += v.click_amp
+            exc_imp += v.click_amp * 0.28
+        }
+        if v.has_click2 && a == v.click2_f {
+            v.clk_env += v.click2_amp * 0.85
+            exc_imp -= v.click2_amp * 0.22
+        }
+        if a == v.main_f {
+            v.imp_env = 1.0
+            v.n_lo_env = v.n_lo_amp
+            v.n_mid_env = v.n_mid_amp
+            v.n_hi_env = v.n_hi_amp
+            v.n_air_env = v.n_air_amp
+            v.t_lo_env = v.tail_lo_amp
+            v.t_hi_env = v.tail_hi_amp
+            v.t_atk = 0.0
+            exc_imp += v.imp_amp
+        } else if a == v.main_f + 1u32 {
+            // Asymmetric sub-ms rebound impulse keeps DC near zero and sharpens snap.
+            exc_imp -= v.imp_amp * 0.42
+        }
+        if v.has_stab && a == v.stab_f {
+            exc_imp += v.imp_amp * v.stab_amp * 0.48
+            v.n_lo_env += v.n_lo_amp * v.stab_amp * 0.40
+            v.n_mid_env += v.n_mid_amp * v.stab_amp * 0.45
+            v.clk_env += v.stab_wire_amp
+        }
+
+        let w = rng_bipolar(mut v.rng)
+        // 3-state Paul Kellet pink approximation for natural diffuse tail.
+        v.p0 = 0.997 * v.p0 + w * 0.029
+        v.p1 = 0.985 * v.p1 + w * 0.032
+        v.p2 = 0.950 * v.p2 + w * 0.048
+        let pink = (v.p0 + v.p1 + v.p2 + w * 0.1848) * 1.65
+
+        let imp_sig = v.imp_lp.step(exc_imp + v.imp_env * v.imp_amp * 0.35)
+        let s_lo = v.svf_lo.step(.LowPass, w) * v.n_lo_env
+        let s_mid = v.svf_mid.step(.BandPass, w) * (v.n_mid_env + v.pre_env)
+        let s_hi = v.svf_hi.step(.BandPass, w) * v.n_hi_env
+        let s_air = v.svf_air.step(.HighPass, w) * v.n_air_env
+        let s_clk = v.svf_clk.step(.BandPass, w) * v.clk_env
+        let burst = s_lo + s_mid + s_hi + s_air + s_clk
+
+        // Two-band diffuse case/desk tail (0.5 ms attack ramp after main impact).
+        let tail_out: f32 = if a >= v.main_f {
+            if v.t_atk < 1.0 { v.t_atk = std.num.min(1.0, v.t_atk + 0.042) }
+            let ts = v.tail_lp.step(0.55 * w + 0.45 * pink)
+            let t_lo = v.tail_split.step(ts)
+            let t_hi = ts - t_lo
+            (t_lo * v.t_lo_env + t_hi * v.t_hi_env) * v.t_atk
+        } else {
+            0.0
+        }
+
+        let m_exc = imp_sig + (s_lo + s_mid + s_hi * 0.5 + s_clk * 0.4) * v.mode_noise * 0.22
+        let (ml, _mr) = v.modes.step_excited(m_exc, (i & 15) == 0)
+
+        let raw = ml + burst * 0.55 + tail_out + imp_sig * v.imp_direct
+        let y = v.out_eq2.step(v.out_eq.step(v.out_lp.step(v.out_hp.step(raw))))
+        let fade = if a >= v.fade_start {
+            let u = (v.max_life - a).to_f32() * inv_fade
+            u * u
+        } else {
+            1.0
+        }
+        let s = y * v.master * fade
+        acc_l[i] += s * v.pan_l
+        acc_r[i] += s * v.pan_r
+
+        v.pre_env *= v.pre_mul
+        v.imp_env *= v.imp_mul
+        v.clk_env *= v.clk_mul
+        v.n_lo_env *= v.n_lo_mul
+        v.n_mid_env *= v.n_mid_mul
+        v.n_hi_env *= v.n_hi_mul
+        v.n_air_env *= v.n_air_mul
+        v.t_lo_env *= v.t_lo_mul
+        v.t_hi_env *= v.t_hi_mul
+        v.age = a + 1u32
+    }
+    v.svf_lo.flush_denorm()
+    v.svf_mid.flush_denorm()
+    v.svf_hi.flush_denorm()
+    v.svf_air.flush_denorm()
+    v.svf_clk.flush_denorm()
+    v.out_hp.flush_denorm()
+    v.out_lp.flush_denorm()
+    v.tail_lp.flush_denorm()
+    v.out_eq.flush_denorm()
+    v.out_eq2.flush_denorm()
+    v.p0 = denorm_guard(v.p0)
+    v.p1 = denorm_guard(v.p1)
+    v.p2 = denorm_guard(v.p2)
+    // Early sleep once all micro-events fired and remaining energy is negligible.
+    if v.active && v.age > v.main_f + 384u32 {
+        let env_sum = v.n_lo_env + v.n_mid_env + v.n_hi_env + v.n_air_env + v.clk_env + v.t_lo_env + v.t_hi_env
+        if env_sum < 1.0e-5 && v.modes.energy_hint() < 1.0e-5 {
+            v.active = false
+        }
+    }
+}
+
+/// 12-voice polyphonic, zero-sample procedural mechanical keyboard & laptop-key synthesizer.
+pub struct MechKeyboard {
+    priv voices: Vec<KbVoice>
+    priv presets: Vec<f32>
+    priv body: BodyResonator
+    priv dc_l: DcBlocker
+    priv dc_r: DcBlocker
+    priv active_variant: u16
+    priv last_diff_var: u16
+    priv base_seed: u64
+    priv idle_frames: u32
+    priv body_awake: bool
+    priv next_tag: u32
+}
+
+priv fn kb_sync_diffuser(mut m: MechKeyboard, var_idx: u16) {
+    let base = var_idx.to_u64() * KB_PARAM_COUNT
+    let mix = clamp_f32(m.presets[base + KB_DIFF_MIX], 0.0, 0.45)
+    let fb = clamp_f32(0.18 + 0.85 * mix, 0.0, 0.56)
+    let damp = clamp_f32(m.presets[base + KB_TAIL_LP_HZ] * 1.15, 900.0, 12000.0)
+    m.body.set_diffuser(fb, damp, mix)
+    m.last_diff_var = var_idx
+}
+
+pub fn MechKeyboard.new() -> MechKeyboard {
+    let voices: Vec<KbVoice> = Vec.with_capacity(KB_VOICES)
+    for _i in 0..KB_VOICES {
+        voices.push(kb_voice_new())
+    }
+    let presets: Vec<f32> = Vec.with_capacity(KB_PRESET_COUNT * KB_PARAM_COUNT)
+    for vi in 0..KB_PRESET_COUNT {
+        let arr = kb_preset_params(vi.to_u16())
+        for k in 0..KB_PARAM_COUNT {
+            presets.push(arr[k])
+        }
+    }
+    // Ultra-short 1.1 - 3.4 ms prime-ish case/desk early diffuser (zero modes; voices own modes).
+    let body = BodyResonator.new(0, [53, 79, 113, 163], 0.30, 4800.0, 0.14)
+    let m = MechKeyboard {
+        voices, presets, body
+        dc_l: DcBlocker.new(25.0)
+        dc_r: DcBlocker.new(25.0)
+        active_variant: 0, last_diff_var: 0
+        base_seed: 1, idle_frames: KB_IDLE_DRAIN, body_awake: false, next_tag: 1u32
+    }
+    kb_sync_diffuser(mut m, 0)
+    m
+}
+
+/// Triggers a key downstroke using `preset`.
+pub fn MechKeyboard.key_down(mut m: MechKeyboard, preset: SwitchPreset, key: KeyCapKind, vel: f32, pan: f32) {
+    let tag = m.next_tag
+    m.next_tag = if tag == 0xFFFF_FFFFu32 { 1u32 } else { tag + 1u32 }
+    m.trigger(SfxCue {
+        frame: 0, vel, pan_from: pan, pan_to: pan
+        seed_tag: tag, variant: preset.to_u16(), sub_id: key.to_sub_id(), is_release: false
+    })
+}
+
+/// Triggers a key upstroke using `preset`.
+pub fn MechKeyboard.key_up(mut m: MechKeyboard, preset: SwitchPreset, key: KeyCapKind, vel: f32, pan: f32) {
+    let tag = m.next_tag
+    m.next_tag = if tag == 0xFFFF_FFFFu32 { 1u32 } else { tag + 1u32 }
+    m.trigger(SfxCue {
+        frame: 0, vel, pan_from: pan, pan_to: pan
+        seed_tag: tag, variant: preset.to_u16(), sub_id: key.to_sub_id(), is_release: true
+    })
+}
+
+impl FoleyModel for MechKeyboard {
+    fn create() -> Self { MechKeyboard.new() }
+
+    fn reset(mut m: Self, seed: u64) {
+        for v in mut m.voices { kb_voice_reset(mut v) }
+        m.body.reset()
+        m.dc_l.reset()
+        m.dc_r.reset()
+        m.base_seed = if seed == 0 { 1 } else { seed }
+        m.idle_frames = KB_IDLE_DRAIN
+        m.body_awake = false
+        m.next_tag = 1u32
+    }
+
+    fn set_variant(mut m: Self, variant: u16) {
+        let vi = if variant.to_u64() < KB_PRESET_COUNT { variant } else { 0 }
+        m.active_variant = vi
+        kb_sync_diffuser(mut m, vi)
+    }
+
+    fn trigger(mut m: Self, cue: SfxCue) {
+        let vi = if cue.variant.to_u64() < KB_PRESET_COUNT { cue.variant } else { 0 }
+        if vi != m.last_diff_var {
+            kb_sync_diffuser(mut m, vi)
+        }
+        // Pick first free voice; otherwise steal the quietest (tie-break: oldest).
+        let pick: u64 = 0
+        let best_e: f32 = 1.0e30
+        let best_age: u32 = 0u32
+        for i in 0..KB_VOICES {
+            if !m.voices[i].active {
+                pick = i
+                break
+            }
+            let e = kb_voice_energy(m.voices[i])
+            if e < best_e || (e == best_e && m.voices[i].age > best_age) {
+                best_e = e
+                best_age = m.voices[i].age
+                pick = i
+            }
+        }
+        let pv = m.presets.view_of()
+        kb_voice_trigger(mut m.voices[pick], pv, vi, m.base_seed, cue)
+        m.body_awake = true
+        m.idle_frames = 0u32
+    }
+
+    @budget(max_heap_allocs: 0)
+    fn render_block(mut m: Self, frames: u64, mut out: [f32; 128]) {
+        let n = if frames > QUANTUM { QUANTUM } else { frames }
+        if !m.body_awake {
+            for i in 0..(n * 2) { out[i] = 0.0 }
+            return
+        }
+        let al: [f32; 64] = [0.0; 64]
+        let ar: [f32; 64] = [0.0; 64]
+        let any_active = false
+        for v in mut m.voices {
+            if v.active {
+                any_active = true
+                kb_voice_add_block(mut v, n, mut al, mut ar)
+            }
+        }
+        if any_active {
+            m.idle_frames = 0u32
+        }
+        let pk: f32 = 0.0
+        for i in 0..n {
+            let il = al[i]
+            let ir = ar[i]
+            let (dl, dr) = m.body.step(il, ir, (i & 15) == 0)
+            let ol = m.dc_l.step(il + dl)
+            let or_ = m.dc_r.step(ir + dr)
+            // Smoothly clamp drain tail to exact zero at end of KB_IDLE_DRAIN.
+            let g: f32 = if !any_active {
+                let rem = if m.idle_frames < KB_IDLE_DRAIN { KB_IDLE_DRAIN - m.idle_frames } else { 0u32 }
+                m.idle_frames += 1u32
+                if rem < 192u32 { rem.to_f32() / 192.0 } else { 1.0 }
+            } else {
+                1.0
+            }
+            let fl = ol * g
+            let fr = or_ * g
+            out[i * 2] = fl
+            out[i * 2 + 1] = fr
+            let af = std.num.max(std.f32.abs(fl), std.f32.abs(fr))
+            if af > pk { pk = af }
+        }
+        if !any_active && (m.idle_frames >= KB_IDLE_DRAIN || pk < 1.0e-6) {
+            m.body.reset()
+            m.dc_l.reset()
+            m.dc_r.reset()
+            m.body_awake = false
+        }
+    }
+
+    fn param_count(_m: Self) -> u64 { KB_PARAM_COUNT }
+
+    fn param_spec(_m: Self, idx: u64) -> ParamSpec { kb_param_spec(idx) }
+
+    fn get_params(m: Self, mut out: Vec<f32>) {
+        out.clear()
+        let base = m.active_variant.to_u64() * KB_PARAM_COUNT
+        for i in 0..KB_PARAM_COUNT {
+            out.push(m.presets[base + i])
+        }
+    }
+
+    fn set_params(mut m: Self, vals: [f32]) {
+        let base = m.active_variant.to_u64() * KB_PARAM_COUNT
+        let n = std.num.min(vals.len(), KB_PARAM_COUNT)
+        for i in 0..n {
+            let sp = kb_param_spec(i)
+            let x = if std.f32.is_finite(vals[i]) { vals[i] } else { sp.nominal }
+            m.presets[base + i] = clamp_f32(x, sp.lo, sp.hi)
+        }
+        kb_sync_diffuser(mut m, m.active_variant)
+    }
+}
+

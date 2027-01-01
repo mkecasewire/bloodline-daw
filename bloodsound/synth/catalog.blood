@@ -1,0 +1,582 @@
+/// The instrument catalog: `Patch` recipes from one module per family (`strings`, `mallets`, `friction`,
+/// `horns`), the instruments with an engine of their own (`brass_section`, `tonewheel_organ`) and the 6
+/// measured pianos, all rendered offline at any sample rate and tuning.
+namespace bloodsound
+
+/// Metadata for one playable instrument in the `sounds` catalog.
+pub struct CatalogEntry {
+    pub id: str
+    pub label: str
+    pub family: str
+    pub cell: str
+    pub flip_shift: i32
+    pub blurb: str
+    pub is_core: bool
+    pub is_legacy: bool
+}
+
+/// Offline render settings for `catalog_render`.
+@derive(Copy, Eq, Show)
+pub struct CatalogRenderSpec {
+    pub rate: SampleRate
+    pub tuning_cents: f32 = 0.0
+    pub seed: u64 = 1
+    pub bpm: f32 = 120.0
+    /// When true, omits baked-in `.Room`/`.Hall` stages and zeroes legacy piano `room_mix`.
+    pub dry: bool = false
+}
+
+priv fn cat_mug_struck() -> Patch {
+    let chain = ChainSpec.new()
+    chain.then(.Eq(EqSpec { hp_hz: 110.0, lp_hz: 18000.0 }))
+    chain.blend(.Room(RoomSpec { t60_s: 0.65 }), 0.16, .DryUnity)
+    Patch {
+        name: "Kitchen Mug · Struck"
+        class_key: "sounds.showroom.mug_struck"
+        // The tip of a chopstick beside the handle: both pitches speak, the lower one louder.
+        exciter: .Mallet(MalletSpec { place: 0.13, mass_kg: 0.0032, f_1mm_n: 2100.0, exp: 1.5, damp: 0.06, speed_max: 3.4, noise: 0.10 })
+        resonator: .ModesWith(ModeTable.ceramic_mug(), ModalBodySpec { mass_kg: 0.030, bright: 0.62 })
+        pickup: .Air
+        body: BodySpec.none()
+        plan: .Keys(12u32)
+        chain
+        gain_db: 2.0
+        // Nothing dampens a cup.
+        undamped_from: 0u8
+    }
+}
+
+priv fn cat_mug_kit() -> Patch {
+    let chain = ChainSpec.new()
+    chain.then(.Eq(EqSpec { hp_hz: 110.0, lp_hz: 18500.0 }))
+    chain.blend(.Room(RoomSpec { t60_s: 0.55 }), 0.16, .DryUnity)
+    Patch {
+        name: "Kitchen Mug · One Body"
+        class_key: "sounds.showroom.mug_kit"
+        // Low keys play with the soft end of the spoon, high keys with its tip.
+        exciter: .Mallet(MalletSpec { mass_kg: 0.0050, f_1mm_n: 2000.0, exp: 1.5, damp: 0.06, speed_max: 3.4, noise: 0.12, key_scale: 1.0 })
+        resonator: .ModesWith(ModeTable.ceramic_mug(), ModalBodySpec { mass_kg: 0.030, bright: 0.62 })
+        pickup: .Air
+        body: BodySpec.none()
+        plan: .OneBody(16u32)
+        chain
+        gain_db: 0.0
+        undamped_from: 0u8
+    }
+}
+
+/// Returns the curated composable `Patch` entries in display order (`is_legacy: false`).
+pub fn catalog_patch_entries() -> Vec<CatalogEntry> {
+    let out = string_patch_entries()
+    let rest: Vec<CatalogEntry> = [
+        CatalogEntry { id: "mug_struck", label: "Kitchen Mug · Struck", family: "Found Objects", cell: "Mallet x Modes", flip_shift: 12, blurb: "Cups of every size under chopsticks, with the two pitches a handle gives each of them.", is_core: false, is_legacy: false },
+        CatalogEntry { id: "mug_kit", label: "Kitchen Mug · One Body", family: "Found Objects", cell: "Mallet x Modes", flip_shift: 0, blurb: "One stoneware mug and a spoon: sixteen places to hit, from the handle to the free side.", is_core: false, is_legacy: false },
+    ]
+    for e in bowed_patch_entries() { out.push(e.clone()) }
+    for e in plucked_patch_entries() { out.push(e.clone()) }
+    for e in mallet_patch_entries() { out.push(e.clone()) }
+    for e in bell_patch_entries() { out.push(e.clone()) }
+    for e in rest { out.push(e.clone()) }
+    for e in friction_patch_entries() { out.push(e.clone()) }
+    for e in horn_patch_entries() { out.push(e.clone()) }
+    for e in woodwind_patch_entries() { out.push(e.clone()) }
+    out
+}
+
+/// Returns all catalog entries: composable patches, `brass_section`, `tonewheel_organ`, the
+/// free-reed/pipe organs, and the 6 measured pianos of `phys/`, which are marked `is_legacy`
+/// because they run at a fixed 48 kHz.
+pub fn catalog_entries() -> Vec<CatalogEntry> {
+    let out = catalog_patch_entries()
+    for e in chamber_strings_entries() { out.push(e.clone()) }
+    for e in horn_ensemble_entries() { out.push(e.clone()) }
+    for e in organ_entries() { out.push(e.clone()) }
+    for e in reeds_organ_entries() { out.push(e.clone()) }
+    for e in music_box_entries() { out.push(e.clone()) }
+    for e in mandolin_entries() { out.push(e.clone()) }
+    out.push(CatalogEntry { id: "felt_upright", label: "Felt Upright", family: "Pianos", cell: "Measured Strings", flip_shift: 0, blurb: "Intimate close-miked upright piano with muted felt strip and mechanical action.", is_core: false, is_legacy: true })
+    out.push(CatalogEntry { id: "rhodes_mk1", label: "Rhodes Mk I", family: "Pianos", cell: "Measured Tines", flip_shift: 0, blurb: "Classic tine-and-tonebar electric piano with bell attack and warm bark.", is_core: false, is_legacy: true })
+    out.push(CatalogEntry { id: "wurlitzer_200", label: "Wurlitzer 200A", family: "Pianos", cell: "Measured Reeds", flip_shift: 0, blurb: "Reedy electrostatic electric piano with crisp midrange bite and tremolo warmth.", is_core: false, is_legacy: true })
+    out.push(CatalogEntry { id: "waveguide_grand", label: "Waveguide Grand", family: "Pianos", cell: "Waveguide", flip_shift: 0, blurb: "Concert grand built from stiff traveling-wave loops, soundboard and sympathetic resonance.", is_core: false, is_legacy: true })
+    out.push(CatalogEntry { id: "modal_grand", label: "Modal Grand", family: "Pianos", cell: "Measured Strings", flip_shift: 0, blurb: "Concert grand from measured partials with a responsive hammer felt.", is_core: false, is_legacy: true })
+    out.push(CatalogEntry { id: "jazz_grand", label: "Jazz Grand", family: "Pianos", cell: "Measured Strings", flip_shift: 0, blurb: "Seven-foot studio grand, close and warm, for ballads and small groups.", is_core: false, is_legacy: true })
+    out
+}
+
+/// How a caller should drive `TouchAxis.Pressure` for a catalog instrument.
+/// Plucked and struck strings use `Pressure` for palm mute, so they return `.None`.
+@derive(Copy, Eq, Show)
+pub enum PressureMode {
+    None
+    Breath
+    Swell
+}
+
+/// True when `catalog_render` and `catalog_params_for` route `id` to a dedicated `Playable`
+/// (or offline ensemble renderer) instead of `Engine.new(catalog_patch(id))`.
+/// Note: `upright_bass` and `harpsichord` are dual-routed; they also keep a composable
+/// `catalog_patch` recipe for showroom callers that require a `Patch`.
+pub fn catalog_has_dedicated_engine(id: str) -> bool {
+    id == "upright_bass" || id == "harpsichord" || id == "brass_section"
+        || id == "tonewheel_organ" || id == "chamber_strings" || id == "accordion"
+        || id == "barrel_organ" || id == "pipe_organ" || id == "music_box"
+        || id == "mandolin" || id == "felt_upright" || id == "rhodes_mk1"
+        || id == "wurlitzer_200" || id == "waveguide_grand" || id == "modal_grand"
+        || id == "jazz_grand"
+}
+
+/// True when `id` is one of the solo brass or saxophone catalog patches.
+pub fn catalog_is_horn(id: str) -> bool {
+    id == "trumpet" || id == "muted_trumpet" || id == "trombone"
+        || id == "french_horn" || id == "tuba" || id == "tenor_sax"
+        || id == "alto_sax" || id == "bari_sax" || id == "scream_sax"
+}
+
+/// Returns the canonical `TouchAxis.Pressure` driving mode for catalog instrument `id`.
+pub fn catalog_pressure_mode(id: str) -> PressureMode {
+    // Accordion runs its own smooth 25 ms velocity-driven shared bellows when no Pressure lane is sent.
+    if id == "upright_bass" || id == "electric_bass" || id == "fuzz_bass"
+        || id == "pizzicato_strings" || id == "accordion" || id == "music_box" {
+        return .None
+    }
+    if id == "tonewheel_organ" || id == "pipe_organ" || id == "barrel_organ" {
+        return .Swell
+    }
+    if id == "brass_section" || id == "chamber_strings" {
+        return .Breath
+    }
+    let p = catalog_patch(id) catch { SoundError { .. } => return .None }
+    match p.exciter {
+        .Harmonic(_) | .Bow(_) | .Wind(_) | .Rub(_) | .Wire(_) | .Brush(_) => .Breath
+        .Pluck(_) | .Struck(_) | .Mallet(_) | .Noise(_) => .None
+    }
+}
+
+/// True when catalog instrument `id` expects a `TouchAxis.Pressure` lane (`.Breath` or `.Swell`).
+@inline
+pub fn catalog_needs_pressure(id: str) -> bool {
+    !(catalog_pressure_mode(id) is .None)
+}
+
+/// Returns a comfortable, idiomatic single-note probe MIDI key for catalog instrument `id`
+/// (falls back to `60 + flip_shift` clamped to `36..=76`, or `60` for unknown IDs).
+pub fn catalog_probe_midi(id: str) -> u8 {
+    if id == "upright_bass" || id == "electric_bass" || id == "fuzz_bass" { return 43u8 }
+    if id == "tuba" { return 41u8 }
+    if id == "bassoon" || id == "bari_sax" || id == "timpani" { return 45u8 }
+    if id == "trombone" || id == "bowed_cello" { return 50u8 }
+    if id == "french_horn" || id == "tenor_sax" { return 55u8 }
+    if id == "viola" || id == "clarinet" { return 57u8 }
+    if id == "solo_violin" || id == "oboe" || id == "mandolin" { return 67u8 }
+    if id == "concert_flute" || id == "recorder" || id == "harmonica" { return 69u8 }
+    if id == "psaltery" || id == "xylophone" { return 74u8 }
+    if id == "ocarina" || id == "music_box" || id == "celesta" { return 76u8 }
+    if id == "glockenspiel" || id == "piccolo" { return 84u8 }
+    if id == "analog_sub" || id == "reese" || id == "cinema_boom" || id == "braam" { return 36u8 }
+    let all = catalog_entries()
+    for i in 0..all.len() {
+        if all[i].id == id {
+            let m = 60 + all[i].flip_shift
+            return (if m < 36 { 36 } else if m > 76 { 76 } else { m }).to_u8()
+        }
+    }
+    60u8
+}
+
+/// Builds a composable showroom `Patch` by `id`. For the dual-routed IDs `upright_bass` and
+/// `harpsichord`, this returns the composable [[StruckSource]] recipe while [[catalog_render]] and
+/// [[catalog_params_for]] route to their dedicated `Playable` engines.
+pub fn catalog_patch(id: str) -> Patch fails { SoundError } {
+    if string_patch(id) is .Some(p) { return p }
+    if bowed_patch(id) is .Some(p) { return p }
+    if plucked_patch(id) is .Some(p) { return p }
+    if mallet_patch(id) is .Some(p) { return p }
+    if bell_patch(id) is .Some(p) { return p }
+    if friction_patch(id) is .Some(p) { return p }
+    if id == "mug_struck" { cat_mug_struck() }
+    else if id == "mug_kit" { cat_mug_kit() }
+    else if horn_patch(id) is .Some(p) { p }
+    else if woodwind_patch(id) is .Some(p) { p }
+    else { fail sound_err("unknown patch: $id") }
+}
+
+priv fn cat_bounce<P: Playable>(
+    move p: P,
+    tl: Timeline,
+    dur_s: f64,
+    rate: SampleRate,
+    seed: u64,
+    bpm: f32,
+) -> AudioBuffer fails { SoundError } {
+    let sspec = StreamSpec { rate, taps: .Off, seed, trace_s: 0.0 }
+    let stream = Stream.open(move p, sspec) catch {
+        RateError { hz } => fail sound_err("unsupported sample rate: $hz")
+    }
+    stream.set_bpm(bpm)
+    stream.bounce(tl, dur_s).audio
+}
+
+priv fn cat_scale_timeline(tl: Timeline, ratio: f64) -> Timeline {
+    let out = Timeline.new()
+    let rf = ratio.to_f32()
+    for i in 0..tl.items.len() {
+        let it = tl.items[i]
+        let w = match it.what {
+            .RampParam { id, to, over_ms } => Gesture.RampParam { id, to, over_ms: over_ms * rf }
+            .Touch { note, axis, to, over_ms } => Gesture.Touch { note, axis, to, over_ms: over_ms * rf }
+            .Bend { note, semitones, over_ms } => Gesture.Bend { note, semitones, over_ms: over_ms * rf }
+            .Recall { preset, over_ms } => Gesture.Recall { preset, over_ms: over_ms * rf }
+            .Pad { x, y, over_ms } => Gesture.Pad { x, y, over_ms: over_ms * rf }
+            .NoteOn { .. } | .NoteOff { .. } | .Pedal { .. } | .Cue { .. } | .SetParam { .. } | .AllNotesOff => it.what
+        }
+        out.push_at(it.time_s * ratio, w)
+    }
+    out
+}
+
+/// Centered, zero-lag 32-tap Blackman-Harris varispeed resample reusing `rs_build_table`.
+priv fn cat_varispeed(src: AudioBuffer, target: SampleRate, out_frames: u64, step: f64) -> AudioBuffer {
+    let in_frames = src.frames()
+    if in_frames == 0 || out_frames == 0 {
+        return AudioBuffer.silent(target.hz_u32(), out_frames)
+    }
+    let table: Vec<f32> = []
+    rs_build_table(mut table, step)
+    let out: Vec<f32> = Vec.filled(out_frames * 2, 0.0)
+    let last = (in_frames - 1).to_i64()
+    let center = (RS_HALF - 1).to_i64()
+    let phases_f = RS_PHASES.to_f64()
+    for o in 0..out_frames {
+        let pos = o.to_f64() * step
+        let idx_f = std.f64.floor(pos)
+        let idx = idx_f.to_i64()
+        let pf_full = (pos - idx_f) * phases_f
+        let p0_raw = std.f64.floor(pf_full).to_u64()
+        let p0 = if p0_raw >= RS_PHASES { RS_PHASES - 1 } else { p0_raw }
+        let pf = (pf_full - p0.to_f64()).to_f32()
+        let row0 = p0 * RS_TAPS
+        let row1 = row0 + RS_TAPS
+        let acc_l: f64 = 0.0
+        let acc_r: f64 = 0.0
+        for j in 0..RS_TAPS {
+            let raw_s = idx + j.to_i64() - center
+            let s: u64 = if raw_s < 0 { 0 } else if raw_s > last { last.to_u64() } else { raw_s.to_u64() }
+            let c0 = table[row0 + j]
+            let c = (c0 + (table[row1 + j] - c0) * pf).to_f64()
+            acc_l += c * src.samples[s * 2].to_f64()
+            acc_r += c * src.samples[s * 2 + 1].to_f64()
+        }
+        out[o * 2] = acc_l.to_f32()
+        out[o * 2 + 1] = acc_r.to_f32()
+    }
+    AudioBuffer { sample_rate: target.hz_u32(), samples: out }
+}
+
+priv fn cat_render_legacy<T: KeyedInstrument>(
+    move inst: T,
+    knobs: PhysKnobs,
+    tl: Timeline,
+    dur_s: f64,
+    spec: CatalogRenderSpec,
+    cents: f64,
+) -> AudioBuffer fails { SoundError } {
+    let studio = SampleRate.studio()
+    let keyed = LegacyKeyed.with_knobs(move inst, knobs)
+    keyed.set_dry(spec.dry)
+    if cents.abs() >= 1.0 {
+        let ratio = std.f64.pow(2.0, cents / 1200.0)
+        let clean_dur = if std.f64.is_finite(dur_s) && dur_s > 0.0 { dur_s } else { 0.0 }
+        let out_frames = (clean_dur * spec.rate.hz() + 0.5).to_u64()
+        if out_frames == 0 { return AudioBuffer.silent(spec.rate.hz_u32(), 0) }
+        let scaled_tl = cat_scale_timeline(tl, ratio)
+        let raw = cat_bounce(move keyed, scaled_tl, clean_dur * ratio, studio, spec.seed, spec.bpm)?
+        let step = ratio * studio.hz() / spec.rate.hz()
+        return cat_varispeed(raw, spec.rate, out_frames, step)
+    }
+    if spec.rate.hz_u32() == studio.hz_u32() {
+        cat_bounce(move keyed, tl, dur_s, spec.rate, spec.seed, spec.bpm)?
+    } else {
+        cat_bounce(Resampled.from_studio(move keyed), tl, dur_s, spec.rate, spec.seed, spec.bpm)?
+    }
+}
+
+priv fn cat_strip_reverb(src: ChainSpec) -> ChainSpec {
+    let out = ChainSpec.new()
+    let sv = src.stages.view_of()
+    for i in 0..sv.len() {
+        let fx = sv[i].fx
+        if fx is .Room(_) || fx is .Hall(_) { continue }
+        out.stages.push(StageSpec {
+            name: sv[i].name.clone(),
+            fx,
+            mix: sv[i].mix,
+            law: sv[i].law,
+            bypass: sv[i].bypass,
+        })
+    }
+    out
+}
+
+/// Preserves every non-`room_mix` field of `base`, zeroing `room_mix` only when `dry` is true.
+priv fn cat_piano_knobs<T: KeyedInstrument>(mut inst: T, base: PhysKnobs, dry: bool) -> PhysKnobs {
+    let k = base
+    if dry {
+        k.room_mix = 0.0
+        inst.set_knobs(k)
+    }
+    k
+}
+
+priv fn cat_clone_automatable(src: [ParamDesc]) -> Vec<ParamDesc> {
+    let out: Vec<ParamDesc> = []
+    for i in 0..src.len() {
+        let d = src[i]
+        if !d.is_automatable() { continue }
+        out.push(d.clone())
+    }
+    out
+}
+
+/// Returns every automatable parameter (with its full prefixed key, e.g. `exc.tilt_db`,
+/// `piano.felt`, `bass.buzz`, `organ.drive`, `fx.0.eq.mix`, `out.gain_db`) for catalog instrument `id`.
+pub fn catalog_params(id: str) -> Vec<ParamDesc> fails { SoundError } {
+    catalog_params_for(id, false)?
+}
+
+/// Like [[catalog_params]], matching the rendered chain when `dry` strips room and hall stages.
+pub fn catalog_params_for(id: str, dry: bool) -> Vec<ParamDesc> fails { SoundError } {
+    if id == "felt_upright" || id == "rhodes_mk1" || id == "wurlitzer_200" || id == "waveguide_grand" || id == "modal_grand" {
+        return piano_param_descs()
+    }
+    if id == "jazz_grand" { return lg_piano_descs_for(PhysKnobs.jazz_club()) }
+    if id == "upright_bass" { return upright_bass_param_descs() }
+    if id == "tonewheel_organ" { return organ_param_descs() }
+    if id == "chamber_strings" { return chamber_strings_param_descs() }
+    if id == "harpsichord" { return harpsichord_param_descs() }
+    if id == "accordion" { return accordion_param_descs() }
+    if id == "barrel_organ" { return barrel_organ_param_descs() }
+    if id == "pipe_organ" { return pipe_organ_param_descs() }
+    if id == "music_box" { return music_box_param_descs() }
+    if id == "mandolin" { return mandolin_param_descs() }
+    if id == "brass_section" { return brs_param_descs(dry) }
+    let patch = catalog_patch(id)?
+    if dry { patch.chain = cat_strip_reverb(patch.chain) }
+    let eng = Engine.new(move patch)
+    cat_clone_automatable(eng.params_view())
+}
+
+/// Single source of truth for the 10 built-in `Score` synth IDs (rendered via
+/// `render_instrument_notes`; owned here to honor `synth < score` and consumed by `synth_render.blood`).
+priv const CAT_SCORE_SYNTH_IDS: [str; 10] = [
+    "analog_sub", "reese", "fm_pluck", "glass", "cinema_boom",
+    "braam", "modal_wood", "modal_metal", "modal_glass", "swell",
+]
+
+priv fn cat_is_score_synth(id: str) -> bool {
+    for i in 0..CAT_SCORE_SYNTH_IDS.len() {
+        if CAT_SCORE_SYNTH_IDS[i] == id { return true }
+    }
+    false
+}
+
+priv fn cat_scaled(move buf: AudioBuffer, gain: f32) -> AudioBuffer {
+    for i in 0..buf.samples.len() { buf.samples[i] = buf.samples[i] * gain }
+    buf
+}
+
+/// Renders any catalog instrument (composed `Patch`es, `brass_section`, the organ or the 6 pianos)
+/// offline across `dur_s` seconds at `spec.rate`, applying `spec.tuning_cents` (clamped to
+/// `[-200, 200]`).
+pub fn catalog_render(
+    id: str,
+    tl: Timeline,
+    dur_s: f64,
+    spec: CatalogRenderSpec,
+) -> AudioBuffer fails { SoundError } {
+    let cents = if std.f32.is_finite(spec.tuning_cents) {
+        clamp_f64(spec.tuning_cents.to_f64(), -200.0, 200.0)
+    } else {
+        0.0
+    }
+    if id == "felt_upright" {
+        let inst = FeltUpright.new()
+        let base = inst.core.knobs
+        let k = cat_piano_knobs(mut inst, base, spec.dry)
+        return cat_render_legacy(move inst, k, tl, dur_s, spec, cents)?
+    }
+    if id == "rhodes_mk1" {
+        let inst = RhodesMk1.new()
+        let base = inst.core.knobs
+        let k = cat_piano_knobs(mut inst, base, spec.dry)
+        return cat_render_legacy(move inst, k, tl, dur_s, spec, cents)?
+    }
+    if id == "wurlitzer_200" {
+        let inst = Wurlitzer200.new()
+        let base = inst.core.knobs
+        let k = cat_piano_knobs(mut inst, base, spec.dry)
+        return cat_render_legacy(move inst, k, tl, dur_s, spec, cents)?
+    }
+    if id == "waveguide_grand" {
+        let inst = WaveguideGrand.new()
+        let base = inst.core.knobs
+        let k = cat_piano_knobs(mut inst, base, spec.dry)
+        return cat_scaled(cat_render_legacy(move inst, k, tl, dur_s, spec, cents)?, 0.776)
+    }
+    if id == "modal_grand" {
+        let inst = ModalGrand.new()
+        let base = inst.core.knobs
+        let k = cat_piano_knobs(mut inst, base, spec.dry)
+        return cat_render_legacy(move inst, k, tl, dur_s, spec, cents)?
+    }
+    if id == "jazz_grand" {
+        let inst = JazzGrand.new()
+        let k = PhysKnobs.jazz_club()
+        if spec.dry { k.room_mix = 0.0 }
+        inst.set_knobs(k)
+        return cat_scaled(cat_render_legacy(move inst, k, tl, dur_s, spec, cents)?, 0.6)
+    }
+    if id == "upright_bass" { return render_upright_bass(tl, dur_s, spec, cents)? }
+    if id == "brass_section" { return render_brass_section(tl, dur_s, spec, cents)? }
+    if id == "tonewheel_organ" { return render_organ(tl, dur_s, spec, cents)? }
+    if id == "chamber_strings" { return render_chamber_strings(tl, dur_s, spec, cents)? }
+    if id == "harpsichord" { return render_harpsichord(tl, dur_s, spec, cents)? }
+    if id == "accordion" { return render_accordion(tl, dur_s, spec, cents)? }
+    if id == "barrel_organ" { return render_barrel_organ(tl, dur_s, spec, cents)? }
+    if id == "pipe_organ" { return render_pipe_organ(tl, dur_s, spec, cents)? }
+    if id == "music_box" { return render_music_box(tl, dur_s, spec, cents)? }
+    if id == "mandolin" { return render_mandolin(tl, dur_s, spec, cents)? }
+    if cat_is_score_synth(id) {
+        fail sound_err("'$id' is a Score synth; use render_instrument_notes instead of catalog_render")
+    }
+
+    let patch = catalog_patch(id)?
+    if spec.dry { patch.chain = cat_strip_reverb(patch.chain) }
+    let eng = Engine.new(move patch)
+    if cents.abs() > 0.01 {
+        eng.set_tuning_hz((440.0 * std.f64.pow(2.0, cents / 1200.0)).to_f32())
+    }
+    cat_bounce(move eng, tl, dur_s, spec.rate, spec.seed, spec.bpm)?
+}
+
+priv fn cat_peak_finite(buf: AudioBuffer) -> f32 {
+    let pk: f32 = 0.0
+    for i in 0..buf.samples.len() {
+        let s = buf.samples[i]
+        assert std.f32.is_finite(s)
+        let a = s.abs()
+        if a > pk { pk = a }
+    }
+    pk
+}
+
+test "synth.catalog: unique entries, tuned & multi-rate renders" {
+    assert std.mem.size_of<CatalogRenderSpec>() <= 64
+
+    let patches = catalog_patch_entries()
+    assert patches.len() >= 28
+    for i in 0..patches.len() {
+        let e = patches.view_of()[i]
+        assert !e.is_legacy
+        let p = catalog_patch(e.id) catch { _ => { assert false; return } }
+        assert !p.summary().is_empty()
+    }
+
+    let all = catalog_entries()
+    let staged = patches.len() + chamber_strings_entries().len() + horn_ensemble_entries().len() + organ_entries().len() + reeds_organ_entries().len() + music_box_entries().len() + mandolin_entries().len()
+    assert all.len() == staged + 6
+    let av = all.view_of()
+    for i in 0..av.len() {
+        for j in (i + 1)..av.len() {
+            assert av[i].id != av[j].id
+        }
+        if i >= staged { assert av[i].is_legacy && av[i].family == "Pianos" }
+    }
+
+    let tl = Timeline.new()
+    tl.note(0.02, 0.18, 60u8, 0.8)
+    let dur = 0.25
+    let studio = SampleRate.studio()
+    let cd = SampleRate.cd()
+
+    let fg = catalog_render("felt_grand", tl, dur, CatalogRenderSpec { rate: studio }) catch { _ => { assert false; return } }
+    assert fg.sample_rate == studio.hz_u32() && cat_peak_finite(fg) > 1.0e-4
+
+    let fg_t = catalog_render("felt_grand", tl, dur, CatalogRenderSpec { rate: studio, tuning_cents: -25.0 }) catch { _ => { assert false; return } }
+    assert fg_t.frames() == fg.frames() && cat_peak_finite(fg_t) > 1.0e-4
+
+    let fu = catalog_render("felt_upright", tl, dur, CatalogRenderSpec { rate: studio }) catch { _ => { assert false; return } }
+    assert fu.sample_rate == studio.hz_u32() && cat_peak_finite(fu) > 1.0e-4
+
+    let fu_t = catalog_render("felt_upright", tl, dur, CatalogRenderSpec { rate: studio, tuning_cents: -25.0 }) catch { _ => { assert false; return } }
+    assert fu_t.frames() == (dur * studio.hz() + 0.5).to_u64() && cat_peak_finite(fu_t) > 1.0e-4
+
+    let fu_cd = catalog_render("felt_upright", tl, dur, CatalogRenderSpec { rate: cd }) catch { _ => { assert false; return } }
+    assert fu_cd.sample_rate == cd.hz_u32() && cat_peak_finite(fu_cd) > 1.0e-4
+
+    let rh = catalog_render("rhodes_mk1", tl, dur, CatalogRenderSpec { rate: studio }) catch { _ => { assert false; return } }
+    assert rh.sample_rate == studio.hz_u32() && cat_peak_finite(rh) > 1.0e-4
+
+    let jz = catalog_render("jazz_grand", tl, dur, CatalogRenderSpec { rate: cd, tuning_cents: 12.0 }) catch { _ => { assert false; return } }
+    assert jz.sample_rate == cd.hz_u32() && cat_peak_finite(jz) > 1.0e-2
+
+    // Marimba speaks cleanly across the full F2..C7 (MIDI 41..=96) range (no silent high bars).
+    for m in 41..=96 {
+        let mtl = Timeline.new()
+        mtl.note(0.005, 0.12, m.to_u8(), 0.85)
+        let mb = catalog_render("marimba", mtl, 0.15, CatalogRenderSpec { rate: studio }) catch { _ => { assert false; return } }
+        assert cat_peak_finite(mb) > 0.02
+    }
+
+    let bad_p = try { let _ = catalog_patch("no_such_patch")?; false } catch { SoundError { .. } => true }
+    assert bad_p
+    let bad_r = try { let _ = catalog_render("no_such_patch", tl, dur, CatalogRenderSpec { rate: studio })?; false } catch { SoundError { .. } => true }
+    assert bad_r
+}
+
+test "synth.catalog: metadata SSOT and params across all entries" {
+    let all = catalog_entries()
+    assert all.len() == 64
+    let ded: u64 = 0
+    for i in 0..all.len() {
+        let id = all[i].id
+        if catalog_has_dedicated_engine(id) {
+            ded += 1
+        } else {
+            assert (try catalog_patch(id)).is_ok()
+        }
+        let pm = catalog_probe_midi(id)
+        assert pm >= 21u8 && pm <= 108u8
+        let mode = catalog_pressure_mode(id)
+        assert catalog_needs_pressure(id) == !(mode is .None)
+        for dry in [false, true] {
+            let ds = catalog_params_for(id, dry) catch { _ => { assert false; return } }
+            assert !ds.is_empty()
+            for a in 0..ds.len() {
+                assert ds[a].is_automatable()
+                for b in (a + 1)..ds.len() { assert ds[a].id() != ds[b].id() }
+            }
+        }
+    }
+    assert ded == 16
+    assert catalog_has_dedicated_engine("upright_bass") && catalog_has_dedicated_engine("harpsichord")
+    assert !catalog_has_dedicated_engine("trumpet") && catalog_is_horn("trumpet") && !catalog_is_horn("brass_section")
+    assert catalog_pressure_mode("upright_bass") is .None
+    assert catalog_pressure_mode("accordion") is .None
+    assert catalog_pressure_mode("pipe_organ") is .Swell
+    assert catalog_pressure_mode("brass_section") is .Breath
+    assert catalog_pressure_mode("clarinet") is .Breath
+    assert catalog_pressure_mode("bowed_cello") is .Breath
+    assert catalog_pressure_mode("nylon_guitar") is .None
+    assert catalog_probe_midi("upright_bass") == 43u8 && catalog_probe_midi("piccolo") == 84u8
+    // Every brass_section descriptor must exist on all 4 chair engines.
+    let bs = catalog_params_for("brass_section", false) catch { _ => { assert false; return } }
+    let chairs: [str; 4] = ["trumpet", "alto_sax", "tenor_sax", "trombone"]
+    for ci in 0..4 {
+        let cd = catalog_params_for(chairs[ci], false) catch { _ => { assert false; return } }
+        for bi in 0..bs.len() {
+            let found = false
+            for k in 0..cd.len() { if cd[k].id() == bs[bi].id() { found = true; break } }
+            assert found
+        }
+    }
+}

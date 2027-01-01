@@ -1,0 +1,439 @@
+/// Fitted spectral envelopes for [[HarmonicSource]]. Each row holds one played pitch at one
+/// dynamic: `[midi, velocity %, 48 levels in dB below the whole tone]`. The first 24 levels are
+/// harmonics 1 to 24, the other 24 are spaced evenly in log frequency up to harmonic 128. Levels
+/// were measured from openly licensed note recordings with `tone_lab fit`; no audio is stored.
+namespace bloodsound
+
+/// Envelope points per table row.
+pub const HARMONIC_GRID: u64 = 48
+/// Highest harmonic a table describes.
+pub const HARMONIC_MAX: u64 = 128
+/// Breath and bow noise bands, spaced as [[HarmonicModel.air_layout]] says.
+pub const HARMONIC_AIR_BANDS: u64 = 12
+
+/// Instrument whose fitted envelopes a [[HarmonicSource]] plays.
+@derive(Copy, Eq, Show)
+pub enum HarmonicModel {
+    TenorSax
+    AltoSax
+    /// Legacy v1 alto-saxophone envelope (kept for `scream_sax` so its tuned v1 voicing stays bit-identical).
+    AltoSaxLegacy
+    BariSax
+    Trumpet
+    HarmonTrumpet
+    Trombone
+    FrenchHorn
+    Tuba
+    Cello
+    ConcertFlute
+    Piccolo
+    Ocarina
+    Recorder
+    Oboe
+    Clarinet
+    Bassoon
+    Harmonica
+    SoloViolin
+    Viola
+    SoloCello
+}
+
+/// How far the upper harmonics lag behind minimum phase. The rows of open tone holes along a
+/// saxophone smear each reed pulse over the period; a brass bell sends it out almost intact.
+pub fn HarmonicModel.smear(m: HarmonicModel) -> f32 {
+    match m {
+        .TenorSax => 0.34
+        .AltoSax | .AltoSaxLegacy => 0.62
+        .BariSax => 0.30
+        .Cello | .SoloCello => 0.90
+        .SoloViolin => 0.72
+        .Viola => 0.78
+        .Trumpet | .HarmonTrumpet | .Trombone | .FrenchHorn | .Tuba | .ConcertFlute | .Piccolo | .Ocarina | .Recorder | .Oboe | .Clarinet | .Bassoon | .Harmonica => 0.0
+    }
+}
+
+/// Loudness swing of the player's vibrato in dB per cent of depth. Breath swells with the pitch. A
+/// string only shakes; its partials swell and fade because they move across the resonances of the body.
+pub fn HarmonicModel.vib_db(m: HarmonicModel) -> f32 {
+    match m {
+        .Cello | .SoloViolin | .Viola | .SoloCello => 0.0
+        .TenorSax | .AltoSax | .AltoSaxLegacy | .BariSax | .Trumpet | .HarmonTrumpet | .Trombone | .FrenchHorn | .Tuba | .ConcertFlute | .Piccolo | .Ocarina | .Recorder | .Oboe | .Clarinet | .Bassoon | .Harmonica => 0.075
+    }
+}
+
+/// Energy of the tone, against the held note, the moment a note is tongued or the bow bites.
+pub fn HarmonicModel.grab(m: HarmonicModel) -> f32 {
+    match m {
+        .Cello => 0.20
+        .TenorSax | .AltoSax | .AltoSaxLegacy | .BariSax | .Trumpet | .HarmonTrumpet | .Trombone | .FrenchHorn | .Tuba | .ConcertFlute | .Piccolo | .Ocarina | .Recorder | .Oboe | .Clarinet | .Bassoon | .Harmonica | .SoloViolin | .Viola | .SoloCello => 0.012
+    }
+}
+
+/// Time constant in seconds with which a note settles from its accent into the held tone.
+pub fn HarmonicModel.settle_s(m: HarmonicModel) -> f32 {
+    match m {
+        .FrenchHorn | .Tuba => 0.050
+        .TenorSax => 0.060
+        .AltoSax | .AltoSaxLegacy => 0.100
+        .Trombone => 0.120
+        .Trumpet | .HarmonTrumpet | .BariSax => 0.130
+        .Cello | .SoloCello => 0.200
+        .SoloViolin => 0.140
+        .Viola => 0.170
+        .ConcertFlute | .Piccolo | .Ocarina | .Recorder => 0.070
+        .Oboe | .Clarinet | .Bassoon | .Harmonica => 0.080
+    }
+}
+
+/// How far the noise stands above its steady level when a note begins, and its time constant in
+/// seconds: a tongue tick on the horns, hair gripping the string on the cello.
+pub fn HarmonicModel.scrape(m: HarmonicModel) -> (f32, f32) {
+    match m {
+        .Cello => (4.0, 0.060)
+        .TenorSax | .AltoSax | .AltoSaxLegacy | .BariSax | .Trumpet | .HarmonTrumpet | .Trombone | .FrenchHorn | .Tuba | .ConcertFlute | .Piccolo | .Ocarina | .Recorder | .Oboe | .Clarinet | .Bassoon | .Harmonica | .SoloViolin | .Viola | .SoloCello => (0.5, 0.0055)
+    }
+}
+
+/// Where the noise bands sit: the center of the lowest in Hz and their distance in octaves. Air in a
+/// horn hisses, a bow also rumbles.
+pub fn HarmonicModel.air_layout(m: HarmonicModel) -> (f32, f32) {
+    match m {
+        .Cello => (107.0, 0.62)
+        .TenorSax | .AltoSax | .AltoSaxLegacy | .BariSax | .Trumpet | .HarmonTrumpet | .Trombone | .FrenchHorn | .Tuba | .ConcertFlute | .Piccolo | .Ocarina | .Recorder | .Oboe | .Clarinet | .Bassoon | .Harmonica | .SoloViolin | .Viola | .SoloCello => (254.6, 0.5)
+    }
+}
+
+/// Rise of the noise against the tone in dB per octave above A3. A short string has less tone to
+/// cover the hair.
+pub fn HarmonicModel.air_slope(m: HarmonicModel) -> f32 {
+    match m {
+        .Cello => 4.0
+        .TenorSax | .AltoSax | .AltoSaxLegacy | .BariSax | .Trumpet | .HarmonTrumpet | .Trombone | .FrenchHorn | .Tuba | .ConcertFlute | .Piccolo | .Ocarina | .Recorder | .Oboe | .Clarinet | .Bassoon | .Harmonica | .SoloViolin | .Viola | .SoloCello => 0.0
+    }
+}
+
+/// How the noise moves against the tone from the softest to the loudest velocity, in dB: all of it, and what
+/// the highest bands gain on top. Hard blowing brightens the hiss, soft bowing leaves more hair in the sound.
+pub fn HarmonicModel.air_dynamics(m: HarmonicModel) -> (f32, f32) {
+    match m {
+        .TenorSax => (-2.7, 0.0)
+        .AltoSax | .AltoSaxLegacy => (-1.0, 5.0)
+        .BariSax => (1.0, 6.0)
+        .Trumpet => (2.0, 12.0)
+        .HarmonTrumpet => (-14.0, 0.0)
+        .Trombone => (0.0, 4.0)
+        .FrenchHorn => (-2.0, 16.0)
+        .Tuba => (-8.0, 2.0)
+        .Cello | .SoloViolin | .Viola | .SoloCello => (-10.0, 0.0)
+        .ConcertFlute | .Piccolo | .Ocarina | .Recorder => (-2.0, 4.0)
+        .Oboe | .Clarinet | .Bassoon | .Harmonica => (-1.5, 4.0)
+    }
+}
+
+/// Timing error of one period of the lips in radians of the fundamental, and the pitch in Hz above which it
+/// no longer shrinks with the period. Lips never close twice after exactly the same time, which frays every
+/// partial in step with its number: in a Harmon mute this, not breath, is the sizzle. A reed keeps the time of
+/// the bore, and what hisses there is air.
+pub fn HarmonicModel.jitter(m: HarmonicModel) -> (f32, f32) {
+    match m {
+        .HarmonTrumpet => (0.0105, 1200.0)
+        .FrenchHorn => (0.0042, 250.0)
+        .Tuba => (0.0050, 300.0)
+        .Trombone => (0.0030, 300.0)
+        .Trumpet => (0.0018, 500.0)
+        .TenorSax | .AltoSax | .AltoSaxLegacy | .BariSax | .Cello | .ConcertFlute | .Piccolo | .Ocarina | .Recorder | .Oboe | .Clarinet | .Bassoon | .Harmonica | .SoloViolin | .Viola | .SoloCello => (0.0, 1000.0)
+    }
+}
+
+/// Slow pitch wander in cents at a drift of 1.0. Lips hold a pitch less firmly than a reed does.
+pub fn HarmonicModel.waver_cents(m: HarmonicModel) -> f32 {
+    match m {
+        .TenorSax => 2.2
+        .AltoSax | .AltoSaxLegacy => 2.8
+        .BariSax => 3.5
+        .HarmonTrumpet => 6.5
+        .Trombone => 15.0
+        .Cello => 2.4
+        .Trumpet | .FrenchHorn | .Tuba | .ConcertFlute | .Piccolo | .Ocarina | .Recorder | .Oboe | .Clarinet | .Bassoon | .Harmonica | .SoloViolin | .Viola | .SoloCello => 9.3
+    }
+}
+
+/// Fast tremble at a drift of 1.0, in cents and in dB. The heavier the lips, the less they hold still.
+pub fn HarmonicModel.quiver(m: HarmonicModel) -> (f32, f32) {
+    match m {
+        .Tuba => (3.8, 0.25)
+        .FrenchHorn => (2.0, 0.10)
+        .Trombone => (3.4, 0.10)
+        .Trumpet | .HarmonTrumpet => (0.8, 0.04)
+        .Cello => (0.2, 0.15)
+        .TenorSax | .AltoSax | .AltoSaxLegacy | .BariSax | .ConcertFlute | .Piccolo | .Ocarina | .Recorder | .Oboe | .Clarinet | .Bassoon | .Harmonica | .SoloViolin | .Viola | .SoloCello => (0.1, 0.03)
+    }
+}
+
+/// Whether a reed closes the instrument. Its pads click and puff when the fingers move.
+pub fn HarmonicModel.has_reed(m: HarmonicModel) -> bool {
+    match m {
+        .TenorSax | .AltoSax | .AltoSaxLegacy | .BariSax | .Oboe | .Clarinet | .Bassoon | .Harmonica => true
+        .Trumpet | .HarmonTrumpet | .Trombone | .FrenchHorn | .Tuba | .Cello | .ConcertFlute | .Piccolo | .Ocarina | .Recorder | .SoloViolin | .Viola | .SoloCello => false
+    }
+}
+
+/// What this one instrument does to the key `midi`: some keys speak louder or duller and sit a little
+/// off pitch, always the same ones. Returns loudness in dB and pitch in cents.
+@budget(max_heap_allocs: 0)
+pub fn HarmonicModel.habit(m: HarmonicModel, midi: f32) -> (f32, f32) {
+    let which: u32 = match m {
+        .TenorSax => 1u32
+        .AltoSax | .AltoSaxLegacy => 2u32
+        .BariSax => 3u32
+        .Trumpet => 4u32
+        .HarmonTrumpet => 5u32
+        .Trombone => 6u32
+        .FrenchHorn => 7u32
+        .Tuba => 8u32
+        .Cello => 9u32
+        .ConcertFlute => 10u32
+        .Piccolo => 11u32
+        .Ocarina => 12u32
+        .Recorder => 13u32
+        .Oboe => 14u32
+        .Clarinet => 15u32
+        .Bassoon => 16u32
+        .Harmonica => 17u32
+        .SoloViolin => 18u32
+        .Viola => 19u32
+        .SoloCello => 20u32
+    }
+    let s = hash_event_seed(0x5EED_4AB1u64, which, std.f32.round(clamp_f32(midi, 0.0, 127.0)).to_u32())
+    (1.3 * rng_bipolar(mut s), 3.5 * rng_bipolar(mut s))
+}
+
+/// Harmonic number at grid point `g`.
+pub fn harmonic_grid(g: u64) -> f64 {
+    if g < 24 { return (g + 1).to_f64() }
+    24.0 * std.f64.pow(128.0 / 24.0, (g - 23).to_f64() / 24.0)
+}
+
+/// Decoded envelope table: rows sorted by dynamic layer, then pitch.
+pub struct HarmonicTable {
+    priv db: Vec<f32>
+    priv midi: Vec<f32>
+    /// Start index and velocity of every dynamic layer.
+    priv layer_at: Vec<u64>
+    priv layer_vel: Vec<f32>
+    priv air: [f32; 12]
+    /// Response of the instrument body in dB, 24 points per octave from 55 Hz. With a body the rows hold
+    /// the bare string by harmonic number, without one they hold the sound of the whole instrument.
+    priv body: Vec<f32> = []
+    /// Phase in radians that goes with `body`.
+    priv body_ph: Vec<f32> = []
+}
+
+priv fn ht_decode(rows: [[u8; 50]], air: [u8; 12]) -> HarmonicTable {
+    let n = rows.len()
+    let db: Vec<f32> = Vec.filled(n * HARMONIC_GRID, -99.0)
+    let midi: Vec<f32> = Vec.filled(n, 60.0)
+    let layer_at: Vec<u64> = []
+    let layer_vel: Vec<f32> = []
+    let last = 255u8
+    for i in 0..n {
+        midi[i] = rows[i][0].to_f32()
+        if rows[i][1] != last {
+            last = rows[i][1]
+            layer_at.push(i)
+            layer_vel.push(last.to_f32() * 0.01)
+        }
+        for g in 0..HARMONIC_GRID { db[i * HARMONIC_GRID + g] = -rows[i][g + 2].to_f32() }
+    }
+    layer_at.push(n)
+    let a: [f32; 12] = [0.0; 12]
+    for b in 0..12 { a[b] = -air[b].to_f32() }
+    HarmonicTable { db, midi, layer_at, layer_vel, air: a }
+}
+
+/// An empty table for sources that are never prepared.
+pub fn HarmonicTable.empty() -> HarmonicTable {
+    HarmonicTable { db: [], midi: [], layer_at: [], layer_vel: [], air: [-99.0; 12] }
+}
+
+/// Decodes the table of `model`.
+pub fn HarmonicTable.of(model: HarmonicModel) -> HarmonicTable {
+    match model {
+        .TenorSax => ht_decode(HT_TENOR, HT_TENOR_AIR)
+        .AltoSax | .AltoSaxLegacy => ht_decode(HT_ALTO, HT_ALTO_AIR)
+        .BariSax => ht_decode(HT_BARI, HT_BARI_AIR)
+        .Trumpet => ht_decode(HT_TRUMPET, HT_TRUMPET_AIR)
+        .HarmonTrumpet => ht_decode(HT_HARMON, HT_HARMON_AIR)
+        .Trombone => ht_decode(HT_TROMBONE, HT_TROMBONE_AIR)
+        .FrenchHorn => ht_decode(HT_FRENCH_HORN, HT_FRENCH_HORN_AIR)
+        .Tuba => ht_decode(HT_TUBA, HT_TUBA_AIR)
+        .Cello | .SoloViolin | .Viola | .SoloCello => ht_with_body(ht_decode(HT_CELLO, HT_CELLO_AIR), HT_CELLO_BODY)
+        .ConcertFlute | .Piccolo | .Ocarina | .Recorder | .Oboe | .Clarinet | .Bassoon | .Harmonica => HarmonicTable.empty()
+    }
+}
+
+/// Adds a body response in half dB steps from -40 dB. Wood rings, so every resonance also delays the
+/// partials around it: the phase follows from the level by Bode's relation, a sum over the slopes on
+/// both sides that weighs near ones most.
+priv fn ht_with_body(t: HarmonicTable, half_db: [u8]) -> HarmonicTable {
+    let n = half_db.len()
+    let body: Vec<f32> = Vec.with_capacity(n)
+    for v in half_db { body.push(0.5 * v.to_f32() - 40.0) }
+    let body_ph: Vec<f32> = Vec.with_capacity(n)
+    let du: f64 = 0.028881133
+    for i in 0..n {
+        let s: f64 = 0.0
+        for j in 0..(n - 1) {
+            let far = (j.to_f64() + 0.5 - i.to_f64()).abs()
+            let u = 0.5 * far * du
+            // The slope next to the point itself needs the mean of the pole, not its middle.
+            let w = if far < 1.0 { 1.0 + std.f64.ln(2.0 / du) } else { -std.f64.ln(std.f64.tanh(u)) }
+            s += (body[j + 1] - body[j]).to_f64() * 0.115129255 * w
+        }
+        body_ph.push((s / std.f64.PI).to_f32())
+    }
+    HarmonicTable { db: t.db.clone(), midi: t.midi.clone(), layer_at: t.layer_at.clone(), layer_vel: t.layer_vel.clone(), air: t.air, body, body_ph }
+}
+
+/// Whether partials pass through a separate body response.
+pub fn HarmonicTable.has_body(t: HarmonicTable) -> bool { !t.body.is_empty() }
+
+/// Body response in dB at `x` 24ths of an octave above 55 Hz.
+@inline
+pub fn HarmonicTable.body_db(t: HarmonicTable, x: f32) -> f32 {
+    if t.body.is_empty() { return 0.0 }
+    if t.body.len() == 1 { return t.body[0] }
+    let p = clamp_f32(x, 0.0, (t.body.len() - 1).to_f32() - 0.001)
+    let i = p.to_u64()
+    t.body[i] + (p - i.to_f32()) * (t.body[i + 1] - t.body[i])
+}
+
+/// Phase of the body in radians at `x` 24ths of an octave above 55 Hz.
+@inline
+pub fn HarmonicTable.body_phase(t: HarmonicTable, x: f32) -> f32 {
+    if t.body_ph.is_empty() { return 0.0 }
+    if t.body_ph.len() == 1 { return t.body_ph[0] }
+    let p = clamp_f32(x, 0.0, (t.body_ph.len() - 1).to_f32() - 0.001)
+    let i = p.to_u64()
+    t.body_ph[i] + (p - i.to_f32()) * (t.body_ph[i + 1] - t.body_ph[i])
+}
+
+/// Number of dynamic layers.
+pub fn HarmonicTable.layers(t: HarmonicTable) -> u64 { t.layer_vel.len() }
+
+/// Velocity at which layer `i` was played.
+pub fn HarmonicTable.layer_vel(t: HarmonicTable, i: u64) -> f32 { t.layer_vel[i] }
+
+/// Noise level of band `b` in dB relative to the whole tone.
+pub fn HarmonicTable.air_db(t: HarmonicTable, b: u64) -> f32 { t.air[b] }
+
+@inline
+priv fn ht_at(t: HarmonicTable, row: u64, h: f32) -> f32 {
+    let x = if h <= 24.0 { std.num.max(0.0, h - 1.0) } else { 23.0 + std.f32.log2(h / 24.0) * 9.937454 }
+    let i = std.num.min(HARMONIC_GRID - 2, x.to_u64())
+    let u = std.num.min(1.0, x - i.to_f32())
+    let b = row * HARMONIC_GRID + i
+    t.db[b] + u * (t.db[b + 1] - t.db[b])
+}
+
+/// Level in dB of harmonic `k` for pitch `midi` in layer `layer`. Between two measured pitches the
+/// envelopes are blended at equal frequency, so body resonances stay where they are. Rows of a bare
+/// string are blended at equal harmonic number. Returns `0.0` for empty tables (such as the 8
+/// H+N+T v4 woodwinds, whose data lives in [[HornV2Table]]) or out-of-range `layer` indices.
+pub fn HarmonicTable.level(t: HarmonicTable, layer: u64, midi: f32, k: u64) -> f32 {
+    if layer + 1 >= t.layer_at.len() { return 0.0 }
+    let a = t.layer_at[layer]
+    let b = t.layer_at[layer + 1]
+    if a >= b || b > t.midi.len() { return 0.0 }
+    let hi = a
+    while hi + 1 < b && t.midi[hi] < midi { hi += 1 }
+    let lo = if hi > a && t.midi[hi] >= midi { hi - 1 } else { hi }
+    let kf = k.to_f32()
+    let ml = t.midi[lo]
+    let mh = t.midi[hi]
+    let bare = !t.body.is_empty()
+    let x = ht_at(t, lo, if bare { kf } else { std.num.max(1.0, kf * fast_exp2((midi - ml) / 12.0)) })
+    if hi == lo || !(mh > ml) { return x }
+    let y = ht_at(t, hi, if bare { kf } else { std.num.max(1.0, kf * fast_exp2((midi - mh) / 12.0)) })
+    x + clamp_f32((midi - ml) / (mh - ml), 0.0, 1.0) * (y - x)
+}
+
+// Tenor saxophone. Harmonic levels computed from "MTG Solo Saxophones" by the Music Technology Group,
+// Universitat Pompeu Fabra (freesound.org/people/MTG, SFZ edition by kinwie), CC BY 4.0,
+// https://creativecommons.org/licenses/by/4.0/.
+priv const HT_TENOR: [[u8; 50]; 24] = [
+    [44, 84, 13, 10, 10, 10, 5, 7, 15, 16, 23, 26, 23, 18, 22, 23, 26, 26, 25, 25, 22, 22, 24, 24, 26, 27, 32, 38, 46, 46, 49, 49, 48, 49, 47, 48, 49, 57, 61, 59, 57, 63, 69, 69, 71, 73, 80, 81, 78, 80],
+    [45, 84, 14, 7, 12, 12, 5, 9, 13, 23, 24, 19, 19, 19, 17, 22, 22, 24, 23, 21, 23, 26, 26, 27, 30, 31, 33, 35, 37, 40, 41, 42, 46, 48, 49, 53, 56, 55, 56, 56, 64, 62, 65, 65, 70, 78, 78, 79, 81, 87],
+    [47, 84, 10, 8, 11, 7, 13, 17, 22, 10, 11, 17, 18, 20, 19, 16, 16, 18, 19, 21, 23, 25, 27, 27, 27, 27, 32, 39, 39, 41, 40, 40, 40, 41, 45, 53, 46, 48, 53, 60, 64, 61, 62, 73, 74, 72, 75, 77, 83, 85],
+    [49, 84, 10, 3, 6, 14, 14, 25, 16, 19, 26, 23, 22, 19, 22, 24, 25, 28, 31, 31, 28, 28, 26, 32, 36, 42, 42, 45, 43, 41, 44, 47, 47, 52, 59, 55, 55, 62, 64, 65, 65, 71, 76, 74, 77, 78, 87, 92, 92, 89],
+    [50, 84, 11, 5, 4, 13, 28, 17, 16, 21, 26, 22, 16, 20, 24, 27, 26, 29, 29, 29, 28, 29, 34, 36, 38, 40, 42, 39, 40, 42, 43, 48, 53, 57, 52, 56, 61, 66, 67, 62, 70, 73, 71, 77, 79, 86, 89, 90, 94, 98],
+    [51, 84, 14, 6, 4, 7, 23, 18, 18, 20, 23, 21, 22, 21, 24, 22, 27, 29, 29, 30, 29, 32, 33, 36, 48, 42, 39, 40, 42, 41, 43, 53, 55, 54, 53, 59, 63, 64, 59, 63, 70, 70, 72, 75, 82, 86, 90, 90, 99, 99],
+    [53, 84, 6, 6, 5, 20, 22, 16, 14, 20, 17, 16, 18, 18, 22, 22, 27, 29, 34, 35, 36, 41, 39, 42, 38, 41, 38, 38, 34, 43, 51, 55, 51, 55, 60, 60, 59, 58, 63, 67, 67, 67, 76, 83, 87, 87, 93, 99, 99, 99],
+    [54, 84, 4, 5, 8, 21, 24, 15, 15, 24, 18, 19, 23, 20, 25, 27, 29, 31, 33, 35, 38, 38, 40, 38, 39, 40, 38, 36, 43, 47, 53, 52, 55, 58, 60, 58, 59, 63, 64, 67, 69, 76, 84, 87, 88, 88, 99, 99, 99, 99],
+    [55, 84, 6, 4, 6, 31, 17, 14, 21, 18, 16, 17, 18, 20, 21, 28, 30, 34, 37, 42, 38, 37, 39, 40, 39, 35, 36, 43, 46, 52, 52, 55, 58, 61, 59, 56, 64, 67, 64, 67, 71, 79, 84, 88, 90, 99, 99, 99, 99, 99],
+    [57, 84, 2, 6, 13, 29, 13, 16, 22, 18, 19, 22, 23, 27, 28, 33, 33, 36, 39, 38, 39, 37, 36, 37, 32, 35, 43, 47, 54, 51, 56, 60, 60, 55, 60, 64, 66, 67, 70, 79, 87, 91, 91, 95, 99, 99, 99, 99, 99, 99],
+    [58, 84, 3, 9, 8, 18, 11, 23, 15, 13, 19, 22, 24, 28, 29, 27, 35, 36, 33, 36, 34, 30, 37, 30, 37, 41, 47, 48, 47, 54, 58, 55, 52, 56, 59, 61, 63, 66, 73, 81, 87, 86, 90, 99, 99, 99, 99, 99, 99, 99],
+    [59, 84, 4, 5, 17, 15, 10, 16, 18, 14, 19, 23, 28, 30, 31, 31, 37, 31, 32, 34, 32, 30, 32, 38, 43, 48, 48, 48, 53, 56, 55, 49, 53, 59, 59, 61, 64, 71, 80, 83, 89, 93, 99, 99, 99, 99, 99, 99, 99, 99],
+    [60, 84, 2, 7, 15, 12, 26, 17, 28, 26, 33, 29, 28, 34, 37, 38, 38, 43, 48, 43, 44, 47, 48, 50, 54, 57, 52, 57, 57, 62, 60, 58, 67, 73, 67, 72, 80, 86, 90, 94, 96, 99, 99, 99, 99, 99, 99, 99, 99, 99],
+    [61, 84, 1, 10, 18, 21, 27, 22, 26, 36, 34, 34, 37, 39, 41, 41, 43, 48, 45, 46, 49, 51, 55, 57, 60, 59, 57, 61, 66, 62, 61, 72, 77, 70, 79, 83, 87, 93, 97, 97, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99],
+    [63, 84, 3, 5, 16, 17, 21, 21, 23, 30, 31, 33, 36, 43, 42, 39, 36, 37, 42, 40, 47, 52, 50, 51, 54, 57, 60, 60, 54, 57, 64, 66, 69, 74, 79, 89, 92, 94, 97, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99],
+    [64, 84, 3, 5, 11, 22, 13, 18, 24, 25, 28, 34, 37, 32, 38, 40, 42, 42, 47, 47, 53, 54, 51, 58, 59, 58, 59, 54, 58, 67, 69, 68, 69, 82, 87, 89, 93, 95, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99],
+    [65, 84, 1, 19, 11, 20, 16, 18, 28, 30, 30, 38, 38, 37, 37, 39, 39, 39, 48, 48, 48, 57, 59, 58, 57, 59, 52, 54, 61, 64, 63, 68, 76, 83, 88, 90, 91, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99],
+    [67, 84, 1, 25, 11, 19, 14, 25, 26, 33, 39, 34, 33, 34, 31, 37, 45, 49, 49, 57, 56, 56, 57, 56, 51, 50, 57, 66, 63, 65, 71, 77, 86, 88, 90, 96, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99],
+    [69, 84, 3, 24, 4, 20, 22, 23, 28, 35, 30, 32, 31, 31, 39, 41, 46, 48, 51, 54, 55, 51, 48, 51, 56, 55, 63, 59, 67, 74, 82, 86, 87, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99],
+    [71, 84, 3, 9, 5, 11, 20, 24, 29, 24, 31, 28, 31, 47, 45, 46, 53, 51, 54, 48, 46, 49, 56, 62, 57, 56, 61, 68, 77, 80, 83, 89, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99],
+    [72, 84, 4, 12, 3, 13, 21, 29, 26, 29, 31, 28, 39, 48, 45, 48, 52, 51, 47, 51, 51, 54, 66, 57, 56, 65, 64, 72, 79, 80, 80, 92, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99],
+    [73, 84, 2, 15, 6, 13, 23, 25, 24, 23, 24, 34, 47, 39, 45, 54, 44, 42, 50, 48, 52, 57, 52, 60, 58, 61, 70, 76, 77, 76, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99],
+    [74, 84, 0, 19, 13, 20, 23, 28, 29, 29, 27, 39, 43, 49, 51, 54, 49, 46, 55, 56, 55, 54, 56, 64, 65, 68, 76, 80, 83, 89, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99],
+    [75, 84, 1, 12, 14, 20, 33, 28, 27, 29, 38, 45, 48, 51, 54, 49, 47, 55, 58, 55, 55, 62, 67, 71, 80, 83, 81, 86, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99],
+]
+priv const HT_TENOR_AIR: [u8; 12] = [57, 62, 64, 47, 40, 40, 38, 46, 57, 66, 67, 84]
+
+test "synth.harmonic_tables: rows decode, interpolate and stay normalized" {
+    let t = HarmonicTable.of(.TenorSax)
+    assert t.layers() == 1
+    // A measured pitch returns its own row, a pitch in between stays between its neighbors.
+    assert (t.level(0, 44.0, 5) + 5.0).abs() < 0.01
+    let sum: f32 = 0.0
+    for k in 1..=64 { sum += db_to_lin(2.0 * t.level(0, 52.0, k)) }
+    assert sum > 0.5 && sum < 1.6
+    assert harmonic_grid(0) == 1.0 && (harmonic_grid(47) - 128.0).abs() < 1.0e-9
+    // Tables without a body curve return 0 instead of underflowing len() - 1.
+    assert t.body_db(0.0) == 0.0 && t.body_phase(0.0) == 0.0
+}
+
+test "synth.harmonic_tables: all 21 models safe on level() and stable habit ordinals" {
+    let all: [HarmonicModel; 21] = [
+        .TenorSax, .AltoSax, .AltoSaxLegacy, .BariSax, .Trumpet, .HarmonTrumpet,
+        .Trombone, .FrenchHorn, .Tuba, .Cello,
+        .ConcertFlute, .Piccolo, .Ocarina, .Recorder, .Oboe, .Clarinet, .Bassoon, .Harmonica,
+        .SoloViolin, .Viola, .SoloCello,
+    ]
+    for i in 0..all.len() {
+        let m = all[i]
+        let tb = HarmonicTable.of(m)
+        let lv = tb.level(0, 60.0, 1)
+        assert std.f32.is_finite(lv)
+        if tb.layers() == 0 {
+            assert lv == 0.0
+        } else {
+            assert tb.level(tb.layers(), 60.0, 1) == 0.0
+        }
+    }
+    // AltoSax and AltoSaxLegacy intentionally share habit ordinal 2; all other 20 models are distinct.
+    assert HarmonicModel.AltoSax.habit(60.0) == HarmonicModel.AltoSaxLegacy.habit(60.0)
+    let distinct: [HarmonicModel; 20] = [
+        .TenorSax, .AltoSax, .BariSax, .Trumpet, .HarmonTrumpet,
+        .Trombone, .FrenchHorn, .Tuba, .Cello,
+        .ConcertFlute, .Piccolo, .Ocarina, .Recorder, .Oboe, .Clarinet, .Bassoon, .Harmonica,
+        .SoloViolin, .Viola, .SoloCello,
+    ]
+    for i in 0..distinct.len() {
+        let (di, ci) = distinct[i].habit(60.0)
+        assert std.f32.is_finite(di) && std.f32.is_finite(ci)
+        for j in (i + 1)..distinct.len() {
+            let (dj, cj) = distinct[j].habit(60.0)
+            assert di != dj || ci != cj
+        }
+    }
+}

@@ -1,0 +1,35 @@
+/// `Wurlitzer200`: a 1970s reed piano. Felt hammers push steel reeds in and out of a charged plate;
+/// `ElectricCore` reads their position. Hollow and round when soft, reedy and biting when loud.
+namespace bloodsound
+
+pub struct Wurlitzer200 {
+    priv core: ElectricCore
+}
+
+priv fn ec_wurli_base() -> [f32; 32] {
+    let t = ec_base(12.6)
+    // The reeds' own loudness hardly changes with touch; the amplifier and the player do the rest.
+    t[16] = -7.0
+    t[17] = 3.0
+    t[18] = 6.0
+    t[25] = 2.0
+    t
+}
+
+pub fn Wurlitzer200.new() -> Wurlitzer200 { Wurlitzer200 { core: ec_new(true, EC_WURLI_POLE, EC_WURLI, ec_wurli_base()) } }
+
+impl KeyedInstrument for Wurlitzer200 {
+    fn create() -> Self { Wurlitzer200.new() }
+    fn reset(mut inst: Self, seed: u64) { ec_reset(mut inst.core, seed) }
+    fn set_knobs(mut inst: Self, knobs: PhysKnobs) { inst.core.knobs = knobs; ec_configure(mut inst.core) }
+    fn note_on(mut inst: Self, midi: u8, vel: f32) { ec_note_on(mut inst.core, midi, vel) }
+    fn note_off(mut inst: Self, midi: u8, rel_vel: f32) { ec_note_off(mut inst.core, midi, rel_vel) }
+    fn set_sustain(mut inst: Self, value: f32) { ec_set_sustain(mut inst.core, value) }
+    fn set_una_corda(mut inst: Self, value: f32) { inst.core.una_corda = clamp_f32(value, 0.0, 1.0) }
+    @budget(max_heap_allocs: 0)
+    fn render_block(mut inst: Self, frames: u64, mut out: [f32; 128]) { ec_render(mut inst.core, frames, mut out) }
+    fn param_count(_inst: Self) -> u64 { EC_PARAMS }
+    fn param_spec(inst: Self, idx: u64) -> ParamSpec { ec_spec_of(inst.core, idx) }
+    fn get_params(inst: Self, mut out: Vec<f32>) { ec_get(inst.core, mut out) }
+    fn set_params(mut inst: Self, vals: [f32]) { ec_set(mut inst.core, vals) }
+}

@@ -1,0 +1,783 @@
+/// Declarative `Fx` / `StageSpec` / `ChainSpec`, typed-pool zero-alloc `Chain` (no `dyn Trait`,
+/// no `std.mem.replace`), and offline multi-stem `mixdown`.
+namespace bloodsound
+
+/// Built-in effect variant (`<= 64` bytes, `Copy`).
+@derive(Copy, Eq, Show)
+pub enum Fx {
+    Eq(EqSpec)
+    Comp(CompSpec)
+    Drive(DriveSpec)
+    Room(RoomSpec)
+    Hall(HallSpec)
+    Echo(EchoSpec)
+    Tremolo(TremoloSpec)
+    Crusher(CrushSpec)
+    Rotary(RotarySpec)
+    Pass(PassSpec)
+    Limit(LimitSpec)
+}
+
+priv fn ch_fx_kind(fx: Fx) -> str {
+    match fx {
+        .Eq(_) => "eq"
+        .Comp(_) => "comp"
+        .Drive(_) => "drive"
+        .Room(_) => "room"
+        .Hall(_) => "hall"
+        .Echo(_) => "echo"
+        .Tremolo(_) => "tremolo"
+        .Crusher(_) => "crusher"
+        .Rotary(_) => "rotary"
+        .Pass(_) => "pass"
+        .Limit(_) => "limit"
+    }
+}
+
+/// One stage inside a [[ChainSpec]].
+pub struct StageSpec {
+    pub name: str
+    pub fx: Fx
+    pub mix: f32 = 1.0
+    pub law: MixLaw = .Linear
+    pub bypass: BypassMode = .Active
+}
+
+/// Declarative ordered list of effect stages.
+pub struct ChainSpec {
+    pub stages: Vec<StageSpec> = []
+}
+
+pub fn ChainSpec.new() -> ChainSpec {
+    ChainSpec { stages: [] }
+}
+
+pub fn ChainSpec.then(mut c: ChainSpec, fx: Fx) {
+    c.stages.push(StageSpec { name: ch_fx_kind(fx), fx })
+}
+
+pub fn ChainSpec.then_named(mut c: ChainSpec, name: str, fx: Fx) {
+    c.stages.push(StageSpec { name: name.clone(), fx })
+}
+
+pub fn ChainSpec.blend(mut c: ChainSpec, fx: Fx, mix: f32, law: MixLaw) {
+    c.stages.push(StageSpec { name: ch_fx_kind(fx), fx, mix: clamp_f32(mix, 0.0, 1.0), law })
+}
+
+pub fn ChainSpec.blend_named(mut c: ChainSpec, name: str, fx: Fx, mix: f32, law: MixLaw) {
+    c.stages.push(StageSpec { name: name.clone(), fx, mix: clamp_f32(mix, 0.0, 1.0), law })
+}
+
+/// Sets the initial bypass mode for `stage` (ignored if `stage >= len`).
+pub fn ChainSpec.bypass(mut c: ChainSpec, stage: u64, mode: BypassMode) {
+    if stage >= c.stages.len() { return }
+    c.stages[stage].bypass = mode
+}
+
+@inline
+pub fn ChainSpec.len(c: ChainSpec) -> u64 { c.stages.len() }
+
+@inline
+pub fn ChainSpec.is_empty(c: ChainSpec) -> bool { c.stages.is_empty() }
+
+@derive(Copy, Eq)
+priv enum ChTag {
+    Eq
+    Comp
+    Drive
+    Reverb
+    Echo
+    Tremolo
+    Crusher
+    Rotary
+    Pass
+    Limit
+}
+
+priv struct ChEntry {
+    tag: ChTag
+    pool_idx: u64
+    name: str
+    kind: str
+    group: ParamGroup
+    mix_id: ParamId
+    mounted: bool
+}
+
+/// Typed-pool effect chain executing each stage inside its own `Slot<F>` with zero heap allocations.
+pub struct Chain {
+    priv eqs: Vec<Slot<Equalizer>>
+    priv comps: Vec<Slot<Comp>>
+    priv drives: Vec<Slot<Drive>>
+    priv reverbs: Vec<Slot<FdnReverb>>
+    priv echoes: Vec<Slot<Echo>>
+    priv trems: Vec<Slot<Tremolo>>
+    priv crushers: Vec<Slot<Crusher>>
+    priv rotaries: Vec<Slot<Rotary>>
+    priv passes: Vec<Slot<Pass>>
+    priv limits: Vec<Slot<Limit>>
+    priv order: Vec<ChEntry>
+}
+
+pub fn Chain.empty() -> Chain {
+    Chain {
+        eqs: [], comps: [], drives: [], reverbs: [],
+        echoes: [], trems: [], crushers: [], rotaries: [], passes: [], limits: [], order: [],
+    }
+}
+
+pub fn Chain.from_spec(spec: ChainSpec) -> Chain {
+    let c = Chain.empty()
+    let empty_id = ParamId.of("")
+    let sv = spec.stages.view_of()
+    for i in 0..sv.len() {
+        let fx = sv[i].fx
+        let mix = sv[i].mix
+        let law = sv[i].law
+        let bp = sv[i].bypass
+        let kind = ch_fx_kind(fx)
+        let name = if sv[i].name.is_empty() { kind.clone() } else { sv[i].name.clone() }
+        let (tag, idx) = match fx {
+            .Eq(s) => {
+                let sl = Slot.with_mix(Equalizer.new(s), mix, law)
+                sl.set_bypass(bp)
+                let k = c.eqs.len()
+                c.eqs.push(move sl)
+                (ChTag.Eq, k)
+            }
+            .Comp(s) => {
+                let sl = Slot.with_mix(Comp.new(s), mix, law)
+                sl.set_bypass(bp)
+                let k = c.comps.len()
+                c.comps.push(move sl)
+                (ChTag.Comp, k)
+            }
+            .Drive(s) => {
+                let sl = Slot.with_mix(Drive.new(s), mix, law)
+                sl.set_bypass(bp)
+                let k = c.drives.len()
+                c.drives.push(move sl)
+                (ChTag.Drive, k)
+            }
+            .Room(s) => {
+                let sl = Slot.with_mix(FdnReverb.from_room(s), mix, law)
+                sl.set_bypass(bp)
+                let k = c.reverbs.len()
+                c.reverbs.push(move sl)
+                (ChTag.Reverb, k)
+            }
+            .Hall(s) => {
+                let sl = Slot.with_mix(FdnReverb.from_hall(s), mix, law)
+                sl.set_bypass(bp)
+                let k = c.reverbs.len()
+                c.reverbs.push(move sl)
+                (ChTag.Reverb, k)
+            }
+            .Echo(s) => {
+                let sl = Slot.with_mix(Echo.new(s), mix, law)
+                sl.set_bypass(bp)
+                let k = c.echoes.len()
+                c.echoes.push(move sl)
+                (ChTag.Echo, k)
+            }
+            .Tremolo(s) => {
+                let sl = Slot.with_mix(Tremolo.new(s), mix, law)
+                sl.set_bypass(bp)
+                let k = c.trems.len()
+                c.trems.push(move sl)
+                (ChTag.Tremolo, k)
+            }
+            .Crusher(s) => {
+                let sl = Slot.with_mix(Crusher.new(s), mix, law)
+                sl.set_bypass(bp)
+                let k = c.crushers.len()
+                c.crushers.push(move sl)
+                (ChTag.Crusher, k)
+            }
+            .Rotary(s) => {
+                let sl = Slot.with_mix(Rotary.new(s), mix, law)
+                sl.set_bypass(bp)
+                let k = c.rotaries.len()
+                c.rotaries.push(move sl)
+                (ChTag.Rotary, k)
+            }
+            .Pass(s) => {
+                let sl = Slot.with_mix(Pass.new(s), mix, law)
+                sl.set_bypass(bp)
+                let k = c.passes.len()
+                c.passes.push(move sl)
+                (ChTag.Pass, k)
+            }
+            .Limit(s) => {
+                let sl = Slot.with_mix(Limit.new(s), mix, law)
+                sl.set_bypass(bp)
+                let k = c.limits.len()
+                c.limits.push(move sl)
+                (ChTag.Limit, k)
+            }
+        }
+        c.order.push(ChEntry {
+            tag, pool_idx: idx, name, kind,
+            group: ParamGroup {}, mix_id: empty_id, mounted: false,
+        })
+    }
+    c
+}
+
+pub fn Chain.prepare(mut c: Chain, spec: StreamSpec) {
+    for sl in mut c.eqs { sl.prepare(spec) }
+    for sl in mut c.comps { sl.prepare(spec) }
+    for sl in mut c.drives { sl.prepare(spec) }
+    for sl in mut c.reverbs { sl.prepare(spec) }
+    for sl in mut c.echoes { sl.prepare(spec) }
+    for sl in mut c.trems { sl.prepare(spec) }
+    for sl in mut c.crushers { sl.prepare(spec) }
+    for sl in mut c.rotaries { sl.prepare(spec) }
+    for sl in mut c.passes { sl.prepare(spec) }
+    for sl in mut c.limits { sl.prepare(spec) }
+}
+
+pub fn Chain.prepare_duration(mut c: Chain, total_frames: u64) {
+    for sl in mut c.eqs { sl.prepare_duration(total_frames) }
+    for sl in mut c.comps { sl.prepare_duration(total_frames) }
+    for sl in mut c.drives { sl.prepare_duration(total_frames) }
+    for sl in mut c.reverbs { sl.prepare_duration(total_frames) }
+    for sl in mut c.echoes { sl.prepare_duration(total_frames) }
+    for sl in mut c.trems { sl.prepare_duration(total_frames) }
+    for sl in mut c.crushers { sl.prepare_duration(total_frames) }
+    for sl in mut c.rotaries { sl.prepare_duration(total_frames) }
+    for sl in mut c.passes { sl.prepare_duration(total_frames) }
+    for sl in mut c.limits { sl.prepare_duration(total_frames) }
+}
+
+pub fn Chain.reset(mut c: Chain, seed: u64) {
+    for i in 0..c.order.len() {
+        let tag = c.order.view_of()[i].tag
+        let k = c.order.view_of()[i].pool_idx
+        let s = hash_event_seed(seed, 0u32, i.to_u32())
+        match tag {
+            .Eq => c.eqs[k].reset(s)
+            .Comp => c.comps[k].reset(s)
+            .Drive => c.drives[k].reset(s)
+            .Reverb => c.reverbs[k].reset(s)
+            .Echo => c.echoes[k].reset(s)
+            .Tremolo => c.trems[k].reset(s)
+            .Crusher => c.crushers[k].reset(s)
+            .Rotary => c.rotaries[k].reset(s)
+            .Pass => c.passes[k].reset(s)
+            .Limit => c.limits[k].reset(s)
+        }
+    }
+}
+
+/// Mounts each stage's `fx` parameters plus a trailing `mix` knob under `"{prefix}.{i}.{kind}"`.
+pub fn Chain.mount_params(mut c: Chain, mut table: ParamTable, prefix: str) fails { DuplicateParam } {
+    for i in 0..c.order.len() {
+        let tag = c.order.view_of()[i].tag
+        let k = c.order.view_of()[i].pool_idx
+        let kind = c.order.view_of()[i].kind.clone()
+        let spfx = if prefix.is_empty() { "${i}.${kind}" } else { "${prefix}.${i}.${kind}" }
+        let rows: Vec<ParamDesc> = []
+        let cur_mix = match tag {
+            .Eq => { c.eqs.view_of()[k].describe(mut rows); c.eqs.view_of()[k].mix_goal() }
+            .Comp => { c.comps.view_of()[k].describe(mut rows); c.comps.view_of()[k].mix_goal() }
+            .Drive => { c.drives.view_of()[k].describe(mut rows); c.drives.view_of()[k].mix_goal() }
+            .Reverb => { c.reverbs.view_of()[k].describe(mut rows); c.reverbs.view_of()[k].mix_goal() }
+            .Echo => { c.echoes.view_of()[k].describe(mut rows); c.echoes.view_of()[k].mix_goal() }
+            .Tremolo => { c.trems.view_of()[k].describe(mut rows); c.trems.view_of()[k].mix_goal() }
+            .Crusher => { c.crushers.view_of()[k].describe(mut rows); c.crushers.view_of()[k].mix_goal() }
+            .Rotary => { c.rotaries.view_of()[k].describe(mut rows); c.rotaries.view_of()[k].mix_goal() }
+            .Pass => { c.passes.view_of()[k].describe(mut rows); c.passes.view_of()[k].mix_goal() }
+            .Limit => { c.limits.view_of()[k].describe(mut rows); c.limits.view_of()[k].mix_goal() }
+        }
+        rows.push(ParamDesc {
+            key: "mix", label: "Mix", lo: 0.0, hi: 1.0, nominal: cur_mix,
+            scale: .Linear, unit: .Percent, role: .Mix, apply: .Live, smooth_ms: 10.0,
+        })
+        let g = table.mount(spfx, rows.view_of())?
+        c.order[i].group = g
+        c.order[i].mix_id = ParamId.of("${spfx}.mix")
+        c.order[i].mounted = true
+    }
+}
+
+/// Zero-allocation parameter sync: only reconfigures stages whose `ParamGroup` is dirty.
+pub fn Chain.sync_params(mut c: Chain, table: ParamTable) {
+    for i in 0..c.order.len() {
+        if !c.order.view_of()[i].mounted { continue }
+        let g = c.order.view_of()[i].group
+        if !table.group_dirty(g) { continue }
+        let vals = table.values(g)
+        if vals.is_empty() { continue }
+        let fx_n = vals.len() - 1
+        let fx_v = vals[0..fx_n]
+        let mv = vals[fx_n]
+        let tag = c.order.view_of()[i].tag
+        let k = c.order.view_of()[i].pool_idx
+        match tag {
+            .Eq => {
+                c.eqs[k].configure(fx_v)
+                c.eqs[k].set_mix(mv)
+            }
+            .Comp => {
+                c.comps[k].configure(fx_v)
+                c.comps[k].set_mix(mv)
+            }
+            .Drive => {
+                c.drives[k].configure(fx_v)
+                c.drives[k].set_mix(mv)
+            }
+            .Reverb => {
+                c.reverbs[k].configure(fx_v)
+                c.reverbs[k].set_mix(mv)
+            }
+            .Echo => {
+                c.echoes[k].configure(fx_v)
+                c.echoes[k].set_mix(mv)
+            }
+            .Tremolo => {
+                c.trems[k].configure(fx_v)
+                c.trems[k].set_mix(mv)
+            }
+            .Crusher => {
+                c.crushers[k].configure(fx_v)
+                c.crushers[k].set_mix(mv)
+            }
+            .Rotary => {
+                c.rotaries[k].configure(fx_v)
+                c.rotaries[k].set_mix(mv)
+            }
+            .Pass => {
+                c.passes[k].configure(fx_v)
+                c.passes[k].set_mix(mv)
+            }
+            .Limit => {
+                c.limits[k].configure(fx_v)
+                c.limits[k].set_mix(mv)
+            }
+        }
+    }
+}
+
+/// Offline apply path for `.Rebuild` parameters (such as `Limit.lookahead_ms`).
+/// Commits staged `.Rebuild` values, syncs dirty stages, re-prepares for `spec`, and clears
+/// `table`'s rebuild flag. Returns `true` when a rebuild ran.
+pub fn Chain.rebuild_if_needed(mut c: Chain, mut table: ParamTable, spec: StreamSpec) -> bool {
+    if !table.needs_rebuild() { return false }
+    let _ = table.commit_rebuild()
+    c.sync_params(table)
+    c.prepare(spec)
+    table.clear_rebuild()
+    true
+}
+
+pub fn Chain.set_bypass(mut c: Chain, stage: u64, mode: BypassMode) {
+    if stage >= c.order.len() { return }
+    let tag = c.order.view_of()[stage].tag
+    let k = c.order.view_of()[stage].pool_idx
+    match tag {
+        .Eq => c.eqs[k].set_bypass(mode)
+        .Comp => c.comps[k].set_bypass(mode)
+        .Drive => c.drives[k].set_bypass(mode)
+        .Reverb => c.reverbs[k].set_bypass(mode)
+        .Echo => c.echoes[k].set_bypass(mode)
+        .Tremolo => c.trems[k].set_bypass(mode)
+        .Crusher => c.crushers[k].set_bypass(mode)
+        .Rotary => c.rotaries[k].set_bypass(mode)
+        .Pass => c.passes[k].set_bypass(mode)
+        .Limit => c.limits[k].set_bypass(mode)
+    }
+}
+
+pub fn Chain.set_mix(mut c: Chain, stage: u64, mix: f32) {
+    if stage >= c.order.len() { return }
+    let tag = c.order.view_of()[stage].tag
+    let k = c.order.view_of()[stage].pool_idx
+    match tag {
+        .Eq => c.eqs[k].set_mix(mix)
+        .Comp => c.comps[k].set_mix(mix)
+        .Drive => c.drives[k].set_mix(mix)
+        .Reverb => c.reverbs[k].set_mix(mix)
+        .Echo => c.echoes[k].set_mix(mix)
+        .Tremolo => c.trems[k].set_mix(mix)
+        .Crusher => c.crushers[k].set_mix(mix)
+        .Rotary => c.rotaries[k].set_mix(mix)
+        .Pass => c.passes[k].set_mix(mix)
+        .Limit => c.limits[k].set_mix(mix)
+    }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn Chain.process(mut c: Chain, ctx: ProcessContext, key: StereoBlock, mut io: StereoBlock) {
+    let m = Meter {}
+    let n = c.order.len()
+    for i in 0..n {
+        let tag = c.order.view_of()[i].tag
+        let k = c.order.view_of()[i].pool_idx
+        m.clear()
+        match tag {
+            .Eq => c.eqs[k].process(ctx, key, mut io, mut m)
+            .Comp => c.comps[k].process(ctx, key, mut io, mut m)
+            .Drive => c.drives[k].process(ctx, key, mut io, mut m)
+            .Reverb => c.reverbs[k].process(ctx, key, mut io, mut m)
+            .Echo => c.echoes[k].process(ctx, key, mut io, mut m)
+            .Tremolo => c.trems[k].process(ctx, key, mut io, mut m)
+            .Crusher => c.crushers[k].process(ctx, key, mut io, mut m)
+            .Rotary => c.rotaries[k].process(ctx, key, mut io, mut m)
+            .Pass => c.passes[k].process(ctx, key, mut io, mut m)
+            .Limit => c.limits[k].process(ctx, key, mut io, mut m)
+        }
+    }
+}
+
+pub fn Chain.latency(c: Chain) -> u32 {
+    let total: u32 = 0u32
+    let ov = c.order.view_of()
+    for i in 0..ov.len() {
+        let k = ov[i].pool_idx
+        let lat = match ov[i].tag {
+            .Eq => c.eqs.view_of()[k].latency()
+            .Comp => c.comps.view_of()[k].latency()
+            .Drive => c.drives.view_of()[k].latency()
+            .Reverb => c.reverbs.view_of()[k].latency()
+            .Echo => c.echoes.view_of()[k].latency()
+            .Tremolo => c.trems.view_of()[k].latency()
+            .Crusher => c.crushers.view_of()[k].latency()
+            .Rotary => c.rotaries.view_of()[k].latency()
+            .Pass => c.passes.view_of()[k].latency()
+            .Limit => c.limits.view_of()[k].latency()
+        }
+        total += lat
+    }
+    total
+}
+
+pub fn Chain.tail_s(c: Chain) -> f32 {
+    let total: f32 = 0.0
+    let ov = c.order.view_of()
+    for i in 0..ov.len() {
+        let k = ov[i].pool_idx
+        let ts = match ov[i].tag {
+            .Eq => c.eqs.view_of()[k].tail_s()
+            .Comp => c.comps.view_of()[k].tail_s()
+            .Drive => c.drives.view_of()[k].tail_s()
+            .Reverb => c.reverbs.view_of()[k].tail_s()
+            .Echo => c.echoes.view_of()[k].tail_s()
+            .Tremolo => c.trems.view_of()[k].tail_s()
+            .Crusher => c.crushers.view_of()[k].tail_s()
+            .Rotary => c.rotaries.view_of()[k].tail_s()
+            .Pass => c.passes.view_of()[k].tail_s()
+            .Limit => c.limits.view_of()[k].tail_s()
+        }
+        total += ts
+    }
+    total
+}
+
+@inline
+pub fn Chain.len(c: Chain) -> u64 { c.order.len() }
+
+pub fn Chain.collect_reports(c: Chain, mut out: Vec<StageReport>) {
+    let ov = c.order.view_of()
+    for i in 0..ov.len() {
+        let k = ov[i].pool_idx
+        let nm = ov[i].name.clone()
+        let rep = match ov[i].tag {
+            .Eq => c.eqs.view_of()[k].report(nm)
+            .Comp => c.comps.view_of()[k].report(nm)
+            .Drive => c.drives.view_of()[k].report(nm)
+            .Reverb => c.reverbs.view_of()[k].report(nm)
+            .Echo => c.echoes.view_of()[k].report(nm)
+            .Tremolo => c.trems.view_of()[k].report(nm)
+            .Crusher => c.crushers.view_of()[k].report(nm)
+            .Rotary => c.rotaries.view_of()[k].report(nm)
+            .Pass => c.passes.view_of()[k].report(nm)
+            .Limit => c.limits.view_of()[k].report(nm)
+        }
+        out.push(move rep)
+    }
+}
+
+@inline
+priv fn ch_hit_before(a: HitStamp, b: HitStamp) -> bool {
+    if a.contact != b.contact { return a.contact < b.contact }
+    if a.asked != b.asked { return a.asked < b.asked }
+    a.stem < b.stem
+}
+
+/// Sums `stems` with per-stem `gain_db` and `equal_power_pan(pan)`, processes through `bus`
+/// in 64-frame quanta, merges `HitStamp`s tagged with their stem index, and collects `StageReport`s.
+pub fn mixdown(stems: [Stem], bus: ChainSpec, spec: StreamSpec) -> Take {
+    let ns = stems.len()
+    let max_frames: u64 = 0
+    for s in 0..ns {
+        let f = stems[s].audio.frames()
+        if f > max_frames { max_frames = f }
+    }
+    let chain = Chain.from_spec(bus)
+    chain.prepare(spec)
+    let extra = if max_frames > 0 {
+        chain.latency().to_u64() + spec.rate.frames(clamp_f32(chain.tail_s(), 0.0, 8.0).to_f64())
+    } else { 0 }
+    let total = max_frames + extra
+    chain.prepare_duration(total)
+
+    let hits: Vec<HitStamp> = []
+    for s in 0..ns {
+        let hv = stems[s].hits.view_of()
+        let sid = if s > 0xFFFFu64 { 0xFFFFu16 } else { s.to_u16() }
+        for j in 0..hv.len() {
+            let h = hv[j]
+            h.stem = sid
+            hits.push(h)
+            let p = hits.len() - 1
+            while p > 0 && ch_hit_before(hits[p], hits[p - 1]) {
+                let prev = hits[p - 1]
+                hits[p - 1] = hits[p]
+                hits[p] = prev
+                p -= 1
+            }
+        }
+    }
+
+    let out = AudioBuffer.silent(spec.rate.hz_u32(), total)
+    if ns > 0 && total > 0 {
+        let gl: Vec<f32> = Vec.with_capacity(ns)
+        let gr: Vec<f32> = Vec.with_capacity(ns)
+        for s in 0..ns {
+            let g = db_to_lin(stems[s].gain_db)
+            let (pl, pr) = equal_power_pan(stems[s].pan)
+            gl.push(g * pl)
+            gr.push(g * pr)
+        }
+        let io = StereoBlock {}
+        let key = StereoBlock {}
+        let frame: u64 = 0
+        while frame < total {
+            let rem = total - frame
+            let n = if rem > QUANTUM { QUANTUM } else { rem }
+            io.clear_range(0, n)
+            for s in 0..ns {
+                let sf = stems[s].audio.frames()
+                if frame >= sf { continue }
+                let take = if sf - frame < n { sf - frame } else { n }
+                let sv = stems[s].audio.samples.view_of()
+                let lg = gl[s]
+                let rg = gr[s]
+                for i in 0..take {
+                    let off = (frame + i) * 2
+                    io.l[i] += sv[off] * lg
+                    io.r[i] += sv[off + 1] * rg
+                }
+            }
+            chain.process(ProcessContext { frame, lo: 0, hi: n }, key, mut io)
+            for i in 0..n {
+                let off = (frame + i) * 2
+                out.samples[off] = io.l[i]
+                out.samples[off + 1] = io.r[i]
+            }
+            frame += n
+        }
+    }
+
+    let stages: Vec<StageReport> = []
+    chain.collect_reports(mut stages)
+    Take {
+        audio: move out,
+        rate: spec.rate,
+        hits: move hits,
+        stages: move stages,
+        latency: chain.latency(),
+        tail_s: chain.tail_s(),
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn ch_run_zero_alloc(mut c: Chain, ctx: ProcessContext, key: StereoBlock, mut io: StereoBlock) {
+    c.process(ctx, key, mut io)
+}
+
+priv fn ch_full_spec() -> ChainSpec {
+    let cs = ChainSpec.new()
+    cs.then(.Eq(EqSpec { mid1_hz: 1000.0, mid1_db: 3.0 }))
+    cs.then(.Comp(CompSpec { thresh_db: -19.0, ratio: 3.0, attack_ms: 18.0 }))
+    cs.then(.Drive(DriveSpec { kind: .Tape, drive_db: 6.0 }))
+    cs.then(.Tremolo(TremoloSpec { hz: 5.2, depth: 0.55 }))
+    cs.then(.Crusher(CrushSpec {}))
+    cs.then(.Rotary(RotarySpec {}))
+    cs.blend(.Room(RoomSpec { t60_s: 0.7 }), 0.25, .DryUnity)
+    cs.blend(.Echo(EchoSpec { delay_ms: 80.0, feedback: 0.3 }), 0.2, .DryUnity)
+    cs.then(.Pass(PassSpec { dur_s: 0.5 }))
+    cs.then(.Limit(LimitSpec { ceiling_db: -1.0, lookahead_ms: 2.0 }))
+    cs
+}
+
+test "dsp.chain: Fx size, DryUnity stacked impulse, sub-block bit-identity, zero-alloc, mixdown" {
+    assert std.mem.size_of<Fx>() <= 64
+
+    let rate = SampleRate.studio()
+    // Stacked Room + Echo at mix = 0.5: DryUnity preserves 0 dB dry impulse vs -12 dB Linear.
+    let du_spec = ChainSpec.new()
+    du_spec.blend(.Room(RoomSpec { t60_s: 0.7, predelay_ms: 8.0 }), 0.5, .DryUnity)
+    du_spec.blend(.Echo(EchoSpec { delay_ms: 120.0 }), 0.5, .DryUnity)
+    let ln_spec = ChainSpec.new()
+    ln_spec.blend(.Room(RoomSpec { t60_s: 0.7, predelay_ms: 8.0 }), 0.5, .Linear)
+    ln_spec.blend(.Echo(EchoSpec { delay_ms: 120.0 }), 0.5, .Linear)
+    let c_du = Chain.from_spec(du_spec)
+    let c_ln = Chain.from_spec(ln_spec)
+    c_du.prepare(StreamSpec { rate })
+    c_ln.prepare(StreamSpec { rate })
+    let key = StereoBlock {}
+    let io_du = StereoBlock {}
+    let io_ln = StereoBlock {}
+    io_du.l[0] = 1.0
+    io_du.r[0] = 1.0
+    io_ln.l[0] = 1.0
+    io_ln.r[0] = 1.0
+    c_du.process(ProcessContext { frame: 0, lo: 0, hi: 64 }, key, mut io_du)
+    c_ln.process(ProcessContext { frame: 0, lo: 0, hi: 64 }, key, mut io_ln)
+    assert (io_du.l[0] - 1.0).abs() < 1.0e-6
+    assert (io_ln.l[0] - 0.25).abs() < 1.0e-6
+
+    // Sub-block bit-identity: 0..64 vs 0..17 + 17..43 + 43..64 across all FX!
+    let c_whole = Chain.from_spec(ch_full_spec())
+    let c_split = Chain.from_spec(ch_full_spec())
+    let sp = StreamSpec { rate, taps: .Meter, trace_s: 0.5 }
+    c_whole.prepare(sp)
+    c_split.prepare(sp)
+    let io_w = StereoBlock {}
+    let io_s = StereoBlock {}
+    let w = std.f64.TAU * 440.0 / rate.hz()
+    for q in 0..8 {
+        let frame = q * 64
+        if q == 3 {
+            c_whole.set_mix(4, 0.6)
+            c_split.set_mix(4, 0.6)
+        }
+        for i in 0..64 {
+            let s = (0.4 * std.f64.sin(w * (frame + i).to_f64())).to_f32()
+            io_w.l[i] = s
+            io_w.r[i] = -s * 0.8
+            io_s.l[i] = s
+            io_s.r[i] = -s * 0.8
+        }
+        c_whole.process(ProcessContext { frame, lo: 0, hi: 64 }, key, mut io_w)
+        c_split.process(ProcessContext { frame, lo: 0, hi: 17 }, key, mut io_s)
+        c_split.process(ProcessContext { frame, lo: 17, hi: 43 }, key, mut io_s)
+        c_split.process(ProcessContext { frame, lo: 43, hi: 64 }, key, mut io_s)
+        for i in 0..64 {
+            assert std.f32.to_bits(io_w.l[i]) == std.f32.to_bits(io_s.l[i])
+            assert std.f32.to_bits(io_w.r[i]) == std.f32.to_bits(io_s.r[i])
+        }
+    }
+
+    // Zero heap allocs & zero buffer copies in warm Chain.process for Off, Meter, and Capture.
+    let modes: [TapMode; 3] = [.Off, .Meter, .Capture(0.2)]
+    for mi in 0..3 {
+        let cz = Chain.from_spec(ch_full_spec())
+        cz.prepare(StreamSpec { rate, taps: modes[mi], trace_s: 0.2 })
+        cz.prepare_duration(512)
+        for i in 0..64 {
+            io_w.l[i] = 0.25
+            io_w.r[i] = 0.25
+        }
+        // Warm-up quantum.
+        ch_run_zero_alloc(mut cz, ProcessContext { frame: 0, lo: 0, hi: 64 }, key, mut io_w)
+        let a0 = std.perf.heap_allocs()
+        let b0 = std.perf.buffer_copies()
+        for q in 1..4 {
+            ch_run_zero_alloc(mut cz, ProcessContext { frame: q * 64, lo: 0, hi: 64 }, key, mut io_w)
+        }
+        assert std.perf.heap_allocs() - a0 == 0
+        assert std.perf.buffer_copies() - b0 == 0
+    }
+
+    // mixdown with 2 stems + bus Comp.
+    let a1 = AudioBuffer.silent(rate.hz_u32(), 256)
+    let a2 = AudioBuffer.silent(rate.hz_u32(), 320)
+    for i in 0..256 {
+        a1.samples[i * 2] = 0.5
+        a1.samples[i * 2 + 1] = 0.5
+    }
+    for i in 0..320 {
+        a2.samples[i * 2] = 0.4
+        a2.samples[i * 2 + 1] = 0.4
+    }
+    let stems: Vec<Stem> = []
+    stems.push(Stem { name: "a", audio: move a1, hits: [HitStamp { asked: 100, contact: 100, key: 60u8 }], gain_db: 0.0, pan: -0.3 })
+    stems.push(Stem { name: "b", audio: move a2, hits: [HitStamp { asked: 40, contact: 40, key: 64u8 }], gain_db: -3.0, pan: 0.3 })
+    let bus = ChainSpec.new()
+    bus.then_named("bus_comp", .Comp(CompSpec { thresh_db: -12.0, ratio: 4.0, attack_ms: 0.5 }))
+    let take = mixdown(stems.view_of(), bus, StreamSpec { rate, taps: .Meter })
+    assert take.audio.frames() == 320
+    assert take.hits.len() == 2
+    assert take.hits[0].stem == 1u16 && take.hits[0].contact == 40
+    assert take.hits[1].stem == 0u16 && take.hits[1].contact == 100
+    assert take.stages.len() == 1
+    assert take.stages.view_of()[0].name == "bus_comp"
+    assert take.stages.view_of()[0].gr.peak() > 0.0
+
+    // Empty mixdown.
+    let empty_stems: [Stem; 0] = []
+    let t_empty = mixdown(empty_stems, ChainSpec.new(), StreamSpec { rate })
+    assert t_empty.audio.frames() == 0
+
+    // +6 dB Equalizer LevelMatched bypass & mount_params/sync_params.
+    let eq_cs = ChainSpec.new()
+    eq_cs.then(.Eq(EqSpec { mid1_hz: 1000.0, mid1_q: 0.7, mid1_db: 6.0 }))
+    let eq_c = Chain.from_spec(eq_cs)
+    eq_c.prepare(StreamSpec { rate, taps: .Meter })
+    let tbl = ParamTable.new()
+    tbl.prepare(rate)
+    let mounted_ok = (try eq_c.mount_params(mut tbl, "fx")).is_ok()
+    assert mounted_ok
+    assert tbl.find(ParamId.of("fx.0.eq.mix")).is_some()
+    eq_c.sync_params(tbl)
+    tbl.clear_dirty()
+    let w1k = std.f64.TAU * 1000.0 / rate.hz()
+    let act_t = Tap.new()
+    act_t.prepare(rate, .Meter)
+    let q_1s = rate.frames(1.0) / 64
+    let fr: u64 = 0
+    for q in 0..q_1s {
+        for i in 0..64 {
+            let s = (0.2 * std.f64.sin(w1k * (fr + i).to_f64())).to_f32()
+            io_w.l[i] = s
+            io_w.r[i] = s
+        }
+        eq_c.process(ProcessContext { frame: fr, lo: 0, hi: 64 }, key, mut io_w)
+        if q >= 20 { act_t.record(io_w, 0, 64) }
+        fr += 64
+    }
+    eq_c.set_bypass(0, .LevelMatched)
+    let lm_t = Tap.new()
+    lm_t.prepare(rate, .Meter)
+    for q in 0..(rate.frames_ms(300.0) / 64) {
+        for i in 0..64 {
+            let s = (0.2 * std.f64.sin(w1k * (fr + i).to_f64())).to_f32()
+            io_w.l[i] = s
+            io_w.r[i] = s
+        }
+        eq_c.process(ProcessContext { frame: fr, lo: 0, hi: 64 }, key, mut io_w)
+        if q >= 20 { lm_t.record(io_w, 0, 64) }
+        fr += 64
+    }
+    assert (lm_t.report().lufs - act_t.report().lufs).abs() < 0.5
+
+    // Serial with non-Copy Slot elements.
+    let s_pair = Serial.new(Slot.new(Limit.new(LimitSpec { lookahead_ms: 1.0 })), Slot.new(Limit.new(LimitSpec { lookahead_ms: 2.0 })))
+    s_pair.prepare(StreamSpec { rate })
+    assert s_pair.latency() == (rate.frames_ms(1.0) + rate.frames_ms(2.0)).to_u32()
+
+    // Offline Chain.rebuild_if_needed commits staged .Rebuild params (Limit.lookahead_ms).
+    let ls = ChainSpec.new(); ls.then(.Limit(LimitSpec { lookahead_ms: 1.0 }))
+    let lc = Chain.from_spec(ls); let lt = ParamTable.new()
+    let _ = lc.mount_params(mut lt, "fx") catch { DuplicateParam { .. } => { assert false; return } }
+    let lspec = StreamSpec { rate }
+    lc.prepare(lspec); lt.prepare(rate); lt.clear_dirty()
+    assert !lc.rebuild_if_needed(mut lt, lspec) && lc.latency() == rate.frames_ms(1.0).to_u32()
+    let la_id = ParamId.of("fx.0.limit.lookahead_ms")
+    assert lt.aim(la_id, Norm.one()) && lt.needs_rebuild()
+    assert lc.rebuild_if_needed(mut lt, lspec) && !lt.needs_rebuild()
+    assert lc.latency() == rate.frames_ms(FC_MAX_LOOKAHEAD_MS).to_u32()
+}

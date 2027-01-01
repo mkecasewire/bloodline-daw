@@ -1,0 +1,740 @@
+/// Eight-chair stereo chamber string ensemble (`ChamberStrings`, catalog ID `chamber_strings`).
+///
+/// Seats 3 violins (left), 2 violas (center-right), 2 cellos (right), and 1 low cello/bass-octave
+/// chair across a classical stereo arc. Every chair is an independent H+N+T v4 [[HarmonicSource]]
+/// with its own deterministic seed, 8-28 ms human bow-onset stagger, +-3-7 cent pitch offset, and
+/// uncorrelated vibrato rate/delay/phase. Single lines speak in lush unison (2-3 chairs); chords
+/// divide cleanly across the 8 chairs without dropping notes or allocating on the audio thread.
+///
+/// Channel 2 (or low notes `<= 45` when `strings.bass_oct > 0`) adds a warm octave-down doubling on
+/// chair 7 (unison for keys `< 40` so C2-Eb2 never clamp to E1). If a staggered onset arrives bent
+/// to `f0 <= 10 Hz` (or nonfinite), any prior voice on that chair is retired through the 4 ms
+/// anti-click residual and the slot stays silent; if a later bend while still held or sustained
+/// raises `f0 > 10 Hz`, the note starts cleanly at the recovered pitch. Touch lanes: `Pressure` =
+/// bow weight / ensemble swell, `Place` = vibrato depth, `Bright` = warmth/air.
+namespace bloodsound
+
+/// Declarative configuration for [[ChamberStrings]].
+@derive(Copy, Eq, Show)
+pub struct ChamberStringsSpec {
+    pub width: f32 = 0.78
+    pub detune: f32 = 1.0
+    pub stagger_ms: f32 = 18.0
+    pub swell: f32 = 0.85
+    pub bright: f32 = 0.50
+    pub vibrato: f32 = 1.0
+    pub attack_ms: f32 = 48.0
+    pub release_ms: f32 = 185.0
+    pub bass_oct: f32 = 0.30
+    pub hall_mix: f32 = 0.24
+    pub gain_db: f32 = -1.5
+    /// When true, omits the internal concert-hall reverb stage.
+    pub dry: bool = false
+}
+
+/// Rate-aware, zero-allocation 8-chair chamber string ensemble.
+pub struct ChamberStrings {
+    priv spec: ChamberStringsSpec
+    priv init_spec: ChamberStringsSpec
+    priv rate: SampleRate = SampleRate.studio()
+    priv pitch: f64 = 1.0
+    priv seed: u64 = 1
+    priv voices: Vec<HarmonicSource> = []
+    priv slots: Vec<ChsSlot> = []
+    priv pan_l: [f32; 8] = [0.5; 8]
+    priv pan_r: [f32; 8] = [0.5; 8]
+    /// Per-chair last output, release frame, and ~4 ms anti-click crossfade when reusing a releasing chair.
+    priv last_y: [f32; 8] = [0.0; 8]
+    priv rel_frame: [u64; 8] = [0; 8]
+    priv was_rel: [bool; 8] = [false; 8]
+    priv fade_g: [f32; 8] = [1.0; 8]
+    priv fade_step: f32 = 0.005
+    priv steal_l: f32 = 0.0
+    priv steal_r: f32 = 0.0
+    priv steal_dec: f32 = 0.95
+    /// Pending staggered note events, sorted latest-first for O(1) pop (`NoteOn` before `NoteOff` on ties).
+    priv queue: Vec<ChsEv> = []
+    priv sustain: bool = false
+    priv swell: RdRamp = RdRamp { val: 0.85, from: 0.85, to: 0.85 }
+    priv bright: RdRamp = RdRamp { val: 0.50, from: 0.50, to: 0.50 }
+    priv vib: RdRamp = RdRamp { val: 0.50, from: 0.50, to: 0.50 }
+    priv press_active: bool = false
+    priv press: RdRamp = RdRamp { val: 0.70, from: 0.70, to: 0.70 }
+    priv post: Chain
+    priv hall: Chain
+    priv table: ParamTable
+    priv last_phys: [f32; 11] = [0.0; 11]
+    priv touched: bool = false
+    priv pending_sync: bool = false
+}
+
+/// Returns the 11 automatable `strings.*` parameter descriptors for [[ChamberStrings]].
+pub fn chamber_strings_param_descs() -> Vec<ParamDesc> {
+    chs_param_descs_for(ChamberStringsSpec {})
+}
+
+@budget(max_heap_allocs: 0)
+priv fn chs_update_pans(mut e: ChamberStrings) {
+    let w = clamp_f32(e.spec.width, 0.0, 1.0)
+    for c in 0..CHS_CHAIRS {
+        let seat = chs_seat(c)
+        let p = clamp_f32(seat.pan * w, -0.95, 0.95)
+        let ang = (p + 1.0) * 0.25 * std.f32.PI
+        e.pan_l[c] = std.f32.cos(ang) * seat.gain
+        e.pan_r[c] = std.f32.sin(ang) * seat.gain
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn chs_sync_params(mut e: ChamberStrings) {
+    e.pending_sync = false
+    let n = std.num.min(CHS_PARAMS, e.table.len())
+    let repan = false
+    let respec = false
+    for i in 0..n {
+        let v = e.table.physical_at(i)
+        if v == e.last_phys[i] { continue }
+        e.last_phys[i] = v
+        match i {
+            0 => { e.spec.width = clamp_f32(v, 0.0, 1.0); repan = true }
+            1 => { e.spec.detune = clamp_f32(v, 0.0, 2.0) }
+            2 => { e.spec.stagger_ms = clamp_f32(v, 0.0, 40.0) }
+            3 => {
+                e.spec.swell = clamp_f32(v, 0.0, 1.0)
+                chs_ramp_aim_quantum(mut e.swell, e.spec.swell)
+            }
+            4 => {
+                e.spec.bright = clamp_f32(v, 0.0, 1.0)
+                chs_ramp_aim_quantum(mut e.bright, e.spec.bright)
+                for c in 0..e.slots.len() {
+                    if !e.slots[c].bright_own {
+                        chs_ramp_aim_quantum(mut e.slots[c].bright, e.spec.bright)
+                    }
+                }
+            }
+            5 => { e.spec.vibrato = clamp_f32(v, 0.0, 2.0); respec = true }
+            6 => { e.spec.attack_ms = clamp_f32(v, 12.0, 220.0); respec = true }
+            7 => { e.spec.release_ms = clamp_f32(v, 40.0, 600.0); respec = true }
+            8 => { e.spec.bass_oct = clamp_f32(v, 0.0, 1.0) }
+            9 => { e.spec.hall_mix = clamp_f32(v, 0.0, 0.6) }
+            10 => { e.spec.gain_db = clamp_f32(v, -24.0, 12.0) }
+            _ => {}
+        }
+    }
+    e.table.clear_dirty()
+    if repan { chs_update_pans(mut e) }
+    if respec && e.voices.len() == CHS_CHAIRS {
+        for c in 0..CHS_CHAIRS {
+            e.voices[c].set_spec(chs_chair_spec(c, e.spec))
+        }
+    }
+}
+
+/// Creates a new [[ChamberStrings]] ensemble. Voice buffers are allocated in `prepare`.
+pub fn ChamberStrings.new(spec: ChamberStringsSpec) -> ChamberStrings {
+    let post_s = ChainSpec.new()
+    post_s.then(.Eq(EqSpec { hp_hz: 32.0, low_hz: 160.0, low_db: 0.8, mid1_hz: 420.0, mid1_q: 0.9, mid1_db: -0.6, mid2_hz: 2400.0, mid2_q: 0.9, mid2_db: 0.6, high_hz: 9000.0, high_db: -1.2, lp_hz: 17000.0 }))
+    post_s.then(.Comp(CompSpec { thresh_db: -11.0, ratio: 1.7, attack_ms: 32.0, release_ms: 240.0, knee_db: 9.0, hp_hz: 45.0 }))
+    let hall_s = ChainSpec.new()
+    if !spec.dry {
+        hall_s.then(.Hall(HallSpec { t60_s: 2.05, damp: 0.50, hp_hz: 85.0 }))
+    }
+    let table = ParamTable.new()
+    let rows = chs_param_descs_for(spec)
+    let _ = table.mount("", rows.view_of()) catch { DuplicateParam { .. } => ParamGroup {} }
+    let last_phys: [f32; 11] = [0.0; 11]
+    let n = std.num.min(CHS_PARAMS, table.len())
+    for i in 0..n { last_phys[i] = table.physical_at(i) }
+    table.clear_dirty()
+    let e = ChamberStrings {
+        spec, init_spec: spec,
+        swell: chs_ramp_at(spec.swell),
+        bright: chs_ramp_at(spec.bright),
+        post: Chain.from_spec(post_s),
+        hall: Chain.from_spec(hall_s),
+        table, last_phys,
+    }
+    chs_update_pans(mut e)
+    e
+}
+
+/// Sets the master tuning ratio (e.g. `2^(cents / 1200)`).
+pub fn ChamberStrings.set_pitch(mut e: ChamberStrings, ratio: f64) {
+    e.pitch = clamp_f64(ratio, 0.5, 2.0)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn chs_push_ev(mut e: ChamberStrings, ev: ChsEv) {
+    if e.queue.len() >= CHS_QUEUE { chs_purge_stale(mut e.queue, e.slots.view_of()) }
+    if e.queue.len() >= CHS_QUEUE {
+        let n = e.queue.len()
+        let last = e.queue[n - 1]
+        e.queue.truncate(n - 1)
+        chs_fire(mut e, last, last.frame)
+    }
+    e.queue.push(ev)
+    // Keep sorted latest-first so the soonest event sits at the tail; NoteOn precedes NoteOff on ties.
+    let i = e.queue.len() - 1
+    while i > 0 && chs_ev_earlier(e.queue[i - 1], e.queue[i]) {
+        e.queue.swap(i - 1, i)
+        i -= 1
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn chs_retire_voice(mut e: ChamberStrings, c: u64, now: u64) {
+    if e.voices[c].is_live() {
+        let ly = e.last_y[c]
+        e.steal_l += ly * e.pan_l[c]
+        e.steal_r += ly * e.pan_r[c]
+        let cs = hash_event_seed(e.seed ^ CHS_SALT, c.to_u32(), 0x51u32 ^ e.slots[c].epoch)
+        e.voices[c].reset(cs)
+    }
+    e.last_y[c] = 0.0; e.fade_g[c] = 1.0
+    e.was_rel[c] = true; e.rel_frame[c] = now
+}
+
+@budget(max_heap_allocs: 0)
+priv fn chs_start_chair(mut e: ChamberStrings, c: u64, hz: f32, vel: f32, has_b: bool, now: u64) {
+    // Past h2_note_on's 25 ms slur/retongue window, mask its 64-sample reset with a ~4 ms fade.
+    let slur_win = (0.026 * e.rate.hz()).to_u64()
+    if e.voices[c].is_live() && e.was_rel[c] && now > e.rel_frame[c] + slur_win {
+        let ly = e.last_y[c]
+        e.steal_l += ly * e.pan_l[c]
+        e.steal_r += ly * e.pan_r[c]
+        e.fade_g[c] = 0.0
+    }
+    e.was_rel[c] = false
+    e.slots[c].fired = true
+    e.slots[c].muted_sub = false
+    e.voices[c].note_on(hz, vel)
+    if has_b { e.voices[c].tune(hz) }
+    e.voices[c].touch(.Bright, e.slots[c].bright.val)
+    e.voices[c].touch(.Place, e.slots[c].place.val)
+    if e.slots[c].has_press { e.voices[c].touch(.Pressure, e.slots[c].press.val) }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn chs_try_recover_sub(mut e: ChamberStrings, c: u64, now: u64) {
+    if !e.slots[c].muted_sub || (!e.slots[c].held && !e.slots[c].sustained) { return }
+    let hz = e.slots[c].base_hz * fast_exp2(e.slots[c].bend.val / 12.0)
+    if std.f32.is_finite(hz) && hz > 10.0 {
+        let v = e.slots[c].pend_vel
+        chs_start_chair(mut e, c, hz, v, true, now)
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn chs_fire(mut e: ChamberStrings, ev: ChsEv, now: u64) {
+    let c = ev.chair.to_u64()
+    if c >= e.voices.len() || e.slots[c].epoch != ev.epoch { return }
+    if ev.kind == 0u8 {
+        let has_b = e.slots[c].has_bend
+        let hz = if has_b { ev.hz * fast_exp2(e.slots[c].bend.val / 12.0) } else { ev.hz }
+        // Guard sub-audible f0 <= 10 Hz so h2_note_on never substitutes 220 Hz; retire any prior
+        // voice on this chair so it cannot stay stuck under the new slot/epoch.
+        if !std.f32.is_finite(hz) || hz <= 10.0 {
+            chs_retire_voice(mut e, c, now)
+            e.slots[c].fired = false
+            e.slots[c].muted_sub = true
+            e.slots[c].pend_vel = ev.vel
+            return
+        }
+        chs_start_chair(mut e, c, hz, ev.vel, has_b, now)
+    } else {
+        e.slots[c].muted_sub = false
+        e.was_rel[c] = true
+        e.rel_frame[c] = now
+        if e.slots[c].fired { e.voices[c].note_off(ev.vel) }
+    }
+}
+
+@inline
+priv fn chs_delay_frames(e: ChamberStrings, c: u64, key: u8) -> u64 {
+    let seat = chs_seat(c)
+    let rng = hash_event_seed(e.seed ^ CHS_SALT, c.to_u32(), key.to_u32())
+    let ms = e.spec.stagger_ms * (seat.lag_frac + rng_u01(mut rng) * seat.jit_frac)
+    let ms_c = clamp_f32(ms, 0.0, 45.0)
+    (ms_c.to_f64() * 0.001 * e.rate.hz() + 0.5).to_u64()
+}
+
+@inline
+priv fn chs_chair_hz(e: ChamberStrings, c: u64, midi: f32) -> f32 {
+    let seat = chs_seat(c)
+    let dc = seat.detune_c * e.spec.detune
+    let hz = midi_to_hz(midi).to_f64() * e.pitch * std.f64.pow(2.0, dc.to_f64() / 1200.0)
+    hz.to_f32()
+}
+
+@budget(max_heap_allocs: 0)
+priv fn chs_assign(mut e: ChamberStrings, c: u64, note: NoteRef, midi: f32, vel: f32, is_oct: bool, frame: u64) {
+    let hz = chs_chair_hz(e, c, midi)
+    if !std.f32.is_finite(hz) || hz <= 10.0 { return }
+    let ep = e.slots[c].epoch.wrapping_add(1u32)
+    let rng = hash_event_seed(e.seed ^ 0x71A2_09D1u64, c.to_u32(), (frame & 0xFFFFu64).to_u32() ^ note.key.to_u32())
+    let v_jit = 1.0 + 0.06 * rng_bipolar(mut rng)
+    let v = clamp_f32(vel * v_jit, 0.04, 1.0)
+    let at = frame + chs_delay_frames(e, c, note.key)
+    let pr = if e.press_active { e.press } else { chs_ramp_at(v) }
+    e.slots[c] = ChsSlot {
+        held: true, sustained: false, is_oct, fired: false, muted_sub: false, note,
+        base_hz: hz, pend_vel: v,
+        bend: RdRamp {}, has_bend: false,
+        press: pr, has_press: e.press_active, press_own: false,
+        bright: e.bright, bright_own: false,
+        place: e.vib, place_own: false,
+        epoch: ep, started: frame, on_frame: at,
+    }
+    chs_push_ev(mut e, ChsEv { frame: at, chair: c.to_u8(), kind: 0u8, epoch: ep, hz, vel: v })
+}
+
+@budget(max_heap_allocs: 0)
+priv fn chs_pick_one(e: ChamberStrings, note: NoteRef, allow_steal_single: bool, skip_mask: u8) -> Option<u64> {
+    // 1. Best free chair in range (preferring silent chairs over releasing/sustained ones).
+    let best: u64 = 99
+    let best_cost: i32 = 99999
+    for c in 0..CHS_CHAIRS {
+        if (skip_mask & (1u8 << c.to_u8())) != 0u8 { continue }
+        if e.slots[c].held { continue }
+        let live_pen = if c < e.voices.len() && e.voices[c].is_live() { 4 } else { 0 }
+        let cost = chs_fit_cost(c, note.key) + (if e.slots[c].sustained { 8 } else { 0 }) + live_pen
+        if cost < best_cost { best_cost = cost; best = c }
+    }
+    if best < CHS_CHAIRS { return .Some(best) }
+    // 2. Steal an octave-doubling chair or a duplicate chair from a note holding >= 2 chairs.
+    for c in 0..CHS_CHAIRS {
+        if (skip_mask & (1u8 << c.to_u8())) != 0u8 { continue }
+        let is_oct = e.slots[c].is_oct
+        let sn = e.slots[c].note
+        if !is_oct && (sn == note || chs_note_count(e.slots.view_of(), sn) < 2) { continue }
+        let cost = chs_fit_cost(c, note.key) + (if is_oct { 0 } else { 4 })
+        if cost < best_cost { best_cost = cost; best = c }
+    }
+    if best < CHS_CHAIRS { return .Some(best) }
+    if !allow_steal_single { return .None }
+    // 3. All 8 chairs hold distinct notes: steal the oldest non-matching chair.
+    let old_f: u64 = 0xFFFF_FFFF_FFFF_FFFFu64
+    for c in 0..CHS_CHAIRS {
+        if (skip_mask & (1u8 << c.to_u8())) != 0u8 { continue }
+        if e.slots[c].started < old_f { old_f = e.slots[c].started; best = c }
+    }
+    if best < CHS_CHAIRS { .Some(best) } else { .None }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn chs_note_on(mut e: ChamberStrings, note: NoteRef, vel: f32, frame: u64) {
+    if !std.f32.is_finite(vel) || vel <= 0.0 { chs_note_off(mut e, note, 0.2, frame); return }
+    let base_f = (midi_to_hz(note.key.to_f32()).to_f64() * e.pitch).to_f32()
+    if e.slots.len() < CHS_CHAIRS || !std.f32.is_finite(base_f) || base_f <= 10.0 { return }
+    // Re-trigger any chairs already holding this exact NoteRef.
+    let reused: u8 = 0u8
+    for c in 0..CHS_CHAIRS {
+        if e.slots[c].held && e.slots[c].note == note {
+            let m = if e.slots[c].is_oct { chs_oct_midi(note.key) } else { note.key.to_f32() }
+            let v = if e.slots[c].is_oct { vel * (0.45 + 0.55 * e.spec.bass_oct) } else { vel }
+            chs_assign(mut e, c, note, m, v, e.slots[c].is_oct, frame)
+            reused = reused | (1u8 << c.to_u8())
+        }
+    }
+    if reused != 0u8 { return }
+    let active = chs_distinct_held(e.slots.view_of())
+    // Channel 2 is an explicit bass-octave part; otherwise double very low notes gently.
+    let want_oct = note.channel == 2u8 || (note.key <= 45u8 && e.spec.bass_oct > 0.02)
+    // Single lines speak in 3-chair unison; 2-3 voice textures take 2; denser chords divide to 1.
+    let want: u64 = if active == 0 { 3 } else if active < 3 { 2 } else { 1 }
+    // Reserve chair 7 for the octave-down doubling when key >= 40 so unison doesn't steal it.
+    let skip_oct: u8 = if want_oct && note.key >= 40u8 { 1u8 << 7u8 } else { 0u8 }
+    let used: u8 = 0u8
+    for k in 0..want {
+        // Prefer a suitable non-7 primary (even if releasing) when reserving chair 7 for the
+        // octave-down doubling; fall back to chair 7 only if preserving the primary requires it.
+        let pick = if k == 0 && skip_oct != 0u8 {
+            match chs_pick_one(e, note, false, used | skip_oct) {
+                .Some(c0) => if chs_fit_cost(c0, note.key) <= 22 || (e.slots[7].held && !e.slots[7].is_oct) {
+                    Option.Some(c0)
+                } else {
+                    chs_pick_one(e, note, true, used)
+                }
+                .None => chs_pick_one(e, note, true, used)
+            }
+        } else {
+            chs_pick_one(e, note, k == 0, used | skip_oct)
+        }
+        let .Some(c) = pick else { break }
+        // Keep unison chairs in a compatible register so a low note doesn't grab a violin.
+        if k > 0 && chs_fit_cost(c, note.key) > 22 { break }
+        chs_assign(mut e, c, note, note.key.to_f32(), vel, false, frame)
+        used = used | (1u8 << c.to_u8())
+    }
+    if want_oct && (used & (1u8 << 7u8)) == 0u8 && (!e.slots[7].held || e.slots[7].is_oct) {
+        let oct_m = chs_oct_midi(note.key)
+        let ov = clamp_f32(vel * (if note.channel == 2u8 { 0.85 } else { 0.35 + 0.55 * e.spec.bass_oct }), 0.05, 0.95)
+        chs_assign(mut e, 7, note, oct_m, ov, true, frame)
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn chs_release_chair(mut e: ChamberStrings, c: u64, vel: f32, frame: u64) {
+    e.slots[c].held = false
+    e.slots[c].sustained = false
+    e.slots[c].muted_sub = false
+    let ep = e.slots[c].epoch
+    let min_len = std.num.max(1u64, (0.002 * e.rate.hz() + 0.5).to_u64())
+    let raw_at = frame + chs_delay_frames(e, c, e.slots[c].note.key) / 2
+    // Always schedule NoteOff strictly after this chair's staggered NoteOn (+ >= 2 ms) so short notes never stick.
+    let at = std.num.max(raw_at, e.slots[c].on_frame + min_len)
+    chs_push_ev(mut e, ChsEv { frame: at, chair: c.to_u8(), kind: 1u8, epoch: ep, hz: 0.0, vel })
+}
+
+@budget(max_heap_allocs: 0)
+priv fn chs_note_off(mut e: ChamberStrings, note: NoteRef, vel: f32, frame: u64) {
+    for c in 0..e.slots.len() {
+        if e.slots[c].held && e.slots[c].note == note {
+            if e.sustain {
+                e.slots[c].held = false
+                e.slots[c].sustained = true
+            } else {
+                chs_release_chair(mut e, c, vel, frame)
+            }
+        }
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn chs_all_off(mut e: ChamberStrings, frame: u64) {
+    e.queue.clear()
+    e.sustain = false
+    e.press_active = false
+    let pv = e.press.val
+    rd_ramp_set(mut e.press, pv)
+    for c in 0..e.slots.len() {
+        e.slots[c].held = false
+        e.slots[c].sustained = false
+        e.slots[c].muted_sub = false
+        e.slots[c].has_press = false
+        e.slots[c].press_own = false
+        e.slots[c].epoch = e.slots[c].epoch.wrapping_add(1u32)
+        if c < e.voices.len() {
+            e.was_rel[c] = true
+            e.rel_frame[c] = frame
+            e.voices[c].note_off(0.5)
+        }
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn chs_send_touch(mut e: ChamberStrings, note: Option<NoteRef>, axis: TouchAxis, u: f32, over_ms: f32) {
+    let sr = e.rate.hz_f32()
+    let nv = e.voices.len()
+    match axis {
+        .Pressure => {
+            if note is .Some(nr) {
+                for c in 0..nv {
+                    if (e.slots[c].held || e.slots[c].sustained) && e.slots[c].note == nr {
+                        e.slots[c].has_press = true
+                        e.slots[c].press_own = true
+                        if chs_ramp_aim(mut e.slots[c].press, u, over_ms, sr) && e.slots[c].fired {
+                            e.voices[c].touch(.Pressure, u)
+                        }
+                    }
+                }
+            } else {
+                e.press_active = true
+                let _ = chs_ramp_aim(mut e.press, u, over_ms, sr)
+                for c in 0..nv {
+                    if e.slots[c].held || e.slots[c].sustained {
+                        e.slots[c].has_press = true
+                        e.slots[c].press_own = false
+                        if chs_ramp_aim(mut e.slots[c].press, u, over_ms, sr) && e.slots[c].fired {
+                            e.voices[c].touch(.Pressure, u)
+                        }
+                    }
+                }
+            }
+        }
+        .Bright => {
+            if note is .Some(nr) {
+                for c in 0..nv {
+                    if (e.slots[c].held || e.slots[c].sustained) && e.slots[c].note == nr {
+                        e.slots[c].bright_own = true
+                        if chs_ramp_aim(mut e.slots[c].bright, u, over_ms, sr) && e.slots[c].fired {
+                            e.voices[c].touch(.Bright, u)
+                        }
+                    }
+                }
+            } else {
+                let _ = chs_ramp_aim(mut e.bright, u, over_ms, sr)
+                for c in 0..nv {
+                    e.slots[c].bright_own = false
+                    if chs_ramp_aim(mut e.slots[c].bright, u, over_ms, sr) && e.slots[c].fired {
+                        e.voices[c].touch(.Bright, u)
+                    }
+                }
+            }
+        }
+        .Place => {
+            if note is .Some(nr) {
+                for c in 0..nv {
+                    if (e.slots[c].held || e.slots[c].sustained) && e.slots[c].note == nr {
+                        e.slots[c].place_own = true
+                        if chs_ramp_aim(mut e.slots[c].place, u, over_ms, sr) && e.slots[c].fired {
+                            e.voices[c].touch(.Place, u)
+                        }
+                    }
+                }
+            } else {
+                let _ = chs_ramp_aim(mut e.vib, u, over_ms, sr)
+                for c in 0..nv {
+                    e.slots[c].place_own = false
+                    if chs_ramp_aim(mut e.slots[c].place, u, over_ms, sr) && e.slots[c].fired {
+                        e.voices[c].touch(.Place, u)
+                    }
+                }
+            }
+        }
+        .Speed => {}
+    }
+}
+
+impl Playable for ChamberStrings {
+    fn prepare(mut e: Self, spec: StreamSpec) {
+        e.rate = spec.rate
+        e.steal_dec = spec.rate.radius(0.004)
+        e.fade_step = 1.0 / std.num.max(1.0, 0.004 * spec.rate.hz_f32())
+        e.voices.clear()
+        e.slots.clear()
+        for c in 0..CHS_CHAIRS {
+            let src = HarmonicSource.new(chs_chair_spec(c, e.spec))
+            let cs = hash_event_seed(spec.seed ^ CHS_SALT, c.to_u32(), 0x51u32)
+            src.prepare(StreamSpec { rate: spec.rate, taps: .Off, seed: cs, trace_s: 0.0 })
+            e.voices.push(src)
+            e.slots.push(ChsSlot { bright: chs_ramp_at(e.spec.bright) })
+        }
+        e.queue = Vec.with_capacity(CHS_QUEUE + 1)
+        e.table.prepare(spec.rate)
+        e.post.prepare(spec)
+        e.hall.prepare(spec)
+        e.reset(spec.seed)
+    }
+
+    fn reset(mut e: Self, seed: u64) {
+        if e.touched {
+            e.spec = e.init_spec
+            let n = std.num.min(CHS_PARAMS, e.table.len())
+            for i in 0..n {
+                let nm = e.table.descs_view()[i].to_norm(e.table.descs_view()[i].nominal)
+                e.table.snap_idx(i, nm)
+                e.last_phys[i] = e.table.physical_at(i)
+            }
+            e.table.clear_dirty()
+            for c in 0..e.voices.len() { e.voices[c].set_spec(chs_chair_spec(c, e.spec)) }
+            chs_update_pans(mut e)
+            e.touched = false; e.pending_sync = false
+        }
+        e.seed = if seed == 0 { 1 } else { seed }
+        e.queue.clear()
+        for c in 0..e.slots.len() {
+            e.slots[c] = ChsSlot { bright: chs_ramp_at(e.spec.bright) }
+            e.last_y[c] = 0.0; e.rel_frame[c] = 0; e.was_rel[c] = false; e.fade_g[c] = 1.0
+            if c < e.voices.len() {
+                let cs = hash_event_seed(e.seed ^ CHS_SALT, c.to_u32(), 0x51u32)
+                e.voices[c].reset(cs)
+            }
+        }
+        e.steal_l = 0.0; e.steal_r = 0.0
+        e.sustain = false
+        e.swell = chs_ramp_at(e.spec.swell)
+        e.bright = chs_ramp_at(e.spec.bright)
+        e.vib = chs_ramp_at(0.50)
+        e.press_active = false
+        e.press = chs_ramp_at(0.70)
+        e.post.reset(e.seed)
+        e.hall.reset(e.seed ^ 0xA5A5u64)
+    }
+
+    fn send(mut e: Self, g: Gesture, frame: u64) {
+        let sr = e.rate.hz_f32()
+        match g {
+            .NoteOn { note, vel } => {
+                if e.touched && e.pending_sync { chs_sync_params(mut e) }
+                chs_note_on(mut e, note, vel.raw(), frame)
+            }
+            .NoteOff { note, vel } => chs_note_off(mut e, note, vel.raw(), frame)
+            .Pedal { kind, to } => {
+                if kind is .Sustain {
+                    let down = to.raw() >= 0.5
+                    if e.sustain && !down {
+                        for c in 0..e.slots.len() {
+                            if e.slots[c].sustained { chs_release_chair(mut e, c, 0.25, frame) }
+                        }
+                    }
+                    e.sustain = down
+                }
+            }
+            .Touch { note, axis, to, over_ms } => {
+                chs_send_touch(mut e, note, axis, clamp_f32(to.raw(), 0.0, 1.0), over_ms)
+            }
+            .Bend { note, semitones, over_ms } => {
+                let st_c = clamp_f32(if std.f32.is_finite(semitones) { semitones } else { 0.0 }, -12.0, 12.0)
+                for c in 0..e.voices.len() {
+                    let hit = match note {
+                        .Some(nr) => (e.slots[c].held || e.slots[c].sustained) && e.slots[c].note == nr
+                        .None => e.slots[c].held || e.slots[c].sustained || e.voices[c].is_live()
+                    }
+                    if !hit { continue }
+                    e.slots[c].has_bend = true
+                    if chs_ramp_aim(mut e.slots[c].bend, st_c, over_ms, sr) {
+                        if e.slots[c].fired {
+                            e.voices[c].tune(e.slots[c].base_hz * fast_exp2(st_c / 12.0))
+                        } else if e.slots[c].muted_sub {
+                            chs_try_recover_sub(mut e, c, frame)
+                        }
+                    }
+                }
+            }
+            .SetParam { id, to } => {
+                if e.table.aim(id, to) { e.touched = true; e.pending_sync = true }
+            }
+            .RampParam { id, to, over_ms } => {
+                if e.table.aim_over(id, to, over_ms) { e.touched = true; e.pending_sync = true }
+            }
+            .AllNotesOff => chs_all_off(mut e, frame)
+            _ => {}
+        }
+    }
+
+    @budget(max_heap_allocs: 0)
+    fn run(mut e: Self, ctx: ProcessContext, mut out: StereoBlock) {
+        let hi = std.num.min(ctx.hi, QUANTUM)
+        if ctx.lo >= hi { return }
+        let nv = e.voices.len()
+        if ctx.lo == 0 {
+            if e.touched {
+                let changed = e.table.step_quantum()
+                if changed || e.pending_sync { chs_sync_params(mut e) }
+            }
+            if !(e.steal_l.abs() > CHS_DENORM) { e.steal_l = 0.0 }
+            if !(e.steal_r.abs() > CHS_DENORM) { e.steal_r = 0.0 }
+            for c in 0..nv {
+                if !e.slots[c].fired {
+                    if e.slots[c].muted_sub && rd_ramp_active(e.slots[c].bend) {
+                        chs_try_recover_sub(mut e, c, ctx.frame)
+                    }
+                    continue
+                }
+                if e.slots[c].has_press && rd_ramp_active(e.slots[c].press) {
+                    e.voices[c].touch(.Pressure, e.slots[c].press.val)
+                }
+                if rd_ramp_active(e.slots[c].bright) {
+                    e.voices[c].touch(.Bright, e.slots[c].bright.val)
+                }
+                if rd_ramp_active(e.slots[c].place) {
+                    e.voices[c].touch(.Place, e.slots[c].place.val)
+                }
+                if rd_ramp_active(e.slots[c].bend) {
+                    e.voices[c].tune(e.slots[c].base_hz * fast_exp2(e.slots[c].bend.val / 12.0))
+                }
+            }
+        }
+        let port = Port {}
+        for i in ctx.lo..hi {
+            let now = ctx.frame + i
+            while !e.queue.is_empty() && e.queue[e.queue.len() - 1].frame <= now {
+                let ev = e.queue[e.queue.len() - 1]
+                e.queue.truncate(e.queue.len() - 1)
+                chs_fire(mut e, ev, now)
+            }
+            let _ = chs_ramp_tick(mut e.swell)
+            let _ = chs_ramp_tick(mut e.bright)
+            let _ = chs_ramp_tick(mut e.vib)
+            let _ = chs_ramp_tick(mut e.press)
+            let sl: f32 = e.steal_l
+            let sr_s: f32 = e.steal_r
+            e.steal_l *= e.steal_dec
+            e.steal_r *= e.steal_dec
+            for c in 0..nv {
+                let fired = e.slots[c].fired
+                if chs_ramp_tick(mut e.slots[c].press) && fired && e.slots[c].has_press {
+                    e.voices[c].touch(.Pressure, e.slots[c].press.val)
+                }
+                if chs_ramp_tick(mut e.slots[c].bright) && fired {
+                    e.voices[c].touch(.Bright, e.slots[c].bright.val)
+                }
+                if chs_ramp_tick(mut e.slots[c].place) && fired {
+                    e.voices[c].touch(.Place, e.slots[c].place.val)
+                }
+                if chs_ramp_tick(mut e.slots[c].bend) {
+                    if fired {
+                        e.voices[c].tune(e.slots[c].base_hz * fast_exp2(e.slots[c].bend.val / 12.0))
+                    } else if e.slots[c].muted_sub {
+                        chs_try_recover_sub(mut e, c, now)
+                    }
+                }
+                if e.voices[c].is_live() {
+                    let y0 = e.voices[c].force(port)
+                    let fg = e.fade_g[c]
+                    let y = if fg < 1.0 {
+                        e.fade_g[c] = std.num.min(1.0, fg + e.fade_step)
+                        y0 * fg
+                    } else { y0 }
+                    e.last_y[c] = y
+                    sl += y * e.pan_l[c]
+                    sr_s += y * e.pan_r[c]
+                } else {
+                    e.last_y[c] = 0.0
+                }
+            }
+            let sw = 0.25 + 0.75 * e.swell.val
+            out.l[i] = sl * sw
+            out.r[i] = sr_s * sw
+        }
+        let quiet = StereoBlock {}
+        e.post.process(ctx, quiet, mut out)
+        if !e.spec.dry && e.spec.hall_mix > 1.0e-4 {
+            let wet = StereoBlock {}
+            for i in ctx.lo..hi { wet.l[i] = out.l[i]; wet.r[i] = out.r[i] }
+            e.hall.process(ctx, quiet, mut wet)
+            let hm = e.spec.hall_mix
+            for i in ctx.lo..hi {
+                out.l[i] = out.l[i] + hm * wet.l[i]
+                out.r[i] = out.r[i] + hm * wet.r[i]
+            }
+        }
+        let gain = db_to_lin(e.spec.gain_db)
+        for i in ctx.lo..hi { out.l[i] = out.l[i] * gain; out.r[i] = out.r[i] * gain }
+    }
+
+    fn latency(e: Self) -> u32 { e.post.latency() }
+    /// Advertised -60 dB tail after `NoteOff` at any release velocity (`0..1`): `HornV2` decays at
+    /// `20 dB / release_s * rv_mul` (`rv_mul >= 0.65`, chair `release_ms` up to `1.02x`, capped at
+    /// `600 ms`), so -60 dB takes `3.0 / 0.65` chair release times, plus max stagger and 50 ms.
+    fn tail_s(e: Self) -> f32 {
+        let max_rel_s = 0.001 * clamp_f32(e.spec.release_ms * 1.02, 30.0, 600.0)
+        let stag_s = 0.001 * clamp_f32(e.spec.stagger_ms * 1.4, 0.0, 45.0)
+        (if e.spec.dry { 0.0 } else { e.hall.tail_s() }) + max_rel_s * (3.0 / 0.65) + stag_s + 0.05
+    }
+}
+
+/// Catalog metadata for the 8-chair `chamber_strings` ensemble.
+pub fn chamber_strings_entries() -> Vec<CatalogEntry> {
+    [
+        CatalogEntry { id: "chamber_strings", label: "Chamber Strings", family: "Strings", cell: "8x H+N+T v4", flip_shift: 0, blurb: "Eight-chair stereo string ensemble (3 violins, 2 violas, 2 cellos, low bass-octave chair) with staggered bows, gentle detune, and independent vibrato.", is_core: true, is_legacy: false },
+    ]
+}
+
+/// Renders `chamber_strings` offline across `dur_s` seconds at `spec.rate` and `cents` tuning offset.
+pub fn render_chamber_strings(tl: Timeline, dur_s: f64, spec: CatalogRenderSpec, cents: f64) -> AudioBuffer fails { SoundError } {
+    let clean_dur = if std.f64.is_finite(dur_s) && dur_s > 0.0 { dur_s } else { 0.0 }
+    let total = spec.rate.frames(clean_dur)
+    if total == 0 || total > 0x1FFF_FFFFu64 {
+        return AudioBuffer.silent(spec.rate.hz_u32(), 0)
+    }
+    let inst = ChamberStrings.new(ChamberStringsSpec { dry: spec.dry })
+    let tc = if std.f64.is_finite(cents) { cents } else { 0.0 }
+    inst.set_pitch(std.f64.pow(2.0, tc / 1200.0))
+    let stream = Stream.open(move inst, StreamSpec { rate: spec.rate, taps: .Off, seed: spec.seed, trace_s: 0.0 }) catch {
+        RateError { hz } => fail sound_err("unsupported sample rate: $hz")
+    }
+    stream.set_bpm(spec.bpm)
+    stream.bounce(tl, clean_dur).audio
+}

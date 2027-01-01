@@ -1,0 +1,487 @@
+/// Additional pure-Blood vocal repair stages: zero-phase harmonic `voice_dehum`,
+/// low-band-only `voice_deplosive`, and STFT late-tail `voice_dereverb`
+/// (`namespace sounds`, `caps: []`).
+namespace bloodsound
+
+priv const VX_MAX_HARMONICS: u32 = 16u32
+priv const VX_DEREVERB_GUARD_MS: f64 = 25.0
+priv const VX_DEREVERB_LATE_SCALE: f64 = 0.30
+priv const VX_DEREVERB_SMOOTH_OCT: f32 = 0.167
+
+/// Harmonic mains-hum notch cascade settings. Off (bit-identical) at `base_hz <= 0.0`.
+@derive(Copy, Eq, Show)
+pub struct DehumSpec {
+    pub base_hz: f32 = 0.0
+    pub harmonics: u32 = 6u32
+    pub q: f32 = 28.0
+}
+
+/// Low-band plosive burst attenuator settings. Off (bit-identical) at `sensitivity <= 0.0`.
+@derive(Copy, Eq, Show)
+pub struct DeplosiveSpec {
+    pub sensitivity: f32 = 0.0
+    pub cutoff_hz: f32 = 140.0
+    pub max_cut_db: f32 = 12.0
+}
+
+/// Late-reverb suppression settings. Off (bit-identical) at `reduction_db <= 0.0`.
+@derive(Copy, Eq, Show)
+pub struct DereverbSpec {
+    pub reduction_db: f32 = 0.0
+    pub tail_ms: f32 = 180.0
+}
+
+@budget(max_heap_allocs: 0)
+priv fn vx_mix_inplace(mut dst: Vec<f32>, wet: [f32], mix: f32) {
+    let dry = 1.0 - mix
+    for i in 0..dst.len() { dst[i] = dst[i] * dry + wet[i] * mix }
+}
+
+/// Zero-phase harmonic notch cascade at `k * base_hz` for `k = 1..=min(harmonics, 16)` below
+/// `0.45 * sr`, gently scaling `Q` and tapering upper harmonics. Bit-identical when off.
+pub fn voice_dehum(x: [f32], sr: SampleRate, spec: DehumSpec) -> Vec<f32> {
+    if x.len() == 0 || spec.base_hz <= 0.0 || spec.harmonics == 0u32 {
+        return vs_copy_f32(x)
+    }
+    let lim = 0.45 * sr.hz_f32()
+    let nh = if spec.harmonics > VX_MAX_HARMONICS { VX_MAX_HARMONICS } else { spec.harmonics }
+    let q0 = clamp_f32(spec.q, 2.0, 120.0)
+    let cur = vs_copy_f32(x)
+    for k in 1u32..=nh {
+        let kf = k.to_f32()
+        let hz = spec.base_hz * kf
+        if hz >= lim { break }
+        if hz < 10.0 { continue }
+        // Scale Q by sqrt(k) so notch bandwidth in Hz widens gently with harmonic order.
+        let qk = clamp_f32(q0 * std.f32.sqrt(kf), 2.0, 160.0)
+        let notched = filtfilt_notch(cur.view_of(), sr, hz, qk)
+        if k <= 4u32 {
+            cur = notched
+        } else {
+            let mix = clamp_f32(1.0 - 0.045 * (k - 4u32).to_f32(), 0.45, 1.0)
+            vx_mix_inplace(mut cur, notched.view_of(), mix)
+        }
+    }
+    cur
+}
+
+@budget(max_heap_allocs: 0)
+priv fn vx_apply_low_cut(x: [f32], low: [f32], gain: [f32], mut out: Vec<f32>) {
+    for i in 0..x.len() { out[i] = x[i] + low[i] * (gain[i] - 1.0) }
+}
+
+/// Zero-phase low-band plosive reducer: detects short 15..140 ms bursts where `20..cutoff_hz`
+/// spikes sharply above both `200..2500 Hz` body and the local median low-end, attenuating only
+/// the low band so sustained bass fundamentals stay warm. Bit-identical when off.
+pub fn voice_deplosive(x: [f32], sr: SampleRate, spec: DeplosiveSpec) -> Vec<f32> {
+    let n = x.len()
+    if n == 0 || spec.sensitivity <= 0.0 || spec.max_cut_db <= 0.0 {
+        return vs_copy_f32(x)
+    }
+    let sr_hz = sr.hz()
+    let cut_hz = clamp_f32(spec.cutoff_hz, 40.0, clamp_f32(300.0, 40.0, (0.2 * sr_hz).to_f32()))
+    let body_hi = clamp_f32(2500.0, 400.0, (0.42 * sr_hz).to_f32())
+    let hop = std.num.max(1u64, std.f64.round(0.005 * sr_hz).to_u64())
+
+    let low = filtfilt_lp(x, sr, cut_hz, 2u32)
+    let sub = filtfilt_bp(x, sr, 20.0, cut_hz, 2u32)
+    let body = filtfilt_bp(x, sr, 200.0, body_hi, 2u32)
+
+    let sub_db = block_rms_db(sub.view_of(), hop, 1.5)
+    let body_db = block_rms_db(body.view_of(), hop, 2.0)
+    let nb = sub_db.len()
+    if nb < 4 { return vs_copy_f32(x) }
+
+    // ~400 ms median tracks sustained low-end fundamentals without following 15..140 ms pops.
+    let sub_med = median_filter_1d(sub_db.view_of(), 81)
+    let noise_sub = percentile_f32(sub_db.view_of(), 10.0)
+    let sens = clamp_f32(spec.sensitivity, 0.0, 10.0)
+    let ratio_th = 11.0 - 0.9 * sens
+    let spike_th = 10.0 - 0.7 * sens
+
+    let raw_cut: Vec<f32> = Vec.filled(nb, 0.0)
+    let active: Vec<f32> = Vec.filled(nb, 0.0)
+    for i in 0..nb {
+        let g_ratio = smooth_gate(sub_db[i] - body_db[i], ratio_th - 3.0, ratio_th + 5.0)
+        let g_spike = smooth_gate(sub_db[i] - sub_med[i], spike_th - 2.0, spike_th + 5.0)
+        let g_lvl = smooth_gate(sub_db[i], noise_sub + 8.0, noise_sub + 16.0)
+        let gate = g_ratio * g_spike * g_lvl
+        active[i] = gate
+        let base_ref = if body_db[i] + ratio_th - 4.0 > sub_med[i] + 2.0 {
+            body_db[i] + ratio_th - 4.0
+        } else {
+            sub_med[i] + 2.0
+        }
+        let ex = if sub_db[i] > base_ref { sub_db[i] - base_ref } else { 0.0 }
+        raw_cut[i] = clamp_f32(ex, 0.0, spec.max_cut_db) * gate
+    }
+    // Suppress runs longer than ~180 ms (36 blocks) so sustained bass notes stay intact.
+    let i: u64 = 0
+    while i < nb {
+        if active[i] > 0.35 {
+            let j = i
+            while j < nb && active[j] > 0.35 { j += 1 }
+            let dur_blocks = j - i
+            if dur_blocks > 36 {
+                let keep = 1.0 - smooth_gate(dur_blocks.to_f32(), 32.0, 48.0)
+                for k in i..j { raw_cut[k] = raw_cut[k] * keep }
+            }
+            i = j
+        } else {
+            i += 1
+        }
+    }
+    let held = max_filter_1d(raw_cut.view_of(), 5)
+    let sm = gaussian_1d(held.view_of(), 2.2)
+    let neg: Vec<f32> = Vec.filled(nb, 0.0)
+    for k in 0..nb { neg[k] = -sm[k] }
+    let gain = interp_gain_db(neg.view_of(), hop, n)
+    let out: Vec<f32> = Vec.filled(n, 0.0)
+    vx_apply_low_cut(x, low.view_of(), gain.view_of(), mut out)
+    out
+}
+
+priv fn vx_dereverb_seg(seg: [f32], sr_hz: f64, n_fft: u64, hop: u64,
+    spec: DereverbSpec) -> Vec<f32> {
+    let g = stft_forward(seg, n_fft, hop)
+    let frames = g.frames; let bins = g.bins
+    if frames == 0 || bins == 0 { return vs_copy_f32(seg) }
+    let hop_ms = 1000.0 * hop.to_f64() / sr_hz
+    let tail_ms = clamp_f64(spec.tail_ms.to_f64(), 30.0, 2000.0)
+    let decay = std.f64.exp(-hop_ms / tail_ms)
+    let guard = std.num.max(1u64, std.f64.round(VX_DEREVERB_GUARD_MS / hop_ms).to_u64())
+    let guard_decay = std.f64.pow(decay, guard.to_f64()) * VX_DEREVERB_LATE_SCALE
+    let g_min = clamp_f64(std.f64.pow(10.0, -spec.reduction_db.to_f64() / 20.0), 1.0e-4, 1.0)
+    let log_g_min = std.f64.ln(g_min)
+
+    let (s_lo, s_hi) = vx_build_smooth_ranges(bins, n_fft, sr_hz, VX_DEREVERB_SMOOTH_OCT)
+    let ring_len = guard + 1
+    let ring: Vec<f64> = Vec.filled(ring_len * bins, 0.0)
+    let env: Vec<f64> = Vec.filled(bins, 0.0)
+    let raw_lg: Vec<f32> = Vec.filled(bins, 0.0)
+    let sm_lg: Vec<f32> = Vec.filled(bins, 0.0)
+    let pref: Vec<f64> = Vec.filled(bins + 1, 0.0)
+
+    for f in 0..frames {
+        let row = f * bins
+        let w_slot = (f % ring_len) * bins
+        let r_slot = ((f + 1) % ring_len) * bins
+        for k in 0..bins {
+            let r = g.re[row + k].to_f64(); let m = g.im[row + k].to_f64()
+            let y2 = r * r + m * m
+            let prev_d = env[k] * decay
+            let ek = if y2 > prev_d { y2 } else { prev_d }
+            env[k] = ek
+            ring[w_slot + k] = ek
+            if f < guard {
+                raw_lg[k] = 0.0
+            } else {
+                let late = ring[r_slot + k] * guard_decay
+                let direct = if y2 > late { y2 - late } else { 0.0 }
+                let gw = std.f64.sqrt(direct / (y2 + VR_POW_FLOOR))
+                let lg = if gw <= g_min { log_g_min } else { std.f64.ln(gw) }
+                raw_lg[k] = lg.to_f32()
+            }
+        }
+        vx_smooth_log_gain(raw_lg.view_of(), s_lo.view_of(), s_hi.view_of(), mut pref, mut sm_lg)
+        for k in 0..bins {
+            let gain = fast_exp(sm_lg[k])
+            g.re[row + k] = g.re[row + k] * gain
+            g.im[row + k] = g.im[row + k] * gain
+        }
+    }
+    stft_inverse(g)
+}
+
+/// STFT late-reverb suppressor using an exponentially decaying envelope shifted by a ~25 ms
+/// direct-sound guard, Wiener-like gain floored at `10^(-reduction_db / 20)`, and 1/6-octave
+/// smoothing in `log G`. Segmented at 30 s with 1 s crossfade; bit-identical when off.
+pub fn voice_dereverb(x: [f32], sr: SampleRate, spec: DereverbSpec) -> Vec<f32> {
+    if x.len() == 0 || spec.reduction_db <= 0.0 { return vs_copy_f32(x) }
+    let sr_hz = sr.hz()
+    let n_fft = fft_next_pow2((0.040 * sr_hz).to_u64())
+    let hop = n_fft / 4
+    vx_run_segmented(x.len(), sr_hz, { a, b => vx_dereverb_seg(x[a..b], sr_hz, n_fft, hop, spec) })
+}
+
+// ── Shared STFT helpers (reused by `repair_extra.blood` and `vocal_chain.blood`) ──
+
+/// Precomputes inclusive `[lo, hi]` bin ranges for fractional-octave smoothing above 500 Hz
+/// and `±1` bin below 500 Hz.
+priv fn vx_build_smooth_ranges(bins: u64, n_fft: u64, sr_hz: f64, oct: f32) -> (Vec<u64>, Vec<u64>) {
+    let lo: Vec<u64> = Vec.filled(bins, 0)
+    let hi: Vec<u64> = Vec.filled(bins, 0)
+    if bins == 0 { return (lo, hi) }
+    let last = bins - 1
+    let half_oct = clamp_f64(oct.to_f64(), 0.0, 2.0) * 0.5
+    let r_lo = std.f64.pow(2.0, -half_oct)
+    let r_hi = std.f64.pow(2.0, half_oct)
+    let bin_hz = sr_hz / n_fft.to_f64()
+    for k in 0..bins {
+        if half_oct <= 1.0e-5 {
+            lo[k] = k; hi[k] = k
+        } else {
+            let f = k.to_f64() * bin_hz
+            if f < 500.0 {
+                lo[k] = if k > 0 { k - 1 } else { 0 }
+                hi[k] = if k < last { k + 1 } else { last }
+            } else {
+                let a = std.f64.floor(k.to_f64() * r_lo).to_u64()
+                let b = std.f64.ceil(k.to_f64() * r_hi).to_u64()
+                let a2 = if a < k { a } else if k > 0 { k - 1 } else { 0 }
+                let b2 = if b > k { b } else { k + 1 }
+                lo[k] = a2
+                hi[k] = if b2 > last { last } else { b2 }
+            }
+        }
+    }
+    (lo, hi)
+}
+
+/// Smooths `src` into `dst` in `O(bins)` using precomputed `[lo, hi]` ranges and `pref` scratch
+/// of length `bins + 1`.
+@budget(max_heap_allocs: 0)
+priv fn vx_smooth_log_gain(src: [f32], lo: [u64], hi: [u64], mut pref: Vec<f64>, mut dst: Vec<f32>) {
+    let bins = src.len()
+    pref[0] = 0.0
+    for k in 0..bins { pref[k + 1] = pref[k] + src[k].to_f64() }
+    for k in 0..bins {
+        let a = lo[k]; let b = hi[k]
+        dst[k] = ((pref[b + 1] - pref[a]) / (b - a + 1).to_f64()).to_f32()
+    }
+}
+
+/// Blends a processed segment `seg` starting at `pos` into `out` with a linear crossfade of
+/// `xfade` samples on the leading overlap when `pos > 0`.
+@budget(max_heap_allocs: 0)
+priv fn vx_blend_segment(mut out: Vec<f32>, seg: [f32], pos: u64, xfade: u64) {
+    let slen = seg.len()
+    if pos == 0 || xfade == 0 {
+        for i in 0..slen { out[pos + i] = seg[i] }
+        return
+    }
+    let xf = if xfade < slen { xfade } else { slen }
+    let inv = 1.0 / xf.to_f32()
+    for i in 0..xf {
+        let w = i.to_f32() * inv
+        out[pos + i] = out[pos + i] * (1.0 - w) + seg[i] * w
+    }
+    for i in xf..slen { out[pos + i] = seg[i] }
+}
+
+/// Runs a stateful segment processor over `0..len` in `VR_SEG_SECONDS` (30 s) windows with
+/// `VR_XFADE_SECONDS` (1 s) linear overlap-add crossfades; calls `run` once when short.
+priv fn vx_run_segmented_state<S>(len: u64, sr_hz: f64, mut state: S, run: (u64, u64, mut S) -> Vec<f32>) -> Vec<f32> {
+    let seg_len = (VR_SEG_SECONDS * sr_hz).to_u64()
+    let xfade = (VR_XFADE_SECONDS * sr_hz).to_u64()
+    if len <= seg_len + xfade {
+        return run(0, len, mut state)
+    }
+    let out: Vec<f32> = Vec.filled(len, 0.0)
+    let step = seg_len - xfade
+    let pos: u64 = 0
+    while pos < len {
+        let end = if pos + seg_len + xfade >= len { len } else { pos + seg_len }
+        let seg = run(pos, end, mut state)
+        vx_blend_segment(mut out, seg.view_of(), pos, xfade)
+        if end >= len { break }
+        pos += step
+    }
+    out
+}
+
+/// Runs a stateless segment processor over `0..len` in 30 s windows with 1 s linear crossfades.
+priv fn vx_run_segmented(len: u64, sr_hz: f64, run: (u64, u64) -> Vec<f32>) -> Vec<f32> {
+    let unit = ()
+    vx_run_segmented_state(len, sr_hz, mut unit, { a, b, mut _u => run(a, b) })
+}
+
+/// Abramowitz & Stegun rational approximation for the exponential integral `E1(v)` (`v > 0`).
+@inline
+@budget(max_heap_allocs: 0)
+priv fn vx_exp_int1(v: f64) -> f64 {
+    if v >= 40.0 { return 0.0 }
+    let x = if v < 1.0e-6 { 1.0e-6 } else { v }
+    if x <= 1.0 {
+        -std.f64.ln(x) - 0.57721566
+            + x * (0.99999193 + x * (-0.24991055 + x * (0.05519968
+            + x * (-0.00976004 + x * 0.00107857))))
+    } else {
+        let num = x * x + 2.334733 * x + 0.250621
+        let den = x * x + 3.330657 * x + 1.681534
+        (std.f64.exp(-x) / x) * (num / den)
+    }
+}
+
+@inline
+@budget(max_heap_allocs: 0)
+priv fn vx_spp(gamma: f64) -> f64 {
+    if gamma > 60.0 { 1.0 }
+    else { 1.0 / (1.0 + VR_SPP_PRIOR_K * std.f64.exp(-VR_SPP_SLOPE * gamma)) }
+}
+
+@inline
+@budget(max_heap_allocs: 0)
+priv fn vx_softplus(u: f32, knee: f32) -> f32 {
+    let k = if knee < 0.05 { 0.05 } else { knee }
+    let z = (u / k).to_f64()
+    if z > 20.0 { u }
+    else if z < -20.0 { 0.0 }
+    else { (k.to_f64() * std.f64.ln(1.0 + std.f64.exp(z))).to_f32() }
+}
+
+/// Fast normalized autocorrelation voicing score (`0..=1`) on a decimated 70..1000 Hz slice.
+@budget(max_heap_allocs: 0)
+priv fn vx_voicing_nacf(dec_x: [f32], s0: u64, wlen: u64, lag_min: u64, lag_max: u64) -> f32 {
+    if s0 >= dec_x.len() || wlen <= lag_min + 4 { return 0.0 }
+    let avail = if s0 + wlen <= dec_x.len() { wlen } else { dec_x.len() - s0 }
+    let lmax = if lag_max + 4 < avail { lag_max } else if avail > 4 { avail - 4 } else { 0 }
+    if lmax < lag_min { return 0.0 }
+    let best: f64 = 0.0
+    for tau in lag_min..=lmax {
+        let cnt = avail - tau
+        let num: f64 = 0.0; let e0: f64 = 0.0; let e1: f64 = 0.0
+        for i in 0..cnt {
+            let a = dec_x[s0 + i].to_f64()
+            let b = dec_x[s0 + i + tau].to_f64()
+            num += a * b; e0 += a * a; e1 += b * b
+        }
+        let den = std.f64.sqrt(e0 * e1)
+        if den > 1.0e-12 {
+            let r = num / den
+            if r > best { best = r }
+        }
+    }
+    clamp_f32(best.to_f32(), 0.0, 1.0)
+}
+
+/// Checks whether `[f0, f1)` lies inside an unvoiced active run `> 1.2 s` with 3..8 Hz modulation.
+priv fn vx_is_whisper_run(voicing: [f32], lvl: [f32], noise_db: f32, f0: u64, f1: u64) -> bool {
+    let nf = lvl.len()
+    let r0 = f0
+    while r0 > 0 && voicing[r0 - 1] < 0.42 && lvl[r0 - 1] > noise_db + 4.0 { r0 -= 1 }
+    let r1 = f1
+    while r1 < nf && voicing[r1] < 0.42 && lvl[r1] > noise_db + 4.0 { r1 += 1 }
+    let len = r1 - r0
+    if len < 120 { return false }
+    let mean: f64 = 0.0
+    for i in r0..r1 { mean += lvl[i].to_f64() }
+    mean = mean / len.to_f64()
+    let mod_peak: f64 = 0.0
+    // 100 Hz frame rate: probe 3, 4, 5, 6, 7, 8 Hz DFT amplitude in dB.
+    for hz_i in 3..=8 {
+        let w = std.f64.TAU * hz_i.to_f64() * 0.01
+        let cr: f64 = 0.0; let ci: f64 = 0.0
+        for i in 0..len {
+            let v = lvl[r0 + i].to_f64() - mean
+            let ang = w * i.to_f64()
+            cr += v * std.f64.cos(ang); ci += v * std.f64.sin(ang)
+        }
+        let amp = 2.0 * std.f64.sqrt(cr * cr + ci * ci) / len.to_f64()
+        if amp > mod_peak { mod_peak = amp }
+    }
+    mod_peak > 2.5
+}
+
+// ── Tests ───────────────────────────────────────────────────────────────────
+
+test "voice.repair_extra: dehum, deplosive, and dereverb are bit-identical when off" {
+    let sr = SampleRate.studio()
+    let n: u64 = 2048
+    let x: Vec<f32> = Vec.filled(n, 0.0)
+    let st: u64 = 778899u64
+    for i in 0..n { x[i] = rng_bipolar(mut st) * 0.3 }
+    let h = voice_dehum(x.view_of(), sr, DehumSpec {})
+    let p = voice_deplosive(x.view_of(), sr, DeplosiveSpec {})
+    let r = voice_dereverb(x.view_of(), sr, DereverbSpec {})
+    for i in 0..n {
+        let xb = std.f32.to_bits(x[i])
+        assert std.f32.to_bits(h[i]) == xb
+        assert std.f32.to_bits(p[i]) == xb
+        assert std.f32.to_bits(r[i]) == xb
+    }
+}
+
+test "voice.repair_extra: voice_dehum cuts 60/120/180 Hz by >35 dB and spares 440 Hz" {
+    let sr = SampleRate.studio()
+    let fs = sr.hz()
+    let n = sr.frames(2.0)
+    let hum: Vec<f32> = Vec.filled(n, 0.0)
+    let tone: Vec<f32> = Vec.filled(n, 0.0)
+    for i in 0..n {
+        let t = i.to_f64() / fs
+        hum[i] = (0.2 * std.f64.sin(std.f64.TAU * 60.0 * t)
+            + 0.15 * std.f64.sin(std.f64.TAU * 120.0 * t)
+            + 0.1 * std.f64.sin(std.f64.TAU * 180.0 * t)).to_f32()
+        tone[i] = (0.2 * std.f64.sin(std.f64.TAU * 440.0 * t)).to_f32()
+    }
+    let spec = DehumSpec { base_hz: 60.0, harmonics: 6u32, q: 28.0 }
+    let yh = voice_dehum(hum.view_of(), sr, spec)
+    let yt = voice_dehum(tone.view_of(), sr, spec)
+    let a = sr.frames(0.5); let b = sr.frames(1.5)
+    let hi: f64 = 0.0; let ho: f64 = 0.0; let ti: f64 = 0.0; let to: f64 = 0.0
+    for i in a..b {
+        hi += (hum[i] * hum[i]).to_f64(); ho += (yh[i] * yh[i]).to_f64()
+        ti += (tone[i] * tone[i]).to_f64(); to += (yt[i] * yt[i]).to_f64()
+    }
+    assert 10.0 * std.f64.log10(hi / (ho + 1.0e-20)) > 35.0
+    assert (10.0 * std.f64.log10(ti / (to + 1.0e-20))).abs() < 0.2
+}
+
+test "voice.repair_extra: voice_deplosive cuts 60 Hz pop while preserving 200 Hz vowel" {
+    let sr = SampleRate.studio()
+    let fs = sr.hz()
+    let n = sr.frames(2.0)
+    let x: Vec<f32> = Vec.filled(n, 0.0)
+    // 60 ms 60 Hz plosive pop at 0.5..0.56 s.
+    let p0 = sr.frames(0.5); let p1 = sr.frames(0.56)
+    for i in p0..p1 {
+        let u = (i - p0).to_f64() / (p1 - p0).to_f64()
+        let env = std.f64.sin(std.f64.PI * u)
+        let t = i.to_f64() / fs
+        x[i] = (0.6 * env * std.f64.sin(std.f64.TAU * 60.0 * t)).to_f32()
+    }
+    // Sustained 200 Hz vowel with harmonics at 0.9..1.7 s.
+    let v0 = sr.frames(0.9); let v1 = sr.frames(1.7)
+    for i in v0..v1 {
+        let t = i.to_f64() / fs
+        x[i] = (0.25 * std.f64.sin(std.f64.TAU * 200.0 * t)
+            + 0.15 * std.f64.sin(std.f64.TAU * 400.0 * t)
+            + 0.10 * std.f64.sin(std.f64.TAU * 800.0 * t)).to_f32()
+    }
+    let y = voice_deplosive(x.view_of(), sr, DeplosiveSpec { sensitivity: 6.0, cutoff_hz: 140.0, max_cut_db: 12.0 })
+    let pi: f64 = 0.0; let po: f64 = 0.0
+    for i in p0..p1 { pi += (x[i] * x[i]).to_f64(); po += (y[i] * y[i]).to_f64() }
+    assert 10.0 * std.f64.log10(pi / (po + 1.0e-20)) > 6.0
+    let vi: f64 = 0.0; let vo: f64 = 0.0
+    for i in sr.frames(1.0)..sr.frames(1.6) { vi += (x[i] * x[i]).to_f64(); vo += (y[i] * y[i]).to_f64() }
+    assert (10.0 * std.f64.log10(vi / (vo + 1.0e-20))).abs() < 0.3
+}
+
+test "voice.repair_extra: voice_dereverb reduces synthetic exponential tail" {
+    let sr = SampleRate.studio()
+    let fs = sr.hz()
+    let n = sr.frames(1.5)
+    let x: Vec<f32> = Vec.filled(n, 0.0)
+    let st: u64 = 556677u64
+    // Direct burst at 0.20..0.24 s followed by decaying reverb tail (tau = 0.18 s).
+    for i in sr.frames(0.20)..sr.frames(0.24) {
+        x[i] = rng_bipolar(mut st) * 0.5
+    }
+    for i in sr.frames(0.24)..sr.frames(1.2) {
+        let dt = (i - sr.frames(0.24)).to_f64() / fs
+        let env = 0.16 * std.f64.exp(-dt / 0.18)
+        x[i] = rng_bipolar(mut st) * env.to_f32()
+    }
+    let y = voice_dereverb(x.view_of(), sr, DereverbSpec { reduction_db: 10.0, tail_ms: 200.0 })
+    let t0 = sr.frames(0.32); let t1 = sr.frames(0.75)
+    let ti: f64 = 0.0; let to: f64 = 0.0
+    for i in t0..t1 { ti += (x[i] * x[i]).to_f64(); to += (y[i] * y[i]).to_f64() }
+    let tail_drop = 10.0 * std.f64.log10(ti / (to + 1.0e-20))
+    assert tail_drop > 4.0
+    let d0 = sr.frames(0.205); let d1 = sr.frames(0.235)
+    let di: f64 = 0.0; let do_: f64 = 0.0
+    for i in d0..d1 { di += (x[i] * x[i]).to_f64(); do_ += (y[i] * y[i]).to_f64() }
+    let dir_drop = 10.0 * std.f64.log10(di / (do_ + 1.0e-20))
+    assert dir_drop < 2.0
+}

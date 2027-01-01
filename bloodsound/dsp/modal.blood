@@ -1,0 +1,295 @@
+/// Struck bodies with 16 modes (`ModalVoice`): a wooden block, a steel bar, a glass bowl and a drum skin,
+/// stepped as damped phasors in four `simd<f32, 4>` banks.
+///
+/// A harder and faster stroke touches the body for a shorter time and so reaches higher modes. Steel and
+/// glass bodies are never quite even, so most of their modes come in pairs that beat slowly. High modes
+/// lose their energy faster than low ones, by a law of the material.
+namespace bloodsound
+
+@derive(Copy, Eq, Show)
+pub enum ModalMaterial {
+    Wood
+    Glass
+    Metal
+    Membrane
+}
+
+/// 16 physical resonant modes stepped in 4 parallel `simd<f32, 4>` complex-phasor banks.
+pub struct ModalVoice {
+    active: bool = false
+    re: [simd<f32, 4>; 4] = [std.simd.f32x4.splat(0.0); 4]
+    im: [simd<f32, 4>; 4] = [std.simd.f32x4.splat(0.0); 4]
+    rot_c: [simd<f32, 4>; 4] = [std.simd.f32x4.splat(0.0); 4]
+    rot_s: [simd<f32, 4>; 4] = [std.simd.f32x4.splat(0.0); 4]
+    gain_l: [simd<f32, 4>; 4] = [std.simd.f32x4.splat(0.0); 4]
+    gain_r: [simd<f32, 4>; 4] = [std.simd.f32x4.splat(0.0); 4]
+    /// Contact: how much of the push is left, its size per sample, and the noise both surfaces make.
+    exc_rem: u32 = 0u32
+    exc_total: u32 = 1u32
+    exc_amp: f32 = 0.0
+    tick: f32 = 0.0
+    tick_keep: f32 = 0.99
+    tick_lp: f32 = 0.0
+    tick_hp: f32 = 0.0
+    tick_cut: f32 = 0.5
+    tick_l: f32 = 0.0
+    tick_r: f32 = 0.0
+    rng: u64 = 0x4D0D_A101u64
+    life_rem: u32 = 0u32
+}
+
+pub fn ModalVoice.new() -> ModalVoice {
+    ModalVoice {}
+}
+
+/// Pitch ratios and loudness of the modes under an ideally short blow.
+@budget(max_heap_allocs: 0)
+priv fn material_modes(mat: ModalMaterial) -> ([f32; 16], [f32; 16]) {
+    match mat {
+        // Bending modes of a free bar with its twisting modes between them.
+        .Wood => (
+            [1.000, 1.518, 2.756, 3.984, 5.404, 6.721, 8.110, 8.933, 10.38, 11.92, 13.34, 15.10, 16.82, 18.64, 20.45, 22.30],
+            [1.00, 0.34, 0.74, 0.30, 0.56, 0.24, 0.30, 0.38, 0.20, 0.18, 0.24, 0.14, 0.12, 0.16, 0.09, 0.08],
+        )
+        // A round bowl: two, three, four and more waves around its rim, each in a pair.
+        .Glass => (
+            [1.000, 1.0042, 1.720, 2.320, 2.3290, 3.310, 4.250, 4.2660, 5.480, 6.630, 6.6540, 8.050, 9.380, 9.4120, 12.50, 16.00],
+            [1.00, 0.72, 0.16, 0.80, 0.52, 0.14, 0.60, 0.38, 0.10, 0.42, 0.26, 0.08, 0.28, 0.17, 0.18, 0.11],
+        )
+        // A steel bar with a slightly uneven edge.
+        .Metal => (
+            [1.000, 1.0031, 2.012, 2.756, 2.7640, 3.930, 5.404, 5.4210, 7.140, 8.933, 8.9570, 11.18, 13.34, 15.52, 18.64, 21.80],
+            [0.90, 0.55, 0.26, 0.84, 0.52, 0.22, 0.66, 0.42, 0.18, 0.46, 0.30, 0.13, 0.30, 0.12, 0.18, 0.09],
+        )
+        .Membrane => (
+            [1.000, 1.593, 2.136, 2.295, 2.653, 2.917, 3.155, 3.500, 3.600, 3.652, 4.060, 4.154, 4.480, 4.780, 5.130, 5.450],
+            [1.00, 0.74, 0.62, 0.40, 0.46, 0.38, 0.30, 0.34, 0.26, 0.22, 0.24, 0.18, 0.18, 0.15, 0.13, 0.11],
+        )
+    }
+}
+
+/// How a material rings and how it is touched.
+@derive(Copy)
+priv struct MdLaw {
+    /// Ring of the lowest mode at 440 Hz with a hand on it and left alone, seconds for 60 dB.
+    held_s: f32
+    free_s: f32
+    /// Pitch from which modes ring clearly shorter, and how quickly that grows.
+    corner_hz: f32
+    steep: f32
+    /// Contact time of a medium stroke.
+    touch_ms: f32
+    /// Noise of the contact: loudness, length and lowest pitch.
+    tick: f32
+    tick_ms: f32
+    tick_hz: f32
+    gain: f32
+}
+
+@budget(max_heap_allocs: 0)
+priv fn material_law(mat: ModalMaterial) -> MdLaw {
+    match mat {
+        .Wood => MdLaw { held_s: 0.040, free_s: 0.55, corner_hz: 1500.0, steep: 0.9, touch_ms: 0.55, tick: 0.30, tick_ms: 2.4, tick_hz: 900.0, gain: 0.42 }
+        .Glass => MdLaw { held_s: 0.130, free_s: 2.80, corner_hz: 3200.0, steep: 1.1, touch_ms: 0.22, tick: 0.10, tick_ms: 1.6, tick_hz: 4500.0, gain: 0.24 }
+        .Metal => MdLaw { held_s: 0.090, free_s: 5.00, corner_hz: 3800.0, steep: 1.0, touch_ms: 0.26, tick: 0.12, tick_ms: 1.8, tick_hz: 3800.0, gain: 0.24 }
+        .Membrane => MdLaw { held_s: 0.050, free_s: 0.32, corner_hz: 700.0, steep: 0.8, touch_ms: 1.60, tick: 0.16, tick_ms: 4.0, tick_hz: 500.0, gain: 0.50 }
+    }
+}
+
+/// Strikes the body. `tight` is the hand that dampens it, `bright` the hardness of the mallet.
+@budget(max_heap_allocs: 0)
+pub fn ModalVoice.trigger(
+    mut m: ModalVoice,
+    mat: ModalMaterial,
+    base_hz: f32,
+    vel: f32,
+    pan: f32,
+    tight: f32,
+    bright: f32,
+    seed: u64,
+) {
+    m.active = true
+    m.rng = if seed == 0u64 { 0x4D0D_A101u64 } else { seed }
+    let v = clamp_f32(vel, 0.05, 1.0)
+    let br = clamp_f32(bright, 0.0, 1.0)
+    let free = 1.0 - clamp_f32(tight, 0.0, 1.0)
+    let (pan_l, pan_r) = equal_power_pan(pan)
+    let law = material_law(mat)
+    let (ratios, gains) = material_modes(mat)
+
+    // A hand takes most of the ring away long before it is fully down. Large bodies ring longer.
+    let size = std.f32.sqrt(440.0 / clamp_f32(base_hz, 55.0, 3520.0))
+    let ring = law.held_s * std.f32.pow(law.free_s / law.held_s, std.f32.pow(free, 1.3)) * size
+    let nyq_lim = SR_F32 * 0.44
+    let safe_hz = if std.f32.is_finite(base_hz) { std.num.max(20.0, base_hz) } else { 20.0 }
+    let low = 1.0 + std.f32.pow(safe_hz / law.corner_hz, law.steep)
+    for b in 0..4 {
+        let rc: [f32; 4] = [0.0; 4]
+        let rs: [f32; 4] = [0.0; 4]
+        let gl: [f32; 4] = [0.0; 4]
+        let gr: [f32; 4] = [0.0; 4]
+        for k in 0..4 {
+            let idx = b * 4 + k
+            let f = base_hz * ratios[idx]
+            if f > 20.0 && f < nyq_lim {
+                let t60 = clamp_f32(ring * low / (1.0 + std.f32.pow(f / law.corner_hz, law.steep)), 0.004, 12.0)
+                let radius = fast_exp(-6.907755 / (t60 * SR_F32))
+                let u = f / SR_F32
+                rc[k] = radius * fast_sin01(wrap01(u + 0.25))
+                rs[k] = radius * fast_sin01(u)
+                let spread = if (idx & 1) == 0 { 1.18 } else { 0.82 }
+                // Every stroke lands a little elsewhere.
+                let amp = gains[idx] * v * law.gain * (1.0 + 0.16 * rng_bipolar(mut m.rng))
+                gl[k] = amp * pan_l * spread
+                gr[k] = amp * pan_r * (2.0 - spread)
+            }
+        }
+        m.re[b] = std.simd.f32x4.splat(0.0)
+        m.im[b] = std.simd.f32x4.splat(0.0)
+        m.rot_c[b] = std.simd.f32x4.from_array(rc)
+        m.rot_s[b] = std.simd.f32x4.from_array(rs)
+        m.gain_l[b] = std.simd.f32x4.from_array(gl)
+        m.gain_r[b] = std.simd.f32x4.from_array(gr)
+    }
+
+    // The push is a half sine of constant weight: shorter with a harder mallet and a faster hand.
+    let touch_s = 0.001 * law.touch_ms * fast_exp2(1.5 - 2.6 * br) * (1.35 - 0.55 * v)
+    m.exc_total = std.num.max(4u32, (touch_s * SR_F32).to_u32())
+    m.exc_rem = m.exc_total
+    m.exc_amp = 0.5 * std.f32.PI / m.exc_total.to_f32()
+    m.tick = law.tick * law.gain * v * (0.35 + 1.1 * br) * (0.4 + 0.6 * v)
+    m.tick_keep = fast_exp(-6.907755 / (0.001 * law.tick_ms * 3.0 * SR_F32))
+    m.tick_cut = 1.0 - fast_exp(-std.f32.TAU * law.tick_hz * (0.7 + 0.8 * br) / SR_F32)
+    m.tick_lp = 0.0
+    m.tick_hp = 0.0
+    m.tick_l = pan_l
+    m.tick_r = pan_r
+    m.life_rem = (std.num.min(12.0, ring) * SR_F32 * 1.35).to_u32() + 512u32
+}
+
+/// Steps all 16 modes in 4 `simd<f32, 4>` complex-phasor blocks and returns stereo `(L, R)`.
+@budget(max_heap_allocs: 0)
+pub fn ModalVoice.step(mut m: ModalVoice, inject_denorm: bool) -> (f32, f32) {
+    if !m.active { return (0.0, 0.0) }
+    if m.life_rem == 0u32 {
+        m.active = false
+        return (0.0, 0.0)
+    }
+    m.life_rem -= 1u32
+
+    let exc: f32 = 0.0
+    if m.exc_rem > 0u32 {
+        let u = (m.exc_rem.to_f32() - 0.5) / m.exc_total.to_f32()
+        exc = m.exc_amp * fast_sin01(u * 0.5)
+        m.exc_rem -= 1u32
+    }
+    let tick: f32 = 0.0
+    if m.tick > 1.0e-6 {
+        // Noise above the corner of the material, softened at the very top.
+        m.tick_lp += m.tick_cut * (rng_bipolar(mut m.rng) - m.tick_lp)
+        let high = 0.5 * (m.tick_lp - m.tick_hp)
+        m.tick_hp += 0.5 * m.tick_cut * (m.tick_lp - m.tick_hp)
+        tick = high * m.tick * (1.0 - 0.999 * m.exc_rem.to_f32() / m.exc_total.to_f32())
+        m.tick *= m.tick_keep
+    }
+    let exc_v = if inject_denorm {
+        std.simd.f32x4.splat(exc + DENORM_BIAS)
+    } else {
+        std.simd.f32x4.splat(exc)
+    }
+
+    let sum_l = std.simd.f32x4.splat(0.0)
+    let sum_r = std.simd.f32x4.splat(0.0)
+    let zero = std.simd.f32x4.splat(0.0)
+    for b in 0..4 {
+        let re = m.re[b]
+        let im = m.im[b]
+        let c = m.rot_c[b]
+        let s = m.rot_s[b]
+        let n_re = std.simd.f32x4.fma(re, c, zero - (im * s)) + exc_v
+        let n_im = std.simd.f32x4.fma(re, s, im * c)
+        m.re[b] = n_re
+        m.im[b] = n_im
+        sum_l = std.simd.f32x4.fma(n_im, m.gain_l[b], sum_l)
+        sum_r = std.simd.f32x4.fma(n_im, m.gain_r[b], sum_r)
+    }
+    (std.simd.f32x4.reduce_add(sum_l) + tick * m.tick_l, std.simd.f32x4.reduce_add(sum_r) + tick * m.tick_r)
+}
+
+/// Rough loudness of what still rings, to choose which voice gives way to a new one.
+@budget(max_heap_allocs: 0)
+pub fn ModalVoice.left(m: ModalVoice) -> f32 {
+    if !m.active { return 0.0 }
+    // A strike still in contact has not built up phasor energy yet; never steal it ahead of a tail.
+    if m.exc_rem > 0u32 { return 1.0e6 }
+    let e = std.simd.f32x4.splat(0.0)
+    for b in 0..4 {
+        let g = m.gain_l[b] + m.gain_r[b]
+        e = std.simd.f32x4.fma((m.re[b] * m.re[b] + m.im[b] * m.im[b]) * g, g, e)
+    }
+    std.simd.f32x4.reduce_add(e) + 1.0e-20
+}
+
+test "dsp.modal: 16-mode Wood, Glass, Metal, and Membrane resonators ring cleanly and decay to 0" {
+    let w = ModalVoice.new()
+    w.trigger(.Wood, 380.0, 0.9, -0.15, 0.8, 0.6, 0x1111u64)
+    let pk_early: f32 = 0.0
+    let pk_late: f32 = 0.0
+    for i in 0..12000 {
+        let (l, r) = w.step((i & 63) == 0)
+        let a = if l.abs() > r.abs() { l.abs() } else { r.abs() }
+        if i < 600 && a > pk_early { pk_early = a }
+        if i > 8000 && a > pk_late { pk_late = a }
+    }
+    assert pk_early > 0.05 && pk_early < 1.5
+    assert pk_late < pk_early * 0.02
+
+    let gl = ModalVoice.new()
+    gl.trigger(.Glass, 880.0, 0.8, 0.2, 0.3, 0.8, 0x2222u64)
+    let gl_pk: f32 = 0.0
+    for i in 0..4800 {
+        let (l, _) = gl.step((i & 63) == 0)
+        if l.abs() > gl_pk { gl_pk = l.abs() }
+    }
+    assert gl_pk > 0.04
+}
+
+test "dsp.modal: fresh in-contact strikes outrank decaying tails in a full 16-voice pool" {
+    let pool: Vec<ModalVoice> = Vec.filled(MODAL_POOL_MAX, ModalVoice.new())
+    for i in 0..MODAL_POOL_MAX {
+        pool[i].trigger(.Metal, 330.0 + i.to_f32() * 40.0, 0.7, 0.0, 0.2, 0.5, 0x3000u64 + i)
+    }
+    // Step past the contact window so all 16 voices are active, decaying tails.
+    for s in 0..400 {
+        for i in 0..MODAL_POOL_MAX {
+            let _ = pool[i].step((s & 63) == 0)
+        }
+    }
+    for i in 0..MODAL_POOL_MAX {
+        assert pool[i].active && pool[i].exc_rem == 0u32
+        assert pool[i].left() > 0.0 && pool[i].left() < 1.0e6
+    }
+    // Dispatch a 4-note simultaneous chord using the same min-left() rule as Studio.
+    let picked: [u64; 4] = [0; 4]
+    for c in 0..4 {
+        let idx: u64 = 0
+        let least = pool[0].left()
+        for mi in 1..MODAL_POOL_MAX {
+            let y = pool[mi].left()
+            if y < least { least = y; idx = mi }
+        }
+        pool[idx].trigger(.Glass, 440.0 + c.to_f32() * 110.0, 0.8, 0.0, 0.1, 0.3, 0x4000u64 + c)
+        assert pool[idx].left() >= 1.0e6
+        for prev in 0..c { assert picked[prev] != idx }
+        picked[c] = idx
+    }
+    // Non-finite and negative base_hz stay finite.
+    let z: f32 = 0.0
+    let bad = ModalVoice.new()
+    bad.trigger(.Wood, -100.0, 0.8, 0.0, 0.2, 0.5, 0x5555u64)
+    let (bl, br) = bad.step(true)
+    assert std.f32.is_finite(bl) && std.f32.is_finite(br)
+    bad.trigger(.Wood, z / z, 0.8, 0.0, 0.2, 0.5, 0x5556u64)
+    let (nl, nr) = bad.step(true)
+    assert std.f32.is_finite(nl) && std.f32.is_finite(nr)
+}

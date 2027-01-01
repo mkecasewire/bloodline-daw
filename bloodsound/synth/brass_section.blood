@@ -1,0 +1,647 @@
+/// Four-player stereo `brass_section` ensemble renderer (trumpet, alto sax, tenor sax, trombone)
+/// with idiomatic register-aware octave folding, shifted-order physical `(play_key, channel)`
+/// ownership, jitter-aligned per-note and global `.Touch`/`.Bend` routing (including releasing and
+/// sustained voices), subtle pitch/timing/vibrato decorrelation, and a C1-smooth soft-knee ceiling
+/// plus 4x-oversampled true-peak finalizer guaranteeing output `<= -1.5 dBTP`.
+namespace bloodsound
+
+priv const BRS_SALT: u64 = 0xB4A5_5EC7u64
+/// Notes struck within this window form one voiced chord (split at `AllNotesOff`).
+priv const BRS_CHORD_S: f64 = 0.025
+/// Soft-knee sample ceiling (linear below `BRS_KNEE`, asymptotes to `BRS_CEIL` = -2.16 dBFS).
+/// Because inter-sample peaks can still exceed the sample bound, [[brs_finalize_mix]] also trims
+/// both channels uniformly whenever 4x-oversampled `true_peak_dbtp` exceeds `BRS_TP_TARGET_DBTP`.
+priv const BRS_KNEE: f32 = 0.45
+priv const BRS_CEIL: f32 = 0.78
+priv const BRS_TP_TARGET_DBTP: f64 = -1.55
+priv const BRS_TP_LIMIT_DBTP: f64 = -1.50
+
+@derive(Copy)
+priv struct BrsChair {
+    id: u32
+    detune_c: f64
+    lag_s: f64
+    jitter_s: f64
+    vel_scale: f32
+    pan: f32
+    gain: f32
+    lo_midi: f32
+    hi_midi: f32
+    /// Playable MIDI bounds used for octave folding (0..127 disables folding).
+    play_lo: u8 = 0u8
+    play_hi: u8 = 127u8
+    vib_hz_delta: f32 = 0.0
+    vib_delay_delta_ms: i32 = 0
+}
+
+@inline
+priv fn brs_reg_weight(midi: u8, lo: f32, hi: f32) -> f32 {
+    let m = midi.to_f32()
+    let w_lo = clamp_f32((m - (lo - 8.0)) / 8.0, 0.30, 1.0)
+    let w_hi = clamp_f32(((hi + 8.0) - m) / 8.0, 0.30, 1.0)
+    w_lo * w_hi
+}
+
+/// Folds `key` by whole octaves into `[play_lo, play_hi]` so a high unison line (e.g. C6) never
+/// forces a trombone or tenor sax past its playable ceiling, and a low line never buries a trumpet.
+@inline
+priv fn brs_fold_key(key: u8, play_lo: u8, play_hi: u8) -> u8 {
+    if play_lo >= play_hi { return key }
+    let k = key.to_i32()
+    let lo = play_lo.to_i32()
+    let hi = play_hi.to_i32()
+    while k > hi && k - 12 >= lo { k -= 12 }
+    while k < lo && k + 12 <= hi { k += 12 }
+    k.to_u8()
+}
+
+/// Deterministic per-(chair, key) timing shift shared by every gesture targeting that key,
+/// so touching repeated notes never invert NoteOff/NoteOn and per-note Bend/Touch arrive on time.
+@inline
+priv fn brs_key_shift(ch: BrsChair, key: u8, seed: u64) -> f64 {
+    let rng = hash_event_seed(seed ^ BRS_SALT, ch.id, key.to_u32())
+    ch.lag_s + rng_u01(mut rng).to_f64() * ch.jitter_s
+}
+
+/// Assigns each `.NoteOn` in `tl` a 4-bit chair mask. Notes struck within `BRS_CHORD_S` (without
+/// crossing an `AllNotesOff`) are voiced top-down across the four chairs; a single-note line is
+/// doubled by all four chairs (each folded into its own playable register by [[brs_fold_key]]).
+priv fn brs_voicing(tl: Timeline) -> Vec<u8> {
+    let n = tl.items.len()
+    let mask: Vec<u8> = Vec.filled(n, 0u8)
+    for i in 0..n {
+        if mask[i] != 0u8 || !(tl.items[i].what is .NoteOn) { continue }
+        let ids: Vec<u64> = []
+        let keys: Vec<u8> = []
+        for j in i..n {
+            if tl.items[j].time_s > tl.items[i].time_s + BRS_CHORD_S { break }
+            if tl.items[j].what is .AllNotesOff { break }
+            let .NoteOn { note, .. } = tl.items[j].what else { continue }
+            if mask[j] != 0u8 { continue }
+            ids.push(j)
+            keys.push(note.key)
+            let at = ids.len() - 1
+            while at > 0 && keys[at - 1] < keys[at] {
+                ids.swap(at - 1, at)
+                keys.swap(at - 1, at)
+                at -= 1
+            }
+        }
+        let m = ids.len()
+        for c in 0..std.num.max(4u64, m) {
+            let (chair, note) = if m <= 4 { (c, c * m / 4) } else { (c * 4 / m, c) }
+            mask[ids[note]] = mask[ids[note]] | (1u8 << chair.to_u8())
+        }
+    }
+    mask
+}
+
+@derive(Copy)
+priv struct BrsSrcNote {
+    id: u32
+    orig: NoteRef
+    play: NoteRef
+    shift_s: f64
+    mine: bool
+    /// False once `orig` has been re-struck on another chair (still receives global controls).
+    orig_live: bool = true
+}
+
+@derive(Copy)
+priv struct BrsRaw {
+    time_s: f64
+    frame: u64
+    seq: u32
+    /// Source note instance ID (`0` for non-owned events: global `.None` fallback, pedals, params).
+    owner_id: u32
+    /// Nonzero ID shared by all per-destination candidates of one global `.Touch`/`.Bend`.
+    glob_id: u32
+    /// Highest source note `id` created at or before a global gesture (blocks stale replay).
+    max_id: u32
+    play: NoteRef
+    what: Gesture
+}
+
+@derive(Copy)
+priv struct BrsStaged {
+    time_s: f64
+    what: Gesture
+}
+
+@derive(Copy)
+priv struct BrsOwner {
+    play: NoteRef
+    id: u32
+}
+
+@derive(Copy)
+priv struct BrsGlobSlot {
+    play: NoteRef
+    glob_id: u32
+    emit_idx: u64
+}
+
+@inline
+priv fn brs_is_phrase_gesture(g: Gesture) -> bool {
+    match g {
+        .NoteOn | .NoteOff | .Touch | .Bend => true
+        _ => false
+    }
+}
+
+@inline
+priv fn brs_raw_before(a: BrsRaw, b: BrsRaw) -> bool {
+    if a.frame != b.frame { return a.frame < b.frame }
+    let ra = gesture_rank(a.what)
+    let rb = gesture_rank(b.what)
+    if ra != rb { return ra < rb }
+    if a.time_s != b.time_s { return a.time_s < b.time_s }
+    a.seq < b.seq
+}
+
+priv fn brs_find_target(active: [BrsSrcNote], retained: [BrsSrcNote], orig: NoteRef) -> Option<BrsSrcNote> {
+    let saw_other = false
+    let j = active.len()
+    while j > 0 {
+        j -= 1
+        if active[j].orig == orig {
+            if active[j].mine { return .Some(active[j]) }
+            saw_other = true
+        }
+    }
+    if saw_other { return .None }
+    let k = retained.len()
+    while k > 0 {
+        k -= 1
+        if retained[k].orig_live && retained[k].orig == orig { return .Some(retained[k]) }
+    }
+    .None
+}
+
+priv fn brs_upsert_retained_src(mut retained: Vec<BrsSrcNote>, item: BrsSrcNote) {
+    for j in 0..retained.len() {
+        if retained[j].orig == item.orig {
+            retained[j] = item
+            return
+        }
+    }
+    retained.push(item)
+}
+
+priv fn brs_drop_retained_play(mut retained: Vec<BrsSrcNote>, play: NoteRef) {
+    let kept: u64 = 0
+    for j in 0..retained.len() {
+        if retained[j].play == play { continue }
+        retained[kept] = retained[j]
+        kept += 1
+    }
+    retained.truncate(kept)
+}
+
+priv fn brs_push_raw(
+    mut raw: Vec<BrsRaw>,
+    mut seq: u32,
+    rate: SampleRate,
+    time_s: f64,
+    owner_id: u32,
+    glob_id: u32,
+    max_id: u32,
+    play: NoteRef,
+    what: Gesture,
+) {
+    let s = seq
+    seq += 1u32
+    raw.push(BrsRaw { time_s, frame: rate.frames(time_s), seq: s, owner_id, glob_id, max_id, play, what })
+}
+
+priv fn brs_cur_owner(owners: [BrsOwner], retained: [BrsOwner], play: NoteRef) -> u32 {
+    let j = owners.len()
+    while j > 0 {
+        j -= 1
+        if owners[j].play == play { return owners[j].id }
+    }
+    let k = retained.len()
+    while k > 0 {
+        k -= 1
+        if retained[k].play == play { return retained[k].id }
+    }
+    0u32
+}
+
+priv fn brs_set_owner(mut list: Vec<BrsOwner>, play: NoteRef, id: u32) {
+    for j in 0..list.len() {
+        if list[j].play == play {
+            list[j].id = id
+            return
+        }
+    }
+    list.push(BrsOwner { play, id })
+}
+
+priv fn brs_remove_owner_play(mut list: Vec<BrsOwner>, play: NoteRef) {
+    let kept: u64 = 0
+    for j in 0..list.len() {
+        if list[j].play == play { continue }
+        list[kept] = list[j]
+        kept += 1
+    }
+    list.truncate(kept)
+}
+
+/// Resolves physical `(play_key, channel)` ownership for one phrase in shifted event order:
+/// - Colliding source notes (octave-folded or repeated) re-tongue the shared physical slot and
+///   emit `.NoteOff` only when the final active owner ends.
+/// - Per-note `.Touch`/`.Bend` routes strictly from the current (latest active, or last retained
+///   post-release) owner, so an earlier source never hijacks a newer attack and a stale post-off
+///   gesture never leaks into a reused pitch.
+/// - Global `.Touch`/`.Bend` is coalesced to one event per live or retained physical destination,
+///   preferring the exact current owner's shifted timestamp and never crossing into a later attack.
+priv fn brs_flush_phrase(mut raw: Vec<BrsRaw>, has_stop: bool, stop_f: u64, mut out: Timeline) {
+    if has_stop {
+        let kept: u64 = 0
+        for j in 0..raw.len() {
+            let r = raw[j]
+            if brs_is_phrase_gesture(r.what) && r.frame >= stop_f { continue }
+            raw[kept] = r
+            kept += 1
+        }
+        raw.truncate(kept)
+    }
+    // Insertion sort preserves exact `(frame, gesture_rank, time_s, seq)` execution order.
+    for i in 1..raw.len() {
+        let cur = raw[i]
+        let j = i
+        while j > 0 && brs_raw_before(cur, raw[j - 1]) {
+            raw[j] = raw[j - 1]
+            j -= 1
+        }
+        raw[j] = cur
+    }
+    let owners: Vec<BrsOwner> = []
+    let retained: Vec<BrsOwner> = []
+    let globs: Vec<BrsGlobSlot> = []
+    let emitted: Vec<BrsStaged> = []
+    for i in 0..raw.len() {
+        let r = raw[i]
+        if r.owner_id == 0u32 {
+            emitted.push(BrsStaged { time_s: r.time_s, what: r.what })
+            continue
+        }
+        match r.what {
+            .NoteOn => {
+                brs_remove_owner_play(mut retained, r.play)
+                owners.push(BrsOwner { play: r.play, id: r.owner_id })
+                emitted.push(BrsStaged { time_s: r.time_s, what: r.what })
+            }
+            .NoteOff => {
+                let found = false
+                let idx: u64 = 0
+                for j in 0..owners.len() {
+                    if owners[j].id == r.owner_id { found = true; idx = j; break }
+                }
+                if !found { continue }
+                let last = owners.len() - 1
+                for j in idx..last { owners[j] = owners[j + 1] }
+                owners.truncate(last)
+                let still_held = for j in 0..owners.len() {
+                    if owners[j].play == r.play { break true }
+                } else { false }
+                if !still_held {
+                    brs_set_owner(mut retained, r.play, r.owner_id)
+                    emitted.push(BrsStaged { time_s: r.time_s, what: r.what })
+                }
+            }
+            .Touch | .Bend => {
+                let cur = brs_cur_owner(owners.view_of(), retained.view_of(), r.play)
+                if r.glob_id == 0u32 {
+                    if cur == r.owner_id {
+                        emitted.push(BrsStaged { time_s: r.time_s, what: r.what })
+                    }
+                } else if cur != 0u32 && cur <= r.max_id {
+                    let found_g = false
+                    let gi: u64 = 0
+                    for j in 0..globs.len() {
+                        if globs[j].glob_id == r.glob_id && globs[j].play == r.play {
+                            found_g = true; gi = j; break
+                        }
+                    }
+                    if !found_g {
+                        let at = emitted.len()
+                        emitted.push(BrsStaged { time_s: r.time_s, what: r.what })
+                        globs.push(BrsGlobSlot { play: r.play, glob_id: r.glob_id, emit_idx: at })
+                    } else if cur == r.owner_id {
+                        // Prefer the exact current owner's shifted timestamp (e.g. final colliding attack).
+                        emitted[globs[gi].emit_idx] = BrsStaged { time_s: r.time_s, what: r.what }
+                    }
+                }
+            }
+            _ => {
+                emitted.push(BrsStaged { time_s: r.time_s, what: r.what })
+            }
+        }
+    }
+    for j in 0..emitted.len() { out.push_at(emitted[j].time_s, emitted[j].what) }
+    raw.clear()
+}
+
+/// Builds one chair's shifted, register-folded `Timeline`.
+/// Both per-note and global (`.None`) `.Touch`/`.Bend` gestures follow each active or retained
+/// (releasing/sustained) note's exact jittered `shift_s` and folded `play` key, while
+/// [[brs_flush_phrase]] arbitrates physical `(play_key, channel)` ownership in shifted event order.
+priv fn brs_chair_timeline(tl: Timeline, mask: [u8], ch: BrsChair, seed: u64, rate: SampleRate) -> Timeline {
+    let out = Timeline.new()
+    let raw: Vec<BrsRaw> = []
+    let active: Vec<BrsSrcNote> = []
+    let retained: Vec<BrsSrcNote> = []
+    let next_id: u32 = 1u32
+    let next_glob: u32 = 1u32
+    let seq: u32 = 0u32
+    let dummy = NoteRef { key: 0u8, channel: 0u8 }
+    for i in 0..tl.items.len() {
+        let it = tl.items[i]
+        match it.what {
+            .NoteOn { note, vel } => {
+                let id = next_id
+                next_id += 1u32
+                let own = (mask[i] >> ch.id.to_u8()) & 1u8 == 1u8
+                let pk = brs_fold_key(note.key, ch.play_lo, ch.play_hi)
+                let play = NoteRef { key: pk, channel: note.channel }
+                let sh = brs_key_shift(ch, note.key, seed)
+                active.push(BrsSrcNote { id, orig: note, play, shift_s: sh, mine: own })
+                if !own {
+                    for j in 0..retained.len() {
+                        if retained[j].orig == note { retained[j].orig_live = false }
+                    }
+                    continue
+                }
+                brs_drop_retained_play(mut retained, play)
+                let rng = hash_event_seed(seed ^ BRS_SALT, ch.id, note.key.to_u32() ^ (i.to_u32() << 8u32))
+                let v_jit = 0.94 + 0.12 * rng_u01(mut rng)
+                let rw = brs_reg_weight(pk, ch.lo_midi, ch.hi_midi)
+                // Slightly soften octave-folded doublings so the written-octave lead stays on top.
+                let fold_w: f32 = if pk == note.key { 1.0 } else { 0.86 }
+                let nv = clamp_f32(vel.raw() * ch.vel_scale * v_jit * (0.58 + 0.42 * rw) * fold_w, 0.05, 1.0)
+                brs_push_raw(mut raw, mut seq, rate, it.time_s + sh, id, 0u32, 0u32, play, .NoteOn { note: play, vel: Norm.of(nv) })
+            }
+            .NoteOff { note, vel } => {
+                // Match FIFO so duplicate or overlapping same-key notes pair cleanly.
+                let found = false
+                let held = BrsSrcNote { id: 0u32, orig: note, play: note, shift_s: ch.lag_s, mine: false }
+                let idx: u64 = 0
+                for j in 0..active.len() {
+                    if active[j].orig == note { found = true; held = active[j]; idx = j; break }
+                }
+                if found {
+                    let last = active.len() - 1
+                    for j in idx..last { active[j] = active[j + 1] }
+                    active.truncate(last)
+                }
+                if !held.mine { continue }
+                brs_upsert_retained_src(mut retained, held)
+                brs_push_raw(mut raw, mut seq, rate, it.time_s + held.shift_s, held.id, 0u32, 0u32, held.play, .NoteOff { note: held.play, vel })
+            }
+            .Bend { note: .Some(n), semitones, over_ms } => {
+                let .Some(h) = brs_find_target(active.view_of(), retained.view_of(), n) else { continue }
+                brs_push_raw(mut raw, mut seq, rate, it.time_s + h.shift_s, h.id, 0u32, 0u32, h.play, .Bend { note: .Some(h.play), semitones, over_ms })
+            }
+            .Touch { note: .Some(n), axis, to, over_ms } => {
+                let .Some(h) = brs_find_target(active.view_of(), retained.view_of(), n) else { continue }
+                brs_push_raw(mut raw, mut seq, rate, it.time_s + h.shift_s, h.id, 0u32, 0u32, h.play, .Touch { note: .Some(h.play), axis, to, over_ms })
+            }
+            .Bend { note: .None, semitones, over_ms } => {
+                let gid = next_glob
+                next_glob += 1u32
+                let max_id = next_id - 1u32
+                let sent = false
+                for j in 0..active.len() {
+                    let h = active[j]
+                    if !h.mine { continue }
+                    brs_push_raw(mut raw, mut seq, rate, it.time_s + h.shift_s, h.id, gid, max_id, h.play, .Bend { note: .Some(h.play), semitones, over_ms })
+                    sent = true
+                }
+                for j in 0..retained.len() {
+                    let h = retained[j]
+                    brs_push_raw(mut raw, mut seq, rate, it.time_s + h.shift_s, h.id, gid, max_id, h.play, .Bend { note: .Some(h.play), semitones, over_ms })
+                    sent = true
+                }
+                if !sent {
+                    brs_push_raw(mut raw, mut seq, rate, it.time_s + ch.lag_s, 0u32, 0u32, 0u32, dummy, .Bend { note: .None, semitones, over_ms })
+                }
+            }
+            .Touch { note: .None, axis, to, over_ms } => {
+                let gid = next_glob
+                next_glob += 1u32
+                let max_id = next_id - 1u32
+                let sent = false
+                for j in 0..active.len() {
+                    let h = active[j]
+                    if !h.mine { continue }
+                    brs_push_raw(mut raw, mut seq, rate, it.time_s + h.shift_s, h.id, gid, max_id, h.play, .Touch { note: .Some(h.play), axis, to, over_ms })
+                    sent = true
+                }
+                for j in 0..retained.len() {
+                    let h = retained[j]
+                    brs_push_raw(mut raw, mut seq, rate, it.time_s + h.shift_s, h.id, gid, max_id, h.play, .Touch { note: .Some(h.play), axis, to, over_ms })
+                    sent = true
+                }
+                if !sent {
+                    brs_push_raw(mut raw, mut seq, rate, it.time_s + ch.lag_s, 0u32, 0u32, 0u32, dummy, .Touch { note: .None, axis, to, over_ms })
+                }
+            }
+            .AllNotesOff => {
+                // AllNotesOff sorts first (rank 0) within its frame; cancel any pre-boundary
+                // jittered note or gesture that would land on or after the stop frame, and reset
+                // all active and retained ownership for the next phrase.
+                let stop_s = it.time_s + ch.lag_s
+                let stop_f = rate.frames(stop_s)
+                brs_flush_phrase(mut raw, true, stop_f, mut out)
+                active.clear()
+                retained.clear()
+                out.push_at(stop_s, .AllNotesOff)
+            }
+            .Pedal { .. } | .Cue { .. } | .SetParam { .. } | .RampParam { .. } | .Recall { .. } | .Pad { .. } => {
+                brs_push_raw(mut raw, mut seq, rate, it.time_s + ch.lag_s, 0u32, 0u32, 0u32, dummy, it.what)
+            }
+        }
+    }
+    brs_flush_phrase(mut raw, false, 0u64, mut out)
+    out
+}
+
+priv fn brs_chair_patch(ch: BrsChair) -> Patch {
+    let p = if ch.id == 0u32 { hn_trumpet() }
+        else if ch.id == 1u32 { hn_alto_sax() }
+        else if ch.id == 2u32 { hn_tenor_sax() }
+        else { hn_trombone() }
+    if p.exciter is .Harmonic(hs) {
+        let s = hs
+        s.vib_hz = clamp_f32(s.vib_hz + ch.vib_hz_delta, 3.5, 7.0)
+        let vd = s.vib_delay_ms.to_i32() + ch.vib_delay_delta_ms
+        s.vib_delay_ms = (if vd < 120 { 120 } else if vd > 1200 { 1200 } else { vd }).to_u16()
+        p.exciter = .Harmonic(s)
+    }
+    p
+}
+
+/// C1-continuous soft-knee ceiling: exact unity below `BRS_KNEE`, smoothly bounded by `BRS_CEIL`.
+/// Nonfinite samples (`NaN`, `+-Inf`) are sanitized to `0.0`.
+@inline
+priv fn brs_soft_ceil(x: f32) -> f32 {
+    if !std.f32.is_finite(x) { return 0.0 }
+    let ax = x.abs()
+    if ax <= BRS_KNEE { return x }
+    let span = BRS_CEIL - BRS_KNEE
+    let u = (ax - BRS_KNEE) / span
+    let t = if u >= 20.0 { 1.0 } else { std.f32.tanh(u) }
+    let y = BRS_KNEE + span * t
+    if x < 0.0 { -y } else { y }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn brs_sum_chair(mut mix: [f32], src: [f32], gl: f32, gr: f32, side_g: f32) {
+    let n = std.num.min(mix.len(), src.len()) / 2
+    for i in 0..n {
+        let sl = src[i * 2]
+        let sr = src[i * 2 + 1]
+        let mono = 0.5 * (sl + sr)
+        let side = 0.5 * (sl - sr)
+        mix[i * 2] += mono * gl + side * side_g
+        mix[i * 2 + 1] += mono * gr - side * side_g
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn brs_apply_soft_ceil(mut mix: [f32]) {
+    for i in 0..mix.len() { mix[i] = brs_soft_ceil(mix[i]) }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn brs_scale_mix(mut mix: [f32], gain: f32) {
+    for i in 0..mix.len() { mix[i] *= gain }
+}
+
+/// Applies the nonfinite-safe soft-knee sample ceiling and, if the 4x-oversampled true peak still
+/// exceeds `-1.55 dBTP`, trims both channels uniformly (with one rounding recheck) so the final
+/// buffer stays `<= -1.50 dBTP`.
+priv fn brs_finalize_mix(mut mix: Vec<f32>, sr: u32) {
+    if mix.is_empty() { return }
+    let n = mix.len()
+    brs_apply_soft_ceil(mut mix.items.slice_mut(0, n))
+    let tp = measure_lufs(mix.view_of(), sr).true_peak_dbtp.to_f64()
+    if tp > BRS_TP_TARGET_DBTP {
+        let g = std.f64.pow(10.0, (BRS_TP_TARGET_DBTP - tp) / 20.0).to_f32()
+        brs_scale_mix(mut mix.items.slice_mut(0, n), g)
+        let tp2 = measure_lufs(mix.view_of(), sr).true_peak_dbtp.to_f64()
+        if tp2 > BRS_TP_LIMIT_DBTP {
+            let g2 = std.f64.pow(10.0, (BRS_TP_TARGET_DBTP - tp2) / 20.0).to_f32()
+            brs_scale_mix(mut mix.items.slice_mut(0, n), g2)
+        }
+    }
+}
+
+/// Canonical 4-chair layout shared by `brs_param_descs` and `brs_render_brass_section`.
+priv fn brs_chairs() -> [BrsChair; 4] {
+    [
+        // Four lightly leveled H+N+T v4 chairs with idiomatic playable bounds and decorrelated vibrato.
+        BrsChair { id: 0u32, detune_c: -3.2, lag_s: 0.000, jitter_s: 0.004, vel_scale: 0.96, pan: -0.58, gain: 0.46, lo_midi: 54.0, hi_midi: 84.0, play_lo: 52u8, play_hi: 86u8, vib_hz_delta:  0.14, vib_delay_delta_ms: -20 },
+        BrsChair { id: 1u32, detune_c:  5.0, lag_s: 0.005, jitter_s: 0.005, vel_scale: 0.88, pan:  0.54, gain: 0.43, lo_midi: 50.0, hi_midi: 78.0, play_lo: 49u8, play_hi: 80u8, vib_hz_delta: -0.16, vib_delay_delta_ms:  30 },
+        BrsChair { id: 2u32, detune_c: -4.8, lag_s: 0.008, jitter_s: 0.005, vel_scale: 0.90, pan: -0.22, gain: 0.45, lo_midi: 44.0, hi_midi: 72.0, play_lo: 44u8, play_hi: 74u8, vib_hz_delta:  0.09, vib_delay_delta_ms:  45 },
+        BrsChair { id: 3u32, detune_c:  2.6, lag_s: 0.010, jitter_s: 0.004, vel_scale: 0.92, pan:  0.26, gain: 0.45, lo_midi: 36.0, hi_midi: 66.0, play_lo: 34u8, play_hi: 70u8, vib_hz_delta: -0.18, vib_delay_delta_ms: -35 },
+    ]
+}
+
+priv fn brs_chair_engine(ch: BrsChair, dry: bool) -> Engine {
+    let patch = brs_chair_patch(ch)
+    if dry { patch.chain = cat_strip_reverb(patch.chain) }
+    Engine.new(move patch)
+}
+
+priv fn brs_has_compat_param(descs: [ParamDesc], want: ParamDesc) -> bool {
+    let pid = want.id()
+    for i in 0..descs.len() {
+        let d = descs[i]
+        if d.id() == pid {
+            return d.is_automatable()
+                && d.scale == want.scale
+                && d.lo == want.lo
+                && d.hi == want.hi
+                && d.apply == want.apply
+        }
+    }
+    false
+}
+
+/// Returns the automatable parameter descriptors shared with identical scale, range, and apply
+/// mode across all 4 `brass_section` chairs, derived from the same `brs_chair_engine` factory
+/// used by `brs_render_brass_section`.
+priv fn brs_param_descs(dry: bool) -> Vec<ParamDesc> {
+    let chairs = brs_chairs()
+    let e0 = brs_chair_engine(chairs[0], dry)
+    let e1 = brs_chair_engine(chairs[1], dry)
+    let e2 = brs_chair_engine(chairs[2], dry)
+    let e3 = brs_chair_engine(chairs[3], dry)
+    let v0 = e0.params_view()
+    let v1 = e1.params_view()
+    let v2 = e2.params_view()
+    let v3 = e3.params_view()
+    let out: Vec<ParamDesc> = []
+    for i in 0..v0.len() {
+        let d = v0[i]
+        if !d.is_automatable() { continue }
+        if brs_has_compat_param(v1, d) && brs_has_compat_param(v2, d) && brs_has_compat_param(v3, d) {
+            out.push(d.clone())
+        }
+    }
+    out
+}
+
+/// Renders the 4-player stereo `brass_section` ensemble (trumpet, alto sax, tenor sax, trombone).
+priv fn brs_render_brass_section(
+    tl: Timeline,
+    dur_s: f64,
+    spec: CatalogRenderSpec,
+    cents: f64,
+) -> AudioBuffer fails { SoundError } {
+    let clean_dur = if std.f64.is_finite(dur_s) && dur_s > 0.0 { dur_s } else { 0.0 }
+    let chairs = brs_chairs()
+    let mask = brs_voicing(tl)
+    let mix: Vec<f32> = []
+    for k in 0..4 {
+        let ch = chairs[k]
+        let eng = brs_chair_engine(ch, spec.dry)
+        // Note: `Poly` clamps A4 tuning to 400-480 Hz (~-165/+151 cents), so extremes fold together.
+        let tc = clamp_f64(cents + ch.detune_c, -220.0, 220.0)
+        eng.set_tuning_hz((440.0 * std.f64.pow(2.0, tc / 1200.0)).to_f32())
+        let cseed = hash_event_seed(spec.seed ^ BRS_SALT, 7u32, ch.id + 1u32)
+        let ctl = brs_chair_timeline(tl, mask.view_of(), ch, spec.seed, spec.rate)
+        let buf = cat_bounce(move eng, ctl, clean_dur, spec.rate, cseed, spec.bpm)?
+        if mix.is_empty() {
+            mix = Vec.filled(buf.samples.len(), 0.0)
+        }
+        // Equal-power stereo balance preserving mono compatibility (corr >= 0.35).
+        let ang = (ch.pan + 1.0) * 0.25 * std.f32.PI
+        let gl = std.f32.cos(ang) * ch.gain * 1.75
+        let gr = std.f32.sin(ang) * ch.gain * 1.75
+        let mn = mix.len()
+        brs_sum_chair(mut mix.items.slice_mut(0, mn), buf.samples.view_of(), gl, gr, ch.gain * 0.35)
+    }
+    let sr = spec.rate.hz_u32()
+    brs_finalize_mix(mut mix, sr)
+    AudioBuffer { sample_rate: sr, samples: mix }
+}
+
+test "synth.brass_section: shared param descriptors match all 4 chairs in dry and wet modes" {
+    let chairs = brs_chairs()
+    for dry in [false, true] {
+        let shared = brs_param_descs(dry)
+        assert !shared.is_empty()
+        for k in 0..4 {
+            let eng = brs_chair_engine(chairs[k], dry)
+            let view = eng.params_view()
+            for i in 0..shared.len() {
+                assert shared[i].is_automatable()
+                assert brs_has_compat_param(view, shared[i])
+            }
+        }
+    }
+}

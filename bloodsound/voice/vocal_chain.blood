@@ -1,0 +1,724 @@
+/// Pure-Blood vocal cleaning chain, presets, peak compressor, `Institute Soft` sibilance pass,
+/// `Narrator` / `WarmNarrator` contour-EQ & phrase rider, and BS.1770-4 mono/dual-mono loudness
+/// (`namespace sounds`, `caps: []`).
+namespace bloodsound
+
+/// Reference dual-mono integrated loudness (LUFS) measured on a reference spoken-word take.
+/// `clean_voice` trims active dynamics/tone inputs to this level (clamped to `+/-24 dB`) before the chain.
+priv const VC_REF_LUFS: f32 = -21.02
+priv const VC_STEREO_OFFSET_LU: f32 = 3.0103
+priv const VC_INV_SQRT2: f32 = 0.70710678
+priv const VC_MAX_GAIN_DB: f32 = 24.0
+priv const VC_MIN_RATE: u32 = 16000u32
+priv const VC_MAX_RATE: u32 = 192000u32
+priv const VC_NATIVE_LO: u32 = 44100u32
+priv const VC_NATIVE_HI: u32 = 96000u32
+/// Compressor follower factor: `TAU` for 2*pi host time constants, `1.0` for textbook.
+priv const VC_COMP_TC_SCALE: f64 = 6.283185307179586
+
+priv const VC_NARR_HZ: [f64; 15] = [
+    0.0, 95.0, 210.0, 355.0, 650.0, 1200.0, 2000.0, 2850.0,
+    3650.0, 4300.0, 5400.0, 7000.0, 10500.0, 16500.0, 24000.0,
+]
+priv const VC_NARR_DB: [f64; 15] = [
+    -3.0, -1.7, -0.35, -0.95, -0.25, 0.65, 1.35, 0.85,
+    -0.25, -0.65, 0.2, 0.5, 0.8, 0.2, 0.0,
+]
+priv const VC_WARM_HZ: [f64; 14] = [
+    0.0, 95.0, 155.0, 235.0, 335.0, 515.0, 850.0,
+    1650.0, 2550.0, 4200.0, 6500.0, 9500.0, 13500.0, 24000.0,
+]
+priv const VC_WARM_DB: [f64; 14] = [
+    0.0, 0.0, 0.85, 1.75, 1.35, 0.55, 0.0,
+    -0.6, -1.25, -1.5, -0.95, -0.35, 0.0, 0.0,
+]
+
+/// Hard-knee peak-follower vocal compressor settings. Off (bit-identical) at `ratio <= 1.0`.
+@derive(Copy, Eq, Show)
+pub struct VoiceCompSpec { pub threshold_db: f32 = -18.0, pub ratio: f32 = 3.0, pub attack_ms: f32 = 8.0, pub release_ms: f32 = 80.0 }
+
+/// Post-chain zero-phase sibilance softener (`Institute Soft`). Off at `max_cut_db <= 0.0`.
+@derive(Copy, Eq, Show)
+pub struct SoftPassSpec { pub split_hz: f32 = 2850.0, pub max_cut_db: f32 = 0.0 }
+
+/// Static-gain loudness normalization settings (no limiter). Off at `target_lufs >= 0.0`.
+/// Defaults to duplicated-stereo (dual-mono) BS.1770-4 metering (`single_channel = false`).
+@derive(Copy, Eq, Show)
+pub struct VoiceLoudness { pub target_lufs: f32 = -16.1, pub ceiling_dbtp: f32 = -1.5, pub single_channel: bool = false }
+
+/// Optional narrator contour-EQ, phrase rider, proximity control, and soft-knee leveling.
+@derive(Copy, Eq, Show)
+pub enum VoiceTone { Flat, Narrator, WarmNarrator }
+
+/// Built-in vocal cleaning presets.
+@derive(Copy, Eq, Show)
+pub enum CleanPreset { Raw, Institute, InstituteSoft, Narrator, WarmNarrator, SingingClean, RoomRescue, Percussive }
+
+/// Full offline vocal-cleaning recipe (exceeds 64 B, so intentionally not `Copy`).
+@derive(Eq, Show)
+pub struct VocalChainSpec {
+    pub rumble_hz: f32 = 0.0, pub dehum: DehumSpec = DehumSpec {}, pub deplosive: DeplosiveSpec = DeplosiveSpec {},
+    pub denoise: DenoiseSpec = DenoiseSpec {}, pub dereverb: DereverbSpec = DereverbSpec {},
+    pub breath: BreathSpec = BreathSpec {}, pub declick: DeclickSpec = DeclickSpec {},
+    pub deess: DeessSpec = DeessSpec {}, pub comp: VoiceCompSpec = VoiceCompSpec {},
+    pub soft: SoftPassSpec = SoftPassSpec {}, pub loudness: VoiceLoudness = VoiceLoudness {},
+    pub tone: VoiceTone = .Flat, pub residuals: bool = false,
+}
+
+/// Summary metrics emitted by `clean_voice` (48 B; LUFS values are dual-mono BS.1770-4).
+@derive(Copy, Eq, Show)
+pub struct CleanReport {
+    pub lufs_in: f32, pub lufs_out: f32, pub true_peak_in: f32, pub true_peak_out: f32,
+    pub crest_in_db: f32, pub crest_out_db: f32, pub gain_db: f32, pub click_peak: f32,
+    pub ess_peak: f32, pub clicks: u32, pub breaths: u32, pub soft_max_cut_db: f32 = 0.0,
+}
+
+/// Output of `clean_voice`. `clicks`, `ess`, and `breaths` are empty unless `spec.residuals`.
+pub struct CleanResult { pub audio: AudioBuffer, pub clicks: AudioBuffer, pub ess: AudioBuffer, pub breaths: AudioBuffer, pub report: CleanReport }
+
+/// Parses a `CleanPreset` from its stable `snake_case` name.
+pub fn clean_preset(name: str) -> CleanPreset fails { VoiceError } {
+    if name == "raw" { .Raw }
+    else if name == "institute" { .Institute }
+    else if name == "institute_soft" { .InstituteSoft }
+    else if name == "narrator" { .Narrator }
+    else if name == "warm_narrator" { .WarmNarrator }
+    else if name == "singing_clean" { .SingingClean }
+    else if name == "room_rescue" { .RoomRescue }
+    else if name == "percussive" { .Percussive }
+    else { fail .UnknownPreset }
+}
+
+/// Returns all 8 `CleanPreset` variants in display order.
+pub fn clean_presets_all() -> Vec<CleanPreset> {
+    [.Raw, .Institute, .InstituteSoft, .Narrator, .WarmNarrator, .SingingClean, .RoomRescue, .Percussive]
+}
+
+/// Returns the stable `snake_case` identifier of `p`.
+pub fn CleanPreset.name(p: CleanPreset) -> str {
+    match p {
+        .Raw => "raw"
+        .Institute => "institute"
+        .InstituteSoft => "institute_soft"
+        .Narrator => "narrator"
+        .WarmNarrator => "warm_narrator"
+        .SingingClean => "singing_clean"
+        .RoomRescue => "room_rescue"
+        .Percussive => "percussive"
+    }
+}
+
+/// Returns the short UI display label of `p`.
+pub fn CleanPreset.label(p: CleanPreset) -> str {
+    match p {
+        .Raw => "Untouched"
+        .Institute => "Institute"
+        .InstituteSoft => "Institute Soft"
+        .Narrator => "Narrator"
+        .WarmNarrator => "Warm narrator"
+        .SingingClean => "Singing"
+        .RoomRescue => "Room rescue"
+        .Percussive => "Percussive"
+    }
+}
+
+/// Returns a short plain-English description of `p`.
+pub fn CleanPreset.blurb(p: CleanPreset) -> str {
+    match p {
+        .Raw => "Original recording with no processing or gain change."
+        .Institute => "Clean spoken-word stack: denoise, breath, de-click, de-ess, and gentle leveling."
+        .InstituteSoft => "Institute plus a soft pass that tames sharp sustained sibilance."
+        .Narrator => "Repaired voice with contour EQ, phrase rider, and proximity control."
+        .WarmNarrator => "Narrator with fuller low-mids and a smoother upper-mid presence."
+        .SingingClean => "Lighter repair that keeps natural breaths, dynamics, and air."
+        .RoomRescue => "Heavier cleanup with hum notches, plosive control, and late-reverb reduction."
+        .Percussive => "Rumble trim and loudness only, keeping beatbox and tap transients intact."
+    }
+}
+
+/// Builds the `VocalChainSpec` for `p`.
+pub fn CleanPreset.spec(p: CleanPreset) -> VocalChainSpec {
+    let off_dn = DenoiseSpec { reduction_db: 0.0 }
+    let off_br = BreathSpec { gain_db: 0.0, sensitivity: 0.0 }
+    let off_dc = DeclickSpec { sensitivity: 0.0 }
+    let off_de = DeessSpec { max_cut_db: 0.0 }
+    let off_cp = VoiceCompSpec { ratio: 1.0 }
+    match p {
+        .Raw => VocalChainSpec {
+            denoise: off_dn, breath: off_br, declick: off_dc, deess: off_de, comp: off_cp,
+            loudness: VoiceLoudness { target_lufs: 0.0 },
+        }
+        .Institute => VocalChainSpec {
+            breath: BreathSpec { gain_db: -18.0, sensitivity: 50.0, mode: .Target },
+            deess: DeessSpec { threshold_db: -9.0, cutoff_hz: 6000.0, shaping_pct: 45.0, max_cut_db: 10.0, mode: .Classic },
+        }
+        .InstituteSoft => VocalChainSpec {
+            breath: BreathSpec { gain_db: -18.0, sensitivity: 50.0, mode: .Target },
+            deess: DeessSpec { threshold_db: -9.0, cutoff_hz: 6000.0, shaping_pct: 45.0, max_cut_db: 10.0, mode: .Classic },
+            soft: SoftPassSpec { split_hz: 2850.0, max_cut_db: 6.5 },
+        }
+        .Narrator => VocalChainSpec {
+            rumble_hz: 54.0,
+            denoise: off_dn,
+            breath: off_br,
+            declick: DeclickSpec { sensitivity: 3.6 },
+            deess: DeessSpec { threshold_db: -16.2, cutoff_hz: 3485.6, shaping_pct: 50.0, max_cut_db: 10.0, mode: .Spectral },
+            comp: off_cp,
+            tone: .Narrator,
+        }
+        .WarmNarrator => VocalChainSpec {
+            rumble_hz: 54.0,
+            denoise: off_dn,
+            breath: off_br,
+            declick: DeclickSpec { sensitivity: 3.6 },
+            deess: DeessSpec { threshold_db: -16.2, cutoff_hz: 3485.6, shaping_pct: 50.0, max_cut_db: 10.0, mode: .Spectral },
+            comp: off_cp,
+            tone: .WarmNarrator,
+        }
+        .SingingClean => VocalChainSpec {
+            rumble_hz: 70.0,
+            denoise: DenoiseSpec { reduction_db: 5.0 },
+            breath: BreathSpec { gain_db: -8.0, sensitivity: 40.0 },
+            declick: DeclickSpec { sensitivity: 4.0 },
+            deess: DeessSpec { threshold_db: -10.5, cutoff_hz: 6000.0, shaping_pct: 35.0, max_cut_db: 8.0, mode: .Spectral },
+            comp: VoiceCompSpec { threshold_db: -20.0, ratio: 2.0, attack_ms: 12.0, release_ms: 140.0 },
+        }
+        .RoomRescue => VocalChainSpec {
+            rumble_hz: 65.0,
+            dehum: DehumSpec { base_hz: 60.0, harmonics: 6u32, q: 30.0 },
+            deplosive: DeplosiveSpec { sensitivity: 5.0, cutoff_hz: 140.0, max_cut_db: 10.0 },
+            denoise: DenoiseSpec { reduction_db: 10.0 },
+            dereverb: DereverbSpec { reduction_db: 7.0, tail_ms: 200.0 },
+            breath: BreathSpec { gain_db: -14.0, sensitivity: 45.0 },
+            declick: DeclickSpec { sensitivity: 5.0 },
+            deess: DeessSpec { threshold_db: -13.5, cutoff_hz: 6000.0, shaping_pct: 40.0, max_cut_db: 10.0, mode: .Spectral },
+            comp: VoiceCompSpec { threshold_db: -18.0, ratio: 2.5, attack_ms: 10.0, release_ms: 100.0 },
+        }
+        .Percussive => VocalChainSpec {
+            rumble_hz: 30.0,
+            denoise: off_dn, breath: off_br, declick: off_dc, deess: off_de, comp: off_cp,
+        }
+    }
+}
+
+// ── Loudness & helpers ──────────────────────────────────────────────────────
+
+/// Converts a true 1-channel BS.1770-4 LUFS reading to its duplicated-stereo equivalent.
+@inline
+@budget(max_heap_allocs: 0)
+pub fn stereo_equiv(lufs: f32) -> f32 {
+    lufs + VC_STEREO_OFFSET_LU
+}
+
+/// True 1-channel ITU-R BS.1770-4 loudness: scales by `1/sqrt(2)`, duplicates to L+R so the
+/// `-70 LUFS` gate stays exact, restores `+3.0103 dB` to `true_peak_dbtp`, and counts clipped
+/// samples on the unscaled mono signal.
+pub fn mono_lufs(x: [f32], sr: SampleRate) -> LufsStats {
+    let n = x.len()
+    if n == 0 {
+        return LufsStats { integrated_lufs: -120.0, max_momentary_lufs: -120.0, lra_lu: 0.0, true_peak_dbtp: -120.0, clipped_samples: 0 }
+    }
+    let st: Vec<f32> = Vec.filled(n * 2, 0.0)
+    let clipped: u64 = 0
+    for i in 0..n {
+        let v = x[i]
+        if v.abs() >= 1.0 { clipped += 1 }
+        let s = v * VC_INV_SQRT2
+        st[i * 2] = s; st[i * 2 + 1] = s
+    }
+    let m = measure_lufs(st.view_of(), sr.hz_u32())
+    let tp = if m.true_peak_dbtp <= -119.0 { m.true_peak_dbtp } else { m.true_peak_dbtp + VC_STEREO_OFFSET_LU }
+    LufsStats { integrated_lufs: m.integrated_lufs, max_momentary_lufs: m.max_momentary_lufs, lra_lu: m.lra_lu, true_peak_dbtp: tp, clipped_samples: clipped }
+}
+
+/// Duplicated-stereo (dual-mono) ITU-R BS.1770-4 loudness, matching `measure_lufs` on L+R
+/// `AudioBuffer`s and `ffmpeg ebur128=dualmono=true`.
+pub fn dual_mono_lufs(x: [f32], sr: SampleRate) -> LufsStats {
+    let n = x.len()
+    if n == 0 {
+        return LufsStats { integrated_lufs: -120.0, max_momentary_lufs: -120.0, lra_lu: 0.0, true_peak_dbtp: -120.0, clipped_samples: 0 }
+    }
+    let st: Vec<f32> = Vec.filled(n * 2, 0.0)
+    for i in 0..n { let v = x[i]; st[i * 2] = v; st[i * 2 + 1] = v }
+    measure_lufs(st.view_of(), sr.hz_u32())
+}
+
+@budget(max_heap_allocs: 0)
+priv fn vc_scale_inplace(mut x: Vec<f32>, gain: f32) {
+    for i in 0..x.len() { x[i] = x[i] * gain }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn vc_mul_inplace(mut x: Vec<f32>, g: [f32]) {
+    for i in 0..x.len() { x[i] = x[i] * g[i] }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn vc_crest_db(x: [f32]) -> f32 {
+    if x.len() == 0 { return 0.0 }
+    let pk: f64 = 0.0; let acc: f64 = 0.0
+    for i in 0..x.len() {
+        let v = x[i].to_f64(); let a = v.abs()
+        if a > pk { pk = a }
+        acc += v * v
+    }
+    let rms = std.f64.sqrt(acc / x.len().to_f64())
+    if rms <= 1.0e-12 || pk <= 1.0e-12 { 0.0 } else { (20.0 * std.f64.log10(pk / rms)).to_f32() }
+}
+
+priv fn vc_normalize_with_gain(x: [f32], sr: SampleRate, spec: VoiceLoudness) -> (Vec<f32>, f32) {
+    if x.len() == 0 || spec.target_lufs >= 0.0 { return (vs_copy_f32(x), 0.0) }
+    let stats = if spec.single_channel { mono_lufs(x, sr) } else { dual_mono_lufs(x, sr) }
+    if stats.integrated_lufs <= -100.0 { return (vs_copy_f32(x), 0.0) }
+    let want = clamp_f32(spec.target_lufs - stats.integrated_lufs, -60.0, VC_MAX_GAIN_DB)
+    let head = spec.ceiling_dbtp - stats.true_peak_dbtp
+    let g_db = if head < want { head } else { want }
+    let out = vs_copy_f32(x)
+    vc_scale_inplace(mut out, db_to_lin(g_db))
+    (out, g_db)
+}
+
+/// Applies one static gain (capped at `+24 dB`, clamped so `true_peak_dbtp <= ceiling_dbtp`,
+/// no limiter). Returns a bit-identical copy when `target_lufs >= 0.0`.
+pub fn normalize_voice(x: [f32], sr: SampleRate, spec: VoiceLoudness) -> Vec<f32> {
+    let (out, _) = vc_normalize_with_gain(x, sr, spec)
+    out
+}
+
+// ── Compressor (§3.6) ───────────────────────────────────────────────────────
+
+@budget(max_heap_allocs: 0)
+priv fn vc_comp_kernel(x: [f32], mut out: Vec<f32>, th: f64, slope: f64, att_c: f64, rel_c: f64) {
+    let env: f64 = 0.0
+    for i in 0..x.len() {
+        let s = x[i].to_f64()
+        let a = s.abs()
+        let c = if a > env { att_c } else { rel_c }
+        env = a + c * (env - a)
+        let g = if env > th { std.f64.pow(env / th, slope) } else { 1.0 }
+        out[i] = (s * g).to_f32()
+    }
+}
+
+/// Hard-knee peak-follower vocal compressor (`gain = (env / th)^(1/ratio - 1)` above threshold).
+/// Returns a bit-identical copy when `spec.ratio <= 1.0`.
+pub fn voice_compress(x: [f32], sr: SampleRate, spec: VoiceCompSpec) -> Vec<f32> {
+    if x.len() == 0 || spec.ratio <= 1.0 { return vs_copy_f32(x) }
+    let fs = sr.hz()
+    let th = std.f64.pow(10.0, spec.threshold_db.to_f64() / 20.0)
+    let slope = 1.0 / spec.ratio.to_f64() - 1.0
+    let att_ms = if spec.attack_ms < 0.05 { 0.05 } else { spec.attack_ms.to_f64() }
+    let rel_ms = if spec.release_ms < 0.5 { 0.5 } else { spec.release_ms.to_f64() }
+    let att_c = std.f64.exp(-VC_COMP_TC_SCALE * 1000.0 / (fs * att_ms))
+    let rel_c = std.f64.exp(-VC_COMP_TC_SCALE * 1000.0 / (fs * rel_ms))
+    let out: Vec<f32> = Vec.filled(x.len(), 0.0)
+    vc_comp_kernel(x, mut out, th, slope, att_c, rel_c)
+    out
+}
+
+// ── Soft pass (`Institute Soft`, §3.7) ──────────────────────────────────────
+
+@budget(max_heap_allocs: 0)
+priv fn vc_apply_upper_cut(x: [f32], upper: [f32], gain: [f32], mut out: Vec<f32>) {
+    for i in 0..x.len() { out[i] = x[i] + (gain[i] - 1.0) * upper[i] }
+}
+
+priv fn vc_soften_lim(x: [f32], sr: SampleRate, spec: SoftPassSpec, nyq_hz: f32) -> (Vec<f32>, f32) {
+    let n = x.len()
+    if n == 0 || spec.max_cut_db <= 0.0 { return (vs_copy_f32(x), 0.0) }
+    let sr_hz = sr.hz()
+    let cap = clamp_f32(nyq_hz * 0.92, 0.0, (0.46 * sr_hz).to_f32())
+    let hiss_hi = if 11500.0 < cap { 11500.0 } else { cap }
+    if hiss_hi <= 3800.0 || spec.split_hz >= cap { return (vs_copy_f32(x), 0.0) }
+    let hop = std.num.max(1u64, std.f64.round(0.005 * sr_hz).to_u64())
+
+    let body_sig = filtfilt_bp(x, sr, 155.0, 3000.0, 4u32)
+    let hiss_sig = filtfilt_bp(x, sr, 3400.0, hiss_hi, 4u32)
+    let body = block_rms_db(body_sig.view_of(), hop, 1.6)
+    let hiss = block_rms_db(hiss_sig.view_of(), hop, 1.6)
+    let nb = body.len()
+    if nb == 0 { return (vs_copy_f32(x), 0.0) }
+
+    let max_b: f32 = -120.0
+    for i in 0..nb { if body[i] > max_b { max_b = body[i] } }
+    let act: Vec<f32> = []
+    for i in 0..nb { if body[i] > max_b - 27.0 { act.push(body[i]) } }
+    let ref_db = if act.len() > 0 { percentile_f32(act.view_of(), 87.0) } else { max_b }
+
+    let dom: Vec<f32> = Vec.filled(nb, 0.0)
+    for i in 0..nb {
+        dom[i] = smooth_gate(hiss[i] - body[i], -2.0, 5.0)
+            * smooth_gate(hiss[i], ref_db - 24.0, ref_db - 14.0)
+    }
+    let dom_sm = gaussian_1d(dom.view_of(), 3.5)
+    let amount: Vec<f32> = Vec.filled(nb, 0.0)
+    for i in 0..nb {
+        let sus = smooth_gate(dom_sm[i], 0.36, 0.79)
+        amount[i] = clamp_f32(hiss[i] - ref_db + 16.0, 0.0, spec.max_cut_db) * dom[i] * sus
+    }
+    let held = max_filter_1d(amount.view_of(), 7)
+    let cuts = gaussian_1d(held.view_of(), 2.3)
+    let max_cut: f32 = 0.0
+    let neg: Vec<f32> = Vec.filled(nb, 0.0)
+    for i in 0..nb {
+        if cuts[i] > max_cut { max_cut = cuts[i] }
+        neg[i] = -cuts[i]
+    }
+    let gain = interp_gain_db(neg.view_of(), hop, n)
+    let upper = filtfilt_hp(x, sr, spec.split_hz, 4u32)
+    let out: Vec<f32> = Vec.filled(n, 0.0)
+    vc_apply_upper_cut(x, upper.view_of(), gain.view_of(), mut out)
+    (out, max_cut)
+}
+
+/// Runs the zero-phase `Institute Soft` sibilance pass and returns `(audio, max_cut_db)`.
+pub fn soften_sibilance_report(x: [f32], sr: SampleRate, spec: SoftPassSpec) -> (Vec<f32>, f32) {
+    vc_soften_lim(x, sr, spec, sr.hz_f32() * 0.5)
+}
+
+/// Runs the zero-phase `Institute Soft` sibilance pass. Bit-identical when `max_cut_db <= 0.0`.
+pub fn soften_sibilance(x: [f32], sr: SampleRate, spec: SoftPassSpec) -> Vec<f32> {
+    let (out, _) = vc_soften_lim(x, sr, spec, sr.hz_f32() * 0.5)
+    out
+}
+
+// ── Narrator tones (§3.8) ───────────────────────────────────────────────────
+
+priv fn vc_interp_contour_db(hz: f64, khz: [f64], kdb: [f64]) -> f64 {
+    let m = khz.len()
+    if m == 0 { return 0.0 }
+    if hz <= khz[0] { return kdb[0] }
+    if hz >= khz[m - 1] { return kdb[m - 1] }
+    for i in 0..(m - 1) {
+        let f0 = khz[i]; let f1 = khz[i + 1]
+        if hz <= f1 {
+            let t = (hz - f0) / (f1 - f0)
+            return kdb[i] + (kdb[i + 1] - kdb[i]) * t
+        }
+    }
+    kdb[m - 1]
+}
+
+priv fn vc_contour_seg(seg: [f32], n_fft: u64, hop: u64, bin_gain: [f32]) -> Vec<f32> {
+    let g = stft_forward(seg, n_fft, hop)
+    let bins = g.bins
+    for f in 0..g.frames {
+        let row = f * bins
+        for k in 0..bins {
+            let bg = bin_gain[k]
+            g.re[row + k] = g.re[row + k] * bg
+            g.im[row + k] = g.im[row + k] * bg
+        }
+    }
+    stft_inverse(g)
+}
+
+/// Zero-phase, 0-sample-lag contour EQ via segmented 4096-point STFT (at 48 kHz).
+priv fn vc_apply_contour(x: [f32], sr: SampleRate, khz: [f64], kdb: [f64]) -> Vec<f32> {
+    let sr_hz = sr.hz()
+    let n_fft = fft_next_pow2((0.080 * sr_hz).to_u64())
+    let hop = n_fft / 4
+    let bins = n_fft / 2 + 1
+    let bin_hz = sr_hz / n_fft.to_f64()
+    let bg: Vec<f32> = Vec.filled(bins, 1.0)
+    for k in 0..bins {
+        bg[k] = db_to_lin(vc_interp_contour_db(k.to_f64() * bin_hz, khz, kdb).to_f32())
+    }
+    let bg_v = bg.view_of()
+    vx_run_segmented(x.len(), sr_hz, { a, b => vc_contour_seg(x[a..b], n_fft, hop, bg_v) })
+}
+
+priv fn vc_narrator_tone_lim(x: [f32], sr: SampleRate, tone: VoiceTone, nyq_hz: f32) -> Vec<f32> {
+    let n = x.len()
+    if n == 0 || tone == .Flat { return vs_copy_f32(x) }
+    let sr_hz = sr.hz()
+    let hop5 = std.num.max(1u64, std.f64.round(0.005 * sr_hz).to_u64())
+    let y = vc_apply_contour(x, sr, VC_NARR_HZ, VC_NARR_DB)
+
+    // 1. Phrase rider (145..3200 Hz, 82 ms sigma = 16.4 blocks).
+    let det_hi = clamp_f32(3200.0, 500.0, (0.44 * sr_hz).to_f32())
+    let det = filtfilt_bp(y.view_of(), sr, 145.0, det_hi, 2u32)
+    let body = block_rms_db(det.view_of(), hop5, 16.4)
+    let nb = body.len()
+    let mid = percentile_f32(body.view_of(), 82.0)
+    let rides_raw: Vec<f32> = Vec.filled(nb, 0.0)
+    for i in 0..nb {
+        rides_raw[i] = clamp_f32((mid - body[i]) * 0.56, -3.0, 2.8)
+            * smooth_gate(body[i], mid - 22.0, mid - 9.0)
+    }
+    let rides = gaussian_1d(rides_raw.view_of(), 24.0)
+    let ride_g = interp_gain_db(rides.view_of(), hop5, n)
+    vc_mul_inplace(mut y, ride_g.view_of())
+
+    // 2. Proximity control (< 178 Hz, up to -2.8 dB).
+    let low = filtfilt_lp(y.view_of(), sr, 178.0, 2u32)
+    let low_db = block_rms_db(low.view_of(), hop5, 17.2)
+    let prox_db: Vec<f32> = Vec.filled(nb, 0.0)
+    for i in 0..nb {
+        let ex = smooth_gate(low_db[i] - body[i] - rides[i], 6.0, 18.0)
+            * smooth_gate(body[i], mid - 20.0, mid - 8.0)
+        prox_db[i] = -2.8 * ex
+    }
+    let prox_g = interp_gain_db(prox_db.view_of(), hop5, n)
+    for i in 0..n { y[i] = y[i] + low[i] * (prox_g[i] - 1.0) }
+
+    // 3. Soft-knee compressor (logaddexp, max 4.0 dB GR).
+    let key = block_rms_db(y.view_of(), hop5, 2.2)
+    let th = percentile_f32(key.view_of(), 87.0) - 2.0
+    let gr_raw: Vec<f32> = Vec.filled(nb, 0.0)
+    for i in 0..nb {
+        let g = 0.43 * vx_softplus(key[i] - th, 1.6)
+        gr_raw[i] = if g > 4.0 { 4.0 } else { g }
+    }
+    let gr = max_filter_1d(gr_raw.view_of(), 5)
+    for i in 1..nb {
+        let dec = gr[i - 1] * 0.967
+        if dec > gr[i] { gr[i] = dec }
+    }
+    let gr_sm = gaussian_1d(gr.view_of(), 2.0)
+    let neg_gr: Vec<f32> = Vec.filled(nb, 0.0)
+    for i in 0..nb { neg_gr[i] = -gr_sm[i] }
+    let comp_g = interp_gain_db(neg_gr.view_of(), hop5, n)
+    vc_mul_inplace(mut y, comp_g.view_of())
+
+    // 4. Tame residual upper-band sibilance bursts after EQ and gain riding, before warm contour.
+    let tamed = ve_tame_esses(y.view_of(), sr, nyq_hz)
+    if tone == .WarmNarrator {
+        vc_apply_contour(tamed.view_of(), sr, VC_WARM_HZ, VC_WARM_DB)
+    } else {
+        tamed
+    }
+}
+
+/// Applies `Narrator` (contour EQ, phrase rider, proximity cut, soft-knee compressor, sibilance
+/// tamer) or `WarmNarrator` (adds the warm low-mid/upper-mid contour). Bit-identical for `.Flat`.
+pub fn narrator_tone(x: [f32], sr: SampleRate, tone: VoiceTone) -> Vec<f32> {
+    vc_narrator_tone_lim(x, sr, tone, sr.hz_f32() * 0.5)
+}
+
+// ── Full chain (`clean_voice`) ──────────────────────────────────────────────
+
+priv fn vc_is_all_off(s: VocalChainSpec) -> bool {
+    s.rumble_hz <= 0.0 && (s.dehum.base_hz <= 0.0 || s.dehum.harmonics == 0u32)
+        && (s.deplosive.sensitivity <= 0.0 || s.deplosive.max_cut_db <= 0.0)
+        && s.denoise.reduction_db <= 0.0 && s.dereverb.reduction_db <= 0.0
+        && (s.breath.gain_db >= 0.0 || s.breath.sensitivity <= 0.0)
+        && (s.declick.sensitivity <= 0.0 || s.declick.max_repair_pct <= 0.0)
+        && s.deess.max_cut_db <= 0.0 && s.comp.ratio <= 1.0
+        && s.soft.max_cut_db <= 0.0 && s.tone == .Flat && s.loudness.target_lufs >= 0.0
+}
+
+priv fn vc_diff_peak(before: [f32], after: [f32]) -> f32 {
+    let pk: f32 = 0.0
+    for i in 0..before.len() {
+        let d = (before[i] - after[i]).abs()
+        if d > pk { pk = d }
+    }
+    pk
+}
+
+priv fn vc_diff_buf(sr_u32: u32, before: [f32], after: [f32]) -> AudioBuffer {
+    let d: Vec<f32> = Vec.filled(before.len(), 0.0)
+    for i in 0..before.len() { d[i] = before[i] - after[i] }
+    buf_from_mono(sr_u32, d.view_of())
+}
+
+/// Runs the full offline pure-Blood vocal cleaning chain on `take`.
+/// Validates length (`0.25..=900 s`), sample rate (`16..=192 kHz`), and signal level (`>= -60 LUFS`).
+/// Rates outside `44.1..=96 kHz` are resampled to `SampleRate.studio()` while skipping bands
+/// above the original Nyquist. When compression (`ratio > 1.0`), de-essing (`max_cut_db > 0.0`),
+/// or a non-`.Flat` tone is enabled, the input is pre-trimmed to `-21.02 LUFS` dual-mono
+/// (clamped to `+/-24 dB`) before processing so thresholded stages hit a consistent level.
+pub fn clean_voice(take: AudioBuffer, spec: VocalChainSpec) -> CleanResult fails { VoiceError } {
+    let in_frames = take.frames()
+    if in_frames == 0 { fail .Empty }
+    let in_sr = take.sample_rate
+    if in_sr < VC_MIN_RATE || in_sr > VC_MAX_RATE { fail .BadRate }
+    let dur_s = in_frames.to_f64() / in_sr.to_f64()
+    if dur_s < 0.25 { fail .TooShort }
+    if dur_s > 900.0 { fail .TooLong }
+
+    let orig_nyq = in_sr.to_f32() * 0.5
+    let mono_in = voice_mono_input(take)
+    let (work_sr, x0) = if in_sr < VC_NATIVE_LO || in_sr > VC_NATIVE_HI {
+        let target = SampleRate.studio()
+        let rs = resample_buffer(buf_from_mono(in_sr, mono_in.view_of()), target)
+        (target, channel_from_buf(rs, 0))
+    } else {
+        let sr_ok = SampleRate.from_hz(in_sr) catch { RateError { .. } => SampleRate.studio() }
+        (sr_ok, mono_in)
+    }
+    let out_sr = work_sr.hz_u32()
+    let st_in = dual_mono_lufs(x0.view_of(), work_sr)
+    if st_in.integrated_lufs < -60.0 { fail .NoSignal }
+    let crest_in = vc_crest_db(x0.view_of())
+    let empty_buf = AudioBuffer.silent(out_sr, 0)
+
+    if vc_is_all_off(spec) {
+        return CleanResult {
+            audio: buf_from_mono(out_sr, x0.view_of()),
+            clicks: AudioBuffer.silent(out_sr, 0),
+            ess: AudioBuffer.silent(out_sr, 0),
+            breaths: empty_buf,
+            report: CleanReport {
+                lufs_in: st_in.integrated_lufs, lufs_out: st_in.integrated_lufs,
+                true_peak_in: st_in.true_peak_dbtp, true_peak_out: st_in.true_peak_dbtp,
+                crest_in_db: crest_in, crest_out_db: crest_in,
+                gain_db: 0.0, click_peak: 0.0, ess_peak: 0.0, clicks: 0u32, breaths: 0u32,
+                soft_max_cut_db: 0.0,
+            },
+        }
+    }
+
+    let cur = x0
+    let skip_trim = spec.comp.ratio <= 1.0 && spec.deess.max_cut_db <= 0.0 && spec.tone == .Flat
+    let trim_db: f32 = 0.0
+    if !skip_trim {
+        trim_db = clamp_f32(VC_REF_LUFS - st_in.integrated_lufs, -VC_MAX_GAIN_DB, VC_MAX_GAIN_DB)
+        if trim_db.abs() > 1.0e-4 { vc_scale_inplace(mut cur, db_to_lin(trim_db)) }
+    }
+    if spec.rumble_hz > 0.0 { cur = filtfilt_hp(cur.view_of(), work_sr, spec.rumble_hz, 2u32) }
+    cur = voice_dehum(cur.view_of(), work_sr, spec.dehum)
+    cur = voice_deplosive(cur.view_of(), work_sr, spec.deplosive)
+    cur = voice_denoise(cur.view_of(), work_sr, spec.denoise)
+    cur = voice_dereverb(cur.view_of(), work_sr, spec.dereverb)
+
+    let br = breath_control(cur.view_of(), work_sr, spec.breath)
+    let breaths_buf = if spec.residuals { vc_diff_buf(out_sr, cur.view_of(), br.audio.view_of()) }
+        else { AudioBuffer.silent(out_sr, 0) }
+    let n_breaths = br.spans.len().to_u32()
+    cur = br.audio
+
+    let dc = vd_mouth_declick_lim(cur.view_of(), work_sr, spec.declick, orig_nyq)
+    let click_peak = vc_diff_peak(cur.view_of(), dc.audio.view_of())
+    let clicks_buf = if spec.residuals { vc_diff_buf(out_sr, cur.view_of(), dc.audio.view_of()) }
+        else { AudioBuffer.silent(out_sr, 0) }
+    let n_clicks = dc.fixes.len().to_u32()
+    cur = dc.audio
+
+    let de = ve_deess_lim(cur.view_of(), work_sr, spec.deess, orig_nyq)
+    let ess_peak = vc_diff_peak(cur.view_of(), de.view_of())
+    let ess_buf = if spec.residuals { vc_diff_buf(out_sr, cur.view_of(), de.view_of()) }
+        else { empty_buf }
+    cur = de
+
+    cur = voice_compress(cur.view_of(), work_sr, spec.comp)
+    cur = vc_narrator_tone_lim(cur.view_of(), work_sr, spec.tone, orig_nyq)
+    let (soft_y, soft_max) = vc_soften_lim(cur.view_of(), work_sr, spec.soft, orig_nyq)
+    let (norm_y, norm_db) = vc_normalize_with_gain(soft_y.view_of(), work_sr, spec.loudness)
+
+    let st_out = dual_mono_lufs(norm_y.view_of(), work_sr)
+    let crest_out = vc_crest_db(norm_y.view_of())
+    CleanResult {
+        audio: buf_from_mono(out_sr, norm_y.view_of()),
+        clicks: clicks_buf,
+        ess: ess_buf,
+        breaths: breaths_buf,
+        report: CleanReport {
+            lufs_in: st_in.integrated_lufs, lufs_out: st_out.integrated_lufs,
+            true_peak_in: st_in.true_peak_dbtp, true_peak_out: st_out.true_peak_dbtp,
+            crest_in_db: crest_in, crest_out_db: crest_out,
+            gain_db: trim_db + norm_db,
+            click_peak, ess_peak, clicks: n_clicks, breaths: n_breaths,
+            soft_max_cut_db: soft_max,
+        },
+    }
+}
+
+// ── Tests ───────────────────────────────────────────────────────────────────
+
+test "voice.vocal_chain: mono_lufs on 997 Hz -20 dBFS sine is -23.0 +- 0.1 and 3.01 below dual" {
+    let sr = SampleRate.studio()
+    let fs = sr.hz()
+    let n = sr.frames(2.0)
+    let x: Vec<f32> = Vec.filled(n, 0.0)
+    let amp = 0.1 // -20 dBFS peak
+    for i in 0..n { x[i] = (amp * std.f64.sin(std.f64.TAU * 997.0 * i.to_f64() / fs)).to_f32() }
+    let m = mono_lufs(x.view_of(), sr)
+    let d = dual_mono_lufs(x.view_of(), sr)
+    assert (m.integrated_lufs - (-23.0)).abs() <= 0.1
+    assert ((d.integrated_lufs - m.integrated_lufs) - 3.0103).abs() < 0.02
+    assert (stereo_equiv(m.integrated_lufs) - d.integrated_lufs).abs() < 0.02
+    assert (m.true_peak_dbtp - (-20.0)).abs() < 0.15
+    assert m.clipped_samples == 0
+    x[10] = 1.0; x[20] = -1.2
+    let mc = mono_lufs(x.view_of(), sr)
+    assert mc.clipped_samples == 2
+}
+
+test "voice.vocal_chain: comp, soft, tone, normalize, and Raw preset are bit-identical when off" {
+    let sr = SampleRate.studio()
+    let n = sr.frames(0.4)
+    let x: Vec<f32> = Vec.filled(n, 0.0)
+    let st: u64 = 0xABCDEF01u64
+    for i in 0..n { x[i] = rng_bipolar(mut st) * 0.2 }
+    let c = voice_compress(x.view_of(), sr, VoiceCompSpec { ratio: 1.0 })
+    let s = soften_sibilance(x.view_of(), sr, SoftPassSpec { max_cut_db: 0.0 })
+    let t = narrator_tone(x.view_of(), sr, .Flat)
+    let z = normalize_voice(x.view_of(), sr, VoiceLoudness { target_lufs: 0.0 })
+    let raw_res = clean_voice(buf_from_mono(sr.hz_u32(), x.view_of()), CleanPreset.Raw.spec()) catch { _ => { assert false; return } }
+    for i in 0..n {
+        let xb = std.f32.to_bits(x[i])
+        assert std.f32.to_bits(c[i]) == xb
+        assert std.f32.to_bits(s[i]) == xb
+        assert std.f32.to_bits(t[i]) == xb
+        assert std.f32.to_bits(z[i]) == xb
+        assert std.f32.to_bits(raw_res.audio.samples[i * 2]) == xb
+    }
+}
+
+test "voice.vocal_chain: clean_voice error cases, all 8 presets, and 24/44.1/96 kHz rates" {
+    let sr = SampleRate.studio()
+    let e_empty = try { let _ = clean_voice(AudioBuffer.silent(sr.hz_u32(), 0), VocalChainSpec {})?; false } catch { VoiceError.Empty => true, e => fail e }
+    let e_rate = try { let _ = clean_voice(AudioBuffer.silent(8000u32, 4000), VocalChainSpec {})?; false } catch { VoiceError.BadRate => true, e => fail e }
+    let e_short = try { let _ = clean_voice(AudioBuffer.silent(sr.hz_u32(), sr.frames(0.1)), VocalChainSpec {})?; false } catch { VoiceError.TooShort => true, e => fail e }
+    let e_sig = try { let _ = clean_voice(AudioBuffer.silent(sr.hz_u32(), sr.frames(0.5)), VocalChainSpec {})?; false } catch { VoiceError.NoSignal => true, e => fail e }
+    let e_pre = try { let _ = clean_preset("nope")?; false } catch { VoiceError.UnknownPreset => true, e => fail e }
+    assert e_empty && e_rate && e_short && e_sig && e_pre
+
+    let n = sr.frames(0.6)
+    let x: Vec<f32> = Vec.filled(n, 0.0)
+    let fs = sr.hz()
+    for i in 0..n {
+        let t = i.to_f64() / fs
+        x[i] = (0.18 * std.f64.sin(std.f64.TAU * 180.0 * t)
+            + 0.08 * std.f64.sin(std.f64.TAU * 540.0 * t)).to_f32()
+    }
+    let buf = buf_from_mono(sr.hz_u32(), x.view_of())
+    let all = clean_presets_all()
+    assert all.len() == 8
+    for i in 0..all.len() {
+        let p = all[i]
+        let parsed = clean_preset(p.name()) catch { _ => { assert false; return } }
+        assert parsed == p && p.label().len() > 0 && p.blurb().len() > 0
+        let sp = p.spec()
+        if p == .Institute { sp.residuals = true }
+        let ok = try {
+            let r = clean_voice(buf, sp)?
+            assert r.audio.frames() == n
+            if p == .Institute {
+                assert r.clicks.frames() == n && r.ess.frames() == n && r.breaths.frames() == n
+            } else {
+                assert r.clicks.frames() == 0
+            }
+            true
+        } catch { e => fail e }
+        assert ok
+    }
+
+    // 44.1 kHz and 96 kHz run natively; 24 kHz resamples to studio rate.
+    let rates: [u32; 3] = [44100u32, 96000u32, 24000u32]
+    for ri in 0..3 {
+        let rhz = rates[ri]
+        let rn = (rhz.to_f64() * 0.4).to_u64()
+        let rx: Vec<f32> = Vec.filled(rn, 0.0)
+        for i in 0..rn { rx[i] = (0.18 * std.f64.sin(std.f64.TAU * 220.0 * i.to_f64() / rhz.to_f64())).to_f32() }
+        let ok = try {
+            let r = clean_voice(buf_from_mono(rhz, rx.view_of()), CleanPreset.Institute.spec())?
+            if rhz == 24000u32 { assert r.audio.sample_rate == sr.hz_u32() }
+            else { assert r.audio.sample_rate == rhz && r.audio.frames() == rn }
+            true
+        } catch { e => fail e }
+        assert ok
+    }
+}

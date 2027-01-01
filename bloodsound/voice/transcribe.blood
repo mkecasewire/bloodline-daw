@@ -1,0 +1,755 @@
+/// Voice-to-music transcription: melody segmentation with tuning/drift removal and
+/// Krumhansl-Schmuckler key estimation, plus 3-band log-spectral-flux beatbox/object
+/// transcription, tempo comb + least-squares fitting, downbeat, and swing (`caps: []`).
+namespace bloodsound
+
+priv const VT_TAU: f64 = 6.28318530717958647692
+priv const VT_PHRASE_GAP_S: f64 = 0.35
+priv const VT_KS_MAJ: [f64; 12] = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88]
+priv const VT_KS_MIN: [f64; 12] = [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17]
+
+/// Parameters controlling `transcribe_melody` note segmentation (16 B).
+@derive(Copy, Eq, Show)
+pub struct MelodySpec { pub split_cents: f32 = 80.0, pub min_note_ms: f32 = 80.0, pub dip_db: f32 = 6.0, pub gap_ms: f32 = 40.0 }
+
+/// Parameters controlling `transcribe_beats` and `melody_tempo` (`known_bpm == 0.0` estimates BPM, 16 B).
+@derive(Copy, Eq, Show)
+pub struct BeatSpec { pub known_bpm: f32 = 0.0, pub min_bpm: f32 = 60.0, pub max_bpm: f32 = 180.0, pub min_gap_ms: f32 = 45.0 }
+
+/// Estimated musical key and separation confidence (`best - second_best`).
+@derive(Copy, Eq, Show)
+pub struct KeyGuess { pub key: Key, pub conf: f32 }
+
+@derive(Copy)
+priv struct VtSeg { s: u64, e: u64, cents: f32, level_db: f32, conf: f32 }
+
+@derive(Copy)
+priv struct VtFeat { at_s: f64, s_lo: f64, s_mid: f64, s_hi: f64, cent_hz: f64, decay_ms: f64, rms_db: f32, bursts: u32 }
+
+priv fn vt_pearson_rot(hist: [f64; 12], prof: [f64; 12], root: u64) -> f64 {
+    let mh: f64 = 0.0; let mp: f64 = 0.0
+    for k in 0..12 { mh += hist[(root + k) % 12]; mp += prof[k] }
+    mh /= 12.0; mp /= 12.0
+    let num: f64 = 0.0; let dh: f64 = 0.0; let dp: f64 = 0.0
+    for k in 0..12 { let a = hist[(root + k) % 12] - mh; let b = prof[k] - mp; num += a * b; dh += a * a; dp += b * b }
+    let den = std.f64.sqrt(dh * dp)
+    if den > 1.0e-12 { num / den } else { 0.0 }
+}
+
+/// Estimates key from `notes` via 24-rotation Krumhansl-Schmuckler Pearson correlation on the
+/// duration-times-velocity pitch-class histogram, adding `+0.05` when the last or longest note is
+/// the tonic. Returns `conf = 0.0` when fewer than 3 distinct pitch classes appear.
+pub fn estimate_key(notes: [SungNote]) -> KeyGuess {
+    let hist: [f64; 12] = [0.0; 12]
+    let last_end: f64 = -1.0e18; let last_pc: u64 = 9; let longest_dur: f64 = -1.0; let longest_pc: u64 = 9; let any = false
+    for i in 0..notes.len() {
+        let nt = notes[i]
+        if !std.f64.is_finite(nt.dur_s) || !(nt.dur_s > 0.0) || !std.f32.is_finite(nt.midi) { continue }
+        let m = std.f64.round(nt.midi.to_f64()).to_i64()
+        let pc = (((m % 12) + 12) % 12).to_u64()
+        let vel = if std.f32.is_finite(nt.vel) && nt.vel > 0.0 { nt.vel.to_f64() } else { 0.25 }
+        hist[pc] += nt.dur_s * vel
+        let end_s = (if std.f64.is_finite(nt.at_s) { nt.at_s } else { 0.0 }) + nt.dur_s
+        if !any || end_s >= last_end { last_end = end_s; last_pc = pc }
+        if !any || nt.dur_s > longest_dur { longest_dur = nt.dur_s; longest_pc = pc }
+        any = true
+    }
+    let distinct: u64 = 0
+    for k in 0..12 { if hist[k] > 0.0 { distinct += 1 } }
+    if distinct < 3 { return KeyGuess { key: Key.minor(if any { last_pc.to_u8() } else { 9u8 }), conf: 0.0 } }
+    let best_s: f64 = -1.0e9; let second_s: f64 = -1.0e9; let best_k = Key.minor(9u8)
+    for r in 0..12 {
+        let bonus = if r == last_pc || r == longest_pc { 0.05 } else { 0.0 }
+        let sm = vt_pearson_rot(hist, VT_KS_MAJ, r) + bonus
+        if sm > best_s { second_s = best_s; best_s = sm; best_k = Key.major(r.to_u8()) } else if sm > second_s { second_s = sm }
+        let sn = vt_pearson_rot(hist, VT_KS_MIN, r) + bonus
+        if sn > best_s { second_s = best_s; best_s = sn; best_k = Key.minor(r.to_u8()) } else if sn > second_s { second_s = sn }
+    }
+    KeyGuess { key: best_k, conf: if best_s > second_s { (best_s - second_s).to_f32() } else { 0.0 } }
+}
+
+priv fn vt_measure_seg(
+    s0: u64, e0: u64, hop_s: f64, voiced: [u8], center: [f32], lvl: [f32], cf: [f32], mut scratch: Vec<f32>,
+) -> VtSeg {
+    let s = s0; let e = e0
+    while s < e && voiced[s] == 0u8 { s += 1 }
+    while e > s && voiced[e - 1] == 0u8 { e -= 1 }
+    if s >= e { return VtSeg { s: s0, e: s0, cents: 0.0, level_db: -120.0, conf: 0.0 } }
+    let trim = ((e - s) * 2) / 10; let m0 = s + trim; let m1 = if e > m0 + trim { e - trim } else { e }
+    let max_step = (800.0 * hop_s * 2.0).to_f32()
+    scratch.clear()
+    for k in m0..m1 {
+        if voiced[k] == 0u8 { continue }
+        let ok = if k > s && k + 1 < e && voiced[k - 1] != 0u8 && voiced[k + 1] != 0u8 { (center[k + 1] - center[k - 1]).abs() <= max_step } else { true }
+        if ok { scratch.push(center[k]) }
+    }
+    if scratch.len() < 2 { scratch.clear(); for k in m0..m1 { if voiced[k] != 0u8 { scratch.push(center[k]) } } }
+    if scratch.len() == 0 { for k in s..e { if voiced[k] != 0u8 { scratch.push(center[k]) } } }
+    let pitch_c = percentile_f32(scratch.view_of(), 50.0)
+    scratch.clear()
+    for k in m0..m1 { if voiced[k] != 0u8 { scratch.push(lvl[k]) } }
+    if scratch.len() == 0 { for k in s..e { if voiced[k] != 0u8 { scratch.push(lvl[k]) } } }
+    let lev = percentile_f32(scratch.view_of(), 50.0)
+    let csum: f64 = 0.0; let ccnt: u64 = 0
+    for k in s..e { if voiced[k] != 0u8 { csum += cf[k].to_f64(); ccnt += 1 } }
+    VtSeg { s, e, cents: pitch_c, level_db: lev, conf: if ccnt > 0 { clamp_f32((csum / ccnt.to_f64()).to_f32(), 0.0, 1.0) } else { 0.0 } }
+}
+
+priv fn vt_segment_island(
+    is: u64, ie: u64, hop_s: f64, split_c: f32, dip_db: f32,
+    voiced: [u8], center: [f32], lvl: [f32], mut bounds: Vec<(u64, u64)>, mut scratch: Vec<f32>,
+) {
+    let hold_f = std.f64.max(1.0, std.f64.round(0.050 / hop_s)).to_u64()
+    let dip_win = std.f64.max(2.0, std.f64.round(0.120 / hop_s)).to_u64()
+    let seg_s = is; let ref_c = center[is]; let cand_s = is; let cand_cnt: u64 = 0; let peak_db = lvl[is]
+    let dip_on = false; let dip_start = is; let dip_min_i = is; let dip_min_db = lvl[is]
+    for i in is..ie {
+        if voiced[i] == 0u8 { continue }
+        let lv = lvl[i]; let did_split = false
+        if !dip_on {
+            if lv > peak_db { peak_db = lv }
+            else if i > seg_s + 1 && lv <= peak_db - dip_db { dip_on = true; dip_start = i; dip_min_i = i; dip_min_db = lv }
+        } else {
+            if lv < dip_min_db { dip_min_db = lv; dip_min_i = i }
+            if i - dip_start > dip_win { dip_on = false; peak_db = lv }
+            else if lv >= dip_min_db + dip_db && dip_min_i > seg_s + 1 {
+                bounds.push((seg_s, dip_min_i)); seg_s = dip_min_i; ref_c = center[i]
+                cand_cnt = 0; dip_on = false; peak_db = lv; did_split = true
+            }
+        }
+        if did_split { continue }
+        let c = center[i]
+        if (c - ref_c).abs() > split_c {
+            if cand_cnt == 0 { cand_s = i }
+            cand_cnt += 1
+            if cand_cnt >= hold_f && cand_s > seg_s {
+                bounds.push((seg_s, cand_s)); seg_s = cand_s; ref_c = c; cand_cnt = 0; dip_on = false; peak_db = lv
+            }
+        } else {
+            cand_cnt = 0
+            if i - seg_s <= hold_f * 2 && ((i - seg_s) & 3) == 0 {
+                scratch.clear()
+                for k in seg_s..(i + 1) { if voiced[k] != 0u8 { scratch.push(center[k]) } }
+                if scratch.len() > 0 { ref_c = percentile_f32(scratch.view_of(), 50.0) }
+            }
+        }
+    }
+    if ie > seg_s { bounds.push((seg_s, ie)) }
+}
+
+priv fn vt_remove_seg(mut segs: Vec<VtSeg>, idx: u64) {
+    let n = segs.len(); if idx >= n { return }
+    for k in idx..(n - 1) { segs[k] = segs[k + 1] }
+    let _ = segs.pop() catch { std.NotFound { .. } => return }
+}
+
+priv fn vt_theil_sen(segs: [VtSeg], hop_s: f64, tuning: f64, t_mid: f64) -> (f64, f64) {
+    let sn = segs.len()
+    if sn < 10 { return (0.0, 0.0) }
+    let stride = if sn > 160 { sn / 160 } else { 1 }
+    let slopes: Vec<f32> = []; let i: u64 = 0
+    while i < sn {
+        let ti = 0.5 * (segs[i].s + segs[i].e).to_f64() * hop_s
+        let ai = segs[i].cents.to_f64() - tuning; let ri = ai - std.f64.round(ai / 100.0) * 100.0
+        let j = i + stride
+        while j < sn {
+            let tj = 0.5 * (segs[j].s + segs[j].e).to_f64() * hop_s
+            if tj - ti > 0.05 {
+                let aj = segs[j].cents.to_f64() - tuning; let rj = aj - std.f64.round(aj / 100.0) * 100.0
+                slopes.push(((rj - ri) / (tj - ti)).to_f32())
+            }
+            j += stride
+        }
+        i += stride
+    }
+    if slopes.len() == 0 { return (0.0, 0.0) }
+    let slope = percentile_f32(slopes.view_of(), 50.0).to_f64()
+    let ints: Vec<f32> = Vec.with_capacity(sn)
+    for k in 0..sn {
+        let tk = 0.5 * (segs[k].s + segs[k].e).to_f64() * hop_s
+        let ak = segs[k].cents.to_f64() - tuning; let rk = ak - std.f64.round(ak / 100.0) * 100.0
+        ints.push((rk - slope * (tk - t_mid)).to_f32())
+    }
+    (slope, percentile_f32(ints.view_of(), 50.0).to_f64())
+}
+
+/// Segments a `PitchTrack` into `SungMelody` notes, phrases, tuning offset, and estimated key.
+pub fn transcribe_melody(track: PitchTrack, spec: MelodySpec) -> SungMelody {
+    let n = track.len(); let hop_s = track.hop_s()
+    if n == 0 || !(hop_s > 0.0) { return SungMelody.empty() }
+    let split_c = if std.f32.is_finite(spec.split_cents) && spec.split_cents > 10.0 { spec.split_cents } else { 80.0 }
+    let min_note_s = if std.f32.is_finite(spec.min_note_ms) && spec.min_note_ms > 5.0 { spec.min_note_ms.to_f64() * 0.001 } else { 0.080 }
+    let dip_db = if std.f32.is_finite(spec.dip_db) && spec.dip_db > 0.5 { spec.dip_db } else { 6.0 }
+    let gap_s = if std.f32.is_finite(spec.gap_ms) && spec.gap_ms > 1.0 { spec.gap_ms.to_f64() * 0.001 } else { 0.040 }
+
+    let voiced: Vec<u8> = Vec.filled(n, 0u8); let raw_c: Vec<f32> = Vec.filled(n, 0.0)
+    let lvl: Vec<f32> = Vec.filled(n, -120.0); let cf: Vec<f32> = Vec.filled(n, 0.0); let vcnt: u64 = 0
+    for i in 0..n {
+        let hz = track.f0_hz[i]
+        let c_ok = i >= track.conf.len() || (std.f32.is_finite(track.conf[i]) && track.conf[i] > 0.0)
+        if std.f32.is_finite(hz) && hz > 0.0 && c_ok {
+            voiced[i] = 1u8; raw_c[i] = hz_to_midi(hz) * 100.0; vcnt += 1
+            lvl[i] = if i < track.level_db.len() && std.f32.is_finite(track.level_db[i]) { track.level_db[i] } else { -12.0 }
+            cf[i] = if i < track.conf.len() { clamp_f32(track.conf[i], 0.0, 1.0) } else { 1.0 }
+        }
+    }
+    if vcnt == 0 { return SungMelody.empty() }
+    let voiced_pct = (100.0 * vcnt.to_f64() / n.to_f64()).to_f32()
+
+    let gap_f = std.f64.max(1.0, std.f64.round(gap_s / hop_s)).to_u64()
+    let half = std.f64.max(1.0, std.f64.round(0.080 / hop_s)).to_u64()
+    let center: Vec<f32> = Vec.filled(n, 0.0); let scratch: Vec<f32> = Vec.with_capacity(half * 2 + 2)
+    let bounds: Vec<(u64, u64)> = []; let p: u64 = 0
+    while p < n {
+        while p < n && voiced[p] == 0u8 { p += 1 }
+        if p >= n { break }
+        let is = p; let last_v = p
+        while p < n {
+            if voiced[p] != 0u8 { last_v = p; p += 1 }
+            else { let u0 = p; while p < n && voiced[p] == 0u8 { p += 1 }; if p - u0 >= gap_f { break } }
+        }
+        let ie = last_v + 1
+        for i in is..ie {
+            if voiced[i] == 0u8 { continue }
+            let lo = if i > is + half { i - half } else { is }; let hi = if i + half + 1 < ie { i + half + 1 } else { ie }
+            scratch.clear()
+            for k in lo..hi { if voiced[k] != 0u8 { scratch.push(raw_c[k]) } }
+            center[i] = percentile_f32(scratch.view_of(), 50.0)
+        }
+        vt_segment_island(is, ie, hop_s, split_c, dip_db, voiced.view_of(), center.view_of(), lvl.view_of(), mut bounds, mut scratch)
+    }
+
+    let segs: Vec<VtSeg> = []
+    for bi in 0..bounds.len() {
+        let (bs, be) = bounds[bi]
+        let sg = vt_measure_seg(bs, be, hop_s, voiced.view_of(), center.view_of(), lvl.view_of(), cf.view_of(), mut scratch)
+        if sg.e > sg.s { segs.push(sg) }
+    }
+    if segs.len() == 0 { return SungMelody.empty() }
+
+    // Fold < 150 ms octave-jump glitches sitting 1140..1260 cents from both neighbors.
+    if segs.len() >= 3 {
+        for i in 1..(segs.len() - 1) {
+            if (segs[i].e - segs[i].s).to_f64() * hop_s >= 0.150 { continue }
+            let dp = segs[i].cents - segs[i - 1].cents; let dn = segs[i].cents - segs[i + 1].cents
+            if dp >= 1140.0 && dp <= 1260.0 && dn >= 1140.0 && dn <= 1260.0 { segs[i] = VtSeg { cents: segs[i].cents - 1200.0, ..segs[i] } }
+            else if dp <= -1140.0 && dp >= -1260.0 && dn <= -1140.0 && dn >= -1260.0 { segs[i] = VtSeg { cents: segs[i].cents + 1200.0, ..segs[i] } }
+        }
+    }
+    // Merge < min_note_ms segments into the nearest-pitch (preferring contiguous) neighbor.
+    while segs.len() > 1 {
+        let min_i: u64 = 0; let min_d: f64 = 1.0e9
+        for i in 0..segs.len() { let d = (segs[i].e - segs[i].s).to_f64() * hop_s; if d < min_d { min_d = d; min_i = i } }
+        if min_d >= min_note_s { break }
+        let has_l = min_i > 0; let has_r = min_i + 1 < segs.len()
+        let gl = if has_l { (segs[min_i].s - segs[min_i - 1].e).to_f64() * hop_s } else { 1.0e9 }
+        let gr = if has_r { (segs[min_i + 1].s - segs[min_i].e).to_f64() * hop_s } else { 1.0e9 }
+        if gl >= 0.25 && gr >= 0.25 { vt_remove_seg(mut segs, min_i); continue }
+        let cl = has_l && gl < gap_s; let cr = has_r && gr < gap_s
+        let pick_l = if cl && !cr { true } else if cr && !cl { false } else if !has_r { true } else if !has_l { false }
+            else { (segs[min_i].cents - segs[min_i - 1].cents).abs() <= (segs[min_i].cents - segs[min_i + 1].cents).abs() }
+        let j = if pick_l { min_i - 1 } else { min_i + 1 }
+        let ns = if segs[min_i].s < segs[j].s { segs[min_i].s } else { segs[j].s }
+        let ne = if segs[min_i].e > segs[j].e { segs[min_i].e } else { segs[j].e }
+        segs[j] = vt_measure_seg(ns, ne, hop_s, voiced.view_of(), center.view_of(), lvl.view_of(), cf.view_of(), mut scratch)
+        vt_remove_seg(mut segs, min_i)
+    }
+
+    let sn = segs.len(); let ss: f64 = 0.0; let sc: f64 = 0.0; let levels: Vec<f32> = Vec.with_capacity(sn)
+    for i in 0..sn {
+        let dur = (segs[i].e - segs[i].s).to_f64() * hop_s; let c = segs[i].cents.to_f64()
+        let ang = (c - std.f64.round(c / 100.0) * 100.0) * (VT_TAU / 100.0)
+        ss += dur * std.f64.sin(ang); sc += dur * std.f64.cos(ang); levels.push(segs[i].level_db)
+    }
+    let tuning = if ss * ss + sc * sc > 1.0e-18 { std.f64.atan2(ss, sc) * (100.0 / VT_TAU) } else { 0.0 }
+    let p95 = percentile_f32(levels.view_of(), 95.0)
+    let t_mid = 0.25 * (segs[0].s + segs[0].e + segs[sn - 1].s + segs[sn - 1].e).to_f64() * hop_s
+    let (slope, intercept) = vt_theil_sen(segs.view_of(), hop_s, tuning, t_mid)
+
+    let notes: Vec<SungNote> = Vec.with_capacity(sn); let phrases: Vec<VoiceSpan> = []
+    let ph_s: f64 = 0.0; let ph_e: f64 = 0.0
+    for i in 0..sn {
+        let at_s = segs[i].s.to_f64() * hop_s; let dur_s = (segs[i].e - segs[i].s).to_f64() * hop_s
+        let adj = segs[i].cents.to_f64() - tuning
+        let drift = if sn >= 10 { clamp_f64(intercept + slope * (at_s + 0.5 * dur_s - t_mid), -60.0, 60.0) } else { 0.0 }
+        let midi_i = clamp_f64(std.f64.round((adj - drift) / 100.0), 0.0, 127.0)
+        let res_c = clamp_f64(adj - midi_i * 100.0, -50.0, 50.0).to_f32()
+        let vel = clamp_f32(1.0 + (segs[i].level_db - p95) / 30.0, 0.25, 1.0)
+        notes.push(SungNote { at_s, dur_s, midi: midi_i.to_f32(), cents: res_c, vel, conf: segs[i].conf })
+        if i == 0 { ph_s = at_s; ph_e = at_s + dur_s }
+        else if at_s - ph_e >= VT_PHRASE_GAP_S { phrases.push(VoiceSpan { start_s: ph_s, end_s: ph_e }); ph_s = at_s; ph_e = at_s + dur_s }
+        else if at_s + dur_s > ph_e { ph_e = at_s + dur_s }
+    }
+    phrases.push(VoiceSpan { start_s: ph_s, end_s: ph_e })
+    let kg = estimate_key(notes.view_of())
+    SungMelody { notes, phrases, key: kg.key, key_conf: kg.conf, tuning_cents: tuning.to_f32(), voiced_pct }
+}
+
+// ── Beat & tempo transcription ──────────────────────────────────────────────
+
+@inline
+priv fn vt_role_w(r: BeatRole) -> f64 {
+    match r { .Kick => 1.8, .Snare => 1.5, .Clap => 1.2, .Rim => 0.9, .Perc => 1.0, _ => 0.65 }
+}
+
+priv fn vt_fit_phase(hits: [BeatHit], period: f64) -> f64 {
+    let best_p: f64 = 0.0; let best_s: f64 = -1.0; let inv = 1.0 / (2.0 * 0.025 * 0.025)
+    for m in 0..64 {
+        let phi = m.to_f64() * period / 64.0; let sc: f64 = 0.0
+        for i in 0..hits.len() {
+            let u = std.f64.rem_euclid((hits[i].at_s - phi) / period, 1.0)
+            let d = (if u < 0.5 { u } else { 1.0 - u }) * period
+            if d < 0.09 { sc += hits[i].vel.to_f64() * vt_role_w(hits[i].role) * std.f64.exp(-d * d * inv) }
+        }
+        if sc > best_s { best_s = sc; best_p = phi }
+    }
+    best_p
+}
+
+priv fn vt_estimate_tempo(move hits: Vec<BeatHit>, spec: BeatSpec) -> BeatRead {
+    let n = hits.len()
+    if n < 4 { return BeatRead { hits } }
+    let min_bpm = clamp_f64(if std.f32.is_finite(spec.min_bpm) { spec.min_bpm.to_f64() } else { 60.0 }, 30.0, 240.0)
+    let max_bpm = clamp_f64(if std.f32.is_finite(spec.max_bpm) { spec.max_bpm.to_f64() } else { 180.0 }, min_bpm + 1.0, 300.0)
+    let known = std.f32.is_finite(spec.known_bpm) && spec.known_bpm > 0.0
+    let period: f64 = 0.6
+    if known {
+        period = 60.0 / clamp_f64(spec.known_bpm.to_f64(), 30.0, 300.0)
+    } else {
+        let dts: Vec<f64> = []; let pws: Vec<f64> = []
+        for i in 0..n {
+            let wi = hits[i].vel.to_f64() * vt_role_w(hits[i].role); let je = if i + 28 < n { i + 28 } else { n }
+            for j in (i + 1)..je {
+                let dt = hits[j].at_s - hits[i].at_s
+                if dt < 0.15 { continue }
+                if dt > 7.5 { break }
+                let same = if hits[i].role == hits[j].role && (hits[i].role == .Kick || hits[i].role == .Snare) { 1.35 } else { 1.0 }
+                dts.push(dt); pws.push(wi * hits[j].vel.to_f64() * vt_role_w(hits[j].role) * same)
+            }
+        }
+        let steps = std.f64.round((max_bpm - min_bpm) * 10.0).to_u64() + 1
+        let inv = 1.0 / (2.0 * 0.022 * 0.022); let best_sc: f64 = -1.0; let best_bpm = 100.0
+        for si in 0..steps {
+            let bpm = min_bpm + si.to_f64() * 0.1; let p = 60.0 / bpm; let acc: f64 = 0.0
+            for pi in 0..dts.len() {
+                let k = std.f64.round(dts[pi] / p)
+                if k < 1.0 { continue }
+                let err = (dts[pi] - k * p).abs()
+                if err < 0.065 { acc += pws[pi] * std.f64.exp(-err * err * inv) / (1.0 + 0.22 * k) }
+            }
+            let l2 = std.f64.log2(bpm / 100.0) / 0.85; let sc = acc * std.f64.exp(-0.5 * l2 * l2)
+            if sc > best_sc { best_sc = sc; best_bpm = bpm }
+        }
+        period = 60.0 / best_bpm
+    }
+    let phi = vt_fit_phase(hits.view_of(), period)
+    for _it in 0..2 {
+        let tol = std.f64.min(0.18 * period, 0.080)
+        let sw: f64 = 0.0; let sk: f64 = 0.0; let st: f64 = 0.0; let skk: f64 = 0.0; let skt: f64 = 0.0; let cnt: u64 = 0
+        for i in 0..n {
+            let k = std.f64.round((hits[i].at_s - phi) / period)
+            if (hits[i].at_s - (phi + k * period)).abs() <= tol {
+                let w = hits[i].vel.to_f64() * vt_role_w(hits[i].role)
+                sw += w; sk += w * k; st += w * hits[i].at_s; skk += w * k * k; skt += w * k * hits[i].at_s; cnt += 1
+            }
+        }
+        if known { if sw > 1.0e-9 { phi = (st - period * sk) / sw } }
+        else if cnt >= 3 {
+            let det = sw * skk - sk * sk
+            if det > 1.0e-9 {
+                let nb = 60.0 / ((sw * skt - sk * st) / det)
+                if nb >= min_bpm - 1.0 && nb <= max_bpm + 1.0 { period = 60.0 / clamp_f64(nb, min_bpm, max_bpm); phi = (st - period * sk) / sw }
+            }
+        }
+    }
+    let err_sq: f64 = 0.0; let on_cnt: u64 = 0
+    for i in 0..n {
+        let u = std.f64.rem_euclid((hits[i].at_s - phi) / period, 1.0); let du = if u < 0.5 { u } else { 1.0 - u }
+        if du <= 0.25 { let d = du * period; err_sq += d * d; on_cnt += 1 }
+    }
+    let rms = if on_cnt > 0 { std.f64.sqrt(err_sq / on_cnt.to_f64()) } else { 1.0 }
+    if !known && (on_cnt < 3 || on_cnt * 4 < n || rms > 0.035) { return BeatRead { hits, bpm: 0.0, bpm_conf: 0.0 } }
+    let bpm_conf = if known { clamp_f64(1.0 - rms / 0.050, 0.2, 1.0).to_f32() }
+        else { clamp_f64((1.0 - rms / 0.045) * (0.5 + 0.5 * std.f64.min(1.0, on_cnt.to_f64() / 6.0)) * std.f64.min(1.0, 2.0 * on_cnt.to_f64() / n.to_f64()), 0.0, 1.0).to_f32() }
+
+    let base = phi + std.f64.round((hits[0].at_s - phi) / period) * period
+    if base < 0.0 { base += period }
+    let best_b: u64 = 0; let best_bs: f64 = -1.0e9
+    for b0 in 0..4 {
+        let db = base + b0.to_f64() * period
+        let sc = if b0 == 0 && (hits[0].at_s - db).abs() < 0.15 * period { 1.0 } else { 0.0 }
+        for i in 0..n {
+            let kf = (hits[i].at_s - db) / period; let kr = std.f64.round(kf)
+            if (kf - kr).abs() > 0.15 { continue }
+            let slot = (((kr.to_i64() % 4) + 4) % 4).to_u64(); let v = hits[i].vel.to_f64()
+            if slot == 0 { sc += 0.4 * v }
+            match hits[i].role {
+                .Kick => { sc += if slot == 0 { 2.0 * v } else if slot == 2 { 1.2 * v } else { -0.3 * v } }
+                .Snare => { sc += if slot == 1 || slot == 3 { 1.8 * v } else { -0.3 * v } }
+                .Clap => { sc += if slot == 1 || slot == 3 { 1.5 * v } else { -0.2 * v } }
+                _ => {}
+            }
+        }
+        if sc > best_bs { best_bs = sc; best_b = b0 }
+    }
+    let downbeat_s = base + best_b.to_f64() * period
+    let offs: Vec<f32> = []
+    for i in 0..n { let u = std.f64.rem_euclid((hits[i].at_s - downbeat_s) / period, 1.0); if u >= 0.35 && u <= 0.72 { offs.push((u * 100.0).to_f32()) } }
+    let swing_pct: f32 = 50.0; let swing_unit: u32 = 8u32
+    if offs.len() >= 6 { swing_pct = clamp_f32(percentile_f32(offs.view_of(), 50.0), 45.0, 72.0) }
+    else {
+        offs.clear(); let hp = 0.5 * period
+        for i in 0..n { let u = std.f64.rem_euclid((hits[i].at_s - downbeat_s) / hp, 1.0); if u >= 0.35 && u <= 0.72 { offs.push((u * 100.0).to_f32()) } }
+        if offs.len() >= 6 { swing_pct = clamp_f32(percentile_f32(offs.view_of(), 50.0), 45.0, 72.0); swing_unit = 16u32 }
+    }
+    BeatRead { hits, bpm: (60.0 / period).to_f32(), bpm_conf, downbeat_s, beats_per_bar: 4u32, swing_pct, swing_unit }
+}
+
+priv fn vt_kmeans_sil(xs: [f64], ys: [f64], order: [u64], k: u64, mut labels: Vec<u64>) -> f64 {
+    let n = xs.len(); let cx: [f64; 3] = [0.0; 3]; let cy: [f64; 3] = [0.0; 3]
+    cx[0] = xs[order[0]]; cy[0] = ys[order[0]]
+    if k == 2 { cx[1] = xs[order[n - 1]]; cy[1] = ys[order[n - 1]] }
+    else { cx[1] = xs[order[n / 2]]; cy[1] = ys[order[n / 2]]; cx[2] = xs[order[n - 1]]; cy[2] = ys[order[n - 1]] }
+    for _it in 0..12 {
+        for i in 0..n {
+            let best: u64 = 0; let bd: f64 = 1.0e18
+            for c in 0..k { let dx = xs[i] - cx[c]; let dy = ys[i] - cy[c]; let d = dx * dx + dy * dy; if d < bd { bd = d; best = c } }
+            labels[i] = best
+        }
+        let sx: [f64; 3] = [0.0; 3]; let sy: [f64; 3] = [0.0; 3]; let cnt: [u64; 3] = [0; 3]
+        for i in 0..n { let c = labels[i]; sx[c] += xs[i]; sy[c] += ys[i]; cnt[c] += 1 }
+        for c in 0..k { if cnt[c] == 0 { return -1.0 }; cx[c] = sx[c] / cnt[c].to_f64(); cy[c] = sy[c] / cnt[c].to_f64() }
+    }
+    let sil: f64 = 0.0
+    for i in 0..n {
+        let ci = labels[i]; let ds: [f64; 3] = [0.0; 3]; let dc: [u64; 3] = [0; 3]
+        for j in 0..n { if i != j { ds[labels[j]] += std.f64.hypot(xs[i] - xs[j], ys[i] - ys[j]); dc[labels[j]] += 1 } }
+        if dc[ci] == 0 { continue }
+        let a = ds[ci] / dc[ci].to_f64(); let b: f64 = 1.0e18
+        for c in 0..k { if c != ci && dc[c] > 0 { let m = ds[c] / dc[c].to_f64(); if m < b { b = m } } }
+        let mx = if a > b { a } else { b }
+        if mx > 1.0e-9 { sil += (b - a) / mx }
+    }
+    sil / n.to_f64()
+}
+
+priv fn vt_classify_object(feats: [VtFeat]) -> Vec<BeatRole> {
+    let n = feats.len(); let roles: Vec<BeatRole> = Vec.filled(n, .Perc)
+    if n < 2 { return roles }
+    let xs: Vec<f64> = Vec.filled(n, 0.0); let ys: Vec<f64> = Vec.filled(n, 0.0)
+    let mx: f64 = 0.0; let my: f64 = 0.0; let xlo: f64 = 1.0e9; let xhi: f64 = -1.0e9; let ylo: f64 = 1.0e9; let yhi: f64 = -1.0e9
+    for i in 0..n {
+        let fx = std.f64.log2(std.f64.max(feats[i].cent_hz, 40.0)); let fy = std.f64.log2(std.f64.max(feats[i].decay_ms, 5.0))
+        xs[i] = fx; ys[i] = fy; mx += fx; my += fy
+        if fx < xlo { xlo = fx }; if fx > xhi { xhi = fx }; if fy < ylo { ylo = fy }; if fy > yhi { yhi = fy }
+    }
+    if xhi - xlo < 0.35 && yhi - ylo < 0.35 { return roles }
+    mx /= n.to_f64(); my /= n.to_f64(); let vx: f64 = 0.0; let vy: f64 = 0.0
+    for i in 0..n { vx += (xs[i] - mx) * (xs[i] - mx); vy += (ys[i] - my) * (ys[i] - my) }
+    let sx = std.f64.max(0.15, std.f64.sqrt(vx / n.to_f64())); let sy = std.f64.max(0.15, std.f64.sqrt(vy / n.to_f64()))
+    for i in 0..n { xs[i] = (xs[i] - mx) / sx; ys[i] = (ys[i] - my) / sy }
+    let order: Vec<u64> = Vec.filled(n, 0); for i in 0..n { order[i] = i }
+    for i in 1..n {
+        let key = order[i]; let j = i
+        while j > 0 && (xs[order[j - 1]] > xs[key] || (xs[order[j - 1]] == xs[key] && ys[order[j - 1]] > ys[key])) { order[j] = order[j - 1]; j -= 1 }
+        order[j] = key
+    }
+    let l2: Vec<u64> = Vec.filled(n, 0); let s2 = vt_kmeans_sil(xs.view_of(), ys.view_of(), order.view_of(), 2, mut l2)
+    let l3: Vec<u64> = Vec.filled(n, 0); let s3 = if n >= 6 { vt_kmeans_sil(xs.view_of(), ys.view_of(), order.view_of(), 3, mut l3) } else { -1.0 }
+    let use_k: u64 = if s3 > s2 + 0.03 { 3 } else { 2 }
+    if (if use_k == 3 { s3 } else { s2 }) < 0.25 { return roles }
+    let lbl = if use_k == 3 { l3 } else { l2 }
+    let mc: [f64; 3] = [0.0; 3]; let cc: [u64; 3] = [0; 3]
+    for i in 0..n { let c = lbl[i]; mc[c] += feats[i].cent_hz; cc[c] += 1 }
+    for c in 0..use_k { if cc[c] > 0 { mc[c] /= cc[c].to_f64() } }
+    let rank: [u64; 3] = [0, 1, 2]
+    for i in 1..use_k { let key = rank[i]; let j = i; while j > 0 && mc[rank[j - 1]] > mc[key] { rank[j] = rank[j - 1]; j -= 1 }; rank[j] = key }
+    let map: [BeatRole; 3] = [.Perc, .Perc, .Perc]; map[rank[0]] = .Kick
+    if use_k == 2 { map[rank[1]] = if mc[rank[1]] > 5000.0 { .ClosedHat } else { .Snare } } else { map[rank[1]] = .Snare; map[rank[2]] = .ClosedHat }
+    for i in 0..n { roles[i] = map[lbl[i]] }
+    roles
+}
+
+priv fn vt_classify_beatbox(feats: [VtFeat]) -> Vec<BeatRole> {
+    let n = feats.len(); let roles: Vec<BeatRole> = Vec.filled(n, .Perc)
+    if n == 0 { return roles }
+    let alo: f64 = 0.0; let amid: f64 = 0.0; let ahi: f64 = 0.0; let cmin: f64 = 1.0e9; let cmax: f64 = 0.0
+    for i in 0..n {
+        alo += feats[i].s_lo; amid += feats[i].s_mid; ahi += feats[i].s_hi
+        if feats[i].cent_hz < cmin { cmin = feats[i].cent_hz }; if feats[i].cent_hz > cmax { cmax = feats[i].cent_hz }
+    }
+    alo /= n.to_f64(); amid /= n.to_f64(); ahi /= n.to_f64()
+    let diverse = cmax > cmin * 2.2
+    for i in 0..n {
+        let f = feats[i]
+        let rlo = if diverse { f.s_lo / (alo + 0.005) } else { f.s_lo }
+        let rmid = if diverse { f.s_mid / (amid + 0.02) } else { f.s_mid }
+        let rhi = if diverse { f.s_hi / (ahi + 0.02) } else { f.s_hi }
+        let rsum = std.f64.max(rlo + rmid + rhi, 1.0e-12)
+        let nlo = rlo / rsum; let nmid = rmid / rsum; let nhi = rhi / rsum
+        roles[i] = if (f.s_lo >= 0.50 && f.cent_hz < 900.0)
+            || (nlo > nmid && nlo > nhi && (f.cent_hz < 900.0 || f.s_lo > 0.25 || (diverse && f.s_lo > 2.0 * alo && f.s_lo > 0.008)))
+            || (f.cent_hz < 520.0 && f.s_hi < 0.08 && f.decay_ms > 25.0) { .Kick }
+        else if (f.s_hi >= 0.60 || (diverse && nhi >= 0.60)) && f.cent_hz > 5500.0 { if f.decay_ms > 150.0 { .OpenHat } else { .ClosedHat } }
+        else if f.cent_hz >= 1200.0 && f.cent_hz <= 5500.0 && f.decay_ms > 35.0 && f.s_mid > 0.10 && f.s_hi > 0.08 {
+            if f.bursts >= 3u32 && f.s_mid > 0.45 { .Clap } else { .Snare }
+        }
+        else if f.decay_ms <= 35.0 && f.s_mid >= 0.45 && f.cent_hz >= 600.0 { .Rim }
+        else { .Perc }
+    }
+    roles
+}
+
+/// Detects and classifies percussive hits in mono `x` at `sr`, then estimates tempo, downbeat, and swing.
+pub fn transcribe_beats(x: [f32], sr: SampleRate, kind: TakeKind, spec: BeatSpec) -> BeatRead {
+    let n = x.len()
+    if n < sr.frames_ms(40.0) { return BeatRead.empty() }
+    let clean = sanitize_mono(x); let pk: f32 = 0.0
+    for i in 0..n { let a = clean[i].abs(); if a > pk { pk = a } }
+    if pk < 1.0e-5 { return BeatRead.empty() }
+
+    let hop = if sr.frames_ms(5.0) > 0 { sr.frames_ms(5.0) } else { 1 }; let hop_s = hop.to_f64() / sr.hz()
+    let n_fft = fft_next_pow2(if sr.frames_ms(20.0) > 256 { sr.frames_ms(20.0) } else { 256 })
+    let half = n_fft / 2; let bins = half + 1; let bin_hz = sr.hz() / n_fft.to_f64()
+    let plan = FftPlan.new(n_fft); let win = fft_sqrt_hann(n_fft)
+    let re: Vec<f32> = Vec.filled(n_fft, 0.0); let im: Vec<f32> = Vec.filled(n_fft, 0.0); let prev: Vec<f64> = Vec.filled(bins, 0.0)
+    let nf = (n + hop - 1) / hop
+    let flo: Vec<f64> = Vec.filled(nf, 0.0); let fmid: Vec<f64> = Vec.filled(nf, 0.0); let fhi: Vec<f64> = Vec.filled(nf, 0.0)
+    let scale = 120.0 / (pk.to_f64() * n_fft.to_f64() * 0.125)
+    let mlo: f64 = 0.0; let mmid: f64 = 0.0; let mhi: f64 = 0.0
+    for f in 0..nf {
+        let ctr = (f * hop).to_i64() - half.to_i64()
+        for k in 0..n_fft { let idx = ctr + k.to_i64(); re[k] = (if idx >= 0 && idx < n.to_i64() { clean[idx.to_u64()] } else { 0.0 }) * win[k]; im[k] = 0.0 }
+        plan.exec(mut re, mut im)
+        let sl: f64 = 0.0; let sm: f64 = 0.0; let sh: f64 = 0.0; let cl: u64 = 0; let cm: u64 = 0; let ch: u64 = 0
+        for b in 1..bins {
+            let hz = b.to_f64() * bin_hz
+            if hz < 40.0 || hz > 14000.0 { continue }
+            let lm = std.f64.ln(1.0 + std.f64.hypot(re[b].to_f64(), im[b].to_f64()) * scale)
+            let d = if f > 0 && lm > prev[b] { lm - prev[b] } else { 0.0 }; prev[b] = lm
+            if hz < 180.0 { sl += d; cl += 1 } else if hz < 2500.0 { sm += d; cm += 1 } else { sh += d; ch += 1 }
+        }
+        if cl > 0 { flo[f] = sl / cl.to_f64(); if flo[f] > mlo { mlo = flo[f] } }
+        if cm > 0 { fmid[f] = sm / cm.to_f64(); if fmid[f] > mmid { mmid = fmid[f] } }
+        if ch > 0 { fhi[f] = sh / ch.to_f64(); if fhi[f] > mhi { mhi = fhi[f] } }
+    }
+    let omax = std.f64.max(mlo, std.f64.max(mmid, mhi))
+    if omax < 1.0e-6 { return BeatRead.empty() }
+    let fl = 0.08 * omax; let dlo = std.f64.max(mlo, fl); let dmid = std.f64.max(mmid, fl); let dhi = std.f64.max(mhi, fl)
+    let flux: Vec<f64> = Vec.filled(nf, 0.0); let gmax: f64 = 0.0
+    for f in 0..nf { let v = flo[f] / dlo + fmid[f] / dmid + fhi[f] / dhi; flux[f] = v; if v > gmax { gmax = v } }
+
+    let e_hop = if sr.frames_ms(1.0) > 0 { sr.frames_ms(1.0) } else { 1 }; let ne = (n + e_hop - 1) / e_hop
+    let env: Vec<f64> = Vec.filled(ne, 0.0)
+    for m in 0..ne {
+        let a = m * e_hop; let b = if a + e_hop < n { a + e_hop } else { n }; let s2: f64 = 0.0
+        for i in a..b { let v = clean[i].to_f64(); s2 += v * v }
+        env[m] = std.f64.sqrt(s2 / (b - a).to_f64())
+    }
+    let r30 = std.f64.max(1.0, std.f64.round(0.030 / hop_s)).to_u64()
+    let rloc = std.f64.max(4.0, std.f64.round(0.300 / hop_s)).to_u64()
+    let min_gap_s = if std.f32.is_finite(spec.min_gap_ms) && spec.min_gap_ms > 5.0 { spec.min_gap_ms.to_f64() * 0.001 } else { 0.045 }
+    let peaks: Vec<(f64, f64)> = []
+    for f in 1..nf {
+        let v = flux[f]
+        if v <= 0.12 * gmax { continue }
+        let p0 = if f > r30 { f - r30 } else { 0 }; let p1 = if f + r30 + 1 < nf { f + r30 + 1 } else { nf }
+        let is_pk = for k in p0..p1 { if (k < f && flux[k] >= v) || (k > f && flux[k] > v) { break false } } else { true }
+        if !is_pk { continue }
+        let l0 = if f > rloc { f - rloc } else { 0 }; let l1 = if f + rloc + 1 < nf { f + rloc + 1 } else { nf }
+        let sm: f64 = 0.0; let cnt = (l1 - l0).to_f64()
+        for k in l0..l1 { sm += flux[k] }
+        let mean = sm / cnt; let sv: f64 = 0.0
+        for k in l0..l1 { let d = flux[k] - mean; sv += d * d }
+        if v <= mean + 1.5 * std.f64.sqrt(sv / cnt) { continue }
+        let cm = (f * hop) / e_hop
+        let m0 = if cm > 20 { cm - 20 } else { 1 }; let m1 = if cm + 12 < ne { cm + 12 } else { ne }
+        let best_m = cm; let best_rise: f64 = 0.0
+        for m in m0..m1 { let r = env[m] - env[m - 1]; if r > best_rise { best_rise = r; best_m = m } }
+        let t_s = (best_m * e_hop).to_f64() / sr.hz()
+        if peaks.len() > 0 && t_s - peaks[peaks.len() - 1].0 < min_gap_s {
+            if v > peaks[peaks.len() - 1].1 { peaks[peaks.len() - 1] = (t_s, v) }
+        } else { peaks.push((t_s, v)) }
+    }
+    if peaks.len() == 0 { return BeatRead.empty() }
+
+    let w60 = sr.frames_ms(60.0); let fn_fft = fft_next_pow2(if w60 > 512 { w60 } else { 512 })
+    let fbins = fn_fft / 2 + 1; let fbin_hz = sr.hz() / fn_fft.to_f64(); let fplan = FftPlan.new(fn_fft)
+    let fre: Vec<f32> = Vec.filled(fn_fft, 0.0); let fim: Vec<f32> = Vec.filled(fn_fft, 0.0)
+    let feats: Vec<VtFeat> = Vec.with_capacity(peaks.len()); let dbs: Vec<f32> = Vec.with_capacity(peaks.len())
+    for hi in 0..peaks.len() {
+        let t_s = peaks[hi].0; let s0 = std.f64.round(t_s * sr.hz()).to_u64()
+        let next_s = if hi + 1 < peaks.len() { std.f64.round(peaks[hi + 1].0 * sr.hz()).to_u64() } else { n }
+        let lim = if next_s > s0 + sr.frames_ms(20.0) { next_s - s0 } else { w60 }
+        let len = if w60 < lim { w60 } else { lim }; let len2 = if s0 + len <= n { len } else { n - s0 }
+        let e_sum: f64 = 0.0
+        for k in 0..fn_fft {
+            if k < len2 {
+                let s = clean[s0 + k]; e_sum += (s * s).to_f64()
+                fre[k] = (s.to_f64() * (0.5 - 0.5 * std.f64.cos(VT_TAU * k.to_f64() / std.f64.max(1.0, len2.to_f64())))).to_f32()
+            } else { fre[k] = 0.0 }
+            fim[k] = 0.0
+        }
+        fplan.exec(mut fre, mut fim)
+        let elo: f64 = 0.0; let emid: f64 = 0.0; let ehi: f64 = 0.0; let cnum: f64 = 0.0; let cden: f64 = 0.0
+        for b in 1..fbins {
+            let hz = b.to_f64() * fbin_hz
+            if hz < 40.0 || hz > 14000.0 { continue }
+            let pw = fre[b].to_f64() * fre[b].to_f64() + fim[b].to_f64() * fim[b].to_f64()
+            if hz < 180.0 { elo += pw } else if hz < 2500.0 { emid += pw } else { ehi += pw }
+            cnum += hz * pw; cden += pw
+        }
+        let etot = std.f64.max(elo + emid + ehi, 1.0e-24)
+        let m_start = s0 / e_hop; let m_pe = if m_start + 15 < ne { m_start + 15 } else { ne }
+        let epk: f64 = 0.0; let m_pk = m_start
+        for m in m_start..m_pe { if env[m] > epk { epk = env[m]; m_pk = m } }
+        let m_next = if hi + 1 < peaks.len() && next_s / e_hop > m_pk + 5 { next_s / e_hop - 5 } else { ne }
+        let m_lim = if m_pk + 350 < m_next { m_pk + 350 } else { m_next }
+        let dec_m = m_lim - m_pk
+        for m in (m_pk + 1)..m_lim { if env[m] <= epk * 0.1 { dec_m = m - m_pk; break } }
+        // Count distinct clap bursts separated by a drop below 0.25 * epk and >= 6 ms spacing.
+        let bursts: u32 = 0; let armed = true; let last_b: u64 = 0; let sp_end = if m_start + 40 < ne { m_start + 40 } else { ne }
+        for m in m_start..sp_end {
+            if armed && env[m] > epk * 0.50 && (bursts == 0u32 || m >= last_b + 6) { bursts += 1u32; armed = false; last_b = m }
+            else if !armed && env[m] < epk * 0.25 { armed = true }
+        }
+        let rms_db = lin_to_db(std.f64.sqrt(e_sum / std.f64.max(1.0, len2.to_f64()))); dbs.push(rms_db)
+        feats.push(VtFeat { at_s: t_s, s_lo: elo / etot, s_mid: emid / etot, s_hi: ehi / etot, cent_hz: if cden > 1.0e-24 { cnum / cden } else { 1000.0 }, decay_ms: (dec_m * e_hop).to_f64() * 1000.0 / sr.hz(), rms_db, bursts })
+    }
+    let roles = if kind == .Object { vt_classify_object(feats.view_of()) } else { vt_classify_beatbox(feats.view_of()) }
+    let p95 = percentile_f32(dbs.view_of(), 95.0); let hits: Vec<BeatHit> = Vec.with_capacity(feats.len())
+    for i in 0..feats.len() { hits.push(BeatHit { at_s: feats[i].at_s, vel: clamp_f32(1.0 + (feats[i].rms_db - p95) / 30.0, 0.25, 1.0), conf: 0.9, role: roles[i] }) }
+    vt_estimate_tempo(move hits, spec)
+}
+
+/// Estimates tempo, downbeat, and swing from sung note onsets using the shared comb + least-squares fitter.
+pub fn melody_tempo(notes: [SungNote], spec: BeatSpec) -> BeatRead {
+    let hits: Vec<BeatHit> = Vec.with_capacity(notes.len())
+    for i in 0..notes.len() {
+        let nt = notes[i]
+        if !std.f64.is_finite(nt.at_s) || nt.at_s < 0.0 { continue }
+        hits.push(BeatHit { at_s: nt.at_s, vel: if std.f32.is_finite(nt.vel) { clamp_f32(nt.vel, 0.2, 1.0) } else { 0.7 }, conf: nt.conf, role: .Perc })
+    }
+    vt_estimate_tempo(move hits, spec)
+}
+
+test "voice.transcribe: 12-note scale with +-45c vibrato, scoops, repeated-note dip, and -18c tuning" {
+    assert std.mem.size_of<MelodySpec>() == 16 && std.mem.size_of<BeatSpec>() == 16 && std.mem.size_of<KeyGuess>() <= 16
+    let midis: [f64; 12] = [57.0, 59.0, 60.0, 62.0, 64.0, 64.0, 65.0, 64.0, 62.0, 60.0, 59.0, 57.0]
+    let durs: [f64; 12] = [0.40, 0.36, 0.36, 0.36, 0.38, 0.38, 0.36, 0.36, 0.36, 0.36, 0.36, 0.65]
+    let sr = SampleRate.studio().hz_u32(); let hop: u32 = sr / 200u32; let hop_s = hop.to_f64() / sr.to_f64()
+    let f0: Vec<f32> = []; let cf: Vec<f32> = []; let lv: Vec<f32> = []
+    for ni in 0..12 {
+        if ni == 6 { for _k in 0..(0.45 / hop_s).to_u64() { f0.push(0.0); cf.push(0.0); lv.push(-80.0) } }
+        for k in 0..std.f64.round(durs[ni] / hop_s).to_u64() {
+            let t = k.to_f64() * hop_s
+            let vib = 45.0 * std.f64.sin(VT_TAU * 5.8 * t)
+            let scoop = if t < 0.045 && ni != 5 { -110.0 * (1.0 - t / 0.045) } else { 0.0 }
+            let hz = 440.0 * std.f64.pow(2.0, (midis[ni] + (-18.0 + vib + scoop) / 100.0 - 69.0) / 12.0)
+            let db: f32 = if ni == 5 && t < 0.050 { let u = (t - 0.020) / 0.025; (-12.0 - 9.0 * std.f64.exp(-u * u * 2.0)).to_f32() } else { -12.0 }
+            f0.push(hz.to_f32()); cf.push(0.95); lv.push(db)
+        }
+    }
+    let mel = transcribe_melody(PitchTrack { sample_rate: sr, hop, f0_hz: f0, conf: cf, level_db: lv }, MelodySpec {})
+    assert mel.notes.len() == 12
+    for i in 0..12 { assert (mel.notes[i].midi.to_f64() - midis[i]).abs() < 0.01 && mel.notes[i].cents >= -50.0 && mel.notes[i].cents <= 50.0 }
+    assert mel.key == Key.minor(9u8) && mel.key_conf > 0.01
+    assert (mel.tuning_cents - (-18.0)).abs() < 5.0
+    assert mel.phrases.len() == 2 && mel.voiced_pct > 80.0 && mel.voiced_pct < 100.0
+    let two: [SungNote; 2] = [SungNote { at_s: 0.0, dur_s: 0.5, midi: 60.0 }, SungNote { at_s: 0.5, dur_s: 0.5, midi: 67.0 }]
+    assert estimate_key(two).conf == 0.0
+    let cm: [SungNote; 6] = [
+        SungNote { at_s: 0.0, dur_s: 0.5, midi: 60.0 }, SungNote { at_s: 0.5, dur_s: 0.4, midi: 64.0 },
+        SungNote { at_s: 0.9, dur_s: 0.4, midi: 67.0 }, SungNote { at_s: 1.3, dur_s: 0.3, midi: 65.0 },
+        SungNote { at_s: 1.6, dur_s: 0.3, midi: 71.0 }, SungNote { at_s: 1.9, dur_s: 0.8, midi: 60.0 },
+    ]
+    let ckg = estimate_key(cm); assert ckg.key == Key.major(0u8) && ckg.conf > 0.05
+}
+
+test "voice.transcribe: 92 BPM 58% swing beat, 150 Hz HP phone mic, pure hat, Object taps, and <4 hits" {
+    let rate = SampleRate.studio(); let sr = rate.hz(); let period = 60.0 / 92.0
+    let n = rate.frames(period * 16.0 + 0.6); let x: Vec<f32> = Vec.filled(n, 0.0)
+    let rng: u64 = 0x1234_5678_9ABC_DEF0u64; let expect_t: Vec<f64> = []; let expect_r: Vec<BeatRole> = []
+    for b in 0..16 {
+        let tb = 0.20 + b.to_f64() * period; let s0 = rate.frames(tb)
+        if b % 2 == 0 {
+            let ph: f64 = 0.0
+            for k in 0..rate.frames_ms(140.0) {
+                let t = k.to_f64() / sr; ph += VT_TAU * (58.0 + 160.0 * std.f64.exp(-t / 0.018)) / sr
+                let v = (std.f64.sin(ph) + 0.35 * std.f64.sin(2.0 * ph) + 0.20 * std.f64.sin(3.0 * ph)) * std.f64.exp(-t / 0.055) * 0.75
+                if s0 + k < n { x[s0 + k] += v.to_f32() }
+            }
+            expect_t.push(tb); expect_r.push(.Kick)
+        } else {
+            let lp: f64 = 0.0; let hp_prev: f64 = 0.0; let hp_y: f64 = 0.0
+            for k in 0..rate.frames_ms(120.0) {
+                let t = k.to_f64() / sr; lp += 0.38 * (rng_bipolar(mut rng).to_f64() - lp)
+                hp_y = 0.86 * (hp_y + lp - hp_prev); hp_prev = lp
+                let v = (0.35 * std.f64.sin(VT_TAU * 240.0 * t) * std.f64.exp(-t / 0.025) + 0.85 * hp_y * std.f64.exp(-t / 0.045)) * 0.7
+                if s0 + k < n { x[s0 + k] += v.to_f32() }
+            }
+            expect_t.push(tb); expect_r.push(.Snare)
+        }
+        let th = tb + 0.58 * period; let sh = rate.frames(th); let prev_n: f64 = 0.0
+        for k in 0..rate.frames_ms(45.0) {
+            let nw = rng_bipolar(mut rng).to_f64(); let hi = nw - prev_n; prev_n = nw
+            if sh + k < n { x[sh + k] += (hi * std.f64.exp(-(k.to_f64() / sr) / 0.015) * 0.28).to_f32() }
+        }
+        expect_t.push(th); expect_r.push(.ClosedHat)
+    }
+    let br = transcribe_beats(x.view_of(), rate, .Beatbox, BeatSpec {})
+    assert (br.bpm - 92.0).abs() <= 0.3 && (br.swing_pct - 58.0).abs() <= 2.0 && br.swing_unit == 8u32 && br.bpm_conf >= 0.7
+    let ok: u64 = 0
+    for i in 0..expect_t.len() {
+        for j in 0..br.hits.len() { if (br.hits[j].at_s - expect_t[i]).abs() < 0.025 && br.hits[j].role == expect_r[i] { ok += 1; break } }
+    }
+    assert ok * 100 >= expect_t.len() * 95
+
+    let hp_x = filtfilt_hp(x.view_of(), rate, 150.0, 2u32)
+    let br_hp = transcribe_beats(hp_x.view_of(), rate, .Beatbox, BeatSpec {})
+    let k_tot: u64 = 0; let k_ok: u64 = 0
+    for i in 0..expect_t.len() {
+        if expect_r[i] != .Kick { continue }
+        k_tot += 1
+        for j in 0..br_hp.hits.len() { if (br_hp.hits[j].at_s - expect_t[i]).abs() < 0.030 && br_hp.hits[j].role == .Kick { k_ok += 1; break } }
+    }
+    assert k_ok * 100 >= k_tot * 85
+
+    // Pure-hat take stays ClosedHat (single-class guard).
+    let hats: Vec<f32> = Vec.filled(rate.frames(2.5), 0.0)
+    for i in 0..6 {
+        let s0 = rate.frames(0.2 + i.to_f64() * 0.35); let pn: f64 = 0.0
+        for k in 0..rate.frames_ms(35.0) { let nw = rng_bipolar(mut rng).to_f64(); hats[s0 + k] = ((nw - pn) * std.f64.exp(-(k.to_f64() / sr) / 0.012) * 0.3).to_f32(); pn = nw }
+    }
+    let bh = transcribe_beats(hats.view_of(), rate, .Beatbox, BeatSpec {})
+    assert bh.hits.len() == 6
+    for i in 0..bh.hits.len() { assert bh.hits[i].role == .ClosedHat }
+
+    // Object taps: identical -> all Perc (silhouette/spread guard).
+    let taps: Vec<f32> = Vec.filled(rate.frames(2.5), 0.0)
+    for i in 0..6 {
+        let s0 = rate.frames(0.2 + i.to_f64() * 0.35)
+        for k in 0..rate.frames_ms(30.0) { let t = k.to_f64() / sr; taps[s0 + k] = (std.f64.sin(VT_TAU * 700.0 * t) * std.f64.exp(-t / 0.008) * 0.6).to_f32() }
+    }
+    let obj = transcribe_beats(taps.view_of(), rate, .Object, BeatSpec {})
+    assert obj.hits.len() == 6
+    for i in 0..obj.hits.len() { assert obj.hits[i].role == .Perc }
+
+    let few: [SungNote; 3] = [SungNote { at_s: 0.0, dur_s: 0.3, midi: 60.0 }, SungNote { at_s: 0.5, dur_s: 0.3, midi: 62.0 }, SungNote { at_s: 1.0, dur_s: 0.3, midi: 64.0 }]
+    let mt = melody_tempo(few, BeatSpec {}); assert mt.bpm == 0.0 && mt.bpm_conf == 0.0
+    let reg: Vec<SungNote> = []
+    for i in 0..8 { reg.push(SungNote { at_s: 0.1 + i.to_f64() * 0.6, dur_s: 0.4, midi: 60.0 }) }
+    assert (melody_tempo(reg.view_of(), BeatSpec {}).bpm - 100.0).abs() < 0.3
+
+    // 44.1 kHz beat timing must not drift over 12 s (e_hop = 44 samples != 1.000 ms).
+    let cd = SampleRate.from_hz(44100u32) catch { RateError { .. } => SampleRate.studio() }
+    let cd_buf: Vec<f32> = Vec.filled(cd.frames(12.5), 0.0)
+    for i in 0..24 {
+        let s0 = cd.frames(0.2 + i.to_f64() * 0.5)
+        for k in 0..cd.frames_ms(25.0) { let t = k.to_f64() / cd.hz(); cd_buf[s0 + k] = (std.f64.sin(VT_TAU * 900.0 * t) * std.f64.exp(-t / 0.006) * 0.6).to_f32() }
+    }
+    let cd_br = transcribe_beats(cd_buf.view_of(), cd, .Object, BeatSpec {})
+    assert cd_br.hits.len() == 24
+    assert (cd_br.hits[23].at_s - 11.7).abs() < 0.005
+    assert (cd_br.bpm - 120.0).abs() < 0.15
+}

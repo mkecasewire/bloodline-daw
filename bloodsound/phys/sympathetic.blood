@@ -1,0 +1,454 @@
+/// Bridge-driven sympathetic strings. One bank per instrument, shared by every voice.
+namespace bloodsound
+
+// SIMD quads: all 88 fundamentals, second and third partials of the 68 lower
+// strings, then 24 always-ringing aliquots starting at the fourth partial of F5.
+priv const SY_SECOND: u64 = 22
+priv const SY_THIRD: u64 = 39
+priv const SY_DUPLEX: u64 = 56
+
+@derive(Copy)
+priv struct SyState {
+    priv x: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    priv y: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    priv coupled: bool = false
+    priv ringing: bool = false
+}
+
+@derive(Copy)
+priv struct SyModes {
+    priv eps: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    priv pan: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    priv radius: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    priv gain: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+}
+
+// Accessed only when a damper or tuning changes.
+@derive(Copy)
+priv struct SyTuning {
+    priv free_r: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    priv free_g: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    priv felt_loss: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+}
+
+/// A feed-forward stereo return for a mono bridge signal, 48 kHz. The 248 modes
+/// live inline; a closed group sleeps as soon as its release has died away.
+/// Keep sending silence after the voices stop so the open strings can ring out.
+pub struct SympatheticBank {
+    priv state: [SyState; 62] = [SyState {}; 62]
+    priv modes: [SyModes; 62] = [SyModes {}; 62]
+    priv tuning: [SyTuning; 62] = [SyTuning {}; 62]
+    priv keys: [f32; 88] = [0.0; 88]
+    priv sustain: f32 = 0.0
+    priv undamped_from: u8 = 89
+    priv dirty: bool = true
+}
+
+/// Equal temperament, A4 = 440 Hz. F6 through C8 have no dampers by default.
+@budget(max_heap_allocs: 0)
+pub fn SympatheticBank.new() -> SympatheticBank {
+    let b = SympatheticBank {}
+    b.set_tuning(440.0)
+    b
+}
+
+/// Clear tails, held keys and pedal. Preserve tuning and the damper cutoff.
+@budget(max_heap_allocs: 0)
+pub fn SympatheticBank.reset(mut b: SympatheticBank) {
+    for q in mut b.state {
+        q.x = std.simd.f32x4.splat(0.0)
+        q.y = std.simd.f32x4.splat(0.0)
+        q.ringing = false
+    }
+    b.keys = [0.0; 88]
+    b.sustain = 0.0
+    b.dirty = true
+}
+
+/// Finger lift of the damper, independent of the pedal. Pass 1 on note-on,
+/// 0 on release (even under sustain), or a fractional lift for partial contact.
+@inline
+pub fn SympatheticBank.set_key(mut b: SympatheticBank, midi: u8, openness: f32) {
+    if midi < 21 || midi > 108 { return }
+    b.keys[midi.to_u64() - 21] = clamp_f32(openness, 0.0, 1.0)
+    b.dirty = true
+}
+
+/// Bulk alternative to `set_key`, ordered A0..C8. Applied at the next block.
+@budget(max_heap_allocs: 0)
+pub fn SympatheticBank.set_keys(mut b: SympatheticBank, openness: [f32; 88]) {
+    for i in 0..88 { b.keys[i] = clamp_f32(openness[i], 0.0, 1.0) }
+    b.dirty = true
+}
+
+@inline
+pub fn SympatheticBank.set_sustain(mut b: SympatheticBank, pedal: f32) {
+    b.sustain = clamp_f32(pedal, 0.0, 1.0)
+    b.dirty = true
+}
+
+/// First permanently open MIDI note. Use 109 for a fully damped keyboard.
+/// The non-speaking duplex lengths remain free at every setting.
+@inline
+pub fn SympatheticBank.set_undamped_from(mut b: SympatheticBank, midi: u8) {
+    b.undamped_from = midi
+    b.dirty = true
+}
+
+// h = 1,2,3 on the speaking length; h = 4 on the short duplex length.
+// Fundamental-normalized stiff-string law leaves the supplied f1 exact.
+priv fn sy_tune(mut b: SympatheticBank, slot: u64, hz: [f64; 88], base: u64, h: u64) {
+    let eps: [f32; 4] = [0.0; 4]
+    let r: [f32; 4] = [0.0; 4]
+    let g: [f32; 4] = [0.0; 4]
+    let pan: [f32; 4] = [0.0; 4]
+    let loss: [f32; 4] = [0.0; 4]
+    let partial = h.to_f64()
+    for j in 0..4 {
+        let i = base + j
+        let u = i.to_f64() / 87.0
+        let bass = 1.0 - u
+        let stiff = 0.00010 + 0.00036 * u * u
+        let stretch = std.f64.sqrt((1.0 + stiff * partial * partial) / (1.0 + stiff))
+        let freq = clamp_f64(hz[i], 20.0, 5000.0) * partial * stretch
+        let half_w = std.f64.PI * freq / SR_F64
+        let t = 0.80 + 4.60 * bass + 1.10 * bass * bass
+        let t60 = if h == 4 { 0.32 + 0.48 * bass } else { t / (1.0 + 0.36 * (partial - 1.0)) }
+        let felt = (0.060 + 0.34 * bass * bass) / (1.0 + 0.26 * (partial - 1.0))
+        let peak: f64 = match h {
+            1 => 0.160 - 0.094 * u * u
+            2 => 0.064
+            3 => 0.037
+            _ => 0.021
+        }
+        eps[j] = (2.0 * std.f64.sin(half_w)).to_f32()
+        r[j] = t60_to_radius(t60)
+        loss[j] = 1.0 - t60_to_radius(felt)
+        // A sine of the mode frequency builds toward `peak` in the mid channel:
+        // H_imp[k] = 2 peak (1-r) r^(k+1) sin((k+1)w). No Q-dependent gain spike.
+        g[j] = (2.0 * peak * (1.0 - r[j].to_f64()) * std.f64.cos(half_w)).to_f32()
+        let spread: f64 = if ((i + h) & 1) == 0 { 0.12 } else { -0.12 }
+        pan[j] = (0.66 * (u - 0.5) + spread).to_f32()
+    }
+    let radius = std.simd.f32x4.from_array(r)
+    let gain = std.simd.f32x4.from_array(g)
+    b.tuning[slot] = SyTuning { free_r: radius, free_g: gain, felt_loss: std.simd.f32x4.from_array(loss) }
+    b.modes[slot] = SyModes {
+        eps: std.simd.f32x4.from_array(eps)
+        pan: std.simd.f32x4.from_array(pan)
+        radius
+        gain
+    }
+    b.state[slot].coupled = true
+}
+
+/// Tune to the actual speaking frequencies of the instrument, A0..C8 in Hz,
+/// including any stretch. Configure outside the audio loop; states survive.
+@budget(max_heap_allocs: 0)
+pub fn SympatheticBank.set_frequencies(mut b: SympatheticBank, hz: [f64; 88]) {
+    for i in 0..SY_SECOND {
+        sy_tune(mut b, i, hz, i * 4, 1)
+        if i < 17 {
+            sy_tune(mut b, SY_SECOND + i, hz, i * 4, 2)
+            sy_tune(mut b, SY_THIRD + i, hz, i * 4, 3)
+        }
+    }
+    for i in 0..6 { sy_tune(mut b, SY_DUPLEX + i, hz, 56 + i * 4, 4) }
+    b.dirty = true
+}
+
+/// Equal-tempered alternative to `set_frequencies` (A4 clamped to 400..480 Hz).
+@budget(max_heap_allocs: 0)
+pub fn SympatheticBank.set_tuning(mut b: SympatheticBank, a4_hz: f32) {
+    let hz: [f64; 88] = [0.0; 88]
+    let a4 = clamp_f64(a4_hz.to_f64(), 400.0, 480.0)
+    for i in 0..88 { hz[i] = a4 * std.f64.pow(2.0, (i.to_f64() - 48.0) / 12.0) }
+    b.set_frequencies(hz)
+}
+
+// Pressure changes both how easily energy enters the string and how quickly
+// existing energy drains. Never gate the output: repedaling can catch a tail.
+@inline
+priv fn sy_damp(mut b: SympatheticBank, slot: u64, lift: simd<f32, 4>, pressure: simd<f32, 4>) {
+    let tuning = b.tuning[slot]
+    b.modes[slot].gain = tuning.free_g * lift
+    b.modes[slot].radius = tuning.free_r * (std.simd.f32x4.splat(1.0) - pressure * tuning.felt_loss)
+    b.state[slot].coupled = std.simd.f32x4.reduce_add(lift) > 0.0
+}
+
+priv fn sy_dampers(mut b: SympatheticBank) {
+    let p = b.sustain
+    for i in 0..SY_SECOND {
+        let gap: [f32; 4] = [0.0; 4]
+        for j in 0..4 {
+            let key = i * 4 + j
+            // Heavy bass dampers lift later in the stroke. The longer, heavier
+            // strings also take longer to stop at full contact (see `felt`).
+            let lag = 0.28 - 0.56 * (key.to_f32() / 87.0)
+            if key + 21 < b.undamped_from.to_u64() {
+                gap[j] = (1.0 - b.keys[key]) * (1.0 - p) * (1.0 + lag * p)
+            }
+        }
+        let contact = std.simd.f32x4.from_array(gap)
+        let lift = std.simd.f32x4.splat(1.0) - contact
+        let pressure = contact * contact * contact
+        sy_damp(mut b, i, lift, pressure)
+        if i < 17 {
+            sy_damp(mut b, SY_SECOND + i, lift, pressure)
+            sy_damp(mut b, SY_THIRD + i, lift, pressure)
+        }
+    }
+    b.dirty = false
+}
+
+/// Add wet stereo to `left` and `right`, touching only `min(frames, 64)` samples.
+/// Split blocks at key/pedal events. Feed `0.5 * (dry_l + dry_r)` before body
+/// effects, never the return itself. At unity send an isolated fundamental
+/// peaks near 0.07..0.16 of a sustained sine (mid); overtones sum with it.
+/// Start with `2 * PhysKnobs.sympathetic` times the send, allowing 6 dB of
+/// headroom in the combined bus. No limiting, dry signal or feedback is added.
+@budget(max_heap_allocs: 0)
+pub fn SympatheticBank.process_block(
+    mut b: SympatheticBank,
+    frames: u64,
+    bridge: [f32; 64],
+    mut left: [f32; 64],
+    mut right: [f32; 64],
+) {
+    let n = if frames > QUANTUM { QUANTUM } else { frames }
+    if n == 0 { return }
+    sy_process_slice(mut b, n, true, true, true, bridge, mut left, mut right)
+}
+
+/// Shared magic-circle SIMD step for `SympatheticBank`. When `bias_fresh` is `false`, denormal
+/// bias is injected only at `lo_zero` on already-ringing quads, and quiet-quad retirement runs
+/// only at `hi_end` so fragmented sub-blocks stay bitwise identical to a full 64-frame quantum.
+@budget(max_heap_allocs: 0)
+priv fn sy_process_slice(
+    mut b: SympatheticBank,
+    n: u64,
+    lo_zero: bool,
+    hi_end: bool,
+    bias_fresh: bool,
+    bridge: [f32; 64],
+    mut left: [f32; 64],
+    mut right: [f32; 64],
+) {
+    if b.dirty { sy_dampers(mut b) }
+    let zero = std.simd.f32x4.splat(0.0)
+    let bias = denorm_bias4()
+    let drive: [f32; 64] = [0.0; 64]
+    let excited = false
+    for i in 0..n {
+        let x = bridge[i]
+        if std.f32.is_finite(x) {
+            drive[i] = denorm_guard(x)
+            if drive[i] != 0.0 { excited = true }
+        }
+    }
+    // Accumulate SIMD mid/side in scratch. Only two reductions per frame,
+    // keeping the oscillator states and coefficients in registers for a block.
+    let mid: [simd<f32, 4>; 64] = [zero; 64]
+    let side: [simd<f32, 4>; 64] = [zero; 64]
+    for k in 0..b.modes.len() {
+        let was_ring = b.state[k].ringing
+        if !was_ring && !(b.state[k].coupled && excited) { continue }
+        let q = b.modes[k]
+        let eps = q.eps
+        let neg = zero - eps
+        let r = q.radius
+        let gain = q.gain
+        let pan = q.pan
+        let x = if bias_fresh || (lo_zero && was_ring) { b.state[k].x + bias } else { b.state[k].x }
+        let y = b.state[k].y
+        for i in 0..n {
+            // Magic circle: two unit-determinant shears followed by scalar
+            // decay. Its angle is 2 asin(eps/2), including at A0.
+            let v = std.simd.f32x4.fma(gain, std.simd.f32x4.splat(drive[i]), y)
+            let u = std.simd.f32x4.fma(eps, v, x)
+            y = std.simd.f32x4.fma(neg, u, v) * r
+            x = u * r
+            mid[i] = mid[i] + x
+            side[i] = std.simd.f32x4.fma(pan, x, side[i])
+        }
+        if hi_end {
+            let ringing = std.simd.f32x4.reduce_add(x * x + y * y) > 1.0e-24
+            b.state[k].ringing = ringing
+            b.state[k].x = if ringing { x } else { zero }
+            b.state[k].y = if ringing { y } else { zero }
+        } else {
+            // Keep every processed quad active until `hi_end` so sub-1e-22 states whose f32 square
+            // underflows to 0 still advance identically across fragmented sub-blocks.
+            b.state[k].ringing = true
+            b.state[k].x = x
+            b.state[k].y = y
+        }
+    }
+    for i in 0..n {
+        let m = std.simd.f32x4.reduce_add(mid[i])
+        let s = std.simd.f32x4.reduce_add(side[i])
+        left[i] = left[i] + (m - s)
+        right[i] = right[i] + (m + s)
+    }
+}
+
+test "phys.sympathetic: no excitation stays exactly silent; warm controls and both block sizes allocate nothing" {
+    let b = SympatheticBank.new()
+    let bridge: [f32; 64] = [0.0; 64]
+    let l: [f32; 64] = [0.0; 64]
+    let r: [f32; 64] = [0.0; 64]
+    let keys: [f32; 88] = [0.0; 88]
+    keys[48] = 1.0
+    let before = std.perf.heap_allocs()
+    let copies = std.perf.buffer_copies()
+    b.set_tuning(442.0)
+    b.set_keys(keys)
+    b.set_sustain(1.0)
+    for _ in 0..8 { b.process_block(64, bridge, mut l, mut r) }
+    for i in 0..64 { assert l[i] == 0.0 && r[i] == 0.0 }
+    bridge[0] = 1.0
+    l[0] = 0.25
+    r[0] = -0.25
+    b.process_block(9, bridge, mut l, mut r)
+    assert l[0] > 0.25 && r[0] > -0.25
+    for i in 9..64 { assert l[i] == 0.0 && r[i] == 0.0 }
+    b.set_sustain(0.5)
+    b.set_key(69, 0.0)
+    b.process_block(64, bridge, mut l, mut r)
+    b.reset()
+    bridge[0] = 0.0
+    for i in 0..64 { l[i] = 0.0; r[i] = 0.0 }
+    b.process_block(64, bridge, mut l, mut r)
+    for i in 0..64 { assert l[i] == 0.0 && r[i] == 0.0 }
+    assert std.perf.heap_allocs() == before
+    assert std.perf.buffer_copies() == copies
+}
+
+// Feed a unit sine for 200 ms, then measure mid-channel power in a 32 ms
+// window. Separate excitation and listening so no dry signal enters a test.
+priv fn sy_tone(mut b: SympatheticBank, hz: f64) {
+    let bridge: [f32; 64] = [0.0; 64]
+    let step = std.f64.TAU * hz / SR_F64
+    for blk in 0..150 {
+        for i in 0..64 { bridge[i] = std.f64.sin((blk * 64 + i).to_f64() * step).to_f32() }
+        let l: [f32; 64] = [0.0; 64]
+        let r: [f32; 64] = [0.0; 64]
+        b.process_block(64, bridge, mut l, mut r)
+    }
+}
+
+priv fn sy_tail(mut b: SympatheticBank, wait: u64) -> f32 {
+    let bridge: [f32; 64] = [0.0; 64]
+    let sum: f32 = 0.0
+    for blk in 0..(wait + 24) {
+        let l: [f32; 64] = [0.0; 64]
+        let r: [f32; 64] = [0.0; 64]
+        b.process_block(64, bridge, mut l, mut r)
+        if blk >= wait {
+            for i in 0..64 {
+                let m = 0.5 * (l[i] + r[i])
+                sum += m * m
+            }
+        }
+    }
+    sum / 1536.0
+}
+
+test "phys.sympathetic: an A4 bridge excites held A3's second partial selectively; full pedal adds bloom" {
+    let b = SympatheticBank.new()
+    sy_tone(mut b, 440.0)
+    let closed = sy_tail(mut b, 12)
+    b.reset()
+    b.set_key(58, 1.0)
+    sy_tone(mut b, 440.0)
+    let off_pitch = sy_tail(mut b, 12)
+    b.reset()
+    b.set_key(57, 1.0)
+    sy_tone(mut b, 440.0)
+    let octave = sy_tail(mut b, 12)
+    b.reset()
+    b.set_sustain(1.0)
+    sy_tone(mut b, 440.0)
+    let full = sy_tail(mut b, 12)
+    assert octave > 0.00005 && octave > 40.0 * off_pitch
+    assert octave > 100.0 * closed && full > 3.0 * octave
+    assert full < 0.04
+}
+
+test "phys.sympathetic: matched initial energy, increasing pedal depth catches more of the release" {
+    let b = SympatheticBank.new()
+    let power: [f32; 5] = [0.0; 5]
+    for k in 0..5 {
+        b.reset()
+        b.set_key(69, 1.0)
+        sy_tone(mut b, 440.0)
+        b.set_key(69, 0.0)
+        b.set_sustain(k.to_f32() * 0.25)
+        power[k] = sy_tail(mut b, 90)
+    }
+    for i in 0..4 { assert power[i + 1] > power[i] * 1.05 }
+    assert power[2] > power[0] * 50.0 && power[2] < power[4] * 0.4
+}
+
+test "phys.sympathetic: released bass stops more slowly than released treble" {
+    let b = SympatheticBank.new()
+    b.set_key(45, 1.0)
+    sy_tone(mut b, 110.0)
+    b.set_key(45, 0.0)
+    let low = sy_tail(mut b, 60)
+    b.reset()
+    b.set_key(81, 1.0)
+    sy_tone(mut b, 880.0)
+    b.set_key(81, 0.0)
+    let high = sy_tail(mut b, 60)
+    assert low > 20.0 * high
+}
+
+test "phys.sympathetic: configurable F6 boundary and quiet tuned duplex ring even at zero pedal" {
+    let b = SympatheticBank.new()
+    sy_tone(mut b, 1396.912926)
+    let f6 = sy_tail(mut b, 4)
+    b.reset()
+    b.set_undamped_from(90)
+    sy_tone(mut b, 1396.912926)
+    let damped = sy_tail(mut b, 4)
+    assert f6 > 0.0001 && f6 > 100.0 * damped
+    b.reset()
+    b.set_undamped_from(109)
+    // A5's non-speaking fourth partial, including stiffness.
+    sy_tone(mut b, 3527.16)
+    let duplex = sy_tail(mut b, 4)
+    assert duplex > 0.00001 && duplex < 0.25 * f6
+}
+
+test "phys.sympathetic: a retuned A0 tail holds pitch to 0.1 cent" {
+    let b = SympatheticBank.new()
+    b.set_tuning(442.0)
+    let keys: [f32; 88] = [0.0; 88]
+    keys[0] = 1.0
+    b.set_keys(keys)
+    let hz: f64 = 442.0 / 16.0
+    sy_tone(mut b, hz)
+    let bridge: [f32; 64] = [0.0; 64]
+    let previous: f64 = 0.0
+    let first: f64 = 0.0
+    let last: f64 = 0.0
+    let crossings: u64 = 0
+    for blk in 0..900 {
+        let l: [f32; 64] = [0.0; 64]
+        let r: [f32; 64] = [0.0; 64]
+        b.process_block(64, bridge, mut l, mut r)
+        for i in 0..64 {
+            let sample = (l[i] + r[i]).to_f64()
+            if blk >= 150 && previous < 0.0 && sample >= 0.0 {
+                last = (blk * 64 + i).to_f64() - sample / (sample - previous)
+                if crossings == 0 { first = last }
+                crossings += 1
+            }
+            previous = sample
+        }
+    }
+    assert crossings >= 27 && crossings <= 28
+    let measured = SR_F64 * (crossings - 1).to_f64() / (last - first)
+    assert (measured / hz - 1.0).abs() < 0.00005775
+}

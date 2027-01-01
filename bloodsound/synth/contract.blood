@@ -1,0 +1,207 @@
+/// Modular physical-modeling synthesis contracts: `Port`, `Exciter`, `Resonator`, `Pickup`,
+/// `Body`, `Voice`, `StringSet`, `VoicePlan`, `Steal`, and `Playable`.
+namespace bloodsound
+
+/// Maximum simultaneous exciter contact sites on a single `Resonator`.
+pub const MAX_CONTACTS: u64 = 16
+
+/// Dedicated pickup/ear observation site index on a `Resonator`.
+pub const SITE_EAR: u64 = 16
+
+/// Total site slots (`0..MAX_CONTACTS` plus `SITE_EAR`).
+pub const MAX_SITES: u64 = 17
+
+/// Bidirectional mechanical port sampled at a resonator site (12 bytes, `Copy`).
+@derive(Copy, Eq, Show)
+pub struct Port {
+    pub v: f32 = 0.0
+    pub y: f32 = 0.0
+    pub g: f32 = 1.0
+}
+
+/// Physical excitation source (hammer, bow, plectrum, mallet, reed, air jet).
+pub trait Exciter {
+    fn note_on(mut e: Self, hz: f32, vel: f32)
+    /// Starts a note with nominal key pitch `nom_hz` and sounding target `tuned_hz` (including any
+    /// inherited held bend). Generic exciters default to `note_on(tuned_hz, vel)`.
+    fn note_on_bent(mut e: Self, _nom_hz: f32, tuned_hz: f32, vel: f32) { e.note_on(tuned_hz, vel) }
+    fn note_off(mut e: Self, vel: f32)
+    fn tune(mut _e: Self, _hz: f32) {}
+    fn touch(mut _e: Self, _axis: TouchAxis, _to: f32) {}
+    fn place_hint(_e: Self) -> f32 { 0.18 }
+    /// Whether a non-fresh re-trigger clears pending per-note `Pressure` and `Bright` ramps.
+    fn resets_touch_on_note(_e: Self) -> bool { false }
+    /// Damper on a source that rings by itself: 0 lifts it, 1 rests it fully on the string.
+    fn damp(mut _e: Self, _felt: f32) {}
+    fn force(mut e: Self, p: Port) -> f32
+    fn is_live(e: Self) -> bool
+}
+
+/// Vibrating physical element (string, bar, plate, membrane, tube, modal bank).
+pub trait Resonator {
+    fn tune(mut r: Self, hz: f32)
+    fn place(mut r: Self, site: u64, x: f32)
+    fn port(r: Self, site: u64) -> Port
+    fn apply(mut r: Self, site: u64, force: f32)
+    fn tick(mut r: Self) -> f32
+    fn damp(mut r: Self, felt: f32)
+    fn energy(r: Self) -> f32
+    fn flush_denorm(mut _r: Self) {}
+    fn zone_weights(_r: Self, _hz: f32) -> simd<f32, 4> { std.simd.f32x4.splat(0.25) }
+}
+
+/// Transducer reading a resonator site and bridge force into a scalar drive signal.
+pub trait Pickup {
+    fn tune(mut _k: Self, _hz: f32) {}
+    fn place_hint(_k: Self) -> f32 { 0.08 }
+    fn read(mut k: Self, at: Port, bridge: f32) -> f32
+}
+
+/// Shared radiating body (soundboard, wooden box, bell, cabinet) driven by a 4-zone SIMD bus.
+pub trait Body {
+    fn render(mut b: Self, ctx: ProcessContext, drive: ZoneBus, mut out: StereoBlock)
+    fn set_damper(mut _b: Self, _key: u8, _open: f32) {}
+    fn set_sustain(mut _b: Self, _value: f32) {}
+    fn energy(b: Self) -> f32
+}
+
+/// Parameters passed to `Voice.start` when allocating or re-triggering a voice.
+@derive(Copy, Eq, Show)
+pub struct NoteStart {
+    pub note: NoteRef
+    pub hz: f32
+    pub vel: f32
+    pub fresh: bool = true
+    pub seed: u64 = 0
+    pub asked_frame: u64 = 0
+}
+
+/// Polyphonic voice driven by a voice allocator and summed into a `ZoneBus`.
+pub trait Voice {
+    fn start(mut v: Self, n: NoteStart)
+    fn release(mut v: Self, vel: f32)
+    fn release_note(mut v: Self, _note: NoteRef, vel: f32) { v.release(vel) }
+    fn touch(mut v: Self, axis: TouchAxis, to: Norm, over_ms: f32)
+    fn bend(mut v: Self, semitones: f32, over_ms: f32)
+    fn damper(mut v: Self, felt: f32)
+    fn render(mut v: Self, ctx: ProcessContext, mut bus: ZoneBus) -> f32
+    fn energy(v: Self) -> f32
+    fn is_active(v: Self) -> bool
+    fn take_contact_frame(mut _v: Self) -> Option<u64> { .None }
+}
+
+/// Open-string MIDI tuning table (up to 8 strings, 9 bytes, `Copy`).
+@derive(Copy, Eq, Show)
+pub struct StringSet {
+    pub open: [u8; 8] = [0u8; 8]
+    pub count: u8 = 0u8
+}
+
+/// Builds a `StringSet` from up to 8 open-string MIDI note numbers.
+pub fn StringSet.from_midi(notes: [u8]) -> StringSet {
+    let open: [u8; 8] = [0u8; 8]
+    let n = if notes.len() > 8 { 8 } else { notes.len() }
+    for i in 0..n {
+        open[i] = notes[i]
+    }
+    StringSet { open, count: n.to_u8() }
+}
+
+/// Standard 4-string double/electric bass (`E1 A1 D2 G2`).
+pub fn StringSet.bass() -> StringSet {
+    StringSet.from_midi([28u8, 33u8, 38u8, 43u8])
+}
+
+/// Standard 4-string cello (`C2 G2 D3 A3`).
+pub fn StringSet.cello() -> StringSet {
+    StringSet.from_midi([36u8, 43u8, 50u8, 57u8])
+}
+
+/// Standard 4-string viola (`C3 G3 D4 A4`).
+pub fn StringSet.viola() -> StringSet {
+    StringSet.from_midi([48u8, 55u8, 62u8, 69u8])
+}
+
+/// Standard 4-string violin (`G3 D4 A4 E5`).
+pub fn StringSet.violin() -> StringSet {
+    StringSet.from_midi([55u8, 62u8, 69u8, 76u8])
+}
+
+/// Standard 6-string guitar (`E2 A2 D3 G3 B3 E4`).
+pub fn StringSet.guitar() -> StringSet {
+    StringSet.from_midi([40u8, 45u8, 50u8, 55u8, 59u8, 64u8])
+}
+
+/// Returns the index of the highest open string `<= midi`, or `0` if none is low enough.
+pub fn StringSet.pick_string(s: StringSet, midi: u8) -> u64 {
+    let n = if s.count.to_u64() > 8 { 8 } else { s.count.to_u64() }
+    let best_idx: u64 = 0
+    let best_midi: u8 = 0u8
+    let found = false
+    for i in 0..n {
+        let o = s.open[i]
+        if o <= midi && (!found || o > best_midi) {
+            best_idx = i
+            best_midi = o
+            found = true
+        }
+    }
+    best_idx
+}
+
+/// Voice-allocation topology for a playable instrument.
+@derive(Copy, Eq, Show)
+pub enum VoicePlan {
+    Keys(u32)
+    /// Lines of a blown or bowed instrument. A note that overlaps or touches the previous one
+    /// slurs it; notes struck together still get their own voices.
+    Legato(u32)
+    Strings(StringSet)
+    OneBody(u32)
+}
+
+/// Voice-stealing policy when all slots are busy.
+@derive(Copy, Eq, Show)
+pub enum Steal {
+    Quietest
+    Oldest
+    SameKeyOnly
+}
+
+/// Top-level playable instrument or FX-wrapped stream driven by sample-accurate `Gesture`s.
+pub trait Playable {
+    fn prepare(mut p: Self, spec: StreamSpec)
+    fn reset(mut p: Self, seed: u64)
+    fn send(mut p: Self, g: Gesture, frame: u64)
+    fn run(mut p: Self, ctx: ProcessContext, mut out: StereoBlock)
+    fn supports(_p: Self, _rate: SampleRate) -> bool { true }
+    fn latency(_p: Self) -> u32 { 0u32 }
+    fn tail_s(_p: Self) -> f32 { 0.0 }
+    fn prepare_duration(mut _p: Self, _total_frames: u64) {}
+    fn drain_hits(mut _p: Self, mut _out: Vec<HitStamp>) {}
+    fn collect_stages(_p: Self, mut _out: Vec<StageReport>) {}
+}
+
+test "synth.contract: StringSet presets, pick_string, and Copy sizes" {
+    assert std.mem.size_of<Port>() <= 64
+    assert std.mem.size_of<NoteStart>() <= 64
+    assert std.mem.size_of<StringSet>() <= 64
+    assert std.mem.size_of<VoicePlan>() <= 64
+    assert std.mem.size_of<Steal>() <= 64
+
+    let c = StringSet.cello()
+    assert c.count == 4u8
+    assert c.pick_string(30u8) == 0
+    assert c.pick_string(36u8) == 0
+    assert c.pick_string(42u8) == 0
+    assert c.pick_string(43u8) == 1
+    assert c.pick_string(50u8) == 2
+    assert c.pick_string(64u8) == 3
+
+    assert StringSet.bass().count == 4u8
+    assert StringSet.viola().count == 4u8
+    assert StringSet.violin().count == 4u8
+    assert StringSet.guitar().count == 6u8
+    let big = StringSet.from_midi([1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8])
+    assert big.count == 8u8 && big.open[7] == 8u8
+}

@@ -1,0 +1,635 @@
+/// Persistent jazz-kit rig (`SwJazzRig`): owns the three shared nonlinear `CyPlate`s (ride, crash,
+/// continuous-pedal hi-hat), their decoded `CyPlateTable` articulation profiles, the continuous
+/// 2-hand `BrSnare` wire-brush engine, and the optional 3-mic stem / brush-gesture offline renderers.
+///
+/// Inactive (zero plates loaded, zero runtime cost) for non-jazz `DrumKitStyle`s, though `BrSnare`
+/// still responds if a caller explicitly calls [[DrumKit.set_brush]] on any kit.
+namespace bloodsound
+
+/// Three-mic dry/close-plus-overhead stem bundle for Stage 2 `Room3d` placement.
+pub struct DrumStems {
+    /// Kick and sub-kick (stereo buffer, centered).
+    pub kick: AudioBuffer
+    /// Snare, ghosts, rimshot, cross-stick, wire brushes, and sympathetic snare-wire buzz.
+    pub snare: AudioBuffer
+    /// Stereo overhead pair (ride, crash, hi-hat, splash, toms, and hand percussion).
+    pub oh: AudioBuffer
+}
+
+priv struct SwJazzRig {
+    enabled: bool = false
+    is_brush_kit: bool = false
+    flat_ride: bool = false
+    sizzle: f32 = 0.0
+    wires: f32 = 1.0
+    hat_pedal: f32 = -1.0 // < 0 means follow piece default; 0..1 overrides continuously
+    ride: CyPlate = CyPlate {}
+    crash: CyPlate = CyPlate {}
+    hat: CyPlate = CyPlate {}
+    brush: BrSnare = BrSnare {}
+    t_ride: CyPlateTable = CyPlateTable {}
+    t_bell: CyPlateTable = CyPlateTable {}
+    t_crash: CyPlateTable = CyPlateTable {}
+    t_sizzle: CyPlateTable = CyPlateTable {}
+    t_hh_closed: CyPlateTable = CyPlateTable {}
+    t_hh_half: CyPlateTable = CyPlateTable {}
+    t_hh_34: CyPlateTable = CyPlateTable {}
+    t_hh_open: CyPlateTable = CyPlateTable {}
+    t_hh_splash: CyPlateTable = CyPlateTable {}
+    t_snare_off: HitTable = HitTable {}
+    t_kick_off: HitTable = HitTable {}
+    t_tom_hi_off: HitTable = HitTable {}
+    t_tom_lo_off: HitTable = HitTable {}
+    t_snare_offc: HitTable = HitTable {}
+    t_brush_edge: HitTable = HitTable {}
+    t_brush_dig: HitTable = HitTable {}
+    t_brush_hat_foot: HitTable = HitTable {}
+}
+
+@inline
+priv fn sw_is_jazz(style: DrumKitStyle) -> bool {
+    style is .JazzBrush || style is .JazzStick
+}
+
+priv fn sw_rig_new(spec: DrumKitSpec) -> SwJazzRig {
+    let en = sw_is_jazz(spec.style)
+    let is_br = spec.style is .JazzBrush
+    let siz = if std.f32.is_finite(spec.sizzle) && spec.sizzle >= 0.0 { clamp_f32(spec.sizzle, 0.0, 1.0) } else { 0.0 }
+    let wires = if std.f32.is_finite(spec.snare_wires) { clamp_f32(spec.snare_wires, 0.0, 1.0) } else { 1.0 }
+    if !en {
+        return SwJazzRig { enabled: false, wires, brush: br_snare_new() }
+    }
+    let t_ride = if spec.flat_ride {
+        CyPlateTable.decode(HD_CY_FLATRIDE)
+    } else if is_br {
+        CyPlateTable.decode(HD_CY_BRUSH_RIDE)
+    } else {
+        CyPlateTable.decode(HD_CY_RIDE)
+    }
+    // Bell shares the exact 384-mode skeleton of HD_CY_RIDE only.
+    let t_bell = if !spec.flat_ride && !is_br { CyPlateTable.decode(HD_CY_RIDE_BELL) } else { CyPlateTable.empty() }
+    SwJazzRig {
+        enabled: true, is_brush_kit: is_br, flat_ride: spec.flat_ride, sizzle: siz, wires,
+        ride: cy_plate_new(), crash: cy_plate_new(), hat: cy_plate_new(), brush: br_snare_new(),
+        t_ride, t_bell,
+        t_crash: if is_br { CyPlateTable.decode(HD_CY_BRUSH_CRASH) } else { CyPlateTable.decode(HD_CY_CRASH) },
+        t_sizzle: if is_br { CyPlateTable.empty() } else { CyPlateTable.decode(HD_CY_SIZZLE) },
+        t_hh_closed: if is_br { CyPlateTable.decode(HD_CY_BRUSH_HH_CLOSED) } else { CyPlateTable.decode(HD_CY_HH_CLOSED) },
+        t_hh_half: if is_br { CyPlateTable.decode(HD_CY_BRUSH_HH_HALF) } else { CyPlateTable.decode(HD_CY_HH_HALF) },
+        // On JazzBrush, t_hh_34 stores the Swirly quarter-open (o=0.25) brushed-hat profile.
+        t_hh_34: if is_br { CyPlateTable.decode(HD_CY_BRUSH_HH_QTR) } else { CyPlateTable.decode(HD_CY_HH_34) },
+        t_hh_open: if is_br { CyPlateTable.decode(HD_CY_BRUSH_HH_OPEN) } else { CyPlateTable.decode(HD_CY_HH_OPEN) },
+        t_hh_splash: if is_br { CyPlateTable.decode(HD_CY_BRUSH_HH_OPEN) } else { CyPlateTable.decode(HD_CY_HH_SPLASH) },
+        t_snare_off: HitTable.decode(HD_JAZZ2_SNARE_OFF),
+        t_kick_off: HitTable.decode(HD_JAZZ3_KICK_OFF),
+        t_tom_hi_off: HitTable.decode(HD_JAZZ3_TOM_HI_OFF),
+        t_tom_lo_off: HitTable.decode(HD_JAZZ3_TOM_LO_OFF),
+        t_snare_offc: HitTable.decode(HD_JAZZ3_SNARE_OFFC),
+        t_brush_edge: HitTable.decode(HD_BRUSH_EDGE),
+        t_brush_dig: HitTable.decode(HD_BRUSH_DIG),
+        t_brush_hat_foot: if is_br { HitTable.decode(HD_BRUSH_HAT_FOOT) } else { HitTable.empty() },
+    }
+}
+
+priv fn sw_rig_prepare(mut r: SwJazzRig, rate: SampleRate, tune_st: f32) {
+    let ts = if std.f32.is_finite(tune_st) { clamp_f32(tune_st, -24.0, 24.0) } else { 0.0 }
+    let tune = std.f64.pow(2.0, ts.to_f64() / 12.0).to_f32()
+    br_snare_prepare(mut r.brush, rate, tune, r.wires, BR_PROF_SWIRLY)
+    if !r.enabled { return }
+
+    // Swirly brushed plates are mono: place the ride audience-left (-0.30, +0.22 ms R ITD) opposite
+    // the brushed hi-hat (audience-right). Virtuosity OH plates already carry real stereo image.
+    let ride_pan: f32 = if r.is_brush_kit && !r.flat_ride { -0.30 } else { 0.0 }
+    let ride_itd: f32 = if r.is_brush_kit && !r.flat_ride { 0.22 } else { 0.0 }
+    let ride_cfg = CyPlateConfig {
+        target_modes: 512,
+        nl_cascade: if r.is_brush_kit { 0.00012 } else { 0.00018 },
+        nl_glide: 0.0010,
+        e_ref: 0.012, e_sat: 0.32,
+        fdn_mix: if r.is_brush_kit { 0.12 } else { 0.14 },
+        fdn_size: if r.flat_ride { 0.96 } else { 1.12 },
+        fdn_t60_lo: 2.4, fdn_t60_hi: 1.25, fdn_damp_hz: 14500.0, fdn_hp_hz: 2200.0,
+        sizzle: r.sizzle * 0.85, is_hat: false, is_crash: false, base_pan: ride_pan, itd_ms: ride_itd,
+    }
+    cy_plate_prepare(mut r.ride, r.t_ride, ride_cfg, rate, tune)
+
+    let crash_cfg = CyPlateConfig {
+        target_modes: 512,
+        nl_cascade: if r.is_brush_kit { 0.00018 } else { 0.00038 },
+        nl_glide: 0.0020,
+        e_ref: 0.010, e_sat: 0.38,
+        fdn_mix: 0.12,
+        fdn_size: 1.02,
+        fdn_t60_lo: 2.8, fdn_t60_hi: 1.45, fdn_damp_hz: 13000.0, fdn_hp_hz: 1800.0,
+        sizzle: r.sizzle, is_hat: false, is_crash: true,
+        base_pan: if r.is_brush_kit { 0.20 } else { 0.0 },
+        itd_ms: 0.0,
+    }
+    cy_plate_prepare(mut r.crash, r.t_crash, crash_cfg, rate, tune)
+
+    let hat_cfg = CyPlateConfig {
+        target_modes: 384,
+        nl_cascade: 0.00010,
+        nl_glide: 0.0006,
+        e_ref: 0.014, e_sat: 0.25,
+        fdn_mix: 0.08,
+        fdn_size: 0.68,
+        fdn_t60_lo: 0.95, fdn_t60_hi: 0.55, fdn_damp_hz: 15500.0, fdn_hp_hz: 2800.0,
+        sizzle: 0.0, is_hat: true, is_crash: false,
+        base_pan: if r.is_brush_kit { 0.26 } else { 0.0 },
+        itd_ms: 0.0,
+    }
+    cy_plate_prepare(mut r.hat, r.t_hh_open, hat_cfg, rate, tune)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn sw_rig_reset(mut r: SwJazzRig, seed: u64) {
+    r.hat_pedal = -1.0
+    br_snare_reset(mut r.brush, seed ^ 0x1111_2222_3333_4444u64)
+    if !r.enabled { return }
+    cy_plate_reset(mut r.ride, seed ^ 0xAAAA_1111_5555_0001u64)
+    cy_plate_reset(mut r.crash, seed ^ 0xBBBB_2222_6666_0002u64)
+    cy_plate_reset(mut r.hat, seed ^ 0xCCCC_3333_7777_0003u64)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn sw_rig_set_hat_pedal(mut r: SwJazzRig, openness: f32) {
+    let o = if std.f32.is_finite(openness) { clamp_f32(openness, 0.0, 1.0) } else { 0.0 }
+    r.hat_pedal = o
+    if r.enabled { cy_set_openness(mut r.hat, o) }
+}
+
+/// Keeps the shared jazz hi-hat plate's openness/choke in sync when a caller overrides
+/// `.HatClosed`, `.HatHalf`, or `.HatPedal` via `load_piece` (including non-measured overrides).
+@inline
+@budget(max_heap_allocs: 0)
+priv fn sw_sync_hat_override(mut r: SwJazzRig, hit: DrumHit, has_o: bool) {
+    match hit.piece {
+        .HatPedal => {
+            let is_splash = has_o && hit.openness >= 0.65
+            if !is_splash { cy_set_openness(mut r.hat, 0.0) }
+        }
+        .HatClosed | .HatHalf => {
+            let def_o: f32 = if hit.piece is .HatClosed { 0.0 } else { 0.50 }
+            let o = if has_o { hit.openness } else if r.hat_pedal >= 0.0 { r.hat_pedal } else { def_o }
+            cy_set_openness(mut r.hat, o)
+        }
+        _ => {}
+    }
+}
+
+/// Attempts to route a jazz cymbal or brush-sweep `hit` onto the persistent `SwJazzRig`.
+/// Returns `true` if handled (so `DrumKit.trigger` does not allocate a 24-voice slot).
+@budget(max_heap_allocs: 0)
+priv fn sw_rig_try_trigger(
+    mut r: SwJazzRig, bank: HvBank, hit: DrumHit, p: DrumPieceParams,
+    hat_gains: [f32; 3], vel: f32, decay: f32, pan_explicit: bool, pan: f32, seed: u64,
+) -> bool {
+    if !r.enabled { return false }
+    let has_o = std.f32.is_finite(hit.openness) && hit.openness >= 0.0 && hit.openness <= 1.0
+    if !(p.mode is .Measured) || p.hit is .None {
+        sw_sync_hat_override(mut r, hit, has_o)
+        return false
+    }
+    let lvl = -24.0 + lin_to_db(std.num.max(1.0e-4, p.out_gain).to_f64())
+    let has_z = std.f32.is_finite(hit.zone) && hit.zone >= 0.0 && hit.zone <= 1.0
+    match hit.piece {
+        .BrushSweep => {
+            if !(p.hit is .BrushSweep) { return false }
+            let z = if has_z { hit.zone } else { -1.0 }
+            br_trigger_sweep(mut r.brush, vel, decay * p.noise_t60, z, seed, p.out_gain * 1.15, p.room_send)
+            true
+        }
+        .Ride => {
+            if !(p.hit is .JazzRide) { return false }
+            let z = if has_z { hit.zone } else { 0.55 }
+            let kind: CyStrikeKind = if r.is_brush_kit { .Brush }
+                else if z < 0.22 && !r.t_bell.is_empty() { .Bell }
+                else if z > 0.78 { .Shank }
+                else { .WoodTip }
+            let rp = if pan_explicit { pan } else { r.ride.cfg.base_pan }
+            let st = CyStrike {
+                vel, zone: z, decay: decay * p.t60_tail, level_db: lvl, dyn_db: p.vel_dyn_db,
+                tilt: p.mode_tilt, body: p.mode_gain, air: p.noise_gain, snap: p.atk_gain,
+                pan: rp, room_send: p.room_send, openness: 1.0, kind, seed,
+            }
+            if kind is .Bell {
+                cy_plate_strike(mut r.ride, bank, r.t_bell, r.t_ride, 0.0, st)
+            } else {
+                cy_plate_strike(mut r.ride, bank, r.t_ride, r.t_bell, 0.0, st)
+            }
+            true
+        }
+        .RideBell => {
+            if !(p.hit is .JazzBell) { return false }
+            let rp = if pan_explicit { pan } else { r.ride.cfg.base_pan }
+            if r.flat_ride {
+                // A flat ride has no cup bell: strike the flat-ride plate at a tight inner-bow
+                // zone for a dry, focused, slightly brighter ping (zero legacy bell fallback).
+                let st = CyStrike {
+                    vel, zone: 0.14, decay: decay * p.t60_tail * 0.72, level_db: lvl, dyn_db: p.vel_dyn_db,
+                    tilt: p.mode_tilt + 1.1, body: p.mode_gain * 0.90, air: p.noise_gain * 0.65, snap: p.atk_gain * 1.25,
+                    pan: rp, room_send: p.room_send, openness: 1.0,
+                    kind: if r.is_brush_kit { .Brush } else { .WoodTip }, seed,
+                }
+                cy_plate_strike(mut r.ride, bank, r.t_ride, r.t_bell, 0.0, st)
+                return true
+            }
+            if r.t_bell.is_empty() {
+                // Brushed ride has no separate stick-bell table: strike the brushed ride plate at
+                // a tight inner-cup zone instead of falling back to the unmasked legacy stick bell.
+                let zb = if has_z { clamp_f32(hit.zone, 0.04, 0.35) } else { 0.14 }
+                let st = CyStrike {
+                    vel, zone: zb, decay: decay * p.t60_tail * 0.72, level_db: lvl, dyn_db: p.vel_dyn_db,
+                    tilt: p.mode_tilt + 0.9, body: p.mode_gain * 0.92, air: p.noise_gain * 0.70, snap: p.atk_gain,
+                    pan: rp, room_send: p.room_send, openness: 1.0, kind: .Brush, seed,
+                }
+                cy_plate_strike(mut r.ride, bank, r.t_ride, r.t_bell, 0.0, st)
+                return true
+            }
+            let zb = if has_z { clamp_f32(hit.zone, 0.02, 0.42) } else { 0.12 }
+            let shoulder = clamp_f32((zb - 0.18) / 0.24, 0.0, 1.0) * 0.28
+            let st = CyStrike {
+                vel, zone: zb, decay: decay * p.t60_tail, level_db: lvl, dyn_db: p.vel_dyn_db,
+                tilt: p.mode_tilt, body: p.mode_gain, air: p.noise_gain, snap: p.atk_gain,
+                pan: rp, room_send: p.room_send, openness: 1.0, kind: .Bell, seed,
+            }
+            cy_plate_strike(mut r.ride, bank, r.t_bell, r.t_ride, shoulder, st)
+            true
+        }
+        .Crash => {
+            if !(p.hit is .JazzCrash) { return false }
+            let z = if has_z { hit.zone } else { 0.85 }
+            let cp = if pan_explicit { pan } else { r.crash.cfg.base_pan }
+            // Keep the fitted neutral mode/residual balance on the shared crash plate.
+            let st = CyStrike {
+                vel, zone: z, decay: decay * p.t60_tail, level_db: lvl, dyn_db: p.vel_dyn_db,
+                tilt: p.mode_tilt, body: p.mode_gain, air: p.noise_gain, snap: p.atk_gain,
+                pan: cp, room_send: p.room_send, openness: 1.0,
+                kind: if r.is_brush_kit { .Brush } else { .Shank }, seed,
+            }
+            cy_plate_strike(mut r.crash, bank, r.t_crash, r.t_sizzle, r.sizzle * 0.70, st)
+            true
+        }
+        .HatPedal => {
+            let is_splash = has_o && hit.openness >= 0.65
+            if !(p.hit is .JazzHatPedal) {
+                sw_sync_hat_override(mut r, hit, has_o)
+                return false
+            }
+            if is_splash {
+                let hp = if pan_explicit { pan } else { r.hat.cfg.base_pan }
+                let st = CyStrike {
+                    vel, zone: 0.65, decay: decay * p.t60_tail, level_db: lvl, dyn_db: p.vel_dyn_db,
+                    tilt: p.mode_tilt, body: p.mode_gain, air: p.noise_gain, snap: p.atk_gain,
+                    pan: hp, room_send: p.room_send, openness: hit.openness, kind: .Splash, seed,
+                }
+                cy_plate_strike(mut r.hat, bank, r.t_hh_splash, r.t_hh_open, 0.0, st)
+                true
+            } else {
+                // Smoothly choke the shared ringing hat plate and let the dedicated clamped-pair chick play.
+                cy_set_openness(mut r.hat, 0.0)
+                false
+            }
+        }
+        .HatClosed | .HatHalf | .HatOpen => {
+            let is_def = match hit.piece {
+                .HatClosed => p.hit is .JazzHatClosed
+                .HatHalf => p.hit is .JazzHatHalf
+                _ => p.hit is .JazzHatOpen
+            }
+            if !is_def {
+                sw_sync_hat_override(mut r, hit, has_o)
+                return false
+            }
+            let def_o: f32 = match hit.piece { .HatClosed => 0.0, .HatHalf => 0.50, _ => 1.0 }
+            let o = if has_o { hit.openness } else if r.hat_pedal >= 0.0 { r.hat_pedal } else { def_o }
+            // A tightly clamped or half-open coupled hi-hat pair has distinct eigenfrequencies from
+            // the freely ringing open plate; use the dedicated 192-mode fitted HitTables for
+            // discrete stick hits while keeping the shared plate smoothly choked and continuous.
+            if !r.is_brush_kit && hit.piece is .HatClosed && o < 0.04 {
+                cy_set_openness(mut r.hat, 0.0)
+                return false
+            }
+            if !r.is_brush_kit && hit.piece is .HatHalf && (o - 0.50).abs() < 0.03 {
+                cy_set_openness(mut r.hat, 0.50)
+                return false
+            }
+            let hp = if pan_explicit { pan } else { r.hat.cfg.base_pan }
+            let z = if has_z { hit.zone } else { 0.62 }
+            let kind: CyStrikeKind = if r.is_brush_kit { .Brush } else if z > 0.80 { .Shank } else { .WoodTip }
+            // Smoothly interpolate hat level across HatClosed (0.0) -> HatHalf (0.50) -> HatOpen (1.0)
+            // so HatClosed with openness >= 0.04 (or live pedal) has no -8.5..-9.3 dB drop vs HatHalf/HatOpen.
+            let g0 = lin_to_db(std.num.max(1.0e-4, hat_gains[0]).to_f64())
+            let g1 = lin_to_db(std.num.max(1.0e-4, hat_gains[1]).to_f64())
+            let g2 = lin_to_db(std.num.max(1.0e-4, hat_gains[2]).to_f64())
+            let hat_db = if o <= 0.50 {
+                let u = clamp_f32((o - 0.04) / 0.46, 0.0, 1.0)
+                g0 + u * (g1 - g0)
+            } else {
+                let u = clamp_f32((o - 0.50) * 2.0, 0.0, 1.0)
+                g1 + u * (g2 - g1)
+            }
+            let hat_lvl = -24.0 + hat_db
+            let hat_tilt = if !r.is_brush_kit && hit.piece is .HatOpen {
+                p.mode_tilt * clamp_f32((o - 0.75) * 4.0, 0.0, 1.0)
+            } else { p.mode_tilt }
+            let st = CyStrike {
+                vel, zone: z, decay: decay * p.t60_tail, level_db: hat_lvl, dyn_db: p.vel_dyn_db,
+                tilt: hat_tilt, body: p.mode_gain, air: p.noise_gain, snap: p.atk_gain,
+                pan: hp, room_send: p.room_send, openness: o, kind, seed,
+            }
+            // Smooth 4-state continuous interpolation: 0.0 closed -> 0.50 half -> 0.75 3/4 -> 1.0 open.
+            if r.is_brush_kit {
+                // Swirly brushed hat: 0.0 closed -> 0.25 quarter (t_hh_34) -> 0.50 half -> 1.0 open.
+                if o < 0.25 {
+                    cy_plate_strike(mut r.hat, bank, r.t_hh_closed, r.t_hh_34, o * 4.0, st)
+                } else if o < 0.50 {
+                    cy_plate_strike(mut r.hat, bank, r.t_hh_34, r.t_hh_half, (o - 0.25) * 4.0, st)
+                } else if o < 0.9999 {
+                    cy_plate_strike(mut r.hat, bank, r.t_hh_half, r.t_hh_open, (o - 0.50) * 2.0, st)
+                } else {
+                    cy_plate_strike(mut r.hat, bank, r.t_hh_open, r.t_hh_half, 0.0, st)
+                }
+            } else if o < 0.50 {
+                cy_plate_strike(mut r.hat, bank, r.t_hh_closed, r.t_hh_half, o * 2.0, st)
+            } else if o < 0.75 {
+                cy_plate_strike(mut r.hat, bank, r.t_hh_half, r.t_hh_34, (o - 0.50) * 4.0, st)
+            } else if o < 0.9999 {
+                cy_plate_strike(mut r.hat, bank, r.t_hh_34, r.t_hh_open, (o - 0.75) * 4.0, st)
+            } else {
+                cy_plate_strike(mut r.hat, bank, r.t_hh_open, r.t_hh_34, 0.0, st)
+            }
+            true
+        }
+        _ => false
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn sw_rig_render_add(
+    mut r: SwJazzRig, bank: HvBank, lo: u64, hi: u64,
+    mut out: StereoBlock, mut room_blk: StereoBlock, mut symp_buf: [f32; 64],
+) {
+    if r.enabled {
+        cy_render_add(mut r.ride, bank, lo, hi, mut out, mut room_blk)
+        cy_render_add(mut r.crash, bank, lo, hi, mut out, mut room_blk)
+        cy_render_add(mut r.hat, bank, lo, hi, mut out, mut room_blk)
+    }
+    br_render_add(mut r.brush, bank, lo, hi, mut out, mut room_blk, mut symp_buf)
+}
+
+@derive(Copy)
+priv struct SwSchedBrush { frame: u64, order: u64, g: BrushGesture }
+
+priv fn sw_cmp_brush(a: SwSchedBrush, b: SwSchedBrush) -> Ordering {
+    if a.frame < b.frame { .Less }
+    else if a.frame > b.frame { .Greater }
+    else if a.order < b.order { .Less }
+    else if a.order > b.order { .Greater }
+    else { .Equal }
+}
+
+priv fn sw_build_brush_sched(gestures: [BrushGesture], total: u64, rate: SampleRate) -> Vec<SwSchedBrush> {
+    let bsched: Vec<SwSchedBrush> = Vec.with_capacity(gestures.len())
+    for i in 0..gestures.len() {
+        let g = gestures[i]
+        if !std.f64.is_finite(g.at_s) || g.at_s < 0.0 { continue }
+        let fr = rate.frames(g.at_s)
+        if fr < total { bsched.push(SwSchedBrush { frame: fr, order: i, g }) }
+    }
+    bsched.sort_by(sw_cmp_brush)
+    bsched
+}
+
+/// Advances one 64-frame quantum of merged hit + brush events, summing either into `b0` (stereo mix)
+/// or into `(b0, b1, b2)` (`kick`, `snare`, `oh` stems when `split_stems` is true).
+@budget(max_heap_allocs: 0)
+priv fn sw_run_quantum(
+    mut kit: DrumKit, sv: [DkSchedHit], mut ev: u64, bv: [SwSchedBrush], mut bev: u64,
+    q_frame: u64, split_stems: bool,
+    mut b0: StereoBlock, mut b1: StereoBlock, mut b2: StereoBlock,
+) {
+    let q_end = q_frame + QUANTUM
+    let cur: u64 = 0
+    while (ev < sv.len() && sv[ev].frame < q_end) || (bev < bv.len() && bv[bev].frame < q_end) {
+        let nf_h = if ev < sv.len() { sv[ev].frame } else { std.u64.MAX }
+        let nf_b = if bev < bv.len() { bv[bev].frame } else { std.u64.MAX }
+        let nf = std.num.min(nf_h, nf_b)
+        let off = nf - q_frame
+        if off > cur {
+            if split_stems { sw_sum_stems(mut kit, cur, off, mut b0, mut b1, mut b2) }
+            else { dk_sum_voices(mut kit, cur, off, mut b0) }
+            cur = off
+        }
+        if nf_b <= nf_h { kit.set_brush(bv[bev].g); bev += 1 }
+        else { kit.trigger(sv[ev].hit); ev += 1 }
+    }
+    if cur < QUANTUM {
+        if split_stems { sw_sum_stems(mut kit, cur, QUANTUM, mut b0, mut b1, mut b2) }
+        else { dk_sum_voices(mut kit, cur, QUANTUM, mut b0) }
+    }
+}
+
+/// Renders `hits` together with sample-accurate continuous 2-hand [[BrushGesture]] events into a
+/// stereo `AudioBuffer` at `rate`.
+pub fn render_drum_kit_with_brushes(
+    hits: [DrumHit], gestures: [BrushGesture], dur_s: f64, rate: SampleRate, spec: DrumKitSpec,
+) -> AudioBuffer {
+    if gestures.is_empty() { return render_drum_kit(hits, dur_s, rate, spec) }
+    let total = rate.frames(dur_s)
+    if total == 0 || total > 0x1FFF_FFFFu64 { return AudioBuffer.silent(rate.hz_u32(), 0) }
+    let sched = dk_build_sched(hits, total, rate)
+    let bsched = sw_build_brush_sched(gestures, total, rate)
+
+    let kit = DrumKit.new(spec)
+    if rate.hz_u32() != SampleRate.studio().hz_u32() { kit.prepare(rate) }
+    let out = AudioBuffer.silent(rate.hz_u32(), total)
+    let blk = StereoBlock {}; let unused1 = StereoBlock {}; let unused2 = StereoBlock {}
+    let sv = sched.view_of(); let bv = bsched.view_of()
+    let ev: u64 = 0; let bev: u64 = 0; let q_frame: u64 = 0
+    while q_frame < total {
+        blk.clear()
+        let q_end = q_frame + QUANTUM
+        sw_run_quantum(mut kit, sv, mut ev, bv, mut bev, q_frame, false, mut blk, mut unused1, mut unused2)
+        dk_process_bus(mut kit, ProcessContext { frame: q_frame, lo: 0, hi: QUANTUM, bpm: 120.0 }, mut blk)
+        let take = std.num.min(QUANTUM, total - q_frame)
+        let base = q_frame * 2
+        for i in 0..take {
+            out.samples[base + i * 2] = blk.l[i]
+            out.samples[base + i * 2 + 1] = blk.r[i]
+        }
+        q_frame = q_end
+    }
+    out
+}
+
+priv const SW_MAX_STEM_FRAMES: u64 = 20_000_000 // <= 60M aggregate frames across 3 stems
+
+@inline
+priv fn sw_x4_finite(v: simd<f32, 4>) -> bool {
+    let a = std.simd.f32x4.to_array(v)
+    std.f32.is_finite(a[0]) && std.f32.is_finite(a[1]) && std.f32.is_finite(a[2]) && std.f32.is_finite(a[3])
+}
+
+priv fn sw_plate_is_finite(p: CyPlate) -> bool {
+    if !p.loaded { return true }
+    if !std.f32.is_finite(p.env) || !std.f32.is_finite(p.fdn_env) || !std.f32.is_finite(p.ping_env) { return false }
+    if !std.f32.is_finite(p.ping_atk) || !std.f32.is_finite(p.ping_pulse_ph) || !std.f32.is_finite(p.ping_pulse_amp) || !std.f32.is_finite(p.brush_amp) || !std.f32.is_finite(p.lo_prev) { return false }
+    if !std.f32.is_finite(p.open_cur) || !std.f32.is_finite(p.open_tgt) || !std.f32.is_finite(p.hat_choke_t60) { return false }
+    if !std.f32.is_finite(p.res_tail_mul) || !std.f32.is_finite(p.fdn.env) || !std.f32.is_finite(p.fdn.lfo_ph) { return false }
+    if !sw_x4_finite(p.fdn.lp0) || !sw_x4_finite(p.fdn.lp1) || !sw_x4_finite(p.fdn.hp0) || !sw_x4_finite(p.fdn.hp1) { return false }
+    if !sw_x4_finite(p.fdn.ap1_0) || !sw_x4_finite(p.fdn.ap1_1) || !sw_x4_finite(p.fdn.ap2_0) || !sw_x4_finite(p.fdn.ap2_1) { return false }
+    if !sw_x4_finite(p.fdn.c1_0) || !sw_x4_finite(p.fdn.c1_1) { return false }
+    for q in 0..p.quads {
+        if !sw_x4_finite(p.re[q]) || !sw_x4_finite(p.im[q]) || !sw_x4_finite(p.rc[q]) || !sw_x4_finite(p.rs[q]) { return false }
+        if !sw_x4_finite(p.mask_re[q]) || !sw_x4_finite(p.mask_im[q]) { return false }
+    }
+    for i in 0..24 { if !sw_x4_finite(p.s1[i]) || !sw_x4_finite(p.s2[i]) { return false } }
+    for g in 0..6 {
+        if !sw_x4_finite(p.gain[g]) || !sw_x4_finite(p.slope[g]) || !sw_x4_finite(p.same[g]) || !sw_x4_finite(p.own[g]) { return false }
+    }
+    for i in 0..CY_RES_LEN { if !std.f32.is_finite(p.res_pow[i]) { return false } }
+    for i in 0..CY_ITD_CAP { if !std.f32.is_finite(p.itd_buf[i]) { return false } }
+    for i in 0..p.fdn.buf.len() { if !std.f32.is_finite(p.fdn.buf[i]) { return false } }
+    for i in 0..p.choke_l.len() { if !std.f32.is_finite(p.choke_l[i]) || !std.f32.is_finite(p.choke_r[i]) { return false } }
+    true
+}
+
+priv fn sw_rig_is_finite(r: SwJazzRig) -> bool {
+    if !br_snare_is_finite(r.brush) { return false }
+    if !r.enabled { return true }
+    sw_plate_is_finite(r.ride) && sw_plate_is_finite(r.crash) && sw_plate_is_finite(r.hat)
+}
+
+/// Sums `[lo, hi)` of a single `DrumKit` into separate dry `kick`, `snare`, and `oh` blocks while
+/// sharing one resonant coated snare head (`BrSnare`) and one sympathetic snare-wire strainer.
+@budget(max_heap_allocs: 0)
+priv fn sw_sum_stems(
+    mut k: DrumKit, lo: u64, hi: u64,
+    mut bk: StereoBlock, mut bs: StereoBlock, mut bo: StereoBlock,
+) {
+    if lo >= hi { return }
+    k.room_blk.clear_range(lo, hi)
+    for i in lo..hi {
+        let t = k.spill[k.spill_pos]
+        k.spill[k.spill_pos] = DkTail {}
+        k.spill_pos = (k.spill_pos + 1) % k.spill.len()
+        bk.l[i] = bk.l[i] + t.kl; bk.r[i] = bk.r[i] + t.kr
+        bs.l[i] = bs.l[i] + t.sl; bs.r[i] = bs.r[i] + t.sr
+        bo.l[i] = bo.l[i] + t.ol; bo.r[i] = bo.r[i] + t.or_v
+        k.symp_buf[i] = t.buzz + k.ext_symp[i]
+        k.ext_symp[i] = 0.0
+    }
+    for i in 0..DK_VOICES {
+        if k.voices[i].active {
+            let st = k.voice_stem[i]
+            if st == 0u8 {
+                dv_render_add(mut k.voices[i], mut k.plates[i], mut k.hits[i], k.bank, lo, hi, mut bk, mut k.room_blk, mut k.symp_buf)
+            } else if st == 1u8 {
+                dv_render_add(mut k.voices[i], mut k.plates[i], mut k.hits[i], k.bank, lo, hi, mut bs, mut k.room_blk, mut k.symp_buf)
+            } else {
+                dv_render_add(mut k.voices[i], mut k.plates[i], mut k.hits[i], k.bank, lo, hi, mut bo, mut k.room_blk, mut k.symp_buf)
+            }
+        }
+    }
+    if k.jazz.enabled {
+        cy_render_add(mut k.jazz.ride, k.bank, lo, hi, mut bo, mut k.room_blk)
+        cy_render_add(mut k.jazz.crash, k.bank, lo, hi, mut bo, mut k.room_blk)
+        cy_render_add(mut k.jazz.hat, k.bank, lo, hi, mut bo, mut k.room_blk)
+    }
+    br_render_add(mut k.jazz.brush, k.bank, lo, hi, mut bs, mut k.room_blk, mut k.symp_buf)
+    dpl_symp_process_add(mut k.symp, k.symp_buf, lo, hi, mut bs)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn sw_finish_stem(
+    mut bus: Chain, mut dc_l: RateDc, mut dc_r: RateDc, key: StereoBlock,
+    ctx: ProcessContext, trim: f32, knee: f32, span: f32,
+    mut blk: StereoBlock, mut out: AudioBuffer, take: u64,
+) {
+    dc_l.flush(); dc_r.flush()
+    bus.process(ctx, key, mut blk)
+    let base = ctx.frame * 2
+    for i in 0..take {
+        out.samples[base + i * 2] = dk_soft_ceil(dc_l.step(blk.l[i]) * trim, knee, span)
+        out.samples[base + i * 2 + 1] = dk_soft_ceil(dc_r.step(blk.r[i]) * trim, knee, span)
+    }
+}
+
+/// Renders `hits` together with sample-accurate continuous 2-hand [[BrushGesture]] events into
+/// three dry (`room: 0.0`, `glue: 0.0`, `drive: 0.0`) stems (`kick`, `snare`, `oh`) using **one**
+/// shared `DrumKit`, so taps, kicks, toms, cymbals, and both continuous brush hands share one
+/// resonant coated snare head (including hand-pressure damping on `BrushTap`) and one sympathetic
+/// snare-wire strainer (routed exclusively into `snare`).
+/// Returns empty stems when `dur_s` is non-finite, `<= 0`, or exceeds 60M aggregate frames.
+pub fn render_drum_kit_stems_with_brushes(
+    hits: [DrumHit], gestures: [BrushGesture], dur_s: f64, rate: SampleRate, spec: DrumKitSpec,
+) -> DrumStems {
+    let sr_u = rate.hz_u32()
+    if !std.f64.is_finite(dur_s) || dur_s <= 0.0 || dur_s * rate.hz() > SW_MAX_STEM_FRAMES.to_f64() {
+        return DrumStems {
+            kick: AudioBuffer.silent(sr_u, 0), snare: AudioBuffer.silent(sr_u, 0), oh: AudioBuffer.silent(sr_u, 0),
+        }
+    }
+    let total = rate.frames(dur_s)
+    if total == 0 || total > SW_MAX_STEM_FRAMES {
+        return DrumStems {
+            kick: AudioBuffer.silent(sr_u, 0), snare: AudioBuffer.silent(sr_u, 0), oh: AudioBuffer.silent(sr_u, 0),
+        }
+    }
+    let sched = dk_build_sched(hits, total, rate)
+    let bsched = sw_build_brush_sched(gestures, total, rate)
+
+    let dry = DrumKitSpec {
+        style: spec.style, tune_st: spec.tune_st, room: 0.0, glue: 0.0, drive: 0.0,
+        seed: spec.seed, sizzle: spec.sizzle, snare_wires: spec.snare_wires, flat_ride: spec.flat_ride,
+    }
+    let kit = DrumKit.new(dry)
+    if sr_u != SampleRate.studio().hz_u32() { kit.prepare(rate) }
+    // Linear EQ-only dry buses + DC blockers per stem (identical to kit.bus when glue=drive=0).
+    let cfg = dp_style_cfg(dry.style)
+    let (bus_k, trim) = dp_build_bus(dry, cfg)
+    let (bus_s, _) = dp_build_bus(dry, cfg)
+    let (bus_o, _) = dp_build_bus(dry, cfg)
+    let ss = StreamSpec { rate, taps: .Off, seed: dry.seed, trace_s: 0.0 }
+    bus_k.prepare(ss); bus_s.prepare(ss); bus_o.prepare(ss)
+    bus_k.reset(dry.seed); bus_s.reset(dry.seed); bus_o.reset(dry.seed)
+    let dkl = RateDc.new(); let dkr = RateDc.new()
+    let dsl = RateDc.new(); let dsr = RateDc.new()
+    let dol = RateDc.new(); let dor = RateDc.new()
+    dkl.prepare(rate, 6.0); dkr.prepare(rate, 6.0)
+    dsl.prepare(rate, 6.0); dsr.prepare(rate, 6.0)
+    dol.prepare(rate, 6.0); dor.prepare(rate, 6.0)
+    let (knee, span) = dk_ceil_params(kit.jazz.enabled)
+
+    let ok = AudioBuffer.silent(sr_u, total)
+    let os = AudioBuffer.silent(sr_u, total)
+    let oo = AudioBuffer.silent(sr_u, total)
+    let bk = StereoBlock {}; let bs = StereoBlock {}; let bo = StereoBlock {}
+    let key = StereoBlock {}
+    let sv = sched.view_of(); let bv = bsched.view_of()
+    let ev: u64 = 0; let bev: u64 = 0; let q_frame: u64 = 0
+    while q_frame < total {
+        bk.clear(); bs.clear(); bo.clear()
+        let q_end = q_frame + QUANTUM
+        sw_run_quantum(mut kit, sv, mut ev, bv, mut bev, q_frame, true, mut bk, mut bs, mut bo)
+        let take = std.num.min(QUANTUM, total - q_frame)
+        let ctx = ProcessContext { frame: q_frame, lo: 0, hi: QUANTUM, bpm: 120.0 }
+        sw_finish_stem(mut bus_k, mut dkl, mut dkr, key, ctx, trim, knee, span, mut bk, mut ok, take)
+        sw_finish_stem(mut bus_s, mut dsl, mut dsr, key, ctx, trim, knee, span, mut bs, mut os, take)
+        sw_finish_stem(mut bus_o, mut dol, mut dor, key, ctx, trim, knee, span, mut bo, mut oo, take)
+        q_frame = q_end
+    }
+    DrumStems { kick: ok, snare: os, oh: oo }
+}
+
+/// Renders `hits` into three dry (`room: 0.0`, `glue: 0.0`, `drive: 0.0`) jazz-kit stems
+/// (`kick`, `snare`, `oh`) for independent 3D placement in `Room3d`. Kick- and tom-induced
+/// sympathetic snare-wire buzz is routed sample-accurately into `snare` only (never `kick`/`oh`).
+/// Returns empty stems when `dur_s` is non-finite, `<= 0`, or exceeds 60M aggregate frames.
+pub fn render_drum_kit_stems(
+    hits: [DrumHit], dur_s: f64, rate: SampleRate, spec: DrumKitSpec,
+) -> DrumStems {
+    render_drum_kit_stems_with_brushes(hits, [], dur_s, rate, spec)
+}

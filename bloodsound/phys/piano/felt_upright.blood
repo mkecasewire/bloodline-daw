@@ -1,0 +1,39 @@
+/// `FeltUpright`: a home upright as a measured modal model, close and a little boxy, with an optional
+/// strip of felt between hammers and strings. `felt = 0` is the plain instrument; the `felt_*`
+/// presets lower the strip, hush the strings and let the wooden action come forward.
+namespace bloodsound
+
+pub struct FeltUpright {
+    priv core: PianoCore
+}
+
+priv fn pg_upright_base() -> [f32; 26] {
+    let t = pg_base(-1.0)
+    t[12] = 0.90  // width
+    t[14] = 1.0   // regulate: the source files were level-matched one by one
+    t[17] = -12.0 // halo with the pedal down
+    t[19] = -4.0  // action_db: close, but behind the music
+    t[20] = 0.75  // width_low
+    t[22] = 0.70  // a small, soft room
+    t[23] = 0.66
+    t[24] = 0.72
+    t
+}
+
+pub fn FeltUpright.new() -> FeltUpright { FeltUpright { core: pg_new(PianoBook.upright(), pg_upright_base(), false) } }
+
+impl KeyedInstrument for FeltUpright {
+    fn create() -> Self { FeltUpright.new() }
+    fn reset(mut inst: Self, seed: u64) { pg_reset(mut inst.core, seed) }
+    fn set_knobs(mut inst: Self, knobs: PhysKnobs) { inst.core.knobs = knobs; pg_configure(mut inst.core) }
+    fn note_on(mut inst: Self, midi: u8, vel: f32) { pg_note_on(mut inst.core, midi, vel) }
+    fn note_off(mut inst: Self, midi: u8, rel_vel: f32) { pg_note_off(mut inst.core, midi, rel_vel) }
+    fn set_sustain(mut inst: Self, value: f32) { pg_set_sustain(mut inst.core, value) }
+    fn set_una_corda(mut inst: Self, value: f32) { inst.core.una_corda = clamp_f32(value, 0.0, 1.0) }
+    @budget(max_heap_allocs: 0)
+    fn render_block(mut inst: Self, frames: u64, mut out: [f32; 128]) { pg_render(mut inst.core, frames, mut out) }
+    fn param_count(_inst: Self) -> u64 { PG_PARAMS }
+    fn param_spec(inst: Self, idx: u64) -> ParamSpec { pg_spec_of(inst.core, idx) }
+    fn get_params(inst: Self, mut out: Vec<f32>) { pg_get(inst.core, mut out) }
+    fn set_params(mut inst: Self, vals: [f32]) { pg_set(mut inst.core, vals) }
+}

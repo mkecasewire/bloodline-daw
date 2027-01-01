@@ -1,0 +1,118 @@
+/// Bodies that are kept sounding from outside: rubbed and bowed ones ([[RubSource]]) `bowed_vibes`,
+/// `bowed_piano`, `bowed_glass` and `mug_bowed`, brushed ones ([[WireSource]]) `brushed_bronze` and
+/// `brushed_piano`.
+namespace bloodsound
+
+priv fn fr_patch(name: str, key: str, spec: RubSpec, voices: u32, move chain: ChainSpec, gain_db: f32) -> Patch {
+    Patch {
+        name: name.clone()
+        class_key: key.clone()
+        exciter: .Rub(spec)
+        resonator: .Row
+        plan: .Keys(voices)
+        chain
+        gain_db
+        lift_hz: 1u32
+    }
+}
+
+priv fn fr_bowed_vibes() -> Patch {
+    let chain = ChainSpec.new()
+    chain.then(.Eq(EqSpec { hp_hz: 90.0, high_hz: 7000.0, high_db: -2.0, lp_hz: 15000.0 }))
+    chain.then(.Comp(CompSpec { thresh_db: -16.0, ratio: 1.8, attack_ms: 60.0, release_ms: 600.0, knee_db: 10.0 }))
+    chain.blend(.Hall(HallSpec { t60_s: 3.0, damp: 0.40 }), 0.30, .DryUnity)
+    // The pedal is half down, so a released bar is still heard for a second or two.
+    let spec = RubSpec { model: .VibesBar, bloom_ms: 620.0, damp_ms: 2600.0, loud_db: 22.0 }
+    fr_patch("Bowed Vibraphone", "sounds.showroom.bowed_vibes", spec, 14u32, move chain, -3.5)
+}
+
+priv fn fr_bowed_glass() -> Patch {
+    let chain = ChainSpec.new()
+    chain.then(.Eq(EqSpec { hp_hz: 140.0, high_hz: 6500.0, high_db: -2.0, lp_hz: 14000.0 }))
+    chain.then(.Comp(CompSpec { thresh_db: -16.0, ratio: 1.8, attack_ms: 60.0, release_ms: 600.0, knee_db: 10.0 }))
+    chain.blend(.Hall(HallSpec { t60_s: 3.6, damp: 0.35 }), 0.32, .DryUnity)
+    // Gentle finger damping on release (~2.5-3.6 s T60 in low/mid registers); sustain pedal lets the glass ring freely.
+    fr_patch("Bowed Glass", "sounds.showroom.bowed_glass", RubSpec { model: .WineGlass, bloom_ms: 420.0, circle_hz: 0.62, damp_ms: 6000.0, loud_db: 20.0 }, 14u32, move chain, -1.5)
+}
+
+priv fn fr_mug_bowed() -> Patch {
+    let chain = ChainSpec.new()
+    chain.then(.Eq(EqSpec { hp_hz: 160.0, high_hz: 6000.0, high_db: -2.0, lp_hz: 13000.0 }))
+    chain.then(.Comp(CompSpec { thresh_db: -16.0, ratio: 1.8, attack_ms: 40.0, release_ms: 400.0, knee_db: 10.0 }))
+    chain.blend(.Hall(HallSpec { t60_s: 2.4, damp: 0.42 }), 0.26, .DryUnity)
+    // The handle gives the mug two pitches, and the finger passes from one to the other.
+    let p = fr_patch("Kitchen Mug · Bowed", "sounds.showroom.mug_bowed", RubSpec { model: .Cup, bloom_ms: 300.0, circle_hz: 0.48, split_cents: 22.0, loud_db: 20.0 }, 10u32, move chain, 0.5)
+    p.undamped_from = 0u8
+    p
+}
+
+priv fn fr_bowed_piano() -> Patch {
+    let chain = ChainSpec.new()
+    chain.then(.Eq(EqSpec { hp_hz: 42.0, high_hz: 5200.0, high_db: -2.0, lp_hz: 11000.0 }))
+    chain.then(.Comp(CompSpec { thresh_db: -16.0, ratio: 1.8, attack_ms: 60.0, release_ms: 600.0, knee_db: 10.0 }))
+    chain.blend(.Hall(HallSpec { t60_s: 3.2, damp: 0.45 }), 0.26, .DryUnity)
+    let p = fr_patch("Bowed Piano", "sounds.showroom.bowed_piano", RubSpec { model: .PianoString, bloom_ms: 520.0, damp_ms: 700.0, loud_db: 24.0, noise_db: -4.0 }, 14u32, move chain, -4.0)
+    // The top strings have no dampers.
+    p.undamped_from = 89u8
+    p
+}
+
+priv fn fr_brushed_bronze() -> Patch {
+    let chain = ChainSpec.new()
+    chain.then(.Eq(EqSpec { hp_hz: 60.0, lp_hz: 19000.0 }))
+    chain.then(.Comp(CompSpec { thresh_db: -18.0, ratio: 1.6, attack_ms: 40.0, release_ms: 500.0, knee_db: 10.0 }))
+    chain.blend(.Hall(HallSpec { t60_s: 2.6, damp: 0.35 }), 0.18, .DryUnity)
+    Patch {
+        name: "Brushed Bronze Plate"
+        class_key: "sounds.showroom.brushed_bronze"
+        exciter: .Wire(WireSpec { model: .BronzePlate })
+        resonator: .Row
+        plan: .Keys(8u32)
+        chain
+        gain_db: 0.0
+        // The plate hangs on two cords.
+        undamped_from: 0u8
+        lift_hz: 1u32
+    }
+}
+
+priv fn fr_brushed_piano() -> Patch {
+    let chain = ChainSpec.new()
+    chain.then(.Eq(EqSpec { hp_hz: 40.0, high_hz: 5000.0, high_db: -1.5, lp_hz: 14000.0 }))
+    chain.then(.Comp(CompSpec { thresh_db: -18.0, ratio: 1.8, attack_ms: 40.0, release_ms: 500.0, knee_db: 10.0 }))
+    chain.blend(.Hall(HallSpec { t60_s: 3.0, damp: 0.45 }), 0.26, .DryUnity)
+    Patch {
+        name: "Brushed Piano Strings"
+        class_key: "sounds.showroom.brushed_piano"
+        exciter: .Wire(WireSpec { model: .PianoStrings, attack_ms: 130.0, swirl_hz: 0.7, damp_ms: 600.0 })
+        resonator: .Row
+        plan: .Keys(12u32)
+        chain
+        gain_db: 0.0
+        undamped_from: 89u8
+        lift_hz: 1u32
+    }
+}
+
+/// Catalog entries of the rubbed and brushed instruments in display order.
+pub fn friction_patch_entries() -> Vec<CatalogEntry> {
+    [
+        CatalogEntry { id: "brushed_bronze", label: "Brushed Bronze Plate", family: "Plates & Texture", cell: "Wire", flip_shift: 0, blurb: "Wire brushes circling on a hanging bronze plate that gathers every stroke into a long shimmer.", is_core: true, is_legacy: false },
+        CatalogEntry { id: "brushed_piano", label: "Brushed Piano Strings", family: "Plates & Texture", cell: "Wire", flip_shift: 0, blurb: "Wire brushes drawn along the open strings of a grand, half rustle and half chord.", is_core: false, is_legacy: false },
+        CatalogEntry { id: "bowed_vibes", label: "Bowed Vibraphone", family: "Hybrids", cell: "Rub", flip_shift: 12, blurb: "Aluminum bars that bloom slowly under a bow and ring on for seconds.", is_core: false, is_legacy: false },
+        CatalogEntry { id: "bowed_piano", label: "Bowed Piano", family: "Hybrids", cell: "Rub", flip_shift: 0, blurb: "Horsehair drawn around the strings of an open grand, swelling like a distant string section.", is_core: false, is_legacy: false },
+        CatalogEntry { id: "bowed_glass", label: "Bowed Glass", family: "Hybrids", cell: "Rub", flip_shift: 12, blurb: "Wet fingers circling the rims of wine glasses, each note pulsing with the turn of the hand.", is_core: false, is_legacy: false },
+        CatalogEntry { id: "mug_bowed", label: "Kitchen Mug · Bowed", family: "Found Objects", cell: "Rub", flip_shift: 12, blurb: "A finger on a mug: breathy, short of ring, and wavering between the two pitches its handle gives it.", is_core: false, is_legacy: false },
+    ]
+}
+
+/// The rubbed or brushed patch `id`, or `.None` for any other instrument.
+pub fn friction_patch(id: str) -> Option<Patch> {
+    if id == "brushed_bronze" { return .Some(fr_brushed_bronze()) }
+    if id == "brushed_piano" { return .Some(fr_brushed_piano()) }
+    if id == "bowed_vibes" { return .Some(fr_bowed_vibes()) }
+    if id == "bowed_piano" { return .Some(fr_bowed_piano()) }
+    if id == "bowed_glass" { return .Some(fr_bowed_glass()) }
+    if id == "mug_bowed" { return .Some(fr_mug_bowed()) }
+    .None
+}

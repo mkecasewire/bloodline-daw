@@ -1,0 +1,331 @@
+/// Expressive, sample-accurate `Gesture` / `Event` vocabulary and seconds-domain `Timeline`
+/// that stays deterministically sorted by `(time, gesture_rank, seq)` across any `SampleRate`.
+namespace bloodsound
+
+/// Identifies a pitched note by MIDI key and MPE-style channel.
+@derive(Copy, Eq, Show)
+pub struct NoteRef {
+    pub key: u8
+    pub channel: u8 = 0u8
+}
+
+/// Continuous expressive articulation axis.
+@derive(Copy, Eq, Show)
+pub enum TouchAxis {
+    Pressure
+    Speed
+    Place
+    Bright
+}
+
+/// Continuous piano/console pedal kind.
+@derive(Copy, Eq, Show)
+pub enum PedalKind {
+    Sustain
+    Sostenuto
+    Soft
+}
+
+/// One expressive performance or control gesture dispatched to a `Playable`.
+@derive(Copy, Eq, Show)
+pub enum Gesture {
+    NoteOn { note: NoteRef, vel: Norm }
+    NoteOff { note: NoteRef, vel: Norm }
+    Touch { note: Option<NoteRef>, axis: TouchAxis, to: Norm, over_ms: f32 }
+    Bend { note: Option<NoteRef>, semitones: f32, over_ms: f32 }
+    Pedal { kind: PedalKind, to: Norm }
+    Cue { slot: u32, vel: Norm }
+    SetParam { id: ParamId, to: Norm }
+    RampParam { id: ParamId, to: Norm, over_ms: f32 }
+    Recall { preset: u32, over_ms: f32 }
+    Pad { x: Norm, y: Norm, over_ms: f32 }
+    AllNotesOff
+}
+
+/// Frame-stamped gesture (guaranteed `<= 64` bytes, `Copy`).
+@derive(Copy, Eq, Show)
+pub struct Event {
+    pub frame: u64
+    pub what: Gesture
+}
+
+/// Deterministic same-frame ordering rank:
+/// `AllNotesOff=0, NoteOff=1, Pedal=2, SetParam|RampParam|Recall|Pad=3, NoteOn|Cue=4, Touch|Bend=5`.
+@inline
+pub fn gesture_rank(g: Gesture) -> u8 {
+    match g {
+        .AllNotesOff => 0u8
+        .NoteOff => 1u8
+        .Pedal => 2u8
+        .SetParam => 3u8
+        .RampParam => 3u8
+        .Recall => 3u8
+        .Pad => 3u8
+        .NoteOn => 4u8
+        .Cue => 4u8
+        .Touch => 5u8
+        .Bend => 5u8
+    }
+}
+
+@derive(Copy)
+priv struct EvItem {
+    time_s: f64
+    seq: u64
+    what: Gesture
+}
+
+@derive(Copy)
+priv struct EvFramed {
+    frame: u64
+    seq: u64
+    rank: u8
+    what: Gesture
+}
+
+@inline
+priv fn ev_item_before(a: EvItem, b: EvItem) -> bool {
+    if a.time_s != b.time_s { return a.time_s < b.time_s }
+    let ra = gesture_rank(a.what)
+    let rb = gesture_rank(b.what)
+    if ra != rb { return ra < rb }
+    a.seq < b.seq
+}
+
+@inline
+priv fn ev_framed_before(a: EvFramed, b: EvFramed) -> bool {
+    if a.frame != b.frame { return a.frame < b.frame }
+    if a.rank != b.rank { return a.rank < b.rank }
+    a.seq < b.seq
+}
+
+@inline
+priv fn ev_clean_s(s: f64) -> f64 {
+    if !(s > 0.0) || !std.f64.is_finite(s) { 0.0 } else { s }
+}
+
+@inline
+priv fn ev_over_ms(over_s: f64) -> f32 {
+    if !(over_s > 0.0) || !std.f64.is_finite(over_s) { 0.0 } else { (over_s * 1000.0).to_f32() }
+}
+
+/// Rate-independent timeline of gestures stored in seconds, always sorted by `(time_s, rank, seq)`.
+pub struct Timeline {
+    priv items: Vec<EvItem>
+}
+
+pub fn Timeline.new() -> Timeline {
+    Timeline { items: [] }
+}
+
+/// Inserts `what` at `at_s` seconds, maintaining `(time_s, gesture_rank, seq)` order.
+pub fn Timeline.push_at(mut t: Timeline, at_s: f64, what: Gesture) {
+    let item = EvItem { time_s: ev_clean_s(at_s), seq: t.items.len(), what }
+    t.items.push(item)
+    let i = t.items.len() - 1
+    while i > 0 && ev_item_before(t.items[i], t.items[i - 1]) {
+        let prev = t.items[i - 1]
+        t.items[i - 1] = t.items[i]
+        t.items[i] = prev
+        i -= 1
+    }
+}
+
+/// Inserts paired `NoteOn` and `NoteOff` (minimum duration `1 ms`) on channel `0`.
+pub fn Timeline.note(mut t: Timeline, at_s: f64, dur_s: f64, key: u8, vel: f32) {
+    t.note_rel(at_s, dur_s, key, vel, 0.5)
+}
+
+/// Inserts paired `NoteOn` and `NoteOff` with explicit release velocity on channel `0`.
+pub fn Timeline.note_rel(mut t: Timeline, at_s: f64, dur_s: f64, key: u8, vel: f32, rel_vel: f32) {
+    let start = ev_clean_s(at_s)
+    let dur = if dur_s > 0.001 && std.f64.is_finite(dur_s) { dur_s } else { 0.001 }
+    let nr = NoteRef { key, channel: 0u8 }
+    t.push_at(start, .NoteOn { note: nr, vel: Norm.of(vel) })
+    t.push_at(start + dur, .NoteOff { note: nr, vel: Norm.of(rel_vel) })
+}
+
+/// Inserts paired `NoteOn` and `NoteOff` on MIDI/MPE channel `ch`.
+pub fn Timeline.note_ch(mut t: Timeline, at_s: f64, dur_s: f64, key: u8, ch: u8, vel: f32) {
+    let start = ev_clean_s(at_s)
+    let dur = if dur_s > 0.001 && std.f64.is_finite(dur_s) { dur_s } else { 0.001 }
+    let nr = NoteRef { key, channel: ch }
+    t.push_at(start, .NoteOn { note: nr, vel: Norm.of(vel) })
+    t.push_at(start + dur, .NoteOff { note: nr, vel: Norm.of(0.5) })
+}
+
+/// Ramps a per-note `TouchAxis` to `to` over `over_s` seconds (converted to `over_ms`).
+pub fn Timeline.touch(mut t: Timeline, key: u8, axis: TouchAxis, at_s: f64, over_s: f64, to: f32) {
+    t.push_at(at_s, .Touch { note: .Some(NoteRef { key, channel: 0u8 }), axis, to: Norm.of(to), over_ms: ev_over_ms(over_s) })
+}
+
+/// Ramps a global `TouchAxis` across all active notes over `over_s` seconds.
+pub fn Timeline.touch_all(mut t: Timeline, axis: TouchAxis, at_s: f64, over_s: f64, to: f32) {
+    t.push_at(at_s, .Touch { note: .None, axis, to: Norm.of(to), over_ms: ev_over_ms(over_s) })
+}
+
+/// Ramps per-note pitch bend in `semitones` over `over_s` seconds.
+pub fn Timeline.bend(mut t: Timeline, key: u8, at_s: f64, over_s: f64, semitones: f32) {
+    let st = if std.f32.is_finite(semitones) { semitones } else { 0.0 }
+    t.push_at(at_s, .Bend { note: .Some(NoteRef { key, channel: 0u8 }), semitones: st, over_ms: ev_over_ms(over_s) })
+}
+
+/// Ramps global pitch bend in `semitones` over `over_s` seconds.
+pub fn Timeline.bend_all(mut t: Timeline, at_s: f64, over_s: f64, semitones: f32) {
+    let st = if std.f32.is_finite(semitones) { semitones } else { 0.0 }
+    t.push_at(at_s, .Bend { note: .None, semitones: st, over_ms: ev_over_ms(over_s) })
+}
+
+/// Emits smooth ~10 ms `Bend` steps with fade-in/out `min(0.25, 0.3 * dur)`, ending at `0.0`.
+pub fn Timeline.vibrato(mut t: Timeline, key: u8, from_s: f64, to_s: f64, hz: f32, cents: f32) {
+    if !std.f64.is_finite(from_s) || !std.f64.is_finite(to_s) || !(to_s > from_s) { return }
+    let start = ev_clean_s(from_s)
+    let dur = to_s - start
+    if !(dur > 0.0) { return }
+    let fade = std.f64.min(0.25, 0.3 * dur)
+    let raw_n = std.f64.ceil(dur / 0.010).to_u64()
+    let n = if raw_n == 0 { 1 } else { raw_n }
+    let dt = dur / n.to_f64()
+    let amp_st = (if std.f32.is_finite(cents) { cents } else { 0.0 }).to_f64() * 0.01
+    let freq = (if std.f32.is_finite(hz) && hz > 0.0 { hz } else { 0.0 }).to_f64()
+    for i in 0..n {
+        let u = i.to_f64() * dt
+        let env = if fade > 0.0 {
+            std.f64.min(clamp_f64(u / fade, 0.0, 1.0), clamp_f64((dur - u) / fade, 0.0, 1.0))
+        } else {
+            1.0
+        }
+        let st = (amp_st * env * std.f64.sin(std.f64.TAU * freq * u)).to_f32()
+        t.bend(key, start + u, dt, st)
+    }
+    t.bend(key, to_s, 0.0, 0.0)
+}
+
+pub fn Timeline.pedal(mut t: Timeline, kind: PedalKind, at_s: f64, to: f32) {
+    t.push_at(at_s, .Pedal { kind, to: Norm.of(to) })
+}
+
+pub fn Timeline.sustain(mut t: Timeline, at_s: f64, to: f32) {
+    t.push_at(at_s, .Pedal { kind: .Sustain, to: Norm.of(to) })
+}
+
+pub fn Timeline.cue(mut t: Timeline, at_s: f64, slot: u32, vel: f32) {
+    t.push_at(at_s, .Cue { slot, vel: Norm.of(vel) })
+}
+
+pub fn Timeline.set_param(mut t: Timeline, at_s: f64, id: ParamId, to: f32) {
+    t.push_at(at_s, .SetParam { id, to: Norm.of(to) })
+}
+
+/// Linearly ramps normalized parameter `id` to `to` over `over_ms` milliseconds (`<= 0` snaps).
+pub fn Timeline.ramp_param(mut t: Timeline, at_s: f64, id: ParamId, to: f32, over_ms: f32) {
+    let ms = if over_ms > 0.0 && std.f32.is_finite(over_ms) { over_ms } else { 0.0 }
+    t.push_at(at_s, .RampParam { id, to: Norm.of(to), over_ms: ms })
+}
+
+/// Aims normalized parameter named `key` to `to` using its configured smoother.
+pub fn Timeline.set_key(mut t: Timeline, at_s: f64, key: str, to: f32) {
+    t.set_param(at_s, ParamId.of(key), to)
+}
+
+/// Linearly ramps normalized parameter named `key` to `to` over `over_ms` milliseconds (`<= 0` snaps).
+pub fn Timeline.ramp_key(mut t: Timeline, at_s: f64, key: str, to: f32, over_ms: f32) {
+    t.ramp_param(at_s, ParamId.of(key), to, over_ms)
+}
+
+pub fn Timeline.recall(mut t: Timeline, at_s: f64, preset: u32, over_ms: f32) {
+    let ms = if over_ms > 0.0 && std.f32.is_finite(over_ms) { over_ms } else { 0.0 }
+    t.push_at(at_s, .Recall { preset, over_ms: ms })
+}
+
+/// Morphs the XY preset pad to `(x, y)` over `over_s` seconds (converted to `over_ms`).
+pub fn Timeline.pad(mut t: Timeline, at_s: f64, over_s: f64, x: f32, y: f32) {
+    t.push_at(at_s, .Pad { x: Norm.of(x), y: Norm.of(y), over_ms: ev_over_ms(over_s) })
+}
+
+pub fn Timeline.all_notes_off(mut t: Timeline, at_s: f64) {
+    t.push_at(at_s, .AllNotesOff)
+}
+
+@inline
+pub fn Timeline.len(t: Timeline) -> u64 {
+    t.items.len()
+}
+
+/// Timestamp in seconds of the latest scheduled gesture (`0.0` if empty).
+@inline
+pub fn Timeline.end_s(t: Timeline) -> f64 {
+    let n = t.items.len()
+    if n == 0 { 0.0 } else { t.items[n - 1].time_s }
+}
+
+/// Quantizes seconds to `rate` frames and re-sorts on `(frame, gesture_rank, seq)`.
+pub fn Timeline.to_events(t: Timeline, rate: SampleRate) -> Vec<Event> {
+    let n = t.items.len()
+    let buf: Vec<EvFramed> = Vec.with_capacity(n)
+    for i in 0..n {
+        let it = t.items[i]
+        let f = EvFramed { frame: rate.frames(it.time_s), seq: it.seq, rank: gesture_rank(it.what), what: it.what }
+        buf.push(f)
+        let j = buf.len() - 1
+        while j > 0 && ev_framed_before(buf[j], buf[j - 1]) {
+            let prev = buf[j - 1]
+            buf[j - 1] = buf[j]
+            buf[j] = prev
+            j -= 1
+        }
+    }
+    let out: Vec<Event> = Vec.with_capacity(n)
+    for i in 0..n {
+        out.push(Event { frame: buf[i].frame, what: buf[i].what })
+    }
+    out
+}
+
+test "core.event: ordering, paired NoteOff, same-frame ranks, multi-rate, vibrato, size" {
+    assert std.mem.size_of<Event>() <= 64
+    assert std.mem.size_of<Gesture>() <= 64
+
+    let tl = Timeline.new()
+    // Insert out of order, including Touch before NoteOn at t=0 and legato re-trigger at t=0.5.
+    tl.touch(50u8, .Pressure, 0.0, 1.6, 0.80)
+    tl.note(0.5, 0.5, 50u8, 0.7)
+    tl.note(0.0, 0.5, 50u8, 0.9)
+    tl.sustain(0.0, 1.0)
+    tl.pad(0.0, 1.0, 0.25, 0.80)
+    assert tl.len() == 7
+    assert (tl.end_s() - 1.0).abs() < 1.0e-12
+
+    // At 48 kHz: frame 0 must be Pedal(2), Pad(3), NoteOn(4), Touch(5).
+    let ev48 = tl.to_events(SampleRate.studio())
+    assert ev48[0].frame == 0 && gesture_rank(ev48[0].what) == 2u8
+    assert ev48[1].frame == 0 && gesture_rank(ev48[1].what) == 3u8
+    assert ev48[2].frame == 0 && gesture_rank(ev48[2].what) == 4u8
+    assert ev48[3].frame == 0 && gesture_rank(ev48[3].what) == 5u8
+    // At frame 24000 (0.5 s): NoteOff(1) must precede NoteOn(4).
+    assert ev48[4].frame == 24000 && gesture_rank(ev48[4].what) == 1u8
+    assert ev48[5].frame == 24000 && gesture_rank(ev48[5].what) == 4u8
+    assert ev48[6].frame == 48000 && gesture_rank(ev48[6].what) == 1u8
+
+    // Sub-frame tie at 44.1 kHz rounds to same frame and still orders NoteOff before NoteOn.
+    let tie = Timeline.new()
+    tie.push_at(0.100000, .NoteOn { note: NoteRef { key: 60u8 }, vel: Norm.of(0.8) })
+    tie.push_at(0.100001, .NoteOff { note: NoteRef { key: 60u8 }, vel: Norm.of(0.5) })
+    let ev44 = tie.to_events(SampleRate.cd())
+    assert ev44[0].frame == ev44[1].frame
+    assert gesture_rank(ev44[0].what) == 1u8 && gesture_rank(ev44[1].what) == 4u8
+
+    let r96 = SampleRate.from_hz(96000u32) ?? SampleRate.studio()
+    let ev96 = tl.to_events(r96)
+    assert ev96[6].frame == 96000
+
+    let vib = Timeline.new()
+    vib.vibrato(60u8, 0.2, 0.5, 5.5, 25.0)
+    let ve = vib.to_events(SampleRate.studio())
+    assert ve.len() >= 30
+    let last = ve[ve.len() - 1].what
+    match last {
+        .Bend { semitones, .. } => assert semitones == 0.0
+        _ => assert false
+    }
+}

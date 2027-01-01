@@ -1,0 +1,319 @@
+/// Shared orchestral and chamber-folk percussion bank (`dbp_aux_perc`), the `Orchestral` and
+/// `ChamberFolk` kit recipes, zone-switched auxiliary articulation tables (doum/tek, conga slap,
+/// bongo hi, muted frame drum), and deterministic multi-stroke cascade expansion for
+/// `TambourineShake`, `SleighBells`, `Ratchet`, `MarkTree`, and `BellTree`.
+namespace bloodsound
+
+/// Pre-decoded secondary articulation tables for expressive `zone` / `pitch_st` hand-drum playing
+/// (allocated once in `DrumKit.new` so `DrumKit.trigger` stays strictly zero-alloc).
+priv struct DbpAuxTables {
+    frame_muted: HitTable = HitTable {}
+    darbuka_tek: HitTable = HitTable {}
+    conga_slap: HitTable = HitTable {}
+    bongo_hi: HitTable = HitTable {}
+}
+
+priv fn dbp_aux_new() -> DbpAuxTables {
+    DbpAuxTables {
+        frame_muted: HitTable.decode(HD_FOLK_FRAME_MUTED),
+        darbuka_tek: HitTable.decode(HD_FOLK_DARBUKA_TEK),
+        conga_slap: HitTable.decode(HD_FOLK_CONGA_SLAP),
+        bongo_hi: HitTable.decode(HD_FOLK_BONGO_HI),
+    }
+}
+
+/// Returns `true` for the 24 L/R-balance-centered orchestral and chamber-folk `HitModel`s, so
+/// `DrumKit.trigger` and `dbp_expand_cascade` share one consistent `piece.default_pan()` rule.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn dbp_is_aux_model(hm: HitModel) -> bool {
+    match hm {
+        .ConcertBass | .RopeSnare | .TriangleOpen | .TriangleMuted | .Gong | .Anvil
+        | .FingerCymbal | .BellTree | .MarkTree | .SleighBells | .Ratchet
+        | .FrameDrum | .FrameDrumMuted | .Darbuka | .DarbukaTek | .Conga | .CongaSlap
+        | .Bongo | .BongoHi | .Tambourine | .TambourineShake | .Woodblock | .Claves | .FolkShaker => true
+        _ => false
+    }
+}
+
+/// Selects the default or zone-switched hand-drum table for `piece` (zero-alloc).
+/// - `FrameDrum`: `zone > 0.65` -> muted rim/thumb stroke.
+/// - `Darbuka`: `zone > 0.55` -> crisp 728 Hz `tek`/`ka` (default is 144 Hz `doum`).
+/// - `Conga`: `zone > 0.65` -> muted/slap stroke.
+/// - `Bongo`: `zone > 0.55` -> high macho bongo (default is low hembra bongo).
+@inline
+@budget(max_heap_allocs: 0)
+priv fn dbp_aux_variant(piece: DrumPiece, hm: HitModel, zone: f32) -> u8 {
+    if zone < 0.0 { return 0u8 }
+    match piece {
+        .FrameDrum => if zone > 0.65 && hm is .FrameDrum { 1u8 } else { 0u8 }
+        .Darbuka => if zone > 0.55 && hm is .Darbuka { 2u8 } else { 0u8 }
+        .Conga => if zone > 0.65 && hm is .Conga { 3u8 } else { 0u8 }
+        .Bongo => if zone > 0.55 && hm is .Bongo { 4u8 } else { 0u8 }
+        _ => 0u8
+    }
+}
+
+/// Shared measured orchestral & folk percussion recipe available across all 9 `DrumKitStyle`s.
+priv fn dbp_aux_perc(piece: DrumPiece, room: f32) -> DrumPieceParams {
+    match piece {
+        .FrameDrum => {
+            // Lift 200-500 Hz warm skin-ring overtones; gently tame 60-100 Hz tail boom and 1.9 kHz slap glare.
+            let p = dbk_eq(dbk_piece(.FrameDrum, -0.5, room), 280.0, 3.2, 1900.0, -4.2)
+            p.hp_hz = 48.0
+            p
+        }
+        .Darbuka => dbk_piece(.Darbuka, 1.4, room)
+        .Conga => dbk_lean(dbk_piece(.Conga, -2.2, room), 1.15, 0.65)
+        .Bongo => dbk_piece(.Bongo, 0.4, room)
+        .Tambourine => dbk_piece(.Tambourine, -3.2, room)
+        .TambourineShake => dbk_piece(.TambourineShake, -3.8, room)
+        .TriangleOpen => {
+            // Pure metallic ring: valley-fitted table plus gentle residual wash trim.
+            let p = dbk_piece(.TriangleOpen, -3.2, room * 1.15)
+            p.noise_gain = 0.90
+            p.hp_hz = 400.0
+            p
+        }
+        .TriangleMuted => {
+            let p = dbk_piece(.TriangleMuted, -3.8, room * 0.85)
+            p.noise_gain = 0.95
+            p.hp_hz = 400.0
+            p
+        }
+        .Woodblock => dbk_lean(dbk_piece(.Woodblock, -0.8, room * 0.90), 1.25, 0.55)
+        .Claves => dbk_piece(.Claves, -4.2, room * 0.90)
+        .SleighBells => dbk_piece(.SleighBells, -2.4, room)
+        .Ratchet => dbk_piece(.Ratchet, -2.0, room * 0.85)
+        .MarkTree => {
+            let p = dbk_eq(dbk_piece(.MarkTree, -3.2, room * 1.20), 1700.0, -3.5, 9000.0, 1.0)
+            p.mode_gain = 1.50
+            p.noise_gain = 0.65
+            p.stereo_width = 0.80
+            p
+        }
+        .BellTree => {
+            let p = dbk_piece(.BellTree, -3.0, room * 1.15)
+            p.stereo_width = 0.70
+            p
+        }
+        .FingerCymbal => dbk_piece(.FingerCymbal, -3.0, room * 1.15)
+        .Gong => {
+            let p = dbk_piece(.Gong, 2.2, room * 1.25)
+            p.vel_dyn_db = 20.0
+            p
+        }
+        .Anvil => dbk_eq(dbk_lean(dbk_piece(.Anvil, -2.2, room * 1.10), 1.0, -0.60), 1500.0, 3.0, 6500.0, -2.5)
+        .ConcertBass => {
+            let p = dbk_piece(.ConcertBass, 4.2, room * 1.10)
+            p.vel_dyn_db = 22.0
+            p
+        }
+        .RopeSnare => dbk_piece(.RopeSnare, 2.2, room)
+        _ => {
+            let p = dbk_eq(dbk_piece(.FolkShaker, -8.5, room * 0.80), 400.0, 0.0, 5500.0, 2.5)
+            p.lp_hz = 13500.0
+            p
+        }
+    }
+}
+
+/// Concert-hall orchestral percussion kit: deep concert bass drum, rope-tension snare,
+/// wide suspended-feel bronze, multi-layer shaker, and the full orchestral/folk aux battery.
+priv fn dbp_orchestral(piece: DrumPiece) -> DrumPieceParams {
+    match piece {
+        .Kick => dbp_aux_perc(.ConcertBass, 0.28)
+        .KickSub => dbk_sub(dbp_aux_perc(.ConcertBass, 0.30))
+        .Snare => dbp_aux_perc(.RopeSnare, 0.28)
+        .SnareGhost => dbk_lean(dbk_shape(dbk_piece(.RopeSnare, 1.2, 0.26), 1.0, 0.90, 0.82), 0.78, -0.70)
+        .Rimshot => dbk_lean(dbk_shape(dbk_piece(.RopeSnare, 4.2, 0.30), 1.03, 0.95, 0.90), 1.28, 0.45)
+        .CrossStick => dbk_piece(.Woodblock, -0.8, 0.24)
+        .TomHigh => dbk_shape(dbk_piece(.StageTomHi, 2.4, 0.28), 1.0, 1.12, 1.0)
+        .TomMid => dbk_shape(dbk_piece(.StageTomMid, 2.8, 0.28), 1.0, 1.08, 0.95)
+        .TomLow => dbk_shape(dbk_piece(.StageTomLo, 3.4, 0.30), 1.0, 1.05, 0.92)
+        .HatClosed => dbk_piece(.StageHat, -3.5, 0.20)
+        .HatPedal => dbk_piece(.StageHatPedal, -3.0, 0.20)
+        .HatHalf => dbk_shape(dbk_piece(.StageHatOpen, -2.0, 0.22), 1.0, 0.42, 0.42)
+        .HatOpen => dbk_piece(.StageHatOpen, -1.2, 0.24)
+        .Ride => dbk_piece(.StageRide, -2.5, 0.26)
+        .RideBell => dbk_piece(.StageBell, -1.5, 0.26)
+        .Crash => dbk_lean(dbk_shape(dbk_piece(.StageCrash, 0.8, 0.32), 0.94, 1.25, 1.20), 0.85, -0.15)
+        .Splash => dbk_piece(.Splash, -1.6, 0.28)
+        .Clap => dbk_piece(.Clap, -0.4, 0.26)
+        .Shaker => dbp_aux_perc(.Shaker, 0.22)
+        .Cowbell => dbk_piece(.Cowbell, -2.4, 0.24)
+        .BrushTap => dbk_piece(.BrushMain, 1.0, 0.22)
+        .BrushSweep => dbk_piece(.BrushSweep, -16.0, 0.22)
+        _ => dbp_aux_perc(piece, 0.28)
+    }
+}
+
+/// Intimate chamber-folk percussion kit: resonant frame drum, rope snare, bongo/conga/darbuka,
+/// tambourine, multi-layer shaker, woodblock, claves, ratchet, and sparkling chimes.
+priv fn dbp_chamber_folk(piece: DrumPiece) -> DrumPieceParams {
+    match piece {
+        .Kick => dbk_shape(dbk_piece(.FrameDrum, 3.0, 0.16), 0.88, 1.05, 0.95)
+        .KickSub => dbk_sub(dbk_piece(.FrameDrum, 2.8, 0.16))
+        .Snare => dbk_shape(dbk_piece(.RopeSnare, 2.2, 0.18), 1.02, 0.88, 0.85)
+        .SnareGhost => dbk_lean(dbk_shape(dbk_piece(.RopeSnare, 0.8, 0.16), 1.02, 0.78, 0.75), 0.76, -0.75)
+        .Rimshot => dbk_lean(dbk_piece(.DarbukaTek, 2.0, 0.18), 1.15, 0.25)
+        .CrossStick => dbk_piece(.Claves, -0.6, 0.16)
+        .TomHigh => dbk_piece(.Bongo, 1.4, 0.16)
+        .TomMid => dbk_piece(.Conga, 1.8, 0.16)
+        .TomLow => dbk_piece(.FrameDrum, 2.2, 0.18)
+        .HatClosed => dbk_piece(.FolkShaker, -3.6, 0.14)
+        .HatPedal => dbk_piece(.Tambourine, -3.2, 0.14)
+        .HatHalf => dbk_piece(.TambourineShake, -3.2, 0.16)
+        .HatOpen => dbk_piece(.Tambourine, -1.0, 0.18)
+        .Ride => dbk_piece(.JazzRide, -1.4, 0.18)
+        .RideBell => dbk_piece(.FingerCymbal, -2.0, 0.20)
+        .Crash => dbk_lean(dbk_shape(dbk_piece(.JazzCrash, -0.4, 0.22), 0.96, 1.05, 1.0), 0.82, -0.35)
+        .Splash => dbk_piece(.Splash, -2.0, 0.20)
+        .Clap => dbk_piece(.Clap, -0.2, 0.18)
+        .Shaker => dbp_aux_perc(.Shaker, 0.14)
+        .Cowbell => dbk_piece(.Woodblock, -0.8, 0.16)
+        .BrushTap => dbk_piece(.BrushMain, 1.2, 0.16)
+        .BrushSweep => dbk_piece(.BrushSweep, -16.0, 0.16)
+        _ => dbp_aux_perc(piece, 0.18)
+    }
+}
+
+@inline
+priv fn dbp_push_sub(
+    mut sched: Vec<DkSchedHit>, mut ord: u64, total: u64, rate: SampleRate,
+    at_s: f64, piece: DrumPiece, vel: f32, pitch_st: f32, pan: f32, decay: f32,
+) {
+    if at_s < 0.0 { return }
+    let fr = rate.frames(at_s)
+    if fr >= total { return }
+    let sh = DrumHit {
+        at_s, piece, vel: clamp_f32(vel, 0.03, 1.0),
+        pitch_st: clamp_f32(pitch_st, -24.0, 24.0),
+        pan: clamp_f32(pan, -1.0, 1.0),
+        decay: clamp_f32(decay, 0.2, 3.0),
+    }
+    sched.push(DkSchedHit { frame: fr, order: ord, hit: sh })
+    ord = ord + 1
+}
+
+/// Expands cascaded/stochastic percussion pieces (`TambourineShake`, `SleighBells`, `Ratchet`,
+/// `MarkTree`, `BellTree`) into deterministic jittered micro-events inside `dk_build_sched`.
+/// Pass `decay <= 0.25` to trigger a single un-expanded stroke. Returns `true` if expanded.
+/// Upper bound (seconds) on the last sub-stroke offset emitted by [[dbp_expand_cascade]],
+/// including fixed random timing jitter so [[drum_hits_len]] always preserves its full tail.
+priv fn dbp_cascade_span_s(piece: DrumPiece, raw_dec: f32) -> f64 {
+    if raw_dec <= 0.25 { return 0.0 }
+    let dec_f = clamp_f32(raw_dec, 0.26, 3.0)
+    let dec = dec_f.to_f64()
+    match piece {
+        .MarkTree => 0.92 * dec + 0.018
+        .BellTree => 0.78 * dec + 0.012
+        .Ratchet => {
+            let n: u64 = if dec_f > 1.25 { std.num.min(32u64, 11u64 + std.f32.round((dec_f - 1.0) * 16.0).to_u64()) } else { 11u64 }
+            (n - 1).to_f64() * 0.048 * dec
+        }
+        .TambourineShake => 4.0 * 0.062 * dec + 0.009
+        .SleighBells => 0.175 * dec + 0.008
+        _ => 0.0
+    }
+}
+
+priv fn dbp_expand_cascade(
+    h: DrumHit, idx: u64, total: u64, rate: SampleRate,
+    mut ord: u64, mut sched: Vec<DkSchedHit>,
+) -> bool {
+    let raw_dec = if std.f32.is_finite(h.decay) { h.decay } else { 1.0 }
+    if raw_dec <= 0.25 { return false }
+    let dec = clamp_f32(raw_dec, 0.26, 3.0)
+    let v = clamp_f32(if std.f32.is_finite(h.vel) { h.vel } else { 0.8 }, 0.04, 1.0)
+    let base_st = if std.f32.is_finite(h.pitch_st) { clamp_f32(h.pitch_st, -18.0, 18.0) } else { 0.0 }
+    let has_pan = std.f32.is_finite(h.pan) && h.pan >= -1.0 && h.pan <= 1.0
+    let base_pan = if has_pan { h.pan } else { h.piece.default_pan() }
+    let rev = std.f32.is_finite(h.zone) && h.zone > 0.5
+    let sd = hash_event_seed(0xC45C_AD3E_1107_2026u64, dp_piece_index(h.piece), idx.to_u32())
+        ^ rate.frames(h.at_s)
+    match h.piece {
+        .Ratchet => {
+            // Wooden windmill-crank ratchet: 11 pawl clicks at default decay (extends for long cranks, dec > 1.25).
+            let n: u64 = if dec > 1.25 { std.num.min(32u64, 11u64 + std.f32.round((dec - 1.0) * 16.0).to_u64()) } else { 11u64 }
+            let t = h.at_s
+            for j in 0..n {
+                let u = j.to_f32() / (n - 1).to_f32()
+                let arch = 0.78 + 0.22 * std.f32.sin(u * 3.14159265)
+                let vj = v * arch * (0.86 + 0.24 * rng_u01(mut sd))
+                let pj = base_st + 0.95 * rng_bipolar(mut sd) + (if (j & 1) == 0 { 0.35 } else { -0.35 })
+                let pn = base_pan + 0.06 * rng_bipolar(mut sd)
+                dbp_push_sub(mut sched, mut ord, total, rate, t, .Ratchet, vj, pj, pn, 0.85)
+                let step = (0.036 + 0.014 * (1.0 - arch) + 0.008 * rng_u01(mut sd)) * dec
+                t = t + step.to_f64()
+            }
+            true
+        }
+        .MarkTree => {
+            // Shimmering 14-bar wind-chime sweep across stereo (descending by default; zone > 0.5 ascends).
+            let n: u64 = 14
+            let span = 0.92 * dec.to_f64()
+            for j in 0..n {
+                let u = j.to_f32() / (n - 1).to_f32()
+                let dir = if rev { u } else { 1.0 - u }
+                let tj = h.at_s + span * u.to_f64() + 0.018 * rng_u01(mut sd).to_f64()
+                let arch = 0.52 + 0.48 * std.f32.sin(u * 3.14159265)
+                let vj = v * 0.62 * arch * (0.84 + 0.28 * rng_u01(mut sd))
+                let pj = base_st + (-7.0 + 15.0 * dir) + 0.35 * rng_bipolar(mut sd)
+                let sw = if rev { 1.0 - 2.0 * u } else { 2.0 * u - 1.0 }
+                let pn = if has_pan { base_pan + 0.28 * sw } else { 0.56 * sw }
+                dbp_push_sub(mut sched, mut ord, total, rate, tj, .MarkTree, vj, pj, pn, 0.85 * dec)
+            }
+            true
+        }
+        .BellTree => {
+            // Crystalline 12-bell glissando across stereo (ascending by default; zone > 0.5 descends).
+            // Default cascade intentionally sweeps symmetrically around center (+-0.44, matching MarkTree);
+            // single strokes sit at default_pan() (+0.18), and an explicit h.pan centers the sweep there.
+            let n: u64 = 12
+            let span = 0.78 * dec.to_f64()
+            for j in 0..n {
+                let u = j.to_f32() / (n - 1).to_f32()
+                let dir = if rev { 1.0 - u } else { u }
+                let tj = h.at_s + span * u.to_f64() + 0.012 * rng_u01(mut sd).to_f64()
+                let arch = 0.60 + 0.40 * std.f32.sin(u * 3.14159265)
+                let vj = v * 0.66 * arch * (0.86 + 0.24 * rng_u01(mut sd))
+                let pj = base_st + (-4.0 + 16.0 * dir) + 0.22 * rng_bipolar(mut sd)
+                let sw = if rev { 1.0 - 2.0 * u } else { 2.0 * u - 1.0 }
+                let pn = if has_pan { base_pan + 0.24 * sw } else { 0.44 * sw }
+                dbp_push_sub(mut sched, mut ord, total, rate, tj, .BellTree, vj, pj, pn, 0.90 * dec)
+            }
+            true
+        }
+        .TambourineShake => {
+            // 5 rapid alternating wrist-shake jingle bursts.
+            let n: u64 = 5
+            let step = 0.062 * dec.to_f64()
+            for j in 0..n {
+                let u = j.to_f32() / (n - 1).to_f32()
+                let tj = h.at_s + step * j.to_f64() + (if j == 0 { 0.0 } else { 0.009 * rng_bipolar(mut sd).to_f64() })
+                let acc: f32 = if (j & 1) == 0 { 0.92 } else { 0.68 }
+                let env = 1.0 - 0.35 * u
+                let vj = v * acc * env * (0.90 + 0.18 * rng_u01(mut sd))
+                let pj = base_st + 0.45 * rng_bipolar(mut sd)
+                let pn = base_pan + 0.06 * rng_bipolar(mut sd)
+                dbp_push_sub(mut sched, mut ord, total, rate, tj, .TambourineShake, vj, pj, pn, 0.48 * dec)
+            }
+            true
+        }
+        .SleighBells => {
+            // Primary shake plus 3 quick settling jingle rebounds.
+            let offs: [f64; 4] = [0.0, 0.048, 0.105, 0.175]
+            let wts: [f32; 4] = [0.94, 0.56, 0.38, 0.24]
+            for j in 0..4 {
+                let tj = h.at_s + offs[j] * dec.to_f64() + (if j == 0 { 0.0 } else { 0.008 * rng_u01(mut sd).to_f64() })
+                let vj = v * wts[j] * (0.90 + 0.18 * rng_u01(mut sd))
+                let pj = base_st + 0.55 * rng_bipolar(mut sd)
+                let pn = base_pan + 0.08 * rng_bipolar(mut sd)
+                dbp_push_sub(mut sched, mut ord, total, rate, tj, .SleighBells, vj, pj, pn, 0.72 * dec)
+            }
+            true
+        }
+        _ => false
+    }
+}

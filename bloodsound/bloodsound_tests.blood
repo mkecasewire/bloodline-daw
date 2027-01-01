@@ -1,0 +1,63 @@
+/// The seven families as instruments: every one of them sounds, ends and costs no memory while it plays.
+namespace bloodsound
+
+priv const FAMILIES: [u32; 7] = [
+    catalog.BS_PIANOS, catalog.BS_PLUCKED, catalog.BS_BOWED, catalog.BS_HORNS, catalog.BS_WOODWINDS, catalog.BS_MALLETS, catalog.BS_ORGANS,
+]
+
+// The loudest sample of the next blocks. Not finite counts as a million.
+priv fn bs_loudest(mut i: Family, blocks: u64) -> f32 {
+    let (l, r) = ([0.0f32; 256], [0.0f32; 256])
+    let most: f32 = 0.0
+    for _ in 0..blocks {
+        assert i.render(mut l, mut r)
+        for k in 0..256u64 { most = std.f32.max(most, if l[k].abs() + r[k].abs() < 1000000.0 { std.f32.max(l[k].abs(), r[k].abs()) } else { 1000000.0 }) }
+    }
+    most
+}
+
+test "every instrument of blood-sound sounds at its home key and ends with Stop" {
+    for kind in FAMILIES {
+        let .Some(i) = Family.new(kind, 48000.0) else { assert false; return }
+        for index in 0..catalog.bloodsound_count(kind) {
+            let .Some(entry) = catalog.bloodsound_at(kind, index) else { assert false; return }
+            assert i.set(catalog.BS_INSTRUMENT, index.to_f64()) && !i.active()
+            let before = std.perf.heap_allocs()
+            assert i.press(entry.home, entry.home.to_f64(), 0.8, false)
+            let most = bs_loudest(mut i, 60)
+            assert most > 0.01 && most < 1.0
+            i.note_off(entry.home)
+            i.silence()
+            assert bs_loudest(mut i, 2) < 1.0
+            assert !i.active() && bs_loudest(mut i, 1) == 0.0 && std.perf.heap_allocs() == before
+        }
+        assert !i.set(catalog.BS_INSTRUMENT, catalog.bloodsound_count(kind).to_f64())
+    }
+}
+
+test "blood-sound refuses what does not exist" {
+    assert Family.new(catalog.BS_DRUMS, 48000.0).is_none() && Family.new(catalog.BS_PIANOS, 100.0).is_none()
+    let .Some(i) = Family.new(catalog.BS_ORGANS, 44100.0) else { assert false; return }
+    assert !i.press(128, 60.0, 0.5, false) && !i.press(60, 60.0, 2.0, false) && !i.set(99, 0.0) && !i.set(catalog.BS_INSTRUMENT, 0.5)
+}
+
+test "a setting changes the sound of blood-sound and an instrument without it ignores it" {
+    let same = ""
+    for kind in FAMILIES {
+        let (.Some(a), .Some(b)) = (Family.new(kind, 48000.0), Family.new(kind, 48000.0)) else { assert false; return }
+        let .Some(first) = catalog.bloodsound_at(kind, 0) else { assert false; return }
+        for index in 0..catalog.bloodsound_controls(kind) { assert b.set(catalog.BS_CONTROLS + index.to_u32(), 1.0) && !b.set(catalog.BS_CONTROLS + index.to_u32(), 1.5) }
+        let _ = bs_loudest(mut b, 30)
+        let differs = false
+        let (al, ar, bl, br) = ([0.0f32; 256], [0.0f32; 256], [0.0f32; 256], [0.0f32; 256])
+        assert a.press(first.home, first.home.to_f64(), 0.8, false) && b.press(first.home, first.home.to_f64(), 0.8, false)
+        for n in 0..300 {
+            if n == 200 { a.note_off(first.home); b.note_off(first.home) }
+            assert a.render(mut al, mut ar) && b.render(mut bl, mut br)
+            for k in 0..256u64 { if (al[k] - bl[k]).abs() > 0.0001 { differs = true } }
+        }
+        if !differs { same = "${same} ${kind}" }
+        for index in 0..catalog.bloodsound_count(kind) { assert b.set(catalog.BS_INSTRUMENT, index.to_f64()) }
+    }
+    assert same == ""
+}

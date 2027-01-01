@@ -1,0 +1,681 @@
+/// Validated, sorted `ModeTable` (1..=144 modes), physical `Material` decay laws,
+/// and analytical/empirical constructors for bars, plates, membranes, hollow bodies,
+/// orthotropic soundboards, ceramic mugs, kalimba tines, and stiff strings.
+namespace bloodsound
+
+/// Maximum mode count per `ModeTable` (36 four-lane SIMD quads).
+pub const MAX_MODES: u64 = 144
+
+priv const MT_LN_1000: f64 = 6.907755278982137
+priv const MT_MIN_T60: f32 = 0.002
+priv const MT_MAX_T60: f32 = 60.0
+priv const MT_J01: f64 = 2.404825557695773
+
+/// Validation error returned by `ModeTable.from_modes`.
+@derive(Eq, Show)
+pub struct ModeError {
+    pub detail: str
+}
+
+/// One resonant eigenmode relative to a `ModeTable`'s `base_hz` (28 bytes, `Copy`).
+@derive(Copy, Eq, Show)
+pub struct Mode {
+    pub ratio: f32
+    pub t60_s: f32
+    pub gain: f32
+    pub shape: [f32; 4] = [0.7, 0.5, 0.3, 0.2]
+}
+
+/// Physical material carrying a quadratic decay-rate law `gamma(f) = a + b*f + c*f^2` (20 bytes, `Copy`).
+@derive(Copy, Eq, Show)
+pub struct Material {
+    pub loss: [f32; 3]
+    pub density: f32
+    pub speed: f32
+}
+
+/// Sitka spruce soundboard (~0.25 s at 100 Hz, ~0.025 s at 4 kHz).
+pub fn Material.spruce() -> Material {
+    Material { loss: [23.0, 0.045, 4.6e-6], density: 420.0, speed: 5200.0 }
+}
+
+/// Bell/cymbal bronze (~5.5 s at 110 Hz, ~1.5 s at 2 kHz, ~0.48 s at 6 kHz).
+pub fn Material.bronze() -> Material {
+    Material { loss: [1.08, 0.00155, 1.1e-7], density: 8800.0, speed: 3530.0 }
+}
+
+/// Vibraphone aluminum alloy (~6.6 s at 220 Hz, ~1.2 s at 2 kHz).
+pub fn Material.aluminum() -> Material {
+    Material { loss: [0.65, 0.0017, 4.2e-7], density: 2700.0, speed: 5100.0 }
+}
+
+/// Glazed stoneware ceramic (~0.40 s at 1.8 kHz).
+pub fn Material.ceramic() -> Material {
+    Material { loss: [4.5, 0.0042, 1.6e-6], density: 2400.0, speed: 5400.0 }
+}
+
+/// Dense rosewood/marimba hardwood (~0.80 s at 220 Hz).
+pub fn Material.wood() -> Material {
+    Material { loss: [5.2, 0.015, 2.8e-6], density: 850.0, speed: 4300.0 }
+}
+
+/// Soda-lime/crystal glass (~2.5 s at 1 kHz).
+pub fn Material.glass() -> Material {
+    Material { loss: [1.15, 0.00125, 3.6e-7], density: 2500.0, speed: 5170.0 }
+}
+
+/// Spring steel (~4.5 s at 260 Hz, ~1.35 s at 2 kHz).
+pub fn Material.steel() -> Material {
+    Material { loss: [1.10, 0.0016, 2.0e-7], density: 7850.0, speed: 5050.0 }
+}
+
+/// Tensioned drumhead membrane (~0.90 s at 100 Hz, ~0.18 s at 1 kHz).
+pub fn Material.skin() -> Material {
+    Material { loss: [4.8, 0.028, 6.0e-6], density: 1380.0, speed: 180.0 }
+}
+
+@inline
+priv fn mt_gamma(m: Material, hz: f32) -> f64 {
+    let f = if std.f32.is_finite(hz) && hz > 0.0 { hz.to_f64() } else { 1.0 }
+    let a = if std.f32.is_finite(m.loss[0]) && m.loss[0] >= 0.0 { m.loss[0].to_f64() } else { 0.0 }
+    let b = if std.f32.is_finite(m.loss[1]) && m.loss[1] >= 0.0 { m.loss[1].to_f64() } else { 0.0 }
+    let c = if std.f32.is_finite(m.loss[2]) && m.loss[2] >= 0.0 { m.loss[2].to_f64() } else { 0.0 }
+    let g = a + b * f + c * f * f
+    if g > 1.0e-6 { g } else { 1.0e-6 }
+}
+
+/// Evaluates `T60` in seconds at `hz`, clamped safely to `[0.002, 60.0]`.
+pub fn Material.t60_at(m: Material, hz: f32) -> f32 {
+    let t = MT_LN_1000 / mt_gamma(m, hz)
+    clamp_f32(t.to_f32(), MT_MIN_T60, MT_MAX_T60)
+}
+
+/// Scales a measured `base_t60` when transposing a mode from `from_hz` to `to_hz`.
+pub fn Material.scale_t60(m: Material, base_t60: f32, from_hz: f32, to_hz: f32) -> f32 {
+    if !std.f32.is_finite(base_t60) || !(base_t60 > 0.0) { return MT_MIN_T60 }
+    let g_from = mt_gamma(m, from_hz)
+    let g_to = mt_gamma(m, to_hz)
+    let t = base_t60.to_f64() * (g_from / g_to)
+    clamp_f32(t.to_f32(), MT_MIN_T60, MT_MAX_T60)
+}
+
+/// Validated, ratio-sorted table of `1..=144` resonant modes and their material law.
+pub struct ModeTable {
+    priv base_hz: f32
+    priv material: Material
+    priv modes: Vec<Mode>
+    priv mass_kg: f32
+}
+
+priv fn mt_sort_modes(mut modes: Vec<Mode>) {
+    let n = modes.len()
+    for i in 1..n {
+        let key = modes[i]
+        let j = i
+        while j > 0 && modes[j - 1].ratio > key.ratio {
+            modes[j] = modes[j - 1]
+            j -= 1
+        }
+        modes[j] = key
+    }
+}
+
+@inline
+priv fn mt_clean_hz(hz: f32, fallback: f32) -> f32 {
+    if std.f32.is_finite(hz) && hz > 1.0 { clamp_f32(hz, 1.0, 40000.0) } else { fallback }
+}
+
+@inline
+priv fn mt_clamp_count(count: u64) -> u64 {
+    if count == 0 { 1 } else if count > MAX_MODES { MAX_MODES } else { count }
+}
+
+priv fn mt_material_finite(m: Material) -> bool {
+    std.f32.is_finite(m.loss[0]) && std.f32.is_finite(m.loss[1]) && std.f32.is_finite(m.loss[2])
+        && std.f32.is_finite(m.density) && std.f32.is_finite(m.speed)
+}
+
+/// Validates and sorts `modes` (`1..=144`, finite, `base_hz > 0`, `ratio > 0`, `t60_s > 0`).
+pub fn ModeTable.from_modes(base_hz: f32, m: Material, modes: [Mode]) -> ModeTable fails { ModeError } {
+    if modes.is_empty() {
+        fail ModeError { detail: "mode table must not be empty" }
+    }
+    if modes.len() > MAX_MODES {
+        fail ModeError { detail: "mode table exceeds MAX_MODES (144)" }
+    }
+    if !std.f32.is_finite(base_hz) || !(base_hz > 0.0) {
+        fail ModeError { detail: "base_hz must be finite and > 0" }
+    }
+    if !mt_material_finite(m) {
+        fail ModeError { detail: "material fields must be finite" }
+    }
+    let out: Vec<Mode> = Vec.with_capacity(modes.len())
+    for i in 0..modes.len() {
+        let md = modes[i]
+        if !std.f32.is_finite(md.ratio) || !(md.ratio > 0.0) {
+            fail ModeError { detail: "mode ratio must be finite and > 0" }
+        }
+        if !std.f32.is_finite(md.t60_s) || !(md.t60_s > 0.0) {
+            fail ModeError { detail: "mode t60_s must be finite and > 0" }
+        }
+        if !std.f32.is_finite(md.gain) {
+            fail ModeError { detail: "mode gain must be finite" }
+        }
+        for z in 0..4 {
+            if !std.f32.is_finite(md.shape[z]) {
+                fail ModeError { detail: "mode shape must be finite" }
+            }
+        }
+        out.push(md)
+    }
+    mt_sort_modes(mut out)
+    ModeTable { base_hz, material: m, modes: out, mass_kg: 0.015 }
+}
+
+/// Returns `t` with an updated effective modal mass in kilograms (clamped to `[1e-5, 100]`).
+pub fn ModeTable.with_mass(move t: ModeTable, mass_kg: f32) -> ModeTable {
+    let mk = if std.f32.is_finite(mass_kg) { clamp_f32(mass_kg, 1.0e-5, 100.0) } else { 0.015 }
+    t.mass_kg = mk
+    t
+}
+
+// Free-free Euler-Bernoulli beam eigenfunction (overflow-safe for arbitrary mode index n >= 1).
+priv fn mt_beam_phi(n: u64, x: f64) -> f32 {
+    if n == 1 {
+        let b = 4.73004074
+        let sig = 0.98250222
+        let u = b * x
+        let v = std.f64.cosh(u) + std.f64.cos(u) - sig * (std.f64.sinh(u) + std.f64.sin(u))
+        return (0.5 * v).to_f32()
+    }
+    if n == 2 {
+        let b = 7.85320462
+        let sig = 1.00077731
+        let u = b * x
+        let v = std.f64.cosh(u) + std.f64.cos(u) - sig * (std.f64.sinh(u) + std.f64.sin(u))
+        return (0.5 * v).to_f32()
+    }
+    let b = (n.to_f64() + 0.5) * std.f64.PI
+    let u = b * x
+    let tail_sgn = if (n & 1) == 1 { 1.0 } else { -1.0 }
+    let v = std.f64.cos(u) - std.f64.sin(u) + std.f64.exp(-u) + tail_sgn * std.f64.exp(u - b)
+    (0.5 * v).to_f32()
+}
+
+/// Free-free tuned bar (vibraphone, marimba, glockenspiel) using Euler-Bernoulli mode shapes.
+pub fn ModeTable.bar(m: Material, base_hz: f32, ratios: [f32]) -> ModeTable {
+    let f0 = mt_clean_hz(base_hz, 220.0)
+    let xs: [f64; 4] = [0.08, 0.34, 0.50, 0.72]
+    let out: Vec<Mode> = []
+    for i in 0..ratios.len() {
+        if out.len() >= MAX_MODES { break }
+        let r = ratios[i]
+        if !std.f32.is_finite(r) || !(r > 0.0) { continue }
+        let idx = out.len() + 1
+        let hz = f0 * r
+        let damp = 1.0 / (1.0 + 0.12 * (idx - 1).to_f32())
+        let t60 = clamp_f32(m.t60_at(hz) * damp, MT_MIN_T60, MT_MAX_T60)
+        let gain = (1.0 / std.f64.pow(r.to_f64(), 0.65)).to_f32()
+        let shape: [f32; 4] = [
+            mt_beam_phi(idx, xs[0]),
+            mt_beam_phi(idx, xs[1]),
+            mt_beam_phi(idx, xs[2]),
+            mt_beam_phi(idx, xs[3]),
+        ]
+        out.push(Mode { ratio: r, t60_s: t60, gain, shape })
+    }
+    if out.is_empty() {
+        out.push(Mode { ratio: 1.0, t60_s: m.t60_at(f0), gain: 1.0, shape: [0.65, -0.45, -0.60, -0.30] })
+    }
+    mt_sort_modes(mut out)
+    ModeTable { base_hz: f0, material: m, modes: out, mass_kg: 0.012 }
+}
+
+@inline
+priv fn mt_plate_phi(mi: f64, ni: f64, x: f64, y: f64) -> f32 {
+    (std.f64.sin(std.f64.PI * mi * x) * std.f64.sin(std.f64.PI * ni * y)).to_f32()
+}
+
+/// 2D Kirchhoff plate with subtle hammered/orthotropic jitter and 4-zone spatial shapes.
+pub fn ModeTable.plate(m: Material, base_hz: f32, aspect: f32, count: u64) -> ModeTable {
+    let f0 = mt_clean_hz(base_hz, 110.0)
+    let asp = if std.f32.is_finite(aspect) { clamp_f64(aspect.to_f64(), 0.25, 4.0) } else { 1.37 }
+    let want = mt_clamp_count(count)
+    let inv_a2 = 1.0 / (asp * asp)
+    let norm = 1.0 + inv_a2
+    let cands: Vec<Mode> = Vec.with_capacity(256)
+    for mi_u in 1..=16 {
+        let mi = mi_u.to_f64()
+        for ni_u in 1..=16 {
+            let ni = ni_u.to_f64()
+            let raw = (mi * mi + ni * ni * inv_a2) / norm
+            let jit = if mi_u == 1 && ni_u == 1 {
+                1.0
+            } else {
+                1.0 + 0.012 * std.f64.sin(2.71 * mi + 1.93 * ni) + 0.005 * std.f64.cos(4.13 * mi - 3.07 * ni)
+            }
+            let r = clamp_f64(raw * jit, 0.5, 2000.0).to_f32()
+            let hz = f0 * r
+            let t60 = m.t60_at(hz)
+            let gain = (1.0 / std.f64.pow(r.to_f64(), 0.42)).to_f32()
+            let shape: [f32; 4] = [
+                mt_plate_phi(mi, ni, 0.23, 0.31),
+                mt_plate_phi(mi, ni, 0.43, 0.57),
+                mt_plate_phi(mi, ni, 0.67, 0.39),
+                mt_plate_phi(mi, ni, 0.79, 0.73),
+            ]
+            cands.push(Mode { ratio: r, t60_s: t60, gain, shape })
+        }
+    }
+    mt_sort_modes(mut cands)
+    let out: Vec<Mode> = Vec.with_capacity(want)
+    for i in 0..want {
+        out.push(cands[i])
+    }
+    ModeTable { base_hz: f0, material: m, modes: out, mass_kg: 0.025 }
+}
+
+// Accurate McMahon-refined positive zero j_{m,n} of Bessel J_m (exact lookup for lowest zeros).
+priv fn mt_bessel_zero(m: u64, n: u64) -> f64 {
+    if m == 0 && n == 1 { return 2.4048256 }
+    if m == 0 && n == 2 { return 5.5200781 }
+    if m == 0 && n == 3 { return 8.6537279 }
+    if m == 1 && n == 1 { return 3.8317060 }
+    if m == 1 && n == 2 { return 7.0155867 }
+    if m == 1 && n == 3 { return 10.1734681 }
+    if m == 2 && n == 1 { return 5.1356223 }
+    if m == 2 && n == 2 { return 8.4172441 }
+    if m == 3 && n == 1 { return 6.3801619 }
+    if m == 3 && n == 2 { return 9.7610231 }
+    if m == 4 && n == 1 { return 7.5883424 }
+    if m == 5 && n == 1 { return 8.7714838 }
+    let mf = m.to_f64()
+    let b = (n.to_f64() + 0.5 * mf - 0.25) * std.f64.PI
+    let mu = 4.0 * mf * mf
+    let c1 = (mu - 1.0) / (8.0 * b)
+    let c2 = 4.0 * (mu - 1.0) * (7.0 * mu - 31.0) / (3.0 * 512.0 * b * b * b)
+    b - c1 - c2
+}
+
+// Smooth radial-angular approximation to J_m(z * r) * cos(m * theta) for 4-zone drumhead shapes.
+priv fn mt_mem_phi(m: u64, z: f64, r: f64, theta: f64) -> f32 {
+    let x = z * r
+    let mf = m.to_f64()
+    let rad = if x < 0.25 && m == 0 {
+        1.0 - 0.25 * x * x
+    } else if x < 0.5 * mf + 0.2 {
+        std.f64.pow(clamp_f64(x / (0.5 * mf + 1.2), 0.0, 1.0), if m == 0 { 0.0 } else { mf.min(4.0) })
+    } else {
+        std.f64.sqrt(2.0 / (std.f64.PI * x)) * std.f64.cos(x - (0.5 * mf + 0.25) * std.f64.PI)
+    }
+    let ang = std.f64.cos(mf * theta)
+    clamp_f32((rad * ang).to_f32(), -1.0, 1.0)
+}
+
+/// Circular tensioned membrane (drumhead / timpani) from Bessel `J_m` zeros.
+pub fn ModeTable.membrane(m: Material, base_hz: f32, count: u64) -> ModeTable {
+    let f0 = mt_clean_hz(base_hz, 120.0)
+    let want = mt_clamp_count(count)
+    let cands: Vec<Mode> = Vec.with_capacity(196)
+    for mi in 0..14 {
+        for ni in 1..=14 {
+            let z = mt_bessel_zero(mi, ni)
+            let r = (z / MT_J01).to_f32()
+            let hz = f0 * r
+            let t60 = m.t60_at(hz)
+            let gain = (1.0 / std.f64.pow(r.to_f64(), 0.72)).to_f32()
+            let shape: [f32; 4] = [
+                mt_mem_phi(mi, z, 0.08, 0.20),
+                mt_mem_phi(mi, z, 0.34, 0.75),
+                mt_mem_phi(mi, z, 0.61, 1.35),
+                mt_mem_phi(mi, z, 0.84, 2.10),
+            ]
+            cands.push(Mode { ratio: r, t60_s: t60, gain, shape })
+        }
+    }
+    mt_sort_modes(mut cands)
+    let out: Vec<Mode> = Vec.with_capacity(want)
+    for i in 0..want {
+        out.push(cands[i])
+    }
+    ModeTable { base_hz: f0, material: m, modes: out, mass_kg: 0.018 }
+}
+
+/// 20-mode woody hollow instrument body (Helmholtz A0, CBR, B1-/B1+, and bridge-hill formants).
+pub fn ModeTable.hollow(m: Material, air_hz: f32, top_hz: f32) -> ModeTable {
+    let fa = mt_clean_hz(air_hz, 98.0)
+    let ft = mt_clean_hz(top_hz, fa * 2.0)
+    let freqs: [f32; 20] = [
+        fa, fa * 1.85,
+        ft * 0.82, ft * 0.96, ft * 1.14, ft * 1.48, ft * 1.82, ft * 2.25,
+        ft * 2.75, ft * 3.38, ft * 4.18, ft * 5.12, ft * 6.28, ft * 7.75,
+        ft * 9.80, ft * 11.15, ft * 12.60, ft * 14.05, ft * 16.40, ft * 19.10,
+    ]
+    let gains: [f32; 20] = [
+        0.92, 0.34,
+        0.38, 1.00, 0.88, 0.56, 0.48, 0.44,
+        0.40, 0.36, 0.34, 0.30, 0.28, 0.30,
+        0.46, 0.54, 0.50, 0.42, 0.26, 0.18,
+    ]
+    let q_mul: [f32; 20] = [
+        0.85, 0.55,
+        0.65, 0.72, 0.68, 0.52, 0.48, 0.45,
+        0.42, 0.40, 0.38, 0.36, 0.35, 0.35,
+        0.42, 0.45, 0.42, 0.38, 0.32, 0.28,
+    ]
+    let out: Vec<Mode> = Vec.with_capacity(20)
+    for i in 0..20 {
+        let f = freqs[i]
+        let kf = (i + 1).to_f64()
+        let t60 = clamp_f32(m.t60_at(f) * q_mul[i], MT_MIN_T60, 0.65)
+        let shape: [f32; 4] = if i == 0 {
+            [0.88, 0.82, 0.72, 0.58]
+        } else if i == 3 {
+            [0.76, 0.94, 0.68, -0.35]
+        } else if i == 4 {
+            [-0.42, 0.74, 0.92, 0.62]
+        } else {
+            [
+                std.f64.sin(kf * 0.91 + 0.4).to_f32(),
+                std.f64.cos(kf * 1.27 - 0.3).to_f32(),
+                std.f64.sin(kf * 1.73 + 1.1).to_f32(),
+                std.f64.cos(kf * 2.19 + 0.7).to_f32(),
+            ]
+        }
+        out.push(Mode { ratio: f / fa, t60_s: t60, gain: gains[i], shape })
+    }
+    mt_sort_modes(mut out)
+    ModeTable { base_hz: fa, material: m, modes: out, mass_kg: 0.030 }
+}
+
+/// 144-mode 2D orthotropic spruce soundboard matching `SoundboardConfig` (full-rate, SR-agnostic).
+pub fn ModeTable.board(c: SoundboardConfig) -> ModeTable {
+    let bass_x: f64 = if c.is_upright { 0.81 } else { 0.73 }
+    let out: Vec<Mode> = Vec.with_capacity(MAX_MODES)
+    let min_f: f64 = 1.0e9
+    for mi_u in 1..=9 {
+        let mi = mi_u.to_f64()
+        for ni_u in 1..=16 {
+            let ni = ni_u.to_f64()
+            let f = sb_frequency(c, mi, ni)
+            if f < min_f { min_f = f }
+            let t60 = clamp_f32(sb_decay(c, f, mi, ni).to_f32(), MT_MIN_T60, MT_MAX_T60)
+            let aperture = (1.0 / (1.0 + f * f / 6900000.0)).to_f32()
+            let shape: [f32; 4] = [
+                sb_shape(mi, ni, bass_x, 0.236),
+                sb_shape(mi, ni, 0.613, 0.401),
+                sb_shape(mi, ni, 0.414, 0.597),
+                sb_shape(mi, ni, 0.221, 0.794),
+            ]
+            out.push(Mode { ratio: f.to_f32(), t60_s: t60, gain: aperture, shape })
+        }
+    }
+    let f0 = if min_f > 1.0 && std.f64.is_finite(min_f) { min_f.to_f32() } else { 100.0 }
+    for md in mut out {
+        md.ratio = md.ratio / f0
+    }
+    mt_sort_modes(mut out)
+    ModeTable { base_hz: f0, material: Material.spruce(), modes: out, mass_kg: 0.080 }
+}
+
+/// Stoneware mug (`1874 Hz`). Every ring mode exists twice: the lower one has a belly at the handle and
+/// carries its mass, the higher one has a node there. The four zones run from the handle to a quarter turn
+/// away, so a tap at the handle and one between handle and side sound almost a semitone apart. Below them
+/// lies the short thud of the cup on the table.
+pub fn ModeTable.ceramic_mug() -> ModeTable {
+    // Ratio of the lower one, distance to the higher one, ring time, gain, waves around the rim.
+    let rows: [(f32, f32, f32, f32, u32); 9] = [
+        (1.000, 1.058, 0.46, 1.00, 2u32), (2.030, 1.036, 0.27, 0.86, 3u32), (2.890, 1.030, 0.18, 0.34, 2u32),
+        (3.560, 1.021, 0.17, 0.72, 4u32), (4.330, 1.018, 0.13, 0.36, 3u32), (5.420, 1.014, 0.105, 0.58, 5u32),
+        (6.310, 1.012, 0.085, 0.30, 4u32), (7.560, 1.010, 0.070, 0.46, 6u32), (9.900, 1.008, 0.050, 0.34, 7u32),
+    ]
+    let out: Vec<Mode> = [
+        Mode { ratio: 0.168, t60_s: 0.045, gain: 0.30, shape: [0.80, 0.50, 0.30, 0.60] },
+        Mode { ratio: 0.395, t60_s: 0.030, gain: 0.22, shape: [0.75, 0.20, -0.35, 0.40] },
+        Mode { ratio: 1.730, t60_s: 0.055, gain: 0.30, shape: [0.95, 0.40, 0.10, 0.05] },
+    ]
+    for (ratio, apart, t60_s, gain, waves) in rows {
+        let near: [f32; 4] = [0.0; 4]
+        let far: [f32; 4] = [0.0; 4]
+        for z in 0..4 {
+            let turn = waves.to_f32() * z.to_f32() * std.f32.PI / 6.0
+            near[z] = 0.95 * std.f32.cos(turn)
+            far[z] = 0.95 * std.f32.sin(turn)
+        }
+        out.push(Mode { ratio, t60_s, gain, shape: near })
+        out.push(Mode { ratio: ratio * apart, t60_s: 0.9 * t60_s, gain: 0.94 * gain, shape: far })
+    }
+    mt_sort_modes(mut out)
+    ModeTable { base_hz: 1874.0, material: Material.ceramic(), modes: out, mass_kg: 0.008 }
+}
+
+/// Triple-tuned rosewood marimba bar (`220 Hz`, `1 : 4 : 10 : 18.6`) with short woody impact modes.
+pub fn ModeTable.marimba() -> ModeTable {
+    let m = Material { loss: [0.55, 0.0055, 1.8e-6], density: 850.0, speed: 4300.0 }
+    let rows: [Mode; 10] = [
+        Mode { ratio: 1.000, t60_s: 4.30, gain: 1.00, shape: [0.64, -0.56, -0.68, -0.44] },
+        Mode { ratio: 2.150, t60_s: 0.022, gain: 0.14, shape: [0.42, 0.48, -0.35, 0.38] },
+        Mode { ratio: 3.005, t60_s: 0.70, gain: 0.022, shape: [0.36, -0.38, 0.42, -0.32] },
+        Mode { ratio: 4.000, t60_s: 1.35, gain: 0.52, shape: [0.58, -0.68, 0.12, 0.62] },
+        Mode { ratio: 6.100, t60_s: 0.018, gain: 0.22, shape: [-0.46, 0.55, 0.44, -0.40] },
+        Mode { ratio: 10.05, t60_s: 0.46, gain: 0.92, shape: [0.54, 0.66, -0.62, 0.52] },
+        Mode { ratio: 13.40, t60_s: 0.014, gain: 0.24, shape: [0.48, -0.52, 0.46, 0.40] },
+        Mode { ratio: 18.60, t60_s: 0.22, gain: 0.18, shape: [-0.45, 0.58, 0.48, -0.50] },
+        Mode { ratio: 24.50, t60_s: 0.011, gain: 0.20, shape: [0.40, 0.48, -0.45, 0.36] },
+        Mode { ratio: 31.00, t60_s: 0.009, gain: 0.14, shape: [-0.36, 0.42, 0.38, -0.35] },
+    ]
+    let out: Vec<Mode> = Vec.with_capacity(10)
+    for i in 0..10 { out.push(rows[i]) }
+    ModeTable { base_hz: 220.0, material: m, modes: out, mass_kg: 0.010 }
+}
+
+/// Tuned aluminum-alloy vibraphone bar (`220 Hz`, `1 : 4 : 8 : 10 : 13.8 : 19.6`) with attack shimmer.
+pub fn ModeTable.vibraphone() -> ModeTable {
+    let m = Material { loss: [0.28, 0.0011, 2.5e-7], density: 2700.0, speed: 5100.0 }
+    let rows: [Mode; 10] = [
+        Mode { ratio: 1.000, t60_s: 11.5, gain: 1.00, shape: [0.64, -0.58, -0.68, -0.46] },
+        Mode { ratio: 2.000, t60_s: 4.00, gain: 0.020, shape: [0.32, 0.34, -0.28, 0.30] },
+        Mode { ratio: 3.000, t60_s: 3.10, gain: 0.026, shape: [0.35, -0.36, 0.38, -0.30] },
+        Mode { ratio: 4.000, t60_s: 5.80, gain: 0.48, shape: [0.58, -0.68, 0.14, 0.62] },
+        Mode { ratio: 6.150, t60_s: 0.020, gain: 0.18, shape: [-0.42, 0.50, 0.42, -0.38] },
+        Mode { ratio: 8.040, t60_s: 3.80, gain: 0.22, shape: [0.46, 0.54, -0.48, 0.44] },
+        Mode { ratio: 10.05, t60_s: 0.72, gain: 0.68, shape: [0.52, 0.64, -0.60, 0.50] },
+        Mode { ratio: 13.80, t60_s: 1.15, gain: 0.34, shape: [-0.48, 0.58, 0.46, -0.48] },
+        Mode { ratio: 19.60, t60_s: 0.34, gain: 0.26, shape: [0.42, -0.52, 0.44, 0.40] },
+        Mode { ratio: 27.50, t60_s: 0.015, gain: 0.18, shape: [-0.38, 0.46, -0.40, 0.36] },
+    ]
+    let out: Vec<Mode> = Vec.with_capacity(10)
+    for i in 0..10 { out.push(rows[i]) }
+    ModeTable { base_hz: 220.0, material: m, modes: out, mass_kg: 0.010 }
+}
+
+/// Cantilever spring-steel kalimba tine (`261.63 Hz`) with subtle wooden box warmth.
+pub fn ModeTable.kalimba() -> ModeTable {
+    let m = Material.steel()
+    let f0: f32 = 261.63
+    let rows: [Mode; 6] = [
+        Mode { ratio: 0.72, t60_s: 0.12, gain: 0.18, shape: [0.45, 0.55, 0.45, 0.35] },
+        Mode { ratio: 1.00, t60_s: 2.80, gain: 1.00, shape: [0.22, 0.58, 0.86, 0.98] },
+        Mode { ratio: 1.46, t60_s: 0.08, gain: 0.12, shape: [0.52, -0.35, 0.40, 0.28] },
+        Mode { ratio: 6.27, t60_s: 0.38, gain: 0.28, shape: [0.64, 0.42, -0.55, 0.88] },
+        Mode { ratio: 17.55, t60_s: 0.11, gain: 0.12, shape: [0.72, -0.61, 0.48, -0.76] },
+        Mode { ratio: 34.39, t60_s: 0.04, gain: 0.05, shape: [-0.58, 0.66, -0.52, 0.69] },
+    ]
+    let out: Vec<Mode> = Vec.with_capacity(6)
+    for i in 0..6 { out.push(rows[i]) }
+    ModeTable { base_hz: f0, material: m, modes: out, mass_kg: 0.004 }
+}
+
+/// Inharmonic stiff-string modal series `n * sqrt(1 + B * n^2)` (e.g. treble handoff).
+pub fn ModeTable.string_modes(base_hz: f32, b_inharm: f32, t60_s: f32, bright: f32, count: u64) -> ModeTable {
+    let f0 = mt_clean_hz(base_hz, 440.0)
+    let b = if std.f32.is_finite(b_inharm) { clamp_f64(b_inharm.to_f64(), 0.0, 0.05) } else { 0.0002 }
+    let t0 = if std.f32.is_finite(t60_s) { clamp_f32(t60_s, MT_MIN_T60, MT_MAX_T60) } else { 2.0 }
+    let br = if std.f32.is_finite(bright) { clamp_f32(bright, 0.0, 1.0) } else { 0.5 }
+    let want = mt_clamp_count(count)
+    let damp = (0.38 - 0.28 * br).to_f64()
+    let roll = (1.15 - 0.55 * br).to_f64()
+    let xs: [f64; 4] = [0.12, 0.27, 0.43, 0.68]
+    let out: Vec<Mode> = Vec.with_capacity(want)
+    for n in 1..=want {
+        let nf = n.to_f64()
+        let r = (nf * std.f64.sqrt(1.0 + b * nf * nf)).to_f32()
+        let t60 = clamp_f32((t0.to_f64() / (1.0 + damp * std.f64.pow(nf - 1.0, 1.35))).to_f32(), MT_MIN_T60, MT_MAX_T60)
+        let gain = (1.0 / std.f64.pow(nf, roll)).to_f32()
+        let shape: [f32; 4] = [
+            std.f64.sin(nf * std.f64.PI * xs[0]).to_f32(),
+            std.f64.sin(nf * std.f64.PI * xs[1]).to_f32(),
+            std.f64.sin(nf * std.f64.PI * xs[2]).to_f32(),
+            std.f64.sin(nf * std.f64.PI * xs[3]).to_f32(),
+        ]
+        out.push(Mode { ratio: r, t60_s: t60, gain, shape })
+    }
+    ModeTable { base_hz: f0, material: Material.steel(), modes: out, mass_kg: 0.005 }
+}
+
+/// Single silent unit mode for unused resonator/body slots.
+pub fn ModeTable.empty_unit() -> ModeTable {
+    let out: Vec<Mode> = [Mode { ratio: 1.0, t60_s: 0.1, gain: 0.0, shape: [0.0; 4] }]
+    ModeTable { base_hz: 440.0, material: Material.wood(), modes: out, mass_kg: 0.025 }
+}
+
+@inline
+pub fn ModeTable.len(t: ModeTable) -> u64 { t.modes.len() }
+
+@inline
+pub fn ModeTable.base_hz(t: ModeTable) -> f32 { t.base_hz }
+
+@inline
+pub fn ModeTable.material(t: ModeTable) -> Material { t.material }
+
+@inline
+pub fn ModeTable.mass_kg(t: ModeTable) -> f32 { t.mass_kg }
+
+@inline
+pub fn ModeTable.modes_view(t: ModeTable) -> [Mode] { t.modes.view_of() }
+
+/// Returns mode `idx`'s material-scaled `T60` when the table is tuned to `target_base_hz`.
+pub fn ModeTable.t60_at(t: ModeTable, idx: u64, target_base_hz: f32) -> f32 {
+    if idx >= t.modes.len() { return MT_MIN_T60 }
+    let md = t.modes[idx]
+    let from_hz = t.base_hz * md.ratio
+    let to_hz = mt_clean_hz(target_base_hz, t.base_hz) * md.ratio
+    t.material.scale_t60(md.t60_s, from_hz, to_hz)
+}
+
+/// Emits valid Blood `pub const <name>: [sounds.Mode; N] = [...]` source text.
+pub fn ModeTable.to_source(t: ModeTable, name: str) -> str {
+    let n = t.modes.len()
+    let out = "pub const ${name}: [sounds.Mode; ${n}] = [\n"
+    for i in 0..n {
+        let md = t.modes[i]
+        let r = fmt_fixed(md.ratio, 4u32)
+        let d = fmt_fixed(md.t60_s, 4u32)
+        let g = fmt_fixed(md.gain, 4u32)
+        let s0 = fmt_fixed(md.shape[0], 3u32)
+        let s1 = fmt_fixed(md.shape[1], 3u32)
+        let s2 = fmt_fixed(md.shape[2], 3u32)
+        let s3 = fmt_fixed(md.shape[3], 3u32)
+        out.push("    sounds.Mode { ratio: ${r}, t60_s: ${d}, gain: ${g}, shape: [${s0}, ${s1}, ${s2}, ${s3}] },\n")
+    }
+    out.push("]\n")
+    out
+}
+
+priv fn mt_is_sorted_valid(t: ModeTable) -> bool {
+    let v = t.modes_view()
+    if v.is_empty() || v.len() > MAX_MODES { return false }
+    for i in 0..v.len() {
+        let md = v[i]
+        if !std.f32.is_finite(md.ratio) || !(md.ratio > 0.0) { return false }
+        if !std.f32.is_finite(md.t60_s) || !(md.t60_s > 0.0) { return false }
+        if !std.f32.is_finite(md.gain) { return false }
+        for z in 0..4 {
+            if !std.f32.is_finite(md.shape[z]) { return false }
+        }
+        if i > 0 && v[i - 1].ratio > md.ratio { return false }
+    }
+    true
+}
+
+test "synth.mode_table: validation, sorting, Material laws, constructors, to_source" {
+    assert std.mem.size_of<Mode>() <= 64
+    assert std.mem.size_of<Material>() <= 64
+
+    // Material T60 targets.
+    let al = Material.aluminum()
+    assert al.t60_at(220.0) > 5.0 && al.t60_at(220.0) < 8.0
+    assert al.t60_at(2000.0) > 0.9 && al.t60_at(2000.0) < 1.5
+    let br = Material.bronze()
+    assert br.t60_at(110.0) > 4.0 && br.t60_at(110.0) < 7.0
+    assert br.t60_at(2000.0) > 1.1 && br.t60_at(2000.0) < 1.9
+    let ce = Material.ceramic()
+    assert ce.t60_at(1800.0) > 0.30 && ce.t60_at(1800.0) < 0.50
+    let sp = Material.spruce()
+    assert sp.t60_at(100.0) > 0.18 && sp.t60_at(100.0) < 0.32
+    assert sp.t60_at(4000.0) > 0.018 && sp.t60_at(4000.0) < 0.035
+    let wd = Material.wood()
+    assert wd.t60_at(220.0) > 0.6 && wd.t60_at(220.0) < 1.0
+    let gl = Material.glass()
+    assert gl.t60_at(1000.0) > 2.0 && gl.t60_at(1000.0) < 3.0
+    assert Material.steel().t60_at(260.0) > 3.0
+    assert Material.skin().t60_at(100.0) > 0.5
+
+    // Transposing ceramic up an octave shortens its ring.
+    let t_up = ce.scale_t60(0.41, 1874.0, 3748.0)
+    assert t_up < 0.25 && t_up > 0.05
+    let t_same = ce.scale_t60(0.41, 1874.0, 1874.0)
+    assert (t_same - 0.41).abs() < 1.0e-5
+
+    // Validation errors.
+    let empty: [Mode; 0] = []
+    assert (try ModeTable.from_modes(440.0, ce, empty)).is_err()
+    let ok_m = [Mode { ratio: 1.0, t60_s: 0.4, gain: 1.0 }]
+    assert (try ModeTable.from_modes(0.0, ce, ok_m)).is_err()
+    assert (try ModeTable.from_modes(std.f32.NAN, ce, ok_m)).is_err()
+    assert (try ModeTable.from_modes(440.0, ce, [Mode { ratio: -1.0, t60_s: 0.4, gain: 1.0 }])).is_err()
+    assert (try ModeTable.from_modes(440.0, ce, [Mode { ratio: 1.0, t60_s: 0.0, gain: 1.0 }])).is_err()
+    assert (try ModeTable.from_modes(440.0, ce, [Mode { ratio: 1.0, t60_s: 0.4, gain: std.f32.INFINITY }])).is_err()
+    let too_many = Vec.filled(MAX_MODES + 1, Mode { ratio: 1.0, t60_s: 0.2, gain: 0.5 })
+    assert (try ModeTable.from_modes(440.0, ce, too_many.view_of())).is_err()
+
+    // Sorting & with_mass & to_source.
+    let unsorted = [
+        Mode { ratio: 3.907, t60_s: 0.13, gain: 0.21, shape: [-0.48, 0.29, 0.77, -0.33] },
+        Mode { ratio: 1.000, t60_s: 0.41, gain: 1.00, shape: [0.91, 0.38, -0.22, -0.64] },
+        Mode { ratio: 2.318, t60_s: 0.22, gain: 0.46, shape: [0.35, -0.81, 0.52, 0.17] },
+    ]
+    let tbl = (ModeTable.from_modes(1874.0, ce, unsorted) ?? ModeTable.empty_unit()).with_mass(0.009)
+    assert tbl.len() == 3 && (tbl.mass_kg() - 0.009).abs() < 1.0e-6
+    assert tbl.modes_view()[0].ratio == 1.0 && tbl.modes_view()[2].ratio > 3.9
+    assert tbl.t60_at(0, 3748.0) < tbl.t60_at(0, 1874.0)
+    let src = tbl.to_source("MUG")
+    assert src.starts_with("pub const MUG: [sounds.Mode; 3] = [\n")
+    assert src.contains("sounds.Mode { ratio: 1.0000, t60_s: 0.4100, gain: 1.0000")
+
+    // All constructors produce valid sorted tables.
+    let bar = ModeTable.bar(al, 220.0, [1.0, 3.98, 10.6, 18.9])
+    assert bar.len() == 4 && mt_is_sorted_valid(bar)
+    let plt = ModeTable.plate(br, 110.0, 1.37, 96)
+    assert plt.len() == 96 && mt_is_sorted_valid(plt)
+    let mem = ModeTable.membrane(Material.skin(), 120.0, 24)
+    assert mem.len() == 24 && mt_is_sorted_valid(mem)
+    assert (mem.modes_view()[1].ratio - 1.5933).abs() < 0.01
+    let hol = ModeTable.hollow(sp, 98.0, 196.0)
+    assert hol.len() == 20 && mt_is_sorted_valid(hol)
+    let brd = ModeTable.board(SoundboardConfig.grand())
+    assert brd.len() == 144 && mt_is_sorted_valid(brd)
+    let brd_u = ModeTable.board(SoundboardConfig.upright())
+    assert brd_u.len() == 144 && mt_is_sorted_valid(brd_u)
+    let mug = ModeTable.ceramic_mug()
+    assert mug.len() == 21 && mt_is_sorted_valid(mug)
+    let mar = ModeTable.marimba()
+    assert mar.len() == 10 && mt_is_sorted_valid(mar)
+    let vib = ModeTable.vibraphone()
+    assert vib.len() == 10 && mt_is_sorted_valid(vib)
+    let kal = ModeTable.kalimba()
+    assert kal.len() == 6 && mt_is_sorted_valid(kal)
+    let sm = ModeTable.string_modes(880.0, 0.0008, 1.5, 0.6, 16)
+    assert sm.len() == 16 && mt_is_sorted_valid(sm)
+    assert mt_is_sorted_valid(ModeTable.empty_unit())
+}

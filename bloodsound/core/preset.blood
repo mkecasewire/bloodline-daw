@@ -1,0 +1,402 @@
+/// Human-readable, bit-exact `Preset` serialization, normalized-space `morph` / `morph_xy`,
+/// `PresetBank`, and zero-allocation `PreparedBank` for live recall and XY-pad morphing.
+namespace bloodsound
+
+priv const PS_HEADER: str = "blood-preset 1"
+priv const PS_HEX: str = "0123456789abcdef"
+
+/// Error returned when parsing a malformed or non-finite preset text.
+@derive(Eq, Show)
+pub struct PresetError {
+    pub detail: str
+}
+
+priv fn ps_err(msg: str) -> PresetError {
+    PresetError { detail: msg.clone() }
+}
+
+/// One physical key/value entry inside a `Preset`.
+@derive(Eq, Show)
+pub struct PresetValue {
+    pub key: str
+    pub value: f32
+}
+
+/// Named snapshot of physical parameter values (preserves unknown keys across versions).
+pub struct Preset {
+    pub name: str
+    pub class_key: str
+    pub version: u32 = 1u32
+    pub values: Vec<PresetValue> = []
+}
+
+pub fn Preset.new(name: str, class_key: str) -> Preset {
+    Preset { name: name.clone(), class_key: class_key.clone(), version: 1u32, values: [] }
+}
+
+/// Replaces `key` if present, or appends a new entry. Non-finite values are clamped to `0.0`.
+pub fn Preset.set(mut p: Preset, key: str, value: f32) {
+    let v = if std.f32.is_finite(value) { value } else { 0.0 }
+    let n = p.values.len()
+    for i in 0..n {
+        if p.values.view_of()[i].key == key {
+            p.values[i] = PresetValue { key: key.clone(), value: v }
+            return
+        }
+    }
+    p.values.push(PresetValue { key: key.clone(), value: v })
+}
+
+pub fn Preset.value_of(p: Preset, key: str) -> Option<f32> {
+    let vs = p.values.view_of()
+    for i in 0..vs.len() {
+        if vs[i].key == key { return .Some(vs[i].value) }
+    }
+    .None
+}
+
+/// Captures all non-meter parameters from `t` at their current physical values.
+pub fn Preset.from_table(name: str, class_key: str, t: ParamTable) -> Preset {
+    let p = Preset.new(name, class_key)
+    let ds = t.descs_view()
+    for i in 0..ds.len() {
+        if ds[i].is_meter() { continue }
+        p.values.push(PresetValue { key: ds[i].key.clone(), value: t.physical_at(i) })
+    }
+    p
+}
+
+@overflow(wrap)
+priv fn ps_fmt_hex_f32(v: f32) -> str {
+    let bits = std.f32.to_bits(v)
+    let out = "0x"
+    for k in 0..8 {
+        let sh = ((7 - k) * 4).to_u32()
+        let nib = ((bits >> sh) & 0xFu32).to_u64()
+        out.push(PS_HEX[nib..(nib + 1)])
+    }
+    out
+}
+
+/// Formats finite `v` as clean decimal when it round-trips bit-exact through `parse_f64 -> f32`,
+/// otherwise as `0x<8hex>` IEEE-754 bits.
+priv fn ps_fmt_f32(v: f32) -> str {
+    let clean = if !std.f32.is_finite(v) || v == 0.0 { 0.0 } else { v }
+    let dec = "${clean}"
+    let parsed = std.num.parse_f64(dec) ?? std.f64.NAN
+    if std.f64.is_finite(parsed) && std.f32.to_bits(parsed.to_f32()) == std.f32.to_bits(clean) {
+        return dec
+    }
+    let dec64 = "${clean.to_f64()}"
+    let parsed64 = std.num.parse_f64(dec64) ?? std.f64.NAN
+    if std.f64.is_finite(parsed64) && std.f32.to_bits(parsed64.to_f32()) == std.f32.to_bits(clean) {
+        return dec64
+    }
+    ps_fmt_hex_f32(clean)
+}
+
+priv fn ps_parse_f32(tok: str) -> f32 fails { PresetError } {
+    if tok.is_empty() { fail ps_err("empty float token") }
+    if tok.starts_with("0x") || tok.starts_with("0X") {
+        if tok.len() != 10 { fail ps_err("hex float must be 0x plus 8 digits") }
+        let hex = tok[2..10]
+        let bits = std.num.parse_u64_radix(hex, 16u8) catch {
+            std.Malformed { .. } => fail ps_err("invalid hex float")
+            std.Overflow { .. } => fail ps_err("hex float overflow")
+        }
+        let v = std.f32.from_bits(bits.to_u32())
+        if !std.f32.is_finite(v) { fail ps_err("non-finite hex float") }
+        return v
+    }
+    let d = std.num.parse_f64(tok) catch {
+        std.Malformed { .. } => fail ps_err("invalid float value")
+    }
+    if !std.f64.is_finite(d) { fail ps_err("non-finite float value") }
+    let v = d.to_f32()
+    if !std.f32.is_finite(v) { fail ps_err("float value overflows f32") }
+    v
+}
+
+/// Serializes `p` to the `blood-preset 1` text format.
+pub fn Preset.to_text(p: Preset) -> str {
+    let nm = p.name.replace("\r", " ").replace("\n", " ")
+    let ck = p.class_key.replace("\r", " ").replace("\n", " ")
+    let out = "${PS_HEADER}\nname=${nm}\nclass=${ck}\nversion=${p.version}\n"
+    let vs = p.values.view_of()
+    for i in 0..vs.len() {
+        let fv = ps_fmt_f32(vs[i].value)
+        out.push("v ")
+        out.push(vs[i].key)
+        out.push(" ")
+        out.push(fv)
+        out.push("\n")
+    }
+    out
+}
+
+/// Parses a `blood-preset 1` text document, preserving unknown keys and rejecting corrupt/NaN input.
+pub fn Preset.from_text(s: str) -> Preset fails { PresetError } {
+    let lines = s.lines()
+    let saw_header = false
+    let name = ""
+    let class_key = ""
+    let version: u32 = 1u32
+    let values: Vec<PresetValue> = []
+    for i in 0..lines.len() {
+        let line = lines[i].trim()
+        if line.is_empty() { continue }
+        if !saw_header {
+            if line != PS_HEADER { fail ps_err("missing blood-preset 1 header") }
+            saw_header = true
+            continue
+        }
+        if line.starts_with("name=") {
+            name = line[5..line.len()].clone()
+        } else if line.starts_with("class=") {
+            class_key = line[6..line.len()].clone()
+        } else if line.starts_with("version=") {
+            let vs = line[8..line.len()]
+            version = std.num.parse_u32(vs) catch {
+                std.Malformed { .. } => fail ps_err("invalid preset version")
+                std.Overflow { .. } => fail ps_err("preset version overflow")
+            }
+        } else if line.starts_with("v ") {
+            let rest = line[2..line.len()].trim()
+            let sp = rest.find(" ") catch {
+                NotFound { .. } => fail ps_err("malformed value line")
+            }
+            let key = rest[0..sp].trim()
+            let val_s = rest[(sp + 1)..rest.len()].trim()
+            if key.is_empty() || val_s.is_empty() || val_s.contains(" ") {
+                fail ps_err("malformed value line")
+            }
+            let val = ps_parse_f32(val_s)?
+            values.push(PresetValue { key, value: val })
+        } else {
+            fail ps_err("unexpected preset line")
+        }
+    }
+    if !saw_header { fail ps_err("empty preset text") }
+    let out = Preset { name, class_key, version, values: [] }
+    for i in 0..values.len() {
+        out.set(values.view_of()[i].key, values.view_of()[i].value)
+    }
+    out
+}
+
+/// Morphs `a` toward `b` by `x` in normalized parameter space; stepped params flip at `x >= 0.5`.
+pub fn Preset.morph(a: Preset, b: Preset, t: ParamTable, x: Norm) -> Preset {
+    let out = Preset.new(a.name, a.class_key)
+    out.version = a.version
+    let ds = t.descs_view()
+    for i in 0..ds.len() {
+        if ds[i].is_meter() { continue }
+        let va = a.value_of(ds[i].key) ?? ds[i].nominal
+        let vb = b.value_of(ds[i].key) ?? ds[i].nominal
+        let na = ds[i].to_norm(va)
+        let nb = ds[i].to_norm(vb)
+        let nm = if ds[i].is_stepped() {
+            if x.raw() >= 0.5 { nb } else { na }
+        } else {
+            Norm.lerp(na, nb, x)
+        }
+        out.values.push(PresetValue { key: ds[i].key.clone(), value: ds[i].to_physical(nm) })
+    }
+    out
+}
+
+/// Ordered collection of presets with four XY-pad corner indices `(c00, c10, c01, c11)`.
+pub struct PresetBank {
+    pub presets: Vec<Preset> = []
+    pub corners: [u32; 4] = [0u32, 1u32, 2u32, 3u32]
+}
+
+pub fn PresetBank.new() -> PresetBank {
+    PresetBank {}
+}
+
+pub fn PresetBank.push(mut b: PresetBank, move p: Preset) {
+    b.presets.push(move p)
+}
+
+@inline
+pub fn PresetBank.len(b: PresetBank) -> u64 {
+    b.presets.len()
+}
+
+pub fn PresetBank.set_corners(mut b: PresetBank, c00: u32, c10: u32, c01: u32, c11: u32) {
+    b.corners = [c00, c10, c01, c11]
+}
+
+@inline
+priv fn ps_clamp_idx(idx: u32, count: u64) -> u64 {
+    let u = idx.to_u64()
+    if u >= count { count - 1 } else { u }
+}
+
+@inline
+priv fn ps_bilerp(n00: Norm, n10: Norm, n01: Norm, n11: Norm, x: Norm, y: Norm, stepped: bool) -> Norm {
+    if stepped {
+        let top = if x.raw() >= 0.5 { n10 } else { n00 }
+        let bot = if x.raw() >= 0.5 { n11 } else { n01 }
+        return if y.raw() >= 0.5 { bot } else { top }
+    }
+    Norm.lerp(Norm.lerp(n00, n10, x), Norm.lerp(n01, n11, x), y)
+}
+
+/// Bilinearly morphs the four configured corner presets in normalized parameter space.
+pub fn PresetBank.morph_xy(b: PresetBank, t: ParamTable, x: Norm, y: Norm) -> Preset {
+    let count = b.presets.len()
+    if count == 0 { return Preset.from_table("morph", "", t) }
+    let ps = b.presets.view_of()
+    let i00 = ps_clamp_idx(b.corners[0], count)
+    let i10 = ps_clamp_idx(b.corners[1], count)
+    let i01 = ps_clamp_idx(b.corners[2], count)
+    let i11 = ps_clamp_idx(b.corners[3], count)
+    let out = Preset.new("morph", ps[i00].class_key)
+    out.version = ps[i00].version
+    let ds = t.descs_view()
+    for i in 0..ds.len() {
+        if ds[i].is_meter() { continue }
+        let k = ds[i].key
+        let nom = ds[i].nominal
+        let n00 = ds[i].to_norm(ps[i00].value_of(k) ?? nom)
+        let n10 = ds[i].to_norm(ps[i10].value_of(k) ?? nom)
+        let n01 = ds[i].to_norm(ps[i01].value_of(k) ?? nom)
+        let n11 = ds[i].to_norm(ps[i11].value_of(k) ?? nom)
+        let nm = ps_bilerp(n00, n10, n01, n11, x, y, ds[i].is_stepped())
+        out.values.push(PresetValue { key: k.clone(), value: ds[i].to_physical(nm) })
+    }
+    out
+}
+
+/// Pre-resolved, flat normalized preset table for zero-allocation audio-thread recall and XY morph.
+pub struct PreparedBank {
+    priv count: u64
+    priv stride: u64
+    priv rows: Vec<Norm>
+    priv corners: [u32; 4]
+}
+
+pub fn PreparedBank.empty() -> PreparedBank {
+    PreparedBank { count: 0, stride: 0, rows: [], corners: [0u32, 0u32, 0u32, 0u32] }
+}
+
+/// Resolves every preset in `b` against `t`'s parameter order (missing keys take `nominal`).
+pub fn PreparedBank.from_bank(b: PresetBank, t: ParamTable) -> PreparedBank {
+    let count = b.presets.len()
+    let stride = t.len()
+    let rows: Vec<Norm> = Vec.with_capacity(count * stride)
+    let ps = b.presets.view_of()
+    let ds = t.descs_view()
+    for p in 0..count {
+        for i in 0..stride {
+            let v = ps[p].value_of(ds[i].key) ?? ds[i].nominal
+            rows.push(ds[i].to_norm(v))
+        }
+    }
+    PreparedBank { count, stride, rows, corners: b.corners }
+}
+
+@inline
+pub fn PreparedBank.len(b: PreparedBank) -> u64 {
+    b.count
+}
+
+/// Recalls preset `idx` into `t` over `over_ms` (`0.0` snaps). Zero heap allocations.
+pub fn PreparedBank.recall_into(b: PreparedBank, idx: u32, over_ms: f32, mut t: ParamTable) -> bool {
+    let u = idx.to_u64()
+    if u >= b.count || b.stride != t.len() { return false }
+    let base = u * b.stride
+    let ms = if over_ms > 0.0 && std.f32.is_finite(over_ms) { over_ms } else { 0.0 }
+    for i in 0..b.stride {
+        t.aim_idx_over(i, b.rows[base + i], ms)
+    }
+    true
+}
+
+/// Bilinearly morphs the four XY-pad corners into `t` over `over_ms`. Zero heap allocations.
+pub fn PreparedBank.pad_into(b: PreparedBank, x: Norm, y: Norm, over_ms: f32, mut t: ParamTable) -> bool {
+    if b.count == 0 || b.stride != t.len() { return false }
+    let b00 = ps_clamp_idx(b.corners[0], b.count) * b.stride
+    let b10 = ps_clamp_idx(b.corners[1], b.count) * b.stride
+    let b01 = ps_clamp_idx(b.corners[2], b.count) * b.stride
+    let b11 = ps_clamp_idx(b.corners[3], b.count) * b.stride
+    let ms = if over_ms > 0.0 && std.f32.is_finite(over_ms) { over_ms } else { 0.0 }
+    for i in 0..b.stride {
+        let stepped = t.descs_view()[i].is_stepped()
+        let nm = ps_bilerp(b.rows[b00 + i], b.rows[b10 + i], b.rows[b01 + i], b.rows[b11 + i], x, y, stepped)
+        t.aim_idx_over(i, nm, ms)
+    }
+    true
+}
+
+@budget(max_heap_allocs: 0)
+priv fn ps_recall_zero_alloc(pb: PreparedBank, mut t: ParamTable) -> bool {
+    let ok1 = pb.recall_into(1u32, 0.0, mut t)
+    let ok2 = pb.pad_into(Norm.of(0.25), Norm.of(0.75), 20.0, mut t)
+    ok1 && ok2
+}
+
+test "core.preset: bit-exact round-trip, unknown keys, morph, morph_xy, zero-alloc PreparedBank" {
+    let p = Preset.new("Warm Glass", "sounds.test")
+    p.version = 3u32
+    let tricky: [f32; 5] = [0.1, 1.0 / 3.0, 1.0e-5, 1874.25, -19.0]
+    p.set("a", tricky[0])
+    p.set("b", tricky[1])
+    p.set("c", tricky[2])
+    p.set("d", tricky[3])
+    p.set("e", tricky[4])
+    p.set("future.unknown", 42.5)
+    let txt = p.to_text()
+    let rt = Preset.from_text(txt) ?? Preset.new("", "")
+    assert rt.name == "Warm Glass" && rt.class_key == "sounds.test" && rt.version == 3u32
+    assert std.f32.to_bits(rt.value_of("a") ?? 0.0) == std.f32.to_bits(tricky[0])
+    assert std.f32.to_bits(rt.value_of("b") ?? 0.0) == std.f32.to_bits(tricky[1])
+    assert std.f32.to_bits(rt.value_of("c") ?? 0.0) == std.f32.to_bits(tricky[2])
+    assert std.f32.to_bits(rt.value_of("d") ?? 0.0) == std.f32.to_bits(tricky[3])
+    assert std.f32.to_bits(rt.value_of("e") ?? 0.0) == std.f32.to_bits(tricky[4])
+    assert (rt.value_of("future.unknown") ?? 0.0) == 42.5
+
+    assert (try Preset.from_text("name=bad\n")).is_err()
+    assert (try Preset.from_text("blood-preset 1\nv x NaN\n")).is_err()
+    assert (try Preset.from_text("blood-preset 1\nv x 0x7fc00000\n")).is_err()
+    assert (try Preset.from_text("blood-preset 1\ngarbage\n")).is_err()
+
+    let t = ParamTable.new()
+    let rows: Vec<ParamDesc> = [
+        ParamDesc { key: "freq", label: "Freq", lo: 100.0, hi: 10000.0, nominal: 1000.0, scale: .Log }
+        ParamDesc { key: "gain", label: "Gain", lo: -24.0, hi: 0.0, nominal: -12.0, scale: .Db }
+        ParamDesc { key: "mode", label: "Mode", lo: 0.0, hi: 2.0, nominal: 0.0, scale: .Choice }
+    ]
+    let _ = t.mount("", rows.view_of()) ?? ParamGroup {}
+    let pa = Preset.new("A", "sounds.test")
+    pa.set("freq", 100.0)
+    pa.set("gain", -24.0)
+    pa.set("mode", 0.0)
+    let pb_pre = Preset.new("B", "sounds.test")
+    pb_pre.set("freq", 10000.0)
+    pb_pre.set("gain", 0.0)
+    pb_pre.set("mode", 2.0)
+
+    let mid = Preset.morph(pa, pb_pre, t, Norm.of(0.5))
+    assert ((mid.value_of("freq") ?? 0.0) - 1000.0).abs() < 0.05
+    assert ((mid.value_of("gain") ?? 0.0) + 12.0).abs() < 1.0e-4
+    assert (mid.value_of("mode") ?? 0.0) == 2.0
+    let lo_m = Preset.morph(pa, pb_pre, t, Norm.of(0.49))
+    assert (lo_m.value_of("mode") ?? 9.0) == 0.0
+
+    let bank = PresetBank.new()
+    bank.push(move pa)
+    bank.push(move pb_pre)
+    bank.set_corners(0u32, 1u32, 0u32, 1u32)
+    let xy = bank.morph_xy(t, Norm.of(0.5), Norm.of(0.25))
+    assert ((xy.value_of("freq") ?? 0.0) - 1000.0).abs() < 0.05
+
+    let prep = PreparedBank.from_bank(bank, t)
+    assert prep.len() == 2
+    let a0 = std.perf.heap_allocs()
+    assert ps_recall_zero_alloc(prep, mut t)
+    assert std.perf.heap_allocs() - a0 == 0
+    assert !prep.recall_into(9u32, 0.0, mut t)
+}

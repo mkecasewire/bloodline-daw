@@ -1,0 +1,356 @@
+/// Fixed 64-frame audio blocks, 4-zone SIMD body bus, sub-block `ProcessContext`,
+/// pre-allocated 16-frame `GrTrace` gain-reduction telemetry, `Take`/`Stem`, and `Module`.
+namespace bloodsound
+
+/// Tap instrumentation mode for a processing stream.
+@derive(Copy, Eq, Show)
+pub enum TapMode {
+    Off
+    Meter
+    Capture(f32)
+}
+
+/// Stream preparation specification shared across modules and hosts.
+@derive(Copy, Eq, Show)
+pub struct StreamSpec {
+    pub rate: SampleRate = SampleRate.studio()
+    pub taps: TapMode = .Off
+    pub seed: u64 = 1
+    pub trace_s: f32 = 16.0
+}
+
+/// Sub-block slice `[lo, hi)` inside the 64-frame quantum starting at `frame`.
+@derive(Copy, Eq, Show)
+pub struct ProcessContext {
+    pub frame: u64 = 0
+    pub lo: u64 = 0
+    pub hi: u64 = 64
+    pub bpm: f32 = 120.0
+}
+
+@inline
+pub fn ProcessContext.len(c: ProcessContext) -> u64 {
+    if c.hi > c.lo { c.hi - c.lo } else { 0 }
+}
+
+@inline
+pub fn ProcessContext.is_quantum_start(c: ProcessContext) -> bool {
+    c.lo == 0
+}
+
+/// Non-interleaved 64-frame stereo processing block.
+pub struct StereoBlock {
+    pub l: [f32; 64] = [0.0; 64]
+    pub r: [f32; 64] = [0.0; 64]
+}
+
+@inline
+priv fn bk_clamp_hi(hi: u64) -> u64 {
+    if hi > QUANTUM { QUANTUM } else { hi }
+}
+
+pub fn StereoBlock.clear(mut b: StereoBlock) {
+    for i in 0..QUANTUM {
+        b.l[i] = 0.0
+        b.r[i] = 0.0
+    }
+}
+
+pub fn StereoBlock.clear_range(mut b: StereoBlock, lo: u64, hi: u64) {
+    let end = bk_clamp_hi(hi)
+    for i in lo..end {
+        b.l[i] = 0.0
+        b.r[i] = 0.0
+    }
+}
+
+pub fn StereoBlock.copy_range(mut b: StereoBlock, src: StereoBlock, lo: u64, hi: u64) {
+    let end = bk_clamp_hi(hi)
+    for i in lo..end {
+        b.l[i] = src.l[i]
+        b.r[i] = src.r[i]
+    }
+}
+
+pub fn StereoBlock.add_range(mut b: StereoBlock, src: StereoBlock, lo: u64, hi: u64, gain: f32) {
+    let end = bk_clamp_hi(hi)
+    for i in lo..end {
+        b.l[i] = b.l[i] + src.l[i] * gain
+        b.r[i] = b.r[i] + src.r[i] * gain
+    }
+}
+
+/// 4-zone SIMD coupling bus feeding a shared `Body` resonator over one 64-frame quantum.
+pub struct ZoneBus {
+    pub f: [simd<f32, 4>; 64] = [std.simd.f32x4.splat(0.0); 64]
+}
+
+pub fn ZoneBus.clear(mut z: ZoneBus) {
+    let zero = std.simd.f32x4.splat(0.0)
+    for i in 0..QUANTUM {
+        z.f[i] = zero
+    }
+}
+
+pub fn ZoneBus.clear_range(mut z: ZoneBus, lo: u64, hi: u64) {
+    let zero = std.simd.f32x4.splat(0.0)
+    let end = bk_clamp_hi(hi)
+    for i in lo..end {
+        z.f[i] = zero
+    }
+}
+
+/// Gain-reduction trace bin spacing in frames (4 bins per 64-frame quantum).
+pub const GR_HOP: u64 = 16
+
+/// Per-quantum positive-dB gain-reduction meter (`0.0` = none, `6.0` = 6 dB pulled down).
+@derive(Copy, Eq, Show)
+pub struct Meter {
+    pub gr_db: [f32; 4] = [0.0; 4]
+}
+
+@inline
+@overflow(wrap)
+pub fn Meter.record(mut m: Meter, idx_in_q: u64, gr_db: f32) {
+    if !std.f32.is_finite(gr_db) || !(gr_db > 0.0) { return }
+    let slot = (idx_in_q >> 4) & 3
+    if gr_db > m.gr_db[slot] {
+        m.gr_db[slot] = gr_db
+    }
+}
+
+@inline
+pub fn Meter.clear(mut m: Meter) {
+    m.gr_db = [0.0; 4]
+}
+
+/// Timestamp tying a requested note onset to its actual physical contact frame.
+@derive(Copy, Eq, Show)
+pub struct HitStamp {
+    pub asked: u64 = 0
+    pub contact: u64 = 0
+    pub stem: u16 = 0u16
+    pub key: u8 = 60u8
+    pub vel: f32 = 0.7
+}
+
+/// Pre-allocated gain-reduction trace storing 1 peak positive-dB bin per `GR_HOP` (16) frames.
+pub struct GrTrace {
+    priv rate: SampleRate
+    priv bins: Vec<f32>
+    priv used: u64
+}
+
+pub fn GrTrace.new() -> GrTrace {
+    GrTrace { rate: SampleRate.studio(), bins: [], used: 0 }
+}
+
+pub fn GrTrace.prepare(mut t: GrTrace, rate: SampleRate, total_frames: u64) {
+    t.rate = rate
+    let need = if total_frames == 0 { 0 } else { (total_frames + GR_HOP - 1) / GR_HOP }
+    t.bins = Vec.filled(need, 0.0)
+    t.used = 0
+}
+
+pub fn GrTrace.reset(mut t: GrTrace) {
+    for elem in mut t.bins { elem = 0.0 }
+    t.used = 0
+}
+
+/// Records the `Meter` bins touched by `ctx.lo..ctx.hi` using `max`. Zero heap allocations.
+@overflow(wrap)
+pub fn GrTrace.record(mut t: GrTrace, ctx: ProcessContext, m: Meter) {
+    let cap = t.bins.len()
+    let hi = bk_clamp_hi(ctx.hi)
+    if cap == 0 || ctx.lo >= hi { return }
+    let b_lo = ctx.lo >> 4
+    let b_hi = (hi - 1) >> 4
+    for sb in b_lo..=b_hi {
+        let dst = (ctx.frame + sb * GR_HOP) / GR_HOP
+        if dst >= cap { continue }
+        let v = m.gr_db[sb & 3]
+        if std.f32.is_finite(v) && v > t.bins[dst] {
+            t.bins[dst] = v
+        }
+        if dst + 1 > t.used { t.used = dst + 1 }
+    }
+}
+
+@inline
+pub fn GrTrace.len(t: GrTrace) -> u64 {
+    t.used
+}
+
+@inline
+pub fn GrTrace.rate(t: GrTrace) -> SampleRate {
+    t.rate
+}
+
+@inline
+pub fn GrTrace.as_slice(t: GrTrace) -> [f32] {
+    t.bins.view_of()[0..t.used]
+}
+
+@inline
+pub fn GrTrace.at_frame(t: GrTrace, frame: u64) -> f32 {
+    let idx = frame / GR_HOP
+    if idx < t.used { t.bins[idx] } else { 0.0 }
+}
+
+priv fn bk_window_bins(t: GrTrace, hit: HitStamp, from_ms: f32, to_ms: f32) -> (u64, u64) {
+    if t.used == 0 || !std.f32.is_finite(from_ms) || !std.f32.is_finite(to_ms) || to_ms < from_ms {
+        return (0, 0)
+    }
+    let sr = t.rate.hz()
+    let base = hit.contact.to_f64()
+    let f0 = base + from_ms.to_f64() * 0.001 * sr
+    let f1 = base + to_ms.to_f64() * 0.001 * sr
+    if f1 < 0.0 { return (0, 0) }
+    let s0 = if f0 <= 0.0 { 0 } else { f0.to_u64() }
+    let s1 = f1.to_u64()
+    let b0 = s0 / GR_HOP
+    if b0 >= t.used { return (0, 0) }
+    let b1 = s1 / GR_HOP + 1
+    let end = if b1 > t.used { t.used } else { b1 }
+    (b0, end)
+}
+
+/// Deepest positive-dB gain reduction in `[hit.contact + from_ms, hit.contact + to_ms]`.
+pub fn GrTrace.over(t: GrTrace, hit: HitStamp, from_ms: f32, to_ms: f32) -> f32 {
+    let (b0, end) = bk_window_bins(t, hit, from_ms, to_ms)
+    let pk: f32 = 0.0
+    for i in b0..end {
+        if t.bins[i] > pk { pk = t.bins[i] }
+    }
+    pk
+}
+
+/// Mean positive-dB gain reduction in `[hit.contact + from_ms, hit.contact + to_ms]`.
+pub fn GrTrace.mean_over(t: GrTrace, hit: HitStamp, from_ms: f32, to_ms: f32) -> f32 {
+    let (b0, end) = bk_window_bins(t, hit, from_ms, to_ms)
+    if end <= b0 { return 0.0 }
+    let sum: f64 = 0.0
+    for i in b0..end {
+        sum = sum + t.bins[i].to_f64()
+    }
+    (sum / (end - b0).to_f64()).to_f32()
+}
+
+/// Deepest positive-dB gain reduction across the entire recorded trace.
+pub fn GrTrace.peak(t: GrTrace) -> f32 {
+    let pk: f32 = 0.0
+    for i in 0..t.used {
+        if t.bins[i] > pk { pk = t.bins[i] }
+    }
+    pk
+}
+
+/// Summary loudness metrics captured at a stage tap.
+@derive(Copy, Eq, Show)
+pub struct TapReport {
+    pub peak_db: f32 = -120.0
+    pub rms_db: f32 = -120.0
+    pub lufs: f32 = -120.0
+    pub crest_db: f32 = 0.0
+}
+
+/// Per-stage telemetry collected during a rendered `Take`.
+pub struct StageReport {
+    pub name: str
+    pub before: TapReport = TapReport {}
+    pub after: TapReport = TapReport {}
+    pub gr: GrTrace = GrTrace.new()
+    pub latency: u32 = 0u32
+    pub bypassed: bool = false
+    pub level_matched: bool = false
+    pub match_ready: bool = false
+    pub match_gain_db: f32 = 0.0
+    pub cap_before: Vec<f32> = []
+    pub cap_after: Vec<f32> = []
+}
+
+/// Rendered offline stereo take with aligned contact stamps and per-stage telemetry.
+pub struct Take {
+    pub audio: AudioBuffer
+    pub rate: SampleRate
+    pub hits: Vec<HitStamp> = []
+    pub stages: Vec<StageReport> = []
+    pub latency: u32 = 0u32
+    pub tail_s: f32 = 0.0
+}
+
+/// Named stereo stem ready for summing or inspection.
+pub struct Stem {
+    pub name: str
+    pub audio: AudioBuffer
+    pub hits: Vec<HitStamp> = []
+    pub gain_db: f32 = 0.0
+    pub pan: f32 = 0.0
+}
+
+/// Common lifecycle and parameter-descriptor contract for DSP and synth modules.
+pub trait Module {
+    fn prepare(mut _m: Self, _spec: StreamSpec) {}
+    fn reset(mut _m: Self, _seed: u64) {}
+    fn describe(_m: Self, mut _rows: Vec<ParamDesc>) {}
+    fn configure(mut _m: Self, _v: [f32]) {}
+}
+
+@budget(max_heap_allocs: 0)
+priv fn bk_record_zero_alloc(mut tr: GrTrace, ctx: ProcessContext, m: Meter) {
+    tr.record(ctx, m)
+}
+
+test "core.block: GrTrace split sub-blocks, zero-alloc record, contact window, Copy sizes" {
+    assert std.mem.size_of<TapMode>() <= 64
+    assert std.mem.size_of<StreamSpec>() <= 64
+    assert std.mem.size_of<ProcessContext>() <= 64
+    assert std.mem.size_of<Meter>() <= 64
+    assert std.mem.size_of<HitStamp>() <= 64
+    assert std.mem.size_of<TapReport>() <= 64
+
+    let rate = SampleRate.studio()
+    let tr = GrTrace.new()
+    tr.prepare(rate, 9600)
+
+    let m1 = Meter {}
+    m1.record(0, 2.5)
+    m1.record(16, 4.0)
+    m1.record(32, 9.0)
+    m1.record(4, -3.0)
+    m1.record(4, std.f32.NAN)
+
+    let m2 = Meter {}
+    m2.record(17, 6.0)
+    m2.record(33, 3.0)
+    m2.record(63, 1.5)
+
+    let c1 = ProcessContext { frame: 0, lo: 0, hi: 17 }
+    let c2 = ProcessContext { frame: 0, lo: 17, hi: 64 }
+    assert c1.is_quantum_start() && c1.len() == 17
+    assert !c2.is_quantum_start() && c2.len() == 47
+
+    let a0 = std.perf.heap_allocs()
+    bk_record_zero_alloc(mut tr, c1, m1)
+    bk_record_zero_alloc(mut tr, c2, m2)
+    assert std.perf.heap_allocs() - a0 == 0
+
+    assert tr.at_frame(0) == 2.5
+    assert tr.at_frame(16) == 6.0
+    assert tr.at_frame(32) == 3.0
+    assert tr.at_frame(48) == 1.5
+    assert tr.peak() == 6.0
+
+    // Contact-anchored query ignores a much later spike 100 ms after contact.
+    let m_late = Meter {}
+    m_late.record(0, 12.0)
+    bk_record_zero_alloc(mut tr, ProcessContext { frame: 4800, lo: 0, hi: 16 }, m_late)
+    let hit = HitStamp { asked: 0, contact: 16, key: 60u8, vel: 0.9 }
+    assert tr.over(hit, 0.0, 5.0) == 6.0
+    assert tr.over(hit, 95.0, 105.0) == 12.0
+    assert tr.mean_over(hit, 0.0, 0.2) == 6.0
+
+    // Recording past capacity never allocates or traps.
+    bk_record_zero_alloc(mut tr, ProcessContext { frame: 64000, lo: 0, hi: 64 }, m_late)
+    assert tr.as_slice().len() == tr.len()
+}

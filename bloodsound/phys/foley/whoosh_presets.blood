@@ -1,0 +1,382 @@
+/// Preset catalog, parameter specifications, and baked physical constants for `WhooshSynth`.
+/// Every preset uses 38 smooth aeroacoustic parameters (plus 3 curated stereo/level fields).
+namespace bloodsound
+
+priv const WH_PARAM_COUNT: u64 = 38
+priv const WH_PRESET_COUNT: u64 = 10
+
+/// Built-in procedural whoosh / motion-graphics presets for `WhooshSynth`.
+@derive(Copy, Eq, Show)
+pub enum WhooshPreset {
+    Whoosh
+    Swish
+    Zip
+    Swipe
+    ReverseWhoosh
+    BgrepMotion
+    SilkCloth
+    WhipSnap
+    DeepSubPass
+    GlassSweep
+}
+
+pub fn WhooshPreset.to_u16(p: WhooshPreset) -> u16 {
+    match p {
+        .Whoosh => 0
+        .Swish => 1
+        .Zip => 2
+        .Swipe => 3
+        .ReverseWhoosh => 4
+        .BgrepMotion => 5
+        .SilkCloth => 6
+        .WhipSnap => 7
+        .DeepSubPass => 8
+        .GlassSweep => 9
+    }
+}
+
+pub fn WhooshPreset.from_u16(v: u16) -> WhooshPreset {
+    match v {
+        0 => .Whoosh
+        1 => .Swish
+        2 => .Zip
+        3 => .Swipe
+        4 => .ReverseWhoosh
+        5 => .BgrepMotion
+        6 => .SilkCloth
+        7 => .WhipSnap
+        8 => .DeepSubPass
+        9 => .GlassSweep
+        _ => .Whoosh
+    }
+}
+
+pub fn WhooshPreset.name(p: WhooshPreset) -> str {
+    match p {
+        .Whoosh => "whoosh"
+        .Swish => "swish"
+        .Zip => "zip"
+        .Swipe => "swipe"
+        .ReverseWhoosh => "reverse_whoosh"
+        .BgrepMotion => "bgrep_motion"
+        .SilkCloth => "silk_cloth"
+        .WhipSnap => "whip_snap"
+        .DeepSubPass => "deep_sub_pass"
+        .GlassSweep => "glass_sweep"
+    }
+}
+
+/// Smooth physical constants for one `WhooshSynth` preset (non-`Copy`, > 64 bytes).
+/// Frequencies are stored in `log2(Hz)` so optimization and regularization are octave-uniform.
+priv struct WhooshParams {
+    pub rise_pow: f32 = 2.0
+    pub rise_exp: f32 = 0.5
+    pub fall_pow: f32 = 2.0
+    pub fall_exp: f32 = 1.5
+    pub tail_mix: f32 = 0.03
+    pub tail_pow: f32 = 2.0
+    pub snap_amt: f32 = 0.0
+    pub sweep_pow: f32 = 0.85
+    pub noise_pink: f32 = 0.55
+    pub noise_brown: f32 = 0.20
+    pub flutter_hz: f32 = 55.0
+    pub flutter_depth: f32 = 0.22
+    pub rough_amt: f32 = 0.12
+    pub direct_gain: f32 = 0.65
+    pub sub_log2: f32 = 6.9
+    pub sub_gain: f32 = 0.55
+    pub f1_log2: f32 = 8.6
+    pub f1_sweep_oct: f32 = 1.4
+    pub f1_q: f32 = 1.4
+    pub f1_gain: f32 = 0.85
+    pub f2_ratio_oct: f32 = 1.2
+    pub f2_q: f32 = 2.0
+    pub f2_gain: f32 = 0.45
+    pub hi_log2: f32 = 12.4
+    pub hi_q: f32 = 0.9
+    pub hi_gain: f32 = 0.45
+    pub hi_vel_pow: f32 = 1.2
+    pub hp_log2: f32 = 5.3
+    pub lp_lo_log2: f32 = 10.2
+    pub lp_hi_log2: f32 = 13.8
+    pub size_oct: f32 = 0.9
+    pub vel_oct: f32 = 0.8
+    pub doppler_amt: f32 = 0.12
+    pub tone_gain: f32 = 0.0
+    pub tone_log2: f32 = 9.0
+    pub tone_sweep_oct: f32 = 0.5
+    pub sub_fall_mul: f32 = 1.0
+    pub sub_tone_add: f32 = 0.0
+    // Curated stereo/imaging & nominal playback level (mono-metric invariant).
+    pub stereo_width: f32 = 0.45
+    pub d_min: f32 = 0.55
+    pub out_gain: f32 = 0.55
+}
+
+
+priv fn wh_param_spec(p: WhooshParams, idx: u64) -> ParamSpec {
+    match idx {
+        0 => ParamSpec.new("env_rise_pow", p.rise_pow, 0.15, 8.0)
+        1 => ParamSpec.new("env_rise_exp", p.rise_exp, 0.0, 8.0)
+        2 => ParamSpec.new("env_fall_pow", p.fall_pow, 0.15, 8.0)
+        3 => ParamSpec.new("env_fall_exp", p.fall_exp, 0.0, 40.0)
+        4 => ParamSpec.new("env_tail_mix", p.tail_mix, 0.0, 0.45)
+        5 => ParamSpec.new("env_tail_pow", p.tail_pow, 0.3, 6.0)
+        6 => ParamSpec.new("env_snap_amt", p.snap_amt, 0.0, 1.5)
+        7 => ParamSpec.new("env_sweep_pow", p.sweep_pow, 0.2, 3.0)
+        8 => ParamSpec.new("src_pink", p.noise_pink, 0.0, 1.0)
+        9 => ParamSpec.new("src_brown", p.noise_brown, 0.0, 1.0)
+        10 => ParamSpec.new("src_flutter_hz", p.flutter_hz, 15.0, 180.0)
+        11 => ParamSpec.new("src_flutter_depth", p.flutter_depth, 0.0, 0.85)
+        12 => ParamSpec.new("src_rough_amt", p.rough_amt, 0.0, 0.80)
+        13 => ParamSpec.new("fmt_direct_gain", p.direct_gain, 0.0, 2.5)
+        14 => ParamSpec.new("fmt_sub_log2", p.sub_log2, 5.4, 8.2)
+        15 => ParamSpec.new("fmt_sub_gain", p.sub_gain, 0.0, 2.5)
+        16 => ParamSpec.new("fmt_f1_log2", p.f1_log2, 6.5, 12.2)
+        17 => ParamSpec.new("fmt_f1_sweep_oct", p.f1_sweep_oct, -1.5, 3.5)
+        18 => ParamSpec.new("fmt_f1_q", p.f1_q, 0.5, 16.0)
+        19 => ParamSpec.new("fmt_f1_gain", p.f1_gain, 0.0, 3.0)
+        20 => ParamSpec.new("fmt_f2_ratio_oct", p.f2_ratio_oct, 0.2, 3.0)
+        21 => ParamSpec.new("fmt_f2_q", p.f2_q, 0.5, 14.0)
+        22 => ParamSpec.new("fmt_f2_gain", p.f2_gain, 0.0, 2.5)
+        23 => ParamSpec.new("fmt_hi_log2", p.hi_log2, 11.0, 13.8)
+        24 => ParamSpec.new("fmt_hi_q", p.hi_q, 0.5, 5.0)
+        25 => ParamSpec.new("fmt_hi_gain", p.hi_gain, 0.0, 2.5)
+        26 => ParamSpec.new("fmt_hi_vel_pow", p.hi_vel_pow, 0.0, 3.0)
+        27 => ParamSpec.new("air_hp_log2", p.hp_log2, 4.3, 11.2)
+        28 => ParamSpec.new("air_lp_lo_log2", p.lp_lo_log2, 6.8, 14.2)
+        29 => ParamSpec.new("air_lp_hi_log2", p.lp_hi_log2, 7.8, 14.3)
+        30 => ParamSpec.new("air_size_oct", p.size_oct, 0.0, 2.5)
+        31 => ParamSpec.new("air_vel_oct", p.vel_oct, 0.0, 3.0)
+        32 => ParamSpec.new("air_doppler_amt", p.doppler_amt, 0.0, 0.45)
+        33 => ParamSpec.new("tone_gain", p.tone_gain, 0.0, 1.5)
+        34 => ParamSpec.new("tone_log2", p.tone_log2, 5.5, 12.2)
+        35 => ParamSpec.new("tone_sweep_oct", p.tone_sweep_oct, -2.0, 2.5)
+        36 => ParamSpec.new("sub_fall_mul", p.sub_fall_mul, 0.05, 2.0)
+        _ => ParamSpec.new("sub_tone_add", p.sub_tone_add, 0.0, 4.0)
+    }
+}
+
+priv fn wh_get_params(p: WhooshParams, mut out: Vec<f32>) {
+    out.clear()
+    out.push(p.rise_pow); out.push(p.rise_exp); out.push(p.fall_pow); out.push(p.fall_exp)
+    out.push(p.tail_mix); out.push(p.tail_pow); out.push(p.snap_amt); out.push(p.sweep_pow)
+    out.push(p.noise_pink); out.push(p.noise_brown)
+    out.push(p.flutter_hz); out.push(p.flutter_depth); out.push(p.rough_amt)
+    out.push(p.direct_gain); out.push(p.sub_log2); out.push(p.sub_gain)
+    out.push(p.f1_log2); out.push(p.f1_sweep_oct); out.push(p.f1_q); out.push(p.f1_gain)
+    out.push(p.f2_ratio_oct); out.push(p.f2_q); out.push(p.f2_gain)
+    out.push(p.hi_log2); out.push(p.hi_q); out.push(p.hi_gain); out.push(p.hi_vel_pow)
+    out.push(p.hp_log2); out.push(p.lp_lo_log2); out.push(p.lp_hi_log2)
+    out.push(p.size_oct); out.push(p.vel_oct); out.push(p.doppler_amt)
+    out.push(p.tone_gain); out.push(p.tone_log2); out.push(p.tone_sweep_oct)
+    out.push(p.sub_fall_mul); out.push(p.sub_tone_add)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn wh_set_params(mut p: WhooshParams, vals: [f32]) {
+    let n = vals.len()
+    if n > 0 { p.rise_pow = clamp_f32(vals[0], 0.15, 8.0) }
+    if n > 1 { p.rise_exp = clamp_f32(vals[1], 0.0, 8.0) }
+    if n > 2 { p.fall_pow = clamp_f32(vals[2], 0.15, 8.0) }
+    if n > 3 { p.fall_exp = clamp_f32(vals[3], 0.0, 40.0) }
+    if n > 4 { p.tail_mix = clamp_f32(vals[4], 0.0, 0.45) }
+    if n > 5 { p.tail_pow = clamp_f32(vals[5], 0.3, 6.0) }
+    if n > 6 { p.snap_amt = clamp_f32(vals[6], 0.0, 1.5) }
+    if n > 7 { p.sweep_pow = clamp_f32(vals[7], 0.2, 3.0) }
+    if n > 8 { p.noise_pink = clamp_f32(vals[8], 0.0, 1.0) }
+    if n > 9 { p.noise_brown = clamp_f32(vals[9], 0.0, 1.0) }
+    if n > 10 { p.flutter_hz = clamp_f32(vals[10], 15.0, 180.0) }
+    if n > 11 { p.flutter_depth = clamp_f32(vals[11], 0.0, 0.85) }
+    if n > 12 { p.rough_amt = clamp_f32(vals[12], 0.0, 0.80) }
+    if n > 13 { p.direct_gain = clamp_f32(vals[13], 0.0, 2.5) }
+    if n > 14 { p.sub_log2 = clamp_f32(vals[14], 5.4, 8.2) }
+    if n > 15 { p.sub_gain = clamp_f32(vals[15], 0.0, 2.5) }
+    if n > 16 { p.f1_log2 = clamp_f32(vals[16], 6.5, 12.2) }
+    if n > 17 { p.f1_sweep_oct = clamp_f32(vals[17], -1.5, 3.5) }
+    if n > 18 { p.f1_q = clamp_f32(vals[18], 0.5, 16.0) }
+    if n > 19 { p.f1_gain = clamp_f32(vals[19], 0.0, 3.0) }
+    if n > 20 { p.f2_ratio_oct = clamp_f32(vals[20], 0.2, 3.0) }
+    if n > 21 { p.f2_q = clamp_f32(vals[21], 0.5, 14.0) }
+    if n > 22 { p.f2_gain = clamp_f32(vals[22], 0.0, 2.5) }
+    if n > 23 { p.hi_log2 = clamp_f32(vals[23], 11.0, 13.8) }
+    if n > 24 { p.hi_q = clamp_f32(vals[24], 0.5, 5.0) }
+    if n > 25 { p.hi_gain = clamp_f32(vals[25], 0.0, 2.5) }
+    if n > 26 { p.hi_vel_pow = clamp_f32(vals[26], 0.0, 3.0) }
+    if n > 27 { p.hp_log2 = clamp_f32(vals[27], 4.3, 11.2) }
+    if n > 28 { p.lp_lo_log2 = clamp_f32(vals[28], 6.8, 14.2) }
+    if n > 29 { p.lp_hi_log2 = clamp_f32(vals[29], 7.8, 14.3) }
+    if n > 30 { p.size_oct = clamp_f32(vals[30], 0.0, 2.5) }
+    if n > 31 { p.vel_oct = clamp_f32(vals[31], 0.0, 3.0) }
+    if n > 32 { p.doppler_amt = clamp_f32(vals[32], 0.0, 0.45) }
+    if n > 33 { p.tone_gain = clamp_f32(vals[33], 0.0, 1.5) }
+    if n > 34 { p.tone_log2 = clamp_f32(vals[34], 5.5, 12.2) }
+    if n > 35 { p.tone_sweep_oct = clamp_f32(vals[35], -2.0, 2.5) }
+    if n > 36 { p.sub_fall_mul = clamp_f32(vals[36], 0.05, 2.0) }
+    if n > 37 { p.sub_tone_add = clamp_f32(vals[37], 0.0, 4.0) }
+}
+
+priv fn wh_default_preset(idx: u64) -> WhooshParams {
+    match idx {
+        // 0: whoosh: full-spectrum organic air pass-by
+        0 => WhooshParams {
+            rise_pow: 0.1570, rise_exp: 3.9702, fall_pow: 6.6501, fall_exp: 0.0067
+            tail_mix: 0.2125, tail_pow: 0.9745, snap_amt: 1.0693, sweep_pow: 1.8205
+            noise_pink: 0.2403, noise_brown: 0.0014
+            flutter_hz: 113.62, flutter_depth: 0.0109, rough_amt: 0.0021
+            direct_gain: 1.9638, sub_log2: 8.1993, sub_gain: 2.1122
+            f1_log2: 6.5560, f1_sweep_oct: 0.8336, f1_q: 7.3162, f1_gain: 0.0255
+            f2_ratio_oct: 2.2903, f2_q: 0.9668, f2_gain: 1.2989
+            hi_log2: 11.4231, hi_q: 0.5392, hi_gain: 0.0, hi_vel_pow: 2.4940
+            hp_log2: 7.5811, lp_lo_log2: 10.3846, lp_hi_log2: 12.4391
+            size_oct: 1.5542, vel_oct: 0.0026, doppler_amt: 0.0037
+            tone_gain: 0.0, tone_log2: 8.0, tone_sweep_oct: 0.5
+            sub_fall_mul: 1.0, sub_tone_add: 0.0
+            stereo_width: 0.48, d_min: 0.55, out_gain: 0.42
+        }
+        // 1: swish: quick, sharp, focused air flick
+        1 => WhooshParams {
+            rise_pow: 0.9042, rise_exp: 0.0104, fall_pow: 7.9642, fall_exp: 0.9192
+            tail_mix: 0.3263, tail_pow: 1.7148, snap_amt: 0.5351, sweep_pow: 1.6173
+            noise_pink: 0.1751, noise_brown: 0.3473
+            flutter_hz: 179.26, flutter_depth: 0.0001, rough_amt: 0.2629
+            direct_gain: 0.0565, sub_log2: 5.5419, sub_gain: 0.0258
+            f1_log2: 10.2039, f1_sweep_oct: -0.4489, f1_q: 2.2299, f1_gain: 2.3473
+            f2_ratio_oct: 2.3273, f2_q: 3.2978, f2_gain: 0.2623
+            hi_log2: 12.7603, hi_q: 2.7328, hi_gain: 0.8231, hi_vel_pow: 0.7393
+            hp_log2: 8.8574, lp_lo_log2: 9.4155, lp_hi_log2: 12.5286
+            size_oct: 0.4338, vel_oct: 2.0868, doppler_amt: 0.2634
+            tone_gain: 0.0, tone_log2: 10.5, tone_sweep_oct: 0.6
+            sub_fall_mul: 1.0, sub_tone_add: 0.0
+            stereo_width: 0.40, d_min: 0.45, out_gain: 0.52
+        }
+        // 2: zip: fast motion-graphics zip (sub_id 0=in, 1=out)
+        2 => WhooshParams {
+            rise_pow: 0.1519, rise_exp: 4.1544, fall_pow: 0.9233, fall_exp: 25.6590
+            tail_mix: 0.1542, tail_pow: 2.3843, snap_amt: 0.7287, sweep_pow: 0.2686
+            noise_pink: 0.3311, noise_brown: 0.9749
+            flutter_hz: 21.11, flutter_depth: 0.6064, rough_amt: 0.5078
+            direct_gain: 0.0, sub_log2: 5.6918, sub_gain: 0.3106
+            f1_log2: 7.8391, f1_sweep_oct: 2.0118, f1_q: 2.1292, f1_gain: 2.9369
+            f2_ratio_oct: 1.5742, f2_q: 1.0760, f2_gain: 0.0
+            hi_log2: 11.8150, hi_q: 0.5088, hi_gain: 2.2090, hi_vel_pow: 2.1700
+            hp_log2: 8.9073, lp_lo_log2: 14.0402, lp_hi_log2: 13.2326
+            size_oct: 2.4173, vel_oct: 2.9786, doppler_amt: 0.3348
+            tone_gain: 0.4377, tone_log2: 10.7290, tone_sweep_oct: -0.7820
+            sub_fall_mul: 0.0519, sub_tone_add: 0.0331
+            stereo_width: 0.38, d_min: 0.45, out_gain: 0.45
+        }
+        // 3: swipe: light screen, card, or carousel swipe
+        3 => WhooshParams {
+            rise_pow: 0.2501, rise_exp: 0.3728, fall_pow: 0.7448, fall_exp: 0.0042
+            tail_mix: 0.4308, tail_pow: 0.7414, snap_amt: 1.4832, sweep_pow: 0.3431
+            noise_pink: 0.0081, noise_brown: 0.0011
+            flutter_hz: 174.35, flutter_depth: 0.2208, rough_amt: 0.2132
+            direct_gain: 0.9523, sub_log2: 7.9541, sub_gain: 0.0
+            f1_log2: 8.2946, f1_sweep_oct: 0.3892, f1_q: 0.5885, f1_gain: 1.8060
+            f2_ratio_oct: 2.7471, f2_q: 0.5030, f2_gain: 0.5561
+            hi_log2: 12.0767, hi_q: 0.9272, hi_gain: 0.3221, hi_vel_pow: 1.5702
+            hp_log2: 8.8730, lp_lo_log2: 10.1490, lp_hi_log2: 12.2921
+            size_oct: 0.0, vel_oct: 0.8366, doppler_amt: 0.0135
+            tone_gain: 0.0, tone_log2: 8.0, tone_sweep_oct: 0.0
+            sub_fall_mul: 1.0, sub_tone_add: 0.0
+            stereo_width: 0.35, d_min: 0.65, out_gain: 0.48
+        }
+        // 4: reverse_whoosh: air drawn in to a crisp sudden stop
+        4 => WhooshParams {
+            rise_pow: 0.1756, rise_exp: 4.7360, fall_pow: 4.0174, fall_exp: 18.6296
+            tail_mix: 0.0684, tail_pow: 1.1026, snap_amt: 0.6579, sweep_pow: 2.8520
+            noise_pink: 0.0743, noise_brown: 0.0575
+            flutter_hz: 109.07, flutter_depth: 0.3224, rough_amt: 0.0050
+            direct_gain: 2.0405, sub_log2: 6.6446, sub_gain: 0.4657
+            f1_log2: 7.4247, f1_sweep_oct: 3.4859, f1_q: 7.1198, f1_gain: 0.8402
+            f2_ratio_oct: 0.9740, f2_q: 3.8641, f2_gain: 0.1153
+            hi_log2: 11.5997, hi_q: 1.3141, hi_gain: 0.0095, hi_vel_pow: 1.9204
+            hp_log2: 7.6333, lp_lo_log2: 11.3610, lp_hi_log2: 12.6971
+            size_oct: 0.4851, vel_oct: 0.6394, doppler_amt: 0.0487
+            tone_gain: 0.0, tone_log2: 8.0, tone_sweep_oct: 0.8
+            sub_fall_mul: 1.0, sub_tone_add: 0.0
+            stereo_width: 0.50, d_min: 0.55, out_gain: 0.42
+        }
+        // 5: bgrep_motion: crisp UI swoosh (sub 0) and pitched bar motion (sub >= 1)
+        5 => WhooshParams {
+            rise_pow: 0.1831, rise_exp: 3.2164, fall_pow: 0.3091, fall_exp: 12.7635
+            tail_mix: 0.0781, tail_pow: 3.6538, snap_amt: 0.2468, sweep_pow: 0.8362
+            noise_pink: 0.5016, noise_brown: 0.0713
+            flutter_hz: 162.48, flutter_depth: 0.0266, rough_amt: 0.1516
+            direct_gain: 0.0960, sub_log2: 6.0595, sub_gain: 0.4514
+            f1_log2: 6.6075, f1_sweep_oct: 3.4939, f1_q: 0.5515, f1_gain: 0.4473
+            f2_ratio_oct: 0.9747, f2_q: 0.5509, f2_gain: 0.1219
+            hi_log2: 12.7356, hi_q: 0.7960, hi_gain: 0.3864, hi_vel_pow: 2.9522
+            hp_log2: 5.0570, lp_lo_log2: 13.0010, lp_hi_log2: 12.9756
+            size_oct: 1.3198, vel_oct: 2.8442, doppler_amt: 0.0690
+            tone_gain: 0.0, tone_log2: 5.5020, tone_sweep_oct: -0.6786
+            sub_fall_mul: 1.0455, sub_tone_add: 3.9905
+            stereo_width: 0.42, d_min: 0.55, out_gain: 0.35
+        }
+        // 6: silk_cloth: soft, warm, textured card or fabric pass
+        6 => WhooshParams {
+            rise_pow: 1.6, rise_exp: 0.6, fall_pow: 1.8, fall_exp: 1.2
+            tail_mix: 0.06, tail_pow: 1.8, snap_amt: 0.0, sweep_pow: 0.75
+            noise_pink: 0.72, noise_brown: 0.18
+            flutter_hz: 42.0, flutter_depth: 0.34, rough_amt: 0.48
+            direct_gain: 0.65, sub_log2: 6.9, sub_gain: 0.28
+            f1_log2: 9.1, f1_sweep_oct: 0.9, f1_q: 1.3, f1_gain: 0.95
+            f2_ratio_oct: 1.4, f2_q: 1.8, f2_gain: 0.55
+            hi_log2: 12.3, hi_q: 0.9, hi_gain: 0.32, hi_vel_pow: 1.3
+            hp_log2: 6.2, lp_lo_log2: 10.4, lp_hi_log2: 12.9
+            size_oct: 0.8, vel_oct: 0.7, doppler_amt: 0.08
+            tone_gain: 0.0, tone_log2: 8.5, tone_sweep_oct: 0.0
+            sub_fall_mul: 1.0, sub_tone_add: 0.0
+            stereo_width: 0.55, d_min: 0.65, out_gain: 0.55
+        }
+        // 7: whip_snap: tight bamboo or blade whip with crisp vortex crack
+        7 => WhooshParams {
+            rise_pow: 2.8, rise_exp: 2.4, fall_pow: 2.6, fall_exp: 9.5
+            tail_mix: 0.05, tail_pow: 2.8, snap_amt: 1.15, sweep_pow: 1.0
+            noise_pink: 0.25, noise_brown: 0.04
+            flutter_hz: 145.0, flutter_depth: 0.32, rough_amt: 0.22
+            direct_gain: 0.22, sub_log2: 7.1, sub_gain: 0.08
+            f1_log2: 10.1, f1_sweep_oct: 1.8, f1_q: 4.8, f1_gain: 1.75
+            f2_ratio_oct: 1.05, f2_q: 5.5, f2_gain: 0.95
+            hi_log2: 13.0, hi_q: 1.1, hi_gain: 0.90, hi_vel_pow: 1.8
+            hp_log2: 8.4, lp_lo_log2: 11.0, lp_hi_log2: 14.1
+            size_oct: 0.9, vel_oct: 1.0, doppler_amt: 0.28
+            tone_gain: 0.0, tone_log2: 10.8, tone_sweep_oct: 1.0
+            sub_fall_mul: 1.0, sub_tone_add: 0.0
+            stereo_width: 0.42, d_min: 0.38, out_gain: 0.55
+        }
+        // 8: deep_sub_pass: heavy cinematic camera flyby with low sub-air weight
+        8 => WhooshParams {
+            rise_pow: 2.4, rise_exp: 3.8, fall_pow: 2.2, fall_exp: 3.2
+            tail_mix: 0.07, tail_pow: 1.9, snap_amt: 0.45, sweep_pow: 0.85
+            noise_pink: 0.50, noise_brown: 0.62
+            flutter_hz: 28.0, flutter_depth: 0.22, rough_amt: 0.12
+            direct_gain: 0.35, sub_log2: 6.0, sub_gain: 1.85
+            f1_log2: 7.2, f1_sweep_oct: 1.5, f1_q: 1.3, f1_gain: 1.15
+            f2_ratio_oct: 1.5, f2_q: 1.6, f2_gain: 0.38
+            hi_log2: 11.8, hi_q: 0.8, hi_gain: 0.22, hi_vel_pow: 2.0
+            hp_log2: 4.5, lp_lo_log2: 8.4, lp_hi_log2: 12.2
+            size_oct: 1.0, vel_oct: 0.9, doppler_amt: 0.24
+            tone_gain: 0.28, tone_log2: 5.8, tone_sweep_oct: 0.55
+            sub_fall_mul: 1.0, sub_tone_add: 0.0
+            stereo_width: 0.52, d_min: 0.50, out_gain: 0.52
+        }
+        // 9: glass_sweep: airy, delicate shimmer transition
+        _ => WhooshParams {
+            rise_pow: 2.1, rise_exp: 1.2, fall_pow: 2.0, fall_exp: 2.0
+            tail_mix: 0.10, tail_pow: 1.7, snap_amt: 0.0, sweep_pow: 0.9
+            noise_pink: 0.22, noise_brown: 0.0
+            flutter_hz: 82.0, flutter_depth: 0.24, rough_amt: 0.05
+            direct_gain: 0.18, sub_log2: 7.0, sub_gain: 0.0
+            f1_log2: 10.9, f1_sweep_oct: 1.1, f1_q: 4.2, f1_gain: 1.15
+            f2_ratio_oct: 1.15, f2_q: 6.2, f2_gain: 0.95
+            hi_log2: 13.2, hi_q: 1.4, hi_gain: 1.05, hi_vel_pow: 1.1
+            hp_log2: 9.8, lp_lo_log2: 11.8, lp_hi_log2: 14.2
+            size_oct: 0.7, vel_oct: 0.8, doppler_amt: 0.12
+            tone_gain: 0.10, tone_log2: 11.4, tone_sweep_oct: 0.75
+            sub_fall_mul: 1.0, sub_tone_add: 0.0
+            stereo_width: 0.60, d_min: 0.60, out_gain: 0.55
+        }
+    }
+}

@@ -1,0 +1,192 @@
+/// A family of blood-sound as one instrument for `synth`: choosing one of it, playing, letting go and stopping.
+///
+/// This is the common start. What is rough in it says which pull request makes it whole.
+namespace bloodsound
+
+/// Below this a finished note counts as silent.
+const PLAYED_OUT: f32 = 0.00001
+
+// A held key: the note that it started. Written notes and those by hand have channels of their own.
+@derive(Copy)
+priv struct Held {
+    on: bool = false
+    live: bool = false
+    note: NoteRef = NoteRef { key: 0u8 }
+}
+
+// A setting of the family as the chosen instrument has it. `base` is where it was made, from 0 to 1.
+@derive(Copy)
+priv struct Knob {
+    id: ParamId
+    known: bool = false
+    base: f32 = 0.0
+    value: f32 = 0.0
+}
+
+/// One family with the instrument that is chosen from it.
+pub struct Family {
+    priv kind: u32
+    priv hz: u32
+    priv chosen: u64 = 0
+    // None only when one could not be built.
+    priv player: Vec<Player> = []
+    priv breath: bool = false
+    priv trim: f32 = 1.0
+    priv level: f32 = 0.5
+    // What plays now of the level, which follows it without a step.
+    priv now: f32 = 0.5
+    priv knobs: Vec<Knob> = []
+    priv held: [Held; 128] = [Held {}; 128]
+    // What is left while everything fades, or 1.
+    priv fade: f32 = 1.0
+    // Frames without a sound, and whether that was long enough to rest.
+    priv quiet: u64 = 0
+    priv asleep: bool = true
+    // Frames that an instrument at rest still runs unheard, because a setting glides to its new value only while it runs.
+    priv settling: u64 = 0
+}
+
+/// A family of `catalog` at 8000 to 192000 Hz, with its first instrument. It allocates and takes up to a quarter of a second.
+pub fn Family.new(kind: u32, rate: f32) -> Option<Family> {
+    if catalog.bloodsound_count(kind) == 0 || !(rate >= 8000.0 && rate <= 192000.0) { return .None }
+    let i = Family { kind, hz: rate.to_u32() }
+    for _ in 0..catalog.bloodsound_controls(kind) {
+        i.knobs.push(Knob { id: ParamId.of("") })
+    }
+    if !i.choose(0) { return .None }
+    .Some(i)
+}
+
+// Builds another instrument at once. Rough: it must happen ahead and in steps, because tables take up to 250 ms.
+priv fn Family.choose(mut i: Family, index: u64) -> bool {
+    let .Some(entry) = catalog.bloodsound_at(i.kind, index) else { return false }
+    let .Some(player) = Player.new(entry.id, i.hz) else { return false }
+    let params = catalog_params_for(entry.id, true) catch { SoundError { .. } => return false }
+    i.breath = catalog_needs_pressure(entry.id)
+    i.player = [move player]
+    i.chosen = index
+    i.trim = std.f32.pow(10.0, entry.trim / 20.0)
+    i.held = [Held {}; 128]
+    i.asleep = true
+    i.fade = 1.0
+    for k in 0..i.knobs.len() {
+        i.knobs[k].known = false
+        let .Some(control) = catalog.bloodsound_control(i.kind, catalog.BS_CONTROLS + k.to_u32()) else { return false }
+        for d in params {
+            if "|${control.key}|".contains("|${d.key}|") {
+                i.knobs[k].id = d.id()
+                i.knobs[k].known = true
+                i.knobs[k].base = d.to_norm(d.nominal).raw()
+            }
+        }
+        if i.knobs[k].value != 0.0 { i.turn(k) }
+    }
+    true
+}
+
+// Hands a setting to the instrument, if it has it.
+priv fn Family.turn(mut i: Family, k: u64) {
+    let knob = i.knobs[k]
+    if !knob.known { return }
+    let to = knob.base + knob.value * (if knob.value < 0.0 { knob.base } else { 1.0 - knob.base })
+    for p in mut i.player { p.send(.SetParam { id: knob.id, to: Norm.of(to) }) }
+    i.settling = (i.hz / 10).to_u64()
+}
+
+/// Set a parameter by its number in `catalog`.
+pub fn Family.set(mut i: Family, index: u32, value: f64) -> bool {
+    if index == catalog.BS_INSTRUMENT {
+        if !(value >= 0.0 && value < catalog.bloodsound_count(i.kind).to_f64()) || std.f64.floor(value) != value { return false }
+        return value.to_u64() == i.chosen || i.choose(value.to_u64())
+    }
+    if index == catalog.BS_LEVEL && value >= 0.0 && value <= 1.0 { i.level = value.to_f32(); return true }
+    if index < catalog.BS_CONTROLS || (index - catalog.BS_CONTROLS).to_u64() >= i.knobs.len() || !(value >= -1.0 && value <= 1.0) { return false }
+    let k = (index - catalog.BS_CONTROLS).to_u64()
+    if i.knobs[k].value == value.to_f32() { return true }
+    i.knobs[k].value = value.to_f32()
+    i.turn(k)
+    true
+}
+
+/// Start a key that sounds at `place`, in semitones with 440 Hz at 69. Velocity 0 releases it. `live` says whose wheels it follows.
+/// Rough: the pianos round `place` to a whole key.
+pub fn Family.press(mut i: Family, pitch: u32, place: f64, velocity: f64, live: bool) -> bool {
+    if pitch > 127 || !(velocity >= 0.0 && velocity <= 1.0) || !(place >= -100.0 && place <= 200.0) { return false }
+    i.note_off(pitch)
+    let key = std.f64.round(place)
+    if velocity == 0.0 || key < 0.0 || key > 127.0 { return true }
+    if i.fade < 1.0 { i.clear() }
+    // On the tonewheel organ every channel but 0 is the lower manual.
+    let channel = if live && i.kind != catalog.BS_ORGANS { 1u8 } else { 0u8 }
+    let note = NoteRef { key: key.to_u8(), channel }
+    for p in mut i.player {
+        p.send(.NoteOn { note, vel: Norm.of(velocity.to_f32()) })
+        // Blown, bowed and pumped ones are silent without it.
+        if i.breath { p.send(.Touch { note: .Some(note), axis: .Pressure, to: Norm.of(0.35 + 0.65 * velocity.to_f32()), over_ms: 0.0 }) }
+        if place != key { p.send(.Bend { note: .Some(note), semitones: (place - key).to_f32(), over_ms: 0.0 }) }
+    }
+    i.held[pitch.to_u64()] = Held { on: true, live, note }
+    i.quiet = 0
+    i.asleep = false
+    true
+}
+
+/// Release the held note on a key.
+pub fn Family.note_off(mut i: Family, pitch: u32) {
+    if pitch > 127 || !i.held[pitch.to_u64()].on { return }
+    let note = i.held[pitch.to_u64()].note
+    i.held[pitch.to_u64()].on = false
+    for p in mut i.player { p.send(.NoteOff { note, vel: Norm.of(0.5) }) }
+}
+
+/// Release every held key.
+pub fn Family.release_all(mut i: Family) { for k in 0..128u32 { i.note_off(k) } }
+
+/// Fade everything to silence in five milliseconds.
+pub fn Family.silence(mut i: Family) {
+    i.held = [Held {}; 128]
+    if i.asleep { return }
+    if i.fade == 1.0 { i.fade = 0.999 }
+}
+
+// Leaves nothing of what was played.
+priv fn Family.clear(mut i: Family) {
+    for p in mut i.player { p.reset() }
+    i.asleep = true
+    i.fade = 1.0
+}
+
+/// Whether it still sounds or a key is held.
+pub fn Family.active(i: Family) -> bool { !i.asleep }
+
+/// Write the next frames. False for buffers of different or too great length.
+pub fn Family.render(mut i: Family, mut left: [f32], mut right: [f32]) -> bool {
+    let n = left.len()
+    if n != right.len() || n > PLAYER_BLOCK { return false }
+    if i.asleep {
+        if i.settling > 0 {
+            for p in mut i.player { let _ = p.render(mut left, mut right) }
+            i.settling -= std.num.min(i.settling, n)
+        }
+        for k in 0..n { left[k] = 0.0; right[k] = 0.0 }
+        i.now = i.level
+        return true
+    }
+    for p in mut i.player { let _ = p.render(mut left, mut right) }
+    let rate = i.hz.to_f32()
+    let (follow, fall) = (1.0 / (0.005 * rate), 1.0 / (0.005 * rate))
+    let loudest: f32 = 0.0
+    for k in 0..n {
+        i.now += (i.level - i.now) * follow
+        if i.fade < 1.0 { i.fade = std.f32.max(i.fade - fall, 0.0) }
+        // At the usual level of a half it plays as loud as in blood-sound.
+        let gain = 2.0 * i.trim * i.now * i.fade
+        left[k] *= gain
+        right[k] *= gain
+        loudest = std.f32.max(loudest, std.f32.max(left[k].abs(), right[k].abs()))
+    }
+    if i.fade == 0.0 { i.clear(); return true }
+    i.quiet = if loudest < PLAYED_OUT && !i.held.any({ h => h.on }) { i.quiet + n } else { 0 }
+    if i.quiet.to_f32() > 0.25 * rate { i.clear() }
+    true
+}

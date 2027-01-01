@@ -1,0 +1,696 @@
+/// Three-division cathedral pipe organ (`pipe_organ`), fitted from VCSL `pipe_organ` (quiet/loud
+/// manual and quiet 8' / loud 16' pedal) `train`-split recordings (zero raw PCM). Offers 16' / 8' /
+/// 4' / 2-2/3' / 2' / Mixture registration across three independent slightly detuned pipe-rank
+/// phasors per voice for genuine ensemble chorus, C/C# divided wind-chest stereo placement,
+/// authentic pipe-speech chiff, subtle wind-chest warmth/sag, and a cathedral `Hall` (stripped when
+/// `dry: true`).
+///
+/// Channel 0 = Great (unexpressed, <= 0.35 dB wind coupling), channel 1 = Swell/Positive (inside
+/// the low-pass swell box), channel 2+ = Pedal (16' + 8' foundation, unexpressed). `Touch` with
+/// `note: .None` (`touch_all`) moves the shared instrument axes: `Pressure` (swell-box shutters),
+/// `Bright` (upper stops and mixture, latching explicit-registration mode until `AllNotesOff` or
+/// `reset`), and `Place` (gentle tremulant). Per-note `Touch` (`note: .Some(nr)`) smoothly
+/// overrides `Pressure` (voice gain only; the shared swell-box shutter low-pass filter follows
+/// global `touch_all` `Pressure` / `pipe.swell`) or `Bright` on the matching voice only without
+/// latching `bright_explicit`; per-note `Place`/`Speed` are ignored.
+namespace bloodsound
+
+priv const PPO_VOICES: u64 = 20
+priv const PPO_PARAMS: u64 = 11
+priv const PPO_SALT: u64 = 0x919E_046Au64
+
+@derive(Copy, Eq, Show)
+pub struct PipeOrganSpec {
+    pub stop_16: f32 = 0.0
+    pub stop_8: f32 = 0.95
+    pub stop_4: f32 = 0.46
+    pub stop_223: f32 = 0.16
+    pub stop_2: f32 = 0.24
+    pub mixture: f32 = 0.20
+    /// Swell-box opening (`0..1`).
+    pub swell: f32 = 0.82
+    /// Pipe-speech chiff amount (`0..1`).
+    pub chiff: f32 = 0.48
+    /// Subtle wind-chest sag on large chords (`0..1`).
+    pub wind_sag: f32 = 0.28
+    /// Gentle tremulant depth (`0..1`).
+    pub tremulant: f32 = 0.0
+    /// Output gain in dB.
+    pub gain_db: f32 = -4.5
+    /// When true, omits the cathedral `Hall` reverb while keeping the acoustic voicing EQ.
+    pub dry: bool = false
+}
+
+priv struct PpoVoice {
+    active: bool = false
+    held: bool = false
+    /// 0 = Great, 1 = Swell, 2 = Pedal
+    div: u8 = 0u8
+    key: u8 = 0u8
+    ch: u8 = 0u8
+    age_seq: u64 = 0
+    base_hz: f32 = 220.0
+    cur_hz: f32 = 220.0
+    reg_u: RdRamp = RdRamp { val: 1.0, to: 1.0 }
+    env: f32 = 0.0
+    atk_a: f32 = 0.002
+    rel_a: f32 = 0.001
+    chiff_env: f32 = 0.0
+    chiff_fall: f32 = 0.998
+    chiff_bp: RateSvf = RateSvf.new()
+    // 3 independent rank phasors: 0 = 8' foundation, 1 = 4' upper, 2 = 16' sub-octave
+    zr: [f32; 3] = [1.0, 1.0, 1.0]
+    zi: [f32; 3] = [0.0, 0.0, 0.0]
+    cr: [f32; 3] = [1.0, 1.0, 1.0]
+    ci: [f32; 3] = [0.0, 0.0, 0.0]
+    det_c: [f32; 3] = [0.0, 0.0, 0.0]
+    // Secondary slightly-detuned 8' unison pipe for genuine multi-rank acoustic chorus shimmer.
+    zr_u: f32 = 1.0
+    zi_u: f32 = 0.0
+    cr_u: f32 = 1.0
+    ci_u: f32 = 0.0
+    det_u: f32 = 2.4
+    max_h: [u64; 3] = [0, 0, 0]
+    lim_h: [u64; 3] = [0, 0, 0]
+    gl: f32 = 1.0
+    gr: f32 = 1.0
+    last_l: f32 = 0.0
+    last_r: f32 = 0.0
+    bend: RdRamp = RdRamp {}
+    has_sw_touch: bool = false
+    sw_touch: RdRamp = RdRamp {}
+    has_br_touch: bool = false
+    br_touch: RdRamp = RdRamp {}
+    n_sus: [f32; 8] = [0.0; 8]
+}
+
+pub struct PipeOrgan {
+    priv spec: PipeOrganSpec
+    priv init_spec: PipeOrganSpec
+    priv rate: SampleRate = SampleRate.studio()
+    priv pitch: f64 = 1.0
+    priv seed: u64 = 1
+    priv seq: u64 = 0
+    priv man: HornV2Table = HornV2Table {}
+    priv ped: HornV2Table = HornV2Table {}
+    priv voices: Vec<PpoVoice> = []
+    // Flat SIMD harmonic storage: PPO_VOICES * 3 * RD_GROUPS
+    priv ar: Vec<simd<f32, 4>> = []
+    priv ai: Vec<simd<f32, 4>> = []
+    priv spill_gr: RdSpill = RdSpill {}
+    priv spill_sw: RdSpill = RdSpill {}
+    // Swell box, brightness, wind-chest & tremulant
+    priv swell: RdRamp = RdRamp { val: 0.82, to: 0.82 }
+    priv bright: RdRamp = RdRamp { val: 0.50, to: 0.50 }
+    priv bright_explicit: bool = false
+    priv breath_ph: f64 = 0.0
+    priv trem_ph: f64 = 0.0
+    priv trem: RdRamp = RdRamp {}
+    priv droop: f32 = 0.0
+    priv droop_fall: f32 = 0.999
+    priv chest_p: f32 = 1.0
+    priv chest_a: f32 = 0.18
+    priv sw_lp_l: RatePole = RatePole.new()
+    priv sw_lp_r: RatePole = RatePole.new()
+    priv nb: RdNoiseBank = RdNoiseBank {}
+    priv dc_l: RateDc = RateDc.new()
+    priv dc_r: RateDc = RateDc.new()
+    priv eq: Chain
+    priv hall: Chain
+    priv table: ParamTable
+    priv last_phys: [f32; 11] = [0.0; 11]
+    priv touched: bool = false
+    priv pending_sync: bool = false
+}
+
+priv fn ppo_param_descs_for(s: PipeOrganSpec) -> Vec<ParamDesc> {
+    [
+        ParamDesc { key: "pipe.stop_16", label: "Subbass 16'", lo: 0.0, hi: 1.0, nominal: s.stop_16, role: .Macro, smooth_ms: 15.0 },
+        ParamDesc { key: "pipe.stop_8", label: "Principal 8'", lo: 0.0, hi: 1.0, nominal: s.stop_8, role: .Macro, smooth_ms: 15.0 },
+        ParamDesc { key: "pipe.stop_4", label: "Octave 4'", lo: 0.0, hi: 1.0, nominal: s.stop_4, role: .Macro, smooth_ms: 15.0 },
+        ParamDesc { key: "pipe.stop_223", label: "Twelfth 2 2/3'", lo: 0.0, hi: 1.0, nominal: s.stop_223, role: .Macro, smooth_ms: 15.0 },
+        ParamDesc { key: "pipe.stop_2", label: "Superoctave 2'", lo: 0.0, hi: 1.0, nominal: s.stop_2, role: .Macro, smooth_ms: 15.0 },
+        ParamDesc { key: "pipe.mixture", label: "Mixture IV", lo: 0.0, hi: 1.0, nominal: s.mixture, role: .Macro, smooth_ms: 15.0 },
+        ParamDesc { key: "pipe.swell", label: "Swell Box", lo: 0.0, hi: 1.0, nominal: s.swell, role: .Macro, smooth_ms: 18.0 },
+        ParamDesc { key: "pipe.chiff", label: "Pipe Chiff", lo: 0.0, hi: 1.0, nominal: s.chiff },
+        ParamDesc { key: "pipe.wind_sag", label: "Wind-Chest Sag", lo: 0.0, hi: 1.0, nominal: s.wind_sag },
+        ParamDesc { key: "pipe.tremulant", label: "Tremulant", lo: 0.0, hi: 1.0, nominal: s.tremulant, smooth_ms: 20.0 },
+        ParamDesc { key: "pipe.gain_db", label: "Output Gain", lo: -36.0, hi: 12.0, nominal: s.gain_db, scale: .Db, unit: .Db, role: .Mix, smooth_ms: 15.0 },
+    ]
+}
+
+/// Returns the 11 automatable `pipe.*` parameter descriptors for [[PipeOrgan]].
+pub fn pipe_organ_param_descs() -> Vec<ParamDesc> {
+    ppo_param_descs_for(PipeOrganSpec {})
+}
+
+pub fn PipeOrgan.new(spec: PipeOrganSpec) -> PipeOrgan {
+    let eq = ChainSpec.new()
+    eq.then(.Eq(EqSpec {
+        hp_hz: 24.0, low_hz: 135.0, low_db: 2.0,
+        mid1_hz: 480.0, mid1_q: 0.8, mid1_db: 0.8,
+        mid2_hz: 3200.0, mid2_q: 0.8, mid2_db: -0.8,
+        high_hz: 8500.0, high_db: -2.0, lp_hz: 17000.0,
+    }))
+    let hall = ChainSpec.new()
+    if !spec.dry {
+        hall.blend(.Hall(HallSpec {
+            t60_s: 2.8, predelay_ms: 24.0, damp: 0.44,
+            size: 1.38, width: 1.0, mod_depth: 0.32, hp_hz: 75.0,
+        }), 0.42, .DryUnity)
+    }
+    let table = ParamTable.new()
+    let rows = ppo_param_descs_for(spec)
+    let _ = table.mount("", rows.view_of()) catch { DuplicateParam { .. } => ParamGroup {} }
+    let last_phys: [f32; 11] = [0.0; 11]
+    let n = std.num.min(PPO_PARAMS, table.len())
+    for i in 0..n { last_phys[i] = table.physical_at(i) }
+    table.clear_dirty()
+    PipeOrgan {
+        spec, init_spec: spec,
+        swell: RdRamp { val: spec.swell, to: spec.swell },
+        trem: RdRamp { val: spec.tremulant, to: spec.tremulant },
+        eq: Chain.from_spec(eq),
+        hall: Chain.from_spec(hall),
+        table, last_phys,
+    }
+}
+
+/// Retunes the pipe organ by `ratio` (e.g. `2^(cents / 1200)`).
+pub fn PipeOrgan.set_pitch(mut p: PipeOrgan, ratio: f64) { p.pitch = clamp_f64(ratio, 0.5, 2.0) }
+
+@budget(max_heap_allocs: 0)
+priv fn ppo_update_rot(mut v: PpoVoice, rate: SampleRate, wind_cents: f32) {
+    let dt = rate.dt()
+    let ceil = rd_ceil_hz(rate)
+    let hz0 = v.base_hz
+    let bc = v.bend.val * 100.0 + wind_cents
+    let f0 = hz0 * fast_exp2((bc + v.det_c[0]) / 1200.0)
+    let f1 = hz0 * 2.0 * fast_exp2((bc + v.det_c[1]) / 1200.0)
+    let f2 = hz0 * 0.5 * fast_exp2((bc + v.det_c[2]) / 1200.0)
+    let (c0, s0) = rd_rot(f0, dt)
+    let (c1, s1) = rd_rot(f1, dt)
+    let fu = hz0 * fast_exp2((bc + v.det_u) / 1200.0)
+    let (c2, s2) = rd_rot(f2, dt)
+    let (cu, su) = rd_rot(fu, dt)
+    v.cr[0] = c0; v.ci[0] = s0
+    v.cr[1] = c1; v.ci[1] = s1
+    v.cr[2] = c2; v.ci[2] = s2
+    v.cr_u = cu; v.ci_u = su
+    v.cur_hz = std.num.max(f0, 0.5 * f1)
+    v.lim_h[0] = rd_safe_h(std.num.max(f0, fu), ceil, v.max_h[0])
+    v.lim_h[1] = rd_safe_h(f1, ceil, v.max_h[1])
+    v.lim_h[2] = rd_safe_h(f2, ceil, v.max_h[2])
+}
+
+@budget(max_heap_allocs: 0)
+priv fn ppo_sync_params(mut p: PipeOrgan) {
+    p.pending_sync = false
+    let n = std.num.min(PPO_PARAMS, p.table.len())
+    let sr = p.rate.hz_f32()
+    let q_ms = QUANTUM.to_f32() * 1000.0 / sr
+    for i in 0..n {
+        let v = p.table.physical_at(i)
+        if v == p.last_phys[i] { continue }
+        p.last_phys[i] = v
+        match i {
+            0 => p.spec.stop_16 = clamp_f32(v, 0.0, 1.0)
+            1 => p.spec.stop_8 = clamp_f32(v, 0.0, 1.0)
+            2 => p.spec.stop_4 = clamp_f32(v, 0.0, 1.0)
+            3 => p.spec.stop_223 = clamp_f32(v, 0.0, 1.0)
+            4 => p.spec.stop_2 = clamp_f32(v, 0.0, 1.0)
+            5 => p.spec.mixture = clamp_f32(v, 0.0, 1.0)
+            6 => {
+                p.spec.swell = clamp_f32(v, 0.0, 1.0)
+                rd_ramp_aim(mut p.swell, p.spec.swell, q_ms, sr)
+            }
+            7 => p.spec.chiff = clamp_f32(v, 0.0, 1.0)
+            8 => p.spec.wind_sag = clamp_f32(v, 0.0, 1.0)
+            9 => {
+                p.spec.tremulant = clamp_f32(v, 0.0, 1.0)
+                rd_ramp_aim(mut p.trem, p.spec.tremulant, q_ms, sr)
+            }
+            10 => p.spec.gain_db = clamp_f32(v, -36.0, 12.0)
+            _ => {}
+        }
+    }
+    p.table.clear_dirty()
+}
+
+@budget(max_heap_allocs: 0)
+priv fn ppo_alloc_voice(p: PipeOrgan, key: u8, ch: u8) -> u64 {
+    let pk = RdVoicePick { key, ch }
+    for i in 0..p.voices.len() {
+        let v = p.voices[i]
+        rd_pick_step(mut pk, i, v.active, v.held, false, v.key, v.ch, v.env, v.age_seq)
+    }
+    rd_pick_finish(pk)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn ppo_note_on(mut p: PipeOrgan, note: NoteRef, vel_raw: f32) {
+    let vel = clamp_f32(if std.f32.is_finite(vel_raw) { vel_raw } else { 0.0 }, 0.0, 1.0)
+    if vel <= 0.0 { ppo_note_off(mut p, note); return }
+    let mf = note.key.to_f32()
+    let hz = (midi_to_hz(mf).to_f64() * p.pitch).to_f32()
+    let ceil = rd_ceil_hz(p.rate)
+    if hz <= 10.0 || hz >= ceil { return }
+    let vi = ppo_alloc_voice(p, note.key, note.channel)
+    if p.voices[vi].active {
+        if p.voices[vi].div == 1u8 {
+            rd_spill_add(mut p.spill_sw, p.voices[vi].last_l, p.voices[vi].last_r, p.voices[vi].env)
+        } else {
+            rd_spill_add(mut p.spill_gr, p.voices[vi].last_l, p.voices[vi].last_r, p.voices[vi].env)
+        }
+    }
+    let div: u8 = if note.channel == 0u8 { 0u8 } else if note.channel == 1u8 { 1u8 } else { 2u8 }
+    let base = vi * 3 * RD_GROUPS
+    // Blend quiet (0.35) and loud (0.85) measured VCSL pipe organ layers by division & Bright
+    // (or gently by NoteOn.vel when no explicit Bright lane has been sent, keeping level organ-flat).
+    let br_ref = if p.bright_explicit { p.bright.val } else { clamp_f32((vel - 0.36) / 0.49, 0.0, 1.0) }
+    let reg_v = if div == 0u8 {
+        clamp_f32(0.35 + 0.50 * br_ref, 0.35, 0.85)
+    } else if div == 1u8 {
+        clamp_f32(0.35 + 0.32 * br_ref, 0.35, 0.70)
+    } else {
+        clamp_f32(0.45 + 0.40 * br_ref, 0.35, 0.85)
+    }
+    // Manual table starts at MIDI 36; route sub-C2 keys on Great and Swell to the pedal table too.
+    let use_ped = div == 2u8 || note.key < 36u8
+    let (h0, rise0) = if use_ped {
+        let pv = if div == 2u8 { 0.35 } else { reg_v }
+        rd_sample_spectrum(p.ped, std.num.max(33.0, mf), hz, pv, ceil, -1.5, 1.0, PPO_SALT ^ 1u64,
+            mut p.ar.items.slice_mut(base, base + RD_GROUPS),
+            mut p.ai.items.slice_mut(base, base + RD_GROUPS))
+    } else {
+        rd_sample_spectrum(p.man, mf, hz, reg_v, ceil, if div == 1u8 { -1.5 } else { 0.0 }, 1.0, PPO_SALT ^ 1u64,
+            mut p.ar.items.slice_mut(base, base + RD_GROUPS),
+            mut p.ai.items.slice_mut(base, base + RD_GROUPS))
+    }
+    // Rank 1: 4' octave pipe (from measured manual table an octave up).
+    let (h1, _) = rd_sample_spectrum(p.man, std.num.min(96.0, mf + 12.0), hz * 2.0, reg_v, ceil, -0.5, 1.0, PPO_SALT ^ 2u64,
+        mut p.ar.items.slice_mut(base + RD_GROUPS, base + 2 * RD_GROUPS),
+        mut p.ai.items.slice_mut(base + RD_GROUPS, base + 2 * RD_GROUPS))
+    // Rank 2: 16' sub-octave pipe (from measured loud 16' pedal table for deep foundation).
+    let (h2, _) = rd_sample_spectrum(p.ped, std.num.max(33.0, mf - 12.0), hz * 0.5, 0.85, ceil, -3.0, 0.92, PPO_SALT ^ 3u64,
+        mut p.ar.items.slice_mut(base + 2 * RD_GROUPS, base + 3 * RD_GROUPS),
+        mut p.ai.items.slice_mut(base + 2 * RD_GROUPS, base + 3 * RD_GROUPS))
+
+    let phys_rise = if div == 2u8 {
+        clamp_f32(68.0 - 0.65 * (mf - 24.0), 32.0, 78.0)
+    } else {
+        clamp_f32(44.0 - 0.45 * (mf - 36.0), 11.0, 52.0)
+    }
+    let rise_ms = clamp_f32(0.35 * rise0 + 0.65 * phys_rise, 10.0, 82.0)
+    let rel_ms = if div == 2u8 { 82.0 } else { clamp_f32(56.0 - 0.28 * (mf - 48.0), 26.0, 66.0) }
+    p.droop = std.num.min(1.0, p.droop + (if div == 2u8 { 0.14 } else { 0.06 }) * p.spec.wind_sag)
+    p.seq += 1
+    p.voices[vi].active = true; p.voices[vi].held = true
+    p.voices[vi].div = div; p.voices[vi].key = note.key; p.voices[vi].ch = note.channel
+    p.voices[vi].age_seq = p.seq; p.voices[vi].base_hz = hz; p.voices[vi].cur_hz = hz
+    let ru0 = if p.bright_explicit { 1.0 } else { clamp_f32(br_ref, 0.0, 1.0) }
+    p.voices[vi].reg_u = RdRamp { val: ru0, to: ru0 }
+    p.voices[vi].env = 0.0
+    p.voices[vi].last_l = 0.0; p.voices[vi].last_r = 0.0
+    for r in 0..3 {
+        let ph = rng_u01(mut p.seed) * std.f32.TAU
+        p.voices[vi].zr[r] = std.f32.cos(ph); p.voices[vi].zi[r] = std.f32.sin(ph)
+    }
+    let phu = rng_u01(mut p.seed) * std.f32.TAU
+    p.voices[vi].zr_u = std.f32.cos(phu); p.voices[vi].zi_u = std.f32.sin(phu)
+    p.voices[vi].chiff_bp.reset()
+    p.voices[vi].atk_a = p.rate.smooth_alpha(rise_ms * 1.02, 1)
+    p.voices[vi].rel_a = p.rate.smooth_alpha(rel_ms * 0.55, 1)
+    p.voices[vi].chiff_env = 0.75 + 0.30 * rng_u01(mut p.seed)
+    p.voices[vi].chiff_fall = p.rate.radius(if div == 2u8 { 0.095 } else { 0.055 })
+    p.voices[vi].chiff_bp.set(p.rate, clamp_f32(hz * 2.9, 260.0, 7200.0), 2.8)
+    // Subtle real-pipe ensemble tuning variation (+-2.2..3.0 c) so chords shimmer nobly.
+    p.voices[vi].det_c[0] = rd_detune_cents(PPO_SALT, note.key, div.to_u32() * 4u32, 2.2)
+    p.voices[vi].det_c[1] = rd_detune_cents(PPO_SALT, note.key, div.to_u32() * 4u32 + 1u32, 3.0)
+    p.voices[vi].det_c[2] = rd_detune_cents(PPO_SALT, note.key, div.to_u32() * 4u32 + 2u32, 2.4)
+    let du_s = if (note.key & 1u8) == 0u8 { 1.0 } else { -1.0 }
+    p.voices[vi].det_u = p.voices[vi].det_c[0] + du_s * (2.6 + 1.4 * rd_detune_cents(PPO_SALT, note.key, div.to_u32() * 4u32 + 3u32, 1.0).abs())
+    p.voices[vi].max_h = [h0, h1, h2]
+    p.voices[vi].n_sus = if use_ped { rd_sample_noise(p.ped, std.num.max(33.0, mf), reg_v, -28.0) } else { rd_sample_noise(p.man, mf, reg_v, -28.0) }
+    let spread = if div == 2u8 { 0.14 } else if div == 1u8 { 0.28 } else { 0.24 }
+    let (gl, gr) = rd_key_pan(note.key, spread, true)
+    p.voices[vi].gl = gl; p.voices[vi].gr = gr
+    p.voices[vi].bend = RdRamp {}
+    p.voices[vi].has_sw_touch = false
+    p.voices[vi].sw_touch = RdRamp { val: p.swell.val, to: p.swell.val }
+    p.voices[vi].has_br_touch = false
+    p.voices[vi].br_touch = RdRamp { val: p.bright.val, to: p.bright.val }
+    ppo_update_rot(mut p.voices[vi], p.rate, (p.chest_p - 1.0) * 32.0)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn ppo_note_off(mut p: PipeOrgan, note: NoteRef) {
+    for i in 0..p.voices.len() {
+        if p.voices[i].active && p.voices[i].held && p.voices[i].key == note.key && p.voices[i].ch == note.channel {
+            p.voices[i].held = false
+        }
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn ppo_all_notes_off(mut p: PipeOrgan) {
+    let fast_rel = p.rate.smooth_alpha(2.0, 1)
+    let fast_ch = p.rate.radius(0.010)
+    for i in 0..p.voices.len() {
+        p.voices[i].held = false
+        if p.voices[i].active {
+            p.voices[i].rel_a = fast_rel
+            p.voices[i].chiff_fall = fast_ch
+        }
+    }
+    p.bright_explicit = false
+}
+
+@budget(max_heap_allocs: 0)
+priv fn ppo_silence(mut p: PipeOrgan) {
+    for i in 0..p.voices.len() {
+        p.voices[i].active = false; p.voices[i].held = false
+        p.voices[i].env = 0.0; p.voices[i].chiff_env = 0.0
+        p.voices[i].last_l = 0.0; p.voices[i].last_r = 0.0
+    }
+    rd_spill_reset(mut p.spill_gr)
+    rd_spill_reset(mut p.spill_sw)
+    p.droop = 0.0; rd_noise_reset(mut p.nb)
+}
+
+impl Playable for PipeOrgan {
+    fn prepare(mut p: Self, spec: StreamSpec) {
+        p.rate = spec.rate
+        let tm = HornV2Table.decode(RD_PO_MAN_ROWS, HornV2Meta { body: RD_PO_MAN_BODY })
+        rd_polish_table(mut tm, 10.0, 72.0)
+        p.man = move tm
+        let tp = HornV2Table.decode(RD_PO_PED_ROWS, HornV2Meta { body: RD_PO_PED_BODY })
+        rd_polish_table(mut tp, 18.0, 92.0)
+        p.ped = move tp
+        p.voices = []
+        for _ in 0..PPO_VOICES { p.voices.push(PpoVoice {}) }
+        let z = std.simd.f32x4.splat(0.0)
+        p.ar = Vec.filled(PPO_VOICES * 3 * RD_GROUPS, z)
+        p.ai = Vec.filled(PPO_VOICES * 3 * RD_GROUPS, z)
+        rd_spill_prepare(mut p.spill_gr, p.rate)
+        rd_spill_prepare(mut p.spill_sw, p.rate)
+        p.chest_a = p.rate.smooth_alpha(6.7, QUANTUM)
+        p.droop_fall = p.rate.radius(0.38)
+        rd_noise_prepare(mut p.nb, p.rate)
+        p.sw_lp_l.set_lp(p.rate, 9000.0)
+        p.sw_lp_r.set_lp(p.rate, 9000.0)
+        p.dc_l.prepare(p.rate, 14.0)
+        p.dc_r.prepare(p.rate, 14.0)
+        p.table.prepare(p.rate)
+        p.eq.prepare(spec)
+        p.hall.prepare(spec)
+        p.reset(spec.seed)
+    }
+
+    fn reset(mut p: Self, seed: u64) {
+        if p.touched {
+            p.spec = p.init_spec
+            let n = rd_reset_params(mut p.table, PPO_PARAMS); for i in 0..n { p.last_phys[i] = p.table.physical_at(i) }
+            p.touched = false; p.pending_sync = false
+        }
+        p.seed = if seed == 0 { 1 } else { seed }
+        p.seq = 0
+        ppo_silence(mut p)
+        rd_ramp_set(mut p.swell, p.spec.swell)
+        rd_ramp_set(mut p.bright, 0.50); p.bright_explicit = false
+        p.breath_ph = 0.0; p.trem_ph = 0.0
+        rd_ramp_set(mut p.trem, p.spec.tremulant)
+        p.chest_p = 1.0
+        p.sw_lp_l.reset(); p.sw_lp_r.reset(); rd_noise_reset(mut p.nb)
+        p.dc_l.reset(); p.dc_r.reset()
+        p.eq.reset(seed); p.hall.reset(seed)
+    }
+
+    fn send(mut p: Self, g: Gesture, _frame: u64) {
+        let sr = p.rate.hz_f32()
+        match g {
+            .NoteOn { note, vel } => {
+                if p.touched && p.pending_sync { ppo_sync_params(mut p) }
+                ppo_note_on(mut p, note, vel.raw())
+            }
+            .NoteOff { note, .. } => ppo_note_off(mut p, note)
+            .Bend { note, semitones, over_ms } => {
+                let st = clamp_f32(if std.f32.is_finite(semitones) { semitones } else { 0.0 }, -12.0, 12.0)
+                let wc = (p.chest_p - 1.0) * 32.0
+                for i in 0..p.voices.len() {
+                    if !p.voices[i].active { continue }
+                    let hit = match note { .Some(nr) => p.voices[i].key == nr.key && p.voices[i].ch == nr.channel, .None => true }
+                    if hit {
+                        let bd = p.voices[i].bend
+                        rd_ramp_aim(mut bd, st, over_ms, sr)
+                        p.voices[i].bend = bd
+                        if bd.rem == 0 { ppo_update_rot(mut p.voices[i], p.rate, wc) }
+                    }
+                }
+            }
+            .Touch { note, axis, to, over_ms } => {
+                let tv = clamp_f32(to.raw(), 0.0, 1.0)
+                match note {
+                    .None => match axis {
+                        .Pressure => rd_ramp_aim(mut p.swell, tv, over_ms, sr)
+                        .Bright => {
+                            p.bright_explicit = true
+                            rd_ramp_aim(mut p.bright, tv, over_ms, sr)
+                            for i in 0..p.voices.len() {
+                                if !p.voices[i].active || p.voices[i].has_br_touch { continue }
+                                let ms = if p.voices[i].env > 1.0e-4 && over_ms < 4.0 { 4.0 } else { over_ms }
+                                let rr = p.voices[i].reg_u; rd_ramp_aim(mut rr, 1.0, ms, sr); p.voices[i].reg_u = rr
+                            }
+                        }
+                        .Place => rd_ramp_aim(mut p.trem, tv, over_ms, sr)
+                        .Speed => {}
+                    }
+                    .Some(nr) => {
+                        for i in 0..p.voices.len() {
+                            if !p.voices[i].active || p.voices[i].key != nr.key || p.voices[i].ch != nr.channel { continue }
+                            let ms = if p.voices[i].env > 1.0e-4 && over_ms < 4.0 { 4.0 } else { over_ms }
+                            match axis {
+                                .Pressure => {
+                                    let sw = p.voices[i].sw_touch
+                                    if !p.voices[i].has_sw_touch { rd_ramp_set(mut sw, p.swell.val); p.voices[i].has_sw_touch = true }
+                                    rd_ramp_aim(mut sw, tv, ms, sr)
+                                    p.voices[i].sw_touch = sw
+                                }
+                                .Bright => {
+                                    let br = p.voices[i].br_touch
+                                    if !p.voices[i].has_br_touch { rd_ramp_set(mut br, p.bright.val); p.voices[i].has_br_touch = true }
+                                    rd_ramp_aim(mut br, tv, ms, sr)
+                                    p.voices[i].br_touch = br
+                                    let rr = p.voices[i].reg_u; rd_ramp_aim(mut rr, 1.0, ms, sr); p.voices[i].reg_u = rr
+                                }
+                                .Place | .Speed => {}
+                            }
+                        }
+                    }
+                }
+            }
+            .SetParam { id, to } => { if p.table.aim(id, to) { p.touched = true; p.pending_sync = true } }
+            .RampParam { id, to, over_ms } => { if p.table.aim_over(id, to, over_ms) { p.touched = true; p.pending_sync = true } }
+            .AllNotesOff => ppo_all_notes_off(mut p)
+            _ => {}
+        }
+    }
+
+    @budget(max_heap_allocs: 0)
+    fn run(mut p: Self, ctx: ProcessContext, mut out: StereoBlock) {
+        let hi = std.num.min(ctx.hi, QUANTUM)
+        if ctx.lo >= hi { return }
+        if ctx.lo == 0 {
+            if p.touched {
+                let changed = p.table.step_quantum()
+                if changed || p.pending_sync { ppo_sync_params(mut p) }
+            }
+            let tw = std.f32.sin((p.trem_ph * std.f64.TAU).to_f32())
+            // Gentle, continuous organic wind-chest breathing (live blower/reservoir warmth).
+            let bw = (p.breath_ph * std.f64.TAU).to_f32()
+            let wind_live = 0.012 * std.f32.sin(bw) + 0.007 * std.f32.sin(2.71 * bw + 0.8)
+            let p_now = clamp_f32(1.0 + wind_live - 0.065 * p.droop + 0.032 * p.trem.val * tw, 0.89, 1.05)
+            p.chest_p += p.chest_a * (p_now - p.chest_p)
+            let wc = (p.chest_p - 1.0) * 32.0
+            let np2: [f32; 8] = [0.0; 8]
+            for vi in 0..p.voices.len() {
+                if !p.voices[vi].active { continue }
+                for r in 0..3 {
+                    let zr = p.voices[vi].zr[r]; let zi = p.voices[vi].zi[r]
+                    rd_renorm(mut zr, mut zi)
+                    p.voices[vi].zr[r] = zr; p.voices[vi].zi[r] = zi
+                }
+                let zur = p.voices[vi].zr_u; let zui = p.voices[vi].zi_u
+                rd_renorm(mut zur, mut zui)
+                p.voices[vi].zr_u = zur; p.voices[vi].zi_u = zui
+                ppo_update_rot(mut p.voices[vi], p.rate, wc)
+                p.voices[vi].chiff_bp.flush()
+                let sv_n = if p.voices[vi].has_sw_touch { p.voices[vi].sw_touch.val } else { p.swell.val }
+                let dg = if p.voices[vi].div == 1u8 { 0.25 + 0.75 * sv_n * sv_n } else { 0.96 + 0.04 * sv_n }
+                let wn_v = p.voices[vi].env * dg
+                for m in 0..RD_NB { let x = wn_v * p.voices[vi].n_sus[m]; np2[m] += x * x }
+            }
+            let nt: [f32; 8] = [0.0; 8]
+            let air_trim = db_to_lin(-7.5) * 0.70710678
+            for m in 0..RD_NB {
+                if np2[m] > 1.0e-14 {
+                    let bk = if m >= 6 { 0.26 } else if m == 5 { 0.62 } else { 1.0 }
+                    nt[m] = std.f32.sqrt(np2[m]) * air_trim * bk
+                }
+            }
+            rd_noise_aim(mut p.nb, nt)
+            // Swell-box shutter cutoff: 950 Hz (closed) .. 16.5 kHz (wide open).
+            let sw_hz = 950.0 * fast_exp2(4.12 * clamp_f32(p.swell.val, 0.0, 1.0))
+            p.sw_lp_l.set_lp(p.rate, sw_hz)
+            p.sw_lp_r.set_lp(p.rate, sw_hz)
+            p.sw_lp_l.flush(); p.sw_lp_r.flush()
+            p.dc_l.flush(); p.dc_r.flush()
+            if p.droop < RD_DENORM { p.droop = 0.0 }
+        }
+        let dt = p.rate.dt()
+        let ceil = rd_ceil_hz(p.rate)
+        let s16 = p.spec.stop_16 * 0.42
+        let s8 = p.spec.stop_8
+        let chiff_amt = 0.075 * p.spec.chiff
+        let wc_now = (p.chest_p - 1.0) * 32.0
+        let ar_v = p.ar.view_of()
+        let ai_v = p.ai.view_of()
+        for i in ctx.lo..hi {
+            let sw_now = rd_ramp_step(mut p.swell)
+            let br_now = rd_ramp_step(mut p.bright)
+            let _ = rd_ramp_step(mut p.trem)
+            p.breath_ph += 0.43 * dt
+            if p.breath_ph >= 1.0 { p.breath_ph -= 1.0 }
+            p.trem_ph += 5.8 * dt
+            if p.trem_ph >= 1.0 { p.trem_ph -= 1.0 }
+            p.droop *= p.droop_fall
+            if p.droop < RD_DENORM { p.droop = 0.0 }
+
+            let gr_l: f32 = 0.0; let gr_r: f32 = 0.0
+            let sw_l: f32 = 0.0; let sw_r: f32 = 0.0
+            let env_sum: f32 = 0.0
+            for vi in 0..PPO_VOICES {
+                if !p.voices[vi].active { continue }
+                let e = p.voices[vi].env
+                if p.voices[vi].held {
+                    e += p.voices[vi].atk_a * (1.0 - e)
+                } else {
+                    e -= p.voices[vi].rel_a * e
+                    if e < 1.0e-5 {
+                        p.voices[vi].active = false; p.voices[vi].env = 0.0
+                        p.voices[vi].last_l = 0.0; p.voices[vi].last_r = 0.0
+                        continue
+                    }
+                }
+                p.voices[vi].env = e
+                if p.voices[vi].bend.rem > 0 {
+                    let bd = p.voices[vi].bend; let _ = rd_ramp_step(mut bd); p.voices[vi].bend = bd
+                    if (i & 7) == 0 || bd.rem == 0 {
+                        ppo_update_rot(mut p.voices[vi], p.rate, wc_now)
+                    }
+                }
+                let sv = if p.voices[vi].has_sw_touch {
+                    let sw = p.voices[vi].sw_touch; let x = rd_ramp_step(mut sw); p.voices[vi].sw_touch = sw; x
+                } else { sw_now }
+                let bv = if p.voices[vi].has_br_touch {
+                    let br = p.voices[vi].br_touch; let x = rd_ramp_step(mut br); p.voices[vi].br_touch = br; x
+                } else { br_now }
+                env_sum += e
+                let base = vi * 3 * RD_GROUPS
+                let (n0r, n0i) = rd_step_phasor(p.voices[vi].zr[0], p.voices[vi].zi[0], p.voices[vi].cr[0], p.voices[vi].ci[0])
+                p.voices[vi].zr[0] = n0r; p.voices[vi].zi[0] = n0i
+                let (n1r, n1i) = rd_step_phasor(p.voices[vi].zr[1], p.voices[vi].zi[1], p.voices[vi].cr[1], p.voices[vi].ci[1])
+                p.voices[vi].zr[1] = n1r; p.voices[vi].zi[1] = n1i
+                let (n2r, n2i) = rd_step_phasor(p.voices[vi].zr[2], p.voices[vi].zi[2], p.voices[vi].cr[2], p.voices[vi].ci[2])
+                p.voices[vi].zr[2] = n2r; p.voices[vi].zi[2] = n2i
+
+                let (nur, nui) = rd_step_phasor(p.voices[vi].zr_u, p.voices[vi].zi_u, p.voices[vi].cr_u, p.voices[vi].ci_u)
+                p.voices[vi].zr_u = nur; p.voices[vi].zi_u = nui
+                let ar0 = ar_v[base..(base + RD_GROUPS)]; let ai0 = ai_v[base..(base + RD_GROUPS)]
+                let y8a = rd_eval_x4_h(n0r, n0i, ar0, ai0, p.voices[vi].lim_h[0])
+                let ru = if p.voices[vi].reg_u.rem > 0 {
+                    let rr = p.voices[vi].reg_u; let x = rd_ramp_step(mut rr); p.voices[vi].reg_u = rr; x
+                } else { p.voices[vi].reg_u.val }
+                let uw = 0.06 + 0.34 * ru
+                let y8 = if uw > 0.01 { (y8a + uw * rd_eval_x4_h(nur, nui, ar0, ai0, p.voices[vi].lim_h[0])) / std.f32.sqrt(1.0 + uw * uw) } else { y8a }
+                let y4 = rd_eval_x4_h(n1r, n1i, ar_v[(base + RD_GROUPS)..(base + 2 * RD_GROUPS)], ai_v[(base + RD_GROUPS)..(base + 2 * RD_GROUPS)], p.voices[vi].lim_h[1])
+                let div = p.voices[vi].div
+                let hz = p.voices[vi].cur_hz
+                let ce = p.voices[vi].chiff_env
+                let ch_s: f32 = 0.0
+                if ce > 1.0e-4 {
+                    ch_s = p.voices[vi].chiff_bp.step_bp(rng_bipolar(mut p.seed)) * ce * chiff_amt
+                    p.voices[vi].chiff_env = ce * p.voices[vi].chiff_fall
+                }
+                let y = if div == 2u8 {
+                    let y16 = rd_eval_x4_h(n2r, n2i, ar_v[(base + 2 * RD_GROUPS)..(base + 3 * RD_GROUPS)], ai_v[(base + 2 * RD_GROUPS)..(base + 3 * RD_GROUPS)], p.voices[vi].lim_h[2])
+                    (0.86 * y16 + 0.64 * y8 + 0.12 * y4) * 0.78
+                } else {
+                    let up_k = clamp_f32((bv - 0.35) / 0.65, 0.0, 1.0)
+                    let s4 = clamp_f32(p.spec.stop_4 * (0.35 + 0.95 * bv), 0.0, 1.0) * 0.38
+                    let s223 = clamp_f32(p.spec.stop_223 * (0.15 + 1.35 * up_k), 0.0, 1.0) * 0.14
+                    let s2 = clamp_f32(p.spec.stop_2 * (0.20 + 1.30 * up_k), 0.0, 1.0) * 0.20
+                    let smix = clamp_f32(p.spec.mixture * clamp_f32((bv - 0.45) / 0.55, 0.0, 1.0) * 1.4, 0.0, 1.0) * 0.22
+                    let y16 = if div == 0u8 && s16 > 0.001 {
+                        rd_eval_x4_h(n2r, n2i, ar_v[(base + 2 * RD_GROUPS)..(base + 3 * RD_GROUPS)], ai_v[(base + 2 * RD_GROUPS)..(base + 3 * RD_GROUPS)], p.voices[vi].lim_h[2]) * s16
+                    } else { 0.0 }
+                    // Pure-harmonic 2-2/3' (3f0), 2' (4f0), and Mixture IV (6f0, 8f0), band-limited at bent cur_hz.
+                    let r2 = n1r * n1r - n1i * n1i
+                    let i2 = 2.0 * n1r * n1i
+                    let r3 = n0r * n1r - n0i * n1i
+                    let r6 = r2 * n1r - i2 * n1i
+                    let r8 = r2 * r2 - i2 * i2
+                    let y_up = (if hz * 3.0 < ceil { s223 * r3 } else { 0.0 })
+                        + (if hz * 4.0 < ceil { s2 * r2 } else { 0.0 })
+                        + (if hz * 6.0 < ceil { smix * 0.55 * r6 } else { 0.0 })
+                        + (if hz * 8.0 < ceil { smix * 0.45 * r8 } else { 0.0 })
+                    let div_k = if div == 1u8 { 0.78 } else { 1.0 }
+                    let s4_v = s4 * ru
+                    let norm = 1.0 / (0.65 + 0.45 * s8 + 0.30 * s4_v)
+                    (s8 * y8 + s4_v * y4 + y16 * ru + y_up * ru * div_k) * norm * div_k
+                }
+                let yv = y * e + ch_s * std.num.min(1.0, e * 2.5)
+                if div == 1u8 {
+                    let sw_g = 0.25 + 0.75 * sv * sv
+                    let vl = yv * sw_g * p.voices[vi].gl; let vr = yv * sw_g * p.voices[vi].gr
+                    p.voices[vi].last_l = vl; p.voices[vi].last_r = vr
+                    sw_l += vl; sw_r += vr
+                } else {
+                    // Great and Pedal sit outside the swell box (<= 0.35 dB shared-wind coupling).
+                    let gr_g = 0.96 + 0.04 * sv
+                    let vl = yv * gr_g * p.voices[vi].gl; let vr = yv * gr_g * p.voices[vi].gr
+                    p.voices[vi].last_l = vl; p.voices[vi].last_r = vr
+                    gr_l += vl; gr_r += vr
+                }
+            }
+            let (sg_l, sg_r, sg_e) = rd_spill_step(mut p.spill_gr)
+            let (ss_l, ss_r, ss_e) = rd_spill_step(mut p.spill_sw)
+            let air_s = rd_noise_step(mut p.nb, mut p.seed)
+            let sw_fl = p.sw_lp_l.step_lp(sw_l + ss_l)
+            let sw_fr = p.sw_lp_r.step_lp(sw_r + ss_r)
+            let poly_norm = 1.0 / std.f32.sqrt(1.0 + 0.26 * std.num.max(0.0, env_sum + sg_e + ss_e - 1.0))
+            let scale = 0.25 * p.chest_p * poly_norm
+            out.l[i] = p.dc_l.step((gr_l + sg_l + sw_fl + air_s) * scale)
+            out.r[i] = p.dc_r.step((gr_r + sg_r + sw_fr + air_s) * scale)
+        }
+        let quiet = StereoBlock {}
+        p.eq.process(ctx, quiet, mut out)
+        p.hall.process(ctx, quiet, mut out)
+        let gain = db_to_lin(p.spec.gain_db)
+        for i in ctx.lo..hi {
+            out.l[i] = rd_soft_guard(out.l[i] * gain)
+            out.r[i] = rd_soft_guard(out.r[i] * gain)
+        }
+    }
+
+    fn latency(p: Self) -> u32 { p.eq.latency() + p.hall.latency() }
+    fn tail_s(p: Self) -> f32 { p.hall.tail_s() + 0.45 }
+}
+
+/// Renders the `pipe_organ` offline across `dur_s` seconds at `spec.rate` and `cents` tuning offset.
+pub fn render_pipe_organ(tl: Timeline, dur_s: f64, spec: CatalogRenderSpec, cents: f64) -> AudioBuffer fails { SoundError } {
+    let inst = PipeOrgan.new(PipeOrganSpec { dry: spec.dry })
+    let tc = if std.f64.is_finite(cents) { cents } else { 0.0 }
+    inst.set_pitch(std.f64.pow(2.0, tc / 1200.0))
+    rd_bounce(move inst, tl, dur_s, spec)?
+}

@@ -1,0 +1,608 @@
+/// Rate-aware tone and modulation effects: 6-band stereo `Equalizer`, auto-oversampled `Drive`
+/// (Tape / Tube / Fold lifted to `>= 176.4 kHz` via `HalfbandPoly`), and drift-free `Tremolo`.
+namespace bloodsound
+
+priv const FE_SHELF_Q: f32 = 0.70710678
+priv const FE_DRIVE_WANT_HZ: u32 = 176400u32
+priv const FE_DC_HZ: f32 = 15.0
+priv const FE_HYST_HZ: f32 = 2400.0
+
+/// 6-band stereo parametric/shelving EQ specification (48 bytes, `Copy`).
+@derive(Copy, Eq, Show)
+pub struct EqSpec {
+    pub hp_hz: f32 = 20.0
+    pub low_hz: f32 = 120.0
+    pub low_db: f32 = 0.0
+    pub mid1_hz: f32 = 500.0
+    pub mid1_q: f32 = 1.0
+    pub mid1_db: f32 = 0.0
+    pub mid2_hz: f32 = 2500.0
+    pub mid2_q: f32 = 1.2
+    pub mid2_db: f32 = 0.0
+    pub high_hz: f32 = 8000.0
+    pub high_db: f32 = 0.0
+    pub lp_hz: f32 = 20000.0
+}
+
+/// Rate-aware 6-band stereo EQ using zipper-free `RateBiquad.set_coeffs`.
+pub struct Equalizer {
+    priv spec: EqSpec
+    priv rate: SampleRate
+    priv hp_l: RateBiquad
+    priv hp_r: RateBiquad
+    priv low_l: RateBiquad
+    priv low_r: RateBiquad
+    priv m1_l: RateBiquad
+    priv m1_r: RateBiquad
+    priv m2_l: RateBiquad
+    priv m2_r: RateBiquad
+    priv hi_l: RateBiquad
+    priv hi_r: RateBiquad
+    priv lp_l: RateBiquad
+    priv lp_r: RateBiquad
+}
+
+priv fn fe_eq_recalc(mut e: Equalizer) {
+    let r = e.rate
+    let s = e.spec
+    let id = RateBiquad.identity()
+    let hp = if s.hp_hz > 10.0 { RateBiquad.highpass(r, s.hp_hz, FE_SHELF_Q) } else { id }
+    let lo = if s.low_db.abs() > 1.0e-4 { RateBiquad.low_shelf(r, s.low_hz, FE_SHELF_Q, s.low_db) } else { id }
+    let m1 = if s.mid1_db.abs() > 1.0e-4 { RateBiquad.peak(r, s.mid1_hz, s.mid1_q, s.mid1_db) } else { id }
+    let m2 = if s.mid2_db.abs() > 1.0e-4 { RateBiquad.peak(r, s.mid2_hz, s.mid2_q, s.mid2_db) } else { id }
+    let hi = if s.high_db.abs() > 1.0e-4 { RateBiquad.high_shelf(r, s.high_hz, FE_SHELF_Q, s.high_db) } else { id }
+    let lp = if s.lp_hz < r.hz_f32() * 0.475 { RateBiquad.lowpass(r, s.lp_hz, FE_SHELF_Q) } else { id }
+    e.hp_l.set_coeffs(hp); e.hp_r.set_coeffs(hp)
+    e.low_l.set_coeffs(lo); e.low_r.set_coeffs(lo)
+    e.m1_l.set_coeffs(m1); e.m1_r.set_coeffs(m1)
+    e.m2_l.set_coeffs(m2); e.m2_r.set_coeffs(m2)
+    e.hi_l.set_coeffs(hi); e.hi_r.set_coeffs(hi)
+    e.lp_l.set_coeffs(lp); e.lp_r.set_coeffs(lp)
+}
+
+pub fn Equalizer.new(spec: EqSpec) -> Equalizer {
+    let id = RateBiquad.identity()
+    let e = Equalizer {
+        spec, rate: SampleRate.studio(),
+        hp_l: id, hp_r: id, low_l: id, low_r: id,
+        m1_l: id, m1_r: id, m2_l: id, m2_r: id,
+        hi_l: id, hi_r: id, lp_l: id, lp_r: id,
+    }
+    fe_eq_recalc(mut e)
+    e
+}
+
+pub fn Equalizer.set_spec(mut e: Equalizer, spec: EqSpec) {
+    e.spec = spec
+    fe_eq_recalc(mut e)
+}
+
+impl Module for Equalizer {
+    fn prepare(mut e: Equalizer, spec: StreamSpec) {
+        e.rate = spec.rate
+        e.reset(spec.seed)
+        fe_eq_recalc(mut e)
+    }
+
+    fn reset(mut e: Equalizer, _seed: u64) {
+        e.hp_l.reset(); e.hp_r.reset()
+        e.low_l.reset(); e.low_r.reset()
+        e.m1_l.reset(); e.m1_r.reset()
+        e.m2_l.reset(); e.m2_r.reset()
+        e.hi_l.reset(); e.hi_r.reset()
+        e.lp_l.reset(); e.lp_r.reset()
+    }
+
+    fn describe(e: Equalizer, mut rows: Vec<ParamDesc>) {
+        let s = e.spec
+        rows.push(ParamDesc { key: "hp_hz", label: "HPF", lo: 10.0, hi: 2000.0, nominal: s.hp_hz, scale: .Log, unit: .Hz, role: .Mix })
+        rows.push(ParamDesc { key: "low_hz", label: "Low Hz", lo: 30.0, hi: 500.0, nominal: s.low_hz, scale: .Log, unit: .Hz, role: .Mix })
+        rows.push(ParamDesc { key: "low_db", label: "Low dB", lo: -18.0, hi: 18.0, nominal: s.low_db, scale: .Db, unit: .Db, role: .Mix })
+        rows.push(ParamDesc { key: "mid1_hz", label: "Mid1 Hz", lo: 80.0, hi: 4000.0, nominal: s.mid1_hz, scale: .Log, unit: .Hz, role: .Mix })
+        rows.push(ParamDesc { key: "mid1_q", label: "Mid1 Q", lo: 0.2, hi: 10.0, nominal: s.mid1_q, scale: .Log, role: .Mix })
+        rows.push(ParamDesc { key: "mid1_db", label: "Mid1 dB", lo: -18.0, hi: 18.0, nominal: s.mid1_db, scale: .Db, unit: .Db, role: .Mix })
+        rows.push(ParamDesc { key: "mid2_hz", label: "Mid2 Hz", lo: 400.0, hi: 12000.0, nominal: s.mid2_hz, scale: .Log, unit: .Hz, role: .Mix })
+        rows.push(ParamDesc { key: "mid2_q", label: "Mid2 Q", lo: 0.2, hi: 10.0, nominal: s.mid2_q, scale: .Log, role: .Mix })
+        rows.push(ParamDesc { key: "mid2_db", label: "Mid2 dB", lo: -18.0, hi: 18.0, nominal: s.mid2_db, scale: .Db, unit: .Db, role: .Mix })
+        rows.push(ParamDesc { key: "high_hz", label: "High Hz", lo: 2000.0, hi: 18000.0, nominal: s.high_hz, scale: .Log, unit: .Hz, role: .Mix })
+        rows.push(ParamDesc { key: "high_db", label: "High dB", lo: -18.0, hi: 18.0, nominal: s.high_db, scale: .Db, unit: .Db, role: .Mix })
+        rows.push(ParamDesc { key: "lp_hz", label: "LPF", lo: 1000.0, hi: 20000.0, nominal: s.lp_hz, scale: .Log, unit: .Hz, role: .Mix })
+    }
+
+    fn configure(mut e: Equalizer, v: [f32]) {
+        if v.len() < 12 { return }
+        e.set_spec(EqSpec {
+            hp_hz: v[0], low_hz: v[1], low_db: v[2],
+            mid1_hz: v[3], mid1_q: v[4], mid1_db: v[5],
+            mid2_hz: v[6], mid2_q: v[7], mid2_db: v[8],
+            high_hz: v[9], high_db: v[10], lp_hz: v[11],
+        })
+    }
+}
+
+impl Effect for Equalizer {
+    @budget(max_heap_allocs: 0)
+    fn process(mut e: Equalizer, ctx: ProcessContext, _key: StereoBlock, mut io: StereoBlock, mut _m: Meter) {
+        let lo = ctx.lo
+        let hi = if ctx.hi > QUANTUM { QUANTUM } else { ctx.hi }
+        if lo >= hi { return }
+        if lo == 0 {
+            e.hp_l.flush(); e.hp_r.flush()
+            e.low_l.flush(); e.low_r.flush()
+            e.m1_l.flush(); e.m1_r.flush()
+            e.m2_l.flush(); e.m2_r.flush()
+            e.hi_l.flush(); e.hi_r.flush()
+            e.lp_l.flush(); e.lp_r.flush()
+        }
+        for i in lo..hi {
+            let l = e.lp_l.step(e.hi_l.step(e.m2_l.step(e.m1_l.step(e.low_l.step(e.hp_l.step(io.l[i]))))))
+            let r = e.lp_r.step(e.hi_r.step(e.m2_r.step(e.m1_r.step(e.low_r.step(e.hp_r.step(io.r[i]))))))
+            io.l[i] = l
+            io.r[i] = r
+        }
+    }
+}
+
+/// Waveshaper character for [[Drive]].
+@derive(Copy, Eq, Show)
+pub enum DriveKind {
+    Tape
+    Tube
+    Fold
+    Fuzz
+}
+
+/// Configuration for [[Drive]] (28 bytes, `Copy`).
+@derive(Copy, Eq, Show)
+pub struct DriveSpec {
+    pub kind: DriveKind = .Tape
+    pub drive_db: f32 = 6.0
+    pub tone_hz: f32 = 10000.0
+    pub hysteresis: f32 = 0.15
+    pub out_db: f32 = 0.0
+    pub asym: f32 = 0.12
+    /// Dry/wet blend applied inside the oversampled domain so partial mixes share one halfband
+    /// phase response, DC blocker, and tone filter without comb-filtering (`1.0` = 100% wet,
+    /// bit-identical fast path; `out_db` scales only the shaped wet branch).
+    ///
+    /// Distinct from an enclosing `Chain` slot's outer `mix` (e.g. `fx.N.drive.mix` from
+    /// `ChainSpec.blend`), which blends unfiltered, un-oversampled dry audio against the
+    /// already-blended `Drive` output. Because `Drive` reports zero latency, setting the outer
+    /// slot `mix < 1.0` while oversampling is active multiplies the wet fraction and can
+    /// reintroduce halfband phase combing; keep the outer slot at `1.0` (`ChainSpec.then`) when
+    /// using `DriveSpec.mix`.
+    pub mix: f32 = 1.0
+}
+
+/// Rate-aware saturator automatically lifted to `>= 176400 Hz` (4x at 44.1/48, 2x at 88.2/96, 1x at 192).
+pub struct Drive {
+    priv spec: DriveSpec
+    priv rate: SampleRate
+    priv os_rate: SampleRate
+    priv factor: u64
+    priv drive_lin: f32
+    priv out_lin: f32
+    priv up1_l: HalfbandPoly
+    priv up1_r: HalfbandPoly
+    priv up2_l: HalfbandPoly
+    priv up2_r: HalfbandPoly
+    priv dn1_l: HalfbandPoly
+    priv dn1_r: HalfbandPoly
+    priv dn2_l: HalfbandPoly
+    priv dn2_r: HalfbandPoly
+    priv hyst_l: RatePole
+    priv hyst_r: RatePole
+    priv dc_l: RateDc
+    priv dc_r: RateDc
+    priv tone_l: RatePole
+    priv tone_r: RatePole
+}
+
+priv fn fe_drive_recalc(mut d: Drive) {
+    d.drive_lin = db_to_lin(clamp_f32(d.spec.drive_db, -12.0, 36.0))
+    d.out_lin = db_to_lin(clamp_f32(d.spec.out_db, -36.0, 24.0))
+    let fc = clamp_f32(d.spec.tone_hz, 200.0, 20000.0)
+    d.tone_l.set_lp(d.rate, fc)
+    d.tone_r.set_lp(d.rate, fc)
+    d.hyst_l.set_lp(d.os_rate, FE_HYST_HZ)
+    d.hyst_r.set_lp(d.os_rate, FE_HYST_HZ)
+}
+
+pub fn Drive.new(spec: DriveSpec) -> Drive {
+    let r = SampleRate.studio()
+    let d = Drive {
+        spec, rate: r, os_rate: r, factor: 1, drive_lin: 1.0, out_lin: 1.0,
+        up1_l: HalfbandPoly.new(), up1_r: HalfbandPoly.new(),
+        up2_l: HalfbandPoly.new(), up2_r: HalfbandPoly.new(),
+        dn1_l: HalfbandPoly.new(), dn1_r: HalfbandPoly.new(),
+        dn2_l: HalfbandPoly.new(), dn2_r: HalfbandPoly.new(),
+        hyst_l: RatePole.new(), hyst_r: RatePole.new(),
+        dc_l: RateDc.new(), dc_r: RateDc.new(),
+        tone_l: RatePole.new(), tone_r: RatePole.new(),
+    }
+    fe_drive_recalc(mut d)
+    d
+}
+
+pub fn Drive.set_spec(mut d: Drive, spec: DriveSpec) {
+    d.spec = spec
+    fe_drive_recalc(mut d)
+}
+
+@inline
+pub fn Drive.factor(d: Drive) -> u64 { d.factor }
+
+@inline
+priv fn fe_shape(kind: DriveKind, x: f32, drv: f32, hyst: f32, asym: f32, mut hp: RatePole) -> f32 {
+    let xd = x * drv
+    match kind {
+        .Tape => {
+            let lag = hp.step_lp(xd)
+            let x2 = xd * xd
+            let even = asym * 0.25 * (x2 / (1.0 + x2))
+            tanh7(xd - hyst * 0.45 * (xd - lag) + even)
+        }
+        .Tube => {
+            let x2 = xd * xd
+            let even = asym * (x2 / (1.0 + x2))
+            tanh7(xd + even)
+        }
+        .Fuzz => {
+            // Emitter bypass lifts upper harmonics before two asymmetrical
+            // transistor stages. Both stages run inside the halfband pair.
+            let body = hp.step_lp(xd)
+            let pre = tanh7(1.7 * xd - 1.15 * hyst * body)
+            tanh7(2.7 * pre + asym * pre * pre)
+        }
+        .Fold => {
+            let xb = xd + asym * 0.15
+            fast_sin01(xb * 0.25)
+        }
+    }
+}
+
+@inline
+priv fn fe_drive_sample(
+    fac: u64, kind: DriveKind, x: f32, drv: f32, hyst: f32, asym: f32,
+    mut up1: HalfbandPoly, mut up2: HalfbandPoly,
+    mut dn1: HalfbandPoly, mut dn2: HalfbandPoly,
+    mut hp: RatePole,
+) -> f32 {
+    if fac == 1 {
+        return fe_shape(kind, x, drv, hyst, asym, mut hp)
+    }
+    if fac == 2 {
+        let (x0, x1) = up1.upsample(x)
+        let y0 = fe_shape(kind, x0, drv, hyst, asym, mut hp)
+        let y1 = fe_shape(kind, x1, drv, hyst, asym, mut hp)
+        return dn1.downsample(y0, y1)
+    }
+    let (xa, xb) = up1.upsample(x)
+    let (x0, x1) = up2.upsample(xa)
+    let (x2, x3) = up2.upsample(xb)
+    let y0 = fe_shape(kind, x0, drv, hyst, asym, mut hp)
+    let y1 = fe_shape(kind, x1, drv, hyst, asym, mut hp)
+    let y2 = fe_shape(kind, x2, drv, hyst, asym, mut hp)
+    let y3 = fe_shape(kind, x3, drv, hyst, asym, mut hp)
+    let ya = dn2.downsample(y0, y1)
+    let yb = dn2.downsample(y2, y3)
+    dn1.downsample(ya, yb)
+}
+
+@inline
+@budget(max_heap_allocs: 0)
+priv fn fe_drive_sample_mix(
+    fac: u64, kind: DriveKind, x: f32, drv: f32, hyst: f32, asym: f32,
+    dry_g: f32, wet_g: f32,
+    mut up1: HalfbandPoly, mut up2: HalfbandPoly,
+    mut dn1: HalfbandPoly, mut dn2: HalfbandPoly,
+    mut hp: RatePole,
+) -> f32 {
+    if fac == 1 {
+        return dry_g * x + wet_g * fe_shape(kind, x, drv, hyst, asym, mut hp)
+    }
+    if fac == 2 {
+        let (x0, x1) = up1.upsample(x)
+        let y0 = dry_g * x0 + wet_g * fe_shape(kind, x0, drv, hyst, asym, mut hp)
+        let y1 = dry_g * x1 + wet_g * fe_shape(kind, x1, drv, hyst, asym, mut hp)
+        return dn1.downsample(y0, y1)
+    }
+    let (xa, xb) = up1.upsample(x)
+    let (x0, x1) = up2.upsample(xa)
+    let (x2, x3) = up2.upsample(xb)
+    let y0 = dry_g * x0 + wet_g * fe_shape(kind, x0, drv, hyst, asym, mut hp)
+    let y1 = dry_g * x1 + wet_g * fe_shape(kind, x1, drv, hyst, asym, mut hp)
+    let y2 = dry_g * x2 + wet_g * fe_shape(kind, x2, drv, hyst, asym, mut hp)
+    let y3 = dry_g * x3 + wet_g * fe_shape(kind, x3, drv, hyst, asym, mut hp)
+    let ya = dn2.downsample(y0, y1)
+    let yb = dn2.downsample(y2, y3)
+    dn1.downsample(ya, yb)
+}
+
+impl Module for Drive {
+    fn prepare(mut d: Drive, spec: StreamSpec) {
+        d.rate = spec.rate
+        let (fac, os_r) = sl_pick_lifted_rate(spec.rate, FE_DRIVE_WANT_HZ)
+        d.factor = fac
+        d.os_rate = os_r
+        d.dc_l.prepare(spec.rate, FE_DC_HZ)
+        d.dc_r.prepare(spec.rate, FE_DC_HZ)
+        d.reset(spec.seed)
+        fe_drive_recalc(mut d)
+    }
+
+    fn reset(mut d: Drive, _seed: u64) {
+        d.up1_l = HalfbandPoly.new(); d.up1_r = HalfbandPoly.new()
+        d.up2_l = HalfbandPoly.new(); d.up2_r = HalfbandPoly.new()
+        d.dn1_l = HalfbandPoly.new(); d.dn1_r = HalfbandPoly.new()
+        d.dn2_l = HalfbandPoly.new(); d.dn2_r = HalfbandPoly.new()
+        d.hyst_l.reset(); d.hyst_r.reset()
+        d.dc_l.reset(); d.dc_r.reset()
+        d.tone_l.reset(); d.tone_r.reset()
+    }
+
+    fn describe(d: Drive, mut rows: Vec<ParamDesc>) {
+        let s = d.spec
+        let kv = match s.kind { .Tape => 0.0, .Tube => 1.0, .Fold => 2.0, .Fuzz => 3.0 }
+        rows.push(ParamDesc { key: "kind", label: "Kind", lo: 0.0, hi: 3.0, nominal: kv, scale: .Choice, role: .Mix, choices: "Tape|Tube|Fold|Fuzz" })
+        rows.push(ParamDesc { key: "drive_db", label: "Drive", lo: 0.0, hi: 36.0, nominal: s.drive_db, scale: .Db, unit: .Db, role: .Mix })
+        rows.push(ParamDesc { key: "tone_hz", label: "Tone", lo: 400.0, hi: 20000.0, nominal: s.tone_hz, scale: .Log, unit: .Hz, role: .Mix })
+        rows.push(ParamDesc { key: "hysteresis", label: "Hysteresis", lo: 0.0, hi: 1.0, nominal: s.hysteresis, scale: .Linear, role: .Mix })
+        rows.push(ParamDesc { key: "out_db", label: "Output", lo: -24.0, hi: 12.0, nominal: s.out_db, scale: .Db, unit: .Db, role: .Mix })
+        rows.push(ParamDesc { key: "asym", label: "Asymmetry", lo: 0.0, hi: 1.0, nominal: s.asym, scale: .Linear, role: .Mix })
+    }
+
+    fn configure(mut d: Drive, v: [f32]) {
+        if v.len() < 6 { return }
+        let kind = if v[0] < 0.5 { DriveKind.Tape } else if v[0] < 1.5 { DriveKind.Tube } else if v[0] < 2.5 { DriveKind.Fold } else { DriveKind.Fuzz }
+        d.set_spec(DriveSpec { kind, drive_db: v[1], tone_hz: v[2], hysteresis: v[3], out_db: v[4], asym: v[5], mix: d.spec.mix })
+    }
+}
+
+impl Effect for Drive {
+    @budget(max_heap_allocs: 0)
+    fn process(mut d: Drive, ctx: ProcessContext, _key: StereoBlock, mut io: StereoBlock, mut _m: Meter) {
+        let lo = ctx.lo
+        let hi = if ctx.hi > QUANTUM { QUANTUM } else { ctx.hi }
+        if lo >= hi { return }
+        if lo == 0 {
+            d.hyst_l.flush(); d.hyst_r.flush()
+            d.dc_l.flush(); d.dc_r.flush()
+            d.tone_l.flush(); d.tone_r.flush()
+        }
+        let fac = d.factor
+        let kind = d.spec.kind
+        let drv = d.drive_lin
+        let out_g = d.out_lin
+        let hyst = clamp_f32(d.spec.hysteresis, 0.0, 1.0)
+        let asym = clamp_f32(d.spec.asym, 0.0, 1.0)
+        let mix = clamp_f32(d.spec.mix, 0.0, 1.0)
+        if mix >= 1.0 {
+            for i in lo..hi {
+                let yl = fe_drive_sample(fac, kind, io.l[i], drv, hyst, asym, mut d.up1_l, mut d.up2_l, mut d.dn1_l, mut d.dn2_l, mut d.hyst_l)
+                let yr = fe_drive_sample(fac, kind, io.r[i], drv, hyst, asym, mut d.up1_r, mut d.up2_r, mut d.dn1_r, mut d.dn2_r, mut d.hyst_r)
+                io.l[i] = d.tone_l.step_lp(d.dc_l.step(yl)) * out_g
+                io.r[i] = d.tone_r.step_lp(d.dc_r.step(yr)) * out_g
+            }
+        } else {
+            let dry_g = 1.0 - mix
+            let wet_g = mix * out_g
+            for i in lo..hi {
+                let yl = fe_drive_sample_mix(fac, kind, io.l[i], drv, hyst, asym, dry_g, wet_g, mut d.up1_l, mut d.up2_l, mut d.dn1_l, mut d.dn2_l, mut d.hyst_l)
+                let yr = fe_drive_sample_mix(fac, kind, io.r[i], drv, hyst, asym, dry_g, wet_g, mut d.up1_r, mut d.up2_r, mut d.dn1_r, mut d.dn2_r, mut d.hyst_r)
+                io.l[i] = d.tone_l.step_lp(d.dc_l.step(yl))
+                io.r[i] = d.tone_r.step_lp(d.dc_r.step(yr))
+            }
+        }
+    }
+}
+
+/// Configuration for [[Tremolo]] (16 bytes, `Copy`).
+@derive(Copy, Eq, Show)
+pub struct TremoloSpec {
+    pub hz: f32 = 5.0
+    pub depth: f32 = 0.5
+    pub spread: f32 = 0.25
+    pub shape: f32 = 0.0
+}
+
+/// Rate-aware smooth stereo motor tremolo with `f64` phase accumulator (zero drift).
+@derive(Copy)
+pub struct Tremolo {
+    priv spec: TremoloSpec
+    priv rate: SampleRate
+    priv phase: f64
+}
+
+pub fn Tremolo.new(spec: TremoloSpec) -> Tremolo {
+    Tremolo { spec, rate: SampleRate.studio(), phase: 0.0 }
+}
+
+pub fn Tremolo.set_spec(mut t: Tremolo, spec: TremoloSpec) {
+    t.spec = spec
+}
+
+@inline
+priv fn fe_trem_wave(phase01: f32, shape: f32) -> f32 {
+    let s = fast_sin01(phase01)
+    if shape <= 1.0e-4 { return s }
+    let sq = tanh7(s * 3.0) * 1.0049698
+    s + shape * (sq - s)
+}
+
+impl Module for Tremolo {
+    fn prepare(mut t: Tremolo, spec: StreamSpec) {
+        t.rate = spec.rate
+        t.phase = 0.0
+    }
+
+    fn reset(mut t: Tremolo, _seed: u64) {
+        t.phase = 0.0
+    }
+
+    fn describe(t: Tremolo, mut rows: Vec<ParamDesc>) {
+        let s = t.spec
+        rows.push(ParamDesc { key: "hz", label: "Rate", lo: 0.1, hi: 20.0, nominal: s.hz, scale: .Log, unit: .Hz, role: .Mix })
+        rows.push(ParamDesc { key: "depth", label: "Depth", lo: 0.0, hi: 1.0, nominal: s.depth, scale: .Linear, unit: .Percent, role: .Mix })
+        rows.push(ParamDesc { key: "spread", label: "Spread", lo: 0.0, hi: 1.0, nominal: s.spread, scale: .Linear, unit: .Percent, role: .Mix })
+        rows.push(ParamDesc { key: "shape", label: "Shape", lo: 0.0, hi: 1.0, nominal: s.shape, scale: .Linear, role: .Mix })
+    }
+
+    fn configure(mut t: Tremolo, v: [f32]) {
+        if v.len() < 4 { return }
+        t.set_spec(TremoloSpec { hz: v[0], depth: v[1], spread: v[2], shape: v[3] })
+    }
+}
+
+impl Effect for Tremolo {
+    @budget(max_heap_allocs: 0)
+    fn process(mut t: Tremolo, ctx: ProcessContext, _key: StereoBlock, mut io: StereoBlock, mut _m: Meter) {
+        let lo = ctx.lo
+        let hi = if ctx.hi > QUANTUM { QUANTUM } else { ctx.hi }
+        if lo >= hi { return }
+        let inc = clamp_f32(t.spec.hz, 0.0, 40.0).to_f64() * t.rate.dt()
+        let depth = clamp_f32(t.spec.depth, 0.0, 1.0)
+        let off = clamp_f32(t.spec.spread, 0.0, 1.0) * 0.5
+        let shape = clamp_f32(t.spec.shape, 0.0, 1.0)
+        for i in lo..hi {
+            let p = t.phase.to_f32()
+            let wl = fe_trem_wave(p, shape)
+            let wr = fe_trem_wave(wrap01(p + off), shape)
+            io.l[i] *= 1.0 - depth * 0.5 * (1.0 - wl)
+            io.r[i] *= 1.0 - depth * 0.5 * (1.0 - wr)
+            let np = t.phase + inc
+            t.phase = if np >= 1.0 { np - std.f64.floor(np) } else { np }
+        }
+    }
+}
+
+priv fn fe_goertzel_pow(buf: [f32], sr: f64, hz: f64) -> f64 {
+    let n = buf.len()
+    let w = std.f64.TAU * hz / sr
+    let re: f64 = 0.0
+    let im: f64 = 0.0
+    for i in 0..n {
+        let (sn, cs) = std.f64.sin_cos(w * i.to_f64())
+        let x = buf[i].to_f64()
+        re += x * cs
+        im -= x * sn
+    }
+    (re * re + im * im) / (n.to_f64() * n.to_f64())
+}
+
+test "dsp.fx_tone: EqSpec size, Drive 4x/2x/1x rates and aliasing reduction, Tremolo" {
+    assert std.mem.size_of<EqSpec>() <= 64
+    assert std.mem.size_of<DriveSpec>() <= 64
+    assert std.mem.size_of<TremoloSpec>() <= 64
+
+    let r44 = SampleRate.cd()
+    let r48 = SampleRate.studio()
+    let r96 = SampleRate.from_hz(96000u32) catch { RateError { .. } => r48 }
+    let r192 = SampleRate.from_hz(192000u32) catch { RateError { .. } => r48 }
+    let rates: [SampleRate; 4] = [r44, r48, r96, r192]
+    let expect_f: [u64; 4] = [4, 4, 2, 1]
+    let key = StereoBlock {}
+    let io = StereoBlock {}
+    let m = Meter {}
+    for k in 0..4 {
+        let d = Drive.new(DriveSpec { kind: .Tube, drive_db: 18.0, tone_hz: 18000.0, asym: 0.25 })
+        d.prepare(StreamSpec { rate: rates[k] })
+        assert d.factor() == expect_f[k]
+        let w = std.f64.TAU * 1000.0 / rates[k].hz()
+        for i in 0..64 {
+            let s = (0.5 * std.f64.sin(w * i.to_f64())).to_f32()
+            io.l[i] = s; io.r[i] = s
+        }
+        d.process(ProcessContext { frame: 0, lo: 0, hi: 64 }, key, mut io, mut m)
+        for i in 0..64 {
+            assert std.f32.is_finite(io.l[i]) && std.f32.is_finite(io.r[i])
+        }
+    }
+
+    // Compare 3rd-harmonic alias of a 11 kHz sine at studio rate: 3*11 = 33 kHz folds to sr - 33 kHz = 15 kHz.
+    let sr = r48.hz()
+    let f0 = 11000.0
+    let f_alias = sr - 3.0 * f0
+    let d_os = Drive.new(DriveSpec { kind: .Tube, drive_db: 20.0, tone_hz: 20000.0, asym: 0.0 })
+    d_os.prepare(StreamSpec { rate: r48 })
+    let drv_lin = db_to_lin(20.0)
+    let n_q: u64 = 40
+    let skip_q: u64 = 8
+    let os_out: Vec<f32> = Vec.with_capacity((n_q - skip_q) * 64)
+    let raw_out: Vec<f32> = Vec.with_capacity((n_q - skip_q) * 64)
+    let w0 = std.f64.TAU * f0 / sr
+    for q in 0..n_q {
+        for i in 0..64 {
+            let s = (0.8 * std.f64.sin(w0 * (q * 64 + i).to_f64())).to_f32()
+            io.l[i] = s; io.r[i] = s
+            if q >= skip_q { raw_out.push(tanh7(s * drv_lin)) }
+        }
+        d_os.process(ProcessContext { frame: q * 64, lo: 0, hi: 64 }, key, mut io, mut m)
+        if q >= skip_q {
+            for i in 0..64 { os_out.push(io.l[i]) }
+        }
+    }
+    let p_os = fe_goertzel_pow(os_out.view_of(), sr, f_alias)
+    let p_raw = fe_goertzel_pow(raw_out.view_of(), sr, f_alias)
+    assert p_os < p_raw * 0.01
+
+    // DriveSpec.mix blends inside the oversampled domain: mix == 0.0 passes clean, mix == 0.5
+    // stays phase-aligned at 5.2 kHz (no halfband cancellation notch).
+    let d_dry = Drive.new(DriveSpec { kind: .Tube, drive_db: 0.0, tone_hz: 5200.0, asym: 0.0, mix: 0.0 })
+    let d_mid = Drive.new(DriveSpec { kind: .Tube, drive_db: 0.0, tone_hz: 5200.0, asym: 0.0, mix: 0.5 })
+    d_dry.prepare(StreamSpec { rate: r48 })
+    d_mid.prepare(StreamSpec { rate: r48 })
+    let w52 = std.f64.TAU * 5200.0 / sr
+    let dry52: Vec<f32> = Vec.with_capacity(16 * 64)
+    let mid52: Vec<f32> = Vec.with_capacity(16 * 64)
+    let io2 = StereoBlock {}
+    for q in 0..24u64 {
+        for i in 0..64 {
+            let s = (0.2 * std.f64.sin(w52 * (q * 64 + i).to_f64())).to_f32()
+            io.l[i] = s; io.r[i] = s; io2.l[i] = s; io2.r[i] = s
+        }
+        d_dry.process(ProcessContext { frame: q * 64, lo: 0, hi: 64 }, key, mut io, mut m)
+        d_mid.process(ProcessContext { frame: q * 64, lo: 0, hi: 64 }, key, mut io2, mut m)
+        if q >= 8 {
+            for i in 0..64 { dry52.push(io.l[i]); mid52.push(io2.l[i]) }
+        }
+    }
+    let p_dry52 = fe_goertzel_pow(dry52.view_of(), sr, 5200.0)
+    let p_mid52 = fe_goertzel_pow(mid52.view_of(), sr, 5200.0)
+    assert p_mid52 > p_dry52 * 0.80 && p_mid52 < p_dry52 * 1.05
+
+    // Nonzero out_db: mix == 0.62 matches 0.38 * (mix == 0) + 0.62 * (mix == 1) across 4x/2x/1x
+    // because out_db scales only the shaped branch and downsampling/DC/tone are linear.
+    let io3 = StereoBlock {}
+    for rt in [r48, r96, r192] {
+        let mk: fn(f32) -> Drive = { mx => Drive.new(DriveSpec { kind: .Fuzz, drive_db: 14.0, tone_hz: 4200.0, hysteresis: 0.3, out_db: -4.0, asym: 0.25, mix: mx }) }
+        let dd = mk(0.0); let dw = mk(1.0); let dm = mk(0.62)
+        dd.prepare(StreamSpec { rate: rt }); dw.prepare(StreamSpec { rate: rt }); dm.prepare(StreamSpec { rate: rt })
+        let wt = std.f64.TAU * 330.0 / rt.hz()
+        for q in 0..8u64 {
+            for i in 0..64 {
+                let s = (0.45 * std.f64.sin(wt * (q * 64 + i).to_f64())).to_f32()
+                io.l[i] = s; io.r[i] = -s
+                io2.l[i] = s; io2.r[i] = -s
+                io3.l[i] = s; io3.r[i] = -s
+            }
+            let ctx = ProcessContext { frame: q * 64, lo: 0, hi: 64 }
+            dd.process(ctx, key, mut io, mut m)
+            dw.process(ctx, key, mut io2, mut m)
+            dm.process(ctx, key, mut io3, mut m)
+            for i in 0..64 {
+                let exp_l = 0.38 * io.l[i] + 0.62 * io2.l[i]
+                let exp_r = 0.38 * io.r[i] + 0.62 * io2.r[i]
+                assert (io3.l[i] - exp_l).abs() < 1.0e-5
+                assert (io3.r[i] - exp_r).abs() < 1.0e-5
+            }
+        }
+    }
+
+    // Tremolo bounds.
+    let tr = Tremolo.new(TremoloSpec { hz: 5.2, depth: 0.55 })
+    tr.prepare(StreamSpec { rate: r48 })
+    for i in 0..64 { io.l[i] = 1.0; io.r[i] = 1.0 }
+    tr.process(ProcessContext { frame: 0, lo: 0, hi: 64 }, key, mut io, mut m)
+    for i in 0..64 { assert io.l[i] >= 0.44 && io.l[i] <= 1.001 }
+}

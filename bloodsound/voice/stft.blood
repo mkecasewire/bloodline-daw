@@ -1,0 +1,761 @@
+/// Rate-aware voice-processing primitives: buffer/channel helpers, centered 32-tap
+/// Blackman-Harris resampling, exact-clock COLA STFT/ISTFT, zero-phase `f64` `filtfilt`
+/// (Butterworth & RBJ notch), 1D envelopes & robust stats, and LPC / Janssen LSAR gap
+/// interpolation (`namespace sounds`, `caps: []`).
+namespace bloodsound
+
+priv const VS_PAD_MAX: u64 = 96
+priv const VS_AR_CTX: u64 = 256
+priv const VS_AR_LSAR_MAX: u64 = 64
+priv const VS_AR_MAX_ORDER: u64 = 64
+
+@inline
+priv fn vs_clamp_idx(idx: i64, last: i64) -> u64 {
+    if idx < 0 { 0 } else if idx > last { last.to_u64() } else { idx.to_u64() }
+}
+priv fn vs_copy_f32(x: [f32]) -> Vec<f32> {
+    let out: Vec<f32> = Vec.filled(x.len(), 0.0); for i in 0..x.len() { out[i] = x[i] }; out
+}
+
+// ── Buffer & channel helpers ────────────────────────────────────────────────
+
+/// Returns `buf`'s validated `SampleRate`, falling back to `SampleRate.studio()` if invalid.
+pub fn voice_rate(buf: AudioBuffer) -> SampleRate {
+    try { SampleRate.from_hz(buf.sample_rate)? } catch { RateError { .. } => SampleRate.studio() }
+}
+
+/// Extracts a mono `0.5 * (L + R)` vector from an interleaved stereo `AudioBuffer`.
+pub fn mono_from_buf(buf: AudioBuffer) -> Vec<f32> {
+    let n = buf.frames()
+    let out: Vec<f32> = Vec.filled(n, 0.0)
+    for i in 0..n { out[i] = 0.5 * (buf.samples[i * 2] + buf.samples[i * 2 + 1]) }
+    out
+}
+
+/// Extracts a single channel (`0` = left, `1` = right) from `buf`.
+pub fn channel_from_buf(buf: AudioBuffer, ch: u64) -> Vec<f32> {
+    let n = buf.frames()
+    let c: u64 = if ch == 0 { 0 } else { 1 }
+    let out: Vec<f32> = Vec.filled(n, 0.0)
+    for i in 0..n { out[i] = buf.samples[i * 2 + c] }
+    out
+}
+
+/// Returns `true` when `max |L - R| <= 1e-6` across all frames of `buf`.
+pub fn buf_is_mono(buf: AudioBuffer) -> bool {
+    for i in 0..buf.frames() {
+        if !((buf.samples[i * 2] - buf.samples[i * 2 + 1]).abs() <= 1.0e-6) { return false }
+    }
+    true
+}
+
+/// Wraps a mono slice into an interleaved stereo `AudioBuffer` (duplicating into L and R).
+pub fn buf_from_mono(sr: u32, x: [f32]) -> AudioBuffer {
+    let rate = if sr == 0u32 { SampleRate.studio().hz_u32() } else { sr }
+    let samples: Vec<f32> = Vec.filled(x.len() * 2, 0.0)
+    for i in 0..x.len() { let v = x[i]; samples[i * 2] = v; samples[i * 2 + 1] = v }
+    AudioBuffer { sample_rate: rate, samples }
+}
+
+/// Wraps separate left/right slices into an interleaved stereo `AudioBuffer`.
+pub fn buf_from_lr(sr: u32, l: [f32], r: [f32]) -> AudioBuffer {
+    let rate = if sr == 0u32 { SampleRate.studio().hz_u32() } else { sr }
+    let n = if l.len() < r.len() { l.len() } else { r.len() }
+    let samples: Vec<f32> = Vec.filled(n * 2, 0.0)
+    for i in 0..n { samples[i * 2] = l[i]; samples[i * 2 + 1] = r[i] }
+    AudioBuffer { sample_rate: rate, samples }
+}
+
+/// Resamples `buf` to `target` with a centered, zero-lag 32-tap 4-term Blackman-Harris
+/// windowed-sinc polyphase filter. Exact clone when sample rates match.
+pub fn resample_buffer(buf: AudioBuffer, target: SampleRate) -> AudioBuffer {
+    let src = voice_rate(buf)
+    if src.hz_u32() == target.hz_u32() {
+        return AudioBuffer { sample_rate: target.hz_u32(), samples: buf.samples.clone() }
+    }
+    let in_frames = buf.frames()
+    let out_frames = (in_frames.to_f64() * target.hz() / src.hz() + 0.5).to_u64()
+    if in_frames == 0 || out_frames == 0 { return AudioBuffer.silent(target.hz_u32(), 0) }
+    let ratio = src.hz() / target.hz(); let table: Vec<f32> = []
+    rs_build_table(mut table, ratio)
+    let out: Vec<f32> = Vec.filled(out_frames * 2, 0.0)
+    let last = (in_frames - 1).to_i64(); let center = (RS_HALF - 1).to_i64(); let phases_f = RS_PHASES.to_f64()
+    for o in 0..out_frames {
+        let pos = o.to_f64() * ratio; let idx_f = std.f64.floor(pos); let idx = idx_f.to_i64()
+        let pf_full = (pos - idx_f) * phases_f; let p0_raw = std.f64.floor(pf_full).to_u64()
+        let p0 = if p0_raw >= RS_PHASES { RS_PHASES - 1 } else { p0_raw }
+        let pf = (pf_full - p0.to_f64()).to_f32(); let row0 = p0 * RS_TAPS; let row1 = row0 + RS_TAPS
+        let acc_l: f64 = 0.0; let acc_r: f64 = 0.0
+        for j in 0..RS_TAPS {
+            let s = vs_clamp_idx(idx + j.to_i64() - center, last)
+            let c0 = table[row0 + j]; let c = (c0 + (table[row1 + j] - c0) * pf).to_f64()
+            acc_l += c * buf.samples[s * 2].to_f64(); acc_r += c * buf.samples[s * 2 + 1].to_f64()
+        }
+        out[o * 2] = acc_l.to_f32(); out[o * 2 + 1] = acc_r.to_f32()
+    }
+    AudioBuffer { sample_rate: target.hz_u32(), samples: out }
+}
+
+/// Computes `max |sample|` per bucket across both channels (`buckets` entries when `frames > 0`).
+pub fn waveform_peaks(buf: AudioBuffer, buckets: u64) -> Vec<f32> {
+    let frames = buf.frames()
+    if buckets == 0 || frames == 0 { return [] }
+    let out: Vec<f32> = Vec.filled(buckets, 0.0)
+    for b in 0..buckets {
+        let s0 = (b * frames) / buckets; let s1_raw = ((b + 1) * frames) / buckets
+        let s1_min = if s1_raw <= s0 { s0 + 1 } else { s1_raw }
+        let s1 = if s1_min > frames { frames } else { s1_min }; let pk: f32 = 0.0
+        for i in s0..s1 {
+            let al = buf.samples[i * 2].abs(); let ar = buf.samples[i * 2 + 1].abs()
+            if al > pk { pk = al }; if ar > pk { pk = ar }
+        }
+        out[b] = pk
+    }
+    out
+}
+
+// ── Exact-clock COLA STFT / ISTFT ───────────────────────────────────────────
+
+/// Row-major (`frame * bins + bin`) Hermitian-symmetric complex STFT grid (`bins = n_fft / 2 + 1`).
+pub struct StftGrid {
+    pub n_fft: u64, pub hop: u64, pub bins: u64, pub frames: u64, pub orig_len: u64,
+    pub re: Vec<f32>, pub im: Vec<f32>,
+}
+
+@inline
+priv fn vs_pad_sample(x: [f32], padded_idx: u64, pad: u64) -> f32 {
+    let n = x.len()
+    if padded_idx < pad {
+        let d = pad - padded_idx
+        return if d < n { x[d] } else { 0.0 }
+    }
+    let i = padded_idx - pad
+    if i < n { return x[i] }
+    let d = i - n + 1
+    if d < n { x[n - 1 - d] } else { 0.0 }
+}
+
+/// Center-padded (`n_fft / 2` reflect/zero pad) `sqrt(Hann)` forward STFT covering all of `x`.
+pub fn stft_forward(x: [f32], n_fft: u64, hop: u64) -> StftGrid {
+    let nf = fft_next_pow2(if n_fft < 64 { 64 } else { n_fft }); let half = nf / 2
+    let hp = if hop < 1 { 1 } else if hop > half { half } else { hop }
+    let bins = half + 1; let orig_len = x.len()
+    if orig_len == 0 { return StftGrid { n_fft: nf, hop: hp, bins, frames: 0, orig_len: 0, re: [], im: [] } }
+    let frames = (orig_len + hp - 1) / hp + 1
+    let plan = FftPlan.new(nf); let win = fft_sqrt_hann(nf)
+    let out_re: Vec<f32> = Vec.filled(frames * bins, 0.0); let out_im: Vec<f32> = Vec.filled(frames * bins, 0.0)
+    let re: Vec<f32> = Vec.filled(nf, 0.0); let im: Vec<f32> = Vec.filled(nf, 0.0)
+    for f in 0..frames {
+        let base = f * hp
+        for k in 0..nf { re[k] = vs_pad_sample(x, base + k, half) * win[k]; im[k] = 0.0 }
+        plan.exec(mut re, mut im)
+        let row = f * bins
+        for k in 0..bins { out_re[row + k] = re[k]; out_im[row + k] = im[k] }
+    }
+    StftGrid { n_fft: nf, hop: hp, bins, frames, orig_len, re: out_re, im: out_im }
+}
+
+/// Exact-clock overlap-add inverse STFT returning `g.orig_len` samples with 0-sample lag.
+pub fn stft_inverse(g: StftGrid) -> Vec<f32> {
+    if g.orig_len == 0 || g.frames == 0 || g.n_fft < 2 || g.hop == 0 {
+        return Vec.filled(g.orig_len, 0.0)
+    }
+    let nf = g.n_fft; let half = nf / 2; let bins = g.bins; let hp = g.hop
+    let total = (g.frames - 1) * hp + nf
+    let acc: Vec<f32> = Vec.filled(total, 0.0); let wsum: Vec<f32> = Vec.filled(total, 0.0)
+    let plan = FftPlan.new(nf); let win = fft_sqrt_hann(nf)
+    let re: Vec<f32> = Vec.filled(nf, 0.0); let im: Vec<f32> = Vec.filled(nf, 0.0)
+    for f in 0..g.frames {
+        let row = f * bins
+        for k in 0..bins { re[k] = g.re[row + k]; im[k] = g.im[row + k] }
+        im[0] = 0.0; im[half] = 0.0
+        for k in 1..half { re[nf - k] = re[k]; im[nf - k] = -im[k] }
+        plan.exec_inv(mut re, mut im)
+        let base = f * hp
+        for k in 0..nf { let w = win[k]; acc[base + k] += re[k] * w; wsum[base + k] += w * w }
+    }
+    let out: Vec<f32> = Vec.filled(g.orig_len, 0.0)
+    for i in 0..g.orig_len {
+        let idx = half + i
+        if idx < total { out[i] = acc[idx] / (if wsum[idx] > 1.0e-8 { wsum[idx] } else { 1.0e-8 }) }
+    }
+    out
+}
+
+/// Returns the complex magnitude at `(frame, bin)` (`0.0` if out of bounds).
+@inline
+pub fn StftGrid.mag(g: StftGrid, frame: u64, bin: u64) -> f32 {
+    if frame >= g.frames || bin >= g.bins { return 0.0 }
+    let i = frame * g.bins + bin; let r = g.re[i]; let m = g.im[i]
+    std.f32.sqrt(r * r + m * m)
+}
+
+/// Multiplies complex bin `(frame, bin)` by real `gain`.
+@inline
+pub fn StftGrid.scale_bin(mut g: StftGrid, frame: u64, bin: u64, gain: f32) {
+    if frame >= g.frames || bin >= g.bins { return }
+    let i = frame * g.bins + bin; g.re[i] = g.re[i] * gain; g.im[i] = g.im[i] * gain
+}
+
+// ── Zero-phase `f64` filtfilt & Butterworth / notch helpers ─────────────────
+
+@derive(Copy)
+priv struct VsBiquad64 { b0: f64, b1: f64, b2: f64, a1: f64, a2: f64 }
+
+@inline
+priv fn vs_bq_norm(b0: f64, b1: f64, b2: f64, a0: f64, a1: f64, a2: f64) -> VsBiquad64 {
+    let inv = 1.0 / a0
+    VsBiquad64 { b0: b0 * inv, b1: b1 * inv, b2: b2 * inv, a1: a1 * inv, a2: a2 * inv }
+}
+
+priv fn vs_bq_zi(s: VsBiquad64) -> (f64, f64) {
+    let denom = 1.0 + s.a1 + s.a2
+    if denom.abs() <= 1.0e-12 { return (0.0, 0.0) }
+    let g = (s.b0 + s.b1 + s.b2) / denom
+    (g - s.b0, s.b2 - s.a2 * g)
+}
+
+priv fn vs_filtfilt_sos(x: [f32], sos: [VsBiquad64]) -> Vec<f32> {
+    let n = x.len()
+    if n == 0 { return [] }
+    if n == 1 || sos.len() == 0 { return vs_copy_f32(x) }
+    let pad = if n - 1 < VS_PAD_MAX { n - 1 } else { VS_PAD_MAX }
+    let m = n + 2 * pad
+    let buf: Vec<f64> = Vec.filled(m, 0.0)
+    let x0 = x[0].to_f64(); let xn = x[n - 1].to_f64()
+    for i in 0..pad { buf[i] = 2.0 * x0 - x[pad - i].to_f64() }
+    for i in 0..n { buf[pad + i] = x[i].to_f64() }
+    for i in 0..pad { buf[pad + n + i] = 2.0 * xn - x[n - 2 - i].to_f64() }
+    for si in 0..sos.len() {
+        let s = sos[si]
+        let (zi1, zi2) = vs_bq_zi(s)
+        let z1 = zi1 * buf[0]; let z2 = zi2 * buf[0]
+        for i in 0..m {
+            let v = buf[i]; let y = s.b0 * v + z1
+            z1 = s.b1 * v - s.a1 * y + z2; z2 = s.b2 * v - s.a2 * y; buf[i] = y
+        }
+        z1 = zi1 * buf[m - 1]; z2 = zi2 * buf[m - 1]
+        let ri = m
+        while ri > 0 {
+            ri -= 1; let v = buf[ri]; let y = s.b0 * v + z1
+            z1 = s.b1 * v - s.a1 * y + z2; z2 = s.b2 * v - s.a2 * y; buf[ri] = y
+        }
+    }
+    let out: Vec<f32> = Vec.filled(n, 0.0)
+    for i in 0..n { let v = buf[pad + i]; out[i] = if std.f64.is_finite(v) { v.to_f32() } else { 0.0 } }
+    out
+}
+
+priv fn vs_butter_sos(rate: SampleRate, hz: f32, order: u32, is_hp: bool) -> Vec<VsBiquad64> {
+    let ord: u32 = if order < 1u32 { 1u32 } else if order > 4u32 { 4u32 } else { order }
+    let sr = rate.hz()
+    let fc = clamp_f64(hz.to_f64(), 1.0e-3, 0.48 * sr)
+    let sos: Vec<VsBiquad64> = Vec.with_capacity(2)
+    if (ord & 1u32) != 0u32 {
+        let k = std.f64.tan(std.f64.PI * fc / sr)
+        let s1 = if is_hp { vs_bq_norm(1.0, -1.0, 0.0, 1.0 + k, k - 1.0, 0.0) }
+                 else { vs_bq_norm(k, k, 0.0, 1.0 + k, k - 1.0, 0.0) }
+        sos.push(s1)
+    }
+    let (sn, cs) = std.f64.sin_cos(std.f64.TAU * fc / sr)
+    for j in 0..(ord / 2u32).to_u64() {
+        let phi = 0.5 * std.f64.PI - std.f64.PI * (2 * j + 1).to_f64() / (2.0 * ord.to_f64())
+        let q = 1.0 / (2.0 * std.f64.cos(phi))
+        let alpha = sn / (2.0 * q)
+        if is_hp {
+            let b0 = 0.5 * (1.0 + cs)
+            sos.push(vs_bq_norm(b0, -(1.0 + cs), b0, 1.0 + alpha, -2.0 * cs, 1.0 - alpha))
+        } else {
+            let b1 = 1.0 - cs
+            sos.push(vs_bq_norm(0.5 * b1, b1, 0.5 * b1, 1.0 + alpha, -2.0 * cs, 1.0 - alpha))
+        }
+    }
+    sos
+}
+
+/// Exact RBJ notch `RateBiquad` centered at `hz` with quality factor `q`.
+pub fn notch_biquad(rate: SampleRate, hz: f32, q: f32) -> RateBiquad {
+    let (_, cs, alpha) = cl_rbj_trig(rate, hz, q)
+    cl_rbj_norm(1.0, -2.0 * cs, 1.0, 1.0 + alpha, -2.0 * cs, 1.0 - alpha)
+}
+
+/// Zero-phase forward-backward filtering of `x` with `b` in `f64` state (odd-reflected pad).
+pub fn filtfilt_biquad(x: [f32], b: RateBiquad) -> Vec<f32> {
+    let sos: Vec<VsBiquad64> = [VsBiquad64 {
+        b0: b.b0.to_f64(), b1: b.b1.to_f64(), b2: b.b2.to_f64(), a1: b.a1.to_f64(), a2: b.a2.to_f64(),
+    }]
+    vs_filtfilt_sos(x, sos.view_of())
+}
+
+/// Zero-phase Butterworth highpass (`order` clamped to `1..=4`, effective `2..=8`).
+pub fn filtfilt_hp(x: [f32], rate: SampleRate, hz: f32, order: u32) -> Vec<f32> {
+    vs_filtfilt_sos(x, vs_butter_sos(rate, hz, order, true).view_of())
+}
+
+/// Zero-phase Butterworth lowpass (`order` clamped to `1..=4`, effective `2..=8`).
+pub fn filtfilt_lp(x: [f32], rate: SampleRate, hz: f32, order: u32) -> Vec<f32> {
+    vs_filtfilt_sos(x, vs_butter_sos(rate, hz, order, false).view_of())
+}
+
+/// Zero-phase Butterworth bandpass (`filtfilt_lp(filtfilt_hp(...))`).
+pub fn filtfilt_bp(x: [f32], rate: SampleRate, lo_hz: f32, hi_hz: f32, order: u32) -> Vec<f32> {
+    filtfilt_lp(filtfilt_hp(x, rate, lo_hz, order).view_of(), rate, hi_hz, order)
+}
+
+/// Zero-phase `f64` RBJ notch filter at `hz` with quality factor `q`.
+pub fn filtfilt_notch(x: [f32], rate: SampleRate, hz: f32, q: f32) -> Vec<f32> {
+    let (_, cs, alpha) = cl_rbj_trig(rate, hz, q)
+    let sos: Vec<VsBiquad64> = [vs_bq_norm(1.0, -2.0 * cs, 1.0, 1.0 + alpha, -2.0 * cs, 1.0 - alpha)]
+    vs_filtfilt_sos(x, sos.view_of())
+}
+
+// ── 1D envelope & robust stats ──────────────────────────────────────────────
+
+/// Clamped cubic smoothstep mapping `[lo, hi]` onto `[0, 1]`.
+@inline
+@budget(max_heap_allocs: 0)
+pub fn smooth_gate(x: f32, lo: f32, hi: f32) -> f32 {
+    if hi <= lo { return if x >= hi { 1.0 } else { 0.0 } }
+    let t = clamp_f32((x - lo) / (hi - lo), 0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Edge-clamped 1D Gaussian smoothing with normalized kernel of radius `ceil(3.5 * sigma)`.
+pub fn gaussian_1d(x: [f32], sigma: f32) -> Vec<f32> {
+    let n = x.len()
+    if n == 0 { return [] }
+    if !(sigma > 0.0) || !std.f32.is_finite(sigma) { return vs_copy_f32(x) }
+    let sig = sigma.to_f64(); let r = std.f64.ceil(3.5 * sig).to_u64()
+    if r == 0 { return vs_copy_f32(x) }
+    let klen = 2 * r + 1; let ker: Vec<f64> = Vec.filled(klen, 0.0)
+    let inv_2s2 = 0.5 / (sig * sig); let ksum: f64 = 0.0
+    for k in 0..klen {
+        let d = k.to_f64() - r.to_f64()
+        let w = std.f64.exp(-d * d * inv_2s2); ker[k] = w; ksum += w
+    }
+    let inv_sum = if ksum > 0.0 { 1.0 / ksum } else { 1.0 }
+    for k in 0..klen { ker[k] = ker[k] * inv_sum }
+    let out: Vec<f32> = Vec.filled(n, 0.0)
+    let last = (n - 1).to_i64(); let ri = r.to_i64()
+    for i in 0..n {
+        let acc: f64 = 0.0; let ii = i.to_i64()
+        for k in 0..klen { acc += ker[k] * x[vs_clamp_idx(ii + k.to_i64() - ri, last)].to_f64() }
+        out[i] = acc.to_f32()
+    }
+    out
+}
+
+/// Centered 1D running maximum filter in `O(n)` time via a monotonic deque.
+pub fn max_filter_1d(x: [f32], width: u64) -> Vec<f32> {
+    let n = x.len()
+    if n == 0 { return [] }
+    let w = if width < 1 { 1 } else { width }
+    let half = w / 2; let right_span = w - half
+    let out: Vec<f32> = Vec.filled(n, 0.0)
+    let dq: Vec<u64> = Vec.filled(n, 0)
+    let head: u64 = 0; let tail: u64 = 0; let pushed: u64 = 0
+    for i in 0..n {
+        let lo = if i > half { i - half } else { 0 }
+        let hi = if i + right_span > n { n } else { i + right_span }
+        while pushed < hi {
+            let v = x[pushed]
+            while tail > head && x[dq[tail - 1]] <= v { tail -= 1 }
+            dq[tail] = pushed; tail += 1; pushed += 1
+        }
+        while head < tail && dq[head] < lo { head += 1 }
+        out[i] = x[dq[head]]
+    }
+    out
+}
+
+priv fn vs_sift_down(mut v: Vec<f32>, start: u64, end: u64) {
+    let root = start
+    while root * 2 + 1 <= end {
+        let child = root * 2 + 1; let swap = root
+        if v[swap] < v[child] { swap = child }
+        if child + 1 <= end && v[swap] < v[child + 1] { swap = child + 1 }
+        if swap == root { return }
+        let tmp = v[root]; v[root] = v[swap]; v[swap] = tmp; root = swap
+    }
+}
+
+priv fn vs_sort_f32(mut v: Vec<f32>) {
+    let n = v.len()
+    if n < 2 { return }
+    let start = n / 2
+    while start > 0 { start -= 1; vs_sift_down(mut v, start, n - 1) }
+    let end = n - 1
+    while end > 0 {
+        let tmp = v[end]; v[end] = v[0]; v[0] = tmp
+        end -= 1; vs_sift_down(mut v, 0, end)
+    }
+}
+
+/// Centered, edge-clamped 1D median filter (even `width` rounds up to the next odd width).
+pub fn median_filter_1d(x: [f32], width: u64) -> Vec<f32> {
+    let n = x.len()
+    if n == 0 { return [] }
+    let w = if width < 1 { 1 } else if (width & 1) == 0 { width + 1 } else { width }
+    if w == 1 { return vs_copy_f32(x) }
+    let half = w / 2; let off = half.to_i64(); let last = (n - 1).to_i64()
+    let out: Vec<f32> = Vec.filled(n, 0.0)
+    let win: Vec<f32> = Vec.filled(w, 0.0)
+    for i in 0..n {
+        let ii = i.to_i64()
+        for k in 0..w {
+            let val = x[vs_clamp_idx(ii + k.to_i64() - off, last)]
+            win[k] = if std.f32.is_finite(val) { val } else { 0.0 }
+        }
+        vs_sort_f32(mut win); out[i] = win[half]
+    }
+    out
+}
+
+/// Linearly interpolated percentile (`pct` in `0..=100`) of finite values in `x` (`0.0` if empty).
+pub fn percentile_f32(x: [f32], pct: f32) -> f32 {
+    if x.len() == 0 { return 0.0 }
+    let v: Vec<f32> = Vec.with_capacity(x.len())
+    for i in 0..x.len() { if std.f32.is_finite(x[i]) { v.push(x[i]) } }
+    if v.len() == 0 { return 0.0 }
+    vs_sort_f32(mut v)
+    let p = clamp_f64(pct.to_f64(), 0.0, 100.0) * 0.01 * (v.len() - 1).to_f64()
+    let lo = std.f64.floor(p).to_u64()
+    let hi = if lo + 1 < v.len() { lo + 1 } else { lo }
+    let frac = p - lo.to_f64()
+    (v[lo].to_f64() * (1.0 - frac) + v[hi].to_f64() * frac).to_f32()
+}
+
+/// Block mean-square RMS in dBFS (optional Gaussian smoothing on energy), floored at `-120.0`.
+pub fn block_rms_db(x: [f32], hop: u64, sigma_blocks: f32) -> Vec<f32> {
+    let n = x.len()
+    if n == 0 { return [] }
+    let hp = if hop < 1 { 1 } else { hop }
+    let nb = (n + hp - 1) / hp
+    let energy: Vec<f32> = Vec.filled(nb, 0.0)
+    for b in 0..nb {
+        let s0 = b * hp; let s1 = if s0 + hp < n { s0 + hp } else { n }
+        let acc: f64 = 0.0
+        for i in s0..s1 { let v = x[i].to_f64(); acc += v * v }
+        energy[b] = (acc / (s1 - s0).to_f64()).to_f32()
+    }
+    let sm = if sigma_blocks > 0.0 { gaussian_1d(energy.view_of(), sigma_blocks) } else { energy }
+    let out: Vec<f32> = Vec.filled(nb, -120.0)
+    for b in 0..nb {
+        let e = sm[b].to_f64()
+        if e > 1.0e-12 {
+            let db = (10.0 * std.f64.log10(e)).to_f32()
+            out[b] = if db < -120.0 { -120.0 } else { db }
+        }
+    }
+    out
+}
+
+/// Linearly interpolates a block-rate dB envelope (centers `(i + 0.5) * hop`) to `n` linear gains.
+pub fn interp_gain_db(env_db: [f32], hop: u64, n: u64) -> Vec<f32> {
+    if n == 0 { return [] }
+    if env_db.len() == 0 { return Vec.filled(n, 1.0) }
+    let inv_hp = 1.0 / (if hop < 1 { 1 } else { hop }).to_f64()
+    let last = env_db.len() - 1; let last_f = last.to_f64()
+    let out: Vec<f32> = Vec.filled(n, 1.0)
+    for i in 0..n {
+        let u = i.to_f64() * inv_hp - 0.5
+        let db = if u <= 0.0 { env_db[0] } else if u >= last_f { env_db[last] } else {
+            let k = u.to_u64()
+            env_db[k] + (env_db[k + 1] - env_db[k]) * (u - k.to_f64()).to_f32()
+        }
+        out[i] = db_to_lin(db)
+    }
+    out
+}
+
+// ── LPC & LSAR / Janssen AR gap interpolation (`f64`) ───────────────────────
+
+priv fn vs_accum_autocorr(x: [f32], lo: u64, hi: u64, p: u64, mut r: Vec<f64>) {
+    if hi <= lo { return }
+    let kmax = if p < hi - lo { p } else { hi - lo - 1 }
+    for k in 0..=kmax {
+        let s: f64 = 0.0
+        for i in (lo + k)..hi { s += x[i].to_f64() * x[i - k].to_f64() }
+        r[k] = r[k] + s
+    }
+}
+
+priv fn vs_levinson_from_r(r: [f64], order: u64, p: u64) -> (Vec<f64>, f64) {
+    let a: Vec<f64> = Vec.filled(order + 1, 0.0); a[0] = 1.0
+    if r.len() == 0 || !(r[0] > 1.0e-20) || !std.f64.is_finite(r[0]) { return (a, 0.0) }
+    let err = r[0] * (1.0 + 1.0e-5)
+    let tmp: Vec<f64> = Vec.filled(p + 1, 0.0)
+    for m in 1..=p {
+        let acc = r[m]
+        for j in 1..m { acc += a[j] * r[m - j] }
+        let k = -acc / err
+        if !std.f64.is_finite(k) || k.abs() >= 0.999999 { break }
+        for j in 1..m { tmp[j] = a[j] + k * a[m - j] }
+        for j in 1..m { a[j] = tmp[j] }
+        a[m] = k; err = err * (1.0 - k * k)
+        if err <= 1.0e-24 { break }
+    }
+    (a, err)
+}
+
+/// Computes regularized (`r[0] *= 1 + 1e-5`) Levinson-Durbin LPC `(a, err)` with `a[0] = 1.0`.
+pub fn lpc_levinson(x: [f32], order: u64) -> (Vec<f64>, f64) {
+    if x.len() == 0 { let a: Vec<f64> = Vec.filled(order + 1, 0.0); a[0] = 1.0; return (a, 0.0) }
+    let p = if order == 0 { 0 } else if order >= x.len() { x.len() - 1 } else { order }
+    let r: Vec<f64> = Vec.filled(p + 1, 0.0)
+    vs_accum_autocorr(x, 0, x.len(), p, mut r)
+    if p == 0 { let a: Vec<f64> = Vec.filled(order + 1, 0.0); a[0] = 1.0; return (a, r[0]) }
+    vs_levinson_from_r(r.view_of(), order, p)
+}
+
+/// Computes the FIR prediction residual `e[n] = sum_{k=0..a.len} a[k] * x[n - k]`.
+pub fn lpc_residual(x: [f32], a: [f64]) -> Vec<f32> {
+    let out: Vec<f32> = Vec.filled(x.len(), 0.0)
+    if x.len() == 0 || a.len() == 0 { return out }
+    for i in 0..x.len() {
+        let kmax = if i + 1 < a.len() { i + 1 } else { a.len() }
+        let s: f64 = 0.0
+        for k in 0..kmax { s += a[k] * x[i - k].to_f64() }
+        out[i] = s.to_f32()
+    }
+    out
+}
+
+priv fn vs_cholesky_toeplitz(b: [f64], rhs: [f64], g: u64, jitter: f64, mut sol: Vec<f64>) -> bool {
+    let l: Vec<f64> = Vec.filled(g * g, 0.0)
+    for i in 0..g {
+        for j in 0..=i {
+            let d = i - j
+            let s = (if d < b.len() { b[d] } else { 0.0 }) + (if i == j { jitter } else { 0.0 })
+            for k in 0..j { s -= l[i * g + k] * l[j * g + k] }
+            if i == j {
+                if !(s > 1.0e-18) || !std.f64.is_finite(s) { return false }
+                l[i * g + j] = std.f64.sqrt(s)
+            } else { l[i * g + j] = s / l[j * g + j] }
+        }
+    }
+    for i in 0..g {
+        let s = rhs[i]
+        for k in 0..i { s -= l[i * g + k] * sol[k] }
+        sol[i] = s / l[i * g + i]
+    }
+    let ri = g
+    while ri > 0 {
+        ri -= 1; let s = sol[ri]
+        for k in (ri + 1)..g { s -= l[k * g + ri] * sol[k] }
+        sol[ri] = s / l[ri * g + ri]
+    }
+    true
+}
+
+priv fn vs_ar_solve_lsar(mut x: Vec<f32>, start: u64, g: u64, a: [f64], lim: f32) {
+    let n = x.len(); let end = start + g; let p = a.len() - 1
+    let b: Vec<f64> = Vec.filled(p + 1, 0.0)
+    for d in 0..=p {
+        let s: f64 = 0.0
+        for k in 0..=(p - d) { s += a[k] * a[k + d] }
+        b[d] = s
+    }
+    let rhs: Vec<f64> = Vec.filled(g, 0.0)
+    for i in 0..g {
+        let pos = start + i; let s: f64 = 0.0
+        let k_lo = if pos > p { pos - p } else { 0 }
+        let k_hi = if pos + p + 1 < n { pos + p + 1 } else { n }
+        for k in k_lo..k_hi {
+            if k < start || k >= end {
+                s -= b[if k > pos { k - pos } else { pos - k }] * x[k].to_f64()
+            }
+        }
+        rhs[i] = s
+    }
+    let sol: Vec<f64> = Vec.filled(g, 0.0)
+    let ok = vs_cholesky_toeplitz(b.view_of(), rhs.view_of(), g, 0.0, mut sol)
+        || vs_cholesky_toeplitz(b.view_of(), rhs.view_of(), g, 1.0e-9 * b[0], mut sol)
+        || vs_cholesky_toeplitz(b.view_of(), rhs.view_of(), g, 1.0e-6 * b[0], mut sol)
+    if !ok { return }
+    for i in 0..g {
+        let v = sol[i]
+        x[start + i] = if std.f64.is_finite(v) { clamp_f32(v.to_f32(), -lim, lim) } else { 0.0 }
+    }
+}
+
+priv fn vs_ar_solve_blend(mut x: Vec<f32>, start: u64, g: u64, a: [f64], lim: f32) {
+    let n = x.len(); let end = start + g; let p = a.len() - 1; let lim64 = lim.to_f64()
+    let fwd: Vec<f64> = Vec.filled(g, 0.0); let bwd: Vec<f64> = Vec.filled(g, 0.0)
+    for i in 0..g {
+        let s: f64 = 0.0
+        for k in 1..=p {
+            let prev = if i >= k { fwd[i - k] } else if start + i >= k { x[start + i - k].to_f64() } else { 0.0 }
+            s -= a[k] * prev
+        }
+        fwd[i] = if std.f64.is_finite(s) { clamp_f64(s, -lim64, lim64) } else { 0.0 }
+    }
+    let ri = g
+    while ri > 0 {
+        ri -= 1; let s: f64 = 0.0
+        for k in 1..=p {
+            let nxt = if ri + k < g { bwd[ri + k] } else if start + ri + k < n { x[start + ri + k].to_f64() } else { 0.0 }
+            s -= a[k] * nxt
+        }
+        bwd[ri] = if std.f64.is_finite(s) { clamp_f64(s, -lim64, lim64) } else { 0.0 }
+    }
+    let denom = (g + 1).to_f64()
+    for i in 0..g {
+        let v = if start == 0 { bwd[i] } else if end >= n { fwd[i] } else {
+            let w = 0.5 - 0.5 * std.f64.cos(std.f64.PI * (i + 1).to_f64() / denom)
+            (1.0 - w) * fwd[i] + w * bwd[i]
+        }
+        x[start + i] = clamp_f32(v.to_f32(), -lim, lim)
+    }
+}
+
+/// Repairs `x[start..start+len]` in place via 2-pass Janssen AR interpolation (exact Cholesky
+/// LSAR for `len <= 64`, raised-cosine fwd/bwd AR blend for `len > 64`), clamped to `1.5 * local_peak`.
+pub fn ar_interp_gap(mut x: Vec<f32>, start: u64, len: u64, order: u64) {
+    let n = x.len()
+    if n == 0 || len == 0 || start >= n { return }
+    let g = if start + len > n { n - start } else { len }; let end = start + g
+    let c0 = if start > VS_AR_CTX { start - VS_AR_CTX } else { 0 }
+    let c1 = if end + VS_AR_CTX < n { end + VS_AR_CTX } else { n }
+    let pk: f64 = 0.0
+    for i in c0..start { let v = x[i].abs().to_f64(); if std.f64.is_finite(v) && v > pk { pk = v } }
+    for i in end..c1 { let v = x[i].abs().to_f64(); if std.f64.is_finite(v) && v > pk { pk = v } }
+    if pk <= 1.0e-12 { for i in start..end { x[i] = 0.0 }; return }
+    let lim = (1.5 * pk).to_f32()
+    let lv = if start > 0 { x[start - 1] } else { x[end] }
+    let rv = if end < n { x[end] } else { x[start - 1] }
+    for i in 0..g { x[start + i] = lv + (rv - lv) * ((i + 1).to_f32() / (g + 1).to_f32()) }
+    let clean_len = (start - c0) + (c1 - end)
+    let p_req = if order < 1 { 1 } else if order > VS_AR_MAX_ORDER { VS_AR_MAX_ORDER } else { order }
+    let p = if clean_len <= 2 { 1 } else if p_req >= clean_len / 2 { clean_len / 2 } else { p_req }
+    for pass in 0..2 {
+        let r: Vec<f64> = Vec.filled(p + 1, 0.0)
+        if pass == 0 {
+            vs_accum_autocorr(x.view_of(), c0, start, p, mut r)
+            vs_accum_autocorr(x.view_of(), end, c1, p, mut r)
+        } else { vs_accum_autocorr(x.view_of(), c0, c1, p, mut r) }
+        let (a, _) = vs_levinson_from_r(r.view_of(), p, p)
+        if g <= VS_AR_LSAR_MAX { vs_ar_solve_lsar(mut x, start, g, a.view_of(), lim) }
+        else { vs_ar_solve_blend(mut x, start, g, a.view_of(), lim) }
+    }
+}
+
+// ── Tests ───────────────────────────────────────────────────────────────────
+
+test "voice.stft: exact-clock COLA round-trip on odd length 7777" {
+    let n: u64 = 7777; let x: Vec<f32> = Vec.filled(n, 0.0)
+    for i in 0..n {
+        let t = i.to_f64()
+        x[i] = (0.5 * std.f64.sin(t * 0.031) + 0.3 * std.f64.cos(t * 0.19 + 0.7)
+            - 0.15 * std.f64.sin(t * 0.73)).to_f32()
+    }
+    let g1 = stft_forward(x.view_of(), 1024, 256); let y1 = stft_inverse(g1)
+    let g2 = stft_forward(x.view_of(), 512, 128); let y2 = stft_inverse(g2)
+    assert y1.len() == n && y2.len() == n
+    let e1: f32 = 0.0; let e2: f32 = 0.0
+    for i in 0..n {
+        let d1 = (y1[i] - x[i]).abs(); let d2 = (y2[i] - x[i]).abs()
+        if d1 > e1 { e1 = d1 }
+        if d2 > e2 { e2 = d2 }
+    }
+    assert e1 < 1.0e-4 && e2 < 1.0e-4
+    let m0 = g2.mag(2, 5); g2.scale_bin(2, 5, 0.5)
+    assert (g2.mag(2, 5) - 0.5 * m0).abs() < 1.0e-5
+}
+
+test "voice.stft: filtfilt zero-phase passband and >40 dB 60 Hz notch" {
+    let rate = SampleRate.studio(); let sr = rate.hz(); let n = rate.frames(2.0)
+    let sig: Vec<f32> = Vec.filled(n, 0.0); let hum: Vec<f32> = Vec.filled(n, 0.0)
+    for i in 0..n {
+        let t = i.to_f64() / sr
+        sig[i] = std.f64.sin(std.f64.TAU * 440.0 * t).to_f32()
+        hum[i] = std.f64.sin(std.f64.TAU * 60.0 * t).to_f32()
+    }
+    let hp = filtfilt_hp(sig.view_of(), rate, 80.0, 2u32)
+    let lp = filtfilt_lp(sig.view_of(), rate, 4000.0, 2u32)
+    let bp = filtfilt_bp(sig.view_of(), rate, 80.0, 4000.0, 3u32)
+    let nt = filtfilt_notch(sig.view_of(), rate, 60.0, 25.0)
+    let bq = filtfilt_biquad(sig.view_of(), notch_biquad(rate, 60.0, 25.0))
+    let lo = (2 * n) / 5; let hi = (3 * n) / 5
+    for i in lo..hi {
+        assert (hp[i] - sig[i]).abs() < 0.005 && (lp[i] - sig[i]).abs() < 0.005
+        assert (bp[i] - sig[i]).abs() < 0.005 && (nt[i] - sig[i]).abs() < 0.005
+        assert (bq[i] - sig[i]).abs() < 0.005
+    }
+    let nt_hum = filtfilt_notch(hum.view_of(), rate, 60.0, 25.0)
+    let pk: f32 = 0.0
+    for i in lo..hi { let a = nt_hum[i].abs(); if a > pk { pk = a } }
+    assert pk < 0.01
+}
+
+test "voice.stft: ar_interp_gap voiced waveform, long gap, silence, and boundaries" {
+    let sr = SampleRate.studio().hz(); let n: u64 = 1024
+    let orig: Vec<f32> = Vec.filled(n, 0.0); let work: Vec<f32> = Vec.filled(n, 0.0)
+    for i in 0..n {
+        let t = i.to_f64() / sr
+        let v = (0.5 * std.f64.sin(std.f64.TAU * 140.0 * t)
+            + 0.3 * std.f64.sin(std.f64.TAU * 280.0 * t + 0.5)
+            + 0.2 * std.f64.sin(std.f64.TAU * 420.0 * t + 1.2)).to_f32()
+        orig[i] = v; work[i] = v
+    }
+    let start: u64 = 500; let g: u64 = 24
+    for i in 0..g { work[start + i] = if (i & 1) == 0 { 4.0 } else { 0.0 } }
+    ar_interp_gap(mut work, start, g, 16)
+    let se: f64 = 0.0
+    for i in 0..g { let d = (work[start + i] - orig[start + i]).to_f64(); se += d * d }
+    assert std.f64.sqrt(se / g.to_f64()) < 0.02
+    let (a, err) = lpc_levinson(orig.view_of(), 12)
+    assert a.len() == 13 && a[0] == 1.0 && err >= 0.0
+    let res = lpc_residual(orig.view_of(), a.view_of())
+    assert res.len() == n && std.f32.is_finite(res[500])
+    ar_interp_gap(mut work, 300, 80, 12)
+    ar_interp_gap(mut work, 0, 6, 8)
+    ar_interp_gap(mut work, n - 4, 4, 8)
+    for i in 0..n { assert std.f32.is_finite(work[i]) }
+    let sil: Vec<f32> = Vec.filled(128, 0.0)
+    ar_interp_gap(mut sil, 40, 16, 8)
+    for i in 0..128 { assert sil[i] == 0.0 }
+}
+
+test "voice.stft: resample_buffer 44.1 <-> studio <-> 96 kHz and exact passthrough" {
+    let r_cd = SampleRate.cd(); let r_st = SampleRate.studio()
+    let r_96 = try { SampleRate.from_hz(96000u32)? } catch { RateError { .. } => { assert false; return } }
+    let n = r_cd.frames(0.05); let x: Vec<f32> = Vec.filled(n, 0.0)
+    for i in 0..n { x[i] = (0.7 * std.f64.sin(std.f64.TAU * 440.0 * i.to_f64() / r_cd.hz())).to_f32() }
+    let b_cd = buf_from_mono(r_cd.hz_u32(), x.view_of())
+    assert buf_is_mono(b_cd) && resample_buffer(b_cd, r_cd).samples == b_cd.samples
+    let b_st = resample_buffer(b_cd, r_st)
+    let b_back = resample_buffer(resample_buffer(b_st, r_96), r_cd)
+    assert b_st.frames() == (n.to_f64() * r_st.hz() / r_cd.hz() + 0.5).to_u64()
+    for i in 100..(b_st.frames() - 100) {
+        let want = (0.7 * std.f64.sin(std.f64.TAU * 440.0 * i.to_f64() / r_st.hz())).to_f32()
+        assert (b_st.samples[i * 2] - want).abs() < 0.005
+    }
+    for i in 100..(b_back.frames() - 100) { assert (b_back.samples[i * 2] - x[i]).abs() < 0.01 }
+}
+
+test "voice.stft: gaussian_1d, max_filter_1d, median_filter_1d, percentile_f32, waveform_peaks" {
+    let imp: Vec<f32> = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]
+    let gs = gaussian_1d(imp.view_of(), 1.0)
+    assert gs[3] > gs[2] && (gs[2] - gs[4]).abs() < 1.0e-6
+    let mx = max_filter_1d(imp.view_of(), 3)
+    assert mx[1] == 0.0 && mx[2] == 1.0 && mx[3] == 1.0 && mx[4] == 1.0 && mx[5] == 0.0
+    let md = median_filter_1d(imp.view_of(), 3)
+    for i in 0..7 { assert md[i] == 0.0 }
+    let vals: Vec<f32> = [10.0, 0.0, 30.0, 20.0, 40.0]; let empty: Vec<f32> = []
+    assert percentile_f32(vals.view_of(), 0.0) == 0.0 && percentile_f32(vals.view_of(), 50.0) == 20.0
+    assert percentile_f32(vals.view_of(), 25.0) == 10.0 && percentile_f32(vals.view_of(), 100.0) == 40.0
+    assert percentile_f32(empty.view_of(), 50.0) == 0.0
+    let l: Vec<f32> = [0.1, -0.8, 0.2, 0.3]; let r: Vec<f32> = [0.0, 0.2, -0.5, 0.1]
+    let buf = buf_from_lr(0u32, l.view_of(), r.view_of())
+    assert voice_rate(buf) == SampleRate.studio() && !buf_is_mono(buf)
+    assert (mono_from_buf(buf)[1] + 0.3).abs() < 1.0e-6 && channel_from_buf(buf, 1)[2] == -0.5
+    let pks = waveform_peaks(buf, 2)
+    assert pks.len() == 2 && (pks[0] - 0.8).abs() < 1.0e-6 && (pks[1] - 0.5).abs() < 1.0e-6
+    assert smooth_gate(0.5, 0.0, 1.0) == 0.5
+    let rms = block_rms_db(l.view_of(), 2, 0.0)
+    assert rms.len() == 2 && rms[0] > rms[1]
+    let env: Vec<f32> = [0.0, -6.0]
+    let gains = interp_gain_db(env.view_of(), 4, 8)
+    assert gains.len() == 8 && (gains[0] - 1.0).abs() < 0.01 && gains[7] < 0.55
+}

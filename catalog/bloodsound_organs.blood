@@ -1,0 +1,9 @@
+/// The organs and the accordion of blood-sound: the settings after `BS_INSTRUMENT` and `BS_LEVEL`.
+///
+/// Keep their order and add new ones at the end: their numbers are saved in songs.
+namespace catalog
+
+/// The settings in saved order.
+pub const BS_ORGANS_CONTROLS: [BloodsoundControl; 1] = [
+    BloodsoundControl { key: "organ.drive", name: "Drive", text: "How hard the amplifier of the tonewheel organ is pushed." }
+]

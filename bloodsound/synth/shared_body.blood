@@ -1,0 +1,699 @@
+/// Full-rate, sample-rate-aware `SharedBody` (`Module + Body`): runs once per instrument,
+/// never resets between notes, and combines a 4-zone SIMD modal plate/body (`<= 144` modes),
+/// optional 28-quad sympathetic-string bank (88 fundamentals + 24 duplex/aliquots),
+/// 8 SR-aware early-reflection taps, and `MicPair` stereo projection + HP/tilt EQ.
+namespace bloodsound
+
+priv const BD_SLEEP_EPS: f32 = 1.0e-11
+priv const BD_WAKE_EPS: f32 = 1.0e-9
+priv const BD_MAX_R_NORM: f64 = 0.9999999
+priv const BD_SYMP_QUADS: u64 = 28
+priv const BD_SYMP_KEYS: u64 = 88
+priv const BD_SYMP_IN: f32 = 0.22
+priv const BD_TAPS: u64 = 8
+
+@inline
+priv fn bd_finite(x: f32, fb: f32) -> f32 { if std.f32.is_finite(x) { x } else { fb } }
+@inline
+priv fn bd_clamp(x: f32, lo: f32, hi: f32, fb: f32) -> f32 { clamp_f32(bd_finite(x, fb), lo, hi) }
+
+/// Stereo microphone-pair placement and output conditioning (20 bytes, `Copy`).
+@derive(Copy, Eq, Show)
+pub struct MicPair {
+    pub width: f32 = 0.85, pub dist: f32 = 0.55, pub swap: bool = false,
+    pub tilt_db: f32 = 0.0, pub hp_hz: f32 = 32.0,
+}
+
+/// Configuration for a `SharedBody` radiating resonator.
+pub struct BodySpec {
+    pub table: ModeTable, pub direct: f32 = 0.35, pub body_gain: f32 = 0.65,
+    pub strings: f32 = 0.0, pub early: f32 = 0.25, pub mics: MicPair = MicPair {},
+    pub enabled: bool = true,
+}
+
+/// Clean stereo-panned 4-zone pass-through for self-radiating instruments (vibes, mug, plate).
+pub fn BodySpec.none() -> BodySpec {
+    BodySpec { table: ModeTable.empty_unit(), direct: 1.0, body_gain: 0.0, strings: 0.0, early: 0.0, enabled: false }
+}
+
+/// Woody hollow-body resonator (cello, upright bass, acoustic guitar).
+pub fn BodySpec.hollow(m: Material, air_hz: f32, top_hz: f32) -> BodySpec {
+    BodySpec {
+        table: ModeTable.hollow(m, air_hz, top_hz), direct: 0.35, body_gain: 0.68,
+        early: 0.22, mics: MicPair { width: 0.72, dist: 0.48, hp_hz: 32.0 },
+    }
+}
+
+/// Full-rate 144-mode orthotropic piano soundboard with optional sympathetic strings.
+pub fn BodySpec.board(c: SoundboardConfig, strings: f32) -> BodySpec {
+    BodySpec {
+        table: ModeTable.board(c), direct: 0.32, body_gain: bd_clamp(c.body, 0.0, 2.0, 0.65),
+        strings: bd_clamp(strings, 0.0, 2.0, 0.0), early: bd_clamp(c.early * 0.55, 0.0, 1.0, 0.28),
+        mics: MicPair {
+            width: bd_clamp(c.mic_width, 0.0, 1.5, 0.9), dist: bd_clamp(c.mic_dist, 0.1, 2.0, 0.62),
+            swap: c.swap_mics, tilt_db: bd_clamp(c.shelf_db, -12.0, 12.0, 0.0),
+            hp_hz: bd_clamp(c.hp_hz, 10.0, 250.0, 38.0),
+        },
+    }
+}
+
+/// Custom `BodySpec` wrapping an arbitrary `ModeTable`.
+pub fn BodySpec.from_table(move table: ModeTable, direct: f32, strings: f32) -> BodySpec {
+    BodySpec { table, direct: bd_clamp(direct, 0.0, 2.0, 0.35), strings: bd_clamp(strings, 0.0, 2.0, 0.0) }
+}
+
+priv struct BdModeCell {
+    priv q: simd<f32, 4> = std.simd.f32x4.splat(0.0), priv v: simd<f32, 4> = std.simd.f32x4.splat(0.0),
+    priv c_cos: simd<f32, 4> = std.simd.f32x4.splat(1.0), priv c_sin: simd<f32, 4> = std.simd.f32x4.splat(0.0),
+    priv r: simd<f32, 4> = std.simd.f32x4.splat(0.0), priv in_g: simd<f32, 4> = std.simd.f32x4.splat(0.0),
+    priv s0: simd<f32, 4> = std.simd.f32x4.splat(0.0), priv s1: simd<f32, 4> = std.simd.f32x4.splat(0.0),
+    priv s2: simd<f32, 4> = std.simd.f32x4.splat(0.0), priv s3: simd<f32, 4> = std.simd.f32x4.splat(0.0),
+    priv out_l: simd<f32, 4> = std.simd.f32x4.splat(0.0), priv out_r: simd<f32, 4> = std.simd.f32x4.splat(0.0),
+    priv active: bool = false, priv awake: bool = false,
+}
+
+priv struct BdSympCell {
+    priv q: simd<f32, 4> = std.simd.f32x4.splat(0.0), priv v: simd<f32, 4> = std.simd.f32x4.splat(0.0),
+    priv c_cos: simd<f32, 4> = std.simd.f32x4.splat(1.0), priv c_sin: simd<f32, 4> = std.simd.f32x4.splat(0.0),
+    priv r_open: simd<f32, 4> = std.simd.f32x4.splat(0.0), priv r_closed: simd<f32, 4> = std.simd.f32x4.splat(0.0),
+    priv r_cur: simd<f32, 4> = std.simd.f32x4.splat(0.0), priv in_g: simd<f32, 4> = std.simd.f32x4.splat(0.0),
+    priv out_l: simd<f32, 4> = std.simd.f32x4.splat(0.0), priv out_r: simd<f32, 4> = std.simd.f32x4.splat(0.0),
+    priv active: bool = false, priv awake: bool = false,
+}
+
+/// Shared per-instrument radiating body (never resets between notes; 0 allocs in `render`).
+pub struct SharedBody {
+    priv spec: BodySpec, priv rate: SampleRate,
+    priv cells: Vec<BdModeCell>, priv symp: Vec<BdSympCell>,
+    priv dampers: [f32; 88], priv sustain: f32,
+    priv dir_l: simd<f32, 4>, priv dir_r: simd<f32, 4>,
+    priv early_dl: RateDelay, priv early_lp: RatePole,
+    priv tap_d: [u64; 8], priv tap_l: [f32; 8], priv tap_r: [f32; 8],
+    priv dc_l: RateDc, priv dc_r: RateDc,
+    priv hp_l: RateBiquad, priv hp_r: RateBiquad,
+    priv tilt_l: RateBiquad, priv tilt_r: RateBiquad,
+}
+
+@inline
+priv fn bd_safe_rot(rate: SampleRate, hz: f64, t60_s: f64) -> (f32, f32, f32, f32) {
+    let wdt = std.f64.TAU * hz / rate.hz()
+    let (s64, c64) = std.f64.sin_cos(wdt)
+    let cf = c64.to_f32()
+    let sf = s64.to_f32()
+    let norm = std.f64.sqrt(cf.to_f64() * cf.to_f64() + sf.to_f64() * sf.to_f64())
+    let r_raw = rate.radius_f64(t60_s)
+    // Exact unit-peak resonant gain at every sample rate: in_g = 2 * (1 - r) in f64.
+    let in_g = (2.0 * (1.0 - r_raw)).to_f32()
+    let r64 = r_raw / norm
+    let r_safe = if r64 * norm >= BD_MAX_R_NORM { BD_MAX_R_NORM / norm } else { r64 }
+    let r32 = clamp_f32(r_safe.to_f32(), 0.0, 0.99999994)
+    let rf = if r32.to_f64() * norm >= 1.0 { (0.9999998 / norm).to_f32() } else { r32 }
+    (cf, sf, rf, in_g)
+}
+
+priv fn bd_update_direct_and_eq(mut b: SharedBody) {
+    let w = bd_clamp(b.spec.mics.width, 0.0, 1.5, 0.85)
+    let pans: [f32; 4] = [-0.65, -0.22, 0.22, 0.65]
+    let dl: [f32; 4] = [0.0; 4]
+    let dr: [f32; 4] = [0.0; 4]
+    for z in 0..4 {
+        let (gl, gr) = equal_power_pan(clamp_f32(pans[z] * w, -0.95, 0.95))
+        dl[z] = gl
+        dr[z] = gr
+    }
+    b.dir_l = std.simd.f32x4.from_array(dl)
+    b.dir_r = std.simd.f32x4.from_array(dr)
+
+    let dist = bd_clamp(b.spec.mics.dist, 0.1, 2.0, 0.55)
+    let t_scale = 0.70 + 0.55 * dist
+    let ms: [f32; 8] = [3.1, 5.7, 8.9, 12.4, 16.8, 21.3, 27.9, 34.6]
+    let tg: [f32; 8] = [0.34, 0.29, 0.25, 0.21, 0.18, 0.15, 0.12, 0.09]
+    let tp: [f32; 8] = [-0.72, 0.68, -0.45, 0.82, -0.85, 0.40, -0.58, 0.62]
+    for i in 0..BD_TAPS {
+        let d = b.rate.frames_ms(clamp_f32(ms[i] * t_scale, 0.5, 62.0))
+        b.tap_d[i] = if d < 1 { 1 } else { d }
+        let (gl, gr) = equal_power_pan(clamp_f32(tp[i] * w, -0.95, 0.95))
+        b.tap_l[i] = tg[i] * gl
+        b.tap_r[i] = tg[i] * gr
+    }
+    b.early_lp.set_lp(b.rate, 5500.0)
+    b.dc_l.prepare(b.rate, 15.0)
+    b.dc_r.prepare(b.rate, 15.0)
+    let hp = bd_clamp(b.spec.mics.hp_hz, 10.0, 400.0, 32.0)
+    let tilt = bd_clamp(b.spec.mics.tilt_db, -18.0, 18.0, 0.0)
+    let hpc = RateBiquad.highpass(b.rate, hp, 0.70710678)
+    let tlc = RateBiquad.high_shelf(b.rate, 2200.0, 0.70710678, tilt)
+    b.hp_l.set_coeffs(hpc)
+    b.hp_r.set_coeffs(hpc)
+    b.tilt_l.set_coeffs(tlc)
+    b.tilt_r.set_coeffs(tlc)
+}
+
+priv fn bd_rebuild_modes(mut b: SharedBody) {
+    let ceil_hz = b.rate.ceiling()
+    let f0 = b.spec.table.base_hz().to_f64()
+    let w = bd_clamp(b.spec.mics.width, 0.0, 1.5, 0.85)
+    let modes = b.spec.table.modes_view()
+    let n = modes.len()
+    let g2: f64 = 0.0
+    for i in 0..n { g2 = g2 + modes[i].gain.to_f64() * modes[i].gain.to_f64() }
+    let g_norm = if g2 > 1.0e-12 { 1.0 / std.f64.sqrt(g2) } else { 0.0 }
+
+    let q_idx: u64 = 0
+    for c in mut b.cells {
+        let cs: [f32; 4] = [1.0; 4]
+        let sn: [f32; 4] = [0.0; 4]
+        let rv: [f32; 4] = [0.0; 4]
+        let ig: [f32; 4] = [0.0; 4]
+        let a0: [f32; 4] = [0.0; 4]
+        let a1: [f32; 4] = [0.0; 4]
+        let a2: [f32; 4] = [0.0; 4]
+        let a3: [f32; 4] = [0.0; 4]
+        let ol: [f32; 4] = [0.0; 4]
+        let orr: [f32; 4] = [0.0; 4]
+        let any_active = false
+        for lane in 0..4 {
+            let k = q_idx * 4 + lane
+            if k >= n { continue }
+            let md = modes[k]
+            let fk = f0 * md.ratio.to_f64()
+            if !std.f64.is_finite(fk) || !(fk > 0.0) || fk >= ceil_hz { continue }
+            let (cf, sf, rf, ing) = bd_safe_rot(b.rate, fk, clamp_f64(md.t60_s.to_f64(), 0.002, 60.0))
+            let asym = (md.shape[3] + 0.4 * md.shape[2]) - (md.shape[0] + 0.4 * md.shape[1])
+            let jit = std.f64.sin((k + 1).to_f64() * 3.7214).to_f32()
+            let pan = clamp_f32((0.50 * asym + 0.50 * jit) * w, -0.92, 0.92)
+            let (gl, gr) = equal_power_pan(pan)
+            let mg = (md.gain.to_f64() * g_norm).to_f32()
+            cs[lane] = cf
+            sn[lane] = sf
+            rv[lane] = rf
+            ig[lane] = ing
+            a0[lane] = md.shape[0]
+            a1[lane] = md.shape[1]
+            a2[lane] = md.shape[2]
+            a3[lane] = md.shape[3]
+            ol[lane] = mg * gl
+            orr[lane] = mg * gr
+            any_active = true
+        }
+        c.c_cos = std.simd.f32x4.from_array(cs)
+        c.c_sin = std.simd.f32x4.from_array(sn)
+        c.r = std.simd.f32x4.from_array(rv)
+        c.in_g = std.simd.f32x4.from_array(ig)
+        c.s0 = std.simd.f32x4.from_array(a0)
+        c.s1 = std.simd.f32x4.from_array(a1)
+        c.s2 = std.simd.f32x4.from_array(a2)
+        c.s3 = std.simd.f32x4.from_array(a3)
+        c.out_l = std.simd.f32x4.from_array(ol)
+        c.out_r = std.simd.f32x4.from_array(orr)
+        c.active = any_active
+        if !any_active {
+            c.q = std.simd.f32x4.splat(0.0)
+            c.v = std.simd.f32x4.splat(0.0)
+            c.awake = false
+        }
+        q_idx += 1
+    }
+}
+
+priv fn bd_update_symp_radii(mut b: SharedBody) {
+    let sus = bd_clamp(b.sustain, 0.0, 1.0, 0.0)
+    let q_idx: u64 = 0
+    for c in mut b.symp {
+        let ro = std.simd.f32x4.to_array(c.r_open)
+        let rc = std.simd.f32x4.to_array(c.r_closed)
+        let cur: [f32; 4] = [0.0; 4]
+        for lane in 0..4 {
+            let idx = q_idx * 4 + lane
+            let eff = if idx < BD_SYMP_KEYS {
+                if 21 + idx >= 89 { 1.0 } else { std.f32.max(b.dampers[idx], sus) }
+            } else { 0.35 + 0.65 * sus }
+            cur[lane] = rc[lane] + (ro[lane] - rc[lane]) * eff
+        }
+        c.r_cur = std.simd.f32x4.from_array(cur)
+        q_idx += 1
+    }
+}
+
+priv fn bd_rebuild_symp(mut b: SharedBody) {
+    let ceil_hz = b.rate.ceiling()
+    let w = bd_clamp(b.spec.mics.width, 0.0, 1.5, 0.85)
+    let q_idx: u64 = 0
+    for c in mut b.symp {
+        let cs: [f32; 4] = [1.0; 4]
+        let sn: [f32; 4] = [0.0; 4]
+        let ro: [f32; 4] = [0.0; 4]
+        let rc: [f32; 4] = [0.0; 4]
+        let ig: [f32; 4] = [0.0; 4]
+        let ol: [f32; 4] = [0.0; 4]
+        let orr: [f32; 4] = [0.0; 4]
+        let any_active = false
+        for lane in 0..4 {
+            let idx = q_idx * 4 + lane
+            let (hz, t_open, t_closed, pan_raw, gain) = if idx < BD_SYMP_KEYS {
+                let midi = (21 + idx).to_f64()
+                let f = 440.0 * std.f64.pow(2.0, (midi - 69.0) / 12.0)
+                let u = idx.to_f64() / 87.0
+                let to = 8.5 - 6.5 * u
+                let pr = (-0.75 + 1.50 * u).to_f32()
+                (f, to, 0.075f64, pr, 0.24f32)
+            } else {
+                let ai = idx - BD_SYMP_KEYS
+                let midi = (45 + ai * 2).to_f64()
+                let mult = if (ai & 1) == 0 { 2.0 } else { 3.0 }
+                let f = 440.0 * std.f64.pow(2.0, (midi - 69.0) / 12.0) * mult
+                let u = ai.to_f64() / 23.0
+                let pr = (-0.55 + 1.10 * u).to_f32()
+                (f, 1.6 - 0.8 * u, 0.25f64, pr, 0.09f32)
+            }
+            if hz >= ceil_hz { continue }
+            let (cf, sf, r_o, ing) = bd_safe_rot(b.rate, hz, t_open)
+            let (_, _, r_c, _) = bd_safe_rot(b.rate, hz, t_closed)
+            let (gl, gr) = equal_power_pan(clamp_f32(pan_raw * w, -0.92, 0.92))
+            cs[lane] = cf
+            sn[lane] = sf
+            ro[lane] = r_o
+            rc[lane] = r_c
+            ig[lane] = ing * BD_SYMP_IN
+            ol[lane] = gain * gl
+            orr[lane] = gain * gr
+            any_active = true
+        }
+        c.c_cos = std.simd.f32x4.from_array(cs)
+        c.c_sin = std.simd.f32x4.from_array(sn)
+        c.r_open = std.simd.f32x4.from_array(ro)
+        c.r_closed = std.simd.f32x4.from_array(rc)
+        c.in_g = std.simd.f32x4.from_array(ig)
+        c.out_l = std.simd.f32x4.from_array(ol)
+        c.out_r = std.simd.f32x4.from_array(orr)
+        c.active = any_active
+        if !any_active {
+            c.q = std.simd.f32x4.splat(0.0)
+            c.v = std.simd.f32x4.splat(0.0)
+            c.awake = false
+        }
+        q_idx += 1
+    }
+    bd_update_symp_radii(mut b)
+}
+
+priv fn bd_alloc_banks(mut b: SharedBody) {
+    if !b.spec.enabled { return }
+    let need = (b.spec.table.len() + 3) / 4
+    if b.cells.len() != need {
+        let out: Vec<BdModeCell> = Vec.with_capacity(need)
+        for _ in 0..need { out.push(BdModeCell {}) }
+        b.cells = out
+    }
+    if b.symp.len() != BD_SYMP_QUADS {
+        let out: Vec<BdSympCell> = Vec.with_capacity(BD_SYMP_QUADS)
+        for _ in 0..BD_SYMP_QUADS { out.push(BdSympCell {}) }
+        b.symp = out
+    }
+    b.early_dl.prepare(b.rate, 0.068)
+}
+
+/// Creates a `SharedBody` prepared at `SampleRate.studio()`.
+pub fn SharedBody.new(move spec: BodySpec) -> SharedBody {
+    let rate = SampleRate.studio()
+    let b = SharedBody {
+        spec, rate, cells: [], symp: [], dampers: [0.0; 88], sustain: 0.0,
+        dir_l: std.simd.f32x4.splat(0.5), dir_r: std.simd.f32x4.splat(0.5),
+        early_dl: RateDelay.new(), early_lp: RatePole.new(),
+        tap_d: [1; 8], tap_l: [0.0; 8], tap_r: [0.0; 8],
+        dc_l: RateDc.new(), dc_r: RateDc.new(),
+        hp_l: RateBiquad.identity(), hp_r: RateBiquad.identity(),
+        tilt_l: RateBiquad.identity(), tilt_r: RateBiquad.identity(),
+    }
+    bd_alloc_banks(mut b)
+    bd_update_direct_and_eq(mut b)
+    if b.spec.enabled {
+        bd_rebuild_modes(mut b)
+        bd_rebuild_symp(mut b)
+    }
+    b
+}
+
+@inline
+priv fn bd_flush_qv(q: simd<f32, 4>, v: simd<f32, 4>) -> (simd<f32, 4>, simd<f32, 4>, bool) {
+    let pk = std.f32.max(std.simd.f32x4.reduce_max(std.simd.f32x4.abs(q)), std.simd.f32x4.reduce_max(std.simd.f32x4.abs(v)))
+    if !std.f32.is_finite(pk) || pk < BD_SLEEP_EPS {
+        let z = std.simd.f32x4.splat(0.0)
+        return (z, z, false)
+    }
+    let bias = denorm_bias4()
+    ((q + bias) - bias, (v + bias) - bias, true)
+}
+
+priv fn bd_flush_denorm(mut b: SharedBody) {
+    for c in mut b.cells {
+        if !c.awake { continue }
+        let (nq, nv, aw) = bd_flush_qv(c.q, c.v)
+        c.q = nq
+        c.v = nv
+        c.awake = aw
+    }
+    for c in mut b.symp {
+        if !c.awake { continue }
+        let (nq, nv, aw) = bd_flush_qv(c.q, c.v)
+        c.q = nq
+        c.v = nv
+        c.awake = aw
+    }
+    b.early_lp.flush()
+    b.dc_l.flush()
+    b.dc_r.flush()
+    b.hp_l.flush()
+    b.hp_r.flush()
+    b.tilt_l.flush()
+    b.tilt_r.flush()
+}
+
+impl Module for SharedBody {
+    fn prepare(mut b: Self, spec: StreamSpec) {
+        b.rate = spec.rate
+        bd_alloc_banks(mut b)
+        bd_update_direct_and_eq(mut b)
+        if b.spec.enabled {
+            bd_rebuild_modes(mut b)
+            bd_rebuild_symp(mut b)
+        }
+        b.reset(spec.seed)
+    }
+
+    fn reset(mut b: Self, _seed: u64) {
+        let z = std.simd.f32x4.splat(0.0)
+        for c in mut b.cells {
+            c.q = z
+            c.v = z
+            c.awake = false
+        }
+        for c in mut b.symp {
+            c.q = z
+            c.v = z
+            c.awake = false
+        }
+        b.dampers = [0.0; 88]
+        b.sustain = 0.0
+        bd_update_symp_radii(mut b)
+        b.early_dl.reset()
+        b.early_lp.reset()
+        b.dc_l.reset()
+        b.dc_r.reset()
+        b.hp_l.reset()
+        b.hp_r.reset()
+        b.tilt_l.reset()
+        b.tilt_r.reset()
+    }
+
+    fn describe(b: Self, mut rows: Vec<ParamDesc>) {
+        rows.push(ParamDesc { key: "direct", label: "Direct", lo: 0.0, hi: 2.0, nominal: b.spec.direct, role: .Mix })
+        rows.push(ParamDesc { key: "body_gain", label: "Body", lo: 0.0, hi: 2.0, nominal: b.spec.body_gain, role: .Mix })
+        rows.push(ParamDesc { key: "strings", label: "Sympathetic", lo: 0.0, hi: 2.0, nominal: clamp_f32(b.spec.strings, 0.0, 2.0), role: .Mix })
+        rows.push(ParamDesc { key: "early", label: "Early Refl", lo: 0.0, hi: 1.0, nominal: b.spec.early, role: .Mix })
+        rows.push(ParamDesc { key: "width", label: "Mic Width", lo: 0.0, hi: 1.5, nominal: b.spec.mics.width, role: .Mix })
+        rows.push(ParamDesc { key: "dist", label: "Mic Dist", lo: 0.1, hi: 2.0, nominal: b.spec.mics.dist })
+        rows.push(ParamDesc { key: "tilt_db", label: "Tilt", lo: -12.0, hi: 12.0, nominal: b.spec.mics.tilt_db, scale: .Db, unit: .Db })
+        rows.push(ParamDesc { key: "hp_hz", label: "Highpass", lo: 10.0, hi: 250.0, nominal: clamp_f32(b.spec.mics.hp_hz, 10.0, 250.0), scale: .Log, unit: .Hz })
+    }
+
+    fn configure(mut b: Self, v: [f32]) {
+        if v.len() < 8 { return }
+        b.spec.direct = bd_clamp(v[0], 0.0, 2.0, 0.35)
+        b.spec.body_gain = bd_clamp(v[1], 0.0, 2.0, 0.65)
+        b.spec.strings = bd_clamp(v[2], 0.0, 2.0, 0.0)
+        b.spec.early = bd_clamp(v[3], 0.0, 1.0, 0.25)
+        let new_w = bd_clamp(v[4], 0.0, 1.5, 0.85)
+        let w_changed = (new_w - b.spec.mics.width).abs() > 1.0e-5
+        b.spec.mics.width = new_w
+        b.spec.mics.dist = bd_clamp(v[5], 0.1, 2.0, 0.55)
+        b.spec.mics.tilt_db = bd_clamp(v[6], -18.0, 18.0, 0.0)
+        b.spec.mics.hp_hz = bd_clamp(v[7], 10.0, 400.0, 32.0)
+        bd_update_direct_and_eq(mut b)
+        if b.spec.enabled && w_changed {
+            bd_rebuild_modes(mut b)
+            bd_rebuild_symp(mut b)
+        }
+    }
+}
+
+impl Body for SharedBody {
+    fn render(mut b: Self, ctx: ProcessContext, drive: ZoneBus, mut out: StereoBlock) {
+        let hi = if ctx.hi > QUANTUM { QUANTUM } else { ctx.hi }
+        if ctx.lo >= hi { return }
+        let g_dir = bd_clamp(b.spec.direct, 0.0, 2.0, 0.35)
+        let swap = b.spec.mics.swap
+
+        // Fast path for `BodySpec.none()`: clean stereo-panned 4-zone pass-through.
+        if !b.spec.enabled {
+            for i in ctx.lo..hi {
+                let df = drive.f[i]
+                let l = std.simd.f32x4.reduce_add(df * b.dir_l) * g_dir
+                let r = std.simd.f32x4.reduce_add(df * b.dir_r) * g_dir
+                out.l[i] = if swap { r } else { l }
+                out.r[i] = if swap { l } else { r }
+            }
+            return
+        }
+
+        // Quantum-boundary-only denormal flush preserves sub-block bit-identity.
+        if ctx.is_quantum_start() {
+            bd_flush_denorm(mut b)
+        }
+
+        let g_body = bd_clamp(b.spec.body_gain, 0.0, 2.0, 0.65)
+        let g_symp = bd_clamp(b.spec.strings, 0.0, 2.0, 0.0)
+        let g_early = bd_clamp(b.spec.early, 0.0, 1.0, 0.25)
+        let zero = std.simd.f32x4.splat(0.0)
+
+        for i in ctx.lo..hi {
+            let df = drive.f[i]
+            let da = std.simd.f32x4.to_array(df)
+            let d_pk = std.simd.f32x4.reduce_max(std.simd.f32x4.abs(df))
+            let has_in = d_pk > BD_WAKE_EPS && std.f32.is_finite(d_pk)
+            let d0 = std.simd.f32x4.splat(if has_in { da[0] } else { 0.0 })
+            let d1 = std.simd.f32x4.splat(if has_in { da[1] } else { 0.0 })
+            let d2 = std.simd.f32x4.splat(if has_in { da[2] } else { 0.0 })
+            let d3 = std.simd.f32x4.splat(if has_in { da[3] } else { 0.0 })
+
+            let ml = zero
+            let mr = zero
+            for c in mut b.cells {
+                if !c.active || (!c.awake && !has_in) { continue }
+                let q1 = c.r * std.simd.f32x4.fma(c.c_cos, c.q, c.c_sin * c.v)
+                let v1 = c.r * std.simd.f32x4.fma(c.c_cos, c.v, zero - c.c_sin * c.q)
+                if has_in {
+                    let exc = std.simd.f32x4.fma(c.s0, d0, c.s1 * d1) + std.simd.f32x4.fma(c.s2, d2, c.s3 * d3)
+                    v1 = std.simd.f32x4.fma(c.in_g, exc, v1)
+                    c.awake = true
+                }
+                c.q = q1
+                c.v = v1
+                ml = std.simd.f32x4.fma(c.out_l, v1, ml)
+                mr = std.simd.f32x4.fma(c.out_r, v1, mr)
+            }
+
+            let mono = if has_in { da[0] + da[1] + da[2] + da[3] } else { 0.0 }
+            let sl = zero
+            let sr = zero
+            if g_symp > 0.0 {
+                let mv = std.simd.f32x4.splat(mono)
+                let s_in = mono.abs() > BD_WAKE_EPS
+                for c in mut b.symp {
+                    if !c.active || (!c.awake && !s_in) { continue }
+                    let q1 = c.r_cur * std.simd.f32x4.fma(c.c_cos, c.q, c.c_sin * c.v)
+                    let v1 = c.r_cur * std.simd.f32x4.fma(c.c_cos, c.v, zero - c.c_sin * c.q)
+                    if s_in {
+                        v1 = std.simd.f32x4.fma(c.in_g, mv, v1)
+                        c.awake = true
+                    }
+                    c.q = q1
+                    c.v = v1
+                    sl = std.simd.f32x4.fma(c.out_l, v1, sl)
+                    sr = std.simd.f32x4.fma(c.out_r, v1, sr)
+                }
+            }
+
+            let dl = if has_in { std.simd.f32x4.reduce_add(df * b.dir_l) } else { 0.0 }
+            let dr = if has_in { std.simd.f32x4.reduce_add(df * b.dir_r) } else { 0.0 }
+            let bl = std.simd.f32x4.reduce_add(ml) * g_body + std.simd.f32x4.reduce_add(sl) * g_symp
+            let br = std.simd.f32x4.reduce_add(mr) * g_body + std.simd.f32x4.reduce_add(sr) * g_symp
+
+            let el: f32 = 0.0
+            let er: f32 = 0.0
+            if g_early > 0.0 {
+                let feed = b.early_lp.step_lp(0.5 * (dl + dr) + 0.35 * (bl + br))
+                b.early_dl.write(feed)
+                for t in 0..BD_TAPS {
+                    let s = b.early_dl.read_int(b.tap_d[t])
+                    el = el + s * b.tap_l[t]
+                    er = er + s * b.tap_r[t]
+                }
+            }
+
+            let yl = b.tilt_l.step(b.hp_l.step(b.dc_l.step(dl * g_dir + bl + el * g_early)))
+            let yr = b.tilt_r.step(b.hp_r.step(b.dc_r.step(dr * g_dir + br + er * g_early)))
+            out.l[i] = if swap { yr } else { yl }
+            out.r[i] = if swap { yl } else { yr }
+        }
+    }
+
+    fn set_damper(mut b: Self, key: u8, open: f32) {
+        if key < 21u8 || key > 108u8 { return }
+        let idx = (key - 21u8).to_u64()
+        let v = bd_clamp(open, 0.0, 1.0, 0.0)
+        if (b.dampers[idx] - v).abs() < 1.0e-6 { return }
+        b.dampers[idx] = v
+        bd_update_symp_radii(mut b)
+    }
+
+    fn set_sustain(mut b: Self, value: f32) {
+        let v = bd_clamp(value, 0.0, 1.0, 0.0)
+        if (b.sustain - v).abs() < 1.0e-6 { return }
+        b.sustain = v
+        bd_update_symp_radii(mut b)
+    }
+
+    fn energy(b: Self) -> f32 {
+        let acc = std.simd.f32x4.splat(0.0)
+        for c in b.cells { if c.awake { acc = std.simd.f32x4.fma(c.v, c.v, std.simd.f32x4.fma(c.q, c.q, acc)) } }
+        for c in b.symp { if c.awake { acc = std.simd.f32x4.fma(c.v, c.v, std.simd.f32x4.fma(c.q, c.q, acc)) } }
+        0.5 * std.simd.f32x4.reduce_add(acc)
+    }
+}
+
+priv fn bd_probe_rms_db(rate: SampleRate) -> f64 {
+    let body = SharedBody.new(BodySpec { table: ModeTable.hollow(Material.spruce(), 98.0, 196.0), direct: 0.0, body_gain: 0.68, early: 0.0 })
+    body.prepare(StreamSpec { rate })
+    let bus = ZoneBus {}
+    let out = StereoBlock {}
+    let total_q = rate.frames(0.35) / QUANTUM
+    let skip_q = rate.frames(0.15) / QUANTUM
+    let sr = rate.hz()
+    let sum: f64 = 0.0
+    let cnt: u64 = 0
+    for q in 0..total_q {
+        let base = q * QUANTUM
+        for i in 0..QUANTUM {
+            let t = (base + i).to_f64() / sr
+            let x = (0.5 * std.f64.sin(std.f64.TAU * 196.0 * t) + 0.5 * std.f64.sin(std.f64.TAU * 440.0 * t)).to_f32()
+            bus.f[i] = std.simd.f32x4.splat(0.25 * x)
+        }
+        body.render(ProcessContext { frame: base, lo: 0, hi: QUANTUM }, bus, mut out)
+        if q >= skip_q {
+            for i in 0..QUANTUM { sum = sum + (out.l[i] * out.l[i] + out.r[i] * out.r[i]).to_f64() }
+            cnt += QUANTUM
+        }
+    }
+    10.0 * std.f64.log10(sum / cnt.to_f64() + 1.0e-30)
+}
+
+priv fn bd_symp_tail_energy(sustain: f32, rate: SampleRate) -> f64 {
+    let body = SharedBody.new(BodySpec { table: ModeTable.board(SoundboardConfig.grand()), direct: 0.0, body_gain: 0.0, strings: 0.8, early: 0.0 })
+    body.prepare(StreamSpec { rate })
+    body.set_sustain(sustain)
+    let bus = ZoneBus {}
+    let out = StereoBlock {}
+    let sr = rate.hz()
+    let drive_q = rate.frames(0.20) / QUANTUM
+    let tail_q = rate.frames(0.30) / QUANTUM
+    for q in 0..drive_q {
+        let base = q * QUANTUM
+        for i in 0..QUANTUM {
+            let t = (base + i).to_f64() / sr
+            // Excite A3 (220 Hz) and A4 (440 Hz), both below the undamped treble.
+            let x = (std.f64.sin(std.f64.TAU * 220.0 * t) + std.f64.sin(std.f64.TAU * 440.0 * t)).to_f32()
+            bus.f[i] = std.simd.f32x4.splat(0.25 * x)
+        }
+        body.render(ProcessContext { frame: base, lo: 0, hi: QUANTUM }, bus, mut out)
+    }
+    bus.clear()
+    let e: f64 = 0.0
+    for q in 0..tail_q {
+        let base = (drive_q + q) * QUANTUM
+        body.render(ProcessContext { frame: base, lo: 0, hi: QUANTUM }, bus, mut out)
+        if q >= tail_q / 2 { for i in 0..QUANTUM { e = e + (out.l[i] * out.l[i] + out.r[i] * out.r[i]).to_f64() } }
+    }
+    e
+}
+
+@budget(max_heap_allocs: 0)
+priv fn bd_render_zero_alloc(mut b: SharedBody, ctx: ProcessContext, bus: ZoneBus, mut out: StereoBlock) {
+    b.render(ctx, bus, mut out)
+}
+
+test "synth.shared_body: SR invariance, symp bloom, none(), sub-block bit-identity, zero-alloc" {
+    assert std.mem.size_of<MicPair>() <= 64
+    let st = SampleRate.studio()
+
+    // Gain invariance within 1.5 dB across 44.1, 48, and 96 kHz.
+    let db44 = bd_probe_rms_db(SampleRate.cd())
+    let db48 = bd_probe_rms_db(st)
+    let db96 = bd_probe_rms_db(st.scaled(2u32) ?? st)
+    assert (db44 - db48).abs() < 1.5
+    assert (db96 - db48).abs() < 1.5
+
+    // Sympathetic bloom increases strongly when sustain is 1.0 vs 0.0.
+    let e_dry = bd_symp_tail_energy(0.0, st)
+    let e_wet = bd_symp_tail_energy(1.0, st)
+    assert e_wet > e_dry * 10.0
+
+    // BodySpec.none() clean stereo-panned pass-through.
+    let none_b = SharedBody.new(BodySpec.none())
+    none_b.prepare(StreamSpec { rate: st })
+    let bus = ZoneBus {}
+    bus.f[0] = std.simd.f32x4.from_array([1.0, 0.0, 0.0, 0.0])
+    let out_n = StereoBlock {}
+    none_b.render(ProcessContext { frame: 0, lo: 0, hi: 64 }, bus, mut out_n)
+    assert out_n.l[0] > out_n.r[0] && out_n.r[0] > 0.0 && out_n.l[1] == 0.0
+
+    // Sub-block bit-identity (0..64 vs 0..17 + 17..64) and never resets between notes.
+    let ba = SharedBody.new(BodySpec.board(SoundboardConfig.grand(), 0.6))
+    let bb = SharedBody.new(BodySpec.board(SoundboardConfig.grand(), 0.6))
+    ba.prepare(StreamSpec { rate: st, seed: 42 })
+    bb.prepare(StreamSpec { rate: st, seed: 42 })
+    ba.set_sustain(0.7)
+    bb.set_sustain(0.7)
+    ba.set_damper(60u8, 1.0)
+    bb.set_damper(60u8, 1.0)
+    let oa = StereoBlock {}
+    let ob = StereoBlock {}
+    for q in 0..6 {
+        let base = q * QUANTUM
+        for i in 0..QUANTUM {
+            let x = if q == 0 || q == 3 { 0.1 * ((i % 7).to_f32() - 3.0) } else { 0.0 }
+            bus.f[i] = std.simd.f32x4.from_array([x, -0.5 * x, 0.3 * x, 0.2 * x])
+        }
+        ba.render(ProcessContext { frame: base, lo: 0, hi: 64 }, bus, mut oa)
+        bb.render(ProcessContext { frame: base, lo: 0, hi: 17 }, bus, mut ob)
+        bb.render(ProcessContext { frame: base, lo: 17, hi: 64 }, bus, mut ob)
+        for i in 0..QUANTUM {
+            assert oa.l[i] == ob.l[i] && oa.r[i] == ob.r[i]
+            assert std.f32.is_finite(oa.l[i]) && std.f32.is_finite(oa.r[i])
+        }
+        if q == 2 { assert ba.energy() > 0.0 }
+    }
+
+    // describe/configure at lo, nominal, hi all finite.
+    let rows: Vec<ParamDesc> = []
+    ba.describe(mut rows)
+    let vals: Vec<f32> = Vec.filled(rows.len(), 0.0)
+    for mode in 0..3 {
+        for i in 0..rows.len() {
+            let d = rows.view_of()[i]
+            vals[i] = if mode == 0 { d.lo } else if mode == 1 { d.nominal } else { d.hi }
+        }
+        ba.configure(vals.view_of())
+        ba.render(ProcessContext { frame: 0, lo: 0, hi: 64 }, bus, mut oa)
+        assert std.f32.is_finite(oa.l[0]) && std.f32.is_finite(oa.r[63])
+    }
+
+    // Zero heap allocs and zero buffer copies in warm render.
+    let ctx = ProcessContext { frame: 0, lo: 0, hi: 64 }
+    bd_render_zero_alloc(mut ba, ctx, bus, mut oa)
+    let a0 = std.perf.heap_allocs()
+    let c0 = std.perf.buffer_copies()
+    bd_render_zero_alloc(mut ba, ctx, bus, mut oa)
+    assert std.perf.heap_allocs() - a0 == 0
+    assert std.perf.buffer_copies() - c0 == 0
+}
