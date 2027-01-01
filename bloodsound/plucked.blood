@@ -1,0 +1,13 @@
+/// Short peaks from several picks striking at once can exceed full scale
+/// even when the chord as a whole is quiet.
+namespace bloodsound
+
+// Keep the quieter part linear. Above 0.6 ease the peak towards 0.98 with
+// the same gain on both sides. Measure after trim but before Level and Stop.
+@inline
+priv fn plucked_trim(trim: f32, left: f32, right: f32) -> f32 {
+    let peak = std.f32.max(left.abs(), right.abs()) * trim
+    if peak <= 0.6 { return trim }
+    let over = peak - 0.6
+    trim * (0.6 + 0.38 * over / (0.38 + over)) / peak
+}
