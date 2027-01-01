@@ -4770,7 +4770,8 @@ Kept pictures of texts were measured and left out: they were no faster than draw
 While the timeline scrolls or zooms, too much changes for that. Then the page is compared in squares of 32 pixels, and what stands
 beside the view is not painted. When it is still again, all of it is painted once more, because canvas rounds smooth edges a
 little differently in a part. The hidden elements for the keyboard and screen readers follow when the view rests
-(`web/blood-ui/settle.js`), except what has the focus, text fields and menus. Copying the part that slid along was tried: without a
+(`web/blood-ui/settle.js`), except what has the focus, text fields and menus. Values that go on changing, as while
+the song plays, follow four times a second. Copying the part that slid along was tried: without a
 graphics card, the copy costs as much as painting it. Two costs matter then. The browser
 copies every canvas on the page for each frame, also an empty one, so `web/blood-ui/render.js` hides those with nothing to show. And
 a clip costs more than a short text or line, so only what reaches out of its box gets one.
