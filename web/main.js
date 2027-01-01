@@ -2117,8 +2117,8 @@ try {
     settings, inform,
     offer(text, label, act) { offers.set(text, [label, act]); show(text) },
     withdraw: (text) => { offers.delete(text); takeBack(text) },
-    preferences(version, automatic) {
-      lend(ui.exports, [new TextEncoder().encode(version)], (ptr, n) => ui.exports.app_desktop_updates(ui.handle, ptr, n, automatic ? 1 : 0))
+    preferences(version, automatic, missing) {
+      lend(ui.exports, [new TextEncoder().encode(version + '\n' + missing)], (ptr, n) => ui.exports.app_desktop_updates(ui.handle, ptr, n, automatic ? 1 : 0))
       ui.wake()
     },
   })

@@ -6,7 +6,7 @@ const { join } = require('node:path')
 
 const folder = mkdtempSync(join(tmpdir(), 'bloodline-desktop-'))
 process.env.BLOODLINE_DATA = folder
-const { app, BrowserWindow } = require('electron')
+const { app, BrowserWindow, session } = require('electron')
 const { MODEL } = require('./unmix.cjs')
 const { serveTiny, tiny } = require('./tiny.spec.cjs')
 require('./main.cjs')
@@ -57,6 +57,14 @@ app.whenReady().then(async () => {
     if (good !== true) failed++
     console.log(good === true ? 'ok  ' : 'FAIL', name, good === true ? '' : good)
   }
+  const title = new Promise(done => session.defaultSession.once('will-download', (event, item) => {
+    event.preventDefault()
+    done(item.getSaveDialogOptions().title)
+  }))
+  await window.webContents.executeJavaScript(`Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob(['x'])), download: 'My song.wav' }).click()`, true)
+  const named = await title
+  if (named !== 'My song.wav') failed++
+  console.log(named === 'My song.wav' ? 'ok  ' : 'FAIL', 'asks by its name where to save an export', named)
   // Closing it like a person does also ends the program.
   window.close()
 })

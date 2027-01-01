@@ -153,7 +153,7 @@ pub fn preferences_h(m: Model) -> f64 {
         let extra = if rows > 1 { (rows - 1).to_f64() * 30.0 } else { 0.0 }
         return H + 64.0 + NAMES_OF_NOTES_H + extra
     }
-    if m.menu is .Preferences { page: .Files } { return H + (if m.unmix.available { 36.0 } else { 0.0 }) + (if m.desktop_updates.version.is_empty() { 0.0 } else { 34.0 }) + if m.prefs.settings_kept { 94.0 } else { 62.0 } }
+    if m.menu is .Preferences { page: .Files } { return H + (if m.unmix.available { 36.0 } else { 0.0 }) + (if m.desktop_updates.version.is_empty() { 0.0 } else { 34.0 }) + (if m.desktop_updates.missing.is_empty() { 0.0 } else { 20.0 }) + if m.prefs.settings_kept { 94.0 } else { 62.0 } }
     std.f64.max(std.f64.max(std.f64.max(H, 130.0 + ITEM_H * (m.prefs.names.len() + 1).to_f64()), controllers_page_h(m)), sync_h(m.sync))
 }
 
@@ -308,6 +308,7 @@ priv fn files_page(mut v: ui.View<Msg>, m: Model) {
     let lang = p.lang
     heading(mut v, tr(lang, "prefs.files.heading"))
     folder_copies_text(mut v, p.copies)
+    if !m.desktop_updates.missing.is_empty() { note(mut v, "Not found: ${m.desktop_updates.missing}", preferences_h(m) - 96.0) }
     write(mut v, "Your settings, for another computer", TEXT_X, 294.0, W - TEXT_X - 16.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
     let used = if p.used < 0.0 { tr(lang, "prefs.files.unknown_used") }
         else if p.room <= 0.0 { tr1(lang, "prefs.files.used", size_text_in(lang, p.used)) }
