@@ -14,7 +14,9 @@ pub fn draw_bs_horns_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let lit = if m.dock is .Some(d) { m.lit_keys(d.track) } else { [false; 128] }
     let note = 0u64
     for k in 0..128u64 { if lit[k] { note = k } }
-    let mute = if model == 1 { 1.0 } else if model <= 2 { m.travel_now(x, HORN_MUTE) } else { 0.0 }
+    // Family.turn applies the bipolar control around each model’s own nominal mute mix.
+    let amount = m.value_now(x, HORN_MUTE)
+    let mute = if model <= 2 { std.f64.clamp(amount + if model == 1 { 1.0 } else { 0.0 }, 0.0, 1.0) } else { 0.0 }
     block(mut v, 12.0, 86.0, 956.0, 348.0, rgb(0x101a25))
     block(mut v, 150.0, 98.0, 680.0, 324.0, rgb(0x192c3c))
     write(mut v, "MOUTHPIECE", 24.0, 104.0, 112.0, 16.0, 0xf7d289, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center))
