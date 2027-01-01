@@ -82,6 +82,7 @@ priv fn drum_parts(m: Model, x: session.Device) -> SfzParts {
         let cuts = pad_setting(x, pad, DRUM_PAD_CUT) == 1.0
         let turns = pad_setting(x, pad, DRUM_PAD_TURNS) == 1.0
         let mixes = session.layer_mixes(x, pad)
+        let recorded = x.as_recorded(pad)
         if pad_setting(x, pad, 0) == catalog.PAD_SAMPLE.to_f64() { for layer in 0..used {
             let mix = mixes[layer.to_u64()]
             let id = x.samples[(pad * catalog.PAD_LAYERS + layer).to_u64()]
@@ -101,8 +102,8 @@ priv fn drum_parts(m: Model, x: session.Device) -> SfzParts {
                     recording, key_low: key.to_u8(), key_high: key.to_u8(), velocity_low: soft.to_u8(), velocity_high: loud.to_u8()
                     root: key.to_f64(), tune: 100.0 * (pad_setting(x, pad, DRUM_PAD_PITCH) + mix.tune), loop_kind: .OneShot, gain, pan: place
                     velocity_depth: pad_setting(x, pad, DRUM_PAD_VELOCITY), velocity_curve: 1.0
-                    amp: multisample.Envelope { attack: 0.001, decay: pad_setting(x, pad, DRUM_PAD_DECAY), sustain: 0.0, release: 0.04 }
-                    filter: .Some(multisample.Filter { kind: .Low1, cutoff: pad_setting(x, pad, DRUM_PAD_LOW_PASS) })
+                    amp: if recorded { multisample.Envelope { release: 0.04 } } else { multisample.Envelope { attack: 0.001, decay: pad_setting(x, pad, DRUM_PAD_DECAY), sustain: 0.0, release: 0.04 } }
+                    filter: if recorded { .None } else { .Some(multisample.Filter { kind: .Low1, cutoff: pad_setting(x, pad, DRUM_PAD_LOW_PASS) }) }
                     group: if group > 0 { group } else if cuts { OWN_GROUP + pad.to_i64() } else { 0 }
                     stopped_by: if group > 0 { group } else if cuts { OWN_GROUP + pad.to_i64() } else { 0 }
                     round_length: if turns { used.to_u64() } else { 1 }, round_place: if turns { layer.to_u64() } else { 0 }
