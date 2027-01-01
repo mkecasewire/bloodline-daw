@@ -177,3 +177,17 @@ test "human touch keeps its number and the order of its settings" {
     assert [x.name.clone() for x in params(NOTE_HUMAN)] == ["Strum", "Stroke", "Getting faster", "Getting louder", "Later by chance", "Strength by chance", "Length by chance", "Softer left hand", "Seed"]
     for x in params(NOTE_HUMAN) { assert x.accepts(x.default) }
 }
+
+test "the sounds of blood-sound choose the listed instruments with their own settings unchanged" {
+    for kind in BS_PIANOS..BS_ORGANS + 1 {
+        assert preset_count(kind).to_u64() == bloodsound_count(kind)
+        assert param_count(kind) == BS_CONTROLS + bloodsound_controls(kind).to_u32()
+        for index in 0..preset_count(kind) {
+            let .Some(entry) = bloodsound_at(kind, index.to_u64()) else { assert false; return }
+            let .Some(sound) = preset(kind, index) else { assert false; return }
+            assert sound.name == entry.name && sound_group(kind, index) != "More"
+            assert sound.values[0] == index.to_f64() && sound.values[1] == 0.5
+            for i in BS_CONTROLS..param_count(kind) { assert sound.values[i.to_u64()] == 0.0 }
+        }
+    }
+}

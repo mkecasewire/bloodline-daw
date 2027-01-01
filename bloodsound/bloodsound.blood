@@ -99,7 +99,11 @@ pub fn Family.set(mut i: Family, index: u32, value: f64) -> bool {
         if !(value >= 0.0 && value < catalog.bloodsound_count(i.kind).to_f64()) || std.f64.floor(value) != value { return false }
         return value.to_u64() == i.chosen || i.choose(value.to_u64())
     }
-    if index == catalog.BS_LEVEL && value >= 0.0 && value <= 1.0 { i.level = value.to_f32(); return true }
+    if index == catalog.BS_LEVEL && value >= 0.0 && value <= 1.0 {
+        i.level = value.to_f32()
+        if i.asleep { i.now = i.level }
+        return true
+    }
     if index < catalog.BS_CONTROLS || (index - catalog.BS_CONTROLS).to_u64() >= i.knobs.len() || !(value >= -1.0 && value <= 1.0) { return false }
     let k = (index - catalog.BS_CONTROLS).to_u64()
     if i.knobs[k].value == value.to_f32() { return true }
@@ -163,6 +167,19 @@ priv fn Family.clear(mut i: Family) {
 
 /// Whether it still sounds or a key is held.
 pub fn Family.active(i: Family) -> bool { !i.asleep }
+
+/// Allow a new setting to settle while the mixer skips a silent instrument.
+pub fn Family.pass(mut i: Family, frames: u64) {
+    if !i.asleep || i.settling == 0 { return }
+    let left = [0.0f32; 256]
+    let right = [0.0f32; 256]
+    let rest = frames
+    while rest > 0 && i.settling > 0 {
+        let n = std.num.min(rest, left.len())
+        let _ = i.render(mut left[..n], mut right[..n])
+        rest -= n
+    }
+}
 
 /// Write the next frames. False for buffers of different or too great length.
 pub fn Family.render(mut i: Family, mut left: [f32], mut right: [f32]) -> bool {

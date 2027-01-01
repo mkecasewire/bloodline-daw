@@ -414,7 +414,10 @@ pub fn Instrument.follow(mut i: Instrument, bpm: f64, playing: bool, beat: f64) 
 }
 
 /// Lets so many frames of the song go by while nothing sounds, so that a pattern begins on its beat.
-pub fn Instrument.pass(mut i: Instrument, frames: u64) { for s in mut i.strummed { s.pass(frames) } }
+pub fn Instrument.pass(mut i: Instrument, frames: u64) {
+    for s in mut i.strummed { s.pass(frames) }
+    for f in mut i.families { f.pass(frames) }
+}
 
 /// Tells an instrument that strums the chord of the song from the next frame on, as `param` 4 of the main track has it in the plan; 0 for none.
 pub fn Instrument.song_chord(mut i: Instrument, word: u64) { for s in mut i.strummed { s.song_chord(word) } }
