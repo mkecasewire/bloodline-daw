@@ -3,7 +3,7 @@ import { EV } from './blood-ui/abi.js'
 import { pull } from './wasm.js'
 
 const PLACE = 'bloodline-face'
-const FRONT = /^(step_surface|edit_surface|read_surface_\w+|app_cursor|app_pointer|app_held|app_face_(info|action|waits|keys|bar|drip\w*))$/
+const FRONT = /^(step_surface|edit_surface|read_surface_\w+|app_cursor|app_pointer|app_held|app_face_(info|action|waits|keys|layout|bar|drip\w*))$/
 
 /** Restore the song even when the window's read, edit or step fails. A retired page must never close a newer surface. */
 export function facing(exports, handle, device, reduced) {
@@ -92,7 +92,7 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
       const next = x.app_face_selected(handle)
       if (next !== selected && next && !link.pinned) return show(next, false)
       selected = next
-      if (face && !link.hidden) child.keys(link.app.app_face_keys(handle))
+      if (face && !link.hidden) child.keys(link.app.app_face_keys(handle), link.app.app_face_layout(handle))
       if (face && x.app_face_waits(handle)) {
         changed = true
         face.wake()
@@ -145,6 +145,7 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
     },
     keys() {
       link.hidden = !link.hidden
+      if (!link.hidden) ui.wake()
       if (!popped) fit()
       keep()
     },
