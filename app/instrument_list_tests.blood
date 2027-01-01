@@ -1,0 +1,18 @@
+/// The list of instruments.
+namespace app;
+
+test "every instrument and the entries below them can be reached in a low window" {
+    for (w, h) in [(1440.0f64, 900.0f64), (1280.0, 720.0), (960.0, 480.0)] {
+        let r = instrument_rig(catalog.PIANO)
+        r.m.w = w
+        r.m.h = h
+        r.s = ui.web.Surface.open<Msg>(w.to_f32(), h.to_f32(), false)
+        r.m.menu = .Instrument { menu: .Kinds }
+        r.redraw()
+        let names = [catalog.kind_name(k) ?? "" for k in offered_instruments()]
+        for name in ["Plugin…", "Hardware synth", "Find a sound…"] { names.push(name.clone()) }
+        for name in names {
+            assert r.controls(name).any({ c => c.0 >= 0.0 && c.1 >= 0.0 && c.0 + c.2 <= w && c.1 + c.3 <= h })
+        }
+    }
+}
