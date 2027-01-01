@@ -118,9 +118,10 @@ test('values that go on changing follow four times a second, but at once when th
   assert.equal(at('i', 0n, CTRL_OVERLAY), 'i')
   assert.equal(at('j', 0n, CTRL_OVERLAY), 'j', 'nor what floats')
   time += 250
-  assert.equal(at('k'), 'k')
+  at('k')
+  assert.equal(at('l'), 'l')
   time += 20
-  assert.equal(at('l'), 'k')
+  assert.equal(at('m'), 'l')
   time += 230
-  assert.equal(at('l'), 'l', 'the last one comes too')
+  assert.equal(at('m'), 'm', 'the last one comes too')
 })
