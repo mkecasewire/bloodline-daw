@@ -52,7 +52,9 @@ test('Ctrl+O waits for the outer hold and acts only on the new song', async () =
   const key = { key: 'o', ctrlKey: true, preventDefault() {}, stopImmediatePropagation() {} }
   at.hold.replace('Making a new song…', () => {
     const end = at.hold.start('Opening the song…')
-    key.target = at.card()
+    key.target = { closest: () => element('dialog') }
+    assert.equal(at.hold.shortcut(key, () => opened.push('other dialog')), false)
+    key.target = element('canvas')
     assert.ok(at.hold.shortcut(key, () => opened.push(at.song)))
     at.song = { tracks: [], undo: [] }
     at.hold.changed()
@@ -63,6 +65,7 @@ test('Ctrl+O waits for the outer hold and acts only on the new song', async () =
   assert.deepEqual(opened, [at.song])
   assert.deepEqual(old.tracks, ['A'])
   at.hold.replace('Opening a template…', () => {})
+  key.target = at.card()
   assert.ok(at.hold.shortcut(key, () => opened.push(at.song)))
   at.button().onclick()
   await at.jobs

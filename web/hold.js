@@ -84,7 +84,10 @@ export function createHold({ enqueue, page = globalThis.document, leave = () => 
     // Leave Escape and the Cancel button to the dialog. Only command keys reach here.
     shortcut(event, run) {
       if (!card?.open || event.key === 'Escape' || event.key === 'Tab') return false
-      if (event.target !== card && event.target !== button && event.target !== page.body) return false
+      // Focus can still be on the outgoing surface when the modal takes over.
+      // Keep those keys too, but leave a second dialog's shortcuts to it.
+      const dialog = event.target?.closest?.('dialog[open]')
+      if (dialog && dialog !== card) return false
       if (event.target === button && (event.key === ' ' || event.key === 'Enter')) return false
       if (!event.repeat) defer(run)
       event.preventDefault()
