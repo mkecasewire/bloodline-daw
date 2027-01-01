@@ -139,3 +139,83 @@ test('sync drops removed leading controls without moving siblings or rewriting u
   }
 })
 
+
+/** Plays a song with a moving volume in the app itself, stops it in the middle of a wait, and gives what the hidden elements say. */
+async function stopPlaying(scrolls) {
+  const { openWindow } = await import('/blood-ui/window.js')
+  const { semantics, forKeys } = await import('/blood-ui/host.js')
+  const { settling } = await import('/blood-ui/settle.js')
+  const { lend, pull } = await import('/wasm.js')
+  const ui = await openWindow(await (await fetch('/app.wasm')).arrayBuffer(), 1440, 900, false)
+  const { exports: x, handle } = ui
+  let time = 20
+  ui.step(time)
+  x.app_template(handle, 2)
+  const saved = JSON.parse(new TextDecoder().decode(pull(x, Uint8Array, (p, n) => x.app_save(handle, p, n))))
+  for (const track of saved.project.tracks.slice(0, 3)) {
+    track.lanes = [{ target: 0, param: 0, points: Array.from({ length: 32 }, (_, i) => ({ beat: i, value: i % 2 })) }]
+  }
+  if (!lend(x, [new TextEncoder().encode(JSON.stringify(saved))], (p, n) => x.app_load(handle, p, n))) throw Error('The app refused the song')
+
+  const surface = () => {
+    const base = document.createElement('div'), overlay = document.createElement('div')
+    document.body.append(base, overlay)
+    // The order of the attributes does not matter.
+    const says = () => [...base.children, ...overlay.children].map((b) => [b.localName, ...[...b.attributes].map((a) => a.name + '=' + a.value).sort()].join(' '))
+    return { sync: semantics(base, overlay, () => {}, () => {}), says }
+  }
+  const page = surface()
+  let due = Infinity, frame
+  const settled = settling((ms) => { due = time + ms }, () => time)
+  const draw = () => {
+    due = Infinity
+    frame = ui.step(time)
+    page.sync({ ...frame, controls: settled(forKeys(frame.controls), frame.focus, '1440 900') })
+  }
+  const anew = () => {
+    const other = surface()
+    other.sync({ ...frame, controls: forKeys(frame.controls) })
+    return other.says()
+  }
+  draw()
+  const before = page.says()
+  const seen = new Set()
+  for (let i = 1; i <= 62; i++) {
+    time += 16
+    x.app_transport(handle, i * 0.016, 1)
+    if (scrolls) x.app_wheel(handle, 700, 400, 20, 0, 0)
+    draw()
+    seen.add(page.says().join())
+  }
+  const waiting = page.says(), wanted = anew()
+  x.app_transport(handle, 62 * 0.016, 0)
+  // As the page does it: the next picture comes when the wait is over.
+  let pictures = 0
+  for (draw(); due < Infinity && pictures < 20; pictures++) {
+    time = due
+    draw()
+  }
+  return { before, waiting, wanted, seen: seen.size, pictures, after: page.says(), fresh: anew() }
+}
+
+test('after playing stops, the hidden elements equal those of a page drawn anew', {
+  skip: !process.env.BLOODLINE_BROWSER && 'Set BLOODLINE_BROWSER to Chrome or Chromium',
+}, async t => {
+  const server = serve(fileURLToPath(new URL('../dist', import.meta.url)))
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+  const page = await open('http://127.0.0.1:' + server.address().port + '/blood-ui/abi.js')
+  try {
+    for (const scrolls of [false, true]) {
+      const { before, waiting, wanted, seen, pictures, after, fresh } = await page.run(`(${stopPlaying})(${scrolls})`)
+      assert.notDeepEqual(waiting, before, 'they follow while the song plays')
+      assert.notDeepEqual(waiting, wanted, 'but some still wait when it stops')
+      assert(seen <= 6, `A second of playing changed them ${seen} times`)
+      assert(pictures < 20, 'They never settled')
+      assert.deepEqual(after, fresh)
+    }
+  } finally {
+    await page.close()
+  }
+})
