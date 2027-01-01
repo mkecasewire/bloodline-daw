@@ -61,7 +61,7 @@ priv const GENERAL: [GeneralSound; 128] = [
     GeneralSound { name: "Double bass", kind: catalog.WAVETABLE, sound: "Velvet strings", level: 2.196, preferred: .Some(MidiVoice { kind: catalog.STRINGS_SECTION, sound: "Deep floor", level: 1.293 }) },
     GeneralSound { name: "Tremolo strings", kind: catalog.SYNTH, sound: "Strings", level: 1.130, preferred: .Some(MidiVoice { kind: catalog.STRINGS_SECTION, sound: "Shivering", level: 0.540 }) },
     GeneralSound { name: "Plucked strings", kind: catalog.SYNTH, sound: "Pluck", level: 1.156, preferred: .Some(MidiVoice { kind: catalog.BS_PLUCKED, sound: "Pizzicato strings", level: 0.801 }) },
-    GeneralSound { name: "Harp", kind: catalog.STRINGS, sound: "Harp", level: 0.982, preferred: .Some(MidiVoice { kind: catalog.BS_PLUCKED, sound: "Concert harp", level: 0.923 }) },
+    GeneralSound { name: "Harp", kind: catalog.STRINGS, sound: "Harp", level: 0.982, preferred: .Some(MidiVoice { kind: catalog.BS_PLUCKED, sound: "Concert harp", level: 1.27 }) },
     GeneralSound { name: "Timpani", kind: catalog.STRINGS, sound: "Muted bass", level: 1.002, preferred: .Some(MidiVoice { kind: catalog.BS_MALLETS, sound: "Timpani", level: 0.804 }) },
     // 48: Ensembles
     GeneralSound { name: "String ensemble 1", kind: catalog.SYNTH, sound: "Strings", level: 1.130, preferred: .Some(MidiVoice { kind: catalog.STRINGS_SECTION, sound: "Whole section", level: 0.432 }) },
