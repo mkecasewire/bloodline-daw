@@ -6,7 +6,8 @@ song. Your songs and recordings stay on your computer: nothing is uploaded.
 
 **[Try Bloodline in your browser](https://mkecasewire.github.io/bloodline-daw/)** · nothing to install, no account
 
-**[Download it for Windows](https://github.com/mkecasewire/bloodline-daw/releases/tag/app)** · works without the internet, with the companion for VST3 plugins
+**[Download it for Windows, Mac or Linux](https://github.com/mkecasewire/bloodline-daw/releases/tag/app)** · works without the internet, with the companion for VST3 plugins.
+The Linux program is an early version that nobody has used on a real desktop yet. How to install it: [Windows](docs/guide/windows.md), [Mac](docs/guide/mac.md), [Linux](docs/guide/linux.md)
 
 ![The demo song in the arrangement. Files are on the left, clips in the middle and the tracks with their volume on the right.](docs/images/arrangement.png)
 

@@ -52,7 +52,7 @@ export async function besideProject(project, companion, wanted) {
   }))
 }
 
-// The release page, the same as in desktop/updates.cjs. So far it has the program for Windows only.
+// The release page, the same as in desktop/updates.cjs. It has the programs for Windows, Mac and Linux.
 export const download = 'https://github.com/mkecasewire/bloodline-daw/releases/tag/app'
 
 export const desktopCopies = desktop && (async (action, data) => {
