@@ -93,6 +93,7 @@ pub fn Model.tick(mut m: Model, now: u64) {
             }
         }
     }
+    m.advance_bow(passed)
     m.shake_strings(passed)
     m.shake_mallets(passed)
     tick_practice(mut m)
