@@ -75,7 +75,7 @@ priv fn Model.mix_device(m: Model, d: session.Device, mut strip: MixStrip) -> st
         let value = d.params[i]
         if value == p.default || catalog.is_press(d.kind, index) { continue }
         let text = if !setting_choices(d.kind, index, p) { setting_text(m.prefs.notes, p, value) }
-            else if p.max == 1.0 { if value == 0.0 { "Off" } else { "On" } }
+            else if p.max == 1.0 && !names_two(p) { if value == 0.0 { "Off" } else { "On" } }
             else { note_choice(m.prefs.notes, d, index, value) ?? choice_text(m.prefs.notes, d.kind, index, value) }
         changes.push("${p.name} $text")
     }
