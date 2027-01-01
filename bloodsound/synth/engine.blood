@@ -1,0 +1,756 @@
+/// Composable `Playable` instrument hosts: the generic static `Instrument<V, B>` and the
+/// dynamic-recipe `Engine` built from a `Patch` with `ParamTable`, `ModMatrix`, and `PreparedBank`.
+namespace bloodsound
+
+priv const EN_BOW_LIFT_HZ: u32 = 88200u32
+priv const EN_ENV_MS: f32 = 30.0
+priv const EN_GAIN_LO_DB: f32 = -48.0
+priv const EN_GAIN_HI_DB: f32 = 36.0
+priv const EN_KEY_LO: u64 = 21
+priv const EN_KEY_HI_EXCL: u64 = 109
+priv const EN_INV_127: f32 = 0.007874016
+
+@inline
+priv fn en_refresh_dampers<V, B: Body>(poly: Poly<V>, mut body: B) {
+    for k in EN_KEY_LO..EN_KEY_HI_EXCL {
+        let key = k.to_u8()
+        body.set_damper(key, poly.key_open(key))
+    }
+}
+
+@inline
+priv fn en_clear_dampers<B: Body>(mut body: B) {
+    for k in EN_KEY_LO..EN_KEY_HI_EXCL {
+        body.set_damper(k.to_u8(), 0.0)
+    }
+}
+
+@inline
+priv fn en_scale_block(mut out: StereoBlock, lo: u64, hi: u64, gain: f32) {
+    if gain == 1.0 { return }
+    for i in lo..hi {
+        out.l[i] *= gain
+        out.r[i] *= gain
+    }
+}
+
+priv fn en_mount_checked(mut table: ParamTable, prefix: str, rows: [ParamDesc], mut err: str) -> ParamGroup {
+    table.mount(prefix, rows) catch {
+        DuplicateParam { .. } => {
+            if err.is_empty() { err = "duplicate parameter in group '$prefix'" }
+            ParamGroup {}
+        }
+    }
+}
+
+priv fn en_mount_chain(mut chain: Chain, mut table: ParamTable, mut err: str) {
+    chain.mount_params(mut table, "fx") catch {
+        DuplicateParam { .. } => {
+            if err.is_empty() { err = "duplicate parameter in group 'fx'" }
+        }
+    }
+}
+
+/// Static generic `Playable` assembling any `Poly<V>`, `Body` `B`, and `Chain` with zero
+/// dynamic dispatch (for custom `Coupled<MyExc, StiffString, Bridge>` instruments).
+pub struct Instrument<V, B> {
+    pub poly: Poly<V>
+    pub body: B
+    pub chain: Chain
+    pub table: ParamTable
+    pub mods: ModMatrix
+    priv bus: ZoneBus
+    priv key_buf: StereoBlock
+    priv mod_offsets: Vec<f32>
+    priv out_gain: f32
+    priv env_level: f32
+    priv q_peak: f32
+    priv env_alpha: f32
+    priv pending_sync: bool
+}
+
+/// Constructs a static `Instrument<V, B>` from pre-built `poly`, `body`, and `chain`.
+pub fn Instrument.new<V, B>(move poly: Poly<V>, move body: B, move chain: Chain) -> Instrument<V, B> {
+    let rate = SampleRate.studio()
+    Instrument {
+        poly: move poly
+        body: move body
+        chain: move chain
+        table: ParamTable.new()
+        mods: ModMatrix.new()
+        bus: ZoneBus {}
+        key_buf: StereoBlock {}
+        mod_offsets: []
+        out_gain: 1.0
+        env_level: 0.0
+        q_peak: 0.0
+        env_alpha: rate.smooth_alpha(EN_ENV_MS, QUANTUM)
+        pending_sync: false
+    }
+}
+
+/// Sets the linear output trim from decibels (clamped to `[-48, 36]` dB).
+pub fn Instrument.set_gain_db<V, B>(mut inst: Instrument<V, B>, db: f32) {
+    if !std.f32.is_finite(db) { return }
+    inst.out_gain = db_to_lin(clamp_f32(db, EN_GAIN_LO_DB, EN_GAIN_HI_DB))
+}
+
+impl<V: Voice + Module, B: Body + Module> Playable for Instrument<V, B> {
+    fn prepare(mut inst: Instrument<V, B>, spec: StreamSpec) {
+        inst.table.prepare(spec.rate)
+        inst.mods.prepare(spec.rate)
+        inst.poly.prepare(spec)
+        inst.body.prepare(spec)
+        inst.chain.prepare(spec)
+        inst.env_alpha = spec.rate.smooth_alpha(EN_ENV_MS, QUANTUM)
+        if inst.mod_offsets.len() != inst.table.len() {
+            inst.mod_offsets = Vec.filled(inst.table.len(), 0.0)
+        }
+    }
+
+    fn reset(mut inst: Instrument<V, B>, seed: u64) {
+        inst.poly.reset(seed)
+        inst.body.reset(seed)
+        inst.chain.reset(seed)
+        inst.mods.reset()
+        inst.bus.clear()
+        inst.key_buf.clear()
+        inst.env_level = 0.0
+        inst.q_peak = 0.0
+    }
+
+    fn send(mut inst: Instrument<V, B>, g: Gesture, frame: u64) {
+        match g {
+            .NoteOn { note, vel } => {
+                if inst.table.commit_next_note() {
+                    inst.chain.sync_params(inst.table)
+                    inst.mods.sync_params(inst.table)
+                    inst.table.clear_dirty()
+                }
+                inst.mods.set_perf(vel.raw(), note.key.to_f32() * EN_INV_127, 0.0)
+                inst.poly.note_on(note, vel, frame)
+                inst.body.set_damper(note.key, 1.0)
+            }
+            .NoteOff { note, vel } => {
+                inst.poly.note_off(note, vel)
+                inst.body.set_damper(note.key, inst.poly.key_open(note.key))
+            }
+            .Touch { note, axis, to, over_ms } => inst.poly.touch(note, axis, to, over_ms)
+            .Bend { note, semitones, over_ms } => inst.poly.bend(note, semitones, over_ms)
+            .Pedal { kind, to } => {
+                let prev_sus = inst.poly.sustain_value()
+                inst.poly.pedal(kind, to)
+                if kind is .Sustain {
+                    inst.body.set_sustain(to.raw())
+                    if to.raw() < prev_sus {
+                        en_refresh_dampers(inst.poly, mut inst.body)
+                    }
+                } else if kind is .Sostenuto && to.raw() < 0.5 {
+                    en_refresh_dampers(inst.poly, mut inst.body)
+                }
+            }
+            .SetParam { id, to } => {
+                if inst.table.aim(id, to) { inst.pending_sync = true }
+            }
+            .RampParam { id, to, over_ms } => {
+                if inst.table.aim_over(id, to, over_ms) { inst.pending_sync = true }
+            }
+            .AllNotesOff => {
+                inst.poly.all_notes_off()
+                inst.body.set_sustain(0.0)
+                en_clear_dampers(mut inst.body)
+            }
+            .Cue { .. } | .Recall { .. } | .Pad { .. } => {}
+        }
+    }
+
+    fn run(mut inst: Instrument<V, B>, ctx: ProcessContext, mut out: StereoBlock) {
+        let hi = if ctx.hi > QUANTUM { QUANTUM } else { ctx.hi }
+        if ctx.lo >= hi { return }
+        if ctx.lo == 0 {
+            if inst.table.len() > 0 {
+                inst.mods.sync_params(inst.table)
+                inst.mods.eval_into(inst.env_level, mut inst.mod_offsets)
+                let changed = inst.table.apply_mod_and_step(inst.mod_offsets.view_of())
+                if changed || inst.pending_sync {
+                    inst.chain.sync_params(inst.table)
+                    inst.mods.sync_params(inst.table)
+                    inst.table.clear_dirty()
+                    inst.pending_sync = false
+                }
+            }
+            inst.q_peak = 0.0
+        }
+        let pk = inst.poly.render(ctx, mut inst.bus)
+        if pk > inst.q_peak { inst.q_peak = pk }
+        inst.body.render(ctx, inst.bus, mut out)
+        inst.chain.process(ctx, inst.key_buf, mut out)
+        en_scale_block(mut out, ctx.lo, hi, inst.out_gain)
+        if hi == QUANTUM {
+            inst.env_level += inst.env_alpha * (inst.q_peak - inst.env_level)
+        }
+    }
+
+    fn latency(inst: Instrument<V, B>) -> u32 { inst.chain.latency() }
+    fn tail_s(inst: Instrument<V, B>) -> f32 { inst.chain.tail_s() }
+    fn prepare_duration(mut inst: Instrument<V, B>, total_frames: u64) {
+        inst.chain.prepare_duration(total_frames)
+    }
+    fn drain_hits(mut inst: Instrument<V, B>, mut out: Vec<HitStamp>) {
+        inst.poly.drain_hits(mut out)
+    }
+    fn collect_stages(inst: Instrument<V, B>, mut out: Vec<StageReport>) {
+        inst.chain.collect_reports(mut out)
+    }
+}
+
+/// Dynamic-recipe `Playable` instrument engine constructed from a `Patch`.
+/// All parameter smoothing, modulation, and preset/XY-pad morphing execute with zero
+/// heap allocations and strictly on 64-frame quantum boundaries for split bit-identity.
+pub struct Engine {
+    pub table: ParamTable
+    pub mods: ModMatrix
+    priv poly: Poly<Coupled<AnyExciter, AnyResonator, AnyPickup>>
+    priv body: SharedBody
+    priv chain: Chain
+    priv bank: PreparedBank
+    priv meta: ModuleMeta
+    priv g_exc: ParamGroup
+    priv g_res: ParamGroup
+    priv g_pickup: ParamGroup
+    priv g_body: ParamGroup
+    priv g_mod: ParamGroup
+    priv g_out: ParamGroup
+    priv bus: ZoneBus
+    priv key_buf: StereoBlock
+    priv mod_offsets: Vec<f32>
+    priv out_gain: f32
+    priv env_level: f32
+    priv q_peak: f32
+    priv env_alpha: f32
+    priv is_one_body: bool
+    priv pending_sync: bool
+}
+
+priv fn en_resolve_lift(patch: Patch) -> u32 {
+    if patch.lift_hz == 0u32 {
+        if patch.uses_bow() { EN_BOW_LIFT_HZ } else { 0u32 }
+    } else if patch.lift_hz == 1u32 {
+        0u32
+    } else {
+        patch.lift_hz
+    }
+}
+
+/// Builds an `Engine` from `patch`, failing on duplicate parameter keys, route-table overflow
+/// (more than `MOD_ROUTES` entries), or active modulation routes targeting an unknown parameter.
+pub fn Engine.try_new(move patch: Patch) -> Engine fails { SoundError } {
+    let err = ""
+    let eng = en_build(move patch, mut err)
+    if !err.is_empty() { fail sound_err(err) }
+    eng
+}
+
+/// Builds an `Engine` from `patch`, mounting all parameters at the recipe's actual values.
+/// Traps if `patch` contains duplicate parameter keys, too many routes, or an unknown route target;
+/// use [[Engine.try_new]] for untrusted recipes.
+pub fn Engine.new(move patch: Patch) -> Engine {
+    let err = ""
+    let eng = en_build(move patch, mut err)
+    assert err.is_empty()
+    eng
+}
+
+priv fn en_build(move patch: Patch, mut err: str) -> Engine {
+    let p = move patch
+    let meta = p.meta()
+    let lift = en_resolve_lift(p)
+    let is_one_body = p.plan is .OneBody(_)
+    let n_voices = Poly.needed_voices(p.plan)
+    let base_hz = p.resonator.base_hz()
+    let voices: Vec<Coupled<AnyExciter, AnyResonator, AnyPickup>> = Vec.with_capacity(n_voices)
+
+    for _i in 0..n_voices {
+        let res = AnyResonator.from_spec(p.resonator)
+        let pk = AnyPickup.from_spec(p.pickup)
+        let v = match p.plan {
+            .OneBody(nc_raw) => {
+                let nc = std.num.max(1, std.num.min(MAX_CONTACTS, nc_raw.to_u64()))
+                let cs: Vec<AnyExciter> = Vec.with_capacity(nc)
+                for _c in 0..nc {
+                    cs.push(AnyExciter.from_spec(p.exciter))
+                }
+                let cv = Coupled.multi(move cs, move res, move pk)
+                cv.set_one_body(true)
+                cv.set_base_hz(base_hz)
+                cv
+            }
+            .Keys(_) | .Legato(_) | .Strings(_) => Coupled.new(AnyExciter.from_spec(p.exciter), move res, move pk)
+        }
+        v.set_lift_hz(lift)
+        voices.push(move v)
+    }
+
+    let poly = Poly.new(p.plan, move voices)
+    poly.set_steal(p.steal)
+    poly.set_tuning_hz(p.tuning_hz)
+    poly.set_variance(p.var_cents, p.var_db)
+    poly.set_undamped_from(p.undamped_from)
+    if p.exciter is .Harmonic(hs) {
+        poly.set_retongue_same_key(h2_supports(hs.model))
+        if ww_supports(hs.model) { poly.slur_gap_ms = 0.0 }
+    }
+
+    let table = ParamTable.new()
+    let exc_rows: Vec<ParamDesc> = []
+    AnyExciter.from_spec(p.exciter).describe(mut exc_rows)
+    let g_exc = en_mount_checked(mut table, "exc", exc_rows.view_of(), mut err)
+
+    let res_rows: Vec<ParamDesc> = []
+    AnyResonator.from_spec(p.resonator).describe(mut res_rows)
+    let g_res = en_mount_checked(mut table, "res", res_rows.view_of(), mut err)
+
+    let pk_rows: Vec<ParamDesc> = []
+    AnyPickup.from_spec(p.pickup).describe(mut pk_rows)
+    let g_pickup = en_mount_checked(mut table, "pickup", pk_rows.view_of(), mut err)
+
+    let body = SharedBody.new(move p.body)
+    let body_rows: Vec<ParamDesc> = []
+    body.describe(mut body_rows)
+    let g_body = en_mount_checked(mut table, "body", body_rows.view_of(), mut err)
+
+    let chain = Chain.from_spec(p.chain)
+    en_mount_chain(mut chain, mut table, mut err)
+
+    let mods = ModMatrix.new()
+    let routes = p.routes.view_of()
+    for i in 0..routes.len() {
+        let rt = routes[i]
+        if !mods.add_route(rt.src, rt.dst, rt.depth) && err.is_empty() {
+            err = "modulation route table full (max $MOD_ROUTES)"
+        }
+    }
+    let g_mod = mods.mount_params(mut table) catch {
+        DuplicateParam { .. } => {
+            if err.is_empty() { err = "duplicate parameter in group 'mod'" }
+            ParamGroup {}
+        }
+    }
+
+    let gain_db = if std.f32.is_finite(p.gain_db) {
+        clamp_f32(p.gain_db, EN_GAIN_LO_DB, EN_GAIN_HI_DB)
+    } else {
+        0.0
+    }
+    let out_rows: [ParamDesc; 1] = [ParamDesc {
+        key: "gain_db", label: "Output Gain",
+        lo: EN_GAIN_LO_DB, hi: EN_GAIN_HI_DB, nominal: gain_db,
+        scale: .Db, unit: .Db, role: .Mix, apply: .Live, smooth_ms: 15.0,
+    }]
+    let g_out = en_mount_checked(mut table, "out", out_rows, mut err)
+
+    for i in 0..routes.len() {
+        let rt = routes[i]
+        if !(rt.src is .Off) && table.find(rt.dst).is_none() && err.is_empty() {
+            err = "modulation route $i targets unknown parameter"
+        }
+    }
+    mods.bind(table)
+    table.clear_dirty()
+    let mod_offsets: Vec<f32> = Vec.filled(table.len(), 0.0)
+    let rate = SampleRate.studio()
+
+    Engine {
+        table
+        mods
+        poly
+        body
+        chain
+        bank: PreparedBank.empty()
+        meta
+        g_exc
+        g_res
+        g_pickup
+        g_body
+        g_mod
+        g_out
+        bus: ZoneBus {}
+        key_buf: StereoBlock {}
+        mod_offsets
+        out_gain: db_to_lin(gain_db)
+        env_level: 0.0
+        q_peak: 0.0
+        env_alpha: rate.smooth_alpha(EN_ENV_MS, QUANTUM)
+        is_one_body
+        pending_sync: false
+    }
+}
+
+priv fn en_sync_dirty(mut e: Engine) {
+    let d_exc = e.table.group_dirty(e.g_exc)
+    let d_res = e.table.group_dirty(e.g_res)
+    let d_pk = e.table.group_dirty(e.g_pickup)
+    if d_exc || d_res || d_pk {
+        let ev = e.table.values(e.g_exc)
+        let rv = e.table.values(e.g_res)
+        let pv = e.table.values(e.g_pickup)
+        let mask = PartDirty { exc: d_exc, res: d_res, pickup: d_pk }
+        for v in mut e.poly.voices {
+            v.configure_parts(ev, rv, pv, mask)
+        }
+    }
+    if e.table.group_dirty(e.g_body) {
+        e.body.configure(e.table.values(e.g_body))
+    }
+    e.chain.sync_params(e.table)
+    if e.table.group_dirty(e.g_mod) {
+        e.mods.sync_params(e.table)
+    }
+    if e.table.group_dirty(e.g_out) {
+        let ov = e.table.values(e.g_out)
+        if !ov.is_empty() {
+            e.out_gain = db_to_lin(clamp_f32(ov[0], EN_GAIN_LO_DB, EN_GAIN_HI_DB))
+        }
+    }
+    e.table.clear_dirty()
+    e.pending_sync = false
+}
+
+/// Immediately flushes any dirty `ParamTable` groups into voices, body, chain, and `ModMatrix`.
+pub fn Engine.sync_params(mut e: Engine) {
+    en_sync_dirty(mut e)
+}
+
+/// Pre-resolves `bank` against `e.table` for zero-allocation recall and XY-pad morphing.
+pub fn Engine.load_bank(mut e: Engine, bank: PresetBank) {
+    e.bank = PreparedBank.from_bank(bank, e.table)
+}
+
+/// Captures a `Preset` snapshot of all non-meter parameters at their current physical values.
+pub fn Engine.snapshot_preset(e: Engine, name: str) -> Preset {
+    Preset.from_table(name, e.meta.class_key, e.table)
+}
+
+/// Returns a copy of this engine's `ModuleMeta`.
+pub fn Engine.meta(e: Engine) -> ModuleMeta {
+    ModuleMeta {
+        class_key: e.meta.class_key.clone()
+        name: e.meta.name.clone()
+        version: e.meta.version
+        layout: e.meta.layout
+    }
+}
+
+/// Returns the total number of mounted parameters.
+@inline
+pub fn Engine.param_count(e: Engine) -> u64 { e.table.len() }
+
+/// Returns a read-only view of all mounted `ParamDesc` entries.
+@inline
+pub fn Engine.params_view(e: Engine) -> [ParamDesc] { e.table.descs_view() }
+
+/// Returns flat `ParamTable` indices of all continuous, writable `.Physics` parameters.
+pub fn Engine.fittable_indices(e: Engine) -> Vec<u64> {
+    let ds = e.table.descs_view()
+    let out: Vec<u64> = []
+    for i in 0..ds.len() {
+        if ds[i].is_fittable() {
+            out.push(i)
+        }
+    }
+    out
+}
+
+/// Aims parameter `id` toward normalized `to` using its configured smoother.
+pub fn Engine.set_param(mut e: Engine, id: ParamId, to: Norm) -> bool {
+    let ok = e.table.aim(id, to)
+    if ok { e.pending_sync = true }
+    ok
+}
+
+/// Linearly ramps parameter `id` toward normalized `to` over `over_ms` (`<= 0` snaps).
+pub fn Engine.ramp_param(mut e: Engine, id: ParamId, to: Norm, over_ms: f32) -> bool {
+    let ok = e.table.aim_over(id, to, over_ms)
+    if ok { e.pending_sync = true }
+    ok
+}
+
+/// Snaps parameter `key` to physical value `phys` and marks the engine for sync.
+pub fn Engine.snap_param_key(mut e: Engine, key: str, phys: f32) -> bool {
+    let ok = e.table.snap_physical(ParamId.of(key), phys)
+    if ok { e.pending_sync = true }
+    ok
+}
+
+/// Recalls `preset` from the loaded bank over `over_ms` (`<= 0` snaps and syncs immediately).
+pub fn Engine.recall(mut e: Engine, preset: u32, over_ms: f32) -> bool {
+    let ok = e.bank.recall_into(preset, over_ms, mut e.table)
+    if ok && over_ms <= 0.0 {
+        en_sync_dirty(mut e)
+    }
+    ok
+}
+
+/// Morphs the loaded bank's four XY-pad corners to `(x, y)` over `over_ms`.
+pub fn Engine.pad(mut e: Engine, x: Norm, y: Norm, over_ms: f32) -> bool {
+    let ok = e.bank.pad_into(x, y, over_ms, mut e.table)
+    if ok && over_ms <= 0.0 {
+        en_sync_dirty(mut e)
+    }
+    ok
+}
+
+/// Sets the bypass mode on FX chain stage `stage`.
+pub fn Engine.set_bypass(mut e: Engine, stage: u64, mode: BypassMode) {
+    e.chain.set_bypass(stage, mode)
+}
+
+/// Sets the dry/wet mix on FX chain stage `stage`.
+pub fn Engine.set_mix(mut e: Engine, stage: u64, mix: f32) {
+    e.chain.set_mix(stage, mix)
+}
+
+/// Sets macro `idx` (`0..8`) in both `ModMatrix` and its mounted `ParamTable` slot.
+pub fn Engine.set_macro(mut e: Engine, idx: u64, val: f32) {
+    if idx >= MOD_MACROS { return }
+    let c = clamp_f32(val, 0.0, 1.0)
+    e.mods.set_macro(idx, c)
+    if e.g_mod.len.to_u64() >= MOD_MACROS {
+        e.table.snap_idx(e.g_mod.start.to_u64() + idx, Norm.of(c))
+        e.pending_sync = true
+    }
+}
+
+/// Sets the stem identifier stamped onto recorded `HitStamp` entries.
+pub fn Engine.set_stem_id(mut e: Engine, stem: u16) {
+    e.poly.set_stem_id(stem)
+}
+
+/// Sets concert A4 tuning reference in Hz (clamped to `[400, 480]`).
+pub fn Engine.set_tuning_hz(mut e: Engine, hz: f32) {
+    e.poly.set_tuning_hz(hz)
+}
+
+/// Sets the output trim in dB (clamped to `[-48, 36]`) and updates `out.gain_db`.
+pub fn Engine.set_gain_db(mut e: Engine, db: f32) {
+    if !std.f32.is_finite(db) { return }
+    let c = clamp_f32(db, EN_GAIN_LO_DB, EN_GAIN_HI_DB)
+    e.out_gain = db_to_lin(c)
+    if e.g_out.len > 0u32 {
+        let idx = e.g_out.start.to_u64()
+        let nm = e.table.descs_view()[idx].to_norm(c)
+        e.table.snap_idx(idx, nm)
+        e.table.clear_group_dirty(e.g_out)
+    }
+}
+
+/// Returns the number of currently non-idle voices (including fading voices).
+@inline
+pub fn Engine.active_voices(e: Engine) -> u64 { e.poly.active_count() }
+
+/// Returns `true` if any `.Rebuild` parameter has been written since the last clear.
+@inline
+pub fn Engine.needs_rebuild(e: Engine) -> bool { e.table.needs_rebuild() }
+
+/// Offline (non-real-time) rebuild: when `needs_rebuild()` is true, flushes dirty parameters,
+/// re-prepares voices, body, and FX chain for `spec`, and clears the pending rebuild flag.
+pub fn Engine.rebuild(mut e: Engine, spec: StreamSpec) {
+    if !e.table.needs_rebuild() { return }
+    let _ = e.table.commit_rebuild()
+    en_sync_dirty(mut e)
+    e.prepare(spec)
+    e.table.clear_rebuild()
+}
+
+impl Playable for Engine {
+    fn prepare(mut e: Engine, spec: StreamSpec) {
+        e.table.prepare(spec.rate)
+        e.mods.prepare(spec.rate)
+        e.poly.prepare(spec)
+        e.body.prepare(spec)
+        e.chain.prepare(spec)
+        e.env_alpha = spec.rate.smooth_alpha(EN_ENV_MS, QUANTUM)
+        if e.mod_offsets.len() != e.table.len() {
+            e.mod_offsets = Vec.filled(e.table.len(), 0.0)
+        }
+        if e.pending_sync {
+            en_sync_dirty(mut e)
+        }
+    }
+
+    fn reset(mut e: Engine, seed: u64) {
+        e.poly.reset(seed)
+        e.body.reset(seed)
+        e.chain.reset(seed)
+        e.mods.reset()
+        e.bus.clear()
+        e.key_buf.clear()
+        e.env_level = 0.0
+        e.q_peak = 0.0
+    }
+
+    fn send(mut e: Engine, g: Gesture, frame: u64) {
+        match g {
+            .NoteOn { note, vel } => {
+                if e.table.commit_next_note() || e.pending_sync {
+                    en_sync_dirty(mut e)
+                }
+                e.mods.set_perf(vel.raw(), note.key.to_f32() * EN_INV_127, 0.0)
+                e.poly.note_on(note, vel, frame)
+                e.body.set_damper(note.key, 1.0)
+            }
+            .NoteOff { note, vel } => {
+                e.poly.note_off(note, vel)
+                e.body.set_damper(note.key, e.poly.key_open(note.key))
+            }
+            .Touch { note, axis, to, over_ms } => e.poly.touch(note, axis, to, over_ms)
+            .Bend { note, semitones, over_ms } => e.poly.bend(note, semitones, over_ms)
+            .Pedal { kind, to } => {
+                let prev_sus = e.poly.sustain_value()
+                e.poly.pedal(kind, to)
+                if kind is .Sustain {
+                    e.body.set_sustain(to.raw())
+                    if to.raw() < prev_sus {
+                        en_refresh_dampers(e.poly, mut e.body)
+                    }
+                } else if kind is .Sostenuto && to.raw() < 0.5 {
+                    en_refresh_dampers(e.poly, mut e.body)
+                }
+            }
+            .Cue { slot, vel } => {
+                if e.is_one_body {
+                    let key = (slot & 127u32).to_u8()
+                    e.poly.note_on(NoteRef { key }, vel, frame)
+                }
+            }
+            .SetParam { id, to } => {
+                if e.table.aim(id, to) {
+                    e.pending_sync = true
+                }
+            }
+            .RampParam { id, to, over_ms } => {
+                if e.table.aim_over(id, to, over_ms) {
+                    e.pending_sync = true
+                }
+            }
+            .Recall { preset, over_ms } => {
+                let _ = e.recall(preset, over_ms)
+            }
+            .Pad { x, y, over_ms } => {
+                let _ = e.pad(x, y, over_ms)
+            }
+            .AllNotesOff => {
+                e.poly.all_notes_off()
+                e.body.set_sustain(0.0)
+                en_clear_dampers(mut e.body)
+            }
+        }
+    }
+
+    fn run(mut e: Engine, ctx: ProcessContext, mut out: StereoBlock) {
+        let hi = if ctx.hi > QUANTUM { QUANTUM } else { ctx.hi }
+        if ctx.lo >= hi { return }
+        if ctx.lo == 0 {
+            if e.table.group_dirty(e.g_mod) {
+                e.mods.sync_params(e.table)
+            }
+            e.mods.eval_into(e.env_level, mut e.mod_offsets)
+            let changed = e.table.apply_mod_and_step(e.mod_offsets.view_of())
+            if changed || e.pending_sync {
+                en_sync_dirty(mut e)
+            }
+            e.q_peak = 0.0
+        }
+        let pk = e.poly.render(ctx, mut e.bus)
+        if pk > e.q_peak { e.q_peak = pk }
+        e.body.render(ctx, e.bus, mut out)
+        e.chain.process(ctx, e.key_buf, mut out)
+        en_scale_block(mut out, ctx.lo, hi, e.out_gain)
+        if hi == QUANTUM {
+            e.env_level += e.env_alpha * (e.q_peak - e.env_level)
+        }
+    }
+
+    fn latency(e: Engine) -> u32 { e.chain.latency() }
+    fn tail_s(e: Engine) -> f32 { e.chain.tail_s() }
+    fn prepare_duration(mut e: Engine, total_frames: u64) {
+        e.chain.prepare_duration(total_frames)
+    }
+    fn drain_hits(mut e: Engine, mut out: Vec<HitStamp>) {
+        e.poly.drain_hits(mut out)
+    }
+    fn collect_stages(e: Engine, mut out: Vec<StageReport>) {
+        e.chain.collect_reports(mut out)
+    }
+}
+
+test "synth.engine: mounts recipe values, routes, and snapshots cleanly" {
+    let routes: Vec<ModRoute> = [
+        ModRoute.new(.Lfo1, ParamId.of("exc.flesh"), 0.15),
+    ]
+    let p = Patch {
+        name: "bass_check"
+        exciter: .Pluck(PluckSpec.bass_finger())
+        resonator: .String(StringSpec.bass())
+        gain_db: 3.5
+        routes: move routes
+    }
+    let e = Engine.new(move p)
+    assert e.param_count() > 30
+    assert !e.fittable_indices().is_empty()
+    assert !e.needs_rebuild()
+
+    let snap = e.snapshot_preset("init")
+    assert ((snap.value_of("exc.flesh") ?? 0.0) - 0.82).abs() < 1.0e-4
+    assert ((snap.value_of("exc.pull_n") ?? 0.0) - 9.0).abs() < 1.0e-3
+    assert ((snap.value_of("res.z") ?? 0.0) - 1.7).abs() < 1.0e-4
+    assert ((snap.value_of("res.t60_s") ?? 0.0) - 5.2).abs() < 1.0e-3
+    assert ((snap.value_of("out.gain_db") ?? 0.0) - 3.5).abs() < 1.0e-4
+    assert ((snap.value_of("mod.0.depth") ?? 0.0) - 0.15).abs() < 1.0e-4
+
+    assert e.snap_param_key("exc.flesh", 0.4)
+    let snap2 = e.snapshot_preset("edited")
+    assert ((snap2.value_of("exc.flesh") ?? 0.0) - 0.4).abs() < 1.0e-4
+
+    // Checked constructor rejects unknown route targets and route-table overflow.
+    let bad_dst = Patch {
+        name: "bad_dst"
+        exciter: .Pluck(PluckSpec.bass_finger())
+        resonator: .String(StringSpec.bass())
+        routes: [ModRoute.new(.Lfo1, ParamId.of("no.such.param"), 0.2)]
+    }
+    assert (try Engine.try_new(move bad_dst)).is_err()
+
+    let many: Vec<ModRoute> = []
+    for _ in 0..(MOD_ROUTES + 1) {
+        many.push(ModRoute.new(.Lfo1, ParamId.of("exc.flesh"), 0.05))
+    }
+    let bad_len = Patch {
+        name: "bad_len"
+        exciter: .Pluck(PluckSpec.bass_finger())
+        resonator: .String(StringSpec.bass())
+        routes: move many
+    }
+    assert (try Engine.try_new(move bad_len)).is_err()
+
+    // Offline rebuild commits staged .Rebuild writes (e.g. Limit.lookahead_ms) and updates latency.
+    let cs = ChainSpec.new()
+    cs.then(.Limit(LimitSpec { lookahead_ms: 1.0 }))
+    let lp = Patch {
+        name: "lim_rebuild"
+        exciter: .Pluck(PluckSpec.bass_finger())
+        resonator: .String(StringSpec.bass())
+        chain: cs
+    }
+    let le = Engine.try_new(move lp) catch { SoundError { .. } => { assert false; return } }
+    let ss = StreamSpec { rate: SampleRate.studio() }
+    le.prepare(ss)
+    assert le.latency() == ss.rate.frames_ms(1.0).to_u32()
+    let la_id = ParamId.of("fx.0.limit.lookahead_ms")
+    assert le.table.find(la_id).is_some()
+    assert le.table.aim(la_id, Norm.one())
+    assert le.needs_rebuild()
+    le.rebuild(ss)
+    assert !le.needs_rebuild()
+    assert le.latency() == ss.rate.frames_ms(FC_MAX_LOOKAHEAD_MS).to_u32()
+}

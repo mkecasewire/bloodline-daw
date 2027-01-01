@@ -1,0 +1,585 @@
+/// Zero-allocation, rate-aware short FIR radiation/mute/bell filter (`HornFir`, up to 512 taps)
+/// plus compact base64-packed `i16` codec and optional Stage-1 dedicated-table / IR hooks for
+/// the v4 jazz horns.
+///
+/// Uses a double-buffered circular delay line (`2 * n_taps`) so every sample's convolution is a
+/// single branch-free contiguous `std.simd.f32x4` FMA loop (256 taps = 64 FMAs/sample). When the
+/// host `SampleRate` differs from the IR's `src_sr`, `prepare` resamples with a Blackman-windowed
+/// sinc kernel and preserves continuous-time magnitude. Strictly linear transfer functions; zero
+/// raw PCM note samples.
+namespace bloodsound
+
+/// Maximum supported tap count for [[HornFir]] (128 `f32x4` SIMD groups).
+pub const H4_FIR_MAX: u64 = 512
+/// Runtime resampled tap cap (preserves full 10.7 ms 512-tap @ 48 kHz IR up to 192 kHz).
+priv const H4I_RT_FIR_MAX: u64 = 2048
+priv const H4I_HDR: u64 = 8
+priv const H4I_DENORM: f32 = 1.0e-18
+priv const H4I_SCALE_UNIT: f64 = 1048576.0
+priv const H4I_SINC_HALF: i64 = 32
+priv const H4I_LUT_N: u64 = 256
+priv const H4I_LUT_LO: f64 = 60.0
+priv const H4I_LUT_HI: f64 = 20000.0
+priv const H4I_LUT_SCALE: f32 = 30.4266109
+
+/// Role of a short measured FIR impulse response attached to a [[HornV2]] voice.
+@derive(Copy, Eq, Show)
+pub enum HornIrKind {
+    /// No IR active (clears all IR slots when passed to [[h2_set_ir]]).
+    None,
+    /// Bell/radiation IR applied post-mix to the combined voice output.
+    Bell,
+    /// Mute transfer IR applied strictly on the wet (`mute_mix`) path; forces [[HarmonCavity]]
+    /// into differential mode and is refused when `table.is_dedicated_mute` is true.
+    Mute,
+}
+
+/// Returns the fitted `HarmonTrumpet` v4 dedicated-mute table (`data/horn_harmon.blood`,
+/// `is_dedicated_mute: true`, fitted directly on train-split Harmon-muted takes). When either a
+/// `.Mute` FIR is installed or `t.is_dedicated_mute` is true, [[HornV2]] switches [[HarmonCavity]]
+/// into differential mode (stem/cup wah only, zero double-filtering).
+priv fn h4_harmon_table_opt() -> Option<HornV2Table> {
+    .Some(HornV2Table.decode(HT4_HRM_ROWS, HornV2Meta {
+        body: HT4_HRM_BODY, stac: "", click: HT4_HRM_CLICK, breath: HT4_HRM_BREATH, is_dedicated_mute: true,
+    }))
+}
+
+/// Optional hook for a per-model short measured bell or mute FIR IR (`(kind, b64)` from
+/// [[h4_fir_encode]]). Returns `(.None, "")` when no external FIR IR is installed for `model`.
+priv fn h4_model_ir(_model: HarmonicModel) -> (HornIrKind, str) {
+    (.None, "")
+}
+
+/// Optional hook for a 2-layer `(soft_b64, loud_b64)` measured mute FIR IR pair morphed smoothly
+/// by `hm_dyn_mix(press)` on the wet (`mute_mix`) path. Ignored when `is_dedicated_mute` is true.
+priv fn h4_model_mute_ir_pair(model: HarmonicModel) -> (str, str) {
+    if model is .HarmonTrumpet { (HT4_HRM_IR_SOFT, HT4_HRM_IR_LOUD) } else { ("", "") }
+}
+
+@inline
+priv fn h4i_put_u16(mut b: [u8], off: u64, v: u32) {
+    b[off] = (v & 255u32).to_u8()
+    b[off + 1] = ((v >> 8u32) & 255u32).to_u8()
+}
+
+@inline
+priv fn h4i_get_u16(b: [u8], off: u64) -> u32 {
+    b[off].to_u32() | (b[off + 1].to_u32() << 8u32)
+}
+
+@inline
+priv fn h4i_put_u32(mut b: [u8], off: u64, v: u32) {
+    b[off] = (v & 255u32).to_u8()
+    b[off + 1] = ((v >> 8u32) & 255u32).to_u8()
+    b[off + 2] = ((v >> 16u32) & 255u32).to_u8()
+    b[off + 3] = ((v >> 24u32) & 255u32).to_u8()
+}
+
+@inline
+priv fn h4i_get_u32(b: [u8], off: u64) -> u32 {
+    b[off].to_u32()
+        | (b[off + 1].to_u32() << 8u32)
+        | (b[off + 2].to_u32() << 16u32)
+        | (b[off + 3].to_u32() << 24u32)
+}
+
+/// Encodes up to [[H4_FIR_MAX]] FIR taps at `src_sr` Hz into a compact base64 `i16` string
+/// (8-byte header: `u16 n_taps`, `u16 sr_div100`, `u32 peak_q20`, followed by `i16` LE taps).
+pub fn h4_fir_encode(taps: [f32], src_sr: u32) -> str {
+    let n = std.num.min(taps.len(), H4_FIR_MAX)
+    if n == 0 || src_sr < 8000u32 { return "" }
+    let pk: f64 = 0.0
+    for i in 0..n {
+        let v = taps[i]
+        if std.f32.is_finite(v) {
+            let av = v.abs().to_f64()
+            if av > pk { pk = av }
+        }
+    }
+    let pk_c = clamp_f64(pk, 1.0e-6, 4000.0)
+    let pk_q = clamp_f64(std.f64.round(pk_c * H4I_SCALE_UNIT), 1.0, 4294967295.0).to_u32()
+    let inv = 32767.0 / (pk_q.to_f64() / H4I_SCALE_UNIT)
+    let sr_q = std.num.clamp((src_sr + 50u32) / 100u32, 80u32, 65535u32)
+    let raw: Vec<u8> = Vec.filled(H4I_HDR + n * 2, 0u8)
+    h4i_put_u16(mut raw.items.slice_mut(0, raw.len()), 0, n.to_u32())
+    h4i_put_u16(mut raw.items.slice_mut(0, raw.len()), 2, sr_q)
+    h4i_put_u32(mut raw.items.slice_mut(0, raw.len()), 4, pk_q)
+    for i in 0..n {
+        let v = if std.f32.is_finite(taps[i]) { taps[i].to_f64() } else { 0.0 }
+        let q = clamp_f64(std.f64.round(v * inv), -32767.0, 32767.0).to_i64()
+        let u = if q < 0 { (q + 65536).to_u32() } else { q.to_u32() }
+        let off = H4I_HDR + i * 2
+        raw[off] = (u & 255u32).to_u8()
+        raw[off + 1] = ((u >> 8u32) & 255u32).to_u8()
+    }
+    h2_b64_encode(raw.view_of())
+}
+
+/// Decodes a base64-packed FIR string produced by [[h4_fir_encode]] into `(taps, src_sr)`.
+/// Returns `([], 0)` on empty or malformed input.
+priv fn h4_fir_decode(b64: str) -> (Vec<f32>, u32) {
+    if b64.len() < 12 { return ([], 0u32) }
+    let max_b = H4I_HDR + H4_FIR_MAX * 2
+    let raw: Vec<u8> = Vec.filled(max_b, 0u8)
+    let got = h2_b64_decode_into(b64, mut raw.items.slice_mut(0, max_b))
+    if got < H4I_HDR + 2 { return ([], 0u32) }
+    let rv = raw.view_of()
+    let n = h4i_get_u16(rv, 0).to_u64()
+    let sr_q = h4i_get_u16(rv, 2)
+    let pk_q = h4i_get_u32(rv, 4)
+    if n == 0 || n > H4_FIR_MAX || sr_q < 80u32 || pk_q == 0u32 { return ([], 0u32) }
+    if got < H4I_HDR + n * 2 { return ([], 0u32) }
+    let scale = (pk_q.to_f64() / H4I_SCALE_UNIT) / 32767.0
+    let out: Vec<f32> = Vec.with_capacity(n)
+    for i in 0..n {
+        let u = h4i_get_u16(rv, H4I_HDR + i * 2).to_i64()
+        let s = if u >= 32768 { u - 65536 } else { u }
+        out.push((s.to_f64() * scale).to_f32())
+    }
+    (out, sr_q * 100u32)
+}
+
+@inline
+priv fn h4i_sinc(x: f64) -> f64 {
+    let ax = x.abs()
+    if ax < 1.0e-9 { 1.0 } else { let px = std.f64.PI * x; std.f64.sin(px) / px }
+}
+
+@inline
+priv fn h4i_blackman(u: f64) -> f64 {
+    // u in [-1, 1]
+    if u.abs() >= 1.0 { return 0.0 }
+    let p = std.f64.PI * (u + 1.0)
+    0.42 - 0.50 * std.f64.cos(p) + 0.08 * std.f64.cos(2.0 * p)
+}
+
+/// Resamples FIR impulse response `taps` from `src_sr` to `dst_sr`, preserving the full
+/// two-sided Blackman-sinc kernel (including the acausal half around tap 0) and rebuilding a
+/// zero-latency minimum-phase FIR via real-cepstrum FFT, capped at [[H4_FIR_MAX]] taps.
+priv fn h4i_resample_ir(taps: [f32], src_sr: u32, dst_sr: u32) -> Vec<f32> {
+    let sn = std.num.min(taps.len(), H4_FIR_MAX)
+    if sn == 0 { return [] }
+    if src_sr == dst_sr || src_sr == 0u32 || dst_sr == 0u32 {
+        let out: Vec<f32> = Vec.with_capacity(sn)
+        for i in 0..sn { out.push(if std.f32.is_finite(taps[i]) { taps[i] } else { 0.0 }) }
+        return out
+    }
+    let dc_in: f64 = 0.0
+    for i in 0..sn { if std.f32.is_finite(taps[i]) { dc_in += taps[i].to_f64() } }
+    let sgn = if dc_in < 0.0 { -1.0 } else { 1.0 }
+    let ratio = dst_sr.to_f64() / src_sr.to_f64()
+    let raw_dn = std.num.max(1u64, std.f64.round(sn.to_f64() * ratio).to_u64())
+    // Anti-aliasing cutoff in normalized source-Nyquist units (1.0 = src_sr / 2).
+    let fc = if ratio < 1.0 { 0.90 * ratio } else { 0.92 }
+    let half_w = H4I_SINC_HALF.to_f64() / std.num.min(1.0, ratio)
+    let half_i = std.num.min(128i64, std.f64.ceil(half_w).to_i64())
+    let pad_src = half_i.to_f64()
+    let full_n = std.num.clamp(std.f64.ceil((sn.to_f64() + 2.0 * pad_src) * ratio).to_u64() + 2, 64u64, 4096u64)
+    let n_fft: u64 = 2048
+    while n_fft < full_n * 2 && n_fft < 8192 { n_fft *= 2 }
+    let re: Vec<f32> = Vec.filled(n_fft, 0.0)
+    let im: Vec<f32> = Vec.filled(n_fft, 0.0)
+    let gain = fc / ratio
+    let sn_i = sn.to_i64()
+    for o in 0..full_n {
+        let src_pos = o.to_f64() / ratio - pad_src
+        let c = std.f64.round(src_pos).to_i64()
+        let acc: f64 = 0.0
+        let k0 = std.num.max(0i64, c - half_i)
+        let k1 = std.num.min(sn_i - 1, c + half_i)
+        let k = k0
+        while k <= k1 {
+            let d = src_pos - k.to_f64()
+            let w = h4i_blackman(d / pad_src)
+            if w > 0.0 {
+                let tv = taps[k.to_u64()]
+                if std.f32.is_finite(tv) {
+                    acc += tv.to_f64() * h4i_sinc(d * fc) * w
+                }
+            }
+            k += 1
+        }
+        re[o] = (acc * gain).to_f32()
+    }
+    // Real-cepstrum minimum-phase reconstruction removes the sinc pre-pad latency while keeping
+    // the exact continuous-time magnitude (no comb filtering when blending mute_mix in (0, 1)).
+    let plan = FftPlan.new(n_fft)
+    let half = n_fft / 2
+    plan.exec(mut re, mut im)
+    for k in 0..=half {
+        let rr = re[k].to_f64(); let ii = im[k].to_f64()
+        let lm = (0.5 * std.f64.ln(std.num.max(1.0e-8, rr * rr + ii * ii))).to_f32()
+        re[k] = lm; im[k] = 0.0
+        if k > 0 && k < half { re[n_fft - k] = lm; im[n_fft - k] = 0.0 }
+    }
+    plan.exec_inv(mut re, mut im)
+    for k in 1..half { re[k] *= 2.0; im[k] = 0.0 }
+    im[0] = 0.0; im[half] = 0.0
+    for k in (half + 1)..n_fft { re[k] = 0.0; im[k] = 0.0 }
+    plan.exec(mut re, mut im)
+    for k in 0..=half {
+        let mag = std.f64.exp(re[k].to_f64())
+        let ph = im[k].to_f64()
+        let cr = (mag * std.f64.cos(ph)).to_f32()
+        let ci = (mag * std.f64.sin(ph)).to_f32()
+        re[k] = cr; im[k] = ci
+        if k > 0 && k < half { re[n_fft - k] = cr; im[n_fft - k] = -ci }
+    }
+    im[0] = 0.0; im[half] = 0.0
+    plan.exec_inv(mut re, mut im)
+    let dn = std.num.min(H4I_RT_FIR_MAX, std.num.max(raw_dn + 32, 128u64))
+    let out: Vec<f32> = Vec.filled(dn, 0.0)
+    let tail = std.num.max(8u64, dn / 8)
+    let start = dn - tail
+    for i in 0..dn {
+        let w = if i >= start {
+            let u = (i - start + 1).to_f64() / tail.to_f64()
+            0.5 * (1.0 + std.f64.cos(std.f64.PI * u))
+        } else { 1.0 }
+        out[i] = (re[i].to_f64() * w * sgn).to_f32()
+    }
+    out
+}
+
+/// Zero-allocation, rate-aware SIMD `f32x4` short FIR filter (up to 512 taps).
+pub struct HornFir {
+    pub active: bool = false
+    priv n_groups: u64 = 0
+    priv n_taps: u64 = 0
+    priv coeffs: Vec<simd<f32, 4>> = []
+    priv buf: Vec<f32> = []
+    priv mag_lut: Vec<f32> = []
+    priv re_lut: Vec<f32> = []
+    priv im_lut: Vec<f32> = []
+    priv pos: u64 = 0
+}
+
+/// Constructs an inactive (unity pass-through) [[HornFir]] with zero heap allocations.
+pub fn HornFir.new() -> HornFir { HornFir {} }
+
+/// Prepares `f` with `taps` recorded at `src_sr` Hz for playback at `rate`.
+pub fn HornFir.prepare(mut f: HornFir, taps: [f32], src_sr: u32, rate: SampleRate) {
+    let rs = h4i_resample_ir(taps, src_sr, rate.hz_u32())
+    if rs.is_empty() {
+        f.active = false; f.n_groups = 0; f.n_taps = 0; f.pos = 0
+        f.coeffs.clear(); f.buf.clear(); f.mag_lut.clear(); f.re_lut.clear(); f.im_lut.clear()
+        return
+    }
+    let ng = (rs.len() + 3) / 4
+    let nt = ng * 4
+    let coeffs: Vec<simd<f32, 4>> = Vec.with_capacity(ng)
+    for g in 0..ng {
+        let a: [f32; 4] = [0.0; 4]
+        for l in 0..4 {
+            let idx = g * 4 + l
+            if idx < rs.len() { a[l] = rs[idx] }
+        }
+        coeffs.push(std.simd.f32x4.from_array(a))
+    }
+    f.active = true
+    f.n_groups = ng
+    f.n_taps = nt
+    f.coeffs = coeffs
+    f.buf = Vec.filled(nt * 2, 0.0)
+    f.pos = 0
+    let lut: Vec<f32> = Vec.with_capacity(H4I_LUT_N)
+    let rlut: Vec<f32> = Vec.with_capacity(H4I_LUT_N)
+    let ilut: Vec<f32> = Vec.with_capacity(H4I_LUT_N)
+    let span = std.f64.log2(H4I_LUT_HI / H4I_LUT_LO) / (H4I_LUT_N - 1).to_f64()
+    let nyq = 0.48 * rate.hz()
+    for i in 0..H4I_LUT_N {
+        let hz = std.num.min(nyq, H4I_LUT_LO * std.f64.pow(2.0, i.to_f64() * span))
+        let (rr, ii) = f.resp_ri(hz, rate)
+        lut.push((10.0 * std.f64.log10(std.num.max(1.0e-12, rr * rr + ii * ii))).to_f32())
+        rlut.push(rr.to_f32())
+        ilut.push(ii.to_f32())
+    }
+    f.mag_lut = lut; f.re_lut = rlut; f.im_lut = ilut
+}
+
+/// Builds a prepared [[HornFir]] from raw `taps` at `src_sr` Hz for `rate`.
+pub fn HornFir.from_taps(taps: [f32], src_sr: u32, rate: SampleRate) -> HornFir {
+    let f = HornFir.new()
+    f.prepare(taps, src_sr, rate)
+    f
+}
+
+/// Builds a prepared [[HornFir]] from a base64 string encoded by [[h4_fir_encode]].
+pub fn HornFir.from_b64(b64: str, rate: SampleRate) -> HornFir {
+    let (taps, sr) = h4_fir_decode(b64)
+    if taps.is_empty() { return HornFir.new() }
+    HornFir.from_taps(taps.view_of(), sr, rate)
+}
+
+/// Number of padded active taps (`0` when inactive).
+@inline
+pub fn HornFir.len(f: HornFir) -> u64 { f.n_taps }
+
+/// Clears the delay line deterministically (zero heap allocations).
+@budget(max_heap_allocs: 0)
+pub fn HornFir.reset(mut f: HornFir) {
+    f.pos = 0
+    for i in 0..f.buf.len() { f.buf[i] = 0.0 }
+}
+
+/// Flushes sub-denormal samples in the delay line (zero heap allocations).
+@budget(max_heap_allocs: 0)
+pub fn HornFir.flush(mut f: HornFir) {
+    if !f.active { return }
+    for i in 0..f.buf.len() {
+        if f.buf[i].abs() < 1.0e-18 { f.buf[i] = 0.0 }
+    }
+}
+
+/// Processes one audio sample through the SIMD FIR (zero heap allocations, unity when inactive).
+@inline
+@budget(max_heap_allocs: 0)
+pub fn HornFir.step(mut f: HornFir, x: f32) -> f32 {
+    if !f.active { return x }
+    let nt = f.n_taps
+    let p = if f.pos == 0 { nt - 1 } else { f.pos - 1 }
+    f.pos = p
+    let xb = x + H4I_DENORM
+    f.buf[p] = xb
+    f.buf[p + nt] = xb
+    let acc = std.simd.f32x4.splat(0.0)
+    let idx = p
+    for g in 0..f.n_groups {
+        let xv = std.simd.f32x4.from_array([f.buf[idx], f.buf[idx + 1], f.buf[idx + 2], f.buf[idx + 3]])
+        acc = std.simd.f32x4.fma(f.coeffs[g], xv, acc)
+        idx += 4
+    }
+    std.simd.f32x4.reduce_add(acc)
+}
+
+/// Evaluates the steady-state complex frequency response `(re, im)` of `f` at `hz` for `rate`.
+pub fn HornFir.resp_ri(f: HornFir, hz: f64, rate: SampleRate) -> (f64, f64) {
+    if !f.active || f.n_groups == 0 { return (1.0, 0.0) }
+    let w = std.f64.TAU * hz / rate.hz()
+    let re: f64 = 0.0; let im: f64 = 0.0
+    for g in 0..f.n_groups {
+        let a = std.simd.f32x4.to_array(f.coeffs[g])
+        for l in 0..4 {
+            let n = (g * 4 + l).to_f64()
+            let c = a[l].to_f64()
+            re += c * std.f64.cos(w * n)
+            im -= c * std.f64.sin(w * n)
+        }
+    }
+    (re, im)
+}
+
+/// Evaluates the steady-state magnitude response (dB) of `f` at `hz` for `rate`.
+pub fn HornFir.mag_db(f: HornFir, hz: f64, rate: SampleRate) -> f32 {
+    if !f.active || f.n_groups == 0 { return 0.0 }
+    let (re, im) = f.resp_ri(hz, rate)
+    (10.0 * std.f64.log10(std.num.max(1.0e-12, re * re + im * im))).to_f32()
+}
+
+/// Fast O(1) zero-allocation magnitude lookup (dB) at `l2 = log2(hz / 60)`.
+@inline
+@budget(max_heap_allocs: 0)
+pub fn HornFir.db_at_l2(f: HornFir, l2: f32) -> f32 {
+    if !f.active || f.mag_lut.len() < H4I_LUT_N { return 0.0 }
+    let p = clamp_f32(l2 * H4I_LUT_SCALE, 0.0, (H4I_LUT_N - 1).to_f32() - 1.0e-4)
+    let i = p.to_u64()
+    let u = p - i.to_f32()
+    f.mag_lut[i] + u * (f.mag_lut[i + 1] - f.mag_lut[i])
+}
+
+/// Fast O(1) zero-allocation complex response lookup `(re, im)` at `l2 = log2(hz / 60)`.
+@inline
+@budget(max_heap_allocs: 0)
+pub fn HornFir.ri_at_l2(f: HornFir, l2: f32) -> (f32, f32) {
+    if !f.active || f.re_lut.len() < H4I_LUT_N { return (1.0, 0.0) }
+    let p = clamp_f32(l2 * H4I_LUT_SCALE, 0.0, (H4I_LUT_N - 1).to_f32() - 1.0e-4)
+    let i = p.to_u64()
+    let u = p - i.to_f32()
+    (f.re_lut[i] + u * (f.re_lut[i + 1] - f.re_lut[i]), f.im_lut[i] + u * (f.im_lut[i + 1] - f.im_lut[i]))
+}
+
+/// Per-voice FIR slots: optional post-mix `Bell` IR plus optional wet-only `Mute` IR
+/// (single-layer or soft/loud 2-layer morphed smoothly by `dyn in [0, 1]`).
+pub struct HornIrRig {
+    pub bell: HornFir = HornFir.new()
+    pub mute_lo: HornFir = HornFir.new()
+    pub mute_hi: HornFir = HornFir.new()
+}
+
+/// Constructs an empty (unity pass-through) [[HornIrRig]] with zero heap allocations.
+pub fn HornIrRig.new() -> HornIrRig { HornIrRig {} }
+
+/// Whether a measured wet-only mute IR is active.
+@inline
+@budget(max_heap_allocs: 0)
+pub fn HornIrRig.has_mute(r: HornIrRig) -> bool { r.mute_lo.active }
+
+/// Clears all active FIR delay lines deterministically.
+@budget(max_heap_allocs: 0)
+pub fn HornIrRig.reset(mut r: HornIrRig) {
+    r.bell.reset(); r.mute_lo.reset(); r.mute_hi.reset()
+}
+
+/// Clears only the wet-path mute FIR delay lines (called when `mute_mix` re-engages from 0).
+@budget(max_heap_allocs: 0)
+pub fn HornIrRig.reset_mute(mut r: HornIrRig) {
+    r.mute_lo.reset(); r.mute_hi.reset()
+}
+
+/// Flushes sub-denormal samples across all active FIR slots.
+@budget(max_heap_allocs: 0)
+pub fn HornIrRig.flush(mut r: HornIrRig) {
+    if r.bell.active { r.bell.flush() }
+    if r.mute_lo.active { r.mute_lo.flush() }
+    if r.mute_hi.active { r.mute_hi.flush() }
+}
+
+/// Processes one sample through the wet-only mute IR (morphing soft/loud when both are installed).
+@inline
+@budget(max_heap_allocs: 0)
+pub fn HornIrRig.step_mute(mut r: HornIrRig, x: f32, dyn: f32) -> f32 {
+    if !r.mute_lo.active { return x }
+    let y0 = r.mute_lo.step(x)
+    if !r.mute_hi.active { return y0 }
+    let y1 = r.mute_hi.step(x)
+    y0 + clamp_f32(dyn, 0.0, 1.0) * (y1 - y0)
+}
+
+/// Processes one sample through the post-mix bell/radiation IR.
+@inline
+@budget(max_heap_allocs: 0)
+pub fn HornIrRig.step_bell(mut r: HornIrRig, x: f32) -> f32 {
+    if r.bell.active { r.bell.step(x) } else { x }
+}
+
+/// Fast O(1) zero-allocation mute-IR magnitude (dB) at `l2 = log2(hz / 60)` and `dyn in [0, 1]`,
+/// matching `step_mute`'s complex FIR crossfade `(1 - u) * H_lo + u * H_hi`.
+@inline
+@budget(max_heap_allocs: 0)
+pub fn HornIrRig.mute_db_at_l2(r: HornIrRig, l2: f32, dyn: f32) -> f32 {
+    if !r.mute_hi.active { return r.mute_lo.db_at_l2(l2) }
+    let u = clamp_f32(dyn, 0.0, 1.0)
+    if u <= 0.0 { return r.mute_lo.db_at_l2(l2) }
+    if u >= 1.0 { return r.mute_hi.db_at_l2(l2) }
+    if r.mute_lo.re_lut.len() < H4I_LUT_N || r.mute_hi.re_lut.len() < H4I_LUT_N {
+        return r.mute_lo.db_at_l2(l2)
+    }
+    // Evaluate exact complex crossfade power at both bracketing LUT bins, then interpolate in dB
+    // so phase rotation between adjacent frequency bins never shrinks the chord.
+    let p = clamp_f32(l2 * H4I_LUT_SCALE, 0.0, (H4I_LUT_N - 1).to_f32() - 1.0e-4)
+    let k = p.to_u64(); let f = p - k.to_f32()
+    let ra = r.mute_lo.re_lut[k] + u * (r.mute_hi.re_lut[k] - r.mute_lo.re_lut[k])
+    let ia = r.mute_lo.im_lut[k] + u * (r.mute_hi.im_lut[k] - r.mute_lo.im_lut[k])
+    let rb = r.mute_lo.re_lut[k + 1] + u * (r.mute_hi.re_lut[k + 1] - r.mute_lo.re_lut[k + 1])
+    let ib = r.mute_lo.im_lut[k + 1] + u * (r.mute_hi.im_lut[k + 1] - r.mute_lo.im_lut[k + 1])
+    let da = 10.0 * std.f32.log10(std.num.max(1.0e-10, ra * ra + ia * ia))
+    let db = 10.0 * std.f32.log10(std.num.max(1.0e-10, rb * rb + ib * ib))
+    da + f * (db - da)
+}
+
+/// Recomputes `v.lay_norm_mute[0..v.nl]` consistently for dedicated-mute tables, measured
+/// wet-only mute FIR IRs, or the parametric [[HarmonCavity]] transfer (zero heap allocations).
+@budget(max_heap_allocs: 0)
+priv fn h2_recalc_mute_norm(mut v: HornV2, hz: f32) {
+    if v.table.is_dedicated_mute {
+        for li in 0..v.nl { v.lay_norm_mute[li] = v.lay_norm[li] }
+        return
+    }
+    let has_mir = v.ir.has_mute()
+    let ceil = v.rate.ceiling().to_f32()
+    let l2_f0 = std.f32.log2(std.num.max(20.0, hz) / 60.0)
+    let n_h = std.num.min(v.n, H2_MAX_H)
+    for li in 0..v.nl {
+        let lv = v.lay_vel[li]; let mu = hm_dyn_mix(lv)
+        let sum_m: f32 = 1.0e-9
+        for k in 0..n_h {
+            let fk = (k + 1).to_f32() * hz
+            if fk >= ceil { break }
+            let sd = v.src_lay[li * H2_MAX_H + k]
+            let l2 = l2_f0 + v.log2_k[k]
+            let bd = v.table.body_at_pos(l2 * v.table.body_scale)
+            let warm = if !v.prof.is_reed && fk < 460.0 { 2.0 * (1.0 - clamp_f32((fk - 180.0) / 280.0, 0.0, 1.0)) } else { 0.0 }
+            let tot = if has_mir {
+                let sb_b = if !v.prof.is_reed && v.prof.is_muted {
+                    hm3_burgers_partial_db(fk, hz, sd + bd + warm, lv, 0.5, 0.70, false)
+                } else { sd + bd + warm }
+                sb_b + v.ir.mute_db_at_l2(l2, mu)
+            } else {
+                let bd_m = if !v.prof.is_reed && fk > 2200.0 && bd < 0.0 { bd * 0.45 } else { bd }
+                hm3_burgers_partial_db(fk, hz, sd + bd_m + warm, lv, 0.5, 1.0, v.prof.is_reed) + v.mute.db_at_l2(l2, mu, 0.0)
+            }
+            sum_m += fast_exp2(2.0 * clamp_f32(tot, -120.0, 24.0) * H2_L2_DB)
+        }
+        v.lay_norm_mute[li] = clamp_f32(-10.0 * std.f32.log10(sum_m), -24.0, 24.0)
+    }
+}
+
+/// Syncs [[HarmonCavity]] differential mode and `lay_norm_mute` after an IR slot change.
+priv fn h2_sync_mute_mode(mut v: HornV2) {
+    v.cavity.set_differential(v.table.is_dedicated_mute || v.ir.has_mute())
+    if v.nl > 0 && v.n > 0 { h2_recalc_mute_norm(mut v, v.hz_to) }
+}
+
+/// Installs or clears a short measured FIR radiation/mute IR on `v` (call outside the audio loop).
+/// Returns `false` (leaving `v` unchanged) when `kind is .Mute` on a `is_dedicated_mute` table.
+pub fn h2_set_ir(mut v: HornV2, kind: HornIrKind, b64: str) -> bool {
+    match kind {
+        .None => { v.ir = HornIrRig.new() }
+        .Bell => { v.ir.bell = HornFir.from_b64(b64, v.rate) }
+        .Mute => {
+            if v.table.is_dedicated_mute { return false }
+            v.ir.mute_lo = HornFir.from_b64(b64, v.rate)
+            v.ir.mute_hi = HornFir.new()
+        }
+    }
+    h2_sync_mute_mode(mut v)
+    true
+}
+
+/// Installs a 2-layer `(soft_b64, loud_b64)` measured mute FIR IR pair on `v`'s wet (`mute_mix`)
+/// path (call outside the audio loop). Returns `false` on a `is_dedicated_mute` table.
+pub fn h2_set_mute_ir_pair(mut v: HornV2, soft_b64: str, loud_b64: str) -> bool {
+    if v.table.is_dedicated_mute { return false }
+    v.ir.mute_lo = HornFir.from_b64(soft_b64, v.rate)
+    v.ir.mute_hi = if v.ir.mute_lo.active { HornFir.from_b64(loud_b64, v.rate) } else { HornFir.new() }
+    h2_sync_mute_mode(mut v)
+    true
+}
+
+/// Builds the initial [[HornIrRig]] for a newly created [[HornV2]] from table metadata and
+/// Stage-1 model hooks, ignoring `.Mute` IRs when `table.is_dedicated_mute` is true.
+priv fn h4i_init_rig(model: HarmonicModel, table: HornV2Table, rate: SampleRate) -> HornIrRig {
+    let rig = HornIrRig.new()
+    let is_ded = table.is_dedicated_mute
+    if !table.ir_b64.is_empty() {
+        match table.ir_kind {
+            .None => {}
+            .Bell => { rig.bell = HornFir.from_b64(table.ir_b64, rate) }
+            .Mute => {
+                if !is_ded {
+                    rig.mute_lo = HornFir.from_b64(table.ir_b64, rate)
+                    if rig.mute_lo.active && !table.mute_ir_loud_b64.is_empty() {
+                        rig.mute_hi = HornFir.from_b64(table.mute_ir_loud_b64, rate)
+                    }
+                }
+            }
+        }
+    } else {
+        let (mk, mb) = h4_model_ir(model)
+        if !mb.is_empty() {
+            match mk {
+                .None => {}
+                .Bell => { rig.bell = HornFir.from_b64(mb, rate) }
+                .Mute => { if !is_ded { rig.mute_lo = HornFir.from_b64(mb, rate) } }
+            }
+        }
+        if !is_ded && !rig.mute_lo.active {
+            let (ms, ml) = h4_model_mute_ir_pair(model)
+            if !ms.is_empty() {
+                rig.mute_lo = HornFir.from_b64(ms, rate)
+                if rig.mute_lo.active && !ml.is_empty() { rig.mute_hi = HornFir.from_b64(ml, rate) }
+            }
+        }
+    }
+    rig
+}

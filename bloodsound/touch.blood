@@ -1,0 +1,266 @@
+/// The wheels of the song and the keyboard, and what each finger adds to one note.
+namespace bloodsound
+
+@derive(Copy, Eq)
+priv struct BsTouch {
+    bend: f32 = 0.0
+    bright: f32 = 0.0
+    pressure: f32 = 0.0
+}
+
+// A scale can put two fingers on either side of the same whole key. Reserve another
+// nearby key and include the difference in the bend, so releasing either one is independent.
+fn Family.free_note(i: Family, key: u8, channel: u8) -> NoteRef {
+    let physical = i.kind == catalog.BS_PIANOS || i.player.any({ p => !p.organ.is_empty() })
+    for distance in 0..=12i32 {
+        for sign in [1i32, -1i32] {
+            let candidate = key.to_i32() + distance * sign
+            if candidate < 0 || candidate > 127 { continue }
+            if distance > 0 && physical && (candidate < 21 || candidate > 108) { continue }
+            let note = NoteRef { key: candidate.to_u8(), channel }
+            if !i.held.any({ h => h.on && h.note.key == note.key && (physical || h.note.channel == channel) }) { return note }
+        }
+    }
+    NoteRef { key, channel }
+}
+
+/// Whether this key is down and follows the given set of wheels.
+pub fn Family.holds(i: Family, pitch: u32, live: bool) -> bool {
+    pitch < 128 && i.held[pitch.to_u64()].on && i.held[pitch.to_u64()].live == live
+}
+
+/// Set the wheel offset in semitones (including vibrato), modulation and pressure for one player.
+pub fn Family.wheels(mut i: Family, live: bool, semitones: f64, modulation: f64, pressure: f64) -> bool {
+    if !(semitones.abs() <= 25.0 && modulation >= 0.0 && modulation <= 1.0 && pressure >= 0.0 && pressure <= 1.0) { return false }
+    let w = BsTouch { bend: semitones.to_f32(), bright: modulation.to_f32(), pressure: pressure.to_f32() }
+    if w == (if live { i.live } else { i.written }) { return true }
+    if live { i.live = w } else { i.written = w }
+    for k in 0..128u32 { if i.holds(k, live) { i.refresh(k) } }
+    true
+}
+
+/// Add a finger's bend, brightness and pressure to the wheels. A different holder keeps its own touch.
+pub fn Family.touch(mut i: Family, pitch: u32, live: bool, bend: f64, brightness: f64, pressure: f64) -> bool {
+    if !(bend.abs() <= 48.0 && brightness.abs() <= 1.0 && pressure >= 0.0 && pressure <= 1.0) || !i.holds(pitch, live) { return false }
+    i.held[pitch.to_u64()].finger = BsTouch { bend: bend.to_f32(), bright: brightness.to_f32(), pressure: pressure.to_f32() }
+    i.refresh(pitch)
+    true
+}
+
+// Synth already glides pitch and fingers. The additional short pressure ramp smooths incoming controller steps.
+// Only send changes: a moving wheel must not keep restarting a held note's pressure ramp.
+fn Family.refresh(mut i: Family, pitch: u32) {
+    let h = i.held[pitch.to_u64()]
+    if !h.on { return }
+    let w = if h.live { i.live } else { i.written }
+    let bend = h.tuning + w.bend + h.finger.bend
+    let bright = clamp_f32(h.finger.bright + w.bright, -1.0, 1.0)
+    let push = std.f32.max(w.pressure, h.finger.pressure)
+    let pressure = push
+    if i.breath {
+        let base = 0.35 + 0.65 * h.attack
+        pressure = base + (1.0 - base) * push
+    }
+    let note: Option<NoteRef> = .Some(h.note)
+    for p in mut i.player {
+        if !p.organ.is_empty() {
+            // The organ's swell and drawbars are global. Keep the upper manual for both players.
+            for s in mut p.organ { bs_organ_key(mut s.play.inner, h.note.key, bend, bright, push) }
+            continue
+        }
+        if bend != h.sent.bend {
+            p.send(.Bend { note, semitones: bend, over_ms: 0.0 })
+            if i.kind == catalog.BS_PIANOS { p.bend_piano(h.note.key, bend) }
+        }
+        if pressure != h.sent.pressure {
+            let ms = if h.sent.pressure == 0.0 && i.breath { 0.0 } else { 10.0 }
+            p.send(.Touch { note, axis: .Pressure, to: Norm.of(pressure), over_ms: ms })
+        }
+        if bright != h.sent.bright {
+            p.send(.Touch { note, axis: .Bright, to: Norm.of(0.5 + 0.5 * bright), over_ms: 10.0 })
+        }
+    }
+    i.held[pitch.to_u64()].sent = BsTouch { bend, bright, pressure }
+}
+
+/// Follow the sustain pedal. The host also keeps the keys down for instruments without dampers.
+pub fn Family.pedal(mut i: Family, value: f64) -> bool {
+    if !(value >= 0.0 && value <= 1.0) { return false }
+    if value.to_f32() != i.sustain {
+        i.sustain = value.to_f32()
+        for p in mut i.player { p.send(.Pedal { kind: .Sustain, to: Norm.of(i.sustain) }) }
+    }
+    true
+}
+
+fn Family.restore_pedal(mut i: Family) {
+    if i.sustain > 0.0 {
+        for p in mut i.player { p.send(.Pedal { kind: .Sustain, to: Norm.of(i.sustain) }) }
+    }
+}
+
+// The six physical pianos do not understand Bend. Play each acoustic string at its own speed
+// before mixing the soundboard and sympathetic strings. Electric keys can turn their tine or reed directly.
+priv fn Player.bend_piano(mut p: Player, key: u8, semitones: f32) {
+    if key < 21u8 || key > 108u8 { return }
+    // Keep each acoustic string's natural stretch. Zero bend must always play at its original speed.
+    let ratio = std.f64.exp2(semitones.to_f64() / 12.0)
+    let step = std.f64.round(clamp_f64(ratio, 0.25, 4.0) * BS_FRAME.to_f64()).to_u64()
+    for s in mut p.jazz {
+        for v in mut s.play.inner.inst.core.voices { if v.active && v.midi == key { v.speed.step = step } }
+    }
+    for s in mut p.modal { bs_string_speed(mut s.play.inner.inst.core, key, step) }
+    for s in mut p.waveguide { bs_string_speed(mut s.play.inner.inst.core, key, step) }
+    for s in mut p.felt { bs_string_speed(mut s.play.inner.inst.core, key, step) }
+    let hz = 440.0 * std.f64.exp2((key.to_f64() - 69.0 + semitones.to_f64()) / 12.0)
+    let k = key.to_u64() - 21
+    for s in mut p.rhodes { bs_electric_speed(mut s.play.inner.inst.core.keys[k], hz) }
+    for s in mut p.wurli { bs_electric_speed(mut s.play.inner.inst.core.keys[k], hz) }
+}
+
+priv fn bs_electric_speed(mut key: EcKey, hz: f64) {
+    key.speed = clamp_f64(hz * std.f64.TAU / (SR_F64 * key.turn.to_f64()), 0.25, 4.0).to_f32()
+}
+
+priv fn bs_string_speed(mut core: PianoCore, key: u8, step: u64) {
+    for v in mut core.voices { if v.active && v.midi == key { v.speed.step = step } }
+}
+
+// Fixed point keeps the number of input frames exact across block boundaries.
+// The read head sits between the last two samples, at BS_FRAME when it reaches the second.
+priv const BS_FRAME: u64 = 1048576
+priv struct BsSpeed {
+    step: u64 = BS_FRAME
+    at: u64 = BS_FRAME
+    l0: f32 = 0.0
+    r0: f32 = 0.0
+    l1: f32 = 0.0
+    r1: f32 = 0.0
+}
+
+priv fn BsSpeed.chunk(s: BsSpeed, left: u64) -> (u64, u64) {
+    let n = std.num.min(left, 64 * BS_FRAME / s.step)
+    (n, (s.at + n * s.step - 1) / BS_FRAME)
+}
+
+priv fn BsSpeed.read(mut s: BsSpeed, l: [f32; 64], r: [f32; 64], mut k: u64) -> (f32, f32) {
+    s.at += s.step
+    while s.at > BS_FRAME {
+        s.l0 = s.l1; s.r0 = s.r1
+        s.l1 = l[k]; s.r1 = r[k]
+        k += 1
+        s.at -= BS_FRAME
+    }
+    let f = 1.0 - s.at.to_f32() / BS_FRAME.to_f32()
+    (lerp_f32(s.l1, s.l0, f), lerp_f32(s.r1, s.r0, f))
+}
+
+priv fn bs_jazz_voice(mut v: PnVoice, cfg: PnNoiseConfig, n: u64, end: bool, mut l: [f32; 64], mut r: [f32; 64]) {
+    if n == 0 { return }
+    if v.speed.step == BS_FRAME && v.speed.at == BS_FRAME {
+        pn_render(mut v, cfg, n, end, mut l, mut r)
+        v.speed.l1 = l[n - 1]; v.speed.r1 = r[n - 1]
+        return
+    }
+    let done = 0u64
+    while done < n {
+        let (count, source) = v.speed.chunk(n - done)
+        let (a, b) = ([0.0f32; 64], [0.0f32; 64])
+        pn_render(mut v, cfg, source, end && done + count == n, mut a, mut b)
+        let k = 0u64
+        for j in done..(done + count) {
+            let (x, y) = v.speed.read(a, b, mut k)
+            l[j] = x; r[j] = y
+        }
+        done += count
+    }
+}
+
+priv fn bs_string_voice(mut v: PvVoice, n: u64, mut l: [simd<f32, 4>; 64], mut r: [simd<f32, 4>; 64]) {
+    if n == 0 { return }
+    if v.speed.step == BS_FRAME && v.speed.at == BS_FRAME {
+        let (a, b) = (l[n - 1], r[n - 1])
+        pv_render(mut v, n, mut l, mut r)
+        v.speed.l1 = std.simd.f32x4.reduce_add(l[n - 1] - a)
+        v.speed.r1 = std.simd.f32x4.reduce_add(r[n - 1] - b)
+        return
+    }
+    let done = 0u64
+    while done < n {
+        let (count, source) = v.speed.chunk(n - done)
+        let z = std.simd.f32x4.splat(0.0)
+        let (al, ar) = ([z; 64], [z; 64])
+        if source > 0 { pv_render(mut v, source, mut al, mut ar) }
+        let (a, b) = ([0.0f32; 64], [0.0f32; 64])
+        for j in 0..source {
+            a[j] = std.simd.f32x4.reduce_add(al[j])
+            b[j] = std.simd.f32x4.reduce_add(ar[j])
+        }
+        let k = 0u64
+        for j in done..(done + count) {
+            let (x, y) = v.speed.read(a, b, mut k)
+            l[j] = l[j] + std.simd.f32x4.from_array([x, 0.0, 0.0, 0.0])
+            r[j] = r[j] + std.simd.f32x4.from_array([y, 0.0, 0.0, 0.0])
+        }
+        done += count
+    }
+}
+
+// A tonewheel can serve several keys. Give an expressive key its own nine contacts before
+// the shared scanner, amp and rotary speaker. Other keys still use the wheels on the shaft.
+@derive(Copy)
+priv struct BsOrganKey {
+    key: u8
+    phase: [f32; 9] = [0.0; 9]
+    step: [f32; 9] = [0.0; 9]
+    gain: [f32; 9] = [0.0; 9]
+    follow: f32
+    swell: f32 = 1.0
+    goal: f32 = 1.0
+    bright: f32 = 0.0
+}
+
+priv fn bs_organ_key(mut o: TonewheelOrgan, key: u8, bend: f32, bright: f32, pressure: f32) {
+    let index = o.separate.len()
+    for i in 0..index { if o.separate[i].key == key { index = i; break } }
+    if index == o.separate.len() {
+        if bend == 0.0 && bright == 0.0 && pressure == 0.0 { return }
+        let b = BsOrganKey { key, follow: o.rate.smooth_alpha(5.0, 1) }
+        for s in 0..ORGAN_STOPS {
+            let w = organ_wheel(key, s)
+            b.phase[s] = if o.live[w / 4] { std.simd.f32x4.to_array(o.ph[w / 4])[w % 4] } else { o.start[w].to_f32() }
+            if o.closed[key.to_u64() * ORGAN_STOPS + s] { og_feed(mut o, 0, s, w, -1.0, 0) }
+        }
+        o.separate.push(b)
+    }
+    let speed = std.f64.exp2(bend.to_f64() / 12.0)
+    for s in 0..ORGAN_STOPS {
+        let step = o.step[organ_wheel(key, s)] * speed
+        o.separate[index].step[s] = if step < 0.45 { step.to_f32() } else { 0.0 }
+    }
+    o.separate[index].goal = 1.0 + 0.5 * pressure
+    o.separate[index].bright = bright
+}
+
+priv fn bs_organ_wheels(mut o: TonewheelOrgan, mut up: f32, mut tap: f32) {
+    let stop: u64 = match o.spec.percussion { .Off => 99, .Second => 3, .Third => 4 }
+    let kept = 0u64
+    for i in 0..o.separate.len() {
+        let b = o.separate[i]
+        let key = b.key.to_u64()
+        let ringing = o.down[key] > 0u8
+        b.swell += (b.goal - b.swell) * b.follow
+        for s in 0..ORGAN_STOPS {
+            let on = o.closed[key * ORGAN_STOPS + s] && b.step[s] > 0.0
+            b.gain[s] += o.slew * ((if on { 1.0 } else { 0.0 }) - b.gain[s])
+            if b.gain[s] > 0.00001 { ringing = true }
+            b.phase[s] = wrap01(b.phase[s] + b.step[s])
+            let y = fast_sin01(b.phase[s]) * b.gain[s] * b.swell
+            let level = if s < 3 { o.level[s] } else { clamp_f32(o.level[s] + b.bright, 0.0, 1.0) }
+            up += level * y
+            if s == stop { tap += y }
+        }
+        if ringing { o.separate[kept] = b; kept += 1 }
+    }
+    o.separate.truncate(kept)
+}

@@ -1,0 +1,530 @@
+/// Cymbal, percussion, and authentic TR-808/909 analog voice builders for `DrumKit` v2.
+/// Works with `DvVoice` (`voices.blood`) and `DplPlate` (`plate.blood`).
+namespace bloodsound
+
+/// 32 irrational/inharmonic bronze-plate ratios (1.7..34x) avoiding harmonic stacking.
+priv const DCY_BRONZE_32: [f32; 32] = [
+    1.73, 1.97, 2.29, 2.61, 2.93, 3.31, 3.79, 4.19,
+    4.67, 5.23, 5.87, 6.43, 7.19, 7.87, 8.63, 9.47,
+    10.31, 11.29, 12.37, 13.49, 14.71, 15.97, 17.33, 18.79,
+    20.39, 22.07, 23.89, 25.81, 27.91, 30.13, 32.51, 35.09,
+]
+
+/// 16 inharmonic steel-cowbell overtone ratios.
+priv const DCY_BELL_16: [f32; 16] = [
+    1.00, 1.48, 2.09, 2.67, 3.18, 3.89, 4.53, 5.27,
+    6.11, 7.03, 8.17, 9.31, 10.63, 12.07, 13.79, 15.61,
+]
+
+/// Configures 48-mode SIMD bronze cymbal/hi-hat + 8-line nonlinear dispersive `DplPlate`.
+@budget(max_heap_allocs: 0)
+priv fn dcy_cfg_cymbal(
+    mut v: DvVoice, mut plate: DplPlate,
+    p: DrumPieceParams, tc: DvTrigContext, vm: DvVelMorph, piece: DrumPiece,
+) {
+    let r = tc.rate
+    let is_hat_open = piece is .HatOpen || piece is .HatHalf
+    let is_hat_closed = piece is .HatClosed
+    let is_hat_pedal = piece is .HatPedal
+    let is_crash = piece is .Crash || piece is .Splash
+    let is_bell = piece is .RideBell
+    if is_hat_open { v.choke_group = 1u8 }
+    if piece is .Ride || is_bell || is_crash {
+        // High bending modes lose energy to air faster than the main plate.
+        let split: f32 = if is_bell { 4300.0 } else if is_crash { 5200.0 } else { 3150.0 }
+        v.wash_l.set_lp(r, split)
+        v.wash_r.set_lp(r, split)
+        // Avoid double damping plates that already lose air in the loop.
+        let bright = clamp_f32((p.plate_damp_hz - 5000.0) / 6500.0, 0.0, 1.0)
+        v.wash_floor = if is_bell { 0.38 } else { 1.0 - bright * (if is_crash { 0.32 } else { 0.62 }) }
+        v.wash_air = 1.0
+        v.wash_decay = r.radius(if is_crash { 1.8 } else { 0.62 })
+    }
+
+    let f0 = clamp_f32(p.f0_hz * tc.pitch, 90.0, 1600.0)
+    let tt = dv_set_two_stage(mut v, r, p.t60_prompt * tc.decay, p.t60_tail * tc.decay, p.tail_mix)
+    let det = p.mode_detune + 0.003
+    let mg = p.mode_gain
+    let sp = 0.18 + 0.35 * p.stereo_width
+
+    // Quads 0..1 (8 modes): low bronze bow & dark roar (120..900 Hz) as beating doublets.
+    let bow_r: [f32; 4] = [0.58, 0.84, 1.00, 1.37]
+    let bh0: [f32; 4] = [0.0; 4]; let bt0: [f32; 4] = [0.0; 4]; let ba0: [f32; 4] = [0.0; 4]
+    let bh1: [f32; 4] = [0.0; 4]; let bt1: [f32; 4] = [0.0; 4]; let ba1: [f32; 4] = [0.0; 4]
+    for k in 0..4 {
+        let bf = f0 * bow_r[k]
+        let t_k = dv_mode_t60(tt * (if is_hat_closed || is_hat_pedal { 0.72 } else { 0.95 }), p.t60_hi_ratio, k.to_f32() * 0.12)
+        let a_k = mg * 0.055 * (1.0 - 0.12 * k.to_f32())
+        bh0[k] = bf * (1.0 - det * 0.6); bt0[k] = t_k; ba0[k] = a_k
+        bh1[k] = bf * (1.0 + det * 0.75); bt1[k] = t_k * 0.92; ba1[k] = a_k * 0.88
+    }
+    dv_set_bank(mut v, 0, r, bh0, bt0, ba0, sp)
+    dv_set_bank(mut v, 1, r, bh1, bt1, ba1, sp)
+
+    // Quads 2..3 (8 modes): bell / ping cluster around `shell_hz`.
+    let bell = clamp_f32(p.shell_hz * tc.pitch, 180.0, 7500.0)
+    let bt_s = clamp_f32(p.shell_t60 * tc.decay, 0.012, 6.0)
+    let bg = p.shell_gain * (if is_bell { 0.11 } else { 0.055 })
+    dv_set_bank(mut v, 2, r,
+        [bell * 0.74, bell, bell * (1.0 + det), bell * p.reso_ratio],
+        [bt_s * 0.85, bt_s, bt_s * 0.94, bt_s * 0.78],
+        [bg * 0.65, bg, bg * 0.82, bg * 0.72], sp * 0.8)
+    dv_set_bank(mut v, 3, r,
+        [bell * 1.71, bell * 2.19, bell * 2.73, bell * 3.37],
+        [bt_s * 0.62, bt_s * 0.48, bt_s * 0.36, bt_s * 0.28],
+        [bg * 0.58, bg * 0.44, bg * 0.32, bg * 0.22], sp)
+
+    // Quads 4..11 (32 modes): dense inharmonic bronze-plate spectrum (up to ~14 kHz).
+    let st = p.mode_stretch
+    for q in 0..8 {
+        let mh: [f32; 4] = [0.0; 4]; let mt: [f32; 4] = [0.0; 4]; let ma: [f32; 4] = [0.0; 4]
+        for k in 0..4 {
+            let idx = q * 4 + k
+            let u = (idx + 1).to_f32() / 32.0
+            let ratio = dv_pow_f32(DCY_BRONZE_32[idx], st)
+            let jit = 1.0 + rng_bipolar(mut v.rng) * (0.008 + det * 0.6)
+            let f = f0 * ratio * jit
+            let tg = dv_pow_f32(ratio * 0.5, vm.tilt * 0.55 - 0.30)
+            mh[k] = f
+            mt[k] = dv_mode_t60(tt, p.t60_hi_ratio, 0.15 + 0.85 * u)
+            ma[k] = mg * 0.036 * clamp_f32(tg, 0.02, 2.5)
+        }
+        dv_set_bank(mut v, q + 4, r, mh, mt, ma, sp)
+    }
+
+    // 3-band colored excitation & shimmer noise:
+    // svf1 = warm 150..900 Hz bronze-bow / air-puff / stick-wood body!
+    // svf2 = mid-high bronze wash (`noise_hz`), svf3 = airy shimmer (`noise_hz * 2.1`).
+    let nt = clamp_f32(p.noise_t60 * tc.decay, 0.01, 4.0)
+    let nh = clamp_f32(p.noise_hz * tc.cut, 180.0, 11000.0)
+    let nq = clamp_f32(p.noise_q, 0.25, 4.5)
+    v.svf1.set(r, dv_clamp_hz(r, clamp_f32(f0 * 1.15, 130.0, 950.0)), 0.65)
+    v.svf2.set(r, dv_clamp_hz(r, nh), nq)
+    v.svf3.set(r, dv_clamp_hz(r, clamp_f32(nh * 2.05, 2200.0, 14500.0)), 0.60)
+    let ng = std.num.max(p.noise_gain, 0.08)
+    v.svf1_g = ng * (if is_hat_pedal { 0.35 } else if is_hat_closed { 0.22 } else { 0.20 })
+    v.svf2_g = ng * 0.78
+    v.svf3_g = ng * 0.72 * (0.45 + 0.55 * tc.vel)
+    v.n_lp.set_lp(r, dv_clamp_hz(r, 19500.0))
+    v.n_e1 = 1.0; v.n_d1 = r.radius(nt.to_f64()); v.n_g1 = 1.0 - p.noise_tail_mix * 0.65
+    v.n_e2 = 1.0; v.n_d2 = r.radius((tt * 0.85).to_f64()); v.n_g2 = p.noise_tail_mix * 0.65
+    // Direct noise stays proportional to `p.noise_gain`; plate always gets clean broadband excitation.
+    v.n_direct = clamp_f32(p.noise_gain * 0.42, 0.0, 1.4)
+    v.n_to_plate = 0.85
+
+    // Coupled-pair micro-clatter for closed/pedal hi-hat "chick".
+    if is_hat_closed || is_hat_pedal {
+        let base_ms: f32 = if is_hat_pedal { 3.6 } else { 1.9 }
+        let j1 = 1.0 + rng_bipolar(mut v.rng) * 0.2
+        let j2 = 1.0 + rng_bipolar(mut v.rng) * 0.2
+        v.burst_t[0] = std.num.max(4u64, r.frames_ms(base_ms * j1)).to_u32()
+        v.burst_g[0] = if is_hat_pedal { 0.82 } else { 0.55 }
+        v.burst_t[1] = std.num.max(8u64, r.frames_ms(base_ms * 2.3 * j2)).to_u32()
+        v.burst_g[1] = if is_hat_pedal { 0.52 } else { 0.28 }
+        v.burst_cnt = 2u8
+        v.burst_clk = 0.45
+    }
+
+    // 8-line nonlinear dispersive bronze-plate FDN (`DplPlate`).
+    let fdn_hp = clamp_f32(std.num.min(p.hp_hz, 320.0), 40.0, 320.0)
+    let t_hi = clamp_f32(tt * p.t60_hi_ratio, 0.01, 7.0)
+    dpl_plate_config(mut plate, r, DplPlateConfig {
+        size: p.plate_size,
+        t60_lo: tt,
+        t60_hi: t_hi,
+        damp_hz: p.plate_damp_hz * (1.0 - p.vel_bright * 0.35 * (1.0 - tc.vel)),
+        hp_hz: fdn_hp,
+        nonlin: vm.nonlin,
+        shimmer: 0.25 + 0.75 * vm.nonlin,
+    }, rng_u01(mut v.rng))
+    v.use_plate = true
+    v.plate_gain = p.plate_mix * 0.95
+    v.plate_mode_send = 0.85
+    v.plate_clk_send = 1.15
+    v.plate_nl = vm.nonlin
+    v.plate_two_stage = true
+
+    // Stick-tip / shoulder contact + smooth wash bloom (20..60 ms on crash/splash!).
+    dv_set_contact(mut v, r, p, vm, if is_bell { 2.0 } else { 0.95 }, if is_hat_pedal { 0.04 } else { 0.015 })
+    let p_base: f32 = if is_crash { 0.08 } else { 0.22 }
+    let m_base: f32 = if is_crash { 0.35 } else { 0.85 }
+    dv_set_bloom(mut v, r, p.bloom_ms, p_base, m_base, 0.12)
+    dv_set_drive(mut v, 1.0 + vm.nonlin * 0.9, 0.03 * vm.nonlin)
+    dv_set_contour(mut v, r, p, vm.lp_hz)
+    dv_set_pan(mut v, tc.pan, vm.gain, p.stereo_width, p.room_send)
+    let max_s = clamp_f64(std.num.max(tt, bt_s).to_f64() * 1.15 + 0.08, 0.15, 12.0)
+    v.max_age = r.frames(max_s).to_u32()
+}
+
+/// Configures acoustic percussion: `Clap`, `Shaker`, and `Cowbell`.
+@budget(max_heap_allocs: 0)
+priv fn dcy_cfg_perc(
+    mut v: DvVoice, mut plate: DplPlate,
+    p: DrumPieceParams, tc: DvTrigContext, vm: DvVelMorph, piece: DrumPiece,
+) {
+    let r = tc.rate
+    let tt = dv_set_two_stage(mut v, r, p.t60_prompt * tc.decay, p.t60_tail * tc.decay, p.tail_mix)
+    if piece is .Shaker {
+        // Asymmetric swelling Poisson-rate granular bead cascade through 3-band cylinder formants.
+        v.is_shaker = true
+        let rate_hz = (380.0 + 1800.0 * p.noise_tail_mix) * (0.55 + 0.65 * tc.vel)
+        v.bead_prob = clamp_f32(rate_hz * r.dt_f32(), 0.002, 0.45)
+        v.bead_dec = r.radius(clamp_f64(p.atk_decay_ms.to_f64() * 0.0005, 0.0005, 0.015))
+        let f1 = clamp_f32(p.f0_hz * tc.pitch, 180.0, 4000.0)
+        let f2 = clamp_f32(p.noise_hz * tc.cut, 800.0, 12000.0)
+        let f3 = clamp_f32(p.shell_hz * tc.cut, 1500.0, 15000.0)
+        let q = clamp_f32(p.noise_q, 0.35, 5.0)
+        v.svf1.set(r, dv_clamp_hz(r, f1), q)
+        v.svf2.set(r, dv_clamp_hz(r, f2), clamp_f32(q * 0.9, 0.35, 4.0))
+        v.svf3.set(r, dv_clamp_hz(r, f3), 0.75)
+        v.svf1_g = p.noise_gain * 0.38
+        v.svf2_g = p.noise_gain * 0.85
+        v.svf3_g = p.noise_gain * (0.35 + 0.45 * p.shell_gain)
+        v.n_lp.set_lp(r, dv_clamp_hz(r, p.plate_damp_hz))
+        let nt = clamp_f32(p.noise_t60 * tc.decay, 0.015, 1.5)
+        v.n_e1 = 1.0; v.n_d1 = r.radius(nt.to_f64()); v.n_g1 = 1.0 - p.tail_mix * 0.5
+        v.n_e2 = 1.0; v.n_d2 = r.radius(tt.to_f64()); v.n_g2 = p.tail_mix * 0.5
+        v.n_direct = 1.0
+        let swell = clamp_f32(if p.bloom_ms < 2.0 { vm.atk_ms } else { p.bloom_ms }, 2.0, 95.0)
+        dv_set_bloom(mut v, r, swell, 0.0, 0.0, 0.0)
+        v.atk_ph = 0.0; v.atk_inc = dv_ramp_inc(r, clamp_f32(vm.atk_ms, 0.5, 40.0))
+        if p.plate_mix > 0.02 {
+            dpl_plate_config(mut plate, r, DplPlateConfig {
+                size: clamp_f32(p.plate_size * 0.5, 0.24, 0.65),
+                t60_lo: clamp_f32(tt * 0.7, 0.02, 0.6),
+                t60_hi: clamp_f32(tt * 0.7 * p.t60_hi_ratio, 0.015, 0.5),
+                damp_hz: p.plate_damp_hz, hp_hz: 220.0, nonlin: 0.1, shimmer: 0.15,
+            }, rng_u01(mut v.rng))
+            v.use_plate = true; v.plate_gain = p.plate_mix * 0.35; v.n_to_plate = 0.65
+        }
+        dv_set_contour(mut v, r, p, vm.lp_hz)
+        dv_set_pan(mut v, tc.pan, vm.gain, p.stereo_width, p.room_send)
+        v.max_age = r.frames(clamp_f64(std.num.max(tt, nt).to_f64() * 1.2 + 0.08, 0.15, 2.0)).to_u32()
+    } else if piece is .Clap {
+        // 3-4 jittered cupped-palm cavity bursts through 3 resonant formants + warm body/room tail.
+        let f1 = clamp_f32(p.f0_hz * tc.pitch, 180.0, 2200.0)
+        let f2 = clamp_f32(f1 * p.reso_ratio, 350.0, 5000.0)
+        let f3 = clamp_f32(p.shell_hz * tc.cut, 600.0, 9000.0)
+        let q = clamp_f32(p.noise_q, 0.45, 6.0)
+        v.svf1.set(r, dv_clamp_hz(r, f1), q)
+        v.svf2.set(r, dv_clamp_hz(r, f2), clamp_f32(q * 0.9, 0.45, 5.0))
+        v.svf3.set(r, dv_clamp_hz(r, f3), clamp_f32(q * 0.7, 0.4, 4.0))
+        v.svf1_g = p.noise_gain * 0.72
+        v.svf2_g = p.noise_gain * 0.85
+        v.svf3_g = p.noise_gain * (0.28 + 0.45 * p.shell_gain)
+        v.n_lp.set_lp(r, dv_clamp_hz(r, p.plate_damp_hz))
+        let bt = clamp_f32(p.atk_decay_ms * 0.001, 0.002, 0.05)
+        let nt = clamp_f32(p.noise_t60 * tc.decay, 0.015, 1.2)
+        v.n_e1 = 0.85; v.n_d1 = r.radius(bt.to_f64()); v.n_g1 = 1.0
+        v.n_e2 = 0.0; v.n_d2 = r.radius(nt.to_f64()); v.n_g2 = 0.25 + 0.75 * p.noise_tail_mix
+        v.n_direct = 1.0
+        let span = clamp_f32(p.bloom_ms, 0.0, 55.0)
+        if span >= 3.0 {
+            let j1 = 1.0 + rng_bipolar(mut v.rng) * 0.12
+            let j2 = 1.0 + rng_bipolar(mut v.rng) * 0.12
+            let j3 = 1.0 + rng_bipolar(mut v.rng) * 0.10
+            v.burst_t[0] = std.num.max(2u64, r.frames_ms(span * 0.30 * j1)).to_u32(); v.burst_g[0] = 0.90
+            v.burst_t[1] = std.num.max(4u64, r.frames_ms(span * 0.64 * j2)).to_u32(); v.burst_g[1] = 0.96
+            v.burst_t[2] = std.num.max(6u64, r.frames_ms(span * j3)).to_u32(); v.burst_g[2] = 1.0
+            v.burst_cnt = 3u8; v.burst_tail_at = 2u8
+        } else {
+            v.n_e2 = 1.0
+        }
+        // Subtle cupped-palm modal resonance (adds body & avoids flat-noise feel).
+        if p.mode_gain > 0.01 {
+            let mt = clamp_f32(p.shell_t60 * tc.decay, 0.008, 0.4)
+            dv_set_bank(mut v, 0, r,
+                [f1 * 0.5, f1, f2, f3 * 0.8],
+                [mt, mt * 0.85, mt * 0.6, mt * 0.4],
+                [p.mode_gain * 0.14, p.mode_gain * 0.22, p.mode_gain * 0.16, p.mode_gain * 0.10],
+                p.stereo_width * 0.25)
+        }
+        dv_set_contact(mut v, r, p, vm, 1.3, 0.15)
+        dv_set_drive(mut v, 1.0 + vm.nonlin * 1.4, 0.05 * vm.nonlin)
+        dv_set_contour(mut v, r, p, vm.lp_hz)
+        dv_set_pan(mut v, tc.pan, vm.gain, p.stereo_width, p.room_send)
+        v.max_age = r.frames(clamp_f64(std.num.max(tt, nt).to_f64() * 1.2 + 0.08, 0.15, 2.0)).to_u32()
+    } else {
+        // Cowbell: 20-mode inharmonic steel-bell bank + stick-wood click + tight `DplPlate` wash.
+        let f0 = clamp_f32(p.f0_hz * tc.pitch, 180.0, 1400.0)
+        let mg = p.mode_gain
+        let sp = p.stereo_width * 0.20
+        for q in 0..4 {
+            let mh: [f32; 4] = [0.0; 4]; let mt: [f32; 4] = [0.0; 4]; let ma: [f32; 4] = [0.0; 4]
+            for k in 0..4 {
+                let idx = q * 4 + k
+                let u = idx.to_f32() / 16.0
+                let base_r = if idx == 1 { p.reso_ratio } else { DCY_BELL_16[idx] }
+                let ratio = if idx == 0 { 1.0 } else { dv_pow_f32(base_r, p.mode_stretch) }
+                let tg = dv_pow_f32(ratio, vm.tilt - 0.35)
+                mh[k] = f0 * ratio
+                mt[k] = dv_mode_t60(tt, p.t60_hi_ratio, u)
+                ma[k] = mg * (if idx < 2 { 0.36 } else { 0.18 }) * clamp_f32(tg, 0.02, 2.0)
+            }
+            dv_set_bank(mut v, q, r, mh, mt, ma, sp)
+        }
+        // Quad 4: detuned doublet + upper metallic shell cluster.
+        let det = p.mode_detune + 0.004
+        let sh = p.shell_hz * tc.pitch
+        let st60 = clamp_f32(p.shell_t60 * tc.decay, 0.01, 2.0)
+        dv_set_bank(mut v, 4, r,
+            [f0 * (1.0 + det), f0 * p.reso_ratio * (1.0 - det), sh, sh * 1.43],
+            [tt * 0.9, tt * 0.82, st60, st60 * 0.65],
+            [mg * 0.22, mg * 0.18, p.shell_gain * 0.22, p.shell_gain * 0.14], sp)
+        if p.noise_gain > 0.005 {
+            v.svf1.set(r, dv_clamp_hz(r, p.noise_hz), clamp_f32(p.noise_q, 0.35, 5.0))
+            v.svf1_g = p.noise_gain * 0.45
+            v.n_lp.set_lp(r, dv_clamp_hz(r, p.plate_damp_hz))
+            v.n_e1 = 1.0; v.n_d1 = r.radius(clamp_f64((p.noise_t60 * tc.decay).to_f64(), 0.008, 1.5)); v.n_g1 = 1.0
+            v.n_direct = 0.65; v.n_to_plate = 0.8
+        }
+        if p.plate_mix > 0.01 {
+            dpl_plate_config(mut plate, r, DplPlateConfig {
+                size: clamp_f32(p.plate_size * 0.48, 0.22, 0.68),
+                t60_lo: clamp_f32(tt * 0.85, 0.02, 2.0),
+                t60_hi: clamp_f32(tt * 0.85 * p.t60_hi_ratio, 0.01, 1.5),
+                damp_hz: p.plate_damp_hz, hp_hz: clamp_f32(p.hp_hz, 120.0, 500.0),
+                nonlin: vm.nonlin * 0.6, shimmer: 0.2 * vm.nonlin,
+            }, rng_u01(mut v.rng))
+            v.use_plate = true; v.plate_gain = p.plate_mix * 0.65
+            v.plate_mode_send = 0.55; v.plate_clk_send = 0.95
+        }
+        dv_set_contact(mut v, r, p, vm, 1.4, 0.20)
+        dv_set_drive(mut v, 1.0 + vm.nonlin * 1.8, 0.07 * vm.nonlin)
+        dv_set_contour(mut v, r, p, vm.lp_hz)
+        dv_set_pan(mut v, tc.pan, vm.gain, p.stereo_width, p.room_send)
+        v.max_age = r.frames(clamp_f64(std.num.max(tt, st60).to_f64() * 1.2 + 0.05, 0.15, 2.5)).to_u32()
+    }
+}
+
+priv fn dcy_set_808_squares(mut v: DvVoice, rate: SampleRate, scale: f32, cowbell_only: bool) {
+    let dt = rate.dt_f32()
+    let cap = rate.ceiling().to_f32() * 0.35
+    let f0: [f32; 4] = [205.3, 304.4, 369.6, 522.7]
+    let f1: [f32; 4] = [540.0, 800.0, 0.0, 0.0]
+    let i0: [f32; 4] = [0.0; 4]; let i1: [f32; 4] = [0.0; 4]
+    for k in 0..4 {
+        i0[k] = clamp_f32(f0[k] * scale, 60.0, cap) * dt
+        i1[k] = if f1[k] > 0.0 { clamp_f32(f1[k] * scale, 60.0, cap) * dt } else { 0.0 }
+    }
+    v.sq_inc0 = std.simd.f32x4.from_array(i0)
+    v.sq_inc1 = std.simd.f32x4.from_array(i1)
+    if cowbell_only {
+        v.sq_w0 = std.simd.f32x4.splat(0.0)
+        v.sq_w1 = std.simd.f32x4.from_array([0.55, 0.45, 0.0, 0.0])
+    } else {
+        v.sq_w0 = std.simd.f32x4.from_array([0.20, 0.20, 0.20, 0.20])
+        v.sq_w1 = std.simd.f32x4.from_array([0.20, 0.20, 0.0, 0.0])
+    }
+}
+
+/// Configures authentic analog TR-808 / TR-909 voices for `DrumKitStyle.Electronic`.
+@budget(max_heap_allocs: 0)
+priv fn dcy_cfg_analog(
+    mut v: DvVoice, p: DrumPieceParams, tc: DvTrigContext, vm: DvVelMorph, piece: DrumPiece,
+) {
+    let r = tc.rate
+    let tt = dv_set_two_stage(mut v, r, p.t60_prompt * tc.decay, p.t60_tail * tc.decay, p.tail_mix)
+    let f0 = clamp_f32(p.f0_hz * tc.pitch, 28.0, 1800.0)
+    match piece {
+        .HatClosed | .HatPedal | .HatHalf | .HatOpen | .Ride | .RideBell | .Crash | .Splash => {
+            if piece is .HatOpen || piece is .HatHalf { v.choke_group = 1u8 }
+            dcy_set_808_squares(mut v, r, p.plate_size * tc.pitch, false)
+            v.sq_mix = clamp_f32(p.plate_mix, 0.0, 1.0)
+            v.svf1.set(r, dv_clamp_hz(r, p.noise_hz), clamp_f32(p.noise_q, 0.5, 6.0))
+            v.svf1_mode = DV_SVF_BP
+            v.svf2.set(r, dv_clamp_hz(r, p.plate_damp_hz), 0.75)
+            v.svf2_mode = DV_SVF_HP
+            v.svf1_g = p.noise_gain * 0.85
+            v.svf2_g = p.noise_gain * 0.65
+            v.n_lp.set_lp(r, dv_clamp_hz(r, 19500.0))
+            v.n_e1 = 1.0; v.n_d1 = r.radius((p.t60_prompt * tc.decay).to_f64()); v.n_g1 = 1.0 - p.tail_mix * 0.6
+            v.n_e2 = 1.0; v.n_d2 = r.radius(tt.to_f64()); v.n_g2 = p.tail_mix * 0.75
+            v.n_direct = 1.0
+            if p.shell_gain > 0.02 {
+                let sh = p.shell_hz * tc.pitch
+                dv_set_bank(mut v, 0, r,
+                    [sh, sh * 1.47, sh * 2.13, sh * 2.89],
+                    [p.shell_t60, p.shell_t60 * 0.8, p.shell_t60 * 0.6, p.shell_t60 * 0.45],
+                    [p.shell_gain * 0.25, p.shell_gain * 0.18, p.shell_gain * 0.12, p.shell_gain * 0.08], 0.2)
+            }
+            dv_set_contact(mut v, r, p, vm, 1.4, 0.08)
+            dv_set_bloom(mut v, r, p.bloom_ms, 1.0, 1.0, 0.2)
+        }
+        .Cowbell => {
+            dcy_set_808_squares(mut v, r, (f0 / 540.0), true)
+            v.sq_mix = 1.0
+            v.svf1.set(r, dv_clamp_hz(r, p.noise_hz), clamp_f32(p.noise_q, 0.8, 6.0))
+            v.svf1_g = 1.15
+            v.n_e1 = 1.0; v.n_d1 = r.radius((p.t60_prompt * tc.decay).to_f64()); v.n_g1 = 0.75
+            v.n_e2 = 1.0; v.n_d2 = r.radius(tt.to_f64()); v.n_g2 = p.tail_mix * 0.55
+            v.n_direct = 1.0
+            dv_set_contact(mut v, r, p, vm, 1.8, 0.12)
+        }
+        .Clap => {
+            v.svf1.set(r, dv_clamp_hz(r, p.noise_hz), clamp_f32(p.noise_q, 0.8, 5.0))
+            v.svf2.set(r, dv_clamp_hz(r, p.shell_hz), 1.4)
+            v.svf1_g = p.noise_gain * 0.95; v.svf2_g = p.noise_gain * 0.42
+            v.n_lp.set_lp(r, dv_clamp_hz(r, p.plate_damp_hz))
+            v.n_e1 = 1.0; v.n_d1 = r.radius(0.011); v.n_g1 = 1.0
+            v.n_e2 = 0.0; v.n_d2 = r.radius(tt.to_f64()); v.n_g2 = 0.55
+            v.n_direct = 1.0
+            v.burst_t[0] = r.frames_ms(10.0).to_u32(); v.burst_g[0] = 0.95
+            v.burst_t[1] = r.frames_ms(20.0).to_u32(); v.burst_g[1] = 1.0
+            v.burst_t[2] = r.frames_ms(30.0).to_u32(); v.burst_g[2] = 0.92
+            v.burst_cnt = 3u8; v.burst_tail_at = 2u8
+            v.atk_ph = 0.0; v.atk_inc = dv_ramp_inc(r, 0.25)
+        }
+        .Shaker | .BrushSweep => {
+            v.svf1.set(r, dv_clamp_hz(r, p.noise_hz), clamp_f32(p.noise_q, 0.6, 4.0))
+            v.svf1_mode = DV_SVF_HP
+            v.svf1_g = p.noise_gain * 0.85
+            v.n_lp.set_lp(r, dv_clamp_hz(r, p.plate_damp_hz))
+            v.n_e1 = 1.0; v.n_d1 = r.radius(tt.to_f64()); v.n_g1 = 1.0
+            v.n_direct = 1.0
+            dv_set_bloom(mut v, r, std.num.max(p.bloom_ms, 8.0), 0.0, 0.0, 0.0)
+            v.atk_ph = 0.0; v.atk_inc = dv_ramp_inc(r, 1.0)
+        }
+        _ => {
+            // Bridged-T dual-tone 808/909 kick, sub, snare, rim, cross-stick, and toms.
+            v.osc_f0 = f0; v.osc_r2 = p.reso_ratio
+            v.osc_a1 = 0.85 * p.mode_gain; v.osc_a2 = 0.45 * p.shell_gain
+            v.osc_e1 = 1.0; v.osc_d1 = r.radius(tt.to_f64())
+            v.osc_e2 = 1.0; v.osc_d2 = r.radius(clamp_f64((p.shell_t60 * tc.decay).to_f64(), 0.01, 2.0))
+            v.gl_amt = vm.glide
+            v.gl_env = if vm.glide > 0.001 { 1.0 } else { 0.0 }
+            v.gl_dec = dv_tau_dec(r, p.glide_ms)
+            if p.noise_gain > 0.005 {
+                v.svf1.set(r, dv_clamp_hz(r, p.noise_hz), clamp_f32(p.noise_q, 0.4, 4.0))
+                v.svf1_mode = if piece is .Snare || piece is .SnareGhost || piece is .Rimshot || piece is .BrushTap { DV_SVF_HP } else { DV_SVF_BP }
+                v.svf1_g = p.noise_gain * 0.75
+                v.n_lp.set_lp(r, dv_clamp_hz(r, p.plate_damp_hz))
+                v.n_e1 = 1.0; v.n_d1 = r.radius(clamp_f64((p.noise_t60 * tc.decay).to_f64(), 0.008, 1.5)); v.n_g1 = 1.0
+                v.n_direct = 1.0
+            }
+            dv_set_contact(mut v, r, p, vm, 1.2, 0.22)
+        }
+    }
+    dv_set_drive(mut v, 1.0 + vm.nonlin * 2.6, 0.12 * vm.nonlin)
+    dv_set_contour(mut v, r, p, vm.lp_hz)
+    dv_set_pan(mut v, tc.pan, vm.gain, p.stereo_width, p.room_send)
+    v.max_age = r.frames(clamp_f64(tt.to_f64() * 1.15 + 0.06, 0.12, 4.0)).to_u32()
+}
+/// Configures coupled snare membranes + shell/hoop/stick cluster + 3-band bouncing wire bank.
+priv fn dcy_cfg_snare(
+    mut v: DvVoice, mut plate: DplPlate,
+    p: DrumPieceParams, tc: DvTrigContext, vm: DvVelMorph, piece: DrumPiece,
+) {
+    let r = tc.rate
+    let is_xstick = piece is .CrossStick
+    let is_rim = piece is .Rimshot
+    let f0 = clamp_f32(p.f0_hz * tc.pitch, 70.0, 1500.0)
+    let tt = dv_set_two_stage(mut v, r, p.t60_prompt * tc.decay, p.t60_tail * tc.decay, p.tail_mix)
+    let mg = p.mode_gain
+    let det = p.mode_detune
+
+    // Batter + resonant head fundamental pair.
+    v.osc_f0 = f0
+    v.osc_r2 = p.reso_ratio
+    v.osc_a1 = if is_xstick { 0.18 * mg } else { 0.58 }
+    v.osc_a2 = (if is_xstick { 0.22 } else { 0.34 }) * mg
+    v.osc_e1 = 1.0; v.osc_d1 = r.radius(tt.to_f64())
+    v.osc_e2 = 1.0; v.osc_d2 = r.radius((tt * 0.85).to_f64())
+    v.gl_amt = vm.glide * 0.65
+    v.gl_env = if v.gl_amt > 0.001 { 1.0 } else { 0.0 }
+    v.gl_dec = dv_tau_dec(r, p.glide_ms)
+    v.gl_mode_scale = 0.40
+
+    // Quads 0..3: 16 coupled batter/reso membrane modes (strong 250..900 Hz ring).
+    let sp = p.stereo_width * 0.20
+    for q in 0..2 {
+        let bh: [f32; 4] = [0.0; 4]; let bt: [f32; 4] = [0.0; 4]; let ba: [f32; 4] = [0.0; 4]
+        let rh: [f32; 4] = [0.0; 4]; let rt: [f32; 4] = [0.0; 4]; let ra: [f32; 4] = [0.0; 4]
+        for k in 0..4 {
+            let idx = q * 4 + k
+            let u = (idx + 1).to_f32() / 8.0
+            let ratio = dv_pow_f32(DV_BESSEL[idx], p.mode_stretch)
+            let tg = dv_pow_f32(ratio, vm.tilt - 0.25)
+            bh[k] = f0 * ratio
+            bt[k] = dv_mode_t60(tt * 0.85, p.t60_hi_ratio, u)
+            ba[k] = 0.22 * mg * tg
+            rh[k] = f0 * p.reso_ratio * (0.62 + 0.38 * ratio) * (1.0 + det)
+            rt[k] = dv_mode_t60(tt * 0.78, p.t60_hi_ratio, u)
+            ra[k] = 0.16 * mg * tg
+        }
+        dv_set_bank(mut v, q, r, bh, bt, ba, sp)
+        dv_set_bank(mut v, q + 2, r, rh, rt, ra, sp)
+    }
+    // Quads 4..5: 8 shell / metallic-hoop / hickory-stick modes (330..600 Hz shell or 800..4500 Hz rim/stick).
+    let sh = p.shell_hz * tc.pitch
+    let st60 = clamp_f32(p.shell_t60 * tc.decay, 0.008, 3.0)
+    let sg = p.shell_gain
+    dv_set_bank(mut v, 4, r,
+        [sh * 0.82, sh, sh * 1.29, sh * 1.67],
+        [st60, st60 * 0.95, st60 * 0.72, st60 * 0.55],
+        [sg * 0.22, sg * 0.32, sg * 0.20, sg * 0.14], sp)
+    let rim_mul: f32 = if is_rim || is_xstick { 1.45 } else { 0.55 }
+    dv_set_bank(mut v, 5, r,
+        [sh * 2.18, sh * 2.83, sh * 3.61, sh * 4.47],
+        [st60 * 0.38, st60 * 0.28, st60 * 0.20, st60 * 0.14],
+        [sg * 0.14 * rim_mul, sg * 0.11 * rim_mul, sg * 0.08 * rim_mul, sg * 0.05 * rim_mul], sp * 1.3)
+    v.glide_banks = if v.gl_amt > 0.01 { 1u8 } else { 0u8 }
+
+    if is_xstick && f0 > 650.0 {
+        // The rim/stick pitch is independent of the head under the palm.
+        let drum = clamp_f32(sh * 0.69, 155.0, 220.0)
+        dv_set_bank(mut v, 6, r,
+            [drum, drum * 1.03, drum * 1.58, drum * 2.14],
+            [0.36, 0.24, 0.22, 0.15], [0.32, 0.15, 0.11, 0.08], sp)
+    }
+
+    // 3-band bouncing/rattling snare-wire bank (papery body + crisp snap + gentle air).
+    let nt = clamp_f32(p.noise_t60 * tc.decay, 0.008, 2.5)
+    if p.noise_gain > 0.001 {
+        let wh = clamp_f32(p.noise_hz * tc.cut, 250.0, 9500.0)
+        let nq = clamp_f32(p.noise_q, 0.3, 4.5)
+        v.svf1.set(r, dv_clamp_hz(r, wh * 0.42), nq)
+        v.svf2.set(r, dv_clamp_hz(r, wh), clamp_f32(nq * 0.85, 0.3, 3.5))
+        v.svf3.set(r, dv_clamp_hz(r, wh * 2.25), 0.72)
+        v.svf1_g = p.noise_gain * 0.52
+        v.svf2_g = p.noise_gain * 0.68
+        v.svf3_g = p.noise_gain * 0.34 * (0.35 + 0.65 * tc.vel)
+        let w_lp = p.plate_damp_hz * (1.0 - p.vel_bright * 0.45 * (1.0 - tc.vel))
+        v.n_lp.set_lp(r, dv_clamp_hz(r, w_lp))
+        v.n_e1 = 1.0; v.n_d1 = r.radius(nt.to_f64()); v.n_g1 = 1.0 - p.noise_tail_mix * 0.65
+        let wt_tail = std.num.max(nt * 2.2, tt * 0.92)
+        v.n_e2 = 1.0; v.n_d2 = r.radius(wt_tail.to_f64()); v.n_g2 = p.noise_tail_mix * 0.65
+        v.n_mem_mod = if is_xstick { 0.15 } else { 0.25 + 0.45 * vm.nonlin }
+        v.grain_inc = (950.0 + 1100.0 * tc.vel) * r.dt_f32()
+        v.grain_depth = if is_xstick { 0.1 } else { 0.18 + 0.42 * vm.nonlin }
+        v.n_direct = 1.0
+    }
+
+    // Optional tight metallic wire-strand / shell-cavity FDN micro-send.
+    if p.plate_mix > 0.015 {
+        let p_t60 = clamp_f32(std.num.max(nt, tt * 0.65), 0.02, 2.0)
+        dpl_plate_config(mut plate, r, DplPlateConfig {
+            size: clamp_f32(p.plate_size * 0.55, 0.24, 0.72),
+            t60_lo: p_t60,
+            t60_hi: clamp_f32(p_t60 * p.t60_hi_ratio, 0.012, 1.8),
+            damp_hz: p.plate_damp_hz,
+            hp_hz: clamp_f32(p.hp_hz, 80.0, 500.0),
+            nonlin: vm.nonlin * 0.5,
+            shimmer: 0.25 * vm.nonlin,
+        }, rng_u01(mut v.rng))
+        v.use_plate = true
+        v.plate_gain = p.plate_mix * 0.55
+        v.n_to_plate = 0.75
+        v.plate_clk_send = 0.55
+        v.plate_mode_send = 0.25
+        v.plate_two_stage = false
+    }
+
+    dv_set_contact(mut v, r, p, vm, if is_xstick { 1.8 } else { 1.1 }, if is_rim { 0.22 } else { 0.12 })
+    dv_set_bloom(mut v, r, clamp_f32(p.bloom_ms, 0.0, 45.0), 0.35, 1.0, 0.08)
+    dv_set_drive(mut v, 1.0 + vm.nonlin * (if is_rim { 2.6 } else { 1.6 }), 0.06 * vm.nonlin)
+    dv_set_contour(mut v, r, p, vm.lp_hz)
+    dv_set_pan(mut v, tc.pan, vm.gain, p.stereo_width, p.room_send)
+    let max_s = clamp_f64(std.num.max(tt, std.num.max(nt * 2.2, st60)).to_f64() * 1.15 + 0.05, 0.15, 4.5)
+    v.max_age = r.frames(max_s).to_u32()
+}

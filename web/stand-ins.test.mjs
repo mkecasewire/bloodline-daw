@@ -69,7 +69,7 @@ test('what stands in is as loud as a usual instrument, and the fader is as the p
 })
 
 // These play recordings, and the drum machines have the level of the kits.
-const WITHOUT = [102, 103, 110, 114, 118]
+const WITHOUT = [102, 103, 110, 114, 118, 149]
 
 test('every kind of instrument that stands in has a level in `stand_in_params`', async () => {
   const play = openPlayer()

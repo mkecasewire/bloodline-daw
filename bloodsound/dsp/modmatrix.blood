@@ -1,0 +1,263 @@
+/// Sparse 16-route, 8-macro, 2-LFO zero-allocation `ModMatrix` bound to a `ParamTable`.
+namespace bloodsound
+
+pub const MOD_ROUTES: u64 = 16
+pub const MOD_MACROS: u64 = 8
+priv const MM_UNBOUND: u32 = 0xFFFF_FFFFu32
+priv const MM_PARAM_COUNT: u64 = 26
+
+/// Modulation source selectable by each [[ModRoute]].
+@derive(Copy, Eq, Show)
+pub enum ModSource {
+    Off
+    Macro(u8)
+    Lfo1
+    Lfo2
+    EnvFollow
+    Velocity
+    KeyTrack
+    ModWheel
+}
+
+/// One sparse modulation wiring entry (`src -> dst` scaled by `depth` in `[-1, 1]`).
+@derive(Copy, Eq, Show)
+pub struct ModRoute {
+    pub src: ModSource = .Off
+    pub dst: ParamId = ParamId.of("")
+    pub depth: f32 = 0.0
+}
+
+@inline
+pub fn ModRoute.new(src: ModSource, dst: ParamId, depth: f32) -> ModRoute {
+    ModRoute { src, dst, depth: clamp_f32(depth, -1.0, 1.0) }
+}
+
+@inline
+pub fn ModRoute.off() -> ModRoute {
+    ModRoute { src: .Off, dst: ParamId.of(""), depth: 0.0 }
+}
+
+/// 16-route modulation matrix with 8 macros, 2 rate-aware LFOs (sine + triangle),
+/// and pre-resolved `dst_idx` indices for zero-lookup, zero-allocation `eval_into`.
+pub struct ModMatrix {
+    priv routes: [ModRoute; 16]
+    priv dst_idx: [u32; 16]
+    priv macros: [f32; 8]
+    priv lfo_hz: [f32; 2]
+    priv lfo_phase: [f64; 2]
+    priv vel: f32
+    priv key_norm: f32
+    priv mod_wheel: f32
+    priv rate: SampleRate
+    priv group: ParamGroup
+    priv mounted: bool
+}
+
+pub fn ModMatrix.new() -> ModMatrix {
+    ModMatrix {
+        routes: [ModRoute.off(); 16]
+        dst_idx: [MM_UNBOUND; 16]
+        macros: [0.0; 8]
+        lfo_hz: [1.0, 0.25]
+        lfo_phase: [0.0, 0.0]
+        vel: 0.0
+        key_norm: 0.5
+        mod_wheel: 0.0
+        rate: SampleRate.studio()
+        group: ParamGroup {}
+        mounted: false
+    }
+}
+
+/// Inserts a route into the first `.Off` slot; returns `false` if all 16 slots are full.
+pub fn ModMatrix.add_route(mut m: ModMatrix, src: ModSource, dst: ParamId, depth: f32) -> bool {
+    for i in 0..MOD_ROUTES {
+        if m.routes[i].src is .Off {
+            m.routes[i] = ModRoute.new(src, dst, depth)
+            m.dst_idx[i] = MM_UNBOUND
+            return true
+        }
+    }
+    false
+}
+
+pub fn ModMatrix.set_route(mut m: ModMatrix, slot: u64, src: ModSource, dst: ParamId, depth: f32) {
+    if slot >= MOD_ROUTES { return }
+    m.routes[slot] = ModRoute.new(src, dst, depth)
+    m.dst_idx[slot] = MM_UNBOUND
+}
+
+pub fn ModMatrix.set_macro(mut m: ModMatrix, idx: u64, val: f32) {
+    if idx >= MOD_MACROS { return }
+    m.macros[idx] = clamp_f32(val, 0.0, 1.0)
+}
+
+pub fn ModMatrix.set_lfo(mut m: ModMatrix, which: u64, hz: f32) {
+    if which >= 2 { return }
+    m.lfo_hz[which] = clamp_f32(hz, 0.01, 40.0)
+}
+
+pub fn ModMatrix.set_perf(mut m: ModMatrix, vel: f32, key_norm: f32, mod_wheel: f32) {
+    m.vel = clamp_f32(vel, 0.0, 1.0)
+    m.key_norm = clamp_f32(key_norm, 0.0, 1.0)
+    m.mod_wheel = clamp_f32(mod_wheel, 0.0, 1.0)
+}
+
+pub fn ModMatrix.prepare(mut m: ModMatrix, rate: SampleRate) {
+    m.rate = rate
+}
+
+pub fn ModMatrix.reset(mut m: ModMatrix) {
+    m.lfo_phase = [0.0, 0.0]
+}
+
+/// Mounts `macro.0..7` (`.Macro`), `lfo1.hz`, `lfo2.hz`, and `mod.0..15.depth` (`.Mix`)
+/// so preset morphing smoothly morphs modulation wiring depths as well.
+pub fn ModMatrix.mount_params(mut m: ModMatrix, mut table: ParamTable) -> ParamGroup fails { DuplicateParam } {
+    let rows: Vec<ParamDesc> = Vec.with_capacity(MM_PARAM_COUNT)
+    for i in 0..MOD_MACROS {
+        rows.push(ParamDesc {
+            key: "macro.${i}", label: "Macro ${i + 1}",
+            lo: 0.0, hi: 1.0, nominal: m.macros[i],
+            scale: .Linear, role: .Macro,
+        })
+    }
+    rows.push(ParamDesc { key: "lfo1.hz", label: "LFO 1 Rate", lo: 0.01, hi: 40.0, nominal: m.lfo_hz[0], scale: .Log, unit: .Hz, role: .Mix })
+    rows.push(ParamDesc { key: "lfo2.hz", label: "LFO 2 Rate", lo: 0.01, hi: 40.0, nominal: m.lfo_hz[1], scale: .Log, unit: .Hz, role: .Mix })
+    for i in 0..MOD_ROUTES {
+        rows.push(ParamDesc {
+            key: "mod.${i}.depth", label: "Mod ${i + 1} Depth",
+            lo: -1.0, hi: 1.0, nominal: m.routes[i].depth,
+            scale: .Linear, role: .Mix,
+        })
+    }
+    let g = table.mount("", rows.view_of())?
+    m.group = g
+    m.mounted = true
+    g
+}
+
+/// Resolves every active route's `dst` `ParamId` into a flat `ParamTable` index.
+pub fn ModMatrix.bind(mut m: ModMatrix, table: ParamTable) {
+    for i in 0..MOD_ROUTES {
+        if m.routes[i].src is .Off {
+            m.dst_idx[i] = MM_UNBOUND
+            continue
+        }
+        match table.find(m.routes[i].dst) {
+            .Some(idx) => {
+                m.dst_idx[i] = if idx < MM_UNBOUND.to_u64() { idx.to_u32() } else { MM_UNBOUND }
+            }
+            .None => {
+                m.dst_idx[i] = MM_UNBOUND
+            }
+        }
+    }
+}
+
+/// Zero-allocation sync of mounted macros, LFO rates, and route depths when dirty.
+pub fn ModMatrix.sync_params(mut m: ModMatrix, table: ParamTable) {
+    if !m.mounted || !table.group_dirty(m.group) { return }
+    let v = table.values(m.group)
+    if v.len() < MM_PARAM_COUNT { return }
+    for i in 0..MOD_MACROS {
+        m.macros[i] = clamp_f32(v[i], 0.0, 1.0)
+    }
+    m.lfo_hz[0] = clamp_f32(v[8], 0.01, 40.0)
+    m.lfo_hz[1] = clamp_f32(v[9], 0.01, 40.0)
+    for i in 0..MOD_ROUTES {
+        m.routes[i].depth = clamp_f32(v[10 + i], -1.0, 1.0)
+    }
+}
+
+@inline
+priv fn mm_tri(phase01: f32) -> f32 {
+    let p = wrap01(phase01)
+    4.0 * (p - 0.5).abs() - 1.0
+}
+
+@inline
+priv fn mm_source_val(m: ModMatrix, src: ModSource, lfo1: f32, lfo2: f32, env: f32) -> f32 {
+    match src {
+        .Off => 0.0
+        .Macro(k) => {
+            let idx = k.to_u64()
+            if idx < MOD_MACROS { m.macros[idx] } else { 0.0 }
+        }
+        .Lfo1 => lfo1
+        .Lfo2 => lfo2
+        .EnvFollow => env
+        .Velocity => m.vel
+        .KeyTrack => m.key_norm
+        .ModWheel => m.mod_wheel
+    }
+}
+
+/// Clears `offsets[0..len]`, evaluates and advances LFOs by one 64-frame quantum, and accumulates
+/// `src_val * depth` into pre-bound destination slots. Zero lookups and zero heap allocations.
+@budget(max_heap_allocs: 0)
+pub fn ModMatrix.eval_into(mut m: ModMatrix, env_level: f32, mut offsets: Vec<f32>) {
+    let n = offsets.len()
+    for elem in mut offsets { elem = 0.0 }
+    let lfo1 = fast_sin01(m.lfo_phase[0].to_f32())
+    let lfo2 = mm_tri(m.lfo_phase[1].to_f32())
+    let q_dt = QUANTUM.to_f64() * m.rate.dt()
+    for k in 0..2 {
+        let np = m.lfo_phase[k] + m.lfo_hz[k].to_f64() * q_dt
+        m.lfo_phase[k] = if np >= 1.0 { np - std.f64.floor(np) } else { np }
+    }
+    let env = clamp_f32(env_level, 0.0, 1.0)
+    for i in 0..MOD_ROUTES {
+        let di = m.dst_idx[i]
+        if di == MM_UNBOUND { continue }
+        let idx = di.to_u64()
+        if idx >= n { continue }
+        let d = m.routes[i].depth
+        if d == 0.0 { continue }
+        let sv = mm_source_val(m, m.routes[i].src, lfo1, lfo2, env)
+        offsets[idx] += sv * d
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn mm_step_zero_alloc(mut m: ModMatrix, mut table: ParamTable, mut offsets: Vec<f32>) {
+    m.sync_params(table)
+    m.eval_into(0.5, mut offsets)
+    let _ = table.apply_mod_and_step(offsets.view_of())
+}
+
+test "dsp.modmatrix: morphs route depth via ParamTable with zero allocs" {
+    assert std.mem.size_of<ModSource>() <= 64
+    assert std.mem.size_of<ModRoute>() <= 64
+
+    let rate = SampleRate.studio()
+    let table = ParamTable.new()
+    table.prepare(rate)
+    let tgt_rows: [ParamDesc; 1] = [ParamDesc {
+        key: "cutoff", label: "Cutoff", lo: 0.0, hi: 100.0, nominal: 50.0, smooth_ms: 0.0,
+    }]
+    let _ = table.mount("synth", tgt_rows) catch { DuplicateParam { .. } => ParamGroup {} }
+    let cutoff_id = ParamId.of("synth.cutoff")
+
+    let mm = ModMatrix.new()
+    mm.prepare(rate)
+    mm.set_macro(0, 1.0)
+    assert mm.add_route(.Macro(0u8), cutoff_id, 0.0)
+    let _ = mm.mount_params(mut table) catch { DuplicateParam { .. } => ParamGroup {} }
+    mm.bind(table)
+
+    let offsets: Vec<f32> = Vec.filled(table.len(), 0.0)
+    // Morph mod.0.depth from 0.0 to +0.25 (norm 0.625) over 20 ms.
+    let depth_id = ParamId.of("mod.0.depth")
+    assert table.aim_over(depth_id, Norm.of(0.625), 20.0)
+    let a0 = std.perf.heap_allocs()
+    let b0 = std.perf.buffer_copies()
+    for _ in 0..40 {
+        mm_step_zero_alloc(mut mm, mut table, mut offsets)
+    }
+    assert std.perf.heap_allocs() - a0 == 0
+    assert std.perf.buffer_copies() - b0 == 0
+
+    let .Some(ci) = table.find(cutoff_id) else { assert false; return }
+    assert (table.physical_at(ci) - 75.0).abs() < 0.5
+}

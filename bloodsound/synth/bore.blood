@@ -1,0 +1,486 @@
+/// Phase-compensated fractional-delay digital waveguide horn bore (`BoreShape`, `BoreSpec`,
+/// `HornBore`) with exact 1-pole bell-reflection phase-delay compensation, Burgers nonlinear
+/// wave-steepening (cuivrage), complementary bell radiation, 4-band resonant formant bank,
+/// and envelope-opened dynamic low-pass filtering.
+namespace bloodsound
+
+priv const HB_MIN_HZ: f64 = 26.0
+priv const HB_REF_HZ: f64 = 261.6255653005986
+priv const HB_LN2: f32 = 0.69314718
+priv const HB_MAX_REFL: f32 = 0.86
+priv const HB_CTRL_MASK: u32 = 31u32
+priv const HB_HP_Q: f32 = 0.70710678
+priv const HB_SVF_Q: f32 = 0.68
+priv const HB_LOOP_DC_HZ: f32 = 6.0
+priv const HB_DENORM: f32 = 1.0e-18
+
+/// Acoustic bore profile for [[HornBore]].
+@derive(Copy, Eq, Show)
+pub enum BoreShape {
+    /// Trumpet and trombone: strong brassy harmonic cascade and crisp bell flare.
+    CylindricalFlare
+    /// Tenor and alto saxophone: full even+odd conical harmonics with tone-hole tap.
+    Conical
+    /// French horn and tuba: warm, dark, smooth reflection and lush low-end radiation.
+    WideConical
+}
+
+/// Declarative horn-bore recipe (non-`Copy`, `> 64` bytes; use [[BoreSpec.clone_spec]]).
+@derive(Eq, Show)
+pub struct BoreSpec {
+    pub shape: BoreShape = .CylindricalFlare
+    pub refl_hz: f32 = 1600.0
+    pub refl_gain: f32 = 0.58
+    pub brassiness: f32 = 0.35
+    pub asym: f32 = 0.10
+    pub odd_even: f32 = 0.0
+    pub direct_mix: f32 = 0.45
+    pub hp_hz: f32 = 80.0
+    pub lp_hz: f32 = 3600.0
+    pub vel_lp_oct: f32 = 1.10
+    pub key_track: f32 = 0.25
+    pub f1_hz: f32 = 450.0
+    pub q1: f32 = 1.4
+    pub g1_db: f32 = 2.5
+    pub f2_hz: f32 = 1150.0
+    pub q2: f32 = 1.8
+    pub g2_db: f32 = 3.5
+    pub f3_hz: f32 = 2200.0
+    pub q3: f32 = 2.0
+    pub g3_db: f32 = 1.5
+    pub f4_hz: f32 = 4200.0
+    pub q4: f32 = 2.2
+    pub g4_db: f32 = -2.0
+}
+
+/// Calibrated open Bb trumpet cylindrical-flare bore (paired with [[WindSpec.trumpet]]).
+pub fn BoreSpec.trumpet() -> BoreSpec {
+    BoreSpec {
+        shape: .CylindricalFlare
+        refl_hz: 1450.0, refl_gain: 0.60, brassiness: 0.56
+        asym: 0.14, odd_even: 0.06, direct_mix: 0.36
+        hp_hz: 110.0, lp_hz: 3200.0, vel_lp_oct: 2.05, key_track: 0.22
+        f1_hz: 320.0, q1: 1.1, g1_db: -1.5
+        f2_hz: 1180.0, q2: 1.4, g2_db: 5.5
+        f3_hz: 2150.0, q3: 1.8, g3_db: 2.0
+        f4_hz: 4400.0, q4: 1.6, g4_db: -2.5
+    }
+}
+
+/// Cork-sealed Bb trumpet bore for feeding [[HarmonCavity]] (stronger internal Burgers
+/// wave-steepening and open-bell HF cutoff lifted so the mute cavity shapes radiation).
+pub fn BoreSpec.trumpet_muted() -> BoreSpec {
+    let s = BoreSpec.trumpet()
+    s.refl_gain = 0.66
+    s.brassiness = 0.82
+    s.lp_hz = 11500.0
+    s.vel_lp_oct = 1.65
+    s.g4_db = 1.0
+    s
+}
+
+/// Returns an independent copy of `s`.
+pub fn BoreSpec.clone_spec(s: BoreSpec) -> BoreSpec {
+    BoreSpec {
+        shape: s.shape
+        refl_hz: s.refl_hz, refl_gain: s.refl_gain, brassiness: s.brassiness
+        asym: s.asym, odd_even: s.odd_even, direct_mix: s.direct_mix
+        hp_hz: s.hp_hz, lp_hz: s.lp_hz, vel_lp_oct: s.vel_lp_oct, key_track: s.key_track
+        f1_hz: s.f1_hz, q1: s.q1, g1_db: s.g1_db
+        f2_hz: s.f2_hz, q2: s.q2, g2_db: s.g2_db
+        f3_hz: s.f3_hz, q3: s.q3, g3_db: s.g3_db
+        f4_hz: s.f4_hz, q4: s.q4, g4_db: s.g4_db
+    }
+}
+
+/// Rate-aware, zero-allocation digital waveguide horn bore.
+/// `HornBore.new` allocates zero heap; the delay line is sized strictly inside `prepare()`.
+pub struct HornBore {
+    priv spec: BoreSpec
+    priv rate: SampleRate = SampleRate.studio()
+    priv delay: RateDelay = RateDelay.new()
+    priv refl_lp: RatePole = RatePole.new()
+    priv rad_lp: RatePole = RatePole.new()
+    priv nl_lp: RatePole = RatePole.new()
+    priv loop_dc: RateDc = RateDc.new()
+    priv out_dc: RateDc = RateDc.new()
+    priv hp_bq: RateBiquad = RateBiquad.identity()
+    priv fm1: RateBiquad = RateBiquad.identity()
+    priv fm2: RateBiquad = RateBiquad.identity()
+    priv fm3: RateBiquad = RateBiquad.identity()
+    priv fm4: RateBiquad = RateBiquad.identity()
+    priv dyn_svf: RateSvf = RateSvf.new()
+    priv dyn_lp: RatePole = RatePole.new()
+    priv hz: f64 = 220.0
+    priv delay_len: f64 = 100.0
+    priv max_shift: f64 = 2.0
+    priv lp_base: f32 = 3600.0
+    priv ceil_hz: f32 = 18000.0
+    priv refl_pole: f64 = 0.8
+    priv g_loop: f32 = 0.58
+    priv felt: f32 = 0.0
+    priv shape_brass: f32 = 1.0
+    priv shape_tap: f32 = 0.0
+    priv shape_dir: f32 = 1.0
+    priv in_acc: f32 = 0.0
+    priv p_minus: f32 = 0.0
+    priv last_out: f32 = 0.0
+    priv env_lvl: f32 = 0.0
+    priv env_atk: f32 = 0.01
+    priv env_rel: f32 = 0.001
+    priv energy_acc: f32 = 0.0
+    priv energy_dec: f32 = 0.999
+    priv ctrl_ctr: u32 = 0u32
+    priv prepared: bool = false
+}
+
+/// Constructs an unprepared `HornBore` with zero heap allocations.
+pub fn HornBore.new(move spec: BoreSpec) -> HornBore {
+    HornBore { spec: move spec }
+}
+
+/// Exact analytical phase delay `-arg(R(e^{jw})) / w` in samples for `y = (1-p)x + p y[-1]`.
+@inline
+priv fn hb_pole_phase_delay(p: f64, omega: f64) -> f64 {
+    if !(p > 1.0e-9) { return 0.0 }
+    if omega < 1.0e-6 { return p / std.f64.max(1.0 - p, 1.0e-6) }
+    std.f64.atan2(p * std.f64.sin(omega), 1.0 - p * std.f64.cos(omega)) / omega
+}
+
+/// Exact analytical phase delay (negative = phase lead) of `H(z) = (1 - z^-1) / (1 - r z^-1)`.
+@inline
+priv fn hb_dc_phase_delay(r: f64, omega: f64) -> f64 {
+    if omega < 1.0e-6 { return 0.0 }
+    let den = std.f64.atan2(r * std.f64.sin(omega), 1.0 - r * std.f64.cos(omega))
+    (den - 0.5 * (std.f64.PI - omega)) / omega
+}
+
+@inline
+priv fn hb_update_gain(mut b: HornBore) {
+    let base = clamp_f32(b.spec.refl_gain, 0.05, HB_MAX_REFL)
+    b.g_loop = base * (1.0 - 0.55 * b.felt)
+}
+
+@inline
+priv fn hb_update_dyn_lp(mut b: HornBore) {
+    let lvl = clamp_f32(b.env_lvl * 2.1, 0.0, 1.25)
+    let oct = b.spec.vel_lp_oct * (lvl - 0.55)
+    let fc = clamp_f32(b.lp_base * fast_exp(oct * HB_LN2), 200.0, b.ceil_hz)
+    b.dyn_svf.set(b.rate, fc, HB_SVF_Q)
+    b.dyn_lp.set_lp(b.rate, clamp_f32(fc * 1.85, 320.0, b.ceil_hz))
+}
+
+priv fn hb_recalc(mut b: HornBore) {
+    let s = b.spec
+    let sr = b.rate.hz()
+    let ceil = b.rate.ceiling().to_f32()
+    b.ceil_hz = ceil
+    let (sb, sr_scale, stap, sdir) = match s.shape {
+        .CylindricalFlare => (1.15f32, 1.00f32, 0.00f32, 1.00f32)
+        .Conical => (0.68f32, 0.92f32, 0.14f32, 1.08f32)
+        .WideConical => (0.82f32, 0.78f32, 0.00f32, 1.18f32)
+    }
+    b.shape_brass = sb
+    b.shape_tap = stap
+    b.shape_dir = sdir
+
+    // The first open tone hole moves toward the mouthpiece with pitch.
+    // Track the cutoff mildly and include the change in phase compensation.
+    let hole = if s.shape is .Conical {
+        clamp_f32(0.79 + b.hz.to_f32() * 0.00095, 0.83, 1.38)
+    } else { 1.0 }
+    let rhz = clamp_f32(s.refl_hz * sr_scale * hole, 160.0, std.num.min(10000.0, ceil))
+    let pole = b.rate.pole(rhz)
+    b.refl_pole = pole.to_f64()
+    b.refl_lp.set_alpha(1.0 - pole)
+    b.rad_lp.set_alpha(1.0 - pole)
+    let nl_hz = if s.shape is .CylindricalFlare { 4800.0 } else { 3400.0 }
+    b.nl_lp.set_lp(b.rate, std.num.min(nl_hz, ceil * 0.5))
+    hb_update_gain(mut b)
+
+    let hz = clamp_f64(b.hz, HB_MIN_HZ, 0.25 * sr)
+    let omega = std.f64.TAU * hz / sr
+    let d_refl = hb_pole_phase_delay(b.refl_pole, omega)
+    let d_dc = hb_dc_phase_delay(b.rate.pole(HB_LOOP_DC_HZ).to_f64(), omega)
+    let max_d = if b.delay.cap() > 8 { (b.delay.cap() - 6).to_f64() } else { sr / HB_MIN_HZ }
+    // `write` then `read` plus 1-sample `p_minus` latch gives total period `delay_len + d_refl + d_dc + 1`.
+    let l_raw = sr / hz - d_refl - d_dc - 1.0
+    b.delay_len = clamp_f64(l_raw, 2.5, max_d)
+    let max_shift_s = std.f64.min(0.11 / hz, 0.00045)
+    let avail = std.f64.max(0.0, (b.delay_len - 2.0) * 0.35)
+    b.max_shift = std.f64.min(max_shift_s * sr, avail)
+
+    let ratio = clamp_f64(hz / HB_REF_HZ, 0.125, 8.0)
+    let kt = std.f64.pow(ratio, clamp_f32(s.key_track, 0.0, 0.85).to_f64()).to_f32()
+    let kt_f = std.f64.pow(ratio, (clamp_f32(s.key_track, 0.0, 0.85) * 0.30).to_f64()).to_f32()
+    b.lp_base = clamp_f32(s.lp_hz * kt, 240.0, ceil)
+
+    let hphz = clamp_f32(s.hp_hz, 20.0, std.num.min(2000.0, ceil * 0.5))
+    b.hp_bq.set_coeffs(RateBiquad.highpass(b.rate, hphz, HB_HP_Q))
+    b.fm1.set_coeffs(RateBiquad.peak(b.rate, clamp_f32(s.f1_hz * kt_f, 80.0, ceil), clamp_f32(s.q1, 0.4, 10.0), clamp_f32(s.g1_db, -16.0, 16.0)))
+    b.fm2.set_coeffs(RateBiquad.peak(b.rate, clamp_f32(s.f2_hz * kt_f, 180.0, ceil), clamp_f32(s.q2, 0.4, 10.0), clamp_f32(s.g2_db, -16.0, 16.0)))
+    b.fm3.set_coeffs(RateBiquad.peak(b.rate, clamp_f32(s.f3_hz * kt_f, 400.0, ceil), clamp_f32(s.q3, 0.4, 10.0), clamp_f32(s.g3_db, -18.0, 16.0)))
+    b.fm4.set_coeffs(RateBiquad.peak(b.rate, clamp_f32(s.f4_hz * kt_f, 800.0, ceil), clamp_f32(s.q4, 0.4, 10.0), clamp_f32(s.g4_db, -18.0, 16.0)))
+    hb_update_dyn_lp(mut b)
+}
+
+impl Module for HornBore {
+    fn prepare(mut b: Self, spec: StreamSpec) {
+        b.rate = spec.rate
+        b.delay.prepare(spec.rate, 1.0 / HB_MIN_HZ + 0.002)
+        b.loop_dc.prepare(spec.rate, HB_LOOP_DC_HZ)
+        b.out_dc.prepare(spec.rate, 18.0)
+        b.env_atk = spec.rate.smooth_alpha(4.5, 1)
+        b.env_rel = spec.rate.smooth_alpha(55.0, 1)
+        b.energy_dec = spec.rate.radius(0.08)
+        b.prepared = true
+        hb_recalc(mut b)
+        b.reset(spec.seed)
+    }
+
+    fn reset(mut b: Self, _seed: u64) {
+        b.delay.reset()
+        b.refl_lp.reset()
+        b.rad_lp.reset()
+        b.nl_lp.reset()
+        b.loop_dc.reset()
+        b.out_dc.reset()
+        b.hp_bq.reset()
+        b.fm1.reset()
+        b.fm2.reset()
+        b.fm3.reset()
+        b.fm4.reset()
+        b.dyn_svf.reset()
+        b.dyn_lp.reset()
+        b.in_acc = 0.0
+        b.p_minus = 0.0
+        b.last_out = 0.0
+        b.env_lvl = 0.0
+        b.energy_acc = 0.0
+        b.felt = 0.0
+        b.ctrl_ctr = 0u32
+        hb_update_gain(mut b)
+        if b.prepared { hb_update_dyn_lp(mut b) }
+    }
+
+    fn describe(b: Self, mut rows: Vec<ParamDesc>) {
+        let s = b.spec
+        rows.push(ParamDesc { key: "refl_hz", label: "Bell reflection", lo: 200.0, hi: 8000.0, nominal: s.refl_hz, unit: .Hz, scale: .Log })
+        rows.push(ParamDesc { key: "refl_gain", label: "Bore feedback", lo: 0.05, hi: HB_MAX_REFL, nominal: s.refl_gain })
+        rows.push(ParamDesc { key: "brassiness", label: "Brassiness", lo: 0.0, hi: 1.0, nominal: s.brassiness })
+        rows.push(ParamDesc { key: "asym", label: "Asymmetry", lo: -0.6, hi: 0.6, nominal: s.asym })
+        rows.push(ParamDesc { key: "odd_even", label: "Even/odd tint", lo: -0.6, hi: 0.6, nominal: s.odd_even })
+        rows.push(ParamDesc { key: "direct_mix", label: "Low radiation", lo: 0.05, hi: 1.0, nominal: s.direct_mix })
+        rows.push(ParamDesc { key: "hp_hz", label: "High-pass", lo: 25.0, hi: 1400.0, nominal: s.hp_hz, unit: .Hz, scale: .Log })
+        rows.push(ParamDesc { key: "lp_hz", label: "Bell cutoff", lo: 450.0, hi: 15000.0, nominal: s.lp_hz, unit: .Hz, scale: .Log })
+        rows.push(ParamDesc { key: "vel_lp_oct", label: "Dynamic flare", lo: 0.35, hi: 2.8, nominal: s.vel_lp_oct })
+        rows.push(ParamDesc { key: "key_track", label: "Key track", lo: 0.0, hi: 0.85, nominal: s.key_track })
+        rows.push(ParamDesc { key: "f1_hz", label: "Formant 1 Hz", lo: 120.0, hi: 1800.0, nominal: s.f1_hz, unit: .Hz, scale: .Log })
+        rows.push(ParamDesc { key: "q1", label: "Formant 1 Q", lo: 0.4, hi: 8.0, nominal: s.q1, scale: .Log })
+        rows.push(ParamDesc { key: "g1_db", label: "Formant 1 dB", lo: -14.0, hi: 14.0, nominal: s.g1_db, unit: .Db, scale: .Db })
+        rows.push(ParamDesc { key: "f2_hz", label: "Formant 2 Hz", lo: 300.0, hi: 3600.0, nominal: s.f2_hz, unit: .Hz, scale: .Log })
+        rows.push(ParamDesc { key: "q2", label: "Formant 2 Q", lo: 0.4, hi: 8.0, nominal: s.q2, scale: .Log })
+        rows.push(ParamDesc { key: "g2_db", label: "Formant 2 dB", lo: -14.0, hi: 14.0, nominal: s.g2_db, unit: .Db, scale: .Db })
+        rows.push(ParamDesc { key: "f3_hz", label: "Formant 3 Hz", lo: 700.0, hi: 6500.0, nominal: s.f3_hz, unit: .Hz, scale: .Log })
+        rows.push(ParamDesc { key: "q3", label: "Formant 3 Q", lo: 0.4, hi: 10.0, nominal: s.q3, scale: .Log })
+        rows.push(ParamDesc { key: "g3_db", label: "Formant 3 dB", lo: -16.0, hi: 16.0, nominal: s.g3_db, unit: .Db, scale: .Db })
+        rows.push(ParamDesc { key: "f4_hz", label: "Formant 4 Hz", lo: 1400.0, hi: 11000.0, nominal: s.f4_hz, unit: .Hz, scale: .Log })
+        rows.push(ParamDesc { key: "q4", label: "Formant 4 Q", lo: 0.4, hi: 10.0, nominal: s.q4, scale: .Log })
+        rows.push(ParamDesc { key: "g4_db", label: "Formant 4 dB", lo: -18.0, hi: 16.0, nominal: s.g4_db, unit: .Db, scale: .Db })
+    }
+
+    fn configure(mut b: Self, v: [f32]) {
+        if v.len() < 22 { return }
+        b.spec.refl_hz = clamp_f32(v[0], 200.0, 8000.0)
+        b.spec.refl_gain = clamp_f32(v[1], 0.05, HB_MAX_REFL)
+        b.spec.brassiness = clamp_f32(v[2], 0.0, 1.0)
+        b.spec.asym = clamp_f32(v[3], -0.6, 0.6)
+        b.spec.odd_even = clamp_f32(v[4], -0.6, 0.6)
+        b.spec.direct_mix = clamp_f32(v[5], 0.05, 1.0)
+        b.spec.hp_hz = clamp_f32(v[6], 25.0, 1400.0)
+        b.spec.lp_hz = clamp_f32(v[7], 450.0, 15000.0)
+        b.spec.vel_lp_oct = clamp_f32(v[8], 0.35, 2.8)
+        b.spec.key_track = clamp_f32(v[9], 0.0, 0.85)
+        b.spec.f1_hz = clamp_f32(v[10], 120.0, 1800.0)
+        b.spec.q1 = clamp_f32(v[11], 0.4, 8.0)
+        b.spec.g1_db = clamp_f32(v[12], -14.0, 14.0)
+        b.spec.f2_hz = clamp_f32(v[13], 300.0, 3600.0)
+        b.spec.q2 = clamp_f32(v[14], 0.4, 8.0)
+        b.spec.g2_db = clamp_f32(v[15], -14.0, 14.0)
+        b.spec.f3_hz = clamp_f32(v[16], 700.0, 6500.0)
+        b.spec.q3 = clamp_f32(v[17], 0.4, 10.0)
+        b.spec.g3_db = clamp_f32(v[18], -16.0, 16.0)
+        b.spec.f4_hz = clamp_f32(v[19], 1400.0, 11000.0)
+        b.spec.q4 = clamp_f32(v[20], 0.4, 10.0)
+        b.spec.g4_db = clamp_f32(v[21], -18.0, 16.0)
+        if b.prepared { hb_recalc(mut b) }
+    }
+}
+
+impl Resonator for HornBore {
+    fn tune(mut b: Self, hz: f32) {
+        if !std.f32.is_finite(hz) || !(hz > 1.0) { return }
+        b.hz = clamp_f64(hz.to_f64(), HB_MIN_HZ, 0.25 * b.rate.hz())
+        if b.prepared { hb_recalc(mut b) }
+    }
+
+    fn place(mut _b: Self, _site: u64, _x: f32) {}
+
+    @inline
+    fn port(b: Self, site: u64) -> Port {
+        if site == SITE_EAR {
+            Port { v: b.last_out, y: 0.0, g: 1.0 }
+        } else {
+            Port { v: b.p_minus, y: 0.0, g: 1.0 }
+        }
+    }
+
+    @inline
+    fn apply(mut b: Self, _site: u64, force: f32) {
+        if std.f32.is_finite(force) {
+            b.in_acc += clamp_f32(force, -4.0, 4.0)
+        }
+    }
+
+    @budget(max_heap_allocs: 0)
+    @overflow(wrap)
+    fn tick(mut b: Self) -> f32 {
+        if !b.prepared { b.in_acc = 0.0; return 0.0 }
+        let inp = b.in_acc
+        b.in_acc = 0.0
+
+        // Track incoming flow envelope for dynamic bell/lip brightness flare.
+        let ia = inp.abs()
+        let ea = if ia > b.env_lvl { b.env_atk } else { b.env_rel }
+        b.env_lvl += ea * (ia - b.env_lvl) + HB_DENORM
+        if (b.ctrl_ctr & HB_CTRL_MASK) == 0u32 {
+            hb_update_dyn_lp(mut b)
+        }
+        b.ctrl_ctr += 1u32
+
+        // Strictly bounded forward pressure wave entering the bore.
+        let p_plus = tanh7((inp + b.p_minus) * 0.5) * 2.0
+        b.delay.write(denorm_guard(p_plus))
+
+        // Phase-accurate nominal feedback tap -> 1-pole bell reflection R(z).
+        let arrived = b.delay.read_lagrange3(b.delay_len)
+        let refl = b.refl_lp.step_lp(arrived)
+        b.p_minus = denorm_guard(b.loop_dc.step(refl * b.g_loop))
+
+        // Burgers nonlinear wave-steepening (cuivrage) on the forward radiation tap.
+        let br = b.spec.brassiness * b.shape_brass
+        let p_lp = b.nl_lp.step_lp(arrived)
+        let d_nl = -(br.to_f64()) * b.max_shift * tanh7(p_lp * 1.45).to_f64()
+        let fwd = if br > 1.0e-4 && b.max_shift > 1.0e-4 {
+            let max_d = (b.delay.cap() - 4).to_f64()
+            b.delay.read_lagrange3(clamp_f64(b.delay_len + d_nl, 1.5, max_d))
+        } else {
+            arrived
+        }
+        let tapped = if b.shape_tap > 0.0 {
+            fwd + b.shape_tap * b.delay.read_lagrange3(std.f64.max(1.5, b.delay_len * 0.5))
+        } else {
+            fwd
+        }
+
+        // Subtle level-dependent asymmetric saturation and even/odd harmonic tint.
+        let drive = 1.0 + 1.85 * br * clamp_f32(b.env_lvl * 1.6, 0.0, 1.2)
+        let ab = b.spec.asym * 0.55
+        let sat = (tanh7(tapped * drive + ab) - tanh7(ab)) / (0.65 + 0.35 * drive)
+        let oe_k = b.spec.odd_even
+        let tinted = if oe_k >= 0.0 {
+            sat + oe_k * 0.45 * sat * sat
+        } else {
+            sat + (-oe_k) * 0.45 * sat * sat * sat
+        }
+
+        // Complementary bell radiation T(z) = (1 - R(z)) + direct_mix * R(z).
+        let low = b.rad_lp.step_lp(tinted)
+        let dmix = clamp_f32(b.spec.direct_mix * b.shape_dir, 0.05, 1.25)
+        let rad = (tinted - low) + dmix * low
+
+        // High-pass, 4-band bell/mute/mouthpiece formant bank, and dynamic 18 dB/oct roll-off.
+        let y0 = b.hp_bq.step(rad)
+        let y1 = b.fm1.step(y0)
+        let y2 = b.fm2.step(y1)
+        let y3 = b.fm3.step(y2)
+        let y4 = b.fm4.step(y3)
+        let y5 = b.dyn_lp.step_lp(b.dyn_svf.step_lp(y4))
+        let y = tanh7(b.out_dc.step(y5) * 0.25) * 4.0
+
+        b.last_out = denorm_guard(y)
+        let inst_e = b.last_out * b.last_out + b.p_minus * b.p_minus
+        b.energy_acc = b.energy_acc * b.energy_dec + inst_e * 0.05
+        b.last_out
+    }
+
+    fn damp(mut b: Self, felt: f32) {
+        b.felt = clamp_f32(if std.f32.is_finite(felt) { felt } else { 0.0 }, 0.0, 1.0)
+        hb_update_gain(mut b)
+    }
+
+    @inline
+    fn energy(b: Self) -> f32 { b.energy_acc }
+
+    fn flush_denorm(mut b: Self) {
+        b.refl_lp.flush()
+        b.rad_lp.flush()
+        b.nl_lp.flush()
+        b.loop_dc.flush()
+        b.out_dc.flush()
+        b.hp_bq.flush()
+        b.fm1.flush()
+        b.fm2.flush()
+        b.fm3.flush()
+        b.fm4.flush()
+        b.dyn_svf.flush()
+        b.dyn_lp.flush()
+        if b.energy_acc < 1.0e-18 { b.energy_acc = 0.0 }
+        if b.env_lvl < 1.0e-18 { b.env_lvl = 0.0 }
+    }
+
+    fn zone_weights(_b: Self, hz: f32) -> simd<f32, 4> {
+        // Gentle, centered stereo stage weighting (low horns centered, upper slightly open).
+        let u = clamp_f32((hz - 120.0) / 700.0, 0.0, 1.0)
+        let side = 0.18 + 0.06 * u
+        let mid = 0.5 - side
+        std.simd.f32x4.from_array([side, mid, mid, side])
+    }
+}
+
+test "synth.bore: zero-alloc new, pedal Bb0 at 96 kHz, and exact tuning" {
+    let a0 = std.perf.heap_allocs()
+    let idle = HornBore.new(BoreSpec {})
+    assert std.perf.heap_allocs() - a0 == 0
+    assert idle.energy() == 0.0
+
+    let r96 = SampleRate.studio().scaled(2u32) ?? SampleRate.studio()
+    let b = HornBore.new(BoreSpec { shape: .WideConical, refl_hz: 900.0, refl_gain: 0.72, brassiness: 0.4 })
+    b.prepare(StreamSpec { rate: r96, seed: 7 })
+    b.tune(29.135)
+    b.apply(0, 0.8)
+    let pk: f32 = 0.0
+    for _i in 0..r96.frames(0.15) {
+        let y = b.tick()
+        assert std.f32.is_finite(y) && y.abs() <= 4.01
+        if y.abs() > pk { pk = y.abs() }
+    }
+    assert pk > 1.0e-4
+
+    // Check impulse-response round-trip tuning at 44.1, 48, and 96 kHz.
+    for rate in [SampleRate.cd(), SampleRate.studio(), r96] {
+        let tb = HornBore.new(BoreSpec { refl_hz: 1800.0, refl_gain: 0.85, brassiness: 0.0, direct_mix: 0.9 })
+        tb.prepare(StreamSpec { rate, seed: 1 })
+        let hz = 220.0f32
+        tb.tune(hz)
+        let n = rate.frames(0.20)
+        let buf = Vec.filled<f32>(n, 0.0)
+        for i in 0..n {
+            if i < 4 { tb.apply(0, 0.5) }
+            buf[i] = tb.tick()
+        }
+        let omega = std.f64.TAU * hz.to_f64() * rate.dt()
+        let (cents, mag, _ratio) = ss_measure(buf.view_of(), rate.frames(0.02), rate.frames(0.06), rate.frames(0.06), omega)
+        assert mag > 1.0e-5 && cents.abs() < 2.0
+    }
+}

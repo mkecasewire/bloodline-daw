@@ -13,7 +13,7 @@ priv fn largest_step(side: [f32], from: u64, to: u64) -> f32 {
 /// Renders an entry and asserts everything promised about its audio.
 priv fn assert_sound(index: u64, tempo: f64, rate: f64) -> Audio needs { std.test.Asserts } {
     let s = SOUNDS[index].clone()
-    let .Some(a) = render(s.id, tempo, rate) else { std.test.fail_msg("no audio: ${s.id}"); return Audio { rate, left: [], right: [] } }
+    let .Some(a) = render_library(s.id, tempo, rate, 0, bloodsound.everyday) else { std.test.fail_msg("no audio: ${s.id}"); return Audio { rate, left: [], right: [] } }
     let label = "${s.id} at ${tempo} BPM, ${rate} Hz"
     let n = a.left.len()
     if a.rate != rate || a.right.len() != (if s.stereo { n } else { 0 }) { std.test.fail_msg("format: ${label}") }
@@ -70,7 +70,7 @@ priv fn assert_all(quarter: u64) needs { std.sys.Env, std.test.Asserts } {
         for rate in RATES {
             for tempo in TEMPOS {
                 let a = assert_sound(i, tempo, rate)
-                let b = render(SOUNDS[i].id, tempo, rate) ?? Audio { rate, left: [], right: [] }
+                let b = render_library(SOUNDS[i].id, tempo, rate, 0, bloodsound.everyday) ?? Audio { rate, left: [], right: [] }
                 if a.left != b.left || a.right != b.right { std.test.fail_msg("not repeatable: ${SOUNDS[i].id}") }
                 if SOUNDS[i].timing.is_none() { break }
             }
@@ -107,7 +107,7 @@ test "ids and names are unique and sets belong together" {
             }
             // The later sets have calmer drums and bass as well.
             let later = "Foundry Stairwell Lagoon Skyline Glacier Mirrorball".contains(t.set)
-            assert same == (if later { 6 } else { 4 })
+            assert same == (if t.set == "Typing" { 3 } else if later { 6 } else { 4 })
         }
     }
     assert loops >= 60 && SOUNDS.len() - loops >= 70

@@ -1,0 +1,149 @@
+/// Clocked quantization. Mixing lives in Slot.
+namespace bloodsound
+
+@derive(Copy, Eq, Show)
+pub struct CrushSpec {
+    pub bits: f32 = 8.0
+    pub clock_hz: f32 = 10500.0
+    pub tone_hz: f32 = 6200.0
+}
+
+/// Sample-and-hold quantizer behind [[CrushSpec]].
+@derive(Copy)
+pub struct Crusher {
+    priv spec: CrushSpec
+    priv rate: SampleRate = SampleRate.studio()
+    priv phase: f64 = 1.0
+    priv left: f32 = 0.0
+    priv right: f32 = 0.0
+    priv lp_l: RatePole = RatePole.new()
+    priv lp_r: RatePole = RatePole.new()
+}
+
+pub fn Crusher.new(spec: CrushSpec) -> Crusher { Crusher { spec } }
+
+@inline
+priv fn fg_quant(x: f32, scale: f32) -> f32 {
+    let s = if std.f32.is_finite(x) { x } else { 0.0 }
+    let y = clamp_f32(s, -1.0, 1.0) * scale
+    let a = std.f32.floor(y.abs() + 0.5) / scale
+    if y < 0.0 { -a } else { a }
+}
+
+impl Module for Crusher {
+    fn prepare(mut c: Self, spec: StreamSpec) {
+        c.rate = spec.rate
+        c.reset(spec.seed)
+        c.lp_l.set_lp(c.rate, c.spec.tone_hz)
+        c.lp_r.set_lp(c.rate, c.spec.tone_hz)
+    }
+    fn reset(mut c: Self, _seed: u64) {
+        c.phase = 1.0
+        c.left = 0.0
+        c.right = 0.0
+        c.lp_l.reset()
+        c.lp_r.reset()
+    }
+    fn describe(c: Self, mut rows: Vec<ParamDesc>) {
+        rows.push(ParamDesc { key: "bits", label: "Bit depth", lo: 2.0, hi: 16.0, nominal: c.spec.bits, scale: .Int, role: .Mix })
+        rows.push(ParamDesc { key: "clock_hz", label: "Clock", lo: 300.0, hi: 40000.0, nominal: c.spec.clock_hz, unit: .Hz, scale: .Log, role: .Mix })
+        rows.push(ParamDesc { key: "tone_hz", label: "Tone", lo: 250.0, hi: 20000.0, nominal: c.spec.tone_hz, unit: .Hz, scale: .Log, role: .Mix })
+    }
+    fn configure(mut c: Self, v: [f32]) {
+        if v.len() < 3 { return }
+        c.spec = CrushSpec { bits: v[0], clock_hz: v[1], tone_hz: v[2] }
+        c.lp_l.set_lp(c.rate, v[2])
+        c.lp_r.set_lp(c.rate, v[2])
+    }
+}
+
+impl Effect for Crusher {
+    @budget(max_heap_allocs: 0)
+    fn process(mut c: Self, ctx: ProcessContext, _key: StereoBlock, mut io: StereoBlock, mut _m: Meter) {
+        let lo = ctx.lo
+        let hi = std.num.min(ctx.hi, QUANTUM)
+        if lo >= hi { return }
+        if lo == 0 {
+            c.lp_l.flush()
+            c.lp_r.flush()
+        }
+        let step = clamp_f64(c.spec.clock_hz.to_f64() * c.rate.dt(), 0.0001, 1.0)
+        let bits = std.f32.floor(clamp_f32(c.spec.bits, 2.0, 16.0) + 0.5)
+        let scale = std.f32.pow(2.0, bits - 1.0) - 1.0
+        for i in lo..hi {
+            if c.phase >= 1.0 {
+                c.phase -= 1.0
+                c.left = fg_quant(io.l[i], scale)
+                c.right = fg_quant(io.r[i], scale)
+            }
+            c.phase += step
+            io.l[i] = c.lp_l.step_lp(c.left)
+            io.r[i] = c.lp_r.step_lp(c.right)
+        }
+    }
+    fn tail_s(c: Self) -> f32 { 1.0 / std.num.max(1.0, c.spec.clock_hz) + 0.01 }
+}
+
+test "dsp.grit: stereo rotor and quantized fuzz are partition invariant and heap quiet" {
+    let rates: [SampleRate; 3] = [SampleRate.cd(), SampleRate.studio(), SampleRate.from_hz(96000u32) ?? SampleRate.studio()]
+    for rate in rates {
+        let spec = ChainSpec.new()
+        spec.then(.Drive(DriveSpec { kind: .Fuzz, drive_db: 24.0, out_db: -10.0 }))
+        spec.blend(.Crusher(CrushSpec { bits: 5.0, clock_hz: 7361.0 }), 0.67, .Linear)
+        spec.then(.Rotary(RotarySpec {}))
+        let a = Chain.from_spec(spec)
+        let b = Chain.from_spec(spec)
+        a.prepare(StreamSpec { rate })
+        b.prepare(StreamSpec { rate })
+        let key = StereoBlock {}
+        let l = StereoBlock {}
+        let r = StereoBlock {}
+        let energy: f64 = 0.0
+        let diff: f64 = 0.0
+        let alloc = std.perf.heap_allocs()
+        let copies = std.perf.buffer_copies()
+        for q in 0..260 {
+            for i in 0..QUANTUM {
+                let x = 0.15 * fast_sin01(wrap01((q * QUANTUM + i).to_f32() * rate.dt_f32() * 330.0))
+                l.l[i] = x
+                l.r[i] = x
+                r.l[i] = x
+                r.r[i] = x
+            }
+            let ctx = ProcessContext { frame: q * QUANTUM, lo: 0, hi: QUANTUM }
+            a.process(ctx, key, mut l)
+            ctx.hi = 19
+            b.process(ctx, key, mut r)
+            ctx.lo = 19
+            ctx.hi = QUANTUM
+            b.process(ctx, key, mut r)
+            for i in 0..QUANTUM {
+                assert l.l[i] == r.l[i] && l.r[i] == r.r[i]
+                energy += (l.l[i] * l.l[i]).to_f64()
+                diff += (l.l[i] - l.r[i]).abs().to_f64()
+            }
+        }
+        assert std.perf.heap_allocs() == alloc && std.perf.buffer_copies() == copies
+        assert energy > 0.1 && diff > 0.1
+    }
+}
+
+test "dsp.grit: Crusher maps non-finite input to finite output" {
+    let z: f32 = 0.0
+    let nan = z / z
+    let inf = 1.0 / z
+    let c = Crusher.new(CrushSpec {})
+    c.prepare(StreamSpec { rate: SampleRate.studio() })
+    let key = StereoBlock {}
+    let io = StereoBlock {}
+    let m = Meter {}
+    for i in 0..QUANTUM {
+        io.l[i] = if (i & 1) == 0 { nan } else { inf }
+        io.r[i] = -inf
+    }
+    c.process(ProcessContext { frame: 0, lo: 0, hi: QUANTUM }, key, mut io, mut m)
+    for i in 0..QUANTUM {
+        assert std.f32.is_finite(io.l[i]) && std.f32.is_finite(io.r[i])
+        assert io.l[i] == 0.0 && io.r[i] == 0.0
+    }
+}

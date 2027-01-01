@@ -1,0 +1,252 @@
+/// Pre-allocated zero-allocation studio console (`Studio`): the hybrid drum, sub-bass, FM, modal,
+/// Reese, CinemaDrum and Braam voice rack with its shared FDN/delay/sidechain/glue master chain, plus
+/// the event loader that time-sorts a `Score` and pre-renders its reverse swells.
+namespace bloodsound
+
+priv const FM_POOL_MAX: u64 = 8
+priv const MODAL_POOL_MAX: u64 = 16
+
+/// The voice rack plus the FDN, ping-pong delay, sidechain and glue bus every rendered block walks.
+pub struct Studio {
+    priv drums: HybridDrumRack
+    priv drum_shaper: TransientShaper
+    priv drum_sat: TapeSaturator
+    priv drum_punch: f32
+    priv drum_tight: f32
+    priv drum_grit: f32
+    priv drum_warm: f32
+    priv drum_target: [f32; 4]
+
+    priv sub: WarmSubOsc
+    priv sub_ladder: LadderFilter
+    priv sub_sat: TapeSaturator
+    priv sub_warm: f32
+    priv sub_grit: f32
+    priv sub_bright: f32
+    priv sub_gain: f32
+
+    priv fm_voices: Vec<FmVoice>
+    priv fm_cursor: u64
+    priv fm_rev_send: f32
+    priv fm_dly_send: f32
+    priv fm_gain: f32
+
+    priv modal_voices: Vec<ModalVoice>
+    priv modal_rev_send: f32
+
+    priv reese: ReeseBass
+    priv reese_gain: f32
+    priv reese_rev_send: f32
+    priv cinema_drum: CinemaDrum
+    priv braam: BraamHorn
+    priv autos: AutoLanes
+    priv send_mul: f32
+    priv glass_mul: f32
+    priv swells: SwellBank
+
+    priv riser: TensionRiser
+    priv ducker: SidechainDucker
+    priv pump_db: f32
+    priv reverb: HouseholderFdnReverb
+    priv delay: PingPongDelay
+    priv mono_low: MonoBassCrossover
+    priv glue: GlueCompressor
+
+    priv events: Vec<ScheduledEvent>
+    priv ev_cursor: u64
+    /// Frame the next contiguous `render_block` starts at; any other start is a seek.
+    priv next_frame: u64
+}
+
+pub fn Studio.new(pump_db: f32, bpm: f64) -> Studio {
+    let beat_ms = (60000.0 / (if bpm > 1.0 { bpm } else { 125.0 })).to_f32()
+    // Dotted-8th stereo ping-pong delay (`0.75 * beat_ms`, e.g. 360 ms at 125 BPM).
+    Studio {
+        drums: HybridDrumRack.new()
+        drum_shaper: TransientShaper.new()
+        drum_sat: TapeSaturator.new()
+        drum_punch: 0.70
+        drum_tight: 0.78
+        drum_grit: 0.16
+        drum_warm: 0.35
+        drum_target: [0.70, 0.78, 0.16, 0.35]
+
+        sub: WarmSubOsc.new()
+        sub_ladder: LadderFilter.new(260.0, 0.24, 1.35)
+        sub_sat: TapeSaturator.new()
+        sub_warm: 0.68
+        sub_grit: 0.24
+        sub_bright: 0.55
+        sub_gain: 0.50
+
+        fm_voices: Vec.filled(FM_POOL_MAX, FmVoice.new())
+        fm_cursor: 0
+        fm_rev_send: 0.44
+        fm_dly_send: 0.32
+        fm_gain: 0.82
+
+        modal_voices: Vec.filled(MODAL_POOL_MAX, ModalVoice.new())
+        modal_rev_send: 0.22
+
+        reese: ReeseBass.new()
+        reese_gain: 0.72
+        reese_rev_send: 0.10
+        cinema_drum: CinemaDrum.new()
+        braam: BraamHorn.new()
+        autos: AutoLanes.new()
+        send_mul: 1.0
+        glass_mul: 1.0
+        swells: SwellBank.new()
+
+        riser: TensionRiser.new()
+        ducker: SidechainDucker.new(pump_db)
+        pump_db
+        reverb: HouseholderFdnReverb.new(1.35, 14.0, 0.48)
+        delay: PingPongDelay.new(beat_ms * 0.75, 0.30)
+        mono_low: MonoBassCrossover.new(120.0)
+        glue: GlueCompressor.new(-10.5, 4.0, 1.4, 0.68)
+
+        events: []
+        ev_cursor: 0
+        next_frame: 0
+    }
+}
+
+/// Reshapes the shared FDN space: `t60_s` decay, `predelay_ms`, `damp` (HF absorption), `size` (0.5..1.35).
+@budget(max_heap_allocs: 0)
+pub fn Studio.set_space(mut st: Studio, t60_s: f32, predelay_ms: f32, damp: f32, size: f32) {
+    st.reverb.set_params(t60_s, predelay_ms, damp)
+    st.reverb.set_size(size)
+}
+
+/// Sets the mono-bass crossover frequency (side content below it is removed with 48 dB/oct).
+pub fn Studio.set_mono_below(mut st: Studio, hz: f32) {
+    st.mono_low = MonoBassCrossover.new(hz)
+}
+
+/// Resets voice states and rewinds the pre-sorted event cursor so a warm `Studio` bounces again with 0 allocs.
+@budget(max_heap_allocs: 0)
+pub fn Studio.rewind(mut st: Studio) {
+    st.ev_cursor = 0
+    st.next_frame = 0
+    for i in 0..DRUM_VOICES_MAX { st.drums.voices[i] = DrumVoice {} }
+    for i in 0..DRUM_MODALS_MAX { st.drums.modals[i] = ModalVoice.new() }
+    for i in 0..16 { st.drums.rr_counter[i] = 0u32 }
+    st.drums.modal_cursor = 0
+    st.drum_shaper.reset()
+    st.drum_sat.reset()
+    st.drum_punch = 0.70
+    st.drum_tight = 0.78
+    st.drum_grit = 0.16
+    st.drum_warm = 0.35
+    st.drum_target = [0.70, 0.78, 0.16, 0.35]
+    st.sub = WarmSubOsc.new()
+    st.sub_ladder = LadderFilter.new(260.0, 0.24, 1.35)
+    st.sub_sat.reset()
+    st.sub_warm = 0.68
+    st.sub_grit = 0.24
+    st.sub_bright = 0.55
+    for i in 0..FM_POOL_MAX { st.fm_voices[i].reset() }
+    st.fm_cursor = 0
+    st.fm_rev_send = 0.44
+    st.fm_dly_send = 0.32
+    for i in 0..MODAL_POOL_MAX { st.modal_voices[i] = ModalVoice.new() }
+    st.modal_rev_send = 0.22
+    st.riser = TensionRiser.new()
+    st.reese = ReeseBass.new()
+    st.reese_rev_send = 0.10
+    st.cinema_drum.reset()
+    st.braam.reset()
+    st.autos.reset()
+    st.send_mul = 1.0
+    st.glass_mul = 1.0
+    st.swells.stop_all()
+    st.ducker.reset(st.pump_db)
+    st.reverb.reset()
+    st.delay.reset()
+    st.mono_low.reset()
+    st.glue.reset()
+}
+
+/// Loads and time-sorts events prior to zero-allocation `render_block` calls.
+pub fn Studio.set_events(mut st: Studio, move evs: Vec<ScheduledEvent>) {
+    let sorted = move evs
+    let n = sorted.len()
+    // Sort by frame; at identical frames, place `EventKind.Automate` first so frame-exact parameter
+    // locks (e.g. `AutoParam.DuckDepth`) take effect before kicks/booms triggered on that frame.
+    for i in 1..n {
+        let cur = sorted[i]
+        let j = i
+        while j > 0 && (sorted[j - 1].frame > cur.frame || (sorted[j - 1].frame == cur.frame && sorted[j - 1].kind != .Automate && cur.kind == .Automate)) {
+            sorted[j] = sorted[j - 1]
+            j -= 1
+        }
+        sorted[j] = cur
+    }
+    // Pre-render every reverse swell now (allocating), so playback inside `render_block` is a read.
+    // The bank keeps its scratch FDN and buffers across `set_events` calls.
+    st.swells.clear()
+    for i in 0..n {
+        if sorted[i].kind == .ReverseSwell {
+            let ev = sorted[i]
+            sorted[i].slot = st.swells.add(SwellSpec {
+                freq_hz: ev.freq_hz
+                len_frames: ev.dur_frames
+                t60_s: ev.t60_s
+                bright: ev.bright
+                breath: ev.breath
+                gain: ev.vel
+                seed: ev.seed
+            })
+        }
+    }
+    st.events = move sorted
+    st.ev_cursor = 0
+    st.next_frame = 0
+}
+
+priv fn csl_test_events() -> Vec<ScheduledEvent> {
+    let evs: Vec<ScheduledEvent> = []
+    evs.push(ScheduledEvent { frame: 0, kind: .Drum, pad_role: .Kick, vel: 0.95, punch: 0.95, tight: 0.30, grit: 0.85, warm: 0.90, seed: 11u64 })
+    evs.push(ScheduledEvent { frame: 128, kind: .Drum, pad_role: .ClosedHat, vel: 0.75, punch: 0.20, tight: 0.90, grit: 0.40, warm: 0.20, seed: 12u64 })
+    evs.push(ScheduledEvent { frame: 0, dur_frames: 1500, kind: .SubBass, freq_hz: 55.0, vel: 0.9, warm: 0.9, grit: 0.8, bright: 0.9 })
+    evs.push(ScheduledEvent { frame: 32, kind: .FmPluck, freq_hz: 440.0, vel: 0.85, pan: -0.5, room: 0.7, bright: 0.8, tight: 0.4, warm: 0.6 })
+    evs.push(ScheduledEvent { frame: 192, kind: .FmPluck, freq_hz: 660.0, vel: 0.75, pan: 0.6, room: 0.9, bright: 0.9, tight: 0.5, warm: 0.3 })
+    evs.push(ScheduledEvent { frame: 64, kind: .ModalHit, modal_mat: .Glass, freq_hz: 520.0, vel: 0.8, pan: 0.4, room: 0.8, seed: 13u64 })
+    evs.push(ScheduledEvent { frame: 0, dur_frames: 1800, kind: .Reese, freq_hz: 36.71, vel: 0.85, room: 0.6 })
+    evs.push(ScheduledEvent { frame: 0, dur_frames: 1024, kind: .RiserStart, vel: 0.7, bright: 0.8, seed: 14u64 })
+    evs.push(ScheduledEvent { frame: 256, kind: .CinemaBoom, freq_hz: 49.0, vel: 0.9, decay_ms: 400.0, seed: 15u64 })
+    evs.push(ScheduledEvent { frame: 320, dur_frames: 1024, kind: .Braam, freq_hz: 73.42, vel: 0.7, seed: 16u64 })
+    evs.push(ScheduledEvent { frame: 64, dur_frames: 512, kind: .Automate, auto_param: .ReverbSend, auto_from: 0.2, auto_to: 1.4 })
+    evs.push(ScheduledEvent { frame: 256, dur_frames: 0, kind: .Automate, auto_param: .DuckDepth, auto_from: -12.0, auto_to: -12.0, auto_curve: .Step })
+    evs
+}
+
+test "dsp.console: Studio.rewind matches a fresh Studio bit-for-bit after heavy drive" {
+    let empty_clips: [AudioBuffer; 0] = []
+    let empty_onsets: [u64; 0] = []
+    let warm = Studio.new(-6.0, 128.0)
+    warm.set_mono_below(140.0)
+    warm.set_events(csl_test_events())
+    let scratch: [f32; 2048] = [0.0; 2048]
+    warm.render_block(empty_clips, empty_onsets, 0, 1024, mut scratch)
+    warm.render_block(empty_clips, empty_onsets, 1024, 1024, mut scratch)
+
+    let a0 = std.perf.heap_allocs()
+    warm.rewind()
+    assert std.perf.heap_allocs() - a0 == 0
+
+    let fresh = Studio.new(-6.0, 128.0)
+    fresh.set_mono_below(140.0)
+    fresh.set_events(csl_test_events())
+    let bw: [f32; 2048] = [0.0; 2048]
+    let bf: [f32; 2048] = [0.0; 2048]
+    for b in 0..2 {
+        let start = b * 1024
+        warm.render_block(empty_clips, empty_onsets, start, 1024, mut bw)
+        fresh.render_block(empty_clips, empty_onsets, start, 1024, mut bf)
+        for i in 0..2048 {
+            assert std.f32.to_bits(bw[i]) == std.f32.to_bits(bf[i])
+        }
+    }
+}

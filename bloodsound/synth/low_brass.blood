@@ -1,0 +1,189 @@
+/// Low brass and baritone saxophone H+N+T v4 voicing: `french_horn`, `trombone`, `tuba`, and
+/// `bari_sax`. Delegated from [[h2_supports]], [[h2_profile]], and [[h2_table_of]] in
+/// `horn/voice.blood`, and from the four solo patch builders in `horns.blood`.
+///
+/// All four tables in `pkg/sounds/synth/data/horn_{french_horn,trombone,tuba,bari_sax}.blood` are
+/// generated strictly by `horn_lab fit-v4` from `train`-split, lossless (`lossy == 0`) recordings
+/// with zero raw PCM note samples.
+namespace bloodsound
+
+priv const LB_VOICES: u32 = 6u32
+
+/// Returns true when `model` is one of the 4 low-brass / baritone-sax H+N+T v4 models.
+@inline
+priv fn lb_supports(model: HarmonicModel) -> bool {
+    match model {
+        .FrenchHorn | .Trombone | .Tuba | .BariSax => true
+        .TenorSax | .AltoSax | .AltoSaxLegacy | .Trumpet | .HarmonTrumpet | .Cello | .ConcertFlute | .Piccolo | .Ocarina | .Recorder | .Oboe | .Clarinet | .Bassoon | .Harmonica | .SoloViolin | .Viola | .SoloCello => false
+    }
+}
+
+/// Returns the acoustic/behavioral [[HornV2Profile]] for a low-brass or baritone-sax model.
+priv fn lb_profile(model: HarmonicModel) -> HornV2Profile {
+    match model {
+        .FrenchHorn => HornV2Profile {
+            is_reed: false, is_muted: false,
+            smear: 0.32, phase_rand: 0.48, jitter_rad: 0.0013, jitter_hz: 410.0,
+            psync1: 0.20, psync2: 0.08, brassiness_db: 2.2,
+            subtone_dark_db: 2.5, subtone_air_db: 0.5, break_midi: 0.0,
+            res_trim_db: 0.2, atk_res_trim_db: 0.4,
+            shimmer_db: 0.54, slow_drift_db: 0.66, waver_cents: 3.0, vib_db: 0.046,
+            click: HornClickSpec {
+                hz: [195.0, 585.0, 1220.0, 2650.0],
+                decay_ms: [7.5, 5.2, 3.4, 2.2],
+                amp: [0.0006, 0.0004, 0.00018, 0.00008],
+                noise_db: -56.0, noise_decay_ms: 4.5,
+            },
+        }
+        .Trombone => HornV2Profile {
+            is_reed: false, is_muted: false,
+            smear: 0.26, phase_rand: 0.38, jitter_rad: 0.0015, jitter_hz: 430.0,
+            psync1: 0.40, psync2: 0.15, brassiness_db: 2.4,
+            subtone_dark_db: 2.3, subtone_air_db: 0.8, break_midi: 0.0,
+            res_trim_db: 1.2, atk_res_trim_db: 0.4,
+            shimmer_db: 0.54, slow_drift_db: 0.66, waver_cents: 3.1, vib_db: 0.050,
+            // Slide trombone: no mechanical valve click on attacks or slurs.
+            click: HornClickSpec {
+                hz: [200.0, 500.0, 1000.0, 2000.0],
+                decay_ms: [3.0, 2.5, 2.0, 1.5],
+                amp: [0.0, 0.0, 0.0, 0.0],
+                noise_db: -140.0, noise_decay_ms: 3.0,
+            },
+        }
+        .Tuba => HornV2Profile {
+            is_reed: false, is_muted: false,
+            smear: 0.25, phase_rand: 0.36, jitter_rad: 0.0011, jitter_hz: 310.0,
+            psync1: 0.24, psync2: 0.10, brassiness_db: 2.0,
+            subtone_dark_db: 2.2, subtone_air_db: 0.6, break_midi: 0.0,
+            res_trim_db: 2.2, atk_res_trim_db: 0.4,
+            shimmer_db: 0.56, slow_drift_db: 0.70, waver_cents: 3.0, vib_db: 0.042,
+            // Fitted from Karoryfer War Tuba mono_cnd valve_open/valve_close (train split, CC0 1.0).
+            click: HornClickSpec {
+                hz: [148.4, 585.2, 1164.1, 2645.3],
+                decay_ms: [11.0, 7.5, 5.0, 3.2],
+                amp: [0.0011, 0.0006, 0.00022, 0.00009],
+                noise_db: -52.0, noise_decay_ms: 5.5,
+            },
+        }
+        .BariSax => HornV2Profile {
+            is_reed: true, is_muted: false,
+            smear: 0.18, phase_rand: 0.16, jitter_rad: 0.0, jitter_hz: 1000.0,
+            psync1: 0.34, psync2: 0.13, brassiness_db: 2.0,
+            // Eb baritone sax written C#5/D5 = concert E3/F3 (MIDI 52/53).
+            subtone_dark_db: 3.5, subtone_air_db: 1.2, break_midi: 52.5,
+            res_trim_db: 1.2, atk_res_trim_db: 0.5, sub_f0_cut: true,
+            shimmer_db: 0.60, slow_drift_db: 0.72, waver_cents: 3.2, vib_db: 0.055,
+            // Fitted from MTG Solo Saxophones baritone sax key_click (train split, CC BY 4.0).
+            click: HornClickSpec {
+                hz: [257.4, 727.8, 1340.1, 2834.7],
+                decay_ms: [12.0, 8.2, 5.5, 3.4],
+                amp: [0.0020, 0.0016, 0.0007, 0.0004],
+                noise_db: -46.0, noise_decay_ms: 7.5,
+            },
+        }
+        .TenorSax | .AltoSax | .AltoSaxLegacy | .Trumpet | .HarmonTrumpet | .Cello | .ConcertFlute | .Piccolo | .Ocarina | .Recorder | .Oboe | .Clarinet | .Bassoon | .Harmonica | .SoloViolin | .Viola | .SoloCello => HornV2Profile {}
+    }
+}
+
+/// Applies [[wp_polish_v4]] with the low-brass edge-fix, scoop/sag, and sub-f0 residual defaults.
+priv fn lb_polish_v4(mut t: HornV2Table, move cfg: WpPolishSpec) {
+    cfg.fix_body_edges = true
+    cfg.scoop_lo = -32.0; cfg.sag_lo = -16.0
+    cfg.sub_f0_ratio = 0.75; cfg.hum_min_f0_hz = 160.0; cfg.sub_min_db = -28.0
+    wp_polish_v4(mut t, cfg)
+}
+
+/// Decodes and polishes the fitted H+N+T v4 [[HornV2Table]] for a low-brass or baritone-sax model.
+priv fn lb_table(model: HarmonicModel) -> HornV2Table {
+    match model {
+        .FrenchHorn => {
+            let t = HornV2Table.decode(LBD_FH_ROWS, HornV2Meta { body: LBD_FH_BODY, click: LBD_FH_CLICK, breath: LBD_FH_BREATH })
+            lb_polish_v4(mut t, WpPolishSpec {
+                min_rise_ms: 8.0, max_rise_ms: 220.0, atk_cap_db: -26.0, atk_over_sus_db: 8.0,
+                warm_comp: 0.0, hf_noise_hz: 6000.0, hf_noise_db: -0.6,
+                // Warm fundamental body at 150-200 Hz + gentle 3.4 kHz bell tame for a noble golden horn.
+                eq: EqSpec { hp_hz: 24.0, low_hz: 185.0, low_db: 1.6, mid1_hz: 170.0, mid1_q: 1.3, mid1_db: 2.4, mid2_hz: 3400.0, mid2_q: 0.65, mid2_db: -1.4, high_hz: 9000.0, high_db: 0.0, lp_hz: 18500.0 },
+            })
+            t
+        }
+        .Trombone => {
+            let t = HornV2Table.decode(LBD_TB_ROWS, HornV2Meta { body: LBD_TB_BODY, click: LBD_TB_CLICK, breath: LBD_TB_BREATH })
+            lb_polish_v4(mut t, WpPolishSpec {
+                min_rise_ms: 8.0, max_rise_ms: 180.0, atk_cap_db: -26.0, atk_over_sus_db: 8.0,
+                warm_comp: 0.40, hf_noise_hz: 7000.0, hf_noise_db: 0.2,
+                eq: EqSpec { hp_hz: 22.0, low_hz: 120.0, low_db: 1.0, mid1_hz: 1800.0, mid1_q: 0.70, mid1_db: -1.2, mid2_hz: 4200.0, mid2_q: 0.9, mid2_db: 0.0, high_hz: 9000.0, high_db: 0.4, lp_hz: 18500.0 },
+            })
+            t
+        }
+        .Tuba => {
+            let t = HornV2Table.decode(LBD_TU_ROWS, HornV2Meta { body: LBD_TU_BODY, click: LBD_TU_CLICK, breath: LBD_TU_BREATH })
+            lb_polish_v4(mut t, WpPolishSpec {
+                min_rise_ms: 8.0, max_rise_ms: 180.0, atk_cap_db: -26.0, atk_over_sus_db: 8.0,
+                warm_comp: 0.0, hf_noise_hz: 5500.0, hf_noise_db: 1.0,
+                eq: EqSpec { hp_hz: 18.0, low_hz: 125.0, low_db: 1.4, mid1_hz: 380.0, mid1_q: 0.9, mid1_db: -0.2, mid2_hz: 1350.0, mid2_q: 0.75, mid2_db: -0.6, high_hz: 7500.0, high_db: 0.0, lp_hz: 18000.0 },
+            })
+            t
+        }
+        .BariSax => {
+            let t = HornV2Table.decode(LBD_BS_ROWS, HornV2Meta { body: LBD_BS_BODY, click: LBD_BS_CLICK, breath: LBD_BS_BREATH })
+            lb_polish_v4(mut t, WpPolishSpec {
+                min_rise_ms: 8.0, max_rise_ms: 120.0, atk_cap_db: -22.0, atk_over_sus_db: 9.0,
+                warm_comp: 0.0, hf_noise_hz: 5500.0, hf_noise_db: 0.0,
+                eq: EqSpec { hp_hz: 28.0, low_hz: 200.0, low_db: 1.0, mid1_hz: 720.0, mid1_q: 0.9, mid1_db: -0.6, mid2_hz: 5200.0, mid2_q: 0.8, mid2_db: 1.0, high_hz: 9000.0, high_db: 0.0, lp_hz: 18500.0 },
+            })
+            t
+        }
+        .TenorSax | .AltoSax | .AltoSaxLegacy | .Trumpet | .HarmonTrumpet | .Cello | .ConcertFlute | .Piccolo | .Ocarina | .Recorder | .Oboe | .Clarinet | .Bassoon | .Harmonica | .SoloViolin | .Viola | .SoloCello => HornV2Table {}
+    }
+}
+
+/// Transparent slow-attack safety leveler + natural room (`dry: true` strips `.Room`).
+/// Uses a 28 Hz sidechain HPF so low-brass and baritone-sax fundamentals stay evenly controlled.
+priv fn lb_solo(name: str, key: str, spec: HarmonicSpec, room: RoomSpec, wet: f32, gain_db: f32) -> Patch {
+    wp_solo_patch(name, key, spec, room, wet, gain_db, 28.0, LB_VOICES)
+}
+
+/// Solo F horn patch (H+N+T v4) with a slightly rounded 24 ms brass attack trajectory.
+priv fn lb_french_horn() -> Patch {
+    let spec = HarmonicSpec {
+        model: .FrenchHorn, glide_ms: 28u8, vib_delay_ms: 600u16, attack_ms: 24.0, release_ms: 86.0,
+        accent_db: 0.0, tongue: 0.15, breath_db: 0.0, loud_db: 28.0, bright_db: 14.5, tilt_db: 0.0,
+        scoop_cents: -16.0, vib_cents: 2.5, vib_hz: 4.9, drift: 0.60, bloom_db: 0.45,
+    }
+    // A horn bell points behind the player, so the room carries much of its warmth.
+    lb_solo("French Horn", "sounds.showroom.french_horn", spec,
+        RoomSpec { t60_s: 1.45, predelay_ms: 14.0, damp: 0.54, size: 1.05, width: 1.0, hp_hz: 55.0 }, 0.32, -2.5)
+}
+
+/// Solo tenor trombone patch (H+N+T v4) with smooth slide-friendly glide and no valve click.
+priv fn lb_trombone() -> Patch {
+    let spec = HarmonicSpec {
+        model: .Trombone, glide_ms: 42u8, vib_delay_ms: 460u16, attack_ms: 26.0, release_ms: 94.0,
+        accent_db: 0.0, tongue: 0.21, breath_db: 0.0, loud_db: 28.0, bright_db: 14.5, tilt_db: -0.3,
+        scoop_cents: -20.0, vib_cents: 7.5, vib_hz: 5.0, drift: 0.58, bloom_db: 0.5,
+    }
+    lb_solo("Trombone", "sounds.showroom.trombone", spec,
+        RoomSpec { t60_s: 0.90, predelay_ms: 9.0, damp: 0.50, size: 0.78, width: 1.0, hp_hz: 65.0 }, 0.22, -2.0)
+}
+
+/// Solo bass tuba patch (H+N+T v4) down to pedal C1/E1.
+priv fn lb_tuba() -> Patch {
+    let spec = HarmonicSpec {
+        model: .Tuba, glide_ms: 34u8, vib_delay_ms: 600u16, attack_ms: 25.0, release_ms: 106.0,
+        accent_db: 0.0, tongue: 0.20, breath_db: 0.0, loud_db: 28.0, bright_db: 14.5, tilt_db: 0.0,
+        scoop_cents: -16.0, vib_cents: 2.0, vib_hz: 4.7, drift: 0.64, bloom_db: 0.4,
+    }
+    lb_solo("Tuba", "sounds.showroom.tuba", spec,
+        RoomSpec { t60_s: 0.95, predelay_ms: 10.0, damp: 0.56, size: 0.88, width: 1.0, hp_hz: 40.0 }, 0.20, -2.0)
+}
+
+/// Solo Eb baritone saxophone patch (H+N+T v4).
+priv fn lb_bari_sax() -> Patch {
+    let spec = HarmonicSpec {
+        model: .BariSax, glide_ms: 20u8, vib_delay_ms: 460u16, attack_ms: 28.0, release_ms: 80.0,
+        accent_db: 0.0, tongue: 0.26, breath_db: 0.0, loud_db: 26.0, bright_db: 15.0, tilt_db: 0.0,
+        scoop_cents: -22.0, vib_cents: 8.5, vib_hz: 4.9, drift: 0.60, bloom_db: 0.0,
+    }
+    lb_solo("Baritone Sax", "sounds.showroom.bari_sax", spec,
+        RoomSpec { t60_s: 0.62, predelay_ms: 6.5, damp: 0.52, size: 0.58, width: 0.96, hp_hz: 55.0 }, 0.20, -3.5)
+}

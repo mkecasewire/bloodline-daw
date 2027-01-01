@@ -62,6 +62,10 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
 
 ## Make beats, chords and melodies
 
+- **Play a beat with brushes, sticks or electronic drums.** Choose **Nine drum kits** and change **Style** to hear
+  the same notes with different players. See [Drums](drums.md).
+- **Make music from speech.** Give a spoken clip a drummer or a band. Listen first, then edit the notes.
+  [Music from speech…](app) See [Ideas](ideas.md).
 - **Let the drummer play in five, six, seven or twelve.** In 5/4, 6/8, 7/8 and 12/8 its styles have beats and fills of their own, and it
   changes along with the [time signature](words.md#time-signature). **Drum steps** has as many steps as the bar, marks groups such as 3+2+2 and lists the styles that fit first.
   [Drummer…](app) Read more in [Ideas, drummer and drum steps](ideas.md).
@@ -483,6 +487,7 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
   keep sounds](sounds.md).
 - **Add sung voices without words.** Open **Sounds** for forty single notes and twenty phrases that follow the tempo
   and the key. See [Find and keep sounds](sounds.md).
+- **Make a beat out of typing.** Open **Everyday noises** in [Sounds](sounds.md) for key presses, typing loops, switches and whooshes.
 - **Put a place behind your song.** Open **Places** in the list of built-in sounds for rain, waves, birds, a train or
   a murmuring crowd, forty in all. See [Find and keep sounds](sounds.md).
 - **Play the synths on your desk.** A track can send its notes, bends and knob moves to a synthesizer or drum machine
@@ -730,6 +735,10 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
 
 ## Add effects
 
+- **Warm the mix with Tape machine.** Start with **Open mix**, then raise **Drive** to soften loud hits. See [Each effect in detail](each-effect.md).
+- **Put a track in a real room.** Choose a radio studio, council chamber or one of two churches in
+  the **Response** list of **Room**. See [Each effect in detail](each-effect.md).
+
 - **Make a voice break up like a phone call.** Try **Bad line** for missing syllables, two-way radio
   chatter or the watery sound of a tiny audio file. See [Mixing](mixing.md).
 
@@ -849,8 +858,10 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
   step has a level and can move the cutoff, the side, the pitch or an echo. See [Each effect in
   detail](each-effect.md).
 - **Climb without an end.** The new effect **Endless** lets a sound, a filter or a phaser rise or fall for as long as you
-  like, in time with the song or by hand. Find it under **Split, buses and more** in **Effects**. See [Each effect in
+  like, in time with the song or by hand. Find it under **Movement** in **Effects**. See [Each effect in
   detail](each-effect.md).
+- **Try a studio microphone.** Under **Colour**, choose **Microphone** to change the colour of a voice or instrument.
+  Move closer for more bass. See [Each effect in detail](each-effect.md).
 - **Turn one voice into a crowd.** The new effect **Crowd** makes a choir, a gang that shouts or a whole stadium of one
   voice, clap or stamp. Find it under **Split, buses and more** in **Effects**. See [Each effect in
   detail](each-effect.md).
@@ -1199,9 +1210,13 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
 
 ## Keep your songs safe
 
-- **Install Bloodline as a program.** It works without the internet and includes the companion for plugins.
-  Download it from the [release page](https://github.com/mkecasewire/bloodline-daw/releases/tag/app). See [Bloodline
-  on Windows](windows.md).
+- **Update the Linux program safely on a full disk.** If there is too little room for the new version, the old
+  one stays and Bloodline says how much to free. See [Bloodline on Linux](linux.md).
+- **Click a notice away only once in the Linux program.** If sound, MIDI or fast graphics are missing, Bloodline says so
+  once, and again only after they had worked. **Preferences › Files** still names them.
+- **Install Bloodline as a program on Windows, a Mac or Linux.** It works without the internet and includes the companion
+  for plugins. Download it from the [release page](https://github.com/mkecasewire/bloodline-daw/releases/tag/app). The Linux
+  program is an early version. See [Bloodline on Windows](windows.md), [on a Mac](mac.md) or [on Linux](linux.md).
 - **Take songs from a browser to the installed program.** Open a backup from Downloads, check its parts and
   choose what to bring back. See [Saving and backups](storage.md).
 - **Find your songs in Documents.** The installed program keeps copies in the Bloodline folder. Choose **Show in folder**

@@ -1,0 +1,48 @@
+blood-sound 0.1.0
+Copyright (c) 2026 Anomaly, MIT licence, see LICENSE in this folder
+https://github.com/anomalyco/blood-sound, commit 003677f
+
+core/, dsp/, phys/, synth/ and voice/ are copies of the folders of the same names in its pkg/sounds/. Only the namespace is changed, from
+`sounds` to `bloodsound`, because Bloodline has a package `sounds` already:
+
+  for d in core dsp phys synth voice; do cp -r <blood-sound>/pkg/sounds/$d bloodsound/; done
+  grep -rl '^namespace sounds$' bloodsound | xargs sed -i 's/^namespace sounds$/namespace bloodsound/'
+
+Whoever changes one of these files for Bloodline names the file and the change here, so that a newer version can be taken later.
+
+For per-note tuning and touch, Bloodline changes:
+- phys/piano/voice.blood and phys/piano/jazz_voice.blood keep a playback position for each strike.
+- phys/piano/engine.blood and phys/piano/jazz_engine.blood change the speed of each string before mixing.
+- phys/electric/core.blood changes the speed of each tine or reed.
+- synth/organ.blood lets an expressive upper-manual key turn its own wheels.
+
+The tables in the data/ folders were fitted to recordings of others, some under CC BY 3.0 or 4.0, and dsp/data/ holds four measured
+rooms under those licences. THIRD-PARTY-NOTICES.md names them. It has to go along wherever these tables go: with the code, the site and
+every download.
+
+player.blood, bloodsound.blood, ask.blood, prepare.blood, voices.blood and the tests beside them were written for Bloodline.
+
+Bloodline changes in the copied files:
+- synth/poly.blood allows a patch to set the gap between notes that still counts as a slur.
+- synth/engine.blood sets that gap to zero for woodwinds, so a rest gives a new attack.
+- synth/resample.blood lets the player pull a full model quantum to keep note timing consistent across output rates,
+  and prepares its own part apart from the wrapped player.
+- synth/drum/hit.blood keeps the state of the noise filters between preparation steps and reuses it at the same rate.
+- synth/struck_table.blood works out the spacing of the knots once per pitch instead of once per partial.
+- phys/piano/engine.blood, phys/piano/jazz_engine.blood and phys/electric/core.blood separate construction from voicing the keys in groups.
+- synth/chamber_strings.blood prepares the chairs of the ensemble one at a time.
+- synth/horn/dsp.blood, synth/reeds/reeds_organ.blood, phys/piano/jazz_voice.blood, phys/piano/voice.blood and
+  phys/sympathetic.blood use separate SIMD multiplies and adds in the audio loops for WebAssembly.
+- synth/poly.blood measures peaks for stealing and protects notes already fading during a burst.
+- phys/piano/jazz_engine.blood and phys/piano/engine.blood limit the pool to 12 and 16 voices respectively.
+
+synth/drum/kit.blood: scale the round-robin pitch, decay, tone and hand differences for the Variation setting in drums.blood.
+dsp/tape.blood: Bloodline adds an option to keep the transport at a whole-frame centre delay even without
+wow or flutter, a blend before the moving head, and a gain for fading the hiss as the input falls silent.
+synth/drum/kit.blood: a hit may ring up to eight times as long, not three, for the Ring setting. Each hit, and each strike of a shared
+cymbal, notes whether a hand or the song plays it, and the kit holds the bend of both for turn_voices in drums.blood.
+synth/drum/hit.blood, synth/drum/voices.blood: each mode keeps the angle and radius of its pole; hv_pole, hv_turn and dv_turn bend a
+sounding hit with them, and its oscillators follow the same factor. A voice notes that it was ended early.
+synth/drum/cymbal_table.blood, synth/drum/cymbal_plate.blood: a shared cymbal has a bend, a measure of its loudness and a fade of 5 ms
+that ends it or that a new strike turns back. In synth/drum/kit.blood and synth/drum/cymbal_table.blood, each shared
+plate also remembers the Hats or Cymbals tuning of the last strike to apply alongside the wheel.

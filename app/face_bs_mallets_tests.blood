@@ -1,0 +1,26 @@
+namespace app;
+
+test "bs_mallets offers every setting, plays the chosen octave and turns a knob" {
+    let r = instrument_rig(catalog.BS_MALLETS)
+    let (w, h) = BS_MALLETS_FACE
+    r.m.face.device = edited(r)
+    r.m.face.front = true
+    r.m.w = w
+    r.m.h = h
+    r.s = face_surface(w.to_f32(), h.to_f32(), false)
+    r.redraw()
+    for item in catalog.BS_MALLETS_LIST { assert !r.controls(item.name).is_empty() }
+    for k in 1..catalog.BS_CONTROLS + catalog.BS_MALLETS_CONTROLS.len().to_u32() {
+        let .Some(p) = catalog.param(catalog.BS_MALLETS, k) else { assert false; return }
+        assert !r.controls(p.name).is_empty()
+    }
+    let (x, y, width, _) = r.controls("Brightness")[0]
+    let before = turned_to(r, catalog.BS_CONTROLS)
+    r.drag(0, (x + width / 2.0, y + 40.0), (x + width / 2.0, y + 5.0))
+    assert turned_to(r, catalog.BS_CONTROLS) != before
+    assert mallet_bar(0, 50.0, 185.0) == 72
+    r.press_button("Timpani")
+    let which = turned_to(r, catalog.BS_INSTRUMENT).to_u64()
+    assert which == 9 && mallet_bar(which, 50.0, 185.0) == 36
+    assert mallet_bar(which, 880.0, 185.0) == 0
+}

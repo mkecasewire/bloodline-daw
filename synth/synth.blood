@@ -70,7 +70,7 @@ pub const BASSGUITAR: u32 = catalog.BASSGUITAR
 /// Boxes and cables, 8 voices.
 pub const PATCHWORK: u32 = catalog.PATCHWORK
 /// Every kind of instrument.
-pub const KINDS: [u32; 39] = catalog.INSTRUMENTS
+pub const KINDS: [u32; 47] = catalog.INSTRUMENTS
 
 /// Those that work out tables when they are made, which takes longer than a block of sound.
 pub const SLOW_KINDS: [u32; 5] = [SAMPLER, GRANULAR, SAMPLED, ADDITIVE, PHASEBEND]
@@ -141,6 +141,7 @@ pub struct Instrument {
     priv strummed: Vec<Strummed>
     /// The synths of Synthin, one kind each.
     priv synthins: Vec<synthin.Instrument>
+    priv families: Vec<Family>
     /// Frames of the current tick that have been rendered.
     priv at: u64 = 0
     priv lead: Lead = Lead {}
@@ -157,6 +158,33 @@ pub struct Instrument {
 /// An instrument of a kind with its default parameters, or `.None` for an unknown kind or a rate
 /// outside 8000..=192000.
 pub fn Instrument.new(kind: u32, rate: f32) -> Option<Instrument> {
+    make_instrument(kind, rate, false)
+}
+
+/// In a plan the chosen blood-sound player comes separately, after the tables are ready.
+pub fn Instrument.for_plan(kind: u32, rate: f32) -> Option<Instrument> {
+    make_instrument(kind, rate, true)
+}
+
+/// The installed blood-sound choice, if any.
+pub fn Instrument.family_choice(i: Instrument) -> Option<u64> {
+    for f in i.families { if !f.missing() { return .Some(f.choice) } }
+    .None
+}
+
+/// Swap in the prepared voices without allocating or disposing of the old ones in a render.
+pub fn Instrument.install_family(mut i: Instrument, mut next: FamilyWait) -> bool {
+    if next.player.missing() { return false }
+    for f in mut i.families {
+        std.mem.swap(mut f, mut next.player)
+        // The new player does not know that the pedal is down. The wheels reach it with the next frames.
+        let _ = f.pedal(i.pressed_pedal)
+        return true
+    }
+    false
+}
+
+priv fn make_instrument(kind: u32, rate: f32, for_plan: bool) -> Option<Instrument> {
     if !(rate >= 8000.0 && rate <= 192_000.0) { return .None }
     let hz = rate.to_f64()
     let values = Values.new(kind, hz / TICK.to_f64())
@@ -194,8 +222,12 @@ pub fn Instrument.new(kind: u32, rate: f32) -> Option<Instrument> {
     let sixes: Vec<drip.Six> = []
     let strummed: Vec<Strummed> = []
     let synthins: Vec<synthin.Instrument> = []
+    let families: Vec<Family> = []
     let voices: u64 = 0
-    if kind == SYNTH {
+    if for_plan && catalog.bloodsound_count(kind) > 0 {
+        // Reserve the slot now so installing a prepared player never allocates in render.
+        families.push(Family {})
+    } else if kind == SYNTH {
         let cutoff = smoothed(kind, SYNTH_CUTOFF, values.target(SYNTH_CUTOFF))
         values.all[SYNTH_CUTOFF.to_u64()] = Smooth { now: cutoff, target: cutoff }
         analogs.push(Analog.new(hz, values))
@@ -300,12 +332,15 @@ pub fn Instrument.new(kind: u32, rate: f32) -> Option<Instrument> {
     } else if catalog.is_synthin(kind) {
         let .Some(s) = synthin.Instrument.new(kind, rate) else { return .None }
         synthins.push(move s)
+    } else if catalog.bloodsound_count(kind) > 0 || kind == catalog.BS_DRUMS {
+        let .Some(f) = Family.new(kind, rate) else { return .None }
+        families.push(move f)
     } else if kind == STRUMMED {
         strummed.push(Strummed.new(hz))
     } else {
         return .None
     }
-    let own = kind == ORGAN || kind == PIANO || kind == STRINGS || kind == GRANULAR || kind == STRUCK || kind == BASSGUITAR || kind == BLOODSYNTH || kind == DRIP || kind == SIX || kind == STRUMMED || catalog.is_synthin(kind)
+    let own = kind == ORGAN || kind == PIANO || kind == STRINGS || kind == GRANULAR || kind == STRUCK || kind == BASSGUITAR || kind == BLOODSYNTH || kind == DRIP || kind == SIX || kind == STRUMMED || catalog.is_synthin(kind) || catalog.bloodsound_count(kind) > 0 || kind == catalog.BS_DRUMS
     .Some(Instrument {
         kind
         rate
@@ -345,6 +380,7 @@ pub fn Instrument.new(kind: u32, rate: f32) -> Option<Instrument> {
         sixes: move sixes
         strummed: move strummed
         synthins: move synthins
+        families: move families
         acoustic: move acoustic
     })
 }
@@ -381,6 +417,11 @@ pub fn Instrument.set(mut i: Instrument, param: u32, value: f64) -> bool {
     for b in mut i.sixes { return b.set(param, value) }
     for s in mut i.strummed { return s.set(param, value) }
     for b in mut i.synthins { return b.set(param, value) }
+    for f in mut i.families {
+        let ok = f.ask(bloodsound.ASK_SET, param.to_f64(), value, 0.0)
+        if ok && param == catalog.BS_INSTRUMENT { f.choice = value.to_u64() }
+        return ok
+    }
     let .Some(p) = synth.param(i.kind, param) else { return false }
     if !p.accepts(value) { return false }
     i.values.move_to(param, smoothed(i.kind, param, value))
@@ -406,8 +447,17 @@ pub fn Instrument.follow(mut i: Instrument, bpm: f64, playing: bool, beat: f64) 
     for s in mut i.strummed { s.follow(bpm, playing, beat) }
 }
 
+/// Whether it is silent because its sounds are not loaded. Making it again after that gives a whole one.
+pub fn Instrument.missing(i: Instrument) -> bool { i.families.any({ f => f.missing() }) }
+
+/// Frees what it has outside itself. Call it before dropping an instrument.
+pub fn Instrument.let_go(mut i: Instrument) { for f in mut i.families { f.let_go() } }
+
 /// Lets so many frames of the song go by while nothing sounds, so that a pattern begins on its beat.
-pub fn Instrument.pass(mut i: Instrument, frames: u64) { for s in mut i.strummed { s.pass(frames) } }
+pub fn Instrument.pass(mut i: Instrument, frames: u64) {
+    for s in mut i.strummed { s.pass(frames) }
+    for f in mut i.families { let _ = f.ask(bloodsound.ASK_PASS, frames.to_f64(), 0.0, 0.0) }
+}
 
 /// Tells an instrument that strums the chord of the song from the next frame on, as `param` 4 of the main track has it in the plan; 0 for none.
 pub fn Instrument.song_chord(mut i: Instrument, word: u64) { for s in mut i.strummed { s.song_chord(word) } }
@@ -441,6 +491,7 @@ pub fn Instrument.wheels(mut i: Instrument, bend: f64, modulation: f64, pressure
 pub fn Instrument.pedal(mut i: Instrument, value: f64) -> bool {
     if !(value >= 0.0 && value <= 1.0) { return false }
     i.pressed_pedal = value
+    for f in mut i.families { let _ = f.pedal(value) }
     for s in mut i.strummed { s.pedal = value > 0.0 }
     for s in mut i.sampled { s.step_on(value, i.values.ticks) }
     if !i.pianofortes.is_empty() && !i.active() { i.settle() }
@@ -453,6 +504,7 @@ pub fn Instrument.pedal(mut i: Instrument, value: f64) -> bool {
 /// Lifts the pedal without a sound, when nobody plays any more.
 pub fn Instrument.lift_pedal(mut i: Instrument) {
     i.pressed_pedal = 0.0
+    for f in mut i.families { let _ = f.pedal(0.0) }
     for s in mut i.strummed { s.pedal = false }
     for s in mut i.sampled { s.step_on(0.0, i.values.ticks); s.listen(mut i.values, false) }
     for e in mut i.electrics { e.foot = 0.0 }
@@ -587,6 +639,7 @@ priv fn Instrument.press_own(mut i: Instrument, pitch: u32, place: f64, velocity
     for b in mut i.sixes { return b.press(pitch, place, velocity, live) }
     for s in mut i.strummed { s.press(pitch, velocity, live, i.luck); return true }
     for b in mut i.synthins { return b.press(pitch, place, velocity, live) }
+    for f in mut i.families { return f.ask(if live { bloodsound.ASK_PRESS_LIVE } else { bloodsound.ASK_PRESS }, pitch.to_f64(), place, velocity) }
     for g in mut i.grains_inst {
         if velocity == 0.0 {
             g.note_off(pitch)
@@ -640,6 +693,7 @@ pub fn Instrument.hold_as(mut i: Instrument, pitch: u32, live: bool) {
     for b in mut i.sixes { b.hold_as(pitch, live) }
     for s in mut i.strummed { s.hold_as(pitch, live) }
     for b in mut i.synthins { b.hold_as(pitch, live) }
+    for f in mut i.families { let _ = f.ask(bloodsound.ASK_HOLD_AS, pitch.to_f64(), if live { 1.0 } else { 0.0 }, 0.0) }
     for g in mut i.grains_inst { g.hold_as(pitch, live) }
     for s in mut i.sampled { s.hold_as(pitch, live) }
     for b in mut i.basses { b.hold_as(pitch, live) }
@@ -657,6 +711,7 @@ pub fn Instrument.note_off(mut i: Instrument, pitch: u32) {
     for b in mut i.sixes { b.note_off(pitch); return }
     for s in mut i.strummed { s.note_off(pitch); return }
     for b in mut i.synthins { b.note_off(pitch); return }
+    for f in mut i.families { let _ = f.ask(bloodsound.ASK_NOTE_OFF, pitch.to_f64(), 0.0, 0.0); return }
     for g in mut i.grains_inst { g.note_off(pitch); return }
     for s in mut i.sampled { s.lift(pitch, mut i.values) }
     if i.kind == KICK { kick_let_go(mut i.notes, pitch, i.values.target(catalog.KICK_STOP) == 1.0); return }
@@ -688,6 +743,7 @@ pub fn Instrument.release_all(mut i: Instrument) {
     for b in mut i.sixes { b.release_all(); return }
     for s in mut i.strummed { s.release_all(); return }
     for b in mut i.synthins { b.release_all(); return }
+    for f in mut i.families { let _ = f.ask(bloodsound.ASK_RELEASE_ALL, 0.0, 0.0, 0.0); return }
     for g in mut i.grains_inst { g.release_all(); return }
     for s in mut i.sampled { s.release_all(mut i.values) }
     if catalog.is_drums(i.kind) || i.kind == SAMPLER || i.kind == KICK {
@@ -706,6 +762,7 @@ pub fn Instrument.silence(mut i: Instrument) {
     for b in mut i.sixes { b.silence(); return }
     for s in mut i.strummed { s.silence(); return }
     for b in mut i.synthins { b.silence(); return }
+    for f in mut i.families { let _ = f.ask(bloodsound.ASK_SILENCE, 0.0, 0.0, 0.0); return }
     for g in mut i.grains_inst { g.silence(); return }
     for s in mut i.sampled { s.silence() }
     for a in mut i.acoustic { a.going = true }
@@ -719,7 +776,7 @@ pub fn Instrument.silence(mut i: Instrument) {
 pub fn Instrument.active(i: Instrument) -> bool {
     i.notes.active() || i.analogs.any({ a => a.tail > 0 }) || i.basses.any({ b => b.tail > 0 }) || i.vectors.any({ q => q.tail > 0 }) || i.pianofortes.any({ p => p.tail > 0 }) || i.sections.any({ s => s.tail > 0 }) || i.acoustic.any({ a => a.tail > 0 }) || i.keys.any({ k => k.active() }) ||
         i.strings_inst.any({ s => s.active() }) || i.grains_inst.any({ g => g.active() }) ||
-        i.struck_inst.any({ s => s.active() }) || i.bass_guitars.any({ b => b.active() }) || i.bloodsynths.any({ b => b.active() }) || i.drips.any({ d => d.active() }) || i.sixes.any({ s => s.active() }) || i.synthins.any({ s => s.active() }) || i.strummed.any({ s => s.active() }) || i.sampled.any({ s => s.active() })
+        i.struck_inst.any({ s => s.active() }) || i.bass_guitars.any({ b => b.active() }) || i.bloodsynths.any({ b => b.active() }) || i.drips.any({ d => d.active() }) || i.sixes.any({ s => s.active() }) || i.synthins.any({ s => s.active() }) || i.families.any({ f => f.sounding }) || i.strummed.any({ s => s.active() }) || i.sampled.any({ s => s.active() })
 }
 
 /// While nothing sounds, parameters arrive at once and the next note starts a new tick.
@@ -792,6 +849,10 @@ priv fn Instrument.render_own(mut i: Instrument, mut left: [f32], mut right: [f3
             i.follow_fingers()
         }
         let (live, written) = (i.values.wheels, i.values.written)
+        for f in mut i.families {
+            let _ = f.wheels(true, live.offset, live.modulation, live.pressure)
+            let _ = f.wheels(false, written.offset, written.modulation, written.pressure)
+        }
         let moving = live.moving() || written.moving() || i.fingers.left > 0
         let end = if moving { std.num.min(left.len(), done + TICK - i.at) } else { left.len() }
         for k in mut i.keys {
@@ -831,6 +892,7 @@ priv fn Instrument.render_own(mut i: Instrument, mut left: [f32], mut right: [f3
             b.tune_written(written.offset)
             let _ = b.render(mut left[done..end], mut right[done..end])
         }
+        for f in mut i.families { f.add(mut left[done..end], mut right[done..end]) }
         for s in mut i.synthins {
             // They have a vibrato of their own.
             s.tune(true, live.bent())
@@ -1025,6 +1087,7 @@ pub fn Instrument.voices(i: Instrument) -> u64 {
     for b in i.sixes { return b.voices() }
     for s in i.strummed { return s.voices() }
     for b in i.synthins { return b.voices() }
+    for b in i.families { return b.voices() }
     for g in i.grains_inst { return g.voices() }
     let count: u64 = 0
     for n in i.notes.slots { if n.used && !n.fading { count += 1 } }
@@ -1044,6 +1107,7 @@ pub fn Instrument.quietest(i: Instrument) -> Option<(u64, f64)> {
     for b in i.sixes { return b.quietest() }
     for s in i.strummed { return s.quietest() }
     for b in i.synthins { return b.quietest() }
+    for b in i.families { return b.quietest() }
     for g in i.grains_inst { return g.quietest() }
     let best: Option<(u64, f64)> = .None
     for slot in 0..i.notes.slots.len() {
@@ -1090,6 +1154,7 @@ pub fn Instrument.fade_voice(mut i: Instrument, voice: u64) {
     for b in mut i.sixes { b.fade_voice(voice) }
     for s in mut i.strummed { s.fade_voice(voice) }
     for b in mut i.synthins { b.fade_voice(voice) }
+    for b in mut i.families { b.fade_voice(voice) }
     for g in mut i.grains_inst { g.fade_voice(voice) }
     if voice < i.notes.slots.len() && i.notes.slots[voice].used { i.notes.slots[voice].fade_out() }
 }

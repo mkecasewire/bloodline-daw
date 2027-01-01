@@ -120,7 +120,8 @@ test('a sample added while playing is heard, and what already plays goes on', as
     await bl.until(() => bl.states.at(-1)?.position > 0.2)
     const silent = Math.max(bl.states.at(-1).peaks[4], bl.states.at(-1).peaks[5])
     bl.store.putSample(2, { rate, channels: [bl.noise(rate * 5, 3)] })
-    bl.setPlan(bl.plan([bl.clip(1, 0, 5), bl.clip(2, 0, 5, { track: 1 })], { tracks: 2 }))
+    // Ahead of the playhead: a slow machine needs a while to load it, and then says so.
+    bl.setPlan(bl.plan([bl.clip(1, 0, 5), bl.clip(2, 2, 3, { track: 1 })], { tracks: 2 }))
     await bl.until(() => bl.states.at(-1).peaks[4] > 0.4)
     return { silent, playing: bl.states.at(-1).playing, first: bl.states.at(-1).peaks[2], reports: bl.reports }
   })

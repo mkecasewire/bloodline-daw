@@ -64,6 +64,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `tune/` | Blood package, builds `tune.wasm` | correcting the pitch of one voice, with `stretch/` |
 | `listen/` | Blood package for clip analysis in a worker | key, chords, notes, loops and separated parts |
 | `lab/` | Blood package, builds `lab.wasm` | notes and step grids turned into audio for Ideas and Drum steps |
+| `families/` | Blood package, builds `families.wasm` | the instruments of blood-sound, for songs that use them |
 | `granular/` | pure Blood package | granular cloud instrument |
 | `notefx/` | Blood package, used by the note editor and in front of instruments | arpeggios, chords, echoes and other effects on notes |
 | `ride/` | Blood package, builds `ride.wasm`, also used by the app | the loudness of a voice over time, its phrases, and the level lines that even them out |
@@ -484,6 +485,7 @@ without new project fields or a new plan version.
 | 59 | Deep end | Made for (bass an octave lower, bass at its pitch, kicks), deep tone, fall, note a kick ends on, from, to, only above, listen, mix |
 | 61 | Endless | What moves, direction, one turn in beats, turn time, copies, move by hand, semitones apart, middle, sharpness, mix |
 | 62 | Crowd | People, how well they keep together, men, women or both, metres away, movement, width, low cut, mix |
+| 64 | Tape machine | Speed, drive, saturation, bias, bass bump, crosstalk, wow, flutter, hiss, mix, level |
 | 63 | Throw | Throw, echo time, free time, repeats, room, room decay, duck, mix, by itself, pause, wait, threshold, tone, ping-pong |
 | 42 | Doubler | Copies, delay, spread, detune, width, wander, high cut, mix, low cut, uneven, speed |
 | 53 | Phase fit | Upside down, delay, turn (off, half, full), turn at, sharpness, mix |
@@ -517,6 +519,11 @@ without new project fields or a new plan version.
 | 121 | Drone | Brightness, threat, wander, tones, breath, rumble, sparks, fade in, fade out, width, wheel, velocity, level |
 
 Room uses the shared controls in `catalog/room.blood`. Responses 0 to 2 and 4 to 23 are generated.
+Responses 24 to 27 read measured stereo blocks from `bloodsound/room_blocks.blood` in the audio modules only.
+Native builds decode the original Base64 rows. For `engine.wasm` and `process.wasm`, use `node tools/build.mjs engine`
+and `node tools/build.mjs process`. The build uses `convolve/room_data.mjs` to put those rows in a passive data segment
+and link the block reader. Only the requested 513 bytes enter linear memory at a time. A direct Wasm compile misses this step.
+`convolve/measured.blood` converts each channel from 48 kHz in steps. The app uses only the names and credits in catalog.
 Response 3 uses the single sample slot. With no usable recording the signal passes through.
 A chain containing Room, Drawn echoes or Stop and start allows up to 12.25 seconds of silence before resting, to retain late taps, and one with Throw 14.8 seconds, for its pause and the slowest echo.
 
@@ -649,6 +656,74 @@ gives them to voices, and runs the effects behind them. To add a synth:
 - The lists by kind in `catalog/` and the tables of this file. `is_synthin` covers the credit in the panel, the wheels and MPE.
 
 A synth without a panel of its own has the plain one with all its settings.
+
+### blood-sound
+
+For **Music from speech**, request 475 sends the clip id to `web/speech-music.js`, and 476 cancels.
+The worker loads `speechband.wasm` only on demand. It uses the blood-sound pitch and prosody extractors on
+16 kHz mono, up to 120 seconds. `app_speech_notes` takes six numbers per note (mood, part, seconds from the
+clip start, duration in seconds, MIDI pitch, velocity). The app maps those times through the clip and song
+tempo and uses a session trial for Listen. Neither the worker nor the editor writes to the source recording.
+
+`bloodsound/` holds copies of the engines of blood-sound (`NOTICE` says which, and which licences go along) and what was written for Bloodline:
+`player.blood` plays one of its instruments by name, `bloodsound.blood` makes a family of them one instrument for `synth`.
+
+- **Families.** Seven kinds from 142 on hold 63 instruments, one of which is chosen by the setting `BS_INSTRUMENT`; 149 is for the nine drum kits, a `DrumSet` inside `Family`.
+  `catalog/bloodsound.blood` has the lists, one file for each family has its settings. Their order is saved in songs.
+- **Settings** go from -1 to 1 with 0 for "as it was made", so one setting fits every instrument of a family.
+- **The app never depends on the package `bloodsound`**, only on `catalog`: the tables take megabytes.
+- **Windows.** Each family has its front in `app/face_bs_<family>.blood`. `app/face_bloodsound.blood` has the buttons of the instruments, and `bs_knobs`
+  for all settings that a front has not placed itself. Their pictures in `web/art/` begin with `bs-<family>-`, at most 250 KB for a family.
+- **Steps.** `Family` always asks its player for 64 frames and hands them out, so the sound does not depend on the block size. A note or
+  setting counts from the next step, at most 63 frames later; a note from rest starts at once.
+- **Voices** (`voices.blood`) are notes that sound and are not being damped, read from the player itself and never from the keys alone:
+  strings can be taken by other notes, and bells, harps or a music box ring on after the key.
+- **Building** an instrument takes up to a quarter of a second, and up to 12 MB for a harp. A kept plan alone would still
+  run the whole constructor on the audio thread. Instead, `engine/family_work.blood` holds the plan before even the first
+  dip. `bl_warm_step` advances one job per block. It builds a silent player, runs the noise filters 1,024 frames at a time,
+  voices one piano key or one chair of the chamber strings, and copies prepared voices in small groups. Reset seeds them as in `Stream.open`. At rest, including
+  export and freeze, the same steps finish in `set_plan` before the first frame.
+- **Memory.** Unlike the small tables in `synth.SLOW_KINDS`, the seven families are too large to keep ready all the time.
+  The engine keeps one silent template per choice in the current or waiting plan. Every track has independent voices and
+  controls. An edit that arrives while a choice waits can keep the unfinished work. Activation exchanges the finished
+  voices without allocating. The next plan reclaims the old ones and any templates no longer in use, as for Drip Synth.
+
+#### Loaded when a song uses them
+
+The instruments are in `families.wasm`, built from `families/`, which only songs with one of them load. Measured on Blood 0.0.28:
+
+| | code | gzipped | tables | gzipped |
+|---|---|---|---|---|
+| `engine.wasm` without blood-sound | 3.7 MB | 1.38 MB | 0.4 MB | 0.10 MB |
+| what blood-sound adds | 1.5 MB | 0.52 MB | 3.8 MB | 2.01 MB |
+
+So the tables alone in a file would still add 0.5 MB of code to the engine for everybody. A second build of the whole engine would have
+to take over the recordings, tails and held notes of a song that plays, and would load all code twice. A module of its own beside the
+engine has neither fault, and its 5 MB of memory exist only where it is used. `engine.wasm` is 0.03 MB larger gzipped than without them,
+and `families.wasm` is 2.5 MB.
+
+- **The line between the two** is `synth/family.blood`. In a browser it asks the function `family_ask` of the other module, by numbers
+  only: each module has its own memory, so the sound comes back frame by frame, which costs some millionths of a second a block.
+  Everywhere else `bloodsound` is linked as usual, so the tests of `synth` and `engine` play the real instruments: `std.os.target()`
+  decides, and the compiler leaves out the other side. A new function of a family is one more `ASK_` number in `bloodsound/ask.blood`.
+- **Preparing tracks.** In a browser, the template and the unfinished voices stay in `families.wasm`. The waiting plan
+  holds their handles. Each `ASK_STEP` runs one preparation step there. `ASK_FINISH` turns a finished copy into a player
+  before the plan takes over. The end of the plan or `bl_close` returns cancelled jobs, retired players and unused tables.
+- **The door.** Blood allows a call to another module only in an exported function, and everything between that and an instrument, with
+  all tests, would have to be given the right to it. Instead `openDoor` in `tools/build.mjs` changes one function of the finished
+  `engine.wasm`, `beside` of `synth`: it calls the last place of the function table, which is exported as `families`. `web/families.js`
+  puts `family_ask` there. Before that the place holds what `beside` was, which answers 0. So the engine still has no imports and starts
+  alone. The build stops if the compiler gives `beside` another form.
+- **Giving back.** Dropping a value tells nobody, so `Instrument.let_go` frees what an instrument has in the other module. Call it
+  before an instrument is dropped or replaced.
+- **While it is not there,** `Instrument.missing` is true and the instrument silent. `web/audio.js` looks at the plans it sends. The first
+  with one of the kinds fetches the file, and the worklet compiles it on the side. Then `sender.whole()` sends a whole plan, for which the
+  engine makes the missing instruments. Meanwhile "the instruments" are among the things that a song loads; see [Play waits](#play-waits).
+- **Exports and workers** get `loadEngine(plan)`: the bytes of both modules in one, with the second in a section that browsers skip
+  (`withFamilies`). Whoever makes an engine of these bytes has the instruments. `Engine.plan` throws where they are missing, so that no
+  file is made without them. For an engine that exists already there is `prepareEngine`.
+- **Without a network.** The service worker does not store the file on the first visit but on its first use, and takes it along into the next
+  version (`LATE` in `tools/build.mjs`). The installed programs have the whole site.
 
 ### Effects on notes
 
@@ -4715,7 +4790,8 @@ until another click. A take blocks the switch until its audio is stored.
 
 The build follows the imports of `web/main.js` (`scriptsOf` in `tools/build.mjs`) and announces every script of the first picture in the
 page. A panel, an import or an export that the first picture does not need belongs behind `late` or `tool` from `web/late.js`, which load it with
-the first call. The service worker stores all files on the first visit, so these work offline too. The page holds the hashes of the
+the first call. The service worker stores all files on the first visit, so these work offline too, but for the
+[instruments of blood-sound](#loaded-when-a-song-uses-them). The page holds the hashes of the
 scripts that come later, so it never runs one of a newer version. What needs data of a browser event, such as dropped files, has to
 take it before it waits for a script.
 

@@ -1,0 +1,97 @@
+/// Mallets, hammers and tines on measured strokes ([[StruckSource]]): `vibraphone`, `marimba`, `kalimba` and
+/// `felt_grand`.
+namespace bloodsound
+
+priv fn my_vibraphone() -> Patch {
+    let chain = ChainSpec.new()
+    chain.then(.Comp(CompSpec { thresh_db: -14.0, ratio: 1.8, attack_ms: 8.0, release_ms: 180.0, knee_db: 8.0 }))
+    // Slow motor. The fans turn in opposite phase from left to right.
+    chain.then(.Tremolo(TremoloSpec { hz: 4.4, depth: 0.20, spread: 0.30 }))
+    chain.blend(.Room(RoomSpec { t60_s: 1.2, damp: 0.45 }), 0.18, .DryUnity)
+    Patch {
+        name: "Vibraphone"
+        class_key: "sounds.showroom.vibraphone"
+        // The damper bar stops a released note, the pedal lifts it.
+        exciter: .Struck(StruckSpec { model: .Vibraphone, release_ms: 240.0, loud_db: 26.0, loose_db: 1.0 })
+        resonator: .Row
+        plan: .Keys(16u32)
+        chain
+        gain_db: 2.5
+        lift_hz: 1u32
+    }
+}
+
+priv fn my_marimba() -> Patch {
+    let chain = ChainSpec.new()
+    chain.then(.Comp(CompSpec { thresh_db: -14.0, ratio: 1.8, attack_ms: 6.0, release_ms: 120.0, knee_db: 8.0 }))
+    chain.blend(.Room(RoomSpec { t60_s: 1.0 }), 0.16, .DryUnity)
+    Patch {
+        name: "Rosewood Marimba"
+        class_key: "sounds.showroom.marimba"
+        exciter: .Struck(StruckSpec { model: .Marimba, ring: 1.12, loud_db: 26.0, loose_db: 1.4, noise_db: 2.5, thump_db: -1.0, tilt_db: -0.2, dark_db: 5.0 })
+        resonator: .Row
+        plan: .Keys(14u32)
+        chain
+        gain_db: 2.5
+        // Wooden bars have no damper.
+        undamped_from: 0u8
+        lift_hz: 1u32
+    }
+}
+
+priv fn my_kalimba() -> Patch {
+    let chain = ChainSpec.new()
+    chain.then(.Eq(EqSpec { hp_hz: 70.0, high_hz: 8000.0, high_db: -1.5, lp_hz: 15000.0 }))
+    chain.then(.Comp(CompSpec { thresh_db: -14.0, ratio: 1.8, attack_ms: 6.0, release_ms: 140.0, knee_db: 8.0 }))
+    chain.blend(.Room(RoomSpec { t60_s: 0.9 }), 0.18, .DryUnity)
+    Patch {
+        name: "Thumb Kalimba"
+        class_key: "sounds.showroom.kalimba"
+        exciter: .Struck(StruckSpec { model: .Kalimba, loud_db: 24.0, loose_db: 1.8, dark_db: 7.0 })
+        resonator: .Free
+        plan: .Keys(14u32)
+        chain
+        gain_db: 3.5
+        // A tine rings until the thumb takes it again.
+        undamped_from: 0u8
+        lift_hz: 1u32
+    }
+}
+
+priv fn my_felt_grand() -> Patch {
+    let chain = ChainSpec.new()
+    // The strip of felt between hammers and strings takes the edge off and leaves the wood of the action.
+    chain.then(.Eq(EqSpec { hp_hz: 17.0, low_hz: 180.0, low_db: 1.5, mid1_hz: 420.0, mid1_q: 0.8, mid1_db: -1.0, high_hz: 2600.0, high_db: -3.0, lp_hz: 11000.0 }))
+    chain.then(.Comp(CompSpec { thresh_db: -20.0, ratio: 2.0, attack_ms: 12.0, release_ms: 220.0, knee_db: 10.0 }))
+    chain.blend(.Hall(HallSpec { t60_s: 1.7, damp: 0.50 }), 0.18, .DryUnity)
+    Patch {
+        name: "Composed Felt Grand"
+        class_key: "sounds.showroom.felt_grand"
+        exciter: .Struck(StruckSpec { model: .SoftGrand, release_ms: 260.0, loud_db: 24.0, loose_db: 0.8, noise_db: 8.0, thump_db: 3.0, dark_db: 4.0 })
+        resonator: .Row
+        plan: .Keys(28u32)
+        chain
+        gain_db: 9.0
+        undamped_from: 89u8
+        lift_hz: 1u32
+    }
+}
+
+/// Catalog entries of the mallet instruments in display order.
+pub fn mallet_patch_entries() -> Vec<CatalogEntry> {
+    [
+        CatalogEntry { id: "vibraphone", label: "Vibraphone", family: "Mallets", cell: "Struck", flip_shift: 12, blurb: "Aluminum bars that ring for seconds under a slow motor, damped by the pedal.", is_core: true, is_legacy: false },
+        CatalogEntry { id: "felt_grand", label: "Composed Felt Grand", family: "Keys", cell: "Struck", flip_shift: 0, blurb: "A concert grand played softly through a strip of felt: round, close and slow to fade.", is_core: false, is_legacy: false },
+        CatalogEntry { id: "kalimba", label: "Thumb Kalimba", family: "Mallets", cell: "Struck", flip_shift: 12, blurb: "Steel tines on a wooden box, with the thumbnail's click and the rattle of the neighbors.", is_core: false, is_legacy: false },
+        CatalogEntry { id: "marimba", label: "Rosewood Marimba", family: "Mallets", cell: "Struck", flip_shift: 0, blurb: "Yarn, rubber and cord mallets on rosewood bars, from deep hollow lows to crisp wooden highs.", is_core: false, is_legacy: false },
+    ]
+}
+
+/// The mallet patch `id`, or `.None` for any other instrument.
+pub fn mallet_patch(id: str) -> Option<Patch> {
+    if id == "vibraphone" { return .Some(my_vibraphone()) }
+    if id == "marimba" { return .Some(my_marimba()) }
+    if id == "kalimba" { return .Some(my_kalimba()) }
+    if id == "felt_grand" { return .Some(my_felt_grand()) }
+    .None
+}

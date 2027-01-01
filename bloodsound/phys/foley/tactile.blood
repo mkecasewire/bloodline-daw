@@ -1,0 +1,711 @@
+/// `TactileSynth`: 12-voice, zero-sample, zero-allocation procedural tactile UI & motion-graphics
+/// foley synthesizer implementing `FoleyModel`. Reuses `ModeBank`, `NoiseExciter`, `CytomicSvf`,
+/// `Biquad`, `BodyResonator`, and `DcBlocker` across one unified physical voice.
+namespace bloodsound
+
+/// One unified tactile foley voice (12-mode SIMD `ModeBank` + swept cavity/sub osc +
+/// dual `NoiseExciter` + continuous granular/sweeping dual-SVF noise + 3-biquad tone stack).
+priv struct TcVoice {
+    pub active: bool
+    pub age: u64
+    pub pos: u64
+    pub max_frames: u64
+    pub arch: TcArch
+    pub mat: TcMat
+    pub rng: u64
+    // Scheduled micro-strikes (up to 10 for ratchet trains, 1..3 for clicks/shutter/lock).
+    pub strikes: [TcStrike; 10]
+    pub strike_idx: u8
+    pub strike_cnt: u8
+    // Cached per-cue strike parameters (already scaled by size/vel/dur/subtype).
+    pub m_cfg: TcModalConfig
+    pub e_cfg: TcExcConfig
+    pub s_cfg: TcShapeConfig
+    pub f_scale: f32
+    pub t_scale: f32
+    pub vel_g: f32
+    pub vel_b: f32
+    pub m_t60_ms: f32
+    pub o_t60_ms: f32
+    pub o_f0_hz: f32
+    pub o_f1_hz: f32
+    pub o_sw_mul: f32
+    pub o_env_mul: f32
+    pub o_atk_n: u32
+    pub nb_t60_ms: f32
+    pub na_t60_ms: f32
+    pub pan_from: f32
+    pub pan_to: f32
+    pub body_send: f32
+    // Modal bank & short contact-impulse exciter state.
+    pub bank: ModeBank
+    pub exc_rem: u32
+    pub exc_len: u32
+    pub exc_amp: f32
+    pub exc_noise: f32
+    // Pitch-swept cavity / sub oscillator state.
+    pub o_phase: f32
+    pub o_cur_hz: f32
+    pub o_tgt_hz: f32
+    pub o_env: f32
+    pub o_amp: f32
+    pub o_atk_rem: u32
+    pub o_atk_step: f32
+    // Dual decaying noise exciters (attack BP + body LP).
+    pub n_atk: NoiseExciter
+    pub n_body: NoiseExciter
+    // Continuous friction / sweep noise state (Slide & Sweep archetypes).
+    pub c_active: bool
+    pub c_len: u64
+    pub c_peak: u64
+    pub c_rise_pow: f32
+    pub c_fall_pow: f32
+    pub c_fc_lo_l2: f32
+    pub c_fc_hi_l2: f32
+    pub c_bp_gain: f32
+    pub c_lp_gain: f32
+    pub c_grain_amt: f32
+    pub c_grain_env: f32
+    pub c_p0: f32
+    pub c_p1: f32
+    pub c_p2: f32
+    pub c_svf_bp: CytomicSvf
+    pub c_svf_lp: CytomicSvf
+    // Output tone stack (mono pre-pan; stereo width comes from ModeBank + BodyResonator).
+    pub eq_hp: Biquad
+    pub eq_lp: Biquad
+    pub eq_hs: Biquad
+    pub fade_in: f32
+}
+
+priv fn tc_voice_new(seed: u64) -> TcVoice {
+    TcVoice {
+        active: false, age: 0, pos: 0, max_frames: 0
+        arch: .Strike, mat: .Plastic, rng: seed
+        strikes: [TcStrike {}; 10], strike_idx: 0, strike_cnt: 0
+        m_cfg: TcModalConfig {}, e_cfg: TcExcConfig {}, s_cfg: TcShapeConfig {}
+        f_scale: 1.0, t_scale: 1.0, vel_g: 0.7, vel_b: 0.0
+        m_t60_ms: 20.0, o_t60_ms: 20.0, o_f0_hz: 400.0, o_f1_hz: 200.0
+        o_sw_mul: 0.99, o_env_mul: 0.99, o_atk_n: 8, nb_t60_ms: 30.0, na_t60_ms: 4.0
+        pan_from: 0.0, pan_to: 0.0, body_send: 0.0
+        bank: ModeBank.new(TC_NUM_MODES)
+        exc_rem: 0, exc_len: 1, exc_amp: 0.0, exc_noise: 0.0
+        o_phase: 0.0, o_cur_hz: 200.0, o_tgt_hz: 200.0
+        o_env: 0.0, o_amp: 0.0, o_atk_rem: 0, o_atk_step: 0.0
+        n_atk: NoiseExciter.new(seed ^ 0x1234_5678)
+        n_body: NoiseExciter.new(seed ^ 0x8765_4321)
+        c_active: false, c_len: 0, c_peak: 0
+        c_rise_pow: 1.2, c_fall_pow: 1.2, c_fc_lo_l2: 9.0, c_fc_hi_l2: 13.5
+        c_bp_gain: 0.0, c_lp_gain: 0.0, c_grain_amt: 0.0, c_grain_env: 1.0
+        c_p0: 0.0, c_p1: 0.0, c_p2: 0.0
+        c_svf_bp: CytomicSvf.new(1200.0, 0.8)
+        c_svf_lp: CytomicSvf.new(4000.0, 0.7)
+        eq_hp: Biquad {}, eq_lp: Biquad {}, eq_hs: Biquad {}
+        fade_in: 1.0
+    }
+}
+
+priv fn tc_voice_reset(mut v: TcVoice, seed: u64) {
+    v.active = false; v.age = 0; v.pos = 0; v.max_frames = 0
+    v.strike_idx = 0; v.strike_cnt = 0
+    v.rng = if seed == 0 { 1 } else { seed }
+    v.bank.reset()
+    v.exc_rem = 0; v.exc_amp = 0.0
+    v.o_phase = 0.0; v.o_env = 0.0; v.o_amp = 0.0; v.o_atk_rem = 0
+    v.n_atk.reset(v.rng ^ 0xA5A5_1234)
+    v.n_body.reset(v.rng ^ 0x5A5A_4321)
+    v.c_active = false; v.c_p0 = 0.0; v.c_p1 = 0.0; v.c_p2 = 0.0; v.c_grain_env = 1.0
+    v.c_svf_bp.ic1eq = 0.0; v.c_svf_bp.ic2eq = 0.0
+    v.c_svf_lp.ic1eq = 0.0; v.c_svf_lp.ic2eq = 0.0
+    v.eq_hp.reset(); v.eq_lp.reset(); v.eq_hs.reset()
+}
+
+@inline
+priv fn tc_ms_to_tau_mul(ms: f32) -> f32 {
+    let s = clamp_f32(ms, 0.15, 8000.0) * 0.001
+    fast_exp(-1.0 / (s * SR_F32))
+}
+
+@inline
+priv fn tc_ms_to_t60_mul(ms: f32) -> f32 {
+    let s = clamp_f32(ms, 0.25, 16000.0) * 0.001
+    t60_to_radius(s.to_f64())
+}
+
+@inline
+priv fn tc_pow_unit(x: f32, p: f32) -> f32 {
+    let u = clamp_f32(x, 0.0, 1.0)
+    if u <= 1.0e-6 { return 0.0 }
+    if u >= 0.999999 { return 1.0 }
+    fast_pow_pos(u, clamp_f32(p, 0.15, 6.0))
+}
+
+/// Configures the 12-mode SIMD `ModeBank` for a strike with `pitch_mul` and `bright_mul`.
+priv fn tc_setup_modes(mut v: TcVoice, pitch_mul: f32, bright_mul: f32, amp: f32) {
+    let m = v.m_cfg
+    if m.m_gain <= 0.0005 {
+        v.bank.set_active_modes(0)
+        return
+    }
+    let ratios = tc_mat_ratios(v.mat)
+    let f0 = clamp_f32(fast_exp2(m.m_f0_l2) * v.f_scale * pitch_mul, 24.0, 15000.0)
+    let base_t60_s = clamp_f32(v.m_t60_ms, 0.4, 4000.0) * 0.001
+    let amp_tilt = m.m_amp_tilt + v.vel_b * 0.55 + (bright_mul - 1.0) * 0.6
+    let j_rng = v.rng ^ 0x7711_9933
+    let norm_sq: f32 = 0.0
+    let w_arr: [f32; 12] = [0.0; 12]
+    let hz_arr: [f32; 12] = [0.0; 12]
+    let t_arr: [f32; 12] = [0.0; 12]
+    for k in 0..TC_NUM_MODES {
+        let rk = fast_pow_pos(ratios[k], m.m_spread)
+        let grp = if k == 0 { 1.0 } else if k <= 4 { m.m_r2_mul } else { m.m_r3_mul }
+        let jit = 1.0 + rng_bipolar(mut j_rng) * 0.014
+        let rel = if k == 0 { jit } else { std.num.max(rk * grp * jit, 0.5) }
+        let hz = f0 * rel
+        if hz > 18.0 && hz < 19500.0 {
+            let w = fast_pow_pos(std.num.max(rel, 0.25), amp_tilt)
+            let w_cl = clamp_f32(w, 0.001, 4.0)
+            let tk = base_t60_s * fast_pow_pos(std.num.max(rel, 0.25), m.m_t60_tilt)
+            hz_arr[k] = hz
+            w_arr[k] = w_cl
+            t_arr[k] = clamp_f32(tk, 0.001, 5.0)
+            norm_sq += w_cl * w_cl
+        }
+    }
+    let inv_n = if norm_sq > 1.0e-8 { 1.0 / std.f32.sqrt(norm_sq) } else { 0.0 }
+    let g = m.m_gain * amp * inv_n * 0.48
+    let imp_frac = 1.0 - m.m_noise_exc * 0.72
+    let exc_frac = 0.22 + m.m_noise_exc * 0.95
+    let act_n: u64 = 0
+    for k in 0..TC_NUM_MODES {
+        let hz = hz_arr[k]
+        if hz > 18.0 {
+            act_n = k + 1
+            let wk = w_arr[k] * g
+            // Subtle deterministic stereo spread on upper modes only; keep low modes mono-tight.
+            let sp = if k < 2 { 0.0 } else { (if (k & 1) == 0 { 0.08 } else { -0.08 }) }
+            v.bank.set_mode(k, hz.to_f64(), t_arr[k].to_f64(), exc_frac, 0.0, wk * (1.0 + sp), wk * (1.0 - sp))
+            let ph = (rng_u01(mut j_rng) * 0.35).to_f64()
+            v.bank.set_state_amp(k, hz.to_f64(), imp_frac, ph)
+        } else {
+            v.bank.set_mode(k, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+        }
+    }
+    v.bank.set_active_modes(act_n)
+}
+
+/// Fires one scheduled micro-strike on `v`.
+priv fn tc_fire_strike(mut v: TcVoice, st: TcStrike, is_first: bool) {
+    let a = st.amp * v.vel_g
+    if a <= 0.0005 { return }
+    let pm = clamp_f32(st.pitch_mul, 0.25, 4.0)
+    let bm = clamp_f32(st.bright_mul, 0.35, 2.5)
+    if is_first || v.arch is .Multi || v.arch is .Ratchet {
+        // Keep slight tail from previous strike on Multi only if quiet; re-excite cleanly.
+        if !is_first { v.bank.scale_state(0.25) }
+        tc_setup_modes(mut v, pm, bm, a)
+    }
+    let m = v.m_cfg; let e = v.e_cfg; let s = v.s_cfg
+    // Short contact-noise burst feeding the modal bank when m_noise_exc > 0.
+    let exc_ms = clamp_f32(0.4 + 2.8 * m.m_noise_exc, 0.25, 4.0)
+    let el = std.num.max(2u32, (exc_ms * 0.001 * SR_F32).to_u32())
+    v.exc_len = el
+    v.exc_rem = if m.m_gain > 0.001 && m.m_noise_exc > 0.02 { el } else { 0u32 }
+    v.exc_amp = 0.28 / std.f32.sqrt(el.to_f32())
+    v.exc_noise = m.m_noise_exc
+
+    // Pitch-swept cavity / sub oscillator.
+    if e.o_gain > 0.001 && !(v.arch is .Sweep) {
+        v.o_cur_hz = clamp_f32(v.o_f0_hz * pm, 18.0, 12000.0)
+        v.o_tgt_hz = clamp_f32(v.o_f1_hz * pm, 16.0, 12000.0)
+        if is_first { v.o_phase = 0.0 }
+        v.o_amp = e.o_gain * a * 0.55
+        let an = std.num.max(1u32, v.o_atk_n)
+        v.o_atk_rem = an
+        v.o_atk_step = (1.0 - v.o_env * 0.3) / an.to_f32()
+        v.o_env = v.o_env * 0.3
+    }
+
+    // Attack bandpass noise (gain normalized by 1/sqrt(Q) so CytomicSvf BP stays balanced).
+    if e.na_gain > 0.001 {
+        let fc_a = clamp_f32(fast_exp2(e.na_fc_l2 + v.vel_b * 0.55) * bm * fast_pow_pos(v.f_scale, 0.55), 60.0, 19000.0)
+        let qa = clamp_f32(e.na_q, 0.5, 6.0)
+        let ga = e.na_gain * a * 0.65 / std.f32.sqrt(qa)
+        let atk_a = clamp_f32(s.o_atk_ms * 0.25, 0.05, 3.0)
+        v.n_atk.trigger(ga, atk_a, v.na_t60_ms, fc_a, qa, s.n_pink * 0.6, .BandPass)
+    }
+
+    // Body low-pass noise (only for non-continuous archetypes).
+    if e.nb_gain > 0.001 && !v.c_active {
+        let fc_b = clamp_f32(fast_exp2(e.nb_fc_l2 + v.vel_b * 0.45) * bm * fast_pow_pos(v.f_scale, 0.50), 45.0, 19500.0)
+        let qb = clamp_f32(e.nb_q, 0.5, 5.0)
+        let gb = e.nb_gain * a * 0.42
+        let atk_b = clamp_f32(s.o_atk_ms * 0.5, 0.08, 8.0)
+        v.n_body.trigger(gb, atk_b, v.nb_t60_ms, fc_b, qb, s.n_pink, .LowPass)
+    }
+}
+
+/// Initializes a voice from a preset slot and `SfxCue`.
+priv fn tc_voice_trigger(mut v: TcVoice, slot: u64, m: TcModalConfig, e: TcExcConfig, s: TcShapeConfig, cue: SfxCue, seed: u64, age: u64) {
+    tc_voice_reset(mut v, seed)
+    v.active = true
+    v.age = age
+    v.arch = tc_slot_arch(slot)
+    v.mat = tc_slot_mat(slot, cue.sub_id)
+    v.m_cfg = m; v.e_cfg = e; v.s_cfg = s
+
+    let vel = clamp_f32(cue.vel, 0.02, 1.2)
+    let sz = clamp_f32(cue.size, 0.0, 1.0)
+    let dsz = sz - 0.5
+    v.vel_g = 0.28 + 0.72 * fast_pow_pos(vel, 0.85)
+    v.vel_b = (vel - 0.6) * m.m_vel_bright
+    v.f_scale = clamp_f32(fast_exp2(dsz * m.m_size_oct), 0.06, 8.0)
+    v.t_scale = clamp_f32(fast_exp2(dsz * m.m_size_dec), 0.10, 12.0)
+
+    // Subtle subtype adjustments (purely physical: toggle-off lower, hover/tap lighter, pop-out down, etc.).
+    let sub_f: f32 = 1.0
+    let sub_t: f32 = 1.0
+    let o_f0_l2 = e.o_f0_l2
+    let o_f1_l2 = e.o_f1_l2
+    let o_sw_l2 = e.o_sw_l2
+    if slot == 0 {
+        if cue.sub_id == 8 { sub_f = 1.22; sub_t = 0.78 } // hover: lighter & shorter
+        else if cue.sub_id == 2 { sub_f = 0.88; sub_t = 1.08 } // tap: slightly warmer
+    } else if slot == 2 && cue.sub_id == 1 {
+        // PopOut reverses the Helmholtz sweep direction relative to PopIn.
+        o_f0_l2 = e.o_f1_l2
+        o_f1_l2 = e.o_f0_l2
+    } else if slot == 5 {
+        if cue.sub_id == 0 { sub_t = 0.65; o_sw_l2 = e.o_sw_l2 - 1.2 } // boom-hit: punchier
+        else if cue.sub_id == 2 { sub_t = 1.35; o_f0_l2 = e.o_f0_l2 + 0.35 } // sub-drop: deeper sweep
+        else if cue.sub_id == 3 { sub_t = 1.25; o_sw_l2 = e.o_sw_l2 - 1.8 } // 808: fast pitch thump + sustain
+    } else if slot == 13 {
+        if cue.is_release { v.vel_g *= 0.84; sub_f = 0.88 }
+        else if cue.sub_id == 5 { sub_t = 1.65 }
+        else if cue.sub_id == 6 { sub_t = 1.50; sub_f = 0.72 }
+    } else if slot == 18 && cue.variant == 11 {
+        v.e_cfg.nb_gain = e.nb_gain * 1.45
+    } else if slot == 21 {
+        if cue.sub_id == 3 { v.m_cfg.m_gain = m.m_gain * 1.8; v.e_cfg.nb_gain = e.nb_gain * 0.15; sub_f = 1.4 }
+        else if cue.sub_id == 2 { v.m_cfg.m_gain = m.m_gain * 1.4; v.e_cfg.nb_gain = e.nb_gain * 0.25; sub_f = 0.65 }
+        else if cue.sub_id == 1 || cue.sub_id == 5 { v.m_cfg.m_gain = m.m_gain * 0.25; v.e_cfg.nb_gain = e.nb_gain * 1.35 }
+    } else if slot == 11 && cue.sub_id == 0 {
+        // bgrep_click: crisp tonal click.
+        v.e_cfg.nb_gain = e.nb_gain * 0.12
+        v.e_cfg.na_gain = e.na_gain * 0.35
+        sub_f = 1.35
+    }
+    v.f_scale = clamp_f32(v.f_scale * sub_f, 0.06, 8.5)
+    v.t_scale = clamp_f32(v.t_scale * sub_t, 0.10, 12.5)
+
+    let def_dur: f32 = match v.arch {
+        .Sweep => 0.80
+        .Slide => 0.42
+        .Ratchet => 0.38
+        .Multi => 0.08
+        .Strike => 0.18
+    }
+    let dur_s = if cue.dur_s > 0.004 { clamp_f32(cue.dur_s, 0.005, 6.0) } else { def_dur }
+    let dur_ms = dur_s * 1000.0
+    let ds = if cue.dur_s > 0.004 { m.m_dur_sync } else { 0.0 }
+
+    let raw_mt = fast_exp2(m.m_t60_l2) * v.t_scale
+    let raw_ot = fast_exp2(e.o_t60_l2) * v.t_scale
+    let raw_nbt = fast_exp2(clamp_f32(e.nb_dec_l2, 0.5, 12.0)) * v.t_scale
+    let raw_nat = fast_exp2(e.na_dec_l2) * (0.65 + 0.35 * v.t_scale)
+    // Duration sync blends cleanly toward clip-length T60 (for Multi, shorter per-strike decay).
+    let sync_ref = if v.arch is .Multi { dur_ms * 0.42 } else { dur_ms * 1.15 }
+    v.m_t60_ms = clamp_f32(lerp_f32(raw_mt, sync_ref, ds), 0.6, 4500.0)
+    v.o_t60_ms = clamp_f32(lerp_f32(raw_ot, sync_ref * (if slot == 5 { 1.45 } else { 1.0 }), ds), 0.8, 6000.0)
+    v.nb_t60_ms = clamp_f32(lerp_f32(raw_nbt, sync_ref * 0.95, ds), 0.8, 4500.0)
+    v.na_t60_ms = clamp_f32(raw_nat, 0.4, 800.0)
+
+    v.o_f0_hz = clamp_f32(fast_exp2(o_f0_l2) * v.f_scale, 18.0, 12000.0)
+    v.o_f1_hz = clamp_f32(fast_exp2(o_f1_l2) * v.f_scale, 16.0, 12000.0)
+    let sw_ms = fast_exp2(clamp_f32(o_sw_l2, 0.0, 11.0)) * (if slot == 2 || slot == 20 { 0.45 + 0.55 * v.t_scale } else { 1.0 })
+    v.o_sw_mul = tc_ms_to_tau_mul(sw_ms)
+    v.o_env_mul = tc_ms_to_t60_mul(v.o_t60_ms)
+    v.o_atk_n = std.num.max(1u32, (clamp_f32(s.o_atk_ms, 0.05, 15.0) * 0.001 * SR_F32).to_u32())
+
+    v.pan_from = clamp_f32(cue.pan_from, -1.0, 1.0)
+    v.pan_to = clamp_f32(cue.pan_to, -1.0, 1.0)
+    v.body_send = clamp_f32(m.m_body_send, 0.0, 0.85)
+
+    // Output 3-biquad tone stack.
+    let hp_hz = clamp_f32(fast_exp2(s.eq_hp_l2), 16.0, 6000.0)
+    let lp_hz = clamp_f32(fast_exp2(s.eq_lp_l2 + v.vel_b * 0.35), hp_hz * 1.25, 19800.0)
+    v.eq_hp.set_hp(hp_hz, 0.707)
+    v.eq_lp.set_lp(lp_hz, 0.707)
+    v.eq_hs.set_high_shelf(2500.0, clamp_f32(s.eq_tilt_db + v.vel_b * 3.0, -20.0, 20.0))
+
+    // Continuous friction / sweep setup.
+    if v.arch is .Slide || v.arch is .Sweep {
+        v.c_active = true
+        let cl = std.num.max(480u64, (dur_s.to_f64() * SR_F64 + 0.5).to_u64())
+        v.c_len = cl
+        let pp = if v.arch is .Sweep {
+            if cue.sub_id == 1 { clamp_f32(cue.peak_pos, 0.02, 0.20) }
+            else { clamp_f32(if cue.peak_pos > 0.5 { cue.peak_pos } else { 0.88 }, 0.55, 0.96) }
+        } else if slot == 22 {
+            clamp_f32(cue.peak_pos, 0.12, 0.85)
+        } else {
+            clamp_f32(cue.peak_pos, 0.15, 0.95)
+        }
+        v.c_peak = std.num.clamp((cl.to_f32() * pp).to_u64(), 48u64, cl - 48u64)
+        if v.arch is .Sweep {
+            v.c_rise_pow = clamp_f32(s.s_amp2, 0.35, 3.0)
+            v.c_fall_pow = clamp_f32(s.s_gap, 0.35, 4.0)
+            v.c_grain_amt = 0.0
+        } else {
+            v.c_rise_pow = clamp_f32(s.s_gap, 0.35, 3.0)
+            v.c_fall_pow = clamp_f32(s.s_pitch2, 0.35, 3.0)
+            v.c_grain_amt = clamp_f32(s.s_amp2 * 0.5, 0.0, 0.95)
+        }
+        let mat_shift: f32 = if slot == 3 {
+            if cue.sub_id == 1 { 0.35 } // paper brighter
+            else if cue.sub_id == 2 { -0.45 } // wood warmer
+            else if cue.sub_id == 3 { 0.55 } // glass airier
+            else if cue.sub_id == 5 { -0.25 } // fabric softer
+            else { 0.0 }
+        } else { 0.0 }
+        v.c_fc_lo_l2 = clamp_f32(e.nb_fc_l2 + mat_shift, 5.2, 14.1)
+        v.c_fc_hi_l2 = clamp_f32(e.nb_dec_l2 + mat_shift + v.vel_b * 0.4, 5.5, 14.2)
+        let qa = clamp_f32(e.na_q, 0.5, 6.0)
+        v.c_bp_gain = (if slot == 19 { 0.15 } else { e.na_gain }) * v.vel_g * 0.45 / std.f32.sqrt(qa)
+        v.c_lp_gain = e.nb_gain * v.vel_g * 0.42
+        v.c_svf_bp.set_params(fast_exp2(v.c_fc_lo_l2), qa)
+        v.c_svf_lp.set_params(fast_exp2(v.c_fc_lo_l2), clamp_f32(e.nb_q, 0.5, 5.0))
+        if v.arch is .Sweep && e.o_gain > 0.002 {
+            v.o_amp = e.o_gain * v.vel_g * 0.18
+            v.o_phase = 0.0
+        }
+        v.max_frames = cl + 2400
+    } else {
+        let tail_ms = std.num.max(v.m_t60_ms, std.num.max(v.o_t60_ms, v.nb_t60_ms))
+        let cap_s = if cue.dur_s > 0.004 { dur_s * 1.10 + 0.045 } else { dur_s + 1.2 }
+        let total_s = std.num.min(dur_s + tail_ms * 0.0011 + 0.02, cap_s)
+        v.max_frames = std.num.clamp((total_s.to_f64() * SR_F64).to_u64(), 256u64, SR.to_u64() * 5)
+    }
+
+    v.strike_idx = 0
+    v.strike_cnt = tc_plan_strikes(v.arch, slot, v.s_cfg, cue, dur_s, v.rng, mut v.strikes)
+    v.fade_in = 1.0
+}
+
+@inline
+priv fn tc_cont_env(pos: u64, len: u64, peak: u64, rp: f32, fp: f32) -> f32 {
+    if pos >= len || len == 0 { return 0.0 }
+    if pos <= peak {
+        let u = pos.to_f32() / std.num.max(peak, 1u64).to_f32()
+        tc_pow_unit(u, rp)
+    } else {
+        let rem = len - pos
+        let span = std.num.max(len - peak, 1u64)
+        let u = rem.to_f32() / span.to_f32()
+        tc_pow_unit(u, fp)
+    }
+}
+
+@inline
+priv fn tc_soft_limit(x: f32) -> f32 {
+    let ax = std.f32.abs(x)
+    if ax <= 0.85 { return x }
+    let y = 0.85 + 0.14 * tanh7((ax - 0.85) * 7.142857)
+    if x < 0.0 { -y } else { y }
+}
+
+/// Renders `n` (`1..=64`) frames of one active voice into dry `(acc_l, acc_r)` and body-send `(send_l, send_r)`.
+@budget(max_heap_allocs: 0)
+priv fn tc_voice_render(
+    mut v: TcVoice, n: u64,
+    mut acc_l: [f32; 64], mut acc_r: [f32; 64],
+    mut send_l: [f32; 64], mut send_r: [f32; 64],
+) {
+    if !v.active || n == 0 { return }
+    let p0 = v.pos
+    let strike_in_blk = v.strike_idx < v.strike_cnt && v.strikes[v.strike_idx.to_u64()].frame.to_u64() < p0 + n
+    let has_modes = v.m_cfg.m_gain > 0.0005
+    let can_free_modes = !strike_in_blk && v.exc_rem == 0u32 && has_modes
+    let ml_buf: [f32; 64] = [0.0; 64]
+    let mr_buf: [f32; 64] = [0.0; 64]
+    if can_free_modes && v.bank.energy_hint() > 1.0e-8 {
+        v.bank.add_block_free(n, mut ml_buf, mut mr_buf)
+    }
+
+    // Continuous envelope linear ramp + once-per-block SVF cutoff update (<= 1.33 ms, zipper-free).
+    let do_cont = v.c_active && p0 < v.c_len
+    let ce_cur: f32 = 0.0
+    let ce_step: f32 = 0.0
+    let ce_exact = false
+    let svf_lp = v.c_svf_lp
+    let svf_bp = v.c_svf_bp
+    if do_cont {
+        let p_end = std.num.min(p0 + n, v.c_len)
+        ce_exact = p0 < v.c_peak && p_end > v.c_peak
+        ce_cur = tc_cont_env(p0, v.c_len, v.c_peak, v.c_rise_pow, v.c_fall_pow)
+        let ce_end = tc_cont_env(p_end, v.c_len, v.c_peak, v.c_rise_pow, v.c_fall_pow)
+        ce_step = (ce_end - ce_cur) / n.to_f32()
+        let ce_mid = 0.5 * (ce_cur + ce_end)
+        let fc_hz = clamp_f32(fast_exp2(lerp_f32(v.c_fc_lo_l2, v.c_fc_hi_l2, ce_mid)), 40.0, 19500.0)
+        let bp_hz = clamp_f32(fast_exp2(lerp_f32(v.e_cfg.na_fc_l2 - 1.2, v.e_cfg.na_fc_l2 + 1.2, ce_mid)), 60.0, 19000.0)
+        svf_lp.set_params(fc_hz, clamp_f32(v.e_cfg.nb_q, 0.5, 5.0))
+        svf_bp.set_params(bp_hz, clamp_f32(v.e_cfg.na_q, 0.5, 6.0))
+    }
+
+    let inv_sr = 1.0 / SR_F32
+    let drive = v.e_cfg.o_drive
+    let has_drv = drive > 0.02
+    let drv_d = 1.0 + drive
+    let drv_h2 = 0.12 * drive
+    let inv_td = if has_drv { 1.0 / tanh7(drv_d) } else { 1.0 }
+    let is_sweep = v.arch is .Sweep
+    let pink_m = v.s_cfg.n_pink
+    let bs = v.body_send
+    let has_send = bs > 0.001
+    let inv_max = if v.max_frames > 1 { 1.0 / (v.max_frames - 1).to_f32() } else { 0.0 }
+    let (gl, gr) = equal_power_pan(lerp_f32(v.pan_from, v.pan_to, clamp_f32(p0.to_f32() * inv_max, 0.0, 1.0)))
+    let eq_hp = v.eq_hp
+    let eq_lp = v.eq_lp
+    let eq_hs = v.eq_hs
+    let pk_blk: f32 = 0.0
+    let has_na = v.e_cfg.na_gain > 0.001
+    let has_nb = v.e_cfg.nb_gain > 0.001 && !v.c_active
+    let fade_start = if v.max_frames > 720 { v.max_frames - 720 } else { v.max_frames }
+    let in_fade = p0 + n > fade_start
+    let do_osc_blk = strike_in_blk || (v.o_amp > 0.0005 && (is_sweep || v.o_atk_rem > 0u32 || v.o_env > 1.0e-5))
+
+    for i in 0..n {
+        let p = p0 + i
+        if strike_in_blk {
+            while v.strike_idx < v.strike_cnt && v.strikes[v.strike_idx.to_u64()].frame.to_u64() <= p {
+                let si = v.strike_idx.to_u64()
+                tc_fire_strike(mut v, v.strikes[si], si == 0)
+                v.strike_idx += 1
+            }
+        }
+        let ml: f32 = 0.0
+        let mr: f32 = 0.0
+        if can_free_modes {
+            ml = ml_buf[i]; mr = mr_buf[i]
+        } else if has_modes {
+            let exc: f32 = 0.0
+            if v.exc_rem > 0u32 {
+                exc = rng_bipolar(mut v.rng) * v.exc_amp * (v.exc_rem.to_f32() / v.exc_len.to_f32())
+                v.exc_rem -= 1u32
+            }
+            let (a, b) = v.bank.step_excited(exc, i == 0)
+            ml = a; mr = b
+        }
+
+        let ce = if do_cont && p < v.c_len {
+            if ce_exact { tc_cont_env(p, v.c_len, v.c_peak, v.c_rise_pow, v.c_fall_pow) } else { ce_cur }
+        } else { 0.0 }
+        ce_cur += ce_step
+
+        let osc_y: f32 = 0.0
+        if do_osc_blk {
+            if is_sweep {
+                if p < v.c_len {
+                    let ph = v.o_phase + lerp_f32(v.o_f0_hz, v.o_f1_hz, ce) * inv_sr
+                    v.o_phase = if ph >= 1.0 { ph - 1.0 } else { ph }
+                    osc_y = fast_sin01(v.o_phase) * v.o_amp * ce
+                }
+            } else if v.o_amp > 0.0005 && (v.o_atk_rem > 0u32 || v.o_env > 1.0e-5) {
+                if v.o_atk_rem > 0u32 {
+                    v.o_env = clamp_f32(v.o_env + v.o_atk_step, 0.0, 1.0)
+                    v.o_atk_rem -= 1u32
+                } else {
+                    v.o_env = v.o_env * v.o_env_mul
+                }
+                v.o_cur_hz = v.o_tgt_hz + (v.o_cur_hz - v.o_tgt_hz) * v.o_sw_mul
+                let ph = v.o_phase + v.o_cur_hz * inv_sr
+                v.o_phase = if ph >= 1.0 { ph - 1.0 } else { ph }
+                let s0 = fast_sin01(v.o_phase)
+                let shaped = if has_drv { tanh7(s0 * drv_d + drv_h2 * (s0 * s0 - 0.5)) * inv_td } else { s0 }
+                osc_y = shaped * v.o_env * v.o_amp
+            }
+        }
+
+        let ny = (if has_na { v.n_atk.step() } else { 0.0 }) + (if has_nb { v.n_body.step() } else { 0.0 })
+
+        let cy: f32 = 0.0
+        if do_cont && p < v.c_len {
+            let w = rng_bipolar(mut v.rng)
+            v.c_p0 = 0.997 * v.c_p0 + w * 0.029
+            v.c_p1 = 0.985 * v.c_p1 + w * 0.032
+            v.c_p2 = 0.950 * v.c_p2 + w * 0.048
+            let src = lerp_f32(w, (v.c_p0 + v.c_p1 + v.c_p2 + w * 0.1848) * 1.8, pink_m)
+            let gm: f32 = 1.0
+            if v.c_grain_amt > 0.01 {
+                if rng_u01(mut v.rng) < 0.008 { v.c_grain_env = 0.4 + 1.4 * rng_u01(mut v.rng) }
+                else { v.c_grain_env = v.c_grain_env * 0.985 + 0.004 }
+                gm = lerp_f32(1.0, v.c_grain_env, v.c_grain_amt)
+            }
+            cy = (svf_lp.step(.LowPass, src) * v.c_lp_gain + svf_bp.step(.BandPass, src) * v.c_bp_gain) * ce * gm
+        }
+
+        let mid = 0.5 * (ml + mr) + osc_y + ny + cy + DENORM_BIAS
+        let side = 0.35 * (ml - mr)
+        let eq = eq_hs.step(eq_lp.step(eq_hp.step(mid)))
+        let fg = if in_fade && p >= fade_start {
+            if p >= v.max_frames { 0.0 } else { (v.max_frames - p).to_f32() * (1.0 / 720.0) }
+        } else { 1.0 }
+        let yl = (eq + side) * gl * fg
+        let yr = (eq - side) * gr * fg
+        acc_l[i] = acc_l[i] + yl
+        acc_r[i] = acc_r[i] + yr
+        if has_send {
+            send_l[i] = send_l[i] + yl * bs
+            send_r[i] = send_r[i] + yr * bs
+        }
+        let ay = std.f32.abs(eq)
+        if ay > pk_blk { pk_blk = ay }
+    }
+    v.pos = p0 + n
+    eq_hp.flush_denorm(); eq_lp.flush_denorm(); eq_hs.flush_denorm()
+    v.eq_hp = eq_hp; v.eq_lp = eq_lp; v.eq_hs = eq_hs
+    if do_cont {
+        svf_bp.flush_denorm(); svf_lp.flush_denorm()
+        v.c_svf_bp = svf_bp; v.c_svf_lp = svf_lp
+        if v.pos >= v.c_len { v.c_active = false }
+    }
+    if v.pos >= v.max_frames || (v.strike_idx >= v.strike_cnt && !v.c_active && v.pos > 128 && pk_blk < 3.0e-5 && v.o_env < 3.0e-5) {
+        v.active = false
+    }
+}
+
+/// 12-voice procedural tactile UI & motion-graphics foley synthesizer.
+pub struct TactileSynth {
+    priv voices: Vec<TcVoice>
+    priv slots: Vec<TcSlot>
+    priv body: BodyResonator
+    priv body_tail: u32
+    priv dc_l: DcBlocker
+    priv dc_r: DcBlocker
+    priv sel_slot: u64
+    priv base_seed: u64
+    priv trig_seq: u64
+}
+
+/// Creates a `TactileSynth` with 12 preallocated voices and 24 baked physical preset slots.
+pub fn TactileSynth.new() -> TactileSynth {
+    let voices: Vec<TcVoice> = Vec.with_capacity(TC_NUM_VOICES)
+    for i in 0..TC_NUM_VOICES {
+        voices.push(tc_voice_new(0x7AC7_0001 + i * 0x9E37))
+    }
+    TactileSynth {
+        voices
+        slots: tc_default_slots()
+        body: BodyResonator.new(4, [131, 211, 307, 419], 0.44, 5400.0, 1.0)
+        body_tail: 0
+        dc_l: DcBlocker.new(12.0)
+        dc_r: DcBlocker.new(12.0)
+        sel_slot: 0
+        base_seed: 1
+        trig_seq: 0
+    }
+}
+
+/// Triggers a named `TactilePreset` directly without constructing an `SfxCue`.
+pub fn TactileSynth.trigger_preset(
+    mut m: TactileSynth,
+    preset: TactilePreset,
+    vel: f32,
+    dur_s: f32,
+    size: f32,
+    seed_tag: u32,
+) {
+    m.trigger(preset.cue_sized(0.0, vel, dur_s, size, seed_tag))
+}
+
+priv fn tc_pick_voice(voices: [TcVoice]) -> u64 {
+    let best: u64 = 0
+    let best_age: u64 = std.u64.MAX
+    for i in 0..voices.len() {
+        if !voices[i].active { return i }
+        if voices[i].age < best_age {
+            best_age = voices[i].age
+            best = i
+        }
+    }
+    best
+}
+
+impl FoleyModel for TactileSynth {
+    fn create() -> Self { TactileSynth.new() }
+
+    fn reset(mut m: Self, seed: u64) {
+        m.base_seed = if seed == 0 { 1 } else { seed }
+        m.trig_seq = 0
+        for i in 0..m.voices.len() {
+            tc_voice_reset(mut m.voices[i], hash_event_seed(m.base_seed, 99, i.to_u32()))
+        }
+        m.body.reset()
+        m.body_tail = 0
+        m.dc_l.reset()
+        m.dc_r.reset()
+    }
+
+    fn set_variant(mut m: Self, variant: u16) {
+        let v = variant.to_u64()
+        m.sel_slot = if v < TC_NUM_SLOTS { v } else { 0 }
+    }
+
+    fn trigger(mut m: Self, cue: SfxCue) {
+        let slot = tc_route_slot(cue)
+        let mc = m.slots[slot].m
+        let ec = m.slots[slot].e
+        let sc = m.slots[slot].s
+        let vi = tc_pick_voice(m.voices.view_of())
+        m.trig_seq += 1
+        let tag = if cue.seed_tag != 0 { cue.seed_tag } else { m.trig_seq.to_u32() }
+        let seed = hash_event_seed(m.base_seed, (slot * 31 + cue.sub_id.to_u64()).to_u32(), tag)
+        tc_voice_trigger(mut m.voices[vi], slot, mc, ec, sc, cue, seed, m.trig_seq)
+    }
+
+    @budget(max_heap_allocs: 0)
+    fn render_block(mut m: Self, frames: u64, mut out: [f32; 128]) {
+        let n = if frames > QUANTUM { QUANTUM } else { frames }
+        let al: [f32; 64] = [0.0; 64]
+        let ar: [f32; 64] = [0.0; 64]
+        let sl: [f32; 64] = [0.0; 64]
+        let sr: [f32; 64] = [0.0; 64]
+        let any_send = false
+        for i in 0..m.voices.len() {
+            if m.voices[i].active {
+                if m.voices[i].body_send > 0.001 { any_send = true }
+                tc_voice_render(mut m.voices[i], n, mut al, mut ar, mut sl, mut sr)
+            }
+        }
+        if any_send { m.body_tail = 4800 }
+        if m.body_tail > 0u32 {
+            for i in 0..n {
+                let (bl, br) = m.body.step(sl[i], sr[i], i == 0)
+                al[i] = al[i] + bl
+                ar[i] = ar[i] + br
+            }
+            let dec = n.to_u32()
+            m.body_tail = if m.body_tail > dec { m.body_tail - dec } else { 0u32 }
+        }
+        for i in 0..n {
+            let l = m.dc_l.step(al[i])
+            let r = m.dc_r.step(ar[i])
+            out[i * 2] = denorm_guard(tc_soft_limit(l))
+            out[i * 2 + 1] = denorm_guard(tc_soft_limit(r))
+        }
+    }
+
+    fn param_count(_m: Self) -> u64 { TC_NUM_PARAMS }
+
+    fn param_spec(m: Self, idx: u64) -> ParamSpec {
+        tc_param_spec(m.slots[m.sel_slot], idx)
+    }
+
+    fn get_params(m: Self, mut out: Vec<f32>) {
+        tc_slot_get(m.slots[m.sel_slot], mut out)
+    }
+
+    fn set_params(mut m: Self, vals: [f32]) {
+        tc_slot_set(mut m.slots[m.sel_slot], vals)
+    }
+}

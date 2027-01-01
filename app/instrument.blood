@@ -365,6 +365,8 @@ priv fn instrument_strip(mut v: ui.View<Msg>, m: Model, d: Dock) {
                 drip_strip(mut v, m, x.to_owned())
             } else if catalog.is_synthin(x.kind) {
                 synthin_credit(mut v, m)
+            } else if catalog.bloodsound_count(x.kind) > 0 {
+                bloodsound_credit(mut v, m)
             } else if x.kind == catalog.GRANULAR || x.kind == catalog.SAMPLER {
                 if x.samples[0] == 0 {
                     let dim = v.style(ui.Style { color: .Some(rgb(DIM_TEXT)), font: ui.Font.sized(11.0, 0), pad: ui.Insets.xy(8.0, 6.0) })
@@ -657,6 +659,7 @@ priv fn sample_file(mut v: ui.View<Msg>, m: Model, d: Dock, dev: session.Device)
 /// level is silent, as are the pads that a rack of Ableton did not have.
 pub fn Model.pad_names(m: Model, x: session.Device) -> Vec<str> {
     if x.kind == catalog.DRUM_SYNTH { return synth_pad_names(x) }
+    if x.kind == catalog.BS_DRUMS { return [n.clone() for n in catalog.BS_DRUM_NAMES[1..17]] }
     if x.kind == catalog.ACOUSTIC_KIT { return [n.clone() for n in catalog.AK_KEY_NAMES] }
     let drums = ["Kick", "Snare", "Hat", "Clap", "Tom", "Cym"]
     let out: Vec<str> = []

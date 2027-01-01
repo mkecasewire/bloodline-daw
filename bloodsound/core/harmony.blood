@@ -1,0 +1,223 @@
+/// Musical harmony: `Key`, `ScaleKind` (`Minor`, `Major`, `Dorian`, `Pentatonic`, and the dark
+/// `Phrygian`, `Locrian`, `HarmonicMinor` and 8-note half-whole `Diminished` modes), MIDI-to-Hz,
+/// scale-degree pitch lookup, `Chord` voicings (open studio, minor-2nd rub, tritone, eerie cluster),
+/// and micro-detuned cluster helpers.
+namespace bloodsound
+
+@derive(Copy, Eq, Show)
+pub enum ScaleKind {
+    Minor
+    Major
+    Dorian
+    Pentatonic
+    /// `b2` minor: the half-step rub above the root (`D -> Eb`).
+    Phrygian
+    /// `b2` + `b5`: diminished tonic triad, the darkest diatonic mode (`D Eb F G Ab Bb C`).
+    Locrian
+    /// Minor with a raised leading tone (`C# -> D`).
+    HarmonicMinor
+    /// 8-note half-whole octatonic (`D Eb F F# G# A B C`): symmetric, unresolved, menacing.
+    Diminished
+}
+
+/// Musical key defined by pitch class `root_pc` (`0 = C, 2 = D, 5 = F, 7 = G, 9 = A, 10 = Bb`) and scale.
+@derive(Copy, Eq, Show)
+pub struct Key {
+    pub root_pc: u8
+    pub scale: ScaleKind
+}
+
+pub fn Key.of(root_pc: u8, scale: ScaleKind) -> Key { Key { root_pc: root_pc % 12u8, scale } }
+pub fn Key.minor(root_pc: u8) -> Key { Key { root_pc: root_pc % 12u8, scale: .Minor } }
+pub fn Key.major(root_pc: u8) -> Key { Key { root_pc: root_pc % 12u8, scale: .Major } }
+pub fn Key.dorian(root_pc: u8) -> Key { Key { root_pc: root_pc % 12u8, scale: .Dorian } }
+pub fn Key.pentatonic(root_pc: u8) -> Key { Key { root_pc: root_pc % 12u8, scale: .Pentatonic } }
+pub fn Key.phrygian(root_pc: u8) -> Key { Key { root_pc: root_pc % 12u8, scale: .Phrygian } }
+pub fn Key.locrian(root_pc: u8) -> Key { Key { root_pc: root_pc % 12u8, scale: .Locrian } }
+pub fn Key.harmonic_minor(root_pc: u8) -> Key { Key { root_pc: root_pc % 12u8, scale: .HarmonicMinor } }
+pub fn Key.diminished(root_pc: u8) -> Key { Key { root_pc: root_pc % 12u8, scale: .Diminished } }
+pub fn Key.d_minor() -> Key { Key.minor(2u8) }
+pub fn Key.d_phrygian() -> Key { Key.phrygian(2u8) }
+
+/// Converts fractional MIDI note (`69.0 = A4 = 440.0 Hz`, `26.0 = D1 = 36.708 Hz`) to Hz.
+@budget(max_heap_allocs: 0)
+pub fn midi_to_hz(note: f32) -> f32 {
+    440.0 * fast_exp2((note - 69.0) * (1.0 / 12.0))
+}
+
+@budget(max_heap_allocs: 0)
+priv fn scale_semitone(scale: ScaleKind, idx: u32) -> i32 {
+    match scale {
+        .Minor => {
+            let tbl: [i32; 7] = [0i32, 2i32, 3i32, 5i32, 7i32, 8i32, 10i32]
+            tbl[(idx % 7u32).to_u64()]
+        }
+        .Major => {
+            let tbl: [i32; 7] = [0i32, 2i32, 4i32, 5i32, 7i32, 9i32, 11i32]
+            tbl[(idx % 7u32).to_u64()]
+        }
+        .Dorian => {
+            let tbl: [i32; 7] = [0i32, 2i32, 3i32, 5i32, 7i32, 9i32, 10i32]
+            tbl[(idx % 7u32).to_u64()]
+        }
+        .Pentatonic => {
+            let tbl: [i32; 5] = [0i32, 3i32, 5i32, 7i32, 10i32]
+            tbl[(idx % 5u32).to_u64()]
+        }
+        .Phrygian => {
+            let tbl: [i32; 7] = [0i32, 1i32, 3i32, 5i32, 7i32, 8i32, 10i32]
+            tbl[(idx % 7u32).to_u64()]
+        }
+        .Locrian => {
+            let tbl: [i32; 7] = [0i32, 1i32, 3i32, 5i32, 6i32, 8i32, 10i32]
+            tbl[(idx % 7u32).to_u64()]
+        }
+        .HarmonicMinor => {
+            let tbl: [i32; 7] = [0i32, 2i32, 3i32, 5i32, 7i32, 8i32, 11i32]
+            tbl[(idx % 7u32).to_u64()]
+        }
+        .Diminished => {
+            let tbl: [i32; 8] = [0i32, 1i32, 3i32, 4i32, 6i32, 7i32, 9i32, 10i32]
+            tbl[(idx % 8u32).to_u64()]
+        }
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn scale_len(scale: ScaleKind) -> i32 {
+    match scale {
+        .Pentatonic => 5i32
+        .Diminished => 8i32
+        _ => 7i32
+    }
+}
+
+/// Resolves 1-based scale degree (`1 = root, 3 = third, 5 = fifth, 6 = sixth, 7 = seventh`) at
+/// MIDI `octave` (`octave = 1` -> `C1 = 24`, `D1 = 26`; `octave = 2` -> `D2 = 38`; `octave = 4` -> `D4 = 62`).
+@budget(max_heap_allocs: 0)
+pub fn Key.degree_midi(key: Key, degree_1based: i32, octave: i32) -> u8 {
+    let n = scale_len(key.scale)
+    let d0 = if degree_1based >= 1i32 { degree_1based - 1i32 } else { 0i32 }
+    let oct_shift = d0 / n
+    let step = (d0 % n).to_u32()
+    let base_c = (octave + 1i32 + oct_shift) * 12i32
+    let midi = base_c + key.root_pc.to_i32() + scale_semitone(key.scale, step)
+    if midi < 12i32 { 12u8 } else if midi > 120i32 { 120u8 } else { midi.to_u8() }
+}
+
+/// Up to 4-note voiced chord in MIDI note numbers.
+@derive(Copy)
+pub struct Chord {
+    pub notes: [u8; 4]
+    pub count: u8
+}
+
+/// Number of active voiced notes in `c` (clamped to `0..=4`).
+@inline
+@budget(max_heap_allocs: 0)
+pub fn Chord.len(c: Chord) -> u64 {
+    if c.count > 4u8 { 4 } else { c.count.to_u64() }
+}
+
+/// Returns the MIDI note at `idx` if `idx < c.len()`, or `.None`.
+@inline
+@budget(max_heap_allocs: 0)
+pub fn Chord.note_at(c: Chord, idx: u64) -> Option<u8> {
+    if idx < c.len() { .Some(c.notes[idx]) } else { .None }
+}
+
+/// Open studio voicing (root, fifth, octave+third, octave+seventh/ninth) that avoids muddy low thirds.
+@budget(max_heap_allocs: 0)
+pub fn Chord.open_studio(key: Key, degree_1based: i32, octave: i32) -> Chord {
+    let root = key.degree_midi(degree_1based, octave)
+    let fifth = key.degree_midi(degree_1based + 4i32, octave)
+    let tenth = key.degree_midi(degree_1based + 2i32, octave + 1i32)
+    let color = key.degree_midi(degree_1based + 6i32, octave + 1i32)
+    Chord { notes: [root, fifth, tenth, color], count: 4u8 }
+}
+
+/// Interval names in semitones for dissonant voicings.
+pub const MINOR_SECOND: i32 = 1i32
+pub const TRITONE: i32 = 6i32
+pub const PERFECT_FIFTH: i32 = 7i32
+
+/// Clamps `root + semis` into the playable MIDI range `12..=120`.
+@budget(max_heap_allocs: 0)
+priv fn midi_offset(root: u8, semis: i32) -> u8 {
+    let m = root.to_i32() + semis
+    if m < 12i32 { 12u8 } else if m > 120i32 { 120u8 } else { m.to_u8() }
+}
+
+/// Builds a chord from `root` plus up to three semitone offsets above it (`count` = `1 + offsets used`).
+@budget(max_heap_allocs: 0)
+pub fn Chord.from_intervals(root: u8, a: i32, b: i32, c: i32, count: u8) -> Chord {
+    let n = if count < 1u8 { 1u8 } else if count > 4u8 { 4u8 } else { count }
+    Chord { notes: [root, midi_offset(root, a), midi_offset(root, b), midi_offset(root, c)], count: n }
+}
+
+/// Half-step rub (`D + Eb`): two partials beating against each other at the minor second.
+@budget(max_heap_allocs: 0)
+pub fn Chord.minor_second_rub(root: u8) -> Chord {
+    Chord.from_intervals(root, MINOR_SECOND, 0i32, 0i32, 2u8)
+}
+
+/// Tritone dyad (`D + Ab`): the most unstable interval, splitting the octave in half.
+@budget(max_heap_allocs: 0)
+pub fn Chord.tritone(root: u8) -> Chord {
+    Chord.from_intervals(root, TRITONE, 0i32, 0i32, 2u8)
+}
+
+/// Eerie unresolved cluster (`D + Eb + A`): root, minor-2nd rub, and an open fifth that never settles.
+@budget(max_heap_allocs: 0)
+pub fn Chord.eerie_cluster(root: u8) -> Chord {
+    Chord.from_intervals(root, MINOR_SECOND, PERFECT_FIFTH, 0i32, 3u8)
+}
+
+/// Deterministic micro-detune in cents for voice `i` of a cluster (`+s, -s, +0.6s, -0.6s`), so stacked
+/// partials beat slowly instead of locking into a clean chord.
+@budget(max_heap_allocs: 0)
+priv fn cluster_detune_cents(i: u64, spread_cents: f32) -> f32 {
+    let sign = if (i & 1) == 0 { 1.0 } else { -1.0 }
+    let mag = if i < 2 { 1.0 } else { 0.6 }
+    sign * mag * clamp_f32(spread_cents, 0.0, 50.0)
+}
+
+test "core.harmony: D minor MIDI notes, Hz conversion, and open studio chord voicings" {
+    assert (midi_to_hz(69.0) - 440.0).abs() < 0.05
+    assert (midi_to_hz(57.0) - 220.0).abs() < 0.03
+    let dm = Key.d_minor()
+    // D1 = 26 (36.71 Hz), F1 = 29, G1 = 31, A1 = 33 (55.0 Hz), Bb1 = 34, C2 = 36, D2 = 38 (73.42 Hz)
+    assert dm.degree_midi(1i32, 1i32) == 26u8
+    assert dm.degree_midi(3i32, 1i32) == 29u8
+    assert dm.degree_midi(4i32, 1i32) == 31u8
+    assert dm.degree_midi(5i32, 1i32) == 33u8
+    assert dm.degree_midi(6i32, 1i32) == 34u8
+    assert dm.degree_midi(8i32, 1i32) == 38u8
+
+    // D Phrygian: Eb1 = 27 (38.89 Hz) is the half-step rub; D Locrian 5th degree = Ab1 = 32 (tritone).
+    let dp = Key.d_phrygian()
+    assert dp.degree_midi(2i32, 1i32) == 27u8
+    assert (midi_to_hz(27.0) - 38.89).abs() < 0.02
+    assert Key.locrian(2u8).degree_midi(5i32, 1i32) == 32u8
+    assert Key.harmonic_minor(2u8).degree_midi(7i32, 1i32) == 37u8
+    let dd = Key.diminished(2u8)
+    assert dd.degree_midi(4i32, 1i32) == 30u8 && dd.degree_midi(9i32, 1i32) == 38u8
+    assert (midi_to_hz(25.0) - 34.65).abs() < 0.02
+
+    let rub = Chord.minor_second_rub(62u8)
+    assert rub.count == 2u8 && rub.notes[1] == 63u8
+    let tri = Chord.tritone(62u8)
+    assert tri.notes[1] == 68u8
+    let cl = Chord.eerie_cluster(62u8)
+    assert cl.count == 3u8 && cl.notes[1] == 63u8 && cl.notes[2] == 69u8
+    assert cluster_detune_cents(0, 9.0) == 9.0 && cluster_detune_cents(1, 9.0) == -9.0
+
+    let open = Chord.open_studio(dm, 1i32, 3i32)
+    assert open.count == 4u8 && open.notes[0] == 50u8 && open.notes[1] == 57u8
+
+    let dor = Key.dorian(14u8)
+    assert dor == Key.of(26u8, .Dorian) && dor.root_pc == 2u8
+    assert dor.degree_midi(6i32, 1i32) == 35u8
+    assert cl.len() == 3 && cl.note_at(0) == .Some(62u8) && cl.note_at(2) == .Some(69u8) && cl.note_at(3) is .None
+    assert (Chord { notes: [60u8, 64u8, 67u8, 71u8], count: 9u8 }).len() == 4
+}

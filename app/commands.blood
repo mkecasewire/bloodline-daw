@@ -627,6 +627,7 @@ priv fn clip_commands(unmix: bool) -> Vec<Command> {
         Command { name: "Beats…", msg: .Beats { action: .Open }, needs: .Recording, lanes: true },
         Command { name: "Write as tablature…", msg: .Hear { action: .Tab }, needs: .Audio, lanes: true },
         Command { name: "Turn into notes…", msg: .Hear { action: .Open }, needs: .Audio, lanes: true },
+        Command { name: "Music from speech…", msg: .SpeechMusic { msg: .Open }, needs: .Audio, lanes: true },
         Command { name: "Turn into drums…", msg: .Beatbox { msg: .Open }, needs: .Audio, lanes: true },
         Command { name: "Find sounds like the clip…", msg: .Similar { msg: .Clip }, needs: .Audio, lanes: true },
         Command { name: "Support with a sound…", msg: .Support { msg: .Open { track: 0 } }, needs: .Clips, lanes: true, words: "strengthen reinforce layer replace trigger kick snare" },

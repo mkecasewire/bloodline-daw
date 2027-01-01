@@ -1,0 +1,645 @@
+/// Coupled physical-modeling voice combining one or more `Exciter` contacts, one `Resonator`,
+/// and one `Pickup`, with optional 2x `HalfbandPoly` oversampling lift and `.OneBody` mode.
+namespace bloodsound
+
+priv const CP_AX_PRESSURE: u64 = 0
+priv const CP_AX_SPEED: u64 = 1
+priv const CP_AX_PLACE: u64 = 2
+priv const CP_AX_BRIGHT: u64 = 3
+priv const CP_CONTACT_EPS: f32 = 1.0e-7
+priv const CP_SLEEP_ENERGY: f32 = 1.0e-12
+priv const CP_SLEEP_PEAK: f32 = 1.0e-7
+priv const CP_SITE_MIN: f32 = 0.10
+priv const CP_SITE_SPAN: f32 = 0.78
+priv const CP_SITE_SALT: u64 = 0x517E_0001u64
+priv const CP_INV_12: f32 = 0.083333336
+
+/// Per-contact slot state for `Coupled` (non-`Copy`: 4 `Smoother`s exceed 64 bytes).
+priv struct CpSlot {
+    note: NoteRef
+    active: bool
+    held: bool
+    place_touched: bool
+    age: u64
+    site_x: f32
+    touch: [Smoother; 4]
+}
+
+priv fn cp_slot_new() -> CpSlot {
+    CpSlot {
+        note: NoteRef { key: 0u8, channel: 0u8 }
+        active: false
+        held: false
+        place_touched: false
+        age: 0
+        site_x: 0.18
+        touch: [
+            Smoother.new(0.0),
+            Smoother.new(0.0),
+            Smoother.new(0.18),
+            Smoother.new(0.0),
+        ]
+    }
+}
+
+priv fn cp_slot_reset(mut s: CpSlot) {
+    s.note = NoteRef { key: 0u8, channel: 0u8 }
+    s.active = false
+    s.held = false
+    s.place_touched = false
+    s.age = 0
+    s.site_x = 0.18
+    s.touch[CP_AX_PRESSURE].snap(0.0)
+    s.touch[CP_AX_SPEED].snap(0.0)
+    s.touch[CP_AX_PLACE].snap(0.18)
+    s.touch[CP_AX_BRIGHT].snap(0.0)
+}
+
+@inline
+priv fn cp_axis_idx(axis: TouchAxis) -> u64 {
+    match axis {
+        .Pressure => CP_AX_PRESSURE
+        .Speed => CP_AX_SPEED
+        .Place => CP_AX_PLACE
+        .Bright => CP_AX_BRIGHT
+    }
+}
+
+@inline
+priv fn cp_idx_axis(idx: u64) -> TouchAxis {
+    if idx == CP_AX_PRESSURE {
+        .Pressure
+    } else if idx == CP_AX_SPEED {
+        .Speed
+    } else if idx == CP_AX_PLACE {
+        .Place
+    } else {
+        .Bright
+    }
+}
+
+@inline
+priv fn cp_ramp_steps(rate: SampleRate, over_ms: f32) -> u32 {
+    if !(over_ms > 0.0) || !std.f32.is_finite(over_ms) { return 0u32 }
+    let frames = rate.frames_ms(over_ms)
+    if frames == 0 { return 0u32 }
+    let q = (frames + QUANTUM - 1) / QUANTUM
+    if q > 0xFFFF_FFFFu64 { 0xFFFF_FFFFu32 } else { q.to_u32() }
+}
+
+@inline
+priv fn cp_key_site(key: u8) -> f32 {
+    let rng = hash_event_seed(CP_SITE_SALT, 1u32, key.to_u32())
+    let u = rng_u01(mut rng)
+    clamp_f32(CP_SITE_MIN + CP_SITE_SPAN * u, CP_SITE_MIN, CP_SITE_MIN + CP_SITE_SPAN)
+}
+
+@inline
+priv fn cp_one_body_zone() -> simd<f32, 4> {
+    std.simd.f32x4.from_array([0.33, 0.29, 0.21, 0.17])
+}
+
+/// Physical voice coupling `1..=MAX_CONTACTS` exciters to one resonator and one pickup.
+pub struct Coupled<E, R, P> {
+    priv contacts: Vec<E>
+    priv slots: Vec<CpSlot>
+    priv res: R
+    priv pickup: P
+    priv hb: HalfbandPoly
+    priv rate: SampleRate
+    priv lift_hz: u32
+    priv os: u64
+    priv gain: f32
+    priv base_hz: f32
+    priv fixed_base_hz: f32
+    priv one_body: bool
+    priv active: bool
+    priv await_contact: bool
+    priv await_slot: u64
+    priv contact_frame: Option<u64>
+    priv bend_sm: Smoother
+    priv last_bend: f32
+    priv bend_seen: bool
+    priv zone: simd<f32, 4>
+    priv q_peak: f32
+    priv seq: u64
+}
+
+/// Constructs a single-contact `Coupled` voice.
+pub fn Coupled.new<E, R, P>(move exc: E, move res: R, move pickup: P) -> Coupled<E, R, P> {
+    let contacts: Vec<E> = Vec.with_capacity(1)
+    contacts.push(move exc)
+    Coupled.multi(move contacts, move res, move pickup)
+}
+
+/// Constructs a multi-contact `Coupled` voice (`1..=MAX_CONTACTS` contacts, capped at `MAX_CONTACTS`).
+pub fn Coupled.multi<E, R, P>(move contacts: Vec<E>, move res: R, move pickup: P) -> Coupled<E, R, P> {
+    let cs = move contacts
+    while cs.len() > MAX_CONTACTS {
+        let _drop = try cs.pop()
+    }
+    let n = cs.len()
+    let slots: Vec<CpSlot> = Vec.with_capacity(n)
+    for _i in 0..n {
+        slots.push(cp_slot_new())
+    }
+    Coupled {
+        contacts: move cs
+        slots
+        res: move res
+        pickup: move pickup
+        hb: HalfbandPoly.new()
+        rate: SampleRate.studio()
+        lift_hz: 0u32
+        os: 1
+        gain: 1.0
+        base_hz: 0.0
+        fixed_base_hz: 0.0
+        one_body: false
+        active: false
+        await_contact: false
+        await_slot: 0
+        contact_frame: .None
+        bend_sm: Smoother.new(0.0)
+        last_bend: 0.0
+        bend_seen: false
+        zone: std.simd.f32x4.splat(0.25)
+        q_peak: 0.0
+        seq: 0
+    }
+}
+
+/// Sets the linear output gain applied after the pickup.
+pub fn Coupled.set_gain<E, R, P>(mut v: Coupled<E, R, P>, gain: f32) {
+    if std.f32.is_finite(gain) {
+        v.gain = gain
+    }
+}
+
+/// Requests 2x internal oversampling whenever `spec.rate.lift(want_hz) >= 2` (`0` disables).
+pub fn Coupled.set_lift_hz<E, R, P>(mut v: Coupled<E, R, P>, want_hz: u32) {
+    v.lift_hz = want_hz
+}
+
+/// Enables or disables `.OneBody` mode (shared continuously ringing, non-retuned resonator).
+pub fn Coupled.set_one_body<E, R, P>(mut v: Coupled<E, R, P>, fixed_pitch: bool) {
+    v.one_body = fixed_pitch
+    if fixed_pitch && !(v.fixed_base_hz > 0.0) {
+        v.zone = cp_one_body_zone()
+    }
+}
+
+/// Sets the initial tuning in Hz for `.OneBody` mode (`0.0` keeps the resonator's own tuning).
+pub fn Coupled.set_base_hz<E, R, P>(mut v: Coupled<E, R, P>, hz: f32) {
+    let clean = if std.f32.is_finite(hz) && hz > 0.0 { hz } else { 0.0 }
+    v.fixed_base_hz = clean
+    if clean > 0.0 {
+        v.base_hz = clean
+    }
+}
+
+/// Dirty-flag mask selecting which sub-modules [[Coupled.configure_parts]] forwards to.
+@derive(Copy, Eq, Show)
+pub struct PartDirty {
+    pub exc: bool = false
+    pub res: bool = false
+    pub pickup: bool = false
+}
+
+/// Zero-allocation parameter forwarding to all contacts, the resonator, and the pickup.
+pub fn Coupled.configure_parts<E: Exciter + Module, R: Resonator + Module, P: Pickup + Module>(
+    mut v: Coupled<E, R, P>,
+    ev: [f32],
+    rv: [f32],
+    pv: [f32],
+    dirty: PartDirty,
+) {
+    if dirty.exc {
+        let track_place = !v.one_body && !v.contacts.is_empty() && !v.slots[0].place_touched
+        let prev_place = if track_place { v.contacts[0].place_hint() } else { 0.0 }
+        for c in mut v.contacts {
+            c.configure(ev)
+        }
+        if track_place {
+            let next_place = v.contacts[0].place_hint()
+            if next_place != prev_place {
+                v.slots[0].site_x = next_place
+                v.slots[0].touch[CP_AX_PLACE].snap(next_place)
+                v.res.place(0, next_place)
+            }
+        }
+    }
+    if dirty.res {
+        v.res.configure(rv)
+    }
+    if dirty.pickup {
+        let prev_ear = v.pickup.place_hint()
+        v.pickup.configure(pv)
+        let next_ear = v.pickup.place_hint()
+        if next_ear != prev_ear {
+            v.res.place(SITE_EAR, next_ear)
+        }
+    }
+}
+
+priv fn cp_pick_contact<E: Exciter, R, P>(v: Coupled<E, R, P>, note: NoteRef) -> u64 {
+    let n = v.slots.len()
+    for i in 0..n {
+        if v.slots[i].active && v.slots[i].note == note {
+            return i
+        }
+    }
+    for i in 0..n {
+        if !v.slots[i].active || (!v.slots[i].held && !v.contacts[i].is_live()) {
+            return i
+        }
+    }
+    let best_rel: u64 = 0
+    let best_rel_age: u64 = std.u64.MAX
+    let found_rel = false
+    let best_any: u64 = 0
+    let best_any_age: u64 = std.u64.MAX
+    for i in 0..n {
+        let age = v.slots[i].age
+        if !v.slots[i].held && (!found_rel || age < best_rel_age) {
+            best_rel = i
+            best_rel_age = age
+            found_rel = true
+        }
+        if age < best_any_age {
+            best_any = i
+            best_any_age = age
+        }
+    }
+    if found_rel { best_rel } else { best_any }
+}
+
+@inline
+priv fn cp_apply_touch<E: Exciter, R: Resonator, P>(
+    mut v: Coupled<E, R, P>,
+    c: u64,
+    axis: TouchAxis,
+    val: f32,
+) {
+    let x = clamp_f32(val, 0.0, 1.0)
+    v.contacts[c].touch(axis, x)
+    if axis is .Place {
+        v.slots[c].place_touched = true
+        v.slots[c].site_x = x
+        v.res.place(c, x)
+    }
+}
+
+@inline
+priv fn cp_apply_bend<E: Exciter, R: Resonator, P: Pickup>(
+    mut v: Coupled<E, R, P>, semi: f32, explicit_snap: bool,
+) {
+    if semi == v.last_bend {
+        // Forward only an explicit instantaneous onset bend (even 0.0 st) on non-OneBody voices
+        // so tracked-pitch drivers can suppress auto-scoop without firing on flat smoother ticks
+        // or broadcasting a single fixed base_hz to all shared-body contacts.
+        if explicit_snap && !v.one_body && !v.bend_seen && v.base_hz > 0.0 {
+            v.bend_seen = true
+            let hz = if semi == 0.0 { v.base_hz } else { v.base_hz * fast_exp2(semi * CP_INV_12) }
+            for c in 0..v.contacts.len() {
+                if v.slots[c].active { v.contacts[c].tune(hz) }
+            }
+        }
+        return
+    }
+    v.last_bend = semi
+    v.bend_seen = true
+    if v.base_hz > 0.0 {
+        let hz = if semi == 0.0 { v.base_hz } else { v.base_hz * fast_exp2(semi * CP_INV_12) }
+        v.res.tune(hz)
+        v.pickup.tune(hz)
+        for c in 0..v.contacts.len() {
+            if v.slots[c].active { v.contacts[c].tune(hz) }
+        }
+    }
+}
+
+priv fn cp_step_controls<E: Exciter, R: Resonator, P: Pickup>(mut v: Coupled<E, R, P>) {
+    let nc = v.slots.len()
+    for c in 0..nc {
+        if !v.slots[c].active { continue }
+        for ax in 0..4 {
+            if v.slots[c].touch[ax].is_moving() {
+                let val = v.slots[c].touch[ax].tick()
+                cp_apply_touch(mut v, c, cp_idx_axis(ax), val)
+            }
+        }
+    }
+    if v.bend_sm.is_moving() {
+        let semi = v.bend_sm.tick()
+        cp_apply_bend(mut v, semi, false)
+    }
+    v.res.flush_denorm()
+}
+
+@inline
+priv fn cp_substep<E: Exciter, R: Resonator, P: Pickup>(
+    mut v: Coupled<E, R, P>,
+    abs_frame: u64,
+) -> f32 {
+    let nc = v.contacts.len()
+    for c in 0..nc {
+        if !v.slots[c].active { continue }
+        if v.contacts[c].is_live() {
+            let p = v.res.port(c)
+            let f = v.contacts[c].force(p)
+            v.res.apply(c, f)
+            if v.await_contact && c == v.await_slot && f.abs() > CP_CONTACT_EPS {
+                v.contact_frame = .Some(abs_frame)
+                v.await_contact = false
+            }
+        } else if !v.slots[c].held {
+            v.slots[c].active = false
+        }
+    }
+    let bridge = v.res.tick()
+    let ear = v.res.port(SITE_EAR)
+    v.pickup.read(ear, bridge) * v.gain
+}
+
+impl<E: Exciter + Module, R: Resonator + Module, P: Pickup + Module> Module for Coupled<E, R, P> {
+    fn prepare(mut v: Coupled<E, R, P>, spec: StreamSpec) {
+        v.rate = spec.rate
+        let want_os: u64 = if v.lift_hz > 0u32 && spec.rate.lift(v.lift_hz) >= 2 { 2 } else { 1 }
+        let inner_rate = spec.rate
+        v.os = 1
+        if want_os == 2 {
+            let scaled = try spec.rate.scaled(2u32)
+            if scaled is .Ok(r) {
+                inner_rate = r
+                v.os = 2
+            }
+        }
+        let inner = StreamSpec {
+            rate: inner_rate
+            taps: spec.taps
+            seed: spec.seed
+            trace_s: spec.trace_s
+        }
+        for c in mut v.contacts {
+            c.prepare(inner)
+        }
+        v.res.prepare(inner)
+        v.pickup.prepare(inner)
+        v.hb = HalfbandPoly.new()
+        if v.one_body {
+            if v.fixed_base_hz > 0.0 {
+                v.base_hz = v.fixed_base_hz
+                v.res.tune(v.fixed_base_hz)
+                v.pickup.tune(v.fixed_base_hz)
+                v.zone = v.res.zone_weights(v.fixed_base_hz)
+            } else {
+                v.zone = cp_one_body_zone()
+            }
+        }
+    }
+
+    fn reset(mut v: Coupled<E, R, P>, seed: u64) {
+        for i in 0..v.contacts.len() {
+            let cs = if i == 0 { seed } else { hash_event_seed(seed, 11u32, i.to_u32()) }
+            v.contacts[i].reset(cs)
+            cp_slot_reset(mut v.slots[i])
+        }
+        v.res.reset(seed)
+        v.pickup.reset(seed)
+        v.hb = HalfbandPoly.new()
+        v.bend_sm.snap(0.0)
+        v.last_bend = 0.0
+        v.bend_seen = false
+        v.active = false
+        v.await_contact = false
+        v.await_slot = 0
+        v.contact_frame = .None
+        v.q_peak = 0.0
+        v.seq = 0
+        if v.one_body {
+            if v.fixed_base_hz > 0.0 {
+                v.base_hz = v.fixed_base_hz
+                v.res.tune(v.fixed_base_hz)
+                v.pickup.tune(v.fixed_base_hz)
+                v.zone = v.res.zone_weights(v.fixed_base_hz)
+            } else {
+                v.zone = cp_one_body_zone()
+            }
+        }
+    }
+}
+
+impl<E: Exciter + Module, R: Resonator + Module, P: Pickup + Module> Voice for Coupled<E, R, P> {
+    fn start(mut v: Coupled<E, R, P>, n: NoteStart) {
+        let nc = v.contacts.len()
+        if nc == 0 { return }
+        if v.one_body {
+            let c = cp_pick_contact(v, n.note)
+            let site_x = if nc > 1 {
+                cp_key_site(n.note.key)
+            } else {
+                clamp_f32(v.contacts[0].place_hint(), 0.01, 0.99)
+            }
+            v.res.place(c, site_x)
+            v.res.place(SITE_EAR, v.pickup.place_hint())
+            v.res.damp(0.0)
+            v.contacts[c].reset(n.seed)
+            v.contacts[c].note_on(n.hz, n.vel)
+            v.slots[c].note = n.note
+            v.slots[c].active = true
+            v.slots[c].held = true
+            v.slots[c].age = v.seq
+            v.slots[c].site_x = site_x
+            v.slots[c].touch[CP_AX_PLACE].snap(site_x)
+            v.seq += 1
+            v.await_contact = true
+            v.await_slot = c
+            v.contact_frame = .None
+            v.active = true
+            return
+        }
+
+        if n.fresh {
+            v.res.reset(n.seed)
+            v.pickup.reset(n.seed)
+            v.contacts[0].reset(n.seed)
+            v.bend_sm.snap(0.0)
+            v.last_bend = 0.0
+            v.hb = HalfbandPoly.new()
+            v.q_peak = 0.0
+            let hint = v.contacts[0].place_hint()
+            v.slots[0].touch[CP_AX_PRESSURE].snap(0.0)
+            v.slots[0].touch[CP_AX_SPEED].snap(0.0)
+            v.slots[0].touch[CP_AX_PLACE].snap(hint)
+            v.slots[0].touch[CP_AX_BRIGHT].snap(0.0)
+            v.slots[0].place_touched = false
+            v.slots[0].site_x = hint
+            v.res.place(0, hint)
+            v.res.place(SITE_EAR, v.pickup.place_hint())
+        } else if v.contacts[0].resets_touch_on_note() {
+            // Cancel in-flight per-note ramps from the replaced stroke while keeping its audio tail.
+            v.slots[0].touch[CP_AX_PRESSURE].snap(0.0)
+            v.slots[0].touch[CP_AX_BRIGHT].snap(0.0)
+        }
+        v.base_hz = n.hz
+        v.bend_seen = false
+        let tuned_hz = if v.last_bend != 0.0 {
+            n.hz * fast_exp2(v.last_bend * CP_INV_12)
+        } else {
+            n.hz
+        }
+        v.res.tune(tuned_hz)
+        v.pickup.tune(tuned_hz)
+        v.res.damp(0.0)
+        // Pass nominal key pitch and inherited bent pitch separately so table-backed voices keep
+        // nominal articulation and brackets without treating a held bend as a new bend gesture,
+        // while generic exciters keep note_on(tuned_hz, vel).
+        if v.last_bend != 0.0 {
+            v.contacts[0].note_on_bent(n.hz, tuned_hz, n.vel)
+        } else {
+            v.contacts[0].note_on(n.hz, n.vel)
+        }
+        v.zone = v.res.zone_weights(n.hz)
+        v.slots[0].note = n.note
+        v.slots[0].active = true
+        v.slots[0].held = true
+        v.slots[0].age = v.seq
+        v.seq += 1
+        v.await_contact = true
+        v.await_slot = 0
+        v.contact_frame = .None
+        v.active = true
+    }
+
+    fn release(mut v: Coupled<E, R, P>, vel: f32) {
+        let nc = v.contacts.len()
+        for c in 0..nc {
+            if v.slots[c].held {
+                v.slots[c].held = false
+                v.contacts[c].note_off(vel)
+            }
+        }
+    }
+
+    fn release_note(mut v: Coupled<E, R, P>, note: NoteRef, vel: f32) {
+        let nc = v.contacts.len()
+        if nc == 0 { return }
+        if !v.one_body {
+            if v.slots[0].held {
+                v.slots[0].held = false
+                v.contacts[0].note_off(vel)
+            }
+            return
+        }
+        for c in 0..nc {
+            if v.slots[c].held && v.slots[c].note == note {
+                v.slots[c].held = false
+                v.contacts[c].note_off(vel)
+            }
+        }
+    }
+
+    fn touch(mut v: Coupled<E, R, P>, axis: TouchAxis, to: Norm, over_ms: f32) {
+        let nc = v.contacts.len()
+        if nc == 0 { return }
+        let ax = cp_axis_idx(axis)
+        let target = to.raw()
+        let steps = cp_ramp_steps(v.rate, over_ms)
+        if !v.one_body {
+            if axis is .Place { v.slots[0].place_touched = true }
+            if steps == 0u32 {
+                v.slots[0].touch[ax].snap(target)
+                cp_apply_touch(mut v, 0, axis, target)
+            } else {
+                v.slots[0].touch[ax].ramp(target, steps)
+            }
+            return
+        }
+        for c in 0..nc {
+            if !v.slots[c].active { continue }
+            if steps == 0u32 {
+                v.slots[c].touch[ax].snap(target)
+                cp_apply_touch(mut v, c, axis, target)
+            } else {
+                v.slots[c].touch[ax].ramp(target, steps)
+            }
+        }
+    }
+
+    fn bend(mut v: Coupled<E, R, P>, semitones: f32, over_ms: f32) {
+        if !std.f32.is_finite(semitones) { return }
+        let steps = cp_ramp_steps(v.rate, over_ms)
+        if steps == 0u32 {
+            v.bend_sm.snap(semitones)
+            cp_apply_bend(mut v, semitones, over_ms <= 0.0)
+        } else {
+            v.bend_sm.ramp(semitones, steps)
+        }
+    }
+
+    fn damper(mut v: Coupled<E, R, P>, felt: f32) {
+        let u = clamp_f32(felt, 0.0, 1.0)
+        v.res.damp(u)
+        for c in mut v.contacts { c.damp(u) }
+    }
+
+    fn render(mut v: Coupled<E, R, P>, ctx: ProcessContext, mut bus: ZoneBus) -> f32 {
+        if !v.active { return 0.0 }
+        let hi = if ctx.hi > QUANTUM { QUANTUM } else { ctx.hi }
+        if ctx.lo >= hi { return 0.0 }
+        if ctx.lo == 0 {
+            v.q_peak = 0.0
+            cp_step_controls(mut v)
+        }
+        let peak: f32 = 0.0
+        if v.os == 2 {
+            for i in ctx.lo..hi {
+                let af = ctx.frame + i
+                let s0 = cp_substep(mut v, af)
+                let s1 = cp_substep(mut v, af)
+                let out = v.hb.downsample(s0, s1)
+                bus.f[i] = std.simd.f32x4.fma(v.zone, std.simd.f32x4.splat(out), bus.f[i])
+                let a = out.abs()
+                if a > peak { peak = a }
+            }
+        } else {
+            for i in ctx.lo..hi {
+                let out = cp_substep(mut v, ctx.frame + i)
+                bus.f[i] = std.simd.f32x4.fma(v.zone, std.simd.f32x4.splat(out), bus.f[i])
+                let a = out.abs()
+                if a > peak { peak = a }
+            }
+        }
+        if peak > v.q_peak {
+            v.q_peak = peak
+        }
+        if hi == QUANTUM {
+            let any_live = false
+            for c in 0..v.contacts.len() {
+                if v.slots[c].active && v.contacts[c].is_live() {
+                    any_live = true
+                }
+            }
+            if !any_live && v.res.energy() < CP_SLEEP_ENERGY && v.q_peak < CP_SLEEP_PEAK {
+                v.active = false
+            }
+            v.q_peak = 0.0
+        }
+        peak
+    }
+
+    fn energy(v: Coupled<E, R, P>) -> f32 {
+        v.res.energy()
+    }
+
+    fn is_active(v: Coupled<E, R, P>) -> bool {
+        v.active
+    }
+
+    fn take_contact_frame(mut v: Coupled<E, R, P>) -> Option<u64> {
+        let out = v.contact_frame
+        v.contact_frame = .None
+        out
+    }
+}

@@ -1,0 +1,460 @@
+/// Measured 48-mode resonant coated-snare head/shell/cavity bank, Bessel-like 2D radial/angular
+/// coupling, coated-head spatial roughness, spring-steel bristle-fan resonances, and moving-contact
+/// hoop-reflection comb for the continuous 2-hand wire-brush engine (`BrSnare` v2).
+///
+/// Mode frequencies, bandwidths (T60), prominences, and 24-band valley-floor offsets were measured
+/// strictly from Karoryfer Swirly Drums `train` recordings (`stir_dl1..dl4` `rr1`/`rr2`,
+/// `flutter` `rr1`/`rr2`, `snare_main`/`snare_edge` `rr1`; CC0 1.0 Universal, zero raw PCM).
+/// Source: https://github.com/sfzinstruments/karoryfer.swirly-drums (Karoryfer Samples).
+namespace bloodsound
+
+priv const BR2_QUADS: u64 = 12 // 48 resonant batter/reso/shell/cavity/upper-membrane modes
+priv const BR2_LN1000: f64 = 6.907755278982137
+priv const BR2_COMB_CAP: u64 = 512 // covers <= 2.5 ms up to 192 kHz (power of two)
+
+/// Measured resonant frequencies (Hz) of the Swirly coated 14-inch snare (140..5405 Hz).
+/// Notice the genuine physical gaps (dark valleys) at 340..430 Hz, 650..735 Hz, 940..1040 Hz,
+/// and 1420..1500 Hz matching the real drum's membrane/shell/cavity spectrum.
+priv const BR2_MODE_HZ: [f32; 48] = [
+    142.0, 168.0, 192.5, 226.5,
+    301.5, 311.8, 324.5, 443.9,
+    482.8, 548.5, 566.9, 596.8,
+    633.3, 749.5, 775.7, 799.6,
+    861.5, 892.0, 914.5, 1060.8,
+    1103.5, 1181.5, 1208.0, 1296.0,
+    1327.5, 1379.2, 1521.5, 1666.0,
+    1699.0, 1766.0, 1828.5, 1965.5,
+    2003.0, 2142.0, 2291.5, 2396.5,
+    2500.0, 2604.5, 2922.5, 3068.0,
+    3223.5, 3291.8, 3386.5, 3560.0,
+    3720.0, 3894.0, 4694.5, 5405.0,
+]
+
+/// Unpressed base T60 (seconds). At nominal stir pressure (0.45), `damp ≈ 0.62` brings each mode's
+/// -3 dB bandwidth (`2.2 / T60`) right onto the measured Swirly `train` swirl resonance width.
+priv const BR2_MODE_T60: [f32; 48] = [
+    0.110, 0.145, 0.175, 0.245,
+    0.165, 0.220, 0.115, 0.210,
+    0.175, 0.145, 0.180, 0.145,
+    0.110, 0.195, 0.145, 0.175,
+    0.068, 0.115, 0.130, 0.110,
+    0.072, 0.065, 0.120, 0.062,
+    0.068, 0.135, 0.105, 0.072,
+    0.068, 0.095, 0.095, 0.062,
+    0.085, 0.090, 0.065, 0.072,
+    0.052, 0.068, 0.075, 0.055,
+    0.070, 0.065, 0.068, 0.048,
+    0.045, 0.042, 0.055, 0.045,
+]
+
+/// Measured peak prominence (dB) above the local coated-head friction valley floor (`train` only).
+priv const BR2_MODE_PROM_DB: [f32; 48] = [
+    4.0,  5.5,  9.2, 11.2,
+    7.6,  5.0,  5.2,  4.2,
+    14.5, 6.4,  4.2,  8.0,
+    7.6,  6.8, 15.0,  5.0,
+    6.8,  7.0,  5.2,  8.2,
+    5.8,  4.2,  8.8,  6.0,
+    7.6, 15.2,  3.8,  9.6,
+    6.2,  4.4,  8.0,  6.8,
+    5.6,  4.6, 10.0,  5.6,
+    4.8,  7.4,  8.2,  4.4,
+    4.6,  4.6,  4.0,  4.0,
+    3.8,  4.0,  5.8,  5.2,
+]
+
+/// Approximate circular-membrane angular order `m` (0 = axisymmetric center-strong, 1..4 = edge lobes).
+priv const BR2_MODE_M: [u8; 48] = [
+    0u8, 0u8, 0u8, 0u8,
+    1u8, 1u8, 1u8, 2u8,
+    0u8, 2u8, 2u8, 1u8,
+    0u8, 3u8, 1u8, 3u8,
+    2u8, 1u8, 4u8, 2u8,
+    0u8, 3u8, 1u8, 2u8,
+    0u8, 1u8, 3u8, 2u8,
+    4u8, 1u8, 2u8, 0u8,
+    3u8, 1u8, 2u8, 4u8,
+    1u8, 3u8, 2u8, 0u8,
+    3u8, 1u8, 4u8, 2u8,
+    1u8, 3u8, 2u8, 4u8,
+]
+
+/// Approximate radial wavenumber index `n` (1..3) controlling nodal-ring spacing in `J_m(j_{mn} r)`.
+priv const BR2_MODE_N: [u8; 48] = [
+    1u8, 1u8, 1u8, 1u8,
+    1u8, 1u8, 1u8, 1u8,
+    2u8, 1u8, 1u8, 2u8,
+    2u8, 1u8, 2u8, 1u8,
+    2u8, 2u8, 1u8, 2u8,
+    3u8, 2u8, 2u8, 2u8,
+    3u8, 2u8, 2u8, 3u8,
+    2u8, 3u8, 2u8, 3u8,
+    2u8, 3u8, 2u8, 2u8,
+    3u8, 2u8, 3u8, 3u8,
+    2u8, 3u8, 2u8, 3u8,
+    3u8, 3u8, 2u8, 3u8,
+]
+
+/// Per-band offset (dB, subtracted from `BR_PROF_SWIRLY` mean-band profile) to recover the
+/// non-modal coated-head friction valley floor before the 48 resonant modes add their peaks back.
+/// Derived from `train` `stir_dl1..dl4` 8192-pt Welch PSD `mean - p20_floor` (plus subtle 317/400 Hz
+/// valley carving and slight 8..16 kHz air restoration).
+priv const BR2_FLOOR_DROP_DB: [f32; 24] = [
+    2.0, 2.4, 4.4, 3.6, 4.4, 5.8, 5.6, 6.8,
+    4.4, 7.2, 3.0, 5.8, 3.6, 2.7, 3.4, 2.2,
+    1.6, 2.0, 0.9, 0.1, -0.2, 0.1, 0.2, 0.2,
+]
+
+/// Base spring-steel bristle-fan bending resonance frequencies (Hz) for a single wire brush.
+priv const BR2_BRISTLE_HZ: [f32; 4] = [1880.0, 3160.0, 4620.0, 6180.0]
+priv const BR2_BRISTLE_Q: [f32; 4] = [12.0, 14.0, 15.0, 13.0]
+priv const BR2_BRISTLE_G: [f32; 4] = [0.22, 0.26, 0.30, 0.24]
+
+/// Smooth, normalized Bessel-like radial + angular coupling `|J_m(j_{mn} r)|` in `[0.35, 1.25]`,
+/// normalized so the nominal swirl zone (`r ≈ 0.52`) sits near `1.0` while center (`r -> 0`) and
+/// edge (`r -> 0.92`) naturally shift which modes ring and which pass near nodal rings.
+@inline
+priv fn br2_mode_shape(m: u8, n: u8, r: f32, theta: f32, idx: u64) -> f32 {
+    let rc = clamp_f32(r, 0.0, 0.98)
+    // Approximate first zeros j_{m,n} of J_m and smooth radial envelope.
+    let mf = m.to_f32()
+    let nf = n.to_f32()
+    let z = (mf * 1.18 + (nf - 0.25) * 3.14159265) * rc
+    let rad = if m == 0u8 {
+        // J_0 peaks at center (r = 0), crosses nodal rings cleanly, fades toward hoop.
+        let env = 1.0 / std.f32.sqrt(1.0 + 0.55 * z)
+        0.38 + 0.95 * env * std.f32.cos(z * 0.72).abs()
+    } else {
+        // J_m (m >= 1) is quiet at center, peaks outward (higher m peaks closer to rim).
+        let peak_r = clamp_f32(0.38 + 0.11 * mf, 0.42, 0.84)
+        let rise = clamp_f32(rc / peak_r, 0.0, 1.0)
+        let edge_env = std.f32.sin(rise * 1.5707963) * (1.0 - 0.22 * std.num.max(0.0, rc - 0.82) * 5.0)
+        let ring = 0.55 + 0.45 * std.f32.sin(z * 0.78 + 0.4 * mf).abs()
+        0.28 + 1.05 * edge_env * ring
+    }
+    // Subtle angular lobe modulation (each mode oriented at a deterministic lug angle).
+    let ang = if m == 0u8 {
+        1.0
+    } else {
+        let phi0 = (idx % 7).to_f32() * 0.8976
+        0.84 + 0.22 * std.f32.cos(mf * theta + phi0).abs()
+    }
+    clamp_f32(rad * ang, 0.22, 1.38)
+}
+
+/// Deterministic 2D coated-Mylar spatial roughness in `[0.82, 1.18]`.
+/// Slightly smoother (played-in) near the center (`r < 0.25`), subtly toothier toward the mid/outer
+/// track (`r = 0.45..0.85`), with smooth multi-scale grain as `(x, y)` orbits the head.
+@inline
+priv fn br2_roughness(x: f32, y: f32, r: f32) -> f32 {
+    let wear = 0.90 + 0.16 * clamp_f32((r - 0.18) / 0.55, 0.0, 1.0)
+    let g1 = std.f32.sin(x * 7.3 + y * 5.1 + 0.4)
+    let g2 = std.f32.cos(x * 13.7 - y * 11.9 + 1.7)
+    let g3 = std.f32.sin((x - y) * 23.1 + 2.9)
+    clamp_f32(wear * (1.0 + 0.07 * g1 + 0.05 * g2 + 0.03 * g3), 0.78, 1.22)
+}
+
+/// Live 48-mode SIMD resonant coated snare head (shared by both brush hands and `BrushTap`).
+priv struct Br2Head {
+    rate: SampleRate = SampleRate.studio()
+    tune: f32 = 1.0
+    last_prs: f32 = -1.0
+    re: [simd<f32, 4>; 12] = [std.simd.f32x4.splat(0.0); 12]
+    im: [simd<f32, 4>; 12] = [std.simd.f32x4.splat(0.0); 12]
+    rc: [simd<f32, 4>; 12] = [std.simd.f32x4.splat(0.0); 12]
+    rs: [simd<f32, 4>; 12] = [std.simd.f32x4.splat(0.0); 12]
+    /// Rate-aware exact peak-normalized input gain `2 * (1 - rad) * (10^(prom/20) - 1) * scale`.
+    in_g: [simd<f32, 4>; 12] = [std.simd.f32x4.splat(0.0); 12]
+    /// Per-hand smoothed Bessel coupling weights (updated every control step).
+    w0: [simd<f32, 4>; 12] = [std.simd.f32x4.splat(1.0); 12]
+    w1: [simd<f32, 4>; 12] = [std.simd.f32x4.splat(1.0); 12]
+    /// Alternating subtle polarity on dense upper modes prevents artificial coherent stacking.
+    pol: [simd<f32, 4>; 12] = [std.simd.f32x4.splat(1.0); 12]
+}
+
+priv fn br2_head_prepare(mut h: Br2Head, rate: SampleRate, tune: f32) {
+    h.rate = rate
+    h.tune = clamp_f32(tune, 0.5, 2.0)
+    for q in 0..BR2_QUADS {
+        let pa: [f32; 4] = [1.0; 4]
+        for l in 0..4 {
+            let idx = q * 4 + l
+            pa[l] = if (idx & 1u64) == 0u64 { 1.0 } else { -1.0 }
+        }
+        h.pol[q] = std.simd.f32x4.from_array(pa)
+    }
+    h.last_prs = -1.0
+    br2_head_rebuild(mut h, 0.0)
+    br2_head_reset(mut h)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn br2_head_reset(mut h: Br2Head) {
+    let z = std.simd.f32x4.splat(0.0)
+    let o = std.simd.f32x4.splat(1.0)
+    for q in 0..BR2_QUADS {
+        h.re[q] = z; h.im[q] = z
+        h.w0[q] = o; h.w1[q] = o
+    }
+    br2_head_rebuild(mut h, 0.0)
+}
+
+/// Rebuilds coupled-form poles and rate-invariant peak-normalized input gains for hand pressure `prs`.
+/// Pressing into the coated head gently shortens T60 and raises pitch by up to ~8 cents (`+0.46%`).
+@budget(max_heap_allocs: 0)
+priv fn br2_head_rebuild(mut h: Br2Head, prs: f32) {
+    let sr = h.rate.hz()
+    let p = clamp_f32(prs, 0.0, 1.0).to_f64()
+    let damp = 1.0 / (1.0 + 1.35 * p)
+    let lift = h.tune.to_f64() * (1.0 + 0.0046 * p)
+    // Gentle prominence trim so closely spaced upper modes (1..5.4 kHz) match real flatness.
+    let p_lo = 0.82 - 0.12 * p
+    let p_hi = 0.60 - 0.10 * p
+    for q in 0..BR2_QUADS {
+        let rc: [f32; 4] = [0.0; 4]
+        let rs: [f32; 4] = [0.0; 4]
+        let ig: [f32; 4] = [0.0; 4]
+        for l in 0..4 {
+            let idx = q * 4 + l
+            let f = BR2_MODE_HZ[idx].to_f64() * lift
+            if f >= 0.45 * sr { continue }
+            let t60 = std.num.max(0.016, BR2_MODE_T60[idx].to_f64() * damp)
+            let rad = std.num.min(std.f64.exp(-BR2_LN1000 / (t60 * sr)), 1.0 - 1.2e-7)
+            let (sn, cs) = std.f64.sin_cos(std.f64.TAU * f / sr)
+            rc[l] = (rad * cs).to_f32()
+            rs[l] = (rad * sn).to_f32()
+            // Exact real-input quadrature peak gain: |Re(H(e^{jw}))| = g / (2 * (1 - rad)).
+            // Target excess amplitude ratio sqrt(10^(prom/10) - 1) so power adds cleanly over floor.
+            let prom_lin2 = std.f64.pow(10.0, BR2_MODE_PROM_DB[idx].to_f64() * 0.1)
+            let u_hi = clamp_f64((f - 850.0) / 550.0, 0.0, 1.0)
+            let ps = p_lo + u_hi * (p_hi - p_lo)
+            let peak_g = std.f64.sqrt(std.num.max(0.0, prom_lin2 - 1.0)) * ps
+            ig[l] = (2.0 * (1.0 - rad) * peak_g).to_f32()
+        }
+        h.rc[q] = std.simd.f32x4.from_array(rc)
+        h.rs[q] = std.simd.f32x4.from_array(rs)
+        h.in_g[q] = std.simd.f32x4.from_array(ig)
+    }
+    h.last_prs = prs
+}
+
+/// Updates per-hand Bessel-like coupling weights (called at control rate, smoothed to avoid zippering).
+@budget(max_heap_allocs: 0)
+priv fn br2_head_update_weights(mut h: Br2Head, hand: u64, r: f32, theta: f32, spread: f32) {
+    // Wider brush fan averages slightly across nodal rings (flatter spatial contrast);
+    // tight/retracted fan (spread -> 0) excites sharper local mode-shape contrast.
+    let avg = clamp_f32(0.18 + 0.34 * spread, 0.15, 0.55)
+    let sm = std.simd.f32x4.splat(0.25)
+    let om = std.simd.f32x4.splat(0.75)
+    for q in 0..BR2_QUADS {
+        let wa: [f32; 4] = [1.0; 4]
+        for l in 0..4 {
+            let idx = q * 4 + l
+            let s = br2_mode_shape(BR2_MODE_M[idx], BR2_MODE_N[idx], r, theta, idx)
+            wa[l] = s * (1.0 - avg) + avg
+        }
+        let tgt = std.simd.f32x4.from_array(wa)
+        if hand == 0 {
+            h.w0[q] = h.w0[q] * om + tgt * sm
+        } else {
+            h.w1[q] = h.w1[q] * om + tgt * sm
+        }
+    }
+}
+
+/// Excites the shared 48-mode head from a `BrushTap` strike (zero-alloc, smooth quadrature kick).
+@budget(max_heap_allocs: 0)
+priv fn br2_head_excite_tap(mut h: Br2Head, vel: f32, radius: f32, seed: u64) {
+    let sd = seed | 1u64
+    let r = clamp_f32(radius, 0.0, 0.96)
+    let v = clamp_f32(vel, 0.02, 1.0)
+    let theta = rng_u01(mut sd) * 6.2831853
+    let amp = db_to_lin(26.0 * (v - 0.9) - 40.0 * std.num.max(0.0, 0.25 - v)) * 0.0055
+    for q in 0..BR2_QUADS {
+        let wa: [f32; 4] = [0.0; 4]
+        for l in 0..4 {
+            let idx = q * 4 + l
+            let hz = BR2_MODE_HZ[idx]
+            let tilt = 1.0 / (1.0 + hz / 1400.0)
+            let s = br2_mode_shape(BR2_MODE_M[idx], BR2_MODE_N[idx], r, theta, idx)
+            wa[l] = s * tilt * amp
+        }
+        let s4 = hv_noise4(mut sd)
+        // Inject into `re` so output quadrature `im` starts at zero and rises over a quarter-cycle (no click).
+        h.re[q] = h.re[q] + std.simd.f32x4.from_array(wa) * s4
+    }
+}
+
+/// Advances all 48 modes by one sample, excited by hand 0 (`e0`) and hand 1 (`e1`) shaped friction.
+/// Returns `(total_head, low_mid_head)` where `low_mid_head` drives the sympathetic snare wires.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn br2_head_step(mut h: Br2Head, e0: f32, e1: f32) -> (f32, f32) {
+    let zero = std.simd.f32x4.splat(0.0)
+    let bias = std.simd.f32x4.splat(DENORM_BIAS)
+    let v0 = std.simd.f32x4.splat(e0)
+    let v1 = std.simd.f32x4.splat(e1)
+    let sum = zero
+    let lo = zero
+    for q in 0..BR2_QUADS {
+        let drv = (h.w0[q] * v0 + h.w1[q] * v1) * h.in_g[q]
+        let a = h.re[q] + drv
+        let c = h.im[q]
+        // Output quadrature `c` (90-deg shifted) adds cleanly in power with the direct
+        // friction floor, avoiding phase-notch dips at resonance.
+        let y = c * h.pol[q]
+        sum = sum + y
+        if q < 4 { lo = lo + y }
+        h.re[q] = std.simd.f32x4.fma(a, h.rc[q], bias - c * h.rs[q])
+        h.im[q] = std.simd.f32x4.fma(a, h.rs[q], c * h.rc[q])
+    }
+    (std.simd.f32x4.reduce_add(sum), std.simd.f32x4.reduce_add(lo))
+}
+
+@inline
+priv fn br2_head_energy(h: Br2Head) -> f32 {
+    let acc = std.simd.f32x4.splat(0.0)
+    for q in 0..BR2_QUADS {
+        acc = std.simd.f32x4.fma(h.re[q], h.re[q], acc)
+        acc = std.simd.f32x4.fma(h.im[q], h.im[q], acc)
+    }
+    std.simd.f32x4.reduce_add(acc)
+}
+
+/// Per-hand 4-mode spring-steel bristle-fan bending resonator + moving-contact hoop reflection comb.
+priv struct Br2Fan {
+    re: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    im: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    rc: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    rs: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    ig: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    last_shift: f32 = -1.0
+    // Moving-contact rim/hoop reflection (subtle, low-passed, zero-alloc ring).
+    comb: [f32; 512] = [0.0; 512]
+    wr: u64 = 0
+    comb_lp: f32 = 0.0
+    comb_a: f32 = 0.35
+    del_cur: f32 = 16.0
+    del_tgt: f32 = 16.0
+    del_sm: f32 = 0.002
+    // 4-lane PhISM smoothed stick-slip micro-scrape cluster envelope (no 1-sample impulses!).
+    cl_env: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    cl_lp: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+}
+
+priv fn br2_fan_prepare(mut f: Br2Fan, rate: SampleRate) {
+    let sr = rate.hz()
+    let fc = std.num.min(5200.0, 0.35 * sr)
+    f.comb_a = (1.0 - std.f64.exp(-std.f64.TAU * fc / sr)).to_f32()
+    f.del_sm = rate.smooth_alpha(16.0, 1)
+    f.last_shift = -1.0
+    br2_fan_tune(mut f, rate, 0.55, 0.45)
+    br2_fan_reset(mut f, rate)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn br2_fan_reset(mut f: Br2Fan, rate: SampleRate) {
+    let z = std.simd.f32x4.splat(0.0)
+    f.re = z; f.im = z; f.cl_env = z; f.cl_lp = z
+    for i in 0..BR2_COMB_CAP { f.comb[i] = 0.0 }
+    f.wr = 0; f.comb_lp = 0.0
+    let d0 = clamp_f32((0.68 * 0.001 * rate.hz()).to_f32(), 2.0, (BR2_COMB_CAP - 4).to_f32())
+    f.del_cur = d0; f.del_tgt = d0
+    f.last_shift = -1.0
+    br2_fan_tune(mut f, rate, 0.55, 0.45)
+}
+
+/// Shifts the 4 subtle spring-steel bristle-fan bending modes with `spread` and `pressure`.
+/// Retracted/tight fan (`spread -> 0`) is stiffer (+11%); wide fan (`spread -> 1`) is silkier (-9%).
+@budget(max_heap_allocs: 0)
+priv fn br2_fan_tune(mut f: Br2Fan, rate: SampleRate, spread: f32, prs: f32) {
+    let sh = 1.0 + 0.20 * (0.55 - clamp_f32(spread, 0.0, 1.0)) + 0.06 * clamp_f32(prs, 0.0, 1.0)
+    if (sh - f.last_shift).abs() < 0.008 { return }
+    let sr = rate.hz()
+    let rc: [f32; 4] = [0.0; 4]; let rs: [f32; 4] = [0.0; 4]; let ig: [f32; 4] = [0.0; 4]
+    let tight = 1.0 + 0.35 * (0.55 - clamp_f32(spread, 0.0, 1.0))
+    for l in 0..4 {
+        let hz = BR2_BRISTLE_HZ[l].to_f64() * sh.to_f64()
+        if hz >= 0.43 * sr { continue }
+        let bw = hz / BR2_BRISTLE_Q[l].to_f64()
+        let rad = std.num.min(std.f64.exp(-std.f64.PI * bw / sr), 1.0 - 1.2e-7)
+        let (sn, cs) = std.f64.sin_cos(std.f64.TAU * hz / sr)
+        rc[l] = (rad * cs).to_f32()
+        rs[l] = (rad * sn).to_f32()
+        ig[l] = (2.0 * (1.0 - rad) * BR2_BRISTLE_G[l].to_f64() * tight.to_f64()).to_f32()
+    }
+    f.rc = std.simd.f32x4.from_array(rc)
+    f.rs = std.simd.f32x4.from_array(rs)
+    f.ig = std.simd.f32x4.from_array(ig)
+    f.last_shift = sh
+}
+
+/// Generates a smooth, band-limited 4-lane PhISM-style coated-head micro-scrape excitation vector.
+/// Zero 1-sample bipolar impulses: multi-strand contact clusters trigger finite-duration (0.2..1.4 ms)
+/// 2-pole-smoothed envelopes that softly modulate a smooth Gaussian-like friction carrier.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn br2_fan_excite(
+    mut f: Br2Fan, mut rng: u64, p_trig: f32, cl_dec: f32, cl_atk: f32, grain_amt: f32, norm: f32,
+) -> simd<f32, 4> {
+    let bias = std.simd.f32x4.splat(DENORM_BIAS)
+    let kick: [f32; 4] = [0.0; 4]
+    for l in 0..4 {
+        if rng_u01(mut rng) < p_trig {
+            // Positive clustered strand-bundle energy (never a raw bipolar 1-sample spike!).
+            kick[l] = (0.35 + 0.65 * rng_u01(mut rng)) * norm
+        }
+    }
+    let dec = std.simd.f32x4.splat(cl_dec)
+    let atk = std.simd.f32x4.splat(cl_atk)
+    f.cl_env = std.simd.f32x4.fma(f.cl_env, dec, std.simd.f32x4.from_array(kick) + bias)
+    // Second pole gives a smooth rounded ~0.15..0.35 ms rise and ~0.3..1.4 ms tail (zero crackle).
+    f.cl_lp = f.cl_lp + atk * (f.cl_env - f.cl_lp)
+    let base = std.simd.f32x4.splat(1.0 - grain_amt)
+    let g_v = std.simd.f32x4.splat(grain_amt)
+    let mod_env = std.simd.f32x4.min(std.simd.f32x4.fma(f.cl_lp, g_v, base), std.simd.f32x4.splat(2.4))
+    // Smooth unit-variance carrier (average of 2 independent hv_noise4 draws -> softer, Gaussian-like).
+    let n1 = hv_noise4(mut rng)
+    let n2 = hv_noise4(mut rng)
+    let carrier = (n1 + n2) * std.simd.f32x4.splat(0.70710678)
+    carrier * mod_env
+}
+
+/// Applies the subtle spring-steel bristle-fan resonance and moving-contact hoop/rim reflection.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn br2_fan_color(mut f: Br2Fan, x: f32, rim_amt: f32) -> f32 {
+    let bias = std.simd.f32x4.splat(DENORM_BIAS)
+    let a = f.re + f.ig * std.simd.f32x4.splat(x)
+    let c = f.im
+    let br = std.simd.f32x4.reduce_add(c)
+    f.re = std.simd.f32x4.fma(a, f.rc, bias - c * f.rs)
+    f.im = std.simd.f32x4.fma(a, f.rs, c * f.rc)
+
+    // Smooth fractional-delay reflection from the nearest hoop/rim (0.20..1.35 ms).
+    f.del_cur = f.del_cur + f.del_sm * (f.del_tgt - f.del_cur)
+    let di = f.del_cur.to_u64()
+    let frac = f.del_cur - di.to_f32()
+    let mask = BR2_COMB_CAP - 1
+    let r0 = (f.wr + BR2_COMB_CAP - di) & mask
+    let r1 = (r0 + BR2_COMB_CAP - 1) & mask
+    let d = f.comb[r0] + frac * (f.comb[r1] - f.comb[r0])
+    f.comb[f.wr] = x
+    f.wr = (f.wr + 1) & mask
+    f.comb_lp = f.comb_lp + f.comb_a * (d - f.comb_lp) + DENORM_BIAS
+    x + br * 0.42 - f.comb_lp * rim_amt
+}
+
+priv fn br2_head_is_finite(h: Br2Head) -> bool {
+    for q in 0..BR2_QUADS {
+        if !sw_x4_finite(h.re[q]) || !sw_x4_finite(h.im[q]) || !sw_x4_finite(h.rc[q]) || !sw_x4_finite(h.rs[q]) { return false }
+        if !sw_x4_finite(h.in_g[q]) || !sw_x4_finite(h.w0[q]) || !sw_x4_finite(h.w1[q]) { return false }
+    }
+    true
+}
+
+priv fn br2_fan_is_finite(f: Br2Fan) -> bool {
+    if !sw_x4_finite(f.re) || !sw_x4_finite(f.im) || !sw_x4_finite(f.cl_env) || !sw_x4_finite(f.cl_lp) { return false }
+    if !std.f32.is_finite(f.comb_lp) || !std.f32.is_finite(f.del_cur) { return false }
+    true
+}

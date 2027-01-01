@@ -1,0 +1,746 @@
+/// Phase-locked harmonic source for blown and bowed instruments (`HarmonicSpec`, `HarmonicSource`).
+///
+/// Every harmonic is a power of one rotating phasor, so partials can never beat against each
+/// other or alias, and hiss exists only where the breath bank puts it. The player lives in a few
+/// slow states: oscillation energy that grows like a self-sustained reed or lip, blowing pressure
+/// that moves loudness and brightness together, pitch that scoops in and later carries vibrato,
+/// and an independent slow drift per harmonic. A note that starts while another is sounding is a
+/// slur: pitch and envelope glide and nothing is tongued.
+///
+/// Nobody plays two notes alike. Each one gets an effort and an aim of its own: the line pushes toward
+/// its high notes, some keys speak louder than others, the breath leans while a note lasts, and the pitch
+/// starts beside the note and settles. In recorded solos neighboring notes differ by about 3 dB.
+namespace bloodsound
+
+priv const EH_STEP: u64 = 64
+priv const EH_GROUPS: u64 = 32
+priv const EH_LOG2_10_OVER_20: f32 = 0.16609640474436813
+priv const EH_LIVE: f32 = 1.0e-9
+priv const EH_TOP_HZ: f32 = 18600.0
+priv const EH_REF_VEL: f32 = 0.84
+/// Peak amplitude of a tone whose partials sum to 0 dB: -18 dBFS RMS at the reference dynamic.
+priv const EH_REF_AMP: f32 = 0.17804
+priv const EH_BANDS: u64 = 12
+priv const EH_HILBERT: u64 = 256
+
+/// Declarative harmonic-source recipe (`Copy`, `<= 60` bytes so `ExciterSpec` stays `<= 64` bytes).
+@derive(Copy, Eq, Show)
+pub struct HarmonicSpec {
+    pub model: HarmonicModel = .TenorSax
+    /// Slur time between two connected notes.
+    pub glide_ms: u8 = 24u8
+    pub vib_delay_ms: u16 = 540u16
+    /// Time the tone takes to speak once it is tongued or bowed, soft notes a little longer.
+    pub attack_ms: f32 = 44.0
+    /// Time to fall 20 dB after the breath stops.
+    pub release_ms: f32 = 110.0
+    /// Level at the start of a tongued note against the held tone, dB. Most players lean into a note, so
+    /// this is mostly negative; the note settles within [[HarmonicModel.settle_s]].
+    pub accent_db: f32 = -3.5
+    /// Tongue noise. Above 0.6 the reed slaps.
+    pub tongue: f32 = 0.30
+    /// Breath noise offset from the measured level, dB.
+    pub breath_db: f32 = 0.0
+    /// Loudness change over the full velocity range, dB.
+    pub loud_db: f32 = 30.0
+    /// Extra loudness change of the highest harmonics, dB.
+    pub bright_db: f32 = 14.0
+    /// Static high-frequency tilt, dB.
+    pub tilt_db: f32 = 0.0
+    pub scoop_cents: f32 = -55.0
+    pub vib_cents: f32 = 9.0
+    pub vib_hz: f32 = 5.1
+    /// Slow wander of pitch and of every harmonic by itself, and from 0.5 the full difference between one
+    /// note and the next. 0.0 is a perfectly steady tone.
+    pub drift: f32 = 1.0
+    /// Growl: a loose throat that flutters 26 to 42 times a second, with a little of a sung note.
+    pub growl: f32 = 0.0
+    /// How much darker a note starts than it settles, dB at the top. Brass brightens as the
+    /// standing wave in the horn builds up; a hard-tongued low reed starts brighter (negative).
+    pub bloom_db: f32 = 0.0
+}
+
+/// Rate-aware, zero-allocation harmonic source.
+pub struct HarmonicSource {
+    priv spec: HarmonicSpec
+    priv rate: SampleRate = SampleRate.studio()
+    priv table: HarmonicTable = HarmonicTable.empty()
+    priv dt: f32 = 0.0013333333
+    priv seed: u64 = 1
+    // Note
+    priv held: bool = false
+    priv sounding: bool = false
+    priv n: u64 = 0
+    priv hz_to: f32 = 220.0
+    priv hz_from: f32 = 220.0
+    priv vel: f32 = 0.0
+    priv press: f32 = 0.0
+    priv press_to: f32 = 0.0
+    priv slur: f32 = 1.0
+    priv slur_rate: f32 = 1.0
+    priv age: f32 = 0.0
+    priv energy: f32 = 0.0
+    priv grow: f32 = 1.2
+    priv fall: f32 = 0.9
+    priv accent: f32 = 0.0
+    priv bloom: f32 = 0.0
+    priv burst: f32 = 0.0
+    priv scoop: f32 = 0.0
+    priv scoop_slow: f32 = 0.0
+    /// Middle of the line so far as a MIDI number, 0.0 before the first note.
+    priv home: f32 = 0.0
+    /// Departure of this note from the written velocity, and how far the breath leans from there.
+    priv effort: f32 = 0.0
+    priv lean: f32 = 0.0
+    priv lean_to: f32 = 0.0
+    /// Cents beside the written pitch where the note settles, and what is left until then.
+    priv rest: f32 = 0.0
+    priv aim: f32 = 0.0
+    priv dip_db: f32 = 1.8
+    // Slow life
+    priv vib_ph: f32 = 0.0
+    priv vib_depth: f32 = 1.0
+    priv wander: f32 = 0.0
+    priv wander_in: f32 = 0.0
+    priv quiver: f32 = 0.0
+    priv swell: f32 = 0.0
+    priv swell_in: f32 = 0.0
+    priv turn: u64 = 0
+    // Touch
+    priv touch_bright: f32 = 0.0
+    priv touch_growl: f32 = 0.0
+    priv touch_vib: f32 = 1.0
+    // Phasors: tone and growl voice
+    priv zr: f32 = 1.0
+    priv zi: f32 = 0.0
+    priv gr: f32 = 1.0
+    priv gi: f32 = 0.0
+    priv growl_hz: f32 = 128.0
+    priv flutter_ph: f32 = 0.0
+    priv flutter_hz: f32 = 33.0
+    priv flutter_deep: f32 = 1.0
+    priv flutter_pace: f32 = 1.0
+    // Position in the current period, and how far its start and its end miss the beat, radians.
+    priv beat: f32 = 0.0
+    priv miss: [f32; 2] = [0.0; 2]
+    // Per harmonic
+    priv base: Vec<f32> = []
+    priv prev: Vec<f32> = []
+    priv weight: Vec<f32> = []
+    priv order: Vec<f32> = []
+    /// Harmonic numbers in 24ths of an octave.
+    priv steps: Vec<f32> = []
+    priv cos_to: Vec<f32> = []
+    priv sin_to: Vec<f32> = []
+    priv cos_from: Vec<f32> = []
+    priv sin_from: Vec<f32> = []
+    priv drift_in: Vec<f32> = []
+    priv drift_db: Vec<f32> = []
+    priv cot: Vec<f32> = []
+    priv ar: Vec<simd<f32, 4>> = []
+    priv ai: Vec<simd<f32, 4>> = []
+    priv dr: Vec<simd<f32, 4>> = []
+    priv di: Vec<simd<f32, 4>> = []
+    // Breath bank
+    priv s1: [simd<f32, 4>; 6] = [std.simd.f32x4.splat(0.0); 6]
+    priv s2: [simd<f32, 4>; 6] = [std.simd.f32x4.splat(0.0); 6]
+    priv c1: [simd<f32, 4>; 3] = [std.simd.f32x4.splat(0.0); 3]
+    priv c2: [simd<f32, 4>; 3] = [std.simd.f32x4.splat(0.0); 3]
+    priv c3: [simd<f32, 4>; 3] = [std.simd.f32x4.splat(0.0); 3]
+    priv air_gain: [f32; 12] = [0.0; 12]
+    priv air_weight: [f32; 12] = [0.0; 12]
+    priv air: [simd<f32, 4>; 3] = [std.simd.f32x4.splat(0.0); 3]
+    // Rendered step (v1) and optional H+N+T v2 jazz horn state (empty for non-v2 models).
+    priv out: Vec<f32> = []
+    priv at: u64 = 64
+    priv v2: Vec<HornV2> = []
+    priv ctrl: HornControl = HornControl {}
+}
+
+/// Creates a source from `spec`. Buffers are allocated by `prepare`.
+pub fn HarmonicSource.new(spec: HarmonicSpec) -> HarmonicSource { HarmonicSource { spec, ctrl: hc_nominal(spec.model) } }
+
+@inline
+priv fn eh_smooth(x: f32) -> f32 { let u = clamp_f32(x, 0.0, 1.0); u * u * (3.0 - 2.0 * u) }
+
+/// Per-step factor of an exponential with time constant `tau_s`.
+@inline
+priv fn eh_decay(dt: f32, tau_s: f32) -> f32 { fast_exp(-dt / std.num.max(1.0e-4, tau_s)) }
+
+/// Brightness weight of a partial at `hz`: 0 below 400 Hz, 1 at 3.2 kHz, 1.25 at the top.
+@inline
+priv fn eh_weight(hz: f32) -> f32 { clamp_f32(std.f32.log2(std.num.max(1.0, hz) / 400.0) / 3.0, 0.0, 1.25) }
+
+/// Minimum-phase angles for the level envelope, from the discrete Hilbert transform of log level,
+/// plus the smear of the instrument.
+priv fn eh_phases(mut e: HarmonicSource) {
+    let n = std.num.min(e.n, EH_HILBERT / 2)
+    let smear = std.f32.PI * e.spec.model.smear()
+    let nep: f32 = 0.115129255
+    for k in 1..=n {
+        let s: f32 = 0.0
+        // Odd offsets only; the envelope is even in harmonic number and flat past the top.
+        let j = 1u64
+        while j < EH_HILBERT / 2 {
+            let up = k + j
+            let dn = if k >= j { k - j } else { j - k }
+            let a = std.num.max(-64.0, e.base[std.num.min(n, std.num.max(1u64, up)) - 1])
+            let b = std.num.max(-64.0, e.base[std.num.min(n, std.num.max(1u64, dn)) - 1])
+            s += (b - a) * e.cot[j]
+            j += 2
+        }
+        let i = (k - 1).to_f32()
+        let ph = -s * nep * 2.0 / EH_HILBERT.to_f32() - smear * i * i / (i + 9.0)
+        e.cos_to[k - 1] = std.f32.cos(ph)
+        e.sin_to[k - 1] = std.f32.sin(ph)
+    }
+}
+
+/// Fills the level envelope of the note about to sound.
+priv fn eh_voice(mut e: HarmonicSource, hz: f32, vel: f32) {
+    let s = e.spec
+    let midi = 69.0 + 12.0 * std.f32.log2(hz / 440.0)
+    let nl = e.table.layers()
+    let lo: u64 = 0
+    while lo + 2 < nl && e.table.layer_vel(lo + 1) < vel { lo += 1 }
+    let multi = nl > 1
+    let v0 = if nl > 0 { e.table.layer_vel(lo) } else { EH_REF_VEL }
+    let v1 = if multi { e.table.layer_vel(lo + 1) } else { v0 }
+    let mix = if multi { clamp_f32((vel - v0) / (v1 - v0), -0.6, 1.5) } else { 0.0 }
+    let loud = s.loud_db * (vel - EH_REF_VEL)
+    // Below the softest measured layer the tone keeps closing toward a subtone.
+    let soft = std.num.max(0.0, (if multi { std.num.min(0.42, e.table.layer_vel(0)) } else { 0.42 }) - vel)
+    let dyn = (if multi { 0.0 } else { s.bright_db * (vel - EH_REF_VEL) }) - 34.0 * soft * soft / 0.18
+    let ceil = std.num.min(EH_TOP_HZ + 900.0, e.rate.ceiling().to_f32())
+    let top = std.num.min(HARMONIC_MAX, (ceil / hz).to_u64() + 1)
+    e.n = std.num.max(4u64, (top + 3) / 4 * 4)
+    for k in 1..=HARMONIC_MAX {
+        let f = k.to_f32() * hz
+        let w = eh_weight(f)
+        e.weight[k - 1] = w
+        // Upper partials are products of the lower ones, so they grow and die faster.
+        e.order[k - 1] = 1.0 + 1.7 * clamp_f32((k - 1).to_f32() / 7.0, 0.0, 1.0) + 0.8 * clamp_f32((k.to_f32() - 8.0) / 16.0, 0.0, 1.0)
+        let l = -99.0
+        if k <= e.n && nl > 0 {
+            l = e.table.level(lo, midi, k)
+            if multi { l += mix * (e.table.level(lo + 1, midi, k) - l) }
+        }
+        e.base[k - 1] = l + loud + w * (dyn + s.tilt_db)
+    }
+    eh_phases(mut e)
+    if !e.table.has_body() { return }
+    // The body turns the phase of every partial. A player bows notes that the body swallows a little
+    // harder, so part of the difference in loudness goes away.
+    let at = eh_body_at(hz)
+    let sum: f32 = 1.0e-9
+    for k in 0..e.n {
+        let x = at + e.steps[k]
+        let ph = e.table.body_phase(x)
+        let c = std.f32.cos(ph)
+        let d = std.f32.sin(ph)
+        let re = e.cos_to[k] * c - e.sin_to[k] * d
+        e.sin_to[k] = e.cos_to[k] * d + e.sin_to[k] * c
+        e.cos_to[k] = re
+        sum += fast_exp2(2.0 * std.num.max(-140.0, e.base[k] - loud + e.table.body_db(x)) * EH_LOG2_10_OVER_20)
+    }
+    let even = -7.0 * std.f32.log10(sum)
+    for k in 0..e.n { e.base[k] = e.base[k] + even }
+}
+
+/// Position of a frequency on the body curve.
+@inline
+priv fn eh_body_at(hz: f32) -> f32 { 24.0 * std.f32.log2(std.num.max(20.0, hz) / 55.0) }
+
+priv fn eh_coeffs(mut e: HarmonicSource) {
+    let s = e.spec
+    let sr = e.rate.hz().to_f32()
+    e.dt = EH_STEP.to_f32() / sr
+    // Logistic growth: 10% to 90% of amplitude takes 3.02 time constants.
+    let quick = clamp_f32(1.25 - 0.35 * e.vel, 0.7, 1.5)
+    let slap = clamp_f32((s.tongue - 0.6) * 2.5, 0.0, 1.0)
+    let atk = clamp_f32(s.attack_ms * quick * (1.0 - 0.6 * slap), 2.0, 400.0) * 0.001
+    e.grow = fast_exp(std.num.min(6.0, 2.0 * e.dt * 3.02 / atk))
+    e.fall = fast_exp(-e.dt * 4.60517 / (clamp_f32(s.release_ms, 8.0, 1500.0) * 0.001))
+    e.slur_rate = e.dt / (clamp_f32(s.glide_ms.to_f32(), 4.0, 250.0) * 0.001)
+    let (lo, step) = s.model.air_layout()
+    for g in 0..3 {
+        let a1: [f32; 4] = [0.0; 4]
+        let a2: [f32; 4] = [0.0; 4]
+        let a3: [f32; 4] = [0.0; 4]
+        for l in 0..4 {
+            let b = g * 4 + l
+            let fc = lo * std.f32.pow(2.0, step * b.to_f32())
+            let q = 1.1 / step
+            e.air_weight[b] = eh_weight(fc)
+            let t = std.f32.tan(std.f32.PI * std.num.min(0.45, fc / sr))
+            let k = 1.0 / q
+            let d = 1.0 / (1.0 + t * (t + k))
+            a1[l] = d
+            a2[l] = t * d
+            a3[l] = t * t * d
+            // Uniform noise has variance 1/3; two peak-normalized stages pass pi/4 * fc/q of it.
+            let density = 2.0 / (3.0 * sr)
+            let power = density * 0.25 * std.f32.PI * fc / q
+            e.air_gain[b] = if fc < 0.45 * sr { k * k / std.f32.sqrt(power) } else { 0.0 }
+        }
+        e.c1[g] = std.simd.f32x4.from_array(a1)
+        e.c2[g] = std.simd.f32x4.from_array(a2)
+        e.c3[g] = std.simd.f32x4.from_array(a3)
+    }
+}
+
+/// Replaces the recipe (the model stays) and refreshes derived coefficients.
+pub fn HarmonicSource.set_spec(mut e: HarmonicSource, spec: HarmonicSpec) {
+    let m = e.spec.model
+    e.spec = spec
+    e.spec.model = m
+    if !e.v2.is_empty() { h2_set_spec(mut e.v2[0], e.spec); return }
+    eh_coeffs(mut e)
+}
+
+/// Decides how the next note departs from what is written.
+@budget(max_heap_allocs: 0)
+priv fn eh_play(mut e: HarmonicSource, hz: f32, slurred: bool) {
+    let life = clamp_f32(2.0 * e.spec.drift, 0.0, 1.0)
+    let midi = 69.0 + 12.0 * std.f32.log2(hz / 440.0)
+    if e.home <= 0.0 { e.home = midi }
+    let (habit_db, habit_cents) = e.spec.model.habit(midi)
+    let rise = clamp_f32(0.18 * (midi - e.home), -2.2, 2.2)
+    let step = 12.0 * std.f32.log2(hz / e.hz_to)
+    e.home += 0.22 * (midi - e.home)
+    let hand = 1.5 * (rng_bipolar(mut e.seed) + rng_bipolar(mut e.seed))
+    let per_db = life / std.num.max(6.0, e.spec.loud_db)
+    e.effort = per_db * (habit_db + rise + hand - (if slurred { 0.7 } else { 0.0 }))
+    e.lean = 0.0
+    e.lean_to = per_db * (2.0 * rng_bipolar(mut e.seed) - 0.9)
+    e.rest = life * (habit_cents + 2.5 * rng_bipolar(mut e.seed))
+    // A slur arrives a little short of its interval.
+    let short = if slurred { clamp_f32(-2.0 * step, -6.0, 6.0) } else { 0.0 }
+    e.aim = life * (9.0 * rng_bipolar(mut e.seed) + short)
+    e.dip_db = 1.8 + life * (2.6 * rng_u01(mut e.seed) + std.num.min(1.2, 0.12 * step.abs()) - 0.4)
+}
+
+/// Advances the player by one control step and renders its samples.
+@budget(max_heap_allocs: 0)
+priv fn eh_step(mut e: HarmonicSource) {
+    let s = e.spec
+    let dt = e.dt
+    e.age += dt
+    if e.held {
+        e.energy = e.energy * e.grow / (1.0 + e.energy * (e.grow - 1.0))
+    } else {
+        e.energy *= e.fall
+        if e.energy < EH_LIVE { e.sounding = false; e.energy = 0.0 }
+    }
+    e.press += (1.0 - eh_decay(dt, 0.014)) * (e.press_to - e.press)
+    e.accent *= eh_decay(dt, s.model.settle_s())
+    // The bloom opens once the note is established, sooner when it is blown hard.
+    let open = clamp_f32(e.energy * 1.5 - 0.5, 0.0, 1.0)
+    e.bloom *= 1.0 - open * (1.0 - eh_decay(dt, 0.085 - 0.035 * e.vel))
+    let (grip, grip_s) = s.model.scrape()
+    e.burst *= eh_decay(dt, grip_s)
+    e.scoop *= eh_decay(dt, 0.020)
+    e.scoop_slow *= eh_decay(dt, 0.110)
+    e.aim *= eh_decay(dt, 0.160)
+    e.lean += (1.0 - eh_decay(dt, 0.200)) * (e.lean_to - e.lean)
+    if e.slur < 1.0 { e.slur = std.num.min(1.0, e.slur + e.slur_rate) }
+    let sl = eh_smooth(e.slur)
+
+    // Slow wander of embouchure and breath, two cascaded one-poles near 1 Hz.
+    let wa = 1.0 - eh_decay(dt, 0.13)
+    let nw = 1.0 / std.f32.sqrt(wa)
+    e.wander_in += wa * (rng_bipolar(mut e.seed) * nw - e.wander_in)
+    e.wander += wa * (e.wander_in - e.wander)
+    e.swell_in += wa * (rng_bipolar(mut e.seed) * nw - e.swell_in)
+    e.swell += wa * (e.swell_in - e.swell)
+    // Lips and bow hair also tremble from one period to the next, most of all in soft notes.
+    let qa = 1.0 - eh_decay(dt, clamp_f32(0.6 / e.hz_to, 0.002, 0.020))
+    e.quiver += qa * (rng_bipolar(mut e.seed) * std.f32.sqrt(3.0 * (2.0 - qa) / qa) - e.quiver)
+    let (shake_cents, shake_db) = s.model.quiver()
+    let shake = s.drift * (1.0 + 1.6 * std.num.max(0.0, 0.5 - e.press)) * e.quiver
+
+    // Vibrato fades in, breathes a little in rate and depth, and moves pitch and brightness together.
+    let vhz = s.vib_hz * (1.0 + 0.05 * e.wander)
+    e.vib_ph += vhz * dt
+    if e.vib_ph >= 1.0 { e.vib_ph -= 1.0 }
+    let fade = eh_smooth((e.age - s.vib_delay_ms.to_f32() * 0.001) / 0.45) * e.touch_vib * e.vib_depth
+    let vib = fade * fast_sin01(e.vib_ph)
+    let growl = clamp_f32(s.growl + e.touch_growl, 0.0, 1.0)
+    // The throat shakes the pitch more than the level, so high partials dissolve into sidebands.
+    e.flutter_ph += e.flutter_hz * e.flutter_pace * dt
+    if e.flutter_ph >= 1.0 {
+        e.flutter_ph -= 1.0
+        // No two flaps are equally strong or equally long.
+        e.flutter_deep = 0.55 + 0.9 * rng_u01(mut e.seed)
+        e.flutter_pace = 0.84 + 0.32 * rng_u01(mut e.seed)
+    }
+    let flutter = growl * e.flutter_deep * (fast_sin01(e.flutter_ph) + 0.6 * fast_sin01(wrap01(2.0 * e.flutter_ph + 0.2)))
+    let cents = vib * s.vib_cents + e.scoop + e.scoop_slow + sl * (e.rest + e.aim) + s.model.waver_cents() * s.drift * e.wander + shake_cents * shake + 46.0 * flutter
+    let sr_f = e.rate.hz_f32()
+    let f = clamp_f32(e.hz_from * fast_exp2(std.f32.log2(e.hz_to / e.hz_from) * sl) * fast_exp2(cents / 1200.0), 16.0, 0.45 * sr_f)
+
+    let press = e.press + e.lean
+    let dp = press - e.vel
+    let osc_db = 4.3429448 * std.f32.ln(std.num.max(1.0e-12, e.energy))
+    // A slur dips slightly while the tone hole closes.
+    let dip = 4.0 * sl * (1.0 - sl)
+    let loud = s.loud_db * dp + e.accent + (s.vib_cents * s.model.vib_db()) * vib + 0.55 * s.drift * e.swell + shake_db * shake - e.dip_db * dip + 2.6 * flutter - 1.5 * growl
+    let bright = s.bright_db * dp + e.accent * 1.2 + (s.vib_cents * 1.8666667 * s.model.vib_db()) * vib + 18.0 * e.touch_bright - 3.0 * dip + 2.0 * growl + 5.0 * flutter - s.bloom_db * e.bloom
+
+    // One eighth of the drift states moves per step.
+    let da = 1.0 - eh_decay(dt * 8.0, 0.16)
+    let dn = 1.0 / std.f32.sqrt(da)
+    let q0 = (e.turn & 7u64) * (HARMONIC_MAX / 8)
+    e.turn += 1
+    for k in q0..(q0 + HARMONIC_MAX / 8) {
+        e.drift_in[k] = e.drift_in[k] + da * (rng_bipolar(mut e.seed) * dn - e.drift_in[k])
+        e.drift_db[k] = e.drift_db[k] + da * (e.drift_in[k] - e.drift_db[k])
+    }
+
+    let inv = 1.0 / EH_STEP.to_f32()
+    let groups = e.n / 4
+    let vinv = std.simd.f32x4.splat(inv)
+    let bodied = e.table.has_body()
+    let body_at = if bodied { eh_body_at(f) } else { 0.0 }
+    let ceil = std.num.min(EH_TOP_HZ + 900.0, e.rate.ceiling().to_f32())
+    let band = std.num.min(900.0, 0.08 * ceil)
+    for g in 0..groups {
+        let tr: [f32; 4] = [0.0; 4]
+        let ti: [f32; 4] = [0.0; 4]
+        for l in 0..4 {
+            let k = g * 4 + l
+            let fk = (k + 1).to_f32() * f
+            let lim = clamp_f32((ceil - fk) / band, 0.0, 1.0)
+            if lim > 0.0 {
+                let w = e.weight[k]
+                let lev = e.prev[k] + sl * (e.base[k] - e.prev[k])
+                if bodied { lev += e.table.body_db(body_at + e.steps[k]) }
+                let db = lev + loud + w * bright + e.order[k] * osc_db + s.drift * (0.55 + 1.5 * w * w) * e.drift_db[k]
+                let a = lim * EH_REF_AMP * fast_exp2(std.num.max(-140.0, db) * EH_LOG2_10_OVER_20)
+                tr[l] = a * (e.cos_from[k] + sl * (e.cos_to[k] - e.cos_from[k]))
+                ti[l] = a * (e.sin_from[k] + sl * (e.sin_to[k] - e.sin_from[k]))
+            }
+        }
+        e.dr[g] = (std.simd.f32x4.from_array(tr) - e.ar[g]) * vinv
+        e.di[g] = (std.simd.f32x4.from_array(ti) - e.ai[g]) * vinv
+    }
+
+    // Breath: follows pressure, leads the tone by a few milliseconds, and bursts under the tongue.
+    let blow = if e.held { 1.0 } else { std.f32.sqrt(e.energy) }
+    let high = s.model.air_slope() * std.f32.log2(e.hz_to / 220.0)
+    let (air_all, air_top) = s.model.air_dynamics()
+    let breath_db = s.breath_db + high + (s.loud_db + air_all) * (press - EH_REF_VEL) + 4.0 * dip + 7.0 * growl
+    let lead = 1.0 + grip * e.burst
+    let a0: [f32; 12] = [0.0; 12]
+    for b in 0..EH_BANDS {
+        let lev = e.table.air_db(b) + breath_db + air_top * e.air_weight[b] * (press - EH_REF_VEL)
+        let bell = clamp_f32(1.0 - (b.to_f32() - 4.5).abs() * 0.18, 0.05, 1.0)
+        let tick = e.burst * bell * fast_exp2((-38.0 + 28.0 * s.tongue + s.loud_db * 0.8 * (e.vel - EH_REF_VEL)) * EH_LOG2_10_OVER_20) * (if s.tongue > 0.0 { 1.0 } else { 0.0 })
+        a0[b] = (blow * lead * fast_exp2(lev * EH_LOG2_10_OVER_20) + tick) * e.air_gain[b] * EH_REF_AMP * 0.70710678
+    }
+    let air_d: [simd<f32, 4>; 3] = [std.simd.f32x4.splat(0.0); 3]
+    for g in 0..3 {
+        air_d[g] = (std.simd.f32x4.from_array([a0[g * 4], a0[g * 4 + 1], a0[g * 4 + 2], a0[g * 4 + 3]]) - e.air[g]) * vinv
+    }
+
+    let sr = e.rate.hz()
+    let w0 = std.f64.TAU * f.to_f64() / sr
+    let cr = std.f64.cos(w0).to_f32()
+    let ci = std.f64.sin(w0).to_f32()
+    let gh = std.f64.TAU * (e.growl_hz * (1.0 + 0.06 * e.wander_in)).to_f64() / sr
+    let hr = std.f64.cos(gh).to_f32()
+    let hi = std.f64.sin(gh).to_f32()
+    let fm = growl * 0.007 * w0.to_f32()
+    let am = 0.24 * growl
+    let mag = 1.0 / std.f32.sqrt(e.zr * e.zr + e.zi * e.zi)
+    let zr = e.zr * mag
+    let zi = e.zi * mag
+    let gm = 1.0 / std.f32.sqrt(e.gr * e.gr + e.gi * e.gi)
+    let gr = e.gr * gm
+    let gi = e.gi * gm
+    let two = std.simd.f32x4.splat(2.0)
+    // No period lasts exactly as long as the last one, and the lips tighten and loosen as the note goes on.
+    // Uniform errors joined by lines have 2/9 of their peak power.
+    let (loose, loose_hz) = s.model.jitter()
+    let fr = f / std.num.max(1.0, loose_hz)
+    let late = clamp_f32(2.1213203 * loose * std.f32.sqrt(1.0 + fr * fr) * fast_exp2(clamp_f32(3.0 * s.drift * e.wander, -1.5, 1.5)), 0.0, 0.5)
+    let turn = f / sr_f
+    for m in 0..EH_STEP {
+        let xr = zr * cr - zi * ci
+        zi = zr * ci + zi * cr
+        zr = xr
+        if growl > 0.0 {
+            let yr = gr * hr - gi * hi
+            gi = gr * hi + gi * hr
+            gr = yr
+            let eps = fm * gr
+            let ur = zr - eps * zi
+            zi = zi + eps * zr
+            zr = ur
+        }
+        e.beat += turn
+        if e.beat >= 1.0 {
+            e.beat -= std.f32.floor(e.beat)
+            e.miss = [e.miss[1], late * rng_bipolar(mut e.seed)]
+        }
+        let miss = e.miss[0] + e.beat * (e.miss[1] - e.miss[0])
+        let qr = zr - miss * zi
+        let qi = zi + miss * zr
+        let q2 = qr * qr + qi * qi
+        if q2 > 1.0e-24 { let qm = 1.0 / std.f32.sqrt(q2); qr *= qm; qi *= qm } else { qr = 1.0; qi = 0.0 }
+        let r2 = qr * qr - qi * qi
+        let i2 = 2.0 * qr * qi
+        let r3 = r2 * qr - i2 * qi
+        let i3 = r2 * qi + i2 * qr
+        let r4 = r2 * r2 - i2 * i2
+        let i4 = 2.0 * r2 * i2
+        let vr = std.simd.f32x4.splat(r4)
+        let vi = std.simd.f32x4.splat(i4)
+        let t = std.simd.f32x4.splat((m + 1).to_f32())
+        let hrr = std.simd.f32x4.splat(0.0)
+        let hii = std.simd.f32x4.splat(0.0)
+        let g = groups
+        while g > 0 {
+            g -= 1
+            let ax = std.simd.f32x4.fma(e.dr[g], t, e.ar[g])
+            let bx = std.simd.f32x4.fma(e.di[g], t, e.ai[g])
+            let nr = std.simd.f32x4.fma(hrr, vr, ax) - hii * vi
+            hii = std.simd.f32x4.fma(hrr, vi, bx) + hii * vr
+            hrr = nr
+        }
+        let pr = std.simd.f32x4.from_array([qr, r2, r3, r4])
+        let pi = std.simd.f32x4.from_array([qi, i2, i3, i4])
+        let tone = std.simd.f32x4.reduce_add(hrr * pr - hii * pi)
+        let x = std.simd.f32x4.splat(rng_bipolar(mut e.seed))
+        let hiss = std.simd.f32x4.splat(0.0)
+        for j in 0..3 {
+            // Two cascaded band-pass stages keep a loud band out of its quiet neighbors.
+            let y = x
+            for q in 0..2 {
+                let i = j * 2 + q
+                let v3 = y - e.s2[i]
+                let v1 = std.simd.f32x4.fma(e.c1[j], e.s1[i], e.c2[j] * v3)
+                let v2 = e.s2[i] + std.simd.f32x4.fma(e.c2[j], e.s1[i], e.c3[j] * v3)
+                e.s1[i] = two * v1 - e.s1[i]
+                e.s2[i] = two * v2 - e.s2[i]
+                y = v1
+            }
+            hiss = std.simd.f32x4.fma(y, std.simd.f32x4.fma(air_d[j], t, e.air[j]), hiss)
+        }
+        // Air is let through while the reed is open, once per period.
+        let gate = 1.0 + 0.45 * zr
+        let shake = 1.0 - am * (0.5 - 0.5 * gr) * (1.0 + 0.25 * gi)
+        e.out[m] = (tone + std.simd.f32x4.reduce_add(hiss) * gate) * shake
+    }
+    for g in 0..groups {
+        e.ar[g] = std.simd.f32x4.fma(e.dr[g], std.simd.f32x4.splat(EH_STEP.to_f32()), e.ar[g])
+        e.ai[g] = std.simd.f32x4.fma(e.di[g], std.simd.f32x4.splat(EH_STEP.to_f32()), e.ai[g])
+    }
+    for j in 0..3 { e.air[j] = std.simd.f32x4.fma(air_d[j], std.simd.f32x4.splat(EH_STEP.to_f32()), e.air[j]) }
+    e.zr = zr; e.zi = zi; e.gr = gr; e.gi = gi
+}
+
+impl Module for HarmonicSource {
+    fn prepare(mut e: Self, spec: StreamSpec) {
+        e.rate = spec.rate
+        if h2_supports(e.spec.model) { e.v2.clear(); e.v2.push(h2_create(e.spec, spec)); h2_set_ctrl(mut e.v2[0], e.ctrl); return }
+        e.table = HarmonicTable.of(e.spec.model)
+        e.base = Vec.filled(HARMONIC_MAX, -140.0)
+        e.prev = Vec.filled(HARMONIC_MAX, -140.0)
+        e.weight = Vec.filled(HARMONIC_MAX, 0.0)
+        e.order = Vec.filled(HARMONIC_MAX, 1.0)
+        e.steps = Vec.filled(HARMONIC_MAX, 0.0)
+        for k in 0..HARMONIC_MAX { e.steps[k] = 24.0 * std.f32.log2((k + 1).to_f32()) }
+        e.cos_to = Vec.filled(HARMONIC_MAX, 1.0)
+        e.sin_to = Vec.filled(HARMONIC_MAX, 0.0)
+        e.cos_from = Vec.filled(HARMONIC_MAX, 1.0)
+        e.sin_from = Vec.filled(HARMONIC_MAX, 0.0)
+        e.drift_in = Vec.filled(HARMONIC_MAX, 0.0)
+        e.drift_db = Vec.filled(HARMONIC_MAX, 0.0)
+        e.cot = Vec.filled(EH_HILBERT / 2, 0.0)
+        for j in 1..(EH_HILBERT / 2) { e.cot[j] = 1.0 / std.f32.tan(std.f32.PI * j.to_f32() / EH_HILBERT.to_f32()) }
+        e.ar = Vec.filled(EH_GROUPS, std.simd.f32x4.splat(0.0))
+        e.ai = Vec.filled(EH_GROUPS, std.simd.f32x4.splat(0.0))
+        e.dr = Vec.filled(EH_GROUPS, std.simd.f32x4.splat(0.0))
+        e.di = Vec.filled(EH_GROUPS, std.simd.f32x4.splat(0.0))
+        e.out = Vec.filled(EH_STEP, 0.0)
+        eh_coeffs(mut e)
+        e.reset(spec.seed)
+    }
+
+    fn reset(mut e: Self, seed: u64) {
+        if !e.v2.is_empty() { h2_reset(mut e.v2[0], seed); return }
+        e.seed = if seed == 0 { 1 } else { seed }
+        e.held = false; e.sounding = false; e.n = 0; e.hz_to = 220.0; e.hz_from = 220.0
+        e.energy = 0.0; e.slur = 1.0; e.age = 0.0; e.accent = 0.0; e.bloom = 0.0; e.burst = 0.0
+        e.scoop = 0.0; e.scoop_slow = 0.0; e.home = 0.0; e.beat = 0.0; e.miss = [0.0; 2]
+        e.effort = 0.0; e.lean = 0.0; e.lean_to = 0.0; e.rest = 0.0; e.aim = 0.0
+        e.touch_bright = 0.0; e.touch_growl = 0.0; e.touch_vib = 1.0
+        e.turn = 0; e.at = EH_STEP
+        e.zr = 1.0; e.zi = 0.0; e.gr = 1.0; e.gi = 0.0
+        e.vib_ph = 0.0; e.flutter_ph = 0.0; e.wander_in = 0.0; e.quiver = 0.0
+        e.wander = 0.6 * rng_bipolar(mut e.seed)
+        e.swell_in = 0.0; e.swell = 0.6 * rng_bipolar(mut e.seed)
+        e.vib_depth = 0.9 + 0.2 * rng_u01(mut e.seed)
+        e.growl_hz = 112.0 + 34.0 * rng_u01(mut e.seed)
+        e.flutter_hz = 27.0 + 14.0 * rng_u01(mut e.seed)
+        e.flutter_deep = 1.0; e.flutter_pace = 1.0
+        for k in 0..e.drift_db.len() {
+            e.drift_in[k] = 0.0
+            e.drift_db[k] = rng_bipolar(mut e.seed)
+            e.cos_to[k] = 1.0; e.sin_to[k] = 0.0; e.cos_from[k] = 1.0; e.sin_from[k] = 0.0
+        }
+        let z = std.simd.f32x4.splat(0.0)
+        for g in 0..e.ar.len() { e.ar[g] = z; e.ai[g] = z; e.dr[g] = z; e.di[g] = z }
+        for j in 0..6 { e.s1[j] = z; e.s2[j] = z }
+        for j in 0..3 { e.air[j] = z }
+    }
+
+    fn describe(e: Self, mut rows: Vec<ParamDesc>) {
+        let s = e.spec
+        rows.push(ParamDesc { key: "attack_ms", label: "Attack", lo: 4.0, hi: 260.0, nominal: s.attack_ms, unit: .Ms, scale: .Log })
+        rows.push(ParamDesc { key: "release_ms", label: "Release", lo: 12.0, hi: 600.0, nominal: s.release_ms, unit: .Ms, scale: .Log })
+        rows.push(ParamDesc { key: "accent_db", label: "Accent", lo: -9.0, hi: 9.0, nominal: s.accent_db, unit: .Db, scale: .Db })
+        rows.push(ParamDesc { key: "tongue", label: "Tongue", lo: 0.0, hi: 1.0, nominal: s.tongue })
+        rows.push(ParamDesc { key: "breath_db", label: "Breath", lo: -18.0, hi: 24.0, nominal: s.breath_db, unit: .Db, scale: .Db })
+        rows.push(ParamDesc { key: "loud_db", label: "Loudness span", lo: 6.0, hi: 48.0, nominal: s.loud_db, unit: .Db, scale: .Db })
+        rows.push(ParamDesc { key: "bright_db", label: "Brightness span", lo: 0.0, hi: 40.0, nominal: s.bright_db, unit: .Db, scale: .Db })
+        rows.push(ParamDesc { key: "tilt_db", label: "Tilt", lo: -18.0, hi: 18.0, nominal: s.tilt_db, unit: .Db, scale: .Db })
+        rows.push(ParamDesc { key: "scoop_cents", label: "Scoop", lo: -160.0, hi: 40.0, nominal: s.scoop_cents, unit: .Cents })
+        rows.push(ParamDesc { key: "vib_cents", label: "Vibrato depth", lo: 0.0, hi: 60.0, nominal: s.vib_cents, unit: .Cents })
+        rows.push(ParamDesc { key: "vib_hz", label: "Vibrato rate", lo: 3.5, hi: 7.5, nominal: s.vib_hz, unit: .Hz })
+        rows.push(ParamDesc { key: "drift", label: "Drift", lo: 0.0, hi: 3.0, nominal: s.drift })
+        rows.push(ParamDesc { key: "growl", label: "Growl", lo: 0.0, hi: 1.0, nominal: s.growl, role: .Macro })
+        rows.push(ParamDesc { key: "bloom_db", label: "Bloom", lo: -12.0, hi: 30.0, nominal: s.bloom_db, unit: .Db, scale: .Db })
+        if h2_supports(s.model) { hc_describe(s.model, mut rows) }
+    }
+
+    fn configure(mut e: Self, v: [f32]) {
+        if v.len() < 14 { return }
+        let s = e.spec
+        s.attack_ms = clamp_f32(v[0], 4.0, 260.0)
+        s.release_ms = clamp_f32(v[1], 12.0, 600.0)
+        s.accent_db = clamp_f32(v[2], -9.0, 9.0)
+        s.tongue = clamp_f32(v[3], 0.0, 1.0)
+        s.breath_db = clamp_f32(v[4], -18.0, 24.0)
+        s.loud_db = clamp_f32(v[5], 6.0, 48.0)
+        s.bright_db = clamp_f32(v[6], 0.0, 40.0)
+        s.tilt_db = clamp_f32(v[7], -18.0, 18.0)
+        s.scoop_cents = clamp_f32(v[8], -160.0, 40.0)
+        s.vib_cents = clamp_f32(v[9], 0.0, 60.0)
+        s.vib_hz = clamp_f32(v[10], 3.5, 7.5)
+        s.drift = clamp_f32(v[11], 0.0, 3.0)
+        s.growl = clamp_f32(v[12], 0.0, 1.0)
+        s.bloom_db = clamp_f32(v[13], -12.0, 30.0)
+        e.set_spec(s)
+        if h2_supports(e.spec.model) && v.len() > 14 { e.ctrl = hc_merge_slice(e.ctrl, e.spec.model, v); if !e.v2.is_empty() { h2_set_ctrl(mut e.v2[0], e.ctrl) } }
+    }
+}
+
+/// True only for v4 jazz horns, which re-tongue a live same-key voice instead of hard-fading it.
+@inline
+pub fn HarmonicSource.retongues_same_key(e: HarmonicSource) -> bool { h2_supports(e.spec.model) }
+
+impl Exciter for HarmonicSource {
+    fn note_on(mut e: Self, hz: f32, vel: f32) {
+        if !e.v2.is_empty() { h2_note_on(mut e.v2[0], hz, vel); return }
+        let f = clamp_f32(if std.f32.is_finite(hz) && hz > 10.0 { hz } else { 220.0 }, 16.0, 0.4 * e.rate.hz().to_f32())
+        let asked = clamp_f32(if std.f32.is_finite(vel) { vel } else { 0.0 }, 0.0, 1.0)
+        let slurred = e.sounding && e.energy > 0.05
+        let sl = eh_smooth(e.slur)
+        let off = sl * (e.rest + e.aim)
+        // A slur sets out from wherever breath and swell had taken the last note.
+        let was = if slurred { e.press + e.lean - e.vel } else { 0.0 }
+        eh_play(mut e, f, slurred)
+        let v = if asked > 0.0 { clamp_f32(asked + e.effort, 0.01, 1.0) } else { 0.0 }
+        for k in 0..HARMONIC_MAX {
+            e.prev[k] = e.prev[k] + sl * (e.base[k] - e.prev[k]) + was * (e.spec.loud_db + e.weight[k] * e.spec.bright_db)
+            e.cos_from[k] = e.cos_from[k] + sl * (e.cos_to[k] - e.cos_from[k])
+            e.sin_from[k] = e.sin_from[k] + sl * (e.sin_to[k] - e.sin_from[k])
+        }
+        let f_now = e.hz_from * fast_exp2(std.f32.log2(e.hz_to / e.hz_from) * sl)
+        e.vel = v
+        e.press_to = v
+        e.held = v > 0.0
+        e.hz_to = f
+        let n_was = e.n
+        eh_voice(mut e, f, v)
+        eh_coeffs(mut e)
+        if slurred {
+            e.n = std.num.max(e.n, n_was)
+            e.hz_from = f_now * fast_exp2(off / 1200.0)
+            e.slur = 0.0
+            // Pads clap and a little air escapes between two notes of a reed.
+            if e.spec.model.has_reed() { e.burst = std.num.max(e.burst, 0.5 * rng_u01(mut e.seed)) }
+            // The new dynamic is reached through the envelope glide, not by stepping the pressure.
+            e.press = v
+            e.age = std.num.min(e.age, 0.6 * e.spec.vib_delay_ms.to_f32() * 0.001)
+            e.accent = 0.35 * std.num.max(0.0, e.spec.accent_db) * v
+            e.bloom = std.num.max(e.bloom, 0.15)
+            return
+        }
+        if e.sounding && e.held {
+            e.n = std.num.max(e.n, n_was)
+        } else {
+            let z = std.simd.f32x4.splat(0.0)
+            for g in (e.n / 4)..EH_GROUPS { e.ar[g] = z; e.ai[g] = z }
+        }
+        e.sounding = e.held
+        e.miss = [0.0; 2]
+        e.press = v
+        e.hz_from = f
+        e.slur = 1.0
+        for k in 0..HARMONIC_MAX { e.prev[k] = e.base[k]; e.cos_from[k] = e.cos_to[k]; e.sin_from[k] = e.sin_to[k] }
+        e.age = 0.0
+        let slap = clamp_f32((e.spec.tongue - 0.6) * 2.5, 0.0, 1.0)
+        e.energy = e.spec.model.grab() * (0.4 + 0.6 * v) + 0.30 * slap
+        e.accent = e.spec.accent_db - 2.0 * (1.0 - v) + 5.0 * slap
+        e.burst = 1.0
+        e.bloom = 1.0
+        // Most notes are hit nearly straight, some are scooped from far below.
+        let u = rng_u01(mut e.seed)
+        let r = 0.45 + 1.5 * u * u
+        e.scoop = e.spec.scoop_cents * r
+        e.scoop_slow = e.spec.scoop_cents * 0.28 * r
+    }
+
+    fn note_on_bent(mut e: Self, nom_hz: f32, tuned_hz: f32, vel: f32) {
+        if !e.v2.is_empty() { h2_note_on_bent(mut e.v2[0], nom_hz, tuned_hz, vel); return }
+        e.note_on(tuned_hz, vel)
+    }
+
+    fn note_off(mut e: Self, vel: f32) { if !e.v2.is_empty() { h2_note_off(mut e.v2[0], vel); return }; e.held = false }
+
+    fn tune(mut e: Self, hz: f32) {
+        if !e.v2.is_empty() { h2_tune(mut e.v2[0], hz); return }
+        if !std.f32.is_finite(hz) || !(hz > 10.0) { return }
+        e.hz_to = clamp_f32(hz, 16.0, 0.4 * e.rate.hz().to_f32())
+    }
+
+    fn touch(mut e: Self, axis: TouchAxis, to: f32) {
+        if !e.v2.is_empty() { h2_touch(mut e.v2[0], axis, to); return }
+        let u = clamp_f32(to, 0.0, 1.0)
+        match axis {
+            .Pressure => { e.press_to = clamp_f32(u + e.effort * std.num.min(1.0, 4.0 * u), 0.0, 1.0) }
+            .Bright => { e.touch_bright = u - 0.5 }
+            .Speed => { e.touch_growl = if u > 0.5 { 2.0 * u - 1.0 } else { 0.0 } }
+            .Place => { e.touch_vib = 2.0 * u }
+        }
+    }
+
+    fn place_hint(_e: Self) -> f32 { 0.5 }
+
+    @inline
+    fn force(mut e: Self, _p: Port) -> f32 {
+        if !e.v2.is_empty() { return h2_force(mut e.v2[0]) }
+        if e.at >= EH_STEP {
+            eh_step(mut e)
+            e.at = 0
+        }
+        let y = e.out[e.at]
+        e.at += 1
+        y
+    }
+
+    fn is_live(e: Self) -> bool { if !e.v2.is_empty() { h2_is_live(e.v2[0]) } else { e.sounding || e.at < EH_STEP } }
+}

@@ -1,0 +1,362 @@
+/// Measured plucked strings. Every partial follows the level and phase that [[StruckFit]] tracked in a
+/// recorded note, so a hard pluck may growl, dip and swell again as real strings do. The thump of
+/// finger and body on top is a short [[HitTable]].
+namespace bloodsound
+
+/// Moments at which partials are described.
+pub const STRUCK_KNOTS: u64 = 20
+/// Most partials of one note.
+pub const STRUCK_PARTIALS: u64 = 64
+/// Entries of a table before the partials: layers and partials.
+pub const STRUCK_HEAD: u64 = 2
+/// Entries per partial: frequency, phase at the onset, level at every knot, and from every knot to the
+/// next the phase gained on the nominal frequency.
+pub const STRUCK_ROW: u64 = 41
+
+/// Table entry for a phase gain in turns: steps of 4 degrees up to 5 turns either way.
+pub fn struck_gain_code(turns: f64) -> f64 { std.f64.round(500.0 + 90.0 * clamp_f64(turns, -5.0, 5.0)) }
+
+/// Samples between two updates of levels and pitch.
+priv const SK_STEP: u32 = 32u32
+priv const SK_DB2: f32 = 0.16609640474436813
+
+/// Time of knot `k` in seconds, from 0 to 2.9.
+pub fn struck_knot_s(k: u64) -> f64 { 0.02 * (std.f64.pow(1.3, k.to_f64()) - 1.0) }
+
+/// Decoded measurements of one pitch, softest layer first.
+pub struct StruckTable {
+    priv hit: HitTable = HitTable.empty()
+    priv partials: u64 = 0
+    /// Frequency per layer and partial, 0 where none was found.
+    priv hz: Vec<f32> = []
+    /// Phase at the onset in turns.
+    priv start: Vec<f32> = []
+    /// Level in dB and detuning in Hz up to the next knot, `layer * partial * knot`.
+    priv level: Vec<f32> = []
+    priv detune: Vec<f32> = []
+}
+
+/// True when the table holds no velocity layers.
+pub fn StruckTable.is_empty(t: StruckTable) -> bool { t.hit.layers.is_empty() }
+
+/// Pitch of the measured note as a MIDI number.
+pub fn StruckTable.key(t: StruckTable) -> f32 { if t.hit.layers.is_empty() { 0.0 } else { t.hit.layers[0].key } }
+
+/// Decodes the flat number format written by `hit_lab struck`.
+pub fn StruckTable.decode(raw: [u16]) -> StruckTable {
+    let t = StruckTable {}
+    if raw.len() < STRUCK_HEAD { return t }
+    let nl = raw[0].to_u64()
+    let np = std.num.min(STRUCK_PARTIALS, raw[1].to_u64())
+    let size = STRUCK_HEAD + nl * raw[1].to_u64() * STRUCK_ROW
+    if raw.len() < size { return t }
+    // The knot spacing is the same for every partial of every layer.
+    let gaps = [0.0f32; 19]
+    for k in 0..gaps.len() { gaps[k] = (struck_knot_s(k + 1) - struck_knot_s(k)).to_f32() }
+    t.partials = np
+    for l in 0..nl {
+        for p in 0..np {
+            let at = STRUCK_HEAD + (l * raw[1].to_u64() + p) * STRUCK_ROW
+            t.hz.push(hit_fine_hz(raw[at]).to_f32())
+            t.start.push(raw[at + 1].to_f32() / 360.0)
+            for k in 0..STRUCK_KNOTS {
+                t.level.push(-0.5 * raw[at + 2 + k].to_f32())
+                t.detune.push(if k + 1 < STRUCK_KNOTS { (raw[at + 2 + STRUCK_KNOTS + k].to_f32() - 500.0) / 90.0 / gaps[k] } else { 0.0 })
+            }
+        }
+    }
+    t.hit = HitTable.decode(raw[size..raw.len()])
+    if t.hit.layers.len() != nl { return StruckTable {} }
+    t
+}
+
+/// How one stroke departs from the measured note.
+@derive(Copy)
+priv struct SkStroke {
+    vel: f32 = 0.8
+    seed: u64 = 1
+    hz: f32 = 110.0
+    level_db: f32 = -20.0
+    dyn_db: f32 = 26.0
+    /// Offsets of the thump and of finger noise, dB.
+    thump_db: f32 = 0.0
+    noise_db: f32 = 0.0
+    /// Tilt around 500 Hz, dB per octave.
+    tilt: f32 = 0.0
+    /// Decay time ratio. Below 1 a palm rests on the strings.
+    ring: f32 = 1.0
+    /// Random unevenness of the partials, dB.
+    loose: f32 = 1.2
+    /// Keep residual body/thump modes at their recorded Hz instead of transposing by `v.ratio`.
+    fixed_hit: bool = false
+}
+
+/// State of one sounding string.
+priv struct SkVoice {
+    hit: HvVoice = HvVoice {}
+    quads: u64 = 0
+    n: u32 = 0u32
+    live: bool = false
+    released: bool = false
+    /// Partials' frequencies as recorded, and the ratio they play at.
+    ratio: f32 = 1.0
+    turned: f32 = 0.0
+    seg: u64 = 0
+    at: f32 = 0.0
+    base_ring: f32 = 1.0
+    ring: f32 = 1.0
+    tilt_delta: f32 = 0.0
+    zr: [simd<f32, 4>; 16] = [std.simd.f32x4.splat(0.0); 16]
+    zi: [simd<f32, 4>; 16] = [std.simd.f32x4.splat(0.0); 16]
+    cr: [simd<f32, 4>; 16] = [std.simd.f32x4.splat(0.0); 16]
+    ci: [simd<f32, 4>; 16] = [std.simd.f32x4.splat(0.0); 16]
+    amp: [simd<f32, 4>; 16] = [std.simd.f32x4.splat(0.0); 16]
+    inc: [simd<f32, 4>; 16] = [std.simd.f32x4.splat(0.0); 16]
+    hz: [f32; 64] = [0.0; 64]
+    /// dB lost since the string was stopped, and how much more per step.
+    drop: [f32; 64] = [0.0; 64]
+    fall: [f32; 64] = [0.0; 64]
+    level: Vec<f32> = []
+    detune: Vec<f32> = []
+}
+
+/// Allocates the buffers of a voice.
+priv fn sk_prepare(mut v: SkVoice) {
+    v.level = Vec.filled(STRUCK_PARTIALS * STRUCK_KNOTS, -140.0)
+    v.detune = Vec.filled(STRUCK_PARTIALS * STRUCK_KNOTS, 0.0)
+}
+
+/// Loads `s` into `v`. Levels are blended between the two nearest dynamics; phases, pitches and
+/// thump come from one of them.
+@budget(max_heap_allocs: 0)
+priv fn sk_strike(mut v: SkVoice, bank: HvBank, t: StruckTable, s: SkStroke) {
+    v.n = 0u32
+    v.seg = 0
+    v.quads = 0
+    v.live = false
+    v.released = false
+    v.turned = 0.0
+    v.at = 0.0
+    v.base_ring = clamp_f32(s.ring, 0.005, 10.0)
+    v.ring = v.base_ring
+    v.tilt_delta = 0.0
+    if v.level.len() < STRUCK_PARTIALS * STRUCK_KNOTS { return }
+    let np = std.num.min(STRUCK_PARTIALS, t.partials)
+    let nl = if np > 0 { std.num.min(t.hit.layers.len(), t.hz.len() / np) } else { t.hit.layers.len() }
+    if nl == 0 { return }
+    let seed = s.seed | 1u64
+    let lo: u64 = 0
+    while lo + 2 < nl && t.hit.layers[lo + 1].vel < s.vel { lo += 1 }
+    let hi = std.num.min(nl - 1, lo + 1)
+    let span = t.hit.layers[hi].vel - t.hit.layers[lo].vel
+    let u = if span > 0.001 { clamp_f32((s.vel - t.hit.layers[lo].vel) / span, 0.0, 1.0) } else { 0.0 }
+    let pick = if u > 0.5 { hi } else { lo }
+    let loud = s.level_db + s.dyn_db * (s.vel - 0.9) - 30.0 * std.num.max(0.0, 0.25 - s.vel)
+    v.ratio = s.hz / midi_to_hz(t.hit.layers[pick].key)
+    let spot = splitmix64_next(mut seed)
+    let ga = loud - t.hit.layers[lo].loud_db
+    let gb = loud - t.hit.layers[hi].loud_db
+    for p in 0..STRUCK_PARTIALS {
+        v.drop[p] = 0.0
+        v.fall[p] = 0.0
+        v.hz[p] = 0.0
+        if p >= np { continue }
+        let a = lo * np + p
+        let b = hi * np + p
+        let c = pick * np + p
+        v.hz[p] = t.hz[c]
+        let hz = t.hz[c] * v.ratio
+        if !(t.hz[c] > 0.0) { continue }
+        let bend = s.tilt * clamp_f32(std.f32.log2(std.num.max(40.0, hz) / 500.0), -4.0, 5.0) + s.loose * hv_contour(spot, t.hz[c])
+        for k in 0..STRUCK_KNOTS {
+            // A partial that only one of the layers has fades toward silence in the other.
+            let x = if t.hz[a] > 0.0 { t.level[a * STRUCK_KNOTS + k] + ga } else { t.level[c * STRUCK_KNOTS + k] + gb - 24.0 }
+            let y = if t.hz[b] > 0.0 { t.level[b * STRUCK_KNOTS + k] + gb } else { t.level[c * STRUCK_KNOTS + k] + ga - 24.0 }
+            v.level[p * STRUCK_KNOTS + k] = x + u * (y - x) + bend
+            v.detune[p * STRUCK_KNOTS + k] = t.detune[c * STRUCK_KNOTS + k]
+        }
+    }
+    v.quads = (np + 3) / 4
+    for q in 0..v.quads {
+        let r: [f32; 4] = [0.0; 4]
+        let i: [f32; 4] = [0.0; 4]
+        let g: [f32; 4] = [0.0; 4]
+        for l in 0..4 {
+            let p = q * 4 + l
+            if p >= np || !(v.hz[p] > 0.0) { continue }
+            let (sn, cs) = std.f64.sin_cos(std.f64.TAU * t.start[pick * np + p].to_f64())
+            r[l] = cs.to_f32()
+            i[l] = sn.to_f32()
+            g[l] = sk_amp(v, p, 0, 0.0, bank.rate)
+        }
+        v.zr[q] = std.simd.f32x4.from_array(r)
+        v.zi[q] = std.simd.f32x4.from_array(i)
+        v.amp[q] = std.simd.f32x4.from_array(g)
+    }
+    v.live = true
+    // The thump belongs to one stroke, so it takes its level from the same layer.
+    hv_strike(mut v.hit, bank, t.hit, HvStrike {
+        vel: s.vel, seed: splitmix64_next(mut seed), tune: if s.fixed_hit { 1.0 } else { v.ratio }, ring: v.ring, tail: v.ring,
+        body: db_to_lin(s.thump_db), air: db_to_lin(s.noise_db), tilt: s.tilt, level_db: s.level_db, dyn_db: s.dyn_db,
+    })
+}
+
+/// Applies live palm damping and brightness tilt without jumping the voice's envelope time.
+@inline
+priv fn sk_touch(mut v: SkVoice, palm: f32, bright: f32) {
+    let p = clamp_f32(palm, 0.0, 1.0)
+    let b = clamp_f32(bright, -1.0, 1.0)
+    v.ring = clamp_f32(v.base_ring * (1.0 - 0.88 * p), 0.005, 10.0)
+    v.tilt_delta = 4.0 * b - 2.5 * p
+}
+
+/// Un-gated amplitude of partial `p` at `u` of the way through segment `k`.
+@inline
+priv fn sk_amp_raw(v: SkVoice, p: u64, k: u64, u: f32) -> f32 {
+    let a = v.level[p * STRUCK_KNOTS + k]
+    let z = v.level[p * STRUCK_KNOTS + k + 1]
+    let extra = if v.tilt_delta != 0.0 {
+        v.tilt_delta * clamp_f32(std.f32.log2(std.num.max(40.0, v.hz[p] * v.ratio) / 500.0), -4.0, 5.0)
+    } else {
+        0.0
+    }
+    // Past the last knot the final slope goes on.
+    let db = (if u > 1.0 { z + (u - 1.0) * std.num.min(-2.0, z - a) } else { a + u * (z - a) }) + v.drop[p] + extra
+    fast_exp2(std.num.max(-150.0, db) * SK_DB2)
+}
+
+/// Amplitude of partial `p` at `u` of the way through segment `k`, muted above `0.46 * sr`.
+@inline
+priv fn sk_amp(v: SkVoice, p: u64, k: u64, u: f32, rate: SampleRate) -> f32 {
+    if v.hz[p] * v.ratio > 0.46 * rate.hz().to_f32() { return 0.0 }
+    sk_amp_raw(v, p, k, u)
+}
+
+/// Aims levels and pitch one step ahead.
+@budget(max_heap_allocs: 0)
+priv fn sk_aim(mut v: SkVoice, rate: SampleRate) {
+    let dt = rate.dt_f32()
+    // A muted string runs through its measured life faster; accumulate so live palm changes never jump.
+    v.at = v.at + SK_STEP.to_f32() * dt / v.ring
+    let at = v.at
+    let was = v.seg
+    while v.seg + 2 < STRUCK_KNOTS && at > struck_knot_s(v.seg + 1).to_f32() { v.seg += 1 }
+    let t0 = struck_knot_s(v.seg).to_f32()
+    let t1 = struck_knot_s(v.seg + 1).to_f32()
+    let u = std.num.max(0.0, (at - t0) / (t1 - t0))
+    let turn = v.turned != v.ratio || v.seg != was
+    v.turned = v.ratio
+    let nyq = 0.46 * rate.hz().to_f32()
+    let inv = std.simd.f32x4.splat(1.0 / SK_STEP.to_f32())
+    let keep: u64 = 0
+    for q in 0..v.quads {
+        let to: [f32; 4] = [0.0; 4]
+        let c: [f32; 4] = [0.0; 4]
+        let s: [f32; 4] = [0.0; 4]
+        let raw_live = false
+        for l in 0..4 {
+            let p = q * 4 + l
+            if !(v.hz[p] > 0.0) { continue }
+            if v.released { v.drop[p] = v.drop[p] + v.fall[p] }
+            let raw = sk_amp_raw(v, p, v.seg, u)
+            if raw > 1.0e-5 { raw_live = true }
+            to[l] = if v.hz[p] * v.ratio > nyq { 0.0 } else { raw }
+            if turn {
+                let hz = ((v.hz[p] + v.detune[p * STRUCK_KNOTS + v.seg]) * v.ratio).to_f64()
+                let (sn, cs) = std.f64.sin_cos(std.f64.TAU * hz / rate.hz())
+                c[l] = cs.to_f32()
+                s[l] = sn.to_f32()
+            }
+        }
+        if raw_live || std.simd.f32x4.reduce_max(v.amp[q]) > 1.0e-5 { keep = q + 1 }
+        v.inc[q] = (std.simd.f32x4.from_array(to) - v.amp[q]) * inv
+        if turn {
+            v.cr[q] = std.simd.f32x4.from_array(c)
+            v.ci[q] = std.simd.f32x4.from_array(s)
+        }
+        // Keeps the phasors on the unit circle.
+        let m = std.simd.f32x4.fma(v.zr[q], v.zr[q], v.zi[q] * v.zi[q])
+        let g = std.simd.f32x4.splat(1.5) - std.simd.f32x4.splat(0.5) * m
+        v.zr[q] = v.zr[q] * g
+        v.zi[q] = v.zi[q] * g
+    }
+    // Retire trailing quads only after both current and un-gated target levels drop below floor,
+    // so upward bends fade out smoothly and bending back down restores the partials.
+    if v.n > 0u32 && keep < v.quads { v.quads = keep }
+    v.live = keep > 0 || v.hit.quads > 0 || at < 0.05
+}
+
+/// Next sample.
+@inline
+priv fn sk_step(mut v: SkVoice, bank: HvBank) -> f32 {
+    if !v.live { return 0.0 }
+    if v.n % SK_STEP == 0u32 { sk_aim(mut v, bank.rate) }
+    let sum = std.simd.f32x4.splat(0.0)
+    for q in 0..v.quads {
+        let a = v.zr[q]
+        let b = v.zi[q]
+        sum = std.simd.f32x4.fma(v.amp[q], a, sum)
+        v.amp[q] = v.amp[q] + v.inc[q]
+        v.zr[q] = a * v.cr[q] - b * v.ci[q]
+        v.zi[q] = std.simd.f32x4.fma(a, v.ci[q], b * v.cr[q])
+    }
+    v.n = v.n.wrapping_add(1u32)
+    let (h, _r) = hv_step(mut v.hit, bank)
+    std.simd.f32x4.reduce_add(sum) + h
+}
+
+/// Damps the string to fall 60 dB in `t60` seconds at 200 Hz, sooner for high partials. 0 lets it ring.
+@budget(max_heap_allocs: 0)
+priv fn sk_stop(mut v: SkVoice, bank: HvBank, t60: f32) {
+    v.released = t60 > 0.0
+    let step = SK_STEP.to_f32() * bank.rate.dt_f32()
+    for p in 0..(v.quads * 4) {
+        v.fall[p] = 0.0
+        if !(v.hz[p] > 0.0) || !v.released { continue }
+        let t = t60 * std.f32.pow(200.0 / clamp_f32(v.hz[p] * v.ratio, 50.0, 6000.0), 0.35)
+        v.fall[p] = -60.0 * step / t
+    }
+    hv_stop(mut v.hit, bank, 0.6 * t60)
+}
+
+/// Plays the table at `hz` without body or room, for judging a fit.
+pub fn StruckTable.render(t: StruckTable, hz: f32, vel: f32, seconds: f64, rate: SampleRate, seed: u64) -> AudioBuffer {
+    let n = rate.frames(seconds)
+    if n == 0 || n > 0x1FFF_FFFFu64 { return AudioBuffer.silent(rate.hz_u32(), 0) }
+    let pre = rate.frames(0.02)
+    let bank = HvBank {}
+    hv_prepare(mut bank, rate)
+    let v = SkVoice {}
+    sk_prepare(mut v)
+    let play_hz = if std.f32.is_finite(hz) && hz > 0.0 { hz } else { midi_to_hz(t.key()) }
+    sk_strike(mut v, bank, t, SkStroke { vel: clamp_f32(vel, 0.0, 1.0), seed, hz: play_hz, loose: 0.0 })
+    let out = AudioBuffer.silent(rate.hz_u32(), n + pre)
+    for i in 0..n {
+        let y = sk_step(mut v, bank)
+        out.samples[(pre + i) * 2] = y
+        out.samples[(pre + i) * 2 + 1] = y
+    }
+    out
+}
+
+/// Renders tracked partials through the struck voice (used by offline residual fitting).
+pub fn StruckTable.render_partials(hz: [f64], start: [f32], level_db: [f32], advance: [f32], rate: SampleRate, frames: u64) -> Vec<f32> {
+    let np = std.num.min(STRUCK_PARTIALS, hz.len())
+    let t = StruckTable { partials: np, hit: HitTable { layers: [HvLayer { vel: 0.9, loud_db: -24.0, key: 69.0 }], noise: Vec.filled(HIT_BANDS * HIT_KNOTS, -140.0) } }
+    for p in 0..np {
+        t.hz.push(hz[p].to_f32())
+        t.start.push(start[p])
+        for k in 0..STRUCK_KNOTS {
+            t.level.push(level_db[p * STRUCK_KNOTS + k])
+            t.detune.push(advance[p * STRUCK_KNOTS + k] / (struck_knot_s(k + 1) - struck_knot_s(k)).to_f32())
+        }
+    }
+    let bank = HvBank {}
+    hv_prepare(mut bank, rate)
+    let v = SkVoice {}
+    sk_prepare(mut v)
+    sk_strike(mut v, bank, t, SkStroke { vel: 0.9, hz: 440.0, level_db: -24.0, dyn_db: 0.0, loose: 0.0, noise_db: -200.0 })
+    let out: Vec<f32> = Vec.with_capacity(frames)
+    for _ in 0..frames { out.push(sk_step(mut v, bank)) }
+    out
+}

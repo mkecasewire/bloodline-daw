@@ -1,10 +1,10 @@
-/// Impulse responses made entirely from filters, delays and generated noise.
+/// Impulse responses from filters, delays, generated noise and measurements.
 namespace convolve
 
 /// End of the saved response numbers. The recording at 3 is not a preset.
 pub const RESPONSE_COUNT: u32 = catalog.ROOM_NAMES.len().to_u32()
 
-/// Display name of a calculated response, indexed from zero.
+/// Display name of a built-in response, indexed from zero.
 pub fn preset_name(index: u32) -> Option<str> {
     if index != catalog.ROOM_RECORDING { catalog.room_name(index) } else { .None }
 }
@@ -24,6 +24,7 @@ pub fn preset(index: u32, rate: f32) -> Option<Vec<Vec<f32>>> {
 priv fn preset_channels(index: u32) -> u64 { match index { 0 => 1, 2 => 4, _ => 2 } }
 
 priv fn preset_frames(index: u32, rate: f32) -> u64 {
+    if index >= catalog.ROOM_MEASURED { return measured_settings(index, rate).out_frames() ?? 0 }
     if index > catalog.ROOM_RECORDING { return room_frames(index, rate.to_f64()) }
     let seconds = match index { 0 => 0.025f64, 1 => 0.45, _ => 1.8 }
     (seconds * rate.to_f64()).to_u64()
@@ -42,10 +43,12 @@ priv struct Generator {
     spacing: f64 = 0.0
     echo: u64 = 1
     level: f32 = 0.8
+    measured: Vec<Measured> = []
     room: Reflections = Reflections {}
 }
 
 priv fn generator(index: u32, rate: f32, channel: u64) -> Generator {
+    if index >= catalog.ROOM_MEASURED { return measured(index, rate, channel) }
     let hz = rate.to_f64()
     if index > catalog.ROOM_RECORDING { return Generator { index, room: reflections(index, hz, channel) } }
     let pole = std.f64.exp(-std.f64.TAU * 3200.0 / hz)
@@ -64,6 +67,7 @@ priv fn generator(index: u32, rate: f32, channel: u64) -> Generator {
 }
 
 priv fn generated(mut g: Generator, i: u64) -> f32 {
+    if g.index >= catalog.ROOM_MEASURED { return measured_tap(mut g.measured[0]) }
     if g.index > catalog.ROOM_RECORDING { return room_sample(mut g.room, i) }
     if g.index == 0 {
         // The difference of two low-pass responses rolls off both bass and treble.

@@ -1,0 +1,709 @@
+/// 32-line allpass-diffused Fast Walsh-Hadamard FDN (`Room3dFdn`, `Room3dFdnSpec`) with
+/// per-line 3-band Jot absorption, in-loop allpass diffusion, 4-bus orthogonal multi-point
+/// injection, frequency-dependent diffuse-field L/R coherence, and `EchoChamber` (`caps: []`).
+namespace bloodsound
+
+priv const RF_LINES: u64 = 32
+priv const RF_QUADS: u64 = 8
+priv const RF_BUSES: u64 = 4
+priv const RF_ID_STAGES: u64 = 6
+priv const RF_LN_1000: f64 = 6.907755278982137
+priv const RF_INV_SQRT32: f32 = 0.176776695
+priv const RF_MIN_MS: f64 = 15.1
+priv const RF_MAX_MS: f64 = 79.3
+priv const RF_MIN_SIZE: f32 = 0.25
+priv const RF_MAX_SIZE: f32 = 2.0
+
+/// 32-line late-field FDN specification (56 bytes, `Copy`).
+@derive(Copy, Eq, Show)
+pub struct Room3dFdnSpec {
+    pub t60_low_s: f32 = 1.55, pub t60_mid_s: f32 = 1.35, pub t60_high_s: f32 = 0.72,
+    pub xover_low_hz: f32 = 280.0, pub xover_high_hz: f32 = 3800.0,
+    pub size: f32 = 1.0
+    pub diffusion: f32 = 0.88
+    /// Gentle delay-modulation depth (`0..1`); `0.20` gives < 0.5 cent peak drift.
+    pub mod_depth: f32 = 0.20
+    pub mod_rate_hz: f32 = 0.37
+    pub hp_hz: f32 = 34.0
+    /// Crossover below which L/R late-field outputs share diffuse-field coherence.
+    pub lf_coherence_hz: f32 = 240.0
+    /// Target low-frequency L/R correlation in `[0, 0.98]`.
+    pub lf_coherence: f32 = 0.74
+    pub width: f32 = 1.0
+    pub seed: u32 = 1959u32
+}
+
+/// Live echo-chamber specification inspired by Columbia 30th Street (44 bytes, `Copy`).
+@derive(Copy, Eq, Show)
+pub struct ChamberSpec {
+    pub predelay_ms: f32 = 24.0, pub t60_low_s: f32 = 1.95, pub t60_mid_s: f32 = 1.85, pub t60_high_s: f32 = 1.05,
+    pub spk_hp_hz: f32 = 140.0, pub spk_lp_hz: f32 = 9000.0, pub warmth: f32 = 0.18, pub return_db: f32 = 0.0,
+    pub width: f32 = 1.0, pub size: f32 = 0.88, pub seed: u32 = 3030u32,
+}
+
+/// Columbia 30th Street-inspired warm, luminous live echo chamber preset.
+pub fn ChamberSpec.columbia_30th() -> ChamberSpec {
+    ChamberSpec {}
+}
+
+@inline
+@budget(max_heap_allocs: 0)
+priv fn rf_clean(x: f32) -> f32 {
+    if std.f32.is_finite(x) { clamp_f32(x, -32.0, 32.0) } else { 0.0 }
+}
+
+priv fn rf_is_prime(n: u64) -> bool {
+    if n < 2 { return false }
+    if n == 2 || n == 3 { return true }
+    if (n & 1) == 0 || n % 3 == 0 { return false }
+    let d: u64 = 5
+    while d * d <= n {
+        if n % d == 0 || n % (d + 2) == 0 { return false }
+        d += 6
+    }
+    true
+}
+
+priv fn rf_next_prime_after(target: u64, min_val: u64) -> u64 {
+    let n = if target < min_val { min_val } else { target }
+    if n <= 2 { return 2 }
+    if (n & 1) == 0 { n += 1 }
+    while !rf_is_prime(n) { n += 2 }
+    n
+}
+
+priv fn rf_pow2_at_least(need: u64) -> u64 {
+    let cap: u64 = 16
+    while cap < need { cap = cap << 1 }
+    cap
+}
+
+/// 29 Walsh rows in 1..32 excluding DC (0), out_l (5), and out_r (22): mutually orthogonal.
+priv const RF_TAP_ROWS: [u64; 29] = [
+    1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+    17, 18, 19, 20, 21, 23, 24, 25, 26, 27, 28, 29, 30, 31,
+]
+
+/// Asymmetric splitmix64 seed combiner (never cancels when `host_seed == spec_seed`).
+priv fn rf_mix_seed(host_seed: u64, spec_seed: u64, salt: u64) -> u64 {
+    let a = spec_seed ^ salt
+    let ma = splitmix64_next(mut a)
+    let b = host_seed ^ ma
+    splitmix64_next(mut b)
+}
+
+/// Parity of `popcount(row & col)` for 5-bit indices as `+1.0` or `-1.0`.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn rf_walsh(row: u64, col: u64) -> f32 {
+    let x = (row & col) & 31
+    let y = x ^ (x >> 4)
+    let z = y ^ (y >> 2)
+    if ((z ^ (z >> 1)) & 1) == 0 { 1.0 } else { -1.0 }
+}
+
+@inline
+priv fn rf_shelf_mag2(a: f64, b: f64, r: f64, c: f64, u: f64) -> f64 {
+    ((a + b * u) / (1.0 + u)) * ((1.0 + r * c * u) / (1.0 + c * u))
+}
+
+/// Exact peak `|H(w)|` of cascaded 1st-order TPT shelves over `u = (w/wl)^2 >= 0`, `c = (wl/wh)^2`.
+priv fn rf_shelf_max_mag(gl: f64, gm: f64, rh: f64, c: f64) -> f64 {
+    let a = gl * gl; let b = gm * gm; let r = rh * rh
+    let best = std.f64.max(a, b * r)
+    let d1 = b - a; let d2 = c * (r - 1.0)
+    let q2 = d1 * r * c * c + d2 * b
+    let q1 = d1 * c * (r + 1.0) + d2 * (a + b)
+    let q0 = d1 + d2 * a
+    if q2.abs() > 1.0e-18 {
+        let disc = q1 * q1 - 4.0 * q2 * q0
+        if disc >= 0.0 {
+            let sd = std.f64.sqrt(disc)
+            let u1 = (-q1 - sd) / (2.0 * q2); let u2 = (-q1 + sd) / (2.0 * q2)
+            if u1 > 0.0 { best = std.f64.max(best, rf_shelf_mag2(a, b, r, c, u1)) }
+            if u2 > 0.0 { best = std.f64.max(best, rf_shelf_mag2(a, b, r, c, u2)) }
+        }
+    } else if q1.abs() > 1.0e-18 {
+        let u0 = -q0 / q1
+        if u0 > 0.0 { best = std.f64.max(best, rf_shelf_mag2(a, b, r, c, u0)) }
+    }
+    if c > 0.0 { best = std.f64.max(best, rf_shelf_mag2(a, b, r, c, 1.0 / std.f64.sqrt(c))) }
+    let ug: f64 = 1.0e-4
+    for _ in 0..17 { best = std.f64.max(best, rf_shelf_mag2(a, b, r, c, ug)); ug *= 3.16227766 }
+    if best > 0.0 && std.f64.is_finite(best) { std.f64.sqrt(best) } else { 0.0 }
+}
+
+/// 32-line (8 x `f32x4`) allpass-diffused orthogonal Hadamard FDN.
+pub struct Room3dFdn {
+    priv spec: Room3dFdnSpec, priv rate: SampleRate,
+    priv ring: Vec<f32>, priv line_cap: u64, priv line_mask: u64, priv head: u64, priv lens: [f32; 32],
+    priv ap_ring: Vec<f32>, priv ap_cap: u64, priv ap_mask: u64, priv ap_head: u64, priv ap_len: [u64; 32], priv ap_g: f32,
+    priv id_ring: Vec<f32>, priv id_cap: u64, priv id_mask: u64, priv id_head: u64, priv id_len: [u64; 24], priv id_g: f32,
+    priv a_lo: simd<f32, 4>, priv a_hi: simd<f32, 4>,
+    priv g_lo: [simd<f32, 4>; 8], priv g_mid: [simd<f32, 4>; 8], priv r_hi: [simd<f32, 4>; 8],
+    priv z_lo: [simd<f32, 4>; 8], priv z_hi: [simd<f32, 4>; 8],
+    priv fb_sign: [simd<f32, 4>; 8], priv out_l: [simd<f32, 4>; 8], priv out_r: [simd<f32, 4>; 8], priv last_out: [f32; 32],
+    priv lfo_ph: [f64; 8], priv lfo_inc: [f64; 8], priv mod_samp: f32,
+    priv hp: [RateBiquad; 4], priv coh_lp_l: RatePole, priv coh_lp_r: RatePole,
+    priv coh_a: f32, priv coh_b: f32, priv width: f32, priv tick: u64,
+}
+
+pub fn Room3dFdn.new(spec: Room3dFdnSpec) -> Room3dFdn {
+    let z = std.simd.f32x4.splat(0.0)
+    let one = std.simd.f32x4.splat(1.0)
+    let id = RateBiquad.identity()
+    Room3dFdn {
+        spec,
+        rate: SampleRate.studio(),
+        ring: [], line_cap: 0, line_mask: 0, head: 0, lens: [32.0; 32],
+        ap_ring: [], ap_cap: 0, ap_mask: 0, ap_head: 0, ap_len: [8; 32], ap_g: 0.4,
+        id_ring: [], id_cap: 0, id_mask: 0, id_head: 0, id_len: [8; 24], id_g: 0.55,
+        a_lo: z, a_hi: z,
+        g_lo: [z; 8], g_mid: [z; 8], r_hi: [one; 8],
+        z_lo: [z; 8], z_hi: [z; 8],
+        fb_sign: [one; 8], out_l: [z; 8], out_r: [z; 8],
+        last_out: [0.0; 32],
+        lfo_ph: [0.0; 8], lfo_inc: [0.0; 8], mod_samp: 0.0,
+        hp: [id, id, id, id],
+        coh_lp_l: RatePole.new(), coh_lp_r: RatePole.new(),
+        coh_a: 1.0, coh_b: 1.0, width: 1.0, tick: 0,
+    }
+}
+
+priv fn rf_tpt_alpha(rate: SampleRate, hz: f32) -> f64 {
+    let sr = rate.hz()
+    let fc = clamp_f64(hz.to_f64(), 20.0, 0.44 * sr)
+    let g = std.f64.tan(std.f64.PI * fc / sr)
+    g / (1.0 + g)
+}
+
+priv fn rf_setup(mut f: Room3dFdn, rate: SampleRate, host_seed: u64) {
+    f.rate = rate
+    let sr = rate.hz()
+    let s = f.spec
+    let sz = if std.f32.is_finite(s.size) { clamp_f32(s.size, RF_MIN_SIZE, RF_MAX_SIZE) } else { 1.0 }
+    let diff = if std.f32.is_finite(s.diffusion) { clamp_f32(s.diffusion, 0.0, 1.0) } else { 0.88 }
+    let t_lo = clamp_f64(if std.f32.is_finite(s.t60_low_s) { s.t60_low_s.to_f64() } else { 1.2 }, 0.05, 30.0)
+    let t_mid = clamp_f64(if std.f32.is_finite(s.t60_mid_s) { s.t60_mid_s.to_f64() } else { 1.0 }, 0.05, 30.0)
+    let t_hi = clamp_f64(if std.f32.is_finite(s.t60_high_s) { s.t60_high_s.to_f64() } else { 0.6 }, 0.04, 30.0)
+
+    // Log-spaced, mutually-prime delay lengths in samples.
+    let ratio = RF_MAX_MS / RF_MIN_MS
+    let prev_p: u64 = 17
+    let max_len: u64 = 32
+    let len_u: [u64; 32] = [32; 32]
+    for k in 0..RF_LINES {
+        let u = k.to_f64() / (RF_LINES - 1).to_f64()
+        let ms = RF_MIN_MS * std.f64.pow(ratio, u) * sz.to_f64()
+        let want = (ms * 0.001 * sr + 0.5).to_u64()
+        let p = rf_next_prime_after(want, prev_p + 2)
+        len_u[k] = p
+        f.lens[k] = p.to_f32()
+        prev_p = p
+        if p > max_len { max_len = p }
+    }
+    let lcap = rf_pow2_at_least(max_len + rate.frames_ms(2.0) + 16)
+    f.line_cap = lcap; f.line_mask = lcap - 1; f.ring = Vec.filled(RF_LINES * lcap, 0.0); f.head = 0
+
+    // 32 in-loop short prime Schroeder allpasses (1.1..6.7 ms scaled softly by size).
+    let ap_scale = 0.65 + 0.35 * sz.to_f64()
+    let ap_max: u64 = 16
+    for k in 0..RF_LINES {
+        // Scramble ordering so short lines don't always pair with short allpasses.
+        let idx = (k * 13 + 5) % RF_LINES
+        let u = idx.to_f64() / (RF_LINES - 1).to_f64()
+        let ms = (1.15 + 5.4 * u) * ap_scale
+        let want = (ms * 0.001 * sr + 0.5).to_u64()
+        let p = rf_next_prime_after(want, 7)
+        f.ap_len[k] = p
+        if p > ap_max { ap_max = p }
+    }
+    // Ensure all 32 in-loop allpass lengths are distinct primes.
+    for k in 0..RF_LINES {
+        let p = f.ap_len[k]
+        let dup = true
+        while dup {
+            dup = false
+            for j in 0..k {
+                if f.ap_len[j] == p {
+                    p = rf_next_prime_after(p + 2, p + 2)
+                    dup = true
+                    break
+                }
+            }
+        }
+        f.ap_len[k] = p
+        if p > ap_max { ap_max = p }
+    }
+    let acap = rf_pow2_at_least(ap_max + 8)
+    f.ap_cap = acap; f.ap_mask = acap - 1; f.ap_ring = Vec.filled(RF_LINES * acap, 0.0); f.ap_head = 0; f.ap_g = 0.44 * diff
+
+    // 4-bus x 6-stage cascaded lossless prime Schroeder allpass input diffuser (|H(f)| == 1).
+    let seed = rf_mix_seed(host_seed, s.seed.to_u64(), 0x51F3_9A17_C20B_4E1Du64)
+    let rng = hash_event_seed(seed, 32u32, 1u32)
+    let id_scale = clamp_f64(0.75 + 0.25 * sz.to_f64(), 0.65, 1.25)
+    let base_id_ms: [f64; 6] = [0.73, 1.39, 2.33, 3.79, 5.87, 8.93]
+    let id_max: u64 = 16
+    for b in 0..RF_BUSES {
+        let prev_id: u64 = 3
+        for st in 0..RF_ID_STAGES {
+            let jit = 0.92 + 0.16 * rng_u01(mut rng).to_f64()
+            let ms = base_id_ms[st] * id_scale * (1.0 + 0.07 * b.to_f64()) * jit
+            let want = (ms * 0.001 * sr + 0.5).to_u64()
+            let p = rf_next_prime_after(want, prev_id + 2)
+            f.id_len[b * RF_ID_STAGES + st] = p
+            prev_id = p
+            if p > id_max { id_max = p }
+        }
+    }
+    let icap = rf_pow2_at_least(id_max + 8)
+    f.id_cap = icap; f.id_mask = icap - 1; f.id_ring = Vec.filled(RF_BUSES * RF_ID_STAGES * icap, 0.0); f.id_head = 0; f.id_g = 0.62 * diff
+
+    // 3-band TPT Jot absorption; non-monotonic T60s are rescaled so quantized f32 |H| <= 0.9997.
+    let fc_lo = if std.f32.is_finite(s.xover_low_hz) { clamp_f32(s.xover_low_hz, 60.0, 900.0) } else { 280.0 }
+    let fc_hi = if std.f32.is_finite(s.xover_high_hz) { clamp_f32(s.xover_high_hz, 1200.0, 12000.0) } else { 3800.0 }
+    let al_f = rf_tpt_alpha(rate, fc_lo).to_f32(); let ah_f = rf_tpt_alpha(rate, fc_hi).to_f32()
+    f.a_lo = std.simd.f32x4.splat(al_f); f.a_hi = std.simd.f32x4.splat(ah_f)
+    let gl_q = al_f.to_f64() / std.f64.max(1.0e-12, 1.0 - al_f.to_f64())
+    let gh_q = ah_f.to_f64() / std.f64.max(1.0e-12, 1.0 - ah_f.to_f64())
+    let c_q = (gl_q / std.f64.max(1.0e-12, gh_q)) * (gl_q / std.f64.max(1.0e-12, gh_q))
+    // Solve high-shelf target at f_ref_hi (~8 kHz) so measured HF T60 matches spec closely.
+    let f_ref_hi = std.f64.min(8000.0, 0.36 * sr)
+    let g_ref = std.f64.tan(std.f64.PI * f_ref_hi / sr)
+    let g_xc = std.f64.tan(std.f64.PI * clamp_f64(fc_hi.to_f64(), 1200.0, 0.44 * sr) / sr)
+    let u_hi = g_ref / g_xc
+    let u2 = u_hi * u_hi
+    for q in 0..RF_QUADS {
+        let glo: [f32; 4] = [0.0; 4]; let gmd: [f32; 4] = [0.0; 4]; let rhi: [f32; 4] = [1.0; 4]
+        let sgn: [f32; 4] = [1.0; 4]; let ol: [f32; 4] = [0.0; 4]; let or: [f32; 4] = [0.0; 4]
+        for j in 0..4 {
+            let k = q * 4 + j
+            // Include average group delay of the in-loop Schroeder allpass.
+            let d_s = (len_u[k] + f.ap_len[k]).to_f64() / sr
+            let gl = clamp_f64(std.f64.exp(-RF_LN_1000 * d_s / t_lo), 0.0, 0.9997)
+            let gm = clamp_f64(std.f64.exp(-RF_LN_1000 * d_s / t_mid), 0.0, 0.9997)
+            let gh = clamp_f64(std.f64.exp(-RF_LN_1000 * d_s / t_hi), 0.0, 0.9997)
+            let rh = if gm > 1.0e-7 {
+                let tr = gh / gm
+                if tr < 0.999 && u2 > 0.25 {
+                    let num = tr * tr * (1.0 + u2) - 1.0
+                    if num > 0.0025 * u2 { std.f64.sqrt(num / u2) } else { 0.05 }
+                } else {
+                    clamp_f64(tr, 0.05, 0.9997 / gm)
+                }
+            } else {
+                0.0
+            }
+            let rh_c = clamp_f64(rh, 0.0, 1.5)
+            // Guarantee strict contraction |H(w)| <= 0.9997 on the stored f32 coefficients across 0..Nyquist.
+            let pk = rf_shelf_max_mag(gl, gm, rh_c, c_q)
+            let sc = if pk > 0.9997 { 0.9997 / pk } else { 1.0 }
+            let gl32 = (gl * sc).to_f32(); let gm32 = (gm * sc).to_f32(); let rh32 = rh_c.to_f32()
+            for _ in 0..3 {
+                let qpk = rf_shelf_max_mag(gl32.to_f64(), gm32.to_f64(), rh32.to_f64(), c_q)
+                if qpk <= 0.9997 { break }
+                let qsc = 0.999699 / qpk
+                gl32 = (gl32.to_f64() * qsc).to_f32(); gm32 = (gm32.to_f64() * qsc).to_f32()
+            }
+            glo[j] = gl32; gmd[j] = gm32; rhi[j] = rh32
+            sgn[j] = if rng_u01(mut rng) < 0.5 { -RF_INV_SQRT32 } else { RF_INV_SQRT32 }
+            // Distinct Walsh rows (5 and 22) with shared unit norm -> exact dot(out_l, out_r) == 0.
+            ol[j] = rf_walsh(5, k) * RF_INV_SQRT32
+            or[j] = rf_walsh(22, k) * RF_INV_SQRT32
+        }
+        f.g_lo[q] = std.simd.f32x4.from_array(glo); f.g_mid[q] = std.simd.f32x4.from_array(gmd)
+        f.r_hi[q] = std.simd.f32x4.from_array(rhi); f.fb_sign[q] = std.simd.f32x4.from_array(sgn)
+        f.out_l[q] = std.simd.f32x4.from_array(ol); f.out_r[q] = std.simd.f32x4.from_array(or)
+        f.z_lo[q] = std.simd.f32x4.splat(0.0); f.z_hi[q] = std.simd.f32x4.splat(0.0)
+    }
+
+    // Gentle incommensurate LFO rates (0.23..0.61 Hz scaled by mod_rate_hz).
+    let mr = if std.f32.is_finite(s.mod_rate_hz) { clamp_f64(s.mod_rate_hz.to_f64(), 0.05, 2.0) } else { 0.37 }
+    let mults: [f64; 8] = [0.63, 0.79, 0.97, 1.13, 1.29, 1.43, 1.61, 1.77]
+    let dt = rate.dt()
+    for q in 0..RF_QUADS {
+        f.lfo_ph[q] = (q.to_f64() * 0.137) % 1.0
+        f.lfo_inc[q] = mr * mults[q] * dt
+    }
+    let md = if std.f32.is_finite(s.mod_depth) { clamp_f32(s.mod_depth, 0.0, 1.0) } else { 0.20 }
+    let md_ms = md * 0.14 * (0.65 + 0.35 * sz)
+    let raw_mod = (md_ms.to_f64() * 0.001 * sr).to_f32()
+    f.mod_samp = clamp_f32(raw_mod, 0.0, f.lens[0] * 0.15)
+
+    let hp_hz = if std.f32.is_finite(s.hp_hz) { clamp_f32(s.hp_hz, 0.0, 1000.0) } else { 34.0 }
+    let hpf = if hp_hz > 12.0 { RateBiquad.highpass(rate, hp_hz, 0.68) } else { RateBiquad.identity() }
+    for b in 0..RF_BUSES { f.hp[b] = hpf }
+
+    // Constant-power LF coherence: a = sqrt(1 + rho), b = sqrt(1 - rho).
+    let coh_hz = if std.f32.is_finite(s.lf_coherence_hz) { clamp_f32(s.lf_coherence_hz, 60.0, 800.0) } else { 240.0 }
+    let rho = if std.f32.is_finite(s.lf_coherence) { clamp_f64(s.lf_coherence.to_f64(), 0.0, 0.98) } else { 0.74 }
+    f.coh_lp_l.set_lp(rate, coh_hz); f.coh_lp_r.set_lp(rate, coh_hz)
+    f.coh_lp_l.reset(); f.coh_lp_r.reset()
+    f.coh_a = std.f64.sqrt(1.0 + rho).to_f32(); f.coh_b = std.f64.sqrt(1.0 - rho).to_f32()
+    f.width = if std.f32.is_finite(s.width) { clamp_f32(s.width, 0.0, 1.5) } else { 1.0 }
+    f.last_out = [0.0; 32]
+    f.tick = 0
+}
+
+/// 32-point in-place Fast Walsh-Hadamard Transform on 8 `simd<f32, 4>` quads,
+/// followed by unit-norm random-sign diagonal scaling (`fb_sign` includes `1/sqrt(32)`).
+@inline
+@budget(max_heap_allocs: 0)
+priv fn rf_fwht32(mut v: [simd<f32, 4>; 8], sign: [simd<f32, 4>; 8]) {
+    // Stage 1: stride 4 across quads.
+    for i in 0..4 {
+        let a = v[i]; let b = v[i + 4]
+        v[i] = a + b; v[i + 4] = a - b
+    }
+    // Stage 2: stride 2 across quads.
+    for g in 0..2 {
+        let o = g * 4
+        let a0 = v[o]; let b0 = v[o + 2]
+        let a1 = v[o + 1]; let b1 = v[o + 3]
+        v[o] = a0 + b0; v[o + 2] = a0 - b0
+        v[o + 1] = a1 + b1; v[o + 3] = a1 - b1
+    }
+    // Stage 3: stride 1 across quads.
+    for g in 0..4 {
+        let o = g * 2
+        let a = v[o]; let b = v[o + 1]
+        v[o] = a + b; v[o + 1] = a - b
+    }
+    // Stages 4-5: 4-point Hadamard within each quad + orthogonal sign/norm.
+    for q in 0..8 {
+        let x = std.simd.f32x4.to_array(v[q])
+        let s0 = x[0] + x[1]; let s1 = x[0] - x[1]; let s2 = x[2] + x[3]; let s3 = x[2] - x[3]
+        let h = std.simd.f32x4.from_array([s0 + s2, s1 + s3, s0 - s2, s1 - s3])
+        v[q] = h * sign[q]
+    }
+}
+
+/// Flushes subnormals in the FDN's input/output scalar filters.
+@budget(max_heap_allocs: 0)
+pub fn Room3dFdn.flush(mut f: Room3dFdn) {
+    for b in 0..RF_BUSES { f.hp[b].flush() }
+    f.coh_lp_l.flush()
+    f.coh_lp_r.flush()
+}
+
+/// Advances the 32-line FDN by one sample from 4 orthogonal injection buses and returns
+/// decorrelated stereo `(L, R)` with frequency-dependent LF diffuse-field coherence.
+@overflow(wrap)
+@budget(max_heap_allocs: 0)
+pub fn Room3dFdn.step4(mut f: Room3dFdn, inj: [f32; 4]) -> (f32, f32) {
+    if f.line_cap == 0 { return (0.0, 0.0) }
+    // 1. 4-bus HPF -> 6-stage cascaded lossless allpass input diffuser (zero FIR coloration).
+    let icap = f.id_cap; let imask = f.id_mask; let ih = f.id_head
+    let id_g = f.id_g
+    let db: [f32; 4] = [0.0; 4]
+    for b in 0..RF_BUSES {
+        let y = f.hp[b].step(rf_clean(inj[b]))
+        for st in 0..RF_ID_STAGES {
+            let idx = b * RF_ID_STAGES + st
+            let ib = idx * icap
+            let g = if (st & 1) == 0 { id_g } else { -id_g }
+            let rd = f.id_ring[ib + ((ih - f.id_len[idx]) & imask)]
+            let w = y - g * rd
+            f.id_ring[ib + (ih & imask)] = denorm_guard(w)
+            y = rd + g * w
+        }
+        db[b] = y * 0.25
+    }
+    f.id_head = ih + 1
+
+    // 2. Read 32 gently modulated delay lines, pass through in-loop allpass & 3-band Jot absorption.
+    let cap = f.line_cap; let mask = f.line_mask; let h = f.head
+    let acap = f.ap_cap; let amask = f.ap_mask; let ah = f.ap_head
+    let ap_g = f.ap_g
+    let quad_off = std.simd.f32x4.from_array([0.0, 0.25, 0.5, 0.75])
+    let depth = std.simd.f32x4.splat(f.mod_samp)
+    let bias = if (f.tick & 63) == 0 { denorm_bias4() } else { std.simd.f32x4.splat(0.0) }
+    f.tick += 1
+
+    let vecs: [simd<f32, 4>; 8] = [std.simd.f32x4.splat(0.0); 8]
+    let acc_l = std.simd.f32x4.splat(0.0)
+    let acc_r = std.simd.f32x4.splat(0.0)
+    let rv = f.ring.view_of()
+    for q in 0..RF_QUADS {
+        let np = f.lfo_ph[q] + f.lfo_inc[q]
+        f.lfo_ph[q] = if np >= 1.0 { np - 1.0 } else { np }
+        let mv = std.simd.f32x4.to_array(fast_sin01_x4(std.simd.f32x4.splat(f.lfo_ph[q].to_f32()) + quad_off) * depth)
+        let k0 = q * 4
+        let raw: [f32; 4] = [0.0; 4]
+        for j in 0..4 {
+            let k = k0 + j
+            let s = fs_read_hermite(rv, k * cap, mask, h, f.lens[k] + mv[j])
+            let ab = k * acap
+            let rd = f.ap_ring[ab + ((ah - f.ap_len[k]) & amask)]
+            let w = s - ap_g * rd
+            f.ap_ring[ab + (ah & amask)] = denorm_guard(w)
+            raw[j] = rd + ap_g * w
+        }
+        let xv = std.simd.f32x4.from_array(raw)
+        // Cascaded TPT 1st-order low-shelf and high-shelf Jot absorption.
+        let v_lo = (xv - f.z_lo[q]) * f.a_lo
+        let lp_lo = v_lo + f.z_lo[q]
+        f.z_lo[q] = lp_lo + v_lo + bias
+        let y1 = std.simd.f32x4.fma(lp_lo, f.g_lo[q], (xv - lp_lo) * f.g_mid[q])
+
+        let v_hi = (y1 - f.z_hi[q]) * f.a_hi
+        let lp_hi = v_hi + f.z_hi[q]
+        f.z_hi[q] = lp_hi + v_hi + bias
+        let y2 = std.simd.f32x4.fma(y1 - lp_hi, f.r_hi[q], lp_hi)
+
+        vecs[q] = y2
+        acc_l = std.simd.f32x4.fma(y2, f.out_l[q], acc_l)
+        acc_r = std.simd.f32x4.fma(y2, f.out_r[q], acc_r)
+        let ya = std.simd.f32x4.to_array(y2)
+        f.last_out[k0] = ya[0]; f.last_out[k0 + 1] = ya[1]
+        f.last_out[k0 + 2] = ya[2]; f.last_out[k0 + 3] = ya[3]
+    }
+    f.ap_head = ah + 1
+
+    // 3. Orthogonal 32-point FWHT + random-sign diagonal, then inject 4 orthogonal buses.
+    rf_fwht32(mut vecs, f.fb_sign)
+    let w_off = h & mask
+    let d0 = db[0]; let d1 = db[1]; let d2 = db[2]; let d3 = db[3]
+    for q in 0..RF_QUADS {
+        let s1 = if (q & 1) == 0 { d1 } else { -d1 }
+        let s2 = if (q & 2) == 0 { d2 } else { -d2 }
+        let s3 = if (q & 4) == 0 { d3 } else { -d3 }
+        let iv = std.simd.f32x4.from_array([
+            d0 + s1 + s2 + s3,
+            -d0 + s1 - s2 + s3,
+            d0 - s1 - s2 + s3,
+            -d0 - s1 + s2 + s3,
+        ])
+        let wa = std.simd.f32x4.to_array(vecs[q] + iv)
+        let k0 = q * 4
+        f.ring[k0 * cap + w_off] = wa[0]; f.ring[(k0 + 1) * cap + w_off] = wa[1]
+        f.ring[(k0 + 2) * cap + w_off] = wa[2]; f.ring[(k0 + 3) * cap + w_off] = wa[3]
+    }
+    f.head = h + 1
+
+    // 4. Frequency-dependent diffuse-field coherence (higher below lf_coherence_hz, wide above).
+    let ol = std.simd.f32x4.reduce_add(acc_l); let or = std.simd.f32x4.reduce_add(acc_r)
+    let lo_l = f.coh_lp_l.step_lp(ol); let lo_r = f.coh_lp_r.step_lp(or)
+    let hi_l = ol - lo_l; let hi_r = or - lo_r
+    let lm = 0.5 * (lo_l + lo_r) * f.coh_a; let ls = 0.5 * (lo_l - lo_r) * f.coh_b
+    let hm = 0.5 * (hi_l + hi_r); let hs = 0.5 * (hi_l - hi_r) * f.width
+    (denorm_guard(lm + ls + hm + hs), denorm_guard(lm - ls + hm - hs))
+}
+
+/// Convenience stereo step injecting `(l, r)` across the 4 orthogonal buses.
+@inline
+@budget(max_heap_allocs: 0)
+pub fn Room3dFdn.step_stereo(mut f: Room3dFdn, l: f32, r: f32) -> (f32, f32) {
+    let m = 0.5 * (l + r)
+    let s = 0.5 * (l - r)
+    f.step4([l * 0.707, r * 0.707, m * 0.5, s * 0.5])
+}
+
+/// Earliest sample index an impulse can exit the FDN (accounting for modulation & Hermite span).
+@inline
+pub fn Room3dFdn.min_delay_samples(f: Room3dFdn) -> u64 {
+    if f.line_cap == 0 { 0 } else { std.f32.floor(std.f32.max(0.0, f.lens[0] - f.mod_samp - 2.0)).to_u64() }
+}
+
+/// Returns the maximum peak absorption magnitude `|H(w)|` across all 32 lines (for verification).
+priv fn rf_max_line_mag(f: Room3dFdn) -> f64 {
+    let al = std.simd.f32x4.to_array(f.a_lo)[0].to_f64()
+    let ah = std.simd.f32x4.to_array(f.a_hi)[0].to_f64()
+    let gl_w = al / std.f64.max(1.0e-12, 1.0 - al)
+    let gh_w = ah / std.f64.max(1.0e-12, 1.0 - ah)
+    let c = (gl_w / std.f64.max(1.0e-12, gh_w)) * (gl_w / std.f64.max(1.0e-12, gh_w))
+    let pk: f64 = 0.0
+    for q in 0..RF_QUADS {
+        let glo = std.simd.f32x4.to_array(f.g_lo[q])
+        let gmd = std.simd.f32x4.to_array(f.g_mid[q])
+        let rhi = std.simd.f32x4.to_array(f.r_hi[q])
+        for j in 0..4 {
+            pk = std.f64.max(pk, rf_shelf_max_mag(glo[j].to_f64(), gmd[j].to_f64(), rhi[j].to_f64(), c))
+        }
+    }
+    pk
+}
+
+/// Returns a unit-norm diffuse-field tap from the latest `step4` frame. Indices `0..28` are the
+/// full 29 mutually orthogonal Walsh rows orthogonal to DC, `out_l`, and `out_r`; `mic_idx >= 29`
+/// wraps modulo 29 with no rotation, preserving exact orthogonality to DC, `out_l`, and `out_r`.
+@budget(max_heap_allocs: 0)
+pub fn Room3dFdn.tap_mic(f: Room3dFdn, mic_idx: u64) -> f32 {
+    let row = RF_TAP_ROWS[mic_idx % 29]
+    let sum: f32 = 0.0
+    for k in 0..RF_LINES { sum += f.last_out[k] * rf_walsh(row, k) }
+    sum * RF_INV_SQRT32
+}
+
+impl Module for Room3dFdn {
+    fn prepare(mut f: Room3dFdn, spec: StreamSpec) {
+        rf_setup(mut f, spec.rate, spec.seed)
+    }
+
+    fn reset(mut f: Room3dFdn, _seed: u64) {
+        for x in mut f.ring { x = 0.0 }
+        for x in mut f.ap_ring { x = 0.0 }
+        for x in mut f.id_ring { x = 0.0 }
+        f.head = 0; f.ap_head = 0; f.id_head = 0
+        let z = std.simd.f32x4.splat(0.0)
+        for q in 0..RF_QUADS {
+            f.z_lo[q] = z
+            f.z_hi[q] = z
+            f.lfo_ph[q] = (q.to_f64() * 0.137) % 1.0
+        }
+        for b in 0..RF_BUSES { f.hp[b].reset() }
+        f.coh_lp_l.reset()
+        f.coh_lp_r.reset()
+        f.last_out = [0.0; 32]
+        f.tick = 0
+    }
+}
+
+impl Effect for Room3dFdn {
+    @budget(max_heap_allocs: 0)
+    fn process(mut f: Room3dFdn, ctx: ProcessContext, _key: StereoBlock, mut io: StereoBlock, mut _m: Meter) {
+        let lo = ctx.lo
+        let hi = if ctx.hi > QUANTUM { QUANTUM } else { ctx.hi }
+        if lo >= hi { return }
+        if lo == 0 { f.flush() }
+        for i in lo..hi {
+            let (ol, or) = f.step_stereo(io.l[i], io.r[i])
+            io.l[i] = ol
+            io.r[i] = or
+        }
+    }
+
+    fn tail_s(f: Room3dFdn) -> f32 {
+        std.f32.max(f.spec.t60_low_s, std.f32.max(f.spec.t60_mid_s, f.spec.t60_high_s))
+    }
+}
+
+/// Live acoustic echo chamber: pre-delay -> Altec-style speaker EQ & warmth -> 32-line FDN -> U47 pickup EQ.
+pub struct EchoChamber {
+    priv spec: ChamberSpec, priv rate: SampleRate,
+    priv pre_l: RateDelay, priv pre_r: RateDelay, priv pre_samp: u64,
+    priv spk_hp_l: RateBiquad, priv spk_hp_r: RateBiquad,
+    priv spk_mid_l: RateBiquad, priv spk_mid_r: RateBiquad,
+    priv spk_lp_l: RateBiquad, priv spk_lp_r: RateBiquad,
+    priv dc_l: RateDc, priv dc_r: RateDc, priv fdn: Room3dFdn,
+    priv mic_pk_l: RateBiquad, priv mic_pk_r: RateBiquad,
+    priv mic_lp_l: RateBiquad, priv mic_lp_r: RateBiquad,
+    priv warmth: f32, priv ret_gain: f32,
+    priv has_ir: bool, priv ir_mix: f32, priv ir_gain: f32, priv ir_skip_pre: bool, priv ir_conv: StereoConvolver,
+}
+
+pub fn EchoChamber.new(spec: ChamberSpec) -> EchoChamber {
+    let fspec = Room3dFdnSpec {
+        t60_low_s: spec.t60_low_s, t60_mid_s: spec.t60_mid_s, t60_high_s: spec.t60_high_s,
+        xover_low_hz: 260.0, xover_high_hz: 4200.0, size: spec.size, diffusion: 0.92,
+        mod_depth: 0.18, mod_rate_hz: 0.31, hp_hz: 95.0,
+        lf_coherence_hz: 180.0, lf_coherence: 0.55, width: spec.width, seed: spec.seed,
+    }
+    let id = RateBiquad.identity()
+    EchoChamber {
+        spec,
+        rate: SampleRate.studio(),
+        pre_l: RateDelay.new(), pre_r: RateDelay.new(), pre_samp: 0,
+        spk_hp_l: id, spk_hp_r: id, spk_mid_l: id, spk_mid_r: id, spk_lp_l: id, spk_lp_r: id,
+        dc_l: RateDc.new(), dc_r: RateDc.new(),
+        fdn: Room3dFdn.new(fspec),
+        mic_pk_l: id, mic_pk_r: id, mic_lp_l: id, mic_lp_r: id,
+        warmth: 0.18, ret_gain: 1.0,
+        has_ir: false, ir_mix: 0.0, ir_gain: 1.0, ir_skip_pre: false, ir_conv: StereoConvolver.new(),
+    }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn EchoChamber.flush(mut c: EchoChamber) {
+    c.spk_hp_l.flush(); c.spk_hp_r.flush(); c.spk_mid_l.flush(); c.spk_mid_r.flush()
+    c.spk_lp_l.flush(); c.spk_lp_r.flush(); c.dc_l.flush(); c.dc_r.flush()
+    c.mic_pk_l.flush(); c.mic_pk_r.flush(); c.mic_lp_l.flush(); c.mic_lp_r.flush()
+    c.fdn.flush()
+}
+
+@inline
+@budget(max_heap_allocs: 0)
+priv fn rf_spk_warm(x: f32, w: f32) -> f32 {
+    if w <= 1.0e-4 { return x }
+    let k = 0.25 + 1.1 * w
+    let b = 0.08 * w
+    (tanh7(k * (x + b)) - tanh7(k * b)) / k
+}
+
+/// Steps the echo chamber by one stereo frame (zero-alloc).
+@budget(max_heap_allocs: 0)
+pub fn EchoChamber.step(mut c: EchoChamber, l_in: f32, r_in: f32) -> (f32, f32) {
+    c.pre_l.write(rf_clean(l_in)); c.pre_r.write(rf_clean(r_in))
+    let ps = if c.has_ir && c.ir_skip_pre && c.ir_mix >= 1.0 { 0 } else { c.pre_samp }
+    let pl = c.pre_l.read_int(ps); let pr = c.pre_r.read_int(ps)
+    let sl = c.spk_lp_l.step(c.spk_mid_l.step(c.spk_hp_l.step(pl)))
+    let sr = c.spk_lp_r.step(c.spk_mid_r.step(c.spk_hp_r.step(pr)))
+    let wl = c.dc_l.step(rf_spk_warm(sl, c.warmth))
+    let wr = c.dc_r.step(rf_spk_warm(sr, c.warmth))
+    let (bl, br): (f32, f32) = if c.has_ir {
+        let m = c.ir_mix
+        let (fl, fr): (f32, f32) = if m < 1.0 { c.fdn.step_stereo(wl, wr) } else { (0.0, 0.0) }
+        let (il, ir) = c.ir_conv.step(wl, wr)
+        let ig = c.ir_gain * m; let fg = 1.0 - m
+        (fl * fg + il * ig, fr * fg + ir * ig)
+    } else { c.fdn.step_stereo(wl, wr) }
+    let ol = c.mic_lp_l.step(c.mic_pk_l.step(bl)) * c.ret_gain
+    let or = c.mic_lp_r.step(c.mic_pk_r.step(br)) * c.ret_gain
+    (denorm_guard(ol), denorm_guard(or))
+}
+
+impl Module for EchoChamber {
+    fn prepare(mut c: EchoChamber, spec: StreamSpec) {
+        let rate = spec.rate
+        if c.has_ir && c.rate.hz_u32() != rate.hz_u32() {
+            c.has_ir = false; c.ir_mix = 0.0; c.ir_conv = StereoConvolver.new()
+        } else if c.has_ir { c.ir_conv.clear() }
+        c.rate = rate
+        let s = c.spec
+        let ceil = (0.46 * rate.hz()).to_f32()
+        let pre_ms = if std.f32.is_finite(s.predelay_ms) { clamp_f32(s.predelay_ms, 0.0, 200.0) } else { 24.0 }
+        c.pre_l.prepare(rate, 0.21)
+        c.pre_r.prepare(rate, 0.21)
+        c.pre_samp = rate.frames_ms(pre_ms)
+        let hp = RateBiquad.highpass(rate, clamp_f32(s.spk_hp_hz, 40.0, 600.0), 0.68)
+        let mid = RateBiquad.peak(rate, std.f32.min(2200.0, ceil), 0.85, 1.3)
+        let lp = RateBiquad.lowpass(rate, std.f32.min(clamp_f32(s.spk_lp_hz, 2000.0, 18000.0), ceil), 0.64)
+        c.spk_hp_l = hp; c.spk_hp_r = hp; c.spk_mid_l = mid; c.spk_mid_r = mid
+        c.spk_lp_l = lp; c.spk_lp_r = lp; c.dc_l.prepare(rate, 20.0); c.dc_r.prepare(rate, 20.0); c.dc_l.reset(); c.dc_r.reset()
+        let mpk = RateBiquad.peak(rate, std.f32.min(4800.0, ceil), 0.90, 1.2)
+        let mlp = RateBiquad.lowpass(rate, std.f32.min(13500.0, ceil), 0.62)
+        c.mic_pk_l = mpk; c.mic_pk_r = mpk
+        c.mic_lp_l = mlp; c.mic_lp_r = mlp
+        c.warmth = if std.f32.is_finite(s.warmth) { clamp_f32(s.warmth, 0.0, 1.0) } else { 0.18 }
+        c.ret_gain = if std.f32.is_finite(s.return_db) { db_to_lin(clamp_f32(s.return_db, -120.0, 24.0)) } else { 1.0 }
+        c.fdn.prepare(StreamSpec { rate, taps: .Off, seed: rf_mix_seed(spec.seed, s.seed.to_u64(), 0x3030_C4A7_B91D_2201u64), trace_s: 0.0 })
+    }
+
+    fn reset(mut c: EchoChamber, seed: u64) {
+        c.pre_l.reset(); c.pre_r.reset(); c.spk_hp_l.reset(); c.spk_hp_r.reset()
+        c.spk_mid_l.reset(); c.spk_mid_r.reset(); c.spk_lp_l.reset(); c.spk_lp_r.reset()
+        c.dc_l.reset(); c.dc_r.reset(); c.mic_pk_l.reset(); c.mic_pk_r.reset()
+        c.mic_lp_l.reset(); c.mic_lp_r.reset()
+        c.fdn.reset(seed)
+        if c.has_ir { c.ir_conv.clear() }
+    }
+}
+
+impl Effect for EchoChamber {
+    @budget(max_heap_allocs: 0)
+    fn process(mut c: EchoChamber, ctx: ProcessContext, _key: StereoBlock, mut io: StereoBlock, mut _m: Meter) {
+        let lo = ctx.lo
+        let hi = if ctx.hi > QUANTUM { QUANTUM } else { ctx.hi }
+        if lo >= hi { return }
+        if lo == 0 { c.flush() }
+        for i in lo..hi {
+            let (ol, or) = c.step(io.l[i], io.r[i])
+            io.l[i] = ol
+            io.r[i] = or
+        }
+    }
+
+    fn tail_s(c: EchoChamber) -> f32 {
+        c.spec.predelay_ms * 0.001 + c.fdn.tail_s()
+    }
+}

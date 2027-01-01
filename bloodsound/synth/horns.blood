@@ -1,0 +1,388 @@
+/// Brass and saxophone catalog: 9 solo `Patch`es on the phase-locked [[HarmonicSource]]
+/// (`trumpet`, `muted_trumpet`, `trombone`, `french_horn`, `tuba`, `tenor_sax`, `alto_sax`,
+/// `bari_sax`, `scream_sax`) plus the 4-player stereo `brass_section` ensemble renderer. Notes that
+/// overlap or touch are slurred, repeated and separated notes are tongued.
+namespace bloodsound
+
+priv const HN_VOICES: u32 = 6u32
+
+/// A solo horn: one player, slurred lines, close microphone in a small live room.
+priv fn hn_solo(name: str, key: str, spec: HarmonicSpec, room: RoomSpec, wet: f32, gain_db: f32) -> Patch {
+    let chain = ChainSpec.new()
+    // Leveling, as on any recorded horn: low honks, growls and accents peak far above the rest.
+    chain.then(.Comp(CompSpec { thresh_db: -13.5, ratio: 3.2, attack_ms: 0.7, release_ms: 110.0, knee_db: 9.0, hp_hz: 30.0 }))
+    chain.blend(.Room(room), wet, .DryUnity)
+    Patch {
+        name: name.clone()
+        class_key: key.clone()
+        exciter: .Harmonic(spec)
+        resonator: .Free
+        plan: .Legato(HN_VOICES)
+        chain
+        gain_db
+        // The source is already band-limited, so it never needs oversampling.
+        lift_hz: 1u32
+    }
+}
+
+/// Solo jazz horn chain: preserves natural 0-20 ms attack transients and full dynamic span
+/// (gentle, slow-attack, high-threshold safety leveler instead of the 0.7 ms 3.2:1 squash).
+/// `CatalogRenderSpec.dry` strips the trailing `.Room` cleanly.
+priv fn hn_jazz_solo(name: str, key: str, spec: HarmonicSpec, room: RoomSpec, wet: f32, gain_db: f32) -> Patch {
+    wp_solo_patch(name, key, spec, room, wet, gain_db, 60.0, HN_VOICES)
+}
+
+priv fn hn_trumpet() -> Patch {
+    let spec = HarmonicSpec {
+        model: .Trumpet, glide_ms: 18u8, vib_delay_ms: 480u16, attack_ms: 22.0, release_ms: 56.0, accent_db: 0.0, tongue: 0.25,
+        loud_db: 30.0, bright_db: 18.0, tilt_db: 0.2, scoop_cents: -18.0, vib_cents: 8.0, vib_hz: 5.2, drift: 0.55, bloom_db: 0.32,
+    }
+    hn_jazz_solo("Trumpet", "sounds.showroom.trumpet", spec, RoomSpec { t60_s: 0.85, predelay_ms: 9.0, damp: 0.46, size: 0.74, width: 1.0, hp_hz: 120.0 }, 0.20, -2.5)
+}
+
+priv fn hn_muted_trumpet() -> Patch {
+    let spec = HarmonicSpec {
+        model: .HarmonTrumpet, glide_ms: 18u8, vib_delay_ms: 420u16, attack_ms: 26.0, release_ms: 62.0, accent_db: -0.3, tongue: 0.28,
+        loud_db: 22.0, bright_db: 16.0, tilt_db: -1.5, scoop_cents: -20.0, vib_cents: 8.5, vib_hz: 5.1, drift: 0.52, bloom_db: 0.0,
+    }
+    hn_jazz_solo("Muted Trumpet", "sounds.showroom.muted_trumpet", spec, RoomSpec { t60_s: 0.70, predelay_ms: 7.0, damp: 0.44, size: 0.64, width: 1.0, hp_hz: 160.0 }, 0.18, -6.0)
+}
+
+priv fn hn_trombone() -> Patch { lb_trombone() }
+priv fn hn_french_horn() -> Patch { lb_french_horn() }
+priv fn hn_tuba() -> Patch { lb_tuba() }
+
+priv fn hn_peak_db(hz: f64, fc: f64, q: f64, db: f64) -> f64 {
+    let u = hz / fc; let d = 1.0 - u * u
+    let a = std.f64.pow(10.0, db / 40.0)
+    let n = u * a / q; let m = u / (a * q)
+    10.0 * std.f64.log10((d * d + n * n) / (d * d + m * m))
+}
+
+priv fn hn_shelf_db(hz: f64, fc: f64, db: f64, high: bool) -> f64 {
+    let u = hz / fc; let u4 = u * u * u * u
+    let a2 = std.f64.pow(10.0, db / 20.0)
+    let num = if high { 1.0 + a2 * u4 } else { a2 + u4 }
+    let den = if high { a2 + u4 } else { 1.0 + a2 * u4 }
+    10.0 * std.f64.log10(a2 * num / den)
+}
+
+/// Rate-independent analog voicing curve (dB) matching the tuned 6-band reed EQ, folded into the
+/// mono v4 table so `dry: true` avoids `f32` DF2T L/R drift and extra per-sample biquads.
+priv fn hn_reed_eq_db(hz: f64, s: EqSpec) -> f32 {
+    let uh = hz / s.hp_hz.to_f64(); let uh4 = uh * uh * uh * uh
+    let ul = hz / s.lp_hz.to_f64(); let ul4 = ul * ul * ul * ul
+    let db = 10.0 * std.f64.log10(uh4 / (1.0 + uh4))
+        - 10.0 * std.f64.log10(1.0 + ul4)
+        + hn_shelf_db(hz, s.low_hz.to_f64(), s.low_db.to_f64(), false)
+        + hn_peak_db(hz, s.mid1_hz.to_f64(), s.mid1_q.to_f64(), s.mid1_db.to_f64())
+        + hn_peak_db(hz, s.mid2_hz.to_f64(), s.mid2_q.to_f64(), s.mid2_db.to_f64())
+        + hn_shelf_db(hz, s.high_hz.to_f64(), s.high_db.to_f64(), true)
+    db.to_f32()
+}
+
+/// Magnitude-weighted steady harmonic centroid (Hz, H1..H32, <= 18 kHz) for one v4 table row.
+priv fn hn_row_cent_hz(t: HornV2Table, row: u64) -> f32 {
+    let f0 = midi_to_hz(t.midi[row])
+    let num: f32 = 0.0; let den: f32 = 1.0e-9
+    for k in 1..=32u64 {
+        let hz = f0 * k.to_f32()
+        if hz > 18000.0 { break }
+        let a = fast_exp2(clamp_f32(t.src4_db[row * H4_GRID + (k - 1)] + t.body_at_hz(hz), -110.0, 24.0) * H2_L2_DB)
+        num += hz * a; den += a
+    }
+    num / den
+}
+
+/// Reduces non-monotonic `mf` brightness dips in the pooled 3-layer alto sax v4 table by blending
+/// `mf` rows whose log2 centroid sits below 40% of the `pp`-to-`ff` span (15 of 29 rows) toward the
+/// `pp`/`ff` source midpoint (cutting rows darker than `pp` from 8 to 3: MIDI 54, 66, and 67),
+/// keeping `pp`, `ff`, and the remaining `mf` rows untouched.
+priv fn hn_lift_alto_mf(mut t: HornV2Table) {
+    if !t.is_v4 || t.layers() != 3 { return }
+    let brk = h2_profile(.AltoSax).break_midi
+    let a1 = t.layer_at[1]; let b1 = t.layer_at[2]
+    for r in a1..b1 {
+        let m = t.midi[r]
+        let (lo0, hi0, u0) = h5_bracket_break(t, 0, m, brk)
+        let (lo2, hi2, u2) = h5_bracket_break(t, 2, m, brk)
+        let c0 = hn_row_cent_hz(t, lo0) + u0 * (hn_row_cent_hz(t, hi0) - hn_row_cent_hz(t, lo0))
+        let c1 = hn_row_cent_hz(t, r)
+        let c2 = hn_row_cent_hz(t, lo2) + u2 * (hn_row_cent_hz(t, hi2) - hn_row_cent_hz(t, lo2))
+        let l0 = std.f32.log2(std.num.max(80.0, c0))
+        let l1 = std.f32.log2(std.num.max(80.0, c1))
+        let l2 = std.f32.log2(std.num.max(c0, c2))
+        if l1 < l0 + 0.40 * (l2 - l0) {
+            for g in 0..H4_GRID {
+                let s0 = t.src4_db[lo0 * H4_GRID + g] + u0 * (t.src4_db[hi0 * H4_GRID + g] - t.src4_db[lo0 * H4_GRID + g])
+                let s2 = t.src4_db[lo2 * H4_GRID + g] + u2 * (t.src4_db[hi2 * H4_GRID + g] - t.src4_db[lo2 * H4_GRID + g])
+                let cur = t.src4_db[r * H4_GRID + g]
+                t.src4_db[r * H4_GRID + g] = cur + 0.70 * (0.5 * (s0 + s2) - cur)
+            }
+        }
+    }
+}
+
+/// Smooths adjacent-key v4 reed `rise_ms` outliers (<= 1.85x within 2 semitones) and folds the
+/// reed voicing curve into `body_db`, `noise_db` (preserving `rel - sus`), and breath/click shapes.
+priv fn hn_polish_reed_v4(mut t: HornV2Table, is_tenor: bool) {
+    if !is_tenor { hn_lift_alto_mf(mut t) }
+    wp_smooth_rise(mut t, 8.0, 88.0, 2.0)
+    let eq = if is_tenor {
+        EqSpec { hp_hz: 60.0, low_hz: 220.0, low_db: 5.0, mid1_hz: 1450.0, mid1_q: 1.1, mid1_db: -0.8, mid2_hz: 2700.0, mid2_q: 0.8, mid2_db: 1.6, high_hz: 8500.0, high_db: 1.6, lp_hz: 19000.0 }
+    } else {
+        EqSpec { hp_hz: 90.0, low_hz: 260.0, low_db: 1.2, mid1_hz: 1350.0, mid1_q: 1.0, mid1_db: -0.8, mid2_hz: 4800.0, mid2_q: 0.85, mid2_db: -2.2, high_hz: 9500.0, high_db: -0.5, lp_hz: 19000.0 }
+    }
+    for i in 0..t.body_db.len() { t.body_db[i] += hn_reed_eq_db(h2_body_hz(i), eq) }
+    t.body_ph = h2_bode_phase(t.body_db.view_of(), 60.0, 20000.0)
+    wp_fold_noise_eq(mut t, eq, 1000.0, 0.0)
+    // Suppress fitted 60/120 Hz room-hum spikes (< 140 Hz) and smoothly roll off sub-f0 residual
+    // rumble (-18 dB/oct below 0.75 * f0, capped at -24 dB; combined cap -30 dB) after body EQ so
+    // a warm low shelf cannot lift sub-140 Hz hum; shift atk/sus/rel together to keep rel - sus.
+    wp_adjust_residual(mut t, WpResidualSpec {
+        sub_f0_ratio: 0.75, hum_min_f0_hz: 0.0, hum_cap_hi_db: -68.0,
+        sub_min_db: -24.0, lf_min_db: -30.0, cap_attack: false,
+    })
+}
+
+priv fn hn_tenor_sax() -> Patch {
+    let spec = HarmonicSpec {
+        model: .TenorSax, glide_ms: 16u8, vib_delay_ms: 460u16, attack_ms: 23.0, release_ms: 66.0, accent_db: 0.0, tongue: 0.28,
+        loud_db: 26.0, bright_db: 14.5, tilt_db: 1.3, scoop_cents: -26.0, vib_cents: 10.5, vib_hz: 5.1, drift: 0.78,
+    }
+    hn_jazz_solo("Tenor Sax", "sounds.showroom.tenor_sax", spec, RoomSpec { t60_s: 0.72, predelay_ms: 7.0, damp: 0.52, size: 0.62, width: 1.0, hp_hz: 70.0 }, 0.25, -2.0)
+}
+
+priv fn hn_alto_sax() -> Patch {
+    let spec = HarmonicSpec {
+        model: .AltoSax, glide_ms: 18u8, vib_delay_ms: 440u16, attack_ms: 24.0, release_ms: 72.0, accent_db: 0.0, tongue: 0.26,
+        loud_db: 26.0, bright_db: 14.5, tilt_db: -2.2, scoop_cents: -26.0, vib_cents: 10.5, vib_hz: 5.3, drift: 0.65, bloom_db: 0.0,
+    }
+    hn_jazz_solo("Alto Sax", "sounds.showroom.alto_sax", spec, RoomSpec { t60_s: 0.75, predelay_ms: 7.0, damp: 0.52, size: 0.62, width: 1.0, hp_hz: 100.0 }, 0.30, -2.0)
+}
+
+priv fn hn_bari_sax() -> Patch { lb_bari_sax() }
+
+/// Overblown saxophone: sung growl through the horn, slap tongue and a bright, nearly closed reed.
+priv fn hn_scream_sax() -> Patch {
+    let spec = HarmonicSpec {
+        model: .AltoSaxLegacy, glide_ms: 30u8, vib_delay_ms: 260u16, attack_ms: 14.0, release_ms: 34.0, accent_db: 4.0, tongue: 0.74,
+        breath_db: 5.0, loud_db: 20.0, tilt_db: 7.0, scoop_cents: -95.0, vib_cents: 24.0, vib_hz: 5.9, drift: 1.5, growl: 0.85,
+    }
+    hn_solo("Scream Sax", "sounds.showroom.scream_sax", spec, RoomSpec { t60_s: 0.49, predelay_ms: 6.0, damp: 0.52, size: 0.53, width: 0.95, hp_hz: 85.0 }, 0.16, -6.0)
+}
+
+/// Catalog metadata for the 9 solo horn and saxophone `Patch`es.
+pub fn horn_patch_entries() -> Vec<CatalogEntry> {
+    [
+        CatalogEntry { id: "trumpet", label: "Trumpet", family: "Horns", cell: "Harmonic", flip_shift: 0, blurb: "Open trumpet that brightens from a soft glow to a brassy blaze.", is_core: true, is_legacy: false },
+        CatalogEntry { id: "muted_trumpet", label: "Muted Trumpet", family: "Horns", cell: "Harmonic", flip_shift: 2, blurb: "Harmon-muted jazz trumpet with a hollow core and a focused buzz near 2.7 kHz.", is_core: false, is_legacy: false },
+        CatalogEntry { id: "trombone", label: "Trombone", family: "Horns", cell: "Harmonic", flip_shift: -12, blurb: "Tenor trombone with slide slurs, warm low notes and a blazing fortissimo.", is_core: true, is_legacy: false },
+        CatalogEntry { id: "french_horn", label: "French Horn", family: "Horns", cell: "Harmonic", flip_shift: -12, blurb: "F horn with hand-in-bell warmth, slow bloom and a noble swell.", is_core: false, is_legacy: false },
+        CatalogEntry { id: "tuba", label: "Tuba", family: "Horns", cell: "Harmonic", flip_shift: -22, blurb: "Deep tuba down to pedal C1 with a round, weighty bloom.", is_core: false, is_legacy: false },
+        CatalogEntry { id: "tenor_sax", label: "Tenor Sax", family: "Horns", cell: "Harmonic", flip_shift: -7, blurb: "Tenor sax with breathy subtone, true slurs and a late jaw vibrato.", is_core: true, is_legacy: false },
+        CatalogEntry { id: "alto_sax", label: "Alto Sax", family: "Horns", cell: "Harmonic", flip_shift: 0, blurb: "Agile alto sax with crisp reed bite and a warm middle.", is_core: false, is_legacy: false },
+        CatalogEntry { id: "bari_sax", label: "Baritone Sax", family: "Horns", cell: "Harmonic", flip_shift: -17, blurb: "Growling low reed with a woody tongue and pressure-driven bite.", is_core: false, is_legacy: false },
+        CatalogEntry { id: "scream_sax", label: "Scream Sax", family: "Horns", cell: "Harmonic", flip_shift: 7, blurb: "Overblown sax with a sung growl and a hard slap attack. Push Speed for more growl.", is_core: false, is_legacy: false },
+    ]
+}
+
+/// Catalog metadata for the 4-player stereo `brass_section` ensemble.
+pub fn horn_ensemble_entries() -> Vec<CatalogEntry> {
+    [
+        CatalogEntry { id: "brass_section", label: "Brass Section", family: "Horns", cell: "4x Harmonic", flip_shift: -5, blurb: "Four-player stereo horn section (trumpet, alto/2nd trumpet, tenor sax, trombone) with natural stagger and detune.", is_core: true, is_legacy: false },
+    ]
+}
+
+/// Returns the composable `Patch` for any of the 9 solo horn IDs, or `.None`.
+pub fn horn_patch(id: str) -> Option<Patch> {
+    if id == "trumpet" { return .Some(hn_trumpet()) }
+    if id == "muted_trumpet" { return .Some(hn_muted_trumpet()) }
+    if id == "trombone" { return .Some(hn_trombone()) }
+    if id == "french_horn" { return .Some(hn_french_horn()) }
+    if id == "tuba" { return .Some(hn_tuba()) }
+    if id == "tenor_sax" { return .Some(hn_tenor_sax()) }
+    if id == "bari_sax" { return .Some(hn_bari_sax()) }
+    if id == "scream_sax" { return .Some(hn_scream_sax()) }
+    if id == "alto_sax" { return .Some(hn_alto_sax()) }
+    .None
+}
+
+/// Renders the 4-player stereo `brass_section` ensemble (trumpet, alto sax, tenor sax, trombone).
+/// Chords are voiced one note per player and single lines are doubled across all four chairs with
+/// idiomatic playable-register octave folding, jitter-aligned `.Touch`/`.Bend` routing, subtle
+/// detune/timing/vibrato decorrelation, stage panning, and a soft-knee ceiling (`<= -1.5 dBTP`).
+pub fn render_brass_section(
+    tl: Timeline,
+    dur_s: f64,
+    spec: CatalogRenderSpec,
+    cents: f64,
+) -> AudioBuffer fails { SoundError } {
+    brs_render_brass_section(tl, dur_s, spec, cents)?
+}
+
+priv fn hn_rms_and_diff(buf: AudioBuffer, start_f: u64, end_f: u64) -> (f64, f64) {
+    let n = std.num.min(end_f, buf.frames())
+    if start_f + 2 >= n { return (0.0, 0.0) }
+    let e: f64 = 0.0
+    let d: f64 = 0.0
+    let prev = 0.5 * (buf.samples[start_f * 2] + buf.samples[start_f * 2 + 1]).to_f64()
+    for i in (start_f + 1)..n {
+        let l = buf.samples[i * 2]
+        let r = buf.samples[i * 2 + 1]
+        assert std.f32.is_finite(l) && std.f32.is_finite(r)
+        let m = 0.5 * (l + r).to_f64()
+        let dm = m - prev
+        e += m * m
+        d += dm * dm
+        prev = m
+    }
+    let cnt = (n - start_f - 1).to_f64()
+    let rms = std.f64.sqrt(e / cnt)
+    let bright = if e > 1.0e-18 { std.f64.sqrt(d / e) } else { 0.0 }
+    (rms, bright)
+}
+
+test "synth.horns: 10 horns multi-rate finite, pitch, pp<ff, 6s sustain, zero-alloc, bit-identity, cross-compose" {
+    assert std.mem.size_of<WindSpec>() <= 60
+    assert std.mem.size_of<ExciterSpec>() <= 64
+    let entries = horn_patch_entries()
+    assert entries.len() == 9
+    assert horn_ensemble_entries().len() == 1
+    assert horn_patch("nope").is_none()
+
+    let r44 = SampleRate.cd()
+    let r48 = SampleRate.studio()
+    let r96 = r48.scaled(2u32) ?? r48
+    let midis: [u8; 9] = [60u8, 62u8, 48u8, 48u8, 41u8, 55u8, 60u8, 39u8, 74u8]
+
+    for i in 0..entries.len() {
+        let id = entries.view_of()[i].id
+        let m = midis[i]
+        let hz = midi_to_hz(m.to_f32()).to_f64()
+        for rate in [r44, r48, r96] {
+            let .Some(p) = horn_patch(id) else { assert false; return }
+            let eng = Engine.new(move p)
+            let tl = Timeline.new()
+            tl.note(0.005, 0.60, m, 0.72)
+            tl.touch(m, .Place, 0.006, 0.0, 0.0)
+            let buf = cat_bounce(move eng, tl, 0.62, rate, 11, 120.0) catch { SoundError { .. } => { assert false; return } }
+            let (rms, _br) = hn_rms_and_diff(buf, rate.frames(0.06), rate.frames(0.26))
+            assert rms > 1.0e-3
+            // Measure pitch with the vibrato off, after the scoop has settled.
+            let mono = Vec.filled<f32>(buf.frames(), 0.0)
+            for k in 0..buf.frames() { mono[k] = 0.5 * (buf.samples[k * 2] + buf.samples[k * 2 + 1]) }
+            let omega = std.f64.TAU * hz * rate.dt()
+            let (cents, mag, _rat) = ss_measure(mono.view_of(), rate.frames(0.36), rate.frames(0.10), rate.frames(0.10), omega)
+            assert mag > 1.0e-5 && cents.abs() < 8.0
+        }
+        // pp < ff loudness and brightness at studio rate.
+        let .Some(p_pp) = horn_patch(id) else { assert false; return }
+        let .Some(p_ff) = horn_patch(id) else { assert false; return }
+        let tl_pp = Timeline.new(); tl_pp.note(0.005, 0.35, m, 0.22)
+        let tl_ff = Timeline.new(); tl_ff.note(0.005, 0.35, m, 0.92)
+        let b_pp = cat_bounce(Engine.new(move p_pp), tl_pp, 0.38, r48, 5, 120.0) catch { SoundError { .. } => { assert false; return } }
+        let b_ff = cat_bounce(Engine.new(move p_ff), tl_ff, 0.38, r48, 5, 120.0) catch { SoundError { .. } => { assert false; return } }
+        let (rms_pp, br_pp) = hn_rms_and_diff(b_pp, r48.frames(0.08), r48.frames(0.30))
+        let (rms_ff, br_ff) = hn_rms_and_diff(b_ff, r48.frames(0.08), r48.frames(0.30))
+        assert rms_ff > rms_pp * 2.0
+        assert br_ff > br_pp
+    }
+
+    // 6.0 s sustained trumpet and tenor sax stay alive and bounded.
+    for id in ["trumpet", "tenor_sax"] {
+        let .Some(p) = horn_patch(id) else { assert false; return }
+        let tl = Timeline.new(); tl.note(0.01, 5.9, 60u8, 0.72)
+        let buf = cat_bounce(Engine.new(move p), tl, 6.0, r48, 9, 120.0) catch { SoundError { .. } => { assert false; return } }
+        let (r_early, _) = hn_rms_and_diff(buf, r48.frames(0.5), r48.frames(1.0))
+        let (r_late, _) = hn_rms_and_diff(buf, r48.frames(5.0), r48.frames(5.5))
+        assert r_early > 0.01 && r_late > r_early * 0.5 && r_late < r_early * 1.8
+    }
+
+    // brass_section finite & non-silent at 44.1 / 48 / 96 kHz.
+    for rate in [r44, r48, r96] {
+        let tl = Timeline.new()
+        tl.note(0.01, 0.25, 55u8, 0.80)
+        tl.note(0.01, 0.25, 62u8, 0.80)
+        let buf = render_brass_section(tl, 0.30, CatalogRenderSpec { rate, seed: 3 }, 0.0) catch { SoundError { .. } => { assert false; return } }
+        let (rms, _) = hn_rms_and_diff(buf, rate.frames(0.06), rate.frames(0.22))
+        assert rms > 0.01
+    }
+
+    // Warm zero-alloc + zero-buffer-copy + sub-block bit-identity (17/64/131 vs 256).
+    let total: u64 = 1024
+    let evs: [Event; 2] = [
+        Event { frame: 13, what: .NoteOn { note: NoteRef { key: 64u8, channel: 0u8 }, vel: Norm.of(0.8) } },
+        Event { frame: 700, what: .NoteOff { note: NoteRef { key: 64u8, channel: 0u8 }, vel: Norm.of(0.5) } },
+    ]
+    let ref_l = Vec.filled<f32>(total, 0.0)
+    let ref_r = Vec.filled<f32>(total, 0.0)
+    let .Some(pa) = horn_patch("trumpet") else { assert false; return }
+    let sa = Stream.open(Engine.new(move pa), StreamSpec { rate: r48, seed: 77 }) catch { RateError { .. } => { assert false; return } }
+    let cur_a: u64 = 0
+    let a0 = std.perf.heap_allocs()
+    let c0 = std.perf.buffer_copies()
+    let pos: u64 = 0
+    while pos < total {
+        let end = std.num.min(total, pos + 256)
+        sa.process_from(evs, mut cur_a, mut ref_l.items.slice_mut(pos, end), mut ref_r.items.slice_mut(pos, end))
+        pos = end
+    }
+    assert std.perf.heap_allocs() - a0 == 0
+    assert std.perf.buffer_copies() - c0 == 0
+
+    for chunk in [17u64, 64u64, 131u64] {
+        let gl = Vec.filled<f32>(total, 0.0)
+        let gr = Vec.filled<f32>(total, 0.0)
+        let .Some(pb) = horn_patch("trumpet") else { assert false; return }
+        let sb = Stream.open(Engine.new(move pb), StreamSpec { rate: r48, seed: 77 }) catch { RateError { .. } => { assert false; return } }
+        let cur_b: u64 = 0
+        let p2: u64 = 0
+        while p2 < total {
+            let end = std.num.min(total, p2 + chunk)
+            sb.process_from(evs, mut cur_b, mut gl.items.slice_mut(p2, end), mut gr.items.slice_mut(p2, end))
+            p2 = end
+        }
+        for k in 0..total {
+            assert gl[k] == ref_l[k] && gr[k] == ref_r[k]
+        }
+    }
+
+    // Cross-composition: Wind x ModalBody and Mallet x HornBore stay finite.
+    let wm = Patch { name: "wm", exciter: .Wind(WindSpec.sax()), resonator: .Modes(ModeTable.ceramic_mug()), plan: .Keys(2u32) }
+    let mb = Patch { name: "mb", exciter: .Mallet(MalletSpec.yarn()), resonator: .Bore(BoreSpec {}), plan: .Keys(2u32) }
+    let tlx = Timeline.new(); tlx.note(0.01, 0.15, 60u8, 0.85)
+    let b_wm = cat_bounce(Engine.new(move wm), tlx, 0.20, r48, 1, 120.0) catch { SoundError { .. } => { assert false; return } }
+    let b_mb = cat_bounce(Engine.new(move mb), tlx, 0.20, r48, 1, 120.0) catch { SoundError { .. } => { assert false; return } }
+    let _ = hn_rms_and_diff(b_wm, 0, b_wm.frames())
+    let _ = hn_rms_and_diff(b_mb, 0, b_mb.frames())
+
+    // Touching repeated notes on the same key must not cut off the second note on any chair.
+    for sd in [1u64, 7u64, 42u64] {
+        let tlr = Timeline.new()
+        tlr.note(0.01, 0.20, 60u8, 0.80)
+        tlr.note(0.21, 0.26, 60u8, 0.80)
+        let br = render_brass_section(tlr, 0.50, CatalogRenderSpec { rate: r48, seed: sd }, 0.0) catch { SoundError { .. } => { assert false; return } }
+        let (r1, _) = hn_rms_and_diff(br, r48.frames(0.07), r48.frames(0.19))
+        let (r2, _) = hn_rms_and_diff(br, r48.frames(0.28), r48.frames(0.44))
+        assert r1 > 1.0e-3 && r2 > r1 * 0.55
+    }
+
+    // A bend given with the note reaches every chair, however late that chair comes in: the chord moves
+    // by the 40 cents, wherever the players aim.
+    let heard: [f64; 2] = [0.0, 0.0]
+    for b in 0..2u64 {
+        let up: f32 = if b == 1 { 0.4 } else { 0.0 }
+        let tlb = Timeline.new()
+        tlb.note(0.005, 0.30, 60u8, 0.78)
+        tlb.bend(60u8, 0.005, 0.0, up)
+        let bb = render_brass_section(tlb, 0.34, CatalogRenderSpec { rate: r48, seed: 19 }, 0.0) catch { SoundError { .. } => { assert false; return } }
+        let bmono = Vec.filled<f32>(bb.frames(), 0.0)
+        for k in 0..bb.frames() { bmono[k] = 0.5 * (bb.samples[k * 2] + bb.samples[k * 2 + 1]) }
+        let om_b = std.f64.TAU * midi_to_hz(60.0 + up).to_f64() * r48.dt()
+        let (bc, bmag, _) = ss_measure(bmono.view_of(), r48.frames(0.09), r48.frames(0.07), r48.frames(0.07), om_b)
+        assert bmag > 1.0e-5 && bc.abs() < 25.0
+        heard[b] = bc
+    }
+    assert (heard[1] - heard[0]).abs() < 6.0
+}

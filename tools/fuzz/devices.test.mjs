@@ -104,7 +104,7 @@ test('devices fuzzer carries note-on state from playback into drain and stops be
   const catalog = {
     kinds: [
       { kind: 101, name: 'Synth', role: 'instrument', params: [] },
-      { kind: 999, name: 'FakeNoteFx', role: 'notefx', params: [{ name: 'Amt', min: 0, max: 1, default: 0, whole: false, sets_delay: false }] },
+      { kind: 999, name: 'FakeNoteFx', role: 'notefx', params: [{ name: 'Amt', min: 0, max: 1, default: 0, whole: false, needs_whole: false }] },
     ],
     drip_runs: [],
   }

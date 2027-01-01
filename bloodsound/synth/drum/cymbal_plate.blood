@@ -1,0 +1,701 @@
+/// Strike excitation, passive nonlinear modal cascade, and zero-allocation SIMD renderer for
+/// persistent shared cymbal plates (`CyPlate`, declared in `cymbal_table.blood`).
+namespace bloodsound
+
+/// Evaluates the currently decaying residual power of band `b` at `at_s`.
+@inline
+priv fn cy_eval_res_pow(p: CyPlate, b: u64, at_s: f32) -> f32 {
+    if !p.res_active || at_s > 24.0 { return 0.0 }
+    let seg: u64 = 0
+    while seg + 2 < CY_KNOTS && at_s > p.res_knot[seg + 1] { seg += 1 }
+    let t0 = p.res_knot[seg]; let t1 = p.res_knot[seg + 1]
+    let u = std.num.max(0.0, (at_s - t0) / std.num.max(1.0e-5, t1 - t0))
+    let a = p.res_pow[b * CY_KNOTS + seg]
+    let z = p.res_pow[b * CY_KNOTS + seg + 1]
+    if u <= 1.0 {
+        if a <= 1.0e-16 && z <= 1.0e-16 { return 0.0 }
+        let la = std.f32.ln(std.num.max(1.0e-16, a))
+        let lz = std.f32.ln(std.num.max(1.0e-16, z))
+        fast_exp(la + u * (lz - la)) * p.res_tail_mul
+    } else {
+        if z <= 1.0e-16 { return 0.0 }
+        let ratio = clamp_f32(z / std.num.max(1.0e-16, a), 1.0e-4, 0.5)
+        z * fast_exp((u - 1.0) * std.f32.ln(ratio)) * p.res_tail_mul
+    }
+}
+
+/// Computes total instantaneous modal energy `sum(re^2 + im^2)`.
+@inline
+priv fn cy_modal_energy(p: CyPlate) -> f32 {
+    let acc = std.simd.f32x4.splat(0.0)
+    for q in 0..p.quads {
+        let a = p.re[q]; let b = p.im[q]
+        acc = std.simd.f32x4.fma(a, a, acc)
+        acc = std.simd.f32x4.fma(b, b, acc)
+    }
+    std.simd.f32x4.reduce_add(acc)
+}
+
+/// Fades the currently ringing hi-hat modal bank into `p.choke_l/r` through a 6 ms smoothstep
+/// and clears `(re, im)`, eliminating step discontinuities without choking the incoming strike.
+@budget(max_heap_allocs: 0)
+priv fn cy_spill_hat_modes(mut p: CyPlate) {
+    let n = p.choke_l.len()
+    if n < 2 || p.quads == 0 { return }
+    let zero = std.simd.f32x4.splat(0.0)
+    let bias = std.simd.f32x4.splat(DENORM_BIAS)
+    let inv = 1.0 / (n - 1).to_f32()
+    let nq = p.quads
+    for j in 0..n {
+        let ml = zero; let mr = zero
+        for q in 0..nq {
+            let a = p.re[q] - p.mask_re[q]; let b = p.im[q] - p.mask_im[q]
+            ml = ml + a
+            mr = mr + std.simd.f32x4.fma(a, p.xr[q], zero - b * p.xi[q])
+            let ra = p.re[q]; let rb = p.im[q]
+            p.re[q] = std.simd.f32x4.fma(ra, p.rc[q], bias - rb * p.rs[q])
+            p.im[q] = std.simd.f32x4.fma(ra, p.rs[q], rb * p.rc[q])
+            if p.mask_rem > 0u32 {
+                let md = std.simd.f32x4.splat(p.mask_dec)
+                let ma = p.mask_re[q]; let mb = p.mask_im[q]
+                p.mask_re[q] = std.simd.f32x4.fma(ma, p.rc[q], zero - mb * p.rs[q]) * md
+                p.mask_im[q] = std.simd.f32x4.fma(ma, p.rs[q], mb * p.rc[q]) * md
+            }
+        }
+        let x = 1.0 - j.to_f32() * inv
+        let g = x * x * (3.0 - 2.0 * x)
+        let pos = (p.choke_pos + j) % n
+        p.choke_l[pos] = p.choke_l[pos] + g * std.simd.f32x4.reduce_add(ml)
+        p.choke_r[pos] = p.choke_r[pos] + g * std.simd.f32x4.reduce_add(mr)
+    }
+    for q in 0..nq { p.re[q] = zero; p.im[q] = zero; p.mask_re[q] = zero; p.mask_im[q] = zero }
+    p.mask_rem = 0u32
+    p.choke_rem = n
+}
+
+/// Excites the persistent plate using `prof` (which shares `p`'s primary mode skeleton, or blends
+/// two profiles `prof` and `prof_b` with weight `blend` for continuous hi-hat openness!).
+@budget(max_heap_allocs: 0)
+@overflow(wrap)
+priv fn cy_plate_strike(
+    mut p: CyPlate, bank: HvBank, prof: CyPlateTable, prof_b: CyPlateTable, blend: f32,
+    st: CyStrike,
+) {
+    if !p.loaded || prof.is_empty() { return }
+    let use_b = blend > 0.001 && !prof_b.is_empty() && prof_b.n_modes == prof.n_modes
+    let wb = if use_b { clamp_f32(blend, 0.0, 1.0) } else { 0.0 }
+    let wa = 1.0 - wb
+    let sd = st.seed | 1u64
+    let vel = clamp_f32(st.vel, 0.02, 1.0)
+    let sr = p.rate.hz()
+
+    // Soft physical stick-contact damping on an already violently flexing plate (prevents blowup).
+    let e_now = if p.awake { cy_modal_energy(p) } else { 0.0 }
+    let sat = std.num.max(1.0e-4, p.cfg.e_sat)
+    let hot = e_now / (e_now + sat)
+    let keep = if e_now > 2.0 * sat { std.f32.sqrt(2.0 * sat / e_now) * 0.88 } else { 1.0 - 0.09 * hot }
+    if p.awake && keep < 0.999 {
+        let kv = std.simd.f32x4.splat(keep)
+        let dv = std.simd.f32x4.splat(keep - 1.0)
+        for q in 0..p.quads {
+            // Mirror the damping delta into the onset mask so (re - mask_re) stays continuous at t=0.
+            p.mask_re[q] = p.mask_re[q] + p.re[q] * dv
+            p.mask_im[q] = p.mask_im[q] + p.im[q] * dv
+            p.re[q] = p.re[q] * kv; p.im[q] = p.im[q] * kv
+        }
+    }
+
+    // Hi-hat pedal state & click-free choke of a previously ringing more-open hat.
+    let closing_hat = false
+    if p.cfg.is_hat {
+        let o = clamp_f32(st.openness, 0.0, 1.0)
+        let prev_open = std.num.max(p.open_cur, p.hat_strike_open)
+        let was_open = p.awake && (prev_open > 0.22 || p.hat_choke_t60 > 0.0)
+        if was_open && (st.kind is .Chick || o < 0.15) {
+            // Spill old ringing modes into a 6 ms smoothstep tail so the new closed strike has
+            // zero step discontinuity and keeps its own full attack and natural decay.
+            cy_spill_hat_modes(mut p)
+            closing_hat = true
+        }
+        p.open_tgt = o
+        p.hat_strike_open = o
+        if !p.awake || o >= p.open_cur || closing_hat { p.open_cur = o }
+        p.hat_choke_t60 = 0.0
+    }
+
+    // Velocity-layer interpolation in prof (and prof_b if blending).
+    let (lo_a, hi_a, ua) = cy_pick_layer(prof, vel)
+    let (lo_b, hi_b, ub) = if use_b { cy_pick_layer(prof_b, vel) } else { (0u64, 0u64, 0.0f32) }
+    let knee: f32 = if p.cfg.is_crash { 10.0 } else { 40.0 }
+    let loud = st.level_db + st.dyn_db * (vel - 0.9) - knee * std.num.max(0.0, 0.25 - vel)
+    let anc_a = prof.loud_db[lo_a] + ua * (prof.loud_db[hi_a] - prof.loud_db[lo_a])
+    let anc_b = if use_b { prof_b.loud_db[lo_b] + ub * (prof_b.loud_db[hi_b] - prof_b.loud_db[lo_b]) } else { anc_a }
+    // Anchor-normalize each velocity layer before blending to avoid the +2..+3.2 dB mid-layer
+    // tonal-over-noise bulge when adjacent layers differ by 12..16 dB.
+    let body_sc = st.body * (1.0 - 0.22 * hot)
+    let fix_a_lo = db_to_lin(loud - prof.loud_db[lo_a]) * body_sc * (1.0 - ua)
+    let fix_a_hi = db_to_lin(loud - prof.loud_db[hi_a]) * body_sc * ua
+    let fix_b_lo = if use_b { db_to_lin(loud - prof_b.loud_db[lo_b]) * body_sc * (1.0 - ub) } else { 0.0 }
+    let fix_b_hi = if use_b { db_to_lin(loud - prof_b.loud_db[hi_b]) * body_sc * ub } else { 0.0 }
+
+    // Strike location (r, theta) with realistic human micro-jitter (eliminates machine-gunning).
+    let r_hit = clamp_f32(st.zone + 0.075 * rng_bipolar(mut sd), 0.04, 0.98)
+    let theta = rng_u01(mut sd).to_f64() * std.f64.TAU
+    let spot = splitmix64_next(mut sd)
+    let tilt_jit = st.tilt + 0.35 * rng_bipolar(mut sd)
+    let ring_s = clamp_f32(st.decay, 0.2, 3.0)
+    let update_t60 = p.cfg.is_hat || (ring_s - p.last_decay_s).abs() > 0.02 || !p.awake
+        || st.kind != p.last_kind || (wb - p.last_blend).abs() > 1.0e-3
+    // Match per-mode stereo R/L ratio to the struck profile when silent or after a hat spill;
+    // when already ringing, energy-normalize each added mode against the live (xr, xi) instead.
+    let is_bell = st.kind is .Bell
+    let synced_xr = !p.awake || closing_hat
+    if synced_xr {
+        cy3_sync_stereo(mut p, prof, prof_b, use_b, wa, wb)
+        p.xr_bell = is_bell
+        p.xr_blend = wb
+    }
+    let match_xr = !synced_xr && (p.cfg.is_hat || is_bell != p.xr_bell || (wb - p.xr_blend).abs() > 1.0e-4)
+
+    // Update per-mode T60 when profile/decay changes, and add new complex phasor onto live plate.
+    for q in 0..p.quads {
+        let dr: [f32; 4] = [0.0; 4]; let di: [f32; 4] = [0.0; 4]
+        let cur_xr: [f32; 4] = if match_xr { std.simd.f32x4.to_array(p.xr[q]) } else { [0.0f32; 4] }
+        let cur_xi: [f32; 4] = if match_xr { std.simd.f32x4.to_array(p.xi[q]) } else { [0.0f32; 4] }
+        for l in 0..4 {
+            let idx = q * 4 + l
+            if idx >= p.n_modes { continue }
+            let src = p.m_src[idx].to_u64()
+            if src >= prof.n_modes { continue }
+            let hz = p.m_hz[idx]
+            if hz <= 0.0 { continue }
+            let aa = prof.amp[src * 4 + lo_a] * fix_a_lo + prof.amp[src * 4 + hi_a] * fix_a_hi
+            let ab = if use_b { prof_b.amp[src * 4 + lo_b] * fix_b_lo + prof_b.amp[src * 4 + hi_b] * fix_b_hi } else { 0.0 }
+            let xr_sc: f32 = if match_xr {
+                let (pr, pi) = if use_b {
+                    cy3_blend_xr(prof.xr[src], prof.xi[src], prof_b.xr[src], prof_b.xi[src], wa, wb)
+                } else { (prof.xr[src], prof.xi[src]) }
+                let want_e = 1.0 + pr * pr + pi * pi
+                let have_e = 1.0 + cur_xr[l] * cur_xr[l] + cur_xi[l] * cur_xi[l]
+                clamp_f32(std.f32.sqrt(want_e / std.num.max(0.25, have_e)), 0.25, 4.0)
+            } else { 1.0 }
+            let base_a = (wa * aa + wb * ab) * p.m_wt[idx] * xr_sc
+            if update_t60 {
+                let ta = prof.t60[src]
+                let tb = if use_b { prof_b.t60[src] } else { ta }
+                let raw_t = (wa * ta + wb * tb).to_f64() * ring_s.to_f64() * p.m_tskew[idx].to_f64()
+                let t_cap = if p.cfg.is_hat { cy3_hat_t60_cap(st.openness, hz, st.kind, ring_s) } else { 24.0 }
+                let t60 = clamp_f64(raw_t, 0.004, t_cap)
+                let rad = std.num.min(std.f64.exp(-CY_LN1000 / (t60 * sr)), 1.0 - 1.2e-7)
+                p.m_cur_rad[idx] = rad.to_f32()
+            }
+            if base_a <= 1.0e-9 { continue }
+            // Spatial mode-shape weight phi_m(r, theta): radial + orthogonal angular doublet lobe.
+            let n_ang = p.m_ang[idx].to_f64()
+            let (sa, ca) = std.f64.sin_cos(n_ang * theta)
+            let ang_w = 0.94 + 0.34 * (if p.m_sin[idx] != 0u8 { sa } else { ca }).to_f32()
+            let rad_w = cy3_radial_weight(r_hit, hz, st.kind, p.cfg.is_crash)
+            let loose = clamp_f32(0.14 + hz / 6500.0, 0.14, 0.46)
+            let c_jit = 1.0 + loose * hv_contour(spot, hz)
+            let bend = tilt_jit * clamp_f32(std.f32.log2(std.num.max(60.0, hz) / 1000.0), -3.5, 4.0)
+            let amp = base_a * ang_w * rad_w * c_jit * db_to_lin(bend)
+            // Keep measured onset phase on low modes, randomize gently on high modes (and brush).
+            let ph_jit = if st.kind is .Brush { rng_u01(mut sd) } else { clamp_f32(hz / 3000.0, 0.08, 0.85) * rng_bipolar(mut sd) * 0.5 }
+            let base_ph = if use_b && wb > 0.5 { prof_b.ph[src] } else { prof.ph[src] }
+            let ph = (base_ph + ph_jit).to_f64() * std.f64.TAU
+            let (sp, cp) = std.f64.sin_cos(ph)
+            dr[l] = amp * cp.to_f32()
+            di[l] = amp * sp.to_f32()
+        }
+        let drv = std.simd.f32x4.from_array(dr)
+        let div = std.simd.f32x4.from_array(di)
+        p.re[q] = p.re[q] + drv
+        p.im[q] = p.im[q] + div
+        // Cancel the instantaneous t=0 phasor jump and release it smoothly over tau_ms.
+        p.mask_re[q] = p.mask_re[q] + drv
+        p.mask_im[q] = p.mask_im[q] + div
+    }
+    // Stick/bell: crisp 0.50/0.34 ms physical contact onset (eliminates 1-sample vel=1.0 clicks while
+    // preserving ~1.0..1.5 ms rise). Brush: silky 3.8..7.5 ms bloom (softer hits swell smoothly).
+    let tau_ms: f64 = match st.kind {
+        .Brush => (7.5 - 3.7 * vel).to_f64()
+        .Splash => 2.2
+        .Chick => 3.8
+        .Shank => 0.38
+        .Bell => 0.34
+        _ => 0.34
+    }
+    let tau_s = std.num.max(0.00012, tau_ms * 0.001)
+    p.mask_dec = fast_exp((-1.0 / (tau_s * sr)).to_f32())
+    let want_rem = std.num.max(8u64, (tau_s * 7.5 * sr).to_u64()).to_u32()
+    if want_rem > p.mask_rem { p.mask_rem = want_rem }
+    if update_t60 {
+        p.last_decay_s = ring_s
+        p.last_blend = wb
+        p.last_kind = st.kind
+        let dm = if p.hat_choke_t60 > 0.0 { std.f64.exp(-CY_LN1000 / (p.hat_choke_t60.to_f64() * sr)).to_f32() } else { 1.0 }
+        cy_rebuild_poles(mut p, p.last_shift, dm)
+    }
+
+    // Power-accumulate the 24 x 14 residual envelope with any still-ringing residual.
+    let new_knot: [f32; 14] = [0.0; 14]
+    let tail_s = clamp_f32(st.decay, 0.2, 3.0)
+    for k in 0..CY_KNOTS {
+        let s = if use_b { wa * prof.knot_s[k] + wb * prof_b.knot_s[k] } else { prof.knot_s[k] }
+        new_knot[k] = if s <= 0.005 { s } else { 0.005 + (s - 0.005) * tail_s }
+    }
+    let air_db = lin_to_db(std.num.max(1.0e-5, st.air).to_f64())
+    let snap_db = lin_to_db(std.num.max(1.0e-5, st.snap).to_f64())
+    let sh_a = loud - anc_a + air_db
+    let sh_b = loud - anc_b + air_db
+    let old_age = p.res_age_s
+    let had_res = p.res_active && p.awake
+    let next_pow: [f32; 336] = [0.0; 336]
+    let wide = false
+    for b in 0..HIT_BANDS {
+        let f_b = hit_band_hz(b).to_f32()
+        let bend = tilt_jit * clamp_f32(std.f32.log2(f_b / 1000.0), -3.5, 4.0)
+            + 1.35 * hv_contour(spot ^ 0xA1Eu64, f_b)
+        let side_a = lin_to_db(prof.left[b].to_f64())
+        let side_b = if use_b { lin_to_db(prof_b.left[b].to_f64()) } else { side_a }
+        for k in 0..CY_KNOTS {
+            let edge = clamp_f32(1.0 - new_knot[k] / 0.010, 0.0, 1.0)
+            let ia = lo_a * CY_RES_LEN + b * CY_KNOTS + k
+            let ja = hi_a * CY_RES_LEN + b * CY_KNOTS + k
+            let da = prof.noise[ia] + ua * (prof.noise[ja] - prof.noise[ia]) + sh_a
+            let lin_a = db_to_lin(std.num.max(-140.0, da + bend + snap_db * edge + side_a))
+            let p_new = if use_b {
+                let ib = lo_b * CY_RES_LEN + b * CY_KNOTS + k
+                let jb = hi_b * CY_RES_LEN + b * CY_KNOTS + k
+                let db = prof_b.noise[ib] + ub * (prof_b.noise[jb] - prof_b.noise[ib]) + sh_b
+                let lin_b = db_to_lin(std.num.max(-140.0, db + bend + snap_db * edge + side_b))
+                wa * lin_a * lin_a + wb * lin_b * lin_b
+            } else {
+                lin_a * lin_a
+            }
+            let br_on: f32 = if st.kind is .Brush {
+                if k == 0 { 0.06 } else if k == 1 { 0.38 } else if k == 2 && vel < 0.28 { 0.72 } else { 1.0 }
+            } else if st.kind is .Chick {
+                if k == 0 { 0.18 } else if k == 1 { 0.55 } else { 1.0 }
+            } else if k == 0 && f_b > 5500.0 && vel > 0.55 {
+                // Smooth the first 0.33 ms >5.5 kHz residual ramp on hard hits to prevent 1-sample cliffs.
+                let hv = clamp_f32((vel - 0.55) / 0.45, 0.0, 1.0)
+                1.0 - 0.30 * hv
+            } else { 1.0 }
+            let hat_sc: f32 = if p.cfg.is_hat { cy3_hat_res_scale(st.openness, st.kind, new_knot[k]) } else { 1.0 }
+            let p_old = if had_res {
+                let fade = if closing_hat { fast_exp(-2.0 * 6.907755 * new_knot[k] / 0.018) } else { 1.0 }
+                cy_eval_res_pow(p, b, old_age + new_knot[k]) * keep * keep * fade
+            } else { 0.0 }
+            next_pow[b * CY_KNOTS + k] = std.num.min(4.0, p_old + p_new * br_on * hat_sc)
+        }
+    }
+    for i in 0..CY_RES_LEN { p.res_pow[i] = next_pow[i] }
+    for k in 0..CY_KNOTS { p.res_knot[k] = new_knot[k] }
+    p.res_age_s = 0.0; p.res_seg = 0; p.res_tail_mul = 1.0; p.res_active = true
+    for g in 0..6 {
+        let c: [f32; 4] = [1.0; 4]; let s: [f32; 4] = [0.0; 4]
+        for l in 0..4 {
+            let b = g * 4 + l
+            let lb = if use_b { wa * prof.left[b] + wb * prof_b.left[b] } else { prof.left[b] }
+            let rb = if use_b { wa * prof.right[b] + wb * prof_b.right[b] } else { prof.right[b] }
+            let r = rb / std.num.max(1.0e-4, lb)
+            let ic = clamp_f32(if use_b { wa * prof.icc[b] + wb * prof_b.icc[b] } else { prof.icc[b] }, -1.0, 1.0)
+            c[l] = ic * r
+            s[l] = std.f32.sqrt(std.num.max(0.0, 1.0 - ic * ic)) * r
+            if ic < 0.985 || (r - 1.0).abs() > 0.02 { wide = true }
+        }
+        p.same[g] = std.simd.f32x4.from_array(c)
+        p.own[g] = std.simd.f32x4.from_array(s)
+    }
+    if !wide {
+        // Mono-recorded brushed plates (e.g. Swirly): add gentle, mono-safe HF residual
+        // decorrelation so they sit naturally inside a stereo overhead pair without comb filtering.
+        for g in 0..6 {
+            let c: [f32; 4] = [1.0; 4]; let s: [f32; 4] = [0.0; 4]
+            for l in 0..4 {
+                let b = g * 4 + l
+                let ic: f32 = if b < 4 { 0.85 } else { clamp_f32(0.85 - 0.075 * (b - 4).to_f32(), 0.05, 0.85) }
+                c[l] = ic
+                s[l] = std.f32.sqrt(std.num.max(0.0, 1.0 - ic * ic))
+            }
+            p.same[g] = std.simd.f32x4.from_array(c)
+            p.own[g] = std.simd.f32x4.from_array(s)
+        }
+        wide = true
+    }
+    p.res_wide = wide
+    if !p.awake {
+        for ch in 0..2 {
+            for j in 0..12 {
+                let a: [f32; 4] = [hv_bell(mut sd), hv_bell(mut sd), hv_bell(mut sd), hv_bell(mut sd)]
+                let b: [f32; 4] = [hv_bell(mut sd), hv_bell(mut sd), hv_bell(mut sd), hv_bell(mut sd)]
+                p.s1[ch * 12 + j] = std.simd.f32x4.from_array(a) * bank.warm[j]
+                p.s2[ch * 12 + j] = std.simd.f32x4.from_array(b) * bank.warm[j]
+            }
+        }
+    }
+    // Always ramp residual gains smoothly over CY_CTRL (0.33 ms @ 48k), never a 1-sample jump.
+    cy_update_res_gains(mut p, bank, 0.0)
+
+    // Contact transient: physical Hertzian wood-tip/bell/shank/chick pulse or wire-brush fan.
+    let loud_lin = db_to_lin(loud) * st.snap
+    cy3_setup_ping(mut p, prof, st, vel, loud_lin, mut sd)
+    if use_b {
+        let pl_b = 0.5 * (prof_b.left[20] + prof_b.left[21])
+        let pr_b = 0.5 * (prof_b.right[20] + prof_b.right[21])
+        p.ping_l = wa * p.ping_l + wb * pl_b
+        p.ping_r = wa * p.ping_r + wb * pr_b
+    }
+
+    // Re-seed plate RNG slightly from strike so repeated one-shots differ deterministically.
+    p.rng = (p.rng ^ splitmix64_next(mut sd)) | 1u64
+    cy_set_pan(mut p, st.pan)
+    p.room_send = st.room_send
+    p.awake = true
+    p.peak = std.num.max(p.peak, vel)
+    if p.fade_step > 0.0 { p.fade_step = -p.fade_step }
+}
+
+@inline
+priv fn cy_pick_layer(t: CyPlateTable, vel: f32) -> (u64, u64, f32) {
+    let nl = t.n_layers
+    if nl <= 1 { return (0, 0, 0.0) }
+    let lo: u64 = 0
+    while lo + 2 < nl && t.vel[lo + 1] < vel { lo += 1 }
+    let hi = std.num.min(nl - 1, lo + 1)
+    let span = t.vel[hi] - t.vel[lo]
+    let u = if span > 0.001 { clamp_f32((vel - t.vel[lo]) / span, 0.0, 1.0) } else { 0.0 }
+    (lo, hi, u)
+}
+
+// Radial mode-shape weighting lives in cy3_radial_weight (cymbal_contact.blood).
+
+@budget(max_heap_allocs: 0)
+priv fn cy_update_res_gains(mut p: CyPlate, bank: HvBank, at_s: f32) {
+    let inv = std.simd.f32x4.splat(1.0 / CY_CTRL.to_f32())
+    let any = false
+    for g in 0..6 {
+        let to: [f32; 4] = [0.0; 4]
+        for l in 0..4 {
+            let b = g * 4 + l
+            let pw = cy_eval_res_pow(p, b, at_s)
+            if pw > 1.0e-15 {
+                to[l] = bank.unit[b] * std.f32.sqrt(pw)
+                any = true
+            }
+        }
+        let x = std.simd.f32x4.from_array(to)
+        p.slope[g] = (x - p.gain[g]) * inv
+    }
+    if !any && at_s > 0.25 { p.res_active = false }
+}
+
+/// Strictly passive, energy-conserving upward modal cascade + bounded tension pitch glide.
+/// Called strictly when `p.sample_cnt % CY_CTRL == 0` (sub-block bit-identical).
+@budget(max_heap_allocs: 0)
+priv fn cy_control_step(mut p: CyPlate, bank: HvBank) {
+    let dt_c = CY_CTRL.to_f32() * p.rate.dt_f32()
+    if p.cfg.is_hat {
+        p.hat_choke_t60 = cy_hat_extra_t60(p.open_cur, p.hat_strike_open)
+    }
+    if p.res_active {
+        p.res_age_s = p.res_age_s + dt_c
+        if p.hat_choke_t60 > 0.0 {
+            let d = fast_exp(-2.0 * 6.907755 * dt_c / p.hat_choke_t60)
+            p.res_tail_mul = p.res_tail_mul * d
+        }
+        cy_update_res_gains(mut p, bank, p.res_age_s)
+    }
+
+    // Measure 8 sub-band energies.
+    let eb: [f32; 8] = [0.0; 8]
+    let e_tot: f32 = 0.0
+    for b in 0..CY_SUBBANDS {
+        let acc = std.simd.f32x4.splat(0.0)
+        for q in p.band_lo[b]..p.band_hi[b] {
+            let a = p.re[q]; let c = p.im[q]
+            acc = std.simd.f32x4.fma(a, a, acc)
+            acc = std.simd.f32x4.fma(c, c, acc)
+        }
+        let v = std.simd.f32x4.reduce_add(acc)
+        eb[b] = v; e_tot += v
+    }
+
+    // Upward von Karman energy cascade (strictly dissipative: eta = 0.86 < 1.0).
+    let k_nl = p.cfg.nl_cascade * (dt_c * 3000.0) // rate-normalized (1.0 at 48 kHz / 16)
+    let e_ref = std.num.max(1.0e-5, p.cfg.e_ref)
+    if k_nl > 1.0e-6 && e_tot > 1.0e-7 {
+        let add: [f32; 8] = [0.0; 8]
+        for b in 0..(CY_SUBBANDS - 1) {
+            if eb[b] <= 1.0e-9 || p.band_hi[b] <= p.band_lo[b] { continue }
+            let alpha = clamp_f32(k_nl * eb[b] / (e_ref + eb[b]), 0.0, 0.025)
+            if alpha < 1.0e-6 { continue }
+            let de = alpha * eb[b]
+            let sc = std.simd.f32x4.splat(std.f32.sqrt(1.0 - alpha))
+            let has_m = p.mask_rem > 0u32
+            for q in p.band_lo[b]..p.band_hi[b] {
+                p.re[q] = p.re[q] * sc
+                p.im[q] = p.im[q] * sc
+                if has_m {
+                    p.mask_re[q] = p.mask_re[q] * sc
+                    p.mask_im[q] = p.mask_im[q] * sc
+                }
+            }
+            eb[b] = eb[b] - de
+            let xfer = 0.86 * de
+            if b + 2 < CY_SUBBANDS && p.band_hi[b + 2] > p.band_lo[b + 2] {
+                add[b + 1] = add[b + 1] + 0.68 * xfer
+                add[b + 2] = add[b + 2] + 0.32 * xfer
+            } else {
+                add[b + 1] = add[b + 1] + xfer
+            }
+        }
+        for b in 1..CY_SUBBANDS {
+            let da = add[b]
+            let nq = p.band_hi[b] - p.band_lo[b]
+            if da <= 1.0e-12 || nq == 0 { continue }
+            let cur = eb[b]
+            if cur > 1.0e-9 {
+                let sc = std.simd.f32x4.splat(std.f32.sqrt((cur + da) / cur))
+                let has_m = p.mask_rem > 0u32
+                for q in p.band_lo[b]..p.band_hi[b] {
+                    p.re[q] = p.re[q] * sc
+                    p.im[q] = p.im[q] * sc
+                    if has_m {
+                        p.mask_re[q] = p.mask_re[q] * sc
+                        p.mask_im[q] = p.mask_im[q] * sc
+                    }
+                }
+            } else {
+                // Wake quiescent upper modes with exact L2 energy `da`.
+                let per = std.f32.sqrt(da / (nq * 4).to_f32())
+                for q in p.band_lo[b]..p.band_hi[b] {
+                    let s4 = hv_noise4(mut p.rng)
+                    let norm = std.f32.sqrt(std.num.max(1.0e-8, std.simd.f32x4.reduce_add(s4 * s4)))
+                    let g = std.simd.f32x4.splat(per * 2.0 / norm)
+                    p.re[q] = s4 * g
+                }
+            }
+        }
+    }
+
+    // Every 64 samples: update subtle tension pitch glide & hi-hat choke damping, and check sleep.
+    if (p.sample_cnt & 63u32) == 0u32 {
+        let shift = p.cfg.nl_glide * e_tot / (e_ref + e_tot)
+        let dm: f32 = if p.cfg.is_hat && p.hat_choke_t60 > 0.0 {
+            std.f64.exp(-CY_LN1000 / (p.hat_choke_t60.to_f64() * p.rate.hz())).to_f32()
+        } else { 1.0 }
+        if (shift - p.last_shift).abs() > 4.0e-5 || (dm - p.last_damp).abs() > 1.0e-6 {
+            cy_rebuild_poles(mut p, shift, dm)
+        }
+        if e_tot < 1.0e-12 && !p.res_active && p.fdn_env < 1.0e-6 && p.ping_env < 1.0e-6 && p.ping_pulse_ph >= 1.0 && p.brush_rem == 0u32 && p.choke_rem == 0 && p.mask_rem == 0u32 {
+            p.awake = false
+        }
+    }
+}
+
+/// Renders `[lo, hi)` of `p` into `out` and `room_blk` (zero-alloc, sub-block bit-identical).
+@budget(max_heap_allocs: 0)
+@overflow(wrap)
+priv fn cy_render_add(
+    mut p: CyPlate, bank: HvBank, lo: u64, hi: u64,
+    mut out: StereoBlock, mut room_blk: StereoBlock,
+) {
+    if !p.awake || !p.loaded || lo >= hi { return }
+    let bias = std.simd.f32x4.splat(DENORM_BIAS)
+    let zero = std.simd.f32x4.splat(0.0)
+    let two = std.simd.f32x4.splat(2.0)
+    let nq = p.quads
+    let lo_end = p.band_hi[1] // lowest ~25% of modes drive nonlinear FDN bloom
+    let fdn_mix = p.cfg.fdn_mix
+    let siz = p.cfg.sizzle
+    let is_hat = p.cfg.is_hat
+    let sr_f = p.rate.hz().to_f32()
+    let has_itd = p.itd_samp > 0
+
+    for i in lo..hi {
+        if !p.awake { break }
+        if (p.sample_cnt & (CY_CTRL - 1u32)) == 0u32 {
+            cy_control_step(mut p, bank)
+            if !p.awake { break }
+        }
+        if is_hat {
+            let a = if p.open_tgt < p.open_cur { p.open_a_close } else { p.open_a_open }
+            p.open_cur = p.open_cur + a * (p.open_tgt - p.open_cur)
+        }
+
+        // 1. Persistent SIMD modal bank (with beating doublets & exact zero-step onset mask).
+        let ml = zero; let mr = zero; let mlo = zero
+        if p.mask_rem > 0u32 {
+            let md = std.simd.f32x4.splat(p.mask_dec)
+            for q in 0..nq {
+                let ra = p.re[q]; let rb = p.im[q]
+                let ma = p.mask_re[q]; let mb = p.mask_im[q]
+                let a = ra - ma; let b = rb - mb
+                ml = ml + a
+                if q < lo_end { mlo = mlo + a }
+                mr = mr + std.simd.f32x4.fma(a, p.xr[q], zero - b * p.xi[q])
+                p.re[q] = std.simd.f32x4.fma(ra, p.rc[q], bias - rb * p.rs[q])
+                p.im[q] = std.simd.f32x4.fma(ra, p.rs[q], rb * p.rc[q])
+                p.mask_re[q] = std.simd.f32x4.fma(ma, p.rc[q], zero - mb * p.rs[q]) * md
+                p.mask_im[q] = std.simd.f32x4.fma(ma, p.rs[q], mb * p.rc[q]) * md
+            }
+            p.mask_rem = p.mask_rem - 1u32
+            if p.mask_rem == 0u32 {
+                for q in 0..nq { p.mask_re[q] = zero; p.mask_im[q] = zero }
+            }
+        } else {
+            for q in 0..nq {
+                let a = p.re[q]; let b = p.im[q]
+                ml = ml + a
+                if q < lo_end { mlo = mlo + a }
+                mr = mr + std.simd.f32x4.fma(a, p.xr[q], zero - b * p.xi[q])
+                p.re[q] = std.simd.f32x4.fma(a, p.rc[q], bias - b * p.rs[q])
+                p.im[q] = std.simd.f32x4.fma(a, p.rs[q], b * p.rc[q])
+            }
+        }
+        let yl = std.simd.f32x4.reduce_add(ml)
+        let yr = std.simd.f32x4.reduce_add(mr)
+        if p.choke_rem > 0 {
+            let cp = p.choke_pos
+            yl = yl + p.choke_l[cp]; yr = yr + p.choke_r[cp]
+            p.choke_l[cp] = 0.0; p.choke_r[cp] = 0.0
+            p.choke_pos = (cp + 1) % p.choke_l.len()
+            p.choke_rem = p.choke_rem - 1
+        }
+        let y_lo = std.simd.f32x4.reduce_add(mlo)
+
+        // 2. 24-band residual (velvet-textured to avoid flat white-noise hiss).
+        let rl: f32 = 0.0; let rr: f32 = 0.0
+        if p.res_active {
+            let nl = zero; let nr = zero
+            let xa = hv_noise4(mut p.rng)
+            let xb = if p.res_wide { hv_noise4(mut p.rng) } else { zero }
+            for g in 0..6 {
+                let ya = xa
+                for s in 0..2 {
+                    let j = s * 6 + g
+                    let v3 = ya - p.s2[j]
+                    let v1 = std.simd.f32x4.fma(bank.c1[g], p.s1[j], bank.c2[g] * v3)
+                    let v2 = p.s2[j] + std.simd.f32x4.fma(bank.c2[g], p.s1[j], bank.c3[g] * v3)
+                    p.s1[j] = two * v1 - p.s1[j]
+                    p.s2[j] = two * v2 - p.s2[j]
+                    ya = v1
+                }
+                let w = ya * p.gain[g]
+                nl = nl + w
+                if p.res_wide {
+                    let yb = xb
+                    for s in 0..2 {
+                        let j = 12 + s * 6 + g
+                        let v3 = yb - p.s2[j]
+                        let v1 = std.simd.f32x4.fma(bank.c1[g], p.s1[j], bank.c2[g] * v3)
+                        let v2 = p.s2[j] + std.simd.f32x4.fma(bank.c2[g], p.s1[j], bank.c3[g] * v3)
+                        p.s1[j] = two * v1 - p.s1[j]
+                        p.s2[j] = two * v2 - p.s2[j]
+                        yb = v1
+                    }
+                    nr = nr + std.simd.f32x4.fma(w, p.same[g], yb * p.gain[g] * p.own[g])
+                }
+                p.gain[g] = p.gain[g] + p.slope[g]
+            }
+            rl = std.simd.f32x4.reduce_add(nl)
+            rr = if p.res_wide { std.simd.f32x4.reduce_add(nr) } else { rl }
+        }
+
+        // 3. Stick-tip ping / staggered wire-brush fan transient.
+        let pl: f32 = 0.0; let pr: f32 = 0.0
+        if p.ping_env > 1.0e-6 || p.ping_pulse_ph < 1.0 {
+            let c = cy3_step_ping(mut p)
+            pl = c * p.ping_l; pr = c * p.ping_r
+        }
+        if p.brush_rem > 0u32 {
+            let u = 1.0 - p.brush_rem.to_f32() / p.brush_dur.to_f32()
+            let env_b = std.f32.sin(u * 3.14159265)
+            // Silky metallic bristle-fan wash (gentle density without harsh 1-sample spikes).
+            let wn_b = (rng_bipolar(mut p.rng) + rng_bipolar(mut p.rng)) * 0.5
+            let imp = if rng_u01(mut p.rng) < (3600.0 / sr_f) { wn_b * 1.35 } else { wn_b * 0.42 }
+            let c = p.ping_bp1.step(imp) * p.brush_amp * p.ping_g1 * env_b
+            pl = pl + c * p.ping_l; pr = pr + c * p.ping_r
+            p.brush_rem = p.brush_rem - 1u32
+        }
+
+        // Track live plate envelope for rivets, hat chatter, and nonlinear bloom.
+        let mag = 0.5 * (yl.abs() + yr.abs())
+        p.env = if mag > p.env { p.env + 0.08 * (mag - p.env) } else { p.env * p.env_dec + DENORM_BIAS }
+
+        // 4. Optional bouncing sizzle rivets (6 independent micro-impactors).
+        let rv: f32 = 0.0
+        if siz > 0.001 && p.env > 0.0004 {
+            let drive = clamp_f32(p.env * 14.0, 0.0, 1.5)
+            let sum_imp: f32 = 0.0
+            for r in 0..CY_RIVETS {
+                if p.riv_cd[r] == 0u32 {
+                    let amp = (0.35 + 0.65 * rng_u01(mut p.rng)) * drive
+                    sum_imp = sum_imp + (if rng_u01(mut p.rng) < 0.5 { amp } else { -amp })
+                    // Faster bounce as plate settles, slower/higher hops when struck hard.
+                    let period_ms = 1.6 + 5.5 * rng_u01(mut p.rng) + 3.2 * drive
+                    p.riv_cd[r] = std.num.max(8u64, (period_ms * 0.001 * sr_f).to_u64()).to_u32()
+                } else {
+                    p.riv_cd[r] = p.riv_cd[r] - 1u32
+                }
+            }
+            let h = p.riv_hp.step(sum_imp)
+            rv = p.riv_bp.step(h) * siz * 0.14
+        }
+
+        // 5. Subtle coupled hi-hat top/bottom edge chatter (smoothed; measured tables carry core slosh).
+        let ch_s: f32 = 0.0
+        if is_hat && p.open_cur > 0.15 && p.open_cur < 0.85 && p.env > 0.0008 {
+            let slosh = 4.0 * p.open_cur * (1.0 - p.open_cur)
+            let rate_p = clamp_f32((1400.0 + 2800.0 * slosh) / sr_f, 0.004, 0.20)
+            let imp = if rng_u01(mut p.rng) < rate_p { 0.5 * (rng_bipolar(mut p.rng) + rng_bipolar(mut p.rng)) } else { 0.0 }
+            ch_s = p.chat_bp.step(p.chat_lp.step_lp(imp)) * slosh * std.num.min(0.20, p.env * 1.2) * 0.045
+        }
+
+        // 6. Dense 8-line dispersive shimmer FDN (strictly passive, symmetric L/R HP+LP bloom).
+        let fl: f32 = 0.0; let fr: f32 = 0.0
+        if fdn_mix > 0.001 {
+            let q_nl = clamp_f32(y_lo * p.lo_prev * 3.5, -0.25, 0.25)
+            p.lo_prev = y_lo
+            let exc_l = p.fdn_lp.step_lp(p.fdn_hp.step_hp(rl * 0.35 + q_nl + rv * 0.6 + pl * 0.12))
+            let exc_r = p.fdn_lp_r.step_lp(p.fdn_hp_r.step_hp(rr * 0.35 - q_nl * 0.85 + rv * 0.6 + pr * 0.12))
+            let fb = if is_hat && (p.hat_choke_t60 > 0.0 || p.open_cur < 0.18) {
+                clamp_f32(0.32 + 1.2 * p.open_cur, 0.32, 1.0)
+            } else { 1.0 }
+            let (dl, dr) = dpl_plate_step(mut p.fdn, exc_l, exc_r, fb)
+            fl = dl * fdn_mix; fr = dr * fdn_mix
+            let fm = 0.5 * (fl.abs() + fr.abs())
+            p.fdn_env = if fm > p.fdn_env { fm } else { p.fdn_env * p.env_dec }
+        }
+
+        let res_dir = 1.0 - 0.35 * fdn_mix
+        let sl = p.lp_l.step(p.hp_l.step(yl + rl * res_dir + fl + pl + rv * p.ping_l + ch_s * p.ping_l)) * p.out_gl
+        let sr_v = p.lp_r.step(p.hp_r.step(yr + rr * res_dir + fr + pr + rv * p.ping_r + ch_s * p.ping_r)) * p.out_gr
+        let ol = if has_itd && !p.itd_right {
+            let rd = (p.itd_wr + CY_ITD_CAP - p.itd_samp) & (CY_ITD_CAP - 1)
+            let d = p.itd_buf[rd]; p.itd_buf[p.itd_wr] = sl; p.itd_wr = (p.itd_wr + 1) & (CY_ITD_CAP - 1); d
+        } else { sl }
+        let or_v = if has_itd && p.itd_right {
+            let rd = (p.itd_wr + CY_ITD_CAP - p.itd_samp) & (CY_ITD_CAP - 1)
+            let d = p.itd_buf[rd]; p.itd_buf[p.itd_wr] = sr_v; p.itd_wr = (p.itd_wr + 1) & (CY_ITD_CAP - 1); d
+        } else { sr_v }
+
+        if p.fade_step != 0.0 {
+            p.fade -= p.fade_step
+            if p.fade >= 1.0 { p.fade = 1.0; p.fade_step = 0.0 }
+            if p.fade <= 0.0 { cy_plate_reset(mut p, p.rng); break }
+            ol *= p.fade
+            or_v *= p.fade
+        }
+        p.peak = std.num.max(std.num.max(ol.abs(), or_v.abs()), p.peak * p.peak_dec)
+        out.l[i] = out.l[i] + ol
+        out.r[i] = out.r[i] + or_v
+        if p.room_send > 0.001 {
+            room_blk.l[i] = room_blk.l[i] + ol * p.room_send
+            room_blk.r[i] = room_blk.r[i] + or_v * p.room_send
+        }
+        p.sample_cnt = p.sample_cnt + 1u32
+    }
+}

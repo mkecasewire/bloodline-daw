@@ -1,0 +1,278 @@
+/// Measured piano tables, decoded for playback. A piano is a sparse set of measured keys; each key
+/// lists the decaying complex modes of its strings and of the hammer knock, plus how every mode
+/// follows the player's touch. Partials of real keys scatter by about 5 dB with no usable pattern
+/// from one key to the next, so an unmeasured key borrows a whole neighbor, never an average.
+namespace bloodsound
+
+/// One damped stereo mode at the middle velocity knot (`n == 0` marks a knock mode, whose `pitch` is
+/// Hz; string modes store cents from the stiff-string law).
+@derive(Copy)
+priv struct PqMode {
+    priv n: f32 = 0.0
+    priv pitch: f32 = 0.0
+    priv soft: f32 = 0.0
+    priv hard: f32 = 0.0
+    priv decay: f32 = 60.0 // dB/s
+    priv l_re: f32 = 0.0
+    priv l_im: f32 = 0.0
+    priv r_re: f32 = 0.0
+    priv r_im: f32 = 0.0
+    priv share: f32 = 1.0  // real energy of the whole partial over the sum of its modes' energies
+}
+
+/// What one whole partial of a measured key does, for blending neighbors.
+@derive(Copy)
+priv struct PqPartial {
+    priv db: f32 = -200.0
+    priv soft: f32 = 0.0
+    priv hard: f32 = 0.0
+    priv log_decay: f32 = 0.0
+}
+
+priv const PQ_PARTIALS: u64 = 64
+
+@derive(Copy)
+priv struct PqKey {
+    priv midi: f32 = 60.0
+    priv first: u32 = 0
+    priv count: u32 = 0
+    priv f1_cents: f32 = 0.0
+    priv log_b: f32 = -3.5
+    priv ramps: [f32; 9] = [8.0; 9]  // log2 frames, [soft, mid, hard] per frequency class
+}
+
+/// Decoded piano: measured keys, their modes, and smooth tuning laws for all 88 keys.
+pub struct PianoBook {
+    priv keys: Vec<PqKey>
+    priv modes: Vec<PqMode>
+    priv knots: [f32; 3]
+    priv near: [u8; 88]      // measured key serving each piano key
+    priv across: [u8; 88]    // measured key on the other side
+    priv blend: [f32; 88]    // how far toward `across`, 0..0.5
+    priv partials: Vec<PqPartial> // [measured key][partial number]
+    priv f1_cents: [f32; 88] // smooth stretch, cents from equal temperament
+    priv log_b: [f32; 88]
+}
+
+priv fn pq_polar(db10: i16, rad100: i16) -> (f32, f32) {
+    let a = std.f64.pow(10.0, db10.to_f64() / 200.0)
+    let p = rad100.to_f64() / 100.0
+    ((a * std.f64.cos(p)).to_f32(), (a * std.f64.sin(p)).to_f32())
+}
+
+@inline
+priv fn pq_mode_power(l_re: f32, l_im: f32, r_re: f32, r_im: f32) -> f32 {
+    l_re * l_re + l_im * l_im + r_re * r_re + r_im * r_im
+}
+
+/// Estimated audible lifetime (seconds) of a damped stereo mode, for longest-lived-first sorting.
+@inline
+priv fn pq_life_of(l_re: f32, l_im: f32, r_re: f32, r_im: f32, decay: f32, floor: f32, span_db: f32) -> f32 {
+    let p = std.num.max(l_re * l_re + l_im * l_im, r_re * r_re + r_im * r_im)
+    (3.01029996 * fast_log2_pos(p + floor) + span_db) / decay
+}
+
+/// Real cross-energy `(joint_term, self_term)` of two overlapping damped complex stereo modes over
+/// the first 400 ms (`integral of exp(-(s + i d) t) dt`).
+@inline
+priv fn pq_cross_energy(
+    p_dec: f32, q_dec: f32, p_cents: f32, q_cents: f32, w: f64,
+    p_lr: f32, p_li: f32, p_rr: f32, p_ri: f32,
+    q_lr: f32, q_li: f32, q_rr: f32, q_ri: f32,
+    eps: f64,
+) -> (f64, f64) {
+    let t: f64 = 0.4
+    let s = (p_dec + q_dec).to_f64() * 0.11512925464970229
+    let d = w * (q_cents - p_cents).to_f64() / 1731.234
+    let e = std.f64.exp(-s * t)
+    let nr = 1.0 - e * std.f64.cos(d * t)
+    let ni = e * std.f64.sin(d * t)
+    let den = s * s + d * d + eps
+    let gr = (nr * s + ni * d) / den
+    let gi = (ni * s - nr * d) / den
+    let cr = (p_lr * q_lr + p_li * q_li + p_rr * q_rr + p_ri * q_ri).to_f64()
+    let ci = (p_li * q_lr - p_lr * q_li + p_ri * q_rr - p_rr * q_ri).to_f64()
+    (cr * gr - ci * gi, cr * gr)
+}
+
+/// Finalizes energy-weighted partial summaries accumulated into `partials[base..base + count]`.
+priv fn pq_finish_partials(mut partials: Vec<PqPartial>, base: u64, sums: [f32], count: u64) {
+    for n in 1..count {
+        if sums[n] <= 0.0 { continue }
+        let at = base + n
+        partials[at] = PqPartial {
+            db: 3.01029996 * fast_log2_pos(sums[n])
+            soft: partials[at].soft / sums[n]
+            hard: partials[at].hard / sums[n]
+            log_decay: partials[at].log_decay / sums[n]
+        }
+    }
+}
+
+priv fn pq_empty(keys: u64, modes: u64, knots: [f32; 3]) -> PianoBook {
+    PianoBook {
+        keys: Vec.with_capacity(keys), modes: Vec.with_capacity(modes), knots
+        near: [0; 88], across: [0; 88], blend: [0.0; 88], partials: Vec.with_capacity(keys * PQ_PARTIALS)
+        f1_cents: [0.0; 88], log_b: [0.0; 88]
+    }
+}
+
+/// Appends measured keys, lowest first. Key rows are 17 wide; string rows 9, knock rows 8.
+priv fn pq_append(mut out: PianoBook, keys: [i16], data: [i16]) {
+    let at: u64 = 0
+    for k in 0..(keys.len() / 17) {
+        let h = k * 17
+        let strings = keys[h + 1].to_u64()
+        let knocks = keys[h + 2].to_u64()
+        let row = PqKey {
+            midi: keys[h].to_f32(), first: out.modes.len().to_u32(), count: (strings + knocks).to_u32()
+            f1_cents: keys[h + 3].to_f32() * 0.01, log_b: keys[h + 4].to_f32() * 0.001
+        }
+        for i in 0..9 { row.ramps[i] = keys[h + 5 + i].to_f32() * 0.01 }
+        for i in 0..(strings + knocks) {
+            let m = PqMode {}
+            if i < strings {
+                m.n = data[at].to_f32()
+                m.pitch = data[at + 1].to_f32() * 0.01
+                at += 2
+            } else {
+                m.pitch = data[at].to_f32() * 0.5
+                at += 1
+            }
+            m.soft = data[at].to_f32() * 0.1
+            m.hard = data[at + 1].to_f32() * 0.1
+            m.decay = std.f64.pow(2.0, data[at + 2].to_f64() / 100.0).to_f32()
+            let (lr, li) = pq_polar(data[at + 3], data[at + 4])
+            let (rr, ri) = pq_polar(data[at + 5], data[at + 6])
+            m.l_re = lr; m.l_im = li; m.r_re = rr; m.r_im = ri
+            at += 7
+            out.modes.push(m)
+        }
+        pq_interfere(mut out.modes, row)
+        pq_sort_by_life(mut out.modes, row.first.to_u64())
+        pq_summarize(mut out, row)
+        out.keys.push(row)
+    }
+}
+
+// The modes of one partial overlap in frequency and often start out against each other. Their exact
+// joint energy over the first 400 ms, relative to counting them one by one, keeps loudness honest.
+priv fn pq_interfere(mut modes: Vec<PqMode>, key: PqKey) {
+    let end = (key.first + key.count).to_u64()
+    let i = key.first.to_u64()
+    while i < end && modes[i].n > 0.5 {
+        let j = i
+        while j < end && modes[j].n == modes[i].n { j += 1 }
+        let w = std.f64.TAU * 440.0 * std.f64.pow(2.0, (key.midi - 69.0).to_f64() / 12.0) * modes[i].n.to_f64()
+        let joint: f64 = 0.0
+        let alone: f64 = 1.0e-30
+        for a in i..j {
+            for b in i..j {
+                let p = modes[a]; let q = modes[b]
+                let (jt, st) = pq_cross_energy(p.decay, q.decay, p.pitch, q.pitch, w, p.l_re, p.l_im, p.r_re, p.r_im, q.l_re, q.l_im, q.r_re, q.r_im, 0.0)
+                joint += jt
+                if a == b { alone += st }
+            }
+        }
+        for a in i..j { modes[a].share = clamp_f64(joint / alone, 0.02, 3.0).to_f32() }
+        i = j
+    }
+}
+
+// Energy of the first half second, touch law and mean decay of every partial of one key.
+priv fn pq_summarize(mut b: PianoBook, key: PqKey) {
+    let base = b.partials.len()
+    for _ in 0..PQ_PARTIALS { b.partials.push(PqPartial {}) }
+    let sums: [f32; 64] = [0.0; 64]
+    for i in key.first.to_u64()..(key.first + key.count).to_u64() {
+        let m = b.modes[i]
+        let n = m.n.to_u64()
+        if n == 0 || n >= PQ_PARTIALS { continue }
+        let p = pq_mode_power(m.l_re, m.l_im, m.r_re, m.r_im)
+        let e = p * m.share * (1.0 - fast_exp(-0.1151293 * m.decay)) / (0.2302585 * m.decay)
+        sums[n] = sums[n] + e
+        let at = base + n
+        b.partials[at].soft += e * m.soft
+        b.partials[at].hard += e * m.hard
+        b.partials[at].log_decay += e * fast_log2_pos(m.decay)
+    }
+    pq_finish_partials(mut b.partials, base, sums, PQ_PARTIALS)
+}
+
+// Longest-lived first, so a dying voice only ever shrinks from the end.
+@inline
+priv fn pq_life(m: PqMode) -> f32 { pq_life_of(m.l_re, m.l_im, m.r_re, m.r_im, m.decay, 1.0e-14, 100.0) }
+
+priv fn pq_sort_by_life(mut modes: Vec<PqMode>, from: u64) {
+    for i in (from + 1)..modes.len() {
+        let m = modes[i]
+        let life = pq_life(m)
+        let j = i
+        while j > from && pq_life(modes[j - 1]) < life { modes[j] = modes[j - 1]; j -= 1 }
+        modes[j] = m
+    }
+}
+
+// Stretch: local linear regression over the measured keys keeps intervals clean, with a little of
+// each measured key's own character. Inharmonicity: straight interpolation in log B.
+priv fn pq_laws(mut b: PianoBook) {
+    for i in 0..88 {
+        let m = (21 + i).to_f32()
+        let near: u64 = 0
+        let sw: f32 = 0.0; let sx: f32 = 0.0; let sy: f32 = 0.0; let sxx: f32 = 0.0; let sxy: f32 = 0.0
+        for k in 0..b.keys.len() {
+            let x = b.keys[k].midi - m
+            if x.abs() < (b.keys[near].midi - m).abs() { near = k }
+            let w = fast_exp(-0.5 * (x / 5.0) * (x / 5.0)) + 1.0e-6
+            let y = b.keys[k].f1_cents
+            sw += w; sx += w * x; sy += w * y; sxx += w * x * x; sxy += w * x * y
+        }
+        let det = sw * sxx - sx * sx
+        let fit = if det > 1.0e-3 { (sxx * sy - sx * sxy) / det } else { sy / sw }
+        let at = b.keys[near].midi
+        b.near[i] = near.to_u8()
+        b.f1_cents[i] = if at == m { fit + 0.35 * (b.keys[near].f1_cents - fit) } else { fit }
+        let lo = near
+        let hi = near
+        if at < m && near + 1 < b.keys.len() { hi = near + 1 }
+        if at > m && near > 0 { lo = near - 1 }
+        let span = b.keys[hi].midi - b.keys[lo].midi
+        let t = if span > 0.0 { (m - b.keys[lo].midi) / span } else { 0.0 }
+        b.log_b[i] = lerp_f32(b.keys[lo].log_b, b.keys[hi].log_b, t)
+        b.across[i] = (if near == lo { hi } else { lo }).to_u8()
+        b.blend[i] = if near == lo { t } else { 1.0 - t }
+        if lo == hi { b.blend[i] = 0.0 }
+    }
+}
+
+/// The keys that were measured, lowest first.
+pub fn PianoBook.measured(b: PianoBook) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for k in b.keys { out.push(k.midi.to_u8()) }
+    out
+}
+
+/// Sounding fundamental of a key at A4 = 440 Hz, Hz, including the measured stretch.
+pub fn PianoBook.key_hz(b: PianoBook, midi: u8) -> f64 { pg_key_hz(b.f1_cents, midi) }
+
+/// Stiff-string inharmonicity coefficient of a key.
+pub fn PianoBook.key_b(b: PianoBook, midi: u8) -> f64 { pg_key_b(b.log_b, midi) }
+
+// Piecewise-linear touch law through the three knots, dB relative to the middle one.
+@inline
+priv fn pq_touch(knots: [f32; 3], soft: f32, hard: f32, vel: f32) -> f32 {
+    if vel <= knots[1] { soft * (knots[1] - vel) / (knots[1] - knots[0]) } else { hard * (vel - knots[1]) / (knots[2] - knots[1]) }
+}
+
+// Loudness of a measured key at a touch, dB (first second, lightly high-passed). Only differences
+// between touches are used, so the absolute reference does not matter.
+priv fn pq_key_level(b: PianoBook, key: PqKey, vel: f32) -> f32 {
+    let sum: f32 = 1.0e-20
+    for i in 0..key.count.to_u64() {
+        let m = b.modes[key.first.to_u64() + i]
+        if m.n < 0.5 { continue }
+        let e = pq_mode_power(m.l_re, m.l_im, m.r_re, m.r_im)
+        sum += e * fast_exp(0.2302585 * pq_touch(b.knots, m.soft, m.hard, vel)) / (m.decay + 6.0)
+    }
+    3.01029996 * fast_log2_pos(sum)
+}

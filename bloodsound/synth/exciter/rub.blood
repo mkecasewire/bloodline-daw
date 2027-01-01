@@ -1,0 +1,512 @@
+/// Rubbed bodies that sing and ring on (`RubSpec`, `RubSource`): bars under a bow, wine glasses, a cup
+/// and piano strings drawn with horsehair.
+///
+/// Rosin or a wet finger grips the body once per period, so every driven partial is an exact multiple
+/// of one pitch. The body is heavy and the grip weak: the fundamental takes about half a second to build
+/// up, and the harmonics speak only when it swings far enough. They flicker with the grip and are gone a
+/// moment after it lets go, while the modes of the body ring on for seconds. A finger that circles the rim
+/// of a glass carries the pattern of the vibration around with it, so the sound pulses four times per turn.
+namespace bloodsound
+
+priv const RU_STEP: u64 = 64
+priv const RU_GROUPS: u64 = 12
+priv const RU_PARTIALS: u64 = 48
+priv const RU_LOG2_10_OVER_20: f32 = 0.16609640474436813
+/// Peak amplitude of the fundamental at the reference dynamic, -18 dBFS RMS.
+priv const RU_REF_AMP: f32 = 0.17804
+priv const RU_REF_VEL: f32 = 0.84
+priv const RU_TOP_HZ: f32 = 15000.0
+
+/// Harmonics 2 to 12 of a wine glass, dB from the fundamental under a firm finger.
+priv const RU_GLASS: [f32; 11] = [-29.0, -40.0, -51.0, -53.0, -61.0, -66.0, -69.0, -72.0, -74.0, -76.0, -77.0]
+/// The same for a vibraphone bar under a bow, without the modes it is tuned to.
+priv const RU_BAR: [f32; 11] = [-58.0, -56.0, -50.0, -52.0, -50.0, -52.0, -55.0, -57.0, -58.0, -60.0, -61.0]
+
+/// Body behind a [[RubSource]].
+@derive(Copy, Eq, Show)
+pub enum RubModel { VibesBar, WineGlass, Cup, PianoString }
+
+/// Declarative recipe of a rubbed body (`Copy`).
+@derive(Copy, Eq, Show)
+pub struct RubSpec {
+    pub model: RubModel = .WineGlass
+    /// Time the tone takes from -20 to -3 dB at the reference dynamic. Firmer strokes catch sooner.
+    pub bloom_ms: f32 = 600.0
+    /// Harmonics of the grip and noise of hair or finger, dB from the measured level.
+    pub grip_db: f32 = 0.0
+    pub noise_db: f32 = 0.0
+    /// Unsteadiness of the hand. 0 is a machine.
+    pub hand: f32 = 1.0
+    /// Turns per second of a finger that circles the rim, 0 for a bow in one place.
+    pub circle_hz: f32 = 0.0
+    /// Distance between the two pitches of a body that is not round, for example by its handle.
+    pub split_cents: f32 = 0.0
+    /// Ring of the free body, as a ratio of the measured time.
+    pub ring: f32 = 1.0
+    /// Time in which a damper takes 60 dB off a released note.
+    pub damp_ms: f32 = 500.0
+    /// Loudness change over the full velocity range, dB.
+    pub loud_db: f32 = 22.0
+    /// Tilt of the harmonics, dB per octave.
+    pub tilt_db: f32 = 0.0
+}
+
+/// Rate-aware, zero-allocation friction source.
+pub struct RubSource {
+    priv spec: RubSpec
+    priv rate: SampleRate = SampleRate.studio()
+    priv dt: f32 = 0.0013333333
+    priv seed: u64 = 1
+    priv held: bool = false
+    priv felt: f32 = 0.0
+    priv hz: f32 = 440.0
+    priv press: f32 = 0.0
+    priv press_to: f32 = 0.0
+    /// Swing of the driven body, 0 to 1, and contact of the bow.
+    priv energy: f32 = 0.0
+    priv grow: f32 = 1.0
+    priv contact: f32 = 0.0
+    // The hand
+    priv sway_in: f32 = 0.0
+    priv sway: f32 = 0.0
+    priv grip_in: f32 = 0.0
+    priv grip: f32 = 0.0
+    priv turn: f32 = 0.0
+    priv bright: f32 = 0.0
+    priv haste: f32 = 1.0
+    // Partials
+    priv n: u64 = 0
+    priv level: Vec<f32> = []
+    priv octave: Vec<f32> = []
+    priv loose: Vec<f32> = []
+    priv amp: Vec<f32> = []
+    priv ring: Vec<f32> = []
+    priv fall: Vec<f32> = []
+    priv cos_h: Vec<f32> = []
+    priv sin_h: Vec<f32> = []
+    priv ar: Vec<simd<f32, 4>> = []
+    priv ai: Vec<simd<f32, 4>> = []
+    priv zr: f32 = 1.0
+    priv zi: f32 = 0.0
+    // Eight octave bands of noise from 125 Hz
+    priv s1: [simd<f32, 4>; 2] = [std.simd.f32x4.splat(0.0); 2]
+    priv s2: [simd<f32, 4>; 2] = [std.simd.f32x4.splat(0.0); 2]
+    priv c1: [simd<f32, 4>; 2] = [std.simd.f32x4.splat(0.0); 2]
+    priv c2: [simd<f32, 4>; 2] = [std.simd.f32x4.splat(0.0); 2]
+    priv c3: [simd<f32, 4>; 2] = [std.simd.f32x4.splat(0.0); 2]
+    priv air: [simd<f32, 4>; 2] = [std.simd.f32x4.splat(0.0); 2]
+    priv air_unit: [f32; 8] = [0.0; 8]
+    // Rendered step
+    priv out: Vec<f32> = []
+    priv at: u64 = 64
+}
+
+/// Creates a source from `spec`. Buffers are allocated by `prepare`.
+pub fn RubSource.new(spec: RubSpec) -> RubSource { RubSource { spec } }
+
+@inline
+priv fn ru_db(db: f32) -> f32 { fast_exp2(std.num.max(-160.0, db) * RU_LOG2_10_OVER_20) }
+
+@inline
+priv fn ru_ease(x: f32) -> f32 { let u = clamp_f32(x, 0.0, 1.0); u * u * (3.0 - 2.0 * u) }
+
+/// Level of harmonic `h` of a firmly driven tone at `f0`, dB from the fundamental.
+priv fn ru_level(m: RubModel, h: u64, f0: f32) -> f32 {
+    if h == 1 { return if m is .PianoString { ru_board(f0) } else { 0.0 } }
+    let x = h.to_f32()
+    match m {
+        .VibesBar => {
+            // The second mode is tuned to four times the pitch. Low bars radiate it better than the pitch
+            // itself, and their third mode comes near the eleventh harmonic. High bars have neither.
+            let low = clamp_f32(std.f32.log2(330.0 / f0) / 0.58, 0.0, 1.0)
+            let high = clamp_f32(std.f32.log2(f0 / 900.0) / 0.55, 0.0, 1.0)
+            if h == 4 { return -11.0 + 16.0 * low - 35.0 * high }
+            let near = std.num.max(0.0, 1.0 - 0.4 * (x - 11.0).abs())
+            let base = if h <= 12 { RU_BAR[h - 2] } else { -61.0 - 1.2 * (x - 12.0) }
+            base + low * (14.0 + 24.0 * near) - 6.0 * high
+        }
+        .WineGlass => if h <= 12 { RU_GLASS[h - 2] } else { -77.0 - 1.5 * (x - 12.0) }
+        .Cup => (if h <= 12 { RU_GLASS[h - 2] } else { -77.0 - 1.5 * (x - 12.0) }) - 3.0
+        .PianoString => {
+            // Bowed near a ninth of the length: every ninth harmonic hardly moves.
+            let comb = std.num.max(0.22, std.f32.sin(std.f32.PI * x * 0.1093).abs()) / 0.34
+            ru_board(x * f0) - 20.0 * std.f32.log10(x) + 6.0 * std.f32.log10(comb)
+        }
+    }
+}
+
+/// Soundboard of a grand piano: weak below its first mode, uneven in the middle, falling from 1 kHz.
+priv fn ru_board(hz: f32) -> f32 {
+    let u = std.f32.log2(hz / 1000.0)
+    let bumps = 2.6 * std.f32.sin(7.3 * u) + 2.2 * std.f32.sin(17.1 * u + 1.0) + 1.6 * std.f32.sin(41.0 * u + 2.0)
+    bumps - 9.0 * std.num.max(0.0, u) - 11.0 * std.num.max(0.0, std.f32.log2(95.0 / hz))
+}
+
+/// Time the free body rings in partial `h`, seconds for 60 dB. Harmonics that belong to no mode live on
+/// the grip alone.
+priv fn ru_ring(m: RubModel, h: u64, f0: f32) -> f32 {
+    let x = h.to_f32()
+    match m {
+        .VibesBar => if h == 1 { 11.0 * std.f32.pow(400.0 / f0, 0.6) } else if h == 4 { 3.0 * std.num.min(1.6, 275.0 / f0) } else { 0.05 }
+        // The harmonics of a free glass come from its wide swing, so they fall h times as fast.
+        // Cap the low-register fundamental ring at 8 s so pedaled chords stay clear.
+        .WineGlass => std.num.min(8.0, 3.4 * std.f32.pow(635.0 / f0, 1.2)) / x
+        .Cup => 1.1 * std.f32.pow(635.0 / f0, 0.7) / x
+        .PianoString => 15.0 / (1.0 + std.f32.pow(x * f0 / 420.0, 1.15))
+    }
+}
+
+/// Noise of the contact in octaves from 125 Hz, dB from the fundamental.
+priv fn ru_air(m: RubModel) -> [f32; 8] {
+    match m {
+        .VibesBar => [-60.0, -58.0, -56.0, -55.0, -52.0, -48.0, -46.0, -53.0]
+        .WineGlass => [-62.0, -64.0, -60.0, -58.0, -71.0, -76.0, -79.0, -84.0]
+        .Cup => [-58.0, -56.0, -52.0, -50.0, -57.0, -61.0, -65.0, -72.0]
+        .PianoString => [-50.0, -46.0, -43.0, -42.0, -41.0, -42.0, -46.0, -54.0]
+    }
+}
+
+/// How fast each partial falls while nothing drives it.
+priv fn ru_falls(mut e: RubSource) {
+    if e.fall.len() < RU_PARTIALS || e.ring.len() < RU_PARTIALS || e.octave.len() < RU_PARTIALS { return }
+    let stop = if e.felt > 0.02 { std.num.max(0.02, 0.001 * e.spec.damp_ms / e.felt) } else { 1.0e4 }
+    for k in 0..RU_PARTIALS {
+        let free = std.num.max(0.03, e.ring[k] * e.spec.ring)
+        // Felt stops the short waves first.
+        let felt = stop / (1.0 + 0.25 * e.octave[k])
+        e.fall[k] = fast_exp(-6.9077554 * e.dt * (1.0 / free + 1.0 / felt))
+    }
+}
+
+/// Levels and ring of the note about to sound.
+priv fn ru_voice(mut e: RubSource) {
+    if e.level.len() < RU_PARTIALS || e.ring.len() < RU_PARTIALS || e.amp.len() < RU_PARTIALS || e.ar.len() < RU_GROUPS || e.ai.len() < RU_GROUPS { return }
+    let top = std.num.min(RU_PARTIALS, (std.num.min(RU_TOP_HZ, 0.44 * e.rate.hz().to_f32()) / e.hz).to_u64())
+    e.n = (std.num.max(1u64, top) + 3) / 4 * 4
+    for k in 0..RU_PARTIALS {
+        e.level[k] = if k < std.num.max(1u64, top) { ru_level(e.spec.model, k + 1, e.hz) } else { -160.0 }
+        e.ring[k] = ru_ring(e.spec.model, k + 1, e.hz)
+        if k >= e.n { e.amp[k] = 0.0 }
+    }
+    let zero = std.simd.f32x4.splat(0.0)
+    for g in (e.n / 4)..RU_GROUPS {
+        e.ar[g] = zero
+        e.ai[g] = zero
+    }
+    ru_falls(mut e)
+}
+
+priv fn ru_coeffs(mut e: RubSource) {
+    let sr = e.rate.hz().to_f32()
+    e.dt = RU_STEP.to_f32() / sr
+    let air = ru_air(e.spec.model)
+    for g in 0..2 {
+        let a1: [f32; 4] = [0.0; 4]
+        let a2: [f32; 4] = [0.0; 4]
+        let a3: [f32; 4] = [0.0; 4]
+        for l in 0..4 {
+            let b = g * 4 + l
+            let fc = std.num.min(0.42 * sr, 125.0 * (1u64 << b).to_f32())
+            let t = std.f32.tan(std.f32.PI * fc / sr)
+            let k: f32 = 0.7
+            let d = 1.0 / (1.0 + t * (t + k))
+            a1[l] = d
+            a2[l] = t * d
+            a3[l] = t * t * d
+            // Uniform noise through one stage of bandwidth 0.7 fc, scaled to the RMS of a unit sine.
+            e.air_unit[b] = k * 0.70710678 * ru_db(air[b]) / std.f32.sqrt(2.0 / (3.0 * sr) * 0.5 * std.f32.PI * fc * k)
+        }
+        e.c1[g] = std.simd.f32x4.from_array(a1)
+        e.c2[g] = std.simd.f32x4.from_array(a2)
+        e.c3[g] = std.simd.f32x4.from_array(a3)
+    }
+}
+
+/// Replaces the recipe. The model stays.
+pub fn RubSource.set_spec(mut e: RubSource, spec: RubSpec) {
+    let m = e.spec.model
+    e.spec = spec
+    e.spec.model = m
+    ru_coeffs(mut e)
+}
+
+/// One pole toward noise of unit variance.
+@inline
+priv fn ru_drift(mut seed: u64, was: f32, a: f32) -> f32 { was + a * (rng_bipolar(mut seed) * 1.7320508 / std.f32.sqrt(a * 0.5) - was) }
+
+/// Advances hand and body by one control step and renders its samples.
+@budget(max_heap_allocs: 0)
+priv fn ru_step(mut e: RubSource) {
+    let s = e.spec
+    let dt = e.dt
+    // The arm sways below 1 Hz, the grip slips and catches a little faster.
+    let slow = 1.0 - fast_exp(-dt / 0.28)
+    let quick = 1.0 - fast_exp(-dt / 0.075)
+    e.sway_in = ru_drift(mut e.seed, e.sway_in, slow)
+    e.sway += slow * (e.sway_in - e.sway)
+    e.grip_in = ru_drift(mut e.seed, e.grip_in, quick)
+    e.grip += quick * (e.grip_in - e.grip)
+    e.press += (1.0 - fast_exp(-dt / 0.05)) * (e.press_to - e.press)
+    if e.held {
+        e.energy = e.energy * e.grow / (1.0 + e.energy * (e.grow - 1.0))
+        e.contact += (1.0 - fast_exp(-dt / 0.035)) * (1.0 - e.contact)
+    } else {
+        e.contact *= fast_exp(-dt / 0.022)
+        e.energy *= e.fall[0]
+    }
+
+    // The pattern follows the finger. A free glass goes on turning slowly, as its two modes differ a little.
+    let circling = s.circle_hz > 0.0
+    if circling {
+        e.turn += s.circle_hz * e.haste * (1.0 + 0.16 * s.hand * e.sway) * (if e.held { 1.0 } else { 0.35 }) * dt
+        e.turn -= std.f32.floor(e.turn)
+    }
+    let c = if circling { 1.32 * fast_sin01(wrap01(2.0 * e.turn + 0.25)) } else { 1.0 }
+    let q = if circling { 0.34 * fast_sin01(wrap01(2.0 * e.turn)) } else { 0.0 }
+    let cents = 1.2 * s.hand * e.sway - 3.0 * e.press * e.contact + 0.5 * s.split_cents * fast_sin01(wrap01(4.0 * e.turn + 0.25))
+    let f = e.hz * fast_exp2(cents / 1200.0)
+    let nyq = 0.46 * e.rate.hz().to_f32()
+
+    let loud = s.loud_db * (e.press - RU_REF_VEL) + 1.5 * s.hand * e.sway
+    let peak = RU_REF_AMP * ru_db(loud) * e.energy
+    let speak = 1.0 - ru_ease((e.energy - 0.18) / 0.62)
+    let edge = s.grip_db + 12.0 * (e.press - RU_REF_VEL) + 5.0 * s.hand * e.grip - 34.0 * speak
+    let tilt = s.tilt_db + 4.0 * e.bright
+    let up = 1.0 - fast_exp(-dt / 0.016)
+    let inv = std.simd.f32x4.splat(1.0 / RU_STEP.to_f32())
+    let groups = e.n / 4
+    let dr: [simd<f32, 4>; 12] = [std.simd.f32x4.splat(0.0); 12]
+    let di: [simd<f32, 4>; 12] = [std.simd.f32x4.splat(0.0); 12]
+    for g in 0..groups {
+        let tr: [f32; 4] = [0.0; 4]
+        let ti: [f32; 4] = [0.0; 4]
+        for l in 0..4 {
+            let k = g * 4 + l
+            e.loose[k] = ru_drift(mut e.seed, e.loose[k], quick)
+            let below = (k + 1).to_f32() * f < nyq
+            let goal: f32 = 0.0
+            if e.held && below {
+                // Modes of the body swing steadily, everything else hangs on the grip.
+                let own = if e.ring[k] > 0.5 { 1.2 } else { 4.0 }
+                let mine = if k == 0 { 0.0 } else { (if e.ring[k] > 0.5 { 0.4 } else { 1.0 }) * edge + tilt * e.octave[k] + own * s.hand * e.loose[k] }
+                goal = peak * ru_db(e.level[k] + std.num.min(mine, 14.0 + s.grip_db))
+            }
+            let a = e.amp[k]
+            a = if !below { 0.0 } else if goal > a { a + up * (goal - a) } else { std.num.max(goal, a * e.fall[k]) }
+            e.amp[k] = a
+            tr[l] = a * (c * e.cos_h[k] - q * e.sin_h[k])
+            ti[l] = a * (c * e.sin_h[k] + q * e.cos_h[k])
+        }
+        dr[g] = (std.simd.f32x4.from_array(tr) - e.ar[g]) * inv
+        di[g] = (std.simd.f32x4.from_array(ti) - e.ai[g]) * inv
+    }
+
+    // The contact is heard first, and loudest while the body does not swing yet.
+    // Low notes take more hair and more force.
+    let heavy = clamp_f32(-5.0 * std.f32.log2(e.hz / 330.0), -9.0, 6.0)
+    let rub = e.contact * RU_REF_AMP * ru_db(s.noise_db + heavy + 0.8 * loud + 5.0 * (1.0 - e.energy) + 2.5 * s.hand * e.grip)
+    let da: [simd<f32, 4>; 2] = [std.simd.f32x4.splat(0.0); 2]
+    for g in 0..2 {
+        let b = g * 4
+        da[g] = (std.simd.f32x4.from_array([rub * e.air_unit[b], rub * e.air_unit[b + 1], rub * e.air_unit[b + 2], rub * e.air_unit[b + 3]]) - e.air[g]) * inv
+    }
+
+    let w = std.f64.TAU * f.to_f64() / e.rate.hz()
+    let cr = std.f64.cos(w).to_f32()
+    let ci = std.f64.sin(w).to_f32()
+    let mag = 1.0 / std.f32.sqrt(e.zr * e.zr + e.zi * e.zi)
+    let zr = e.zr * mag
+    let zi = e.zi * mag
+    let two = std.simd.f32x4.splat(2.0)
+    for m in 0..RU_STEP {
+        let xr = zr * cr - zi * ci
+        zi = zr * ci + zi * cr
+        zr = xr
+        let r2 = zr * zr - zi * zi
+        let i2 = 2.0 * zr * zi
+        let vr = std.simd.f32x4.splat(r2 * r2 - i2 * i2)
+        let vi = std.simd.f32x4.splat(2.0 * r2 * i2)
+        let t = std.simd.f32x4.splat((m + 1).to_f32())
+        // Horner over powers of the fourth harmonic.
+        let hr = std.simd.f32x4.splat(0.0)
+        let hi = std.simd.f32x4.splat(0.0)
+        let g = groups
+        while g > 0 {
+            g -= 1
+            let x = std.simd.f32x4.fma(hr, vr, std.simd.f32x4.fma(dr[g], t, e.ar[g])) - hi * vi
+            hi = std.simd.f32x4.fma(hr, vi, std.simd.f32x4.fma(di[g], t, e.ai[g])) + hi * vr
+            hr = x
+        }
+        let pr = std.simd.f32x4.from_array([zr, r2, r2 * zr - i2 * zi, r2 * r2 - i2 * i2])
+        let pi = std.simd.f32x4.from_array([zi, i2, r2 * zi + i2 * zr, 2.0 * r2 * i2])
+        let x = std.simd.f32x4.splat(rng_bipolar(mut e.seed))
+        let hiss = std.simd.f32x4.splat(0.0)
+        for j in 0..2 {
+            let v3 = x - e.s2[j]
+            let v1 = std.simd.f32x4.fma(e.c1[j], e.s1[j], e.c2[j] * v3)
+            let v2 = e.s2[j] + std.simd.f32x4.fma(e.c2[j], e.s1[j], e.c3[j] * v3)
+            e.s1[j] = two * v1 - e.s1[j]
+            e.s2[j] = two * v2 - e.s2[j]
+            hiss = std.simd.f32x4.fma(v1, std.simd.f32x4.fma(da[j], t, e.air[j]), hiss)
+        }
+        e.out[m] = std.simd.f32x4.reduce_add(hr * pr - hi * pi) + std.simd.f32x4.reduce_add(hiss)
+    }
+    let whole = std.simd.f32x4.splat(RU_STEP.to_f32())
+    for g in 0..groups {
+        e.ar[g] = std.simd.f32x4.fma(dr[g], whole, e.ar[g])
+        e.ai[g] = std.simd.f32x4.fma(di[g], whole, e.ai[g])
+    }
+    for j in 0..2 { e.air[j] = std.simd.f32x4.fma(da[j], whole, e.air[j]) }
+    e.zr = zr
+    e.zi = zi
+}
+
+impl Module for RubSource {
+    fn prepare(mut e: Self, spec: StreamSpec) {
+        e.rate = spec.rate
+        e.level = Vec.filled(RU_PARTIALS, -160.0)
+        e.octave = Vec.filled(RU_PARTIALS, 0.0)
+        e.loose = Vec.filled(RU_PARTIALS, 0.0)
+        e.amp = Vec.filled(RU_PARTIALS, 0.0)
+        e.ring = Vec.filled(RU_PARTIALS, 0.1)
+        e.fall = Vec.filled(RU_PARTIALS, 0.9)
+        e.cos_h = Vec.filled(RU_PARTIALS, 1.0)
+        e.sin_h = Vec.filled(RU_PARTIALS, 0.0)
+        for k in 0..RU_PARTIALS {
+            let h = (k + 1).to_f32()
+            e.octave[k] = std.f32.log2(h)
+            // Phases that keep the wave from piling up.
+            let turn = 0.37 * k.to_f32() * k.to_f32()
+            e.cos_h[k] = std.f32.cos(std.f32.TAU * (turn - std.f32.floor(turn)))
+            e.sin_h[k] = std.f32.sin(std.f32.TAU * (turn - std.f32.floor(turn)))
+        }
+        e.ar = Vec.filled(RU_GROUPS, std.simd.f32x4.splat(0.0))
+        e.ai = Vec.filled(RU_GROUPS, std.simd.f32x4.splat(0.0))
+        e.out = Vec.filled(RU_STEP, 0.0)
+        ru_coeffs(mut e)
+        e.reset(spec.seed)
+    }
+
+    fn reset(mut e: Self, seed: u64) {
+        e.seed = if seed == 0 { 1 } else { seed }
+        e.held = false
+        e.felt = 0.0
+        e.energy = 0.0
+        e.contact = 0.0
+        e.press = 0.0
+        e.press_to = 0.0
+        e.bright = 0.0
+        e.haste = 1.0
+        e.turn = rng_u01(mut e.seed)
+        e.sway_in = 0.7 * rng_bipolar(mut e.seed)
+        e.sway = e.sway_in
+        e.grip_in = 0.0
+        e.grip = 0.0
+        e.at = RU_STEP
+        e.zr = 1.0
+        e.zi = 0.0
+        for k in 0..e.amp.len() { e.amp[k] = 0.0; e.loose[k] = rng_bipolar(mut e.seed) }
+        for g in 0..e.ar.len() { e.ar[g] = std.simd.f32x4.splat(0.0); e.ai[g] = std.simd.f32x4.splat(0.0) }
+        for j in 0..2 {
+            e.s1[j] = std.simd.f32x4.splat(0.0)
+            e.s2[j] = std.simd.f32x4.splat(0.0)
+            e.air[j] = std.simd.f32x4.splat(0.0)
+        }
+    }
+
+    fn describe(e: Self, mut rows: Vec<ParamDesc>) {
+        let s = e.spec
+        rows.push(ParamDesc { key: "bloom_ms", label: "Bloom", lo: 60.0, hi: 2500.0, nominal: s.bloom_ms, unit: .Ms, scale: .Log })
+        rows.push(ParamDesc { key: "grip_db", label: "Grip", lo: -24.0, hi: 24.0, nominal: s.grip_db, unit: .Db, scale: .Db })
+        rows.push(ParamDesc { key: "noise_db", label: "Contact noise", lo: -36.0, hi: 24.0, nominal: s.noise_db, unit: .Db, scale: .Db })
+        rows.push(ParamDesc { key: "hand", label: "Unsteady hand", lo: 0.0, hi: 3.0, nominal: s.hand })
+        rows.push(ParamDesc { key: "circle_hz", label: "Circling", lo: 0.0, hi: 3.0, nominal: s.circle_hz, unit: .Hz })
+        rows.push(ParamDesc { key: "split_cents", label: "Handle", lo: 0.0, hi: 200.0, nominal: s.split_cents, unit: .Cents })
+        rows.push(ParamDesc { key: "ring", label: "Ring", lo: 0.05, hi: 3.0, nominal: s.ring, scale: .Log })
+        rows.push(ParamDesc { key: "damp_ms", label: "Damper", lo: 40.0, hi: 8000.0, nominal: s.damp_ms, unit: .Ms, scale: .Log })
+        rows.push(ParamDesc { key: "loud_db", label: "Loudness span", lo: 6.0, hi: 48.0, nominal: s.loud_db, unit: .Db, scale: .Db })
+        rows.push(ParamDesc { key: "tilt_db", label: "Tilt", lo: -6.0, hi: 6.0, nominal: s.tilt_db, unit: .Db, scale: .Db })
+    }
+
+    fn configure(mut e: Self, v: [f32]) {
+        if v.len() < 10 { return }
+        let s = e.spec
+        s.bloom_ms = clamp_f32(v[0], 60.0, 2500.0)
+        s.grip_db = clamp_f32(v[1], -24.0, 24.0)
+        s.noise_db = clamp_f32(v[2], -36.0, 24.0)
+        s.hand = clamp_f32(v[3], 0.0, 3.0)
+        s.circle_hz = clamp_f32(v[4], 0.0, 3.0)
+        s.split_cents = clamp_f32(v[5], 0.0, 200.0)
+        s.ring = clamp_f32(v[6], 0.05, 3.0)
+        s.damp_ms = clamp_f32(v[7], 40.0, 8000.0)
+        s.loud_db = clamp_f32(v[8], 6.0, 48.0)
+        s.tilt_db = clamp_f32(v[9], -6.0, 6.0)
+        e.set_spec(s)
+        ru_falls(mut e)
+    }
+}
+
+impl Exciter for RubSource {
+    @budget(max_heap_allocs: 0)
+    fn note_on(mut e: Self, hz: f32, vel: f32) {
+        if e.out.is_empty() { return }
+        let f = clamp_f32(if std.f32.is_finite(hz) && hz > 10.0 { hz } else { 440.0 }, 16.0, 0.4 * e.rate.hz().to_f32())
+        let v = clamp_f32(if std.f32.is_finite(vel) { vel } else { 0.0 }, 0.0, 1.0)
+        e.held = v > 0.0
+        if !e.held { return }
+        e.felt = 0.0
+        e.hz = f
+        ru_voice(mut e)
+        // A body that still rings is taken up from where it is.
+        let left = e.amp[0] / (RU_REF_AMP * ru_db(e.spec.loud_db * (v - RU_REF_VEL)))
+        e.energy = clamp_f32(left, 0.02 + 0.03 * v, 0.9)
+        if left < 0.02 { e.press = v }
+        e.press_to = v
+        let bloom = clamp_f32(e.spec.bloom_ms, 40.0, 4000.0) * 0.001 * clamp_f32(1.85 - v, 0.7, 1.7)
+        // Logistic growth: -20 to -3 dB takes 3.08 time constants.
+        e.grow = fast_exp(std.num.min(4.0, 3.08 * e.dt / bloom))
+    }
+
+    fn note_off(mut e: Self, _vel: f32) { e.held = false }
+
+    fn damp(mut e: Self, felt: f32) {
+        if felt == e.felt { return }
+        e.felt = clamp_f32(felt, 0.0, 1.0)
+        ru_falls(mut e)
+    }
+
+    fn tune(mut e: Self, hz: f32) {
+        if std.f32.is_finite(hz) && hz > 10.0 { e.hz = clamp_f32(hz, 16.0, 0.4 * e.rate.hz().to_f32()) }
+    }
+
+    fn touch(mut e: Self, axis: TouchAxis, to: f32) {
+        let u = clamp_f32(to, 0.0, 1.0)
+        match axis {
+            .Pressure => { e.press_to = u }
+            .Bright => { e.bright = 2.0 * u - 1.0 }
+            // How fast the finger circles.
+            .Speed => { e.haste = 0.4 + 1.2 * u }
+            .Place => {}
+        }
+    }
+
+    fn place_hint(_e: Self) -> f32 { 0.5 }
+
+    @inline
+    fn force(mut e: Self, _p: Port) -> f32 {
+        if e.out.is_empty() { return 0.0 }
+        if e.at >= RU_STEP {
+            ru_step(mut e)
+            e.at = 0
+        }
+        let y = e.out[e.at]
+        e.at += 1
+        y
+    }
+
+    fn is_live(e: Self) -> bool {
+        if e.held || e.contact > 1.0e-3 { return true }
+        for k in 0..std.num.min(e.n, e.amp.len()) { if e.amp[k] > 3.0e-6 { return true } }
+        false
+    }
+}

@@ -245,6 +245,13 @@ export const SOUNDS = {
       (r) => [`stretch_hits ${r.pick(RATES)} ${sound(r, r.pick(LENGTHS))} ${ROOM}`, `stretch_voice ${r.pick(RATES)} ${r.pick([-12, 0, 3, 12])} ${sound(r, r.pick(LENGTHS))}`],
     ],
   },
+  speechband: {
+    calls: { speech_notes: ['sound', 'out64'] },
+    opens: {},
+    closes: {},
+    // At least 3200 frames at 16 kHz, or it answers 0 at once.
+    chains: [(r) => [`speech_notes ${r.pick([3199, 3200, 16000, 48000, 96000])}*${r.pick(['speech', 'speech', ...LIKE])} ${r.pick(['[]', '6*0', ROOM])}`]],
+  },
   tune: {
     calls: {
       tune_voice: ['job', 'method', 'method', 'method', 'semitones', 'numbers', 'numbers', ...STEREO, 'out'],

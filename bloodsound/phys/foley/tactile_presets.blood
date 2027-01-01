@@ -1,0 +1,651 @@
+/// Parameter structs, material mode-ratio templates, ergonomic `TactilePreset` API,
+/// and baked physical presets for `TactileSynth` (24 slots: 0..11 manifest variants +
+/// 12..23 focused motion-graphics & subtype presets).
+namespace bloodsound
+
+priv const TC_NUM_SLOTS: u64 = 24
+priv const TC_NUM_PARAMS: u64 = 36
+priv const TC_NUM_VOICES: u64 = 12
+priv const TC_NUM_MODES: u64 = 12
+
+/// Ergonomic named presets for UI and motion-graphics foley cues.
+@derive(Copy, Eq, Show)
+pub enum TactilePreset {
+    UiClick
+    Detent
+    ToggleOn
+    ToggleOff
+    LockLatch
+    Shutter
+    PopBubble
+    PopIn
+    PopOut
+    WoodTap
+    GlassTap
+    MetalTap
+    SoftThud
+    PaperSlide
+    SubDrop
+    MicroRiser
+    BgrepThock
+    TabSwitch
+}
+
+/// Internal synthesis archetype chosen from `(slot, sub_id, peak_pos)`.
+@derive(Copy, Eq, Show)
+priv enum TcArch {
+    Strike
+    Multi
+    Ratchet
+    Slide
+    Sweep
+}
+
+/// Internal material mode-ratio family (12 inharmonic partials per voice).
+@derive(Copy, Eq, Show)
+priv enum TcMat {
+    Plastic
+    Wood
+    Glass
+    Metal
+    Membrane
+}
+
+/// Modal-bank & scaling parameters (14 x f32 = 56 bytes, `<= 64` byte `Copy` budget).
+@derive(Copy, Eq, Show)
+priv struct TcModalConfig {
+    pub m_gain: f32 = 0.5
+    pub m_f0_l2: f32 = 9.5
+    pub m_spread: f32 = 1.0
+    pub m_r2_mul: f32 = 1.0
+    pub m_r3_mul: f32 = 1.0
+    pub m_t60_l2: f32 = 4.5
+    pub m_t60_tilt: f32 = -0.5
+    pub m_amp_tilt: f32 = -0.8
+    pub m_noise_exc: f32 = 0.35
+    pub m_dur_sync: f32 = 0.4
+    pub m_size_oct: f32 = -1.2
+    pub m_size_dec: f32 = 1.0
+    pub m_vel_bright: f32 = 0.6
+    pub m_body_send: f32 = 0.05
+}
+
+/// Swept cavity/sub oscillator and dual noise-exciter parameters (14 x f32 = 56 bytes).
+@derive(Copy, Eq, Show)
+priv struct TcExcConfig {
+    pub o_gain: f32 = 0.3
+    pub o_f0_l2: f32 = 8.0
+    pub o_f1_l2: f32 = 7.0
+    pub o_sw_l2: f32 = 3.5
+    pub o_t60_l2: f32 = 4.5
+    pub o_drive: f32 = 0.2
+    pub na_gain: f32 = 0.4
+    pub na_fc_l2: f32 = 11.5
+    pub na_q: f32 = 1.0
+    pub na_dec_l2: f32 = 2.0
+    pub nb_gain: f32 = 0.2
+    pub nb_fc_l2: f32 = 10.5
+    pub nb_q: f32 = 0.7
+    pub nb_dec_l2: f32 = 5.0
+}
+
+/// Output EQ, noise color, and multi-strike / envelope-shape parameters (8 x f32 = 32 bytes).
+@derive(Copy, Eq, Show)
+priv struct TcShapeConfig {
+    pub n_pink: f32 = 0.35
+    pub eq_hp_l2: f32 = 5.5
+    pub eq_lp_l2: f32 = 14.0
+    pub eq_tilt_db: f32 = 0.0
+    pub s_amp2: f32 = 0.0
+    pub s_gap: f32 = 0.5
+    pub s_pitch2: f32 = 1.0
+    pub o_atk_ms: f32 = 0.3
+}
+
+/// Full 36-parameter preset slot (non-`Copy` container of three `<= 56` B `Copy` blocks).
+priv struct TcSlot {
+    pub m: TcModalConfig
+    pub e: TcExcConfig
+    pub s: TcShapeConfig
+}
+
+/// Builds a sample-accurate `SfxCue` for a named `TactilePreset` with explicit timing & size.
+pub fn TactilePreset.cue_sized(
+    p: TactilePreset,
+    at_s: f64,
+    vel: f32,
+    dur_s: f32,
+    size: f32,
+    seed_tag: u32,
+) -> SfxCue {
+    let frame = if at_s > 0.0 { (at_s * SR_F64 + 0.5).to_u64() } else { 0 }
+    let v = clamp_f32(vel, 0.01, 1.2)
+    let sz = clamp_f32(size, 0.0, 1.0)
+    match p {
+        .UiClick => SfxCue { frame, variant: 0, sub_id: 0, vel: v, dur_s: if dur_s > 0.0 { dur_s } else { 0.018 }, peak_pos: 0.07, size: sz, seed_tag }
+        .Detent => SfxCue { frame, variant: 23, sub_id: 0, vel: v, dur_s: if dur_s > 0.0 { dur_s } else { 0.012 }, peak_pos: 0.06, size: sz, seed_tag }
+        .ToggleOn => SfxCue { frame, variant: 0, sub_id: 3, is_release: false, vel: v, dur_s: if dur_s > 0.0 { dur_s } else { 0.038 }, peak_pos: 0.52, size: sz, seed_tag }
+        .ToggleOff => SfxCue { frame, variant: 0, sub_id: 3, is_release: true, vel: v, dur_s: if dur_s > 0.0 { dur_s } else { 0.048 }, peak_pos: 0.56, size: sz, seed_tag }
+        .LockLatch => SfxCue { frame, variant: 1, sub_id: 2, vel: v, dur_s: if dur_s > 0.0 { dur_s } else { 0.24 }, peak_pos: 0.62, size: sz, seed_tag }
+        .Shutter => SfxCue { frame, variant: 1, sub_id: 4, vel: v, dur_s: if dur_s > 0.0 { dur_s } else { 0.095 }, peak_pos: 0.02, size: sz, seed_tag }
+        .PopBubble => SfxCue { frame, variant: 2, sub_id: 2, vel: v, dur_s: if dur_s > 0.0 { dur_s } else { 0.125 }, peak_pos: 0.03, size: sz, seed_tag }
+        .PopIn => SfxCue { frame, variant: 2, sub_id: 0, vel: v, dur_s: if dur_s > 0.0 { dur_s } else { 0.060 }, peak_pos: 0.06, size: sz, seed_tag }
+        .PopOut => SfxCue { frame, variant: 2, sub_id: 1, vel: v, dur_s: if dur_s > 0.0 { dur_s } else { 0.065 }, peak_pos: 0.06, size: sz, seed_tag }
+        .WoodTap => SfxCue { frame, variant: 7, sub_id: 0, vel: v, dur_s: if dur_s > 0.0 { dur_s } else { 0.28 }, peak_pos: 0.01, size: sz, seed_tag }
+        .GlassTap => SfxCue { frame, variant: 8, sub_id: 0, vel: v, dur_s: if dur_s > 0.0 { dur_s } else { 0.42 }, peak_pos: 0.006, size: sz, seed_tag }
+        .MetalTap => SfxCue { frame, variant: 9, sub_id: 0, vel: v, dur_s: if dur_s > 0.0 { dur_s } else { 0.26 }, peak_pos: 0.008, size: sz, seed_tag }
+        .SoftThud => SfxCue { frame, variant: 10, sub_id: 0, vel: v, dur_s: if dur_s > 0.0 { dur_s } else { 0.22 }, peak_pos: 0.03, size: sz, seed_tag }
+        .PaperSlide => SfxCue { frame, variant: 3, sub_id: 1, vel: v, dur_s: if dur_s > 0.0 { dur_s } else { 0.42 }, peak_pos: 0.50, size: sz, seed_tag }
+        .SubDrop => SfxCue { frame, variant: 5, sub_id: 2, vel: v, dur_s: if dur_s > 0.0 { dur_s } else { 1.15 }, peak_pos: 0.01, size: sz, seed_tag }
+        .MicroRiser => SfxCue { frame, variant: 6, sub_id: 0, vel: v, dur_s: if dur_s > 0.0 { dur_s } else { 0.65 }, peak_pos: 0.90, size: sz, seed_tag }
+        .BgrepThock => SfxCue { frame, variant: 11, sub_id: 1, vel: v, dur_s: if dur_s > 0.0 { dur_s } else { 0.19 }, peak_pos: 0.12, size: sz, seed_tag }
+        .TabSwitch => SfxCue { frame, variant: 11, sub_id: 3, vel: v, dur_s: if dur_s > 0.0 { dur_s } else { 0.10 }, peak_pos: 0.04, size: sz, seed_tag }
+    }
+}
+
+/// Builds a default-sized `SfxCue` for a named `TactilePreset`.
+pub fn TactilePreset.cue(p: TactilePreset, at_s: f64, vel: f32) -> SfxCue {
+    let sz: f32 = match p {
+        .SubDrop => 0.85
+        .MicroRiser => 0.60
+        .WoodTap => 0.55
+        .GlassTap => 0.55
+        .MetalTap => 0.55
+        .SoftThud => 0.65
+        _ => 0.50
+    }
+    p.cue_sized(at_s, vel, 0.0, sz, 1)
+}
+
+/// Convenience cue builder with deterministic `seed_tag`.
+pub fn tactile_cue(preset: TactilePreset, at_s: f64, vel: f32, seed_tag: u32) -> SfxCue {
+    let c = preset.cue(at_s, vel)
+    c.seed_tag = seed_tag
+    c
+}
+
+/// Schedules a decelerating or accelerating dial / scroll-wheel ratchet roll of crisp `Detent`
+/// ticks with subtle deterministic pitch (`size`) and gain (`vel`) variation.
+pub fn schedule_dial_ratchet(
+    mut tl: SfxTimeline,
+    start_s: f64,
+    count: u64,
+    step_ms_start: f32,
+    step_ms_end: f32,
+    vel: f32,
+    seed: u64,
+) {
+    if count == 0 { return }
+    let rng = if seed == 0 { 0xD1A1_5EED_CAFE_0001 } else { seed }
+    let s0 = clamp_f32(step_ms_start, 4.0, 500.0)
+    let s1 = clamp_f32(step_ms_end, 4.0, 500.0)
+    let t = if start_s > 0.0 { start_s } else { 0.0 }
+    let denom = if count > 1 { (count - 1).to_f32() } else { 1.0 }
+    for i in 0..count {
+        let u = i.to_f32() / denom
+        // Smooth ease-in curve gives natural inertial spin-down or spin-up.
+        let ease = u * u * (3.0 - 2.0 * u)
+        let jv = rng_bipolar(mut rng) * 0.10
+        let jp = rng_bipolar(mut rng) * 0.09
+        let taper = if s1 > s0 { 1.0 - 0.22 * ease } else { 0.80 + 0.20 * ease }
+        let tick_v = clamp_f32(vel * taper * (1.0 + jv), 0.05, 1.0)
+        // Faster ticks sit subtly brighter/tighter; slower ticks slightly weightier.
+        let tick_sz = clamp_f32(0.46 + (if s1 > s0 { 0.10 * ease } else { -0.08 * ease }) + jp, 0.15, 0.85)
+        let tag = (splitmix64_next(mut rng) & 0xFFFF_FFFF).to_u32()
+        let cue = TactilePreset.Detent.cue_sized(t, tick_v, 0.011, tick_sz, tag)
+        tl.push(cue)
+        let step_ms = lerp_f32(s0, s1, ease) * (1.0 + rng_bipolar(mut rng) * 0.03)
+        t += clamp_f32(step_ms, 3.0, 600.0).to_f64() * 0.001
+    }
+}
+
+/// Routes a manifest or preset `SfxCue` to one of the 24 parameter slots.
+priv fn tc_route_slot(cue: SfxCue) -> u64 {
+    let v = cue.variant.to_u64()
+    if v >= 12 && v < TC_NUM_SLOTS { return v }
+    let sub = cue.sub_id
+    match cue.variant {
+        0 => {
+            if sub == 1 { 12 }
+            else if sub == 3 || sub == 5 || sub == 6 { 13 }
+            else if sub == 4 || sub == 9 { 14 }
+            else if sub == 7 { 15 }
+            else { 0 }
+        }
+        1 => {
+            if sub == 2 { 16 }
+            else if sub == 3 { 17 }
+            else if sub == 4 { 18 }
+            else if sub == 5 { 19 }
+            else { 1 }
+        }
+        2 => if sub == 2 { 20 } else { 2 }
+        3 => {
+            if cue.peak_pos > 0.22 { 3 }
+            else if sub == 2 { 7 }
+            else if sub == 3 { 8 }
+            else { 21 }
+        }
+        5 => if sub == 4 { 22 } else { 5 }
+        11 => {
+            if sub == 0 { 0 }
+            else if sub == 4 { 18 }
+            else if sub == 5 { 16 }
+            else if sub == 6 { 17 }
+            else { 11 }
+        }
+        _ => if v < TC_NUM_SLOTS { v } else { 0 }
+    }
+}
+
+priv fn tc_slot_arch(slot: u64) -> TcArch {
+    match slot {
+        1 => .Multi
+        3 => .Slide
+        6 => .Sweep
+        11 => .Multi
+        12 => .Multi
+        13 => .Multi
+        16 => .Multi
+        17 => .Ratchet
+        18 => .Multi
+        19 => .Slide
+        22 => .Slide
+        _ => .Strike
+    }
+}
+
+priv fn tc_slot_mat(slot: u64, sub_id: u16) -> TcMat {
+    match slot {
+        7 => .Wood
+        8 => .Glass
+        9 => .Metal
+        4 => .Membrane
+        5 => .Membrane
+        10 => .Membrane
+        22 => .Membrane
+        15 => .Metal
+        16 => .Metal
+        18 => .Metal
+        21 => {
+            if sub_id == 2 { .Wood }
+            else if sub_id == 3 { .Glass }
+            else { .Plastic }
+        }
+        _ => .Plastic
+    }
+}
+
+/// Returns 12 physically motivated inharmonic mode ratios for `mat`.
+priv fn tc_mat_ratios(mat: TcMat) -> [f32; 12] {
+    match mat {
+        .Wood => [1.0, 1.41, 1.93, 2.58, 3.14, 3.89, 4.62, 5.47, 6.31, 7.45, 8.82, 10.3]
+        .Glass => [1.0, 1.56, 2.32, 2.98, 3.87, 4.71, 5.83, 6.94, 8.19, 9.62, 11.2, 13.1]
+        .Metal => [1.0, 1.014, 1.73, 2.41, 2.76, 3.58, 4.29, 5.40, 6.67, 8.12, 9.85, 11.9]
+        .Membrane => [1.0, 1.59, 2.14, 2.30, 2.65, 2.92, 3.16, 3.50, 3.60, 4.06, 4.65, 5.25]
+        .Plastic => [1.0, 1.33, 1.79, 2.27, 2.84, 3.52, 4.31, 5.22, 6.40, 7.75, 9.30, 11.1]
+    }
+}
+
+priv fn tc_param_spec(slot: TcSlot, idx: u64) -> ParamSpec {
+    match idx {
+        0 => ParamSpec.new("m_gain", slot.m.m_gain, 0.0, 2.0)
+        1 => ParamSpec.new("m_f0_l2", slot.m.m_f0_l2, 5.0, 13.5)
+        2 => ParamSpec.new("m_spread", slot.m.m_spread, 0.35, 2.4)
+        3 => ParamSpec.new("m_r2_mul", slot.m.m_r2_mul, 0.55, 1.85)
+        4 => ParamSpec.new("m_r3_mul", slot.m.m_r3_mul, 0.55, 1.85)
+        5 => ParamSpec.new("m_t60_l2", slot.m.m_t60_l2, 0.0, 11.2)
+        6 => ParamSpec.new("m_t60_tilt", slot.m.m_t60_tilt, -3.0, 1.5)
+        7 => ParamSpec.new("m_amp_tilt", slot.m.m_amp_tilt, -3.5, 1.5)
+        8 => ParamSpec.new("m_noise_exc", slot.m.m_noise_exc, 0.0, 1.0)
+        9 => ParamSpec.new("m_dur_sync", slot.m.m_dur_sync, 0.0, 1.0)
+        10 => ParamSpec.new("m_size_oct", slot.m.m_size_oct, -6.5, 2.0)
+        11 => ParamSpec.new("m_size_dec", slot.m.m_size_dec, -2.0, 5.5)
+        12 => ParamSpec.new("m_vel_bright", slot.m.m_vel_bright, -2.0, 2.5)
+        13 => ParamSpec.new("m_body_send", slot.m.m_body_send, 0.0, 0.85)
+        14 => ParamSpec.new("o_gain", slot.e.o_gain, 0.0, 2.0)
+        15 => ParamSpec.new("o_f0_l2", slot.e.o_f0_l2, 4.5, 12.8)
+        16 => ParamSpec.new("o_f1_l2", slot.e.o_f1_l2, 4.3, 12.8)
+        17 => ParamSpec.new("o_sw_l2", slot.e.o_sw_l2, 0.0, 10.8)
+        18 => ParamSpec.new("o_t60_l2", slot.e.o_t60_l2, 0.5, 12.5)
+        19 => ParamSpec.new("o_drive", slot.e.o_drive, 0.0, 4.0)
+        20 => ParamSpec.new("na_gain", slot.e.na_gain, 0.0, 2.5)
+        21 => ParamSpec.new("na_fc_l2", slot.e.na_fc_l2, 6.5, 14.0)
+        22 => ParamSpec.new("na_q", slot.e.na_q, 0.5, 6.0)
+        23 => ParamSpec.new("na_dec_l2", slot.e.na_dec_l2, -0.5, 9.5)
+        24 => ParamSpec.new("nb_gain", slot.e.nb_gain, 0.0, 2.5)
+        25 => ParamSpec.new("nb_fc_l2", slot.e.nb_fc_l2, 5.5, 14.2)
+        26 => ParamSpec.new("nb_q", slot.e.nb_q, 0.5, 5.0)
+        27 => ParamSpec.new("nb_dec_l2", slot.e.nb_dec_l2, 0.5, 14.2)
+        28 => ParamSpec.new("n_pink", slot.s.n_pink, 0.0, 1.0)
+        29 => ParamSpec.new("eq_hp_l2", slot.s.eq_hp_l2, 4.0, 12.5)
+        30 => ParamSpec.new("eq_lp_l2", slot.s.eq_lp_l2, 6.5, 14.25)
+        31 => ParamSpec.new("eq_tilt_db", slot.s.eq_tilt_db, -18.0, 18.0)
+        32 => ParamSpec.new("s_amp2", slot.s.s_amp2, 0.0, 3.0)
+        33 => ParamSpec.new("s_gap", slot.s.s_gap, 0.02, 4.0)
+        34 => ParamSpec.new("s_pitch2", slot.s.s_pitch2, 0.25, 4.0)
+        _ => ParamSpec.new("o_atk_ms", slot.s.o_atk_ms, 0.05, 15.0)
+    }
+}
+
+priv fn tc_slot_get(slot: TcSlot, mut out: Vec<f32>) {
+    out.clear()
+    let m = slot.m; let e = slot.e; let s = slot.s
+    out.push(m.m_gain); out.push(m.m_f0_l2); out.push(m.m_spread); out.push(m.m_r2_mul)
+    out.push(m.m_r3_mul); out.push(m.m_t60_l2); out.push(m.m_t60_tilt); out.push(m.m_amp_tilt)
+    out.push(m.m_noise_exc); out.push(m.m_dur_sync); out.push(m.m_size_oct); out.push(m.m_size_dec)
+    out.push(m.m_vel_bright); out.push(m.m_body_send)
+    out.push(e.o_gain); out.push(e.o_f0_l2); out.push(e.o_f1_l2); out.push(e.o_sw_l2)
+    out.push(e.o_t60_l2); out.push(e.o_drive); out.push(e.na_gain); out.push(e.na_fc_l2)
+    out.push(e.na_q); out.push(e.na_dec_l2); out.push(e.nb_gain); out.push(e.nb_fc_l2)
+    out.push(e.nb_q); out.push(e.nb_dec_l2)
+    out.push(s.n_pink); out.push(s.eq_hp_l2); out.push(s.eq_lp_l2); out.push(s.eq_tilt_db)
+    out.push(s.s_amp2); out.push(s.s_gap); out.push(s.s_pitch2); out.push(s.o_atk_ms)
+}
+
+priv fn tc_slot_set(mut slot: TcSlot, v: [f32]) {
+    let n = v.len()
+    if n > 0 { slot.m.m_gain = clamp_f32(v[0], 0.0, 2.0) }
+    if n > 1 { slot.m.m_f0_l2 = clamp_f32(v[1], 5.0, 13.5) }
+    if n > 2 { slot.m.m_spread = clamp_f32(v[2], 0.35, 2.4) }
+    if n > 3 { slot.m.m_r2_mul = clamp_f32(v[3], 0.55, 1.85) }
+    if n > 4 { slot.m.m_r3_mul = clamp_f32(v[4], 0.55, 1.85) }
+    if n > 5 { slot.m.m_t60_l2 = clamp_f32(v[5], 0.0, 11.2) }
+    if n > 6 { slot.m.m_t60_tilt = clamp_f32(v[6], -3.0, 1.5) }
+    if n > 7 { slot.m.m_amp_tilt = clamp_f32(v[7], -3.5, 1.5) }
+    if n > 8 { slot.m.m_noise_exc = clamp_f32(v[8], 0.0, 1.0) }
+    if n > 9 { slot.m.m_dur_sync = clamp_f32(v[9], 0.0, 1.0) }
+    if n > 10 { slot.m.m_size_oct = clamp_f32(v[10], -6.5, 2.0) }
+    if n > 11 { slot.m.m_size_dec = clamp_f32(v[11], -2.0, 5.5) }
+    if n > 12 { slot.m.m_vel_bright = clamp_f32(v[12], -2.0, 2.5) }
+    if n > 13 { slot.m.m_body_send = clamp_f32(v[13], 0.0, 0.85) }
+    if n > 14 { slot.e.o_gain = clamp_f32(v[14], 0.0, 2.0) }
+    if n > 15 { slot.e.o_f0_l2 = clamp_f32(v[15], 4.5, 12.8) }
+    if n > 16 { slot.e.o_f1_l2 = clamp_f32(v[16], 4.3, 12.8) }
+    if n > 17 { slot.e.o_sw_l2 = clamp_f32(v[17], 0.0, 10.8) }
+    if n > 18 { slot.e.o_t60_l2 = clamp_f32(v[18], 0.5, 12.5) }
+    if n > 19 { slot.e.o_drive = clamp_f32(v[19], 0.0, 4.0) }
+    if n > 20 { slot.e.na_gain = clamp_f32(v[20], 0.0, 2.5) }
+    if n > 21 { slot.e.na_fc_l2 = clamp_f32(v[21], 6.5, 14.0) }
+    if n > 22 { slot.e.na_q = clamp_f32(v[22], 0.5, 6.0) }
+    if n > 23 { slot.e.na_dec_l2 = clamp_f32(v[23], -0.5, 9.5) }
+    if n > 24 { slot.e.nb_gain = clamp_f32(v[24], 0.0, 2.5) }
+    if n > 25 { slot.e.nb_fc_l2 = clamp_f32(v[25], 5.5, 14.2) }
+    if n > 26 { slot.e.nb_q = clamp_f32(v[26], 0.5, 5.0) }
+    if n > 27 { slot.e.nb_dec_l2 = clamp_f32(v[27], 0.5, 14.2) }
+    if n > 28 { slot.s.n_pink = clamp_f32(v[28], 0.0, 1.0) }
+    if n > 29 { slot.s.eq_hp_l2 = clamp_f32(v[29], 4.0, 12.5) }
+    if n > 30 { slot.s.eq_lp_l2 = clamp_f32(v[30], 6.5, 14.25) }
+    if n > 31 { slot.s.eq_tilt_db = clamp_f32(v[31], -18.0, 18.0) }
+    if n > 32 { slot.s.s_amp2 = clamp_f32(v[32], 0.0, 3.0) }
+    if n > 33 { slot.s.s_gap = clamp_f32(v[33], 0.02, 4.0) }
+    if n > 34 { slot.s.s_pitch2 = clamp_f32(v[34], 0.25, 4.0) }
+    if n > 35 { slot.s.o_atk_ms = clamp_f32(v[35], 0.05, 15.0) }
+}
+
+priv fn tc_mk(a: [f32; 36]) -> TcSlot {
+    let sl = TcSlot { m: TcModalConfig {}, e: TcExcConfig {}, s: TcShapeConfig {} }
+    tc_slot_set(mut sl, a)
+    sl
+}
+
+/// Builds the 24 baked physical preset slots tuned across clicks, latches, impacts, and ratchets.
+priv fn tc_default_slots() -> Vec<TcSlot> {
+    let out: Vec<TcSlot> = Vec.with_capacity(TC_NUM_SLOTS)
+    // 0: ui_click (button / tap / hover)
+    out.push(tc_mk([
+        1.898, 10.1111, 0.3675, 1.4404, 1.4559, 1.1735, -1.4196, -2.165, 0.0012, 0.8391, 1.9216, 3.1474, 2.4233, 0.0142,
+        0.0001, 9.7895, 6.7901, 10.2139, 3.0548, 2.404, 0.5973, 13.7729, 0.6202, 1.015, 0.3881, 11.4571, 0.533, 0.648,
+        0.8427, 7.7758, 9.7773, 13.5946, 0.357, 0.03, 1.8127, 3.1888,
+    ]))
+    // 1: mech_switch_latch (2-stage snap-action switch/latch)
+    out.push(tc_mk([
+        1.3531, 9.2437, 1.7702, 1.2804, 0.5901, 5.014, 0.976, -0.4081, 0.0062, 0.9696, -1.0246, 1.4994, 0.6388, 0.0066,
+        0.1164, 6.587, 8.4997, 5.8917, 1.8757, 0.388, 0.6365, 9.6377, 1.6222, -0.4644, 1.2363, 14.1865, 0.5624, 4.1197,
+        0.3857, 7.4857, 11.5087, -11.1828, 1.6528, 2.5688, 2.8603, 1.8648,
+    ]))
+    // 2: pop (in / out - Helmholtz cavity sweep)
+    out.push(tc_mk([
+        0.5217, 9.4336, 1.1853, 1.1262, 0.6901, 6.0427, -0.3654, -1.0256, 0.2439, 0.8306, -2.7879, 2.768, 1.5048, 0.1312,
+        0.9373, 9.3208, 9.651, 5.7075, 6.6817, 0.2687, 0.0123, 12.1544, 0.5851, 4.1541, 1.0879, 12.2652, 1.2803, 4.8511,
+        0.37, 7.6408, 14.0641, -10.515, 0.0001, 1.5007, 1.1708, 0.1318,
+    ]))
+    // 3: foley_slide (granular friction slide)
+    out.push(tc_mk([
+        1.6818, 10.4922, 0.5142, 0.7975, 0.9187, 7.7287, -1.9043, 1.1713, 0.0353, 0.9414, -0.6866, 1.2305, 1.4943, 0.0394,
+        0.397, 11.1526, 5.1952, 7.0393, 5.5639, 1.3544, 0.0155, 9.8473, 0.5377, 6.7111, 0.6144, 11.3305, 0.8701, 11.649,
+        0.0067, 8.5266, 13.7904, 8.6418, 0.0457, 0.8789, 1.1746, 3.2594,
+    ]))
+    // 4: impact (light / medium / heavy / deep)
+    out.push(tc_mk([
+        0.0937, 10.1328, 1.2017, 0.9432, 0.5548, 5.8118, -0.2362, -0.0513, 0.0007, 0.9988, -1.4249, -1.9784, 0.8661, 0.7841,
+        0.7903, 5.7802, 4.3962, 7.3739, 8.1335, 2.2695, 2.4117, 9.4466, 0.627, 5.286, 0.0599, 6.7259, 2.9405, 8.6841,
+        0.0879, 4.4832, 14.1211, -13.1228, 1.1239, 0.0542, 3.6249, 1.678,
+    ]))
+    // 5: boom_bass (boom-hit / boom-drop / sub-drop / 808)
+    out.push(tc_mk([
+        1.2924, 7.8934, 0.9617, 1.2889, 0.8301, 7.6784, -1.8883, -2.0522, 0.0592, 0.7694, -1.1029, 0.8267, 0.3697, 0.5537,
+        1.2237, 5.7748, 6.6996, 6.4915, 12.3899, 0.4506, 0.2455, 7.8618, 1.2471, 7.1978, 1.0371, 8.108, 0.5807, 7.0243,
+        0.7998, 4.3955, 13.0933, -11.795, 0.8865, 2.0813, 1.0691, 5.3051,
+    ]))
+    // 6: riser_faller (duration-synced sweeping noise)
+    out.push(tc_mk([
+        0.0148, 10.5499, 0.437, 1.7343, 1.8459, 4.3179, -1.2504, -0.5984, 0.3556, 0.4402, -3.5729, -1.4229, 1.7799, 0.3389,
+        0.0548, 4.6088, 10.2477, 7.9924, 4.7455, 0.9873, 0.7544, 9.7956, 1.0089, 7.0542, 0.5804, 8.6038, 0.6552, 12.2221,
+        0.1519, 6.9879, 13.5555, 0.2893, 1.7811, 1.9817, 3.3423, 5.9984,
+    ]))
+    // 7: kenney_wood (orthotropic wood impact)
+    out.push(tc_mk([
+        1.3219, 8.2482, 0.3575, 0.5589, 0.5738, 6.525, -0.4631, -2.6314, 0.1087, 0.2778, -2.5409, 2.391, -0.9642, 0.2126,
+        0.1363, 6.175, 5.3284, 5.281, 1.6017, 1.5816, 0.2918, 6.7266, 2.4444, 0.3753, 0.0325, 6.1644, 2.3946, 11.1671,
+        0.8144, 4.6767, 14.2404, -15.6918, 0.0367, 1.6562, 1.371, 0.4484,
+    ]))
+    // 8: kenney_glass (high-Q inharmonic glass shell)
+    out.push(tc_mk([
+        1.6816, 9.8983, 0.3506, 1.1419, 0.855, 8.5594, -2.9064, -0.4912, 0.3984, 0.7231, -2.0202, 4.3354, 1.7093, 0.1619,
+        0.9892, 9.3413, 4.3386, 0.4732, 3.7788, 1.3272, 0.784, 9.0211, 0.719, 0.0423, 0.6323, 5.5149, 2.6991, 14.1401,
+        0.5149, 5.472, 12.0137, -1.8752, 0.1014, 0.0291, 0.6744, 0.2456,
+    ]))
+    // 9: kenney_metal (stiff inharmonic metal plate/bar)
+    out.push(tc_mk([
+        1.8685, 9.7509, 1.2846, 1.3207, 0.5542, 3.3276, -0.7155, -0.6315, 0.1222, 0.7166, 0.2924, 3.5872, 0.319, 0.5137,
+        0.0019, 8.2277, 9.3239, 10.6813, 5.4934, 0.2393, 0.2167, 11.1373, 0.9526, 2.7712, 0.594, 5.9683, 0.7564, 10.8851,
+        0.8812, 4.1008, 10.0273, 17.0478, 0.2044, 0.1863, 1.9757, 1.2802,
+    ]))
+    // 10: kenney_soft (warm damped soft impact / thud)
+    out.push(tc_mk([
+        1.5402, 6.804, 1.8277, 1.1026, 0.5812, 4.6108, -0.6165, -3.1756, 0.0461, 0.7674, -1.5463, 1.9593, 0.8965, 0.2093,
+        0.046, 6.6637, 6.286, 5.8338, 12.4992, 0.0312, 0.0305, 7.281, 1.2652, 0.1613, 0.7262, 5.5503, 0.5006, 0.768,
+        0.6948, 4.0674, 12.4411, -15.511, 0.0296, 3.3417, 1.2864, 1.6064,
+    ]))
+    // 11: bgrep_tactile (thock / tick_mech / tab_switch / flip_punch)
+    out.push(tc_mk([
+        0.219, 13.2165, 2.0151, 1.2389, 1.5352, 0.0635, -1.2514, -1.5126, 0.004, 0.3373, 1.9706, 0.2417, 2.4954, 0.7975,
+        0.0498, 10.8927, 6.6478, 1.3609, 12.4255, 3.3035, 2.4286, 11.7632, 0.6986, 2.2294, 0.1251, 8.718, 1.1615, 1.2151,
+        0.1833, 4.0013, 14.1836, 14.3645, 0.4814, 2.1095, 1.7147, 2.4271,
+    ]))
+    // 12: ui_mouse (down-click + up-click)
+    out.push(tc_mk([
+        0.3444, 8.0804, 1.3685, 1.6759, 0.6724, 0.009, -1.7573, 0.3999, 0.4303, 0.2935, -0.7884, -1.0664, 2.3773, 0.1814,
+        0.0259, 8.4956, 12.4391, 4.3052, 0.5141, 2.7956, 0.8422, 10.5704, 2.1278, 4.4535, 0.031, 13.1715, 1.2567, 1.1065,
+        0.5042, 7.9502, 14.2495, -12.3957, 0.0024, 2.1136, 1.6133, 0.681,
+    ]))
+    // 13: ui_toggle (toggle on/off, latch, rocker)
+    out.push(tc_mk([
+        0.0003, 13.4337, 0.5399, 1.4782, 1.3689, 1.1499, -0.4632, 0.4707, 0.0174, 0.6339, 0.3102, -1.3274, 2.4508, 0.2648,
+        1.2728, 10.2879, 7.0192, 6.929, 3.0095, 1.9987, 1.1934, 6.5, 1.3079, 1.0724, 1.1068, 11.125, 2.3061, 4.6468,
+        0.1874, 7.5136, 10.4837, 8.7369, 2.8678, 0.1192, 1.2243, 0.1669,
+    ]))
+    // 14: ui_snap (snap / clap)
+    out.push(tc_mk([
+        0.3272, 12.8374, 1.7598, 1.7113, 0.5711, 1.356, 1.1123, 0.3519, 0.8004, 0.4646, -2.0601, 0.6866, 1.7984, 0.3078,
+        0.0041, 8.936, 12.653, 2.3311, 12.4739, 1.9779, 0.5933, 11.0257, 1.3132, 8.1076, 1.3739, 13.124, 1.6215, 1.3537,
+        0.0001, 7.8428, 14.0261, -15.8944, 0.1905, 0.2897, 2.4404, 1.7589,
+    ]))
+    // 15: ui_clip (resonant metallic/plastic clip)
+    out.push(tc_mk([
+        1.2986, 11.0667, 0.9842, 1.679, 0.5521, 1.4749, -1.138, -1.2122, 0.1143, 0.9716, 0.6457, -0.2862, 0.9086, 0.3052,
+        0.0601, 8.4763, 11.5127, 4.7386, 0.7479, 1.6385, 0.4484, 12.7008, 1.2582, 5.277, 0.0027, 8.3786, 2.897, 4.5083,
+        0.0434, 6.9088, 13.0207, -17.9186, 0.0336, 0.3524, 3.9976, 1.0087,
+    ]))
+    // 16: mech_lock (metallic pre-click + deadbolt thud)
+    out.push(tc_mk([
+        1.4116, 11.3017, 0.7667, 1.7308, 1.8337, 1.3031, -2.7594, -2.2168, 0.3656, 0.9011, -1.6926, -1.4956, 1.7417, 0.0038,
+        0.0207, 11.8585, 10.2847, 10.0293, 0.7843, 3.9601, 1.4685, 8.0693, 1.214, 4.0965, 0.045, 11.6765, 0.5009, 2.9453,
+        0.8326, 5.4208, 13.7134, 0.8637, 2.9854, 1.8636, 0.2776, 0.9167,
+    ]))
+    // 17: mech_ratchet (multi-tick ratchet train)
+    out.push(tc_mk([
+        0.4136, 8.9741, 0.391, 0.7695, 0.7167, 5.1711, -0.8718, 0.685, 0.3318, 0.0271, -3.8416, -0.4106, 0.4392, 0.8484,
+        0.419, 10.3901, 12.7993, 6.2142, 4.4948, 1.3855, 0.1125, 9.4848, 2.7337, 5.6516, 0.5676, 8.9045, 0.8754, 1.8605,
+        0.166, 5.7344, 12.522, -7.8356, 0.1516, 0.0216, 2.5144, 4.4954,
+    ]))
+    // 18: mech_shutter (2-curtain focal-plane camera shutter)
+    out.push(tc_mk([
+        0.9846, 11.4441, 1.2165, 1.3809, 0.6695, 9.8698, -1.7665, -1.1986, 0.6775, 0.0172, 1.9993, -1.9887, 2.4638, 0.0192,
+        0.6696, 7.2003, 5.0464, 7.464, 0.5167, 1.3195, 1.1884, 11.065, 5.1022, 9.4577, 0.4607, 14.1161, 0.5058, 9.1583,
+        0.0002, 8.3456, 14.2497, -16.5097, 0.119, 0.02, 2.3159, 6.559,
+    ]))
+    // 19: mech_slider (friction slide + end-stop click)
+    out.push(tc_mk([
+        0.4541, 13.2709, 0.41, 1.1167, 0.8925, 1.964, -1.5748, -1.6551, 0.1721, 0.2142, -0.6291, -1.6577, 0.6395, 0.2749,
+        1.0587, 5.0498, 12.7493, 6.3035, 3.0201, 2.6295, 1.8871, 10.5703, 1.432, 8.7761, 0.5363, 14.0777, 0.5432, 11.4871,
+        0.0509, 8.1052, 12.892, 6.6855, 0.2777, 0.212, 2.5887, 7.7981,
+    ]))
+    // 20: pop_bubble (organic Helmholtz bubble up-sweep)
+    out.push(tc_mk([
+        0.774, 13.431, 1.1596, 0.6656, 0.7736, 3.6604, 1.0106, -0.1845, 0.1683, 0.8965, -2.7943, 1.8006, -0.1108, 0.2283,
+        1.7078, 9.3385, 10.2797, 5.0451, 7.2844, 0.0028, 0.0489, 9.4488, 1.9875, 4.459, 0.3433, 6.5346, 0.7759, 2.3006,
+        0.2824, 7.2509, 11.9458, -15.295, 0.3248, 1.6499, 1.4229, 3.0727,
+    ]))
+    // 21: foley_touch (card / paper / plastic / fabric touch)
+    out.push(tc_mk([
+        1.6352, 10.1817, 2.1399, 0.7845, 1.5757, 0.8504, -1.1312, -0.2526, 0.1479, 0.7735, 1.3404, -0.9311, 0.2952, 0.093,
+        0.0139, 10.7314, 4.745, 8.6207, 7.986, 3.216, 2.3393, 13.8137, 3.5005, -0.1301, 2.3406, 12.3387, 0.9695, 4.2855,
+        0.1537, 7.8434, 13.8664, -7.8803, 0.4084, 0.8473, 2.1273, 1.5594,
+    ]))
+    // 22: bass_rumble (sustained low-passed sub rumble)
+    out.push(tc_mk([
+        0.0692, 5.7605, 2.3986, 0.9155, 1.305, 9.3096, -0.2015, -1.2929, 0.8014, 0.9498, -2.9958, -1.8325, -0.1188, 0.004,
+        0.1646, 6.1712, 4.7921, 7.9722, 12.0999, 0.3367, 0.0108, 6.501, 1.0523, 9.493, 2.2549, 6.8896, 3.8431, 3.6395,
+        0.6013, 4.0598, 14.067, -17.0473, 0.4113, 0.9802, 1.6849, 6.1397,
+    ]))
+    // 23: detent (watch / dial / scroll-wheel precision micro-tick)
+    out.push(tc_mk([
+        0.60, 10.9, 1.05, 1.0, 1.0, 2.5, -0.8, -1.0, 0.30, 0.15, -0.9, 0.3, 0.9, 0.01,
+        0.45, 10.8, 9.6, 1.2, 2.3, 0.15, 0.75, 12.6, 1.1, 1.0, 0.18, 12.8, 0.7, 2.0,
+        0.18, 7.4, 14.0, 1.5, 0.22, 0.14, 1.22, 0.08,
+    ]))
+    out
+}
+
+/// Scheduled micro-strike inside a voice (16 bytes, `<= 64` byte `Copy` budget).
+@derive(Copy, Eq, Show)
+priv struct TcStrike {
+    pub frame: u32 = 0
+    pub amp: f32 = 0.0
+    pub pitch_mul: f32 = 1.0
+    pub bright_mul: f32 = 1.0
+}
+
+/// Schedules micro-strikes for `Strike`, `Multi`, `Ratchet`, and `Slide`; returns strike count.
+priv fn tc_plan_strikes(
+    arch: TcArch, slot: u64, s: TcShapeConfig, cue: SfxCue, dur_s: f32, rng: u64,
+    mut strikes: [TcStrike; 10],
+) -> u8 {
+    let df = std.num.max(64u64, (dur_s.to_f64() * SR_F64).to_u64())
+    let pp = clamp_f32(cue.peak_pos, 0.02, 0.96)
+    match arch {
+        .Strike => {
+            strikes[0] = TcStrike { frame: 0, amp: 1.0, pitch_mul: 1.0, bright_mul: 1.0 }
+            if s.s_amp2 > 0.04 {
+                let gap_f = clamp_f32(s.s_gap * 0.25, 0.008, 0.35) * df.to_f32()
+                let gf = std.num.clamp(gap_f.to_u64(), 12u64, 4800u64).to_u32()
+                strikes[1] = TcStrike { frame: gf, amp: clamp_f32(s.s_amp2, 0.0, 1.5), pitch_mul: s.s_pitch2, bright_mul: 0.92 }
+                return 2
+            }
+            1
+        }
+        .Multi => {
+            let a2 = clamp_f32(s.s_amp2, 0.1, 2.8)
+            let p2 = clamp_f32(s.s_pitch2, 0.35, 2.8)
+            if slot == 18 {
+                // 2-curtain focal-plane camera shutter: opening snap + exposure gap + closing snap.
+                let gap_s = if cue.dur_s > 0.01 { clamp_f32(dur_s * clamp_f32(s.s_gap, 0.20, 0.78), 0.018, 0.32) } else { 0.042 }
+                let gf = std.num.max(240u64, (gap_s.to_f64() * SR_F64).to_u64()).to_u32()
+                strikes[0] = TcStrike { frame: 0, amp: 1.0, pitch_mul: 1.0, bright_mul: 1.08 }
+                strikes[1] = TcStrike { frame: gf, amp: a2, pitch_mul: p2, bright_mul: 0.92 }
+                2
+            } else if slot == 16 {
+                // Lock/deadbolt: metallic pre-click + mid tumbler tick + solid thud at peak_pos.
+                let frac = if pp > 0.25 { pp } else { clamp_f32(s.s_gap, 0.25, 0.80) }
+                let f_main = std.num.max(120u64, (df.to_f32() * frac).to_u64()).to_u32()
+                let inv = 1.0 / std.num.max(a2, 1.0)
+                strikes[0] = TcStrike { frame: 0, amp: 0.48 * inv, pitch_mul: 1.35, bright_mul: 1.25 }
+                strikes[1] = TcStrike { frame: f_main / 3, amp: 0.30 * inv, pitch_mul: 1.15, bright_mul: 1.1 }
+                strikes[2] = TcStrike { frame: f_main, amp: a2 * inv, pitch_mul: p2, bright_mul: 0.85 }
+                3
+            } else if slot == 12 {
+                // Mouse: crisp down-click + slightly softer/higher up-click.
+                let gf = std.num.max(96u64, (df.to_f32() * clamp_f32(s.s_gap, 0.35, 0.90)).to_u64()).to_u32()
+                strikes[0] = TcStrike { frame: 0, amp: 1.0, pitch_mul: 1.0, bright_mul: 1.0 }
+                strikes[1] = TcStrike { frame: gf, amp: clamp_f32(a2, 0.15, 1.6), pitch_mul: p2, bright_mul: 1.08 }
+                2
+            } else if slot == 11 {
+                if cue.sub_id == 2 && pp > 0.3 {
+                    let gf = std.num.max(96u64, (df.to_f32() * pp).to_u64()).to_u32()
+                    strikes[0] = TcStrike { frame: 0, amp: 0.35, pitch_mul: 1.1, bright_mul: 1.0 }
+                    strikes[1] = TcStrike { frame: gf, amp: 1.0, pitch_mul: p2, bright_mul: 1.15 }
+                    2
+                } else if cue.sub_id == 5 {
+                    let gf = std.num.max(96u64, (df.to_f32() * clamp_f32(pp, 0.08, 0.35)).to_u64()).to_u32()
+                    strikes[0] = TcStrike { frame: 0, amp: 0.45, pitch_mul: 1.3, bright_mul: 1.2 }
+                    strikes[1] = TcStrike { frame: gf, amp: 1.0, pitch_mul: 0.72, bright_mul: 0.85 }
+                    2
+                } else {
+                    strikes[0] = TcStrike { frame: 0, amp: 1.0, pitch_mul: 1.0, bright_mul: 1.0 }
+                    if s.s_amp2 > 0.08 {
+                        let gf = std.num.max(48u64, (df.to_f32() * clamp_f32(s.s_gap, 0.08, 0.65)).to_u64()).to_u32()
+                        strikes[1] = TcStrike { frame: gf, amp: clamp_f32(a2 * 0.65, 0.05, 1.2), pitch_mul: p2, bright_mul: 0.9 }
+                        return 2
+                    }
+                    1
+                }
+            } else {
+                // Toggle / rocker / latch / switch: 2-stage snap-action with main stop at peak_pos.
+                let frac = if pp > 0.14 && pp < 0.85 { pp } else { clamp_f32(s.s_gap, 0.18, 0.75) }
+                let gf = std.num.max(48u64, (df.to_f32() * frac).to_u64()).to_u32()
+                let inv = 1.0 / std.num.max(a2, 1.0)
+                let rel_p = if cue.is_release { 0.84 } else { 1.0 }
+                let rel_b = if cue.is_release { 0.80 } else { 1.06 }
+                strikes[0] = TcStrike { frame: 0, amp: 0.65 * inv, pitch_mul: 0.95 * rel_p, bright_mul: 0.92 * rel_b }
+                strikes[1] = TcStrike { frame: gf, amp: a2 * inv, pitch_mul: p2 * rel_p, bright_mul: rel_b }
+                2
+            }
+        }
+        .Ratchet => {
+            let cnt = std.num.clamp(clamp_f32(4.0 + s.s_gap * 4.5, 4.0, 10.0).to_u64(), 4u64, 10u64)
+            let span = df.to_f32() * 0.90
+            let r = rng ^ 0x4422_8811
+            for i in 0..cnt {
+                let u = if cnt > 1 { i.to_f32() / (cnt - 1).to_f32() } else { 0.0 }
+                let env = lerp_f32(1.0, clamp_f32(s.s_amp2, 0.35, 1.3), u)
+                let ja = 1.0 + rng_bipolar(mut r) * 0.14
+                let jp = 1.0 + rng_bipolar(mut r) * 0.06
+                strikes[i] = TcStrike { frame: (u * span).to_u64().to_u32(), amp: env * ja, pitch_mul: jp, bright_mul: 0.95 + 0.1 * u }
+            }
+            cnt.to_u8()
+        }
+        .Slide => {
+            if slot == 19 {
+                let f_stop = std.num.max(64u64, (df.to_f32() * clamp_f32(pp, 0.25, 0.96)).to_u64()).to_u32()
+                strikes[0] = TcStrike { frame: f_stop, amp: 1.0, pitch_mul: 1.0, bright_mul: 1.1 }
+                1
+            } else if slot == 22 {
+                strikes[0] = TcStrike { frame: 0, amp: 1.0, pitch_mul: 1.0, bright_mul: 1.0 }
+                1
+            } else { 0 }
+        }
+        .Sweep => 0
+    }
+}

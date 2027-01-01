@@ -1,0 +1,78 @@
+/// Studio tape from blood-sound. See bloodsound/NOTICE.
+namespace fx
+
+priv struct StudioTape {
+    machine: bloodsound.TapeMachine
+    rate: f64
+    head: u64
+    dry: [(f32, f32); 8]
+    at: u64 = 0
+    quiet: u64 = 0
+    awake: bool = false
+    settings: [Glide; 11] = [Glide {}; 11]
+    update: bool = true
+}
+
+priv fn new_tape(rate: f64) -> StudioTape {
+    let machine = bloodsound.TapeMachine.new(bloodsound.TapeSpec { fixed_transport: true })
+    let hz = bloodsound.SampleRate.from_hz(rate.to_u32()) ?? bloodsound.SampleRate.studio()
+    machine.prepare(bloodsound.StreamSpec { rate: hz, seed: 64 })
+    StudioTape { machine: move machine, dry: [(0.0, 0.0); 8], rate, head: catalog.tape_head_frames(rate) }
+}
+
+priv fn tape_reset(mut t: StudioTape) {
+    t.machine.reset(64)
+    t.dry = [(0.0, 0.0); 8]
+    t.at = 0
+    t.quiet = 0
+    t.awake = false
+    for g in mut t.settings { glide_to(mut g, g.target, 0) }
+    t.update = true
+}
+
+priv fn tape_set(mut t: StudioTape, i: u64, value: f64, snap: bool) {
+    // Expensive coefficients move every 16 frames. Mix and gain move every frame.
+    let n = if snap || i == 0 { 0u64 } else { frames_in(GLIDE_S, t.rate) / (if i < 9 { 16 } else { 1 }) }
+    glide_to(mut t.settings[i], if i == 10 { db_to_gain(value) } else { value }, n)
+    if i < 9 { t.update = true }
+}
+
+priv fn tape_update(mut t: StudioTape) {
+    let a: [f32; 9] = [0.0; 9]
+    t.update = false
+    for i in 0..9u64 {
+        a[i] = glide_next(mut t.settings[i]).to_f32()
+        if t.settings[i].left > 0 { t.update = true }
+    }
+    t.machine.set_spec(bloodsound.TapeSpec {
+        fixed_transport: true
+        ips: match a[0].to_u32() { 0 => 7.5, 1 => 15.0, _ => 30.0 }
+        drive: a[1] * 0.01, saturation: a[2] * 0.01, bias: a[3] * 0.01, head_bump_db: a[4]
+        crosstalk_db: a[5], wow_pct: a[6], flutter_pct: a[7], noise_db: a[8]
+    })
+}
+
+priv fn tape_process(mut t: StudioTape, mut left: [f32], mut right: [f32]) {
+    let stop = frames_in(0.5, t.rate)
+    for i in 0..left.len() {
+        let l = within(finite(left[i]), 32.0)
+        let r = within(finite(right[i]), 32.0)
+        if l.abs() > 1.0e-7 || r.abs() > 1.0e-7 { t.quiet = 0; t.awake = true }
+        else if t.awake {
+            t.quiet += 1
+            if t.quiet >= stop { tape_reset(mut t) }
+        }
+        if !t.awake { left[i] = 0.0; right[i] = 0.0; continue }
+        if t.update && t.at % 16 == 0 { tape_update(mut t) }
+        let mix = (glide_next(mut t.settings[9]) * 0.01).to_f32()
+        let gain = glide_next(mut t.settings[10]).to_f32()
+        let (dl, dr) = t.dry[(t.at + 8 - t.head) % 8]
+        t.dry[t.at % 8] = (l, r)
+        t.at += 1
+        // Hold hiss through zero crossings and short gaps, then fade over 100 ms.
+        let hiss = std.f32.clamp(2.0 - 10.0 * t.quiet.to_f32() / t.rate.to_f32(), 0.0, 1.0)
+        let (a, b) = t.machine.blend(l, r, dl, dr, mix, hiss)
+        left[i] = a * gain
+        right[i] = b * gain
+    }
+}

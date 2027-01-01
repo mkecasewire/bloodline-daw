@@ -1,0 +1,719 @@
+/// Pure physical-modeled cylinder music box (`MusicBoxSpec`, `MusicBox`): a 24-voice tempered-steel
+/// cantilever comb with bass lead-weighting, two-stage brass cylinder-pin contact (pre-pluck
+/// damper buzz on re-plucked ringing tines plus crisp pin-release snap), a shared 10-mode
+/// walnut/spruce resonant box with lid openness, comb-base sympathetic shimmer, deterministic
+/// per-tine vintage tuning drift, and a faint optional clockwork air-governor whisper.
+namespace bloodsound
+
+priv const MBX_VOICES: u64 = 24
+priv const MBX_QUADS: u64 = 2
+priv const MBX_BOX_MODES: u64 = 10
+priv const MBX_SYMP_MODES: u64 = 4
+priv const MBX_PARAMS: u64 = 9
+priv const MBX_TINE_SALT: u64 = 0x6D62_785F_7469_6E65u64
+priv const MBX_DENORM: f32 = 1.0e-18
+
+/// Shared walnut/spruce box resonances: (Hz, Q, gain, pan in [-1, 1], polarity).
+priv const MBX_BOX_HZ: [f32; 10] = [285.0, 390.0, 520.0, 710.0, 940.0, 1280.0, 1780.0, 2480.0, 3450.0, 4950.0]
+priv const MBX_BOX_Q: [f32; 10] = [5.5, 6.5, 7.5, 8.0, 9.0, 8.5, 7.5, 7.0, 6.0, 5.0]
+priv const MBX_BOX_G: [f32; 10] = [0.24, 0.38, 0.52, 0.50, 0.56, 0.48, 0.42, 0.34, 0.26, 0.18]
+priv const MBX_BOX_PAN: [f32; 10] = [-0.14, 0.16, -0.22, 0.20, -0.18, 0.24, -0.26, 0.18, -0.20, 0.22]
+priv const MBX_BOX_POL: [f32; 10] = [1.0, -1.0, 1.0, 1.0, -1.0, 1.0, -1.0, 1.0, -1.0, 1.0]
+
+/// Shared steel comb-base & brass bedplate sympathetic shimmer modes.
+priv const MBX_SYMP_HZ: [f32; 4] = [1046.5, 1568.0, 2349.3, 3136.0]
+priv const MBX_SYMP_Q: [f32; 4] = [42.0, 48.0, 52.0, 46.0]
+
+/// Declarative recipe of a [[MusicBox]].
+@derive(Copy, Eq, Show)
+pub struct MusicBoxSpec {
+    /// Wooden lid openness: 0 is shut (warm, muffled, hollow), 1 is wide open (bright, crystalline).
+    pub lid: f32 = 0.88
+    /// Blend of the shared 10-mode walnut/spruce resonant box.
+    pub box_mix: f32 = 0.44
+    /// Level of the brass cylinder-pin release snap and pre-pluck damper buzz.
+    pub pin_click: f32 = 0.78
+    /// Tine decay-time multiplier.
+    pub ring: f32 = 1.04
+    /// Deterministic per-tine vintage tuning drift scale (0 = exact, 1 = ~+/-3.8 cents).
+    pub detune: f32 = 0.80
+    /// Comb-base sympathetic shimmer and adjacent-tine coupling.
+    pub shimmer: f32 = 0.55
+    /// Faint clockwork air-governor flutter and gear whisper while playing.
+    pub clockwork: f32 = 0.36
+    /// Upper-partial brightness tilt in [-1, 1].
+    pub brightness: f32 = 0.38
+    /// Output gain in dB.
+    pub gain_db: f32 = 4.2
+    /// Skip the baked intimate room reverb (for external staging or dry evaluation).
+    pub dry: bool = false
+}
+
+priv struct MbxVoice {
+    live: bool = false, key: u8 = 0u8, ch: u8 = 0u8, age: u64 = 0
+    /// Samples remaining in pre-pluck pin-contact before the tine snaps free.
+    delay_rem: u32 = 0u32
+    /// Smooth attack ramp (0 -> 1) over ~0.35 ms to avoid single-sample clicks.
+    atk: f32 = 1.0, atk_step: f32 = 1.0
+    /// Re-pluck damping multiplier (1.0 normally, <1.0 when a pin catches this ringing tine).
+    damp_mul: f32 = 1.0, damp_gain: f32 = 1.0
+    /// Pre-pluck damper-buzz envelope and phase (when re-plucking a ringing tine).
+    buzz_env: f32 = 0.0, buzz_dec: f32 = 0.99, buzz_ph: f32 = 0.0, buzz_inc: f32 = 0.0
+    /// Pin-release snap (brass-on-steel tick) and bedplate knock envelopes.
+    snap_env: f32 = 0.0, snap_dec: f32 = 0.95, snap_atk: f32 = 0.0, snap_atk_step: f32 = 0.2
+    knock_env: f32 = 0.0, knock_dec: f32 = 0.98
+    /// Pending snap/knock levels fired once `delay_rem` reaches 0.
+    pend_snap: f32 = 0.0, pend_knock: f32 = 0.0
+    /// Equal-power stereo gains along the comb row.
+    gl: f32 = 0.707, gr: f32 = 0.707
+    /// Approximate live fundamental amplitude for stealing and re-pluck buzz scaling.
+    energy: f32 = 0.0
+    /// 8 damped-sine cantilever modes packed as 2 SIMD quads (`cr/ci` already include decay `r`).
+    zr: [simd<f32, 4>; 2] = [std.simd.f32x4.splat(0.0); 2]
+    zi: [simd<f32, 4>; 2] = [std.simd.f32x4.splat(0.0); 2]
+    cr: [simd<f32, 4>; 2] = [std.simd.f32x4.splat(0.0); 2]
+    ci: [simd<f32, 4>; 2] = [std.simd.f32x4.splat(0.0); 2]
+    /// Per-voice expression state (reset on pluck; updated once per quantum for block-split identity).
+    bend_st: f32 = 0.0, bend_to: f32 = 0.0, bend_step: f32 = 0.0
+    damp: f32 = 0.0, bright: f32 = 0.0
+    last_bend: f32 = 0.0, last_damp: f32 = 0.0, last_bright: f32 = 0.0
+    w0: simd<f32, 4> = std.simd.f32x4.splat(1.0), w1: simd<f32, 4> = std.simd.f32x4.splat(1.0)
+    /// Last rendered mono tine sample for click-free voice stealing.
+    last_y: f32 = 0.0
+    /// Base frequencies and T60s (stored for pitch-bend and finger-damp updates).
+    hz: [f32; 8] = [0.0; 8], t60: [f32; 8] = [0.1; 8]
+}
+
+/// Rate-aware, zero-allocation physical-modeled music box (`Playable`).
+pub struct MusicBox {
+    priv spec: MusicBoxSpec
+    priv init_spec: MusicBoxSpec
+    priv rate: SampleRate = SampleRate.studio()
+    priv pitch: f64 = 1.0
+    priv steal_l: f32 = 0.0, priv steal_r: f32 = 0.0, priv steal_c: f32 = 0.0, priv steal_dec: f32 = 0.95
+    priv seed: u64 = 1, priv seq: u64 = 0
+    priv voices: Vec<MbxVoice> = []
+    /// Shared wooden box and comb-base sympathetic resonators.
+    priv box_bp: [RateBiquad; 10] = [RateBiquad.identity(); 10]
+    priv symp_bp: [RateBiquad; 4] = [RateBiquad.identity(); 4]
+    priv symp_slot: u64 = 0
+    /// Pin-contact shaping filters (shared across simultaneous plucks).
+    priv snap_bp1: RateBiquad = RateBiquad.identity(), priv snap_bp2: RateBiquad = RateBiquad.identity()
+    priv knock_bp: RateBiquad = RateBiquad.identity(), priv buzz_bp: RateBiquad = RateBiquad.identity()
+    /// Lid openness lowpass and cavity warmth shelf (stereo).
+    priv lid_lp_l: RateBiquad = RateBiquad.identity(), priv lid_lp_r: RateBiquad = RateBiquad.identity()
+    priv lid_lo_l: RateBiquad = RateBiquad.identity(), priv lid_lo_r: RateBiquad = RateBiquad.identity()
+    priv dc_l: RateDc = RateDc.new(), priv dc_r: RateDc = RateDc.new()
+    /// Clockwork air-governor whisper.
+    priv clk_bp1: RateBiquad = RateBiquad.identity(), priv clk_bp2: RateBiquad = RateBiquad.identity()
+    priv clk_env: f32 = 0.0, priv clk_ph: f64 = 0.0, priv clk_tick_env: f32 = 0.0
+    priv clk_tick_dec: f32 = 0.96, priv clk_atk_a: f32 = 0.001, priv clk_rel_a: f32 = 0.0001
+    /// Intimate room chain (empty when `dry == true`).
+    priv room: Chain = Chain.empty()
+    /// Automatable parameter table.
+    priv table: ParamTable = ParamTable.new()
+    priv last_phys: [f32; 9] = [0.0; 9]
+    priv touched: bool = false, priv pending_sync: bool = false
+}
+
+priv fn mbx_param_descs_for(s: MusicBoxSpec) -> Vec<ParamDesc> {
+    [
+        ParamDesc { key: "music_box.lid", label: "Lid Openness", lo: 0.0, hi: 1.0, nominal: s.lid, role: .Macro, smooth_ms: 20.0 },
+        ParamDesc { key: "music_box.box", label: "Wood Box", lo: 0.0, hi: 1.0, nominal: s.box_mix, role: .Macro, smooth_ms: 15.0 },
+        ParamDesc { key: "music_box.pin_click", label: "Pin Contact", lo: 0.0, hi: 1.0, nominal: s.pin_click, role: .Macro, smooth_ms: 10.0 },
+        ParamDesc { key: "music_box.ring", label: "Tine Ring", lo: 0.25, hi: 2.5, nominal: s.ring, scale: .Log, smooth_ms: 15.0 },
+        ParamDesc { key: "music_box.detune", label: "Vintage Drift", lo: 0.0, hi: 1.0, nominal: s.detune, smooth_ms: 10.0 },
+        ParamDesc { key: "music_box.shimmer", label: "Comb Shimmer", lo: 0.0, hi: 1.0, nominal: s.shimmer, smooth_ms: 15.0 },
+        ParamDesc { key: "music_box.clockwork", label: "Clockwork", lo: 0.0, hi: 1.0, nominal: s.clockwork, smooth_ms: 20.0 },
+        ParamDesc { key: "music_box.brightness", label: "Brightness", lo: -1.0, hi: 1.0, nominal: s.brightness, role: .Macro, smooth_ms: 15.0 },
+        ParamDesc { key: "music_box.gain_db", label: "Output Gain", lo: -36.0, hi: 12.0, nominal: s.gain_db, scale: .Db, unit: .Db, role: .Mix, smooth_ms: 15.0 },
+    ]
+}
+
+/// Returns the 9 automatable `music_box.*` parameter descriptors for [[MusicBox]].
+pub fn music_box_param_descs() -> Vec<ParamDesc> {
+    mbx_param_descs_for(MusicBoxSpec {})
+}
+
+@inline
+priv fn mbx_clean(s: MusicBoxSpec) -> MusicBoxSpec {
+    MusicBoxSpec {
+        lid: clamp_f32(s.lid, 0.0, 1.0), box_mix: clamp_f32(s.box_mix, 0.0, 1.0), pin_click: clamp_f32(s.pin_click, 0.0, 1.0),
+        ring: clamp_f32(s.ring, 0.25, 2.5), detune: clamp_f32(s.detune, 0.0, 1.0), shimmer: clamp_f32(s.shimmer, 0.0, 1.0),
+        clockwork: clamp_f32(s.clockwork, 0.0, 1.0), brightness: clamp_f32(s.brightness, -1.0, 1.0),
+        gain_db: clamp_f32(s.gain_db, -36.0, 12.0), dry: s.dry,
+    }
+}
+
+/// Creates a [[MusicBox]] from `spec`.
+pub fn MusicBox.new(spec: MusicBoxSpec) -> MusicBox {
+    let cs = mbx_clean(spec)
+    let room = ChainSpec.new()
+    if !cs.dry {
+        room.blend(.Room(RoomSpec { t60_s: 1.20, damp: 0.42, size: 0.48 }), 0.20, .DryUnity)
+    }
+    let table = ParamTable.new()
+    let rows = mbx_param_descs_for(cs)
+    let _ = table.mount("", rows.view_of()) catch { DuplicateParam { .. } => ParamGroup {} }
+    let last_phys: [f32; 9] = [0.0; 9]
+    let n = std.num.min(MBX_PARAMS, table.len())
+    for i in 0..n { last_phys[i] = table.physical_at(i) }
+    table.clear_dirty()
+    MusicBox { spec: cs, init_spec: cs, room: Chain.from_spec(room), table, last_phys }
+}
+
+/// Retunes the comb by a frequency ratio (e.g. `2^(cents / 1200)`).
+pub fn MusicBox.set_pitch(mut m: MusicBox, ratio: f64) {
+    m.pitch = if std.f64.is_finite(ratio) { clamp_f64(ratio, 0.5, 2.0) } else { 1.0 }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn mbx_update_lid(mut m: MusicBox) {
+    let lid = clamp_f32(m.spec.lid, 0.0, 1.0)
+    // Shut lid: ~1.2 kHz mellow cavity; wide open: ~16.5 kHz sparkling air.
+    let fc = 1200.0 * std.f32.pow(13.75, lid)
+    let lp = RateBiquad.lowpass(m.rate, fc, 0.65)
+    m.lid_lp_l.set_coeffs(lp)
+    m.lid_lp_r.set_coeffs(lp)
+    // Closing the lid emphasizes the hollow wooden cavity around 380 Hz.
+    let lo_db = 2.8 * (1.0 - lid) - 0.6 * lid
+    let lo = RateBiquad.low_shelf(m.rate, 420.0, 0.7, lo_db)
+    m.lid_lo_l.set_coeffs(lo)
+    m.lid_lo_r.set_coeffs(lo)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn mbx_sync_params(mut m: MusicBox) {
+    m.pending_sync = false
+    let n = std.num.min(MBX_PARAMS, m.table.len())
+    let lid_dirty = false
+    for i in 0..n {
+        let v = m.table.physical_at(i)
+        if v == m.last_phys[i] { continue }
+        m.last_phys[i] = v
+        match i {
+            0 => { m.spec.lid = clamp_f32(v, 0.0, 1.0); lid_dirty = true }
+            1 => m.spec.box_mix = clamp_f32(v, 0.0, 1.0)
+            2 => m.spec.pin_click = clamp_f32(v, 0.0, 1.0)
+            3 => m.spec.ring = clamp_f32(v, 0.25, 2.5)
+            4 => m.spec.detune = clamp_f32(v, 0.0, 1.0)
+            5 => m.spec.shimmer = clamp_f32(v, 0.0, 1.0)
+            6 => m.spec.clockwork = clamp_f32(v, 0.0, 1.0)
+            7 => m.spec.brightness = clamp_f32(v, -1.0, 1.0)
+            8 => m.spec.gain_db = clamp_f32(v, -36.0, 12.0)
+            _ => {}
+        }
+    }
+    m.table.clear_dirty()
+    if lid_dirty { mbx_update_lid(mut m) }
+}
+
+/// Computes coupled-form damped-phasor rotation coefficients for one voice.
+@budget(max_heap_allocs: 0)
+priv fn mbx_set_rotors(mut v: MbxVoice, rate: SampleRate, bend: f32, damp: f32) {
+    let sr = rate.hz()
+    let nyq = 0.45 * sr
+    let damp_scale = clamp_f32(1.0 - 0.86 * damp, 0.08, 1.0).to_f64()
+    for q in 0..MBX_QUADS {
+        let ca: [f32; 4] = [0.0; 4]
+        let sa: [f32; 4] = [0.0; 4]
+        for l in 0..4 {
+            let p = q * 4 + l
+            let f = (v.hz[p] * bend).to_f64()
+            if f > 20.0 && f < nyq {
+                let t60 = std.num.max(0.004, v.t60[p].to_f64() * damp_scale)
+                let rad = rate.radius(t60).to_f64()
+                let (sn, cs) = std.f64.sin_cos(std.f64.TAU * f / sr)
+                ca[l] = (rad * cs).to_f32()
+                sa[l] = (rad * sn).to_f32()
+            }
+        }
+        v.cr[q] = std.simd.f32x4.from_array(ca)
+        v.ci[q] = std.simd.f32x4.from_array(sa)
+    }
+}
+
+/// Deterministic per-tine vintage tuning offset in cents (~+/-1.5..4.0 c at `detune = 1`).
+@inline
+priv fn mbx_tine_cents(key: u8, detune: f32) -> f32 {
+    let h = hash_event_seed(MBX_TINE_SALT, 1u32, key.to_u32())
+    let raw = 0.65 * rng_bipolar(mut h) + 0.35 * rng_bipolar(mut h)
+    // Subtle extra spread on the outermost bass/treble tines of an older comb.
+    let edge = clamp_f32((key.to_f32() - 76.0).abs() / 24.0, 0.0, 1.0)
+    raw * (3.2 + 1.4 * edge) * detune
+}
+
+@budget(max_heap_allocs: 0)
+priv fn mbx_pick_slot(m: MusicBox) -> u64 {
+    for i in 0..m.voices.len() {
+        if !m.voices[i].live { return i }
+    }
+    let best: u64 = 0
+    let best_e = m.voices[0].energy
+    for i in 1..m.voices.len() {
+        let e = m.voices[i].energy
+        if e < best_e || (e == best_e && m.voices[i].age < m.voices[best].age) {
+            best = i; best_e = e
+        }
+    }
+    best
+}
+
+@inline
+priv fn mbx_voice_matches(v: MbxVoice, note: Option<NoteRef>) -> bool {
+    if !v.live || v.damp_mul < 1.0 { return false }
+    match note {
+        .None => true
+        .Some(nr) => v.key == nr.key && v.ch == nr.channel
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn mbx_pluck(mut m: MusicBox, note: NoteRef, vel_in: f32) {
+    let key = note.key
+    if m.voices.is_empty() { return }
+    let vel = clamp_f32(if std.f32.is_finite(vel_in) { vel_in } else { 0.0 }, 0.0, 1.0)
+    if !(vel > 0.0) { return }
+    let sr = m.rate.hz().to_f32()
+    let s = m.spec
+
+    // Stage 1: check if this exact tine is already ringing (brass pin + damper catch it first).
+    let prev_amp: f32 = 0.0
+    let repluck_mul = m.rate.radius(0.012)
+    for i in 0..m.voices.len() {
+        if !m.voices[i].live { continue }
+        let vk = m.voices[i].key
+        if vk == key && m.voices[i].damp_mul > 0.9999 {
+            prev_amp = std.num.max(prev_amp, m.voices[i].energy * m.voices[i].damp_gain)
+            m.voices[i].damp_mul = repluck_mul
+        } else if s.shimmer > 0.001 {
+            // Subtle comb-base sympathetic nudge to adjacent or octave/fifth-related ringing tines.
+            let dk = if vk > key { vk - key } else { key - vk }
+            if dk == 1u8 || dk == 2u8 || dk == 7u8 || dk == 12u8 {
+                let boost = 1.0 + (if dk == 12u8 { 0.022 } else if dk == 7u8 { 0.014 } else { 0.010 }) * s.shimmer * vel
+                let b4 = std.simd.f32x4.splat(std.num.min(boost, 1.03))
+                if m.voices[i].energy < 0.25 {
+                    m.voices[i].zr[0] = m.voices[i].zr[0] * b4
+                    m.voices[i].zi[0] = m.voices[i].zi[0] * b4
+                }
+            }
+        }
+    }
+
+    let slot = mbx_pick_slot(m)
+    let mf = key.to_f32()
+    let cents = mbx_tine_cents(key, s.detune)
+    let f0 = clamp_f32((440.0 * std.f64.pow(2.0, ((mf - 69.0) + cents / 100.0).to_f64() / 12.0) * m.pitch).to_f32(), 40.0, 0.42 * sr)
+
+    // Register coordinates: bass_w = 1 on lead-weighted bass tines (<= C4), 0 on bright treble (>= C6).
+    let bass_w = clamp_f32((84.0 - mf) / 24.0, 0.0, 1.0)
+    let treb_w = clamp_f32((mf - 60.0) / 36.0, 0.0, 1.0)
+    // Gentle per-pluck mechanical variance (pin height & cylinder speed micro-variation).
+    let j1 = rng_bipolar(mut m.seed)
+    let j2 = rng_bipolar(mut m.seed)
+    let v_eff = clamp_f32(vel + 0.035 * j1, 0.05, 1.0)
+    // Intimate ~12.5 dB dynamic span (authentic cylinder-pin range, comfortably above FLAT_DYN).
+    let loud = db_to_lin(-12.5 * (1.0 - v_eff))
+    // Slight per-tine character from fixed comb hash.
+    let th = hash_event_seed(MBX_TINE_SALT, 2u32, key.to_u32())
+    let t_var = rng_bipolar(mut th)
+    let t_beat = 0.55 + 0.95 * rng_u01(mut th) // 0.55..1.50 Hz gentle comb-base shimmer
+
+    // Brightness combines spec and velocity (per-voice `TouchAxis.Bright` tilts live modes).
+    let br = clamp_f32(s.brightness + 0.70 * (v_eff - 0.60), -1.0, 1.2)
+    let hi_sc = std.f32.pow(2.0, 0.65 * br)
+    let vhi_sc = std.f32.pow(2.0, 1.05 * br)
+
+    // Fundamental T60: ~3.8 s at C4, ~2.5 s at C5, ~1.65 s at C6, ~1.0 s at C7.
+    let t60_0 = clamp_f32(3.6 * std.f32.pow(261.6 / std.num.max(130.0, f0), 0.58) * (1.0 + 0.10 * t_var) * s.ring, 0.25, 7.5)
+
+    // Cantilever modes: f0, beating twin, 2*f0, ~2.76 torsional, ~6.27 2nd flexural (lead-weighted), ~4.0, ~9.75, ~17.55 3rd flexural.
+    let r3 = 2.756 + 0.18 * bass_w + 0.015 * t_var; let r4 = 6.267 * (1.0 - 0.145 * bass_w) + 0.03 * t_var
+    let r5 = 3.98 + 0.09 * bass_w - 0.01 * t_var; let r6 = 9.75 * (1.0 - 0.15 * bass_w); let r7 = 17.55 * (1.0 - 0.18 * bass_w)
+
+    let hz: [f32; 8] = [f0, f0 + t_beat * (0.4 + 0.9 * s.detune), f0 * 2.002, f0 * r3, f0 * r4, f0 * r5, f0 * r6, f0 * r7]
+    let t60: [f32; 8] = [
+        t60_0, t60_0 * 0.52, clamp_f32(t60_0 * 0.24, 0.08, 0.90), clamp_f32(0.048 * (1.0 - 0.40 * treb_w) * s.ring, 0.014, 0.09),
+        clamp_f32(0.058 * (1.0 - 0.42 * treb_w) * s.ring, 0.016, 0.11), clamp_f32(0.052 * (1.0 - 0.40 * treb_w) * s.ring, 0.015, 0.10),
+        clamp_f32(0.024 * (1.0 - 0.38 * treb_w), 0.007, 0.045), clamp_f32(0.014 * (1.0 - 0.35 * treb_w), 0.005, 0.028),
+    ]
+    // Slightly soften very high treble fundamentals so C7 doesn't pierce.
+    let reg_g = 1.0 - 0.18 * treb_w + 0.10 * bass_w
+    let base_a = 0.26 * loud * reg_g
+    let amps: [f32; 8] = [
+        base_a * 0.96, base_a * (0.09 + 0.06 * s.shimmer),
+        base_a * (0.055 + 0.045 * v_eff + 0.03 * bass_w) * hi_sc,
+        base_a * (0.035 + 0.035 * v_eff) * (0.70 + 0.40 * bass_w) * hi_sc,
+        base_a * (0.22 + 0.18 * v_eff) * (0.72 + 0.40 * (1.0 - 0.45 * treb_w)) * vhi_sc,
+        base_a * (0.040 + 0.040 * v_eff) * hi_sc, base_a * (0.095 + 0.090 * v_eff) * vhi_sc, base_a * (0.080 + 0.075 * v_eff) * vhi_sc,
+    ]
+
+    let nyq = 0.45 * sr
+    let v = MbxVoice {}; m.seq += 1
+    v.live = true; v.key = key; v.ch = note.channel; v.age = m.seq; v.hz = hz; v.t60 = t60
+    for q in 0..MBX_QUADS {
+        let ra: [f32; 4] = [0.0; 4]
+        let ia: [f32; 4] = [0.0; 4]
+        for l in 0..4 {
+            let p = q * 4 + l
+            if hz[p] > 20.0 && hz[p] < nyq {
+                // Start near sine (phase 0 -> zr = 0, zi = -amp) plus tiny jitter on upper modes for organic snap.
+                let ph = if p == 0 { 0.0 } else { 0.18 * rng_bipolar(mut m.seed).to_f64() }
+                let (sn, cs) = std.f64.sin_cos(ph)
+                let a = amps[p] * (1.0 + 0.08 * (if p > 1 { j2 } else { 0.0 }))
+                ra[l] = (a.to_f64() * sn).to_f32()
+                ia[l] = (-a.to_f64() * cs).to_f32()
+            }
+        }
+        v.zr[q] = std.simd.f32x4.from_array(ra)
+        v.zi[q] = std.simd.f32x4.from_array(ia)
+    }
+    mbx_set_rotors(mut v, m.rate, 1.0, 0.0)
+
+    // Smooth ~0.40 ms attack ramp prevents single-sample discontinuity clicks while staying crisp.
+    let atk_frames = std.num.max(4.0, 0.0004 * sr)
+    v.atk = 0.0
+    v.atk_step = 1.0 / atk_frames
+
+    // Two-stage brass pin contact.
+    let lid_snap = 0.45 + 0.55 * s.lid
+    let snap_lvl = s.pin_click * lid_snap * (0.065 + 0.120 * v_eff) * (0.85 + 0.30 * treb_w)
+    let knock_lvl = s.pin_click * (0.020 + 0.038 * v_eff) * (0.75 + 0.35 * bass_w)
+    v.snap_dec = m.rate.radius(0.0028)
+    v.snap_atk_step = 1.0 / std.num.max(3.0, 0.00025 * sr)
+    v.knock_dec = m.rate.radius(0.0085)
+    if prev_amp > 0.006 {
+        // Re-plucking a ringing tine: brief ~2.6 ms pre-pluck damper buzz before pin release.
+        v.delay_rem = std.num.max(1u64, m.rate.frames(0.0026)).to_u32()
+        v.buzz_env = clamp_f32(prev_amp * 0.95, 0.0, 0.14) * (0.35 + 0.65 * s.pin_click)
+        v.buzz_dec = m.rate.radius(0.008)
+        v.buzz_inc = clamp_f32(2.0 * f0 / sr, 0.005, 0.40)
+        v.pend_snap = snap_lvl
+        v.pend_knock = knock_lvl
+    } else {
+        v.delay_rem = 0u32
+        v.snap_env = snap_lvl
+        v.snap_atk = 0.0
+        v.knock_env = knock_lvl
+    }
+
+    // Intimate Row-like stereo pan: C4 (60) at -0.34, C7 (96) at +0.34.
+    let pan = clamp_f32((mf - 78.0) / 18.0 * 0.34, -0.40, 0.40)
+    let ang = (0.25 * (pan + 1.0) * std.f32.PI).to_f64()
+    let (ps, pc) = std.f64.sin_cos(ang)
+    v.gl = pc.to_f32(); v.gr = ps.to_f32(); v.energy = base_a
+    if m.voices[slot].live {
+        let ly = m.voices[slot].last_y
+        m.steal_l += ly * m.voices[slot].gl; m.steal_r += ly * m.voices[slot].gr; m.steal_c += ly
+    }
+    m.voices[slot] = v
+
+    // Gently park one of the 4 sympathetic comb-base resonators at the plucked tine's octave/neighbor.
+    let sf = if f0 * 2.0 < 0.42 * sr { f0 * 2.0 } else { f0 }
+    let si = m.symp_slot % MBX_SYMP_MODES
+    m.symp_slot += 1
+    m.symp_bp[si].set_coeffs(RateBiquad.bandpass(m.rate, sf, MBX_SYMP_Q[si]))
+}
+
+impl Playable for MusicBox {
+    fn prepare(mut m: Self, spec: StreamSpec) {
+        m.rate = spec.rate
+        m.voices.clear()
+        for _ in 0..MBX_VOICES { m.voices.push(MbxVoice {}) }
+        for i in 0..MBX_BOX_MODES { m.box_bp[i] = RateBiquad.bandpass(m.rate, MBX_BOX_HZ[i], MBX_BOX_Q[i]) }
+        for i in 0..MBX_SYMP_MODES { m.symp_bp[i] = RateBiquad.bandpass(m.rate, MBX_SYMP_HZ[i], MBX_SYMP_Q[i]) }
+        m.snap_bp1 = RateBiquad.bandpass(m.rate, 5400.0, 2.4)
+        m.snap_bp2 = RateBiquad.bandpass(m.rate, 10200.0, 2.6)
+        m.knock_bp = RateBiquad.bandpass(m.rate, 680.0, 2.8)
+        m.buzz_bp = RateBiquad.bandpass(m.rate, 4200.0, 2.6)
+        m.clk_bp1 = RateBiquad.bandpass(m.rate, 1950.0, 3.5)
+        m.clk_bp2 = RateBiquad.bandpass(m.rate, 3850.0, 4.5)
+        m.steal_dec = m.rate.radius(0.003)
+        m.clk_tick_dec = m.rate.radius(0.004)
+        m.clk_atk_a = m.rate.smooth_alpha(80.0, 1)
+        m.clk_rel_a = m.rate.smooth_alpha(900.0, 1)
+        m.dc_l.prepare(m.rate, 70.0)
+        m.dc_r.prepare(m.rate, 70.0)
+        mbx_update_lid(mut m)
+        m.table.prepare(m.rate)
+        m.room.prepare(spec)
+        m.reset(spec.seed)
+    }
+
+    fn reset(mut m: Self, seed: u64) {
+        if m.touched {
+            m.spec = m.init_spec
+            let n = std.num.min(MBX_PARAMS, m.table.len())
+            for i in 0..n {
+                let nm = m.table.descs_view()[i].to_norm(m.table.descs_view()[i].nominal)
+                m.table.snap_idx(i, nm)
+                m.last_phys[i] = m.table.physical_at(i)
+            }
+            m.table.clear_dirty()
+            m.touched = false
+            m.pending_sync = false
+            mbx_update_lid(mut m)
+        }
+        m.seed = if seed == 0 { 1 } else { seed }; m.seq = 0; m.symp_slot = 0
+        m.steal_l = 0.0; m.steal_r = 0.0; m.steal_c = 0.0
+        m.clk_env = 0.0; m.clk_ph = 0.0; m.clk_tick_env = 0.0
+        for i in 0..m.voices.len() { m.voices[i] = MbxVoice {} }
+        for i in 0..MBX_BOX_MODES { m.box_bp[i].reset() }
+        for i in 0..MBX_SYMP_MODES {
+            m.symp_bp[i] = RateBiquad.bandpass(m.rate, MBX_SYMP_HZ[i], MBX_SYMP_Q[i])
+        }
+        m.snap_bp1.reset(); m.snap_bp2.reset(); m.knock_bp.reset(); m.buzz_bp.reset()
+        m.lid_lp_l.reset(); m.lid_lp_r.reset(); m.lid_lo_l.reset(); m.lid_lo_r.reset()
+        m.clk_bp1.reset(); m.clk_bp2.reset()
+        m.dc_l.reset(); m.dc_r.reset()
+        m.room.reset(seed)
+    }
+
+    fn send(mut m: Self, g: Gesture, _frame: u64) {
+        match g {
+            .NoteOn { note, vel } => {
+                if m.touched && m.pending_sync { mbx_sync_params(mut m) }
+                mbx_pluck(mut m, note, vel.raw())
+            }
+            // Music box tines have no key-off damper; they ring freely until re-plucked.
+            .NoteOff { .. } => {}
+            .Touch { note, axis, to, .. } => {
+                let u = clamp_f32(to.raw(), 0.0, 1.0)
+                for i in 0..m.voices.len() {
+                    if !mbx_voice_matches(m.voices[i], note) { continue }
+                    match axis {
+                        .Bright => m.voices[i].bright = 2.0 * u - 1.0
+                        .Pressure => m.voices[i].damp = u
+                        _ => {}
+                    }
+                }
+            }
+            .Bend { note, semitones, over_ms } => {
+                let st = if std.f32.is_finite(semitones) { clamp_f32(semitones, -24.0, 24.0) } else { 0.0 }
+                let ms = if std.f32.is_finite(over_ms) && over_ms > 0.0 { over_ms } else { 0.0 }
+                let frames = ms * 0.001 * m.rate.hz().to_f32()
+                for i in 0..m.voices.len() {
+                    if !mbx_voice_matches(m.voices[i], note) { continue }
+                    m.voices[i].bend_to = st
+                    if frames <= 1.0 { m.voices[i].bend_st = st; m.voices[i].bend_step = 0.0 }
+                    else { m.voices[i].bend_step = (st - m.voices[i].bend_st) / frames }
+                }
+            }
+            .SetParam { id, to } => {
+                if m.table.aim(id, to) { m.touched = true; m.pending_sync = true }
+            }
+            .RampParam { id, to, over_ms } => {
+                if m.table.aim_over(id, to, over_ms) { m.touched = true; m.pending_sync = true }
+            }
+            .AllNotesOff => {
+                let mul = m.rate.radius(0.06)
+                for i in 0..m.voices.len() { if m.voices[i].live { m.voices[i].damp_mul = mul } }
+            }
+            _ => {}
+        }
+    }
+
+    @budget(max_heap_allocs: 0)
+    fn run(mut m: Self, ctx: ProcessContext, mut out: StereoBlock) {
+        let hi = std.num.min(ctx.hi, QUANTUM)
+        if ctx.lo >= hi { return }
+        if ctx.lo == 0 {
+            if m.touched {
+                let changed = m.table.step_quantum()
+                if changed || m.pending_sync { mbx_sync_params(mut m) }
+            }
+            // Refresh per-voice rotors, brightness tilt, and energies once per quantum (sub-block invariant).
+            let rate = m.rate
+            for i in 0..m.voices.len() {
+                if !m.voices[i].live { continue }
+                let bs = m.voices[i].bend_st; let td = m.voices[i].damp; let tb = m.voices[i].bright
+                if (bs - m.voices[i].last_bend).abs() > 1.0e-4 || (td - m.voices[i].last_damp).abs() > 1.0e-4 {
+                    mbx_set_rotors(mut m.voices[i], rate, fast_exp2(bs / 12.0), td)
+                    m.voices[i].last_bend = bs; m.voices[i].last_damp = td
+                }
+                if (tb - m.voices[i].last_bright).abs() > 1.0e-4 {
+                    let hs = fast_exp2(0.65 * tb); let vs = fast_exp2(1.05 * tb)
+                    m.voices[i].w0 = std.simd.f32x4.from_array([1.0, 1.0, hs, hs])
+                    m.voices[i].w1 = std.simd.f32x4.from_array([vs, hs, vs, vs])
+                    m.voices[i].last_bright = tb
+                }
+                let e0 = std.simd.f32x4.reduce_add(std.simd.f32x4.fma(m.voices[i].zr[0], m.voices[i].zr[0], m.voices[i].zi[0] * m.voices[i].zi[0]))
+                let e1 = std.simd.f32x4.reduce_add(std.simd.f32x4.fma(m.voices[i].zr[1], m.voices[i].zr[1], m.voices[i].zi[1] * m.voices[i].zi[1]))
+                let amp = std.f32.sqrt(std.num.max(0.0, e0 + e1)) * m.voices[i].damp_gain
+                m.voices[i].energy = amp
+                if m.voices[i].delay_rem == 0u32 && amp < 1.0e-5 && m.voices[i].snap_env < 1.0e-5 && m.voices[i].knock_env < 1.0e-5 && m.voices[i].buzz_env < 1.0e-5 {
+                    m.voices[i].live = false
+                }
+            }
+            for i in 0..MBX_BOX_MODES { m.box_bp[i].flush() }
+            for i in 0..MBX_SYMP_MODES { m.symp_bp[i].flush() }
+            m.snap_bp1.flush(); m.snap_bp2.flush(); m.knock_bp.flush(); m.buzz_bp.flush()
+            m.lid_lp_l.flush(); m.lid_lp_r.flush(); m.lid_lo_l.flush(); m.lid_lo_r.flush()
+            m.clk_bp1.flush(); m.clk_bp2.flush()
+            m.dc_l.flush(); m.dc_r.flush()
+            if !(m.clk_env > MBX_DENORM) { m.clk_env = 0.0 }
+            if !(m.clk_tick_env > MBX_DENORM) { m.clk_tick_env = 0.0 }
+            if !(m.steal_l.abs() > MBX_DENORM) { m.steal_l = 0.0 }
+            if !(m.steal_r.abs() > MBX_DENORM) { m.steal_r = 0.0 }
+            if !(m.steal_c.abs() > MBX_DENORM) { m.steal_c = 0.0 }
+        }
+
+        let box_mix = m.spec.box_mix; let dir_g = 1.0 - 0.30 * box_mix
+        let symp_g = 0.09 * m.spec.shimmer; let clk_amt = m.spec.clockwork; let dt = m.rate.dt()
+        let bias = std.simd.f32x4.splat(MBX_DENORM); let nv = m.voices.len()
+
+        for i in ctx.lo..hi {
+            let dir_l: f32 = m.steal_l; let dir_r: f32 = m.steal_r; let comb_sum: f32 = m.steal_c
+            m.steal_l *= m.steal_dec; m.steal_r *= m.steal_dec; m.steal_c *= m.steal_dec
+            let snap_sum: f32 = 0.0; let knock_sum: f32 = 0.0; let buzz_sum: f32 = 0.0; let any_live = false
+
+            for vi in 0..nv {
+                if !m.voices[vi].live { continue }
+                any_live = true
+                if m.voices[vi].bend_step != 0.0 {
+                    m.voices[vi].bend_st += m.voices[vi].bend_step
+                    if (m.voices[vi].bend_step > 0.0) == (m.voices[vi].bend_st >= m.voices[vi].bend_to) {
+                        m.voices[vi].bend_st = m.voices[vi].bend_to; m.voices[vi].bend_step = 0.0
+                    }
+                }
+                if m.voices[vi].buzz_env > 1.0e-5 {
+                    m.voices[vi].buzz_ph += m.voices[vi].buzz_inc
+                    if m.voices[vi].buzz_ph >= 1.0 { m.voices[vi].buzz_ph -= 1.0 }
+                    // Rectified pulse-like contact flutter as the ringing tip taps the brass pin.
+                    let gate = if m.voices[vi].buzz_ph < 0.35 { 1.0 } else { 0.15 }
+                    buzz_sum += m.voices[vi].buzz_env * gate
+                    m.voices[vi].buzz_env *= m.voices[vi].buzz_dec
+                }
+                if m.voices[vi].delay_rem > 0u32 {
+                    m.voices[vi].delay_rem -= 1u32
+                    if m.voices[vi].delay_rem == 0u32 {
+                        m.voices[vi].snap_env = m.voices[vi].pend_snap
+                        m.voices[vi].snap_atk = 0.0
+                        m.voices[vi].knock_env = m.voices[vi].pend_knock
+                    }
+                    continue
+                }
+                let r0 = m.voices[vi].zr[0]; let i0 = m.voices[vi].zi[0]
+                let r1 = m.voices[vi].zr[1]; let i1 = m.voices[vi].zi[1]
+                let raw = std.simd.f32x4.reduce_add(r0 * m.voices[vi].w0 + r1 * m.voices[vi].w1)
+                m.voices[vi].zr[0] = r0 * m.voices[vi].cr[0] - i0 * m.voices[vi].ci[0] + bias - bias
+                m.voices[vi].zi[0] = std.simd.f32x4.fma(r0, m.voices[vi].ci[0], i0 * m.voices[vi].cr[0]) + bias - bias
+                m.voices[vi].zr[1] = r1 * m.voices[vi].cr[1] - i1 * m.voices[vi].ci[1] + bias - bias
+                m.voices[vi].zi[1] = std.simd.f32x4.fma(r1, m.voices[vi].ci[1], i1 * m.voices[vi].cr[1]) + bias - bias
+
+                if m.voices[vi].atk < 1.0 {
+                    m.voices[vi].atk = std.num.min(1.0, m.voices[vi].atk + m.voices[vi].atk_step)
+                }
+                if m.voices[vi].damp_mul < 1.0 {
+                    m.voices[vi].damp_gain *= m.voices[vi].damp_mul
+                }
+                let y = raw * m.voices[vi].atk * m.voices[vi].damp_gain
+                m.voices[vi].last_y = y
+                dir_l += y * m.voices[vi].gl
+                dir_r += y * m.voices[vi].gr
+                comb_sum += y
+
+                if m.voices[vi].snap_env > 1.0e-5 {
+                    if m.voices[vi].snap_atk < 1.0 {
+                        m.voices[vi].snap_atk = std.num.min(1.0, m.voices[vi].snap_atk + m.voices[vi].snap_atk_step)
+                    }
+                    snap_sum += m.voices[vi].snap_env * m.voices[vi].snap_atk
+                    m.voices[vi].snap_env *= m.voices[vi].snap_dec
+                }
+                if m.voices[vi].knock_env > 1.0e-5 {
+                    knock_sum += m.voices[vi].knock_env
+                    m.voices[vi].knock_env *= m.voices[vi].knock_dec
+                }
+            }
+
+            let pin_sig: f32 = 0.0
+            let knock_sig: f32 = 0.0
+            if snap_sum > 0.0 || knock_sum > 0.0 || buzz_sum > 0.0 {
+                let n1 = rng_bipolar(mut m.seed)
+                let n2 = rng_bipolar(mut m.seed)
+                pin_sig = (0.72 * m.snap_bp1.step(n1 * snap_sum) + 0.55 * m.snap_bp2.step(n2 * snap_sum))
+                    + 0.85 * m.buzz_bp.step(n1 * buzz_sum)
+                knock_sig = m.knock_bp.step(n2 * knock_sum)
+            } else {
+                pin_sig = 0.72 * m.snap_bp1.step(0.0) + 0.55 * m.snap_bp2.step(0.0) + 0.85 * m.buzz_bp.step(0.0)
+                knock_sig = m.knock_bp.step(0.0)
+            }
+
+            // Faint clockwork air-governor whisper (18.2 Hz fan flutter + soft gear tick).
+            let clk_target = if any_live && clk_amt > 0.001 { 1.0f32 } else { 0.0f32 }
+            let clk_a = if clk_target > m.clk_env { m.clk_atk_a } else { m.clk_rel_a }
+            m.clk_env += clk_a * (clk_target - m.clk_env)
+            let clk_sig: f32 = 0.0
+            if m.clk_env > 1.0e-5 && clk_amt > 0.001 {
+                m.clk_ph += 18.2 * dt
+                if m.clk_ph >= 1.0 {
+                    m.clk_ph -= 1.0
+                    m.clk_tick_env = 1.0
+                }
+                let wn = rng_bipolar(mut m.seed)
+                let flutter = 0.55 + 0.45 * (1.0 - (2.0 * m.clk_ph.to_f32() - 1.0).abs())
+                let whirr = m.clk_bp1.step(wn * flutter * 0.0036) + m.clk_bp2.step(wn * m.clk_tick_env * 0.0068)
+                m.clk_tick_env *= m.clk_tick_dec
+                clk_sig = whirr * m.clk_env * clk_amt
+            }
+
+            // Feed comb + bedplate knock + part of pin snap into the shared walnut/spruce box.
+            let box_in = comb_sum + 1.6 * knock_sig + 0.45 * pin_sig + 0.8 * clk_sig
+            let box_l: f32 = 0.0
+            let box_r: f32 = 0.0
+            for bi in 0..MBX_BOX_MODES {
+                let bm = m.box_bp[bi].step(box_in) * MBX_BOX_G[bi] * MBX_BOX_POL[bi]
+                let p = MBX_BOX_PAN[bi]
+                box_l += bm * (0.707 - 0.35 * p)
+                box_r += bm * (0.707 + 0.35 * p)
+            }
+
+            // Shared steel-comb sympathetic shimmer.
+            let symp_l: f32 = 0.0
+            let symp_r: f32 = 0.0
+            if symp_g > 0.0 {
+                let s0 = m.symp_bp[0].step(comb_sum); let s1 = m.symp_bp[1].step(comb_sum)
+                let s2 = m.symp_bp[2].step(comb_sum); let s3 = m.symp_bp[3].step(comb_sum)
+                symp_l = symp_g * (0.75 * s0 + 0.45 * s1 + 0.65 * s2 + 0.35 * s3)
+                symp_r = symp_g * (0.45 * s0 + 0.75 * s1 + 0.35 * s2 + 0.65 * s3)
+            }
+
+            let mix_l = dir_g * dir_l + 0.52 * box_mix * box_l + symp_l + 0.68 * pin_sig + 0.55 * knock_sig + 0.65 * clk_sig
+            let mix_r = dir_g * dir_r + 0.52 * box_mix * box_r + symp_r + 0.62 * pin_sig + 0.55 * knock_sig + 0.65 * clk_sig
+            out.l[i] = m.dc_l.step(m.lid_lp_l.step(m.lid_lo_l.step(mix_l)))
+            out.r[i] = m.dc_r.step(m.lid_lp_r.step(m.lid_lo_r.step(mix_r)))
+        }
+
+        let quiet = StereoBlock {}
+        m.room.process(ctx, quiet, mut out)
+        let gain = db_to_lin(m.spec.gain_db)
+        for i in ctx.lo..hi { out.l[i] = out.l[i] * gain; out.r[i] = out.r[i] * gain }
+    }
+
+    fn latency(m: Self) -> u32 { m.room.latency() }
+    fn tail_s(m: Self) -> f32 { m.room.tail_s() + clamp_f32(5.0 * m.spec.ring, 0.25, 7.5) }
+}
+
+/// Catalog metadata of the physical-modeled music box.
+pub fn music_box_entries() -> Vec<CatalogEntry> {
+    [
+        CatalogEntry { id: "music_box", label: "Cylinder Music Box", family: "Mallets", cell: "Steel Comb + Box", flip_shift: 12, blurb: "Plucked tempered-steel comb tines over a walnut-and-spruce box, with brass pin snap, re-pluck buzz and lid control.", is_core: false, is_legacy: false },
+    ]
+}
+
+/// Renders the music box offline across `dur_s` seconds at `spec.rate`.
+pub fn render_music_box(tl: Timeline, dur_s: f64, spec: CatalogRenderSpec, cents: f64) -> AudioBuffer fails { SoundError } {
+    let clean_dur = if std.f64.is_finite(dur_s) && dur_s > 0.0 { dur_s } else { 0.0 }
+    let total = spec.rate.frames(clean_dur)
+    if total == 0 || total > 0x1FFF_FFFFu64 {
+        return AudioBuffer.silent(spec.rate.hz_u32(), 0)
+    }
+    let mb = MusicBox.new(MusicBoxSpec { dry: spec.dry })
+    let tc = if std.f64.is_finite(cents) { cents } else { 0.0 }
+    mb.set_pitch(std.f64.pow(2.0, tc / 1200.0))
+    let stream = Stream.open(move mb, StreamSpec { rate: spec.rate, taps: .Off, seed: spec.seed, trace_s: 0.0 }) catch {
+        RateError { hz } => fail sound_err("unsupported sample rate: $hz")
+    }
+    stream.set_bpm(spec.bpm)
+    stream.bounce(tl, clean_dur).audio
+}

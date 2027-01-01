@@ -1,0 +1,702 @@
+/// Split velocity waveguide with a collocated mechanical port. Each delay
+/// stores one round trip from the contact, not a one-way string length.
+namespace bloodsound
+
+@derive(Copy, Eq, Show)
+pub struct StringSpec {
+    pub z: f32 = 1.0
+    pub stiff: f32 = 0.3
+    pub t60_s: f32 = 3.5
+    pub bright: f32 = 0.55
+    pub strings: u8 = 1u8
+    pub detune_cents: f32 = 0.8
+    pub coupling: f32 = 0.008
+    pub h_pol: f32 = 0.25
+    pub key_scale: f32 = 0.0
+    pub glide_cents: f32 = 0.0
+}
+
+pub fn StringSpec.piano() -> StringSpec {
+    StringSpec { z: 1.2, stiff: 0.18, t60_s: 5.4, bright: 0.86, strings: 3u8, coupling: 0.003, key_scale: 1.0 }
+}
+
+pub fn StringSpec.bass() -> StringSpec { StringSpec { z: 1.7, stiff: 0.6, t60_s: 5.2, bright: 0.34 } }
+pub fn StringSpec.cello() -> StringSpec { StringSpec { z: 0.9, stiff: 0.25, t60_s: 2.6, bright: 0.62 } }
+pub fn StringSpec.guitar() -> StringSpec { StringSpec { z: 0.72, stiff: 0.43, t60_s: 3.8, bright: 0.7 } }
+
+priv struct SsLine {
+    priv buf: Vec<simd<f32, 4>>
+    priv delay: f64 = 3.0
+    priv goal: f64 = 3.0
+    priv offset: u64 = 3
+    priv w: [f32; 4] = [0.0; 4]
+}
+
+@inline
+priv fn ss_weights(mut l: SsLine, delay: f64) {
+    l.delay = delay
+    l.offset = delay.to_u64()
+    let f = (delay - l.offset.to_f64()).to_f32()
+    l.w[0] = -f * (f - 1.0) * (f - 2.0) / 6.0
+    l.w[1] = (f + 1.0) * (f - 1.0) * (f - 2.0) * 0.5
+    l.w[2] = -(f + 1.0) * f * (f - 2.0) * 0.5
+    l.w[3] = (f + 1.0) * f * (f - 1.0) / 6.0
+}
+
+@inline
+priv fn ss_read(mut l: SsLine, head: u64, mask: u64) -> simd<f32, 4> {
+    if l.delay != l.goal {
+        ss_weights(mut l, l.delay + clamp_f64(l.goal - l.delay, -0.12, 0.12))
+    }
+    let i = head + mask + 1 - l.offset
+    let x = l.buf[(i + 1) & mask] * std.simd.f32x4.splat(l.w[0]) + l.buf[i & mask] * std.simd.f32x4.splat(l.w[1])
+    let y = l.buf[(i - 1) & mask] * std.simd.f32x4.splat(l.w[2]) + l.buf[(i - 2) & mask] * std.simd.f32x4.splat(l.w[3])
+    x + y
+}
+
+// Exact magnitude of cubic interpolation at omega; t = 1 - cos(omega).
+priv fn ss_mag(delay: f64, t: f64) -> f64 {
+    let f = delay - std.f64.floor(delay)
+    let u = f * (1.0 - f)
+    std.f64.sqrt(1.0 - u * (2.0 + u) * t * t * (1.0 / 3.0 + 2.0 * u * t / 9.0))
+}
+
+priv struct SsModes {
+    priv x: [simd<f32, 4>; 4] = [std.simd.f32x4.splat(0.0); 4]
+    priv v: [simd<f32, 4>; 4] = [std.simd.f32x4.splat(0.0); 4]
+    priv sn: [simd<f32, 4>; 4] = [std.simd.f32x4.splat(0.0); 4]
+    priv cs: [simd<f32, 4>; 4] = [std.simd.f32x4.splat(0.0); 4]
+    priv drive: [simd<f32, 4>; 4] = [std.simd.f32x4.splat(0.0); 4]
+    priv ear: [simd<f32, 4>; 4] = [std.simd.f32x4.splat(0.0); 4]
+    priv norm: f32 = 1.0
+    priv contact: f32 = 0.0
+    priv pickup: f32 = 0.0
+}
+
+priv fn ss_tune_modes(mut m: SsModes, s: StiffString, b: f64, decay: f64) {
+    let sum = 0.0
+    for q in 0..4 {
+        let sn: [f32; 4] = [0.0; 4]
+        let cs: [f32; 4] = [0.0; 4]
+        let drive: [f32; 4] = [0.0; 4]
+        let ear: [f32; 4] = [0.0; 4]
+        for j in 0..4 {
+            let n = (4 * q + j + 1).to_f64()
+            let f = n * s.hz.to_f64() * std.f64.sqrt((1.0 + b * n * n) / (1.0 + b))
+            if f > 0.46 * s.rate.hz() { continue }
+            let theta = std.f64.TAU * f * s.rate.dt()
+            let r = s.rate.radius_f64(decay / (1.0 + (n * n - 1.0) * (0.4 - 0.38 * s.spec.bright.to_f64())))
+            sn[j] = (r * std.f64.sin(theta)).to_f32()
+            cs[j] = (r * std.f64.cos(theta)).to_f32()
+            drive[j] = std.f64.sin(n * std.f64.PI * s.beta.to_f64()).to_f32()
+            ear[j] = std.f64.sin(n * std.f64.PI * s.ear_x.to_f64()).to_f32()
+            sum += drive[j] * drive[j]
+        }
+        m.sn[q] = std.simd.f32x4.from_array(sn)
+        m.cs[q] = std.simd.f32x4.from_array(cs)
+        m.drive[q] = std.simd.f32x4.from_array(drive)
+        m.ear[q] = std.simd.f32x4.from_array(ear)
+    }
+    m.norm = 1.0 / clamp_f32(sum, 0.0001, 16.0)
+}
+
+@inline
+priv fn ss_modes(mut m: SsModes, dv: f32) -> f32 {
+    let push = std.simd.f32x4.splat(dv * m.norm)
+    let v = std.simd.f32x4.splat(0.0)
+    let ear = v
+    let bridge = v
+    for q in 0..4 {
+        let u = m.v[q] + push * m.drive[q]
+        let x = m.x[q]
+        m.v[q] = m.cs[q] * u - m.sn[q] * x
+        m.x[q] = m.sn[q] * u + m.cs[q] * x
+        bridge += m.x[q]
+        v += m.v[q] * m.drive[q]
+        ear += m.v[q] * m.ear[q]
+    }
+    m.contact = std.simd.f32x4.reduce_add(v)
+    m.pickup = std.simd.f32x4.reduce_add(ear)
+    std.simd.f32x4.reduce_add(bridge)
+}
+
+pub struct StiffString {
+    priv spec: StringSpec
+    priv rate: SampleRate = SampleRate.studio()
+    priv hz: f32 = 220.0
+    priv beta: f32 = 0.18
+    priv ear_x: f32 = 0.08
+    priv felt: f32 = 0.0
+    priv head: u64 = 0
+    priv mask: u64 = 0
+    priv nut: SsLine
+    priv brg: SsLine
+    priv active: bool = false
+    priv vertical: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    priv junction: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    priv count: f32 = 1.0
+    priv c: f32 = 0.0
+    priv from_nut: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    priv from_brg: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    priv dispersion: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    priv ap: [simd<f32, 4>; 4] = [std.simd.f32x4.splat(0.0); 4]
+    priv softness: f32 = 0.0
+    priv loss: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    priv pole: f32 = 0.0
+    priv shelf: f32 = 1.0
+    priv gain: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    priv goal: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    priv smoothing: f32 = 1.0
+    priv modes: SsModes = SsModes {}
+    priv crossfade: f32 = 0.0
+    priv blend: f32 = 0.0
+    priv dc: RateDc = RateDc.new()
+    priv leak: f32 = 1.0
+    priv motion: Port = Port {}
+    priv ear_y: f32 = 0.0
+    priv dv: f32 = 0.0
+    priv power: f32 = 0.0
+    priv glide: f64 = 0.0
+    priv quiet: u64 = 0
+    priv settle: f64 = 1.0
+}
+
+pub fn StiffString.new(spec: StringSpec) -> StiffString {
+    StiffString { spec, nut: SsLine { buf: [] }, brg: SsLine { buf: [] } }
+}
+
+pub fn StiffString.set_spec(mut s: StiffString, spec: StringSpec) {
+    if spec == s.spec { return }
+    s.spec = spec
+    ss_design(mut s)
+}
+
+priv fn ss_design(mut s: StiffString) {
+    let a = s.spec
+    let n = clamp_f32(a.strings.to_f32(), 1.0, 3.0)
+    s.count = n
+    s.motion.g = 0.5 / (n * clamp_f32(a.z, 0.05, 20.0))
+    let f = s.hz.to_f64()
+    let period = s.rate.hz() / f
+    let w = std.f64.TAU / period
+    let (sn, cs) = std.f64.sin_cos(w)
+    let key = std.f64.log2(f / 220.0) * a.key_scale.to_f64()
+    let b = 0.0004 * a.stiff.to_f64() * a.stiff.to_f64() * std.f64.pow(2.0, key * 1.6)
+    let t60 = clamp_f64(a.t60_s.to_f64() * std.f64.pow(2.0, -0.32 * key), 0.05, 40.0)
+    let decay = 1.0 / (1.0 / t60 + 10.0 * (s.felt * s.felt).to_f64())
+    let attenuation = 6.907755278982137 / (f * decay)
+    let target = std.f64.exp(-attenuation)
+    // The shelf reserves headroom for interpolation and the junction:
+    // even at the lowest frequency the full loop stays contractive.
+    let bright = a.bright.to_f64()
+    let cutoff = (std.f64.sqrt(f * 110.0) * (3.5 + 17.0 * bright * bright) + 3.0 * f) / (1.0 + 5.0 * s.felt.to_f64())
+    let pole = std.f64.exp(-std.f64.TAU * clamp_f64(cutoff * s.rate.dt(), 0.001, 0.45))
+    let den = 1.0 + pole * pole - 2.0 * pole * cs
+    let re = (1.0 - pole) * (1.0 - pole * cs) / den
+    let im = (1.0 - pole) * pole * sn / den
+    let mix = clamp_f64(0.62 * (1.0 - target) / (1.0 - re), 0.0, 1.0)
+    let x = 1.0 + mix * (re - 1.0)
+    let y = mix * im
+    s.pole = pole.to_f32()
+    s.shelf = mix.to_f32()
+    let loss_delay = std.f64.atan2(y, x) / w
+    // Match the low-frequency curvature of four first-order allpasses:
+    // D^3 - D = 6 B P / (4 omega^2). Tune the exact first partial below.
+    let k = 1.5 * b * period / (w * w)
+    let d = std.f64.pow(1.0 + k, 1.0 / 3.0)
+    for _ in 0..4 { d -= (d * d * d - d - k) / (3.0 * d * d - 1.0) }
+    let ap = ((1.0 - d) / (1.0 + d)).to_f32()
+    let phase = RateAllpass1.phase_delay(ap, w)
+    let db = period * s.beta.to_f64()
+    // Cap the nut pole by its exact fundamental attenuation so the
+    // compensated loop cannot require gain above unity at high pitches.
+    let budget = (std.f64.exp(0.24 * attenuation) - 1.0) / (2.0 * (1.0 - cs))
+    let limit = 2.0 * budget / (1.0 + 2.0 * budget + std.f64.sqrt(1.0 + 4.0 * budget))
+    let soft = if n == 1.0 { std.num.min(std.f64.exp(-std.f64.TAU * 4000.0 * s.rate.dt()), limit) } else { 0.0 }
+    s.softness = soft.to_f32()
+    let dn = period - db - std.f64.atan2(soft * sn, 1.0 - soft * cs) / w - loss_delay - 4.0 * phase
+    let margin = std.num.min(db, dn)
+    s.crossfade = 1.0 - smoothstep_f32(3.0, 4.0, margin.to_f32())
+    if !s.active { s.blend = s.crossfade }
+    if s.crossfade > 0.0 {
+        let m = std.mem.replace(mut s.modes, SsModes {})
+        ss_tune_modes(mut m, s, b, decay)
+        s.modes = m
+    }
+    if s.crossfade >= 1.0 { return }
+    s.brg.goal = db
+    s.nut.goal = dn
+    if !s.active || s.blend >= 1.0 {
+        ss_weights(mut s.brg, db)
+        ss_weights(mut s.nut, dn)
+    }
+    let mag = (1.0 - soft) / std.f64.sqrt(1.0 - 2.0 * soft * cs + soft * soft) * ss_mag(db, 1.0 - cs) * ss_mag(dn, 1.0 - cs) * std.f64.sqrt(x * x + y * y)
+    let g = clamp_f64(target / mag, 0.0, 0.999999).to_f32()
+    let gh = clamp_f64(std.f64.exp(-0.68 * attenuation) / mag, 0.0, 0.999999).to_f32()
+    s.goal = std.simd.f32x4.from_array([g, g, g, gh])
+    if !s.active || s.blend >= 1.0 { s.gain = s.goal }
+    let lanes: [f32; 4] = [0.0; 4]
+    let coeff: [f32; 4] = [ap; 4]
+    for j in 0..4 {
+        if j.to_f32() < n { lanes[j] = 1.0 }
+        let spread = if j == 3 { 0.43 } else { j.to_f64() - 0.5 * (n.to_f64() - 1.0) }
+        // All lanes share delay taps. Distribute detuning over the four
+        // section phases instead of quantizing it to whole samples.
+        let extra = period * (std.f64.pow(2.0, spread * a.detune_cents.to_f64() / 1200.0) - 1.0)
+        let u = w * clamp_f64(phase + extra * 0.25, 0.08, period * 0.20)
+        coeff[j] = (std.f64.sin(0.5 * (w - u)) / std.f64.sin(0.5 * (w + u))).to_f32()
+    }
+    s.dispersion = std.simd.f32x4.from_array(coeff)
+    s.vertical = std.simd.f32x4.from_array(lanes)
+    lanes[3] = a.h_pol
+    s.junction = std.simd.f32x4.from_array(lanes)
+    let c = clamp_f32(a.coupling, 0.0, 0.1)
+    s.c = (if n == 1.0 { c * (1.0 - g) } else { c }) / (n + a.h_pol * a.h_pol)
+}
+
+impl Module for StiffString {
+    fn prepare(mut s: Self, spec: StreamSpec) {
+        s.rate = spec.rate
+        let cap: u64 = 32
+        while cap < spec.rate.frames(0.05) + 17 { cap *= 2 }
+        s.mask = cap - 1
+        s.nut.buf = Vec.filled(cap, std.simd.f32x4.splat(0.0))
+        s.brg.buf = Vec.filled(cap, std.simd.f32x4.splat(0.0))
+        s.dc.prepare(spec.rate, 12.0)
+        s.leak = spec.rate.pole(3.0)
+        s.smoothing = spec.rate.smooth_alpha(3.0, 1)
+        s.settle = std.f64.exp(-spec.rate.dt() / 0.046)
+        s.reset(spec.seed)
+    }
+
+    fn reset(mut s: Self, _seed: u64) {
+        let zero = std.simd.f32x4.splat(0.0)
+        if s.active {
+            for v in mut s.nut.buf { v = zero }
+            for v in mut s.brg.buf { v = zero }
+        }
+        s.active = false
+        s.dc.reset()
+        s.from_nut = zero
+        s.from_brg = zero
+        s.loss = zero
+        s.ap = [zero; 4]
+        s.modes = SsModes {}
+        s.motion = Port {}
+        s.ear_y = 0.0
+        s.dv = 0.0
+        s.power = 0.0
+        s.quiet = 0
+        s.glide = 0.0
+        s.felt = 0.0
+        s.head = 0
+        ss_design(mut s)
+    }
+
+    fn describe(r: Self, mut rows: Vec<ParamDesc>) {
+        let s = r.spec
+        rows.push(ParamDesc { key: "z", label: "Impedance", lo: 0.1, hi: 10.0, nominal: s.z, scale: .Log })
+        rows.push(ParamDesc { key: "stiff", label: "Stiffness", lo: 0.0, hi: 2.0, nominal: s.stiff })
+        rows.push(ParamDesc { key: "t60_s", label: "Decay", lo: 0.1, hi: 20.0, nominal: s.t60_s, unit: .Sec, scale: .Log, role: .Macro })
+        rows.push(ParamDesc { key: "bright", label: "Brightness", lo: 0.0, hi: 1.0, nominal: s.bright, role: .Macro })
+        rows.push(ParamDesc { key: "strings", label: "Unison", lo: 1.0, hi: 3.0, nominal: s.strings.to_f32(), scale: .Int, apply: .NextNote })
+        rows.push(ParamDesc { key: "detune_cents", label: "Spread", lo: 0.0, hi: 5.0, nominal: s.detune_cents, unit: .Cents })
+        rows.push(ParamDesc { key: "coupling", label: "Coupling", lo: 0.0, hi: 0.1, nominal: s.coupling })
+        rows.push(ParamDesc { key: "h_pol", label: "Horizontal", lo: 0.0, hi: 1.0, nominal: s.h_pol })
+        rows.push(ParamDesc { key: "key_scale", label: "Key scaling", lo: 0.0, hi: 1.0, nominal: s.key_scale })
+        rows.push(ParamDesc { key: "glide_cents", label: "Attack glide", lo: 0.0, hi: 30.0, nominal: s.glide_cents, unit: .Cents })
+    }
+
+    fn configure(mut r: Self, v: [f32]) {
+        if v.len() < 10 { return }
+        let s = r.spec
+        s.z = clamp_f32(v[0], 0.1, 10.0)
+        s.stiff = clamp_f32(v[1], 0.0, 2.0)
+        s.t60_s = clamp_f32(v[2], 0.1, 20.0)
+        s.bright = clamp_f32(v[3], 0.0, 1.0)
+        s.strings = clamp_f32(v[4], 1.0, 3.0).to_u8()
+        s.detune_cents = clamp_f32(v[5], 0.0, 5.0)
+        s.coupling = clamp_f32(v[6], 0.0, 0.1)
+        s.h_pol = clamp_f32(v[7], 0.0, 1.0)
+        s.key_scale = clamp_f32(v[8], 0.0, 1.0)
+        s.glide_cents = clamp_f32(v[9], 0.0, 30.0)
+        r.set_spec(s)
+    }
+}
+
+@inline
+priv fn ss_tap(l: SsLine, head: u64, mask: u64, delay: f64, weights: simd<f32, 4>) -> f32 {
+    if delay < 1.0 { return std.simd.f32x4.reduce_add(l.buf[(head + mask) & mask] * weights) }
+    let i = delay.to_u64()
+    let frac = std.simd.f32x4.splat((delay - i.to_f64()).to_f32())
+    let pos = head + mask + 1 - i
+    let x = l.buf[pos & mask]
+    let y = l.buf[(pos - 1) & mask]
+    std.simd.f32x4.reduce_add((x + frac * (y - x)) * weights)
+}
+
+priv fn ss_pickup(s: StiffString) -> f32 {
+    let x = s.ear_x
+    let beta = s.beta
+    if x < beta {
+        let d = 0.5 * s.brg.delay
+        let span = d * (x / beta).to_f64()
+        return (ss_tap(s.brg, s.head, s.mask, d - span, s.vertical) - ss_tap(s.brg, s.head, s.mask, d + span, s.vertical)) / s.count
+    }
+    let d = 0.5 * s.nut.delay
+    let span = d * ((1.0 - x) / (1.0 - beta)).to_f64()
+    (ss_tap(s.nut, s.head, s.mask, d - span, s.vertical) - ss_tap(s.nut, s.head, s.mask, d + span, s.vertical)) / s.count
+}
+
+@inline
+priv fn ss_step(mut s: StiffString) -> f32 {
+    let dv = std.simd.f32x4.splat(s.dv) * s.vertical
+    s.nut.buf[s.head] = s.from_brg + dv
+    s.brg.buf[s.head] = s.from_nut + dv
+    s.head = (s.head + 1) & s.mask
+    let tap = ss_tap(s.brg, s.head, s.mask, s.brg.delay * 0.5, s.vertical)
+    let zero = std.simd.f32x4.splat(0.0)
+    let left = zero - ss_read(mut s.nut, s.head, s.mask)
+    s.from_nut = left + std.simd.f32x4.splat(s.softness) * (s.from_nut - left)
+    let v = ss_read(mut s.brg, s.head, s.mask)
+    // The junction subtracts a rank-one projection with eigenvalue in
+    // [0, 0.1]. Orthogonal combinations retain their slower aftersound.
+    let vb = std.simd.f32x4.splat(s.c * std.simd.f32x4.reduce_add(v * s.junction))
+    v = vb * s.junction - v
+    // A shared bridge has a single speaking length on its short side.
+    // Put individual tuning and loss on each unison's long side.
+    if s.count > 1.0 { s.from_brg = v; v = s.from_nut }
+    s.loss = v + std.simd.f32x4.splat(s.pole) * (s.loss - v)
+    s.gain += std.simd.f32x4.splat(s.smoothing) * (s.goal - s.gain)
+    v = s.gain * (v + std.simd.f32x4.splat(s.shelf) * (s.loss - v))
+    for j in 0..4 {
+        let y = s.dispersion * v + s.ap[j]
+        s.ap[j] = v - s.dispersion * y
+        v = y
+    }
+    if s.count > 1.0 { s.from_nut = v } else { s.from_brg = v }
+    -tap / s.count
+}
+
+// A live crossing should carry the ringing fundamental into the other
+// representation. Only the freshly audible length of each line is needed.
+// Bound the projection by the recent wave level: y may include static load.
+priv fn ss_transfer(mut s: StiffString, into_modes: bool) {
+    let zero = std.simd.f32x4.splat(0.0)
+    let bound = 2.0 * std.f32.sqrt(s.power)
+    let shape = std.f32.sin(std.f32.PI * s.beta)
+    let v = clamp_f32((s.motion.v - s.dv) / shape, -bound, bound)
+    let x = clamp_f32(s.motion.y * std.f32.TAU * s.hz / shape, -bound, bound)
+    if into_modes {
+        s.modes.v = [zero; 4]
+        s.modes.x = [zero; 4]
+        s.modes.v[0] = std.simd.f32x4.from_array([v, 0.0, 0.0, 0.0])
+        s.modes.x[0] = std.simd.f32x4.from_array([x, 0.0, 0.0, 0.0])
+        return
+    }
+    s.ap = [zero; 4]
+    s.loss = zero
+    let (sn, cs) = std.f64.sin_cos(std.f64.TAU * s.hz.to_f64() * s.rate.dt())
+    let slope = std.f32.cos(std.f32.PI * s.beta)
+    let end = 4 + std.num.max(s.nut.offset, s.brg.offset)
+    let u = v
+    let y = x
+    for i in 0..end {
+        let to_nut = s.vertical * std.simd.f32x4.splat(0.5 * (u * shape - y * slope))
+        let to_brg = s.vertical * std.simd.f32x4.splat(0.5 * (u * shape + y * slope))
+        if i == 0 {
+            s.from_brg = to_nut
+            s.from_nut = to_brg
+        } else {
+            let j = (s.head + s.mask + 1 - i) & s.mask
+            s.nut.buf[j] = to_nut
+            s.brg.buf[j] = to_brg
+        }
+        let next = cs.to_f32() * u + sn.to_f32() * y
+        y = cs.to_f32() * y - sn.to_f32() * u
+        u = next
+    }
+}
+
+impl Resonator for StiffString {
+    fn tune(mut s: Self, hz: f32) {
+        let f = clamp_f32(hz, 22.0, s.rate.hz_f32() * 0.44)
+        if s.hz == f { return }
+        s.hz = f
+        ss_design(mut s)
+    }
+
+    fn place(mut s: Self, site: u64, x: f32) {
+        if site == SITE_EAR {
+            s.ear_x = clamp_f32(x, 0.0, 1.0)
+            if s.crossfade > 0.0 { ss_design(mut s) }
+            return
+        }
+        let beta = clamp_f32(x, 0.03, 0.48)
+        if s.beta == beta { return }
+        s.beta = beta
+        ss_design(mut s)
+    }
+
+    fn port(s: Self, site: u64) -> Port {
+        if site != SITE_EAR { return s.motion }
+        if s.ear_x == s.beta { return Port { v: s.motion.v, y: s.ear_y, g: 0.0 } }
+        let v = if s.blend < 1.0 && s.active { ss_pickup(s) } else { 0.0 }
+        Port { v: lerp_f32(v, s.modes.pickup, s.blend), y: s.ear_y, g: 0.0 }
+    }
+
+    fn apply(mut s: Self, site: u64, force: f32) {
+        if site == SITE_EAR { return }
+        let dv = force * s.motion.g
+        s.motion.v += dv
+        s.dv += dv
+    }
+
+    fn tick(mut s: Self) -> f32 {
+        if !s.active && s.dv == 0.0 { return 0.0 }
+        if !s.active {
+            s.active = true
+            s.glide = s.nut.goal * (std.f64.pow(2.0, -s.spec.glide_cents.to_f64() / 1200.0) - 1.0)
+        }
+        if s.crossfade != s.blend {
+            if s.blend == 0.0 || s.blend == 1.0 { ss_transfer(mut s, s.blend == 0.0) }
+            let step = 250.0 * s.rate.dt_f32()
+            s.blend += clamp_f32(s.crossfade - s.blend, -step, step)
+        }
+        s.motion.y = s.leak * s.motion.y + s.rate.dt_f32() * s.motion.v
+        let bridge: f32 = 0.0
+        let v: f32 = 0.0
+        let e: f32 = 0.0
+        if s.blend < 1.0 {
+            let base = s.nut.goal
+            s.nut.goal += s.glide
+            s.glide *= s.settle
+            bridge = ss_step(mut s)
+            s.nut.goal = base
+            v = std.simd.f32x4.reduce_add((s.from_nut + s.from_brg) * s.vertical) / s.count
+            e = std.simd.f32x4.reduce_add(s.from_nut * s.from_nut + s.from_brg * s.from_brg) / s.count
+        }
+        if s.blend > 0.0 {
+            let out = ss_modes(mut s.modes, s.dv)
+            bridge = lerp_f32(bridge, -out, s.blend)
+            v = lerp_f32(v, s.modes.contact, s.blend)
+            e = lerp_f32(e, v * v + out * out, s.blend)
+        }
+        s.motion.v = v
+        let ear_v = if s.ear_x == s.beta {
+            v
+        } else {
+            let ev = if s.blend < 1.0 { ss_pickup(s) } else { 0.0 }
+            lerp_f32(ev, s.modes.pickup, s.blend)
+        }
+        s.ear_y = s.leak * s.ear_y + s.rate.dt_f32() * ear_v
+        // Include the incident push before its first reflection arrives.
+        s.power += s.smoothing * (e + s.dv * s.dv - s.power)
+        if s.power < 1.0e-30 { s.quiet += 1 } else { s.quiet = 0 }
+        s.dv = 0.0
+        s.dc.step(bridge / s.motion.g)
+    }
+
+    fn damp(mut s: Self, felt: f32) {
+        let d = clamp_f32(felt, 0.0, 1.0)
+        if s.felt == d { return }
+        s.felt = d
+        ss_design(mut s)
+    }
+
+    fn energy(s: Self) -> f32 { s.power }
+
+    fn flush_denorm(mut s: Self) {
+        s.dc.flush()
+        if s.ear_y.abs() < 1.0e-30 { s.ear_y = 0.0 }
+        if s.active && s.quiet > s.mask {
+            let felt = s.felt
+            s.reset(0)
+            s.damp(felt)
+        }
+    }
+
+    fn zone_weights(_s: Self, hz: f32) -> simd<f32, 4> {
+        let k = 69.0 + 12.0 * std.f64.log2(hz.to_f64() / 440.0).to_f32()
+        let a = smoothstep_f32(30.0, 47.0, k)
+        let b = smoothstep_f32(47.0, 65.0, k)
+        let c = smoothstep_f32(65.0, 92.0, k)
+        std.simd.f32x4.from_array([1.0 - a, a - b, b - c, c])
+    }
+}
+
+priv fn ss_partial(audio: [f32], offset: u64, frames: u64, omega: f64) -> (f64, f64) {
+    let x: f64 = 0.0
+    let y: f64 = 0.0
+    for i in 0..frames {
+        let h = 1.0 - std.f64.cos(std.f64.TAU * i.to_f64() / frames.to_f64())
+        let sample = audio[i + offset].to_f64() * h
+        let (sn, cs) = std.f64.sin_cos(omega * (i + offset).to_f64())
+        x += sample * cs
+        y -= sample * sn
+    }
+    (x / frames.to_f64(), y / frames.to_f64())
+}
+
+priv fn ss_measure(audio: [f32], offset: u64, frames: u64, hop: u64, omega: f64) -> (f64, f64, f64) {
+    let (x, y) = ss_partial(audio, offset, frames, omega)
+    let (a, b) = ss_partial(audio, offset + hop, frames, omega)
+    let phase = std.f64.atan2(x * b - y * a, x * a + y * b)
+    let cents = 1200.0 * std.f64.log2(1.0 + phase / (omega * hop.to_f64()))
+    let mag = std.f64.sqrt(x * x + y * y)
+    (cents, mag, std.f64.sqrt(a * a + b * b) / mag)
+}
+
+test "synth.string: fundamental frequency and measured decay across rates" {
+    for rate in [SampleRate.cd(), SampleRate.studio(), SampleRate.studio().scaled(2u32) ?? SampleRate.cd(), SampleRate.studio().scaled(4u32) ?? SampleRate.cd()] {
+        let s = StiffString.new(StringSpec {})
+        s.prepare(StreamSpec { rate })
+        let audio = Vec.filled<f32>(rate.frames(1.4), 0.0)
+        for hz in [55.0f32, 110.0, 220.0, 440.0, 880.0, 2093.0] {
+            s.reset(1)
+            s.tune(hz)
+            s.apply(0, 1.0)
+            for i in 0..audio.len() { audio[i] = s.tick() }
+            let omega = std.f64.TAU * hz.to_f64() * rate.dt()
+            let (cents, mag, ratio) = ss_measure(audio.view_of(), rate.frames(0.2), rate.frames(0.35), rate.frames(0.75), omega)
+            let t60 = -0.75 * 3.0 / std.f64.log10(ratio)
+            assert mag > 1.0e-6 && cents.abs() < 1.0
+            assert (t60 / 3.5 - 1.0).abs() < 0.03
+        }
+    }
+}
+
+test "synth.string: passive impulse, cumulative port pushes and ear isolation" {
+    for rate in [SampleRate.from_hz(24000u32) ?? SampleRate.cd(), SampleRate.cd(), SampleRate.studio(), SampleRate.studio().scaled(2u32) ?? SampleRate.cd(), SampleRate.studio().scaled(4u32) ?? SampleRate.cd()] {
+        let s = StiffString.new(StringSpec { t60_s: 0.45 })
+        let b = Bow.new(BowSpec { speed: 0.0 })
+        let spec = StreamSpec { rate }
+        s.prepare(spec)
+        b.prepare(spec)
+        for hz in [55.0f32, 220.0, 4000.0] {
+            s.reset(2)
+            s.tune(hz)
+            s.place(0, 0.03)
+            s.place(SITE_EAR, 0.2)
+            s.apply(0, 40.0)
+            assert s.port(0).v == 20.0
+            s.apply(0, 60.0)
+            s.apply(SITE_EAR, 100.0)
+            assert s.port(0).v == 50.0 && s.port(SITE_EAR).g == 0.0
+            b.reset(2)
+            if hz == 220.0 { b.note_on(hz, 1.0) }
+            let prev: f64 = 1.0e10
+            let ear: f64 = 0.0
+            for _ in 0..4 {
+                let sum: f64 = 0.0
+                for _ in 0..rate.frames(0.15) {
+                    let p = s.port(0)
+                    let f = b.force(p)
+                    assert f * p.v <= 0.0
+                    s.apply(0, f)
+                    let out = s.tick()
+                    assert out.abs() < 1500.0
+                    sum += s.energy().to_f64()
+                    ear += s.port(SITE_EAR).v.abs().to_f64()
+                }
+                assert sum < prev
+                prev = sum
+            }
+            assert ear > 0.0
+        }
+    }
+}
+
+priv fn ss_rows<M: Module>(mut m: M, count: u64) {
+    m.prepare(StreamSpec {})
+    let rows = Vec.new<ParamDesc>()
+    m.describe(mut rows)
+    assert rows.len() == count
+    for j in 0..3 {
+        let vals = Vec.new<f32>()
+        for row in rows {
+            let n = if j == 0 { Norm.zero() } else if j == 1 { row.to_norm(row.nominal) } else { Norm.one() }
+            vals.push(row.to_physical(n))
+        }
+        m.configure(vals.view_of())
+        let check = Vec.new<ParamDesc>()
+        m.describe(mut check)
+        for i in 0..count {
+            let actual = check[i].nominal
+            assert std.f32.is_finite(actual)
+            assert (actual - vals[i]).abs() <= 1.0e-5 * (1.0 + actual.abs())
+        }
+    }
+}
+
+test "synth.contacts: parameter boundaries and spec sizes" {
+    assert std.mem.size_of<StringSpec>() <= 64 && std.mem.size_of<PluckSpec>() <= 64
+    assert std.mem.size_of<MalletSpec>() <= 64 && std.mem.size_of<BowSpec>() <= 64
+    let s = StiffString.new(StringSpec {})
+    let b = Bow.new(BowSpec {})
+    let m = Mallet.new(MalletSpec {})
+    let p = Pluck.new(PluckSpec {})
+    ss_rows(mut s, 10)
+    ss_rows(mut b, 9)
+    ss_rows(mut m, 8)
+    ss_rows(mut p, 5)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn ss_warm(mut s: StiffString, mut b: Bow, mut p: Pluck, mut m: Mallet, hz: f32) -> f32 {
+    s.tune(hz)
+    s.place(0, 0.12)
+    s.place(SITE_EAR, 0.29)
+    b.note_on(hz, 0.7)
+    m.note_on(hz, 0.5)
+    p.note_on(hz, 0.5)
+    let sum: f32 = 0.0
+    for i in 0..1024 {
+        let f = b.force(s.port(0)) + m.force(s.port(0)) + p.force(s.port(0))
+        s.apply(0, f)
+        sum += s.tick() + s.port(SITE_EAR).v
+        if i == 512 { s.damp(0.5) }
+    }
+    sum
+}
+
+test "synth.contacts: no allocations or copies after prepare" {
+    let s = StiffString.new(StringSpec.piano())
+    let b = Bow.new(BowSpec.piano())
+    let p = Pluck.new(PluckSpec.pick())
+    let m = Mallet.new(MalletSpec.stick())
+    let spec = StreamSpec {}
+    s.prepare(spec)
+    b.prepare(spec)
+    p.prepare(spec)
+    m.prepare(spec)
+    let x = ss_warm(mut s, mut b, mut p, mut m, 220.0)
+    let a = std.perf.heap_allocs()
+    let c = std.perf.buffer_copies()
+    let y = ss_warm(mut s, mut b, mut p, mut m, 110.0)
+    s.reset(2)
+    let z = ss_warm(mut s, mut b, mut p, mut m, 2400.0)
+    assert std.perf.heap_allocs() - a == 0
+    assert std.perf.buffer_copies() - c == 0
+    assert std.f32.is_finite(x + y + z) && y != 0.0 && z != 0.0
+}
+
+test "synth.string: a ringing tone survives both modal crossovers" {
+    let s = StiffString.new(StringSpec {})
+    let rate = SampleRate.cd()
+    s.prepare(StreamSpec { rate })
+    s.tune(1200.0)
+    s.place(0, 0.16)
+    s.apply(0, 1.0)
+    for _ in 0..rate.frames(0.06) { let _ = s.tick() }
+    for x in [0.06f32, 0.16] {
+        s.place(0, x)
+        let level: f32 = 0.0
+        for i in 0..rate.frames(0.02) {
+            let v = s.tick()
+            assert v.abs() < 10.0
+            if i > rate.frames(0.01) { level += v * v }
+        }
+        assert level > 1.0e-8
+    }
+}

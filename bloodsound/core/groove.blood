@@ -1,0 +1,141 @@
+/// Musical clock (`BeatGrid`), 16th-note swing and deterministic micro-timing (`Groove`).
+namespace bloodsound
+
+/// Shared tempo & bar/beat/16th subdivision clock.
+@derive(Copy)
+pub struct BeatGrid {
+    pub bpm: f64
+    pub beats_per_bar: u32 = 4u32
+    pub steps_per_beat: u32 = 4u32
+}
+
+pub fn BeatGrid.new(bpm: f64) -> BeatGrid {
+    let clean_bpm = if bpm > 1.0 { bpm } else { 120.0 }
+    BeatGrid { bpm: clean_bpm, beats_per_bar: 4u32, steps_per_beat: 4u32 }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn BeatGrid.beat_s(g: BeatGrid) -> f64 {
+    60.0 / g.bpm
+}
+
+@budget(max_heap_allocs: 0)
+pub fn BeatGrid.beat_ns(g: BeatGrid) -> u64 {
+    (60_000_000_000.0 / g.bpm + 0.5).to_u64()
+}
+
+@budget(max_heap_allocs: 0)
+pub fn BeatGrid.steps_per_bar(g: BeatGrid) -> u32 {
+    g.beats_per_bar * g.steps_per_beat
+}
+
+@budget(max_heap_allocs: 0)
+pub fn BeatGrid.step_ns(g: BeatGrid) -> u64 {
+    let spb = if g.steps_per_beat == 0u32 { 4.0 } else { g.steps_per_beat.to_f64() }
+    (60_000_000_000.0 / (g.bpm * spb) + 0.5).to_u64()
+}
+
+@budget(max_heap_allocs: 0)
+pub fn BeatGrid.bar_ns(g: BeatGrid) -> u64 {
+    g.beat_ns() * g.beats_per_bar.to_u64()
+}
+
+@budget(max_heap_allocs: 0)
+pub fn BeatGrid.bars_ns(g: BeatGrid, bars: u32) -> u64 {
+    g.bar_ns() * bars.to_u64()
+}
+
+/// Nanosecond timestamp of 1-based `bar` (`1..`) and 1-based `beat` (`1.0..`, e.g. `1, 1.0` -> `0 ns`).
+@budget(max_heap_allocs: 0)
+pub fn BeatGrid.bar_beat_ns(g: BeatGrid, bar_1based: u32, beat_1based: f64) -> u64 {
+    let b0 = if bar_1based > 0u32 { (bar_1based - 1u32).to_f64() } else { 0.0 }
+    let bt0 = if beat_1based > 1.0 { beat_1based - 1.0 } else { 0.0 }
+    let total_beats = b0 * g.beats_per_bar.to_f64() + bt0
+    (total_beats * (60_000_000_000.0 / g.bpm) + 0.5).to_u64()
+}
+
+/// Nanosecond timestamp of 1-based `bar` and 0-based 16th `step` (`0..15`).
+@budget(max_heap_allocs: 0)
+pub fn BeatGrid.bar_step_ns(g: BeatGrid, bar_1based: u32, step_0based: u32) -> u64 {
+    let b0 = if bar_1based > 0u32 { (bar_1based - 1u32).to_u64() } else { 0 }
+    let global_step = b0 * g.steps_per_bar().to_u64() + step_0based.to_u64()
+    global_step * g.step_ns()
+}
+
+/// Classic 16th-note swing + deterministic per-voice micro-timing pocket.
+@derive(Copy)
+pub struct Groove {
+    pub grid: BeatGrid
+    /// 16th-note swing percentage (`50.0` = straight, `55.0` = tight electronic pocket, `66.7` = triplet).
+    pub swing_pct: f32 = 50.0
+    /// Deterministic micro-timing jitter cap in milliseconds (`0.0..=8.0`).
+    pub humanize_ms: f32 = 0.0
+    pub seed: u64 = 0x5004_D501u64
+}
+
+pub fn Groove.straight(bpm: f64) -> Groove {
+    Groove { grid: BeatGrid.new(bpm), swing_pct: 50.0, humanize_ms: 0.0, seed: 0x5004_D501u64 }
+}
+
+pub fn Groove.mpc(bpm: f64, swing_pct: f32) -> Groove {
+    Groove {
+        grid: BeatGrid.new(bpm)
+        swing_pct: clamp_f32(swing_pct, 50.0, 75.0)
+        humanize_ms: 0.0
+        seed: 0x5004_D501u64
+    }
+}
+
+pub fn Groove.with_humanize_ms(g: Groove, ms: f32) -> Groove {
+    Groove { grid: g.grid, swing_pct: g.swing_pct, humanize_ms: clamp_f32(ms, 0.0, 8.0), seed: g.seed }
+}
+
+pub fn Groove.with_seed(g: Groove, seed: u64) -> Groove {
+    Groove { grid: g.grid, swing_pct: g.swing_pct, humanize_ms: g.humanize_ms, seed }
+}
+
+/// Computes the exact swung + humanized timestamp (ns) for `global_step` on `track_id`.
+/// Downbeats (`step % 4 == 0` on Beat 1) stay tight so structural cuts lock to video frames.
+@budget(max_heap_allocs: 0)
+pub fn Groove.step_time_ns(g: Groove, global_step: u32, track_id: u32) -> u64 {
+    let step_ns = g.grid.step_ns()
+    let base_ns = global_step.to_u64() * step_ns
+    let swing_delay_ns: u64 = if (global_step & 1u32) == 1u32 && g.swing_pct > 50.0 {
+        let ratio = ((g.swing_pct - 50.0) / 50.0).to_f64()
+        (step_ns.to_f64() * ratio + 0.5).to_u64()
+    } else {
+        0
+    }
+    let swung = base_ns + swing_delay_ns
+    if !(g.humanize_ms > 0.001) || global_step == 0u32 {
+        return swung
+    }
+    let rng = hash_event_seed(g.seed, track_id, global_step)
+    let bipolar = rng_bipolar(mut rng).to_f64()
+    let weight = if (global_step % g.grid.steps_per_bar()) == 0u32 { 0.2 } else { 1.0 }
+    let jitter_ns = (bipolar * g.humanize_ms.to_f64() * weight * 1_000_000.0).to_i64()
+    let target = swung.to_i64() + jitter_ns
+    if target <= 0i64 { 0 } else { target.to_u64() }
+}
+
+test "core.groove: 125 BPM 6-bar exact clock, 55% MPC swing, and humanized determinism" {
+    let g = Groove.mpc(125.0, 55.0).with_humanize_ms(1.5).with_seed(0xB62E_2719u64)
+    assert g.grid.beat_ns() == 480_000_000
+    assert g.grid.step_ns() == 120_000_000
+    assert g.grid.bar_ns() == 1_920_000_000
+    assert g.grid.bars_ns(6u32) == 11_520_000_000
+    assert g.grid.bar_beat_ns(1u32, 2.0) == 480_000_000
+    assert g.grid.bar_beat_ns(2u32, 3.0) == 2_880_000_000
+    assert g.grid.bar_beat_ns(6u32, 1.0) == 9_600_000_000
+
+    let straight = Groove.mpc(125.0, 55.0)
+    // Even 16th (step 2 = 240 ms) sits straight; odd 16th (step 1) sits at 55% of 240 ms = 132 ms.
+    assert straight.step_time_ns(0u32, 0u32) == 0
+    assert straight.step_time_ns(1u32, 0u32) == 132_000_000
+    assert straight.step_time_ns(2u32, 0u32) == 240_000_000
+
+    // Swing ceiling clamps, and humanize stays bit-deterministic for one seed.
+    assert (Groove.straight(125.0).with_humanize_ms(99.0).humanize_ms - 8.0).abs() < 0.001
+    assert g.step_time_ns(7u32, 3u32) == g.step_time_ns(7u32, 3u32)
+    assert g.step_time_ns(7u32, 3u32) > straight.step_time_ns(7u32, 3u32)
+}

@@ -1,0 +1,22 @@
+/// The pianos of blood-sound: the settings after `BS_INSTRUMENT` and `BS_LEVEL`.
+///
+/// Keep their order and add new ones at the end: their numbers are saved in songs.
+namespace catalog
+
+/// The Felt grand uses the struck sound engine, which calls its settings `exc.…`.
+pub const BS_PIANOS_CONTROLS: [BloodsoundControl; 14] = [
+    BloodsoundControl { key: "piano.hammer_hardness|exc.tilt_db", name: "Hammer", text: "Harder hammers give a brighter start to each note." }
+    BloodsoundControl { key: "piano.felt|exc.dark_db", name: "Felt", text: "More felt takes the edge off the strings, especially on soft notes." }
+    BloodsoundControl { key: "piano.lid", name: "Lid", text: "Open the lid to let more of the high notes through." }
+    BloodsoundControl { key: "piano.body|exc.thump_db", name: "Body", text: "Bring out the wood under each note." }
+    BloodsoundControl { key: "piano.unison_detune", name: "Unison", text: "Tune the strings of each key a little further apart for a wavering sound." }
+    BloodsoundControl { key: "piano.inharmonicity", name: "Stretch", text: "Raise the upper overtones, as on a stiffer string." }
+    BloodsoundControl { key: "piano.string_length", name: "String length", text: "Longer strings give a fuller bass and ring for longer." }
+    BloodsoundControl { key: "piano.age_wear|exc.loose_db", name: "Age", text: "Let the keys grow uneven in touch or tuning." }
+    BloodsoundControl { key: "piano.mech_noise|exc.noise_db", name: "Key noise", text: "Hear more of the moving parts as you play." }
+    BloodsoundControl { key: "piano.sympathetic", name: "Ring along", text: "Let other strings answer the ones you play, especially with the pedal down." }
+    BloodsoundControl { key: "piano.stereo_width", name: "Width", text: "Spread the sound further between the speakers." }
+    BloodsoundControl { key: "piano.drive", name: "Drive", text: "Push the amplifier of the electric pianos for a rougher edge." }
+    BloodsoundControl { key: "piano.tremolo_depth", name: "Tremolo", text: "Make the tine piano move from side to side or the reed piano pulse." }
+    BloodsoundControl { key: "piano.tremolo_hz", name: "Tremolo speed", text: "Set how fast the electric piano moves when Tremolo is up." }
+]

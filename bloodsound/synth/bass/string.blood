@@ -1,0 +1,724 @@
+/// Single plucked double-bass string voice for [[UprightBass]] v3:
+/// up to 192 body-deconvolved 2-stage partials (48 SIMD `f32x4` quads), 16-partial secondary
+/// polarization for Weinreich beating/bloom, fixed-frequency body sampling, wound-string
+/// inharmonicity, tension-modulation pitch drop, fretless micro-intonation & continuous `+-12 st`
+/// slides, pluck-position comb, ghost notes, and alias-safe unilateral ebony fingerboard buzz.
+namespace bloodsound
+
+priv const SU_MAX_P: u64 = 192
+priv const SU_QUADS: u64 = 48
+priv const SU_POL2_P: u64 = 16
+priv const SU_POL2_Q: u64 = 4
+priv const SU_STEP: u32 = 32u32
+priv const SU_LN1000: f32 = 6.9077553
+priv const SU_DB2: f32 = 0.16609640474436813
+
+// Touch and bend ramps reuse frame-counted f64 RdRamp (reeds_organ.blood) so tiny deltas never stall.
+
+@inline
+priv fn su_dec_log(code: u32, lo: f32, hi: f32) -> f32 {
+    let u = code.to_f32() / 255.0
+    lo * fast_exp(u * std.f32.ln(hi / lo))
+}
+
+/// Decodes one packed `u32` partial: `(a0_db, t_fast_s, a_slow_rel_db, t_slow_s)`.
+@inline
+priv fn su_unpack(w: u32) -> (f32, f32, f32, f32) {
+    let c0 = w & 0xFFu32
+    if c0 == 255u32 { return (-130.0, 0.05, -60.0, 0.10) }
+    let a0 = 12.0 - 0.5 * c0.to_f32()
+    let tf = su_dec_log((w >> 8) & 0xFFu32, 0.008, 10.0)
+    let ar = -0.25 * ((w >> 16) & 0xFFu32).to_f32()
+    let ts = su_dec_log((w >> 24) & 0xFFu32, 0.025, 18.0)
+    (a0, tf, ar, ts)
+}
+
+/// Finds the two bracketing anchor indices (in `0..UBD_N_ANCHORS`) for `string_id` and `midi`.
+priv fn su_find_anchors(sid: u8, midi: f32) -> (u64, u64, f32) {
+    let lo: u64 = 0; let hi: u64 = 0; let found = false
+    for ai in 0..UBD_N_ANCHORS {
+        let m_off = ai * 3 * 8
+        if UBD_LAYER_META[m_off].to_u8() != sid { continue }
+        let am = UBD_LAYER_META[m_off + 1].to_f32()
+        if !found { lo = ai; hi = ai; found = true; continue }
+        if am <= midi { lo = ai; hi = ai }
+        else if UBD_LAYER_META[hi * 24 + 1].to_f32() <= midi { hi = ai }
+    }
+    if lo == hi { return (lo, hi, 0.0) }
+    let ml = UBD_LAYER_META[lo * 24 + 1].to_f32()
+    let mh = UBD_LAYER_META[hi * 24 + 1].to_f32()
+    let u = if mh > ml + 0.01 { clamp_f32((midi - ml) / (mh - ml), 0.0, 1.0) } else { 0.0 }
+    (lo, hi, u)
+}
+
+@inline
+priv fn su_layer_partial(ai: u64, l: u64, p: u64) -> (f32, f32, f32, f32) {
+    let mo = (ai * 3 + l) * 8
+    let np = UBD_LAYER_META[mo + 3].to_u64()
+    if p >= np { return (-130.0, 0.05, -60.0, 0.10) }
+    let off = UBD_LAYER_META[mo + 4].to_u64()
+    su_unpack(UBD_PARTIALS[off + p])
+}
+
+@inline
+priv fn su_blend_p(a: (f32, f32, f32, f32), b: (f32, f32, f32, f32), u: f32) -> (f32, f32, f32, f32) {
+    let ha = a.0 > -120.0; let hb = b.0 > -120.0
+    if !ha && !hb { return (-130.0, 0.05, -60.0, 0.10) }
+    let a0 = if ha && hb { a.0 + u * (b.0 - a.0) }
+        else if ha { a.0 - 24.0 * u }
+        else { b.0 - 24.0 * (1.0 - u) }
+    let tf = if ha && hb { fast_exp(std.f32.ln(a.1) + u * (std.f32.ln(b.1) - std.f32.ln(a.1))) } else if ha { a.1 } else { b.1 }
+    let ar = if ha && hb { a.2 + u * (b.2 - a.2) } else if ha { a.2 } else { b.2 }
+    let ts = if ha && hb { fast_exp(std.f32.ln(a.3) + u * (std.f32.ln(b.3) - std.f32.ln(a.3))) } else if ha { a.3 } else { b.3 }
+    (a0, tf, ar, ts)
+}
+
+@derive(Copy)
+priv struct SuPluck {
+    note: NoteRef
+    sid: u8        // 0=C-ext, 1=E, 2=A, 3=D, 4=G
+    hz: f32        // target fundamental (including tuning_cents)
+    vel: f32       // 0..1
+    seed: u64
+    aim_cents: f32
+    vib_cents: f32
+    buzz_amt: f32
+    noise_gain: f32
+    legato_from_st: f32 = 0.0
+    legato_ms: f32 = 0.0
+}
+
+/// One sounding double-bass pluck (pre-allocated in `prepare`, zero heap ops during `run`).
+priv struct SuVoice {
+    live: bool = false
+    held: bool = false
+    released: bool = false
+    is_open: bool = false
+    is_ghost: bool = false
+    note: NoteRef = NoteRef { key: 0u8, channel: 0u8 }
+    gen: u64 = 0
+    sid: u8 = 1u8
+    n: u32 = 0u32
+    age_s: f32 = 0.0
+    env_t: f32 = 0.0
+    base_hz: f32 = 55.0
+    cur_hz: f32 = 55.0
+    last_hz: f32 = 0.0
+    b_inh: f32 = 0.00004
+    vel: f32 = 0.6
+    note_gain: f32 = 0.1
+    noise_gain: f32 = 1.0
+    energy_est: f32 = 0.0
+    // Pitch expression
+    drop_c: f32 = 0.0
+    drop_tau: f32 = 0.068
+    miss_c: f32 = 0.0
+    vib_max_c: f32 = 14.0
+    vib_hz: f32 = 4.6
+    vib_ph: f32 = 0.0
+    ou_seed: u64 = 1u64
+    ou_f0_c: f32 = 0.0
+    ou_jit_c: f32 = 0.0
+    ou_amp: [f32; 8] = [0.0; 8]
+    ou_shim: [f32; 8] = [0.0; 8]
+    sh_ph: f32 = 0.0
+    glide_st: f32 = 0.0
+    glide_fall: f32 = 0.0
+    // Pluck position & touch lanes
+    xp_base: f32 = 0.21
+    bend: RdRamp = RdRamp {}
+    palm: RdRamp = RdRamp {}
+    place: RdRamp = RdRamp {}
+    bright: RdRamp = RdRamp { val: 0.5, from: 0.5, to: 0.5 }
+    dig: RdRamp = RdRamp {}
+    prev_bend_st: f32 = 0.0
+    slide_speed: f32 = 0.0
+    // Attack & release
+    rise_lo_s: f32 = 0.024
+    rise_hi_s: f32 = 0.004
+    rel_t60: f32 = 0.0
+    rel_drop: [f32; 192] = [0.0; 192]
+    rel_fall: [f32; 192] = [0.0; 192]
+    res_drop: f32 = 0.0
+    res_fall: f32 = 0.0
+    // Primary (vertical) polarization: 192 partials = 48 quads
+    quads: u64 = 0
+    np: u64 = 0
+    zr: [simd<f32, 4>; 48] = [std.simd.f32x4.splat(0.0); 48]
+    zi: [simd<f32, 4>; 48] = [std.simd.f32x4.splat(0.0); 48]
+    cr: [simd<f32, 4>; 48] = [std.simd.f32x4.splat(1.0); 48]
+    ci: [simd<f32, 4>; 48] = [std.simd.f32x4.splat(0.0); 48]
+    amp: [simd<f32, 4>; 48] = [std.simd.f32x4.splat(0.0); 48]
+    inc: [simd<f32, 4>; 48] = [std.simd.f32x4.splat(0.0); 48]
+    // Secondary (horizontal) polarization: lowest 16 partials = 4 quads (Weinreich beating)
+    p2_zr: [simd<f32, 4>; 4] = [std.simd.f32x4.splat(0.0); 4]
+    p2_zi: [simd<f32, 4>; 4] = [std.simd.f32x4.splat(0.0); 4]
+    p2_cr: [simd<f32, 4>; 4] = [std.simd.f32x4.splat(1.0); 4]
+    p2_ci: [simd<f32, 4>; 4] = [std.simd.f32x4.splat(0.0); 4]
+    p2_amp: [simd<f32, 4>; 4] = [std.simd.f32x4.splat(0.0); 4]
+    p2_inc: [simd<f32, 4>; 4] = [std.simd.f32x4.splat(0.0); 4]
+    p2_df: [f32; 16] = [0.0; 16]
+    // Per-partial decoded 2-stage params (linear amplitude, decay rate ln1000/T60, inharmonic ratio)
+    ratio_k: [f32; 192] = [0.0; 192]
+    af: [f32; 192] = [0.0; 192]
+    aslow: [f32; 192] = [0.0; 192]
+    rf: [f32; 192] = [0.0; 192]
+    rs: [f32; 192] = [0.0; 192]
+    // 24-band residual envelope (blended across velocity layers, 24 * 10) + current squared RMS
+    res_env: Vec<f32> = []
+    res_pw: [f32; 24] = [0.0; 24]
+    // Nonlinear ebony fingerboard collision / buzz state
+    buzz_amt: f32 = 0.0
+    buzz_y0: f32 = 0.7
+    buzz_prev_d: f32 = 0.0
+    buzz_prev_y: f32 = 0.0
+    buzz_sr_sc: f32 = 1.0
+    buzz_pre: RateBiquad = RateBiquad.identity()
+    buzz_aa1: RateBiquad = RateBiquad.identity()
+    buzz_aa2: RateBiquad = RateBiquad.identity()
+    buzz_hp: RateBiquad = RateBiquad.identity()
+    buzz_pk: RateBiquad = RateBiquad.identity()
+    buzz_lp: RateBiquad = RateBiquad.identity()
+    last_f0_sig: f32 = 0.0
+    body_lut: Vec<f32> = []
+    bode_ph: Vec<f32> = []
+    p_env: Vec<f32> = []
+    p_a0: [f32; 24] = [0.0; 24]
+    p_tscale: [f32; 24] = [1.0; 24]
+    p_rs0: [f32; 24] = [20.0; 24]
+}
+
+/// Prepares a standalone `SuVoice` with its own 224-bin body tables (used by unit tests).
+priv fn su_prepare(mut v: SuVoice, rate: SampleRate) {
+    su_prepare_shared(mut v, rate)
+    let (blut, bph) = ub4_build_body_tables(rate, UB4_NOM_BODY_MIX)
+    v.body_lut = blut; v.bode_ph = bph
+}
+
+/// Prepares a `SuVoice` that borrows shared 224-bin body tables from [[UprightBass]].
+priv fn su_prepare_shared(mut v: SuVoice, rate: SampleRate) {
+    v.res_env = Vec.filled(240, -120.0)
+    v.p_env = Vec.filled(UB4_ENV_P * UB4_ENV_K, -120.0)
+    // Physical velocity damping time constant (0.375 ms) scaled to the 4x oversampled buzz rate.
+    v.buzz_sr_sc = (4.0 * rate.hz() * 0.000375).to_f32()
+    // Pre-bandlimit driver and run 4th-order Butterworth AA at 4x (normalized freq = fc / 4).
+    let sr_f = rate.hz_f32()
+    v.buzz_pre = RateBiquad.lowpass(rate, std.num.min(1800.0, 0.08 * sr_f), 0.707)
+    let aa_hz = 0.25 * std.num.min(9600.0, 0.34 * sr_f)
+    v.buzz_aa1 = RateBiquad.lowpass(rate, aa_hz, 0.541)
+    v.buzz_aa2 = RateBiquad.lowpass(rate, aa_hz, 1.307)
+    // Woody ebony fingerboard voicing (no 1.75 kHz +4.5 dB / 9.2 kHz electric-bass fret clank).
+    v.buzz_hp = RateBiquad.highpass(rate, 180.0, 0.70)
+    v.buzz_pk = RateBiquad.peak(rate, 920.0, 1.05, 2.0)
+    v.buzz_lp = RateBiquad.lowpass(rate, std.num.min(3600.0, 0.35 * sr_f), 0.72)
+    v.live = false
+}
+
+priv fn su_reset(mut v: SuVoice) {
+    v.live = false; v.held = false; v.released = false; v.gen = 0; v.quads = 0; v.energy_est = 0.0
+    v.slide_speed = 0.0; v.last_f0_sig = 0.0; v.buzz_prev_d = 0.0; v.buzz_prev_y = 0.0
+    for b in 0..24 { v.res_pw[b] = 0.0 }
+    v.buzz_pre.reset(); v.buzz_aa1.reset(); v.buzz_aa2.reset()
+    v.buzz_hp.reset(); v.buzz_pk.reset(); v.buzz_lp.reset()
+}
+
+@inline
+priv fn su_flush(mut v: SuVoice) {
+    v.buzz_pre.flush(); v.buzz_aa1.flush(); v.buzz_aa2.flush()
+    v.buzz_hp.flush(); v.buzz_pk.flush(); v.buzz_lp.flush()
+    v.buzz_prev_d = denorm_guard(v.buzz_prev_d)
+    v.buzz_prev_y = denorm_guard(v.buzz_prev_y)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn su_strike(mut v: SuVoice, rate: SampleRate, pk: SuPluck) {
+    su_strike_with(mut v, rate, pk, [])
+}
+
+@budget(max_heap_allocs: 0)
+priv fn su_strike_with(mut v: SuVoice, rate: SampleRate, pk: SuPluck, shared_bode_ph: [f32]) {
+    let seed = pk.seed | 1u64
+    let asked = clamp_f32(pk.vel, 0.01, 1.0)
+    let midi = pk.note.key.to_f32()
+    let sid = std.num.min(4u8, pk.sid)
+    let fret = std.num.max(0, pk.note.key.to_i32() - UB_OPEN_MIDI5[sid.to_u64()])
+    let is_open = fret == 0 && (sid > 0u8 || pk.note.key == 24u8)
+    // Ghost/dead note smoothly engages below vel 0.185 (pp = 0.22..0.25 stays 100% ringing).
+    let ghost = clamp_f32((0.185 - asked) / 0.055, 0.0, 1.0)
+    // Per-pluck deterministic loudness & velocity jitter (natural human round-robin).
+    let jit_db = 0.65 * (rng_bipolar(mut seed) + rng_bipolar(mut seed))
+    let vel = clamp_f32(asked + 0.024 * rng_bipolar(mut seed), 0.02, 1.0)
+    let loud_db = -21.0 + 21.0 * (vel - 0.90) - 10.0 * std.num.max(0.0, 0.24 - vel) + jit_db - 4.5 * ghost
+    let note_gain = db_to_lin(loud_db)
+
+    v.live = true; v.held = true; v.released = false
+    v.is_open = is_open; v.is_ghost = ghost > 0.35
+    v.note = pk.note; v.sid = sid; v.n = 0u32; v.age_s = 0.0; v.env_t = 0.0
+    v.base_hz = clamp_f32(pk.hz, 20.0, 0.40 * rate.hz_f32())
+    v.cur_hz = v.base_hz; v.last_hz = 0.0
+    v.vel = vel; v.note_gain = note_gain; v.noise_gain = pk.noise_gain
+    v.energy_est = note_gain
+    v.b_inh = clamp_f32(UBD_STRING_B[sid.to_u64()] * fast_exp2(fret.to_f32() / 6.0), 1.0e-5, 0.00065)
+
+    // Tension-modulation pitch drop (refined below from bilinearly interpolated layer drop_x4).
+    let drop_jit = 0.8 + 0.4 * rng_u01(mut seed)
+    v.drop_c = UBD_STRING_DROP_C[sid.to_u64()] * std.f32.pow(vel, 1.65) * drop_jit * (1.0 - 0.7 * ghost)
+    v.drop_tau = (0.058 + 0.026 * (1.0 - sid.to_f32() * 0.2)) * (0.85 + 0.3 * rng_u01(mut seed))
+    // Subtle fretless micro-intonation (zero on open strings, settles mostly within 75 ms).
+    v.miss_c = if is_open { 0.0 } else { pk.aim_cents * (0.72 * rng_bipolar(mut seed) - 0.12) }
+    v.vib_max_c = if is_open { 0.0 } else { pk.vib_cents }
+    v.vib_hz = 4.35 + 0.55 * rng_u01(mut seed)
+    v.vib_ph = rng_u01(mut seed)
+    v.ou_seed = splitmix64_next(mut seed) | 1u64
+    v.ou_f0_c = 0.0; v.ou_jit_c = 0.0; v.ou_amp = [0.0; 8]; v.ou_shim = [0.0; 8]
+    v.sh_ph = rng_u01(mut seed)
+    v.glide_st = pk.legato_from_st
+    v.glide_fall = if pk.legato_ms > 1.0 && pk.legato_from_st.abs() > 0.01 {
+        fast_exp(-(SU_STEP.to_f32() * rate.dt_f32()) / (0.00045 * pk.legato_ms))
+    } else { 0.0 }
+
+    // Touch lanes reset cleanly on each fresh pluck (Bright neutral = 0.5).
+    v.xp_base = clamp_f32(0.21 + 0.018 * rng_bipolar(mut seed), 0.14, 0.29)
+    rd_ramp_set(mut v.bend, 0.0); rd_ramp_set(mut v.palm, 0.0); rd_ramp_set(mut v.place, 0.0)
+    rd_ramp_set(mut v.bright, 0.5); rd_ramp_set(mut v.dig, 0.0)
+    v.prev_bend_st = 0.0; v.slide_speed = 0.0
+    v.rel_t60 = 0.0; v.res_drop = 0.0; v.res_fall = 0.0
+
+    // Bilinear lookup in (anchor midi, velocity layer).
+    let (a_lo, a_hi, u_m) = su_find_anchors(sid, midi)
+    let l_lo: u64 = if vel < 0.60 { 0 } else { 1 }
+    let l_hi: u64 = l_lo + 1
+    let v0: f32 = if l_lo == 0 { 0.29 } else { 0.60 }
+    let v1: f32 = if l_lo == 0 { 0.60 } else { 0.90 }
+    let u_v = clamp_f32((vel - v0) / (v1 - v0), 0.0, 1.0)
+    let below_pp = std.num.max(0.0, 0.29 - vel)
+
+    // True bilinear interpolation of attack rise times (low-partial bloom vs upper-partial snap).
+    let m00 = (a_lo * 3 + l_lo) * 8; let m01 = (a_lo * 3 + l_hi) * 8
+    let m10 = (a_hi * 3 + l_lo) * 8; let m11 = (a_hi * 3 + l_hi) * 8
+    let rlo_a = UBD_LAYER_META[m00 + 5].to_f32() + u_v * (UBD_LAYER_META[m01 + 5].to_f32() - UBD_LAYER_META[m00 + 5].to_f32())
+    let rlo_b = UBD_LAYER_META[m10 + 5].to_f32() + u_v * (UBD_LAYER_META[m11 + 5].to_f32() - UBD_LAYER_META[m10 + 5].to_f32())
+    let rhi_a = UBD_LAYER_META[m00 + 6].to_f32() + u_v * (UBD_LAYER_META[m01 + 6].to_f32() - UBD_LAYER_META[m00 + 6].to_f32())
+    let rhi_b = UBD_LAYER_META[m10 + 6].to_f32() + u_v * (UBD_LAYER_META[m11 + 6].to_f32() - UBD_LAYER_META[m10 + 6].to_f32())
+    let rlo = 0.5 * (rlo_a + u_m * (rlo_b - rlo_a))
+    let rhi = 0.25 * (rhi_a + u_m * (rhi_b - rhi_a))
+    let r_jit = 0.88 + 0.24 * rng_u01(mut seed)
+    let dc_meta = ub4_layer_drop_c(m00, m01, m10, m11, u_v, u_m)
+    let dc_sc = if vel < 0.29 { vel / 0.29 } else if vel > 0.90 { 1.0 + 1.8 * (vel - 0.90) } else { 1.0 }
+    if dc_meta > 0.05 { v.drop_c = dc_meta * dc_sc * drop_jit * (1.0 - 0.7 * ghost) }
+    // Smoothstep spans 10..90% in 0.60 * rise_s; balanced fleshy finger-pad bloom & crisp pluck release.
+    v.rise_lo_s = 0.001 * clamp_f32(rlo * 1.72 * r_jit, 16.0, 68.0)
+    v.rise_hi_s = 0.001 * clamp_f32(rhi * 1.25 * r_jit, 2.4, 26.0)
+    if ghost > 0.1 { v.rise_lo_s = v.rise_lo_s * (1.0 - 0.55 * ghost) }
+
+    let spot = splitmix64_next(mut seed)
+    let t_jit_all = 0.93 + 0.14 * rng_u01(mut seed)
+    let nyq = 0.45 * rate.hz_f32()
+    let last_p: u64 = 0
+    for p in 0..SU_MAX_P {
+        v.rel_drop[p] = 0.0; v.rel_fall[p] = 0.0
+        v.af[p] = 0.0; v.aslow[p] = 0.0; v.rf[p] = 20.0; v.rs[p] = 20.0
+        let kf = (p + 1).to_f32()
+        let rk = kf * std.f32.sqrt(1.0 + v.b_inh * kf * kf)
+        v.ratio_k[p] = rk
+        let fk = v.base_hz * rk
+        if fk > std.num.min(13500.0, nyq) { continue }
+        let p00 = su_layer_partial(a_lo, l_lo, p)
+        let p01 = su_layer_partial(a_lo, l_hi, p)
+        let p10 = su_layer_partial(a_hi, l_lo, p)
+        let p11 = su_layer_partial(a_hi, l_hi, p)
+        let (a0_db, tf0, ar_db, ts0) = su_blend_p(su_blend_p(p00, p01, u_v), su_blend_p(p10, p11, u_v), u_m)
+        if a0_db < -108.0 { continue }
+        // Per-pluck smooth spectral contour (authentic round-robin variation) + soft-stroke darkening.
+        let oct = clamp_f32(std.f32.log2(std.num.max(40.0, fk) / 300.0), -3.0, 5.0)
+        let contour = 1.05 * hv_contour(spot, fk) + 0.25 * rng_bipolar(mut seed)
+        let dark = -3.5 * below_pp * std.num.max(0.0, oct + 1.0) - 5.5 * ghost * std.num.max(0.0, oct + 0.5)
+        let a_lin = note_gain * fast_exp2(clamp_f32(a0_db + contour + dark, -120.0, 14.0) * SU_DB2)
+        // Energy-preserving split between prompt (vertical) and slow (horizontal) polarizations.
+        let sr_lin = clamp_f32(fast_exp2(ar_db * SU_DB2), 0.0, 0.88)
+        let sf_lin = std.f32.sqrt(std.num.max(0.08, 1.0 - sr_lin * sr_lin))
+        let pj = t_jit_all * (0.90 + 0.20 * rng_u01(mut seed))
+        let tf = if ghost > 0.01 {
+            let gt = clamp_f32(0.095 * std.f32.pow(120.0 / std.num.max(45.0, fk), 0.45), 0.018, 0.12)
+            tf0 * pj * (1.0 - ghost) + gt * ghost
+        } else { tf0 * pj }
+        let ts = if ghost > 0.01 {
+            let gt = clamp_f32(0.115 * std.f32.pow(120.0 / std.num.max(45.0, fk), 0.45), 0.022, 0.14)
+            ts0 * pj * (1.0 - ghost) + gt * ghost
+        } else { ts0 * pj }
+        v.af[p] = a_lin * sf_lin
+        v.aslow[p] = a_lin * sr_lin
+        v.rf[p] = SU_LN1000 / std.num.max(0.008, tf)
+        v.rs[p] = SU_LN1000 / std.num.max(0.020, ts)
+        if p < UB4_ENV_P {
+            v.p_a0[p] = if ghost > 0.01 { 0.0 } else { a_lin }
+            v.p_tscale[p] = 1.0 / std.num.max(0.5, pj)
+            v.p_rs0[p] = SU_LN1000 / std.num.max(0.020, ts0)
+            ub4_fill_env(a_lo, a_hi, l_lo, l_hi, u_v, u_m, p, mut v.p_env)
+        }
+        last_p = p + 1
+    }
+    v.np = last_p
+    v.quads = (last_p + 3) / 4
+    let z = std.simd.f32x4.splat(0.0)
+    let one = std.simd.f32x4.splat(1.0)
+    // Dispersed plucked-string phases with relaxed per-pluck variation (natural ~16-18 dB crest and
+    // kurtosis ~11, no needle-spike piano-hammer peak, low cross-pluck correlation).
+    let phi0 = rng_u01(mut seed).to_f64()
+    for q in 0..SU_QUADS {
+        v.amp[q] = z; v.inc[q] = z; v.cr[q] = one; v.ci[q] = z
+        if q < v.quads {
+            let r: [f32; 4] = [1.0; 4]; let im: [f32; 4] = [0.0; 4]
+            for l in 0..4 {
+                let p = q * 4 + l
+                let bph = if !shared_bode_ph.is_empty() { shared_bode_ph } else { v.bode_ph.view_of() }
+                let ph = ub4_pluck_phase(p, v.base_hz * v.ratio_k[p], v.xp_base, phi0, bph, mut seed)
+                let (sn, cs) = std.f64.sin_cos(ph)
+                r[l] = cs.to_f32(); im[l] = sn.to_f32()
+            }
+            v.zr[q] = std.simd.f32x4.from_array(r)
+            v.zi[q] = std.simd.f32x4.from_array(im)
+        }
+    }
+    for q in 0..SU_POL2_Q {
+        v.p2_amp[q] = z; v.p2_inc[q] = z; v.p2_cr[q] = one; v.p2_ci[q] = z
+        let r: [f32; 4] = [1.0; 4]; let im: [f32; 4] = [0.0; 4]
+        let zr0 = std.simd.f32x4.to_array(v.zr[q])
+        let zi0 = std.simd.f32x4.to_array(v.zi[q])
+        for l in 0..4 {
+            let p = q * 4 + l
+            // Both polarizations are launched by the same finger stroke: offset phase by 0.14..0.34 turns.
+            let dph = (0.14 + 0.20 * rng_u01(mut seed).to_f64()) * std.f64.TAU
+            let (ds, dc) = std.f64.sin_cos(dph)
+            let cr = dc.to_f32(); let sr0 = ds.to_f32()
+            r[l] = zr0[l] * cr - zi0[l] * sr0
+            im[l] = zr0[l] * sr0 + zi0[l] * cr
+            let sgn: f32 = if (p % 2) == 0 { 1.0 } else { -1.0 }
+            // Realistic double-bass 2-polarization beating rates (~0.30..2.8 Hz, natural Weinreich bloom).
+            v.p2_df[p] = sgn * std.num.min(2.8, (0.30 + 0.14 * p.to_f32()) * (0.65 + 0.70 * rng_u01(mut seed)))
+        }
+        v.p2_zr[q] = std.simd.f32x4.from_array(r)
+        v.p2_zi[q] = std.simd.f32x4.from_array(im)
+    }
+
+    // Blend 24x10 residual table for this string group & velocity.
+    let grp: u64 = if sid <= 1u8 { 0 } else { (sid - 1u8).to_u64() }
+    let f_thr: f32 = if sid < 4u8 { 3.5 } else { 13.5 }
+    let u_pos = if UBD_RES_DB.len() >= 24 * 240 { clamp_f32((fret.to_f32() - f_thr) / 3.0, 0.0, 1.0) } else { 0.0 }
+    let b0 = (grp * 3 + l_lo) * 240; let b1 = (grp * 3 + l_hi) * 240
+    let h0 = ((grp + 4) * 3 + l_lo) * 240; let h1 = ((grp + 4) * 3 + l_hi) * 240
+    let rspot = spot ^ 0xC0FF_EE11u64
+    let res_jit = 0.55 * rng_bipolar(mut seed)
+    if v.res_env.len() >= 240 {
+        for b in 0..24 {
+            let fc = ubs_band_hz(b).to_f32()
+            // Warm acoustic residual voicing: keep 60 Hz..1.6 kHz woody body/string breath full (avoids
+            // sterile glassy sine-wave HNR), while taming excess 2.5..16.5 kHz hiss/zing.
+            let band_eq: f32 = if b <= 3 { 0.8 }
+                else if b <= 11 { 2.0 }
+                else if b <= 14 { 2.0 - 0.95 * (b - 11).to_f32() }
+                else { -0.85 - 0.65 * (b - 14).to_f32() }
+            let bc = 0.70 * hv_contour(rspot, fc) + res_jit - 0.20 + band_eq
+            for k in 0..10 {
+                let idx = b * 10 + k
+                let da0 = -0.5 * UBD_RES_DB[b0 + idx].to_f32(); let db0 = -0.5 * UBD_RES_DB[b1 + idx].to_f32()
+                let da = if u_pos > 0.0 { da0 + u_pos * (-0.5 * UBD_RES_DB[h0 + idx].to_f32() - da0) } else { da0 }
+                let db = if u_pos > 0.0 { db0 + u_pos * (-0.5 * UBD_RES_DB[h1 + idx].to_f32() - db0) } else { db0 }
+                // Softer residual on legato slide re-articulation.
+                let leg = if pk.legato_ms > 1.0 && k < 3 { -6.0 } else { 0.0 }
+                v.res_env[idx] = da + u_v * (db - da) + bc + leg
+            }
+            v.res_pw[b] = 0.0
+        }
+    }
+
+    // Ebony fingerboard barrier: clean & woody at pp/mf, rising organically on hard f/ff digs;
+    // raising `bass.buzz` above 0.15 lowers the threshold so the knob remains expressive at mf too.
+    let s_buzz: f32 = if sid == 0u8 { 1.45 } else if sid == 1u8 { 1.25 } else if sid == 2u8 { 1.05 } else if sid == 3u8 { 0.85 } else { 0.68 }
+    let bz_extra = std.num.max(0.0, pk.buzz_amt - 0.15)
+    let bz_thr = clamp_f32(0.58 - 0.36 * bz_extra, 0.24, 0.58)
+    let bz_u = clamp_f32((vel - bz_thr) / (1.0 - bz_thr), 0.0, 1.0)
+    v.buzz_amt = pk.buzz_amt * s_buzz * std.f32.pow(bz_u, 2.0) * (1.0 - 0.5 * ghost)
+    v.buzz_y0 = clamp_f32(1.12 - 0.52 * vel - 0.20 * bz_extra - (if is_open { 0.0 } else { 0.08 }) + 0.05 * rng_bipolar(mut seed), 0.30, 1.30)
+    v.buzz_prev_d = 0.0; v.buzz_prev_y = 0.0
+    v.buzz_pre.reset(); v.buzz_aa1.reset(); v.buzz_aa2.reset()
+    v.buzz_hp.reset(); v.buzz_pk.reset(); v.buzz_lp.reset()
+}
+
+/// Begins damping the voice with `t60` seconds at 200 Hz (higher partials damp faster). `0` clears.
+@budget(max_heap_allocs: 0)
+priv fn su_damp(mut v: SuVoice, rate: SampleRate, t60: f32) {
+    if !(t60 > 0.0) { v.released = false; v.rel_t60 = 0.0; return }
+    // Never slow down an already-faster damp (e.g. same-string handoff after note-off).
+    if v.released && v.rel_t60 > 0.0 && v.rel_t60 <= t60 { return }
+    v.released = true; v.rel_t60 = t60
+    let step_s = SU_STEP.to_f32() * rate.dt_f32()
+    let lim = std.num.min(SU_MAX_P, v.quads * 4)
+    for p in 0..lim {
+        let fk = clamp_f32(v.cur_hz * v.ratio_k[p], 40.0, 8000.0)
+        let tp = t60 * std.f32.pow(200.0 / fk, 0.32)
+        v.rel_fall[p] = -60.0 * step_s / std.num.max(0.012, tp)
+    }
+    v.res_fall = -60.0 * step_s / std.num.max(0.018, 0.65 * t60)
+}
+
+/// Updates partial frequencies, stationary body gains, and 24-band residual once every `SU_STEP` samples.
+@budget(max_heap_allocs: 0)
+priv fn su_aim(mut v: SuVoice, rate: SampleRate, shared_body_lut: [f32]) {
+    let dt = SU_STEP.to_f32() * rate.dt_f32()
+    let palm = clamp_f32(v.palm.val, 0.0, 1.0)
+    let ring = clamp_f32(1.0 - 0.91 * palm, 0.07, 1.0)
+    v.age_s += dt
+    v.env_t += dt / ring
+    let t = v.env_t
+    let ta = v.age_s
+
+    // Instantaneous pitch: base + bend + legato glide + tension drop + fretless settle + vibrato.
+    if v.glide_fall > 0.0 {
+        v.glide_st *= v.glide_fall
+        if v.glide_st.abs() < 0.002 { v.glide_st = 0.0; v.glide_fall = 0.0 }
+    }
+    let bend_st = clamp_f32(v.bend.val, -12.0, 12.0)
+    let inst_sp = (bend_st - v.prev_bend_st).abs() / std.num.max(1.0e-5, dt)
+    v.prev_bend_st = bend_st
+    v.slide_speed = 0.72 * v.slide_speed + 0.28 * inst_sp
+
+    // Organic rate-aware OU pitch micro-wander & slow partial-group drift (eliminates robotic tuner lock).
+    let a_dr = clamp_f32(dt / 0.18, 0.0, 0.5)
+    let a_jt = clamp_f32(dt / 0.018, 0.0, 0.5)
+    let w_sc: f32 = if v.is_open { 0.55 } else { 1.0 }
+    v.ou_f0_c = v.ou_f0_c * (1.0 - a_dr) + std.f32.sqrt(a_dr) * 1.65 * w_sc * rng_bipolar(mut v.ou_seed)
+    v.ou_jit_c = v.ou_jit_c * (1.0 - a_jt) + std.f32.sqrt(a_jt) * 0.75 * w_sc * rng_bipolar(mut v.ou_seed)
+    let a_am = clamp_f32(dt / 0.22, 0.0, 0.5)
+    let s_am = std.f32.sqrt(a_am) * 2.55
+    let a_sh = clamp_f32(dt / 0.028, 0.0, 0.5)
+    let s_sh = std.f32.sqrt(a_sh) * 1.50
+    for gi in 0..8 {
+        v.ou_amp[gi] = clamp_f32(v.ou_amp[gi] * (1.0 - a_am) + s_am * rng_bipolar(mut v.ou_seed), -2.8, 2.8)
+        v.ou_shim[gi] = clamp_f32(v.ou_shim[gi] * (1.0 - a_sh) + s_sh * rng_bipolar(mut v.ou_seed), -1.6, 1.6)
+    }
+    v.sh_ph = wrap01(v.sh_ph + 2.3 * dt)
+    let vib_c: f32 = 0.0
+    let pl = clamp_f32(v.place.val, 0.0, 1.0)
+    if v.vib_max_c > 0.0 {
+        v.vib_ph = wrap01(v.vib_ph + v.vib_hz * dt)
+        let grown = clamp_f32((ta - 0.06) / 0.18, 0.0, 1.0)
+        // Subtle natural left-hand warmth on sustained stopped notes (> 0.42 s), full depth via `Place`.
+        let nat = if ta > 0.42 { clamp_f32((ta - 0.42) / 0.38, 0.0, 1.0) * std.num.min(3.2, 0.22 * v.vib_max_c) } else { 0.0 }
+        let depth = std.num.max(v.vib_max_c * pl * grown, nat)
+        if depth > 0.01 { vib_c = depth * fast_sin01(v.vib_ph) }
+    }
+    let drop = if ta < 0.55 { v.drop_c * fast_exp(-ta / v.drop_tau) } else { 0.0 }
+    let miss = v.miss_c * (0.28 + 0.72 * fast_exp(-std.num.min(0.5, ta) / 0.082))
+    let total_st = bend_st + v.glide_st + (drop + miss + vib_c + v.ou_f0_c + v.ou_jit_c) * 0.01
+    v.cur_hz = clamp_f32(v.base_hz * fast_exp2(total_st / 12.0), 18.0, 0.42 * rate.hz_f32())
+    let turn = (v.cur_hz - v.last_hz).abs() > v.last_hz * 1.0e-5 || v.n == 0u32
+    if turn { v.last_hz = v.cur_hz }
+
+    // Pluck position (Bright: 0=sul tasto 0.30, 0.5=nominal 0.21, 1=near bridge 0.12) + tilt.
+    let br = 2.0 * clamp_f32(v.bright.val, 0.0, 1.0) - 1.0
+    let xp = clamp_f32(v.xp_base - 0.09 * br, 0.09, 0.34)
+    let tilt_db = 3.6 * br - 3.2 * palm
+    let nyq = 0.45 * rate.hz_f32()
+    let sr_inv = std.f64.TAU / rate.hz()
+    let inv = std.simd.f32x4.splat(1.0 / SU_STEP.to_f32())
+    let keep: u64 = 0
+    let e_sum: f32 = 0.0
+
+    for q in 0..v.quads {
+        let to: [f32; 4] = [0.0; 4]; let to2: [f32; 4] = [0.0; 4]
+        // Seed from previous safe rotors so partials crossing Nyquist ramp to 0 without folding.
+        let c: [f32; 4] = if turn { std.simd.f32x4.to_array(v.cr[q]) } else { [1.0f32; 4] }
+        let s: [f32; 4] = if turn { std.simd.f32x4.to_array(v.ci[q]) } else { [0.0f32; 4] }
+        let c2: [f32; 4] = if turn && q < SU_POL2_Q { std.simd.f32x4.to_array(v.p2_cr[q]) } else { [1.0f32; 4] }
+        let s2: [f32; 4] = if turn && q < SU_POL2_Q { std.simd.f32x4.to_array(v.p2_ci[q]) } else { [0.0f32; 4] }
+        let raw_live = false
+        for l in 0..4 {
+            let p = q * 4 + l
+            if p >= v.np || (v.af[p] <= 0.0 && v.aslow[p] <= 0.0) { continue }
+            if v.released { v.rel_drop[p] = std.num.max(-140.0, v.rel_drop[p] + v.rel_fall[p]) }
+            let fk = v.cur_hz * v.ratio_k[p]
+            // Smoothstep attack rise (fleshy finger-pad bloom across lows & G-string fundamentals).
+            let rs = v.rise_hi_s + (v.rise_lo_s - v.rise_hi_s) * fast_exp(-fk / 420.0)
+            let au = clamp_f32(ta / std.num.max(0.001, rs), 0.0, 1.0)
+            let atk = au * au * (3.0 - 2.0 * au)
+            let e1 = v.af[p] * fast_exp(-std.num.min(40.0, v.rf[p] * t))
+            let e2 = v.aslow[p] * fast_exp(-std.num.min(40.0, v.rs[p] * t))
+            let e_tot = if p < UB4_ENV_P && v.p_a0[p] > 0.0 {
+                let edb = ub4_eval_env_db(v.p_env.view_of(), p, t * v.p_tscale[p], v.p_rs0[p])
+                v.p_a0[p] * fast_exp2(clamp_f32(edb, -135.0, 10.0) * SU_DB2)
+            } else { std.f32.sqrt(e1 * e1 + e2 * e2) }
+            // Stationary carved-body resonance sampled at the LIVE partial frequency fk!
+            let blut = if !shared_body_lut.is_empty() { shared_body_lut } else { v.body_lut.view_of() }
+            let b_db = ub4_sample_lut(blut, fk)
+            let oct = clamp_f32(std.f32.log2(std.num.max(40.0, fk) / 350.0), -3.0, 5.0)
+            // Subtle organic slow partial-amplitude drift (grows in after attack, stronger on upper partials).
+            let live_g = clamp_f32(ta / 0.09, 0.0, 1.0) * (if p < 2 { 0.46 } else if p < 8 { 0.84 } else { 0.92 })
+            let mod_db = live_g * (v.ou_amp[p & 7] + v.ou_shim[(p * 3 + 2) & 7] + 0.25 * fast_sin01(wrap01(v.sh_ph + 0.37 * p.to_f32())))
+            let g_db = b_db + tilt_db * oct + mod_db + v.rel_drop[p]
+            let g_lin = fast_exp2(clamp_f32(g_db, -140.0, 24.0) * SU_DB2)
+            // Soft relative pluck-position comb on k = 1..28.
+            let comb: f32 = if p < 28 {
+                let kf = (p + 1).to_f32()
+                let sn_now = std.num.max(0.28, fast_sin01(0.5 * kf * xp).abs())
+                let sn_ref = std.num.max(0.28, fast_sin01(0.5 * kf * 0.21).abs())
+                0.50 + 0.50 * clamp_f32(sn_now / sn_ref, 0.35, 1.75)
+            } else { 1.0 }
+            let scale = atk * g_lin * comb
+            let raw_mag = e_tot * g_lin
+            if raw_mag > 1.5e-6 { raw_live = true }
+            if fk <= nyq {
+                if p < SU_POL2_P {
+                    // Keep exact 2-stage RMS while bounding the detuned polarization to 54% of the
+                    // total so beating stays natural (up to ~+2.8 dB peak / ~-10 dB trough), never a full null.
+                    let tot = e_tot
+                    let e_ref = std.f32.sqrt(e1 * e1 + e2 * e2) + 1.0e-12
+                    let b2 = tot * std.num.min(0.48, 0.78 * (e2 / e_ref))
+                    let b1 = std.f32.sqrt(std.num.max(0.0, tot * tot - b2 * b2))
+                    to[l] = b1 * scale
+                    let fk2 = fk + v.p2_df[p]
+                    if fk2 > 0.0 && fk2 <= nyq {
+                        to2[l] = b2 * scale
+                        if turn {
+                            let (sn2, cs2) = std.f64.sin_cos(fk2.to_f64() * sr_inv)
+                            c2[l] = cs2.to_f32(); s2[l] = sn2.to_f32()
+                        }
+                    }
+                    e_sum += to[l] * to[l] + to2[l] * to2[l]
+                } else {
+                    let m = e_tot * scale
+                    to[l] = m
+                    e_sum += m * m
+                }
+                if turn {
+                    let (sn, cs) = std.f64.sin_cos(fk.to_f64() * sr_inv)
+                    c[l] = cs.to_f32(); s[l] = sn.to_f32()
+                }
+            }
+        }
+        if raw_live || std.simd.f32x4.reduce_max(v.amp[q]) > 1.5e-6 { keep = q + 1 }
+        v.inc[q] = (std.simd.f32x4.from_array(to) - v.amp[q]) * inv
+        if turn {
+            v.cr[q] = std.simd.f32x4.from_array(c)
+            v.ci[q] = std.simd.f32x4.from_array(s)
+        }
+        // Renormalize phasors onto the unit circle.
+        let m = std.simd.f32x4.fma(v.zr[q], v.zr[q], v.zi[q] * v.zi[q])
+        let rg = std.simd.f32x4.splat(1.5) - std.simd.f32x4.splat(0.5) * m
+        v.zr[q] = v.zr[q] * rg; v.zi[q] = v.zi[q] * rg
+        if q < SU_POL2_Q {
+            if std.simd.f32x4.reduce_max(v.p2_amp[q]) > 1.5e-6 && q + 1 > keep { keep = q + 1 }
+            v.p2_inc[q] = (std.simd.f32x4.from_array(to2) - v.p2_amp[q]) * inv
+            if turn {
+                v.p2_cr[q] = std.simd.f32x4.from_array(c2)
+                v.p2_ci[q] = std.simd.f32x4.from_array(s2)
+            }
+            let m2 = std.simd.f32x4.fma(v.p2_zr[q], v.p2_zr[q], v.p2_zi[q] * v.p2_zi[q])
+            let rg2 = std.simd.f32x4.splat(1.5) - std.simd.f32x4.splat(0.5) * m2
+            v.p2_zr[q] = v.p2_zr[q] * rg2; v.p2_zi[q] = v.p2_zi[q] * rg2
+        }
+    }
+    v.energy_est = std.f32.sqrt(0.5 * e_sum)
+    if v.n > 0u32 && ta > 0.06 && keep < v.quads { v.quads = keep }
+
+    // Update 24-band stochastic residual squared RMS.
+    if v.released { v.res_drop = std.num.max(-140.0, v.res_drop + v.res_fall) }
+    let res_live = false
+    if v.res_env.len() >= 240 && t < 3.6 {
+        let seg: u64 = 0
+        while seg + 2 < UBS_RES_KNOTS && t > UBS_RES_KNOT_S[seg + 1] { seg += 1 }
+        let t0 = UBS_RES_KNOT_S[seg]; let t1 = UBS_RES_KNOT_S[seg + 1]
+        let u = std.num.max(0.0, (t - t0) / (t1 - t0))
+        // Soft 2.8 ms fleshy pad engagement prevents an overly steep synthetic onset slope.
+        let r_in = if ta < 0.0028 { 0.25 + 0.75 * (ta / 0.0028) } else { 1.0 }
+        let rg = v.note_gain * v.noise_gain * r_in
+        // Gentle HF air-damping after 0.30 s prevents lingering mic-floor hiss without stripping woody sustain.
+        let hf_tail = if t > 0.30 { -clamp_f32((t - 0.30) * 4.0, 0.0, 14.0) } else { 0.0 }
+        let end_fade = if t > 2.8 { -34.0 * (t - 2.8) / 0.8 } else { 0.0 }
+        for b in 0..24 {
+            let da = v.res_env[b * 10 + seg]
+            let dz = v.res_env[b * 10 + seg + 1]
+            let hf_w = if b >= 17 { clamp_f32((b - 16).to_f32() / 6.0, 0.0, 1.0) } else { 0.0 }
+            let db = (if u > 1.0 { dz + (u - 1.0) * std.num.min(-12.0, dz - da) } else { da + u * (dz - da) })
+                + hf_tail * hf_w + end_fade + v.res_drop + 0.65 * tilt_db * ((b.to_f32() - 8.0) * 0.35)
+            let a = rg * fast_exp2(clamp_f32(db, -135.0, 6.0) * SU_DB2)
+            v.res_pw[b] = a * a
+            if a > 2.0e-6 { res_live = true }
+        }
+    } else {
+        for b in 0..24 { v.res_pw[b] = 0.0 }
+    }
+    v.live = keep > 0 || res_live || ta < 0.06
+}
+
+/// Steps one sample of a standalone `v`. Returns `(string_bridge, buzz_out)`.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn su_step(mut v: SuVoice, rate: SampleRate) -> (f32, f32) {
+    su_step_with(mut v, rate, [])
+}
+
+/// Steps one sample of `v` using `shared_body_lut` (or `v.body_lut` when empty).
+@inline
+@budget(max_heap_allocs: 0)
+priv fn su_step_with(mut v: SuVoice, rate: SampleRate, shared_body_lut: [f32]) -> (f32, f32) {
+    if !v.live { return (0.0, 0.0) }
+    let _ = rd_ramp_step(mut v.bend)
+    let _ = rd_ramp_step(mut v.palm)
+    let _ = rd_ramp_step(mut v.place)
+    let _ = rd_ramp_step(mut v.bright)
+    let dig = rd_ramp_step(mut v.dig)
+    if v.n % SU_STEP == 0u32 { su_aim(mut v, rate, shared_body_lut) }
+
+    let sum = std.simd.f32x4.splat(0.0)
+    let low_y: f32 = 0.0
+    for q in 0..v.quads {
+        let a = v.zr[q]; let b = v.zi[q]
+        let out_q = v.amp[q] * a
+        sum = sum + out_q
+        if q == 0 {
+            let w0 = std.simd.f32x4.from_array([1.0, 0.72, 0.48, 0.30])
+            low_y += std.simd.f32x4.reduce_add(out_q * w0)
+            v.last_f0_sig = std.simd.f32x4.to_array(a)[0]
+        } else if q == 1 {
+            let w1 = std.simd.f32x4.from_array([0.20, 0.14, 0.09, 0.06])
+            low_y += std.simd.f32x4.reduce_add(out_q * w1)
+        }
+        v.amp[q] = v.amp[q] + v.inc[q]
+        v.zr[q] = a * v.cr[q] - b * v.ci[q]
+        v.zi[q] = std.simd.f32x4.fma(a, v.ci[q], b * v.cr[q])
+    }
+    let p2q = std.num.min(SU_POL2_Q, v.quads)
+    for q in 0..p2q {
+        let a = v.p2_zr[q]; let b = v.p2_zi[q]
+        sum = std.simd.f32x4.fma(v.p2_amp[q], a, sum)
+        v.p2_amp[q] = v.p2_amp[q] + v.p2_inc[q]
+        v.p2_zr[q] = a * v.p2_cr[q] - b * v.p2_ci[q]
+        v.p2_zi[q] = std.simd.f32x4.fma(a, v.p2_ci[q], b * v.p2_cr[q])
+    }
+    v.n = v.n.wrapping_add(1u32)
+    let y = std.simd.f32x4.reduce_add(sum)
+
+    // Unilateral Hunt-Crossley-inspired ebony fingerboard collision (Issanchou 2017 / Bilbao & Torin 2015).
+    let buzz: f32 = 0.0
+    let ba = v.buzz_amt + 0.18 * std.num.max(0.0, 2.0 * dig - 1.0)
+    if ba > 0.001 && v.note_gain > 1.0e-5 {
+        // Pre-bandlimited driver + 4x oversampled unilateral contact + 4th-order AA before decimation.
+        let yn = v.buzz_pre.step(low_y / v.note_gain)
+        let yp = v.buzz_prev_y; v.buzz_prev_y = yn
+        let dy = 0.25 * (yn - yp)
+        let y0 = std.num.max(0.24, v.buzz_y0 - 0.24 * std.num.max(0.0, 2.0 * dig - 1.0))
+        let yk = yp; let dec: f32 = 0.0
+        for _ in 0..4 {
+            yk += dy
+            let d = std.num.max(0.0, (-yk) - y0)
+            let dv = clamp_f32((d - v.buzz_prev_d) * v.buzz_sr_sc, -0.6, 2.5)
+            v.buzz_prev_d = d
+            let fc = if d > 0.0 { tanh7(1.8 * d * std.f32.sqrt(d) * (1.0 + 0.55 * dv)) } else { 0.0 }
+            dec = v.buzz_aa2.step(v.buzz_aa1.step(fc))
+        }
+        let raw_b = v.buzz_lp.step(v.buzz_pk.step(v.buzz_hp.step(dec)))
+        buzz = raw_b * ba * v.note_gain
+    }
+    (y, buzz)
+}

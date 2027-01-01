@@ -93,7 +93,7 @@ fn Model.open_synth_pads(m: Model, msg: DrumMsg) -> Option<(Dock, session.Device
     if !(msg is .Hit { .. } | .Lift | .Tap { .. }) { return .None }
     let .Some(d) = m.dock else { return .None }
     let .Some(x) = m.song.device(d.device) else { return .None }
-    if d.instrument && x.kind == catalog.DRUM_SYNTH { .Some((d, x.to_owned())) } else { .None }
+    if d.instrument && (x.kind == catalog.DRUM_SYNTH || x.kind == catalog.BS_DRUMS) { .Some((d, x.to_owned())) } else { .None }
 }
 
 /// The width of what stands left of an instrument's settings: the pads of a drum machine, or the usual column.
@@ -297,6 +297,12 @@ priv fn Model.layers_by_loudness(mut m: Model, d: Dock, x: session.Device) {
 // Chooses a pad and plays it on its track. A recording hears only what is played on a keyboard.
 priv fn Model.strike(mut m: Model, pad: u32, velocity: f64) {
     let .Some(d) = m.dock else { return }
+    if m.song.device(d.device) is .Some(x) && x.kind == catalog.BS_DRUMS {
+        if pad > 60 { return }
+        m.dock = .Some(Dock { pad, ..d })
+        m.sound_drum_key(bs_drum_key(pad), velocity)
+        return
+    }
     if pad >= catalog.DRUM_PADS { return }
     if d.pad != pad { select_pad(mut m, pad) }
     m.sound_pad(pad, velocity)
@@ -304,6 +310,10 @@ priv fn Model.strike(mut m: Model, pad: u32, velocity: f64) {
 
 // Plays a pad on the track of the panel, or a key above those of the pads.
 fn Model.sound_pad(mut m: Model, pad: u32, velocity: f64) {
+    m.sound_drum_key(catalog.DRUM_FIRST + pad, velocity)
+}
+
+priv fn Model.sound_drum_key(mut m: Model, key: u32, velocity: f64) {
     let .Some(d) = m.dock else { return }
     if m.taking() || m.cell_taking() { return }
     if m.live_track() != d.track {
@@ -312,7 +322,7 @@ fn Model.sound_pad(mut m: Model, pad: u32, velocity: f64) {
         m.on_track = false
     }
     if m.live_track() != d.track { m.notice = "This track is frozen. Unfreeze it to play its pads."; return }
-    m.ask(SOUND_NOTE, (catalog.DRUM_FIRST + pad).to_f64() * 128.0 + std.f64.clamp(std.f64.round(velocity * 127.0), 1.0, 127.0))
+    m.ask(SOUND_NOTE, key.to_f64() * 128.0 + std.f64.clamp(std.f64.round(velocity * 127.0), 1.0, 127.0))
 }
 
 /// The pads that sound begins on right now: by a note of the song or a cell, a key, or the pointer.

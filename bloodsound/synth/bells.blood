@@ -1,0 +1,140 @@
+/// Orchestral bells, celesta, xylophone, chimes and timpani on measured strokes ([[StruckSource]]):
+/// `celesta`, `glockenspiel`, `xylophone`, `hand_chimes`, `tubular_bells`, and `timpani`.
+namespace bloodsound
+
+priv fn bl_celesta() -> Patch {
+    let chain = ChainSpec.new()
+    // Warm wooden resonator box, gentle sparkle, no sub-rumble.
+    chain.then(.Eq(EqSpec { hp_hz: 110.0, low_hz: 320.0, low_db: 0.4, high_hz: 5200.0, high_db: 0.4, lp_hz: 17500.0 }))
+    chain.then(.Comp(CompSpec { thresh_db: -15.0, ratio: 1.6, attack_ms: 8.0, release_ms: 180.0, knee_db: 8.0 }))
+    chain.blend(.Hall(HallSpec { t60_s: 1.6, damp: 0.48 }), 0.20, .DryUnity)
+    Patch {
+        name: "Celesta"
+        class_key: "sounds.showroom.celesta"
+        // Felt hammers on steel plates; damper stops a released key (~220 ms), sustain pedal lifts it.
+        exciter: .Struck(StruckSpec { model: .Celesta, release_ms: 220.0, ring: 0.82, loud_db: 22.0, loose_db: 1.0, dark_db: 6.5, noise_db: 1.5, thump_db: 1.2, tilt_db: 0.4 })
+        resonator: .Row
+        plan: .Keys(20u32)
+        chain
+        gain_db: 4.0
+        undamped_from: 96u8
+        lift_hz: 1u32
+    }
+}
+
+priv fn bl_glockenspiel() -> Patch {
+    let chain = ChainSpec.new()
+    chain.then(.Eq(EqSpec { hp_hz: 180.0, mid1_hz: 2900.0, mid1_q: 1.5, mid1_db: -1.5, mid2_hz: 4100.0, mid2_q: 1.5, mid2_db: 1.5, high_hz: 11500.0, high_db: 1.5, lp_hz: 19500.0 }))
+    chain.then(.Comp(CompSpec { thresh_db: -14.0, ratio: 1.8, attack_ms: 5.0, release_ms: 160.0, knee_db: 8.0 }))
+    chain.blend(.Hall(HallSpec { t60_s: 1.8, damp: 0.42 }), 0.18, .DryUnity)
+    Patch {
+        name: "Orchestral Glockenspiel"
+        class_key: "sounds.showroom.glockenspiel"
+        exciter: .Struck(StruckSpec { model: .Glockenspiel, ring: 1.15, loud_db: 22.0, loose_db: 1.1, dark_db: 11.5, noise_db: 0.0, thump_db: 0.0, tilt_db: 0.0 })
+        resonator: .Row
+        plan: .Keys(16u32)
+        chain
+        gain_db: -0.5
+        // Un-damped orchestral steel bells ring freely.
+        undamped_from: 0u8
+        lift_hz: 1u32
+    }
+}
+
+priv fn bl_xylophone() -> Patch {
+    let chain = ChainSpec.new()
+    chain.then(.Eq(EqSpec { hp_hz: 220.0, mid1_hz: 1950.0, mid1_q: 0.95, mid1_db: 1.8, high_hz: 6500.0, high_db: -2.5, lp_hz: 17000.0 }))
+    chain.then(.Comp(CompSpec { thresh_db: -14.0, ratio: 1.9, attack_ms: 4.0, release_ms: 110.0, knee_db: 7.0 }))
+    chain.blend(.Room(RoomSpec { t60_s: 0.85, damp: 0.48 }), 0.14, .DryUnity)
+    Patch {
+        name: "Rosewood Xylophone"
+        class_key: "sounds.showroom.xylophone"
+        exciter: .Struck(StruckSpec { model: .Xylophone, ring: 1.0, loud_db: 24.0, loose_db: 1.3, dark_db: 4.5, noise_db: 2.5, thump_db: -2.0, tilt_db: 0.4 })
+        resonator: .Row
+        plan: .Keys(16u32)
+        chain
+        gain_db: -0.5
+        undamped_from: 0u8
+        lift_hz: 1u32
+    }
+}
+
+priv fn bl_hand_chimes() -> Patch {
+    let chain = ChainSpec.new()
+    chain.then(.Eq(EqSpec { hp_hz: 100.0, mid1_hz: 1600.0, mid1_q: 0.9, mid1_db: 2.5, high_hz: 6000.0, high_db: 0.5, lp_hz: 16500.0 }))
+    chain.then(.Comp(CompSpec { thresh_db: -15.0, ratio: 1.6, attack_ms: 10.0, release_ms: 240.0, knee_db: 8.0 }))
+    chain.blend(.Hall(HallSpec { t60_s: 2.2, damp: 0.45 }), 0.22, .DryUnity)
+    Patch {
+        name: "Hand Chimes"
+        class_key: "sounds.showroom.hand_chimes"
+        exciter: .Struck(StruckSpec { model: .HandChimes, ring: 0.72, loud_db: 22.0, loose_db: 0.9, dark_db: 5.5, noise_db: 2.0, thump_db: 0.5, tilt_db: 1.8 })
+        resonator: .Row
+        plan: .Keys(16u32)
+        chain
+        gain_db: 1.0
+        undamped_from: 0u8
+        lift_hz: 1u32
+    }
+}
+
+priv fn bl_tubular_bells() -> Patch {
+    let chain = ChainSpec.new()
+    chain.then(.Eq(EqSpec { hp_hz: 70.0, low_hz: 220.0, low_db: -3.0, mid1_hz: 780.0, mid1_q: 1.2, mid1_db: 3.0, high_hz: 7500.0, high_db: -1.0, lp_hz: 17500.0 }))
+    chain.then(.Comp(CompSpec { thresh_db: -14.0, ratio: 2.0, attack_ms: 6.0, release_ms: 280.0, knee_db: 8.0 }))
+    chain.blend(.Hall(HallSpec { t60_s: 2.6, damp: 0.46 }), 0.22, .DryUnity)
+    Patch {
+        name: "Tubular Bells"
+        class_key: "sounds.showroom.tubular_bells"
+        // Felt damper bar stops a released tube; sustain pedal lets the cathedral chime ring on.
+        exciter: .Struck(StruckSpec { model: .TubularBells, release_ms: 520.0, ring: 1.30, loud_db: 24.0, loose_db: 1.0, dark_db: 9.0, noise_db: 0.0, thump_db: 0.0, tilt_db: 0.0 })
+        resonator: .Row
+        plan: .Keys(14u32)
+        chain
+        gain_db: 2.0
+        lift_hz: 1u32
+    }
+}
+
+priv fn bl_timpani() -> Patch {
+    let chain = ChainSpec.new()
+    chain.then(.Eq(EqSpec { hp_hz: 28.0, lp_hz: 12000.0 }))
+    chain.then(.Comp(CompSpec { thresh_db: -13.0, ratio: 2.2, attack_ms: 8.0, release_ms: 220.0, knee_db: 8.0 }))
+    chain.blend(.Hall(HallSpec { t60_s: 1.9, damp: 0.52 }), 0.20, .DryUnity)
+    Patch {
+        name: "Orchestral Timpani"
+        class_key: "sounds.showroom.timpani"
+        // Open kettle rings freely; `Pressure` applies felt-hand damping and `Bend` gives pedal glissando.
+        exciter: .Struck(StruckSpec { model: .Timpani, release_ms: 650.0, ring: 1.20, loud_db: 26.0, loose_db: 1.2, dark_db: 3.5, noise_db: 8.0, thump_db: 0.0, tilt_db: 3.0 })
+        resonator: .Row
+        plan: .Keys(10u32)
+        chain
+        gain_db: 4.5
+        // +5.9 c centers the perceived (2,1)/(3,1) strike pitch of the slightly compressed upper kettles.
+        tuning_hz: 441.5
+        undamped_from: 0u8
+        lift_hz: 1u32
+    }
+}
+
+/// Catalog entries of the bells, celesta, xylophone, chimes and timpani in display order.
+pub fn bell_patch_entries() -> Vec<CatalogEntry> {
+    [
+        CatalogEntry { id: "celesta", label: "Celesta", family: "Mallets", cell: "Struck", flip_shift: 12, blurb: "Felt hammers on tuned steel plates over wooden resonator boxes, delicate and luminous with pedal damping.", is_core: false, is_legacy: false },
+        CatalogEntry { id: "glockenspiel", label: "Orchestral Glockenspiel", family: "Mallets", cell: "Struck", flip_shift: 24, blurb: "Crystalline orchestral steel bars with bright inharmonic sparkle and a long, shimmering ring.", is_core: false, is_legacy: false },
+        CatalogEntry { id: "xylophone", label: "Rosewood Xylophone", family: "Mallets", cell: "Struck", flip_shift: 12, blurb: "Snappy, dry rosewood bars with hollow 1:3 overtones across soft, medium and hard mallets.", is_core: false, is_legacy: false },
+        CatalogEntry { id: "hand_chimes", label: "Hand Chimes", family: "Mallets", cell: "Struck", flip_shift: 12, blurb: "Pure, singing slotted-aluminum chimes with a soft bloom and a long, tranquil sanctuary tail.", is_core: false, is_legacy: false },
+        CatalogEntry { id: "tubular_bells", label: "Tubular Bells", family: "Mallets", cell: "Struck", flip_shift: 0, blurb: "Noble orchestral brass tubes with rich inharmonic hum, 2:3:4 strike-note partials and pedal damper.", is_core: false, is_legacy: false },
+        CatalogEntry { id: "timpani", label: "Orchestral Timpani", family: "Mallets", cell: "Struck", flip_shift: -12, blurb: "Five pitched copper kettles with sub-fundamental membrane modes, pedal glissando and hand damping.", is_core: false, is_legacy: false },
+    ]
+}
+
+/// The bell/mallet patch `id`, or `.None` for any other instrument.
+pub fn bell_patch(id: str) -> Option<Patch> {
+    if id == "celesta" { return .Some(bl_celesta()) }
+    if id == "glockenspiel" { return .Some(bl_glockenspiel()) }
+    if id == "xylophone" { return .Some(bl_xylophone()) }
+    if id == "hand_chimes" { return .Some(bl_hand_chimes()) }
+    if id == "tubular_bells" { return .Some(bl_tubular_bells()) }
+    if id == "timpani" { return .Some(bl_timpani()) }
+    .None
+}

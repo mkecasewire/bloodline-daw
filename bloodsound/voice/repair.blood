@@ -1,0 +1,763 @@
+/// Pure-Blood vocal repair stages: adaptive log-MMSE `voice_denoise` and multi-gate
+/// `breath_control` (de-essing lives in `deess.blood`; `namespace sounds`, `caps: []`).
+namespace bloodsound
+
+priv const VR_SEG_SECONDS: f64 = 30.0
+priv const VR_XFADE_SECONDS: f64 = 1.0
+priv const VR_POW_FLOOR: f64 = 1.0e-20
+priv const VR_SPP_PRIOR_K: f64 = 32.6
+priv const VR_SPP_SLOPE: f64 = 0.969
+priv const VR_DD_ALPHA: f64 = 0.98
+/// Full-band frame-power threshold (-90 dBFS) marking digital-zero and 16-bit TPDF-dithered
+/// (~-93..-98 dBFS) silent padding while leaving real quiet studio floors (e.g. -85 dBFS, at any
+/// sample rate including 96/192 kHz) free to initialize and adapt.
+priv const VR_SIL_POW: f64 = 1.0e-9
+/// Guard margin (seconds) dilated around digital-silent (< -90 dBFS) frames so adjacent edge fades
+/// (e.g. 45 ms fade-in/fade-out ramps plus the STFT half-window) cannot pull the SPP tracker down.
+priv const VR_SIL_PAD_S: f64 = 0.080
+/// Maximum downward noise-PSD slew (dB/s) engaged only when >75% of bins drop together (e.g. a
+/// fade staying above -90 dBFS); on stationary Exp(1) noise only ~52% of bins fall below 0.95*nk,
+/// so neither single-bin variance nor low-frequency rumble can ratchet or cross-scale other bins.
+priv const VR_NOISE_DROP_DB_PER_S: f64 = 10.0
+/// Adaptive spectral voice denoiser settings. Off (bit-identical) at `reduction_db <= 0.0`.
+@derive(Copy, Eq, Show)
+pub struct DenoiseSpec {
+    pub reduction_db: f32 = 8.0
+    pub smooth_oct: f32 = 0.167
+}
+
+/// Breath-attenuation mode.
+@derive(Copy, Eq, Show)
+pub enum BreathMode {
+    /// Attenuates every detected breath by `gain_db` (clamped above room tone).
+    Gain,
+    /// Only attenuates detected breaths whose level exceeds `gain_db` dBFS, down to `gain_db`.
+    Target,
+}
+
+/// Breath-attenuation settings. Off (bit-identical) at `gain_db >= 0.0` or `sensitivity <= 0.0`.
+@derive(Copy, Eq, Show)
+pub struct BreathSpec {
+    pub gain_db: f32 = -18.0
+    pub sensitivity: f32 = 50.0
+    pub min_ms: f32 = 120.0
+    pub max_ms: f32 = 900.0
+    pub mode: BreathMode = .Gain
+}
+
+/// Output of `breath_control`: processed mono audio and detected breath spans in seconds.
+pub struct BreathResult {
+    pub audio: Vec<f32>
+    pub spans: Vec<VoiceSpan>
+}
+
+// ── 1. VoiceDenoise (§3.2) ──────────────────────────────────────────────────
+
+priv fn vr_init_noise(g: StftGrid, sr_hz: f64, skip: [bool]) -> Vec<f64> {
+    let bins = g.bins; let frames = g.frames; let nf = g.n_fft
+    let out: Vec<f64> = Vec.filled(bins, VR_POW_FLOOR)
+    if frames == 0 || bins == 0 { return out }
+    let bin_hz = sr_hz / nf.to_f64()
+    let k0 = std.f64.floor(100.0 / bin_hz).to_u64()
+    let k1_raw = std.f64.ceil(8000.0 / bin_hz).to_u64()
+    let k1 = if k1_raw >= bins { bins - 1 } else { k1_raw }
+    let k_lo = if k0 > k1 { 0 } else { k0 }
+    // sqrt(Hann) sum(w^2) ~= 0.5 * nf; Parseval factor for one-sided power.
+    let norm = 2.0 / (nf.to_f64() * nf.to_f64() * 0.5)
+    let fpow: Vec<f32> = Vec.filled(frames, 0.0)
+    let valid: Vec<f32> = Vec.with_capacity(frames)
+    for f in 0..frames {
+        if skip[f] { continue }
+        let row = f * bins
+        let acc: f64 = 0.0
+        for k in k_lo..=k1 {
+            let r = g.re[row + k].to_f64(); let m = g.im[row + k].to_f64()
+            acc += r * r + m * m
+        }
+        let pn = acc * norm
+        let db = if pn > 1.0e-15 { (10.0 * std.f64.log10(pn)).to_f32() } else { -150.0 }
+        fpow[f] = db
+        valid.push(db)
+    }
+    if valid.len() >= 10 {
+        let cut = percentile_f32(valid.view_of(), 20.0)
+        let cnt: u64 = 0
+        for f in 0..frames {
+            if !skip[f] && fpow[f] <= cut {
+                let row = f * bins
+                for k in 0..bins {
+                    let r = g.re[row + k].to_f64(); let m = g.im[row + k].to_f64()
+                    out[k] = out[k] + (r * r + m * m)
+                }
+                cnt += 1
+            }
+        }
+        if cnt > 0 {
+            let inv = 1.0 / cnt.to_f64()
+            for k in 0..bins {
+                let v = out[k] * inv
+                out[k] = if v > VR_POW_FLOOR { v } else { VR_POW_FLOOR }
+            }
+            return out
+        }
+    }
+    let col: Vec<f32> = Vec.filled(frames, 0.0)
+    for k in 0..bins {
+        for f in 0..frames {
+            let idx = f * bins + k
+            let r = g.re[idx]; let m = g.im[idx]
+            col[f] = r * r + m * m
+        }
+        let p10 = percentile_f32(col.view_of(), 10.0).to_f64() / 0.105
+        out[k] = if p10 > VR_POW_FLOOR { p10 } else { VR_POW_FLOOR }
+    }
+    out
+}
+
+@budget(max_heap_allocs: 0)
+priv fn vr_apply_denoise_row(mut re: Vec<f32>, mut im: Vec<f32>, row: u64, bins: u64,
+    lg_cur: [f32], lg_nxt: [f32], e_cur: f64, e_nxt: f64) {
+    let rising = e_nxt > e_cur * 1.15
+    for k in 0..bins {
+        let lg = if rising && lg_nxt[k] > lg_cur[k] { lg_nxt[k] } else { lg_cur[k] }
+        let gain = fast_exp(lg)
+        re[row + k] = re[row + k] * gain
+        im[row + k] = im[row + k] * gain
+    }
+}
+
+priv fn vr_denoise_seg(seg: [f32], sr_hz: f64, n_fft: u64, hop: u64, spec: DenoiseSpec,
+    mut carry: Vec<f64>) -> Vec<f32> {
+    let g = stft_forward(seg, n_fft, hop)
+    let frames = g.frames; let bins = g.bins
+    if frames == 0 || bins == 0 { return vs_copy_f32(seg) }
+    let hop_s = hop.to_f64() / sr_hz
+    let min_drop = std.f64.pow(10.0, -VR_NOISE_DROP_DB_PER_S * hop_s / 10.0)
+
+    // Forward-backward SPP noise PSD tracking, combined via geometric mean.
+    // Skip digital-silent / 16-bit-dithered frames (full-band RMS < -90 dBFS) and their dilated
+    // fade margins so cur_n/pbar cannot collapse on padded edges, while real quiet room floors
+    // (e.g. -85 dBFS at any sample rate) continue initializing and adapting.
+    let f_norm = 2.0 / (n_fft.to_f64() * n_fft.to_f64() * 0.5)
+    let f_raw_sil: Vec<bool> = Vec.filled(frames, false)
+    for f in 0..frames {
+        let row = f * bins; let acc: f64 = 0.0
+        for k in 0..bins {
+            let r = g.re[row + k].to_f64(); let m = g.im[row + k].to_f64()
+            acc += r * r + m * m
+        }
+        f_raw_sil[f] = acc * f_norm < VR_SIL_POW
+    }
+    // Dilate silence mask by 80 ms to cover adjacent 45 ms fade ramps plus STFT half-window.
+    let pad_f = std.f64.ceil(VR_SIL_PAD_S / hop_s).to_u64()
+    let f_sil: Vec<bool> = Vec.filled(frames, false)
+    for f in 0..frames {
+        if f_raw_sil[f] {
+            let a = if f > pad_f { f - pad_f } else { 0 }
+            let b = if f + pad_f + 1 < frames { f + pad_f + 1 } else { frames }
+            for j in a..b { f_sil[j] = true }
+        }
+    }
+    let n_act: u64 = 0
+    for f in 0..frames { if !f_sil[f] { n_act += 1 } }
+    let init_skip = if n_act >= 10 { f_sil.view_of() } else { f_raw_sil.view_of() }
+    let n_seg = vr_init_noise(g, sr_hz, init_skip)
+    let n_init = if carry.len() == bins { carry.clone() } else { n_seg.clone() }
+    let n_est: Vec<f32> = Vec.filled(frames * bins, 0.0)
+    let cur_n: Vec<f64> = n_init.clone()
+    let nxt_n: Vec<f64> = Vec.filled(bins, VR_POW_FLOOR)
+    let pbar: Vec<f64> = Vec.filled(bins, 0.0)
+    for f in 0..frames {
+        let row = f * bins
+        if f_sil[f] {
+            for k in 0..bins { n_est[row + k] = cur_n[k].to_f32() }
+            continue
+        }
+        let l_sum: f64 = 0.0
+        for k in 0..bins {
+            let r = g.re[row + k].to_f64(); let m = g.im[row + k].to_f64()
+            let y2 = r * r + m * m
+            let nk = cur_n[k]
+            let p_raw = vx_spp(y2 / nk)
+            let pb = 0.9 * pbar[k] + 0.1 * p_raw
+            pbar[k] = pb
+            let p = if pb > 0.99 && p_raw > 0.99 { 0.99 } else { p_raw }
+            let nn = 0.8 * nk + 0.2 * ((1.0 - p) * y2 + p * nk)
+            let v = if nn > VR_POW_FLOOR { nn } else { VR_POW_FLOOR }
+            nxt_n[k] = v
+            if v < nk * 0.95 { l_sum += 1.0 }
+        }
+        // Engage per-bin downward slew only when >75% of bins drop together (a true broadband fade/step).
+        let bb_drop = l_sum > bins.to_f64() * 0.75
+        for k in 0..bins {
+            let v = nxt_n[k]
+            let lo = if bb_drop && cur_n[k] * min_drop > VR_POW_FLOOR { cur_n[k] * min_drop } else { VR_POW_FLOOR }
+            let clamped = if v > lo { v } else { lo }
+            cur_n[k] = clamped
+            n_est[row + k] = clamped.to_f32()
+        }
+    }
+    carry = cur_n.clone()
+    // Seed the backward pass from this segment's own estimate so a quieter segment is not
+    // pinned to a louder preceding segment's carry.
+    for k in 0..bins { cur_n[k] = n_seg[k]; pbar[k] = 0.0 }
+    for ri in 0..frames {
+        let f = frames - 1 - ri
+        let row = f * bins
+        if f_sil[f] {
+            for k in 0..bins {
+                let nf_val = n_est[row + k].to_f64()
+                let gm = std.f64.sqrt((if nf_val > VR_POW_FLOOR { nf_val } else { VR_POW_FLOOR }) * cur_n[k])
+                n_est[row + k] = gm.to_f32()
+            }
+            continue
+        }
+        let l_sum: f64 = 0.0
+        for k in 0..bins {
+            let r = g.re[row + k].to_f64(); let m = g.im[row + k].to_f64()
+            let y2 = r * r + m * m
+            let nk = cur_n[k]
+            let p_raw = vx_spp(y2 / nk)
+            let pb = 0.9 * pbar[k] + 0.1 * p_raw
+            pbar[k] = pb
+            let p = if pb > 0.99 && p_raw > 0.99 { 0.99 } else { p_raw }
+            let nn = 0.8 * nk + 0.2 * ((1.0 - p) * y2 + p * nk)
+            let v = if nn > VR_POW_FLOOR { nn } else { VR_POW_FLOOR }
+            nxt_n[k] = v
+            if v < nk * 0.95 { l_sum += 1.0 }
+        }
+        let bb_drop = l_sum > bins.to_f64() * 0.75
+        let div_cnt: u64 = 0; let hi_cnt: u64 = 0
+        for k in 0..bins {
+            let v = nxt_n[k]
+            let lo = if bb_drop && cur_n[k] * min_drop > VR_POW_FLOOR { cur_n[k] * min_drop } else { VR_POW_FLOOR }
+            let nb = if v > lo { v } else { lo }
+            cur_n[k] = nb
+            let nf_raw = n_est[row + k].to_f64()
+            let nf = if nf_raw > VR_POW_FLOOR { nf_raw } else { VR_POW_FLOOR }
+            let mn = if nf < nb { nf } else { nb }
+            let mx = if nf > nb { nf } else { nb }
+            if mx > mn * 4.0 {
+                div_cnt += 1
+                let r = g.re[row + k].to_f64(); let m = g.im[row + k].to_f64()
+                let y2 = r * r + m * m
+                if y2 * y2 >= mn * mx { hi_cnt += 1 }
+            }
+        }
+        // Across a broadband noise-floor step (>75% of bins diverge by >6 dB between forward and
+        // backward trackers), blend in log-power toward whichever floor matches the frame so
+        // suppression neither releases right before the step nor lingers right after it.
+        let use_step = div_cnt * 4 > bins * 3
+        let step_w = if use_step { clamp_f64((hi_cnt.to_f64() / div_cnt.to_f64() - 0.25) * 2.0, 0.0, 1.0) } else { 0.5 }
+        for k in 0..bins {
+            let nf_raw = n_est[row + k].to_f64()
+            let nf = if nf_raw > VR_POW_FLOOR { nf_raw } else { VR_POW_FLOOR }
+            let nb = cur_n[k]
+            let est = if !use_step {
+                std.f64.sqrt(nf * nb)
+            } else {
+                let mn = if nf < nb { nf } else { nb }
+                let mx = if nf > nb { nf } else { nb }
+                if step_w <= 0.0 { mn } else if step_w >= 1.0 { mx } else { mn * std.f64.pow(mx / mn, step_w) }
+            }
+            n_est[row + k] = est.to_f32()
+        }
+    }
+
+    // Log-MMSE + OM-LSA gain with 1/6-octave log-gain smoothing and 1-frame onset look-ahead.
+    let g_min = std.f64.pow(10.0, -spec.reduction_db.to_f64() / 20.0)
+    let log_g_min = std.f64.ln(if g_min < 1.0e-5 { 1.0e-5 } else { g_min })
+    let (s_lo, s_hi) = vx_build_smooth_ranges(bins, n_fft, sr_hz, spec.smooth_oct)
+    let prev_a2: Vec<f64> = Vec.filled(bins, 0.0)
+    let raw_lg: Vec<f32> = Vec.filled(bins, 0.0)
+    let cur_lg: Vec<f32> = Vec.filled(bins, 0.0)
+    let prev_lg: Vec<f32> = Vec.filled(bins, 0.0)
+    let pref: Vec<f64> = Vec.filled(bins + 1, 0.0)
+    let prev_e: f64 = 0.0
+    for f in 0..frames {
+        let row = f * bins
+        let fe: f64 = 0.0
+        for k in 0..bins {
+            let r = g.re[row + k].to_f64(); let m = g.im[row + k].to_f64()
+            let y2 = r * r + m * m
+            fe += y2
+            let nk_raw = n_est[row + k].to_f64()
+            let nk = if nk_raw > VR_POW_FLOOR { nk_raw } else { VR_POW_FLOOR }
+            let gamma = clamp_f64(y2 / nk, 1.0e-6, 1.0e4)
+            let xi_ml = if gamma > 1.0 { gamma - 1.0 } else { 0.0 }
+            let xi_raw = if f == 0 {
+                (1.0 - VR_DD_ALPHA) * xi_ml + VR_DD_ALPHA * 0.01
+            } else {
+                VR_DD_ALPHA * (prev_a2[k] / nk) + (1.0 - VR_DD_ALPHA) * xi_ml
+            }
+            let xi = if xi_raw < 1.0e-4 { 1.0e-4 } else { xi_raw }
+            let ratio = xi / (1.0 + xi)
+            let gs_raw = ratio * std.f64.exp(0.5 * vx_exp_int1(ratio * gamma))
+            let gs = clamp_f64(gs_raw, g_min, 1.0)
+            prev_a2[k] = gs * gs * y2
+            let p = vx_spp(gamma)
+            let lg = p * std.f64.ln(gs) + (1.0 - p) * log_g_min
+            raw_lg[k] = lg.to_f32()
+        }
+        vx_smooth_log_gain(raw_lg.view_of(), s_lo.view_of(), s_hi.view_of(), mut pref, mut cur_lg)
+        if f > 0 {
+            vr_apply_denoise_row(mut g.re, mut g.im, (f - 1) * bins, bins,
+                prev_lg.view_of(), cur_lg.view_of(), prev_e, fe)
+        }
+        for k in 0..bins { prev_lg[k] = cur_lg[k] }
+        prev_e = fe
+    }
+    vr_apply_denoise_row(mut g.re, mut g.im, (frames - 1) * bins, bins,
+        prev_lg.view_of(), prev_lg.view_of(), prev_e, prev_e)
+    stft_inverse(g)
+}
+
+/// Adaptive voice denoiser using forward-backward SPP noise tracking and log-MMSE gain.
+/// Processes in 30 s segments with 1 s linear crossfades; returns a bit-identical copy when off.
+pub fn voice_denoise(x: [f32], sr: SampleRate, spec: DenoiseSpec) -> Vec<f32> {
+    if x.len() == 0 || spec.reduction_db <= 0.0 { return vs_copy_f32(x) }
+    let sr_hz = sr.hz()
+    let n_fft = fft_next_pow2((0.040 * sr_hz).to_u64())
+    let hop = n_fft / 4
+    let carry: Vec<f64> = []
+    vx_run_segmented_state(x.len(), sr_hz, mut carry, { a, b, mut c => vr_denoise_seg(x[a..b], sr_hz, n_fft, hop, spec, mut c) })
+}
+
+// ── 2. BreathControl (§3.3) ─────────────────────────────────────────────────
+
+@budget(max_heap_allocs: 0)
+priv fn vr_apply_breath_span(mut out: Vec<f32>, s0: u64, s1: u64, fade_in: u64, fade_out: u64,
+    lvl: [f32], hop: u64, gain_db: f32, noise_db: f32) {
+    let n = out.len()
+    let a = if s0 > fade_in / 2 { s0 - fade_in / 2 } else { 0 }
+    let b = if s1 + fade_out / 2 < n { s1 + fade_out / 2 } else { n }
+    if b <= a { return }
+    let fi = if fade_in < 1 { 1 } else { fade_in }
+    let fo = if fade_out < 1 { 1 } else { fade_out }
+    let last_f = lvl.len() - 1
+    for i in a..b {
+        let wi = if i - a < fi { 0.5 - 0.5 * std.f64.cos(std.f64.PI * (i - a).to_f64() / fi.to_f64()) } else { 1.0 }
+        let wo = if b - 1 - i < fo { 0.5 - 0.5 * std.f64.cos(std.f64.PI * (b - 1 - i).to_f64() / fo.to_f64()) } else { 1.0 }
+        let w = (if wi < wo { wi } else { wo }).to_f32()
+        let fi_idx = if i / hop > last_f { last_f } else { i / hop }
+        let floor_att = if noise_db < lvl[fi_idx] { noise_db - lvl[fi_idx] } else { 0.0 }
+        let att = if gain_db > floor_att { gain_db } else { floor_att }
+        out[i] = out[i] * db_to_lin(att * w)
+    }
+}
+
+/// Detects and attenuates isolated breaths while protecting quiet vowels, fricatives, stops,
+/// and whispered speech. Never pushes a breath below estimated room tone.
+pub fn breath_control(x: [f32], sr: SampleRate, spec: BreathSpec) -> BreathResult {
+    let n = x.len()
+    if n == 0 || spec.gain_db >= 0.0 || spec.sensitivity <= 0.0 {
+        return BreathResult { audio: vs_copy_f32(x), spans: [] }
+    }
+    let sr_hz = sr.hz()
+    let hop = std.num.max(1u64, std.f64.round(0.010 * sr_hz).to_u64())
+    let win = std.num.max(16u64, std.f64.round(0.025 * sr_hz).to_u64())
+    let nf = n / hop
+    if nf < 8 { return BreathResult { audio: vs_copy_f32(x), spans: [] } }
+
+    // Decimated 70..1000 Hz signal for fast voicing autocorrelation.
+    let vo_bp = filtfilt_bp(x, sr, 70.0, clamp_f32(1000.0, 200.0, (0.42 * sr_hz).to_f32()), 2u32)
+    let dec = std.num.max(1u64, (sr_hz / 4000.0).to_u64())
+    let dec_sr = sr_hz / dec.to_f64()
+    let dec_n = (n + dec - 1) / dec
+    let dec_x: Vec<f32> = Vec.filled(dec_n, 0.0)
+    for i in 0..dec_n { dec_x[i] = vo_bp[i * dec] }
+    let d_win = std.num.max(16u64, std.f64.round(0.040 * dec_sr).to_u64())
+    let lag_min = std.num.max(2u64, std.f64.floor(dec_sr / 500.0).to_u64())
+    let lag_max = std.num.max(lag_min + 1, std.f64.ceil(dec_sr / 65.0).to_u64())
+
+    let n_fft = fft_next_pow2(win)
+    let bins = n_fft / 2 + 1
+    let plan = FftPlan.new(n_fft)
+    let hw = fft_sqrt_hann(win)
+    let re: Vec<f32> = Vec.filled(n_fft, 0.0)
+    let im: Vec<f32> = Vec.filled(n_fft, 0.0)
+    let bin_hz = sr_hz / n_fft.to_f64()
+    let nyq_use = 0.45 * sr_hz
+    let flat_hi = if 7000.0 < nyq_use { 7000.0 } else { nyq_use }
+    let cent_hi = if 12000.0 < nyq_use { 12000.0 } else { nyq_use }
+    let l3_hi = if 10000.0 < nyq_use { 10000.0 } else { nyq_use }
+
+    // High-pass the level detector sidechain so <150 Hz rumble does not skew breath levels.
+    let lvl_hp = filtfilt_hp(x, sr, 150.0, 2u32)
+    let voicing: Vec<f32> = Vec.filled(nf, 0.0)
+    let lvl: Vec<f32> = Vec.filled(nf, -120.0)
+    let flat: Vec<f32> = Vec.filled(nf, 0.0)
+    let cent: Vec<f32> = Vec.filled(nf, 0.0)
+    let tilt: Vec<f32> = Vec.filled(nf, 0.0)
+    let half_w = win / 2
+    for f in 0..nf {
+        let ctr = f * hop + hop / 2
+        let s0 = if ctr > half_w { ctr - half_w } else { 0 }
+        let s1 = if s0 + win <= n { s0 + win } else { n }
+        let cnt = s1 - s0
+        let e_acc: f64 = 0.0
+        for i in 0..cnt {
+            let v = x[s0 + i]
+            let vh = lvl_hp[s0 + i].to_f64()
+            e_acc += vh * vh
+            re[i] = v * hw[i] * hw[i]; im[i] = 0.0
+        }
+        for i in cnt..n_fft { re[i] = 0.0; im[i] = 0.0 }
+        let ms = e_acc / std.num.max(1u64, cnt).to_f64()
+        lvl[f] = if ms > 1.0e-12 { (10.0 * std.f64.log10(ms)).to_f32() } else { -120.0 }
+        voicing[f] = vx_voicing_nacf(dec_x.view_of(), s0 / dec, d_win, lag_min, lag_max)
+
+        plan.exec(mut re, mut im)
+        let log_s: f64 = 0.0; let lin_s: f64 = 0.0; let fl_n: u64 = 0
+        let c_num: f64 = 0.0; let c_den: f64 = 0.0
+        let e_l1: f64 = 1.0e-20; let e_l3: f64 = 1.0e-20
+        for k in 1..bins {
+            let hz = k.to_f64() * bin_hz
+            if hz > cent_hi { break }
+            let r = re[k].to_f64(); let m = im[k].to_f64()
+            let p = r * r + m * m
+            let mag = std.f64.sqrt(p)
+            if hz >= 100.0 { c_num += hz * mag; c_den += mag }
+            if hz >= 500.0 && hz <= flat_hi {
+                log_s += std.f64.ln(mag + 1.0e-12); lin_s += mag; fl_n += 1
+            }
+            if hz >= 400.0 && hz <= 1500.0 { e_l1 += p }
+            if hz >= 4500.0 && hz <= l3_hi { e_l3 += p }
+        }
+        if fl_n > 0 && lin_s > 1.0e-12 {
+            let gm = std.f64.exp(log_s / fl_n.to_f64())
+            flat[f] = clamp_f32((gm / (lin_s / fl_n.to_f64())).to_f32(), 0.0, 1.0)
+        }
+        cent[f] = if c_den > 1.0e-12 { (c_num / c_den).to_f32() } else { 0.0 }
+        tilt[f] = (10.0 * std.f64.log10(e_l3 / e_l1)).to_f32()
+    }
+
+    let nz_vals: Vec<f32> = []
+    for f in 0..nf { if lvl[f] > -100.0 { nz_vals.push(lvl[f]) } }
+    let noise_db = if nz_vals.len() >= 4 { percentile_f32(nz_vals.view_of(), 10.0) } else { -90.0 }
+    let act_vals: Vec<f32> = []
+    for f in 0..nf { if lvl[f] > noise_db + 10.0 { act_vals.push(lvl[f]) } }
+    let phrase_db = if act_vals.len() >= 4 { percentile_f32(act_vals.view_of(), 85.0) }
+        else { percentile_f32(lvl.view_of(), 90.0) }
+
+    let raw_sc: Vec<f32> = Vec.filled(nf, 0.0)
+    for f in 0..nf {
+        let s_vo = 1.0 - smooth_gate(voicing[f], 0.36, 0.56)
+        let s_lo = smooth_gate(lvl[f], noise_db + 3.0, noise_db + 8.0)
+        let s_hi = if spec.mode == .Target {
+            1.0 - smooth_gate(lvl[f], phrase_db + 2.0, phrase_db + 8.0)
+        } else {
+            1.0 - smooth_gate(lvl[f], phrase_db - 16.0, phrase_db - 10.0)
+        }
+        let s_fl = smooth_gate(flat[f], 0.20, 0.36)
+        let s_c1 = smooth_gate(cent[f], 800.0, 1200.0)
+        let s_c2 = 1.0 - smooth_gate(cent[f], 4700.0, 5600.0)
+        let s_tl = 1.0 - smooth_gate(tilt[f], 5.0, 11.0)
+        let sc = std.num.min(std.num.min(s_vo, s_lo), std.num.min(s_hi, s_fl))
+        sc = std.num.min(sc, std.num.min(std.num.min(s_c1, s_c2), s_tl))
+        raw_sc[f] = sc
+    }
+    let sc = gaussian_1d(raw_sc.view_of(), 1.2)
+    let enter = clamp_f32(0.85 - 0.005 * spec.sensitivity, 0.20, 0.95)
+    let leave = clamp_f32(enter - 0.20, 0.05, enter)
+    let hop_ms = (1000.0 * hop.to_f64() / sr_hz).to_f32()
+    let fade_in = std.f64.round(0.025 * sr_hz).to_u64()
+    let fade_out = std.f64.round(0.040 * sr_hz).to_u64()
+
+    let out = vs_copy_f32(x)
+    let spans: Vec<VoiceSpan> = []
+    let in_reg = false
+    let r_start: u64 = 0
+    for f in 0..=nf {
+        let v = if f < nf { sc[f] } else { 0.0 }
+        if !in_reg && f < nf && v >= enter {
+            in_reg = true; r_start = f
+        } else if in_reg && (f == nf || v < leave) {
+            in_reg = false
+            let dur_ms = (f - r_start).to_f32() * hop_ms
+            if dur_ms >= spec.min_ms && dur_ms <= spec.max_ms {
+                // Detached: >= 40 ms after the last voiced frame, or at file start.
+                let detached = true
+                let back = std.num.max(1u64, std.f64.ceil(40.0 / hop_ms.to_f64()).to_u64())
+                let chk0 = if r_start > back { r_start - back } else { 0 }
+                for k in chk0..r_start {
+                    if voicing[k] >= 0.45 && lvl[k] > noise_db + 10.0 { detached = false }
+                }
+                if detached && !vx_is_whisper_run(voicing.view_of(), lvl.view_of(), noise_db, r_start, f) {
+                    let s0 = r_start * hop
+                    let s1 = if f * hop < n { f * hop } else { n }
+                    let span_gain = if spec.mode == .Target {
+                        let pk_db: f32 = -120.0
+                        for k in r_start..f { if lvl[k] > pk_db { pk_db = lvl[k] } }
+                        if pk_db > spec.gain_db { spec.gain_db - pk_db } else { 0.0 }
+                    } else {
+                        spec.gain_db
+                    }
+                    if span_gain < 0.0 {
+                        vr_apply_breath_span(mut out, s0, s1, fade_in, fade_out,
+                            lvl.view_of(), hop, span_gain, noise_db)
+                        spans.push(VoiceSpan { start_s: s0.to_f64() / sr_hz, end_s: s1.to_f64() / sr_hz })
+                    }
+                }
+            }
+        }
+    }
+    BreathResult { audio: out, spans }
+}
+
+// ── Tests ───────────────────────────────────────────────────────────────────
+
+test "voice.repair: denoise, breath, and deess are bit-identical when off" {
+    let sr = SampleRate.studio()
+    let n: u64 = 4096
+    let x: Vec<f32> = Vec.filled(n, 0.0)
+    let st: u64 = 0x123456789abcdef0u64
+    for i in 0..n { x[i] = rng_bipolar(mut st) * 0.25 }
+    let d = voice_denoise(x.view_of(), sr, DenoiseSpec { reduction_db: 0.0 })
+    let b = breath_control(x.view_of(), sr, BreathSpec { gain_db: 0.0 })
+    let e = spectral_deess(x.view_of(), sr, DeessSpec { max_cut_db: 0.0 })
+    assert d.len() == n && b.audio.len() == n && e.len() == n && b.spans.len() == 0
+    for i in 0..n {
+        let xb = std.f32.to_bits(x[i])
+        assert std.f32.to_bits(d[i]) == xb
+        assert std.f32.to_bits(b.audio[i]) == xb
+        assert std.f32.to_bits(e[i]) == xb
+    }
+}
+
+test "voice.repair: voice_denoise drops steady pause noise near target without shifting tone" {
+    let sr = SampleRate.studio()
+    let fs = sr.hz()
+    let n = sr.frames(2.0)
+    let x: Vec<f32> = Vec.filled(n, 0.0)
+    let st: u64 = 99112233u64
+    for i in 0..n {
+        let t = i.to_f64() / fs
+        let nz = rng_bipolar(mut st) * 0.004
+        let tone = if t >= 0.6 && t <= 1.4 {
+            (0.25 * std.f64.sin(std.f64.TAU * 220.0 * t)
+                + 0.12 * std.f64.sin(std.f64.TAU * 440.0 * t)).to_f32()
+        } else { 0.0 }
+        x[i] = nz + tone
+    }
+    let y = voice_denoise(x.view_of(), sr, DenoiseSpec { reduction_db: 8.0 })
+    assert y.len() == n
+    let p0 = sr.frames(0.1); let p1 = sr.frames(0.5)
+    let ei: f64 = 0.0; let eo: f64 = 0.0
+    for i in p0..p1 { ei += (x[i] * x[i]).to_f64(); eo += (y[i] * y[i]).to_f64() }
+    let drop_db = 10.0 * std.f64.log10(ei / eo)
+    assert drop_db >= 6.0 && drop_db <= 9.5
+    let t0 = sr.frames(0.8); let t1 = sr.frames(1.2)
+    let ti: f64 = 0.0; let to: f64 = 0.0
+    for i in t0..t1 { ti += (x[i] * x[i]).to_f64(); to += (y[i] * y[i]).to_f64() }
+    let tone_loss = (10.0 * std.f64.log10(ti / to)).abs()
+    assert tone_loss < 0.8
+}
+
+test "voice.repair: breath_control catches >=90% of breaths and spares /s/, /f/, /h/, quiet vowel" {
+    let sr = SampleRate.studio()
+    let fs = sr.hz()
+    let n = sr.frames(10.0)
+    let x: Vec<f32> = Vec.filled(n, 0.0)
+    let st: u64 = 0xCAFEBABE11223344u64
+    // Low room tone (-66 dBFS).
+    for i in 0..n { x[i] = rng_bipolar(mut st) * 0.0005 }
+    // Helper noise buffers for breath (700..4200 Hz) and /s/ (5500..9500 Hz).
+    let wn: Vec<f32> = Vec.filled(n, 0.0)
+    for i in 0..n { wn[i] = rng_bipolar(mut st) }
+    let br_nz = filtfilt_bp(wn.view_of(), sr, 450.0, 5200.0, 2u32)
+    let s_nz = filtfilt_bp(wn.view_of(), sr, 5500.0, 9500.0, 3u32)
+    // Loud voiced phrase (0.1..1.2 s) sets phrase level (~ -14 dBFS).
+    for i in sr.frames(0.1)..sr.frames(1.2) {
+        let t = i.to_f64() / fs
+        x[i] += (0.22 * std.f64.sin(std.f64.TAU * 150.0 * t)
+            + 0.14 * std.f64.sin(std.f64.TAU * 300.0 * t)
+            + 0.08 * std.f64.sin(std.f64.TAU * 600.0 * t)).to_f32()
+    }
+    // 10 isolated breaths of 280 ms at t = 1.4, 2.0, ..., 6.8 s (~ -36 dBFS).
+    let br_starts: [f64; 10] = [1.4, 2.0, 2.6, 3.2, 3.8, 4.4, 5.0, 5.6, 6.2, 6.8]
+    for bi in 0..10 {
+        let a = sr.frames(br_starts[bi]); let b = sr.frames(br_starts[bi] + 0.28)
+        for i in a..b { x[i] += br_nz[i] * 0.06 }
+    }
+    // /s/ at 7.4..7.65 s (high centroid, L3 >> L1).
+    let s0 = sr.frames(7.4); let s1 = sr.frames(7.65)
+    for i in s0..s1 { x[i] += s_nz[i] * 0.09 }
+    // Word-final /f/ immediately attached to voiced syllable (7.9..8.15 voiced, 8.15..8.32 /f/).
+    for i in sr.frames(7.9)..sr.frames(8.15) {
+        let t = i.to_f64() / fs
+        x[i] += (0.18 * std.f64.sin(std.f64.TAU * 160.0 * t)
+            + 0.10 * std.f64.sin(std.f64.TAU * 320.0 * t)).to_f32()
+    }
+    let f0 = sr.frames(8.15); let f1 = sr.frames(8.32)
+    for i in f0..f1 { x[i] += br_nz[i] * 0.05 }
+    // Short /h/ (65 ms) at 8.6..8.665 s.
+    let h0 = sr.frames(8.6); let h1 = sr.frames(8.665)
+    for i in h0..h1 { x[i] += br_nz[i] * 0.05 }
+    // Quiet vowel at 9.0..9.35 s.
+    let q0 = sr.frames(9.0); let q1 = sr.frames(9.35)
+    for i in q0..q1 {
+        let t = i.to_f64() / fs
+        x[i] += (0.015 * std.f64.sin(std.f64.TAU * 180.0 * t)
+            + 0.008 * std.f64.sin(std.f64.TAU * 360.0 * t)).to_f32()
+    }
+    let res = breath_control(x.view_of(), sr, BreathSpec {})
+    let caught: u64 = 0
+    for bi in 0..10 {
+        let mid = br_starts[bi] + 0.14
+        let hit = false
+        for si in 0..res.spans.len() {
+            if res.spans[si].start_s <= mid && res.spans[si].end_s >= mid { hit = true }
+        }
+        if hit { caught += 1 }
+    }
+    assert caught >= 9
+    let segs: [(u64, u64); 4] = [(s0, s1), (f0, f1), (h0, h1), (q0, q1)]
+    for k in 0..4 {
+        let (a, b) = segs[k]
+        let ei: f64 = 0.0; let eo: f64 = 0.0
+        for i in a..b { ei += (x[i] * x[i]).to_f64(); eo += (res.audio[i] * res.audio[i]).to_f64() }
+        let duck = 10.0 * std.f64.log10(ei / (eo + 1.0e-20))
+        assert duck < 1.0
+    }
+}
+
+test "voice.repair: spectral_deess trims sustained 7 kHz sibilance and spares 300 Hz vowel" {
+    let sr = SampleRate.studio()
+    let fs = sr.hz()
+    let n = sr.frames(1.2)
+    let x: Vec<f32> = Vec.filled(n, 0.0)
+    let st: u64 = 424242u64
+    let wn: Vec<f32> = Vec.filled(n, 0.0)
+    for i in 0..n { wn[i] = rng_bipolar(mut st) }
+    let sib = filtfilt_bp(wn.view_of(), sr, 6200.0, 9000.0, 3u32)
+    for i in sr.frames(0.1)..sr.frames(0.5) {
+        let t = i.to_f64() / fs
+        x[i] = (0.20 * std.f64.sin(std.f64.TAU * 300.0 * t)).to_f32()
+    }
+    for i in sr.frames(0.55)..sr.frames(0.85) { x[i] = sib[i] * 0.55 }
+    let y = spectral_deess(x.view_of(), sr, DeessSpec { threshold_db: -9.0, cutoff_hz: 6000.0, shaping_pct: 45.0, max_cut_db: 10.0 })
+    let vi: f64 = 0.0; let vo: f64 = 0.0
+    for i in sr.frames(0.15)..sr.frames(0.45) { vi += (x[i] * x[i]).to_f64(); vo += (y[i] * y[i]).to_f64() }
+    assert (10.0 * std.f64.log10(vi / vo)).abs() < 0.05
+    let si: f64 = 0.0; let so: f64 = 0.0
+    for i in sr.frames(0.60)..sr.frames(0.80) { si += (x[i] * x[i]).to_f64(); so += (y[i] * y[i]).to_f64() }
+    assert 10.0 * std.f64.log10(si / so) > 2.0
+}
+test "voice.repair: breath_control Target mode spares quiet -35 dBFS breath and pulls -10 dBFS to -18" {
+    let sr = SampleRate.studio()
+    let fs = sr.hz()
+    let n = sr.frames(3.0)
+    let x: Vec<f32> = Vec.filled(n, 0.0)
+    let st: u64 = 0x778899AAu64
+    for i in 0..n { x[i] = rng_bipolar(mut st) * 0.0004 }
+    let wn: Vec<f32> = Vec.filled(n, 0.0)
+    for i in 0..n { wn[i] = rng_bipolar(mut st) }
+    let br_nz = filtfilt_bp(wn.view_of(), sr, 450.0, 5200.0, 2u32)
+    let b_acc: f64 = 0.0
+    for i in 0..n { b_acc += (br_nz[i] * br_nz[i]).to_f64() }
+    let b_rms = std.f64.sqrt(b_acc / n.to_f64()).to_f32()
+    // Voiced phrase 0.1..0.9 s (~ -12 dBFS).
+    for i in sr.frames(0.1)..sr.frames(0.9) {
+        let t = i.to_f64() / fs
+        x[i] += (0.28 * std.f64.sin(std.f64.TAU * 180.0 * t)
+            + 0.16 * std.f64.sin(std.f64.TAU * 360.0 * t)).to_f32()
+    }
+    // Quiet breath at 1.2..1.5 s (~ -35 dBFS RMS).
+    let q0 = sr.frames(1.2); let q1 = sr.frames(1.5)
+    let qg = db_to_lin(-35.0) / b_rms
+    for i in q0..q1 { x[i] += br_nz[i] * qg }
+    // Loud breath at 2.0..2.3 s (~ -10 dBFS RMS).
+    let l0 = sr.frames(2.0); let l1 = sr.frames(2.3)
+    let lg = db_to_lin(-10.0) / b_rms
+    for i in l0..l1 { x[i] += br_nz[i] * lg }
+    let res = breath_control(x.view_of(), sr, BreathSpec { gain_db: -18.0, sensitivity: 50.0, mode: .Target })
+    for i in q0..q1 { assert std.f32.to_bits(res.audio[i]) == std.f32.to_bits(x[i]) }
+    let lo_e: f64 = 0.0
+    let c0 = sr.frames(2.06); let c1 = sr.frames(2.24)
+    for i in c0..c1 { lo_e += (res.audio[i] * res.audio[i]).to_f64() }
+    let out_db = 10.0 * std.f64.log10(lo_e / (c1 - c0).to_f64())
+    assert out_db <= -16.5 && out_db >= -21.5
+}
+
+test "voice.repair: voice_denoise adapts to 25 dB drop across 30 s boundary and resists zero-edge fades" {
+    // (a) 36 s at 16 kHz crosses the 30 s + 1 s segment boundary: -35 dBFS noise drops 25 dB to -60 dBFS at 30 s.
+    let sr = SampleRate.from_hz(16000u32) catch { _ => { assert false; return } }
+    let n = sr.frames(36.0)
+    let x: Vec<f32> = Vec.filled(n, 0.0)
+    let st: u64 = 0x1122334455667788u64
+    let split = sr.frames(30.0)
+    let hi_amp = db_to_lin(-35.0) * 1.7320508
+    let lo_amp = db_to_lin(-60.0) * 1.7320508
+    for i in 0..n {
+        let a = if i < split { hi_amp } else { lo_amp }
+        x[i] = rng_bipolar(mut st) * a
+    }
+    // Quiet 500..2500 Hz speech-like burst at 34.2..35.2 s (~ -50 dBFS: below old -41 dBFS in-band
+    // noise floor, well above new -66 dBFS in-band noise floor).
+    let b0 = sr.frames(34.2); let b1 = sr.frames(35.2)
+    let wn: Vec<f32> = Vec.filled(b1 - b0, 0.0)
+    for i in 0..wn.len() { wn[i] = rng_bipolar(mut st) }
+    let bp = filtfilt_bp(wn.view_of(), sr, 500.0, 2500.0, 2u32)
+    let ba: f64 = 0.0
+    for i in 0..bp.len() { ba += (bp[i] * bp[i]).to_f64() }
+    let bg = db_to_lin(-50.0) / std.f64.sqrt(ba / bp.len().to_f64()).to_f32()
+    for i in 0..bp.len() { x[b0 + i] += bp[i] * bg }
+    let y = voice_denoise(x.view_of(), sr, DenoiseSpec { reduction_db: 12.0 })
+    let m0 = sr.frames(34.4); let m1 = sr.frames(35.0)
+    let ei: f64 = 0.0; let eo: f64 = 0.0
+    for i in m0..m1 { ei += (x[i] * x[i]).to_f64(); eo += (y[i] * y[i]).to_f64() }
+    let loss_db = 10.0 * std.f64.log10(ei / (eo + 1.0e-20))
+    // Frozen at the old -35 dBFS floor, a -50 dBFS burst is suppressed by ~10-12 dB.
+    assert loss_db < 4.5
+    // Immediately before the 30 s step (inside the 29..30 s overlap), loud noise stays suppressed.
+    let p0 = sr.frames(29.3); let p1 = sr.frames(29.9)
+    let pi: f64 = 0.0; let po: f64 = 0.0
+    for i in p0..p1 { pi += (x[i] * x[i]).to_f64(); po += (y[i] * y[i]).to_f64() }
+    let pre_drop_db = 10.0 * std.f64.log10(pi / (po + 1.0e-20))
+    assert pre_drop_db >= 8.0
+
+    // (b) Digital-zero padding + 45 ms fade-out must not collapse denoising right before the fade.
+    let sr48 = SampleRate.studio()
+    let nz_n = sr48.frames(2.5)
+    let z: Vec<f32> = Vec.filled(nz_n, 0.0)
+    let a0 = sr48.frames(0.5); let a1 = sr48.frames(1.5); let fd = sr48.frames(0.045)
+    for i in a0..a1 {
+        let fi = if i - a0 < fd { (i - a0).to_f64() / fd.to_f64() } else { 1.0 }
+        let fo = if a1 - 1 - i < fd { (a1 - 1 - i).to_f64() / fd.to_f64() } else { 1.0 }
+        let w = (if fi < fo { fi } else { fo }).to_f32()
+        z[i] = rng_bipolar(mut st) * 0.004 * w
+    }
+    let zy = voice_denoise(z.view_of(), sr48, DenoiseSpec { reduction_db: 8.0 })
+    let t0 = sr48.frames(1.25); let t1 = sr48.frames(1.44)
+    let zi: f64 = 0.0; let zo: f64 = 0.0
+    for i in t0..t1 { zi += (z[i] * z[i]).to_f64(); zo += (zy[i] * zy[i]).to_f64() }
+    let drop_db = 10.0 * std.f64.log10(zi / (zo + 1.0e-20))
+    assert drop_db >= 6.0 && drop_db <= 9.5
+
+    // (c) Real ultra-quiet -60 -> -85 dBFS drop must NOT freeze on the digital-silence gate.
+    let qn = sr.frames(10.0); let qsp = sr.frames(4.0)
+    let qx: Vec<f32> = Vec.filled(qn, 0.0)
+    let q_hi = db_to_lin(-60.0) * 1.7320508; let q_lo = db_to_lin(-85.0) * 1.7320508
+    for i in 0..qn { qx[i] = rng_bipolar(mut st) * (if i < qsp { q_hi } else { q_lo }) }
+    let qb0 = sr.frames(8.2)
+    let qbg = db_to_lin(-75.0) / std.f64.sqrt(ba / bp.len().to_f64()).to_f32()
+    for i in 0..bp.len() { qx[qb0 + i] += bp[i] * qbg }
+    let qy = voice_denoise(qx.view_of(), sr, DenoiseSpec { reduction_db: 12.0 })
+    let qm0 = sr.frames(8.4); let qm1 = sr.frames(9.0)
+    let qei: f64 = 0.0; let qeo: f64 = 0.0
+    for i in qm0..qm1 { qei += (qx[i] * qx[i]).to_f64(); qeo += (qy[i] * qy[i]).to_f64() }
+    assert 10.0 * std.f64.log10(qei / (qeo + 1.0e-20)) < 4.5
+
+    // (d) 400 ms of -50 dBFS room noise flanked by 500 ms of -93 dBFS 16-bit dither stays suppressed.
+    let dn = sr.frames(1.4); let d0 = sr.frames(0.5); let d1 = sr.frames(0.9)
+    let dx: Vec<f32> = Vec.filled(dn, 0.0)
+    let d_pad = db_to_lin(-93.0) * 1.7320508; let d_rm = db_to_lin(-50.0) * 1.7320508
+    for i in 0..dn { dx[i] = rng_bipolar(mut st) * (if i >= d0 && i < d1 { d_rm } else { d_pad }) }
+    let dy = voice_denoise(dx.view_of(), sr, DenoiseSpec { reduction_db: 8.0 })
+    let dm0 = sr.frames(0.55); let dm1 = sr.frames(0.85)
+    let di: f64 = 0.0; let do_: f64 = 0.0
+    for i in dm0..dm1 { di += (dx[i] * dx[i]).to_f64(); do_ += (dy[i] * dy[i]).to_f64() }
+    let d_drop = 10.0 * std.f64.log10(di / (do_ + 1.0e-20))
+    assert d_drop >= 6.0 && d_drop <= 9.5
+}

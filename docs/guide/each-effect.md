@@ -318,6 +318,16 @@ It follows the phase of the sound to reinforce the lows. They can dip briefly as
 **Meters** open and compare the left end of the spectrum with the effect on and off. See [Check your mix](check-mix.md). The level beside the
 effect shows how much it adds. Use **Bass and air** if the bass must be heard on small speakers.
 
+## Tape machine
+
+Use **Tape machine** under **Delay and tape** for warmth on a track or the main mix. For an old, broken sound use **Worn tape and vinyl**.
+
+1. Choose **Open mix**. Set **Speed** in inches per second. At 30 the highs stay clear. At 7.5 they soften.
+2. Raise **Drive** and **Saturation** until loud hits round off. **Bias** changes how much the highs bend.
+3. Try **Bass bump** for weight and **Crosstalk** to let a little of each side into the other.
+4. **Wow** sways slowly and **Flutter** trembles faster. **Hiss** adds noise that fades away when the music stops.
+5. Turn down **Mix** to bring back the original. Set **Level** so you can compare at the same loudness.
+
 ## Worn tape and vinyl: make it sound old
 
 1. Add **Worn tape and vinyl** and click **Choose sound**. **Lo-fi chords** suits keys and guitars, **Sampled from a record** a whole [loop](words.md#loop).
@@ -435,6 +445,18 @@ strongly it is heard: raise it slowly before a drop.
 
 Each start from the same place in the song sounds the same, and so does an export.
 
+## Microphone
+
+Add **Microphone** under **Colour** to a recording or a synth. It adds the colour of a studio microphone and its preamp.
+It cannot undo the microphone that made a recording.
+
+1. Start with **Close voice**, **Acoustic guitar** or **Above the drums**. Compare **Warm tube** with **Dark ribbon**
+   or a clear small condenser. Choose **Flat** for the original tone.
+2. With **Direction** set to **Front**, turn **Distance** down to bring out the bass. The whole sound does not fade as you
+   move away. **All around** keeps the same bass at every distance.
+3. Turn **Angle** up to soften bright notes. Raise **Drive** for more warmth on loud sounds.
+4. Use **Mix** to bring back some of the original and **Level** to match the loudness when you switch the effect off and on.
+
 ## Crowd: one voice becomes many people
 
 Add **Crowd**, under **Split, buses and more**, to a voice, a clap or a stamp. It makes 4 to 32 people of it. Each one has a throat, a
@@ -497,6 +519,16 @@ the tracks to it.
 - **Telephone** narrows a reply to the sound of a call.
 - **Brick Cellar** makes a bass drum rumble under a band.
 - **Glass Atrium** makes bells sparkle high overhead.
+
+## Room recordings
+
+The last four choices under **Response** use measured echoes. The recordings were shortened and converted to stereo at 48 kHz.
+The decay times below are approximate. **Length** lets you shorten them further.
+
+- **Radio studio** (0.5 s) · Kearney et al. (2022), BBC Maida Vale IR Dataset (MV5, Zenodo 10020866), University of York & BBC R&D, CC BY 3.0.
+- **Council chamber** (0.9 s) · OpenAIR (openairlib.net), AudioLab, University of York (York Guildhall Council Chamber, page 790), CC BY 4.0.
+- **Stone church** (1.4 s) · OpenAIR (openairlib.net), AudioLab, University of York, Jack Hallybone (St. Margaret's Church NCEM, page 702), CC BY 4.0.
+- **Modern church** (1.6 s) · OpenAIR (openairlib.net), AudioLab, University of York, M. Ciufo Green, M. Lovedee-Turner, Y. Gong (Heslington Church, page 508), CC BY 4.0.
 
 ## Space: put a sound in a huge space
 

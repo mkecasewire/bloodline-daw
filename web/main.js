@@ -10,7 +10,7 @@ import { readScore } from './score.js'
 import { available, encode } from './encode.js'
 import { createAtRest } from './at-rest.js'
 import { pluginCopies } from './plugin-sounds.js'
-import { convert, createAudio, LAUNCH_GRIDS, LAUNCHES, loadEngine, SHED } from './audio.js'
+import { convert, createAudio, LAUNCH_GRIDS, LAUNCHES, loadEngine, needed, SHED } from './audio.js'
 import { createGapLog } from './load.js'
 import { createComparison } from './load-worker.js'
 import { connectBeats } from './beats.js'
@@ -25,6 +25,7 @@ import { createBuiltin, createMaker, makeUnfinished, noteUnfinished, unfinishedS
 import { createFolderKits } from './kit-from-folder.js'
 import { createSampleFolders } from './sample-folders.js'
 import { connectClipJobs } from './clip-job.js'
+import { createSpeechMusic } from './speech-music.js'
 import { resolveImportTempo } from './decode.js'
 import { createControls } from './controls.js'
 import { createGamepad, createGamepadChoices, GAMEPAD } from './gamepad.js'
@@ -289,6 +290,8 @@ const EFFECT = {
   findSimilar: 400,
   beatboxListen: 390,
   beatboxHear: 391,
+  speechListen: 475,
+  speechStop: 476,
   ownTable: 297,
   ownTableFile: 298,
   ampCapture: 333,
@@ -867,6 +870,7 @@ const beatbox = tool(show, async () => (await import('./beatbox.js')).createBeat
 const cutPauses = tool(show, async () => (await import('./cut-pauses.js')).createCutPauses({ ui: () => ui, store }), 'stop')
 const findParts = tool(show, async () => (await import('./find-parts.js')).createFindParts({ ui: () => ui, store, report: show }), 'stop')
 const clipJobs = connectClipJobs({ ui: () => ui, store, importSample, enqueue, report: show, forget: takeBack })
+const speechMusic = createSpeechMusic({ ui: () => ui, store, report: show })
 const painting = paintView(surface, store, () => clipJobs.after, show)
 for (const effect of webEffects) clipJobs.register(effect.name, new URL('./effects/worker.js', import.meta.url))
 const ideas = tool(show, async () => (await import('./ideas.js')).createIdeas({
@@ -1201,7 +1205,9 @@ async function startRide(whole) {
   }
   try {
     const [track, ...clips] = pull(x, Float64Array, (ptr, n) => x.app_ride_clips(handle, ptr, n))
-    const [plan, wasm] = whole ? await Promise.all([finishedPlan(), loadEngine()]) : []
+    // One after the other, because the plan tells what the engine needs.
+    const plan = whole ? await finishedPlan() : undefined
+    const wasm = plan && await loadEngine(plan)
     if (ride !== mine) return
     const worker = new Worker(new URL('./ride-worker.js', import.meta.url), { type: 'module' })
     mine.worker = worker
@@ -2582,7 +2588,7 @@ function perform(effect, argument) {
     case EFFECT.creditPage:
       return window.open(['https://github.com/LordEmonad/bloodsynth', 'bloodsynth/LICENSE.txt', 'https://github.com/jondot/dripsynth',
         'drip/LICENSE.txt', 'drip/NOTICE.txt', 'drip/LICENSE-Apache-2.0.txt', 'https://github.com/binpas/synthin',
-        'synthin/NOTICE.txt'][argument], '_blank', 'noopener')
+        'synthin/NOTICE.txt', 'bloodsound/NOTICE.txt'][argument], '_blank', 'noopener')
     case EFFECT.sixFile:
       return chooseSixVoices()
     case EFFECT.tidyJob:
@@ -2792,6 +2798,8 @@ function perform(effect, argument) {
     case EFFECT.findSimilar: return similar.search(argument)
     case EFFECT.beatboxListen: return beatbox.listen(argument)
     case EFFECT.beatboxHear: return beatbox.hear(argument)
+    case EFFECT.speechListen: return speechMusic.listen(argument)
+    case EFFECT.speechStop: return speechMusic.stop()
     case EFFECT.ownTable: return ownTables.perform(argument)
     case EFFECT.ownTableFile: return ownTables.save(argument)
     case EFFECT.ampCapture: return ampCaptures.perform(argument)
@@ -3459,7 +3467,9 @@ function createCheck(answer, calls) {
       update(-1, new TextEncoder().encode(error.message?.slice(0, 512) || 'The mix check failed.'))
     }
     try {
-      const [plan, wasm] = await Promise.all([finishedPlan(), loadEngine()])
+      // One after the other, because the plan tells what the engine needs.
+      const plan = await finishedPlan()
+      const wasm = await loadEngine(plan)
       if (running !== check) return
       const worker = new Worker(new URL('./advice-worker.js', import.meta.url), { type: 'module' })
       check.worker = worker
@@ -3575,7 +3585,7 @@ function readPlan(material = 0, name = 'app_plan') {
   if (appFailed) return new Float64Array(0)
   const { exports, handle } = ui
   try {
-    return pull(exports, Float64Array, (ptr, length) => exports[name](handle, material, ptr, length))
+    return needed(pull(exports, Float64Array, (ptr, length) => exports[name](handle, material, ptr, length)))
   } catch (error) {
     if (error instanceof WebAssembly.RuntimeError) onAppError(error)
     throw error
@@ -5783,7 +5793,7 @@ async function findTempo({ rate, channels, frames = channels[0].length, read }) 
 
 /** Starts a worker for one question and returns its answer. */
 async function renderPart(job, transfer) {
-  return ask(new URL('./render-worker.js', import.meta.url), { ...job, wasm: await loadEngine() }, transfer)
+  return ask(new URL('./render-worker.js', import.meta.url), { ...job, wasm: await loadEngine(job.plan) }, transfer)
 }
 
 function giveSounds(name, json) {
@@ -6199,7 +6209,7 @@ async function finerTrial(settings) {
   }
   try {
     const plan = readPlan()
-    const wasm = await loadEngine()
+    const wasm = await loadEngine(plan)
     const heard = samplesSoon(plan, trialAt(settings.start_s, settings.end_s), 2 * TRIAL_S)
     const samples = []
     let seconds = 0
@@ -6220,7 +6230,7 @@ async function finerTrial(settings) {
 /** Has a worker make the files of `settings` from what `takeSong` gave. `job` holds the worker, and its controller stops it. */
 async function renderExport(job, { plan, saved, picture, audio: heard }, settings, progress) {
   const projectRate = audio.sampleRate()
-  const wasm = await loadEngine()
+  const wasm = await loadEngine(plan)
   job.controller.signal.throwIfAborted()
   const { stems } = settings
   // Copied, so that audio the store still holds is never detached by the transfer.
@@ -6807,6 +6817,7 @@ async function switchSong(enter, title = 'Opening the song…') {
     support.stop()
     similar.stop()
     beatbox.stop()
+    speechMusic.stop()
     clipJobs.perform(68, 0, audio.preview) // Cancel prepared audio before sample IDs change.
     audio.preview.select(0)
     stretches.forget()

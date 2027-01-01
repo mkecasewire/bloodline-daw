@@ -345,6 +345,7 @@ pub fn all_text_keys() -> Vec<str> { [
     "menu.group.loudness"
     "menu.group.colour"
     "menu.group.movement"
+    "menu.group.delay_tape"
     "menu.group.space_voice"
     "menu.group.more"
     "menu.track_count_one"
@@ -485,6 +486,7 @@ priv fn en_text(key: str) -> Option<str> {
         "menu.group.loudness" => .Some("Loudness and tone")
         "menu.group.colour" => .Some("Colour")
         "menu.group.movement" => .Some("Movement")
+        "menu.group.delay_tape" => .Some("Delay and tape")
         "menu.group.space_voice" => .Some("Space and voice")
         "menu.group.more" => .Some("Split, buses and more")
         "menu.track_count_one" => .Some("{0} track")
@@ -628,6 +630,7 @@ priv fn de_text(key: str) -> Option<str> {
         "menu.group.loudness" => .Some("Lautheit und Ton")
         "menu.group.colour" => .Some("Farbe")
         "menu.group.movement" => .Some("Bewegung")
+        "menu.group.delay_tape" => .Some("Delay und Band")
         "menu.group.space_voice" => .Some("Raum und Stimme")
         "menu.group.more" => .Some("Split, Busse und mehr")
         "menu.track_count_one" => .Some("{0} Spur")
@@ -771,6 +774,7 @@ priv fn es_text(key: str) -> Option<str> {
         "menu.group.loudness" => .Some("Sonoridad y tono")
         "menu.group.colour" => .Some("Color")
         "menu.group.movement" => .Some("Movimiento")
+        "menu.group.delay_tape" => .Some("Retardo y cinta")
         "menu.group.space_voice" => .Some("Espacio y voz")
         "menu.group.more" => .Some("Split, buses y más")
         "menu.track_count_one" => .Some("{0} pista")

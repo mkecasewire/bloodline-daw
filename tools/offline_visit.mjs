@@ -90,7 +90,7 @@ try {
   await page.run(`${again}.click()`)
   await until(`navigator.serviceWorker.controller && document.querySelector('#access button')`)
   const cached = await page.run(`(async () => (await (await caches.open((await caches.keys())[0])).keys()).map(r => new URL(r.url).pathname.slice(1)))()`)
-  assert.deepEqual(cached.sort(), [...files.keys()].sort())
+  assert.deepEqual(cached.sort(), [...files.keys()].filter((file) => !(build.late ?? []).includes(file)).sort())
   console.log(`Installed ${cached.length} files. Editor after retry: ${editorBytes} bytes, ${revalidated} unchanged responses.`)
 
   // The build finds the scripts by reading them. One that it missed would be asked for late, or come from another version.

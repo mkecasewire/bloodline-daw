@@ -1,0 +1,434 @@
+/// Pure-Blood vocal de-essing: broadband relative-ratio `Classic` de-esser,
+/// third-octave-shaped `Spectral` de-esser, and the `Narrator` `tame_esses` post-pass
+/// (`namespace sounds`, `caps: []`).
+namespace bloodsound
+
+/// Classic de-esser detector tuning (2nd-order HP + 15 ms 1-pole RMS ratio + 12 ms lookahead).
+priv const VE_CLASSIC_FC_SCALE: f64 = 0.9417
+priv const VE_CLASSIC_Q: f64 = 0.734
+priv const VE_CLASSIC_OFF_DB: f64 = 0.30
+priv const VE_CLASSIC_TAU_S: f64 = 0.015
+priv const VE_CLASSIC_LA_S: f64 = 0.012
+priv const VE_CLASSIC_SMOOTH_S: f64 = 0.005
+priv const VE_CLASSIC_HOP_S: f64 = 0.0005
+
+/// De-esser algorithm selection.
+@derive(Copy, Eq, Show)
+pub enum DeessMode {
+    /// Third-octave-shaped STFT attenuation above `cutoff_hz`.
+    Spectral,
+    /// Broadband scalar-gain attenuation driven by a scale-invariant HF/full-band RMS ratio.
+    Classic,
+}
+
+/// De-esser settings. Off (bit-identical) at `max_cut_db <= 0.0`.
+@derive(Copy, Eq, Show)
+pub struct DeessSpec {
+    pub threshold_db: f32 = -9.0
+    pub cutoff_hz: f32 = 6000.0
+    pub shaping_pct: f32 = 45.0
+    pub max_cut_db: f32 = 10.0
+    pub mode: DeessMode = .Spectral
+}
+
+// ── 1. Classic broadband relative-ratio de-esser ────────────────────────────
+
+@budget(max_heap_allocs: 0)
+priv fn ve_classic_env_blocks(
+    x: [f32], hop: u64,
+    b0: f64, b1: f64, b2: f64, a1: f64, a2: f64,
+    pa: f64, pb: f64,
+    mut eh_out: Vec<f64>, mut ef_out: Vec<f64>,
+) {
+    let n = x.len()
+    let nb = eh_out.len()
+    let z1: f64 = 0.0; let z2: f64 = 0.0
+    let eh: f64 = 0.0; let ef: f64 = 0.0
+    for f in 0..nb {
+        let s0 = f * hop
+        let s1 = if s0 + hop < n { s0 + hop } else { n }
+        for i in s0..s1 {
+            let v = x[i].to_f64()
+            let o = b0 * v + z1
+            z1 = b1 * v - a1 * o + z2
+            z2 = b2 * v - a2 * o
+            eh = pa * eh + pb * (o * o)
+            ef = pa * ef + pb * (v * v)
+        }
+        eh_out[f] = eh
+        ef_out[f] = ef
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn ve_box_smooth_f32(src: [f32], half: u64, mut dst: Vec<f32>) {
+    let n = src.len()
+    if n == 0 { return }
+    if half == 0 {
+        for i in 0..n { dst[i] = src[i] }
+        return
+    }
+    let acc: f64 = 0.0
+    let init_hi = if half + 1 < n { half + 1 } else { n }
+    for i in 0..init_hi { acc += src[i].to_f64() }
+    let lo: u64 = 0
+    let hi: u64 = init_hi
+    for i in 0..n {
+        let want_lo = if i > half { i - half } else { 0 }
+        let want_hi = if i + half + 1 < n { i + half + 1 } else { n }
+        while hi < want_hi { acc += src[hi].to_f64(); hi += 1 }
+        while lo < want_lo { acc -= src[lo].to_f64(); lo += 1 }
+        dst[i] = (acc / (hi - lo).to_f64()).to_f32()
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn ve_apply_gain(x: [f32], g: [f32], mut out: Vec<f32>) {
+    for i in 0..x.len() { out[i] = x[i] * g[i] }
+}
+
+/// Broadband relative-ratio de-esser (`y[n] = g[n] * x[n]`, 0-sample lag, scale-invariant).
+priv fn ve_classic_deess(x: [f32], sr: SampleRate, spec: DeessSpec, nyq_hz: f32) -> Vec<f32> {
+    let n = x.len()
+    if n == 0 || spec.max_cut_db <= 0.0 { return vs_copy_f32(x) }
+    let fs = sr.hz()
+    let cap = clamp_f64(nyq_hz.to_f64() * 0.92, 0.0, 0.45 * fs)
+    let fc_raw = spec.cutoff_hz.to_f64() * VE_CLASSIC_FC_SCALE
+    if spec.cutoff_hz <= 200.0 || fc_raw >= cap { return vs_copy_f32(x) }
+    let fc = clamp_f64(fc_raw, 100.0, cap)
+
+    // 2nd-order RBJ high-pass sidechain filter (f64).
+    let w0 = std.f64.TAU * fc / fs
+    let cw = std.f64.cos(w0); let sw = std.f64.sin(w0)
+    let alpha = sw / (2.0 * VE_CLASSIC_Q)
+    let a0 = 1.0 + alpha
+    let b0 = (1.0 + cw) * 0.5 / a0
+    let b1 = -(1.0 + cw) / a0
+    let b2 = b0
+    let a1 = -2.0 * cw / a0
+    let a2 = (1.0 - alpha) / a0
+
+    let hop = std.num.max(1u64, std.f64.round(VE_CLASSIC_HOP_S * fs).to_u64())
+    let nb = (n + hop - 1) / hop
+    let pa = std.f64.exp(-1.0 / (VE_CLASSIC_TAU_S * fs))
+    let pb = 1.0 - pa
+    let eh: Vec<f64> = Vec.filled(nb, 0.0)
+    let ef: Vec<f64> = Vec.filled(nb, 0.0)
+    ve_classic_env_blocks(x, hop, b0, b1, b2, a1, a2, pa, pb, mut eh, mut ef)
+
+    let hop_s = hop.to_f64() / fs
+    let la = std.f64.round(VE_CLASSIC_LA_S / hop_s).to_u64()
+    let th = spec.threshold_db.to_f64() - VE_CLASSIC_OFF_DB
+    let th_pow = std.f64.pow(10.0, th / 10.0)
+    let max_cut = spec.max_cut_db.to_f64()
+    let raw_db: Vec<f32> = Vec.filled(nb, 0.0)
+    for f in 0..nb {
+        let s = if f + la < nb { f + la } else { nb - 1 }
+        let h = eh[s]; let fl = ef[s]
+        if fl > VR_POW_FLOOR && h > th_pow * fl {
+            let over = 10.0 * std.f64.log10(h / fl) - th
+            let cut = if over > max_cut { max_cut } else { over }
+            raw_db[f] = (-cut).to_f32()
+        }
+    }
+    let half = std.f64.round(0.5 * VE_CLASSIC_SMOOTH_S / hop_s).to_u64()
+    let sm_db: Vec<f32> = Vec.filled(nb, 0.0)
+    ve_box_smooth_f32(raw_db.view_of(), half, mut sm_db)
+    let gain = interp_gain_db(sm_db.view_of(), hop, n)
+    let out: Vec<f32> = Vec.filled(n, 0.0)
+    ve_apply_gain(x, gain.view_of(), mut out)
+    out
+}
+
+// ── 2. Spectral third-octave-shaped de-esser ────────────────────────────────
+
+priv fn ve_deess_bin_weights(g: StftGrid, cut: [f32], sr_hz: f64, cutoff_hz: f32,
+    hi_hz: f32, shaping_pct: f32) -> Vec<f32> {
+    let bins = g.bins
+    let mul: Vec<f32> = Vec.filled(bins, 0.0)
+    let bin_hz = sr_hz / g.n_fft.to_f64()
+    let c_hz = cutoff_hz.to_f64()
+    let h_hz = hi_hz.to_f64()
+    if h_hz <= c_hz * 1.05 { return mul }
+
+    // Build 1/3-octave band edges from cutoff_hz up to hi_hz.
+    let edges: Vec<f64> = [c_hz]
+    let step_r = std.f64.pow(2.0, 1.0 / 3.0)
+    let cur = c_hz
+    while cur * 1.08 < h_hz && edges.len() < 24 {
+        cur = cur * step_r
+        edges.push(if cur > h_hz { h_hz } else { cur })
+    }
+    if edges[edges.len() - 1] < h_hz * 0.99 {
+        edges[edges.len() - 1] = h_hz
+    }
+    let nb = edges.len() - 1
+    let b_pow: Vec<f64> = Vec.filled(nb, 0.0)
+    let w_sum: f64 = 0.0
+    for f in 0..g.frames {
+        let cf = cut[f].to_f64()
+        if cf <= 0.25 { continue }
+        w_sum += cf
+        let row = f * bins
+        for b in 0..nb {
+            let k0 = std.f64.floor(edges[b] / bin_hz).to_u64()
+            let k1 = std.num.min(bins - 1, std.f64.ceil(edges[b + 1] / bin_hz).to_u64())
+            let acc: f64 = 0.0
+            for k in k0..=k1 {
+                let r = g.re[row + k].to_f64(); let m = g.im[row + k].to_f64()
+                acc += r * r + m * m
+            }
+            let denom = std.num.max(1u64, k1 - k0 + 1).to_f64()
+            b_pow[b] = b_pow[b] + cf * (acc / denom)
+        }
+    }
+    let b_mul: Vec<f64> = Vec.filled(nb, 1.0)
+    let s = clamp_f64(shaping_pct.to_f64() * 0.01, 0.0, 1.0)
+    if w_sum > 0.0 && nb > 0 {
+        let b_db: Vec<f64> = Vec.filled(nb, -120.0)
+        for b in 0..nb {
+            let p = b_pow[b] / w_sum
+            b_db[b] = if p > VR_POW_FLOOR { 10.0 * std.f64.log10(p) } else { -120.0 }
+        }
+        let w_raw: Vec<f64> = Vec.filled(nb, 1.0)
+        let w_avg: f64 = 0.0
+        for b in 0..nb {
+            let a = if b > 0 { b - 1 } else { 0 }
+            let c = if b + 1 < nb { b + 1 } else { nb - 1 }
+            let sm = (b_db[a] + b_db[b] + b_db[c]) / 3.0
+            // Shape gently around local spectral peaks without artificial HF roll-off.
+            let ex = clamp_f64(b_db[b] - sm, -12.0, 12.0)
+            let wb = std.f64.pow(10.0, ex / 20.0)
+            w_raw[b] = wb; w_avg += wb
+        }
+        w_avg = w_avg / nb.to_f64()
+        for b in 0..nb {
+            let wn = if w_avg > 1.0e-9 { w_raw[b] / w_avg } else { 1.0 }
+            b_mul[b] = clamp_f64((1.0 - s) + s * wn, 0.5, 1.4)
+        }
+    }
+    // Ramp in over [0.5 * cutoff_hz, cutoff_hz] and taper cleanly to 0 over [hi_hz, 1.15 * hi_hz]
+    // so bins at or above 1.15 * hi_hz (e.g. >= 23 kHz at 96/192 kHz for a 20 kHz ceiling) stay
+    // untouched without introducing a sharp bin step at hi_hz.
+    let ramp_lo = (0.50 * c_hz).to_f32()
+    let taper_hi = (1.15 * h_hz).to_f32()
+    for k in 0..bins {
+        let hz = k.to_f64() * bin_hz
+        if hz < 0.50 * c_hz || hz >= 1.15 * h_hz { mul[k] = 0.0; continue }
+        let hzf = hz.to_f32()
+        let ramp = smooth_gate(hzf, ramp_lo, cutoff_hz)
+        let top = if hz > h_hz { 1.0 - smooth_gate(hzf, hi_hz, taper_hi) } else { 1.0 }
+        let bi: u64 = 0
+        while bi + 1 < nb && hz >= edges[bi + 1] { bi += 1 }
+        mul[k] = ramp * top * b_mul[bi].to_f32()
+    }
+    mul
+}
+
+priv fn ve_deess_seg(seg: [f32], sr_hz: f64, n_fft: u64, hop: u64, spec: DeessSpec,
+    hi_hz: f32) -> Vec<f32> {
+    let g = stft_forward(seg, n_fft, hop)
+    let frames = g.frames; let bins = g.bins
+    if frames == 0 || bins == 0 { return vs_copy_f32(seg) }
+    let bin_hz = sr_hz / n_fft.to_f64()
+    let k_v0 = std.num.min(bins - 1, std.f64.floor(60.0 / bin_hz).to_u64())
+    let k_c = std.num.min(bins - 1, std.f64.floor(spec.cutoff_hz.to_f64() / bin_hz).to_u64())
+    let k_v1 = std.num.min(k_c, std.f64.floor(3000.0 / bin_hz).to_u64())
+    let k_hi = std.num.min(bins - 1, std.f64.ceil(hi_hz.to_f64() / bin_hz).to_u64())
+    let k_start = std.num.min(bins - 1, std.f64.floor(0.50 * spec.cutoff_hz.to_f64() / bin_hz).to_u64())
+    if k_c <= k_v0 || k_hi <= k_c { return vs_copy_f32(seg) }
+
+    let s_e: Vec<f32> = Vec.filled(frames, 0.0)
+    let v_e: Vec<f32> = Vec.filled(frames, 0.0)
+    for f in 0..frames {
+        let row = f * bins
+        let ev: f64 = 0.0; let es: f64 = 0.0
+        for k in k_v0..k_v1 {
+            let r = g.re[row + k].to_f64(); let m = g.im[row + k].to_f64(); ev += r * r + m * m
+        }
+        for k in k_c..=k_hi {
+            let r = g.re[row + k].to_f64(); let m = g.im[row + k].to_f64(); es += r * r + m * m
+        }
+        v_e[f] = ev.to_f32(); s_e[f] = es.to_f32()
+    }
+    let hop_ms = 1000.0 * hop.to_f64() / sr_hz
+    let sig_scale = (5.0 / hop_ms).to_f32()
+    let s_sm_e = gaussian_1d(s_e.view_of(), 1.6 * sig_scale)
+    let v_sm_e = gaussian_1d(v_e.view_of(), 1.6 * sig_scale)
+    let s_db: Vec<f32> = Vec.filled(frames, -120.0)
+    let v_db: Vec<f32> = Vec.filled(frames, -120.0)
+    let max_v: f32 = -120.0
+    for f in 0..frames {
+        let se = s_sm_e[f].to_f64(); let ve = v_sm_e[f].to_f64()
+        s_db[f] = if se > VR_POW_FLOOR { (10.0 * std.f64.log10(se)).to_f32() } else { -120.0 }
+        v_db[f] = if ve > VR_POW_FLOOR { (10.0 * std.f64.log10(ve)).to_f32() } else { -120.0 }
+        if v_db[f] > max_v { max_v = v_db[f] }
+    }
+    let r_win = std.num.max(3u64, std.f64.round(1500.0 / hop_ms).to_u64() | 1u64)
+    let r_db = max_filter_1d(v_db.view_of(), r_win)
+    let act: Vec<f32> = []
+    for f in 0..frames { if v_db[f] > max_v - 27.0 { act.push(v_db[f]) } }
+    let ref_v = if act.len() > 0 { percentile_f32(act.view_of(), 87.0) } else { max_v }
+
+    let dom: Vec<f32> = Vec.filled(frames, 0.0)
+    for f in 0..frames {
+        dom[f] = smooth_gate(s_db[f] - v_db[f], -8.0, 2.0)
+            * smooth_gate(s_db[f], ref_v - 32.0, ref_v - 18.0)
+    }
+    let dom_sm = gaussian_1d(dom.view_of(), 3.0 * sig_scale)
+    let cut: Vec<f32> = Vec.filled(frames, 0.0)
+    for f in 0..frames {
+        let sus = smooth_gate(dom_sm[f], 0.30, 0.72)
+        let over = s_db[f] - r_db[f] - spec.threshold_db
+        let c = vx_softplus(over, 2.0)
+        cut[f] = clamp_f32(c, 0.0, spec.max_cut_db) * dom[f] * sus
+    }
+    let rel_c = std.f64.exp(-hop_ms / 30.0).to_f32()
+    let env: Vec<f32> = Vec.filled(frames, 0.0)
+    for f in 0..frames {
+        let la = if f + 1 < frames && cut[f + 1] > cut[f] { cut[f + 1] } else { cut[f] }
+        let prev = if f > 0 { env[f - 1] * rel_c } else { 0.0 }
+        env[f] = if la > prev { la } else { prev }
+    }
+    let bin_mul = ve_deess_bin_weights(g, env.view_of(), sr_hz, spec.cutoff_hz, hi_hz, spec.shaping_pct)
+    for f in 0..frames {
+        let cf = env[f]
+        if cf <= 1.0e-4 { continue }
+        let row = f * bins
+        for k in k_start..bins {
+            let bm = bin_mul[k]
+            if bm > 0.0 {
+                let c_db = if cf * bm > spec.max_cut_db { spec.max_cut_db } else { cf * bm }
+                let gain = db_to_lin(-c_db)
+                g.re[row + k] = g.re[row + k] * gain
+                g.im[row + k] = g.im[row + k] * gain
+            }
+        }
+    }
+    stft_inverse(g)
+}
+
+/// Nyquist-capped entry point for `spectral_deess` (used when `clean_voice` resamples).
+priv fn ve_deess_lim(x: [f32], sr: SampleRate, spec: DeessSpec, nyq_hz: f32) -> Vec<f32> {
+    if x.len() == 0 || spec.max_cut_db <= 0.0 { return vs_copy_f32(x) }
+    if spec.mode == .Classic {
+        return ve_classic_deess(x, sr, spec, nyq_hz)
+    }
+    let sr_hz = sr.hz()
+    let cap = clamp_f32(nyq_hz * 0.92, 0.0, (0.46 * sr_hz).to_f32())
+    let hi_hz = if 20000.0 < cap { 20000.0 } else { cap }
+    if spec.cutoff_hz <= 200.0 || spec.cutoff_hz >= hi_hz * 0.92 { return vs_copy_f32(x) }
+    let n_fft = fft_next_pow2((0.020 * sr_hz).to_u64())
+    let hop = n_fft / 4
+    vx_run_segmented(x.len(), sr_hz, { a, b => ve_deess_seg(x[a..b], sr_hz, n_fft, hop, spec, hi_hz) })
+}
+
+/// De-esses mono vocal audio using `spec.mode` (`.Spectral` or `.Classic`).
+/// Returns a bit-identical copy when `max_cut_db <= 0.0`.
+pub fn spectral_deess(x: [f32], sr: SampleRate, spec: DeessSpec) -> Vec<f32> {
+    ve_deess_lim(x, sr, spec, sr.hz_f32() * 0.5)
+}
+
+// ── 3. Narrator post-EQ `tame_esses` pass ───────────────────────────────────
+
+/// Zero-phase upper-band burst tamer applied after `Narrator` contour EQ and phrase riding
+/// (and before the `WarmNarrator` contour).
+priv fn ve_tame_esses(x: [f32], sr: SampleRate, nyq_hz: f32) -> Vec<f32> {
+    let n = x.len()
+    if n == 0 { return [] }
+    let sr_hz = sr.hz()
+    let cap = clamp_f32(nyq_hz * 0.92, 0.0, (0.46 * sr_hz).to_f32())
+    let top_hi = if 11500.0 < cap { 11500.0 } else { cap }
+    if top_hi <= 3800.0 || 2750.0 >= cap { return vs_copy_f32(x) }
+    let hop = std.num.max(1u64, std.f64.round(0.005 * sr_hz).to_u64())
+
+    let body_sig = filtfilt_bp(x, sr, 145.0, 3100.0, 3u32)
+    let top_sig = filtfilt_bp(x, sr, 3400.0, top_hi, 3u32)
+    let body = block_rms_db(body_sig.view_of(), hop, 2.0) // 10 ms / 5 ms
+    let top = block_rms_db(top_sig.view_of(), hop, 2.0)
+    let nb = body.len()
+    if nb == 0 { return vs_copy_f32(x) }
+
+    let max_b: f32 = -120.0
+    for i in 0..nb { if body[i] > max_b { max_b = body[i] } }
+    let act: Vec<f32> = []
+    for i in 0..nb { if body[i] > max_b - 26.0 { act.push(body[i]) } }
+    let ref_b = if act.len() > 0 { percentile_f32(act.view_of(), 87.0) } else { max_b }
+    let ceiling = ref_b - 7.8
+
+    let strength: Vec<f32> = Vec.filled(nb, 0.0)
+    for i in 0..nb {
+        let excess = clamp_f32(top[i] - ceiling, 0.0, 8.5)
+        strength[i] = smooth_gate(top[i] - body[i], -4.0, 5.0) * excess
+    }
+    let held = max_filter_1d(strength.view_of(), 5)
+    let cut = gaussian_1d(held.view_of(), 2.4)
+    let neg: Vec<f32> = Vec.filled(nb, 0.0)
+    for i in 0..nb { neg[i] = -cut[i] }
+    let gain = interp_gain_db(neg.view_of(), hop, n)
+    let highs = filtfilt_hp(x, sr, 2750.0, 3u32)
+    let out: Vec<f32> = Vec.filled(n, 0.0)
+    vc_apply_upper_cut(x, highs.view_of(), gain.view_of(), mut out)
+    out
+}
+
+// ── Tests ───────────────────────────────────────────────────────────────────
+
+test "voice.deess: Classic mode is scale-invariant, broadband, and spares 300 Hz vowel" {
+    let sr = SampleRate.studio()
+    let fs = sr.hz()
+    let n = sr.frames(1.0)
+    let x: Vec<f32> = Vec.filled(n, 0.0)
+    let xm: Vec<f32> = Vec.filled(n, 0.0)
+    for i in sr.frames(0.05)..sr.frames(0.45) {
+        let t = i.to_f64() / fs
+        x[i] = (0.15 * std.f64.sin(std.f64.TAU * 300.0 * t)).to_f32()
+    }
+    for i in sr.frames(0.45)..sr.frames(0.80) {
+        let t = i.to_f64() / fs
+        x[i] = (0.12 * std.f64.sin(std.f64.TAU * 8000.0 * t)).to_f32()
+    }
+    let sc = db_to_lin(-10.0)
+    for i in 0..n { xm[i] = x[i] * sc }
+    let sp = DeessSpec { threshold_db: -9.0, cutoff_hz: 6000.0, max_cut_db: 12.0, mode: .Classic }
+    let y = spectral_deess(x.view_of(), sr, sp)
+    let ym = spectral_deess(xm.view_of(), sr, sp)
+    let vi: f64 = 0.0; let vo: f64 = 0.0
+    for i in sr.frames(0.10)..sr.frames(0.40) { vi += (x[i] * x[i]).to_f64(); vo += (y[i] * y[i]).to_f64() }
+    assert (10.0 * std.f64.log10(vi / vo)).abs() < 0.01
+    let si: f64 = 0.0; let so: f64 = 0.0; let smi: f64 = 0.0; let smo: f64 = 0.0
+    for i in sr.frames(0.60)..sr.frames(0.75) {
+        si += (x[i] * x[i]).to_f64(); so += (y[i] * y[i]).to_f64()
+        smi += (xm[i] * xm[i]).to_f64(); smo += (ym[i] * ym[i]).to_f64()
+    }
+    let cut = 10.0 * std.f64.log10(si / so)
+    let cut_m = 10.0 * std.f64.log10(smi / smo)
+    assert cut > 8.0 && cut < 9.6
+    assert (cut - cut_m).abs() < 0.02
+
+    // Silence -> quiet -90 dBFS hiss -> silence -> 300 Hz vowel: finite, exact zero on silence, clean return.
+    let q: Vec<f32> = Vec.filled(sr.frames(0.6), 0.0)
+    let q_amp = db_to_lin(-90.0)
+    for i in sr.frames(0.10)..sr.frames(0.25) {
+        q[i] = (q_amp.to_f64() * std.f64.sin(std.f64.TAU * 10000.0 * i.to_f64() / fs)).to_f32()
+    }
+    for i in sr.frames(0.35)..sr.frames(0.55) {
+        q[i] = (0.15 * std.f64.sin(std.f64.TAU * 300.0 * i.to_f64() / fs)).to_f32()
+    }
+    let qy = spectral_deess(q.view_of(), sr, sp)
+    for i in 0..qy.len() { assert std.f32.is_finite(qy[i]) }
+    for i in 0..sr.frames(0.08) { assert qy[i] == 0.0 }
+    for i in sr.frames(0.26)..sr.frames(0.34) { assert qy[i] == 0.0 }
+    let qi: f64 = 0.0; let qo: f64 = 0.0
+    for i in sr.frames(0.42)..sr.frames(0.54) { qi += (q[i] * q[i]).to_f64(); qo += (qy[i] * qy[i]).to_f64() }
+    assert (10.0 * std.f64.log10(qi / qo)).abs() < 0.01
+
+    // Spectral bin-weight taper at 96 kHz: 0 below 0.5*cutoff, unity in-band, tapered on [20, 23] kHz, 0 above.
+    let z96: Vec<f32> = Vec.filled(2048, 0.0)
+    let g96 = stft_forward(z96.view_of(), 2048, 512)
+    let c96: Vec<f32> = Vec.filled(g96.frames, 0.0)
+    let w96 = ve_deess_bin_weights(g96, c96.view_of(), 96000.0, 6000.0, 20000.0, 0.0)
+    assert w96[40] == 0.0 && w96[213] > 0.99
+    assert w96[459] > 0.1 && w96[459] < 0.9
+    assert w96[512] == 0.0 && w96[853] == 0.0
+}

@@ -1,0 +1,35 @@
+namespace bloodsound
+
+test "a waiting player copies prepared tables and sounds exactly like a direct choice" {
+    for kind in FAMILIES {
+        for index in 0..catalog.bloodsound_count(kind) {
+            let .Some(entry) = catalog.bloodsound_at(kind, index) else { assert false; return }
+            let t = Tables.new(kind, index, 48000)
+            let waiting = Waiting {}
+            let ready: Vec<Family> = []
+            assert waiting.step(mut t) && !waiting.exchange(mut ready)
+            let steps = 1u64
+            while waiting.step(mut t) { steps += 1; assert steps < 256 }
+            assert waiting.exchange(mut ready) && ready[0].chosen() == index
+            if entry.id == "concert_harp" {
+                let again = Waiting {}
+                let copies = 0u64
+                while again.step(mut t) { copies += 1 }
+                assert copies + 16 < steps && copies > 1
+            }
+            let .Some(direct) = Family.new(kind, 48000.0) else { assert false; return }
+            assert direct.set(catalog.BS_INSTRUMENT, index.to_f64())
+            let (l, r, a, b) = ([0.0f32; 256], [0.0f32; 256], [0.0f32; 256], [0.0f32; 256])
+            let before = std.perf.heap_allocs()
+            for pitch in [entry.home, entry.home + 4] {
+                assert ready[0].press(pitch, pitch.to_f64(), 0.8, false)
+                assert direct.press(pitch, pitch.to_f64(), 0.8, false)
+            }
+            for _ in 0..12 {
+                assert ready[0].render(mut l, mut r) && direct.render(mut a, mut b)
+                assert l == a && r == b
+            }
+            assert std.perf.heap_allocs() == before
+        }
+    }
+}

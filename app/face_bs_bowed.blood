@@ -1,0 +1,74 @@
+/// Eight instruments played with a bow. The varnished bodies stay still under a moving bow.
+namespace app;
+
+/// The width and height that it is drawn for.
+pub const BS_BOWED_FACE: (f64, f64) = (1060.0, 454.0)
+
+priv const BOW_WIDTH: u32 = 10
+
+// Only the song page advances time. Its dock may belong to another track.
+fn Model.advance_bow(mut m: Model, passed: f64) {
+    if m.face.device == 0 || m.rotor.still { return }
+    let tracks = m.song.project().tracks.view_of()
+    for i in 0..tracks.len() {
+        let .Some(x) = tracks[i].instrument else { continue }
+        if x.id != m.face.device { continue }
+        if x.kind != catalog.BS_BOWED || !x.on { return }
+        let at = 2 + 2 * i
+        let level = if at + 1 < m.levels.len() {
+            std.f64.min(1.0, std.f64.sqrt(std.f64.max(m.levels[at].now, m.levels[at + 1].now)))
+        } else { 0.0 }
+        if level <= 0.01 && !m.lit_keys(tracks[i].id).any({ on => on }) { return }
+        // A change in loudness affects only the distance travelled in this frame.
+        m.face.bow_phase = std.f64.rem_euclid(m.face.bow_phase + passed * (3.0 + 6.0 * level), 2.0 * std.f64.PI)
+        m.rotor.turns = true
+        m.stale = true
+        return
+    }
+}
+
+fn Model.bow_position(m: Model) -> f64 {
+    if m.rotor.still { 0.0 } else { 28.0 * std.f64.sin(m.face.bow_phase) }
+}
+
+pub fn draw_bs_bowed_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let which = std.f64.clamp(m.value_now(x, catalog.BS_INSTRUMENT), 0.0, 7.0).to_u32()
+    let id = x.id
+    let stroke = m.bow_position()
+    block(mut v, 0.0, 0.0, 1060.0, 340.0, rgb(0x151b21))
+    block(mut v, 16.0, 54.0, 1028.0, 280.0, rgb(0x263038))
+    bs_names(mut v, m, x, 16.0, 14.0, 1028.0, 8)
+    at_place(mut v, 11, 160.0, 54.0) { mut v =>
+        v.stack("bowed", ui.Box { w: px(740.0), h: px(280.0) }) { mut v =>
+            v.decorative()
+            picture(mut v, "bs-bowed-stage-8", which, 0.0, 0.0, 740.0, 280.0)
+            if which == 3 {
+                let spacing = 76.0 + 48.0 * m.travel_now(x, BOW_WIDTH)
+                for i in 0..6u64 {
+                    let seat = i.to_f64() - 2.5
+                    let left = 370.0 + seat * spacing
+                    let top = 116.0 - 8.0 * seat * seat
+                    picture(mut v, "bs-bowed-chair-1", 0, left - 36.0, top, 72.0, 90.0)
+                    picture(mut v, "bs-bowed-stick-1", 0, left + 9.0, top + 4.0 + stroke * 0.4, 10.0, 84.0)
+                }
+                write(mut v, "Drag right to spread the players apart", 80.0, 240.0, 580.0, 18.0, 0xf7dfae, ui.Font.aligned(12.0, 0, .Center))
+            } else {
+                picture(mut v, "bs-bowed-stick-1", 0, 456.0, 30.0 + stroke, 24.0, 220.0)
+            }
+        }
+        if which == 3 {
+            v.on_input(|move e| {
+                e.rect.w = 240.0
+                pointer(m, e, .Handle { id, across: .Some(BOW_WIDTH), up: .None })
+            })
+        }
+    }
+    // Fingerboard to the left, bow to the right. Grip is the pressure control on bowed objects.
+    for (index, name, left, top) in [(2u32, "Vibrato", 28.0f64, 66.0f64), (BOW_WIDTH, "Width", 28.0, 206.0),
+        (3u32, "Attack", 912.0, 66.0), (14u32, "Grip", 912.0, 206.0)] {
+        at_place(mut v, 100 + index.to_u64(), left, top) { mut v =>
+            picture_knob(mut v, m, x, index, name, "knob-cream-64", 80.0, 120.0, 0xffedd0)
+        }
+    }
+    bs_knobs(mut v, m, x, 26.0, 351.0, 1008.0, [2, 3, BOW_WIDTH, 14])
+}

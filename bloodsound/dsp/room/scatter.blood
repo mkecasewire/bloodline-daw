@@ -1,0 +1,252 @@
+/// Causal, zero-allocation, rate-aware early diffuse scattering layer for [[Room3d]] (`caps: []`).
+///
+/// Models 1st-4th order diffuse wall reflections and nearby floor/gobo/stand/chair/panel scattering
+/// spanning smoothly from `dir_delay + ~2..4 ms` into the shared FDN's onset window. Each mic owns
+/// one independently `splitmix64`-seeded, unit-energy 28-tap velvet-noise cluster with progressive
+/// 2-stage HF air/surface absorption and a gentle LF shelf, followed by 3 short prime Schroeder
+/// allpasses. Specular ER taps also contribute a `scatter`-scaled diffuse halo into the allpasses.
+/// The direct path is never touched, and output is strictly `0.0` when `er_gain == 0` or `scatter == 0`.
+namespace bloodsound
+
+priv const RSC_TAPS: u64 = 28
+priv const RSC_EARLY_TAPS: u64 = 14
+priv const RSC_AP_STAGES: u64 = 3
+priv const RSC_LN_1000: f64 = 6.907755278982137
+
+/// Per-microphone early diffuse scattering state (zero-alloc after `rsc_prepare`).
+priv struct RscMicScatter {
+    active: bool,
+    ring: Vec<f32>,
+    mask: u64,
+    head: u64,
+    tap_dly: [u64; 28],
+    tap_g: [f32; 28],
+    ap_ring: Vec<f32>,
+    ap_cap: u64,
+    ap_mask: u64,
+    ap_head: u64,
+    ap_len: [u64; 3],
+    ap_g: [f32; 3],
+    lp_early: RatePole,
+    lp_late: RatePole,
+    lp_lf: RatePole,
+    lf_keep: f32,
+    er_halo_g: f32,
+}
+
+priv fn rsc_new() -> RscMicScatter {
+    RscMicScatter {
+        active: false,
+        ring: [], mask: 0, head: 0,
+        tap_dly: [1; 28], tap_g: [0.0; 28],
+        ap_ring: [], ap_cap: 0, ap_mask: 0, ap_head: 0,
+        ap_len: [7, 13, 23], ap_g: [0.56, -0.54, 0.52],
+        lp_early: RatePole.new(), lp_late: RatePole.new(), lp_lf: RatePole.new(),
+        lf_keep: 0.45, er_halo_g: 0.0,
+    }
+}
+
+/// Area-weighted mean 3-band amplitude reflectance `(r_lo, r_mid, r_hi)` and mean free path (ms).
+priv fn rsc_room_stats(spec: Room3dSpec) -> (f64, f64, f64, f64) {
+    let w = clamp_f64(spec.width_m.to_f64(), 2.0, 120.0)
+    let d = clamp_f64(spec.depth_m.to_f64(), 2.0, 120.0)
+    let h = clamp_f64(spec.height_m.to_f64(), 2.0, 60.0)
+    let c = clamp_f64(if std.f32.is_finite(spec.speed_of_sound) { spec.speed_of_sound.to_f64() } else { 343.0 }, 300.0, 380.0)
+    let az = w * d
+    let ax = d * h
+    let ay = w * h
+    let area = 2.0 * (az + ax + ay)
+    let a_lo = (az * (spec.floor.low + spec.ceiling.low).to_f64()
+        + ax * (spec.wall_left.low + spec.wall_right.low).to_f64()
+        + ay * (spec.wall_front.low + spec.wall_back.low).to_f64()) / area
+    let a_md = (az * (spec.floor.mid + spec.ceiling.mid).to_f64()
+        + ax * (spec.wall_left.mid + spec.wall_right.mid).to_f64()
+        + ay * (spec.wall_front.mid + spec.wall_back.mid).to_f64()) / area
+    let a_hi = (az * (spec.floor.high + spec.ceiling.high).to_f64()
+        + ax * (spec.wall_left.high + spec.wall_right.high).to_f64()
+        + ay * (spec.wall_front.high + spec.wall_back.high).to_f64()) / area
+    let r_lo = std.f64.sqrt(1.0 - clamp_f64(a_lo, 0.01, 0.99))
+    let r_md = std.f64.sqrt(1.0 - clamp_f64(a_md, 0.01, 0.99))
+    let r_hi = std.f64.sqrt(1.0 - clamp_f64(a_hi, 0.01, 0.99))
+    let mfp_ms = 1000.0 * (4.0 * w * d * h / area) / c
+    (r_lo, r_md, r_hi, mfp_ms)
+}
+
+/// 3-point Gauss-Legendre RMS diffuse-field sensitivity of a first-order polar pattern.
+priv fn rsc_mic_ree(pat: PolarPattern) -> f64 {
+    let g0 = pat.gain(-0.7745967).to_f64()
+    let g1 = pat.gain(0.0).to_f64()
+    let g2 = pat.gain(0.7745967).to_f64()
+    let e = (5.0 * g0 * g0 + 8.0 * g1 * g1 + 5.0 * g2 * g2) / 18.0
+    if e > 0.0 && std.f64.is_finite(e) { std.f64.sqrt(e) } else { 0.58 }
+}
+
+/// Configures one microphone's early diffuse scatterer for `spec` and `rate`.
+priv fn rsc_prepare(mut sc: RscMicScatter, spec: Room3dSpec, rate: SampleRate, mic_idx: u64) {
+    let er_g = if std.f32.is_finite(spec.er_gain) { clamp_f64(spec.er_gain.to_f64(), 0.0, 2.0) } else { 0.0 }
+    let scat = if std.f32.is_finite(spec.scatter) { clamp_f64(spec.scatter.to_f64(), 0.0, 1.0) } else { 0.0 }
+    if er_g <= 0.0 || scat <= 0.0 {
+        sc.active = false
+        sc.ring = []; sc.mask = 0; sc.head = 0
+        sc.ap_ring = []; sc.ap_cap = 0; sc.ap_mask = 0; sc.ap_head = 0
+        sc.er_halo_g = 0.0
+        return
+    }
+    let sr = rate.hz()
+    let (r_lo, r_md, r_hi, mfp_ms) = rsc_room_stats(spec)
+    let air = if std.f32.is_finite(spec.air_absorption) { clamp_f64(spec.air_absorption.to_f64(), 0.0, 3.0) } else { 1.0 }
+    let t_mid = if std.f32.is_finite(spec.t60_mid_s) { clamp_f64(spec.t60_mid_s.to_f64(), 0.05, 30.0) } else { 1.0 }
+    let fdn_sz = if std.f32.is_finite(spec.fdn_size) { clamp_f64(spec.fdn_size.to_f64(), 0.25, 2.0) } else { 1.0 }
+    let pre_ms = if std.f32.is_finite(spec.late_predelay_ms) { clamp_f64(spec.late_predelay_ms.to_f64(), 0.0, 120.0) } else { 12.0 }
+
+    // Span smoothly from just after the direct arrival into the FDN's diffuse ramp-up.
+    let t_start_ms = clamp_f64(1.6 + 0.07 * mfp_ms, 2.0, 4.2)
+    let fdn_onset_ms = pre_ms + 15.1 * fdn_sz
+    let t_end_ms = clamp_f64(fdn_onset_ms + 22.0, 26.0, 64.0)
+    let span_ms = std.f64.max(12.0, t_end_ms - t_start_ms)
+
+    let seed = rf_mix_seed(spec.seed, mic_idx + 1, 0x5CA7_7E20_9E37_79B9u64)
+    let rng = hash_event_seed(seed, (mic_idx + 1).to_u32(), 0x53u32)
+
+    let min_s = std.num.max(1u64, (t_start_ms * 0.001 * sr + 0.5).to_u64())
+    let max_s: u64 = min_s + 1
+    let raw_g: [f64; 28] = [0.0; 28]
+    let e_sum: f64 = 0.0
+    let cell_ms = span_ms / RSC_TAPS.to_f64()
+    let prev_d: u64 = 0
+    for t in 0..RSC_TAPS {
+        let jit = 0.10 + 0.80 * rng_u01(mut rng).to_f64()
+        let t_ms = t_start_ms + (t.to_f64() + jit) * cell_ms
+        let ds = std.num.max(prev_d + 1, std.num.max(min_s, (t_ms * 0.001 * sr + 0.5).to_u64()))
+        sc.tap_dly[t] = ds
+        prev_d = ds
+        if ds > max_s { max_s = ds }
+
+        let u = clamp_f64((t_ms - t_start_ms) / span_ms, 0.0, 1.0)
+        let atk = if u < 0.14 { 0.35 + 0.65 * std.f64.sin(0.5 * std.f64.PI * u / 0.14) } else { 1.0 }
+        let rel = if u > 0.66 { 0.5 * (1.0 + std.f64.cos(std.f64.PI * (u - 0.66) / 0.34)) } else { 1.0 }
+        let dec = std.f64.exp(-RSC_LN_1000 * (t_ms * 0.001) / t_mid)
+        let sgn = if rng_u01(mut rng) < 0.5 { -1.0 } else { 1.0 }
+        let amp = (0.78 + 0.44 * rng_u01(mut rng).to_f64()) * atk * rel * dec * sgn
+        raw_g[t] = amp
+        e_sum += amp * amp
+    }
+    let norm = if e_sum > 1.0e-18 { 1.0 / std.f64.sqrt(e_sum) } else { 0.0 }
+    for t in 0..RSC_TAPS { sc.tap_g[t] = (raw_g[t] * norm).to_f32() }
+
+    let cap = rf_pow2_at_least(max_s + 8)
+    sc.ring = Vec.filled(cap, 0.0); sc.mask = cap - 1; sc.head = 0
+
+    // 3 short distinct-prime Schroeder allpasses per mic turn 28 velvet taps into a dense cloud.
+    let base_ap_ms: [f64; 3] = [0.53, 1.27, 2.41]
+    let ap_max: u64 = 16
+    let prev_p: u64 = 3
+    for st in 0..RSC_AP_STAGES {
+        let j = 0.80 + 0.40 * rng_u01(mut rng).to_f64()
+        let want = (base_ap_ms[st] * j * 0.001 * sr + 0.5).to_u64()
+        let p = rf_next_prime_after(want, prev_p + 2)
+        sc.ap_len[st] = p
+        prev_p = p
+        if p > ap_max { ap_max = p }
+    }
+    let acap = rf_pow2_at_least(ap_max + 8)
+    sc.ap_cap = acap; sc.ap_mask = acap - 1; sc.ap_ring = Vec.filled(RSC_AP_STAGES * acap, 0.0); sc.ap_head = 0
+    sc.ap_g = [0.56, -0.54, 0.52]
+
+    // Progressive surface + air HF absorption and gentle LF shelf (small scatterers reflect less sub).
+    let nyq = 0.44 * sr
+    let fc_e = clamp_f64(2400.0 + 7800.0 * r_hi * r_hi / (1.0 + 0.18 * air), 2000.0, std.f64.min(11500.0, nyq))
+    let fc_l = clamp_f64(fc_e * 0.62, 1400.0, std.f64.min(8000.0, nyq))
+    sc.lp_early.set_lp(rate, fc_e.to_f32()); sc.lp_early.reset()
+    sc.lp_late.set_lp(rate, fc_l.to_f32()); sc.lp_late.reset()
+    sc.lp_lf.set_lp(rate, 160.0); sc.lp_lf.reset()
+    let lf_ratio = if r_md > 0.05 { clamp_f64(r_lo / r_md, 0.5, 1.2) } else { 0.8 }
+    sc.lf_keep = clamp_f64(0.45 * lf_ratio, 0.25, 0.70).to_f32()
+    // Diffuse halo fed from the mic's specular ER sum (strictly 0 when er_gain == 0 or scatter == 0).
+    sc.er_halo_g = (0.85 * scat).to_f32()
+    sc.active = true
+}
+
+/// Computes the strictly causal `(delay_samples, gain)` send from `src` into `mic`'s early scatterer.
+/// `delay_samples >= ceil(dir_delay) + 2` and stays safely inside `srcs[si].dly` capacity.
+priv fn rsc_pair_send(
+    spec: Room3dSpec, rate: SampleRate, mic: StageMic,
+    dist: f64, dir_delay: f64, max_dly_s: f64,
+    is_bleed: bool, bleed: f64, s_idx: u64, m_idx: u64,
+) -> (u64, f32) {
+    let er_g = if std.f32.is_finite(spec.er_gain) { clamp_f64(spec.er_gain.to_f64(), 0.0, 2.0) } else { 0.0 }
+    let scat = if std.f32.is_finite(spec.scatter) { clamp_f64(spec.scatter.to_f64(), 0.0, 1.0) } else { 0.0 }
+    let base_d = std.f64.ceil(dir_delay).to_u64() + 2
+    if er_g <= 0.0 || scat <= 0.0 { return (base_d, 0.0) }
+
+    let sr = rate.hz()
+    let cap_s = (max_dly_s * sr).to_u64()
+    let max_safe = if cap_s > 6 { cap_s - 6 } else { base_d }
+    let seed = rf_mix_seed(spec.seed, (s_idx + 1) * 131 + (m_idx + 1), 0x71E3_4B09_2D5C_8A1Fu64)
+    let rng = hash_event_seed(seed, (s_idx + 1).to_u32(), (m_idx + 1).to_u32())
+    let jit_lim = std.num.min(rate.frames_ms(0.75), if max_safe > base_d { max_safe - base_d } else { 0 })
+    let jit = if jit_lim > 0 { (rng_u01(mut rng).to_f64() * jit_lim.to_f64()).to_u64() } else { 0 }
+    let dly = base_d + jit
+
+    let (_, r_md, _, mfp_ms) = rsc_room_stats(spec)
+    let b_w = if is_bleed { 0.45 + 0.55 * bleed } else { 1.0 }
+    let rp = if std.f32.is_finite(mic.room_pickup) { clamp_f64(mic.room_pickup.to_f64(), 0.0, 1.5) } else { 0.25 }
+    let mic_w = (0.40 + 0.60 * rp) * rsc_mic_ree(mic.pattern)
+    // Smaller rooms (shorter mean free path) concentrate early diffuse energy more strongly.
+    let size_w = 1.0 + 0.15 * clamp_f64((22.0 - mfp_ms) / 16.0, 0.0, 1.0)
+    // Weak distance rolloff keeps close mics tight (high DRR) while staying bounded at 20..80 m.
+    let d_w = 1.0 / (0.65 + 0.12 * dist)
+    let sgn = if rng_u01(mut rng) < 0.5 { -1.0 } else { 1.0 }
+    let g = 1.10 * er_g * scat * r_md * size_w * b_w * mic_w * d_w * sgn
+    (dly, g.to_f32())
+}
+
+priv fn rsc_reset(mut sc: RscMicScatter) {
+    if !sc.active { return }
+    for x in mut sc.ring { x = 0.0 }
+    for x in mut sc.ap_ring { x = 0.0 }
+    sc.head = 0; sc.ap_head = 0
+    sc.lp_early.reset(); sc.lp_late.reset(); sc.lp_lf.reset()
+}
+
+@budget(max_heap_allocs: 0)
+priv fn rsc_flush(mut sc: RscMicScatter) {
+    if !sc.active { return }
+    sc.lp_early.flush(); sc.lp_late.flush(); sc.lp_lf.flush()
+}
+
+/// Advances one microphone's early diffuse scatterer by one sample (zero-alloc, zero-copy).
+/// Returns exact `0.0` when inactive or before the first causal input arrives.
+@inline
+@overflow(wrap)
+@budget(max_heap_allocs: 0)
+priv fn rsc_step(mut sc: RscMicScatter, sc_in: f32, er_in: f32) -> f32 {
+    if !sc.active { return 0.0 }
+    let mask = sc.mask; let h = sc.head
+    sc.ring[h & mask] = sc_in
+    let sa: f32 = 0.0
+    for t in 0..RSC_EARLY_TAPS {
+        sa += sc.ring[(h - sc.tap_dly[t]) & mask] * sc.tap_g[t]
+    }
+    let sb: f32 = 0.0
+    for t in RSC_EARLY_TAPS..RSC_TAPS {
+        sb += sc.ring[(h - sc.tap_dly[t]) & mask] * sc.tap_g[t]
+    }
+    sc.head = h + 1
+
+    let raw = sc.lp_early.step_lp(sa + sc.lp_late.step_lp(sb))
+    let lo = sc.lp_lf.step_lp(raw)
+    let y = (raw - lo) + lo * sc.lf_keep + er_in * sc.er_halo_g
+
+    let acap = sc.ap_cap; let amask = sc.ap_mask; let ah = sc.ap_head
+    for st in 0..RSC_AP_STAGES {
+        let ab = st * acap
+        let g = sc.ap_g[st]
+        let rd = sc.ap_ring[ab + ((ah - sc.ap_len[st]) & amask)]
+        let w = y - g * rd
+        sc.ap_ring[ab + (ah & amask)] = denorm_guard(w)
+        y = rd + g * w
+    }
+    sc.ap_head = ah + 1
+    denorm_guard(y)
+}

@@ -1,0 +1,242 @@
+/// Tectonic Reese bass (`ReeseBass`, `@budget(max_heap_allocs: 0)`): a rock-solid phase-locked mono
+/// sine sub with subtle 2nd-harmonic warmth, under four PolyBLEP saws on one `simd<f32, 4>` register
+/// (pair A on the note, pair B transposed by `interval_st`, each pair detuned `±detune_cents` and
+/// panned apart so they phase-beat across the stereo field). The saw bus is split M/S: Mid high-passed
+/// at 90 Hz and Side at 200 Hz (both 24 dB/oct), so the growl lives above the sub and the low end
+/// stays mono. It then drives a stereo 4-pole nonlinear ZDF Ladder (zipper-free cutoff ramps) and the
+/// 2x oversampled tape saturator, so D1 (36.7 Hz) rattles a chest and still growls on laptop speakers.
+/// Pitch glides in the log domain (equal time per semitone) and an optional octave dive (`dive_oct`)
+/// drops the whole voice onto the note for tectonic hits.
+namespace bloodsound
+
+/// Timbre of a Reese note: filter, drive, stereo beating, second-pair interval, and layer balance.
+@derive(Copy, Eq, Show)
+pub struct ReeseTone {
+    pub cutoff_hz: f32 = 420.0
+    pub resonance: f32 = 0.30
+    pub grit: f32 = 0.35
+    pub warm: f32 = 0.60
+    /// Each pair spreads `±detune_cents` around its pitch (`14` = slow menacing beat at D1).
+    pub detune_cents: f32 = 14.0
+    /// Pair B transposition in semitones (`-6` = tritone below, `1` = minor-2nd rub, `12` = octave).
+    pub interval_st: f32 = 0.0
+    pub pair_b_mix: f32 = 0.0
+    pub reese_mix: f32 = 0.55
+    pub sub_mix: f32 = 1.0
+    /// Octaves the Ladder cutoff opens on the note's punch envelope (`0..3`).
+    pub env_amt: f32 = 1.0
+}
+
+pub struct ReeseBass {
+    priv cur_oct: f32 = 5.2
+    priv target_oct: f32 = 5.2
+    priv glide_c: f32 = 1.0
+    priv bend_st: f32 = 0.0
+    priv sub_phase: f32 = 0.0
+    priv saw_ph: simd<f32, 4> = std.simd.f32x4.from_array([0.0, 0.37, 0.61, 0.83])
+    priv ratios: simd<f32, 4> = std.simd.f32x4.splat(1.0)
+    priv amp_env: f32 = 0.0
+    priv gate: bool = false
+    priv rem_frames: u64 = 0
+    priv att_c: f32 = 0.01
+    priv rel_c: f32 = 0.001
+    priv vel: f32 = 0.8
+    priv punch_env: f32 = 0.0
+    priv punch_c: f32 = 0.9997
+    priv dive_oct: f32 = 0.0
+    priv tone: ReeseTone = ReeseTone {}
+    priv ms_cut: MidSideLowCut = MidSideLowCut {}
+    priv lad_l: LadderFilter = LadderFilter {}
+    priv lad_r: LadderFilter = LadderFilter {}
+    priv sat: TapeSaturator = TapeSaturator {}
+}
+
+pub fn ReeseBass.new() -> ReeseBass {
+    ReeseBass {
+        // Mid 90 Hz / Side 200 Hz: the growl lives above the sub, which stays mono.
+        ms_cut: MidSideLowCut.new(90.0, 200.0)
+        lad_l: LadderFilter.new(420.0, 0.30, 1.3)
+        lad_r: LadderFilter.new(420.0, 0.30, 1.3)
+        sat: TapeSaturator.new()
+    }
+}
+
+/// Applies `tone`, recomputing the 4 per-saw frequency ratios once (never per sample).
+@budget(max_heap_allocs: 0)
+pub fn ReeseBass.set_tone(mut r: ReeseBass, tone: ReeseTone) {
+    r.tone = tone
+    let d = clamp_f32(tone.detune_cents, 0.0, 60.0) * (1.0 / 1200.0)
+    let b = fast_exp2(clamp_f32(tone.interval_st, -24.0, 24.0) * (1.0 / 12.0))
+    // Pair B beats 0.7x as fast as pair A so the two pairs never phase-lock into a pulse.
+    r.ratios = std.simd.f32x4.from_array([fast_exp2(-d), fast_exp2(d), b * fast_exp2(-0.7 * d), b * fast_exp2(0.7 * d)])
+}
+
+/// Starts (or legato-glides to) a note at `freq_hz` held `dur_frames`, with millisecond `attack_ms`
+/// and `release_ms`, a log-domain `glide_ms`, and an optional `dive_oct` octave drop onto the note.
+@budget(max_heap_allocs: 0)
+pub fn ReeseBass.trigger(
+    mut r: ReeseBass,
+    freq_hz: f32,
+    vel: f32,
+    dur_frames: u64,
+    glide_ms: f32,
+    attack_ms: f32,
+    release_ms: f32,
+    dive_oct: f32,
+) {
+    if dur_frames == 0 {
+        r.gate = false
+        r.rem_frames = 0
+        return
+    }
+    let oct = std.f32.log2(clamp_f32(freq_hz, 8.0, 2000.0))
+    let quiet = !r.gate && r.amp_env < 0.01
+    if quiet || glide_ms <= 0.5 {
+        r.cur_oct = oct
+        // Restart the sub at phase 0 only from silence: a phase jump under a sounding sine clicks.
+        if quiet { r.sub_phase = 0.0 }
+    }
+    r.target_oct = oct
+    r.glide_c = 1.0 - fast_exp(-1.0 / clamp_f32(glide_ms * 0.001 * SR_F32, 1.0, 96000.0))
+    r.att_c = 1.0 - fast_exp(-1.0 / clamp_f32(attack_ms * 0.001 * SR_F32, 24.0, 192000.0))
+    r.rel_c = 1.0 - fast_exp(-1.0 / clamp_f32(release_ms * 0.001 * SR_F32, 96.0, 384000.0))
+    r.vel = clamp_f32(vel, 0.0, 1.25)
+    r.gate = true
+    r.rem_frames = dur_frames
+    r.dive_oct = clamp_f32(dive_oct, 0.0, 3.0)
+    // The dive and filter-punch envelope fall with a ~70 ms time constant.
+    r.punch_env = 1.0
+    r.punch_c = fast_exp(-1.0 / (0.070 * SR_F32))
+}
+
+/// Control-rate (`Q = 64`) update: Ladder cutoff tracks the punch envelope with zipper-free ramps.
+@budget(max_heap_allocs: 0)
+pub fn ReeseBass.update_quantum(mut r: ReeseBass) {
+    let open = fast_exp2(clamp_f32(r.tone.env_amt, 0.0, 3.0) * r.punch_env)
+    let fc = clamp_f32(r.tone.cutoff_hz * open, 40.0, 16000.0)
+    let drive = 1.1 + 1.6 * clamp_f32(r.tone.grit, 0.0, 1.0)
+    r.lad_l.set_params_smooth(fc, r.tone.resonance, drive, 64u32)
+    r.lad_r.set_params_smooth(fc * 1.02, r.tone.resonance, drive, 64u32)
+    r.lad_l.flush_denorm()
+    r.lad_r.flush_denorm()
+    r.ms_cut.flush_denorm()
+}
+
+/// Current pitch in Hz including glide, automation bend, and dive.
+@budget(max_heap_allocs: 0)
+pub fn ReeseBass.current_hz(r: ReeseBass) -> f32 {
+    fast_exp2(r.cur_oct + r.bend_st * (1.0 / 12.0) + r.dive_oct * r.punch_env)
+}
+
+/// Steps one stereo sample `(L, R)`; the sub is identical in both channels (mono by construction).
+@budget(max_heap_allocs: 0)
+pub fn ReeseBass.step(mut r: ReeseBass) -> (f32, f32) {
+    if !r.gate && r.amp_env < 1.0e-5 {
+        r.amp_env = 0.0
+        return (0.0, 0.0)
+    }
+    if r.rem_frames > 0 {
+        r.rem_frames -= 1
+        if r.rem_frames == 0 { r.gate = false }
+    }
+    if r.gate {
+        r.amp_env = r.amp_env + r.att_c * (1.0 - r.amp_env)
+    } else {
+        r.amp_env = denorm_guard(r.amp_env * (1.0 - r.rel_c))
+    }
+    r.cur_oct = r.cur_oct + r.glide_c * (r.target_oct - r.cur_oct)
+    r.punch_env = denorm_guard(r.punch_env * r.punch_c)
+    let hz = r.current_hz()
+    let dt = clamp_f32(hz / SR_F32, 0.00002, 0.2)
+
+    // 1. Phase-locked mono sine sub + subtle 2nd harmonic (locked to the same phase: no beating).
+    let t = r.sub_phase
+    r.sub_phase = wrap01(t + dt)
+    let sub = fast_sin01(t) + 0.14 * fast_sin01(wrap01(t * 2.0 + 0.25))
+
+    // 2. Four detuned PolyBLEP saws in one SIMD register.
+    let dts = std.simd.f32x4.splat(dt) * r.ratios
+    let ph = r.saw_ph
+    r.saw_ph = wrap01_x4(ph + dts)
+    let saws = std.simd.f32x4.to_array(std.simd.f32x4.fma(ph, std.simd.f32x4.splat(2.0), std.simd.f32x4.splat(-1.0)) - poly_blep_x4(ph, dts))
+    let bm = clamp_f32(r.tone.pair_b_mix, 0.0, 1.0)
+    let raw_l = 0.85 * saws[0] + 0.15 * saws[1] + bm * (0.30 * saws[2] + 0.70 * saws[3])
+    let raw_r = 0.15 * saws[0] + 0.85 * saws[1] + bm * (0.70 * saws[2] + 0.30 * saws[3])
+
+    // 3. M/S split: Mid HP 90 Hz, Side HP 200 Hz (24 dB/oct each) keeps the growl off the sub.
+    let (mid, side) = r.ms_cut.step(raw_l, raw_r)
+
+    // 4. Stereo nonlinear Ladder + 2x oversampled tape drive.
+    let fl = r.lad_l.step(mid + side)
+    let fr = r.lad_r.step(mid - side)
+    let (gl, gr) = r.sat.step(fl, fr, r.tone.grit, r.tone.warm)
+
+    let env = r.amp_env * r.vel
+    let rm = clamp_f32(r.tone.reese_mix, 0.0, 1.5) * env * 0.62
+    let sm = clamp_f32(r.tone.sub_mix, 0.0, 1.5) * env * 0.80
+    (gl * rm + sub * sm, gr * rm + sub * sm)
+}
+
+test "dsp.reese: phase-locked mono sub under a beating 90 Hz+ Reese that glides in the log domain" {
+    let r = ReeseBass.new()
+    r.set_tone(ReeseTone { detune_cents: 16.0, interval_st: -6.0, pair_b_mix: 0.6, cutoff_hz: 900.0, grit: 0.5 })
+    r.trigger(36.71, 0.9, 96000, 0.0, 8.0, 300.0, 0.0)
+    let lo = CytomicSvf.new(60.0, 0.707)
+    let lo_s = CytomicSvf.new(60.0, 0.707)
+    let hi_m = CytomicSvf.new(250.0, 0.707)
+    let lo_side_e: f32 = 0.0
+    let lo_mid_e: f32 = 0.0
+    let hi_e: f32 = 0.0
+    let lr_diff: f32 = 0.0
+    let pk: f32 = 0.0
+    for i in 0..48000 {
+        if (i & 63) == 0 { r.update_quantum() }
+        let (l, rr) = r.step()
+        let m = 0.5 * (l + rr)
+        let s = 0.5 * (l - rr)
+        let lm = lo.step(.LowPass, m)
+        let ls = lo_s.step(.LowPass, s)
+        let hm = hi_m.step(.HighPass, m)
+        if i > 9600 {
+            lo_mid_e = lo_mid_e + lm * lm
+            lo_side_e = lo_side_e + ls * ls
+            hi_e = hi_e + hm * hm
+            lr_diff = lr_diff + (l - rr).abs()
+        }
+        let a = if l.abs() > rr.abs() { l.abs() } else { rr.abs() }
+        if a > pk { pk = a }
+    }
+    // The sub dominates and is mono (> 40 dB mid/side below 60 Hz); the Reese adds audible growl
+    // above 250 Hz and real stereo beating, without clipping.
+    assert lo_side_e < lo_mid_e * 0.0001
+    assert hi_e > lo_mid_e * 0.002
+    assert lr_diff > 50.0
+    assert pk > 0.4 && pk < 1.6
+
+    // Log-domain glide: after a 40 ms D1 -> Eb1 slide settles, the pitch lands on Eb1 exactly.
+    let g = ReeseBass.new()
+    g.set_tone(ReeseTone {})
+    g.trigger(36.71, 0.9, 48000, 0.0, 5.0, 100.0, 0.0)
+    for _ in 0..2400 { let _ = g.step() }
+    g.trigger(38.89, 0.9, 48000, 40.0, 5.0, 100.0, 0.0)
+    for _ in 0..24000 { let _ = g.step() }
+    assert (g.current_hz() - 38.89).abs() < 0.05
+}
+
+test "dsp.reese: trigger with dur_frames == 0 stays silent or releases instead of sticking gate" {
+    let r = ReeseBass.new()
+    r.trigger(55.0, 0.9, 0, 0.0, 2.0, 20.0, 0.0)
+    assert !r.gate && r.rem_frames == 0
+    for _ in 0..128 {
+        let (l, rr) = r.step()
+        assert l == 0.0 && rr == 0.0
+    }
+    // While sounding, dur_frames == 0 releases immediately and decays to silence.
+    r.trigger(55.0, 0.9, 48000, 0.0, 1.0, 10.0, 0.0)
+    for _ in 0..256 { let _ = r.step() }
+    assert r.gate && r.amp_env > 0.1
+    r.trigger(55.0, 0.9, 0, 0.0, 1.0, 10.0, 0.0)
+    assert !r.gate && r.rem_frames == 0
+    for _ in 0..8000 { let _ = r.step() }
+    assert r.amp_env == 0.0
+}

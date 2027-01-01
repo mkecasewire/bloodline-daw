@@ -1,0 +1,433 @@
+/// Horns v4 sustain-life, exact rate-aware OU/2-pole normalization, correlated spectral-breathing
+/// eigen-modes, slow harmonic-order-scaled phase evolution, clean-room Fitz & Haken (ICMC
+/// 1995/2000/2002) bandwidth-enhanced partial noise bank, and monotone cubic (Fritsch-Carlson)
+/// trajectory interpolation.
+///
+/// 100% pure Blood, rate-aware, zero heap allocations in every step/eval function, and strictly
+/// silent/neutral when `drift == 0` (and `breath_db <= -60` for bandwidth enhancement).
+namespace bloodsound
+
+/// Number of `f32x4` SIMD groups in the 64-channel Fitz-Haken narrowband noise bank.
+priv const H4_BW_GROUPS: u64 = 16
+/// Sub-block stride (samples) for updating the 64-channel Fitz-Haken noise oscillators.
+priv const H4_BW_SUB: u64 = 16
+priv const H4_BW_INV_SUB: f32 = 0.0625
+/// Mean of `2 * u * (1 - u)` for `u = (1..=16) / 16`, used for exact ramp-variance preservation.
+priv const H4_RAMP_K: f32 = 0.33203125
+priv const H4_DENORM: f32 = 1.0e-18
+
+/// Exact input gain for a 1-pole smoother `x += a * (u * g - x)` driven by `u ~ U[-1, 1]`
+/// (`Var(u) = 1/3`) so the stationary output satisfies `E[x] = 0, E[x^2] = 1` for all `a in (0, 1]`.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn h4_ou1_gain(a: f32) -> f32 {
+    let ac = clamp_f32(a, 1.0e-7, 1.0)
+    std.f32.sqrt(3.0 * (2.0 - ac) / ac)
+}
+
+/// Exact input gain for a cascaded 2-pole smoother `x += a * (u * g - x); y += a * (x - y)`
+/// driven by `u ~ U[-1, 1]` (`Var(u) = 1/3`) so the stationary output satisfies
+/// `E[y] = 0, E[y^2] = 1` for all `a in (0, 1]`.
+/// Derivation: `sum_{k>=0} (k+1)^2 r^{2k} = (1 + r^2) / (1 - r^2)^3`, `r = 1 - a`, `1 - r^2 = a(2 - a)`.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn h4_ou2_gain(a: f32) -> f32 {
+    let ac = clamp_f32(a, 1.0e-7, 1.0)
+    let r = 1.0 - ac
+    let t = 2.0 - ac
+    std.f32.sqrt(3.0 * t * t * t / (ac * (1.0 + r * r)))
+}
+
+/// Advances a unit-variance 1-pole OU process by one step using `rng_bipolar`.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn h4_ou1_step(mut x: f32, a: f32, g: f32, mut seed: u64) -> f32 {
+    x += a * (rng_bipolar(mut seed) * g - x)
+    x
+}
+
+/// Advances a unit-variance cascaded 2-pole OU process by one step using `rng_bipolar`.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn h4_ou2_step(mut x: f32, mut y: f32, a: f32, g: f32, mut seed: u64) -> f32 {
+    x += a * (rng_bipolar(mut seed) * g - x)
+    y += a * (x - y)
+    y
+}
+
+/// Draws 4 independent uniform `[-1, 1]` white-noise lanes (`Var = 1/3` each).
+@inline
+@budget(max_heap_allocs: 0)
+priv fn h4_noise4(mut seed: u64) -> simd<f32, 4> {
+    std.simd.f32x4.from_array([
+        rng_bipolar(mut seed),
+        rng_bipolar(mut seed),
+        rng_bipolar(mut seed),
+        rng_bipolar(mut seed),
+    ])
+}
+
+/// Power-preserving Fitz & Haken bandwidth-enhanced amplitude scale:
+/// for `E[n] = 0, E[n^2] = 1` and `beta in [0, 1)`, `E[(sqrt(1 - beta) + sqrt(beta) * n)^2] = 1`.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn h4_fh_scale(beta: f32, n: f32) -> f32 {
+    let b = clamp_f32(beta, 0.0, 0.95)
+    std.f32.sqrt(1.0 - b) + std.f32.sqrt(b) * n
+}
+
+/// Runtime state for v4 correlated spectral-breathing eigen-modes, slow harmonic phase evolution,
+/// and 64-channel SIMD Fitz-Haken narrowband noise oscillators (zero heap allocations).
+pub struct HornV4Life {
+    /// 3 correlated spectral-breathing eigen-modes (tilt, vocal-tract formant, upper/odd-even).
+    pub m_in: [f32; 3] = [0.0; 3]
+    pub m_val: [f32; 3] = [0.0; 3]
+    /// 16-band slow harmonic phase-evolution 2-pole OU states (unit variance).
+    pub ph_in: [f32; 16] = [0.0; 16]
+    pub ph_val: [f32; 16] = [0.0; 16]
+    /// 64 independent unit-variance 2-pole OU narrowband noise channels (16 x `f32x4`).
+    pub bw_x: [simd<f32, 4>; 16] = [std.simd.f32x4.splat(0.0); 16]
+    pub bw_y: [simd<f32, 4>; 16] = [std.simd.f32x4.splat(0.0); 16]
+    pub bw_cur: [simd<f32, 4>; 16] = [std.simd.f32x4.splat(0.0); 16]
+    pub bw_d: [simd<f32, 4>; 16] = [std.simd.f32x4.splat(0.0); 16]
+    pub bw_a: f32 = 0.2
+    pub bw_g: f32 = 1.0
+    pub bw_ig: f32 = 1.0
+    /// Second-stage TPT SVF states for 4th-order 7.5..20 Hz shimmer and 0.4..2.8 Hz F0 wander.
+    pub sh_s3: [f32; 16] = [0.0; 16]
+    pub sh_s4: [f32; 16] = [0.0; 16]
+    pub w_s3: f32 = 0.0
+    pub w_s4: f32 = 0.0
+    /// Smoothed per-cycle vibrato rate/depth targets (eliminates phase-wrap step discontinuities).
+    pub vc_r_to: f32 = 1.0
+    pub vc_d_to: f32 = 1.0
+    /// Per-quantum smoothed Harmon mute dynamic-morph position `mu` (prevents zipper noise).
+    pub mu_cur: f32 = 0.0
+}
+
+/// Constructs a zeroed [[HornV4Life]] (zero heap allocations).
+pub fn HornV4Life.new() -> HornV4Life { HornV4Life {} }
+
+/// Deterministically resets [[HornV4Life]] from `seed` (zero heap allocations).
+@budget(max_heap_allocs: 0)
+priv fn h4_life_reset(mut lf: HornV4Life, mut seed: u64) {
+    for i in 0..3 {
+        lf.m_in[i] = 0.0
+        lf.m_val[i] = 0.45 * rng_bipolar(mut seed)
+    }
+    for b in 0..16 {
+        lf.ph_in[b] = 0.0
+        lf.ph_val[b] = 0.45 * rng_bipolar(mut seed)
+    }
+    let z = std.simd.f32x4.splat(0.0)
+    for g in 0..H4_BW_GROUPS {
+        lf.bw_x[g] = z; lf.bw_y[g] = z; lf.bw_cur[g] = z; lf.bw_d[g] = z
+    }
+    lf.bw_a = 0.2; lf.bw_g = 1.0; lf.bw_ig = 1.0
+    for b in 0..16 { lf.sh_s3[b] = 0.0; lf.sh_s4[b] = 0.0 }
+    lf.w_s3 = 0.0; lf.w_s4 = 0.0
+    lf.vc_r_to = 1.0; lf.vc_d_to = 1.0
+    lf.mu_cur = 0.0
+}
+
+/// Steps the 3 correlated spectral-breathing eigen-modes, 16 phase-evolution bands, and configures
+/// the Fitz-Haken narrowband noise cutoff `~min(0.32 * f0, 80..240 Hz)` for the current quantum.
+@budget(max_heap_allocs: 0)
+priv fn h4_life_step_ctrl(mut lf: HornV4Life, dt: f32, sr: f32, f0: f32, mut seed: u64) {
+    let taus: [f32; 3] = [0.38, 0.21, 0.12]
+    for i in 0..3 {
+        let a = 1.0 - fast_exp(-dt / taus[i])
+        let g = h4_ou2_gain(a)
+        let xi = lf.m_in[i]; let yi = lf.m_val[i]
+        let _ = h4_ou2_step(mut xi, mut yi, a, g, mut seed)
+        lf.m_in[i] = xi; lf.m_val[i] = yi
+    }
+    let pa = 1.0 - fast_exp(-dt / 0.14)
+    let pg = h4_ou2_gain(pa)
+    for b in 0..16 {
+        let xi = lf.ph_in[b]; let yi = lf.ph_val[b]
+        let _ = h4_ou2_step(mut xi, mut yi, pa, pg, mut seed)
+        lf.ph_in[b] = xi; lf.ph_val[b] = yi
+    }
+    // Configure 16-sample sub-rate 2-pole OU cutoff for Fitz-Haken sidebands.
+    let f_sub = sr * H4_BW_INV_SUB
+    let fc_lo = std.num.max(12.0, std.num.min(75.0, 0.28 * f0))
+    let fc_want = clamp_f32(0.32 * f0, fc_lo, 240.0)
+    let fc = std.num.min(fc_want, 0.18 * f_sub)
+    let dt_sub = H4_BW_SUB.to_f32() / std.num.max(1000.0, sr)
+    // 2-pole cascade -3 dB corner is ~0.6436 / (2*pi*tau), so tau = 0.6436 / (2*pi*fc).
+    let tau = 0.10243 / std.num.max(10.0, fc)
+    let ba = clamp_f32(1.0 - fast_exp(-dt_sub / tau), 1.0e-4, 0.92)
+    let r = 1.0 - ba
+    // Exact lag-1 autocorrelation of cascaded 2-pole OU: rho = 2r / (1 + r^2).
+    let rho = (2.0 * r) / (1.0 + r * r)
+    lf.bw_a = ba
+    lf.bw_g = h4_ou2_gain(ba)
+    lf.bw_ig = 1.0 / std.f32.sqrt(std.num.max(0.25, 1.0 - H4_RAMP_K * (1.0 - rho)))
+}
+
+/// Advances all 64 Fitz-Haken narrowband noise channels by one 16-sample sub-block and sets
+/// per-sample linear ramp deltas `bw_d` with exact stationary-variance compensation.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn h4_life_step_bw(mut lf: HornV4Life, mut seed: u64) {
+    let va = std.simd.f32x4.splat(lf.bw_a)
+    let vg = std.simd.f32x4.splat(lf.bw_g)
+    let vig = std.simd.f32x4.splat(lf.bw_ig)
+    let vinv = std.simd.f32x4.splat(H4_BW_INV_SUB)
+    let den = std.simd.f32x4.splat(H4_DENORM)
+    for g in 0..H4_BW_GROUPS {
+        let u = h4_noise4(mut seed) * vg
+        let nx = std.simd.f32x4.fma(va, u - lf.bw_x[g], lf.bw_x[g]) + den
+        let ny = std.simd.f32x4.fma(va, nx - lf.bw_y[g], lf.bw_y[g]) + den
+        lf.bw_x[g] = nx
+        lf.bw_y[g] = ny
+        let tgt = ny * vig
+        lf.bw_d[g] = (tgt - lf.bw_cur[g]) * vinv
+    }
+}
+
+/// C2-smooth odd soft-knee limiter applied at OU2 read sites so normal `|x| <= knee` (1-sigma)
+/// organic liveness passes through identically while extreme tail excursions stay strictly bounded
+/// by `+-cap` without altering [[h4_ou2_step]] variance or RNG draw count.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn h5_soft_knee(x: f32, knee: f32, cap: f32) -> f32 {
+    if !std.f32.is_finite(x) { return 0.0 }
+    let ax = x.abs()
+    if cap <= knee { return clamp_f32(x, -knee, knee) }
+    if ax <= knee { return x }
+    let d = ax - knee
+    let u = d / std.num.max(1.0e-4, cap - knee)
+    if u > 1.0e4 { return if x < 0.0 { -cap } else { cap } }
+    let y = knee + d / std.f32.sqrt(1.0 + u * u)
+    if x < 0.0 { -y } else { y }
+}
+
+/// Evaluates the 3 correlated spectral-breathing eigen-modes (dB) at `l2 = log2(hz / 60)` and
+/// 0-based harmonic index `k`. `_swell` is retained for test-caller compatibility and unused so
+/// lung-pressure swell is not double-counted.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn h4_eigen_db(lf: HornV4Life, l2: f32, k: u64, is_reed: bool) -> f32 {
+    // Mode 0: global tilt breathing centered near 600 Hz (l2 = 3.32); avoid double-counting lung swell.
+    let m0 = h5_soft_knee(lf.m_val[0], 1.8, 2.6)
+    let tilt = clamp_f32((l2 - 3.32) * 0.34, -0.8, 1.4) * m0 * 0.62
+    // Mode 1: oral-cavity formant breathing (~460 Hz vs ~1.75 kHz, l2 = 2.94 vs 4.87).
+    let d_lo = (l2 - 2.94) * 1.25
+    let d_mid = (l2 - 4.87) * 1.35
+    let form = h5_soft_knee(lf.m_val[1], 1.8, 2.6) * (0.72 / (1.0 + d_mid * d_mid) - 0.45 / (1.0 + d_lo * d_lo))
+    // Mode 2: upper-register brilliance (~4.0 kHz, l2 = 6.06) + subtle odd/even reed-lip balance.
+    let d_hi = (l2 - 6.06) * 1.15
+    let oe = if is_reed && k >= 1 && k < 12 { if (k & 1u64) == 0u64 { 0.22 } else { -0.22 } } else { 0.0 }
+    let hi = h5_soft_knee(lf.m_val[2], 1.8, 2.6) * (0.78 / (1.0 + d_hi * d_hi) + oe)
+    tilt + form + hi
+}
+
+/// Smooth harmonic-order-scaled time-varying phase offset (radians) for 0-based harmonic `k`.
+/// Keeps `k = 0..2` (H1..H3) rock-solid and grows smoothly for H6..H60+.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn h4_phase_delta(lf: HornV4Life, k: u64, ti0: u64, tf: f32, depth: f32) -> f32 {
+    if k == 0 || depth <= 1.0e-5 { return 0.0 }
+    let kf = (k + 1).to_f32()
+    let ord = if k == 1 {
+        0.025
+    } else if k == 2 {
+        0.06
+    } else {
+        clamp_f32((kf - 2.0) / 18.0, 0.08, 1.0) * 0.68
+    }
+    let b0 = std.num.min(14u64, ti0)
+    let p = lf.ph_val[b0] + tf * (lf.ph_val[b0 + 1] - lf.ph_val[b0])
+    // Slight deterministic per-harmonic sign/weight twist prevents adjacent partials locking.
+    let tw = if (k & 1u64) == 0u64 { 1.0 } else { -0.78 }
+    let p2 = lf.ph_val[(k * 5 + 3) & 15u64]
+    clamp_f32(depth * ord * (0.72 * p + 0.38 * tw * p2), -2.2, 2.2)
+}
+
+/// Fallback Fitz-Haken noisiness `beta in [0, 0.85]` for legacy v2 rows without measured `beta`.
+/// Very small on H1..H3, rising smoothly above ~1.2 kHz and at soft/breathy/attack/slur moments.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn h4_fallback_beta(k: u64, fk: f32, is_reed: bool, is_muted: bool, soft_u: f32, atk_w: f32, dip: f32, subtone: f32) -> f32 {
+    let oct = std.num.max(0.0, std.f32.log2(std.num.max(200.0, fk) / 900.0))
+    let u = clamp_f32(oct / 3.8, 0.0, 1.0)
+    let base_hi = if is_reed { 0.032 } else if is_muted { 0.048 } else { 0.028 }
+    let base = if k == 0 {
+        0.00008
+    } else if k == 1 {
+        0.00025
+    } else {
+        0.0004 + base_hi * u * u
+    }
+    let dyn_mul = 1.0 + 0.65 * soft_u + 1.10 * subtone
+    // Brief onset lip-lock/chiff aperiodicity and slur transition puff.
+    let k_gate = clamp_f32((k.to_f32() + 0.3) / 6.0, 0.08, 1.0)
+    let trans = (0.032 * atk_w + 0.025 * dip) * k_gate
+    clamp_f32(base * dyn_mul + trans, 0.0, 0.45)
+}
+
+/// Fritsch-Carlson monotone cubic Hermite (PCHIP) slope at an interior knot.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn h4_pchip_slope(h0: f32, h1: f32, d0: f32, d1: f32) -> f32 {
+    if d0 * d1 <= 0.0 { return 0.0 }
+    let w1 = 2.0 * h1 + h0
+    let w2 = h1 + 2.0 * h0
+    (w1 + w2) / (w1 / d0 + w2 / d1)
+}
+
+/// Evaluates one PCHIP cubic Hermite segment on `[0, h]` at `u = (t - t0) / h in [0, 1]`.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn h4_pchip_eval(y0: f32, y1: f32, m0: f32, m1: f32, h: f32, u: f32) -> f32 {
+    let u2 = u * u
+    let u3 = u2 * u
+    let h00 = 2.0 * u3 - 3.0 * u2 + 1.0
+    let h10 = u3 - 2.0 * u2 + u
+    let h01 = -2.0 * u3 + 3.0 * u2
+    let h11 = u3 - u2
+    h00 * y0 + h10 * h * m0 + h01 * y1 + h11 * h * m1
+}
+
+/// Computes monotone-cubic interpolated value between keyframe `fi` and `fi + 1` given 4-point
+/// neighborhood `(ym, y0, y1, yp)` and non-uniform step widths `(hm, h0, hp)`.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn h4_pchip_seg(ym: f32, y0: f32, y1: f32, yp: f32, hm: f32, h0: f32, hp: f32, has_m: bool, has_p: bool, u: f32) -> f32 {
+    let hs = std.num.max(1.0e-4, h0)
+    let d0 = (y1 - y0) / hs
+    let m0 = if has_m { h4_pchip_slope(std.num.max(1.0e-4, hm), hs, (y0 - ym) / std.num.max(1.0e-4, hm), d0) } else { d0 }
+    let m1 = if has_p { h4_pchip_slope(hs, std.num.max(1.0e-4, hp), d0, (yp - y1) / std.num.max(1.0e-4, hp)) } else { d0 }
+    h4_pchip_eval(y0, y1, m0, m1, hs, u)
+}
+
+/// Evaluates the 20-band, 16-keyframe v4 trajectory delta (dB) at `traj_age` (seconds) using
+/// Fritsch-Carlson monotone cubic interpolation (zero overshoot, zero sharp EQ corners).
+@budget(max_heap_allocs: 0)
+priv fn h4_eval_traj_v4(traj_lay: [f32], l0: u64, l1: u64, lm: f32, traj_age: f32, mut out_tb: [f32; 20]) {
+    let t = std.num.max(0.0, traj_age)
+    let tn = H4_FRAMES * H4_TBANDS
+    let t0 = h4_frame_s(0)
+    if t < t0 {
+        let u = h2_smooth(t / t0)
+        for tb in 0..H4_TBANDS {
+            let a = traj_lay[l0 * tn + tb]
+            let b = traj_lay[l1 * tn + tb]
+            let d0 = a + lm * (b - a)
+            out_tb[tb] = -58.0 + u * (d0 + 58.0)
+        }
+        return
+    }
+    let fi: u64 = 0
+    while fi + 1 < H4_FRAMES && h4_frame_s(fi + 1) <= t { fi += 1 }
+    if fi + 1 >= H4_FRAMES {
+        // Smoothly hand off from final keyframe (2200 ms) into the steady + sustain-life floor.
+        let settle = h2_smooth((t - h4_frame_s(H4_FRAMES - 1)) / 0.8)
+        let off = (H4_FRAMES - 1) * H4_TBANDS
+        for tb in 0..H4_TBANDS {
+            let a = traj_lay[l0 * tn + off + tb]
+            let b = traj_lay[l1 * tn + off + tb]
+            out_tb[tb] = (a + lm * (b - a)) * (1.0 - settle)
+        }
+        return
+    }
+    let ta = h4_frame_s(fi); let tb_s = h4_frame_s(fi + 1)
+    let h0 = std.num.max(1.0e-4, tb_s - ta)
+    let u = clamp_f32((t - ta) / h0, 0.0, 1.0)
+    let has_m = fi > 0
+    let has_p = fi + 2 < H4_FRAMES
+    let hm = if has_m { ta - h4_frame_s(fi - 1) } else { h0 }
+    let hp = if has_p { h4_frame_s(fi + 2) - tb_s } else { h0 }
+    let o0 = fi * H4_TBANDS; let o1 = (fi + 1) * H4_TBANDS
+    let om = if has_m { (fi - 1) * H4_TBANDS } else { o0 }
+    let op = if has_p { (fi + 2) * H4_TBANDS } else { o1 }
+    for tb in 0..H4_TBANDS {
+        let y0 = traj_lay[l0 * tn + o0 + tb] + lm * (traj_lay[l1 * tn + o0 + tb] - traj_lay[l0 * tn + o0 + tb])
+        let y1 = traj_lay[l0 * tn + o1 + tb] + lm * (traj_lay[l1 * tn + o1 + tb] - traj_lay[l0 * tn + o1 + tb])
+        let ym = if has_m { traj_lay[l0 * tn + om + tb] + lm * (traj_lay[l1 * tn + om + tb] - traj_lay[l0 * tn + om + tb]) } else { y0 }
+        let yp = if has_p { traj_lay[l0 * tn + op + tb] + lm * (traj_lay[l1 * tn + op + tb] - traj_lay[l0 * tn + op + tb]) } else { y1 }
+        out_tb[tb] = h4_pchip_seg(ym, y0, y1, yp, hm, h0, hp, has_m, has_p, u)
+    }
+}
+
+/// Evaluates the 16-band, 8-keyframe legacy v2 trajectory delta (dB) using monotone cubic PCHIP.
+@budget(max_heap_allocs: 0)
+priv fn h4_eval_traj_legacy(traj_lay: [f32], stac_db: [f32], stac_amt: f32, l0: u64, l1: u64, lm: f32, traj_age: f32, mut out_tb: [f32; 16]) {
+    let t = std.num.max(0.0, traj_age)
+    let tn = H2_FRAMES * H2_TBANDS
+    let t0 = h2_frame_s(0)
+    if t < t0 {
+        let u = h2_smooth(t / t0)
+        for tb in 0..H2_TBANDS {
+            let d0 = traj_lay[l0 * tn + tb] + lm * (traj_lay[l1 * tn + tb] - traj_lay[l0 * tn + tb]) + stac_amt * stac_db[tb]
+            out_tb[tb] = -58.0 + u * (d0 + 58.0)
+        }
+        return
+    }
+    let fi: u64 = 0
+    while fi + 1 < H2_FRAMES && h2_frame_s(fi + 1) <= t { fi += 1 }
+    if fi + 1 >= H2_FRAMES {
+        let settle = h2_smooth((t - h2_frame_s(H2_FRAMES - 1)) / 0.8)
+        let off = (H2_FRAMES - 1) * H2_TBANDS
+        for tb in 0..H2_TBANDS {
+            let d = traj_lay[l0 * tn + off + tb] + lm * (traj_lay[l1 * tn + off + tb] - traj_lay[l0 * tn + off + tb])
+            out_tb[tb] = d * (1.0 - settle)
+        }
+        return
+    }
+    let ta = h2_frame_s(fi); let tb_s = h2_frame_s(fi + 1)
+    let h0 = std.num.max(1.0e-4, tb_s - ta)
+    let u = clamp_f32((t - ta) / h0, 0.0, 1.0)
+    let has_m = fi > 0; let has_p = fi + 2 < H2_FRAMES
+    let hm = if has_m { ta - h2_frame_s(fi - 1) } else { h0 }
+    let hp = if has_p { h2_frame_s(fi + 2) - tb_s } else { h0 }
+    let o0 = fi * H2_TBANDS; let o1 = (fi + 1) * H2_TBANDS
+    let om = if has_m { (fi - 1) * H2_TBANDS } else { o0 }
+    let op = if has_p { (fi + 2) * H2_TBANDS } else { o1 }
+    for tb in 0..H2_TBANDS {
+        let s0 = if fi < 4 { stac_amt * stac_db[o0 + tb] } else { 0.0 }
+        let s1 = if fi + 1 < 4 { stac_amt * stac_db[o1 + tb] } else { 0.0 }
+        let y0 = traj_lay[l0 * tn + o0 + tb] + lm * (traj_lay[l1 * tn + o0 + tb] - traj_lay[l0 * tn + o0 + tb]) + s0
+        let y1 = traj_lay[l0 * tn + o1 + tb] + lm * (traj_lay[l1 * tn + o1 + tb] - traj_lay[l0 * tn + o1 + tb]) + s1
+        let ym = if has_m {
+            let sm = if fi - 1 < 4 { stac_amt * stac_db[om + tb] } else { 0.0 }
+            traj_lay[l0 * tn + om + tb] + lm * (traj_lay[l1 * tn + om + tb] - traj_lay[l0 * tn + om + tb]) + sm
+        } else { y0 }
+        let yp = if has_p {
+            let sp = if fi + 2 < 4 { stac_amt * stac_db[op + tb] } else { 0.0 }
+            traj_lay[l0 * tn + op + tb] + lm * (traj_lay[l1 * tn + op + tb] - traj_lay[l0 * tn + op + tb]) + sp
+        } else { y1 }
+        out_tb[tb] = h4_pchip_seg(ym, y0, y1, yp, hm, h0, hp, has_m, has_p, u)
+    }
+}
+
+/// Fills smoothly correlated per-note embouchure/oral-cavity and breath-band micro-variation
+/// offsets (strictly zero when `life <= 0.0`).
+@budget(max_heap_allocs: 0)
+priv fn h4_roll_note_offsets(
+    life: f32, b_var: f32, mut seed: u64,
+    mut note_tb: [f32; 16], mut note_atk_tb: [f32; 16], mut note_nb: [f32; 32],
+) {
+    if life <= 0.0 {
+        note_tb = [0.0; 16]; note_atk_tb = [0.0; 16]; note_nb = [0.0; 32]
+        return
+    }
+    let rt: [f32; 16] = [0.0; 16]; let ra: [f32; 16] = [0.0; 16]
+    for tb in 0..H2_TBANDS { rt[tb] = rng_bipolar(mut seed); ra[tb] = rng_bipolar(mut seed) }
+    for tb in 0..H2_TBANDS {
+        let tl = if tb > 0 { tb - 1 } else { 0 }
+        let tr = if tb + 1 < H2_TBANDS { tb + 1 } else { H2_TBANDS - 1 }
+        let sc = (if tb == 0 { 1.5 } else { 2.6 }) * b_var
+        note_tb[tb] = life * sc * (0.25 * rt[tl] + 0.5 * rt[tb] + 0.25 * rt[tr])
+        note_atk_tb[tb] = life * 3.2 * b_var * (0.25 * ra[tl] + 0.5 * ra[tb] + 0.25 * ra[tr])
+    }
+    let rn: [f32; 32] = [0.0; 32]
+    for b in 0..H2_NBANDS { rn[b] = rng_bipolar(mut seed) }
+    for b in 0..H2_NBANDS {
+        let bl = if b > 0 { b - 1 } else { 0 }
+        let br = if b + 1 < H2_NBANDS { b + 1 } else { H2_NBANDS - 1 }
+        note_nb[b] = life * 3.0 * (0.25 * rn[bl] + 0.5 * rn[b] + 0.25 * rn[br])
+    }
+}

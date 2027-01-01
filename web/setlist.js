@@ -66,7 +66,7 @@ export async function prepareSong(host, id, context, playingBytes, signal) {
     if (!sample) throw Error('A recording is missing. Freeze or bounce the track before the show.')
     return [key, sample.channels, sample.rate]
   })
-  const wasm = await host.loadEngine()
+  const wasm = await host.loadEngine(plan)
   const channels = await render({ wasm, rate, plan, samples, first: 0, end, maxFrames }, signal)
   signal.throwIfAborted()
   if (channels[0].length >= maxFrames) throw Error(tooLarge)

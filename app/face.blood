@@ -31,6 +31,7 @@ pub struct FaceNow {
     pub device: u32 = 0
     /// The window is what is being stepped and drawn now, not the page.
     pub front: bool = false
+    pub bow_phase: f64 = 0.0
     /// Counts what was done, except for moves of the pointer.
     pub done: u64 = 0
     pub waits: bool = false
@@ -79,6 +80,14 @@ priv fn face_dimensions(kind: u32, plain: (f64, f64)) -> (f64, f64) {
         catalog.DRONE => DRONE_FACE
         catalog.TRANSITIONS => TRANSITIONS_FACE
         catalog.ACOUSTIC_KIT => KIT_FACE
+        catalog.BS_PIANOS => BS_PIANOS_FACE
+        catalog.BS_PLUCKED => BS_PLUCKED_FACE
+        catalog.BS_BOWED => BS_BOWED_FACE
+        catalog.BS_HORNS => BS_HORNS_FACE
+        catalog.BS_WOODWINDS => BS_WOODWINDS_FACE
+        catalog.BS_MALLETS => BS_MALLETS_FACE
+        catalog.BS_ORGANS => BS_ORGANS_FACE
+        catalog.BS_DRUMS => BS_DRUMS_FACE
         _ => plain
     }
 }
@@ -142,6 +151,14 @@ pub fn draw_face(m: Model, mut v: ui.View<Msg>) {
                 catalog.DRONE => draw_drone_face(mut v, m, x)
                 catalog.TRANSITIONS => draw_transitions_face(mut v, m, x)
                 catalog.ACOUSTIC_KIT => draw_kit_face(mut v, m, x)
+                catalog.BS_PIANOS => draw_bs_pianos_face(mut v, m, x)
+                catalog.BS_PLUCKED => draw_bs_plucked_face(mut v, m, x)
+                catalog.BS_BOWED => draw_bs_bowed_face(mut v, m, x)
+                catalog.BS_HORNS => draw_bs_horns_face(mut v, m, x)
+                catalog.BS_WOODWINDS => draw_bs_woodwinds_face(mut v, m, x)
+                catalog.BS_MALLETS => draw_bs_mallets_face(mut v, m, x)
+                catalog.BS_ORGANS => draw_bs_organs_face(mut v, m, x)
+                catalog.BS_DRUMS => draw_bs_drums_face(mut v, m, x)
                 _ => draw_plain_face(mut v, m, x)
             }
         } else {
@@ -292,6 +309,7 @@ pub fn app_face_open(handle: u64, device: u32, width: f32, height: f32, reduced:
     s.face = .Some(std.Box.new(Face { surface: face_surface(width, height, reduced), w: size(width), h: size(height), dock: .Some(dock) }))
     s.model.face.playing = 0
     s.model.face.device = device
+    s.model.face.bow_phase = 0.0
     true
 }
 

@@ -1,0 +1,686 @@
+/// Typed, zero-allocation parameter model: VST3-safe `ParamId`, clamped `Norm`, 7-scale
+/// `ParamDesc` bijections, `Smoother`, `ParamTable`, and `ModuleMeta` with 128-bit `class_id`.
+namespace bloodsound
+
+priv const PR_FNV32_OFFSET: u32 = 0x811C_9DC5u32
+priv const PR_FNV32_PRIME: u32 = 0x0100_0193u32
+priv const PR_FNV64_OFFSET: u64 = 0xCBF2_9CE4_8422_2325u64
+priv const PR_FNV64_PRIME: u64 = 0x0000_0100_0000_01B3u64
+priv const PR_EPS: f32 = 1.0e-6
+
+/// Deterministic 31-bit parameter identifier (top bit always clear for VST3 compatibility).
+@derive(Copy, Eq, Ord, Hash, Show)
+pub struct ParamId { priv raw: u32 }
+
+/// Computes the 32-bit FNV-1a hash of `key` masked to 31 bits (`& 0x7FFF_FFFF`).
+@overflow(wrap)
+pub fn ParamId.of(key: str) -> ParamId {
+    let h = PR_FNV32_OFFSET
+    for i in 0..key.len() { h = (h ^ key.byte(i).to_u32()) * PR_FNV32_PRIME }
+    ParamId { raw: h & 0x7FFF_FFFFu32 }
+}
+
+@inline
+pub fn ParamId.raw(id: ParamId) -> u32 { id.raw }
+
+/// Normalized parameter coordinate strictly in `[0.0, 1.0]` (never NaN).
+@derive(Copy, Eq, Show)
+pub struct Norm { priv x: f32 }
+
+@inline
+pub fn Norm.of(x: f32) -> Norm { Norm { x: clamp_f32(x, 0.0, 1.0) } }
+@inline
+pub fn Norm.zero() -> Norm { Norm { x: 0.0 } }
+@inline
+pub fn Norm.one() -> Norm { Norm { x: 1.0 } }
+@inline
+pub fn Norm.raw(n: Norm) -> f32 { n.x }
+@inline
+pub fn Norm.lerp(a: Norm, b: Norm, t: Norm) -> Norm { Norm.of(a.x + (b.x - a.x) * t.x) }
+
+/// Mapping law between normalized `[0, 1]` and physical `[lo, hi]`.
+@derive(Copy, Eq, Show)
+pub enum ParamScale { Linear, Log, Skew(f32), Db, Bool, Int, Choice }
+
+/// Display unit for a parameter descriptor.
+@derive(Copy, Eq, Show)
+pub enum ParamUnit { Plain, Hz, Ms, Sec, Db, Cents, Semitones, Percent, Ratio, Newtons, MetersPerSec, Kg, Pan }
+
+/// Semantic role of a parameter for UI, fitting, and automation.
+@derive(Copy, Eq, Show)
+pub enum ParamRole { Macro, Mix, Physics, Internal }
+
+/// When a parameter write takes effect inside a module.
+@derive(Copy, Eq, Show)
+pub enum ParamApply { Live, NextNote, Rebuild, ReadOnly }
+
+/// Descriptor for one module parameter.
+pub struct ParamDesc {
+    pub key: str
+    pub label: str
+    pub lo: f32
+    pub hi: f32
+    pub nominal: f32
+    pub scale: ParamScale = .Linear
+    pub unit: ParamUnit = .Plain
+    pub role: ParamRole = .Physics
+    pub apply: ParamApply = .Live
+    pub smooth_ms: f32 = 20.0
+    pub choices: str = ""
+}
+
+@inline
+priv fn pr_bounds(d: ParamDesc) -> (f32, f32) {
+    let lo = if std.f32.is_finite(d.lo) { d.lo } else { 0.0 }
+    let hi = if std.f32.is_finite(d.hi) && d.hi >= lo { d.hi } else { lo }
+    (lo, hi)
+}
+
+@inline
+priv fn pr_lin_to_phys(lo: f32, hi: f32, u: f32) -> f32 { clamp_f32(lo + (hi - lo) * u, lo, hi) }
+
+@inline
+priv fn pr_lin_to_norm(lo: f32, hi: f32, v: f32) -> Norm {
+    let span = hi - lo
+    if !(span > 0.0) { Norm.zero() } else { Norm.of((v - lo) / span) }
+}
+
+/// Clamps physical `v` into `[lo, hi]`, replacing NaN with clamped `nominal`.
+pub fn ParamDesc.clamp_physical(d: ParamDesc, v: f32) -> f32 {
+    let (lo, hi) = pr_bounds(d)
+    let src = if std.f32.is_nan(v) { if std.f32.is_finite(d.nominal) { d.nominal } else { lo } } else { v }
+    clamp_f32(src, lo, hi)
+}
+
+/// Maps normalized `n` in `[0, 1]` to a finite physical value.
+pub fn ParamDesc.to_physical(d: ParamDesc, n: Norm) -> f32 {
+    let u = clamp_f32(n.x, 0.0, 1.0)
+    let (lo, hi) = pr_bounds(d)
+    let out = match d.scale {
+        .Linear => pr_lin_to_phys(lo, hi, u)
+        .Db => pr_lin_to_phys(lo, hi, u)
+        .Log => if lo > 0.0 && hi > lo {
+            let lf = lo.to_f64()
+            clamp_f32((lf * std.f64.exp(u.to_f64() * std.f64.ln(hi.to_f64() / lf))).to_f32(), lo, hi)
+        } else { pr_lin_to_phys(lo, hi, u) }
+        .Skew(s) => if s > 0.0 && std.f32.is_finite(s) {
+            pr_lin_to_phys(lo, hi, clamp_f32(std.f64.pow(u.to_f64(), s.to_f64()).to_f32(), 0.0, 1.0))
+        } else { pr_lin_to_phys(lo, hi, u) }
+        .Bool => if u >= 0.5 { 1.0 } else { 0.0 }
+        .Int => clamp_f32(std.f32.round(lo + (hi - lo) * u), lo, hi)
+        .Choice => clamp_f32(std.f32.round(lo + (hi - lo) * u), lo, hi)
+    }
+    if std.f32.is_finite(out) { out } else { lo }
+}
+
+/// Maps physical `v` to normalized `Norm` in `[0, 1]`.
+pub fn ParamDesc.to_norm(d: ParamDesc, v: f32) -> Norm {
+    if d.scale is .Bool {
+        let src = if std.f32.is_nan(v) { d.nominal } else { v }
+        return if src >= 0.5 { Norm.one() } else { Norm.zero() }
+    }
+    let (lo, hi) = pr_bounds(d)
+    let span = hi - lo
+    if !(span > 0.0) { return Norm.zero() }
+    let vc = d.clamp_physical(v)
+    match d.scale {
+        .Linear => pr_lin_to_norm(lo, hi, vc)
+        .Db => pr_lin_to_norm(lo, hi, vc)
+        .Log => if lo > 0.0 && hi > lo {
+            let lf = lo.to_f64()
+            Norm.of((std.f64.ln(vc.to_f64() / lf) / std.f64.ln(hi.to_f64() / lf)).to_f32())
+        } else { pr_lin_to_norm(lo, hi, vc) }
+        .Skew(s) => if s > 0.0 && std.f32.is_finite(s) {
+            let u = clamp_f64((vc - lo).to_f64() / span.to_f64(), 0.0, 1.0)
+            Norm.of(std.f64.pow(u, 1.0 / s.to_f64()).to_f32())
+        } else { pr_lin_to_norm(lo, hi, vc) }
+        .Bool => if vc >= 0.5 { Norm.one() } else { Norm.zero() }
+        .Int => Norm.of((std.f32.round(vc) - lo) / span)
+        .Choice => Norm.of((std.f32.round(vc) - lo) / span)
+    }
+}
+
+@inline
+pub fn ParamDesc.is_stepped(d: ParamDesc) -> bool { d.scale is .Bool || d.scale is .Int || d.scale is .Choice }
+@inline
+pub fn ParamDesc.is_meter(d: ParamDesc) -> bool { d.apply is .ReadOnly }
+@inline
+pub fn ParamDesc.needs_rebuild(d: ParamDesc) -> bool { d.apply is .Rebuild }
+@inline
+pub fn ParamDesc.is_hidden(d: ParamDesc) -> bool { d.role is .Internal }
+@inline
+pub fn ParamDesc.is_automatable(d: ParamDesc) -> bool { !(d.role is .Internal) && (d.apply is .Live || d.apply is .NextNote) }
+@inline
+pub fn ParamDesc.is_fittable(d: ParamDesc) -> bool { d.role is .Physics && !(d.apply is .ReadOnly) && !d.is_stepped() }
+@inline
+pub fn ParamDesc.id(d: ParamDesc) -> ParamId { ParamId.of(d.key) }
+
+/// Counts `|`-separated (or `,`-separated) labels in `choices`, or derives count from `Bool`/`Choice`.
+pub fn ParamDesc.choice_count(d: ParamDesc) -> u64 {
+    let n = d.choices.len()
+    if n == 0 {
+        if d.scale is .Bool { return 2 }
+        if d.scale is .Choice {
+            let (lo, hi) = pr_bounds(d)
+            return std.f32.round(hi - lo).to_u64() + 1
+        }
+        return 0
+    }
+    let pipes: u64 = 0
+    let commas: u64 = 0
+    for i in 0..n {
+        let b = d.choices.byte(i)
+        if b == '|' { pipes += 1 }
+        if b == ',' { commas += 1 }
+    }
+    if pipes > 0 { pipes + 1 } else { commas + 1 }
+}
+
+/// Error returned when `ParamTable.mount` encounters a colliding `ParamId`.
+@derive(Copy, Eq, Show)
+pub struct DuplicateParam { pub id: ParamId }
+
+/// Contiguous slice of parameters owned by one mounted module.
+@derive(Copy, Eq, Show)
+pub struct ParamGroup { pub start: u32 = 0u32, pub len: u32 = 0u32 }
+
+/// Zero-allocation, NaN-safe one-pole and linear-ramp parameter smoother (20 bytes, `Copy`).
+@derive(Copy, Eq, Show)
+pub struct Smoother {
+    priv cur: f32 = 0.0
+    priv goal: f32 = 0.0
+    priv coeff: f32 = 1.0
+    priv step: f32 = 0.0
+    priv rem: u32 = 0u32
+}
+
+pub fn Smoother.new(init: f32) -> Smoother {
+    let v = if std.f32.is_finite(init) { init } else { 0.0 }
+    Smoother { cur: v, goal: v, coeff: 1.0, step: 0.0, rem: 0u32 }
+}
+
+@inline
+pub fn Smoother.snap(mut s: Smoother, v: f32) {
+    if !std.f32.is_finite(v) { return }
+    s.cur = v
+    s.goal = v
+    s.step = 0.0
+    s.rem = 0u32
+}
+
+pub fn Smoother.set_time(mut s: Smoother, rate: SampleRate, ms: f32, step_frames: u64) {
+    s.coeff = rate.smooth_alpha(ms, step_frames)
+}
+
+@inline
+pub fn Smoother.aim(mut s: Smoother, v: f32) {
+    if !std.f32.is_finite(v) { return }
+    s.goal = v
+    s.step = 0.0
+    s.rem = 0u32
+    if s.coeff >= 1.0 { s.cur = v }
+}
+
+@inline
+pub fn Smoother.ramp(mut s: Smoother, v: f32, steps: u32) {
+    if !std.f32.is_finite(v) { return }
+    if steps == 0u32 {
+        s.snap(v)
+        return
+    }
+    s.goal = v
+    s.rem = steps
+    s.step = (v - s.cur) / steps.to_f32()
+}
+
+@inline
+pub fn Smoother.tick(mut s: Smoother) -> f32 {
+    if s.rem > 0u32 {
+        s.rem -= 1u32
+        if s.rem == 0u32 {
+            s.cur = s.goal
+            s.step = 0.0
+        } else {
+            s.cur = s.cur + s.step
+        }
+        return s.cur
+    }
+    let diff = s.goal - s.cur
+    s.cur = if diff.abs() <= PR_EPS { s.goal } else { s.cur + s.coeff * diff }
+    s.cur
+}
+
+@inline
+pub fn Smoother.value(s: Smoother) -> f32 { s.cur }
+@inline
+pub fn Smoother.goal(s: Smoother) -> f32 { s.goal }
+@inline
+pub fn Smoother.is_moving(s: Smoother) -> bool { s.rem > 0u32 || (s.goal - s.cur).abs() > PR_EPS }
+
+/// Flat parameter store with quantum-rate smoothing, `.NextNote` staging, and `.Rebuild` tracking.
+pub struct ParamTable {
+    priv descs: Vec<ParamDesc>
+    priv ids: Vec<ParamId>
+    priv cur_norm: Vec<f32>
+    priv goal_norm: Vec<f32>
+    priv staged_norm: Vec<f32>
+    priv has_staged: Vec<bool>
+    priv smooth: Vec<Smoother>
+    priv phys: Vec<f32>
+    priv dirty: Vec<bool>
+    priv rebuild_pending: bool
+    priv rate: SampleRate
+}
+
+pub fn ParamTable.new() -> ParamTable {
+    ParamTable {
+        descs: [], ids: [], cur_norm: [], goal_norm: [], staged_norm: [], has_staged: [],
+        smooth: [], phys: [], dirty: [], rebuild_pending: false, rate: SampleRate.studio(),
+    }
+}
+
+priv fn pr_ms_to_quanta(rate: SampleRate, ms: f32) -> u32 {
+    if !(ms > 0.0) || !std.f32.is_finite(ms) { return 0u32 }
+    let q = (rate.frames_ms(ms) + QUANTUM - 1) / QUANTUM
+    if q == 0 { 1u32 } else if q > 0xFFFF_FFFFu64 { 0xFFFF_FFFFu32 } else { q.to_u32() }
+}
+
+priv fn pr_make_key(prefix: str, key: str) -> str {
+    if prefix.is_empty() { key.clone() } else { "${prefix}.${key}" }
+}
+
+@inline
+priv fn pr_write_phys(mut t: ParamTable, idx: u64, pv: f32) -> bool {
+    if pv != t.phys[idx] {
+        t.phys[idx] = pv
+        t.dirty[idx] = true
+        return true
+    }
+    false
+}
+
+/// Mounts `rows` (prefixed with `"{prefix}."` when non-empty). Atomic on duplicate ID.
+pub fn ParamTable.mount(mut t: ParamTable, prefix: str, rows: [ParamDesc]) -> ParamGroup fails { DuplicateParam } {
+    let n = rows.len()
+    let pending_ids: Vec<ParamId> = Vec.with_capacity(n)
+    for i in 0..n {
+        let id = ParamId.of(pr_make_key(prefix, rows[i].key))
+        if t.find(id).is_some() || pending_ids.contains(id) { fail DuplicateParam { id } }
+        pending_ids.push(id)
+    }
+    let start = t.descs.len().to_u32()
+    for i in 0..n {
+        let d = ParamDesc {
+            key: pr_make_key(prefix, rows[i].key), label: rows[i].label.clone(),
+            lo: rows[i].lo, hi: rows[i].hi, nominal: rows[i].nominal,
+            scale: rows[i].scale, unit: rows[i].unit, role: rows[i].role,
+            apply: rows[i].apply, smooth_ms: rows[i].smooth_ms, choices: rows[i].choices.clone(),
+        }
+        let n0 = d.to_norm(d.nominal)
+        let p0 = d.to_physical(n0)
+        let sm = Smoother.new(n0.raw())
+        sm.set_time(t.rate, if d.is_stepped() { 0.0 } else { d.smooth_ms }, QUANTUM)
+        t.descs.push(move d)
+        t.ids.push(pending_ids[i])
+        t.cur_norm.push(n0.raw())
+        t.goal_norm.push(n0.raw())
+        t.staged_norm.push(n0.raw())
+        t.has_staged.push(false)
+        t.smooth.push(sm)
+        t.phys.push(p0)
+        t.dirty.push(true)
+    }
+    ParamGroup { start, len: n.to_u32() }
+}
+
+/// Recomputes 64-frame quantum-rate smoother coefficients for `rate`.
+pub fn ParamTable.prepare(mut t: ParamTable, rate: SampleRate) {
+    t.rate = rate
+    for i in 0..t.descs.len() {
+        let ms = if t.descs.view_of()[i].is_stepped() { 0.0 } else { t.descs.view_of()[i].smooth_ms }
+        let sm = t.smooth[i]
+        sm.set_time(rate, ms, QUANTUM)
+        t.smooth[i] = sm
+    }
+}
+
+@inline
+pub fn ParamTable.len(t: ParamTable) -> u64 { t.descs.len() }
+@inline
+pub fn ParamTable.descs_view(t: ParamTable) -> [ParamDesc] { t.descs.view_of() }
+/// Returns the `ParamId` at `idx`. Caller must ensure `idx < t.len()` (traps if out of bounds).
+@inline
+pub fn ParamTable.id_at(t: ParamTable, idx: u64) -> ParamId { t.ids[idx] }
+
+pub fn ParamTable.find(t: ParamTable, id: ParamId) -> Option<u64> {
+    for i in 0..t.ids.len() { if t.ids[i] == id { return .Some(i) } }
+    .None
+}
+
+/// Aims parameter `idx` to `to`: `over_ms > 0` runs a linear ramp, `over_ms == 0` (or non-finite)
+/// snaps, and `over_ms < 0` uses the descriptor's one-pole smoother. Zero heap allocations.
+pub fn ParamTable.aim_idx_over(mut t: ParamTable, idx: u64, to: Norm, over_ms: f32) {
+    if idx >= t.descs.len() { return }
+    let apply = t.descs.view_of()[idx].apply
+    let stepped = t.descs.view_of()[idx].is_stepped()
+    let nr = to.raw()
+    match apply {
+        .ReadOnly => return
+        .NextNote => {
+            t.goal_norm[idx] = nr
+            t.staged_norm[idx] = nr
+            t.has_staged[idx] = true
+            return
+        }
+        .Rebuild => {
+            t.goal_norm[idx] = nr
+            t.staged_norm[idx] = nr
+            t.has_staged[idx] = true
+            t.rebuild_pending = true
+            return
+        }
+        .Live => {}
+    }
+    t.goal_norm[idx] = nr
+    let ms = if std.f32.is_finite(over_ms) { over_ms } else { 0.0 }
+    let sm = t.smooth[idx]
+    if ms > 0.0 {
+        sm.ramp(nr, pr_ms_to_quanta(t.rate, ms))
+        t.smooth[idx] = sm
+        return
+    }
+    if stepped || ms == 0.0 {
+        sm.snap(nr)
+    } else {
+        sm.aim(nr)
+    }
+    t.smooth[idx] = sm
+    if !sm.is_moving() {
+        t.cur_norm[idx] = nr
+        let pv = t.descs.view_of()[idx].to_physical(to)
+        let _ = pr_write_phys(mut t, idx, pv)
+    }
+}
+
+pub fn ParamTable.aim(mut t: ParamTable, id: ParamId, to: Norm) -> bool {
+    let .Some(idx) = t.find(id) else { return false }
+    t.aim_idx_over(idx, to, -1.0)
+    true
+}
+
+/// Aims parameter `id` to `to` with the same `over_ms` contract as `aim_idx_over`: `over_ms > 0`
+/// runs a linear ramp, `over_ms == 0` (or non-finite) snaps, and `over_ms < 0` uses the
+/// descriptor's one-pole smoother. Returns `false` when `id` is not mounted.
+pub fn ParamTable.aim_over(mut t: ParamTable, id: ParamId, to: Norm, over_ms: f32) -> bool {
+    let .Some(idx) = t.find(id) else { return false }
+    t.aim_idx_over(idx, to, if std.f32.is_finite(over_ms) { over_ms } else { 0.0 })
+    true
+}
+
+pub fn ParamTable.snap_idx(mut t: ParamTable, idx: u64, to: Norm) {
+    if idx >= t.descs.len() { return }
+    let apply = t.descs.view_of()[idx].apply
+    if apply is .ReadOnly { return }
+    let nr = to.raw()
+    let sm = t.smooth[idx]
+    sm.snap(nr)
+    t.smooth[idx] = sm
+    t.cur_norm[idx] = nr
+    t.goal_norm[idx] = nr
+    t.staged_norm[idx] = nr
+    t.has_staged[idx] = false
+    if apply is .Rebuild { t.rebuild_pending = true }
+    let pv = t.descs.view_of()[idx].to_physical(to)
+    let _ = pr_write_phys(mut t, idx, pv)
+}
+
+pub fn ParamTable.snap(mut t: ParamTable, id: ParamId, to: Norm) -> bool {
+    let .Some(idx) = t.find(id) else { return false }
+    t.snap_idx(idx, to)
+    true
+}
+
+pub fn ParamTable.snap_physical(mut t: ParamTable, id: ParamId, v: f32) -> bool {
+    let .Some(idx) = t.find(id) else { return false }
+    let n = t.descs.view_of()[idx].to_norm(v)
+    t.snap_idx(idx, n)
+    true
+}
+
+/// Writes a `.ReadOnly` meter parameter's physical value (clamped, zero-alloc).
+pub fn ParamTable.set_meter(mut t: ParamTable, id: ParamId, v: f32) {
+    let .Some(idx) = t.find(id) else { return }
+    if !(t.descs.view_of()[idx].apply is .ReadOnly) { return }
+    let pv = t.descs.view_of()[idx].clamp_physical(v)
+    let nr = t.descs.view_of()[idx].to_norm(pv).raw()
+    t.cur_norm[idx] = nr
+    t.goal_norm[idx] = nr
+    t.phys[idx] = pv
+}
+
+/// Current smoothed normalized value at `idx`. Caller must ensure `idx < t.len()` (traps if out of bounds).
+@inline
+pub fn ParamTable.norm_at(t: ParamTable, idx: u64) -> Norm { Norm.of(t.cur_norm[idx]) }
+/// Target normalized value at `idx`. Caller must ensure `idx < t.len()` (traps if out of bounds).
+@inline
+pub fn ParamTable.goal_at(t: ParamTable, idx: u64) -> Norm { Norm.of(t.goal_norm[idx]) }
+/// Current physical value at `idx`. Caller must ensure `idx < t.len()` (traps if out of bounds).
+@inline
+pub fn ParamTable.physical_at(t: ParamTable, idx: u64) -> f32 { t.phys[idx] }
+
+/// Advances all smoothers by one 64-frame quantum, applies optional normalized `mod_offsets`,
+/// and updates `phys` and `dirty`. Returns `true` if any physical value changed. Zero allocs.
+pub fn ParamTable.apply_mod_and_step(mut t: ParamTable, mod_offsets: [f32]) -> bool {
+    let mlen = mod_offsets.len()
+    let changed = false
+    for i in 0..t.descs.len() {
+        let apply = t.descs.view_of()[i].apply
+        if apply is .ReadOnly { continue }
+        let sm = t.smooth[i]
+        let nv = sm.tick()
+        t.smooth[i] = sm
+        t.cur_norm[i] = nv
+        let off = if (apply is .Live) && i < mlen && std.f32.is_finite(mod_offsets[i]) { mod_offsets[i] } else { 0.0 }
+        let pv = t.descs.view_of()[i].to_physical(Norm.of(nv + off))
+        if pr_write_phys(mut t, i, pv) { changed = true }
+    }
+    changed
+}
+
+/// Advances all smoothers by one 64-frame quantum with no modulation offsets. Zero allocs.
+pub fn ParamTable.step_quantum(mut t: ParamTable) -> bool {
+    let empty: [f32; 0] = []
+    t.apply_mod_and_step(empty)
+}
+
+/// Commits all staged `.NextNote` values into `cur_norm` and `phys`.
+pub fn ParamTable.commit_next_note(mut t: ParamTable) -> bool {
+    let any = false
+    for i in 0..t.descs.len() {
+        if !t.has_staged[i] || !(t.descs.view_of()[i].apply is .NextNote) { continue }
+        let nr = t.staged_norm[i]
+        t.has_staged[i] = false
+        let sm = t.smooth[i]
+        sm.snap(nr)
+        t.smooth[i] = sm
+        t.cur_norm[i] = nr
+        let pv = t.descs.view_of()[i].to_physical(Norm.of(nr))
+        if pr_write_phys(mut t, i, pv) { any = true }
+    }
+    any
+}
+
+/// Commits all staged `.Rebuild` values into `cur_norm` and `phys` (marking changed rows dirty).
+pub fn ParamTable.commit_rebuild(mut t: ParamTable) -> bool {
+    let any = false
+    for i in 0..t.descs.len() {
+        if !t.has_staged[i] || !(t.descs.view_of()[i].apply is .Rebuild) { continue }
+        let nr = t.staged_norm[i]
+        t.has_staged[i] = false
+        let sm = t.smooth[i]
+        sm.snap(nr)
+        t.smooth[i] = sm
+        t.cur_norm[i] = nr
+        let pv = t.descs.view_of()[i].to_physical(Norm.of(nr))
+        if pr_write_phys(mut t, i, pv) { any = true }
+    }
+    any
+}
+
+@inline
+priv fn pr_group_bounds(len: u64, g: ParamGroup) -> (u64, u64) {
+    let s = g.start.to_u64()
+    let e = s + g.len.to_u64()
+    (if s > len { len } else { s }, if e > len { len } else { e })
+}
+
+pub fn ParamTable.group_dirty(t: ParamTable, g: ParamGroup) -> bool {
+    let (lo, hi) = pr_group_bounds(t.dirty.len(), g)
+    for i in lo..hi { if t.dirty[i] { return true } }
+    false
+}
+
+pub fn ParamTable.clear_group_dirty(mut t: ParamTable, g: ParamGroup) {
+    let (lo, hi) = pr_group_bounds(t.dirty.len(), g)
+    for i in lo..hi { t.dirty[i] = false }
+}
+
+pub fn ParamTable.clear_dirty(mut t: ParamTable) {
+    for elem in mut t.dirty { elem = false }
+}
+
+pub fn ParamTable.mark_all_dirty(mut t: ParamTable) {
+    for elem in mut t.dirty { elem = true }
+}
+
+@inline
+pub fn ParamTable.values(t: ParamTable, g: ParamGroup) -> [f32] {
+    let (lo, hi) = pr_group_bounds(t.phys.len(), g)
+    t.phys.view_of()[lo..hi]
+}
+
+@inline
+pub fn ParamTable.all_values(t: ParamTable) -> [f32] { t.phys.view_of() }
+@inline
+pub fn ParamTable.needs_rebuild(t: ParamTable) -> bool { t.rebuild_pending }
+@inline
+pub fn ParamTable.clear_rebuild(mut t: ParamTable) { t.rebuild_pending = false }
+
+/// Audio bus layout advertised by a module.
+@derive(Copy, Eq, Show)
+pub enum IoLayout { StereoOut, StereoFx, StereoFxSidechain, MonoToStereo }
+
+/// Static identity metadata for a module or plugin class.
+pub struct ModuleMeta {
+    pub class_key: str
+    pub name: str
+    pub version: u32 = 1u32
+    pub layout: IoLayout = .StereoOut
+}
+
+@overflow(wrap)
+priv fn pr_fnv64_lane(key: str, tag: u8) -> u64 {
+    let h = (PR_FNV64_OFFSET ^ tag.to_u64()) * PR_FNV64_PRIME
+    for i in 0..key.len() { h = (h ^ key.byte(i).to_u64()) * PR_FNV64_PRIME }
+    splitmix64_next(mut h)
+}
+
+/// Deterministic 128-bit class identifier derived from two independent FNV-1a/splitmix64 lanes.
+@overflow(wrap)
+pub fn ModuleMeta.class_id(m: ModuleMeta) -> [u8; 16] {
+    let lo = pr_fnv64_lane(m.class_key, 0x01u8)
+    let hi = pr_fnv64_lane(m.class_key, 0x02u8)
+    let out: [u8; 16] = [0u8; 16]
+    for i in 0..8 {
+        let sh = i * 8
+        out[i] = ((lo >> sh) & 0xFFu64).to_u8()
+        out[i + 8] = ((hi >> sh) & 0xFFu64).to_u8()
+    }
+    out
+}
+
+@budget(max_heap_allocs: 0)
+priv fn pr_step_zero_alloc(mut t: ParamTable) -> bool { t.step_quantum() }
+
+test "core.param: scales bijection, NaN safety, table staging, zero-alloc step, class_id" {
+    let id_a = ParamId.of("osc.cutoff_hz")
+    let id_b = ParamId.of("osc.resonance")
+    assert (id_a.raw() & 0x8000_0000u32) == 0u32
+    assert id_a != id_b && id_a == ParamId.of("osc.cutoff_hz")
+    assert Norm.of(std.f32.NAN).raw() == 0.0
+    assert Norm.of(-2.0).raw() == 0.0 && Norm.of(5.0).raw() == 1.0
+
+    let d_lin = ParamDesc { key: "lin", label: "Lin", lo: -10.0, hi: 30.0, nominal: 0.0, scale: .Linear }
+    let d_log = ParamDesc { key: "log", label: "Log", lo: 20.0, hi: 20000.0, nominal: 1000.0, scale: .Log, unit: .Hz }
+    let d_skw = ParamDesc { key: "skw", label: "Skw", lo: 0.0, hi: 100.0, nominal: 25.0, scale: .Skew(2.5) }
+    let d_db = ParamDesc { key: "db", label: "Db", lo: -60.0, hi: 12.0, nominal: 0.0, scale: .Db, unit: .Db }
+    let d_bool = ParamDesc { key: "b", label: "B", lo: 0.0, hi: 1.0, nominal: 0.0, scale: .Bool }
+    let d_int = ParamDesc { key: "i", label: "I", lo: -4.0, hi: 8.0, nominal: 0.0, scale: .Int }
+    let d_ch = ParamDesc { key: "c", label: "C", lo: 0.0, hi: 3.0, nominal: 1.0, scale: .Choice, choices: "A|B|C|D" }
+    for k in 0..11 {
+        let u = Norm.of(k.to_f32() * 0.1)
+        assert (d_lin.to_norm(d_lin.to_physical(u)).raw() - u.raw()).abs() < 1.0e-5
+        assert (d_log.to_norm(d_log.to_physical(u)).raw() - u.raw()).abs() < 1.0e-5
+        assert (d_skw.to_norm(d_skw.to_physical(u)).raw() - u.raw()).abs() < 1.0e-4
+        assert (d_db.to_norm(d_db.to_physical(u)).raw() - u.raw()).abs() < 1.0e-5
+    }
+    assert d_bool.to_physical(Norm.of(0.49)) == 0.0 && d_bool.to_physical(Norm.of(0.5)) == 1.0
+    assert d_bool.to_norm(1.0).raw() == 1.0 && d_bool.to_norm(0.0).raw() == 0.0
+    assert d_int.to_physical(d_int.to_norm(3.0)) == 3.0
+    assert d_ch.to_physical(d_ch.to_norm(2.0)) == 2.0 && d_ch.choice_count() == 4
+    assert d_log.clamp_physical(std.f32.NAN) == 1000.0
+    assert d_log.is_automatable() && d_log.is_fittable() && !d_log.is_stepped()
+    assert d_ch.is_stepped() && !d_ch.is_fittable()
+    let d_bad_log = ParamDesc { key: "bl", label: "BL", lo: 0.0, hi: 10.0, nominal: 5.0, scale: .Log }
+    assert (d_bad_log.to_physical(Norm.of(0.5)) - 5.0).abs() < 1.0e-6
+
+    let sm = Smoother.new(0.0)
+    sm.ramp(1.0, 4u32)
+    assert (sm.tick() - 0.25).abs() < 1.0e-6 && (sm.tick() - 0.50).abs() < 1.0e-6
+    assert (sm.tick() - 0.75).abs() < 1.0e-6 && (sm.tick() - 1.00).abs() < 1.0e-6 && !sm.is_moving()
+    sm.set_time(SampleRate.studio(), 20.0, 64)
+    sm.aim(0.0)
+    let mid = sm.tick()
+    assert mid > 0.0 && mid < 1.0 && sm.is_moving()
+
+    let t = ParamTable.new()
+    let rows: Vec<ParamDesc> = [
+        ParamDesc { key: "very_long_live_parameter_key_name", label: "Cutoff", lo: 20.0, hi: 20000.0, nominal: 1000.0, scale: .Log, smooth_ms: 10.0 }
+        ParamDesc { key: "staged", label: "Staged", lo: 0.0, hi: 1.0, nominal: 0.2, apply: .NextNote }
+        ParamDesc { key: "modes", label: "Modes", lo: 4.0, hi: 32.0, nominal: 8.0, scale: .Int, apply: .Rebuild }
+        ParamDesc { key: "lvl", label: "Level", lo: -60.0, hi: 0.0, nominal: -60.0, apply: .ReadOnly, role: .Internal }
+    ]
+    let g = t.mount("vox", rows.view_of()) ?? ParamGroup {}
+    assert g.start == 0u32 && g.len == 4u32 && t.len() == 4
+    assert (try t.mount("vox", rows.view_of())).is_err()
+    t.prepare(SampleRate.studio())
+    t.clear_dirty()
+
+    assert t.aim(ParamId.of("vox.very_long_live_parameter_key_name"), Norm.one())
+    assert t.aim(ParamId.of("vox.staged"), Norm.of(0.8))
+    assert t.aim(ParamId.of("vox.modes"), Norm.one())
+    assert t.needs_rebuild() && (t.physical_at(1) - 0.2).abs() < 1.0e-6
+    t.set_meter(ParamId.of("vox.lvl"), -12.0)
+    assert (t.physical_at(3) + 12.0).abs() < 1.0e-6
+
+    let a0 = std.perf.heap_allocs()
+    let moved = pr_step_zero_alloc(mut t)
+    assert std.perf.heap_allocs() - a0 == 0
+    assert moved && t.group_dirty(g) && t.values(g).len() == 4
+    assert (t.physical_at(1) - 0.2).abs() < 1.0e-6
+    assert t.commit_next_note() && (t.physical_at(1) - 0.8).abs() < 1.0e-6
+    assert (t.physical_at(2) - 8.0).abs() < 1.0e-6
+    assert t.commit_rebuild() && (t.physical_at(2) - 32.0).abs() < 1.0e-6
+    t.clear_rebuild()
+    assert !t.needs_rebuild()
+    // Non-finite over_ms snaps; negative over_ms uses descriptor smoothing (aligned with aim_idx_over).
+    let live_id = ParamId.of("vox.very_long_live_parameter_key_name")
+    assert t.aim_over(live_id, Norm.of(0.25), std.f32.NAN)
+    assert (t.norm_at(0).raw() - 0.25).abs() < 1.0e-6
+    assert t.aim_over(live_id, Norm.of(0.75), -1.0)
+    assert (t.norm_at(0).raw() - 0.25).abs() < 1.0e-6 && (t.goal_at(0).raw() - 0.75).abs() < 1.0e-6
+
+    let m1 = ModuleMeta { class_key: "sounds.synth.cello", name: "Cello" }
+    let m2 = ModuleMeta { class_key: "sounds.synth.viola", name: "Viola" }
+    assert m1.class_id() == m1.class_id() && m1.class_id() != m2.class_id()
+}

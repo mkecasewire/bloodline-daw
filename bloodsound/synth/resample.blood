@@ -1,0 +1,594 @@
+/// Rate-converting `Playable` adapter `Resampled<P>` using a precomputed 256-phase, 32-tap
+/// 4-term Blackman-Harris windowed-sinc polyphase filter with linear phase interpolation
+/// and exact zero-latency passthrough when host and inner sample rates match.
+namespace bloodsound
+
+priv const RS_HALF: u64 = 16
+priv const RS_TAPS: u64 = 32
+priv const RS_PHASES: u64 = 256
+priv const RS_ROWS: u64 = 257
+priv const RS_RING: u64 = 256
+priv const RS_RING_MASK: u64 = 255
+priv const RS_STEP: u64 = 8
+priv const RS_Q_MASK: u64 = 63
+
+@inline
+priv fn rs_blackman_harris(u: f64) -> f64 {
+    let w = std.f64.TAU * u
+    0.35875 - 0.48829 * std.f64.cos(w) + 0.14128 * std.f64.cos(2.0 * w) - 0.01168 * std.f64.cos(3.0 * w)
+}
+
+/// Builds a `(RS_PHASES + 1) * RS_TAPS` DC-normalized polyphase windowed-sinc table.
+priv fn rs_build_table(mut table: Vec<f32>, ratio: f64) {
+    let total = RS_ROWS * RS_TAPS
+    if table.len() != total {
+        table = Vec.filled(total, 0.0)
+    }
+    let cutoff = if ratio > 1.0 { 0.43 / ratio } else { 0.45 }
+    let two_fc = 2.0 * cutoff
+    let pi = std.f64.TAU * 0.5
+    let half = RS_HALF.to_f64()
+    let inv_span = 1.0 / (2.0 * half)
+    let center = (RS_HALF - 1).to_f64()
+    let row: [f64; 32] = [0.0; 32]
+    for p in 0..RS_ROWS {
+        let frac = p.to_f64() / RS_PHASES.to_f64()
+        let sum: f64 = 0.0
+        for j in 0..RS_TAPS {
+            let d = j.to_f64() - center - frac
+            let x = two_fc * d
+            let sinc = if x.abs() < 1.0e-12 { 1.0 } else { std.f64.sin(pi * x) / (pi * x) }
+            let u = clamp_f64((d + half) * inv_span, 0.0, 1.0)
+            let c = two_fc * sinc * rs_blackman_harris(u)
+            row[j] = c
+            sum += c
+        }
+        let inv_sum = if sum.abs() > 1.0e-15 { 1.0 / sum } else { 1.0 }
+        let base = p * RS_TAPS
+        for j in 0..RS_TAPS {
+            table[base + j] = (row[j] * inv_sum).to_f32()
+        }
+    }
+}
+
+/// Concrete non-`Copy` resampling state (ring buffers, polyphase table, and inner scratch block).
+priv struct RsState {
+    inner_rate: SampleRate
+    host_rate: SampleRate
+    ratio: f64 = 1.0
+    passthrough: bool = true
+    step: u64 = RS_STEP
+    produced: u64 = 0
+    host_pos: u64 = 0
+    ring_l: [f32; 256] = [0.0; 256]
+    ring_r: [f32; 256] = [0.0; 256]
+    inner_out: StereoBlock = StereoBlock {}
+    table: Vec<f32> = []
+}
+
+priv fn rs_clear_state(mut st: RsState) {
+    for i in 0..RS_RING {
+        st.ring_l[i] = 0.0
+        st.ring_r[i] = 0.0
+    }
+    st.inner_out.clear()
+    st.produced = 0
+    st.host_pos = 0
+}
+
+@inline
+priv fn rs_round_u64(x: f64) -> u64 {
+    if !(x > 0.0) || !std.f64.is_finite(x) { return 0 }
+    let r = x + 0.5
+    if r >= 1.8e19 { std.u64.MAX } else { r.to_u64() }
+}
+
+/// Rate-converting `Playable` wrapper letting a fixed-rate `Playable` (such as `LegacyKeyed`
+/// or `LegacyFoley`) run at any host `SampleRate` with sub-block bit-identity.
+pub struct Resampled<P> {
+    priv inner: P
+    priv st: RsState
+}
+
+/// Wraps `inner`, driving it at `inner_rate` and converting to the host `StreamSpec.rate`.
+pub fn Resampled.new<P>(move inner: P, inner_rate: SampleRate) -> Resampled<P> {
+    Resampled {
+        inner: move inner
+        st: RsState { inner_rate, host_rate: inner_rate }
+    }
+}
+
+/// Family buffers a full quantum before accepting the next gesture. Pull the
+/// same number of model frames on faster hosts so a note still changes the
+/// model on the same boundary, including which noise samples feed its attack.
+pub fn Resampled.buffered<P>(move inner: P, inner_rate: SampleRate) -> Resampled<P> {
+    Resampled {
+        inner: move inner
+        st: RsState { inner_rate, host_rate: inner_rate, step: QUANTUM }
+    }
+}
+
+/// Wraps a studio-rate `Playable` using `SampleRate.studio()` as its inner rate.
+pub fn Resampled.from_studio<P>(move inner: P) -> Resampled<P> {
+    Resampled.new(move inner, SampleRate.studio())
+}
+
+/// Returns the fixed sample rate at which the wrapped `Playable` runs.
+@inline
+pub fn Resampled.inner_rate<P>(r: Resampled<P>) -> SampleRate {
+    r.st.inner_rate
+}
+
+/// Returns `true` when the prepared host rate equals `inner_rate` (zero-latency passthrough).
+@inline
+pub fn Resampled.is_passthrough<P>(r: Resampled<P>) -> bool {
+    r.st.passthrough
+}
+
+/// Consumes the adapter and returns the wrapped `Playable`.
+pub fn Resampled.into_inner<P>(move r: Resampled<P>) -> P {
+    r.inner
+}
+
+// Everything but the wrapped player, whose spec it returns. Bloodline prepares some players in steps of their own.
+fn Resampled.prepare_rate<P>(mut r: Resampled<P>, spec: StreamSpec) -> StreamSpec {
+    r.st.host_rate = spec.rate
+    r.st.passthrough = spec.rate.hz_u32() == r.st.inner_rate.hz_u32()
+    rs_clear_state(mut r.st)
+    if r.st.passthrough {
+        r.st.ratio = 1.0
+        return spec
+    }
+    r.st.ratio = r.st.inner_rate.hz() / spec.rate.hz()
+    rs_build_table(mut r.st.table, r.st.ratio)
+    StreamSpec {
+        rate: r.st.inner_rate
+        taps: spec.taps
+        seed: spec.seed
+        trace_s: spec.trace_s
+    }
+}
+
+impl<P: Playable> Playable for Resampled<P> {
+    fn prepare(mut r: Resampled<P>, spec: StreamSpec) { let inner = r.prepare_rate(spec); r.inner.prepare(inner) }
+
+    fn reset(mut r: Resampled<P>, seed: u64) {
+        rs_clear_state(mut r.st)
+        r.inner.reset(seed)
+    }
+
+    fn send(mut r: Resampled<P>, g: Gesture, frame: u64) {
+        if r.st.passthrough {
+            r.inner.send(g, frame)
+        } else {
+            r.inner.send(g, r.st.produced)
+        }
+    }
+
+    @budget(max_heap_allocs: 0)
+    fn run(mut r: Resampled<P>, ctx: ProcessContext, mut out: StereoBlock) {
+        if r.st.passthrough {
+            r.inner.run(ctx, mut out)
+            return
+        }
+        let hi = if ctx.hi > QUANTUM { QUANTUM } else { ctx.hi }
+        if ctx.lo >= hi { return }
+        let ratio = r.st.ratio
+        let span_m1 = RS_TAPS - 1
+        let phases_f = RS_PHASES.to_f64()
+        for dst in ctx.lo..hi {
+            let src_pos = r.st.host_pos.to_f64() * ratio
+            let base_f = std.f64.floor(src_pos)
+            let base_u = base_f.to_u64()
+            let frac = src_pos - base_f
+            // Pull inner in fixed quantum-aligned steps driven solely by `host_pos`.
+            while r.st.produced <= base_u {
+                let prod = r.st.produced
+                let ilo = prod & RS_Q_MASK
+                let ihi = ilo + r.st.step
+                let ictx = ProcessContext { frame: prod - ilo, lo: ilo, hi: ihi, bpm: ctx.bpm }
+                r.inner.run(ictx, mut r.st.inner_out)
+                for k in 0..r.st.step {
+                    let slot = (prod + k) & RS_RING_MASK
+                    r.st.ring_l[slot] = r.st.inner_out.l[ilo + k]
+                    r.st.ring_r[slot] = r.st.inner_out.r[ilo + k]
+                }
+                r.st.produced = prod + r.st.step
+            }
+            let pf = frac * phases_f
+            let p_raw = pf.to_u64()
+            let p0 = if p_raw >= RS_PHASES { RS_PHASES - 1 } else { p_raw }
+            let alpha = (pf - p0.to_f64()).to_f32()
+            let r0 = p0 * RS_TAPS
+            let r1 = r0 + RS_TAPS
+            let acc_l: f32 = 0.0
+            let acc_r: f32 = 0.0
+            if base_u >= span_m1 {
+                let start = base_u - span_m1
+                for j in 0..RS_TAPS {
+                    let w0 = r.st.table[r0 + j]
+                    let w = w0 + alpha * (r.st.table[r1 + j] - w0)
+                    let slot = (start + j) & RS_RING_MASK
+                    acc_l += w * r.st.ring_l[slot]
+                    acc_r += w * r.st.ring_r[slot]
+                }
+            } else {
+                let first = span_m1 - base_u
+                for j in first..RS_TAPS {
+                    let w0 = r.st.table[r0 + j]
+                    let w = w0 + alpha * (r.st.table[r1 + j] - w0)
+                    let slot = (j - first) & RS_RING_MASK
+                    acc_l += w * r.st.ring_l[slot]
+                    acc_r += w * r.st.ring_r[slot]
+                }
+            }
+            out.l[dst] = acc_l
+            out.r[dst] = acc_r
+            r.st.host_pos += 1
+        }
+    }
+
+    fn supports(r: Resampled<P>, _rate: SampleRate) -> bool {
+        r.inner.supports(r.st.inner_rate)
+    }
+
+    fn latency(r: Resampled<P>) -> u32 {
+        if r.st.passthrough {
+            r.inner.latency()
+        } else {
+            let v = (RS_HALF.to_f64() + r.inner.latency().to_f64()) / r.st.ratio + 0.5
+            if v >= 4294967295.0 { 0xFFFF_FFFFu32 } else { v.to_u32() }
+        }
+    }
+
+    fn tail_s(r: Resampled<P>) -> f32 {
+        r.inner.tail_s()
+    }
+
+    fn prepare_duration(mut r: Resampled<P>, total_frames: u64) {
+        if r.st.passthrough {
+            r.inner.prepare_duration(total_frames)
+        } else {
+            let inner_frames = rs_round_u64(total_frames.to_f64() * r.st.ratio + 64.0)
+            r.inner.prepare_duration(inner_frames)
+        }
+    }
+
+    fn drain_hits(mut r: Resampled<P>, mut out: Vec<HitStamp>) {
+        if r.st.passthrough {
+            r.inner.drain_hits(mut out)
+            return
+        }
+        let start = out.len()
+        r.inner.drain_hits(mut out)
+        let inv = 1.0 / r.st.ratio
+        for i in start..out.len() {
+            let h = out[i]
+            h.asked = rs_round_u64(h.asked.to_f64() * inv)
+            h.contact = rs_round_u64(h.contact.to_f64() * inv)
+            out[i] = h
+        }
+    }
+
+    fn collect_stages(r: Resampled<P>, mut out: Vec<StageReport>) {
+        r.inner.collect_stages(mut out)
+    }
+}
+
+/// Pure-sine studio-rate mock `Playable` for anti-aliasing and passband tests.
+@derive(Copy)
+priv struct RsSine {
+    hz: f64
+    rate: SampleRate = SampleRate.studio()
+    phase: f64 = 0.0
+    hit_frame: u64 = 0
+    has_hit: bool = false
+}
+
+impl Playable for RsSine {
+    fn prepare(mut p: RsSine, spec: StreamSpec) {
+        p.rate = spec.rate
+        p.phase = 0.0
+    }
+
+    fn reset(mut p: RsSine, _seed: u64) {
+        p.phase = 0.0
+        p.has_hit = false
+    }
+
+    fn send(mut p: RsSine, _g: Gesture, frame: u64) {
+        p.hit_frame = frame
+        p.has_hit = true
+    }
+
+    fn run(mut p: RsSine, ctx: ProcessContext, mut out: StereoBlock) {
+        let step = p.hz / p.rate.hz()
+        for i in ctx.lo..ctx.hi {
+            let s = std.f64.sin(std.f64.TAU * p.phase).to_f32()
+            out.l[i] = s
+            out.r[i] = -s
+            p.phase += step
+            if p.phase >= 1.0 { p.phase -= 1.0 }
+        }
+    }
+
+    fn supports(_p: RsSine, rate: SampleRate) -> bool {
+        rate.is_studio()
+    }
+
+    fn drain_hits(mut p: RsSine, mut out: Vec<HitStamp>) {
+        if p.has_hit {
+            out.push(HitStamp { asked: p.hit_frame, contact: p.hit_frame + 16, key: 69u8, vel: 1.0 })
+            p.has_hit = false
+        }
+    }
+}
+
+/// Hann-windowed DFT squared magnitude at `freq_hz` over interleaved stereo left channel.
+priv fn rs_dft_mag2(samples: [f32], start: u64, count: u64, sr: f64, freq_hz: f64) -> f64 {
+    let om = std.f64.TAU * freq_hz / sr
+    let dc = std.f64.cos(om)
+    let ds = std.f64.sin(om)
+    let c: f64 = 1.0
+    let s: f64 = 0.0
+    let wom = std.f64.TAU / count.to_f64()
+    let wdc = std.f64.cos(wom)
+    let wds = std.f64.sin(wom)
+    let wc: f64 = 1.0
+    let ws: f64 = 0.0
+    let re: f64 = 0.0
+    let im: f64 = 0.0
+    for i in 0..count {
+        let win = 0.5 * (1.0 - wc)
+        let x = samples[(start + i) * 2].to_f64() * win
+        re += x * c
+        im -= x * s
+        let nc = c * dc - s * ds
+        let ns = s * dc + c * ds
+        c = nc
+        s = ns
+        let nwc = wc * wdc - ws * wds
+        let nws = ws * wdc + wc * wds
+        wc = nwc
+        ws = nws
+    }
+    re * re + im * im
+}
+
+/// Estimates fundamental frequency near `440 Hz` via coarse scan + golden-section refinement.
+priv fn rs_find_peak_hz(samples: [f32], start: u64, count: u64, sr: f64) -> f64 {
+    let best_f: f64 = 440.0
+    let best_m: f64 = -1.0
+    for k in 0..=20 {
+        let f = 430.0 + k.to_f64()
+        let m = rs_dft_mag2(samples, start, count, sr, f)
+        if m > best_m {
+            best_m = m
+            best_f = f
+        }
+    }
+    let inv_phi: f64 = 0.6180339887498949
+    let a = best_f - 2.0
+    let b = best_f + 2.0
+    let x1 = b - inv_phi * (b - a)
+    let x2 = a + inv_phi * (b - a)
+    let f1 = rs_dft_mag2(samples, start, count, sr, x1)
+    let f2 = rs_dft_mag2(samples, start, count, sr, x2)
+    for _ in 0..22 {
+        if f1 < f2 {
+            a = x1
+            x1 = x2
+            f1 = f2
+            x2 = a + inv_phi * (b - a)
+            f2 = rs_dft_mag2(samples, start, count, sr, x2)
+        } else {
+            b = x2
+            x2 = x1
+            f2 = f1
+            x1 = b - inv_phi * (b - a)
+            f1 = rs_dft_mag2(samples, start, count, sr, x1)
+        }
+    }
+    0.5 * (a + b)
+}
+
+priv fn rs_rms_left(samples: [f32], start: u64, count: u64) -> f64 {
+    let sum: f64 = 0.0
+    for i in 0..count {
+        let x = samples[(start + i) * 2].to_f64()
+        sum += x * x
+    }
+    std.f64.sqrt(sum / count.to_f64())
+}
+
+priv fn rs_render_blocks(rate: SampleRate, events: [Event], total: u64, block: u64) -> (Vec<f32>, Vec<f32>) {
+    let res = try Stream.open(
+        Resampled.from_studio(LegacyKeyed.new(SineBaseline.new())),
+        StreamSpec { rate, seed: 13 },
+    )
+    let .Ok(s0) = res else { return ([], []) }
+    let s = move s0
+    let out_l: Vec<f32> = Vec.filled(total, 0.0)
+    let out_r: Vec<f32> = Vec.filled(total, 0.0)
+    let cur: u64 = 0
+    let pos: u64 = 0
+    while pos < total {
+        let rem = total - pos
+        let take = if rem > block { block } else { rem }
+        let lv = out_l.items.slice_mut(pos, pos + take)
+        let rv = out_r.items.slice_mut(pos, pos + take)
+        s.process_from(events, mut cur, mut lv, mut rv)
+        pos += take
+    }
+    (out_l, out_r)
+}
+
+test "synth.resample: studio-rate passthrough is bit-identical with zero latency" {
+    let st = SampleRate.studio()
+    let tl = Timeline.new()
+    tl.note(0.002, 0.03, 69u8, 0.8)
+    tl.note(0.015, 0.02, 76u8, 0.6)
+
+    let r_raw = try Stream.open(LegacyKeyed.new(SineBaseline.new()), StreamSpec { rate: st, seed: 7 })
+    let .Ok(raw0) = r_raw else { assert false; return }
+    let raw = move raw0
+
+    let r_wrap = try Stream.open(
+        Resampled.from_studio(LegacyKeyed.new(SineBaseline.new())),
+        StreamSpec { rate: st, seed: 7 },
+    )
+    let .Ok(wrap0) = r_wrap else { assert false; return }
+    let wrap = move wrap0
+
+    assert wrap.play.is_passthrough()
+    assert wrap.play.inner_rate().is_studio()
+    assert wrap.latency() == 0u32
+
+    let t_raw = raw.bounce(tl, 0.05)
+    let t_wrap = wrap.bounce(tl, 0.05)
+    assert t_raw.audio.samples.len() == t_wrap.audio.samples.len()
+    for i in 0..t_raw.audio.samples.len() {
+        assert std.f32.to_bits(t_raw.audio.samples[i]) == std.f32.to_bits(t_wrap.audio.samples[i])
+    }
+    let _inner = wrap.into_inner().into_inner()
+}
+
+test "synth.resample: A4 pitch stays within 0.5 cent from 24 to 192 kHz" {
+    let st = SampleRate.studio()
+    let cd = SampleRate.cd()
+    let rates: [SampleRate; 6] = [
+        SampleRate.from_hz(24000u32) ?? st,
+        cd,
+        st,
+        cd.scaled(2u32) ?? st,
+        st.scaled(2u32) ?? st,
+        st.scaled(4u32) ?? st,
+    ]
+    let tl = Timeline.new()
+    tl.note(0.0, 0.25, 69u8, 0.85)
+    let ln2 = std.f64.ln(2.0)
+    for rate in rates {
+        let opened = try Stream.open(
+            Resampled.from_studio(LegacyKeyed.new(SineBaseline.new())),
+            StreamSpec { rate, seed: 3 },
+        )
+        let .Ok(s0) = opened else { assert false; return }
+        let s = move s0
+        assert s.play.is_passthrough() == rate.is_studio()
+        let take = s.bounce(tl, 0.24)
+        let start = rate.frames(0.02)
+        let count = rate.frames(0.20)
+        let hz = rs_find_peak_hz(take.audio.samples.view_of(), start, count, rate.hz())
+        let cents = 1200.0 * std.f64.ln(hz / 440.0) / ln2
+        assert cents.abs() < 0.5
+    }
+}
+
+test "synth.resample: anti-aliasing (> 40 dB at 18 kHz -> 24 kHz), 1 kHz flatness, and hit scaling" {
+    let st = SampleRate.studio()
+    let r24 = SampleRate.from_hz(24000u32) ?? st
+    let ref_rms = std.f64.sqrt(0.5)
+    let ln10 = std.f64.ln(10.0)
+
+    // 18 kHz sine at studio rate downsampled to 24 kHz must attenuate > 40 dB.
+    let o_hi = try Stream.open(Resampled.from_studio(RsSine { hz: 18000.0 }), StreamSpec { rate: r24 })
+    let .Ok(s_hi0) = o_hi else { assert false; return }
+    let s_hi = move s_hi0
+    let t_hi = s_hi.bounce(Timeline.new(), 0.08)
+    let start = r24.frames(0.01)
+    let count = r24.frames(0.06)
+    let rms_hi = rs_rms_left(t_hi.audio.samples.view_of(), start, count)
+    let db_hi = 20.0 * std.f64.ln((rms_hi + 1.0e-15) / ref_rms) / ln10
+    assert db_hi < -40.0
+
+    // 1 kHz sine passes within 0.2 dB and rescales HitStamp frames cleanly.
+    let o_lo = try Stream.open(Resampled.from_studio(RsSine { hz: 1000.0 }), StreamSpec { rate: r24 })
+    let .Ok(s_lo0) = o_lo else { assert false; return }
+    let s_lo = move s_lo0
+    let tl = Timeline.new()
+    tl.push_at(0.0, .NoteOn { note: NoteRef { key: 69u8 }, vel: Norm.one() })
+    let t_lo = s_lo.bounce(tl, 0.08)
+    let rms_lo = rs_rms_left(t_lo.audio.samples.view_of(), start, count)
+    let db_lo = 20.0 * std.f64.ln(rms_lo / ref_rms) / ln10
+    assert db_lo.abs() < 0.2
+    assert t_lo.hits.len() == 1
+    assert t_lo.hits[0].asked == 0 && t_lo.hits[0].contact == 8
+    assert t_lo.latency == 8u32
+}
+
+test "synth.resample: bit-identical sub-block splits at 44.1 and 96 kHz with mid-block events" {
+    let st = SampleRate.studio()
+    let rates: [SampleRate; 2] = [SampleRate.cd(), st.scaled(2u32) ?? st]
+    let blocks: [u64; 5] = [1, 17, 64, 333, 512]
+    let total: u64 = 1200
+    let nr = NoteRef { key: 69u8 }
+    let events: [Event; 2] = [
+        Event { frame: 73, what: .NoteOn { note: nr, vel: Norm.of(0.85) } },
+        Event { frame: 611, what: .NoteOff { note: nr, vel: Norm.of(0.5) } },
+    ]
+    for rate in rates {
+        let (ref_l, ref_r) = rs_render_blocks(rate, events, total, 64)
+        assert ref_l.len() == total
+        let pk: f32 = 0.0
+        for i in 0..total {
+            if ref_l[i].abs() > pk { pk = ref_l[i].abs() }
+        }
+        assert pk > 0.01
+        for b in blocks {
+            let (gl, gr) = rs_render_blocks(rate, events, total, b)
+            assert gl.len() == total && gr.len() == total
+            for i in 0..total {
+                assert std.f32.to_bits(gl[i]) == std.f32.to_bits(ref_l[i])
+                assert std.f32.to_bits(gr[i]) == std.f32.to_bits(ref_r[i])
+            }
+        }
+    }
+}
+
+test "synth.resample: LegacyFoley renders cleanly and warm Stream.process is zero-alloc at 44.1/96 kHz" {
+    let st = SampleRate.studio()
+    let rates: [SampleRate; 2] = [SampleRate.cd(), st.scaled(2u32) ?? st]
+    for rate in rates {
+        let cues: Vec<SfxCue> = [SfxCue { vel: 0.8, dur_s: 0.05 }]
+        let of = try Stream.open(
+            Resampled.from_studio(LegacyFoley.new(NaiveFoleyBaseline.new(), move cues)),
+            StreamSpec { rate, seed: 2 },
+        )
+        let .Ok(sf0) = of else { assert false; return }
+        let sf = move sf0
+        let ftl = Timeline.new()
+        ftl.cue(0.001, 0u32, 0.9)
+        let take = sf.bounce(ftl, 0.05)
+        let pk: f32 = 0.0
+        for i in 0..take.audio.samples.len() {
+            let v = take.audio.samples[i]
+            assert std.f32.is_finite(v)
+            if v.abs() > pk { pk = v.abs() }
+        }
+        assert pk > 0.001
+
+        // Warm Stream.process zero heap allocs and zero buffer copies.
+        let ok = try Stream.open(
+            Resampled.from_studio(LegacyKeyed.new(SineBaseline.new())),
+            StreamSpec { rate, seed: 9 },
+        )
+        let .Ok(sk0) = ok else { assert false; return }
+        let sk = move sk0
+        let l_buf: Vec<f32> = Vec.filled(256, 0.0)
+        let r_buf: Vec<f32> = Vec.filled(256, 0.0)
+        let on_ev: [Event; 1] = [Event { frame: 0, what: .NoteOn { note: NoteRef { key: 69u8 }, vel: Norm.of(0.8) } }]
+        let no_ev: [Event; 0] = []
+        let lv0 = l_buf.items.slice_mut(0, 256)
+        let rv0 = r_buf.items.slice_mut(0, 256)
+        sk.process(on_ev, mut lv0, mut rv0)
+        let a0 = std.perf.heap_allocs()
+        let c0 = std.perf.buffer_copies()
+        for _ in 0..4 {
+            let lv = l_buf.items.slice_mut(0, 256)
+            let rv = r_buf.items.slice_mut(0, 256)
+            sk.process(no_ev, mut lv, mut rv)
+        }
+        assert std.perf.heap_allocs() - a0 == 0
+        assert std.perf.buffer_copies() - c0 == 0
+    }
+}

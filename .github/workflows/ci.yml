@@ -51,7 +51,7 @@ jobs:
   build:
     if: github.event.repository.private == false || contains(github.event.pull_request.labels.*.name, 'round')
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 40
     outputs:
       compare: ${{ steps.scope.outputs.compare }}
       browser: ${{ steps.scope.outputs.browser }}
@@ -121,6 +121,9 @@ jobs:
           key: blood-pkgs-0.0.28-linux-x86_64-${{ hashFiles('package.lock') }}
 
       - name: Build and test WebAssembly
+        # Compiling app/ with one job per processor needs more than the 16 GB of the machine.
+        env: &two-jobs
+          BLOOD_JOBS: 2
         run: |
           blood pkg fetch
           node tools/build.mjs
@@ -166,6 +169,7 @@ jobs:
       - name: Build main
         if: steps.scope.outputs.compare == 'true' && steps.main-dist.outputs.cache-hit != 'true'
         working-directory: baseline
+        env: *two-jobs
         run: |
           blood pkg fetch
           node tools/build.mjs
@@ -196,7 +200,7 @@ jobs:
           - { part: rest, pick: "-vxE app|engine|session|synth" }
     name: package-tests (${{ matrix.part }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - *check-cpu
       - *checkout
@@ -228,6 +232,7 @@ jobs:
           packages=$(tr ' ' '\n' <<< "$chosen" | grep $PICK || true)
           if [[ -n "$packages" && -n "$FILES" ]]; then
             packages=$(ls app/*_tests.blood | split -n l/$FILES)
+            export BLOOD_JOBS=2
           fi
           if [[ -n "$packages" ]]; then
             blood test $packages

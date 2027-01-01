@@ -1,0 +1,555 @@
+/// One sounding key of a measured piano: up to 256 decaying complex modes in SIMD quads. Strings and
+/// knock share the bank; each lane carries its own onset ramp and its own damper loss.
+namespace bloodsound
+
+priv const PV_QUADS: u64 = 80
+priv const PV_LANES: u64 = 256
+priv const PV_FRESH: f32 = 1.0e6 // level of a strike not yet measured: never worth stealing
+priv const PV_SIDE: f32 = 0.56   // most of a partial's energy the side signal may hold
+priv const PV_SPENT: f32 = 1.0e-30 // far below hearing, far above where arithmetic turns slow
+
+/// Touch- and setup-dependent color applied to the measured modes when a key is struck, shared by
+/// `PianoCore` (`PvVoice`) and `JazzGrandCore` (`PnVoice`). Everything neutral reproduces the
+/// measured instrument.
+priv struct PvColor {
+    priv gain_db: f32 = 0.0
+    priv timbre_vel: f32 = 0.0     // extra velocity for the spectrum only (hammer hardness)
+    priv tilt_db: f32 = 0.0        // dB per octave above 700 Hz
+    priv air_db: f32 = 0.0         // high shelf (lid)
+    priv body_db: f32 = 0.0        // low shelf (body)
+    priv knock_db: f32 = 0.0
+    priv noise_db: f32 = 0.0       // JazzGrand 16-band STN residual trim
+    priv longit_db: f32 = 0.0      // JazzGrand bass longitudinal/phantom trim
+    priv duplex_db: f32 = 0.0      // JazzGrand treble duplex shimmer trim
+    priv felt: f32 = 0.0           // 0 open strings, 1 full muting strip
+    priv decay_mul: f32 = 1.0
+    priv ramp_mul: f32 = 1.0
+    priv detune: f32 = 1.0
+    priv width: f32 = 1.0
+    priv width_low: f32 = 1.0      // extra side scale well below 250 Hz
+    priv damper: f32 = 1.0         // damper speed
+    priv jitter_db: f32 = 0.35
+    priv una_corda: f32 = 0.0
+    priv stiff: f32 = 1.0          // inharmonicity multiplier
+    priv symp: f32 = 0.5           // clamped sympathetic knob (JazzGrand duplex scaling)
+}
+
+priv struct PvVoice {
+    priv x: [simd<f32, 4>; 80]
+    priv y: [simd<f32, 4>; 80]
+    priv c: [simd<f32, 4>; 80]
+    priv s: [simd<f32, 4>; 80]
+    priv free_c: [simd<f32, 4>; 80]
+    priv free_s: [simd<f32, 4>; 80]
+    priv lx: [simd<f32, 4>; 80]
+    priv ly: [simd<f32, 4>; 80]
+    priv rx: [simd<f32, 4>; 80]
+    priv ry: [simd<f32, 4>; 80]
+    priv rise: [simd<f32, 4>; 80]    // onset ramp speed, 1/frames
+    priv damp: [[f32; 4]; 80]        // damper loss at full contact, dB/s
+    priv drain: f32 = 1.0            // how much of the damper still works
+    priv wave: WgString              // traveling-wave strings, for the piano that has them
+    priv quads: u64 = 0
+    priv age: u64 = 0                // frames since the strike
+    priv ramp_end: u64 = 0
+    priv speed: BsSpeed = BsSpeed {}
+    priv midi: u8 = 0
+    priv active: bool = false
+    priv held: bool = false
+    priv contact: f32 = 0.0
+    priv settle: f32 = 0.0           // frames until the pressed damper has done its quick work
+    priv fade: f32 = 1.0             // running choke gain, folded into the state when it settles
+    priv fade_to: f32 = 1.0
+    priv fade_step: f32 = 0.0
+    priv level: f32 = 0.0            // last sleep-check peak, for stealing
+    priv order: u64 = 0
+}
+
+priv fn pv_new(strung: bool) -> PvVoice {
+    let z = std.simd.f32x4.splat(0.0)
+    PvVoice {
+        x: [z; 80], y: [z; 80], c: [z; 80], s: [z; 80], free_c: [z; 80], free_s: [z; 80]
+        lx: [z; 80], ly: [z; 80], rx: [z; 80], ry: [z; 80], rise: [z; 80], damp: [[0.0; 4]; 80]
+        wave: wg_string_new(strung)
+    }
+}
+
+priv fn pv_clear(mut v: PvVoice) {
+    v.quads = 0
+    v.active = false
+    v.held = false
+    v.age = 0
+    v.ramp_end = 0
+    v.drain = 1.0
+    v.contact = 0.0
+    v.settle = 0.0
+    v.fade = 1.0
+    v.fade_to = 1.0
+    v.fade_step = 0.0
+    v.level = 0.0
+    v.wave.on = false
+    v.wave.count = 0
+}
+
+@inline
+priv fn pv_db(db: f32) -> f32 { fast_exp(db * 0.11512925) }
+
+// Lets go of spent state. Nothing is added in its place, so nothing hums on in a resonator, and nothing
+// lingers as a subnormal.
+@inline
+priv fn pv_flush(x: f32) -> f32 { if x.abs() > PV_SPENT { x } else { 0.0 } }
+
+@inline
+priv fn pv_flush4(x: simd<f32, 4>) -> simd<f32, 4> {
+    let zero = std.simd.f32x4.splat(0.0)
+    std.simd.f32x4.select(std.simd.f32x4.max(x, zero - x) > std.simd.f32x4.splat(PV_SPENT), x, zero)
+}
+
+// Felt between hammer and string: a soft low-pass whose corner falls with the string's length.
+priv fn pv_felt_db(hz: f32, felt: f32) -> f32 {
+    if felt < 0.001 { return 0.0 }
+    let r = hz / lerp_f32(1500.0, 520.0, felt)
+    -felt * (7.5 * fast_log2_pos(1.0 + r * r))
+}
+
+// Shared tilt + high/low shelf + felt + una-corda voicing curve. The felt strip mutes strings
+// fully; hammers, keys and case behind it are only half covered.
+@inline
+priv fn pv_color_shelf_db(
+    q: PvColor, hz: f32, string: bool,
+    hi_hz: f32, lo_hz: f32, tilt_cap: f32, uc_base: f32, uc_slope: f32, uc_cap: f32,
+) -> f32 {
+    let oct = fast_log2_pos(std.num.max(hz, 30.0) / 700.0)
+    let up = std.num.max(oct, 0.0)
+    let hi = hz * hz / (hz * hz + hi_hz * hi_hz)
+    let lo = 1.0 / (1.0 + (hz / lo_hz) * (hz / lo_hz))
+    let felt = pv_felt_db(hz, if string { q.felt } else { 0.45 * q.felt })
+    let uc = q.una_corda * (uc_base + uc_slope * clamp_f32(up, 0.0, uc_cap))
+    q.tilt_db * clamp_f32(up, 0.0, tilt_cap) + q.air_db * hi + q.body_db * lo + felt - uc
+}
+
+@inline
+priv fn pv_color_db(q: PvColor, hz: f32, string: bool) -> f32 {
+    pv_color_shelf_db(q, hz, string, 2200.0, 260.0, 4.0, 1.6, 1.5, 3.0)
+}
+
+@inline
+priv fn pv_width_at(q: PvColor, hz: f32) -> f32 {
+    let low = 1.0 / (1.0 + (hz / 250.0) * (hz / 250.0))
+    q.width * (1.0 + (q.width_low - 1.0) * low)
+}
+
+@inline
+priv fn pv_is_board_thump(raw_hz: f32, f1: f32) -> bool { raw_hz < 0.62 * f1 && raw_hz < 600.0 }
+
+@inline
+priv fn pv_ramp_class(hz: f32) -> u64 { if hz < 600.0 { 0 } else if hz < 2400.0 { 1 } else { 2 } }
+
+/// Ear-weighted ~0.5 s stereo energy of one mode, used by both engines' regulation passes.
+@inline
+priv fn pv_ear_energy(l_re: f32, l_im: f32, r_re: f32, r_im: f32, w: f32, share: f32, hz: f32, decay: f32) -> f32 {
+    let mr = 0.5 * (l_re + r_re); let mi = 0.5 * (l_im + r_im)
+    let sr = 0.5 * (l_re - r_re) * w; let si = 0.5 * (l_im - r_im) * w
+    let ear = hz * hz / (hz * hz + 1600.0) * (1.0 + hz * hz / (hz * hz + 2250000.0))
+    (mr * mr + mi * mi + sr * sr + si * si) * share * ear * (1.0 - fast_exp(-0.1 * decay)) / (decay + 0.1)
+}
+
+/// Scales the side signal by `wide` and caps its share of total partial energy at `cap` so widely
+/// spaced microphones never collapse to `L = -R` in mono.
+@inline
+priv fn pv_ms_cap(l_re: f32, l_im: f32, r_re: f32, r_im: f32, wide: f32, cap: f32, min_side: f32) -> (f32, f32, f32, f32) {
+    let mr = 0.5 * (l_re + r_re); let mi = 0.5 * (l_im + r_im)
+    let dr = 0.5 * (l_re - r_re) * wide; let di = 0.5 * (l_im - r_im) * wide
+    let mid = mr * mr + mi * mi; let side = dr * dr + di * di
+    if side > cap * (mid + side) && side > min_side {
+        let up = std.f32.sqrt((1.0 - cap) * (mid + side) / (mid + 1.0e-20))
+        let dn = std.f32.sqrt(cap * (mid + side) / side)
+        mr = mr * up; mi = mi * up; dr = dr * dn; di = di * dn
+    }
+    (mr + dr, mi + di, mr - dr, mi - di)
+}
+
+// Time for the damper to silence a mode at full contact. Long bass strings resist, overtones give
+// up sooner, and every partial meets the felt at a different place along its own wave.
+priv fn pv_damper_loss(midi: f32, hz: f32, spin: f32) -> f32 {
+    let over = std.num.max(0.0, fast_log2_pos(hz / 180.0))
+    60.0 / pv_damper_t60(midi) * (1.0 + 0.16 * over) * (0.72 + 0.56 * spin)
+}
+
+// Energy-domain blend of one partial toward the neighboring measured key: level change at the three
+// touch knots (dB) and decay change (octaves). Averaging dB would leave borrowed keys too dark.
+@inline
+priv fn pv_partial_lean(a0: PqPartial, a1: PqPartial, mix: f32, lo_db: f32, hi_db: f32) -> ([f32; 3], f32) {
+    if !(a0.db > -190.0 && a1.db > -190.0) { return ([0.0; 3], 0.0) }
+    let mid = a1.db - a0.db
+    let by: [f32; 3] = [mid + a1.soft - a0.soft, mid, mid + a1.hard - a0.hard]
+    for z in 0..3 { by[z] = 3.01029996 * fast_log2_pos(1.0 - mix + mix * fast_exp(0.2302585 * clamp_f32(by[z], lo_db, hi_db))) }
+    (by, mix * clamp_f32(a1.log_decay - a0.log_decay, -2.0, 2.0))
+}
+
+@inline
+priv fn pv_lean(b: PianoBook, own: u64, other: u64, mix: f32) -> ([f32; 3], f32) {
+    pv_partial_lean(b.partials[own], b.partials[other], mix, -30.0, 24.0)
+}
+
+/// Loudness of a piano key at the three touch knots as voiced by `q`, dB: ear-weighted energy of the
+/// first half second, stereo image included. Drives the regulation pass.
+priv fn pv_loudness(b: PianoBook, midi: u8, q: PvColor) -> [f32; 3] {
+    let i88 = midi.to_u64() - 21
+    let ki = b.near[i88].to_u64()
+    let key = b.keys[ki]
+    let mix = b.blend[i88]
+    let shift = fast_exp2((midi.to_f32() - key.midi) / 12.0)
+    let speed = fast_exp2((midi.to_f32() - key.midi) * 0.55 / 12.0) * q.decay_mul
+    let f1 = 440.0 * fast_exp2((midi.to_f32() - 69.0) / 12.0)
+    let sum: [f32; 3] = [1.0e-20; 3]
+    for i in key.first.to_u64()..(key.first + key.count).to_u64() {
+        let m = b.modes[i]
+        let string = m.n > 0.5
+        let hz = if string { f1 * m.n } else if pv_is_board_thump(m.pitch, f1) { m.pitch } else { m.pitch * shift }
+        let w = pv_width_at(q, hz)
+        let lift: [f32; 3] = [0.0; 3]
+        let decay = m.decay
+        if string {
+            decay = decay * speed
+            if mix > 0.0 && m.n < PQ_PARTIALS.to_f32() {
+                let (by, quicker) = pv_lean(b, ki * PQ_PARTIALS + m.n.to_u64(), b.across[i88].to_u64() * PQ_PARTIALS + m.n.to_u64(), mix)
+                lift = by
+                decay = decay * fast_exp2(quicker)
+            }
+        }
+        let e = pv_ear_energy(m.l_re, m.l_im, m.r_re, m.r_im, w, m.share, hz, decay)
+        let db = pv_color_db(q, hz, string) + (if string { 0.0 } else { q.knock_db })
+        sum[0] = sum[0] + e * fast_exp(0.2302585 * (db + lift[0] + m.soft))
+        sum[1] = sum[1] + e * fast_exp(0.2302585 * (db + lift[1]))
+        sum[2] = sum[2] + e * fast_exp(0.2302585 * (db + lift[2] + m.hard))
+    }
+    for z in 0..3 { sum[z] = 3.01029996 * fast_log2_pos(sum[z]) }
+    sum
+}
+
+// Level of the strongest mode of a key at a touch, dB before the voice gain.
+priv fn pv_loudest(b: PianoBook, key: PqKey, vt: f32) -> f32 {
+    let top: f32 = -200.0
+    for i in key.first.to_u64()..(key.first + key.count).to_u64() {
+        let m = b.modes[i]
+        if m.n < 0.5 { continue }
+        let p = pq_mode_power(m.l_re, m.l_im, m.r_re, m.r_im)
+        top = std.num.max(top, 3.01029996 * fast_log2_pos(p + 1.0e-14) + pq_touch(b.knots, m.soft, m.hard, vt))
+    }
+    top
+}
+
+// One quad's worth of lanes being filled.
+@derive(Copy)
+priv struct PvLane4 {
+    priv x: [f32; 4] = [0.0; 4]
+    priv y: [f32; 4] = [0.0; 4]
+    priv c: [f32; 4] = [0.0; 4]
+    priv s: [f32; 4] = [0.0; 4]
+}
+
+@derive(Copy)
+priv struct PvGain4 {
+    priv lx: [f32; 4] = [0.0; 4]
+    priv ly: [f32; 4] = [0.0; 4]
+    priv rx: [f32; 4] = [0.0; 4]
+    priv ry: [f32; 4] = [0.0; 4]
+}
+
+@inline
+priv fn pv_unit(mut state: u64) -> f32 { (splitmix64_next(mut state) >> 40).to_f32() * 5.9604645e-8 }
+
+priv fn pv_store(mut v: PvVoice, a: PvLane4, g: PvGain4, rise: [f32; 4], damp: [f32; 4]) {
+    let q = v.quads
+    v.x[q] = std.simd.f32x4.from_array(a.x)
+    v.y[q] = std.simd.f32x4.from_array(a.y)
+    v.c[q] = std.simd.f32x4.from_array(a.c)
+    v.s[q] = std.simd.f32x4.from_array(a.s)
+    v.free_c[q] = v.c[q]
+    v.free_s[q] = v.s[q]
+    v.lx[q] = std.simd.f32x4.from_array(g.lx)
+    v.ly[q] = std.simd.f32x4.splat(0.0) - std.simd.f32x4.from_array(g.ly)
+    v.rx[q] = std.simd.f32x4.from_array(g.rx)
+    v.ry[q] = std.simd.f32x4.splat(0.0) - std.simd.f32x4.from_array(g.ry)
+    v.rise[q] = std.simd.f32x4.from_array(rise)
+    v.damp[q] = damp
+    v.quads = q + 1
+}
+
+/// Loads one strike. No allocation; at most `PV_LANES` modes, longest-lived first. `trim_db` is the
+/// key's regulation correction at this touch, `ratio` the concert pitch over A4 = 440 Hz. With
+/// `strings` (one entry per piano key) the partials start a traveling wave instead of sustained modes,
+/// except on a key that could not be strung.
+priv fn pv_strike(mut v: PvVoice, b: PianoBook, strings: Vec<WgKey>, midi: u8, vel: f32, q: PvColor, trim_db: f32, ratio: f64, seed: u64) {
+    pv_clear(mut v)
+    let i88 = midi.to_u64() - 21
+    let ki = b.near[i88].to_u64()
+    let key = b.keys[ki]
+    let own = ki * PQ_PARTIALS
+    let other = b.across[i88].to_u64() * PQ_PARTIALS
+    let mix = b.blend[i88]
+    let mf = midi.to_f32()
+    let f1 = b.key_hz(midi) * ratio
+    let kb = b.key_b(midi) * q.stiff.to_f64()
+    let f0 = f1 / std.f64.sqrt(1.0 + kb)
+    // Hardness moves the spectrum along the touch axis; loudness keeps following the real touch.
+    let vt = clamp_f32(vel + q.timbre_vel * (0.35 + 0.65 * vel), 0.02, 1.1)
+    let level = q.gain_db + trim_db + (if q.timbre_vel == 0.0 { 0.0 } else { pq_key_level(b, key, vel) - pq_key_level(b, key, vt) })
+    let shift = std.f64.pow(2.0, (mf - key.midi).to_f64() / 12.0)
+    let speed = std.f64.pow(shift, 0.55).to_f32() * q.decay_mul
+    let state = seed ^ 0x5EED_9A1D_71C3_0F27u64
+    let a = PvLane4 {}
+    let g = PvGain4 {}
+    let rise: [f32; 4] = [1.0; 4]
+    let damp: [f32; 4] = [0.0; 4]
+    let lane: u64 = 0
+    // Nothing quieter than -96 dBFS, or 78 dB under the note, is worth a lane.
+    let floor = std.num.max(-96.0, pv_loudest(b, key, vt) + level - 78.0)
+    let strung = strings.len() > 0 && strings[i88].count > 0
+    let tones: [[WgTone; 4]; 64] = [[WgTone {}; 4]; 64]
+    let heard: [u8; 64] = [0; 64]
+    let ramps: [f32; 3] = [0.0; 3]
+    for c in 0..3 {
+        let mid = key.ramps[c * 3 + 1]
+        let r = mid + pq_touch(b.knots, key.ramps[c * 3] - mid, key.ramps[c * 3 + 2] - mid, vt)
+        ramps[c] = std.num.max(12.0, std.f64.pow(2.0, r.to_f64()).to_f32() * q.ramp_mul * (1.0 + 1.5 * q.felt))
+    }
+    for i in 0..std.num.min(key.count.to_u64(), PV_LANES) {
+        let m = b.modes[key.first.to_u64() + i]
+        let string = m.n > 0.5
+        let hz: f64 = if string {
+            inharmonic_hz(f0, m.n.to_u64(), kb) * std.f64.pow(2.0, (m.pitch * q.detune).to_f64() / 1200.0)
+        } else if pv_is_board_thump(m.pitch, f1.to_f32()) {
+            m.pitch.to_f64() // board thump: the wood does not transpose
+        } else {
+            m.pitch.to_f64() * shift * ratio
+        }
+        let hf = hz.to_f32()
+        let r0 = pv_unit(mut state)
+        let r1 = pv_unit(mut state)
+        let r2 = pv_unit(mut state)
+        if hf > 20500.0 { continue }
+        let lift: f32 = 0.0
+        let quicker: f32 = 1.0
+        let n = m.n.to_u64()
+        if mix > 0.0 && string && n < PQ_PARTIALS {
+            let (by, sooner) = pv_lean(b, own + n, other + n, mix)
+            lift = by[1] + pq_touch(b.knots, by[0] - by[1], by[2] - by[1], vt)
+            quicker = fast_exp2(sooner)
+        }
+        let db = level + lift + pq_touch(b.knots, m.soft, m.hard, vt) + pv_color_db(q, hf, string) + (r0 * 2.0 - 1.0) * q.jitter_db
+            + (if string { 0.0 } else { q.knock_db })
+        if db + 4.3429448 * 0.69314718 * fast_log2_pos(pq_mode_power(m.l_re, m.l_im, m.r_re, m.r_im) + 1.0e-14) < floor { continue }
+        let amp = pv_db(clamp_f32(db, -120.0, 90.0))
+        let ph = ((r1 * 2.0 - 1.0) * q.jitter_db * 0.10).to_f64()
+        let (lx, ly, rx, ry) = pv_ms_cap(m.l_re, m.l_im, m.r_re, m.r_im, pv_width_at(q, hf), PV_SIDE, 0.0)
+        let decay = m.decay * (if string { speed * quicker } else { 1.0 })
+        if string && strung {
+            if n < 64 && heard[n] < 4 {
+                let re = std.f64.cos(ph) * amp.to_f64()
+                let im = std.f64.sin(ph) * amp.to_f64()
+                tones[n][heard[n].to_u64()] = WgTone {
+                    rate: decay.to_f64() * 0.11512925464970229, cents: (m.pitch * q.detune).to_f64()
+                    l_re: re * lx.to_f64() - im * ly.to_f64(), l_im: re * ly.to_f64() + im * lx.to_f64()
+                    r_re: re * rx.to_f64() - im * ry.to_f64(), r_im: re * ry.to_f64() + im * rx.to_f64()
+                }
+                heard[n] += 1
+            }
+            continue
+        }
+        let rad = std.f64.exp(-decay.to_f64() * 0.11512925464970229 / SR_F64)
+        let w = std.f64.TAU * hz / SR_F64
+        a.x[lane] = std.f64.cos(ph).to_f32() * amp
+        a.y[lane] = std.f64.sin(ph).to_f32() * amp
+        a.c[lane] = (rad * std.f64.cos(w)).to_f32()
+        a.s[lane] = (rad * std.f64.sin(w)).to_f32()
+        g.lx[lane] = lx; g.ly[lane] = ly; g.rx[lane] = rx; g.ry[lane] = ry
+        let ramp = if string { ramps[pv_ramp_class(hf)] } else { 6.0 + 40.0 * q.felt }
+        rise[lane] = 1.0 / ramp
+        v.ramp_end = std.num.max(v.ramp_end, ramp.to_u64() + 1)
+        damp[lane] = if midi >= PG_UNDAMPED_FROM { 0.0 } else { pv_damper_loss(mf, hf, r2) * q.damper }
+        lane += 1
+        if lane == 4 {
+            pv_store(mut v, a, g, rise, damp)
+            lane = 0
+        }
+    }
+    if lane > 0 {
+        for k in lane..4 { a.x[k] = 0.0; a.y[k] = 0.0; a.c[k] = 0.0; a.s[k] = 0.0; g.lx[k] = 0.0; g.ly[k] = 0.0; g.rx[k] = 0.0; g.ry[k] = 0.0; rise[k] = 1.0; damp[k] = 0.0 }
+        pv_store(mut v, a, g, rise, damp)
+    }
+    if strung { wg_launch(mut v, strings[i88], tones, heard, ramps) }
+    v.speed = BsSpeed {}
+    v.midi = midi
+    v.active = v.quads > 0 || v.wave.on
+    v.held = true
+    v.contact = 0.0
+    v.settle = 0.0
+    v.level = PV_FRESH
+}
+
+// Time for the damper to silence a key at full contact, s.
+@inline
+priv fn pv_damper_t60(midi: f32) -> f32 {
+    let u = clamp_f32((midi - 21.0) / 67.0, 0.0, 1.0)
+    0.105 + 0.62 * (1.0 - u) * (1.0 - u) * (1.0 - u) + 0.10 * (1.0 - u)
+}
+
+/// Frames until a firmly pressed damper (`contact > 0.5`) finishes its fast initial drop.
+@inline
+priv fn pv_damper_settle_frames(midi: u8, contact: f32) -> f32 {
+    (16.0 + 0.24 * (midi.to_f32() - 21.0)) / 60.0 * pv_damper_t60(midi.to_f32()) * SR_F32 / (contact * contact)
+}
+
+@inline
+priv fn pv_damper_press(drain: f32, contact: f32) -> f32 {
+    drain * contact * contact * (0.35 + 0.65 * contact)
+}
+
+@inline
+priv fn pv_press_quad(damp: [f32; 4], press: f32) -> simd<f32, 4> {
+    let k: [f32; 4] = [1.0; 4]
+    for j in 0..4 { k[j] = fast_exp(-damp[j] * press * 0.11512925 / SR_F32) }
+    std.simd.f32x4.from_array(k)
+}
+
+@inline
+priv fn pv_step_fade(mut fade: f32, fade_to: f32, fade_step: f32, frames: u64, mut gain: [f32; 64]) {
+    let f = fade
+    for i in 0..frames {
+        f += fade_step
+        if (fade_step < 0.0 && f <= fade_to) || (fade_step >= 0.0 && f >= fade_to) { f = fade_to }
+        gain[i] = f
+    }
+    fade = f
+}
+
+@inline
+priv fn pv_quad_energy(
+    x: simd<f32, 4>, y: simd<f32, 4>,
+    lx: simd<f32, 4>, ly: simd<f32, 4>, rx: simd<f32, 4>, ry: simd<f32, 4>,
+) -> f32 {
+    let g = lx * lx + ly * ly + rx * rx + ry * ry
+    std.simd.f32x4.reduce_max((x * x + y * y) * g)
+}
+
+/// Presses the damper with `contact` 0..1. Light contact (half pedal) drains highs long before lows.
+priv fn pv_damp(mut v: PvVoice, contact: f32) {
+    if (contact - v.contact).abs() < 0.004 && !(contact == 0.0 && v.contact != 0.0) { return }
+    v.contact = contact
+    v.drain = 1.0
+    // Quick work ends some 25 dB down in the bass and 35 dB down in the treble.
+    v.settle = if contact > 0.5 { pv_damper_settle_frames(v.midi, contact) } else { 0.0 }
+    pv_press(mut v)
+}
+
+/// Counts down a pressed damper. No felt stops a string outright: partials with a node near it, the
+/// other strings and the case ring on for about a second, far below the note.
+priv fn pv_settle(mut v: PvVoice, frames: u64) {
+    if v.settle <= 0.0 { return }
+    v.settle -= frames.to_f32()
+    if v.settle > 0.0 { return }
+    v.drain = pv_damper_t60(v.midi.to_f32()) / 2.2
+    pv_press(mut v)
+}
+
+priv fn pv_press(mut v: PvVoice) {
+    let press = pv_damper_press(v.drain, v.contact)
+    for q in 0..v.quads {
+        let m = pv_press_quad(v.damp[q], press)
+        v.c[q] = v.free_c[q] * m
+        v.s[q] = v.free_s[q] * m
+    }
+    if v.wave.on { wg_press(mut v, press) }
+}
+
+/// Glides the voice's level to `gain` over `frames` (a second hammer blow half-stops the string).
+priv fn pv_choke(mut v: PvVoice, gain: f32, frames: f32) {
+    v.fade_to = gain
+    v.fade_step = (gain - v.fade) / std.num.max(frames, 1.0)
+}
+
+/// Runs quads `from..to` of the bank into quad accumulators; lanes are never mixed here.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn pv_bank(
+    mut v: PvVoice, from: u64, to: u64, frames: u64, shaped: bool, gain: [f32; 64],
+    mut al: [simd<f32, 4>; 64], mut ar: [simd<f32, 4>; 64],
+) {
+    let one = std.simd.f32x4.splat(1.0)
+    let three = std.simd.f32x4.splat(3.0)
+    let t0 = v.age.to_f32()
+    for q in from..to {
+        let x = v.x[q]; let y = v.y[q]
+        let c = v.c[q]; let s = v.s[q]
+        let ns = std.simd.f32x4.splat(0.0) - s
+        let lx = v.lx[q]; let ly = v.ly[q]; let rx = v.rx[q]; let ry = v.ry[q]
+        if shaped {
+            let rise = v.rise[q]
+            for i in 0..frames {
+                let p = std.simd.f32x4.min(one, rise * std.simd.f32x4.splat(t0 + i.to_f32()))
+                let e = p * p * (three - p - p) * std.simd.f32x4.splat(gain[i])
+                let l = bs_madd(x, lx, y * ly)
+                let r = bs_madd(x, rx, y * ry)
+                al[i] = bs_madd(l, e, al[i])
+                ar[i] = bs_madd(r, e, ar[i])
+                let nx = bs_madd(x, c, y * ns)
+                y = bs_madd(x, s, y * c)
+                x = nx
+            }
+        } else {
+            for i in 0..frames {
+                al[i] = bs_madd(x, lx, bs_madd(y, ly, al[i]))
+                ar[i] = bs_madd(x, rx, bs_madd(y, ry, ar[i]))
+                let nx = bs_madd(x, c, y * ns)
+                y = bs_madd(x, s, y * c)
+                x = nx
+            }
+        }
+        v.x[q] = pv_flush4(x)
+        v.y[q] = pv_flush4(y)
+    }
+}
+
+/// Adds the voice to shared quad accumulators; one horizontal sum serves all voices.
+@budget(max_heap_allocs: 0)
+priv fn pv_render(mut v: PvVoice, frames: u64, mut al: [simd<f32, 4>; 64], mut ar: [simd<f32, 4>; 64]) {
+    let fading = v.fade != v.fade_to
+    let gain: [f32; 64] = [1.0; 64]
+    if fading { pv_step_fade(mut v.fade, v.fade_to, v.fade_step, frames, mut gain) }
+    let knocks = v.quads
+    let shaped = v.age < v.ramp_end || fading
+    pv_bank(mut v, 0, knocks, frames, shaped, gain, mut al, mut ar)
+    if v.wave.on { wg_render(mut v, frames, gain, mut al, mut ar) }
+    if v.fade == v.fade_to && v.fade != 1.0 {
+        // Fold the finished fade into the state so the fast path stays gain-free.
+        let g = std.simd.f32x4.splat(v.fade)
+        for q in 0..v.quads { v.x[q] = v.x[q] * g; v.y[q] = v.y[q] * g }
+        v.wave.out = v.wave.out * v.fade
+        if v.fade < 1.0e-4 { v.quads = 0; v.wave.on = false; v.active = false }
+        v.fade = 1.0
+        v.fade_to = 1.0
+    }
+    v.age += frames
+}
+
+/// Measures the voice and lets the dead tail of its bank go (call every few blocks).
+priv fn pv_rest(mut v: PvVoice) {
+    let peak: f32 = 0.0
+    let last: u64 = 0
+    // -100 dBFS, or 70 dB under the note's own strongest mode.
+    let quiet = if v.level >= PV_FRESH { 1.0e-10 } else { std.num.max(1.0e-10, 1.0e-7 * v.level) }
+    for q in 0..v.quads {
+        let e = pv_quad_energy(v.x[q], v.y[q], v.lx[q], v.ly[q], v.rx[q], v.ry[q])
+        if e > quiet || v.age < v.ramp_end { last = q + 1 }
+        peak = std.num.max(peak, e)
+    }
+    if v.wave.on {
+        peak = std.num.max(peak, v.wave.power)
+        if v.wave.power < quiet && v.age > v.wave.join { v.wave.on = false }
+    }
+    v.quads = last
+    v.level = peak
+    if last == 0 && !v.wave.on { v.active = false }
+}
