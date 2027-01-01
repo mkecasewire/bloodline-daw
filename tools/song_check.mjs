@@ -584,6 +584,14 @@ async function sameSet() {
 let step
 try {
   await page.allowDownloads(page.profile)
+  // These gestures draw notes in the lanes behind the floating instrument.
+  const panels = "localStorage.setItem('bloodline-settings', JSON.stringify({ ...JSON.parse(localStorage.getItem('bloodline-settings')), autoWindows: false }))"
+  if (slow) await page.send('Page.addScriptToEvaluateOnNewDocument', { source: panels })
+  else {
+    await box('Project menu')
+    await page.run(panels)
+    await page.reload()
+  }
   const steps = {
     first: [writeParts, melody, recordTake, arrange, mix, play, saveAndOpen, exportMix, reload, backUp, keepLateWork, openOldSong, openCompressed],
     second: [secondSong, drumSteps, follow, writePan, captureCells, freeze, sameSound],

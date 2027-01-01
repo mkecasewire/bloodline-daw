@@ -7,7 +7,17 @@ on every kind. This page follows the same order: [synths](words.md#synthesiser) 
 
 ## An instrument in its own window
 
-Choose **Window** in the instrument panel or double-click the instrument button in the track head.
+Click the instrument button in the track head or choose a new instrument. If the instrument has its own drawing
+and there is room above the panel, its window opens in the song. The space bar still plays the song and the
+computer keys still play notes. Escape closes the window. Opening a song or changing tracks leaves a closed window closed.
+
+For just the panel, turn off **Open instrument windows by themselves** in **Preferences › Appearance**.
+This choice applies to all your songs here. It also applies to running VST3 and CLAP plugins, which open their
+own windows when you open the instrument or choose the effect.
+
+You can always choose **Window** in the instrument panel or double-click the instrument button in the track head,
+even for an instrument with plain knobs. For a plugin, choose **Open its window**.
+
 Drag the title to move the window and a corner to resize it. Bloodline remembers the size for each instrument.
 Choose another instrument track to follow it, or press **Pin** to stay with this one. Use the arrows to try the
 previous or next sound, or click the sound name for the list. Play the keys at the bottom and slide between

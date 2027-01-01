@@ -2,6 +2,7 @@
 (() => {
   // The page opens the companion in a hidden frame, which is not the app.
   if (window !== top) return
+  localStorage.setItem('bloodline-settings', JSON.stringify({ ...JSON.parse(localStorage.getItem('bloodline-settings')), autoWindows: false }))
   const robot = (window.robot = { app: null, handle: 0 })
   const instantiate = WebAssembly.instantiate
   WebAssembly.instantiate = async (...args) => {

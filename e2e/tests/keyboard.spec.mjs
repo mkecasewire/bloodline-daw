@@ -1,5 +1,6 @@
 // The whole app without a pointer: no test here moves or presses a mouse.
 import { expect, test } from '@playwright/test'
+import { panelsOnly } from './page.mjs'
 import { readFile } from 'node:fs/promises'
 
 test.setTimeout(60_000)
@@ -16,6 +17,7 @@ test.beforeEach(async ({ page }) => {
       for (const region of regions) if (region?.textContent) said.push(region.textContent)
     }).observe(document, { subtree: true, childList: true, characterData: true })
   })
+  await page.addInitScript(panelsOnly)
   await page.goto('/')
   await expect(page.getByRole('button', { name: 'Play (Space)' })).toBeAttached()
 })

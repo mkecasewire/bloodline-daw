@@ -1,0 +1,87 @@
+namespace app;
+
+priv fn face_requests(m: Model) -> Vec<f64> { [arg for (effect, arg) in m.effects if effect == FACE_HOST] }
+
+test "automatic windows open only drawn fronts on a track head click" {
+    let r = Rig.new()
+    let a = id_of(r, "A")
+    let synth = r.m.song.set_instrument(a, catalog.SYNTH) ?? 0
+    r.redraw()
+    r.click_on(0, "Instrument of A")
+    assert r.m.dock is .Some(d) && d.device == synth && face_requests(r.m) == [-synth.to_f64()]
+    // Pick a plain instrument from the current list. More kinds get drawings over time.
+    for kind in offered_instruments() {
+        if !has_face(kind) || has_drawn_face(kind) { continue }
+        let b = id_of(r, "B")
+        let id = r.m.song.set_instrument(b, kind) ?? 0
+        r.m.effects.clear()
+        r.redraw()
+        r.click_on(0, "Instrument of B")
+        assert id != 0 && edited(r) == id && face_requests(r.m).is_empty()
+        r.click_on(0, "Window")
+        assert face_requests(r.m) == [id.to_f64()]
+        break
+    }
+}
+
+test "automatic windows can be switched off without losing double click or Window" {
+    let r = Rig.new()
+    let a = id_of(r, "A")
+    let id = r.m.song.set_instrument(a, catalog.SYNTH) ?? 0
+    r.m.menu = .Preferences { page: .Appearance }
+    r.redraw()
+    r.click_on(0, "Open instrument windows by themselves")
+    assert !r.m.prefs.auto_windows
+    r.m.menu = .None
+    r.redraw()
+    r.click_on(0, "Instrument of A")
+    assert edited(r) == id && face_requests(r.m).is_empty()
+    r.click_on(0, "Instrument of A")
+    assert face_requests(r.m) == [id.to_f64()]
+    r.click_on(0, "Window")
+    assert face_requests(r.m) == [id.to_f64(), id.to_f64()]
+}
+
+test "automatic windows stay closed when a panel follows a track, on undo and loading a song" {
+    let r = instrument_rig(catalog.SYNTH)
+    let id = edited(r)
+    assert face_requests(r.m).contains(-id.to_f64())
+    let b = id_of(r, "B")
+    let _ = r.m.song.set_instrument(b, catalog.FM)
+    r.m.effects.clear()
+    choose_track(mut r.m, b)
+    r.m.follow_dock(b)
+    r.redraw()
+    r.key(CTRL, 122.0)
+    r.redraw()
+    assert face_requests(r.m).is_empty()
+    let h = open_surface(1280.0, 720.0, false)
+    assert app_auto_windows(h, 2) && app_load(h, std.bytes.of_str(r.m.saved()))
+    assert app_face_space(h) > 40.0 * 4294967296.0
+    assert app_face_open(h, id, 760.0, 440.0, false) && app_face_close(h)
+    let header = [0u32; 32]
+    let _ = step_surface(h, 1, 0, 0, 0, 0, mut header)
+    let effect = app_effect(h)
+    while effect != 0 {
+        assert effect != FACE_HOST && effect != PLUGIN_WINDOW
+        effect = app_effect(h)
+    }
+    assert !app_auto_windows(h, 0) && !app_auto_windows(h, 2) && close_surface(h)
+}
+
+test "automatic windows for plugin panels need a connected companion and a live instance" {
+    let r = effects_rig()
+    let a = id_of(r, "A")
+    let fx = r.m.song.add_plugin(a, "AB12", "Test effect", "", 0) ?? 0
+    let synth = r.m.song.set_plugin_instrument(a, "AB13", "Test instrument", "") ?? 0
+    r.m.open_effect(fx)
+    assert r.m.set_companion(4, 2, "")
+    r.m.open_effect(fx)
+    assert !r.m.effects.any({ e => e.0 == PLUGIN_WINDOW })
+    r.m.vst.status.insert(fx, 2)
+    r.m.vst.status.insert(synth, 1)
+    r.m.open_effect(fx)
+    r.redraw()
+    r.click_on(0, "Instrument of A")
+    assert [arg for (effect, arg) in r.m.effects if effect == PLUGIN_WINDOW] == [fx.to_f64(), synth.to_f64()]
+}

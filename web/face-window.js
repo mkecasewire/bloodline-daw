@@ -55,9 +55,21 @@ export function drag(node, event, move, end) {
 }
 
 /** Opens a face or brings the existing one to the front. */
-export function openFace(ui, device, { reduced = false, onAppError, update, press } = {}) {
-  if (window.faceLink) return window.faceLink.show(device)
+export function openFace(ui, device, { reduced = false, onAppError, update, press, automatic = false } = {}) {
+  if (window.faceLink) {
+    if (automatic && window.faceLink.pinned) return
+    return window.faceLink.show(device, !automatic)
+  }
   const { exports: x, handle } = ui
+  // Leave the transport, track heads and the panel accessible on the first opening.
+  const space = automatic && x.app_face_space(handle)
+  const top = Math.floor(space / 2 ** 32)
+  const wide = (space >>> 16) - 8, tall = (space & 65535) - 8
+  if (automatic) {
+    const size = x.app_face_size(handle, device)
+    const width = size >>> 16, height = size & 65535
+    if (!width || wide < 360 || tall < 100 + Math.ceil(360 * height / width)) return
+  }
   const opener = document.activeElement
   const frame = document.createElement('iframe')
   frame.id = 'face'
@@ -148,6 +160,7 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
     close(reason) {
       if (window.faceLink !== link) return
       window.faceLink = undefined
+      window.removeEventListener?.('keydown', escape, { capture: true })
       clearInterval(watch)
       const page = child
       if (reason) pressed = false // The app has stopped. Do not call its exports for a note-off.
@@ -160,6 +173,14 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
     },
   }
 
+  // The floating frame may never receive keyboard focus. Leave typing and modal dialogs alone.
+  function escape(event) {
+    if (popped || event.key !== 'Escape' || event.isComposing || event.defaultPrevented ||
+        event.target?.matches?.('input, textarea, [contenteditable=true]') || document.querySelector?.('dialog[open]')) return
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    if (!event.repeat) link.close()
+  }
   function refresh() {
     const data = pull(x, Uint8Array, (ptr, n) => link.app.app_face_info(handle, ptr, n), 256)
     if (!data.length) return link.close()
@@ -185,9 +206,16 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
     for (const [name, value] of Object.entries(bounds)) frame.style[name] = value + 'px'
   }
   function fit() {
-    const scale = Math.max(0.1, Math.min(place?.scale || 1, limit()))
+    const first = automatic && place?.scale == null
+    const scale = first
+      ? Math.min(1, wide / link.size.width, (tall - chrome()) / link.size.height)
+      : Math.max(0.1, Math.min(place?.scale || 1, limit()))
     const width = Math.round(link.size.width * scale), height = Math.round(link.size.height * scale) + chrome()
-    put({ left: place?.left ?? (innerWidth - width) / 2, top: place?.top ?? 60, width, height })
+    put({
+      left: place?.left ?? ((first ? wide + 8 : innerWidth) - width) / 2,
+      top: place?.top ?? (first ? top + 4 : 60),
+      width, height,
+    })
   }
   function keep() {
     if (!place || !info) return
@@ -234,7 +262,8 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
     mount()
     if (focus) popped?.focus()
   }
-  show(device)
+  window.addEventListener?.('keydown', escape, { capture: true })
+  show(device, !automatic)
 }
 
 export function close() { window.faceLink?.close() }
