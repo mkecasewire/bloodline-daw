@@ -21,6 +21,7 @@ const markup = `
   #backup::backdrop { background: #16161630 }
   #backup h2 { margin: 0; font-size: 16px }
   #backup p { margin: 10px 0 }
+  #backup a { display: inline-block; padding: 4px 0; color: var(--link-ink) }
   #backup small { color: var(--dim-text-ink); font-size: 12px }
   #backup [data-buttons] { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px }
   #backup :is(button, select) { border: 1px solid var(--button-edge); border-radius: 0; padding: 5px 10px; color: inherit;
@@ -157,7 +158,7 @@ export function openBackup({ moveTo, fromBrowser, songs, last, remind, onRemind,
     if (moveTo) {
       add(body, 'p', 'The backup includes earlier versions and available plugin sound. Your songs stay in this browser.')
       add(body, 'p', 'Keep all parts of the backup together. In the installed program choose Other programs › Bring songs from your browser… and open this backup.')
-      add(body, 'a', 'Download the Bloodline app', { href: moveTo, target: '_blank', rel: 'noopener' })
+      add(body, 'a', 'Download the Bloodline app for Windows', { href: moveTo, target: '_blank', rel: 'noopener' })
       const go = button('Back up', async () => {
         const result = await run('Backing up song', (progress, signal) => save(true, progress, signal))
         first(result.text ?? result)

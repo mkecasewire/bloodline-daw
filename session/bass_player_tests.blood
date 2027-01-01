@@ -45,3 +45,39 @@ test "a bass freeze keeps kick timing without mixing in the kit" {
     assert s.freeze([(2, id)]) && s.outdated() == 0
     assert s.set_track_mute(1, true) && s.outdated() == 1
 }
+
+// The beats where the first track has a strong note.
+priv fn strong_bass(s: Session) -> Vec<f64> {
+    let rows = note_rows(s.lists, s.project(), Take {}, s.project().heard_ends())[0].clone()
+    let top: f64 = 0.0
+    for r in rows { top = std.f64.max(top, r[3]) }
+    [r[5] for r in rows if r[3] > top - 0.01]
+}
+
+test "a bass counts the bars of the song in the plan, by hand, in a cell and in a frozen track" {
+    let s = fixture()
+    assert s.set_instrument(1, catalog.SYNTH).is_some()
+    let bass = s.add_effect(1, catalog.NOTE_BASSPLAYER, 0) ?? 0
+    assert s.set_device_param(bass, catalog.BASS_BUSY, 1.0)
+    assert s.add_note_clip(1, "", 0.0, 12.0, tune([(0.0, 12.0, 60)])).is_some()
+    let row = s.add_row("A") ?? 0
+    assert s.set_cell_notes(row, 1, "Bass", 6.0, tune([(0.0, 6.0, 60)])).is_some()
+    assert strong_bass(s) == [0.0, 4.0, 8.0] && !s.note_effect_words(1).contains(notefx.SONG_BARS.to_f64())
+    let mark = key_mark(s.project(), 1)
+    let posted = s.material
+    assert s.set_signature(0, 3) && s.material != posted && key_mark(s.project(), 1) != mark
+    assert strong_bass(s) == [0.0, 3.0, 6.0, 9.0]
+    assert s.set_signature(2, 4) && strong_bass(s) == [0.0, 3.0, 6.0, 10.0]
+    let words = s.note_effect_words(1)
+    assert words[words.len() - 6..].to_vec() == [notefx.SONG_BARS.to_f64(), 2.0, 0.0, 3.0, 6.0, 4.0]
+    let cell = cell_rows(s.lists, s.project(), Take {})[0]
+    assert [r[0] for r in cell if r[3] > cell[1][3] + 0.01] == [0.0, 3.0]
+}
+
+test "a track knows whether a kick plays in a part of the song" {
+    let s = fixture()
+    assert s.set_instrument(1, catalog.DRUMS).is_some()
+    assert s.add_note_clip(1, "", 4.0, 4.0, tune([(1.0, 0.25, 36), (2.0, 0.25, 38)])).is_some()
+    assert s.has_kick(2, 4.0, 8.0) && s.has_kick(2, 5.0, 5.5) && !s.has_kick(2, 0.0, 5.0) && !s.has_kick(2, 5.5, 8.0)
+    assert !s.has_kick(1, 4.0, 8.0) && s.set_track_mute(1, true) && !s.has_kick(2, 4.0, 8.0)
+}

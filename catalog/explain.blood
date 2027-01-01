@@ -259,7 +259,7 @@ pub fn search_words(kind: u32) -> str {
         NOTE_HOLD => "latch sustain pedal drone keep"
         NOTE_ORNAMENTS => "trill grace note turn mordent roll appoggiatura decorate"
         NOTE_SMOOTH => "voice leading voicing inversion chords nearest octave"
-        NOTE_BASSPLAYER => "bassline walking roots fifth octaves kick chords"
+        NOTE_BASSPLAYER => "bassline walking roots fifth octaves follows kick chords"
         SYNTH => "synthesizer synthesiser pad lead bass analog electronic"
         SAMPLER => "sample recording own sound audio file"
         DRUMS => "beat kit kick snare hi-hat 808 percussion"
@@ -1514,7 +1514,7 @@ priv const BASSPLAYER_TEXTS: [str; 8] = [
     "On lets the held chord notes pass through too; off leaves only the bass line.",
     "How busy the bass line is: lower leaves more space, higher plays more beats.",
     "How strictly the line sticks to chord roots and tones instead of passing steps.",
-    "On takes the root from the keys you hold only; off follows the chords of the song where it has some.",
+    "Where the root comes from: the chords of the song, where it has some, or only the keys you hold.",
     "How hard the bass notes play relative to your held chord.",
 ]
 

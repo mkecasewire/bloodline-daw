@@ -1,6 +1,7 @@
 /// The 32 sounds of Dexter, a synth of Synthin, for Six operators. See `SixSound` in `six.blood` for the numbers.
 /// Synthin is by binpas, https://github.com/binpas/synthin at commit 4644f23. Used with the permission of its creator, see synthin/NOTICE.
 /// They have the numbers of Dexter, without its effects, glide and unison.
+/// Only the operators with feedback of Brass memo and Wobble unit are two steps quieter: they made false high tones at 48 kHz.
 ///
 /// Keep their order: the place of a sound is saved with a favourite.
 namespace catalog
@@ -31,7 +32,7 @@ priv const SIX_SYNTHIN: [SixSound; 32] = [
     SixSound { name: "Brass memo", algorithm: 21, feedback: 6, lfo: [34, 45, 6, 0, 1, 4, 3], level: 0.25, pitch: [92, 70, 99, 99, 49, 50, 50, 50], ops: [
         [72, 40, 30, 62, 99, 94, 92, 0, 97, 1, 0, 7, 2, 1, 0, 0], [58, 38, 28, 60, 99, 90, 86, 0, 84, 1, 0, 7, 4, 1, 16, 0]
         [66, 40, 30, 62, 99, 95, 93, 0, 97, 1, 0, 10, 2, 1, 0, 0], [64, 40, 30, 62, 99, 95, 93, 0, 96, 1, 0, 4, 2, 1, 0, 0]
-        [62, 40, 30, 62, 99, 95, 93, 0, 92, 0, 0, 7, 2, 1, 0, 0], [54, 36, 28, 58, 99, 89, 84, 0, 88, 1, 0, 7, 4, 1, 20, 0]
+        [62, 40, 30, 62, 99, 95, 93, 0, 92, 0, 0, 7, 2, 1, 0, 0], [54, 36, 28, 58, 99, 89, 84, 0, 86, 1, 0, 7, 4, 1, 20, 0]
     ] }
     SixSound { name: "Slap logic", algorithm: 15, feedback: 6, lfo: [35, 0, 0, 0, 1, 0, 3], level: 0.57, transpose: 12, ops: [
         [98, 38, 28, 70, 99, 90, 0, 0, 99, 1, 0, 7, 2, 1, 0, 0], [98, 45, 30, 65, 99, 74, 0, 0, 84, 1, 0, 7, 5, 0, 20, 0]
@@ -155,7 +156,7 @@ priv const SIX_SYNTHIN: [SixSound; 32] = [
     ] }
     SixSound { name: "Wobble unit", algorithm: 17, feedback: 6, lfo: [24, 0, 0, 85, 1, 0, 3], level: 0.38, transpose: 12, ops: [
         [94, 50, 40, 70, 99, 97, 95, 0, 99, 1, 0, 7, 1, 0, 0, 0], [94, 50, 40, 70, 99, 95, 92, 0, 76, 1, 0, 7, 2, 0, 0, 2]
-        [94, 50, 40, 70, 99, 95, 92, 0, 80, 2, 0, 7, 2, 0, 0, 2], [94, 50, 40, 70, 99, 94, 90, 0, 74, 3, 0, 7, 2, 0, 0, 3]
+        [94, 50, 40, 70, 99, 95, 92, 0, 78, 2, 0, 7, 2, 0, 0, 2], [94, 50, 40, 70, 99, 94, 90, 0, 74, 3, 0, 7, 2, 0, 0, 3]
         [94, 50, 40, 70, 99, 90, 85, 0, 64, 1, 0, 7, 0, 0, 0, 2], [94, 60, 40, 70, 99, 80, 70, 0, 50, 5, 0, 7, 0, 0, 0, 0]
     ] }
     SixSound { name: "Feedback lead", algorithm: 10, feedback: 7, lfo: [37, 45, 8, 0, 1, 4, 3], level: 0.37, ops: [
