@@ -1,3 +1,5 @@
+import { openMicrophone } from './desktop.js'
+
 // One press owns the microphone, including while the browser is asking permission.
 export function createTalkback({ media, second, recording, input, light, report }) {
   let held = null
@@ -32,7 +34,7 @@ export function createTalkback({ media, second, recording, input, light, report 
     if (problem) return report(problem)
     const press = held = { allow, timer: setTimeout(stop, 5 * 60 * 1000) }
     try {
-      const stream = await media.getUserMedia({ audio: { deviceId: { exact: device.deviceId }, channelCount: 1 } })
+      const stream = await openMicrophone(media, { audio: { deviceId: { exact: device.deviceId }, channelCount: 1 } })
       const [track] = stream.getAudioTracks()
       if (held !== press) return track.stop()
       press.track = track

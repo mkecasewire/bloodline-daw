@@ -1,5 +1,5 @@
 // Connects app.wasm to the browser. See "Host glue" in docs/architecture.md.
-import { acceptFiles, besideProject, desktop, desktopCopies, desktopUpdates, download as appDownload, followMenu, followWindow, inputProblem, pathOf, safeForUpdate, windowProgress, windowSong, wording, desktopGuide, desktopNews } from './desktop.js'
+import { acceptFiles, besideProject, coverOverlays, desktop, desktopCopies, desktopUpdates, download as appDownload, followMenu, followWindow, inputProblem, pathOf, safeForUpdate, windowProgress, windowSong, wording, desktopGuide, desktopNews } from './desktop.js'
 import { appModule } from './app-module.js'
 import { copyChapters, copyDetails } from './chapters.js'
 import { openAlbum } from './album.js'
@@ -1123,6 +1123,7 @@ function disableApp() {
 
 function onAppError(error) {
   faults.error(error)
+  notice.parentElement.hidden = false
   disableApp()
   problems.notice('app', error)
 }
@@ -2239,7 +2240,7 @@ function update(fromWindow = false) {
   spectrum(ui)
   painting(ui)
   for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
-  film.covers(!!ui.exports.app_video_covers(ui.handle))
+  coverOverlays(!!ui.exports.app_page_waits(ui.handle), notice.parentElement, film)
   const now = aimKeys()
   if (now === revision) return
   problems.step('edit')
