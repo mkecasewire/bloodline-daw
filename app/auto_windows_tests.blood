@@ -30,6 +30,9 @@ test "automatic windows can be switched off without losing double click or Windo
     let id = r.m.song.set_instrument(a, catalog.SYNTH) ?? 0
     r.m.menu = .Preferences { page: .Appearance }
     r.redraw()
+    let (left, top, wide, high) = r.control("Open instrument windows by themselves")
+    let (close, line, _, _) = r.control("Close")
+    assert left + wide <= close || top + high <= line
     r.click_on(0, "Open instrument windows by themselves")
     assert !r.m.prefs.auto_windows
     r.m.menu = .None

@@ -74,6 +74,9 @@ export async function hands(address) {
   await writeFile(files['damaged.bloodline'], 'PK\x03\x04 not really')
   await page.allowDownloads(page.profile)
   await page.send('Page.addScriptToEvaluateOnNewDocument', { source: PROBE })
+  // The windows of instruments would lie over the song that the robot works on.
+  await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `if (window === top)
+    localStorage.setItem('bloodline-settings', JSON.stringify({ ...JSON.parse(localStorage.getItem('bloodline-settings')), autoWindows: false }))` })
   // A button for a file opens nothing; files come in by dropping them.
   await page.send('Page.setInterceptFileChooserDialog', { enabled: true })
   let size = SIZE

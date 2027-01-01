@@ -270,7 +270,8 @@ priv fn appearance_page(mut v: ui.View<Msg>, p: Prefs) {
         } }
     } }
     placed(mut v, "auto-windows", TEXT_X, H + NAMES_OF_NOTES_H + 64.0 + extra - 6.0) { mut v =>
-        choice(mut v, "switch", "Open instrument windows by themselves", W - TEXT_X - 16.0, p.auto_windows, FIELD, Msg.AutoWindows)
+        // Close lies on the same line.
+        choice(mut v, "switch", "Open instrument windows by themselves", W - TEXT_X - 108.0, p.auto_windows, FIELD, Msg.AutoWindows)
     }
     placed(mut v, "notes", TEXT_X, 382.0 + extra) { mut v => group(mut v, "box") { mut v =>
         for i in 0..NOTE_WAYS.len() { v.col_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v =>

@@ -2033,7 +2033,11 @@ try {
   const kits = saved && store.writable() ? await makeUnfinished(store.song(), { samples: samplesOf(saved), has: store.has, make: makeRequested, keep: store.putSample }) : []
   const coming = saved && store.writable() ? unfinishedSounds(store.song()) : null
   const reading = saved && store.steps()
-  const opened = await start({ wasmModule: appModule, onFrame, problems, onAppError })
+  const opened = await start({
+    wasmModule: appModule, onFrame, problems, onAppError,
+    // The button for the companion depends on the system, and the whole bar moves with it. The keys of another program are not the same on a Mac.
+    beforeFirst: ({ exports, handle }) => exports.app_system(handle, detectSystem()),
+  })
   const steps = await reading
   if (appFailed) throw Error('The editor stopped during startup.')
   document.getElementById('opening')?.remove()
@@ -2094,8 +2098,6 @@ try {
   if (ruler === 0 || ruler === 1 || ruler === 2) opened.exports.app_ruler_mode(opened.handle, ruler)
   const tours = settings.get('tours')
   if (Number.isInteger(tours) && tours >= 0) opened.exports.app_tours(opened.handle, tours)
-  // The keys of another program are not the same on a Mac.
-  opened.exports.app_system(opened.handle, detectSystem())
   opened.exports.app_move_songs(opened.handle, desktop ? 2 : appDownload ? 1 : 0)
   if (/\bFirefox\//.test(navigator.userAgent)) opened.exports.app_firefox(opened.handle)
   const ears = settings.get('ears')
