@@ -106,6 +106,7 @@ ports before you click **Pair**. For a second desk, check the next pair of ports
 
 - **Eight faders and Main:** faders follow the song and automation, except for any fader you are touching. Touching a
   fader cancels queued motor moves and groups the edit into one undo step when you let go.
+  With **Write** on while the song plays, the fader writes its automation from touch to release.
 - **Pan and send knobs:** press **Track / Pan** (`0x28`) for pan, or **Send** (`0x29`) to cycle through sends.
 - **Mute, solo, record, select, transport and jog wheel** control the active bank of eight tracks. Hidden tracks are
   left out.
