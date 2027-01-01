@@ -83,3 +83,19 @@ node art/strip.mjs ~/bloodshot keys keys-bellows 12 560x210 --whole --set piece=
 node art/strip.mjs ~/bloodshot keys keys-felt 1 1640x26 --whole --set piece=8
 node art/strip.mjs ~/bloodshot keys keys-horn 24 200 --set piece=9
 ```
+
+## Woodwinds
+
+Run `node art/bs-woodwinds.mjs` with Chromium installed. It draws eight original bodies with Canvas shapes and writes
+`web/art/bs-woodwinds-body-8.webp` in catalog order. Each frame is 1440 × 366 pixels. The 960 × 244 drawing coordinates
+match the holes and mouthpieces in `app/face_bs_woodwinds.blood`, which draws the moving parts separately.
+
+## Bowed strings and objects
+
+Run `python3 art/bs-bowed.py` with CairoSVG and Pillow installed. The scene uses original vector shapes.
+The eight frames of `bs-bowed-stage-8` are in instrument order at 1480 × 560. The separate `bs-bowed-stick-1`
+and `bs-bowed-chair-1` let the window move the bow and spread the players without redrawing the bodies.
+
+## Nine drum kits
+
+Run `node art/bs-drums.mjs` with ffmpeg and its librsvg decoder. The four views from the stool and the hit ring are drawn from shapes once. The centres and radii in the scene match `BS_SKINS` in `app/face_bs_drums.blood`.

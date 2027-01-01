@@ -65,6 +65,8 @@ test('Main and an input that hears it are the same to the frame, in one take', a
   await chooser.setFiles({ name: 'Tune.wav', mimeType: 'audio/wav', buffer: tune })
   await expect.poll(() => page.evaluate(() => seen.samples.size)).toBe(1)
   await press(page, 'Record')
+  // The panel of the recording moves the track buttons.
+  await control(page, 'Start recording').waitFor({ state: 'attached' })
   for (let i = 0; i < 2; i++) {
     await press(page, 'Audio track')
     await control(page, `Arm Track ${2 + i} for recording`).click({ force: true, modifiers: ['Control'] })

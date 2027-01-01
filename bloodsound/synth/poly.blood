@@ -33,6 +33,7 @@ priv struct PoSlot {
     note: NoteRef = NoteRef { key: 0u8, channel: 0u8 }
     sost_latched: bool = false
     has_pending_hit: bool = false
+    peak: f32 = 0.0
     age: u64 = 0
     fade_rem: u64 = 0
     fade_inv: f32 = 0.0
@@ -80,6 +81,8 @@ pub struct Poly<V> {
     priv now: u64
     /// When true (v4 horns only), `.Legato` re-tongues a live same-key voice within 25 ms of release.
     priv retongue_same_key: bool
+    /// How long after release a new pitch can continue the previous voice.
+    pub slur_gap_ms: f32 = PO_SLUR_GAP_MS
 }
 
 /// Returns the recommended voice-pool size for `plan` (includes 2 fade spares for `.Keys`).
@@ -296,7 +299,7 @@ priv fn po_pick_victim<V: Voice>(p: Poly<V>) -> Option<u64> {
     for i in 0..nv {
         let sl = p.slots[i]
         if po_is_released(sl.state) {
-            let e = if by_quiet { p.voices[i].energy() } else { 0.0 }
+            let e = if by_quiet { sl.peak } else { 0.0 }
             let better = if !found_rel {
                 true
             } else if by_quiet {
@@ -311,7 +314,7 @@ priv fn po_pick_victim<V: Voice>(p: Poly<V>) -> Option<u64> {
                 best_rel_age = sl.age
             }
         } else if sl.state is .Held {
-            let e = if by_quiet { p.voices[i].energy() } else { 0.0 }
+            let e = if by_quiet { sl.peak } else { 0.0 }
             let better = if !found_held {
                 true
             } else if by_quiet {
@@ -336,27 +339,15 @@ priv fn po_pick_victim<V: Voice>(p: Poly<V>) -> Option<u64> {
     }
 }
 
-priv fn po_pick_spare<V>(p: Poly<V>) -> u64 {
-    let nv = p.slots.len()
-    for i in 0..nv {
-        if p.slots[i].state is .Idle {
-            return i
-        }
+// A burst can fill both spares while older notes are still fading. Only reuse a fading
+// note that started on this very frame and so has not made a sound yet.
+priv fn po_pick_spare<V>(p: Poly<V>, frame: u64) -> Option<u64> {
+    let fresh: Option<u64> = .None
+    for i in 0..p.slots.len() {
+        if p.slots[i].state is .Idle { return .Some(i) }
+        if fresh.is_none() && p.slots[i].state is .Fading && p.slots[i].on_frame == frame { fresh = .Some(i) }
     }
-    let found_fade = false
-    let best_fade: u64 = 0
-    let best_rem: u64 = std.u64.MAX
-    for i in 0..nv {
-        if p.slots[i].state is .Fading {
-            let rem = p.slots[i].fade_rem
-            if !found_fade || rem < best_rem {
-                found_fade = true
-                best_fade = i
-                best_rem = rem
-            }
-        }
-    }
-    if found_fade { best_fade } else { 0 }
+    fresh
 }
 
 priv fn po_start_slot<V: Voice>(
@@ -381,6 +372,7 @@ priv fn po_start_slot<V: Voice>(
     p.slots[idx].state = .Held
     p.slots[idx].note = note
     p.slots[idx].sost_latched = false
+    p.slots[idx].peak = vel.raw()
     p.slots[idx].age = p.seq
     p.slots[idx].on_frame = frame
     p.slots[idx].fade_rem = 0
@@ -392,6 +384,7 @@ priv fn po_start_slot<V: Voice>(
 /// Starts `note` on a fresh voice, fading a repeat of the same key and stealing past `n`.
 priv fn po_strike<V: Voice>(mut p: Poly<V>, n: u32, note: NoteRef, vel: Norm, frame: u64) {
     let nv = p.voices.len()
+    let .Some(target) = po_pick_spare(p, frame) else { return }
     let active_nf: u64 = 0
     for i in 0..nv {
         if !po_is_live_nf(p.slots[i].state) { continue }
@@ -401,13 +394,12 @@ priv fn po_strike<V: Voice>(mut p: Poly<V>, n: u32, note: NoteRef, vel: Norm, fr
         let .Some(victim) = po_pick_victim(p) else { return }
         po_begin_fade(mut p, victim)
     }
-    let target = po_pick_spare(p)
     po_start_slot(mut p, target, note, vel, frame, true)
 }
 
 /// The sounding voice that `note` continues, nearest in pitch, or `.None` when it must be struck.
 priv fn po_pick_slur<V>(p: Poly<V>, note: NoteRef, frame: u64) -> Option<u64> {
-    let gap = p.rate.frames_ms(PO_SLUR_GAP_MS)
+    let gap = p.rate.frames_ms(p.slur_gap_ms)
     let chord = p.rate.frames_ms(PO_CHORD_MS)
     let best: Option<u64> = .None
     let best_d: u64 = std.u64.MAX
@@ -686,6 +678,8 @@ pub fn Poly.render<V: Voice>(mut p: Poly<V>, ctx: ProcessContext, mut bus: ZoneB
             }
         } else {
             let vp = p.voices[i].render(ctx, mut bus)
+            // Keep the loudest frame of each 64-frame quantum across split calls.
+            p.slots[i].peak = if ctx.lo == 0 { vp } else { std.num.max(vp, p.slots[i].peak) }
             if vp > peak { peak = vp }
             po_capture_contact(mut p, i)
             if hi == QUANTUM && po_is_released(st) && !p.voices[i].is_active() {

@@ -22,6 +22,8 @@ priv fn slide_to(mut r: Rig, name: str, at: f64) {
 
 test "a table goes to its oscillator as one undo step, and the host keeps its audio" {
     let r = instrument_rig(catalog.WAVETABLE)
+    // Its panel opened its window.
+    assert asked(mut r) == "${FACE_HOST}:-${edited(r)}"
     r.press_button("Own table…")
     assert asked(mut r) == "297:0" && r.m.menu is .None
     let waves = table_waves(8)

@@ -4,6 +4,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
+import { wholeEngine } from './whole_engine.mjs'
 
 // Track and clip overrides are fields in the saved project. At 120 bpm a beat is half a second.
 // Live cases play 256 worklet blocks. Change or seek halfway, also a boundary for blocks of 4096.
@@ -224,6 +225,13 @@ const songs = [
       0, 0.5, 0.7, 0, 0.35, 0.7, 0, 0.9, 0.7, 0, 0.6, 0.7, 0, 0.6, 0.7, 0, 0.6, 0.7] }, clips: [{ sample: 920, dur: 8, tempo: 60 }] },
     { gain: 0 },
   ] },
+  // One instrument of each family of blood-sound, with notes that overlap and a setting that moves.
+  { name: 'Families of blood-sound', live: true, seconds: 2, notes: [
+    { id: 920, notes: [0.03, 0.9, 60, 0.8, 0, 0.51, 0.7, 64, 0.5, 0, 1.27, 1.1, 67, 0.9, 0] },
+  ], project: { next_id: 1000 }, tracks: [[142, 1, 14], [143, 3, 15], [144, 0, 15], [145, 0, 14], [146, 0, 10], [147, 0, 16], [148, 0, 29]].map(([kind, chosen, controls]) => ({
+    gain: 0.3, instrument: { id: 800 + kind, kind, on: true, params: [chosen, 0.5, 0.2, ...Array(controls - 1).fill(0)] }, clips: [{ sample: 920, dur: 4, tempo: 60 }],
+    lanes: [{ target: 800 + kind, param: 2, points: [{ beat: 0, value: -0.5 }, { beat: 2, value: 1 }] }],
+  })).concat({ gain: 0 }) },
   { name: 'Live tuning with automation', live: true, stereo: true, project: { next_id: 100 }, tracks: [{
     effects: [{ id: 50, kind: 35, on: true, params: [0, 0, 0, 100, 0, 0, 0, 100, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1] }],
     lanes: [{ target: 50, param: 6, points: [{ beat: 0, value: -5 }, { beat: 1, value: 5 }] }],
@@ -277,7 +285,7 @@ async function build(root) {
   const load = (file) => import(pathToFileURL(join(root, 'web', file)))
   const compile = async (file) => WebAssembly.compile(await readFile(join(root, 'dist', file)))
   const [app, engine, wasm, { Engine }, wav] = await Promise.all([
-    compile('app.wasm'), compile('engine.wasm'), load('wasm.js'), load('engine.js'), load('wav.js'),
+    compile('app.wasm'), WebAssembly.compile(wholeEngine(join(root, 'dist'))), load('wasm.js'), load('engine.js'), load('wav.js'),
   ])
   return { app, engine, wasm, Engine, wav }
 }

@@ -152,6 +152,8 @@ export async function open(url, _switches = [], more = {}) {
       up: (x, y, modifiers) => act('pointer', [to(x, y), UP], modifiers),
       press: (key, modifiers) => act('key', ['keyDown', 'keyUp'].map(type => ({ type, value: KEYS[key] ?? key })), modifiers),
       reload: () => ask('POST', '/refresh', {}),
+      /** Opens an address and waits until it has loaded. */
+      go: url => ask('POST', '/url', { url }),
       /** Drops a file or a folder on a point. A page cannot be given a real one here, so it gets events with its bytes. */
       async drop(path, x, y) {
         if (statSync(path).isDirectory()) return run(folderDrop(await tree(path), x, y))

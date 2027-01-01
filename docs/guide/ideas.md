@@ -107,3 +107,18 @@ song in another one, move the start marker there and open the panel again. Your 
 To change the beat later, open the clip's notes and click **Steps**. Read more in
 [Drums](drums.md). The grid of this panel itself is not saved, so add
 the beat to the song before you leave the page.
+
+## Music from speech
+
+Select a dry spoken clip up to two minutes long. Right-click it and choose **Notes › Music from speech…**,
+or open [Music from speech…](app). The recording stays in place.
+
+- **Drums** plays a hit for each syllable. **Chords** follows the voice with electric piano and bass.
+- **Funk** adds short stabs. **Electronic** plays bright FM plucks. **Horns** marks accents with brass.
+- Leave **Follow speech** at **100%** for the timing of the words. Move towards **Grid** to pull hits closer
+  to sixteenth notes. Choose **Listen** to hear the parts with your song, then **Stop** or **Cancel** to take them away.
+- **Add to the song** writes ordinary note clips on tracks below the recording. Change their sounds or notes
+  as usual. One Undo removes the whole accompaniment.
+
+The analysis uses the timing, loudness and pitch of sounds. It does not read the words. A whisper or a noisy
+recording may have too little clear pitch. Try a shorter passage with a single voice.

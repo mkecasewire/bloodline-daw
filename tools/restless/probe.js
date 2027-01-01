@@ -173,6 +173,11 @@
           engine.write(id, at, Array(channels).fill(part))
         }
       }
+      const { usesFamilies } = await import(new URL('./families.js', location.href))
+      if (usesFamilies(plan)) {
+        robot.families ??= fetch('./families.wasm').then((answer) => WebAssembly.compileStreaming(answer))
+        engine.join(await robot.families)
+      }
       const code = engine.plan(plan)
       if (code) return 'The engine refuses the song with code ' + code
       for (const from of [0, plan[5]]) {

@@ -1,0 +1,48 @@
+/// The foley side of the sound library. Only the engine and the library tests need this package.
+namespace bloodsound
+
+/// Interleaved stereo at 48 kHz. The indices match the permanent Noise recipes of sounds/catalogue.blood.
+/// For a loop the caller supplies its exact length in frames.
+pub fn everyday(index: u64, frames: u64) -> Vec<f32> {
+    let seed: u64 = 0xF01E7
+    if index < 18 {
+        let presets: [TactilePreset; 18] = [
+            .UiClick, .Detent, .ToggleOn, .ToggleOff, .LockLatch, .Shutter, .PopBubble, .PopIn, .PopOut,
+            .WoodTap, .GlassTap, .MetalTap, .SoftThud, .PaperSlide, .SubDrop, .MicroRiser, .BgrepThock, .TabSwitch,
+        ]
+        let cue = presets[index].cue(0.0, 0.85)
+        let tl = SfxTimeline.new(cue.dur_s.to_f64() * 1.1 + 0.06)
+        tl.push(cue)
+        let synth = TactileSynth.new()
+        return render_sfx_timeline(mut synth, tl, seed).samples
+    }
+    if index < 28 {
+        let durations: [f32; 10] = [0.8, 0.28, 0.16, 0.35, 1.0, 0.55, 0.7, 0.25, 1.5, 0.9]
+        let dur = durations[index - 18]
+        let tl = SfxTimeline.new(dur.to_f64() + 0.08)
+        tl.push(SfxCue {
+            variant: (index - 18).to_u16(), dur_s: dur, pan_from: -0.6, pan_to: 0.6
+            peak_pos: if index == 22 { 0.9 } else { 0.5 }
+        })
+        let synth = WhooshSynth.new()
+        return render_sfx_timeline(mut synth, tl, seed).samples
+    }
+    let tl = SfxTimeline.new(0.5)
+    if index < 38 {
+        schedule_typing(mut tl, "k", 0.0, 60.0, (index - 28).to_u16(), seed, 0.0)
+    } else if index < 41 && frames > 0 {
+        // Use the key and release voices on an exact grid instead of the human timing of schedule_typing.
+        tl.total_frames = frames
+        let count = (index - 36) * 4
+        let variant = [0u16, 7, 9][index - 38]
+        for i in 0..count {
+            let frame = frames * i / count
+            let pan: f32 = if i % 2 == 0 { -0.25 } else { 0.25 }
+            let vel: f32 = if i % (count / 4) == 0 { 0.9 } else { 0.63 }
+            tl.push(SfxCue { frame, variant, vel, pan_from: pan })
+            tl.push(SfxCue { frame: frame + std.num.min(3200, frames / count / 2), variant, vel: vel * 0.6, pan_from: pan, is_release: true })
+        }
+    } else { return [] }
+    let synth = MechKeyboard.new()
+    render_sfx_timeline(mut synth, tl, seed).samples
+}

@@ -8,16 +8,20 @@ pub const PLAYER_BLOCK: u64 = 4096
 pub struct Player {
     priv rate: SampleRate
     priv gain: f32
-    priv patch: Vec<Stream<Engine>> = []
-    priv bass: Vec<Stream<UprightBass>> = []
-    priv harpsichord: Vec<Stream<Harpsichord>> = []
-    priv organ: Vec<Stream<TonewheelOrgan>> = []
-    priv chamber: Vec<Stream<ChamberStrings>> = []
-    priv accordion: Vec<Stream<Accordion>> = []
-    priv barrel: Vec<Stream<BarrelOrgan>> = []
-    priv pipes: Vec<Stream<PipeOrgan>> = []
-    priv music_box: Vec<Stream<MusicBox>> = []
-    priv mandolin: Vec<Stream<Mandolin>> = []
+    priv piano_limit: f32
+    priv horn: Option<HornRange> = .None
+    priv section: Vec<LiveSection> = []
+    priv patch: Vec<Stream<Resampled<Engine>>> = []
+    priv bass: Vec<Stream<Resampled<UprightBass>>> = []
+    priv harpsichord: Vec<Stream<Resampled<Harpsichord>>> = []
+    priv organ: Vec<Stream<Resampled<TonewheelOrgan>>> = []
+    priv chamber: Vec<Stream<Resampled<ChamberStrings>>> = []
+    priv accordion: Vec<Stream<Resampled<Accordion>>> = []
+    priv barrel: Vec<Stream<Resampled<BarrelOrgan>>> = []
+    priv pipes: Vec<Stream<Resampled<PipeOrgan>>> = []
+    priv mallets: Mallets = Mallets {}
+    priv music_box: Vec<Stream<Resampled<MusicBox>>> = []
+    priv mandolin: Vec<Stream<Resampled<Mandolin>>> = []
     priv jazz: Vec<Stream<Resampled<LegacyKeyed<JazzGrand>>>> = []
     priv felt: Vec<Stream<Resampled<LegacyKeyed<FeltUpright>>>> = []
     priv modal: Vec<Stream<Resampled<LegacyKeyed<ModalGrand>>>> = []
@@ -27,8 +31,8 @@ pub struct Player {
 }
 
 priv fn player_open<P: Playable>(move p: P, rate: SampleRate, mut into: Vec<Stream<P>>) -> bool {
-    let s = Stream.open(move p, StreamSpec { rate, trace_s: 0.0 }) catch { RateError { .. } => return false }
-    into.push(move s)
+    if !p.supports(rate) { return false }
+    into.push(Stream { play: move p, spec: StreamSpec { rate, trace_s: 0.0 }, frame: 0, bpm: 120.0, out: StereoBlock {} })
     true
 }
 
@@ -37,26 +41,80 @@ priv fn player_piano<T: KeyedInstrument>(move inst: T, base: PhysKnobs, rate: Sa
     knobs.room_mix = 0.0
     let keys = move inst
     keys.set_knobs(knobs)
+    piano_stream(move keys, knobs, rate, mut into)
+}
+
+priv fn piano_stream<T: KeyedInstrument>(move keys: T, knobs: PhysKnobs, rate: SampleRate, mut into: Vec<Stream<Resampled<LegacyKeyed<T>>>>) -> bool {
     let keyed = LegacyKeyed.with_knobs(move keys, knobs)
     keyed.set_dry(true)
     player_open(Resampled.from_studio(move keyed), rate, mut into)
 }
 
-/// Builds the instrument `id` of `catalog_entries`, without its room. `.None` for an unknown name or rate, for `brass_section`, which
-/// needs the whole song in advance, and for the ten synths of `Score`. It allocates: never call it while a block is being made.
+// A new noise value per frame changes the energy per octave in the breath, bow,
+// brush and music box pin. Short mallet contacts also depend on the integration
+// step. Keep the affected models on their calibrated clock on faster hosts,
+// using the same converter as the pianos. Matching clocks pass straight through.
+// From 88.2 kHz up every other one runs at half the rate, or it would cost twice as much.
+priv fn model_rate(id: str, rate: SampleRate) -> SampleRate {
+    if rate.hz_u32() <= 48000 { return rate }
+    match id {
+        "upright_bass" | "felt_grand" | "viola" | "bowed_cello" | "chamber_strings" | "bowed_vibes"
+        | "french_horn" | "alto_sax" | "scream_sax" | "recorder" | "harmonica"
+        | "glockenspiel" | "music_box" | "mug_struck" | "mug_kit" | "brushed_bronze"
+        | "brushed_piano" => SampleRate.studio()
+        _ => if rate.hz_u32() >= 88200 { SampleRate.from_hz(rate.hz_u32() / 2) catch { RateError { .. } => return rate } } else { rate }
+    }
+}
+
+/// Builds the instrument `id` of `catalog_entries`, without its room. `.None` for an unknown name or rate, and for the ten synths of `Score`. It allocates: never call it while a block is being made.
 pub fn Player.new(id: str, hz: u32) -> Option<Player> {
+    let .Some(p) = unprepared_player(id, hz) else { return .None }
+    prepare_player(mut p)
+    .Some(move p)
+}
+
+// The two halves of Stream.open can fall in different blocks for a waiting plan.
+priv fn prepare_stream<P: Playable>(mut streams: Vec<Stream<P>>) {
+    for s in mut streams { s.play.prepare(s.spec); s.reset(s.spec.seed) }
+}
+
+priv fn prepare_player(mut p: Player) {
+    prepare_stream(mut p.patch)
+    prepare_stream(mut p.bass)
+    prepare_stream(mut p.harpsichord)
+    prepare_stream(mut p.organ)
+    prepare_stream(mut p.chamber)
+    prepare_stream(mut p.accordion)
+    prepare_stream(mut p.barrel)
+    prepare_stream(mut p.pipes)
+    prepare_stream(mut p.music_box)
+    prepare_stream(mut p.mandolin)
+    prepare_stream(mut p.jazz)
+    prepare_stream(mut p.felt)
+    prepare_stream(mut p.modal)
+    prepare_stream(mut p.waveguide)
+    prepare_stream(mut p.rhodes)
+    prepare_stream(mut p.wurli)
+}
+
+priv fn player_gain(id: str) -> f32 { if id == "jazz_grand" { 0.6 } else if id == "waveguide_grand" { 0.776 } else { 1.0 } }
+
+priv fn unprepared_player(id: str, hz: u32) -> Option<Player> {
     let rate = SampleRate.from_hz(hz) catch { RateError { .. } => return .None }
-    let p = Player { rate, gain: if id == "jazz_grand" { 0.6 } else if id == "waveguide_grand" { 0.776 } else { 1.0 } }
+    let p = Player { rate, piano_limit: piano_limit(id), gain: player_gain(id) }
+    let clock = model_rate(id, rate)
+    p.horn = horn_range(id)
     let ok = match id {
-        "upright_bass" => player_open(UprightBass.new(UprightBassSpec { dry: true }), rate, mut p.bass)
-        "harpsichord" => player_open(Harpsichord.new(HarpsichordSpec { dry: true }), rate, mut p.harpsichord)
-        "tonewheel_organ" => player_open(TonewheelOrgan.new(OrganSpec { dry: true }), rate, mut p.organ)
-        "chamber_strings" => player_open(ChamberStrings.new(ChamberStringsSpec { dry: true }), rate, mut p.chamber)
-        "accordion" => player_open(Accordion.new(AccordionSpec { dry: true }), rate, mut p.accordion)
-        "barrel_organ" => player_open(BarrelOrgan.new(BarrelOrganSpec { dry: true }), rate, mut p.barrel)
-        "pipe_organ" => player_open(PipeOrgan.new(PipeOrganSpec { dry: true }), rate, mut p.pipes)
-        "music_box" => player_open(MusicBox.new(MusicBoxSpec { dry: true }), rate, mut p.music_box)
-        "mandolin" => player_open(Mandolin.new(MandolinSpec { dry: true }), rate, mut p.mandolin)
+        "brass_section" => open_section(rate, mut p.section)
+        "upright_bass" => player_open(Resampled.buffered(UprightBass.new(UprightBassSpec { dry: true }), clock), rate, mut p.bass)
+        "harpsichord" => player_open(Resampled.buffered(Harpsichord.new(HarpsichordSpec { dry: true }), clock), rate, mut p.harpsichord)
+        "tonewheel_organ" => player_open(Resampled.buffered(TonewheelOrgan.new(OrganSpec { dry: true }), clock), rate, mut p.organ)
+        "chamber_strings" => player_open(Resampled.buffered(ChamberStrings.new(ChamberStringsSpec { dry: true }), clock), rate, mut p.chamber)
+        "accordion" => player_open(Resampled.buffered(Accordion.new(AccordionSpec { dry: true }), clock), rate, mut p.accordion)
+        "barrel_organ" => player_open(Resampled.buffered(BarrelOrgan.new(BarrelOrganSpec { dry: true }), clock), rate, mut p.barrel)
+        "pipe_organ" => player_open(Resampled.buffered(PipeOrgan.new(PipeOrganSpec { dry: true }), clock), rate, mut p.pipes)
+        "music_box" => player_open(Resampled.buffered(MusicBox.new(MusicBoxSpec { dry: true }), clock), rate, mut p.music_box)
+        "mandolin" => player_open(Resampled.buffered(Mandolin.new(MandolinSpec { dry: true }), clock), rate, mut p.mandolin)
         "jazz_grand" => player_piano(JazzGrand.new(), PhysKnobs.jazz_club(), rate, mut p.jazz)
         "felt_upright" => { let i = FeltUpright.new(); let k = i.core.knobs; player_piano(move i, k, rate, mut p.felt) }
         "modal_grand" => { let i = ModalGrand.new(); let k = i.core.knobs; player_piano(move i, k, rate, mut p.modal) }
@@ -66,36 +124,45 @@ pub fn Player.new(id: str, hz: u32) -> Option<Player> {
         _ => {
             let patch = catalog_patch(id) catch { SoundError { .. } => return .None }
             patch.chain = cat_strip_reverb(patch.chain)
-            player_open(Engine.new(move patch), rate, mut p.patch)
+            if patch.plan is .Keys(n) { patch.plan = .Keys(std.num.min(16u32, n)) }
+            player_open(Resampled.buffered(Engine.new(move patch), clock), rate, mut p.patch)
         }
     }
-    if ok { .Some(p) } else { .None }
+    if !ok { return .None }
+    prepare_mallets(mut p, id)
+    .Some(p)
 }
 
-/// Gives the instrument a gesture, which takes effect at the next frame.
+/// Gives the instrument a gesture, which takes effect at the next unrendered model frame.
 pub fn Player.send(mut p: Player, g: Gesture) {
-    for s in mut p.patch { s.play.send(g, s.frame()) }
+    if p.horn is .Some(h) { if !horn_accepts(h, g) { return } }
+    if p.mallets.knee > 0.0 && !mallet_send(mut p, g) { return }
+    for s in mut p.section { s.gesture(g) }
+    for s in mut p.patch {
+        if p.piano_limit > 0.0 { send_piano(mut s, g, 21, 108) } else { s.play.send(g, s.frame()) }
+    }
     for s in mut p.bass { s.play.send(g, s.frame()) }
     for s in mut p.harpsichord { s.play.send(g, s.frame()) }
-    for s in mut p.organ { s.play.send(g, s.frame()) }
+    for s in mut p.organ { tonewheel_send(mut s, g) }
     for s in mut p.chamber { s.play.send(g, s.frame()) }
-    for s in mut p.accordion { s.play.send(g, s.frame()) }
-    for s in mut p.barrel { s.play.send(g, s.frame()) }
-    for s in mut p.pipes { s.play.send(g, s.frame()) }
+    for s in mut p.accordion { organ_send(mut s, g, 36u8) }
+    for s in mut p.barrel { organ_send(mut s, g, 36u8) }
+    for s in mut p.pipes { organ_send(mut s, g, 24u8) }
     for s in mut p.music_box { s.play.send(g, s.frame()) }
     for s in mut p.mandolin { s.play.send(g, s.frame()) }
-    for s in mut p.jazz { s.play.send(g, s.frame()) }
-    for s in mut p.felt { s.play.send(g, s.frame()) }
-    for s in mut p.modal { s.play.send(g, s.frame()) }
-    for s in mut p.waveguide { s.play.send(g, s.frame()) }
-    for s in mut p.rhodes { s.play.send(g, s.frame()) }
-    for s in mut p.wurli { s.play.send(g, s.frame()) }
+    for s in mut p.jazz { send_piano(mut s, g, 21, 108) }
+    for s in mut p.felt { send_piano(mut s, g, 21, 108) }
+    for s in mut p.modal { send_piano(mut s, g, 21, 108) }
+    for s in mut p.waveguide { send_piano(mut s, g, 21, 108) }
+    for s in mut p.rhodes { send_piano(mut s, g, 28, 100) }
+    for s in mut p.wurli { send_piano(mut s, g, 33, 96) }
 }
 
 /// Writes the next frames over `left` and `right`. False for buffers of different or too great length.
 pub fn Player.render(mut p: Player, mut left: [f32], mut right: [f32]) -> bool {
     if left.len() != right.len() || left.len() > PLAYER_BLOCK { return false }
     let none: [Event] = []
+    for s in mut p.section { s.mix(mut left, mut right) }
     for s in mut p.patch { s.process(none, mut left, mut right) }
     for s in mut p.bass { s.process(none, mut left, mut right) }
     for s in mut p.harpsichord { s.process(none, mut left, mut right) }
@@ -112,12 +179,15 @@ pub fn Player.render(mut p: Player, mut left: [f32], mut right: [f32]) -> bool {
     for s in mut p.waveguide { s.process(none, mut left, mut right) }
     for s in mut p.rhodes { s.process(none, mut left, mut right) }
     for s in mut p.wurli { s.process(none, mut left, mut right) }
+    if p.mallets.knee > 0.0 { mallet_peaks(p.mallets, mut left, mut right) }
     if p.gain != 1.0 { for k in 0..left.len() { left[k] *= p.gain; right[k] *= p.gain } }
+    if p.piano_limit > 0.0 { piano_peaks(mut left, mut right, p.piano_limit) }
     true
 }
 
-/// Silences it at once and puts it back to how it was built.
+/// Silences it at once, keeping the piano settings for the next strike.
 pub fn Player.reset(mut p: Player) {
+    for s in mut p.section { s.clear_section() }
     for s in mut p.patch { s.reset(1) }
     for s in mut p.bass { s.reset(1) }
     for s in mut p.harpsichord { s.reset(1) }
@@ -126,12 +196,20 @@ pub fn Player.reset(mut p: Player) {
     for s in mut p.accordion { s.reset(1) }
     for s in mut p.barrel { s.reset(1) }
     for s in mut p.pipes { s.reset(1) }
-    for s in mut p.music_box { s.reset(1) }
+    // Clear the notes, keeping the chosen Ring and music box settings.
+    p.mallets.pedal = 0.0
+    if p.mallets.lift > 0.0 { mallet_pedal(mut p) }
+    for s in mut p.music_box {
+        let touched = s.play.inner.touched
+        s.play.inner.touched = false
+        s.reset(1)
+        s.play.inner.touched = touched
+    }
     for s in mut p.mandolin { s.reset(1) }
-    for s in mut p.jazz { s.reset(1) }
-    for s in mut p.felt { s.reset(1) }
-    for s in mut p.modal { s.reset(1) }
-    for s in mut p.waveguide { s.reset(1) }
-    for s in mut p.rhodes { s.reset(1) }
-    for s in mut p.wurli { s.reset(1) }
+    for s in mut p.jazz { reset_piano(mut s) }
+    for s in mut p.felt { reset_piano(mut s) }
+    for s in mut p.modal { reset_piano(mut s) }
+    for s in mut p.waveguide { reset_piano(mut s) }
+    for s in mut p.rhodes { reset_piano(mut s) }
+    for s in mut p.wurli { reset_piano(mut s) }
 }

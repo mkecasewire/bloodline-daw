@@ -1,0 +1,233 @@
+/// A live desk for the four players of synth/brass_section. Nothing here looks ahead.
+namespace bloodsound
+
+@derive(Copy)
+struct SectionKey {
+    note: NoteRef = NoteRef { key: 0 }
+    down: bool = false
+    velocity: f32 = 0.0
+    breath: f32 = 0.0
+    bend: f32 = 0.0
+    strike: u64 = 0
+}
+
+struct SectionSeat {
+    chair: BrsChair
+    voice: Stream<Engine>
+    left: f32
+    right: f32
+    source: SectionKey = SectionKey {}
+    pitched: NoteRef = NoteRef { key: 0 }
+    pending: bool = false
+    start: u64 = 0
+    last: u8 = 0
+}
+
+struct LiveSection {
+    seats: Vec<SectionSeat> = []
+    keys: [SectionKey; 128] = [SectionKey {}; 128]
+    serial: u64 = 0
+    sustain: bool = false
+    changed: bool = false
+}
+
+fn open_section(rate: SampleRate, mut into: Vec<LiveSection>) -> bool {
+    let section = LiveSection {}
+    for chair in brs_chairs() {
+        let patch = brs_chair_patch(chair)
+        patch.chain = cat_strip_reverb(patch.chain)
+        // A single slurring slot has no spare voices for steals or overlapping release tails.
+        patch.plan = .Strings(StringSet { count: 1 })
+        patch.tuning_hz = (440.0 * std.f64.pow(2.0, chair.detune_c / 1200.0)).to_f32()
+        let voice = Stream.open(Engine.new(move patch), StreamSpec { rate, seed: chair.id.to_u64() + 1, trace_s: 0.0 }) catch { RateError { .. } => return false }
+        let pan = (chair.pan + 1.0) * 0.25 * std.f32.PI
+        let gain = chair.gain * 1.75
+        section.seats.push(SectionSeat { chair, voice, left: std.f32.cos(pan) * gain, right: std.f32.sin(pan) * gain })
+    }
+    into.push(move section)
+    true
+}
+
+fn LiveSection.clear_section(mut s: LiveSection) {
+    s.keys = [SectionKey {}; 128]
+    s.serial = 0
+    s.sustain = false
+    s.changed = false
+    for seat in mut s.seats {
+        seat.voice.reset(seat.chair.id.to_u64() + 1)
+        seat.source = SectionKey {}
+        seat.pending = false
+        seat.last = 0
+        seat.start = 0
+    }
+}
+
+fn SectionSeat.tell(mut seat: SectionSeat, g: Gesture) { seat.voice.play.send(g, seat.voice.frame()) }
+
+fn LiveSection.gesture(mut s: LiveSection, g: Gesture) {
+    match g {
+        .NoteOn { note, vel } => {
+            if note.key > 127 { return }
+            s.serial += 1
+            s.keys[note.key.to_u64()] = SectionKey { note, down: true, velocity: vel.raw(), breath: 0.35 + 0.65 * vel.raw(), strike: s.serial }
+            s.changed = true
+        }
+        .NoteOff { note, .. } => {
+            if note.key > 127 { return }
+            let k = note.key.to_u64()
+            if s.keys[k].note != note { return }
+            s.keys[k].down = false
+            if !s.sustain { s.keys[k].strike = 0; s.changed = true }
+        }
+        .Pedal { kind: .Sustain, to } => {
+            s.sustain = to.raw() >= 0.5
+            if !s.sustain {
+                for key in mut s.keys { if !key.down { key.strike = 0 } }
+                s.changed = true
+            }
+        }
+        .AllNotesOff => {
+            s.keys = [SectionKey {}; 128]
+            s.changed = true
+            s.sustain = false
+        }
+        .Bend { note, semitones, over_ms } => {
+            for key in mut s.keys {
+                if key.strike != 0 && (note.is_none() || note == .Some(key.note)) { key.bend = semitones }
+            }
+            for seat in mut s.seats {
+                if seat.source.strike == 0 || !(note.is_none() || note == .Some(seat.source.note)) { continue }
+                seat.source.bend = semitones
+                if !seat.pending { seat.tell(.Bend { note: .None, semitones, over_ms }) }
+            }
+        }
+        .Touch { note, axis, to, over_ms } => {
+            if axis is .Pressure {
+                for key in mut s.keys {
+                    if key.strike != 0 && (note.is_none() || note == .Some(key.note)) { key.breath = to.raw() }
+                }
+            }
+            for seat in mut s.seats {
+                if seat.source.strike == 0 || !(note.is_none() || note == .Some(seat.source.note)) { continue }
+                if axis is .Pressure { seat.source.breath = to.raw() }
+                if !seat.pending { seat.tell(.Touch { note: .None, axis, to, over_ms }) }
+            }
+        }
+        _ => for seat in mut s.seats { seat.tell(g) }
+    }
+}
+
+// Keep the top line on trumpet. Keep common tones before moving other players.
+// When the chord runs out of notes the next player can double a note.
+fn LiveSection.assign(mut s: LiveSection) {
+    s.changed = false
+    let used: [bool; 128] = [false; 128]
+    let pick: [u64; 4] = [128u64; 4]
+    let count = 0u64
+    for k in 0..128u64 {
+        if s.keys[k].strike != 0 { count += 1; pick[0] = k }
+    }
+    if count > 0 {
+        used[pick[0]] = true
+        for i in 1..4u64 {
+            let k = s.seats[i].last.to_u64()
+            if s.keys[k].strike != 0 && !used[k] { pick[i] = k; used[k] = true }
+        }
+        for i in 1..4u64 {
+            if pick[i] < 128 { continue }
+            let best = 129i32
+            let last = s.seats[i].last.to_i32()
+            for k in 0..128u64 {
+                if used[k] || s.keys[k].strike == 0 { continue }
+                let dist = if s.seats[i].source.strike == 0 { 127 - k.to_i32() } else { (last - k.to_i32()).abs() }
+                if dist < best { best = dist; pick[i] = k }
+            }
+            if pick[i] == 128 { pick[i] = pick[if i >= count { i - count } else { 0 }] }
+            used[pick[i]] = true
+        }
+    }
+    for i in 0..4u64 {
+        let next = if pick[i] == 128 { SectionKey {} } else { s.keys[pick[i]] }
+        s.seats[i].take_key(next)
+    }
+}
+
+fn SectionSeat.take_key(mut seat: SectionSeat, next: SectionKey) {
+    if seat.source.strike == next.strike { return }
+    let frame = seat.voice.frame()
+    let hz = seat.voice.rate().hz()
+    if seat.source.strike != 0 && !seat.pending {
+        // Hard short stabs fall away on release. Changing chord under a held line stays straight.
+        if next.strike == 0 && seat.source.velocity > 0.85 && (frame - seat.start).to_f64() < 0.4 * hz {
+            seat.tell(.Bend { note: .None, semitones: -2.5, over_ms: 60.0 })
+        }
+        seat.tell(.NoteOff { note: seat.pitched, vel: Norm.of(0.5) })
+    }
+    seat.source = next
+    seat.pending = next.strike != 0
+    if !seat.pending { return }
+    seat.last = next.note.key
+    seat.pitched = NoteRef { key: brs_fold_key(next.note.key, seat.chair.play_lo, seat.chair.play_hi), channel: next.note.channel }
+    seat.start = frame + (brs_key_shift(seat.chair, next.note.key, 1) * hz).to_u64()
+}
+
+fn LiveSection.mix(mut s: LiveSection, mut left: [f32], mut right: [f32]) {
+    if s.changed { s.assign() }
+    let (a, b) = ([0.0f32; 4096], [0.0f32; 4096])
+    let n = left.len()
+    for k in 0..n { left[k] = 0.0; right[k] = 0.0 }
+    for seat in mut s.seats {
+        let events: [Event; 3] = [Event { frame: seat.start, what: .AllNotesOff }; 3]
+        let take = 0u64
+        if seat.pending && seat.start < seat.voice.frame() + n {
+            seat.pending = false
+            let key = seat.source
+            events[0].what = .NoteOn { note: seat.pitched, vel: Norm.of(key.velocity * seat.chair.vel_scale) }
+            events[1].what = .Touch { note: .None, axis: .Pressure, to: Norm.of(key.breath), over_ms: if key.velocity < 0.55 { 90.0 } else { 0.0 } }
+            events[2].what = .Bend { note: .None, semitones: key.bend, over_ms: 0.0 }
+            take = 3
+        }
+        seat.voice.process(events[0..take], mut a[0..n], mut b[0..n])
+        let side_gain = seat.chair.gain * 0.35
+        for k in 0..n {
+            let mono = (a[k] + b[k]) * 0.5
+            let side = (a[k] - b[k]) * 0.5 * side_gain
+            left[k] += mono * seat.left + side
+            right[k] += mono * seat.right - side
+        }
+    }
+    for k in 0..n { left[k] = brs_soft_ceil(left[k]); right[k] = brs_soft_ceil(right[k]) }
+}
+
+test "live brass section shares notes across four players with repeatable allocation-free attacks" {
+    let .Some(player) = Player.new("brass_section", 48000) else { assert false; return }
+    let (left, right) = ([0.0f32; 4096], [0.0f32; 4096])
+    let remembered = [0.0f32; 4096]
+    let before = std.perf.heap_allocs()
+    for pass in 0..2 {
+        player.send(.NoteOn { note: NoteRef { key: 60 }, vel: Norm.of(0.8) })
+        assert player.render(mut left, mut right)
+        assert player.section[0].seats.len() == 4
+        for seat in player.section[0].seats { assert seat.last == 60 && seat.voice.play.active_voices() == 1 }
+        let peak = 0.0f32
+        for k in 0..4096u64 {
+            if pass == 0 { remembered[k] = left[k] } else { assert remembered[k] == left[k] }
+            peak = std.f32.max(peak, left[k].abs())
+        }
+        assert peak > 0.01 && peak < 1.0
+        for key in [64u8, 67u8] { player.send(.NoteOn { note: NoteRef { key }, vel: Norm.of(0.9) }) }
+        assert player.render(mut left, mut right)
+        assert player.section[0].seats[0].last == 67
+        let (low, middle) = (false, false)
+        for seat in player.section[0].seats {
+            assert seat.voice.play.active_voices() == 1
+            low = low || seat.last == 60
+            middle = middle || seat.last == 64
+        }
+        assert low && middle
+        player.send(.AllNotesOff)
+        assert player.render(mut left, mut right)
+        player.reset()
+    }
+    assert std.perf.heap_allocs() == before
+}

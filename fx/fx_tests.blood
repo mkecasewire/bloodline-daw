@@ -118,6 +118,7 @@ priv fn lively(kind: u32) -> Vec<(u64, f64)> {
         catalog.DUCKER => [(catalog.DUCK_EVERY, 0.0), (catalog.DUCK_DEPTH, 90.0), (catalog.DUCK_RECOVER, 80.0), (catalog.DUCK_SHAPE, 40.0)]
         catalog.PITCHER => [(catalog.PITCHER_VOICE_1, 5.0), (catalog.PITCHER_LEVEL_2, 60.0), (catalog.PITCHER_DOUBLE, 50.0), (catalog.PITCHER_MIX, 60.0)]
         catalog.DRUM_BUS => [(0, 1.0), (1, 60.0), (2, 40.0), (3, 50.0), (4, 60.0), (7, 9000.0), (8, 50.0), (9, 80.0)]
+        catalog.TAPE_MACHINE => [(1, 90.0), (2, 70.0), (9, 75.0)]
         catalog.WORN => [(WORN_KIND, 0.0), (WORN_WOW, 10.0), (WORN_FLUTTER, 5.0), (WORN_SATURATION, 50.0), (WORN_CRACKLE, 30.0), (WORN_DROPOUTS, 20.0), (WORN_MIX, 90.0)]
         catalog.STEP_FX => [(catalog.STEP_MOVES.to_u64(), 3.0), (catalog.STEP_LENGTH.to_u64(), 0.0), (catalog.STEP_WAYS.to_u64(), 60.0), (catalog.STEP_LEVELS.to_u64() + 1, 80.0), (catalog.STEP_TIES.to_u64() + 1, 1.0), (catalog.STEP_MIX.to_u64(), 80.0)]
         catalog.VOCODER => [(0, 24.0), (3, 2.5), (5, 1.0), (9, 80.0)]
@@ -134,6 +135,7 @@ priv fn lively(kind: u32) -> Vec<(u64, f64)> {
         catalog.BADLINE => [(0, 1.0), (1, 80.0), (3, 4.0), (4, 100.0)]
         catalog.ENDLESS => [(catalog.ENDLESS_EVERY.to_u64(), 1.0), (catalog.ENDLESS_KIND.to_u64(), 1.0), (catalog.ENDLESS_MIX.to_u64(), 80.0)]
         catalog.CROWD => [(catalog.CROWD_PEOPLE.to_u64(), 12.0), (catalog.CROWD_FAR.to_u64(), 3.0), (catalog.CROWD_MIX.to_u64(), 80.0)]
+        catalog.MICROPHONE => [(0, 3.0), (2, 10.0), (4, 50.0)]
         catalog.THROW => [(catalog.THROW_THROW.to_u64(), 1.0), (catalog.THROW_ECHO_TIME.to_u64(), 0.0), (catalog.THROW_MIX.to_u64(), 80.0)]
         catalog.STOPPER => [(catalog.STOPPER_STOP_LENGTH.to_u64(), 0.0), (catalog.STOPPER_STOP_TIME.to_u64(), 0.05), (catalog.STOPPER_START_TIME.to_u64(), 0.05), (catalog.STOPPER_BACK.to_u64(), 0.1)]
         catalog.PHASEFIT => [(catalog.FIT_FLIP, 1.0), (catalog.FIT_DELAY, 1.37), (catalog.FIT_TURN, 2.0), (catalog.FIT_AT, 200.0), (catalog.FIT_MIX, 80.0)]
@@ -249,6 +251,8 @@ test "the kinds and their parameters keep their numbers" {
         "61 Endless: What moves, Direction, One turn, Turn time s, Copies, Move by hand turns, Apart st, Middle Hz, Sharpness %, Mix %",
         "62 Crowd: How many, How together %, Men or women, How far away m, Movement %, Width %, Low cut Hz, Mix %",
         "63 Throw: Throw, Echo time, Free time ms, Repeats %, Room %, Room decay s, Duck %, Mix %, By itself, Pause s, Wait s, Threshold dB, Tone Hz, Ping-pong",
+        "64 Tape machine: Speed, Drive %, Saturation %, Bias %, Bass bump dB, Crosstalk dB, Wow %, Flutter %, Hiss dB, Mix %, Level dB",
+        "65 Microphone: Microphone, Direction, Distance cm, Angle °, Drive %, Mix %, Level dB",
     ]
     assert KINDS.len() == want.len()
     for i in 0..KINDS.len() {
@@ -265,7 +269,7 @@ test "the kinds and their parameters keep their numbers" {
         assert param(kind, parts.len().to_u32()) is .None
         assert device(kind, RATE, []).kind() == kind
     }
-    for unknown in [0u32, 64, std.u32.MAX] {
+    for unknown in [0u32, 66, std.u32.MAX] {
         assert kind_name(unknown) is .None
         assert param(unknown, 0) is .None
         assert params(unknown).is_empty()
@@ -436,7 +440,7 @@ test "neutral settings return the input unchanged" {
     let cases: Vec<(u32, u32)> = [
         (COMPRESSOR, COMP_MIX.to_u32()), (DELAY, DELAY_MIX.to_u32()), (REVERB, REVERB_MIX.to_u32()),
         (CHORUS, CHORUS_MIX.to_u32()), (FLANGER, FLANGER_MIX.to_u32()), (PHASER, PHASER_MIX.to_u32()),
-        (BITCRUSHER, CRUSH_MIX.to_u32()), (SPACE, SPACE_MIX.to_u32()), (SHIFTER, catalog.SHIFT_MIX.to_u32()), (TREMOLO, catalog.TRM_MIX), (STOPPER, catalog.STOPPER_MIX), (ENDLESS, catalog.ENDLESS_MIX), (CROWD, catalog.CROWD_MIX), (BUS_GLUE, catalog.GLUE_MIX.to_u32()), (DRUM_BUS, catalog.DB_MIX), (DOUBLER, catalog.DBL_MIX.to_u32()), (GRAINS, catalog.GRAINS_MIX.to_u32()), (RESONATORS, catalog.RESON_MIX.to_u32()), (WORN, WORN_MIX.to_u32()), (STEP_FX, catalog.STEP_MIX), (WARMTH, WARM_MIX.to_u32()), (SURROUND_WIDTH, catalog.WIDE_MIX.to_u32()), (VOWEL, catalog.VOW_MIX), (LIVE_TUNE, catalog.TUNE_MIX), (LEVELLER, catalog.LVL_MIX.to_u32()), (AROUND, catalog.AROUND_MIX), (STRIP, catalog.STRIP_MIX.to_u32()), (TAPS, catalog.TAPS_MIX), (PHASEFIT, catalog.FIT_MIX.to_u32()), (DEEP, catalog.DEEP_MIX.to_u32()), (THROW, catalog.THROW_MIX),
+        (BITCRUSHER, CRUSH_MIX.to_u32()), (SPACE, SPACE_MIX.to_u32()), (SHIFTER, catalog.SHIFT_MIX.to_u32()), (TREMOLO, catalog.TRM_MIX), (STOPPER, catalog.STOPPER_MIX), (ENDLESS, catalog.ENDLESS_MIX), (CROWD, catalog.CROWD_MIX), (BUS_GLUE, catalog.GLUE_MIX.to_u32()), (DRUM_BUS, catalog.DB_MIX), (DOUBLER, catalog.DBL_MIX.to_u32()), (GRAINS, catalog.GRAINS_MIX.to_u32()), (RESONATORS, catalog.RESON_MIX.to_u32()), (WORN, WORN_MIX.to_u32()), (STEP_FX, catalog.STEP_MIX), (WARMTH, WARM_MIX.to_u32()), (SURROUND_WIDTH, catalog.WIDE_MIX.to_u32()), (VOWEL, catalog.VOW_MIX), (LIVE_TUNE, catalog.TUNE_MIX), (LEVELLER, catalog.LVL_MIX.to_u32()), (AROUND, catalog.AROUND_MIX), (STRIP, catalog.STRIP_MIX.to_u32()), (TAPS, catalog.TAPS_MIX), (PHASEFIT, catalog.FIT_MIX.to_u32()), (DEEP, catalog.DEEP_MIX.to_u32()), (THROW, catalog.THROW_MIX), (MICROPHONE, catalog.MIC_MIX),
     ]
     for c in cases {
         let d = device(c.0, RATE, lively(c.0))
@@ -494,6 +498,8 @@ test "neutral settings return the input unchanged" {
             assert d.latency() == 767
         } else if kind == PITCHER {
             assert d.latency() == 528
+        } else if kind == catalog.TAPE_MACHINE {
+            assert d.latency() == 148
         } else if kind == CLIPPER {
             assert d.latency() == 27
         } else if kind == SPECTRAL {

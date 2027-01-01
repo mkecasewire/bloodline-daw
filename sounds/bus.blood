@@ -87,11 +87,40 @@ fn Bus.drive(mut b: Bus, grit: f32, warm: f32) {
     }
 }
 
+priv const REV_LINE: u64 = 8192
+priv const REV_SMEAR: u64 = 512
+priv const REV_LENGTHS: [u64; 8] = [1117, 1361, 1607, 1879, 2143, 2411, 2689, 2971]
+
+@inline
+priv fn rev_smear(mut ring: [f32], now: u64, delay: u64, g: f32, x: f32) -> f32 {
+    let d = ring[(now + REV_SMEAR - delay) & 511]
+    let v = x - g * d
+    ring[now & 511] = audio.denorm_guard(v)
+    d + g * v
+}
+
 /// Adds reverberation. The tail that outlasts a loop is folded onto its start, which is exact only without
-/// the reverb's own slow modulation, so that is off.
+/// the slow modulation of `audio.HouseholderFdnReverb`. So this is its network without modulation: every delay
+/// is a whole number of frames, and nothing is read between them, which takes less than half the time.
 fn Bus.reverb(mut b: Bus, seconds: f32, damp: f32, mix: f32) {
-    let rev = audio.HouseholderFdnReverb.new(seconds, 8.0, damp)
-    rev.set_mod_depth(0.0)
+    // Only for its settings: the losses of the lines and the low cut.
+    let set = audio.HouseholderFdnReverb.new(seconds, 8.0, damp)
+    let (cut_l, cut_r) = (set.in_hp_l, set.in_hp_r)
+    let pre_delay = set.pre_samples
+    let (pole_a, pole_b, gain_a, gain_b) = (set.pole_a, set.pole_b, set.gain_a, set.gain_b)
+    let pass_a = std.simd.f32x4.splat(1.0) - pole_a
+    let pass_b = std.simd.f32x4.splat(1.0) - pole_b
+    let lines: Vec<f32> = Vec.filled(8 * REV_LINE, 0.0)
+    let pre: Vec<f32> = Vec.filled(2 * REV_LINE, 0.0)
+    let smear: [Vec<f32>; 4] = [Vec.filled(REV_SMEAR, 0.0), Vec.filled(REV_SMEAR, 0.0), Vec.filled(REV_SMEAR, 0.0), Vec.filled(REV_SMEAR, 0.0)]
+    let low_a = std.simd.f32x4.splat(0.0)
+    let low_b = std.simd.f32x4.splat(0.0)
+    let quarter = std.simd.f32x4.splat(0.25)
+    let left_a = std.simd.f32x4.from_array([0.3628, -0.4815, 0.3100, 0.1517])
+    let left_b = std.simd.f32x4.from_array([-0.5343, 0.2573, -0.4288, 0.3628])
+    let right_a = std.simd.f32x4.from_array([0.5293, 0.1435, -0.5453, -0.4708])
+    let right_b = std.simd.f32x4.from_array([-0.1911, 0.5023, 0.1586, -0.1265])
+
     let tail: u64 = if b.wrap { (seconds.to_f64() * RATE * 1.2).to_u64() } else { 0 }
     let tail_f = tail.to_f32()
     let total = b.frames + tail
@@ -103,11 +132,37 @@ fn Bus.reverb(mut b: Bus, seconds: f32, damp: f32, mix: f32) {
             l = b.data[i * 2]
             r = b.data[i * 2 + 1]
         }
-        let (wl, wr) = rev.step(l, r, (i & 63) == 0)
+        let bias: f32 = if (i & 63) == 0 { 1.0e-18 } else { 0.0 }
+        if bias > 0.0 { cut_l.flush_denorm(); cut_r.flush_denorm() }
+        let w = (i & 8191) * 2
+        pre[w] = cut_l.step(.HighPass, if std.f32.is_finite(l) { l } else { 0.0 })
+        pre[w + 1] = cut_r.step(.HighPass, if std.f32.is_finite(r) { r } else { 0.0 })
+        let from = ((i + REV_LINE - pre_delay) & 8191) * 2
+        let first_l = rev_smear(mut smear[0], i, 149, 0.65, pre[from])
+        let first_r = rev_smear(mut smear[2], i, 163, 0.65, pre[from + 1])
+        let in_l = rev_smear(mut smear[1], i, 241, 0.62, first_l)
+        let in_r = rev_smear(mut smear[3], i, 257, 0.62, first_r)
+
+        let taps: [f32; 8] = [0.0; 8]
+        for k in 0..8u64 { taps[k] = lines[k * REV_LINE + ((i + REV_LINE - REV_LENGTHS[k]) & 8191)] }
+        let soft = std.simd.f32x4.splat(bias)
+        low_a = std.simd.f32x4.fma(pass_a, std.simd.f32x4.from_array([taps[0], taps[1], taps[2], taps[3]]), pole_a * low_a) + soft
+        low_b = std.simd.f32x4.fma(pass_b, std.simd.f32x4.from_array([taps[4], taps[5], taps[6], taps[7]]), pole_b * low_b) + soft
+        let back_a = low_a * gain_a
+        let back_b = low_b * gain_b
+        let shared = std.simd.f32x4.splat(std.simd.f32x4.reduce_add(back_a + back_b)) * quarter
+        let into_a = std.simd.f32x4.to_array(back_a - shared + std.simd.f32x4.from_array([in_l * 0.42, in_r * 0.42, -in_l * 0.38, -in_r * 0.38]))
+        let into_b = std.simd.f32x4.to_array(back_b - shared + std.simd.f32x4.from_array([in_r * 0.34, -in_r * 0.38, in_l * 0.34, -in_l * 0.38]))
+        let at = i & 8191
+        for k in 0..4u64 {
+            lines[k * REV_LINE + at] = into_a[k]
+            lines[(k + 4) * REV_LINE + at] = into_b[k]
+        }
+
         let g = mix
         if i >= b.frames { g *= (total - i).to_f32() / tail_f }
-        b.data[idx * 2] += wl * g
-        b.data[idx * 2 + 1] += wr * g
+        b.data[idx * 2] += std.simd.f32x4.reduce_add(low_a * left_a + low_b * left_b) * g
+        b.data[idx * 2 + 1] += std.simd.f32x4.reduce_add(low_a * right_a + low_b * right_b) * g
         idx += 1
         if idx == b.frames { idx = 0 }
     }

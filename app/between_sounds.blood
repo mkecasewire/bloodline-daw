@@ -297,7 +297,7 @@ priv fn Model.open_blend(mut m: Model, track: u32) {
     // The second is the sound after the present one, which is in the list too.
     let here = sounds[1..].find_index({ s => same_settings(x.kind, s.params, x.params) })
     let b = if here is .Some(i) { if i + 2 < sounds.len() { i + 2 } else { 1 } } else { std.num.min(1, sounds.len() - 1) }
-    let group = if current_sound(x) is .Some(i) { catalog.sound_group(x.kind, i) } else if catalog.has_pads(x.kind) || x.kind == catalog.ACOUSTIC_KIT { "Drums" } else { "Keys" }
+    let group = if current_sound(x) is .Some(i) { catalog.sound_group(x.kind, i) } else if catalog.is_drums(x.kind) { "Drums" } else { "Keys" }
     m.blend = Blend { trial: true, track, device: x.id, kind: x.kind, group, sounds, b, seed: m.blend.seed }
     m.menu = .Blend
     m.song.begin_trial()
@@ -372,7 +372,7 @@ pub fn Model.blend_input(mut m: Model, mut out: [f64]) -> u64 {
     let held = std.mem.replace(mut m.blend.source, .None)
     let .Some(source) = move held else { return 0 }
     for i in 0..m.blend.next.len() { let _ = source.set_device_param(m.blend.device, i.to_u32(), m.blend.next[i]) }
-    let drums = catalog.has_pads(m.blend.kind) || m.blend.kind == catalog.ACOUSTIC_KIT
+    let drums = catalog.is_drums(m.blend.kind)
     let played: Vec<(f64, f64, i32)> = if drums { [(0.1, 0.3, 36), (0.6, 0.3, 38), (1.1, 0.3, 42)] } else { [(0.1, 1.2, 55)] }
     let xs = [notes.Note { start: x.0, length: x.1, pitch: x.2, velocity: 0.8 } for x in played]
     let size = if source.play_notes(xs, BLEND_SECONDS) { source.render_input(.Track { id: m.blend.track }, mut out) } else { 0 }

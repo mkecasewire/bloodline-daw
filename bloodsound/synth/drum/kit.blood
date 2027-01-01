@@ -20,6 +20,11 @@ pub struct DrumKit {
     priv hits: Vec<HvVoice>
     priv bank: HvBank = HvBank {}
     priv tables: Vec<HitTable>
+    // 1 keeps the original round robin, 0 repeats the same strike.
+    priv variation: f32 = 1.0
+    // Bloodline: whether a hand plays the next strikes, and the bend of written and played ones as a factor.
+    priv by_hand: bool = false
+    priv turns: [f32; 2] = [1.0; 2]
     priv piece_count: Vec<u32>
     priv aux: DbpAuxTables
     priv voice_stem: [u8; 24] = [2u8; 24]
@@ -327,22 +332,22 @@ pub fn DrumKit.trigger(mut k: DrumKit, hit: DrumHit) {
         }
     }
     let p_idx = dp_piece_index(hit.piece)
-    let cnt = k.piece_count[p_idx.to_u64()]
+    let cnt = if k.variation == 0.0 { 0u32 } else { k.piece_count[p_idx.to_u64()] }
     k.piece_count[p_idx.to_u64()] = cnt + 1u32
 
     let rng = hash_event_seed(k.seed ^ DK_SEED_SALT, p_idx, cnt)
     let steady = k.spec.style is .Electronic || hit.piece is .KickSub || k.params[p_idx.to_u64()].mode is .Measured
     let is_jazz = k.jazz.enabled
     let p_jit: f32 = if is_jazz { 0.0045 } else if steady { 0.003 } else { 0.012 }
-    let rr_pitch = 1.0 + rng_bipolar(mut rng) * p_jit
-    let rr_decay = 1.0 + rng_bipolar(mut rng) * (if is_jazz { 0.075 } else { 0.045 })
-    let rr_cut = 1.0 + rng_bipolar(mut rng) * (if is_jazz { 0.11 } else { 0.06 })
+    let rr_pitch = 1.0 + rng_bipolar(mut rng) * k.variation * p_jit
+    let rr_decay = 1.0 + rng_bipolar(mut rng) * k.variation * (if is_jazz { 0.075 } else { 0.045 })
+    let rr_cut = 1.0 + rng_bipolar(mut rng) * k.variation * (if is_jazz { 0.11 } else { 0.06 })
 
     let alt_hand = match hit.piece {
         .Snare | .SnareGhost | .RopeSnare | .HatClosed | .HatHalf | .Ride | .BrushTap | .Darbuka | .Conga | .Bongo | .Shaker => true
         _ => false
     }
-    let hand: f32 = if alt_hand { if (cnt & 1u32) == 0u32 { -1.0 } else { 1.0 } } else { 0.0 }
+    let hand: f32 = k.variation * if alt_hand { if (cnt & 1u32) == 0u32 { -1.0 } else { 1.0 } } else { 0.0 }
     let cut = rr_cut * (1.0 + hand * 0.025)
 
     let raw_vel = if std.f32.is_finite(hit.vel) { hit.vel } else { 0.8 }
@@ -351,7 +356,7 @@ pub fn DrumKit.trigger(mut k: DrumKit, hit: DrumHit) {
     let h_st = if std.f32.is_finite(hit.pitch_st) { clamp_f32(hit.pitch_st, -24.0, 24.0) } else { 0.0 }
     let pitch = std.f64.pow(2.0, (tune + h_st).to_f64() / 12.0).to_f32() * rr_pitch
     let raw_dec = if std.f32.is_finite(hit.decay) { hit.decay } else { 1.0 }
-    let decay = clamp_f32(raw_dec, 0.2, 3.0) * rr_decay
+    let decay = clamp_f32(raw_dec, 0.2, 8.0) * rr_decay
     let pan_exp = std.f32.is_finite(hit.pan) && hit.pan >= -1.0 && hit.pan <= 1.0
     let base_pan = if pan_exp {
         hit.pan
@@ -370,6 +375,14 @@ pub fn DrumKit.trigger(mut k: DrumKit, hit: DrumHit) {
         k.params[dp_piece_index(.HatOpen).to_u64()].out_gain,
     ]
     if sw_rig_try_trigger(mut k.jazz, k.bank, hit, k.params[p_idx.to_u64()], hat_gains, vel, decay, pan_exp, pan, rng) {
+        // sw_rig_prepare already tuned these plates to the kit. Only the last hit's own tuning goes on top.
+        let tuning = std.f64.exp2(h_st.to_f64() / 12.0).to_f32()
+        match hit.piece {
+            .Ride | .RideBell => { k.jazz.ride.by_hand = k.by_hand; k.jazz.ride.tuning = tuning }
+            .Crash => { k.jazz.crash.by_hand = k.by_hand; k.jazz.crash.tuning = tuning }
+            .BrushSweep => {}
+            _ => { k.jazz.hat.by_hand = k.by_hand; k.jazz.hat.tuning = tuning }
+        }
         return
     }
 
@@ -426,6 +439,7 @@ pub fn DrumKit.trigger(mut k: DrumKit, hit: DrumHit) {
         else if av == 4u8 { dv_trigger(mut k.voices[slot], mut k.plates[slot], mut k.hits[slot], k.bank, k.aux.bongo_hi, hit.piece, k.params[pi], tc_nz) }
         else { dv_trigger(mut k.voices[slot], mut k.plates[slot], mut k.hits[slot], k.bank, k.tables[pi], hit.piece, k.params[pi], tc) }
     }
+    k.voices[slot].by_hand = k.by_hand
     // Compensate kick-to-snare sympathetic buzz strictly for JazzStick's -4 dB OH kick trim.
     if k.spec.style is .JazzStick && (hit.piece is .Kick || hit.piece is .KickSub) {
         k.voices[slot].symp_send = 0.78

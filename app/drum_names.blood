@@ -8,6 +8,7 @@ priv const BLOODSYNTH_DRUMS: u64 = 2
 /// The drums of an instrument: the first key with one, and the names from there on. None if its keys are not known to be drums.
 /// A percussion sound of Bloodsynth is one drum at the key where it is at home; the other keys play it higher or lower.
 pub fn Model.drum_names(m: Model, x: session.Device) -> (i32, Vec<str>) {
+    if x.kind == catalog.BS_DRUMS { return (35, catalog.BS_DRUM_NAMES.to_vec()) }
     if catalog.is_drums(x.kind) { return (catalog.DRUM_FIRST.to_i32(), m.pad_names(x)) }
     if x.kind == catalog.BLOODSYNTH {
         let sound = x.params[catalog.BLOODSYNTH_SOUND.to_u64()].to_u64()

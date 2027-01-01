@@ -2,7 +2,7 @@
 import { pull } from './wasm.js'
 
 const PLACE = 'bloodline-face'
-const FRONT = /^(step_surface|edit_surface|read_surface_\w+|app_cursor|app_pointer|app_held|app_face_(info|action|waits|keys|drip\w*))$/
+const FRONT = /^(step_surface|edit_surface|read_surface_\w+|app_cursor|app_pointer|app_held|app_face_(info|action|waits|keys|bar|drip\w*))$/
 
 /** Restore the song even when the window's read, edit or step fails. A retired page must never close a newer surface. */
 export function facing(exports, handle, device, reduced) {
@@ -55,18 +55,32 @@ export function drag(node, event, move, end) {
 }
 
 /** Opens a face or brings the existing one to the front. */
-export function openFace(ui, device, { reduced = false, onAppError, update, press } = {}) {
-  if (window.faceLink) return window.faceLink.show(device)
+export function openFace(ui, device, { reduced = false, onAppError, update, press, listen, automatic = false } = {}) {
+  if (window.faceLink) {
+    if (automatic && window.faceLink.pinned) return
+    return window.faceLink.show(device, !automatic)
+  }
   const { exports: x, handle } = ui
+  // Leave the transport, track heads and the panel accessible on the first opening.
+  const space = automatic && x.app_face_space(handle)
+  const top = Math.floor(space / 2 ** 32)
+  const wide = (space >>> 16) - 8, tall = (space & 65535) - 8
+  if (automatic) {
+    const size = x.app_face_size(handle, device)
+    const width = size >>> 16, height = size & 65535
+    if (!width || wide < 360 || tall < 100 + Math.ceil(360 * height / width)) return
+  }
   const opener = document.activeElement
   const frame = document.createElement('iframe')
   frame.id = 'face'
   frame.title = 'Instrument'
-  frame.style.cssText = 'position:fixed;z-index:5;border:0;box-shadow:0 12px 40px #0007'
-  let popped, face, child, watch, info, place, pressed, selected, bounds, changed
+  // Appended after the song at level zero, below the guide, loading controls and notices.
+  frame.style.cssText = 'position:fixed;z-index:0;border:0;box-shadow:0 12px 40px #0007'
+  let popped, face, child, unlisten, watch, info, place, pressed, selected, bounds, changed
   const link = window.faceLink = {
     onAppError, drag, pinned: false,
     wake() {
+      giveWay()
       const next = x.app_face_selected(handle)
       if (next !== selected && next && !link.pinned) return show(next, false)
       selected = next
@@ -86,6 +100,8 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
       // A covered song may never get its scheduled frame. Drain edits from the visible window instead.
       if (popped) update()
     },
+    // The computer keys go to the page that was clicked last, and still play the instrument there.
+    listen(page) { unlisten = listen?.(page) },
     ready(own, page) {
       face = own
       child = page
@@ -148,6 +164,7 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
     close(reason) {
       if (window.faceLink !== link) return
       window.faceLink = undefined
+      window.removeEventListener?.('keydown', escape, { capture: true })
       clearInterval(watch)
       const page = child
       if (reason) pressed = false // The app has stopped. Do not call its exports for a note-off.
@@ -160,6 +177,27 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
     },
   }
 
+  // The song paints its questions in the canvas. Keep the same browsing context, keys and
+  // geometry throughout a menu change. Only the page surface can ask the frame to step aside.
+  function giveWay() {
+    if (popped) return
+    const waiting = !!x.app_page_waits(handle)
+    if (waiting === (frame.style.visibility === 'hidden')) return
+    if (waiting && document.activeElement === frame) {
+      document.getElementById('surface').focus({ preventScroll: true })
+    }
+    frame.style.visibility = waiting ? 'hidden' : ''
+  }
+
+  // The floating frame may never receive keyboard focus. Leave typing and modal dialogs alone.
+  function escape(event) {
+    if (popped || event.key !== 'Escape' || event.isComposing || event.defaultPrevented ||
+        frame.style.visibility === 'hidden' || event.target?.closest?.('#guide, #notice, #loading') ||
+        event.target?.matches?.('input, textarea, [contenteditable=true]') || document.querySelector?.('dialog[open]')) return
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    if (!event.repeat) link.close()
+  }
   function refresh() {
     const data = pull(x, Uint8Array, (ptr, n) => link.app.app_face_info(handle, ptr, n), 256)
     if (!data.length) return link.close()
@@ -185,9 +223,16 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
     for (const [name, value] of Object.entries(bounds)) frame.style[name] = value + 'px'
   }
   function fit() {
-    const scale = Math.max(0.1, Math.min(place?.scale || 1, limit()))
+    const first = automatic && place?.scale == null
+    const scale = first
+      ? Math.min(1, wide / link.size.width, (tall - chrome()) / link.size.height)
+      : Math.max(0.1, Math.min(place?.scale || 1, limit()))
     const width = Math.round(link.size.width * scale), height = Math.round(link.size.height * scale) + chrome()
-    put({ left: place?.left ?? (innerWidth - width) / 2, top: place?.top ?? 60, width, height })
+    put({
+      left: place?.left ?? ((first ? wide + 8 : innerWidth) - width) / 2,
+      top: place?.top ?? (first ? top + 4 : 60),
+      width, height,
+    })
   }
   function keep() {
     if (!place || !info) return
@@ -204,14 +249,16 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
   function release() {
     keep()
     link.play(null)
+    unlisten?.()
     face?.close()
-    face = child = undefined
+    face = child = unlisten = undefined
   }
   function mount() {
     link.app = facing(x, handle, device, reduced)
     if (popped) popped.location.replace('face.html')
     else {
       fit()
+      giveWay()
       frame.src = 'face.html'
       if (!frame.isConnected) document.body.append(frame)
     }
@@ -220,8 +267,8 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
     if (popped?.closed) { clearInterval(watch); popped = null; release() }
     if (id === device && face) {
       selected = x.app_face_selected(handle)
-      if (focus && !popped) frame.style.zIndex = '6'
-      if (focus) (popped || frame.contentWindow).focus()
+      giveWay()
+      if (focus && (popped || frame.style.visibility !== 'hidden')) (popped || frame.contentWindow).focus()
       return
     }
     const size = x.app_face_size(handle, id)
@@ -234,7 +281,8 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
     mount()
     if (focus) popped?.focus()
   }
-  show(device)
+  window.addEventListener?.('keydown', escape, { capture: true })
+  show(device, !automatic)
 }
 
 export function close() { window.faceLink?.close() }

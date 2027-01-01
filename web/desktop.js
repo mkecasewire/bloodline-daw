@@ -52,8 +52,8 @@ export async function besideProject(project, companion, wanted) {
   }))
 }
 
-// Set this to the HTTPS release page when the installer is available.
-export const download = null
+// The release page, the same as in desktop/updates.cjs. It has the programs for Windows, Mac and Linux.
+export const download = 'https://github.com/mkecasewire/bloodline-daw/releases/tag/app'
 
 export const desktopCopies = desktop && (async (action, data) => {
   const { value, error } = await desktop.ask('copies', action, data)

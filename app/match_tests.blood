@@ -170,3 +170,74 @@ test "a match raises a Main that is all the way down, and says before where Main
         r.click_on(0, "Change settings")
     }
 }
+
+// Starts a match, answers it, and adds the effects.
+priv fn match_added(mut r: Rig, press: str, low: f64) {
+    r.redraw()
+    r.click_on(0, press)
+    assert r.m.match_report(3, sample_match_report(1.0, low, -1.2, 1.6, 2.5, 0.0), "")
+    r.redraw()
+    r.click_on(0, "Add to Main")
+}
+
+test "a match after saving and opening asks, and then leaves three effects of its own" {
+    let first = opened_match()
+    let .Some(reverb) = first.m.song.add_effect(0, catalog.REVERB, 0) else { assert false }
+    match_added(mut first, "Start", 1.8)
+    let r = Rig.new()
+    assert r.m.load(std.text.from_utf8_slice(first.m.song.save()) ?? "")
+    let saved = [d.clone() for d in r.m.song.project().main_effects]
+    assert saved.len() == 4
+    for (press, count) in [("Keep them", 7u64), ("Replace them", 4)] {
+        r.m.on_match(.Open)
+        r.redraw()
+        let asked = r.m.effects.len()
+        r.click_on(0, "Start")
+        // Nothing starts before the answer.
+        assert r.m.match_song.asking && r.m.match_song.stage is .Settings && r.m.effects.len() == asked
+        match_added(mut r, press, -1.5)
+        let chain = r.m.song.project().main_effects
+        assert chain.len() == count && chain[0].id == reverb && chain[count - 3].params[catalog.BAND_GAIN] == -1.5
+        if press == "Keep them" {
+            assert chain[0..4].to_vec() == saved && r.m.song.undo()
+            r.click_on(0, "Change settings")
+        }
+    }
+}
+
+test "a match never takes its effects away once a person has changed them, unless told to" {
+    let r = opened_match()
+    match_added(mut r, "Start", 1.8)
+    assert r.m.song.set_device_param(r.m.match_song.added[1], catalog.COMP_RATIO.to_u32(), 8.0)
+    let own = [d.clone() for d in r.m.song.project().main_effects]
+    r.redraw()
+    r.click_on(0, "Change settings")
+    r.click_on(0, "Start")
+    assert r.m.match_song.asking
+    match_added(mut r, "Keep them", -1.5)
+    assert r.m.song.project().main_effects.len() == 6 && r.m.song.project().main_effects[0..3].to_vec() == own
+    // The new ones are known, and go without a question, unless one is changed while the song is measured.
+    r.click_on(0, "Change settings")
+    r.click_on(0, "Start")
+    assert !r.m.match_song.asking
+    let limiter = r.m.match_song.added[2]
+    assert r.m.song.set_device_param(limiter, catalog.LIMIT_CEILING.to_u32(), -6.0)
+    assert r.m.match_report(3, sample_match_report(1.0, 0.5, -1.2, 1.6, 2.5, 0.0), "")
+    r.redraw()
+    r.click_on(0, "Add to Main")
+    assert r.m.song.device(limiter).is_some() && r.m.song.project().main_effects.len() == 6 && r.m.match_song.problem.contains("changed")
+}
+
+test "after Add to Main the button is dim until the effects are gone" {
+    let r = opened_match()
+    match_added(mut r, "Start", 1.8)
+    let after = r.m.song.save()
+    r.redraw()
+    assert r.m.match_placed()
+    r.m.on_match(.Add)
+    assert r.m.song.save() == after && r.m.song.undo()
+    assert !r.m.match_placed() && r.m.song.project().main_effects.is_empty()
+    r.redraw()
+    r.click_on(0, "Add to Main")
+    assert r.m.song.project().main_effects.len() == 3
+}

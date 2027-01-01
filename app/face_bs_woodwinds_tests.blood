@@ -1,0 +1,18 @@
+namespace app;
+
+test "bs_woodwinds shows the chosen body, exposes every setting and edits the song" {
+    let r = air_rig(catalog.BS_WOODWINDS)
+    let id = edited(r)
+    for i in 1..catalog.param_count(catalog.BS_WOODWINDS) {
+        let .Some(p) = catalog.param(catalog.BS_WOODWINDS, i) else { assert false; return }
+        let (x, y, w, h) = r.control(p.name)
+        assert x >= 0.0 && y >= 0.0 && x + w <= r.m.w && y + h <= r.m.h
+    }
+    assert painted_text(r).contains("bs-woodwinds-body-8 0")
+    r.press_button("Harmonica")
+    assert painted_text(r).contains("bs-woodwinds-body-8 7")
+    let (x, y, w, _) = r.control("Vibrato")
+    r.drag(0, (x + w / 2.0, y + 48.0), (x + w / 2.0, y + 18.0))
+    assert r.m.song.device(id) is .Some(d) && d.params[2] > 0.0
+    assert r.m.song.undo() && r.m.song.device(id) is .Some(before) && before.params[2] == 0.0
+}

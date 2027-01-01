@@ -1,5 +1,13 @@
 import { test as base, expect } from '@playwright/test'
 
+/** Click-through tests that need the whole timeline visible. Runs before the app opens. */
+export function panelsOnly() {
+  if (window === top && location.protocol.startsWith('http')) {
+    const settings = JSON.parse(localStorage.getItem('bloodline-settings'))
+    localStorage.setItem('bloodline-settings', JSON.stringify({ ...settings, autoWindows: false }))
+  }
+}
+
 /** Opens the test page and waits for its modules. */
 export async function visit(page, query = '') {
   await page.goto(`/test.html${query}`)

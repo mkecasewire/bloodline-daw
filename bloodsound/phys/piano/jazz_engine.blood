@@ -1,11 +1,11 @@
-/// `JazzGrand` v2 engine: 64 voices, wired 4-zone stereo `Soundboard2D`, stereo mid/side
+/// `JazzGrand` v2 engine: 12 voices, wired 4-zone stereo `Soundboard2D`, stereo mid/side
 /// `SympatheticBank` pair, un-gated parametric `JazzAction` (strike/release/pedal), click-free
 /// same-key retrigger and 4 ms cosine-faded voice stealing, and clean `room_mix == 0` dry mode.
 /// Shares calibration, voicing, regulation, pedal, tail-ring, and output-stage math with
 /// `PianoCore` via `piano/shared.blood` and `sy_process_slice` in `sympathetic.blood`.
 namespace bloodsound
 
-priv const PS2_VOICES: u64 = 64
+priv const PS2_VOICES: u64 = 12
 priv const PS2_PARAMS: u64 = 30
 
 priv struct JazzGrandCore {
@@ -61,10 +61,17 @@ priv fn ps2_board_config(k: PhysKnobs) -> SoundboardConfig {
 }
 
 priv fn ps2_new(move book: JazzBook, base: [f32; 30]) -> JazzGrandCore {
-    let voices: Vec<PnVoice> = Vec.with_capacity(PS2_VOICES)
-    for _ in 0..PS2_VOICES { voices.push(pn_new()) }
+    let core = ps2_unvoiced(move book, base)
+    core.voices.reserve(PS2_VOICES)
+    for _ in 1..PS2_VOICES { core.voices.push(pn_new()) }
+    ps2_configure(mut core)
+    core
+}
+
+priv fn ps2_unvoiced(move book: JazzBook, base: [f32; 30]) -> JazzGrandCore {
+    let voices: Vec<PnVoice> = [pn_new()]
     let knobs = PhysKnobs.nominal()
-    let core = JazzGrandCore {
+    JazzGrandCore {
         book: move book, ncfg: pn_noise_config(), voices,
         board: Soundboard2D.new(ps2_board_config(knobs)),
         bank: SympatheticBank.new(), bank_s: SympatheticBank.new(),
@@ -77,11 +84,14 @@ priv fn ps2_new(move book: JazzBook, base: [f32; 30]) -> JazzGrandCore {
         board_mix: base[26], room_used: false,
         ratio: 1.0, seed: PG_SEED_DEFAULT, strikes: 0, frame: 0,
     }
-    ps2_configure(mut core)
-    core
 }
 
 priv fn ps2_configure(mut p: JazzGrandCore) {
+    ps2_configure_keys(mut p, 0, 88)
+}
+
+// A waiting player works out only these keys. The last group balances them against each other.
+priv fn ps2_configure_keys(mut p: JazzGrandCore, first: u64, end: u64) {
     let k = p.knobs.clamped()
     p.knobs = k
     let t = p.trim
@@ -92,10 +102,10 @@ priv fn ps2_configure(mut p: JazzGrandCore) {
     color.duplex_db = t[29]
     p.color = color
     p.board_mix = clamp_f32(t[26] * (0.4 + 1.2 * k.body), 0.0, 0.65)
-    p.board.set_config(ps2_board_config(k))
-    let level: [[f32; 3]; 88] = [[0.0; 3]; 88]
-    for i in 0..88 { level[i] = pn_loudness(p.book, (21 + i).to_u8(), p.color) }
-    p.even = pg_regulate_curve(level)
+    if first == 0 { p.board.set_config(ps2_board_config(k)) }
+    for i in first..end { p.even[i] = pn_loudness(p.book, (21 + i).to_u8(), p.color) }
+    if end < 88 { return }
+    p.even = pg_regulate_curve(p.even)
     let hz: [f64; 88] = [0.0; 88]
     let hzs: [f64; 88] = [0.0; 88]
     for i in 0..88 {
@@ -292,7 +302,7 @@ priv fn ps2_render_slice(
     let use_board = p.board_mix > 0.0005
     for v in mut p.voices {
         if !v.active { continue }
-        pn_render(mut v, p.ncfg, n, hi_end, mut vl, mut vr)
+        bs_jazz_voice(mut v, p.ncfg, n, hi_end, mut vl, mut vr)
         if use_board {
             let b0 = v.bw[0]; let b1 = v.bw[1]; let b2 = v.bw[2]; let b3 = v.bw[3]
             for i in 0..n {

@@ -259,3 +259,38 @@ test "a row of the launcher becomes a song, its short loops side by side" {
     check_song(r.m, 32.0)
     assert song_clips(r.m, bass, 32.0)[0].dur == 4.0
 }
+
+test "a bass with the kick plays the roots in the parts of the song that have no drums" {
+    let r = loop_rig(1)
+    let bass = r.m.song.add_track("Bass") ?? 0
+    r.m.song.set_instrument(bass, catalog.SYNTH)
+    let id = r.m.song.add_effect(bass, catalog.NOTE_BASSPLAYER, 0) ?? 0
+    assert r.m.song.set_device_param(id, catalog.BASS_STYLE, 5.0)
+    assert r.m.song.add_note_clip(bass, "Chord", 0.0, 32.0, [notes.Note { start: 0.0, length: 32.0, pitch: 60, velocity: 0.8 }]).is_some()
+    pick_loop(mut r)
+    open_song(mut r)
+    let last = r.m.loop_song.parts.len() - 1
+    r.m.loop_song.tracks[0].plays[last] = false
+    r.m.loop_song.tracks[1].plays[last] = true
+    r.m.loop_song.tracks[1].plays[last - 1] = true
+    write_it(mut r)
+    let p = r.m.song.project()
+    let (from, to) = (p.markers[last].beat, p.length())
+    let style = session.Control { track: bass, target: id, param: catalog.BASS_STYLE }
+    let .Some(lane) = r.m.song.lane(style) else { assert false; return }
+    assert lane.value_at(0.0) == 5.0 && lane.value_at(from + 1.0) == 0.0 && lane.value_at(from - 1.0) == 5.0
+    // The roots sound on beats 1 and 3 of each bar there. The notes of the bass are the last ones of the render, in seconds.
+    let out = Vec.filled(20000, 0.0f64)
+    let len = r.m.song.render_input(session.Part.Track { id: bass }, mut out)
+    assert len <= 20000
+    let tempo = r.m.bpm()
+    let beats: Vec<f64> = []
+    for i in 0..out[16].to_u64() {
+        let n = len - 4 * out[16].to_u64() + 4 * i
+        let beat = session.seconds_to_beats(out[n], tempo)
+        if out[n + 2] % 12.0 == 0.0 && beat > from - 0.01 && !beats.any({ b => std.f64.abs(b - beat) < 0.01 }) { beats.push(beat) }
+    }
+    assert std.f64.abs(beats.len().to_f64() - (to - from) / 2.0) < 0.01
+    r.key(CTRL, 122.0)
+    assert r.m.song.lane(style).is_none() && to > from
+}

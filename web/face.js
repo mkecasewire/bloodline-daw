@@ -83,6 +83,8 @@ async function startFace() {
     event.stopImmediatePropagation()
     if (!event.repeat) link.action(3)
   }, true)
+  // Before the app's own keys, so that a key that is a note never becomes a shortcut.
+  link.listen(window)
   if (floating) {
     find('header').onpointerdown = e => {
       if (!e.button && !e.target.closest('button')) link.move(e.currentTarget, e)
@@ -106,6 +108,23 @@ async function startFace() {
   let ui
   ui = await start({ app, onFrame() { link.onFrame(); front(ui) }, onAppError: link.onAppError })
   if (owner.faceLink !== link || link.app !== app) return ui.close()
+  // The struck instruments share the face keyboard's playing and release path.
+  surface.addEventListener('pointerdown', event => {
+    if (event.button || !event.isPrimary || !app.app_face_bar) return
+    const box = surface.getBoundingClientRect()
+    const bar = e => app.app_face_bar(ui.handle, (e.clientX - box.left) * link.size.width / box.width,
+      (e.clientY - box.top) * link.size.height / box.height)
+    let last = bar(event)
+    if (!last) return
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    link.play(last)
+    link.drag(surface, event, e => {
+      const next = bar(e)
+      if (next !== last) link.play(next || null)
+      last = next
+    }, () => link.play(null))
+  }, true)
   front(ui)
   link.ready(ui, {
     title(name, sound) {

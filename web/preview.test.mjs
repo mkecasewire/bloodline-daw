@@ -4,7 +4,7 @@ import { createPreview } from './preview.js'
 
 const sample = { rate: 8000, channels: [new Float32Array(8000)] }
 
-function setup(read = async () => sample) {
+function setup(read = async () => sample, more = {}) {
   const sources = []
   const levels = []
   const problems = []
@@ -32,7 +32,7 @@ function setup(read = async () => sample) {
   }
   const player = createPreview({
     context: () => ctx,
-    store: { sample(id) { reads.push(id); return read(id) } },
+    store: { sample(id) { reads.push(id); return read(id) }, ...more },
     report: (problem) => problems.push(problem),
     onState: (...args) => states.push(args),
   })
@@ -105,4 +105,17 @@ test('a sample that asks for it repeats without a fade at its end, until it is s
   player.stop()
   assert.deepEqual(levels[0].slice(-2), [['setValueAtTime', 1, 7.5], ['linearRampToValueAtTime', 0, 7.505]])
   assert.equal(sources[0].stopAt, 7.505)
+})
+
+test('a long recording is read only once it is played', async (t) => {
+  const info = { 1: { rate: 8000, frames: 8000 * 3600 }, 2: { rate: 8000, frames: 8000 } }
+  const { player, sources, reads } = setup(undefined, { sampleInfo: async (id) => info[id] })
+  t.after(() => player.stop())
+  await player.select(1)
+  assert.deepEqual(reads, [])
+  await player.play()
+  assert.deepEqual(reads, [1])
+  assert.equal(sources.length, 1)
+  await player.select(2)
+  assert.deepEqual(reads, [1, 2])
 })

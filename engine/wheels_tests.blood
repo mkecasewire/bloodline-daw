@@ -14,13 +14,13 @@ priv fn with_wheels(move words: Vec<f64>, bend: [(f64, f64)], modulation: [(f64,
 }
 
 priv fn wheel_words(kind: u32, bend: [(f64, f64)], modulation: [(f64, f64)]) -> Vec<f64> {
-    let words = with_devices(with_notes(plan([1.0], []), [note(0, 20000, if catalog.is_drums(kind) { catalog.DRUM_FIRST } else { 57 })]), [(9.0, 0.0, kind)])
+    let words = with_devices(with_notes(plan([1.0], []), [note(0, 20000, simple_key(kind))]), [(9.0, 0.0, kind)])
     tune_simply(mut words, kind)
     with_wheels(move words, bend, modulation)
 }
 
 test "a written bend sounds as the same move did live, on every instrument and for every block size" {
-    for kind in synth.KINDS {
+    for kind in wheel_test_kinds() {
         // A sound of Drip Synth is wide and drifts a little, so its pitch cannot be measured like this.
         if kind == catalog.BLOODSYNTH || kind == catalog.DRIP { continue }
         let live = sweep_wheels(kind, 128, 0.0)
@@ -130,7 +130,7 @@ test "wheels off the range, twice or on a missing track are refused, and renderi
 }
 
 test "written pressure is heard on everything but drums, the same for every block size" {
-    for kind in synth.KINDS {
+    for kind in wheel_test_kinds() {
         if kind == catalog.BLOODSYNTH { continue }
         let live: Vec<f32> = []
         for block in [128u64, 7, 4096] {
@@ -160,10 +160,10 @@ priv fn with_range(move words: Vec<f64>, semitones: f64) -> Vec<f64> {
 }
 
 test "a range of twelve semitones is an octave from the hand and from the song, on every instrument" {
-    for kind in synth.KINDS {
+    for kind in wheel_test_kinds() {
         // A sound of Drip Synth drifts too much for this measurement; by frequency it reaches the octave.
         if kind == catalog.BLOODSYNTH || kind == catalog.DRIP || kind == catalog.TRANSITIONS || kind == catalog.DRUMS { continue }
-        let key: u32 = if catalog.is_drums(kind) { catalog.DRUM_FIRST } else { 57 }
+        let key = simple_key(kind)
         let sounds: Vec<Vec<f32>> = []
         for (semitones, bend) in [(2.0f64, 0.0f64), (12.0, 1.0)] {
             let e = wheel_player(kind, [])

@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { alloc, instantiate } from '../../web/wasm.js'
+import { wholeEngine } from '../whole_engine.mjs'
 import { decodeTrap } from '../../web/blood-ui/trap.js'
 import { damageBytes, damageJson, damageLines, damageXml, HOSTILE_FLOATS, HOSTILE_INTS, randomFlac, randomMidi, randomSampled, randomWave } from './damage.mjs'
 import { SOUNDS } from './sounds.mjs'
@@ -743,6 +744,7 @@ const CALLS = {
     app_support_failed: ['h'],
     app_similar_ask: ['h', 'out8'],
     app_similar_found: ['h', 'id', 'map'],
+    app_speech_notes: ['h', 'id', 'map'],
     app_beatbox_hits: ['h', 'id', 'map'],
     app_table_sound: ['h', 'text', 'rate', 'frames', 'f32'],
     app_table_over: ['h', 'px', 'px'],
@@ -1115,6 +1117,8 @@ const CALLS = {
     app_live_note: ['h', 'id', 'channel'],
     app_live_pedal: ['h', 'time'],
     app_panel_keys: ['h', 'channel'],
+    app_auto_windows: ['h', 'channel'],
+    app_face_space: ['h'],
     app_grip_plan: ['h', 'out64'],
     app_chord_pad: ['h', 'id', 'channel'],
     app_gamepad_wanted: ['h'],
@@ -1190,6 +1194,7 @@ const CALLS = {
     app_rescue: ['h', 'ids', 'time', 'time', 'time', 'channels', 'channel', 'id'],
     app_idea_track: ['h'],
     app_cursor: ['h'],
+    app_page_waits: ['h'],
     app_face_info: ['h'],
     app_face_keys: ['h'],
     app_face_key: ['h', 'channel'],
@@ -1291,7 +1296,8 @@ const CHAINS = {
 
 /** Modules of the site that no target opens, so that new ones are noticed. */
 export function unattacked(folder = join(root, 'dist')) {
-  const opened = new Set(TARGETS.flatMap((target) => MODULES[target]))
+  // Every engine here has families.wasm in it.
+  const opened = new Set(['families', ...TARGETS.flatMap((target) => MODULES[target])])
   return readdirSync(folder).filter((file) => file.endsWith('.wasm') && !opened.has(file.slice(0, -5)))
 }
 /** Exports of the module that no table names, so that new ones are noticed. */
@@ -1321,7 +1327,7 @@ const WHOLE = ['bits', 'beats', 'id', 'channels', 'channel', 'frames', 'at', 'mo
 function argument(r, kind) {
   // Now and then a handle that is not one, or one of something else.
   if (HANDLES.has(kind)) return r.chance(0.95) ? (kind === 'h' ? 'h' : r.pick(['new', 'new', 'new', 'old'])) : String(r.pick([0, 1, 2, 4294967296, 2 ** 53, 'h', 'old']))
-  if (kind === 'sound' || kind.startsWith('inout')) return `${r.pick([...LENGTHS, 48000])}*${r.chance(0.7) ? r.pick(Object.keys(SHAPES)) : r.pick(HOSTILE_FLOATS)}`
+  if (kind === 'sound' || kind.startsWith('inout')) return `${r.pick([...LENGTHS, 48000])}*${r.chance(0.7) ? r.pick(ANY_SOUND) : r.pick(HOSTILE_FLOATS)}`
   if (kind === 'numbers') return r.pick(['[]', '[0]', '[1,2,3]', '[0,0,1,1]', '[0,0,0.5,1,1,1.5]', '[1,1,0,0]', '[-1,1e308,NaN,2]', `${r.pick([9, 20, 1000])}*${r.pick(HOSTILE_FLOATS)}`])
   // A whole song at once may take long.
   if (kind === 'piece') return String(r.pick(SANE.piece))
@@ -1358,7 +1364,7 @@ function argument(r, kind) {
   if (kind === 'map') return r.pick(['[0,0,1,1]', '[0,0,0.5,1,1,1.5]', '[0,0,1,0]', '[1,1,0,0]', '[0,0,1]', '[0,0,1e-9,1e6]', '[]', '4*NaN'])
   if (kind === 'plan') return r.pick(['plan', 'plan', 'plan', '[1]', '[]', '12*0', '4096*NaN'])
   // The first is a scale that moves each key up by one.
-  if (kind === 'words') return r.pick(['[203,18,0,13,0,0,0,127,2,3,4,5,6,7,8,9,10,11,12,13,0]', '[206,1,0.5,1,0,3,0,0.25,4,9,4,1]', '[201,21,0,1,4,0,0.5,0,1,0,12,0,0,2,0,3,0,0,0,1,4,0,1,2,2,2,0,5,8,0,6,1,-4,1]', '[206,1,0.5,1,0,1e15,0,0]', '[212,42,2,5,16,0,4,0,0.8,25,0,1,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,9,2,0,1,2,3]', '[211,9,20,100,0.1,1,0,1,4,2,50,1,7,3,0,2,3,1,5,0]', '[210,9,30,2,50,20,8,10,20,50,0,1,0,2,0,0,4,200]', '[209,39,5,5,1,0.3,2,1,7,102399596,115199437,15999438,95999999,7999436,110399437,123199598,12799839,92799436,4799597,107199438,119999839,20799596,100799437,1599438,103999999,116799436,17599437,97599598,9599839,111999436,113599597,14399438,94399839,6399596,108799437,121599438,22399999,91199436,3199437,105599598,118399839,1,0,2,0,1,4,32]', '[]', '[203,18]', '[1,0]', '[203,18,99,99,9,99,-1,200,14,3,4,5,6,7,8,9,10,11,12,13]', '[213,5,1,40,48,1,1,2,1000,3,0,0,1,68719476735,2,30212620945,0,2,0,0,2,1]', '[214,13,1,2,80,2,4,-9,70,1,32,14,60,0,1,1,1000,2,0,68719476735,2,30212620945]', '[215,3,1,60,36,2,0,3,0,0,1000,2,1000,0,1,1,0,127]', '[216,11,3,0,0,2,3,1,0.5,36,5,100,50,1,1000,2,0,68719476735,2,30212620945]', '[217,5,40,70,1,3,1,2,0,2,0,30,2,90,4,2,0,0,2,1]', '20*NaN', '20*1e300'])
+  if (kind === 'words') return r.pick(['[203,18,0,13,0,0,0,127,2,3,4,5,6,7,8,9,10,11,12,13,0]', '[206,1,0.5,1,0,3,0,0.25,4,9,4,1]', '[201,21,0,1,4,0,0.5,0,1,0,12,0,0,2,0,3,0,0,0,1,4,0,1,2,2,2,0,5,8,0,6,1,-4,1]', '[206,1,0.5,1,0,1e15,0,0]', '[212,42,2,5,16,0,4,0,0.8,25,0,1,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,9,2,0,1,2,3]', '[211,9,20,100,0.1,1,0,1,4,2,50,1,7,3,0,2,3,1,5,0]', '[210,9,30,2,50,20,8,10,20,50,0,1,0,2,0,0,4,200]', '[209,39,5,5,1,0.3,2,1,7,102399596,115199437,15999438,95999999,7999436,110399437,123199598,12799839,92799436,4799597,107199438,119999839,20799596,100799437,1599438,103999999,116799436,17599437,97599598,9599839,111999436,113599597,14399438,94399839,6399596,108799437,121599438,22399999,91199436,3199437,105599598,118399839,1,0,2,0,1,4,32]', '[]', '[203,18]', '[1,0]', '[203,18,99,99,9,99,-1,200,14,3,4,5,6,7,8,9,10,11,12,13]', '[213,5,1,40,48,1,1,2,1000,3,0,0,1,68719476735,2,30212620945,0,2,0,0,2,1]', '[214,13,1,2,80,2,4,-9,70,1,32,14,60,0,1,1,1000,2,0,68719476735,2,30212620945]', '[215,3,1,60,36,2,0,3,0,0,1000,2,1000,0,1,1,0,127]', '[216,11,3,0,0,2,3,1,0.5,36,5,100,50,1,1000,2,0,68719476735,2,30212620945]', '[217,5,40,70,1,3,1,2,0,2,0,30,2,90,4,2,0,0,2,1]', '[218,8,5,28,52,0,0.5,0.7,0,0.85,4,1000,1,0,68719476735,1002,2,0,3,6,75782,1001,2,0.5,1,2,1,0,4,2,5,2,0,6,0,6,5]', '20*NaN', '20*1e300'])
   if (kind === 'names') return r.pick(['"[\\"Main\\",\\"Drums\\"]"', '"[\\"Main\\",\\"Drums\\"]"', '"[]"', '"[\\"\\",\\"\\\\u0000\\"]"', `"[${Array(9).fill('\\"a\\"')}]"`, '"[1]"', '[255]'])
   if (kind === 'cuts') return r.pick(['[1,2.5,9]', '[0.04,0.08,86400]', '[5e-324,1e-9,1]', '8193*1', '[2,1]', '[1,NaN]', '[]'])
   // As much as the page asks for at once, 16 columns.
@@ -1394,7 +1400,11 @@ const SHAPES = {
   hits: (i, x) => (0.6 * x + Math.sin(i / 90)) * Math.exp(-(i % 12000) / 900),
   loud: (i, x) => 1e6 * x,
   huge: (i, x) => 3e38 * x,
+  // Four voiced syllables a second at 16 kHz.
+  speech: (i) => (i % 4000 < 2600 ? 0.55 * Math.sin((Math.PI * (i % 4000)) / 2600) * Math.sin((i % 4000) * 0.07854) : 0),
 }
+// `speech` is only for what listens to it.
+const ANY_SOUND = ['noise', 'tone', 'hits', 'loud', 'huge']
 
 // Whether a kind is an array; the others are numbers and handles.
 const isSlice = (kind) => /^(f32|i32|out|inout|sound|side|numbers|text|file|audio|header|bytes|levels|lines|scala|xml|score|vital|said|abc|lmms|hydrogen|module|midi|audacity|aaf|ardour|guitar|voices|lyrics|map|json|names|cuts|plan|ids|words|fit)/.test(kind)
@@ -1615,7 +1625,7 @@ function reader(name, modules, extension, random, units = letters) {
 
 /** Loads the modules a target needs. `files` replaces some of them, for a test with faults built in. */
 export function open(target, files = {}) {
-  const modules = Object.fromEntries(MODULES[target].map((name) => [name, new WebAssembly.Module(readFileSync(files[name] ?? moduleFile(name)))]))
+  const modules = Object.fromEntries(MODULES[target].map((name) => [name, new WebAssembly.Module(name === 'engine' && !files[name] ? wholeEngine(join(root, 'dist')) : readFileSync(files[name] ?? moduleFile(name)))]))
   if (target === 'flac') return { ...reader('flac', modules, 'flac', randomFlac), modules }
   if (target === 'midi') return { ...reader('midi', modules, 'mid', randomMidi), modules }
   if (target === 'sampled') return { ...reader('sampled', modules, 'sfz', randomSampled), modules }

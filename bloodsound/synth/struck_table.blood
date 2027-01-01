@@ -50,6 +50,9 @@ pub fn StruckTable.decode(raw: [u16]) -> StruckTable {
     let np = std.num.min(STRUCK_PARTIALS, raw[1].to_u64())
     let size = STRUCK_HEAD + nl * raw[1].to_u64() * STRUCK_ROW
     if raw.len() < size { return t }
+    // The knot spacing is the same for every partial of every layer.
+    let gaps = [0.0f32; 19]
+    for k in 0..gaps.len() { gaps[k] = (struck_knot_s(k + 1) - struck_knot_s(k)).to_f32() }
     t.partials = np
     for l in 0..nl {
         for p in 0..np {
@@ -58,7 +61,7 @@ pub fn StruckTable.decode(raw: [u16]) -> StruckTable {
             t.start.push(raw[at + 1].to_f32() / 360.0)
             for k in 0..STRUCK_KNOTS {
                 t.level.push(-0.5 * raw[at + 2 + k].to_f32())
-                t.detune.push(if k + 1 < STRUCK_KNOTS { (raw[at + 2 + STRUCK_KNOTS + k].to_f32() - 500.0) / 90.0 / (struck_knot_s(k + 1) - struck_knot_s(k)).to_f32() } else { 0.0 })
+                t.detune.push(if k + 1 < STRUCK_KNOTS { (raw[at + 2 + STRUCK_KNOTS + k].to_f32() - 500.0) / 90.0 / gaps[k] } else { 0.0 })
             }
         }
     }

@@ -4,6 +4,21 @@
 namespace catalog
 
 /// The settings in saved order.
-pub const BS_MALLETS_CONTROLS: [BloodsoundControl; 1] = [
-    BloodsoundControl { key: "exc.tilt_db", name: "Brightness", text: "A darker or a brighter stroke." }
+pub const BS_MALLETS_CONTROLS: [BloodsoundControl; 16] = [
+    BloodsoundControl { key: "exc.tilt_db|music_box.brightness|res.bright", name: "Brightness", text: "A darker or a brighter stroke." }
+    BloodsoundControl { key: "exc.ring|music_box.ring|res.t60_scale", name: "Ring", text: "From a short tap to a note that rings freely." }
+    BloodsoundControl { key: "exc.release_ms|exc.damp_ms", name: "Release", text: "How slowly the damper stops the note when you let go." }
+    BloodsoundControl { key: "exc.noise_db|exc.noise", name: "Tap", text: "Bring out the noise of the strike." }
+    BloodsoundControl { key: "exc.thump_db", name: "Thump", text: "Bring out the low knock under the note." }
+    BloodsoundControl { key: "exc.loud_db", name: "Touch", text: "How much louder a hard stroke sounds than a soft one." }
+    BloodsoundControl { key: "exc.loose_db", name: "Variation", text: "How much the strength varies from stroke to stroke." }
+    BloodsoundControl { key: "exc.dark_db", name: "Soft strokes", text: "Make the quietest strokes darker." }
+    BloodsoundControl { key: "exc.f_1mm_n", name: "Hardness", text: "Strike the mug with a softer or harder tip." }
+    BloodsoundControl { key: "music_box.lid", name: "Lid", text: "Close or open the music box lid." }
+    BloodsoundControl { key: "music_box.pin_click", name: "Pin click", text: "Bring out the click as a pin slips off a tooth." }
+    BloodsoundControl { key: "music_box.shimmer", name: "Shimmer", text: "Let the other teeth of the music box sing along." }
+    BloodsoundControl { key: "exc.swirl_hz", name: "Brush speed", text: "How fast the brush moves in circles." }
+    BloodsoundControl { key: "exc.swirl", name: "Swirl", text: "How much the sound rises and falls with each turn." }
+    BloodsoundControl { key: "exc.wires", name: "Wires", text: "How many wires touch the surface at once." }
+    BloodsoundControl { key: "exc.hiss_db", name: "Hiss", text: "Bring out the rustle of the brush." }
 ]

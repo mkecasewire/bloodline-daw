@@ -81,6 +81,7 @@ test('open, detach, return, detach, close and reopen, with no hidden-page frame 
     app_face_front(h, on) { front = on; return true },
     app_face_open: () => true, app_face_close() { retired++ },
     app_face_size: () => (800 << 16) + 400, app_face_selected: () => 1, app_shortcuts: () => 0,
+    app_page_waits: () => false,
     app_face_waits: () => !!front, app_face_keys: () => 5n,
     app_face_info(h, ptr) {
       const data = new TextEncoder().encode('1 5 3\nKick maker\nBright')
@@ -92,18 +93,26 @@ test('open, detach, return, detach, close and reopen, with no hidden-page frame 
   function ready() {
     const { app } = window.faceLink
     assert.equal(app.open_surface(800, 400), 2n)
+    window.faceLink.listen(pages)
     window.faceLink.ready({ listenFor() {}, close: app.close_surface }, {
       title(name, sound) { assert.deepEqual([name, sound], ['Kick maker', 'Bright']) },
       stopped() { stops++ }, keys(bits) { assert.equal(bits, 5n) },
     })
   }
-  openFace(ui, 1, { update() { edits++ } })
+  let listening = 0
+  const listen = (page) => {
+    assert.equal(page, pages)
+    listening++
+    return () => listening--
+  }
+  openFace(ui, 1, { update() { edits++ }, listen })
   ready()
   assert.ok(attached)
   window.faceLink.wake()
   window.faceLink.detach()
   ready()
   assert.ok(!attached)
+  assert.equal(listening, 1)
   window.faceLink.onFrame()
   assert.equal(edits, 1)
   openFace(ui, 1)
@@ -117,6 +126,7 @@ test('open, detach, return, detach, close and reopen, with no hidden-page frame 
   poll()
   assert.equal(window.faceLink, undefined)
   assert.equal(retired, 4)
+  assert.equal(listening, 0)
   openFace(ui, 1)
   ready()
   window.faceLink.close('The song stopped')
@@ -135,7 +145,7 @@ test('pinned face key switches the shared live route to A and restores selected 
   const b = { id: 2, effects: ['Chord'], layers: [1], fingers: false }
   let route = b
   const x = {
-    app_face_selected: () => b.id, app_face_size: () => (900 << 16) + 520,
+    app_page_waits: () => false, app_face_selected: () => b.id, app_face_size: () => (900 << 16) + 520,
     app_face_key(h, down) { route = down ? a : b; return true },
   }
   const played = []
@@ -149,4 +159,92 @@ test('pinned face key switches the shared live route to A and restores selected 
   face.close()
   assert.deepEqual(played, [[60, a], [62, a], [null, b], [64, a], [null, b]])
   assert.equal(route, b)
+})
+
+test('automatic windows fit above the panel, respect Pin and leave the keyboard in the song', t => {
+  const song = new EventTarget()
+  let focused = 0, attached = false, available = 250
+  const frame = { style: {}, remove() { attached = false }, contentWindow: { focus() { focused++ } } }
+  const setup = {
+    window: song, innerWidth: 1280, innerHeight: 720,
+    document: { createElement: () => frame, body: { append() { attached = true } } },
+  }
+  Object.assign(globalThis, setup)
+  t.after(() => { for (const key of Object.keys(setup)) delete globalThis[key] })
+  const x = {
+    memory: { buffer: new ArrayBuffer(512) }, blood_alloc: () => 8, blood_free() {},
+    app_face_space: () => 40 * 2 ** 32 + 1032 * 65536 + available,
+    app_page_waits: () => false,
+    app_face_size: () => (1152 << 16) + 700, app_face_selected: () => 1,
+    app_face_front: () => true, app_shortcuts: () => 0,
+    app_face_info(h, ptr) {
+      const data = new TextEncoder().encode('1 1 1\nSynth\nSound')
+      new Uint8Array(x.memory.buffer, ptr, data.length).set(data)
+      return data.length
+    },
+  }
+  const ui = { handle: 2n, exports: x, wake() {} }
+  openFace(ui, 1, { automatic: true })
+  assert.equal(song.faceLink, undefined)
+  available = 348
+  openFace(ui, 1, { automatic: true })
+  assert.ok(attached)
+  const link = song.faceLink
+  link.ready({ listenFor() {}, close() {} }, { title() {} })
+  const { left, top, width, height } = frame.style
+  assert.ok(parseFloat(width) >= 360 && parseFloat(left) + parseFloat(width) < 1032)
+  assert.ok(parseFloat(top) > 40 && parseFloat(top) + parseFloat(height) < 388)
+  openFace(ui, 1, { automatic: true })
+  link.pin()
+  openFace(ui, 2, { automatic: true })
+  assert.equal(focused, 0)
+  for (const key of [' ', 'a']) assert.ok(song.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key })))
+  assert.ok(attached)
+  openFace(ui, 1)
+  assert.equal(focused, 1)
+  const escape = () => song.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: 'Escape' }))
+  assert.equal(escape(), false)
+  assert.ok(!attached && !song.faceLink)
+  assert.equal(escape(), true)
+})
+
+test('a page question gets focus and Escape without retiring or moving the floating instrument', t => {
+  const song = new EventTarget()
+  let waiting = false, mounted = 0, removed = 0
+  const frame = { style: {}, remove() { removed++ } }
+  const surface = { focus() { document.activeElement = surface } }
+  const setup = {
+    window: song, innerWidth: 1280, innerHeight: 720,
+    document: {
+      createElement: () => frame, body: { append() { mounted++ } },
+      getElementById: id => id === 'surface' ? surface : null,
+    },
+  }
+  Object.assign(globalThis, setup)
+  t.after(() => { for (const key of Object.keys(setup)) delete globalThis[key] })
+  const x = {
+    app_face_size: () => (800 << 16) + 400, app_face_selected: () => 1,
+    app_page_waits: () => waiting, app_face_key: () => true,
+  }
+  const notes = []
+  openFace({ exports: x, handle: 2n, wake() {} }, 1, { press: pitch => notes.push(pitch) })
+  const face = song.faceLink
+  const place = { ...frame.style }
+  const escape = () => song.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: 'Escape' }))
+  document.activeElement = frame
+  face.play(60)
+  waiting = true
+  face.wake()
+  assert.equal(frame.style.visibility, 'hidden')
+  assert.equal(document.activeElement, surface)
+  assert.ok(escape())
+  assert.equal(song.faceLink, face)
+  waiting = false
+  face.wake()
+  assert.deepEqual(frame.style, { ...place, visibility: '' })
+  assert.deepEqual([mounted, removed], [1, 0])
+  assert.deepEqual(notes, [60])
+  assert.equal(escape(), false)
+  assert.equal(removed, 1)
+  assert.deepEqual(notes, [60, null])
 })

@@ -126,8 +126,12 @@ pub const SINGBACK: u32 = 58
 pub const BADLINE: u32 = 60
 /// Echo and room in one effect fed only by a held word or the end of a phrase.
 pub const THROW: u32 = 63
+/// Studio tape for tracks and the main mix.
+pub const TAPE_MACHINE: u32 = 64
+/// Colours a recording with a microphone and its preamp.
+pub const MICROPHONE: u32 = 65
 /// Every effect, in menu order.
-pub const EFFECTS: [u32; 63] = [
+pub const EFFECTS: [u32; 65] = [
     EQUALISER, COMPRESSOR, DELAY, REVERB, LIMITER,
     SATURATOR, CHORUS, FLANGER, PHASER, BITCRUSHER,
     GATE, DE_ESSER, STEREO_TOOL, TRANSIENT_SHAPER, GLITCH, DYNAMIC_EQ,
@@ -136,7 +140,7 @@ pub const EFFECTS: [u32; 63] = [
     WARMTH, DRUM_BUS, GRAINS, DISTORTION, LIVE_TUNE, ROTARY, SPECTRAL,
     LARGE_EQ, BUS_GLUE, MAKE_ROOM, LIVE_CLEAN, DOUBLER, VOWEL, CLIPPER, SOFTEN, SURROUND_WIDTH, VOLUME_SHAPE, BODY,
     LEVELLER,
-    STRIP, AROUND, TAPS, PHASEFIT, LOOPER, SPLIT, AMPCAP, STOPPER, SINGBACK, DEEP, BADLINE, ENDLESS, CROWD, THROW,
+    STRIP, AROUND, TAPS, PHASEFIT, LOOPER, SPLIT, AMPCAP, STOPPER, SINGBACK, DEEP, BADLINE, ENDLESS, CROWD, THROW, TAPE_MACHINE, MICROPHONE,
 ]
 
 /// Two oscillators and noise through a resonant low-pass filter, 16 voices.
@@ -220,13 +224,14 @@ pub const SIBYL: u32 = 141
 /// Sweeps that fit between two notes or parts.
 pub const TRANSITIONS: u32 = 119
 /// Every kind of instrument that the engine runs.
-pub const INSTRUMENTS: [u32; 39] = [
+pub const INSTRUMENTS: [u32; 47] = [
     SYNTH, SAMPLER, DRUMS, FM, WAVETABLE, ORGAN, PIANO,
     STRINGS, GRANULAR, SAMPLED, ACID, CHOIR, DRUM_SYNTH, WINDS,
     ADDITIVE, CHIP, ACOUSTIC_KIT, TRANSITIONS, STRUCK, DRONE, PHASEBEND,
     REEDBOX, BLOODSYNTH, DRIP, SIX, KICK, VECTOR, PIANOFORTE,
     STRUMMED, STRINGS_SECTION, BASSGUITAR, PATCHWORK, EKEYS, PIPES, JUNEBUG,
     SYNTH80, JUNIPER, MINNOW, SIBYL,
+    BS_PIANOS, BS_PLUCKED, BS_BOWED, BS_HORNS, BS_WOODWINDS, BS_MALLETS, BS_ORGANS, BS_DRUMS,
 ]
 
 /// One parameter of a kind. Its index is its position in `params`, and never changes.
@@ -307,6 +312,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         SURROUND_WIDTH => .Some("Width")
         SOFTEN => .Some("Harshness")
         BADLINE => .Some("Bad line")
+        TAPE_MACHINE => .Some("Tape machine")
         WORN => .Some("Worn tape and vinyl")
         STEP_FX => .Some("Step effect")
         WARMTH => .Some("Bass and air")
@@ -320,6 +326,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         ENDLESS => .Some("Endless")
         CROWD => .Some("Crowd")
         THROW => .Some("Throw")
+        MICROPHONE => .Some("Microphone")
         NOTE_ARPEGGIATOR => .Some("Arpeggiator")
         NOTE_CHORD => .Some("Chord")
         NOTE_SCALE => .Some("Scale")
@@ -369,6 +376,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         STRUMMED => .Some("Strummed guitar")
         STRINGS_SECTION => .Some("String section")
         PATCHWORK => .Some("Patchwork")
+        BS_DRUMS => .Some("Nine drum kits")
         ACOUSTIC_KIT => .Some("Acoustic drums")
         ACID => .Some("Bass line")
         DRUM_SYNTH => .Some("Drum synth")
@@ -378,12 +386,25 @@ pub fn kind_name(kind: u32) -> Option<str> {
         JUNIPER => .Some("Juniper")
         MINNOW => .Some("Minnow")
         SIBYL => .Some("Sibyl")
+        BS_PIANOS => .Some("Pianos")
+        BS_PLUCKED => .Some("Plucked strings")
+        BS_BOWED => .Some("Bowed strings")
+        BS_HORNS => .Some("Horns and saxes")
+        BS_WOODWINDS => .Some("Woodwinds")
+        BS_MALLETS => .Some("Mallets and bells")
+        BS_ORGANS => .Some("Organs and accordion")
         _ => .None
     }
 }
 
 /// Describes one parameter, or `.None` if the kind or the index is unknown.
 pub fn param(kind: u32, index: u32) -> Option<Param> {
+    if bloodsound_count(kind) > 0 {
+        if index == BS_INSTRUMENT { return .Some(choice("Instrument", bloodsound_count(kind).to_f64() - 1.0, 0.0)) }
+        if index == BS_LEVEL { return .Some(knob("Level", "fraction", 0.0, 1.0, 0.5)) }
+        let control = bloodsound_control(kind, index)?
+        return .Some(knob(control.name, "fraction", -1.0, 1.0, 0.0))
+    }
     match kind {
         EQUALISER => equaliser_param(index)
         COMPRESSOR => compressor_param(index)
@@ -435,6 +456,7 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         SURROUND_WIDTH => width_param(index)
         SOFTEN => soften_param(index)
         BADLINE => bad_line_param(index)
+        TAPE_MACHINE => tape_param(index)
         WORN => worn_param(index)
         STEP_FX => step_param(index)
         WARMTH => warmth_param(index)
@@ -448,6 +470,7 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         ENDLESS => endless_param(index)
         CROWD => crowd_param(index)
         THROW => throw_param(index)
+        MICROPHONE => microphone_param(index)
         NOTE_ARPEGGIATOR | NOTE_CHORD | NOTE_SCALE | NOTE_ECHO | NOTE_VELOCITY | NOTE_LENGTH | NOTE_PITCH | NOTE_RANDOM | NOTE_PASS | NOTE_HUMAN | NOTE_PATTERN | NOTE_RHYTHM | NOTE_FOLLOW_CHORDS | NOTE_CANON | NOTE_HOLD | NOTE_ORNAMENTS | NOTE_SMOOTH | NOTE_BASSPLAYER => note_effect_param(kind, index)
         ORGAN | PIANO => keys_param(kind, index)
         SYNTH => if index.to_u64() < SYNTH_PARAMS.len() { .Some(SYNTH_PARAMS[index.to_u64()].clone()) } else { .None }
@@ -481,6 +504,7 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         REEDBOX => if index.to_u64() < REEDBOX_PARAMS.len() { .Some(REEDBOX_PARAMS[index.to_u64()].clone()) } else { .None }
         WINDS => if index.to_u64() < WINDS_PARAMS.len() { .Some(WINDS_PARAMS[index.to_u64()].clone()) } else { .None }
         DRUM_SYNTH => drum_synth_param(index)
+        BS_DRUMS => if index.to_u64() < BS_DRUM_PARAMS.len() { .Some(BS_DRUM_PARAMS[index.to_u64()].clone()) } else { .None }
         ACOUSTIC_KIT => if index.to_u64() < ACOUSTIC_KIT_PARAMS.len() { .Some(ACOUSTIC_KIT_PARAMS[index.to_u64()].clone()) } else { .None }
         CHIP => if index.to_u64() < CHIP_PARAMS.len() { .Some(CHIP_PARAMS[index.to_u64()].clone()) } else { .None }
         _ => synthin_param(kind, index)

@@ -1,7 +1,7 @@
 namespace catalog
 
 test "instrument names and recording slots follow the saved codes" {
-    assert INSTRUMENTS == [101u32, 102, 103, 104, 105, 106, 107, 108, 109, 110, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 140, 141]
+    assert INSTRUMENTS == [101u32, 102, 103, 104, 105, 106, 107, 108, 109, 110, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149]
     assert JUNEBUG == 136 && kind_name(JUNEBUG) == .Some("Junebug") && sample_count(JUNEBUG) == 0
     assert param_count(JUNEBUG) == 48 && preset_count(JUNEBUG) == 64
     assert SYNTH80 == 137 && kind_name(SYNTH80) == .Some("synth-80") && param_count(SYNTH80) == 91 && preset_count(SYNTH80) == 16
@@ -77,7 +77,7 @@ test "the pads of the drum synth start as its first kit, with hats that cut each
         }
         for other in 0..index { assert preset(DRUM_SYNTH, other) is .Some(y) && y.name != x.name && y.values != x.values }
     }
-    for kind in INSTRUMENTS { assert is_drums(kind) == (kind == DRUMS || kind == DRUM_SYNTH || kind == ACOUSTIC_KIT) && has_pads(kind) == (kind == DRUMS || kind == DRUM_SYNTH) }
+    for kind in INSTRUMENTS { assert is_drums(kind) == (kind == DRUMS || kind == DRUM_SYNTH || kind == ACOUSTIC_KIT || kind == BS_DRUMS) && has_pads(kind) == (kind == DRUMS || kind == DRUM_SYNTH) }
 }
 
 test "factory patches have one accepted value per setting" {
@@ -100,7 +100,7 @@ test "the new effects and keyboards extend the saved numbers without changing ea
     assert ECHO == 23 && is_effect(ECHO) && kind_name(ECHO) == .Some("Echo")
     assert param_count(ECHO) == ECHO_PARAM_COUNT && preset_count(ECHO) == 6
     assert echo_div_beats(5) == 0.5 && echo_div_beats(6) == 0.75 && echo_div_beats(11) == 4.0
-    assert EFFECTS == [1u32, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63]
+    assert EFFECTS == [1u32, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65]
     assert GLITCH == 15 && DYNAMIC_EQ == 16 && ORGAN == 106 && PIANO == 107
     assert STRINGS == 108 && GRANULAR == 109
     assert AMP == 17 && MULTIBAND == 18 && TREMOLO == 28 && ROTARY == 36 && LIVE_CLEAN == 41 && CLIPPER == 44
@@ -132,6 +132,8 @@ test "the new effects and keyboards extend the saved numbers without changing ea
     check_patches(ENDLESS)
     assert CROWD == 62 && param_count(CROWD) == CROWD_PARAMS && preset_count(CROWD) == 6 && !takes_notes(CROWD) && !takes_key(CROWD)
     check_patches(CROWD)
+    assert MICROPHONE == 65 && param_count(MICROPHONE) == 7 && preset_count(MICROPHONE) == 6
+    check_patches(MICROPHONE)
     check_patches(VOLUME_SHAPE)
     assert BODY == 48 && kind_name(BODY) == .Some("Wooden body") && param_count(BODY) == 8 && preset_count(BODY) == 6
     check_patches(BODY)
@@ -156,7 +158,7 @@ test "room keeps the convolver controls followed by its response and one recordi
     let .Some(p) = param(ROOM, ROOM_SOURCE) else { assert false; return }
     assert ROOM_RECORDING == 3 && room_name(3) == .Some("Recording")
     for i in 0..ROOM_NAMES.len().to_u32() { assert room_name(i).is_some() && p.accepts(i.to_f64()) }
-    assert !p.accepts(1.5) && !p.accepts(24.0) && param(ROOM, 9).is_none()
+    assert !p.accepts(1.5) && !p.accepts(28.0) && param(ROOM, 9).is_none()
 }
 
 test "distortion keeps its number, twelve kinds, three bands and six sounds" {
@@ -176,4 +178,20 @@ test "human touch keeps its number and the order of its settings" {
     assert NOTE_HUMAN == 210 && is_note_effect(NOTE_HUMAN) && !is_effect(NOTE_HUMAN) && kind_name(NOTE_HUMAN) == .Some("Human touch")
     assert [x.name.clone() for x in params(NOTE_HUMAN)] == ["Strum", "Stroke", "Getting faster", "Getting louder", "Later by chance", "Strength by chance", "Length by chance", "Softer left hand", "Seed"]
     for x in params(NOTE_HUMAN) { assert x.accepts(x.default) }
+}
+
+test "the sounds of blood-sound choose the listed instruments with their own settings unchanged" {
+    for kind in BS_PIANOS..BS_ORGANS + 1 {
+        assert preset_count(kind).to_u64() == bloodsound_count(kind)
+        assert param_count(kind) == BS_CONTROLS + bloodsound_controls(kind).to_u32()
+        for index in 0..preset_count(kind) {
+            let .Some(entry) = bloodsound_at(kind, index.to_u64()) else { assert false; return }
+            let .Some(sound) = preset(kind, index) else { assert false; return }
+            assert sound.name == entry.name && sound_group(kind, index) != "More"
+            // Only the level moves, to what tools/sound_levels.mjs measured.
+            let .Some(made) = first_preset(kind, index) else { assert false; return }
+            assert sound.values[0] == index.to_f64() && made.values[1] == 0.5 && sound.values[1] > 0.0
+            for i in BS_CONTROLS..param_count(kind) { assert sound.values[i.to_u64()] == 0.0 }
+        }
+    }
 }

@@ -214,9 +214,11 @@ test "every kind of instrument is copied to another track with its settings, aut
         if kind == PLUGIN { assert s.set_plugin_state(id, "AAEC") }
         if catalog.sample_count(kind) > 0 { assert s.set_device_sample(id, 0, 1) }
         if kind == catalog.HARDWARE { assert s.set_outlet(id, Outlet { port: "Desk synth", names: ["Cutoff"] }) }
-        let of = Control { track: 1, target: id, param: 0 }
-        if catalog.param(kind, 0) is .Some(p) { assert s.set_device_param(id, 0, p.max) }
-        if s.can_swing(of) { assert s.set_motion(of, Motion { param: 0, shape: 1, beats: 2.0, depth: 0.5 }) }
+        // Which sound of blood-sound plays is a choice that never moves, so the setting after it does.
+        let param: u32 = if catalog.picks_bloodsound(kind, catalog.BS_INSTRUMENT) || kind == catalog.BS_DRUMS { 1 } else { 0 }
+        let of = Control { track: 1, target: id, param }
+        if catalog.param(kind, param) is .Some(p) { assert s.set_device_param(id, param, p.max) }
+        if s.can_swing(of) { assert s.set_motion(of, Motion { param, shape: 1, beats: 2.0, depth: 0.5 }) }
         if s.control_range(of) is .Some(r) { assert s.set_lane_points(of, curve([(0.0, r.min), (4.0, r.max)])) }
         // The other track has an instrument of its own, which goes, and an effect, which stays.
         let old = s.set_instrument(2, catalog.ORGAN) ?? 0

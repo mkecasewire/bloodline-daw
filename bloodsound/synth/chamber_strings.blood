@@ -496,25 +496,33 @@ priv fn chs_send_touch(mut e: ChamberStrings, note: Option<NoteRef>, axis: Touch
     }
 }
 
+// During a live change each chair prepares its own tables in a separate block.
+priv fn chs_prepare_step(mut e: ChamberStrings, spec: StreamSpec) -> bool {
+    let c = e.voices.len()
+    if c < CHS_CHAIRS {
+        let src = HarmonicSource.new(chs_chair_spec(c, e.spec))
+        let cs = hash_event_seed(spec.seed ^ CHS_SALT, c.to_u32(), 0x51u32)
+        src.prepare(StreamSpec { rate: spec.rate, taps: .Off, seed: cs, trace_s: 0.0 })
+        e.voices.push(src)
+        e.slots.push(ChsSlot { bright: chs_ramp_at(e.spec.bright) })
+        return true
+    }
+    e.rate = spec.rate
+    e.steal_dec = spec.rate.radius(0.004)
+    e.fade_step = 1.0 / std.num.max(1.0, 0.004 * spec.rate.hz_f32())
+    e.queue = Vec.with_capacity(CHS_QUEUE + 1)
+    e.table.prepare(spec.rate)
+    e.post.prepare(spec)
+    e.hall.prepare(spec)
+    e.reset(spec.seed)
+    false
+}
+
 impl Playable for ChamberStrings {
     fn prepare(mut e: Self, spec: StreamSpec) {
-        e.rate = spec.rate
-        e.steal_dec = spec.rate.radius(0.004)
-        e.fade_step = 1.0 / std.num.max(1.0, 0.004 * spec.rate.hz_f32())
         e.voices.clear()
         e.slots.clear()
-        for c in 0..CHS_CHAIRS {
-            let src = HarmonicSource.new(chs_chair_spec(c, e.spec))
-            let cs = hash_event_seed(spec.seed ^ CHS_SALT, c.to_u32(), 0x51u32)
-            src.prepare(StreamSpec { rate: spec.rate, taps: .Off, seed: cs, trace_s: 0.0 })
-            e.voices.push(src)
-            e.slots.push(ChsSlot { bright: chs_ramp_at(e.spec.bright) })
-        }
-        e.queue = Vec.with_capacity(CHS_QUEUE + 1)
-        e.table.prepare(spec.rate)
-        e.post.prepare(spec)
-        e.hall.prepare(spec)
-        e.reset(spec.seed)
+        while chs_prepare_step(mut e, spec) {}
     }
 
     fn reset(mut e: Self, seed: u64) {

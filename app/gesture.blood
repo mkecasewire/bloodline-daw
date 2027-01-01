@@ -850,8 +850,8 @@ priv fn click(mut m: Model, d: Drag, t: Touch) {
             m.follow_dock(id)
         }
         .Device { .. } if m.dock is .Some(x) && x.instrument => m.access.focus = .Some(handle_id())
-        .Device { id } => if d.shift || d.copy { m.choose_effect(id, d.shift) } else { m.pick_device(id) }
-        .StripEffect { track, id } => { m.target_effects(track); m.pick_device(id) }
+        .Device { id } => if d.shift || d.copy { m.choose_effect(id, d.shift) } else { m.open_effect(id) }
+        .StripEffect { track, id } => { m.target_effects(track); m.open_effect(id) }
         .Tempo => m.start_edit(.Tempo)
         .Room { id, .. } => m.click_room(id, t)
         .Cable { socket, .. } => m.click_socket(socket)

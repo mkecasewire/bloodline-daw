@@ -68,6 +68,22 @@ pub fn Model.plugin_runs(m: Model, device: u32) -> bool {
     status == 1 || status == 2
 }
 
+// A plugin already in a song needs a live instance. Never prompt to reconnect or resolve one.
+fn Model.auto_plugin(mut m: Model, d: Dock) {
+    if !(m.prefs.companion is .Ready | .Scanning) || !m.plugin_runs(d.device) { return }
+    if m.song.track(d.track) is .Some(t) && t.plays_frozen(m.bpm()) { return }
+    if m.song.device(d.device) is .Some(x) && x.on && x.plugin is .Some(p) && !p.instrument && !p.vst2 && !p.id.is_empty() {
+        m.ask(PLUGIN_WINDOW, d.device.to_f64())
+    }
+}
+
+// Choosing an installed plugin starts a new instance, before its first status arrives.
+fn Model.new_plugin_window(mut m: Model, device: u32) {
+    if m.prefs.auto_windows && m.tours.tour.is_none() && (m.prefs.companion is .Ready | .Scanning) {
+        m.ask(PLUGIN_WINDOW, device.to_f64())
+    }
+}
+
 /// Whether a plugin can choose a track to listen to: it has a second input, or a track already.
 pub fn Model.plugin_listens(m: Model, x: session.Device) -> bool {
     x.kind == session.PLUGIN && (x.key != 0 || (m.vst.listens.get(x.id) ?? false))
@@ -141,7 +157,7 @@ pub fn Model.on_plugin(mut m: Model, move msg: PluginMsg, mut cmds: ui.Cmds<Msg>
                 if m.song.set_plugin_instrument(d.track, x.id, x.name, x.vendor) is .Some(device) {
                     m.used_plugin(id)
                     m.check_dock()
-                    m.ask(PLUGIN_WINDOW, device.to_f64())
+                    m.new_plugin_window(device)
                 } else { m.notice = "No room for another instrument. Remove a device first." }
                 return
             }
@@ -152,7 +168,7 @@ pub fn Model.on_plugin(mut m: Model, move msg: PluginMsg, mut cmds: ui.Cmds<Msg>
                 m.used_plugin(id)
                 m.pick_device(device)
                 if inside { m.notice = stays_out(m, [device]) }
-                m.ask(PLUGIN_WINDOW, device.to_f64())
+                m.new_plugin_window(device)
                 focus_row(m, mut cmds)
             } else { m.notice = "A track holds up to ${session.MAX_EFFECTS} effects. Remove one first." }
         }

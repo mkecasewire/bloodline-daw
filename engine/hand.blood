@@ -33,7 +33,7 @@ pub fn Engine.choose_hand(mut e: Engine, index: u64) -> bool {
 
 /// Puts effects between the hand and the instrument. `words` holds the kind, the number of settings and the settings of
 /// each, then the number of settings that follow the song, and for each of those its place, the number of points and their
-/// beats and values. `notefx.SONG_HARMONY` is such a place for the chords of the song. The same kinds keep what sounds; otherwise `out` gets the keys that have to end. Returns their number, or `.None`,
+/// beats and values. `notefx.SONG_HARMONY` is such a place for the chords of the song, `SONG_KICK` and `SONG_BARS` for its kicks and bars. The same kinds keep what sounds; otherwise `out` gets the keys that have to end. Returns their number, or `.None`,
 /// changing nothing, for words that are not valid or an `out` of less than 128.
 pub fn Engine.set_note_effects(mut e: Engine, words: [f64], mut out: [f64]) -> Option<u64> {
     if out.len < 128 { return .None }
@@ -79,11 +79,11 @@ pub fn Engine.set_note_effects(mut e: Engine, words: [f64], mut out: [f64]) -> O
 
 // The settings that follow the song, of an effect with `settings` of them and maybe the chords of the song, and where the words after them begin.
 priv fn read_courses(words: [f64], from: u64, settings: u64, chords: bool) -> Option<(Vec<(u32, Vec<(f64, f64)>)>, u64)> {
-    if from >= words.len || !(words[from] >= 0.0 && words[from] <= settings.to_f64() + if chords { 2.0 } else { 0.0 }) { return .None }
+    if from >= words.len || !(words[from] >= 0.0 && words[from] <= settings.to_f64() + if chords { 3.0 } else { 0.0 }) { return .None }
     let out: Vec<(u32, Vec<(f64, f64)>)> = []
     let at = from + 1
     for _ in 0..words[from].to_u64() {
-        if words.len - at < 2 || !(words[at] >= 0.0 && (words[at] < settings.to_f64() || (chords && (words[at] == notefx.SONG_HARMONY.to_f64() || words[at] == notefx.SONG_KICK.to_f64())))) { return .None }
+        if words.len - at < 2 || !(words[at] >= 0.0 && (words[at] < settings.to_f64() || (chords && (words[at] == notefx.SONG_HARMONY.to_f64() || words[at] == notefx.SONG_KICK.to_f64() || words[at] == notefx.SONG_BARS.to_f64())))) { return .None }
         let left = (words.len - at - 2) / 2
         if !(words[at + 1] >= 1.0 && words[at + 1] <= left.to_f64()) { return .None }
         let count = words[at + 1].to_u64()

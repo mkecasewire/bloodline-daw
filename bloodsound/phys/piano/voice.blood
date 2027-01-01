@@ -52,6 +52,7 @@ priv struct PvVoice {
     priv quads: u64 = 0
     priv age: u64 = 0                // frames since the strike
     priv ramp_end: u64 = 0
+    priv speed: BsSpeed = BsSpeed {}
     priv midi: u8 = 0
     priv active: bool = false
     priv held: bool = false
@@ -379,6 +380,7 @@ priv fn pv_strike(mut v: PvVoice, b: PianoBook, strings: Vec<WgKey>, midi: u8, v
         pv_store(mut v, a, g, rise, damp)
     }
     if strung { wg_launch(mut v, strings[i88], tones, heard, ramps) }
+    v.speed = BsSpeed {}
     v.midi = midi
     v.active = v.quads > 0 || v.wave.on
     v.held = true
@@ -488,20 +490,20 @@ priv fn pv_bank(
             for i in 0..frames {
                 let p = std.simd.f32x4.min(one, rise * std.simd.f32x4.splat(t0 + i.to_f32()))
                 let e = p * p * (three - p - p) * std.simd.f32x4.splat(gain[i])
-                let l = std.simd.f32x4.fma(x, lx, y * ly)
-                let r = std.simd.f32x4.fma(x, rx, y * ry)
-                al[i] = std.simd.f32x4.fma(l, e, al[i])
-                ar[i] = std.simd.f32x4.fma(r, e, ar[i])
-                let nx = std.simd.f32x4.fma(x, c, y * ns)
-                y = std.simd.f32x4.fma(x, s, y * c)
+                let l = bs_madd(x, lx, y * ly)
+                let r = bs_madd(x, rx, y * ry)
+                al[i] = bs_madd(l, e, al[i])
+                ar[i] = bs_madd(r, e, ar[i])
+                let nx = bs_madd(x, c, y * ns)
+                y = bs_madd(x, s, y * c)
                 x = nx
             }
         } else {
             for i in 0..frames {
-                al[i] = std.simd.f32x4.fma(x, lx, std.simd.f32x4.fma(y, ly, al[i]))
-                ar[i] = std.simd.f32x4.fma(x, rx, std.simd.f32x4.fma(y, ry, ar[i]))
-                let nx = std.simd.f32x4.fma(x, c, y * ns)
-                y = std.simd.f32x4.fma(x, s, y * c)
+                al[i] = bs_madd(x, lx, bs_madd(y, ly, al[i]))
+                ar[i] = bs_madd(x, rx, bs_madd(y, ry, ar[i]))
+                let nx = bs_madd(x, c, y * ns)
+                y = bs_madd(x, s, y * c)
                 x = nx
             }
         }

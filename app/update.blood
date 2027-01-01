@@ -54,7 +54,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     }
     // People mute their own instrument while they practise, so that does not close the panel.
     let beside = m.practice.open && m.song.practising() && msg is .ToggleMute { .. } | .ToggleSolo { .. }
-    if !beside && (m.end_clash(msg) || m.end_fill(msg) || m.end_trial(msg) || m.end_voices(msg) || m.end_swells(msg) || m.end_two_songs(msg) || m.end_swap(msg) || m.end_words(msg) || m.end_order(msg) || m.end_song_trial(msg) || m.end_fit(msg) || m.end_pauses(msg) || m.end_groove(msg) || m.end_chord_trial(msg) || m.end_mix(msg) || m.end_versions(msg) || m.end_sounds(msg) || m.end_similar(msg) || m.end_practice(msg) || m.end_ears(msg) || m.end_other_key(msg) || m.end_levels(msg) || m.end_alike(msg) || m.end_drums(msg) || m.end_blend(msg)) { return cmds }
+    if !beside && (m.end_clash(msg) || m.end_fill(msg) || m.end_trial(msg) || m.end_voices(msg) || m.end_swells(msg) || m.end_two_songs(msg) || m.end_swap(msg) || m.end_words(msg) || m.end_order(msg) || m.end_speech_trial(msg) || m.end_song_trial(msg) || m.end_fit(msg) || m.end_pauses(msg) || m.end_groove(msg) || m.end_chord_trial(msg) || m.end_mix(msg) || m.end_versions(msg) || m.end_sounds(msg) || m.end_similar(msg) || m.end_practice(msg) || m.end_ears(msg) || m.end_other_key(msg) || m.end_levels(msg) || m.end_alike(msg) || m.end_drums(msg) || m.end_blend(msg)) { return cmds }
     let exporting = m.menu is .Export
     let explained = m.explained_now()
     let detail = m.detail_h()
@@ -155,6 +155,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Speakers { msg: act } => on_speakers(mut m, act)
         .Support { msg: act } => on_support(mut m, act)
         .Similar { msg: asked } => if m.drag.is_none() { m.on_similar(asked, mut cmds) }
+        .SpeechMusic { msg: act } => on_speech(mut m, act)
         .Beatbox { msg: act } => on_beatbox(mut m, act)
         .MidiIn { msg: act } => if m.drag.is_none() { on_midi_in(mut m, act) }
         .OwnTable { msg: act } => on_own_table(mut m, act)
@@ -393,6 +394,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     m.check_swap()
     m.check_order()
     m.check_song_trial()
+    check_speech(mut m)
     m.check_fit()
     m.check_groove()
     m.check_tour()
@@ -810,7 +812,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         }
         .OpenEffect { track, id } => {
             m.target_effects(track)
-            m.pick_device(id)
+            m.open_effect(id)
         }
         .AddEffectTo { track } => {
             m.target_effects(track)
@@ -889,6 +891,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .FolderCopies { action } => m.use_folder_copies(action)
         .SettingsFile { bring } => m.settings_file(bring)
         .SettingsBack => m.settings_back()
+        .AutoWindows => { m.prefs.auto_windows = !m.prefs.auto_windows; m.menu = .Preferences { page: .Appearance } }
         .LoudGuard => m.switch_loud_guard()
         .CheckUpdate => m.ask(466, 0.0)
         .AutoUpdate => m.ask(467, 0.0)

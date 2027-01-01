@@ -610,7 +610,7 @@ export function createNoteInput({ context, onNote, onFinger, onLift, onControl, 
     return true
   }
 
-  function onKeyDown(event) {
+  function onKeyDown(event, late = 0) {
     if (eraseKey(event)) return
     if (closed || !keyboardOn || !event) return
     if (event.defaultPrevented || event.isComposing) return
@@ -631,7 +631,7 @@ export function createNoteInput({ context, onNote, onFinger, onLift, onControl, 
     event.preventDefault?.()
     if (event.repeat) return
 
-    const time = audioTime(event.timeStamp)
+    const time = audioTime(event.timeStamp + late)
     if (isControl) {
       if (code === KEYBOARD_CONTROLS.octaveDown) setOctaveInternal(octave - 1, time)
       else if (code === KEYBOARD_CONTROLS.octaveUp) setOctaveInternal(octave + 1, time)
@@ -647,32 +647,46 @@ export function createNoteInput({ context, onNote, onFinger, onLift, onControl, 
     emitNote({ type: 'on', pitch, velocity, time, channel: 0, source: 'keyboard', deviceId: null })
   }
 
-  function onKeyUp(event) {
+  function onKeyUp(event, late = 0) {
     if (closed || !event) return
     if (event.code === erasing) endErase()
     const pitch = heldKeys.get(event.code)
     if (pitch === undefined) return
     heldKeys.delete(event.code)
     if (keyboardOn && !isTyping(event)) event.preventDefault?.()
-    emitNote({ type: 'off', pitch, velocity: 0, time: audioTime(event.timeStamp), channel: 0, source: 'keyboard', deviceId: null })
+    emitNote({ type: 'off', pitch, velocity: 0, time: audioTime(event.timeStamp + late), channel: 0, source: 'keyboard', deviceId: null })
   }
 
-  function onBlur(event) {
+  function onBlur(event, late = 0) {
     if (closed) return
     endErase()
-    releaseAll(audioTime(event?.timeStamp))
+    releaseAll(audioTime(event && event.timeStamp + late))
   }
 
   function onVisibilityChange(event) {
     if (doc?.hidden) onBlur(event)
   }
 
-  if (win?.addEventListener) {
-    win.addEventListener('keydown', onKeyDown, { capture: true })
-    win.addEventListener('keyup', onKeyUp, { capture: true })
-    win.addEventListener('blur', onBlur)
-    win.addEventListener('pagehide', onBlur)
+  /** Takes the keys of a page until the function that it returns is called. */
+  function listen(page) {
+    // Each page counts its time from its own start.
+    const late = page === win ? 0 : page.performance.timeOrigin - performance.timeOrigin
+    const down = (event) => onKeyDown(event, late)
+    const up = (event) => onKeyUp(event, late)
+    const blur = (event) => onBlur(event, late)
+    page.addEventListener('keydown', down, { capture: true })
+    page.addEventListener('keyup', up, { capture: true })
+    page.addEventListener('blur', blur)
+    page.addEventListener('pagehide', blur)
+    return () => {
+      page.removeEventListener('keydown', down, { capture: true })
+      page.removeEventListener('keyup', up, { capture: true })
+      page.removeEventListener('blur', blur)
+      page.removeEventListener('pagehide', blur)
+    }
   }
+
+  const unlisten = win?.addEventListener && listen(win)
   if (doc?.addEventListener) {
     doc.addEventListener('visibilitychange', onVisibilityChange)
   }
@@ -682,12 +696,7 @@ export function createNoteInput({ context, onNote, onFinger, onLift, onControl, 
     endErase()
     releaseAll(audioTime())
     closed = true
-    if (win?.removeEventListener) {
-      win.removeEventListener('keydown', onKeyDown, { capture: true })
-      win.removeEventListener('keyup', onKeyUp, { capture: true })
-      win.removeEventListener('blur', onBlur)
-      win.removeEventListener('pagehide', onBlur)
-    }
+    unlisten?.()
     if (doc?.removeEventListener) {
       doc.removeEventListener('visibilitychange', onVisibilityChange)
     }
@@ -749,6 +758,20 @@ export function createNoteInput({ context, onNote, onFinger, onLift, onControl, 
     },
 
     keyboardEnabled: () => keyboardOn,
+
+    /**
+     * Also takes the computer keys of another page of the app, such as the window of an instrument, which has the focus after a click in it.
+     * Returns a function that stops this and ends the notes of the keys that are down.
+     */
+    listen(page) {
+      const stop = listen(page)
+      return () => {
+        stop()
+        if (closed) return
+        endErase()
+        releaseKeyboard(audioTime())
+      }
+    },
 
     /** Sets the computer keyboard's base octave (-1 to 9; 4 puts C4 / MIDI 60 on A). */
     setOctave(next) {

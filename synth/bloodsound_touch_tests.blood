@@ -1,0 +1,25 @@
+/// The controls that the engine sends to an instrument of blood-sound.
+namespace synth
+
+test "blood-sound synth sends the tuning, wheel range and moving finger to the right key" {
+    let .Some(i) = Instrument.new(catalog.BS_PIANOS, 48000.0) else { assert false; return }
+    assert i.set(catalog.BS_INSTRUMENT, 1.0)
+    let tuning = [0.0f64; 128]
+    tuning[60] = 69.25
+    i.tune_keys(.Some(tuning))
+    assert i.bend_range(4.0) && i.wheels(0.5, 0.0, 0.0) && i.song_wheels(-0.5, 0.0, 0.0)
+    assert i.touch_on(60, 0.8, true, Finger {})
+    assert i.touch(60, true, Finger { bend: 0.75 })
+    let (l, r) = ([0.0f32; 4096], [0.0f32; 4096])
+    for _ in 0..3 {
+        l = [0.0; 4096]; r = [0.0; 4096]
+        assert i.render(mut l, mut r, [], [])
+    }
+    assert strength(l, hertz(72.0)) > 4.0 * strength(l, hertz(69.25))
+    i.hold_as(60, false)
+    for _ in 0..3 {
+        l = [0.0; 4096]; r = [0.0; 4096]
+        assert i.render(mut l, mut r, [], [])
+    }
+    assert strength(l, hertz(67.25)) > 4.0 * strength(l, hertz(72.0))
+}

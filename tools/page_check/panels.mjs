@@ -183,7 +183,7 @@ const earlierExport = `new Promise((done) => {
 })`
 
 /** The instruments by their names in the search. `tools/face_check.mjs` opens the window of each. */
-export const INSTRUMENTS = ['Synth', 'Sampler', 'Drum machine', 'FM synth', 'Wavetable', 'Organ', 'Electric piano', 'Strings', 'Granular', 'Voices', 'Winds and brass', 'Bass line', 'Drum synth', 'Phase synth', 'Chip', 'Accordion', 'Harmonics', 'Transitions', 'Struck', 'Drone', 'Kick maker', 'Acoustic drums', 'Bloodsynth', 'Drip Synth', 'Six operators', 'Four sounds', 'Piano', 'Electric keys', 'Strummed guitar', 'String section', 'Bass guitar', 'Pipe organ', 'Junebug', 'synth-80', 'Juniper', 'Minnow', 'Sibyl', 'Hardware synth', 'Patchwork']
+export const INSTRUMENTS = ['Synth', 'Sampler', 'Drum machine', 'FM synth', 'Wavetable', 'Organ', 'Electric piano', 'Strings', 'Granular', 'Voices', 'Winds and brass', 'Bass line', 'Drum synth', 'Phase synth', 'Chip', 'Accordion', 'Harmonics', 'Transitions', 'Struck', 'Drone', 'Kick maker', 'Acoustic drums', 'Bloodsynth', 'Drip Synth', 'Six operators', 'Four sounds', 'Piano', 'Electric keys', 'Strummed guitar', 'String section', 'Bass guitar', 'Pipe organ', 'Junebug', 'synth-80', 'Juniper', 'Minnow', 'Sibyl', 'Pianos', 'Plucked strings', 'Bowed strings', 'Horns and saxes', 'Woodwinds', 'Mallets and bells', 'Organs and accordion', 'Nine drum kits', 'Hardware synth', 'Patchwork']
 
 export const PANELS = [
   panel('arrangement'),
@@ -261,6 +261,7 @@ export const PANELS = [
   panel('songs', 'Songs…'),
   panel('space', 'Space: what the songs take…'),
   panel('backup', 'Back up all songs…'),
+  panel('move to the app', 'Move to the Bloodline app…'),
   panel('live sets', 'Look through Ableton sets…'),
   panel('earlier versions', 'Earlier versions…'),
   panel('variants', 'Try a variant…'),
@@ -303,6 +304,7 @@ export const PANELS = [
   { name: 'end of the blind test', open: [{ run: earlierExport }, 'Reference songs…', { click: 'Blind test…' }, ...Array(5).fill({ click: 'A is better' })],
     after: ['Reference songs…', { click: 'Back to the list' }, { press: 'Escape' }, { run: "new Promise((done) => { indexedDB.deleteDatabase('bloodline-exports').onsuccess = done })" }] },
   panel('match a song', 'Match a song…'),
+  { name: 'match a song, done', open: ['Match a song…', { click: 'Start' }, ...Array(6).fill(shows('Hear after')), { click: 'Add to Main' }], after: ['Match a song…', { click: 'Change settings' }, { press: 'Escape' }, undo] },
   panel('templates', 'New from template…'),
   panel('video for posting', 'Video for posting…'),
   panel('album', 'Put together an album…'),
@@ -354,6 +356,7 @@ export const PANELS = [
   panel('repeat', audio, 'Repeat the selection…'),
   panel('cut at hits', audio, 'Cut at hits…'),
   panel('cut out pauses', audio, 'Cut out pauses…'),
+  panel('music from speech', audio, 'Music from speech…'),
   panel('find its parts', audio, 'Find its parts…'),
   panel('new beat', audio, 'New beat from this loop…'),
   { name: 'order of the parts', open: ['Name this part', { press: 'Enter' }, 'Order of the parts…'], after: [undo] },
@@ -470,6 +473,8 @@ export const PANELS = [
   { name: 'effect Hold', open: [notes, 'Add effect on notes: Hold'], after: [undo] },
   { name: 'effect Ornaments', open: [notes, 'Add effect on notes: Ornaments'], after: [undo] },
   { name: 'effect Bass player', open: [notes, 'Add effect on notes: Bass player'], after: [undo] },
+  { name: 'effect Bass player without a kick', open: [notes, 'Add effect on notes: Bass player', { click: 'Style' }, { click: 'With the kick' }], after: [undo, undo] },
+  { name: 'effect Bass player, its sources', open: [notes, 'Add effect on notes: Bass player', { click: 'Source' }], after: [{ press: 'Escape' }, undo] },
   { name: 'effect Smooth chords', open: [notes, 'Add effect on notes: Smooth chords'], after: [undo] },
   morePages('FM synth'),
   { name: 'instrument Chip, drawn wave and own list', open: [...instrument('Chip').open, { click: 'Wave' }, { click: 'Drawn' }, { click: 'List' }, { click: 'Own' }], after: [undo, undo] },
@@ -484,8 +489,8 @@ export const PANELS = [
   { name: 'ardour session', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.ardour', import.meta.url)) }], after: [] },
   { name: 'audacity project', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.aup3', import.meta.url)) }], after: [] },
   ...['Equaliser', 'Equaliser 8', 'Compressor', 'Delay', 'Reverb', 'Room', 'Limiter', 'Saturator', 'Chorus', 'Flanger', 'Phaser', 'Bitcrusher', 'Gate', 'De-esser',
-    'Stereo tool', 'Transient shaper', 'Glitch', 'Dynamic EQ', 'Amp', 'Multiband compressor', 'Duck to the beat', 'Vocoder', 'Filter', 'Resonators', 'Echo', 'Space', 'Pitch and harmony', 'Shifter', 'Tremolo and pan', 'Rotating speaker', 'Drum bus', 'Grain cloud', 'Distortion', 'Vowels', 'Glue', 'Live tuning', 'Noise remover', 'Doubler', 'Make room', 'Clipper', 'Volume shape', 'Steady level', 'Looper', 'Worn tape and vinyl', 'Step effect', 'Bass and air', 'Freeze and blur', 'Width', 'Harshness', 'Wooden body', 'Around the head', 'Channel strip', 'Split', 'Drawn echoes', 'Amp capture', 'Phase fit', 'Bad line', 'Stop and start', 'Sing back', 'Deep end', 'Endless', 'Crowd', 'Throw'].map((name) => effect(name)),
-  { name: 'effect Split, four branches', open: [audio, 'Add effect: Split', { click: '+ Add', about: 'Add an effect to Above' }, { click: 'Delay' }, 'Add effect: Limiter', { click: 'Split', about: 'Effect' }, { click: 'Branches' }, { click: '4' }], after: [undo, undo, undo, undo] },
+    'Stereo tool', 'Transient shaper', 'Glitch', 'Dynamic EQ', 'Amp', 'Multiband compressor', 'Duck to the beat', 'Vocoder', 'Filter', 'Resonators', 'Echo', 'Space', 'Pitch and harmony', 'Shifter', 'Tremolo and pan', 'Rotating speaker', 'Drum bus', 'Grain cloud', 'Distortion', 'Vowels', 'Glue', 'Live tuning', 'Noise remover', 'Doubler', 'Make room', 'Clipper', 'Volume shape', 'Steady level', 'Looper', 'Worn tape and vinyl', 'Tape machine', 'Microphone', 'Step effect', 'Bass and air', 'Freeze and blur', 'Width', 'Harshness', 'Wooden body', 'Around the head', 'Channel strip', 'Split', 'Drawn echoes', 'Amp capture', 'Phase fit', 'Bad line', 'Stop and start', 'Sing back', 'Deep end', 'Endless', 'Crowd', 'Throw'].map((name) => effect(name)),
+  { name: 'effect Split, four branches', open: [audio, 'Add effect: Split', { click: '+ Add', about: 'Add an effect to Above' }, { click: 'Delay and tape' }, { click: 'Delay' }, 'Add effect: Limiter', { click: 'Split', about: 'Effect' }, { click: 'Branches' }, { click: '4' }], after: [undo, undo, undo, undo] },
   { name: 'effect Split, whole copies', open: [audio, 'Add effect: Split', { click: 'Split by' }, { click: 'All to each' }], after: [undo, undo] },
   { name: 'effect Resonators, what plays it', open: [audio, 'Add effect: Resonators', 'Notes from: play this effect with a track or the chords…'], after: [undo] },
   { name: 'effect Resonators, played by the chords', open: [audio, 'Add effect: Resonators', { click: 'Notes from' }, { click: 'Chords of the song' }], after: [undo, undo] },
@@ -905,7 +910,7 @@ export async function panelFaults(open, { theme, size, folder, readPng, only = P
   try {
     await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${watchText})()
       ;(${watchProblems})()
-      localStorage.setItem('bloodline-settings', JSON.stringify({ ...JSON.parse(localStorage.getItem('bloodline-settings')), theme: '${theme}', size: ${percent} }))
+      localStorage.setItem('bloodline-settings', JSON.stringify({ ...JSON.parse(localStorage.getItem('bloodline-settings')), theme: '${theme}', size: ${percent}, autoWindows: false }))
       addEventListener('DOMContentLoaded', () => document.head.insertAdjacentHTML('beforeend', '<style>[data-no-text] * { color: transparent !important }</style>'))` })
     await page.resize(width, height)
     await page.reload()

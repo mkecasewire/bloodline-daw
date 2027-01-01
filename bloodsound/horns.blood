@@ -1,0 +1,34 @@
+/// Concert pitch limits and the controls that belong to each kind of horn.
+namespace bloodsound
+
+@derive(Copy)
+priv struct HornRange {
+    low: u8
+    high: u8
+    mute: bool = false
+    reed: bool = false
+}
+
+// Allow pedal notes in the low brass and an extended upper register on the screaming sax.
+priv fn horn_range(id: str) -> Option<HornRange> {
+    match id {
+        "trumpet" | "muted_trumpet" => .Some(HornRange { low: 48, high: 88, mute: true })
+        "trombone" => .Some(HornRange { low: 34, high: 75, mute: true })
+        "french_horn" => .Some(HornRange { low: 34, high: 77 })
+        "tuba" => .Some(HornRange { low: 24, high: 65 })
+        "alto_sax" => .Some(HornRange { low: 48, high: 81, reed: true })
+        "tenor_sax" => .Some(HornRange { low: 43, high: 76, reed: true })
+        "bari_sax" => .Some(HornRange { low: 33, high: 69, reed: true })
+        "scream_sax" => .Some(HornRange { low: 49, high: 93, reed: true })
+        _ => .None
+    }
+}
+
+// The engine describes the same physical controls even for horns without a reed or mute.
+priv fn horn_accepts(h: HornRange, g: Gesture) -> bool {
+    match g {
+        .NoteOn { note, .. } => note.key >= h.low && note.key <= h.high
+        .SetParam { id, .. } => (h.reed || id != ParamId.of("exc.subtone")) && (h.mute || id != ParamId.of("exc.mute_mix"))
+        _ => true
+    }
+}

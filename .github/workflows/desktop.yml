@@ -132,7 +132,7 @@ jobs:
           }
           $install = Start-Process $setup.FullName -ArgumentList '/S' -Wait -PassThru
           if ($install.ExitCode) { throw 'Installation failed' }
-          foreach ($file in 'app.asar', 'site\index.html', 'site\app.wasm', 'site\engine.wasm', 'companion\BloodlineCompanion.exe') {
+          foreach ($file in 'app.asar', 'site\index.html', 'site\app.wasm', 'site\engine.wasm', 'site\families.wasm', 'companion\BloodlineCompanion.exe') {
             if (!(Test-Path "$folder\resources\$file")) { throw "Missing $file" }
           }
           Assert-FileTypes $true

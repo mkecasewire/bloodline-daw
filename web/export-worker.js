@@ -47,6 +47,7 @@ function stems({ wasm, plan, saved, projectRate, settings, budget }, onProgress,
     {
       module: new WebAssembly.Module(wasm),
       rate: rateOf(format, settings.rate >= 8000 && settings.rate <= 192000 ? Math.round(settings.rate) : projectRate),
+      projectRate,
       plan,
       format,
       bitrate: settings.bitrate,

@@ -52,6 +52,23 @@ test('an effect that does not ring keeps the length, the timing and the sides', 
   assert.equal(run(ROOM, [0, 100, 0, 0, 0, 0, 0, 100, 2], {}, mono).channels.length, 2)
 })
 
+test('each measured room adds its own stereo tail to a mono impulse', () => {
+  const impulse = new Float32Array(1024)
+  impulse[100] = 0.5
+  // Peaks from the two channels of the original recordings at 48 kHz, in saved order.
+  const peaks = [[0.06479, 0.09683], [0.02567, 0.02440], [0.06475, 0.06087], [0.03111, 0.02450]]
+  for (const [index, expected] of peaks.entries()) {
+    const source = 24 + index
+    const { channels } = run(ROOM, [0, 100, 0, 0, 0, 0, 0, 100, source], {},
+      { channels: [impulse], offset: 0, dur: impulse.length / RATE })
+    assert.equal(channels.length, 2)
+    for (const [side, channel] of channels.entries()) {
+      assert.ok(peak(channel.subarray(impulse.length)) > 1e-4)
+      assert.ok(Math.abs(peak(channel) - expected[side]) < 0.001, `room ${source}, channel ${side}`)
+    }
+  }
+})
+
 test('the fade-out of the clip is heard before the effect when the clip gets longer', () => {
   const once = [0.4, 0, 20, 20000, 0, 50]
   const [left] = run(DELAY, once, { fade: 0.2 }).channels

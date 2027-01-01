@@ -1,0 +1,19 @@
+namespace app
+
+test "speech music previews then places three tracks in one undo step" {
+    let r = Rig.new()
+    let id = r.m.song.project().clips[0].id
+    r.m.picked = [id]
+    let before = r.m.song.save()
+    let count = r.m.song.project().tracks.len()
+    on_speech(mut r.m, .Open)
+    assert take_speech(mut r.m, id, [1.0, 0.0, 0.2, 0.1, 42.0, 0.5, 1.0, 1.0, 0.2, 0.3, 40.0, 0.6, 1.0, 2.0, 0.2, 0.3, 60.0, 0.7])
+    on_speech(mut r.m, .Mood { index: 1 })
+    on_speech(mut r.m, .Hear)
+    assert r.m.song.in_trial() && r.m.song.project().tracks.len() == count + 3
+    on_speech(mut r.m, .Hear)
+    assert r.m.song.save() == before
+    on_speech(mut r.m, .Add)
+    assert r.m.song.project().tracks.len() == count + 3
+    assert r.m.song.undo() && r.m.song.save() == before
+}

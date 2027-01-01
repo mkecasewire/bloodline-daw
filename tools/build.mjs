@@ -5,9 +5,12 @@ import { createHash } from 'node:crypto'
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { delimiter, join, posix, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { linkRooms } from '../convolve/room_data.mjs'
 import { buildKey, keepBuild, takeBuild } from './saved_builds.mjs'
 
-export const PACKAGES = ['engine', 'app', 'lab', 'listen', 'edits', 'master', 'play', 'process', 'repair', 'spectro', 'advice', 'stretch', 'tune', 'beats', 'reference', 'align', 'ride', 'voice', 'mp3', 'sections', 'alike', 'unmix']
+export const PACKAGES = ['engine', 'app', 'lab', 'listen', 'edits', 'master', 'play', 'process', 'repair', 'spectro', 'advice', 'stretch', 'tune', 'beats', 'reference', 'align', 'ride', 'voice', 'mp3', 'sections', 'alike', 'unmix', 'speechband', 'families']
+// What only some songs need. Browsers fetch it when one does, and keep it from then on.
+const LATE = ['families.wasm']
 const root = fileURLToPath(new URL('..', import.meta.url))
 
 function stop(message) {
@@ -224,9 +227,20 @@ export function collectSite(folder) {
   }
 
   // The licence goes wherever the sounds go. `.txt` has browsers show it.
+  if (existsSync(join(folder, 'speechband'))) {
+    cpSync(join(folder, 'speechband', 'NOTICE'), join(dist, 'speechband', 'NOTICE.txt'))
+    paths.push('speechband/NOTICE.txt')
+  }
   if (existsSync(join(folder, 'bloodsynth'))) {
     cpSync(join(folder, 'bloodsynth', 'LICENSE'), join(dist, 'bloodsynth', 'LICENSE.txt'))
     paths.push('bloodsynth/LICENSE.txt')
+  }
+  if (existsSync(join(folder, 'bloodsound'))) {
+    for (const file of ['LICENSE', 'NOTICE', 'THIRD-PARTY-NOTICES.md']) {
+      const to = 'bloodsound/' + file.replace(/\.md$/, '') + '.txt'
+      cpSync(join(folder, 'bloodsound', file), join(dist, to))
+      paths.push(to)
+    }
   }
   if (existsSync(join(folder, 'drip'))) {
     for (const [from, to] of [['LICENSE', 'LICENSE.txt'], ['LICENSE-Apache-2.0.txt', 'LICENSE-Apache-2.0.txt'], ['NOTICE', 'NOTICE.txt']]) {
@@ -235,9 +249,20 @@ export function collectSite(folder) {
     }
   }
 
+  if (existsSync(join(folder, 'bloodsound'))) {
+    const files = ['NOTICE', 'LICENSE', 'THIRD-PARTY-NOTICES.md']
+    const notice = files.map(file => readFileSync(join(folder, 'bloodsound', file), 'utf8')).join('\n\n')
+    mkdirSync(join(dist, 'bloodsound'), { recursive: true })
+    writeFileSync(join(dist, 'bloodsound/NOTICE.txt'), notice)
+    paths.push('bloodsound/NOTICE.txt')
+  }
   if (existsSync(join(folder, 'synthin'))) {
     cpSync(join(folder, 'synthin', 'NOTICE'), join(dist, 'synthin', 'NOTICE.txt'))
     paths.push('synthin/NOTICE.txt')
+  }
+  if (existsSync(join(folder, 'convolve', 'NOTICE'))) {
+    cpSync(join(folder, 'convolve', 'NOTICE'), join(dist, 'convolve', 'NOTICE.txt'))
+    paths.push('convolve/NOTICE.txt')
   }
   if (existsSync(join(folder, 'multisample', 'NOTICE'))) {
     for (const [from, to] of [['LICENSE-Apache-2.0.txt', 'LICENSE-Apache-2.0.txt'], ['NOTICE', 'NOTICE.txt']]) {
@@ -264,8 +289,88 @@ export function collectSite(folder) {
   // Include the worker itself so changes to its update logic also get a new cache.
   const worker = readFileSync(join(web, 'sw.js'), 'utf8')
   const version = hash(worker).update(JSON.stringify(files)).digest('hex')
-  writeFileSync(join(dist, 'sw.js'), `const build = ${JSON.stringify({ version, files })}\n${worker}`)
+  writeFileSync(join(dist, 'sw.js'), `const build = ${JSON.stringify({ version, files, late: LATE })}\n${worker}`)
 }
+
+// WebAssembly's numbers of any length, and its type of `beside` in synth/family.blood: (i64, i32, f64, f64, f64) -> f64.
+const leb = (n) => n > 127 ? [(n & 127) | 128, ...leb(n >>> 7)] : [n]
+const DOOR = [0x60, 5, 0x7e, 0x7f, 0x7c, 0x7c, 0x7c, 1, 0x7c]
+
+/**
+ * Lets the engine call another module from deep inside, without an import. `beside` of `synth` is made to call the last place of the
+ * table, which is exported as `families` and at first holds what `beside` was. Returns the module without the names of its functions.
+ */
+export function openDoor(bytes) {
+  const fail = (why) => { throw Error(`The engine cannot be opened for the instruments of blood-sound: ${why}`) }
+  function reader(from, at = 0) {
+    const byte = () => from[at++]
+    const number = () => {
+      let n = 0
+      for (let shift = 0, b = 128; b > 127; shift += 7) n |= ((b = byte()) & 127) << shift
+      return n >>> 0
+    }
+    const take = (n) => from.subarray(at, (at += n))
+    return { byte, number, take, rest: () => from.subarray(at), name: () => take(number()).toString(), more: () => at < from.length }
+  }
+  const sections = []
+  const all = reader(bytes)
+  for (all.take(8); all.more();) {
+    const [id, body] = [all.byte(), all.take(all.number())]
+    sections.push({ id, body, name: id ? '' : reader(body).name() })
+  }
+  const section = (id, name = '') => sections.find((s) => s.id === id && s.name === name) ?? fail(`section ${id} ${name} is missing`)
+  // The entries of a section that begins with their number, and one more.
+  const add = (id, ...entry) => {
+    const body = reader(section(id).body)
+    const count = body.number()
+    section(id).body = Buffer.concat([Buffer.from(leb(count + 1)), body.rest(), ...entry.map((x) => Buffer.from(x))])
+    return count
+  }
+  if (sections.some((s) => s.id === 2)) fail('it has imports')
+
+  const found = []
+  const names = reader(section(0, 'name').body)
+  for (names.name(); names.more();) {
+    const [kind, part] = [names.byte(), reader(names.take(names.number()))]
+    for (let n = kind === 1 ? part.number() : 0; n > 0; n--) {
+      const index = part.number()
+      if (part.name().includes('_synth.beside$')) found.push(index)
+    }
+  }
+  if (found.length !== 1) fail(`${found.length} functions are called synth.beside`)
+  const [beside] = found
+
+  const functions = reader(section(3).body)
+  const type = Array.from({ length: functions.number() }, () => functions.number())[beside]
+  const types = reader(section(1).body)
+  for (let k = types.number(), at = 0; k > 0; k--, at++) {
+    const start = types.rest()
+    types.byte()
+    types.take(types.number())
+    types.take(types.number())
+    if (at === type && Buffer.compare(start.subarray(0, start.length - types.rest().length), Buffer.from(DOOR))) fail('the compiler changed what synth.beside takes')
+  }
+
+  const tables = reader(section(4).body)
+  const [count, kind, limits, places, most] = [tables.number(), tables.byte(), tables.byte(), tables.number(), tables.number()]
+  if (count !== 1 || kind !== 0x70 || limits !== 1 || most !== places) fail('its table has another form')
+  section(4).body = Buffer.from([1, 0x70, 1, ...leb(places + 1), ...leb(places + 1)])
+
+  const code = reader(section(10).body)
+  const bodies = Array.from({ length: code.number() }, () => code.take(code.number()))
+  const was = bodies.push(bodies[beside]) - 1
+  const values = DOOR[1]
+  bodies[beside] = Buffer.from([0, ...Array.from({ length: values }, (_, k) => [0x20, k]).flat(), 0x41, ...signed(places), 0x11, ...leb(type), 0, 0x0b])
+  section(10).body = Buffer.concat([Buffer.from(leb(bodies.length)), ...bodies.flatMap((b) => [Buffer.from(leb(b.length)), b])])
+  add(3, leb(type))
+  add(9, [0, 0x41, ...signed(places), 0x0b, 1, ...leb(was)])
+  add(7, [8], Buffer.from('families'), [1, 0])
+  return Buffer.concat([bytes.subarray(0, 8), ...sections.filter((s) => s.name !== 'name')
+    .flatMap((s) => [Buffer.from([s.id, ...leb(s.body.length)]), s.body])])
+}
+
+// A positive number where WebAssembly reads a signed one, so its highest bit has to stay free.
+const signed = (n) => n > 63 ? [(n & 127) | 128, ...signed(n >>> 7)] : [n]
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const only = process.argv[2]
@@ -289,12 +394,17 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
       continue
     }
     // `--opt s` makes the app a fifth smaller, but 20 to 40% slower at drawing: see docs/speed.md.
-    const opt = name === 'app' || name === 'engine' ? ['--release', '--opt', '2'] : []
+    const opt = name === 'app' || name === 'engine' || name === 'families' ? ['--release', '--opt', '2'] : []
+    const rooms = name === 'engine' || name === 'process'
+    // linkRooms and openDoor find their functions by name. The last of them drops the names.
+    if (rooms) opt.push('--symbols')
     const args = ['build', name, '--cdylib', '--target', 'wasm32-unknown-unknown', ...opt, '-o', out]
     const { error, status } = spawnSync('blood', args, { cwd: root, env, stdio: 'inherit' })
     if (error?.code === 'ENOENT') stop('blood was not found on PATH. Install Blood 0.0.28.')
     if (error) stop(`blood could not be started: ${error.message}`)
     if (status !== 0) stop(`Building ${name} failed.`)
+    if (rooms) writeFileSync(join(root, out), linkRooms(readFileSync(join(root, out)), { keepNames: name === 'engine' }))
+    if (name === 'engine') writeFileSync(join(root, out), openDoor(readFileSync(join(root, out))))
     console.log(`${out}: ${Math.round(statSync(join(root, out)).size / 1024)} KB`)
     // Not if somebody changed the code meanwhile.
     if (key) attempt(() => { if (buildKey(root, name, compilers(env)) === key) keepBuild(saved, name, key, readFileSync(join(root, out))) })

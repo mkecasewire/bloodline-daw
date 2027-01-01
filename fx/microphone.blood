@@ -1,0 +1,98 @@
+/// Two mono preamps per setting. Preparing a capsule clears its filters, so fade to a
+/// second pair and keep the first running until the fade ends. Both pairs are made once.
+namespace fx
+
+priv struct Microphone {
+    rate: f64
+    channels: Vec<bloodsound.MicPreamp>
+    spec: bloodsound.MicSpec = bloodsound.MicSpec {}
+    changed: bool = true
+    active: u64 = 0
+    fade: Glide = Glide {}
+    mix: Glide = Glide {}
+    level: Glide = Glide {}
+}
+
+priv fn new_microphone(rate: f64) -> Microphone {
+    let hz = bloodsound.SampleRate.from_hz(rate.to_u32()) ?? bloodsound.SampleRate.studio()
+    let channels = [bloodsound.MicPreamp.new(bloodsound.MicSpec {}) for _ in 0..4]
+    for x in mut channels { x.prepare(hz) }
+    Microphone { rate, channels }
+}
+
+priv fn microphone_set(mut u: Microphone, index: u32, value: f64, snap: bool) {
+    let n = if snap { 0u64 } else { frames_in(GLIDE_S, u.rate) }
+    let was = u.spec
+    match index {
+        catalog.MIC_MODEL => {
+            u.spec.model = match value.to_u32() {
+                1 => bloodsound.MicModel.LargeTubeCondenser
+                2 => .TubeCondenser
+                3 => .VintageRibbon
+                4 => .FigureEightRibbon
+                5 => .SmallCondenser
+                _ => .Flat
+            }
+        }
+        catalog.MIC_DIRECTION => {
+            u.spec.pattern = match value.to_u32() {
+                0 => bloodsound.PolarPattern.Omni
+                1 => .SubCardioid
+                2 => .Cardioid
+                3 => .SuperCardioid
+                _ => .Figure8
+            }
+        }
+        // Proximity is a bass shelf only. There is no distance-dependent gain.
+        catalog.MIC_DISTANCE => { u.spec.dist_m = (value / 100.0).to_f32() }
+        catalog.MIC_ANGLE => { u.spec.off_axis_rad = (value * PI_F64 / 180.0).to_f32() }
+        catalog.MIC_DRIVE => { u.spec.drive = (value * 0.03).to_f32() }
+        catalog.MIC_MIX => glide_to(mut u.mix, value / 100.0, n)
+        _ => glide_to(mut u.level, db_to_gain(value), n)
+    }
+    if u.spec != was { u.changed = true }
+}
+
+priv fn microphone_reset(mut u: Microphone) {
+    u.active = 0
+    u.fade = Glide {}
+    u.changed = true
+    let (mix, level) = (u.mix.target, u.level.target)
+    glide_to(mut u.mix, mix, 0)
+    glide_to(mut u.level, level, 0)
+}
+
+priv fn microphone_prepare(mut u: Microphone, fresh: bool) {
+    let next = if fresh { u.active } else { 2 - u.active }
+    let spec = u.spec
+    // The flat position is a reference at any distance.
+    if spec.model is .Flat { spec.dist_m = 1.0; spec.off_axis_rad = 0.0 }
+    u.channels[next].set_spec(spec)
+    u.channels[next + 1].set_spec(spec)
+    u.changed = false
+    if !fresh {
+        u.fade = Glide {}
+        glide_to(mut u.fade, 1.0, frames_in(GLIDE_S, u.rate))
+    }
+}
+
+priv fn microphone_process(mut u: Microphone, mut left: [f32], mut right: [f32], fresh: bool) {
+    for i in 0..left.len() {
+        if u.changed && u.fade.left == 0 { microphone_prepare(mut u, fresh && i == 0) }
+        let a = u.active
+        let l = u.channels[a].step(left[i])
+        let r = u.channels[a + 1].step(right[i])
+        if u.fade.left > 0 {
+            let b = 2 - a
+            let f = glide_next(mut u.fade).to_f32()
+            l += f * (u.channels[b].step(left[i]) - l)
+            r += f * (u.channels[b + 1].step(right[i]) - r)
+            if u.fade.left == 0 { u.active = b }
+        }
+        let mix = glide_next(mut u.mix).to_f32()
+        let level = glide_next(mut u.level).to_f32()
+        left[i] = level * ((1.0 - mix) * left[i] + mix * l)
+        right[i] = level * ((1.0 - mix) * right[i] + mix * r)
+    }
+    for x in mut u.channels { x.flush() }
+}
