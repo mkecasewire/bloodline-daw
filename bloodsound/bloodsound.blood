@@ -123,7 +123,8 @@ pub fn Family.set(mut i: Family, index: u32, value: f64) -> bool {
 }
 
 /// Start a key that sounds at `place`, in semitones with 440 Hz at 69. Velocity 0 releases it. `live` says whose wheels it follows.
-/// From rest it starts at the next frame, and while others sound with the next step, at most 63 frames later.
+/// From rest the player starts at the next frame. Otherwise the gesture waits for the next step.
+/// When converting from 48 kHz the player can buffer up to one more model quantum.
 /// Rough: the pianos round `place` to a whole key.
 pub fn Family.press(mut i: Family, pitch: u32, place: f64, velocity: f64, live: bool) -> bool {
     if pitch > 127 || !(velocity >= 0.0 && velocity <= 1.0) || !(place >= -100.0 && place <= 200.0) { return false }

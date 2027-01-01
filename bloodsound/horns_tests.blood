@@ -36,13 +36,13 @@ test "horns slur lines, tongue after a gap and play simultaneous notes separatel
     for live in [false, true] {
         assert i.press(60, 60.0, 0.8, live) && i.render(mut l, mut r)
         assert i.press(62, 62.0, 0.8, live)
-        assert i.player[0].patch[0].play.active_voices() == 1
+        assert i.player[0].patch[0].play.inner.active_voices() == 1
         i.release_all()
         assert i.render(mut l, mut r)
         assert i.press(64, 64.0, 0.8, live)
-        assert i.player[0].patch[0].play.active_voices() == 2
+        assert i.player[0].patch[0].play.inner.active_voices() == 2
         assert i.press(67, 67.0, 0.8, live)
-        assert i.player[0].patch[0].play.active_voices() == 3
+        assert i.player[0].patch[0].play.inner.active_voices() == 3
         i.silence()
         assert i.render(mut l, mut r)
     }
@@ -80,7 +80,7 @@ test "horns have comparable levels, respond to breath, ignore remote keys and st
         let key = catalog.BS_HORNS_LIST[n].home
         assert i.set(catalog.BS_INSTRUMENT, n.to_f64())
         assert i.press(0, 0.0, 1.0, true) && i.press(127, 127.0, 1.0, false)
-        assert i.player[0].patch[0].play.active_voices() == 0
+        assert i.player[0].patch[0].play.inner.active_voices() == 0
         i.release_all()
         let (soft, dark) = horn_note(mut i, key, 0.25)
         let (loud, bright) = horn_note(mut i, key, 1.0)

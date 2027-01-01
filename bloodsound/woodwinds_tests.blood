@@ -36,14 +36,14 @@ test "written and live woodwinds slur across overlaps and start a new voice afte
         assert i.press(69, 69.0, 0.8, live)
         let _ = bs_loudest(mut i, 8)
         assert i.press(71, 71.0, 0.8, live)
-        assert i.player[0].patch[0].play.active_voices() == 1
+        assert i.player[0].patch[0].play.inner.active_voices() == 1
         i.note_off(69)
         let _ = bs_loudest(mut i, 8)
         i.note_off(71)
         // Even a short written rest should give the next note its own attack.
         let _ = bs_loudest(mut i, 1)
         assert i.press(72, 72.0, 0.8, live)
-        assert i.player[0].patch[0].play.active_voices() == 2
+        assert i.player[0].patch[0].play.inner.active_voices() == 2
     }
 }
 
@@ -59,7 +59,7 @@ test "woodwind home notes, chords, remote keys and Stop" {
         i.silence()
         let _ = bs_loudest(mut i, 1)
         for key in [home, home - 12, home + 4, home + 7] { assert i.press(key, key.to_f64(), 1.0, true) }
-        assert i.player[0].patch[0].play.active_voices() == 4
+        assert i.player[0].patch[0].play.inner.active_voices() == 4
         let chord = bs_loudest(mut i, 48)
         assert chord > 0.1 && chord < 1.0
         i.silence()
