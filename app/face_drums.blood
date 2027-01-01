@@ -58,6 +58,10 @@ priv fn drums_sound(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device, n
     at_place(mut v, 9, 480.0, 100.0) { mut v => drum_picture(mut v, m, x, d, 472.0, 130.0) }
     hit_button(mut v, 10, if id == 0 { "Choose file" } else { "Replace" }, false, 480.0, 236.0, 100.0, Msg.Open { menu: .Instrument { menu: .Samples { page: 0 } } }, "Recording of layer ${d.layer + 1}")
     if id != 0 { hit_button(mut v, 11, "Reveal file", false, 586.0, 236.0, 100.0, Msg.Instrument { msg: .Reveal }, "") }
+    if x.params[first.to_u64()] == catalog.PAD_SAMPLE.to_f64() {
+        let on = x.as_recorded(d.pad)
+        hit_button(mut v, 45, "As recorded", on, 834.0, 236.0, 118.0, Msg.Drum { msg: .AsRecorded { on: !on } }, "Skip decay and low pass")
+    }
     hit_panel(mut v, HIT_SIDE, 276.0, HIT_SIDE_W, 208.0, "Pad ${d.pad + 1}")
     hit_knobs(mut v, m, x, first, "", [(DRUM_PAD_PITCH, "Pitch"), (DRUM_PAD_DECAY, "Decay"), (DRUM_PAD_LOW_PASS, "Low pass"), (DRUM_PAD_LEVEL, "Level")], 480.0, 298.0, 118.0, 66.0)
     hit_knobs(mut v, m, x, first, "", [(DRUM_PAD_START, "Start"), (DRUM_PAD_LENGTH, "Length"), (DRUM_PAD_PAN, "Pan"), (DRUM_PAD_VELOCITY, "Velocity")], 480.0, 403.0, 118.0, 42.0)

@@ -40,6 +40,13 @@ hand percussion, from **Conga and bongos** to **Claves and wood**. See **Play ha
 To use a sound of your own, drop a file on a pad, from **Project audio** or from your computer. The source becomes [**Sample**](words.md#sample). In the
 picture, drag the two handles to set where the sound starts and how much of it plays. The line shows how fast it dies away.
 
+Turn on **As recorded** for a pad to keep the sound of a hit or a piece of a loop. The pad skips **Decay**, **Low pass**
+and the usual fades. If the part starts or ends away from silence, the pad fades that end for one millisecond to avoid a click.
+You can still change pitch, pan and level, use layers or have one pad cut another off.
+
+For the original level, set **Level** to 1 and hit the top of the pad, or turn **Velocity** down to 0. For a quiet hit,
+raise **Level** as far as 3.98 (+12 dB). A value of 2 gives about +6 dB.
+
 To make a whole kit from your own sounds, drop a folder on the drum machine, or drop several files on its pads. You can also right-click a
 pad and choose **Kit from a folder…**. The names say what is a kick, a snare or a hat. Where they say nothing, Bloodline listens to the
 sounds. Kicks, snares, claps, hats, toms, cymbals and percussion go to their usual pads, so your beat goes on with the new sounds. A pad

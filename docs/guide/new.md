@@ -11,6 +11,9 @@ takes the marks away.
 
 ## January 2027
 
+- **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on
+  **As recorded** to keep its attack and tail. Each pad can now add up to 12 dB.
+
 - **Play a jazz quartet or a small orchestra.** Choose either [template](templates.md) for sixteen bars of original music to change. The first time, connect to the internet to get the instruments of blood-sound.
 
 - **See the instrument as soon as you open its panel.** Its drawing floats above the panel when there is room.
