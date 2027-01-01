@@ -4,6 +4,20 @@
 namespace catalog
 
 /// The settings in saved order.
-pub const BS_BOWED_CONTROLS: [BloodsoundControl; 1] = [
-    BloodsoundControl { key: "exc.vib_cents", name: "Vibrato", text: "How far the pitch sways on held notes." }
+pub const BS_BOWED_CONTROLS: [BloodsoundControl; 15] = [
+    BloodsoundControl { key: "exc.vib_cents|strings.vibrato", name: "Vibrato", text: "How far the pitch sways on held notes." }
+    BloodsoundControl { key: "exc.attack_ms|strings.attack_ms|exc.bloom_ms", name: "Attack", text: "How long the note takes to grow." }
+    BloodsoundControl { key: "exc.release_ms|strings.release_ms|exc.damp_ms", name: "Release", text: "How long the sound lasts after you let go." }
+    BloodsoundControl { key: "exc.tilt_db|strings.bright", name: "Brightness", text: "How strongly the high tones come through." }
+    BloodsoundControl { key: "exc.breath_db|exc.noise_db", name: "Bow noise", text: "How much you hear the bow rub." }
+    BloodsoundControl { key: "exc.vib_hz", name: "Vibrato speed", text: "How fast a solo string sways in pitch." }
+    BloodsoundControl { key: "exc.scoop_cents", name: "Scoop", text: "Start a solo note below or above its final pitch." }
+    BloodsoundControl { key: "exc.drift|exc.hand", name: "Drift", text: "How much the player's hand wanders." }
+    BloodsoundControl { key: "strings.width", name: "Width", text: "How far apart the players sit from left to right." }
+    BloodsoundControl { key: "strings.detune", name: "Detune", text: "How far apart the players tune their strings." }
+    BloodsoundControl { key: "strings.swell", name: "Swell", text: "How much the players lean into a held note." }
+    BloodsoundControl { key: "strings.stagger_ms", name: "Stagger", text: "How far apart the bows start." }
+    BloodsoundControl { key: "exc.grip_db", name: "Grip", text: "How firmly the bow catches the surface." }
+    BloodsoundControl { key: "exc.circle_hz", name: "Circling", text: "How fast the contact moves around the rim." }
+    BloodsoundControl { key: "exc.split_cents", name: "Split", text: "How far apart the two pitches of the rim lie." }
 ]
