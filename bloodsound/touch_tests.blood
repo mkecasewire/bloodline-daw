@@ -30,19 +30,22 @@ test "blood-sound wheels add two semitones to a tuning in every family" {
     let errors = ""
     for kind in FAMILIES {
         let .Some(i) = Family.new(kind, 48000.0) else { assert false; return }
-        // Check all three physical engines as well as the patch piano. The oboe has a steady A4.
+        // Check all three physical engines as well as the patch piano. The oboe has a steady A4,
+        // and the upright bass ends below it, so play that an octave lower.
+        let key = if kind == catalog.BS_PLUCKED { 57u32 } else { 69u32 }
+        let place = key.to_f64() + 0.31
         let count = if kind == catalog.BS_PIANOS { catalog.bloodsound_count(kind) } else { 1u64 }
         for index in 0..count {
             let choice = if kind == catalog.BS_WOODWINDS { 2.0 } else { index.to_f64() }
             assert i.set(catalog.BS_INSTRUMENT, choice)
             let before = std.perf.heap_allocs()
             assert i.wheels(false, 0.0, 0.0, 0.0)
-            assert i.press(69, 69.31, 0.8, false)
+            assert i.press(key, place, 0.8, false)
             let _ = bs_loudest(mut i, 32)
-            let a = bs_touch_error(mut i, 69.31)
+            let a = bs_touch_error(mut i, place)
             assert i.wheels(false, 2.0, 0.0, 0.0)
             let _ = bs_loudest(mut i, 12)
-            let b = bs_touch_error(mut i, 71.31)
+            let b = bs_touch_error(mut i, place + 2.0)
             assert std.perf.heap_allocs() == before
             if a.abs() >= 2.0 || b.abs() >= 2.0 { errors = "${errors} ${kind}.${index}: ${a}/${b}" }
         }

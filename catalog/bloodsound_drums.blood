@@ -44,7 +44,7 @@ priv const BS_DRUM_TEXTS: [str; 15] = [
     "Raise or lower the hats by up to an octave.",
     "Set how loud the cymbals will sound.",
     "Raise or lower the cymbals by up to an octave.",
-    "Shorten the ring of each hit.",
+    "Shorten the ring of each hit for a drier kit.",
     "Vary the pitch and tone of repeated hits.",
     "Spread the drums from the centre to their places in the kit.",
 ]

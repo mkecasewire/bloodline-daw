@@ -80,7 +80,8 @@ test "horns have comparable levels, respond to breath, ignore remote keys and st
         let key = catalog.BS_HORNS_LIST[n].home
         assert i.set(catalog.BS_INSTRUMENT, n.to_f64())
         assert i.press(0, 0.0, 1.0, true) && i.press(127, 127.0, 1.0, false)
-        assert i.player[0].patch[0].play.active_voices() == 0
+        // The brass section has four players of its own instead of a patch.
+        for s in i.player[0].patch { assert s.play.active_voices() == 0 }
         i.release_all()
         let (soft, dark) = horn_note(mut i, key, 0.25)
         let (loud, bright) = horn_note(mut i, key, 1.0)
