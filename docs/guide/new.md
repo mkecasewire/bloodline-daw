@@ -88,7 +88,8 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
 - **Start a song in five, six, seven or twelve.** Fifty new styles in 5/4, 6/8, 7/8 and 12/8, each with a quiet and a
   full version and its own fill. Those in the time signature of your song come first. [Ideas](app) See [Ideas, drummer
   and drum steps](ideas.md).
-- **Drag chords, bass lines and melodies into a song.** The Sounds list has 127 phrases as notes, by kind and mood.
+- **Drag chords, bass lines and melodies into a song.** The Sounds list has 167 phrases as notes, by kind and mood.
+  Forty suggest a player, from horn stabs and string runs to harp figures and [walking piano](sounds.md#find-a-part-for-an-instrument).
   Drag one to a track or the [launcher](words.md#launcher), and it fits the key of the song. [Phrases: chords, bass lines, melodies and
   drums](app) See [Ideas, drummer and drum steps](ideas.md).
 - **Beatbox a drum part.** Record "boom ts ka ts", right-click the clip and choose **Edit audio › Turn into drums…**. Listen to
