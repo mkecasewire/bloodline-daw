@@ -15,6 +15,6 @@ Package {
         Dep { name: "stretch", caps: [.Fs] },
         Dep { name: "audio", source: .Blood, caps: [.Fs] },
     ]
-    // Real sounds for the level of the distortion.
-    test_deps: [Dep { name: "synth", caps: [.Fs] }]
+    // Real sounds for the levels of the distortion and of Bad line.
+    test_deps: [Dep { name: "synth", caps: [.Fs] }, Dep { name: "sounds", caps: [.Fs] }]
 }

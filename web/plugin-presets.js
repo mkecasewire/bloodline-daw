@@ -15,6 +15,13 @@ function validState(bytes) {
   return bytes
 }
 
+// What the information in a .vstpreset calls its plugin.
+function pluginName(xml) {
+  const row = xml.match(/<\w+\s[^>]*\bid="PlugInName"[^>]*>/)?.[0]
+  const plain = { quot: '"', apos: "'", lt: '<', gt: '>', amp: '&' }
+  return (row?.match(/\bvalue="([^"]*)"/)?.[1] ?? '').replace(/&(quot|apos|lt|gt|amp);/g, (_, key) => plain[key]).trim().slice(0, 200)
+}
+
 export function readPreset(bytes, filename) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length)
   const tag = at => text(bytes.subarray(at, at + 4))
@@ -39,7 +46,9 @@ export function readPreset(bytes, filename) {
     }
     const component = chunks.get('Comp')
     check(component)
-    return { id, name, state: validState(bytes.subarray(component.start, component.end)) }
+    const info = chunks.get('Info')
+    const plugin = info && pluginName(new TextDecoder().decode(bytes.subarray(info.start, info.end)))
+    return { id, name, state: validState(bytes.subarray(component.start, component.end)), ...(plugin && { plugin }) }
   }
   const bank = /\.fxb$/i.test(filename)
   const offset = bank ? 160 : 60
@@ -70,14 +79,23 @@ export function writePreset(id, state) {
   return bytes
 }
 
-// Same embedded VST2 id as Vst.replacement. A preset title is not a plugin name.
-export function presetPlugin(id, installed) {
-  const found = installed.filter(p => {
-    const key = p.id.toUpperCase()
-    return CLASS.test(key) && !key.startsWith('434C4150') && (id.length === 8 ? key.startsWith('565354' + id) : key === id)
-  })
-  if (!found.length) throw Error('Missing VST3 plugin for ' + id + '. Install it and scan again in Preferences.')
-  if (found.length > 1) throw Error('Several plugins match ' + id + '. Use a .vstpreset for the exact plugin.')
+// Same embedded VST2 id as Vst.replacement.
+const matching = (id, plugins) => plugins.filter(p => {
+  const key = p.id.toUpperCase()
+  return CLASS.test(key) && !key.startsWith('434C4150') && (id.length === 8 ? key.startsWith('565354' + id) : key === id)
+})
+
+/** The sound in quotes and, if `known` plugins or the file name it, its plugin. A preset title is not a plugin name. */
+export function soundOf({ id, name, plugin }, known = []) {
+  const made = matching(id, known)[0]?.name || plugin
+  return `“${name}”` + (made ? ' from the plugin ' + made : '')
+}
+
+/** The installed plugin of an id. Messages call the sound `sound`; see `soundOf`. */
+export function presetPlugin(id, installed, sound = 'this sound') {
+  const found = matching(id, installed)
+  if (!found.length) throw Error('Missing VST3 plugin for ' + sound + '. Install it and scan again in Preferences.')
+  if (found.length > 1) throw Error(`Several plugins match ${sound}: ${found.map(p => p.name).join(', ')}. Use a .vstpreset for the exact plugin.`)
   return found[0]
 }
 
@@ -85,7 +103,7 @@ export function presetPlugin(id, installed) {
 // takes this route so the project only ever receives native VST3 settings.
 export async function acceptedState(companion, plugin, preset, rate) {
   const old = preset.id.length === 8
-  presetPlugin(preset.id, [plugin])
+  presetPlugin(preset.id, [plugin], soundOf(preset))
   const opened = await companion.open(plugin.id, rate)
   try {
     await companion.setState(opened.plugin, preset.state, old ? parseInt(preset.id, 16) : undefined)

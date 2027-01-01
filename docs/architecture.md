@@ -723,6 +723,11 @@ settled when the key goes down, from the key of the song and, for `CANON_FIT`, t
 Follow the chords does (`catalog.hears_song`). A line begins with the first key and after two beats without any; the mirror and the half
 tempo count from there. `Engine.stop` ends the voices also while nothing plays, through `Effect.let_go`.
 
+Bass player (218, `notefx/bass_player.blood`) gets the chords the same way, and two lanes of its own: `notefx.SONG_KICK` with the beats of the
+kicks, and `notefx.SONG_BARS` with the time signatures, each from its beat on, if the song is not 4/4 throughout. A cell counts bars of the
+first signature from its own beginning. While the song stands still, bars count from the chord. A change of the signatures makes a new plan where a
+track has this effect, and has such a track that is frozen play live again.
+
 Ornaments (216, `notefx/ornaments.blood`) plays what the package `ornaments` calculates for printed ones. `ornament_shapes` asks it once,
 in `Effect.new`, because playing allocates nothing. How long a key will be down is unknown under a hand, so nothing depends on it in a clip
 either: an ornament begins with its key, or `ORNAMENT_LONG` beats later, and its last note or its trill goes on until the key goes up. All
@@ -1756,7 +1761,8 @@ time (`lateTracks`, `only`). So delays and automation are the same in every file
 silent or not, and leaving the others out saves most of the time. A track is heard through its groups while all returns are silent. For a return, the
 tracks that reach it play into a silent group and only their sends are heard. The volume, automation and effects of the main
 track are left out. Tracks and returns then add up to the mix, unless a group with several tracks has an effect that treats a sum
-differently from its parts. `ADDITIVE` lists the effects that do not; a new effect belongs in it only if that was measured.
+differently from its parts. For files of another rate the stems are calculated at the rate of the song and converted, as the mix is
+(`openDown`). `ADDITIVE` lists the effects that do not; a new effect belongs in it only if that was measured.
 A track that an effect follows plays in the file too, unheard. A clip on a group or return stands in for what reaches it,
 so it is used in the file of that group or return, and tracks are heard without it. The clip on the main track is left out.
 Any new way for one track to steer another must also be added to `readSong` and `followed`.
@@ -2219,7 +2225,7 @@ The package `aaf/` reads the lists of the file step by step: `app_aaf_wants` nam
 over. Recordings inside the file are only named, and the page decodes them straight from it.
 
 `92` manages MIDI controllers (`0` connect, `1` disconnect, `2` refresh, `3` cancel learn, `100 + index` remove assignment), `93` starts learn mode for the key returned by `app_controller_learn`, `94` adds a Mackie Control desk (up to two, `0` clears both, otherwise `input + 1024 * output` counted from 1).
-`app_controllers(handle, state, text) -> bool` receives state (`0` disconnected, `1` connected, `2` refused, `3` learning) and tagged lines (`E` error, `L` learning label, `I` input, `O` output, `P` first paired indices, `B` number of desks, `N` suggested indices, `A` assignment label). `app_control_snapshot(handle, out) -> u32` writes tab-separated mix and transport state. `app_control_gesture(handle, op, kind, track_id, value) -> bool` applies `0` begin, `1` set, `2` commit, `3` press, or `4` press a pad, without trapping. With `4`, `kind` is 0 cell, 1 row, 2 stop a track, 3 stop all, 4 all back, 5 Capture, 6 to 9 move the pads up, down, left and right, 10 lets go of a cell and 14 of the L key, 15 holds Throw and 16 lets go of it (`track_id` 0 for a pad, 1 for the key), 17 only tells whether a key holds it, 11 to 13 are for repeating held keys; `track_id` is the row (for 2 the track) and `value` the column of a cell, both counted from where the pads begin (`Model.launch.pad_row` and `pad_col`, `app/pads.blood`). In settings these are `pad.cell.ROW.COL`, `pad.row.ROW`, `pad.stop.COL` and `pad.NAME`; `pad.fill` learns a whole box from two corners. The snapshot's line `G`, then 1 while capturing, then a digit for each cell (0 empty, 1 filled, 2 waiting, 3 playing; rows separated by commas) lights the lamps. `web/pads.js` knows how boxes number and light their pads. A pad that has a place gives no note to `web/note-input.js`, and its launch goes to the engine before anything is drawn. For `1` the kind is 0 Main volume, 1 volume, 2 pan, 3 to 10 the macros of a track, or of Main for track 0, and 32 the crossfader. The line `X` has its place, only while a track is on a side. A line `K` of the snapshot has the track, place, value and name of a macro. Assignments and desk pairing live in `web/settings.js`, never in the project; MIDI is requested only when connecting.
+`app_controllers(handle, state, text) -> bool` receives state (`0` disconnected, `1` connected, `2` refused, `3` learning) and tagged lines (`E` error, `L` learning label, `I` input, `O` output, `P` paired indices, a line for each desk, `B` number of desks, `N` suggested indices, `A` assignment label). `app_control_snapshot(handle, out) -> u32` writes tab-separated mix and transport state. `app_control_gesture(handle, op, kind, track_id, value) -> bool` applies `0` begin (`value` 1 for a finger on a fader that `2` lets go; with **Write** it holds the control for so long), `1` set, `2` commit, `3` press, or `4` press a pad, without trapping. With `4`, `kind` is 0 cell, 1 row, 2 stop a track, 3 stop all, 4 all back, 5 Capture, 6 to 9 move the pads up, down, left and right, 10 lets go of a cell and 14 of the L key, 15 holds Throw and 16 lets go of it (`track_id` 0 for a pad, 1 for the key), 17 only tells whether a key holds it, 11 to 13 are for repeating held keys; `track_id` is the row (for 2 the track) and `value` the column of a cell, both counted from where the pads begin (`Model.launch.pad_row` and `pad_col`, `app/pads.blood`). In settings these are `pad.cell.ROW.COL`, `pad.row.ROW`, `pad.stop.COL` and `pad.NAME`; `pad.fill` learns a whole box from two corners. The snapshot's line `G`, then 1 while capturing, then a digit for each cell (0 empty, 1 filled, 2 waiting, 3 playing; rows separated by commas) lights the lamps. `web/pads.js` knows how boxes number and light their pads. A pad that has a place gives no note to `web/note-input.js`, and its launch goes to the engine before anything is drawn. For `1` the kind is 0 Main volume, 1 volume, 2 pan, 3 to 10 the macros of a track, or of Main for track 0, and 32 the crossfader. The line `X` has its place, only while a track is on a side. A line `K` of the snapshot has the track, place, value and name of a macro. Assignments and desk pairing live in `web/settings.js`, never in the project; MIDI is requested only when connecting.
 
 For motor faders the snapshot includes `H` and a hidden track id, `R` and a return id in mixer order, and `S` with source id,
 return id and normalized send gain. Kinds from 34 up set the send of `track_id` to the first return, second and so on.
@@ -3923,6 +3929,8 @@ Host requests are `165` (start: `goal * 1000 + percent`), `166` (listen: `1` bef
 `reference_suggest_report` plus the 9 goal profile numbers), `4` reference file chosen (`text` is its name).
 The host measures the plan of `app_match_plan`: what the three effects will hear, in front of the fader of Main. So **Add to Main** sets that
 fader to 0 dB, or lower where the result asks for it, unless automation moves it.
+Which effects it replaces is settled before it starts. Those that it added itself since the song was opened, and that nobody has changed, go without
+a question. The file does not say who added an equaliser, a compressor and a limiter in a row, so for these and for changed ones the panel asks.
 
 ## Comparing with references and earlier exports
 
@@ -4087,7 +4095,9 @@ moves with the bars when the tempo changes; undo covers it, and inserted or remo
 `{name, size, at, place}` as JSON, with `at` in seconds, and `web/film.js` reads it after every change of the project.
 `app_video_put(name, size)` adds or replaces the video at the same place, and removes it with an empty name.
 `app_video_start(place)` moves it, to the start marker with an empty text, and `app_video_sound(sample)` puts its sound on a
-new track. Effect `80` (the command Video) shows or hides the window, or asks for a file if the song has none.
+new track. The session remembers the clip, track, recording and video file together. While the clip is whole and lies where the
+video began, `move_video` takes it along in the same undo step. The association ends on reopening. A matching track name can
+then trigger a warning but never moves music. Effect `80` (the command Video) shows or hides the window, or asks for a file if the song has none.
 While `app_video_covers` is true, the preferences are open and the window waits. The guide lies over it.
 
 A single loose video, dropped or chosen, becomes the video of the song if the browser can show it; otherwise only its sound
@@ -4307,6 +4317,7 @@ ends the key when the window loses the focus or is hidden, and then waits for a 
   or Escape. The pointer keyboard uses `livePlay.press` with the face track while held. `app_face_key` sets and
   clears that track in `Model.live_track` so note effects, layers and finger mode follow it too. Played notes light its keys.
   Geometry and the keys choice stay in `bloodline-face` by instrument kind. The page closes the face on song changes.
+  The window takes the computer keys after a click in it, so `livePlay.listen` plays those too, as in the page.
 - **A face** is `app/face_….blood`: `X_FACE`, the size it is drawn for, and `draw_x_face`. The page scales the whole of it, so places are fixed
   numbers. `app/face_kick.blood` is the example. An instrument without one gets all its settings as knobs. A face has its own colours in every
   theme: the colours of the theme are not applied in the window. Texts need 4.5 to 1 against their ground, as everywhere.
@@ -4631,13 +4642,18 @@ a cell whose recording was replaced finishes its round, and a deleted clip its f
 a new sample, those go at once.
 With the first plan the page also starts the engine, while the AudioContext is still suspended, so plan and samples are there before the first Play.
 Only a gesture resumes the context.
+An imported WAV or AIFF file of over five minutes never lies in memory whole. `web/long-import.js` has the worker decode pieces of 2^19 frames,
+and `store.takeIn` stores each as it comes, staged for the song until it gets its id. The sample then has `read(at, count)` and no `channels`; the app
+draws its waveform from storage. Stopping or a fault deletes the pieces, and so does the next page. Without room the file is decoded whole as before. The
+preview of a file reads such a recording only when it is played.
 Projects and decoded samples are kept in IndexedDB. Browsers end its writes when a page closes, so changes that are not in it
 yet also go to `localStorage` at that moment (`store.leave`), for each song by itself, with its undo steps or the nearest of them under `bloodline.left-steps`, and the next page moves them to IndexedDB before it opens the song. Settings of plugins that IndexedDB
 has, and that no waiting save lets go of, are left out of it; it is then under `bloodline.left-apart`, where older pages do not look.
 `web/store.js` always writes raw 32-bit float audio immediately so saving
 is never delayed. When the page is idle, `web/flac-storage.js` and `web/flac-storage-worker.js` compress exact 16-bit and
 24-bit recordings with `bl_flac_*` (recording per-frame byte lengths via `bl_flac_take_sizes`), verify them back with the
-full streaming MD5 decoder (`bl_flac_dec_*`), and replace the stored entry in one atomic transaction only when every float32
+full streaming MD5 decoder (`bl_flac_dec_*`; of recordings over about three minutes each piece is read, packed, decoded again and stored
+by itself, without that checksum), and replace the stored entry in one atomic transaction only when every float32
 bit matches and the FLAC data is smaller. Subsequent reads decode known-length frames directly with `bl_flac_fdec_*` (relying
 on per-frame checksums without frame-boundary scanning or redundant MD5 hashing) across a bounded pool of idle-terminated
 workers, while `web/uploads.js` reads upcoming samples ahead. Older FLAC entries without `frameSizes` fall

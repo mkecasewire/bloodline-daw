@@ -8,6 +8,8 @@ const MAX_U32 = 0xffffffff
 const MIN_RATE = 8000
 const MAX_RATE = 192000
 const INFO_WORDS = 9
+/** Recordings longer than this many seconds are imported in pieces, like the ones the player reads in pieces. */
+const LONG_SECONDS = 300
 
 const fourCC = (bytes, at) => String.fromCharCode(bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3])
 
@@ -127,8 +129,10 @@ function mixChunk(channels, left, right, count) {
  * A `targetRate` of 0 keeps the rate of the file, and `pick` gives only this channel, counted from 0.
  * Returns `{ rate, channels, tempo, container, sourceRate, bits, sides, recovered, recorded }`: how many channels the file has as
  * `sides`, and as the last the time in seconds where it was recorded or -1. `null` if unsupported/damaged.
+ * With `take`, a recording of over `LONG_SECONDS` never lies in memory whole: `take({ rate, frames, recorded, at, channels })` gets
+ * its next `pieceFrames` frames from `at` on, in buffers of their own, and the result has no `channels`.
  */
-export async function decodeWaveBlob(x, blob, wantedRate, { chunkFrames = CHUNK, quality = 0, pick = -1 } = {}) {
+export async function decodeWaveBlob(x, blob, wantedRate, { chunkFrames = CHUNK, quality = 0, pick = -1, take, pieceFrames = 0 } = {}) {
   if (!blob || !blob.size) return null
   const { handle, info } = await openWaveHandle(x, blob)
   if (!handle || !info) return null
@@ -192,21 +196,39 @@ export async function decodeWaveBlob(x, blob, wantedRate, { chunkFrames = CHUNK,
       return availFrames
     }
 
+    // What was decoded last, from frame `base` on: all of it, or the next piece of a long one.
+    let out, base = 0, total = 0, length = 0
+    const room = (at) => {
+      base = at
+      out = Array.from({ length: outChannels }, () => new Float32Array(Math.min(length, total - at)))
+    }
+    const begin = (count) => {
+      total = count
+      length = take && total > LONG_SECONDS * targetRate ? pieceFrames : total
+      room(0)
+    }
+    const left = (at) => base + out[0].length - at
+    const advance = async (at) => {
+      if (length === total || left(at)) return
+      await take({ rate: targetRate, frames: total, recorded, at: base, channels: out })
+      if (at < total) room(at)
+    }
+    const done = () => length === total && { channels: out }
+
     if (sameRate) {
       if (frames > MAX_U32) return null
-      const outL = new Float32Array(frames)
-      const outR = outChannels === 2 ? new Float32Array(frames) : null
+      begin(frames)
       let pos = 0
       while (pos < frames) {
-        const want = Math.min(step, frames - pos)
-        const got = await decodeFramesAt(pos, want)
+        const got = await decodeFramesAt(pos, Math.min(step, left(pos)))
         if (got <= 0) return null
-        mixChunk(pick >= 0 ? [chanBufs[pick]] : chanBufs, outL.subarray(pos), outR?.subarray(pos), got)
+        mixChunk(pick >= 0 ? [chanBufs[pick]] : chanBufs, out[0].subarray(pos - base), out[1]?.subarray(pos - base), got)
         pos += got
+        await advance(pos)
       }
       return {
         rate: targetRate,
-        channels: outChannels === 1 ? [outL] : [outL, outR],
+        ...done(),
         tempo: tempo > 0 && Number.isFinite(tempo) ? tempo : 0,
         container,
         sourceRate: rawRate,
@@ -227,8 +249,7 @@ export async function decodeWaveBlob(x, blob, wantedRate, { chunkFrames = CHUNK,
     if (outFramesBig <= 0n || outFramesBig > BigInt(MAX_U32)) return null
     const outFrames = Number(outFramesBig)
 
-    const outL = new Float32Array(outFrames)
-    const outR = outChannels === 2 ? new Float32Array(outFrames) : null
+    begin(outFrames)
 
     ioCap = step * 4
     fedLPtr = alloc(x, ioCap)
@@ -273,16 +294,17 @@ export async function decodeWaveBlob(x, blob, wantedRate, { chunkFrames = CHUNK,
         if (consumed > 0) progressed = true
       }
 
-      const want = Math.min(step, outFrames - written)
+      const want = Math.min(step, left(written))
       const got = Number(
         x.bl_resample_read(resampler, outLPtr, want, outChannels === 2 ? outRPtr : 0, outChannels === 2 ? want : 0),
       )
       if (got > 0) {
-        outL.set(new Float32Array(x.memory.buffer, outLPtr, got), written)
+        out[0].set(new Float32Array(x.memory.buffer, outLPtr, got), written - base)
         if (outChannels === 2) {
-          outR.set(new Float32Array(x.memory.buffer, outRPtr, got), written)
+          out[1].set(new Float32Array(x.memory.buffer, outRPtr, got), written - base)
         }
         written += got
+        await advance(written)
         progressed = true
       }
 
@@ -295,7 +317,7 @@ export async function decodeWaveBlob(x, blob, wantedRate, { chunkFrames = CHUNK,
 
     return {
       rate: targetRate,
-      channels: outChannels === 1 ? [outL] : [outL, outR],
+      ...done(),
       tempo: tempo > 0 && Number.isFinite(tempo) ? tempo : 0,
       container,
       sourceRate: rawRate,

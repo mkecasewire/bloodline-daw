@@ -37,6 +37,7 @@ import { clipSpectrum } from './clip-spectrum.js'
 import { paintView } from './paint-view.js'
 import { addTracks, packTracks, uncovered, unpackTracks } from './exchange.js'
 import { connectFolders } from './folders.js'
+import { decodeToStore, partsOf } from './long-import.js'
 import { createFlacStorage, idleUnless } from './flac-storage.js'
 import { createFreezer } from './freeze.js'
 import { chooseReturn } from './hardware-record.js'
@@ -66,7 +67,7 @@ import { createStrays } from './strays.js'
 import { createSoundWait, stackTakes } from './wait-sound.js'
 import { createLiveTakes, REPEATED } from './live-take.js'
 import { createPlayers, createSharedKeys, PADS } from './players.js'
-import { createFilm } from './film.js'
+import { createFilm, importSound } from './film.js'
 import { TRIAL_S, trialAt } from './finer.js'
 import { videoStrip } from './video.js'
 import { startOffline } from './offline.js'
@@ -84,7 +85,7 @@ import { openPluginList } from './plugin-list.js'
 import { talkControls } from './talkback.js'
 import { COMPANION_PAGE, createPlugins, detectSystem, startCompanion } from './plugins.js'
 import { createSoundDriver } from './sound-driver.js'
-import { acceptedState, presetPlugin, readPreset, writePreset } from './plugin-presets.js'
+import { acceptedState, presetPlugin, readPreset, soundOf, writePreset } from './plugin-presets.js'
 import { createPluginTracks, fromBase64, toBase64 } from './plugin-tracks.js'
 import { handOver, ideaName } from './idea.js'
 import { SONG, createRecorder, findTakes, gapsText, startTake } from './recorder.js'
@@ -1150,15 +1151,13 @@ const film = createFilm({
   settings,
   enqueue,
   async importSound(name, sample, place) {
-    const id = await importSample(name, sample)
-    const like = await storedTwin(id, sample)
-    if (!place(id)) {
-      ui.exports.app_import_cancel(ui.handle, id)
-      throw Error('There is no room for the sound of the video in the project')
+    const { exports, handle } = ui
+    const song = { add: importSample, twin: storedTwin, drop: (id) => exports.app_import_cancel(handle, id), keep: store.putSample }
+    try {
+      return await importSound(song, name, sample, place)
+    } finally {
+      ui.wake()
     }
-    const shared = await store.putSample(id, sample, like)
-    ui.wake()
-    return shared
   },
   report: show,
   status,
@@ -2695,7 +2694,7 @@ function perform(effect, argument) {
     case EFFECT.keyNames: return settle(openKeyNames(ui, download, () => runCommand('Playing styles…')))
     case EFFECT.playingStyles: return settle(openPlayingStyles(ui, (on) => settings.set('stylesPlayed', on)))
     case EFFECT.face: return settle(openFace(ui, argument, {
-      onAppError, update: () => update(true),
+      onAppError, update: () => update(true), listen: livePlay.listen,
       press(pitch) {
         if (appFailed) return
         if (pitch !== null) { audio.gesture(); aimKeys() }
@@ -3127,11 +3126,12 @@ async function openPluginPreset(file, track, song) {
   if (track === 0xffffffff) throw Error('Drop a plugin sound on a track.')
   if (file.size > 32 * 1024 * 1024) throw Error('This preset file is larger than 32 MB.')
   const preset = readPreset(new Uint8Array(await file.arrayBuffer()), file.name)
-  const companion = liveCompanion
-  if (!companion) throw Error('Start Bloodline Companion to load the sound for plugin ' + preset.id + '.')
-  const plugin = presetPlugin(preset.id, pickerNames(livePlugins))
-  const { id, name } = plugin
   const app = pluginCalls()
+  const sound = soundOf(preset, app.list().map(({ plugin, name }) => ({ id: plugin, name })))
+  const companion = liveCompanion
+  if (!companion) throw Error('Start Bloodline Companion to load the sound ' + sound + '.')
+  const plugin = presetPlugin(preset.id, pickerNames(livePlugins), sound)
+  const { id, name } = plugin
   const existing = app.list().find(row => row.track === track && row.plugin === id)
   const revision = ui.exports.app_revision(ui.handle)
   if (song !== store.song()) throw Error('The song changed. Drop the file again.')
@@ -3760,8 +3760,11 @@ function showMeasured(kind, values) {
 }
 
 /** Hands audio to the app and returns its sample id, which `begun` gets before the app shows it. The app keeps only the waveform. */
-async function importSample(name, { rate, channels }, begun = () => {}) {
-  return importParts(name, { rate, sides: channels.length, frames: channels[0].length, parts: chunks(channels) }, begun)
+async function importSample(name, sample, begun = () => {}) {
+  const { rate, channels } = sample
+  // A long one is in storage already; see `web/long-import.js`.
+  const [sides, frames] = channels ? [channels.length, channels[0].length] : [sample.count, sample.frames]
+  return importParts(name, { rate, sides, frames, parts: partsOf(sample) }, begun)
 }
 
 /** The same from `parts`, which gives `{ parts }` one after the other, each with the next frames of all sides. */
@@ -3830,7 +3833,7 @@ function addSteps({ steps, bars, meter, swing, grid }) {
 const media = connectFolders({
   picker: document.getElementById('import-folder'),
   enqueue: (job) => enqueue(() => { problems.step('import'); return job() }),
-  show, status, decode: audio.decode, loading: trackCard, openOurFile, openLiveSet, openPresets, openFmBanks, openVital, openTracker, openVideo: (file) => film.open(file), openTuning, importMidi, importScore, importGuitarPro, importLyrics, importFile,
+  show, status, decode: (file, signal) => decodeToStore(file, signal, { decode: audio.decode, store }), loading: trackCard, openOurFile, openLiveSet, openPresets, openFmBanks, openVital, openTracker, openVideo: (file) => film.open(file), openTuning, importMidi, importScore, importGuitarPro, importLyrics, importFile,
   offerSong(files) {
     lend(ui.exports, [new TextEncoder().encode(JSON.stringify(files))], (ptr, length) => ui.exports.app_song_files(ui.handle, ptr, length))
     ui.wake()
@@ -5765,12 +5768,12 @@ async function saveClickTrack() {
 }
 
 /** The tempo of decoded audio, or 0. An import never fails for lack of one. */
-async function findTempo({ rate, channels }) {
+async function findTempo({ rate, channels, frames = channels[0].length, read }) {
   try {
     // Two minutes from the middle tell as much as a whole recording, and are quicker to copy.
     const most = 120 * rate
-    const from = Math.max(0, Math.floor((channels[0].length - most) / 2))
-    const parts = channels.map((data) => data.slice(from, from + most))
+    const from = Math.max(0, Math.floor((frames - most) / 2))
+    const parts = read ? (await read(from, most)).channels : channels.map((data) => data.slice(from, from + most))
     const wasm = await loadEngine()
     const url = new URL('./tempo-worker.js', import.meta.url)
     return await ask(url, { wasm, channels: parts, rate }, parts.map((data) => data.buffer))

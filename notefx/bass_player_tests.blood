@@ -242,3 +242,88 @@ test "a held bass goes on when the song jumps back" {
     let again = bass_step(mut e, [], 0.0, true)
     assert [x.pitch for x in again if x.on] == [36u32]
 }
+
+priv fn bass_first_key(now: bool) -> Vec<Event> { if now { [Event { frame: 0, pitch: 60, velocity: 1.0, on: true }] } else { [] } }
+
+// Without any key going up or down later: what a held C plays under these signatures, and how hard at most.
+priv fn bass_in_bars(settings: [(u32, f64)], bars: [(f64, f64)], from: f64, to: f64) -> str {
+    let .Some(e) = bass_new() else { return "none" }
+    for (param, value) in settings { let _ = e.set(param, value) }
+    if !e.follow([(SONG_BARS, bars.to_vec())]) { return "refused" }
+    let out: Vec<str> = []
+    for block in 0..((to - from) * 20.0).to_u64() {
+        let beat = from + block.to_f64() / 20.0
+        let input = bass_first_key(block == 0)
+        if !e.process(input, Time { beat, bpm: 120.0, playing: true }, 1200) { return "refused" }
+        for x in e.events() { if x.on { out.push("${std.f64.round((beat + x.frame.to_f64() / 24000.0) * 100.0) / 100.0}:${x.pitch}${if x.velocity > 0.8 { "!" } else { "" }}") } }
+    }
+    std.text.join(out, " ")
+}
+
+test "in 3/4 the bass has its strong notes and its roots on the first beat of each bar" {
+    let busy: Vec<(u32, f64)> = [(catalog.BASS_BUSY, 1.0)]
+    let fifths: Vec<(u32, f64)> = [(catalog.BASS_STYLE, 1.0), (catalog.BASS_BUSY, 1.0)]
+    assert bass_in_bars(busy, [(0.0, 3.0)], 0.0, 6.5) == "0.0:36! 1.0:36 2.0:36 3.0:36! 4.0:36 5.0:36 6.0:36!"
+    assert bass_in_bars(fifths, [(0.0, 3.0)], 0.0, 6.5) == "0.0:36! 1.0:43 2.0:36 3.0:36! 4.0:43 5.0:36 6.0:36!"
+    assert bass_in_bars([(catalog.BASS_STYLE, 3.0)], [(0.0, 3.0)], 0.0, 6.5) == "0.0:36! 1.0:40 2.0:47 3.0:36! 4.0:40 5.0:47 6.0:36!"
+    // Two notes in each bar unless it is busier, and four in 4/4 as ever.
+    assert bass_in_bars([(catalog.BASS_BUSY, 0.5)], [(0.0, 3.0)], 0.0, 6.5) == "0.0:36! 2.0:36 3.0:36! 5.0:36 6.0:36!"
+    assert bass_in_bars(fifths, [(0.0, 4.0)], 0.0, 4.5) == "0.0:36! 1.0:43 2.0:36 3.0:43 4.0:36!"
+}
+
+test "the bass counts on from a change of the bars, and from the middle of the song" {
+    let busy: Vec<(u32, f64)> = [(catalog.BASS_BUSY, 1.0)]
+    // Two bars of 3/4, then 4/4.
+    let bars: Vec<(f64, f64)> = [(0.0, 3.0), (6.0, 4.0)]
+    assert bass_in_bars(busy, bars, 3.0, 10.5) == "3.0:36! 4.0:36 5.0:36 6.0:36! 7.0:36 8.0:36 9.0:36 10.0:36!"
+    assert bass_in_bars(busy, bars, 5.0, 6.5) == "5.0:36! 6.0:36!"
+}
+
+test "in 6/8 and 7/8 the bass plays on the accented eighths, and off the beat on an eighth between them" {
+    let sixes: f64 = 6.0 + 256.0 * 8.0 + 8192.0 * 9.0
+    let sevens: f64 = 7.0 + 256.0 * 8.0 + 8192.0 * 21.0
+    assert bass_in_bars([(catalog.BASS_STYLE, 1.0)], [(0.0, sixes)], 0.0, 5.0) == "0.0:36! 1.5:43 3.0:36! 4.5:43"
+    assert bass_in_bars([(catalog.BASS_STYLE, 4.0), (catalog.BASS_BUSY, 0.0)], [(0.0, sixes)], 0.0, 4.5) == "1.0:36 2.5:43 4.0:36"
+    assert bass_in_bars([(catalog.BASS_BUSY, 1.0)], [(0.0, sevens)], 0.0, 5.0) == "0.0:36! 1.0:36 2.0:36 3.5:36! 4.5:36"
+}
+
+test "while the song stands still, the bass counts bars of its signature from the chord" {
+    let .Some(e) = bass_new() else { assert false; return }
+    assert e.set(catalog.BASS_BUSY, 1.0) && e.follow([(SONG_BARS, [(0.0, 4.0), (8.0, 3.0)])])
+    let out: Vec<bool> = []
+    for block in 0..90u64 {
+        let input = bass_first_key(block == 1)
+        assert e.process(input, Time { beat: 9.0, bpm: 120.0, playing: false }, 1200)
+        for x in e.events() { if x.on { out.push(x.velocity > 0.8) } }
+    }
+    assert out == [true, false, false, true, false]
+}
+
+test "with the kick, the strong note is the one at the beginning of a bar" {
+    let .Some(e) = bass_new() else { assert false; return }
+    assert e.set(catalog.BASS_STYLE, 5.0) && e.follow([(SONG_BARS, [(0.0, 3.0)]), (SONG_KICK, [(k, 1.0) for k in [0.0f64, 1.5, 3.0, 4.5]])])
+    let out: Vec<f64> = []
+    for block in 0..100u64 {
+        let beat = block.to_f64() / 20.0
+        let input = bass_first_key(block == 0)
+        assert e.process(input, Time { beat, bpm: 120.0, playing: true }, 1200)
+        for x in e.events() { if x.on { out.push(std.f64.round(x.velocity * 100.0)) } }
+    }
+    assert out == [85.0, 75.0, 85.0, 75.0]
+}
+
+test "a held chord goes from the kick to the roots and back where its style changes" {
+    let .Some(e) = bass_new() else { assert false; return }
+    // No kick plays from beat 2 to beat 6.
+    let style: Vec<(f64, f64)> = [(2.0, 5.0), (2.0, 0.0), (6.0, 0.0), (6.0, 5.0)]
+    assert e.follow([(catalog.BASS_STYLE, style), (SONG_KICK, [(0.5, 1.0), (6.5, 1.0)])])
+    assert bass_run(mut e, [(0.0, 60, true)], 7.0) == "0.5:36 2.0:36 4.0:36 6.5:36"
+}
+
+test "bars that there are not are refused" {
+    let .Some(e) = bass_new() else { assert false; return }
+    for word in [0.0f64, -1.0, 2.5, 17.0, 3.0 + 256.0 * 5.0, 6.0 + 256.0 * 8.0, 6.0 + 256.0 * 8.0 + 8192.0 * 65.0, 1e300] { assert !e.follow([(SONG_BARS, [(0.0, word)])]) }
+    assert e.follow([(SONG_BARS, [(0.0, 5.0)])])
+    let .Some(other) = Effect.new(.Canon, 48000.0) else { assert false; return }
+    assert !other.follow([(SONG_BARS, [(0.0, 3.0)])])
+}
