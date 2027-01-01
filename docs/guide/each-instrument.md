@@ -349,6 +349,18 @@ The sounds are calculated, not recorded.
 - Under **Vibrato**, **Amount** begins after [**Delay**](words.md#delay), so short notes stay plain.
 - **Width** spreads the players of a section from side to side.
 
+## Horns and saxophones
+
+Choose a trumpet, muted trumpet, trombone, French horn, tuba or one of four saxophones. Play softly for a darker tone.
+Strike harder to blow harder. A key far outside the player's range stays silent.
+
+- Overlap notes to slur a melody. Leave more than 15 ms between them to hear a fresh **Tongue** attack.
+  Notes that start within 10 ms of one another get separate players. This works both on the keyboard and in a clip.
+- Hold a long note to hear **Vibrato** come in. Turn **Scoop** down to slide up into the note.
+- Turn **Mute** up on the trumpet or trombone, or down to open up the muted trumpet.
+  On alto, tenor and baritone sax, turn **Subtone** up for a gentler, breathier sound. Try **Growl** or **Flutter** for a rough edge.
+- Return any setting to zero to hear the player's usual sound.
+
 ## Pipe organ
 
 Choose **Pipe organ** for a church organ with twelve stops, from **Subbass 16'** and **Principal 8'** up to **Mixture IV**, **Trumpet 8'**, **Bassoon 16'** and **Vox humana 8'**.

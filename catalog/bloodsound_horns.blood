@@ -4,6 +4,19 @@
 namespace catalog
 
 /// The settings in saved order.
-pub const BS_HORNS_CONTROLS: [BloodsoundControl; 1] = [
+pub const BS_HORNS_CONTROLS: [BloodsoundControl; 14] = [
     BloodsoundControl { key: "exc.vib_cents", name: "Vibrato", text: "How far the pitch sways on held notes." }
+    BloodsoundControl { key: "exc.attack_ms", name: "Attack", text: "How long it takes the note to reach full strength." }
+    BloodsoundControl { key: "exc.release_ms", name: "Release", text: "How long the note trails off when you let go." }
+    BloodsoundControl { key: "exc.accent_db", name: "Accent", text: "How much the start of the note stands out." }
+    BloodsoundControl { key: "exc.tongue|exc.tongue_hard", name: "Tongue", text: "From a soft doo to a sharp tu at the start of a phrase." }
+    BloodsoundControl { key: "exc.breath_db|exc.breath_air", name: "Breath noise", text: "How much air you hear behind the note." }
+    BloodsoundControl { key: "exc.scoop_cents", name: "Scoop", text: "Turn down to slide up into the note from below." }
+    BloodsoundControl { key: "exc.vib_hz|exc.vib_rate_mul", name: "Vibrato speed", text: "How fast the pitch sways." }
+    BloodsoundControl { key: "exc.growl", name: "Growl", text: "Add a rough voice behind the tone." }
+    BloodsoundControl { key: "exc.embouchure", name: "Lip tension", text: "Move from loose, warm lips to a tighter, focused sound." }
+    BloodsoundControl { key: "exc.mute_mix", name: "Mute", text: "Blend in a hollow, buzzing sound on either trumpet or the trombone." }
+    BloodsoundControl { key: "exc.flutter", name: "Flutter", text: "Roll the tongue while the note sounds." }
+    BloodsoundControl { key: "exc.subtone", name: "Subtone", text: "Soften the reed for a warm, airy alto, tenor or baritone sax sound." }
+    BloodsoundControl { key: "exc.tilt_db", name: "Brightness", text: "Bring out the high notes within the tone." }
 ]
