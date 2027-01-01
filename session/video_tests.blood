@@ -150,6 +150,12 @@ test "the sound of a video stays if it was moved, cut, frozen or locked, or cove
         }
         assert done
         let clips = s.project().clips.clone()
+        if what == 4 {
+            assert s.frozen_film_sound() && !s.move_video(28.0) && s.take_refusal()
+            assert s.project().video is .Some(film) && film.start == 4.0 && !s.set_bpm(125.0)
+            assert s.unfreeze([track]) && s.move_video(28.0)
+            continue
+        }
         assert s.move_video(28.0) && s.film_sound_left() && !s.take_refusal()
         assert s.project().video is .Some(v) && v.start == 28.0 && s.project().clips == clips
     }
@@ -171,6 +177,26 @@ test "film score collision never moves music with the same name and recording" {
     assert s.clip(second) is .Some(e) && e.start == 8.0
     assert s.undo() && s.redo()
     s.load(std.bytes.of_str(s.save()))?
-    assert s.move_video(12.0) && s.film_sound_left()
-    assert s.clip(first) is .Some(f) && f.start == 8.0
+    assert s.move_video(12.0) && !s.film_sound_left()
+    assert s.clip(first) is .Some(f) && f.start == 12.0
+    assert s.clip(second) is .Some(g) && g.start == 12.0
+    assert s.clip(score) is .Some(h) && h.start == 0.0
+}
+
+test "film timing keeps a line with its picture across a tempo change inside it" {
+    let s = fixture()
+    assert s.set_video("Scene", 123.0, 4.0)
+    let sound = s.add_video_sound(1) ?? 0
+    let track = if s.clip(sound) is .Some(c) { c.track } else { 0 }
+    let film = Control { track, target: 0, param: PAN }
+    let music = Control { track: 1, target: 0, param: PAN }
+    let line = [Point { beat: 4.0, value: 0.0 }, Point { beat: 12.0, value: 1.0 }]
+    assert s.set_lane_points(film, line) && s.set_lane_points(music, line)
+    assert s.set_tempo(8.0, 120.0, false)
+    let .Some(lane) = s.lane(film).cloned() else { assert false; return }
+    for sec in [0.0f64, 2.0, 4.0, 6.0, 8.0] { film_near(lane.value_at(s.project().bpm.after(4.0, sec)), sec / 8.0) }
+    assert s.lane(music) is .Some(other) && other.points == line
+    assert s.undo() && s.lane(film) is .Some(original) && original.points == line
+    assert s.redo() && s.delete_tempo(8.0)
+    assert s.lane(film) is .Some(back) && back.value_at(10.0) == 0.75
 }

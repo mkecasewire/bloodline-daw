@@ -9,10 +9,10 @@ priv const SAVE_SHEET: u32 = 168
 /// why there is no file.
 pub fn Model.export_sheet(mut m: Model, scope: MidiScope) {
     let (song, ids, from) = m.midi_parts(scope, true)
-    prepare_sheet(m, ids, mut song)
+    let options = prepare_sheet(m, ids, scope, from, mut song)
     let layers = m.layers_not_written(scope)
     if song.tracks.is_empty() { m.notice = if layers.is_empty() { "There are no notes to export." } else { layers }; return }
-    let built = match score.build(song, score.Options { title: m.song.project().name.clone(), first: m.first_of_sheet(scope, from) }) {
+    let built = match score.build(song, options) {
         .Ok(s) => move s
         .Err(e) => { m.notice = "The sheet music was not made. ${score.Error.reason(e)}"; return }
     }

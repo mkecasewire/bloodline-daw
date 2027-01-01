@@ -1,0 +1,259 @@
+/// Junebug. The large controls and the chorus stay in place on both pages.
+namespace app
+
+/// The front at its natural size.
+pub const JUNEBUG_FACE: (f64, f64) = (1060.0, 540.0)
+
+priv const JUNE_INK: u32 = 0x163336
+priv const JUNE_CASE: u32 = 0xeee9d9
+priv const JUNE_FACE: u32 = 0xfffcf0
+priv const JUNE_TEAL: u32 = 0x14645d
+priv const JUNE_MINT: u32 = 0x8ce5c2
+priv const JUNE_KEYS: [u32; 4] = [0xe3e6db, 0x82debd, 0xffcb70, 0xff9880]
+
+priv fn june_plate(mut v: ui.View<Msg>, x: f64, y: f64, w: f64, h: f64, fill: u32, radius: f64) {
+    let _ = v.paint_rect(ui.PaintRect {
+        at: ui.Rect.new(x.to_f32(), y.to_f32(), w.to_f32(), h.to_f32())
+        fill: rgb(fill), radius: radius.to_f32()
+    })
+}
+
+priv fn june_group(mut v: ui.View<Msg>, name: str, left: f64, w: f64) {
+    june_plate(mut v, left, 223.0, w, 234.0, 0xc9c6b7, 9.0)
+    june_plate(mut v, left, 221.0, w, 234.0, JUNE_FACE, 9.0)
+    write(mut v, name, left, 230.0, w, 16.0, JUNE_TEAL, ui.Font.aligned(11.0, ui.FACE_BOLD, .Center))
+    block(mut v, left + 9.0, 252.0, w - 18.0, 1.0, rgb(0xd6dbcc))
+}
+
+// The engraved marks have their own canvas. They do not follow the oscillator.
+priv fn june_case(mut v: ui.View<Msg>, play: bool) {
+    block(mut v, 0.0, 0.0, 1060.0, 540.0, rgb(0xbcb9aa))
+    june_plate(mut v, 2.0, 0.0, 1056.0, 535.0, JUNE_CASE, 13.0)
+    for i in 0..5u64 {
+        let h = [10.0f64, 20.0, 29.0, 20.0, 10.0][i]
+        june_plate(mut v, 23.0 + 7.0 * i.to_f64(), 27.0 - h / 2.0, 5.0, h, if i < 3 { JUNE_TEAL } else { 0xe2764e }, 2.5)
+    }
+    write(mut v, "Junebug", 67.0, 6.0, 145.0, 42.0, JUNE_INK, ui.Font.sized(22.0, ui.FACE_BOLD))
+    write(mut v, "8 VOICE SYNTHESIZER", 199.0, 22.0, 192.0, 15.0, JUNE_TEAL, ui.Font.sized(11.0, ui.FACE_BOLD))
+    june_plate(mut v, 20.0, 54.0, 504.0, 154.0, 0x948f80, 10.0)
+    june_plate(mut v, 22.0, 56.0, 500.0, 150.0, 0x123135, 9.0)
+    june_plate(mut v, 536.0, 54.0, 504.0, 154.0, JUNE_FACE, 10.0)
+    for i in 1..4u64 { block(mut v, 536.0 + 126.0 * i.to_f64(), 69.0, 1.0, 124.0, rgb(0xd6dbcc)) }
+    if play {
+        june_group(mut v, "VOICES", 20.0, 308.0)
+        june_group(mut v, "WHEELS  /  TOUCH", 334.0, 236.0)
+        june_group(mut v, "ARPEGGIO", 576.0, 216.0)
+        june_group(mut v, "ECHO  /  REVERB", 798.0, 242.0)
+    } else {
+        june_group(mut v, "SLOW WAVE", 20.0, 128.0)
+        june_group(mut v, "OSCILLATOR", 154.0, 278.0)
+        june_group(mut v, "HIGH-PASS", 438.0, 100.0)
+        june_group(mut v, "FILTER", 544.0, 144.0)
+        june_group(mut v, "LEVEL", 694.0, 96.0)
+        june_group(mut v, "CURVE", 796.0, 244.0)
+    }
+    june_plate(mut v, 20.0, 468.0, 618.0, 56.0, JUNE_INK, 9.0)
+    write(mut v, "CHORUS", 34.0, 487.0, 73.0, 18.0, JUNE_FACE, ui.Font.sized(13.0, ui.FACE_BOLD))
+    write(mut v, "Synthin by binpas", 650.0, 477.0, 384.0, 18.0, JUNE_INK, ui.Font.aligned(13.0, ui.FACE_BOLD, .Right))
+    write(mut v, "https://github.com/binpas/synthin", 650.0, 497.0, 384.0, 16.0, JUNE_TEAL, ui.Font.aligned(12.0, 0, .Right))
+    v.canvas_static("engraving", ui.Size { w: 1060.0, h: 540.0 }, |mut c| {
+        let pen = ui.canvas.StrokeStyle { width: 1.0, ink: rgb(0x2a4b4c) }
+        for i in 0..13u64 {
+            let at = 38.0f32 + 39.0 * i.to_f32()
+            c.line(ui.canvas.Pt.new(at, 87.0), ui.canvas.Pt.new(at, 192.0), pen)
+        }
+        for i in 0..5u64 {
+            let at = 88.0f32 + 26.0 * i.to_f32()
+            c.line(ui.canvas.Pt.new(38.0, at), ui.canvas.Pt.new(506.0, at), pen)
+        }
+    })
+}
+
+// A preview at the held level, for the highest sounding key or middle C.
+// The oscillator shapes and four low-pass stages follow junebug/voice.blood.
+// Solve the four stages with linear feedback for a small, bounded drawing.
+// With the sub turned up one full cycle includes two turns of the upper wave.
+priv fn june_cycle(m: Model, x: session.Device, pitch: i32, active: bool) -> Vec<(f64, f64)> {
+    let phase = if active { std.f64.fract(m.air_time() * m.value_now(x, 0)) } else { 0.25 }
+    let sway = 1.0 - (phase * 4.0 - 2.0).abs()
+    let width = 0.5 + 0.45 * m.value_now(x, 4) * (if m.value_now(x, 5) > 0.5 { 1.0 } else { 0.5 + 0.5 * sway })
+    let saw = 0.5 * m.value_now(x, 7)
+    let pulse = 0.5 * m.value_now(x, 6)
+    let sub = 0.65 * m.value_now(x, 8) * m.value_now(x, 8)
+    let noise = 0.8 * m.value_now(x, 9) * m.value_now(x, 9)
+    let octave = m.value_now(x, 2) - 1.0
+    let pitch_hz = 440.0 * std.f64.pow(2.0, (pitch.to_f64() - 69.0 + m.value_now(x, 36) / 100.0) / 12.0 + octave)
+    let turns = if sub > 0.0 { 2.0f64 } else { 1.0f64 }
+    let rate = 128.0 * pitch_hz / turns
+    let env = m.value_now(x, 14) * m.value_now(x, 21) * (if m.value_now(x, 13) > 0.5 { -10.0 } else { 10.0 })
+    let follow = (pitch.to_f64() - 60.0) * m.value_now(x, 16) / 12.0
+    let hz = m.value_now(x, 11) * std.f64.pow(2.0, env + follow + 4.0 * sway * m.value_now(x, 15) * m.value_now(x, 15))
+    let k = std.f64.tan(std.f64.PI * std.f64.min(0.4, hz / rate))
+    let a = k / (1.0 + k)
+    let peak = std.f64.min(3.94, 4.5 * m.value_now(x, 12))
+    let (bass, share) = match m.value_now(x, 10).to_u32() {
+        0 => (100.0f64, 1.3f64), 1 => (100.0f64, 0.0f64), 2 => (240.0f64, -1.0f64), _ => (720.0f64, -1.0f64)
+    }
+    let low = 1.0 - std.f64.exp(-std.f64.TAU * bass / rate)
+    let bottom = 0.0f64
+    let poles = [0.0f64; 4]
+    let wave = [0.0f64; 128]
+    let height = 0.5f64
+    for i in 0..512u64 {
+        let t = (i % 128).to_f64() / 128.0
+        let p = std.f64.fract(t * turns)
+        let sum = saw * (2.0 * p - 1.0) + pulse * ((if p < width { 2.0 } else { 0.0 }) - 2.0 * width)
+            + sub * (if t < 0.5 { 1.0 } else { -1.0 }) + noise * std.f64.sin(i.to_f64() * i.to_f64() * 1.71)
+        let rest = (((poles[0] * a + poles[1]) * a + poles[2]) * a + poles[3]) * (1.0 - a)
+        let pass = a * a * a * a
+        let out = (rest + pass * sum) / (1.0 + peak * pass)
+        let y = sum - peak * out
+        for j in 0..4u64 {
+            y = poles[j] + a * (y - poles[j])
+            poles[j] = 2.0 * y - poles[j]
+        }
+        bottom += low * (y - bottom)
+        if i >= 384 {
+            wave[i - 384] = y + bottom * share
+            height = std.f64.max(height, wave[i - 384].abs())
+        }
+    }
+    let scale = (41.0 + 8.0 * m.air_level()) / height
+    [(38.0 + 468.0 * i.to_f64() / 127.0, 140.0 - wave[i] * scale) for i in 0..128u64]
+}
+
+priv fn june_scope(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let .Some(d) = m.dock else { return }
+    let keys = m.sounding_on(d.track)
+    let pitch = 60i32
+    let active = false
+    for i in 0..128u64 { if keys[i] { pitch = i.to_i32(); active = true } }
+    write(mut v, "FILTERED WAVE", 38.0, 65.0, 180.0, 16.0, JUNE_MINT, ui.Font.sized(11.0, ui.FACE_BOLD))
+    let label = if active { "Playing" } else { "Preview" }
+    write(mut v, "$label   ·   ${m.pitch_text(pitch)}", 306.0, 65.0, 200.0, 16.0, JUNE_FACE, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Right))
+    let wave = june_cycle(m, x, pitch, active)
+    v.canvas_static("cycle", ui.Size { w: 524.0, h: 208.0 }, |mut c| {
+        for i in 0..64u64 {
+            let (a, b) = wave[i * 2]
+            c.line(ui.canvas.Pt.new(a.to_f32(), 140.0), ui.canvas.Pt.new(a.to_f32(), b.to_f32()), ui.canvas.StrokeStyle { width: 2.0, ink: rgb(0x326661) })
+        }
+        join(mut c, wave, if active { 0xffce78 } else { JUNE_MINT })
+    })
+}
+
+priv fn june_style(mut v: ui.View<Msg>, chosen: bool, tint: u32, large: bool) -> ui.StyleId {
+    let dark = chosen && !large
+    let fill = if dark { JUNE_TEAL } else { tint }
+    v.style(ui.Style {
+        bg: .Some(rgb(fill)), hover_bg: .Some(rgb(if dark { JUNE_INK } else { 0xffffff }))
+        pressed_bg: .Some(rgb(if dark { JUNE_INK } else { 0xc8e6db }))
+        color: .Some(rgb(if dark { JUNE_FACE } else { JUNE_INK }))
+        radius: 6.0, border_w: if chosen && large { 3.0 } else { 1.0 }
+        border: .Some(rgb(if large { if chosen { JUNE_FACE } else { JUNE_INK } } else if chosen { JUNE_TEAL } else { 0xb5beb6 }))
+        pad: ui.Insets.zero(), font: ui.Font.aligned(if large { 14.0 } else { 11.0 }, ui.FACE_SEMIBOLD, .Center)
+    })
+}
+
+// Single buttons toggle, and rows of buttons select one value. Keep the
+// parameter's name in the description even where the button says only "8'".
+priv fn june_button(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, item: u64, label: str,
+    left: f64, top: f64, w: f64, h: f64) {
+    let now = m.value_now(x, index)
+    let toggle = catalog.JUNEBUG_CONTROLS[index.to_u64()].max == 1.0
+    let chosen = if toggle { now > 0.5 } else { now == item.to_f64() }
+    let value = if toggle { 1.0 - now } else { item.to_f64() }
+    let large = index == 23
+    let id = x.id
+    at_place(mut v, 1000 + 10 * index.to_u64() + item, left, top) { mut v =>
+        let style = june_style(mut v, chosen, if large { JUNE_KEYS[item] } else { 0xe6e9dd }, large)
+        v.button_box("key", label, px(w), px(h), style, Msg.Device { msg: .Set { index, value } })
+        v.describe(pressed(chosen), catalog.JUNEBUG_CONTROLS[index.to_u64()].name)
+        v.on_input(|move e| { heed(m, e, .Setting { id, index }) })
+    }
+}
+
+priv fn june_sliders(mut v: ui.View<Msg>, m: Model, x: session.Device, items: [(u32, str)], left: f64, top: f64, step: f64) {
+    for i in 0..items.len() {
+        let (index, name) = items[i]
+        at_place(mut v, 100 + index.to_u64(), left + step * i.to_f64(), top) { mut v =>
+            picture_fader(mut v, m, x, index, name, "fader-metal-1", step, 444.0 - top, JUNE_INK, 0xaabbb2)
+        }
+    }
+}
+
+priv fn june_knobs(mut v: ui.View<Msg>, m: Model, x: session.Device, items: [(u32, str)], left: f64, top: f64, step: f64, size: f64) {
+    for i in 0..items.len() {
+        let (index, name) = items[i]
+        at_place(mut v, 100 + index.to_u64(), left + step * i.to_f64(), top) { mut v =>
+            picture_knob(mut v, m, x, index, name, if index == catalog.JUNEBUG_LEVEL { "knob-metal-64" } else { "knob-black-64" }, size, step, JUNE_INK)
+        }
+    }
+}
+
+priv fn june_sound(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    june_sliders(mut v, m, x, [(0, "Speed"), (1, "Delay")], 22.0, 264.0, 62.0)
+    for i in 0..3u64 {
+        june_button(mut v, m, x, 2, i, ["16'", "8'", "4'"][i], 222.0 + i.to_f64() * 68.0, 260.0, 64.0, 24.0)
+    }
+    june_button(mut v, m, x, 5, 0, "Width by hand", 162.0, 289.0, 110.0, 24.0)
+    june_button(mut v, m, x, 6, 0, "Pulse", 276.0, 289.0, 72.0, 24.0)
+    june_button(mut v, m, x, 7, 0, "Saw", 352.0, 289.0, 72.0, 24.0)
+    june_sliders(mut v, m, x, [(3, "Vibrato"), (4, "Width"), (8, "Sub"), (9, "Noise")], 161.0, 320.0, 66.0)
+    for i in 0..4u64 {
+        june_button(mut v, m, x, 10, i, ["More bass", "As it is", "Less bass", "Thin"][i], 446.0, 263.0 + i.to_f64() * 47.0, 84.0, 39.0)
+    }
+    june_button(mut v, m, x, 13, 0, "Envelope down", 552.0, 262.0, 128.0, 27.0)
+    june_sliders(mut v, m, x, [(15, "LFO"), (16, "Key follow")], 548.0, 298.0, 68.0)
+    june_button(mut v, m, x, 17, 0, "Gate", 702.0, 262.0, 80.0, 27.0)
+    june_sliders(mut v, m, x, [(18, "Pre-chorus")], 700.0, 298.0, 84.0)
+    june_sliders(mut v, m, x, [(19, "Attack"), (20, "Decay"), (21, "Sustain"), (22, "Release")], 798.0, 264.0, 60.0)
+}
+
+priv fn june_play(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    for i in 0..3u64 {
+        june_button(mut v, m, x, 24, i, ["Let ring", "Cut the last", "Unison"][i], 28.0 + i.to_f64() * 99.0, 260.0, 94.0, 26.0)
+    }
+    june_button(mut v, m, x, 26, 0, "Glide", 32.0, 311.0, 64.0, 30.0)
+    june_knobs(mut v, m, x, [(25, "Glide time"), (36, "Tune"), (37, "Age")], 101.0, 291.0, 73.0, 38.0)
+    june_knobs(mut v, m, x, [(38, "Unison spread"), (39, "Width"), (40, "Drive")], 27.0, 371.0, 98.0, 38.0)
+    june_knobs(mut v, m, x, [(27, "Bend filter"), (28, "Vibrato")], 338.0, 261.0, 114.0, 50.0)
+    june_knobs(mut v, m, x, [(32, "Vel. filter"), (33, "Vel. level"), (34, "Press filter"), (35, "Press vib.")], 336.0, 363.0, 58.0, 40.0)
+    for i in 0..5u64 {
+        let wide = i > 2
+        let at = if wide { (i - 3).to_f64() * 102.0 } else { i.to_f64() * 68.0 }
+        june_button(mut v, m, x, 29, i, ["Off", "Up", "Down", "Up and down", "Random"][i], 584.0 + at, if wide { 291.0 } else { 260.0 }, if wide { 98.0 } else { 64.0 }, 26.0)
+    }
+    for i in 0..4u64 {
+        june_button(mut v, m, x, 30, i, "${i + 1} oct", 584.0 + i.to_f64() * 51.0, 327.0, 47.0, 26.0)
+    }
+    june_knobs(mut v, m, x, [(31, "Arpeggio speed")], 624.0, 360.0, 120.0, 48.0)
+    june_knobs(mut v, m, x, [(41, "Time"), (42, "Repeats"), (43, "Echo")], 802.0, 261.0, 78.0, 48.0)
+    june_knobs(mut v, m, x, [(44, "Time"), (45, "Damping"), (46, "Reverb")], 802.0, 359.0, 78.0, 48.0)
+}
+
+/// The moving wave shows the oscillator after filtering and before the chorus.
+pub fn draw_junebug_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let play = m.dock is .Some(d) && d.page == 1
+    v.stack("case", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.decorative()
+        if !play { write(mut v, "Range", 166.0, 265.0, 55.0, 16.0, JUNE_INK, ui.Font.sized(11.0, 0)) }
+        june_case(mut v, play)
+    }
+    v.stack("preview", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.decorative()
+        june_scope(mut v, m, x)
+    }
+    for i in 0..2u64 {
+        at_place(mut v, 10 + i, 772.0 + 136.0 * i.to_f64(), 12.0) { mut v =>
+            let chosen = play == (i == 1)
+            let style = june_style(mut v, chosen, JUNE_FACE, false)
+            v.button_box("page", if i == 0 { "Sound" } else { "Playing + space" }, px(132.0), px(30.0), style, Msg.Instrument { msg: .Page { page: i } })
+            v.describe(pressed(chosen), "")
+        }
+    }
+    june_knobs(mut v, m, x, [(11, "Cutoff"), (12, "Resonance"), (14, "Filter envelope"), (47, "Level")], 536.0, 71.0, 126.0, 84.0)
+    if play { june_play(mut v, m, x) } else { june_sound(mut v, m, x) }
+    for i in 0..4u64 {
+        june_button(mut v, m, x, 23, i, ["Off", "Slow", "Faster", "Tremble"][i], 112.0 + i.to_f64() * 130.0, 476.0, 124.0, 40.0)
+    }
+}

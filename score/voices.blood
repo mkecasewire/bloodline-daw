@@ -12,76 +12,27 @@ priv fn mean_pitch(notes: [Placed]) -> f64 {
     sum / std.num.max(notes.len(), 1).to_f64()
 }
 
-// What one hand holds, and where it last played.
-priv struct Hand { held: Vec<Raw> = [], centre: f64 }
-
-// Cost of taking these pitches, sorted from low to high: a reach over a ninth, then a jump.
-priv fn Hand.effort(h: Hand, pitches: [u8]) -> f64 {
-    if pitches.is_empty() { return 0.0 }
-    let low = pitches[0]
-    let high = pitches[pitches.len() - 1]
-    let centre = (low.to_f64() + high.to_f64()) / 2.0
-    for r in h.held {
-        low = std.num.min(low, r.pitch)
-        high = std.num.max(high, r.pitch)
-    }
-    20.0 * std.num.max(0.0, (high - low).to_f64() - 14.0) + 0.6 * std.f64.abs(centre - h.centre)
-}
-
-// Keeps one note for each key.
-priv fn Hand.hold(mut h: Hand, n: Raw) {
-    h.held.retain { r => r.pitch != n.pitch }
-    h.held.push(n)
-}
-
-// Right and left hand of notes sorted by start.
+// Chords split at middle C. A single line can venture two scale steps across
+// the divide without changing hands, until a gap or leap ends the run.
 priv fn hands(raws: [Raw]) -> (Vec<Raw>, Vec<Raw>) {
     let right: Vec<Raw> = []
     let left: Vec<Raw> = []
-    let r = Hand { centre: 72.0 }
-    let l = Hand { centre: 48.0 }
+    let last: Option<(Raw, bool)> = .None
     let i: u64 = 0
-    while i < raws.len() {
-        let start = raws[i].start
-        let group: Vec<Raw> = []
-        while i < raws.len() && raws[i].start - start <= TOGETHER {
-            group.push(raws[i])
-            i += 1
-        }
-        group.sort_by { a, b => a.pitch.cmp(b.pitch) }
-        let pitches = group.map { n => n.pitch }
-        r.held.retain { n => n.end > start + 3.0 }
-        l.held.retain { n => n.end > start + 3.0 }
-        // Start with everything in the right hand and pass notes over from the bottom.
-        let middle = 0.0
-        for p in pitches { middle += std.num.max(0.0, 60.0 - p.to_f64()) }
-        let best: u64 = 0
-        let least = std.f64.INFINITY
-        for k in 0..=pitches.len() {
-            if k > 0 {
-                let p = pitches[k - 1].to_f64()
-                middle += std.num.max(0.0, p - 60.0) - std.num.max(0.0, 60.0 - p)
+    while i < raws.len {
+        let start = i
+        while i < raws.len && raws[i].start - raws[start].start <= TOGETHER { i += 1 }
+        let single = i == start + 1
+        for n in raws[start..i] {
+            let above = n.pitch >= 60
+            if single && last is .Some((prev, hand)) && n.start <= prev.end + 3.0
+                && std.i64.abs(n.pitch.to_i64() - prev.pitch.to_i64()) <= 3 && n.pitch >= 57 && n.pitch <= 62 {
+                above = hand
             }
-            let cost = middle + l.effort(pitches[0..k]) + r.effort(pitches[k..pitches.len()])
-            if cost < least {
-                least = cost
-                best = k
-            }
+            if above { right.push(n) } else { left.push(n) }
+            last = if single { .Some((n, above)) } else { .None }
         }
-        for k in 0..group.len() {
-            if k < best {
-                l.hold(group[k])
-                left.push(group[k])
-            } else {
-                r.hold(group[k])
-                right.push(group[k])
-            }
-        }
-        if best > 0 { l.centre = (pitches[0].to_f64() + pitches[best - 1].to_f64()) / 2.0 }
-        if best < pitches.len() { r.centre = (pitches[best].to_f64() + pitches[pitches.len() - 1].to_f64()) / 2.0 }
     }
-    right.sort_by { a, b => by_beat(a.start, b.start) }
-    left.sort_by { a, b => by_beat(a.start, b.start) }
     (move right, move left)
 }
 
