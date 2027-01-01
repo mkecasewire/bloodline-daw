@@ -1,0 +1,40 @@
+namespace fx
+
+priv fn mic_energy(hz: f64, distance: f64, angle: f64) -> f64 {
+    let d = device(MICROPHONE, RATE, [(2, distance), (3, angle), (4, 0.0)])
+    let left = sine(9600, hz, 0.2, 48000.0)
+    let right = silence(left.len())
+    play(mut d, mut left, mut right, 128)
+    assert right == silence(left.len())
+    let energy = 0.0f64
+    for x in left[4800..] { energy += x.to_f64() * x.to_f64() }
+    energy
+}
+
+test "a close microphone adds bass without moving the middle and turning aside softens the top" {
+    assert mic_energy(70.0, 5.0, 0.0) > 2.0 * mic_energy(70.0, 90.0, 0.0)
+    let ratio = mic_energy(2000.0, 5.0, 0.0) / mic_energy(2000.0, 90.0, 0.0)
+    assert ratio > 0.95 && ratio < 1.05
+    assert mic_energy(12000.0, 90.0, 90.0) < 0.95 * mic_energy(12000.0, 90.0, 0.0)
+}
+
+test "the flat microphone without drive is transparent on both channels" {
+    let d = device(MICROPHONE, RATE, [(0, 0.0), (4, 0.0)])
+    let left = noise(2048, 0.8, 1)
+    let right = noise(2048, 0.8, 2)
+    play(mut d, mut left, mut right, 127)
+    assert left == noise(2048, 0.8, 1) && right == noise(2048, 0.8, 2)
+}
+
+test "moving the microphone and changing capsule during the fade makes no jump" {
+    let d = device(MICROPHONE, RATE, [(0, 0.0)])
+    let x = sine(6000, 100.0, 0.2, 48000.0)
+    let y = x.clone()
+    play(mut d, mut x[..1200], mut y[..1200], 128)
+    assert d.set(catalog.MIC_MODEL, 1.0) && d.set(catalog.MIC_DISTANCE, 6.0)
+    play(mut d, mut x[1200..1440], mut y[1200..1440], 128)
+    assert d.set(catalog.MIC_MODEL, 3.0) && d.set(catalog.MIC_LEVEL, -3.0)
+    play(mut d, mut x[1440..], mut y[1440..], 128)
+    assert x == y && x != sine(6000, 100.0, 0.2, 48000.0)
+    for i in 1..x.len() { assert (x[i] - x[i - 1]).abs() < 0.02 }
+}

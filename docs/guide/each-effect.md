@@ -435,6 +435,18 @@ strongly it is heard: raise it slowly before a drop.
 
 Each start from the same place in the song sounds the same, and so does an export.
 
+## Microphone
+
+Add **Microphone** under **Colour** to a recording or a synth. It adds the colour of a studio microphone and its preamp.
+It cannot undo the microphone that made a recording.
+
+1. Start with **Close voice**, **Acoustic guitar** or **Above the drums**. Compare a warm tube condenser with a dark ribbon
+   or a clear small condenser. Choose **Flat** for the original tone.
+2. With **Direction** set to **Front**, turn **Distance** down to bring out the bass. The whole sound does not fade as you
+   move away. **All around** keeps the same bass at every distance.
+3. Turn **Angle** up to soften bright notes. Raise **Drive** for more warmth on loud sounds.
+4. Use **Mix** to bring back some of the original and **Level** to match the loudness when you switch the effect off and on.
+
 ## Crowd: one voice becomes many people
 
 Add **Crowd**, under **Split, buses and more**, to a voice, a clap or a stamp. It makes 4 to 32 people of it. Each one has a throat, a

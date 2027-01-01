@@ -28,6 +28,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         LOOPER => pick(LOOPER_TEXTS, i)
         STOPPER => pick(STOPPER_TEXTS, i)
         ENDLESS => pick(ENDLESS_TEXTS, i)
+        MICROPHONE => pick(MIC_TEXTS, i)
         CROWD => pick(CROWD_TEXTS, i)
         THROW => pick(THROW_TEXTS, i)
         GLITCH => pick(GLITCH_TEXTS, i)
@@ -299,6 +300,7 @@ pub fn search_words(kind: u32) -> str {
         PATCHWORK => "modular eurorack patch cables semi-modular wires boxes learn"
         VECTOR => "vector morph joystick square corners blend pad"
         ENDLESS => "shepard risset barberpole barber pole riser tension climb build up infinite illusion"
+        MICROPHONE => "microphone mic studio ribbon tube condenser proximity preamp colour"
         CROWD => "choir gang vocals unison stadium football chant many voices people group clap audience shout backing"
         STOPPER => "tape stop record vinyl turntable brake spin back rewind slow down"
         SINGBACK => "feedback sustain sustainer infinite guitar hold howl squeal overtone"
