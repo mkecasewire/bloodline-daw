@@ -14,6 +14,9 @@ test('About includes every packed notice and packing fails if any licence is mis
   }
   const updater = 'resources/app/node_modules/electron-updater/'
   put(updater + 'package.json', JSON.stringify({ name: 'electron-updater', version: '1.0.0' }))
+  const runtime = 'resources/app/node_modules/onnxruntime-node/'
+  put(runtime + 'package.json', JSON.stringify({ name: 'onnxruntime-node', version: '1.31.1', license: 'MIT' }))
+  put(runtime + 'bin/napi-v6/win32/x64/DirectML.dll')
   put('resources/companion/BloodlineCompanion.exe')
   const files = ['LICENSE.electron.txt', 'LICENSES.chromium.html', updater + 'LICENSE',
     'resources/site/bloodsynth/LICENSE.txt', 'resources/site/drip/LICENSE.txt',
@@ -24,7 +27,7 @@ test('About includes every packed notice and packing fails if any licence is mis
   const list = JSON.parse(site('licences/index.json'))
   const texts = list.map(entry => site(entry.file))
   for (const file of files) assert.ok(texts.includes(file), file)
-  for (const file of ['LICENSE', 'NOTICE', 'companion/LICENSE-clap.txt', 'companion/LICENSE-vst3sdk.txt']) {
+  for (const file of ['LICENSE', 'NOTICE', 'desktop/notices/stem-fission.txt', 'desktop/notices/pupum2d.txt', 'desktop/notices/onnxruntime.txt', 'desktop/notices/directml.txt', 'companion/LICENSE-clap.txt', 'companion/LICENSE-vst3sdk.txt']) {
     assert.ok(texts.includes(readFileSync(new URL('../' + file, import.meta.url), 'utf8')), file)
   }
   for (const file of files) {

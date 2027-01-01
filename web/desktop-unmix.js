@@ -10,6 +10,7 @@ function checked(answer) {
   if (answer === 'stopped') throw new DOMException('Stopped.', 'AbortError')
   if (answer === 'memory') throw Error('Not enough memory to split this recording with AI.')
   if (answer === 'broken' || answer === false) throw Error('The installed program could not run Stem Fission.')
+  if (typeof answer?.error === 'string') throw Error(answer.error)
   return answer
 }
 

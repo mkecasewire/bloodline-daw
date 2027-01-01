@@ -92,6 +92,7 @@ else {
     })
     defaultSession.setPermissionCheckHandler((page, name, origin) => ours(origin.replace(/\/$/, '')) && ALLOWED.has(name))
     answer('about', () => ({ version: app.getVersion(), system: process.platform, packaged: app.isPackaged }))
+    require('./unmix.cjs').unmix(app, answer, () => window?.webContents)
     require('./downloads.cjs')(answer, app.getPath('downloads'))
     const folders = linux ? {
       dialog: {
