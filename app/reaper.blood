@@ -34,7 +34,7 @@ priv fn reaper_command(mut m: Model, msg: ReaperMsg) {
             .Add { folder } => m.ask(152, if folder { 1.0 } else { 0.0 })
             .Build => {
                 if m.taking() { m.notice = stop_first("import a project"); return }
-                stop(mut m, 0.0)
+                m.stop_for_song()
                 x.importing = true
                 m.ask(153, 0.0)
             }

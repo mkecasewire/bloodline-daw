@@ -195,10 +195,11 @@ async function openDevice(context, id, audio, newContext, onLost) {
   return { context, close, resume, talk: output.talk }
 }
 
+const NO_TALK = 'Talking does not work through an ASIO driver yet.'
 /** Another pair of the driver that plays. Its worker already has the sound of the engine, on the same clock. */
 const driverPair = (context) => ({
   context, close() {}, resume() {},
-  talk() { throw Error('Talking does not work through an ASIO driver yet.') },
+  talk() { throw Error(NO_TALK) },
 })
 
 /**
@@ -348,6 +349,9 @@ export function createSecondOutput({ audio, driver, media, settings, onChange, m
 
     /** Check before asking for the microphone, as the listener may have gone away. */
     available: () => !!open,
+
+    /** Why nobody can talk now, whatever is chosen. Undefined if they can. */
+    refusesTalk: () => driver?.running() ? NO_TALK : undefined,
 
     /** Connects one held microphone, returning the function that restores the music. */
     talk(stream) {

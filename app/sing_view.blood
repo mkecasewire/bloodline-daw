@@ -61,14 +61,16 @@ priv fn sing_again(mut m: Model, second: f64) -> bool {
         m.practice.open || m.song.in_gesture() || second >= session.beats_to_seconds(session.MAX_BEATS, m.bpm()) { return false }
     let beat = session.seconds_to_beats(second, m.bpm())
     let from = std.f64.clamp(beat - 2.0, 0.0, session.MAX_BEATS - 4.0)
+    // On the beat before and the one after. Seconds give a whole beat with a tiny error.
+    let (first, last) = (std.f64.floor(from + 0.000001), std.f64.ceil(from + 4.0 - 0.000001))
     // Use the same temporary loop as Practise, leaving the person's time selection alone.
-    let was = std.mem.replace(mut m.range, .Some(Range { from, to: from + 4.0, tracks: [] }))
+    let was = std.mem.replace(mut m.range, .Some(Range { from: first, to: last, tracks: [] }))
     open_practice(mut m)
     m.range = move was
     m.practice.open
 }
 
-/// After singing, practise a four-beat loop around one place in the song.
+/// After singing, practise a loop of four or five whole beats around one place in the song.
 @export("app_sing_practise")
 pub fn app_sing_practise(handle: u64, second: f64) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
