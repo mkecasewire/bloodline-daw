@@ -120,9 +120,6 @@ pub fn draw_transitions_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let source = if note.is_some() { "Note" } else { "Live length" }
     write(mut v, "$source  ·  ${short_number(seconds, 2)} s", 495.0, 274.0, 285.0, 16.0, SWEEP_INK, ui.Font.aligned(11.0, 0, .Right))
     block(mut v, 0.0, 298.0, 800.0, 142.0, rgb(0x1c3041))
-    for i in 0..4 {
-        picture(mut v, "case-felt-1", 0, 212.0 + 147.0 * i.to_f64(), 315.0, 147.0, 18.0)
-    }
     at_place(mut v, 1, 20.0, 45.0) { mut v => sweep_chart(mut v, m, x, from, seconds, bars, progress) }
     at_place(mut v, 2, 20.0, 316.0) { mut v => transition_kinds(mut v, m, x) }
     let knobs = [
