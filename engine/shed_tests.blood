@@ -82,8 +82,8 @@ test "at most 32 and then 16 voices play, and the quietest go first on every ins
         // It sounds six strings, however many keys are held; see `strummed_tests` of the synth.
         if kind == catalog.STRUMMED { continue }
         let e = open()
-        // Granular, the winds, kicks and Patchwork have eight voices, so three tracks of them stay below the first limit.
-        let few = kind == catalog.GRANULAR || kind == catalog.WINDS || kind == catalog.KICK || kind == catalog.PATCHWORK
+        // Granular, the winds, kicks, Patchwork and the synths of Synthin have eight voices, so three tracks of them stay below the first limit.
+        let few = kind == catalog.GRANULAR || kind == catalog.WINDS || kind == catalog.KICK || kind == catalog.PATCHWORK || catalog.is_synthin(kind)
         let count = if few { 8u64 } else if catalog.is_drums(kind) { 16 } else { 14 }
         let notes: Vec<Placed> = []
         for t in 0..3u64 {
@@ -100,6 +100,12 @@ test "at most 32 and then 16 voices play, and the quietest go first on every ins
         let slots = slots_for(kind)
         let first = 20 + 18 + 18 + words[10].to_u64()
         for i in 0..3 * slots { words[first + i] = 1.0 }
+        // Minnow plays single notes unless it is told to play chords.
+        if kind == catalog.MINNOW {
+            let voices = 0u64
+            while catalog.synthin_control(kind, voices.to_u32()) is .Some(c) && c.key != "assign" { voices += 1 }
+            for t in 0..3u64 { words[56 + t * catalog.param_count(kind).to_u64() + voices] = 2.0 }
+        }
         add_constant(mut e, 1, 60000, 0.1)
         assert e.set_plan(words) == PLAN_OK && e.play(0.0)
         let _ = render(mut e, 128, 128)
