@@ -141,6 +141,7 @@ pub struct Instrument {
     priv strummed: Vec<Strummed>
     /// The synths of Synthin, one kind each.
     priv synthins: Vec<synthin.Instrument>
+    priv families: Vec<bloodsound.Family>
     /// Frames of the current tick that have been rendered.
     priv at: u64 = 0
     priv lead: Lead = Lead {}
@@ -157,6 +158,26 @@ pub struct Instrument {
 /// An instrument of a kind with its default parameters, or `.None` for an unknown kind or a rate
 /// outside 8000..=192000.
 pub fn Instrument.new(kind: u32, rate: f32) -> Option<Instrument> {
+    make_instrument(kind, rate, false)
+}
+
+/// In a plan the chosen blood-sound player comes separately, after the tables are ready.
+pub fn Instrument.for_plan(kind: u32, rate: f32) -> Option<Instrument> {
+    make_instrument(kind, rate, true)
+}
+
+/// The installed blood-sound choice, if any.
+pub fn Instrument.family_choice(i: Instrument) -> Option<u64> {
+    for f in i.families { return .Some(f.chosen()) }
+    .None
+}
+
+/// Swap in the prepared voices without allocating or disposing of the old ones in a render.
+pub fn Instrument.install_family(mut i: Instrument, mut next: bloodsound.Waiting) -> bool {
+    next.exchange(mut i.families)
+}
+
+priv fn make_instrument(kind: u32, rate: f32, for_plan: bool) -> Option<Instrument> {
     if !(rate >= 8000.0 && rate <= 192_000.0) { return .None }
     let hz = rate.to_f64()
     let values = Values.new(kind, hz / TICK.to_f64())
@@ -194,8 +215,11 @@ pub fn Instrument.new(kind: u32, rate: f32) -> Option<Instrument> {
     let sixes: Vec<drip.Six> = []
     let strummed: Vec<Strummed> = []
     let synthins: Vec<synthin.Instrument> = []
+    let families: Vec<bloodsound.Family> = []
     let voices: u64 = 0
-    if kind == SYNTH {
+    if for_plan && catalog.bloodsound_count(kind) > 0 {
+        // The engine installs the requested choice directly, even for the first player on a track.
+    } else if kind == SYNTH {
         let cutoff = smoothed(kind, SYNTH_CUTOFF, values.target(SYNTH_CUTOFF))
         values.all[SYNTH_CUTOFF.to_u64()] = Smooth { now: cutoff, target: cutoff }
         analogs.push(Analog.new(hz, values))
@@ -305,7 +329,7 @@ pub fn Instrument.new(kind: u32, rate: f32) -> Option<Instrument> {
     } else {
         return .None
     }
-    let own = kind == ORGAN || kind == PIANO || kind == STRINGS || kind == GRANULAR || kind == STRUCK || kind == BASSGUITAR || kind == BLOODSYNTH || kind == DRIP || kind == SIX || kind == STRUMMED || catalog.is_synthin(kind)
+    let own = kind == ORGAN || kind == PIANO || kind == STRINGS || kind == GRANULAR || kind == STRUCK || kind == BASSGUITAR || kind == BLOODSYNTH || kind == DRIP || kind == SIX || kind == STRUMMED || catalog.is_synthin(kind) || catalog.bloodsound_count(kind) > 0
     .Some(Instrument {
         kind
         rate
@@ -345,6 +369,7 @@ pub fn Instrument.new(kind: u32, rate: f32) -> Option<Instrument> {
         sixes: move sixes
         strummed: move strummed
         synthins: move synthins
+        families: move families
         acoustic: move acoustic
     })
 }
@@ -381,6 +406,7 @@ pub fn Instrument.set(mut i: Instrument, param: u32, value: f64) -> bool {
     for b in mut i.sixes { return b.set(param, value) }
     for s in mut i.strummed { return s.set(param, value) }
     for b in mut i.synthins { return b.set(param, value) }
+    for b in mut i.families { return b.set(param, value) }
     let .Some(p) = synth.param(i.kind, param) else { return false }
     if !p.accepts(value) { return false }
     i.values.move_to(param, smoothed(i.kind, param, value))

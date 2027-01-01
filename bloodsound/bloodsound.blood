@@ -49,19 +49,31 @@ pub struct Family {
 /// A family of `catalog` at 8000 to 192000 Hz, with its first instrument. It allocates and takes up to a quarter of a second.
 pub fn Family.new(kind: u32, rate: f32) -> Option<Family> {
     if catalog.bloodsound_count(kind) == 0 || !(rate >= 8000.0 && rate <= 192000.0) { return .None }
-    let i = Family { kind, hz: rate.to_u32() }
-    for _ in 0..catalog.bloodsound_controls(kind) {
-        i.knobs.push(Knob { id: ParamId.of("") })
-    }
+    let i = blank_family(kind, rate.to_u32())
     if !i.choose(0) { return .None }
     .Some(i)
 }
 
-// Builds another instrument at once. Rough: it must happen ahead and in steps, because tables take up to 250 ms.
+priv fn blank_family(kind: u32, hz: u32) -> Family {
+    let i = Family { kind, hz }
+    for _ in 0..catalog.bloodsound_controls(kind) {
+        i.knobs.push(Knob { id: ParamId.of("") })
+    }
+    i
+}
+
+// Synchronous choice for a standalone instrument. A plan prepares one on the side instead.
 priv fn Family.choose(mut i: Family, index: u64) -> bool {
     let .Some(entry) = catalog.bloodsound_at(i.kind, index) else { return false }
     let .Some(player) = Player.new(entry.id, i.hz) else { return false }
-    let params = catalog_params_for(entry.id, true) catch { SoundError { .. } => return false }
+    bind_player(mut i, index, entry, move player)
+}
+
+priv fn bind_player(mut i: Family, index: u64, entry: catalog.Bloodsound, move player: Player) -> bool {
+    // A patch has already mounted its parameter table. Looking up the catalog again would build a second engine.
+    let params = if player.patch.is_empty() {
+        catalog_params_for(entry.id, true) catch { SoundError { .. } => return false }
+    } else { cat_clone_automatable(player.patch[0].play.params_view()) }
     i.breath = catalog_needs_pressure(entry.id)
     i.player = [move player]
     i.chosen = index

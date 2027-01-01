@@ -1,0 +1,184 @@
+/// The work behind a waiting plan. Prepare one silent voice, then give each track its own copies.
+namespace bloodsound
+
+/// One entry per choice and sample rate. A patch keeps one prepared voice even when the track needs dozens.
+pub struct Tables {
+    pub kind: u32
+    pub index: u64
+    priv hz: u32
+    priv source: Vec<Family> = []
+    priv noise: HvWarm = HvWarm {}
+    priv key: u64 = 0
+    priv ready: bool = false
+    priv failed: bool = false
+}
+
+/// Start without building anything. The caller has already checked the choice against the catalog.
+pub fn Tables.new(kind: u32, index: u64, hz: u32) -> Tables { Tables { kind, index, hz } }
+
+/// A separate set of voices for one track, kept away from its sounding instrument until complete.
+pub struct Waiting {
+    priv copy: Vec<Family> = []
+    priv ready: bool = false
+}
+
+/// Begin an independent copy for one track.
+pub fn Waiting.new() -> Waiting { Waiting {} }
+
+/// Whether this player already has the requested choice.
+pub fn Family.chosen(i: Family) -> u64 { i.chosen }
+
+// A measured string or bar needs 350 ms of simulated noise. Run only part of it in each step.
+priv fn noise_step(mut p: Player, mut work: HvWarm) -> bool {
+    for s in mut p.patch {
+        for v in mut s.play.poly.voices {
+            for c in mut v.contacts {
+                if c.tag is .Struck { return hv_prepare_step(mut c.struck.bank, p.rate, mut work) }
+            }
+        }
+    }
+    for s in mut p.mandolin { return hv_prepare_step(mut s.play.bank, p.rate, mut work) }
+    for s in mut p.harpsichord { return hv_prepare_step(mut s.play.bank, p.rate, mut work) }
+    false
+}
+
+// Supply the dry knobs before voicing a piano, so that its 88 keys are calculated only once.
+priv fn piano_step(mut p: Player, first: u64) -> bool {
+    if first >= 88 { return false }
+    let end = first + 1
+    for s in mut p.jazz { ps2_configure_keys(mut s.play.inner.inst.core, first, end); return true }
+    for s in mut p.felt { pg_configure_keys(mut s.play.inner.inst.core, first, end); return true }
+    for s in mut p.modal { pg_configure_keys(mut s.play.inner.inst.core, first, end); return true }
+    for s in mut p.waveguide { pg_configure_keys(mut s.play.inner.inst.core, first, end); return true }
+    for s in mut p.rhodes { ec_configure_keys(mut s.play.inner.inst.core, first, end); return true }
+    for s in mut p.wurli { ec_configure_keys(mut s.play.inner.inst.core, first, end); return true }
+    false
+}
+
+priv fn waiting_player(id: str, hz: u32) -> Option<Player> {
+    let rate = SampleRate.from_hz(hz) catch { RateError { .. } => return .None }
+    let knobs = if id == "jazz_grand" { PhysKnobs.jazz_club() } else { PhysKnobs.nominal() }
+    knobs.room_mix = 0.0
+    let p = Player { rate, gain: player_gain(id) }
+    let ok = match id {
+        "jazz_grand" => {
+            let core = ps2_unvoiced(JazzBook.steinway(), ps2_jazz_base())
+            core.knobs = knobs
+            piano_stream(JazzGrand { core: move core }, knobs, rate, mut p.jazz)
+        }
+        "modal_grand" => {
+            let core = pg_unvoiced(PianoBook.concert(), pg_concert_base(-3.0), false)
+            core.knobs = knobs
+            piano_stream(ModalGrand { core: move core }, knobs, rate, mut p.modal)
+        }
+        "waveguide_grand" => {
+            let core = pg_unvoiced(PianoBook.concert(), pg_concert_base(1.1), true)
+            core.knobs = knobs
+            piano_stream(WaveguideGrand { core: move core }, knobs, rate, mut p.waveguide)
+        }
+        "felt_upright" => {
+            let core = pg_unvoiced(PianoBook.upright(), pg_upright_base(), false)
+            core.knobs = knobs
+            piano_stream(FeltUpright { core: move core }, knobs, rate, mut p.felt)
+        }
+        "rhodes_mk1" => {
+            let core = ec_unvoiced(false, EC_RHODES_POLE, EC_RHODES, ec_rhodes_base())
+            core.knobs = knobs
+            piano_stream(RhodesMk1 { core: move core }, knobs, rate, mut p.rhodes)
+        }
+        "wurlitzer_200" => {
+            let core = ec_unvoiced(true, EC_WURLI_POLE, EC_WURLI, ec_wurli_base())
+            core.knobs = knobs
+            piano_stream(Wurlitzer200 { core: move core }, knobs, rate, mut p.wurli)
+        }
+        _ => return unprepared_player(id, hz)
+    }
+    if ok { .Some(move p) } else { .None }
+}
+
+priv fn open_tables(mut t: Tables) -> bool {
+    let .Some(entry) = catalog.bloodsound_at(t.kind, t.index) else { return false }
+    let .Some(p) = waiting_player(entry.id, t.hz) else { return false }
+    // Slots know how many voices to restore. All the voices start alike until reset gives each its own seed.
+    for s in mut p.patch { s.play.poly.voices.truncate(1) }
+    let i = blank_family(t.kind, t.hz)
+    if !bind_player(mut i, t.index, entry, move p) { return false }
+    t.source.push(move i)
+    true
+}
+
+priv fn copy_tables(t: Tables) -> Family {
+    let copy = t.source[0].clone()
+    for p in mut copy.player {
+        // A clone of an empty queue loses its capacity. Reserve it again before the first gesture.
+        for s in mut p.organ { s.play.queue.reserve(OG_QUEUE + 1) }
+        for s in mut p.harpsichord { s.play.queue.reserve(PLK_HS_QUEUE + 1) }
+        for s in mut p.chamber { s.play.queue.reserve(CHS_QUEUE + 1) }
+        for s in mut p.patch { s.play.poly.voices.reserve(s.play.poly.slots.len()) }
+    }
+    copy
+}
+
+// The waveguide voices each have two long delay lines. Never copy a whole piano's worth in one block.
+priv fn piano_voices<V: Clone>(mut voices: Vec<V>, count: u64) -> bool {
+    if voices.len() == count { return false }
+    if voices.len() == 1 { voices.reserve(count) }
+    for _ in voices.len()..std.num.min(count, voices.len() + 4) {
+        let voice = voices[0].clone()
+        voices.push(move voice)
+    }
+    true
+}
+
+priv fn copy_piano_voices(mut p: Player) -> bool {
+    for s in mut p.jazz { return piano_voices(mut s.play.inner.inst.core.voices, PS2_VOICES) }
+    for s in mut p.felt { return piano_voices(mut s.play.inner.inst.core.voices, PG_VOICES) }
+    for s in mut p.modal { return piano_voices(mut s.play.inner.inst.core.voices, PG_VOICES) }
+    for s in mut p.waveguide { return piano_voices(mut s.play.inner.inst.core.voices, PG_VOICES) }
+    false
+}
+
+/// Make one part of a table or copy a small group of voices. True while this track needs more work.
+pub fn Waiting.step(mut w: Waiting, mut t: Tables) -> bool {
+    if w.ready || t.failed { return false }
+    if t.source.is_empty() {
+        t.failed = !open_tables(mut t)
+        return !t.failed
+    }
+    if !t.ready {
+        if piano_step(mut t.source[0].player[0], t.key) { t.key += 1; return true }
+        if noise_step(mut t.source[0].player[0], mut t.noise) { return true }
+        for s in mut t.source[0].player[0].chamber {
+            if chs_prepare_step(mut s.play, s.spec) { return true }
+            s.reset(s.spec.seed)
+            t.ready = true
+            return true
+        }
+        prepare_player(mut t.source[0].player[0])
+        t.ready = true
+        return true
+    }
+    if w.copy.is_empty() {
+        w.copy.push(copy_tables(t))
+        return true
+    }
+    if copy_piano_voices(mut w.copy[0].player[0]) { return true }
+    for s in mut w.copy[0].player[0].patch {
+        if s.play.poly.voices.len() < s.play.poly.slots.len() {
+            let voice = t.source[0].player[0].patch[0].play.poly.voices[0].clone()
+            s.play.poly.voices.push(move voice)
+            return true
+        }
+        s.reset(s.spec.seed)
+    }
+    w.ready = true
+    false
+}
+
+/// Install a finished track without allocating. Its previous instrument leaves with the waiting plan.
+pub fn Waiting.exchange(mut w: Waiting, mut families: Vec<Family>) -> bool {
+    if !w.ready { return false }
+    std.mem.swap(mut w.copy, mut families)
+    w.ready = false
+    true
+}

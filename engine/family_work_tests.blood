@@ -1,0 +1,36 @@
+namespace engine
+
+test "the old song plays until two harps sharing one set of tables are ready, then their memory goes" {
+    let e = open()
+    assert e.set_plan(organ([note(0, 40_000, 60)])) == PLAN_OK && e.play(0.0)
+    let _ = render(mut e, 512, 128)
+    assert e.set_plan(plan([1.0, 2.0], [])) == PLAN_OK && e.pending
+    // Start at the decoded plan boundary. The catalog that accepts these device numbers lands separately.
+    for owner in 0..2u64 {
+        e.next.plan.devices.push(DeviceSpec { id: 10 + owner, owner, instrument: true, key_after: false, kind: catalog.BS_PLUCKED,
+                                             first: 2 * owner, count: 2, first_slot: 0, slots: 0, key: NO_UNIT, branch: 0 })
+        e.next.plan.zones.push([])
+        e.next.plan.note_moves.push([])
+        e.next.plan.params.append_copy([8.0, 0.5])
+    }
+    prepare_players(mut e.next, e.current, mut e.players, e.kit, RATE.to_f32(), e.samples, true)
+    queue_families(mut e)
+    assert e.families.tables.len() == 1 && e.families.jobs.len() == 2
+    let blocks = 0u64
+    let (l, r) = ([0.0f32; 128], [0.0f32; 128])
+    while family_busy(e.families) {
+        let before = std.perf.heap_allocs()
+        assert e.render(mut l, mut r) == 128 && e.pending && !silent(l)
+        assert std.perf.heap_allocs() == before
+        assert e.warm_step()
+        blocks += 1
+        if blocks == 8 { queue_families(mut e) }
+        assert blocks < 256
+    }
+    assert blocks > 8 && render_without_heap(mut e, 4) == 512 && !e.pending
+    for slot in e.current.players { assert e.players[slot].instrument.family_choice() == .Some(8) }
+    assert e.set_plan(plan([1.0], [])) == PLAN_OK
+    let _ = render(mut e, 512, 128)
+    assert e.set_plan(plan([1.0], [])) == PLAN_OK
+    assert e.families.tables.is_empty() && e.families.jobs.is_empty() && e.players.is_empty()
+}

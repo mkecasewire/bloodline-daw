@@ -10,6 +10,7 @@ Package {
         // The grips, which the app shows too.
         Dep { name: "harmony", caps: [.Fs] },
         Dep { name: "bloodsynth", caps: [.Fs] },
+        Dep { name: "bloodsound", caps: [] },
         Dep { name: "drip", caps: [.Fs] },
         Dep { name: "synthin", caps: [] },
         Dep { name: "granular", caps: [.Fs] },

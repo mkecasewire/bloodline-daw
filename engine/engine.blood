@@ -327,6 +327,7 @@ pub struct Engine {
     priv level: u32 = 0
     priv players: Vec<Player> = []
     priv kit: Vec<synth.Instrument>
+    priv families: FamilyWork = FamilyWork {}
     /// What the clip launcher plays.
     priv grid: Grid
     /// Its last switches that came by themselves, in a ring, and how many there have been since they were read.
@@ -461,6 +462,7 @@ pub fn Engine.set_plan(mut e: Engine, all: [f64]) -> u32 {
             e.pending = true
         }
         dip_new_recordings(mut e.next, e.players)
+        queue_families(mut e)
         if e.swap_left == 0 || e.swap_left == e.swap_frames() { e.begin_change() }
         return PLAN_OK
     }
@@ -508,6 +510,7 @@ pub fn Engine.set_plan(mut e: Engine, all: [f64]) -> u32 {
     e.pending = true
     e.warm_work = true
     e.plan_words = std.num.max(e.plan_words, all.len())
+    queue_families(mut e)
     if e.swap_left == 0 { e.begin_change() }
     PLAN_OK
 }
@@ -529,9 +532,16 @@ priv fn Engine.sweep_units(mut e: Engine) {
 /// Whether anything may be heard, so changes must be smooth.
 fn Engine.live(e: Engine) -> bool { e.playing || e.tailing }
 
+// A stop can finish while a choice still waits. At rest render skips the loop that starts a change.
+priv fn warm_family(mut e: Engine) {
+    family_step(mut e.families)
+    if !family_busy(e.families) && !e.live() && e.pending { e.begin_change() }
+}
+
 // A change of destination or effects fades down through the previous route first.
 // Only the affected strips dip. A newer plan can replace the waiting one.
 priv fn Engine.begin_change(mut e: Engine) {
+    if family_busy(e.families) { return }
     if e.live() {
         let frames = e.swap_frames()
         for j in e.next.dips {
@@ -571,6 +581,7 @@ priv fn swap_material(mut a: Plan, mut b: Plan) {
 /// Rotate prepared buffers, leaving the retired mix for set_plan to reclaim.
 /// Carry over the ramps and peaks as they are now, not as they were when queued.
 priv fn Engine.activate(mut e: Engine) {
+    if family_busy(e.families) { return }
     e.pending = false
     e.room_work = true
     e.automation_left = 0
@@ -586,7 +597,7 @@ priv fn Engine.activate(mut e: Engine) {
         read_hands(mut e.current, e.players)
         read_controls(mut e.current.plan, e.current.late, e.current.joins, e.current.done, e.moment(0))
         apply_settings(e.current, mut e.units)
-        apply_players(mut e.current, mut e.players, e.samples)
+        apply_players(mut e.current, mut e.players, e.samples, mut e.families)
         for i in 0..e.current.strips.len() {
             let t = e.current.plan.tracks[i]
             if live {
@@ -620,7 +631,7 @@ priv fn Engine.activate(mut e: Engine) {
     update_sends(mut e.current, e.old, live, smooth)
     apply_settings(e.current, mut e.units)
     apply_leads(e.current, mut e.units)
-    apply_players(mut e.current, mut e.players, e.samples)
+    apply_players(mut e.current, mut e.players, e.samples, mut e.families)
     e.moved = true
     e.install_grid()
     if e.level > 0 { e.choose_effects() }

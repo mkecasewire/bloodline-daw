@@ -63,6 +63,10 @@ priv fn Warming.step(mut w: Warming, pool: [Sample]) {
 /// Lets a copy of one device run a little, of a kind that has not run yet. True while there is more to do. During playback only
 /// before a new plan takes over, for what it brings.
 pub fn Engine.warm_step(mut e: Engine) -> bool {
+    if family_busy(e.families) {
+        warm_family(mut e)
+        return true
+    }
     if !e.warm_work || ((e.live() || e.is_ringing()) && !e.pending) { return false }
     if !e.warming.is_empty() {
         e.warming[0].step(e.samples)
@@ -73,7 +77,8 @@ pub fn Engine.warm_step(mut e: Engine) -> bool {
     let plan: view Plan = if e.pending { e.next.plan } else { e.current.plan }
     for row in 0..plan.devices.len() {
         let d = plan.devices[row]
-        if e.warmed.contains(d.kind) { continue }
+        // These players have already been prepared by family_step. Never warm a fresh default instrument.
+        if catalog.bloodsound_count(d.kind) > 0 || e.warmed.contains(d.kind) { continue }
         let w = Warming { bpm: plan.bpm, keyed: d.key != NO_UNIT }
         if d.instrument {
             let .Some(p) = move new_player(plan, row, e.kit, rate, e.samples, true) else { continue }

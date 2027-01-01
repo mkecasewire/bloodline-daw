@@ -27,8 +27,8 @@ pub struct Player {
 }
 
 priv fn player_open<P: Playable>(move p: P, rate: SampleRate, mut into: Vec<Stream<P>>) -> bool {
-    let s = Stream.open(move p, StreamSpec { rate, trace_s: 0.0 }) catch { RateError { .. } => return false }
-    into.push(move s)
+    if !p.supports(rate) { return false }
+    into.push(Stream { play: move p, spec: StreamSpec { rate, trace_s: 0.0 }, frame: 0, bpm: 120.0, out: StereoBlock {} })
     true
 }
 
@@ -37,6 +37,10 @@ priv fn player_piano<T: KeyedInstrument>(move inst: T, base: PhysKnobs, rate: Sa
     knobs.room_mix = 0.0
     let keys = move inst
     keys.set_knobs(knobs)
+    piano_stream(move keys, knobs, rate, mut into)
+}
+
+priv fn piano_stream<T: KeyedInstrument>(move keys: T, knobs: PhysKnobs, rate: SampleRate, mut into: Vec<Stream<Resampled<LegacyKeyed<T>>>>) -> bool {
     let keyed = LegacyKeyed.with_knobs(move keys, knobs)
     keyed.set_dry(true)
     player_open(Resampled.from_studio(move keyed), rate, mut into)
@@ -45,8 +49,40 @@ priv fn player_piano<T: KeyedInstrument>(move inst: T, base: PhysKnobs, rate: Sa
 /// Builds the instrument `id` of `catalog_entries`, without its room. `.None` for an unknown name or rate, for `brass_section`, which
 /// needs the whole song in advance, and for the ten synths of `Score`. It allocates: never call it while a block is being made.
 pub fn Player.new(id: str, hz: u32) -> Option<Player> {
+    let .Some(p) = unprepared_player(id, hz) else { return .None }
+    prepare_player(mut p)
+    .Some(move p)
+}
+
+// The two halves of Stream.open can fall in different blocks for a waiting plan.
+priv fn prepare_stream<P: Playable>(mut streams: Vec<Stream<P>>) {
+    for s in mut streams { s.play.prepare(s.spec); s.reset(s.spec.seed) }
+}
+
+priv fn prepare_player(mut p: Player) {
+    prepare_stream(mut p.patch)
+    prepare_stream(mut p.bass)
+    prepare_stream(mut p.harpsichord)
+    prepare_stream(mut p.organ)
+    prepare_stream(mut p.chamber)
+    prepare_stream(mut p.accordion)
+    prepare_stream(mut p.barrel)
+    prepare_stream(mut p.pipes)
+    prepare_stream(mut p.music_box)
+    prepare_stream(mut p.mandolin)
+    prepare_stream(mut p.jazz)
+    prepare_stream(mut p.felt)
+    prepare_stream(mut p.modal)
+    prepare_stream(mut p.waveguide)
+    prepare_stream(mut p.rhodes)
+    prepare_stream(mut p.wurli)
+}
+
+priv fn player_gain(id: str) -> f32 { if id == "jazz_grand" { 0.6 } else if id == "waveguide_grand" { 0.776 } else { 1.0 } }
+
+priv fn unprepared_player(id: str, hz: u32) -> Option<Player> {
     let rate = SampleRate.from_hz(hz) catch { RateError { .. } => return .None }
-    let p = Player { rate, gain: if id == "jazz_grand" { 0.6 } else if id == "waveguide_grand" { 0.776 } else { 1.0 } }
+    let p = Player { rate, gain: player_gain(id) }
     let ok = match id {
         "upright_bass" => player_open(UprightBass.new(UprightBassSpec { dry: true }), rate, mut p.bass)
         "harpsichord" => player_open(Harpsichord.new(HarpsichordSpec { dry: true }), rate, mut p.harpsichord)

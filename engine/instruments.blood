@@ -96,10 +96,12 @@ priv fn read_notes(counts: [f64], words: [f64], tracks: [TrackSpec], rate: f64) 
 /// The instrument of row `row` of a plan with its settings and recordings.
 fn new_player(plan: Plan, row: u64, kit: [synth.Instrument], rate: f32, pool: [Sample], live: bool) -> Option<Player> {
     let d = plan.devices[row]
-    let found: Option<synth.Instrument> = if synth.SLOW_KINDS.find_index({ x => x == d.kind }) is .Some(k) { .Some(kit[k].duplicate()) } else { synth.Instrument.new(d.kind, rate) }
+    let found: Option<synth.Instrument> = if synth.SLOW_KINDS.find_index({ x => x == d.kind }) is .Some(k) { .Some(kit[k].duplicate()) } else { synth.Instrument.for_plan(d.kind, rate) }
     let .Some(instrument) = move found else { return .None }
     let values = plan.params[d.first..d.first + d.count].to_vec()
-    for i in 0..d.count { let _ = instrument.set(i.to_u32(), values[i]) }
+    if catalog.bloodsound_count(d.kind) == 0 {
+        for i in 0..d.count { let _ = instrument.set(i.to_u32(), values[i]) }
+    }
     let zones = plan.zones[row].clone()
     let _ = instrument.set_zones(zones)
     // It takes some milliseconds, which would be heard while something sounds.
@@ -163,11 +165,20 @@ priv fn dip_new_recordings(mut m: Mix, players: [Player]) {
 priv fn slots_of(plan: Plan, d: DeviceSpec) -> [u32] { plan.device_samples[d.first_slot..d.first_slot + d.slots] }
 
 /// Gives the players the settings and recordings of the plan.
-priv fn apply_players(mut m: Mix, mut players: Vec<Player>, pool: [Sample]) {
+priv fn apply_players(mut m: Mix, mut players: Vec<Player>, pool: [Sample], mut families: FamilyWork) {
     for row in 0..m.plan.devices.len() {
         let d = m.plan.devices[row]
         if !d.instrument || m.players[d.owner] == NO_UNIT { continue }
         let slot = m.players[d.owner]
+        let changed = false
+        if catalog.bloodsound_count(d.kind) > 0 {
+            for job in mut families.jobs {
+                if job.id != d.id { continue }
+                players[slot].silence()
+                changed = players[slot].instrument.install_family(mut job.waiting)
+                break
+            }
+        }
         players[slot].instrument.tune_keys(m.plan.tuning)
         let _ = players[slot].instrument.bend_range(m.plan.bend_ranges.get(d.owner) ?? synth.USUAL_BEND)
         players[slot].instrument.swap_moves(mut m.plan.note_moves[row], m.plan.bpm)
@@ -178,9 +189,12 @@ priv fn apply_players(mut m: Mix, mut players: Vec<Player>, pool: [Sample]) {
         }
         for i in 0..d.count {
             let value = m.plan.params[d.first + i]
-            if players[slot].values[i] == value { continue }
+            if !changed && players[slot].values[i] == value { continue }
             players[slot].values[i] = value
-            let _ = players[slot].instrument.set(i.to_u32(), value)
+            // Only a prepared swap may change the choice. Family.set would build synchronously.
+            if i != catalog.BS_INSTRUMENT.to_u64() || catalog.bloodsound_count(d.kind) == 0 {
+                let _ = players[slot].instrument.set(i.to_u32(), value)
+            }
         }
         if d.kind == catalog.DRUMS {
             let own = m.plan.pad_borders.find_index({ x => x.0 == row })

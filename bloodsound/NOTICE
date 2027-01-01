@@ -15,3 +15,9 @@ rooms under those licences. THIRD-PARTY-NOTICES.md names them. It has to go alon
 every download.
 
 player.blood, bloodsound.blood and the tests beside them were written for Bloodline.
+
+Bloodline changes in the copies:
+- synth/drum/hit.blood keeps the state of the noise filters between preparation steps and reuses it at the same rate.
+- synth/struck_table.blood works out the spacing of the knots once per pitch instead of once per partial.
+- phys/piano/engine.blood, phys/piano/jazz_engine.blood and phys/electric/core.blood separate construction from voicing the keys in groups.
+- synth/chamber_strings.blood prepares the chairs of the ensemble one at a time.

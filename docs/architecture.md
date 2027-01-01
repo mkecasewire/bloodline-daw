@@ -659,7 +659,15 @@ A synth without a panel of its own has the plain one with all its settings.
   `catalog/bloodsound.blood` has the lists, one file for each family has its settings. Their order is saved in songs.
 - **Settings** go from -1 to 1 with 0 for "as it was made", so one setting fits every instrument of a family.
 - **The app never depends on the package `bloodsound`**, only on `catalog`: the tables take megabytes.
-- **Building** an instrument takes up to a quarter of a second, and up to 12 MB for a harp. It must never happen while a block is made.
+- **Building** an instrument takes up to a quarter of a second, and up to 12 MB for a harp. A kept plan alone would still
+  run the whole constructor on the audio thread. Instead, `engine/family_work.blood` holds the plan before even the first
+  dip. `bl_warm_step` advances one job per block. It builds a silent player, runs the noise filters 1,024 frames at a time,
+  voices one piano key or one chair of the chamber strings, and copies prepared voices in small groups. Reset seeds them as in `Stream.open`. At rest, including
+  export and freeze, the same steps finish in `set_plan` before the first frame.
+- **Memory.** Unlike the small tables in `synth.SLOW_KINDS`, the seven families are too large to keep ready all the time.
+  The engine keeps one silent template per choice in the current or waiting plan. Every track has independent voices and
+  controls. An edit that arrives while a choice waits can keep the unfinished work. Activation exchanges the finished
+  voices without allocating. The next plan reclaims the old ones and any templates no longer in use, as for Drip Synth.
 
 ### Effects on notes
 

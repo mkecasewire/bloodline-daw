@@ -225,18 +225,22 @@ pub fn electric_wiring_db(reed: bool, hz: f64) -> f64 {
 }
 
 priv fn ec_new(reed: bool, pole: [f32; 8], table: [f32], base: [f32; 32]) -> ElectricCore {
+    let core = ec_unvoiced(reed, pole, table, base)
+    ec_configure(mut core)
+    core
+}
+
+priv fn ec_unvoiced(reed: bool, pole: [f32; 8], table: [f32], base: [f32; 32]) -> ElectricCore {
     let keys: Vec<EcKey> = Vec.with_capacity(88)
     for _ in 0..88 { keys.push(EcKey {}) }
     let rows: Vec<f32> = Vec.with_capacity(table.len())
     for v in table { rows.push(v) }
     let z = std.simd.f32x4.splat(0.0)
-    let core = ElectricCore {
+    ElectricCore {
         reed, keys, flux: Vec.filled(88 * EC_NODES, 0.0), pole, table: rows, base, trim: base, knobs: PhysKnobs.nominal()
         tone: [Biquad {}; 6], frame_x: [z; 4], frame_y: [z; 4], frame_c: [z; 4], frame_s: [z; 4], frame_live: false, dc: DcBlocker.new(8.0), action: pj_new(), room: HouseholderFdnReverb.new(1.1, 9.0, 0.62)
         room_used: false, phase: 0.0, sustain: 0.0, una_corda: 0.0, pedal_latch: 0.0, strikes: 0, seed: 1977
     }
-    ec_configure(mut core)
-    core
 }
 
 // Physics of one piano key: straight blends between the two measured neighbors. Rows are midi,
@@ -269,6 +273,11 @@ priv fn ec_row(p: ElectricCore, midi: f32) -> [f32; 9] {
 }
 
 priv fn ec_configure(mut p: ElectricCore) {
+    ec_configure_keys(mut p, 0, 88)
+}
+
+// A waiting player works out only these keys. The last group balances them against each other.
+priv fn ec_configure_keys(mut p: ElectricCore, first: u64, end: u64) {
     let k = p.knobs.clamped()
     p.knobs = k
     let t = p.trim
@@ -276,7 +285,7 @@ priv fn ec_configure(mut p: ElectricCore) {
     let felt = clamp_f32(k.felt, 0.0, 1.0)
     let wear = clamp_f32(k.age_wear, 0.0, 1.0)
     let length = clamp_f32(k.string_length, 0.3, 4.0)
-    for i in 0..88 {
+    for i in first..end {
         let midi = 21 + i
         let row = ec_row(p, midi.to_f32())
         let state = PG_WEAR_SALT + midi
@@ -338,6 +347,13 @@ priv fn ec_configure(mut p: ElectricCore) {
     p.tone[3].set_low_shelf(150.0, t[12] + 7.0 * (clamp_f32(k.body, 0.0, 1.0) - 0.5))
     p.tone[4].set_peak(900.0, 0.7, t[13])
     p.tone[5].set_high_shelf(2600.0 / (1.0 + 1.6 * felt), t[14] - 9.0 * low - 11.0 * felt + 5.0 * hard)
+    for i in first..end {
+        let level = ec_loudness(p, i, EC_MF)
+        p.keys[i].soft_db = ec_loudness(p, i, 0.2) - level
+        p.keys[i].hard_db = ec_loudness(p, i, 0.95) - level
+        p.keys[i].gain = level
+    }
+    if end < 88 { return }
     ec_regulate(mut p)
     let mix = clamp_f32(k.room_mix, 0.0, 0.85)
     if mix > 0.0001 { p.room.set_params(clamp_f32(t[22] * (0.85 + 1.0 * mix), 0.3, 3.4), 7.0 + 16.0 * mix, t[23]) }
@@ -383,10 +399,8 @@ priv fn ec_regulate(mut p: ElectricCore) {
     let down: f32 = 0.0
     let up: f32 = 0.0
     for i in 0..88 {
-        level[i] = ec_loudness(p, i, EC_MF)
+        level[i] = p.keys[i].gain
         mean += level[i] / 88.0
-        p.keys[i].soft_db = ec_loudness(p, i, 0.2) - level[i]
-        p.keys[i].hard_db = ec_loudness(p, i, 0.95) - level[i]
         down += p.keys[i].soft_db / 88.0
         up += p.keys[i].hard_db / 88.0
     }
