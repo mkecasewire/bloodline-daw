@@ -87,11 +87,16 @@ priv struct Throw {
     ap_r: [ThrowAllpass; 2]
     // Smoothed controls and ducking follower.
     gate: Glide = Glide {}
-    delay: Glide = Glide {}
+    delay: Tap = Tap {}
     feedback: Glide = Glide {}
     room: Glide = Glide {}
     mix: Glide = Glide {}
     duck: Glide = Glide {}
+    // Ping-pong, how fast the filter of the echo follows, and the loops of the room.
+    bounce: Glide = Glide {}
+    follow: Glide = Glide {}
+    ring: Glide = Glide {}
+    damp: Glide = Glide {}
     env: f32 = 0.0
     // Throw is switched on, or a note plays it.
     pressed: bool = false
@@ -117,7 +122,7 @@ priv fn new_throw(rate: f64) -> Throw {
     }
 }
 
-priv fn throw_delay_frames(u: Throw, bpm: f64) -> f64 {
+priv fn throw_delay_frames(u: Throw, bpm: f64) -> u64 {
     let choice = std.num.clamp(u.values[catalog.THROW_ECHO_TIME.to_u64()], 0.0, (catalog.THROW_TIMES.len() - 1).to_f64()).to_u64()
     let beats = catalog.THROW_TIMES[choice]
     let seconds = if beats > 0.0 {
@@ -126,7 +131,7 @@ priv fn throw_delay_frames(u: Throw, bpm: f64) -> f64 {
     } else {
         u.values[catalog.THROW_FREE_MS.to_u64()] / 1000.0
     }
-    std.num.clamp(seconds * u.rate, 4.0, (u.echo_l.len() - 4).to_f64())
+    std.num.clamp(std.f64.round(seconds * u.rate), 4.0, (u.echo_l.len() - 4).to_f64()).to_u64()
 }
 
 priv fn throw_open(mut u: Throw, snap: bool) {
@@ -153,9 +158,19 @@ priv fn throw_set(mut u: Throw, index: u64, value: f64, snap: bool) {
             u.sound_frames = 0
             u.silent_frames = 0
         }
-        catalog.THROW_ECHO_TIME | catalog.THROW_FREE_MS => glide_to(mut u.delay, throw_delay_frames(u, u.bpm), n)
+        catalog.THROW_ECHO_TIME | catalog.THROW_FREE_MS => tap_to(mut u.delay, throw_delay_frames(u, u.bpm), snap)
         catalog.THROW_FEEDBACK => glide_to(mut u.feedback, std.num.clamp(value / 100.0, 0.0, 0.95), n)
         catalog.THROW_ROOM => glide_to(mut u.room, std.num.clamp(value / 100.0, 0.0, 1.0), n)
+        catalog.THROW_DECAY => {
+            // The combs take about 35 ms for a round.
+            glide_to(mut u.ring, std.num.clamp(std.f64.pow(0.001, (1700.0 / 48000.0) / std.num.clamp(value, 0.2, 8.0)), 0.1, 0.96), n)
+        }
+        catalog.THROW_TONE => {
+            let hz = std.num.clamp(value, 500.0, 0.45 * u.rate)
+            glide_to(mut u.follow, 1.0 - std.f64.exp(-TAU_F64 * hz / u.rate), n)
+            glide_to(mut u.damp, std.num.clamp(1.0 - hz / (0.5 * u.rate), 0.1, 0.75), n)
+        }
+        catalog.THROW_PING_PONG => glide_to(mut u.bounce, if value >= 0.5 { 1.0 } else { 0.0 }, n)
         catalog.THROW_DUCK => glide_to(mut u.duck, std.num.clamp(value / 100.0, 0.0, 1.0), n)
         catalog.THROW_MIX => glide_to(mut u.mix, std.num.clamp(value / 100.0, 0.0, 1.0), n)
         _ => ()
@@ -186,11 +201,15 @@ priv fn throw_reset(mut u: Throw) {
     for a in mut u.ap_l { std.slice.fill(mut a.buf, 0.0); a.pos = 0 }
     for a in mut u.ap_r { std.slice.fill(mut a.buf, 0.0); a.pos = 0 }
     glide_to(mut u.gate, u.gate.target, 0)
-    glide_to(mut u.delay, u.delay.target, 0)
+    tap_to(mut u.delay, u.delay.want, true)
     glide_to(mut u.feedback, u.feedback.target, 0)
     glide_to(mut u.room, u.room.target, 0)
     glide_to(mut u.mix, u.mix.target, 0)
     glide_to(mut u.duck, u.duck.target, 0)
+    glide_to(mut u.bounce, u.bounce.target, 0)
+    glide_to(mut u.follow, u.follow.target, 0)
+    glide_to(mut u.ring, u.ring.target, 0)
+    glide_to(mut u.damp, u.damp.target, 0)
 }
 
 @budget(max_heap_allocs: 0)
@@ -198,22 +217,17 @@ priv fn throw_process(mut u: Throw, mut left: [f32], mut right: [f32], bpm: f64)
     if bpm > 0.0 && std.f64.is_finite(bpm) && bpm != u.bpm {
         u.bpm = bpm
         if catalog.THROW_TIMES[std.num.clamp(u.values[catalog.THROW_ECHO_TIME.to_u64()], 0.0, 8.0).to_u64()] > 0.0 {
-            glide_to(mut u.delay, throw_delay_frames(u, bpm), frames_in(GLIDE_S, u.rate))
+            tap_to(mut u.delay, throw_delay_frames(u, bpm), false)
         }
     }
     let (echo_size, pre_size) = (u.echo_l.len(), u.pre_l.len())
     let auto_on = u.values[catalog.THROW_AUTO.to_u64()] >= 0.5
-    let ping_pong = u.values[catalog.THROW_PING_PONG.to_u64()] >= 0.5
     let thresh = db_to_gain(u.values[catalog.THROW_THRESHOLD.to_u64()]).to_f32()
     let pause_frames = std.num.max(1u64, frames_in(u.values[catalog.THROW_PAUSE.to_u64()], u.rate))
     let wait_frames = frames_in(u.values[catalog.THROW_WAIT.to_u64()], u.rate)
     let max_word = std.num.min(frames_in(THROW_MAX_WORD_S, u.rate), pre_size / 2)
     let fade_len = std.num.max(1u64, frames_in(THROW_FADE_S, u.rate))
-    let tone_hz = std.num.clamp(u.values[catalog.THROW_TONE.to_u64()], 500.0, 0.45 * u.rate)
-    let lp_a = (1.0 - std.f64.exp(-TAU_F64 * tone_hz / u.rate)).to_f32()
-    let decay_s = std.num.clamp(u.values[catalog.THROW_DECAY.to_u64()], 0.2, 8.0)
-    let rev_fb = std.num.clamp(std.f64.pow(0.001, (1700.0 / 48000.0) / decay_s), 0.1, 0.96).to_f32()
-    let rev_damp = std.num.clamp(1.0 - tone_hz / (0.5 * u.rate), 0.1, 0.75).to_f32()
+    let tap_fade = frames_in(TAP_FADE_S, u.rate)
     let env_att = (1.0 - std.f64.exp(-1.0 / (0.005 * u.rate))).to_f32()
     let env_rel = (1.0 - std.f64.exp(-1.0 / (0.150 * u.rate))).to_f32()
 
@@ -266,21 +280,25 @@ priv fn throw_process(mut u: Throw, mut left: [f32], mut right: [f32], bpm: f64)
             u.feed_pos += 1
         }
 
-        // Read echo line with linear interpolation for click-free delay glides.
-        let d_frames = glide_next(mut u.delay)
-        let d_i = std.f64.clamp(d_frames, 2.0, (echo_size - 3).to_f64()).to_u64()
-        let frac = (d_frames - d_i.to_f64()).to_f32()
-        let r0 = back(u.echo_at, d_i, echo_size)
-        let r1 = back(r0, 1, echo_size)
-        let echo_l = u.echo_l[r0] + frac * (u.echo_l[r1] - u.echo_l[r0])
-        let echo_r = u.echo_r[r0] + frac * (u.echo_r[r1] - u.echo_r[r0])
+        // A new time fades over, as in the delay.
+        let blend = tap_blend(mut u.delay, tap_fade)
+        let from = back(u.echo_at, u.delay.now, echo_size)
+        let (echo_l, echo_r) = (u.echo_l[from], u.echo_r[from])
+        if u.delay.left > 0 {
+            let to = back(u.echo_at, u.delay.next, echo_size)
+            echo_l = mixed(echo_l, u.echo_l[to], blend)
+            echo_r = mixed(echo_r, u.echo_r[to], blend)
+            tap_advance(mut u.delay)
+        }
 
         // Filter echo repeats in the feedback path.
+        let lp_a = glide_next(mut u.follow).to_f32()
         u.lp_l = audio.denorm_guard(u.lp_l + lp_a * (echo_l - u.lp_l))
         u.lp_r = audio.denorm_guard(u.lp_r + lp_a * (echo_r - u.lp_r))
         let fb = glide_next(mut u.feedback).to_f32()
-        let (back_l, back_r) = if ping_pong { (u.lp_r * fb, u.lp_l * fb) } else { (u.lp_l * fb, u.lp_r * fb) }
-        let (in_l, in_r) = if ping_pong { (0.5 * (send_l + send_r), 0.0f32) } else { (send_l, send_r) }
+        let bounce = glide_next(mut u.bounce).to_f32()
+        let (back_l, back_r) = (mixed(u.lp_l, u.lp_r, bounce) * fb, mixed(u.lp_r, u.lp_l, bounce) * fb)
+        let (in_l, in_r) = (mixed(send_l, 0.5 * (send_l + send_r), bounce), mixed(send_r, 0.0, bounce))
         u.echo_l[u.echo_at] = audio.denorm_guard(within(in_l + back_l, LOUDEST))
         u.echo_r[u.echo_at] = audio.denorm_guard(within(in_r + back_r, LOUDEST))
         u.echo_at = if u.echo_at + 1 == echo_size { 0 } else { u.echo_at + 1 }
@@ -289,6 +307,7 @@ priv fn throw_process(mut u: Throw, mut left: [f32], mut right: [f32], bpm: f64)
         let room_amt = glide_next(mut u.room).to_f32()
         let rev_in_l = 0.25 * (send_l + echo_l)
         let rev_in_r = 0.25 * (send_r + echo_r)
+        let (rev_fb, rev_damp) = (glide_next(mut u.ring).to_f32(), glide_next(mut u.damp).to_f32())
         let wet_rev_l = 0.0f32
         let wet_rev_r = 0.0f32
         for k in 0..4u64 {

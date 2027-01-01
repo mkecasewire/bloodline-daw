@@ -2031,6 +2031,7 @@ try {
   if (appFailed) throw Error('The editor stopped during startup.')
   document.getElementById('opening')?.remove()
   ui = opened
+  settle(unmix.start())
   // After the interface has its listeners, so that it sees what a key did.
   createThrowKey({
     held: () => !appFailed && ui.exports.app_control_gesture(ui.handle, 4, 17, 0, 0),
@@ -2040,7 +2041,6 @@ try {
       ui.wake()
     },
   })
-  settle(unmix.start())
   if (saved && !lend(opened.exports, [saved], (ptr, length) => opened.exports.app_load(opened.handle, ptr, length))) {
     store.protect()
     show(`The saved project could not be opened. ${whyRefused(saved, projectJson(opened.handle))} It is kept, but changes are not saved until you start a new project.`)
