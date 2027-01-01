@@ -47,14 +47,10 @@ priv fn bso_pull(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, s
             fp_plate(mut v, mid - 13.0, y + 7.0, 26.0, 26.0, BSO_INK, 13.0, 1.0, 0xc59f63)
         } else {
             let y = 193.0 - 168.0 * at
-            if v.begin_memo("steps", 1) is .Some(memo) {
-                v.stack("steps", ui.Box { w: px(w), h: px(h) }) { mut v =>
-                    v.decorative()
-                    for step in 0..9u64 {
-                        block(mut v, 6.0, 37.0 + 21.0 * step.to_f64(), w - 12.0, 1.0, rgb(if step == 4 { BSO_GOLD } else { 0x584a3c }))
-                    }
-                }
-                v.end_memo(move memo)
+            // Keep the scale on the pull itself. A child stack suppresses the
+            // parent's painted rod, cap, label and value.
+            for step in 0..9u64 {
+                block(mut v, 6.0, 37.0 + 21.0 * step.to_f64(), w - 12.0, 1.0, rgb(if step == 4 { BSO_GOLD } else { 0x584a3c }))
             }
             picture(mut v, "keys-rod-1", 0, mid - 8.0, y + 18.0, 16.0, 201.0 - y)
             picture(mut v, "keys-cap-3", if index < 5 { 0 } else if index is 7 | 9 | 10 { 2 } else { 1 }, mid - 19.0, y, 38.0, 25.0)
