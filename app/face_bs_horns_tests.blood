@@ -36,3 +36,12 @@ test "bs_horns exposes all the settings, turns Level and changes the horn at the
     assert alto == 5 && horn_bell_height(trumpet) != horn_bell_height(alto)
     assert app_face_front(h, 0) && app_face_close(h) && close_surface(h)
 }
+
+test "bs_horns fits each complete instrument in its canvas, including the French horn coils" {
+    let c = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, 680.0, 300.0), 0)
+    for i in 0..catalog.BS_HORNS_LIST.len() {
+        c.begin()
+        horn_side(mut c, i.to_u32(), 64, if i <= 2 { 1.0 } else { 0.0 })
+        assert c.len() > 0 && c.dropped() == 0
+    }
+}
