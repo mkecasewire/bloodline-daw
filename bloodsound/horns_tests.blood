@@ -1,0 +1,93 @@
+/// The nine horns played through the same notes and knobs as in a song.
+namespace bloodsound
+
+// Start each comparison with identical players so differences cannot come from another note's tail.
+test "every horn control sounds finite at both ends and changes at least one horn" {
+    let (.Some(a), .Some(b)) = (Family.new(catalog.BS_HORNS, 16000.0), Family.new(catalog.BS_HORNS, 16000.0)) else { assert false; return }
+    let (al, ar, bl, br) = ([0.0f32; 256], [0.0f32; 256], [0.0f32; 256], [0.0f32; 256])
+    for k in 0..catalog.bloodsound_controls(catalog.BS_HORNS) {
+        let setting = catalog.BS_CONTROLS + k.to_u32()
+        let changed = false
+        for n in 0..catalog.BS_HORNS_LIST.len() {
+            let key = catalog.BS_HORNS_LIST[n].home
+            assert a.set(catalog.BS_INSTRUMENT, n.to_f64()) && b.set(catalog.BS_INSTRUMENT, n.to_f64())
+            assert a.set(setting, -1.0) && b.set(setting, 1.0)
+            for _ in 0..7 { assert a.render(mut al, mut ar) && b.render(mut bl, mut br) }
+            assert a.press(key, key.to_f64(), 0.8, false) && b.press(key, key.to_f64(), 0.8, false)
+            // Let delayed vibrato begin on at least one instrument.
+            let held = if n == 0 && (k == 0 || k == 7) { 55u64 } else { 6u64 }
+            for block in 0..(held + 3) {
+                if block == held { a.note_off(key); b.note_off(key) }
+                assert a.render(mut al, mut ar) && b.render(mut bl, mut br)
+                for j in 0..256u64 {
+                    assert std.f32.is_finite(al[j] + ar[j] + bl[j] + br[j])
+                    if (al[j] - bl[j]).abs() > 0.00001 { changed = true }
+                }
+            }
+            assert a.set(setting, 0.0) && b.set(setting, 0.0)
+        }
+        assert changed
+    }
+}
+
+test "horns slur lines, tongue after a gap and play simultaneous notes separately" {
+    let .Some(i) = Family.new(catalog.BS_HORNS, 48000.0) else { assert false; return }
+    let (l, r) = ([0.0f32; 1200], [0.0f32; 1200])
+    for live in [false, true] {
+        assert i.press(60, 60.0, 0.8, live) && i.render(mut l, mut r)
+        assert i.press(62, 62.0, 0.8, live)
+        assert i.player[0].patch[0].play.active_voices() == 1
+        i.release_all()
+        assert i.render(mut l, mut r)
+        assert i.press(64, 64.0, 0.8, live)
+        assert i.player[0].patch[0].play.active_voices() == 2
+        assert i.press(67, 67.0, 0.8, live)
+        assert i.player[0].patch[0].play.active_voices() == 3
+        i.silence()
+        assert i.render(mut l, mut r)
+    }
+}
+
+// Energy, and energy of the first difference relative to the note (a measure of brightness).
+priv fn horn_note(mut i: Family, key: u32, velocity: f64) -> (f32, f32) {
+    let (l, r) = ([0.0f32; 512], [0.0f32; 512])
+    assert i.press(key, key.to_f64(), velocity, false)
+    let (power, highs, last, tone, filtered) = (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32)
+    for b in 0..32 {
+        assert i.render(mut l, mut r)
+        for x in l {
+            assert x.abs() < 1.0
+            // Suppress high breath hiss before comparing the brightness of the pitched sound.
+            tone += 0.16 * (x - tone)
+            if b > 7 {
+                power += x * x
+                filtered += tone * tone
+                highs += (tone - last) * (tone - last)
+            }
+            last = tone
+        }
+    }
+    i.silence()
+    assert i.render(mut l, mut r) && !i.active()
+    assert i.render(mut l, mut r)
+    for j in 0..512u64 { assert l[j] == 0.0 && r[j] == 0.0 }
+    (power / 12288.0, highs / std.f32.max(filtered, 0.000001))
+}
+
+test "horns have comparable levels, respond to breath, ignore remote keys and stop" {
+    let .Some(i) = Family.new(catalog.BS_HORNS, 48000.0) else { assert false; return }
+    for n in 0..catalog.BS_HORNS_LIST.len() {
+        let key = catalog.BS_HORNS_LIST[n].home
+        assert i.set(catalog.BS_INSTRUMENT, n.to_f64())
+        assert i.press(0, 0.0, 1.0, true) && i.press(127, 127.0, 1.0, false)
+        assert i.player[0].patch[0].play.active_voices() == 0
+        i.release_all()
+        let (soft, dark) = horn_note(mut i, key, 0.25)
+        let (loud, bright) = horn_note(mut i, key, 1.0)
+        assert loud > 0.0005 && loud < 0.05 && soft < loud
+        // The open trumpet gains treble and bass together. Only the other eight also
+        // shift the balance towards treble at their home keys.
+        assert loud * bright > soft * dark
+        if catalog.BS_HORNS_LIST[n].id != "trumpet" { assert bright > dark }
+    }
+}
