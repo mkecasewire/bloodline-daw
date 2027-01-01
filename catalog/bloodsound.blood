@@ -61,13 +61,13 @@ pub struct BloodsoundControl {
 
 /// The instruments of `BS_PIANOS`, in saved order.
 pub const BS_PIANOS_LIST: [Bloodsound; 7] = [
-    Bloodsound { id: "jazz_grand", name: "Jazz grand", home: 60, trim: -0.5 }
-    Bloodsound { id: "modal_grand", name: "Concert grand", home: 60, trim: 0.5 }
-    Bloodsound { id: "waveguide_grand", name: "Waveguide grand", home: 60, trim: -1.4 }
-    Bloodsound { id: "felt_upright", name: "Felt upright", home: 60, trim: -5.1 }
-    Bloodsound { id: "felt_grand", name: "Felt grand", home: 60, trim: -1.8 }
-    Bloodsound { id: "rhodes_mk1", name: "Tine piano", home: 60, trim: -8.3 }
-    Bloodsound { id: "wurlitzer_200", name: "Reed piano", home: 60, trim: -13.0 }
+    Bloodsound { id: "jazz_grand", name: "Jazz grand", home: 60, trim: -0.5, low: 21, high: 108 }
+    Bloodsound { id: "modal_grand", name: "Concert grand", home: 60, trim: 0.5, low: 21, high: 108 }
+    Bloodsound { id: "waveguide_grand", name: "Waveguide grand", home: 60, trim: -1.4, low: 21, high: 108 }
+    Bloodsound { id: "felt_upright", name: "Felt upright", home: 60, trim: -5.1, low: 21, high: 108 }
+    Bloodsound { id: "felt_grand", name: "Felt grand", home: 60, trim: -1.8, low: 21, high: 108 }
+    Bloodsound { id: "rhodes_mk1", name: "Tine piano", home: 60, trim: -8.3, low: 28, high: 100 }
+    Bloodsound { id: "wurlitzer_200", name: "Reed piano", home: 60, trim: -13.0, low: 33, high: 96 }
 ]
 
 /// The instruments of `BS_PLUCKED`, in saved order.
@@ -101,15 +101,15 @@ pub const BS_BOWED_LIST: [Bloodsound; 8] = [
 
 /// The instruments of `BS_HORNS`, in saved order.
 pub const BS_HORNS_LIST: [Bloodsound; 10] = [
-    Bloodsound { id: "trumpet", name: "Trumpet", home: 60, trim: -7.9 }
-    Bloodsound { id: "muted_trumpet", name: "Muted trumpet", home: 62, trim: -3.8 }
-    Bloodsound { id: "trombone", name: "Trombone", home: 50, trim: -7.1 }
-    Bloodsound { id: "french_horn", name: "French horn", home: 55, trim: -6.0 }
-    Bloodsound { id: "tuba", name: "Tuba", home: 41, trim: -6.2 }
-    Bloodsound { id: "alto_sax", name: "Alto sax", home: 60, trim: -5.7 }
-    Bloodsound { id: "tenor_sax", name: "Tenor sax", home: 55, trim: -7.6 }
-    Bloodsound { id: "bari_sax", name: "Baritone sax", home: 45, trim: -4.2 }
-    Bloodsound { id: "scream_sax", name: "Screaming sax", home: 67, trim: 4.9 }
+    Bloodsound { id: "trumpet", name: "Trumpet", home: 60, trim: -7.9, low: 48, high: 88 }
+    Bloodsound { id: "muted_trumpet", name: "Muted trumpet", home: 62, trim: -3.8, low: 48, high: 88 }
+    Bloodsound { id: "trombone", name: "Trombone", home: 50, trim: -7.1, low: 34, high: 75 }
+    Bloodsound { id: "french_horn", name: "French horn", home: 55, trim: -6.0, low: 34, high: 77 }
+    Bloodsound { id: "tuba", name: "Tuba", home: 41, trim: -6.2, low: 24, high: 65 }
+    Bloodsound { id: "alto_sax", name: "Alto sax", home: 60, trim: -5.7, low: 48, high: 81 }
+    Bloodsound { id: "tenor_sax", name: "Tenor sax", home: 55, trim: -7.6, low: 43, high: 76 }
+    Bloodsound { id: "bari_sax", name: "Baritone sax", home: 45, trim: -4.2, low: 33, high: 69 }
+    Bloodsound { id: "scream_sax", name: "Screaming sax", home: 67, trim: 4.9, low: 49, high: 93 }
     Bloodsound { id: "brass_section", name: "Brass section", home: 60 }
 ]
 
@@ -127,29 +127,37 @@ pub const BS_WOODWINDS_LIST: [Bloodsound; 8] = [
 
 /// The instruments of `BS_MALLETS`, in saved order.
 pub const BS_MALLETS_LIST: [Bloodsound; 14] = [
-    Bloodsound { id: "vibraphone", name: "Vibraphone", home: 72, trim: 1.5 }
-    Bloodsound { id: "marimba", name: "Marimba", home: 60, trim: 4.5 }
-    Bloodsound { id: "xylophone", name: "Xylophone", home: 74, trim: 9.5 }
-    Bloodsound { id: "glockenspiel", name: "Glockenspiel", home: 84, trim: 10.2 }
-    Bloodsound { id: "celesta", name: "Celesta", home: 76, trim: 3.8 }
-    Bloodsound { id: "music_box", name: "Music box", home: 76, trim: 4.2 }
-    Bloodsound { id: "kalimba", name: "Kalimba", home: 72, trim: 6.2 }
-    Bloodsound { id: "tubular_bells", name: "Tubular bells", home: 60, trim: 2.9 }
-    Bloodsound { id: "hand_chimes", name: "Hand chimes", home: 72, trim: 3.3 }
-    Bloodsound { id: "timpani", name: "Timpani", home: 45, trim: 13.5 }
-    Bloodsound { id: "mug_struck", name: "Mugs", home: 72, trim: 4.9 }
-    Bloodsound { id: "mug_kit", name: "One mug", home: 60, trim: 3.3 }
-    Bloodsound { id: "brushed_bronze", name: "Brushed bronze plate", home: 60, trim: -5.6 }
-    Bloodsound { id: "brushed_piano", name: "Brushed piano strings", home: 60, trim: 1.4 }
+    Bloodsound { id: "vibraphone", name: "Vibraphone", home: 72, trim: 1.5, low: 48, high: 96 }
+    Bloodsound { id: "marimba", name: "Marimba", home: 60, trim: 4.5, low: 36, high: 96 }
+    Bloodsound { id: "xylophone", name: "Xylophone", home: 74, trim: 9.5, low: 60, high: 108 }
+    Bloodsound { id: "glockenspiel", name: "Glockenspiel", home: 84, trim: 10.2, low: 72, high: 108 }
+    Bloodsound { id: "celesta", name: "Celesta", home: 76, trim: 3.8, low: 60, high: 108 }
+    Bloodsound { id: "music_box", name: "Music box", home: 76, trim: 4.2, low: 52, high: 100 }
+    Bloodsound { id: "kalimba", name: "Kalimba", home: 72, trim: 6.2, low: 48, high: 96 }
+    Bloodsound { id: "tubular_bells", name: "Tubular bells", home: 60, trim: 2.9, low: 48, high: 84 }
+    Bloodsound { id: "hand_chimes", name: "Hand chimes", home: 72, trim: 3.3, low: 60, high: 96 }
+    Bloodsound { id: "timpani", name: "Timpani", home: 45, trim: 13.5, low: 33, high: 61 }
+    Bloodsound { id: "mug_struck", name: "Mugs", home: 72, trim: 4.9, low: 36, high: 96 }
+    Bloodsound { id: "mug_kit", name: "One mug", home: 60, trim: 3.3, low: 36, high: 96 }
+    Bloodsound { id: "brushed_bronze", name: "Brushed bronze plate", home: 60, trim: -5.6, low: 36, high: 96 }
+    Bloodsound { id: "brushed_piano", name: "Brushed piano strings", home: 60, trim: 1.4, low: 21, high: 108 }
 ]
 
 /// The instruments of `BS_ORGANS`, in saved order.
 pub const BS_ORGANS_LIST: [Bloodsound; 4] = [
-    Bloodsound { id: "tonewheel_organ", name: "Tonewheel organ", home: 60, trim: 0.6 }
-    Bloodsound { id: "pipe_organ", name: "Small pipe organ", home: 60, trim: -2.2 }
-    Bloodsound { id: "barrel_organ", name: "Barrel organ", home: 60, trim: -2.1 }
-    Bloodsound { id: "accordion", name: "Musette accordion", home: 60, trim: 1.6 }
+    Bloodsound { id: "tonewheel_organ", name: "Tonewheel organ", home: 60, trim: 0.6, low: 36, high: 96 }
+    Bloodsound { id: "pipe_organ", name: "Small pipe organ", home: 60, trim: -2.2, low: 24, high: 96 }
+    Bloodsound { id: "barrel_organ", name: "Barrel organ", home: 60, trim: -2.1, low: 36, high: 96 }
+    Bloodsound { id: "accordion", name: "Musette accordion", home: 60, trim: 1.6, low: 36, high: 96 }
 ]
+
+/// First and last sounding MIDI keys, inclusive. Drum kits can have gaps between them.
+pub fn playable_range(kind: u32, voice: u32) -> (u32, u32) {
+    if has_pads(kind) { return (DRUM_FIRST, DRUM_FIRST + DRUM_PADS - 1) }
+    if kind == ACOUSTIC_KIT { return (35, 59) }
+    if kind == BS_DRUMS { return (35, 95) }
+    if bloodsound_at(kind, voice.to_u64()) is .Some(x) { (x.low, x.high) } else { (0, 127) }
+}
 
 /// How many instruments a family has. None for the drums, which are another sort, and for other kinds.
 pub fn bloodsound_count(kind: u32) -> u64 {
