@@ -1,0 +1,19 @@
+namespace app;
+
+test "bs_basses bs_plucked reaches all settings, turns a dial and swaps the bass for a harpsichord" {
+    let r = wood_rig(catalog.BS_PLUCKED)
+    let id = edited(r)
+    let found = Vec.filled(catalog.param_count(catalog.BS_PLUCKED).to_u64(), false)
+    wood_found(mut r, [(0, "Harpsichord")], 1, mut found)
+    assert found.all({ yes => yes })
+    assert painted_text(r).contains("FOUR STRINGS")
+    let (x, y, w, _) = r.control("Level")
+    r.drag(0, (x + w / 2.0, y + 48.0), (x + w / 2.0, y + 78.0))
+    assert r.m.song.device(id) is .Some(a) && a.params[1] < 0.5
+    let (left, top, width, height) = r.control("Harpsichord")
+    r.click(0, left + width / 2.0, top + height / 2.0)
+    assert r.m.song.device(id) is .Some(b) && b.params[0] == 10.0
+    let text = painted_text(r)
+    assert text.contains("TWO COUPLERS") && !text.contains("FOUR STRINGS")
+    for name in ["Unison", "Octave"] { assert r.control(name).1 < 300.0 }
+}
