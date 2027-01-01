@@ -38,6 +38,7 @@ priv fn Player.strike(mut p: Player, key: u64, velocity: f64) {
     if p.stale { p.drain() }
     let _ = p.instrument.touch_on(key.to_u32(), velocity, true, p.hand[key])
     if !p.live[key] { p.live_keys += 1 }
+    if p.kind == catalog.BS_PIANOS { p.piano_velocity[key] = velocity.to_f32() }
     p.live[key] = true
 }
 
