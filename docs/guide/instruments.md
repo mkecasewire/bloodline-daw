@@ -30,6 +30,15 @@ Point at a knob, a button or a slider, and the line at the bottom says what it d
 to discard those edits when switching presets. **Undo** takes back a whole
 preset change or drag.
 
+## Which one should I take?
+
+| For this part | Try these instruments |
+| --- | --- |
+| Piano | **Piano** lets you place the microphones. In **Pianos**, switch between seven keyboards to hear which one suits your chords. For a tine piano with a pickup you can move, try **Electric keys**. |
+| Strings | Choose **Bowed strings** for a solo cello or violin. Use **String section** to share a chord across a group of players. For a harp or a guitar, open **Plucked strings**. |
+| Organ | Pull the drawbars in **Organ** for a band sound. Choose stops in **Pipe organ** for a church. For a quick comparison of both sounds, try **Organs and accordion**. |
+| Bass | Pick **Upright bass** in **Plucked strings** for a walking part. **Bass guitar** lets you change from fingers to slap as you play. For a sliding synth part, use **Bass line**. |
+
 ## Use the instrument window with the keyboard
 
 Press **Ctrl+K**, search for **Open the window of the instrument** and press **Enter**.
@@ -153,13 +162,13 @@ and [Drums](drums.md) about the drum machine, the drum [synth](words.md#synthesi
 - **Drip Synth** has 377 small sounds in seven groups, with chords and an [arpeggiator](words.md#arpeggiator).
 - **Junebug** has one oscillator, a filter that whistles and the wide chorus of the eighties, with 64 sounds. It comes from Synthin.
 - **synth-80** has two layers for each key like the big synths of the seventies, for brass and slow pads, with 16 sounds. It comes from Synthin.
-- **Juniper** has two oscillators for each voice and can play two whole and at once, with 16 sounds. It comes from Synthin.
+- **Juniper** has two oscillators for each voice and can layer two sounds or put one on each side of the keyboard, with 16 sounds. It comes from Synthin.
 - **Minnow** has three oscillators and a filter that growls, for basses and leads, with 24 sounds. It comes from Synthin.
 - **Sibyl** has two oscillators that can move each other, for sharp leads, bells and strange noises, with 40 sounds. It comes from Synthin.
 - **Pianos**, **Plucked strings**, **Bowed strings**, **Horns and saxes**, **Woodwinds**, **Mallets and bells** and **Organs and accordion**
-  offer 63 instruments from blood-sound by Anomaly. Choose one under **Instrument** or find it by name in **Sounds**. Try **Jazz grand**
+  offer 64 instruments from blood-sound by Anomaly. Choose one under **Instrument** or look it up in **Find a sound**. Try **Jazz grand**
   and turn **Hammer** down for a softer note. At 0% each setting has its original sound. **Level** starts at 50%.
-  In **Sounds**, the 63 instruments come with 40 variations. Search for **Pizzicato beat** for short plucks, **Breathy flute**
+  In **Find a sound**, choose **All instruments** to search all seven families and their 40 variations. Search for **Pizzicato beat** for short plucks, **Breathy flute**
   for a soft entrance or **Bowed vibraphone pad** for a chord that swells. Choose the plain instrument again to start over.
   You can automate Level and the settings, but the instrument stays the same for the whole track. **Notice** opens the licences and credits.
 - **Six operators** makes sounds from six sine waves that change each other, and opens `.syx` files.

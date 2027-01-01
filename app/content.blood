@@ -183,7 +183,7 @@ pub fn Model.load(mut m: Model, json: str) -> bool {
     try { m.song.load(json)? } catch { session.LoadError { .. } => return false }
     m.reset_view()
     for t in m.song.project().tracks {
-        if t.instrument.is_some() && t.frozen.is_none() && m.song.project().audible(t) { m.track = .Some(t.id); break }
+        if t.instrument is .Some(x) && x.on && t.frozen.is_none() && m.song.project().audible(t) { m.track = .Some(t.id); break }
     }
     m.fit()
     m.vst.stands.checking = true
