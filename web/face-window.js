@@ -2,7 +2,7 @@
 import { pull } from './wasm.js'
 
 const PLACE = 'bloodline-face'
-const FRONT = /^(step_surface|edit_surface|read_surface_\w+|app_cursor|app_pointer|app_held|app_face_(info|action|waits|keys|drip\w*))$/
+const FRONT = /^(step_surface|edit_surface|read_surface_\w+|app_cursor|app_pointer|app_held|app_face_(info|action|waits|keys|bar|drip\w*))$/
 
 /** Restore the song even when the window's read, edit or step fails. A retired page must never close a newer surface. */
 export function facing(exports, handle, device, reduced) {
