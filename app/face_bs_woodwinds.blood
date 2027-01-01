@@ -41,10 +41,10 @@ priv fn ww_play(mut v: ui.View<Msg>, m: Model, x: session.Device, model: u32) {
                     c.arc(centre, r + 2.0, 0.0, std.f64.TAU.to_f32(), ui.canvas.StrokeStyle { width: 2.0, ink: rgb(0xc18a50) })
                 }
                 let (mx, my) = match model {
-                    0 => (185.0, 111.0)
-                    1 => (245.0, 111.0)
-                    4 => (105.0, 61.0)
-                    6 => (202.0, 67.0)
+                    0 => (185.0f64, 111.0f64)
+                    1 => (245.0f64, 111.0f64)
+                    4 => (105.0f64, 61.0f64)
+                    6 => (202.0f64, 67.0f64)
                     7 => ww_hole(model, pitch % 10)
                     _ => (102.0, 111.0)
                 }
