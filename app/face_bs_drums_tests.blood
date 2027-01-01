@@ -1,0 +1,25 @@
+namespace app;
+
+test "bs_drums plays near and far from the centre, changes kit and edits the song" {
+    let r = hit_rig(catalog.BS_DRUMS)
+    assert hit_shows(r, catalog.BS_KITS)
+    for i in 1..catalog.BS_DRUM_PARAMS.len() { assert hit_shows(r, [catalog.BS_DRUM_PARAMS[i].name]) }
+    assert painted_text(r).contains("bs-drums-studio-1")
+    r.press_button("Electronic")
+    assert painted_text(r).contains("bs-drums-pads-1")
+    let (left, top, wide, high) = r.control("Snare")
+    let _ = struck(mut r)
+    let middle = (left + wide / 2.0, top + high / 2.0)
+    r.press(0, middle.0, middle.1)
+    assert painted_text(r).contains("bs-drums-hit-1")
+    r.lift(0, middle.0, middle.1)
+    assert struck(mut r) == [38.0 * 128.0 + 127.0, -1.0]
+    r.click(0, left + 4.0, middle.1)
+    let edge = struck(mut r)
+    assert edge.len() == 2 && edge[0] > 38.0 * 128.0 && edge[0] < 38.0 * 128.0 + 127.0
+    let before = r.m.song.save()
+    let (x, y, w, h) = r.control("Snare level")
+    let mid = (x + w / 2.0, y + h / 2.0)
+    r.drag(0, mid, (mid.0, mid.1 - 16.0))
+    assert r.m.song.save() != before && r.m.song.undo() && r.m.song.save() == before
+}

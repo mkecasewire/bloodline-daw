@@ -83,3 +83,7 @@ node art/strip.mjs ~/bloodshot keys keys-bellows 12 560x210 --whole --set piece=
 node art/strip.mjs ~/bloodshot keys keys-felt 1 1640x26 --whole --set piece=8
 node art/strip.mjs ~/bloodshot keys keys-horn 24 200 --set piece=9
 ```
+
+## Nine drum kits
+
+Run `node art/bs-drums.mjs` with ffmpeg and its librsvg decoder. The four views from the stool and the hit ring are drawn from shapes once. The centres and radii in the scene match `BS_SKINS` in `app/face_bs_drums.blood`.
