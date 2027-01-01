@@ -363,7 +363,6 @@ priv fn add_drums(mut out: LiveDevices, set: ableton.Set, strip: ableton.Strip, 
     let boost = boost_over(loudest)
     let lost: Vec<str> = []
     let made: u64 = 0
-    let held: u64 = 0
     let uneven: u64 = 0
     let bent: u64 = 0
     let covered: Vec<str> = []
@@ -413,11 +412,12 @@ priv fn add_drums(mut out: LiveDevices, set: ableton.Set, strip: ableton.Strip, 
         values[5] = shared.1
         values[6] = shared.0
         if values[1].abs() > 24.0 { bent += 1 }
-        if z.playback == .Held && z.sustain >= 0.01 { held += 1 }
         for i in 0..values.len() { set_pad(mut kit, k, i.to_u32(), values[i]) }
         set_pad(mut kit, k, 10, 0.0)
         set_pad(mut kit, k, 11, x.steps.len().to_f64())
         set_pad(mut kit, k, 12, 0.0)
+        let _ = set_value(mut kit, catalog.pad_stop_index(k).to_u64(), if z.playback == .Held { 1.0 } else { 0.0 })
+        let _ = set_value(mut kit, catalog.pad_release_index(k).to_u64(), std.f64.clamp(z.release, 0.001, 8.0))
         kit.set_layer_borders(k, [y.1 for y in x.steps[1..]], x.blend)
         if x.wide { kit.widen_blend(k, true) }
         kit.set_layer_mixes(k, mixes)
@@ -434,7 +434,6 @@ priv fn add_drums(mut out: LiveDevices, set: ableton.Set, strip: ableton.Strip, 
     let whose = if sliced { "the slices" } else if impulse { "Impulse" } else { "the drum rack" }
     if !out.moved.is_empty() { out.changed.push("${many(out.moved.len(), "pad")} of $whose moved to other keys, with their notes.") }
     if made > 0 { out.changed.push("${many(made, "pad")} without a recording got a drum of our own.") }
-    if held > 0 { out.changed.push("${many(held, "pad")} that stopped with the note in Live, now playing to the end of the recording.") }
     if uneven > 0 { out.changed.push("${many(uneven, "pad")} with several recordings: all have the part, decay and filter of the loudest.") }
     if bent > 0 { out.changed.push("${many(bent, "pad")} tuned by more than two octaves, which is the most here.") }
     if left > 0 { out.left_out.push("${many(left, "pad")} of $whose, because the drum machine has ${catalog.DRUM_PADS}.") }
