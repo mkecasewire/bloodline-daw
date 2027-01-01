@@ -326,10 +326,50 @@ test('a lost driver opens a fresh browser engine and reports it once', async t =
   assert.match(notices[0], /browser/)
 })
 
+test('with a driver, previews do not come out of the speakers of the computer, also without their guard', async t => {
+  const saved = Object.fromEntries(['Worker', 'AudioWorkletNode', 'AudioContext', 'document', 'fetch'].map(name => [name, globalThis[name]]))
+  const wrong = []
+  const speakers = {}
+  const audio = createAudio({ onState() {}, onSound() {}, report: assert.fail })
+  t.after(async () => {
+    audio.guard(true)
+    // The browser's engine starts again, and needs these until it has.
+    await audio.useDriver(null)
+    await new Promise(setImmediate)
+    Object.assign(globalThis, saved)
+  })
+  globalThis.Worker = class {
+    postMessage(data) { if (data.type === 'start') this.onmessage({ data: { type: 'ready', info: { margin: 384, out: 196 } } }) }
+    terminate() {}
+  }
+  globalThis.AudioContext = class {
+    state = 'running'
+    destination = speakers
+    audioWorklet = { async addModule() {} }
+    addEventListener() {}
+    removeEventListener() {}
+    async close() {}
+    createGain() { return { connect: (to) => { if (to === speakers) wrong.push('a preview') }, disconnect() {} } }
+  }
+  globalThis.AudioWorkletNode = class {
+    port = { postMessage() {} }
+    connect() {}
+    disconnect() {}
+  }
+  globalThis.document = { hidden: false }
+  globalThis.fetch = async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(0) })
+  audio.guard(false)
+  assert.ok(await audio.useDriver(settings))
+  assert.notEqual(audio.context().destination, speakers)
+  await new Promise(setImmediate)
+  assert.deepEqual(wrong, [])
+})
+
 test('a driver offering a buffer beyond the 40 ms limit leaves browser sound alone', async t => {
-  const { Worker, AudioContext } = globalThis
-  t.after(() => Object.assign(globalThis, { Worker, AudioContext }))
-  globalThis.AudioContext = class { addEventListener() {} }
+  const { Worker, AudioContext, AudioWorkletNode } = globalThis
+  t.after(() => Object.assign(globalThis, { Worker, AudioContext, AudioWorkletNode }))
+  globalThis.AudioWorkletNode = class { port = { postMessage() {} }; connect() {} disconnect() {} }
+  globalThis.AudioContext = class { audioWorklet = { async addModule() {} }; addEventListener() {} createGain() { return { connect() {}, disconnect() {} } } }
   globalThis.Worker = browserWorker(0, `class {
     constructor() { queueMicrotask(() => this.onopen()) }
     send(text) {

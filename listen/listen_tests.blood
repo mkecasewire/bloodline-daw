@@ -115,3 +115,20 @@ test "a single note job gives the note in words, and one word more for a refusal
     let quiet = listen_open(5, 16000, 1, 100)
     assert listen_feed(quiet, Vec.filled<f32>(100, 0.0), []) && listen_finish(quiet, mut out) == 2 && out[1] == 1.0 && listen_close(quiet)
 }
+
+test "a bend in tablature has the key that it is bent from" {
+    // G3, up by a whole tone from 0.2 to 0.4 of its 0.9 seconds.
+    let phase = 0.0
+    let wave: Vec<f32> = []
+    for i in 0..7200u64 {
+        let at = i.to_f64() / 8000.0
+        phase += 196.0 * std.f64.pow(2.0, std.f64.clamp((at - 0.2) / 0.2, 0.0, 1.0) / 6.0) / 8000.0
+        wave.push((0.5 * std.f64.sin(std.f64.TAU * phase)).to_f32())
+    }
+    let h = listen_open(6, 8000, 1, 7200)
+    assert listen_feed(h, wave, [])
+    let out: [f64; 6] = [0.0; 6]
+    assert listen_finish(h, mut out) == 6
+    assert out[0] == 6.0 && out[3] == 55.0 && out[5] == 1.0
+    assert listen_close(h)
+}

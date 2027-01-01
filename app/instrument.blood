@@ -248,15 +248,31 @@ priv fn instrument_menu(mut v: ui.View<Msg>, m: Model, menu: InstrumentMenu) {
         .Styles { first } => style_menu(mut v, m, d, left + 492.0, y, first)
         .Kinds => {
             let sfz = m.song.device(d.device) is .Some(x) && x.kind == catalog.SAMPLED && !m.shows_sfz(x)
-            panel(mut v, m, left, y, 160.0, (offered_instruments().len() + 3 + (if sfz { 1 } else { 0 }) + (if between { 1 } else { 0 })).to_f64() * ITEM_H) { mut v =>
-                for k in offered_instruments() { v.col_ix(k.to_u64(), ui.Box {}) { mut v =>
-                    item(mut v, "kind", catalog.kind_name(k) ?? "", 160.0, k == kind, Msg.Instrument { msg: .Choose { kind: k } })
-                } }
-                item(mut v, "vst", "Plugin…", 160.0, kind == session.PLUGIN, Msg.Plugin { msg: .Choose })
-                item(mut v, "hardware", "Hardware synth", 160.0, kind == catalog.HARDWARE, Msg.Instrument { msg: .Choose { kind: catalog.HARDWARE } })
-                item(mut v, "find", "Find a sound…", 160.0, false, Msg.Browse { msg: .Open })
-                if sfz { item(mut v, "sfz", "Save as SFZ…", 160.0, false, Msg.SaveSfz { msg: .Open }) }
-                if between { item(mut v, "between", "Between two sounds…", 160.0, false, Msg.Blend { msg: .Open { track: d.track } }) }
+            let all = offered_instruments()
+            let count = all.len() + 3 + (if sfz { 1 } else { 0 }) + (if between { 1 } else { 0 })
+            // As many columns side by side as the height of the window asks for.
+            let rows = std.f64.clamp(std.f64.floor((m.h - 8.0) / ITEM_H), 1.0, 24.0).to_u64()
+            let columns = (count + rows - 1) / rows
+            panel(mut v, m, left, y, 160.0 * columns.to_f64(), std.num.min(rows, count).to_f64() * ITEM_H) { mut v =>
+                v.row("columns", ui.Box {}) { mut v =>
+                    for c in 0..columns { v.col_ix(c, ui.Box { w: px(160.0) }) { mut v =>
+                        for i in c * rows..std.num.min((c + 1) * rows, count) { v.col_ix(i, ui.Box {}) { mut v =>
+                            if i < all.len() {
+                                item(mut v, "kind", catalog.kind_name(all[i]) ?? "", 160.0, all[i] == kind, Msg.Instrument { msg: .Choose { kind: all[i] } })
+                            } else if i == all.len() {
+                                item(mut v, "vst", "Plugin…", 160.0, kind == session.PLUGIN, Msg.Plugin { msg: .Choose })
+                            } else if i == all.len() + 1 {
+                                item(mut v, "hardware", "Hardware synth", 160.0, kind == catalog.HARDWARE, Msg.Instrument { msg: .Choose { kind: catalog.HARDWARE } })
+                            } else if i == all.len() + 2 {
+                                item(mut v, "find", "Find a sound…", 160.0, false, Msg.Browse { msg: .Open })
+                            } else if sfz && i == all.len() + 3 {
+                                item(mut v, "sfz", "Save as SFZ…", 160.0, false, Msg.SaveSfz { msg: .Open })
+                            } else {
+                                item(mut v, "between", "Between two sounds…", 160.0, false, Msg.Blend { msg: .Open { track: d.track } })
+                            }
+                        } }
+                    } }
+                }
             }
         }
         .Confirm { kind: new_kind, index } => {
