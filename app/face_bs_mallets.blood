@@ -185,8 +185,8 @@ pub fn draw_bs_mallets_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         if ring > power { struck = i; power = ring }
         let shake = if ring > 0.0 { 4.0 * ring * std.f64.sin(52.0 * m.wood_time()) } else { 0.0 }
         mallet_piece(mut v, which, i, mid, shake, ring > 0.0)
-        mallet_box(mut v, mid - 25.0, 337.0, 50.0, 24.0, 6.0, if ring > 0.0 { BAR_LIGHT } else { 0x273d43 })
-        write(mut v, notes[i], mid - 25.0, 341.0, 50.0, 16.0, if ring > 0.0 { 0x171917 } else { BAR_INK }, ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center))
+        mallet_box(mut v, mid - 25.0, 337.0, 50.0, 24.0, 6.0, if ring > 0.0 { 0x724522 } else { 0x273d43 })
+        write(mut v, notes[i], mid - 25.0, 341.0, 50.0, 16.0, BAR_INK, ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center))
     }
     let mid = BAR_X + BAR_STEP * (struck.to_f64() + 0.5)
     let height = 147.0 + power * 43.0
