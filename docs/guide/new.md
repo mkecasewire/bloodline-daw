@@ -11,6 +11,10 @@ takes the marks away.
 
 ## January 2027
 
+- **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,
+  a trumpet plays the trumpet part and a flute plays the flute part. If a note is out of reach, Bloodline picks
+  a sound that can play the whole part. Songs you already saved keep their sounds. See [Import MIDI](import.md).
+
 - **See the instrument as soon as you open its panel.** Its drawing floats above the panel when there is room.
   Running plugins also open their own windows. For just the panel, turn off **Open instrument windows by themselves**
   in **Preferences › Appearance**. See [Each instrument](each-instrument.md).

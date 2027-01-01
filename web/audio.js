@@ -66,6 +66,16 @@ function loadFamilies() {
   return bytes
 }
 
+/** A note import can still choose other sounds if the optional instruments cannot be fetched. */
+export async function familiesForNotes() {
+  try {
+    await loadFamilies()
+    return true
+  } catch {
+    return false // A later import retries through the same cache as playback.
+  }
+}
+
 // A partial update keeps the instruments of the last whole plan of the open song.
 let wanted = false
 let whole
