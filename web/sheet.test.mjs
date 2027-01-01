@@ -223,9 +223,10 @@ test('app.wasm exports MusicXML on effect 168 for song, track and clips with pic
 test('a piano chord divides at middle C, a horn reads in G and MusicXML returns both at sounding pitch', async () => {
   const app = openApp()
   const back = await openWindow(appModule, 1440, 900, false)
+  const run = (name) => assert.ok(lend(app.x, [encode(name)], (p, n) => app.x.app_run(app.h, p, n)), name)
   try {
-    app.runCommand('Add instrument track')
-    app.runCommand('Add instrument track')
+    run('Add instrument track')
+    run('Add instrument track')
     const saved = app.save(), p = saved.project
     p.tracks[0].name = 'Piano'
     p.tracks[1].name = 'Horn'
@@ -236,14 +237,13 @@ test('a piano chord divides at middle C, a horn reads in G and MusicXML returns 
       id: p.next_id++, track: id, name, sample: i + 1, start: 0, offset: 0, dur: 4, gain: 1, fade_in: 0, fade_out: 0, tempo: 60, pitch: 0,
     }))
     assert.ok(app.load(saved))
-    app.step()
-    app.runCommand('Show as sheet music')
+    run('Show as sheet music')
     const view = JSON.parse(app.sheet())
     assert.deepEqual(view.parts[0].staves.map((s) => [s.clef, s.bars[0][0].heads[0].pitch]), [['treble', 60], ['bass', 59]])
     assert.deepEqual(view.parts[1].keys, [1])
     assert.equal(view.parts[1].staves[0].bars[0][0].heads[0].y, 6) // G4
     assert.equal(view.rehearsals[0].text, 'Verse')
-    app.runCommand('Export sheet music of the song')
+    run('Export sheet music of the song')
     const xml = app.sheet()
     assert.match(xml, /<part-symbol>brace<\/part-symbol>/)
     assert.match(xml, /<rehearsal>Verse<\/rehearsal>/)
@@ -263,8 +263,7 @@ test('a piano chord divides at middle C, a horn reads in G and MusicXML returns 
 
     p.sheet = { concert: true, parts: [{ track: p.tracks[1].id, staff: 'Notes', pitch: 'F', open: [40, 45, 50, 55, 59, 64] }] }
     assert.ok(app.load(saved))
-    app.step()
-    app.runCommand('Export sheet music of the song')
+    run('Export sheet music of the song')
     assert.doesNotMatch(app.sheet(), /<transpose>/)
     assert.equal(app.save().project.sheet.parts[0].pitch, 'F')
   } finally {
