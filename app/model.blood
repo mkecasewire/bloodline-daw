@@ -1083,8 +1083,9 @@ pub struct Model {
     pub forge: ForgeView = ForgeView {}
     pub release: SongVersions = SongVersions {}
     pub desk: EffectDesk = EffectDesk {}
-    /// The clips that a drag holds, where they would land. The song changes when they are dropped.
+    /// The clips that a drag holds, where they would land. The song changes when they are dropped, and now and then before.
     pub lifted: Vec<session.Clip> = []
+    pub lift_pace: LiftPace = LiftPace {}
     /// Something outside a UI message changed the picture.
     pub stale: bool
     /// Only the playhead, a meter or another report of the engine moved.
