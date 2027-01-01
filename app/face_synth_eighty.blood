@@ -1,0 +1,263 @@
+/// Synth-80. The two layers share scales and a long balance lever.
+namespace app;
+
+/// The front is scaled as a whole in the instrument window.
+pub const SYNTH_EIGHTY_FACE: (f64, f64) = (1140.0, 600.0)
+
+priv const EIGHTY_LOOK: AirLook = AirLook {
+    ground: 0x0e1219, panel: 0x1b222d, edge: 0x374251
+    ink: 0xf3f2e9, dim: 0xb5c2d3, glow: 0xfad890
+}
+priv const EIGHTY_UPPER: u32 = 0xffaf76
+priv const EIGHTY_LOWER: u32 = 0x72e0d4
+priv const EIGHTY_MIX: u32 = 54
+
+@derive(Copy)
+priv struct EightyKey {
+    velocity: f64 = 0.6, pitch: f64 = 60.0
+    pressure: f64 = 0.0, brightness: f64 = 0.0
+    age: f64 = 0.0, sounding: bool = false
+}
+
+priv fn eighty_at(points: [session.Point], beat: f64) -> f64 {
+    if points.len == 0 { return 0.0 }
+    let (lo, hi) = (0u64, points.len)
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if points[mid].beat <= beat { lo = mid + 1 } else { hi = mid }
+    }
+    if lo == 0 { points[0].value }
+    else if lo == points.len { points[lo - 1].value }
+    else { points[lo - 1].towards(points[lo], beat) }
+}
+
+// Read the newest sounding key once for both layers. Finger curves are relative to
+// the note. Channel pressure is relative to the clip.
+priv fn eighty_key(m: Model, level: f64) -> EightyKey {
+    let key = EightyKey {}
+    let .Some(d) = m.dock else { return key }
+    if m.clock.playing && m.playing(d.track).now == 0.0 {
+        let beat = m.playhead()
+        let latest = -1.0f64
+        for c in m.song.project().clips {
+            if c.track != d.track || c.mute.is_some() || beat < c.start || beat >= c.start + c.dur { continue }
+            let at = beat - c.start + c.offset
+            for n in m.song.clip_notes(c.id) ?? [] {
+                let start = c.start - c.offset + n.start
+                if n.mute || start < c.start || start < latest || n.start > at || at >= n.start + n.length { continue }
+                latest = start
+                key = EightyKey { sounding: true, pitch: n.pitch.to_f64(), velocity: n.velocity, age: m.bpm().between(start, beat) }
+                if m.song.clip_wheels(c.id) is .Some(w) { key.pressure = eighty_at(w.pressure, at) }
+                if m.song.curves_of(n) is .Some(curves) {
+                    key.pressure = std.f64.max(key.pressure, eighty_at(curves.pressure, at - n.start))
+                    key.brightness = eighty_at(curves.brightness, at - n.start)
+                }
+            }
+        }
+    }
+    // The host reports held keys and level for live playing, without per-key pressure or onset time.
+    if !key.sounding && level > 0.0 {
+        key = EightyKey { sounding: true, pressure: level, velocity: m.live_play.velocity, age: level }
+        if m.live_track() == d.track {
+            for i in 0..128u64 { if m.live_play.held[i] { key.pitch = i.to_f64() } }
+        }
+    }
+    key
+}
+
+// Follow the same cutoff motion as synth80/voice and synth80/sound. Phase on this
+// display comes from the window clock because the oscillator itself runs on the audio thread.
+priv fn eighty_open(m: Model, x: session.Device, first: u32, key: EightyKey) -> f64 {
+    let global = 3.0 * m.value_now(x, 56)
+    if !key.sounding || m.prefs.calm { return global }
+    let start = m.value_now(x, first + 11)
+    let peak = m.value_now(x, first + 12)
+    let attack = m.value_now(x, first + 13)
+    let decay = m.value_now(x, first + 14)
+    let sweep = if key.age < attack {
+        -start + (peak + start) * 1.25 * (1.0 - std.f64.exp(-key.age / (0.62 * attack)))
+    } else { peak * std.f64.exp(-(key.age - attack) / (0.33 * decay)) }
+    let cycles = m.air_time() * m.value_now(x, 60)
+    let phase = std.f64.fract(cycles)
+    let wave = match m.value_now(x, 59).to_u32() {
+        0 => std.f64.sin(std.f64.TAU * phase)
+        1 => 1.0 - 2.0 * phase
+        2 => 2.0 * phase - 1.0
+        3 => if phase < 0.5 { 1.0 } else { -1.0 }
+        _ => std.f64.sin(std.f64.floor(cycles) * 43.7)
+    }
+    let place = (key.pitch - 60.0) / 36.0
+    let tracking = place.abs() * m.value_now(x, if place < 0.0 { 70 } else { 71 })
+    let touch = key.pressure * m.value_now(x, first + 25)
+    let strength = (key.velocity - 0.6) * m.value_now(x, first + 23)
+    let motion = wave * (m.value_now(x, 62) + 0.35 * key.pressure * m.value_now(x, 64))
+    global + 5.5 * sweep + 3.0 * tracking + 4.0 * (touch + strength) + 2.5 * motion + 2.0 * key.brightness
+}
+
+// A bank of lit bars follows the opening between the two filters. The fixed scale and
+// the moving bars have separate canvases. Both layers use the same logarithmic axis.
+priv fn eighty_glass(mut v: ui.View<Msg>, m: Model, x: session.Device, first: u32, key: EightyKey, level: f64, ink: u32) {
+    let open = eighty_open(m, x, first, key)
+    let floor = std.f64.log2(m.value_now(x, first + 7) / 20.0) + 0.5 * open
+    let top = std.f64.log2(m.value_now(x, first + 9) / 20.0) + open
+    let ring = std.f64.clamp(m.value_now(x, first + 10) + m.value_now(x, 57), 0.0, 1.0)
+    let mix = m.value_now(x, EIGHTY_MIX)
+    let weight = std.f64.min(1.0, 2.0 * if first == 0 { 1.0 - mix } else { mix })
+    let strength = weight * m.value_now(x, first + 22)
+    let size = ui.Size { w: 274.0, h: 130.0 }
+    face_screen(mut v, 1, 274.0, 130.0, EIGHTY_LOOK.edge, 0x080e15, 0x617083) { mut v =>
+        write(mut v, if first == 0 { "I   /   BRIGHTNESS" } else { "II   /   BRIGHTNESS" }, 12.0, 9.0, 158.0, 16.0, ink, ui.Font.sized(12.0, ui.FACE_BOLD))
+        let hz = std.f64.clamp(20.0 * std.f64.pow(2.0, top), 1.0, 20000.0)
+        write(mut v, "${short_number(hz, 0)} Hz", 172.0, 9.0, 89.0, 16.0, EIGHTY_LOOK.ink, ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Right))
+        for (label, at) in [("20", 12.0f64), ("200", 86.0), ("2k", 173.0), ("20k", 242.0)] {
+            write(mut v, label, at, 106.0, 29.0, 15.0, EIGHTY_LOOK.dim, ui.Font.sized(11.0, 0))
+        }
+        v.canvas_static("grid", size, |mut c| {
+            let line = ui.canvas.StrokeStyle { width: 1.0, ink: rgb(0x253340) }
+            for i in 0..11u64 {
+                let at = 12.0f32 + i.to_f32() * 25.0
+                c.line(ui.canvas.Pt.new(at, 33.0), ui.canvas.Pt.new(at, 101.0), line)
+            }
+            for i in 0..4u64 {
+                let y = 35.0f32 + 22.0 * i.to_f32()
+                c.line(ui.canvas.Pt.new(12.0, y), ui.canvas.Pt.new(262.0, y), line)
+            }
+        })
+        v.canvas_static("light", size, |mut c| {
+            let light = rgb(ink).with_alpha((0.24 + strength * (0.38 + 0.38 * level)).to_f32())
+            for i in 0..50u64 {
+                let at = 14.5f32 + 5.0 * i.to_f32()
+                let pitch = (i.to_f64() + 0.5) * 0.2
+                let rise = std.f64.clamp(0.5 + 0.6 * (pitch - floor), 0.0, 1.0)
+                let fall = std.f64.clamp(0.5 + 0.6 * (top - pitch), 0.0, 1.0)
+                let peak = std.f64.max(0.0, 1.0 - 1.8 * (pitch - top + 0.35).abs())
+                let y = (100.0 - rise * fall * (43.0 + 11.0 * level) - 22.0 * ring * peak).to_f32()
+                c.line(ui.canvas.Pt.new(at, 101.0), ui.canvas.Pt.new(at, y), ui.canvas.StrokeStyle { width: 3.0, ink: light })
+                c.line(ui.canvas.Pt.new(at, y), ui.canvas.Pt.new(at, y - 2.0), ui.canvas.StrokeStyle { width: 3.0, ink: rgb(ink) })
+            }
+        })
+    }
+}
+
+priv fn eighty_row(mut v: ui.View<Msg>, m: Model, x: session.Device, first: u32, controls: [(u32, str)], left: f64, top: f64, step: f64, height: f64, ink: u32) {
+    for i in 0..controls.len {
+        let (offset, label) = controls[i]
+        let index = first + offset
+        at_place(mut v, 100 + index.to_u64(), left + i.to_f64() * step, top) { mut v =>
+            if index == 75 {
+                picture_switch(mut v, m, x, index, label, step, height, ink)
+            } else if index == 66 || index == 7 || index == 9 || index == 34 || index == 36 {
+                let strip = if ink == EIGHTY_UPPER { "knob-brass-64" } else { "knob-steel-64" }
+                picture_knob(mut v, m, x, index, label, strip, height - 36.0, step, ink)
+            } else {
+                let cap = if ink == EIGHTY_UPPER { "fader-cream-1" } else { "fader-metal-1" }
+                picture_fader(mut v, m, x, index, label, cap, step, height, ink, 0x070b11)
+            }
+        }
+    }
+}
+
+priv fn eighty_section(mut v: ui.View<Msg>, title: str, x: f64, y: f64, w: f64, h: f64, ink: u32) {
+    air_sheet(mut v, x, y, w, h) { mut v =>
+        air_box(mut v, 0.0, 0.0, w, h, 6.0, rgb(EIGHTY_LOOK.panel))
+        block(mut v, 12.0, 12.0, 14.0, 3.0, rgb(ink))
+        write(mut v, title, 34.0, 6.0, w - 44.0, 15.0, ink, ui.Font.sized(11.0, ui.FACE_BOLD))
+    }
+}
+
+priv fn eighty_layer(mut v: ui.View<Msg>, m: Model, x: session.Device, first: u32, y: f64, ink: u32, key: EightyKey, level: f64) {
+    air_sheet(mut v, 18.0, y, 1104.0, 154.0) { mut v =>
+        air_box(mut v, 0.0, 0.0, 1104.0, 154.0, 6.0, rgb(EIGHTY_LOOK.panel))
+        for (title, start) in [("FILTERS", 310.0f64), ("FILTER CURVE", 629.0), ("PRESSURE", 923.0)] {
+            write(mut v, title, start, 10.0, 140.0, 15.0, ink, ui.Font.sized(11.0, ui.FACE_BOLD))
+        }
+        for at in [608.0f64, 914.0, 1040.0] { block(mut v, at, 12.0, 1.0, 130.0, rgb(EIGHTY_LOOK.edge)) }
+    }
+    at_place(mut v, 30 + first.to_u64(), 30.0, y + 12.0) { mut v => eighty_glass(mut v, m, x, first, key, level, ink) }
+    let row = y + 34.0
+    eighty_row(mut v, m, x, first, [(7, "High-pass")], 316.0, row, 88.0, 108.0, ink)
+    eighty_row(mut v, m, x, first, [(8, "Ring")], 404.0, row, 65.0, 108.0, ink)
+    eighty_row(mut v, m, x, first, [(9, "Cutoff")], 469.0, row, 88.0, 108.0, ink)
+    eighty_row(mut v, m, x, first, [(10, "Res.")], 557.0, row, 65.0, 108.0, ink)
+    eighty_row(mut v, m, x, first, [(11, "Start"), (12, "Peak"), (13, "Attack"), (14, "Decay"), (15, "Release")], 632.0, row, 59.0, 108.0, EIGHTY_LOOK.ink)
+    eighty_row(mut v, m, x, first, [(25, "Filter"), (26, "Volume")], 935.0, row, 60.0, 108.0, ink)
+    eighty_row(mut v, m, x, first, [(22, "Level")], 1059.0, row, 61.0, 108.0, EIGHTY_LOOK.ink)
+}
+
+priv fn eighty_balance(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let .Some((p, _)) = m.setting(x.id, EIGHTY_MIX) else { return }
+    let mix = m.value_now(x, EIGHTY_MIX)
+    let width = 660.0f64
+    // Use the shared horizontal handle's travel, with half a cap of space at each end.
+    let pad = 34.0 * DRIP_UNIT
+    let way = width - 2.0 * pad
+    let grip = pad + mix * way
+    at_place(mut v, 60, 240.0, 204.0) { mut v =>
+        v.stack("mix", ui.Box { w: px(width), h: px(58.0) }) { mut v =>
+            for i in 0..21u64 {
+                let mark = if i % 5 == 0 { 8.0f64 } else { 4.0f64 }
+                block(mut v, pad + way * i.to_f64() / 20.0, 18.0 - mark, 1.0, mark, rgb(EIGHTY_LOOK.dim))
+            }
+            block(mut v, pad, 26.0, grip - pad, 6.0, rgb(EIGHTY_UPPER))
+            block(mut v, grip, 26.0, width - pad - grip, 6.0, rgb(EIGHTY_LOWER))
+            picture(mut v, "fader-metal-1", 0, grip - 15.0, 5.0, 30.0, 48.0)
+            drip_slider(mut v, m, x, p, EIGHTY_MIX, width, 58.0, true)
+        }
+    }
+    air_sheet(mut v, 40.0, 221.0, 192.0, 24.0) { mut v =>
+        write(mut v, "I    /    ${short_number(100.0 * (1.0 - mix), 0)} %", 0.0, 0.0, 192.0, 24.0, EIGHTY_UPPER, ui.Font.aligned(15.0, ui.FACE_SEMIBOLD, .Right))
+    }
+    air_sheet(mut v, 908.0, 221.0, 190.0, 24.0) { mut v =>
+        write(mut v, "${short_number(100.0 * mix, 0)} %    /    II", 0.0, 0.0, 190.0, 24.0, EIGHTY_LOWER, ui.Font.sized(15.0, ui.FACE_SEMIBOLD))
+    }
+}
+
+priv fn eighty_play(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let level = if x.on { m.air_level() } else { 0.0f64 }
+    let key = eighty_key(m, level)
+    eighty_layer(mut v, m, x, 0, 50.0, EIGHTY_UPPER, key, level)
+    eighty_balance(mut v, m, x)
+    eighty_layer(mut v, m, x, 27, 264.0, EIGHTY_LOWER, key, level)
+    let look = EIGHTY_LOOK
+    eighty_section(mut v, "SLOW WAVE", 18.0, 432.0, 436.0, 152.0, look.glow)
+    eighty_section(mut v, "RING MODULATOR", 464.0, 432.0, 360.0, 152.0, look.glow)
+    eighty_section(mut v, "BOTH LAYERS", 834.0, 432.0, 288.0, 152.0, look.glow)
+    eighty_row(mut v, m, x, 0, [(59, "Wave"), (60, "Speed"), (61, "Vibrato"), (62, "Filter"), (63, "Tremolo"), (64, "Pressure")], 23.0, 465.0, 71.0, 106.0, look.ink)
+    eighty_row(mut v, m, x, 0, [(65, "Speed"), (66, "Depth"), (67, "Attack"), (68, "Decay"), (69, "Sweep")], 469.0, 465.0, 70.0, 106.0, look.glow)
+    eighty_row(mut v, m, x, 0, [(55, "Detune II"), (56, "Brightness"), (57, "Resonance"), (90, "Output")], 838.0, 465.0, 70.0, 106.0, look.ink)
+}
+
+priv fn eighty_details(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    for (first, y, ink, layer) in [(0u32, 50.0f64, EIGHTY_UPPER, "I"), (27, 187.0, EIGHTY_LOWER, "II")] {
+        eighty_section(mut v, "$layer   /   OSCILLATOR", 18.0, y, 502.0, 127.0, ink)
+        eighty_section(mut v, "$layer   /   AMPLIFIER", 529.0, y, 432.0, 127.0, ink)
+        eighty_section(mut v, "$layer   /   VELOCITY", 970.0, y, 152.0, 127.0, ink)
+        eighty_row(mut v, m, x, first, [(0, "Range"), (1, "Saw"), (2, "Pulse"), (3, "Width"), (4, "Sway"), (5, "Speed"), (6, "Noise")], 24.0, y + 28.0, 70.0, 92.0, ink)
+        eighty_row(mut v, m, x, first, [(16, "Filtered"), (17, "Sine"), (18, "Attack"), (19, "Decay"), (20, "Sustain"), (21, "Release")], 535.0, y + 28.0, 70.0, 92.0, EIGHTY_LOOK.ink)
+        eighty_row(mut v, m, x, first, [(23, "Filter"), (24, "Volume")], 976.0, y + 28.0, 70.0, 92.0, ink)
+    }
+    let look = EIGHTY_LOOK
+    eighty_section(mut v, "KEY RESPONSE", 18.0, 324.0, 402.0, 127.0, look.glow)
+    eighty_section(mut v, "PITCH AND VOICES", 430.0, 324.0, 692.0, 127.0, look.glow)
+    eighty_row(mut v, m, x, 0, [(70, "Low filter"), (71, "High filter"), (72, "Low level"), (73, "High level")], 27.0, 352.0, 96.0, 92.0, look.ink)
+    eighty_row(mut v, m, x, 0, [(58, "Tune"), (74, "Glide"), (75, "In steps"), (76, "Slide in"), (77, "Drift"), (78, "Voices"), (79, "Width")], 440.0, 352.0, 96.0, 92.0, look.ink)
+    for (title, left, w) in [("CHORUS AND DRIVE", 18.0f64, 432.0f64), ("ECHO", 460.0, 326.0), ("REVERB", 796.0, 326.0)] {
+        eighty_section(mut v, title, left, 461.0, w, 127.0, look.glow)
+    }
+    eighty_row(mut v, m, x, 0, [(80, "Type"), (81, "Speed"), (82, "Depth"), (83, "Drive")], 26.0, 489.0, 104.0, 92.0, look.ink)
+    eighty_row(mut v, m, x, 0, [(84, "Time"), (85, "Repeats"), (86, "Echo")], 467.0, 489.0, 104.0, 92.0, look.ink)
+    eighty_row(mut v, m, x, 0, [(87, "Time"), (88, "Damping"), (89, "Reverb")], 803.0, 489.0, 104.0, 92.0, look.ink)
+}
+
+/// Two matching rows on the front. The second page keeps the same layer order.
+pub fn draw_synth_eighty_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let page = if m.dock is .Some(d) { std.num.min(d.page, 1) } else { 0 }
+    let look = EIGHTY_LOOK
+    block(mut v, 0.0, 0.0, SYNTH_EIGHTY_FACE.0, SYNTH_EIGHTY_FACE.1, rgb(look.ground))
+    block(mut v, 19.0, 14.0, 5.0, 18.0, rgb(EIGHTY_UPPER))
+    block(mut v, 28.0, 14.0, 5.0, 18.0, rgb(EIGHTY_LOWER))
+    write(mut v, "SYNTH-80", 46.0, 10.0, 142.0, 26.0, look.ink, ui.Font.sized(19.0, ui.FACE_BOLD))
+    write(mut v, "Synthin by binpas    /    https://github.com/binpas/synthin", 194.0, 14.0, 492.0, 18.0, look.dim, ui.Font.sized(12.0, 0))
+    air_tabs(mut v, look, page, ["Play", "Details"], 922.0)
+    if page == 0 { eighty_play(mut v, m, x) } else { eighty_details(mut v, m, x) }
+}

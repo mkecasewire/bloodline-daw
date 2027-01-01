@@ -103,7 +103,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         DRUM_SYNTH => pick(SYNTH_PAD_TEXTS, i % SYNTH_PAD_PARAMS.to_u64())
         SYNTH => pick(SYNTH_TEXTS, i)
         SAMPLER => pick(SAMPLER_TEXTS, i)
-        DRUMS => pick(DRUM_TEXTS, i % PAD_PARAMS.to_u64())
+        DRUMS => if index < PAD_STOP_BASE { pick(DRUM_TEXTS, i % PAD_PARAMS.to_u64()) } else { pick(DRUM_STOP_TEXTS, (i - PAD_STOP_BASE.to_u64()) % PAD_STOP_PARAMS.to_u64()) }
         FM => explain_fm(i)
         WAVETABLE => explain_wavetable(i)
         ORGAN => pick(ORGAN_TEXTS, i)
@@ -899,6 +899,11 @@ priv const DRUM_TEXTS: [str; 13] = [
     "On, a new hit ends the last one of this pad. Turn it on if fast hits pile up.",
     "How many recordings the pad has. Fill them all, from soft to hard, and it picks one by how hard you play.",
     "On, the pad takes its recordings in turn, so that repeated hits do not sound like a machine.",
+]
+
+priv const DRUM_STOP_TEXTS: [str; 2] = [
+    "Off plays the hit to the end; on stops it when the key is let go.",
+    "How long the hit fades out when the key is let go, so it does not click.",
 ]
 
 priv const FM_TEXTS: [str; 6] = [
