@@ -9,8 +9,8 @@ Your notes go through the selected [track](words.md#track)'s instrument, [effect
 
 1. Click the piano button near the top right. On a narrow screen, open the project menu
    and choose **Play and write › Play an instrument**.
-   If an instrument window covers the keyboard panel, press **Esc** once to close the window.
-   The panel stays open and you can still play the instrument.
+   The panel opens in front of an instrument window. Click the window to bring that to the front, and click the
+   panel to bring it back.
 2. Click a track name or one of its [clips](words.md#clip). The panel shows which track you're playing.
 3. If the track has no instrument, click **Choose one** and [pick a sound](instruments.md).
    In an empty song, click **Add a synth** to make a track.
