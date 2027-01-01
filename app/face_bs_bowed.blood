@@ -7,7 +7,7 @@ pub const BS_BOWED_FACE: (f64, f64) = (1060.0, 454.0)
 priv const BOW_WIDTH: u32 = 10
 
 // Only the song page advances time. Its dock may belong to another track.
-priv fn Model.advance_bow(mut m: Model, passed: f64) {
+fn Model.advance_bow(mut m: Model, passed: f64) {
     if m.face.device == 0 || m.rotor.still { return }
     let tracks = m.song.project().tracks.view_of()
     for i in 0..tracks.len() {
@@ -27,7 +27,7 @@ priv fn Model.advance_bow(mut m: Model, passed: f64) {
     }
 }
 
-priv fn Model.bow_position(m: Model) -> f64 {
+fn Model.bow_position(m: Model) -> f64 {
     if m.rotor.still { 0.0 } else { 28.0 * std.f64.sin(m.face.bow_phase) }
 }
 
