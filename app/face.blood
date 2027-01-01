@@ -62,6 +62,7 @@ priv fn face_dimensions(kind: u32, plain: (f64, f64)) -> (f64, f64) {
         catalog.SYNTH => SYNTH_FACE
         catalog.WAVETABLE => WAVETABLE_FACE
         catalog.FM => FM_FACE
+        catalog.MINNOW => MINNOW_FACE
         catalog.SIX => SIX_FACE
         catalog.SAMPLER => SAMPLER_FACE
         catalog.GRANULAR => GRANULAR_FACE
@@ -141,6 +142,7 @@ pub fn draw_face(m: Model, mut v: ui.View<Msg>) {
                 catalog.SYNTH => draw_synth_face(mut v, m, x)
                 catalog.WAVETABLE => draw_wavetable_face(mut v, m, x)
                 catalog.FM => draw_fm_face(mut v, m, x)
+                catalog.MINNOW => draw_minnow_face(mut v, m, x)
                 catalog.SIX => draw_six_face(mut v, m, x)
                 catalog.SAMPLER => draw_sampler_face(mut v, m, x)
                 catalog.GRANULAR => draw_granular_face(mut v, m, x)
