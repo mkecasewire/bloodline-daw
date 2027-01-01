@@ -653,6 +653,12 @@ A synth without a panel of its own has the plain one with all its settings.
 
 ### blood-sound
 
+For **Music from speech**, request 475 sends the clip id to `web/speech-music.js`, and 476 cancels.
+The worker loads `speechband.wasm` only on demand. It uses the blood-sound pitch and prosody extractors on
+16 kHz mono, up to 120 seconds. `app_speech_notes` takes six numbers per note (mood, part, seconds from the
+clip start, duration in seconds, MIDI pitch, velocity). The app maps those times through the clip and song
+tempo and uses a session trial for Listen. Neither the worker nor the editor writes to the source recording.
+
 `bloodsound/` holds copies of the engines of blood-sound (`NOTICE` says which, and which licences go along) and what was written for Bloodline:
 `player.blood` plays one of its instruments by name, `bloodsound.blood` makes a family of them one instrument for `synth`.
 

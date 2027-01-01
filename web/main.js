@@ -25,6 +25,7 @@ import { createBuiltin, createMaker, makeUnfinished, noteUnfinished, unfinishedS
 import { createFolderKits } from './kit-from-folder.js'
 import { createSampleFolders } from './sample-folders.js'
 import { connectClipJobs } from './clip-job.js'
+import { createSpeechMusic } from './speech-music.js'
 import { resolveImportTempo } from './decode.js'
 import { createControls } from './controls.js'
 import { createGamepad, createGamepadChoices, GAMEPAD } from './gamepad.js'
@@ -288,6 +289,8 @@ const EFFECT = {
   findSimilar: 400,
   beatboxListen: 390,
   beatboxHear: 391,
+  speechListen: 475,
+  speechStop: 476,
   ownTable: 297,
   ownTableFile: 298,
   ampCapture: 333,
@@ -866,6 +869,7 @@ const beatbox = tool(show, async () => (await import('./beatbox.js')).createBeat
 const cutPauses = tool(show, async () => (await import('./cut-pauses.js')).createCutPauses({ ui: () => ui, store }), 'stop')
 const findParts = tool(show, async () => (await import('./find-parts.js')).createFindParts({ ui: () => ui, store, report: show }), 'stop')
 const clipJobs = connectClipJobs({ ui: () => ui, store, importSample, enqueue, report: show, forget: takeBack })
+const speechMusic = createSpeechMusic({ ui: () => ui, store, report: show })
 const painting = paintView(surface, store, () => clipJobs.after, show)
 for (const effect of webEffects) clipJobs.register(effect.name, new URL('./effects/worker.js', import.meta.url))
 const ideas = tool(show, async () => (await import('./ideas.js')).createIdeas({
@@ -2790,6 +2794,8 @@ function perform(effect, argument) {
     case EFFECT.findSimilar: return similar.search(argument)
     case EFFECT.beatboxListen: return beatbox.listen(argument)
     case EFFECT.beatboxHear: return beatbox.hear(argument)
+    case EFFECT.speechListen: return speechMusic.listen(argument)
+    case EFFECT.speechStop: return speechMusic.stop()
     case EFFECT.ownTable: return ownTables.perform(argument)
     case EFFECT.ownTableFile: return ownTables.save(argument)
     case EFFECT.ampCapture: return ampCaptures.perform(argument)
@@ -6800,6 +6806,7 @@ async function switchSong(enter, title = 'Opening the song…') {
     support.stop()
     similar.stop()
     beatbox.stop()
+    speechMusic.stop()
     clipJobs.perform(68, 0, audio.preview) // Cancel prepared audio before sample IDs change.
     audio.preview.select(0)
     stretches.forget()

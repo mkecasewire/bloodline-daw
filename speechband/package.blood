@@ -1,0 +1,5 @@
+Package {
+    name: "speechband"
+    deps: [Dep { name: "bloodsound", caps: [] }]
+    ffi: Ffi { symbols: ["speech_*"] }
+}

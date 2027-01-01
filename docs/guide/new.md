@@ -24,6 +24,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Look into the Piano.** Its window shows the grand from above. The strings that sound move, the keys go down, and the
   lid opens. See [Each instrument](each-instrument.md).
 
+- **Make music from speech.** Give a spoken clip a drummer or a band. Listen first, then edit the notes.
+  [Music from speech…](app) See [Ideas](ideas.md).
+
 ## Ten good ones to start with
 
 - **Put an echo on one word only.** Drag across the word and choose **Throw the selected words**, or hold the key **X** or a pad
