@@ -4611,13 +4611,18 @@ a cell whose recording was replaced finishes its round, and a deleted clip its f
 a new sample, those go at once.
 With the first plan the page also starts the engine, while the AudioContext is still suspended, so plan and samples are there before the first Play.
 Only a gesture resumes the context.
+An imported WAV or AIFF file of over five minutes never lies in memory whole. `web/long-import.js` has the worker decode pieces of 2^19 frames,
+and `store.takeIn` stores each as it comes, staged for the song until it gets its id. The sample then has `read(at, count)` and no `channels`; the app
+draws its waveform from storage. Stopping or a fault deletes the pieces, and so does the next page. Without room the file is decoded whole as before. The
+preview of a file reads such a recording only when it is played.
 Projects and decoded samples are kept in IndexedDB. Browsers end its writes when a page closes, so changes that are not in it
 yet also go to `localStorage` at that moment (`store.leave`), for each song by itself, with its undo steps or the nearest of them under `bloodline.left-steps`, and the next page moves them to IndexedDB before it opens the song. Settings of plugins that IndexedDB
 has, and that no waiting save lets go of, are left out of it; it is then under `bloodline.left-apart`, where older pages do not look.
 `web/store.js` always writes raw 32-bit float audio immediately so saving
 is never delayed. When the page is idle, `web/flac-storage.js` and `web/flac-storage-worker.js` compress exact 16-bit and
 24-bit recordings with `bl_flac_*` (recording per-frame byte lengths via `bl_flac_take_sizes`), verify them back with the
-full streaming MD5 decoder (`bl_flac_dec_*`), and replace the stored entry in one atomic transaction only when every float32
+full streaming MD5 decoder (`bl_flac_dec_*`; of recordings over about three minutes each piece is read, packed, decoded again and stored
+by itself, without that checksum), and replace the stored entry in one atomic transaction only when every float32
 bit matches and the FLAC data is smaller. Subsequent reads decode known-length frames directly with `bl_flac_fdec_*` (relying
 on per-frame checksums without frame-boundary scanning or redundant MD5 hashing) across a bounded pool of idle-terminated
 workers, while `web/uploads.js` reads upcoming samples ahead. Older FLAC entries without `frameSizes` fall

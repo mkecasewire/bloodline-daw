@@ -1962,9 +1962,11 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
         async drop() {
           if (kept) return
           for (const [id, take] of takes) if (take.key === key) takes.delete(id)
-          await put(() => commit((next) => {
-            for (const [id, other] of next.staged) if (other === key) next.staged.delete(id)
-          })).catch((error) => console.warn('A recording that was not imported is deleted later', error))
+          await put(() => {
+            // If this fails, the next save deletes it.
+            for (const [id, other] of history.staged) if (other === key) history.staged.delete(id)
+            return commit(() => {})
+          }).catch((error) => console.warn('A recording that was not imported is deleted later', error))
         },
       }
     },
