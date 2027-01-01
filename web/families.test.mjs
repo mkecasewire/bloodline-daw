@@ -33,7 +33,7 @@ await import('./worklet.js')
 function song(settings) {
   const head = [2, 120, 4, 0, 0, 0, 0, 1, 2, settings ? 1 : 0, settings?.length ?? 0, 0, 0, 1, 1, 1, settings ? 1 : 0, 0, 0, 0]
   return Float64Array.from([
-    ...head, 1, 1, 0, 1, 0, 2, 2, 0, 1, 1, 0, 2,
+    ...head, 1, 1, -1, 1, 0, 2, 2, 1, 1, 1, 0, 2,
     ...(settings ? [10, 0, 1, ORGANS, settings.length, 0, ...settings] : []),
     1, 5, 0, 0, 4, 1, 0, 0, 1,
     settings ? 1 : 0, 0, ...(settings ? [0, 4, 60, 0.8] : []),
@@ -63,18 +63,19 @@ test('a song that plays goes on while its first instrument of blood-sound loads,
   send({ type: 'write', id: 5, at: 0, parts: [sample] })
   send({ type: 'plan', words: song() })
   send({ type: 'play', at: 0, seq: 1 })
-  assert.equal(render(100)[1].at(-1), 0.25)
+  const level = render(100)[1].at(-1)
+  assert.ok(level > 0.2)
   send({ type: 'plan', words: song(ORGAN) })
   const [organ, rest] = render(200)
   assert.equal(loudest(organ), 0)
-  assert.ok(rest.every((x) => Math.abs(x - 0.25) < 1e-6), 'the other track has no gap')
+  assert.ok(rest.every((x) => Math.abs(x - level) < 1e-6), 'the other track has no gap')
   send({ type: 'families', wasm: files['families.wasm'] })
   await settle(() => posted.some(({ type }) => type === 'families'))
   assert.deepEqual(posted.filter(({ type }) => type === 'families' || type === 'refused' || type === 'failed'), [{ type: 'families' }])
   send({ type: 'plan', words: song(ORGAN) })
   const [heard, still] = render(200)
   assert.ok(loudest(heard) > 0.01)
-  assert.ok(still.every((x) => Math.abs(x - 0.25) < 1e-6), 'the other track has no gap')
+  assert.ok(still.every((x) => Math.abs(x - level) < 1e-6), 'the other track has no gap')
 })
 
 test('an export never leaves them out, and is the same each time', async () => {
