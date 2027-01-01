@@ -1096,6 +1096,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   [Finish a mix for release](finish.md).
 - **Play and export an hour in little memory.** Long recordings are read bit by bit while they play or go into a mix, also when they were
   saved packed or at another sample rate. [Export song or tracks as WAV…](app) See [Export](export.md).
+- **Import an hour in little memory.** WAV and AIFF files of over five minutes come in bit by bit, and are packed the same way
+  afterwards, so that a long recording also fits on a small computer. See [Files](files.md).
 - **Go on working while a file is made.** Every export, copy and sent track is the song at one moment, whatever you change meanwhile.
   [Export song or tracks as WAV…](app) See [Export](export.md).
 - **Make converted files equally loud, even with high peaks.** **Hold the peaks** in [Convert files…](app) turns down only the loudest moments.

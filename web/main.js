@@ -36,6 +36,7 @@ import { clipSpectrum } from './clip-spectrum.js'
 import { paintView } from './paint-view.js'
 import { addTracks, packTracks, uncovered, unpackTracks } from './exchange.js'
 import { connectFolders } from './folders.js'
+import { decodeToStore, partsOf } from './long-import.js'
 import { createFlacStorage, idleUnless } from './flac-storage.js'
 import { createFreezer } from './freeze.js'
 import { chooseReturn } from './hardware-record.js'
@@ -3752,8 +3753,11 @@ function showMeasured(kind, values) {
 }
 
 /** Hands audio to the app and returns its sample id, which `begun` gets before the app shows it. The app keeps only the waveform. */
-async function importSample(name, { rate, channels }, begun = () => {}) {
-  return importParts(name, { rate, sides: channels.length, frames: channels[0].length, parts: chunks(channels) }, begun)
+async function importSample(name, sample, begun = () => {}) {
+  const { rate, channels } = sample
+  // A long one is in storage already; see `web/long-import.js`.
+  const [sides, frames] = channels ? [channels.length, channels[0].length] : [sample.count, sample.frames]
+  return importParts(name, { rate, sides, frames, parts: partsOf(sample) }, begun)
 }
 
 /** The same from `parts`, which gives `{ parts }` one after the other, each with the next frames of all sides. */
@@ -3822,7 +3826,7 @@ function addSteps({ steps, bars, meter, swing, grid }) {
 const media = connectFolders({
   picker: document.getElementById('import-folder'),
   enqueue: (job) => enqueue(() => { problems.step('import'); return job() }),
-  show, status, decode: audio.decode, loading: trackCard, openOurFile, openLiveSet, openPresets, openFmBanks, openVital, openTracker, openVideo: (file) => film.open(file), openTuning, importMidi, importScore, importGuitarPro, importLyrics, importFile,
+  show, status, decode: (file, signal) => decodeToStore(file, signal, { decode: audio.decode, store }), loading: trackCard, openOurFile, openLiveSet, openPresets, openFmBanks, openVital, openTracker, openVideo: (file) => film.open(file), openTuning, importMidi, importScore, importGuitarPro, importLyrics, importFile,
   offerSong(files) {
     lend(ui.exports, [new TextEncoder().encode(JSON.stringify(files))], (ptr, length) => ui.exports.app_song_files(ui.handle, ptr, length))
     ui.wake()
@@ -5757,12 +5761,12 @@ async function saveClickTrack() {
 }
 
 /** The tempo of decoded audio, or 0. An import never fails for lack of one. */
-async function findTempo({ rate, channels }) {
+async function findTempo({ rate, channels, frames = channels[0].length, read }) {
   try {
     // Two minutes from the middle tell as much as a whole recording, and are quicker to copy.
     const most = 120 * rate
-    const from = Math.max(0, Math.floor((channels[0].length - most) / 2))
-    const parts = channels.map((data) => data.slice(from, from + most))
+    const from = Math.max(0, Math.floor((frames - most) / 2))
+    const parts = read ? (await read(from, most)).channels : channels.map((data) => data.slice(from, from + most))
     const wasm = await loadEngine()
     const url = new URL('./tempo-worker.js', import.meta.url)
     return await ask(url, { wasm, channels: parts, rate }, parts.map((data) => data.buffer))
