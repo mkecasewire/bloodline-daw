@@ -1,0 +1,32 @@
+namespace app;
+
+test "Strummed guitar face reaches every setting, turns Brightness and drags the pick" {
+    let r = instrument_rig(catalog.STRUMMED)
+    let (w, h) = STRUMMED_FACE
+    r.m.face.device = edited(r)
+    r.m.face.front = true
+    r.m.w = w
+    r.m.h = h
+    r.s = face_surface(w.to_f32(), h.to_f32(), false)
+    r.redraw()
+    for i in 0..catalog.param_count(catalog.STRUMMED) {
+        let assert .Some(p) = catalog.param(catalog.STRUMMED, i)
+        match i {
+            catalog.STRUM_PATTERN => assert !r.controls("Campfire").is_empty()
+            catalog.STRUM_NECK => assert !r.controls("Ukulele").is_empty()
+            catalog.STRUM_CAPO => assert !r.controls("No capo").is_empty()
+            catalog.STRUM_SWING => ()
+            _ => assert !r.controls(p.name).is_empty()
+        }
+    }
+    let before = turned_to(r, catalog.STRUM_BRIGHT)
+    let (x, y, width, _) = r.controls("Brightness")[0]
+    r.drag(0, (x + width / 2.0, y + 48.0), (x + width / 2.0, y + 20.0))
+    assert turned_to(r, catalog.STRUM_BRIGHT) > before
+    let place = turned_to(r, catalog.STRUM_PLACE)
+    let at = STRUM_BRIDGE + place * STRUM_LENGTH
+    r.drag(0, (at, 80.0), (at + 40.0, 80.0))
+    assert turned_to(r, catalog.STRUM_PLACE) > place
+    r.press_button("Campfire")
+    assert turned_to(r, catalog.STRUM_PATTERN) == 1.0 && !r.controls("Swing").is_empty()
+}
