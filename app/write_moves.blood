@@ -41,6 +41,8 @@ pub struct Moves {
     priv running: bool = false
     // Controls that had no lane when this pass first touched them. They stay where they are let go.
     priv fresh: Vec<session.Control> = []
+    // Faders of a desk with a finger on them. Only the finger lets go of them, whatever the pointer does and if the song stops.
+    priv touched: Vec<session.Control> = []
 }
 
 // A control in the hand, with its course since the touch.
@@ -218,7 +220,7 @@ priv fn begin_hold(mut m: Model, of: session.Control, until: Option<u64>, now: f
 pub fn Model.write_value(mut m: Model, of: session.Control, value: f64) -> bool {
     if m.held_value(of).is_none() {
         if !m.writes_to(of) || m.song.control_range(of).is_none() { return false }
-        take_hold(mut m, of, .Some(m.clock.now + KEY_NS))
+        take_hold(mut m, of, if m.moves.touched.contains(of) { .None } else { .Some(m.clock.now + KEY_NS) })
     }
     let .Some(i) = m.moves.held.find_index({ h => h.of == of }) else { return false }
     // What `grasp` took is held until the pointer lets go.
@@ -237,6 +239,26 @@ pub fn Model.write_value(mut m: Model, of: session.Control, value: f64) -> bool 
     let .Some(v) = m.song.hold(of, value) else { return true }
     m.moves.held[i].set(beat, v)
     true
+}
+
+/// A turn of a control begins on a controller. Of a fader that is `touched`, `end_turn` tells when the finger goes. Anything else
+/// lets go as a key does. False if it is not written now, so that the caller opens an undo step.
+pub fn Model.begin_turn(mut m: Model, of: session.Control, touched: bool) -> bool {
+    if touched && !m.moves.touched.contains(of) { m.moves.touched.push(of) }
+    if !m.writes_to(of) { return false }
+    if touched || m.held_value(of).is_none() { take_hold(mut m, of, if touched { .None } else { .Some(m.clock.now + KEY_NS) }) }
+    m.held_value(of).is_some()
+}
+
+/// The finger leaves a fader of a desk. Writes what it did and nothing else that is held.
+pub fn Model.end_turn(mut m: Model, of: session.Control) {
+    let was = m.moves.touched.len()
+    m.moves.touched.retain { x => x != of }
+    if m.moves.touched.len() == was { return }
+    let .Some(i) = m.moves.held.find_index({ h => h.of == of }) else { return }
+    if m.stays(m.moves.held[i]) { m.moves.held[i].resting = true; return }
+    let h = m.moves.held.remove(i) catch { std.NotFound { .. } => return }
+    write_held(mut m, move h)
 }
 
 /// What a hand does to a knob in the window of a plugin.
@@ -389,7 +411,9 @@ fn Model.settle_fade(mut m: Model) {
 pub fn Model.settle_moves(mut m: Model) {
     m.end_fade(true)
     for h in mut m.moves.held { h.ended = true }
+    let touched = std.mem.replace(mut m.moves.touched, [])
     release_moves(mut m, true)
+    m.moves.touched = touched
 }
 
 // A mere click does nothing, and neither does holding still what stands still.
@@ -400,11 +424,12 @@ priv fn Model.is_idle(m: Model, h: Held) -> bool {
 // Whether a control goes on with its value when it is let go.
 priv fn Model.stays(m: Model, h: Held) -> bool { m.moves.way is .Stay && m.clock.playing && !m.is_idle(h) }
 
-// `hand` ends what a pointer holds. Keys let go when their time is up.
+// `hand` ends what a pointer holds. Keys let go when their time is up, and a desk with `end_turn`.
 priv fn release_moves(mut m: Model, hand: bool) {
     let held = std.mem.replace(mut m.moves.held, [])
     let rest: Vec<Held> = []
     for h in move held {
+        if m.moves.touched.contains(h.of) { rest.push(move h); continue }
         let let_go = hand && h.until.is_none() && !h.resting
         if let_go && !h.ended && m.stays(h) { h.resting = true }
         if h.ended || (let_go && !h.resting) { write_held(mut m, move h) } else { rest.push(move h) }
@@ -416,7 +441,7 @@ priv fn release_moves(mut m: Model, hand: bool) {
 pub fn Model.drop_moves(mut m: Model) {
     let held = std.mem.replace(mut m.moves.held, [])
     let rest: Vec<Held> = []
-    for h in move held { if h.resting { rest.push(move h) } else { m.song.let_go(h.of) } }
+    for h in move held { if h.resting || m.moves.touched.contains(h.of) { rest.push(move h) } else { m.song.let_go(h.of) } }
     m.moves.held = move rest
 }
 

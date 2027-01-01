@@ -157,6 +157,17 @@ test "effects and instruments are found by the words of a beginner, after those 
     assert by_name < by_word
 }
 
+test "what people call it finds the command that does it" {
+    let r = Rig.new()
+    for (typed, name) in [
+        ("swing", "Groove…"), ("slice", "Cut at hits…"), ("chop", "Cut at hits…"), ("mp3", "Export song or tracks as WAV…"), ("hook", "Ideas")
+        ("variation", "Change notes…"), ("verse", "Name this part"), ("bass follows kick", "Add effect on notes: Bass player"),
+    ] {
+        r.find(typed)
+        assert found(r).contains(name)
+    }
+}
+
 test "a name typed in full comes before one used last that has its words too" {
     let r = Rig.new()
     r.run("Clip launcher or arrangement")

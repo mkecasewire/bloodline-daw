@@ -145,7 +145,7 @@ priv fn tell_devices(mut out: Telling, a: [session.Device], b: [session.Device],
 }
 
 priv fn setting_words(names: NoteNames, kind: u32, index: u32, p: catalog.Param, value: f64) -> str {
-    if is_switch(p) { on_off(value >= 0.5) } else if p.whole { choice_text(names, kind, index, value) } else { setting_text(names, p, value) }
+    if is_switch(p) && !names_two(p) { on_off(value >= 0.5) } else if p.whole { choice_text(names, kind, index, value) } else { setting_text(names, p, value) }
 }
 
 priv fn tell_device(mut out: Telling, a: session.Device, b: session.Device, of: str) {

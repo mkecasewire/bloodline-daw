@@ -1,0 +1,16 @@
+/// What the panel of Bass player says while it waits for a kick; see `notefx/bass_player.blood`.
+namespace app
+
+priv const WITH_THE_KICK: f64 = 5.0
+
+/// What to say about a bass player on a track: that no kick plays where the song is, in this bar or in the cell that plays. Mostly nothing.
+pub fn Model.bass_hint(m: Model, track: u32, d: session.Device) -> str {
+    if !d.on || d.params[catalog.BASS_STYLE.to_u64()] != WITH_THE_KICK { return "" }
+    let now = m.playing(track).now
+    let kick = if now >= 1.0 { m.song.cell_has_kick(now.to_u32()) } else {
+        let bars = m.bars()
+        let bar = std.f64.floor(bars.bars(m.playhead()) + 0.000001)
+        m.song.has_kick(track, bars.beat_of(bar), bars.beat_of(bar + 1.0))
+    }
+    if kick { "" } else { "No kick here, so the bass rests." }
+}

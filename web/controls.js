@@ -447,7 +447,6 @@ export function createControls({
   function emitState() {
     refreshSnapshot()
     readPorts()
-    const [pairIn, pairOut] = pairIndices(saved.surfaces[0])
     const suggestion = findSurfacePairs(
       inputs.filter(p => !saved.surfaces.some(s => s.input === p.id)),
       outputs.filter(p => !saved.surfaces.some(s => s.output === p.id)),
@@ -468,7 +467,8 @@ export function createControls({
     if (saved.assignments.some(a => a.parameter.startsWith('pad.cell.') && inputs.some(i => i.id === a.input))) lines.push('D')
     for (const port of inputs) lines.push(`I${port.name}`)
     for (const port of outputs) lines.push(`O${port.name}`)
-    lines.push(`P${pairIn} ${pairOut}`, `B${saved.surfaces.length}`)
+    for (const pair of saved.surfaces.length ? saved.surfaces : [null]) lines.push('P' + pairIndices(pair).join(' '))
+    lines.push(`B${saved.surfaces.length}`)
     if (suggestion) lines.push('N' + pairIndices(suggestion).join(' '))
     lines.push(`F${saved.knobs.list.length} ${saved.knobs.here ? 1 : 0} ${saved.knobs.macros ? 1 : 0}`)
     for (const list of listed()) {
@@ -547,21 +547,21 @@ export function createControls({
       }
       return undefined
     },
-    begin(key) {
+    begin(key, touched = false) {
       refreshSnapshot()
       const target = resolveTarget(snap, key)
       if (!target) {
         active.set(key, null)
         return
       }
-      if (coalescing && coalescing.key === key && coalescing.target.trackId === target.trackId) {
+      if (!touched && coalescing && coalescing.key === key && coalescing.target.trackId === target.trackId) {
         clearCoalescingTimer()
         active.set(key, { target, coalesced: true })
         return
       }
       flushCoalescing()
       endTurn()
-      if (gesture(OP.begin, target.kind, target.trackId, 0) === false) return
+      if (gesture(OP.begin, target.kind, target.trackId, touched ? 1 : 0) === false) return
       active.set(key, { target, coalesced: false })
     },
     set(key, value) {
