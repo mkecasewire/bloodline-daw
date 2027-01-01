@@ -144,7 +144,7 @@ and [Drums](drums.md) about the drum machine, the drum [synth](words.md#synthesi
 - **Juniper** has two oscillators for each voice and can play two whole and at once, with 16 sounds. It comes from Synthin.
 - **Minnow** has three oscillators and a filter that growls, for basses and leads, with 24 sounds. It comes from Synthin.
 - **Sibyl** has two oscillators that can move each other, for sharp leads, bells and strange noises, with 40 sounds. It comes from Synthin.
-- **Pianos**, **Plucked strings**, **Bowed strings**, **Horns and saxophones**, **Woodwinds**, **Mallets and bells** and **Organs and accordion**
+- **Pianos**, **Plucked strings**, **Bowed strings**, **Horns and saxes**, **Woodwinds**, **Mallets and bells** and **Organs and accordion**
   offer 63 instruments from blood-sound by Anomaly. Choose one under **Instrument** or find it by name in **Sounds**. Try **Jazz grand**
   and turn **Hammer** down for a softer note. At 0% each setting has its original sound. **Level** starts at 50%.
   You can automate Level and the settings, but the instrument stays the same for the whole track. **Notice** opens the licences and credits.

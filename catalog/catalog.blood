@@ -382,7 +382,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         BS_PIANOS => .Some("Pianos")
         BS_PLUCKED => .Some("Plucked strings")
         BS_BOWED => .Some("Bowed strings")
-        BS_HORNS => .Some("Horns and saxophones")
+        BS_HORNS => .Some("Horns and saxes")
         BS_WOODWINDS => .Some("Woodwinds")
         BS_MALLETS => .Some("Mallets and bells")
         BS_ORGANS => .Some("Organs and accordion")

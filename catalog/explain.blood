@@ -296,7 +296,7 @@ pub fn search_words(kind: u32) -> str {
         BS_PIANOS => "blood-sound piano grand felt upright jazz concert electric tine reed keys"
         BS_PLUCKED => "blood-sound plucked strings bass guitar harp nylon steel mandolin harpsichord pizzicato psaltery"
         BS_BOWED => "blood-sound bowed strings violin viola cello chamber glass vibraphone mug"
-        BS_HORNS => "blood-sound brass horns trumpet trombone tuba saxophone alto tenor baritone"
+        BS_HORNS => "blood-sound brass horns trumpet trombone tuba saxophones alto tenor baritone"
         BS_WOODWINDS => "blood-sound winds flute piccolo oboe clarinet bassoon recorder ocarina harmonica"
         BS_MALLETS => "blood-sound percussion bells vibraphone marimba xylophone glockenspiel celesta music box kalimba chimes timpani mugs"
         BS_ORGANS => "blood-sound keys organ tonewheel pipe barrel musette accordion"
