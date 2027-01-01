@@ -5,6 +5,8 @@ import { test } from 'node:test'
 const ART_DIR = new URL('./art/', import.meta.url)
 const MAX_FILE_BYTES = 200 * 1024
 const MAX_TOTAL_BYTES = 1024 * 1024
+// Those of the blood-sound windows begin with bs- and the name of the family, and have room of their own.
+const MAX_FAMILY_BYTES = 250 * 1024
 const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 
 function parseHeight(buf, name) {
@@ -43,6 +45,7 @@ test('art strips fit size budgets and divide evenly by their frame count', () =>
   const files = readdirSync(ART_DIR).filter((name) => name.endsWith('.webp') || name.endsWith('.png')).sort()
   assert(files.length > 0, 'web/art/ must contain at least one image')
   let total = 0
+  const families = {}
   for (const name of files) {
     const match = /-(\d+)\.(?:webp|png)$/.exec(name)
     assert(match, `${name}: filename must end with -<frames>.<ext>`)
@@ -50,10 +53,13 @@ test('art strips fit size budgets and divide evenly by their frame count', () =>
     assert(frames > 0, `${name}: frame count must be positive`)
     const buf = readFileSync(new URL(name, ART_DIR))
     assert(buf.length < MAX_FILE_BYTES, `${name}: ${buf.length} bytes exceeds ${MAX_FILE_BYTES}`)
-    total += buf.length
+    const family = /^bs-([a-z]+)-/.exec(name)?.[1]
+    if (family) families[family] = (families[family] ?? 0) + buf.length
+    else total += buf.length
     const height = parseHeight(buf, name)
     assert(height > 0, `${name}: height must be positive`)
     assert.equal(height % frames, 0, `${name}: height ${height} is not divisible by ${frames} frames`)
   }
+  for (const [family, size] of Object.entries(families)) assert(size < MAX_FAMILY_BYTES, `bs-${family}: ${size} bytes exceed ${MAX_FAMILY_BYTES}`)
   assert(total < MAX_TOTAL_BYTES, `total art size ${total} bytes exceeds ${MAX_TOTAL_BYTES}`)
 })

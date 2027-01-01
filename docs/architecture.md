@@ -666,6 +666,8 @@ tempo and uses a session trial for Listen. Neither the worker nor the editor wri
   `catalog/bloodsound.blood` has the lists, one file for each family has its settings. Their order is saved in songs.
 - **Settings** go from -1 to 1 with 0 for "as it was made", so one setting fits every instrument of a family.
 - **The app never depends on the package `bloodsound`**, only on `catalog`: the tables take megabytes.
+- **Windows.** Each family has its front in `app/face_bs_<family>.blood`. `app/face_bloodsound.blood` has the buttons of the instruments, and `bs_knobs`
+  for all settings that a front has not placed itself. Their pictures in `web/art/` begin with `bs-<family>-`, at most 250 KB for a family.
 - **Building** an instrument takes up to a quarter of a second, and up to 12 MB for a harp. It must never happen while a block is made.
 
 ### Effects on notes
