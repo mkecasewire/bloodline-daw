@@ -119,20 +119,20 @@ pub const BS_WOODWINDS_LIST: [Bloodsound; 8] = [
 
 /// The instruments of `BS_MALLETS`, in saved order.
 pub const BS_MALLETS_LIST: [Bloodsound; 14] = [
-    Bloodsound { id: "vibraphone", name: "Vibraphone", home: 72 }
-    Bloodsound { id: "marimba", name: "Marimba", home: 60 }
-    Bloodsound { id: "xylophone", name: "Xylophone", home: 74 }
-    Bloodsound { id: "glockenspiel", name: "Glockenspiel", home: 84 }
-    Bloodsound { id: "celesta", name: "Celesta", home: 76 }
-    Bloodsound { id: "music_box", name: "Music box", home: 76 }
-    Bloodsound { id: "kalimba", name: "Kalimba", home: 72 }
-    Bloodsound { id: "tubular_bells", name: "Tubular bells", home: 60 }
-    Bloodsound { id: "hand_chimes", name: "Hand chimes", home: 72 }
-    Bloodsound { id: "timpani", name: "Timpani", home: 45 }
-    Bloodsound { id: "mug_struck", name: "Mugs", home: 72 }
-    Bloodsound { id: "mug_kit", name: "One mug", home: 60 }
-    Bloodsound { id: "brushed_bronze", name: "Brushed bronze plate", home: 60 }
-    Bloodsound { id: "brushed_piano", name: "Brushed piano strings", home: 60 }
+    Bloodsound { id: "vibraphone", name: "Vibraphone", home: 72, trim: 1.5 }
+    Bloodsound { id: "marimba", name: "Marimba", home: 60, trim: 4.5 }
+    Bloodsound { id: "xylophone", name: "Xylophone", home: 74, trim: 9.5 }
+    Bloodsound { id: "glockenspiel", name: "Glockenspiel", home: 84, trim: 10.2 }
+    Bloodsound { id: "celesta", name: "Celesta", home: 76, trim: 3.8 }
+    Bloodsound { id: "music_box", name: "Music box", home: 76, trim: 4.2 }
+    Bloodsound { id: "kalimba", name: "Kalimba", home: 72, trim: 6.2 }
+    Bloodsound { id: "tubular_bells", name: "Tubular bells", home: 60, trim: 2.9 }
+    Bloodsound { id: "hand_chimes", name: "Hand chimes", home: 72, trim: 3.3 }
+    Bloodsound { id: "timpani", name: "Timpani", home: 45, trim: 13.5 }
+    Bloodsound { id: "mug_struck", name: "Mugs", home: 72, trim: 4.9 }
+    Bloodsound { id: "mug_kit", name: "One mug", home: 60, trim: 3.3 }
+    Bloodsound { id: "brushed_bronze", name: "Brushed bronze plate", home: 60, trim: -5.6 }
+    Bloodsound { id: "brushed_piano", name: "Brushed piano strings", home: 60, trim: 1.4 }
 ]
 
 /// The instruments of `BS_ORGANS`, in saved order.
