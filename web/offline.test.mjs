@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { allowInlineScripts, collectSite, PACKAGES, scriptsOf } from '../tools/build.mjs'
 import { serve } from '../tools/serve.mjs'
-import { startOffline } from './offline.js'
+import { canPreload, startOffline } from './offline.js'
 import { indexRows } from './song-search.js'
 import { asset, cachePrefix, oldCaches, onlyTab } from './sw.js'
 
@@ -79,6 +79,14 @@ test('an interrupted download removes its own cache but never one that was alrea
   names.add(name)
   await assert.rejects(send('install'), /Interrupted/)
   assert.deepEqual([...names], [name])
+})
+
+test('only unmetered connections can fetch instruments ahead of time', () => {
+  assert.equal(canPreload({ onLine: false }), false)
+  for (const connection of [{ saveData: true }, { metered: true }, { type: 'cellular' }, { effectiveType: '2g' }]) {
+    assert.equal(canPreload({ onLine: true, connection }), false)
+  }
+  assert.ok(canPreload({ onLine: true, connection: { type: 'wifi' } }))
 })
 
 test('a file that only some songs need is kept from its first use on, also in the next version', async (t) => {

@@ -275,6 +275,8 @@ priv fn name_box(mut v: ui.View<Msg>, m: Model, x: session.Device, b: u32, h: f6
     let ink = if on { CHALK } else { TEXT }
     write(mut v, "${b + 1}", left + 7.0, top + 2.0, 20.0, 14.0, if on { CHALK } else { DIM_TEXT }, ui.Font.sized(11.0, 0))
     if kind == catalog.BOX_EMPTY { return }
+    let light = patch_light(m.effect_meters, x, b)
+    if light > 0.0 { block(mut v, left + 30.0, top + 7.0, std.f64.max(1.0, 30.0 * light), 4.0, rgb(if on { CHALK } else { LINK })) }
     write(mut v, catalog.BOX_KINDS[kind.to_u64()], left + 7.0, top + 16.0, PATCH_BOX_W - 9.0, 14.0, ink, ui.Font.sized(11.0, 0))
     let index = catalog.box_setting(b, 1)
     if h >= 48.0 && patch_text(m.prefs.notes, x, index, m.value_now(x, index)) is .Some(text) { write(mut v, text, left + 7.0, top + 31.0, PATCH_BOX_W - 13.0, 14.0, ink, ui.Font.sized(11.0, 0)) }

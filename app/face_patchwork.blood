@@ -149,39 +149,11 @@ priv fn rack_jack(mut v: ui.View<Msg>, m: Model, x: session.Device, slots: [Rack
     }
 }
 
-// The app receives one meter for the track. Estimate the activity on each
-// branch using the gains of its boxes and the amounts on their input cables.
-priv fn rack_activity(x: session.Device, level: f64) -> [f64; 16] {
-    let lights = [0.0f64; 16]
-    if !x.on || level <= 0.0 { return lights }
-    let kinds = [0u32; 16]
-    let links = [[0u32; 3]; 16]
-    for b in 0..16u64 {
-        kinds[b] = box_kind(x, b.to_u32())
-        for k in 0..3u32 { links[b][k.to_u64()] = x.params[catalog.box_setting(b.to_u32(), catalog.PATCH_FROM + k).to_u64()].to_u32() }
-    }
-    let order = catalog.patch_order(kinds, links)
-    for i in 0..order.count {
-        let b = order.boxes[i]
-        let j = b.to_u64()
-        let first = catalog.box_setting(b, 0).to_u64()
-        let input = [0.0f64; 3]
-        for k in 0..3u64 {
-            let s = links[j][k]
-            if s == 0 { continue }
-            let signal = if s > 16 || order.late[j][k] { level } else { lights[(s - 1).to_u64()] }
-            input[k] = signal * x.params[first + catalog.PATCH_AMOUNT.to_u64() + k].abs()
-        }
-        let gain = x.params[first + 1]
-        lights[j] = std.f64.min(1.0, match kinds[j] {
-            catalog.BOX_FILTER | catalog.BOX_BEND | catalog.BOX_DELAY => input[0]
-            catalog.BOX_MIXER => (input[0] + input[1] + input[2]) * 2.0 * gain
-            catalog.BOX_AMPLIFIER => input[0] * (gain + input[1]) * if links[j][2] == 0 { 1.0 } else { input[2] }
-            catalog.BOX_OUTPUT => input[0] * gain * if links[j][1] == 0 { 1.0 } else { input[1] }
-            _ => level
-        })
-    }
-    lights
+// Share the box readings between the rack and the smaller panel. Do not show
+// values left over from a different instrument while the next report is on its way.
+fn patch_light(e: EffectMeters, x: session.Device, b: u32) -> f64 {
+    if !x.on || e.device != x.id || e.values.len() != catalog.PATCH_COUNT.to_u64() { return 0.0 }
+    std.f64.min(1.0, e.values[b.to_u64()].to_f64())
 }
 
 // Large boxes have room to show the waveform or the stereo output.
@@ -328,7 +300,6 @@ pub fn draw_patchwork_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let .Some(d) = m.dock else { return }
     let chosen = patch_chosen(d)
     let slots = rack_layout(x)
-    let lit = rack_activity(x, m.wood_level())
     let small = ui.Font.sized(11.0, ui.FACE_SEMIBOLD)
     block(mut v, 0.0, 0.0, 1210.0, 700.0, rgb(RACK_CASE))
     block(mut v, 0.0, 0.0, 864.0, 106.0, rgb(0x222e34))
@@ -358,7 +329,7 @@ pub fn draw_patchwork_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         let index = catalog.PATCH_PRESSURE
         synth_button(mut v, m, x, index, choice_text(m.prefs.notes, x.kind, index, x.params[index.to_u64()]), .Field, 86.0, Msg.Open { menu: .Choice { index, x: 397.0, y: 72.0 } })
     }
-    for b in 0..catalog.PATCH_COUNT { rack_box(mut v, m, x, b, slots[b.to_u64()], lit[b.to_u64()], chosen == b) }
+    for b in 0..catalog.PATCH_COUNT { rack_box(mut v, m, x, b, slots[b.to_u64()], patch_light(m.effect_meters, x, b), chosen == b) }
     for b in 0..catalog.PATCH_COUNT {
         let kind = box_kind(x, b)
         if kind != catalog.BOX_EMPTY && kind != catalog.BOX_OUTPUT { rack_jack(mut v, m, x, slots, b + 1) }
