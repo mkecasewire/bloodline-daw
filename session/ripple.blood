@@ -40,10 +40,10 @@ priv fn ripple_but(mut s: Session, edit: Ripple, from: f64, to: f64, stay: [u32]
     s.p.loop_start = start
     s.p.loop_end = end
     if end - start < MIN_LOOP {
-        // A cut can swallow the loop. Leave a valid, inactive handle at the cut.
-        s.p.loop_on = false
-        s.p.loop_start = std.f64.min(start, MAX_BEATS - MIN_LOOP)
-        s.p.loop_end = s.p.loop_start + MIN_LOOP
+        // A swallowed loop should still span the same bars of music after the cut.
+        let length = before.loop_end - before.loop_start
+        s.p.loop_start = std.f64.min(start, MAX_BEATS - length)
+        s.p.loop_end = s.p.loop_start + length
     }
 
     s.p.bpm = before.bpm.rippled(edit, from, to)

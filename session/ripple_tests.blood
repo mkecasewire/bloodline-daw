@@ -45,7 +45,8 @@ test "ripple removes a whole loop and refuses a take or a shift beyond the last 
     s.set_loop(2.0, 4.0)
     s.set_loop_on(true)
     assert s.ripple(.Remove, 1.0, 5.0)
-    assert !s.project().loop_on && s.project().loop_start == 1.0 && s.project().loop_end == 1.0 + MIN_LOOP
+    // Keep the next two beats playable instead of collapsing the handle to a quarter beat.
+    assert s.project().loop_on && s.project().loop_start == 1.0 && s.project().loop_end == 3.0
     s.add_clip(1, 1, 0.0)
     let last = s.add_clip(2, 1, MAX_BEATS - 1.0) ?? 0
     assert s.ripple(.Insert, 1.0, 2.0)
