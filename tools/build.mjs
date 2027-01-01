@@ -235,6 +235,13 @@ export function collectSite(folder) {
     }
   }
 
+  if (existsSync(join(folder, 'bloodsound'))) {
+    const files = ['NOTICE', 'LICENSE', 'THIRD-PARTY-NOTICES.md']
+    const notice = files.map(file => readFileSync(join(folder, 'bloodsound', file), 'utf8')).join('\n\n')
+    mkdirSync(join(dist, 'bloodsound'), { recursive: true })
+    writeFileSync(join(dist, 'bloodsound/NOTICE.txt'), notice)
+    paths.push('bloodsound/NOTICE.txt')
+  }
   if (existsSync(join(folder, 'synthin'))) {
     cpSync(join(folder, 'synthin', 'NOTICE'), join(dist, 'synthin', 'NOTICE.txt'))
     paths.push('synthin/NOTICE.txt')
