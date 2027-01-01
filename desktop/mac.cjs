@@ -24,6 +24,10 @@ function front(app, window) {
 const WRITING = `!!document.querySelector('dialog:modal') || !getSelection().isCollapsed ||
   !!document.activeElement?.matches('textarea, [contenteditable], input:not([type=range], [type=checkbox], [type=radio], [type=button])')`
 
+// Gives Cmd+Z to what has the keyboard. True if that did something with it.
+const pressZ = shiftKey => `!document.activeElement?.dispatchEvent(new KeyboardEvent('keydown',
+  { key: 'z', code: 'KeyZ', metaKey: true, shiftKey: ${shiftKey}, bubbles: true, cancelable: true }))`
+
 /** The menu bar and the keys. `openFile` takes a path as if macOS had sent it. */
 function behave({ app, Menu, dialog }, window, openFile) {
   const page = window.webContents
@@ -48,9 +52,11 @@ function behave({ app, Menu, dialog }, window, openFile) {
   async function edit(name, action) {
     const writing = !window.isFocused() || await page.executeJavaScript(WRITING).catch(() => true)
     if (!writing) command(name)
-    // Chromium answers these two only when the page is told itself. A dialog of macOS, in front of the window, does answer.
-    else if (action === 'undo:' && window.isFocused()) page.undo()
-    else if (action === 'redo:' && window.isFocused()) page.redo()
+    else if (/^(un|re)do:$/.test(action) && window.isFocused()) {
+      // The fields of the app keep steps of their own and take them back on the key, as when it is pressed.
+      const taken = await page.executeJavaScript(pressZ(action === 'redo:')).catch(() => false)
+      if (!taken) page[action.slice(0, -1)]()
+    }
     else Menu.sendActionToFirstResponder(action)
   }
   async function choose() {
@@ -126,4 +132,4 @@ function moveIn({ app, dialog }, path = process.execPath) {
   }
 }
 
-module.exports = { macKey, front, behave, mayRecord, moveIn }
+module.exports = { macKey, front, pressZ, behave, mayRecord, moveIn }

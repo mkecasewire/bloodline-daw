@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
 import { RATE, expect, test, wav } from './page.mjs'
+import mac from '../../desktop/mac.cjs'
 
 test.use({ viewport: { width: 1440, height: 900 } })
 
@@ -666,4 +667,16 @@ test('the window of a video goes with its song', async ({ page }) => {
   await expect(film).toContainText('Film.mp4')
   await command(page, 'New project')
   await expect(film).toBeHidden()
+})
+
+test('Undo and Redo in the menu of the Mac work in a field of the app', async ({ page }) => {
+  await page.keyboard.press('Control+k')
+  const search = page.getByRole('textbox', { name: 'Find a command, track, clip or audio file' })
+  await expect(search).toBeFocused()
+  await page.keyboard.type('tempo')
+  await expect(search).toHaveValue('tempo')
+  expect(await page.evaluate(mac.pressZ(false))).toBe(true)
+  await expect(search).not.toHaveValue('tempo')
+  expect(await page.evaluate(mac.pressZ(true))).toBe(true)
+  await expect(search).toHaveValue('tempo')
 })
