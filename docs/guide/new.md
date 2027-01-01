@@ -502,6 +502,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Arrange clips and parts
 
+- **Split a linked clip inside a held note.** The note now goes on after the cut. That piece then changes on its own, the line at the
+  bottom says so, and the other copies stay as they are. See [The arrangement](arrangement.md).
 - **Change all selected clips or tracks without a panel.** Press **Ctrl+K** for louder, quieter, fades, pitch, reverse, colours and
   more, or do what **Clean up**, **Correct pitch** and **Even out** did last once more. See
   [Keyboard and mouse shortcuts](shortcuts.md).
