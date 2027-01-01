@@ -94,15 +94,15 @@ pub const BS_BOWED_LIST: [Bloodsound; 8] = [
 
 /// The instruments of `BS_HORNS`, in saved order.
 pub const BS_HORNS_LIST: [Bloodsound; 9] = [
-    Bloodsound { id: "trumpet", name: "Trumpet", home: 60 }
-    Bloodsound { id: "muted_trumpet", name: "Muted trumpet", home: 62 }
-    Bloodsound { id: "trombone", name: "Trombone", home: 50 }
-    Bloodsound { id: "french_horn", name: "French horn", home: 55 }
-    Bloodsound { id: "tuba", name: "Tuba", home: 41 }
-    Bloodsound { id: "alto_sax", name: "Alto sax", home: 60 }
-    Bloodsound { id: "tenor_sax", name: "Tenor sax", home: 55 }
-    Bloodsound { id: "bari_sax", name: "Baritone sax", home: 45 }
-    Bloodsound { id: "scream_sax", name: "Screaming sax", home: 67 }
+    Bloodsound { id: "trumpet", name: "Trumpet", home: 60, trim: -7.9 }
+    Bloodsound { id: "muted_trumpet", name: "Muted trumpet", home: 62, trim: -3.8 }
+    Bloodsound { id: "trombone", name: "Trombone", home: 50, trim: -7.1 }
+    Bloodsound { id: "french_horn", name: "French horn", home: 55, trim: -6.0 }
+    Bloodsound { id: "tuba", name: "Tuba", home: 41, trim: -6.2 }
+    Bloodsound { id: "alto_sax", name: "Alto sax", home: 60, trim: -5.7 }
+    Bloodsound { id: "tenor_sax", name: "Tenor sax", home: 55, trim: -7.6 }
+    Bloodsound { id: "bari_sax", name: "Baritone sax", home: 45, trim: -4.2 }
+    Bloodsound { id: "scream_sax", name: "Screaming sax", home: 67, trim: 4.9 }
 ]
 
 /// The instruments of `BS_WOODWINDS`, in saved order.
