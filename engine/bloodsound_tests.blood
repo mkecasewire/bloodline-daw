@@ -1,0 +1,42 @@
+namespace engine
+
+test "a written note of every blood-sound family sounds, releases and falls silent on the second Stop" {
+    for kind in catalog.BS_PIANOS..catalog.BS_ORGANS + 1 {
+        assert catalog.is_instrument(kind)
+        let .Some(entry) = catalog.bloodsound_at(kind, 0) else { assert false; return }
+        let .Some(e) = Engine.new(48000.0) else { assert false; return }
+        let written = with_notes(plan([1.0], []), [note(0, 48000, entry.home)])
+        assert e.set_plan(with_devices(written, [(9.0, 0.0, kind)])) == PLAN_OK
+        assert e.play(0.0)
+        let (l, r) = render(mut e, 15360, 128)
+        assert loudest(l) > 0.001 && loudest(r) > 0.001
+        e.stop()
+        let _ = render(mut e, 1024, 128)
+        assert !e.is_playing()
+        // The first Stop releases the keys. The second also cuts the tails.
+        e.stop()
+        let _ = render(mut e, 1024, 128)
+        let (a, b) = render(mut e, 512, 128)
+        assert silent(a) && silent(b) && !e.is_ringing()
+    }
+}
+
+test "a blood-sound choice cannot be changed by a short plan, a lane or a motion" {
+    let e = open()
+    let full = with_devices(plan([1.0], []), [(9.0, 0.0, catalog.BS_ORGANS)])
+    assert e.set_plan(full) == PLAN_OK
+    let small = full.slice(0, full.len() - 1)
+    small[14] = 0.0
+    small[settings_at(1) + catalog.BS_LEVEL.to_u64()] = 0.6
+    assert e.set_plan(small) == PLAN_OK
+    small[settings_at(1)] = 1.0
+    assert e.set_plan(small) == PLAN_MATERIAL
+    assert e.set_plan(add_motions(full, [[0.0, 1.0, 4.0, 0.5]])) == PLAN_AUTOMATION
+    let lane = full.clone()
+    lane[17] = 1.0
+    lane[18] = 1.0
+    lane.append_copy([1.0, 0.0, 0.0, 1.0, 0.0, 1.0])
+    assert e.set_plan(lane) == PLAN_AUTOMATION
+    full[settings_at(1)] = 1.0
+    assert e.set_plan(full) == PLAN_OK
+}
