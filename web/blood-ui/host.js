@@ -1144,6 +1144,7 @@ export async function start(opts = {}) {
     throw startupLoss
   }
   runtimeReady = true
+  opts.beforeFirst?.(ui) // Bloodline
   let shownTitle = '' // Bloodline
 
   function clearSchedule() {

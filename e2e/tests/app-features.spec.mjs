@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
-import { RATE, expect, test, wav } from './page.mjs'
 import mac from '../../desktop/mac.cjs'
+import { RATE, expect, panelsOnly, test, wav } from './page.mjs'
 
 test.use({ viewport: { width: 1440, height: 900 } })
 
@@ -46,6 +46,7 @@ let folder
 test.beforeEach(async ({ page }) => {
   folder = mkdtempSync(join(tmpdir(), 'bloodline-features-'))
   await page.addInitScript(standIns)
+  await page.addInitScript(panelsOnly)
   await page.goto('/')
   await control(page, 'Play (Space)').waitFor({ state: 'attached' })
 })

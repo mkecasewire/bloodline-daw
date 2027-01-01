@@ -49,3 +49,34 @@ test('menu, sound list and search restore buttons, order and keyboard focus', {
     await page.close()
   }
 })
+
+// Every place that the project menu has had since the page began.
+function watchMenu() {
+  window.places = []
+  document.addEventListener('DOMContentLoaded', () => new MutationObserver(() => {
+    const menu = document.querySelector('#access button[aria-label="Project menu"]')
+    const x = menu && Math.round(menu.getBoundingClientRect().x)
+    if (menu && !places.includes(x)) places.push(x)
+  }).observe(document.documentElement, { subtree: true, childList: true, attributes: true }))
+}
+
+test('the project menu stays where the first picture has it', {
+  skip: !process.env.BLOODLINE_BROWSER && 'Set BLOODLINE_BROWSER to Chrome or Chromium',
+}, async t => {
+  const server = serve(fileURLToPath(new URL('../dist', import.meta.url)))
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+  const page = await open('about:blank')
+  try {
+    await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${watchMenu})()` })
+    await page.send('Page.navigate', { url: 'http://127.0.0.1:' + server.address().port + '/' })
+    const places = await page.run(`new Promise(done => {
+      const look = () => window.places?.length ? setTimeout(() => done(places), 1000) : setTimeout(look, 20)
+      look()
+    })`)
+    assert.equal(places.length, 1, 'Expected one place, got x = ' + places)
+  } finally {
+    await page.close()
+  }
+})

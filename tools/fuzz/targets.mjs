@@ -1116,6 +1116,8 @@ const CALLS = {
     app_live_note: ['h', 'id', 'channel'],
     app_live_pedal: ['h', 'time'],
     app_panel_keys: ['h', 'channel'],
+    app_auto_windows: ['h', 'channel'],
+    app_face_space: ['h'],
     app_grip_plan: ['h', 'out64'],
     app_chord_pad: ['h', 'id', 'channel'],
     app_gamepad_wanted: ['h'],

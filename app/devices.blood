@@ -146,6 +146,12 @@ pub fn Model.pick_device(mut m: Model, id: u32) {
     m.dock = .Some(e)
 }
 
+// A person chose the effect. Other calls to pick_device only restore a selection.
+fn Model.open_effect(mut m: Model, id: u32) {
+    m.pick_device(id)
+    if m.dock is .Some(d) && d.device == id { m.auto_window() }
+}
+
 /// Scrolls the list of effects by whole rows.
 pub fn Model.scroll_chain(mut m: Model, rows: i64) {
     let .Some(d) = m.dock else { return }
@@ -222,7 +228,7 @@ pub fn Model.on_device(mut m: Model, msg: DeviceMsg, mut cmds: ui.Cmds<Msg>) {
             }
             m.song.commit()
             if made is .Some(id) {
-                m.pick_device(id)
+                m.open_effect(id)
                 focus_row(m, mut cmds)
                 if kind == catalog.ROOM { m.notice = room_warning(m) }
                 if inside { m.notice = stays_out(m, [id]) }
@@ -233,12 +239,12 @@ pub fn Model.on_device(mut m: Model, msg: DeviceMsg, mut cmds: ui.Cmds<Msg>) {
         .TuneBoom | .TuneDeep => ()
         .AddInto { branch } => m.add_into(branch)
         .KeepLevel { keep } => { let _ = m.song.keep_split_level(d.device, keep) }
-        .Pick { id } => m.pick_device(id)
+        .Pick { id } => m.open_effect(id)
         .Step { down } => {
             let chain = m.chain(d.track)
             if chain.is_empty() { return }
             let to = if down { std.num.min(d.row + 1, chain.len() - 1) } else { std.u64.saturating_sub(d.row, 1) }
-            m.pick_device(chain[to].id)
+            m.open_effect(chain[to].id)
             focus_row(m, mut cmds)
         }
         .Shift { down } => {
