@@ -253,8 +253,8 @@ pub fn draw_songs(mut v: ui.View<Msg>, m: Model) {
                 v.row("body", ui.Box { w: .Fill, h: px(6.0 * SONG_STEP), gap: FOLDERS_GAP.to_f32() }) { mut v =>
                     if !small { song_folders(mut v, state, list) }
                     v.col("rows", ui.Box { w: .Fill, h: .Fill, gap: 5.0 }) { mut v =>
-                        if list.rows.is_empty() { label(mut v, "empty", "No saved songs yet.", false) }
-                        else if state.shown.is_empty() { label(mut v, "none", if state.filter.value.trim().is_empty() { "No songs here." } else { "No songs match your search." }, false) }
+                        if list.rows.is_empty() { empty_songs(mut v, m) }
+                        else if state.shown.is_empty() { if state.filter.value.trim().is_empty() { label(mut v, "none", "No songs here.", false) } else { empty_search(mut v, m, "No songs match your search.", .Songs) } }
                         for at in state.first..std.num.min(state.shown.len(), state.first + SONGS_PER_PAGE) {
                             let i = state.shown[at]
                             song_row(mut v, m.prefs.notes, list.rows[i], list.rows[i].id == list.open, state, at - state.first, small, m.prefs.copies.installed)

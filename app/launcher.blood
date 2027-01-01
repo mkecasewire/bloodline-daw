@@ -897,6 +897,7 @@ pub fn draw_launcher(mut v: ui.View<Msg>, m: Model) {
         hold_pointer(mut v, m)
         v.stack("launcher", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.scope("grid", |move msg: GridMsg| -> Msg { Msg.Grid { msg } }) { mut v => draw_grid(m.launch.grid, mut v) }
+            empty_launcher(mut v, m)
             draw_pad_frame(mut v, m)
             draw_capture(mut v, m)
             if m.edit is .Some(e) && m.title_at(e.what) is .Some((x, y, w)) {

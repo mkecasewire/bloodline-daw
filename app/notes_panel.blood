@@ -503,7 +503,7 @@ pub fn draw_notes(mut v: ui.View<Msg>, m: Model) {
             }
         }
         v.on_input(|move e| { pointer(m, e, .NotesEdge) })
-        v.stack("body", ui.Box { w: .Fill, h: .Fill }) { mut v => if steps { draw_step_grid(mut v, m, n.roll) } else { draw_roll(mut v, n.roll, !n.cell) } }
+        v.stack("body", ui.Box { w: .Fill, h: .Fill }) { mut v => if steps { draw_step_grid(mut v, m, n.roll) } else { draw_roll(mut v, n.roll, !n.cell); empty_notes(mut v, m, n.roll) } }
         if m.step_notes.on { hear_step_keys(mut v) }
     }
 }
