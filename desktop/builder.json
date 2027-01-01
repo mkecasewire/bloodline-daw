@@ -1,7 +1,7 @@
 {
   "appId": "io.github.mkecasewire.bloodline",
   "directories": { "output": "../out/desktop", "buildResources": "../out/wizard" },
-  "files": ["*.cjs", "!check.cjs", "!*.test.cjs", "!*.spec.cjs", "package.json", "!node_modules/onnxruntime-node/bin/napi-v6/{darwin,linux}/**", "!node_modules/onnxruntime-node/bin/napi-v6/win32/arm64/**", "!node_modules/onnxruntime-node/bin/napi-v6/win32/x64/dxcompiler.dll"],
+  "files": ["*.cjs", "!check.cjs", "!*.test.cjs", "!*.spec.cjs", "package.json", "!**/*.{test,spec}.*", "!node_modules/onnxruntime-node/bin/napi-v6/{darwin,linux}/**", "!node_modules/onnxruntime-node/bin/napi-v6/win32/arm64/**", "!node_modules/onnxruntime-node/bin/napi-v6/win32/x64/dxcompiler.dll"],
   "asarUnpack": ["node_modules/onnxruntime-node/bin/napi-v6/**"],
   "afterPack": "./licences.mjs",
   "extraResources": [
