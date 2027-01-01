@@ -44,7 +44,7 @@ pub enum RollPart { Grid, Velocity, Styles }
 pub enum RollGrab { None, Empty, Note { ix: u64 }, End { ix: u64 }, Velocity { ix: u64 }, Ramp, Line { ix: u64 }, Shape { tool: ShapeTool }, Style { row: u64 }, ZoomButton }
 
 @derive(Copy, Eq)
-pub enum RollMenu { None, Grid, Scale, Parts, Change, Lane, More, Styles { x: f64, y: f64 } }
+pub enum RollMenu { None, Grid, Player { first: u64 }, Scale, Parts, Change, Lane, More, Styles { x: f64, y: f64 } }
 
 /// A value of the selected notes that can be typed.
 @derive(Copy, Eq)
@@ -59,6 +59,7 @@ pub enum RollMsg {
     Hover { grab: RollGrab }
     Tool { drawing: bool }
     Open { menu: RollMenu }
+    Player { action: PlayerAction }
     Step { ix: u64 }
     Tonic { tonic: i32 }
     Scale { ix: u64 }
@@ -188,6 +189,7 @@ pub struct Roll {
     pub lock: bool = false
     /// What each key of a drum machine or a sampled kit plays, from `first_key` up; empty for other instruments.
     pub drums: Vec<str> = []
+    pub player: PlayerRange = PlayerRange {}
     pub first_key: i32 = 0
     /// The names that somebody gave the keys, with the key switches, and whether they have just changed.
     pub names: Vec<session.KeyName> = []
@@ -1452,6 +1454,7 @@ priv fn command_roll(mut r: Roll, move msg: RollMsg) {
             r.change_each(false) { c, _, them => [if longer { c.stretched([n], unit)[0] } else if n.length - unit < notes.MIN_LENGTH { n } else { c.stretched([n], -unit)[0] } for n in them] }
         }
         .Place => place_note(mut r)
+        .Player { action } => r.player_action(action)
         .Pick { later } => pick_note(mut r, later)
         .Louder { up } => r.change_each(false) { c, _, them => [c.levelled(n, c.level(n) + if up { 0.05 } else { -0.05 }) for n in them] }
         .Delete => r.change_each(false) { _, _, _ => [] }
