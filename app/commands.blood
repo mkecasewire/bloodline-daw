@@ -115,6 +115,7 @@ pub fn commands_on(m: Model, id: u32) -> Vec<Command> {
     all.append_move(similar_commands(m))
     all.append_move(folder_kit_commands(m))
     all.append_move(range_commands())
+    all.push(Command { name: "Automation: Fewer points…", msg: .LaneRange { msg: .Fewer }, reach: .Line, needs: .AutoLane, lanes: true })
     all.push(Command { name: "My chains…", msg: .Chains { msg: .Open }, words: "macro several commands one key" })
     all.push(Command { name: "Take the next steps as a chain", msg: .Chains { msg: .Take }, words: "macro record actions" })
     all.append_move(chain_commands(m))

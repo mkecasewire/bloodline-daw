@@ -11,6 +11,9 @@ takes the marks away.
 
 ## January 2027
 
+- **Make a recorded move easier to edit.** Right-click an [automation lane](automation.md) or a stretch of it and choose
+  **Fewer points…**. Compare the two lines and see the largest difference before you apply the change.
+
 - **Play a jazz quartet or a small orchestra.** Choose either [template](templates.md) for sixteen bars of original music to change. The first time, connect to the internet to get the instruments of blood-sound.
 
 - **See the instrument as soon as you open its panel.** Its drawing floats above the panel when there is room.
