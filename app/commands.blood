@@ -692,6 +692,7 @@ priv fn track_commands(id: u32) -> Vec<Command> {
         Command { name: "Delete track", msg: .DeleteTrack { id }, needs: .Track, track: true },
         Command { name: "Mute track on or off", msg: .ToggleMute { id }, needs: .Track, track: true },
         Command { name: "Solo track on or off", msg: .ToggleSolo { id }, needs: .Track, track: true },
+        Command { name: "Always heard with a solo", msg: .ToggleSoloSafe { id }, needs: .Track, track: true },
         Command { name: "Link to a fader…", msg: .Link { msg: .Make { track: id } }, needs: .Track, track: true },
         Command { name: "Even spread", msg: .SpreadTracks, needs: .Track, track: true },
         Command { name: "Listen first to the track", msg: .Second { msg: .Track { id } }, needs: .Track, track: true },

@@ -132,3 +132,9 @@ pub fn Session.set_track_solo(mut s: Session, id: u32, on: bool) -> bool {
     if kind_of(s.p, id) == .Some(RETURN) { return false }
     edit_track(mut s, id) { mut t => t.solo = on }
 }
+
+/// Keeps this track or group audible alongside solos. Returns already stay open.
+pub fn Session.set_solo_safe(mut s: Session, id: u32, on: bool) -> bool {
+    if kind_of(s.p, id) == .Some(RETURN) { return false }
+    edit_track(mut s, id) { mut t => t.solo_safe = on }
+}

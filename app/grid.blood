@@ -48,6 +48,7 @@ pub struct GridTrack {
     pub level: str = ""
     pub mute: bool = false
     pub solo: bool = false
+    pub solo_safe: bool = false
     /// The side of the crossfader that fades it, and whether that is its own.
     pub side: Option<session.Side> = .None
     pub own_side: bool = true
@@ -93,7 +94,7 @@ pub struct GridCell {
 pub enum GridAction {
     None, Select, Launch, LaunchRow, Stop, Back, StopAll, BackAll, Cancel, Details, Rename,
     Move, Copy, Paste, Clear, Menu, AddRow, Mute, Solo, Side, InsertStop, CloseDetails, Transport,
-    RenameRow, RenameTrack, CopyRow, Record, SelectRow, SelectTrack, DropFile, DropClip, Escape, Choose, Arm, ArmMore
+    RenameRow, RenameTrack, CopyRow, Record, SelectRow, SelectTrack, DropFile, DropClip, Escape, Choose, Arm, ArmMore, SoloSafe
 }
 
 /// A surface event for this view alone.
@@ -368,7 +369,7 @@ priv fn Grid.tap(mut g: Grid, hit: GridHit, twice: bool, ctrl: bool) {
         .StopAll => g.emit(.StopAll, p)
         .BackAll => g.emit(.BackAll, p)
         .Mute => g.emit(.Mute, p)
-        .Solo => g.emit(.Solo, p)
+        .Solo => g.emit(if ctrl { .SoloSafe } else { .Solo }, p)
         .Side => g.emit(.Side, p)
         .Arm => g.emit(if ctrl { .ArmMore } else { .Arm }, p)
         .Add => g.emit(.AddRow, p)
@@ -509,6 +510,7 @@ fn Grid.label(g: Grid) -> str {
     let sound = if track.state == .Next { "Next ${track.target}" } else { grid_source_text(track.state) }
     let mute = if track.mute { " Muted." } else { "" }
     let solo = if track.solo { " Solo." } else { "" }
+    if track.solo_safe { solo.push(" Always heard with a solo unless muted.") }
     let armed = if track.armed { " Armed." } else { "" }
     let many = if g.several() { " ${g.picked.len()} cells chosen." } else { "" }
     let side = if track.side is .Some(x) { " Side ${side_name(x)} of the crossfader." } else { "" }
@@ -697,7 +699,7 @@ priv fn grid_strip(mut v: ui.View<GridMsg>, t: GridTrack, x: f64, bottom: f64) {
     grid_block(mut v, x + 5.0 + std.f64.round(27.0 * UNITY), bottom + 37.0, 1.0, 6.0, rgb(TEXT))
     grid_face(mut v, x + 34.0, bottom, 34.0, GRID_BOTTOM, "R", if t.armed { .Record } else { .Plain })
     grid_face(mut v, x + 68.0, bottom, 34.0, GRID_BOTTOM, "M", if t.mute { .Muted } else { .Plain })
-    grid_face(mut v, x + 102.0, bottom, 34.0, GRID_BOTTOM, "S", if t.solo { .On } else { .Plain })
+    grid_face(mut v, x + 102.0, bottom, 34.0, GRID_BOTTOM, if t.solo_safe { "S+" } else { "S" }, if t.solo { .On } else { .Plain })
 }
 
 priv fn grid_record_text(record: GridRecord) -> str {
