@@ -1,4 +1,6 @@
 const assert = require('node:assert/strict')
+const { EventEmitter } = require('node:events')
+const { sample } = require('./unmix-probe.cjs')
 const { spawn } = require('node:child_process')
 const { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs')
 const { tmpdir } = require('node:os')
@@ -33,6 +35,7 @@ async function installed(t, { model, spoil, ...options } = {}) {
   return { folder, contents, files, server, news, start }
 }
 
+const makeProbe = async () => ({ mel: new Float32Array(800 * 128), spectrum: new Float32Array(4 * 801 * 1025) })
 const mel = () => new Float32Array(800 * 128).fill(0.25)
 const spectrum = () => Float32Array.from({ length: 4 * 801 * 1025 }, (_, i) => Math.floor(i / (801 * 1025)) + 1)
 
@@ -105,7 +108,7 @@ test('the model answers, a crash is reported and the next piece works', async t 
     for (let plane = 0; plane < 16; plane++) assert.equal(masks[plane * 801 * 1025 + 7], 2 * (plane % 4 + 1) + 0.5)
   }
   await works()
-  assert.equal(readFileSync(join(folder, 'way.txt'), 'utf8'), 'cpu')
+  assert.equal(JSON.parse(readFileSync(join(folder, 'way.txt'), 'utf8')).way, 'cpu')
   const crashed = parts.run(mel(), spectrum())
   setImmediate(() => child.kill('SIGSEGV'))
   assert.equal(await crashed, 'broken')
@@ -122,7 +125,7 @@ test('the model answers, a crash is reported and the next piece works', async t 
 
 test('a graphics card that fails leaves the work to the processor, which is remembered', async t => {
   const asked = []
-  const { folder, start } = await installed(t, { ways: ['none', 'cpu'], launch() {
+  const { folder, start } = await installed(t, { ways: ['none', 'cpu'], expected: [], makeProbe, launch() {
     const child = launch()
     const { postMessage } = child
     child.postMessage = (data) => { if (data.way) asked.push(data.way); postMessage(data) }
@@ -137,4 +140,69 @@ test('a graphics card that fails leaves the work to the processor, which is reme
   const damaged = start()
   assert.equal(await damaged.run(mel(), spectrum()), 'broken')
   assert.equal((await damaged.state()).state, 'partial')
+})
+
+
+// The probe and the song have different inputs and answers. A probe must never reach the song.
+async function card(t, fault) {
+  const calls = []
+  const masks = new Float32Array(16 * 801 * 1025).fill(0.5)
+  const expected = fault === 'unavailable' ? null : sample(masks)
+  function launch() {
+    const child = new EventEmitter()
+    let way
+    child.kill = () => {
+      calls.push('end ' + way)
+      child.emit('exit', 0)
+    }
+    child.postMessage = data => {
+      if (data.way) { way = data.way; return }
+      const checking = data.mel[0] === 0
+      calls.push(way + (checking ? ' check' : ' song'))
+      if (way === 'dml' && fault === 'hang' && !checking) return
+      masks.fill(checking ? (fault === 'wrong' ? 0.02 : 0.5005) : way === 'cpu' ? 2 : 1)
+      queueMicrotask(() => child.emit('message', { masks }))
+    }
+    return child
+  }
+  const { start, folder } = await installed(t, { launch, expected, makeProbe, ways: ['dml', 'cpu'], cardLimit: 50 })
+  const first = start()
+  await first.fetch()
+  const input = [mel(), spectrum()]
+  const run = async (parts = first) => (await parts.run(...input))[0]
+  return { calls, run, start, memo: join(folder, 'way.txt') }
+}
+
+test('without bundled reference values a card cannot be trusted', async t => {
+  const { calls, run, memo } = await card(t, 'unavailable')
+  writeFileSync(memo, 'dml')
+  assert.equal(await run(), 2)
+  assert.deepEqual(calls, ['cpu song'])
+})
+
+test('finite but wrong graphics results select the processor, including after restart', async t => {
+  const { calls, run, start } = await card(t, 'wrong')
+  assert.equal(await run(), 2)
+  assert.equal(await run(start()), 2)
+  assert.deepEqual(calls, ['dml check', 'end dml', 'cpu song', 'cpu song'])
+})
+
+test('a bare card choice is rechecked, then trusted only for this runtime, model and settings', async t => {
+  const { calls, run, memo, start } = await card(t)
+  writeFileSync(memo, 'dml')
+  assert.equal(await run(), 1)
+  assert.equal(await run(start()), 1)
+  assert.deepEqual(calls, ['dml check', 'dml song', 'dml song'])
+  const saved = JSON.parse(readFileSync(memo, 'utf8'))
+  for (const field of ['runtime', 'sum', 'settings']) {
+    writeFileSync(memo, JSON.stringify({ ...saved, [field]: 'old' }))
+    assert.equal(await run(), 1)
+    assert.deepEqual(calls.slice(-2), ['dml check', 'dml song'])
+  }
+})
+
+test('a card that hangs on a song after passing the check is ended before CPU retry', async t => {
+  const { calls, run } = await card(t, 'hang')
+  assert.equal(await run(), 2)
+  assert.deepEqual(calls, ['dml check', 'dml song', 'end dml', 'cpu song'])
 })
