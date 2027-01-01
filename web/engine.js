@@ -20,6 +20,7 @@ export class Engine {
     const x = instantiate(module)
     // Whether it has the instruments of blood-sound.
     this.families = !!familiesIn(module)
+    this.omitFamilies = WebAssembly.Module.customSections(module, 'omit-families').length > 0
     this.x = x
     this.handle = x.bl_open(rate)
     if (!this.handle) throw Error(`The audio engine does not support ${rate} Hz`)
@@ -59,9 +60,9 @@ export class Engine {
     this.families = true
   }
 
-  /** Returns 0, or the engine's error code. With `late`, instruments that are not loaded yet are silent; an export never leaves them out. */
+  /** Returns 0, or the engine's error code. With `late`, instruments that are not loaded yet are silent; only a confirmed export can omit them. */
   plan(words, late = false) {
-    if (!late && usesFamilies(words) && !this.families) throw Error('The instruments of blood-sound have not been loaded.')
+    if (!late && !this.families && !this.omitFamilies && usesFamilies(words)) throw Error('The instruments of blood-sound have not been loaded.')
     return lend(this.x, [words], (ptr, length) => this.x.bl_plan(this.handle, ptr, length))
   }
 
