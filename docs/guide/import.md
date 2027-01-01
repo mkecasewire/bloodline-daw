@@ -34,6 +34,12 @@ without a name is called after it. Channel 10 plays the drum machine, where note
 matching pad can be silent. A part without an instrument in the file starts with a [synth](words.md#synthesiser). If the
 instrument changes within a track, the notes from there get a track of their own.
 
+For MIDI files, sheet music and Guitar Pro songs, Bloodline checks the lowest and highest notes of each part.
+If a flute part goes below the range of the concert flute, for example, the whole part plays on another sound.
+Bloodline downloads the instruments of blood-sound once. If it cannot get them, it uses built-in sounds
+and tells you in the status bar. Import again when you are online to get the other sounds.
+When the parts bring your song to 16 tracks or more, Bloodline uses lighter built-in sounds to keep up with playback.
+
 Volume and [pan](words.md#pan) set the [mixer](words.md#mixer), and become [automation](automation.md) where they move. The sustain
 pedal, modulation, pressure (aftertouch) and [pitch](words.md#pitch) bends carry over. A file can say how far the pitch wheel bends, up to 24 [semitones](words.md#semitone);
 the track then [bends as far](playing.md), and an exported file says it too. Markers become named parts of
