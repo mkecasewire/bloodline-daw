@@ -24,3 +24,35 @@ test "wavetable face shows every setting and a position dial edits the song" {
     assert turned_to(r, catalog.WT_POSITION_A) > before
     assert r.m.song.undo() && turned_to(r, catalog.WT_POSITION_A) == before
 }
+
+test "wavetable face after turning position matches a freshly opened face" {
+    let (w, h) = WAVETABLE_FACE
+    let r = table_rig(w, h)
+    r.m.face.device = edited(r)
+    r.m.face.front = true
+    r.redraw()
+    let (x, y, cw, ch) = r.control("Osc A position")
+    let centre = (x + cw / 2.0, y + ch / 2.0)
+    r.drag(0, centre, (centre.0, centre.1 - 32.0))
+    r.redraw()
+    let pos = turned_to(r, catalog.WT_POSITION_A)
+    let z = ui.engine.StrokeInst {
+        ctrl: std.simd.f32x4.splat(0.0),
+        end_w: std.simd.f32x4.splat(0.0),
+        arc: std.simd.f16x4.splat(0.0),
+        ink: std.simd.f16x4.splat(0.0),
+        meta: std.simd.u32x4.splat(0),
+    }
+    let buf = Vec.filled<ui.engine.StrokeInst>(4096, z)
+    let after = r.s.copy_strokes(mut buf)
+
+    let fresh = table_rig(w, h)
+    let id = edited(fresh)
+    assert fresh.m.song.set_device_param(id, catalog.WT_POSITION_A, pos)
+    fresh.m.face.device = id
+    fresh.m.face.front = true
+    fresh.redraw()
+    let expected = fresh.s.copy_strokes(mut buf)
+    assert after == expected
+}
+

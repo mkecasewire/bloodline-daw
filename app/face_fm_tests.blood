@@ -64,3 +64,49 @@ test "a knob in the face of the FM synth changes the song, and a click chooses a
     assert fm_face_now(h, id).1 == 3
     assert close_surface(h)
 }
+
+priv fn fm_face_set_param(h: u64, id: u32, index: u32, value: f64) {
+    let .Some(s) = std.hot.try_box_take<State>(h) else { return }
+    defer { std.hot.box_put<State>(h, move s) }
+    assert s.model.song.set_device_param(id, index, value)
+}
+
+priv fn fm_face_param(h: u64, id: u32, index: u32) -> f64 {
+    let .Some(s) = std.hot.try_box_take<State>(h) else { return -1.0 }
+    defer { std.hot.box_put<State>(h, move s) }
+    if s.model.song.device(id) is .Some(x) { x.params[index.to_u64()] } else { -1.0 }
+}
+
+test "the FM synth face after turning a knob matches a freshly opened face" {
+    let z = ui.engine.StrokeInst {
+        ctrl: std.simd.f32x4.splat(0.0),
+        end_w: std.simd.f32x4.splat(0.0),
+        arc: std.simd.f16x4.splat(0.0),
+        ink: std.simd.f16x4.splat(0.0),
+        meta: std.simd.u32x4.splat(0),
+    }
+    let out = Vec.filled<ui.engine.StrokeInst>(4096, z)
+    let h = open_surface(1280.0, 720.0, false)
+    let id = fm_face_add(h, catalog.FM)
+    let header = [0u32; 32]
+    assert app_face_open(h, id, 980.0, 600.0, true) && app_face_front(h, 1)
+    let _ = step_surface(h, 1, 0, 0, 0, 0, mut header)
+    // Feedback knob on the right of the FM face.
+    let x: i32 = 691 * 16
+    let _ = step_surface(h, 2, 4, 0, x, 260 * 16, mut header)
+    let _ = step_surface(h, 3, 3, 0, x, 220 * 16, mut header)
+    let _ = step_surface(h, 4, 5, 0, x, 220 * 16, mut header)
+    let _ = step_surface(h, 5, 0, 0, 0, 0, mut header)
+    let after = read_surface_strokes(h, mut out)
+    let feedback = fm_face_param(h, id, catalog.FM_FEEDBACK)
+    assert close_surface(h)
+
+    let fresh = open_surface(1280.0, 720.0, false)
+    let fid = fm_face_add(fresh, catalog.FM)
+    fm_face_set_param(fresh, fid, catalog.FM_FEEDBACK, feedback)
+    assert app_face_open(fresh, fid, 980.0, 600.0, true) && app_face_front(fresh, 1)
+    let _ = step_surface(fresh, 1, 0, 0, 0, 0, mut header)
+    assert read_surface_strokes(fresh, mut out) == after
+    assert close_surface(fresh)
+}
+
