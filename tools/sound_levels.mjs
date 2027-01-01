@@ -6,7 +6,7 @@
 //   node tools/sound_levels.mjs --save out/x.json  keeps the numbers; --table prints them all
 //
 // A new sound or instrument: build, run with --write, build, run again. The level of a sound is that of a phrase that suits it, at
-// strength 100, on a track at 0 dB. A sound that has to be quieter goes in ACCEPTED with its reason. The sounds of Drip Synth get their
+// strength 100, on a track at 0 dB. The families of blood-sound are compared by one line at three strengths instead. A sound that has to be quieter goes in ACCEPTED with its reason. The sounds of Drip Synth get their
 // level in the engine, because its own Sound control chooses them too: always build between --write and the next run.
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -29,8 +29,11 @@ const STRENGTH = 100 / 127
 const DRUMS = 103
 const GRANULAR = 109
 const DRIP = 125
-/** What a sound may be, in LUFS, dBFS and dB. Drums have the level of the kits, whose settings are in many songs. */
-export const LIMITS = { level: -18, around: 2, drums: -24.8, aroundDrums: 1.5, chain: 2, peak: 0, offset: -40, click: 12 }
+/**
+ * What a sound may be, in LUFS, dBFS and dB. Drums have the level of the kits, whose settings are in many songs. The families of
+ * blood-sound have the level of a line, `line`: see `lines`.
+ */
+export const LIMITS = { level: -18, around: 2, line: -21, aroundLine: 3, drums: -24.8, aroundDrums: 1.5, chain: 2, peak: 0, offset: -40, click: 12 }
 
 /** Sounds that are too quiet on purpose, by "instrument: name": the least LUFS each may have, and why. All other limits hold. */
 const CHORDS = 'a chord of its many voices reaches full level long before one line is loud'
@@ -100,6 +103,21 @@ export function parts(group, home = 0) {
   return { phrase: phrase.map(([start, length, pitch]) => [start, length, pitch + by]), note, chord: chord.map((pitch) => [0, 2, pitch + by]) }
 }
 
+/**
+ * Whether a sound has the level of a line: those of blood-sound (`BS_PIANOS` to `BS_ORGANS`) except pads. They get louder with the
+ * strength far more than others, and a chord would make a solo violin 9 dB too quiet beside a flute.
+ */
+const byLine = (sound) => sound?.kind >= 142 && sound.kind <= 148 && sound.group !== 'Pad'
+
+/** One line around the home key, soft, medium and hard: with held notes, and with short ones. */
+export const lines = (home) => [45, 80, 115].map((strength) => [
+  [0, 4, 7, 2].map((up, i) => [1.2 * i, 1.15, home + up, strength / 127]),
+  [0, 4, 7, 2, 0, 7, 4, 0].map((up, i) => [0.3 * i, 0.15, home + up, strength / 127]),
+])
+
+/** The level of a line: at each strength that of the notes which suit the instrument, as a slow bow is hardly heard on short ones. */
+export const lineLevel = (levels) => levels.reduce((sum, pair) => sum + Math.max(...pair), 0) / levels.length
+
 // What a ready chain is made for, and a sound that stands for it.
 const SOURCES = { Voice: 'Voices', Drums: 'Drum machine', Bass: 'Synth: Bass', Guitar: 'Strings', Keys: 'Electric piano', Special: 'Electric piano', Main: 'Electric piano' }
 
@@ -159,7 +177,7 @@ function openPlayer() {
     return recordings.get(id)
   }
 
-  /** Plays rows of start, length and pitch until they have rung out, or for `most` seconds. */
+  /** Plays rows of start, length, pitch and, if it is not 100, strength until they have rung out, or for `most` seconds. */
   return async function play({ kind, values, pads, slots }, rows, { effects = [], most = 20 } = {}) {
     const song = structuredClone(empty)
     const device = (id, of, params, samples = []) => ({ id, kind: of, on: true, params, samples, plugin: null, key: 0, key_before: false, motions: [], original: null })
@@ -170,7 +188,7 @@ function openPlayer() {
     if (kind === GRANULAR) used[0] = 100
     pads.forEach((name, i) => { used[i * slots / pads.length] = 100 + names.indexOf(name) })
     const end = Math.max(...rows.map(([start, length]) => start + length)) + LEAD
-    song.notes = [{ id: 3, notes: rows.toSorted((a, b) => a[0] - b[0] || a[2] - b[2]).flatMap(([start, length, pitch]) => [start + LEAD, length, pitch, STRENGTH, 0]) }]
+    song.notes = [{ id: 3, notes: rows.toSorted((a, b) => a[0] - b[0] || a[2] - b[2]).flatMap(([start, length, pitch, strength = STRENGTH]) => [start + LEAD, length, pitch, strength, 0]) }]
     song.project = {
       ...song.project, bpm: [{ beat: 0, bpm: 60, ramp: false }], master_gain: 1, main_effects: [], next_id: 1000,
       tracks: [{ id: 1, name: 'Sound', colour: 0, gain: 1, pan: 0, mute: false, solo: false, kind: 0, group: 0, sends: [], instrument: device(2, kind, values, used), effects: effects.map((e, i) => ({ ...device(10 + i, e.kind, e.values, Array(e.slots).fill(0)), branch: e.branch })), lanes: [], motions: [], macros: [], delay: 0, frozen: null }],
@@ -251,7 +269,7 @@ export function ringOf(sides, off) {
 }
 
 /** The level of a sound, and of a chain with the sound that stands for its track. */
-const goalOf = (group) => group === 'Drums' ? LIMITS.drums : LIMITS.level
+const goalOf = (group, sound) => byLine(sound) ? LIMITS.line : group === 'Drums' ? LIMITS.drums : LIMITS.level
 
 export async function measure(play, { sound, chain, source }) {
   if (chain) {
@@ -266,8 +284,11 @@ export async function measure(play, { sound, chain, source }) {
   }
   const { phrase, note, chord } = parts(sound.group, sound.home)
   const [melody, single, together] = [await play(sound, phrase), await play(sound, note), await play(sound, chord)]
+  const played = []
+  for (const pair of byLine(sound) ? lines(sound.home) : []) played.push([await play(sound, pair[0]), await play(sound, pair[1])])
   return {
-    lufs: loudness(melody), alone: loudness(single), chord: loudness(together), peak: Math.max(...[melody, single, together].map(peakOf)),
+    lufs: played.length ? lineLevel(played.map((pair) => pair.map(loudness))) : loudness(melody), alone: loudness(single), chord: loudness(together),
+    peak: Math.max(...[melody, single, together, ...played.flat()].map(peakOf)),
     offset: Math.max(offsetOf(single), offsetOf(together)), ...clicksOf(single, LEAD, LEAD + 2), ring: ringOf(single, LEAD + 2),
   }
 }
@@ -279,10 +300,10 @@ if (!isMainThread) {
 }
 
 /** What is wrong with a sound, in words. */
-export function faults({ title, group, chain, found }) {
+export function faults({ title, group, sound, chain, found }) {
   if (found.error) return [found.error]
-  const level = goalOf(group)
-  const around = chain ? LIMITS.chain : group === 'Drums' ? LIMITS.aroundDrums : LIMITS.around
+  const level = goalOf(group, sound)
+  const around = chain ? LIMITS.chain : byLine(sound) ? LIMITS.aroundLine : group === 'Drums' ? LIMITS.aroundDrums : LIMITS.around
   const off = found.lufs - level
   const allowed = off < 0 && found.lufs >= ACCEPTED[title]?.least
   return [
@@ -337,9 +358,11 @@ export function trimOf(job) {
   const { group, sound, found } = job
   if (sound.instrument === CHORD_LIMIT && sound.trim !== 0 && !faults(job).length) return sound.trim
   const room = sound.level < 0 ? Infinity : 20 * Math.log10(sound.top / sound.values[sound.level])
-  const by = Math.min(goalOf(group) - found.lufs, LIMITS.peak - 0.1 - found.peak, room)
+  const off = goalOf(group, sound) - found.lufs
+  const by = Math.min(off, LIMITS.peak - 0.1 - found.peak, room)
   // Songs that saved a sound know it by its level, so a sound that has one keeps it while it is near enough.
-  if (sound.trim !== 0 && Math.abs(by) <= 0.5 && found.peak <= LIMITS.peak) return sound.trim
+  const near = byLine(sound) ? Math.abs(off) <= LIMITS.aroundLine : sound.trim !== 0 && Math.abs(by) <= 0.5
+  if (near && found.peak <= LIMITS.peak) return sound.trim
   return Math.round((sound.trim + by) * 10) / 10
 }
 

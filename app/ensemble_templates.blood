@@ -17,7 +17,7 @@ priv fn ensemble_space(mut m: Model, tracks: [(u32, f64, f64)], hall: bool) {
 priv fn quartet_song(mut m: Model) {
     start_style(mut m, "Blue Porcelain", 116.0, 7, .Major)
     let group = add_bus(mut m, "Rhythm section", 5)
-    let piano = add_member(mut m, group, "Jazz grand", 8, 0.6, catalog.BS_PIANOS, 0)
+    let piano = add_member(mut m, group, "Jazz grand", 8, 0.46, catalog.BS_PIANOS, 0)
     let bass = add_member(mut m, group, "Upright bass", 5, 0.62, catalog.BS_PLUCKED, 0)
     let kit = add_member(mut m, group, "Jazz brushes", 0, 0.7, catalog.BS_DRUMS, 1)
     let sax = add_part(mut m, "Alto sax", 1, 0.94, catalog.BS_HORNS, 5)
@@ -77,9 +77,9 @@ priv fn orchestra_song(mut m: Model) {
     let group = add_bus(mut m, "Winds", 1)
     let horn = add_member(mut m, group, "French horn", 1, 0.57, catalog.BS_HORNS, 3)
     let oboe = add_member(mut m, group, "Oboe", 3, 0.9, catalog.BS_WOODWINDS, 2)
-    let strings = add_part(mut m, "Chamber strings", 7, 0.5, catalog.BS_BOWED, 3)
-    let harp = add_part(mut m, "Concert harp", 4, 0.46, catalog.BS_PLUCKED, 8)
-    let drums = add_part(mut m, "Timpani", 0, 0.45, catalog.BS_MALLETS, 9)
+    let strings = add_part(mut m, "Chamber strings", 7, 0.294, catalog.BS_BOWED, 3)
+    let harp = add_part(mut m, "Concert harp", 4, 0.635, catalog.BS_PLUCKED, 8)
+    let drums = add_part(mut m, "Timpani", 0, 0.181, catalog.BS_MALLETS, 9)
     ensemble_space(mut m, [(strings, -0.14, 0.27), (horn, -0.28, 0.36), (oboe, 0.12, 0.29), (harp, -0.45, 0.34), (drums, 0.26, 0.24)], true)
     let chords = [
         [50i32, 57, 65, 69], [48, 55, 64, 67], [41, 53, 57, 65], [45, 52, 60, 64],
@@ -105,7 +105,7 @@ priv fn orchestra_song(mut m: Model) {
         if i >= 2 { put_clips(mut m, horn, "Answers", bar, 2, 1, in_steps([(17, 6, voice[1]), (23, 8, voice[2])], strength)) }
         if i >= 4 { put_clips(mut m, drums, "Downbeats", bar, 2, 1, in_steps([(0, 4, 45), (14, 2, 40), (16, 4, 45)], strength)) }
     }
-    move_over(mut m, strings, 0, session.VOLUME, [(0, 0.38), (8, 0.51), (14, 0.69), (16, 0.36)])
+    move_over(mut m, strings, 0, session.VOLUME, [(0, 0.224), (8, 0.3), (14, 0.406), (16, 0.212)])
     name_parts(mut m, [(0, "Harp and strings"), (4, "Horn answers"), (8, "All together"), (14, "Home")], (8, 16))
     choose_track(mut m, oboe)
 }
