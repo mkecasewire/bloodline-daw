@@ -113,13 +113,13 @@ Drop one video on the arrangement. It opens in a small window and keeps step wit
 
 - **Starts at** says where the video begins. Type a bar such as `5.1.1`, or click **At the marker**.
 - **Sound on a track** puts the sound of the video on a new track. The window itself is silent. The sound moves along with
-  **Starts at** unless you moved or cut it. After reopening the song, move the sound yourself to match the picture.
+  **Starts at** unless you moved or cut it. The link now survives reopening the song. Unfreeze this track before moving the video.
 - The cross hides the window. Choose **Import › Video** in the project menu to show it again.
 - **Remove** takes the video out of the song. **Undo** brings it back.
 
 A strip under the ruler shows pictures as the browser reads them. Thin lines mark strong cuts. Click there to
 move the start marker, or drag a clip or part close to a cut to snap to it. Hold **Alt** to ignore snapping.
-The strip looks for cuts in the visible part. Quick flashes, subtle cuts and two cuts less than half a second apart can be missed.
+The strip looks for cuts in view. **Next cut in the video** can keep looking beyond it. Quick flashes, subtle cuts and two cuts less than half a second apart can be missed.
 
 - Click the **fps** button until it matches the file. **Alt+,** and **Alt+.** step one picture back and forward.
   The clock beside the pictures and the **Time** ruler show hours, minutes, seconds and frames, counting every frame.

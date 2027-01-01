@@ -1,0 +1,12 @@
+namespace notes;
+
+test "player ranges include their easy spans and recognise whole names" {
+    for i in 0..PLAYER_RANGES.len() {
+        let (name, low, from, to, high) = PLAYER_RANGES[i]
+        assert low >= 0 && low <= from && from <= to && to <= high && high <= 127
+        assert player_range(name) == .Some(i)
+    }
+    assert player_range("1. ALTO-FLUTE") == player_range("Alto flute")
+    assert player_range("Lead tenor saxophone") == player_range("Tenor sax")
+    assert player_range("Sharp pad").is_none()
+}
