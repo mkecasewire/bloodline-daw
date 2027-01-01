@@ -378,6 +378,31 @@ On **Bowed glass** and **Bowed mug**, raise **Split** to hear two pitches and **
 
 Zero keeps each instrument's own sound. A setting only affects instruments that use it. Keys outside the playing range stay silent.
 
+## Mallets, bells and found objects
+
+Try **Vibraphone** with a short note, then hold the same key. Letting go brings a damper down
+on the bar. Turn **Release** up to slow it down. Turn **Ring** down for a short tap or up to let
+the sound last. Above the middle, Ring also lifts the damper. All the way up, the note rings
+freely even after you let go.
+
+- **Tubular bells** and **Celesta** have dampers too. The highest celesta notes (key 96 and up)
+  always ring freely.
+- **Marimba**, **Xylophone**, **Glockenspiel**, **Kalimba**, **Hand chimes** and **Timpani**
+  fade on their own, however short the note. Try **Tap** and **Thump** to change the stroke.
+  **Touch** spreads soft and hard strokes further apart in volume. **Variation** makes repeated
+  strokes less even. **Soft strokes** takes the edge off the quietest ones.
+- In **Music box**, a tooth rings until the next pin catches it. Close the **Lid** for a muffled
+  sound or bring up **Pin click** and **Shimmer** to hear the mechanism and the other teeth.
+- **Mugs** plays a different pitch on each key. **One mug** hits the same cup in different places.
+  Both ring after you let go. Try **Hardness** to change the tip that strikes the cup.
+- Hold a key to brush a **Brushed bronze plate** or **Brushed piano strings**. **Brush speed**
+  sets how fast the brush circles and **Swirl** brings out each turn. Try **Wires** and **Hiss**
+  for a rougher sound. Letting go lifts the brush. The plate rings on. The strings have dampers
+  below key 89.
+
+**Brightness** and **Ring** work on all fourteen sounds. The middle of each setting gives the
+original sound. Keys far outside the playing range stay silent.
+
 ## Winds and brass
 
 Click the name of the sound for flutes, a clarinet, saxophones, a trumpet, a trombone and more. **Woodwind section**, **Brass section** and **Flute choir** are whole groups.

@@ -1,0 +1,108 @@
+/// The fourteen instruments of Mallets.
+namespace bloodsound
+
+test "mallets play both ends of each setting and every setting changes a sound" {
+    let (.Some(a), .Some(b)) = (Family.new(catalog.BS_MALLETS, 12000.0), Family.new(catalog.BS_MALLETS, 12000.0)) else { assert false; return }
+    let (al, ar, bl, br) = ([0.0f32; 256], [0.0f32; 256], [0.0f32; 256], [0.0f32; 256])
+    let unchanged = ""
+    for k in 0..catalog.BS_MALLETS_CONTROLS.len() {
+        let param = catalog.BS_CONTROLS + k.to_u32()
+        let changed = false
+        for j in 0..catalog.BS_MALLETS_LIST.len() {
+            let key = catalog.BS_MALLETS_LIST[j].home
+            assert a.set(catalog.BS_INSTRUMENT, j.to_f64()) && b.set(catalog.BS_INSTRUMENT, j.to_f64())
+            assert a.set(param, -1.0) && b.set(param, 1.0)
+            // Let smoothed settings settle before striking. Darkening acts only on very soft strokes.
+            assert a.render(mut al, mut ar) && b.render(mut bl, mut br)
+            let velocity = if catalog.BS_MALLETS_CONTROLS[k].key == "exc.dark_db" { 0.04 } else { 0.7 }
+            assert a.press(key, key.to_f64(), velocity, false) && b.press(key, key.to_f64(), velocity, false)
+            for n in 0..4 {
+                if n == 2 { a.note_off(key); b.note_off(key) }
+                assert a.render(mut al, mut ar) && b.render(mut bl, mut br)
+                for t in 0..al.len() {
+                    assert al[t].abs() < 1.0 && ar[t].abs() < 1.0 && bl[t].abs() < 1.0 && br[t].abs() < 1.0
+                    if (al[t] - bl[t]).abs() + (ar[t] - br[t]).abs() > 0.000001 { changed = true }
+                }
+            }
+        }
+        assert a.set(param, 0.0) && b.set(param, 0.0)
+        if !changed { unchanged = "${unchanged} ${catalog.BS_MALLETS_CONTROLS[k].name}" }
+    }
+    assert unchanged == ""
+}
+
+test "mallets reject distant keys and Stop silences a hard eight note chord" {
+    let .Some(i) = Family.new(catalog.BS_MALLETS, 48000.0) else { assert false; return }
+    for j in 0..catalog.BS_MALLETS_LIST.len() {
+        assert i.set(catalog.BS_INSTRUMENT, j.to_f64())
+        assert i.press(0, 0.0, 1.0, false) && i.press(127, 127.0, 1.0, true)
+        assert bs_loudest(mut i, 32) == 0.0
+        let home = catalog.BS_MALLETS_LIST[j].home
+        for step in [12u32, 0, 16, 19, 7, 22, 24, 28] {
+            let key = home - 12 + step
+            assert i.press(key, key.to_f64(), 1.0, false)
+        }
+        let peak = bs_loudest(mut i, 96)
+        assert peak > 0.01 && peak < 1.0
+        i.silence()
+        assert bs_loudest(mut i, 1) < 1.0 && !i.active() && bs_loudest(mut i, 2) == 0.0
+    }
+}
+
+// The home note and the four-note chord of sound_levels, moved to its register.
+priv fn mallet_level(index: u64, chord: bool) -> f32 {
+    let .Some(i) = Family.new(catalog.BS_MALLETS, 48000.0) else { assert false; return 0.0 }
+    assert i.set(catalog.BS_INSTRUMENT, index.to_f64())
+    let home = catalog.BS_MALLETS_LIST[index].home
+    for step in [12u32, 0, 16, 19] {
+        let key = home - 12 + step
+        assert i.press(key, key.to_f64(), 100.0 / 127.0, false)
+        if !chord { break }
+    }
+    let (l, r) = ([0.0f32; 960], [0.0f32; 960])
+    let meter = KWeightHopMeter.new(48000, 115200)
+    for n in 0..120 {
+        if n == 100 { i.release_all() }
+        assert i.render(mut l, mut r)
+        for k in 0..l.len() {
+            assert l[k].abs() < 1.0 && r[k].abs() < 1.0
+            let e = meter.frame(l[k].to_f64(), r[k].to_f64())
+            meter.push(e, 1)
+        }
+    }
+    let (level, _, _) = gated_lufs_from_hops(meter.hop_e.view_of(), meter.cur_sum, meter.cur_n)
+    level
+}
+
+test "mallets balance the home key and the chord around minus eighteen LUFS" {
+    for j in 0..catalog.BS_MALLETS_LIST.len() {
+        let single = mallet_level(j, false)
+        let chord = mallet_level(j, true)
+        assert (single + 18.0).abs() < 6.0 && (chord + 18.0).abs() < 6.0
+        assert ((single + chord) * 0.5 + 18.0).abs() < 2.0
+    }
+}
+
+test "mallets ring freely after release and keep their sound through Stop" {
+    let (.Some(a), .Some(b)) = (Family.new(catalog.BS_MALLETS, 24000.0), Family.new(catalog.BS_MALLETS, 24000.0)) else { assert false; return }
+    for j in [0u64, 5] {
+        let key = catalog.BS_MALLETS_LIST[j].home
+        assert a.set(catalog.BS_INSTRUMENT, j.to_f64()) && b.set(catalog.BS_INSTRUMENT, j.to_f64())
+        assert b.set(catalog.BS_CONTROLS + 1, 1.0)
+        let _ = bs_loudest(mut b, 10)
+        for _ in 0..2 {
+            assert a.press(key, key.to_f64(), 0.8, false) && b.press(key, key.to_f64(), 0.8, false)
+            let _ = bs_loudest(mut a, 4)
+            let _ = bs_loudest(mut b, 4)
+            a.release_all()
+            b.release_all()
+            let _ = bs_loudest(mut a, 40)
+            let _ = bs_loudest(mut b, 40)
+            assert bs_loudest(mut b, 6) > 1.2 * bs_loudest(mut a, 6)
+            a.silence()
+            b.silence()
+            let _ = bs_loudest(mut a, 1)
+            let _ = bs_loudest(mut b, 1)
+        }
+    }
+}
