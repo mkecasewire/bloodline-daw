@@ -48,7 +48,7 @@ priv fn hall_stage(mut v: ui.View<Msg>, m: Model, x: session.Device) {
             hall_stroke(mut c, a, 286.0, 320.0 + (a - 320.0) * 0.36, 16.0, 1.0, 0x38292a)
         }
         for i in 0..7u64 {
-            c.arc(ui.canvas.Pt.new(320.0, 321.0), 112.0 + 32.0 * i.to_f32(), -2.99, -0.15,
+            c.arc(ui.canvas.Pt.new(320.0, 321.0), 112.0 + 32.0 * i.to_f32(), -2.82, -0.32,
                 ui.canvas.StrokeStyle { width: 1.5, ink: rgb(0x563b33) })
         }
         hall_stroke(mut c, 303.0, 234.0, 337.0, 234.0, 7.0, 0xb68459)
@@ -72,6 +72,7 @@ priv fn hall_stage(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         let u = std.f64.cos(angle)
         let w = std.f64.sin(angle)
         v.stack_at("desks", i, ui.Box { w: px(640.0), h: px(290.0) }) { mut v =>
+            write(mut v, names[i], a - 54.0, b + 54.0, 108.0, 20.0, if active || only == group { HALL_GOLD } else { HALL_INK }, ui.Font.aligned(13.0, ui.FACE_SEMIBOLD, .Center))
             v.canvas_static("players", size, |mut c| {
                 for j in 0..players {
                     let (across, depth) = hall_seat(j, players)
@@ -93,7 +94,6 @@ priv fn hall_stage(mut v: ui.View<Msg>, m: Model, x: session.Device) {
                     hall_stroke(mut c, l - span * w, h - span * u, l + span * w, h + span * u, 1.5, if active { 0xfff7dd } else { 0x9d8578 })
                 }
             })
-            write(mut v, names[i], a - 54.0, b + 54.0, 108.0, 20.0, if active || only == group { HALL_GOLD } else { HALL_INK }, ui.Font.aligned(13.0, ui.FACE_SEMIBOLD, .Center))
         }
         at_place(mut v, 60 + i, a - 54.0, b - 52.0) { mut v =>
             let clear = invisible(mut v)
