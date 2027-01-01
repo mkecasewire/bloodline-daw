@@ -659,6 +659,8 @@ A synth without a panel of its own has the plain one with all its settings.
   `catalog/bloodsound.blood` has the lists, one file for each family has its settings. Their order is saved in songs.
 - **Settings** go from -1 to 1 with 0 for "as it was made", so one setting fits every instrument of a family.
 - **The app never depends on the package `bloodsound`**, only on `catalog`: the tables take megabytes.
+- **Steps.** `Family` always asks its player for 64 frames and hands them out, so the sound does not depend on the block size. A note or
+  setting counts from the next step, at most 63 frames later; a note from rest starts at once.
 - **Building** an instrument takes up to a quarter of a second, and up to 12 MB for a harp. It must never happen while a block is made.
 
 ### Effects on notes
