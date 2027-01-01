@@ -103,14 +103,16 @@ fn Family.restore_pedal(mut i: Family) {
 // before mixing the soundboard and sympathetic strings. Electric keys can turn their tine or reed directly.
 priv fn Player.bend_piano(mut p: Player, key: u8, semitones: f32) {
     if key < 21u8 || key > 108u8 { return }
-    let hz = 440.0 * std.f64.exp2((key.to_f64() - 69.0 + semitones.to_f64()) / 12.0)
+    // Keep each acoustic string's natural stretch. Zero bend must always play at its original speed.
+    let ratio = std.f64.exp2(semitones.to_f64() / 12.0)
+    let step = std.f64.round(clamp_f64(ratio, 0.25, 4.0) * BS_FRAME.to_f64()).to_u64()
     for s in mut p.jazz {
-        let step = bs_string_step(hz, s.play.inner.inst.core.book.key_hz(key), s.play.inner.inst.core.book.key_hz(69u8))
         for v in mut s.play.inner.inst.core.voices { if v.active && v.midi == key { v.speed.step = step } }
     }
-    for s in mut p.modal { bs_string_speed(mut s.play.inner.inst.core, key, hz) }
-    for s in mut p.waveguide { bs_string_speed(mut s.play.inner.inst.core, key, hz) }
-    for s in mut p.felt { bs_string_speed(mut s.play.inner.inst.core, key, hz) }
+    for s in mut p.modal { bs_string_speed(mut s.play.inner.inst.core, key, step) }
+    for s in mut p.waveguide { bs_string_speed(mut s.play.inner.inst.core, key, step) }
+    for s in mut p.felt { bs_string_speed(mut s.play.inner.inst.core, key, step) }
+    let hz = 440.0 * std.f64.exp2((key.to_f64() - 69.0 + semitones.to_f64()) / 12.0)
     let k = key.to_u64() - 21
     for s in mut p.rhodes { bs_electric_speed(mut s.play.inner.inst.core.keys[k], hz) }
     for s in mut p.wurli { bs_electric_speed(mut s.play.inner.inst.core.keys[k], hz) }
@@ -120,13 +122,7 @@ priv fn bs_electric_speed(mut key: EcKey, hz: f64) {
     key.speed = clamp_f64(hz * std.f64.TAU / (SR_F64 * key.turn.to_f64()), 0.25, 4.0).to_f32()
 }
 
-// Remove the stretch between this string and the piano’s A4, keeping the same reference as at rest.
-priv fn bs_string_step(hz: f64, original: f64, a4: f64) -> u64 {
-    std.f64.round(clamp_f64(hz * a4 / (original * 440.0), 0.25, 4.0) * BS_FRAME.to_f64()).to_u64()
-}
-
-priv fn bs_string_speed(mut core: PianoCore, key: u8, hz: f64) {
-    let step = bs_string_step(hz, core.book.key_hz(key), core.book.key_hz(69u8))
+priv fn bs_string_speed(mut core: PianoCore, key: u8, step: u64) {
     for v in mut core.voices { if v.active && v.midi == key { v.speed.step = step } }
 }
 
@@ -160,6 +156,7 @@ priv fn BsSpeed.read(mut s: BsSpeed, l: [f32; 64], r: [f32; 64], mut k: u64) -> 
 }
 
 priv fn bs_jazz_voice(mut v: PnVoice, cfg: PnNoiseConfig, n: u64, end: bool, mut l: [f32; 64], mut r: [f32; 64]) {
+    if n == 0 { return }
     if v.speed.step == BS_FRAME && v.speed.at == BS_FRAME {
         pn_render(mut v, cfg, n, end, mut l, mut r)
         v.speed.l1 = l[n - 1]; v.speed.r1 = r[n - 1]
@@ -180,6 +177,7 @@ priv fn bs_jazz_voice(mut v: PnVoice, cfg: PnNoiseConfig, n: u64, end: bool, mut
 }
 
 priv fn bs_string_voice(mut v: PvVoice, n: u64, mut l: [simd<f32, 4>; 64], mut r: [simd<f32, 4>; 64]) {
+    if n == 0 { return }
     if v.speed.step == BS_FRAME && v.speed.at == BS_FRAME {
         let (a, b) = (l[n - 1], r[n - 1])
         pv_render(mut v, n, mut l, mut r)

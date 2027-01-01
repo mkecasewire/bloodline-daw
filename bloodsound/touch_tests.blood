@@ -79,6 +79,23 @@ test "blood-sound finger adds to one key while its neighbour follows only the wh
     assert !i.touch(128, true, 1.0, 0.0, 0.0) && !i.wheels(false, 200.0, 0.0, 0.0)
 }
 
+test "blood-sound a one-cent piano bend preserves the stretch on both sides of A4" {
+    // Compare the same part of the decay in two strikes on each physical acoustic piano.
+    for index in [0.0f64, 1.0, 2.0, 3.0] {
+        for key in [57u32, 76] {
+            let (.Some(a), .Some(b)) = (Family.new(catalog.BS_PIANOS, 48000.0), Family.new(catalog.BS_PIANOS, 48000.0)) else { assert false; return }
+            assert a.set(catalog.BS_INSTRUMENT, index) && b.set(catalog.BS_INSTRUMENT, index)
+            assert a.press(key, key.to_f64(), 0.7, false) && b.press(key, key.to_f64(), 0.7, false)
+            assert b.wheels(false, 0.01, 0.0, 0.0)
+            let _ = bs_loudest(mut a, 32)
+            let _ = bs_loudest(mut b, 32)
+            let plain = bs_touch_error(mut a, key.to_f64())
+            let bent = bs_touch_error(mut b, key.to_f64())
+            assert (bent - plain - 1.0).abs() < 0.5
+        }
+    }
+}
+
 test "blood-sound sustain holds a released tine until the pedal lifts" {
     let .Some(i) = Family.new(catalog.BS_PIANOS, 48000.0) else { assert false; return }
     assert i.set(catalog.BS_INSTRUMENT, 5.0)
