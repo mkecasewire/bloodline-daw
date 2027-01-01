@@ -12,6 +12,16 @@ If the tempo measured from the sound differs by more than 3%, select the clip an
 to try that tempo, or close the offer to keep the file tempo. WAV loops and loop packs exported from
 Bloodline carry the ACID tempo too.
 
+## Long recordings
+
+With local storage available, Bloodline reads WAV, AIFF and FLAC recordings longer than five minutes
+in pieces. It can also do this for MP3 and ordinary single-track AAC-LC files in M4A when the
+browser supports their WebCodecs decoder. Leave enough storage for the decoded audio. An hour
+of stereo at 48 kHz needs about 1.4 GB.
+
+If the browser needs to decode a file all at once, Bloodline estimates the memory needed for
+stereo audio when it can read the duration. If memory is tight, convert the recording to FLAC first.
+
 ## Import MIDI
 
 Choose **Import › Import MIDI** or drop a `.mid`, `.midi` or `.kar` file on the [arrangement](words.md#arrangement). Each part

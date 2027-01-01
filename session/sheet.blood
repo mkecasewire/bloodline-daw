@@ -5,12 +5,19 @@ namespace session
 @derive(Copy, Eq, std.Json)
 pub enum SheetStaff { Notes, Tab, Both, Drums }
 
+/// How a player's written notes sound. Lower and Higher are octaves.
+@derive(Copy, Eq, std.Json)
+pub enum SheetPitch { Written, BFlat, EFlat, F, Lower, Higher }
+
 /// The staff that was chosen for a track, and its open strings from low to high.
 @derive(Eq, std.Json)
 pub struct SheetPart {
     pub track: u32
     pub staff: SheetStaff
     pub open: Vec<u8>
+    /// None follows the instrument.
+    @std.Json(omit_empty)
+    pub pitch: Option<SheetPitch> = .None
 }
 
 /// The choices of a song. A track without a part has its usual staff.
@@ -22,6 +29,8 @@ pub struct Sheet {
     pub chords: bool = true
     /// US Letter instead of A4.
     pub letter: bool = false
+    /// Write every part at sounding pitch without forgetting the players' choices.
+    pub concert: bool = false
 }
 
 /// The choices for printed notes, or the usual ones.

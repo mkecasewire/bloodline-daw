@@ -194,6 +194,7 @@ priv fn draw_roll_ruler(mut v: ui.View<Msg>, r: Roll) {
     let bg = v.style(ui.Style { bg: .Some(rgb(PANEL)), clip_children: true })
     v.stack("ruler", ui.Box { h: px(ROLL_RULER_H), style: bg }) { mut v =>
         block(mut v, 0.0, ROLL_RULER_H - 1.0, KEYS_W + r.grid_w(), 1.0, rgb(RULE))
+        player_button(mut v, r)
         let beats = [x.0 for x in ruler_lines(r.meter, r.zoom, r.left, r.left + r.grid_w() / r.zoom) if x.1 && x.0 >= r.left]
         for beat in beats { block(mut v, KEYS_W + std.f64.floor(r.x_of(beat)), 6.0, 1.0, ROLL_RULER_H - 7.0, rgb(RULE)) }
         for beat in beats {
@@ -219,7 +220,7 @@ priv fn draw_keys(mut v: ui.View<Msg>, r: Roll) {
             let y = r.y_of(p)
             let pressed = r.key == .Some(p)
             if pressed || (r.drums.is_empty() && is_black(p)) { block(mut v, 0.0, y, KEYS_W - 1.0, PITCH_H - 1.0, rgb(if pressed { KEY_DOWN } else { EBONY })) }
-            if r.is_silent(p) && !pressed { block(mut v, 0.0, y, KEYS_W - 1.0, PITCH_H - 1.0, rgb(LANE).with_alpha(0.6)) }
+            if (r.is_silent(p) || r.player.mark(p) != .Clear) && !pressed { block(mut v, 0.0, y, KEYS_W - 1.0, PITCH_H - 1.0, rgb(LANE).with_alpha(0.6)) }
             block(mut v, 0.0, y + PITCH_H - 1.0, KEYS_W, 1.0, rgb(SOFT_RULE))
         }
         block(mut v, KEYS_W - 1.0, 0.0, 1.0, r.grid_h(), rgb(RULE))
@@ -325,7 +326,7 @@ priv fn spoken(r: Roll) -> str {
     if count > 1 { return "$count notes selected${r.spoken_clip()}" }
     let range = if n.range == 0.0 { "" } else { ", range ${r.field_text(n, .Range)}" }
     let odds = if n.group != 0 { ", one of a group" } else if n.chance < 1.0 { ", plays ${r.field_text(n, .Chance)} of the time" } else { "" }
-    "${r.note_names.pitch(n.pitch)} at ${r.field_text(n, .Start)}, velocity ${r.field_text(n, .Velocity)}${if r.is_silent(n.pitch) { ", silent in this tuning" } else { "" }}$range$odds${r.spoken_clip()}"
+    "${r.note_names.pitch(n.pitch)} at ${r.field_text(n, .Start)}, velocity ${r.field_text(n, .Velocity)}${if r.is_silent(n.pitch) { ", silent in this tuning" } else { "" }}${player_words(r.player.mark(n.pitch))}$range$odds${r.spoken_clip()}"
 }
 
 priv fn paint_playhead(mut v: ui.View<Msg>, r: Roll, h: f64) {
@@ -430,6 +431,7 @@ priv fn paint_roll(mut v: ui.View<Msg>, r: Roll) {
             if n.group != 0 { block(mut v, x0 + 1.0, r.y_of(n.pitch) + 1.0, std.f64.min(4.0, x1 - x0 - 2.0), 5.0, if front { rgb(if n.chance > 0.5 && n.chance < 1.0 { ON_LINK } else { ON_EDGE }) } else { edge }) }
             // A muted note is struck through.
             if n.mute || r.is_silent(n.pitch) { block(mut v, x0 + 1.0, r.y_of(n.pitch) + std.f64.floor(PITCH_H / 2.0) - 1.0, x1 - x0 - 2.0, 1.0, if front { rgb(if n.chance == 1.0 { CHALK } else if n.chance > 0.5 { ON_LINK } else { TEXT }) } else { edge }) }
+            player_edge(mut v, r.player.mark(n.pitch), std.f64.min(w, x1), r.y_of(n.pitch))
             if clashes[i] { paint_clash(mut v, x0, r.y_of(n.pitch), PITCH_H - 1.0) }
             let left = std.f64.max(0.0, x0) + if clashes[i] { 7.0 } else { 4.0 }
             // On the only selected note its pitch comes first.
@@ -544,6 +546,7 @@ priv fn draw_roll_menu(mut v: ui.View<Msg>, r: Roll) {
                 for i in 0..ROLL_LANES.len() { roll_choice(mut v, i, ROLL_LANES[i].0, 124.0, r.lane == ROLL_LANES[i].2, ask(.Lane { lane: ROLL_LANES[i].2 })) }
             }
         }
+        .Player { first } => draw_player_menu(mut v, r, first)
         .Parts => draw_parts_menu(mut v, r)
         .Change => draw_change_menu(mut v, r)
         .Grid => roll_menu(mut v, 134.0, ROLL_TOOLS_H - 4.0, 124.0, ROLL_STEPS.len()) { mut v =>

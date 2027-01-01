@@ -25,15 +25,16 @@ export function listener(rate) {
 }
 
 /**
- * Decodes a file for the song. Most come as `{ rate, channels }` like from `decode`, which is the one of `audio.js`. A long WAV or AIFF
- * file goes to the `store` meanwhile, and comes as what `store.takeIn` gives. If there is no room for it, it stays in memory like the others.
+ * Decodes a file for the song. Most come as `{ rate, channels }` like from `decode`, which is the one of `audio.js`. Long recordings
+ * are staged in storage. Avoid allocating the whole compressed recording on a failed storage write.
  */
-export async function decodeToStore(file, signal, { decode, store }) {
-  if (!store.writable()) return decode(file)
+export async function decodeToStore(file, signal, { decode, store, status }) {
+  signal?.throwIfAborted()
+  if (!store.writable()) return decode(file, -1, undefined, status)
   let kept, heard, noRoom
   // The next piece is decoded while this one is put away.
   let before = Promise.resolve()
-  async function take({ at, channels, ...piece }) {
+  async function take({ at, channels, compressed, ...piece }) {
     signal?.throwIfAborted()
     if (!kept) {
       heard = listener(piece.rate)
@@ -46,8 +47,19 @@ export async function decodeToStore(file, signal, { decode, store }) {
     if (at + channels[0].length === piece.frames) await before
   }
   try {
-    const sample = await decode(file, -1, { frames: PIECE, take: (piece) => take(piece).catch((error) => { noRoom = !signal?.aborted; throw error }) })
-    if (!sample.channels) return Object.assign(kept, { ...sample, silent: heard.silent(), print: await heard.print() })
+    const sample = await decode(file, -1, {
+      signal, frames: PIECE,
+      take: (piece) => take(piece).catch((error) => {
+        noRoom = !piece.compressed && !signal?.aborted
+        throw error
+      }),
+    }, status)
+    signal?.throwIfAborted()
+    if (!sample.channels) {
+      const print = await heard.print()
+      signal?.throwIfAborted()
+      return Object.assign(kept, { ...sample, silent: heard.silent(), print })
+    }
     // It was damaged further on, and the browser could read it after all.
     await before.catch(() => {})
     await kept?.drop()
@@ -56,7 +68,7 @@ export async function decodeToStore(file, signal, { decode, store }) {
     await before.catch(() => {})
     await kept?.drop()
     if (!noRoom) throw error
-    return decode(file)
+    return decode(file, -1, undefined, status)
   }
 }
 
