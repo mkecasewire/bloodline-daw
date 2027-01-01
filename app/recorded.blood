@@ -162,9 +162,10 @@ pub fn offer_buttons(mut v: ui.View<Msg>, m: Model, take: str, leave: str, move 
     }
 }
 
-/// Tempo only for explicit loops, never for ordinary tempo recognition.
+/// Trust explicit loop tags. Otherwise use the same test as the Sounds list.
 pub fn Model.file_loop_bpm(m: Model, sample: u32) -> f64 {
-    if m.recorded.loops.contains(sample) && m.song.sample(sample) is .Some(s) { s.bpm } else { 0.0 }
+    let .Some(s) = m.song.sample(sample) else { return 0.0 }
+    if m.recorded.loops.contains(sample) { s.bpm } else { likely_loop_tempo(s.seconds(), s.bpm) }
 }
 
 pub fn Model.other_tempo(m: Model) -> Option<(u32, u32, f64)> {

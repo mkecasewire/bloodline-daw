@@ -117,6 +117,7 @@ export function desktopUpdates({ settings, preferences, offer, withdraw, inform 
         if (result.ready) inform('Bloodline ' + result.ready + ' is ready to install when you close the program.')
         else if (result.downloading) inform('The update is downloading.')
         else if (result.unavailable) inform('Updates are available in the installed program.')
+        else if (result.unpublished) inform('No newer version of Bloodline has been published yet.')
         else inform('You have the latest version of Bloodline.')
       }
     } catch {
@@ -164,6 +165,21 @@ export function windowProgress(state, value) {
 
 /** Runs what was chosen in the menu bar of a Mac: the name of a command. */
 export function followMenu(run) { desktop?.on('menu', run) }
+
+// Opening Chromium's audio helper before the Mac has answered can cause a second question.
+export function openMicrophone(media, constraints, host = desktop) {
+  if (host?.system !== 'darwin') return media.getUserMedia(constraints)
+  return host.ask('microphone').then(allowed => {
+    if (!allowed) throw new DOMException('Microphone access denied.', 'NotAllowedError')
+    return media.getUserMedia(constraints)
+  })
+}
+
+// Both float above the canvas. Keep their state while the page needs the space.
+export function coverOverlays(waiting, notice, film) {
+  if (notice.hidden !== waiting) notice.hidden = waiting
+  film.covers(waiting)
+}
 
 export function inputProblem(error) {
   // The program itself shows where to change it.

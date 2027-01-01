@@ -6,6 +6,7 @@ pub struct Tables {
     pub kind: u32
     pub index: u64
     priv hz: u32
+    priv opening: Vec<Player> = []
     priv source: Vec<Family> = []
     priv noise: HvWarm = HvWarm {}
     priv key: u64 = 0
@@ -92,16 +93,21 @@ priv fn waiting_player(id: str, hz: u32) -> Option<Player> {
             core.knobs = knobs
             piano_stream(Wurlitzer200 { core: move core }, knobs, rate, mut p.wurli)
         }
-        _ => return unprepared_player(id, hz)
+        _ => return unprepared_player(id, hz, true)
     }
     if ok { .Some(move p) } else { .None }
 }
 
 priv fn open_tables(mut t: Tables) -> bool {
     let .Some(entry) = catalog.bloodsound_at(t.kind, t.index) else { return false }
-    let .Some(p) = waiting_player(entry.id, t.hz) else { return false }
-    // Slots know how many voices to restore. All the voices start alike until reset gives each its own seed.
-    for s in mut p.patch { s.play.inner.poly.voices.truncate(1) }
+    // Build the instrument and bind its controls in separate callbacks.
+    if t.opening.is_empty() {
+        let .Some(p) = waiting_player(entry.id, t.hz) else { return false }
+        if entry.id == "concert_harp" || entry.id == "folk_harp" || entry.id == "felt_grand" { t.noise.frames = 256 }
+        t.opening.push(move p)
+        return true
+    }
+    let p = t.opening.pop() catch { std.NotFound { .. } => return false }
     let i = blank_family(t.kind, t.hz)
     if !bind_player(mut i, t.index, entry, move p) { return false }
     t.source.push(move i)
@@ -124,10 +130,8 @@ priv fn copy_tables(t: Tables) -> Family {
 priv fn piano_voices<V: Clone>(mut voices: Vec<V>, count: u64) -> bool {
     if voices.len() == count { return false }
     if voices.len() == 1 { voices.reserve(count) }
-    for _ in voices.len()..std.num.min(count, voices.len() + 4) {
-        let voice = voices[0].clone()
-        voices.push(move voice)
-    }
+    let voice = voices[0].clone()
+    voices.push(move voice)
     true
 }
 
@@ -169,10 +173,11 @@ pub fn Waiting.step(mut w: Waiting, mut t: Tables) -> bool {
     for s in mut w.copy[0].player[0].patch {
         if s.play.inner.poly.voices.len() < s.play.inner.poly.slots.len() {
             let voice = t.source[0].player[0].patch[0].play.inner.poly.voices[0].clone()
+            // Match Poly.reset without resetting every voice again on the final step.
+            voice.reset(hash_event_seed(s.spec.seed, PO_RESET_TRACK, s.play.inner.poly.voices.len().to_u32()))
             s.play.inner.poly.voices.push(move voice)
             return true
         }
-        s.reset(s.spec.seed)
     }
     w.ready = true
     false
