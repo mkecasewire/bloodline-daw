@@ -322,7 +322,7 @@ async function measureAll(only = '', without) {
     ...sounds.map((sound) => ({ title: `${sound.instrument}: ${sound.name}`, group: sound.group, sound })),
     ...layered.map((one) => ({ title: `Layered: ${one.name}`, group: one.group, layered: one, sound: { ...one, players: one.parts.map(({ part, index }) => ({ part, sound: sounds.find((x) => x.kind === part.kind && x.index === index) })) } })),
     ...chains.map((chain) => ({ title: `Chain: ${chain.name}`, group: chain.group, chain, source: sounds.find(({ instrument, name }) => `${instrument}: ${name}`.includes(SOURCES[chain.group])) })),
-  ].filter(({ title, sound }) => title.toLowerCase().includes(only.toLowerCase()) && !(sound && sound.kind === without))
+  ].filter(({ title, sound }) => title.toLowerCase().includes(only.toLowerCase()) && (without === undefined || sound?.kind !== without))
   let next = 0
   await Promise.all(Array.from({ length: Math.min(jobs.length, availableParallelism()) }, async () => {
     const worker = new Worker(new URL(import.meta.url))
