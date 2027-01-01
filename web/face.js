@@ -39,6 +39,7 @@ function nameButtons(access) {
 }
 
 async function startFace() {
+  const hostLoad = import('./blood-ui/host.js')
   const clock = owner.performance
   Object.defineProperty(performance, 'now', { value: () => clock.now() })
   Object.assign(document.documentElement.dataset, owner.document.documentElement.dataset)
@@ -184,7 +185,7 @@ async function startFace() {
   fit()
   addEventListener('resize', fit)
   const app = link.app, access = find('#access'), header = find('header')
-  const { start } = await import('./blood-ui/host.js')
+  const { start } = await hostLoad
   if (owner.faceLink !== link || link.app !== app) return stopped()
   const front = dripFront(document.getElementById('surface'))
   const labels = new MutationObserver(() => nameButtons(access))

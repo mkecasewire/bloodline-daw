@@ -1,9 +1,11 @@
 // A second surface of the same app. Keep its lifetime in the song page, including when the window moves between screens.
 import { EV } from './blood-ui/abi.js'
+import { createPictureStore } from './blood-ui/pictures.js'
 import { pull } from './wasm.js'
 
 const PLACE = 'bloodline-face'
 const FRONT = /^(step_surface|edit_surface|read_surface_\w+|app_cursor|app_pointer|app_held|app_face_(info|action|waits|keys|layout|bar|drip\w*))$/
+const pictures = createPictureStore()
 
 /** Restore the song even when the window's read, edit or step fails. A retired page must never close a newer surface. */
 export function facing(exports, handle, device, reduced) {
@@ -86,7 +88,7 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
   let popped, face, child, unlisten, watch, info, place, pressed, selected, bounds, changed
   let deferred = false
   const link = window.faceLink = {
-    onAppError, drag, pinned: false,
+    onAppError, drag, pinned: false, pictures,
     wake() {
       giveWay()
       const next = x.app_face_selected(handle)
