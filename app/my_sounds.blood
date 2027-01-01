@@ -282,11 +282,11 @@ priv fn read_starts(rows: [str]) -> Vec<DeviceStart> {
     result
 }
 
-priv fn Model.has_start(m: Model, kind: u32) -> bool {
+fn Model.has_start(m: Model, kind: u32) -> bool {
     m.browse.starts.any({ s => s.kind == kind })
 }
 
-priv fn Model.start_title(m: Model, kind: u32, name: str) -> str {
+fn Model.start_title(m: Model, kind: u32, name: str) -> str {
     if m.has_start(kind) { "• $name" } else { name.clone() }
 }
 
@@ -313,7 +313,7 @@ priv fn Model.change_start(mut m: Model, kind: u32, keep: bool) {
 
 // Called only from a manual addition, in its existing undo step. Sessions,
 // imports, copied devices, presets and ready chains retain their own values.
-priv fn Model.use_start(mut m: Model, id: u32) {
+fn Model.use_start(mut m: Model, id: u32) {
     let .Some(x) = m.song.device(id) else { return }
     let kind = x.kind
     let .Some(at) = m.browse.starts.find_index({ s => s.kind == kind }) else { return }
