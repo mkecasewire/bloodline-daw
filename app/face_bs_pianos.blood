@@ -21,7 +21,9 @@ pub fn draw_bs_pianos_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let felt = m.travel_now(x, BP_FELT)
     let hard = m.travel_now(x, BP_HAMMER)
     let step = std.f64.round(4.0 * lid)
-    block(mut v, 0.0, 0.0, 980.0, 568.0, rgb(if electric { 0x101d23 } else { 0x201a18 }))
+    let case_colour = rgb(if electric { 0x101d23 } else { 0x201a18 })
+    block(mut v, 0.0, 0.0, 980.0, 373.0, case_colour)
+    block(mut v, 0.0, 373.0, 369.0, 195.0, case_colour)
     block(mut v, 58.0, 45.0, 864.0, 324.0, rgb(trim))
     block(mut v, 60.0, 47.0, 860.0, 320.0, rgb(if electric { 0x101517 } else { 0x160f0c }))
     bs_names(mut v, m, x, 16.0, 10.0, 948.0, 7)
@@ -32,10 +34,13 @@ pub fn draw_bs_pianos_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
             let over = v.style(ui.Style { overlay: true, blocks_input: false })
             v.stack("action", ui.Box { style: over, w: .Fill, h: .Fill }) { mut v =>
                 let swing = if m.rotor.still || !m.clock.playing { 0.0 } else { 3.0 * std.f64.sin(std.f64.TAU * 9.0 * m.position()) }
-                v.decorative()
-                v.canvas_static("mechanism", ui.Size { w: 860.0, h: 250.0 }, |mut c| {
-                    bp_action(mut c, model, step, hard, felt, lit, swing, trim)
-                })
+                // Keep each bank below the canvas command limit, even with all pickups visible.
+                for bank in 0..4u64 {
+                    v.decorative()
+                    v.canvas_static("mechanism$bank", ui.Size { w: 860.0, h: 250.0 }, |mut c| {
+                        bp_action(mut c, model, step, hard, felt, lit, swing, trim, bank)
+                    })
+                }
                 if grand { picture_handle(mut v, m, x.id, 0, 24.0 + 812.0 * (1.0 - lid), 24.0, .Some(BP_LID), .None, -812.0, 1.0) }
                 if !electric { picture_handle(mut v, m, x.id, 1, 838.0, 176.0 - 37.0 * felt, .None, .Some(BP_FELT), 1.0, 37.0) }
             }
@@ -61,21 +66,21 @@ priv fn bp_bar(mut c: ui.canvas.Ctx, x: f64, y: f64, end: f64, bottom: f64, widt
     c.line(ui.canvas.Pt.new(x.to_f32(), y.to_f32()), ui.canvas.Pt.new(end.to_f32(), bottom.to_f32()), ui.canvas.StrokeStyle { width: width.to_f32(), ink: rgb(colour) })
 }
 
-priv fn bp_action(mut c: ui.canvas.Ctx, model: u64, step: f64, hard: f64, felt: f64, lit: [bool; 128], swing: f64, trim: u32) {
+priv fn bp_action(mut c: ui.canvas.Ctx, model: u64, step: f64, hard: f64, felt: f64, lit: [bool; 128], swing: f64, trim: u32, bank: u64) {
     let electric = model >= 5
     let grand = model != 3 && !electric
     let edge = if grand { std.f64.clamp(grand_lid_edge(step), 22.0, 838.0) } else { 22.0 }
-    if !grand {
+    if bank == 0 && !grand {
         for (y, width, colour) in [(125.0f64, 220.0f64, if electric { 0x233238u32 } else { 0x673c27u32 }), (38.0, 35.0, 0x181617), (36.0, 24.0, trim), (214.0, 26.0, 0x211913), (204.0, 3.0, trim)] {
             bp_bar(mut c, 18.0, y, 842.0, y, width, colour)
         }
     }
-    if !electric {
+    if bank == 0 && !electric {
         let y = 176.0 - 37.0 * felt
         bp_bar(mut c, edge, y, 838.0, y, 4.0 + 9.0 * felt, 0xa03d49)
         bp_bar(mut c, edge, y - 2.0 - 4.5 * felt, 838.0, y - 2.0 - 4.5 * felt, 1.0, 0xf19792)
     }
-    for k in 0..88 {
+    for k in (22 * bank)..(22 * bank + 22) {
         let (x, top) = grand_string(k)
         if x < edge { continue }
         let hit = lit[21 + k]
