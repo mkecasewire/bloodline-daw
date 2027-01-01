@@ -183,7 +183,7 @@ const earlierExport = `new Promise((done) => {
 })`
 
 /** The instruments by their names in the search. `tools/face_check.mjs` opens the window of each. */
-export const INSTRUMENTS = ['Synth', 'Sampler', 'Drum machine', 'FM synth', 'Wavetable', 'Organ', 'Electric piano', 'Strings', 'Granular', 'Voices', 'Winds and brass', 'Bass line', 'Drum synth', 'Phase synth', 'Chip', 'Accordion', 'Harmonics', 'Transitions', 'Struck', 'Drone', 'Kick maker', 'Acoustic drums', 'Bloodsynth', 'Drip Synth', 'Six operators', 'Four sounds', 'Piano', 'Electric keys', 'Strummed guitar', 'String section', 'Bass guitar', 'Pipe organ', 'Junebug', 'synth-80', 'Juniper', 'Minnow', 'Sibyl', 'Pianos', 'Plucked strings', 'Bowed strings', 'Horns and saxophones', 'Woodwinds', 'Mallets and bells', 'Organs and accordion', 'Hardware synth', 'Patchwork']
+export const INSTRUMENTS = ['Synth', 'Sampler', 'Drum machine', 'FM synth', 'Wavetable', 'Organ', 'Electric piano', 'Strings', 'Granular', 'Voices', 'Winds and brass', 'Bass line', 'Drum synth', 'Phase synth', 'Chip', 'Accordion', 'Harmonics', 'Transitions', 'Struck', 'Drone', 'Kick maker', 'Acoustic drums', 'Bloodsynth', 'Drip Synth', 'Six operators', 'Four sounds', 'Piano', 'Electric keys', 'Strummed guitar', 'String section', 'Bass guitar', 'Pipe organ', 'Junebug', 'synth-80', 'Juniper', 'Minnow', 'Sibyl', 'Pianos', 'Plucked strings', 'Bowed strings', 'Horns and saxophones', 'Woodwinds', 'Mallets and bells', 'Organs and accordion', 'Nine drum kits', 'Hardware synth', 'Patchwork']
 
 export const PANELS = [
   panel('arrangement'),
