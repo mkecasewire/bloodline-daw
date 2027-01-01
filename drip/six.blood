@@ -211,6 +211,42 @@ pub fn Six.tune_written(mut s: Six, semitones: f64) { if semitones >= -48.0 && s
 /// Transfers a shared key to its remaining holder without another attack.
 pub fn Six.hold_as(mut s: Six, pitch: u32, live: bool) { for x in mut s.slots { if x.held && x.key == pitch { x.live = live } } }
 
+/// Moves the envelopes on by `seconds` without making sound, for a picture of them. An instrument that is watched is never rendered too.
+pub fn Six.watch(mut s: Six, seconds: f64) {
+    if !(seconds > 0.0 && seconds <= 1.0) { return }
+    s.since += (seconds * s.rate.to_f64()).to_u64()
+    while s.since >= s.span {
+        s.since -= s.span
+        let b = s.block(s.span)
+        s.slow.step(s.sound, b.dt)
+        for n in 0..SIX_SLOTS {
+            if !s.slots[n].used { continue }
+            let incs: [f32; 6] = [0.0; 6]
+            let gains: [f32; 6] = [0.0; 6]
+            let loud = step_classics(mut s.voices[n], s.sound, s.slow, b, s.slots[n].octave, 0.0, mut incs, mut gains)
+            s.voices[n].gain = gains
+            s.voices[n].time = 1.0
+            if loud < 0.00004 || s.slots[n].fading { s.slots[n].used = false; s.slots[n].held = false }
+        }
+    }
+}
+
+/// What each operator puts out now, 2 at most, in the voice in which it is strongest.
+pub fn Six.sends(s: Six) -> [f64; 6] {
+    let out: [f64; 6] = [0.0; 6]
+    for n in 0..SIX_SLOTS { if s.slots[n].used { for i in 0..6u64 { out[i] = std.f64.max(out[i], s.voices[n].gain[i].to_f64()) } } }
+    out
+}
+
+// What all voices have in common for a piece of `n` frames.
+priv fn Six.block(s: Six, n: u64) -> Block {
+    Block {
+        sr: s.rate, dt: n.to_f32() / s.rate, n, glass: 1.0, algo: ALGORITHMS[s.algorithm]
+        back: if s.feedback == 0 { 0.0 } else { std.f32.exp2(s.feedback.to_f32() - 9.0) }
+        decay: 1.0, release: 1.0
+    }
+}
+
 /// Adds stereo frames. False, and nothing added, for unequal lengths or oversized blocks.
 pub fn Six.render(mut s: Six, mut left: [f32], mut right: [f32]) -> bool {
     if left.len() != right.len() || left.len() > MAX_BLOCK { return false }
@@ -228,11 +264,7 @@ pub fn Six.render(mut s: Six, mut left: [f32], mut right: [f32]) -> bool {
 // Each voice makes pieces of its own, so that a note starts on its frame whatever the block.
 priv fn Six.step(mut s: Six, mut left: [f32], mut right: [f32]) {
     let count = left.len()
-    let b = Block {
-        sr: s.rate, dt: s.span.to_f32() / s.rate, n: s.span, glass: 1.0, algo: ALGORITHMS[s.algorithm]
-        back: if s.feedback == 0 { 0.0 } else { std.f32.exp2(s.feedback.to_f32() - 9.0) }
-        decay: 1.0, release: 1.0
-    }
+    let b = s.block(s.span)
     let fall = 1.0 / (0.005 * s.rate)
     // Follows what is slower than 5 Hz.
     let follow = 1.0 - std.f32.exp2(-45.32 / s.rate)

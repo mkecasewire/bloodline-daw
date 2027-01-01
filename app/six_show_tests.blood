@@ -1,0 +1,78 @@
+/// The light in the lines of Six operators.
+namespace app;
+
+// A song with the instrument in its window, whose operators 1 to 3 are at 99, 90 and 0, and a hand on a key of it.
+priv fn six_show_model() -> (Model, u32) {
+    let m = Model.new(980.0, 640.0)
+    let track = m.song.add_track("Bell") ?? 0
+    let id = m.song.set_instrument(track, catalog.SIX) ?? 0
+    for (op, level) in [(0u32, 99.0f64), (1, 90.0), (2, 0.0)] { assert m.song.set_device_param(id, six_at(op, catalog.SIX_OUT), level) }
+    assert m.song.set_device_param(id, six_at(1, catalog.SIX_COARSE), 4.0)
+    m.face.device = id
+    m.face.playing = track
+    (m, id)
+}
+
+priv fn six_show_for(mut m: Model, frames: u64) { for _ in 0..frames { m.rotor.turns = false; m.stale = false; m.advance_six(1.0 / 60.0) } }
+
+test "an operator of Six operators at level 0 has a dark line, and after the release all are dark and nothing is drawn" {
+    let (m, id) = six_show_model()
+    six_show_for(mut m, 1)
+    assert !m.stale && !m.rotor.turns
+    m.live_play.held[60] = true
+    six_show_for(mut m, 20)
+    let .Some(d) = m.song.device(id) else { assert false; return }
+    let x = d.to_owned()
+    let bright = m.six_bright(x)
+    assert bright[0] > 0.9 && bright[1] > 0.3 && bright[1] < bright[0] && bright[2..] == [0.0f64; 4]
+    assert six_line_ink(false, bright[2]) == six_line_ink(false, 0.0) && six_line_ink(false, bright[1]) != six_line_ink(false, 0.0)
+    // Four times the ratio is twice the pace.
+    assert m.rotor.turns && m.stale && (six_pace(x.params, 1, 60) - 2.0 * six_pace(x.params, 0, 60)).abs() < 1.0e-9
+    // With less motion the lines shine, but the lights stand and a steady sound draws nothing.
+    let way = m.six_show.way
+    m.rotor.still = true
+    six_show_for(mut m, 5)
+    assert m.six_show.way == way && m.six_bright(x) == bright && !m.stale
+    m.rotor.still = false
+    m.live_play.held[60] = false
+    six_show_for(mut m, 600)
+    assert m.six_bright(x) == [0.0f64; 6] && !m.stale && !m.rotor.turns
+}
+
+test "a written note of Six operators lights its lines with its own velocity, and a switched-off instrument stays dark" {
+    let (m, id) = six_show_model()
+    let track = m.face.playing
+    m.face.playing = 0
+    assert m.song.add_note_clip(track, "Notes", 0.0, 4.0, [notes.Note { start: 1.0, length: 2.0, pitch: 64, velocity: 0.3 }]).is_some()
+    m.clock.playing = true
+    m.place(m.bpm().between(0.0, 1.5), true)
+    let played = six_notes(m, track)
+    assert played.len() == 1 && played[0] == SixNote { key: 64, start: 1.0, velocity: 0.3 }
+    six_show_for(mut m, 5)
+    assert m.six_show.bright[0] > 0.5
+    m.song.set_device_on(id, false)
+    six_show_for(mut m, 1)
+    assert m.six_show.bright == [0.0f64; 6] && !m.rotor.turns
+}
+
+test "the 32 algorithms of Six operators keep their lines, and a light runs from the sender to the one it changes" {
+    for wiring in drip.ALGORITHMS {
+        let (places, _, _) = six_places(wiring)
+        let at = [(70.0 * column, 300.0 - 60.0 * row) for (column, row) in places]
+        for op in 0..6u64 {
+            let ways = six_ways(wiring, at, 50.0, 30.0, 350.0, op)
+            let changed = [to for to in 0..6u64 if (drip.algo_mods(wiring, to) >> op) & 1 == 1]
+            assert if drip.algo_heard(wiring, op) { ways.len() == 1 && ways[0][1] == (at[op].0 + 25.0, 350.0) } else { ways.len() == changed.len() && !changed.is_empty() }
+            for i in 0..ways.len() {
+                let line = ways[i]
+                let end = line[line.len() - 1]
+                assert line[0] == (at[op].0 + 25.0, at[op].1 + 30.0)
+                if !drip.algo_heard(wiring, op) { assert end == (at[changed[i]].0 + 25.0, at[changed[i]].1) }
+                let (a, b) = (six_beam_at(line, 0.0), six_beam_at(line, 1.0))
+                assert (a.1 - line[0].1).abs() <= 4.001 && (b.1 - end.1).abs() <= 4.001
+            }
+        }
+        let round = six_loop(wiring, at, 50.0, 30.0)
+        assert round[0].0 == at[drip.algo_feedback_from(wiring)].0 + 50.0 && round[3].0 == at[drip.algo_feedback_to(wiring)].0 + 50.0
+    }
+}

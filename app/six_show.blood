@@ -1,0 +1,177 @@
+/// What goes through the lines of Six operators now: a silent copy of the instrument plays the same keys, and its envelopes say what each
+/// operator sends.
+namespace app;
+
+/// The copy and how far the lights are.
+pub struct SixShow {
+    device: u32 = 0
+    /// One while anything sounds, else none.
+    play: Vec<drip.Six> = []
+    notes: Vec<SixNote> = []
+    beat: f64 = 0.0
+    bright: [f64; 6] = [0.0; 6]
+    way: [f64; 6] = [0.0; 6]
+}
+
+/// A key that is down, and the beat where it began, or -1 for one that is played by hand.
+@derive(Copy, Eq)
+struct SixNote { key: u32, start: f64, velocity: f64 }
+
+priv const SIX_DOT: f64 = 8.0
+
+/// From 0 to 1, how brightly a line shines for what an operator puts out, 2 at most. It changes in steps, so that a steady sound draws
+/// nothing new. An envelope never ends at nothing, so what is 66 dB below the top is dark.
+fn six_shine(sends: f64) -> f64 { if sends < 0.001 { 0.0 } else { std.f64.ceil(64.0 * std.f64.pow(std.f64.min(sends / 2.0, 1.0), 0.4)) / 64.0 } }
+
+/// How often a second a light runs over its line, from the ratio of the sender to the key. Twice as often for four times the ratio.
+fn six_pace(p: [f64], op: u32, key: u32) -> f64 {
+    let (coarse, fine) = (p[six_at(op, catalog.SIX_COARSE).to_u64()], p[six_at(op, catalog.SIX_FINE).to_u64()])
+    let ratio = if p[six_at(op, catalog.SIX_FIXED).to_u64()] == 1.0 {
+        std.f64.pow(10.0, coarse % 4.0) * std.f64.pow(9.772, fine / 100.0) / (440.0 * std.f64.exp2((key.to_f64() - 69.0) / 12.0))
+    } else { (if coarse == 0.0 { 0.5 } else { coarse }) * (1.0 + fine / 100.0) }
+    0.6 * std.f64.sqrt(std.f64.clamp(ratio, 0.05, 64.0))
+}
+
+// The keys that are down on a track, each with its velocity.
+priv fn six_notes(m: Model, track: u32) -> Vec<SixNote> {
+    let out: Vec<SixNote> = []
+    let keys = m.sounding_on(track)
+    let beat = m.playhead()
+    for key in 0..128u32 {
+        if !keys[key.to_u64()] { continue }
+        let note = SixNote { key, start: -1.0, velocity: m.live_play.velocity }
+        if !(m.live_track() == track && m.live_play.held[key.to_u64()]) {
+            for c in m.song.project().clips {
+                if c.track != track || c.mute.is_some() || beat < c.start || beat >= c.start + c.dur { continue }
+                for n in m.song.clip_notes(c.id) ?? [] {
+                    let at = c.start + n.start - c.offset
+                    if !n.mute && n.pitch == key.to_i32() && at <= beat && beat < at + n.length && at >= note.start { note = SixNote { key, start: std.f64.max(0.0, at), velocity: n.velocity } }
+                }
+            }
+        }
+        out.push(note)
+    }
+    out
+}
+
+/// Follows the keys of the instrument in the window. Only the song page advances time, and its panel may show another track.
+fn Model.advance_six(mut m: Model, passed: f64) {
+    let id = m.face.device
+    let sixes = id != 0 && m.song.device(id) is .Some(d) && d.kind == catalog.SIX && d.on
+    if !sixes || m.six_show.device != id {
+        if !m.six_show.play.is_empty() { m.stale = true }
+        if m.six_show.device != 0 || sixes { m.six_show = SixShow { device: if sixes { id } else { 0 } } }
+        if !sixes { return }
+    }
+    let .Some(dev) = m.song.device(id) else { return }
+    let track = m.track_of(id)
+    let notes = six_notes(m, track)
+    if m.six_show.play.is_empty() && notes.is_empty() { return }
+    let p = dev.params.clone()
+    for i in 0..p.len() { if m.led(session.Control { track, target: id, param: i.to_u32() }) is .Some(value) { p[i] = value } }
+    let s = std.mem.replace(mut m.six_show, SixShow {})
+    let was = s.bright
+    if s.play.is_empty() && drip.Six.new(48000.0) is .Some(six) { s.play.push(move six) }
+    let calm = m.rotor.still || m.prefs.calm
+    let beat = m.playhead()
+    let active = false
+    for play in mut s.play {
+        for i in 0..p.len() { let _ = play.set(i.to_u32(), p[i]) }
+        // After a jump back the same notes begin again.
+        let back = m.clock.playing && beat < s.beat
+        for old in s.notes { if back || !notes.contains(old) { play.note_off(old.key) } }
+        for n in notes { if back || !s.notes.contains(n) { let _ = play.press(n.key, n.key.to_f64(), n.velocity, true) } }
+        play.watch(passed)
+        let sends = play.sends()
+        active = play.active()
+        for i in 0..6u64 { s.bright[i] = if active { six_shine(sends[i]) } else { 0.0 } }
+    }
+    if !active && notes.is_empty() { s.play.clear() }
+    let moves = false
+    let key = if notes.is_empty() { 60 } else { notes[notes.len() - 1].key }
+    for i in 0..6u32 {
+        let k = i.to_u64()
+        if s.bright[k] == 0.0 { s.way[k] = 0.0 }
+        else if !calm { s.way[k] = std.f64.fract(s.way[k] + passed * six_pace(p, i, key)); moves = true }
+    }
+    s.notes = notes
+    s.beat = beat
+    if active { m.rotor.turns = true }
+    if moves || s.bright != was { m.stale = true }
+    m.six_show = move s
+}
+
+/// What each operator sends now, from 0 to 1.
+fn Model.six_bright(m: Model, x: session.Device) -> [f64; 6] { if m.six_show.device == x.id { m.six_show.bright } else { [0.0; 6] } }
+
+priv fn six_blend(from: u32, to: u32, part: f64) -> u32 {
+    let out = 0u32
+    for shift in [16u32, 8, 0] {
+        let (a, b) = (((from >> shift) & 255).to_f64(), ((to >> shift) & 255).to_f64())
+        out = out | (std.f64.round(a + (b - a) * part).to_u32() << shift)
+    }
+    out
+}
+
+/// The colour of a line, or of the halo around it. Dark without anything to send.
+fn six_line_ink(halo: bool, bright: f64) -> u32 { if halo { six_blend(FM_GLASS, FM_HALO, bright) } else { six_blend(0x34494A, FM_GLOW, bright) } }
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi: the next two functions, from `animated_beam` at 784d1c2b,
+// https://github.com/rishabhx29/serumui. Its dot runs along one straight line of a fixed width, this one along any line with corners.
+
+/// The middle of a light after the part `phase` of its way.
+priv fn six_beam_at(line: [(f64, f64)], phase: f64) -> (f64, f64) {
+    let t = if phase.is_finite() { std.f64.clamp(phase, 0.0, 1.0) } else { 0.0 }
+    let far = 0.0f64
+    for i in 1..line.len() { far += (line[i].0 - line[i - 1].0).abs() + (line[i].1 - line[i - 1].1).abs() }
+    let left = SIX_DOT / 2.0 + t * std.f64.max(0.0, far - SIX_DOT)
+    for i in 1..line.len() {
+        let (a, b) = (line[i - 1], line[i])
+        let long = (b.0 - a.0).abs() + (b.1 - a.1).abs()
+        if left <= long && long > 0.0 { return (a.0 + (b.0 - a.0) * left / long, a.1 + (b.1 - a.1) * left / long) }
+        left -= long
+    }
+    line[line.len() - 1]
+}
+
+priv fn six_beam(mut v: ui.View<Msg>, line: [(f64, f64)], phase: f64, bright: f64) {
+    let (x, y) = six_beam_at(line, phase)
+    for (size, ink, alpha) in [(SIX_DOT + 10.0, FM_GLOW, 0.20f64), (SIX_DOT + 4.0, FM_GLOW, 0.45), (SIX_DOT, 0xF2FFFD, 1.0)] {
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new((x - size / 2.0).to_f32(), (y - size / 2.0).to_f32(), size.to_f32(), size.to_f32()), fill: rgb(ink).with_alpha((alpha * (0.25 + 0.75 * bright)).to_f32()), radius: (size / 2.0).to_f32() })
+    }
+}
+
+/// The lines of an operator, from its box to those that it changes or down to what is heard.
+fn six_ways(wiring: u64, at: [(f64, f64)], w: f64, h: f64, floor: f64, op: u64) -> Vec<Vec<(f64, f64)>> {
+    let (middle, low) = (at[op].0 + w / 2.0, at[op].1 + h)
+    if drip.algo_heard(wiring, op) { return [[(middle, low), (middle, floor)]] }
+    let out: Vec<Vec<(f64, f64)>> = []
+    for to in six_targets(wiring, op) {
+        let (across, down) = (at[to].0 + w / 2.0, at[to].1)
+        let turn = low + (down - low) / 2.0
+        out.push([(middle, low), (middle, turn), (across, turn), (across, down)])
+    }
+    out
+}
+
+/// The loop of the feedback, out of one box and into the same or another one.
+fn six_loop(wiring: u64, at: [(f64, f64)], w: f64, h: f64) -> Vec<(f64, f64)> {
+    let (from, to) = (at[drip.algo_feedback_from(wiring)], at[drip.algo_feedback_to(wiring)])
+    let side = std.f64.max(from.0, to.0) + w + 5.0
+    let (under, over) = (from.1 + h * 0.75, to.1 + h * 0.25)
+    [(from.0 + w, under), (side, under), (side, over), (to.0 + w, over)]
+}
+
+/// The lights on their way. With less motion only the lines themselves shine.
+priv fn six_lights(mut v: ui.View<Msg>, m: Model, wiring: u64, at: [(f64, f64)], w: f64, h: f64, floor: f64, bright: [f64; 6], back: f64) {
+    if m.rotor.still || m.prefs.calm { return }
+    v.stack("lights", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.decorative()
+        for op in 0..6u64 {
+            if bright[op] == 0.0 { continue }
+            for line in six_ways(wiring, at, w, h, floor, op) { six_beam(mut v, line, m.six_show.way[op], bright[op]) }
+        }
+        let from = drip.algo_feedback_from(wiring)
+        if bright[from] * back > 0.0 { six_beam(mut v, six_loop(wiring, at, w, h), m.six_show.way[from], bright[from] * back) }
+    }
+}
