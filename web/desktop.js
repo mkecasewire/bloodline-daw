@@ -165,6 +165,21 @@ export function windowProgress(state, value) {
 /** Runs what was chosen in the menu bar of a Mac: the name of a command. */
 export function followMenu(run) { desktop?.on('menu', run) }
 
+// Opening Chromium's audio helper before the Mac has answered can cause a second question.
+export function openMicrophone(media, constraints, host = desktop) {
+  if (host?.system !== 'darwin') return media.getUserMedia(constraints)
+  return host.ask('microphone').then(allowed => {
+    if (!allowed) throw new DOMException('Microphone access denied.', 'NotAllowedError')
+    return media.getUserMedia(constraints)
+  })
+}
+
+// Both float above the canvas. Keep their state while the page needs the space.
+export function coverOverlays(waiting, notice, film) {
+  if (notice.hidden !== waiting) notice.hidden = waiting
+  film.covers(waiting)
+}
+
 export function inputProblem(error) {
   // The program itself shows where to change it.
   if (desktop?.system === 'darwin' && (error.cause ?? error).name === 'NotAllowedError') return 'macOS does not let Bloodline use the microphone.'
