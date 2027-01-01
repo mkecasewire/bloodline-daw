@@ -10,7 +10,13 @@ pub fn bl_open(sample_rate: f32) -> u64 {
 
 /// Frees an engine and its samples.
 @export("bl_close")
-pub fn bl_close(handle: u64) -> bool { std.hot.try_box_drop<Engine>(handle) }
+pub fn bl_close(handle: u64) -> bool {
+    let .Some(e) = std.hot.try_box_into_inner<Engine>(handle) else { return false }
+    release_families(mut e.families)
+    for p in mut e.players { p.instrument.let_go() }
+    for w in mut e.warming { for p in mut w.players { p.instrument.let_go() } }
+    true
+}
 
 /// Replaces the arrangement; 0 or a `PLAN_*` error code.
 @export("bl_plan")

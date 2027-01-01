@@ -14,7 +14,7 @@ The tables in the data/ folders were fitted to recordings of others, some under 
 rooms under those licences. THIRD-PARTY-NOTICES.md names them. It has to go along wherever these tables go: with the code, the site and
 every download.
 
-player.blood, bloodsound.blood and the tests beside them were written for Bloodline.
+player.blood, bloodsound.blood, ask.blood, prepare.blood and the tests beside them were written for Bloodline.
 
 Bloodline changes in the copies:
 - synth/drum/hit.blood keeps the state of the noise filters between preparation steps and reuses it at the same rate.

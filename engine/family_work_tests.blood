@@ -4,17 +4,11 @@ test "the old song plays until two harps sharing one set of tables are ready, th
     let e = open()
     assert e.set_plan(organ([note(0, 40_000, 60)])) == PLAN_OK && e.play(0.0)
     let _ = render(mut e, 512, 128)
-    assert e.set_plan(plan([1.0, 2.0], [])) == PLAN_OK && e.pending
-    // Start at the decoded plan boundary. The catalog that accepts these device numbers lands separately.
-    for owner in 0..2u64 {
-        e.next.plan.devices.push(DeviceSpec { id: 10 + owner, owner, instrument: true, key_after: false, kind: catalog.BS_PLUCKED,
-                                             first: 2 * owner, count: 2, first_slot: 0, slots: 0, key: NO_UNIT, branch: 0 })
-        e.next.plan.zones.push([])
-        e.next.plan.note_moves.push([])
-        e.next.plan.params.append_copy([8.0, 0.5])
-    }
-    prepare_players(mut e.next, e.current, mut e.players, e.kit, RATE.to_f32(), e.samples, true)
-    queue_families(mut e)
+    let harps = with_devices(plan([1.0, 2.0], []), [(10.0, 0.0, catalog.BS_PLUCKED), (11.0, 1.0, catalog.BS_PLUCKED)])
+    let first = settings_at(2) + 6 // The second track precedes the devices.
+    harps[first] = 8.0
+    harps[first + catalog.param_count(catalog.BS_PLUCKED).to_u64()] = 8.0
+    assert e.set_plan(harps) == PLAN_OK && e.pending
     assert e.families.tables.len() == 1 && e.families.jobs.len() == 2
     let blocks = 0u64
     let (l, r) = ([0.0f32; 128], [0.0f32; 128])

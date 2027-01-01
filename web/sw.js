@@ -25,7 +25,7 @@ export function onlyTab(windows, scope, id) {
   return tabs.length === 1 && tabs[0].id === id
 }
 
-function start({ version, files }) {
+function start({ version, files, late = [] }) {
   const scope = self.registration.scope
   const name = cachePrefix(scope) + version
   // addAll commits as one operation. The integrity check also rejects a server mid-deployment.
@@ -33,10 +33,14 @@ function start({ version, files }) {
     // Rolling back installs the active version again. Its cache is in use, so a failure must not delete it.
     const inUse = await caches.has(name)
     const cache = await caches.open(name)
+    // Whoever has used what only some songs need has it offline in the next version too.
+    const used = await Promise.all(late.map(async (file) => {
+      for (const old of oldCaches(await caches.keys(), scope, version)) if (await caches.match(scope + file, { cacheName: old })) return file
+    }))
     try {
       // The first visit has just fetched the editor and its scripts. Revalidate those responses
       // so an unchanged file can cost only a 304. The hash still covers the complete body.
-      await cache.addAll(Object.entries(files).map(([file, integrity]) =>
+      await cache.addAll(Object.entries(files).filter(([file]) => !late.includes(file) || used.includes(file)).map(([file, integrity]) =>
         new Request(scope + file, { integrity, cache: 'no-cache' })))
     } catch (error) {
       if (!inUse) await caches.delete(name)
@@ -67,6 +71,7 @@ function start({ version, files }) {
     const cached = await caches.match(url, { cacheName: name }).catch(() => null)
     // Even if storage disappears, accept only bytes from this version.
     const response = cached ?? await fetch(url, { integrity: files[file], cache: 'no-store' })
+    if (!cached && response.ok && late.includes(file)) await caches.open(name).then((cache) => cache.put(url, response.clone())).catch(() => {})
     // Some hosts redirect index.html to the folder, and browsers refuse a redirected answer to a navigation.
     return response.redirected ? new Response(response.body, response) : response
   }

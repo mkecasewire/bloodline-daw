@@ -44,6 +44,10 @@ pub struct Family {
     priv asleep: bool = true
     // Frames that an instrument at rest still runs unheard, because a setting glides to its new value only while it runs.
     priv settling: u64 = 0
+    // The player always makes `QUANTUM` frames at once, because several engines sound a little different when a step is cut.
+    // `at` is the next frame of this step to hand out; at its end the next step is made.
+    priv step: StereoBlock = StereoBlock {}
+    priv at: u64 = QUANTUM
 }
 
 /// A family of `catalog` at 8000 to 192000 Hz, with its first instrument. It allocates and takes up to a quarter of a second.
@@ -80,6 +84,8 @@ priv fn bind_player(mut i: Family, index: u64, entry: catalog.Bloodsound, move p
     i.trim = std.f32.pow(10.0, entry.trim / 20.0)
     i.held = [Held {}; 128]
     i.asleep = true
+    i.at = QUANTUM
+    i.quiet = 0
     i.fade = 1.0
     for k in 0..i.knobs.len() {
         i.knobs[k].known = false
@@ -111,7 +117,11 @@ pub fn Family.set(mut i: Family, index: u32, value: f64) -> bool {
         if !(value >= 0.0 && value < catalog.bloodsound_count(i.kind).to_f64()) || std.f64.floor(value) != value { return false }
         return value.to_u64() == i.chosen || i.choose(value.to_u64())
     }
-    if index == catalog.BS_LEVEL && value >= 0.0 && value <= 1.0 { i.level = value.to_f32(); return true }
+    if index == catalog.BS_LEVEL && value >= 0.0 && value <= 1.0 {
+        i.level = value.to_f32()
+        if i.asleep { i.now = i.level }
+        return true
+    }
     if index < catalog.BS_CONTROLS || (index - catalog.BS_CONTROLS).to_u64() >= i.knobs.len() || !(value >= -1.0 && value <= 1.0) { return false }
     let k = (index - catalog.BS_CONTROLS).to_u64()
     if i.knobs[k].value == value.to_f32() { return true }
@@ -121,6 +131,7 @@ pub fn Family.set(mut i: Family, index: u32, value: f64) -> bool {
 }
 
 /// Start a key that sounds at `place`, in semitones with 440 Hz at 69. Velocity 0 releases it. `live` says whose wheels it follows.
+/// From rest it starts at the next frame, and while others sound with the next step, at most 63 frames later.
 /// Rough: the pianos round `place` to a whole key.
 pub fn Family.press(mut i: Family, pitch: u32, place: f64, velocity: f64, live: bool) -> bool {
     if pitch > 127 || !(velocity >= 0.0 && velocity <= 1.0) || !(place >= -100.0 && place <= 200.0) { return false }
@@ -139,8 +150,15 @@ pub fn Family.press(mut i: Family, pitch: u32, place: f64, velocity: f64, live: 
     }
     i.held[pitch.to_u64()] = Held { on: true, live, note }
     i.quiet = 0
+    // From rest nothing of a step is worth waiting for.
+    if i.asleep { i.at = QUANTUM }
     i.asleep = false
     true
+}
+
+/// A held note changes hands between live playing and the song.
+pub fn Family.hold_as(mut i: Family, pitch: u32, live: bool) {
+    if pitch <= 127 { i.held[pitch.to_u64()].live = live }
 }
 
 /// Release the held note on a key.
@@ -165,40 +183,63 @@ pub fn Family.silence(mut i: Family) {
 priv fn Family.clear(mut i: Family) {
     for p in mut i.player { p.reset() }
     i.asleep = true
+    i.at = QUANTUM
+    i.now = i.level
+    i.quiet = 0
     i.fade = 1.0
+}
+
+// Makes the next step of the player.
+priv fn Family.advance(mut i: Family) {
+    for p in mut i.player { let _ = p.render(mut i.step.l, mut i.step.r) }
+    i.at = 0
 }
 
 /// Whether it still sounds or a key is held.
 pub fn Family.active(i: Family) -> bool { !i.asleep }
 
-/// Write the next frames. False for buffers of different or too great length.
+/// Allow a new setting to settle while the mixer skips a silent instrument.
+pub fn Family.pass(mut i: Family, frames: u64) {
+    if !i.asleep { return }
+    let rest = frames
+    // A step that has begun is always finished, so that the next one begins at the same frame with every block size.
+    while rest > 0 && (i.settling > 0 || i.at < QUANTUM) {
+        if i.at == QUANTUM {
+            i.advance()
+            i.settling -= std.num.min(i.settling, QUANTUM)
+        }
+        let n = std.num.min(rest, QUANTUM - i.at)
+        i.at += n
+        rest -= n
+    }
+}
+
+/// Write the next frames. False for buffers of different or too great length. The sound does not depend on the length.
 pub fn Family.render(mut i: Family, mut left: [f32], mut right: [f32]) -> bool {
     let n = left.len()
     if n != right.len() || n > PLAYER_BLOCK { return false }
-    if i.asleep {
-        if i.settling > 0 {
-            for p in mut i.player { let _ = p.render(mut left, mut right) }
-            i.settling -= std.num.min(i.settling, n)
-        }
-        for k in 0..n { left[k] = 0.0; right[k] = 0.0 }
-        i.now = i.level
-        return true
-    }
-    for p in mut i.player { let _ = p.render(mut left, mut right) }
+    let holding = i.held.any({ h => h.on })
     let rate = i.hz.to_f32()
     let (follow, fall) = (1.0 / (0.005 * rate), 1.0 / (0.005 * rate))
-    let loudest: f32 = 0.0
-    for k in 0..n {
+    let done: u64 = 0
+    while done < n && !i.asleep {
+        let k = done
+        if i.at == QUANTUM { i.advance() }
+        left[k] = i.step.l[i.at]
+        right[k] = i.step.r[i.at]
+        i.at += 1
         i.now += (i.level - i.now) * follow
         if i.fade < 1.0 { i.fade = std.f32.max(i.fade - fall, 0.0) }
         // At the usual level of a half it plays as loud as in blood-sound.
         let gain = 2.0 * i.trim * i.now * i.fade
         left[k] *= gain
         right[k] *= gain
-        loudest = std.f32.max(loudest, std.f32.max(left[k].abs(), right[k].abs()))
+        let loud = std.f32.max(left[k].abs(), right[k].abs())
+        i.quiet = if loud < PLAYED_OUT && !holding { i.quiet + 1 } else { 0 }
+        if i.fade == 0.0 || i.quiet.to_f32() > 0.25 * rate { i.clear() }
+        done += 1
     }
-    if i.fade == 0.0 { i.clear(); return true }
-    i.quiet = if loudest < PLAYED_OUT && !i.held.any({ h => h.on }) { i.quiet + n } else { 0 }
-    if i.quiet.to_f32() > 0.25 * rate { i.clear() }
+    for k in done..n { left[k] = 0.0; right[k] = 0.0 }
+    i.pass(n - done)
     true
 }

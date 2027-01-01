@@ -1,0 +1,140 @@
+/// A family of blood-sound for `Instrument`. In the browser it runs in `families.wasm`, a module of its own beside the engine, because
+/// its tables and code are larger than half the engine. Everywhere else, so in tests, it is linked as usual.
+namespace synth
+
+struct Family {
+    /// Its number in the other module, or 0.
+    far: u64 = 0
+    /// Empty in the browser.
+    near: Vec<bloodsound.Family> = []
+    sounding: bool = false
+    choice: u64 = 0
+}
+
+priv struct Nobody { asked: f64 }
+
+/// The way to the other module. Blood can call one only from an exported function, which would have to hand the right to everything
+/// between. So `openDoor` in `tools/build.mjs` lets this function of `engine.wasm` call what `web/families.js` puts into a place of a
+/// table. What stands here is there at first, and answers 0. `far` is never a box. The compiler cannot know it, so it keeps every call
+/// and every argument.
+@inline(never)
+priv fn beside(far: u64, what: u32, a: f64, b: f64, c: f64) -> f64 {
+    let .Some(x) = std.hot.try_box_take<Nobody>(far) else { return 0.0 }
+    x.asked += what.to_f64() + a + b + c
+    let answer = x.asked
+    std.hot.box_put<Nobody>(far, move x)
+    answer
+}
+
+fn Family.new(kind: u32, rate: f32) -> Option<Family> {
+    if std.os.target() is .Wasm { return .Some(Family { far: beside(0, bloodsound.ASK_OPEN, kind.to_f64(), rate.to_f64(), 0.0).to_bits() }) }
+    let .Some(f) = bloodsound.Family.new(kind, rate) else { return .None }
+    .Some(Family { near: [move f] })
+}
+
+/// Whether it is silent because the other module is not there.
+fn Family.missing(f: Family) -> bool { f.far == 0 && f.near.is_empty() }
+
+/// Frees what it has in the other module, which does not hear when this one is dropped.
+fn Family.let_go(mut f: Family) {
+    if f.far != 0 { let _ = f.raw(bloodsound.ASK_CLOSE, 0.0, 0.0, 0.0) }
+    f.far = 0
+    f.near.clear()
+    f.sounding = false
+}
+
+priv fn Family.raw(mut f: Family, what: u32, a: f64, b: f64, c: f64) -> f64 {
+    if std.os.target() is .Wasm { return if f.far == 0 { 0.0 } else { beside(f.far, what, a, b, c) } }
+    for x in mut f.near { return x.ask(what, a, b, c) }
+    0.0
+}
+
+/// Calls the function `what` of `bloodsound.Family.ask`. False if it refuses.
+fn Family.ask(mut f: Family, what: u32, a: f64, b: f64, c: f64) -> bool {
+    let ok = f.raw(what, a, b, c) != 0.0
+    f.sounding = f.raw(bloodsound.ASK_ACTIVE, 0.0, 0.0, 0.0) == 1.0
+    ok
+}
+
+/// Adds its next frames to a mix, because a family writes over its output.
+fn Family.add(mut f: Family, mut left: [f32], mut right: [f32]) {
+    if std.os.target() is .Wasm {
+        // Each module has a memory of its own, so the sound goes over frame by frame.
+        if f.raw(bloodsound.ASK_RENDER, left.len().to_f64(), 0.0, 0.0) == 1.0 {
+            for k in 0..left.len() {
+                let both = f.raw(bloodsound.ASK_FRAME, k.to_f64(), 0.0, 0.0).to_bits()
+                left[k] += std.f32.from_bits((both & 0xffff_ffff).to_u32())
+                right[k] += std.f32.from_bits((both >> 32).to_u32())
+            }
+        }
+    } else {
+        let a = [0.0f32; 256]
+        let b = [0.0f32; 256]
+        let at = 0u64
+        while at < left.len() && !f.missing() {
+            let n = std.num.min(left.len() - at, a.len())
+            for x in mut f.near { let _ = x.render(mut a[..n], mut b[..n]) }
+            for k in 0..n { left[at + k] += a[k]; right[at + k] += b[k] }
+            at += n
+        }
+    }
+    f.sounding = f.raw(bloodsound.ASK_ACTIVE, 0.0, 0.0, 0.0) == 1.0
+}
+
+/// One silent template shared by the tracks of both plans.
+pub struct FamilyTables {
+    pub kind: u32
+    pub index: u64
+    priv rate: u32
+    priv far: u64 = 0
+    priv near: Vec<bloodsound.Tables> = []
+}
+
+pub fn FamilyTables.new(kind: u32, index: u64, rate: u32) -> FamilyTables {
+    let t = FamilyTables { kind, index, rate }
+    if !(std.os.target() is .Wasm) { t.near.push(bloodsound.Tables.new(kind, index, rate)) }
+    t
+}
+
+pub fn FamilyTables.let_go(mut t: FamilyTables) {
+    if t.far != 0 { let _ = beside(t.far, bloodsound.ASK_DROP_TABLES, 0.0, 0.0, 0.0) }
+    t.far = 0
+    t.near.clear()
+}
+
+/// A track being prepared. Neither a player nor its tables cross the module boundary.
+pub struct FamilyWait {
+    priv local: bloodsound.Waiting = bloodsound.Waiting.new()
+    priv pending: u64 = 0
+    priv player: Family = Family {}
+}
+
+pub fn FamilyWait.new() -> FamilyWait { FamilyWait {} }
+
+pub fn FamilyWait.step(mut job: FamilyWait, mut t: FamilyTables) -> bool {
+    if !job.player.missing() { return false }
+    if std.os.target() is .Wasm {
+        // A missing module leaves the slot empty. The next whole plan after loading retries it.
+        if t.far == 0 { t.far = beside(0, bloodsound.ASK_TABLES, t.kind.to_f64(), t.index.to_f64(), t.rate.to_f64()).to_bits() }
+        if t.far == 0 { return false }
+        if job.pending == 0 { job.pending = beside(0, bloodsound.ASK_WAIT, 0.0, 0.0, 0.0).to_bits() }
+        if job.pending == 0 { return false }
+        if beside(job.pending, bloodsound.ASK_STEP, std.f64.from_bits(t.far), 0.0, 0.0) == 1.0 { return true }
+        job.player.far = beside(job.pending, bloodsound.ASK_FINISH, 0.0, 0.0, 0.0).to_bits()
+        job.pending = 0
+    } else {
+        for source in mut t.near {
+            if job.local.step(mut source) { return true }
+            let _ = job.local.exchange(mut job.player.near)
+        }
+    }
+    job.player.choice = t.index
+    false
+}
+
+/// Release a cancelled job or the old player handed back by install_family.
+pub fn FamilyWait.let_go(mut job: FamilyWait) {
+    if job.pending != 0 { let _ = beside(job.pending, bloodsound.ASK_CANCEL, 0.0, 0.0, 0.0) }
+    job.pending = 0
+    job.player.let_go()
+}

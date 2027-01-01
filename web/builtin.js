@@ -74,21 +74,24 @@ export async function makeUnfinished(song, { samples, has, make, keep }) {
 /** Returns `make(request, rate)`, which runs one sound after another in one worker. `loadEngine` resolves to the bytes of engine.wasm. */
 export function createMaker(loadEngine, start = () => new Worker(new URL('./builtin-worker.js', import.meta.url), { type: 'module' })) {
   let worker = null
+  // The bytes of the engine that it has.
+  let sent
   let last = Promise.resolve()
 
   async function run(request, rate) {
-    // The worker needs the bytes only once.
-    const wasm = worker ? undefined : await loadEngine()
+    const wasm = await loadEngine(request.plan)
     worker ??= start()
     try {
       return await new Promise((resolve, reject) => {
         worker.onmessage = ({ data }) => data.error ? reject(Error(data.error)) : resolve(data.sample)
         worker.onerror = (event) => reject(Error(workerFault(event)))
-        worker.postMessage({ wasm, request, rate })
+        worker.postMessage({ wasm: wasm === sent ? undefined : wasm, request, rate })
+        sent = wasm
       })
     } catch (error) {
       worker.terminate()
       worker = null
+      sent = null
       throw error
     }
   }

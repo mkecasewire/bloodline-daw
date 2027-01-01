@@ -413,6 +413,10 @@ priv fn vowel_text(value: f64) -> str {
 
 /// A value with its unit.
 pub fn setting_text(names: NoteNames, p: catalog.Param, value: f64) -> str {
+    if p.unit == "fraction" {
+        let sign = if value < 0.0 { "\u{2212}" } else if value > 0.0 && p.min < 0.0 { "+" } else { "" }
+        return "${sign}${short_number(value.abs() * 100.0, 2)}%"
+    }
     if sample_position(p) { return "${short_number(value * 100.0, 2)}%" }
     if p.unit == "or none" { return if value == p.min { "None" } else { "${value.to_u32()}" } }
     if p.unit == "key" { return "${names.pitch(value.to_i32())} / ${value.to_u32()}" }
@@ -430,7 +434,7 @@ pub fn setting_text(names: NoteNames, p: catalog.Param, value: f64) -> str {
 
 /// A typed value; `.None` if it is not a number in range.
 pub fn parse_setting(names: NoteNames, p: catalog.Param, text: str) -> Option<f64> {
-    if sample_position(p) {
+    if sample_position(p) || p.unit == "fraction" {
         if parse_number(text, "%") is .Some(x) && p.accepts(x / 100.0) { return .Some(x / 100.0) }
         return .None
     }
@@ -468,6 +472,7 @@ pub fn Model.set_setting_text(mut m: Model, id: u32, index: u32, text: str) {
 // Kinds do not name their choices, so those a user has to tell apart are named here.
 priv fn choice_text(notes: NoteNames, kind: u32, index: u32, value: f64) -> str {
     if value < 0.0 { return "\u{2212}${short_number(-value, 0)}" }
+    if catalog.picks_bloodsound(kind, index) && catalog.bloodsound_at(kind, value.to_u64()) is .Some(entry) { return entry.name }
     if catalog.is_note_effect(kind) && catalog.param(kind, index) is .Some(p) {
         if kind == catalog.NOTE_SCALE && index == catalog.SCALE_SCALE && value == catalog.SCALE_OWN.to_f64() { return "Own notes" }
         if note_choice_name(notes, p.name, value) is .Some(name) { return name }
@@ -948,6 +953,7 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
         if x.kind == catalog.SPLIT { keep_level_button(mut v, m, x) }
         if x.kind == catalog.LIVE_TUNE { tune_title(mut v, m, x) }
         if x.kind == catalog.NOTE_CANON { line(mut v, "rests", m.canon_hint(d.track, m.heard(x)), 11.0, 0, TEXT) }
+        if x.kind == catalog.NOTE_BASSPLAYER { line(mut v, "rests", m.bass_hint(d.track, m.heard(x)), 11.0, 0, TEXT) }
         if x.kind == catalog.ROOM { room_title(mut v, m, x) }
         if x.kind == catalog.AMPCAP {
             button(mut v, "choose_capture", "Choose capture", .Plain, 112.0, 23.0, false, Msg.ChooseCapture)
@@ -1268,7 +1274,8 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
     v.stack_at("cell", place, ui.Box { w: px(w), h: px(height) }) { mut v =>
         draw_knob(mut v, m, m.setting_control(id, index), -10.0, if is_chosen(p) { 8.0 } else { 1.0 })
         if setting_choices(x.kind, index, p) {
-            let choice_w = if catalog.is_press(x.kind, index) { 62.0 } else if p.max == 1.0 || x.kind == catalog.MULTIBAND { std.f64.min(w, 44.0) } else {
+            let switch = p.max == 1.0 && !names_two(p)
+            let choice_w = if catalog.is_press(x.kind, index) { 62.0 } else if switch || x.kind == catalog.MULTIBAND { std.f64.min(w, 44.0) } else {
                 // In a narrow column of an effect the name comes before the width of the list.
                 let least = if catalog.is_effect(x.kind) { std.f64.min(62.0, w - 58.0) } else { w - 58.0 }
                 std.f64.clamp(std.f64.max(least, w - 66.0), 44.0, 102.0)
@@ -1278,7 +1285,7 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
                 if catalog.is_press(x.kind, index) {
                     button(mut v, "press", m.press_label(x, index), .Plain, 62.0, 23.0, false, Msg.Looper { msg: .Press { device: id, index } })
                     teach(mut v, m, .Setting { id, index }, 0, p.name)
-                } else if p.max == 1.0 {
+                } else if switch {
                     let on = value != 0.0
                     on_off_with(mut v, "press", setting_switch_name(device_name(x), p.name), on, if on { .On } else { .Plain }, 44.0, 23.0, Msg.Device { msg: .Set { index, value: if on { 0.0 } else { 1.0 } } }) { mut v =>
                         teach(mut v, m, .Setting { id, index }, pressed(on), "")

@@ -70,7 +70,10 @@ pub fn Engine.warm_step(mut e: Engine) -> bool {
     if !e.warm_work || ((e.live() || e.is_ringing()) && !e.pending) { return false }
     if !e.warming.is_empty() {
         e.warming[0].step(e.samples)
-        if e.warming[0].done >= WARM_FRAMES { e.warming.clear() }
+        if e.warming[0].done >= WARM_FRAMES {
+            for p in mut e.warming[0].players { p.instrument.let_go() }
+            e.warming.clear()
+        }
         return true
     }
     let rate = e.rate.to_f32()
@@ -82,7 +85,7 @@ pub fn Engine.warm_step(mut e: Engine) -> bool {
         let w = Warming { bpm: plan.bpm, keyed: d.key != NO_UNIT }
         if d.instrument {
             let .Some(p) = move new_player(plan, row, e.kit, rate, e.samples, true) else { continue }
-            if waits_for_recordings(p, e.samples) { continue }
+            if waits_for_recordings(p, e.samples) || p.instrument.missing() { continue }
             // A short plan that waits has no notes. It gets those of the current one when it takes over.
             let written: view Plan = if e.pending && e.next.plan.whole { e.next.plan } else { e.current.plan }
             w.notes = warm_notes(written, d.owner)

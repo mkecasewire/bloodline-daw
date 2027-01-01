@@ -70,6 +70,21 @@ export function rememberRate(settings, set) {
 }
 
 /**
+ * Puts the sound of a video on a track and says whether the song had it already. Then that one is used and no second is listed.
+ * `add(name, sample)` takes it into the song, `twin(id, sample)` finds the same sound there, `drop(id)` takes it out again and
+ * `keep(id, sample)` stores it. `place(id)` makes the track.
+ */
+export async function importSound({ add, twin, drop, keep }, name, sample, place) {
+  const id = await add(name, sample)
+  const like = await twin(id, sample)
+  const placed = place(like ?? id)
+  if (like || !placed) drop(id)
+  if (!placed) throw Error('There is no room for the sound of the video in the project')
+  if (!like) await keep(id, sample)
+  return !!like
+}
+
+/**
  * `app` has the functions for the video of the project: `read()` gives `{ name, size, at, place }` or null, `put(name,
  * size)`, `start(place)`, `sound(sample)` and `rate(fps)` change it. `importSound(name, sample, place)` hands audio to the project
  * and says whether the song had it already.

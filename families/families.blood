@@ -1,0 +1,64 @@
+/// The instruments of blood-sound for an engine in another WebAssembly module. See "Loaded when a song uses them" in docs/architecture.md.
+namespace families
+
+/// The most frames of a render, as `synth.MAX_BLOCK`.
+priv const MOST: u64 = 4096
+
+priv struct Player {
+    family: bloodsound.Family
+    left: Vec<f32>
+    right: Vec<f32>
+}
+
+/// What `synth/family.blood` asks; see `bloodsound.ASK_SET` and those after it. `h` is what `ASK_OPEN` answered. Anything wrong answers 0.
+@export("family_ask")
+pub fn family_ask(h: u64, what: u32, a: f64, b: f64, c: f64) -> f64 {
+    if what == bloodsound.ASK_OPEN {
+        if !(a >= 0.0 && a <= 65535.0) { return 0.0 }
+        let .Some(family) = bloodsound.Family.new(a.to_u32(), b.to_f32()) else { return 0.0 }
+        return player_handle(move family)
+    }
+    if what == bloodsound.ASK_TABLES {
+        if !(a >= 0.0 && a <= 65535.0 && b >= 0.0 && b <= 65535.0 && c >= 8000.0 && c <= 192000.0) { return 0.0 }
+        return std.f64.from_bits(std.hot.box_new<bloodsound.Tables>(bloodsound.Tables.new(a.to_u32(), b.to_u64(), c.to_u32())))
+    }
+    if what == bloodsound.ASK_DROP_TABLES { return if std.hot.try_box_drop<bloodsound.Tables>(h) { 1.0 } else { 0.0 } }
+    if what == bloodsound.ASK_WAIT { return std.f64.from_bits(std.hot.box_new<bloodsound.Waiting>(bloodsound.Waiting.new())) }
+    if what == bloodsound.ASK_CANCEL { return if std.hot.try_box_drop<bloodsound.Waiting>(h) { 1.0 } else { 0.0 } }
+    if what == bloodsound.ASK_STEP {
+        let table = a.to_bits()
+        let .Some(t) = std.hot.try_box_take<bloodsound.Tables>(table) else { return 0.0 }
+        defer { std.hot.box_put<bloodsound.Tables>(table, move t) }
+        let .Some(w) = std.hot.try_box_take<bloodsound.Waiting>(h) else { return 0.0 }
+        defer { std.hot.box_put<bloodsound.Waiting>(h, move w) }
+        return if w.step(mut t) { 1.0 } else { 0.0 }
+    }
+    if what == bloodsound.ASK_FINISH {
+        let .Some(w) = std.hot.try_box_into_inner<bloodsound.Waiting>(h) else { return 0.0 }
+        let ready: Vec<bloodsound.Family> = []
+        if !w.exchange(mut ready) { return 0.0 }
+        for family in move ready { return player_handle(move family) }
+        return 0.0
+    }
+    if what == bloodsound.ASK_CLOSE { return if std.hot.try_box_drop<Player>(h) { 1.0 } else { 0.0 } }
+    let .Some(p) = std.hot.try_box_take<Player>(h) else { return 0.0 }
+    defer { std.hot.box_put<Player>(h, move p) }
+    if what == bloodsound.ASK_RENDER {
+        if !(a >= 0.0 && a <= MOST.to_f64()) { return 0.0 }
+        let n = a.to_u64()
+        return if p.family.render(mut p.left[..n], mut p.right[..n]) { 1.0 } else { 0.0 }
+    }
+    if what == bloodsound.ASK_FRAME {
+        if !(a >= 0.0 && a < MOST.to_f64()) { return 0.0 }
+        let k = a.to_u64()
+        return std.f64.from_bits(p.left[k].to_bits().to_u64() | (p.right[k].to_bits().to_u64() << 32))
+    }
+    p.family.ask(what, a, b, c)
+}
+
+
+priv fn player_handle(move family: bloodsound.Family) -> f64 {
+    std.f64.from_bits(std.hot.box_new<Player>(Player {
+        family: move family, left: Vec.filled(MOST, 0.0f32), right: Vec.filled(MOST, 0.0f32)
+    }))
+}

@@ -120,11 +120,15 @@ priv fn prepare_players(mut m: Mix, old: Mix, mut players: Vec<Player>, kit: [sy
     for row in 0..m.plan.devices.len() {
         let d = m.plan.devices[row]
         if !d.instrument { continue }
-        // With other zones it is another instrument, as after opening another song.
-        let known = players.find_index({ p => p.id == d.id && p.kind == d.kind && p.zones == m.plan.zones[row] })
+        // One whose sounds had not been loaded is made again.
+        // A choice within a family swaps prepared voices in the existing player.
+        let known = players.find_index({ p => p.id == d.id && p.kind == d.kind && p.zones == m.plan.zones[row] && !p.instrument.missing() })
         // Only the instruments of `old` still sound. Any other must not come back with what it played last.
         if known is .Some(slot) {
             if old.players.contains(slot) {
+                if catalog.bloodsound_count(d.kind) > 0 && players[slot].values[catalog.BS_INSTRUMENT.to_u64()] != m.plan.params[d.first + catalog.BS_INSTRUMENT.to_u64()] {
+                    if m.strips[d.owner].previous is .Some(j) && !m.dips.contains(j) { m.dips.push(j) }
+                }
                 m.players[d.owner] = slot
                 continue
             }
@@ -132,6 +136,7 @@ priv fn prepare_players(mut m: Mix, old: Mix, mut players: Vec<Player>, kit: [sy
         let .Some(player) = move new_player(m.plan, row, kit, rate, pool, live) else { continue }
         if known is .Some(slot) {
             m.players[d.owner] = slot
+            players[slot].instrument.let_go()
             players[slot] = move player
         } else {
             m.players[d.owner] = players.len()

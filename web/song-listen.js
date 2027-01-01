@@ -1,5 +1,5 @@
 // Hears a song of the list without opening it: its last export that is kept, or else its first seconds, made here.
-import { convert } from './audio.js'
+import { convert, prepareEngine } from './audio.js'
 import { Engine } from './engine.js'
 import { createPreview } from './preview.js'
 import { pieces } from './template-sound.js'
@@ -42,6 +42,8 @@ export async function beginning(song, { x, hidden, load, engine, rate, signal })
     await breathe()
     signal.throwIfAborted()
   }
+  await prepareEngine(engine, plan)
+  signal.throwIfAborted()
   const out = [0, 1].map(() => new Float32Array(Math.round(seconds * rate)))
   let at = 0
   for (const piece of pieces(engine, { plan, from, seconds }, rate)) {

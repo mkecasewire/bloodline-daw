@@ -317,3 +317,29 @@ test('large file uses bounded slice() reads and never reads the whole file at on
   assert.ok(maxSlice < fakeSize, `slice read entire file: ${maxSlice}`)
   assert.ok(maxSlice <= 65536, `expected bounded slices <= 64 KiB, got ${maxSlice}`)
 })
+
+test('a long file comes in pieces that are the same as the whole, also at another rate', async () => {
+  const rate = 8000
+  const samples = [3, 7].map((step) => Int16Array.from({ length: 301 * rate + 5 }, (_, i) => ((i * step) % 2001) - 1000))
+  const file = new Blob([buildWav16({ rate, samples })])
+  const x = makeEngine()
+  for (const wanted of [rate, 11025]) {
+    const whole = await decodeWaveBlob(x, file, wanted)
+    const frames = whole.channels[0].length
+    let next = 0
+    const take = async (piece) => {
+      assert.deepEqual([piece.at, piece.frames, piece.rate], [next, frames, wanted])
+      for (const [side, data] of piece.channels.entries()) {
+        assert.deepEqual(data, whole.channels[side].slice(next, next + 2 ** 19))
+        assert.equal(data.buffer.byteLength, data.byteLength)
+      }
+      next += piece.channels[0].length
+    }
+    const { channels, ...rest } = await decodeWaveBlob(x, file, wanted, { take, pieceFrames: 2 ** 19 })
+    assert.equal(channels, undefined)
+    assert.equal(next, frames)
+    assert.deepEqual({ ...rest, channels: whole.channels }, whole)
+  }
+  const short = new Blob([buildWav16({ rate, samples: samples.map((data) => data.subarray(0, 299 * rate)) })])
+  assert.equal((await decodeWaveBlob(x, short, rate, { take: assert.fail, pieceFrames: 2 ** 19 })).channels.length, 2)
+})

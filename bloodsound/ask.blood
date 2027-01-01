@@ -1,0 +1,63 @@
+/// The functions of a family by number, so that `synth` can use one that is in another WebAssembly module.
+namespace bloodsound
+
+/// `set` with the index and the value. Like the next, it answers 1 for success and 0 for a refusal.
+pub const ASK_SET: u32 = 0
+/// `press` with the key, its place and the velocity, for the song.
+pub const ASK_PRESS: u32 = 1
+/// The same for keys played by hand.
+pub const ASK_PRESS_LIVE: u32 = 2
+/// `hold_as` with the key and 1 for live.
+pub const ASK_HOLD_AS: u32 = 3
+/// `note_off` with the key.
+pub const ASK_NOTE_OFF: u32 = 4
+/// `release_all`.
+pub const ASK_RELEASE_ALL: u32 = 5
+/// `silence`.
+pub const ASK_SILENCE: u32 = 6
+/// `pass` with the frames.
+pub const ASK_PASS: u32 = 7
+/// Answers 1 if it is `active`.
+pub const ASK_ACTIVE: u32 = 8
+/// The rest is answered by `families/`, and 0 here. Makes a family of the kind for the rate, and answers the bits of its number or 0.
+pub const ASK_OPEN: u32 = 100
+/// Frees the family.
+pub const ASK_CLOSE: u32 = 101
+/// Renders that many frames, and answers 1.
+pub const ASK_RENDER: u32 = 102
+/// A frame by its place in the last render: the bits of the left sample, and above them those of the right one.
+pub const ASK_FRAME: u32 = 103
+
+/// Start a shared template with kind, choice and sample rate. Return the handle bits.
+pub const ASK_TABLES: u32 = 104
+/// Release that template.
+pub const ASK_DROP_TABLES: u32 = 105
+/// Start a track copy and return the handle bits.
+pub const ASK_WAIT: u32 = 106
+/// Release an unfinished track.
+pub const ASK_CANCEL: u32 = 107
+/// Advance the track with the template whose handle bits are in a. Return 1 for more work.
+pub const ASK_STEP: u32 = 108
+/// Consume the track copy and return the finished player's handle bits.
+pub const ASK_FINISH: u32 = 109
+
+priv fn asked_key(x: f64) -> u32 { if x >= 0.0 && x <= 127.0 { x.to_u32() } else { std.u32.MAX } }
+
+priv fn answer(ok: bool) -> f64 { if ok { 1.0 } else { 0.0 } }
+
+/// Calls the function `what`, one of the `ASK_` numbers. Unknown numbers and bad values do nothing and answer 0.
+pub fn Family.ask(mut i: Family, what: u32, a: f64, b: f64, c: f64) -> f64 {
+    match what {
+        ASK_SET => return answer(a >= 0.0 && a <= 65535.0 && i.set(a.to_u32(), b))
+        ASK_PRESS => return answer(i.press(asked_key(a), b, c, false))
+        ASK_PRESS_LIVE => return answer(i.press(asked_key(a), b, c, true))
+        ASK_HOLD_AS => i.hold_as(asked_key(a), b == 1.0)
+        ASK_NOTE_OFF => i.note_off(asked_key(a))
+        ASK_RELEASE_ALL => i.release_all()
+        ASK_SILENCE => i.silence()
+        ASK_PASS => if a >= 0.0 && a <= 1_000_000_000.0 { i.pass(a.to_u64()) }
+        ASK_ACTIVE => return answer(i.active())
+        _ => return 0.0
+    }
+    1.0
+}

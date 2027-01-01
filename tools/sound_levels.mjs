@@ -20,6 +20,7 @@ import { renderBuiltin } from '../web/builtin.js'
 import { Engine } from '../web/engine.js'
 import { instantiate, lend, pull } from '../web/wasm.js'
 import { measureAudio, renderMix } from '../web/wav.js'
+import { wholeEngine } from './whole_engine.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const RATE = 48000
@@ -132,7 +133,8 @@ function list() {
 
 /** A build of the app and the engine that makes a song of one track audible. */
 function openPlayer() {
-  const [app, engine] = ['app', 'engine'].map((name) => new WebAssembly.Module(readFileSync(join(root, `dist/${name}.wasm`))))
+  const app = new WebAssembly.Module(readFileSync(join(root, 'dist/app.wasm')))
+  const engine = new WebAssembly.Module(wholeEngine(join(root, 'dist')))
   const x = instantiate(app)
   const handle = x.open_surface(1440, 900, 0)
   const empty = JSON.parse(new TextDecoder().decode(pull(x, Uint8Array, (ptr, length) => x.app_save(handle, ptr, length))))

@@ -6,7 +6,7 @@ let engine
 
 onmessage = ({ data: { wasm, request, rate } }) => {
   try {
-    engine ??= instantiate(new WebAssembly.Module(wasm))
+    if (wasm) engine = instantiate(new WebAssembly.Module(wasm))
     const sample = renderBuiltin(engine, request, rate)
     postMessage({ sample }, sample.channels.map((data) => data.buffer))
   } catch (error) {

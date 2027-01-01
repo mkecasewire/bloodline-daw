@@ -5,11 +5,11 @@ priv struct FamilyJob {
     id: u64
     kind: u32
     index: u64
-    waiting: bloodsound.Waiting = bloodsound.Waiting.new()
+    waiting: synth.FamilyWait = synth.FamilyWait.new()
 }
 
 priv struct FamilyWork {
-    tables: Vec<bloodsound.Tables> = []
+    tables: Vec<synth.FamilyTables> = []
     jobs: Vec<FamilyJob> = []
     at: u64 = 0
 }
@@ -26,8 +26,13 @@ priv fn family_step(mut w: FamilyWork) {
     }
 }
 
-priv fn uses_tables(plan: Plan, t: bloodsound.Tables) -> bool {
+priv fn uses_tables(plan: Plan, t: synth.FamilyTables) -> bool {
     plan.devices.any({ d => d.kind == t.kind && plan.params[d.first + catalog.BS_INSTRUMENT.to_u64()] == t.index.to_f64() })
+}
+
+priv fn release_families(mut w: FamilyWork) {
+    for t in mut w.tables { t.let_go() }
+    for job in mut w.jobs { job.waiting.let_go() }
 }
 
 priv fn queue_families(mut e: Engine) {
@@ -36,7 +41,7 @@ priv fn queue_families(mut e: Engine) {
     let work = FamilyWork {}
     let kept = std.mem.take(mut e.families.tables)
     for t in move kept {
-        if uses_tables(e.current.plan, t) || uses_tables(e.next.plan, t) { work.tables.push(move t) }
+        if uses_tables(e.current.plan, t) || uses_tables(e.next.plan, t) { work.tables.push(move t) } else { t.let_go() }
     }
     for d in e.next.plan.devices {
         if !d.instrument || catalog.bloodsound_count(d.kind) == 0 { continue }
@@ -45,7 +50,7 @@ priv fn queue_families(mut e: Engine) {
         let index = e.next.plan.params[d.first + catalog.BS_INSTRUMENT.to_u64()].to_u64()
         if e.players[slot].instrument.family_choice() == .Some(index) { continue }
         if !work.tables.any({ t => t.kind == d.kind && t.index == index }) {
-            work.tables.push(bloodsound.Tables.new(d.kind, index, e.rate.to_u32()))
+            work.tables.push(synth.FamilyTables.new(d.kind, index, e.rate.to_u32()))
         }
         let job = FamilyJob { id: d.id, kind: d.kind, index }
         if e.pending && family_busy(e.families) {
@@ -58,6 +63,7 @@ priv fn queue_families(mut e: Engine) {
         }
         work.jobs.push(move job)
     }
+    release_families(mut e.families)
     e.families = move work
     if !family_busy(e.families) { return }
     // Export and freeze never call warm_step. At rest finish the same steps before the first frame.
