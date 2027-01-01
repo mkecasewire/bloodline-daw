@@ -331,6 +331,23 @@ compare seven keyboards with the same passage. Start on middle C. Each control s
 - Hold the sustain pedal and play the same key again to hear a fresh attack over the ringing note.
   Try the soft pedal before striking a chord for a gentler start.
 
+## Plucked strings
+
+Pick one of three basses, four guitars, two harps, mandolin, harpsichord, pizzicato strings or psaltery.
+The middle of each setting keeps the sound of that instrument. A setting for a part it lacks has no effect.
+
+- Turn **Sustain** down before playing the guitar for the short sound of a palm resting on the strings.
+  Leave it in the middle for an open sound. **Ring** changes how long the note lasts after you lift your finger.
+- For a clearer start, turn up **Pluck noise** or **Thump**. Try **Buzz** on the upright bass.
+- On the mandolin, **Pair tuning** sets the difference in pitch between the two strings of a pair.
+  Turn up **Pick delay** to hear the pick cross from one to the other.
+- On the harpsichord, raise **Unison** to double the note or **Octave** to add a higher string.
+
+A guitar has six strings and a bass has four. When a new note needs a string that is already sounding,
+it cuts the old note short. In a seven-note guitar chord at least one note gives way. Even a smaller
+chord can lose a note if several low notes need the same string. Try moving one up an octave.
+Keys far outside the range of each instrument are silent.
+
 ## Strummed guitar: chords as on a guitar
 
 Choose **Strummed guitar** and hold a chord. It takes the grip that a guitarist would take, the same one that

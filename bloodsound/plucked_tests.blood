@@ -1,0 +1,85 @@
+/// Tests of the plucked instruments through the same settings and keys as a song.
+namespace bloodsound
+
+// Let both players settle before each strike. They get the same notes and resets
+// so that variations from one pluck to the next do not count as a difference.
+priv fn plucked_compare(mut a: Family, mut b: Family, key: u32) -> bool {
+    let (al, ar, bl, br) = ([0.0f32; 256], [0.0f32; 256], [0.0f32; 256], [0.0f32; 256])
+    for _ in 0..2 {
+        assert a.render(mut al, mut ar) && b.render(mut bl, mut br)
+    }
+    assert a.press(key, key.to_f64(), 0.35, false) && b.press(key, key.to_f64(), 0.35, false)
+    let differs = false
+    for block in 0..6 {
+        if block == 4 { a.note_off(key); b.note_off(key) }
+        assert a.render(mut al, mut ar) && b.render(mut bl, mut br)
+        for k in 0..256u64 {
+            assert std.f32.is_finite(al[k] + ar[k]) && std.f32.is_finite(bl[k] + br[k])
+            if (al[k] - bl[k]).abs() + (ar[k] - br[k]).abs() > 0.00001 { differs = true }
+        }
+    }
+    a.silence()
+    b.silence()
+    assert a.render(mut al, mut ar) && b.render(mut bl, mut br)
+    assert !a.active() && !b.active()
+    differs
+}
+
+test "plucked settings stay finite at both ends and each changes at least one instrument" {
+    let kind = catalog.BS_PLUCKED
+    let (.Some(a), .Some(b)) = (Family.new(kind, 48000.0), Family.new(kind, 48000.0)) else { assert false; return }
+    let changed = [false; 16]
+    for index in 0..catalog.bloodsound_count(kind) {
+        let .Some(entry) = catalog.bloodsound_at(kind, index) else { assert false; return }
+        assert a.set(catalog.BS_INSTRUMENT, index.to_f64()) && b.set(catalog.BS_INSTRUMENT, index.to_f64())
+        for k in 0..catalog.bloodsound_controls(kind) {
+            let control = catalog.BS_CONTROLS + k.to_u32()
+            assert a.set(control, -1.0) && b.set(control, 1.0)
+            if plucked_compare(mut a, mut b, entry.home) { changed[k] = true }
+            assert a.set(control, 0.0) && b.set(control, 0.0)
+        }
+    }
+    let unchanged = ""
+    for k in 0..catalog.bloodsound_controls(kind) {
+        if !changed[k] { unchanged = "${unchanged} ${k}" }
+    }
+    assert unchanged == ""
+}
+
+test "plucked home notes, chord headroom, outer keys and Stop" {
+    let kind = catalog.BS_PLUCKED
+    let .Some(i) = Family.new(kind, 48000.0) else { assert false; return }
+    let (l, r) = ([0.0f32; 480], [0.0f32; 480])
+    let samples: Vec<f32> = Vec.filled(57600, 0.0)
+    for index in 0..catalog.bloodsound_count(kind) {
+        let .Some(entry) = catalog.bloodsound_at(kind, index) else { assert false; return }
+        assert i.set(catalog.BS_INSTRUMENT, index.to_f64())
+        let home = entry.home
+        assert i.press(home, home.to_f64(), 0.8, false)
+        for n in 0..60u64 {
+            assert i.render(mut l, mut r)
+            for k in 0..480u64 {
+                samples[n * 960 + k * 2] = l[k]
+                samples[n * 960 + k * 2 + 1] = r[k]
+            }
+        }
+        let stats = measure_lufs(samples.view_of(), 48000)
+        assert stats.clipped_samples == 0 && (stats.integrated_lufs + 18.0).abs() < 9.0
+        i.silence()
+        assert i.render(mut l, mut r)
+        for key in [home, home - 12, home + 4, home + 7] { assert i.press(key, key.to_f64(), 1.0, false) }
+        for _ in 0..28 {
+            assert i.render(mut l, mut r)
+            for k in 0..480u64 { assert l[k].abs() < 1.0 && r[k].abs() < 1.0 }
+        }
+        i.silence()
+        assert i.render(mut l, mut r) && !i.active()
+        assert i.render(mut l, mut r)
+        for k in 0..480u64 { assert l[k] == 0.0 && r[k] == 0.0 }
+        assert i.press(0, 0.0, 1.0, false) && i.press(127, 127.0, 1.0, false)
+        for _ in 0..4 {
+            assert i.render(mut l, mut r)
+            for k in 0..480u64 { assert l[k].abs() + r[k].abs() < 0.00001 }
+        }
+    }
+}
