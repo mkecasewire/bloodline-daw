@@ -14,7 +14,7 @@ priv const ALL_SOUNDS: u64 = 0
 priv const FAVOURITES: u64 = 1
 priv const USED_LAST: u64 = 2
 priv const OWN_SOUNDS: u64 = 3
-priv const GROUP_COUNT: u64 = 18
+priv const GROUP_COUNT: u64 = 19
 
 priv const OWN_CODE: u64 = 1000000000000000
 priv const MOST_STARS: u64 = 1000
@@ -58,7 +58,7 @@ pub struct SoundBrowser {
     factory: Vec<ListedSound> = []
     /// Places in `rows` that fit the group and the search, and how many fit the search in each group.
     pub found: Vec<u64> = []
-    pub counts: [u64; 18] = [0; 18]
+    pub counts: [u64; 19] = [0; 19]
     pub at: Option<u64> = .None
     pub top: u64 = 0
     /// How it was before: the panel below, the kind of instrument, and what a sound of the same or another kind destroys.
@@ -399,9 +399,13 @@ priv fn factory_sounds() -> Vec<ListedSound> {
     for kind in catalog.INSTRUMENTS {
         for index in catalog.shown_order(kind, sound_count(kind)) {
             let .Some(p) = sound(kind, index) else { continue }
-            let name = catalog.sound_group(kind, index)
+            let name = catalog.listed_group(kind, index)
             let group = catalog.SOUND_GROUPS.find_index({ g => g == name }) ?? catalog.SOUND_GROUPS.len() - 1
-            rows.push(listed_sound(.Factory { kind, index }, p.name, kind, FIRST_GROUPS.len() + group))
+            let row = listed_sound(.Factory { kind, index }, p.name, kind, FIRST_GROUPS.len() + group)
+            // So that a search for "bass" finds those of Synthin too.
+            let sort = catalog.sound_group(kind, index)
+            if sort != name { row.low = "${row.low} ${std.text.lower(sort)}" }
+            rows.push(row)
         }
     }
     rows
@@ -421,7 +425,7 @@ priv fn ListedSound.rank(r: ListedSound, words: [str]) -> Option<u64> {
 pub fn Model.find_sounds(mut m: Model) {
     let words = [w.clone() for w in std.text.lower(m.browse.field.value).split(" ") if !w.is_empty()]
     let all = m.browse.shows_all()
-    let counts: [u64; 18] = [0; 18]
+    let counts: [u64; 19] = [0; 19]
     let ranked: Vec<(u64, u64)> = []
     let group = m.browse.group
     for i in 0..m.browse.rows.len() {

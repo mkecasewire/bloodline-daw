@@ -293,6 +293,8 @@ pub struct Session {
     // Where the cuts of the video are; see `set_film_cuts`.
     priv cuts_of: Option<(str, f64)> = .None
     priv cuts: Vec<f64> = []
+    // Clip, track, sample and source video of each Sound on a track in this session.
+    priv film_sounds: Vec<(u32, u32, u32, str, f64)> = []
     // What stays of each recording in a copy that is given away; see `give_away.blood`.
     priv given: Vec<(u32, Vec<(u64, u64)>)> = []
     // An edit was refused for the sake of a frozen track; see `take_refusal`.
@@ -331,6 +333,8 @@ pub struct Session {
     // See `carries` and `take_left_behind`.
     priv lanes_stay: bool = false
     priv left_behind: bool = false
+    // See `take_cut_free`.
+    priv cut_free: bool = false
     // Plain-text song notepad; saved with the project, not part of song undo.
     priv notepad: str = ""
 }
@@ -369,6 +373,7 @@ priv fn replace_project(mut s: Session, move p: Project) {
     changed(mut s, p)
     s.p = p
     clear_history(mut s)
+    s.film_sounds.clear()
     s.texts.clear()
     store_texts(mut s)
     s.base = .None
@@ -605,6 +610,7 @@ priv fn project_material_changed(p: Project, other: Project) -> bool {
     } else { true }
     !same_tracks || ((has_macro_motion(p) || has_macro_motion(other)) && p != other) || !same_bars || p.bpm != other.bpm || p.tuning != other.tuning || p.throws != other.throws || !same_clips || !same_cells || cell_bases_changed(p, other) || !same_rows(p.rows, other.rows) || !same_fades(p, other)
         || ((p.key != other.key || p.chords != other.chords) && (chords_play(p.main_effects) || p.tracks.view_of().any({ t => follows_chords(t) })))
+        || (p.beats_per_bar.list != other.beats_per_bar.list && p.tracks.view_of().any({ t => counts_bars(t) }))
 }
 
 priv fn same_clip_sound(a: Clip, b: Clip) -> bool {
@@ -717,6 +723,8 @@ priv fn record(mut s: Session, move before: Project) {
 
 priv fn record_with(mut s: Session, move before: Project, mat: bool) {
     s.wrote = 0
+    // After undo, a new edit can reuse the ids in the discarded redo steps.
+    if !s.redos.is_empty() { s.film_sounds.retain { x => x.0 < before.next_id } }
     s.redos.clear()
     let step = compare_songs(s.lists, before, s.p)
     let delta = diff_projects(before, s.p)

@@ -1168,10 +1168,12 @@ test('createAudio reads upcoming samples in parallel, and one that is ready does
     }
     addEventListener() {}
     resume() { return Promise.resolve() }
+    createGain() { return { connect() {}, disconnect() {} } }
   }
   globalThis.AudioWorkletNode = class FakeWorkletNode {
-    constructor() {
-      nodeInstance = this
+    constructor(_, name) {
+      // The guard of the previews is a node of its own.
+      if (name === 'bloodline-engine') nodeInstance = this
       this.port = {
         onmessage: null,
         postMessage: (msg, transfer = []) => {
@@ -1353,4 +1355,31 @@ test('a packed hour takes less than 100 MB in the engine while it plays', async 
   assert.ok(!engine.missed())
   assert.ok(engine.x.memory.buffer.byteLength < 100e6, `${engine.x.memory.buffer.byteLength} bytes`)
   s.close()
+})
+
+test('a long recording is packed piece by piece, whatever format its later pieces need, and stays raw when there is no room', async () => {
+  const PIECE = 1 << 19
+  const frames = 17 * PIECE + 1000
+  // Silence first, which every format can hold, and then noise of 24 bits, of which FLAC makes more than one stored piece.
+  let seed = 1
+  const noise = () => ((seed = Math.imul(seed, 1664525) + 1013904223 | 0) >> 8) / 8388608
+  const sound = { rate: 48000, channels: [0, 1].map(() => Float32Array.from({ length: frames }, (_, i) => (i < PIECE ? 0 : noise()))) }
+  for (const full of [true, false]) {
+    const env = fakeBrowser()
+    env.manualIdle = true
+    let whole = 0
+    const s = await env.open(env.flac({ async compress() { whole++ } }))
+    await s.putSample(1, sound)
+    await s.saveProject(song('long', [{ id: 1 }]))
+    if (full) env.quota = Infinity
+    await env.flushIdle(s)
+    env.quota = 0
+    const [head] = [...env.stores.samples.values()].filter((value) => value.rate)
+    assert.equal(whole, 0)
+    assert.equal(head.format, full ? undefined : 'flac')
+    assert.equal(env.stores.samples.size, full ? 19 : 1 + Math.ceil(head.bytes / head.piece))
+    if (!full) assert.ok(head.bytes > head.piece)
+    assert.ok(sameFloatBits(await s.sample(1), sound))
+    s.close()
+  }
 })

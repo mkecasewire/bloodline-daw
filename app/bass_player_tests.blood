@@ -12,3 +12,48 @@ test "the styles of the bass player have names, so the one that follows the kick
     press_on(mut r, "With the kick", 0)
     assert r.m.song.device(id) is .Some(d) && d.params[catalog.BASS_STYLE.to_u64()] == 5.0
 }
+
+// A song with the bass player in the panel of its first track.
+priv fn bass_rig() -> (Rig, u32) {
+    let r = Rig.new()
+    let track = r.m.song.project().tracks[0].id
+    r.m.song.set_instrument(track, catalog.SYNTH)
+    let id = r.m.song.add_effect(track, catalog.NOTE_BASSPLAYER, 0) ?? 0
+    r.m.dock = .Some(Dock { track, device: id })
+    r.redraw()
+    (r, id)
+}
+
+test "the two sources of the bass player have names, and choosing one keeps the values" {
+    let (r, id) = bass_rig()
+    assert r.has_control_value("Source", "Chords of the song")
+    r.m.menu = .Choice { index: catalog.BASS_SOURCE, x: 300.0, y: 300.0 }
+    r.redraw()
+    press_on(mut r, "Held keys", 0)
+    assert r.m.song.device(id) is .Some(d) && d.params[catalog.BASS_SOURCE.to_u64()] == 1.0
+}
+
+priv fn bass_says(r: Rig, id: u32) -> str {
+    let .Some(d) = r.m.song.device(id) else { return "gone" }
+    r.m.bass_hint(r.m.song.project().tracks[0].id, r.m.heard(d))
+}
+
+test "a bass that waits for a kick says so, and only where there is none" {
+    let (r, id) = bass_rig()
+    let drums = r.m.song.add_track("Kit") ?? 0
+    r.m.song.set_instrument(drums, catalog.DRUMS)
+    assert r.m.song.add_note_clip(drums, "Beat", 4.0, 4.0, [notes.Note { start: 0.0, length: 0.2, pitch: 36, velocity: 0.8 }]).is_some()
+    r.m.place(0.0, false)
+    r.redraw()
+    assert bass_says(r, id).is_empty()
+    assert r.m.song.set_device_param(id, catalog.BASS_STYLE, 5.0)
+    r.redraw()
+    assert bass_says(r, id) == "No kick here, so the bass rests."
+    r.m.place(session.beats_to_seconds(5.0, r.m.bpm()), false)
+    r.redraw()
+    assert bass_says(r, id).is_empty()
+}
+
+test "one note that does not fit on the tablature is one note" {
+    assert misfit_text(1).starts_with("1 note does not fit.") && misfit_text(2).starts_with("2 notes do not fit.")
+}

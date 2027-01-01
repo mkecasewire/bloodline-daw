@@ -41,6 +41,18 @@ priv fn harmonies(p: Project, placed: bool) -> Vec<(f64, f64)> {
     out
 }
 
+// The time signatures of the song as `notefx.SONG_BARS` takes them, for the bass players of a track. None for the usual 4/4, and for a cell,
+// which has no place in the song, the first one.
+priv fn bass_bars(p: Project, t: Track, placed: bool) -> Vec<(f64, f64)> {
+    if !counts_bars(t) { return [] }
+    let m: view Meter = p.beats_per_bar
+    let out = [(m.starts[i], m.list[i].word()) for i in 0..(if placed { m.list.len() } else { 1 })]
+    if out.len() == 1 && out[0].1 == 4.0 { [] } else { out }
+}
+
+// Whether what a track plays depends on the time signatures of the song.
+priv fn counts_bars(t: Track) -> bool { t.effects.view_of().any({ d => d.on && d.kind == catalog.NOTE_BASSPLAYER }) }
+
 priv fn is_drum_track(t: Track) -> bool {
     t.instrument is .Some(d) && d.on && catalog.is_drums(d.kind)
 }
@@ -67,10 +79,11 @@ priv fn kick_course(move beats: Vec<f64>) -> Vec<(f64, f64)> {
     out
 }
 
-priv fn kick_beats_from_lists(p: Project, lists: Vec<NoteList>, except_track: u32) -> Vec<(f64, f64)> {
+// The kicks of the clips that reach into a part of the song.
+priv fn kick_beats_from_lists(p: Project, lists: Vec<NoteList>, except_track: u32, after: f64, before: f64) -> Vec<(f64, f64)> {
     let beats: Vec<f64> = []
     for c in p.clips {
-        if c.track == except_track || c.mute.is_some() { continue }
+        if c.track == except_track || c.mute.is_some() || c.start >= before || c.end(p.bpm) <= after { continue }
         let .Some(t) = track_index(p, c.track) else { continue }
         if p.tracks[t].mute || !is_drum_track(p.tracks[t]) { continue }
         let .Some(k) = list_index(lists, c.sample) else { continue }
@@ -106,9 +119,19 @@ priv fn cell_kicks(p: Project, lists: Vec<NoteList>, take: Take, cell: Cell) -> 
     kick_course(move beats)
 }
 
+/// Whether a bass player on a track hears a kick of the song between two beats.
+pub fn Session.has_kick(s: Session, track: u32, from: f64, to: f64) -> bool {
+    kick_beats_from_lists(s.p, s.lists, track, from, to).view_of().any({ k => k.0 >= from - TOUCH && k.0 < to - TOUCH })
+}
+
+/// The same for the cell with this clip, whose row has the kicks.
+pub fn Session.cell_has_kick(s: Session, id: u32) -> bool {
+    s.cell_of(id) is .Some(c) && !cell_kicks(s.p, s.lists, Take {}, c).is_empty()
+}
+
 /// The effects on notes that are on, for a track played by hand. Each has its kind, the number of settings and the
 /// settings, then the number of its lanes, and for each its setting, the number of points and their beats and values. The
-/// chords of the song come as one more lane, and kick beats for Bass player as another.
+/// chords of the song come as one more lane, and kick beats for Bass player as another, and its bars as a third.
 pub fn Session.note_effect_words(s: Session, track: u32) -> Vec<f64> {
     if s.held.is_empty() { words_for_hand(s.p, s.lists, track) } else { words_for_hand(with_held(s.p, s.held), s.lists, track) }
 }
@@ -125,14 +148,20 @@ priv fn words_for_hand(p: Project, lists: Vec<NoteList>, track: u32) -> Vec<f64>
         for x in d.params { out.push(x) }
         let chords = catalog.hears_song(d.kind)
         let wants_kicks = d.kind == catalog.NOTE_BASSPLAYER
-        let kicks = if wants_kicks { kick_beats_from_lists(p, lists, track) } else { [] }
-        let extra = (if chords { 1 } else { 0 }) + (if !kicks.is_empty() { 1 } else { 0 })
+        let kicks = if wants_kicks { kick_beats_from_lists(p, lists, track, 0.0, std.f64.INFINITY) } else { [] }
+        let bars = if wants_kicks { bass_bars(p, t, true) } else { [] }
+        let extra = (if chords { 1 } else { 0 }) + (if !kicks.is_empty() { 1 } else { 0 }) + (if !bars.is_empty() { 1 } else { 0 })
         out.push((lanes.count({ l => l.target == d.id }) + extra).to_f64())
         if chords {
             let all = harmonies(p, true)
             out.push(notefx.SONG_HARMONY.to_f64())
             out.push(all.len().to_f64())
             for (beat, value) in all { out.push(beat); out.push(value) }
+        }
+        if !bars.is_empty() {
+            out.push(notefx.SONG_BARS.to_f64())
+            out.push(bars.len().to_f64())
+            for (beat, value) in bars { out.push(beat); out.push(value) }
         }
         if !kicks.is_empty() {
             out.push(notefx.SONG_KICK.to_f64())
@@ -168,8 +197,8 @@ priv fn longest(d: Device, courses: [(u32, Vec<(f64, f64)>)]) -> Vec<f64> {
 }
 
 // Runs rows of the plan, `[start, end, pitch, velocity]` in beats, through the effects of a chain, whose settings follow
-// `lanes` and `chords`, and count milliseconds at the tempo `pace`. Nothing sounds from beat `to` on, or later if the effects have `tails` that go on after it.
-priv fn through_effects(chain: Vec<Device>, lanes: [Lane], chords: Vec<(f64, f64)>, kicks: Vec<(f64, f64)>, rows: Vec<[f64; 4]>, to: f64, tails: bool, pace: Tempo) -> Vec<[f64; 4]> {
+// `lanes`, `chords`, `kicks` and `bars`, and count milliseconds at the tempo `pace`. Nothing sounds from beat `to` on, or later if the effects have `tails` that go on after it.
+priv fn through_effects(chain: Vec<Device>, lanes: [Lane], chords: Vec<(f64, f64)>, kicks: Vec<(f64, f64)>, bars: Vec<(f64, f64)>, rows: Vec<[f64; 4]>, to: f64, tails: bool, pace: Tempo) -> Vec<[f64; 4]> {
     if rows.is_empty() || !changes_notes(chain) { return rows.clone() }
     let end = to
     let xs = [notes.Note { start: r[0], length: r[1] - r[0], pitch: r[2].to_i32(), velocity: r[3] } for r in rows]
@@ -179,6 +208,7 @@ priv fn through_effects(chain: Vec<Device>, lanes: [Lane], chords: Vec<(f64, f64
             if tails { end += kind.tail(longest(d, courses)) }
             if catalog.hears_song(d.kind) { courses.push((notefx.SONG_HARMONY, chords.clone())) }
             if d.kind == catalog.NOTE_BASSPLAYER && !kicks.is_empty() { courses.push((notefx.SONG_KICK, kicks.clone())) }
+            if d.kind == catalog.NOTE_BASSPLAYER && !bars.is_empty() { courses.push((notefx.SONG_BARS, bars.clone())) }
             xs = play_through(kind, xs, d.params, courses, 0.0, end, pace)
         }
     }

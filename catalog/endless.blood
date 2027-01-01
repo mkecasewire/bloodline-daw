@@ -65,7 +65,7 @@ priv const ENDLESS_SOUNDS: [EndlessSound; 6] = [
     //                                             kind, way, every, time, copies, hand, apart, middle, sharpness, mix
     EndlessSound { name: "Climb before the drop", values: [0.0, 0.0, 4.0, 8.0, 4.0, 0.0, 12.0, 900.0, 40.0, 70.0] }
     EndlessSound { name: "Falling for ever", values: [0.0, 1.0, 0.0, 14.0, 4.0, 0.0, 12.0, 900.0, 40.0, 80.0] }
-    EndlessSound { name: "Filter that keeps opening", values: [1.0, 0.0, 5.0, 8.0, 5.0, 0.0, 12.0, 900.0, 45.0, 85.0] }
+    EndlessSound { name: "Filter that keeps opening", values: [1.0, 0.0, 5.0, 8.0, 6.0, 0.0, 12.0, 300.0, 25.0, 70.0] }
     EndlessSound { name: "Phaser that never turns back", values: [2.0, 0.0, 4.0, 8.0, 6.0, 0.0, 10.0, 1000.0, 25.0, 100.0] }
     EndlessSound { name: "Slow swirl under pads", values: [2.0, 1.0, 0.0, 20.0, 8.0, 0.0, 7.0, 700.0, 10.0, 90.0] }
     EndlessSound { name: "Turn it by hand", values: [1.0, 2.0, 0.0, 8.0, 4.0, 0.0, 12.0, 800.0, 60.0, 100.0] }

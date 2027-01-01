@@ -169,7 +169,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Tune { edit } => if m.drag.is_none() { edit_tune(mut m, edit) }
         .Escape => {
             if m.stage.on { m.on_stage(.Toggle); return cmds }
-            if m.drop_zones() { return cmds }
+            if m.drop_zones() || ask_strings(mut m) { return cmds }
             m.notice = ""
             // The grid gets its keys back from a menu or a name.
             m.launch.focus = m.launch.open && m.drag.is_none()
@@ -356,6 +356,8 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             if m.track != track { m.reveal_strip() }
         }
     }
+    // The pinned instrument belongs to the picker only until Escape or another command closes it.
+    if !(m.menu is .Sampled) { m.sampled.target = .None }
     if m.listening.source.is_some() && !listen_valid(m) {
         if m.listening.action == .AI && !same_listen_clip(m) { m.notice = "The clip changed or was deleted. Split its parts again." }
         close_listen(mut m)
@@ -431,6 +433,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     m.sync_notes()
     m.tell_clicks()
     m.tell_left_behind()
+    m.tell_cut_free()
     m.sound_written()
     m.sync_autos()
     m.check_takes()
@@ -658,6 +661,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .DropWheels => m.drop_wheels()
         .KeepChords => m.keep_chords()
         .NameKeys { key } => m.open_key_names(key)
+        .PlayingStyles => m.open_playing_styles()
         .OpenFace => m.open_face()
         .Linked { msg: asked } => m.on_linked(asked)
         .Boxed { msg: asked } => m.on_box(asked)
@@ -754,7 +758,7 @@ priv fn command(mut m: Model, move msg: Msg) {
             m.ask(CHOOSE_AUDIO_FOLDER, 0.0)
         }
         .BuildLiveSet => {
-            stop(mut m, 0.0)
+            if m.live is .Some(x) && x.spot.is_some() { stop(mut m, 0.0) } else { m.stop_for_song() }
             // The project stays until the audio is ready; see `app_live_build`.
             m.ask(BUILD_LIVE_SET, if m.live is .Some(x) && x.spot.is_some() { 1.0 } else { 0.0 })
         }
@@ -970,6 +974,9 @@ priv fn stop(mut m: Model, at: f64) {
     m.place(at, false)
 }
 
+/// Stops before another song takes the place of this one. With a loop that would be lost, the host asks first, and stops only after a yes.
+fn Model.stop_for_song(mut m: Model) { if !m.loop_at_risk() { stop(mut m, 0.0) } }
+
 // The next song takes the place of this one on the screen only, unless the browser could not save it.
 fn Model.kept(m: Model) -> bool { m.host.save < 2 }
 
@@ -981,7 +988,7 @@ priv fn replace_now(mut m: Model, demo: bool) {
     cancel_other_key(mut m)
     close_practice(mut m)
     m.close_ears()
-    stop(mut m, 0.0)
+    m.stop_for_song()
     // The project stays until the host has saved it and has a new song.
     m.menu = .None
     m.ask(if demo { LOAD_DEMO } else { NEW_PROJECT }, 0.0)

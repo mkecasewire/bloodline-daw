@@ -11,6 +11,7 @@ import { foldersOf, placeOf } from './song-folders.js'
 import { flacPart, startFlacConversion } from './flac-storage.js'
 import { expiredVersions, summary } from './history.js'
 import { forgetIndex, indexRows, keepIndex } from './song-search.js'
+import { PIECE } from './long-import.js'
 import { brokeOver, dropLeftSteps, leaveSteps, leftSteps, sealOf } from './kept-steps.js'
 import { sameAudio } from './exchange.js'
 import { addSteps, alike, bytesOf, readAudio, remakeable, tally, whyNotStored as explain } from './song-space.js'
@@ -41,11 +42,14 @@ const IMPORT_KEY = 'bloodline.import'
 const INTERVAL = 10 * 60 * 1000
 // How long the audio of a file that was just opened may stay in memory for the player.
 const FRESH_MS = 5000
-// Longer samples are stored in pieces of this many frames. Chromium refuses values over 127 MB.
-const PIECE = 1 << 19
+// Samples longer than `PIECE` frames are stored in pieces. Chromium refuses values over 127 MB.
+/** Pieces on their way to storage at the same time. */
+const AT_ONCE = 3
 // Compressed samples larger than this are stored in pieces too, under `[key, 'flac', byteOffset]`.
 const FLAC_PIECE = 32 * 1024 * 1024
 const PIECE_KEPT_MS = 20_000
+// Recordings of more frames than this, about three minutes, are compressed piece by piece. Whole, they would be in memory four times.
+const PACK_IN_PIECES = 16 * PIECE
 
 /**
  * Whether this page is the only one that may write a song; another tab would overwrite its samples. Returns
@@ -225,13 +229,19 @@ function putSample(samples, key, sample, done) {
   }
   samples.put({ rate, frames, count: channels.length }, key)
   let at = 0
-  // One at a time, so that only one copy of a piece is in memory.
+  let waiting = 0
+  // Few at once, so that only few copies are in memory. A view would not do: the browser stores the whole recording behind it with each piece.
   const next = () => {
-    if (at >= frames) return done?.()
-    samples.put(channels.map((data) => data.slice(at, at + PIECE)), [key, at]).onsuccess = next
-    at += PIECE
+    if (at < frames) {
+      waiting++
+      samples.put(channels.map((data) => data.slice(at, at + PIECE)), [key, at]).onsuccess = () => {
+        waiting--
+        next()
+      }
+      at += PIECE
+    } else if (!waiting) done?.()
   }
-  next()
+  for (let i = 0; i < AT_ONCE; i++) next()
 }
 
 /** Atomically replaces a raw entry (and any raw pieces) with a verified FLAC entry inside a readwrite transaction. */
@@ -239,12 +249,13 @@ function putFlac(samples, key, record, oldHead, done) {
   if (oldHead?.frames && !oldHead.format) {
     for (let at = 0; at < oldHead.frames; at += PIECE) samples.delete([key, at])
   }
-  const { data, ...head } = record
-  if (data.byteLength <= FLAC_PIECE) {
-    samples.put(record, key).onsuccess = done
+  // A long one was packed in pieces, and all but the first are `stored`.
+  const { data, stored = 0, ...head } = record
+  if (!stored && data.byteLength <= FLAC_PIECE) {
+    samples.put({ ...head, data }, key).onsuccess = done
     return
   }
-  samples.put({ ...head, bytes: data.byteLength, piece: FLAC_PIECE }, key)
+  samples.put({ ...head, bytes: data.byteLength + stored, piece: FLAC_PIECE }, key)
   let at = 0
   const next = () => {
     if (at >= data.byteLength) return done?.()
@@ -633,6 +644,10 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
   const unsaved = new Map()
   // Audio of an import that has no song yet: `{ sample, kept }`, where `kept` says that a saved project has stored it.
   const held = new Map()
+  // Long recordings that were stored while they were decoded, as `{ key, of }`, where `of` is their song: by their id, or by the key
+  // until they have one. They stay staged, whatever is saved meanwhile.
+  const takes = new Map()
+  const stageTakes = (next) => { for (const [id, { key, of }] of takes) if (of === song) next.staged.set(id, key) }
   // Audio of a file that was just opened and stored, until the player has asked for it. Reading it from the disk takes much longer.
   const fresh = new Map()
   let forgetting
@@ -787,6 +802,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
             next.staged = new Map(history.staged)
             next.revision++
             result = change(next, versions, projects, samples)
+            stageTakes(next)
             if (next.recorded) {
               const live = usedKeys(next)
               for (const key of next.recorded.keys()) if (!live.has(key)) next.recorded.delete(key)
@@ -813,6 +829,8 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
       throw failure ?? error
     }
     history = next
+    // One may have got its id meanwhile.
+    stageTakes(history)
     return result
   }
 
@@ -986,6 +1004,28 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
     isLive: (key) => !String(key).startsWith('setting:') && usedKeys(history).has(key),
     canWrite: () => writable && !!db,
     readRaw: (key) => transaction(db, 'readonly', (_, samples) => getSample(samples, key, true)),
+    long: {
+      step: FLAC_PIECE,
+      async head(key) {
+        const head = await readSample(key)
+        return head?.frames > PACK_IN_PIECES && !head.format ? head : undefined
+      },
+      read: (key, at) => readSample([key, at]),
+      write: (key, at, data) => enqueue(() => {
+        if (!writable || !usedKeys(history).has(key)) throw Error('The recording is gone')
+        return transaction(db, 'readwrite', (_, samples) => { samples.put(data, [key, 'flac', at]) })
+      }),
+      // What a closed page leaves is overwritten when the recording is packed again, or goes with it.
+      drop: (key) => enqueue(() => {
+        if (!writable || !usedKeys(history).has(key)) return
+        return transaction(db, 'readwrite', (_, samples) => {
+          samples.get(key).onsuccess = ({ target: { result: head } }) => {
+            if (!head || head.format) return
+            for (let at = FLAC_PIECE; at < head.frames * head.count * 4; at += FLAC_PIECE) samples.delete([key, 'flac', at])
+          }
+        })
+      }).catch(() => {}),
+    },
     async swapToFlac(key, encoded) {
       try {
         await enqueue(async () => {
@@ -1258,8 +1298,8 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
       const links = new Map()
       for (const id of savedAudioIds(late) ?? []) {
         const sample = arriving.get(id)
-        const key = sample ? audioKey(next, id, from) : old(id)
-        if (sample) putSample(samples, key, sample)
+        const key = sample ? sample.key ?? audioKey(next, id, from) : old(id)
+        if (sample && !sample.key) putSample(samples, key, sample)
         if (key !== undefined) links.set(id, key)
       }
       return links
@@ -1338,11 +1378,13 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
         const head = heads.has(key) ? await readSample(key) : undefined
         size = { bytes: bytesOf(head), whole: !!head, look: head?.rate ? Object.values({ ...sampleInfoOf(head), format: '' }).join() : undefined }
         const flac = head?.format === 'flac'
+        // Beside one that is just being compressed lie pieces of both kinds.
+        const own = head && !flac ? pieces.filter((piece) => piece.length === 2) : pieces
         // Both kinds of long sounds lie in pieces of a known size.
         const [length, step, unit] = String(key).startsWith(RESCUE_KEY) ? [0] : flac ? [head.bytes ?? 0, head.piece, 1] : [head?.frames ?? 0, PIECE, 4 * head?.count]
         if (length) {
-          for (const piece of pieces) size.bytes += Math.max(0, Math.min(step, length - piece.at(-1))) * unit
-          size.whole = pieces.length === Math.ceil(length / step)
+          for (const piece of own) size.bytes += Math.max(0, Math.min(step, length - piece.at(-1))) * unit
+          size.whole = own.length === Math.ceil(length / step)
         } else for (const piece of pieces) size.bytes += bytesOf(await readSample(piece))
         // One that is being recorded still grows.
         if (size.whole && !String(key).startsWith(RESCUE_KEY)) weighed.set(key, size)
@@ -1817,23 +1859,21 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
     async isSame(id, sample) {
       const key = history?.staged.get(id) ?? history?.links.get(id)
       if (key === undefined || (history.recorded?.get(key) ?? -1) !== (sample.recorded ?? -1)) return false
-      const head = sampleInfoOf(await enqueue(() => readSample(key)))
-      if (!head || head.rate !== sample.rate || head.channels !== sample.channels.length || head.frames !== sample.channels[0].length) return false
-      const read = (work) => enqueue(() => transaction(db, 'readonly', (_, samples) => work(samples)))
-      if (head.format === 'flac' || head.frames <= PIECE) {
-        const stored = await decoded(await read((samples) => getSample(samples, key)))
-        return !!stored && sameAudio(stored, sample)
-      }
+      const head = await enqueue(() => infoOf(key))
+      if (!head || head.rate !== sample.rate || head.channels !== (sample.count ?? sample.channels.length) || head.frames !== (sample.frames ?? sample.channels[0].length)) return false
+      // An old FLAC file without a list of its blocks.
+      const whole = head.format && !head.ranged ? await decoded(await enqueue(() => transaction(db, 'readonly', (_, samples) => getSample(samples, key)))) : undefined
       for (let at = 0; at < head.frames; at += PIECE) {
-        const channels = await read((samples) => samples.get([key, at]))
-        if (!channels || !(await sameAudio({ rate: head.rate, channels }, sliceSample(sample, at, PIECE)))) return false
+        const stored = whole ? sliceSample(whole, at, PIECE) : await rangeOf(() => ({ key }), at, PIECE)
+        const next = sample.read ? await sample.read(at, PIECE) : sliceSample(sample, at, PIECE)
+        if (!stored || !(await sameAudio(stored, next))) return false
       }
       return true
     },
 
     /**
      * An import is staged separately until the matching project is saved. If the song has the same sound under the id `like`, as `isSame` says,
-     * both ids get the one that is stored, and the result is true. It stays until neither needs it.
+     * both ids get the one that is stored, and the result is true. It stays until neither needs it. One of `takeIn` is stored already.
      */
     putSample(id, sample, like) {
       const mine = turn
@@ -1843,6 +1883,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
         if (arriving.get(id) === sample) arriving.delete(id)
         // Another project has taken the place of its own, where the same id may be other audio.
         if (mine !== turn) return
+        if (sample.key) return sample.keep(id, like && (history.staged.get(like) ?? history.links.get(like)))
         // A save in the meantime has stored it with the song.
         if (!like && held.get(id)?.kept && held.get(id).sample === sample && history.links.has(id)) return
         unsaved.set(id, sample)
@@ -1867,8 +1908,68 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
      * Audio that the app shows before it belongs to a song. It is read from memory, and stored in one go with the first saved
      * project that lists it. So an import that is cut off leaves nothing. Ends with `letGo`.
      */
-    hold(id, sample) { held.set(id, { sample, kept: false }) },
+    hold(id, sample) {
+      if (!sample.key) return void held.set(id, { sample, kept: false })
+      takes.delete(sample.key)
+      history.staged.delete(sample.key)
+      takes.set(id, { key: sample.key, of: song })
+      stageTakes(history)
+    },
     letGo(id) { held.delete(id) },
+
+    /**
+     * Stores a long recording while it is being decoded, as `{ rate, frames, count, recorded }` with `count` channels. `add(at, channels)` takes
+     * its pieces of `PIECE` frames, in buffers of just that length. Then it can go to `hold`, `isSame` and `putSample` in place of
+     * a sample: it has no `channels` but `read(at, count)`, which gives some. `drop()` deletes it unless `putSample` had it.
+     */
+    async takeIn({ rate, frames, count, recorded }) {
+      const of = song
+      let key, kept = false
+      const put = (work) => enqueue(() => {
+        if (!writable || of !== song) throw Error('the song cannot be changed')
+        return work()
+      })
+      await put(async () => {
+        key = audioKey({ revision: history.revision + 1 }, 'long')
+        takes.set(key, { key, of })
+        try {
+          await write((next, versions, projects, samples) => {
+            samples.put({ rate, frames, count }, key)
+            if (recorded >= 0) (next.recorded ??= new Map()).set(key, recorded)
+          })
+        } catch (error) {
+          takes.delete(key)
+          throw error
+        }
+      })
+      return {
+        key, rate, frames, count,
+        add: (at, channels) => put(() => insist(() => squeeze(() => transaction(db, 'readwrite', (_, samples) => { samples.put(channels, [key, at]) })))),
+        read: (at, count) => rangeOf(() => ({ key }), at, count),
+        /** Has the song keep it, or `known`, the key of the same sound, in its place. Only for work that has its turn in the queue. */
+        async keep(id, known) {
+          kept = true
+          takes.delete(id)
+          try {
+            await write((next) => { next.staged.set(id, known ?? key) })
+            if (known === undefined) converter?.schedule([key])
+            return known !== undefined
+          } catch (error) {
+            takes.set(id, { key, of })
+            report(`An audio file could not be saved: ${explain(error)}. It will be missing after you close this window.`, error)
+          }
+        },
+        async drop() {
+          if (kept) return
+          for (const [id, take] of takes) if (take.key === key) takes.delete(id)
+          await put(() => {
+            // If this fails, the next save deletes it.
+            for (const [id, other] of history.staged) if (other === key) history.staged.delete(id)
+            return commit(() => {})
+          }).catch((error) => console.warn('A recording that was not imported is deleted later', error))
+        },
+      }
+    },
 
     /** Remembers that an import is under way, for the next page if this one closes. Returns a function that ends it. */
     importing(name) {

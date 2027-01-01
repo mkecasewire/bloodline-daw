@@ -30,6 +30,11 @@ priv fn Model.set_free(mut m: Model, ids: [u32]) {
     if m.song.unlink_clips(ids) { m.notice = if ids.len() == 1 { "It now changes on its own." } else { "They now change on their own." } }
 }
 
+/// Says after a split that a part which goes on with a held note is not linked any more.
+fn Model.tell_cut_free(mut m: Model) {
+    if m.song.take_cut_free() { m.notice = "A held note goes on after the cut, so that part no longer changes with its linked copies." }
+}
+
 // The linked clips that a time selection touches.
 fn Model.linked_in(m: Model, r: Range) -> Vec<u32> {
     let p = m.song.project()

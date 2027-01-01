@@ -1,4 +1,4 @@
-// Follow the chords, Canon, Smooth chords and Ornaments: the plan of a clip, which plays and is exported, against the same keys played by hand.
+// Follow the chords, Canon, Ornaments, Smooth chords and Bass player: the plan of a clip, which plays and is exported, against the same keys played by hand.
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
@@ -14,12 +14,13 @@ const [appModule, engineModule] = await Promise.all([compile('app'), compile('en
 // 120 beats per minute up to beat 4, then 90.
 const seconds = (beat) => (beat < 4 ? beat / 2 : 2 + ((beat - 4) * 60) / 90)
 
-function songWith(kind, params, notes) {
+function songWith(kind, params, notes, bars) {
   const x = instantiate(appModule)
   const handle = x.open_surface(1440, 900, 0)
   const read = (name, Type, ...args) => pull(x, Type, (ptr, length) => x[name](handle, ...args, ptr, length))
   const song = JSON.parse(new TextDecoder().decode(read('app_save', Uint8Array)))
   song.project.bpm = [{ beat: 0, bpm: 120, ramp: false }, { beat: 4, bpm: 90, ramp: false }]
+  song.project.beats_per_bar = bars
   song.notes = [{ id: 1, notes: notes.flat() }]
   song.project.tracks = [{
     id: 1, name: 'Keys', colour: 0, gain: 1, pan: 0, mute: false, solo: false, kind: 0, group: 0, sends: [], lanes: [],
@@ -59,7 +60,7 @@ const CHORDS = [[0, 0, 0], [9, 1, 9], [5, 0, 9], [7, 8, 7]].map(([root, kind, ba
 const SMOOTHED = [[0, 48, 52, 55], [1, 53, 57, 60, 63], [2, 55, 59, 62], [3, 60, 64, 67], [9, 65, 69, 72], [10, 55, 59, 62, 66], [11.5, 60, 64, 67]]
   .flatMap(([beat, ...keys]) => keys.map((key) => [beat, beat < 9 ? 0.9 : 1.6, key, 0.7, 0]))
 
-const CANON = 214, ORNAMENTS = 216, SMOOTH = 217
+const CANON = 214, ORNAMENTS = 216, SMOOTH = 217, BASS = 218
 const RULES = {
   'the chord': [0, 40, 0, 0, 1],
   'its scale, and held notes stay': [1, 40, 0, 0, 0],
@@ -71,16 +72,20 @@ const RULES = {
   'a canon half as fast': [1, -7, 80, 2, 2, 0, 0, 0, 2, 0, 0, 0, 1, CANON],
   'a trill in time with the song': [3, 0, 0, 0, 0, 1, 0.8, 36, 5, 100, 50, ORNAMENTS],
   'a turn on long notes, free of the tempo': [1, 1, 2, 0, 1, 0.3, 0.8, 36, 0, 100, 0, ORNAMENTS],
+  'a bass that walks under the chords of the song': [3, 28, 52, 0, 0.5, 0.7, 0, 0.85, BASS],
+  'a bass in octaves under the held keys': [2, 28, 52, 1, 1, 0.7, 1, 0.85, BASS],
+  'a bass that walks in 3/4, then in 6/8': [3, 28, 52, 0, 0.5, 0.7, 0, 0.85, BASS],
+  'a held bass under the chords of the song': [6, 28, 52, 0, 0.5, 0.7, 0, 0.85, BASS],
 }
 
 for (const [name, rule] of Object.entries(RULES)) {
   // For the others than Follow the chords, the kind is the last number.
-  const kind = [CANON, ORNAMENTS, SMOOTH].includes(rule.at(-1)) ? rule.at(-1) : 213
+  const kind = [CANON, ORNAMENTS, SMOOTH, BASS].includes(rule.at(-1)) ? rule.at(-1) : 213
   const params = kind === 213 ? rule : rule.slice(0, -1)
-  const all = { [CANON]: LINE, [ORNAMENTS]: LINE, [SMOOTH]: SMOOTHED, 213: NOTES }[kind]
+  const all = { [CANON]: LINE, [ORNAMENTS]: LINE, [SMOOTH]: SMOOTHED, [BASS]: SMOOTHED, 213: NOTES }[kind]
   // Smooth chords also from the middle, behind the pause.
   for (const from of kind === SMOOTH ? [0, 8] : [0]) test(`${name}: a hand and a clip play the same${from ? ' from the middle' : ''}`, () => {
-    const { plan, words } = songWith(kind, params, all)
+    const { plan, words } = songWith(kind, params, all, name.includes('3/4') ? [{ bar: 0, beats: 3 }, { bar: 2, beats: 6, value: 8 }] : 4)
     const played = all.filter(([start]) => start >= from)
     // The voices of a canon go on behind the clip, where the hand has pressed Stop.
     const want = planNotes(plan).filter(([start]) => start >= seconds(from) && start < seconds(LENGTH)).map(([start, stop, ...rest]) => [start, Math.min(stop, seconds(LENGTH)), ...rest])

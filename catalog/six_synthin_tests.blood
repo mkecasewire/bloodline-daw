@@ -1,0 +1,28 @@
+namespace catalog
+
+test "the 32 sounds of Synthin come after those of Six operators and stay in the limits of its settings" {
+    let first = SIX_SOUNDS.len().to_u32() + SIX_MORE.len().to_u32()
+    assert first == 22 && preset_count(SIX) == 54 && preset(SIX, 54) is .None
+    let names: Vec<str> = []
+    for index in 0..54u32 {
+        let .Some(p) = preset(SIX, index) else { assert false; return }
+        assert p.values.len() == SIX_COUNT.to_u64() && !names.contains(p.name)
+        for i in 0..SIX_COUNT {
+            let .Some(setting) = param(SIX, i) else { assert false; return }
+            assert setting.accepts(p.values[i.to_u64()])
+        }
+        assert sound_group(SIX, index) != "More" && (listed_group(SIX, index) == "From Synthin") == (index >= first)
+        names.push(p.name)
+    }
+    // Songs and favourites know the earlier ones by their places.
+    assert names[0] == "Lantern piano" && names[21] == "Sunken gong" && names[22] == "Tine time" && names[53] == "Six sines"
+    assert listed_group(SIX, 54) == "More" && listed_group(FM, 22) == sound_group(FM, 22)
+}
+
+test "a sound of Synthin keeps its pitch envelope, transposition and fixed operators" {
+    let (.Some(drum), .Some(modem)) = (preset(SIX, 49), preset(SIX, 52)) else { assert false; return }
+    let pitch = SIX_PITCH.to_u64()
+    assert drum.name == "Timpani alley" && drum.values[pitch..pitch + 8] == [99.0, 72.0, 60.0, 99.0, 53.0, 50.0, 50.0, 50.0]
+    assert drum.values[SIX_TRANSPOSE.to_u64()] == 12.0 && drum.values[SIX_ALGORITHM.to_u64()] == 15.0
+    assert modem.name == "Insect modem" && [modem.values[(six_op(op) + SIX_FIXED).to_u64()] for op in 0..6u32] == [0.0, 0.0, 0.0, 0.0, 1.0, 1.0]
+}

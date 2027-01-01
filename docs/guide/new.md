@@ -123,6 +123,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Write and change notes
 
+- **Say for each note how it is played: long, short, plucked.** Give the notes for an orchestra library a style by dragging under them,
+  and the key switches are sent for you. Key switches that you wrote by hand can become styles. Open the notes of a clip first. [Playing styles…](app) See
+  [Writing notes](notes.md).
 - **Get tablature from a recording.** Choose a tuning and capo, then click a fret to move a note to another string.
   [Write as tablature…](app) See [Sheet music](sheet-music.md).
 - **Call the notes as you learned them.** Choose C D E, the same with H and B, or do re mi, and whether middle C is C3, C4 or
@@ -324,6 +327,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Start from 32 new sounds and chains.** Fourteen sounds for **Six operators**, ten for **Four sounds**, and eight chains for voice,
   drums and bass that work on a part of the sound with **Split**. [Ready chains of effects…](app) Read more in
   [Each instrument in detail](each-instrument.md) and [Effects](effects.md).
+- **Try 32 more sounds on Six operators.** Electric pianos, bells, basses, pads and a few odd ones, from Synthin by binpas. Click the
+  name of the sound and choose **From Synthin**. [Instrument of the track](app) Read more in
+  [Each instrument in detail](each-instrument.md).
 - **Play Junebug, a warm synth with a wide chorus.** It has 64 sounds, from strings and brass to basses and wind. It comes from Synthin by
   binpas. [Instrument of the track](app) Read more in [Each instrument in detail](each-instrument.md).
 - **Play synth-80, a big synth for brass and slow pads.** Each key plays two layers, and it has 16 sounds. It comes from Synthin
@@ -496,6 +502,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Arrange clips and parts
 
+- **Split a linked clip inside a held note.** The note now goes on after the cut. That piece then changes on its own, the line at the
+  bottom says so, and the other copies stay as they are. See [The arrangement](arrangement.md).
 - **Change all selected clips or tracks without a panel.** Press **Ctrl+K** for louder, quieter, fades, pitch, reverse, colours and
   more, or do what **Clean up**, **Correct pitch** and **Even out** did last once more. See
   [Keyboard and mouse shortcuts](shortcuts.md).
@@ -1088,6 +1096,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   [Finish a mix for release](finish.md).
 - **Play and export an hour in little memory.** Long recordings are read bit by bit while they play or go into a mix, also when they were
   saved packed or at another sample rate. [Export song or tracks as WAV…](app) See [Export](export.md).
+- **Import an hour in little memory.** WAV and AIFF files of over five minutes come in bit by bit, and are packed the same way
+  afterwards, so that a long recording also fits on a small computer. See [Files](files.md).
 - **Go on working while a file is made.** Every export, copy and sent track is the song at one moment, whatever you change meanwhile.
   [Export song or tracks as WAV…](app) See [Export](export.md).
 - **Make converted files equally loud, even with high peaks.** **Hold the peaks** in [Convert files…](app) turns down only the loudest moments.
@@ -1181,6 +1191,13 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Keep your songs safe
 
+- **Update the Linux program safely on a full disk.** If there is too little room for the new version, the old
+  one stays and Bloodline says how much to free. See [Bloodline on Linux](linux.md).
+- **Click a notice away only once in the Linux program.** If sound, MIDI or fast graphics are missing, Bloodline says so
+  once, and again only after they had worked. **Preferences › Files** still names them.
+- **Install Bloodline as a program.** It works without the internet and includes the companion for plugins.
+  Download it from the [release page](https://github.com/mkecasewire/bloodline-daw/releases/tag/app). See [Bloodline
+  on Windows](windows.md).
 - **Take songs from a browser to the installed program.** Open a backup from Downloads, check its parts and
   choose what to bring back. See [Saving and backups](storage.md).
 - **Find your songs in Documents.** The installed program keeps copies in the Bloodline folder. Choose **Show in folder**

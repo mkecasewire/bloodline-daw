@@ -115,6 +115,7 @@ pub fn note_choice_name(notes: NoteNames, setting: str, value: f64) -> Option<st
         "Feel" => ["Straight", "Triplet", "Dotted"]
         "Place" => ["Above", "Below", "Slow line", "Bass line"]
         "Style" => [x.clone() for x in catalog.BASS_STYLES]
+        "Source" => ["Chords of the song", "Held keys"]
         "Tonic" => [notes.tone(i) for i in 0..12i32]
         "Scale" => [x.clone() for x in notefx.SCALE_NAMES]
         _ => []
@@ -123,6 +124,9 @@ pub fn note_choice_name(notes: NoteNames, setting: str, value: f64) -> Option<st
     if setting == "Rhythm" || setting == "Bass rhythm" { return .Some(catalog.rhythm_name(setting != "Rhythm", i.to_u32())) }
     if i < names.len() { .Some(names[i].clone()) } else { .None }
 }
+
+/// Whether a setting with two positions names them, instead of saying Off and On.
+pub fn names_two(p: catalog.Param) -> bool { p.name == "Source" && p.max == 1.0 }
 
 /// What a setting shows.
 pub fn NoteTool.value_text(t: NoteTool, names: NoteNames, index: u64, value: f64) -> str {
@@ -423,6 +427,8 @@ priv fn draw_change_setting(mut v: ui.View<Msg>, names: NoteNames, c: Changing, 
             v.on_key(.Left, ui.Mods {}, ask_change(.Step { index: i, up: false }))
             v.on_key(.Down, ui.Mods {}, ask_change(.Step { index: i, up: false }))
             if switch { return }
+            // As the line at the bottom says. A double click sets the slider back.
+            v.on_key(.Enter, ui.Mods {}, Msg.Roll { msg: .Apply })
             v.on_input(|move e| {
                 let at = e.x.to_f64() / CHANGE_BAR_W
                 match e.kind {

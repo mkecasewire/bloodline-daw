@@ -9,6 +9,8 @@ pub struct RiffSheet {
     capo: u8 = 0
     first: u64 = 0
     message: str = ""
+    // Escape has asked whether the chosen strings may go.
+    asked: bool = false
 }
 
 /// Controls in Write as tablature.
@@ -26,6 +28,10 @@ pub enum RiffMsg {
 }
 
 priv const RIFF_PAGE: u64 = 12
+
+priv fn misfit_text(missing: u64) -> str {
+    if missing == 1 { "1 note does not fit. It stays on the written staff." } else { "$missing notes do not fit. They stay on the written staff." }
+}
 
 priv fn place_riff(mut m: Model, c: session.Clip, data: [f64]) -> bool {
     let bad = "Could not read all the notes of this riff."
@@ -83,8 +89,18 @@ priv fn print_riff(mut m: Model, save: bool) {
 
 priv fn on_riff(mut m: Model, msg: RiffMsg) {
     if m.riff_sheet.notes.is_empty() { return }
+    if std.mem.replace(mut m.riff_sheet.asked, false) { m.riff_sheet.message = "" }
     if msg is .Print | .Save { print_riff(mut m, msg is .Save); return }
     edit_riff(mut m.riff_sheet, msg)
+}
+
+// Asks once before the panel closes and the strings chosen by hand are gone. False if it may close.
+priv fn ask_strings(mut m: Model) -> bool {
+    if !(m.menu is .HearNotes) || m.riff_sheet.asked || !(m.riff_sheet.notes.any({ n => n.pin > 0 })) { return false }
+    m.riff_sheet.asked = true
+    m.riff_sheet.message = "Closing drops the strings that you chose. Press Escape or Close again, or save first."
+    m.stale = true
+    true
 }
 
 priv fn edit_riff(mut r: RiffSheet, msg: RiffMsg) {
@@ -120,9 +136,9 @@ priv fn draw_riff(mut v: ui.View<Msg>, m: Model) {
                 for i in 0..SHEET_TUNINGS.len { v.col_ix(i, ui.Box {}) { mut v =>
                     button(mut v, "tuning", SHEET_TUNINGS[i], if r.open == score.tuning(i) { .On } else { .Plain }, 79.0, 24.0, false, riff_msg(.Tuning { which: i }))
                 } }
-                v.space()
+                v.spacer("gap", px(44.0), px(24.0))
                 letter_button(mut v, "less", "Lower capo", "−", .Plain, 26.0, 24.0, riff_msg(.Capo { by: -1 }))
-                line(mut v, "capo", "Capo ${r.capo}", 12.0, 0, TEXT)
+                v.col("capo", ui.Box { w: px(50.0) }) { mut v => whole_line(mut v, "text", "Capo ${r.capo}", 12.0, 0, TEXT) }
                 letter_button(mut v, "more", "Raise capo", "+", .Plain, 26.0, 24.0, riff_msg(.Capo { by: 1 }))
             }
             whole_line(mut v, "help", "Click a fret to change its string. The other notes adapt. Changing tuning or capo clears fixed strings.", 11.0, 0, DIM_TEXT)
@@ -147,7 +163,7 @@ priv fn draw_riff(mut v: ui.View<Msg>, m: Model) {
             } }
             whole_line(mut v, "signs", "b  bend      /  slide up      \\  slide down      p  pull-off      ×  no playable string", 12.0, 0, TEXT)
             let missing = r.frets.count({ f => f.string == 0 })
-            let info = if missing > 0 { "$missing notes do not fit. They stay on the written staff." } else { "Print or export before closing. The recording stays as it is." }
+            let info = if missing > 0 { misfit_text(missing) } else { "Print or export before closing. The recording stays as it is." }
             whole_line(mut v, "info", if r.message.is_empty() { info } else { r.message.clone() }, 11.0, 0, TEXT)
             v.space()
             v.row("actions", ui.Box { h: px(26.0), gap: 4.0 }) { mut v =>

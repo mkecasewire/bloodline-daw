@@ -31,8 +31,10 @@ pub fn Session.split_at(mut s: Session, ids: [u32], beats: [f64]) -> Vec<u32> {
             s.p.clips.push(move c)
         }
     }
-    hold_over(mut s, before)
-    if s.p.clips.len() > before.clips.len() && finish(mut s, move before) { made } else { [] }
+    let freed = hold_over(mut s, before)
+    if s.p.clips.len() == before.clips.len() || !finish(mut s, move before) { return [] }
+    if freed { s.cut_free = true }
+    made
 }
 
 /// The beats to cut at for pieces of `bars` bars, counted from the bar line nearest to `from`, so that an upbeat becomes a

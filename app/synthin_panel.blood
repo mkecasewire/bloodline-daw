@@ -6,15 +6,18 @@ priv const SYNTHIN_PAGE: u32 = 6
 
 // Who made it, with the way to it and to the notice. It stands at the left of every page.
 priv fn synthin_credit(mut v: ui.View<Msg>, m: Model) {
-    v.col("credit", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.xy(8.0, 8.0) }) { mut v =>
-        v.stack("text", ui.Box { w: px(FILES_W - 16.0), h: px(16.0) }) { mut v =>
-            write(mut v, "From Synthin by binpas", 0.0, 1.0, FILES_W - 16.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
-        }
-        v.row("links", ui.Box { h: px(21.0), gap: 6.0 }) { mut v =>
-            button(mut v, "source", "Open Synthin", .Plain, 112.0, 21.0, false, Msg.Instrument { msg: .Source { page: SYNTHIN_PAGE } })
-            teach(mut v, m, .Credit, 0, "")
-            button(mut v, "notice", "Notice", .Plain, 58.0, 21.0, false, Msg.Instrument { msg: .Source { page: SYNTHIN_PAGE + 1 } })
-            teach(mut v, m, .Credit, 0, "")
-        }
+    v.col("credit", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.xy(8.0, 8.0) }) { mut v => synthin_links(mut v, m, "From Synthin by binpas") }
+}
+
+// Six operators has it too, for a part of its sounds.
+priv fn synthin_links(mut v: ui.View<Msg>, m: Model, words: str) {
+    v.stack("text", ui.Box { w: px(FILES_W - 16.0), h: px(16.0) }) { mut v =>
+        write(mut v, words, 0.0, 1.0, FILES_W - 16.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+    }
+    v.row("links", ui.Box { h: px(21.0), gap: 6.0 }) { mut v =>
+        button(mut v, "source", "Open Synthin", .Plain, 112.0, 21.0, false, Msg.Instrument { msg: .Source { page: SYNTHIN_PAGE } })
+        teach(mut v, m, .Credit, 0, "")
+        button(mut v, "notice", "Notice", .Plain, 58.0, 21.0, false, Msg.Instrument { msg: .Source { page: SYNTHIN_PAGE + 1 } })
+        teach(mut v, m, .Credit, 0, "")
     }
 }

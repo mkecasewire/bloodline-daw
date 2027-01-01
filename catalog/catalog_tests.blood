@@ -37,7 +37,7 @@ test "instrument names and recording slots follow the saved codes" {
     assert BLOODSYNTH == 124 && kind_name(BLOODSYNTH) == .Some("Bloodsynth") && sample_count(BLOODSYNTH) == 0
     assert param_count(BLOODSYNTH) == 10 && preset_count(BLOODSYNTH) == 90
     assert SIX == 126 && kind_name(SIX) == .Some("Six operators") && sample_count(SIX) == 0
-    assert param_count(SIX) == 146 && preset_count(SIX) == 22
+    assert param_count(SIX) == 146 && preset_count(SIX) == 54
     assert REEDBOX == 123 && kind_name(REEDBOX) == .Some("Accordion") && sample_count(REEDBOX) == 0
     assert param_count(REEDBOX) == 15 && preset_count(REEDBOX) == 24
     assert kind_name(DRUMS) == .Some("Drum machine") && kind_name(FM) == .Some("FM synth")

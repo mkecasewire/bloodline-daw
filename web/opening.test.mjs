@@ -30,10 +30,13 @@ before(() => {
     audioWorklet = { addModule: async () => {} }
     addEventListener() {}
     async resume() {}
+    createGain() { return { connect() {}, disconnect() {} } }
   }
+  // The guard of the previews has a port of its own.
   globalThis.AudioWorkletNode = class {
+    constructor(_, name) { if (name === 'bloodline-engine') port = this.port }
     // Every write waits here until the test lets it arrive.
-    port = port = { writes: [], arrived: [], postMessage(message) {
+    port = { writes: [], arrived: [], postMessage(message) {
       if (message.type === 'begin') queueMicrotask(() => this.onmessage({ data: { type: 'answer', ok: true } }))
       if (message.type === 'write') this.writes.push(message)
       if (message.type === 'play') this.seq = message.seq

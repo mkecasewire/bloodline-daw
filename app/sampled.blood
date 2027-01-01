@@ -43,7 +43,7 @@ pub struct SampledSet {
 /// The sounds whose recordings the host is reading. `goals` has a track and one of the sounds for each part of a MIDI file; it
 /// is empty for a sound that the user chose from the list.
 /// `own` is an instrument from loose recordings, whose zones then show.
-priv struct Loading { name: str, sounds: Vec<LoadingSound>, goals: Vec<(u32, u64)> = [], own: bool = false, mpc: Option<multisample.MpcProgram> = .None }
+priv struct Loading { name: str, sounds: Vec<LoadingSound>, goals: Vec<(u32, u64)> = [], own: bool = false, mpc: Option<multisample.MpcProgram> = .None, target: Option<(u32, u32)> = .None }
 
 // `drums` is a kit of a SoundFont, whose keys are those of General MIDI.
 priv struct LoadingSound { name: str, loaded: multisample.Loaded, drums: bool = false }
@@ -60,6 +60,8 @@ pub struct SampledState {
     /// The page of its sounds that shows.
     pub page: u64 = 0
     priv loading: Option<Loading> = .None
+    /// The (track, device) whose picker opened this import, kept while a pinned window restores the main dock.
+    priv target: Option<(u32, u32)> = .None
     /// The MPC program whose preview shows.
     priv mpc: Option<MpcPreview> = .None
     priv left_out: Vec<LeftOutOf> = []
@@ -83,6 +85,8 @@ priv struct SampledNeeds { name: str, recordings: Vec<SampledNeed> }
 /// values, 1 the texts of an SFZ instrument as JSON. False, after a notice, if it cannot be read.
 pub fn Model.open_sampled(mut m: Model, kind: u32, name: str, data: [u8], frames: u64) -> bool {
     m.stale = true
+    // A file dropped directly on the page can arrive without an Open message.
+    if !(m.menu is .Sampled) { m.sampled.target = .None }
     if m.taking() { m.notice = stop_first("add an instrument"); return false }
     let set = match read_set(kind, name, data, frames) {
         .Ok(set) => set
@@ -145,7 +149,7 @@ priv fn load_sound(mut m: Model, index: u64) -> bool {
             }
             let name = if m.sampled.set is .Some(set) { set.sounds[index].0.clone() } else { "" }
             let drums = m.sampled.set is .Some(set) && set.file is .Sf2 { tables, .. } && tables.presets[set.sounds[index].1].bank == DRUM_BANK
-            m.sampled.loading = .Some(Loading { name: name.clone(), sounds: [LoadingSound { name, loaded, drums }] })
+            m.sampled.loading = .Some(Loading { name: name.clone(), sounds: [LoadingSound { name, loaded, drums }], target: m.sampled.target })
             m.notice = ""
             m.ask(LOAD_SAMPLED, 0.0)
             true
@@ -223,6 +227,13 @@ priv fn sampled_track(m: Model) -> Option<u32> {
     if d.instrument && m.song.track(d.track) is .Some(t) && t.kind == session.TRACK { .Some(d.track) } else { .None }
 }
 
+priv fn sampled_target(m: Model) -> Option<(u32, u32)> {
+    let .Some(d) = m.dock else { return .None }
+    if d.instrument && m.song.track(d.track) is .Some(t) && t.kind == session.TRACK && t.instrument is .Some(inst) && inst.id == d.device {
+        .Some((d.track, d.device))
+    } else { .None }
+}
+
 // The root keys that came from the recordings and not from the program. Many programs write one key into every file without knowing its pitch.
 priv fn Model.roots_text(m: Model, roots: [(str, i32)]) -> str {
     if roots.is_empty() { return "" }
@@ -270,7 +281,18 @@ pub fn Model.add_sampled(mut m: Model, ids: [u32], about: [f64]) -> bool {
     if x.mpc is .Some(p) { return add_mpc_drums(mut m, x.name, p, ids, about) }
     m.song.begin()
     let done: Vec<(u32, u32, u64)> = []
-    let old = if x.goals.is_empty() { sampled_track(m) } else { Option<u32>.None }
+    let old = if x.goals.is_empty() {
+        if x.target is .Some((track, device)) {
+            if !(m.song.track(track) is .Some(t) && t.kind == session.TRACK && t.instrument is .Some(inst) && inst.id == device) {
+                m.song.cancel()
+                m.notice = "The instrument changed while the file was opening. Choose the file again."
+                m.sampled.target = .None
+                return false
+            }
+            Option<u32>.Some(track)
+        } else { sampled_track(m) }
+    } else { Option<u32>.None }
+    m.sampled.target = .None
     let plain = if m.song.track(old ?? 0) is .Some(t) { unnamed(t.name) } else { false }
     let before: Option<session.Device> = if m.song.track(old ?? 0) is .Some(t) { t.instrument.clone() } else { .None }
     if x.goals.is_empty() {
@@ -380,7 +402,7 @@ priv fn sampled_command(mut m: Model, msg: SampledMsg) {
     // Every message closes the open menu first.
     m.menu = .Sampled
     match msg {
-        .Open => {}
+        .Open => { m.sampled.target = sampled_target(m) }
         .Browse { folder } => m.ask(CHOOSE_SAMPLED, if folder { 1.0 } else { 0.0 })
         .Page { page } => m.sampled.page = page
         .Load { index } => { let _ = load_sound(mut m, index) }
@@ -587,7 +609,22 @@ pub fn app_sampled_open(handle: u64, kind: u32, name: [u8], file: [u8], frames: 
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
     let text = try { std.text.from_utf8_slice(name)? } catch { std.Malformed => return false }
-    kind <= 1 && s.model.open_sampled(kind, text, file, frames.to_u64())
+    if kind > 1 { return false }
+    let moved = s.to_picker()
+    let done = s.model.open_sampled(kind, text, file, frames.to_u64())
+    s.leave_picker(moved)
+    done
+}
+
+/// The instrument that a file opened now would replace, or 0. The host asks when a file is chosen and again once it is read.
+@export("app_sampled_place")
+pub fn app_sampled_place(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let moved = s.to_picker()
+    let device = if sampled_target(s.model) is .Some((_, id)) { id } else { 0 }
+    if moved { s.in_front(false) }
+    device
 }
 
 /// Writes what the sound being loaded needs as JSON if `out` is long enough; returns the bytes it needs, 0 once cancelled.
@@ -612,5 +649,8 @@ pub fn app_sampled_twin(handle: u64, id: u32, after: u32) -> u32 {
 pub fn app_sampled_add(handle: u64, ids: [u32], about: [f64]) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
-    s.model.add_sampled(ids, about)
+    let moved = s.to_picker()
+    let done = s.model.add_sampled(ids, about)
+    s.leave_picker(moved)
+    done
 }

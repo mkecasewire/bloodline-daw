@@ -169,7 +169,7 @@ pub fn Model.on_own_template(mut m: Model, move msg: OwnTemplateMsg, mut cmds: u
 priv fn Model.start_own(mut m: Model, id: u64) {
     m.menu = .None
     if m.taking() { m.notice = stop_first("open another project"); return }
-    stop(mut m, 0.0)
+    m.stop_for_song()
     m.own_request(OwnRequest { act: "start", id })
 }
 

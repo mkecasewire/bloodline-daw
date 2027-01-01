@@ -91,7 +91,11 @@ else {
       done(allowed && (!mac || name !== 'media' || !details.mediaTypes?.includes('audio') || await mac.mayRecord(require('electron'), window)))
     })
     defaultSession.setPermissionCheckHandler((page, name, origin) => ours(origin.replace(/\/$/, '')) && ALLOWED.has(name))
-    answer('about', () => ({ version: app.getVersion(), system: process.platform, packaged: app.isPackaged }))
+    answer('about', () => ({ version: app.getVersion(), system: process.platform, packaged: app.isPackaged,
+      missing: linux ? linux.missing(app, process.env) : [] }))
+    // Otherwise the window that asks where to save has the address of the data as its title.
+    defaultSession.on('will-download', (_, item) => item.setSaveDialogOptions({ title: item.getFilename() }))
+    require('./unmix.cjs').unmix(app, answer, () => window?.webContents)
     require('./downloads.cjs')(answer, app.getPath('downloads'))
     const folders = linux ? {
       dialog: {

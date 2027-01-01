@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import { readBackup, writeBackup } from './backup.js'
 import { packProject, unpackProject } from './bundle.js'
 import { mainParts } from '../tools/main_parts.mjs'
+import { decodeToStore, partsOf, PIECE } from './long-import.js'
 import { createPreview } from './preview.js'
 import { openStore, whyRefused } from './store.js'
 import { createStrays } from './strays.js'
@@ -542,6 +543,17 @@ test('the player gets the part of a long recording that it needs first, from the
   await s.openSong(1)
   assert.equal((await s.samplePart(1, 12, 20, block)).channels[0][1], -(35 * block + 1))
   assert.equal(await s.samplePart(9, 0, 1, block), undefined)
+})
+
+test('each stored piece of a long recording holds only its own sound', async () => {
+  const env = browser()
+  const s = await env.open()
+  const long = { rate: 48000, channels: [1, -1].map((sign) => Float32Array.from({ length: 5 * 2 ** 19 + 7 }, (_, i) => sign * i)) }
+  await s.putSample(42, long)
+  assert.deepEqual(await s.sample(42), long)
+  const pieces = [...env.stored().samples.values()].filter(Array.isArray)
+  assert.deepEqual(pieces.map(([left]) => left.length).sort((a, b) => a - b), [7, ...Array(5).fill(2 ** 19)])
+  for (const side of pieces.flat()) assert.equal(side.buffer.byteLength, side.byteLength)
 })
 
 test('what is changed while a project file is being stored stays in the song before', async () => {
@@ -2130,4 +2142,117 @@ test('doubles that are there already are joined within a song, open or not, and 
   await check()
   await s.openSong(second)
   await check()
+})
+
+/** A file of four and a bit pieces, and `decode` of `web/audio.js` for it. `each(at)` runs before a piece is handed over. */
+function longFile(each = () => {}) {
+  const sound = { rate: 48000, channels: [1, -1].map((sign) => Float32Array.from({ length: 4 * PIECE + 7 }, (_, i) => sign * (i % 9973))) }
+  const frames = sound.channels[0].length
+  async function decode(file, pick, pieces) {
+    if (!pieces) return sound
+    for (let at = 0; at < frames; at += pieces.frames) {
+      await each(at / pieces.frames)
+      await pieces.take({ rate: 48000, frames, recorded: -1, at, channels: sound.channels.map((data) => data.slice(at, at + pieces.frames)) })
+    }
+    return { rate: 48000, recorded: -1 }
+  }
+  return { sound, frames, decode }
+}
+
+test('a long import has two of its pieces in memory at most, and the song has every sample', async () => {
+  const env = browser()
+  let s = await env.open()
+  await s.saveProject(song('before'))
+  let now = 0, most = 0
+  const held = (by) => { now += by; most = Math.max(most, now) }
+  // A save meanwhile must not let go of what is there.
+  const { sound, frames, decode } = longFile(async (piece) => { held(1); if (piece === 2) await s.saveProject(song('changed')) })
+  const store = { ...s, async takeIn(head) {
+    const kept = await s.takeIn(head)
+    return { ...kept, add: (...piece) => kept.add(...piece).finally(() => held(-1)) }
+  } }
+  const sample = await decodeToStore(new Blob(), undefined, { decode, store })
+  assert.equal(sample.channels, undefined)
+  assert.equal(now, 0)
+  assert.equal(most, 2)
+
+  now = most = 0
+  const reads = { ...sample, read: (...part) => (held(1), sample.read(...part)) }
+  let at = 0
+  for await (const { parts } of partsOf(reads)) {
+    for (const [side, part] of parts.entries()) assert.deepEqual(part, sound.channels[side].subarray(at, at + part.length))
+    at += parts[0].length
+    if (at % PIECE === 0 || at === frames) held(-1)
+  }
+  assert.equal(at, frames)
+  assert.equal(most, 2)
+
+  s.hold(1, sample)
+  // The app lists it before the import has ended.
+  await s.saveProject(song('with it', [{ id: 1 }]))
+  await s.putSample(1, sample)
+  s.letGo(1)
+  await sample.drop()
+  await s.saveProject(song('done', [{ id: 1 }]))
+  const pieces = [...env.stored().samples.values()].filter(Array.isArray)
+  assert.equal(pieces.length, 5)
+  for (const side of pieces.flat()) assert.equal(side.buffer.byteLength, side.byteLength)
+  s = await env.open()
+  assert.deepEqual(await s.sample(1), sound)
+
+  // The same file again takes no more space.
+  const again = await decodeToStore(new Blob(), undefined, { decode: longFile().decode, store: s })
+  s.hold(2, again)
+  assert.equal(await s.isSame(1, again), true)
+  assert.equal(await s.putSample(2, again, 1), true)
+  await s.saveProject(song('twice', [{ id: 1 }, { id: 2 }]))
+  assert.equal(env.audioCount(), 6)
+  assert.deepEqual(await s.sample(2), sound)
+})
+
+test('a long import that is stopped, refused or not wanted leaves nothing, and one without room is kept in memory', async () => {
+  const env = browser()
+  const s = await env.open()
+  await s.saveProject(song('before'))
+  const stop = new AbortController()
+  await assert.rejects(decodeToStore(new Blob(), stop.signal, { decode: longFile((piece) => piece === 2 && stop.abort()).decode, store: s }), { name: 'AbortError' })
+  assert.equal(env.audioCount(), 0)
+
+  // The file goes away while it is read.
+  await assert.rejects(decodeToStore(new Blob(), undefined, { decode: longFile((piece) => { if (piece === 3) throw Error('gone') }).decode, store: s }), /gone/)
+  assert.equal(env.audioCount(), 0)
+
+  const refused = await decodeToStore(new Blob(), undefined, { decode: longFile().decode, store: s })
+  s.hold(1, refused)
+  s.letGo(1)
+  await refused.drop()
+  assert.equal(env.audioCount(), 0)
+  assert.equal(s.has(1), false)
+
+  // The head of the recording takes three writes, and each piece one.
+  for (const room of [0, 3, 7]) {
+    Object.assign(env, { quota: Infinity, room })
+    const { sound, decode } = longFile()
+    assert.ok(await decodeToStore(new Blob(), undefined, { decode, store: s }) === sound, `full after ${room}`)
+    Object.assign(env, { quota: 0, room: 0 })
+    await s.saveProject(song(`room ${room}`))
+    assert.equal(env.audioCount(), 0)
+  }
+  assert.deepEqual(env.messages, [])
+})
+
+test('a page that closes at any moment of a long import leaves the song as it was', async () => {
+  const bytes = song('before', [{ id: 1 }])
+  for (let step = 1, ended = false; !ended; step += 3) {
+    const env = browser()
+    let s = await env.open()
+    await s.putSample(1, audio(1))
+    await s.saveProject(bytes)
+    env.crash = step
+    await decodeToStore(new Blob(), undefined, { decode: longFile().decode, store: s })
+    ended = env.crash > 0
+    env.crash = Infinity
+    s = await env.open()
+    assert.deepEqual([await s.project(), await s.sample(1), env.audioCount()], [bytes, audio(1), 1], `closed after ${step}`)
+  }
 })

@@ -539,7 +539,7 @@ void Page::request (const std::string& message) {
 	}
 	if (word == "hello") {
 		if (app_key.empty () && pairing.knows (first, origin)) paired = true;
-		text (ok + ",\"version\":1,\"notes\":true,\"settings\":true,\"files\":true,\"sets\":true,\"folders\":true,\"wheels\":true,\"hands\":true,\"sides\":true," + (HAS_DRIVERS ? "\"drivers\":true," : "") + "\"paired\":" + (paired ? "true}" : "false}"));
+		text (ok + ",\"version\":1,\"notes\":true,\"settings\":true,\"files\":true,\"sets\":true,\"folders\":true,\"wheels\":true,\"hands\":true,\"sides\":true,\"shortBars\":true," + (HAS_DRIVERS ? "\"drivers\":true," : "") + "\"paired\":" + (paired ? "true}" : "false}"));
 	} else if (word == "pair") {
 		text (pairing.ask (this) ? ok + "}" : failure (re, "Too many wrong codes. Try again in a minute"));
 	} else if (word == "code") {

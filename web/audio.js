@@ -55,8 +55,11 @@ export function loadEngine() {
 // enough for a gap in a song that plays, so they are kept.
 const decoders = []
 
-/** `job` is a `file` to decode or a `sample` to bring to another rate, or only `part` of it as `partAtRate` makes it. */
-async function decodeWithWorker(job, rate) {
+/**
+ * `job` is a `file` to decode or a `sample` to bring to another rate, or only `part` of it as `partAtRate` makes it. `take` gets the pieces of a
+ * long file, each once it is done with the one before. If it fails, the worker ends.
+ */
+async function decodeWithWorker(job, rate, take) {
   let worker = decoders.pop()
   const wasm = worker ? undefined : await loadEngine()
   worker ??= new Worker(new URL('./decode-worker.js', import.meta.url), { type: 'module' })
@@ -65,7 +68,10 @@ async function decodeWithWorker(job, rate) {
     result = await new Promise((resolve, reject) => {
       worker.onmessageerror = () => reject(Error('a background task failed'))
       worker.onerror = (event) => reject(Error(workerFault(event)))
-      worker.onmessage = ({ data }) => resolve(data)
+      worker.onmessage = ({ data }) => {
+        if (data.piece) take(data.piece).then(() => worker.postMessage({ next: true }), reject)
+        else resolve(data)
+      }
       worker.postMessage({ ...job, wasm, rate })
     })
     return result
@@ -317,8 +323,9 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   function ensureContext() {
     if (context) return context
     const made = (context = new AudioContext({ latencyHint: 'interactive', sampleRate: rate }))
-    prepareEars(made)
     if (driver && bridge) bridge.openBeside(made, driver).catch(error => report(error.message))
+    // After that, which puts the way to the driver in place of the speakers.
+    prepareEars(made)
     made.addEventListener('statechange', () => {
       if (made !== context) return
       // The page never closes it, so this was the browser or the system.
@@ -1061,14 +1068,21 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       return result.sample
     },
 
-    /** Decodes an audio file to the output's sample rate and at most two channels, or to the single channel `pick`, which is `picked` then. */
-    async decode(file, pick = -1) {
+    /**
+     * Decodes an audio file to the output's sample rate and at most two channels, or to the single channel `pick`, which is `picked` then.
+     * `pieces`, as `{ frames, take }`, gets a long WAV or AIFF file in pieces of so many frames, and the result has no `channels`; see
+     * `decodeWaveBlob`. An error of `take` ends it.
+     */
+    async decode(file, pick = -1, pieces) {
       // For an empty file WebKit never answers, and then decodes nothing after it either.
       if (!file.size) throw Error('it is empty')
       const kind = await sniffFormat(file)
       if (kind && typeof Worker !== 'undefined') {
         const rate = ensureContext().sampleRate
-        const result = await decodeWithWorker({ file, pick }, rate).catch((error) => ({ ok: false, fault: error.message }))
+        let refused
+        const take = pieces && ((piece) => pieces.take(piece).catch((error) => { throw (refused = error) }))
+        const result = await decodeWithWorker({ file, pick, pieceFrames: pieces?.frames }, rate, take).catch((error) => ({ ok: false, fault: error.message }))
+        if (refused) throw refused
         if (result?.ok) return result.sample
         if (kind === 'aiff') throw Error(result.fault ?? 'it could not be read as AIFF')
       }

@@ -230,6 +230,9 @@ They stand behind all other moves, all four with the same frames, the first on f
 cuts the audio there, so a plugin has the right values at the start of every piece it gets. While the tempo glides, the page sends a point
 every 512 frames of the song. `web/plugin-clock.js` works them out.
 
+A bar lasts from a quarter of a beat (1/16) to 64 beats, in the head and in the clock. A companion that answers `hello` without `shortBars`
+refuses a bar below one beat, so the page tells it several bars of 3/16 as one.
+
 ## CLAP plugins
 
 The companion also runs [CLAP](https://github.com/free-audio/clap) plugins, from version 1.0 of CLAP on. It needs only the headers of

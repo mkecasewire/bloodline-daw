@@ -1251,7 +1251,7 @@ export async function start(opts = {}) {
       lastFrame = frame
       frame.pointerFocus = lastInputWasPointer
       paint(frame)
-      sync({ ...frame, controls: settled(forKeys(frame.controls), frame.focus) }, type === ev.down) // Bloodline
+      sync({ ...frame, controls: settled(forKeys(frame.controls), frame.focus, `${width} ${height}`) }, type === ev.down) // Bloodline
       // Bloodline: a panel is a group with its title as the name, and is announced when it opens.
       const title = panelTitle(frame.runs)
       if (title !== shownTitle) {
