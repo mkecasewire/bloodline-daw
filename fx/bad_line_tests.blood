@@ -95,7 +95,11 @@ priv fn bad_line_sounds(ids: [str], tempo: f64) -> (Vec<f32>, Vec<f32>) {
     let r = silence(192_000)
     for id in ids {
         let .Some(a) = sounds.render(id, tempo, 48_000.0) else { assert false; continue }
-        for i in 0..l.len() { l[i] += a.left[i % a.left.len()]; r[i] += a.right[i % a.right.len()] }
+        for i in 0..l.len() {
+            let k = i % a.left.len()
+            l[i] += a.left[k]
+            r[i] += if a.right.is_empty() { a.left[k] } else { a.right[k] }
+        }
     }
     let gain = std.f64.pow(10.0, (-18.0 - lufs(l, r)) / 20.0).to_f32()
     ([x * gain for x in l], [x * gain for x in r])

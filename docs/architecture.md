@@ -3903,6 +3903,8 @@ Host requests are `165` (start: `goal * 1000 + percent`), `166` (listen: `1` bef
 `reference_suggest_report` plus the 9 goal profile numbers), `4` reference file chosen (`text` is its name).
 The host measures the plan of `app_match_plan`: what the three effects will hear, in front of the fader of Main. So **Add to Main** sets that
 fader to 0 dB, or lower where the result asks for it, unless automation moves it.
+Which effects it replaces is settled before it starts. Those that it added itself since the song was opened, and that nobody has changed, go without
+a question. The file does not say who added an equaliser, a compressor and a limiter in a row, so for these and for changed ones the panel asks.
 
 ## Comparing with references and earlier exports
 
