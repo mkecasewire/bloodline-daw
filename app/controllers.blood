@@ -28,6 +28,8 @@ pub struct Controllers {
     /// Paired Mackie Control input and output, counted from 1; 0 means none.
     pub pair_in: u32 = 0
     pub pair_out: u32 = 0
+    /// The ports of all paired desks that are here, counted from 1.
+    pub paired: Vec<(u32, u32)> = []
     /// How many desks have been paired, including any unplugged ones.
     pub desks: u32 = 0
     /// Draft input and output choice shown before clicking Pair.
@@ -112,14 +114,8 @@ pub fn Model.on_controllers(mut m: Model, msg: ControllerMsg) {
             m.menu = .Preferences { page: .Controllers }
             m.ask(CONTROLLERS, CTRL_REMOVE_BASE + index.to_f64())
         }
-        .PickIn => {
-            let count = m.controllers.inputs.len().to_u32()
-            m.controllers.draft_in = if count == 0 { 0 } else { (m.controllers.draft_in % count) + 1 }
-        }
-        .PickOut => {
-            let count = m.controllers.outputs.len().to_u32()
-            m.controllers.draft_out = if count == 0 { 0 } else { (m.controllers.draft_out % count) + 1 }
-        }
+        .PickIn => m.controllers.draft_in = next_port(m.controllers.draft_in, m.controllers.inputs.len(), [p.0 for p in m.controllers.paired])
+        .PickOut => m.controllers.draft_out = next_port(m.controllers.draft_out, m.controllers.outputs.len(), [p.1 for p in m.controllers.paired])
         .Pair => {
             let i = m.controllers.draft_in
             let o = m.controllers.draft_out
@@ -139,6 +135,16 @@ pub fn Model.on_controllers(mut m: Model, msg: ControllerMsg) {
         .Knobs { msg: asked } => m.on_knobs(asked)
     }
     m.stale = true
+}
+
+// The port after this one that no desk has, or 0.
+priv fn next_port(at: u32, count: u64, paired: [u32]) -> u32 {
+    let n = count.to_u32()
+    for i in 0..n {
+        let port = (at + i) % n + 1
+        if !paired.any({ x => x == port }) { return port }
+    }
+    0
 }
 
 priv const FIRST_CORNER: str = "the lowest pad on the left"
@@ -291,8 +297,7 @@ pub fn Model.set_controllers(mut m: Model, state: u32, text: str) -> bool {
     let pad_box = false
     let error: str = ""
     let learning: str = ""
-    let pair_in: u32 = 0
-    let pair_out: u32 = 0
+    let paired: Vec<(u32, u32)> = []
     let desks: u32 = 0
     let suggested = (0u32, 0u32)
     if !text.is_empty() {
@@ -316,12 +321,13 @@ pub fn Model.set_controllers(mut m: Model, state: u32, text: str) -> bool {
                 suggested = pair
             }
             else if tag == 80 {                       // 'P'
-                if parse_pair(body) is .Some((i, o)) { pair_in = i; pair_out = o }
-                else { return false }
+                let .Some(pair) = parse_pair(body) else { return false }
+                paired.push(pair)
             }
         }
     }
-    if pair_in.to_u64() > inputs.len() || pair_out.to_u64() > outputs.len() { return false }
+    if paired.any({ p => p.0.to_u64() > inputs.len() || p.1.to_u64() > outputs.len() }) { return false }
+    let (pair_in, pair_out): (u32, u32) = if paired.is_empty() { (0, 0) } else { paired[0] }
     if suggested.0.to_u64() > inputs.len() || suggested.1.to_u64() > outputs.len() { return false }
     let pads = m.controllers.state is .Learning && m.controllers.learn_key.starts_with("pad.")
     m.controllers.state = next
@@ -341,6 +347,7 @@ pub fn Model.set_controllers(mut m: Model, state: u32, text: str) -> bool {
     m.controllers.outputs = outputs
     m.controllers.pair_in = pair_in
     m.controllers.pair_out = pair_out
+    m.controllers.paired = paired
     m.controllers.assigned = assigned
     m.controllers.pad_box = pad_box
     m.stale = true
@@ -413,6 +420,22 @@ priv fn macro_of_kind(m: Model, kind: u32, track: u32) -> Option<session.Control
     if m.song.macro_at(of).is_some() { .Some(of) } else { .None }
 }
 
+// What a volume, a pan or a macro of a controller moves.
+priv fn control_of_kind(m: Model, kind: u32, track: u32) -> Option<session.Control> {
+    if kind == 0 { return .Some(session.Control { track: 0, target: 0, param: session.VOLUME }) }
+    if kind >= MACRO_KIND { return macro_of_kind(m, kind, track) }
+    if m.song.track(track).is_none() { return .None }
+    .Some(session.Control { track, target: 0, param: if kind == 1 { session.VOLUME } else { session.PAN } })
+}
+
+// Moves a control: in its lane while it is written, or else in the song with `edit`.
+priv fn Model.turn_control(mut m: Model, of: Option<session.Control>, value: f64, edit: (mut Model) -> bool) -> bool {
+    if of is .Some(x) && m.write_value(x, value) { return true }
+    // If a panel began to try something meanwhile, the fader goes on beside it. Writing may have ended under the hand.
+    if m.song.practising() || !m.song.in_gesture() { m.song.begin_beside() }
+    m.lasting(edit)
+}
+
 // Takes a preview out of the song and lets its panel know.
 priv fn Model.end_tries(mut m: Model) {
     // These listen in a gesture for practice, which would go on beside the fader.
@@ -454,10 +477,11 @@ priv fn Model.send_gesture(mut m: Model, op: u32, kind: u32, track: u32, value: 
     let to = returns[row]
     if op == 0 {
         if !m.song.can_send(track, to) { return false }
-        m.song.begin_beside()
+        if !(m.control_of(.Send { track, to }) is .Some(of) && m.begin_turn(of, false)) { m.song.begin_beside() }
         return true
     }
-    let ok = m.lasting({ mut m => m.song.set_send(track, to, gain_from_norm(value)) })
+    let gain = gain_from_norm(value)
+    let ok = m.turn_control(m.control_of(.Send { track, to }), gain, { mut m => m.song.set_send(track, to, gain) })
     if ok { m.stale = true }
     ok
 }
@@ -476,19 +500,19 @@ pub fn Model.control_gesture(mut m: Model, op: u32, kind: u32, track_id: u32, va
     if kind == FADE_KIND && op < 3 { return m.fade_gesture(op, value) }
     if kind == LINK_KIND && op < 3 { return m.link_gesture(op, track_id, value) }
     if op == 0 {
-        // Begin gesture: open one undo step.
-        if kind == 0 { m.song.begin_beside(); return true }
-        if (kind == 1 || kind == 2) && m.song.track(track_id).is_some() { m.song.begin_beside(); return true }
-        if macro_of_kind(m, kind, track_id).is_some() { m.song.begin_beside(); return true }
-        return false
+        // Begin gesture: open one undo step, unless its automation is written, which makes its own. 1 is a finger on a fader.
+        let .Some(of) = control_of_kind(m, kind, track_id) else { return false }
+        if !m.begin_turn(of, value == 1.0) { m.song.begin_beside() }
+        return true
     } else if op == 1 {
-        // Set value inside the gesture. If a panel began to try something meanwhile, the fader goes on beside it.
-        if m.song.practising() { m.song.begin_beside() }
+        // Set value inside the gesture.
+        let of = control_of_kind(m, kind, track_id)
+        let (gain, pan) = (gain_from_norm(value), pan_from_norm(value))
         let ok = match kind {
-            0 => m.lasting({ mut m => m.song.set_master_gain(gain_from_norm(value)) })
-            1 => m.lasting({ mut m => m.song.set_track_gain(track_id, gain_from_norm(value)) })
-            2 => m.lasting({ mut m => m.song.set_track_pan(track_id, pan_from_norm(value)) })
-            _ => if macro_of_kind(m, kind, track_id) is .Some(of) { m.by_foot(of, { mut m => m.lasting({ mut m => m.song.set_macro(of, value) }) }) } else { false }
+            0 => m.turn_control(of, gain, { mut m => m.song.set_master_gain(gain) })
+            1 => m.turn_control(of, gain, { mut m => m.song.set_track_gain(track_id, gain) })
+            2 => m.turn_control(of, pan, { mut m => m.song.set_track_pan(track_id, pan) })
+            _ => if of is .Some(x) { m.by_foot(x, { mut m => m.turn_control(of, value, { mut m => m.song.set_macro(x, value) }) }) } else { false }
         }
         if ok { m.stale = true }
         return ok
@@ -496,6 +520,7 @@ pub fn Model.control_gesture(mut m: Model, op: u32, kind: u32, track_id: u32, va
         // Commit gesture: closes the undo step, even if the track was deleted meanwhile.
         if kind >= MACRO_KIND + session.MAX_MACROS { return false }
         m.song.commit_beside()
+        if kind < 2 { m.end_turn(session.Control { track: if kind == 0 { 0 } else { track_id }, target: 0, param: session.VOLUME }) }
         m.stale = true
         return true
     } else if op == 3 {

@@ -29,6 +29,10 @@ pub enum RiffMsg {
 
 priv const RIFF_PAGE: u64 = 12
 
+priv fn misfit_text(missing: u64) -> str {
+    if missing == 1 { "1 note does not fit. It stays on the written staff." } else { "$missing notes do not fit. They stay on the written staff." }
+}
+
 priv fn place_riff(mut m: Model, c: session.Clip, data: [f64]) -> bool {
     let bad = "Could not read all the notes of this riff."
     if data.len % 5 != 0 || data.len / 5 > session.MAX_NOTES { end_hearing(mut m, bad); return false }
@@ -159,7 +163,7 @@ priv fn draw_riff(mut v: ui.View<Msg>, m: Model) {
             } }
             whole_line(mut v, "signs", "b  bend      /  slide up      \\  slide down      p  pull-off      ×  no playable string", 12.0, 0, TEXT)
             let missing = r.frets.count({ f => f.string == 0 })
-            let info = if missing > 0 { "$missing notes do not fit. They stay on the written staff." } else { "Print or export before closing. The recording stays as it is." }
+            let info = if missing > 0 { misfit_text(missing) } else { "Print or export before closing. The recording stays as it is." }
             whole_line(mut v, "info", if r.message.is_empty() { info } else { r.message.clone() }, 11.0, 0, TEXT)
             v.space()
             v.row("actions", ui.Box { h: px(26.0), gap: 4.0 }) { mut v =>
