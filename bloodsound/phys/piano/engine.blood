@@ -2,7 +2,7 @@
 /// action noise and room around `PvVoice`. Zero heap allocations after construction.
 namespace bloodsound
 
-priv const PG_VOICES: u64 = 32
+priv const PG_VOICES: u64 = 16
 
 priv struct PianoCore {
     priv book: PianoBook

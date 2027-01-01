@@ -1,0 +1,19 @@
+/// Load shedding for a blood-sound instrument.
+namespace synth
+
+test "the mixer can count and fade individual blood-sound voices" {
+    // Supply a playing family directly, independent of the catalog wiring.
+    let .Some(i) = Instrument.new(SYNTH, 48000.0) else { assert false; return }
+    let .Some(f) = bloodsound.Family.new(catalog.BS_HORNS, 48000.0) else { assert false; return }
+    assert f.press(60, 60.0, 0.8, false)
+    assert f.press(64, 64.0, 0.3, true)
+    i.families.push(Family { near: [move f] })
+    assert i.voices() == 2
+    let .Some((slot, level)) = i.quietest() else { assert false; return }
+    i.fade_voice(slot)
+    assert i.voices() == 1
+    let .Some((last, loud)) = i.quietest() else { assert false; return }
+    assert loud > level
+    i.fade_voice(last)
+    assert i.voices() == 0 && i.quietest().is_none()
+}

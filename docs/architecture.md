@@ -671,6 +671,8 @@ tempo and uses a session trial for Listen. Neither the worker nor the editor wri
   for all settings that a front has not placed itself. Their pictures in `web/art/` begin with `bs-<family>-`, at most 250 KB for a family.
 - **Steps.** `Family` always asks its player for 64 frames and hands them out, so the sound does not depend on the block size. A note or
   setting counts from the next step, at most 63 frames later; a note from rest starts at once.
+- **Voices** (`voices.blood`) are notes that sound and are not being damped, read from the player itself and never from the keys alone:
+  strings can be taken by other notes, and bells, harps or a music box ring on after the key.
 - **Building** an instrument takes up to a quarter of a second, and up to 12 MB for a harp. A kept plan alone would still
   run the whole constructor on the audio thread. Instead, `engine/family_work.blood` holds the plan before even the first
   dip. `bl_warm_step` advances one job per block. It builds a silent player, runs the noise filters 1,024 frames at a time,

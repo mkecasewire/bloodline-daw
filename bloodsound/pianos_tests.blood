@@ -43,7 +43,7 @@ test "blood-sound pianos honour the keyboard limits, both pedals, another strike
         assert i.set(catalog.BS_INSTRUMENT, index.to_f64())
         for key in [0u32, 127] { assert i.press(key, key.to_f64(), 1.0, false) }
         // An idle filter may still produce a tiny signal to avoid denormal numbers.
-        assert bs_loudest(mut i, 2) < PLAYED_OUT
+        assert bs_loudest(mut i, 2) < bs_played_out("")
         i.release_all()
         let key = catalog.BS_PIANOS_LIST[index].home
         i.player[0].send(.Pedal { kind: .Soft, to: Norm.of(1.0) })

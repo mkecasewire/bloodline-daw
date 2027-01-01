@@ -20,7 +20,7 @@ The tables in the data/ folders were fitted to recordings of others, some under 
 rooms under those licences. THIRD-PARTY-NOTICES.md names them. It has to go along wherever these tables go: with the code, the site and
 every download.
 
-player.blood, bloodsound.blood, ask.blood, prepare.blood and the tests beside them were written for Bloodline.
+player.blood, bloodsound.blood, ask.blood, prepare.blood, voices.blood and the tests beside them were written for Bloodline.
 
 Bloodline changes in the copied files:
 - synth/poly.blood allows a patch to set the gap between notes that still counts as a slur.
@@ -31,6 +31,10 @@ Bloodline changes in the copied files:
 - synth/struck_table.blood works out the spacing of the knots once per pitch instead of once per partial.
 - phys/piano/engine.blood, phys/piano/jazz_engine.blood and phys/electric/core.blood separate construction from voicing the keys in groups.
 - synth/chamber_strings.blood prepares the chairs of the ensemble one at a time.
+- synth/horn/dsp.blood, synth/reeds/reeds_organ.blood, phys/piano/jazz_voice.blood, phys/piano/voice.blood and
+  phys/sympathetic.blood use separate SIMD multiplies and adds in the audio loops for WebAssembly.
+- synth/poly.blood measures peaks for stealing and protects notes already fading during a burst.
+- phys/piano/jazz_engine.blood and phys/piano/engine.blood limit the pool to 12 and 16 voices respectively.
 
 synth/drum/kit.blood: scale the round-robin pitch, decay, tone and hand differences for the Variation setting in drums.blood.
 

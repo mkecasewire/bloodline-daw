@@ -41,7 +41,7 @@ test "organs leave the ends of the MIDI keyboard silent" {
         assert i.press(0, 0.0, 1.0, true) && i.press(127, 127.0, 1.0, false)
         let (l, r) = ([0.0f32; 2048], [0.0f32; 2048])
         assert i.render(mut l, mut r)
-        for n in 0..2048u64 { assert l[n].abs() + r[n].abs() < PLAYED_OUT }
+        for n in 0..2048u64 { assert l[n].abs() + r[n].abs() < bs_played_out("") }
     }
 }
 

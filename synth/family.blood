@@ -77,6 +77,28 @@ fn Family.holds(f: Family, pitch: u32, live: bool) -> bool {
 /// `bloodsound.Family.pedal`.
 fn Family.pedal(mut f: Family, value: f64) -> bool { f.raw(bloodsound.ASK_PEDAL, value, 0.0, 0.0) == 1.0 }
 
+/// `bloodsound.Family.voices`.
+fn Family.voices(f: Family) -> u64 {
+    if std.os.target() is .Wasm { return if f.far == 0 { 0 } else { beside(f.far, bloodsound.ASK_VOICES, 0.0, 0.0, 0.0).to_u64() } }
+    for x in f.near { return x.voices() }
+    0
+}
+
+/// `bloodsound.Family.quietest`.
+fn Family.quietest(f: Family) -> Option<(u64, f64)> {
+    if std.os.target() is .Wasm {
+        if f.far == 0 { return .None }
+        let both = beside(f.far, bloodsound.ASK_QUIETEST, 0.0, 0.0, 0.0).to_bits()
+        if both == 0 { return .None }
+        return .Some(((both & 0xffff_ffff) - 1, std.f32.from_bits((both >> 32).to_u32()).to_f64()))
+    }
+    for x in f.near { return x.quietest() }
+    .None
+}
+
+/// `bloodsound.Family.fade_voice`.
+fn Family.fade_voice(mut f: Family, voice: u64) { let _ = f.raw(bloodsound.ASK_FADE_VOICE, voice.to_f64(), 0.0, 0.0) }
+
 /// Adds its next frames to a mix, because a family writes over its output.
 fn Family.add(mut f: Family, mut left: [f32], mut right: [f32]) {
     if std.os.target() is .Wasm {

@@ -65,7 +65,7 @@ fn Family.refresh(mut i: Family, pitch: u32) {
     for p in mut i.player {
         if !p.organ.is_empty() {
             // The organ's swell and drawbars are global. Keep the upper manual for both players.
-            for s in mut p.organ { bs_organ_key(mut s.play, h.note.key, bend, bright, push) }
+            for s in mut p.organ { bs_organ_key(mut s.play.inner, h.note.key, bend, bright, push) }
             continue
         }
         if bend != h.sent.bend {

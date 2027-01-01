@@ -38,8 +38,8 @@ priv fn noise_step(mut p: Player, mut work: HvWarm) -> bool {
             }
         }
     }
-    for s in mut p.mandolin { return hv_prepare_step(mut s.play.bank, p.rate, mut work) }
-    for s in mut p.harpsichord { return hv_prepare_step(mut s.play.bank, p.rate, mut work) }
+    for s in mut p.mandolin { let rate = s.play.inner_rate(); return hv_prepare_step(mut s.play.inner.bank, rate, mut work) }
+    for s in mut p.harpsichord { let rate = s.play.inner_rate(); return hv_prepare_step(mut s.play.inner.bank, rate, mut work) }
     false
 }
 
@@ -112,8 +112,8 @@ priv fn copy_tables(t: Tables) -> Family {
     let copy = t.source[0].clone()
     for p in mut copy.player {
         // A clone of an empty queue loses its capacity. Reserve it again before the first gesture.
-        for s in mut p.organ { s.play.queue.reserve(OG_QUEUE + 1) }
-        for s in mut p.harpsichord { s.play.queue.reserve(PLK_HS_QUEUE + 1) }
+        for s in mut p.organ { s.play.inner.queue.reserve(OG_QUEUE + 1) }
+        for s in mut p.harpsichord { s.play.inner.queue.reserve(PLK_HS_QUEUE + 1) }
         for s in mut p.chamber { s.play.inner.queue.reserve(CHS_QUEUE + 1) }
         for s in mut p.patch { s.play.inner.poly.voices.reserve(s.play.inner.poly.slots.len()) }
     }

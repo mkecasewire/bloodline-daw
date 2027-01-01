@@ -31,6 +31,12 @@ pub const ASK_TOUCH_LIVE: u32 = 12
 pub const ASK_HOLDS: u32 = 13
 /// `pedal` with its place.
 pub const ASK_PEDAL: u32 = 14
+/// Answers how many `voices` sound.
+pub const ASK_VOICES: u32 = 15
+/// `quietest`: 0 for none, or the bits of its voice plus one and, above them, of its level as `f32`.
+pub const ASK_QUIETEST: u32 = 16
+/// `fade_voice` with the voice.
+pub const ASK_FADE_VOICE: u32 = 17
 /// The rest is answered by `families/`, and 0 here. Makes a family of the kind for the rate, and answers the bits of its number or 0.
 pub const ASK_OPEN: u32 = 100
 /// Frees the family.
@@ -77,6 +83,12 @@ pub fn Family.ask(mut i: Family, what: u32, a: f64, b: f64, c: f64) -> f64 {
         }
         ASK_HOLDS => return answer(i.holds(asked_key(a), b == 1.0))
         ASK_PEDAL => return answer(i.pedal(a))
+        ASK_VOICES => return i.voices().to_f64()
+        ASK_QUIETEST => {
+            let .Some((voice, level)) = i.quietest() else { return 0.0 }
+            return std.f64.from_bits((voice + 1) | (level.to_f32().to_bits().to_u64() << 32))
+        }
+        ASK_FADE_VOICE => if a >= 0.0 && a <= 65535.0 { i.fade_voice(a.to_u64()) }
         _ => return 0.0
     }
     1.0

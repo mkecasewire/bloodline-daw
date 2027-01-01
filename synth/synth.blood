@@ -1100,6 +1100,7 @@ pub fn Instrument.voices(i: Instrument) -> u64 {
     for b in i.sixes { return b.voices() }
     for s in i.strummed { return s.voices() }
     for b in i.synthins { return b.voices() }
+    for b in i.families { return b.voices() }
     for g in i.grains_inst { return g.voices() }
     let count: u64 = 0
     for n in i.notes.slots { if n.used && !n.fading { count += 1 } }
@@ -1119,6 +1120,7 @@ pub fn Instrument.quietest(i: Instrument) -> Option<(u64, f64)> {
     for b in i.sixes { return b.quietest() }
     for s in i.strummed { return s.quietest() }
     for b in i.synthins { return b.quietest() }
+    for b in i.families { return b.quietest() }
     for g in i.grains_inst { return g.quietest() }
     let best: Option<(u64, f64)> = .None
     for slot in 0..i.notes.slots.len() {
@@ -1165,6 +1167,7 @@ pub fn Instrument.fade_voice(mut i: Instrument, voice: u64) {
     for b in mut i.sixes { b.fade_voice(voice) }
     for s in mut i.strummed { s.fade_voice(voice) }
     for b in mut i.synthins { b.fade_voice(voice) }
+    for b in mut i.families { b.fade_voice(voice) }
     for g in mut i.grains_inst { g.fade_voice(voice) }
     if voice < i.notes.slots.len() && i.notes.slots[voice].used { i.notes.slots[voice].fade_out() }
 }
