@@ -1,10 +1,10 @@
 namespace app;
 
 test "Patchwork face exposes the patch settings and edits knobs and cables in the song" {
-    let r = keys_face_rig(catalog.PATCHWORK)
-    let id = edited(r)
+    let (r, id) = drawn_sound(catalog.PATCHWORK)
     let before = turned_to(r, catalog.PATCH_LEVEL)
-    r.drag(0, (175.0, 48.0), (175.0, 15.0))
+    let (left, top, w, h) = r.control("Level")
+    r.drag(0, (left + w / 2.0, top + h / 2.0), (left + w / 2.0, top + 12.0))
     assert turned_to(r, catalog.PATCH_LEVEL) > before
     let source = catalog.box_setting(1, catalog.PATCH_FROM)
     let input = r.m.patch_socket(PATCH_TAKES + 3)

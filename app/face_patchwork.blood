@@ -95,16 +95,23 @@ priv fn rack_cables(mut v: ui.View<Msg>, m: Model, x: session.Device, slots: [Ra
     }
     v.stack("cables", ui.Box { w: px(864.0), h: .Fill }) { mut v =>
         v.decorative()
-        v.canvas_static("cords", ui.Size { w: 864.0, h: 700.0 }, |mut c| {
-            for wire in wires {
-                for (offset, width, ink) in [(2.0f64, 7.0f32, 0x080b0du32), (0.0, 5.0, wire.ink), (-1.0, 1.0, 0xffe7cc)] {
-                    for i in 1..wire.at.len() {
-                        let (a, b) = (wire.at[i - 1], wire.at[i])
-                        c.line(ui.canvas.Pt.new(a.0.to_f32(), (a.1 + offset).to_f32()), ui.canvas.Pt.new(b.0.to_f32(), (b.1 + offset).to_f32()), ui.canvas.StrokeStyle { width, ink: rgb(if x.on { ink } else { RACK_DIM }) })
+        // Three cords of three strokes of 28 segments fit in a 256-line canvas.
+        for group in 0..rows_of(wires.len(), 3) {
+            v.stack_at("bundle", group, ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.decorative()
+                v.canvas_static("cords", ui.Size { w: 864.0, h: 700.0 }, |mut c| {
+                    for j in (group * 3)..std.num.min(wires.len(), group * 3 + 3) {
+                        let wire: view RackWire = wires[j]
+                        for (offset, width, ink) in [(2.0f64, 7.0f32, 0x080b0du32), (0.0, 5.0, wire.ink), (-1.0, 1.0, 0xffe7cc)] {
+                            for i in 1..wire.at.len() {
+                                let (a, b) = (wire.at[i - 1], wire.at[i])
+                                c.line(ui.canvas.Pt.new(a.0.to_f32(), (a.1 + offset).to_f32()), ui.canvas.Pt.new(b.0.to_f32(), (b.1 + offset).to_f32()), ui.canvas.StrokeStyle { width, ink: rgb(if x.on { ink } else { RACK_DIM }) })
+                            }
+                        }
                     }
-                }
+                })
             }
-        })
+        }
     }
     v.on_input(|move e| {
         if e.kind is .Down { button: .Left, .. } {
@@ -339,6 +346,9 @@ pub fn draw_patchwork_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let free = [b for b in 0..16u32 if box_kind(x, b) == 0].len()
     write(mut v, if free > 0 { "ADD A BOX" } else { "ALL 16 BOXES IN USE" }, 22.0, 618.0, 230.0, 16.0, RACK_DIM, small)
     if free == 16 { write(mut v, "Add a box below or choose a starting patch.", 205.0, 321.0, 464.0, 25.0, RACK_INK, ui.Font.aligned(16.0, 0, .Center)) }
+    // Keep the cable hit area below all knobs, sockets and selectors.
+    at_place(mut v, 150, 0.0, 0.0) { mut v => v.stack("side", ui.Box { w: px(1210.0), h: px(700.0) }) { mut v => rack_settings(mut v, m, x, chosen) } }
+    rack_cables(mut v, m, x, slots)
     for i in 0..4u64 {
         at_place(mut v, i, 145.0 + 61.0 * i.to_f64(), 12.0) { mut v =>
             picture_knob(mut v, m, x, i.to_u32(), ["Level", "Attack", "Release", "Velocity"][i], "knob-cream-64", 50.0, 61.0, RACK_INK)
@@ -348,7 +358,6 @@ pub fn draw_patchwork_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         let index = catalog.PATCH_PRESSURE
         synth_button(mut v, m, x, index, choice_text(m.prefs.notes, x.kind, index, x.params[index.to_u64()]), .Field, 86.0, Msg.Open { menu: .Choice { index, x: 397.0, y: 72.0 } })
     }
-    rack_cables(mut v, m, x, slots)
     for b in 0..catalog.PATCH_COUNT { rack_box(mut v, m, x, b, slots[b.to_u64()], lit[b.to_u64()], chosen == b) }
     for b in 0..catalog.PATCH_COUNT {
         let kind = box_kind(x, b)
@@ -356,5 +365,4 @@ pub fn draw_patchwork_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         for k in 0..box_takes(kind) { rack_jack(mut v, m, x, slots, PATCH_TAKES + 3 * b + k) }
     }
     for socket in 17..21u32 { rack_jack(mut v, m, x, slots, socket) }
-    at_place(mut v, 150, 0.0, 0.0) { mut v => v.stack("side", ui.Box { w: px(1210.0), h: px(700.0) }) { mut v => rack_settings(mut v, m, x, chosen) } }
 }
