@@ -4,6 +4,10 @@ Only the maintainer publishes a release. The build and the tests below publish n
 
 ## Prepare Windows
 
+For a signed release, once [signing](windows-signing.md) is set up, do step 1 and then run **Windows release** by hand instead of steps 2 to 4.
+Its artifact **Bloodline-Setup-signed** has the three files, already compared with each other. Do not sign or change them afterwards.
+Run **Windows app** on the same commit too: only that one tries updating and uninstalling over an open window.
+
 1. Pick a higher stable version, for example 0.1.1 after 0.1.0. Run `npm version 0.1.1 --no-git-tag-version` in
    `desktop/`. Commit both package files. Include the changes for musicians in `docs/guide/new.md`. The program
    uses the website's news marks to show what changed when it next opens.
