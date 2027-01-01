@@ -54,6 +54,17 @@ away, crickets, birds, rooms, a train, streets, voices, applause, machines and s
 track to play the notes with that instrument. Other sounds become files in **Project audio**. If you change the tempo later, drag the
 loop in again to get it at the new tempo.
 
+## Find a part for an instrument
+
+In **Sounds**, search for **horn stabs**, **walking piano**, **guitar picking** or **timpani roll**.
+Forty two-bar phrases name a suggested instrument. Try **Pizzicato strings** for short plucks
+or **Chamber strings** for changes of bow.
+
+Drag a phrase onto an empty track to get its suggested instrument. A track that already
+has an instrument keeps it. Preview uses the selected instrument when it fits, or a synth
+to sketch the part. The notes follow the song key. In the arrangement they also follow
+the chords at the drop position. You can edit the notes or undo placement in one step.
+
 ## Playable loops
 
 Click **Sounds** beside **Project audio**, then **Playable loops**. Or press **Ctrl+K** and type **Playable loops**.
