@@ -113,7 +113,7 @@ Drop one video on the arrangement. It opens in a small window and keeps step wit
 
 - **Starts at** says where the video begins. Type a bar such as `5.1.1`, or click **At the marker**.
 - **Sound on a track** puts the sound of the video on a new track. The window itself is silent. The sound moves along with
-  **Starts at** unless you moved or cut it.
+  **Starts at** unless you moved or cut it. After reopening the song, move the sound yourself to match the picture.
 - The cross hides the window. Choose **Import › Video** in the project menu to show it again.
 - **Remove** takes the video out of the song. **Undo** brings it back.
 

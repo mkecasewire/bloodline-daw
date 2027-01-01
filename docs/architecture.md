@@ -4070,8 +4070,9 @@ moves with the bars when the tempo changes; undo covers it, and inserted or remo
 `{name, size, at, place}` as JSON, with `at` in seconds, and `web/film.js` reads it after every change of the project.
 `app_video_put(name, size)` adds or replaces the video at the same place, and removes it with an empty name.
 `app_video_start(place)` moves it, to the start marker with an empty text, and `app_video_sound(sample)` puts its sound on a
-new track. The clip gets the name of the video without its ending, and `move_video` takes a whole clip of that name along, in the
-same undo step, while it lies where the video began. Sound that stays behind is named in the bottom line. Effect `80` (the command Video) shows or hides the window, or asks for a file if the song has none.
+new track. The session remembers the clip, track, recording and video file together. While the clip is whole and lies where the
+video began, `move_video` takes it along in the same undo step. The association ends on reopening. A matching track name can
+then trigger a warning but never moves music. Effect `80` (the command Video) shows or hides the window, or asks for a file if the song has none.
 While `app_video_covers` is true, the preferences are open and the window waits. The guide lies over it.
 
 A single loose video, dropped or chosen, becomes the video of the song if the browser can show it; otherwise only its sound

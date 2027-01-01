@@ -5,7 +5,7 @@ namespace app
 pub const SHOW_VIDEO: u32 = 80
 
 /// What the bottom line says if sound of the video did not move along.
-pub const FILM_SOUND_LEFT: str = "Sound of the video that you moved, cut, locked or froze, or that had no room, stayed where it was."
+pub const FILM_SOUND_LEFT: str = "Check video sound. Edited, locked, frozen or unlinked clips and clips without room stayed in place."
 
 // What the page needs to know.
 @derive(std.Json)

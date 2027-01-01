@@ -154,3 +154,23 @@ test "the sound of a video stays if it was moved, cut, frozen or locked, or cove
         assert s.project().video is .Some(v) && v.start == 28.0 && s.project().clips == clips
     }
 }
+
+test "film score collision never moves music with the same name and recording" {
+    let s = fixture()
+    let score = s.add_clip(1, 1, 0.0) ?? 0
+    assert s.clip(score) is .Some(a) && a.name == "tone"
+    assert s.set_video("tone.mp4", 1000.0, 0.0)
+    assert s.move_video(8.0) && !s.film_sound_left()
+    assert s.clip(score) is .Some(b) && b.start == 0.0
+    assert s.move_video(0.0)
+    let first = s.add_video_sound(1) ?? 0
+    let second = s.add_video_sound(1) ?? 0
+    assert s.move_video(8.0) && !s.film_sound_left()
+    assert s.clip(score) is .Some(c) && c.start == 0.0
+    assert s.clip(first) is .Some(d) && d.start == 8.0
+    assert s.clip(second) is .Some(e) && e.start == 8.0
+    assert s.undo() && s.redo()
+    s.load(std.bytes.of_str(s.save()))?
+    assert s.move_video(12.0) && s.film_sound_left()
+    assert s.clip(first) is .Some(f) && f.start == 8.0
+}

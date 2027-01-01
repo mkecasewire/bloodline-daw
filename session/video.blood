@@ -46,10 +46,10 @@ pub fn Session.move_video(mut s: Session, start: f64) -> bool {
     true
 }
 
-/// Whether the song has sound of its video that does not lie beside the picture it belongs to.
+/// Whether sound that may belong to the video lies away from its picture.
 pub fn Session.film_sound_left(s: Session) -> bool {
     let .Some(v) = s.p.video.clone() else { return false }
-    s.p.clips.view_of().any({ c => is_film_sound(s, v, c) && (s.p.bpm.between(v.start, c.start) - c.offset).abs() > FILM_SLACK })
+    s.p.clips.view_of().any({ c => possible_film_sound(s, v, c) && (s.p.bpm.between(v.start, c.start) - c.offset).abs() > FILM_SLACK })
 }
 
 // The name that the sound of a video gets: that of the file without its ending.
@@ -58,10 +58,14 @@ priv fn film_sound_name(v: Video) -> str {
     if end == 0 { v.name.clone() } else { v.name[0..end].clone() }
 }
 
-// Either name may have been changed by hand.
+// A matching name is enough for a warning after reopening, never for moving music.
+priv fn possible_film_sound(s: Session, v: Video, c: Clip) -> bool {
+    if is_film_sound(s, v, c) { return true }
+    c.tempo != NOTE_TEMPO && s.track(c.track) is .Some(t) && t.name == v.name
+}
+
 priv fn is_film_sound(s: Session, v: Video, c: Clip) -> bool {
-    let name = film_sound_name(v)
-    c.tempo != NOTE_TEMPO && (c.name == name || s.sample(c.sample) is .Some(x) && x.name == name)
+    s.film_sounds.view_of().any({ x => x.0 == c.id && x.1 == c.track && x.2 == c.sample && x.3 == v.name && x.4 == v.size })
 }
 
 priv fn whole_film_sound(s: Session, v: Video, c: Clip) -> bool {
@@ -107,7 +111,11 @@ pub fn Session.add_video_sound(mut s: Session, sample: u32) -> Option<u32> {
     let made: Option<u32> = if s.add_track(v.name) is .Some(track) { s.add_clip(track, sample, v.start) } else { .None }
     // The recording may have been in the song before, under another name.
     if made is .Some(id) && clip_index(s.p, id) is .Some(i) { s.p.clips[i].name = film_sound_name(v) }
-    if made.is_some() { s.commit() } else { s.cancel() }
+    if made is .Some(id) && s.clip(id) is .Some(c) {
+        let track = c.track
+        s.commit()
+        s.film_sounds.push((id, track, sample, v.name.clone(), v.size))
+    } else { s.cancel() }
     made
 }
 
