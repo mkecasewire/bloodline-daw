@@ -415,3 +415,46 @@ test "a hit in the first or last step of a clip counts for it when a row of hits
     r.drag(0, (GRID_X + r.d.roll.x_of(19.1), y), (GRID_X + r.d.roll.x_of(16.8), y))
     assert listed(r.d.now) == "C4:0+0.05 C4:0.25+1 C4:1.25+1 C4:2.25+1"
 }
+
+// Two high notes and two low ones, far apart, with the high ones in view.
+priv fn high_and_low() -> RollRig {
+    let r = RollRig.with([roll_note(0.0, 1.0, 96), roll_note(1.0, 1.0, 98), roll_note(2.0, 1.0, 30), roll_note(3.0, 1.0, 34)])
+    r.d.roll.go_to(0.0, 96)
+    r.redraw()
+    r
+}
+
+priv fn row_in_view(r: RollRig, pitch: i32) -> bool { r.d.roll.y_of(pitch) >= 0.0 && r.d.roll.y_of(pitch) + PITCH_H <= r.d.roll.grid_h() }
+
+test "the view goes to the nearest note when a change leaves none in it" {
+    let r = high_and_low()
+    assert row_in_view(r, 96) && !row_in_view(r, 34)
+    r.d.roll.pick_none()
+    on_roll(mut r.d.roll, .Change { msg: .Pick { ix: 16 } }, ui.Cmds.new())
+    on_roll(mut r.d.roll, .Change { msg: .Slide { index: 2, at: 60.0 / 127.0, phase: .Down } }, ui.Cmds.new())
+    on_roll(mut r.d.roll, .Apply, ui.Cmds.new())
+    r.redraw()
+    assert listed(r.d.now) == "F#1:2+1 A#1:3+1" && row_in_view(r, 34)
+    // The same after Delete, and after a list from elsewhere, such as undo.
+    let s = high_and_low()
+    for i in 0..2 { s.d.roll.picked[i] = true }
+    on_roll(mut s.d.roll, .Delete, ui.Cmds.new())
+    assert row_in_view(s, 34)
+    let t = high_and_low()
+    assert t.d.roll.show([roll_note(2.0, 1.0, 30)], 16.0, 0.0, 16.0) && row_in_view(t, 30)
+}
+
+test "the view stays while a note is in it, and where somebody has scrolled to an empty place" {
+    let r = high_and_low()
+    let top = r.d.roll.top
+    for i in 0..4 { r.d.roll.picked[i] = i == 0 }
+    on_roll(mut r.d.roll, .Delete, ui.Cmds.new())
+    assert r.d.roll.top == top && row_in_view(r, 98)
+    let s = high_and_low()
+    s.d.roll.top = s.d.roll.top + 500.0
+    top = s.d.roll.top
+    for i in 0..4 { s.d.roll.picked[i] = i == 0 }
+    on_roll(mut s.d.roll, .Louder { up: true }, ui.Cmds.new())
+    on_roll(mut s.d.roll, .Delete, ui.Cmds.new())
+    assert s.d.roll.top == top && !row_in_view(s, 98) && !row_in_view(s, 34)
+}
