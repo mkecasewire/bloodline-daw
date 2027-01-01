@@ -69,6 +69,8 @@ pub struct Prefs {
     pub code: ui.TextField = ui.TextField {}
     /// The chosen theme, 3 for the computer's, and the size of the interface in percent.
     pub theme: u32 = 0
+    /// The theme on the screen.
+    pub shown: Theme = .Light
     pub size: u32 = 100
     /// Whether tracks have the second set of colours; see `APART_LIGHT`.
     pub apart: bool = false

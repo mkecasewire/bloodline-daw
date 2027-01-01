@@ -1,0 +1,28 @@
+/// The look of the parts from PoraUI, made from the colours of app/theme.blood.
+namespace app;
+
+/// Our theme for PoraUI. The page is painted in light colours and repainted on its way to the browser, so it gets those. The window of an
+/// instrument is not repainted: it gets the colours of the theme that is on, also one of the person's own.
+pub fn pora_theme(m: Model) -> poraui.theme.Theme {
+    if !m.face.front { return pora_look(.Light, .None) }
+    let key = m.prefs.own_key
+    if key.is_empty() { return pora_look(m.prefs.shown, .None) }
+    if find_ready_own(key) is .Some(t) { return pora_look(t.base, .Some(derive_palette(t))) }
+    if decode_own_theme(key) is .Some(t) { pora_look(t.base, .Some(derive_palette(t))) } else { pora_look(m.prefs.shown, .None) }
+}
+
+priv fn pora_look(base: Theme, own: Option<OwnPalette>) -> poraui.theme.Theme {
+    let tone = [theme_colour(base, c) for c in [BASE, PANEL, FIELD, BUTTON, TEXT, DIM_TEXT, LINK, BUTTON_EDGE, SOFT_RULE]]
+    if own is .Some(p) { tone = [p.base_col, p.panel, p.field, p.button, p.text, p.dim_text, p.link, p.button_edge, p.soft_rule] }
+    let all = [poraui.core.rgba32((c << 8) | 255) for c in tone]
+    let (ground, panel, field, button, text, dim, link, edge, rule) = (all[0], all[1], all[2], all[3], all[4], all[5], all[6], all[7], all[8])
+    poraui.theme.ThemeDocument {
+        appearance: if wcag_luminance(tone[1]) < 0.18 { .Dark } else { .Light }
+        background: .Some(ground), surface: .Some(panel), surface_secondary: .Some(button), surface_tertiary: .Some(ground)
+        overlay: .Some(field), segment: .Some(field), default: .Some(button), field: .Some(field)
+        foreground: .Some(text), muted: .Some(dim), field_placeholder: .Some(dim), accent: .Some(link), link: .Some(link)
+        danger: .Some(poraui.core.rgba32((theme_ink(base, RED) << 8) | 255))
+        border: .Some(edge), separator: .Some(rule), field_border: .Some(edge)
+        radius: .Some(4.0), font_xs: .Some(11.0), font_sm: .Some(12.0), font_md: .Some(13.0)
+    }.resolve()
+}
