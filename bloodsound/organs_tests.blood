@@ -1,0 +1,80 @@
+/// Sound and levels of the organs and accordion.
+namespace bloodsound
+
+// Hold the home note or the chord from tools/sound_levels.mjs for two seconds, then stop with the keys still down.
+priv fn organ_level(which: u64, keys: [u32]) -> f32 {
+    let .Some(i) = Family.new(catalog.BS_ORGANS, 48000.0) else { assert false; return 0.0 }
+    assert i.set(catalog.BS_INSTRUMENT, which.to_f64())
+    for k in keys { assert i.press(k, k.to_f64(), 100.0 / 127.0, false) }
+    let (l, r) = ([0.0f32; 256], [0.0f32; 256])
+    let samples: Vec<f32> = Vec.with_capacity(192000)
+    for _ in 0..375 {
+        assert i.render(mut l, mut r)
+        for n in 0..256u64 {
+            samples.push(l[n])
+            samples.push(r[n])
+        }
+    }
+    let stats = measure_lufs(samples.view_of(), 48000)
+    dbg((which, stats.integrated_lufs, stats.true_peak_dbtp))
+    assert stats.clipped_samples == 0 && stats.true_peak_dbtp < 0.0
+    i.silence()
+    assert i.render(mut l, mut r) && !i.active()
+    assert i.render(mut l, mut r)
+    for n in 0..256u64 { assert l[n] == 0.0 && r[n] == 0.0 }
+    stats.integrated_lufs
+}
+
+test "organs and accordion sit near -18 LUFS with room for a chord and stop even with keys held" {
+    for k in 0..catalog.BS_ORGANS_LIST.len() {
+        let note = organ_level(k, [catalog.BS_ORGANS_LIST[k].home])
+        let chord = organ_level(k, [48u32, 60, 64, 67])
+        assert (note + 18.0).abs() < 5.0 && (chord + 18.0).abs() < 5.0
+        assert ((note + chord) * 0.5 + 18.0).abs() < 1.0
+    }
+}
+
+test "organs leave the ends of the MIDI keyboard silent" {
+    let .Some(i) = Family.new(catalog.BS_ORGANS, 48000.0) else { assert false; return }
+    for k in 0..catalog.BS_ORGANS_LIST.len() {
+        assert i.set(catalog.BS_INSTRUMENT, k.to_f64())
+        assert i.press(0, 0.0, 1.0, true) && i.press(127, 127.0, 1.0, false)
+        let (l, r) = ([0.0f32; 2048], [0.0f32; 2048])
+        assert i.render(mut l, mut r)
+        for n in 0..2048u64 { assert l[n].abs() + r[n].abs() < PLAYED_OUT }
+    }
+}
+
+test "organs and accordion give finite sound at both ends of every control and change only for their own" {
+    let wrong = ""
+    for n in 0..catalog.BS_ORGANS_CONTROLS.len() {
+        let index = catalog.BS_CONTROLS + n.to_u32()
+        let changed = false
+        for k in 0..catalog.BS_ORGANS_LIST.len() {
+            let (.Some(a), .Some(b)) = (Family.new(catalog.BS_ORGANS, 48000.0), Family.new(catalog.BS_ORGANS, 48000.0)) else { assert false; return }
+            assert a.set(catalog.BS_INSTRUMENT, k.to_f64()) && b.set(catalog.BS_INSTRUMENT, k.to_f64())
+            // Percussion borrows the highest drawbar.
+            if index == 11 { assert a.set(14, -1.0) && b.set(14, -1.0) }
+            assert a.set(index, -1.0) && b.set(index, 1.0)
+            let (al, ar, bl, br) = ([0.0f32; 1024], [0.0f32; 1024], [0.0f32; 1024], [0.0f32; 1024])
+            // Let the settings glide into place before the keys go down.
+            for _ in 0..5 { assert a.render(mut al, mut ar) && b.render(mut bl, mut br) }
+            for key in [60u32, 64, 67] {
+                assert a.press(key, key.to_f64(), 0.8, false) && b.press(key, key.to_f64(), 0.8, false)
+            }
+            let differs = false
+            for _ in 0..5 {
+                assert a.render(mut al, mut ar) && b.render(mut bl, mut br)
+                for j in 0..1024u64 {
+                    let delta = (al[j] - bl[j]).abs() + (ar[j] - br[j]).abs()
+                    assert std.f32.is_finite(delta)
+                    if delta > 0.000001 { differs = true }
+                }
+            }
+            if differs != catalog.bloodsound_organ_uses(k, index) { wrong = "${wrong} ${k}/${index}" }
+            if differs { changed = true }
+        }
+        if !changed { wrong = "${wrong} unused ${index}" }
+    }
+    assert wrong == ""
+}

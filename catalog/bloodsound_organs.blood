@@ -3,7 +3,71 @@
 /// Keep their order and add new ones at the end: their numbers are saved in songs.
 namespace catalog
 
-/// The settings in saved order.
-pub const BS_ORGANS_CONTROLS: [BloodsoundControl; 1] = [
-    BloodsoundControl { key: "organ.drive", name: "Drive", text: "How hard the amplifier of the tonewheel organ is pushed." }
+/// The settings in saved order. Zero keeps the original registration.
+/// Percussion runs from -1 (off) through -0.5 (second) to 0 (third).
+/// Chorus runs from -1 (off) to 0 (C3) in sixths: off, V1, V2, V3, C1, C2, C3.
+/// Both stay at the last choice above zero. Drawbars and speaker speed are continuous.
+pub const BS_ORGANS_CONTROLS: [BloodsoundControl; 29] = [
+    BloodsoundControl { key: "organ.drive", name: "Drive", text: "Push the amplifier harder for a rougher sound." }
+    BloodsoundControl { key: "organ.db_0|pipe.stop_16|accordion.bassoon", name: "16'", text: "Add a low voice an octave below the key." }
+    BloodsoundControl { key: "organ.db_1", name: "5 1/3'", text: "Add a fifth above the key for a thicker sound." }
+    BloodsoundControl { key: "organ.db_2|pipe.stop_8", name: "8'", text: "Set the strength of the note you play." }
+    BloodsoundControl { key: "organ.db_3|pipe.stop_4|barrel.stop_4|accordion.piccolo", name: "4'", text: "Add a bright voice an octave above the key." }
+    BloodsoundControl { key: "organ.db_4|pipe.stop_223", name: "2 2/3'", text: "Add a fifth above the first octave." }
+    BloodsoundControl { key: "organ.db_5|pipe.stop_2", name: "2'", text: "Add a voice two octaves above the key." }
+    BloodsoundControl { key: "organ.db_6", name: "1 3/5'", text: "Add a major third above the second octave for a reedy edge." }
+    BloodsoundControl { key: "organ.db_7", name: "1 1/3'", text: "Add a fifth above the second octave." }
+    BloodsoundControl { key: "organ.db_8", name: "1'", text: "Turn percussion off to hear this voice three octaves up." }
+    BloodsoundControl { key: "organ.rotary_speed", name: "Speaker speed", text: "Turn the rotating speaker from slow to fast." }
+    BloodsoundControl { key: "organ.click|barrel.tick|accordion.click", name: "Key click", text: "Bring out the click as a key goes down." }
+    BloodsoundControl { key: "organ.perc", name: "Percussion", text: "Start a phrase with a short high note at the second or third harmonic." }
+    BloodsoundControl { key: "organ.chorus", name: "Chorus", text: "Choose vibrato alone or mix it with the steady note for chorus." }
+    BloodsoundControl { key: "organ.swell|pipe.swell", name: "Swell", text: "Open up the sound as you play." }
+    BloodsoundControl { key: "pipe.mixture", name: "Mixture", text: "Bring in four high pipes together for a brilliant top." }
+    BloodsoundControl { key: "pipe.chiff|barrel.chiff", name: "Chiff", text: "Add a puff of air at the start of a note." }
+    BloodsoundControl { key: "pipe.wind_sag|barrel.sag", name: "Wind sag", text: "Let the pitch dip as more pipes draw air." }
+    BloodsoundControl { key: "pipe.tremulant", name: "Tremulant", text: "Make the wind pressure rise and fall as you hold a note." }
+    BloodsoundControl { key: "barrel.wear", name: "Wear", text: "Let the pipes drift out of tune with one another." }
+    BloodsoundControl { key: "barrel.crank_hz", name: "Crank speed", text: "Change how fast the handle turns." }
+    BloodsoundControl { key: "barrel.wobble", name: "Wobble", text: "Make the pitch waver with each turn of the handle." }
+    BloodsoundControl { key: "barrel.reed", name: "Reed", text: "Mix in a high, nasal voice." }
+    BloodsoundControl { key: "barrel.air_db|accordion.air_db", name: "Air", text: "Bring out the hiss of the bellows." }
+    BloodsoundControl { key: "accordion.musette_cents", name: "Beating", text: "Spread the middle reeds further apart in pitch for a faster shimmer." }
+    BloodsoundControl { key: "accordion.musette_mix", name: "Musette", text: "Blend the extra middle reeds into the tune." }
+    BloodsoundControl { key: "accordion.bellows", name: "Bellows", text: "Push more air through the reeds." }
+    BloodsoundControl { key: "accordion.bright", name: "Brightness", text: "Bring out the high tones of the reeds." }
+    BloodsoundControl { key: "accordion.tremolo", name: "Tremolo", text: "Make the bellows pulse under a held note." }
 ]
+
+/// Whether to show a parameter of this family for the selected instrument. Keep its original number when skipping others.
+pub fn bloodsound_organ_uses(instrument: u64, index: u32) -> bool {
+    if instrument >= BS_ORGANS_LIST.len() { return false }
+    if index < BS_CONTROLS { return true }
+    let n = (index - BS_CONTROLS).to_u64()
+    if n >= BS_ORGANS_CONTROLS.len() { return false }
+    let prefixes = ["organ.", "pipe.", "barrel.", "accordion."]
+    BS_ORGANS_CONTROLS[n].key.contains(prefixes[instrument])
+}
+
+/// A starting sound. Choose the instrument, put all its settings at zero and apply the changes below by parameter number.
+pub struct OrganRegistration {
+    pub name: str
+    pub instrument: u32
+    pub changes: Vec<(u32, f64)>
+}
+
+/// The tonewheel starts at 888000000, with third percussion. Set percussion to -1 to free the highest drawbar.
+/// The pipe organ starts with the 8', 4', 2 2/3', 2' and mixture partly open.
+pub fn bloodsound_organ_sounds() -> Vec<OrganRegistration> {
+    [
+        OrganRegistration { name: "Jazz trio", instrument: 0, changes: [] }
+        // 808000000
+        OrganRegistration { name: "Two flutes", instrument: 0, changes: [(4, -1.0), (14, -1.0)] }
+        // 888800000
+        OrganRegistration { name: "Four bars", instrument: 0, changes: [(6, 1.0), (12, 1.0), (14, -1.0)] }
+        // 888888888
+        OrganRegistration { name: "All drawbars", instrument: 0, changes: [(6, 1.0), (7, 1.0), (8, 1.0), (9, 1.0), (10, 1.0), (11, 1.0), (14, -1.0)] }
+        OrganRegistration { name: "Principal alone", instrument: 1, changes: [(5, 1.0), (6, -1.0), (7, -1.0), (8, -1.0), (17, -1.0)] }
+        OrganRegistration { name: "Octaves", instrument: 1, changes: [(5, 1.0), (6, 1.0), (7, -1.0), (8, 1.0), (17, -1.0)] }
+    ]
+}

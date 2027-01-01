@@ -1,0 +1,13 @@
+/// The keyboards of the organs and accordion.
+namespace bloodsound
+
+// Five octaves from C2, with one more below on the pipe organ. Leave extreme keys silent
+// instead of folding whole chords onto the same tonewheels. Family uses only the upper manual.
+priv fn organ_send<P: Playable>(mut s: Stream<P>, g: Gesture, low: u8) {
+    match g {
+        .NoteOn { note, .. } => { if note.key < low || note.key > 96u8 { return } }
+        .NoteOff { note, .. } => { if note.key < low || note.key > 96u8 { return } }
+        _ => {}
+    }
+    s.play.send(g, s.frame())
+}
