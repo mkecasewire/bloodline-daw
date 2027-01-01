@@ -276,7 +276,7 @@ instead, and the macro says so. For a plugin, open its list of settings for auto
 
 A chain that you save in **Chains** keeps the macros that move its effects, with their positions, and a copied track has macros of its own.
 
-### Keep positions of the macros and switch between them
+## Keep positions of the macros and switch between them
 
 1. Turn the macros until you like the sound. Click **Positions** below the word **Macros**, then **Keep this position**, and type a name.
 2. Turn them to something else and keep that too. A track keeps up to 16 positions.

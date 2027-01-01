@@ -16,8 +16,10 @@ priv const POSITION_PAD: u32 = 18
 @derive(Copy, Eq)
 pub enum PositionMsg {
     Toggle
-    Keep { track: u32 }
-    Chance { track: u32 }
+    /// Keeps where the macros of the open effects, or of the selected track, stand.
+    Keep
+    /// Turns them to other places.
+    Chance
     Use { track: u32, number: u32 }
     /// Puts it at the playhead into the lanes of the macros.
     Lay { track: u32, number: u32 }
@@ -145,7 +147,8 @@ pub fn Model.on_positions(mut m: Model, msg: PositionMsg) {
             if m.dock.is_none() { m.target_effects(track) }
         }
         .Glide { beats } => m.positions.glide = beats
-        .Keep { track } => {
+        .Keep => {
+            let track = m.positions_track()
             let all = m.song.macros(track)
             if all.is_empty() { m.notice = "Right-click a slider and choose Move with a macro… first."; return }
             if m.song.positions(track).len() >= session.MAX_POSITIONS.to_u64() { m.notice = "A track keeps up to ${session.MAX_POSITIONS} positions. Delete one first."; return }
@@ -156,7 +159,8 @@ pub fn Model.on_positions(mut m: Model, msg: PositionMsg) {
             m.positions.open = true
             m.start_edit(.MacroPlace { track, number })
         }
-        .Chance { track } => {
+        .Chance => {
+            let track = m.positions_track()
             if m.positions.seed == 0 { m.positions.seed = (m.clock.now / 1000000 % 1000000000).to_u32() }
             m.positions.seed = m.positions.seed.wrapping_add(1)
             let values = m.song.chance_position(track, m.positions.seed)
@@ -197,14 +201,10 @@ pub fn Model.position_lines(m: Model) -> str {
     out
 }
 
-/// The commands. Those of the numbers are always there, so that a key stays with them in every song.
+/// A command for each number. They are always there, so that a key stays with them in every song.
 pub fn position_commands(m: Model) -> Vec<Command> {
     let track = m.positions_track()
-    let out = [
-        Command { name: "Macros: Positions…", msg: ask_position(.Toggle), words: "scene snapshot" }
-        Command { name: "Macros: Keep this position…", msg: ask_position(.Keep { track }), words: "scene snapshot" }
-        Command { name: "Macros: New position by chance", msg: ask_position(.Chance { track }), words: "random dice" }
-    ]
+    let out: Vec<Command> = []
     for i in 0..session.MAX_POSITIONS { out.push(Command { name: "Macros: Go to position ${i + 1}", msg: ask_position(.Use { track, number: i + 1 }), words: m.position_name(track, i + 1) ?? "" }) }
     out
 }
@@ -243,8 +243,8 @@ pub fn draw_positions(mut v: ui.View<Msg>, m: Model) {
             v.col("content", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(12.0), gap: 7.0 }) { mut v =>
                 v.row("top", ui.Box { h: px(24.0), gap: 6.0, align: .Center }) { mut v =>
                     whole_line(mut v, "title", "Positions of ${m.macro_owner(d.track)}", 13.0, ui.FACE_SEMIBOLD, TEXT)
-                    button(mut v, "keep", "Keep this position", .On, 114.0, 24.0, false, ask_position(.Keep { track: d.track }))
-                    button(mut v, "chance", "New by chance", .Plain, 94.0, 24.0, false, ask_position(.Chance { track: d.track }))
+                    button(mut v, "keep", "Keep this position", .On, 114.0, 24.0, false, ask_position(.Keep))
+                    button(mut v, "chance", "New by chance", .Plain, 94.0, 24.0, false, ask_position(.Chance))
                     v.describe(0, "Turns the macros to other places, except those that are locked below.")
                     close_button(mut v, "the positions", "Close", 50.0, 24.0, ask_position(.Toggle))
                 }
