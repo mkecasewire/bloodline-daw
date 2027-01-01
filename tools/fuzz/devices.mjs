@@ -25,6 +25,10 @@ const SPLIT_KIND = 55
 const DRUMS_KIND = 103
 const GRANULAR_KIND = 109
 const DRONE_KIND = 121
+const KICK_MAKER = 127
+const SYNTH80 = 137
+const SIBYL = 141
+const NOTE_LENGTH = 206
 const WAVETABLE_KIND = 105
 const PLUS_12_DB = 10 ** (12 / 20) // ~3.981
 const MIN_PEAK_CEIL = 4.0 // +12 dBFS floor so quiet defaults do not false-positive
@@ -288,6 +292,39 @@ export function makeDeviceCase(r, catalog, kindEntry, rate) {
   return new TextEncoder().encode(lines.join('\n') + '\n')
 }
 
+// The synthkit voices lose about 8.7 dB in a quarter of Release, and the room
+// loses 60 dB in Reverb time. Echo crosses both delay lines before it repeats.
+// Choose a window long enough to see a clear drop even at maximum feedback.
+function synthWindow(kind, p) {
+  if (kind !== SIBYL && kind !== SYNTH80) return 1
+  // sibyl/params.blood and synth80/params.blood, including both Synth-80 layers.
+  const release = kind === SIBYL ? (p[48] ? p[47] : 0.03) : Math.max(p[21], p[48])
+  const [delay, repeats, mix, room, , wet] = p.slice(kind === SIBYL ? 62 : 84)
+  const feed = repeats * 0.96
+  const roundTrip = feed * (0.35 + 0.65 * feed)
+  const cycles = Math.max(1, Math.ceil(Math.log(0.6) / Math.log(roundTrip)))
+  return Math.ceil(Math.max(1, release / 4, wet ? room / 10 : 0, mix ? 2 * delay * cycles : 0))
+}
+
+function checkTail(kind, params, longestKick, measure, check, label) {
+  // Keep the usual four-second check cheap. Extend only suspicious tails.
+  let levels = Array.from({ length: 4 }, () => measure(1))
+  function failure([r0, r1, r2, r3]) {
+    if (r3 > HANG_RMS && r3 >= r2 * 0.9 && r2 >= r1 * 0.9) return 'note hangs'
+    if (r3 > TAIL_RMS && r3 >= r2 * 0.71 && r2 >= r1 * 0.71 && r0 > TAIL_RMS) return 'tail never ends'
+  }
+  if (!failure(levels)) return
+  if (kind === KICK_MAKER && longestKick + 0.01 > 3) {
+    // Even a flat four-second kick ends after Length plus KICK_AFTER.
+    levels = [...levels.slice(1), measure(1)]
+  } else {
+    const seconds = synthWindow(kind, params)
+    if (seconds > 1) levels = Array.from({ length: 4 }, () => measure(seconds))
+  }
+  const problem = failure(levels)
+  check(!problem, `${label}: ${problem} after release (RMS ${levels.slice(1).map(x => x.toFixed(4)).join(' -> ')})`)
+}
+
 /** Runs one NDJSON case against engine.wasm and throws Failure on any violation. */
 export function runDeviceCase(bytes, beat, { modules, catalog, Instance, Failure, check }) {
   const text = new TextDecoder().decode(bytes)
@@ -386,6 +423,14 @@ export function runDeviceCase(bytes, beat, { modules, catalog, Instance, Failure
   const blockRecords = []
   const heldKeys = new Set()
   let lastParams = defaults.slice()
+  // Both settings are captured on attack. Later edits do not shorten existing notes.
+  let longestKick = 0
+  let longestBeats = 0
+  function rememberLength(p) {
+    if (spec.kind === KICK_MAKER) longestKick = Math.max(longestKick, p[3])
+    if (spec.kind === NOTE_LENGTH) longestBeats = Math.max(longestBeats, p[0])
+  }
+  rememberLength(defaults)
   let maxPeak = 0
 
   let planMaterial = 2
@@ -449,6 +494,7 @@ export function runDeviceCase(bytes, beat, { modules, catalog, Instance, Failure
         const next = op.p.map((v, i) => sanitizeParamValue(spec.params[i], v, catalog.drip_runs))
         const needsWhole = !isNoteFx && next.some((v, i) => spec.params[i].needs_whole && v !== lastParams[i])
         lastParams = next
+        rememberLength(next)
         if (isNoteFx) {
           const ncode = engine.call('bl_note_effects', h, buildNoteEffectWords(spec.kind, next), noteOut) >>> 0
           check(ncode !== 0xffffffff, `${label}: bl_note_effects refused valid params`)
@@ -498,12 +544,12 @@ export function runDeviceCase(bytes, beat, { modules, catalog, Instance, Failure
 
   // 4. Release all notes, stop transport, check for hanging notes & endless tail.
   if (isNoteFx) {
-    // Release all keys, stop transport, and step note effect forward 6 s so long echoes can finish.
+    // Release all keys, stop transport, and allow at least 6 s for echoes and one block past any fixed end.
     for (const key of heldKeys) engine.call('bl_note_key', h, key, 0, false)
     engine.call('bl_stop', h)
     // Turn off latch/hold-like params by restoring defaults when checking hang.
     engine.call('bl_note_effects', h, buildNoteEffectWords(spec.kind, defaults), noteOut)
-    const total = Math.floor(rate * 6)
+    const total = Math.max(rate * 6, Math.ceil(rate * longestBeats * 60 / bpm) + 512)
     for (let done = 0; done < total; done += 512) {
       const count = engine.call('bl_note_keys', h, Math.min(512, total - done), noteOut)
       trackNoteEvents(count)
@@ -519,25 +565,18 @@ export function runDeviceCase(bytes, beat, { modules, catalog, Instance, Failure
     if (FREEZE_KINDS.has(spec.kind) || spec.kind === DRONE_KIND) {
       engine.call('bl_plan', h, buildPlanWords(fullSpec, defaults, { whole: 0, bpm, material: 2 }))
     }
-    // Render 4 seconds in 1024-frame blocks, tracking RMS each second.
-    const rmsBySec = []
-    for (let sec = 0; sec < 4; sec++) {
+    checkTail(spec.kind, lastParams, longestKick, (seconds) => {
       let sumSq = 0
       let frames = 0
-      const step = Math.floor(rate * 1)
+      const step = rate * seconds
       for (let done = 0; done < step; done += 1024) {
         const n = Math.min(1024, step - done)
         const { rms } = renderBlock(n)
         sumSq += rms * rms * n
         frames += n
       }
-      rmsBySec.push(Math.sqrt(sumSq / frames))
-    }
-    const [r0, r1, r2, r3] = rmsBySec
-    // Hanging note: still loud after 4 s with virtually no decay.
-    check(!(r3 > HANG_RMS && r3 >= r2 * 0.9 && r2 >= r1 * 0.9), `${label}: note hangs after release (RMS ${r1.toFixed(4)} -> ${r2.toFixed(4)} -> ${r3.toFixed(4)})`)
-    // Endless tail: still audible above -60 dBFS after 4 s with less than 3 dB decay in the last second.
-    check(!(r3 > TAIL_RMS && r3 >= r2 * 0.71 && r2 >= r1 * 0.71 && r0 > TAIL_RMS), `${label}: tail never ends after release (RMS ${r2.toFixed(4)} -> ${r3.toFixed(4)})`)
+      return Math.sqrt(sumSq / frames)
+    }, check, label)
   }
 
   engine.call('bl_close', h)
