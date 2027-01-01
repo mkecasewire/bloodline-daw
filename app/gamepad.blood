@@ -117,7 +117,7 @@ fn Model.gamepad_track_after(m: Model, from: u32) -> Option<u32> {
     let start = if tracks.find_index({ t => t.id == from }) is .Some(i) { i + 1 } else { 0 }
     for i in 0..n {
         let t: view session.Track = tracks[(start + i) % n]
-        if t.id != first && t.instrument.is_some() && t.frozen.is_none() { return .Some(t.id) }
+        if t.id != first && m.song.plays_notes(t.id) && t.frozen.is_none() { return .Some(t.id) }
     }
     .None
 }

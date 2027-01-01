@@ -89,7 +89,7 @@ pub fn Model.caught_song(mut m: Model, name: str) -> bool {
 
 // Arms a track without clips, a new one if there is none, and waits for the microphone.
 priv fn Model.catch_layer(mut m: Model) {
-    let free = [t.id for t in m.song.project().tracks if t.kind == session.TRACK && t.instrument.is_none() && t.frozen.is_none() && !m.song.project().clips.view_of().any({ c => c.track == t.id })]
+    let free = [t.id for t in m.song.project().tracks if t.kind == session.TRACK && !m.song.plays_notes(t.id) && t.frozen.is_none() && !m.song.project().clips.view_of().any({ c => c.track == t.id })]
     let count = m.song.project().tracks.len()
     let name = if count == 0 { IDEA_NAME } else { "$LAYER_NAME${count + 1}" }
     let .Some(track) = if free.is_empty() { m.song.add_track(name) } else { Option.Some(free[0]) } else { m.notice = "The project is full."; return }

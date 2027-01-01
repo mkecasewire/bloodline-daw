@@ -65,8 +65,8 @@ pub fn Model.live_track(m: Model) -> u32 {
     // The keys below an instrument play that one, whatever is chosen.
     if m.panel_key().is_some() && m.dock is .Some(d) { return d.track }
     // The track whose sound is chosen, with its plugins and effects on notes.
-    if m.trying_sound() { return m.browse.dock.track }
-    if chosen_track(m) is .Some(id) && m.song.track(id) is .Some(t) && t.instrument.is_some() && t.frozen.is_none() { id } else { 0 }
+    if m.trying_sound() { return m.browse.on }
+    if chosen_track(m) is .Some(id) && m.song.track(id) is .Some(t) && m.song.plays_notes(id) && t.frozen.is_none() { id } else { 0 }
 }
 
 /// Handles a message of the panel.

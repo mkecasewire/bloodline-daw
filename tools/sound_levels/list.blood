@@ -19,7 +19,13 @@ priv struct ListedChain { index: u32, name: str, group: str, effects: Vec<Listed
 priv struct ListedStandIn { kind: u32, instrument: str, values: Vec<f64>, pads: Vec<str>, slots: u32 }
 
 @derive(std.Json)
-priv struct ListedAll { sounds: Vec<ListedPlayer>, chains: Vec<ListedChain>, stand_ins: Vec<ListedStandIn> }
+priv struct ListedPart { part: catalog.LayeredPart, index: u32 }
+
+@derive(std.Json)
+priv struct ListedLayered { index: u32, name: str, group: str, level: f64, divided: bool, parts: Vec<ListedPart> }
+
+@derive(std.Json)
+priv struct ListedAll { sounds: Vec<ListedPlayer>, chains: Vec<ListedChain>, stand_ins: Vec<ListedStandIn>, layered: Vec<ListedLayered> }
 
 // Not for the kits, which have a drum on every key.
 priv fn home_of(kind: u32, values: [f64]) -> u32 {
@@ -56,7 +62,11 @@ priv fn all_sounds() -> str {
         if catalog.chain(index) is .Some(c) { chains.push(ListedChain { index, name: c.name.clone(), group: c.suits.clone(), effects: [ListedStep { kind: e.kind, values: e.values.clone(), slots: catalog.sample_count(e.kind), branch: e.branch } for e in c.effects] }) }
     }
     let stand_ins = [ListedStandIn { kind, instrument: catalog.kind_name(kind) ?? "", values: catalog.stand_in_params(kind), pads: [], slots: catalog.sample_count(kind) } for kind in catalog.INSTRUMENTS]
-    std.json.encode(ListedAll { sounds: list, chains, stand_ins })
+    let layered: Vec<ListedLayered> = []
+    for index in 0..catalog.LAYERED_COUNT {
+        if catalog.layered_sound(index) is .Some(s) { layered.push(ListedLayered { index, name: s.name.clone(), group: s.group.clone(), level: s.level, divided: s.divided, parts: [ListedPart { part: p.clone(), index: p.index() ?? 9999 } for p in s.parts] }) }
+    }
+    std.json.encode(ListedAll { sounds: list, chains, stand_ins, layered })
 }
 
 /// Writes the list as JSON if `out` is long enough; returns the bytes it needs.

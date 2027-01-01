@@ -354,7 +354,7 @@ pub fn app_keep_played(handle: u64, track: u32, playing: bool, beat: f64, end: f
 pub fn app_restore_track(handle: u64, track: u32) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
-    if s.model.track.is_some() || !(s.model.song.track(track) is .Some(t) && t.instrument.is_some()) { return false }
+    if s.model.track.is_some() || !s.model.song.plays_notes(track) { return false }
     s.model.track = .Some(track)
     s.model.stale = true
     true
