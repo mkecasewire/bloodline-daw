@@ -161,6 +161,10 @@ pub fn Family.silence(mut i: Family) {
 // Leaves nothing of what was played.
 priv fn Family.clear(mut i: Family) {
     for p in mut i.player { p.reset() }
+    // These four engines reset their registration too. Keep the saved settings when the next phrase starts.
+    if i.kind == catalog.BS_ORGANS {
+        for k in 0..i.knobs.len() { if i.knobs[k].value != 0.0 { i.turn(k) } }
+    }
     i.asleep = true
     i.fade = 1.0
 }
