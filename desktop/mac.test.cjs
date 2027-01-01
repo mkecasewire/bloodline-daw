@@ -18,14 +18,19 @@ function folderOf(t) {
 /** A pretended Mac with a window and a page. `log` has what the system was told, `sent` what the page was. */
 function mac(folder) {
   const log = [], sent = []
-  let menu, closed = false, hidden = false, writing = false
+  let menu, closed = false, hidden = false, writing = false, ownSteps = true
   const app = Object.assign(new EventEmitter(), {
     getPath: () => folder, hide() { hidden = true }, show() { hidden = false }, focus() {},
     quit() { log.push('quit'); if (!closed) window.close() },
   })
   const page = Object.assign(new EventEmitter(), {
     isCrashed: () => false, send: (...words) => sent.push(words.join(' ')),
-    setIgnoreMenuShortcuts: () => assert.fail('The menu must stay reachable'), executeJavaScript: async () => writing,
+    setIgnoreMenuShortcuts: () => assert.fail('The menu must stay reachable'), executeJavaScript: async code => {
+      if (!code.includes('KeyboardEvent')) return writing
+      log.push(code.includes('shiftKey: true') ? 'key for redo' : 'key for undo')
+      return ownSteps
+    },
+    undo: () => log.push('undo in the field'), redo: () => log.push('redo in the field'),
   })
   const workArea = { x: 0, y: 25, width: 1440, height: 875 }
   const window = Object.assign(new EventEmitter(), {
@@ -55,7 +60,7 @@ function mac(folder) {
   }
   const choose = async (title, label) => menu.find(x => x.label === title).submenu.find(x => x.label === label).click()
   return { app, window, electron, log, sent, opened, key, choose, report: (...x) => report(...x), menu: () => menu,
-    closed: () => closed, hidden: () => hidden, hide: () => { hidden = true }, write: on => { writing = on } }
+    closed: () => closed, hidden: () => hidden, hide: () => { hidden = true }, write: on => { writing = on }, steps: on => { ownSteps = on } }
 }
 
 test('the keys of macOS never reach the page, and all others do', () => {
@@ -87,6 +92,13 @@ test('the menu edits the song, or the text while somebody writes, and opens file
   m.write(true)
   await m.choose('Edit', 'Copy')
   assert.deepEqual([m.sent, m.log], [['menu Copy'], ['copy:']])
+  await m.choose('Edit', 'Undo')
+  await m.choose('Edit', 'Redo')
+  assert.deepEqual([m.sent, m.log], [['menu Copy'], ['copy:', 'key for undo', 'key for redo']])
+  // A field without steps of its own, as in a dialog of the page.
+  m.steps(false)
+  await m.choose('Edit', 'Undo')
+  assert.deepEqual(m.log.slice(-2), ['key for undo', 'undo in the field'])
   await m.choose('File', 'Open…')
   assert.deepEqual(m.opened, ['/Songs/One.bloodline'])
 })
