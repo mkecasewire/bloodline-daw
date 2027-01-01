@@ -4299,6 +4299,7 @@ ends the key when the window loses the focus or is hidden, and then waits for a 
   or Escape. The pointer keyboard uses `livePlay.press` with the face track while held. `app_face_key` sets and
   clears that track in `Model.live_track` so note effects, layers and finger mode follow it too. Played notes light its keys.
   Geometry and the keys choice stay in `bloodline-face` by instrument kind. The page closes the face on song changes.
+  The window takes the computer keys after a click in it, so `livePlay.listen` plays those too, as in the page.
 - **A face** is `app/face_….blood`: `X_FACE`, the size it is drawn for, and `draw_x_face`. The page scales the whole of it, so places are fixed
   numbers. `app/face_kick.blood` is the example. An instrument without one gets all its settings as knobs. A face has its own colours in every
   theme: the colours of the theme are not applied in the window. Texts need 4.5 to 1 against their ground, as everywhere.
