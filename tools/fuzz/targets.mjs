@@ -1268,6 +1268,8 @@ const panel = (name) => ['step_surface h 7 1 107 0', `edit_surface h 1 0 end "${
 const CHAINS = {
   engine: [
     ['bl_flac_open ? ? ?', 'bl_flac_write @ ?', 'bl_flac_take @ ?', 'bl_flac_write @ ?', 'bl_flac_finish @', 'bl_flac_header @ ?', 'bl_flac_take_sizes @ ?', 'bl_flac_take @ ?', 'bl_flac_close @'],
+    // A valid frame after finish should be refused because the encoder has gone.
+    ['bl_flac_open 48000 2 16', 'bl_flac_write @ 2*0', 'bl_flac_finish @', 'bl_flac_write @ 2*0', 'bl_flac_close @'],
     // Encodes, and reads that again in both ways.
     ['bl_flac_open 48000 2 16', 'bl_flac_write @ 30000*noise', 'bl_flac_finish @', 'bl_flac_header @ 42*0', 'bl_flac_take_sizes @ 9*0', 'bl_flac_take @ 200000*0', 'bl_flac_close @',
       'bl_flac_fdec_open header', ...Array(4).fill('bl_flac_fdec_frame_f32 @ frame ? 100000*0'), 'bl_flac_fdec_close @',

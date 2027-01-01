@@ -226,3 +226,18 @@ test('signs lie over no ledger line, and a 3 does not lie between a beam and the
   // The beam lies 25 above the heads at -4.
   assert.ok(Number(sheetPages(song)[0].match(/y="(-?[\d.]+)"[^>]*>3</)[1]) < -29)
 })
+
+test('a piano keeps both hands and a brace together under the boxed section name', () => {
+  const song = example(1)
+  song.rehearsals = [{ bar: 0, at: 0, text: 'Verse <1>' }]
+  song.tempos = [{ bar: 0, at: 0, dots: 0, bpm: 98 }]
+  song.parts[0].staves.push(song.parts.pop().staves[0])
+  song.parts = Array(7).fill(song.parts[0])
+  const pages = sheetPages(song, 'Letter')
+  assert.ok(pages.length > 1)
+  for (const svg of pages) {
+    assert.equal(svg.match(/class="brace"/g).length * 2, svg.match(/data-bar=/g).length)
+    assert.match(svg, /<rect [^>]*height="18"[^>]*\/><text [^>]*>Verse &lt;1&gt;<\/text>/)
+    assert.equal(svg.match(/>= 98</g).length, 1)
+  }
+})

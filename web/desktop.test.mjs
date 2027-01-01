@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { desktop, followWindow, inputProblem } from './desktop.js'
+import { coverOverlays, desktop, followWindow, inputProblem, openMicrophone } from './desktop.js'
 
 test('daily checks respect the saved preference and only a manual check reports a network failure', async t => {
   const calls = [], messages = [], prefs = []
@@ -99,7 +99,7 @@ test('too little room for an update is said with what to free, and the button tr
 })
 
 test('a Mac is told what to do with the new version, and a broken release only on request', async t => {
-  let release = {}, daily, button
+  let release = { unpublished: true }, daily, button
   const messages = [], asked = []
   globalThis.bloodlineDesktop = {
     async ask(name, version) {
@@ -112,11 +112,15 @@ test('a Mac is told what to do with the new version, and a broken release only o
   t.after(() => { delete globalThis.bloodlineDesktop })
   t.mock.method(globalThis, 'setInterval', work => { daily = work })
   const { desktopUpdates } = await import('./desktop.js?mac')
-  desktopUpdates({
+  const actions = desktopUpdates({
     settings: new Map(), preferences() {}, withdraw() {}, inform: text => messages.push(text),
     offer(text, label, act) { button = { text, label, act } },
   })
   await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(messages, [])
+  await actions.check()
+  assert.match(messages.at(-1), /No newer version.*published/)
+  messages.length = 0
   release = null
   await daily()
   assert.equal(button, undefined)
@@ -147,4 +151,33 @@ test('on a Mac the menu bar runs commands of the page, and a refused microphone 
   assert.deepEqual(run, ['Undo'])
   assert.equal(mac.inputProblem({ message: 'Browser advice', cause: { name: 'NotAllowedError' } }), 'macOS does not let Bloodline use the microphone.')
   assert.equal(mac.inputProblem({ message: 'No input' }), 'No input')
+})
+
+test('an open song panel keeps its buttons clear of both the message and video, then restores them', () => {
+  const message = { hidden: false, textContent: 'Song needs attention' }
+  const video = { covers(value) { this.hidden = value } }
+  coverOverlays(true, message, video)
+  assert.ok(message.hidden && video.hidden)
+  coverOverlays(false, message, video)
+  assert.ok(!message.hidden && !video.hidden)
+  assert.equal(message.textContent, 'Song needs attention')
+})
+
+test('on Mac capture waits for the main program and never starts on refusal', async () => {
+  const seen = []
+  let answer
+  const host = { system: 'darwin', ask(name) {
+    assert.equal(name, 'microphone')
+    return new Promise(resolve => { answer = resolve })
+  } }
+  const media = { getUserMedia(settings) { seen.push(settings); return 'stream' } }
+  const first = openMicrophone(media, { audio: true }, host)
+  assert.deepEqual(seen, [])
+  answer(false)
+  await assert.rejects(first, { name: 'NotAllowedError' })
+  const next = openMicrophone(media, { audio: { channelCount: 2 } }, host)
+  assert.deepEqual(seen, [])
+  answer(true)
+  assert.equal(await next, 'stream')
+  assert.deepEqual(seen, [{ audio: { channelCount: 2 } }])
 })

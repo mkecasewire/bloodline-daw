@@ -378,7 +378,7 @@ pub fn LaneKnob.text(k: LaneKnob, names: NoteNames, value: f64) -> str {
     match k {
         .Gain => gain_text(value)
         .Pan => pan_text(value)
-        .Plugin => "${short_number(value * 100.0, 1)} %"
+        .Plugin => short_number(value, 4)
         .Bend { range } => "${if value > 0.0 { "+" } else { "" }}${short_number(value * range.to_f64(), 2)} st"
         .Modulation => "${short_number(value * 100.0, 0)}%"
         .Setting { kind, index } => {
@@ -396,7 +396,7 @@ pub fn LaneKnob.parse(k: LaneKnob, names: NoteNames, text: str) -> Option<f64> {
         .Pan => if plain == "c" { .Some(0.0) }
             else if plain.ends_with("l") { if parse_number(plain, "l") is .Some(x) { .Some(-x / 50.0) } else { .None } }
             else if parse_number(plain, "r") is .Some(x) { .Some(x / 50.0) } else { .None }
-        .Plugin => if parse_number(plain, "%") is .Some(x) { .Some(x / 100.0) } else { .None }
+        .Plugin => if parse_number(plain, "%") is .Some(x) { .Some(if plain.ends_with("%") { x / 100.0 } else { x }) } else { .None }
         .Bend { range } => if parse_number(plain, "st") is .Some(x) { .Some(x / range.to_f64()) } else { .None }
         .Modulation => if parse_number(plain, "%") is .Some(x) { .Some(x / 100.0) } else { .None }
         .Setting { .. } => {
@@ -425,7 +425,7 @@ priv fn LaneKnob.help(k: LaneKnob, names: NoteNames) -> str {
     match k {
         .Gain => "Type a level in decibels, up to 12, or off."
         .Pan => "Type a position from 50L to 50R, or C."
-        .Plugin => "Type a value exactly as the plugin writes it, or a percentage from 0 to 100 %."
+        .Plugin => "Type a number from 0 to 1, a percentage with %, or the plugin’s own text."
         .Bend { range } => "Type a bend from -$range to $range semitones."
         .Modulation => "Type a strength from 0 to 100%."
         .Setting { .. } => {

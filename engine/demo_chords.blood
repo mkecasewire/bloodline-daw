@@ -1,0 +1,165 @@
+/// The demo's glass stem. Specialise audio.Studio's TwoTwo path for four notes
+/// sharing an envelope, with no drums, sidechain triggers or automation.
+namespace engine;
+
+/// Same polynomial as audio.fast_sin01. The phases are in [0, 1) and
+/// modulation stays below a quarter cycle, so the fold at 0.25 also deals
+/// with negative phases and phases above one. Use ordinary multiply/add
+/// here as WebAssembly SIMD has no standard fused multiply-add.
+@inline
+priv fn glass_sine(phase: simd<f32, 4>) -> simd<f32, 4> {
+    let quarter = std.simd.f32x4.splat(0.25)
+    let v = std.simd.f32x4.select(phase >= quarter, phase - quarter, phase + std.simd.f32x4.splat(0.75))
+    let d = std.simd.f32x4.abs(v - std.simd.f32x4.splat(0.5))
+    let y = d * std.simd.f32x4.splat(4.0) - std.simd.f32x4.splat(1.0)
+    let y2 = y * y
+    let p = std.simd.f32x4.splat(0.0001515) * y2 - std.simd.f32x4.splat(0.0046738)
+    p = p * y2 + std.simd.f32x4.splat(0.0796897)
+    p = p * y2 - std.simd.f32x4.splat(0.6459637)
+    y * (p * y2 + std.simd.f32x4.splat(1.5707963))
+}
+
+priv struct GlassNotes {
+    phase: [simd<f32, 4>; 4]
+    step: [simd<f32, 4>; 4]
+    level: [simd<f32, 4>; 4]
+    feedback: simd<f32, 4>
+    envelope: simd<f32, 4>
+    attack: f32 = 0.0
+}
+
+@inline
+priv fn GlassNotes.tick(mut notes: GlassNotes, voice: audio.FmVoice) -> (simd<f32, 4>, simd<f32, 4>) {
+    notes.envelope = notes.envelope * voice.decays_2x + audio.denorm_bias4()
+    notes.attack = std.f32.min(notes.attack + voice.att_inc, 1.0)
+    let env = std.simd.f32x4.to_array(notes.envelope)
+    let p = notes.phase
+    let one = std.simd.f32x4.splat(1.0)
+    for i in 0..4 {
+        let next = p[i] + notes.step[i]
+        notes.phase[i] = std.simd.f32x4.select(next >= one, next - one, next)
+    }
+    let m2 = glass_sine(p[1]) * (notes.level[1] * std.simd.f32x4.splat(env[1]))
+    let m4 = glass_sine(p[3] + notes.feedback * std.simd.f32x4.splat(voice.fb_amt)) * (notes.level[3] * std.simd.f32x4.splat(env[3]))
+    notes.feedback = (notes.feedback + m4) * std.simd.f32x4.splat(0.5)
+    let a = glass_sine(p[0] + m2) * (notes.level[0] * std.simd.f32x4.splat(env[0]))
+    let b = glass_sine(p[2] + m4) * (notes.level[2] * std.simd.f32x4.splat(env[2]))
+    let near = std.simd.f32x4.splat(0.84)
+    let far = std.simd.f32x4.splat(0.16)
+    let attack = std.simd.f32x4.splat(notes.attack)
+    ((a * near + b * far) * attack, (a * far + b * near) * attack)
+}
+
+/// Four lanes of audio.HalfbandPoly. Each hit needs its own filter history:
+/// when a slot is stolen its old filter tail must stop too.
+@derive(Copy)
+priv struct GlassFilter {
+    x: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    y: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+}
+
+@inline
+priv fn GlassFilter.stage(mut f: GlassFilter, input: simd<f32, 4>, a: f32) -> simd<f32, 4> {
+    f.y = std.simd.f32x4.splat(a) * (input - f.y) + f.x
+    f.x = input
+    f.y
+}
+
+priv struct GlassHalfband {
+    stages: [GlassFilter; 4] = [GlassFilter {}; 4]
+    last: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+}
+
+@inline
+priv fn GlassHalfband.down(mut f: GlassHalfband, even: simd<f32, 4>, odd: simd<f32, 4>) -> simd<f32, 4> {
+    let poly = audio.HalfbandPoly.new()
+    let a = f.stages[0].stage(even, poly.b0_s0.a)
+    let b = f.stages[2].stage(f.last, poly.b1_s0.a)
+    f.last = odd
+    (f.stages[1].stage(a, poly.b0_s1.a) + f.stages[3].stage(b, poly.b1_s1.a)) * std.simd.f32x4.splat(0.5)
+}
+
+priv fn glass_hit(song: audio.Score, first: u64, mut mix: [f32]) {
+    let zero = std.simd.f32x4.splat(0.0)
+    let notes = GlassNotes {
+        phase: [zero; 4]
+        step: [zero; 4]
+        level: [zero; 4]
+        envelope: std.simd.f32x4.splat(1.0)
+        feedback: zero
+    }
+    let v = audio.FmVoice.new()
+    let starts = [0u64; 4]
+    let pl = [0.0f32; 4]
+    let pr = [0.0f32; 4]
+    let dt = [[0.0f32; 4]; 4]
+    let levels = [[0.0f32; 4]; 4]
+    for i in 0..4 {
+        let .FmPluck { frame, fm_algo, freq_hz, vel, pan, bright, tight, warm, attack_ms, decay_mul, detune_cents, .. } = song.events[first + i] else { return }
+        v.trigger(fm_algo, freq_hz, vel, pan, bright, tight, warm)
+        v.shape(attack_ms, decay_mul, detune_cents)
+        starts[i] = frame
+        pl[i] = v.pan_l
+        pr[i] = v.pan_r
+        let steps = std.simd.f32x4.to_array(v.dts_2x)
+        let gains = std.simd.f32x4.to_array(v.levels)
+        for op in 0..4 {
+            dt[op][i] = steps[op]
+            levels[op][i] = gains[op]
+        }
+    }
+    for op in 0..4 {
+        notes.step[op] = std.simd.f32x4.from_array(dt[op])
+        notes.level[op] = std.simd.f32x4.from_array(levels[op])
+    }
+    // Even the short decay outlasts two bars at the minimum internal
+    // tempo (112). Studio steals the oldest slot after six four-note hits.
+    let end = mix.len() / 2
+    if first + audio.FM_POOL_MAX < song.events.len() {
+        end = song.events[first + audio.FM_POOL_MAX].frame()
+    }
+    let left = std.simd.f32x4.from_array(pl)
+    let right = std.simd.f32x4.from_array(pr)
+    let dl = GlassHalfband {}
+    let dr = GlassHalfband {}
+    for j in 0..(end - starts[0]) {
+        let (l0, r0) = notes.tick(v)
+        let (l1, r1) = notes.tick(v)
+        let l = dl.down(l0, l1)
+        let r = dr.down(r0, r1)
+        let ls = std.simd.f32x4.to_array(l * left)
+        let rs = std.simd.f32x4.to_array(r * right)
+        for i in 0..4 {
+            let at = starts[i] * 2 + j * 2
+            if at < mix.len() {
+                mix[at] += ls[i]
+                mix[at + 1] += rs[i]
+            }
+        }
+    }
+}
+
+priv fn bounce_chords(song: audio.Score, grid: audio.BeatGrid) -> audio.Buffer {
+    let n = audio.ns_to_frame(song.dur_ns, audio.SR)
+    let raw = audio.Buffer.silent(audio.SR, n)
+    for hit in 0..song.events.len() / 4 {
+        glass_hit(song, hit * 4, mut raw.samples)
+    }
+    let delay = audio.PingPongDelay.new((grid.beat_s() * 1000.0).to_f32() * 0.75, 0.30)
+    let reverb = audio.HouseholderFdnReverb.new(1.35, 14.0, 0.48)
+    let mono = audio.MonoBassCrossover.new(audio.MONO_CROSSOVER_DEFAULT_HZ)
+    let glue = audio.GlueCompressor.new(-10.5, 4.0, 1.4, 0.68)
+    let echo_send: f32 = 0.08 + 0.35 * 0.36
+    let room_send: f32 = 0.14 + 0.55 * 0.36
+    for i in 0..n {
+        let l = raw.samples[i * 2] * 0.82
+        let r = raw.samples[i * 2 + 1] * 0.82
+        let (el, er) = delay.step(l * echo_send, r * echo_send)
+        let (rl, rr) = reverb.step(l * room_send + el * 0.22, r * room_send + er * 0.22, (i & 63) == 0)
+        let (ml, mr) = mono.step(l + el * 0.36 + rl * 0.44, r + er * 0.36 + rr * 0.44)
+        let (a, b) = glue.step(ml, mr)
+        raw.samples[i * 2] = a
+        raw.samples[i * 2 + 1] = b
+    }
+    raw
+}
