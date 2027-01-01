@@ -41,6 +41,8 @@ test "a song from before the sounds had one level keeps its settings and still n
 test "a changed synth is saved and used in another song, as one undo step" {
     let r = synth_rig()
     let id = synth(r).id
+    // Adding the instrument opened its window.
+    assert effect_now(mut r.m) == [(FACE_HOST, -id.to_f64())]
     assert r.m.sound_label(synth(r)) == "Bass"
     r.m.song.set_device_param(id, catalog.SYNTH_CUTOFF, 1234.0)
     r.redraw()
