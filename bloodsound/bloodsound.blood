@@ -32,6 +32,8 @@ pub struct Family {
     priv player: Vec<Player> = []
     priv breath: bool = false
     priv trim: f32 = 1.0
+    priv low: f64 = 0.0
+    priv high: f64 = 127.0
     priv level: f32 = 0.5
     // What plays now of the level, which follows it without a step.
     priv now: f32 = 0.5
@@ -65,6 +67,8 @@ priv fn Family.choose(mut i: Family, index: u64) -> bool {
     i.breath = catalog_needs_pressure(entry.id)
     i.player = [move player]
     i.chosen = index
+    i.low = entry.low.to_f64()
+    i.high = entry.high.to_f64()
     i.trim = std.f32.pow(10.0, entry.trim / 20.0)
     i.held = [Held {}; 128]
     i.asleep = true
@@ -118,7 +122,7 @@ pub fn Family.press(mut i: Family, pitch: u32, place: f64, velocity: f64, live: 
     if pitch > 127 || !(velocity >= 0.0 && velocity <= 1.0) || !(place >= -100.0 && place <= 200.0) { return false }
     i.note_off(pitch)
     let key = std.f64.round(place)
-    if velocity == 0.0 || key < 0.0 || key > 127.0 { return true }
+    if velocity == 0.0 || key < i.low || key > i.high { return true }
     if i.fade < 1.0 { i.clear() }
     // On the tonewheel organ every channel but 0 is the lower manual.
     let channel = if live && i.kind != catalog.BS_ORGANS { 1u8 } else { 0u8 }
