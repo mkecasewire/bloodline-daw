@@ -1,0 +1,59 @@
+/// From the cut panel or an existing selection to a drum machine.
+namespace app
+
+test "slice pads turn sixteen cuts into one editable beat and undo the whole change" {
+    let (r, id) = cutting()
+    let before = r.m.song.save()
+    assert take_hits(mut r.m, id, [0.0, 2.0, 0.0])
+    r.redraw()
+    r.press_button("1/16")
+    r.press_button("Put on drum pads…")
+    r.press_button("New drum machine")
+    r.press_button("Play it as before")
+    assert r.m.song.save() == before
+    r.press_button("Pad 1")
+    let track = r.m.song.project().tracks[1].id
+    let d = player(r, 1)
+    let beats = [c.clone() for c in r.m.song.project().clips if c.track == track]
+    assert beats.len() == 1 && beats[0].start == 8.0 && beats[0].dur == 4.0
+    let hits = r.m.song.clip_notes(beats[0].id) ?? []
+    assert hits.len() == 16
+    for i in 0..16u64 {
+        assert hits[i].pitch == catalog.DRUM_FIRST.to_i32() + i.to_i32()
+        assert hits[i].start == i.to_f64() / 4.0 && hits[i].length == 0.25 && hits[i].velocity == 1.0
+        let k = catalog.PAD_PARAMS.to_u64() * i
+        assert d.samples[i * catalog.PAD_LAYERS.to_u64()] == 1
+        assert d.params[k + 2] == i.to_f64() / 16.0 && d.params[k + 3] == 1.0 / 16.0 && d.params[k + 6] == 1.0
+    }
+    assert [c.id for c in r.m.song.project().clips if c.mute.is_some()].len() == 16
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "slice pads take a reversed selection in time order, leaving occupied pads and spare clips alone" {
+    let r = Rig.new()
+    let ids = r.m.song.slice_clip(second(r), [
+        session.Slice { inside: 0.0, start: 8.0 },
+        session.Slice { inside: 0.0625, start: 8.125 },
+        session.Slice { inside: 1.0, start: 10.0 }
+    ])
+    assert ids.len() == 3
+    assert r.m.song.clip(ids[0]) is .Some(c) && r.m.clip_text(c, .Length) == "62.5 ms"
+    let track = r.m.song.add_track("Kit") ?? 0
+    assert r.m.song.set_instrument(track, catalog.DRUMS).is_some()
+    assert r.m.song.add_note_clip(track, "Keep", 0.0, 1.0, [notes.Note { start: 0.0, length: 0.5, pitch: 50, velocity: 1.0 }]).is_some()
+    let before = r.m.song.save()
+    r.m.picked = [ids[2], ids[1], ids[0]]
+    r.m.menu = .Lane { x: 400.0, y: 200.0 }
+    r.redraw()
+    r.press_button("Put on drum pads…")
+    r.press_button("Kit")
+    r.press_button("Pad 14")
+    let d = player(r, 2)
+    assert d.samples[104] == 1 && d.samples[112] == 0 && d.samples[120] == 1
+    assert d.params[13 * 13 + 2] == 0.0 && d.params[15 * 13 + 2] == 0.03125
+    assert r.m.notice.contains("1 left")
+    for id in ids { assert r.m.song.clip(id) is .Some(c) && c.mute.is_none() }
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}

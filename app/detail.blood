@@ -100,7 +100,11 @@ pub fn Model.clip_text(m: Model, c: session.Clip, field: ClipField) -> str {
     match field {
         .Start => session.position_text(start, bar)
         .End => session.position_text(end, bar)
-        .Length => session.length_text(on_line(m, end, start) - start, bar.change(start))
+        .Length => {
+            let beats = on_line(m, end, start) - start
+            if beats < 0.25 { "${short_number(m.bpm().between(c.start, c.end(m.bpm())) * 1000.0, 2)} ms" }
+            else { session.length_text(beats, bar.change(start)) }
+        }
         .Gain => gain_text(c.gain)
         // In seconds of the song.
         .FadeIn | .FadeOut => "${std.text.fmt_f64_fixed(fade_seconds(m, c, field is .FadeOut), 2)} s"

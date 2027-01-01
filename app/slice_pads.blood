@@ -1,0 +1,94 @@
+/// A selection or the cuts from “Cut at hits…” on a drum machine.
+namespace app
+
+/// Keep the cuts until the last click so cancelling a menu leaves the loop alone.
+pub struct PadChoices {
+    source: Option<session.Clip> = .None
+    cuts: Vec<session.Slice> = []
+    track: Option<u32> = .None
+    play: bool = false
+}
+
+priv const FIRST_PAD_W: f64 = 280.0
+
+priv fn choose_first_pad(mut m: Model) {
+    let .Some(track) = m.clip_sound.pads.track else { return }
+    if free_pads(m, track).is_empty() {
+        m.notice = "All pads of this drum machine are in use. Choose another one."
+        return
+    }
+    m.menu = .Pads { x: (m.w - FIRST_PAD_W) / 2.0, y: m.h / 3.0 }
+}
+
+priv fn first_pad_panel(mut v: ui.View<Msg>, m: Model, track: u32, x: f64, y: f64) {
+    let free = free_pads(m, track)
+    panel(mut v, m, x, y, FIRST_PAD_W, 6.0 * ITEM_H) { mut v =>
+        item(mut v, "play", "Play it as before", FIRST_PAD_W, m.clip_sound.pads.play, Msg.ClipSound { msg: .Replay })
+        v.row("first", ui.Box { h: px(ITEM_H), align: .Center }) { mut v =>
+            line(mut v, "title", "Choose the first pad", 12.0, ui.FACE_SEMIBOLD, TEXT)
+        }
+        for row in 0..4u64 { v.row_ix(row, ui.Box { h: px(ITEM_H) }) { mut v =>
+            for col in 0..4u64 {
+                let first = (row * 4 + col).to_u32()
+                let open = free.contains(first)
+                button(mut v, "pad$first", "Pad ${first + 1}", if open { .Plain } else { .Off }, FIRST_PAD_W / 4.0, ITEM_H, false, Msg.ClipSound { msg: .Fill { first } })
+                if !open { v.describe(ui.DISABLED, "In use") }
+            }
+        } }
+    }
+}
+
+priv fn put_on_pads(mut m: Model, first: u32) {
+    let x = std.mem.replace(mut m.clip_sound.pads, PadChoices {})
+    let .Some(to) = x.track else { return }
+    let pads = [p for p in free_pads(m, to) if p >= first]
+    if pads.is_empty() || pads[0] != first { return }
+    m.song.begin()
+    let ids = if x.source is .Some(c) {
+        if m.song.clip(c.id) is .Some(now) && now == c { m.song.slice_clip(c.id, x.cuts) } else { [] }
+    } else { picked_audio_clips(m) }
+    let clips = [c.clone() for c in m.song.project().clips if ids.contains(c.id)]
+    clips.sort_by({ a, b => a.start.cmp(b.start) })
+    let count = std.num.min(clips.len(), pads.len())
+    if count == 0 {
+        m.song.cancel()
+        m.notice = "Could not put these clips on the pads."
+        return
+    }
+    let track = if to == 0 { track_below(mut m, clips[0], "Drums") ?? 0 } else { to }
+    let device = if to == 0 { m.song.set_instrument(track, catalog.DRUMS) ?? 0 }
+        else if m.song.track(to) is .Some(t) && t.instrument is .Some(d) { d.id } else { 0 }
+    if device == 0 || !fill_slice_pads(mut m, device, track, clips[0..count], pads, x.play) {
+        m.song.cancel()
+        m.notice = "Could not put these clips on the pads. Check the recordings and make room on the drum track."
+        return
+    }
+    m.song.commit()
+    if to == 0 { m.row_added(track) }
+    show_instrument(mut m, track)
+    if m.dock is .Some(d) { m.dock = .Some(Dock { pad: first, layer: 0, ..d }) }
+    let left = clips.len() - count
+    m.notice = if count == 1 { "1 clip on pad ${first + 1}." } else { "$count clips on drum pads." }
+    if left > 0 { m.notice = "${m.notice} $left left without a pad." }
+}
+
+priv fn fill_slice_pads(mut m: Model, device: u32, track: u32, clips: [session.Clip], pads: [u32], play: bool) -> bool {
+    let start = clips[0].start
+    let end = start
+    let hits: Vec<notes.Note> = []
+    for i in 0..clips.len() {
+        let c = clips[i]
+        let pad = pads[i]
+        if !fill_pad(mut m, c.id, device, pad) { return false }
+        if !play { continue }
+        // A note at full velocity should play at the clip's gain, up to the pad's maximum.
+        if !m.song.set_device_param(device, pad * catalog.PAD_PARAMS + 6, c.gain) { return false }
+        let length = std.f64.max(notes.MIN_LENGTH, c.end(m.bpm()) - c.start)
+        end = std.f64.max(end, c.start + length)
+        hits.push(notes.Note { start: c.start - start, length, pitch: (catalog.DRUM_FIRST + pad).to_i32(), velocity: 1.0, mute: c.mute.is_some() })
+    }
+    if !play { return true }
+    // Placing a note clip over an existing beat would trim it.
+    for c in m.song.project().clips { if c.track == track && c.start < end && c.end(m.bpm()) > start { return false } }
+    m.song.add_note_clip(track, "Beat", start, end - start, hits).is_some() && m.song.set_clip_mute([c.id for c in clips], true)
+}

@@ -182,6 +182,15 @@ plays the clip as recorded and the panel says so. Turn **Root** and **Tune** to 
 **Sound › Put on a drum pad…** puts the clip on the next free pad of a drum machine. You can also drag
 a clip by its name onto an open sampler or onto a pad.
 
+With several audio clips selected, the same menu entry reads **Put on drum pads…**. You can also click
+**Put on drum pads…** in **Cut at hits…**. Choose a drum machine or make a new one. Click the first pad to put the clips in
+time order on the free pads from there on. If the machine fills up, the message says how many clips
+are left.
+
+Turn on **Play it as before** before choosing the first pad to make a note clip with the same timing.
+The clips on the pads fall silent in the song. The others keep playing. The drum machine shapes the
+start and end of each hit, so the sound may change a little. **Undo** takes the whole change back.
+
 ## Turn a loop into a new beat
 
 Right-click an audio clip and choose **Sound › New beat from this loop…**. The upper [waveform](words.md#waveform) shows where
