@@ -61,7 +61,7 @@ test('open, detach, return, detach, close and reopen, with no hidden-page frame 
   let poll, attached, front, focused = 0, stops = 0, edits = 0, retired = 0
   const pages = []
   const setup = {
-    window: { open() {
+    window: { focus() { focused++ }, open() {
       const out = { location: { replace(url) { assert.equal(url, 'face.html') } }, close() { this.closed = true }, focus() { focused++ } }
       pages.push(out)
       return out
@@ -107,6 +107,7 @@ test('open, detach, return, detach, close and reopen, with no hidden-page frame 
   }
   openFace(ui, 1, { update() { edits++ }, listen })
   ready()
+  assert.equal(focused, 1, 'manual open focuses the instrument')
   assert.ok(attached)
   window.faceLink.wake()
   window.faceLink.detach()
@@ -115,8 +116,9 @@ test('open, detach, return, detach, close and reopen, with no hidden-page frame 
   assert.equal(listening, 1)
   window.faceLink.onFrame()
   assert.equal(edits, 1)
+  assert.equal(focused, 2, 'detaching focuses the popup')
   openFace(ui, 1)
-  assert.equal(focused, 1)
+  assert.equal(focused, 3, 'opening again raises the popup')
   window.faceLink.detach()
   ready()
   assert.ok(pages[0].closed && attached)
@@ -163,11 +165,13 @@ test('pinned face key switches the shared live route to A and restores selected 
 
 test('automatic windows fit above the panel, respect Pin and leave the keyboard in the song', t => {
   const song = new EventTarget()
+  const announces = []
+  const track = { isConnected: true, focus() { document.activeElement = this } }
   let focused = 0, attached = false, available = 250
   const frame = { style: {}, remove() { attached = false }, contentWindow: { focus() { focused++ } } }
   const setup = {
     window: song, innerWidth: 1280, innerHeight: 720,
-    document: { createElement: () => frame, body: { append() { attached = true } } },
+    document: { activeElement: track, createElement: () => frame, body: { append() { attached = true } } },
   }
   Object.assign(globalThis, setup)
   t.after(() => { for (const key of Object.keys(setup)) delete globalThis[key] })
@@ -183,14 +187,18 @@ test('automatic windows fit above the panel, respect Pin and leave the keyboard 
       return data.length
     },
   }
-  const ui = { handle: 2n, exports: x, wake() {} }
+  const ui = { handle: 2n, exports: x, wake() {}, announce(text) { announces.push(text) } }
   openFace(ui, 1, { automatic: true })
   assert.equal(song.faceLink, undefined)
   available = 348
   openFace(ui, 1, { automatic: true })
   assert.ok(attached)
   const link = song.faceLink
-  link.ready({ listenFor() {}, close() {} }, { title() {} })
+  link.ready({ listenFor() {}, close() {} }, {
+    title() {}, focus() { focused++; document.activeElement = frame },
+  })
+  assert.equal(document.activeElement, track)
+  assert.deepEqual(announces, ['Synth instrument window opened. F6 to enter.'])
   const { left, top, width, height } = frame.style
   assert.ok(parseFloat(width) >= 360 && parseFloat(left) + parseFloat(width) < 1032)
   assert.ok(parseFloat(top) > 40 && parseFloat(top) + parseFloat(height) < 388)
@@ -200,11 +208,17 @@ test('automatic windows fit above the panel, respect Pin and leave the keyboard 
   assert.equal(focused, 0)
   for (const key of [' ', 'a']) assert.ok(song.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key })))
   assert.ok(attached)
+  assert.equal(announces.length, 1)
+  assert.equal(song.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: 'F6' })), false)
+  assert.equal(document.activeElement, frame)
+  link.song()
+  assert.equal(document.activeElement, track)
   openFace(ui, 1)
-  assert.equal(focused, 1)
+  assert.equal(focused, 2)
   const escape = () => song.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: 'Escape' }))
   assert.equal(escape(), false)
   assert.ok(!attached && !song.faceLink)
+  assert.equal(document.activeElement, track)
   assert.equal(escape(), true)
 })
 

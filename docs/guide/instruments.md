@@ -30,6 +30,18 @@ Point at a knob, a button or a slider, and the line at the bottom says what it d
 to discard those edits when switching presets. **Undo** takes back a whole
 preset change or drag.
 
+## Use the instrument window with the keyboard
+
+Press **Ctrl+K**, search for **Open the window of the instrument** and press **Enter**.
+When a window opens by itself, you can keep playing or writing in the song.
+Press **F6** to go into the window or back to the song.
+
+- **Tab** and **Shift+Tab** go round the controls. Use **Previous sound**, **Next sound** or the sound name to change sounds.
+- On a knob, use the arrows to adjust it. Hold **Shift** for small steps. Press **Enter** to type a value and **Enter** again to keep it.
+- On the piano, use **Left** and **Right** to move between keys. Hold **Enter** or **Space** to hear one.
+- On a button at the top, **Alt+arrow** moves the floating window and **Alt+Shift+arrow** changes its size.
+- **Escape** leaves an edit or a menu first, then closes the window.
+
 ## Find a sound
 
 Click the name of the sound, or press **Ctrl+K** and type **Find a sound**. The groups are on the left, such as
