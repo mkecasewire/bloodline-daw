@@ -2722,7 +2722,7 @@ function perform(effect, argument) {
     case EFFECT.keyNames: return settle(openKeyNames(ui, download, () => runCommand('Playing styles…')))
     case EFFECT.playingStyles: return settle(openPlayingStyles(ui, (on) => settings.set('stylesPlayed', on)))
     case EFFECT.face: return settle(openFace(ui, Math.abs(argument), { automatic: argument < 0,
-      onAppError, update: () => update(true), listen: livePlay.listen,
+      onAppError, say, update: () => update(true), listen: livePlay.listen,
       press(pitch) {
         if (appFailed) return
         if (pitch !== null) { audio.gesture(); aimKeys() }

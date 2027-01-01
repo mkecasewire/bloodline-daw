@@ -149,7 +149,7 @@ priv fn fill_grid(mut g: Grid, song: session.Session) {
     let bar = p.beats_per_bar.at(0.0)
     g.rows = [GridRow { id: r.id, name: r.name.clone(), sign: row_sign(r, bar), follows: follow_text(r.then, bar) } for r in p.rows]
     g.tracks = [GridTrack {
-        id: t.id, name: t.name.clone(), colour: t.colour, level: gain_text(t.gain).replace(" dB", ""), mute: t.mute, solo: t.solo, side: shown_side(p, t.id).0, own_side: shown_side(p, t.id).1
+        id: t.id, name: t.name.clone(), colour: t.colour, level: gain_text(t.gain).replace(" dB", ""), mute: t.mute, solo: t.solo, solo_safe: t.solo_safe, side: shown_side(p, t.id).0, own_side: shown_side(p, t.id).1
     } for t in p.tracks if t.kind == session.TRACK]
     g.cells = [GridCell {} for _ in 0..g.rows.len() * g.tracks.len()]
     let links = p.links()
@@ -455,6 +455,7 @@ pub fn Model.grid_action(mut m: Model) {
         }
         .Mute => if m.song.track(track) is .Some(t) { let _ = m.song.set_track_mute(track, !t.mute) }
         .Solo => if m.song.track(track) is .Some(t) { let _ = m.song.set_track_solo(track, !t.solo) }
+        .SoloSafe => if track != 0 { m.toggle_solo_safe(track) }
         .Arm | .ArmMore => if track != 0 { m.press_arm(track, action is .ArmMore) }
         .Side => if track != 0 { m.on_crossfader(.NextSide { track }) }
         .Transport => command(mut m, .PlayStop)
