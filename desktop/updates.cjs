@@ -1,5 +1,5 @@
 // The release is fixed here. The page can neither choose a server nor start an installer.
-const { accessSync, constants, existsSync, lstatSync, readFileSync } = require('node:fs')
+const { accessSync, constants, existsSync, lstatSync, readFileSync, statfsSync, statSync } = require('node:fs')
 const { dirname, isAbsolute, join } = require('node:path')
 const RELEASE = 'https://github.com/mkecasewire/bloodline-daw/releases/tag/app'
 const FEED = 'https://github.com/mkecasewire/bloodline-daw/releases/download/app/'
@@ -23,6 +23,31 @@ function writable() {
     accessSync(dirname(image), constants.W_OK | constants.X_OK)
     return true
   } catch { return false }
+}
+
+// What has to stay free beside the new AppImage.
+const SPARE = 32 * 1024 * 1024
+
+/** The megabytes that must be free in the folder of the AppImage for a new one of this size, or 0 if they are. */
+function lacking(size, room) {
+  const { bavail, bsize } = room(dirname(process.env.APPIMAGE))
+  const needed = size + SPARE
+  return bavail * bsize >= needed ? 0 : Math.ceil(needed / 1e6)
+}
+
+// electron-updater deletes the old AppImage and only then moves the new one there. A full disk leaves a broken half of it.
+// Every way to install comes through doInstall, also the one on quitting. So the last look is here, right before it.
+function keepOld(updater, room) {
+  const install = updater.doInstall.bind(updater)
+  updater.doInstall = options => {
+    try {
+      // This also throws if something cleared the download away in the meantime.
+      const full = lacking(statSync(updater.installerPath).size, room)
+      if (!full) return install(options)
+      console.warn(`The update was not installed. It needs ${full} MB free beside the program.`)
+    } catch (error) { console.warn('The update was not installed:', error.message) }
+    return false
+  }
 }
 
 function updates(answer, app, window, ipcMain) {
@@ -52,7 +77,8 @@ function updates(answer, app, window, ipcMain) {
   window.once('closed', () => close(safe))
 }
 
-function configure(answer, updater, url = FEED, kind = 'windows', openPage) {
+function configure(answer, updater, url = FEED, kind = 'windows', openPage, room = statfsSync) {
+  if (kind === 'image') keepOld(updater, room)
   updater.autoDownload = false
   updater.autoInstallOnAppQuit = false
   updater.allowDowngrade = false
@@ -63,9 +89,10 @@ function configure(answer, updater, url = FEED, kind = 'windows', openPage) {
   updater.setFeedURL({ provider: 'generic', url })
   // On a Mac the updater replaces only a program that a known maker signed. Until then a person does it.
   const pageOnly = () => kind === 'deb' || kind === 'mac' ? kind : kind === 'image' && !writable() ? 'readOnly' : null
-  let offered, page, downloading, ready
+  const full = () => kind === 'image' ? lacking(size, room) : 0
+  let offered, page, downloading, ready, size = 0
   answer('checkUpdate', async () => {
-    if (ready) return { ready }
+    if (ready) return full() ? { version: ready, full: full() } : { ready }
     if (downloading) return { downloading: true }
     const result = await updater.checkForUpdates()
     offered = undefined
@@ -79,23 +106,30 @@ function configure(answer, updater, url = FEED, kind = 'windows', openPage) {
       : /^\d+\.\d+\.\d+$/.test(version) && file.url === `Bloodline-${version}-${kind === 'mac' ? 'mac.dmg' : 'x86_64.AppImage'}`
     if (!expected) throw Error('Unexpected update file')
     offered = version
+    size = Number.isSafeInteger(file.size) && file.size > 0 ? file.size : 0
     page = pageOnly()
-    return page ? { version, page } : { version }
+    if (page) return { version, page }
+    return full() ? { version, full: full() } : { version }
   })
   answer('downloadUpdate', async (version) => {
-    if (!offered || version !== offered || downloading || ready) throw Error('Check for updates again')
+    if (!offered || version !== offered || downloading) throw Error('Check for updates again')
     const reason = page || pageOnly()
     if (reason) {
       await openPage(RELEASE)
       return { page: reason }
     }
-    downloading = true
-    try {
-      await updater.downloadUpdate()
-      ready = version
-    } finally {
-      downloading = false
+    if (!ready) {
+      if (full()) return { full: full() }
+      downloading = true
+      try {
+        const [file] = await updater.downloadUpdate()
+        if (kind === 'image') size = statSync(file).size
+        ready = version
+      } finally {
+        downloading = false
+      }
     }
+    if (full()) return { full: full() }
   })
   return (safe) => {
     if (ready && safe && !pageOnly()) updater.quitAndInstall(true, false)

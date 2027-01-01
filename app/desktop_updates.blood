@@ -4,17 +4,22 @@ namespace app;
 /// The settings the host reports for the installed program.
 pub struct DesktopUpdates {
     pub version: str = ""
+    /// What the program did not find on this computer, in words.
+    pub missing: str = ""
     pub automatic: bool = true
 }
 
-/// Refreshes the version and the choice in Preferences.
+/// Refreshes the version and the choice in Preferences. A second line of `version` names what the computer lacks.
 @export("app_desktop_updates")
 pub fn app_desktop_updates(handle: u64, version: [u8], automatic: u32) {
-    if version.len() > 48 { return }
+    if version.len() > 200 { return }
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
     defer { std.hot.box_put<State>(handle, move s) }
     let text = try { std.text.from_utf8_slice(version)? } catch { std.Malformed => return }
-    s.model.desktop_updates = DesktopUpdates { version: text, automatic: automatic != 0 }
+    let lines = [x.clone() for x in text.split("\n")]
+    if lines.len() > 2 { return }
+    let missing = if lines.len() == 2 { lines[1].clone() } else { "" }
+    s.model.desktop_updates = DesktopUpdates { version: lines[0].clone(), missing, automatic: automatic != 0 }
     s.model.stale = true
 }
 

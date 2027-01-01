@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { CLOCK, clockIn, clockOf, signatureOf, toldBeats } from './plugin-clock.js'
+import { CLOCK, clockIn, clockOf, hasShortBars, signatureOf, toldBeats } from './plugin-clock.js'
 
 const RATE = 48000
 
@@ -70,4 +70,13 @@ test('a bar shorter than a beat reaches the companion as several, because it tak
   const words = Object.assign(Array(20).fill(0), { 1: 120, 2: 4, 14: 5 })
   const rows = clockIn(clockOf(Float64Array.from([...words, 0, 1, 4, short])), 0, 3 * RATE, RATE)
   assert.deepEqual(rows.filter((row) => row.setting === CLOCK + 3).map((row) => row.value), [4, 1.5])
+})
+
+test('a companion that takes short bars hears 3/16 and 1/16 as they are', () => {
+  const [three, one] = [3, 1].map((count) => count + 256 * 16)
+  assert.deepEqual([three, one].map((word) => toldBeats(word, true)), [0.75, 0.25])
+  const words = (first, ...changes) => Float64Array.from([...Object.assign(Array(20).fill(0), { 1: 120, 2: first, 14: changes.length ? 1 + changes.length : 1 }), ...changes])
+  const rows = clockIn(clockOf(words(4, 0, 1, 4, three), true), 2.5 * RATE, 512, RATE)
+  assert.deepEqual(rows.map((row) => row.value), [120, 5, 4.75, 0.75])
+  assert.deepEqual([words(three), words(4, 0, 1, 4, one), words(4), words(4, 0, 1, 4, 3)].map(hasShortBars), [true, true, false, false])
 })

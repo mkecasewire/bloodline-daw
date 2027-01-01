@@ -1187,6 +1187,10 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Keep your songs safe
 
+- **Update the Linux program safely on a full disk.** If there is too little room for the new version, the old
+  one stays and Bloodline says how much to free. See [Bloodline on Linux](linux.md).
+- **Click a notice away only once in the Linux program.** If sound, MIDI or fast graphics are missing, Bloodline says so
+  once, and again only after they had worked. **Preferences › Files** still names them.
 - **Take songs from a browser to the installed program.** Open a backup from Downloads, check its parts and
   choose what to bring back. See [Saving and backups](storage.md).
 - **Find your songs in Documents.** The installed program keeps copies in the Bloodline folder. Choose **Show in folder**

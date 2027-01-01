@@ -332,3 +332,23 @@ test "the count-in says how many beats are left, also in bars that end within a 
         assert r.m.take_text().contains(" in $left. Escape")
     }
 }
+
+test "with a microphone armed too, both instrument panels say that they record notes" {
+    let r = Rig.empty()
+    let voice = r.m.song.add_track("Voice") ?? 0
+    let keys = [r.m.song.add_track("Keys") ?? 0, r.m.song.add_track("Bass") ?? 0]
+    for id in keys { assert r.m.song.set_instrument(id, catalog.SYNTH).is_some() }
+    r.m.arm(voice)
+    r.m.arm_keys(keys[0])
+    // A second keyboard plays the other one.
+    r.m.rec.more.push(keys[1])
+    r.m.input_state(INPUT_OPEN, 1)
+    for (id, name, notes) in [(keys[0], "Keys", true), (keys[1], "Bass", true), (voice, "Voice", false)] {
+        choose_track(mut r.m, id)
+        r.redraw()
+        let bytes = Vec.filled(65536, 0u8)
+        let n = r.s.copy_text(mut bytes).to_u64()
+        assert std.text.from_utf8_slice(bytes[..n])?.contains("Records notes, not sound") == notes
+        assert r.controls("$name is armed").len() == 1
+    }
+}

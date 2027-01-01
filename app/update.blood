@@ -755,7 +755,7 @@ priv fn command(mut m: Model, move msg: Msg) {
             m.ask(CHOOSE_AUDIO_FOLDER, 0.0)
         }
         .BuildLiveSet => {
-            stop(mut m, 0.0)
+            if m.live is .Some(x) && x.spot.is_some() { stop(mut m, 0.0) } else { m.stop_for_song() }
             // The project stays until the audio is ready; see `app_live_build`.
             m.ask(BUILD_LIVE_SET, if m.live is .Some(x) && x.spot.is_some() { 1.0 } else { 0.0 })
         }
@@ -971,6 +971,9 @@ priv fn stop(mut m: Model, at: f64) {
     m.place(at, false)
 }
 
+/// Stops before another song takes the place of this one. With a loop that would be lost, the host asks first, and stops only after a yes.
+fn Model.stop_for_song(mut m: Model) { if !m.loop_at_risk() { stop(mut m, 0.0) } }
+
 // The next song takes the place of this one on the screen only, unless the browser could not save it.
 fn Model.kept(m: Model) -> bool { m.host.save < 2 }
 
@@ -982,7 +985,7 @@ priv fn replace_now(mut m: Model, demo: bool) {
     cancel_other_key(mut m)
     close_practice(mut m)
     m.close_ears()
-    stop(mut m, 0.0)
+    m.stop_for_song()
     // The project stays until the host has saved it and has a new song.
     m.menu = .None
     m.ask(if demo { LOAD_DEMO } else { NEW_PROJECT }, 0.0)

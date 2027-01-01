@@ -21,3 +21,11 @@ test "sing along places notes in song seconds and practises a missed place witho
     close_practice(mut r.m)
     assert r.m.song.save() == before
 }
+
+test "practising a sung place loops whole beats around it" {
+    let r = Rig.empty()
+    let _ = r.m.song.set_tempo(0.0, 120.0, false)
+    // Beat 2.3, so from 0.3 to 4.3.
+    assert sing_again(mut r.m, 1.15)
+    assert r.m.song.project().loop_start == 0.0 && r.m.song.project().loop_end == 5.0
+}
