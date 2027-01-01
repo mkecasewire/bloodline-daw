@@ -85,9 +85,9 @@ priv fn face_dimensions(kind: u32, plain: (f64, f64)) -> (f64, f64) {
 
 priv fn has_drawn_face(kind: u32) -> bool { face_dimensions(kind, (0.0, 0.0)).0 > 0.0 }
 
-// Only at the end of a deliberate panel choice. Restoring or following a track never calls this.
+// Only at the end of a deliberate panel choice. Restoring or following a track never calls this. A chain of commands would wait for it.
 fn Model.auto_window(mut m: Model) {
-    if !m.prefs.auto_windows || m.tours.tour.is_some() || m.face.front { return }
+    if !m.prefs.auto_windows || m.chains.running || m.tours.tour.is_some() || m.face.front { return }
     let .Some(d) = m.dock else { return }
     let .Some(x) = m.song.device(d.device) else { return }
     if x.kind == session.PLUGIN { m.auto_plugin(d); return }
