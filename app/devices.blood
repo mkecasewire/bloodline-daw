@@ -213,6 +213,7 @@ pub fn Model.on_device(mut m: Model, msg: DeviceMsg, mut cmds: ui.Cmds<Msg>) {
             let inside = m.branch_goal(d).is_some()
             m.song.begin()
             let made = m.add_here(d, kind)
+            if made is .Some(id) { m.use_start(id) }
             // The track itself is heard beside a return, so a return holds only what the effect makes of it.
             if made is .Some(id) && m.song.track(d.track) is .Some(t) && t.kind == session.RETURN {
                 let params = catalog.params(kind)
@@ -952,7 +953,7 @@ priv fn room_title(mut v: ui.View<Msg>, m: Model, x: session.Device) {
 priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
     let curve = x.kind == catalog.EQUALISER || x.kind == catalog.LARGE_EQ
     v.row("title", ui.Box { h: px(TITLE_H), align: .Center, justify: .End, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-        write(mut v, device_name(x), 12.0, 9.0, 200.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+        write(mut v, m.start_title(x.kind, device_name(x)), 12.0, 9.0, 200.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
         if !x.on { write(mut v, "Switched off", if x.kind == session.PLUGIN { 230.0 } else if x.kind == catalog.MULTIBAND { 170.0 } else { 130.0 }, 10.0, 100.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
         if x.kind == catalog.NOTE_PATTERN { draw_pattern_title(mut v, m, d, m.heard(x)) }
         let wide = catalog.preset_count(x.kind) > catalog.effect_preset_count(x.kind)
