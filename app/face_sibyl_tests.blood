@@ -8,6 +8,8 @@ test "Sibyl exposes all settings, routes one line, turns Cutoff and releases its
     std.hot.box_put<State>(h, move s)
     assert app_face_open(h, id, 1040.0, 548.0, true) && app_face_front(h, 1)
     let sources = [0u32; 2]
+    assert app_view_sources(h, mut sources) == 0
+    app_meters(h, [0.0f32, 0.0, 0.25, 0.12])
     assert app_view_sources(h, mut sources) == 1 && sources[0] == track
     let report = Vec.filled(645, 0.0f32)
     report[0] = track.to_f32()
