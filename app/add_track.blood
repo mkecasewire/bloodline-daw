@@ -24,6 +24,7 @@ priv fn first_sound(mut m: Model, track: u32) -> bool {
     let .Some(id) = m.song.set_instrument(track, catalog.SYNTH) else { return false }
     let .Some(p) = catalog.preset(catalog.SYNTH, 0) else { return true }
     for i in 0..p.values.len() { m.song.set_device_param(id, i.to_u32(), p.values[i]) }
+    m.use_start(id)
     true
 }
 

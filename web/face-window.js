@@ -1,7 +1,10 @@
 // A second surface of the same app. Keep its lifetime in the song page, including when the window moves between screens.
 import { EV } from './blood-ui/abi.js'
+import { preparePictures } from './blood-ui/pictures.js'
 import { pull } from './wasm.js'
 
+// Keep at most one set for reopening. Switching instruments releases it.
+let previousPictures
 const PLACE = 'bloodline-face'
 const FRONT = /^(step_surface|edit_surface|read_surface_\w+|app_cursor|app_pointer|app_held|app_face_(info|action|waits|keys|layout|bar|drip\w*))$/
 
@@ -326,6 +329,11 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
     device = id
     selected = x.app_face_selected(handle)
     link.size = { width: size >>> 16, height: size & 65535 }
+    // SYNTH_EIGHTY_FACE is a hint only. The first frame still picks its own strips.
+    if (link.size.width === 1140 && link.size.height === 600) {
+      previousPictures ??= preparePictures(['knob-brass-64', 'knob-steel-64', 'fader-cream-1', 'fader-metal-1'])
+    } else previousPictures = undefined
+    link.pictures = previousPictures
     info = place = undefined
     mount()
     if (focus) popped?.focus()
