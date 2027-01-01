@@ -518,7 +518,7 @@ without new project fields or a new plan version.
 
 Room uses the shared controls in `catalog/room.blood`. Responses 0 to 2 and 4 to 23 are generated.
 Response 3 uses the single sample slot. With no usable recording the signal passes through.
-A chain containing Room, Drawn echoes, Stop and start or Throw allows up to 12.25 seconds of silence before resting, to retain late taps and the slowest echo.
+A chain containing Room, Drawn echoes or Stop and start allows up to 12.25 seconds of silence before resting, to retain late taps, and one with Throw 14.8 seconds, for its pause and the slowest echo.
 
 A plan or sample change schedules work for `bl_room_step`. The worklet calls it once before each
 render. Offline rendering calls it until it returns false before rendering the first frame.
