@@ -1096,6 +1096,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   [Finish a mix for release](finish.md).
 - **Play and export an hour in little memory.** Long recordings are read bit by bit while they play or go into a mix, also when they were
   saved packed or at another sample rate. [Export song or tracks as WAV…](app) See [Export](export.md).
+- **Import an hour in little memory.** WAV and AIFF files of over five minutes come in bit by bit, and are packed the same way
+  afterwards, so that a long recording also fits on a small computer. See [Files](files.md).
 - **Go on working while a file is made.** Every export, copy and sent track is the song at one moment, whatever you change meanwhile.
   [Export song or tracks as WAV…](app) See [Export](export.md).
 - **Make converted files equally loud, even with high peaks.** **Hold the peaks** in [Convert files…](app) turns down only the loudest moments.
@@ -1193,6 +1195,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   one stays and Bloodline says how much to free. See [Bloodline on Linux](linux.md).
 - **Click a notice away only once in the Linux program.** If sound, MIDI or fast graphics are missing, Bloodline says so
   once, and again only after they had worked. **Preferences › Files** still names them.
+- **Install Bloodline as a program.** It works without the internet and includes the companion for plugins.
+  Download it from the [release page](https://github.com/mkecasewire/bloodline-daw/releases/tag/app). See [Bloodline
+  on Windows](windows.md).
 - **Take songs from a browser to the installed program.** Open a backup from Downloads, check its parts and
   choose what to bring back. See [Saving and backups](storage.md).
 - **Find your songs in Documents.** The installed program keeps copies in the Bloodline folder. Choose **Show in folder**
