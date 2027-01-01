@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
+import { readFileSync, readdirSync } from 'node:fs'
 import test from 'node:test'
 import { close, drag, facing, openFace, resized } from './face-window.js'
+
+const storage = () => ({ items: {}, getItem(key) { return this.items[key] ?? null }, setItem(key, value) { this.items[key] = value } })
 
 test('each call of the window puts it in front and the song back, also after a fault', () => {
   const calls = []
@@ -170,7 +173,7 @@ test('automatic windows fit above the panel, respect Pin and leave the keyboard 
   let focused = 0, attached = false, available = 250
   const frame = { style: {}, remove() { attached = false }, contentWindow: { focus() { focused++ } } }
   const setup = {
-    window: song, innerWidth: 1280, innerHeight: 720,
+    window: song, innerWidth: 1280, innerHeight: 900, localStorage: storage(),
     document: { activeElement: track, createElement: () => frame, body: { append() { attached = true } } },
   }
   Object.assign(globalThis, setup)
@@ -188,9 +191,12 @@ test('automatic windows fit above the panel, respect Pin and leave the keyboard 
     },
   }
   const ui = { handle: 2n, exports: x, wake() {}, announce(text) { announces.push(text) } }
-  openFace(ui, 1, { automatic: true })
+  const said = []
+  const say = text => said.push(text)
+  for (let i = 0; i < 2; i++) openFace(ui, 1, { automatic: true, say })
   assert.equal(song.faceLink, undefined)
-  available = 348
+  assert.equal(said.length, 1, 'the reason is given once')
+  available = 540
   openFace(ui, 1, { automatic: true })
   assert.ok(attached)
   const link = song.faceLink
@@ -200,8 +206,8 @@ test('automatic windows fit above the panel, respect Pin and leave the keyboard 
   assert.equal(document.activeElement, track)
   assert.deepEqual(announces, ['Synth instrument window opened. F6 to enter.'])
   const { left, top, width, height } = frame.style
-  assert.ok(parseFloat(width) >= 360 && parseFloat(left) + parseFloat(width) < 1032)
-  assert.ok(parseFloat(top) > 40 && parseFloat(top) + parseFloat(height) < 388)
+  assert.ok(parseFloat(width) >= 1152 * 0.7 && parseFloat(left) + parseFloat(width) < 1032)
+  assert.ok(parseFloat(top) > 40 && parseFloat(top) + parseFloat(height) < 580)
   openFace(ui, 1, { automatic: true })
   link.pin()
   openFace(ui, 2, { automatic: true })
@@ -261,4 +267,60 @@ test('a page question gets focus and Escape without retiring or moving the float
   assert.equal(escape(), false)
   assert.equal(removed, 1)
   assert.deepEqual(notes, [60, null])
+})
+
+test('each front lies inside a small page with readable texts, and a window put by hand comes back inside', t => {
+  const app = new URL('../app/', import.meta.url)
+  const sizes = readdirSync(app).filter(name => /^face_\w+\.blood$/.test(name) && !name.endsWith('_tests.blood'))
+    .flatMap(name => [...readFileSync(new URL(name, app), 'utf8').matchAll(/_FACE: \(f64, f64\) = \((\d+)\.0, (\d+)\.0\)/g)])
+    .map(([, width, height]) => [Number(width), Number(height)])
+  assert.ok(sizes.length > 40)
+  const song = new EventTarget(), frame = { style: {}, remove() {} }
+  const setup = {
+    window: song, innerWidth: 1280, innerHeight: 600, localStorage: storage(),
+    document: { createElement: () => frame, body: { append() {} } },
+  }
+  Object.assign(globalThis, setup)
+  t.after(() => { for (const key of Object.keys(setup)) delete globalThis[key] })
+  let size
+  const x = {
+    memory: { buffer: new ArrayBuffer(512) }, blood_alloc: () => 8, blood_free() {},
+    app_page_waits: () => false, app_face_size: () => size[0] * 65536 + size[1], app_face_selected: () => 1,
+    app_face_front: () => true, app_shortcuts: () => 0,
+    app_face_info(h, ptr) {
+      const data = new TextEncoder().encode('1 1 1\nSynth\nSound')
+      new Uint8Array(x.memory.buffer, ptr, data.length).set(data)
+      return data.length
+    },
+  }
+  const ui = { handle: 2n, exports: x, wake() {} }
+  const box = () => Object.fromEntries(['left', 'top', 'width', 'height'].map(name => [name, parseFloat(frame.style[name])]))
+  const inside = () => {
+    const { left, top, width, height } = box()
+    assert.ok(left >= 0 && top >= 0 && left + width <= innerWidth && top + height <= innerHeight, `${size} at ${Object.values(box())}`)
+    assert.ok(width >= Math.floor(size[0] * 0.7), `${size} is ${width} wide`)
+  }
+  const show = () => {
+    openFace(ui, 1)
+    song.faceLink.ready({ listenFor() {}, close() {} }, { title() {}, focus() {} })
+  }
+  for (size of sizes) {
+    show()
+    inside()
+    song.faceLink.close()
+  }
+  globalThis.innerHeight = 1000
+  size = [1152, 700]
+  show()
+  song.faceLink.nudge(60, 130)
+  const put = box()
+  for (const [width, height] of [[1280, 600], [1024, 640]]) {
+    Object.assign(globalThis, { innerWidth: width, innerHeight: height })
+    song.dispatchEvent(new Event('resize'))
+    inside()
+  }
+  Object.assign(globalThis, { innerWidth: 1280, innerHeight: 1000 })
+  song.dispatchEvent(new Event('resize'))
+  assert.deepEqual(box(), put)
+  song.faceLink.close()
 })

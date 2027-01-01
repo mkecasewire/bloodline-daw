@@ -560,7 +560,7 @@ export const LEFT_OUT = {
   'Zones of the instrument…': 'the panel that a new instrument opens',
 }
 
-export const SIZES = { small: [1280, 720, 100], usual: [1440, 900, 100], large: [1440, 900, 150] }
+export const SIZES = { laptop: [1280, 600, 100], small: [1280, 720, 100], usual: [1440, 900, 100], large: [1440, 900, 150] }
 export const THEMES = ['light', 'dark', 'contrast']
 
 /** Faults that are meant to be, as a pattern of the fault with the reason. */
@@ -682,9 +682,10 @@ async function repaint(page, [width, height], hide) {
   await frame(page)
 }
 
-const plain = PANELS.filter(({ name }) => !/^(effect|instrument) /.test(name))
+const device = ({ name }) => /^(effect|instrument) /.test(name)
+const plain = PANELS.filter((panel) => !device(panel))
 /** What a pull request checks: `[theme, size, panels]`. The effects and instruments share their drawing, so light is enough. */
-const FEW = [['light', 'small', PANELS], ['light', 'large', PANELS], ['dark', 'small', plain], ['contrast', 'small', plain]]
+const FEW = [['light', 'laptop', PANELS.filter(device)], ['light', 'small', PANELS], ['light', 'large', PANELS], ['dark', 'small', plain], ['contrast', 'small', plain]]
 
 /**
  * Checks the panels in some or all themes and sizes, a few pages at a time. Fails with a list of the faults. `only`
