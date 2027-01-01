@@ -30,3 +30,41 @@ test "Strummed guitar face reaches every setting, turns Brightness and drags the
     r.press_button("Campfire")
     assert turned_to(r, catalog.STRUM_PATTERN) == 1.0 && !r.controls("Swing").is_empty()
 }
+
+test "Strummed guitar strikes a cell chord and keeps its grip for a later stroke" {
+    let r = Rig.empty()
+    let track = r.m.song.add_track("Guitar") ?? 0
+    r.m.face.device = r.m.song.set_instrument(track, catalog.STRUMMED) ?? 0
+    let row = r.m.song.add_row("One") ?? 0
+    let cell = r.m.song.set_cell_notes(row, track, "Chord", 4.0, [
+        notes.Note { start: 0.0, length: 2.0, pitch: 60 }
+        notes.Note { start: 0.0, length: 2.0, pitch: 64 }
+        notes.Note { start: 1.0, length: 0.25, pitch: 38 }
+    ]) ?? 0
+    r.m.place(0.0, true)
+    assert r.m.set_playing([track.to_f64(), cell.to_f64(), 0.0, 0.0, 0.0, 0.0])
+    r.m.advance_strum()
+    assert r.m.face.strumming.stroke == .Some(catalog.STRUM_DOWN)
+    assert r.m.set_playing([track.to_f64(), cell.to_f64(), 0.25, 0.0, 0.0, 0.0])
+    r.m.advance_strum()
+    assert r.m.face.strumming.stroke == .Some(catalog.STRUM_UP)
+    assert r.m.face.strumming.held[60] && r.m.face.strumming.held[64]
+}
+
+test "A pinned Strummed guitar starts its pattern on a live layer with the song stopped" {
+    let r = Rig.empty()
+    let guitar = r.m.song.add_track("Guitar") ?? 0
+    let source = r.m.song.add_track("Source") ?? 0
+    r.m.face.device = r.m.song.set_instrument(guitar, catalog.STRUMMED) ?? 0
+    assert r.m.song.set_device_param(r.m.face.device, catalog.STRUM_PATTERN, 1.0)
+    assert r.m.song.set_instrument(source, catalog.SYNTH).is_some()
+    assert r.m.song.set_layer(guitar, .Some(session.Layer { of: source, transpose: 12 }))
+    r.m.track = .Some(source)
+    r.m.live_play.held[60] = true
+    r.m.advance_strum()
+    assert r.m.face.strumming.held[72] && !r.m.face.strumming.held[60]
+    assert r.m.face.strumming.chord == .Some(r.m.clock.now)
+    r.m.live_play.held[60] = false
+    r.m.advance_strum()
+    assert r.m.face.strumming.chord.is_none()
+}

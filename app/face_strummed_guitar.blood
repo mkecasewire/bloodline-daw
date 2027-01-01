@@ -22,8 +22,7 @@ fn Model.advance_strum(mut m: Model) {
     if m.face.device == 0 { return }
     let .Some(x) = m.song.device(m.face.device) else { return }
     if x.kind != catalog.STRUMMED || !x.on { return }
-    let .Some(t) = m.panel_guitar_track() else { return }
-    let down = m.sounding_on(t)
+    let down = m.guitar_keys(x)
     let motion = m.face.strumming
     let chord = false
     let hit = false
@@ -49,12 +48,41 @@ fn Model.advance_strum(mut m: Model) {
     if !m.rotor.still && (motion.stroke.is_some() || chord && pattern) { m.rotor.turns = true; m.stale = true }
 }
 
-// The dock of the song can be on another track while this window is pinned.
-fn Model.panel_guitar_track(m: Model) -> Option<u32> {
-    for t in m.song.project().tracks {
-        if t.instrument is .Some(x) && x.id == m.face.device { return .Some(t.id) }
+// The song dock can be on another track while this window is pinned.
+fn Model.guitar_keys(m: Model, x: session.Device) -> [bool; 128] {
+    if !x.on { return [false; 128] }
+    let .Some(t) = m.song.track(m.track_of(x.id)) else { return [false; 128] }
+    let down = m.sounding_on(t.id)
+    if !m.song.project().audible(t) { return down }
+    if m.playing(t.id).now > 0.0 { m.guitar_input(session.Layer { of: t.id }, mut down) }
+    if t.layer is .Some(layer) { m.guitar_input(layer, mut down) }
+    down
+}
+
+// A stroke may arrive well after the chord. Keep each note for its full length.
+fn Model.guitar_input(m: Model, by: session.Layer, mut down: [bool; 128]) {
+    if m.live_track() == by.of {
+        for key in by.low..std.num.min(by.high, 127) + 1 {
+            if m.live_play.held[key.to_u64()] { light_key(mut down, key.to_i32() + by.transpose) }
+        }
     }
-    .None
+    if !m.clock.playing { return }
+    let state = m.playing(by.of)
+    if state.now < 0.0 { return }
+    if state.now > 0.0 {
+        let id = state.now.to_u32()
+        if m.song.cell_of(id) is .Some(c) && c.clip is .Some(x) {
+            let at = state.progress * x.beats(m.bpm()) + x.offset * x.beats(m.bpm()) / std.f64.max(1.0e-9, x.dur)
+            for n in m.song.clip_notes(id) ?? [] { light_note(mut down, n, by, at - n.start, n.length) }
+        }
+        return
+    }
+    let beat = m.playhead()
+    for c in m.song.project().clips {
+        if c.track != by.of || c.mute.is_some() || beat < c.start || beat >= c.start + c.dur { continue }
+        let at = beat - c.start + c.offset
+        for n in m.song.clip_notes(c.id) ?? [] { light_note(mut down, n, by, at - n.start, n.length) }
+    }
 }
 
 priv fn guitar_fret(fret: f64) -> f64 { STRUM_BRIDGE + STRUM_LENGTH * std.f64.exp2(-fret / 12.0) }
@@ -216,7 +244,7 @@ pub fn draw_strummed_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let look = STRUM_WOOD
     let small = x.params[catalog.STRUM_NECK.to_u64()] == 2.0
     let capo = x.params[catalog.STRUM_CAPO.to_u64()].to_u32()
-    let keys = m.grand_keys_down(x)
+    let keys = m.guitar_keys(x)
     let tones = 0u32
     let lowest: Option<u32> = .None
     for i in 0..128u64 {
