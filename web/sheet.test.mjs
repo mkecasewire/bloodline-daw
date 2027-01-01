@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
+import { openWindow } from './blood-ui/window.js'
 import { drainEffects, instantiate, lend, pull } from './wasm.js'
 
 const appModule = new WebAssembly.Module(await readFile(new URL('../dist/app.wasm', import.meta.url)))
@@ -215,6 +216,59 @@ test('app.wasm exports MusicXML on effect 168 for song, track and clips with pic
     assert.ok(clipXml.includes('<part-name>Bass &amp; &quot;Low&quot;</part-name>'))
     assert.ok(!clipXml.includes('<part-name>Kit</part-name>'))
   } finally {
+    app.close()
+  }
+})
+
+test('a piano chord divides at middle C, a horn reads in G and MusicXML returns both at sounding pitch', async () => {
+  const app = openApp()
+  const back = await openWindow(appModule, 1440, 900, false)
+  try {
+    app.runCommand('Add instrument track')
+    app.runCommand('Add instrument track')
+    const saved = app.save(), p = saved.project
+    p.tracks[0].name = 'Piano'
+    p.tracks[1].name = 'Horn'
+    p.key = { tonic: 0, scale: 0 }
+    p.markers = [{ id: p.next_id++, beat: 0, name: 'Verse', colour: 0 }]
+    saved.notes = [{ id: 1, notes: [0, 4, 59, 0.8, 0, 0, 4, 60, 0.8, 0] }, { id: 2, notes: [0, 4, 60, 0.8, 0] }]
+    p.clips = p.tracks.map(({ id, name }, i) => ({
+      id: p.next_id++, track: id, name, sample: i + 1, start: 0, offset: 0, dur: 4, gain: 1, fade_in: 0, fade_out: 0, tempo: 60, pitch: 0,
+    }))
+    assert.ok(app.load(saved))
+    app.step()
+    app.runCommand('Show as sheet music')
+    const view = JSON.parse(app.sheet())
+    assert.deepEqual(view.parts[0].staves.map((s) => [s.clef, s.bars[0][0].heads[0].pitch]), [['treble', 60], ['bass', 59]])
+    assert.deepEqual(view.parts[1].keys, [1])
+    assert.equal(view.parts[1].staves[0].bars[0][0].heads[0].y, 6) // G4
+    assert.equal(view.rehearsals[0].text, 'Verse')
+    app.runCommand('Export sheet music of the song')
+    const xml = app.sheet()
+    assert.match(xml, /<part-symbol>brace<\/part-symbol>/)
+    assert.match(xml, /<rehearsal>Verse<\/rehearsal>/)
+    assert.match(xml, /<fifths>1<\/fifths>[\s\S]*<chromatic>-7<\/chromatic>[\s\S]*<step>G<\/step><octave>4<\/octave>/)
+
+    const { exports: x, handle } = back
+    back.step(0)
+    assert.ok(lend(x, [encode('Parts'), encode(xml)], (...slices) => x.app_score_open(handle, ...slices, -1, -1)))
+    const [left, top, w, h] = back.step(20).controls.find((c) => c.name === 'Import').rect
+    for (const kind of [3, 4, 5]) back.step(20 + kind * 20, kind, 0, (left + w / 2) * 16, (top + h / 2) * 16)
+    const song = JSON.parse(decode(pull(x, Uint8Array, (ptr, len) => x.app_save(handle, ptr, len))))
+    const pitches = song.project.clips.map((clip) => {
+      const notes = song.notes.find((n) => n.id === clip.sample).notes
+      return notes.filter((_, i) => i % 5 === 2).sort()
+    })
+    assert.deepEqual(pitches, [[59, 60], [60]])
+
+    p.sheet = { concert: true, parts: [{ track: p.tracks[1].id, staff: 'Notes', pitch: 'F', open: [40, 45, 50, 55, 59, 64] }] }
+    assert.ok(app.load(saved))
+    app.step()
+    app.runCommand('Export sheet music of the song')
+    assert.doesNotMatch(app.sheet(), /<transpose>/)
+    assert.equal(app.save().project.sheet.parts[0].pitch, 'F')
+  } finally {
+    back.close()
     app.close()
   }
 })
