@@ -1,0 +1,43 @@
+/// Usual sounding pitches for a player. Middle C is 60, also for transposing instruments.
+namespace notes;
+
+/// Name, lowest pitch, easy span (low and high), highest pitch. All limits are inclusive.
+/// Orchestral ranges after Samuel Adler, The Study of Orchestration (4th ed.), rounded to common
+/// instruments without extra keys or extensions. The easy spans are conservative estimates.
+/// For fretted instruments and keyboards use ordinary tuning and the typical number of frets or keys.
+/// Put specific names before the shorter names they contain.
+pub const PLAYER_RANGES: [(str, i32, i32, i32, i32); 40] = [
+    ("Piccolo", 74, 79, 100, 108), ("Alto flute", 55, 60, 81, 91),
+    ("Flute", 60, 65, 86, 96), ("Recorder", 60, 62, 81, 86),
+    ("English horn", 52, 55, 74, 81), ("Oboe", 58, 62, 81, 88),
+    ("Bass clarinet", 38, 43, 70, 79), ("Clarinet", 50, 53, 82, 94),
+    ("Contrabassoon", 22, 26, 48, 58), ("Bassoon", 34, 38, 62, 74),
+    ("Soprano sax", 56, 60, 82, 88), ("Alto sax", 49, 53, 76, 81),
+    ("Tenor sax", 44, 48, 71, 76), ("Baritone sax", 36, 41, 64, 69),
+    ("French horn", 35, 43, 70, 77), ("Trumpet", 52, 57, 77, 82),
+    ("Bass trombone", 22, 29, 57, 70), ("Trombone", 40, 43, 65, 72),
+    ("Euphonium", 28, 40, 65, 72), ("Tuba", 28, 32, 55, 65),
+    ("Violin", 55, 55, 83, 103), ("Viola", 48, 48, 76, 91),
+    ("Cello", 36, 36, 64, 84), ("Double bass", 28, 28, 52, 67),
+    ("Bass guitar", 28, 28, 55, 67), ("Guitar", 40, 40, 72, 83),
+    ("Mandolin", 55, 55, 81, 95), ("Harp", 23, 36, 91, 103),
+    ("Glockenspiel", 79, 81, 105, 108), ("Xylophone", 65, 67, 101, 108),
+    ("Vibraphone", 53, 55, 86, 89), ("Marimba", 36, 41, 91, 96),
+    ("Timpani", 38, 41, 55, 57), ("Tubular bells", 60, 60, 77, 77),
+    ("Piano", 21, 33, 96, 108), ("Harpsichord", 29, 36, 84, 89),
+    ("Celesta", 60, 60, 103, 108), ("Organ", 36, 40, 91, 96),
+    ("Accordion", 53, 57, 89, 93), ("Harmonica", 60, 60, 84, 96),
+]
+
+/// Finds an instrument named in a part, allowing numbers, punctuation and common alternatives.
+pub fn player_range(name: str) -> Option<u64> {
+    let clean = [if b >= 97 && b <= 122 { b } else { ' ' } for b in std.bytes.of_str(name.lower())]
+    let words = std.text.from_utf8_slice(clean) catch { std.Malformed => return .None }
+    let text = " ${std.text.join([w.clone() for w in words.split(" ") if !w.is_empty()], " ")} "
+    text = text.replace("saxophone ", "sax ").replace(" upright bass ", " double bass ").replace(" electric bass ", " bass guitar ")
+    for i in 0..PLAYER_RANGES.len() {
+        let word = PLAYER_RANGES[i].0.lower()
+        if text.contains(" $word ") || text.contains(" ${word}s ") { return .Some(i) }
+    }
+    .None
+}

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { resolveObjectURL } from 'node:buffer'
 import { test } from 'node:test'
-import { createVideo, extractAudio, pictureCache, pictureCut, pictureTiles, videoStep } from './video.js'
+import { createVideo, extractAudio, nextPictureCut, pictureCache, pictureCut, pictureTiles, videoStep } from './video.js'
 
 const video = { currentTime: 1, duration: 10, paused: false, seeking: false }
 const report = (position, playing = true) => ({ position, playing, at: 1000 })
@@ -320,4 +320,20 @@ test('an hour of thumbnails stays below 3 MiB of retained pixel data', () => {
   assert.ok(cache.size * 72 * 40 * 4 < 3 * 1024 * 1024)
   assert.equal(cache.get(0), undefined)
   assert.equal(cache.get(3599 * 30).frame, 3599 * 30)
+})
+
+test('next cut searches beyond the view before taking the end, reuses checked intervals and cancels stale jobs', async () => {
+  const cuts = new Set([9])
+  const checked = new Set([0, 12])
+  const reader = {
+    fps: 24,
+    read(frame) {
+      assert.ok(frame >= 24)
+      return new Uint8ClampedArray(72 * 40 * 4).fill(frame < 41 ? 18 : 210)
+    },
+  }
+  const seek = (from, current = () => true) => nextPictureCut(reader, 9, from, cuts, checked, current, () => {})
+  assert.deepEqual(await seek(0.1), Float64Array.of(-1.1, 41 / 24, 9))
+  assert.equal(await seek(2, () => false), null)
+  assert.deepEqual(await seek(2), Float64Array.of(-3, 41 / 24, 9))
 })
