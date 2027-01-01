@@ -1,0 +1,265 @@
+/// The Bass guitar window. The bridge is on the left, so pickup travel follows the drag.
+namespace app;
+
+/// The size of the instrument above the optional keyboard.
+pub const BASS_GUITAR_FACE: (f64, f64) = (940.0, 470.0)
+
+priv const BG_INK: u32 = 0xf7ecd8
+priv const BG_MINT: u32 = 0x83eed0
+priv const BG_CASE: u32 = 0x141d20
+priv const BG_BRIDGE: f64 = 103.0
+priv const BG_SCALE: f64 = 744.0
+
+/// Remembers overlapping notes between frames, including a slide already in flight.
+pub struct BassHand {
+    device: u32 = 0
+    five: bool = false
+    string: u32 = 1
+    position: u32 = 5
+    down: [bool; 128] = [false; 128]
+    key: [u32; 5] = [0; 5]
+    fret: [f64; 5] = [0.0; 5]
+    goal: [f64; 5] = [0.0; 5]
+    left: [f64; 5] = [0.0; 5]
+    ring: [f64; 5] = [0.0; 5]
+}
+
+// Follow the synth's choice of string as keys go down. A key replaced by a slide
+// stays down until released, but must not pluck its old string again.
+fn BassHand.play_bass(mut hand: BassHand, keys: [bool; 128], glide: f64, sustain: f64, passed: f64) -> bool {
+    let occupied = 0u32
+    for i in 0..5u64 {
+        if !keys[hand.key[i].to_u64()] { hand.key[i] = 0 }
+        if hand.key[i] != 0 { occupied = occupied | (1u32 << i.to_u32()) }
+    }
+    for pitch in 23..68u32 {
+        if (!hand.five && pitch < 28) || !keys[pitch.to_u64()] || hand.down[pitch.to_u64()] { continue }
+        let (string, fret) = synth.bg_choose_string(pitch, hand.five, hand.string, hand.position, if glide > 0.0 { 0 } else { occupied })
+        let i = string.to_u64()
+        if fret > 0 { hand.string = string; hand.position = fret }
+        occupied = occupied | (1u32 << string)
+        hand.left[i] = if hand.key[i] != 0 { glide } else { 0.0 }
+        hand.key[i] = pitch
+        hand.goal[i] = fret.to_f64()
+        hand.ring[i] = 1.0
+    }
+    hand.down = keys.clone()
+    let moving = false
+    for i in 0..5u64 {
+        if hand.left[i] > passed {
+            hand.fret[i] += (hand.goal[i] - hand.fret[i]) * passed / hand.left[i]
+            hand.left[i] -= passed
+        } else {
+            hand.fret[i] = hand.goal[i]
+            hand.left[i] = 0.0
+        }
+        // Slow the visible motion down. Use the synth's sustain and 85 ms release.
+        let life = if hand.key[i] != 0 { sustain } else { 0.085 }
+        hand.ring[i] *= std.f64.exp(-4.60517 * passed / life)
+        if hand.ring[i] < 0.01 { hand.ring[i] = 0.0 }
+        if hand.left[i] > 0.0 || hand.ring[i] > 0.0 { moving = true }
+    }
+    moving
+}
+
+fn Model.shake_bass_guitar(mut m: Model, passed: f64) {
+    let id = m.face.device
+    if id != m.bass_hand.device { m.bass_hand = BassHand { device: id } }
+    if id == 0 { return }
+    let .Some(d) = m.song.device(id) else { return }
+    if d.kind != catalog.BASSGUITAR { return }
+    let x = m.heard(d.to_owned())
+    let five = x.params[catalog.BG_STRINGS.to_u64()] == 1.0
+    if five != m.bass_hand.five { m.bass_hand = BassHand { device: id, five } }
+    let track = m.track_of(id)
+    let keys = if x.on { m.sounding_on(track) } else { [false; 128] }
+    if x.on && m.playing(track).now > 0.0 { m.light_from(session.Layer { of: track }, mut keys) }
+    let glide = if !m.rotor.still && x.params[catalog.BG_OVERLAP.to_u64()] == 1.0 { x.params[catalog.BG_SLIDE_MS.to_u64()] / 1000.0 } else { 0.0 }
+    let decay = x.params[catalog.BG_SUSTAIN.to_u64()] * (1.0 - 0.0072 * x.params[catalog.BG_MUTE.to_u64()]) * (1.0 - 0.0028 * x.params[catalog.BG_AGE.to_u64()])
+    if keys != m.bass_hand.down { m.stale = true }
+    if m.bass_hand.play_bass(keys, glide, std.f64.max(0.12, decay), passed) && !m.rotor.still {
+        m.rotor.turns = true
+        m.stale = true
+    }
+}
+
+priv fn bg_line(mut c: ui.canvas.Ctx, a: f64, b: f64, x: f64, y: f64, width: f64, ink: u32) {
+    c.line(ui.canvas.Pt.new(a.to_f32(), b.to_f32()), ui.canvas.Pt.new(x.to_f32(), y.to_f32()), ui.canvas.StrokeStyle { width: width.to_f32(), ink: rgb(ink) })
+}
+
+priv fn bg_dot(mut c: ui.canvas.Ctx, x: f64, y: f64, radius: f64, ink: u32) {
+    c.arc(ui.canvas.Pt.new(x.to_f32(), y.to_f32()), radius.to_f32() / 2.0, 0.0, std.f32.TAU, ui.canvas.StrokeStyle { width: radius.to_f32(), ink: rgb(ink) })
+}
+
+priv fn bg_wire(fret: f64) -> f64 { BG_BRIDGE + BG_SCALE * std.f64.exp2(-fret / 12.0) }
+
+priv fn bg_row(i: u64, five: bool) -> f64 {
+    156.0 + (if five { (i.to_f64() - 2.0) * 18.0 } else { (i.to_f64() - 2.5) * 22.0 })
+}
+
+// A cutaway in amber lacquer. The long horn above the neck ends at fret 18.
+priv fn bg_wood(mut c: ui.canvas.Ctx) {
+    for (rim, colour) in [(7.0f64, 0x572c21u32), (4.0, 0xf8b96b), (0.0, 0xba592a)] {
+        bg_line(mut c, 117.0, 143.0, 117.0, 169.0, 178.0 + rim, colour)
+        bg_line(mut c, 128.0, 154.0, 266.0, 154.0, 151.0 + rim, colour)
+        bg_line(mut c, 234.0, 126.0, 270.0, 110.0, 108.0 + rim, colour)
+        bg_line(mut c, 268.0, 102.0, 353.0, 76.0, 42.0 + rim, colour)
+        bg_line(mut c, 239.0, 194.0, 285.0, 232.0, 45.0 + rim, colour)
+    }
+    bg_line(mut c, 119.0, 135.0, 119.0, 173.0, 145.0, 0xd07835)
+    bg_line(mut c, 126.0, 155.0, 235.0, 155.0, 128.0, 0xd07835)
+    bg_line(mut c, 114.0, 146.0, 227.0, 146.0, 99.0, 0xe49747)
+    bg_line(mut c, 235.0, 115.0, 349.0, 76.0, 19.0, 0xda783b)
+    bg_line(mut c, 92.0, 104.0, 92.0, 208.0, 40.0, 0x352521)
+    bg_line(mut c, 92.0, 105.0, 92.0, 207.0, 33.0, 0x9b9691)
+    bg_line(mut c, 84.0, 103.0, 84.0, 209.0, 5.0, 0xe6e0c9)
+    for i in 0..3u64 {
+        let px = 119.0 + 37.0 * i.to_f64()
+        let py = 230.0 - 8.0 * i.to_f64()
+        bg_dot(mut c, px, py, 11.0, 0x4f2a21)
+        bg_dot(mut c, px, py - 2.0, 8.0, 0xdccfb6)
+        bg_dot(mut c, px, py - 3.0, 6.0, 0x26272a)
+    }
+    // Nut and fingerboard with a double inlay at each octave.
+    bg_line(mut c, 328.0, 156.0, 854.0, 156.0, 109.0, 0xc4956f)
+    bg_line(mut c, 328.0, 156.0, 854.0, 156.0, 103.0, 0x38251f)
+    for i in 0..7u64 {
+        let y = 113.0 + i.to_f64() * 14.0
+        bg_line(mut c, 297.0, y, 846.0, y + 1.0, 3.0, 0x462e24)
+    }
+    for fret in 0..25u64 {
+        let a = bg_wire(fret.to_f64())
+        bg_line(mut c, a, 106.0, a, 206.0, if fret == 0 { 8.0 } else { 2.0 }, 0xd8c3a0)
+        let mid = bg_wire(fret.to_f64() - 0.5)
+        if fret == 12 || fret == 24 {
+            for y in [135.0f64, 177.0] { bg_dot(mut c, mid, y, 4.0, 0xe3cb9d) }
+        } else if [3u64, 5, 7, 9, 15, 17, 19, 21].contains(fret) { bg_dot(mut c, mid, 156.0, 4.0, 0xe3cb9d) }
+    }
+}
+
+priv fn bg_strings(mut c: ui.canvas.Ctx, m: Model, x: session.Device, five: bool) {
+    let age = m.travel_now(x, catalog.BG_AGE)
+    let wound = x.params[catalog.BG_WINDING.to_u64()] != 0.0
+    let steel: u32 = if age > 0.7 { 0xb3906c } else if age > 0.4 { 0xc9b690 } else { 0xe5dbc5 }
+    let first = if five { 0u64 } else { 1u64 }
+    for i in first..5u64 {
+        let y = bg_row(i, five)
+        let width = 4.1 - i.to_f64() * 0.54
+        let held = m.bass_hand.key[i] != 0
+        let at = if held || m.bass_hand.ring[i] > 0.0 { bg_wire(m.bass_hand.fret[i]) } else { bg_wire(0.0) }
+        let swing = if m.rotor.still { 0.0 } else { 6.0 * std.f64.sqrt(m.bass_hand.ring[i]) * std.f64.sin((33.0 + i.to_f64() * 4.0) * m.wood_time()) }
+        bg_line(mut c, 81.0, y, BG_BRIDGE, y, 11.0, 0x4c4138)
+        bg_line(mut c, 83.0, y - 1.0, BG_BRIDGE, y - 1.0, 5.0, 0xf3cc87)
+        bg_dot(mut c, 871.0, y, 8.0, 0x8d7e6a)
+        bg_dot(mut c, 871.0, y, 5.0, 0xd7c8a9)
+        bg_line(mut c, at, y, 871.0, y, width, steel)
+        let last = BG_BRIDGE
+        let low = y
+        let steps = if swing == 0.0 { 1u64 } else { 14u64 }
+        for k in 1..steps + 1 {
+            let part = k.to_f64() / steps.to_f64()
+            let a = BG_BRIDGE + (at - BG_BRIDGE) * part
+            let b = y + swing * std.f64.sin(std.f64.PI * part)
+            bg_line(mut c, last, low + 1.5, a, b + 1.5, width + 1.5, 0x241713)
+            bg_line(mut c, last, low, a, b, width, if held { BG_MINT } else { steel })
+            last = a
+            low = b
+        }
+        // Expose the windings in the short section above each saddle.
+        if wound {
+            for k in 0..7u64 {
+                let a = 106.0 + k.to_f64() * 4.0
+                let b = y + swing * std.f64.sin(std.f64.PI * (a - BG_BRIDGE) / (at - BG_BRIDGE))
+                bg_line(mut c, a, b + width / 2.0, a + 1.0, b - width / 2.0, 1.4, 0x7a644e)
+            }
+        }
+        if held {
+            bg_dot(mut c, at, y, 8.0, 0x112224)
+            bg_dot(mut c, at, y, 6.0, BG_MINT)
+            bg_dot(mut c, at - 1.0, y - 1.0, 2.5, 0xffffff)
+        }
+    }
+}
+
+// A small hand over the strings shows where and how they are struck.
+priv fn bg_touch(mut c: ui.canvas.Ctx, mode: u64) {
+    let a = [245.0f64, 162.0, 298.0, 271.0, 314.0, 219.0][mode]
+    let skin = 0xffcd9bu32
+    bg_line(mut c, a - 8.0, 60.0, a, 82.0, 31.0, 0x533326)
+    bg_line(mut c, a - 8.0, 60.0, a, 82.0, 27.0, skin)
+    if mode == 1 {
+        bg_line(mut c, a, 89.0, a, 104.0, 14.0, 0x1f4946)
+        bg_line(mut c, a, 99.0, a, 118.0, 8.0, BG_MINT)
+    } else if mode == 2 || mode == 4 {
+        bg_line(mut c, a, 78.0, a + 24.0, 117.0, 14.0, skin)
+    } else {
+        bg_line(mut c, a - 7.0, 78.0, a - 4.0, 116.0, 10.0, skin)
+        bg_line(mut c, a + 5.0, 77.0, a + 12.0, if mode == 3 { 94.0 } else { 108.0 }, 9.0, skin)
+        if mode == 3 { bg_line(mut c, a - 4.0, 116.0, a + 6.0, 114.0, 9.0, skin) }
+    }
+}
+
+priv fn bg_choices(mut v: ui.View<Msg>, x: session.Device, index: u32, title: str, names: [str], left: f64, top: f64, pitch: f64) {
+    for i in 0..names.len() {
+        let on = x.params[index.to_u64()] == i.to_f64()
+        let style = v.style(ui.Style {
+            bg: .Some(rgb(if on { BG_MINT } else { 0x2c393b })), corners: .Sharp, pad: ui.Insets.zero()
+            color: .Some(rgb(if on { BG_CASE } else { BG_INK })), font: ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center)
+        })
+        at_place(mut v, 100 + index.to_u64() * 10 + i, left + pitch * i.to_f64(), top) { mut v =>
+            v.button_box("press", names[i], px(pitch - 4.0), px(27.0), style, Msg.Device { msg: .Set { index, value: i.to_f64() } })
+            v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, title)
+        }
+    }
+}
+
+/// Draws the neck, pickup and strings with all twelve settings below or beside them.
+pub fn draw_bass_guitar_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let five = x.params[catalog.BG_STRINGS.to_u64()] == 1.0
+    let pickup = 145.0 + 115.0 * m.travel_now(x, catalog.BG_PICKUP)
+    block(mut v, 0.0, 0.0, 940.0, 470.0, rgb(BG_CASE))
+    block(mut v, 0.0, 274.0, 940.0, 196.0, rgb(0x101619))
+    block(mut v, 534.0, 337.0, 1.0, 113.0, rgb(0x334548))
+    write(mut v, "BASS GUITAR", 24.0, 15.0, 164.0, 20.0, BG_INK, ui.Font.sized(16.0, ui.FACE_BOLD))
+    write(mut v, "HAND", 209.0, 18.0, 56.0, 14.0, BG_MINT, ui.Font.sized(11.0, ui.FACE_BOLD))
+    write(mut v, "Drag the pickup between bridge and neck", 426.0, 242.0, 480.0, 18.0, BG_INK, ui.Font.aligned(12.0, 0, .Right))
+    for i in [3u64, 5, 7, 9, 12, 15, 17, 19, 21, 24] {
+        write(mut v, "$i", bg_wire(i.to_f64() - 0.5) - 12.0, 216.0, 24.0, 14.0, BG_INK, ui.Font.aligned(11.0, 0, .Center))
+    }
+    let size = ui.Size { w: 940.0, h: 270.0 }
+    v.stack("instrument", ui.Box { w: px(940.0), h: px(270.0) }) { mut v =>
+        v.canvas_static("wood", size, |mut c| { bg_wood(mut c) })
+        v.canvas_static("pickup", size, |mut c| {
+            bg_line(mut c, pickup, 103.0, pickup, 209.0, 33.0, 0x46291c)
+            bg_line(mut c, pickup, 103.0, pickup, 209.0, 29.0, 0x1e2426)
+            bg_line(mut c, pickup - 6.0, 207.0, pickup + 6.0, 207.0, 3.0, BG_MINT)
+            for i in 0..5u64 {
+                if !five && i == 0 { continue }
+                bg_dot(mut c, pickup, bg_row(i, five), 6.0, 0xb4a998)
+            }
+        })
+        v.canvas_static("strings", size, |mut c| { bg_strings(mut c, m, x, five) })
+        v.canvas_static("touch", size, |mut c| { bg_touch(mut c, std.num.min(5u64, x.params[catalog.BG_PLAY.to_u64()].to_u64())) })
+    }
+    let id = x.id
+    at_place(mut v, 1, pickup - 18.0, 88.0) { mut v =>
+        v.rect("pickup", ui.Box { w: px(36.0), h: px(136.0) })
+        v.on_input(|move e| {
+            e.rect.w = 115.0
+            pointer(m, e, .Handle { id, across: .Some(catalog.BG_PICKUP), up: .None })
+        })
+    }
+    bg_choices(mut v, x, catalog.BG_PLAY, "Play", catalog.BG_PLAYS, 260.0, 11.0, 110.0)
+    bg_choices(mut v, x, catalog.BG_STRINGS, "Strings", catalog.BG_STRINGS_LIST, 24.0, 290.0, 102.0)
+    bg_choices(mut v, x, catalog.BG_WINDING, "Winding", catalog.BG_WINDINGS, 249.0, 290.0, 132.0)
+    bg_choices(mut v, x, catalog.BG_OVERLAP, "Overlap", catalog.BG_OVERLAPS, 559.0, 290.0, 180.0)
+    let controls = [(catalog.BG_TONE, "Tone"), (catalog.BG_MUTE, "Mute"), (catalog.BG_SUSTAIN, "Sustain"), (catalog.BG_NOISE, "String noise"), (catalog.BG_LEVEL, "Level"), (catalog.BG_PICKUP, "Pickup"), (catalog.BG_AGE, "Age"), (catalog.BG_SLIDE_MS, "Slide time")]
+    for i in 0..controls.len() {
+        let (index, name) = controls[i]
+        let big = i < 5
+        let left = if big { 20.0 + 100.0 * i.to_f64() } else { 551.0 + 122.0 * (i - 5).to_f64() }
+        at_place(mut v, 10 + i, left, if big { 338.0 } else { 353.0 }) { mut v =>
+            picture_knob(mut v, m, x, index, name, if big { "knob-cream-64" } else { "knob-metal-64" }, if big { 74.0 } else { 44.0 }, if big { 100.0 } else { 122.0 }, BG_INK)
+        }
+    }
+}
