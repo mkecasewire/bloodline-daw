@@ -33,7 +33,7 @@ priv fn june_case(mut v: ui.View<Msg>, play: bool) {
         let h = [10.0f64, 20.0, 29.0, 20.0, 10.0][i]
         june_plate(mut v, 23.0 + 7.0 * i.to_f64(), 27.0 - h / 2.0, 5.0, h, if i < 3 { JUNE_TEAL } else { 0xe2764e }, 2.5)
     }
-    write(mut v, "Junebug", 67.0, 9.0, 140.0, 34.0, JUNE_INK, ui.Font.sized(26.0, ui.FACE_BOLD))
+    write(mut v, "Junebug", 67.0, 6.0, 145.0, 42.0, JUNE_INK, ui.Font.sized(22.0, ui.FACE_BOLD))
     write(mut v, "8 VOICE SYNTHESIZER", 199.0, 22.0, 192.0, 15.0, JUNE_TEAL, ui.Font.sized(11.0, ui.FACE_BOLD))
     june_plate(mut v, 20.0, 54.0, 504.0, 154.0, 0x948f80, 10.0)
     june_plate(mut v, 22.0, 56.0, 500.0, 150.0, 0x123135, 9.0)
@@ -84,7 +84,7 @@ priv fn june_cycle(m: Model, x: session.Device, pitch: i32, active: bool) -> Vec
     let octave = m.value_now(x, 2) - 1.0
     let pitch_hz = 440.0 * std.f64.pow(2.0, (pitch.to_f64() - 69.0 + m.value_now(x, 36) / 100.0) / 12.0 + octave)
     let turns = if sub > 0.0 { 2.0f64 } else { 1.0f64 }
-    let rate = 192.0 * pitch_hz / turns
+    let rate = 128.0 * pitch_hz / turns
     let env = m.value_now(x, 14) * m.value_now(x, 21) * (if m.value_now(x, 13) > 0.5 { -10.0 } else { 10.0 })
     let follow = (pitch.to_f64() - 60.0) * m.value_now(x, 16) / 12.0
     let hz = m.value_now(x, 11) * std.f64.pow(2.0, env + follow + 4.0 * sway * m.value_now(x, 15) * m.value_now(x, 15))
@@ -97,10 +97,10 @@ priv fn june_cycle(m: Model, x: session.Device, pitch: i32, active: bool) -> Vec
     let low = 1.0 - std.f64.exp(-std.f64.TAU * bass / rate)
     let bottom = 0.0f64
     let poles = [0.0f64; 4]
-    let wave = [0.0f64; 192]
+    let wave = [0.0f64; 128]
     let height = 0.5f64
-    for i in 0..768u64 {
-        let t = (i % 192).to_f64() / 192.0
+    for i in 0..512u64 {
+        let t = (i % 128).to_f64() / 128.0
         let p = std.f64.fract(t * turns)
         let sum = saw * (2.0 * p - 1.0) + pulse * ((if p < width { 2.0 } else { 0.0 }) - 2.0 * width)
             + sub * (if t < 0.5 { 1.0 } else { -1.0 }) + noise * std.f64.sin(i.to_f64() * i.to_f64() * 1.71)
@@ -113,13 +113,13 @@ priv fn june_cycle(m: Model, x: session.Device, pitch: i32, active: bool) -> Vec
             poles[j] = 2.0 * y - poles[j]
         }
         bottom += low * (y - bottom)
-        if i >= 576 {
-            wave[i - 576] = y + bottom * share
-            height = std.f64.max(height, wave[i - 576].abs())
+        if i >= 384 {
+            wave[i - 384] = y + bottom * share
+            height = std.f64.max(height, wave[i - 384].abs())
         }
     }
     let scale = (41.0 + 8.0 * m.air_level()) / height
-    [(38.0 + 468.0 * i.to_f64() / 191.0, 140.0 - wave[i] * scale) for i in 0..192u64]
+    [(38.0 + 468.0 * i.to_f64() / 127.0, 140.0 - wave[i] * scale) for i in 0..128u64]
 }
 
 priv fn june_scope(mut v: ui.View<Msg>, m: Model, x: session.Device) {
@@ -133,7 +133,7 @@ priv fn june_scope(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     write(mut v, "$label   ·   ${m.pitch_text(pitch)}", 306.0, 65.0, 200.0, 16.0, JUNE_FACE, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Right))
     let wave = june_cycle(m, x, pitch, active)
     v.canvas_static("cycle", ui.Size { w: 524.0, h: 208.0 }, |mut c| {
-        for i in 0..96u64 {
+        for i in 0..64u64 {
             let (a, b) = wave[i * 2]
             c.line(ui.canvas.Pt.new(a.to_f32(), 140.0), ui.canvas.Pt.new(a.to_f32(), b.to_f32()), ui.canvas.StrokeStyle { width: 2.0, ink: rgb(0x326661) })
         }
