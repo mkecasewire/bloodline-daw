@@ -300,8 +300,13 @@ priv fn sweep_wheels(kind: u32, block: u64, modulation: f64) -> Vec<f32> {
     out
 }
 
+// The physical instruments have their own pitch and pressure tests in the wheels and tunings change.
+priv fn wheel_test_kinds() -> Vec<u32> {
+    [kind for kind in synth.KINDS if catalog.bloodsound_count(kind) == 0]
+}
+
 test "both wheels move a held note smoothly and identically across block sizes on every instrument" {
-    for kind in synth.KINDS {
+    for kind in wheel_test_kinds() {
         // A sound of Drip Synth is wide and drifts a little, so its pitch cannot be measured like this.
         if kind == catalog.BLOODSYNTH || kind == catalog.DRIP { continue }
         let full = sweep_wheels(kind, 4096, 1.0)
@@ -371,7 +376,7 @@ test "the wheels bend both live keys but leave written notes alone including a l
 }
 
 test "lifting a live key leaves its written holder at the written pitch as the wheel moves" {
-    for kind in synth.KINDS {
+    for kind in wheel_test_kinds() {
         // A sound of Drip Synth is wide and drifts a little, so its pitch cannot be measured like this.
         if kind == catalog.BLOODSYNTH || kind == catalog.DRIP { continue }
         if catalog.is_drums(kind) { continue }
@@ -390,7 +395,7 @@ test "lifting a live key leaves its written holder at the written pitch as the w
 }
 
 test "a held live key follows the wheels again after the written attack ends" {
-    for kind in synth.KINDS {
+    for kind in wheel_test_kinds() {
         // A sound of Drip Synth is wide and drifts a little, so its pitch cannot be measured like this.
         if kind == catalog.BLOODSYNTH || kind == catalog.DRIP { continue }
         if catalog.is_drums(kind) { continue }
