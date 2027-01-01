@@ -11,11 +11,6 @@ takes the marks away.
 
 All of this came between 29 and 31 December 2026. It is sorted by what you may want to do, with the newest or most useful first.
 
-## Nine drum kits
-
-- **Play a beat with brushes, sticks or electronic drums.** Choose **Nine drum kits** and change **Style** to hear
-  the same notes with different players. See [Drums](drums.md).
-
 ## Your instruments in their own windows
 
 - **Open an instrument in a window of its own.** It floats over the song, with larger pictures and knobs, and can be a real
@@ -23,9 +18,6 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   instrument](app).
 - **Look into the Piano.** Its window shows the grand from above. The strings that sound move, the keys go down, and the
   lid opens. See [Each instrument](each-instrument.md).
-
-- **Make music from speech.** Give a spoken clip a drummer or a band. Listen first, then edit the notes.
-  [Music from speech…](app) See [Ideas](ideas.md).
 
 ## Ten good ones to start with
 
@@ -62,6 +54,10 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Make beats, chords and melodies
 
+- **Play a beat with brushes, sticks or electronic drums.** Choose **Nine drum kits** and change **Style** to hear
+  the same notes with different players. See [Drums](drums.md).
+- **Make music from speech.** Give a spoken clip a drummer or a band. Listen first, then edit the notes.
+  [Music from speech…](app) See [Ideas](ideas.md).
 - **Let the drummer play in five, six, seven or twelve.** In 5/4, 6/8, 7/8 and 12/8 its styles have beats and fills of their own, and it
   changes along with the [time signature](words.md#time-signature). **Drum steps** has as many steps as the bar, marks groups such as 3+2+2 and lists the styles that fit first.
   [Drummer…](app) Read more in [Ideas, drummer and drum steps](ideas.md).
@@ -852,7 +848,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   step has a level and can move the cutoff, the side, the pitch or an echo. See [Each effect in
   detail](each-effect.md).
 - **Climb without an end.** The new effect **Endless** lets a sound, a filter or a phaser rise or fall for as long as you
-  like, in time with the song or by hand. Find it under **Split, buses and more** in **Effects**. See [Each effect in
+  like, in time with the song or by hand. Find it under **Movement** in **Effects**. See [Each effect in
   detail](each-effect.md).
 - **Try a studio microphone.** Under **Colour**, choose **Microphone** to change the colour of a voice or instrument.
   Move closer for more bass. See [Each effect in detail](each-effect.md).

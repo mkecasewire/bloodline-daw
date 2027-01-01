@@ -13,7 +13,6 @@ Package {
         Dep { name: "bloodsynth", caps: [.Fs] },
         Dep { name: "drip", caps: [.Fs] },
         Dep { name: "synthin", caps: [] },
-        Dep { name: "bloodsound", caps: [] },
         Dep { name: "granular", caps: [.Fs] },
         Dep { name: "audio", source: .Blood, caps: [.Fs] },
     ]

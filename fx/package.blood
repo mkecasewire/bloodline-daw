@@ -7,7 +7,6 @@ Package {
         Dep { name: "catalog", caps: [] }, Dep { name: "rates", caps: [] }, Dep { name: "captures", caps: [] },
         Dep { name: "bloodsound", caps: [] },
         Dep { name: "glitch", caps: [.Fs] },
-        Dep { name: "bloodsound", caps: [] },
         Dep { name: "amp", caps: [.Fs] },
         Dep { name: "multiband", caps: [.Fs] },
         Dep { name: "vocoder", caps: [.Fs] },
