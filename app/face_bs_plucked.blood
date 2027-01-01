@@ -166,9 +166,9 @@ priv fn pluck_courses(mut c: ui.canvas.Ctx, m: Model, x: session.Device, model: 
         let width = if fan { 1.5 } else { 2.5 - 1.4 * t }
         let pos = 68.0 + t * (if model == 10 { 652.0 } else { 831.0 })
         let y = if model == 7 { 95.0 + (i / 2).to_f64() * 18.0 + (i % 2).to_f64() * 4.0 } else { 94.0 + 60.0 * t }
-        let a = if fan { (pos, pluck_pin(model, t)) } else { (118.0, y) }
-        let b = if fan { (pos, if model == 10 { 172.0 } else { 203.0 }) } else { (875.0, y) }
-        let middle = if fan { (pos + offset, (a.1 + b.1) * 0.5) } else { (496.0, y + offset) }
+        let a: (f64, f64) = if fan { (pos, pluck_pin(model, t)) } else { (118.0f64, y) }
+        let b: (f64, f64) = if fan { (pos, if model == 10 { 172.0f64 } else { 203.0f64 }) } else { (875.0f64, y) }
+        let middle: (f64, f64) = if fan { (pos + offset, (a.1 + b.1) * 0.5) } else { (496.0f64, y + offset) }
         stretch(mut c, a, middle, width, tint)
         stretch(mut c, middle, b, width, tint)
     }
