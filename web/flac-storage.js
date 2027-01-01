@@ -22,26 +22,36 @@ const BUSY_MS = 500
  * Returns the narrowest FLAC PCM format (`{ bits, scale }`) that reproduces `sample` bit-for-bit,
  * or null if any sample cannot be represented exactly (e.g. processed float32, -0.0, NaN or >1.0).
  */
-export function detectFlacFormat(sample) {
-  if (!sample || typeof sample !== 'object') return null
+export const detectFlacFormat = (sample) => formatOf(formatsOf(sample))
+
+function formatOf(mask) {
+  if (mask & 1) return { bits: 16, scale: 'pow2' }
+  if (mask & 2) return { bits: 16, scale: 'asym' }
+  return mask ? { bits: 24, scale: 'pow2' } : null
+}
+
+// Candidate bitmask: 1 = 16-bit pow2 (s/32768), 2 = 16-bit asym (Chrome decodeAudioData), 4 = 24-bit pow2 (s/8388608).
+const ANY_FORMAT = 7
+
+/** Which of the formats in `mask` reproduce `sample`, 0 if none. */
+function formatsOf(sample, mask = ANY_FORMAT) {
+  if (!sample || typeof sample !== 'object') return 0
   const { rate, channels } = sample
-  if (!Number.isInteger(rate) || rate < MIN_RATE || rate > MAX_RATE) return null
-  if (!Array.isArray(channels) || channels.length < 1 || channels.length > MAX_CHANNELS) return null
+  if (!Number.isInteger(rate) || rate < MIN_RATE || rate > MAX_RATE) return 0
+  if (!Array.isArray(channels) || channels.length < 1 || channels.length > MAX_CHANNELS) return 0
   const frames = channels[0]?.length ?? 0
-  if (frames <= 0) return null
+  if (frames <= 0) return 0
   for (const ch of channels) {
-    if (!(ch instanceof Float32Array) || ch.length !== frames) return null
+    if (!(ch instanceof Float32Array) || ch.length !== frames) return 0
   }
-  // Candidate bitmask: 1 = 16-bit pow2 (s/32768), 2 = 16-bit asym (Chrome decodeAudioData), 4 = 24-bit pow2 (s/8388608).
-  let mask = 7
   for (const ch of channels) {
     const words = new Uint32Array(ch.buffer, ch.byteOffset, frames)
     for (let i = 0; i < frames; i++) {
       const w = words[i]
       if (w === 0) continue
-      if (w === 0x80000000) return null // -0.0 cannot round-trip through integer 0.
+      if (w === 0x80000000) return 0 // -0.0 cannot round-trip through integer 0.
       const x = ch[i]
-      if (!(x >= -1 && x <= 1)) return null
+      if (!(x >= -1 && x <= 1)) return 0
       if (mask & 1) {
         const v = x * 32768
         if ((v | 0) !== v || v > 32767) mask &= ~1
@@ -59,12 +69,10 @@ export function detectFlacFormat(sample) {
         const v = x * 8388608
         if ((v | 0) !== v || v > 8388607) mask &= ~4
       }
-      if (!mask) return null
+      if (!mask) return 0
     }
   }
-  if (mask & 1) return { bits: 16, scale: 'pow2' }
-  if (mask & 2) return { bits: 16, scale: 'asym' }
-  return { bits: 24, scale: 'pow2' }
+  return mask
 }
 
 /** True iff `a` and `b` have identical rate, channels and every single float32 bit pattern. */
@@ -81,12 +89,11 @@ export function sameFloatBits(a, b) {
   return true
 }
 
-/** Encodes `sample` with `engine.wasm`'s `bl_flac_*` exports, returning null if FLAC is not smaller than raw float32. */
-export function encodeFlacSample(x, sample, format) {
-  const { rate, channels } = sample
-  const count = channels.length
-  const frames = channels[0].length
-  const { bits, scale } = format
+/**
+ * Encodes sound that comes bit by bit, `frames` in all. `write(channels)` gives the finished blocks as `{ parts, sizes }`: their bytes, and how
+ * many each block has. `finish()` adds the `header` that belongs in front. Both give null if FLAC is not smaller than raw float32.
+ */
+function openFlacEncoder(x, { rate, count, frames, bits, scale }) {
   const rawBytes = frames * count * 4
   const handle = x.bl_flac_open(rate, count, bits)
   if (!handle) return null
@@ -96,134 +103,155 @@ export function encodeFlacSample(x, sample, format) {
   let inPtr = 0
   let outPtr = 0
   let outCap = 0
-  try {
-    inPtr = alloc(x, inBytes)
-    const parts = [null]
-    const sizeParts = []
-    let totalBytes = 42
-    let totalSizes = 0
+  let totalBytes = 42
 
-    const takeChunk = () => {
-      const need = x.bl_flac_take(handle, outPtr, outCap) >>> 0
-      if (!need) return null
+  const reserve = (bytes) => {
+    if (bytes <= outCap) return
+    if (outPtr) {
+      x.blood_free(outPtr, outCap)
+      outPtr = 0
+      outCap = 0
+    }
+    outPtr = alloc(x, bytes)
+    outCap = bytes
+  }
+
+  // Adds what the encoder has ready to `parts` and `sizes`.
+  const take = (parts, sizes) => {
+    const need = x.bl_flac_take(handle, outPtr, outCap) >>> 0
+    if (need) {
       if (need > outCap) {
-        if (outPtr) {
-          x.blood_free(outPtr, outCap)
-          outPtr = 0
-          outCap = 0
-        }
-        outPtr = alloc(x, need)
-        outCap = need
+        reserve(need)
         if ((x.bl_flac_take(handle, outPtr, outCap) >>> 0) !== need) return false
       }
-      return new Uint8Array(x.memory.buffer, outPtr, need).slice()
+      totalBytes += need
+      if (totalBytes >= rawBytes) return false
+      parts.push(new Uint8Array(x.memory.buffer, outPtr, need).slice())
     }
-
-    const takeSizes = () => {
-      const need = x.bl_flac_take_sizes(handle, outPtr, Math.floor(outCap / 4)) >>> 0
-      if (!need) return null
-      const bytes = need * 4
-      if (bytes > outCap) {
-        if (outPtr) {
-          x.blood_free(outPtr, outCap)
-          outPtr = 0
-          outCap = 0
-        }
-        outPtr = alloc(x, bytes)
-        outCap = bytes
-        if ((x.bl_flac_take_sizes(handle, outPtr, need) >>> 0) !== need) return false
+    const blocks = x.bl_flac_take_sizes(handle, outPtr, Math.floor(outCap / 4)) >>> 0
+    if (blocks) {
+      if (blocks * 4 > outCap) {
+        reserve(blocks * 4)
+        if ((x.bl_flac_take_sizes(handle, outPtr, blocks) >>> 0) !== blocks) return false
       }
-      return new Uint32Array(x.memory.buffer, outPtr, need).slice()
+      sizes.push(new Uint32Array(x.memory.buffer, outPtr, blocks).slice())
     }
+    return true
+  }
 
-    const mul = bits === 16 ? 32768 : 8388608
-    for (let at = 0; at < frames; at += blockFrames) {
-      const n = Math.min(blockFrames, frames - at)
-      const samples = n * count
-      const dst = new Int32Array(x.memory.buffer, inPtr, samples)
-      if (scale === 'pow2') {
-        if (count === 2) {
-          const l = channels[0]
-          const r = channels[1]
-          for (let i = 0, o = 0; i < n; i++, o += 2) {
-            dst[o] = l[at + i] * mul
-            dst[o + 1] = r[at + i] * mul
+  return {
+    write(channels) {
+      if (!inPtr) inPtr = alloc(x, inBytes)
+      const parts = []
+      const sizes = []
+      const mul = bits === 16 ? 32768 : 8388608
+      const length = channels[0].length
+      for (let at = 0; at < length; at += blockFrames) {
+        const n = Math.min(blockFrames, length - at)
+        const samples = n * count
+        const dst = new Int32Array(x.memory.buffer, inPtr, samples)
+        if (scale === 'pow2') {
+          if (count === 2) {
+            const l = channels[0]
+            const r = channels[1]
+            for (let i = 0, o = 0; i < n; i++, o += 2) {
+              dst[o] = l[at + i] * mul
+              dst[o + 1] = r[at + i] * mul
+            }
+          } else if (count === 1) {
+            const c0 = channels[0]
+            for (let i = 0; i < n; i++) dst[i] = c0[at + i] * mul
+          } else {
+            for (let i = 0, o = 0; i < n; i++) {
+              for (let ch = 0; ch < count; ch++) dst[o++] = channels[ch][at + i] * mul
+            }
           }
-        } else if (count === 1) {
-          const c0 = channels[0]
-          for (let i = 0; i < n; i++) dst[i] = c0[at + i] * mul
         } else {
           for (let i = 0, o = 0; i < n; i++) {
-            for (let ch = 0; ch < count; ch++) dst[o++] = channels[ch][at + i] * mul
+            for (let ch = 0; ch < count; ch++) {
+              const v = channels[ch][at + i]
+              dst[o++] = v < 0 ? v * 32768 : Math.round(v * 32767)
+            }
           }
         }
-      } else {
-        for (let i = 0, o = 0; i < n; i++) {
-          for (let ch = 0; ch < count; ch++) {
-            const v = channels[ch][at + i]
-            dst[o++] = v < 0 ? v * 32768 : Math.round(v * 32767)
-          }
-        }
+        if (!x.bl_flac_write(handle, inPtr, samples) || !take(parts, sizes)) return null
       }
-      if (!x.bl_flac_write(handle, inPtr, samples)) return null
-      const chunk = takeChunk()
-      if (chunk === false) return null
-      if (chunk) {
-        totalBytes += chunk.length
-        if (totalBytes >= rawBytes) return null
-        parts.push(chunk)
-      }
-      const sizes = takeSizes()
-      if (sizes === false) return null
-      if (sizes) {
-        totalSizes += sizes.length
-        sizeParts.push(sizes)
-      }
-    }
+      return { parts, sizes }
+    },
+    finish() {
+      const parts = []
+      const sizes = []
+      if (!x.bl_flac_finish(handle) || !take(parts, sizes)) return null
+      reserve(42)
+      if ((x.bl_flac_header(handle, outPtr, outCap) >>> 0) !== 42) return null
+      return { header: new Uint8Array(x.memory.buffer, outPtr, 42).slice(), parts, sizes }
+    },
+    close() {
+      if (inPtr) x.blood_free(inPtr, inBytes)
+      if (outPtr) x.blood_free(outPtr, outCap)
+      x.bl_flac_close(handle)
+    },
+  }
+}
 
-    if (!x.bl_flac_finish(handle)) return null
-    const tail = takeChunk()
-    if (tail === false) return null
-    if (tail) {
-      totalBytes += tail.length
-      if (totalBytes >= rawBytes) return null
-      parts.push(tail)
-    }
-    const tailSizes = takeSizes()
-    if (tailSizes === false) return null
-    if (tailSizes) {
-      totalSizes += tailSizes.length
-      sizeParts.push(tailSizes)
-    }
-    if (outCap < 42) {
-      if (outPtr) {
-        x.blood_free(outPtr, outCap)
-        outPtr = 0
-        outCap = 0
-      }
-      outPtr = alloc(x, 42)
-      outCap = 42
-    }
-    if ((x.bl_flac_header(handle, outPtr, outCap) >>> 0) !== 42) return null
-    parts[0] = new Uint8Array(x.memory.buffer, outPtr, 42).slice()
+/** One array with all of `parts`, which are of the kind `Type`. */
+function joined(Type, parts) {
+  const all = new Type(parts.reduce((sum, part) => sum + part.length, 0))
+  let at = 0
+  for (const part of parts) {
+    all.set(part, at)
+    at += part.length
+  }
+  return all
+}
 
-    const data = new Uint8Array(totalBytes)
-    let offset = 0
-    for (const part of parts) {
-      data.set(part, offset)
-      offset += part.length
-    }
-    const frameSizes = new Uint32Array(totalSizes)
-    let sizeOffset = 0
-    for (const s of sizeParts) {
-      frameSizes.set(s, sizeOffset)
-      sizeOffset += s.length
-    }
-    return { format: 'flac', rate, count, frames, bits, scale, data, frameSizes }
+/** Encodes `sample` with `engine.wasm`'s `bl_flac_*` exports, returning null if FLAC is not smaller than raw float32. */
+export function encodeFlacSample(x, { rate, channels }, { bits, scale }) {
+  const head = { rate, count: channels.length, frames: channels[0].length, bits, scale }
+  const encoder = openFlacEncoder(x, head)
+  if (!encoder) return null
+  try {
+    const made = encoder.write(channels)
+    const end = made && encoder.finish()
+    if (!end) return null
+    const data = joined(Uint8Array, [end.header, ...made.parts, ...end.parts])
+    return { format: 'flac', ...head, data, frameSizes: joined(Uint32Array, [...made.sizes, ...end.sizes]) }
   } finally {
-    if (inPtr) x.blood_free(inPtr, inBytes)
-    if (outPtr) x.blood_free(outPtr, outCap)
-    x.bl_flac_close(handle)
+    encoder.close()
+  }
+}
+
+/**
+ * Packs a long recording piece by piece, so that it never lies in memory whole. All pieces but the last have whole blocks. `add(channels)`
+ * gives `{ data, sizes }`, the next bytes of the file behind its header, once they were decoded again and are the same in every bit, and with the last
+ * piece `bits`, `scale` and the `header`. Where that format does not hold for all of it, it gives only `{ formats }`, those of `formats` to begin again with,
+ * or 0 if it stays as it is.
+ */
+export function openFlacPacker(x, { rate, count, frames, formats = ANY_FORMAT }) {
+  let encoder, format
+  let at = 0
+  return {
+    add(channels) {
+      formats = formatsOf({ rate, channels }, formats)
+      const narrowest = formatOf(formats)
+      if (!narrowest) return { formats: 0 }
+      format ??= narrowest
+      if (narrowest.bits !== format.bits || narrowest.scale !== format.scale) return { formats }
+      encoder ??= openFlacEncoder(x, { rate, count, frames, ...format })
+      const made = encoder?.write(channels)
+      if (!made) return { formats: 0 }
+      const length = channels[0].length
+      const end = at + length === frames ? encoder.finish() : { parts: [], sizes: [] }
+      if (!end) return { formats: 0 }
+      const data = joined(Uint8Array, [...made.parts, ...end.parts])
+      const sizes = joined(Uint32Array, [...made.sizes, ...end.sizes])
+      if (sizes.length !== Math.ceil(length / BLOCK_FRAMES)) return { formats: 0 }
+      const back = decodeFlacPart(x, { rate, count, frames, ...format, part: { first: at / BLOCK_FRAMES, at, sizes, data } })
+      if (!sameFloatBits({ rate, channels }, back)) return { formats: 0 }
+      at += length
+      return { data, sizes, ...(end.header && { ...format, header: end.header }) }
+    },
+    close() { encoder?.close() },
   }
 }
 
@@ -735,6 +763,14 @@ export function createFlacStorage(
       if (record?.frameSizes?.buffer instanceof ArrayBuffer) buffers.push(record.frameSizes.buffer)
       return decoders.ask({ type: 'decode', record }, buffers)
     },
+    /** As `openFlacPacker`, in a worker of its own, which ends with it. */
+    packer(head) {
+      const worker = workerChannel(loadWasm, workerUrl)
+      return {
+        add: (channels) => worker.ask({ type: 'pack', head, channels }, channels.map((data) => data.buffer)),
+        close: () => worker.close(),
+      }
+    },
     idle,
     close() {
       decoders.close()
@@ -749,6 +785,10 @@ export function createInProcessFlacStorage(module, { idle = (run) => { const id 
   return {
     compress: async (sample) => compressAndVerify(x, sample),
     decode: async (record) => decodeFlacSample(x, record),
+    packer(head) {
+      const packer = openFlacPacker(x, head)
+      return { add: async (channels) => packer.add(channels), close: packer.close }
+    },
     idle,
     close() {},
   }
@@ -757,8 +797,10 @@ export function createInProcessFlacStorage(module, { idle = (run) => { const id 
 /**
  * Runs background raw -> FLAC conversion one storage key at a time during idle windows.
  * Never throws, never delays saves, and leaves raw entries untouched on any failure.
+ * Long ones are read and packed in the steps of `long`: `head(key)` is the head of one, `read(key, at)` its channels from a frame on,
+ * `write(key, at, data)` stores bytes of the file from `at` on, in steps of `long.step`, and `drop(key)` deletes those again.
  */
-export function startFlacConversion({ flac, checked, isLive, canWrite, readRaw, swapToFlac, markChecked }) {
+export function startFlacConversion({ flac, checked, isLive, canWrite, readRaw, swapToFlac, markChecked, long }) {
   const pending = []
   const queued = new Set()
   let running = false
@@ -794,6 +836,62 @@ export function startFlacConversion({ flac, checked, isLive, canWrite, readRaw, 
     })
   }
 
+  const canGoOn = (key) => !closed && canWrite() && isLive(key)
+
+  /** The record of a packed long recording, of which all but the first `long.step` bytes are stored already. Undefined if it stays as it is, and a number if other formats are left to try. */
+  async function packLong(key, { rate, count, frames }, formats) {
+    const packer = flac.packer({ rate, count, frames, formats })
+    const sizes = []
+    // The header comes last, so the first bytes wait for it.
+    let first
+    let filling = new Uint8Array(long.step)
+    let filled = 42
+    let stored = 0
+    const put = async (data) => {
+      if (!first) first = data
+      else {
+        await long.write(key, long.step + stored, data)
+        stored += data.length
+      }
+    }
+    try {
+      for (let at = 0; at < frames; ) {
+        const channels = await long.read(key, at)
+        if (!channels || !canGoOn(key)) throw Error('The recording is gone')
+        at += channels[0].length
+        const made = await packer.add(channels)
+        if (!made.data) return made.formats || undefined
+        sizes.push(made.sizes)
+        for (let from = 0; from < made.data.length; ) {
+          const part = made.data.subarray(from, from + long.step - filled)
+          filling.set(part, filled)
+          filled += part.length
+          from += part.length
+          if (filled < long.step) continue
+          await put(filling)
+          filling = new Uint8Array(long.step)
+          filled = 0
+        }
+        if (!made.header) continue
+        if (filled) await put(filling.slice(0, filled))
+        first.set(made.header)
+        return { format: 'flac', rate, count, frames, bits: made.bits, scale: made.scale, data: first, stored, frameSizes: joined(Uint32Array, sizes) }
+      }
+    } finally {
+      packer.close()
+    }
+  }
+
+  async function packed(key, head) {
+    let made = ANY_FORMAT
+    try {
+      while (typeof made === 'number') made = await packLong(key, head, made)
+      return made
+    } finally {
+      if (!made?.data) await long.drop(key)
+    }
+  }
+
   async function drainOne() {
     if (running || closed || !canWrite() || !pending.length) return kick()
     running = true
@@ -801,9 +899,10 @@ export function startFlacConversion({ flac, checked, isLive, canWrite, readRaw, 
       const key = pending.shift()
       queued.delete(key)
       if (checked.has(key) || !isLive(key)) return
-      let raw
+      let raw, head
       try {
-        raw = await readRaw(key)
+        head = flac.packer && await long?.head(key)
+        raw = head || await readRaw(key)
       } catch {
         return
       }
@@ -814,7 +913,7 @@ export function startFlacConversion({ flac, checked, isLive, canWrite, readRaw, 
       }
       let encoded
       try {
-        encoded = await flac.compress(raw)
+        encoded = head ? await packed(key, head) : await flac.compress(raw)
       } catch {
         return
       }
