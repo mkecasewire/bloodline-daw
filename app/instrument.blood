@@ -654,6 +654,7 @@ priv fn sample_file(mut v: ui.View<Msg>, m: Model, d: Dock, dev: session.Device)
 /// level is silent, as are the pads that a rack of Ableton did not have.
 pub fn Model.pad_names(m: Model, x: session.Device) -> Vec<str> {
     if x.kind == catalog.DRUM_SYNTH { return synth_pad_names(x) }
+    if x.kind == catalog.BS_DRUMS { return [n.clone() for n in catalog.BS_DRUM_NAMES[1..17]] }
     if x.kind == catalog.ACOUSTIC_KIT { return [n.clone() for n in catalog.AK_KEY_NAMES] }
     let drums = ["Kick", "Snare", "Hat", "Clap", "Tom", "Cym"]
     let out: Vec<str> = []

@@ -54,6 +54,11 @@ priv fn pure(kind: u32) -> Instrument {
         }
         return i
     }
+    if kind == catalog.BS_DRUMS {
+        let i = make(kind, 48_000.0)
+        set_all(mut i, [(catalog.BS_LEVEL, 0.04), (12, 1.0), (14, 0.0)])
+        return i
+    }
     if kind == ACOUSTIC_KIT {
         // Under soft mallets in the middle, without noise or a room that goes on.
         let i = make(ACOUSTIC_KIT, 48_000.0)
@@ -157,6 +162,7 @@ priv fn level_of(kind: u32) -> u32 {
     if kind == STRINGS_SECTION { return catalog.SECTION_LEVEL }
     if kind == ACID { return catalog.ACID_LEVEL }
     if kind == DRUM_SYNTH { return catalog.PAD_LEVEL }
+    if kind == catalog.BS_DRUMS { return catalog.BS_LEVEL }
     if kind == ACOUSTIC_KIT { return catalog.AK_LEVEL }
     if kind == CHIP { return catalog.CHIP_LEVEL }
     if kind == DRIP { return catalog.DRIP_LEVEL }
@@ -366,7 +372,8 @@ test "no note hangs after random events" (seed: u64) {
         assert i.active()
         if one_by_one { for key in 0..128u32 { i.note_off(key) } } else { i.release_all() }
         // -100 dB comes at 5/3 of the release time.
-        let _ = play_stereo(mut i, sample, 25_000)
+        // The kit keeps its room and cymbals until quiet or twelve seconds.
+        let _ = play_stereo(mut i, sample, if kind == catalog.BS_DRUMS { 12 * 48_000 } else { 25_000 })
         assert !i.active()
     }
 }

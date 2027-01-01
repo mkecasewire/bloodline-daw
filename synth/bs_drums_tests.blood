@@ -1,0 +1,74 @@
+namespace synth
+
+priv fn drum_energy(mut i: Instrument, blocks: u64) -> f32 {
+    let (l, r) = ([0.0f32; 128], [0.0f32; 128])
+    let energy = 0.0f32
+    for _ in 0..blocks {
+        l = [0.0; 128]
+        r = [0.0; 128]
+        assert i.render(mut l, mut r, [], [])
+        for k in 0..128 { energy += l[k].abs() + r[k].abs() }
+    }
+    energy
+}
+
+test "nine drum kits play the named keys, choke open hats and share an Acoustic drums groove" {
+    let i = make(catalog.BS_DRUMS, 44_100.0)
+    for style in 0..catalog.BS_KITS.len() {
+        assert i.set(0, style.to_f64())
+        for key in 35..96u32 {
+            if catalog.BS_DRUM_NAMES[key.to_u64() - 35].is_empty() { continue }
+            assert i.note_on(key, 0.9)
+            let energy = drum_energy(mut i, 8)
+            if !(energy > 0.00001) { let _ = dbg("Silent key $key in style $style") }
+            assert energy > 0.00001 && std.f32.is_finite(energy)
+            i.silence()
+            let _ = drum_energy(mut i, 2)
+            assert !i.active()
+        }
+    }
+    assert i.set(0, 0.0)
+    let open = 0.0f32
+    for key in [0u32, 42, 44] {
+        assert i.note_on(46, 0.9)
+        let _ = drum_energy(mut i, 32)
+        if key != 0 { assert i.note_on(key, 0.15) }
+        let _ = drum_energy(mut i, 50)
+        let tail = drum_energy(mut i, 50)
+        if key == 0 { open = tail } else { assert tail < open }
+        i.silence()
+        let _ = drum_energy(mut i, 2)
+    }
+    let acoustic = make(ACOUSTIC_KIT, 44_100.0)
+    let kits = [move acoustic, move i]
+    for kit in mut kits {
+        let start = std.perf.now_ns()
+        for step in 0..16 {
+            assert kit.note_on(if step % 4 == 3 { 46 } else { 42 }, 0.7)
+            assert kit.note_on(if step % 4 == 2 { 38 } else { 36 }, 0.85)
+            if step % 8 == 0 { assert kit.note_on(49, 0.65) }
+            assert drum_energy(mut kit, 43) > 0.01
+        }
+        let ns = (std.perf.now_ns() - start) / (16 * 43)
+        let kind = kit.kind
+        let _ = dbg("Kit $kind, groove at 44100 Hz, $ns ns per 128 frames")
+        for _ in 0..13 { if kit.active() { let _ = drum_energy(mut kit, 345) } }
+        assert !kit.active()
+    }
+}
+
+test "blood-sound kit presets add the centred drums to the bus" {
+    let i = make(catalog.BS_DRUMS, 48_000.0)
+    for style in 0..catalog.BS_KITS.len() {
+        let .Some(preset) = catalog.preset(catalog.BS_DRUMS, style.to_u32()) else { assert false; return }
+        for k in 0..preset.values.len() { assert i.set(k.to_u32(), preset.values[k]) }
+        assert i.set(14, 0.0)
+        let (l, r) = ([0.5f32; 256], [-0.5f32; 256])
+        assert i.render(mut l, mut r, [], [])
+        assert l[0] == 0.5 && r[0] == -0.5
+        assert i.note_on(38, 1.0)
+        assert i.render(mut l, mut r, [], [])
+        assert l.any({ x => x != 0.5 })
+        for k in 0..256 { assert (l[k] - r[k] - 1.0).abs() < 0.000001 }
+    }
+}

@@ -143,7 +143,7 @@ fn Model.gamepad_drums(m: Model, player: u64) -> bool {
 priv fn Model.gamepad_kit(m: Model, player: u64) -> Option<session.Device> {
     let t = m.song.track(m.gamepad_track(player)) ?? return .None
     let x = t.instrument ?? return .None
-    if x.kind == catalog.DRUMS || x.kind == catalog.DRUM_SYNTH || x.kind == catalog.ACOUSTIC_KIT { .Some(x.clone()) } else { .None }
+    if catalog.is_drums(x.kind) { .Some(x.clone()) } else { .None }
 }
 
 // What a button was given by hand, with its place in the list of assignments. The host names a button there in `formatBinding`.

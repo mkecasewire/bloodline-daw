@@ -271,6 +271,7 @@ pub fn preset_count(kind: u32) -> u32 {
         PIPES => PIPES_SOUNDS.len().to_u32()
         ACID => ACID_PRESETS.len().to_u32()
         DRUM_SYNTH => SYNTH_KITS.len().to_u32()
+        BS_DRUMS => BS_KITS.len().to_u32()
         ACOUSTIC_KIT => ACOUSTIC_PRESETS.len().to_u32()
         CHIP => CHIP_SOUNDS
         _ => if synthin_count(kind) > 0 { synthin_count(kind) } else { effect_preset_count(kind) }
@@ -294,6 +295,7 @@ pub fn first_preset(kind: u32, index: u32) -> Option<Preset> {
     if kind == TRANSITIONS { return .Some(transition_preset(index)) }
     if kind == CHOIR { return .Some(voices_preset(index)) }
     if kind == DRUM_SYNTH { return .Some(drum_synth_preset(index)) }
+    if kind == BS_DRUMS { return .Some(bs_kit_preset(index)) }
     if kind == ACOUSTIC_KIT { return .Some(acoustic_kit_preset(index)) }
     if kind == CHIP { return .Some(chip_preset(index)) }
     if effect_preset_count(kind) > 0 { return preset_at(kind, index, 120.0) }

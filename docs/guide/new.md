@@ -11,6 +11,11 @@ takes the marks away.
 
 All of this came between 29 and 31 December 2026. It is sorted by what you may want to do, with the newest or most useful first.
 
+## Nine drum kits
+
+- **Play a beat with brushes, sticks or electronic drums.** Choose **Nine drum kits** and change **Style** to hear
+  the same notes with different players. See [Drums](drums.md).
+
 ## Your instruments in their own windows
 
 - **Open an instrument in a window of its own.** It floats over the song, with larger pictures and knobs, and can be a real
