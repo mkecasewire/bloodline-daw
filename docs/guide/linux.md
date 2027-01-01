@@ -4,6 +4,9 @@
 
 ## Install Bloodline
 
+This is an early version: it was tried on a simulated screen, and nobody has used it on a real Linux desktop yet.
+Keep a backup of your songs, and tell us what does not work.
+
 You need a 64-bit PC with Ubuntu 22.04 or newer, or another recent Linux system. Choose one file
 from the Bloodline release. Both let you work without the internet.
 
