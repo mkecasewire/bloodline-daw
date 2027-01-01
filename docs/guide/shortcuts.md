@@ -38,6 +38,19 @@ column, and **Then** shows what to press instead. Click **Use these keys** to ta
 
 **Save…** keeps your keys as a small file. **Open…** reads one on another computer and shows what it changes first.
 
+## Do several commands with one key
+
+Click **My chains…** on the same page, or find it with **Ctrl+K**. A chain is up to 32 commands in order under a name. Five are there to start with.
+
+1. Click **New chain**, give it a name and type part of a command to add it. Drag a line to move it.
+2. Click **Keep**. Then find it with **Ctrl+K** as “Chain: …”, or click **Keys** to give it a key.
+
+**Take the next steps** writes down what you do instead, until you stop it. What cannot be repeated, such as dragging a clip, is named and left out.
+
+One undo takes back everything a chain changed in the song. If a command cannot run, the chain stops, says at which step and why, and leaves what
+was done. It waits for work that takes a while, such as finding the tempo. A command that opens a panel can only be the last one, and a chain can hold another
+chain but not itself. Chains are kept with your keys and go along with **Save…** and with [your settings](storage.md).
+
 ## Project and playback
 
 | Keys | What happens |
@@ -60,6 +73,7 @@ column, and **Then** shows what to press instead. Click **Use these keys** to ta
 | T | Begin the next line of the [lyrics](lyrics.md) at the playhead, or at the start marker while nothing plays. While the times of the words show, the next word. |
 | Shift+Q | Hear the mix [as on a phone](check-mix.md), then a laptop, in a car and so on, and at the end as it is. |
 | M | Switch between the [arrangement](words.md#arrangement) and the [mixer](words.md#mixer). |
+| X, held | Throw the sound into the echo of the effect [Throw](mixing.md) for as long as the key is down. |
 | G | Open the clip launcher or go back to the arrangement. |
 | 1 to 9, and 0 | With the launcher open, launch the first ten rows, or [ten others](launcher.md). If [pads](launcher.md) were moved down, count from their first row. |
 | Alt+T or Alt+Shift+T | Add an audio track or an instrument track. |
@@ -101,6 +115,17 @@ For a whole track, click its name on the right.
 In the mixer, **F2**, **Ctrl+D**, **Delete**, **Backspace** and the menu keys
 act on the selected track. With a mixer strip in focus, use **Left** or
 **Right** to step between tracks. Press **Enter** or double-click its name to rename it.
+
+## Commands that act at once
+
+Some commands open no panel and work on all selected clips or tracks. Press **Ctrl+K** and type a part of their name. None has a
+key of its own. Each is one step to undo.
+
+- **Clips:** 1 or 3 dB louder or quieter, peaks to −1 dB, fades of 5, 20 or 100 ms at the start, the end or both, a crossfade with
+  the next clip, a semitone or an octave up or down, reverse, one of the twelve colours, and a cut at the start marker on all tracks.
+- **Tracks:** 1 dB louder or quieter, pan to the middle, and the first eight effects on or off.
+- **Again:** **Clean up again**, **Correct pitch again** and **Even out again** do what these panels did last, on the clips selected
+  now. **Even out again** takes each track by itself. The line at the bottom says which settings they used. After you reload the page, these are the usual ones.
 
 ## Move around the song
 

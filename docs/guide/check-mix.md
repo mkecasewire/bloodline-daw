@@ -72,7 +72,7 @@ You can also try **EQ cut**,
 
 ## Compare with a finished song
 
-Choose **Finish and share › Reference songs…** in the project menu. Use **Add songs…** to keep up to
+Choose **Finish and share › Reference songs…** in the project menu. Drop a song on the open panel or use **Add songs…** to keep up to
 eight audio files in this browser. Choose one and press **Play** to let Bloodline measure your mix.
 Press **Q** to switch between the mix and the reference at the loudness of the mix heard so far.
 The key works with the panel closed too. Turn on **Switch on bar** to wait for the next bar.

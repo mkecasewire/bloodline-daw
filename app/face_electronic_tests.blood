@@ -53,3 +53,17 @@ test "electronic faces expose the step and envelope controls and turn the song l
         assert app_face_front(h, 0) && app_face_close(h) && close_surface(h)
     }
 }
+
+test "phase face paints the three envelope headings before the scopes" {
+    let r = Rig.empty()
+    let track = r.m.song.add_track("Keys") ?? 0
+    let device = r.m.song.set_instrument(track, catalog.PHASEBEND) ?? 0
+    r.m.dock = .Some(Dock { track, device, instrument: true })
+    r.m.face = FaceNow { device, front: true }
+    r.redraw()
+    // Look before the scope title to exclude knob and readout labels such as Bend A and Pitch 1.
+    let text = painted_text(r)
+    let above = text.split("A   /   WAVE")
+    assert above.len() > 1
+    for heading in ["Volume", "Bend", "Pitch"] { assert above[0].contains(heading) }
+}

@@ -116,7 +116,7 @@ pub fn Session.arrange(mut s: Session, move song: Arrangement) -> bool {
 
 /// Forgets the undo history, what was made from plugins, and the samples that are neither used nor in `keep`.
 pub fn Session.start_over(mut s: Session, keep: [u32]) {
-    s.commit()
+    s.commit_all()
     clear_history(mut s)
     trim_texts(mut s)
     s.renders.clear()

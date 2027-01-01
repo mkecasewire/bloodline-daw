@@ -34,7 +34,7 @@ node art/strip.mjs ~/bloodshot knobs knob-metal 64 160 --set look=1
 Add `--whole` and a size such as `900x500` for a case or another picture that is not round.
 
 It renders `art/knobs.blood`, cuts the pictures out round, and writes `web/art/knob-metal-64.webp`. The number says how many
-pictures it has. Then `picture_knob(…, "knob-metal-64", …)` in a face uses it. Look at the strip before you commit it, and keep it below 200 KB. All pictures together may have 1 MiB: large ones have WebP quality 44.
+pictures it has. Then `picture_knob(…, "knob-metal-64", …)` in a face uses it. Look at the strip before you commit it, and keep it below 200 KB. All pictures together may have 1 MiB: large ones have WebP quality 44 with lossless transparency (`-alpha_q 100`), which is much smaller than a rounded one.
 A strip is drawn at 40 to 80 pixels, so 160 is sharp on any screen.
 
 ## What is there
@@ -64,4 +64,22 @@ node art/strip.mjs ~/bloodshot piano piano-keys 1 1376x112 --whole --set part=1
 node art/strip.mjs ~/bloodshot piano piano-white 1 48x214 --whole --set part=2
 node art/strip.mjs ~/bloodshot piano piano-black 1 40x188 --whole --set part=3
 node art/strip.mjs ~/bloodshot piano piano-ebony 1 40x188 --whole --set part=4
+```
+
+## The parts of the keyboards
+
+`art/keys.blood` has the wood, chrome, felt, drawbars, turning speaker and bellows of the Organ, the Electric piano and the
+Accordion. `piece` chooses one. A turning or moving part is a strip, the rest is one picture. Their knobs and switches are
+`knob-cream-64` and `switch-rocker-2` from the list above.
+
+```sh
+node art/strip.mjs ~/bloodshot keys keys-rail 1 1800x68 --whole --set piece=0
+node art/strip.mjs ~/bloodshot keys keys-cheek 1 56x1040 --whole --set piece=1
+node art/strip.mjs ~/bloodshot keys keys-cap 3 72x48 --whole --set piece=2
+node art/strip.mjs ~/bloodshot keys keys-rod 1 36x400 --whole --set piece=3
+node art/strip.mjs ~/bloodshot keys keys-speaker 1 240 --whole --set piece=4
+node art/strip.mjs ~/bloodshot keys keys-chrome 1 1640x62 --whole --set piece=6
+node art/strip.mjs ~/bloodshot keys keys-bellows 12 560x210 --whole --set piece=7
+node art/strip.mjs ~/bloodshot keys keys-felt 1 1640x26 --whole --set piece=8
+node art/strip.mjs ~/bloodshot keys keys-horn 24 200 --set piece=9
 ```

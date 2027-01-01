@@ -249,7 +249,7 @@ struct Rounds { bent: bool = false, all: bool = false, held: bool = true }
 
 // The same, and the first round it has.
 priv fn kept_rounds(m: Model, h: Hand, whole: f64, how: Rounds) -> (session.PlayedNotes, u64) {
-    let lines = m.fine_lines()
+    let lines = m.played_lines()
     let step = if m.rec.on_grid { lines.step(m.rec.from) } else { 0.0 }
     let marked = m.song.between().is_some()
     let (lo, hi) = { let (a, b) = m.take_span(); (a - m.rec.from, b - m.rec.from) }

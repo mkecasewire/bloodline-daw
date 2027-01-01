@@ -10,7 +10,7 @@ pub enum TitleButton {
     MidiOutput, Program, Controllers, EndNotes
     // Of effects.
     Chains, EffectSound, Sidechain, BeforeOrAfter, NotesFrom, HoldNotes, SongKey, EightBands, ResetBand
-    KeepLevel, Recording, Capture, LearnNoise, KeepLoop, RedoLayer, KeepLayers, TuneBoom, SpreadNotes
+    KeepLevel, Recording, Capture, LearnNoise, KeepLoop, RedoLayer, KeepLayers, TuneBoom, SpreadNotes, HoldThrow
 }
 
 // What a button does, and the name of the command that does the same, or nothing.
@@ -53,6 +53,7 @@ priv fn title_words(button: TitleButton) -> (str, str) {
         .KeepLayers => ("Puts the recording and every layer on tracks of their own, below each other, to change one without the rest.", "Looper: keep the layers")
         .TuneBoom => ("Moves the deep tone to the closest first note of the key of the song, so that it agrees with the bass.", "Tune Boom to the key of the song")
         .SpreadNotes => ("Spreads the notes as evenly as they fit, which gives many well-known rhythms. Try 3 or 5 notes in 8 steps.", "")
+        .HoldThrow => ("Sends the sound into the echo and the room for as long as you hold this. Try it on the last word of a line.", "Hold Throw while the key is down")
     }
 }
 

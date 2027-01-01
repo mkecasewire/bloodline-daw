@@ -18,6 +18,8 @@ struct Face {
     drag: Option<Drag> = .None
     edit: Option<Edit> = .None
     openings: Openings = Openings {}
+    /// The picture of Drip Synth.
+    drip: drip.Front = drip.Front {}
     /// The song changed through the other surface, so this one has to be drawn again.
     waits: bool = true
 }
@@ -87,7 +89,8 @@ pub fn Model.open_face(mut m: Model) {
 pub fn draw_face(m: Model, mut v: ui.View<Msg>) {
     v.key(.Escape, ui.Mods {}, Msg.Escape)
     hear_keys(mut v, m)
-    let base = fill(mut v, BASE)
+    // The front of Drip Synth is painted below this surface.
+    let base = if m.drip_front() { invisible(mut v) } else { fill(mut v, BASE) }
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: base }) { mut v =>
         if m.dock is .Some(d) && m.song.device(d.device) is .Some(dev) {
             let x = m.heard(dev.to_owned())
@@ -186,7 +189,8 @@ pub fn picture_knob(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32
 
 fn State.in_front(mut s: State, on: bool) -> bool {
     if s.model.face.front == on { return true }
-    let .Some(f) = std.mem.replace(mut s.face, .None) else { return false }
+    let .Some(kept) = std.mem.replace(mut s.face, .None) else { return false }
+    let f = std.Box.into_inner(move kept)
     std.mem.swap(mut s.model.face.waits, mut f.waits)
     std.mem.swap(mut s.surface, mut f.surface)
     std.mem.swap(mut s.model.w, mut f.w)
@@ -197,10 +201,14 @@ fn State.in_front(mut s: State, on: bool) -> bool {
     std.mem.swap(mut s.model.drag, mut f.drag)
     std.mem.swap(mut s.model.edit, mut f.edit)
     std.mem.swap(mut s.model.openings, mut f.openings)
-    s.face = .Some(f)
+    s.face = .Some(std.Box.new(move f))
     s.model.face.front = on
     true
 }
+
+// A surface with room for the keys of all knobs of a face. `Surface.open` has room for 256 keys, and the shortcuts of the app alone are
+// about 135, so with more than a dozen knobs the last ones did not hear the keyboard. A menu opened with too few left is drawn but takes no click.
+fn face_surface(width: f32, height: f32, reduced: bool) -> ui.web.Surface<Msg> { ui.web.Surface.open_with_capacity<Msg>(1024, width, height, reduced) }
 
 /// Opens the window of an instrument, or turns the open one to another instrument. False if it has no face.
 @export("app_face_open")
@@ -214,7 +222,7 @@ pub fn app_face_open(handle: u64, device: u32, width: f32, height: f32, reduced:
     if track == 0 { return false }
     s.in_front(false)
     let dock = Dock { track, device, instrument: true }
-    s.face = .Some(Face { surface: ui.web.Surface.open<Msg>(width, height, reduced), w: size(width), h: size(height), dock: .Some(dock) })
+    s.face = .Some(std.Box.new(Face { surface: face_surface(width, height, reduced), w: size(width), h: size(height), dock: .Some(dock) }))
     s.model.face.playing = 0
     s.model.face.device = device
     true
@@ -259,18 +267,20 @@ pub fn app_face_size(handle: u64, device: u32) -> u32 {
 pub fn app_face_waits(handle: u64) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
-    let .Some(f) = std.mem.replace(mut s.face, .None) else { return false }
+    let .Some(kept) = std.mem.replace(mut s.face, .None) else { return false }
+    let f = std.Box.into_inner(move kept)
     let needed = std.mem.replace(mut f.waits, false)
-    s.face = .Some(f)
+    s.face = .Some(std.Box.new(move f))
     needed
 }
 
 /// Says that the surface behind has to be drawn again.
 fn State.tell_other(mut s: State) {
-    let .Some(f) = std.mem.replace(mut s.face, .None) else { return }
+    let .Some(kept) = std.mem.replace(mut s.face, .None) else { return }
+    let f = std.Box.into_inner(move kept)
     f.waits = true
     f.surface.win.invalidate()
-    s.face = .Some(f)
+    s.face = .Some(std.Box.new(move f))
 }
 
 /// A second press on the instrument button in a track head opens the larger window.
@@ -343,7 +353,7 @@ pub fn app_face_key(handle: u64, down: u32) -> bool {
     if down == 0 { s.model.face.playing = 0; return true }
     if down != 1 || s.model.face.front { return false }
     let .Some(f) = s.face else { return false }
-    let .Some(d) = f.dock else { return false }
+    let .Some(d) = f.view().dock else { return false }
     let .Some(t) = s.model.song.track(d.track) else { return false }
     if t.frozen.is_some() || !(t.instrument is .Some(x) && x.id == d.device) { return false }
     s.model.face.playing = d.track

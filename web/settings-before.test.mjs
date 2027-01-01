@@ -31,6 +31,7 @@ async function computer(t, kept = {}, lists = {}) {
     useNotes: (code) => setNoteNames(settings, code),
     usePluginTags: (tags) => lend(x, [new TextEncoder().encode(JSON.stringify(tags))], (ptr, n) => x.app_use_plugin_tags(handle, ptr, n)),
     useFingers: (mode) => settings.set('midiFingers', mode),
+    useGuard: (on) => settings.set('loudGuard', on),
   }
   const at = { host, disk, settings, storage, copies: new Map(), offered: null, clock: 1000, templates: [{ id: 1, name: 'Mine', every: false, text: 'a' }], sounds: [{ id: 1, name: 'Bass' }] }
   let next = 1
@@ -71,10 +72,11 @@ async function computer(t, kept = {}, lists = {}) {
 
 const file = [
   { id: 'keys', values: { shortcuts: 'Split clips\tCtrl+Shift+Y' } },
-  { id: 'look', values: { theme: 'dark', ownTheme: '', size: 120, language: 6, notes: 5 } },
+  { id: 'look', values: { theme: 'dark', ownTheme: '', trackColours: 'apart', size: 120, language: 6, notes: 5 } },
   { id: 'work', values: { notesHeight: 333, ruler: 1 } },
   { id: 'favourites', values: { sounds: { stars: [5], used: [3] }, pluginTags: { entries: [{ id: 'ABC', tags: '', star: true, hidden: false }], recent: [] } } },
   { id: 'record', values: { clicks: { level: -9, sound: 1, parts: 2, time: 1 } } },
+  { id: 'guard', values: { loudGuard: false } },
   { id: 'controllers', values: { controllers: { assignments: [{ input: 'Pads', channel: 0, type: 'note', number: 1, parameter: 'pad.play', mode: 'button' }], surfaces: [], knobs: { list: [], here: true, macros: false } }, midiFingers: 1 } },
   { id: 'grooves', values: { grooves: [groove('Swing', 2), groove('New')] } },
   { id: 'keyNames', values: { keyNames: [{ name: 'Drums', text: '36 Kick' }] } },
@@ -84,6 +86,17 @@ const mine = {
   sounds: JSON.stringify({ stars: [9, 1e15 + 7], used: [1e15 + 7] }),
   controllers: { assignments: [{ input: 'port-7f', channel: 3, type: 'cc', number: 7, parameter: 'master.gain', mode: 'absolute' }], surfaces: [], knobs: { list: [], here: false, macros: true }, names: {} },
 }
+
+test('going back also turns on what was never chosen: the usual track colours and the guard', async (t) => {
+  const at = await computer(t)
+  const heard = []
+  at.host.useGuard = (on) => heard.push(on)
+  await at.way.bring(file, [], null)
+  assert.equal(at.host.appearance.trackColours(), 1)
+  await at.back()
+  assert.equal(at.host.appearance.trackColours(), 0)
+  assert.deepEqual(heard, [false, true])
+})
 
 test('in and back: everything is as before, also what had never been chosen', async (t) => {
   for (const [kept, lists] of [[mine, { 'bloodline-grooves': [groove('Old'), groove('Swing')] }], [{}, {}]]) {
@@ -160,4 +173,15 @@ test('a stored copy is not trusted, and one that could not be put back whole is 
   assert.match(await at.back(), /^Everything/)
   assert.deepEqual([at.settings.get('theme'), at.settings.get('size'), at.settings.get('companionKey')], ['dark', 120, undefined])
   assert.equal(collectSettings(at.host).size, 120)
+})
+
+test('going back brings the first chains of commands back, whose keys must not run the imported ones', async (t) => {
+  const at = await computer(t, { shortcuts: 'Chain: Keep a silent copy of the track\tCtrl+Shift+U' })
+  const chains = () => at.host.x.app_key_changes(at.host.handle, 0, 0)
+  const before = at.settings.get('shortcuts').length
+  await at.way.bring([{ id: 'keys', values: { shortcuts: '!chains\n!chain\tKeep a silent copy of the track\tAdd return' } }], [], null)
+  assert.match(at.settings.get('shortcuts'), /Add return/)
+  await at.back()
+  assert.equal(chains(), before)
+  assert.equal(at.settings.get('shortcuts'), 'Chain: Keep a silent copy of the track\tCtrl+Shift+U')
 })

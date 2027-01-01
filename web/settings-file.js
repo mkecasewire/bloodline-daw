@@ -100,6 +100,7 @@ export const PARTS = [
     trackColours: ['the track colours', oneOf(TRACK_SETS)],
     size: ['the size', oneOf(SIZES)], motion: ['movement', oneOf(MOTION)], language: ['the language', oneOf(LANGUAGES.map(({ code }) => code))],
     notes: ['the names of notes', oneOf(NOTE_CHOICES)],
+    trackHues: ['the colours of kinds of tracks', (value) => (Number.isSafeInteger(value) && value >= 0 && value < 4 * 12 ** 10 ? value : undefined)],
   } },
   { id: 'work', name: 'Heights of the editors, ruler and explanations', values: {
     notesHeight: ['the height of the note editor', height], instrumentHeight: ['the height of instruments', height],
@@ -108,6 +109,7 @@ export const PARTS = [
   } },
   { id: 'favourites', name: 'Favourite sounds and plugins', values: { sounds: ['favourite sounds', (value) => favourites(value)], pluginTags: ['favourite plugins', pluginTags] } },
   { id: 'record', name: 'Metronome and count-in', values: { clicks: ['the metronome', clicks] } },
+  { id: 'guard', name: 'Guard against loud noise', values: { loudGuard: ['whether loud noise fades out', flag] } },
   { id: 'controllers', name: 'Controllers', values: { controllers: ['assignments', controllers], midiFingers: ['fingers of a keyboard', oneOf([0, 1, 2])] } },
   { id: 'grooves', name: 'Grooves', adds: true, values: { grooves: ['a groove', grooves] } },
   { id: 'keyNames', name: 'Names of keys', adds: true, values: { keyNames: ['a list', keyNames] } },
@@ -246,7 +248,8 @@ export function tells(id, values) {
   if (id === 'keys' && values.shortcuts) {
     const lines = values.shortcuts.split('\n').filter((line) => line && line !== '!playing')
     const own = lines.filter((line) => !line.startsWith('!')).length
-    return [lines.length > own && 'The keys of a program', own && `${count(own, 'command')} with other keys`].filter(Boolean).join(', ')
+    const chains = lines.filter((line) => line.startsWith('!chain\t')).length
+    return [lines.some((line) => line.startsWith('!set')) && 'The keys of a program', own && `${count(own, 'command')} with other keys`, chains && count(chains, 'chain')].filter(Boolean).join(', ')
   }
   if (id === 'look') {
     return some([values.ownTheme ? 'Your own colours' : THEME_NAMES[values.theme], values.size && `${values.size}%`,
@@ -261,6 +264,7 @@ export function tells(id, values) {
     const { level, sound, parts, time } = values.clicks
     return some([`${CLICKS[sound]} at ${`${Math.round(level)}`.replace('-', '−')} dB`, BETWEEN[parts - 1], CLICK_TIMES[time]])
   }
+  if (id === 'guard') return some([onOff('fading out', values.loudGuard)])
   if (id === 'favourites') return [values.sounds?.stars.length && count(values.sounds.stars.length, 'sound'), values.pluginTags?.entries.length && count(values.pluginTags.entries.length, 'plugin')].filter(Boolean).join(', ')
   if (id === 'controllers') {
     const { assignments = [], surfaces = [], knobs } = values.controllers ?? {}
@@ -332,10 +336,12 @@ export function collectSettings({ settings, storage, controls }) {
     motion: settings.get('motion') ?? 'computer',
     language: settings.get('language') ?? 0,
     notes: settings.get('notes') ?? 1,
+    trackHues: settings.get('trackHues'),
     sounds: marks?.stars.length || marks?.used.length ? marks : undefined,
     pluginTags: settings.get('pluginTags')?.entries?.length ? settings.get('pluginTags') : undefined,
     controllers: controls.takeAlong(),
     midiFingers: settings.get('midiFingers') || undefined,
+    loudGuard: settings.get('loudGuard') !== false,
     grooves: saved(storage, GROOVES),
     keyNames: saved(storage, KEY_NAMES),
   }
@@ -346,7 +352,7 @@ export const lostKeys = (x, handle, text) => decode(lend(x, [encode(text)], (fro
 
 /**
  * Takes parts of a file in place of what is here, and stores them. `host` has what `collectSettings` needs, the app as `x` and
- * `handle`, `appearance`, and `useLanguage(code)`, `useNotes(code)`, `usePluginTags(tags)`, `useFingers(mode)` and `listenForKeys()`. Returns what went wrong, as sentences.
+ * `handle`, `appearance`, and `useLanguage(code)`, `useNotes(code)`, `usePluginTags(tags)`, `useFingers(mode)`, `useGuard(on)` and `listenForKeys()`. Returns what went wrong, as sentences.
  */
 export function bringSettings(parts, host) {
   const { settings, storage, x, handle, appearance, controls } = host
@@ -370,6 +376,7 @@ export function bringSettings(parts, host) {
     motion: (name) => appearance.useMotion(MOTION.indexOf(name)),
     language: (code) => host.useLanguage(code),
     notes: (code) => host.useNotes(code),
+    trackHues: (code) => void settings.set('trackHues', x.app_track_hues(handle, code)),
     notesHeight: (value) => void settings.set('notesHeight', x.app_notes_height(handle, value)),
     instrumentHeight: (value) => void settings.set('instrumentHeight', x.app_instrument_height(handle, value)),
     carryLanes: (on) => void settings.set('carryLanes', !!x.app_carry(handle, on ? 1 : 0)),
@@ -390,6 +397,7 @@ export function bringSettings(parts, host) {
     },
     controllers: (value) => void controls.bring(value),
     midiFingers: (mode) => host.useFingers(mode),
+    loudGuard: (on) => host.useGuard(on),
     grooves: (rows) => join(GROOVES, rows),
     keyNames: (rows) => join(KEY_NAMES, rows),
   }

@@ -2,7 +2,7 @@
 const { existsSync, mkdirSync, writeFileSync } = require('node:fs')
 const { dirname, isAbsolute, join } = require('node:path')
 const { pathToFileURL } = require('node:url')
-const { execFile } = require('node:child_process')
+const { execFile, spawn } = require('node:child_process')
 const { promisify } = require('node:util')
 
 function dataFolder(env, home) {
@@ -10,9 +10,19 @@ function dataFolder(env, home) {
   return join(base && isAbsolute(base) ? base : join(home, '.local/share'), 'Bloodline')
 }
 
+// The plugin editors are X11 clients, even when the desktop runs Wayland, so our window is one too.
+// Electron chooses before it reads any of our code. A switch added later reaches only its other
+// processes, and then no window appears at all. So on Wayland the program starts itself once more.
+// A desktop without X11 has no DISPLAY. There the window belongs to Wayland, without plugin windows.
+function startOnX11(env = process.env, argv = process.argv, run = spawn) {
+  const wayland = env.WAYLAND_DISPLAY || env.XDG_SESSION_TYPE === 'wayland'
+  if (!wayland || !env.DISPLAY || argv.some(word => word.startsWith('--ozone-platform='))) return false
+  // An AppImage is gone from its folder as soon as this process ends.
+  run(env.APPIMAGE || process.execPath, ['--ozone-platform=x11', ...argv.slice(1)], { stdio: 'inherit', env: systemEnv(env) })
+  return true
+}
+
 function prepare(app, env) {
-  // The plugin editors are X11 clients, even when the desktop runs Wayland.
-  app.commandLine.appendSwitch('ozone-platform', 'x11')
   if (!env.BLOODLINE_DATA) {
     const folder = dataFolder(env, app.getPath('home'))
     mkdirSync(folder, { recursive: true, mode: 0o700 })
@@ -105,4 +115,4 @@ function startupNotice(app, window, dialog) {
     .catch(error => console.warn(error.message))
 }
 
-module.exports = { startupNotice, dataFolder, prepare, systemEnv, companionEnv, watchShutdown, reveal, missing }
+module.exports = { startOnX11, startupNotice, dataFolder, prepare, systemEnv, companionEnv, watchShutdown, reveal, missing }

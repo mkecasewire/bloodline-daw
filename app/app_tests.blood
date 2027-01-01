@@ -48,6 +48,7 @@ pub fn Rig.send(mut r: Rig, kind: u32, mods: u32, a: f64, b: f64) {
 }
 
 pub fn Rig.redraw(mut r: Rig) {
+    r.m.still += 1
     r.s.win.invalidate()
     r.send(0, 0, 0.0, 0.0)
 }
@@ -3143,7 +3144,7 @@ test "small windows keep every fader above the buttons, and many sends scroll to
         let (_, below, _, high) = small.control("Mute A")
         assert tall >= 90.0 && y + tall <= below && below + high <= h - STATUS_H
         if h < 640.0 {
-            hit(mut small, "0 sends", 0.5, 0.5)
+            hit(mut small, "Sends…", 0.5, 0.5)
             hit(mut small, "Off", 0.5, 0.5)
             assert small.m.send(id_of(small, "A"), id_of(small, "Room")) == .Some(1.0)
             // The list stays open.
@@ -3178,7 +3179,10 @@ test "the mixer lists the effects of a track and opens them in the panel under t
     hit(mut r, "Add an effect to Main", 0.5, 0.5)
     assert r.m.menu is .AddEffect
     hit(mut r, "Limiter", 0.5, 0.5)
-    assert r.m.song.project().main_effects.len() == 1 && r.controls("Limiter of Main").len() == 1
+    // The strips have room for the lists again once the panel of the limiter is closed.
+    assert r.m.song.project().main_effects.len() == 1 && r.m.dock.is_some()
+    r.key(0, 27.0)
+    assert r.m.dock.is_none() && r.controls("Limiter of Main").len() == 1
 }
 test "ripple commands appear for a range and edit even the unselected track in one step" {
     for (label, want) in [
@@ -3949,6 +3953,21 @@ test "Turn into notes snaps drum hits to the song grid even when the recording s
     r.redraw()
     r.key(CTRL, 122.0)
     assert r.m.song.save() == before
+}
+
+test "Turn into notes keeps the sixteenths of a beat on the adaptive grid, however far out the view is" {
+    let r = Rig.new()
+    r.m.grid = .Adaptive
+    r.m.zoom = 12.0
+    r.redraw()
+    r.m.picked = [r.m.song.project().clips[1].id]
+    hear_action(mut r.m, .Open)
+    r.redraw()
+    r.click_on(0, "On the grid")
+    r.click_on(0, "Drums")
+    // Seconds at 120 bpm: hits near beats 0, 0.75, 1 and 1.5 of a clip that starts on a line.
+    assert place_heard(mut r.m, [0.01, 0.1, 36.0, 90.0, 0.37, 0.1, 36.0, 90.0, 0.51, 0.1, 38.0, 90.0, 0.76, 0.1, 36.0, 90.0])
+    assert [n.start for n in r.m.song.clip_notes(r.m.picked[0]) ?? []] == [0.0, 0.75, 1.0, 1.5]
 }
 
 test "Turn into notes ignores late results after Stop or deletion of the recording" {

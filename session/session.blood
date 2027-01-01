@@ -267,12 +267,19 @@ pub struct Session {
     priv redos: Vec<UndoStep>
     // Running sum of `weight` across `undos`, avoiding an O(history) rescan on every edit.
     priv history_weight: u64 = 0
+    // How many steps the history has dropped, so that a place in it can be told.
+    priv dropped: u64 = 0
     // The long plugin settings of the project and its history; see `settings.blood`.
     priv texts: Vec<Text> = []
     // The project as it was when the open gesture began.
     priv base: Option<Project>
     // First id reserved for temporary renders during practice, or zero outside practice.
     priv practice_from: u32 = 0
+    // The project before a gesture that was begun beside practice, what practice shows while an edit is made beside it, and
+    // whether such an edit is under way; see `step_beside`.
+    priv outer: Option<Project> = .None
+    priv aside: Option<Project> = .None
+    priv beside: bool = false
     // Whether the open gesture is only tried.
     priv trial: bool = false
     priv rev: u64
@@ -283,6 +290,9 @@ pub struct Session {
     priv loop_woken: bool = false
     // What the host has made from plugins. Neither saved nor undone.
     priv renders: Vec<Render> = []
+    // Where the cuts of the video are; see `set_film_cuts`.
+    priv cuts_of: Option<(str, f64)> = .None
+    priv cuts: Vec<f64> = []
     // What stays of each recording in a copy that is given away; see `give_away.blood`.
     priv given: Vec<(u32, Vec<(u64, u64)>)> = []
     // An edit was refused for the sake of a frozen track; see `take_refusal`.
@@ -363,6 +373,9 @@ priv fn replace_project(mut s: Session, move p: Project) {
     store_texts(mut s)
     s.base = .None
     s.practice_from = 0
+    s.outer = .None
+    s.aside = .None
+    s.beside = false
     s.trial = false
     s.renders.clear()
     s.named.clear()
@@ -674,6 +687,7 @@ priv fn finish(mut s: Session, move before: Project) -> bool {
 }
 
 priv fn clear_history(mut s: Session) {
+    s.dropped += s.undos.len()
     s.undos.clear()
     s.redos.clear()
     s.history_weight = 0
@@ -683,6 +697,7 @@ priv fn drop_oldest_undo(mut s: Session) {
     if s.undos.is_empty() { return }
     s.history_weight = std.u64.saturating_sub(s.history_weight, s.undos[0].weight)
     s.undos.drop_front(1)
+    s.dropped += 1
 }
 
 // Joins the last recorded undo step into the one before it (used by `write_moves` for same-pass coalescing).
@@ -1307,7 +1322,8 @@ priv fn mark_delta_texts(texts: Vec<Text>, d: ProjectDelta, mut used: Vec<bool>)
 
 /// Opens a gesture: every edit until `commit` becomes one undo step. Commits a gesture that is still open.
 pub fn Session.begin(mut s: Session) {
-    s.commit()
+    if s.beside { return }
+    s.commit_all()
     s.base = .Some(s.p.clone())
 }
 
@@ -1337,6 +1353,54 @@ pub fn Session.keep_trial(mut s: Session) {
 /// Whether the open gesture is for practice.
 pub fn Session.practising(s: Session) -> bool { s.practice_from != 0 }
 
+/// Opens a gesture for what is changed beside practice, such as a fader of the mixer: it stays when practice ends, as one undo
+/// step. Until `commit_beside`, edits go through `step_beside`. Without practice this is `begin`.
+pub fn Session.begin_beside(mut s: Session) {
+    if !s.practising() { s.begin(); return }
+    if s.outer.is_none() { s.outer = s.base.clone() }
+}
+
+/// Whether such a gesture is open.
+pub fn Session.holds_beside(s: Session) -> bool { s.outer.is_some() }
+
+/// Closes it. Practice goes on.
+pub fn Session.commit_beside(mut s: Session) {
+    if !s.practising() { s.commit(); return }
+    let .Some(before) = s.outer.take() else { return }
+    let shown = s.p.clone()
+    s.p = s.base.clone() ?? return
+    s.aside = .Some(shown.clone())
+    if s.p != before { record(mut s, move before) }
+    s.aside = .None
+    s.p = shown
+}
+
+/// Begins an edit that stays when practice ends: the song itself is at hand now. The caller makes the edit, calls `step_back`,
+/// makes the same edit again in what practice shows, and calls `step_done`. False, changing nothing, without practice.
+pub fn Session.step_beside(mut s: Session) -> bool {
+    if !s.practising() || s.beside { return false }
+    let base = s.base.clone() ?? return false
+    s.beside = true
+    s.aside = .Some(std.mem.replace(mut s.p, move base))
+    true
+}
+
+/// Keeps the edit in the song, as an undo step unless `begin_beside` opened one, and goes back to what practice shows.
+pub fn Session.step_back(mut s: Session) {
+    if s.aside.is_none() { return }
+    let now = s.p.clone()
+    let before = s.base.clone() ?? now.clone()
+    if s.outer.is_none() && now != before { record(mut s, move before) }
+    s.base = .Some(now)
+    if s.aside.take() is .Some(shown) { s.p = shown }
+}
+
+/// Ends the edit.
+pub fn Session.step_done(mut s: Session) {
+    s.step_back()
+    s.beside = false
+}
+
 /// Puts the project back to how it was at `begin` and keeps the gesture open. A drag calls this, then applies
 /// its whole movement so far, on every pointer move. False when no gesture is open.
 pub fn Session.restart(mut s: Session) -> bool {
@@ -1349,8 +1413,9 @@ pub fn Session.restart(mut s: Session) -> bool {
     true
 }
 
-/// Closes the gesture and records it as one undo step, if it changed anything.
+/// Closes one gesture. Ending a preview leaves a fader or knob held beside it open.
 pub fn Session.commit(mut s: Session) {
+    if s.beside { return }
     if s.practising() || s.trial { s.cancel(); return }
     let base = std.mem.replace(mut s.base, .None)
     if move base is .Some(b) {
@@ -1359,10 +1424,17 @@ pub fn Session.commit(mut s: Session) {
     }
 }
 
-/// Closes the gesture and takes back everything it did.
+// Starting a new gesture or moving through history must also finish the one restored by cancelling practice.
+fn Session.commit_all(mut s: Session) {
+    if !s.beside && s.holds_beside() { s.cancel() }
+    s.commit()
+}
+
+/// Closes the gesture and takes back everything it did. A gesture that was begun beside practice stays open.
 pub fn Session.cancel(mut s: Session) {
     s.restart()
-    s.base = .None
+    if s.beside { return }
+    s.base = s.outer.take()
     s.trial = false
     if s.practising() {
         let first = s.practice_from
@@ -1390,7 +1462,7 @@ pub fn Session.can_redo(s: Session) -> bool { s.take.is_none() && !s.redos.is_em
 pub fn Session.undo(mut s: Session) -> bool {
     if s.take.is_some() { return false }
     if s.trial && s.base is .Some(b) && s.p != b { s.cancel(); return true }
-    s.commit()
+    s.commit_all()
     let u = s.undos.pop() catch { NotFound { .. } => return false }
     s.history_weight = std.u64.saturating_sub(s.history_weight, u.weight)
     s.wrote = 0
@@ -1409,7 +1481,7 @@ pub fn Session.undo(mut s: Session) -> bool {
 /// Repeats the last undone step, committing an open gesture first. False when there is none, and during a take.
 pub fn Session.redo(mut s: Session) -> bool {
     if s.take.is_some() { return false }
-    s.commit()
+    s.commit_all()
     let u = s.redos.pop() catch { NotFound { .. } => return false }
     s.wrote = 0
     s.rev += 1

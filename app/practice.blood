@@ -191,6 +191,19 @@ pub fn close_practice(mut m: Model) {
     m.stale = true
 }
 
+/// Makes an edit that a person makes beside the panels that only try something in the song, in the mixer or with a controller: it
+/// stays when they close, and is heard until then. All other edits are made as usual.
+pub fn Model.lasting(mut m: Model, edit: (mut Model) -> bool) -> bool {
+    if !m.song.step_beside() { return edit(mut m) }
+    let kept = edit(mut m)
+    // Quiet goes back to the level that the track has now.
+    if m.practice.open { m.practice.gains = [(t.id, t.gain) for t in m.song.project().tracks] }
+    m.song.step_back()
+    let shown = edit(mut m)
+    m.song.step_done()
+    kept || shown
+}
+
 /// Restore the song before unrelated commands, so their edits survive closing the panel.
 pub fn Model.end_practice(mut m: Model, msg: Msg) -> bool {
     if !m.practice.open || msg is .Practice { .. } | .Hover { .. } | .Roll { msg: .Hover { .. } }

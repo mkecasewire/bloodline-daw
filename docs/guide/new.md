@@ -21,6 +21,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Ten good ones to start with
 
+- **Put an echo on one word only.** Drag across the word and choose **Throw the selected words**, or hold the key **X** or a pad
+  while the song plays. **By itself** catches the end of each phrase. [Mix and master](mixing.md)
+
 - **Learn Bloodline with short tours.** A small box says one thing to do in the real app and goes on once you've done
   it. [First steps…](app) See [Your first song](README.md).
 - **Start in a style.** Begin with a [beat](words.md#beat), a whole song, a voice track, empty [loops](words.md#loop) or one of eight styles, from house
@@ -167,7 +170,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Open scores of MuseScore as they are.** Drop a `.mscz` file of MuseScore 1 to 4 on the [arrangement](words.md#arrangement). Chord names,
   repeats, words and loudness come along, and a preview shows what stays out. [Import sheet music…](app) See [Open
   songs from other programs](import.md).
-- **Print a score.** View the song or one part on A4 or Letter paper. [Show as sheet music](app) See [Sheet
+- **Print a score.** View the song or one part on A4 or Letter paper. The tempo stands above it. [Show as sheet music](app) See [Sheet
   music](sheet-music.md).
 - **Keep your choices for printed notes.** Tablature, drum notes, chord names and the paper stay with the song, and
   more staves fit on a page. See [Sheet music](sheet-music.md).
@@ -183,6 +186,10 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Play by hand
 
+- **Play through the ASIO driver of your interface.** On Windows, with the companion, choose the driver, its buffer and its outputs, and see about how
+  long a key takes to reach your ear. [Preferences: Audio](app) See [Sound problems](sound.md).
+- **Give the headphones their own outputs of an ASIO interface.** Choose another pair of the driver for the click and what you mark **Listen
+  first**, exactly in time with Main. [Second output…](app) See [Sound problems](sound.md).
 - **Control surfaces with motor faders.** Mackie Control desks follow the song and automation (leaving any touched fader
   alone), skip hidden tracks, switch V-pots between pan and sends, and can pair two desks as sixteen faders. Tested with
   a stand-in simulator. [Preferences: Controllers](app) See [Synths and drum machines on your desk](hardware.md).
@@ -241,6 +248,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   takes it back. [Who plays which track…](app) See [Play an instrument](playing.md).
 - **See your pitch while singing.** Follow the notes of a track or recording and practise the places furthest off.
   [Sing along…](app) See [Practise along with a song](practice.md).
+- **Record several inputs through a sound driver.** On Windows, choose each input by name and record them together.
+  The driver reports the delay. [Show the recording panel](app) See [Recording](recording.md).
 - **Talk to the singer in another room.** Choose a microphone in [Talk to the band…](app) and hold **Shift+F8**.
   The music gets quieter only in the headphones. See [Recording](recording.md).
 - **Record several players into the launcher.** The round button fills a cell in the row for every armed track, each from its own keyboard
@@ -315,6 +324,16 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Start from 32 new sounds and chains.** Fourteen sounds for **Six operators**, ten for **Four sounds**, and eight chains for voice,
   drums and bass that work on a part of the sound with **Split**. [Ready chains of effects…](app) Read more in
   [Each instrument in detail](each-instrument.md) and [Effects](effects.md).
+- **Play Junebug, a warm synth with a wide chorus.** It has 64 sounds, from strings and brass to basses and wind. It comes from Synthin by
+  binpas. [Instrument of the track](app) Read more in [Each instrument in detail](each-instrument.md).
+- **Play synth-80, a big synth for brass and slow pads.** Each key plays two layers, and it has 16 sounds. It comes from Synthin
+  by binpas. [Instrument of the track](app) Read more in [Each instrument in detail](each-instrument.md).
+- **Play Juniper, a synth for wide pads, brass and arpeggios.** It can play two sounds at once or split the keyboard, and has
+  16 sounds. It comes from Synthin by binpas. [Instrument of the track](app) Read more in [Each instrument in detail](each-instrument.md).
+- **Play Minnow, a fat synth for basses and leads.** It has three oscillators and 24 sounds. It comes from Synthin by
+  binpas. [Instrument of the track](app) Read more in [Each instrument in detail](each-instrument.md).
+- **Play Sibyl, a synth for sharp leads, bells and strange noises.** Its oscillators can move each other, and it has 40 sounds. It
+  comes from Synthin by binpas. [Instrument of the track](app) Read more in [Each instrument in detail](each-instrument.md).
 - **Go through the sounds of Drip Synth by ear.** Choose a group or a kind in its panel, or type a word, and press the arrow keys while the
   song plays. One **Undo** takes back the whole tour. Read more in [Each instrument in detail](each-instrument.md).
 - **Play the 377 sounds of Drip Synth.** Choose **Drip Synth** on an instrument track and pick one in the list, from basses to
@@ -459,6 +478,11 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   the song. [Programs of the hardware synth…](app) See [Synths and drum machines on your desk](hardware.md).
 - **Play a hardware synth through note effects.** Hold a chord to hear an arpeggio on the connected device. The
   sustain pedal works there too. See [Synths and drum machines on your desk](hardware.md).
+- **Hear the room and the effects of a Decent Sampler instrument.** Its reverb, delay, room recording and other effects
+  come onto the track, and its knobs for them become macros. See [SF2, SFZ and other sampled instruments](soundfonts.md).
+- **Move the knobs of Decent Sampler instruments.** Knobs of the file are sliders in the instrument panel, menus that
+  switch groups are playing styles, and vibrato and the modulation wheel work. See [SF2, SFZ and other sampled
+  instruments](soundfonts.md).
 - **Play Decent Sampler instruments.** Drop the folder of a preset or a library file and choose a sound. [Open a
   Decent Sampler instrument…](app) See [SF2, SFZ and other sampled instruments](soundfonts.md).
 - **Open MPC programs with their samples.** Drop the folder of a pack with `.xpm` files. Pads go on a drum machine
@@ -472,6 +496,12 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Arrange clips and parts
 
+- **Change all selected clips or tracks without a panel.** Press **Ctrl+K** for louder, quieter, fades, pitch, reverse, colours and
+  more, or do what **Clean up**, **Correct pitch** and **Even out** did last once more. See
+  [Keyboard and mouse shortcuts](shortcuts.md).
+- **Know a track by its colour.** Drums, basses, voices and seven other kinds get a colour each, in a whole song at once or by
+  itself for new tracks. A small drawing beside the name shows the kind. [Colour tracks by kind…](app) See [Arrange
+  audio](arrangement.md).
 - **Lock what is finished.** A locked clip or track plays and can be copied, but a wrong drag no longer moves it. The line at the bottom says why, with
   **Unlock**. [Lock clips against changes, or unlock them](app) Read more in [The arrangement](arrangement.md).
 - **Edit a podcast without cutting its music.** Take time out and the music under the voices can run on, hear **Cut out pauses…** before you
@@ -659,7 +689,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Compare your mix with the file you sent yesterday.** The last three exports of a song stay in the browser. Switch to one
   with **Q**, equally loud and at the same place, or let a blind test tell which you like better. [Reference
   songs…](app) See [Finish a mix for release](finish.md).
-- **Compare your mix with a finished song.** Add a reference, play your mix and press **Q** to switch at the same
+- **Compare your mix with a finished song.** Drop a song on the open reference panel, play your mix and press **Q** to switch at the same
   loudness. [Reference songs…](app) See [Measure, check and compare a mix](check-mix.md).
 - **Match the sound of a song you like.** Compare your mix with a finished song and get settings for an equaliser, a
   compressor and a [limiter](words.md#limiter) that bring it closer. [Match a song…](app) See [Measure, check and compare a
@@ -997,6 +1027,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Open songs from Ableton Live
 
+- **Keep the effect racks of Ableton Live in one place.** A rack with two to four chains of effects becomes a **Split** on the same track,
+  with the level, pan, mute and solo of each chain, and its macros. [Import from Ableton…](app) See [From Ableton Live](ableton.md).
 - **Keep wide bends from Live and REAPER.** A bend of an octave now stays an octave when you import a set or a project, and so do bends of single
   notes. They also go to REAPER and Ableton Live when you save for those. Read more in [Ableton Live sets](ableton.md).
 - **Find the missing audio of all imports at once.** Every Ableton set or clip that you add to a song now has a list of its own. Click
@@ -1199,6 +1231,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   at the bottom right turns it off. [Explain controls on or off](app) See [Your first song](README.md).
 - **Find any command by typing.** Press **Ctrl+K** and type what you want to do. See [Keyboard and mouse
   shortcuts](shortcuts.md).
+- **Do several commands with one key.** Put them in order under a name, or let Bloodline write down what you do next. One
+  undo takes back all of it, and five are there to start with. [My chains…](app) See [Keyboard and mouse
+  shortcuts](shortcuts.md).
 - **Use the keys you know from another program.** Start from those of Ableton Live, FL Studio, Logic, Cubase or
   REAPER, and see first what changes. [Preferences: Keyboard](app) See [Keyboard and mouse shortcuts](shortcuts.md).
 - **Start from your own template.** Keep the tracks, effects and routes of a song under a name, with or without its
@@ -1221,7 +1256,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Zoom with Ctrl and + or -.** They zoom the song in and out, as **+** and **-** alone do. Choose the size of the
   interface in the preferences instead. [Preferences: Appearance](app) See [Keyboard and mouse
   shortcuts](shortcuts.md).
-- **Tell tracks apart without relying on hue.** **Track colours: Easy to tell apart** shows neighbouring colours in different
+- **Tell tracks apart without relying on hue.** **Easy to tell apart**, under **Colours of tracks…**, shows neighbouring colours in different
   brightness, too. Songs stay as they are. Meters have a line where it gets too loud, and muted clips, muted notes and
   automated sliders are marked with a letter or a line. [Preferences: Appearance](app) See [Your first song](README.md).
 - **Make your own colours.** Choose a light, dark or high contrast theme, one of four ready palettes or your own, and

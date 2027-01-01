@@ -192,7 +192,7 @@ It plays the same notes live, in the arrangement, in the launcher, frozen and ex
 
 ## Ornaments: trills, grace notes and turns
 
-Open **FX** on an instrument track, press **+ Add** and choose **Notes › Ornaments**. Hold a key and it trills. It works for clips, the
+Open **FX** on an instrument track, press **+ Add** and choose **Single notes › Ornaments**. Hold a key and it trills. It works for clips, the
 launcher and what you play, and they all play the same notes. The clips keep only the notes you wrote.
 
 - **Ornament** is a **Grace note**, a **Turn**, a **Mordent**, a **Trill** or a **Roll** as on an Irish flute. A trill goes on until you

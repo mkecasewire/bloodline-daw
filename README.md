@@ -530,6 +530,9 @@ The sound engine of Six operators comes from Music Synthesizer for Android and [
 [Apache License 2.0](drip/LICENSE-Apache-2.0.txt), by way of [Drip Synth](https://github.com/jondot/dripsynth), under the [MIT licence](drip/LICENSE). See
 [the notice](drip/NOTICE).
 
+Junebug, synth-80, Juniper, Minnow and Sibyl come from [Synthin](https://github.com/binpas/synthin) by binpas, with the permission of its creator.
+Synthin has no licence of its own, so the MIT licence does not cover them. See [the notice](synthin/NOTICE).
+
 ASIO is a trademark of Steinberg Media Technologies GmbH.
 
 Parts of the reader for Decent Sampler instruments come from [KONTRA](https://github.com/DerpcatMusic/KONTRA) by DerpcatMusic and

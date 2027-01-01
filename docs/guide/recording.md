@@ -30,7 +30,7 @@ browser's microphone permission, close other apps using it and click **Try again
 
 Choose the singer's headphones under [Second output…](app). Open [Talk to the band…](app), choose a separate microphone
 and hold **Hold to talk** or **Shift+F8**. The key also works after you close the window. A red light shows when the
-band can hear you, even in the large stage view. Your voice goes only to the second output. The music there drops by
+band can hear you, even in the large stage view. This does not work while an ASIO driver plays. Your voice goes only to the second output. The music there drops by
 12 dB and returns to its old level when you let go, leave the window or reach five minutes.
 
 Recording turns Talk off unless you tick **Allow Talk during recording**. Even then you need a different microphone
@@ -127,6 +127,7 @@ as you like, then press **Space** or **Stop**.
 - You can move the mark while it waits. If it never ends, the room is louder than the mark: drag it to the right.
 - Every piece is stored as soon as it ends. After a crash, the one you were recording comes back too.
 - Closing the window does not end the waiting. The line at the bottom says what happens.
+- Notes are not recorded meanwhile, also on an armed instrument track. **Keep what I just played** puts them on their tracks afterwards.
 
 ## Record the song itself
 
@@ -268,7 +269,8 @@ It replaces what the track had there. One undo takes the whole recording back.
 
 - Notes land where you heard them, so a slow sound output does not make them late.
 - A note played just before the start belongs to the first beat. Keys you still hold end with the recording.
-- Turn on **On the grid** before you record to move the start of each note to the nearest grid line.
+- Turn on **On the grid** before you record to move the start of each note to the nearest grid line. While **Grid** says
+  **Adaptive** or **Off**, that is the nearest sixteenth.
 
 The sustain pedal and the [pitch](words.md#pitch) and modulation wheels are recorded too. While the computer keys play notes, use the buttons
 instead of shortcuts; **Esc** gives the shortcuts back.

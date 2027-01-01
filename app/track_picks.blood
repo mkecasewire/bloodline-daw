@@ -48,20 +48,27 @@ pub fn Model.choose_more(mut m: Model, id: u32, through: bool) {
 /// Mutes or solos the track and those selected with it, all to the state that the track itself gets.
 pub fn Model.switch_tracks(mut m: Model, id: u32, solo: bool) {
     let on = if m.song.track(id) is .Some(t) { if solo { !t.solo } else { !t.mute } } else { return }
-    m.song.begin()
-    for x in m.along(id) { let _ = if solo { m.song.set_track_solo(x, on) } else { m.song.set_track_mute(x, on) } }
-    m.song.commit()
+    let all = m.along(id)
+    m.song.begin_beside()
+    let _ = m.lasting({ mut m =>
+        for x in all { let _ = if solo { m.song.set_track_solo(x, on) } else { m.song.set_track_mute(x, on) } }
+        true
+    })
+    m.song.commit_beside()
 }
 
 /// Colours the track and those selected with it.
 pub fn Model.colour_tracks(mut m: Model, id: u32, colour: u32) {
     m.song.begin()
-    for x in m.along(id) { let _ = m.song.set_track_colour(x, colour) }
+    for x in m.along(id) {
+        if m.song.track(x).is_some() { m.keep_hue(x) }
+        let _ = m.song.set_track_colour(x, colour)
+    }
     m.song.commit()
 }
 
 // Whether a track is in one of these groups, at any depth.
-priv fn Model.inside(m: Model, id: u32, groups: Vec<u32>) -> bool {
+fn Model.inside(m: Model, id: u32, groups: Vec<u32>) -> bool {
     let at = if m.song.track(id) is .Some(t) { t.group } else { 0 }
     while m.song.track(at) is .Some(t) {
         if groups.contains(at) { return true }
@@ -78,6 +85,7 @@ pub fn Model.duplicate_tracks(mut m: Model, all: Vec<u32>) {
     for id in ids {
         let height = m.height(id)
         if m.song.duplicate_track(id) is .Some(copy) {
+            m.mark_copy(id, copy)
             m.set_height(copy, height)
             made.push(copy)
         }

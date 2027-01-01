@@ -171,6 +171,6 @@ priv fn draw_passed(mut v: ui.View<Msg>, passed: [Passed], x: session.Device, w:
         write(mut v, name, 8.0, top, 70.0, 13.0, TEXT, ui.Font.sized(10.0, ui.FACE_SEMIBOLD))
     }
     if passed.is_empty() {
-        write(mut v, if x.on { "Play the song to see the sound" } else { "Switched off" }, 6.0, h / 2.0 - 7.0, w - 12.0, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Center))
+        write(mut v, if x.on { "Play to see it" } else { "Switched off" }, 6.0, h / 2.0 - 7.0, w - 12.0, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Center))
     }
 }

@@ -36,6 +36,8 @@ pub fn Session.leave_unheard(mut s: Session) -> LeftBehind {
         if s.is_covered(x.id) { out.covered += 1 } else { out.unused += 1 }
     }
     let kept = [x.id for x in s.samples if uses(s.p, x.id)]
+    // A track can still have the name of a recording that goes.
+    let gone = [(x.name.clone(), "Audio") for x in s.samples if !has(kept, x.id)]
     s.samples.retain { x => has(kept, x.id) }
     s.stretches = []
     let fades = heard_clips(s.samples, s.p)
@@ -54,7 +56,7 @@ pub fn Session.leave_unheard(mut s: Session) -> LeftBehind {
         out.beyond += silence_rest(mut s.samples[k], heard)
         s.given.push((s.samples[k].id, move heard))
     }
-    leave_names(mut s)
+    leave_names(mut s, move gone)
     clear_history(mut s)
     s.rev += 1
     out
@@ -323,7 +325,7 @@ priv fn silence_rest(mut x: Sample, parts: [(u64, u64)]) -> f64 {
 }
 
 // Recordings get numbers for names, and so do clips and tracks that are called after them.
-priv fn leave_names(mut s: Session) {
+priv fn leave_names(mut s: Session, move gone: Vec<(str, str)>) {
     let names: Vec<(str, str)> = []
     for i in 0..s.samples.len() {
         let old = s.samples[i].name.clone()
@@ -332,6 +334,11 @@ priv fn leave_names(mut s: Session) {
         if dot > 0 { names.push((old[0..dot].clone(), new.clone())) }
         names.push((move old, new.clone()))
         s.samples[i].name = new
+    }
+    for (old, new) in gone {
+        let dot = old.rfind(".") ?? 0
+        if dot > 0 { names.push((old[0..dot].clone(), new.clone())) }
+        names.push((old.clone(), new.clone()))
     }
     for c in mut s.p.clips { c.name = called(names, c.name) }
     for c in mut s.p.cells { if c.clip.clone() is .Some(x) { c.clip = .Some(CellClip { name: called(names, x.name), ..x }) } }

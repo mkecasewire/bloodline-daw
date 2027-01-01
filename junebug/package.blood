@@ -1,0 +1,5 @@
+/// Junebug of Synthin: its voices, and how they join the engine of `synthkit`. See ../NOTICE.
+Package {
+    name: "junebug"
+    deps: [Dep { name: "catalog", caps: [] }, Dep { name: "synthkit", caps: [] }]
+}
