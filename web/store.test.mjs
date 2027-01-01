@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { putInFolder, setState } from './song-folders.js'
 import { test } from 'node:test'
-import { readBackup, writeBackup } from './backup.js'
+import { readBackup, readSong, writeBackup } from './backup.js'
+import { alreadyHere, broughtSummary } from './move-songs.js'
 import { packProject, unpackProject } from './bundle.js'
 import { mainParts } from '../tools/main_parts.mjs'
 import { decodeToStore, partsOf, PIECE } from './long-import.js'
@@ -1775,6 +1776,29 @@ test('versions of a backup come in one by one, share their audio, and one withou
   env.now += 31 * 24 * 60 * 60 * 1000
   await s.saveProject(song('changed', [{ id: 1 }]))
   assert.deepEqual((await s.versions()).filter(({ time }) => time <= old).map(({ id }) => id), [older])
+})
+
+test('bringing back an empty song between two others counts only rows kept and offers none again', async () => {
+  const store = await browser().open()
+  const rows = ['First', 'Empty', 'Last'].map((name, id) => ({ id, name, changed: 1000 + id, seconds: id === 1 ? 0 : 5 }))
+  const empty = new TextEncoder().encode(JSON.stringify({ version: 1, project: { name: 'Empty', bpm: 120, tracks: [], clips: [] }, samples: [] }))
+  const parts = []
+  await writeBackup({
+    songs: rows, read: async id => ({ json: id === 1 ? empty : song(rows[id].name), samples: new Map(), missing: 0 }),
+    open: async () => ({ most: Infinity, put: async (data, at) => void parts.push({ at, data: new Blob([data]) }), close() {}, abort() {} }),
+  })
+  const backup = new Blob(parts.sort((a, b) => a.at - b.at).map(part => part.data))
+  const { songs } = await readBackup(backup)
+  const { bringBack } = mainParts(['bringBack'], {
+    store, readSong, broughtSummary, setState, putInFolder, checkProject: (_, data) => data,
+    switchSong: enter => enter(), bringVersions: async () => '', replaceSong() {},
+  })
+  const choice = { songs: songs.map(song => ({ song })), all: songs, templates: [] }
+  const { text, now } = await bringBack(choice, () => {}, new AbortController().signal)
+  assert.equal(now.length, 3, text)
+  assert.ok(text.startsWith(`Brought back ${now.length} of 3 songs.`))
+  const matched = new Set()
+  assert.deepEqual((await readBackup(backup)).songs.filter(song => !alreadyHere(now, song, matched)), [])
 })
 
 test('a backup counts the versions whose data cannot be read', async () => {

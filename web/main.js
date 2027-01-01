@@ -7458,7 +7458,7 @@ async function bringBack({ songs, all, templates, sounds, settings: values }, pr
         // Its audio is let go of before the versions come.
         const stored = await readSong(song).then((unpacked) => {
           const { json, samples, plugins } = checkProject(song.name, unpacked)
-          return store.openProject(json, samples, undefined, undefined, plugins)
+          return store.openProject(json, samples, undefined, undefined, plugins, { restored: true })
         })
         // openProject can succeed in memory alone. The list row is committed with the song and its audio.
         let saved = false
