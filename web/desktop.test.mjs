@@ -69,6 +69,35 @@ test('a Linux package requiring manual updates offers the release page only on r
   assert.deepEqual(messages, [])
 })
 
+test('too little room for an update is said with what to free, and the button tries again', async t => {
+  let button, full = 190
+  const messages = [], prefs = []
+  globalThis.bloodlineDesktop = {
+    async ask(name) {
+      if (name === 'about') return { version: '0.1.0', packaged: true, missing: ['sound server', 'MIDI sequencer'] }
+      if (name === 'checkUpdate') return { version: '0.1.1' }
+      if (name === 'downloadUpdate') return full ? { full } : undefined
+      assert.fail(name)
+    },
+  }
+  t.after(() => { delete globalThis.bloodlineDesktop })
+  t.mock.method(globalThis, 'setInterval', () => {})
+  const { desktopUpdates } = await import('./desktop.js?full')
+  desktopUpdates({
+    settings: new Map(), preferences: (...words) => prefs.push(words), withdraw() {}, inform: text => messages.push(text),
+    offer(text, label, act) { button = { text, label, act } },
+  })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(prefs, [['0.1.0', true, 'sound server, MIDI sequencer']])
+  assert.doesNotMatch(button.text, /room/)
+  await button.act()
+  assert.match(button.text, /too little room.*190 MB.*this version stays/)
+  assert.equal(button.label, 'Download')
+  full = 0
+  await button.act()
+  assert.match(messages.at(-1), /0\.1\.1 is ready/)
+})
+
 test('a Mac is told what to do with the new version, and a broken release only on request', async t => {
   let release = {}, daily, button
   const messages = [], asked = []

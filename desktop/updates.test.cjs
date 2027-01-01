@@ -3,7 +3,7 @@ const { test } = require('node:test')
 const { createServer, request } = require('node:http')
 const { EventEmitter, once } = require('node:events')
 const { createHash } = require('node:crypto')
-const { mkdtempSync, rmSync, readFileSync, writeFileSync } = require('node:fs')
+const { mkdtempSync, rmSync, readFileSync, readdirSync, writeFileSync } = require('node:fs')
 const { tmpdir } = require('node:os')
 const { join } = require('node:path')
 const { NsisUpdater, AppImageUpdater, DebUpdater, MacUpdater } = require('electron-updater')
@@ -86,11 +86,12 @@ test('Linux reads only latest-linux.yml, verifies the AppImage and leaves Debian
   assert.equal(packageKind(true, 'linux', folder), 'deb')
 
   let damaged = true, listed = [file]
+  let free = 1e9
   const requests = [], pages = []
   const server = createServer((req, res) => {
     const path = req.url.split('?')[0]
     requests.push(path)
-    if (path === '/latest-linux.yml') res.end(JSON.stringify({ version, files: listed.map(url => ({ url, sha512 })) }))
+    if (path === '/latest-linux.yml') res.end(JSON.stringify({ version, files: listed.map(url => ({ url, sha512, size: image.length })) }))
     else if (path === '/' + file) res.end(damaged ? 'broken' : image)
     else res.writeHead(404).end()
   })
@@ -110,10 +111,15 @@ test('Linux reads only latest-linux.yml, verifies the AppImage and leaves Debian
     // No Electron process to quit. Use the actual file replacement on the temporary image.
     updater.quitAndInstall = () => {
       assert.equal(kind, 'image')
-      assert.equal(updater.install(true, false), true)
+      const room = free
+      assert.equal(updater.install(true, false), room > 1e8)
+      updater.quitAndInstallCalled = false // As the real one does after a refusal.
     }
     const handlers = {}
-    handlers.close = configure((key, work) => { handlers[key] = work }, updater, feed, kind, url => pages.push(url))
+    handlers.close = configure((key, work) => { handlers[key] = work }, updater, feed, kind, url => pages.push(url), path => {
+      assert.equal(path, folder)
+      return { bavail: free / 1000, bsize: 1000 }
+    })
     return handlers
   }
   const deb = connect('deb', DebUpdater)
@@ -136,7 +142,24 @@ test('Linux reads only latest-linux.yml, verifies the AppImage and leaves Debian
   app.close(true)
   assert.equal(readFileSync(current, 'utf8'), 'previous version')
   damaged = false
+  // Too little room: nothing is loaded, and the page gets the megabytes that it needs.
+  free = 1e6
+  assert.deepEqual(await app.checkUpdate(), { version, full: 34 })
+  const loads = requests.length
+  assert.deepEqual(await app.downloadUpdate(version), { full: 34 })
+  assert.equal(requests.length, loads)
+  free = 1e9
   await app.downloadUpdate(version)
+  // The disk fills up after the download. The library itself is asked to install, and the old file stays.
+  free = 1e6
+  const before = readdirSync(folder)
+  app.close(true)
+  assert.equal(readFileSync(current, 'utf8'), 'previous version')
+  assert.deepEqual(readdirSync(folder), before)
+  assert.deepEqual(await app.checkUpdate(), { version, full: 34 })
+  assert.deepEqual(await app.downloadUpdate(version), { full: 34 })
+  free = 1e9
+  assert.deepEqual(await app.checkUpdate(), { ready: version })
   app.close(false)
   assert.equal(readFileSync(current, 'utf8'), 'previous version')
   app.close(true)
