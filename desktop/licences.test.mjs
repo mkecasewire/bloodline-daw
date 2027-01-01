@@ -19,7 +19,7 @@ test('About includes every packed notice and packing fails if any licence is mis
   put(runtime + 'bin/napi-v6/win32/x64/DirectML.dll')
   put('resources/companion/BloodlineCompanion.exe')
   const files = ['LICENSE.electron.txt', 'LICENSES.chromium.html', updater + 'LICENSE',
-    'resources/site/bloodsynth/LICENSE.txt', 'resources/site/drip/LICENSE.txt',
+    'resources/site/bloodsynth/LICENSE.txt', 'resources/site/bloodsound/NOTICE.txt', 'resources/site/drip/LICENSE.txt',
     'resources/site/drip/NOTICE.txt', 'resources/site/drip/LICENSE-Apache-2.0.txt']
   for (const file of files) put(file)
   await afterPack({ appOutDir })
@@ -47,7 +47,7 @@ test('on a Mac the notices lie within the program, with those of the companion',
   }
   put('app/node_modules/lazy-val/package.json')
   writeFileSync(join(resources, 'app/node_modules/lazy-val/package.json'), JSON.stringify({ name: 'lazy-val', version: '1.0.5', author: 'A Maker', license: 'MIT' }))
-  for (const file of ['LICENSE.electron.txt', 'LICENSES.chromium.html', 'site/bloodsynth/LICENSE.txt', 'site/drip/LICENSE.txt',
+  for (const file of ['LICENSE.electron.txt', 'LICENSES.chromium.html', 'site/bloodsynth/LICENSE.txt', 'site/bloodsound/NOTICE.txt', 'site/drip/LICENSE.txt',
     'site/drip/NOTICE.txt', 'site/drip/LICENSE-Apache-2.0.txt', 'companion/Bloodline Companion.app/Contents/Info.plist']) put(file)
   await afterPack({ appOutDir })
   const list = JSON.parse(readFileSync(join(resources, 'site/licences/index.json'), 'utf8'))
