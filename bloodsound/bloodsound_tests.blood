@@ -61,3 +61,64 @@ test "a setting changes the sound of blood-sound and an instrument without it ig
     }
     assert same == ""
 }
+
+// Plays `index` of a new family in blocks of `block`: notes, settings, Stop and a rest, at frames that fit no step.
+priv fn bs_cut(kind: u32, index: u64, key: u32, block: u64) -> Vec<f32> {
+    let .Some(i) = Family.new(kind, 48000.0) else { assert false; return [] }
+    assert i.set(catalog.BS_INSTRUMENT, index.to_f64())
+    let out: Vec<f32> = Vec.filled(30000, 0.0)
+    let right: Vec<f32> = Vec.filled(30000, 0.0)
+    let at: u64 = 0
+    for (event, until) in [(0u32, 333u64), (1, 1001), (2, 2050), (3, 3333), (4, 4001), (5, 4100), (6, 5555), (7, 5600), (1, 7777), (8, 9001), (5, 12345), (9, 12400), (3, 14321), (0, 30000)] {
+        match event {
+            0 => { let _ = i.press(key, key.to_f64(), 0.8, false) }
+            1 => { let _ = i.press(key + 4, key.to_f64() + 4.0, 0.5, true) }
+            2 => for k in 0..catalog.bloodsound_controls(i.kind) { assert i.set(catalog.BS_CONTROLS + k.to_u32(), 0.6) }
+            3 => i.note_off(key)
+            4 => { assert i.set(catalog.BS_LEVEL, 0.9) }
+            5 => i.silence()
+            6 => for k in 0..catalog.bloodsound_controls(i.kind) { assert i.set(catalog.BS_CONTROLS + k.to_u32(), -0.4) }
+            7 => { let _ = i.press(key, key.to_f64(), 1.0, false) }
+            8 => { let _ = i.press(key + 7, key.to_f64() + 7.3, 0.3, false) }
+            _ => for k in 0..catalog.bloodsound_controls(i.kind) { assert i.set(catalog.BS_CONTROLS + k.to_u32(), 0.0) }
+        }
+        while at < until {
+            let to = std.num.min(until, at + block)
+            assert i.render(mut out[at..to], mut right[at..to])
+            at = to
+        }
+    }
+    out
+}
+
+test "every instrument of blood-sound sounds the same with every block size" {
+    let differs = ""
+    for kind in FAMILIES {
+        for index in 0..catalog.bloodsound_count(kind) {
+            let .Some(entry) = catalog.bloodsound_at(kind, index) else { assert false; return }
+            let whole = bs_cut(kind, index, entry.home, 4096)
+            assert whole.any({ x => x.abs() > 0.001 })
+            for block in [7u64, 128] { if bs_cut(kind, index, entry.home, block) != whole { differs = "${differs} ${entry.id}/${block}" } }
+        }
+    }
+    assert differs == ""
+}
+
+test "a note of blood-sound starts at once from rest and at most 63 frames late while others sound" {
+    // Both play the same second note, one of them as early as the step allows.
+    for (early, late) in [(128u64, 128u64), (128, 65), (192, 129)] {
+        let out: Vec<Vec<f32>> = []
+        for second in [early, late] {
+            let .Some(i) = Family.new(catalog.BS_MALLETS, 48000.0) else { assert false; return }
+            let (l, r) = ([0.0f32; 1024], [0.0f32; 1024])
+            let rest = second % 64
+            assert i.render(mut l[..rest], mut r[..rest])
+            assert i.press(60, 60.0, 0.8, false)
+            assert i.render(mut l[..second], mut r[..second])
+            assert i.press(67, 67.0, 0.8, false)
+            assert i.render(mut l[second..], mut r[second..])
+            out.push(l.to_vec())
+        }
+        assert out[0] == out[1]
+    }
+}
