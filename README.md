@@ -408,7 +408,7 @@ Windows, Mac and Linux.
 On Windows 10 or 11:
 
 1. Download **BloodlineCompanion.exe** from its [download page](https://github.com/mkecasewire/bloodline-daw/releases/tag/companion), put it in a
-   folder where it can stay, and open it. Nothing is installed. The file is not signed, so Windows may say "Windows protected your PC". If you
+   folder where it can stay, and open it. Nothing is installed. The file is signed, but Windows may still say "Windows protected your PC" at first. If you
    trust the download, click **More info** and **Run anyway**. You can also [build it yourself](companion/README.md).
 2. In Bloodline, open **Preferences › Plugins** and click **Show a code**. If the browser asks whether
    the page may access other apps and services on this device, choose **Allow**.
