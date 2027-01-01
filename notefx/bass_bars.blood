@@ -1,0 +1,122 @@
+/// The bars that `BassPlayer` counts: which beats its line may play, and which of them are strong.
+///
+/// The time signatures come as a course with the number `SONG_BARS`. Without one there are four quarter notes in a bar.
+namespace notefx
+
+/// The number of the course that tells `BassPlayer` the time signatures of the song: the beat where each begins, and as its value the
+/// quarter notes in a bar, or for other bars the notes in it plus 256 times the note value plus 8192 times the accented notes as bits.
+pub const SONG_BARS: u32 = 1002
+
+/// Absorbs rounding when a time on the clock is looked up in its bar.
+priv const BASS_TOUCH: f64 = 0.000001
+
+/// A bar. In eighths and sixteenths the accented notes are its pulses, in others the quarter notes.
+@derive(Copy)
+priv struct BassBar { start: f64, long: f64, note: f64, strong: u32, pulses: i64 }
+
+/// A place of the line: a pulse of its bar or what lies between two, and how long it is to the next one.
+@derive(Copy)
+struct BassPlace {
+    pulse: i64
+    off: bool = false
+    /// How many pulses the bar has. Bars of 8, 12 and 16 count as bars of four.
+    pulses: i64
+    bar: f64
+    long: f64
+    /// How far after the pulse, in beats.
+    late: f64 = 0.0
+}
+
+/// The pulse that is strong after the first one.
+fn BassPlace.half(p: BassPlace) -> i64 { (p.pulses + 1) / 2 }
+
+/// Whether the values of a course can be time signatures.
+fn valid_bass_bars(points: [(f64, f64)]) -> bool {
+    !(points.any { p =>
+        if !(p.1 >= 1.0 && p.1 < 536_870_912.0) || std.f64.floor(p.1) != p.1 { return true }
+        let word = p.1.to_u64()
+        let (beats, value, strong) = (word % 256, word / 256 % 32, word / 8192)
+        beats < 1 || beats > 16 || !(value is 0 | 2 | 4 | 8 | 16) || (value >= 8 && (strong % 2 == 0 || strong >> beats.to_u32() != 0))
+    })
+}
+
+priv fn bass_bar_of(word: u64, start: f64) -> BassBar {
+    let value = if word / 256 % 32 == 0 { 4u64 } else { word / 256 % 32 }
+    let note = 4.0 / value.to_f64()
+    let long = (word % 256).to_f64() * note
+    if value < 8 { return BassBar { start, long, note: 1.0, strong: 0, pulses: long.to_i64() } }
+    let strong = (word / 8192).to_u32()
+    let pulses: i64 = 0
+    for i in 0..16u32 { if (strong >> i) & 1 == 1 { pulses += 1 } }
+    BassBar { start, long, note, strong, pulses }
+}
+
+/// The bar at a beat of the line, which counts from `Effect.grid`. While the song stands still, bars count from the chord, in the signature
+/// where the song stands.
+priv fn Effect.bass_bar(e: Effect, at: f64) -> BassBar {
+    let beat = if e.playing { at } else { e.at }
+    let lo: u64 = 0
+    let hi = e.bars.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if e.bars[mid].0 <= beat + BASS_TOUCH { lo = mid + 1 } else { hi = mid }
+    }
+    let (from, word) = if e.bars.is_empty() { (0.0f64, 4u64) } else { e.bars[std.num.max(lo, 1) - 1] }
+    let b = bass_bar_of(word, if e.playing { from } else { 0.0 })
+    BassBar { start: b.start + std.f64.floor((at - b.start + BASS_TOUCH) / b.long) * b.long, ..b }
+}
+
+/// Where a pulse begins in its bar. The one after the last is the end of the bar.
+priv fn BassBar.pulse_at(b: BassBar, pulse: i64) -> f64 {
+    if pulse >= b.pulses { return b.long }
+    if b.strong == 0 { return pulse.to_f64() }
+    let left = pulse
+    for i in 0..16u32 {
+        if (b.strong >> i) & 1 == 0 { continue }
+        if left == 0 { return i.to_f64() * b.note }
+        left -= 1
+    }
+    b.long
+}
+
+/// How far after its pulse the line plays off the beat: half a quarter note, or the last of three eighths.
+priv fn BassBar.off_at(b: BassBar, pulse: i64) -> f64 {
+    let long = b.pulse_at(pulse + 1) - b.pulse_at(pulse)
+    let notes = std.f64.round(long / b.note)
+    if b.strong == 0 || notes < 2.0 { long / 2.0 } else { std.f64.ceil(notes / 2.0) * b.note }
+}
+
+/// The time on the clock of the first place at or after `from`. With `offs`, those between the pulses count too.
+fn Effect.next_bass_place(e: Effect, from: f64, offs: bool) -> f64 {
+    let b = e.bass_bar(from - e.grid)
+    for pulse in 0..b.pulses {
+        let time = e.grid + (b.start + b.pulse_at(pulse))
+        if time >= from { return time }
+        if offs {
+            let off = e.grid + (b.start + b.pulse_at(pulse) + b.off_at(pulse))
+            if off >= from { return off }
+        }
+    }
+    e.grid + (b.start + b.long)
+}
+
+/// The place at a time on the clock, or the last one before it.
+fn Effect.bass_place(e: Effect, time: f64, offs: bool) -> BassPlace {
+    let b = e.bass_bar(time - e.grid)
+    let inside = time - e.grid - b.start + BASS_TOUCH
+    let pulse = b.pulses - 1
+    while pulse > 0 && b.pulse_at(pulse) > inside { pulse -= 1 }
+    let (at, next, off_at) = (b.pulse_at(pulse), b.pulse_at(pulse + 1), b.off_at(pulse))
+    let off = offs && at + off_at <= inside
+    let fours = b.pulses % 4 == 0
+    BassPlace {
+        pulse: if fours { pulse % 4 } else { pulse }, off, pulses: if fours { 4 } else { b.pulses }, bar: b.long
+        long: if !offs { next - at } else if off { next - at - off_at } else { off_at }, late: inside - at
+    }
+}
+
+/// The first place of a bar at this time, for a chord that begins anywhere in it.
+fn Effect.first_bass_place(e: Effect, time: f64, offs: bool) -> BassPlace {
+    let b = e.bass_bar(time - e.grid)
+    e.bass_place(e.grid + b.start, offs)
+}
