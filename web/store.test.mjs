@@ -17,10 +17,13 @@ const fromKey = (key) => (String(key).startsWith('[') ? JSON.parse(key) : key)
 // Only the IndexedDB operations used by store.js. Run requests in order, including
 // any added by onsuccess. A tab closing before commit loses the entire transaction.
 function browser(stores = {}) {
+  const refuse = () => { throw new DOMException('A mutation operation was attempted on a database that did not allow mutations.', 'InvalidStateError') }
   const env = {
     now: 1700000000000, messages: [], owner: true, quota: 0, crash: Infinity,
     // How many more values the disk takes before `quota` counts.
     room: 0,
+    // As Firefox does: after a write that found the disk full, the next transaction can only delete.
+    firefox: false, full: false,
     open: (wanted, options) => openStore((message) => env.messages.push(message), () => env.now, wanted, options),
     audioCount: () => stores.samples.size,
     stored: () => stores,
@@ -43,6 +46,8 @@ function browser(stores = {}) {
         return req
       }
       let draft
+      const deletes = env.full && mode === 'readwrite'
+      if (mode === 'readwrite') env.full = false
       const tx = {
         abort() { tx.error = new DOMException('Aborted', 'AbortError') },
         objectStore(name) {
@@ -51,9 +56,10 @@ function browser(stores = {}) {
             get: (key) => request(() => structuredClone(draft[name].get(asKey(key)))),
             getAllKeys: () => request(() => [...draft[name].keys()].map(fromKey)),
             delete: (key) => request(() => draft[name].delete(asKey(key))),
-            put: (value, key) => request(() => {
+            put: (value, key) => deletes ? refuse() : request(() => {
               if (env.quota > 0 && env.room-- <= 0) {
                 env.quota--
+                env.full = env.firefox
                 tx.error = new DOMException('Full', 'QuotaExceededError')
               }
               draft[name].set(asKey(key), structuredClone(value))
@@ -746,6 +752,18 @@ test('a recording that found no room keeps its copy on the disk during the next 
   assert.equal(await copy(), 10)
   await s.rescue.end()
   assert.equal(await copy(), undefined)
+})
+
+test('in Firefox a save without room for the undo steps still saves the song, and says the true reason if it cannot', async () => {
+  const env = browser()
+  env.firefox = true
+  const s = await env.open()
+  env.quota = 1
+  assert.equal(await s.saveProject(song('one'), undefined, kept('one')), true)
+  assert.deepEqual([env.messages, await s.project()], [[], song('one')])
+  env.quota = 9
+  assert.equal(await s.saveProject(song('two'), undefined, kept('two')), false)
+  assert.match(env.messages[0], /could not be saved: the browser has no storage space left/)
 })
 
 test('no room for the copy of a recording is told once, and the project is still saved', async () => {

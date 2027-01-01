@@ -594,6 +594,19 @@ function transaction(db, mode, run) {
   })
 }
 
+/**
+ * Does `work`, which writes, and does it again if it came right after a write that found the disk full: the next transaction
+ * of Firefox can then only delete.
+ */
+async function pastFull(work) {
+  try {
+    return await work()
+  } catch (error) {
+    if (error?.name !== 'InvalidStateError') throw error
+    return work()
+  }
+}
+
 const leftKey = (song, key = LEFT_KEY) => songKey(key, song)
 
 function readLeft(song) {
@@ -687,7 +700,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
     const ways = [dropSounds, dropSteps, dropVideos]
     for (;;) {
       try {
-        return await work()
+        return await pastFull(work)
       } catch (error) {
         if (error?.name !== 'QuotaExceededError') throw error
         let freed = false
@@ -1150,7 +1163,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
         }
         // They are worth less than anything else: without room for them, the song is saved alone.
         const added = steps?.length
-          ? await commitOnce(change, json, saved).catch((error) => {
+          ? await pastFull(() => commitOnce(change, json, saved)).catch((error) => {
               if (error?.name !== 'QuotaExceededError') throw error
               room = false
               return write(change, undefined, json, saved)
