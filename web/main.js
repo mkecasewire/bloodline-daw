@@ -10,7 +10,7 @@ import { readScore } from './score.js'
 import { available, encode } from './encode.js'
 import { createAtRest } from './at-rest.js'
 import { pluginCopies } from './plugin-sounds.js'
-import { convert, createAudio, LAUNCH_GRIDS, LAUNCHES, loadEngine, loadFamilies, needed, SHED } from './audio.js'
+import { convert, createAudio, exportEngine, LAUNCH_GRIDS, LAUNCHES, loadEngine, loadFamilies, needed, SHED } from './audio.js'
 import { createGapLog } from './load.js'
 import { createComparison } from './load-worker.js'
 import { connectBeats } from './beats.js'
@@ -1022,6 +1022,11 @@ const audio = createAudio({
   },
   onRenew: renewed,
   onLoading: () => songLoading.check(),
+  onMissingFamilies(ids) {
+    const names = ids.length && ui && !appFailed && trackNames(projectJson(ui.handle), ids)
+    const text = ids.length ? `Missing instruments keep ${names || 'the blood-sound tracks'} silent. Retrying the download automatically.` : ''
+    if (troubles.get('instruments') !== text) trouble('instruments', text)
+  },
   onTooLoud,
 })
 arriving = audio.arriving
@@ -2134,8 +2139,8 @@ try {
       ui.wake()
     },
   })
-  else if (navigator.serviceWorker && !navigator.serviceWorker.controller) settle(loadEngine().catch(() => {}).then(() => startOffline(offerUpdate, updateNotice)))
-  else startOffline(offerUpdate, updateNotice)
+  else if (navigator.serviceWorker && !navigator.serviceWorker.controller) settle(loadEngine().catch(() => {}).then(() => startOffline(offerUpdate, updateNotice, loadFamilies)))
+  else startOffline(offerUpdate, updateNotice, loadFamilies)
   tellNews(!!saved)
   settle(resumeMidi())
   settle(controls.resume().then(ok => {
@@ -6234,7 +6239,11 @@ async function finerTrial(settings) {
 /** Has a worker make the files of `settings` from what `takeSong` gave. `job` holds the worker, and its controller stops it. */
 async function renderExport(job, { plan, saved, picture, audio: heard }, settings, progress) {
   const projectRate = audio.sampleRate()
-  const wasm = await loadEngine(plan)
+  const wasm = await exportEngine(plan, (ids) => {
+    job.controller.signal.throwIfAborted()
+    const names = trackNames(saved, ids) || 'the blood-sound tracks'
+    return confirm(`The instruments for ${names} could not be downloaded. Export with those tracks silent?`)
+  })
   job.controller.signal.throwIfAborted()
   const { stems } = settings
   // Copied, so that audio the store still holds is never detached by the transfer.
@@ -6957,16 +6966,7 @@ async function restore(id, wanted) {
 
 /** A new song: from a template, numbered from 1, or else from the one that a person wants for every new song. */
 async function newSong(template, wanted) {
-  // Jazz quartet and Small orchestra in app/templates.blood. Keep the old song until the instruments arrive.
-  if (template === 19 || template === 20) {
-    hold.tell('Loading the instruments of blood-sound…')
-    try { await loadFamilies() } catch {
-      if (!wanted()) return
-      lend(ui.exports, [new TextEncoder().encode('New from template…')], (p, n) => ui.exports.app_run(ui.handle, p, n))
-      say('The instruments could not be loaded. Choose another template or reconnect and try again.')
-      return
-    }
-  }
+  // Open the full template even offline. Playback fetches any missing instruments when it can.
   const own = template ? null : await ownTemplates.forNewSong()
   if (!wanted()) return
   return own ? openTemplate(own.name, own.checked) : emptySong(template)
