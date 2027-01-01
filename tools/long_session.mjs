@@ -84,8 +84,14 @@ export async function sessionServer(dist) {
       session: {
         gaps: this.gaps ?? 0, seconds: (this.playFrames ?? 0) / sampleRate,
         silent: (this.silentFrames ?? 0) / sampleRate, engine: x.memory.buffer.byteLength,
-        load: this.load.last,
+        load: this.load.last, families: globalThis.familyBytes?.(x) ?? 0,
       },`)
+  // The instruments of blood-sound have a memory of their own beside the engine's.
+  await instrument('families.js', 'other.__wasm_call_ctors()', `
+  const own = (globalThis.familyMemories ??= new WeakMap())
+  own.set(x, other.memory)
+  globalThis.familyBytes = (x) => own.get(x)?.buffer.byteLength ?? 0
+  globalThis.rememberModule?.(other)`)
   files.set('/worklet.js', countLoop + '\n' + files.get('/worklet.js'))
   await instrument('audio.js', 'node.port.onmessage = ({ data }) => {', '      countReport(window, node, port, data.session)')
   files.set('/audio.js', countReport + '\n' + files.get('/audio.js'))
