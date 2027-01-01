@@ -53,9 +53,11 @@ export function outputBoost(kind, p, defaults) {
     case 6: return wet(p[3], p[4]) // Saturator, positive Output only
     case 17: return 10 ** (Math.max(0, p[11]) / 20) // Amp
     case 34: { // Distortion bands are parallel, then Output is in series.
-      let loudest = 0
+      // A bypassed band passes unity. If all bands attenuate, their
+      // least attenuation still offsets Output before the unity floor.
+      let loudest = -Infinity
       for (const i of [10, 18, 23].slice(0, p[0] + 1)) {
-        if (p[i + 1]) loudest = Math.max(loudest, p[i])
+        loudest = Math.max(loudest, p[i + 1] ? p[i] : 0)
       }
       return wet(p[8] + loudest, p[9])
     }

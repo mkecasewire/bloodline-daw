@@ -30,6 +30,17 @@ test('peak allowance follows requested output, not drive, resonance or dry effec
   assert.equal(boost(38, { 1: 6, 3: -24 }), 10 ** (12 / 20))
 })
 
+test('Distortion offsets Output with active band cuts and passes bypassed bands at unity', () => {
+  const p = Object.assign(Array(25).fill(0), { 8: 24, 9: 100, 10: -24, 11: 1 })
+  assert.equal(outputBoost(34, p), 1)
+  p[0] = 1
+  p[18] = -12
+  p[19] = 1
+  assert.equal(outputBoost(34, p), 10 ** (12 / 20))
+  p[19] = 0
+  assert.equal(outputBoost(34, p), 10 ** (24 / 20))
+})
+
 test('drawbars add power, parallel distortion bands share Output, and stacked EQ stays bounded', () => {
   const defaults = Array(16).fill(0)
   defaults[2] = 8
