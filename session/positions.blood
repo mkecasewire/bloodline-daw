@@ -102,7 +102,7 @@ pub fn Macro.is_locked(m: Macro) -> bool { m.locked == .Some(true) }
 pub fn Session.lock_macro(mut s: Session, id: Control, on: bool) -> bool { edit_macro(mut s, id, { mut m => m.locked = if on { .Some(true) } else { .None } }) }
 
 /// Writes places into the lanes of macros, as one undo step: from `beat` on they go there within `glide` beats. What was level
-/// behind that is level at the new value until the next change, and later changes stay. False without such macros, for numbers out
+/// behind that is level at the new value until the next point, and later points stay. False without such macros, for numbers out
 /// of range, and without room for the points.
 pub fn Session.lay_macros(mut s: Session, track: u32, values: [PositionValue], beat: f64, glide: f64) -> bool {
     if !within(beat, 0.0, MAX_BEATS) || !within(glide, 0.0, MAX_BEATS) || !values.all({ v => v.value.is_finite() }) { return false }
@@ -133,11 +133,8 @@ priv fn glided(old: [Point], now: f64, beat: f64, end: f64, value: f64) -> Vec<P
         for x in rest { out.push(x) }
         return out
     }
-    let level = true
-    for x in rest {
-        level = level && x.value == was
-        out.push(if level { Point { value, ..x } } else { x })
-    }
+    // Only the next point: behind it may lie a position that has the value from before.
+    for i in 0..rest.len() { out.push(if i == 0 && rest[i].value == was { Point { value, ..rest[i] } } else { rest[i] }) }
     out
 }
 

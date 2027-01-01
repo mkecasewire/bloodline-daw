@@ -11,6 +11,10 @@ takes the marks away.
 
 ## January 2027
 
+- **Switch between positions of the macros.** Keep where all macros of a track stand under a name, and go back with a click, a pad or a
+  key, at once or within up to 8 beats. **In the song** puts a position into the automation, and **New by chance** finds another
+  sound. [Macros: Positions…](app) See [Effects](effects.md).
+
 - **Play a jazz quartet or a small orchestra.** Choose either [template](templates.md) for sixteen bars of original music to change. The first time, connect to the internet to get the instruments of blood-sound.
 
 - **See the instrument as soon as you open its panel.** Its drawing floats above the panel when there is room.

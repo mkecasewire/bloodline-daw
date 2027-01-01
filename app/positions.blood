@@ -200,13 +200,12 @@ pub fn Model.position_lines(m: Model) -> str {
 /// The commands. Those of the numbers are always there, so that a key stays with them in every song.
 pub fn position_commands(m: Model) -> Vec<Command> {
     let track = m.positions_track()
-    let ask = |msg: PositionMsg| -> Msg { Msg.Macro { msg: .Position { msg } } }
     let out = [
-        Command { name: "Macros: Positions…", msg: ask(.Toggle), words: "scene snapshot" }
-        Command { name: "Macros: Keep this position…", msg: ask(.Keep { track }), words: "scene snapshot" }
-        Command { name: "Macros: New position by chance", msg: ask(.Chance { track }), words: "random dice" }
+        Command { name: "Macros: Positions…", msg: ask_position(.Toggle), words: "scene snapshot" }
+        Command { name: "Macros: Keep this position…", msg: ask_position(.Keep { track }), words: "scene snapshot" }
+        Command { name: "Macros: New position by chance", msg: ask_position(.Chance { track }), words: "random dice" }
     ]
-    for i in 0..session.MAX_POSITIONS { out.push(Command { name: "Macros: Go to position ${i + 1}", msg: ask(.Use { track, number: i + 1 }), words: m.position_name(track, i + 1) ?? "" }) }
+    for i in 0..session.MAX_POSITIONS { out.push(Command { name: "Macros: Go to position ${i + 1}", msg: ask_position(.Use { track, number: i + 1 }), words: m.position_name(track, i + 1) ?? "" }) }
     out
 }
 
