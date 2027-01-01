@@ -94,8 +94,15 @@ function configure(answer, updater, url = FEED, kind = 'windows', openPage, room
   answer('checkUpdate', async () => {
     if (ready) return full() ? { version: ready, full: full() } : { ready }
     if (downloading) return { downloading: true }
-    const result = await updater.checkForUpdates()
     offered = undefined
+    let result
+    try {
+      result = await updater.checkForUpdates()
+    } catch (error) {
+      // A missing channel manifest means there is no published build for this platform yet.
+      if (error.code === 'ERR_UPDATER_CHANNEL_FILE_NOT_FOUND' || error.statusCode === 404) return { unpublished: true }
+      throw error
+    }
     if (!result?.isUpdateAvailable) return {}
     const { version, files } = result.updateInfo
     // Both Linux packages read latest-linux.yml. Only the AppImage belongs in that manifest,

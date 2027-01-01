@@ -428,3 +428,15 @@ test "dense lane drag, bend, range select, stretch, and spliced stay exact" {
     assert sp[first].beat == 2500.25
     assert sp[first + part.len() - 1].beat == 2501.75
 }
+
+test "plugin opening a point accepts numbers from zero to one and the plugin's own words" {
+    let r = LaneRig.with(.Plugin, [lane_point(4.0, 0.5)])
+    r.click(0, spot(4.0, 0.0))
+    r.push("Value")
+    r.enter("0.25", 13.0)
+    assert r.d.now[0].value == 0.25 && r.d.lane.text(0.25) == "0.25"
+    r.d.lane.texts = ["${i} Hz" for i in 0..1001u64]
+    assert r.d.lane.text(0.25) == "250 Hz" && r.d.lane.parse("250 Hz") == .Some(0.25)
+    assert r.d.lane.parse("0.25") == .Some(0.25) && r.d.lane.parse("25%") == .Some(0.25)
+    assert r.d.lane.parse("25").is_none()
+}
