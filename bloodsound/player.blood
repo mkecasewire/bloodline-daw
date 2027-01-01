@@ -12,7 +12,7 @@ pub struct Player {
     priv horn: Option<HornRange> = .None
     priv section: Vec<LiveSection> = []
     priv patch: Vec<Stream<Resampled<Engine>>> = []
-    priv bass: Vec<Stream<UprightBass>> = []
+    priv bass: Vec<Stream<Resampled<UprightBass>>> = []
     priv harpsichord: Vec<Stream<Harpsichord>> = []
     priv organ: Vec<Stream<TonewheelOrgan>> = []
     priv chamber: Vec<Stream<Resampled<ChamberStrings>>> = []
@@ -53,7 +53,7 @@ priv fn player_piano<T: KeyedInstrument>(move inst: T, base: PhysKnobs, rate: Sa
 priv fn model_rate(id: str, rate: SampleRate) -> SampleRate {
     if rate.hz_u32() <= 48000 { return rate }
     match id {
-        "felt_grand" | "viola" | "bowed_cello" | "chamber_strings" | "bowed_vibes"
+        "upright_bass" | "felt_grand" | "viola" | "bowed_cello" | "chamber_strings" | "bowed_vibes"
         | "french_horn" | "alto_sax" | "scream_sax" | "recorder" | "harmonica"
         | "glockenspiel" | "music_box" | "mug_struck" | "mug_kit" | "brushed_bronze"
         | "brushed_piano" => SampleRate.studio()
@@ -69,7 +69,7 @@ pub fn Player.new(id: str, hz: u32) -> Option<Player> {
     p.horn = horn_range(id)
     let ok = match id {
         "brass_section" => open_section(rate, mut p.section)
-        "upright_bass" => player_open(UprightBass.new(UprightBassSpec { dry: true }), rate, mut p.bass)
+        "upright_bass" => player_open(Resampled.buffered(UprightBass.new(UprightBassSpec { dry: true }), clock), rate, mut p.bass)
         "harpsichord" => player_open(Harpsichord.new(HarpsichordSpec { dry: true }), rate, mut p.harpsichord)
         "tonewheel_organ" => player_open(TonewheelOrgan.new(OrganSpec { dry: true }), rate, mut p.organ)
         "chamber_strings" => player_open(Resampled.buffered(ChamberStrings.new(ChamberStringsSpec { dry: true }), clock), rate, mut p.chamber)
