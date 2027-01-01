@@ -39,7 +39,8 @@ test "a song from before the sounds had one level keeps its settings and still n
 }
 
 test "a song with a real instrument from before they were equally loud keeps its level and its name" {
-    for (kind, index, level) in [(catalog.BS_PIANOS, 0u32, 0.435), (catalog.BS_BOWED, 1, 0.298), (catalog.BS_MALLETS, 9, 0.112)] {
+    let saved: [(u32, u32, f64); 3] = [(catalog.BS_PIANOS, 0, 0.435), (catalog.BS_BOWED, 1, 0.298), (catalog.BS_MALLETS, 9, 0.112)]
+    for (kind, index, level) in saved {
         let r = instrument_rig(kind)
         let id = edited(r)
         let .Some(now) = catalog.preset(kind, index) else { assert false; return }
