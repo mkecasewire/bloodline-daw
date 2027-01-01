@@ -64,7 +64,8 @@ priv fn open_time(mut m: Model, x: f64) { m.menu = .Time { x: m.timeline_x() + s
 /// Changes the tempo in force at the start marker, up to the next change, and says why if that cannot be.
 pub fn Model.change_bpm(mut m: Model, bpm: f64) -> bool {
     let here = m.tempo_here()
-    if m.song.set_tempo(here.beat, bpm, here.ramp) { return true }
+    let picture = m.picture_marker()
+    if m.song.set_tempo(here.beat, bpm, here.ramp) { m.restore_picture(picture); return true }
     if bpm.is_finite() { m.notice = refused(m, here.beat, bpm) }
     false
 }
@@ -187,6 +188,7 @@ priv fn changes(m: Model) -> Vec<(f64, str)> {
 priv fn flag_text(text: str, wide: f64) -> str {
     let tempo = text[if text.starts_with("to ") { 3 } else { 0 }..text.find("  ") ?? text.len()]
     let whole = tempo[0..tempo.find(".") ?? tempo.len()]
+    if text.starts_with("to ") && !flag_fits(tempo, wide) { return whole.clone() }
     if flag_fits(text, wide) { text.clone() } else if flag_fits(tempo, wide) { tempo.clone() } else if flag_fits(whole, wide) { whole.clone() } else { "" }
 }
 
@@ -203,6 +205,10 @@ pub fn draw_changes(mut v: ui.View<Msg>, m: Model) {
             let x = std.f64.floor(m.x_of(all[i].0))
             let next = if i + 1 < all.len() { std.f64.floor(m.x_of(all[i + 1].0)) } else { std.f64.INFINITY }
             let wide = std.f64.min(all[i].1.len().to_f64() * CHAR_W + 8.0, next - x - 1.0)
+            // Give the whole number of a glide priority over a neighbouring flag that would cover it.
+            if all[i].1.starts_with("to ") {
+                wide = std.f64.max(wide, flag_text(all[i].1, 0.0).len().to_f64() * CHAR_W + 2.0)
+            }
             if x < at || x >= w || wide < 5.0 { continue }
             let beat = all[i].0
             v.row_ix(i, ui.Box { w: px(x - at + wide), h: px(17.0) }) { mut v =>

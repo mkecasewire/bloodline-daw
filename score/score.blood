@@ -18,7 +18,13 @@ priv const MAX_BEATS: u64 = 200_000
 priv const MAX_SYMBOLS: u64 = 500_000
 
 /// Choices the song does not hold. `sounding` writes every instrument at the pitch that is heard.
-pub struct Options { pub title: str = "", pub sounding: bool = false, pub first: i64 = 1 }
+pub struct Options {
+    pub title: str = ""
+    pub sounding: bool = false
+    pub first: i64 = 1
+    /// Written to sounding intervals for the parts, in order. Omit to use General MIDI conventions.
+    pub intervals: Vec<Transpose> = []
+}
 
 /// A song that cannot be written as a score.
 @derive(Copy, Eq, Show)

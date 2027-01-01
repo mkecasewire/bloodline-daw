@@ -271,7 +271,13 @@ priv fn part_for(track: midi.Track, number: u64, options: Options, mut raws: Vec
     }
     if part.drums { return part }
     let shift = Shift {}
-    if part.program is .Some(p) { if !options.sounding { shift = shift_for(p) } }
+    if !options.sounding {
+        if number <= options.intervals.len() {
+            let t = options.intervals[number - 1]
+            if t.chromatic < -24 || t.chromatic > 24 || t.diatonic < -14 || t.diatonic > 14 { fail .InvalidSong }
+            shift = Shift { semitones: -t.chromatic.to_i64(), steps: -t.diatonic.to_i64() }
+        } else if part.program is .Some(p) { shift = shift_for(p) }
+    }
     let low: i64 = 127
     let high: i64 = 0
     for r in raws {

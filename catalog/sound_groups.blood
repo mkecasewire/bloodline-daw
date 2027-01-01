@@ -38,6 +38,7 @@ priv const IN_DRIP: [str; 12] = ["Bass", "Lead", "Pad", "Keys", "Pluck", "String
 /// The group of a factory sound by its place in `preset`: one of `SOUND_GROUPS`. An instrument whose sounds come with a
 /// function that groups them, such as `synth_group(index)`, calls it here instead of using a list.
 pub fn sound_group(kind: u32, index: u32) -> str {
+    if family_extra(kind, index) is .Some(extra) { return extra.group }
     let group = match kind {
         BS_PIANOS | BS_ORGANS => "Keys"
         BS_PLUCKED => if index < 3 { "Bass" } else { "Pluck" }

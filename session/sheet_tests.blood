@@ -4,7 +4,7 @@ namespace session
 test "the choices for printed notes are saved, undone and forgotten with their track" {
     let s = fixture()
     let plain = s.save()
-    let part = SheetPart { track: 1, staff: .Both, open: [38, 45, 50, 55, 59, 64] }
+    let part = SheetPart { track: 1, staff: .Both, pitch: .Some(.Lower), open: [38, 45, 50, 55, 59, 64] }
     let sheet = Sheet { parts: [part], singer: 1, chords: false, letter: true }
     assert s.set_sheet(sheet.clone())
     let saved = s.save()
