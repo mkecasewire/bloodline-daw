@@ -57,17 +57,84 @@ impl Playable for LiveKit {
     // DrumKit.new has already prepared the kit at the studio rate.
     fn prepare(mut p: LiveKit, _spec: StreamSpec) {}
     fn reset(mut p: LiveKit, seed: u64) { p.kit.reset(seed) }
+    // The wheels come from `DrumSet.tune`, because a gesture does not say whether a hand or the song makes it.
     fn send(mut p: LiveKit, _g: Gesture, _frame: u64) {}
     fn run(mut p: LiveKit, ctx: ProcessContext, mut out: StereoBlock) {
+        p.kit.turn_voices()
         p.kit.render_block(ctx, mut out)
     }
 }
+
+// The places of `DrumSet.voices` after the 24 of the kit: the three shared cymbals of the jazz kits and the brush that sweeps.
+priv const KIT_PLATES: u64 = 24
+priv const KIT_BRUSH: u64 = 27
+
+// Strikes, ringing cymbals and the hand that plays them follow the wheels; the noise in them has no pitch to bend.
+priv fn DrumKit.turn_voices(mut k: DrumKit) {
+    for i in 0..DK_VOICES {
+        if k.voices[i].active { dv_turn(mut k.voices[i], mut k.hits[i], k.turns[if k.voices[i].by_hand { 1 } else { 0 }]) }
+    }
+    if !k.jazz.enabled { return }
+    cy_turn(mut k.jazz.ride, k.turns)
+    cy_turn(mut k.jazz.crash, k.turns)
+    cy_turn(mut k.jazz.hat, k.turns)
+}
+
+priv fn cy_turn(mut p: CyPlate, turns: [f32; 2]) {
+    let turn = p.tuning * turns[if p.by_hand { 1 } else { 0 }]
+    if !p.awake || p.turn == turn { return }
+    p.turn = turn
+    cy_rebuild_poles(mut p, p.last_shift, p.last_damp)
+}
+
+// How loud a cymbal is that is not on its way out.
+priv fn cy_level(p: CyPlate) -> Option<f32> { if p.awake && p.fade_step <= 0.0 && p.peak > 1.5e-5 { .Some(p.peak) } else { .None } }
+
+// How loud a voice is and since when it sounds, or none if it is silent or on its way out.
+priv fn DrumKit.sounding(k: DrumKit, voice: u64) -> Option<(f32, u32)> {
+    if voice < KIT_PLATES {
+        if !k.voices[voice].active || k.voices[voice].choking || k.voices[voice].ended { return .None }
+        return .Some((k.voices[voice].env_peak, k.voices[voice].age))
+    }
+    if voice == KIT_BRUSH {
+        if k.jazz.brush.hands[0].mode != .Sweep { return .None }
+        return .Some((std.f32.max(k.jazz.brush.hands[0].env_cur, k.jazz.brush.hands[0].env_tgt) * k.jazz.brush.out_gain, 0))
+    }
+    let level = (if voice == KIT_PLATES { cy_level(k.jazz.ride) } else if voice == KIT_PLATES + 1 { cy_level(k.jazz.crash) } else { cy_level(k.jazz.hat) }) ?? return .None
+    .Some((level, 0))
+}
+
+priv fn DrumKit.end_voice(mut k: DrumKit, voice: u64) {
+    let frames = std.num.max(1, k.rate.frames_ms(5.0))
+    if voice < KIT_PLATES {
+        // A voice ends at `max_age` with a straight fade. Nothing to do if it is in it already.
+        k.voices[voice].ended = true
+        let left = k.voices[voice].max_age - k.voices[voice].age
+        if left.to_f32() * k.voices[voice].cap_fade < 1.0 { return }
+        k.voices[voice].max_age = k.voices[voice].age + frames.to_u32()
+        k.voices[voice].cap_fade = 1.0 / frames.to_f32()
+    } else if voice == KIT_BRUSH {
+        // The hand lifts the brush, which takes a tenth of a second.
+        k.jazz.brush.hands[0].mode = .Off
+        k.jazz.brush.hands[0].env_tgt = 0.0
+        k.jazz.brush.orbits[0].sweep_rem_s = 0.0
+    } else {
+        let step = 1.0 / frames.to_f32()
+        if voice == KIT_PLATES { k.jazz.ride.fade_step = step } else if voice == KIT_PLATES + 1 { k.jazz.crash.fade_step = step } else { k.jazz.hat.fade_step = step }
+    }
+}
+
+// Brings each style to the loudness of the other drums of Bloodline, as `tools/sound_levels.mjs` measures it.
+priv const KIT_GAINS: [f32; 9] = [1.74, 5.51, 5.64, 1.59, 1.45, 1.63, 1.63, 2.09, 1.82]
 
 /// All styles are prepared at construction. Only one runs, even while changing settings.
 pub struct DrumSet {
     priv streams: Vec<Stream<Resampled<LiveKit>>> = []
     priv chosen: u64 = 0
-    priv settings: [f32; 15] = [0.0; 15]
+    priv settings: [f32; 16] = [0.0; 16]
+    /// Semitones of the wheels for written and played drums, and the same as factors.
+    priv bends: [f64; 2] = [0.0; 2]
+    priv turns: [f32; 2] = [1.0; 2]
     priv hz: u64
     priv gain: f32 = 0.5
     priv fade: f32 = 1.0
@@ -77,6 +144,7 @@ pub struct DrumSet {
 
 /// Prepare the nine kits outside the audio callback.
 pub fn DrumSet.new(rate: f32) -> Option<DrumSet> {
+    if !(rate >= 8000.0 && rate <= 192_000.0) { return .None }
     let hz = SampleRate.from_hz(rate.to_u32()) catch { RateError { .. } => return .None }
     let d = DrumSet { hz: rate.to_u64() }
     for i in 0..d.settings.len() { d.settings[i] = catalog.BS_DRUM_PARAMS[i].default.to_f32() }
@@ -108,8 +176,45 @@ pub fn DrumSet.set(mut d: DrumSet, index: u32, value: f64) -> bool {
     true
 }
 
-/// A drum rings on after its key is released.
-pub fn DrumSet.press(mut d: DrumSet, pitch: u32, velocity: f64) -> bool {
+/// Bends the drums that sound and those to come by so many semitones, the written ones and those that a hand plays apart.
+/// A cymbal that several strikes share follows the last of them.
+pub fn DrumSet.tune(mut d: DrumSet, written: f64, live: f64) {
+    for (i, semitones) in [(0u64, written), (1, live)] {
+        if d.bends[i] == semitones { continue }
+        d.bends[i] = semitones
+        d.turns[i] = std.f64.exp2(semitones / 12.0).to_f32()
+    }
+    d.streams[d.chosen].play.inner.kit.turns = d.turns
+}
+
+/// How many drums sound and are not on their way out.
+pub fn DrumSet.voices(d: DrumSet) -> u64 {
+    if d.remaining == 0 || d.fade < 1.0 { return 0 }
+    let count = 0u64
+    for v in 0..=KIT_BRUSH { if d.streams[d.chosen].play.inner.kit.sounding(v) is .Some(_) { count += 1 } }
+    count
+}
+
+/// The quietest of them, for `fade_voice`, and how loud it is. Of equal ones it is the oldest.
+pub fn DrumSet.quietest(d: DrumSet) -> Option<(u64, f64)> {
+    if d.remaining == 0 || d.fade < 1.0 { return .None }
+    let best: Option<(u64, f32, u32)> = .None
+    for v in 0..=KIT_BRUSH {
+        let .Some((level, age)) = d.streams[d.chosen].play.inner.kit.sounding(v) else { continue }
+        if best is .Some((_, least, oldest)) { if level > least || (level == least && age <= oldest) { continue } }
+        best = .Some((v, level, age))
+    }
+    let (voice, level, _) = best ?? return .None
+    .Some((voice, (level * KIT_GAINS[d.chosen] * d.gain * d.streams[d.chosen].play.inner.kit.bus_trim).to_f64()))
+}
+
+/// Fades one of them out in 5 ms, except the brush, which takes longer to lift.
+pub fn DrumSet.fade_voice(mut d: DrumSet, voice: u64) {
+    if d.streams[d.chosen].play.inner.kit.sounding(voice) is .Some(_) { d.streams[d.chosen].play.inner.kit.end_voice(voice) }
+}
+
+/// A drum rings on after its key is released. `live` says whether a hand plays it or the song.
+pub fn DrumSet.press(mut d: DrumSet, pitch: u32, velocity: f64, live: bool) -> bool {
     if pitch > 127 || !(velocity >= 0.0 && velocity <= 1.0) { return false }
     if velocity == 0.0 { return true }
     let .Some(piece) = drum_key(pitch) else { return true }
@@ -125,10 +230,11 @@ pub fn DrumSet.press(mut d: DrumSet, pitch: u32, velocity: f64) -> bool {
         return true
     }
     d.streams[d.chosen].play.inner.kit.variation = d.settings[13] * 2.0
+    d.streams[d.chosen].play.inner.kit.by_hand = live
     d.streams[d.chosen].play.inner.kit.trigger(DrumHit {
-        at_s: 0.0, piece, vel, pitch_st: d.settings[lane + 1], decay: 1.0 - 0.8 * d.settings[12]
+        at_s: 0.0, piece, vel, pitch_st: d.settings[lane + 1], decay: (1.0 - 0.8 * d.settings[12]) * d.settings[15]
     })
-    d.remaining = 12 * d.hz
+    d.remaining = std.num.max(d.remaining, (12.0 * d.settings[15]).to_u64() * d.hz)
     d.quiet = 0
     true
 }
@@ -152,9 +258,11 @@ pub fn DrumSet.render(mut d: DrumSet, mut left: [f32], mut right: [f32]) -> bool
         d.streams[d.chosen].process([], mut l[0..count], mut r[0..count])
         for k in 0..count {
             d.gain += step * (d.settings[1] - d.gain)
+            // What rings on for too long fades out too.
+            if d.remaining <= d.hz / 200 && d.fade == 1.0 { d.fade = 0.999 }
             if d.fade < 1.0 { d.fade = std.f32.max(0.0, d.fade - step) }
             if l[k].abs() + r[k].abs() < 0.00001 { d.quiet += 1 } else { d.quiet = 0 }
-            let gain = 2.0 * d.gain * d.fade
+            let gain = KIT_GAINS[d.chosen] * d.gain * d.fade
             let mid = (l[k] + r[k]) * 0.5
             let side = (l[k] - r[k]) * 0.5 * d.settings[14]
             left[at + k] += (mid + side) * gain

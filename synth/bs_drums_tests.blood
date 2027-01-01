@@ -72,3 +72,99 @@ test "blood-sound kit presets add the centred drums to the bus" {
         for k in 0..256 { assert (l[k] - r[k] - 1.0).abs() < 0.000001 }
     }
 }
+
+// The frequency by the rising zero crossings of a plain tone.
+priv fn drum_hz(mut i: Instrument, frames: u64) -> f64 {
+    let (x, r) = (Vec.filled(frames, 0.0f32), Vec.filled(frames, 0.0f32))
+    assert i.render(mut x, mut r, [], [])
+    let (first, last, count) = (0.0f64, 0.0f64, 0u64)
+    for k in 1..frames {
+        if x[k - 1] >= 0.0 || x[k] < 0.0 { continue }
+        last = k.to_f64() - (x[k] / (x[k] - x[k - 1])).to_f64()
+        if count == 0 { first = last }
+        count += 1
+    }
+    assert count > 2
+    48_000.0 * (count - 1).to_f64() / (last - first)
+}
+
+// A long electronic tom without chance, in the middle.
+priv fn long_tom() -> Instrument {
+    let i = make(catalog.BS_DRUMS, 48_000.0)
+    for (index, value) in [(0u32, 4.0f64), (13, 0.0), (14, 0.0), (15, 8.0)] { assert i.set(index, value) }
+    i
+}
+
+test "the wheel bends a drum of blood-sound that sounds, and only those of the hand that turns it" {
+    for live in [true, false] {
+        let i = long_tom()
+        assert if live { i.live_note(47, 0.9) } else { i.note_on(47, 0.9) }
+        let _ = drum_hz(mut i, 4096)
+        let still = drum_hz(mut i, 4096)
+        // The other hand changes nothing.
+        assert if live { i.song_wheels(1.0, 0.0, 0.0) } else { i.wheels(1.0, 0.0, 0.0) }
+        let _ = drum_hz(mut i, 1024)
+        assert (drum_hz(mut i, 4096) / still - 1.0).abs() < 0.002
+        assert if live { i.wheels(1.0, 0.0, 0.0) } else { i.song_wheels(1.0, 0.0, 0.0) }
+        let _ = drum_hz(mut i, 1024)
+        assert (drum_hz(mut i, 4096) / still - std.f64.exp2(1.0 / 6.0)).abs() < 0.002
+    }
+}
+
+test "the wheel bends the measured drums and the shared cymbals of blood-sound, and back in place they sound as before" {
+    // A snare of the studio kit, and the ride, crash and open hat of the jazz kit that are one plate each.
+    for (style, key) in [(0.0f64, 38u32), (2.0, 51), (2.0, 49), (2.0, 46)] {
+        let runs: Vec<Vec<f32>> = []
+        for bend in [0.0f64, 1.0, 0.0] {
+            let i = make(catalog.BS_DRUMS, 48_000.0)
+            assert i.set(0, style) && i.live_note(key, 0.9)
+            let (l, r) = (Vec.filled(4096, 0.0f32), Vec.filled(4096, 0.0f32))
+            assert i.render(mut l, mut r, [], []) && i.wheels(bend, 0.0, 0.0)
+            assert i.render(mut l, mut r, [], [])
+            assert l.all({ x => std.f32.is_finite(x) && x.abs() < 4.0 })
+            runs.push(move l)
+        }
+        assert runs[0] == runs[2] && runs[0] != runs[1]
+    }
+}
+
+test "the voices of blood-sound kits are counted, and the quietest end in five milliseconds" {
+    for (style, keys) in [(0.0f64, [36u32, 38, 47, 51]), (2.0, [36, 38, 51, 49]), (1.0, [36, 38, 51, 40])] {
+        let i = make(catalog.BS_DRUMS, 48_000.0)
+        assert i.set(0, style) && i.voices() == 0 && i.quietest() is .None
+        for k in 0..4u64 { assert i.note_on(keys[k], if k == 2 { 0.1 } else { 0.9 }) }
+        assert i.voices() == 4
+        let _ = drum_energy(mut i, 8)
+        for left in [3u64, 2, 1, 0] {
+            let .Some((voice, level)) = i.quietest() else { assert false; return }
+            assert level > 0.0
+            i.fade_voice(voice)
+            assert i.voices() == left
+        }
+        // Only the room is left, and a cymbal that was ended sounds again.
+        let _ = drum_energy(mut i, 4)
+        assert i.note_on(51, 0.9) && i.voices() == 1
+        let _ = drum_energy(mut i, 4)
+        assert i.voices() == 1
+    }
+}
+
+test "the shared jazz plates follow their own Hats or Cymbals tuning" {
+    for style in [1.0f64, 2.0] {
+        for key in [46u32, 51, 49] {
+            let runs: Vec<Vec<f32>> = []
+            // Compare the same strike with each control raised in turn.
+            for (hats, cymbals) in [(0.0f64, 0.0f64), (12.0, 0.0), (0.0, 12.0)] {
+                let i = make(catalog.BS_DRUMS, 48_000.0)
+                assert i.set(0, style) && i.set(13, 0.0) && i.set(9, hats) && i.set(11, cymbals)
+                assert i.note_on(key, 0.9)
+                let (l, r) = (Vec.filled(1024, 0.0f32), Vec.filled(1024, 0.0f32))
+                assert i.render(mut l, mut r, [], [])
+                assert l.all({ x => std.f32.is_finite(x) }) && l.any({ x => x.abs() > 0.0001 })
+                runs.push(move l)
+            }
+            if key == 46 { assert runs[0] != runs[1] && runs[0] == runs[2] }
+            else { assert runs[0] == runs[1] && runs[0] != runs[2] }
+        }
+    }
+}

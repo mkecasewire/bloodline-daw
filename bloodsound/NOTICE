@@ -37,6 +37,12 @@ Bloodline changes in the copied files:
 - phys/piano/jazz_engine.blood and phys/piano/engine.blood limit the pool to 12 and 16 voices respectively.
 
 synth/drum/kit.blood: scale the round-robin pitch, decay, tone and hand differences for the Variation setting in drums.blood.
-
 dsp/tape.blood: Bloodline adds an option to keep the transport at a whole-frame centre delay even without
 wow or flutter, a blend before the moving head, and a gain for fading the hiss as the input falls silent.
+synth/drum/kit.blood: a hit may ring up to eight times as long, not three, for the Ring setting. Each hit, and each strike of a shared
+cymbal, notes whether a hand or the song plays it, and the kit holds the bend of both for turn_voices in drums.blood.
+synth/drum/hit.blood, synth/drum/voices.blood: each mode keeps the angle and radius of its pole; hv_pole, hv_turn and dv_turn bend a
+sounding hit with them, and its oscillators follow the same factor. A voice notes that it was ended early.
+synth/drum/cymbal_table.blood, synth/drum/cymbal_plate.blood: a shared cymbal has a bend, a measure of its loudness and a fade of 5 ms
+that ends it or that a new strike turns back. In synth/drum/kit.blood and synth/drum/cymbal_table.blood, each shared
+plate also remembers the Hats or Cymbals tuning of the last strike to apply alongside the wheel.

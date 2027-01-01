@@ -7,7 +7,7 @@ pub const BS_KITS: [str; 9] = [
 ]
 
 /// Each pair addresses one DrumPiece lane, starting with kick.
-pub const BS_DRUM_PARAMS: [Param; 15] = [
+pub const BS_DRUM_PARAMS: [Param; 16] = [
     Param { name: "Style", unit: "", min: 0.0, max: 8.0, default: 0.0, whole: true },
     Param { name: "Level", unit: "", min: 0.0, max: 1.0, default: 0.5 },
     Param { name: "Kick level", unit: "", min: 0.0, max: 1.0, default: 0.8 },
@@ -23,6 +23,7 @@ pub const BS_DRUM_PARAMS: [Param; 15] = [
     Param { name: "Damping", unit: "", min: 0.0, max: 1.0, default: 0.0 },
     Param { name: "Variation", unit: "", min: 0.0, max: 1.0, default: 0.5 },
     Param { name: "Width", unit: "", min: 0.0, max: 1.0, default: 1.0 },
+    Param { name: "Ring", unit: "", min: 1.0, max: 8.0, default: 1.0 },
 ]
 
 priv fn bs_kit_preset(index: u32) -> Preset {
@@ -31,7 +32,7 @@ priv fn bs_kit_preset(index: u32) -> Preset {
     Preset { name: BS_KITS[index.to_u64()].clone(), values }
 }
 
-priv const BS_DRUM_TEXTS: [str; 15] = [
+priv const BS_DRUM_TEXTS: [str; 16] = [
     "Choose the kit and the way to play it.",
     "Set the volume of the whole kit.",
     "Set how loud the kick will sound.",
@@ -47,6 +48,7 @@ priv const BS_DRUM_TEXTS: [str; 15] = [
     "Shorten the ring of each hit for a drier kit.",
     "Vary the pitch and tone of repeated hits.",
     "Spread the drums from the centre to their places in the kit.",
+    "Let the drums ring longer than they do by themselves.",
 ]
 
 /// General MIDI keys from 35, followed by the extra articulations from 85.
