@@ -22,7 +22,7 @@ export function savedLists(storage) {
   return { list, keep: item => storage.setItem(KEY, JSON.stringify([item, ...list().filter(x => x.name !== item.name)])) }
 }
 
-export function openKeyNames({ exports: x, handle, wake }, download) {
+export function openKeyNames({ exports: x, handle, wake }, download, styles) {
   if (document.getElementById('key-names')) return
   const bytes = pull(x, Uint8Array, (ptr, length) => x.app_key_names(handle, ptr, length))
   if (!bytes.length) return
@@ -54,7 +54,7 @@ export function openKeyNames({ exports: x, handle, wake }, download) {
     <div class="rows"></div>
     <p><select class="grow" aria-label="List to use"></select><button id="use">Use list</button></p>
     <p><input class="grow" aria-label="Name of the list" placeholder="Name of the list" maxlength="64"><button id="keep">Keep list</button></p>
-    <p><button id="open">Open file…</button><button id="save">Save file</button></p>
+    <p><button id="open">Open file…</button><button id="save">Save file</button><button id="styles">Playing styles…</button></p>
     <p><button id="apply">Apply</button><button id="close">Cancel</button></p>
     <div role="status"></div>`
   const find = selector => panel.querySelector(selector)
@@ -137,6 +137,8 @@ export function openKeyNames({ exports: x, handle, wake }, download) {
   find('#apply').onclick = apply
   find('.rows').onkeydown = event => { if (event.key === 'Enter') { event.preventDefault(); apply() } }
   find('#close').onclick = () => panel.close()
+  // Marked key switches can become styles, so they are kept first.
+  find('#styles').onclick = () => { apply(); if (!panel.open) styles() }
   panel.onclose = () => panel.remove()
   list()
   show(names)

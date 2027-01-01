@@ -235,8 +235,10 @@ pub fn Model.on_notes(mut m: Model, move msg: RollMsg, move cmds: ui.Cmds<Msg>) 
     if msg is .Touch { part, t } && t.phase is .Down && n.roll.other_at(part, t.x, t.y) is .Some(i) {
         m.go_beside(mut n, i, if part is .Grid { .Some(t.y) } else { .None })
     }
+    if msg is .StyleMenu { x, y } && x >= 0.0 && n.roll.other_at(.Grid, x, y) is .Some(i) { m.go_beside(mut n, i, .Some(y)) }
+    if msg is .HearStyle { at, on } && on { m.choose_style(mut n.roll, n.clip, at) }
     if msg is .Mark { x, free } { if n.cell { n.marker = n.roll.marked(x, free) } else { m.mark(n.roll.marked(x, free)) } }
-    let tell = msg is .Place | .Pick { .. } | .Louder { .. } | .Nudge { .. } | .Shift { .. } | .Stretch { .. } | .Delete | .Duplicate | .SelectAll | .Paste
+    let tell = msg is .Place | .Pick { .. } | .Louder { .. } | .Nudge { .. } | .Shift { .. } | .Stretch { .. } | .Delete | .Duplicate | .SelectAll | .Paste | .GiveStyle { .. }
     if msg is .Apply && m.voice_to_track(mut n) {
         m.notes = .Some(move n)
         return cmds
@@ -273,7 +275,7 @@ fn Model.go_beside(mut m: Model, mut n: NotesPanel, i: u64, at: Option<f64>) {
     let height = at ?? n.roll.grid_h() / 2.0
     let (pitch, y) = (n.roll.pitch_at(height), n.roll.y_of(n.roll.pitch_at(height)))
     let _ = n.roll.enter_clip(id)
-    if m.song.clip(id) is .Some(c) { m.name_shown_keys(mut n.roll, c.track) }
+    if m.song.clip(id) is .Some(c) { m.name_shown_keys(mut n.roll, c.track); m.lay_styles(mut n.roll, c.track) }
     n.roll.refit()
     n.roll.top += n.roll.y_of(pitch) - y
     n.roll.clamp()
@@ -287,9 +289,10 @@ fn Model.keep_notes(mut m: Model, mut n: NotesPanel) {
     if n.roll.take() is .Some(xs) { made.push((n.clip, xs)) }
     if made.is_empty() { return }
     // Stretched notes take the wheels along, in the same step.
-    let along = wheels.is_some() || !others.is_empty()
+    let brings = n.roll.brings_styles(made)
+    let along = wheels.is_some() || !others.is_empty() || brings
     if along { m.song.begin() }
-    let ok = m.song.set_notes_of(made)
+    let ok = (!brings || m.keep_styles(n.roll)) && m.song.set_notes_of(made)
     if along {
         if wheels is .Some(w) { ok = ok && m.song.set_clip_wheels(n.clip, w) }
         for (id, w) in others { ok = ok && m.song.set_clip_wheels(id, w) }
@@ -341,6 +344,7 @@ priv fn Model.follow_clips(mut m: Model) {
         let picked = n.shown != shown
         if shown.len() > 1 && !picked { m.name_shown_keys(mut n.roll, c.track) } else { m.name_keys(mut n.roll, c.track) }
         n.roll.styles = if m.song.track(c.track) is .Some(t) && t.instrument is .Some(x) { style_keys(x) } else { [] }
+        m.lay_styles(mut n.roll, c.track)
         n.roll.leave_out(m.silent_keys(c.track))
         n.roll.clip = n.clip
         n.roll.lay_clips(if shown.len() < 2 { [] } else { m.roll_clips(shown) })
@@ -361,6 +365,7 @@ priv fn Model.follow_clips(mut m: Model) {
         n.seen = m.song.revision()
     }
     n.roll.hear = m.hear_written
+    n.roll.play.hand = m.song.chosen_hand_style(m.styled_track(n.clip))
     n.roll.playhead = .Some(m.playhead())
     n.roll.marker = m.marker
     n.roll.playing = m.clock.playing
@@ -391,6 +396,7 @@ priv fn Model.sync_cell(m: Model, mut n: NotesPanel) -> bool {
         n.roll.meter = m.bars().from_start()
         n.roll.key_named = m.song.song_key()
         n.roll.lay_chords([])
+        m.lay_styles(mut n.roll, c.track)
         n.roll.leave_out(m.silent_keys(c.track))
         n.roll.clip = n.clip
         n.roll.lay_clips([])

@@ -37,14 +37,14 @@ pub const PITCH_NAMES: [str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "
 
 /// The parts that take the pointer.
 @derive(Copy, Eq)
-pub enum RollPart { Grid, Velocity }
+pub enum RollPart { Grid, Velocity, Styles }
 
 /// What the pointer is over or took hold of. Notes go by their place in the list.
 @derive(Copy, Eq)
-pub enum RollGrab { None, Empty, Note { ix: u64 }, End { ix: u64 }, Velocity { ix: u64 }, Ramp, Line { ix: u64 }, Shape { tool: ShapeTool }, ZoomButton }
+pub enum RollGrab { None, Empty, Note { ix: u64 }, End { ix: u64 }, Velocity { ix: u64 }, Ramp, Line { ix: u64 }, Shape { tool: ShapeTool }, Style { row: u64 }, ZoomButton }
 
 @derive(Copy, Eq)
-pub enum RollMenu { None, Grid, Scale, Parts, Change, Lane, More }
+pub enum RollMenu { None, Grid, Scale, Parts, Change, Lane, More, Styles { x: f64, y: f64 } }
 
 /// A value of the selected notes that can be typed.
 @derive(Copy, Eq)
@@ -97,6 +97,12 @@ pub enum RollMsg {
     Lane { lane: RollLane }
     /// Makes the selected notes a group of which one plays, or parts it.
     Group
+    /// Playing styles, by their place in the list: for the selected notes, to hear one, to open the list at a place of the grid, and
+    /// to go on to those that do not show.
+    GiveStyle { at: Option<u64> }
+    HearStyle { at: u64, on: bool }
+    StyleMenu { x: f64, y: f64 }
+    MoreStyles
     /// Draws the pitch of single notes, or stops that.
     Line
     /// The selected notes slide to the next one, or stay on their pitch again.
@@ -200,6 +206,8 @@ pub struct Roll {
     priv fresh: bool = false
     /// The keys that choose a playing style, with its name.
     pub styles: Vec<(i32, str)> = []
+    /// The playing styles that its notes can have; see `playing_styles.blood`.
+    pub play: RollStyles = RollStyles {}
     // The keys that the tuning of the song leaves out, or empty.
     priv silent: Vec<bool> = []
     /// Whether pressed, drawn and dragged notes are heard.
@@ -419,6 +427,8 @@ pub fn Roll.hint(r: Roll) -> str {
     if r.changing.is_some() { return "Enter or Apply keeps the new notes. Escape brings back the old ones." }
     if r.on_curve() && (r.curve.touched() || !r.curve.notice.is_empty()) { return r.curve.hint() }
     if r.bending && !(r.hover is .Velocity { .. } | .Ramp) { return r.pitch_hint() }
+    let clash = r.clash_hint()
+    if !clash.is_empty() { return clash }
     match if r.drag is .Some(d) { d.grab } else { r.hover } {
         .Note { .. } => "Drag to move, Ctrl+drag to copy. Shift+click selects more notes. Alt ignores the grid."
         .End { .. } => "Drag to change the length. Alt ignores the grid."
@@ -428,6 +438,7 @@ pub fn Roll.hint(r: Roll) -> str {
             .Range => "Drag to where the velocity may go. Each round takes one between there and the note's own."
             _ => "Drag up or down to change the velocity."
         }
+        .Style { row } => if row < r.play.list.len() { "Drag along the row: the notes above get the style ${r.play.list[row].name}. With several notes selected, only those change." } else { "" }
         .Ramp => if r.drawing { "Drag across the columns to draw them. With several notes selected, only those change. Press V to select." }
             else { "Drag to put the columns on a line. With several notes selected, only those change. Press D to draw them." }
         _ => if r.drawing && !r.drums.is_empty() && r.unit(false) > 0.0 { "Click to add a hit, or drag along the row for one on every step. Hold Alt for one long hit. Press V to select." }
@@ -524,6 +535,11 @@ pub fn Roll.beside(r: Roll, part: RollPart, x: f64) -> Option<u64> {
 pub fn Roll.wheel(mut r: Roll, x: f64, y: f64, dx: f64, dy: f64, mods: u32) -> bool {
     if !x.is_finite() || !y.is_finite() || !dx.is_finite() || !dy.is_finite() || r.zoom <= 0.0 { return false }
     if x < FILES_W || x >= r.w || y < ROLL_TOOLS_H || y >= r.h { return false }
+    if r.lane is .Styles && y >= r.h - r.lane_h() && mods & 11 == 0 && dy != 0.0 && r.play.list.len() > r.style_rows() {
+        r.scroll_styles(if dy > 0.0 { 1 } else { -1 })
+        r.revision += 1
+        return true
+    }
     let by = std.f64.clamp(dy, -400.0, 400.0)
     if mods & 9 != 0 {
         r.zoom_at(std.f64.max(0.0, x - FILES_W - KEYS_W), std.f64.exp2(-by / if std.f64.abs(by) < 50.0 { 50.0 } else { 200.0 }))
@@ -582,6 +598,7 @@ priv fn roll_under(r: Roll, part: RollPart, x: f64, y: f64) -> RollGrab {
 }
 
 priv fn roll_hit(r: Roll, part: RollPart, x: f64, y: f64) -> RollGrab {
+    if part is .Styles { return r.style_under(y) }
     if part is .Velocity {
         if r.drawing { return .Ramp }
         let best: Option<u64> = .None
@@ -641,6 +658,7 @@ pub fn Roll.holds(r: Roll, x: f64, y: f64) -> bool {
     if grid < 0.0 { return false }
     if r.drawing { return true }
     if grid < r.grid_h() { return !(roll_under(r, .Grid, x, grid) is .Empty) }
+    if r.lane is .Styles { return r.style_under(grid - r.grid_h() - STYLE_HEAD_H) is .Style { .. } }
     if r.on_curve() { r.curve.holds(x, grid - r.grid_h()) } else { roll_hit(r, .Velocity, x, grid - r.grid_h()) is .Velocity { .. } }
 }
 
@@ -854,7 +872,7 @@ priv fn press_roll(mut r: Roll, part: RollPart, t: Touch) {
     r.keep_rest()
     r.drag = .Some(RollDrag {
         grab, from: t, at: t, beat, pitch: r.pitch_at(t.y), list: r.list.clone(), picked: r.picked.clone()
-        was_picked, drawing, moved: drawing || (r.drawing && grab is .Ramp), clash: false
+        was_picked, drawing, moved: drawing || (r.drawing && grab is .Ramp) || grab is .Style { .. }, clash: false
     })
     r.held = if part is .Grid && held is .Some(ix) { .Some((r.list[ix].pitch, r.list[ix].velocity)) } else { .None }
     if held is .Some(ix) {
@@ -863,12 +881,12 @@ priv fn press_roll(mut r: Roll, part: RollPart, t: Touch) {
             r.picked[ix] = true
         }
         if grab is .Line { .. } { r.press_line(ix, t) }
-    } else if !t.shift && !(grab is .Ramp | .Shape { .. }) {
+    } else if !t.shift && !(grab is .Ramp | .Shape { .. } | .Style { .. }) {
         r.pick_none()
     }
     // What happens to the velocities is to be seen.
     if grab is .Shape { tool: .Line | .Curve | .Wave | .Spread } { r.show_lane(.Velocity) }
-    if drawing || (r.drawing && grab is .Ramp) { drag_roll(mut r, t) }
+    if drawing || (r.drawing && grab is .Ramp) || grab is .Style { .. } { drag_roll(mut r, t) }
 }
 
 fn Roll.pick_none(mut r: Roll) {
@@ -888,6 +906,10 @@ priv fn drag_roll(mut r: Roll, t: Touch) {
     }
     if d.grab is .Line { .. } {
         if d.moved { r.pull_line(t) }
+    } else if d.grab is .Style { row } {
+        r.list = d.list.clone()
+        r.show_rest()
+        r.draw_style(row, d.picked, d.beat, r.beat_at(t.x))
     } else if d.grab is .Ramp {
         // Drawn by hand it follows the pointer, and otherwise it is one line from the press on.
         if !r.drawing {
@@ -965,7 +987,7 @@ priv fn follow(mut r: Roll, d: RollDrag, t: Touch) -> bool {
             r.follow_rest(r.taken_along(d), false) { c, _, them => [c.levelled(x, c.level(x) + up) for x in them] }
         }
         .Shape { tool } => r.shape(tool, d, t)
-        .Ramp | .Line { .. } | .None | .ZoomButton => true
+        .Ramp | .Line { .. } | .Style { .. } | .None | .ZoomButton => true
     }
 }
 
@@ -1292,6 +1314,7 @@ pub fn on_roll(mut r: Roll, move msg: RollMsg, move cmds: ui.Cmds<Msg>) -> ui.Cm
             }
         }
         .Key { pitch } => r.key = pitch
+        .HearStyle { on, .. } => r.key = if on { .Some(r.last_pitch()) } else { .None }
         .ToggleHear => {
             r.hear = !r.hear
             if r.menu is .More { r.menu = .None }
@@ -1419,6 +1442,9 @@ priv fn command_roll(mut r: Roll, move msg: RollMsg) {
         }
         .Edit { field } => start_typing(mut r, field)
         .Group => group_notes(mut r)
+        .GiveStyle { at } => r.give_style(at)
+        .StyleMenu { x, y } => r.open_style_menu(x, y)
+        .MoreStyles => r.turn_styles()
         _ => ()
     }
 }

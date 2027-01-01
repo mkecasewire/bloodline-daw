@@ -169,6 +169,28 @@ Tick **Key switch** for a key that chooses how the instrument plays, such as leg
 of their own at the bottom. They stay on their key when you [transpose](words.md#transpose), change or move notes to another key, and stay
 in time when you quantise or choose a [groove](words.md#groove), so they still come before the notes they are for. Drag one to put it on another key switch.
 
+## Say how each note is played
+
+An orchestra library plays long, short or plucked notes, and changes when it gets a key switch or a controller. A **playing style** is a name for one
+of these ways. You give it to a note, and Bloodline sends the switch in front of it. This works for [plugins](words.md#plugin), SFZ files with playing styles of their
+own, and synths outside the computer.
+
+1. Open the notes and choose [Playing styles…](app). An SFZ file fills the list by itself. If you marked key switches, press **From the key
+   switches**. Otherwise press **Add a style**, type its name and choose the key or the controller that the manual of the library gives for it.
+2. Press **Apply**. Notes without a style get the first one of the list.
+3. Below the piano, click **Velocity** and choose **Playing styles**. Each style has a row. Drag along a row, and the notes above it get
+   that style. With several notes selected, only those change.
+
+- Right-click a note to choose from the list, or press **Ctrl+K** and type the name of the style. **None of its own** takes the style away.
+- A long enough note shows a short form of its style.
+- Click the name of a style beside its row to hear the last note in it. Keys that you play then have this style too, until you press another key switch.
+- Notes that start together have one style, unless each style has a [MIDI](words.md#midi) channel of its own. The lower note decides. The others get a red mark, and a sentence says why.
+- **Turn written key switches into styles** takes the key switches out of the notes of the track and gives the notes behind them that style.
+  **Write the styles as key switches** does the reverse.
+- Tick **While recording, key switches choose the style** to play key switches without writing them as notes.
+- Programs and channels work only for synths outside the computer.
+- To use keys, give one to **Give the notes playing style 1** to **9** in **Preferences › Keyboard**.
+
 ## Step by step
 
 With playback stopped, turn on **Step by step** in the note editor header to write notes one

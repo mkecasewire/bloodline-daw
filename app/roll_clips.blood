@@ -87,7 +87,7 @@ priv fn same_place(a: RollClip, b: RollClip) -> bool { a.id == b.id && a.from ==
 /// or the one whose note is there while none of the active clip is. With Draw on, a note can be written over those of others.
 fn Roll.other_at(r: Roll, part: RollPart, x: f64, y: f64) -> Option<u64> {
     if r.clips.len() < 2 { return .None }
-    if part is .Velocity && r.clip_at(x) is .Some(i) { return .Some(i) }
+    if !(part is .Grid) && r.clip_at(x) is .Some(i) { return .Some(i) }
     let near = r.beside(part, x)
     if r.drawing || (near is .Some(i) && !(r.hit_note(r.clips[i].list, r.clips[i].origin, x, y) is .Empty)) { return near }
     if part is .Velocity {

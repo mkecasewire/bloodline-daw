@@ -406,6 +406,8 @@ priv fn paint_roll(mut v: ui.View<Msg>, r: Roll) {
     let hue = track_colour(r.colour)
     let edge = ClipInks.of(hue, false).edge
     let pale = TrackInks.of(hue).pale
+    let clashes = r.style_clashes()
+    let lone = r.chosen().len() == 1
     // Selected notes come last, over their neighbours.
     for front in [false, true] {
         for i in 0..r.list.len() {
@@ -428,8 +430,11 @@ priv fn paint_roll(mut v: ui.View<Msg>, r: Roll) {
             if n.group != 0 { block(mut v, x0 + 1.0, r.y_of(n.pitch) + 1.0, std.f64.min(4.0, x1 - x0 - 2.0), 5.0, if front { rgb(if n.chance > 0.5 && n.chance < 1.0 { ON_LINK } else { ON_EDGE }) } else { edge }) }
             // A muted note is struck through.
             if n.mute || r.is_silent(n.pitch) { block(mut v, x0 + 1.0, r.y_of(n.pitch) + std.f64.floor(PITCH_H / 2.0) - 1.0, x1 - x0 - 2.0, 1.0, if front { rgb(if n.chance == 1.0 { CHALK } else if n.chance > 0.5 { ON_LINK } else { TEXT }) } else { edge }) }
+            if clashes[i] { paint_clash(mut v, x0, r.y_of(n.pitch), PITCH_H - 1.0) }
+            let left = std.f64.max(0.0, x0) + if clashes[i] { 7.0 } else { 4.0 }
+            // On the only selected note its pitch comes first.
             let name = r.name_on(n)
-            let left = std.f64.max(0.0, x0) + 4.0
+            if name.is_empty() && !(front && lone) { name = r.style_on(n, x1 - left) }
             if !name.is_empty() { write(mut v, name, left, r.y_of(n.pitch) + 1.0, x1 - left, 13.0, if n.chance < 0.8 || (n.mute && !front) { TEXT } else { WHITE }, ui.Font.sized(10.5, 0)) }
         }
     }
@@ -437,7 +442,9 @@ priv fn paint_roll(mut v: ui.View<Msg>, r: Roll) {
     if mine.len() == 1 && r.name_on(mine[0]).is_empty() {
         let x = std.f64.max(0.0, r.x_of(mine[0].start + r.origin)) + 4.0
         let room = r.x_of(mine[0].start + mine[0].length + r.origin) - x
-        if room >= 20.0 { write(mut v, r.note_names.pitch(mine[0].pitch), x, r.y_of(mine[0].pitch) + 1.0, room, 13.0, if mine[0].chance < 0.8 { TEXT } else { WHITE }, ui.Font.sized(10.5, ui.FACE_BOLD)) }
+        let style = r.style_on(mine[0], room - 26.0)
+        let name = if style.is_empty() { r.note_names.pitch(mine[0].pitch) } else { "${r.note_names.pitch(mine[0].pitch)} $style" }
+        if room >= 20.0 { write(mut v, name, x, r.y_of(mine[0].pitch) + 1.0, room, 13.0, if mine[0].chance < 0.8 { TEXT } else { WHITE }, ui.Font.sized(10.5, ui.FACE_BOLD)) }
     }
     paint_pitch_lines(mut v, r)
 }
@@ -559,6 +566,7 @@ priv fn draw_roll_menu(mut v: ui.View<Msg>, r: Roll) {
             }
         }
         .More => draw_more_menu(mut v, r)
+        .Styles { x, y } => draw_style_menu(mut v, r, x, y)
     }
 }
 
@@ -637,6 +645,7 @@ priv fn roll_pointer(r: Roll, e: ui.InputEvent, part: RollPart) -> ui.Reply<Msg>
     let t = Touch { phase: .Move, x: e.x.to_f64(), y: e.y.to_f64(), shift: e.mods.shift, cmd: e.mods.cmd, alt: e.mods.opt }
     match e.kind {
         .Down { button: .Left, clicks } => .Send(ask(.Touch { part, t: Touch { phase: .Down, clicks, ..t } }))
+        .Down { button: .Right, .. } => if part is .Grid && r.play.device != 0 { .Send(ask(.StyleMenu { x: t.x, y: t.y })) } else { .Pass }
         .Move => {
             if r.drag.is_some() { return .Send(ask(.Touch { part, t })) }
             let grab = roll_under(r, part, t.x, t.y)
