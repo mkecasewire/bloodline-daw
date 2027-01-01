@@ -1,0 +1,111 @@
+/// Two original scores for the instruments of blood-sound.
+namespace app;
+
+priv fn ensemble_space(mut m: Model, tracks: [(u32, f64, f64)], hall: bool) {
+    let room = m.song.add_return(if hall { "Concert hall" } else { "Small room" }) ?? 0
+    add_device(mut m, room, catalog.REVERB, [
+        (catalog.REVERB_SIZE, if hall { 138.0 } else { 52.0 }),
+        (catalog.REVERB_DECAY, if hall { 2.6 } else { 0.75 }),
+        (catalog.REVERB_LOW_CUT, 175.0), (catalog.REVERB_MIX, 100.0),
+    ])
+    for (track, pan, send) in tracks {
+        m.song.set_track_pan(track, pan)
+        m.song.set_send(track, room, send)
+    }
+}
+
+priv fn quartet_song(mut m: Model) {
+    start_style(mut m, "Blue Porcelain", 116.0, 7, .Major)
+    let group = add_bus(mut m, "Rhythm section", 5)
+    let piano = add_member(mut m, group, "Jazz grand", 8, 0.6, catalog.BS_PIANOS, 0)
+    let bass = add_member(mut m, group, "Upright bass", 5, 0.62, catalog.BS_PLUCKED, 0)
+    let kit = add_member(mut m, group, "Jazz brushes", 0, 0.7, catalog.BS_DRUMS, 1)
+    let sax = add_part(mut m, "Alto sax", 1, 0.94, catalog.BS_HORNS, 5)
+    ensemble_space(mut m, [(piano, -0.3, 0.22), (bass, 0.0, 0.08), (kit, 0.2, 0.15), (sax, 0.08, 0.28)], false)
+    // Four-note voicings above the bass. The last bass note of each bar leads into the next root.
+    let chords = [
+        [57i32, 60, 64, 67], [54, 60, 64, 69], [55, 59, 62, 66], [55, 59, 62, 66],
+        [52, 59, 62, 67], [57, 60, 64, 67], [54, 60, 64, 69], [55, 59, 64, 69],
+        [52, 57, 59, 62], [55, 59, 62, 66], [52, 55, 59, 62], [54, 59, 62, 69],
+        [57, 60, 64, 67], [54, 60, 64, 69], [55, 59, 62, 66], [55, 59, 64, 69],
+    ]
+    let walk = [
+        [33i32, 40, 43, 40], [38, 42, 45, 42], [43, 47, 50, 45], [40, 35, 38, 35],
+        [36, 40, 43, 35], [33, 36, 40, 43], [38, 45, 42, 38], [43, 38, 35, 38],
+        [36, 40, 43, 40], [35, 38, 42, 38], [40, 43, 47, 43], [42, 38, 35, 31],
+        [33, 40, 36, 40], [38, 36, 33, 42], [43, 38, 35, 33], [31, 38, 43, 31],
+    ]
+    let line = [
+        [69i32, 72, 71, 67], [64, 66, 69, 72], [71, 67, 62, 66], [67, 71, 74, 71],
+        [76, 74, 71, 67], [69, 64, 67, 71], [72, 69, 66, 64], [62, 67, 71, 69],
+        [64, 67, 71, 74], [78, 74, 71, 69], [67, 71, 76, 74], [71, 69, 66, 62],
+        [69, 72, 71, 67], [64, 66, 69, 72], [74, 71, 67, 64], [62, 66, 67, 67],
+    ]
+    for i in 0..16u64 {
+        let keys: Vec<notes.Note> = []
+        let steps: Vec<notes.Note> = []
+        let beat: Vec<notes.Note> = []
+        let tune: Vec<notes.Note> = []
+        let shift = if i % 2 == 0 { 0.0 } else { 0.023 }
+        let starts = if i % 4 == 3 { [0.0f64, 0.66, 1.05, 2.0] } else if i % 2 == 0 { [0.34f64, 1.0, 1.68, 2.04] } else { [0.0f64, 1.02, 2.0, 2.65] }
+        for j in 0..4u64 {
+            let at = j.to_f64()
+            let strong = j % 2 == 0
+            let last = i == 15 && j == 3
+            let pitch = chords[i][j]
+            keys.push(notes.Note { start: shift + 0.009 * at, length: 0.74, pitch, velocity: 0.63 - 0.03 * at })
+            if i != 15 { keys.push(notes.Note { start: (if i % 2 == 0 { 1.68 } else { 2.64 }) + 0.01 * at, length: 0.38, pitch, velocity: 0.54 }) }
+            steps.push(notes.Note { start: at + shift, length: 0.79, pitch: walk[i][j], velocity: if strong { 0.81 } else { 0.68 } })
+            beat.push(notes.Note { start: at, length: 0.12, pitch: if strong { 36 } else { 38 }, velocity: if strong { 0.56 } else { 0.69 } })
+            beat.push(notes.Note { start: at + 0.012, length: 0.12, pitch: 42, velocity: if strong { 0.51 } else { 0.63 } })
+            if !strong && !last { beat.push(notes.Note { start: at + 0.66 + shift, length: 0.1, pitch: 42, velocity: 0.39 }) }
+            let end = if j == 3 { if i % 4 == 3 { 3.68 } else { 3.17 } } else { starts[j + 1] }
+            tune.push(notes.Note { start: starts[j] + shift, length: end - starts[j] - 0.04, pitch: line[i][j], velocity: if strong { 0.74 } else { 0.64 } })
+        }
+        let bar = i.to_u32()
+        put_clips(mut m, piano, "Comping", bar, 1, 1, keys)
+        put_clips(mut m, bass, "Walk", bar, 1, 1, steps)
+        put_clips(mut m, kit, "Brushes", bar, 1, 1, beat)
+        put_clips(mut m, sax, "Tune", bar, 1, 1, tune)
+    }
+    name_parts(mut m, [(0, "Theme"), (4, "Answer"), (8, "Bridge"), (12, "Return")], (0, 8))
+    choose_track(mut m, sax)
+}
+
+priv fn orchestra_song(mut m: Model) {
+    start_style(mut m, "Amber Crossing", 89.0, 9, .NaturalMinor)
+    let group = add_bus(mut m, "Winds", 1)
+    let horn = add_member(mut m, group, "French horn", 1, 0.57, catalog.BS_HORNS, 3)
+    let oboe = add_member(mut m, group, "Oboe", 3, 0.9, catalog.BS_WOODWINDS, 2)
+    let strings = add_part(mut m, "Chamber strings", 7, 0.5, catalog.BS_BOWED, 3)
+    let harp = add_part(mut m, "Concert harp", 4, 0.46, catalog.BS_PLUCKED, 8)
+    let drums = add_part(mut m, "Timpani", 0, 0.45, catalog.BS_MALLETS, 9)
+    ensemble_space(mut m, [(strings, -0.14, 0.27), (horn, -0.28, 0.36), (oboe, 0.12, 0.29), (harp, -0.45, 0.34), (drums, 0.26, 0.24)], true)
+    let chords = [
+        [50i32, 57, 65, 69], [48, 55, 64, 67], [41, 53, 57, 65], [45, 52, 60, 64],
+        [43, 50, 59, 62], [48, 55, 64, 67], [50, 57, 65, 69], [45, 52, 60, 64],
+    ]
+    let calls = [[69i32, 72, 74], [76, 74, 67], [69, 72, 77], [76, 72, 69], [71, 74, 79], [76, 79, 84], [81, 77, 74], [72, 71, 69]]
+    for i in 0..8u64 {
+        let bar = 2 * i.to_u32()
+        let strength = 0.47 + 0.05 * i.to_f64()
+        let voice = chords[i]
+        let bow = [notes.Note { start: 0.02 * j.to_f64(), length: 7.81, pitch: voice[j], velocity: strength } for j in 0..3u64]
+        put_clips(mut m, strings, "Long bows", bar, 2, 1, bow)
+        let keys = [0u64, 1, 2, 3, 2, 1, 3, 2]
+        let plucks = [notes.Note { start: j.to_f64() + (if j % 2 == 1 { 0.025 } else { 0.0 }), length: 0.85, pitch: voice[keys[j]], velocity: strength + (if j % 4 == 0 { 0.11 } else { 0.0 }) } for j in 0..8u64]
+        put_clips(mut m, harp, "Ripples", bar, 2, 1, plucks)
+        let theme = calls[i]
+        let offset = if i % 2 == 0 { 0.5 } else { 0.0 }
+        put_clips(mut m, oboe, "Calls", bar, 2, 1, [
+            notes.Note { start: offset, length: 1.39, pitch: theme[0], velocity: strength + 0.08 },
+            notes.Note { start: offset + 1.52, length: 0.45, pitch: theme[1], velocity: strength },
+            notes.Note { start: offset + 2.03, length: 2.74, pitch: theme[2], velocity: strength + 0.04 },
+        ])
+        if i >= 2 { put_clips(mut m, horn, "Answers", bar, 2, 1, in_steps([(17, 6, voice[1]), (23, 8, voice[2])], strength)) }
+        if i >= 4 { put_clips(mut m, drums, "Downbeats", bar, 2, 1, in_steps([(0, 4, 45), (14, 2, 40), (16, 4, 45)], strength)) }
+    }
+    move_over(mut m, strings, 0, session.VOLUME, [(0, 0.38), (8, 0.51), (14, 0.69), (16, 0.36)])
+    name_parts(mut m, [(0, "Harp and strings"), (4, "Horn answers"), (8, "All together"), (14, "Home")], (8, 16))
+    choose_track(mut m, oboe)
+}

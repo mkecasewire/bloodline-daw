@@ -10,7 +10,7 @@ import { readScore } from './score.js'
 import { available, encode } from './encode.js'
 import { createAtRest } from './at-rest.js'
 import { pluginCopies } from './plugin-sounds.js'
-import { convert, createAudio, LAUNCH_GRIDS, LAUNCHES, loadEngine, needed, SHED } from './audio.js'
+import { convert, createAudio, LAUNCH_GRIDS, LAUNCHES, loadEngine, loadFamilies, needed, SHED } from './audio.js'
 import { createGapLog } from './load.js'
 import { createComparison } from './load-worker.js'
 import { connectBeats } from './beats.js'
@@ -6954,6 +6954,16 @@ async function restore(id, wanted) {
 
 /** A new song: from a template, numbered from 1, or else from the one that a person wants for every new song. */
 async function newSong(template, wanted) {
+  // Jazz quartet and Small orchestra in app/templates.blood. Keep the old song until the instruments arrive.
+  if (template === 19 || template === 20) {
+    hold.tell('Loading the instruments of blood-sound…')
+    try { await loadFamilies() } catch {
+      if (!wanted()) return
+      lend(ui.exports, [new TextEncoder().encode('New from template…')], (p, n) => ui.exports.app_run(ui.handle, p, n))
+      say('The instruments could not be loaded. Choose another template or reconnect and try again.')
+      return
+    }
+  }
   const own = template ? null : await ownTemplates.forNewSong()
   if (!wanted()) return
   return own ? openTemplate(own.name, own.checked) : emptySong(template)
