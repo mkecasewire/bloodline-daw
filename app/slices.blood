@@ -15,6 +15,7 @@ pub enum SliceMsg {
     /// Moves each hit to its nearest grid line, or leaves it where it is.
     Move
     Apply
+    Pads
 }
 
 /// The panel and its choices, which stay for the next clip. "New beat from this loop…" shares them; see `remix_panel.blood`.
@@ -82,6 +83,13 @@ pub fn Model.on_slices(mut m: Model, msg: SliceMsg) {
         }
         .Move => m.slicing.to_grid = !m.slicing.to_grid
         .Apply => if !m.slicing.beat { apply_slices(mut m) }
+        .Pads => if !m.slicing.beat && slicing_valid(m) {
+            let cuts = slices_of_clip(m)
+            if !worth_cutting(m, cuts) { return }
+            m.clip_sound.pads = PadChoices { source: m.slicing.source.clone(), cuts }
+            end_slicing(mut m)
+            m.menu = .Pads { x: (m.w - PADS_W) / 2.0, y: m.h / 3.0 }
+        }
     }
     try_beat(mut m)
 }
@@ -209,6 +217,8 @@ priv fn slices_panel(mut v: ui.View<Msg>, m: Model) {
                     line(mut v, "count", text, 11.0, 0, TEXT)
                     v.space()
                     button(mut v, "cancel", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
+                    button(mut v, "pads", "Put on drum pads…", if ready { .Plain } else { .Off }, 144.0, 26.0, false, Msg.Slices { msg: .Pads })
+                    if !ready { v.describe(ui.DISABLED, "") }
                     button(mut v, "apply", "Cut", if ready { .On } else { .Off }, 80.0, 26.0, false, Msg.Slices { msg: .Apply })
                     if !ready { v.describe(ui.DISABLED, "") }
                 }

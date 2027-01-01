@@ -90,6 +90,17 @@ jobs:
           sudo apt-get install -y --no-install-recommends clang-18 lld-18
           echo /usr/lib/llvm-18/bin >> "$GITHUB_PATH"
 
+      # One compile of app/ takes about 15 GB. The tools for Android, which nothing here uses, make room on the disk.
+      - &more-memory
+        name: More memory
+        run: |
+          sudo rm -rf /usr/local/lib/android
+          sudo fallocate -l 12G /more-memory
+          sudo chmod 600 /more-memory
+          sudo mkswap /more-memory
+          sudo swapon /more-memory
+          free -m; df -h /
+
       - &blood-archive
         name: Cache Blood archive
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
@@ -209,6 +220,7 @@ jobs:
       - *checkout
       - *node
       - *llvm
+      - *more-memory
       - *blood-archive
       - *blood
       - *blood-packages

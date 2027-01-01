@@ -84,6 +84,13 @@ test('Tab must visit every enabled control and return to the start', () => {
   assert.throws(() => checkFaults(accessibilityFaults([], []), {}), /No controls/)
 })
 
+test('Tab skips the instrument surface but still has to reach its controls', () => {
+  const tree = [control(1, 'group', 'Instrument'), control(2, 'slider', 'Cutoff'), control(3, 'button', 'Instrument')]
+  assert.deepEqual(accessibilityFaults(tree, [2, 3, 2]), [])
+  assert.deepEqual(accessibilityFaults(tree, [2, 2]), ['Tab missed button: Instrument'])
+  assert.deepEqual(accessibilityFaults([tree[0]], []), ['No controls in the accessibility tree'])
+})
+
 test('a known fault needs a reason and must still occur, with no new faults', () => {
   const known = { 'Duplicate button: Mute (2)': 'One control per track' }
   checkFaults(Object.keys(known), known)

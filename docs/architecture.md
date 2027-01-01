@@ -168,7 +168,7 @@ or the changes; `web/wasm.js` leaves it out where it counts from the end. `synth
 looks up its place when it starts, so a held note keeps its pitch. Places go from 0 to 128. Drums do not use it, and zones,
 key ranges and velocity still go by the key.
 
-`gain` is linear. `audible` combines mute and solo, also through groups. The length must match the counts exactly.
+`gain` is linear. `audible` combines mute and solo, also through groups. Since version 147, a track with `solo_safe` stays open alongside a solo, unless muted. Missing means false. The length must match the counts exactly.
 `material` is a positive integer local to a session. The session compares tempo, clips, cells, automation, and the ids, order, kinds and
 routes of tracks and sends, and the devices in use across edits, undo, redo, gesture restarts, resets and loads. A difference advances the
 number, and so do the beginning and end of a take.
@@ -335,7 +335,7 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
 - Deleting takes: `take_cut` says which parts of the recording stay, `web/takes-worker.js` writes them one after the other through the clip tools, and
   `drop_takes` moves the clips there. The old recording stays while the history uses it. On tracks edited together `takes_together` names a clip of
   each recording. The worker makes one after the other, and `drop_takes_together` moves all clips after the last, as one undo step.
-- Saved files have version 146, and versions 1 to 145 still open. The number must rise with every new stored field, because
+- Saved files have version 147, and versions 1 to 146 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - Since version 131 a sample may have `covers`: the recording it was made from, where it begins in that one, and the places that are covered; see
   `session/covers.blood`. They belong to the audio, so undo leaves them alone and brings back the recording that has none. An original stays while a
@@ -1189,7 +1189,7 @@ bl_skip_late(h, on: bool) -> bool                whole plans from now on leave o
 bl_latency(h) -> u32                             frames from timeline to output, for the newest plan
 bl_meters(h, mut out: [f32]) -> u32              peaks since the last call: master L, R, then L, R per plan track
 bl_measure(h, on: bool) -> bool                  measures the main track, from nothing if it already did, or stops
-bl_watch(h, device: u32) -> bool                 measures what one effect does, or where a Sampler or Granular plays, from nothing, or none for 0
+bl_watch(h, device: u32) -> bool                 measures what one effect does, sample heads or Patchwork boxes, from nothing, or none for 0
 bl_watched(h, mut out: [f32]) -> u32             what it did since the last call; 0 when not watching
 bl_view(h, sources: [u32]) -> bool               measures up to two tracks after their level, 0 for Main, and no others; one that stays goes on
 bl_viewed(h, number: u32, mut out: [f32]) -> u32  what one of them sounds like, 645 numbers; 0 without it
@@ -1727,6 +1727,9 @@ track, and the real and imaginary part of the two together. `app/phase_fit.blood
 finds the settings with the most low end from them, without any audio in the app.
 For a Sampler or Granular whose panel is open, `bl_watched` writes instead where each voice or grain is in the recording, from 0 to 1.
 Nothing is written while it is silent.
+For an open Patchwork it returns 16 linear levels in box order, or nothing at rest. Each audio box gives its largest absolute
+sample across voices since the previous full read, including unconnected outputs. Envelopes, slow waves, steps and chance
+give the highest current value across sounding voices, with bipolar controls mapped to 0 through 1.
 
 `bl_viewed` writes for the Meters panel: the track, 0 for Main; the seconds measured; loudness now, over three seconds and
 since the start of the song, and its range; true peak; correlation; level left and right; the strongest tone in Hz, 0 without
@@ -4767,7 +4770,8 @@ Kept pictures of texts were measured and left out: they were no faster than draw
 While the timeline scrolls or zooms, too much changes for that. Then the page is compared in squares of 32 pixels, and what stands
 beside the view is not painted. When it is still again, all of it is painted once more, because canvas rounds smooth edges a
 little differently in a part. The hidden elements for the keyboard and screen readers follow when the view rests
-(`web/blood-ui/settle.js`), except what has the focus, text fields and menus. Copying the part that slid along was tried: without a
+(`web/blood-ui/settle.js`), except what has the focus, text fields and menus. Values that go on changing, as while
+the song plays, follow four times a second. Copying the part that slid along was tried: without a
 graphics card, the copy costs as much as painting it. Two costs matter then. The browser
 copies every canvas on the page for each frame, also an empty one, so `web/blood-ui/render.js` hides those with nothing to show. And
 a clip costs more than a short text or line, so only what reaches out of its box gets one.

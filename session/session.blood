@@ -105,6 +105,8 @@ pub struct Track {
     /// `true` if it is locked, else nothing; see `lock.blood`.
     @std.Json(omit_empty)
     pub locked: Option<bool> = .None
+    /// Stays audible alongside a solo. On a group this includes all its members.
+    pub solo_safe: bool = false
 }
 
 /// A piece of a sample, or a window on a list of notes, on a track. `start` is in beats; `offset`, `dur` and the fades
@@ -472,8 +474,8 @@ pub fn Project.heard_on(p: Project, track: u32, to: f64) -> Vec<(u64, f64)> {
     [(own[k], ends[k]) for k in 0..own.len()]
 }
 
-/// Whether a track is heard: neither it nor a group around it is muted and, if anything is soloed, so is it, a group
-/// around it or something inside it. Returns are heard unless muted. A linked fader mutes and solos its tracks.
+/// Solos and tracks kept beside them open their whole group below and a path through each group above.
+/// A mute anywhere on that path wins. Returns stay open. A linked fader mutes and solos its tracks.
 pub fn Project.audible(p: Project, t: Track) -> bool {
     let .Some(i) = track_index(p, t.id) else { return false }
     heard(p, targets(p))[i]
@@ -523,6 +525,8 @@ priv fn heard(p: Project, out: [u64]) -> Vec<bool> {
     // A return cannot be soloed.
     let above = [t.solo || (t.kind != RETURN && p.links.view_of().any({ l => l.solo && has(l.tracks, t.id) })) for t in p.tracks]
     let any = above.view_of().any { on => on }
+    // A safe track never starts a solo. Once one exists it needs the same signal path as a soloed track.
+    if any { for i in 0..n { if p.tracks[i].solo_safe { above[i] = true } } }
     let muted = [t.mute || p.links.view_of().any({ l => l.mute && has(l.tracks, t.id) }) for t in p.tracks]
     let inside = above.clone()
     for i in 0..n {
@@ -881,6 +885,8 @@ priv struct TrackPatch {
     @std.Json(omit_empty)
     solo: Option<bool> = .None
     @std.Json(omit_empty)
+    solo_safe: Option<bool> = .None
+    @std.Json(omit_empty)
     kind: Option<u32> = .None
     @std.Json(omit_empty)
     group: Option<u32> = .None
@@ -931,6 +937,7 @@ priv fn diff_track(index: u64, a: Track, b: Track) -> Option<TrackPatch> {
         pan: diff_opt(a.pan, b.pan)
         mute: diff_opt(a.mute, b.mute)
         solo: diff_opt(a.solo, b.solo)
+        solo_safe: diff_opt(a.solo_safe, b.solo_safe)
         kind: diff_opt(a.kind, b.kind)
         group: diff_opt(a.group, b.group)
         sends: diff_opt(a.sends, b.sends)
@@ -958,6 +965,7 @@ priv fn apply_track_patch(mut t: Track, mut p: TrackPatch) {
     swap_opt(mut t.pan, mut p.pan)
     swap_opt(mut t.mute, mut p.mute)
     swap_opt(mut t.solo, mut p.solo)
+    swap_opt(mut t.solo_safe, mut p.solo_safe)
     swap_opt(mut t.kind, mut p.kind)
     swap_opt(mut t.group, mut p.group)
     swap_opt(mut t.sends, mut p.sends)

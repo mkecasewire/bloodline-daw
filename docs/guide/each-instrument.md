@@ -12,6 +12,9 @@ and there is room above the panel, its window opens in the song. The space bar s
 computer keys still play notes. Escape closes the window. Opening a song or changing tracks leaves a closed window closed.
 
 For just the panel, turn off **Open instrument windows by themselves** in **Preferences › Appearance**.
+
+On a small screen the window leaves out its keys to keep its words readable: **Keys** in its title shows them again. If it would
+still be too small, only the panel opens, and **Window** opens the drawing over the song.
 This choice applies to all your songs here. It also applies to running VST3 and CLAP plugins, which open their
 own windows when you open the instrument or choose the effect.
 
@@ -429,9 +432,9 @@ The sounds are calculated, not recorded.
 - Under **Vibrato**, **Amount** begins after [**Delay**](words.md#delay), so short notes stay plain.
 - **Width** spreads the players of a section from side to side.
 
-## Horns and saxophones
+## Horns and saxes
 
-Choose a trumpet, muted trumpet, trombone, French horn, tuba or one of four saxophones. Play softly for a darker tone.
+Choose a trumpet, muted trumpet, trombone, French horn, tuba or one of four saxophones. For four players together, choose **Brass section**. Play softly for a darker tone.
 Strike harder to blow harder. A key far outside the player's range stays silent.
 
 - Overlap notes to slur a melody. Leave more than 15 ms between them to hear a fresh **Tongue** attack.
@@ -495,7 +498,11 @@ Turn **Beating** up for a faster shimmer. It sets the distance between the middl
 
 ## Woodwinds from blood-sound
 
-Choose **Woodwinds** for a solo with automatic slurs or a harmonica chord, and **Winds** for a whole section or control over the shape of the tube.
+Choose **Woodwinds** for a solo with automatic slurs or a harmonica chord. Choose **Winds and brass** for a whole section or to change the shape of the tube.
+
+In the **Woodwinds** window, click **Concert flute** and play a few notes. Switch to **Piccolo** in the same row and try them again. If a low note goes quiet, check the [player’s range](notes.md).
+
+![Concert flute in the Woodwinds window, with the other players along the top.](woodwinds-window.png)
 
 Choose a concert flute, piccolo, oboe, clarinet, bassoon, recorder, ocarina or harmonica.
 Hold one key until you play the next to join the notes in one breath. Leave a short gap for a fresh attack.

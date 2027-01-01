@@ -43,7 +43,7 @@ fn BassHand.play_bass(mut hand: BassHand, keys: [bool; 128], glide: f64, sustain
         hand.goal[i] = fret.to_f64()
         hand.ring[i] = 1.0
     }
-    hand.down = keys.clone()
+    hand.down = keys
     let moving = false
     for i in 0..5u64 {
         if hand.left[i] > passed {

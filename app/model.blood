@@ -183,6 +183,7 @@ pub struct Drag {
     pub shift: bool
     /// Clips on tracks edited together with that of the pressed one stay as they are.
     pub alone: bool = false
+    pub scrub: bool = false
     /// Set once the pointer has moved far enough not to be a click.
     pub moved: bool = false
     /// The clip was already selected.
@@ -279,6 +280,7 @@ pub enum Msg {
     /// A press of a clip's element.
     PickClip { id: u32 }
     /// The arrow keys, through tracks and clips.
+    ScrubStep { later: bool }
     Walk { direction: ui.KeyIn, add: bool }
     /// Moves an edge of the selected clips, or changes a fade, by a grid step. `right` is the end.
     TrimStep { right: bool, later: bool }
@@ -447,6 +449,7 @@ pub enum Msg {
     /// For the browser of sounds; see `on_browse`.
     Browse { msg: BrowseMsg }
     ToggleSolo { id: u32 }
+    ToggleSoloSafe { id: u32 }
     ClearSolo
     Nudge { knob: Knob, up: bool }
     ResetKnob { knob: Knob }
@@ -1000,6 +1003,8 @@ pub struct Model {
     aaf_opening: Option<AafOpening> = .None
     pub lmms: Option<LmmsImport> = .None
     pub hydrogen: Option<HydrogenImport> = .None
+    /// The host could not load the optional instruments for this note import.
+    pub midi_families_unavailable: bool = false
     pub score: Option<ScoreImport> = .None
     pub vital: Option<VitalImport> = .None
     pub abc: Option<AbcImport> = .None

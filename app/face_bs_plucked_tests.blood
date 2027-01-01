@@ -30,3 +30,21 @@ test "bs_plucked reuses the stationary drawing until the instrument changes" {
         v.finish_build()
     }
 }
+
+test "bs_plucked keeps key 56 held from Upright bass to Jazz guitar and matches a reopened face" {
+    let r = keys_face_rig(catalog.BS_PLUCKED)
+    let id = edited(r)
+    let assert .Some(d) = r.m.dock
+    r.m.face.playing = d.track
+    r.m.live_play.held[56] = true
+    // Freeze the animation so time cannot invalidate a bad course stamp.
+    r.m.rotor.still = true
+    assert r.m.lit_keys(d.track)[56]
+    assert turned_to(r, catalog.BS_INSTRUMENT) == 0.0
+    r.redraw()
+    assert !r.s.shell.core.fb.strokes.is_empty()
+    assert r.m.song.set_device_param(id, catalog.BS_INSTRUMENT, 5.0)
+    r.redraw()
+    assert r.m.lit_keys(d.track)[56] && turned_to(r, catalog.BS_INSTRUMENT) == 5.0
+    check_reopened_face(mut r)
+}
