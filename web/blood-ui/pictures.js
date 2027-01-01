@@ -6,11 +6,12 @@ import { fetchPart } from '../late.js'
 
 const MAX_BYTES = 64 * 1024 * 1024
 const waiting = new Set()
+// Each window owns its requests. A discarded frame may never finish its decode,
+// so only completed strips can be shared with the next window.
 const pending = new Set()
-const tracked = new Set()
 
 export function createPictureStore(maxBytes = MAX_BYTES) {
-  return { strips: new Map(), loading: new Map(), bytes: 0, maxBytes }
+  return { strips: new Map(), bytes: 0, maxBytes }
 }
 
 const localStore = createPictureStore()
@@ -42,7 +43,6 @@ function touch(store, name, entry) {
 let batchLoaded = false
 
 function finish(name, loaded) {
-  tracked.delete(name)
   if (loaded) batchLoaded = true
   if (pending.delete(name) && pending.size === 0 && batchLoaded) {
     batchLoaded = false
@@ -56,27 +56,18 @@ export function onPicture(fn) {
   return () => waiting.delete(fn)
 }
 
-function startLoad(store, name, { loader = fetchPart, decode = (blob) => createImageBitmap(blob) } = {}) {
-  const existing = store.loading.get(name)
-  if (existing) return existing
-  const promise = (async () => {
-    const { ok, arrayBuffer } = await loader(new URL(`../art/${name}.webp`, import.meta.url))
-    if (!ok) throw Error(`There is no picture ${name}`)
-    const image = await decode(new Blob([await arrayBuffer()]))
-    if (store.strips.has(name)) {
-      image?.close?.()
-      return true
-    }
-    const bytes = 4 * image.width * image.height
-    trim(store, bytes)
-    store.strips.set(name, { image, frames: Number(name.split('-').pop()) || 1, bytes })
-    store.bytes += bytes
-    return true
-  })().finally(() => {
-    store.loading.delete(name)
-  })
-  store.loading.set(name, promise)
-  return promise
+async function startLoad(store, name, { loader = fetchPart, decode = (blob) => createImageBitmap(blob) } = {}) {
+  const { ok, arrayBuffer } = await loader(new URL(`../art/${name}.webp`, import.meta.url))
+  if (!ok) throw Error(`There is no picture ${name}`)
+  const image = await decode(new Blob([await arrayBuffer()]))
+  if (store.strips.has(name)) {
+    image?.close?.()
+    return
+  }
+  const bytes = 4 * image.width * image.height
+  trim(store, bytes)
+  store.strips.set(name, { image, frames: Number(name.split('-').pop()) || 1, bytes })
+  store.bytes += bytes
 }
 
 /** Draws a text run that names a picture, in the space of the page. */
@@ -91,8 +82,7 @@ export function paintPicture(ink, { text, x, y, w, h }, options) {
     ink.drawImage(image, 0, high * Math.min(frames - 1, Number(frame) || 0), image.width, high, x, y, w, h)
     return
   }
-  if (!tracked.has(name)) {
-    tracked.add(name)
+  if (!pending.has(name)) {
     pending.add(name)
     let loaded = false
     startLoad(store, name, options)

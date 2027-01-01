@@ -63,6 +63,36 @@ test('batches picture notifications so opening paints once after all in-flight s
   stop()
 })
 
+test('a reopened window paints while the closed window still has a pending decode', async (t) => {
+  // Each document gets its own module instance and the same song-page store.
+  const old = await import('./blood-ui/pictures.js?retired')
+  const store = createPictureStore()
+  const gate = deferred()
+  const loader = async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(4) })
+  const knob = { text: '\u0003knob-1 0', x: 0, y: 0, w: 10, h: 10 }
+  old.paintPicture(ink([]), knob, { store, loader, decode: () => gate.promise })
+
+  let repaints = 0
+  t.after(onPicture(() => { repaints++ }))
+  const image = { name: 'new', width: 10, height: 10 }
+  const options = { store, loader, decode: async () => image }
+  const drawn = []
+  paintPicture(ink(drawn), knob, options)
+  await new Promise(setImmediate)
+  assert.equal(repaints, 1)
+  paintPicture(ink(drawn), knob, options)
+  assert.equal(drawn[0].name, 'new')
+
+  // A late duplicate must leave the live strip and byte count intact.
+  let closed = false
+  gate.resolve({ ...image, name: 'old', close() { closed = true } })
+  await new Promise(setImmediate)
+  assert.ok(closed)
+  assert.equal(store.strips.get('knob-1').image, image)
+  assert.equal(store.bytes, 400)
+  assert.equal(repaints, 1)
+})
+
 test('evicts least-recently-used decoded pictures when memory budget is exceeded', async () => {
   // Each 10x10 RGBA image uses 400 bytes; budget fits two images.
   const store = createPictureStore(800)
