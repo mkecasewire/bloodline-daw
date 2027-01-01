@@ -93,7 +93,7 @@ pub const BS_BOWED_LIST: [Bloodsound; 8] = [
 ]
 
 /// The instruments of `BS_HORNS`, in saved order.
-pub const BS_HORNS_LIST: [Bloodsound; 9] = [
+pub const BS_HORNS_LIST: [Bloodsound; 10] = [
     Bloodsound { id: "trumpet", name: "Trumpet", home: 60 }
     Bloodsound { id: "muted_trumpet", name: "Muted trumpet", home: 62 }
     Bloodsound { id: "trombone", name: "Trombone", home: 50 }
@@ -103,6 +103,7 @@ pub const BS_HORNS_LIST: [Bloodsound; 9] = [
     Bloodsound { id: "tenor_sax", name: "Tenor sax", home: 55 }
     Bloodsound { id: "bari_sax", name: "Baritone sax", home: 45 }
     Bloodsound { id: "scream_sax", name: "Screaming sax", home: 67 }
+    Bloodsound { id: "brass_section", name: "Brass section", home: 60 }
 ]
 
 /// The instruments of `BS_WOODWINDS`, in saved order.

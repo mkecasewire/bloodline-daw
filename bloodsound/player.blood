@@ -8,6 +8,7 @@ pub const PLAYER_BLOCK: u64 = 4096
 pub struct Player {
     priv rate: SampleRate
     priv gain: f32
+    priv section: Vec<LiveSection> = []
     priv patch: Vec<Stream<Engine>> = []
     priv bass: Vec<Stream<UprightBass>> = []
     priv harpsichord: Vec<Stream<Harpsichord>> = []
@@ -42,12 +43,12 @@ priv fn player_piano<T: KeyedInstrument>(move inst: T, base: PhysKnobs, rate: Sa
     player_open(Resampled.from_studio(move keyed), rate, mut into)
 }
 
-/// Builds the instrument `id` of `catalog_entries`, without its room. `.None` for an unknown name or rate, for `brass_section`, which
-/// needs the whole song in advance, and for the ten synths of `Score`. It allocates: never call it while a block is being made.
+/// Builds the instrument `id` of `catalog_entries`, without its room. `.None` for an unknown name or rate, and for the ten synths of `Score`. It allocates: never call it while a block is being made.
 pub fn Player.new(id: str, hz: u32) -> Option<Player> {
     let rate = SampleRate.from_hz(hz) catch { RateError { .. } => return .None }
     let p = Player { rate, gain: if id == "jazz_grand" { 0.6 } else if id == "waveguide_grand" { 0.776 } else { 1.0 } }
     let ok = match id {
+        "brass_section" => open_section(rate, mut p.section)
         "upright_bass" => player_open(UprightBass.new(UprightBassSpec { dry: true }), rate, mut p.bass)
         "harpsichord" => player_open(Harpsichord.new(HarpsichordSpec { dry: true }), rate, mut p.harpsichord)
         "tonewheel_organ" => player_open(TonewheelOrgan.new(OrganSpec { dry: true }), rate, mut p.organ)
@@ -74,6 +75,7 @@ pub fn Player.new(id: str, hz: u32) -> Option<Player> {
 
 /// Gives the instrument a gesture, which takes effect at the next frame.
 pub fn Player.send(mut p: Player, g: Gesture) {
+    for s in mut p.section { s.gesture(g) }
     for s in mut p.patch { s.play.send(g, s.frame()) }
     for s in mut p.bass { s.play.send(g, s.frame()) }
     for s in mut p.harpsichord { s.play.send(g, s.frame()) }
@@ -96,6 +98,7 @@ pub fn Player.send(mut p: Player, g: Gesture) {
 pub fn Player.render(mut p: Player, mut left: [f32], mut right: [f32]) -> bool {
     if left.len() != right.len() || left.len() > PLAYER_BLOCK { return false }
     let none: [Event] = []
+    for s in mut p.section { s.mix(mut left, mut right) }
     for s in mut p.patch { s.process(none, mut left, mut right) }
     for s in mut p.bass { s.process(none, mut left, mut right) }
     for s in mut p.harpsichord { s.process(none, mut left, mut right) }
@@ -118,6 +121,7 @@ pub fn Player.render(mut p: Player, mut left: [f32], mut right: [f32]) -> bool {
 
 /// Silences it at once and puts it back to how it was built.
 pub fn Player.reset(mut p: Player) {
+    for s in mut p.section { s.clear_section() }
     for s in mut p.patch { s.reset(1) }
     for s in mut p.bass { s.reset(1) }
     for s in mut p.harpsichord { s.reset(1) }
