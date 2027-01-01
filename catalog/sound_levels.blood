@@ -273,7 +273,7 @@ pub fn stand_in_params(kind: u32) -> Vec<f64> {
     let trim: f64 = match kind {
         FM => -7.5, WAVETABLE => 3.7, ORGAN => -10.7, PIANO => -6.4, GRANULAR => -1.6, ACID => 1.6, CHOIR => 3.1, WINDS => -5.9, ADDITIVE => -1.6
         TRANSITIONS => 3.7, STRUCK => -1.4, DRONE => 4.2, PHASEBEND => 3.5, REEDBOX => 4.2, VECTOR => 3.7, PIANOFORTE => -3.5, KICK => -6.4
-        STRUMMED => -3.6, STRINGS_SECTION => -1.7, BASSGUITAR => -3.4, PATCHWORK => 2.6, PIPES => -3.0
+        STRUMMED => -3.6, STRINGS_SECTION => -1.7, BASSGUITAR => -3.4, PATCHWORK => 2.6, PIPES => -3.0, SYNTH80 => 2.2, MINNOW => -4.0, SIBYL => 2.7
         _ => 0.0
     }
     let i = level_setting(kind) ?? named_level(kind) ?? return out

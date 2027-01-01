@@ -317,8 +317,9 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   function ensureContext() {
     if (context) return context
     const made = (context = new AudioContext({ latencyHint: 'interactive', sampleRate: rate }))
-    prepareEars(made)
     if (driver && bridge) bridge.openBeside(made, driver).catch(error => report(error.message))
+    // After that, which puts the way to the driver in place of the speakers.
+    prepareEars(made)
     made.addEventListener('statechange', () => {
       if (made !== context) return
       // The page never closes it, so this was the browser or the system.

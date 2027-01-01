@@ -561,9 +561,16 @@ async function verifyEntries(blob, entries, cdOffset, watch, later = () => false
     }
 
     let crc = 0xffffffff
+    const keepBytes = entry.size <= MAX_MANIFEST_BYTES && (() => {
+      const n = decodeName(entry.nameBytes)
+      return n === 'bloodline.json' || n === PROJECT_ENTRY || n === TRACKS_ENTRY
+    })()
+    const kept = keepBytes ? new Uint8Array(entry.size) : null
     for (let at = dataOffset; at < dataEnd; at += CHUNK_BYTES) {
       const len = Math.min(CHUNK_BYTES, dataEnd - at)
-      crc = crcUpdate(crc, new Uint8Array(await readSlice(blob, at, len)))
+      const piece = new Uint8Array(await readSlice(blob, at, len))
+      crc = crcUpdate(crc, piece)
+      if (kept) kept.set(piece, at - dataOffset)
       watch?.read(len)
       workBytes += len
       if (workBytes >= YIELD_BYTES) {
@@ -574,6 +581,7 @@ async function verifyEntries(blob, entries, cdOffset, watch, later = () => false
     if (((crc ^ 0xffffffff) >>> 0) !== entry.crc && !watch?.broken(entry)) {
       throw Error(CHECKSUM_ERROR)
     }
+    if (kept) entry.bytes = kept
 
     workItems++
     if (workItems >= YIELD_ITEMS) {
@@ -737,7 +745,8 @@ async function openArchive(jsonName, blob, otherName, otherError, watch, later) 
   const projectEntry = entries.get(jsonName)
   if (!projectEntry) throw Error(`This file is not a Bloodline project (missing ${jsonName}).`)
 
-  const manifestBytes = new Uint8Array(await readSlice(blob, manifestEntry.dataOffset, manifestEntry.size))
+  const manifestBytes = manifestEntry.bytes ?? new Uint8Array(await readSlice(blob, manifestEntry.dataOffset, manifestEntry.size))
+  manifestEntry.bytes = null
   const sampleSpecs = parseManifest(manifestBytes, entries)
 
   // Validate every WAV header before allocating audio channel buffers.
@@ -748,7 +757,8 @@ async function openArchive(jsonName, blob, otherName, otherError, watch, later) 
     if ((i + 1) % YIELD_ITEMS === 0) await breathe()
   }
 
-  const json = new Uint8Array(await readSlice(blob, projectEntry.dataOffset, projectEntry.size))
+  const json = projectEntry.bytes ?? new Uint8Array(await readSlice(blob, projectEntry.dataOffset, projectEntry.size))
+  projectEntry.bytes = null
   return { entries, json, wavSpecs }
 }
 

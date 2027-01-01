@@ -149,6 +149,22 @@ test('absent audioWorklet or synchronous addModule throw clears ready without lo
   }
 })
 
+test('an output that was replaced before its guard came says nothing', async (t) => {
+  t.after(() => guardPreviews(true, () => {}, () => {}))
+  t.mock.method(console, 'warn', () => {})
+  let missing = 0
+  guardPreviews(true, () => {}, () => missing++)
+  const first = new Page(), second = new Page()
+  let closed
+  first.audioWorklet = { addModule: () => new Promise((_, reject) => (closed = () => reject(Error('closed')))) }
+  second.audioWorklet = { addModule: () => new Promise(() => {}) }
+  toEars(first)
+  toEars(second)
+  closed()
+  await new Promise((resolve) => setTimeout(resolve))
+  assert.equal(missing, 0)
+})
+
 test('a preview that is far too loud fades out, and the next one is heard', async (t) => {
   let Guard
   Object.assign(globalThis, {
