@@ -39,3 +39,28 @@ test "bs_strings bs_bowed exposes every setting, changes attack and draws the se
     assert (std.text.from_utf8_slice(bytes[0..second]) ?? "").contains("bs-bowed-stage-8 3")
     assert app_face_front(h, 0) && app_face_close(h) && close_surface(h)
 }
+
+test "bs_strings bs_bowed a changing meter advances only one frame even late in a song" {
+    let m = Model.new(1280.0, 720.0)
+    let track = m.song.add_track("Strings") ?? 0
+    m.face.device = m.song.set_instrument(track, catalog.BS_BOWED) ?? 0
+    m.levels = [Level {}, Level {}, Level { now: 0.09 }, Level {}]
+    m.clock.now = 500360000000
+    m.advance_bow(1.0 / 60.0)
+    let first = m.bow_position()
+    assert first > 0.0 && m.rotor.turns
+    m.clock.now += 16666667
+    m.levels[2].now = 0.301 * 0.301
+    m.advance_bow(1.0 / 60.0)
+    let next = m.bow_position()
+    assert next > first && next - first < 2.3
+    assert (m.face.bow_phase - (4.8 + 4.806) / 60.0).abs() < 0.000001
+    m.rotor.turns = false
+    m.rotor.still = true
+    m.advance_bow(1.0 / 60.0)
+    assert !m.rotor.turns && m.bow_position() == 0.0
+    m.rotor.still = false
+    m.levels[2].now = 0.0
+    m.advance_bow(1.0 / 60.0)
+    assert !m.rotor.turns && m.bow_position() == next
+}

@@ -6,15 +6,35 @@ pub const BS_BOWED_FACE: (f64, f64) = (1060.0, 454.0)
 
 priv const BOW_WIDTH: u32 = 10
 
+// Only the song page advances time. Its dock may belong to another track.
+priv fn Model.advance_bow(mut m: Model, passed: f64) {
+    if m.face.device == 0 || m.rotor.still { return }
+    let tracks = m.song.project().tracks.view_of()
+    for i in 0..tracks.len() {
+        let .Some(x) = tracks[i].instrument else { continue }
+        if x.id != m.face.device { continue }
+        if x.kind != catalog.BS_BOWED || !x.on { return }
+        let at = 2 + 2 * i
+        let level = if at + 1 < m.levels.len() {
+            std.f64.min(1.0, std.f64.sqrt(std.f64.max(m.levels[at].now, m.levels[at + 1].now)))
+        } else { 0.0 }
+        if level <= 0.01 && !m.lit_keys(tracks[i].id).any({ on => on }) { return }
+        // A change in loudness affects only the distance travelled in this frame.
+        m.face.bow_phase = std.f64.rem_euclid(m.face.bow_phase + passed * (3.0 + 6.0 * level), 2.0 * std.f64.PI)
+        m.rotor.turns = true
+        m.stale = true
+        return
+    }
+}
+
+priv fn Model.bow_position(m: Model) -> f64 {
+    if m.rotor.still { 0.0 } else { 28.0 * std.f64.sin(m.face.bow_phase) }
+}
+
 pub fn draw_bs_bowed_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let which = std.f64.clamp(m.value_now(x, catalog.BS_INSTRUMENT), 0.0, 7.0).to_u32()
     let id = x.id
-    let level = if x.on { m.wood_level() } else { 0.0 }
-    let held = false
-    if x.on && m.dock is .Some(d) {
-        for lit in m.lit_keys(d.track) { if lit { held = true; break } }
-    }
-    let stroke = if held || level > 0.01 { 28.0 * std.f64.sin(m.wood_time() * (3.0 + 6.0 * level)) } else { 0.0 }
+    let stroke = m.bow_position()
     block(mut v, 0.0, 0.0, 1060.0, 340.0, rgb(0x151b21))
     block(mut v, 16.0, 54.0, 1028.0, 280.0, rgb(0x263038))
     bs_names(mut v, m, x, 16.0, 14.0, 1028.0, 8)

@@ -85,6 +85,7 @@ pub fn Model.tick(mut m: Model, now: u64) {
     m.check_changes()
     m.check_hint()
     m.turn_rotor(passed)
+    m.advance_bow(passed)
     m.shake_strings(passed)
     tick_practice(mut m)
     m.check_ears()
