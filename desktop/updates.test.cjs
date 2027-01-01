@@ -204,13 +204,14 @@ test('a Mac reads only latest-mac.yml, offers a newer version alone and opens no
   const handlers = {}
   const close = configure((key, work) => { handlers[key] = work }, updater, `http://127.0.0.1:${server.address().port}/`, 'mac', url => pages.push(url))
 
+  assert.deepEqual(await handlers.checkUpdate(), { unpublished: true })
   for (const version of ['0.1.0', '0.1.1']) {
     served = manifest(version)
     assert.deepEqual(await handlers.checkUpdate(), {})
   }
   const dmg = 'Bloodline-0.1.2-mac.dmg'
   for (served of [
-    undefined, '', '<html>', '{', manifest('new'), manifest('0.1.2', []), manifest('0.1.2', [dmg], ''), manifest('0.1.2', [dmg, dmg]),
+    '', '<html>', '{', manifest('new'), manifest('0.1.2', []), manifest('0.1.2', [dmg], ''), manifest('0.1.2', [dmg, dmg]),
     ...['Bloodline-0.1.1-mac.dmg', 'https://example.com/' + dmg, '../' + dmg, 'Bloodline-0.1.2-mac.zip', 'Bloodline-Setup-0.1.2.exe', 'Bloodline-0.1.2-x86_64.AppImage'].map(url => manifest('0.1.2', [url])),
   ]) await assert.rejects(handlers.checkUpdate(), undefined, served)
   await assert.rejects(handlers.downloadUpdate('0.1.2'), /again/)

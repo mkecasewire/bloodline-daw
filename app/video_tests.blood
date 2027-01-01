@@ -212,3 +212,44 @@ test "the bottom line says when the sound of the video stays behind" {
     std.hot.box_put<State>(h, move t)
     assert close_surface(h)
 }
+
+test "film timing keeps the start marker at the picture while the strip shows" {
+    let r = Rig.new()
+    assert r.m.song.set_video("Film", 123.0, 4.0)
+    r.m.marker = 8.0
+    assert r.m.change_bpm(60.0) && r.m.marker == 6.0
+    r.m.mixer = true
+    assert r.m.change_bpm(120.0) && r.m.marker == 6.0
+}
+
+test "film timing waits for the next cut before taking the end of the film" {
+    let h = open_surface(1280.0, 720.0, false)
+    assert app_video_put(h, std.bytes.of_str("Film"), 123.0) && app_video_cuts(h, [120.0])
+    let .Some(s) = std.hot.try_box_take<State>(h) else { assert false; return }
+    s.model.on_picture(.LaterCut)
+    assert s.model.marker == 0.0 && s.model.notice.contains("Still looking")
+    std.hot.box_put<State>(h, move s)
+    let out = Vec.filled(100, 0.0f64)
+    assert app_video_strip(h, mut out) > 8 && out[7] > 0.0
+    assert app_video_cuts(h, [-1.0 - out[7], 3.5, 120.0])
+    let .Some(t) = std.hot.try_box_take<State>(h) else { assert false; return }
+    assert t.model.marker == 7.0 && t.model.strip.seeking.is_none()
+    std.hot.box_put<State>(h, move t)
+    assert close_surface(h)
+}
+
+test "film timing asks to unfreeze the sound before moving the film" {
+    let h = open_surface(1280.0, 720.0, false)
+    let id = app_import_begin(h, std.bytes.of_str("Film"), 8000.0, 1, 16000)
+    assert app_import_feed(h, id, Vec.filled<f32>(16000, 0.5), Vec.filled<f32>(16000, 0.5))
+    assert app_video_put(h, std.bytes.of_str("Film"), 123.0) && app_video_sound(h, id)
+    let .Some(s) = std.hot.try_box_take<State>(h) else { assert false; return }
+    let track = s.model.song.project().clips[0].track
+    assert s.model.song.add_effect(track, catalog.REVERB, 0).is_some() && s.model.song.freeze([(track, id)])
+    std.hot.box_put<State>(h, move s)
+    assert app_video_start(h, std.bytes.of_str("2.1.1"))
+    let .Some(t) = std.hot.try_box_take<State>(h) else { assert false; return }
+    assert t.model.notice.contains("Unfreeze") && t.model.song.project().video is .Some(film) && film.start == 0.0
+    std.hot.box_put<State>(h, move t)
+    assert close_surface(h)
+}

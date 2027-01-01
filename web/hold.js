@@ -5,6 +5,13 @@ export function createHold({ enqueue, page = globalThis.document, leave = () => 
   // The last one with a title is the one that shows.
   const holds = []
   let card, title, detail, button
+  const commands = []
+  let changed = false
+  function defer(run) {
+    if (!card?.open) return false
+    commands.push(run)
+    return true
+  }
   const shown = () => holds.findLast((x) => x.title)
 
   function build() {
@@ -57,12 +64,36 @@ export function createHold({ enqueue, page = globalThis.document, leave = () => 
       if (at < 0) return
       holds.splice(at, 1)
       show()
+      if (holds.length) return
+      // A cancelled or failed switch must never apply the new song's commands to the old one.
+      const pending = commands.splice(0)
+      const play = changed
+      changed = false
+      if (play) for (const run of pending) {
+        if (holds.length) break
+        run()
+      }
     }
   }
 
   return {
     active: () => holds.length > 0,
     start,
+    defer,
+    changed() { changed = true },
+    // Leave Escape and the Cancel button to the dialog. Only command keys reach here.
+    shortcut(event, run) {
+      if (!card?.open || event.key === 'Escape' || event.key === 'Tab') return false
+      // Focus can still be on the outgoing surface when the modal takes over.
+      // Keep those keys too, but leave a second dialog's shortcuts to it.
+      const dialog = event.target?.closest?.('dialog[open]')
+      if (dialog && dialog !== card) return false
+      if (event.target === button && (event.key === ' ' || event.key === 'Enter')) return false
+      if (!event.repeat) defer(run)
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      return true
+    },
     /** Says what is being done, below the title. */
     tell(text) {
       if (card?.open && text !== title.textContent) detail.textContent = text

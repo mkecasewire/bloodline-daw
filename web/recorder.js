@@ -1,5 +1,5 @@
 // Recording from a microphone or line input. Uses the app's AudioContext, whose clock numbers every recorded frame.
-import { desktop, wording } from './desktop.js'
+import { desktop, openMicrophone, wording } from './desktop.js'
 import { whyPaused } from './no-sound.js'
 import { outputDelay } from './output-time.js'
 import { breathe } from './wasm.js'
@@ -415,7 +415,7 @@ export function createRecorder({ context: browser, driver = null, onLevel, onPro
     await loadWorklet()
     let stream
     try {
-      stream = await navigator.mediaDevices.getUserMedia({
+      stream = await openMicrophone(navigator.mediaDevices, {
         audio: {
           ...(deviceId && { deviceId: { exact: deviceId } }),
           channelCount: { ideal: MAX_CHANNELS },

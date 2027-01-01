@@ -1,0 +1,33 @@
+namespace app
+
+test "Junebug has all 48 settings across its two pages and edits the song" {
+    let (r, id) = drawn_sound(catalog.JUNEBUG)
+    let (w, h) = face_size(catalog.JUNEBUG)
+    let missing: Vec<str> = []
+    for page in 0..2u32 {
+        if page == 1 { r.press_button("Playing + space") }
+        for i in 0..catalog.param_count(catalog.JUNEBUG) {
+            if (i >= 24 && i < 47) != (page == 1) { continue }
+            let .Some(p) = catalog.param(catalog.JUNEBUG, i) else { assert false; return }
+            // A distinct value identifies each row of buttons. Sliders, knobs
+            // and on/off switches have the name of the setting itself.
+            let name = match i {
+                2 => "8'", 10 => "Thin", 23 => "Tremble", 24 => "Unison", 29 => "Random", 30 => "4 oct"
+                _ => p.name.clone()
+            }
+            if !r.controls(name).any({ box => box.0 >= 0.0 && box.1 >= 0.0 && box.0 + box.2 <= w && box.1 + box.3 <= h }) {
+                missing.push(name)
+            }
+        }
+    }
+    assert missing == []
+    r.press_button("Tremble")
+    assert r.m.song.device(id) is .Some(x) && x.params[23] == 3.0
+    r.press_button("Sound")
+    let before = turned_to(r, 11)
+    let (x, y, width, height) = r.control("Cutoff")
+    r.drag(0, (x + width / 2.0, y + height / 2.0), (x + width / 2.0, y + 12.0))
+    assert turned_to(r, 11) > before
+    r.key(CTRL, 122.0)
+    assert turned_to(r, 11) == before
+}

@@ -259,6 +259,7 @@ priv fn hv_prepare(mut v: HvBank, rate: SampleRate) {
 
 // The noise filters settle over 350 ms of simulated sound. Keep their state between preparation steps.
 priv struct HvWarm {
+    frames: u64 = 1024
     at: u64 = 0
     seed: u64 = 0x5EED_0F_B0A7u64
     x1: [simd<f32, 4>; 12] = [std.simd.f32x4.splat(0.0); 12]
@@ -297,7 +298,7 @@ priv fn hv_prepare_step(mut v: HvBank, rate: SampleRate, mut w: HvWarm) -> bool 
     let two = std.simd.f32x4.splat(2.0)
     let runs = rate.frames(0.35)
     let skip = rate.frames(0.05)
-    let end = std.num.min(w.at + 1024, runs)
+    let end = std.num.min(w.at + w.frames, runs)
     for i in w.at..end {
         let x = hv_noise4(mut w.seed)
         for g in 0..HV_NOISE {
